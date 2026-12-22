@@ -89,12 +89,64 @@ bool test_leb128_correctness(void) {
 	mu_end;
 }
 
+bool test_sleb128_min(void) {
+	const ut8 bytes[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f };
+	const ut8 *data = bytes;
+	mu_assert_eq(rz_sleb128(&data, bytes + sizeof(bytes)), ST64_MIN, "sleb128 decoded");
+	mu_assert_ptreq(data, bytes + sizeof(bytes), "sleb128 consumed");
+	st64 val;
+	mu_assert_ptreq(rz_leb128(bytes, sizeof(bytes), &val), bytes + sizeof(bytes), "leb128 consumed");
+	mu_assert_eq(val, ST64_MIN, "leb128 decoded");
+	mu_end;
+}
+
+bool test_uleb128_malformed(void) {
+	const ut8 bytes[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80 };
+	const char *error = NULL;
+	ut64 val;
+	mu_assert_ptreq(rz_uleb128(bytes, 2, &val, &error), bytes + 2, "truncated consumed");
+	mu_assert_streq_free((char *)error, "malformed uleb128\n", "truncated error");
+	error = NULL;
+	mu_assert_ptreq(rz_uleb128(bytes, sizeof(bytes), &val, &error), bytes + 11, "too long consumed");
+	mu_assert_notnull(error, "too long error");
+	free((char *)error);
+	mu_assert_null(rz_uleb128(bytes, -1, &val, NULL), "negative length");
+	mu_end;
+}
+
+bool test_strict_readers(void) {
+	const ut8 minus_one[] = { 0xff, 0xff, 0xff, 0xff, 0x7f };
+	const ut8 bad_sign[] = { 0xff, 0xff, 0xff, 0xff, 0x4f };
+	st32 s32 = 42;
+	mu_assert_eq(read_i32_leb128(bad_sign, bad_sign + 5, &s32), 0, "bad sign extension");
+	mu_assert_eq(s32, 42, "output untouched on failure");
+	mu_assert_eq(read_i32_leb128(minus_one, minus_one + 5, &s32), 5, "i32 length");
+	mu_assert_eq(s32, -1, "i32 value");
+	mu_assert_eq(read_i32_leb128(minus_one + 4, minus_one + 5, &s32), 1, "short i32 length");
+	mu_assert_eq(s32, -1, "short i32 value");
+
+	ut32 u32 = 42;
+	mu_assert_eq(read_u32_leb128(minus_one, minus_one + 5, &u32), 5, "u32 length");
+	mu_assert_eq(u32, UT32_MAX, "u32 value ignores excess bits");
+	mu_assert_eq(read_u32_leb128(minus_one, minus_one + 4, &u32), 0, "truncated u32");
+	mu_assert_eq(u32, 0, "u32 cleared on failure");
+
+	const ut8 min64[] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f };
+	st64 s64;
+	mu_assert_eq(read_i64_leb128(min64, min64 + sizeof(min64), &s64), 10, "i64 length");
+	mu_assert_eq(s64, ST64_MIN, "i64 value");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_uleb128_small);
 	mu_run_test(test_sleb128_small);
 	mu_run_test(test_uleb128_big);
 	mu_run_test(test_sleb128_big);
 	mu_run_test(test_leb128_correctness);
+	mu_run_test(test_sleb128_min);
+	mu_run_test(test_uleb128_malformed);
+	mu_run_test(test_strict_readers);
 	return tests_passed != tests_run;
 }
 

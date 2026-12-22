@@ -15,29 +15,46 @@
 #define INITIAL_VECTOR_LEN 4
 #endif
 
-#define NEXT_VECTOR_CAPACITY (vec->capacity < INITIAL_VECTOR_LEN \
-		? INITIAL_VECTOR_LEN \
-		: vec->capacity <= 12 ? vec->capacity * 2 \
-				      : vec->capacity + (vec->capacity >> 1))
+/**
+ * \brief Changes the capacity of \p vec, freeing the buffer if it is 0.
+ *
+ * \return false if there is not enough memory or the size of the buffer
+ *         overflows. \p vec is unchanged in this case.
+ */
+static bool vector_resize(RzVector *vec, size_t capacity) {
+	if (!capacity) {
+		RZ_FREE(vec->a);
+		vec->capacity = 0;
+		return true;
+	}
+	if (vec->elem_size > SZT_MAX / capacity) {
+		return false;
+	}
+	// realloc() may free the buffer and return NULL for a size of 0.
+	void *a = realloc(vec->a, RZ_MAX(vec->elem_size * capacity, 1));
+	if (!a) {
+		return false;
+	}
+	vec->a = a;
+	vec->capacity = capacity;
+	return true;
+}
 
-#define RESIZE_OR_RETURN_VAL(next_capacity, retval) \
-	do { \
-		size_t new_capacity = next_capacity; \
-		void **new_a = NULL; \
-		if (new_capacity) { \
-			new_a = realloc(vec->a, vec->elem_size * new_capacity); \
-			if (!new_a) { \
-				return retval; \
-			} \
-		} else { \
-			free(vec->a); \
-		} \
-		vec->a = new_a; \
-		vec->capacity = new_capacity; \
-	} while (0)
-
-#define RESIZE_OR_RETURN_NULL(next_capacity)  RESIZE_OR_RETURN_VAL(next_capacity, NULL)
-#define RESIZE_OR_RETURN_FALSE(next_capacity) RESIZE_OR_RETURN_VAL(next_capacity, false)
+/**
+ * \brief Makes space for \p count more elements, growing the capacity geometrically.
+ */
+static bool vector_grow(RzVector *vec, size_t count) {
+	if (vec->len <= vec->capacity && count <= vec->capacity - vec->len) {
+		return true;
+	}
+	if (count > SZT_MAX - vec->len) {
+		return false;
+	}
+	size_t next = vec->capacity < INITIAL_VECTOR_LEN ? INITIAL_VECTOR_LEN
+		: vec->capacity <= 12                    ? vec->capacity * 2
+							 : vec->capacity + (vec->capacity >> 1);
+	return vector_resize(vec, RZ_MAX(next, vec->len + count));
+}
 
 #define RZ_VECTOR_SWAP_TMP_SIZE 256
 
@@ -275,6 +292,7 @@ RZ_API void rz_vector_remove_at_unsorted(RZ_BORROW RzVector *vec, size_t index, 
 	if (rz_vector_empty(vec)) {
 		return;
 	}
+	rz_return_if_fail(index < vec->len);
 	size_t l = rz_vector_len(vec) - 1;
 	if (index < l) {
 		rz_vector_swap(vec, index, l);
@@ -286,6 +304,7 @@ RZ_API void rz_vector_remove_at(RzVector *vec, size_t index, void *into) {
 	if (rz_vector_empty(vec)) {
 		return;
 	}
+	rz_return_if_fail(index < vec->len);
 	void *p = rz_vector_index_ptr(vec, index);
 	if (into) {
 		rz_vector_assign(vec, into, p);
@@ -297,7 +316,10 @@ RZ_API void rz_vector_remove_at(RzVector *vec, size_t index, void *into) {
 }
 
 RZ_API void rz_vector_remove_range(RzVector *vec, size_t index, size_t count, void *into) {
-	rz_return_if_fail(vec && index + count <= vec->len);
+	rz_return_if_fail(vec && index <= vec->len && count <= vec->len - index);
+	if (!count) {
+		return;
+	}
 	void *p = rz_vector_index_ptr(vec, index);
 	if (into) {
 		memcpy(into, p, count * vec->elem_size);
@@ -320,8 +342,8 @@ RZ_API void rz_vector_purge(RZ_BORROW RzVector *vec) {
 
 RZ_API void *rz_vector_insert(RzVector *vec, size_t index, void *x) {
 	rz_return_val_if_fail(vec && index <= vec->len, NULL);
-	if (vec->len >= vec->capacity) {
-		RESIZE_OR_RETURN_NULL(NEXT_VECTOR_CAPACITY);
+	if (!vector_grow(vec, 1)) {
+		return NULL;
 	}
 	void *p = rz_vector_index_ptr(vec, index);
 	if (index < vec->len) {
@@ -348,8 +370,8 @@ RZ_API void *rz_vector_insert_range(RzVector *vec, size_t index, RZ_NULLABLE voi
 	if (count == 0) {
 		return (char *)vec->a + vec->elem_size * index;
 	}
-	if (vec->len + count > vec->capacity) {
-		RESIZE_OR_RETURN_NULL(RZ_MAX(NEXT_VECTOR_CAPACITY, vec->len + count));
+	if (!vector_grow(vec, count)) {
+		return NULL;
 	}
 	size_t sz = count * vec->elem_size;
 	void *p = rz_vector_index_ptr(vec, index);
@@ -471,8 +493,8 @@ RZ_API void rz_vector_pop_front(RzVector *vec, void *into) {
 
 RZ_API void *rz_vector_push(RzVector *vec, void *x) {
 	rz_return_val_if_fail(vec, NULL);
-	if (vec->len >= vec->capacity) {
-		RESIZE_OR_RETURN_NULL(NEXT_VECTOR_CAPACITY);
+	if (!vector_grow(vec, 1)) {
+		return NULL;
 	}
 	void *p = rz_vector_index_ptr(vec, vec->len++);
 	if (x) {
@@ -542,16 +564,16 @@ RZ_API bool rz_vector_swap(RzVector *vec, size_t index_a, size_t index_b) {
 
 RZ_API void *rz_vector_reserve(RzVector *vec, size_t capacity) {
 	rz_return_val_if_fail(vec, NULL);
-	if (vec->capacity < capacity) {
-		RESIZE_OR_RETURN_NULL(capacity);
+	if (vec->capacity < capacity && !vector_resize(vec, capacity)) {
+		return NULL;
 	}
 	return vec->a;
 }
 
 RZ_API void *rz_vector_shrink(RzVector *vec) {
 	rz_return_val_if_fail(vec, NULL);
-	if (vec->len < vec->capacity) {
-		RESIZE_OR_RETURN_NULL(vec->len);
+	if (vec->len < vec->capacity && !vector_resize(vec, vec->len)) {
+		return NULL;
 	}
 	return vec->a;
 }
@@ -744,12 +766,13 @@ RZ_API RzPVector *rz_pvector_new_with_len(RzPVectorFree free, size_t length) {
 	if (!v) {
 		return NULL;
 	}
-	void **p = rz_pvector_reserve(v, length);
-	if (!p) {
+	if (length && !rz_pvector_reserve(v, length)) {
 		rz_pvector_free(v);
 		return NULL;
 	}
-	rz_vector_zeroize(&v->v, 0, v->v.capacity);
+	if (length) {
+		rz_vector_zeroize(&v->v, 0, length);
+	}
 	v->v.len = length;
 	return v;
 }
@@ -974,9 +997,8 @@ RZ_API bool rz_pvector_join(RZ_NONNULL RzPVector *pvec1, RZ_NONNULL RzPVector *p
 		return false;
 	}
 
-	if (pvec1->v.len + pvec2->v.len > pvec1->v.capacity) {
-		RzVector *vec = &pvec1->v;
-		RESIZE_OR_RETURN_NULL(RZ_MAX(NEXT_VECTOR_CAPACITY, pvec1->v.len + pvec2->v.len));
+	if (!vector_grow(&pvec1->v, pvec2->v.len)) {
+		return false;
 	}
 	memmove((void **)pvec1->v.a + pvec1->v.len, pvec2->v.a, pvec2->v.elem_size * pvec2->v.len);
 	pvec1->v.len += pvec2->v.len;

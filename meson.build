@@ -443,6 +443,32 @@ if checks_level < 0 or checks_level > 3
   error('`checks_level` must be between 0 and 3.')
 endif
 
+# Modules ported to Odin replace their C counterparts, see doc/odin.md
+use_odin = get_option('use_odin')
+if use_odin
+  # Other targets need a target triple and an object format that are untested.
+  if meson.is_cross_build() or host_machine.system() != 'linux'
+    error('`use_odin` is only supported for native Linux builds.')
+  endif
+  odin_exe = find_program('odin')
+  # Nothing calls the Odin runtime's entry point, so the objects must not rely
+  # on it. A single module is needed to get one object per package.
+  odin_args = [
+    '-build-mode:obj',
+    '-use-single-module',
+    '-no-entry-point',
+    '-reloc-mode:pic',
+    '-vet',
+    '-strict-style',
+    '-warnings-as-errors',
+    '-define:RZ_CHECKS_LEVEL=@0@'.format(checks_level),
+    get_option('optimization') == '0' ? '-o:minimal' : '-o:speed',
+  ]
+  if get_option('debug')
+    odin_args += '-debug'
+  endif
+endif
+
 userconf = configuration_data()
 ccs = [[cc, userconf, host_machine, false]]
 if meson.is_cross_build()
@@ -1025,6 +1051,7 @@ summary({
   'System zip library': libzip_dep.found() and libzip_dep.type_name() != 'internal',
   'System blake3 library': blake3_dep.found() and blake3_dep.type_name() != 'internal',
   'System blake2 library': blake2_dep.found() and blake2_dep.type_name() != 'internal',
+  'Use Odin modules': use_odin,
   'Use ptrace-wrap': use_ptrace_wrap,
   'Use RPATH': rpath_summary,
 }, section: 'Configuration', bool_yn: true)

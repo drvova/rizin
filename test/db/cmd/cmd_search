@@ -726,6 +726,17 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=/x with nibble mask and an odd number of nibbles
+FILE=malloc://1024
+CMDS=<<EOF
+wx 000feee4
+/x f.ee4
+EOF
+EXPECT=<<EOF
+0x00000001 3 hit.bytes.0
+EOF
+RUN
+
 NAME=search range /c in arm
 FILE=bins/arm/elf/hello_world
 CMDS=<<EOF

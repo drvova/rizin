@@ -288,6 +288,8 @@ bool test_rz_hex_nibble_to_byte(void) {
 	mu_assert_eq(rz_hex_digit_to_byte('f'), 15, "Mismatch");
 	mu_assert_eq(rz_hex_digit_to_byte('g'), UT8_MAX, "Mismatch");
 	mu_assert_eq(rz_hex_digit_to_byte('\0'), UT8_MAX, "Mismatch");
+	mu_assert_eq(rz_hex_digit_to_byte('\x80'), UT8_MAX, "Mismatch");
+	mu_assert_eq(rz_hex_digit_to_byte('\xff'), UT8_MAX, "Mismatch");
 	mu_end;
 }
 
@@ -327,7 +329,96 @@ static bool test_rz_hex_bin2str_all_bytes(void) {
 	mu_end;
 }
 
+static bool check_code(char *(*parse)(const char *), const char *code, const char *expected) {
+	char *r = parse(code);
+	if (expected) {
+		mu_assert_streq_free(r, expected, code);
+	} else {
+		mu_assert_null(r, code);
+	}
+	return true;
+}
+
+/**
+ * \brief Comments, escaped quotes and code around the literal.
+ */
+static bool test_rz_hex_from_code_syntax(void) {
+	mu_assert_true(check_code(rz_hex_from_c, "x = {1, // a, b\n2, /* c, 9 */ 3 // d\n};", "010203"), "C comments");
+	mu_assert_true(check_code(rz_hex_from_c, "x = {1,\r\n2};", "0102"), "C array with CRLF");
+	mu_assert_true(check_code(rz_hex_from_c, "x = /* c */{1, 2};", "0102"), "comment before the C array");
+	mu_assert_true(check_code(rz_hex_from_c, "x = {1, 2}; int a, b;", "0102"), "code after the C array");
+	mu_assert_true(check_code(rz_hex_from_c, "int x[] = {1}, y;", "01"), "comma after the C array");
+	mu_assert_true(check_code(rz_hex_from_c, "x = {};", ""), "empty C array");
+	mu_assert_true(check_code(rz_hex_from_c, "x = \"a\\\"b\";", "612262"), "escaped quote");
+	mu_assert_true(check_code(rz_hex_from_py, "x = [1, # a, b\n2] # c", "0102"), "Python comments");
+	mu_assert_true(check_code(rz_hex_from_py, "x = [1]; a, b", "01"), "code after the Python array");
+	mu_assert_true(check_code(rz_hex_from_py, "x = '''ab'''", "6162"), "triple quotes");
+	mu_end;
+}
+
+/**
+ * \brief Input which ends in the middle of a construct.
+ */
+static bool test_rz_hex_from_code_truncated(void) {
+	mu_assert_true(check_code(rz_hex_from_code, "", NULL), "empty");
+	mu_assert_true(check_code(rz_hex_no_code, "abc", NULL), "no string");
+	mu_assert_true(check_code(rz_hex_no_code, "\"ab", "6162"), "unterminated string");
+	mu_assert_true(check_code(rz_hex_no_code, "\"\\", NULL), "unterminated escape");
+	mu_assert_true(check_code(rz_hex_no_code, "\"\\x", NULL), "no hex digits");
+	mu_assert_true(check_code(rz_hex_no_code, "\"\\x4", NULL), "one hex digit");
+	mu_assert_true(check_code(rz_hex_from_c, "x=\"ab", "6162"), "unterminated C string");
+	mu_assert_true(check_code(rz_hex_from_c, "x=/**/", ""), "C comment at the end");
+	mu_assert_true(check_code(rz_hex_from_c, "x=//", ""), "C line comment at the end");
+	mu_assert_true(check_code(rz_hex_from_c, "x={1,//\n}", "01"), "C comment before the end of the array");
+	mu_assert_true(check_code(rz_hex_from_c, "x={1,2//}", "0102"), "C array end in a comment");
+	mu_assert_true(check_code(rz_hex_from_c, "x={1,2", NULL), "unterminated C array");
+	mu_assert_true(check_code(rz_hex_from_py, "x=#", ""), "Python comment at the end");
+	mu_assert_true(check_code(rz_hex_from_py, "x='''", ""), "unterminated triple quotes");
+	mu_end;
+}
+
+static bool check_mask(const char *in, bool lsb_extend, const char *out_expected, const char *mask_expected, size_t size) {
+	ut8 out[16], mask[16];
+	mu_assert_eq(rz_hex_str2bin_mask(in, out, mask, lsb_extend), size, in);
+	mu_assert_memeq(out, (const ut8 *)out_expected, size, in);
+	mu_assert_memeq(mask, (const ut8 *)mask_expected, size, in);
+	return true;
+}
+
+/**
+ * \brief The mask must follow the nibbles, wherever they are in the input.
+ */
+static bool test_rz_str2bin_mask_alignment(void) {
+	mu_assert_true(check_mask("f.ee4", false, "\x0f\x0e\xe4", "\x0f\x0f\xff", 3), "odd, MSB");
+	mu_assert_true(check_mask("f.ee4", true, "\xf0\xee\x40", "\xf0\xff\xf0", 3), "odd, LSB");
+	mu_assert_true(check_mask(".", false, "\x00", "\x00", 1), "one wildcard");
+	mu_assert_true(check_mask("0xff.4", false, "\xff\x04", "\xff\x0f", 2), "prefix, MSB");
+	mu_assert_true(check_mask("0xff.4", true, "\xff\x04", "\xff\x0f", 2), "prefix, LSB");
+	mu_assert_true(check_mask("ff .4", true, "\xff\x04", "\xff\x0f", 2), "whitespace");
+	mu_end;
+}
+
+static bool test_rz_hex_ut2st_str(void) {
+	char out[sizeof("-0xffffffff")];
+	rz_hex_ut2st_str(UT32_MAX, out, sizeof(out));
+	mu_assert_streq(out, "-0x1", "smallest magnitude");
+	rz_hex_ut2st_str(1, out, sizeof(out));
+	mu_assert_streq(out, "-0xffffffff", "longest output");
+	mu_end;
+}
+
+static bool test_rz_hex_negative_length(void) {
+	mu_assert_null(rz_hex_bin2strdup((const ut8 *)"a", -1), "length -1");
+	mu_assert_null(rz_hex_bin2strdup((const ut8 *)"a", INT_MIN), "length INT_MIN");
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_rz_hex_from_code_syntax);
+	mu_run_test(test_rz_hex_from_code_truncated);
+	mu_run_test(test_rz_str2bin_mask_alignment);
+	mu_run_test(test_rz_hex_ut2st_str);
+	mu_run_test(test_rz_hex_negative_length);
 	mu_run_test(test_rz_hex_bin2str_all_bytes);
 	mu_run_test(test_rz_hex_from_c);
 	mu_run_test(test_rz_hex_from_py);

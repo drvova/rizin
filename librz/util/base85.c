@@ -65,17 +65,17 @@ static int getc_nospace_buf(const char *src, st64 len, st64 *pos) {
  *             The pointer is advanced as characters are written.
  * \param len  Pointer to a running count of bytes already written; incremented by this function.
  * \param wrap Maximum printable‐character column before a automatic newline is inserted.
- *             A value of \c 0 disables wrapping entirely.
+ *             A value of \c 0 or less disables wrapping entirely.
  * \param col  Pointer to the column counter (characters since the last newline); reset when a wrap occurs.
  * \param c    The character to append.
  *
- * If \p wrap is non‑zero and the column counter referenced by \p col is
+ * If \p wrap is positive and the column counter referenced by \p col is
  * greater than or equal to \p wrap, the function first appends a newline
  * to the buffer and resets \p *col to 0. It then appends \p c, advancing \p *d, and increments both \p *len
  * and \p *col to reflect the newly written character.
  */
 static void putc_wrap_buf(char **d, size_t *len, int wrap, int *col, char c) {
-	if (wrap && *col >= wrap) {
+	if (wrap > 0 && *col >= wrap) {
 		*(*d)++ = '\n';
 		(*len)++;
 		*col = 0;
@@ -213,7 +213,7 @@ static size_t rz_base85_dec_buflen(size_t enc_len) {
  * \param delims  When non-zero, wrap the output between literal
  *                <code>"<~"</code> and <code>"~>"</code>.
  * \param wrap    Column width for automatic line wrapping.
- *                A value of 0 disables wrapping.
+ *                A value of 0 or less disables wrapping.
  * \param y_abbr  When non-zero, enable the non-standard abbreviation
  *                <code>'y'</code> for the pattern 0x20 0x20 0x20 0x20.
  * \return The number of characters written to \p dest (excluding the
@@ -247,7 +247,7 @@ RZ_API int rz_base85_encode(RZ_OUT RZ_NONNULL char *dest, RZ_NONNULL const char 
 
 	for (size_t i = 0; i < n || count > 0;) {
 		if (i < n) {
-			tuple |= (unsigned long)src[i++] << ((3 - count) * 8);
+			tuple |= (unsigned long)(ut8)src[i++] << ((3 - count) * 8);
 			if (++count < 4) {
 				continue;
 			}

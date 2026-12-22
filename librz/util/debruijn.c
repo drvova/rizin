@@ -49,7 +49,8 @@ static char *de_bruijn(const char *charset, int order, int maxlen) {
 		return NULL;
 	}
 	size_t size = strlen(charset);
-	int *prenecklace_a = calloc(size * (size_t)order, sizeof(int));
+	// Indexed from 0 to order, both inclusive.
+	int *prenecklace_a = calloc((size_t)order + 1, sizeof(int));
 	if (!prenecklace_a) {
 		return NULL;
 	}

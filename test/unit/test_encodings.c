@@ -614,7 +614,62 @@ bool test_utf8_strlen(void) {
 	mu_end;
 }
 
+static bool test_utf8_encode_str(void) {
+	const RzCodePoint str[] = { 'a', 0xe9, 0x20ac, 0x10000, 'b', 'c', 'd', 'e', 'f', 0 };
+	ut8 dst[32];
+	mu_assert_eq(rz_utf8_encode_str(str, dst, sizeof(dst)), 16, "size with NUL");
+	mu_assert_streq((char *)dst, "aé€\xf0\x90\x80\x80"
+				     "bcdef",
+		"whole string");
+
+	// Only whole code points which leave space for the NUL are written.
+	memset(dst, 0xff, sizeof(dst));
+	mu_assert_eq(rz_utf8_encode_str(str, dst, 10), 7, "size of the truncated string");
+	mu_assert_streq((char *)dst, "aé€", "truncated string");
+	mu_assert_eq(dst[7], 0xff, "nothing written after the NUL");
+	mu_assert_eq(rz_utf8_encode_str(str, dst, 1), 1, "only NUL");
+	mu_assert_eq(rz_utf8_encode_str(str, dst, 0), -1, "no space for NUL");
+	mu_assert_eq(rz_utf8_encode_str(NULL, dst, 1), -1, "no string");
+	mu_end;
+}
+
+static bool test_mutf8_decode(void) {
+	RzCodePoint cp = 1;
+	mu_assert_eq(rz_mutf8_decode((const ut8 *)"\xc0\x80", 2, &cp), 2, "encoded NUL");
+	mu_assert_eq(cp, 0, "NUL");
+	mu_assert_eq(rz_mutf8_decode((const ut8 *)"é", 2, &cp), 2, "two bytes");
+	mu_assert_eq(cp, 0xe9, "code point");
+	mu_assert_eq(rz_mutf8_decode((const ut8 *)"a", 0, &cp), 0, "no input");
+	mu_assert_eq(rz_mutf8_decode((const ut8 *)"a", -1, &cp), 0, "negative length");
+	mu_end;
+}
+
+static bool test_utf_blocks(void) {
+	const int cyrillic = rz_utf_block_idx(0x44f);
+	mu_assert_streq(rz_utf_block_name(rz_utf_block_idx(0)), "Basic Latin", "first block");
+	mu_assert_streq(rz_utf_block_name(rz_utf_block_idx(0x80)), "Latin-1 Supplement", "start of a block");
+	mu_assert_streq(rz_utf_block_name(cyrillic), "Cyrillic", "inside a block");
+	mu_assert_streq(rz_utf_block_name(rz_utf_block_idx(0x10ffff)), "Supplementary Private Use Area-B", "last block");
+	mu_assert_null(rz_utf_block_name(-1), "negative index");
+	mu_assert_null(rz_utf_block_name(rz_utf_block_idx(0x10ffff) + 1), "index after the last block");
+
+	const int blocks[] = { rz_utf_block_idx('a'), cyrillic, -1 };
+	const int freqs[] = { 2, 3, -1 };
+	int *freq = NULL;
+	int *list = rz_utf_block_list((const ut8 *)"aяяяb", -1, &freq);
+	mu_assert_notnull(list, "block list");
+	mu_assert_notnull(freq, "frequency list");
+	mu_assert_memeq((ut8 *)list, (ut8 *)blocks, sizeof(blocks), "blocks in order of appearance");
+	mu_assert_memeq((ut8 *)freq, (ut8 *)freqs, sizeof(freqs), "code points per block");
+	free(list);
+	free(freq);
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_utf8_encode_str);
+	mu_run_test(test_mutf8_decode);
+	mu_run_test(test_utf_blocks);
 	mu_run_test(test_rz_utf8_decode);
 	mu_run_test(test_rz_utf16_decode);
 	mu_run_test(test_rz_utf16_encode);

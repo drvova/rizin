@@ -73,6 +73,7 @@ RZ_API RZ_OWN char *rz_base16_encode_dyn(RZ_NONNULL const ut8 *src, size_t n) {
 		return NULL;
 	}
 	if (rz_base16_encode(out, src, n) == 0) {
+		free(out);
 		return NULL;
 	}
 	return out;

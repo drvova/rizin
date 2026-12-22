@@ -45,6 +45,7 @@ jobs:
               - '**.h'
               - '**.in'
               - '**.inc'
+              - '**.odin'
               - '**/meson.build'
               - 'subprojects/**'
               - '.github/workflows/ci.yml'
@@ -63,6 +64,7 @@ jobs:
           [
             linux-meson-clang-tests,
             linux-meson-gcc-tests,
+            linux-odin-gcc-tests,
             macos-meson-clang-tests,
             linux-gcc-tests-asan,
             linux-clang-tests-asan,
@@ -89,6 +91,17 @@ jobs:
             meson_options: -Dbuildtype=release -Denable_benchmarks=true --werror
             enabled: ${{ needs.changes.outputs.edited == 'true' }}
             timeout: 45
+            cflags: -DRZ_ASSERT_STDOUT=1
+            allow_failure: false
+          - name: linux-odin-gcc-tests
+            os: ubuntu-24.04
+            build_system: meson
+            compiler: gcc
+            odin: true
+            run_tests: true
+            meson_options: -Dbuildtype=release -Duse_odin=true --werror
+            enabled: ${{ needs.changes.outputs.edited == 'true' }}
+            timeout: 60
             cflags: -DRZ_ASSERT_STDOUT=1
             allow_failure: false
           - name: macos-meson-clang-tests
@@ -233,6 +246,24 @@ jobs:
       - name: Install clang
         if: matrix.compiler == 'clang' && matrix.os == 'ubuntu-24.04' && matrix.enabled
         run: sudo apt-get --assume-yes install clang
+      - name: Checkout Odin
+        if: matrix.odin && matrix.enabled
+        uses: actions/checkout@v7
+        with:
+          repository: odin-lang/Odin
+          # Pinned, because the language is not stable yet. Also update doc/odin.md.
+          ref: 633dfb5ab288a8e2c47b60c021476ac7f8df0750
+          path: odin
+      - name: Build Odin
+        if: matrix.odin && matrix.enabled
+        run: |
+          sudo apt-get --assume-yes install clang-18 llvm-18-dev
+          ./build_odin.sh release
+          echo "${GITHUB_WORKSPACE}/odin" >> "${GITHUB_PATH}"
+        working-directory: odin
+        env:
+          CXX: clang++-18
+          LLVM_CONFIG: llvm-config-18
       - name: Build with Meson
         if: matrix.build_system == 'meson' && matrix.enabled
         run: |

@@ -8,12 +8,10 @@ rz_util_common_sources = [
   'asn1_str.c',
   'assert.c',
   'axml.c',
-  'bits.c',
   'bitvector.c',
   'buf.c',
   'chmod.c',
   'compression.c',
-  'debruijn.c',
   'ebcdic.c',
   'event.c',
   'file.c',
@@ -22,7 +20,6 @@ rz_util_common_sources = [
   'graph_drawable.c',
   'graph_impl.c',
   'graph_algorithm.c',
-  'hex.c',
   'idpool.c',
   'interrupt.c',
   'intervaltree.c',
@@ -34,9 +31,7 @@ rz_util_common_sources = [
   'lib.c',
   'list.c',
   'log.c',
-  'luhn.c',
   'math.c',
-  'mutual_info.c',
   'mem.c',
   'name.c',
   'path.c',
@@ -45,7 +40,6 @@ rz_util_common_sources = [
   'pkcs8.c',
   'print.c',
   'protobuf.c',
-  'punycode.c',
   'rbtree.c',
   'regex.c',
   'serialize_spaces.c',
@@ -79,19 +73,9 @@ rz_util_common_sources = [
   'time.c',
   'tree.c',
   'trie.c',
-  'base16.c',
-  'base32.c',
-  'base36.c',
-  'base64.c',
-  'base85.c',
-  'base91.c',
-  'uleb128.c',
   'unicode.c',
+  'unicode_blocks.c',
   'unum.c',
-  'utf16.c',
-  'utf32.c',
-  'utf8.c',
-  'vector.c',
   'version.c',
   'w32-sys.c',
   'x509.c',
@@ -103,7 +87,60 @@ rz_util_common_sources = [
   'ht/ht_ss.c',
   'ht/ht_su.c',
 ]
+# C sources that have an Odin implementation in odin/. Exactly one of the two is
+# built into the library.
+rz_util_ported_sources = [
+  'base16.c',
+  'base32.c',
+  'base36.c',
+  'base64.c',
+  'base85.c',
+  'base91.c',
+  'bits.c',
+  'debruijn.c',
+  'hex.c',
+  'luhn.c',
+  'mutual_info.c',
+  'punycode.c',
+  'uleb128.c',
+  'utf16.c',
+  'utf32.c',
+  'utf8.c',
+  'vector.c',
+]
 rz_util_sources = rz_util_common_sources
+if use_odin
+  rz_util_sources += custom_target('rz_util_odin',
+    input: files(
+      'odin/abi.odin',
+      'odin/base16.odin',
+      'odin/base32.odin',
+      'odin/base36.odin',
+      'odin/base64.odin',
+      'odin/base85.odin',
+      'odin/base91.odin',
+      'odin/bits.odin',
+      'odin/debruijn.odin',
+      'odin/hex.odin',
+      'odin/leb128.odin',
+      'odin/luhn.odin',
+      'odin/mutual_info.odin',
+      'odin/punycode.odin',
+      'odin/utf16.odin',
+      'odin/utf32.odin',
+      'odin/utf8.odin',
+      'odin/vector.odin',
+    ),
+    output: 'rz_util_odin.o',
+    command: [
+      odin_exe, 'build', meson.current_source_dir() / 'odin',
+      odin_args,
+      '-out:@OUTPUT@',
+    ],
+  )
+else
+  rz_util_sources += rz_util_ported_sources
+endif
 
 # The RzNum tree-sitter evaluator. It needs the tree-sitter runtime and
 # the generated math grammar, so it is kept apart from the common
@@ -213,7 +250,7 @@ if meson.is_cross_build()
   # pulling in tree-sitter. sdb_gen does not evaluate expressions, so the
   # shim's degenerate "every expression is 0" behaviour is all the native
   # build ever needs (there is no longer a legacy calculator to fall back on).
-  rz_util_native_sources = rz_util_common_sources + ['big.c', 'big_decimal.c', 'num/native_shim.c']
+  rz_util_native_sources = rz_util_common_sources + rz_util_ported_sources + ['big.c', 'big_decimal.c', 'num/native_shim.c']
 
   rz_util_native = static_library('rz_util_native', rz_util_native_sources, libsdb_sources,
     include_directories: rz_util_native_includes,
