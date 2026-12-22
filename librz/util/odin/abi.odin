@@ -30,6 +30,7 @@ foreign libc {
 	abort :: proc() -> ! ---
 	strlen :: proc(s: cstring) -> c.size_t ---
 	snprintf :: proc(output: [^]u8, size: c.size_t, format: cstring, #c_vararg args: ..any) -> c.int ---
+	memcmp :: proc(a, b: rawptr, size: c.size_t) -> c.int ---
 	strstr :: proc(haystack, needle: cstring) -> cstring ---
 }
 

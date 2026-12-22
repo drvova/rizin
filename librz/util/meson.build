@@ -76,7 +76,6 @@ rz_util_common_sources = [
   'unicode.c',
   'unicode_blocks.c',
   'unum.c',
-  'vector.c',
   'version.c',
   'w32-sys.c',
   'x509.c',
@@ -107,6 +106,7 @@ rz_util_ported_sources = [
   'utf16.c',
   'utf32.c',
   'utf8.c',
+  'vector.c',
 ]
 rz_util_sources = rz_util_common_sources
 if use_odin
@@ -129,6 +129,7 @@ if use_odin
       'odin/utf16.odin',
       'odin/utf32.odin',
       'odin/utf8.odin',
+      'odin/vector.odin',
     ),
     output: 'rz_util_odin.o',
     command: [
