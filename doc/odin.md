@@ -27,6 +27,9 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | `base16.c`, `base32.c`, `base36.c`, `base64.c`, `base85.c`, `base91.c`, `bits.c`, `debruijn.c`, `hex.c`, `ht/ht_*.c`, `list.c`, `luhn.c`, `mutual_info.c`, `punycode.c`, `uleb128.c`, `utf16.c`, `utf32.c`, `utf8.c` (without the Windows-only functions), `vector.c` |
 
+This is about 10% of the C code in `rz_util`, and slightly less than 1% of the
+code in `librz` and `binrz`. No other library has been started.
+
 The C version of a ported module stays until `use_odin` can become the default
 on every supported platform. Until then, fix bugs in both versions.
 
