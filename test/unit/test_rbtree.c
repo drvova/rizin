@@ -140,6 +140,128 @@ bool test_rz_rbtree_bound_iterate() {
 	mu_end;
 }
 
+bool test_rz_rbtree_bound_iterate_equal(void) {
+#define KEYS   8
+#define EQUALS 20
+	RBNode *tree = NULL;
+	struct Node *x;
+	RBIter it;
+	for (int i = 0; i < KEYS * EQUALS; i++) {
+		x = make(i % KEYS * 2);
+		rz_rbtree_insert(&tree, x, &x->rb, cmp, NULL);
+	}
+	for (int i = -1; i <= KEYS * 2; i++) {
+		struct Node key = { .key = i };
+		int lower = 0, upper = 0;
+		rz_rbtree_foreach (tree, it, x, struct Node, rb) {
+			lower += x->key >= i;
+			upper += x->key <= i;
+		}
+
+		it = rz_rbtree_lower_bound_forward(tree, &key, cmp, NULL);
+		mu_assert_eq(it.len != 0, lower != 0, "lower_bound_forward has nodes");
+		if (it.len) {
+			mu_assert_ptreq(it.path[it.len - 1], rz_rbtree_lower_bound(tree, &key, cmp, NULL), "starts at lower_bound");
+		}
+		rz_rbtree_iter_while(it, x, struct Node, rb) {
+			mu_assert("not less", x->key >= i);
+			lower--;
+		}
+		mu_assert_eq(lower, 0, "lower_bound_forward yields all nodes");
+
+		it = rz_rbtree_upper_bound_backward(tree, &key, cmp, NULL);
+		mu_assert_eq(it.len != 0, upper != 0, "upper_bound_backward has nodes");
+		if (it.len) {
+			mu_assert_ptreq(it.path[it.len - 1], rz_rbtree_upper_bound(tree, &key, cmp, NULL), "starts at upper_bound");
+		}
+		rz_rbtree_iter_while_prev(it, x, struct Node, rb) {
+			mu_assert("not greater", x->key <= i);
+			upper--;
+		}
+		mu_assert_eq(upper, 0, "upper_bound_backward yields all nodes");
+	}
+	rz_rbtree_free(tree, freefn, NULL);
+	mu_end;
+#undef KEYS
+#undef EQUALS
+}
+
+// The C and Odin implementations and the macros in the header share this layout.
+bool test_rz_rbtree_layout(void) {
+	mu_assert_eq(rz_offsetof(RBNode, child), 0, "child");
+	mu_assert_eq(rz_offsetof(RBNode, red), 2 * sizeof(void *), "red");
+	mu_assert_eq(sizeof(RBNode), 3 * sizeof(void *), "size of RBNode");
+	mu_assert_eq(rz_offsetof(RBIter, len), 0, "len");
+	mu_assert_eq(rz_offsetof(RBIter, path), sizeof(void *), "path");
+	mu_assert_eq(sizeof(RBIter), (RZ_RBTREE_MAX_HEIGHT + 1) * sizeof(void *), "size of RBIter");
+	mu_assert_eq(rz_offsetof(RContRBNode, node), 0, "node");
+	mu_assert_eq(rz_offsetof(RContRBNode, data), 3 * sizeof(void *), "data");
+	mu_assert_eq(sizeof(RContRBNode), 4 * sizeof(void *), "size of RContRBNode");
+	mu_assert_eq(rz_offsetof(RContRBTree, root), 0, "root");
+	mu_assert_eq(rz_offsetof(RContRBTree, free), sizeof(void *), "free");
+	mu_assert_eq(sizeof(RContRBTree), 2 * sizeof(void *), "size of RContRBTree");
+	mu_end;
+}
+
+static int count_nodes(RBNode *x) {
+	return x ? 1 + count_nodes(x->child[0]) + count_nodes(x->child[1]) : 0;
+}
+
+// A tree which is not a valid red-black tree must neither overflow the path nor lose nodes.
+bool test_rz_rbtree_delete_too_deep(void) {
+#define DEPTH 99
+	// Each rotation adds two nodes to the path. The limit is hit at both of them,
+	// because the variants without a rotation at the first node start with a single one.
+	for (int variant = 0; variant < 4; variant++) {
+		const bool rotate_first = variant & 1;
+		const bool has_key = variant & 2;
+		struct Node chain[DEPTH] = { 0 }, left[DEPTH] = { 0 }, leaf[DEPTH] = { 0 };
+		for (int i = 0; i < DEPTH; i++) {
+			chain[i].key = 3 * i + 2;
+			left[i].key = 3 * i + 1;
+			leaf[i].key = 3 * i;
+			chain[i].rb.child[0] = &left[i].rb;
+			if (i < DEPTH - 1) {
+				chain[i].rb.child[1] = &chain[i + 1].rb;
+			}
+			if (i || rotate_first) {
+				left[i].rb.child[0] = &leaf[i].rb;
+				leaf[i].rb.red = true;
+			}
+		}
+		// The node which replaces the deleted one is at the end of the chain.
+		struct Node top = { .key = DEPTH * 3, .rb = { .child = { &chain[0].rb, NULL } } };
+		RBNode *tree = has_key ? &top.rb : &chain[0].rb;
+		int nodes = count_nodes(tree);
+		struct Node key = { .key = DEPTH * 3 };
+		mu_assert_false(rz_rbtree_delete(&tree, &key, cmp, NULL, NULL, NULL), "delete");
+		mu_assert_eq(count_nodes(tree), nodes, "no node lost");
+	}
+	mu_end;
+#undef DEPTH
+}
+
+bool test_rz_rbtree_update_sum(void) {
+#define N 100
+	RBNode *tree = NULL;
+	struct Node *nodes[N];
+	for (int i = 0; i < N; i++) {
+		nodes[i] = make(i);
+		rz_rbtree_aug_insert(&tree, nodes[i], &nodes[i]->rb, cmp, NULL, size);
+	}
+	for (int i = 0; i < N; i++) {
+		nodes[i]->size = -1;
+		mu_assert_true(rz_rbtree_aug_update_sum(tree, nodes[i], &nodes[i]->rb, cmp, NULL, size), "updated");
+		mu_assert("sum", check(tree));
+	}
+	struct Node other = { .key = N / 2 };
+	mu_assert_false(rz_rbtree_aug_update_sum(tree, &other, &other.rb, cmp, NULL, size), "not in the tree");
+	mu_assert_false(rz_rbtree_aug_update_sum(NULL, &other, &other.rb, cmp, NULL, size), "empty tree");
+	rz_rbtree_free(tree, freefn, NULL);
+	mu_end;
+#undef N
+}
+
 bool test_rz_rbtree_bound() {
 	struct Node key = { 0 };
 	RBNode *tree = NULL;
@@ -305,6 +427,10 @@ bool test_rz_rbtree_traverse(void) {
 int all_tests() {
 	mu_run_test(test_rz_rbtree_bound);
 	mu_run_test(test_rz_rbtree_bound_iterate);
+	mu_run_test(test_rz_rbtree_bound_iterate_equal);
+	mu_run_test(test_rz_rbtree_layout);
+	mu_run_test(test_rz_rbtree_delete_too_deep);
+	mu_run_test(test_rz_rbtree_update_sum);
 	mu_run_test(test_rz_rbtree_insert_delete);
 	mu_run_test(test_rz_rbtree_traverse);
 	mu_run_test(test_rz_rbtree_augmented_insert_delete);

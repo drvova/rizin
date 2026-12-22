@@ -171,8 +171,6 @@ RZ_API bool rz_interval_tree_resize(RzIntervalTree *tree, RzIntervalNode *node, 
 	return true;
 }
 
-// This must always return the topmost node that matches start!
-// Otherwise rz_interval_tree_first_at will break!!!
 RZ_API RzIntervalNode *rz_interval_tree_node_at(RzIntervalTree *tree, ut64 start) {
 	RzIntervalNode *node = tree->root;
 	while (node) {
@@ -189,24 +187,18 @@ RZ_API RzIntervalNode *rz_interval_tree_node_at(RzIntervalTree *tree, ut64 start
 
 RZ_API RBIter rz_interval_tree_first_at(RzIntervalTree *tree, ut64 start) {
 	RBIter it = { 0 };
-
-	// Find the topmost node matching start so we have a sub-tree with all entries that we want to find.
-	RzIntervalNode *top_intervalnode = rz_interval_tree_node_at(tree, start);
-	if (!top_intervalnode) {
-		return it;
-	}
-
-	// If there are more nodes with the same key, they can be in both children.
-	RBNode *node = &top_intervalnode->node;
+	RzIntervalNode *node = tree->root;
 	while (node) {
-		if (start <= unwrap(node)->start) {
-			it.path[it.len++] = node;
-			node = node->child[0];
+		if (start <= node->start) {
+			it.path[it.len++] = &node->node;
+			node = unwrap(node->node.child[0]);
 		} else {
-			node = node->child[1];
+			node = unwrap(node->node.child[1]);
 		}
 	}
-
+	if (rz_rbtree_iter_has(&it) && rz_rbtree_iter_get(&it, RzIntervalNode, node)->start != start) {
+		it.len = 0;
+	}
 	return it;
 }
 
