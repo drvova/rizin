@@ -8,23 +8,49 @@
 typedef struct struct_yaml_printer_t {
 	RzStrBuf sb;
 	size_t depth;
-	bool first;
+	size_t skipped; ///< Number of open structures which exceed the max depth.
+	bool too_deep; ///< The max depth was exceeded, so the output is incomplete.
+	bool first; ///< Nothing follows the `-` of the innermost array element yet.
 	ut8 stack[STRUCT_YAML_MAX_DEPTH];
 	char pad[STRUCT_YAML_MAX_PAD_LEN];
 } StructYamlPrinter;
 
-#define builder_yaml_is_array(y)  (y->stack[y->depth - 1] == RZ_STRUCTURED_DATA_BLOCK_ARRAY)
-#define builder_yaml_was_array(y) (y->depth > 2 && y->stack[y->depth - 2] == RZ_STRUCTURED_DATA_BLOCK_ARRAY)
-#define builder_yaml_add_padding(y) \
-	do { \
-		if (y->depth > 1) { \
-			size_t n = (y->depth - 1) << 1; \
-			if (n > sizeof(y->pad)) { \
-				n = sizeof(y->pad); \
-			} \
-			rz_strbuf_append_n(&y->sb, y->pad, n); \
-		} \
-	} while (0)
+static inline bool builder_yaml_is_array(const StructYamlPrinter *yaml) {
+	return yaml->stack[yaml->depth - 1] == RZ_STRUCTURED_DATA_BLOCK_ARRAY;
+}
+
+static inline bool builder_yaml_was_array(const StructYamlPrinter *yaml) {
+	return yaml->depth > 1 && yaml->stack[yaml->depth - 2] == RZ_STRUCTURED_DATA_BLOCK_ARRAY;
+}
+
+static void builder_yaml_add_padding(StructYamlPrinter *yaml) {
+	rz_strbuf_append_n(&yaml->sb, yaml->pad, (yaml->depth - 1) << 1);
+}
+
+/**
+ * \brief Start a key or an array element.
+ *
+ * The first one of a structure in an array is on the same line as the `-` of
+ * the structure.
+ */
+static void builder_yaml_begin_entry(StructYamlPrinter *yaml) {
+	if (yaml->first && builder_yaml_was_array(yaml)) {
+		rz_strbuf_append(&yaml->sb, " ");
+	} else {
+		builder_yaml_add_padding(yaml);
+	}
+	yaml->first = false;
+}
+
+/**
+ * \brief Start a value, which continues the line of its key or of its `-`.
+ */
+static void builder_yaml_begin_value(StructYamlPrinter *yaml) {
+	if (builder_yaml_is_array(yaml)) {
+		builder_yaml_begin_entry(yaml);
+		rz_strbuf_append(&yaml->sb, "-");
+	}
+}
 
 static void builder_yaml_init_printer(StructYamlPrinter *yaml) {
 	memset(yaml, 0, sizeof(StructYamlPrinter));
@@ -33,23 +59,33 @@ static void builder_yaml_init_printer(StructYamlPrinter *yaml) {
 }
 
 static char *builder_yaml_fini_printer(StructYamlPrinter *yaml) {
+	if (yaml->too_deep) {
+		rz_strbuf_fini(&yaml->sb);
+		return NULL;
+	}
 	return rz_strbuf_drain_nofree(&yaml->sb);
 }
 
 static void builder_yaml_new_struct(RZ_NULLABLE void *user, RzStructuredDataBlock block, size_t n_elems) {
 	StructYamlPrinter *yaml = (StructYamlPrinter *)user;
 
+	if (yaml->depth >= STRUCT_YAML_MAX_DEPTH) {
+		if (!yaml->too_deep) {
+			RZ_LOG_ERROR("yaml: maximum depth of %d exceeded\n", STRUCT_YAML_MAX_DEPTH);
+		}
+		yaml->too_deep = true;
+		yaml->skipped++;
+		return;
+	}
+
 	if (yaml->depth > 0) {
+		builder_yaml_begin_value(yaml);
 		if (n_elems < 1) {
 			rz_strbuf_append(&yaml->sb, block == RZ_STRUCTURED_DATA_BLOCK_ARRAY ? " []\n" : " {}\n");
-			yaml->first = false;
 		} else if (builder_yaml_is_array(yaml)) {
-			builder_yaml_add_padding(yaml);
-			rz_strbuf_append(&yaml->sb, "-");
 			yaml->first = true;
 		} else {
 			rz_strbuf_append(&yaml->sb, "\n");
-			yaml->first = true;
 		}
 	}
 	yaml->depth++;
@@ -58,51 +94,36 @@ static void builder_yaml_new_struct(RZ_NULLABLE void *user, RzStructuredDataBloc
 
 static void builder_yaml_end_struct(RZ_NULLABLE void *user) {
 	StructYamlPrinter *yaml = (StructYamlPrinter *)user;
+	if (yaml->skipped > 0) {
+		yaml->skipped--;
+		return;
+	}
 	yaml->depth--;
 }
 
 static void builder_yaml_key(RZ_NULLABLE void *user, RZ_NONNULL const char *key) {
 	StructYamlPrinter *yaml = (StructYamlPrinter *)user;
 
-	if (yaml->first && builder_yaml_was_array(yaml)) {
-		rz_strbuf_appendf(&yaml->sb, " %s:", key);
-	} else {
-		builder_yaml_add_padding(yaml);
-		rz_strbuf_appendf(&yaml->sb, "%s:", key);
-	}
-	yaml->first = false;
+	builder_yaml_begin_entry(yaml);
+	rz_strbuf_appendf(&yaml->sb, "%s:", key);
 }
 
 static void builder_yaml_val_unsigned(RZ_NULLABLE void *user, ut64 n, bool hex) {
 	StructYamlPrinter *yaml = (StructYamlPrinter *)user;
 
-	if (builder_yaml_is_array(yaml)) {
-		builder_yaml_add_padding(yaml);
-		if (hex) {
-			rz_strbuf_appendf(&yaml->sb, "- 0x%" PFMT64x "\n", n);
-		} else {
-			rz_strbuf_appendf(&yaml->sb, "- %" PFMT64u "\n", n);
-		}
+	builder_yaml_begin_value(yaml);
+	if (hex) {
+		rz_strbuf_appendf(&yaml->sb, " 0x%" PFMT64x "\n", n);
 	} else {
-		if (hex) {
-			rz_strbuf_appendf(&yaml->sb, " 0x%" PFMT64x "\n", n);
-		} else {
-			rz_strbuf_appendf(&yaml->sb, " %" PFMT64u "\n", n);
-		}
+		rz_strbuf_appendf(&yaml->sb, " %" PFMT64u "\n", n);
 	}
-	yaml->first = false;
 }
 
 static void builder_yaml_val_signed(RZ_NULLABLE void *user, st64 n) {
 	StructYamlPrinter *yaml = (StructYamlPrinter *)user;
 
-	if (builder_yaml_is_array(yaml)) {
-		builder_yaml_add_padding(yaml);
-		rz_strbuf_appendf(&yaml->sb, "- %" PFMT64d "\n", n);
-	} else {
-		rz_strbuf_appendf(&yaml->sb, " %" PFMT64d "\n", n);
-	}
-	yaml->first = false;
+	builder_yaml_begin_value(yaml);
+	rz_strbuf_appendf(&yaml->sb, " %" PFMT64d "\n", n);
 }
 
 /**
@@ -116,13 +137,8 @@ static void builder_yaml_val_float_str(StructYamlPrinter *yaml, double d, const 
 	} else if (isinf(d)) {
 		num = d < 0 ? "-.inf" : ".inf";
 	}
-	if (builder_yaml_is_array(yaml)) {
-		builder_yaml_add_padding(yaml);
-		rz_strbuf_appendf(&yaml->sb, "- %s\n", num);
-	} else {
-		rz_strbuf_appendf(&yaml->sb, " %s\n", num);
-	}
-	yaml->first = false;
+	builder_yaml_begin_value(yaml);
+	rz_strbuf_appendf(&yaml->sb, " %s\n", num);
 }
 
 static void builder_yaml_val_double(RZ_NULLABLE void *user, double d) {
@@ -136,34 +152,21 @@ static void builder_yaml_val_float(RZ_NULLABLE void *user, float f) {
 }
 
 static void builder_yaml_val_bool(RZ_NULLABLE void *user, bool b) {
-	const char *s = b ? "true" : "false";
 	StructYamlPrinter *yaml = (StructYamlPrinter *)user;
 
-	if (builder_yaml_is_array(yaml)) {
-		builder_yaml_add_padding(yaml);
-		rz_strbuf_appendf(&yaml->sb, "- %s\n", s);
-	} else {
-		rz_strbuf_appendf(&yaml->sb, " %s\n", s);
-	}
-	yaml->first = false;
+	builder_yaml_begin_value(yaml);
+	rz_strbuf_append(&yaml->sb, b ? " true\n" : " false\n");
 }
 
 static bool builder_yaml_val_string_is_multiline(const char *s) {
 	const char *current = strchr(s, '\n');
-	if (!current || !current[1]) {
-		// there is no new line or is at the end of the line.
-		return false;
-	}
-	return rz_str_trim_head_ro(current) != NULL;
+	// a block scalar loses blank lines at its end, so there must be more than that.
+	return current && *rz_str_trim_head_ro(current);
 }
 
 static void builder_yaml_val_string_multiline(StructYamlPrinter *yaml, const char *s) {
-	if (builder_yaml_is_array(yaml)) {
-		builder_yaml_add_padding(yaml);
-		rz_strbuf_append(&yaml->sb, "- |\n");
-	} else {
-		rz_strbuf_append(&yaml->sb, " |\n");
-	}
+	builder_yaml_begin_value(yaml);
+	rz_strbuf_append(&yaml->sb, " |\n");
 
 	do {
 		builder_yaml_add_padding(yaml);
@@ -178,19 +181,13 @@ static void builder_yaml_val_string_multiline(StructYamlPrinter *yaml, const cha
 		rz_strbuf_append_n(&yaml->sb, s, newline - s);
 		s = newline;
 	} while (*s);
-	yaml->first = false;
 }
 
 static void builder_yaml_val_string_singleline(StructYamlPrinter *yaml, const char *s) {
 	char *escaped = rz_str_escape_utf8_for_json(s, -1);
 
-	if (builder_yaml_is_array(yaml)) {
-		builder_yaml_add_padding(yaml);
-		rz_strbuf_appendf(&yaml->sb, "- \"%s\"\n", escaped);
-	} else {
-		rz_strbuf_appendf(&yaml->sb, " \"%s\"\n", escaped);
-	}
-	yaml->first = false;
+	builder_yaml_begin_value(yaml);
+	rz_strbuf_appendf(&yaml->sb, " \"%s\"\n", escaped);
 
 	free(escaped);
 }
@@ -208,13 +205,8 @@ static void builder_yaml_val_string(RZ_NULLABLE void *user, RZ_NONNULL const cha
 static void builder_yaml_val_null(RZ_NULLABLE void *user) {
 	StructYamlPrinter *yaml = (StructYamlPrinter *)user;
 
-	if (builder_yaml_is_array(yaml)) {
-		builder_yaml_add_padding(yaml);
-		rz_strbuf_append(&yaml->sb, "- null\n");
-	} else {
-		rz_strbuf_append(&yaml->sb, " null\n");
-	}
-	yaml->first = false;
+	builder_yaml_begin_value(yaml);
+	rz_strbuf_append(&yaml->sb, " null\n");
 }
 
 static const RzStructuredDataIterator builder_yaml_iterator = {
