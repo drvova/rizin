@@ -107,6 +107,86 @@ RZ_API bool rz_hex_to_byte(ut8 *val, ut8 c) {
 	return 0;
 }
 
+/**
+ * \brief Returns the first character after the comment at the start of \p code.
+ *
+ * Returns \p code if it does not start with a comment.
+ */
+typedef const char *(*SkipComment)(const char *code);
+
+static const char *skip_comment_py(const char *code) {
+	return *code == '#' ? code + strcspn(code, "\n") : code;
+}
+
+static const char *skip_comment_c(const char *code) {
+	if (!strncmp(code, "/*", 2)) {
+		const char *end = strstr(code, "*/");
+		if (!end) {
+			RZ_LOG_ERROR("hex: missing closing comment\n");
+			return code + strlen(code);
+		}
+		return end + 2;
+	} else if (!strncmp(code, "//", 2)) {
+		return code + strcspn(code, "\n");
+	}
+	return code;
+}
+
+/**
+ * \brief Finds the first of \p chars or the end of \p code, ignoring comments.
+ */
+static const char *find_outside_comments(const char *code, const char *chars, SkipComment skip_comment) {
+	while (*code && !strchr(chars, *code)) {
+		const char *next = skip_comment(code);
+		code = next == code ? code + 1 : next;
+	}
+	return code;
+}
+
+static const char *skip_blank(const char *code, SkipComment skip_comment) {
+	const char *next;
+	while ((next = skip_comment(code + strspn(code, " \t\r\n"))) != code) {
+		code = next;
+	}
+	return code;
+}
+
+/**
+ * \brief Finds the start of the next string after the one ending at \p code.
+ */
+static const char *next_string(const char *code) {
+	return *code ? strchr(code + 1, '"') : NULL;
+}
+
+/**
+ * \brief Writes the numbers of the array at \p code to \p out as hex.
+ *
+ * Elements which do not start with a digit are ignored.
+ *
+ * \param code The array, starting with its opening bracket.
+ * \param close The closing bracket.
+ */
+static char *hex_from_array(char *out, const char *code, char close, SkipComment skip_comment) {
+	const char separators[] = { ',', close, '\0' };
+	do {
+		code = skip_blank(code + 1, skip_comment);
+		if (IS_DIGIT(*code)) {
+			const char *end = code;
+			while (*end && !strchr(separators, *end) && skip_comment(end) == end) {
+				end++;
+			}
+			char *word = rz_str_ndup(code, end - code);
+			ut8 n = (ut8)rz_num_math(NULL, word);
+			free(word);
+			*out++ = hextochr[n >> 4];
+			*out++ = hextochr[n & 0xf];
+			code = end;
+		}
+		code = find_outside_comments(code, separators, skip_comment);
+	} while (*code == ',');
+	return out;
+}
+
 RZ_API char *rz_hex_from_py_str(char *out, const char *code) {
 	if (!strncmp(code, "'''", 3)) {
 		const char *s = code + 2;
@@ -115,56 +195,18 @@ RZ_API char *rz_hex_from_py_str(char *out, const char *code) {
 	return rz_hex_from_c_str(out, &code);
 }
 
-static const char *skip_comment_py(const char *code) {
-	if (*code != '#') {
-		return code;
-	}
-	const char *end = (const char *)strchr(code, '\n');
-	if (end) {
-		code = end;
-	}
-	return code + 1;
-}
-
 RZ_API char *rz_hex_from_py_array(char *out, const char *code) {
-	const char abc[] = "0123456789abcdef";
 	if (*code != '[' || !strchr(code, ']')) {
 		return NULL;
 	}
-	code++;
-	for (; *code; code++) {
-		const char *comma = (const char *)strchr(code, ',');
-		if (!comma) {
-			comma = (const char *)strchr(code, ']');
-		}
-		if (!comma) {
-			break;
-		}
-		char *_word = rz_str_ndup(code, comma - code);
-		const char *word = _word;
-		while (*word == ' ' || *word == '\t' || *word == '\n') {
-			word++;
-			word = skip_comment_py(word);
-		}
-		if (IS_DIGIT(*word)) {
-			ut8 n = (ut8)rz_num_math(NULL, word);
-			*out++ = abc[(n >> 4) & 0xf];
-			*out++ = abc[n & 0xf];
-		}
-		free(_word);
-		code = comma;
-		if (*code == ']') {
-			break;
-		}
-	}
-	return out;
+	return hex_from_array(out, code, ']', skip_comment_py);
 }
 
 RZ_API char *rz_hex_from_py(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = malloc(strlen(code) * 3);
+	char *const ret = malloc(strlen(code) * 2 + 1);
 	if (!ret) {
 		return NULL;
 	}
@@ -174,9 +216,7 @@ RZ_API char *rz_hex_from_py(const char *code) {
 	if (tmp_code) {
 		code = tmp_code;
 	}
-	for (; *code && *code != '[' && *code != '\'' && *code != '"'; code++) {
-		code = skip_comment_py(code);
-	}
+	code = find_outside_comments(code, "['\"", skip_comment_py);
 	if (*code == '[') {
 		out = rz_hex_from_py_array(out, code);
 	} else if (*code == '"' || *code == '\'') {
@@ -190,8 +230,15 @@ RZ_API char *rz_hex_from_py(const char *code) {
 	return ret;
 }
 
+/**
+ * \brief Writes the quoted string at \p code to \p out as hex.
+ *
+ * \param out Buffer with space for two characters per input character.
+ * \param code Is set to the closing quote, or to the terminating NUL if there is none.
+ * \return The end of the output, which is not NUL-terminated, or NULL if there
+ *         is no string or it has an unsupported escape sequence.
+ */
 RZ_API char *rz_hex_from_c_str(char *out, const char **code) {
-	const char abc[] = "0123456789abcdefABCDEF";
 	const char *iter = *code;
 	if (*iter != '\'' && *iter != '"') {
 		return NULL;
@@ -216,86 +263,40 @@ RZ_API char *rz_hex_from_c_str(char *out, const char **code) {
 				break;
 			case 'x': {
 				ut8 c1 = iter[1];
-				ut8 c2 = iter[2];
-				iter += 2;
-				if (c1 == '\0' || c2 == '\0') {
-					return NULL;
-				} else if (strchr(abc, c1) && strchr(abc, c2)) {
-					*out++ = tolower(c1);
-					*out++ = tolower(c2);
-				} else {
+				ut8 c2 = c1 ? iter[2] : '\0';
+				if (!IS_HEXCHAR(c1) || !IS_HEXCHAR(c2)) {
 					return NULL;
 				}
+				iter += 2;
+				*out++ = tolower(c1);
+				*out++ = tolower(c2);
 				break;
 			}
 			default:
-				if (iter[0] == end_char) {
-					ut8 x = *iter;
-					*out++ = abc[x >> 4];
-					*out++ = abc[x & 0xf];
+				if (*iter != end_char) {
+					return NULL;
 				}
-				return NULL;
+				*out++ = hextochr[end_char >> 4];
+				*out++ = hextochr[end_char & 0xf];
 			}
 		} else {
 			ut8 x = *iter;
-			*out++ = abc[x >> 4];
-			*out++ = abc[x & 0xf];
+			*out++ = hextochr[x >> 4];
+			*out++ = hextochr[x & 0xf];
 		}
 	}
 	*code = iter;
 	return out;
 }
 
-const char *skip_comment_c(const char *code) {
-	if (!strncmp(code, "/*", 2)) {
-		const char *end = (const char *)strstr(code, "*/");
-		if (end) {
-			code = end + 2;
-		} else {
-			RZ_LOG_ERROR("hex: missing closing comment\n");
-		}
-	} else if (!strncmp(code, "//", 2)) {
-		const char *end = (const char *)strchr(code, '\n');
-		if (end) {
-			code = end + 2;
-		}
-	}
-	return code;
-}
-
 RZ_API char *rz_hex_from_c_array(char *out, const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	const char abc[] = "0123456789abcdef";
 	if (*code != '{' || !strchr(code, '}')) {
 		return NULL;
 	}
-	code++;
-	for (; *code; code++) {
-		const char *comma = (const char *)strchr(code, ',');
-		if (!comma) {
-			comma = (const char *)strchr(code, '}');
-		}
-		char *_word = rz_str_ndup(code, comma - code);
-		const char *word = _word;
-		word = skip_comment_c(word);
-		while (*word == ' ' || *word == '\t' || *word == '\n') {
-			word++;
-			word = skip_comment_c(word);
-		}
-		if (IS_DIGIT(*word)) {
-			ut8 n = (ut8)rz_num_math(NULL, word);
-			*out++ = abc[(n >> 4) & 0xf];
-			*out++ = abc[n & 0xf];
-		}
-		free(_word);
-		code = comma;
-		if (code && *code == '}') {
-			break;
-		}
-	}
-	return out;
+	return hex_from_array(out, code, '}', skip_comment_c);
 }
 
 /* convert:
@@ -307,7 +308,7 @@ RZ_API char *rz_hex_from_c(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = malloc(strlen(code) * 3);
+	char *const ret = malloc(strlen(code) * 2 + 1);
 	if (!ret) {
 		return NULL;
 	}
@@ -317,9 +318,7 @@ RZ_API char *rz_hex_from_c(const char *code) {
 	if (tmp_code) {
 		code = tmp_code;
 	}
-	for (; *code != '\0' && *code != '{' && *code != '"'; code++) {
-		code = skip_comment_c(code);
-	}
+	code = find_outside_comments(code, "{\"", skip_comment_c);
 	if (*code == '{') {
 		out = rz_hex_from_c_array(out, code);
 	} else if (*code == '"') {
@@ -331,8 +330,8 @@ RZ_API char *rz_hex_from_c(const char *code) {
 			if (!out) {
 				break;
 			}
-			s1 = (const char *)strchr(code + 1, '"');
-			s2 = (const char *)strchr(code + 1, ';');
+			s1 = next_string(code);
+			s2 = strchr(code, ';');
 		} while (s1 && s2 && (s1 <= s2));
 	}
 	if (!out) {
@@ -353,23 +352,17 @@ RZ_API char *rz_hex_no_code(const char *code) {
 	if (!code) {
 		return NULL;
 	}
-	char *const ret = calloc(1, strlen(code) * 3);
+	char *const ret = calloc(1, strlen(code) * 2 + 1);
 	if (!ret) {
 		return NULL;
 	}
-	*ret = '\0';
-	char *out = ret;
-	out = rz_hex_from_c_str(out, &code);
-	code = (const char *)strchr(code + 1, '"');
+	char *out = rz_hex_from_c_str(ret, &code);
 	if (!out) {
 		free(ret);
 		return NULL;
 	}
-	*out = '\0';
-	while (out && code) {
-		*out = '\0';
+	while (out && (code = next_string(code))) {
 		out = rz_hex_from_c_str(out, &code);
-		code = (const char *)strchr(code + 1, '"');
 	}
 	return ret;
 }
@@ -447,31 +440,27 @@ RZ_API int rz_hex_bin2str(const ut8 *in, int len, char *out) {
  * \return char* The signed integer as hex string.
  */
 RZ_API void rz_hex_ut2st_str(const ut32 in, RZ_INOUT char *out, const int len) {
-	char tmp[12];
-	if (len < sizeof(tmp)) {
+	if (len < (int)sizeof("-0xffffffff")) {
 		RZ_LOG_FATAL("Output buffer too small for negative 32bit value.\n");
+		return;
 	}
-	snprintf(tmp, sizeof(tmp), "-0x%" PFMT32x, ~in + 1);
-	memcpy(out, tmp, sizeof(tmp));
-	return;
+	snprintf(out, len, "-0x%" PFMT32x, ~in + 1);
 }
 
+/**
+ * \brief Same as rz_hex_bin2str(), but allocates the output.
+ *
+ * \return The string, to be freed by the caller, or NULL if \p len is negative.
+ */
 RZ_API char *rz_hex_bin2strdup(const ut8 *in, int len) {
-	int i, idx;
-	char *out;
-
-	if ((len + 1) * 2 < len) {
+	if (len < 0) {
 		return NULL;
 	}
-	out = malloc((len + 1) * 2);
+	char *out = malloc((size_t)len * 2 + 1);
 	if (!out) {
 		return NULL;
 	}
-	for (i = idx = 0; i < len; i++, idx += 2) {
-		out[idx] = hextochr[in[i] >> 4];
-		out[idx + 1] = hextochr[in[i] & 0xf];
-	}
-	out[idx] = 0;
+	rz_hex_bin2str(in, len, out);
 	return out;
 }
 
@@ -645,49 +634,34 @@ RZ_API size_t rz_hex_str2bin_mask(RZ_NONNULL const char *in, RZ_NONNULL RZ_OUT u
 		return 0;
 	}
 
-	char *in_cpy = strdup(in);
-	for (size_t i = 0; in_cpy[i]; ++i) {
-		if (in_cpy[i] == '.') {
-			in_cpy[i] = '0';
+	char *nibbles = strdup(in);
+	if (!nibbles) {
+		return 0;
+	}
+	for (size_t i = 0; in[i]; i++) {
+		if (in[i] == '.') {
+			nibbles[i] = '0';
 		}
 	}
+	int size = lsb_extend ? rz_hex_str2bin(nibbles, out) : rz_hex_str2bin_msb(nibbles, out);
 
-	int bytes_copied;
-	if (lsb_extend) {
-		bytes_copied = rz_hex_str2bin(in_cpy, out);
-	} else {
-		bytes_copied = rz_hex_str2bin_msb(in_cpy, out);
-	}
-	size_t ret = bytes_copied < 0 ? -bytes_copied : bytes_copied;
-
-	if (!mask) {
-		free(in_cpy);
-		return ret;
-	}
-	bool odd_nibbles = bytes_copied < 0;
-	for (size_t i = 0; i < ret; ++i) {
-		int low_offset = (i * 2);
-		int high_offset = (i * 2) + 1;
-		char low_digit;
-		char high_digit;
-		if (odd_nibbles && (i == 0 || i == (ret - 1))) {
-			low_digit = (i == 0 && !lsb_extend) ? '.' : in[low_offset];
-			high_digit = (i == ret - 1) && lsb_extend ? '.' : in[high_offset - 1];
+	if (mask) {
+		// Convert the mask in the same way as the data, so that they are aligned
+		// whatever the prefix, whitespace or number of nibbles is.
+		for (size_t i = 0; in[i]; i++) {
+			bool prefix = in[i] == '0' && in[i + 1] == 'x';
+			if (IS_HEXCHAR(in[i]) && !prefix) {
+				nibbles[i] = 'f';
+			}
+		}
+		if (lsb_extend) {
+			rz_hex_str2bin(nibbles, mask);
 		} else {
-			low_digit = in[low_offset];
-			high_digit = in[high_offset];
-		}
-
-		mask[i] = 0x00;
-		if (low_digit != '.') {
-			mask[i] |= 0xf0;
-		}
-		if (high_digit != '.') {
-			mask[i] |= 0x0f;
+			rz_hex_str2bin_msb(nibbles, mask);
 		}
 	}
-	free(in_cpy);
-	return ret;
+	free(nibbles);
+	return RZ_ABS(size);
 }
 
 RZ_API st64 rz_hex_bin_truncate(ut64 in, int n) {

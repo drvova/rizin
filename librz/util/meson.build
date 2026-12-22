@@ -75,6 +75,7 @@ rz_util_common_sources = [
   'tree.c',
   'trie.c',
   'unicode.c',
+  'unicode_blocks.c',
   'unum.c',
   'utf8.c',
   'vector.c',
