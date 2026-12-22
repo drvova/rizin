@@ -30,10 +30,35 @@ foreign libc {
 	abort :: proc() -> ! ---
 	strlen :: proc(s: cstring) -> c.size_t ---
 	snprintf :: proc(output: [^]u8, size: c.size_t, format: cstring, #c_vararg args: ..any) -> c.int ---
+	vsnprintf :: proc(output: [^]u8, size: c.size_t, format: cstring, arguments: Va_List_Argument) -> c.int ---
 	memcmp :: proc(a, b: rawptr, size: c.size_t) -> c.int ---
 	memset :: proc(destination: rawptr, value: c.int, size: c.size_t) -> rawptr ---
 	strcmp :: proc(a, b: cstring) -> c.int ---
 	strstr :: proc(haystack, needle: cstring) -> cstring ---
+}
+
+// The type of a C parameter which is declared as va_list. It is an array in the
+// System V ABI for x86-64, which decays to a pointer, and a value elsewhere.
+when ODIN_ARCH == .amd64 {
+	Va_List_Argument :: ^c.va_list
+} else {
+	Va_List_Argument :: c.va_list
+}
+
+va_list_argument :: #force_inline proc "contextless" (list: ^c.va_list) -> Va_List_Argument {
+	when ODIN_ARCH == .amd64 {
+		return list
+	} else {
+		return list^
+	}
+}
+
+va_list_pointer :: #force_inline proc "contextless" (argument: ^Va_List_Argument) -> ^c.va_list {
+	when ODIN_ARCH == .amd64 {
+		return argument^
+	} else {
+		return argument
+	}
 }
 
 // Mirrors RzCodePoint in rz_unicode.h.
@@ -60,10 +85,6 @@ foreign {
 	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
 	rz_str_dup :: proc(source: cstring) -> cstring ---
 	rz_str_ndup :: proc(source: [^]u8, length: int) -> cstring ---
-	rz_strbuf_new :: proc(source: cstring) -> rawptr ---
-	rz_strbuf_length :: proc(buffer: rawptr) -> c.size_t ---
-	rz_strbuf_append :: proc(buffer: rawptr, source: cstring) -> c.bool ---
-	rz_strbuf_drain :: proc(buffer: rawptr) -> cstring ---
 	rz_iterator_init :: proc(next: Iterator_Next, free, free_user: proc "c" (rawptr), user: rawptr, iterator: ^Iterator) -> c.bool ---
 	rz_iterator_next :: proc(iterator: ^Iterator) -> rawptr ---
 	rz_str_ansi_len :: proc(source: cstring) -> c.size_t ---
