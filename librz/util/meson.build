@@ -13,7 +13,6 @@ rz_util_common_sources = [
   'buf.c',
   'chmod.c',
   'compression.c',
-  'debruijn.c',
   'ebcdic.c',
   'event.c',
   'file.c',
@@ -34,7 +33,6 @@ rz_util_common_sources = [
   'lib.c',
   'list.c',
   'log.c',
-  'luhn.c',
   'math.c',
   'mutual_info.c',
   'mem.c',
@@ -80,12 +78,9 @@ rz_util_common_sources = [
   'tree.c',
   'trie.c',
   'base16.c',
-  'base32.c',
   'base36.c',
   'base64.c',
   'base85.c',
-  'base91.c',
-  'uleb128.c',
   'unicode.c',
   'unum.c',
   'utf16.c',
@@ -103,7 +98,36 @@ rz_util_common_sources = [
   'ht/ht_ss.c',
   'ht/ht_su.c',
 ]
+# C sources that have an Odin implementation in odin/. Exactly one of the two is
+# built into the library.
+rz_util_ported_sources = [
+  'base32.c',
+  'base91.c',
+  'debruijn.c',
+  'luhn.c',
+  'uleb128.c',
+]
 rz_util_sources = rz_util_common_sources
+if use_odin
+  rz_util_sources += custom_target('rz_util_odin',
+    input: files(
+      'odin/abi.odin',
+      'odin/base32.odin',
+      'odin/base91.odin',
+      'odin/debruijn.odin',
+      'odin/leb128.odin',
+      'odin/luhn.odin',
+    ),
+    output: 'rz_util_odin.o',
+    command: [
+      odin_exe, 'build', meson.current_source_dir() / 'odin',
+      odin_args,
+      '-out:@OUTPUT@',
+    ],
+  )
+else
+  rz_util_sources += rz_util_ported_sources
+endif
 
 # The RzNum tree-sitter evaluator. It needs the tree-sitter runtime and
 # the generated math grammar, so it is kept apart from the common
@@ -213,7 +237,7 @@ if meson.is_cross_build()
   # pulling in tree-sitter. sdb_gen does not evaluate expressions, so the
   # shim's degenerate "every expression is 0" behaviour is all the native
   # build ever needs (there is no longer a legacy calculator to fall back on).
-  rz_util_native_sources = rz_util_common_sources + ['big.c', 'big_decimal.c', 'num/native_shim.c']
+  rz_util_native_sources = rz_util_common_sources + rz_util_ported_sources + ['big.c', 'big_decimal.c', 'num/native_shim.c']
 
   rz_util_native = static_library('rz_util_native', rz_util_native_sources, libsdb_sources,
     include_directories: rz_util_native_includes,

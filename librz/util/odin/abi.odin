@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+// Odin implementations of rz_util modules, exported through the C ABI declared
+// in librz/include/rz_util/. See doc/odin.md for the porting rules.
+package rz_util
+
+import "core:c"
+
+// Mirrors RZ_CHECKS_LEVEL in rz_assert.h. Meson passes the configured value.
+CHECKS_LEVEL :: #config(RZ_CHECKS_LEVEL, 2)
+
+// Mirrors RzLogLevel in rz_log.h, limited to the levels used here.
+Log_Level :: enum c.int {
+	Warn = 3,
+}
+
+// Memory that crosses the C ABI must come from the C allocator, because C
+// callers release it with free().
+foreign import libc "system:c"
+
+@(default_calling_convention = "c")
+foreign libc {
+	malloc :: proc(size: c.size_t) -> rawptr ---
+	calloc :: proc(count, size: c.size_t) -> rawptr ---
+	realloc :: proc(ptr: rawptr, size: c.size_t) -> rawptr ---
+	free :: proc(ptr: rawptr) ---
+	abort :: proc() -> ! ---
+	strlen :: proc(s: cstring) -> c.size_t ---
+	strstr :: proc(haystack, needle: cstring) -> cstring ---
+}
+
+// Provided by the C part of rz_util, which this object is linked into.
+@(default_calling_convention = "c")
+foreign {
+	rz_assert_log :: proc(level: Log_Level, format: cstring, #c_vararg args: ..any) ---
+	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
+}
+
+// Counterpart of rz_return_val_if_fail(): reports a violated precondition and
+// returns false so that the caller can return its error value.
+precondition :: proc "contextless" (
+	ok: bool,
+	expression := #caller_expression(ok),
+	location := #caller_location,
+) -> bool {
+	when CHECKS_LEVEL == 0 {
+		return true
+	} else {
+		if ok {
+			return true
+		}
+		when CHECKS_LEVEL >= 2 {
+			rz_assert_log(
+				.Warn,
+				"%.*s: assertion '%.*s' failed (line %d); returning\n",
+				c.int(len(location.procedure)),
+				raw_data(location.procedure),
+				c.int(len(expression)),
+				raw_data(expression),
+				c.int(location.line),
+			)
+		}
+		when CHECKS_LEVEL >= 3 {
+			abort()
+		}
+		return false
+	}
+}
+
+// View input whose length may be negative, which means "NUL-terminated".
+input_bytes :: proc "contextless" (data: [^]u8, length: int) -> []u8 {
+	if length < 0 {
+		return data[:strlen(cstring(data))]
+	}
+	return data[:length]
+}
