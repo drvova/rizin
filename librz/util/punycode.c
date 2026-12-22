@@ -12,6 +12,9 @@
 #define INITIAL_N    128
 #define INITIAL_BIAS 72
 
+// Every digit after the first divides a 32-bit value by at least BASE - TMAX.
+#define MAX_VAR_INT_DIGITS 11
+
 int utf32len(ut32 *input) {
 	int i = 0;
 	while (*(input + i)) {
@@ -195,7 +198,8 @@ RZ_API char *rz_punycode_encode(const ut8 *src, int srclen, int *dstlen) {
 
 	len = utf32len(actualsrc);
 
-	dst = calloc(2 * len + 10, 1);
+	// The delimiter and the NUL byte are added to the encoded code points.
+	dst = calloc((size_t)len * MAX_VAR_INT_DIGITS + 2, 1);
 	if (!dst) {
 		free(actualsrc);
 		return NULL;
@@ -295,7 +299,8 @@ RZ_API char *rz_punycode_decode(const char *src, int srclen, int *dstlen) {
 		org_i = i;
 
 		for (w = 1, k = BASE;; k += BASE) {
-			digit = decode_digit(src[si++]);
+			// The input may end within a variable-length integer.
+			digit = si < srclen ? decode_digit(src[si++]) : UT32_MAX;
 
 			if (digit == UT32_MAX) {
 				free(dst);

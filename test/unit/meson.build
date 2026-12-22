@@ -116,6 +116,7 @@ if get_option('enable_tests')
     'pdb',
     'pf',
     'pj',
+    'punycode',
     'rbtree',
     'reg',
     'regex',

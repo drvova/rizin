@@ -104,6 +104,32 @@ bool test_rz_base85_decode_invalid_strict_vs_lenient(void) {
 	mu_end;
 }
 
+bool test_base85_high_bytes(void) {
+	char *encoded = rz_base85_encode_dyn("\xff\xff\xff\xff", 4, 0, 0, 0);
+	mu_assert_streq_free(encoded, "s8W-!", "four high bytes");
+	char plain[256];
+	for (size_t i = 0; i < sizeof(plain); i++) {
+		plain[i] = (char)i;
+	}
+	for (size_t len = 0; len <= sizeof(plain); len++) {
+		encoded = rz_base85_encode_dyn(plain, len, 1, 20, 1);
+		size_t decoded_len = 0;
+		char *decoded = rz_base85_decode_dyn(encoded, -1, 1, 0, &decoded_len);
+		free(encoded);
+		mu_assert_notnull(decoded, "round trip decodes");
+		mu_assert_eq(decoded_len, len, "round trip length");
+		mu_assert_memeq((ut8 *)decoded, (ut8 *)plain, len, "round trip");
+		free(decoded);
+	}
+	mu_end;
+}
+
+bool test_base85_negative_wrap(void) {
+	char *encoded = rz_base85_encode_dyn("abcd", 4, 0, -1, 0);
+	mu_assert_streq_free(encoded, "@:E_W", "negative width disables wrapping");
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_rz_base85_encode_dyn_nodelims);
 	mu_run_test(test_rz_base85_decode_dyn_nodelims);
@@ -112,6 +138,8 @@ int all_tests(void) {
 	mu_run_test(test_rz_base85_encode_decode_wrap10);
 	mu_run_test(test_rz_base85_encode_decode_z_abbrev);
 	mu_run_test(test_rz_base85_decode_invalid_strict_vs_lenient);
+	mu_run_test(test_base85_high_bytes);
+	mu_run_test(test_base85_negative_wrap);
 
 	return tests_passed != tests_run;
 }

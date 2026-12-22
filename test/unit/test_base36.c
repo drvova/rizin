@@ -78,6 +78,19 @@ bool test_rz_base36_decode_dyn(void) {
 	mu_end;
 }
 
+bool test_base36_decode_output(void) {
+	ut64 val = 5;
+	mu_assert_eq(rz_base36_decode(&val, "1", 1), 1, "decoded length");
+	mu_assert_eq(val, 1, "previous content is overwritten");
+	mu_assert_eq(rz_base36_decode(&val, "1!", 2), -1, "invalid character");
+	mu_assert_eq(rz_base36_decode(&val, "3w5e11264sgsg", 13), -1, "overflow");
+	mu_assert_eq(rz_base36_decode(&val, "1", -1), -1, "negative length");
+	mu_assert_eq(val, 1, "output untouched on error");
+	mu_assert_eq(rz_base36_decode(&val, "3w5e11264sgsf", 13), 13, "longest value");
+	mu_assert_eq(val, UT64_MAX, "largest value");
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_rz_base36_encode_dyn_basic);
 	mu_run_test(test_rz_base36_decode_basic);
@@ -85,6 +98,7 @@ int all_tests(void) {
 	mu_run_test(test_rz_base36_decode_invalid_char);
 	mu_run_test(test_rz_base36_decode_overflow);
 	mu_run_test(test_rz_base36_decode_dyn);
+	mu_run_test(test_base36_decode_output);
 
 	return tests_passed != tests_run;
 }

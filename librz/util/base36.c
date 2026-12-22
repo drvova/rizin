@@ -82,6 +82,7 @@ RZ_API RZ_OWN char *rz_base36_encode_dyn(ut64 val) {
  * \brief Decode a Base36 string into a 64-bit unsigned integer.
  *
  * \param[out] bout Pointer to a ut64 that will receive the decoded value.
+ *                  It is left untouched on error.
  * \param[in]  bin  Input Base36-encoded string (not necessarily NUL-terminated).
  * \param[in]  len  Length of the Base36 string.
  * \return Number of characters consumed on success, or -1 on error.
@@ -93,9 +94,10 @@ RZ_API RZ_OWN char *rz_base36_encode_dyn(ut64 val) {
  */
 RZ_API st64 rz_base36_decode(RZ_OUT RZ_NONNULL ut64 *bout, RZ_NONNULL const char *bin, st64 len) {
 	rz_return_val_if_fail(bin && bout, -1);
-	size_t i;
+	st64 i;
+	ut64 sum = 0;
 	// 64-bit base36 str has at most 13 characters
-	if (len > RZ_BASE36_BUFSZ) {
+	if (len < 0 || len > RZ_BASE36_BUFSZ) {
 		RZ_LOG_ERROR("base36_decode supports up to 64-bit values only\n");
 		return -1;
 	}
@@ -103,25 +105,26 @@ RZ_API st64 rz_base36_decode(RZ_OUT RZ_NONNULL ut64 *bout, RZ_NONNULL const char
 		char c = bin[len - i - 1];
 		// "01234567890abcdefghijklmnopqrstuvwxyz"
 		if (c < '0' || c > 'z' || ('9' < c && c < 'a')) {
-			RZ_LOG_ERROR("%s is not a valid base36 encoded string\n", bin);
+			RZ_LOG_ERROR("%.*s is not a valid base36 encoded string\n", (int)len, bin);
 			return -1;
 		}
 		ut8 v = d32[c - '0'];
 		// Character does not exist in base36 encoding
 		if (v == '$') {
-			RZ_LOG_ERROR("Error: %s is not a valid base36 encoded string\n", bin);
+			RZ_LOG_ERROR("Error: %.*s is not a valid base36 encoded string\n", (int)len, bin);
 			return -1;
 		}
 		v -= 91;
 		// Check for overflow
 		if (i == 12) {
-			if (v > 3 || UT64_ADD_OVFCHK(*bout, v * pow36[i])) {
+			if (v > 3 || UT64_ADD_OVFCHK(sum, v * pow36[i])) {
 				RZ_LOG_ERROR("Error: base36_decode supports up to 64-bit values only\n");
 				return -1;
 			}
 		}
-		*bout += v * pow36[i];
+		sum += v * pow36[i];
 	}
+	*bout = sum;
 	return i;
 }
 
