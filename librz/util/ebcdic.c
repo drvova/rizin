@@ -440,11 +440,11 @@ static const ut8 ebcdic_es_page20[256] = {
 	[0xa7] = 0x5b,
 };
 
-static inline bool invalid_ebcdic_decode(ut8 byte_in, ut8 ebcdic_decode) {
+static inline bool invalid_ebcdic_decode(RzCodePoint in, RzCodePoint out) {
 	// 0x0 is always mapped to the NUL byte in EBCDIC.
 	// If the input was *not* 0x0 but the output was 0x0,
 	// the decode was invalid.
-	return byte_in != 0 && ebcdic_decode == 0;
+	return in != 0 && out == 0;
 }
 
 /**
@@ -504,7 +504,7 @@ RZ_API int rz_str_ibm037_from_unicode(RZ_NONNULL RZ_OUT ut8 *dst, const RzCodePo
  */
 RZ_API int rz_str_ibm037_to_ascii(const ut8 src, RZ_NONNULL RZ_OUT ut8 *dst) {
 	rz_return_val_if_fail(dst, 0);
-	ut8 c = ibm037_to_uni[src];
+	RzCodePoint c = ibm037_to_uni[src];
 	if (c < 0x80) {
 		*dst = c;
 		return invalid_ebcdic_decode(src, *dst) ? 0 : 1;
@@ -593,7 +593,7 @@ RZ_API int rz_str_ibm290_from_unicode(RZ_NONNULL RZ_OUT ut8 *dst, const RzCodePo
  */
 RZ_API int rz_str_ibm290_to_ascii(const ut8 src, RZ_NONNULL RZ_OUT ut8 *dst) {
 	rz_return_val_if_fail(dst, 0);
-	ut8 c = ibm290_to_uni[src];
+	RzCodePoint c = ibm290_to_uni[src];
 	if (c < 0x80) {
 		*dst = c;
 		return invalid_ebcdic_decode(src, *dst) ? 0 : 1;
@@ -679,7 +679,7 @@ RZ_API int rz_str_ebcdic_uk_from_unicode(RZ_NONNULL RZ_OUT ut8 *dst, const RzCod
  */
 RZ_API int rz_str_ebcdic_uk_to_ascii(const ut8 src, RZ_NONNULL RZ_OUT ut8 *dst) {
 	rz_return_val_if_fail(dst, 0);
-	ut8 c = ebcdic_uk_to_uni[src];
+	RzCodePoint c = ebcdic_uk_to_uni[src];
 	if (c < 0x80) {
 		*dst = c;
 		return invalid_ebcdic_decode(src, *dst) ? 0 : 1;
@@ -765,7 +765,7 @@ RZ_API int rz_str_ebcdic_us_from_unicode(RZ_NONNULL RZ_OUT ut8 *dst, const RzCod
  */
 RZ_API int rz_str_ebcdic_us_to_ascii(const ut8 src, RZ_NONNULL RZ_OUT ut8 *dst) {
 	rz_return_val_if_fail(dst, 0);
-	ut8 c = ebcdic_us_to_uni[src];
+	RzCodePoint c = ebcdic_us_to_uni[src];
 	if (c < 0x80) {
 		*dst = c;
 		return invalid_ebcdic_decode(src, *dst) ? 0 : 1;
@@ -854,7 +854,7 @@ RZ_API int rz_str_ebcdic_es_from_unicode(RZ_NONNULL RZ_OUT ut8 *dst, const RzCod
  */
 RZ_API int rz_str_ebcdic_es_to_ascii(const ut8 src, RZ_NONNULL RZ_OUT ut8 *dst) {
 	rz_return_val_if_fail(dst, 0);
-	ut8 c = ebcdic_es_to_uni[src];
+	RzCodePoint c = ebcdic_es_to_uni[src];
 	if (c < 0x80) {
 		*dst = c;
 		return invalid_ebcdic_decode(src, *dst) ? 0 : 1;
