@@ -14,6 +14,7 @@ CHECKS_LEVEL :: #config(RZ_CHECKS_LEVEL, 2)
 Log_Level :: enum c.int {
 	Warn  = 3,
 	Error = 4,
+	Fatal = 5,
 }
 
 // Memory that crosses the C ABI must come from the C allocator, because C
@@ -28,6 +29,7 @@ foreign libc {
 	free :: proc(ptr: rawptr) ---
 	abort :: proc() -> ! ---
 	strlen :: proc(s: cstring) -> c.size_t ---
+	snprintf :: proc(output: [^]u8, size: c.size_t, format: cstring, #c_vararg args: ..any) -> c.int ---
 	strstr :: proc(haystack, needle: cstring) -> cstring ---
 }
 
@@ -43,11 +45,24 @@ foreign {
 	rz_log :: proc(function, file: cstring, line: u32, level: Log_Level, tag, format: cstring, #c_vararg args: ..any) ---
 	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
 	rz_str_ndup :: proc(source: [^]u8, length: int) -> cstring ---
-	rz_hex_str2bin :: proc(source: cstring, output: [^]u8) -> c.int ---
-	rz_utf8_encode :: proc(output: [^]u8, code_point: Code_Point) -> c.size_t ---
+	rz_str_ansi_len :: proc(source: cstring) -> c.size_t ---
+	rz_num_math_ut64 :: proc(num: rawptr, expression: cstring) -> u64 ---
+	rz_unicode_code_point_is_legal_decode :: proc(code_point: Code_Point) -> c.bool ---
 	rz_unicode_code_point_is_defined :: proc(code_point: Code_Point) -> c.bool ---
 	rz_unicode_code_point_is_surrogate :: proc(code_point: Code_Point) -> c.bool ---
 	rz_unicode_code_point_is_printable :: proc(code_point: Code_Point) -> c.bool ---
+}
+
+// Mirrors struct rz_unicode_range_name_entry_t in rz_unicode.h.
+Unicode_Block :: struct {
+	from, to: Code_Point,
+	name:     cstring,
+}
+
+// The table in unicode_blocks.c, declared as its first element.
+foreign {
+	rz_unicode_blocks: Unicode_Block
+	rz_unicode_blocks_count: c.size_t
 }
 
 // Counterpart of rz_return_val_if_fail(): reports a violated precondition and

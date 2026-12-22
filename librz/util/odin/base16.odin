@@ -48,7 +48,7 @@ rz_base16_decode :: proc "c" (destination: [^]u8, source: cstring) -> c.int {
 	if !precondition(source != nil && destination != nil) {
 		return 0
 	}
-	written := rz_hex_str2bin(source, destination)
+	written := rz_hex_str2bin(([^]u8)(source), destination)
 	destination[abs(written)] = 0
 	return written
 }
