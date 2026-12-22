@@ -135,12 +135,60 @@ bool test_pj_f() {
 	mu_end;
 }
 
+bool test_pj_layout() {
+	// Mirrored by Pj in librz/util/odin/pj.odin
+	mu_assert_eq(rz_offsetof(PJ, sb), 0, "sb");
+	mu_assert_eq(rz_offsetof(PJ, is_first), sizeof(RzStrBuf), "is_first");
+	mu_assert_eq(rz_offsetof(PJ, is_key), sizeof(RzStrBuf) + 1, "is_key");
+	mu_assert_eq(rz_offsetof(PJ, braces), sizeof(RzStrBuf) + 2, "braces");
+	if (sizeof(void *) == 8) {
+		mu_assert_eq(rz_offsetof(PJ, level), sizeof(RzStrBuf) + 136, "level");
+	}
+	mu_assert_eq(sizeof(PJ), rz_offsetof(PJ, level) + sizeof(st64), "size");
+	mu_end;
+}
+
+bool test_pj_scalars() {
+	PJ *j = pj_new();
+	pj_a(j);
+	pj_n(j, UT64_MAX);
+	pj_n(j, 0);
+	pj_N(j, ST64_MIN);
+	pj_N(j, ST64_MAX);
+	pj_i(j, INT_MIN);
+	pj_i(j, 7);
+	pj_b(j, true);
+	pj_null(j);
+	pj_end(j);
+	mu_assert_streq(pj_string(j),
+		"[18446744073709551615,0,-9223372036854775808,9223372036854775807,-2147483648,7,true,null]",
+		"scalars");
+	pj_reset(j);
+	const ut8 bytes[] = { 0, 9, 255 };
+	pj_o(j);
+	pj_kr(j, "r", bytes, sizeof(bytes));
+	pj_kr(j, "none", bytes, 0);
+	pj_ks(j, "null", NULL);
+	pj_k(j, "raw");
+	pj_j(j, "[1, 2]");
+	pj_j(j, "");
+	pj_ks(j, "esc\"", "\\\n\x01\xc3\xa9");
+	pj_end(j);
+	mu_assert_streq(pj_string(j),
+		"{\"r\":[0,9,255],\"none\":[],\"null\":\"\",\"raw\":[1, 2],\"esc\\\"\":\"\\\\\\n\\u0001\xc3\xa9\"}",
+		"members");
+	pj_free(j);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_pj_reset);
 	mu_run_test(test_depth_limit);
 	mu_run_test(test_pj_drain);
 	mu_run_test(test_pj_d);
 	mu_run_test(test_pj_f);
+	mu_run_test(test_pj_layout);
+	mu_run_test(test_pj_scalars);
 	return tests_passed != tests_run;
 }
 
