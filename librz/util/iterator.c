@@ -33,6 +33,7 @@ RZ_API bool rz_iterator_init(
 		return false;
 	}
 
+	iterator->cur = NULL;
 	iterator->next = next;
 	iterator->u = u;
 	iterator->free = free;

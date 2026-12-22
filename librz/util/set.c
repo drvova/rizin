@@ -12,7 +12,12 @@
  * \param opt Defines how elements are stored
  */
 RZ_API RZ_OWN RzSetS *rz_set_s_new(HtStrOption opt) {
-	return ht_sp_new(opt, NULL, NULL);
+	RzSetS *set = ht_sp_new(opt, NULL, NULL);
+	if (set && opt == HT_STR_CONST) {
+		// A set has no values to free, so finiKV is only set if it owns the strings.
+		set->opt.finiKV = NULL;
+	}
+	return set;
 }
 
 /**
@@ -48,6 +53,9 @@ RZ_API RZ_OWN RzSetS *rz_str_split_dupset(RZ_NONNULL const char *_str, RZ_NONNUL
 
 /**
  * \brief Add element \p str to hash set \p set.
+ *
+ * If the set was created with HT_STR_OWN, it takes the ownership of \p str only if it
+ * does not contain an equal string yet.
  */
 RZ_API void rz_set_s_add(RZ_NONNULL RzSetS *set, const char *str) {
 	rz_return_if_fail(set);
@@ -92,12 +100,20 @@ static bool push_to_pvector(void *user, const char *k, RZ_UNUSED const void *v) 
  * \brief Create a vector from elements of hash set \p set
  *
  * If a hash set owns stored strings the ownership will be transferred.
+ * The vector of an empty set is empty.
+ *
+ * \return The vector or NULL in case of error.
  */
 RZ_API RZ_OWN RzPVector /*<char *>*/ *rz_set_s_to_vector(RZ_NONNULL RzSetS *set) {
 	rz_return_val_if_fail(set, NULL);
 
 	RzPVector *vec = rz_pvector_new(set->opt.finiKV ? free : NULL);
-	if (!vec || !rz_pvector_reserve(vec, ht_sp_size((HtSP *)set))) {
+	if (!vec) {
+		return NULL;
+	}
+	ut32 size = ht_sp_size((HtSP *)set);
+	// Reserving nothing returns NULL as well, but is not an error.
+	if (size && !rz_pvector_reserve(vec, size)) {
 		rz_pvector_free(vec);
 		return NULL;
 	}

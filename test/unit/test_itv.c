@@ -132,10 +132,38 @@ bool test_rz_itv_str_to_bounded(void) {
 	mu_end;
 }
 
+// Neither the regex nor its matches may leak, which needs a leak checker to be noticed.
+bool test_rz_itv_str_to_bounded_edge_cases(void) {
+	RzIntervalBoundedUt64 itv = { 0 };
+	mu_assert_false(rz_itv_str_to_bounded_itv_ut64("not a number", &itv), "no number");
+	mu_assert_true(rz_itv_str_to_bounded_itv_ut64("0x8", &itv), "single value");
+	mu_assert_eq(itv.a, 8, "a");
+	mu_assert_eq(itv.b, 8, "b");
+	mu_assert_true(rz_itv_str_to_bounded_itv_ut64("( 0x1 , 0xffffffffffffffff )", &itv), "spaces");
+	mu_assert_eq(itv.a, 1, "a");
+	mu_assert_eq(itv.b, UT64_MAX, "b");
+	mu_assert_eq(itv.bound, RZ_INTERVAL_BOUND_OPEN, "bound");
+	mu_end;
+}
+
+// The Odin version relies on this layout, see librz/util/odin/itv.odin.
+bool test_rz_itv_layout(void) {
+	mu_assert_eq(rz_offsetof(RzIntervalBoundedUt64, a), 0, "a");
+	mu_assert_eq(rz_offsetof(RzIntervalBoundedUt64, b), 8, "b");
+	mu_assert_eq(rz_offsetof(RzIntervalBoundedUt64, bound), 16, "bound");
+	mu_assert_eq(sizeof(RzIntervalBound), 4, "size of the bound");
+	mu_assert_eq(rz_offsetof(RzRegexMatch, start), sizeof(size_t), "start");
+	mu_assert_eq(rz_offsetof(RzRegexMatch, len), 2 * sizeof(size_t), "len");
+	mu_assert_eq(sizeof(RzRegexMatch), 3 * sizeof(size_t), "size of the match");
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_itv_overlap);
 	mu_run_test(test_rz_itv_overlap_bounded);
 	mu_run_test(test_rz_itv_str_to_bounded);
+	mu_run_test(test_rz_itv_str_to_bounded_edge_cases);
+	mu_run_test(test_rz_itv_layout);
 	return tests_passed != tests_run;
 }
 

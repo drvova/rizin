@@ -1203,6 +1203,94 @@ bool test_set_s(void) {
 	mu_end;
 }
 
+bool test_set_s_to_vector(void) {
+	const HtStrOption options[] = { HT_STR_DUP, HT_STR_OWN, HT_STR_CONST };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(options); i++) {
+		static const char *const strings[] = { "one", "two", "three" };
+		RzSetS *set = rz_set_s_new(options[i]);
+		for (size_t j = 0; j < RZ_ARRAY_SIZE(strings); j++) {
+			rz_set_s_add(set, options[i] == HT_STR_OWN ? rz_str_dup(strings[j]) : strings[j]);
+		}
+		RzPVector *vec = rz_set_s_to_vector(set);
+		mu_assert_notnull(vec, "vector");
+		mu_assert_eq(rz_pvector_len(vec), 3, "length");
+		void **it;
+		rz_pvector_foreach (vec, it) {
+			mu_assert_true(rz_set_s_contains(set, *it), "element");
+		}
+		rz_set_s_free(set);
+		// Must not free strings which the set did not own.
+		rz_pvector_free(vec);
+	}
+	mu_end;
+}
+
+bool test_set_s_to_vector_empty(void) {
+	RzSetS *set = rz_set_s_new(HT_STR_DUP);
+	RzPVector *vec = rz_set_s_to_vector(set);
+	mu_assert_notnull(vec, "vector of an empty set");
+	mu_assert_true(rz_pvector_empty(vec), "is empty");
+	rz_pvector_free(vec);
+	rz_set_s_free(set);
+	mu_end;
+}
+
+bool test_str_split_dupset(void) {
+	RzSetS *set = rz_str_split_dupset("a, b,a ,c", ",", true);
+	mu_assert_eq(rz_set_s_size(set), 3, "size");
+	mu_assert_true(rz_set_s_contains(set, "a"), "a");
+	mu_assert_true(rz_set_s_contains(set, "b"), "b");
+	mu_assert_true(rz_set_s_contains(set, "c"), "c");
+	rz_set_s_clear(set);
+	mu_assert_eq(rz_set_s_size(set), 0, "size after clear");
+	rz_set_s_free(set);
+	mu_assert_eq(rz_set_s_size(NULL), 0, "size of NULL");
+	mu_end;
+}
+
+static size_t iterator_freed;
+
+static void iterator_count_free(void *element) {
+	iterator_freed += element != NULL;
+}
+
+static void *iterator_count_down(RzIterator *it) {
+	size_t *left = it->u;
+	return *left ? (void *)(*left)-- : NULL;
+}
+
+bool test_iterator_init(void) {
+	RzIterator it;
+	// The iterator does not need to be initialized by the caller.
+	memset(&it, 0x41, sizeof(it));
+	size_t left = 3;
+	iterator_freed = 0;
+	mu_assert_true(rz_iterator_init(iterator_count_down, iterator_count_free, NULL, &left, &it), "init");
+	mu_assert_null(it.cur, "no current element");
+	void *element;
+	size_t count = 0;
+	rz_iterator_foreach(&it, element) {
+		mu_assert_eq(iterator_freed, count, "only the previous elements are freed");
+		count++;
+	}
+	mu_assert_eq(count, 3, "number of elements");
+	rz_iterator_fini(&it);
+	mu_assert_eq(iterator_freed, 3, "number of freed elements");
+	rz_iterator_fini(NULL);
+	mu_end;
+}
+
+// The Odin version relies on this layout, see librz/util/odin/abi.odin.
+bool test_iterator_layout(void) {
+	mu_assert_eq(rz_offsetof(RzIterator, cur), 0, "cur");
+	mu_assert_eq(rz_offsetof(RzIterator, u), sizeof(void *), "u");
+	mu_assert_eq(rz_offsetof(RzIterator, next), 2 * sizeof(void *), "next");
+	mu_assert_eq(rz_offsetof(RzIterator, free), 3 * sizeof(void *), "free");
+	mu_assert_eq(rz_offsetof(RzIterator, free_u), 4 * sizeof(void *), "free_u");
+	mu_assert_eq(sizeof(RzIterator), 5 * sizeof(void *), "size");
+	mu_end;
+}
+
 bool test_insert_kv_ex(void) {
 	HtUU *ht = ht_uu_new();
 	HtUUKv kv = { .key = 5, .value = 6 };
@@ -1348,6 +1436,11 @@ int all_tests() {
 	mu_run_test(test_set_u_intersection);
 	mu_run_test(test_set_u_intersection_reduce);
 	mu_run_test(test_set_s);
+	mu_run_test(test_set_s_to_vector);
+	mu_run_test(test_set_s_to_vector_empty);
+	mu_run_test(test_str_split_dupset);
+	mu_run_test(test_iterator_init);
+	mu_run_test(test_iterator_layout);
 	return tests_passed != tests_run;
 }
 

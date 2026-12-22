@@ -3,6 +3,21 @@
 
 #include <rz_util.h>
 
+// `top` limits the number of elements to ST32_MAX.
+static bool stack_grow(RzStack *s) {
+	if (s->n_elems >= ST32_MAX) {
+		return false;
+	}
+	ut32 n_elems = s->n_elems > ST32_MAX / 2 ? ST32_MAX : RZ_MAX(s->n_elems * 2, 1);
+	void **elems = realloc(s->elems, n_elems * sizeof(void *));
+	if (!elems) {
+		return false;
+	}
+	s->elems = elems;
+	s->n_elems = n_elems;
+	return true;
+}
+
 RZ_API RzStack *rz_stack_new(ut32 n) {
 	RzStack *s = RZ_NEW0(RzStack);
 	if (!s) {
@@ -39,15 +54,13 @@ RZ_API void rz_stack_free(RzStack *s) {
 	}
 }
 
+/**
+ * \brief Push \p el on the stack, which grows if it is full.
+ * \return False if the stack can not grow. It is not changed in this case and does not own \p el.
+ */
 RZ_API bool rz_stack_push(RzStack *s, void *el) {
-	if (s->top == s->n_elems - 1) {
-		/* reallocate the stack */
-		s->n_elems *= 2;
-		void **elems = realloc(s->elems, s->n_elems * sizeof(void *));
-		if (!elems) {
-			return false;
-		}
-		s->elems = elems;
+	if (s->top == s->n_elems - 1 && !stack_grow(s)) {
+		return false;
 	}
 
 	s->top++;

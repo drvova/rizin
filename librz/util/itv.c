@@ -43,10 +43,11 @@ RZ_API bool rz_itv_str_to_bounded_itv_ut64(RZ_NONNULL const char *itv_str, RZ_OU
 	}
 	RzPVector *matches = rz_regex_match_first(re_interval, itv_str, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
 	if (!matches || rz_pvector_empty(matches)) {
+		rz_pvector_free(matches);
+		rz_regex_free(re_interval);
 		ut64 num = rz_num_get(NULL, itv_str);
 		if (num == 0 && itv_str[0] != '0') {
 			RZ_LOG_ERROR("Failed to parse: '%s'.\n", itv_str);
-			rz_pvector_free(matches);
 			return false;
 		}
 		out_itv->a = num;
