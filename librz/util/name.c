@@ -89,14 +89,20 @@ RZ_API bool rz_name_filter(char *name, int maxlen, bool strict) {
 	return rz_name_check(oname, strict);
 }
 
+/**
+ * \brief Returns a copy of \p name with every invalid character replaced by `_`.
+ *
+ * Invalid characters at the beginning and `_` at the end are removed. The result
+ * is an empty string if \p name has no valid character.
+ */
 RZ_API char *rz_name_filter2(const char *name, bool strict) {
 	size_t i;
-	while (!rz_name_validate_char(*name, strict)) {
+	while (*name && !rz_name_validate_char(*name, strict)) {
 		name++;
 	}
 	char *res = rz_str_dup(name);
-	if (!res) {
-		return NULL;
+	if (!res || !*res) {
+		return res;
 	}
 	for (i = 0; res[i]; i++) {
 		if (!rz_name_validate_char(res[i], strict)) {
