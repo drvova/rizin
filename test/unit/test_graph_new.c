@@ -4,6 +4,7 @@
 #include <rz_util.h>
 #include "minunit.h"
 #include "rz_util/rz_graph.h"
+#include "rz_util/rz_graph_drawable.h"
 
 static ut64 simple_hash(const void *data) {
 	return (ut64)(utptr)data;
@@ -1479,6 +1480,201 @@ static bool test_graph_as_dot_str(void) {
 	mu_end;
 }
 
+static size_t n_edge_data_freed;
+static size_t n_node_data_freed;
+
+static void count_edge_data_free(void *data) {
+	n_edge_data_freed++;
+	free(data);
+}
+
+static void count_node_data_free(void *data) {
+	n_node_data_freed++;
+	free(data);
+}
+
+static bool never(const RzGraphEdge *e, void *user) {
+	return false;
+}
+
+static ut64 constant_hash(const void *data) {
+	return 1;
+}
+
+// The graph frees the data of all edges it removes, and data it could not attach.
+static bool graph_edge_data_ownership(RzGraphImplType type) {
+	n_edge_data_freed = 0;
+	RzGraph *g = rz_graph_new(type, NULL, NULL, count_edge_data_free);
+	RzGraphNode *n[3];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(n); i++) {
+		mu_assert_eq(rz_graph_add_node(g, RZ_GRAPH_INT_AS_DATA(i), &n[i]), RZ_GRAPH_STATUS_OK, "add node");
+	}
+	rz_graph_add_edge(g, n[0], n[1], strdup("0->1"));
+	rz_graph_add_edge(g, n[1], n[2], strdup("1->2"));
+	rz_graph_add_edge(g, n[1], n[1], strdup("1->1"));
+	rz_graph_add_edge(g, n[2], n[0], strdup("2->0"));
+
+	mu_assert_eq(rz_graph_add_edge(g, n[2], n[0], strdup("dup")), RZ_GRAPH_STATUS_EXISTED, "existing edge");
+	mu_assert_eq(n_edge_data_freed, 1, "data for existing edge");
+	mu_assert_eq(rz_graph_add_edge_by_id(g, 0, 7, strdup("missing")), RZ_GRAPH_STATUS_MISSING_NODE, "missing node");
+	mu_assert_eq(n_edge_data_freed, 2, "data for missing node");
+	mu_assert_eq(rz_graph_update_edge_by_id(g, 7, 0, strdup("missing"), NULL, NULL), RZ_GRAPH_STATUS_MISSING_NODE, "missing node");
+	mu_assert_eq(n_edge_data_freed, 3, "update for missing node");
+	mu_assert_eq(rz_graph_update_edge(g, n[2], n[0], strdup("rejected"), never, NULL), RZ_GRAPH_STATUS_NOT_UPDATED, "rejected");
+	mu_assert_eq(n_edge_data_freed, 4, "rejected update");
+	mu_assert_streq(rz_graph_edge_get_data(rz_graph_find_edge(g, n[2], n[0])), "2->0", "data unchanged");
+
+	mu_assert_eq(rz_graph_del_node(g, n[1]), RZ_GRAPH_STATUS_EXISTED, "del node");
+	mu_assert_eq(rz_graph_count_edges(g), 1, "edges of deleted node");
+	mu_assert_eq(n_edge_data_freed, 7, "data of deleted node's edges");
+	rz_graph_free(g);
+	mu_assert_eq(n_edge_data_freed, 8, "data of last edge");
+	mu_end;
+}
+
+static bool test_graph_edge_data_ownership(void) {
+	return graph_edge_data_ownership(RZ_GRAPH_IMPL_LIST) && graph_edge_data_ownership(RZ_GRAPH_IMPL_MATRIX);
+}
+
+static bool test_graph_add_existing_node_data(void) {
+	n_node_data_freed = 0;
+	RzGraph *g = rz_graph_new(RZ_GRAPH_IMPL_LIST, NULL, count_node_data_free, NULL);
+	char *data = strdup("data");
+	RzGraphNode *node = NULL, *existing = NULL;
+	mu_assert_eq(rz_graph_add_node(g, data, &node), RZ_GRAPH_STATUS_OK, "add");
+	mu_assert_eq(rz_graph_add_node(g, data, &existing), RZ_GRAPH_STATUS_EXISTED, "add again");
+	mu_assert_ptreq(existing, node, "existing node");
+	mu_assert_eq(n_node_data_freed, 0, "still owned by the existing node");
+	rz_graph_free(g);
+	mu_assert_eq(n_node_data_freed, 1, "freed once");
+
+	n_node_data_freed = 0;
+	g = rz_graph_new(RZ_GRAPH_IMPL_LIST, constant_hash, count_node_data_free, NULL);
+	mu_assert_eq(rz_graph_add_node(g, strdup("a"), &node), RZ_GRAPH_STATUS_OK, "add");
+	mu_assert_eq(rz_graph_add_node(g, strdup("b"), &existing), RZ_GRAPH_STATUS_EXISTED, "same hash");
+	mu_assert_eq(n_node_data_freed, 1, "other data is freed");
+	mu_assert_streq(rz_graph_node_get_data(existing), "a", "data unchanged");
+	rz_graph_free(g);
+	mu_assert_eq(n_node_data_freed, 2, "freed all");
+	mu_end;
+}
+
+static bool choose_every_second(const RzGraphEdge *e, void *user) {
+	size_t *n = user;
+	return (*n)++ % 2 == 0;
+}
+
+// The answer of the callback may depend on how often it was called.
+static bool graph_del_edges_stateful(RzGraphImplType type) {
+	n_edge_data_freed = 0;
+	RzGraph *g = rz_graph_new(type, NULL, NULL, count_edge_data_free);
+	RzGraphNode *n[4];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(n); i++) {
+		rz_graph_add_node(g, RZ_GRAPH_INT_AS_DATA(i), &n[i]);
+	}
+	for (size_t i = 1; i < RZ_ARRAY_SIZE(n); i++) {
+		rz_graph_add_edge(g, n[0], n[i], strdup("edge"));
+	}
+	size_t n_calls = 0;
+	mu_assert_eq(rz_graph_del_edges(g, choose_every_second, &n_calls), RZ_GRAPH_STATUS_EXISTED, "del");
+	mu_assert_eq(n_calls, 3, "called once per edge");
+	mu_assert_eq(rz_graph_count_edges(g), 1, "one edge left");
+	mu_assert_eq(n_edge_data_freed, 2, "data of two edges is freed");
+	mu_assert_eq(rz_graph_out_degree(g, n[0]), 1, "out degree");
+	for (size_t i = 1; i < RZ_ARRAY_SIZE(n); i++) {
+		bool has_edge = rz_graph_has_edge(g, n[0], n[i]) == RZ_GRAPH_STATUS_OK;
+		mu_assert_eq(rz_graph_in_degree(g, n[i]), has_edge, "both directions agree");
+	}
+	rz_graph_free(g);
+	mu_assert_eq(n_edge_data_freed, 3, "data of all edges is freed");
+	mu_end;
+}
+
+static bool test_graph_del_edges_stateful(void) {
+	return graph_del_edges_stateful(RZ_GRAPH_IMPL_LIST) && graph_del_edges_stateful(RZ_GRAPH_IMPL_MATRIX);
+}
+
+static bool reverse_selector(const RzGraphEdge *e, RzGraphVisitor *vis) {
+	if (!e) {
+		return false;
+	}
+	ut64 *consulted = vis->visitor_data;
+	ut64 data = (ut64)(utptr)rz_graph_edge_get_data(e);
+	*consulted |= 1ULL << data;
+	return data != 13;
+}
+
+static ut64 reverse_tree_edges;
+
+static void reverse_tree_edge(const RzGraphEdge *e, RzGraphVisitor *vis) {
+	reverse_tree_edges |= 1ULL << (ut64)(utptr)rz_graph_edge_get_data(e);
+}
+
+// The selector and the handlers get the existing edge, although it is walked backwards.
+static bool test_graph_dfs_reverse_edge_selector(void) {
+	RzGraph *g = rz_graph_new(RZ_GRAPH_IMPL_LIST, NULL, NULL, NULL);
+	RzGraphNode *n[5];
+	for (size_t i = 1; i < RZ_ARRAY_SIZE(n); i++) {
+		rz_graph_add_node(g, RZ_GRAPH_INT_AS_DATA(i), &n[i]);
+	}
+	rz_graph_add_edge(g, n[1], n[2], RZ_GRAPH_INT_AS_DATA(12));
+	rz_graph_add_edge(g, n[1], n[3], RZ_GRAPH_INT_AS_DATA(13));
+	rz_graph_add_edge(g, n[2], n[4], RZ_GRAPH_INT_AS_DATA(24));
+	rz_graph_add_edge(g, n[4], n[2], RZ_GRAPH_INT_AS_DATA(42));
+	rz_graph_add_edge(g, n[3], n[4], RZ_GRAPH_INT_AS_DATA(34));
+
+	ut64 consulted = 0;
+	reverse_tree_edges = 0;
+	RzGraphVisitor vis = {
+		.edge_selector = reverse_selector,
+		.tree_edge = reverse_tree_edge,
+		.visitor_data = &consulted,
+	};
+	rz_graph_dfs_reverse_from_node(g, n[4], &vis);
+	mu_assert_eq(consulted, (1ULL << 12) | (1ULL << 13) | (1ULL << 24) | (1ULL << 42) | (1ULL << 34), "consulted for all edges");
+	mu_assert_eq(reverse_tree_edges, (1ULL << 34) | (1ULL << 24) | (1ULL << 12), "data of the walked edges");
+	rz_graph_free(g);
+	mu_end;
+}
+
+static bool test_graph_drawable_node_info_existing(void) {
+	RzGraph *g = rz_graph_new(RZ_GRAPH_IMPL_LIST, constant_hash, rz_graph_free_node_info, NULL);
+	RzGraphNode *node = rz_graph_add_node_info(g, "a", "body", 0);
+	mu_assert_notnull(node, "node");
+	mu_assert_ptreq(rz_graph_add_node_info(g, "b", "body", 0), node, "existing node");
+	const RzGraphNodeInfo *info = rz_graph_node_get_data(node);
+	mu_assert_streq(info->def.title, "a", "title unchanged");
+	rz_graph_free(g);
+	mu_end;
+}
+
+static bool test_graph_drawable_address_nodes(void) {
+	RzGraph *g = rz_graph_new(RZ_GRAPH_IMPL_LIST, NULL, rz_graph_free_node_info, NULL);
+	RzGraphNode *a = NULL, *b = NULL, *c = NULL;
+	rz_graph_add_node(g, rz_graph_create_node_info_icfg(0x10, RZ_GRAPH_NODE_TYPE_ICFG, RZ_GRAPH_NODE_SUBTYPE_NONE), &a);
+	rz_graph_add_node(g, rz_graph_create_node_info_icfg(0x20, RZ_GRAPH_NODE_TYPE_ICFG, RZ_GRAPH_NODE_SUBTYPE_ICFG_MALLOC), &b);
+	rz_graph_add_node(g, rz_graph_create_node_info_cfg(0x30, UT64_MAX, RZ_GRAPH_NODE_TYPE_CFG, RZ_GRAPH_NODE_SUBTYPE_CFG_ENTRY), &c);
+	rz_graph_add_edge(g, a, b, NULL);
+	rz_graph_add_edge(g, c, a, NULL);
+
+	char *json = rz_graph_drawable_to_json_str(g, false);
+	mu_assert_streq_free(json,
+		"{\"nodes\":[{\"id\":0,\"address\":16,\"is_malloc\":false,\"out_nodes\":[1]},"
+		"{\"id\":1,\"address\":32,\"is_malloc\":true,\"out_nodes\":[]},"
+		"{\"id\":2,\"address\":48,\"is_call\":false,\"is_entry\":true,\"is_exit\":false,\"is_return\":false,\"out_nodes\":[0]}]}\n",
+		"json");
+	char *cmd = rz_graph_drawable_to_cmd(g);
+	mu_assert_streq_free(cmd,
+		"agn \"0x10\"\n"
+		"agn \"0x20 (alloc)\"\n"
+		"agn \"0x30 (e)\"\n"
+		"age \"0x10\" \"0x20 (alloc)\"\n"
+		"age \"0x30 (e)\" \"0x10\"\n",
+		"cmd");
+	rz_graph_free(g);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_graph_basic);
 	// list impl
@@ -1522,6 +1718,12 @@ static int all_tests(void) {
 	mu_run_test(test_graph_impl_equivalence);
 
 	mu_run_test(test_graph_as_dot_str);
+	mu_run_test(test_graph_edge_data_ownership);
+	mu_run_test(test_graph_add_existing_node_data);
+	mu_run_test(test_graph_del_edges_stateful);
+	mu_run_test(test_graph_dfs_reverse_edge_selector);
+	mu_run_test(test_graph_drawable_node_info_existing);
+	mu_run_test(test_graph_drawable_address_nodes);
 
 	return tests_passed != tests_run;
 }
