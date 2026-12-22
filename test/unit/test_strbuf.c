@@ -189,6 +189,77 @@ bool test_rz_strbuf_append_signed_hex(void) {
 	mu_end;
 }
 
+#define LONG_TEXT "0123456789012345678901234567890123456789"
+
+bool test_rz_strbuf_slice_append(void) {
+	RzStrBuf *sb = rz_strbuf_new(LONG_TEXT);
+	mu_assert_true(rz_strbuf_slice(sb, 0, 3), "slice");
+	mu_assert_true(rz_strbuf_append(sb, "xyz"), "append");
+	mu_assert_streq(rz_strbuf_get(sb), "012xyz", "content is kept");
+	mu_assert_eq(rz_strbuf_length(sb), 6, "length");
+	rz_strbuf_free(sb);
+	mu_end;
+}
+
+bool test_rz_strbuf_own_content(void) {
+	RzStrBuf *sb = rz_strbuf_new(LONG_TEXT);
+	mu_assert_true(rz_strbuf_append(sb, rz_strbuf_get(sb)), "append itself");
+	mu_assert_streq(rz_strbuf_get(sb), LONG_TEXT LONG_TEXT, "append itself");
+	mu_assert_notnull(rz_strbuf_setf(sb, "<%s>", rz_strbuf_get(sb)), "format itself");
+	mu_assert_streq(rz_strbuf_get(sb), "<" LONG_TEXT LONG_TEXT ">", "format itself");
+	mu_assert_notnull(rz_strbuf_set(sb, rz_strbuf_get(sb) + 41), "set long tail");
+	mu_assert_streq(rz_strbuf_get(sb), LONG_TEXT ">", "set long tail");
+	mu_assert_notnull(rz_strbuf_set(sb, rz_strbuf_get(sb) + 35), "set short tail");
+	mu_assert_streq(rz_strbuf_get(sb), "56789>", "set short tail");
+	mu_assert_true(rz_strbuf_copy(sb, sb), "copy to itself");
+	mu_assert_streq(rz_strbuf_get(sb), "56789>", "copy to itself");
+	rz_strbuf_free(sb);
+	mu_end;
+}
+
+bool test_rz_strbuf_embedded_nul(void) {
+	RzStrBuf *a = rz_strbuf_new(NULL);
+	RzStrBuf *b = rz_strbuf_new(NULL);
+	rz_strbuf_setbin(a, (const ut8 *)"a\0b", 3);
+	rz_strbuf_setbin(b, (const ut8 *)"a\0c", 3);
+	mu_assert_false(rz_strbuf_equals(a, b), "bytes after the NUL differ");
+	mu_assert_true(rz_strbuf_prepend(b, "x"), "prepend");
+	mu_assert_eq(rz_strbuf_length(b), 4, "length after prepend");
+	mu_assert_memeq((const ut8 *)rz_strbuf_get(b), (const ut8 *)"xa\0c", 5, "prepend");
+	rz_strbuf_free(b);
+	char *drained = rz_strbuf_drain(a);
+	mu_assert_memeq((const ut8 *)drained, (const ut8 *)"a\0b", 4, "drain");
+	free(drained);
+	mu_end;
+}
+
+bool test_rz_strbuf_long_format(void) {
+	char text[3001];
+	memset(text, 'a', sizeof(text) - 1);
+	text[sizeof(text) - 1] = '\0';
+	RzStrBuf *sb = rz_strbuf_new("x");
+	mu_assert_true(rz_strbuf_appendf(sb, "%d%s%.1f%d%d%d%d%d", 1, text, 2.5, 3, 4, 5, 6, 7), "appendf");
+	mu_assert_eq(rz_strbuf_length(sb), 3010, "length");
+	mu_assert_memeq((const ut8 *)rz_strbuf_get(sb), (const ut8 *)"x1a", 3, "start");
+	mu_assert_streq(rz_strbuf_get(sb) + 3001, "a2.534567", "end");
+	mu_assert_notnull(rz_strbuf_set(sb, NULL), "set NULL");
+	mu_assert_true(rz_strbuf_is_empty(sb), "set NULL");
+	mu_assert_false(rz_strbuf_reserve(sb, SZT_MAX), "size overflow");
+	rz_strbuf_free(sb);
+	mu_end;
+}
+
+// The Odin version relies on this layout, see librz/util/odin/strbuf.odin.
+bool test_rz_strbuf_layout(void) {
+	mu_assert_eq(rz_offsetof(RzStrBuf, len), 32, "len");
+	mu_assert_eq(rz_offsetof(RzStrBuf, ptr), 32 + sizeof(void *), "ptr");
+	mu_assert_eq(rz_offsetof(RzStrBuf, ptrlen), 32 + 2 * sizeof(void *), "ptrlen");
+	mu_assert_eq(rz_offsetof(RzStrBuf, progress_cb), 32 + 3 * sizeof(void *), "progress_cb");
+	mu_assert_eq(rz_offsetof(RzStrBuf, progress_user), 32 + 4 * sizeof(void *), "progress_user");
+	mu_assert_eq(sizeof(RzStrBuf), 32 + 5 * sizeof(void *), "size");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_strbuf_append);
 	mu_run_test(test_rz_strbuf_string);
@@ -199,6 +270,11 @@ bool all_tests() {
 	mu_run_test(test_rz_strbuf_setf);
 	mu_run_test(test_rz_strbuf_initf);
 	mu_run_test(test_rz_strbuf_append_signed_hex);
+	mu_run_test(test_rz_strbuf_slice_append);
+	mu_run_test(test_rz_strbuf_own_content);
+	mu_run_test(test_rz_strbuf_embedded_nul);
+	mu_run_test(test_rz_strbuf_long_format);
+	mu_run_test(test_rz_strbuf_layout);
 	return tests_passed != tests_run;
 }
 
