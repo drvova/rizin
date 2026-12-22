@@ -18,7 +18,7 @@ RZ_API bool rz_strbuf_equals(RzStrBuf *sa, RzStrBuf *sb) {
 	if (sa->len != sb->len) {
 		return false;
 	}
-	return strcmp(rz_strbuf_get(sa), rz_strbuf_get(sb)) == 0;
+	return memcmp(rz_strbuf_get(sa), rz_strbuf_get(sb), sa->len) == 0;
 }
 
 RZ_API bool rz_strbuf_is_empty(RzStrBuf *sb) {
@@ -47,6 +47,9 @@ RZ_API const char *rz_strbuf_initf(RzStrBuf *sb, const char *fmt, ...) {
 
 RZ_API bool rz_strbuf_copy(RzStrBuf *dst, RzStrBuf *src) {
 	rz_return_val_if_fail(dst && src, false);
+	if (dst == src) {
+		return true;
+	}
 	if (src->ptr) {
 		char *p = malloc(src->ptrlen);
 		if (!p) {
@@ -70,6 +73,9 @@ RZ_API bool rz_strbuf_reserve(RzStrBuf *sb, size_t len) {
 	if ((sb->ptr && len < sb->ptrlen) || (!sb->ptr && len < sizeof(sb->buf))) {
 		return true;
 	}
+	if (len == SZT_MAX) {
+		return false;
+	}
 	char *newptr = realloc(sb->ptr, len + 1);
 	if (!newptr) {
 		return false;
@@ -82,25 +88,31 @@ RZ_API bool rz_strbuf_reserve(RzStrBuf *sb, size_t len) {
 	return true;
 }
 
+/**
+ * \brief Replaces the content with the \p l bytes at \p s, which may be part of the current content.
+ */
 RZ_API bool rz_strbuf_setbin(RzStrBuf *sb, const ut8 *s, size_t l) {
 	rz_return_val_if_fail(sb && s, false);
-	if (l >= sizeof(sb->buf)) {
-		char *ptr = sb->ptr;
-		if (!ptr || l + 1 > sb->ptrlen) {
-			ptr = malloc(l + 1);
-			if (!ptr) {
-				return false;
-			}
-			RZ_FREE(sb->ptr);
-			sb->ptrlen = l + 1;
-			sb->ptr = ptr;
+	if (l < sizeof(sb->buf)) {
+		memmove(sb->buf, s, l);
+		sb->buf[l] = 0;
+		RZ_FREE(sb->ptr);
+	} else if (sb->ptr && l < sb->ptrlen) {
+		memmove(sb->ptr, s, l);
+		sb->ptr[l] = 0;
+	} else {
+		if (l == SZT_MAX) {
+			return false;
+		}
+		char *ptr = malloc(l + 1);
+		if (!ptr) {
+			return false;
 		}
 		memcpy(ptr, s, l);
 		ptr[l] = 0;
-	} else {
-		RZ_FREE(sb->ptr);
-		memcpy(sb->buf, s, l);
-		sb->buf[l] = 0;
+		free(sb->ptr);
+		sb->ptr = ptr;
+		sb->ptrlen = l + 1;
 	}
 	sb->len = l;
 	return true;
@@ -138,7 +150,7 @@ RZ_API bool rz_strbuf_slice(RZ_NONNULL RzStrBuf *sb, size_t from, size_t len) {
 RZ_API const char *rz_strbuf_set(RzStrBuf *sb, const char *s) {
 	rz_return_val_if_fail(sb, NULL);
 	if (!s) {
-		rz_strbuf_init(sb);
+		rz_strbuf_fini(sb);
 		return rz_strbuf_get(sb);
 	}
 	size_t len = strlen(s);
@@ -167,12 +179,12 @@ RZ_API const char *rz_strbuf_vsetf(RzStrBuf *sb, const char *fmt, va_list ap) {
 	va_copy(ap2, ap);
 	char string[1024];
 	int rc = vsnprintf(string, sizeof(string), fmt, ap);
-	if (rc >= sizeof(string)) {
-		char *p = malloc(rc + 1);
+	if (rc >= (int)sizeof(string)) {
+		char *p = malloc((size_t)rc + 1);
 		if (!p) {
 			goto done;
 		}
-		vsnprintf(p, rc + 1, fmt, ap2);
+		vsnprintf(p, (size_t)rc + 1, fmt, ap2);
 		ret = rz_strbuf_set(sb, p);
 		free(p);
 	} else if (rc >= 0) {
@@ -185,32 +197,31 @@ done:
 
 RZ_API bool rz_strbuf_prepend(RzStrBuf *sb, const char *s) {
 	rz_return_val_if_fail(sb && s, false);
-	int l = strlen(s);
-	// fast path if no chars to append
+	size_t l = strlen(s);
+	// fast path if no chars to prepend
 	if (l == 0) {
 		return true;
 	}
-	int newlen = l + sb->len;
+	size_t newlen = l + sb->len;
 	char *ns = malloc(newlen + 1);
-	bool ret = false;
-	if (ns) {
-		memcpy(ns, s, l);
-		char *s = sb->ptr ? sb->ptr : sb->buf;
-		memcpy(ns + l, s, sb->len);
-		ns[newlen] = 0;
-		ret = rz_strbuf_set(sb, ns);
-		free(ns);
+	if (!ns) {
+		return false;
 	}
+	memcpy(ns, s, l);
+	memcpy(ns + l, rz_strbuf_get(sb), sb->len);
+	bool ret = rz_strbuf_setbin(sb, (const ut8 *)ns, newlen);
+	free(ns);
 	return ret;
 }
 
 RZ_API bool rz_strbuf_append(RzStrBuf *sb, const char *s) {
 	rz_return_val_if_fail(sb && s, false);
-
-	int l = strlen(s);
-	return rz_strbuf_append_n(sb, s, l);
+	return rz_strbuf_append_n(sb, s, strlen(s));
 }
 
+/**
+ * \brief Appends the \p l bytes at \p s, which may be part of the current content.
+ */
 RZ_API bool rz_strbuf_append_n(RzStrBuf *sb, const char *s, size_t l) {
 	rz_return_val_if_fail(sb && s, false);
 
@@ -218,48 +229,39 @@ RZ_API bool rz_strbuf_append_n(RzStrBuf *sb, const char *s, size_t l) {
 	if (l == 0) {
 		return true;
 	}
-
-	if ((sb->len + l + 1) <= sizeof(sb->buf)) {
-		memcpy(sb->buf + sb->len, s, l);
-		sb->buf[sb->len + l] = 0;
-		RZ_FREE(sb->ptr);
-		sb->ptrlen = 0;
-	} else {
-		size_t newlen = sb->len + l + 128;
-		char *p = sb->ptr;
-		bool allocated = true;
-		if (!sb->ptr) {
-			p = calloc(newlen, sizeof(char));
-			if (p && sb->len > 0) {
-				memcpy(p, sb->buf, sb->len);
-			}
-		} else if (sb->len + l + 1 > sb->ptrlen) {
-			if (SZT_MUL_OVFCHK(newlen, 2)) {
-				return false;
-			}
-			newlen *= 2;
-			p = realloc(sb->ptr, newlen);
-			// preserve the existing buffer on OOM
-			if (!p) {
-				return false;
-			}
-			memset((char *)p + sb->ptrlen, 0, newlen - sb->ptrlen);
-		} else {
-			allocated = false;
-		}
-		if (allocated) {
-			if (!p) {
-				return false;
-			}
-			sb->ptr = p;
-			sb->ptrlen = newlen;
-		}
-		if (p) {
-			memcpy(p + sb->len, s, l);
-			*(p + sb->len + l) = 0;
-		}
+	if (l > SZT_MAX / 2 - 128 - sb->len) {
+		return false;
 	}
-	sb->len += l;
+
+	const size_t newlen = sb->len + l;
+	if (!sb->ptr && newlen >= sizeof(sb->buf)) {
+		char *p = malloc(newlen + 128);
+		if (!p) {
+			return false;
+		}
+		memcpy(p, sb->buf, sb->len);
+		sb->ptr = p;
+		sb->ptrlen = newlen + 128;
+	} else if (sb->ptr && newlen >= sb->ptrlen) {
+		const size_t ptrlen = (newlen + 128) * 2;
+		// s moves together with the content if it is part of it
+		const size_t offset = (size_t)s - (size_t)sb->ptr;
+		const bool is_own = offset < sb->ptrlen;
+		// preserve the existing buffer on OOM
+		char *p = realloc(sb->ptr, ptrlen);
+		if (!p) {
+			return false;
+		}
+		if (is_own) {
+			s = p + offset;
+		}
+		sb->ptr = p;
+		sb->ptrlen = ptrlen;
+	}
+	char *content = rz_strbuf_get(sb);
+	memcpy(content + sb->len, s, l);
+	content[newlen] = 0;
+	sb->len = newlen;
 	return true;
 }
 
@@ -301,14 +303,13 @@ RZ_API bool rz_strbuf_vappendf(RzStrBuf *sb, const char *fmt, va_list ap) {
 
 	va_copy(ap2, ap);
 	ret = vsnprintf(string, sizeof(string), fmt, ap);
-	if (ret >= sizeof(string)) {
-		char *p = malloc(ret + 1);
+	if (ret >= (int)sizeof(string)) {
+		char *p = malloc((size_t)ret + 1);
 		if (!p) {
 			va_end(ap2);
 			return false;
 		}
-		*p = 0;
-		vsnprintf(p, ret + 1, fmt, ap2);
+		vsnprintf(p, (size_t)ret + 1, fmt, ap2);
 		ret = rz_strbuf_append(sb, p);
 		free(p);
 	} else if (ret >= 0) {
@@ -334,7 +335,15 @@ RZ_API ut8 *rz_strbuf_getbin(RzStrBuf *sb, size_t *len) {
 }
 
 static inline char *drain(RzStrBuf *sb) {
-	return sb->ptr ? sb->ptr : rz_str_dup(sb->buf);
+	if (sb->ptr) {
+		return sb->ptr;
+	}
+	// not rz_str_dup(), because the content may be binary
+	char *ret = malloc(sb->len + 1);
+	if (ret) {
+		memcpy(ret, sb->buf, sb->len + 1);
+	}
+	return ret;
 }
 
 /**

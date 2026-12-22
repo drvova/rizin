@@ -652,5 +652,5 @@ rz_list_to_str :: proc "c" (list: ^List, separator: i8, append_last: c.bool) -> 
 	if append_last {
 		rz_strbuf_append(buffer, cstring(&separator_string[0]))
 	}
-	return rz_strbuf_drain(buffer)
+	return cstring(rz_strbuf_drain(buffer))
 }
