@@ -17,6 +17,10 @@ meson test -C build-odin --suite unit
 
 Without `use_odin`, the C versions are built and Odin is not needed.
 
+The `linux-odin-gcc-tests` job in `.github/workflows/ci.yml` runs the unit and
+regression tests with the port enabled. It builds Odin from a pinned commit,
+currently `633dfb5` (dev-2026-12) with LLVM 18.
+
 ## Status
 
 | Library | Odin package | Ported C files |
