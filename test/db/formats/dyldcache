@@ -471,12 +471,12 @@ objc_arc true
 0x180018bbc     5 Test        methodWithReturn
     address index class    flags name                                 type                
 ------------------------------------------------------------------------------------------
-0x18206d1c4     0 NSObject       NSObject::(ivar)isa                  #
- ----------     1 NSObject       NSObject::(property)debugDescription 
- ----------     2 NSObject       NSObject::(property)description      
- ----------     3 NSObject       NSObject::(property)hash             
- ----------     4 NSObject       NSObject::(property)superclass       
- ----------     5 NSObject       isa                                  struct objc_class *
+ ----------     0 NSObject       NSObject::(property)debugDescription 
+ ----------     1 NSObject       NSObject::(property)description      
+ ----------     2 NSObject       NSObject::(property)hash             
+ ----------     3 NSObject       NSObject::(property)superclass       
+ ----------     4 NSObject       isa                                  struct objc_class *
+0x18206d1c4     5 NSObject       NSObject::(ivar)isa                  #
     address index class    flags name                                   
 ------------------------------------------------------------------------
 0x180040eb8     0 NSObject c     mutableCopyWithZone:

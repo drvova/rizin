@@ -46,6 +46,11 @@ foreign {
 	rz_log :: proc(function, file: cstring, line: u32, level: Log_Level, tag, format: cstring, #c_vararg args: ..any) ---
 	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
 	rz_str_ndup :: proc(source: [^]u8, length: int) -> cstring ---
+	rz_strbuf_new :: proc(source: cstring) -> rawptr ---
+	rz_strbuf_length :: proc(buffer: rawptr) -> c.size_t ---
+	rz_strbuf_append :: proc(buffer: rawptr, source: cstring) -> c.bool ---
+	rz_strbuf_drain :: proc(buffer: rawptr) -> cstring ---
+	rz_iterator_next :: proc(iterator: rawptr) -> rawptr ---
 	rz_str_ansi_len :: proc(source: cstring) -> c.size_t ---
 	rz_num_math_ut64 :: proc(num: rawptr, expression: cstring) -> u64 ---
 	rz_unicode_code_point_is_legal_decode :: proc(code_point: Code_Point) -> c.bool ---

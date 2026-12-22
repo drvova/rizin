@@ -112,10 +112,39 @@ bool test_class_plugin_order_and_address_update(void) {
 	mu_end;
 }
 
+bool test_class_member_order(void) {
+	RzBinObject o = { 0 };
+	init_classes(&o);
+	o.glue_to_class_method = ht_sp_new(HT_STR_DUP, NULL, NULL);
+	o.glue_to_class_field = ht_sp_new(HT_STR_DUP, NULL, NULL);
+	// The differences between these do not fit into an int.
+	const ut64 addresses[] = { 0xffffff8000000000, 0x182068038, 0x10, UT64_MAX, 0x80000020 };
+	const ut64 sorted[] = { UT64_MAX, 0x10, 0x80000020, 0x182068038, 0xffffff8000000000 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(addresses); i++) {
+		char name[8];
+		rz_strf(name, "m%d", (int)i);
+		mu_assert_notnull(rz_bin_object_add_method(&o, "Class", name, addresses[i], addresses[i]), "insert method");
+		mu_assert_notnull(rz_bin_object_add_field(&o, "Class", name, addresses[i], addresses[i]), "insert field");
+	}
+	RzBinClass *c = rz_bin_object_find_class(&o, "Class");
+	mu_assert_notnull(c, "class");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(sorted); i++) {
+		RzBinSymbol *method = rz_list_get_n(c->methods, i);
+		RzBinClassField *field = rz_list_get_n(c->fields, i);
+		mu_assert_eq(method->vaddr, sorted[i], "method order");
+		mu_assert_eq(field->vaddr, sorted[i], "field order");
+	}
+	ht_sp_free(o.glue_to_class_method);
+	ht_sp_free(o.glue_to_class_field);
+	fini_classes(&o);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_class_insertion_order);
 	mu_run_test(test_class_duplicate_metadata);
 	mu_run_test(test_class_plugin_order_and_address_update);
+	mu_run_test(test_class_member_order);
 	return tests_passed != tests_run;
 }
 

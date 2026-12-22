@@ -244,19 +244,27 @@ static RzBinClass *bin_class_new(RzBinObject *o, const char *name, const char *s
 	return c;
 }
 
+/**
+ * \brief Orders addresses, with unknown ones (UT64_MAX) in front of all others.
+ */
+static int compare_address(ut64 a, ut64 b) {
+	// UT64_MAX wraps around to 0.
+	return RZ_NUM_CMP(a + 1, b + 1);
+}
+
 RZ_IPI int rz_bin_compare_class(RzBinClass *a, RzBinClass *b) {
-	st64 ret = 0;
+	int ret = 0;
 	if (a->name && b->name && (ret = strcmp(a->name, b->name))) {
 		return ret;
 	}
-	return a->addr - b->addr;
+	return compare_address(a->addr, b->addr);
 }
 
 RZ_IPI int rz_bin_compare_method(RzBinSymbol *a, RzBinSymbol *b) {
-	st64 ret = 0;
-	if ((ret = a->vaddr - b->vaddr)) {
+	int ret = 0;
+	if ((ret = compare_address(a->vaddr, b->vaddr))) {
 		return ret;
-	} else if ((ret = a->paddr - b->paddr)) {
+	} else if ((ret = compare_address(a->paddr, b->paddr))) {
 		return ret;
 	} else if (a->classname && b->classname && (ret = strcmp(a->classname, b->classname))) {
 		return ret;
@@ -267,10 +275,10 @@ RZ_IPI int rz_bin_compare_method(RzBinSymbol *a, RzBinSymbol *b) {
 }
 
 RZ_IPI int rz_bin_compare_class_field(RzBinClassField *a, RzBinClassField *b) {
-	st64 ret = 0;
-	if ((ret = a->vaddr - b->vaddr)) {
+	int ret = 0;
+	if ((ret = compare_address(a->vaddr, b->vaddr))) {
 		return ret;
-	} else if ((ret = a->paddr - b->paddr)) {
+	} else if ((ret = compare_address(a->paddr, b->paddr))) {
 		return ret;
 	} else if (a->classname && b->classname && (ret = strcmp(a->classname, b->classname))) {
 		return ret;

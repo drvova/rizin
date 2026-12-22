@@ -555,6 +555,126 @@ static bool test_rz_list_insertion_sort_links(void) {
 	mu_end;
 }
 
+static int compare_values(const void *a, const void *b, void *user) {
+	return (int)((intptr_t)a - (intptr_t)b);
+}
+
+static int compare_values_descending(const void *a, const void *b, void *user) {
+	return compare_values(b, a, user);
+}
+
+static bool check_list_values(const RzList *list, const intptr_t *values, size_t count) {
+	mu_assert_eq(rz_list_length(list), count, "length");
+	const RzListIter *it = list->head;
+	const RzListIter *prev = NULL;
+	for (size_t i = 0; i < count; i++) {
+		mu_assert_notnull(it, "list ends too early");
+		mu_assert_eq((intptr_t)it->val, values[i], "value");
+		mu_assert_ptreq(it->prev, prev, "previous link");
+		prev = it;
+		it = it->next;
+	}
+	mu_assert_null(it, "list terminates");
+	mu_assert_ptreq(list->tail, prev, "tail");
+	return true;
+}
+
+#define CHECK_LIST(list, ...) \
+	do { \
+		const intptr_t expected[] = { __VA_ARGS__ }; \
+		if (!check_list_values(list, expected, RZ_ARRAY_SIZE(expected))) { \
+			return false; \
+		} \
+	} while (0)
+
+static RzList *new_value_list(const intptr_t *values, size_t count) {
+	RzList *list = rz_list_new();
+	for (size_t i = 0; i < count; i++) {
+		rz_list_append(list, (void *)values[i]);
+	}
+	return list;
+}
+
+// The macros and inline functions access the fields directly, so other
+// implementations of the functions depend on this layout.
+static bool test_rz_list_layout(void) {
+	mu_assert_eq(offsetof(RzListIter, val), 0, "val");
+	mu_assert_eq(offsetof(RzListIter, next), sizeof(void *), "next");
+	mu_assert_eq(offsetof(RzListIter, prev), 2 * sizeof(void *), "prev");
+	mu_assert_eq(sizeof(RzListIter), 3 * sizeof(void *), "size of RzListIter");
+	mu_assert_eq(offsetof(RzList, head), 0, "head");
+	mu_assert_eq(offsetof(RzList, tail), sizeof(void *), "tail");
+	mu_assert_eq(offsetof(RzList, free), 2 * sizeof(void *), "free");
+	mu_assert_eq(offsetof(RzList, length), 3 * sizeof(void *), "length");
+	mu_assert_eq(offsetof(RzList, sorted), 3 * sizeof(void *) + 4, "sorted");
+	mu_assert_eq(sizeof(RzList), 3 * sizeof(void *) + 8, "size of RzList");
+	mu_end;
+}
+
+static bool test_rz_list_sort_after_change(void) {
+	const intptr_t unsorted[] = { 3, 1 };
+	RzList *list = new_value_list(unsorted, 2);
+	rz_list_prepend(list, (void *)2);
+	rz_list_sort(list, compare_values, NULL);
+	CHECK_LIST(list, 1, 2, 3);
+	rz_list_reverse(list);
+	rz_list_sort(list, compare_values, NULL);
+	CHECK_LIST(list, 1, 2, 3);
+	rz_list_insert(list, 1, (void *)4);
+	rz_list_sort(list, compare_values, NULL);
+	CHECK_LIST(list, 1, 2, 3, 4);
+	rz_list_free(list);
+
+	list = new_value_list(unsorted, 2);
+	rz_list_add_sorted(list, (void *)2, compare_values, NULL);
+	mu_assert_false(list->sorted, "adding to an unsorted list does not sort it");
+	rz_list_sort(list, compare_values, NULL);
+	CHECK_LIST(list, 1, 2, 3);
+	rz_list_add_sorted(list, (void *)2, compare_values, NULL);
+	mu_assert_true(list->sorted, "adding to a sorted list keeps it sorted");
+	rz_list_purge(list);
+
+	RzList *other = new_value_list(unsorted, 2);
+	rz_list_join(list, other);
+	rz_list_sort(list, compare_values, NULL);
+	CHECK_LIST(list, 1, 3);
+	rz_list_free(other);
+	rz_list_free(list);
+	mu_end;
+}
+
+static bool test_rz_list_sort_other_comparator(void) {
+	const intptr_t values[] = { 2, 3, 1 };
+	RzList *list = new_value_list(values, 3);
+	rz_list_insertion_sort(list, compare_values, NULL);
+	CHECK_LIST(list, 1, 2, 3);
+	rz_list_insertion_sort(list, compare_values_descending, NULL);
+	CHECK_LIST(list, 3, 2, 1);
+	rz_list_merge_sort(list, compare_values, NULL);
+	CHECK_LIST(list, 1, 2, 3);
+	rz_list_merge_sort(list, compare_values_descending, NULL);
+	CHECK_LIST(list, 3, 2, 1);
+	rz_list_free(list);
+	mu_end;
+}
+
+static bool test_rz_list_null_values(void) {
+	const intptr_t values[] = { 1, 0, 2, 3 };
+	RzList *list = new_value_list(values, 4);
+	rz_list_reverse(list);
+	CHECK_LIST(list, 3, 2, 0, 1);
+	rz_list_insert(list, 3, (void *)4);
+	CHECK_LIST(list, 3, 2, 0, 4, 1);
+	mu_assert_eq((intptr_t)rz_list_get_n(list, 1), 2, "before NULL");
+	mu_assert_eq((intptr_t)rz_list_get_n(list, 3), 4, "after NULL");
+	mu_assert_true(rz_list_del_n(list, 3), "delete after NULL");
+	mu_assert_true(rz_list_del_n(list, 2), "delete NULL");
+	mu_assert_false(rz_list_del_n(list, 3), "delete past the end");
+	CHECK_LIST(list, 3, 2, 1);
+	rz_list_free(list);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_list_insertion_sort_links);
 	mu_run_test(test_rz_list_size);
@@ -576,6 +696,10 @@ int all_tests() {
 	mu_run_test(test_rz_list_find_val);
 	mu_run_test(test_rz_list_from_iter);
 	mu_run_test(test_rz_list_sorted_uniq);
+	mu_run_test(test_rz_list_layout);
+	mu_run_test(test_rz_list_sort_after_change);
+	mu_run_test(test_rz_list_sort_other_comparator);
+	mu_run_test(test_rz_list_null_values);
 	return tests_passed != tests_run;
 }
 

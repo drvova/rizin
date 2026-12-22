@@ -171,7 +171,6 @@ static int cmpname(const void *_a, const void *_b, void *user) {
 static void __sort(RzCoreVisualViewGraph *status, RzList /*<RzCoreVisualViewGraphItem *>*/ *list) {
 	rz_return_if_fail(status && list);
 	RzListComparator cmp = (status->cur_sort == SORT_ADDRESS) ? cmpaddr : cmpname;
-	list->sorted = false;
 	rz_list_sort(list, cmp, NULL);
 }
 

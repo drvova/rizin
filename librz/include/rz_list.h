@@ -23,7 +23,7 @@ typedef struct rz_list_t {
 	RzListIter *tail;
 	RzListFree free;
 	ut32 length;
-	bool sorted;
+	bool sorted; ///< The last change kept the list in the order of some comparator. It is unknown which one.
 } RzList;
 
 // RzListComparator should return -1, 0, 1 to indicate "value < list_data", "value == list_data", "value > list_data".
