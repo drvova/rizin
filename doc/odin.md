@@ -25,7 +25,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
-| `rz_util` | [librz/util/odin](../librz/util/odin) | `base16.c`, `base32.c`, `base36.c`, `base64.c`, `base85.c`, `base91.c`, `bits.c`, `debruijn.c`, `hex.c`, `list.c`, `luhn.c`, `mutual_info.c`, `punycode.c`, `uleb128.c`, `utf16.c`, `utf32.c`, `utf8.c` (without the Windows-only functions), `vector.c` |
+| `rz_util` | [librz/util/odin](../librz/util/odin) | `base16.c`, `base32.c`, `base36.c`, `base64.c`, `base85.c`, `base91.c`, `bits.c`, `debruijn.c`, `hex.c`, `ht/ht_*.c`, `list.c`, `luhn.c`, `mutual_info.c`, `punycode.c`, `uleb128.c`, `utf16.c`, `utf32.c`, `utf8.c` (without the Windows-only functions), `vector.c` |
 
 The C version of a ported module stays until `use_odin` can become the default
 on every supported platform. Until then, fix bugs in both versions.
@@ -48,6 +48,8 @@ on every supported platform. Until then, fix bugs in both versions.
   point, so code that initializes globals at startup never runs.
 * **Preconditions:** use `precondition()` in place of `rz_return_val_if_fail()`.
   It honours `checks_level`.
+* **Zero values:** `cstring{}` and `T{}` with `T` being `cstring` are an empty
+  string, not `nil`. Use `nil` or a variable without an initializer for `NULL`.
 * **Undefined behaviour in C:** do not reproduce it. Fix the C version and add a
   test that covers both.
 
@@ -65,8 +67,12 @@ on every supported platform. Until then, fix bugs in both versions.
 5. Run the unit tests with `use_odin` on and off.
 
 Generic containers such as `RzVector` and `RzList` are used by macros that
-access their fields directly. Port them only with a layout that is identical to
-the C structure, checked with `#assert(size_of(...))` and `offset_of`.
+access their fields directly, and the hash tables have public structures. Port
+them only with a layout that is identical to the C structure, checked with
+`#assert(size_of(...))` and `offset_of`.
+
+The order of iteration of a hash table is visible in the output of commands, so
+the hash functions and the probe sequence must be identical as well.
 
 Third-party code under `subprojects/`, such as Capstone, stays in C and is
 called through foreign imports.
