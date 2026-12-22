@@ -7,25 +7,48 @@
 #include <stdio.h>
 #include <string.h>
 
+/// Header size of an object with indefinite length
+#define ASN1_INDEFINITE_HEADER_SIZE 2
+/// Bytes at the end of the input which are not searched for the end of an object
+#define ASN1_INDEFINITE_TAIL_SIZE 3
+/// Objects which are nested deeper have no children, so that malformed input
+/// can't exhaust the stack. The JSON output can represent this depth.
+#define ASN1_MAX_NESTING 64
+
+/**
+ * \brief      Find the length of the content of an object with indefinite length
+ *
+ * Indefinite objects can be nested as deep as the input is long, so the search
+ * only counts the open ones instead of being recursive.
+ */
 static ut64 asn1_ber_indefinite(const ut8 *buffer, ut64 length) {
-	if (!buffer || length < 3) {
+	if (!buffer || length < ASN1_INDEFINITE_TAIL_SIZE) {
 		return 0;
 	}
-	const ut8 *next = buffer + 2;
-	const ut8 *end = buffer + (length - 3);
-	while (next < end) {
-		if (!next[0] && !next[1]) {
+	ut64 depth = 0;
+	const ut8 *next = buffer + ASN1_INDEFINITE_HEADER_SIZE;
+	const ut8 *end = buffer + (length - ASN1_INDEFINITE_TAIL_SIZE);
+	while (true) {
+		if (next < end && (next[0] || next[1])) {
+			if (next[0] != 0x80 || (next[-1] & RZ_ASN1_FORM) != RZ_ASN1_FORM_CONSTRUCTED) {
+				next++;
+				continue;
+			}
+			next--;
+			if (end - next >= ASN1_INDEFINITE_TAIL_SIZE) {
+				next += ASN1_INDEFINITE_HEADER_SIZE;
+				end -= ASN1_INDEFINITE_TAIL_SIZE;
+				depth++;
+				continue;
+			}
+		}
+		if (!depth) {
 			break;
 		}
-		if (next[0] == 0x80 && (next[-1] & RZ_ASN1_FORM) == RZ_ASN1_FORM_CONSTRUCTED) {
-			next--;
-			st64 sz = (st64)asn1_ber_indefinite(next, end - next);
-			if (sz < (st64)1) {
-				break;
-			}
-			next += sz;
-		}
-		next++;
+		// Skip the end-of-contents octets and the byte after them.
+		next += 3;
+		end += ASN1_INDEFINITE_TAIL_SIZE;
+		depth--;
 	}
 	return (next - buffer) + 2;
 }
@@ -136,9 +159,9 @@ static ut32 asn1_count_objects(RzASN1Object *object) {
 	return counter;
 }
 
-static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut8 *start_pointer) {
+static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut8 *start_pointer, ut32 depth) {
 	RzASN1Object *object = asn1_parse_header(buffer, length, start_pointer);
-	if (object && (object->form == RZ_ASN1_FORM_CONSTRUCTED || object->tag == RZ_ASN1_TAG_BITSTRING || object->tag == RZ_ASN1_TAG_OCTETSTRING)) {
+	if (object && depth < ASN1_MAX_NESTING - 1 && (object->form == RZ_ASN1_FORM_CONSTRUCTED || object->tag == RZ_ASN1_TAG_BITSTRING || object->tag == RZ_ASN1_TAG_OCTETSTRING)) {
 		const ut8 *next = object->sector;
 		const ut8 *end = next + object->length;
 		if (end > buffer + length) {
@@ -154,7 +177,7 @@ static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut
 				return NULL;
 			}
 			for (ut32 i = 0; next >= buffer && next < end && i < count; i++) {
-				RzASN1Object *inner = asn1_create_object(next, end - next, start_pointer);
+				RzASN1Object *inner = asn1_create_object(next, end - next, start_pointer, depth + 1);
 				if (!inner || next == inner->sector) {
 					rz_asn1_object_free(inner);
 					break;
@@ -170,6 +193,9 @@ static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut
 /**
  * \brief      Parse the ASN1 DER encoded buffer
  *
+ * At most 64 levels of objects are parsed. The content of an object on the last
+ * level is not parsed, so its list is empty.
+ *
  * \param[in]  buffer  The buffer to decode
  * \param[in]  length  The length of the buffer
  *
@@ -177,7 +203,7 @@ static RzASN1Object *asn1_create_object(const ut8 *buffer, ut64 length, const ut
  */
 RZ_API RZ_OWN RzASN1Object *rz_asn1_object_parse(RZ_NONNULL const ut8 *buffer, ut32 length) {
 	rz_return_val_if_fail(buffer && length > 0, NULL);
-	return asn1_create_object(buffer, length, buffer);
+	return asn1_create_object(buffer, length, buffer, 0);
 }
 
 /**
