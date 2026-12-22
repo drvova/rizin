@@ -11,7 +11,7 @@ static void add_metaclass_info(HtUP *swift_metaclass_info, RzList /*<RzBinClassF
 			continue;
 		}
 		if (strstr(field->name, "type metadata for ")) {
-			ht_up_insert(swift_metaclass_info, field->vaddr + 0x100000000, class_name);
+			ht_up_insert(swift_metaclass_info, field->vaddr, class_name);
 		}
 	}
 }
@@ -31,7 +31,7 @@ static void rz_add_swift_base_classes(RzAnalysis *analysis, RzBinClass *bin_clas
 			continue;
 		}
 		if (strstr(field->name, "type metadata for ")) {
-			vaddr = field->vaddr + 0x100000000;
+			vaddr = field->vaddr;
 			break;
 		}
 	}
