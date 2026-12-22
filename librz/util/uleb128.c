@@ -168,7 +168,8 @@ RZ_API st64 rz_sleb128(const ut8 **data, const ut8 *end) {
 		offset += 7;
 	} while (cond = *p & 0x80 && p + 1 < end, p++, cond);
 
-	if ((value & 0x40) != 0) {
+	// All 64 bits may have been read already, leaving nothing to sign-extend.
+	if (offset < 64 && (value & 0x40) != 0) {
 		result |= ~0ULL << offset;
 	}
 	*data = p;

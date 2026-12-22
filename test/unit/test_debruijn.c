@@ -28,9 +28,19 @@ bool test_rz_debruijn_offset(void) {
 	mu_end;
 }
 
+bool test_rz_debruijn_exhausted(void) {
+	char *pattern = rz_debruijn_pattern(20, 0, "ab");
+	mu_assert_streq_free(pattern, "aaababbb", "sequence shorter than requested");
+	pattern = rz_debruijn_pattern(5, 0, "a");
+	mu_assert_streq_free(pattern, "a", "single symbol");
+	mu_assert_eq(rz_debruijn_offset(0, NULL, 0, false), -1, "zero is never found");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_debruijn_pattern);
 	mu_run_test(test_rz_debruijn_offset);
+	mu_run_test(test_rz_debruijn_exhausted);
 	return tests_passed != tests_run;
 }
 
