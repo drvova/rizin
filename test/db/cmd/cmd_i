@@ -297,8 +297,8 @@ EXPECT=<<EOF
 ---------- 0x000097bc 0x00009854 std::type_info                        
    address index class      flags name                 type 
 ------------------------------------------------------------
-0x0001601c     0 __cxxabiv1       __unexpected_handler 
-0x00016020     1 __cxxabiv1       __terminate_handler  
+0x0001701c     0 __cxxabiv1       __unexpected_handler 
+0x00017020     1 __cxxabiv1       __terminate_handler  
    address index class                                 flags name                                                                                                                                                                                                                       
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 0x0000699c     0 SystemClassLoaderInjector                   findBaseDexClassloader(_JNIEnv*, _jobject*)
@@ -534,8 +534,8 @@ class std::type_info {
 ---------- 0x000097bc 0x00009854 std::type_info                        
    address index class      flags name                 type 
 ------------------------------------------------------------
-0x0001601c     0 __cxxabiv1       __unexpected_handler 
-0x00016020     1 __cxxabiv1       __terminate_handler  
+0x0001701c     0 __cxxabiv1       __unexpected_handler 
+0x00017020     1 __cxxabiv1       __terminate_handler  
    address index class                                 flags name                                                                                                                                                                                                                       
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 0x0000699c     0 SystemClassLoaderInjector                   findBaseDexClassloader(_JNIEnv*, _jobject*)

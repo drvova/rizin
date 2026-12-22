@@ -364,7 +364,7 @@ static int gdbr_parse_processes_xml(libgdbr_t *g, char *xml_data, ut64 len, int 
 	char pidstr[MAX_PID_CHARS + 1], status[1024], cmdline[4096];
 	char *itemstr, *column, *column_end, *proc_filename;
 	int ret = -1, ipid, column_data_len;
-	RzDebugPid *pid_info = NULL;
+	RzDebugPid *pid_info;
 
 	// Make sure the given xml is valid
 	if (!rz_str_startswith(xml_data, "<osdata type=\"processes\">")) {
@@ -374,6 +374,7 @@ static int gdbr_parse_processes_xml(libgdbr_t *g, char *xml_data, ut64 len, int 
 
 	column = xml_data;
 	while ((itemstr = strstr(column, "<item>"))) {
+		pid_info = NULL;
 		if (!strstr(itemstr, "</item>")) {
 			ret = -1;
 			goto end;
@@ -412,14 +413,19 @@ static int gdbr_parse_processes_xml(libgdbr_t *g, char *xml_data, ut64 len, int 
 
 		column += sizeof("<column name=\"command\">") - 1;
 		column_data_len = column_end - column;
-		memcpy(cmdline, column, RZ_MIN(column_data_len, sizeof(cmdline)));
+		column_data_len = RZ_MIN(column_data_len, sizeof(cmdline) - 1);
+		memcpy(cmdline, column, column_data_len);
 		cmdline[column_data_len] = '\0';
 
 		// Attempt to read the pid's info from /proc. Non UNIX systems will have the
 		// correct pid and cmdline from the xml with everything else set to default
 		proc_filename = rz_str_newf("/proc/%d/status", ipid);
-		if (gdbr_open_file(g, proc_filename, O_RDONLY, 0) == 0) {
-			if (gdbr_read_file(g, (unsigned char *)status, sizeof(status)) != -1) {
+		int opened = gdbr_open_file(g, proc_filename, O_RDONLY, 0);
+		free(proc_filename);
+		if (opened == 0) {
+			int status_len = gdbr_read_file(g, (unsigned char *)status, sizeof(status) - 1);
+			if (status_len >= 0) {
+				status[status_len] = '\0';
 				pid_info = _extract_pid_info(status, cmdline, ipid);
 			} else {
 				eprintf("Failed to read from data from procfs file of pid (%d)\n", ipid);
@@ -430,6 +436,7 @@ static int gdbr_parse_processes_xml(libgdbr_t *g, char *xml_data, ut64 len, int 
 		} else {
 			eprintf("Failed to open procfs file of pid (%d)\n", ipid);
 			if (!(pid_info = RZ_NEW0(RzDebugPid)) || !(pid_info->path = strdup(cmdline))) {
+				free(pid_info);
 				ret = -1;
 				goto end;
 			}
@@ -439,24 +446,20 @@ static int gdbr_parse_processes_xml(libgdbr_t *g, char *xml_data, ut64 len, int 
 			pid_info->runnable = true;
 			pid_info->status = RZ_DBG_PROC_STOP;
 		}
+		if (!pid_info) {
+			continue;
+		}
 		// Unless pid 0 is requested, only add the requested pid and it's child processes
 		if (0 == pid || ipid == pid || pid_info->ppid == pid) {
 			rz_list_append(list, pid_info);
 		} else {
-			if (pid_info) {
-				free(pid_info);
-				pid_info = NULL;
-			}
+			free(pid_info->path);
+			free(pid_info);
 		}
 	}
 
 	ret = 0;
 end:
-	if (ret != 0) {
-		if (pid_info) {
-			free(pid_info);
-		}
-	}
 	return ret;
 }
 

@@ -1203,6 +1203,113 @@ bool test_set_s(void) {
 	mu_end;
 }
 
+bool test_insert_kv_ex(void) {
+	HtUU *ht = ht_uu_new();
+	HtUUKv kv = { .key = 5, .value = 6 };
+	HtUUKv *out = NULL;
+	mu_assert_eq(ht_uu_insert_kv_ex(ht, &kv, false, &out), HT_RC_INSERTED, "inserted");
+	mu_assert_notnull(out, "inserted KV");
+	mu_assert_eq(out->key, 5, "inserted key");
+	mu_assert_eq(out->value, 6, "inserted value");
+
+	HtUUKv *stored = out;
+	kv.value = 7;
+	mu_assert_eq(ht_uu_insert_kv_ex(ht, &kv, false, &out), HT_RC_EXISTING, "existing");
+	mu_assert_ptreq(out, stored, "existing KV");
+	mu_assert_eq(out->value, 6, "existing value");
+	mu_assert_eq(ht_uu_insert_kv_ex(ht, &kv, true, &out), HT_RC_UPDATED, "updated");
+	mu_assert_ptreq(out, stored, "updated KV");
+	mu_assert_eq(out->value, 7, "updated value");
+	ht_uu_free(ht);
+	mu_end;
+}
+
+bool test_update_with_stored_pair(void) {
+	HtSS *ht = ht_ss_new(HT_STR_DUP, HT_STR_DUP);
+	ht_ss_insert(ht, "key", "value");
+
+	HtSSKv *kv = ht_ss_find_kv(ht, "key", NULL);
+	mu_assert_notnull(kv, "stored KV");
+	mu_assert_true(ht_ss_update(ht, kv->key, kv->value), "update with the stored key and value");
+	mu_assert_eq(ht_ss_size(ht), 1, "size");
+	mu_assert_streq(ht_ss_find(ht, "key", NULL), "value", "value after the update");
+	ht_ss_free(ht);
+	mu_end;
+}
+
+bool test_ss_find_missing(void) {
+	HtSS *ht = ht_ss_new(HT_STR_DUP, HT_STR_DUP);
+	bool found = true;
+	mu_assert_null(ht_ss_find(ht, "key", &found), "missing value");
+	mu_assert_false(found, "not found");
+
+	ht_ss_free(ht);
+	ht = ht_ss_new(HT_STR_DUP, HT_STR_OWN);
+	ht_ss_insert(ht, "old", rz_str_dup("value"));
+	mu_assert_true(ht_ss_update_key(ht, "old", "new"), "update_key moves an owned value");
+	mu_assert_null(ht_ss_find(ht, "old", NULL), "old key");
+	mu_assert_streq(ht_ss_find(ht, "new", NULL), "value", "new key");
+	ht_ss_free(ht);
+	mu_end;
+}
+
+static ut32 constant_hash(const ut64 key) {
+	return 0;
+}
+
+// Keep 12 keys in one probe sequence, so that a deletion has to leave a marker.
+bool test_reuse_deleted_slot(void) {
+	HtUUOptions opt = { .hashfn = constant_hash };
+	HtUU *ht = ht_uu_new_opt(&opt);
+	for (ut64 i = 0; i < 12; i++) {
+		ht_uu_insert(ht, i, i);
+	}
+	const HtUUKv *slot = ht_uu_find_kv(ht, 3, NULL);
+	mu_assert_true(ht_uu_delete(ht, 3), "delete");
+	ut32 growth_left = ht->growth_left;
+	HtUUKv *kv = NULL;
+	mu_assert_eq(ht_uu_insert_ex(ht, 100, 1, &kv), HT_RC_INSERTED, "insert");
+	mu_assert_ptreq(kv, slot, "slot is reused");
+	mu_assert_true(ht->growth_left <= growth_left, "growth_left");
+	for (ut64 i = 0; i < 12; i++) {
+		bool found = false;
+		ht_uu_find(ht, i, &found);
+		mu_assert_eq(found, i != 3, "other keys");
+	}
+	ht_uu_free(ht);
+	mu_end;
+}
+
+#define ASSERT_HT_LAYOUT(T, kv_size) \
+	do { \
+		mu_assert_eq(sizeof(T##Kv), kv_size, #T "Kv"); \
+		mu_assert_eq(rz_offsetof(T##Kv, value), 8, #T "Kv.value"); \
+		mu_assert_eq(sizeof(T##Options), 9 * sizeof(void *), #T "Options"); \
+		mu_assert_eq(rz_offsetof(T##Options, finiKV_user), 8 * sizeof(void *), #T "Options.finiKV_user"); \
+		mu_assert_eq(sizeof(T), 16 + 12 * sizeof(void *), #T); \
+		mu_assert_eq(rz_offsetof(T, growth_left), 12, #T ".growth_left"); \
+		mu_assert_eq(rz_offsetof(T, ctrl), 16, #T ".ctrl"); \
+		mu_assert_eq(rz_offsetof(T, opt), 16 + 2 * sizeof(void *), #T ".opt"); \
+		mu_assert_eq(rz_offsetof(T, data), 16 + 11 * sizeof(void *), #T ".data"); \
+		mu_assert_eq(rz_offsetof(T##IterMutState, kv), sizeof(void *) + 8, #T "IterMutState.kv"); \
+		mu_assert_eq(rz_offsetof(T##IterState, kv), sizeof(void *) + 8, #T "IterState.kv"); \
+	} while (0)
+
+// The Odin version relies on this layout, see librz/util/odin/ht.odin.
+bool test_ht_layout(void) {
+	if (sizeof(void *) != 8) {
+		mu_ignore;
+	}
+	ASSERT_HT_LAYOUT(HtPP, 24);
+	ASSERT_HT_LAYOUT(HtUP, 24);
+	ASSERT_HT_LAYOUT(HtUU, 16);
+	ASSERT_HT_LAYOUT(HtPU, 24);
+	ASSERT_HT_LAYOUT(HtSP, 24);
+	ASSERT_HT_LAYOUT(HtSS, 24);
+	ASSERT_HT_LAYOUT(HtSU, 24);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_ht_insert_lookup);
 	mu_run_test(test_ht_update_lookup);
@@ -1227,6 +1334,11 @@ int all_tests() {
 	mu_run_test(test_update_key);
 	mu_run_test(test_ht_pu_ops);
 	mu_run_test(test_insert_update_ex);
+	mu_run_test(test_insert_kv_ex);
+	mu_run_test(test_update_with_stored_pair);
+	mu_run_test(test_ss_find_missing);
+	mu_run_test(test_reuse_deleted_slot);
+	mu_run_test(test_ht_layout);
 	mu_run_test(test_ht_size);
 	mu_run_test(test_ht_uu_iter);
 	mu_run_test(test_ht_uu_iter_kv);

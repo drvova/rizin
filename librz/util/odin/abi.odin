@@ -31,6 +31,8 @@ foreign libc {
 	strlen :: proc(s: cstring) -> c.size_t ---
 	snprintf :: proc(output: [^]u8, size: c.size_t, format: cstring, #c_vararg args: ..any) -> c.int ---
 	memcmp :: proc(a, b: rawptr, size: c.size_t) -> c.int ---
+	memset :: proc(destination: rawptr, value: c.int, size: c.size_t) -> rawptr ---
+	strcmp :: proc(a, b: cstring) -> c.int ---
 	strstr :: proc(haystack, needle: cstring) -> cstring ---
 }
 
@@ -39,18 +41,31 @@ Code_Point :: u32
 
 LAST_CODE_POINT :: 0x10ffff
 
+Iterator_Next :: proc "c" (iterator: ^Iterator) -> rawptr
+
+// Mirrors RzIterator in rz_iterator.h.
+Iterator :: struct {
+	current:   rawptr,
+	user:      rawptr,
+	next:      Iterator_Next,
+	free:      proc "c" (rawptr),
+	free_user: proc "c" (rawptr),
+}
+
 // Provided by the C part of rz_util, which this object is linked into.
 @(default_calling_convention = "c")
 foreign {
 	rz_assert_log :: proc(level: Log_Level, format: cstring, #c_vararg args: ..any) ---
 	rz_log :: proc(function, file: cstring, line: u32, level: Log_Level, tag, format: cstring, #c_vararg args: ..any) ---
 	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
+	rz_str_dup :: proc(source: cstring) -> cstring ---
 	rz_str_ndup :: proc(source: [^]u8, length: int) -> cstring ---
 	rz_strbuf_new :: proc(source: cstring) -> rawptr ---
 	rz_strbuf_length :: proc(buffer: rawptr) -> c.size_t ---
 	rz_strbuf_append :: proc(buffer: rawptr, source: cstring) -> c.bool ---
 	rz_strbuf_drain :: proc(buffer: rawptr) -> cstring ---
-	rz_iterator_next :: proc(iterator: rawptr) -> rawptr ---
+	rz_iterator_init :: proc(next: Iterator_Next, free, free_user: proc "c" (rawptr), user: rawptr, iterator: ^Iterator) -> c.bool ---
+	rz_iterator_next :: proc(iterator: ^Iterator) -> rawptr ---
 	rz_str_ansi_len :: proc(source: cstring) -> c.size_t ---
 	rz_num_math_ut64 :: proc(num: rawptr, expression: cstring) -> u64 ---
 	rz_unicode_code_point_is_legal_decode :: proc(code_point: Code_Point) -> c.bool ---

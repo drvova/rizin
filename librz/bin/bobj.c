@@ -488,7 +488,7 @@ RZ_API RZ_BORROW RzBinClassField *rz_bin_object_add_field(RZ_NONNULL RzBinObject
 		return NULL;
 	}
 
-	field = rz_bin_class_field_new(paddr, vaddr, name, klass, NULL, NULL);
+	field = rz_bin_class_field_new(vaddr, paddr, name, klass, NULL, NULL);
 	if (!field) {
 		return NULL;
 	}

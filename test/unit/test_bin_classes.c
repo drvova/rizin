@@ -112,6 +112,19 @@ bool test_class_plugin_order_and_address_update(void) {
 	mu_end;
 }
 
+bool test_class_field_addresses(void) {
+	RzBinObject o = { 0 };
+	init_classes(&o);
+	o.glue_to_class_field = ht_sp_new(HT_STR_DUP, NULL, NULL);
+	RzBinClassField *field = rz_bin_object_add_field(&o, "Class", "field", 0x10, 0x4010);
+	mu_assert_notnull(field, "insert field");
+	mu_assert_eq(field->paddr, 0x10, "paddr");
+	mu_assert_eq(field->vaddr, 0x4010, "vaddr");
+	ht_sp_free(o.glue_to_class_field);
+	fini_classes(&o);
+	mu_end;
+}
+
 bool test_class_member_order(void) {
 	RzBinObject o = { 0 };
 	init_classes(&o);
@@ -144,6 +157,7 @@ bool all_tests(void) {
 	mu_run_test(test_class_insertion_order);
 	mu_run_test(test_class_duplicate_metadata);
 	mu_run_test(test_class_plugin_order_and_address_update);
+	mu_run_test(test_class_field_addresses);
 	mu_run_test(test_class_member_order);
 	return tests_passed != tests_run;
 }

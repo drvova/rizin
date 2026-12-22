@@ -38,12 +38,12 @@ RZ_API size_t rz_utf32_decode(RZ_NONNULL const ut8 *buf, size_t buf_len, RZ_NULL
 
 /* Convert an UTF-32LE buf into a unicode RzCodePoint */
 RZ_API int rz_utf32le_decode(const ut8 *ptr, int ptrlen, RZ_NULLABLE RZ_OUT RzCodePoint *ch, bool check_is_def) {
-	return rz_utf32_decode(ptr, ptrlen, ch, check_is_def, false);
+	return rz_utf32_decode(ptr, RZ_MAX(ptrlen, 0), ch, check_is_def, false);
 }
 
 /* Convert an UTF-32BE buf into a unicode RzCodePoint */
 RZ_API int rz_utf32be_decode(const ut8 *ptr, int ptrlen, RZ_NULLABLE RZ_OUT RzCodePoint *ch, bool check_is_def) {
-	return rz_utf32_decode(ptr, ptrlen, ch, check_is_def, true);
+	return rz_utf32_decode(ptr, RZ_MAX(ptrlen, 0), ch, check_is_def, true);
 }
 
 /**

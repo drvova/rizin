@@ -235,7 +235,7 @@ rz_list_new_from_array :: proc "c" (array: [^]rawptr, length: c.size_t) -> ^List
 }
 
 @(export)
-rz_list_new_from_iterator :: proc "c" (iterator: rawptr) -> ^List {
+rz_list_new_from_iterator :: proc "c" (iterator: ^Iterator) -> ^List {
 	if !precondition(iterator != nil) {
 		return nil
 	}

@@ -55,8 +55,8 @@ typedef ut64 group_t;
 #define GROUP_WIDTH sizeof(group_t)
 #endif
 
-// Minimal capacity of a hash table
-#define MIN_CAPACITY GROUP_WIDTH
+// Largest power of two which fits into the index type
+#define MAX_CAPACITY 0x80000000u
 
 // Slot addressing is different depending on whether custom elem_size is used
 #ifdef HT_ENABLE_CUSTOM_ELEM_SIZE
@@ -144,7 +144,8 @@ static inline group_mask_t group_match_empty(group_t group) {
 }
 
 static inline group_mask_t group_match_deleted(group_t group) {
-	return group & ~(group << 1) & group_repeat(0x80);
+	// Only the lowest bit distinguishes a deleted from an empty slot
+	return group & ~(group << 7) & group_repeat(0x80);
 }
 
 static inline ut8 group_lowest_bit(group_mask_t mask) {
@@ -253,7 +254,7 @@ static ut32 next_power_of_two(ut32 n) {
 	if (shift > 31) {
 		// ut32 overflow
 		rz_warn_if_reached();
-		return 0x80000000;
+		return MAX_CAPACITY;
 	}
 
 	return 1ul << shift;
@@ -282,8 +283,12 @@ static RZ_OWN HtName_(Ht) *internal_ht_new(ut32 requested_capacity, HT_(Options)
 	}
 
 	// Allocate additional space for the mirrored bytes at the end of the control array
-	ut32 ctrl_size = (ht->capacity + GROUP_WIDTH) * sizeof(*ht->ctrl);
-	ut32 slots_size = ht->capacity * ht->opt.elem_size;
+	size_t ctrl_size = ((size_t)ht->capacity + GROUP_WIDTH) * sizeof(*ht->ctrl);
+	if (ht->opt.elem_size > (SZT_MAX - ctrl_size) / ht->capacity) {
+		free(ht);
+		return NULL;
+	}
+	size_t slots_size = ht->capacity * ht->opt.elem_size;
 
 #ifndef HT_ENABLE_CUSTOM_ELEM_SIZE
 	if (ht->opt.elem_size != sizeof(HT_(Kv))) {
@@ -426,6 +431,10 @@ static bool internal_ht_rehash_if_needed(HtName_(Ht) *ht) {
 	if (num_deleted > ht->capacity / 4) {
 		// 25% of the elements are deleted slots; rehash with the same size
 		return internal_ht_resize(ht, ht->capacity);
+	}
+
+	if (ht->capacity == MAX_CAPACITY) {
+		return false;
 	}
 
 	// Grow
@@ -581,6 +590,8 @@ static INDEX_TYPE ctrl_table_lookup(HtName_(Ht) *ht, const KEY_TYPE key, const u
 
 /**
  * \brief Get an existing KV with key \p key or allocate a new KV otherwise.
+ *
+ * If \p code is HT_RC_UPDATED, the returned KV still has its old content, which the caller has to finalize.
  */
 static RZ_BORROW HT_(Kv) *reserve_kv(RZ_NONNULL HtName_(Ht) *ht, const KEY_TYPE key, const ut32 key_len, bool update, RZ_NONNULL HtRetCode *code) {
 	if (!internal_ht_rehash_if_needed(ht)) {
@@ -602,12 +613,7 @@ static RZ_BORROW HT_(Kv) *reserve_kv(RZ_NONNULL HtName_(Ht) *ht, const KEY_TYPE 
 	RZ_PREFETCH(HT_SLOT_AT(ht, idx));
 
 	if (existing) {
-		if (update) {
-			fini_kv_pair(ht, HT_SLOT_AT(ht, idx));
-			*code = HT_RC_UPDATED;
-		} else {
-			*code = HT_RC_EXISTING;
-		}
+		*code = update ? HT_RC_UPDATED : HT_RC_EXISTING;
 		return HT_SLOT_AT(ht, idx);
 	}
 
@@ -639,6 +645,9 @@ static inline HtRetCode internal_insert_kv_ex(RZ_NONNULL HtName_(Ht) *ht, RZ_NON
 		return rc;
 	}
 
+	if (rc == HT_RC_UPDATED) {
+		fini_kv_pair(ht, kv_dst);
+	}
 	memcpy(kv_dst, kv, ht->opt.elem_size);
 
 	if (out_kv) {
@@ -674,7 +683,7 @@ RZ_API bool Ht_(insert_kv)(RZ_NONNULL HtName_(Ht) *ht, RZ_NONNULL HT_(Kv) *kv, b
  *         returns HT_RC_ERROR if out of memory.
  */
 RZ_API HtRetCode Ht_(insert_kv_ex)(RZ_NONNULL HtName_(Ht) *ht, RZ_NONNULL HT_(Kv) *kv, bool update, RZ_OUT RZ_NULLABLE HT_(Kv) **out_kv) {
-	return internal_insert_kv_ex(ht, kv, update, NULL);
+	return internal_insert_kv_ex(ht, kv, update, out_kv);
 }
 
 static HtRetCode insert_update(RZ_NONNULL HtName_(Ht) *ht, const KEY_TYPE key, VALUE_TYPE value, bool update, RZ_OUT RZ_NULLABLE HT_(Kv) **out_kv) {
@@ -689,14 +698,23 @@ static HtRetCode insert_update(RZ_NONNULL HtName_(Ht) *ht, const KEY_TYPE key, V
 		return rc;
 	}
 
-	kv_dst->key = dupkey(ht, key);
-	kv_dst->value = dupval(ht, value);
+	// Copy before finalizing the old pair, because `key` and `value` may belong to it
+	KEY_TYPE new_key = dupkey(ht, key);
+	VALUE_TYPE new_value = dupval(ht, value);
+#ifdef VARIABLE_VALUE_LEN
+	ut32 value_len = calcsize_val(ht, value);
+#endif
+	if (rc == HT_RC_UPDATED) {
+		fini_kv_pair(ht, kv_dst);
+	}
 
+	kv_dst->key = new_key;
+	kv_dst->value = new_value;
 #ifdef VARIABLE_KEY_LEN
 	kv_dst->key_len = key_len;
 #endif
 #ifdef VARIABLE_VALUE_LEN
-	kv_dst->value_len = calcsize_val(ht, value);
+	kv_dst->value_len = value_len;
 #endif
 
 	if (out_kv) {
