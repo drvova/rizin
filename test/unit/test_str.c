@@ -201,6 +201,88 @@ bool test_rz_str_trim(void) {
 	mu_end;
 }
 
+bool test_rz_str_trim_variants(void) {
+	char *s = rz_str_dup("\t\r\n a b \t\r\n");
+	mu_assert_streq(rz_str_trim_head_wp("ab\ncd e"), " e", "first space, not newline");
+	mu_assert_ptreq(rz_str_trim_nc(s), s + 4, "pointer into the string");
+	mu_assert_streq(s, "\t\r\n a b", "only the tail is changed");
+	mu_assert_streq_free(rz_str_trim_dup(s), "a b", "trimmed copy");
+	free(s);
+	s = rz_str_dup("--a-b--");
+	rz_str_trim_char(s, '-');
+	mu_assert_streq_free(s, "a-b", "both ends");
+	s = rz_str_dup("---");
+	rz_str_trim_char(s, '-');
+	mu_assert_streq_free(s, "", "nothing left");
+	s = rz_str_dup("  a \n\n\t\n \x1b[31mb\x1b[0m ");
+	mu_assert_streq_free(rz_str_trim_lines(s), "a\nb\n", "without blank lines and colors");
+	mu_end;
+}
+
+bool test_rz_str_trim_path(void) {
+	static const char *paths[][2] = {
+		{ "", "" },
+		{ "/", "/" },
+		{ "//", "/" },
+		{ "a", "a" },
+		{ "/a//b/", "/a/b" },
+		{ "/a/./b/.", "/a/b" },
+		{ "/./a", "/a" },
+		{ "/a/..", "/" },
+		{ "/a/b/..", "/a" },
+		{ "/a/b/../../c", "/c" },
+		{ "/../a", "/a" },
+		// The second `..` has to remove a component as well.
+		{ "/a/../b/c/../d", "/b/d" },
+		{ "a/b/../c", "a/c" },
+		{ "a/b/..", "a" },
+		{ "a/../b", "b" },
+		{ "a/..", "." },
+		{ "a/../../b", "../b" },
+		{ "../../a", "../../a" },
+		{ "./a", "./a" },
+		{ "./../a", "../a" },
+		{ "/a/..b/.c/...", "/a/..b/.c/..." },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(paths); i++) {
+		char *path = rz_str_dup(paths[i][0]);
+		rz_str_trim_path(path);
+		mu_assert_streq_free(path, paths[i][1], paths[i][0]);
+	}
+	rz_str_trim_path(NULL);
+	mu_end;
+}
+
+bool test_rz_str_ansi_trim(void) {
+	static const struct {
+		const char *input;
+		int n;
+		const char *expected;
+	} cases[] = {
+		{ "abc", 5, "abc" },
+		{ "abc", 2, "ab" },
+		{ "abc", 0, "" },
+		{ "abc", -1, "" },
+		{ "\x1b[31mabc\x1b[0m", 2, "\x1b[31mab" },
+		{ "\x1b[Kabc", 2, "\x1b[Kab" },
+		{ "\xc3\xa4\xc3\xb6\xc3\xbc", 1, "\xc3\xa4" },
+		{ "a\x1b\\bc", 2, "a\x1b\\b" },
+		// Color sequences are skipped at any position.
+		{ "\x1b]4;12;rgb:01/02/03\x1b\\abc", 1, "\x1b]4;12;rgb:01/02/03\x1b\\a" },
+		{ "ab\x1b]4;12;rgb:01/02/03\x1b\\cde", 3, "ab\x1b]4;12;rgb:01/02/03\x1b\\c" },
+		// The sequence ends too early.
+		{ "\x1b[31", 1, "\x1b[31" },
+		{ "\x1b]a", 1, "\x1b]" },
+		{ "\x1b]4;12;rgb:01", 4, "\x1b]4;1" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		char *s = rz_str_dup(cases[i].input);
+		mu_assert_eq(rz_str_ansi_trim(s, -1, cases[i].n), strlen(cases[i].expected), cases[i].input);
+		mu_assert_streq_free(s, cases[i].expected, cases[i].input);
+	}
+	mu_end;
+}
+
 bool test_rz_str_bool(void) {
 	const char *one = rz_str_bool(1);
 	const char *zero = rz_str_bool(0);
@@ -1109,6 +1191,9 @@ bool all_tests() {
 	mu_run_test(test_rz_str_rwx_i);
 	mu_run_test(test_rz_str_bool);
 	mu_run_test(test_rz_str_trim);
+	mu_run_test(test_rz_str_trim_variants);
+	mu_run_test(test_rz_str_trim_path);
+	mu_run_test(test_rz_str_ansi_trim);
 	mu_run_test(test_rz_str_case);
 	mu_run_test(test_rz_str_case_nstr);
 	mu_run_test(test_rz_str_split);
