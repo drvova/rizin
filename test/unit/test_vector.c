@@ -2055,7 +2055,83 @@ static bool test_pvector_sort_patterns(void) {
 	mu_end;
 }
 
+/**
+ * \brief The layout is used by macros and by the Odin version, which mirrors it in vector.odin.
+ */
+static bool test_vector_layout(void) {
+	const size_t word = sizeof(void *);
+	mu_assert_eq(offsetof(RzVector, a), 0, "a");
+	mu_assert_eq(offsetof(RzVector, len), word, "len");
+	mu_assert_eq(offsetof(RzVector, capacity), 2 * word, "capacity");
+	mu_assert_eq(offsetof(RzVector, elem_size), 3 * word, "elem_size");
+	mu_assert_eq(offsetof(RzVector, reverse_sorted), 4 * word, "reverse_sorted");
+	mu_assert_eq(offsetof(RzVector, free), 5 * word, "free");
+	mu_assert_eq(offsetof(RzVector, free_user), 6 * word, "free_user");
+	mu_assert_eq(sizeof(RzVector), 7 * word, "size");
+	mu_assert_eq(sizeof(RzPVector), sizeof(RzVector), "size of the pointer vector");
+	mu_end;
+}
+
+static bool test_vector_remove_out_of_range(void) {
+	RzVector v;
+	init_test_vector(&v, 3, 1, NULL, NULL);
+	ut32 e = 0xff;
+	rz_vector_remove_at(&v, 3, &e);
+	rz_vector_remove_at(&v, 100, &e);
+	rz_vector_remove_at_unsorted(&v, 3, &e);
+	rz_vector_remove_range(&v, 1, SIZE_MAX, NULL);
+	mu_assert_eq(v.len, 3, "nothing removed");
+	mu_assert_eq(e, 0xff, "nothing written");
+	rz_vector_remove_range(&v, 3, 0, &e);
+	mu_assert_eq(v.len, 3, "empty range at the end");
+	rz_vector_clear(&v);
+
+	RzPVector p;
+	rz_pvector_init(&p, NULL);
+	rz_pvector_push(&p, &e);
+	mu_assert_null(rz_pvector_remove_at(&p, 1), "no pointer to remove");
+	mu_assert_null(rz_pvector_remove_at_unsorted(&p, 1), "no pointer to remove");
+	mu_assert_eq(rz_pvector_len(&p), 1, "pointer kept");
+	rz_pvector_clear(&p);
+	mu_end;
+}
+
+static bool test_vector_size_overflow(void) {
+	RzVector v;
+	init_test_vector(&v, 4, 0, NULL, NULL);
+	// The size in bytes wraps to 0, or to a small number.
+	mu_assert_null(rz_vector_reserve(&v, SIZE_MAX / sizeof(ut32) + 1), "reserve");
+	mu_assert_null(rz_vector_reserve(&v, SIZE_MAX / sizeof(ut32) + 3), "reserve");
+	mu_assert_null(rz_vector_insert_range(&v, 0, NULL, SIZE_MAX), "insert_range");
+	mu_assert_eq(v.capacity, 4, "capacity unchanged");
+	mu_assert_eq(v.len, 4, "length unchanged");
+	mu_assert_eq(*(ut32 *)rz_vector_tail(&v), 3, "elements unchanged");
+	rz_vector_clear(&v);
+	mu_assert_null(rz_pvector_new_with_len(NULL, SIZE_MAX / sizeof(void *) + 2), "new_with_len");
+	mu_end;
+}
+
+static bool test_pvector_new_with_len(void) {
+	RzPVector *p = rz_pvector_new_with_len(NULL, 3);
+	mu_assert_notnull(p, "pvector");
+	mu_assert_eq(rz_pvector_len(p), 3, "length");
+	void **it;
+	rz_pvector_foreach (p, it) {
+		mu_assert_null(*it, "zeroed");
+	}
+	rz_pvector_free(p);
+	p = rz_pvector_new_with_len(NULL, 0);
+	mu_assert_notnull(p, "empty pvector");
+	mu_assert_true(rz_pvector_empty(p), "length 0");
+	rz_pvector_free(p);
+	mu_end;
+}
+
 static int all_tests(void) {
+	mu_run_test(test_vector_layout);
+	mu_run_test(test_vector_remove_out_of_range);
+	mu_run_test(test_vector_size_overflow);
+	mu_run_test(test_pvector_new_with_len);
 	mu_run_test(test_pvector_sort_patterns);
 	time_t seed = time(0);
 	printf("Gillian Seed: %" PFMT64u "\n", (ut64)seed);

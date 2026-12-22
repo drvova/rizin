@@ -135,7 +135,8 @@ RZ_API void rz_vector_remove_range(RzVector *vec, size_t index, size_t count, vo
 RZ_API void rz_vector_purge(RZ_BORROW RzVector *vec);
 
 // insert the value of size vec->elem_size at x at the given index.
-// x is a pointer to the actual data to assign!
+// x is a pointer to the actual data to assign! It must not point into vec, because
+// its buffer may be reallocated. The same applies to the functions below.
 RZ_API void *rz_vector_insert(RzVector *vec, size_t index, void *x);
 
 // insert count values of size vec->elem_size into vec starting at the given index.
@@ -335,7 +336,7 @@ RZ_API bool rz_pvector_bin_search(RZ_NONNULL RzPVector *pvec, RZ_NONNULL void *e
 RZ_API void **rz_pvector_insert_sorted(RZ_NONNULL RzPVector *vec, RZ_NONNULL void *x, RZ_NONNULL RzPVectorComparator cmp, void *user);
 RZ_API size_t rz_pvector_find_sorted(RZ_NONNULL const RzPVector *vec, RZ_NONNULL const void *x, RZ_NONNULL RzPVectorComparator cmp, void *user);
 
-// join two pvector into one, pvec1 should free the joined element in pvec2
+// join two different pvector into one, pvec1 should free the joined element in pvec2
 RZ_API bool rz_pvector_join(RZ_NONNULL RzPVector *pvec1, RZ_NONNULL RzPVector *pvec2);
 
 RZ_API void *rz_pvector_assign_at(RZ_BORROW RZ_NONNULL RzPVector *vec, size_t index, RZ_OWN RZ_NULLABLE void *ptr);
