@@ -141,6 +141,7 @@ RZ_API bool rz_list_join(RZ_NONNULL RzList *list1, RZ_NONNULL RzList *list2) {
 	if (!(list1->length)) {
 		list1->head = list2->head;
 		list1->tail = list2->tail;
+		list1->sorted = list2->sorted;
 	} else {
 		list1->tail->next = list2->head;
 		list2->head->prev = list1->tail;
@@ -279,42 +280,60 @@ RZ_API RZ_BORROW RzListIter *rz_list_prepend(RZ_NONNULL RzList *list, RZ_NONNULL
 		list->tail = item;
 	}
 	list->length++;
-	list->sorted = true;
+	list->sorted = false;
 	return item;
 }
 
 /**
- * \brief Inserts a new element at the N-th position
+ * \brief Returns the node at the N-th position or NULL if there is none.
+ *
+ * Walks the list from the end which is nearest to the N-th node.
+ */
+static RzListIter *list_node_at(const RzList *list, ut32 n) {
+	if (n >= list->length) {
+		return NULL;
+	}
+	RzListIter *it;
+	if (n >= list->length / 2) {
+		it = list->tail;
+		for (ut32 i = list->length - 1; it && i > n; i--) {
+			it = it->prev;
+		}
+	} else {
+		it = list->head;
+		for (ut32 i = 0; it && i < n; i++) {
+			it = it->next;
+		}
+	}
+	return it;
+}
+
+/**
+ * \brief Inserts a new element at the N-th position, or at the end if the list is shorter
  *
  **/
 RZ_API RZ_BORROW RzListIter *rz_list_insert(RZ_NONNULL RzList *list, ut32 n, RZ_NONNULL void *data) {
-	RzListIter *it, *item;
-	ut32 i;
-
 	rz_return_val_if_fail(list, NULL);
 
 	if (!list->head || !n) {
 		return rz_list_prepend(list, data);
 	}
-	for (it = list->head, i = 0; it && it->val; it = it->next, i++) {
-		if (i == n) {
-			item = RZ_NEW(RzListIter);
-			if (!item) {
-				return NULL;
-			}
-			item->val = data;
-			item->next = it;
-			item->prev = it->prev;
-			if (it->prev) {
-				it->prev->next = item;
-			}
-			it->prev = item;
-			list->length++;
-			list->sorted = true;
-			return item;
-		}
+	RzListIter *it = list_node_at(list, n);
+	if (!it) {
+		return rz_list_append(list, data);
 	}
-	return rz_list_append(list, data);
+	RzListIter *item = RZ_NEW(RzListIter);
+	if (!item) {
+		return NULL;
+	}
+	item->val = data;
+	item->next = it;
+	item->prev = it->prev;
+	it->prev->next = item;
+	it->prev = item;
+	list->length++;
+	list->sorted = false;
+	return item;
 }
 
 /**
@@ -371,30 +390,14 @@ RZ_API RZ_OWN void *rz_list_pop_head(RZ_NONNULL RzList *list) {
  *
  **/
 RZ_API ut32 rz_list_del_n(RZ_NONNULL RzList *list, ut32 n) {
-	RzListIter *it;
-	ut32 i;
-
 	rz_return_val_if_fail(list, false);
 
-	for (it = list->head, i = 0; it && it->val; it = it->next, i++) {
-		if (i == n) {
-			if (!it->prev && !it->next) {
-				list->head = list->tail = NULL;
-			} else if (!it->prev) {
-				it->next->prev = NULL;
-				list->head = it->next;
-			} else if (!it->next) {
-				it->prev->next = NULL;
-				list->tail = it->prev;
-			} else {
-				it->prev->next = it->next;
-				it->next->prev = it->prev;
-			}
-			rz_list_delete(list, it);
-			return true;
-		}
+	RzListIter *it = list_node_at(list, n);
+	if (!it) {
+		return false;
 	}
-	return false;
+	rz_list_delete(list, it);
+	return true;
 }
 
 /**
@@ -406,7 +409,7 @@ RZ_API void rz_list_reverse(RZ_NONNULL RzList *list) {
 
 	rz_return_if_fail(list);
 
-	for (it = list->head; it && it->val; it = it->prev) {
+	for (it = list->head; it; it = it->prev) {
 		tmp = it->prev;
 		it->prev = it->next;
 		it->next = tmp;
@@ -414,6 +417,7 @@ RZ_API void rz_list_reverse(RZ_NONNULL RzList *list) {
 	tmp = list->head;
 	list->head = list->tail;
 	list->tail = tmp;
+	list->sorted = false;
 }
 
 /**
@@ -445,6 +449,7 @@ RZ_API RZ_OWN RzList *rz_list_clone(RZ_NONNULL const RzList *list) {
 RZ_API RZ_BORROW RzListIter *rz_list_add_sorted(RZ_NONNULL RzList *list, RZ_NONNULL void *data, RZ_NONNULL RzListComparator cmp, void *user) {
 	rz_return_val_if_fail(list && data && cmp, NULL);
 
+	bool sorted = list->sorted || !list->head;
 	RzListIter *it, *item = NULL;
 	for (it = list->head; it && it->val && cmp(data, it->val, user) > 0; it = it->next) {
 	}
@@ -465,8 +470,11 @@ RZ_API RZ_BORROW RzListIter *rz_list_add_sorted(RZ_NONNULL RzList *list, RZ_NONN
 		list->length++;
 	} else {
 		item = rz_list_append(list, data);
+		if (!item) {
+			return NULL;
+		}
 	}
-	list->sorted = true;
+	list->sorted = sorted;
 	return item;
 }
 
@@ -475,51 +483,29 @@ RZ_API RZ_BORROW RzListIter *rz_list_add_sorted(RZ_NONNULL RzList *list, RZ_NONN
  *
  **/
 RZ_API ut32 rz_list_set_n(RZ_NONNULL RzList *list, ut32 n, RZ_NONNULL void *data) {
-	RzListIter *it;
-	ut32 i;
-
 	rz_return_val_if_fail(list, false);
-	for (it = list->head, i = 0; it; it = it->next, i++) {
-		if (i == n) {
-			if (list->free) {
-				list->free(it->val);
-			}
-			it->val = data;
-			list->sorted = false;
-			return true;
-		}
+
+	RzListIter *it = list_node_at(list, n);
+	if (!it) {
+		return false;
 	}
-	return false;
+	if (list->free) {
+		list->free(it->val);
+	}
+	it->val = data;
+	list->sorted = false;
+	return true;
 }
 
 /**
  * \brief Returns the N-th element of the list
  *
- * Walks the list from the end which is nearest to the N-th element.
  **/
 RZ_API RZ_BORROW void *rz_list_get_n(RZ_NONNULL const RzList *list, ut32 n) {
-	RzListIter *it;
-	ut32 i;
-
 	rz_return_val_if_fail(list, NULL);
-	if (n >= list->length) {
-		return NULL;
-	}
 
-	if (n >= list->length / 2) {
-		for (it = list->tail, i = list->length - 1; it && it->val; it = it->prev, i--) {
-			if (i == n) {
-				return it->val;
-			}
-		}
-	} else {
-		for (it = list->head, i = 0; it && it->val; it = it->next, i++) {
-			if (i == n) {
-				return it->val;
-			}
-		}
-	}
-	return NULL;
+	RzListIter *it = list_node_at(list, n);
+	return it ? it->val : NULL;
 }
 
 /**
@@ -636,14 +622,24 @@ static RzListIter *_merge_sort(RzListIter *head, RzListComparator cmp, void *use
 	return _merge(head, second, cmp, user, tail);
 }
 
+static bool list_is_sorted(const RzList *list, RzListComparator cmp, void *user) {
+	for (RzListIter *it = list->head; it && it->next; it = it->next) {
+		if (cmp(it->val, it->next->val, user) > 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /**
  * \brief Merge sorts the list via the RzListComparator
  *
+ * Already sorted lists are processed in O(n) time.
  **/
 RZ_API void rz_list_merge_sort(RZ_NONNULL RzList *list, RZ_NONNULL RzListComparator cmp, void *user) {
 	rz_return_if_fail(list && cmp);
 
-	if (!list->sorted && list->head && cmp) {
+	if (!list_is_sorted(list, cmp, user)) {
 		// The new tail of the list is passed by _merge_sort().
 		list->head = _merge_sort(list->head, cmp, user, &list->tail);
 	}
@@ -659,9 +655,6 @@ RZ_API void rz_list_merge_sort(RZ_NONNULL RzList *list, RZ_NONNULL RzListCompara
 RZ_API void rz_list_insertion_sort(RZ_NONNULL RzList *list, RZ_NONNULL RzListComparator cmp, void *user) {
 	rz_return_if_fail(list && cmp);
 
-	if (list->sorted) {
-		return;
-	}
 	RzListIter *sorted_tail = list->head;
 	while (sorted_tail && sorted_tail->next) {
 		RzListIter *node = sorted_tail->next;
