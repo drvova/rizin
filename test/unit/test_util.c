@@ -303,6 +303,65 @@ bool test_protobuf_decode_malformed(void) {
 	mu_end;
 }
 
+static char *decode_protobuf(const ut8 *data, size_t size) {
+	// ASAN finds reads after the end of an allocation of the exact size.
+	ut8 *copy = rz_mem_dup(data, size);
+	char *result = rz_protobuf_decode(copy, size, false);
+	free(copy);
+	return result;
+}
+
+bool test_protobuf_decode_wire_types(void) {
+	static const ut8 fixed[] = {
+		0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, // double 1.5
+		0x15, 0x00, 0x00, 0x20, 0xc0, // float -2.5
+		0x18, 0x01
+	};
+	mu_assert_streq_free(decode_protobuf(fixed, sizeof(fixed)),
+		"1: 4609434218613702656 | 4609434218613702656 | 1.500000\n"
+		"2: 3223322624 | -1071644672 | -2.500000\n"
+		"3: 1 | 1\n",
+		"fields with a fixed size");
+	mu_assert_streq_free(decode_protobuf(fixed, 8), "1", "truncated 64-bit field");
+	mu_assert_streq_free(decode_protobuf(fixed + 9, 4), "2", "truncated 32-bit field");
+
+	static const ut8 numbers[] = {
+		0x78, 0x01, // field 15
+		0x82, 0x01, 0x01, 'a', // field 16
+		0xf8, 0xff, 0xff, 0xff, 0x0f, 0x02 // field 2^29 - 1
+	};
+	mu_assert_streq_free(decode_protobuf(numbers, sizeof(numbers)),
+		"15: 1 | 1\n16: \"a\"\n536870911: 2 | 2\n", "field numbers which need several bytes");
+
+	static const ut8 groups[] = {
+		0x0b, 0x10, 0x01, 0x13, 0x18, 0x02, 0x14, 0x0c, // group 1 with group 2
+		0x20, 0x03,
+		0x2a, 0x04, 0x0b, 0x08, 0x01, 0x0c, // message 5 which ends with a group
+		0x33, 0x34 // group 6 at the end
+	};
+	mu_assert_streq_free(decode_protobuf(groups, sizeof(groups)),
+		"1 {\n"
+		"    2: 1 | 1\n"
+		"    2 {\n"
+		"        3: 2 | 2\n"
+		"    }\n"
+		"}\n"
+		"4: 3 | 3\n"
+		"5 {\n"
+		"    1 {\n"
+		"        1: 1 | 1\n"
+		"    }\n"
+		"}\n"
+		"6 {\n"
+		"}\n",
+		"groups");
+
+	static const ut8 unmatched[] = { 0x0c, 0x0a, 0x04, 0x0c, 0x0c, 0x08, 0x01, 0x08, 0x02 };
+	mu_assert_streq_free(decode_protobuf(unmatched, sizeof(unmatched)),
+		"}\n1 {\n    }\n    }\n    1: 1 | 1\n}\n1: 2 | 2\n", "end of a group without a start");
+	mu_end;
+}
+
 bool test_asn1_stringify_bits(void) {
 	// 1-byte bitstring with non-zero unused bits must be rejected (no heap underflow)
 	const ut8 invalid_unused[] = { 0x01 };
@@ -542,6 +601,7 @@ int all_tests() {
 	mu_run_test(test_getopt_reentrant);
 	mu_run_test(test_path_normalize_expand);
 	mu_run_test(test_protobuf_decode_malformed);
+	mu_run_test(test_protobuf_decode_wire_types);
 	mu_run_test(test_asn1_stringify_bits);
 	mu_run_test(test_asn1_stringify_string_and_x509_params);
 	mu_run_test(test_rz_asn1_layout);

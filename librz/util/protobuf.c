@@ -15,6 +15,9 @@ typedef double ft64;
 #define WIRE_32_BIT        5 // fixed32, sfixed32, float
 #define PROTOBUF_MAX_DEPTH 64
 
+#define WIRE_TYPE_BITS 3
+#define WIRE_TYPE_MASK 0x7
+
 static const char *s_wire(const ut8 byte) {
 	switch (byte) {
 	case WIRE_VARINT:
@@ -65,6 +68,8 @@ static void decode_buffer(RzStrBuf *sb, const ut8 *start, const ut8 *end, ut32 p
 		RZ_LOG_ERROR("protobuf: maximum nesting depth (%u) exceeded.\n", PROTOBUF_MAX_DEPTH);
 		return;
 	}
+	// Groups are closed in the message which contains them.
+	const ut32 message_padcnt = padcnt;
 	size_t bytes_read = 0;
 	ut32 var32 = 0;
 	ut64 var64 = 0;
@@ -74,11 +79,13 @@ static void decode_buffer(RzStrBuf *sb, const ut8 *start, const ut8 *end, ut32 p
 		if (!*buffer) {
 			return;
 		}
-		// ut8 byte = *buffer;
-		ut8 number = buffer[0] >> 3;
-		ut8 wire = buffer[0] & 0x7;
-		buffer++;
-		if (buffer < start || buffer >= end) {
+		ut32 tag = 0;
+		size_t tag_size = read_u32_leb128(buffer, end, &tag);
+		ut32 number = tag >> WIRE_TYPE_BITS;
+		ut8 wire = tag & WIRE_TYPE_MASK;
+		buffer += tag_size;
+		// Only the end of a group has no data after its tag.
+		if (!tag_size || (buffer >= end && wire != WIRE_END_GRP)) {
 			eprintf("\ninvalid buffer pointer.\n");
 			break;
 		} else if (wire > WIRE_32_BIT) {
@@ -105,10 +112,11 @@ static void decode_buffer(RzStrBuf *sb, const ut8 *start, const ut8 *end, ut32 p
 		case WIRE_64_BIT: {
 			ft64 *f = (ft64 *)&var64;
 			st64 *i = (st64 *)&var64;
-			bytes_read = read_u64_leb128(buffer, end, &var64);
-			if (!bytes_read) {
+			bytes_read = sizeof(var64);
+			if (bytes_read > (size_t)(end - buffer)) {
 				return;
 			}
+			var64 = rz_read_le64(buffer);
 			rz_strbuf_appendf(sb, ": %" PFMT64u " | %" PFMT64d " | %f\n", var64, *i, *f);
 		} break;
 		case WIRE_LEN_DELIM: {
@@ -144,7 +152,7 @@ static void decode_buffer(RzStrBuf *sb, const ut8 *start, const ut8 *end, ut32 p
 			padcnt++;
 			break;
 		case WIRE_END_GRP:
-			if (padcnt > 1) {
+			if (padcnt > message_padcnt) {
 				padcnt--;
 			}
 			pad(sb, padcnt);
@@ -153,10 +161,11 @@ static void decode_buffer(RzStrBuf *sb, const ut8 *start, const ut8 *end, ut32 p
 		case WIRE_32_BIT: {
 			ft32 *f = (ft32 *)&var32;
 			st32 *i = (st32 *)&var32;
-			bytes_read = read_u32_leb128(buffer, end, &var32);
-			if (!bytes_read) {
+			bytes_read = sizeof(var32);
+			if (bytes_read > (size_t)(end - buffer)) {
 				return;
 			}
+			var32 = rz_read_le32(buffer);
 			rz_strbuf_appendf(sb, ": %u | %d | %f\n", var32, *i, *f);
 		} break;
 		default:
