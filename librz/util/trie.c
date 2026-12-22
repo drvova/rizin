@@ -260,7 +260,7 @@ RZ_API RZ_BORROW RzTrieNode *rz_trie_find_prefix(RZ_NONNULL const RzTrie *t,
  * \brief Deletes a complete key from the trie and prunes unreachable nodes.
  *
  * Nodes shared with other keys are preserved; only leaf nodes that are
- * no longer part of any key are freed.
+ * no longer part of any key are freed, starting with the last one.
  *
  * \param[in,out] t   The trie to delete from.
  * \param[in]     key The key to delete. Pointer to user-defined key structure.
@@ -272,39 +272,31 @@ RZ_API RZ_BORROW RzTrieNode *rz_trie_find_prefix(RZ_NONNULL const RzTrie *t,
 RZ_API bool rz_trie_delete(RZ_NONNULL RZ_BORROW RzTrie *t, RZ_NONNULL const void *key, size_t len) {
 	rz_return_val_if_fail(t && t->root && key && len > 0, false);
 
-	RzTrieNode **path = RZ_NEWS0(RzTrieNode *, len + 1);
-	if (!path) {
-		RZ_LOG_ERROR("calloc failed for path array\n");
-		return false;
-	}
-	path[0] = t->root;
-
+	RzTrieNode *curr = t->root;
+	// the nodes from `leftover` to the end of the key belong to no other key,
+	// and `parent` is the parent of `leftover`
+	RzTrieNode *parent = NULL;
+	RzTrieNode *leftover = NULL;
 	for (size_t i = 0; i < len; i++) {
-		path[i + 1] = trie_find_child(t, path[i], key, i);
-		if (!path[i + 1]) {
-			free(path);
+		RzTrieNode *child = trie_find_child(t, curr, key, i);
+		if (!child) {
 			return false;
 		}
+		if (curr == t->root || curr->is_end || rz_pvector_len(&curr->children) > 1) {
+			parent = curr;
+			leftover = child;
+		}
+		curr = child;
 	}
-
-	if (!path[len]->is_end) {
-		free(path);
+	if (!curr->is_end) {
 		return false; // key was never inserted
 	}
-	path[len]->is_end = false;
+	curr->is_end = false;
 
-	// go reverse and free leaf nodes that have no children and is_end=false
-	// except root
-	for (size_t i = len; i > 0; i--) {
-		RzTrieNode *node = path[i];
-		if (node->is_end || rz_pvector_len(&node->children) > 0) {
-			break;
-		}
-		rz_pvector_remove_data(&path[i - 1]->children, node);
-		trie_node_free(node, t->free);
+	if (rz_pvector_empty(&curr->children)) {
+		rz_pvector_remove_data(&parent->children, leftover);
+		rz_trie_dfs(leftover, NULL, NULL, trie_node_free, t->free);
 	}
-
-	free(path);
 	return true;
 }
 

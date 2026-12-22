@@ -338,10 +338,64 @@ bool test_trie_deep(void) {
 	mu_end;
 }
 
+static size_t deleted_count;
+static char deleted[16];
+
+static void record_free(RzTrieNode *n) {
+	deleted[deleted_count++] = *(char *)n->data;
+	deleted[deleted_count] = '\0';
+	RZ_FREE(n->data);
+}
+
+/**
+ * The key length must not be used for an allocation, because only the nodes in
+ * the trie limit how many elements are read.
+ */
+bool test_trie_delete_prune(void) {
+	RzTrie *t = rz_trie_new(char_match, char_init, record_free);
+	rz_trie_insert(t, "ab", 2, NULL, NULL);
+	rz_trie_insert(t, "abcde", 5, NULL, NULL);
+	rz_trie_insert(t, "abcxyz", 6, NULL, NULL);
+	deleted_count = 0;
+	mu_assert_false(rz_trie_delete(t, "q", SIZE_MAX), "a missing key of the maximal length");
+	mu_assert_false(rz_trie_delete(t, "abq", SIZE_MAX), "a missing key with a common prefix");
+	mu_assert_eq(deleted_count, 0, "nothing is freed");
+
+	mu_assert_true(rz_trie_delete(t, "abcxyz", 6), "delete a branch");
+	mu_assert_streq(deleted, "zyx", "the branch is freed from its end up to the shared node");
+	mu_assert_true(rz_trie_contains(t, "abcde", 5), "the other branch is kept");
+	deleted_count = 0;
+	mu_assert_true(rz_trie_delete(t, "abcde", 5), "delete the other branch");
+	mu_assert_streq(deleted, "edc", "the nodes up to the shorter key are freed");
+	deleted_count = 0;
+	mu_assert_true(rz_trie_delete(t, "ab", 2), "delete the last key");
+	mu_assert_streq(deleted, "ba", "everything but the root is freed");
+	mu_assert_eq(rz_pvector_len(&t->root->children), 0, "the root has no children");
+	t->free = NULL;
+	rz_trie_free(t);
+	mu_end;
+}
+
+// The Odin port accesses the same structures.
+bool test_trie_layout(void) {
+	mu_assert_eq(rz_offsetof(RzTrieNode, children), 0, "children");
+	mu_assert_eq(rz_offsetof(RzTrieNode, data), sizeof(RzPVector), "data");
+	mu_assert_eq(rz_offsetof(RzTrieNode, is_end), sizeof(RzPVector) + sizeof(void *), "is_end");
+	mu_assert_eq(sizeof(RzTrieNode), sizeof(RzPVector) + 2 * sizeof(void *), "size");
+	mu_assert_eq(rz_offsetof(RzTrie, root), 0, "root");
+	mu_assert_eq(rz_offsetof(RzTrie, match), sizeof(void *), "match");
+	mu_assert_eq(rz_offsetof(RzTrie, init), 2 * sizeof(void *), "init");
+	mu_assert_eq(rz_offsetof(RzTrie, free), 3 * sizeof(void *), "free");
+	mu_assert_eq(sizeof(RzTrie), 4 * sizeof(void *), "size");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(main_test_trie_string);
 	mu_run_test(test_trie_bitvector);
 	mu_run_test(test_trie_deep);
+	mu_run_test(test_trie_delete_prune);
+	mu_run_test(test_trie_layout);
 	return tests_passed != tests_run;
 }
 
