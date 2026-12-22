@@ -25,7 +25,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
-| `rz_util` | [librz/util/odin](../librz/util/odin) | `base16.c`, `base32.c`, `base36.c`, `base64.c`, `base85.c`, `base91.c`, `bits.c`, `debruijn.c`, `hex.c`, `luhn.c`, `mutual_info.c`, `punycode.c`, `uleb128.c`, `utf16.c`, `utf32.c`, `utf8.c` (without the Windows-only functions), `vector.c` |
+| `rz_util` | [librz/util/odin](../librz/util/odin) | `base16.c`, `base32.c`, `base36.c`, `base64.c`, `base85.c`, `base91.c`, `bits.c`, `debruijn.c`, `hex.c`, `list.c`, `luhn.c`, `mutual_info.c`, `punycode.c`, `uleb128.c`, `utf16.c`, `utf32.c`, `utf8.c` (without the Windows-only functions), `vector.c` |
 
 The C version of a ported module stays until `use_odin` can become the default
 on every supported platform. Until then, fix bugs in both versions.
