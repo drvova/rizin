@@ -12,7 +12,8 @@ CHECKS_LEVEL :: #config(RZ_CHECKS_LEVEL, 2)
 
 // Mirrors RzLogLevel in rz_log.h, limited to the levels used here.
 Log_Level :: enum c.int {
-	Warn = 3,
+	Warn  = 3,
+	Error = 4,
 }
 
 // Memory that crosses the C ABI must come from the C allocator, because C
@@ -30,11 +31,23 @@ foreign libc {
 	strstr :: proc(haystack, needle: cstring) -> cstring ---
 }
 
+// Mirrors RzCodePoint in rz_unicode.h.
+Code_Point :: u32
+
+LAST_CODE_POINT :: 0x10ffff
+
 // Provided by the C part of rz_util, which this object is linked into.
 @(default_calling_convention = "c")
 foreign {
 	rz_assert_log :: proc(level: Log_Level, format: cstring, #c_vararg args: ..any) ---
+	rz_log :: proc(function, file: cstring, line: u32, level: Log_Level, tag, format: cstring, #c_vararg args: ..any) ---
 	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
+	rz_str_ndup :: proc(source: [^]u8, length: int) -> cstring ---
+	rz_hex_str2bin :: proc(source: cstring, output: [^]u8) -> c.int ---
+	rz_utf8_encode :: proc(output: [^]u8, code_point: Code_Point) -> c.size_t ---
+	rz_unicode_code_point_is_defined :: proc(code_point: Code_Point) -> c.bool ---
+	rz_unicode_code_point_is_surrogate :: proc(code_point: Code_Point) -> c.bool ---
+	rz_unicode_code_point_is_printable :: proc(code_point: Code_Point) -> c.bool ---
 }
 
 // Counterpart of rz_return_val_if_fail(): reports a violated precondition and
