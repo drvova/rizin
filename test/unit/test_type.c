@@ -2078,6 +2078,34 @@ bool test_path_by_offset_loop(void) {
 	mu_end;
 }
 
+bool test_format_typedef_loop(void) {
+	RzTypeDB *typedb = typedb_from_sdb_str(
+		"A=typedef\ntypedef.A=B\nB=typedef\ntypedef.B=A\n"
+		"P=typedef\ntypedef.P=Q *\nQ=typedef\ntypedef.Q=P *\n"
+		"S=typedef\ntypedef.S=S *\n"
+		"s=struct\nstruct.s=a,p,n\nstruct.s.a=A,0,0\nstruct.s.p=P,8,0\nstruct.s.n=int,16,0\n");
+	mu_assert_streq_free(rz_type_format(typedb, "s"), "p**pd (A)a (P)p n", "loops as members");
+	mu_assert_streq_free(rz_type_format(typedb, "A"), "", "loop without a pointer");
+	mu_assert_streq_free(rz_type_format(typedb, "S"), "*p", "pointer to itself");
+	mu_assert_streq_free(rz_type_format(typedb, "P"), "**p", "loop through pointers");
+	char *error_msg = NULL;
+	RzType *type = rz_type_parse_string_single(typedb->parser, "A", &error_msg);
+	mu_assert_notnull(type, "type");
+	mu_assert_streq_free(rz_type_as_format(typedb, type), "p", "type of a loop");
+	rz_type_free(type);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_format_set_replaces(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "fmt", "x4 a");
+	rz_type_db_format_set(typedb, "fmt", "d4 b");
+	mu_assert_streq(rz_type_db_format_get(typedb, "fmt"), "d4 b", "replaced format");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 bool test_callable_unspecified_parameters(void) {
 	RzTypeDB *typedb = rz_type_db_new();
 	const char *types_dir = TEST_BUILD_TYPES_DIR;
@@ -3151,6 +3179,8 @@ int all_tests() {
 	mu_run_test(test_offset_by_path_array);
 	mu_run_test(test_offset_by_path_elements);
 	mu_run_test(test_path_by_offset_loop);
+	mu_run_test(test_format_typedef_loop);
+	mu_run_test(test_format_set_replaces);
 	mu_run_test(test_callable_unspecified_parameters);
 	mu_run_test(test_callable_as_string_with_suffix);
 	return tests_passed != tests_run;

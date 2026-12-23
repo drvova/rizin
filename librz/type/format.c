@@ -61,10 +61,30 @@ static const char *type_to_identifier(const RzTypeDB *typedb, RzType *type) {
 	return NULL;
 }
 
-static bool type_to_format_pair(const RzTypeDB *typedb, RzStrBuf *format, RzStrBuf *fields, RZ_NULLABLE const char *identifier, RZ_NONNULL RzType *type);
+/**
+ * \brief Typedefs which are being resolved, innermost first
+ *
+ * A typedef can refer to itself in several steps or through a pointer.
+ */
+typedef struct typedef_chain_t {
+	const RzBaseType *type;
+	const struct typedef_chain_t *outer;
+} TypedefChain;
+
+static bool typedef_chain_contains(RZ_NULLABLE const TypedefChain *chain, const RzBaseType *type) {
+	for (; chain; chain = chain->outer) {
+		if (chain->type == type) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static RZ_OWN char *type_as_format(const RzTypeDB *typedb, RZ_NONNULL RzType *type, RZ_NULLABLE const TypedefChain *outer);
+static bool type_to_format_pair(const RzTypeDB *typedb, RzStrBuf *format, RzStrBuf *fields, RZ_NULLABLE const char *identifier, RZ_NONNULL RzType *type, RZ_NULLABLE const TypedefChain *outer);
 
 // This logic applies only to the structure/union members, not the toplevel types
-static void base_type_to_format_no_unfold(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *type, RZ_NONNULL const char *identifier, RzStrBuf *format, RzStrBuf *fields) {
+static void base_type_to_format_no_unfold(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *type, RZ_NONNULL const char *identifier, RzStrBuf *format, RzStrBuf *fields, RZ_NULLABLE const TypedefChain *outer) {
 	rz_return_if_fail(typedb && type && identifier && format && fields);
 	switch (type->kind) {
 	case RZ_BASE_TYPE_KIND_STRUCT: {
@@ -95,16 +115,15 @@ static void base_type_to_format_no_unfold(const RzTypeDB *typedb, RZ_NONNULL RzB
 	case RZ_BASE_TYPE_KIND_TYPEDEF: {
 		// It might go recursively to find all types behind the alias
 		// So we check first it refers to itself
-		if (rz_type_is_identifier(type->type)) {
-			const char *tidentifier = rz_type_identifier(type->type);
-			if (RZ_STR_EQ(tidentifier, type->name)) {
-				// Show it as a pointer instead
-				rz_strbuf_append(format, "p");
-				rz_strbuf_appendf(fields, "%s ", identifier);
-				break;
-			}
+		const char *tidentifier = rz_type_is_identifier(type->type) ? rz_type_identifier(type->type) : NULL;
+		if (RZ_STR_EQ(tidentifier, type->name) || typedef_chain_contains(outer, type)) {
+			// Show it as a pointer instead
+			rz_strbuf_append(format, "p");
+			rz_strbuf_appendf(fields, "%s ", identifier);
+			break;
 		}
-		char *fmt = rz_type_as_format(typedb, type->type);
+		const TypedefChain chain = { type, outer };
+		char *fmt = type_as_format(typedb, type->type, &chain);
 		if (fmt) {
 			rz_strbuf_append(format, fmt);
 			if (!rz_type_is_atomic(typedb, type->type)) {
@@ -113,7 +132,7 @@ static void base_type_to_format_no_unfold(const RzTypeDB *typedb, RZ_NONNULL RzB
 				rz_strbuf_appendf(fields, "%s ", identifier);
 			}
 		} else {
-			type_to_format_pair(typedb, format, fields, identifier, type->type);
+			type_to_format_pair(typedb, format, fields, identifier, type->type, &chain);
 		}
 		free(fmt);
 		break;
@@ -134,7 +153,7 @@ static void base_type_to_format_no_unfold(const RzTypeDB *typedb, RZ_NONNULL RzB
 }
 
 // This logic applies to the toplevel types and unfolds the structure/union types
-static void base_type_to_format_unfold(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *type, RzStrBuf *format, RzStrBuf *fields, RZ_NULLABLE const char *identifier) {
+static void base_type_to_format_unfold(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *type, RzStrBuf *format, RzStrBuf *fields, RZ_NULLABLE const char *identifier, RZ_NULLABLE const TypedefChain *outer) {
 	rz_return_if_fail(typedb && type && format && fields);
 	switch (type->kind) {
 	case RZ_BASE_TYPE_KIND_STRUCT: {
@@ -158,7 +177,7 @@ static void base_type_to_format_unfold(const RzTypeDB *typedb, RZ_NONNULL RzBase
 				// Search the base type of the same name and generate the format from it
 				RzBaseType *btyp = rz_type_get_base_type(typedb, memb->type);
 				if (btyp) {
-					base_type_to_format_no_unfold(typedb, btyp, memb->name, format, fields);
+					base_type_to_format_no_unfold(typedb, btyp, memb->name, format, fields, NULL);
 				}
 			} else {
 				char *membfmt = rz_type_as_format(typedb, memb->type);
@@ -197,7 +216,7 @@ static void base_type_to_format_unfold(const RzTypeDB *typedb, RZ_NONNULL RzBase
 				// Search the base type of the same name and generate the format from it
 				RzBaseType *btyp = rz_type_get_base_type(typedb, memb->type);
 				if (btyp) {
-					base_type_to_format_no_unfold(typedb, btyp, memb->name, format, fields);
+					base_type_to_format_no_unfold(typedb, btyp, memb->name, format, fields, NULL);
 				}
 			} else {
 				char *membfmt = rz_type_as_format(typedb, memb->type);
@@ -214,15 +233,20 @@ static void base_type_to_format_unfold(const RzTypeDB *typedb, RZ_NONNULL RzBase
 	}
 	case RZ_BASE_TYPE_KIND_ENUM:
 	case RZ_BASE_TYPE_KIND_ATOMIC: {
-		base_type_to_format_no_unfold(typedb, type, type->name, format, fields);
+		base_type_to_format_no_unfold(typedb, type, type->name, format, fields, outer);
 		break;
 	}
 	case RZ_BASE_TYPE_KIND_TYPEDEF: {
+		if (typedef_chain_contains(outer, type)) {
+			rz_strbuf_append(format, "p");
+			break;
+		}
 		RzType *unwrapped = rz_type_db_base_type_unwrap_typedef(typedb, type);
 		if (!unwrapped) {
 			break;
 		}
-		type_to_format_pair(typedb, format, fields, identifier, unwrapped);
+		const TypedefChain chain = { type, outer };
+		type_to_format_pair(typedb, format, fields, identifier, unwrapped, &chain);
 		break;
 	}
 	default:
@@ -246,7 +270,7 @@ RZ_API RZ_OWN char *rz_base_type_as_format(const RzTypeDB *typedb, RZ_NONNULL Rz
 
 	RzStrBuf *format = rz_strbuf_new("");
 	RzStrBuf *fields = rz_strbuf_new("");
-	base_type_to_format_unfold(typedb, type, format, fields, NULL);
+	base_type_to_format_unfold(typedb, type, format, fields, NULL, NULL);
 	char *fieldstr = rz_strbuf_drain(fields);
 	rz_strbuf_appendf(format, " %s", fieldstr);
 	free(fieldstr);
@@ -501,7 +525,7 @@ static bool ptr_pointee_resolves_to(const RzTypeDB *typedb, const RzType *type, 
 	return false;
 }
 
-static void type_to_format(const RzTypeDB *typedb, RzStrBuf *buf, RzType *type) {
+static void type_to_format(const RzTypeDB *typedb, RzStrBuf *buf, RzType *type, RZ_NULLABLE const TypedefChain *outer) {
 	if (type->kind == RZ_TYPE_KIND_IDENTIFIER) {
 		const char *format = rz_type_db_format_get(typedb, type->identifier.name);
 		if (format) {
@@ -516,14 +540,14 @@ static void type_to_format(const RzTypeDB *typedb, RzStrBuf *buf, RzType *type) 
 				RzBaseType *btyp = rz_type_get_base_type(typedb, type);
 				if (btyp) {
 					RzStrBuf *fields = rz_strbuf_new("");
-					base_type_to_format_no_unfold(typedb, btyp, type->identifier.name, buf, fields);
+					base_type_to_format_no_unfold(typedb, btyp, type->identifier.name, buf, fields, outer);
 					rz_strbuf_free(fields);
 				}
 			}
 		}
 	} else if (type->kind == RZ_TYPE_KIND_ARRAY) {
 		rz_strbuf_appendf(buf, "[%" PFMT64d "]", type->array.count);
-		type_to_format(typedb, buf, type->array.type);
+		type_to_format(typedb, buf, type->array.type, outer);
 	} else if (type->kind == RZ_TYPE_KIND_POINTER) {
 		// Pointer-to-void via a typedef chain (PVOID -> VOID -> void,
 		// LPVOID -> PVOID -> VOID -> void, HANDLE -> ... -> void) must
@@ -546,22 +570,11 @@ static void type_to_format(const RzTypeDB *typedb, RzStrBuf *buf, RzType *type) 
 			return;
 		}
 		rz_strbuf_append(buf, "*");
-		type_to_format(typedb, buf, type->pointer.type);
+		type_to_format(typedb, buf, type->pointer.type, outer);
 	}
 }
 
-/**
- * \brief Represents the RzType as a `pf` format string
- *
- * Different from the similar function for the RzBaseType,
- * since the latter shows the pair of `<format> <fields>`,
- * while this implementation produces only the `<format>` part.
- *
- * \param typedb Types Database instance
- * \param type RzType type
- */
-RZ_API RZ_OWN char *rz_type_as_format(const RzTypeDB *typedb, RZ_NONNULL RzType *type) {
-	rz_return_val_if_fail(typedb && type, NULL);
+static RZ_OWN char *type_as_format(const RzTypeDB *typedb, RZ_NONNULL RzType *type, RZ_NULLABLE const TypedefChain *outer) {
 	if (type->kind == RZ_TYPE_KIND_CALLABLE) {
 		// We can't print anything useful for function type
 		// Thus we consider this is just a `void *` pointer
@@ -576,11 +589,26 @@ RZ_API RZ_OWN char *rz_type_as_format(const RzTypeDB *typedb, RZ_NONNULL RzType 
 		return rz_str_dup("z");
 	}
 	RzStrBuf *buf = rz_strbuf_new(NULL);
-	type_to_format(typedb, buf, type);
+	type_to_format(typedb, buf, type, outer);
 	return rz_strbuf_drain(buf);
 }
 
-static bool type_to_format_pair(const RzTypeDB *typedb, RzStrBuf *format, RzStrBuf *fields, RZ_NULLABLE const char *identifier, RZ_NONNULL RzType *type) {
+/**
+ * \brief Represents the RzType as a `pf` format string
+ *
+ * Different from the similar function for the RzBaseType,
+ * since the latter shows the pair of `<format> <fields>`,
+ * while this implementation produces only the `<format>` part.
+ *
+ * \param typedb Types Database instance
+ * \param type RzType type
+ */
+RZ_API RZ_OWN char *rz_type_as_format(const RzTypeDB *typedb, RZ_NONNULL RzType *type) {
+	rz_return_val_if_fail(typedb && type, NULL);
+	return type_as_format(typedb, type, NULL);
+}
+
+static bool type_to_format_pair(const RzTypeDB *typedb, RzStrBuf *format, RzStrBuf *fields, RZ_NULLABLE const char *identifier, RZ_NONNULL RzType *type, RZ_NULLABLE const TypedefChain *outer) {
 	rz_return_val_if_fail(typedb && format && fields && type, false);
 	if (type->kind == RZ_TYPE_KIND_IDENTIFIER) {
 		if (!type->identifier.name) {
@@ -590,10 +618,10 @@ static bool type_to_format_pair(const RzTypeDB *typedb, RzStrBuf *format, RzStrB
 		if (!btype) {
 			return false;
 		}
-		base_type_to_format_unfold(typedb, btype, format, fields, identifier);
+		base_type_to_format_unfold(typedb, btype, format, fields, identifier, outer);
 	} else if (type->kind == RZ_TYPE_KIND_ARRAY) {
 		rz_strbuf_appendf(format, "[%" PFMT64d "]", type->array.count);
-		return type_to_format_pair(typedb, format, fields, identifier, type->array.type);
+		return type_to_format_pair(typedb, format, fields, identifier, type->array.type, outer);
 	} else if (type->kind == RZ_TYPE_KIND_POINTER) {
 		// We can't print anything useful for function type pointer
 		if (rz_type_is_callable_ptr_nested(type)) {
@@ -617,7 +645,7 @@ static bool type_to_format_pair(const RzTypeDB *typedb, RzStrBuf *format, RzStrB
 			}
 		} else {
 			rz_strbuf_append(format, "*");
-			return type_to_format_pair(typedb, format, fields, identifier, type->pointer.type);
+			return type_to_format_pair(typedb, format, fields, identifier, type->pointer.type, outer);
 		}
 	} else if (type->kind == RZ_TYPE_KIND_CALLABLE) {
 		// We can't print anything useful for function type
@@ -645,7 +673,7 @@ RZ_API RZ_OWN char *rz_type_as_format_pair(const RzTypeDB *typedb, RZ_NONNULL Rz
 	rz_return_val_if_fail(typedb && type, NULL);
 	RzStrBuf *format = rz_strbuf_new("");
 	RzStrBuf *fields = rz_strbuf_new("");
-	if (!type_to_format_pair(typedb, format, fields, NULL, type)) {
+	if (!type_to_format_pair(typedb, format, fields, NULL, type, NULL)) {
 		rz_strbuf_free(format);
 		rz_strbuf_free(fields);
 		return NULL;
@@ -689,7 +717,7 @@ RZ_API const char *rz_type_db_format_get(const RzTypeDB *typedb, const char *nam
 RZ_API void rz_type_db_format_set(RzTypeDB *typedb, const char *name, const char *fmt) {
 	rz_return_if_fail(typedb && name && fmt);
 	rz_type_db_load_pending(typedb);
-	ht_ss_insert(typedb->formats, name, rz_str_dup(fmt));
+	ht_ss_update(typedb->formats, name, rz_str_dup(fmt));
 }
 
 static bool format_collect_cb(void *user, const char *k, const char *v) {
