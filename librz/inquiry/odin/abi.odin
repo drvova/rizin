@@ -19,7 +19,6 @@ BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
 // Opaque in C.
 Analysis :: struct {}
 Analysis_Function :: struct {}
-IO :: struct {}
 
 // Mirrors the first members of RzAnalysisPlugin.
 Analysis_Plugin :: struct {
@@ -191,14 +190,6 @@ Analysis_IL_Context :: struct {
 	memory:       util.Vector,
 }
 
-// Mirrors the first members of RzIOMap.
-IO_Map :: struct {
-	fd:   c.int,
-	perm: c.int,
-}
-
-PERM_X :: 1
-
 when size_of(rawptr) == 8 {
 	#assert(offset_of(Analysis_Plugin, arch) == 24)
 	#assert(offset_of(Analysis_Plugin, bits) == 48)
@@ -218,5 +209,4 @@ when size_of(rawptr) == 8 {
 	#assert(size_of(Analysis_IL_Memory) == 16)
 	#assert(offset_of(Analysis_IL_Context, memory) == 16)
 	#assert(size_of(Analysis_IL_Context) == 72)
-	#assert(offset_of(IO_Map, perm) == 4)
 }

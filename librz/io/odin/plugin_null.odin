@@ -8,11 +8,6 @@ package rz_io
 import "core:c"
 import util "rz:util/odin"
 
-@(default_calling_convention = "c", private = "file")
-foreign {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-}
-
 @(private = "file")
 SCHEME :: "null://"
 

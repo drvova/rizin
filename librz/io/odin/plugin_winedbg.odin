@@ -11,11 +11,6 @@ import "core:c/libc"
 import socket "rz:socket/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-}
-
 @(private = "file")
 SCHEME :: "winedbg://"
 @(private = "file")

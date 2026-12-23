@@ -10,15 +10,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-	rz_io_desc_free :: proc(descriptor: ^Descriptor) ---
-	rz_io_desc_seek :: proc(descriptor: ^Descriptor, offset: u64, whence: c.int) -> u64 ---
-	rz_io_desc_read_at :: proc(descriptor: ^Descriptor, addr: u64, data: [^]u8, length: c.size_t) -> c.int ---
-	rz_io_desc_write_at :: proc(descriptor: ^Descriptor, addr: u64, data: [^]u8, length: c.size_t) -> c.int ---
-	rz_io_nread_at :: proc(io: ^Io, addr: u64, data: [^]u8, length: c.size_t) -> c.int ---
-	rz_io_write_at :: proc(io: ^Io, addr: u64, data: [^]u8, length: c.size_t) -> c.bool ---
-	rz_io_plugin_resolve :: proc(io: ^Io, uri: cstring, many: c.bool) -> ^Plugin ---
-
 	// From subprojects/rzwinkd
 	winkd_read_at_uva :: proc(windows: ^Windows_Context, addr: u64, data: [^]u8, length: c.int) -> c.int ---
 	winkd_write_at_uva :: proc(windows: ^Windows_Context, addr: u64, data: [^]u8, length: c.int) -> c.int ---

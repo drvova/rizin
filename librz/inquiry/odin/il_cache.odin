@@ -7,6 +7,7 @@ package rz_inquiry
 
 import "core:c"
 import il "rz:il/odin"
+import rz_io "rz:io/odin"
 import util "rz:util/odin"
 
 // Instructions of the word size of the architecture which are read at once.
@@ -19,8 +20,6 @@ foreign _ {
 	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, length: u64, mask: Analysis_Op_Mask) -> c.int ---
 	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
 	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_io_map_get :: proc(io: ^IO, addr: u64) -> ^IO_Map ---
-	rz_io_nread_at :: proc(io: ^IO, addr: u64, output: [^]u8, length: c.size_t) -> c.int ---
 }
 
 // Mirrors RzILCacheConfig.
@@ -35,7 +34,7 @@ IL_Cache_Options :: distinct bit_set[IL_Cache_Option;c.uint]
 // Opaque in C.
 IL_Cache :: struct {
 	analysis: ^Analysis,
-	io:       ^IO,
+	io:       ^rz_io.Io,
 	options:  IL_Cache_Options,
 	// Owned ^IL_Block by address
 	blocks:   ^util.HtUP,
@@ -123,7 +122,7 @@ lift_packets :: proc "contextless" (cache: ^IL_Cache, block: ^IL_Block, buffer: 
 	for !has_control_flow || delay != 0 {
 		// rz_io_read_at_mapped() would fail at the end of a mapped region,
 		// this reads less bytes.
-		if rz_io_nread_at(cache.io, addr, raw_data(buffer), len(buffer)) <= 0 {
+		if rz_io.rz_io_nread_at(cache.io, addr, raw_data(buffer), len(buffer)) <= 0 {
 			return false
 		}
 		if rz_analysis_op(cache.analysis, &op, addr, raw_data(buffer), u64(len(buffer)), {.Il, .Insn_Pkt}) <= 0 {
@@ -183,8 +182,8 @@ lift_packets :: proc "contextless" (cache: ^IL_Cache, block: ^IL_Block, buffer: 
 
 @(private = "file")
 lift_block :: proc "contextless" (cache: ^IL_Cache, addr: u64) -> ^IL_Block {
-	io_map := rz_io_map_get(cache.io, addr)
-	if io_map == nil || io_map.perm & PERM_X == 0 {
+	io_map := rz_io.rz_io_map_get(cache.io, addr)
+	if io_map == nil || io_map.perm & rz_io.PERM_X == 0 {
 		when BUILD_DEBUG {
 			util.rz_log(#procedure, #file, #line, .Debug, nil, "Tried to get effect from non exectuable region.'n'")
 		}
@@ -259,7 +258,7 @@ rz_il_cache_free :: proc "c" (cache: ^IL_Cache) {
 
 // The cache borrows analysis and io.
 @(export)
-rz_il_cache_new :: proc "c" (analysis: ^Analysis, io: ^IO, options: IL_Cache_Options) -> ^IL_Cache {
+rz_il_cache_new :: proc "c" (analysis: ^Analysis, io: ^rz_io.Io, options: IL_Cache_Options) -> ^IL_Cache {
 	if !util.precondition(analysis != nil && io != nil) {
 		return nil
 	}

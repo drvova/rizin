@@ -11,11 +11,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(default_calling_convention = "c", private = "file")
-foreign {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-}
-
 // The addresses of the formats have 32 bits.
 SPARSE_FILE_SIZE_MAX :: 1 << 32
 

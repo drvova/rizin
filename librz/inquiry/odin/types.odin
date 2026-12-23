@@ -7,6 +7,7 @@ package rz_inquiry
 
 import "core:c"
 import il "rz:il/odin"
+import rz_io "rz:io/odin"
 import util "rz:util/odin"
 
 // How an unknown value or address and an unreachable state are printed.
@@ -192,7 +193,7 @@ Builtin_Value_Domain :: enum c.uint {
 Driver_Config :: struct {
 	interrupt:               ^util.Interrupt,
 	analysis:                ^Analysis,
-	io:                      ^IO,
+	io:                      ^rz_io.Io,
 	function_entry_points:   ^util.Integer_Set,
 	dimensions:              Result_Dimensions,
 	trace_options:           Trace_Options,

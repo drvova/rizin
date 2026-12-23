@@ -19,8 +19,6 @@ when ODIN_OS != .Linux {
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	ptrace :: proc(request: c.int, #c_vararg args: ..any) -> c.long ---
-	rz_io_plugin_resolve :: proc(io: ^Io, uri: cstring, many: c.bool) -> ^Plugin ---
-	rz_io_ptrace_fork :: proc(io: ^Io, child: proc "c" (user: rawptr), user: rawptr) -> c.int ---
 }
 
 @(private = "file")

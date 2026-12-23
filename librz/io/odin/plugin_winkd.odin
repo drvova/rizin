@@ -16,8 +16,6 @@ Kd_Transport :: struct {}
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-
 	iob_net: Kd_Backend
 	iob_pipe: Kd_Backend
 	io_desc_new :: proc(backend: ^Kd_Backend, connection: rawptr) -> ^Kd_Transport ---

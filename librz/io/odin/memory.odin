@@ -15,7 +15,6 @@ descriptor_memory :: #force_inline proc "contextless" (descriptor: ^Descriptor) 
 }
 
 // Returns the number of bytes, or -1 if there is no space.
-@(export)
 io_memory_write :: proc "c" (_: ^Io, descriptor: ^Descriptor, data: [^]u8, length: c.size_t) -> c.int {
 	memory := descriptor_memory(descriptor)
 	if memory == nil || data == nil || memory.offset > u64(memory.size) {
@@ -31,7 +30,6 @@ io_memory_write :: proc "c" (_: ^Io, descriptor: ^Descriptor, data: [^]u8, lengt
 }
 
 // New bytes are 0. The size can't be 0 or more than max(u32).
-@(export)
 io_memory_resize :: proc "c" (_: ^Io, descriptor: ^Descriptor, size: u64) -> c.bool {
 	memory := descriptor_memory(descriptor)
 	if memory == nil || size == 0 || size > u64(max(u32)) || memory.offset > u64(memory.size) {
@@ -53,7 +51,6 @@ io_memory_resize :: proc "c" (_: ^Io, descriptor: ^Descriptor, size: u64) -> c.b
 
 // Returns the number of bytes, which is 0 at the end. The rest of data is filled
 // with 0xff.
-@(export)
 io_memory_read :: proc "c" (_: ^Io, descriptor: ^Descriptor, data: [^]u8, length: c.size_t) -> c.int {
 	memory := descriptor_memory(descriptor)
 	if memory == nil || memory.offset > u64(memory.size) {
@@ -69,7 +66,6 @@ io_memory_read :: proc "c" (_: ^Io, descriptor: ^Descriptor, data: [^]u8, length
 	return c.int(count)
 }
 
-@(export)
 io_memory_close :: proc "c" (descriptor: ^Descriptor) -> c.int {
 	memory := descriptor_memory(descriptor)
 	if memory == nil {
@@ -82,7 +78,6 @@ io_memory_close :: proc "c" (descriptor: ^Descriptor) -> c.int {
 }
 
 // Returns the new offset, which is not behind the end.
-@(export)
 io_memory_lseek :: proc "c" (_: ^Io, descriptor: ^Descriptor, offset: u64, whence: c.int) -> u64 {
 	memory := descriptor_memory(descriptor)
 	if memory == nil {

@@ -24,12 +24,6 @@ PTRACE_ATTACH :: 16
 PTRACE_DETACH :: 17
 PTRACE_GETSIGINFO :: 0x4202
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-	rz_io_ptrace :: proc(io: ^Io, request: Ptrace_Request, pid: c.int, addr: rawptr, data: Ptrace_Data) -> c.long ---
-}
-
 // Mirrors RzIOPtrace, whose start debug plugins may read. fd is always -1:
 // /proc/<pid>/mem sometimes reads ff instead of the memory.
 @(private = "file")

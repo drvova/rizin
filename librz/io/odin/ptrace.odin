@@ -5,12 +5,12 @@
 
 package rz_io
 
-// Which imports are used depends on the configuration.
-@(require) import "core:c"
+import "core:c"
+// Only used with USE_PTRACE_WRAP.
 @(require) import "core:c/libc"
-@(require) import util "rz:util/odin"
+import util "rz:util/odin"
 
-when HAVE_PTRACE && USE_PTRACE_WRAP {
+when USE_PTRACE_WRAP {
 	// From subprojects/ptrace-wrap
 	@(private = "file", default_calling_convention = "c")
 	foreign {
@@ -46,59 +46,56 @@ when HAVE_PTRACE && USE_PTRACE_WRAP {
 			util.free(io.ptrace_wrap)
 		}
 	}
+} else {
+	@(private = "file", default_calling_convention = "c")
+	foreign {
+		ptrace :: proc(request: Ptrace_Request, #c_vararg args: ..any) -> c.long ---
+	}
+}
 
-	// Returns -1 with errno 0 if the thread can't be started, like
-	// rz_io_ptrace_fork().
-	@(export)
-	rz_io_ptrace :: proc "c" (io: ^Io, request: Ptrace_Request, pid: c.int, addr: rawptr, data: Ptrace_Data) -> c.long {
+// Returns -1 with errno 0 if the thread can't be started, like
+// rz_io_ptrace_fork().
+@(export = HAVE_PTRACE)
+rz_io_ptrace :: proc "c" (io: ^Io, request: Ptrace_Request, pid: c.int, addr: rawptr, data: Ptrace_Data) -> c.long {
+	when USE_PTRACE_WRAP {
 		instance := acquire_ptrace_wrap(io)
 		if instance == nil {
 			libc.errno()^ = 0
 			return -1
 		}
 		return ptrace_wrap(instance, request, pid, addr, data)
+	} else {
+		return ptrace(request, pid, addr, data)
 	}
+}
 
-	// Forks in the thread which makes the ptrace calls. The child process calls
-	// child.
-	@(export)
-	rz_io_ptrace_fork :: proc "c" (io: ^Io, child: proc "c" (user: rawptr), user: rawptr) -> c.int {
+// Forks in the thread which makes the ptrace calls. The child process calls
+// child.
+@(export = HAVE_PTRACE)
+rz_io_ptrace_fork :: proc "c" (io: ^Io, child: proc "c" (user: rawptr), user: rawptr) -> c.int {
+	when USE_PTRACE_WRAP {
 		instance := acquire_ptrace_wrap(io)
 		if instance == nil {
 			libc.errno()^ = 0
 			return -1
 		}
 		return ptrace_wrap_fork(instance, child, user)
-	}
-
-	// Calls func in the thread which makes the ptrace calls.
-	@(export)
-	rz_io_ptrace_func :: proc "c" (io: ^Io, func: Ptrace_Func, user: rawptr) -> rawptr {
-		instance := acquire_ptrace_wrap(io)
-		return ptrace_wrap_func(instance, func, user) if instance != nil else func(user)
-	}
-} else when HAVE_PTRACE {
-	@(private = "file", default_calling_convention = "c")
-	foreign {
-		ptrace :: proc(request: Ptrace_Request, #c_vararg args: ..any) -> c.long ---
-	}
-
-	@(export)
-	rz_io_ptrace :: proc "c" (io: ^Io, request: Ptrace_Request, pid: c.int, addr: rawptr, data: Ptrace_Data) -> c.long {
-		return ptrace(request, pid, addr, data)
-	}
-
-	@(export)
-	rz_io_ptrace_fork :: proc "c" (io: ^Io, child: proc "c" (user: rawptr), user: rawptr) -> c.int {
+	} else {
 		pid := util.rz_sys_fork()
 		if pid == 0 {
 			child(user)
 		}
 		return pid
 	}
+}
 
-	@(export)
-	rz_io_ptrace_func :: proc "c" (io: ^Io, func: Ptrace_Func, user: rawptr) -> rawptr {
+// Calls func in the thread which makes the ptrace calls.
+@(export = HAVE_PTRACE)
+rz_io_ptrace_func :: proc "c" (io: ^Io, func: Ptrace_Func, user: rawptr) -> rawptr {
+	when USE_PTRACE_WRAP {
+		instance := acquire_ptrace_wrap(io)
+		return ptrace_wrap_func(instance, func, user) if instance != nil else func(user)
+	} else {
 		return func(user)
 	}
 }

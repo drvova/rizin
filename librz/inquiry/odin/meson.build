@@ -21,7 +21,9 @@ rz_inquiry_odin = custom_target('rz_inquiry_odin',
   ],
   depends: [
     rz_il_odin_bindings,
+    rz_io_odin_bindings,
     rz_reg_odin_bindings,
+    rz_socket_odin_bindings,
     rz_util_odin_bindings,
   ],
 )

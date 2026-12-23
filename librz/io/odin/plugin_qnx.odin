@@ -12,8 +12,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-
 	// From subprojects/rzqnx
 	qnxr_init :: proc(qnx: ^Qnx) -> c.int ---
 	qnxr_cleanup :: proc(qnx: ^Qnx) -> c.int ---
@@ -127,7 +125,8 @@ system :: proc "c" (io: ^Io, descriptor: ^Descriptor, command: cstring) -> cstri
 	return nil
 }
 
-@(export)
+// rzqnx is only linked with `use_gpl`.
+@(export = #config(WITH_GPL, true))
 rz_io_plugin_qnx: Plugin = {
 	name    = "qnx",
 	license = "LGPL3",

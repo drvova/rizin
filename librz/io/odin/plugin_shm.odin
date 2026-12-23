@@ -14,11 +14,6 @@ when ODIN_OS != .Linux || !HAVE_SHM_OPEN {
 	#panic("shared memory was only ported for shm_open()")
 }
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-}
-
 @(private = "file")
 SCHEME :: "shm://"
 

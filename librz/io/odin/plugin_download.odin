@@ -11,16 +11,6 @@ import "core:c/libc"
 import socket "rz:socket/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-	io_memory_close :: proc(descriptor: ^Descriptor) -> c.int ---
-	io_memory_read :: proc(io: ^Io, descriptor: ^Descriptor, data: [^]u8, length: c.size_t) -> c.int ---
-	io_memory_write :: proc(io: ^Io, descriptor: ^Descriptor, data: [^]u8, length: c.size_t) -> c.int ---
-	io_memory_lseek :: proc(io: ^Io, descriptor: ^Descriptor, offset: u64, whence: c.int) -> u64 ---
-	rz_io_plugin_malloc: Plugin
-}
-
 @(private = "file")
 SCHEME_HTTP :: "http://"
 @(private = "file")

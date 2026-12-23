@@ -12,8 +12,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-
 	// From subprojects/rzgdb
 	gdbr_init :: proc(gdb: ^Gdb, is_server: c.bool) -> c.int ---
 	gdbr_set_interrupt :: proc(gdb: ^Gdb, interrupt: ^util.Interrupt) -> c.int ---

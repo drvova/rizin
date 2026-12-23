@@ -13,12 +13,6 @@ when ODIN_OS != .Linux {
 	#panic("the list of the maps of this process was only ported for Linux")
 }
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_io_desc_new :: proc(io: ^Io, plugin: ^Plugin, uri: cstring, perm: c.int, data: rawptr) -> ^Descriptor ---
-	rz_io_desc_free :: proc(descriptor: ^Descriptor) ---
-}
-
 @(private = "file")
 SCHEME :: "self://"
 
