@@ -28,7 +28,7 @@ Skyline_Item :: struct {
 #assert(size_of(Skyline_Item) == 24 when size_of(rawptr) == 8 else true)
 
 // Mirrors RzSkyline. The elements of the vector are Skyline_Items in ascending
-// order, which are not empty and do not overlap.
+// order, which are not empty and do not overlap, or only {0, 0}.
 Skyline :: struct {
 	v: Vector,
 }
@@ -46,18 +46,23 @@ skyline_items :: #force_inline proc "contextless" (skyline: ^Skyline) -> []Skyli
 }
 
 // Add an interval on top of the others, which hides the parts of them it covers.
-// An empty interval is valid, but has no effect.
+// An empty interval is valid, but has no effect. The exception is {0, 0}, which
+// hides all others: RzIO maps an empty file that way, and writes to it must not
+// reach the maps below. It is found at every address until another one is added.
 @(export)
 rz_skyline_add :: proc "c" (skyline: ^Skyline, interval: Address_Interval, user: rawptr) -> c.bool {
 	if !precondition(skyline != nil) {
 		return false
 	}
-	if interval.size == 0 {
+	if interval.size == 0 && interval.addr != 0 {
 		return true
 	}
 	last := last_address(interval)
 	if !precondition(last >= interval.addr) {
 		return false
+	}
+	if skyline.v.len != 0 && skyline_items(skyline)[0].interval.size == 0 {
+		rz_vector_clear(&skyline.v)
 	}
 	items := skyline_items(skyline)
 	// The first item which does not start before the interval.
