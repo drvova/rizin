@@ -88,7 +88,10 @@ rz_str_ibm037_to_ascii :: proc "c" (source: u8, destination: ^u8) -> c.int {
 
 @(export)
 rz_str_ibm037_from_ascii :: proc "c" (destination: ^u8, source: u8) -> c.int {
-	return rz_str_ibm037_from_unicode(destination, Code_Point(source))
+	if !precondition(destination != nil) {
+		return 0
+	}
+	return from_page(&rz_ebcdic_ibm037_from_uni, destination, Code_Point(source))
 }
 
 @(export)
@@ -124,7 +127,10 @@ rz_str_ibm290_to_ascii :: proc "c" (source: u8, destination: ^u8) -> c.int {
 
 @(export)
 rz_str_ibm290_from_ascii :: proc "c" (destination: ^u8, source: u8) -> c.int {
-	return rz_str_ibm290_from_unicode(destination, Code_Point(source))
+	if !precondition(destination != nil) {
+		return 0
+	}
+	return from_page(&rz_ebcdic_ibm290_page00, destination, Code_Point(source))
 }
 
 @(export)
@@ -157,7 +163,10 @@ rz_str_ebcdic_uk_to_ascii :: proc "c" (source: u8, destination: ^u8) -> c.int {
 
 @(export)
 rz_str_ebcdic_uk_from_ascii :: proc "c" (destination: ^u8, source: u8) -> c.int {
-	return rz_str_ebcdic_uk_from_unicode(destination, Code_Point(source))
+	if !precondition(destination != nil) {
+		return 0
+	}
+	return from_page(&rz_ebcdic_uk_from_uni, destination, Code_Point(source))
 }
 
 @(export)
@@ -190,7 +199,10 @@ rz_str_ebcdic_us_to_ascii :: proc "c" (source: u8, destination: ^u8) -> c.int {
 
 @(export)
 rz_str_ebcdic_us_from_ascii :: proc "c" (destination: ^u8, source: u8) -> c.int {
-	return rz_str_ebcdic_us_from_unicode(destination, Code_Point(source))
+	if !precondition(destination != nil) {
+		return 0
+	}
+	return from_page(&rz_ebcdic_us_from_uni, destination, Code_Point(source))
 }
 
 @(export)
@@ -226,7 +238,10 @@ rz_str_ebcdic_es_to_ascii :: proc "c" (source: u8, destination: ^u8) -> c.int {
 
 @(export)
 rz_str_ebcdic_es_from_ascii :: proc "c" (destination: ^u8, source: u8) -> c.int {
-	return rz_str_ebcdic_es_from_unicode(destination, Code_Point(source))
+	if !precondition(destination != nil) {
+		return 0
+	}
+	return from_page(&rz_ebcdic_es_page00, destination, Code_Point(source))
 }
 
 // Returns whether code_point can be converted to any of the character sets.
