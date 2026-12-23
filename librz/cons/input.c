@@ -22,6 +22,19 @@ RZ_API int rz_cons_controlz(RZ_NONNULL RZ_BORROW RzCons *cons, int ch) {
 	return ch;
 }
 
+/**
+ * \brief Skips the rest of an escape sequence, up to and including \p end.
+ *
+ * \return false if the input ended before.
+ */
+static bool skip_until(RzCons *cons, char end) {
+	int ch;
+	do {
+		ch = rz_cons_readchar(cons);
+	} while (ch != end && ch != -1);
+	return ch == end;
+}
+
 // 96 - wheel up
 // 97 - wheel down
 // 95 - mouse up
@@ -61,9 +74,7 @@ static int __parseMouseEvent(RzCons *cons) {
 			ch = rz_cons_readchar(cons); // '['
 		}
 		if (ch == '[') {
-			do {
-				ch = rz_cons_readchar(cons); // '3'
-			} while (ch != 'M');
+			skip_until(cons, 'M');
 		}
 	}
 	return 0;
@@ -123,6 +134,7 @@ RZ_API int rz_cons_arrow_to_hjkl(RZ_NONNULL RZ_BORROW RzCons *cons, int ch) {
 		switch (ch) {
 		case '<': {
 			// https://tintin.mudhalla.net/info/xterm/ CSI < flag ; x ; y M/m
+			// digits that do not fit are ignored
 			char pos[8] = { 0 };
 			int p = 0;
 			int x = 0;
@@ -133,12 +145,15 @@ RZ_API int rz_cons_arrow_to_hjkl(RZ_NONNULL RZ_BORROW RzCons *cons, int ch) {
 			int vn = 0;
 			do {
 				ch = rz_cons_readchar(cons);
+				if (ch == -1) {
+					return -1;
+				}
 				if (sc > 0) {
-					if (ch >= '0' && ch <= '9') {
+					if (ch >= '0' && ch <= '9' && p < sizeof(pos) - 1) {
 						pos[p++] = ch;
 					}
 				}
-				if (sc < 1) {
+				if (sc < 1 && vn < sizeof(vel) - 1) {
 					vel[vn++] = ch;
 				}
 				if (ch == ';') {
@@ -197,10 +212,9 @@ RZ_API int rz_cons_arrow_to_hjkl(RZ_NONNULL RZ_BORROW RzCons *cons, int ch) {
 				// unhandled case
 				ch = 0;
 			}
-			int ch2;
-			do {
-				ch2 = rz_cons_readchar(cons);
-			} while (ch2 != 'M');
+			if (!skip_until(cons, 'M')) {
+				return -1;
+			}
 			break;
 		case '3':
 			// handle mouse down /up events (35 vs 32)
@@ -219,6 +233,7 @@ RZ_API int rz_cons_arrow_to_hjkl(RZ_NONNULL RZ_BORROW RzCons *cons, int ch) {
 				case '0': ch = RZ_CONS_KEY_F9; break;
 				case '1': ch = RZ_CONS_KEY_F10; break;
 				case '3': ch = RZ_CONS_KEY_F11; break;
+				case '4': ch = RZ_CONS_KEY_F12; break;
 				}
 				break;
 			}
@@ -564,8 +579,9 @@ RZ_API int rz_cons_readchar_timeout(RZ_NONNULL RZ_BORROW RzCons *cons, ut32 usec
 	FD_ZERO(&fdset);
 	FD_ZERO(&errset);
 	FD_SET(0, &fdset);
-	tv.tv_sec = 0; // usec / 1000;
-	tv.tv_usec = 1000 * usec;
+	// despite of the name, usec is in milliseconds
+	tv.tv_sec = usec / 1000;
+	tv.tv_usec = (usec % 1000) * 1000;
 	rz_cons_set_raw(cons, 1);
 	if (select(1, &fdset, NULL, &errset, &tv) == 1) {
 		return rz_cons_readchar(cons);
@@ -638,6 +654,7 @@ RZ_API int rz_cons_readchar(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	sigdelset(&sigmask, SIGWINCH);
 	while (pselect(STDIN_FILENO + 1, &readfds, NULL, NULL, NULL, &sigmask) == -1) {
 		if (errno == EBADF) {
+			rz_interrupt_sleep_end(cons->intr, bed);
 			eprintf("rz_cons_readchar (): EBADF\n");
 			return -1;
 		}
@@ -661,7 +678,6 @@ RZ_API int rz_cons_readchar(RZ_NONNULL RZ_BORROW RzCons *cons) {
 
 RZ_API bool rz_cons_yesno(RZ_NONNULL RZ_BORROW RzCons *cons, int def, const char *fmt, ...) {
 	va_list ap;
-	ut8 key = (ut8)def;
 	va_start(ap, fmt);
 
 	if (!rz_cons_is_interactive(cons)) {
@@ -673,20 +689,15 @@ RZ_API bool rz_cons_yesno(RZ_NONNULL RZ_BORROW RzCons *cons, int def, const char
 	fflush(stderr);
 	rz_cons_set_raw(cons, true);
 	char buf[] = " ?\n";
-	if (read(0, buf + 1, 1) == 1) {
-		key = (ut8)buf[1];
-		if (write(2, buf, 3) == 3) {
-			if (key == 'Y') {
-				key = 'y';
-			}
-			rz_cons_set_raw(cons, false);
-			if (key == '\n' || key == '\r') {
-				key = def;
-			}
-			return key == 'y';
-		}
+	bool answered = read(0, buf + 1, 1) == 1 && write(2, buf, 3) == 3;
+	rz_cons_set_raw(cons, false);
+	if (!answered) {
+		return false;
 	}
-	return false;
+	if (buf[1] == '\n' || buf[1] == '\r') {
+		return def == 'y';
+	}
+	return buf[1] == 'y' || buf[1] == 'Y';
 }
 
 RZ_API char *rz_cons_input(RZ_NONNULL RZ_BORROW RzCons *cons, const char *msg) {

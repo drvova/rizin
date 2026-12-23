@@ -91,7 +91,7 @@ RZ_IPI int pager_prev_match(int from, RzPVector /*<RzRegexMatch *>*/ **mla) {
 	if (from < 1) {
 		return from;
 	}
-	for (l = from - 1; l > 0; l--) {
+	for (l = from - 1; l >= 0; l--) {
 		if (!rz_pvector_empty(mla[l])) {
 			return l;
 		}

@@ -8,7 +8,20 @@
 #include "pager_private.h"
 #include "i/private.h"
 
-#define I(x) rz_cons_singleton()->x
+/**
+ * \brief Finds the matches of \p rx in each line, replacing the ones of the last search.
+ *
+ * \return true if there is any.
+ */
+static bool find_matches(const RzRegex *rx, const char *text, const int *lines, int lines_count, RzPVector /*<RzRegexMatch *>*/ **mla) {
+	bool found = false;
+	for (int i = 0; i < lines_count; i++) {
+		rz_pvector_free(mla[i]);
+		mla[i] = rz_regex_match_all_not_grouped(rx, text + lines[i], RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
+		found |= !rz_pvector_empty(mla[i]);
+	}
+	return found;
+}
 
 RZ_API int rz_cons_less_str(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, const char *exitkeys) {
 	rz_return_val_if_fail(cons && str && *str, 0);
@@ -30,7 +43,7 @@ RZ_API int rz_cons_less_str(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, 
 		"\n";
 	int lines_count = 0;
 	RzRegex *rx = NULL;
-	int w, h, ch, to, ui = 1, from = 0, i;
+	int w, h, ch, to, ui = 1, from = 0, i, ret = 0;
 	const char *sreg;
 	RzPVector **mla;
 
@@ -72,19 +85,13 @@ RZ_API int rz_cons_less_str(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, 
 		pager_printpage(cons, p, lines, mla, from, to, w);
 		ch = rz_cons_readchar(cons);
 		if (exitkeys && strchr(exitkeys, ch)) {
-			for (i = 0; i < lines_count; i++) {
-				rz_pvector_free(mla[i]);
-			}
-			free(p);
-			free(mla);
-			free(ostr);
-			free(lines);
-			return ch;
+			ret = ch;
+			goto out_free;
 		}
 		ch = rz_cons_arrow_to_hjkl(cons, ch);
 		switch (ch) {
 		case '_':
-			rz_cons_hud_string(cons, ostr);
+			free(rz_cons_hud_string(cons, ostr));
 			break;
 		case '?':
 			if (!in_help) {
@@ -121,12 +128,13 @@ RZ_API int rz_cons_less_str(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, 
 			rz_cons_reset_colors(cons);
 			rz_line_set_prompt(cons->line, "/");
 			sreg = rz_line_readline(cons->line);
+			if (!sreg) { // EOF
+				break;
+			}
 			from = RZ_MIN(lines_count - 1, from);
 			/* repeat last search if empty string is provided */
 			if (sreg[0]) { /* prepare for a new search */
-				if (rx) {
-					rz_regex_free(rx);
-				}
+				rz_regex_free(rx);
 				rx = rz_regex_new(sreg, RZ_REGEX_EXTENDED | RZ_REGEX_MULTILINE, 0, NULL);
 			} else { /* we got an empty string */
 				from = pager_next_match(from, mla, lines_count);
@@ -135,13 +143,9 @@ RZ_API int rz_cons_less_str(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, 
 			if (!rx) {
 				break;
 			}
-			/* find all occurrences */
-			RzPVector *matches = rz_regex_match_all_not_grouped(rx, str, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
-			if (rz_pvector_empty(matches)) {
-				rz_pvector_free(matches);
-				break;
+			if (find_matches(rx, p, lines, lines_count, mla)) {
+				from = pager_next_match(from, mla, lines_count);
 			}
-			from = pager_next_match(from, mla, lines_count);
 			break;
 		case 'n': /* next match */
 			/* search already performed */
@@ -157,6 +161,10 @@ RZ_API int rz_cons_less_str(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, 
 			break;
 		}
 	}
+	rz_cons_reset_colors(cons);
+	rz_cons_set_raw(cons, false);
+	rz_cons_show_cursor(cons, true);
+out_free:
 	for (i = 0; i < lines_count; i++) {
 		rz_pvector_free(mla[i]);
 	}
@@ -164,11 +172,8 @@ RZ_API int rz_cons_less_str(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, 
 	rz_regex_free(rx);
 	free(lines);
 	free(p);
-	rz_cons_reset_colors(cons);
-	rz_cons_set_raw(cons, false);
-	rz_cons_show_cursor(cons, true);
 	free(ostr);
-	return 0;
+	return ret;
 }
 
 RZ_API void rz_cons_less(RZ_NONNULL RZ_BORROW RzCons *cons) {
