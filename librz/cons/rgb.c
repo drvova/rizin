@@ -245,6 +245,7 @@ static void rz_cons_rgb_gen(RzConsColorMode mode, char *outstr, size_t sz, ut8 a
 		case RZ_CONS_ATTR_ITALIC: outstr[i] = '3'; break;
 		case RZ_CONS_ATTR_UNDERLINE: outstr[i] = '4'; break;
 		case RZ_CONS_ATTR_BLINK: outstr[i] = '5'; break;
+		default: continue; // there is no parameter for this bit
 		}
 		outstr[i + 1] = ';';
 		i += 2;

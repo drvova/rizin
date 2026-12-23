@@ -75,6 +75,18 @@ bool test_rgb_small_buffer(void) {
 	mu_end;
 }
 
+bool test_rgb_attributes(void) {
+	RzColor color = RzColor_RED;
+	char str[32];
+	memset(str, 'x', sizeof(str));
+	color.attr = RZ_CONS_ATTR_BOLD | RZ_CONS_ATTR_BLINK;
+	mu_assert_streq(rz_cons_rgb_str_mode(COLOR_MODE_16, str, sizeof(str), &color), "\x1b[1;5;31m", "two attributes");
+	memset(str, 'x', sizeof(str));
+	color.attr = 0xff;
+	mu_assert_streq(rz_cons_rgb_str_mode(COLOR_MODE_16, str, sizeof(str), &color), "\x1b[1;2;3;4;5;31m", "ignore unknown attributes");
+	mu_end;
+}
+
 bool test_rgb_parse_text_behind(void) {
 	ut8 r = 1, g = 1, b = 1;
 	mu_assert_eq(rz_cons_rgb_parse("\x1b[31mred; x", &r, &g, &b, NULL), 1, "color before a semicolon");
@@ -94,6 +106,7 @@ bool all_tests() {
 	mu_run_test(test_rgb_str);
 	mu_run_test(test_rgb_256);
 	mu_run_test(test_rgb_small_buffer);
+	mu_run_test(test_rgb_attributes);
 	mu_run_test(test_rgb_parse_text_behind);
 	return tests_passed != tests_run;
 }
