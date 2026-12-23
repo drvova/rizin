@@ -122,7 +122,8 @@ static int set_interface_attribs(int fd, int speed, int parity) {
  * \return the file descriptor, or -1 on failure
  */
 RZ_API int rz_socket_connect_serial(RzSocket *sock, const char *path, int speed, int parity) {
-	int fd = open(path, O_RDWR | O_SYNC | O_BINARY, 0); // O_NOCTY
+	// A hangup of the port must not end the process.
+	int fd = open(path, O_RDWR | O_NOCTTY | O_SYNC | O_BINARY, 0);
 	if (fd == -1) {
 		return -1;
 	}

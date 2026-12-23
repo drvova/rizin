@@ -102,8 +102,9 @@ configure :: proc "contextless" (fd: posix.FD, speed: c.int, parity: posix.CCont
 // are ignored. Returns the file descriptor, or -1 on failure.
 @(export)
 rz_socket_connect_serial :: proc "c" (s: ^Socket, path: cstring, speed, parity: c.int) -> c.int {
-	// O_SYNC consists of several bits.
-	fd := posix.open(path, transmute(posix.O_Flags)(c.int(posix.O_RDWR | posix.O_SYNC)), posix.mode_t{})
+	// O_SYNC consists of several bits. A hangup of the port must not end the process.
+	flags := c.int(posix.O_RDWR | posix.O_NOCTTY | posix.O_SYNC)
+	fd := posix.open(path, transmute(posix.O_Flags)(flags), posix.mode_t{})
 	if fd == -1 {
 		return -1
 	}
