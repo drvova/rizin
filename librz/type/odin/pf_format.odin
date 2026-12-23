@@ -58,13 +58,30 @@ find_value :: proc "contextless" (values: []Pf_Value, name: string) -> ^Pf_Value
 	return nil
 }
 
+// The offset of an element behind the first one. Elements with a variable size
+// count as one byte.
+@(private = "file")
+element_offset :: proc "contextless" (array: ^Pf_Value, index: int) -> int {
+	size: c.int
+	#partial switch array.type {
+	case .Bitvec:
+		return index / 8
+	case .Timestamp:
+		size = rz_pf_timefmt_size(array.timefmt)
+	case .Enum, .Bitfield:
+		size = array.bit_width / 8
+	case:
+		size = rz_pf_field_size(array.type)
+	}
+	return index * int(max(size, 1))
+}
+
 // The elements of an array share one value. This is a view of one of them, which
 // owns nothing.
 @(private = "file")
 element_of :: proc "contextless" (array: ^Pf_Value, index: int) -> Pf_Value {
 	element := array^
-	size := rz_pf_timefmt_size(array.timefmt) if array.type == .Timestamp else rz_pf_field_size(array.type)
-	element.offset += u64(index) * u64(max(size, 1))
+	element.offset += u64(element_offset(array, index))
 	element.scalars = array.scalars[index:]
 	element.count = 1
 	return element

@@ -625,6 +625,9 @@ read_field :: proc "contextless" (
 	if size <= 0 {
 		return skipped
 	}
+	if field.type == .Enum || field.type == .Bitfield {
+		value.bit_width = c.int(size * 8)
+	}
 	count := array_count(field, scope)
 	scalars := new_scalars(value, limit_count(count, len(data), size))
 	if scalars == nil {
