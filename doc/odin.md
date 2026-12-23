@@ -74,7 +74,7 @@ on every supported platform. Until then, fix bugs in both versions.
   `import util "rz:util/odin"`. Never import the package by its path, because
   that compiles a second instance of its functions and state into the library.
   `sys/odin_bindings.py` generates the bindings from the ported code during the
-  build. They have no variables, and no helpers which use variables.
+  build. They have no internal variables, and no helpers which use them.
   A helper of `rz_util` that another library needs must not be private to its
   file.
 * **Plugins and hidden symbols:** Odin exports a symbol or keeps it local, but
