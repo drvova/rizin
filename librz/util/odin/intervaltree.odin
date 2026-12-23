@@ -17,8 +17,9 @@ Interval_Node :: struct {
 	data:       rawptr,
 }
 
+// The alignment of u64 in a structure depends on the platform.
 @(private = "file")
-NODE_SIZE :: (size_of(RB_Node) + 7) / 8 * 8
+NODE_SIZE :: (size_of(RB_Node) + align_of(u64) - 1) / align_of(u64) * align_of(u64)
 
 #assert(offset_of(Interval_Node, node) == 0)
 #assert(offset_of(Interval_Node, start) == NODE_SIZE)

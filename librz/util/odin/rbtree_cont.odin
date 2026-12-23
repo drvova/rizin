@@ -79,7 +79,11 @@ rz_rbtree_cont_insert :: proc "c" (
 	}
 	node := (^RB_Value_Node)(calloc(1, size_of(RB_Value_Node)))
 	if node == nil {
-		rz_log(#procedure, #file, #line, .Error, nil, "Failed to allocate new red-black tree node\n")
+		format: cstring = "Failed to allocate new red-black tree node\n"
+		if tree.root == nil {
+			format = "Failed to allocate new red-black tree root\n"
+		}
+		rz_log(#procedure, #file, #line, .Error, nil, format)
 		return false
 	}
 	node.data = data
