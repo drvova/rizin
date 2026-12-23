@@ -17,7 +17,7 @@ foreign {
 
 @(private = "file")
 print_bytes :: #force_inline proc "contextless" (bytes: []u8) {
-	libc.fwrite(raw_data(bytes), 1, len(bytes), libc.stdout)
+	libc.fwrite(raw_data(bytes), 1, c.size_t(len(bytes)), libc.stdout)
 }
 
 // Print the prompt and the text, and place the cursor. If the cursor does not

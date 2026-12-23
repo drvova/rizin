@@ -12,10 +12,15 @@ import util "rz:util/odin"
 @(private = "file", default_calling_convention = "c")
 foreign {
 	rz_cons_printf :: proc(cons: ^Cons, format: cstring, #c_vararg args: ..any) -> c.int ---
-	rz_cons_memcat :: proc(cons: ^Cons, text: cstring, length: c.int) -> c.int ---
+	rz_cons_memcat :: proc(cons: ^Cons, text: [^]u8, length: c.int) -> c.int ---
 	rz_cons_gotoxy :: proc(cons: ^Cons, x, y: c.int) ---
 	rz_cons_get_cur_line :: proc() -> c.int ---
 	rz_cons_flush :: proc(cons: ^Cons) ---
+}
+
+@(private = "file")
+append_text :: proc "contextless" (cons: ^Cons, text: string) {
+	rz_cons_memcat(cons, raw_data(text), c.int(len(text)))
 }
 
 line_selection_draw :: proc "contextless" (line: ^Line) {
@@ -60,14 +65,14 @@ line_selection_draw :: proc "contextless" (line: ^Line) {
 		rz_cons_printf(cons, "%s", selected if widget.selection == index else background)
 		rz_cons_printf(cons, "%-*.*s", widget.w, widget.w, option)
 		if has_scrollbar && bar_start <= row && row <= bar_start + bar_length {
-			rz_cons_memcat(cons, ANSI_INVERT + " " + ANSI_INVERT_RESET, len(ANSI_INVERT) + 1 + len(ANSI_INVERT_RESET))
+			append_text(cons, ANSI_INVERT + " " + ANSI_INVERT_RESET)
 		} else {
-			rz_cons_memcat(cons, " ", 1)
+			append_text(cons, " ")
 		}
 	}
 
 	rz_cons_gotoxy(cons, x + line.buffer.length, y)
-	rz_cons_memcat(cons, ANSI_RESET_BG, len(ANSI_RESET_BG))
+	append_text(cons, ANSI_RESET_BG)
 	rz_cons_flush(cons)
 }
 
