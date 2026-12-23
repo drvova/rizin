@@ -256,7 +256,6 @@ final :: proc "contextless" (state: rawptr, digest: []u8) -> bool {
 }
 
 // The caller releases the context with free().
-@(export)
 rz_ssdeep_new :: proc "c" () -> ^SSDeep {
 	state := (^SSDeep)(util.calloc(1, size_of(SSDeep)))
 	if state != nil {
@@ -265,7 +264,6 @@ rz_ssdeep_new :: proc "c" () -> ^SSDeep {
 	return state
 }
 
-@(export)
 rz_ssdeep_init :: proc "c" (state: ^SSDeep) {
 	if !util.precondition(state != nil) {
 		return
@@ -273,7 +271,6 @@ rz_ssdeep_init :: proc "c" (state: ^SSDeep) {
 	init(state)
 }
 
-@(export)
 rz_ssdeep_update :: proc "c" (state: ^SSDeep, data: [^]u8, size: u64) -> c.bool {
 	if !util.precondition(state != nil && data != nil) {
 		return false
@@ -282,7 +279,6 @@ rz_ssdeep_update :: proc "c" (state: ^SSDeep, data: [^]u8, size: u64) -> c.bool 
 }
 
 // Writes DIGEST_SIZE bytes.
-@(export)
 rz_ssdeep_fini :: proc "c" (state: ^SSDeep, digest: [^]u8) {
 	if !util.precondition(state != nil && digest != nil) {
 		return
@@ -386,7 +382,6 @@ parse_digest :: proc "contextless" (parsed: ^Parsed_Digest, digest: cstring) -> 
 }
 
 // Returns a number from 0 to 1, or -1 if a digest is malformed.
-@(export)
 rz_ssdeep_compare :: proc "c" (digest_a, digest_b: cstring) -> f64 {
 	a, b: Parsed_Digest
 	if !parse_digest(&a, digest_a) || !parse_digest(&b, digest_b) {

@@ -22,10 +22,6 @@ foreign _ {
 foreign _ {
 	XXH32 :: proc(input: rawptr, length: c.size_t, seed: u32) -> u32 ---
 	XXH64 :: proc(input: rawptr, length: c.size_t, seed: u64) -> u64 ---
-	rz_ssdeep_new :: proc() -> rawptr ---
-	rz_ssdeep_update :: proc(state: rawptr, data: [^]u8, size: u64) -> c.bool ---
-	rz_ssdeep_fini :: proc(state: rawptr, digest: [^]u8) ---
-	rz_ssdeep_compare :: proc(hash_a, hash_b: cstring) -> f64 ---
 }
 
 // An algorithm of a Hash_Cfg.
