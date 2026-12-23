@@ -5,25 +5,6 @@ package rz_util
 
 import "core:c"
 
-@(private = "file")
-REGEX_EXTENDED :: 0x80
-@(private = "file")
-REGEX_ZERO_TERMINATED :: max(c.size_t)
-
-// Mirrors RzRegexMatch in rz_regex.h.
-@(private = "file")
-Match :: struct {
-	group, start, length: c.size_t,
-}
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_regex_new :: proc(pattern: cstring, compile_flags, jit_flags: u32, compile_context: rawptr) -> rawptr ---
-	rz_regex_free :: proc(regex: rawptr) ---
-	rz_regex_match_first :: proc(regex: rawptr, text: cstring, size, offset: c.size_t, flags: u32) -> ^Pointer_Vector ---
-	rz_regex_get_group_idx_by_name :: proc(regex: rawptr, group: cstring) -> i32 ---
-}
-
 // Mirrors RzIntervalBound in rz_itv.h, whose values are combinations of these
 // bits. None is a closed interval, and both are an open one.
 Interval_Bound :: enum c.int {
@@ -43,7 +24,6 @@ Bounded_Interval :: struct {
 #assert(offset_of(Bounded_Interval, b) == 8)
 #assert(offset_of(Bounded_Interval, bound) == 16)
 #assert(size_of(Bounded_Interval) == 16 + align_of(Bounded_Interval))
-#assert(size_of(Match) == 3 * size_of(c.size_t))
 
 @(private = "file")
 NUMBER :: "(0x[a-fA-F0-9]+|[0-9]+)"
@@ -66,7 +46,7 @@ group_text :: proc "contextless" (
 		warn_if_reached()
 		return nil, false
 	}
-	match := ([^]^Match)(matches.v.a)[index]
+	match := ([^]^Regex_Match)(matches.v.a)[index]
 	if match == nil {
 		warn_if_reached()
 		return nil, false
