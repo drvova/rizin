@@ -16,8 +16,10 @@ static struct {
 	{ "SIGFPE", SIGFPE },
 	{ "SIGSEGV", SIGSEGV },
 	{ "SIGTERM", SIGTERM },
-#if __LINUX__
+#if __linux__
+#ifdef SIGSTKFLT
 	{ "SIGSTKFLT", SIGSTKFLT },
+#endif
 	{ "SIGWINCH", SIGWINCH },
 	{ "SIGIO", SIGIO },
 	{ "SIGPWR", SIGPWR },
@@ -51,7 +53,7 @@ static struct {
 
 RZ_API int rz_signal_from_string(const char *e) {
 	int i;
-	for (i = 1; signals[i].name; i++) {
+	for (i = 0; signals[i].name; i++) {
 		const char *str = signals[i].name;
 		if (!strcmp(e, str)) {
 			return signals[i].code;
@@ -62,7 +64,7 @@ RZ_API int rz_signal_from_string(const char *e) {
 
 RZ_API const char *rz_signal_to_string(int code) {
 	int i;
-	for (i = 1; signals[i].name; i++) {
+	for (i = 0; signals[i].name; i++) {
 		if (signals[i].code == code) {
 			return signals[i].name;
 		}
