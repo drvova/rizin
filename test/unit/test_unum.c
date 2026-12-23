@@ -50,6 +50,10 @@ bool test_rz_num_units() {
 		rz_num_units(humansz, sizeof(humansz), test_cases[i].num);
 		mu_assert_streq(humansz, test_cases[i].expected_res, test_cases[i].message);
 	}
+	char *units = rz_num_units(NULL, 32, 1536);
+	mu_assert_streq_free(units, "1.5K", "allocated");
+	units = rz_num_units(NULL, 0, 1536);
+	mu_assert_streq_free(units, "", "no space");
 	mu_end;
 }
 
@@ -2831,6 +2835,18 @@ static bool test_rz_num_math_ut64_checked(void) {
 	mu_assert_eq(result, 0, "zero");
 	mu_assert_true(rz_num_math_ut64_checked(n, "0000:000d", &result), "segment address");
 	mu_assert_eq(result, 13, "segment offset");
+	mu_assert_true(rz_num_math_ut64_checked(n, "0fffffffffffffff:f", &result), "largest segment");
+	mu_assert_eq(result, UT64_MAX, "largest segment address");
+	const char *invalid_segments[] = {
+		"1000000000000000:0",
+		"0fffffffffffffff:10",
+		"10000000000000000:0",
+		"0:10000000000000000",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(invalid_segments); i++) {
+		mu_assert_false(rz_num_math_ut64_checked(n, invalid_segments[i], &result), invalid_segments[i]);
+		mu_assert_eq(result, UT64_MAX, "unchanged output");
+	}
 	mu_assert_true(rz_num_math_ut64_checked(n, "8u128", &result), "small value in a wide vector");
 	mu_assert_eq(result, 8, "bit-vector value");
 	mu_assert_true(rz_num_math_ut64_checked(n, "0xffffffffffffffff", &result), "upper bound");
@@ -3313,11 +3329,227 @@ bool test_rz_num_get_leading() {
 	// token stays exact rather than truncating.
 	mu_assert_eq(rz_num_get_leading(num, "0xdeadbeefcafef00d,", NULL), 0xdeadbeefcafef00dULL, "full 64-bit hex");
 
+	char zeros[256];
+	memset(zeros, '0', sizeof(zeros));
+	memcpy(zeros, "0x", 2);
+	strcpy(zeros + sizeof(zeros) - 5, "1f,2");
+	mu_assert_eq(rz_num_get_leading(num, zeros, &end), 0x1f, "leading zeros");
+	mu_assert_streq(end, ",2", "end after leading zeros");
+
 	// No literal at the head: value 0 and the end pointer stays put.
 	const char *none = "mov r0";
 	mu_assert_eq(rz_num_get_leading(num, none, &end), 0, "no literal -> 0");
 	mu_assert_ptreq(end, none, "end unmoved when no literal");
 
+	mu_end;
+}
+
+// The Odin implementation, which needs a 64-bit host, mirrors these structures.
+bool test_rz_num_layout() {
+	if (sizeof(void *) != 8) {
+		mu_ignore;
+	}
+	mu_assert_eq(rz_offsetof(RzNumValue, err), 4, "RzNumValue.err");
+	mu_assert_eq(rz_offsetof(RzNumValue, negative), 8, "RzNumValue.negative");
+	mu_assert_eq(rz_offsetof(RzNumValue, val), 16, "RzNumValue.val");
+	mu_assert_eq(sizeof(RzNumValue), 24, "RzNumValue");
+	mu_assert_eq(rz_offsetof(RzNumCalc, curr_tok), 0, "RzNumCalc.curr_tok");
+	mu_assert_eq(rz_offsetof(RzNumCalc, number_value), 8, "RzNumCalc.number_value");
+	mu_assert_eq(rz_offsetof(RzNumCalc, string_value), 24, "RzNumCalc.string_value");
+	mu_assert_eq(rz_offsetof(RzNumCalc, errors), 1048, "RzNumCalc.errors");
+	mu_assert_eq(rz_offsetof(RzNumCalc, oc), 1052, "RzNumCalc.oc");
+	mu_assert_eq(rz_offsetof(RzNumCalc, calc_err), 1056, "RzNumCalc.calc_err");
+	mu_assert_eq(rz_offsetof(RzNumCalc, calc_i), 1064, "RzNumCalc.calc_i");
+	mu_assert_eq(rz_offsetof(RzNumCalc, calc_buf), 1072, "RzNumCalc.calc_buf");
+	mu_assert_eq(rz_offsetof(RzNumCalc, calc_len), 1080, "RzNumCalc.calc_len");
+	mu_assert_eq(rz_offsetof(RzNumCalc, under_calc), 1084, "RzNumCalc.under_calc");
+	mu_assert_eq(sizeof(RzNumCalc), 1088, "RzNumCalc");
+	mu_assert_eq(rz_offsetof(RzNum, callback), 0, "RzNum.callback");
+	mu_assert_eq(rz_offsetof(RzNum, cb_from_value), 8, "RzNum.cb_from_value");
+	mu_assert_eq(rz_offsetof(RzNum, value), 16, "RzNum.value");
+	mu_assert_eq(rz_offsetof(RzNum, fvalue), 24, "RzNum.fvalue");
+	mu_assert_eq(rz_offsetof(RzNum, userptr), 32, "RzNum.userptr");
+	mu_assert_eq(rz_offsetof(RzNum, dbz), 40, "RzNum.dbz");
+	mu_assert_eq(rz_offsetof(RzNum, nc), 48, "RzNum.nc");
+	mu_assert_eq(rz_offsetof(RzNum, expr_vars), 1136, "RzNum.expr_vars");
+	mu_assert_eq(sizeof(RzNum), 1144, "RzNum");
+	mu_end;
+}
+
+bool test_rz_num_conditional() {
+	const struct {
+		const char *conditions;
+		int holds;
+	} cases[] = {
+		{ "", 1 },
+		{ "0", 1 },
+		{ "1-1", 1 },
+		{ "1", 0 },
+		{ "1<2", 1 },
+		{ "2<2", 0 },
+		{ "2<=2", 1 },
+		{ "3<=2", 0 },
+		{ "2>1", 1 },
+		{ "2>2", 0 },
+		{ "2>=2", 1 },
+		{ "1>=2", 0 },
+		{ "3=3", 1 },
+		{ "3==3", 1 },
+		{ "3 == 0x3", 1 },
+		{ "3==4", 0 },
+		{ "3==1+2", 1 },
+		{ "1+2==3", 1 },
+		{ "1!=2", 1 },
+		{ "2 != 1", 1 },
+		{ "1!=1", 0 },
+		{ "3!=1+2", 0 },
+		{ "1!=2,3==3,1<2", 1 },
+		{ "1!=2,3==4,1<2", 0 },
+		{ "1<2,2<1", 0 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		mu_assert_eq(rz_num_conditional(num, cases[i].conditions), cases[i].holds, cases[i].conditions);
+	}
+	mu_assert_eq(rz_num_conditional(NULL, "1<2"), 1, "no context");
+	mu_end;
+}
+
+bool test_rz_num_tail() {
+	mu_assert_eq(rz_num_tail(num, 0x12345678, "ff"), 0x123456ff, "2 digits");
+	mu_assert_eq(rz_num_tail(num, 0x12345678, " ..0ff"), 0x123450ff, "skipped prefix");
+	mu_assert_eq(rz_num_tail(num, UT64_MAX, "123456789abcdef"), 0xf123456789abcdefULL, "15 digits");
+	mu_assert_eq(rz_num_tail(num, UT64_MAX, "1234567812345678"), 0x1234567812345678ULL, "16 digits");
+	mu_assert_eq(rz_num_tail(num, UT64_MAX, "00000000000000001"), 1, "17 digits");
+	mu_assert_eq(rz_num_tail(NULL, 0x1234, "f"), 0x123f, "no context");
+
+	mu_assert_eq(rz_num_tail_base(NULL, 0x12345678, 0x12345abc), 0xabc, "different tail");
+	mu_assert_eq(rz_num_tail_base(NULL, 0x12345678, 0x12345678), 0, "same address");
+	mu_assert_eq(rz_num_tail_base(NULL, 0, UT64_MAX), UT64_MAX, "no common base");
+	mu_end;
+}
+
+bool test_rz_num_partial_octal() {
+	RzNum *n = rz_num_new(NULL, NULL, NULL);
+	mu_assert_eq(rz_num_math(n, "02345678"), 0234567, "valid prefix");
+	mu_assert_eq(n->nc.errors, 1, "still an error");
+	mu_assert_eq(rz_num_math(n, "-0187"), UT64_MAX, "negative");
+	// 2^63 has no positive st64 counterpart.
+	mu_assert_eq(rz_num_math(n, "-010000000000000000000008"), 1ULL << 63, "negative 2^63");
+	rz_num_free(n);
+	mu_end;
+}
+
+bool test_rz_num_rand() {
+	mu_assert_eq(rz_num_rand32(0), 0, "no range");
+	mu_assert_eq(rz_num_rand64(0), 0, "no range");
+	const ut64 max = 0x1ffffffffULL;
+	bool has_high = false;
+	bool has_sign32 = false;
+	bool has_sign64 = false;
+	// Each flag stays false with a probability below 2^-250.
+	for (int i = 0; i < 256; i++) {
+		mu_assert_true(rz_num_rand32(7) < 7, "32-bit range");
+		mu_assert_true(rz_num_rand64(7) < 7, "small 64-bit range");
+		ut64 value = rz_num_rand64(max);
+		mu_assert_true(value < max, "large 64-bit range");
+		has_high |= value > UT32_MAX;
+		has_sign32 |= rz_num_rand32(UT32_MAX) >> 31;
+		has_sign64 |= rz_num_rand64(UT64_MAX) >> 63;
+	}
+	mu_assert_true(has_high, "upper half is reachable");
+	mu_assert_true(has_sign32, "upper half of 32 bits is reachable");
+	mu_assert_true(has_sign64, "upper half of 64 bits is reachable");
+	mu_end;
+}
+
+bool test_rz_num_as_string() {
+	mu_assert_streq_free(rz_num_as_string(NULL, 0x64636261, true), "abcd", "printable");
+	mu_assert_streq_free(rz_num_as_string(NULL, 0x64006261, true), "abd", "NUL is skipped");
+	mu_assert_null(rz_num_as_string(NULL, 0x64016261, true), "not printable");
+	mu_assert_null(rz_num_as_string(NULL, 0, true), "nothing to print");
+	mu_assert_streq_free(rz_num_as_string(NULL, 0, false), "\\0", "zero");
+	mu_assert_streq_free(rz_num_as_string(NULL, 0xff0d0761, false), "a\\a\\r\\xff", "escaped");
+	mu_assert_streq_free(rz_num_as_string(NULL, UT64_MAX, false),
+		"\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff", "longest result");
+	mu_end;
+}
+
+bool test_rz_num_to_digits() {
+	char out[65];
+	mu_assert_eq(rz_num_to_bits(out, 0), 64, "bits of 0");
+	mu_assert_streq(out, "0", "0 in binary");
+	mu_assert_eq(rz_num_to_bits(out, 0x105), 16, "bits of 0x105");
+	mu_assert_streq(out, "100000101", "0x105 in binary");
+	mu_assert_eq(rz_num_to_bits(out, UT64_MAX), 64, "bits of the largest value");
+	mu_assert_eq(strlen(out), 64, "largest value in binary");
+	mu_assert_eq(rz_num_to_bits(NULL, 0x10000), 24, "only the size");
+	mu_assert_eq(rz_num_to_trits(NULL, 1), 0, "no buffer");
+	mu_assert_eq(rz_num_to_trits(out, 0), 1, "trits of 0");
+	mu_assert_streq(out, "0", "0 in ternary");
+	mu_assert_eq(rz_num_to_trits(out, 15), 1, "trits of 15");
+	mu_assert_streq(out, "120", "15 in ternary");
+	mu_end;
+}
+
+bool test_rz_num_base_of_string() {
+	RzNum *n = rz_num_new(NULL, NULL, NULL);
+	const struct {
+		const char *str;
+		size_t base;
+	} cases[] = {
+		{ "s", 1 },
+		{ "b", 2 },
+		{ "p", 3 },
+		{ "o", 8 },
+		{ "d", 10 },
+		{ "du", 11 },
+		{ "10u", 11 },
+		{ "h", 16 },
+		{ "i", 32 },
+		{ "q", 64 },
+		{ "S", 80 },
+		{ "10", 10 },
+		{ "0x10", 16 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		mu_assert_eq(rz_num_base_of_string(n, cases[i].str), cases[i].base, cases[i].str);
+	}
+	rz_num_free(n);
+	mu_end;
+}
+
+// Resolves [1] with a nested evaluation of a temporary string and nothing else.
+static ut64 temporary_cb(RzNum *self, const char *str, int *ok) {
+	char inner[] = "1";
+	*ok = !strcmp(str, "[1]");
+	return *ok ? rz_num_math_ut64(*(RzNum **)self, inner) : 0;
+}
+
+// nc.calc_buf must not refer to a temporary copy of the input.
+bool test_rz_num_temporary_source() {
+	RzNum *n = rz_num_new(NULL, NULL, NULL);
+	const char *input = "1<2";
+	rz_num_conditional(n, input);
+	mu_assert_ptreq(rz_num_calc_index(n, NULL), input, "conditional");
+	input = "1 2 3";
+	rz_num_between(n, input);
+	mu_assert_ptreq(rz_num_calc_index(n, NULL), input, "between");
+	input = "ff";
+	rz_num_tail(n, 0, input);
+	mu_assert_ptreq(rz_num_calc_index(n, NULL), input, "tail");
+	input = "12,";
+	rz_num_get_leading(n, input, NULL);
+	mu_assert_ptreq(rz_num_calc_index(n, NULL), input, "leading number");
+	rz_num_free(n);
+
+	n = rz_num_new(temporary_cb, NULL, &n);
+	input = "[1]+[2]";
+	mu_assert_eq(rz_num_math(n, input), 0, "unknown address");
+	mu_assert_ptreq(rz_num_calc_index(n, NULL), input, "failed after a nested evaluation");
+	input = "[1]+[1]";
+	mu_assert_eq(rz_num_math(n, input), 2, "known addresses");
+	mu_assert_ptreq(rz_num_calc_index(n, NULL), input, "nested evaluation");
+	rz_num_free(n);
 	mu_end;
 }
 
@@ -3389,6 +3621,15 @@ bool all_tests() {
 	mu_run_test(test_rz_num_float_str_round_trip);
 	mu_run_test(test_rz_num_float_str_locale);
 	mu_run_test(test_rz_num_str_to_double);
+	mu_run_test(test_rz_num_layout);
+	mu_run_test(test_rz_num_conditional);
+	mu_run_test(test_rz_num_tail);
+	mu_run_test(test_rz_num_partial_octal);
+	mu_run_test(test_rz_num_rand);
+	mu_run_test(test_rz_num_as_string);
+	mu_run_test(test_rz_num_to_digits);
+	mu_run_test(test_rz_num_base_of_string);
+	mu_run_test(test_rz_num_temporary_source);
 	return tests_passed != tests_run;
 }
 
