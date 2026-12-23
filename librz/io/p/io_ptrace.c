@@ -65,20 +65,52 @@ typedef size_t ptrace_word; // long ptrace(enum __ptrace_request request, pid_t 
 // XXX. using long here breaks 'w AAAABBBBCCCCDDDD' in rizin -d
 #endif
 
-static int debug_os_read_at(RzIO *io, int pid, ut32 *buf, int sz, ut64 addr) {
-	ut32 words = sz / sizeof(ut32);
-	ut32 last = sz % sizeof(ut32);
-	ut32 x, lr, *at = (ut32 *)(size_t)addr;
+/// The pages of all systems have at least this size
+#define MIN_PAGE_MASK 0xfff
+
+/**
+ * Read \p size bytes, but at most a word
+ *
+ * PTRACE_PEEKTEXT always reads a whole word. It fails if the end of the word is not mapped, even if
+ * the requested bytes are. Then this uses the word which ends with the last requested byte.
+ *
+ * \param word_addr Set to the address of the word that was read
+ * \return false if the bytes can't be read. \p word is -1 then.
+ */
+static bool read_word(RzIO *io, int pid, ut64 addr, size_t size, ptrace_word *word, ut64 *word_addr) {
+	errno = 0;
+	*word = debug_read_raw(io, pid, (size_t)addr);
+	if (errno) {
+		const size_t shift = sizeof(*word) - size;
+		const bool crosses_page = (addr & MIN_PAGE_MASK) + sizeof(*word) > MIN_PAGE_MASK + 1;
+		if (!shift || addr < shift || !crosses_page) {
+			return false;
+		}
+		addr -= shift;
+		errno = 0;
+		*word = debug_read_raw(io, pid, (size_t)addr);
+		if (errno) {
+			return false;
+		}
+	}
+	*word_addr = addr;
+	return true;
+}
+
+/// Bytes that can't be read are 0xff
+static void read_bytes(RzIO *io, int pid, ut64 addr, ut8 *buf, size_t size) {
+	ptrace_word word;
+	ut64 word_addr = addr;
+	read_word(io, pid, addr, size, &word, &word_addr);
+	memcpy(buf, (ut8 *)&word + (addr - word_addr), size);
+}
+
+static int debug_os_read_at(RzIO *io, int pid, ut8 *buf, int sz, ut64 addr) {
 	if (sz < 1 || addr == UT64_MAX) {
 		return -1;
 	}
-	for (x = 0; x < words; x++) {
-		buf[x] = (ut32)debug_read_raw(io, pid, (void *)at);
-		at = (ut32 *)((size_t)at + sizeof(ut32));
-	}
-	if (last) {
-		lr = (ut32)debug_read_raw(io, pid, at);
-		memcpy(buf + x, &lr, last);
+	for (int done = 0; done < sz; done += sizeof(ut32)) {
+		read_bytes(io, pid, addr + done, buf + done, RZ_MIN(sz - done, sizeof(ut32)));
 	}
 	return sz;
 }
@@ -114,40 +146,33 @@ static int __read(RzIO *io, RzIODesc *desc, ut8 *buf, size_t len) {
 		}
 	}
 #endif
-	/* A requirement to be multiple of sizeof(void *)
-	 * in case of posix_memalign() use under the hood */
-	ut8 alignment = RZ_MAX(sizeof(ut32), sizeof(void *));
-	ut32 *aligned_buf = (ut32 *)rz_malloc_aligned(len, alignment);
-	if (aligned_buf) {
-		int res = debug_os_read_at(io, RzIOPTRACE_PID(desc), (ut32 *)aligned_buf, len, addr);
-		if (res > 0) {
-			memcpy(buf, aligned_buf, len);
-		}
-		rz_free_aligned(aligned_buf);
-		return res;
-	}
-	return -1;
+	return debug_os_read_at(io, RzIOPTRACE_PID(desc), buf, len, addr);
 }
 
 static int ptrace_write_at(RzIO *io, int pid, const ut8 *pbuf, int sz, ut64 addr) {
-	ptrace_word *buf = (ptrace_word *)pbuf;
 	ut32 words = sz / sizeof(ptrace_word);
 	ut32 last = sz % sizeof(ptrace_word);
 	ptrace_word x, *at = (ptrace_word *)(size_t)addr;
-	ptrace_word lr;
 	if (sz < 1 || addr == UT64_MAX) {
 		return -1;
 	}
 	for (x = 0; x < words; x++) {
-		int rc = debug_write_raw(io, pid, at++, buf[x]); //((ut32*)(at)), buf[x]);
+		ptrace_word word;
+		memcpy(&word, pbuf + x * sizeof(word), sizeof(word));
+		int rc = debug_write_raw(io, pid, at++, word);
 		if (rc) {
 			return -1;
 		}
 	}
 	if (last) {
-		lr = debug_read_raw(io, pid, (void *)at);
-		memcpy(&lr, buf + x, last);
-		if (debug_write_raw(io, pid, (void *)at, lr)) {
+		ptrace_word lr;
+		const ut64 last_addr = (size_t)at;
+		ut64 word_addr;
+		if (!read_word(io, pid, last_addr, last, &lr, &word_addr)) {
+			return sz - last;
+		}
+		memcpy((ut8 *)&lr + (last_addr - word_addr), pbuf + x * sizeof(ptrace_word), last);
+		if (debug_write_raw(io, pid, (size_t)word_addr, lr)) {
 			return sz - last;
 		}
 	}
@@ -257,6 +282,10 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	riop->pid = riop->tid = pid;
 	open_pidmem(riop);
 	desc = rz_io_desc_new(io, &rz_io_plugin_ptrace, file, rw | RZ_PERM_X, riop);
+	if (!desc) {
+		free(riop);
+		return NULL;
+	}
 	desc->name = rz_sys_pid_to_path(pid);
 
 	return desc;

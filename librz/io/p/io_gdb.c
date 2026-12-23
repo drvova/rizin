@@ -18,7 +18,11 @@
 #define MIN_DOWNLOAD_CHUNK 64
 #define MAX_DOWNLOAD_CHUNK 65536
 
-static int __close(RzIODesc *fd);
+static void free_connection(libgdbr_t *desc) {
+	gdbr_disconnect(desc);
+	gdbr_cleanup(desc);
+	free(desc);
+}
 
 static bool __plugin_open(RzIO *io, const char *file, bool many) {
 	return (!strncmp(file, "gdb://", 6));
@@ -45,10 +49,12 @@ static int debug_gdb_write_at(RzIODesc *fd, const ut8 *buf, int sz, ut64 addr) {
 	last = sz % size_max;
 	ut64 offset = 0;
 	for (x = 0; x < packets; x++, offset += size_max) {
-		gdbr_write_memory(desc, addr + offset, buf + offset, size_max);
+		if (gdbr_write_memory(desc, addr + offset, buf + offset, size_max) < 0) {
+			return offset ? offset : -1;
+		}
 	}
-	if (last) {
-		gdbr_write_memory(desc, addr + offset, buf + offset, last);
+	if (last && gdbr_write_memory(desc, addr + offset, buf + offset, last) < 0) {
+		return offset ? offset : -1;
 	}
 	return sz;
 }
@@ -104,17 +110,18 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	}
 
 	desc = RZ_NEW(libgdbr_t);
-	gdbr_init(desc, false);
+	if (gdbr_init(desc, false) < 0) {
+		free(desc);
+		return NULL;
+	}
 	gdbr_set_interrupt(desc, io->intr);
 
 	if (gdbr_connect(desc, host, i_port) == 0) {
-		__close(NULL);
-		// RZ_FREE (desc);
-		if (pid > 0) { // FIXME this is here for now because RzDebug's pid and libgdbr's aren't properly synced.
+		if (pid) { // FIXME this is here for now because RzDebug's pid and libgdbr's aren't properly synced.
 			desc->pid = i_pid;
 			if (gdbr_attach(desc, i_pid) < 0) {
 				eprintf("gdbr: Failed to attach to PID %i\n", i_pid);
-				RZ_FREE(desc);
+				free_connection(desc);
 				return NULL;
 			}
 		} else if ((i_pid = desc->pid) < 0) {
@@ -127,9 +134,7 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 		riogdb->name = gdbr_exec_file_read(desc, i_pid);
 	} else {
 		eprintf("gdb.io.open: Cannot connect to host.\n");
-		gdbr_disconnect(desc);
-		gdbr_cleanup(desc);
-		RZ_FREE(desc);
+		free_connection(desc);
 	}
 	return riogdb;
 }
@@ -174,14 +179,13 @@ static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 }
 
 static int __close(RzIODesc *fd) {
-	if (!fd) {
-		return 0;
+	if (!fd || !fd->data) {
+		return -1;
 	}
-	libgdbr_t *desc = fd->data;
-	gdbr_disconnect(desc);
-	gdbr_cleanup(desc);
-	RZ_FREE(desc);
+	free_connection(fd->data);
+	fd->data = NULL;
 	RZ_FREE(fd->name);
+	// The debug plugin still refers to fd->data to notice the end of the connection, so keep fd
 	return -1;
 }
 
@@ -348,8 +352,8 @@ static char *__system(RzIO *io, RzIODesc *fd, const char *cmd) {
 	if (rz_str_startswith(cmd, "rd")) {
 		PJ *pj = pj_new();
 		pj_o(pj);
-		pj_kb(pj, "reverse-continue", desc->stub_features.ReverseStep);
-		pj_kb(pj, "reverse-step", desc->stub_features.ReverseContinue);
+		pj_kb(pj, "reverse-continue", desc->stub_features.ReverseContinue);
+		pj_kb(pj, "reverse-step", desc->stub_features.ReverseStep);
 		pj_end(pj);
 		io->cb_printf(io->cb_printf_user, "%s\n", pj_string(pj));
 		pj_free(pj);
@@ -456,7 +460,7 @@ static char *__system(RzIO *io, RzIODesc *fd, const char *cmd) {
 			}
 			return NULL;
 		}
-		io->cb_printf(io->cb_printf_user, "num_retries: %d byte(s)\n", desc->page_size);
+		io->cb_printf(io->cb_printf_user, "num_retries: %d\n", desc->num_retries);
 		return NULL;
 	}
 	if (rz_str_startswith(cmd, "page_size")) {

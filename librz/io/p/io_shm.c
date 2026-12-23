@@ -41,6 +41,10 @@ typedef struct {
 static int shm__write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 	rz_return_val_if_fail(fd && fd->data, -1);
 	RzIOShm *shm = fd->data;
+	if (io->off > shm->size) {
+		return -1;
+	}
+	count = RZ_MIN(count, shm->size - io->off);
 	if (shm->buf) {
 		(void)memcpy(shm->buf + io->off, buf, count);
 		return count;
@@ -81,6 +85,7 @@ static int shm__close(RzIODesc *fd) {
 	ret = CloseHandle(shm->h);
 #else
 #if HAVE_SHM_OPEN || HAVE_HEADER_LINUX_ASHMEM_H
+	munmap(shm->buf, shm->size);
 	ret = close(shm->fd);
 #else
 	if (shm->buf) {
@@ -199,23 +204,25 @@ static RzIODesc *shm__open(RzIO *io, const char *file, int rw, int mode) {
 		free(uri);
 		return NULL;
 	}
-	ut64 given_size = 0;
+	struct stat st;
+	if (fstat(shm->fd, &st)) {
+		RZ_LOG_ERROR("Cannot determine the size of shared memory \"%s\" (0x%08x)\n", shm->name, shm->id);
+		close(shm->fd);
+		free(shm->name);
+		free(shm);
+		free(uri);
+		return NULL;
+	}
 	// If the memory size is supplied - we use it,
 	// otherwise try to read it from the file descriptor itself
-	if (size && (given_size = rz_num_math(NULL, size))) {
-		shm->size = given_size;
-	} else {
-		struct stat st;
-		if (fstat(shm->fd, &st)) {
-			RZ_LOG_ERROR("Cannot determine the size of shared memory \"%s\" (0x%08x)\n", shm->name, shm->id);
-			close(shm->fd);
-			free(shm->name);
-			free(shm);
-			free(uri);
-			return NULL;
-		}
+	const ut64 given_size = size ? rz_num_math(NULL, size) : 0;
+	shm->size = given_size ? given_size : st.st_size;
+#if HAVE_SHM_OPEN
+	// Access to the pages behind the end of the object would stop this process
+	if (given_size > st.st_size) {
 		shm->size = st.st_size;
 	}
+#endif
 
 #if HAVE_HEADER_LINUX_ASHMEM_H
 	if (ioctl(shm->fd, ASHMEM_SET_NAME, name) == -1 ||

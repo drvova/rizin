@@ -65,15 +65,45 @@ typedef struct {
 // computed.
 #define PROC_REGION_LEFT_SZ 98
 #define PROC_PERM_SZ        5
-#define SELF_SECTION_NUM    1024
 
 struct io_self_t {
 	RzIOSelfSection *self_sections;
 	int self_sections_count;
+	int self_sections_capacity;
 	bool mameio;
 };
 
-static int self_in_section(RzIO *io, RzIODesc *desc, ut64 addr, int *left, int *perm) {
+/**
+ * \param name Can be NULL
+ */
+static bool add_section(RzIOSelf *io_self, ut64 from, ut64 to, const char *name, int perm) {
+	if (io_self->self_sections_count == io_self->self_sections_capacity) {
+		const int capacity = RZ_MAX(io_self->self_sections_capacity * 2, 64);
+		RzIOSelfSection *sections = realloc(io_self->self_sections, capacity * sizeof(RzIOSelfSection));
+		if (!sections) {
+			return false;
+		}
+		io_self->self_sections = sections;
+		io_self->self_sections_capacity = capacity;
+	}
+	io_self->self_sections[io_self->self_sections_count++] = (RzIOSelfSection){
+		.name = rz_str_dup(name),
+		.from = from,
+		.to = to,
+		.perm = perm,
+	};
+	return true;
+}
+
+static void io_self_free(RzIOSelf *io_self) {
+	for (int i = 0; i < io_self->self_sections_count; i++) {
+		free(io_self->self_sections[i].name);
+	}
+	free(io_self->self_sections);
+	free(io_self);
+}
+
+static int self_in_section(RzIO *io, RzIODesc *desc, ut64 addr, ut64 *left, int *perm) {
 	if (!desc->data) {
 		return false;
 	}
@@ -128,9 +158,19 @@ static int update_self_regions(RzIO *io, RzIODesc *desc, int pid) {
 		if (line[0] == '\0') {
 			break;
 		}
+		if (!strchr(line, '\n')) {
+			// The rest of a long path is not another line
+			int ch;
+			do {
+				ch = fgetc(fd);
+			} while (ch != '\n' && ch != EOF);
+		}
 		name[0] = '\0';
-		sscanf(line, "%" RZ_STR_DEF(PROC_REGION_LEFT_SZ) "s %" RZ_STR_DEF(PROC_PERM_SZ) "s %*s %*s %*s %" RZ_STR_DEF(PROC_NAME_SZ) "[^\n]",
+		int fields = sscanf(line, "%" RZ_STR_DEF(PROC_REGION_LEFT_SZ) "s %" RZ_STR_DEF(PROC_PERM_SZ) "s %*s %*s %*s %" RZ_STR_DEF(PROC_NAME_SZ) "[^\n]",
 			region + 2, perms, name);
+		if (fields < 2) {
+			continue;
+		}
 		memcpy(region, "0x", 2);
 		pos_c = strchr(region + 2, '-');
 		if (pos_c) {
@@ -150,12 +190,7 @@ static int update_self_regions(RzIO *io, RzIODesc *desc, int pid) {
 			case 'x': perm |= RZ_PERM_X; break;
 			}
 		}
-		io_self->self_sections[io_self->self_sections_count].from = rz_num_get(NULL, region);
-		io_self->self_sections[io_self->self_sections_count].to = rz_num_get(NULL, region2);
-		io_self->self_sections[io_self->self_sections_count].name = rz_str_dup(name);
-		io_self->self_sections[io_self->self_sections_count].perm = perm;
-		io_self->self_sections_count++;
-		rz_num_get(NULL, region2);
+		add_section(io_self, rz_num_get(NULL, region), rz_num_get(NULL, region2), name, perm);
 	}
 	fclose(fd);
 
@@ -167,11 +202,7 @@ static int update_self_regions(RzIO *io, RzIODesc *desc, int pid) {
 	int32_t cookie = 0;
 
 	while (get_next_image_info(0, &cookie, &ii) == B_OK) {
-		io_self->self_sections[io_self->self_sections_count].from = (ut64)ii.text;
-		io_self->self_sections[io_self->self_sections_count].to = (ut64)((char *)ii.text + ii.text_size);
-		io_self->self_sections[io_self->self_sections_count].name = rz_str_dup(ii.name);
-		io_self->self_sections[io_self->self_sections_count].perm = 0;
-		io_self->self_sections_count++;
+		add_section(io_self, (ut64)ii.text, (ut64)((char *)ii.text + ii.text_size), ii.name, 0);
 	}
 	return true;
 #elif __sun && defined _LP64
@@ -231,11 +262,7 @@ static int update_self_regions(RzIO *io, RzIODesc *desc, int pid) {
 			perm |= RZ_PERM_X;
 		}
 
-		io_self->self_sections[io_self->self_sections_count].from = (ut64)c->pr_vaddr;
-		io_self->self_sections[io_self->self_sections_count].to = (ut64)(c->pr_vaddr + c->pr_size);
-		io_self->self_sections[io_self->self_sections_count].name = rz_str_dup(name);
-		io_self->self_sections[io_self->self_sections_count].perm = perm;
-		io_self->self_sections_count++;
+		add_section(io_self, (ut64)c->pr_vaddr, (ut64)(c->pr_vaddr + c->pr_size), name, perm);
 	}
 
 	free(map);
@@ -266,11 +293,9 @@ static int update_self_regions(RzIO *io, RzIODesc *desc, int pid) {
 		if (perm && !GetMappedFileNameW(h, (LPVOID)mbi.BaseAddress, name, name_size)) {
 			name[0] = L'\0';
 		}
-		io_self->self_sections[io_self->self_sections_count].from = (ut64)mbi.BaseAddress;
-		io_self->self_sections[io_self->self_sections_count].to = (ut64)to;
-		io_self->self_sections[io_self->self_sections_count].name = rz_utf16_to_utf8(name);
-		io_self->self_sections[io_self->self_sections_count].perm = perm;
-		io_self->self_sections_count++;
+		char *utf8_name = rz_utf16_to_utf8(name);
+		add_section(io_self, (ut64)mbi.BaseAddress, (ut64)to, utf8_name, perm);
+		free(utf8_name);
 		name[0] = L'\0';
 	}
 	free(name);
@@ -292,23 +317,28 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	if (!io_self) {
 		return NULL;
 	}
-	io_self->self_sections = (RzIOSelfSection *)calloc(SELF_SECTION_NUM, sizeof(RzIOSelfSection));
 	RzIODesc *desc = rz_io_desc_new(io, &rz_io_plugin_self, file, rw, io_self);
+	if (!desc) {
+		io_self_free(io_self);
+		return NULL;
+	}
 	int ret, pid = getpid();
 	io->va = true; // nop
 	ret = update_self_regions(io, desc, pid);
 	if (ret) {
 		return desc;
 	}
-	RZ_FREE(desc);
+	io_self_free(io_self);
+	rz_io_desc_free(desc);
 	return NULL;
 }
 
 static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t len) {
-	int left, perm;
+	ut64 left;
+	int perm;
 	if (self_in_section(io, fd, io->off, &left, &perm)) {
 		if (perm & RZ_PERM_R) {
-			int newlen = RZ_MIN(len, left);
+			int newlen = RZ_MIN(RZ_MIN(len, left), ST32_MAX);
 			ut8 *ptr = (ut8 *)(size_t)io->off;
 			memcpy(buf, ptr, newlen);
 			return newlen;
@@ -319,9 +349,10 @@ static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t len) {
 
 static int __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t len) {
 	if (fd->perm & RZ_PERM_W) {
-		int left, perm;
-		if (self_in_section(io, fd, io->off, &left, &perm)) {
-			int newlen = RZ_MIN(len, left);
+		ut64 left;
+		int perm;
+		if (self_in_section(io, fd, io->off, &left, &perm) && (perm & RZ_PERM_W)) {
+			int newlen = RZ_MIN(RZ_MIN(len, left), ST32_MAX);
 			ut8 *ptr = (ut8 *)(size_t)io->off;
 			if (newlen > 0) {
 				memcpy(ptr, buf, newlen);
@@ -334,14 +365,25 @@ static int __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t len) {
 
 static ut64 __lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
 	switch (whence) {
-	case SEEK_SET: return offset;
-	case SEEK_CUR: return io->off + offset;
-	case SEEK_END: return UT64_MAX;
+	case SEEK_SET:
+		io->off = offset;
+		break;
+	case SEEK_CUR:
+		io->off += offset;
+		break;
+	case SEEK_END:
+		io->off = UT64_MAX;
+		break;
 	}
-	return offset;
+	return io->off;
 }
 
 static int __close(RzIODesc *fd) {
+	if (!fd->data) {
+		return -1;
+	}
+	io_self_free(fd->data);
+	fd->data = NULL;
 	return 0;
 }
 
@@ -358,7 +400,7 @@ static char *__system(RzIO *io, RzIODesc *fd, const char *cmd) {
 		return NULL;
 	}
 	if (!strcmp(cmd, "pid")) {
-		return rz_str_newf("%d", fd->fd);
+		return rz_str_newf("%d", getpid());
 	} else if (!strncmp(cmd, "pid", 3)) {
 		/* do nothing here */
 #if !defined(__WINDOWS__)
@@ -378,13 +420,12 @@ static char *__system(RzIO *io, RzIODesc *fd, const char *cmd) {
 		}
 		const char *sym = rz_str_word_get0(argv, 0);
 		if (sym) {
-			const char *symbol = cmd + 6;
 			void *lib = rz_sys_dlopen(NULL);
-			void *ptr = rz_sys_dlsym(lib, symbol);
+			void *ptr = rz_sys_dlsym(lib, sym);
 			if (ptr) {
 				cbptr = (ut64)(size_t)ptr;
 			} else {
-				cbptr = rz_num_math(NULL, symbol);
+				cbptr = rz_num_math(NULL, sym);
 			}
 			rz_sys_dlclose(lib);
 		}
@@ -455,9 +496,12 @@ static char *__system(RzIO *io, RzIODesc *fd, const char *cmd) {
 		free(argv);
 #if !defined(__WINDOWS__)
 	} else if (!strncmp(cmd, "alarm ", 6)) {
-		struct itimerval tmout;
+		struct itimerval tmout = { 0 };
 		int secs = atoi(cmd + 6);
-		rz_return_val_if_fail(secs >= 0, NULL);
+		if (secs < 0) {
+			eprintf("Invalid number of seconds\n");
+			return NULL;
+		}
 
 		tmout.it_value.tv_sec = secs;
 		tmout.it_value.tv_usec = 0;
@@ -529,7 +573,7 @@ RzIOPlugin rz_io_plugin_self = {
 #ifndef RZ_PLUGIN_INCORE
 RZ_API RzLibStruct rizin_plugin = {
 	.type = RZ_LIB_TYPE_IO,
-	.data = &rz_io_plugin_mach,
+	.data = &rz_io_plugin_self,
 	.version = RZ_VERSION
 };
 #endif
@@ -623,10 +667,7 @@ void macosx_debug_regions(RzIO *io, RzIOSelf *io_self, task_t task, mach_vm_addr
 				perm |= RZ_PERM_X;
 			}
 
-			io_self->self_sections[io_self->self_sections_count].from = address;
-			io_self->self_sections[io_self->self_sections_count].to = address + size;
-			io_self->self_sections[io_self->self_sections_count].perm = perm;
-			io_self->self_sections_count++;
+			add_section(io_self, address, address + size, NULL, perm);
 			if (nsubregions > 1) {
 				io->cb_printf(io->cb_printf_user, " (%d sub-regions)", nsubregions);
 			}
@@ -696,11 +737,7 @@ bool bsd_proc_vmmaps(RzIO *io, RzIOSelf *io_self, int pid) {
 					entry->kve_path);
 			}
 
-			io_self->self_sections[io_self->self_sections_count].from = entry->kve_start;
-			io_self->self_sections[io_self->self_sections_count].to = entry->kve_end;
-			io_self->self_sections[io_self->self_sections_count].name = rz_str_dup(entry->kve_path);
-			io_self->self_sections[io_self->self_sections_count].perm = perm;
-			io_self->self_sections_count++;
+			add_section(io_self, entry->kve_start, entry->kve_end, entry->kve_path, perm);
 			p_start += sz;
 		}
 
@@ -748,10 +785,7 @@ exit:
 			rz_str_rwx_i(perm),
 			entry.kve_offset);
 
-		io_self->self_sections[io_self->self_sections_count].from = entry.kve_start;
-		io_self->self_sections[io_self->self_sections_count].to = entry.kve_end;
-		io_self->self_sections[io_self->self_sections_count].perm = perm;
-		io_self->self_sections_count++;
+		add_section(io_self, entry.kve_start, entry.kve_end, NULL, perm);
 		entry.kve_start = entry.kve_start + 1;
 	}
 
@@ -805,11 +839,7 @@ exit:
 					entry->kve_path);
 			}
 
-			io_self->self_sections[io_self->self_sections_count].from = entry->kve_start;
-			io_self->self_sections[io_self->self_sections_count].to = entry->kve_end;
-			io_self->self_sections[io_self->self_sections_count].name = rz_str_dup(entry->kve_path);
-			io_self->self_sections[io_self->self_sections_count].perm = perm;
-			io_self->self_sections_count++;
+			add_section(io_self, entry->kve_start, entry->kve_end, entry->kve_path, perm);
 			p_start += sz;
 		}
 
@@ -863,10 +893,7 @@ exit:
 			rz_str_rwx_i(perm),
 			entry.ba.offset);
 
-		io_self->self_sections[io_self->self_sections_count].from = entry.ba.start;
-		io_self->self_sections[io_self->self_sections_count].to = entry.ba.end;
-		io_self->self_sections[io_self->self_sections_count].perm = perm;
-		io_self->self_sections_count++;
+		add_section(io_self, entry.ba.start, entry.ba.end, NULL, perm);
 		ep = kvm_vm_map_entry_next(k, ep, &entry);
 	}
 
@@ -885,7 +912,7 @@ RzIOPlugin rz_io_plugin_self = {
 #ifndef RZ_PLUGIN_INCORE
 RZ_API RzLibStruct rizin_plugin = {
 	.type = RZ_LIB_TYPE_IO,
-	.data = &rz_io_plugin_mach,
+	.data = &rz_io_plugin_self,
 	.version = RZ_VERSION
 };
 #endif

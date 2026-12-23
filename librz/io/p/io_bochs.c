@@ -38,7 +38,8 @@
 
 #define BOCHS_URI_PREFIX "bochs://"
 #define BOCHS_URI_SIZE   strlen(BOCHS_URI_PREFIX)
-#define BOCHS_STDIN_SIZE 256
+#define BOCHS_PROMPT     "<bochs:"
+#define BOCHS_LINE_SIZE  64
 
 extern RzIOPlugin rz_io_plugin_bochs;
 
@@ -51,48 +52,69 @@ static bool io_bochs_is_uri(RzIO *io, const char *file, bool many) {
 	return !strncmp(file, BOCHS_URI_PREFIX, BOCHS_URI_SIZE);
 }
 
-static void io_bochs_wait_till_prompt(RzSubprocess *bochs) {
-	RzStrBuf *sb = NULL;
-	while ((sb = rz_subprocess_stdout_readline(bochs, 5))) {
-		const char *line = rz_strbuf_get(sb);
-		if (strstr(line, "<bochs:")) {
-			break;
-		}
-	}
-}
-
-static char *io_bochs_send_command(RzSubprocess *bochs, bool wait_output, const char *format, ...) {
-	char command[BOCHS_STDIN_SIZE] = { 0 };
-	va_list args;
-
-	va_start(args, format);
-	vsnprintf(command, BOCHS_STDIN_SIZE, format, args);
-	va_end(args);
-
-	// send command
-	rz_subprocess_stdin_write(bochs, (ut8 *)command, strlen(command));
-
-	if (!wait_output) {
-		io_bochs_wait_till_prompt(bochs);
+/**
+ * Read one line, or a part of it after a timeout
+ *
+ * \return NULL if bochs has closed its output
+ */
+static RZ_BORROW RzStrBuf *io_bochs_read_line(RzSubprocess *bochs, ut64 timeout_ms) {
+	const ut64 start = rz_time_now_mono();
+	RzStrBuf *line = rz_subprocess_stdout_readline(bochs, timeout_ms);
+	// There is also no output after a timeout, but that takes longer
+	if (!line || (rz_strbuf_is_empty(line) && rz_time_now_mono() - start < timeout_ms * RZ_USEC_PER_MSEC)) {
 		return NULL;
 	}
-	// wait for output
+	return line;
+}
 
+/**
+ * Wait until bochs expects a command
+ *
+ * \param show Print the lines when they are complete
+ * \return All lines before the prompt, or NULL if bochs has ended
+ */
+static RZ_OWN char *io_bochs_read_until_prompt(RzSubprocess *bochs, ut64 timeout_ms, bool show) {
 	RzStrBuf *output = rz_strbuf_new("");
 	if (!output) {
 		return NULL;
 	}
-
-	RzStrBuf *sb = NULL;
-	while ((sb = rz_subprocess_stdout_readline(bochs, 10))) {
-		const char *line = rz_strbuf_get(sb);
-		if (strstr(line, "<bochs:")) {
-			break;
+	size_t line_start = 0;
+	RzStrBuf *part = NULL;
+	while ((part = io_bochs_read_line(bochs, timeout_ms))) {
+		if (rz_strbuf_is_empty(part)) {
+			continue;
 		}
-		rz_strbuf_append_n(output, line, sb->len);
+		rz_strbuf_append_n(output, rz_strbuf_get(part), rz_strbuf_length(part));
+		const char *line = rz_strbuf_get(output) + line_start;
+		if (strstr(line, BOCHS_PROMPT)) {
+			rz_strbuf_slice(output, 0, line_start);
+			return rz_strbuf_drain(output);
+		}
+		const size_t length = rz_strbuf_length(output);
+		if (rz_strbuf_get(output)[length - 1] != '\n') {
+			continue;
+		}
+		if (show) {
+			eprintf("%s", line);
+		}
+		line_start = length;
 	}
+	if (show) {
+		eprintf("%s", rz_strbuf_get(output) + line_start);
+	}
+	rz_strbuf_free(output);
+	return NULL;
+}
 
-	return rz_strbuf_drain(output);
+/**
+ * \param command The command with its newline
+ * \return The output of the command, or NULL if bochs has ended
+ */
+static RZ_OWN char *io_bochs_send_command(RzSubprocess *bochs, const char *command) {
+	if (rz_subprocess_stdin_write(bochs, (const ut8 *)command, strlen(command)) < 0) {
+		return NULL;
+	}
+	return io_bochs_read_until_prompt(bochs, 10, false);
 }
 
 static RzIODesc *io_bochs_open(RzIO *io, const char *file, int rw, int mode) {
@@ -139,15 +161,12 @@ static RzIODesc *io_bochs_open(RzIO *io, const char *file, int rw, int mode) {
 		goto fail;
 	}
 
-	RzStrBuf *sb = NULL;
-
-	while ((sb = rz_subprocess_stdout_readline(bochs, 5))) {
-		const char *output = rz_strbuf_get(sb);
-		if (strstr(output, "<bochs:")) {
-			break;
-		}
-		eprintf("%s", output);
+	char *output = io_bochs_read_until_prompt(bochs, 5, true);
+	if (!output) {
+		RZ_LOG_ERROR("io: bochs: '%s' has ended.\n", bochs_bin_path);
+		goto fail;
 	}
+	free(output);
 
 	RzIODesc *iodesc = rz_io_desc_new(io, &rz_io_plugin_bochs, file, rw, bochs);
 	if (!iodesc) {
@@ -167,19 +186,20 @@ fail:
 }
 
 static int io_bochs_no_write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
-	if (!fd || !fd->data || count < 0) {
+	if (!fd || !fd->data) {
 		return -1;
 	}
 
 	RzSubprocess *bochs = fd->data;
 
-	ut64 address = io->off;
-	for (int i = 0; i < count; ++i) {
-		io_bochs_send_command(bochs, false, "setpmem 0x%" PFMT64x " 1 0x%02x\n", address, buf[i]);
-		address += i;
+	for (size_t i = 0; i < count; ++i) {
+		char command[BOCHS_LINE_SIZE];
+		char *output = io_bochs_send_command(bochs, rz_strf(command, "setpmem 0x%" PFMT64x " 1 0x%02x\n", io->off + i, buf[i]));
+		if (!output) {
+			return i ? i : -1;
+		}
+		free(output);
 	}
-	// ensure the output buffer is alywas empty
-	free(rz_subprocess_out(bochs, NULL));
 	return count;
 }
 
@@ -187,17 +207,22 @@ static ut64 io_bochs_no_lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
 	// bochs does not need to seek at address.
 
 	switch (whence) {
-	case RZ_IO_SEEK_END:
-		return offset + UT32_MAX;
-	case RZ_IO_SEEK_CUR:
 	case RZ_IO_SEEK_SET:
-	default:
-		return offset;
+		io->off = offset;
+		break;
+	case RZ_IO_SEEK_CUR:
+		io->off += offset;
+		break;
+	case RZ_IO_SEEK_END:
+		io->off = offset + UT32_MAX;
+		break;
 	}
+	return io->off;
 }
 
 static bool io_bochs_read_memory(RzSubprocess *bochs, ut64 address, ut8 *buf, size_t count) {
-	char *raw = io_bochs_send_command(bochs, true, "xp /%dmb 0x%" PFMT64x "\n", (int)count, address);
+	char command[BOCHS_LINE_SIZE];
+	char *raw = io_bochs_send_command(bochs, rz_strf(command, "xp /%dmb 0x%" PFMT64x "\n", (int)count, address));
 
 	char *output = raw ? strstr(raw, "[bochs]:") : NULL;
 	if (!output) {
@@ -206,33 +231,45 @@ static bool io_bochs_read_memory(RzSubprocess *bochs, ut64 address, ut8 *buf, si
 		return false;
 	}
 
+	// Every byte needs at least two characters
+	ut8 *bytes = malloc(strlen(output) / 2 + 1);
+	if (!bytes) {
+		free(raw);
+		return false;
+	}
 	char *newline = NULL;
 	char *begin = output + 7;
-	ut8 *cur = buf;
+	size_t written = 0;
 	while ((begin = strchr(begin + 1, ':'))) {
 		if ((newline = strchr(begin, '\n'))) {
 			*newline = 0;
 		}
-		cur += rz_hex_str2bin(begin + 1, cur);
+		const int length = rz_hex_str2bin(begin + 1, bytes);
+		if (length < 0 || length > count - written) {
+			written = 0;
+			break;
+		}
+		memcpy(buf + written, bytes, length);
+		written += length;
 		if (newline) {
 			*newline = '\n';
 		}
 	}
-	size_t written = cur - buf;
+	free(bytes);
 	free(raw);
 	return written == count;
 }
 
 static int io_bochs_read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
-	if (!fd || !fd->data || count < 0) {
+	if (!fd || !fd->data) {
 		return -1;
 	}
 	memset(buf, 0xff, count);
 
 	RzSubprocess *bochs = fd->data;
 	ut64 address = io->off;
-	int copied = 0;
-	for (copied = 0; copied < count;) {
+	size_t copied = 0;
+	while (copied < count) {
 		size_t increase = RZ_MIN(512, count - copied);
 		if (!io_bochs_read_memory(bochs, address + copied, buf + copied, increase)) {
 			break;
@@ -244,9 +281,13 @@ static int io_bochs_read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 
 static int io_bochs_close(RzIODesc *fd) {
 	RzSubprocess *bochs = fd->data;
+	if (!bochs) {
+		return -1;
+	}
 	rz_subprocess_free(bochs);
 	rz_subprocess_fini();
-	return true;
+	fd->data = NULL;
+	return 0;
 }
 
 static char *io_bochs_command(RzIO *io, RzIODesc *fd, const char *cmd) {
@@ -255,7 +296,12 @@ static char *io_bochs_command(RzIO *io, RzIODesc *fd, const char *cmd) {
 	}
 
 	RzSubprocess *bochs = fd->data;
-	char *output = io_bochs_send_command(bochs, true, "%s\n", cmd);
+	char *line = rz_str_newf("%s\n", cmd);
+	if (!line) {
+		return NULL;
+	}
+	char *output = io_bochs_send_command(bochs, line);
+	free(line);
 	if (!output) {
 		RZ_LOG_ERROR("io: bochs: Failed to send command '%s'.\n", cmd);
 		return NULL;
