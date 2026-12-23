@@ -168,23 +168,23 @@ parse_header :: proc "contextless" (input: []u8, offset: u64) -> (object: ASN1_O
 		return
 	}
 	content := input[2:]
-	length := int(input[1])
+	length := u64(input[1])
 	if length & ASN1_LONG_LENGTH != 0 {
-		octets := length &~ ASN1_LONG_LENGTH
+		octets := int(length &~ ASN1_LONG_LENGTH)
 		if octets != 0 && octets < len(content) {
 			length = 0
 			for octet in content[:octets] {
-				length = length << 8 | int(octet)
-				if length > len(content) - octets {
+				length = length << 8 | u64(octet)
+				if length > u64(len(content) - octets) {
 					return
 				}
 			}
 			content = content[octets:]
 		} else {
-			length = indefinite_length(content)
+			length = u64(indefinite_length(content))
 		}
 	}
-	if length > len(content) || len(content) == 0 {
+	if length > u64(len(content)) || len(content) == 0 {
 		return
 	}
 	object = {
@@ -194,7 +194,7 @@ parse_header :: proc "contextless" (input: []u8, offset: u64) -> (object: ASN1_O
 		sector     = raw_data(content),
 		length     = u32(length),
 		offset     = offset,
-		total_size = u64(len(input) - len(content) + length),
+		total_size = u64(len(input) - len(content)) + length,
 	}
 	if object.tag == .Bit_String && content[0] == 0 && length > 0 {
 		// Skip the number of unused bits.
@@ -446,9 +446,12 @@ padded_hexdump :: proc "c" (buffer: [^]u8, length: u32) -> ^ASN1_String {
 	if buffer == nil || length == 0 {
 		return nil
 	}
-	rows := (c.size_t(length) + ASN1_HEXDUMP_COLUMNS - 1) / ASN1_HEXDUMP_COLUMNS
+	rows := (u64(length) + ASN1_HEXDUMP_COLUMNS - 1) / ASN1_HEXDUMP_COLUMNS
 	size := rows * (ROW_SIZE + 1 + len(PADDING)) - len(PADDING)
-	text := ([^]u8)(malloc(size))
+	if size > u64(max(c.size_t)) {
+		return nil
+	}
+	text := ([^]u8)(malloc(c.size_t(size)))
 	if text == nil {
 		return nil
 	}
