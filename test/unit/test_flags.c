@@ -4,6 +4,56 @@
 #include <rz_flag.h>
 #include "minunit.h"
 
+// The Odin version of the library declares the same layouts.
+bool test_rz_flag_layout(void) {
+	const size_t word = sizeof(void *);
+	mu_assert_eq(offsetof(RzFlag, spaces), 0, "RzFlag.spaces");
+	mu_assert_eq(offsetof(RzFlag, realnames), 5 * word, "RzFlag.realnames");
+	mu_assert_eq(offsetof(RzFlag, tags), 6 * word, "RzFlag.tags");
+	mu_assert_eq(offsetof(RzFlag, num), 7 * word, "RzFlag.num");
+	mu_assert_eq(offsetof(RzFlag, by_off), 8 * word, "RzFlag.by_off");
+	mu_assert_eq(offsetof(RzFlag, ht_name), 9 * word, "RzFlag.ht_name");
+	mu_assert_eq(offsetof(RzFlag, zones), 10 * word, "RzFlag.zones");
+	mu_assert_eq(sizeof(RzFlag), 11 * word, "RzFlag");
+
+	mu_assert_eq(offsetof(RzFlagItem, name), 0, "RzFlagItem.name");
+	mu_assert_eq(offsetof(RzFlagItem, realname), word, "RzFlagItem.realname");
+	mu_assert_eq(offsetof(RzFlagItem, demangled), 2 * word, "RzFlagItem.demangled");
+	mu_assert_eq(offsetof(RzFlagItem, size), offsetof(RzFlagItem, offset) + 8, "RzFlagItem.size");
+	mu_assert_eq(offsetof(RzFlagItem, space), offsetof(RzFlagItem, offset) + 16, "RzFlagItem.space");
+	mu_assert_eq(offsetof(RzFlagItem, color), offsetof(RzFlagItem, space) + word, "RzFlagItem.color");
+	mu_assert_eq(offsetof(RzFlagItem, comment), offsetof(RzFlagItem, space) + 2 * word, "RzFlagItem.comment");
+	mu_assert_eq(offsetof(RzFlagItem, alias), offsetof(RzFlagItem, space) + 3 * word, "RzFlagItem.alias");
+	mu_assert_eq(offsetof(RzFlagItem, refcount), offsetof(RzFlagItem, space) + 4 * word, "RzFlagItem.refcount");
+	if (word == 8) {
+		mu_assert_eq(offsetof(RzFlagItem, offset), 24, "RzFlagItem.offset");
+		mu_assert_eq(sizeof(RzFlagItem), 80, "RzFlagItem");
+	}
+
+	mu_assert_eq(offsetof(RzFlagsAtOffset, off), 0, "RzFlagsAtOffset.off");
+	mu_assert_eq(offsetof(RzFlagsAtOffset, flags), 8, "RzFlagsAtOffset.flags");
+	mu_assert_eq(offsetof(RzFlagZoneItem, from), 0, "RzFlagZoneItem.from");
+	mu_assert_eq(offsetof(RzFlagZoneItem, to), 8, "RzFlagZoneItem.to");
+	mu_assert_eq(offsetof(RzFlagZoneItem, name), 16, "RzFlagZoneItem.name");
+
+	mu_assert_eq(offsetof(RzFlagBind, f), word, "RzFlagBind.f");
+	mu_assert_eq(offsetof(RzFlagBind, exist_at), 2 * word, "RzFlagBind.exist_at");
+	mu_assert_eq(offsetof(RzFlagBind, get), 3 * word, "RzFlagBind.get");
+	mu_assert_eq(offsetof(RzFlagBind, get_at), 4 * word, "RzFlagBind.get_at");
+	mu_assert_eq(offsetof(RzFlagBind, get_at_by_spaces), 5 * word, "RzFlagBind.get_at_by_spaces");
+	mu_assert_eq(offsetof(RzFlagBind, get_list), 6 * word, "RzFlagBind.get_list");
+	mu_assert_eq(offsetof(RzFlagBind, set), 7 * word, "RzFlagBind.set");
+	mu_assert_eq(offsetof(RzFlagBind, unset), 8 * word, "RzFlagBind.unset");
+	mu_assert_eq(offsetof(RzFlagBind, unset_name), 9 * word, "RzFlagBind.unset_name");
+	mu_assert_eq(offsetof(RzFlagBind, unset_off), 10 * word, "RzFlagBind.unset_off");
+	mu_assert_eq(offsetof(RzFlagBind, set_fs), 11 * word, "RzFlagBind.set_fs");
+	mu_assert_eq(offsetof(RzFlagBind, push_fs), 12 * word, "RzFlagBind.push_fs");
+	mu_assert_eq(offsetof(RzFlagBind, pop_fs), 13 * word, "RzFlagBind.pop_fs");
+	mu_assert_eq(offsetof(RzFlagBind, rename), 14 * word, "RzFlagBind.rename");
+	mu_assert_eq(sizeof(RzFlagBind), 15 * word, "RzFlagBind");
+	mu_end;
+}
+
 bool test_rz_flag_get_set(void) {
 	RzFlag *flags;
 	RzFlagItem *fi;
@@ -575,6 +625,7 @@ bool test_rz_flag_tags(void) {
 }
 
 int all_tests(void) {
+	mu_run_test(test_rz_flag_layout);
 	mu_run_test(test_rz_flag_get_set);
 	mu_run_test(test_rz_flag_by_spaces);
 	mu_run_test(test_rz_flag_get_at);
