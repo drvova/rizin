@@ -69,6 +69,7 @@ RZ_API RZ_OWN RzMark *rz_mark_new(void) {
 	return b;
 }
 
+// Returns NULL if nothing is left of the name
 static char *filter_item_name(const char *name) {
 	char *res = rz_str_dup(name);
 	if (!res) {
@@ -77,6 +78,10 @@ static char *filter_item_name(const char *name) {
 
 	rz_str_trim(res);
 	rz_name_filter(res, 0, true);
+	if (!*res) {
+		free(res);
+		return NULL;
+	}
 	return res;
 }
 
@@ -347,7 +352,7 @@ RZ_API RZ_BORROW const RzList /*<RzMarkItem *>*/ *rz_mark_get_list(RZ_NONNULL Rz
  * \param name The name of the mark.
  * \param from Start offset.
  * \param to End offset.
- * \return The created or updated mark item. NULL on error.
+ * \return The created or updated mark item. NULL on error, or if \p name is blank.
  */
 RZ_API RZ_OWN RzMarkItem *rz_mark_set(RZ_NONNULL RzMark *b, RZ_NONNULL const char *name, ut64 from, ut64 to) {
 	rz_return_val_if_fail(b && name && *name, NULL);

@@ -121,7 +121,22 @@ bool test_mark_load_invalid() {
 	mu_end;
 }
 
+// Marks without a name could be saved before rz_mark_set() rejected them
+bool test_mark_load_blank_name() {
+	Sdb *db = ref_0_db();
+	Sdb *marks_db = sdb_ns(db, "marks", false);
+	sdb_set(marks_db, "", "{\"realname\":\"\",\"from\":1,\"to\":2}");
+	sdb_set(marks_db, " ", "{\"realname\":\" \",\"from\":3,\"to\":4,\"color\":\"red\",\"comment\":\"x\"}");
+	RzMark *mark = rz_mark_new();
+	mu_assert_true(rz_serialize_mark_load(db, mark, NULL), "load success");
+	mu_assert_eq(rz_mark_count(mark, NULL), 3, "marks without a name are ignored");
+	rz_mark_free(mark);
+	sdb_free(db);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_mark_load_blank_name);
 	mu_run_test(test_mark_load_invalid);
 	mu_run_test(test_mark_0_save);
 	mu_run_test(test_mark_0_load);

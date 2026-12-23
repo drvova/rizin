@@ -226,7 +226,21 @@ bool test_rz_mark_names() {
 	mu_end;
 }
 
+bool test_rz_mark_blank_name() {
+	RzMark *mark = rz_mark_new();
+	mu_assert_null(rz_mark_set(mark, " \t", 100, 200), "nothing is left of the name");
+	mu_assert_eq(rz_mark_count(mark, NULL), 0, "no mark is created");
+	mu_assert_null(rz_mark_get_list(mark, 100), "no mark at the offset");
+	RzMarkItem *item = rz_mark_set(mark, "foo", 100, 200);
+	mu_assert_false(rz_mark_rename(mark, item, " "), "nothing is left of the new name");
+	mu_assert_streq(item->name, "foo", "the name is unchanged");
+	mu_assert_ptreq(rz_mark_get(mark, "foo"), item, "found by the old name");
+	rz_mark_free(mark);
+	mu_end;
+}
+
 int all_tests(void) {
+	mu_run_test(test_rz_mark_blank_name);
 	mu_run_test(test_rz_mark_layout);
 	mu_run_test(test_rz_mark_free_null);
 	mu_run_test(test_rz_mark_unset_all_off_result);
