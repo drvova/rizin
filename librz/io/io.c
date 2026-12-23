@@ -28,83 +28,64 @@ static int fd_write_at_wrap(RzIO *io, int fd, ut64 addr, ut8 *buf, size_t len, R
 typedef int (*cbOnIterMap)(RzIO *io, int fd, ut64 addr, ut8 *buf, size_t len, RzIOMap *map, void *user);
 
 // If prefix_mode is true, returns the number of bytes of operated prefix; returns < 0 on error.
-// If prefix_mode is false, operates in non-stop mode and returns true iff all IO operations on overlapped maps are complete.
+// If prefix_mode is false, operates in non-stop mode and returns true iff there is an overlapped
+// map and all IO operations on overlapped maps are complete.
 static st64 on_map_skyline(RzIO *io, ut64 vaddr, ut8 *buf, size_t len, int match_flg, cbOnIterMap op, bool prefix_mode) {
 	RzVector *skyline = &io->map_skyline.v;
-	ut64 addr = vaddr;
+	// The number of bytes which are done or skipped. Addresses wrap around at the end of the
+	// address space, but only once, because len is less than its size.
+	size_t offset = 0;
 	size_t i;
-	bool ret = false, wrap = !prefix_mode && vaddr + len < vaddr;
+	bool any = false, complete = true;
 #define CMP(addr, part) ((addr) < rz_itv_end(((RzSkylineItem *)(part))->itv) - 1 ? -1 : (addr) > rz_itv_end(((RzSkylineItem *)(part))->itv) - 1 ? 1 \
 																		: 0)
-	// Let i be the first skyline part whose right endpoint > addr
-	if (!len) {
-		i = rz_vector_len(skyline);
-	} else {
-		rz_vector_lower_bound(skyline, addr, i, CMP);
-		if (i == rz_vector_len(skyline) && wrap) {
-			wrap = false;
-			i = 0;
-			addr = 0;
-		}
-	}
+	// Let i be the first skyline part whose right endpoint >= vaddr
+	rz_vector_lower_bound(skyline, vaddr, i, CMP);
 #undef CMP
-	while (i < rz_vector_len(skyline)) {
+	while (offset < len && !rz_vector_empty(skyline)) {
+		if (i == rz_vector_len(skyline)) {
+			i = 0;
+		}
 		const RzSkylineItem *part = rz_vector_index_ptr(skyline, i);
-		// Right endpoint <= addr
-		if (rz_itv_end(part->itv) == 0 || rz_itv_end(part->itv) - 1 < addr) {
-			i++;
-			if (wrap && i == rz_vector_len(skyline)) {
-				wrap = false;
-				i = 0;
-				addr = 0;
-			}
-			continue;
-		}
-		if (addr < part->itv.addr) {
-			// [addr, part->itv.addr) is a gap
-			if (prefix_mode || len <= part->itv.addr - vaddr) {
-				break;
-			}
-			addr = part->itv.addr;
-		}
-		// Now left endpoint <= addr < right endpoint
-		ut64 len1 = RZ_MIN(vaddr + len - addr, rz_itv_end(part->itv) - addr);
-		if (len1 < 1) {
+		if (!rz_itv_size(part->itv)) {
+			// The only part is an empty map which hides all others
 			break;
 		}
+		if (!rz_itv_contain(part->itv, vaddr + offset)) {
+			// Skip the gap up to the part
+			const ut64 gap = rz_itv_begin(part->itv) - (vaddr + offset);
+			if (prefix_mode || gap >= len - offset) {
+				break;
+			}
+			offset += gap;
+		}
+		const ut64 addr = vaddr + offset;
+		const ut64 map_offset = addr - rz_itv_begin(part->itv);
+		const size_t part_len = RZ_MIN(len - offset, rz_itv_size(part->itv) - map_offset);
 		RzIOMap *map = part->user;
+		any = true;
 		// The map satisfies the permission requirement or p_cache is enabled
-		if (((map->perm & match_flg) == match_flg || io->p_cache)) {
-			st64 result = op(io, map->fd, map->delta + addr - map->itv.addr,
-				buf + (addr - vaddr), len1, map, NULL);
-			if (prefix_mode) {
-				if (result < 0) {
-					return result;
+		if ((map->perm & match_flg) == match_flg || io->p_cache) {
+			const st64 result = op(io, map->fd, map->delta + addr - map->itv.addr,
+				buf + offset, part_len, map, NULL);
+			if (prefix_mode && result < 0) {
+				return result;
+			}
+			if (result != part_len) {
+				if (prefix_mode) {
+					return offset + result;
 				}
-				addr += result;
-				if (result != len1) {
-					break;
-				}
-			} else {
-				ret = result == len1;
-				addr += len1;
+				complete = false;
 			}
 		} else if (prefix_mode) {
 			break;
 		} else {
-			addr += len1;
-			ret = false;
+			complete = false;
 		}
-		// Reaches the end
-		if (addr == vaddr + len) {
-			break;
-		}
-		// Wrap to the beginning of skyline if address wraps
-		if (!addr) {
-			i = 0;
-		}
+		offset += part_len;
+		i++;
 	}
-	return prefix_mode ? addr - vaddr : ret;
+	return prefix_mode ? offset : any && complete;
 }
 
 RZ_API RzIO *rz_io_new(void) {
@@ -250,6 +231,9 @@ RZ_API bool rz_io_reopen(RzIO *io, int fd, int perm, int mode) {
 		return false;
 	}
 	rz_io_desc_exchange(io, old->fd, new->fd);
+	if (io->desc == old) {
+		io->desc = new;
+	}
 	return rz_io_desc_close(old); // magic
 #endif // __WINDOWS__
 }
@@ -261,7 +245,7 @@ RZ_API int rz_io_close_all(RzIO *io) { // what about undo?
 	rz_io_desc_fini(io);
 	rz_io_map_reset(io);
 	rz_io_desc_init(io);
-	rz_io_cache_fini(io);
+	rz_io_cache_reset(io, 0);
 	return true;
 }
 
@@ -377,13 +361,16 @@ RZ_API RZ_OWN RzBuffer *rz_io_nread_at_new_buf(RZ_NONNULL RzIO *io, ut64 addr, s
 	rz_return_val_if_fail(io && len > 0, NULL);
 
 	ut8 *raw_buf = malloc(len);
+	if (!raw_buf) {
+		return NULL;
+	}
 	int ret = rz_io_nread_at(io, addr, raw_buf, len);
 	if (ret <= 0) {
 		RZ_LOG_ERROR("Failed to read from IO.\n");
 		free(raw_buf);
 		return NULL;
 	}
-	RzBuffer *buf = rz_buf_new_from_bytes(raw_buf, len);
+	RzBuffer *buf = rz_buf_new_from_bytes(raw_buf, ret);
 	if (!buf) {
 		RZ_LOG_ERROR("Failed to initialize RzBuffer.\n");
 		free(raw_buf);
@@ -403,13 +390,15 @@ RZ_API RZ_OWN RzBuffer *rz_io_nread_at_new_buf(RZ_NONNULL RzIO *io, ut64 addr, s
  * \return false The write was unsuccessful or \p len was less than 1.
  */
 RZ_API bool rz_io_write_at(RzIO *io, ut64 addr, const ut8 *buf, size_t len) {
-	int i;
 	bool ret = false;
 	ut8 *mybuf = (ut8 *)buf;
 	rz_return_val_if_fail(io && buf && len > 0, false);
 	if (io->write_mask) {
 		mybuf = rz_mem_dup((void *)buf, len);
-		for (i = 0; i < len; i++) {
+		if (!mybuf) {
+			return false;
+		}
+		for (size_t i = 0; i < len; i++) {
 			// TODO: this needs some love because it is not optimal.
 			mybuf[i] &= io->write_mask[i % io->write_mask_len];
 		}
@@ -522,8 +511,7 @@ RZ_API bool rz_io_extend_at(RzIO *io, ut64 addr, ut64 size) {
 		return false;
 	}
 
-	// Shift old data to make space for the zero bytes
-	ut64 tmp = cur_size >= IO_EXTEND_BLOCK_SZ ? RZ_MAX(cur_size - IO_EXTEND_BLOCK_SZ, addr) : addr;
+	// Shift old data to make space for the zero bytes, starting with the last block
 	ut64 remaining = cur_size - addr;
 
 	ut8 *buffer = RZ_NEWS(ut8, IO_EXTEND_BLOCK_SZ);
@@ -531,11 +519,13 @@ RZ_API bool rz_io_extend_at(RzIO *io, ut64 addr, ut64 size) {
 		return false;
 	}
 	while (remaining) {
-		int sz = rz_io_pread_at(io, tmp, buffer, IO_EXTEND_BLOCK_SZ);
-		rz_io_pwrite_at(io, tmp + size, buffer, sz);
-
-		tmp = tmp - IO_EXTEND_BLOCK_SZ > addr ? tmp - IO_EXTEND_BLOCK_SZ : addr;
-		remaining = remaining > sz ? remaining - sz : 0;
+		const int sz = RZ_MIN(remaining, IO_EXTEND_BLOCK_SZ);
+		remaining -= sz;
+		if (rz_io_pread_at(io, addr + remaining, buffer, sz) != sz ||
+			rz_io_pwrite_at(io, addr + remaining + size, buffer, sz) != sz) {
+			free(buffer);
+			return false;
+		}
 	}
 	free(buffer);
 
@@ -555,22 +545,21 @@ RZ_API bool rz_io_extend_at(RzIO *io, ut64 addr, ut64 size) {
  * \brief Set a mask that is used on all following write operations
  *
  * \param io Reference to RzIo instance
- * \param mask Mask to apply
- * \param len Number of bytes in the mask
+ * \param mask Mask to apply, which repeats after its last byte
+ * \param len Number of bytes in the mask, 0 removes the current one
  * \return true if the mask was correctly set, false otherwise
  */
 RZ_API bool rz_io_set_write_mask(RzIO *io, const ut8 *mask, size_t len) {
 	rz_return_val_if_fail(io, false);
 	rz_return_val_if_fail(mask || len == 0, false);
+	rz_return_val_if_fail(len <= ST32_MAX, false);
 
-	free(io->write_mask);
-	if (!mask) {
-		io->write_mask = NULL;
-		io->write_mask_len = 0;
-		return true;
+	ut8 *copy = NULL;
+	if (len && !(copy = rz_mem_dup(mask, len))) {
+		return false;
 	}
-	io->write_mask = (ut8 *)malloc(len);
-	memcpy(io->write_mask, mask, len);
+	free(io->write_mask);
+	io->write_mask = copy;
 	io->write_mask_len = len;
 	return true;
 }
@@ -642,7 +631,6 @@ RZ_API void rz_io_bind(RzIO *io, RzIOBind *bnd) {
 RZ_API bool rz_io_shift(RzIO *io, ut64 start, ut64 end, st64 move) {
 	ut8 *buf;
 	ut64 chunksize = 0x10000;
-	ut64 saved_off = io->off;
 	ut64 src, shiftsize = rz_num_abs(move);
 	if (!shiftsize || (end - start) <= shiftsize) {
 		return false;
@@ -671,7 +659,6 @@ RZ_API bool rz_io_shift(RzIO *io, ut64 start, ut64 end, st64 move) {
 		rest -= chunksize;
 	}
 	free(buf);
-	io->off = rz_io_desc_seek(io->desc, saved_off, RZ_IO_SEEK_SET);
 	return true;
 }
 
@@ -781,7 +768,9 @@ RZ_API int rz_io_fini(RzIO *io) {
 	}
 	rz_event_free(io->event);
 	free(io->envprofile);
-#if RZ_IO_USE_PTRACE_WRAP
+	free(io->args);
+	free(io->write_mask);
+#if USE_PTRACE_WRAP
 	if (io->ptrace_wrap) {
 		ptrace_wrap_instance_stop(io->ptrace_wrap);
 		free(io->ptrace_wrap);

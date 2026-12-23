@@ -81,6 +81,7 @@ RZ_API bool rz_io_desc_cache_init(RzIODesc *desc) {
 
 RZ_API int rz_io_desc_cache_write(RzIODesc *desc, ut64 paddr, const ut8 *buf, size_t len) {
 	RzIODescCache *cache;
+	const ut8 *src = buf;
 	ut64 caddr, desc_sz = rz_io_desc_size(desc);
 	int cbaddr, written = 0;
 	if ((len < 1) || !desc || (desc_sz <= paddr) ||
@@ -112,17 +113,17 @@ RZ_API int rz_io_desc_cache_write(RzIODesc *desc, ut64 paddr, const ut8 *buf, si
 			// this can be optimized
 			for (; cbaddr < RZ_IO_DESC_CACHE_SIZE; cbaddr++) {
 				// write to cache
-				cache->cdata[cbaddr] = *buf;
+				cache->cdata[cbaddr] = *src;
 				// save, that its cached
 				cache->cached |= (0x1ULL << cbaddr);
-				buf++;
+				src++;
 			}
 		} else {
 			// XXX this looks like very suspicious
 			do {
-				cache->cdata[cbaddr] = *buf;
+				cache->cdata[cbaddr] = *src;
 				cache->cached |= (0x1ULL << cbaddr);
-				buf++;
+				src++;
 				written++;
 				cbaddr++;
 			} while (len > written);
@@ -135,6 +136,14 @@ RZ_API int rz_io_desc_cache_write(RzIODesc *desc, ut64 paddr, const ut8 *buf, si
 	return written;
 }
 
+/**
+ * \brief Overwrite the parts of \p buf which are cached.
+ * \param desc Descriptor whose cache is used
+ * \param paddr Offset of \p buf in the descriptor
+ * \param buf Data which was read from the descriptor
+ * \param len Size of \p buf
+ * \return Number of bytes of \p buf before the end of the descriptor, 0 if it has no cache
+ */
 RZ_API int rz_io_desc_cache_read(RzIODesc *desc, ut64 paddr, ut8 *buf, size_t len) {
 	RzIODescCache *cache;
 	ut8 *ptr = buf;
@@ -154,8 +163,9 @@ RZ_API int rz_io_desc_cache_read(RzIODesc *desc, ut64 paddr, ut8 *buf, size_t le
 	while (amount < len) {
 		// get an existing desc-cache, if it exists
 		if (!(cache = (RzIODescCache *)ht_up_find(desc->cache, caddr, NULL))) {
-			amount += (RZ_IO_DESC_CACHE_SIZE - cbaddr);
-			ptr += (RZ_IO_DESC_CACHE_SIZE - cbaddr);
+			const size_t gap = RZ_MIN(len - amount, RZ_IO_DESC_CACHE_SIZE - cbaddr);
+			amount += gap;
+			ptr += gap;
 			goto beach;
 		}
 		if ((len - amount) > (RZ_IO_DESC_CACHE_SIZE - cbaddr)) {
@@ -252,8 +262,9 @@ RZ_API RzList /*<RzIOCache *>*/ *rz_io_desc_cache_list(RzIODesc *desc) {
 	}
 	ht_up_foreach(desc->cache, __desc_cache_list_cb, writes);
 	RzIODesc *current = desc->io->desc;
+	const int p_cache = desc->io->p_cache;
 	desc->io->desc = desc;
-	desc->io->p_cache = false;
+	desc->io->p_cache = 0;
 
 	RzIOCache *c;
 	RzListIter *iter;
@@ -262,11 +273,12 @@ RZ_API RzList /*<RzIOCache *>*/ *rz_io_desc_cache_list(RzIODesc *desc) {
 		c->odata = calloc(1, itvSize);
 		if (!c->odata) {
 			rz_list_free(writes);
-			return NULL;
+			writes = NULL;
+			break;
 		}
 		rz_io_pread_at(desc->io, rz_itv_begin(c->itv), c->odata, itvSize);
 	}
-	desc->io->p_cache = true;
+	desc->io->p_cache = p_cache;
 	desc->io->desc = current;
 	return writes;
 }
@@ -304,12 +316,13 @@ RZ_API bool rz_io_desc_cache_commit(RzIODesc *desc) {
 		return true;
 	}
 	current = desc->io->desc;
+	const int p_cache = desc->io->p_cache;
 	desc->io->desc = desc;
-	desc->io->p_cache = false;
+	desc->io->p_cache = 0;
 	ht_up_foreach(desc->cache, __desc_cache_commit_cb, desc);
 	ht_up_free(desc->cache);
 	desc->cache = NULL;
-	desc->io->p_cache = true;
+	desc->io->p_cache = p_cache;
 	desc->io->desc = current;
 	return true;
 }

@@ -90,16 +90,25 @@ RZ_API int rz_io_cache_invalidate(RzIO *io, ut64 from, ut64 to) {
 	return invalidated;
 }
 
+/// Returns the number of the last bytes of a range which are behind the end of the address space.
+static ut64 wrapped_length(ut64 addr, size_t len) {
+	return len && addr + (len - 1) < addr ? addr + len : 0;
+}
+
 RZ_API bool rz_io_cache_write(RzIO *io, ut64 addr, const ut8 *buf, size_t len) {
 	rz_return_val_if_fail(io && buf, false);
+	if (!len) {
+		// An empty interval at 0 would hide all other entries
+		return true;
+	}
 	RzIOCache *ch = RZ_NEW0(RzIOCache);
 	if (!ch) {
 		return false;
 	}
-	if (UT64_ADD_OVFCHK(addr, len)) {
-		const ut64 first_len = UT64_MAX - addr;
-		rz_io_cache_write(io, 0, buf + first_len, len - first_len);
-		len = first_len;
+	const ut64 wrapped_len = wrapped_length(addr, len);
+	if (wrapped_len) {
+		len -= wrapped_len;
+		rz_io_cache_write(io, 0, buf + len, wrapped_len);
 	}
 	ch->itv = (RzInterval){ addr, len };
 	ch->odata = (ut8 *)calloc(1, len + 1);
@@ -153,7 +162,7 @@ RZ_API bool rz_io_cache_write(RzIO *io, ut64 addr, const ut8 *buf, size_t len) {
  * \param len Number of bytes to read starting at \p addr.
  * \param copied If not NULL, the number of copied bytes are written into it.
  *
- * \return True if copy succeeded (also in case of 0 bytes copied). False in case of error.
+ * \return True if at least one byte was copied or \p len is 0. False if nothing is cached.
  */
 RZ_API bool rz_io_cache_read(RZ_BORROW RZ_NONNULL RzIO *io,
 	ut64 addr,
@@ -162,45 +171,29 @@ RZ_API bool rz_io_cache_read(RZ_BORROW RZ_NONNULL RzIO *io,
 	RZ_OUT RZ_NULLABLE size_t *copied) {
 	rz_return_val_if_fail(io && buf, false);
 	RzSkyline *skyline = &io->cache_skyline;
-	if (!len) {
-		return true;
-	}
 	if (copied) {
 		*copied = 0;
 	}
-	if (UT64_ADD_OVFCHK(addr, len)) {
-		ut64 first_len = UT64_MAX - addr;
-		if (!rz_io_cache_read(io, 0, buf + first_len, len - first_len, copied)) {
-			return false;
-		}
-		len = first_len;
+	if (!len) {
+		return true;
 	}
+	size_t total = 0;
+	const ut64 wrapped_len = wrapped_length(addr, len);
+	if (wrapped_len) {
+		len -= wrapped_len;
+		rz_io_cache_read(io, 0, buf + len, wrapped_len, &total);
+	}
+	const ut64 last_addr = addr + (len - 1);
 	const RzSkylineItem *iter = rz_skyline_get_item_intersect(skyline, addr, len);
-	if (!iter) {
-		return false;
+	const RzSkylineItem *end = (RzSkylineItem *)skyline->v.a + skyline->v.len;
+	for (; iter && iter != end && rz_itv_begin(iter->itv) <= last_addr; iter++) {
+		const RzIOCache *cache = iter->user;
+		const RzInterval part = rz_itv_intersect(iter->itv, (RzInterval){ addr, len });
+		memcpy(buf + (part.addr - addr), cache->data + (part.addr - rz_itv_begin(cache->itv)), part.size);
+		total += part.size;
 	}
-	const RzSkylineItem *last = (RzSkylineItem *)skyline->v.a + skyline->v.len;
-	while (iter != last) {
-		const ut64 begin = rz_itv_begin(iter->itv);
-		const st64 addr_offset = begin - addr;
-		const ut64 buf_offset = addr_offset > 0 ? addr_offset : 0;
-		const ut64 cur_addr = addr + buf_offset;
-		const ut64 left = len - buf_offset;
-		if (begin > cur_addr + left) {
-			break;
-		}
-		RzIOCache *cache = iter->user;
-		const ut64 cache_shift = addr_offset < 0 ? -addr_offset : 0;
-		const ut64 cache_offset = begin - rz_itv_begin(cache->itv) + cache_shift;
-		const ut64 read = RZ_MIN(left, rz_itv_size(iter->itv) - cache_shift);
-		memcpy(buf + buf_offset, cache->data + cache_offset, read);
-		if (copied) {
-			*copied += read;
-		}
-		if (left - read <= 0) {
-			break;
-		}
-		iter++;
+	if (copied) {
+		*copied = total;
 	}
-	return true;
+	return total > 0;
 }

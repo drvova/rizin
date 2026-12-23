@@ -343,6 +343,32 @@ RZ_API void rz_io_map_del_name(RzIOMap *map) {
 	}
 }
 
+/// Returns the first address >= \p addr which is a multiple of \p align, or 0 if there is none.
+static ut64 align_up(ut64 addr, ut64 align) {
+	return addr + (align - (addr % align)) % align;
+}
+
+/// Returns a map which overlaps the range, or NULL.
+static RzIOMap *find_overlapping_map(RzIO *io, ut64 addr, ut64 size) {
+	void **it;
+	rz_pvector_foreach (&io->maps, it) {
+		RzIOMap *map = *it;
+		if (rz_itv_size(map->itv) && rz_itv_overlap2(map->itv, addr, size)) {
+			return map;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * \brief Find an address behind the first map where a new one does not overlap any other
+ *
+ * \param io RzIO instance
+ * \param addr Lowest address to return
+ * \param size Size of the new map
+ * \param load_align Alignment of the result, unless it is \p addr. 0 is the same as 1.
+ * \return the address, or UT64_MAX if there is no space up to the end of the address space
+ */
 // TODO: very similar to rz_io_map_next_address, decide which one to use
 RZ_API ut64 rz_io_map_next_available(RzIO *io, ut64 addr, ut64 size, ut64 load_align) {
 	if (load_align == 0) {
@@ -357,14 +383,23 @@ RZ_API ut64 rz_io_map_next_available(RzIO *io, ut64 addr, ut64 size, ut64 load_a
 			break;
 		}
 		ut64 to = rz_itv_end(map->itv);
-		next_addr = RZ_MAX(next_addr, to + (load_align - (to % load_align)) % load_align);
+		next_addr = RZ_MAX(next_addr, align_up(to, load_align));
 		if ((map->itv.addr <= next_addr && next_addr < to) || rz_itv_contain(map->itv, end_addr)) {
-			next_addr = to + (load_align - (to % load_align)) % load_align;
+			next_addr = align_up(to, load_align);
 			continue;
 		}
 		break;
 	}
-	return next_addr;
+	const ut64 min_size = RZ_MAX(size, 1);
+	const RzIOMap *map;
+	while ((map = find_overlapping_map(io, next_addr, min_size))) {
+		const ut64 next = align_up(rz_itv_end(map->itv), load_align);
+		if (next <= next_addr) {
+			return UT64_MAX;
+		}
+		next_addr = next;
+	}
+	return UT64_MAX - next_addr < min_size - 1 ? UT64_MAX : next_addr;
 }
 
 // TODO: very similar to rz_io_map_next_available. decide which one to use
@@ -374,7 +409,7 @@ RZ_API ut64 rz_io_map_next_address(RzIO *io, ut64 addr) {
 	rz_pvector_foreach (&io->maps, it) {
 		RzIOMap *map = *it;
 		ut64 from = rz_itv_begin(map->itv);
-		if (from > addr && addr < lowest) {
+		if (from > addr && from < lowest) {
 			lowest = from;
 		}
 		ut64 to = rz_itv_end(map->itv);
@@ -409,9 +444,9 @@ RZ_API bool rz_io_map_resize(RzIO *io, ut32 id, ut64 newsize) {
 	if (newsize && UT64_MAX - newsize + 1 < addr) {
 		map->itv.size = -addr;
 		rz_io_map_new(io, map->fd, map->perm, map->delta - addr, 0, newsize + addr);
-		return true;
+	} else {
+		map->itv.size = newsize;
 	}
-	map->itv.size = newsize;
 	io_map_calculate_skyline(io);
 	return true;
 }
