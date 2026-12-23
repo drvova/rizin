@@ -217,14 +217,25 @@ rz_cons_canvas_write :: proc "c" (canvas: ^Canvas, text: cstring) #no_bounds_che
 	for ok {
 		sequences_size := take_sequences(canvas, rest)
 		piece := plain_text(rest[sequences_size:])
-		size, columns := fit_columns(piece, canvas.w - column)
-		if size > 0 {
+		room := canvas.w - column
+		size, columns := fit_columns(piece, room)
+		// The first half of a fullwidth character in the last column becomes a space.
+		is_split := size < len(piece) && columns < room
+		if size > 0 || is_split {
 			end: int
-			end, ok = seek_column(canvas, offset, columns)
+			end, ok = seek_column(canvas, offset, room if is_split else columns)
 			if !ok || !replace_bytes(canvas, offset, end - offset, piece[:size]) {
 				break
 			}
 			offset += size
+		}
+		if is_split {
+			space := [1]u8{' '}
+			if !replace_bytes(canvas, offset, 0, space[:]) {
+				break
+			}
+			offset += 1
+			columns = room
 		}
 
 		attribute_length := 1 if size == 0 && sequences_size > 0 else columns
@@ -236,9 +247,9 @@ rz_cons_canvas_write :: proc "c" (canvas: ^Canvas, text: cstring) #no_bounds_che
 		rest = rest[sequences_size + len(piece):]
 		if rest[0] == '\n' {
 			canvas.attr = ANSI_RESET
-			// Behind a full line this is the beginning of the next one, which keeps its attribute.
+			// The text behind the written one, which may be the next line, keeps its attribute.
 			location := canvas.y * canvas.w + column
-			if column < canvas.w || canvas.color == 0 || attribute_at(canvas, location) == nil {
+			if columns == 0 && column < canvas.w || canvas.color == 0 || attribute_at(canvas, location) == nil {
 				stamp_attribute(canvas, location, 0)
 			}
 			canvas.y += 1
