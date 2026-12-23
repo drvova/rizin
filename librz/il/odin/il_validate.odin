@@ -693,14 +693,14 @@ validate_pure :: proc "contextless" (scope: ^Scope, op: ^Pure) -> (sort: Sort, o
 	return {}, reject(scope, "Encountered invalid opcode %u for pure op.\n", u32(op.code))
 }
 
-// Returns the report for the user or nil if there is none.
+// Move the report to the caller, who can pass nil for report_out. Without a
+// report it is not changed.
 @(private = "file")
-finish_report :: proc "contextless" (buffer: ^util.String_Buffer) -> cstring {
-	defer util.rz_strbuf_fini(buffer)
-	if util.rz_strbuf_is_empty(buffer) {
-		return nil
+finish_report :: proc "contextless" (buffer: ^util.String_Buffer, report_out: ^cstring) {
+	if report_out != nil && !util.rz_strbuf_is_empty(buffer) {
+		report_out^ = cstring(util.rz_str_trim_tail(util.rz_strbuf_drain_nofree(buffer)))
 	}
-	return cstring(util.rz_str_trim_tail(util.rz_strbuf_drain_nofree(buffer)))
+	util.rz_strbuf_fini(buffer)
 }
 
 // Check a single expression, for which nil is invalid too. Without success the
@@ -727,12 +727,7 @@ rz_il_validate_pure :: proc "c" (
 	if sort_out != nil {
 		sort_out^ = sort
 	}
-	text := finish_report(&report)
-	if report_out != nil {
-		report_out^ = text
-	} else {
-		util.free(rawptr(text))
-	}
+	finish_report(&report, report_out)
 	return valid
 }
 
@@ -933,11 +928,6 @@ rz_il_validate_effect :: proc "c" (
 	if type_out != nil {
 		type_out^ = type
 	}
-	text := finish_report(&report)
-	if report_out != nil {
-		report_out^ = text
-	} else {
-		util.free(rawptr(text))
-	}
+	finish_report(&report, report_out)
 	return valid
 }
