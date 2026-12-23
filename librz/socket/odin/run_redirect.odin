@@ -15,6 +15,19 @@ when ODIN_OS != .Linux {
 @(private = "file")
 FIONREAD :: 0x541b
 
+// Without pseudoterminals, nothing is redirected to a command, and a socket is
+// used directly.
+@(private = "file")
+HAVE_PTY :: #config(HAVE_PTY, true)
+
+when HAVE_PTY {
+	@(private = "file", default_calling_convention = "c")
+	foreign _ {
+		login_tty :: proc(fd: c.int) -> c.int ---
+		openpty :: proc(master, slave: ^c.int, name: [^]u8, attributes: ^posix.termios, size: rawptr) -> c.int ---
+	}
+}
+
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	cfmakeraw :: proc(attributes: ^posix.termios) ---
@@ -90,6 +103,14 @@ redirect_input_to_data :: proc "contextless" (data: []u8) -> bool {
 }
 
 @(private = "file")
+open_terminal :: proc "contextless" () -> (master, slave: c.int, ok: bool) {
+	when HAVE_PTY {
+		ok = openpty(&master, &slave, nil, nil, nil) != -1
+	}
+	return
+}
+
+@(private = "file")
 set_raw :: proc "contextless" (terminal: posix.FD) {
 	attributes: posix.termios
 	posix.tcgetattr(terminal, &attributes)
@@ -100,12 +121,13 @@ set_raw :: proc "contextless" (terminal: posix.FD) {
 // Connect the streams to a command which runs at the same time as the program.
 @(private = "file")
 redirect_to_command :: proc "contextless" (command: cstring, streams: Streams) -> bool {
+	if !HAVE_PTY {
+		return false
+	}
 	ours, theirs: c.int
 	if streams >= {.Input, .Output} {
 		// Pipes can be problematic for interactive programs.
-		if util.rz_sys_openpty(&ours, &theirs, nil, nil, nil) == -1 {
-			return false
-		}
+		ours, theirs = open_terminal() or_return
 		// Otherwise the program reads what it wrote.
 		set_raw(posix.FD(theirs))
 	} else {
@@ -252,8 +274,12 @@ forward_both :: proc "contextless" (terminal, socket: posix.FD) {
 // Make a terminal the streams of this process, which another process connects
 // to the socket. Interactive programs do not work on a socket.
 redirect_streams_to_terminal :: proc "contextless" (s: ^Socket) -> bool {
-	master, slave: c.int
-	if util.rz_sys_openpty(&master, &slave, nil, nil, nil) == -1 {
+	if !HAVE_PTY {
+		redirect_streams_to_socket(s)
+		return true
+	}
+	master, slave, opened := open_terminal()
+	if !opened {
 		posix.perror("opening pty")
 		return false
 	}
@@ -272,7 +298,9 @@ redirect_streams_to_terminal :: proc "contextless" (s: ^Socket) -> bool {
 		util.rz_sys_exit(0, true)
 	}
 	rz_socket_close_fd(s)
-	util.rz_sys_login_tty(slave)
+	when HAVE_PTY {
+		login_tty(slave)
+	}
 	posix.close(posix.FD(master))
 	// Disables the echo of the input.
 	set_raw(posix.STDIN_FILENO)

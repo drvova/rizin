@@ -248,28 +248,29 @@ parse_key_value :: proc "contextless" (text: cstring) -> (key, value: cstring, o
 @(private = "file")
 load_environment :: proc "contextless" (path: cstring) -> bool {
 	size: c.size_t
-	content := util.rz_file_slurp(path, &size)
-	if content == nil {
+	text := util.rz_file_slurp(path, &size)
+	if text == nil {
 		return false
 	}
-	defer util.free(content)
+	defer util.free(text)
 	for start := 0; start < int(size); {
 		end := start
-		for end < int(size) && content[end] != '\n' {
+		for end < int(size) && text[end] != '\n' {
 			end += 1
 		}
-		line := content[start:]
-		start = end + 1
-		if end > 0 && line != content[end:] && content[end - 1] == '\r' {
+		next := end + 1
+		if end > start && text[end - 1] == '\r' {
 			end -= 1
 		}
-		// rz_file_slurp() terminates the content, so this is within it
-		content[end] = 0
-		value := libc.strchr(cstring(line), '=')
+		// rz_file_slurp() terminates the text, so this is within it.
+		text[end] = 0
+		line := cstring(text[start:])
+		value := libc.strchr(line, '=')
 		if value != nil {
 			value[0] = 0
-			util.rz_sys_setenv(cstring(line), cstring(value[1:]))
+			util.rz_sys_setenv(line, cstring(value[1:]))
 		}
+		start = next
 	}
 	return true
 }
