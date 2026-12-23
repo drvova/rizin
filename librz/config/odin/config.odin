@@ -655,6 +655,7 @@ rz_config_set_options2 :: proc "c" (config: ^Config, name: cstring, #c_vararg ar
 
 // Set a callback which can reject new values of a variable, or remove it. Not
 // supported for bound variables and for those with options.
+// The callback must not add variables, because that moves the one which changes.
 @(export)
 rz_config_set_validator :: proc "c" (config: ^Config, name: cstring, validator: Bind_Set, user: rawptr) -> c.bool {
 	if !util.precondition(config != nil && !is_empty(name)) {
