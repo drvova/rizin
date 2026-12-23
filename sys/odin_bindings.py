@@ -8,8 +8,8 @@ Generate the bindings of an Odin package for the Odin code of other libraries.
 Importing the package itself would compile its functions and its state a second
 time into the other library. The bindings contain the same types, constants and
 helpers, but only foreign declarations of the exported functions, which are
-linked from the shared library. Variables, and helpers which use them, are left
-out, because there must only be one instance of them.
+linked from the shared library. Variables that are not exported, and everything
+that uses them, are left out, because there must only be one instance of them.
 
 The sources are not parsed completely. It is enough that they are formatted as
 usual: declarations start in the first column, and everything else of them is
@@ -41,6 +41,7 @@ class Declaration:
         self.kind = self.classify()
         plain = STRING.sub('""', re.sub(r"//.*", "", self.code))
         # Fields and enumerators are not references to declarations.
+        plain = re.sub(rf"^(\s+)(?:{NAME}, )*{NAME}:(?![:=])", r"\1", plain, flags=re.M)
         self.references = set(re.findall(r"(?<![\w.])" + NAME, plain))
 
     def classify(self):
@@ -51,6 +52,10 @@ class Declaration:
             return "foreign"
         if self.first.startswith("when "):
             self.names = sorted(set(re.findall(rf"^\t({NAME}) ::", self.code, re.M)))
+            # A block whose other branch is not indented is not complete.
+            if not self.names and self.code.rstrip().endswith("\n}"):
+                self.names = re.findall(rf"^\t\t({NAME}) :: proc.*---$", self.code, re.M)
+                self.private = '@(private = "file"' in self.code
             return "constant" if self.names else "check"
         if self.first.startswith("#"):
             return "check"
@@ -114,8 +119,13 @@ def select(files):
 
     def dependencies(declaration):
         scope = local[declaration.path]
-        names = declaration.references.difference(declaration.names)
-        return {found for name in names if (found := scope.get(name) or package.get(name))}
+        if declaration.exported:
+            # Only the types matter of an exported declaration, not its body.
+            names = set(re.findall(r"(?<![\w.])" + NAME, declaration.signature()))
+        else:
+            names = declaration.references
+        found = {scope.get(name) or package.get(name) for name in names.difference(declaration.names)}
+        return {d for d in found if d and (d.kind == "constant" or not declaration.exported)}
 
     everything = [declaration for declarations in files.values() for declaration in declarations]
     excluded = {d for d in everything if d.kind == "variable" and not d.exported}
@@ -123,7 +133,10 @@ def select(files):
     while changed:
         changed = False
         for declaration in everything:
-            if declaration.kind != "procedure" or declaration.exported or declaration in excluded:
+            if declaration.kind not in ("procedure", "constant", "variable") or declaration in excluded:
+                continue
+            # An exported function cannot be left out silently.
+            if declaration.kind == "procedure" and declaration.exported:
                 continue
             if dependencies(declaration) & excluded:
                 excluded.add(declaration)
@@ -139,15 +152,9 @@ def select(files):
         if declaration in selected:
             continue
         selected.add(declaration)
-        # Only the types matter of an exported function, not its body.
-        if declaration.exported:
-            names = set(re.findall(r"(?<![\w.])" + NAME, declaration.signature()))
-            scope = local[declaration.path]
-            needed = {found for name in names if (found := scope.get(name) or package.get(name)) and found.kind == "constant"}
-        else:
-            needed = dependencies(declaration)
-            if wrong := needed & excluded:
-                sys.exit(f"{declaration.path}: {declaration.names} needs the variable {[d.names for d in wrong]}")
+        needed = dependencies(declaration)
+        if wrong := needed & excluded:
+            sys.exit(f"{declaration.path}: {declaration.names} needs the variable {[d.names for d in wrong]}")
         pending.extend(needed)
     return selected
 
