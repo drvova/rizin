@@ -360,6 +360,7 @@ bool test_rz_io_ihex_malformed(void) {
 	mu_assert_false(opens(":00000006FA"), "unknown type at the end");
 	// must not read after the end of the file
 	mu_assert_false(opens(":0 0 2"), "short fields");
+	mu_assert_false(opens(":2 0 0"), "short fields of a data record");
 	mu_assert_false(opens(":02000000a"), "one digit of a data byte");
 	mu_assert_false(opens(":0200000041"), "missing data byte");
 	mu_assert_false(opens(":020000024"), "one digit of a segment");

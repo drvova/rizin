@@ -204,6 +204,7 @@ int rz_io_zip_flush_file(RzIOZipFileObj *zfo) {
 	ut64 tmpsz;
 	const ut8 *tmp = rz_buf_data(zfo->b, &tmpsz);
 	struct zip_source *s = zip_source_buffer(zipArch, tmp, tmpsz, 0);
+	ut64 entry = zfo->entry;
 	if (s && zfo->entry != -1) {
 		if (zip_file_replace(zipArch, zfo->entry, s, 0) == 0) {
 			res = true;
@@ -211,7 +212,7 @@ int rz_io_zip_flush_file(RzIOZipFileObj *zfo) {
 	} else if (s && zfo->name) {
 		const zip_int64_t index = zip_file_add(zipArch, zfo->name, s, 0);
 		if (index >= 0) {
-			zfo->entry = index;
+			entry = index;
 			res = true;
 		}
 	}
@@ -224,6 +225,8 @@ int rz_io_zip_flush_file(RzIOZipFileObj *zfo) {
 		zip_discard(zipArch);
 		return false;
 	}
+	// only now a new file is in the archive
+	zfo->entry = entry;
 	return res;
 }
 

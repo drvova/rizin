@@ -183,6 +183,8 @@ bool test_rz_io_null(void) {
 	mu_assert_eq(rz_io_fd_write(io, desc->fd, buf, 6), 2, "partial write");
 	mu_assert_eq(rz_io_fd_seek(io, desc->fd, 0, RZ_IO_SEEK_CUR), 8, "offset after a partial write");
 
+	mu_assert_true(rz_io_desc_resize(desc, 4), "shrink");
+	mu_assert_eq(rz_io_fd_seek(io, desc->fd, 0, RZ_IO_SEEK_CUR), 4, "the offset moves to the new end");
 	mu_assert_true(rz_io_desc_resize(desc, 32), "grow");
 	mu_assert_eq(rz_io_desc_size(desc), 32, "size after growing");
 	mu_assert_true(rz_io_desc_resize(desc, 0), "resize to 0");
@@ -353,6 +355,27 @@ bool test_rz_io_zip_write(void) {
 	mu_end;
 }
 
+bool test_rz_io_zip_write_failure(void) {
+	char *directory = create_file("rz_io_zip", "", 0);
+	rz_file_rm(directory);
+	mu_assert_true(rz_sys_mkdir(directory), "create the directory");
+	char *path = rz_file_path_join(directory, "new.zip");
+	RzIO *io = new_io();
+	RzIODesc *desc = open_file(io, "zip://", path, "//a", RZ_PERM_RW);
+	mu_assert_notnull(desc, "open");
+	mu_assert_true(rz_file_rm(directory), "remove the directory");
+	rz_io_fd_write_at(io, desc->fd, 0, (const ut8 *)"abc", 3);
+	mu_assert_false(rz_file_exists(path), "the archive cannot be written");
+	// The next write must still add the file.
+	mu_assert_true(rz_sys_mkdir(directory), "create the directory again");
+	mu_assert_eq(rz_io_fd_write_at(io, desc->fd, 3, (const ut8 *)"def", 3), 3, "write");
+	mu_assert_true(zip_contains(path, "//a", "abcdef"), "stored file");
+	rz_io_free(io);
+	remove_file(path);
+	remove_file(directory);
+	mu_end;
+}
+
 bool test_rz_io_zip_read_only(void) {
 	char *path = create_zip_file("b");
 	size_t size, new_size;
@@ -487,6 +510,7 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_gzip);
 	mu_run_test(test_rz_io_sparse);
 	mu_run_test(test_rz_io_zip_write);
+	mu_run_test(test_rz_io_zip_write_failure);
 	mu_run_test(test_rz_io_zip_read_only);
 	mu_run_test(test_rz_io_zip_many);
 	mu_run_test(test_rz_io_ar);
