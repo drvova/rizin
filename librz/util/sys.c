@@ -281,6 +281,10 @@ static DIR *sys_opendir(const char *path) {
 }
 #endif
 
+/**
+ * \brief List the names of all entries of a directory.
+ * \return The names, or NULL if the directory cannot be opened or there is not enough memory.
+ */
 RZ_API RzList /*<char *>*/ *rz_sys_dir(const char *path) {
 	RzList *list = NULL;
 #if __WINDOWS__
@@ -308,7 +312,13 @@ RZ_API RzList /*<char *>*/ *rz_sys_dir(const char *path) {
 		if (list) {
 			list->free = free;
 			while ((entry = readdir(dir))) {
-				rz_list_append(list, rz_str_dup(entry->d_name));
+				char *name = rz_str_dup(entry->d_name);
+				if (!name || !rz_list_append(list, name)) {
+					free(name);
+					rz_list_free(list);
+					list = NULL;
+					break;
+				}
 			}
 		}
 		closedir(dir);
