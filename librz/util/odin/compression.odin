@@ -213,70 +213,68 @@ transform_bytes :: proc "contextless" (
 ) -> (
 	result: [^]u8,
 ) {
-	when HAVE_ZLIB {
-		state: Zlib_Stream
-		// zlib keeps the address until close_stream().
-		stream := (^Zlib_Stream)(rawptr(&state))
-		if !open_stream(stream, DIRECTION, wbits) {
-			return nil
-		}
-		defer close_stream(stream, DIRECTION)
-		stream.next_in = raw_data(source)
-		stream.available_in = c.uint(len(source))
+	state: Zlib_Stream
+	// zlib keeps the address until close_stream().
+	stream := (^Zlib_Stream)(rawptr(&state))
+	if !open_stream(stream, DIRECTION, wbits) {
+		return nil
+	}
+	defer close_stream(stream, DIRECTION)
+	stream.next_in = raw_data(source)
+	stream.available_in = c.uint(len(source))
 
-		size: u64
-		status := Zlib_Result.Ok
-		for status != .Stream_End {
-			if stream.available_out == 0 {
-				if size >= MAX_OUTPUT {
-					when DIRECTION == .Decompress {
-						rz_log(
-							#procedure,
-							#file,
-							#line,
-							.Error,
-							nil,
-							"inflate: output size is bigger than maximum allowed\n",
-						)
-					}
-					free(result)
-					return nil
+	size: u64
+	status := Zlib_Result.Ok
+	for status != .Stream_End {
+		if stream.available_out == 0 {
+			if size >= MAX_OUTPUT {
+				when DIRECTION == .Decompress {
+					rz_log(
+						#procedure,
+						#file,
+						#line,
+						.Error,
+						nil,
+						"inflate: output size is bigger than maximum allowed\n",
+					)
 				}
-				if size == 0 {
-					size = u64(len(source)) * (1 when DIRECTION == .Compress else 2)
-				} else {
-					size *= 2
-				}
-				size = min(size, MAX_OUTPUT)
-				larger := ([^]u8)(realloc(result, c.size_t(size)))
-				if larger == nil {
-					when DIRECTION == .Decompress {
-						rz_log(#procedure, #file, #line, .Error, nil, "inflate: not enough memory\n")
-					}
-					free(result)
-					return nil
-				}
-				result = larger
-				stream.next_out = result[stream.total_out:]
-				stream.available_out = c.uint(size - u64(stream.total_out))
-			}
-			when DIRECTION == .Compress {
-				status = deflate(stream, .Finish)
-			} else {
-				status = inflate(stream, .None)
-			}
-			if status != .Ok && status != .Stream_End {
-				report_error("deflate" when DIRECTION == .Compress else "inflate", status)
 				free(result)
 				return nil
 			}
+			if size == 0 {
+				size = u64(len(source)) * (1 when DIRECTION == .Compress else 2)
+			} else {
+				size *= 2
+			}
+			size = min(size, MAX_OUTPUT)
+			larger := ([^]u8)(realloc(result, c.size_t(size)))
+			if larger == nil {
+				when DIRECTION == .Decompress {
+					rz_log(#procedure, #file, #line, .Error, nil, "inflate: not enough memory\n")
+				}
+				free(result)
+				return nil
+			}
+			result = larger
+			stream.next_out = result[stream.total_out:]
+			stream.available_out = c.uint(size - u64(stream.total_out))
 		}
-		if result_length != nil {
-			result_length^ = c.int(stream.total_out)
+		when DIRECTION == .Compress {
+			status = deflate(stream, .Finish)
+		} else {
+			status = inflate(stream, .None)
 		}
-		if consumed != nil {
-			consumed^ = c.int(len(source)) - c.int(stream.available_in)
+		if status != .Ok && status != .Stream_End {
+			report_error("deflate" when DIRECTION == .Compress else "inflate", status)
+			free(result)
+			return nil
 		}
+	}
+	if result_length != nil {
+		result_length^ = c.int(stream.total_out)
+	}
+	if consumed != nil {
+		consumed^ = c.int(len(source)) - c.int(stream.available_in)
 	}
 	return
 }
@@ -292,8 +290,10 @@ rz_inflatew :: proc "c" (
 		if !precondition(source != nil) || !precondition(length > 0) {
 			return nil
 		}
+		return transform_bytes(source[:length], consumed, result_length, .Decompress, wbits)
+	} else {
+		return nil
 	}
-	return transform_bytes(source[:length], consumed, result_length, .Decompress, wbits)
 }
 
 @(export)
@@ -307,8 +307,10 @@ rz_deflatew :: proc "c" (
 		if !precondition(source != nil) || !precondition(length > 0) {
 			return nil
 		}
+		return transform_bytes(source[:length], consumed, result_length, .Compress, wbits)
+	} else {
+		return nil
 	}
-	return transform_bytes(source[:length], consumed, result_length, .Compress, wbits)
 }
 
 // Decompress a zlib or gzip stream.
@@ -420,7 +422,8 @@ rz_deflatew_buf :: proc "c" (
 			position += u64(count)
 			stream.next_in = input
 			stream.available_in = c.uint(count)
-			last := u64(count) < size
+			// A shorter read is not always the last one.
+			last := count == 0
 			start := stream.total_out
 			_ = transform_block(
 				stream,

@@ -258,12 +258,9 @@ rz_float_cast_sint :: proc "c" (f: ^Float, length: u32, mode: Float_Rounding_Mod
 	if !precondition(f != nil) || !precondition(f.bits != nil) {
 		return nil
 	}
-	result := rz_bv_new(length)
-	if result == nil {
-		return nil
-	}
 	layout := float_layout(f.format)
-	if layout.total == 0 {
+	result := rz_bv_new(length)
+	if result == nil || layout.total == 0 {
 		return result
 	}
 	bits := float_load(f.bits)

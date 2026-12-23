@@ -506,7 +506,7 @@ rz_float_set_from_f32 :: proc "c" (f: ^Float, value: f32) -> c.bool {
 	if !precondition(f != nil) {
 		return false
 	}
-	if f.format != .Binary32 {
+	if layout := float_layout(f.format); layout.exponent != 8 || layout.mantissa != 23 {
 		rz_log(
 			#procedure,
 			#file,
@@ -525,7 +525,7 @@ rz_float_set_from_f64 :: proc "c" (f: ^Float, value: f64) -> c.bool {
 	if !precondition(f != nil) {
 		return false
 	}
-	if f.format != .Binary64 {
+	if layout := float_layout(f.format); layout.exponent != 11 || layout.mantissa != 52 {
 		rz_log(
 			#procedure,
 			#file,
@@ -582,6 +582,16 @@ rz_float_new_from_bv :: proc "c" (bv: ^Bit_Vector) -> ^Float {
 	return float_new(format, float_load(bv))
 }
 
+// Same as new_vector(), but reports a failure.
+@(private = "file")
+new_field :: #force_inline proc "contextless" (length: u32, bits: u128) -> ^Bit_Vector {
+	bv := new_vector(length, bits)
+	if bv == nil {
+		rz_log(#procedure, #file, #line, .Error, nil, "rz_float : failed to create bitvector")
+	}
+	return bv
+}
+
 // Returns the biased exponent in a vector of its length.
 @(export)
 rz_float_get_exponent_squashed :: proc "c" (f: ^Float) -> ^Bit_Vector {
@@ -589,7 +599,7 @@ rz_float_get_exponent_squashed :: proc "c" (f: ^Float) -> ^Bit_Vector {
 		return nil
 	}
 	layout := float_layout(f.format)
-	return new_vector(layout.exponent, u128(float_exponent(float_load(f.bits), layout)))
+	return new_field(layout.exponent, u128(float_exponent(float_load(f.bits), layout)))
 }
 
 // Returns the mantissa in a vector of its length.
@@ -599,7 +609,7 @@ rz_float_get_mantissa_squashed :: proc "c" (f: ^Float) -> ^Bit_Vector {
 		return nil
 	}
 	layout := float_layout(f.format)
-	return new_vector(layout.mantissa, float_load(f.bits) & float_mask(layout.mantissa))
+	return new_field(layout.mantissa, float_load(f.bits) & float_mask(layout.mantissa))
 }
 
 // Returns the mantissa in a vector with twice the length of the float.
@@ -609,7 +619,7 @@ rz_float_get_mantissa_stretched :: proc "c" (f: ^Float) -> ^Bit_Vector {
 		return nil
 	}
 	layout := float_layout(f.format)
-	return new_vector(layout.total * 2, float_load(f.bits) & float_mask(layout.mantissa))
+	return new_field(layout.total * 2, float_load(f.bits) & float_mask(layout.mantissa))
 }
 
 // Returns the biased exponent in a vector with the length of the float.
@@ -619,7 +629,7 @@ rz_float_get_exponent :: proc "c" (f: ^Float) -> ^Bit_Vector {
 		return nil
 	}
 	layout := float_layout(f.format)
-	return new_vector(
+	return new_field(
 		layout.exponent + layout.mantissa + 1,
 		u128(float_exponent(float_load(f.bits), layout)),
 	)
@@ -632,7 +642,7 @@ rz_float_get_mantissa :: proc "c" (f: ^Float) -> ^Bit_Vector {
 		return nil
 	}
 	layout := float_layout(f.format)
-	return new_vector(
+	return new_field(
 		layout.exponent + layout.mantissa + 1,
 		float_load(f.bits) & float_mask(layout.mantissa),
 	)
@@ -735,7 +745,7 @@ rz_float_cmp :: proc "c" (x, y: ^Float) -> i32 {
 	if !precondition(x != nil && y != nil) {
 		return -2
 	}
-	if rz_bv_eq(x.bits, y.bits) || (rz_float_is_zero(x) && rz_float_is_zero(y)) {
+	if (rz_float_is_zero(x) && rz_float_is_zero(y)) || rz_bv_eq(x.bits, y.bits) {
 		return 0
 	}
 	x_negative := rz_bv_msb(x.bits)
