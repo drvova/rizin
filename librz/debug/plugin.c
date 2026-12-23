@@ -76,22 +76,26 @@ RZ_API bool rz_debug_plugin_add(RzDebug *dbg, RZ_NONNULL RzDebugPlugin *plugin) 
 RZ_API bool rz_debug_plugin_del(RzDebug *dbg, RZ_NONNULL RzDebugPlugin *plugin) {
 	rz_return_val_if_fail(dbg && plugin, false);
 	if (dbg->cur == plugin) {
-		dbg->cur->fini(dbg, dbg->plugin_data);
+		if (dbg->cur->fini) {
+			dbg->cur->fini(dbg, dbg->plugin_data);
+		}
 		dbg->cur = NULL;
 		dbg->plugin_data = NULL;
+		dbg->bp->breakpoint = NULL;
 	}
 	return ht_sp_delete(dbg->plugins, plugin->name);
 }
 
 RZ_API bool rz_debug_plugin_set_reg_profile(RzDebug *dbg, const char *profile) {
+	bool ret = false;
 	char *str = rz_file_slurp(profile, NULL);
 	if (!str) {
 		eprintf("rz_debug_plugin_set_reg_profile: Cannot find '%s'\n", profile);
 		return false;
 	}
 	if (dbg && dbg->cur && dbg->cur->set_reg_profile) {
-		return dbg->cur->set_reg_profile(dbg, str);
+		ret = dbg->cur->set_reg_profile(dbg, str);
 	}
 	free(str);
-	return false;
+	return ret;
 }

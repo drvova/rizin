@@ -13,6 +13,8 @@ RZ_LIB_VERSION(rz_debug);
 
 // Size of the lookahead buffers used in rz_debug functions
 #define DBG_BUF_SIZE 512
+// Refill the lookahead buffer if fewer bytes are left, so that no instruction is cut off
+#define DBG_BUF_MIN_LEFT 32
 
 RZ_API RzDebugInfo *rz_debug_info(RzDebug *dbg, const char *arg) {
 	if (!dbg || !dbg->cur || !dbg->cur->info) {
@@ -31,6 +33,7 @@ RZ_API void rz_debug_info_free(RzDebugInfo *rdi) {
 		free(rdi->cmdline);
 		free(rdi->libname);
 		free(rdi->usr);
+		free(rdi->kernel_stack);
 		free(rdi);
 	}
 }
@@ -248,6 +251,8 @@ static int rz_debug_recoil(RzDebug *dbg, RzDebugRecoilMode rc_mode) {
 
 	/* step over the place with the breakpoint and let the caller resume */
 	if (rz_debug_step(dbg, 1) != 1) {
+		/* otherwise the breakpoints would never be enabled again */
+		dbg->recoil_mode = RZ_DBG_RECOIL_NONE;
 		return false;
 	}
 
@@ -286,6 +291,7 @@ RZ_API RZ_BORROW RzBreakpointItem *rz_debug_bp_add(RZ_NONNULL RzDebug *dbg, ut64
 						: rz_bp_size_at(dbg->bp, addr);
 	RzBreakpointItem *bpi;
 	const char *module_name = module;
+	char *module_file = NULL;
 	RzListIter *iter;
 	RzDebugMap *map;
 	if (!addr && module) {
@@ -296,9 +302,11 @@ RZ_API RZ_BORROW RzBreakpointItem *rz_debug_bp_add(RZ_NONNULL RzDebug *dbg, ut64
 			detect_module = false;
 			RzList *list = rz_debug_modules_list(dbg);
 			rz_list_foreach (list, iter, map) {
-				if (strstr(map->file, module)) {
+				if (map->file && strstr(map->file, module)) {
 					addr = map->addr + m_delta;
-					module_name = map->file;
+					// the list owns the map
+					module_file = rz_str_dup(map->file);
+					module_name = module_file;
 					break;
 				}
 			}
@@ -328,6 +336,7 @@ RZ_API RZ_BORROW RzBreakpointItem *rz_debug_bp_add(RZ_NONNULL RzDebug *dbg, ut64
 		}
 		if (!valid) {
 			RZ_LOG_WARN("module's base addr + delta is not a valid address\n");
+			free(module_file);
 			return NULL;
 		}
 	}
@@ -356,6 +365,7 @@ RZ_API RZ_BORROW RzBreakpointItem *rz_debug_bp_add(RZ_NONNULL RzDebug *dbg, ut64
 		}
 		bpi->module_delta = m_delta;
 	}
+	free(module_file);
 	return bpi;
 }
 
@@ -518,14 +528,13 @@ RZ_API bool rz_debug_set_arch(RzDebug *dbg, const char *arch, int bits) {
 }
 
 /*
- * Save 4096 bytes from %esp
+ * Save len bytes from %esp
  * TODO: Add support for reverse stack architectures
  * Also known as rz_debug_inject()
  */
 RZ_API ut64 rz_debug_execute(RzDebug *dbg, const ut8 *buf, int len, int restore) {
 	int orig_sz;
-	ut8 stackbackup[4096];
-	ut8 *backup, *orig = NULL;
+	ut8 *stackbackup, *backup, *orig = NULL;
 	RzRegItem *ri, *risp, *ripc;
 	ut64 rsp, rpc, ra0 = 0LL;
 	if (rz_debug_is_dead(dbg)) {
@@ -544,14 +553,21 @@ RZ_API ut64 rz_debug_execute(RzDebug *dbg, const ut8 *buf, int len, int restore)
 		rsp = rz_reg_get_value(dbg->reg, risp);
 
 		backup = malloc(len);
-		if (!backup) {
+		stackbackup = malloc(len);
+		if (!backup || !stackbackup) {
+			free(backup);
+			free(stackbackup);
 			free(orig);
 			return 0LL;
 		}
 		dbg->iob.read_at(dbg->iob.io, rpc, backup, len);
 		dbg->iob.read_at(dbg->iob.io, rsp, stackbackup, len);
 
-		rz_bp_add_sw(dbg->bp, rpc + len, 0, RZ_PERM_X);
+		// Keep a breakpoint of the user at the same address
+		const bool has_bp = rz_bp_get_at(dbg->bp, rpc + len) != NULL;
+		if (!has_bp) {
+			rz_bp_add_sw(dbg->bp, rpc + len, 0, RZ_PERM_X);
+		}
 
 		/* execute code here */
 		dbg->iob.write_at(dbg->iob.io, rpc, buf, len);
@@ -560,7 +576,9 @@ RZ_API ut64 rz_debug_execute(RzDebug *dbg, const ut8 *buf, int len, int restore)
 		// rz_bp_del (dbg->bp, rpc+len);
 		/* TODO: check if stopped in breakpoint or not */
 
-		rz_bp_del(dbg->bp, rpc + len);
+		if (!has_bp) {
+			rz_bp_del(dbg->bp, rpc + len);
+		}
 		dbg->iob.write_at(dbg->iob.io, rpc, backup, len);
 		if (restore) {
 			dbg->iob.write_at(dbg->iob.io, rsp, stackbackup, len);
@@ -576,6 +594,7 @@ RZ_API ut64 rz_debug_execute(RzDebug *dbg, const ut8 *buf, int len, int restore)
 		}
 		rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, true);
 		free(backup);
+		free(stackbackup);
 		free(orig);
 		eprintf("ra0=0x%08" PFMT64x "\n", ra0);
 	} else {
@@ -793,6 +812,7 @@ RZ_API int rz_debug_step_soft(RzDebug *dbg) {
 	ut64 next[2];
 	RzAnalysisOp op = { 0 };
 	int br, i, ret;
+	bool added[2] = { false };
 	union {
 		ut64 r64;
 		ut32 r32[2];
@@ -901,13 +921,17 @@ RZ_API int rz_debug_step_soft(RzDebug *dbg) {
 		RzBreakpointItem *bpi = rz_bp_add_sw(dbg->bp, next[i], 0, RZ_PERM_X);
 		if (bpi) {
 			bpi->swstep = true;
+			added[i] = true;
 		}
 	}
 
 	ret = rz_debug_continue(dbg);
 
 	for (i = 0; i < br; i++) {
-		rz_bp_del(dbg->bp, next[i]);
+		// Adding fails if the user has a breakpoint there
+		if (added[i]) {
+			rz_bp_del(dbg->bp, next[i]);
+		}
 	}
 
 	return ret;
@@ -935,7 +959,7 @@ RZ_API int rz_debug_step_hard(RzDebug *dbg, RzBreakpointItem **pb) {
 		}
 	}
 
-	if (!dbg->cur->step(dbg)) {
+	if (!dbg->cur->step || !dbg->cur->step(dbg)) {
 		return false;
 	}
 
@@ -1079,7 +1103,7 @@ RZ_API int rz_debug_step_over(RzDebug *dbg, int steps) {
 	for (; steps_taken < steps; steps_taken++) {
 		pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
 		// Try to keep the buffer full
-		if (pc - buf_pc > sizeof(buf)) {
+		if (pc - buf_pc > sizeof(buf) - DBG_BUF_MIN_LEFT) {
 			buf_pc = pc;
 			dbg->iob.read_at(dbg->iob.io, buf_pc, buf, sizeof(buf));
 		}
@@ -1110,8 +1134,9 @@ RZ_API int rz_debug_step_over(RzDebug *dbg, int steps) {
 				rz_analysis_op_fini(&op);
 				return steps_taken;
 			}
-		} else {
-			rz_debug_step(dbg, 1);
+		} else if (rz_debug_step(dbg, 1) != 1) {
+			rz_analysis_op_fini(&op);
+			return steps_taken;
 		}
 		rz_analysis_op_fini(&op);
 	}
@@ -1179,15 +1204,18 @@ static int session_forward_to_breakpoint(RzDebug *dbg) {
 	}
 	RzVector *vreg = ht_up_find(dbg->session->registers, ripc->offset | (ripc->arena << 16), NULL);
 	RzDebugChangeReg *reg;
-	rz_vector_foreach_prev (vreg, reg) {
-		if (reg->cnum <= dbg->session->cnum) {
-			continue;
-		}
-		has_bp = rz_bp_get_in(dbg->bp, reg->data, RZ_PERM_X) != NULL;
-		if (has_bp) {
-			eprintf("hit breakpoint at: 0x%" PFMT64x " cnum: %d\n", reg->data, reg->cnum);
-			rz_debug_goto_cnum(dbg, reg->cnum);
-			return dbg->tid;
+	if (vreg) {
+		// The changes are in the order of their cnum, stop at the next breakpoint
+		rz_vector_foreach (vreg, reg) {
+			if (reg->cnum <= dbg->session->cnum) {
+				continue;
+			}
+			has_bp = rz_bp_get_in(dbg->bp, reg->data, RZ_PERM_X) != NULL;
+			if (has_bp) {
+				eprintf("hit breakpoint at: 0x%" PFMT64x " cnum: %d\n", reg->data, reg->cnum);
+				rz_debug_goto_cnum(dbg, reg->cnum);
+				return dbg->tid;
+			}
 		}
 	}
 
@@ -1466,7 +1494,7 @@ RZ_API int rz_debug_continue_until_optype(RzDebug *dbg, int type, int over) {
 
 		pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
 		// Try to keep the buffer full
-		if (pc - buf_pc > sizeof(buf)) {
+		if (pc - buf_pc > sizeof(buf) - DBG_BUF_MIN_LEFT) {
 			buf_pc = pc;
 			dbg->iob.read_at(dbg->iob.io, buf_pc, buf, sizeof(buf));
 		}
@@ -1508,6 +1536,7 @@ static int rz_debug_continue_until_internal(RzDebug *dbg, ut64 addr, bool block)
 	}
 
 	// Continue until the bp is reached
+	bool reached = true;
 	dbg->reason.type = 0;
 	for (;;) {
 		if (rz_debug_is_dead(dbg) || dbg->reason.type) {
@@ -1520,13 +1549,17 @@ static int rz_debug_continue_until_internal(RzDebug *dbg, ut64 addr, bool block)
 		if (block && rz_bp_get_at(dbg->bp, pc)) {
 			break;
 		}
-		rz_debug_continue(dbg);
+		if (!rz_debug_continue(dbg) && !(dbg->cur && dbg->cur->cont)) {
+			// The plugin can not continue, so the address will never be reached
+			reached = false;
+			break;
+		}
 	}
 	// Clean up if needed
 	if (!has_bp) {
 		rz_bp_del(dbg->bp, addr);
 	}
-	return true;
+	return reached;
 }
 
 RZ_API int rz_debug_continue_until(RzDebug *dbg, ut64 addr) {

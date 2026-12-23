@@ -44,7 +44,7 @@ RZ_API RzDebugSnap *rz_debug_snap_map(RzDebug *dbg, RzDebugMap *map) {
 }
 
 RZ_API bool rz_debug_snap_contains(RzDebugSnap *snap, ut64 addr) {
-	return (snap->addr <= addr && addr >= snap->addr_end);
+	return snap->addr <= addr && addr < snap->addr_end;
 }
 
 RZ_API ut8 *rz_debug_snap_get_hash(RzDebug *dbg, RzDebugSnap *snap, RzHashSize *size) {

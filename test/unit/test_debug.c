@@ -781,6 +781,410 @@ static bool test_debug_reg_sync_flg(void) {
 	mu_end;
 }
 
+/**
+ * \name Tests with an x86 analysis
+ * The analysis decodes the memory as x86, while the plugin still uses the mock
+ * instruction set, or only moves the program counter.
+ * @{
+ */
+
+static bool dbg_mock_step_one_byte(RzDebug *dbg) {
+	DebugMockCtx *ctx = dbg->plugin_data;
+	ctx->pc++;
+	return true;
+}
+
+static bool dbg_mock_step_fail(RzDebug *dbg) {
+	return false;
+}
+
+static RzAnalysis *mock_analysis_x86(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	if (!analysis) {
+		return NULL;
+	}
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+	return analysis;
+}
+
+/**
+ * \brief Step over more instructions than the lookahead buffer has
+ */
+static bool test_debug_step_over_many(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	RzDebugPlugin plugin = dbg_mock_plugin;
+	plugin.step = dbg_mock_step_one_byte;
+	SETUP_DEBUG(&plugin, &bp_ctx);
+	dbg->analysis = mock_analysis_x86();
+	mu_assert_notnull(dbg->analysis, "analysis");
+
+	rz_io_open_at(io, "malloc://0x1000", RZ_PERM_RW, 0644, 0x0, NULL);
+	ut8 nops[0x1000];
+	memset(nops, 0x90, sizeof(nops));
+	nops[0x30 + 510] = 0xb8; // mov eax, 0x90909090
+	rz_io_write_at(io, 0, nops, sizeof(nops));
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+
+	mu_assert_eq(rz_debug_step_over(dbg, 1500), 1500, "steps");
+	mu_assert_eq(rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC), 0x30 + 1500, "pc");
+
+	nops[0x700 + 510] = 0xb8;
+	nops[0x700 + 600] = 0xc3; // ret
+	rz_io_write_at(io, 0, nops, sizeof(nops));
+	rz_debug_reg_set_by_role(dbg, RZ_REG_NAME_PC, 0x6ff);
+	mu_assert_eq(rz_debug_continue_until_optype(dbg, RZ_ANALYSIS_OP_TYPE_RET, false), 600, "steps until ret");
+	mu_assert_eq(rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC), 0x700 + 600, "pc at ret");
+	mu_assert_false(dbg_mock_failed, "global failure");
+
+	rz_analysis_free(dbg->analysis);
+	dbg->analysis = NULL;
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+/**
+ * \brief A step that fails must not be counted, and must end a loop of steps
+ */
+static bool test_debug_step_over_fail(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	RzDebugPlugin plugin = dbg_mock_plugin;
+	plugin.step = dbg_mock_step_fail;
+	SETUP_DEBUG(&plugin, &bp_ctx);
+	dbg->analysis = mock_analysis_x86();
+	mu_assert_notnull(dbg->analysis, "analysis");
+
+	rz_io_open_at(io, "malloc://0x1000", RZ_PERM_RW, 0644, 0x0, NULL);
+	ut8 nops[0x100];
+	memset(nops, 0x90, sizeof(nops));
+	rz_io_write_at(io, 0, nops, sizeof(nops));
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+	mu_assert_eq(rz_debug_step(dbg, 3), 0, "no step");
+	mu_assert_eq(rz_debug_step_over(dbg, 3), 0, "no step over");
+	mu_assert_eq(rz_debug_continue_until_optype(dbg, RZ_ANALYSIS_OP_TYPE_RET, true), 0, "no steps");
+
+	plugin.step = NULL;
+	mu_assert_eq(rz_debug_step(dbg, 3), 0, "plugin can not step");
+
+	rz_analysis_free(dbg->analysis);
+	dbg->analysis = NULL;
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+static int mock_failing_steps;
+
+static bool dbg_mock_step_fail_once(RzDebug *dbg) {
+	if (mock_failing_steps > 0) {
+		mock_failing_steps--;
+		return false;
+	}
+	return dbg_mock_step(dbg);
+}
+
+/**
+ * \brief A failed step away from a breakpoint must not disable the other breakpoints
+ */
+static bool test_debug_recoil_fail(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	RzDebugPlugin plugin = dbg_mock_plugin;
+	plugin.step = dbg_mock_step_fail_once;
+	SETUP_DEBUG(&plugin, &bp_ctx);
+	rz_io_open_at(io, "malloc://0x1000", RZ_PERM_RW, 0644, 0x0, NULL);
+	rz_io_write_at(io, 0x60, (const ut8 *)"STOP", 4);
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+	mu_assert_notnull(rz_debug_bp_add(dbg, 0x40, 0, false, false, 0, NULL, 0), "add bp");
+	mu_assert_notnull(rz_debug_bp_add(dbg, 0x50, 0, false, false, 0, NULL, 0), "add bp");
+	DebugMockCtx *ctx = dbg->plugin_data;
+
+	rz_debug_continue(dbg);
+	mu_assert_eq(ctx->pc, 0x40, "first breakpoint");
+	mock_failing_steps = 1;
+	mu_assert_eq(rz_debug_step(dbg, 1), 0, "failed step");
+	mu_assert_eq(ctx->pc, 0x40, "not moved");
+	mock_failing_steps = 0;
+	rz_debug_continue(dbg);
+	mu_assert_eq(ctx->pc, 0x50, "second breakpoint");
+	mu_assert_false(dbg_mock_failed, "global failure");
+
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+/**
+ * \brief A step with software breakpoints must not remove the one of the user
+ */
+static bool test_debug_step_soft_keeps_bp(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	SETUP_DEBUG(&dbg_mock_plugin, &bp_ctx);
+	dbg->analysis = mock_analysis_x86();
+	mu_assert_notnull(dbg->analysis, "analysis");
+	dbg->swstep = true;
+
+	rz_io_open_at(io, "malloc://0x1000", RZ_PERM_RW, 0644, 0x0, NULL);
+	// add byte [rax], al; add byte [rax], al: 4 bytes are one nop of the mock isa
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+	rz_debug_reg_set_by_role(dbg, RZ_REG_NAME_PC, 0x32);
+	mu_assert_notnull(rz_debug_bp_add(dbg, 0x34, 0, false, false, 0, NULL, 0), "add bp");
+	rz_debug_reg_set_by_role(dbg, RZ_REG_NAME_PC, 0x30);
+	ut8 jmp[2] = { 0xeb, 0x02 }; // jmp 0x34
+	rz_io_write_at(io, 0x30, jmp, sizeof(jmp));
+	mu_assert_eq(rz_debug_step(dbg, 1), 1, "step");
+	mu_assert_notnull(rz_bp_get_at(dbg->bp, 0x34), "breakpoint of the user");
+	mu_assert_eq(rz_list_length(dbg->bp->bps), 1, "no other breakpoint");
+
+	rz_analysis_free(dbg->analysis);
+	dbg->analysis = NULL;
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+/// @}
+
+static RzList *dbg_mock_modules_get(RzDebug *dbg) {
+	RzList *list = rz_debug_map_list_new();
+	rz_list_append(list, rz_debug_map_new("no file", 0, 0x10, RZ_PERM_R, 0));
+	RzDebugMap *map = rz_debug_map_new("lib", 0x50, 0x90, RZ_PERM_RX, 0);
+	map->file = strdup("/usr/lib/libmock.so");
+	rz_list_append(list, map);
+	return list;
+}
+
+/**
+ * \brief Set a breakpoint relative to a module
+ */
+static bool test_debug_bp_add_module(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	RzDebugPlugin plugin = dbg_mock_plugin;
+	plugin.modules_get = dbg_mock_modules_get;
+	plugin.map_get = dbg_mock_modules_get;
+	SETUP_DEBUG(&plugin, &bp_ctx);
+
+	RzBreakpointItem *b = rz_debug_bp_add(dbg, 0, 0, false, false, 0, "libmock", 0x10);
+	mu_assert_notnull(b, "add bp");
+	mu_assert_eq(b->addr, 0x60, "addr");
+	mu_assert_streq(b->module_name, "/usr/lib/libmock.so", "module");
+	mu_assert_streq(b->name, "/usr/lib/libmock.so+0x10", "name");
+	mu_assert_eq(b->module_delta, 0x10, "delta");
+	b = rz_debug_bp_add(dbg, 0, 0, false, false, 0, "libmock", 0x100);
+	mu_assert_null(b, "outside of the module");
+	b = rz_debug_bp_add(dbg, 0, 0, false, false, 0, "0x70", 0);
+	mu_assert_notnull(b, "add bp");
+	mu_assert_streq(b->name, "/usr/lib/libmock.so+0x20", "name");
+	b = rz_debug_bp_add(dbg, 0x80, 0, false, false, 0, NULL, 0);
+	mu_assert_notnull(b, "add bp");
+	mu_assert_streq(b->name, "/usr/lib/libmock.so+0x30", "name");
+
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+/**
+ * \brief Execute more code than what fits into a page
+ */
+static bool test_debug_execute(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	RzDebugPlugin plugin = dbg_mock_plugin;
+	plugin.reg_profile = NULL;
+	SETUP_DEBUG(&plugin, &bp_ctx);
+	rz_reg_set_profile_string(dbg->reg,
+		"=PC	pc\n"
+		"=SP	sp\n"
+		"=A0	a\n"
+		"gpr	pc	.64	0	0\n"
+		"gpr	a	.8	8	0\n"
+		"flg	f	.8	9	0\n"
+		"gpr	sp	.64	10	0\n");
+	rz_io_open_at(io, "malloc://0x10000", RZ_PERM_RW, 0644, 0x0, NULL);
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+	const int size = 0x2000;
+	ut8 *code = calloc(size, 1);
+	memcpy(code + 0x100, "PRNT", 4);
+	memcpy(code + 0x104, "STOP", 4);
+	rz_debug_execute(dbg, code, size, 1);
+	DebugMockCtx *ctx = dbg->plugin_data;
+	mu_assert_streq(rz_strbuf_get(&ctx->output), "PRNT with next pc = 0x134\n", "executed");
+	mu_assert_eq(ctx->pc, 0x30, "pc restored");
+	ut8 data[4];
+	rz_io_read_at_mapped(io, 0x130, data, sizeof(data));
+	mu_assert_memeq(data, (const ut8 *)"\x00\x00\x00\x00", 4, "memory restored");
+	mu_assert_true(rz_list_empty(dbg->bp->bps), "breakpoint removed");
+
+	mu_assert_notnull(rz_debug_bp_add(dbg, 0x138, 0, false, false, 0, NULL, 0), "add bp");
+	rz_debug_execute(dbg, code, 0x108, 0);
+	mu_assert_notnull(rz_bp_get_at(dbg->bp, 0x138), "breakpoint of the user");
+	mu_assert_false(dbg_mock_failed, "global failure");
+
+	free(code);
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+/**
+ * \brief Continue in the past of a session to the next of several breakpoints
+ */
+static bool test_debug_session_continue(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	SETUP_DEBUG(&dbg_mock_plugin, &bp_ctx);
+	rz_io_open_at(io, "malloc://0x1000", RZ_PERM_RW, 0644, 0x0, NULL);
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+	dbg->session = rz_debug_session_new();
+	mu_assert_true(rz_debug_add_checkpoint(dbg), "checkpoint");
+	RzRegItem *pc = rz_reg_get_by_role(dbg->reg, RZ_REG_NAME_PC);
+	for (int i = 1; i <= 8; i++) {
+		dbg->session->cnum++;
+		dbg->session->maxcnum++;
+		rz_debug_session_add_reg_change(dbg->session, pc->arena, pc->offset, 0x30 + 4 * i);
+	}
+	mu_assert_notnull(rz_debug_bp_add(dbg, 0x3c, 0, false, false, 0, NULL, 0), "add bp");
+	mu_assert_notnull(rz_debug_bp_add(dbg, 0x48, 0, false, false, 0, NULL, 0), "add bp");
+
+	mu_assert_true(rz_debug_goto_cnum(dbg, 0), "go back");
+	rz_debug_continue(dbg);
+	mu_assert_eq(dbg->session->cnum, 3, "first breakpoint");
+	mu_assert_eq(rz_reg_get_value_by_role(dbg->reg, RZ_REG_NAME_PC), 0x3c, "pc");
+	rz_debug_continue(dbg);
+	mu_assert_eq(dbg->session->cnum, 6, "second breakpoint");
+	rz_debug_continue(dbg);
+	mu_assert_eq(dbg->session->cnum, 8, "end");
+	mu_assert_true(rz_debug_continue_back(dbg), "continue back");
+	mu_assert_eq(dbg->session->cnum, 6, "second breakpoint again");
+	mu_assert_true(rz_debug_continue_back(dbg), "continue back");
+	mu_assert_eq(dbg->session->cnum, 3, "first breakpoint again");
+	mu_assert_true(rz_debug_continue_back(dbg), "continue back");
+	mu_assert_eq(dbg->session->cnum, 0, "start");
+	mu_assert_false(dbg_mock_failed, "global failure");
+
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+/**
+ * \brief Continue without a plugin that can do it
+ */
+static bool test_debug_continue_until_unsupported(void) {
+	RzDebug *dbg = rz_debug_new(&bp_ctx);
+	mu_assert_notnull(dbg, "create debug");
+	mu_assert_false(rz_debug_continue_until(dbg, 0x1234), "no plugin");
+	mu_assert_true(rz_debug_use(dbg, "null"), "use null");
+	dbg->pid = dbg->tid = 42;
+	mu_assert_false(rz_debug_continue_until(dbg, 0x1234), "plugin without cont");
+	mu_assert_false(rz_debug_continue_until_nonblock(dbg, 0x1234), "plugin without cont");
+	mu_assert_true(rz_list_empty(dbg->bp->bps), "breakpoint removed");
+	rz_debug_free(dbg);
+	mu_end;
+}
+
+static int mock_set_reg_profile_ret;
+static char mock_set_reg_profile_arg[32];
+
+static int dbg_mock_set_reg_profile(RzDebug *dbg, const char *str) {
+	rz_str_ncpy(mock_set_reg_profile_arg, str, sizeof(mock_set_reg_profile_arg));
+	return mock_set_reg_profile_ret;
+}
+
+static bool test_debug_plugin(void) {
+	RzBreakpointContext ctx = bp_ctx;
+	RzDebug *dbg = rz_debug_new(&ctx);
+	mu_assert_notnull(dbg, "create debug");
+	mu_assert_null(dbg->cur, "no plugin");
+	mu_assert_null(rz_debug_kill_list(dbg), "kill list without a plugin");
+	mu_assert_true(rz_debug_reg_profile_sync(dbg), "sync the profile without a plugin");
+
+	RzDebugPlugin plugin = {
+		.name = "mock_minimal",
+		.breakpoint = dbg_mock_breakpoint,
+		.set_reg_profile = dbg_mock_set_reg_profile,
+	};
+	mu_assert_true(rz_debug_plugin_add(dbg, &plugin), "add");
+	mu_assert_true(rz_debug_use(dbg, "mock_minimal"), "use");
+	mu_assert_ptreq(dbg->cur, &plugin, "current");
+
+	char *path = rz_file_temp("rz_debug_profile");
+	mu_assert_true(rz_file_dump(path, (const ut8 *)"gpr", 3, false), "write profile");
+	mock_set_reg_profile_ret = 1;
+	mu_assert_true(rz_debug_plugin_set_reg_profile(dbg, path), "set profile");
+	mu_assert_streq(mock_set_reg_profile_arg, "gpr", "profile");
+	mock_set_reg_profile_ret = 0;
+	mu_assert_false(rz_debug_plugin_set_reg_profile(dbg, path), "fail to set profile");
+	rz_file_rm(path);
+	mu_assert_false(rz_debug_plugin_set_reg_profile(dbg, path), "missing file");
+	free(path);
+
+	// without fini, and a breakpoint which needs the data of the plugin
+	mu_assert_notnull(rz_bp_add_hw(dbg->bp, 0x50, 4, RZ_PERM_X), "add bp");
+	mu_assert_true(rz_debug_plugin_del(dbg, &plugin), "delete");
+	mu_assert_null(dbg->cur, "no plugin");
+	mu_assert_null(dbg->bp->breakpoint, "no callback");
+	mu_assert_true(rz_bp_restore(dbg->bp, true), "restore");
+	mu_assert_false(rz_debug_plugin_del(dbg, &plugin), "delete again");
+	mu_assert_false(rz_debug_use(dbg, "mock_minimal"), "use deleted");
+
+	rz_debug_free(dbg);
+	mu_end;
+}
+
+static bool test_debug_maps(void) {
+	RzBreakpointContext ctx = { 0 };
+	RzDebug *dbg = rz_debug_new(&ctx);
+	mu_assert_null(rz_debug_map_new("invalid", 2, 1, 0, 0), "begin after end");
+	RzDebugMap *a = rz_debug_map_new("a", 0x1000, 0x2000, RZ_PERM_R, 0);
+	RzDebugMap *b = rz_debug_map_new(NULL, 0x2000, 0x3000, RZ_PERM_RW, 1);
+	mu_assert_streq(b->name, "", "empty name");
+	mu_assert_eq(b->size, 0x1000, "size");
+	rz_list_append(dbg->maps, a);
+	rz_list_append(dbg->maps, b);
+	mu_assert_null(rz_debug_map_get(dbg, 0xfff), "before");
+	mu_assert_ptreq(rz_debug_map_get(dbg, 0x1000), a, "start of the first map");
+	mu_assert_ptreq(rz_debug_map_get(dbg, 0x1fff), a, "end of the first map");
+	mu_assert_ptreq(rz_debug_map_get(dbg, 0x2000), b, "start of the second map");
+	mu_assert_null(rz_debug_map_get(dbg, 0x3000), "after");
+
+	b->file = strdup("file");
+	b->offset = 3;
+	b->shared = true;
+	RzDebugMap *clone = rz_debug_map_clone(b);
+	mu_assert_streq(clone->file, "file", "file");
+	mu_assert_eq(clone->offset, 3, "offset");
+	mu_assert_true(clone->shared, "shared");
+	mu_assert_eq(clone->user, 1, "user");
+	rz_debug_map_free(clone);
+
+	RzDebugSnap snap = { .addr = 0x1000, .addr_end = 0x2000 };
+	mu_assert_false(rz_debug_snap_contains(&snap, 0xfff), "before");
+	mu_assert_true(rz_debug_snap_contains(&snap, 0x1000), "start");
+	mu_assert_true(rz_debug_snap_contains(&snap, 0x1fff), "end");
+	mu_assert_false(rz_debug_snap_contains(&snap, 0x2000), "after");
+	rz_debug_free(dbg);
+	mu_end;
+}
+
+static bool test_debug_info(void) {
+	RzDebugInfo *info = RZ_NEW0(RzDebugInfo);
+	info->usr = strdup("usr");
+	info->exe = strdup("exe");
+	info->cmdline = strdup("cmdline");
+	info->libname = strdup("libname");
+	info->cwd = strdup("cwd");
+	info->kernel_stack = strdup("kernel_stack"); // checked by the leak sanitizer
+	rz_debug_info_free(info);
+	rz_debug_info_free(NULL);
+	mu_end;
+}
+
 int all_tests() {
 	RzCons *cons = rz_cons_new(); // there is some windows-specific code in debug that accesses the cons singleton
 	mu_run_test(test_rz_debug_use);
@@ -790,6 +1194,17 @@ int all_tests() {
 	mu_run_test(test_debug_hw_bp);
 	mu_run_test(test_debug_hw_watch);
 	mu_run_test(test_debug_reg_sync_flg);
+	mu_run_test(test_debug_step_over_many);
+	mu_run_test(test_debug_step_over_fail);
+	mu_run_test(test_debug_recoil_fail);
+	mu_run_test(test_debug_step_soft_keeps_bp);
+	mu_run_test(test_debug_bp_add_module);
+	mu_run_test(test_debug_execute);
+	mu_run_test(test_debug_session_continue);
+	mu_run_test(test_debug_continue_until_unsupported);
+	mu_run_test(test_debug_plugin);
+	mu_run_test(test_debug_maps);
+	mu_run_test(test_debug_info);
 	rz_cons_free(cons);
 	return tests_passed != tests_run;
 }
