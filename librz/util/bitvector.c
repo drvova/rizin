@@ -2174,7 +2174,7 @@ RZ_API ut8 rz_bv_to_ut8(RZ_NONNULL const RzBitVector *x) {
 	ut8 ret = 0;
 	for (ut32 i = 0; i < x->len && i < 8; ++i) {
 		if (rz_bv_get(x, i)) {
-			ret |= 1U << i;
+			ret |= 1 << i;
 		}
 	}
 	return ret;
@@ -2193,7 +2193,7 @@ RZ_API ut16 rz_bv_to_ut16(RZ_NONNULL const RzBitVector *x) {
 	ut16 ret = 0;
 	for (ut32 i = 0; i < x->len && i < 16; ++i) {
 		if (rz_bv_get(x, i)) {
-			ret |= 1U << i;
+			ret |= 1 << i;
 		}
 	}
 	return ret;
