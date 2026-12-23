@@ -187,7 +187,7 @@ non_finite_text :: proc "contextless" (value: f64) -> string {
 INFINITY :: 0h7ff00000_00000000
 
 @(private = "file")
-begin :: proc "contextless" (j: ^Pj, opening, closing: u8) -> ^Pj {
+pj_begin :: proc "contextless" (j: ^Pj, opening, closing: u8) -> ^Pj {
 	separate(j)
 	if j.level < 0 || j.level >= PJ_DEPTH_LIMIT {
 		j.level = -1
@@ -260,7 +260,7 @@ pj_o :: proc "c" (j: ^Pj) -> ^Pj {
 	if !precondition(j != nil) {
 		return j
 	}
-	return begin(j, '{', '}')
+	return pj_begin(j, '{', '}')
 }
 
 // Begin an array. Returns nil if the depth limit is exceeded.
@@ -269,7 +269,7 @@ pj_a :: proc "c" (j: ^Pj) -> ^Pj {
 	if !precondition(j != nil) {
 		return j
 	}
-	return begin(j, '[', ']')
+	return pj_begin(j, '[', ']')
 }
 
 // End the innermost container.
@@ -352,7 +352,7 @@ pj_ki :: proc "c" (j: ^Pj, key: cstring, value: c.int) -> ^Pj {
 pj_ko :: proc "c" (j: ^Pj, key: cstring) -> ^Pj {
 	if precondition(j != nil && key != nil) {
 		write_key(j, key)
-		begin(j, '{', '}')
+		pj_begin(j, '{', '}')
 	}
 	return j
 }
@@ -361,7 +361,7 @@ pj_ko :: proc "c" (j: ^Pj, key: cstring) -> ^Pj {
 pj_ka :: proc "c" (j: ^Pj, key: cstring) -> ^Pj {
 	if precondition(j != nil && key != nil) {
 		write_key(j, key)
-		begin(j, '[', ']')
+		pj_begin(j, '[', ']')
 	}
 	return j
 }
@@ -425,7 +425,7 @@ pj_S :: proc "c" (j: ^Pj, text: cstring) -> ^Pj {
 @(export)
 pj_r :: proc "c" (j: ^Pj, data: [^]u8, length: c.size_t) -> ^Pj {
 	if precondition(j != nil && data != nil) {
-		begin(j, '[', ']')
+		pj_begin(j, '[', ']')
 		for value in data[:length] {
 			write_integer(j, u64(value), false)
 		}
