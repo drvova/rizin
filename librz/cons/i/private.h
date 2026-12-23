@@ -21,10 +21,9 @@ typedef struct {
 	size_t word_count; ///< number of words to modify.
 } RzEmacsModeModifyOpts;
 
-typedef RzVector /*<RzCodePoint>*/ RzCodePoints;
-typedef RzVector /*<RzUnicodeCaseMapping>*/ RzUnicodeCaseMappings;
-
 RZ_IPI void rz_emacs_mode_modify_opts_reset(RZ_NONNULL RzEmacsModeModifyOpts *opts);
 RZ_IPI bool rz_emacs_mode_modify(RZ_NONNULL RzEmacsModeModifyOpts *opts, RZ_NONNULL RzLine *line);
+
+RZ_IPI bool rz_line_replace_text(RZ_NONNULL RzLine *line, int start, int end, RZ_NONNULL const char *text);
 
 #endif

@@ -52,6 +52,7 @@ RZ_API void rz_line_free(RZ_NULLABLE RzLine *line) {
 	rz_line_hist_free(line);
 	undo_free(line);
 	free(line->clipboard);
+	free(line->sel_widget);
 	rz_line_completion_fini(&line->completion);
 	free(line);
 }

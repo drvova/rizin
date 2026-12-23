@@ -4,309 +4,116 @@
 #include <wctype.h>
 #include "i/private.h"
 
-static bool is_word_constituent(RzCodePoint cp) {
-	return iswalnum((wint_t)cp);
-}
-
-static char *unicode_mapping_append_to_buf(RZ_NONNULL const RzUnicodeCaseMapping *um, RZ_NONNULL char *p, RZ_NONNULL const char *end) {
-	rz_return_val_if_fail(um && p && end, NULL);
-	if (rz_unicode_case_mapping_is_empty(um)) {
-		const size_t len = rz_utf8_encode((ut8 *)p, um->key);
-		if (len > 0) {
-			if ((size_t)(end - p) < len) {
-				return NULL;
-			}
-			p += len;
-		}
-	} else {
-		for (int j = 0; j < 3; ++j) {
-			RzCodePoint v = um->val[j];
-			if (v == 0) {
-				continue;
-			}
-			const size_t len = rz_utf8_encode((ut8 *)p, v);
-			if (len < 1) {
-				continue;
-			}
-			if ((size_t)(end - p) < len) {
-				return NULL;
-			}
-			p += len;
-		}
+/**
+ * \brief Decode the character at the byte \p offset of \p buffer.
+ *
+ * \param cp Set to the code point, or to RZ_UNICODE_LAST_CODE_POINT + 1 for an invalid byte.
+ *
+ * \return The size in bytes, 1 for an invalid byte.
+ */
+static size_t emacs_mode_decode(RZ_NONNULL const RzLineBuffer *buffer, size_t offset, RZ_NONNULL RZ_OUT RzCodePoint *cp) {
+	const size_t len = rz_utf8_decode((const ut8 *)buffer->data + offset, buffer->length - offset, cp, false);
+	if (!len) {
+		*cp = RZ_UNICODE_LAST_CODE_POINT + 1;
+		return 1;
 	}
-	return p;
+	return len;
 }
 
 /**
- * \brief Convert a vector of RzUnicodeCaseMapping to an encoded UTF-8 string.
- * NOTE: Empty mappings are encoded using their `key` insted of value(s).
+ * \brief Find the offset of the first character at or behind \p offset which is part of a word, or not part of one.
  *
- * \param map RzVector <RzUnicodeCaseMapping>.
- * \param maxlen The length of encoded string in bytes.
+ * \param in_word Whether to look for a character of a word.
  *
- * \return Encoded UTF-8 (null-terminated) string.
+ * \return Offset in bytes. The length of \p buffer if there is no such character.
  */
-static RZ_OWN RZ_NULLABLE char *unicode_mapping_to_str(RZ_NONNULL RzUnicodeCaseMappings *map, size_t utf8_len) {
-	rz_return_val_if_fail(map, NULL);
-	char *utf8_buf = RZ_NEWS0(char, utf8_len + 1);
-	if (!utf8_buf) {
-		return NULL;
-	}
-
-	void *it;
-	char *ptr = utf8_buf;
-	char *const endptr = utf8_buf + utf8_len;
-	rz_vector_foreach (map, it) {
-		const RzUnicodeCaseMapping *um = (RzUnicodeCaseMapping *)it;
-		ptr = unicode_mapping_append_to_buf(um, ptr, endptr);
-		if (!ptr) {
-			RZ_FREE(utf8_buf);
-			return NULL;
-		}
-	}
-	return utf8_buf;
-}
-
-/**
- * \brief Find index of the first (unicode) character in the following word in \p buffer.
- */
-static ssize_t emacs_mode_find_word_start(RZ_NONNULL const RzCodePoints *buffer, ssize_t start) {
-	rz_return_val_if_fail(buffer && rz_vector_len(buffer), -1);
-	while (start < rz_vector_len(buffer)) {
-		const RzCodePoint *cp = rz_vector_index_ptr(buffer, start);
-		if (is_word_constituent(*cp)) {
-			break;
-		}
-		++start;
-	}
-	return start;
-}
-
-/**
- * \brief Find index of the last (unicode) character in the following word in \p buffer.
- */
-static ssize_t emacs_mode_find_word_end(RZ_NONNULL const RzCodePoints *buffer, ssize_t start) {
-	rz_return_val_if_fail(buffer && rz_vector_len(buffer), -1);
-	ssize_t end = RZ_MIN(start + 1, rz_vector_len(buffer));
-	while (end < rz_vector_len(buffer)) {
-		const RzCodePoint *cp = rz_vector_index_ptr(buffer, end);
-		if (!is_word_constituent(*cp)) {
-			break;
-		}
-		++end;
-	}
-	return end;
-}
-
-/**
- * \brief Find the starting byte index of a unicode code point in \p buffer.
- *
- * \param buffer RzVector <RzUnicodePoint>.
- * \param cp_index Index of the unicode code point.
- *
- * \return ssize_t -1 in case of failure.
- */
-static ssize_t emacs_mode_find_byte_index(RZ_NONNULL const RzCodePoints *buffer, size_t cp_index) {
-	rz_return_val_if_fail(cp_index <= rz_vector_len(buffer), -1);
-	ssize_t bytei = 0;
-	for (size_t i = 0; i < cp_index; ++i) {
-		const RzCodePoint *cp = rz_vector_index_ptr(buffer, i);
-		const size_t len = rz_utf8_byte_length(*cp);
-		bytei += len ? len : 1;
-	}
-	return bytei;
-}
-
-/**
- * \brief Capitalize the current or next word in \p buffer.
- *
- * \param buffer RzVector <RzCodePoint>.
- * \param start Starting index of the word in \p buffer.
- * \param end Ending index of the word in \p buffer.
- * \param utf8_len Number of bytes between \p start (inclusive) and \p end (exclusive) in \p buffer.
- *
- * \return Capitalized word as UTF-8 encoded (null-terminated) string.
- */
-static RZ_OWN RZ_NULLABLE char *emacs_mode_capitalize(RZ_NONNULL const RzCodePoints *buffer, ssize_t start, ssize_t end, size_t utf8_len) {
-	rz_return_val_if_fail(buffer && rz_vector_len(buffer) > 0 && utf8_len > 0 && start <= end && end <= rz_vector_len(buffer), NULL);
-
-	RzUnicodeCaseMappings *map = rz_vector_new(sizeof(RzUnicodeCaseMapping), NULL, NULL);
-	ssize_t i = start;
-	for (; i < end; ++i) {
-		const RzCodePoint *cp = rz_vector_index_ptr(buffer, i);
-		if (iswalpha((wint_t)(*cp))) {
-			RzUnicodeCaseMapping um = rz_unicode_code_point_find_upper(*cp);
-			rz_vector_push(map, &um);
-			break;
-		} else {
-			RzUnicodeCaseMapping um = rz_unicode_case_mapping_default(*cp);
-			rz_vector_push(map, &um);
-		}
-	}
-	for (++i; i < end; ++i) {
-		const RzCodePoint *cp = rz_vector_index_ptr(buffer, i);
-		RzUnicodeCaseMapping um = rz_unicode_code_point_find_lower(*cp);
-		rz_vector_push(map, &um);
-	}
-
-	char *utf8_buf = unicode_mapping_to_str(map, utf8_len);
-	rz_vector_free(map);
-	return utf8_buf;
-}
-
-/**
- * \brief Lowercase the current or next word in \p buffer.
- *
- * \param buffer RzVector <RzCodePoint>.
- * \param start Starting index of the word in \p buffer.
- * \param end Ending index of the word in \p buffer.
- * \param utf8_len Number of bytes between \p start (inclusive) and \p end (exclusive) in \p buffer.
- *
- * \return Lowercase word as UTF-8 encoded (null-terminated) string.
- */
-static char *emacs_mode_tolower(RZ_NONNULL const RzCodePoints *buffer, ssize_t start, ssize_t end, size_t utf8_len) {
-	rz_return_val_if_fail(buffer && rz_vector_len(buffer) > 0 && utf8_len > 0 && start <= end && end <= rz_vector_len(buffer), NULL);
-
-	RzVector *map = rz_vector_new(sizeof(RzUnicodeCaseMapping), NULL, NULL);
-	for (ssize_t i = start; i < end; ++i) {
-		const RzCodePoint *cp = rz_vector_index_ptr(buffer, i);
-		RzUnicodeCaseMapping um = rz_unicode_code_point_find_lower(*cp);
-		rz_vector_push(map, &um);
-	}
-
-	char *utf8_buf = unicode_mapping_to_str(map, utf8_len);
-	rz_vector_free(map);
-	return utf8_buf;
-}
-
-/**
- * \brief Uppercase the current or next word in \p buffer.
- *
- * \param buffer RzVector <RzCodePoint>.
- * \param start Starting index of the word in \p buffer.
- * \param end Ending index of the word in \p buffer.
- * \param utf8_len Number of bytes between \p start (inclusive) and \p end (exclusive) in \p buffer.
- *
- * \return Uppercase word as UTF-8 encoded (null-terminated) string.
- */
-static RZ_OWN RZ_NULLABLE char *emacs_mode_toupper(RZ_NONNULL const RzCodePoints *buffer, ssize_t start, ssize_t end, size_t utf8_len) {
-	rz_return_val_if_fail(buffer && rz_vector_len(buffer) > 0 && utf8_len > 0 && start <= end && end <= rz_vector_len(buffer), NULL);
-
-	RzVector *map = rz_vector_new(sizeof(RzUnicodeCaseMapping), NULL, NULL);
-	for (ssize_t i = start; i < end; ++i) {
-		const RzCodePoint *cp = rz_vector_index_ptr(buffer, i);
-		RzUnicodeCaseMapping um = rz_unicode_code_point_find_upper(*cp);
-		rz_vector_push(map, &um);
-	}
-
-	char *utf8_buf = unicode_mapping_to_str(map, utf8_len);
-	rz_vector_free(map);
-	return utf8_buf;
-}
-
-/**
- * \brief Decode a UTF-8 encoded string as a vector of RzCodePoint into \p out.
- *
- * \param buf The UTF-8 encoded string.
- * \param buflen Length of \p buf.
- * \param out RzVector <RzCodePoint>.
- *
- * \return false on failure.
- */
-static bool utf8_decode_buf(const ut8 *buf, size_t buflen, RZ_NONNULL RzCodePoints *out) {
-	rz_return_val_if_fail(out, false);
-	for (size_t i = 0; i < buflen;) {
+static size_t emacs_mode_find(RZ_NONNULL const RzLineBuffer *buffer, size_t offset, bool in_word) {
+	while (offset < buffer->length) {
 		RzCodePoint cp;
-		const size_t len = rz_utf8_decode(buf + i, buflen - i, &cp, false);
-		void *elem = rz_vector_push(out, &cp);
-		if (!elem) {
-			return false;
+		const size_t len = emacs_mode_decode(buffer, offset, &cp);
+		if (!!iswalnum((wint_t)cp) == in_word) {
+			break;
 		}
-		i += len ? len : 1;
+		offset += len;
 	}
-	return true;
+	return offset;
 }
 
-static bool emacs_mode_modify_one(RzEmacsModeModifyOp op, RZ_NONNULL RzLine *line, RZ_NONNULL const RzCodePoints *cpbuffer, ssize_t start, size_t end) {
-	rz_return_val_if_fail(line && cpbuffer && start >= 0 && end >= 0, false);
-	const ssize_t start_byte = emacs_mode_find_byte_index(cpbuffer, start);
-	const ssize_t end_byte = emacs_mode_find_byte_index(cpbuffer, end);
-	if (start_byte == -1 || end_byte == -1) {
-		return false;
+static void emacs_mode_append_mapping(RZ_NONNULL RzStrBuf *out, RZ_NONNULL const RzUnicodeCaseMapping *um) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(um->val) && um->val[i]; ++i) {
+		ut8 encoded[4];
+		const size_t len = rz_utf8_encode(encoded, um->val[i]);
+		rz_strbuf_append_n(out, (const char *)encoded, len);
 	}
+}
 
-	char *mword = NULL; ///< The modified word
-	switch (op) {
-	default:
-		rz_return_val_if_reached(false);
-	case EMACS_MODIFY_CAPITALIZE:
-		mword = emacs_mode_capitalize(cpbuffer, start, end, end_byte - start_byte);
-		break;
-	case EMACS_MODIFY_TOLOWER:
-		mword = emacs_mode_tolower(cpbuffer, start, end, end_byte - start_byte);
-		break;
-	case EMACS_MODIFY_TOUPPER:
-		mword = emacs_mode_toupper(cpbuffer, start, end, end_byte - start_byte);
-		break;
+/**
+ * \brief Append the word between the offsets \p start and \p end of \p buffer to \p out after applying \p op.
+ */
+static void emacs_mode_append_word(RzEmacsModeModifyOp op, RZ_NONNULL RzStrBuf *out, RZ_NONNULL const RzLineBuffer *buffer, size_t start, size_t end) {
+	bool to_capitalize = op == EMACS_MODIFY_CAPITALIZE;
+	while (start < end) {
+		RzCodePoint cp;
+		const size_t len = emacs_mode_decode(buffer, start, &cp);
+		RzUnicodeCaseMapping um;
+		if (to_capitalize) {
+			// everything before the first letter is kept
+			const bool is_letter = iswalpha((wint_t)cp);
+			um = is_letter ? rz_unicode_code_point_find_upper(cp) : rz_unicode_case_mapping_default(cp);
+			to_capitalize = !is_letter;
+		} else if (op == EMACS_MODIFY_TOUPPER) {
+			um = rz_unicode_code_point_find_upper(cp);
+		} else {
+			um = rz_unicode_code_point_find_lower(cp);
+		}
+		if (rz_unicode_case_mapping_is_empty(&um)) {
+			rz_strbuf_append_n(out, buffer->data + start, len);
+		} else {
+			emacs_mode_append_mapping(out, &um);
+		}
+		start += len;
 	}
-
-	if (!mword) {
-		return false;
-	}
-	char *p = line->buffer.data + start_byte;
-	memcpy(p, mword, end_byte - start_byte);
-	RZ_FREE(mword);
-	return true;
 }
 
 /**
  * \brief Capitalizes/lowercases/uppercases the current or next word(s).
  * Note: Optionally sets the cursor position to the end of the last word.
  *
+ * The length of the text can change, because some characters have a longer or
+ * shorter form in the other case. All words are changed as one action for undo.
+ *
  * \param opts The modify options
  * \param line RzLine
  *
- * \return false on failure
+ * \return false on failure, for example if the result doesn't fit into the buffer. The text doesn't change then.
  */
 RZ_IPI bool rz_emacs_mode_modify(RZ_NONNULL RzEmacsModeModifyOpts *opts, RZ_NONNULL RzLine *line) {
 	rz_return_val_if_fail(line && opts, false);
-	if (line->buffer.length < 1) {
-		return true;
-	}
-
-	RzCodePoints *cpbuffer = rz_vector_new(sizeof(RzCodePoint), NULL, NULL);
-	const ut8 *line_buf = (ut8 *)line->buffer.data;
-	const bool decoded = utf8_decode_buf(line_buf, line->buffer.length, cpbuffer);
-	if (!decoded || rz_vector_len(cpbuffer) < 1) {
-		goto cleanup_and_exit;
-	}
-
+	const RzLineBuffer *buffer = &line->buffer;
 	const size_t word_count = opts->word_count_provided ? opts->word_count : 1;
-	const size_t utf8_index = rz_utf8_strnlen(line_buf, line->buffer.index);
+	const size_t start = emacs_mode_find(buffer, buffer->index, true);
+	size_t end = start;
 
-	ssize_t start = 0, end = 0; ///< index of first/last unicode code point in the current word
-	start = emacs_mode_find_word_start(cpbuffer, utf8_index);
-	end = emacs_mode_find_word_end(cpbuffer, start);
-	for (size_t wi = 0; wi < word_count && start < end; ++wi) {
-		if (start == -1 || end == -1) {
-			goto cleanup_and_exit;
+	RzStrBuf out;
+	rz_strbuf_init(&out);
+	for (size_t i = 0; i < word_count; ++i) {
+		const size_t word = emacs_mode_find(buffer, end, true);
+		if (word >= buffer->length) {
+			break;
 		}
-		const bool failed = !emacs_mode_modify_one(opts->op, line, cpbuffer, start, end);
-		if (failed) {
-			goto cleanup_and_exit;
-		}
-		if (opts->move_cursor) {
-			line->buffer.index = emacs_mode_find_byte_index(cpbuffer, end);
-		}
-		start = emacs_mode_find_word_start(cpbuffer, end);
-		end = emacs_mode_find_word_end(cpbuffer, start);
+		rz_strbuf_append_n(&out, buffer->data + end, word - end);
+		end = emacs_mode_find(buffer, word, false);
+		emacs_mode_append_word(opts->op, &out, buffer, word, end);
 	}
-	rz_vector_free(cpbuffer);
-	return true;
-
-cleanup_and_exit:
-	rz_vector_free(cpbuffer);
-	return false;
+	bool ret = true;
+	if (end > start) {
+		ret = rz_line_replace_text(line, start, end, rz_strbuf_get(&out));
+		if (ret && opts->move_cursor) {
+			line->buffer.index = start + rz_strbuf_length(&out);
+		}
+	}
+	rz_strbuf_fini(&out);
+	return ret;
 }
 
 /**

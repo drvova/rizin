@@ -3,7 +3,6 @@
 /* dietline is a lightweight and portable library similar to GNU readline */
 
 #include <rz_cons.h>
-#include <rz_core.h>
 #include <string.h>
 #include <stdlib.h>
 #include "i/private.h"
@@ -192,7 +191,6 @@ static void line_do(RzLine *line, const bool is_redo) {
 		return;
 	}
 	do {
-		char *deleting_text = NULL;
 		int deleting_len = 0;
 		char *inserting_text = NULL;
 		int inserting_len = 0;
@@ -229,13 +227,11 @@ static void line_do(RzLine *line, const bool is_redo) {
 				inserting_len = e->deleted_len;
 			}
 			if (e->inserted_text) {
-				deleting_text = e->inserted_text;
 				deleting_len = e->inserted_len;
 			}
 		} else {
 			// When redoing, we insert inserted text, and delete deleted text.
 			if (e->deleted_text) {
-				deleting_text = e->deleted_text;
 				deleting_len = e->deleted_len;
 			}
 			if (e->inserted_text) {
@@ -245,34 +241,20 @@ static void line_do(RzLine *line, const bool is_redo) {
 		}
 
 		// action
-		if (deleting_text) {
-			// delete text
-			start = e->offset;
-			end = e->offset + deleting_len;
-			if (start < 0 || end > line->buffer.length) {
-				undo_reset(line);
-				break;
-			}
-			memmove(line->buffer.data + start, line->buffer.data + end, line->buffer.length - end);
-			line->buffer.length -= deleting_len;
-			line->buffer.data[line->buffer.length] = '\0';
-			line->buffer.index = start;
+		start = e->offset;
+		end = start + deleting_len;
+		if (end > line->buffer.length || line->buffer.length - deleting_len + inserting_len >= RZ_LINE_BUFSIZE) {
+			// the entry does not belong to this text
+			undo_reset(line);
+			break;
 		}
-		if (inserting_text) {
-			// insert text
-			start = e->offset;
-			end = e->offset + inserting_len;
-			if (start < 0 || start > line->buffer.length) {
-				undo_reset(line);
-				break;
-			}
-			memmove(line->buffer.data + end, line->buffer.data + start, line->buffer.length - start);
+		memmove(line->buffer.data + start + inserting_len, line->buffer.data + end, line->buffer.length - end);
+		if (inserting_len > 0) {
 			memcpy(line->buffer.data + start, inserting_text, inserting_len);
-			line->buffer.length += inserting_len;
-			line->buffer.data[line->buffer.length] = '\0';
-			line->buffer.index = end;
 		}
-
+		line->buffer.length += inserting_len - deleting_len;
+		line->buffer.data[line->buffer.length] = '\0';
+		line->buffer.index = start + inserting_len;
 	} while (is_continuous);
 	return;
 }
@@ -283,6 +265,60 @@ static void line_undo(RzLine *line) {
 
 static void line_redo(RzLine *line) {
 	line_do(line, true);
+}
+
+/**
+ * \brief Replace the bytes from \p start to \p end (excluded) of the buffer with \p text, and record this for undo.
+ *
+ * The cursor does not move.
+ *
+ * \param text The new text, NUL-terminated
+ * \return false if the result would not fit into the buffer, which does not change then
+ */
+RZ_IPI bool rz_line_replace_text(RZ_NONNULL RzLine *line, int start, int end, RZ_NONNULL const char *text) {
+	rz_return_val_if_fail(line && text && start >= 0 && start <= end && end <= line->buffer.length, false);
+	RzLineBuffer *buf = &line->buffer;
+	const size_t text_len = strlen(text);
+	const int rest_len = buf->length - (end - start);
+	if (text_len >= RZ_LINE_BUFSIZE - rest_len) {
+		return false;
+	}
+	undo_add_entry(line, start, rz_str_ndup(buf->data + start, end - start), rz_str_dup(text));
+	memmove(buf->data + start + text_len, buf->data + end, buf->length - end);
+	memcpy(buf->data + start, text, text_len);
+	buf->length = rest_len + (int)text_len;
+	buf->data[buf->length] = '\0';
+	return true;
+}
+
+/* Set the whole buffer, a longer text is truncated. The cursor moves to the end. */
+static void set_buffer_text(RzLine *line, const char *text) {
+	rz_str_ncpy(line->buffer.data, text, RZ_LINE_BUFSIZE);
+	line->buffer.index = line->buffer.length = strlen(line->buffer.data);
+}
+
+/* Size in bytes of the character at the cursor, at least 1. The cursor must not be at the end. */
+static int next_char_size(const RzLine *line) {
+	const int size = rz_str_utf8_charsize(line->buffer.data + line->buffer.index);
+	return RZ_MAX(size, 1);
+}
+
+/* Size in bytes of the character before the cursor, at least 1. The cursor must not be at the start. */
+static int prev_char_size(const RzLine *line) {
+	const int size = rz_str_utf8_charsize_prev(line->buffer.data + line->buffer.index, line->buffer.index);
+	return RZ_MAX(size, 1);
+}
+
+static inline bool is_utf8_continuation(char ch) {
+	return (ch & 0xc0) == 0x80;
+}
+
+/* Index of the first byte of the character which contains the byte at \p index */
+static int char_start(const RzLine *line, int index) {
+	while (index > 0 && is_utf8_continuation(line->buffer.data[index])) {
+		index--;
+	}
+	return index;
 }
 
 static inline bool is_word_break_char(char ch, bool mode) {
@@ -298,100 +334,56 @@ static inline bool is_word_break_char(char ch, bool mode) {
 	return false;
 }
 
-/* https://www.gnu.org/software/bash/manual/html_node/Commands-For-Killing.html */
-static void backward_kill_word(RzLine *line, BreakMode mode) {
-	int i, len;
-	if (line->buffer.index <= 0) {
+/* Move the text between \p start and \p end to the kill ring. The cursor moves to \p start. */
+static void kill_text(RzLine *line, int start, int end) {
+	if (start >= end) {
 		return;
 	}
-	for (i = line->buffer.index; i > 0 && is_word_break_char(line->buffer.data[i], mode); i--) {
-		/* Move the cursor index back until we hit a non-word-break-character */
-	}
-	for (; i > 0 && !is_word_break_char(line->buffer.data[i], mode); i--) {
-		/* Move the cursor index back until we hit a word-break-character */
-	}
-	if (i > 0) {
-		i++;
-	} else if (i < 0) {
-		i = 0;
-	}
-	if (line->buffer.index > line->buffer.length) {
-		line->buffer.length = line->buffer.index;
-	}
-	len = line->buffer.index - i;
 	free(line->clipboard);
-	line->clipboard = rz_str_ndup(line->buffer.data + i, len);
+	line->clipboard = rz_str_ndup(line->buffer.data + start, end - start);
 	rz_line_clipboard_push(line, line->clipboard);
-	memmove(line->buffer.data + i, line->buffer.data + line->buffer.index,
-		line->buffer.length - line->buffer.index + 1);
-	undo_add_entry(line, i, rz_str_ndup(line->clipboard, len), NULL);
-	line->buffer.length = strlen(line->buffer.data);
-	line->buffer.index = i;
+	rz_line_replace_text(line, start, end, "");
+	line->buffer.index = start;
+}
+
+/* https://www.gnu.org/software/bash/manual/html_node/Commands-For-Killing.html */
+static void backward_kill_word(RzLine *line, BreakMode mode) {
+	int i = line->buffer.index;
+	while (i > 0 && is_word_break_char(line->buffer.data[i - 1], mode)) {
+		i--;
+	}
+	while (i > 0 && !is_word_break_char(line->buffer.data[i - 1], mode)) {
+		i--;
+	}
+	kill_text(line, i, line->buffer.index);
 }
 
 static void kill_word(RzLine *line, BreakMode mode) {
-	int i, len;
-	for (i = line->buffer.index; i < line->buffer.length && is_word_break_char(line->buffer.data[i], mode); i++) {
-		/* Move the cursor index forward until we hit a non-word-break-character */
-	}
-	for (; i < line->buffer.length && !is_word_break_char(line->buffer.data[i], mode); i++) {
-		/* Move the cursor index forward until we hit a word-break-character */
-	}
-	len = i - line->buffer.index;
-	free(line->clipboard);
-	line->clipboard = rz_str_ndup(line->buffer.data + line->buffer.index, len);
-	rz_line_clipboard_push(line, line->clipboard);
-	memmove(line->buffer.data + line->buffer.index, line->buffer.data + i, line->buffer.length - i + 1);
-	undo_add_entry(line, line->buffer.index, rz_str_ndup(line->clipboard, len), NULL);
-	line->buffer.length -= len;
-}
-
-static void paste(RzLine *line, bool *enable_yank_pop) {
-	if (!line->clipboard) {
-		return;
-	}
-	char *cursor = line->buffer.data + line->buffer.index;
-	int dist = (line->buffer.data + line->buffer.length) - cursor;
-	int len = strlen(line->clipboard);
-	line->buffer.length += len;
-	memmove(cursor + len, cursor, dist);
-	memcpy(cursor, line->clipboard, len);
-	undo_add_entry(line, line->buffer.index, NULL, rz_str_ndup(line->clipboard, len));
-	line->buffer.index += len;
-	*enable_yank_pop = true;
-}
-
-static void unix_word_rubout(RzLine *line) {
-	int i, len;
-	if (line->buffer.index < 1) {
-		return;
-	}
-	for (i = line->buffer.index - 1; i > 0 && line->buffer.data[i] == ' '; i--) {
-		/* Move cursor backwards until we hit a non-space character or EOL */
-		/* This removes any trailing spaces from the input */
-	}
-	for (; i > 0 && line->buffer.data[i] != ' '; i--) {
-		/* Move cursor backwards until we hit a space character or EOL */
-		/* This deletes everything back to the previous space character */
-	}
-	if (i > 0) {
+	int i = line->buffer.index;
+	while (i < line->buffer.length && is_word_break_char(line->buffer.data[i], mode)) {
 		i++;
-	} else if (i < 0) {
-		i = 0;
 	}
-	if (line->buffer.index > line->buffer.length) {
-		line->buffer.length = line->buffer.index;
+	while (i < line->buffer.length && !is_word_break_char(line->buffer.data[i], mode)) {
+		i++;
 	}
-	len = line->buffer.index - i;
-	free(line->clipboard);
-	line->clipboard = rz_str_ndup(line->buffer.data + i, len);
-	rz_line_clipboard_push(line, line->clipboard);
-	undo_add_entry(line, i, rz_str_ndup(line->clipboard, len), NULL);
-	memmove(line->buffer.data + i,
-		line->buffer.data + line->buffer.index,
-		line->buffer.length - line->buffer.index + 1);
-	line->buffer.length = strlen(line->buffer.data);
-	line->buffer.index = i;
+	kill_text(line, line->buffer.index, i);
+}
+
+/* Kill the word around the cursor. Between words, kill the next one. */
+static void kill_inner_word(RzLine *line, BreakMode mode) {
+	kill_word(line, mode);
+	if (line->buffer.index > 0 && !is_word_break_char(line->buffer.data[line->buffer.index - 1], mode)) {
+		backward_kill_word(line, mode);
+	}
+}
+
+/* Insert the clipboard at the cursor. Returns false if there is none, or if it does not fit. */
+static bool paste(RzLine *line) {
+	if (!line->clipboard || !rz_line_replace_text(line, line->buffer.index, line->buffer.index, line->clipboard)) {
+		return false;
+	}
+	line->buffer.index += strlen(line->clipboard);
+	return true;
 }
 
 static int inithist(RzLine *line) {
@@ -555,7 +547,7 @@ RZ_API int rz_line_hist_cmd_down(RZ_NONNULL RzLine *line) {
 }
 
 RZ_API bool rz_line_hist_add(RZ_NONNULL RzLine *line, RZ_NONNULL const char *str) {
-	rz_return_val_if_fail(line && str, -1);
+	rz_return_val_if_fail(line && str, false);
 	if (RZ_STR_ISEMPTY(str)) {
 		return false;
 	}
@@ -642,7 +634,9 @@ RZ_API void rz_line_hist_free(RZ_NULLABLE RzLine *line) {
 	}
 	RZ_FREE(line->history.data);
 	RZ_FREE(line->history.match);
-	RZ_FREE(line->sdbshell_hist);
+	rz_list_free(line->sdbshell_hist);
+	line->sdbshell_hist = NULL;
+	line->sdbshell_hist_iter = NULL;
 	line->history.index = 0;
 }
 
@@ -654,7 +648,7 @@ RZ_API void rz_line_hist_free(RZ_NULLABLE RzLine *line) {
  * \return false(0) if it fails, true(!0) otherwise
  */
 RZ_API bool rz_line_hist_load(RZ_NONNULL RzLine *line, RZ_NONNULL const char *path) {
-	rz_return_val_if_fail(path, false);
+	rz_return_val_if_fail(line && path, false);
 
 	FILE *fd;
 	char buf[RZ_LINE_BUFSIZE];
@@ -673,7 +667,7 @@ RZ_API bool rz_line_hist_load(RZ_NONNULL RzLine *line, RZ_NONNULL const char *pa
  * \brief Save the history of commands executed until now to file \p path.
  *
  * \param path Path of the history file, where commands executed in the shell
- *             will be saved
+ *             will be saved. Its directory is created if necessary.
  * \return false(0) if it fails, true(!0) otherwise
  */
 RZ_API bool rz_line_hist_save(RZ_NONNULL RzLine *line, const char *path) {
@@ -683,19 +677,20 @@ RZ_API bool rz_line_hist_save(RZ_NONNULL RzLine *line, const char *path) {
 	if (RZ_STR_ISEMPTY(path)) {
 		return false;
 	}
-	char *p = (char *)rz_str_lastbut(path, RZ_SYS_DIR[0], NULL);
-	if (p) {
-		*p = 0;
-		if (!rz_sys_mkdirp(path)) {
+	const char *name = rz_str_lastbut(path, RZ_SYS_DIR[0], NULL);
+	if (name && name > path) {
+		char *dir = rz_str_ndup(path, name - path);
+		const bool has_dir = dir && rz_sys_mkdirp(dir);
+		free(dir);
+		if (!has_dir) {
 			RZ_LOG_ERROR("Could not save history into %s\n", path);
 			return false;
 		}
-		*p = RZ_SYS_DIR[0];
 	}
 	fd = rz_sys_fopen(path, "w");
 	if (fd != NULL) {
 		if (line->history.data) {
-			for (i = 0; i < line->history.index; i++) {
+			for (i = 0; i < line->history.top; i++) {
 				fputs(line->history.data[i], fd);
 				fputs("\n", fd);
 			}
@@ -814,7 +809,7 @@ static void selection_widget_down(RzLine *line, int steps) {
 
 static void selection_widget_erase(RzLine *line) {
 	RzSelWidget *sel_widget = line->sel_widget;
-	if (sel_widget) {
+	if (!sel_widget) {
 		return;
 	}
 	sel_widget->options_len = 0;
@@ -824,33 +819,25 @@ static void selection_widget_erase(RzLine *line) {
 	RzCons *cons = line->cons;
 	if (cons->event_resize && cons->event_data) {
 		cons->event_resize(cons->event_data);
-		RzCore *core = (RzCore *)(cons->user);
-		if (core) {
-			cons->cb_task_oneshot(line, NULL, &core->tasks);
-		}
 	}
 	printf("%s", RZ_CONS_CLEAR_FROM_CURSOR_TO_END);
 }
 
+/* Replace the arguments, or the whole text if there are none, with the selected option. */
 static void selection_widget_select(RzLine *line) {
-	RzSelWidget *sel_widget = line->sel_widget;
-	if (sel_widget && sel_widget->selection < sel_widget->options_len) {
-		char *sp = strchr(line->buffer.data, ' ');
-		if (sp) {
-			int delta = sp - line->buffer.data + 1;
-			line->buffer.length = RZ_MIN(delta + strlen(sel_widget->options[sel_widget->selection]), RZ_LINE_BUFSIZE - 1);
-			memcpy(line->buffer.data + delta, sel_widget->options[sel_widget->selection], strlen(sel_widget->options[sel_widget->selection]));
-			line->buffer.index = line->buffer.length;
-			return;
-		}
-		char *del_text = rz_str_dup(line->buffer.data);
-		line->buffer.length = RZ_MIN(strlen(sel_widget->options[sel_widget->selection]), RZ_LINE_BUFSIZE - 1);
-		memcpy(line->buffer.data, sel_widget->options[sel_widget->selection], line->buffer.length);
-		line->buffer.data[line->buffer.length] = '\0';
-		line->buffer.index = line->buffer.length;
-		undo_add_entry(line, 0, del_text, rz_str_dup(line->buffer.data));
-		selection_widget_erase(NULL);
+	const RzSelWidget *sel_widget = line->sel_widget;
+	if (!sel_widget || sel_widget->selection < 0 || sel_widget->selection >= sel_widget->options_len) {
+		return;
 	}
+	const char *space = strchr(line->buffer.data, ' ');
+	const int start = space ? space - line->buffer.data + 1 : 0;
+	char *option = rz_str_ndup(sel_widget->options[sel_widget->selection], RZ_LINE_BUFSIZE - 1 - start);
+	if (option) {
+		rz_line_replace_text(line, start, line->buffer.length, option);
+		line->buffer.index = line->buffer.length;
+		free(option);
+	}
+	selection_widget_erase(line);
 }
 
 static void selection_widget_update(RzLine *line) {
@@ -889,7 +876,7 @@ static bool is_valid_buffer_limits(RzLineBuffer *buf, size_t start, size_t end, 
 	if (end > buf->length || end + s_len >= RZ_LINE_BUFSIZE - 1) {
 		return false;
 	}
-	return true;
+	return buf->length - (end - start) + s_len < RZ_LINE_BUFSIZE;
 }
 
 static void replace_buffer_text(RzLine *line, RzLineBuffer *buf, size_t start, size_t end, const char *s) {
@@ -917,6 +904,14 @@ static void replace_buffer_text(RzLine *line, RzLineBuffer *buf, size_t start, s
 	buf->data[buf->length] = '\0';
 }
 
+/* Shorten a common prefix which ends inside of a character of \p str. */
+static size_t trim_common_len(const char *str, size_t len) {
+	while (len > 0 && is_utf8_continuation(str[len])) {
+		len--;
+	}
+	return len;
+}
+
 static char *get_max_common_pfx(RzPVector /*<char *>*/ *options) {
 	const char *ref = rz_pvector_at(options, 0);
 	size_t min_common_len = strlen(ref);
@@ -935,7 +930,7 @@ static char *get_max_common_pfx(RzPVector /*<char *>*/ *options) {
 			min_common_len = j;
 		}
 	}
-	return rz_str_ndup(ref, min_common_len);
+	return rz_str_ndup(ref, trim_common_len(ref, min_common_len));
 }
 
 static void print_options(RzLine *line, int argc, const char **argv) {
@@ -1040,30 +1035,31 @@ RZ_API void rz_line_autocomplete(RZ_NONNULL RzLine *line) {
 		const char *t = end_word != NULL ? end_word : line->buffer.data + line->buffer.index;
 		int largv0 = strlen(argv[0] ? argv[0] : "");
 		size_t len_t = strlen(t);
-		p[largv0] = '\0';
 
-		if ((p - line->buffer.data) + largv0 + 1 + len_t < plen) {
+		if (largv0 + 1 + len_t < plen) {
+			int tt = largv0;
 			if (len_t > 0) {
-				int tt = largv0;
 				if (*t != ' ') {
+					tt++;
+				}
+				memmove(p + tt, t, len_t + 1);
+				if (tt > largv0) {
+					p[largv0] = ' ';
+				}
+			} else {
+				if (largv0 < 1 || argv[0][largv0 - 1] != RZ_SYS_DIR[0]) {
 					p[tt++] = ' ';
 				}
-				memmove(p + tt, t, len_t);
+				p[tt] = '\0';
 			}
-			memcpy(p, argv[0], largv0);
-
-			if (p[largv0 - 1] != RZ_SYS_DIR[0]) {
-				p[largv0] = ' ';
-				if (!len_t) {
-					p[largv0 + 1] = '\0';
-				}
+			if (largv0 > 0) {
+				memcpy(p, argv[0], largv0);
 			}
 			line->buffer.length = strlen(line->buffer.data);
 			line->buffer.index = line->buffer.length;
 		}
 	} else if (argc > 0) {
 		if (*p) {
-			// TODO: avoid overflow
 			const char *t = line->buffer.data + line->buffer.index;
 			const char *root = argv[0];
 			int min_common_len = strlen(root);
@@ -1082,17 +1078,13 @@ RZ_API void rz_line_autocomplete(RZ_NONNULL RzLine *line) {
 				}
 				root = argv[i];
 			}
-			if (len_t > 0) {
-				int tt = min_common_len;
-				memmove(p + tt, t, len_t);
-				p[tt + len_t] = '\0';
+			min_common_len = trim_common_len(root, min_common_len);
+			if (min_common_len + len_t < plen) {
+				memmove(p + min_common_len, t, len_t + 1);
+				memmove(p, root, min_common_len);
+				line->buffer.length = strlen(line->buffer.data);
+				line->buffer.index = (p - line->buffer.data) + min_common_len;
 			}
-			memmove(p, root, min_common_len);
-			if (!len_t) {
-				p[min_common_len] = '\0';
-			}
-			line->buffer.length = strlen(line->buffer.data);
-			line->buffer.index = (p - line->buffer.data) + min_common_len;
 		}
 	}
 
@@ -1122,68 +1114,57 @@ RZ_API const char *rz_line_readline(RZ_NONNULL RzLine *line) {
 	return rz_line_readline_cb(line, NULL, NULL);
 }
 
-static inline void rotate_kill_ring(RzLine *line, bool *enable_yank_pop) {
-	if (!*enable_yank_pop) {
+/* Replace the text which was pasted before the cursor with the previous one of the kill ring. */
+static void rotate_kill_ring(RzLine *line) {
+	const char *pasted = rz_list_get_n(line->kill_ring, line->kill_ring_ptr);
+	const int len = pasted ? strlen(pasted) : 0;
+	const int start = line->buffer.index - len;
+	if (!pasted || start < 0 || memcmp(line->buffer.data + start, pasted, len)) {
 		return;
 	}
-	line->buffer.index -= strlen(rz_list_get_n(line->kill_ring, line->kill_ring_ptr));
-	undo_continuous_entries_begin(line);
-	undo_add_entry(line, line->buffer.index, rz_str_ndup(line->buffer.data + line->buffer.index, line->buffer.length - line->buffer.index), NULL);
-	line->buffer.data[line->buffer.index] = 0;
-	line->kill_ring_ptr -= 1;
-	if (line->kill_ring_ptr < 0) {
-		line->kill_ring_ptr = line->kill_ring->length - 1;
+	const int prev = line->kill_ring_ptr > 0 ? line->kill_ring_ptr - 1 : rz_list_length(line->kill_ring) - 1;
+	const char *text = rz_list_get_n(line->kill_ring, prev);
+	if (!rz_line_replace_text(line, start, line->buffer.index, text)) {
+		return;
 	}
+	line->buffer.index = start + strlen(text);
+	line->kill_ring_ptr = prev;
 	free(line->clipboard);
-	line->clipboard = rz_str_dup(rz_list_get_n(line->kill_ring, line->kill_ring_ptr));
-	paste(line, enable_yank_pop);
-	undo_continuous_entries_end(line);
+	line->clipboard = rz_str_dup(text);
 }
 
-static inline void __delete_next_char(RzLine *line) {
-	if (line->buffer.index < line->buffer.length) {
-		undo_add_entry(line, line->buffer.index, rz_str_ndup(line->buffer.data + line->buffer.index, 1), NULL);
-		int len = rz_str_utf8_charsize(line->buffer.data + line->buffer.index);
-		memmove(line->buffer.data + line->buffer.index,
-			line->buffer.data + line->buffer.index + len,
-			strlen(line->buffer.data + line->buffer.index + 1) + 1);
-		line->buffer.length -= len;
+static void __delete_next_char(RzLine *line) {
+	const int index = line->buffer.index;
+	if (index < line->buffer.length) {
+		rz_line_replace_text(line, index, index + next_char_size(line), "");
 	}
 }
 
-static inline void __delete_prev_char(RzLine *line) {
+static void __delete_prev_char(RzLine *line) {
+	const int index = line->buffer.index;
+	if (index > 0) {
+		const int start = index - prev_char_size(line);
+		rz_line_replace_text(line, start, index, "");
+		line->buffer.index = start;
+	}
+}
+
+static inline void __move_cursor_right(RzLine *line) {
+	if (line->buffer.index < line->buffer.length) {
+		line->buffer.index += next_char_size(line);
+	}
+}
+
+static inline void __move_cursor_left(RzLine *line) {
 	if (line->buffer.index > 0) {
-		undo_add_entry(line, line->buffer.index - 1, rz_str_ndup(line->buffer.data + line->buffer.index - 1, 1), NULL);
-	}
-	if (line->buffer.index < line->buffer.length) {
-		if (line->buffer.index > 0) {
-			size_t len = rz_str_utf8_charsize_prev(line->buffer.data + line->buffer.index, line->buffer.index);
-			line->buffer.index -= len;
-			memmove(line->buffer.data + line->buffer.index,
-				line->buffer.data + line->buffer.index + len,
-				strlen(line->buffer.data + line->buffer.index));
-			line->buffer.length -= len;
-		}
-	} else {
-		line->buffer.length -= rz_str_utf8_charsize_last(line->buffer.data);
-		line->buffer.index = line->buffer.length;
-		if (line->buffer.length < 0) {
-			line->buffer.length = 0;
-		}
-	}
-	line->buffer.data[line->buffer.length] = '\0';
-	if (line->buffer.index < 0) {
-		line->buffer.index = 0;
+		line->buffer.index -= prev_char_size(line);
 	}
 }
 
+/* The cursor moves to the last character which is left. */
 static inline void delete_till_end(RzLine *line) {
-	if (line->buffer.index < line->buffer.length) {
-		undo_add_entry(line, line->buffer.index, rz_str_dup(line->buffer.data + line->buffer.index), NULL);
-	}
-	line->buffer.data[line->buffer.index] = '\0';
-	line->buffer.length = line->buffer.index;
-	line->buffer.index = line->buffer.index > 0 ? line->buffer.index - 1 : 0;
+	rz_line_replace_text(line, line->buffer.index, line->buffer.length, "");
+	__move_cursor_left(line);
 }
 
 static void __print_prompt(RzLine *line) {
@@ -1219,42 +1200,31 @@ static void __print_prompt(RzLine *line) {
 	fflush(stdout);
 }
 
-static inline void __move_cursor_right(RzLine *line) {
-	line->buffer.index = line->buffer.index < line->buffer.length
-		? line->buffer.index + rz_str_utf8_charsize(line->buffer.data + line->buffer.index)
-		: line->buffer.length;
-}
-
-static inline void __move_cursor_left(RzLine *line) {
-	line->buffer.index = line->buffer.index
-		? line->buffer.index - rz_str_utf8_charsize_prev(line->buffer.data + line->buffer.index, line->buffer.index)
-		: 0;
+/* Move the cursor to the last character. */
+static inline void move_cursor_last(RzLine *line) {
+	line->buffer.index = char_start(line, RZ_MAX(line->buffer.length - 1, 0));
 }
 
 static inline void vi_cmd_b(RzLine *line) {
 	int i;
-	for (i = line->buffer.index - 2; i >= 0; i--) {
+	for (i = line->buffer.index - 2; i > 0; i--) {
 		if ((is_word_break_char(line->buffer.data[i], MINOR_BREAK) && !is_word_break_char(line->buffer.data[i], MAJOR_BREAK)) || (is_word_break_char(line->buffer.data[i - 1], MINOR_BREAK) && !is_word_break_char(line->buffer.data[i], MINOR_BREAK))) {
 			line->buffer.index = i;
-			break;
+			return;
 		}
 	}
-	if (i < 0) {
-		line->buffer.index = 0;
-	}
+	line->buffer.index = 0;
 }
 
 static inline void vi_cmd_B(RzLine *line) {
 	int i;
-	for (i = line->buffer.index - 2; i >= 0; i--) {
+	for (i = line->buffer.index - 2; i > 0; i--) {
 		if ((!is_word_break_char(line->buffer.data[i], MAJOR_BREAK) && is_word_break_char(line->buffer.data[i - 1], MAJOR_BREAK))) {
 			line->buffer.index = i;
-			break;
+			return;
 		}
 	}
-	if (i < 0) {
-		line->buffer.index = 0;
-	}
+	line->buffer.index = 0;
 }
 
 static inline void vi_cmd_W(RzLine *line) {
@@ -1262,12 +1232,10 @@ static inline void vi_cmd_W(RzLine *line) {
 	for (i = line->buffer.index + 1; i < line->buffer.length; i++) {
 		if ((!is_word_break_char(line->buffer.data[i], MAJOR_BREAK) && is_word_break_char(line->buffer.data[i - 1], MAJOR_BREAK))) {
 			line->buffer.index = i;
-			break;
+			return;
 		}
 	}
-	if (i >= line->buffer.length) {
-		line->buffer.index = line->buffer.length - 1;
-	}
+	move_cursor_last(line);
 }
 
 static inline void vi_cmd_w(RzLine *line) {
@@ -1275,38 +1243,34 @@ static inline void vi_cmd_w(RzLine *line) {
 	for (i = line->buffer.index + 1; i < line->buffer.length; i++) {
 		if ((!is_word_break_char(line->buffer.data[i], MINOR_BREAK) && is_word_break_char(line->buffer.data[i - 1], MINOR_BREAK)) || (is_word_break_char(line->buffer.data[i], MINOR_BREAK) && !is_word_break_char(line->buffer.data[i], MAJOR_BREAK))) {
 			line->buffer.index = i;
-			break;
+			return;
 		}
 	}
-	if (i >= line->buffer.length) {
-		line->buffer.index = line->buffer.length - 1;
-	}
+	move_cursor_last(line);
 }
 
 static inline void vi_cmd_E(RzLine *line) {
 	int i;
-	for (i = line->buffer.index + 1; i < line->buffer.length; i++) {
+	__move_cursor_right(line);
+	for (i = line->buffer.index; i < line->buffer.length; i++) {
 		if ((!is_word_break_char(line->buffer.data[i], MAJOR_BREAK) && is_word_break_char(line->buffer.data[i + 1], MAJOR_BREAK))) {
-			line->buffer.index = i;
-			break;
+			line->buffer.index = char_start(line, i);
+			return;
 		}
 	}
-	if (i >= line->buffer.length) {
-		line->buffer.index = line->buffer.length - 1;
-	}
+	move_cursor_last(line);
 }
 
 static inline void vi_cmd_e(RzLine *line) {
 	int i;
-	for (i = line->buffer.index + 1; i < line->buffer.length; i++) {
+	__move_cursor_right(line);
+	for (i = line->buffer.index; i < line->buffer.length; i++) {
 		if ((!is_word_break_char(line->buffer.data[i], MINOR_BREAK) && is_word_break_char(line->buffer.data[i + 1], MINOR_BREAK)) || (is_word_break_char(line->buffer.data[i], MINOR_BREAK) && !is_word_break_char(line->buffer.data[i], MAJOR_BREAK))) {
-			line->buffer.index = i;
-			break;
+			line->buffer.index = char_start(line, i);
+			return;
 		}
 	}
-	if (i >= line->buffer.length) {
-		line->buffer.index = line->buffer.length - 1;
-	}
+	move_cursor_last(line);
 }
 
 static void __update_prompt_color(RzLine *line) {
@@ -1334,11 +1298,17 @@ static void __update_prompt_color(RzLine *line) {
 	free(prompt);
 }
 
-static void __vi_mode(RzLine *line, bool *enable_yank_pop) {
-	char ch;
+typedef enum {
+	VI_MODE_DONE, ///< Continue in insert mode
+	VI_MODE_ABORT, ///< The input was cancelled with ^C
+	VI_MODE_EOF ///< There is no more input
+} ViModeResult;
+
+/* Run commands of the vi mode until one of them starts the insert mode. For the HUD, run only one. */
+static ViModeResult __vi_mode(RzLine *line) {
+	int ch;
 	line->vi_mode = CONTROL_MODE;
 	__update_prompt_color(line);
-	const char *gcomp_line = "";
 	for (;;) {
 		int rep = 0;
 		if (line->echo) {
@@ -1355,11 +1325,14 @@ static void __vi_mode(RzLine *line, bool *enable_yank_pop) {
 			if (ch == '0' && rep == 0) { // to handle the command 0
 				break;
 			}
-			int tmp = ch - '0';
-			rep = (rep * 10) + tmp;
+			// no command changes anything if it is repeated more often
+			rep = RZ_MIN(rep * 10 + (ch - '0'), RZ_LINE_BUFSIZE);
 			ch = rz_cons_readchar(line->cons);
 		}
 		rep = rep > 0 ? rep : 1;
+		if (ch == -1) {
+			return VI_MODE_EOF;
+		}
 
 		switch (ch) {
 		case 3:
@@ -1372,14 +1345,20 @@ static void __vi_mode(RzLine *line, bool *enable_yank_pop) {
 			}
 			line->buffer.index = line->buffer.length = 0;
 			*line->buffer.data = '\0';
-			line->gcomp = 0;
-			return;
+			return VI_MODE_ABORT;
 		case 'D':
 			delete_till_end(line);
 			break;
 		case 'r': {
-			char c = rz_cons_readchar(line->cons);
-			line->buffer.data[line->buffer.index] = c;
+			char c[5];
+			const int len = rz_line_readchar_utf8(line, (ut8 *)c, sizeof(c) - 1);
+			if (len < 1) {
+				return VI_MODE_EOF;
+			}
+			c[len] = '\0';
+			if (*c && line->buffer.index < line->buffer.length) {
+				rz_line_replace_text(line, line->buffer.index, line->buffer.index + next_char_size(line), c);
+			}
 		} break;
 		case 'x':
 			while (rep--) {
@@ -1390,17 +1369,15 @@ static void __vi_mode(RzLine *line, bool *enable_yank_pop) {
 			line->vi_mode = INSERT_MODE; // goto insert mode
 			/* fall through */
 		case 'd': {
-			char c = rz_cons_readchar(line->cons);
+			const int c = rz_cons_readchar(line->cons);
+			const int t = c == 'i' ? rz_cons_readchar(line->cons) : 0;
 			while (rep--) {
 				switch (c) {
 				case 'i': {
-					char t = rz_cons_readchar(line->cons);
 					if (t == 'w') { // diw
-						kill_word(line, MINOR_BREAK);
-						backward_kill_word(line, MINOR_BREAK);
+						kill_inner_word(line, MINOR_BREAK);
 					} else if (t == 'W') { // diW
-						kill_word(line, MAJOR_BREAK);
-						backward_kill_word(line, MINOR_BREAK);
+						kill_inner_word(line, MAJOR_BREAK);
 					}
 					if (line->hud) {
 						line->hud->vi = false;
@@ -1429,46 +1406,31 @@ static void __vi_mode(RzLine *line, bool *enable_yank_pop) {
 					break;
 				case '^':
 				case '0':
-					strncpy(line->buffer.data, line->buffer.data + line->buffer.index, line->buffer.length);
-					line->buffer.length -= line->buffer.index;
+					rz_line_replace_text(line, 0, line->buffer.index, "");
 					line->buffer.index = 0;
 					break;
 				}
-				__print_prompt(line);
+				if (line->echo) {
+					__print_prompt(line);
+				}
 			}
 		} break;
 		case 'I':
-			if (line->hud) {
-				line->hud->vi = false;
-			}
 			line->vi_mode = INSERT_MODE;
 			/* fall through */
 		case '^':
 		case '0':
-			if (line->gcomp) {
-				strcpy(line->buffer.data, gcomp_line);
-				line->buffer.length = strlen(line->buffer.data);
-				line->buffer.index = 0;
-				line->gcomp = 0;
-			}
 			line->buffer.index = 0;
 			break;
 		case 'A':
 			line->vi_mode = INSERT_MODE;
 			/* fall through */
 		case '$':
-			if (line->gcomp) {
-				strcpy(line->buffer.data, gcomp_line);
-				line->buffer.index = strlen(line->buffer.data);
-				line->buffer.length = line->buffer.index;
-				line->gcomp = 0;
-			} else {
-				line->buffer.index = line->buffer.length;
-			}
+			line->buffer.index = line->buffer.length;
 			break;
 		case 'p':
 			while (rep--) {
-				paste(line, enable_yank_pop);
+				paste(line);
 			}
 			break;
 		case 'a':
@@ -1476,9 +1438,6 @@ static void __vi_mode(RzLine *line, bool *enable_yank_pop) {
 			/* fall through */
 		case 'i':
 			line->vi_mode = INSERT_MODE;
-			if (line->hud) {
-				line->hud->vi = false;
-			}
 			break;
 		case 'h':
 			while (rep--) {
@@ -1541,10 +1500,58 @@ static void __vi_mode(RzLine *line, bool *enable_yank_pop) {
 			break;
 		}
 		if (line->hud) {
-			return;
+			if (line->vi_mode == INSERT_MODE) {
+				line->hud->vi = false;
+			}
+			return VI_MODE_DONE;
 		}
 	}
+	return VI_MODE_DONE;
 }
+
+/* Returns the entry of the history which the search has reached, or an empty string if none matches. */
+static const char *search_history(RzLine *line, bool is_reverse) {
+	const char *found = rz_line_nullstr;
+	if (!line->history.data) {
+		return found;
+	}
+	int counter = 0;
+	for (int i = line->history.size - 1; i >= 0; i--) {
+		const char *entry = line->history.data[i];
+		if (!entry || !strstr(entry, line->buffer.data)) {
+			continue;
+		}
+		found = entry;
+		if (++counter > line->gcomp_idx) {
+			return found;
+		}
+	}
+	// stay at the oldest match
+	if (is_reverse && line->gcomp_idx > 0) {
+		line->gcomp_idx--;
+	}
+	return found;
+}
+
+/* Restore the state from before the input. */
+static void readline_fini(RzLine *line) {
+	undo_reset(line);
+	rz_interrupt_break_pop(line->cons->intr);
+	rz_cons_set_raw(line->cons, 0);
+	RZ_FREE(line->sel_widget);
+}
+
+static const char *readline_eof(RzLine *line) {
+	readline_fini(line);
+	return NULL;
+}
+
+/**
+ * \brief Read a line with the line editor.
+ *
+ * \param cb Called with \p user and the text before each key is read, or NULL. If it returns 0, the text is cleared.
+ * \return The text, valid until the next call. Or NULL if there is no more input, or on ^D without any text.
+ */
 
 RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallback cb, void *user) {
 	rz_return_val_if_fail(line, NULL);
@@ -1553,7 +1560,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 	char buf[10];
 	int utflen;
 	int ch = 0, key, i = 0; /* grep completion */
-	char *tmp_ed_cmd, prev = 0;
+	char prev = 0;
 	int prev_buflen = -1;
 	bool enable_yank_pop = false;
 	bool gcomp_is_rev = true;
@@ -1565,21 +1572,16 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 	if (!line->hud || (line->hud && !line->hud->activate)) {
 		line->buffer.index = line->buffer.length = 0;
 		line->buffer.data[0] = '\0';
+		line->gcomp = line->gcomp_idx = 0;
+		undo_reset(line);
 		if (line->hud) {
 			line->hud->activate = true;
 		}
 	}
 	int mouse_status = cons->mouse;
 	RzInterrupt *intr = cons->intr;
-	if (line->hud && line->hud->vi) {
-		__vi_mode(NULL, &enable_yank_pop);
-		goto _end;
-	}
 	if (line->contents) {
-		memmove(line->buffer.data, line->contents,
-			RZ_MIN(strlen(line->contents) + 1, RZ_LINE_BUFSIZE - 1));
-		line->buffer.data[RZ_LINE_BUFSIZE - 1] = '\0';
-		line->buffer.index = line->buffer.length = strlen(line->contents);
+		set_buffer_text(line, line->contents);
 	}
 	if (line->disable) {
 		if (!fgets(line->buffer.data, RZ_LINE_BUFSIZE, stdin)) {
@@ -1595,6 +1597,12 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 		__print_prompt(line);
 	}
 	rz_interrupt_break_push(intr, NULL, NULL);
+	if (line->hud && line->hud->vi) {
+		if (__vi_mode(line) == VI_MODE_EOF) {
+			return readline_eof(line);
+		}
+		goto _end;
+	}
 	for (;;) {
 		line->yank_flag = false;
 		if (rz_interrupt_is_breaked(intr)) {
@@ -1605,13 +1613,13 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			int cbret = cb(user, line->buffer.data);
 			if (cbret == 0) {
 				line->buffer.data[0] = 0;
-				line->buffer.length = 0;
+				line->buffer.index = line->buffer.length = 0;
+				undo_reset(line);
 			}
 		}
 		utflen = rz_line_readchar_utf8(line, (ut8 *)buf, sizeof(buf));
 		if (utflen < 1) {
-			rz_interrupt_break_pop(intr);
-			return NULL;
+			return readline_eof(line);
 		}
 		buf[utflen] = 0;
 		bool o_do_setup_match = line->history.do_setup_match;
@@ -1626,9 +1634,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			break;
 		case 1: // ^A
 			if (line->gcomp) {
-				strcpy(line->buffer.data, gcomp_line);
-				line->buffer.length = strlen(line->buffer.data);
-				line->buffer.index = 0;
+				set_buffer_text(line, gcomp_line);
 				line->gcomp = 0;
 			}
 			line->buffer.index = 0;
@@ -1638,26 +1644,14 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			break;
 		case 5: // ^E
 			if (line->gcomp) {
-				strcpy(line->buffer.data, gcomp_line);
-				line->buffer.index = strlen(line->buffer.data);
-				line->buffer.length = line->buffer.index;
+				set_buffer_text(line, gcomp_line);
 				line->gcomp = 0;
-			} else if (prev == 24) { // ^X = 0x18
-				line->buffer.data[line->buffer.length] = 0; // probably unnecessary
-				tmp_ed_cmd = line->cb_editor(line->user, line->buffer.data);
-				if (tmp_ed_cmd) {
-					/* copied from yank (case 25) */
-					line->buffer.length = strlen(tmp_ed_cmd);
-					if (line->buffer.length < RZ_LINE_BUFSIZE) {
-						line->buffer.index = line->buffer.length;
-						strncpy(line->buffer.data, tmp_ed_cmd, RZ_LINE_BUFSIZE - 1);
-						line->buffer.data[RZ_LINE_BUFSIZE - 1] = '\0';
-						undo_add_entry(line, 0, NULL, rz_str_dup(tmp_ed_cmd));
-					} else {
-						line->buffer.length -= strlen(tmp_ed_cmd);
-					}
-					free(tmp_ed_cmd);
+			} else if (prev == 24 && line->cb_editor) { // ^X = 0x18
+				char *edited = line->cb_editor(line->user, line->buffer.data);
+				if (edited && rz_line_replace_text(line, 0, line->buffer.length, edited)) {
+					line->buffer.index = line->buffer.length;
 				}
+				free(edited);
 			} else {
 				line->buffer.index = line->buffer.length;
 			}
@@ -1680,13 +1674,9 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 					__print_prompt(line);
 					printf("\n");
 				}
-				rz_cons_set_raw(line->cons, false);
-				rz_interrupt_break_pop(intr);
-				return NULL;
+				return readline_eof(line);
 			}
-			if (line->buffer.index < line->buffer.length) {
-				__delete_next_char(line);
-			}
+			__delete_next_char(line);
 			break;
 		case 7: // ^G
 			line->gcomp = 0;
@@ -1696,11 +1686,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			goto _end;
 			break;
 		case 11: // ^K
-			if (line->buffer.index != line->buffer.length) {
-				undo_add_entry(line, line->buffer.index, rz_str_dup(line->buffer.data + line->buffer.index), NULL);
-			}
-			line->buffer.data[line->buffer.index] = '\0';
-			line->buffer.length = line->buffer.index;
+			rz_line_replace_text(line, line->buffer.index, line->buffer.length, "");
 			break;
 		case 6: // ^f // emacs right
 			__move_cursor_right(line);
@@ -1712,6 +1698,9 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			fflush(stdout);
 			break;
 		case 18: // ^R -- reverse-search
+			if (line->hud) {
+				break;
+			}
 			if (line->gcomp) {
 				line->gcomp_idx++;
 			}
@@ -1729,15 +1718,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			}
 			break;
 		case 21: // ^U - cut
-			free(line->clipboard);
-			line->clipboard = rz_str_dup(line->buffer.data);
-			rz_line_clipboard_push(line, line->clipboard);
-			if (line->buffer.length) {
-				undo_add_entry(line, 0, rz_str_dup(line->clipboard), NULL);
-			}
-			line->buffer.data[0] = '\0';
-			line->buffer.length = 0;
-			line->buffer.index = 0;
+			kill_text(line, 0, line->buffer.length);
 			break;
 #if __WINDOWS__
 		case 22: // ^V - Paste from windows clipboard
@@ -1772,22 +1753,19 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 		} break;
 #endif
 		case 23: // ^W ^w unix-word-rubout
-			unix_word_rubout(line);
+			backward_kill_word(line, MAJOR_BREAK);
 			break;
 		case 24: // ^X
-			if (line->buffer.index > 0) {
-				undo_add_entry(line, 0, rz_str_ndup(line->buffer.data, line->buffer.index), NULL);
-				strncpy(line->buffer.data, line->buffer.data + line->buffer.index, line->buffer.length);
-				line->buffer.length -= line->buffer.index;
-				line->buffer.index = 0;
-			}
+			rz_line_replace_text(line, 0, line->buffer.index, "");
+			line->buffer.index = 0;
 			break;
 		case 25: // ^Y - paste
-			paste(line, &enable_yank_pop);
-			line->yank_flag = true;
+			line->yank_flag = paste(line);
 			break;
 		case 29: // ^^ - rotate kill ring
-			rotate_kill_ring(line, &enable_yank_pop);
+			if (enable_yank_pop) {
+				rotate_kill_ring(line);
+			}
 			line->yank_flag = enable_yank_pop;
 			break;
 		case 20: // ^t Kill from point to the end of the current word,
@@ -1836,20 +1814,30 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			}
 			break;
 		case 27: // esc-5b-41-00-00 alt/meta key
-			buf[0] = rz_cons_readchar_timeout(line->cons, 50);
-			switch ((signed char)buf[0]) {
+			key = rz_cons_readchar_timeout(line->cons, 50);
+			buf[0] = key;
+			switch (key) {
 			case 127: // alt+bkspace
 				backward_kill_word(line, MINOR_BREAK);
 				break;
 			case -1: // escape key, goto vi mode
+				selection_widget_erase(line);
 				if (line->enable_vi_mode) {
 					if (line->hud) {
 						line->hud->vi = true;
 					}
-					__vi_mode(line, &enable_yank_pop);
-				};
-				if (line->sel_widget) {
-					selection_widget_erase(line);
+					if (line->gcomp) {
+						set_buffer_text(line, gcomp_line);
+						line->gcomp = 0;
+					}
+					const ViModeResult result = __vi_mode(line);
+					if (result == VI_MODE_EOF) {
+						return readline_eof(line);
+					}
+					if (result == VI_MODE_ABORT) {
+						goto _end;
+					}
+					break;
 				}
 				line->buffer.index = line->buffer.length = line->gcomp = 0;
 				*line->buffer.data = '\0';
@@ -1938,12 +1926,14 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 				}
 				break;
 			default:
-				buf[1] = rz_cons_readchar_timeout(line->cons, 50);
-				if (buf[1] == -1) { // alt+e
-					rz_interrupt_break_pop(intr);
-					__print_prompt(line);
+				key = rz_cons_readchar_timeout(line->cons, 50);
+				if (key == -1) { // alt+e
+					if (line->echo) {
+						__print_prompt(line);
+					}
 					continue;
 				}
+				buf[1] = key;
 				if (buf[0] == 'O' && strchr("ABCDFH", buf[1]) != NULL) { // O
 					buf[0] = '['; // 0x5b
 				}
@@ -1951,14 +1941,12 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 					switch (buf[1]) {
 					case '3': // supr
 						__delete_next_char(line);
-						buf[1] = rz_cons_readchar(line->cons);
-						if (buf[1] == -1) {
-							rz_interrupt_break_pop(intr);
-							return NULL;
+						if (rz_cons_readchar(line->cons) == -1) {
+							return readline_eof(line);
 						}
 						break;
 					case '5': // pag up
-						buf[1] = rz_cons_readchar(line->cons);
+						(void)rz_cons_readchar(line->cons);
 						if (line->hud) {
 							rz_cons_get_size(line->cons, &rows);
 							line->hud->top_entry_n -= (rows - 1);
@@ -1972,7 +1960,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 						}
 						break;
 					case '6': // pag down
-						buf[1] = rz_cons_readchar(line->cons);
+						(void)rz_cons_readchar(line->cons);
 						if (line->hud) {
 							rz_cons_get_size(line->cons, &rows);
 							line->hud->top_entry_n += (rows - 1);
@@ -1989,16 +1977,17 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 						key = rz_cons_readchar(line->cons);
 						cons->mouse_event = MOUSE_DEFAULT;
 						if (key == '6') { // up
-							if (line->hud && line->hud->top_entry_n + 1 < line->hud->current_entry_n) {
+							if (line->hud && line->hud->top_entry_n > 0) {
 								line->hud->top_entry_n--;
 							}
 						} else if (key == '7') { // down
-							if (line->hud && line->hud->top_entry_n >= 0) {
+							if (line->hud && line->hud->top_entry_n + 1 < line->hud->current_entry_n) {
 								line->hud->top_entry_n++;
 							}
 						}
-						while (rz_cons_readchar(line->cons) != 'M') {
-						}
+						do {
+							key = rz_cons_readchar(line->cons);
+						} while (key != 'M' && key != -1);
 						break;
 					/* arrows */
 					case 'A': // up arrow
@@ -2015,8 +2004,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 							undo_reset(line);
 							line->history.do_setup_match = o_do_setup_match;
 							if (rz_line_hist_up(line) == -1) {
-								rz_interrupt_break_pop(intr);
-								return NULL;
+								return readline_eof(line);
 							}
 						}
 						break;
@@ -2036,8 +2024,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 							undo_reset(line);
 							line->history.do_setup_match = o_do_setup_match;
 							if (rz_line_hist_down(line) == -1) {
-								rz_interrupt_break_pop(intr);
-								return NULL;
+								return readline_eof(line);
 							}
 						}
 						break;
@@ -2066,7 +2053,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 							// previous word
 							for (i = line->buffer.index; i > 0; i--) {
 								if (line->buffer.data[i] == ' ') {
-									line->buffer.index = i - 1;
+									line->buffer.index = char_start(line, i - 1);
 									break;
 								}
 							}
@@ -2161,9 +2148,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 				break;
 			}
 			if (line->gcomp && line->buffer.length > 0) {
-				strncpy(line->buffer.data, gcomp_line, RZ_LINE_BUFSIZE - 1);
-				line->buffer.data[RZ_LINE_BUFSIZE - 1] = '\0';
-				line->buffer.length = strlen(gcomp_line);
+				set_buffer_text(line, gcomp_line);
 			}
 			line->gcomp_idx = 0;
 			line->gcomp = 0;
@@ -2172,34 +2157,19 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			if (line->gcomp) {
 				line->gcomp++;
 			}
-			{
-				int size = utflen;
-				if (line->buffer.length + size >= RZ_LINE_BUFSIZE) {
-					break;
-				}
+			if (line->buffer.length + utflen >= RZ_LINE_BUFSIZE) {
+				break;
 			}
 			if (line->buffer.index < line->buffer.length) {
-				if ((line->buffer.length + utflen) < sizeof(line->buffer.data)) {
-					line->buffer.length += utflen;
-					for (i = line->buffer.length; i > line->buffer.index; i--) {
-						line->buffer.data[i] = line->buffer.data[i - utflen];
-					}
-					memcpy(line->buffer.data + line->buffer.index, buf, utflen);
+				rz_line_replace_text(line, line->buffer.index, line->buffer.index, buf);
+			} else {
+				memcpy(line->buffer.data + line->buffer.length, buf, utflen + 1);
+				line->buffer.length += utflen;
+				if (!undo_concat_entry(line, buf, utflen)) {
 					undo_add_entry(line, line->buffer.index, NULL, rz_str_ndup(buf, utflen));
 				}
-			} else {
-				if ((line->buffer.length + utflen) < sizeof(line->buffer.data)) {
-					memcpy(line->buffer.data + line->buffer.length, buf, utflen);
-					line->buffer.length += utflen;
-					if (!undo_concat_entry(line, buf, utflen)) {
-						undo_add_entry(line, line->buffer.index, NULL, rz_str_ndup(buf, utflen));
-					}
-				}
-				line->buffer.data[line->buffer.length] = '\0';
 			}
-			if ((line->buffer.index + utflen) <= line->buffer.length) {
-				line->buffer.index += utflen;
-			}
+			line->buffer.index += utflen;
 			break;
 		}
 		if (line->sel_widget && line->buffer.length != prev_buflen) {
@@ -2208,28 +2178,11 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 			rz_cons_flush(line->cons);
 		}
 		prev = buf[0];
+		if (line->gcomp) {
+			gcomp_line = search_history(line, gcomp_is_rev);
+		}
 		if (line->echo) {
 			if (line->gcomp) {
-				gcomp_line = "";
-				int counter = 0;
-				if (line->history.data != NULL) {
-					for (i = line->history.size - 1; i >= 0; i--) {
-						if (!line->history.data[i]) {
-							continue;
-						}
-						if (strstr(line->history.data[i], line->buffer.data)) {
-							gcomp_line = line->history.data[i];
-							if (++counter > line->gcomp_idx) {
-								break;
-							}
-						}
-						if (i == 0) {
-							if (gcomp_is_rev) {
-								line->gcomp_idx--;
-							}
-						}
-					}
-				}
 				const char *prompt = gcomp_is_rev ? "reverse-i-search" : "forward-i-search";
 				printf("\r (%s (%s)): %s\r", prompt, line->buffer.data, gcomp_line);
 			} else {
@@ -2243,16 +2196,12 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 		}
 	}
 _end:
-	undo_reset(line);
-	rz_interrupt_break_pop(intr);
-	rz_cons_set_raw(line->cons, 0);
+	readline_fini(line);
 	rz_cons_enable_mouse(line->cons, mouse_status);
 	if (line->echo) {
 		printf("\r%s%s\n", line->prompt, line->buffer.data);
 		fflush(stdout);
 	}
-
-	RZ_FREE(line->sel_widget);
 
 	// should be here or not?
 	if (!memcmp(line->buffer.data, "!history", 8)) {
