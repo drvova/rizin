@@ -293,6 +293,30 @@ static st64 fixed_seek(RzBuffer *b, st64 addr, int whence) {
 	return 0;
 }
 
+typedef struct {
+	size_t pos;
+	size_t len;
+} ShortReads;
+
+static bool short_init(RzBuffer *b, const void *user) {
+	b->priv = (void *)user;
+	return true;
+}
+
+static st64 short_read(RzBuffer *b, ut8 *buf, ut64 len) {
+	ShortReads *reads = b->priv;
+	size_t count = RZ_MIN(RZ_MIN(len, 7), reads->len - reads->pos);
+	memset(buf, 'a', count);
+	reads->pos += count;
+	return count;
+}
+
+static st64 short_seek(RzBuffer *b, st64 addr, int whence) {
+	ShortReads *reads = b->priv;
+	reads->pos = RZ_MIN(addr, reads->len);
+	return reads->pos;
+}
+
 static bool any_resize(RzBuffer *b, ut64 size) {
 	return true;
 }
@@ -315,6 +339,21 @@ bool test_rz_deflate_buf_io_errors(void) {
 	mu_assert_false(rz_inflate_buf(src, dst, 1 << 13, NULL), "inflate to a failing buffer");
 	rz_buf_free(src);
 	rz_buf_free(dst);
+	mu_end;
+}
+
+bool test_rz_deflate_buf_short_reads(void) {
+	const RzBufferMethods methods = { .init = short_init, .read = short_read, .seek = short_seek };
+	ShortReads reads = { .len = 100 };
+	RzBuffer *src = rz_buf_new_with_methods(&methods, &reads, RZ_BUFFER_CUSTOM);
+	RzBuffer *deflated = rz_buf_new_empty(0);
+	RzBuffer *inflated = rz_buf_new_empty(0);
+	mu_assert_true(rz_deflate_buf(src, deflated, 64, NULL), "deflate");
+	mu_assert_true(rz_inflate_buf(deflated, inflated, 64, NULL), "inflate");
+	mu_assert_eq(rz_buf_size(inflated), 100, "short reads do not end the input");
+	rz_buf_free(src);
+	rz_buf_free(deflated);
+	rz_buf_free(inflated);
 	mu_end;
 }
 
@@ -363,6 +402,7 @@ int all_tests() {
 	mu_run_test(test_rz_inflate_geometric_growth);
 	mu_run_test(test_rz_deflate_buf_blocks);
 	mu_run_test(test_rz_deflate_buf_io_errors);
+	mu_run_test(test_rz_deflate_buf_short_reads);
 	mu_run_test(test_rz_file_deflate_large);
 
 	return tests_passed != tests_run;

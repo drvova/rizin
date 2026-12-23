@@ -258,7 +258,8 @@ RZ_API bool rz_deflatew_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 		src_cursor += src_readlen;
 		stream.avail_in = src_readlen;
 		stream.next_in = (Bytef *)src_tmpbuf;
-		if (src_readlen < block_size) {
+		// a shorter read is not always the last one
+		if (!src_readlen) {
 			flush = Z_FINISH;
 		}
 
