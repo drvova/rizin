@@ -318,15 +318,24 @@ static bool test_rz_annotated_code_line_offsets_next_line(void) {
 
 // The Odin version relies on this layout, see librz/util/odin/annotated_code.odin.
 static bool test_rz_annotated_code_layout(void) {
+	// ut64 is only aligned to 4 bytes on some 32 bit platforms.
+	struct aligned_ut64 {
+		char c;
+		ut64 n;
+	};
+	const size_t align = rz_offsetof(struct aligned_ut64, n);
+	const size_t data = RZ_ROUND(2 * sizeof(size_t) + sizeof(int), align);
+	const size_t name_size = RZ_ROUND(sizeof(void *), align);
+	const size_t offset = data + name_size;
 	mu_assert_eq(rz_offsetof(RzCodeAnnotation, start), 0, "start");
 	mu_assert_eq(rz_offsetof(RzCodeAnnotation, end), sizeof(size_t), "end");
 	mu_assert_eq(rz_offsetof(RzCodeAnnotation, type), 2 * sizeof(size_t), "type");
-	mu_assert_eq(rz_offsetof(RzCodeAnnotation, offset.offset), 2 * sizeof(size_t) + 8, "offset");
-	mu_assert_eq(rz_offsetof(RzCodeAnnotation, syntax_highlight.type), 2 * sizeof(size_t) + 8, "syntax_highlight.type");
-	mu_assert_eq(rz_offsetof(RzCodeAnnotation, reference.name), 2 * sizeof(size_t) + 8, "reference.name");
-	mu_assert_eq(rz_offsetof(RzCodeAnnotation, reference.offset), 2 * sizeof(size_t) + 16, "reference.offset");
-	mu_assert_eq(rz_offsetof(RzCodeAnnotation, variable.name), 2 * sizeof(size_t) + 8, "variable.name");
-	mu_assert_eq(sizeof(RzCodeAnnotation), 2 * sizeof(size_t) + 24, "RzCodeAnnotation");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, offset.offset), data, "offset");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, syntax_highlight.type), data, "syntax_highlight.type");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, reference.name), data, "reference.name");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, reference.offset), offset, "reference.offset");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, variable.name), data, "variable.name");
+	mu_assert_eq(sizeof(RzCodeAnnotation), offset + sizeof(ut64), "RzCodeAnnotation");
 	mu_assert_eq(rz_offsetof(RzAnnotatedCode, code), 0, "code");
 	mu_assert_eq(rz_offsetof(RzAnnotatedCode, annotations), sizeof(void *), "annotations");
 	mu_end;
