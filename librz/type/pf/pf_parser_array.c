@@ -94,3 +94,11 @@ int pf_resolve_array_count(const RzPfField *fld, const ReadState *st) {
 	}
 	return (fld->array_count > 0) ? fld->array_count : 1;
 }
+
+/* Limit the number of elements which are created for an array. The count can
+ * come from the data, so beyond the largest literal count only elements which
+ * fit into the \p avail bytes of the buffer are created. At least 1. */
+int pf_limit_array_count(int count, int avail, int elem_sz) {
+	int limit = RZ_MAX(PF_MAX_ARRAY, avail / elem_sz);
+	return RZ_MAX(1, RZ_MIN(count, limit));
+}

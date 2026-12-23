@@ -25,7 +25,7 @@
 
 int pf_read_nested_struct(const RzPfField *fld, const ut8 *buf,
 	int off, int buf_len, ut64 base_addr,
-	const RzPfCtx *ctx, int depth, RzPfValue *val) {
+	const RzPfCtx *ctx, int depth, const ReadState *st, RzPfValue *val) {
 	if (!ctx || !ctx->typedb || !fld->type_name) {
 		return 0;
 	}
@@ -39,56 +39,58 @@ int pf_read_nested_struct(const RzPfField *fld, const ut8 *buf,
 		RZ_LOG_WARN("pf: unknown format '%s'\n", fld->type_name);
 		return 0;
 	}
+	if (!pf_take_struct(st, fld->type_name)) {
+		return 0;
+	}
 	RzPfFormat *sub = rz_pf_parse(sub_str);
 	if (!sub) {
 		return 0;
 	}
 
-	int repeat = (fld->array_count > 0)
-		? fld->array_count
+	int repeat = (fld->length_ref || fld->array_count > 0)
+		? pf_limit_array_count(pf_resolve_array_count(fld, st), buf_len - off, 1)
 		: sub->repeat;
-	int child_cap = sub->nfields * repeat;
-	val->children = RZ_NEWS0(RzPfValue, child_cap);
-	val->nchildren = 0;
-	/* Record the array length so filter-path navigators (e.g.
-	 * `name.field[N]`) can slice the flat children list into a
-	 * per-iteration window of `nchildren / count` entries. For a
-	 * scalar struct field (no array prefix) `repeat` is 1, which
-	 * matches the default. */
-	val->count = repeat;
-
+	size_t child_cap = 0;
 	int total = 0;
-	for (int r = 0; r < repeat && off + total < buf_len; r++) {
+	int r;
+	for (r = 0; r < repeat && off + total < buf_len; r++) {
+		if (child_cap - val->nchildren < sub->nfields) {
+			child_cap = RZ_MIN(child_cap * 2 + sub->nfields,
+				(size_t)sub->nfields * repeat);
+			RzPfValue *tmp = realloc(val->children,
+				child_cap * sizeof(RzPfValue));
+			if (!tmp) {
+				break;
+			}
+			val->children = tmp;
+		}
 		int soff = 0, max_soff = 0;
 		/* Fresh per-iteration read state: bit cursor and sibling
 		 * lookup are scoped to this struct instance. */
 		ReadState sub_st = { 0 };
-		sub_st.siblings = val->children;
+		sub_st.siblings = val->children + val->nchildren;
+		sub_st.structs_left = st ? st->structs_left : NULL;
 		for (int fi = 0; fi < sub->nfields; fi++) {
 			if (sub->is_union) {
 				soff = 0;
+				sub_st.bit_cursor = 0;
 			}
-			if (val->nchildren >= child_cap) {
-				child_cap *= 2;
-				val->children = realloc(val->children,
-					child_cap * sizeof(RzPfValue));
-				sub_st.siblings = val->children;
-			}
-			sub_st.n_siblings = val->nchildren;
-			int c = pf_read_field(&sub->fields[fi], buf,
+			sub_st.n_siblings = fi;
+			soff += pf_read_field(&sub->fields[fi], buf,
 				off + total + soff, buf_len,
 				base_addr, ctx, depth + 1,
 				&sub_st,
 				&val->children[val->nchildren]);
 			val->nchildren++;
-			if (sub->is_union) {
-				max_soff = RZ_MAX(max_soff, c);
-			} else {
-				soff += c;
-			}
+			/* A byte of which only some bits were read is used. */
+			max_soff = RZ_MAX(max_soff, soff + (sub_st.bit_cursor ? 1 : 0));
 		}
-		total += sub->is_union ? max_soff : soff;
+		total += max_soff;
 	}
+	/* The number of iterations which are present, so that filter-path
+	 * navigators (e.g. `name.field[N]`) can slice the flat children list
+	 * into a per-iteration window of `nchildren / count` entries. */
+	val->count = r;
 	rz_pf_format_free(sub);
 	return total;
 }
