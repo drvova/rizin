@@ -1389,7 +1389,7 @@ RUN
 
 NAME=String search - log.show.sources
 FILE=--
-CMDS=!!rizin -1 -qc "e search.show_progress=0 search.str.min_length=4 log.show.sources=1; /z ¢€𐍈" = | tr 0-9 "#" | tr \134 / | sed "s,C:/projects/rizin,..,g"
+CMDS=!!rizin -1 -qc "e search.show_progress=0 search.str.min_length=4 log.show.sources=1; /z ¢€𐍈" = | tr 0-9 "#" | tr \134 / | sed -e "s,C:/projects/rizin,..,g" -e "s,[^ ]*/librz/search/odin/string_search.odin:,../librz/search/string_search.c:,"
 EXPECT=<<EOF
 WARNING: rz_search_collection_strings_check_config_improvements in ../librz/search/string_search.c:###: The string encoding for the search is set to "guess".
 The search will consume vastly more resources and the guessing is unreliable.
