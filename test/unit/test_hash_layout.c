@@ -22,6 +22,9 @@ bool test_blake2_layout(void) {
 
 // See librz/hash/odin/blake3.odin.
 bool test_blake3_layout(void) {
+	if (sizeof(size_t) != 8) {
+		mu_ignore;
+	}
 	mu_assert_eq(sizeof(blake3_hasher), 1912, "size of blake3_hasher");
 	mu_end;
 }

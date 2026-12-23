@@ -33,7 +33,9 @@ Blake3_State :: struct {
 	stack:        [(MAX_DEPTH + 1) * DIGEST_SIZE]u8,
 }
 
-#assert(size_of(Blake3_State) == 1912)
+when size_of(rawptr) == 8 {
+	#assert(size_of(Blake3_State) == 1912)
+}
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {

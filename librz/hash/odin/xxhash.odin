@@ -33,6 +33,16 @@ foreign _ {
 @(private = "file")
 Xxhash32 :: Algorithm(XXH32_State, 4, 0, xxhash32_init, xxhash32_update, xxhash32_final)
 
+// The state can be updated without a call to init.
+@(private = "file")
+xxhash32_new :: proc "c" () -> ^Xxhash32 {
+	state := XXH32_createState()
+	if state != nil {
+		XXH32_reset(state, 0)
+	}
+	return state
+}
+
 @(private = "file")
 xxhash32_free :: proc "c" (state: ^Xxhash32) {
 	XXH32_freeState(state)
@@ -82,7 +92,7 @@ xxhash32_small_block :: proc "c" (
 rz_hash_plugin_xxhash32: Plugin(Xxhash32) = {
 	info = {"xxhash32", "LGPL3", "deroad", "xxHash32 non-cryptographic hash", false},
 	procs = {
-		proc "c" () -> ^Xxhash32 {return XXH32_createState()},
+		xxhash32_new,
 		xxhash32_free, plugin_digest_size, plugin_block_size,
 		plugin_init, plugin_update, plugin_final, xxhash32_small_block,
 	},
@@ -90,6 +100,16 @@ rz_hash_plugin_xxhash32: Plugin(Xxhash32) = {
 
 @(private = "file")
 Xxhash64 :: Algorithm(XXH64_State, 8, 0, xxhash64_init, xxhash64_update, xxhash64_final)
+
+// The state can be updated without a call to init.
+@(private = "file")
+xxhash64_new :: proc "c" () -> ^Xxhash64 {
+	state := XXH64_createState()
+	if state != nil {
+		XXH64_reset(state, 0)
+	}
+	return state
+}
 
 @(private = "file")
 xxhash64_free :: proc "c" (state: ^Xxhash64) {
@@ -140,7 +160,7 @@ xxhash64_small_block :: proc "c" (
 rz_hash_plugin_xxhash64: Plugin(Xxhash64) = {
 	info = {"xxhash64", "LGPL3", "cheese-cakee", "xxHash64 non-cryptographic hash", false},
 	procs = {
-		proc "c" () -> ^Xxhash64 {return XXH64_createState()},
+		xxhash64_new,
 		xxhash64_free, plugin_digest_size, plugin_block_size,
 		plugin_init, plugin_update, plugin_final, xxhash64_small_block,
 	},
