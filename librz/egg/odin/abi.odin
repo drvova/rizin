@@ -14,7 +14,6 @@ when ODIN_OS != .Linux {
 }
 
 // Mirrors the values of RZ_SYS_ARCH_* in rz_types.h which are used here.
-ARCH_NONE :: 0
 ARCH_X86 :: 1
 ARCH_ARM :: 2
 ARCH_MIPS :: 6
