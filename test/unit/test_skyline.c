@@ -108,13 +108,22 @@ bool test_rz_skyline_empty_interval(void) {
 	RzSkyline sky;
 	rz_skyline_init(&sky);
 	rz_skyline_add(&sky, (RzInterval){ 0x100, 0x10 }, (void *)1);
-	mu_assert_true(rz_skyline_add(&sky, (RzInterval){ 0, 0 }, (void *)2), "an empty interval is valid");
-	mu_assert_eq((size_t)rz_skyline_get(&sky, 0x100), 1, "an empty interval at 0 must not hide others");
-	mu_assert_false(rz_skyline_contains(&sky, 0), "an empty interval does not contain its address");
 	mu_assert_true(rz_skyline_add(&sky, (RzInterval){ 0x108, 0 }, (void *)3), "an empty interval is valid");
 	mu_assert_true(rz_skyline_add(&sky, (RzInterval){ 0x80, 0 }, (void *)4), "an empty interval is valid");
 	mu_assert_eq(rz_vector_len(&sky.v), 1, "an empty interval must not split others");
 	mu_assert_eq((size_t)rz_skyline_get_intersect(&sky, 0x70, 0x100), 1, "an empty interval does not intersect");
+
+	// RzIO relies on this for an empty file which is mapped at 0
+	mu_assert_true(rz_skyline_add(&sky, (RzInterval){ 0, 0 }, (void *)2), "an empty interval is valid");
+	mu_assert_eq(rz_vector_len(&sky.v), 1, "an empty interval at 0 hides all others");
+	check_part(0, 0, 0, 2);
+	mu_assert_eq((size_t)rz_skyline_get(&sky, 0x100), 2, "an empty interval at 0 is found at every address");
+	rz_skyline_add(&sky, (RzInterval){ 0x20, 0x10 }, (void *)5);
+	mu_assert_eq((size_t)rz_skyline_get(&sky, 0x20), 5, "an empty interval must not hide the next one");
+	rz_skyline_add(&sky, (RzInterval){ 0, 0 }, (void *)6);
+	rz_skyline_add(&sky, (RzInterval){ 0, 0x10 }, (void *)7);
+	mu_assert_eq(rz_vector_len(&sky.v), 1, "an empty interval must not get a size");
+	check_part(0, 0, 0x10, 7);
 	rz_skyline_fini(&sky);
 	mu_end;
 }
