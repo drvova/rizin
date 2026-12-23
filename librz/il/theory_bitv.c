@@ -259,7 +259,7 @@ void *rz_il_handler_div(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 			result = y;
 			y = NULL;
 			rz_il_vm_event_add(vm, rz_il_event_exception_new(RZ_IL_EVENT_EXC_DIV_ZERO));
-		} else if (rz_bv_div_inplace(x, y)) {
+		} else if (x->len == y->len && rz_bv_div_inplace(x, y)) {
 			result = x;
 			x = NULL;
 		}
@@ -279,7 +279,7 @@ void *rz_il_handler_sdiv(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_sdiv->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_sdiv->y);
-	RzBitVector *result = x && y ? rz_bv_sdiv(x, y) : NULL;
+	RzBitVector *result = x && y && x->len == y->len ? rz_bv_sdiv(x, y) : NULL;
 	rz_bv_free(x);
 	rz_bv_free(y);
 
@@ -294,7 +294,7 @@ void *rz_il_handler_mod(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_mod->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_mod->y);
-	RzBitVector *result = x && y && rz_bv_mod_inplace(x, y) ? x : NULL;
+	RzBitVector *result = x && y && x->len == y->len && rz_bv_mod_inplace(x, y) ? x : NULL;
 	if (!result) {
 		rz_bv_free(x);
 	}
@@ -311,12 +311,25 @@ void *rz_il_handler_smod(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 
 	RzBitVector *x = rz_il_evaluate_bitv(vm, op_smod->x);
 	RzBitVector *y = rz_il_evaluate_bitv(vm, op_smod->y);
-	RzBitVector *result = x && y ? rz_bv_smod(x, y) : NULL;
+	RzBitVector *result = x && y && x->len == y->len ? rz_bv_smod(x, y) : NULL;
 	rz_bv_free(x);
 	rz_bv_free(y);
 
 	*type = RZ_IL_TYPE_PURE_BITVECTOR;
 	return result;
+}
+
+/**
+ * \brief Get the number of bits to shift by, UT32_MAX if it is any larger number.
+ *
+ * No bitvector is longer than UT32_MAX, so shifting by that many bits leaves nothing but fill bits.
+ */
+static ut32 shift_distance(RzBitVector *shift) {
+	ut32 len = rz_bv_len(shift);
+	if (len <= 64) {
+		return (ut32)RZ_MIN(rz_bv_to_ut64(shift), UT32_MAX);
+	}
+	return len - rz_bv_clz(shift) > 32 ? UT32_MAX : rz_bv_to_ut32(shift);
 }
 
 void *rz_il_handler_shiftl(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
@@ -330,7 +343,7 @@ void *rz_il_handler_shiftl(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) 
 
 	RzBitVector *result = NULL;
 	if (bv && shift && fill_bit) {
-		rz_bv_lshift_fill(bv, rz_bv_to_ut32(shift), fill_bit->b);
+		rz_bv_lshift_fill(bv, shift_distance(shift), fill_bit->b);
 		result = bv;
 		bv = NULL;
 	}
@@ -353,7 +366,7 @@ void *rz_il_handler_shiftr(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) 
 
 	RzBitVector *result = NULL;
 	if (bv && shift && fill_bit) {
-		rz_bv_rshift_fill(bv, rz_bv_to_ut32(shift), fill_bit->b);
+		rz_bv_rshift_fill(bv, shift_distance(shift), fill_bit->b);
 		result = bv;
 		bv = NULL;
 	}
@@ -397,8 +410,10 @@ void *rz_il_handler_cast(RzILVM *vm, RzILOpBitVector *op, RzILTypePure *type) {
 		ret = bv;
 	} else {
 		ret = rz_bv_new(op_cast->length);
-		rz_bv_set_all(ret, fill->b);
-		rz_bv_copy_nbits(ret, 0, bv, 0, RZ_MIN(bv->len, ret->len));
+		if (ret) {
+			rz_bv_set_all(ret, fill->b);
+			rz_bv_copy_nbits(ret, 0, bv, 0, RZ_MIN(bv->len, ret->len));
+		}
 		rz_bv_free(bv);
 	}
 

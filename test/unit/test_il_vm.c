@@ -1647,6 +1647,210 @@ static bool test_rzil_vm_runtime_rmode_compact_composition() {
 	mu_end;
 }
 
+static size_t assertion_messages;
+
+static void count_assertion_messages(const char *output, const char *funcname, const char *filename,
+	ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	assertion_messages += strstr(output, "assertion '") != NULL;
+}
+
+static bool test_rzil_vm_init_failure() {
+	RzILVM *vm = rz_il_vm_new(0, 0, false, RZ_IL_EVENT_EXC_NONE);
+	mu_assert_null(vm, "a VM needs an address size");
+
+	RzILVM uninitialized;
+	memset(&uninitialized, 0xaa, sizeof(uninitialized));
+	mu_assert_false(rz_il_vm_init(&uninitialized, 0, 0, false, RZ_IL_EVENT_EXC_NONE), "init fails");
+	mu_assert_true(rz_il_vm_init(&uninitialized, 0, 8, false, RZ_IL_EVENT_EXC_NONE), "init works after a failure");
+	rz_il_vm_fini(&uninitialized);
+	mu_end;
+}
+
+static bool test_rzil_vm_add_mem() {
+	RzILVM *vm = rz_il_vm_new(0, 8, false, RZ_IL_EVENT_EXC_NONE);
+	RzBuffer *buf = rz_buf_new_with_bytes((const ut8 *)"\x01\x02", 2);
+	rz_il_vm_add_mem(vm, UT32_MAX, rz_il_mem_new_borrowed(buf, 8));
+	mu_assert_eq(rz_pvector_len(&vm->vm_memory), 0, "too large index is rejected");
+	mu_assert_eq(buf->refctr, 0, "rejected memory is freed");
+
+	RzILMem *mem = rz_il_mem_new_borrowed(buf, 8);
+	rz_il_vm_add_mem(vm, 2, mem);
+	mu_assert_eq(rz_pvector_len(&vm->vm_memory), 3, "memories");
+	mu_assert_null(rz_il_vm_get_mem(vm, 1), "gap");
+	mu_assert_ptreq(rz_il_vm_get_mem(vm, 2), mem, "memory");
+	mu_assert_null(rz_il_vm_get_mem(vm, 3), "out of range");
+	mem = rz_il_mem_new_borrowed(buf, 8);
+	rz_il_vm_add_mem(vm, 2, mem);
+	mu_assert_ptreq(rz_il_vm_get_mem(vm, 2), mem, "replaced memory");
+	mu_assert_eq(buf->refctr, 1, "old memory is freed");
+
+	rz_buf_free(buf);
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
+static bool test_rzil_vm_labels_without_address() {
+	RzILVM *vm = rz_il_vm_new(0x10, 8, true, RZ_IL_EVENT_EXC_NONE);
+	RzBitVector *addr = rz_bv_new_from_ut64(8, 0x42);
+	mu_assert_null(rz_il_vm_update_label(vm, "nowhere", addr), "update of an unknown label");
+
+	// a jump to a label which has no address yet fails and does not change the pc
+	RzILEffectLabel *label = rz_il_vm_create_label_lazy(vm, "lazy");
+	RzILOpEffect *op = rz_il_op_new_goto("lazy");
+	mu_assert_false(rz_il_evaluate_effect(vm, op), "goto a label without address");
+	mu_assert_notnull(vm->pc, "pc");
+	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x10, "pc not changed");
+	mu_assert_eq(rz_pvector_len(vm->events), 0, "no event");
+
+	mu_assert_ptreq(rz_il_vm_update_label(vm, "lazy", addr), label, "update");
+	rz_bv_free(addr);
+	mu_assert_ptreq(rz_il_vm_update_label(vm, "lazy", label->addr), label, "update with its own address");
+	mu_assert_true(rz_il_evaluate_effect(vm, op), "goto");
+	mu_assert_eq(rz_bv_to_ut64(vm->pc), 0x42, "pc changed");
+	rz_il_op_effect_free(op);
+
+	// the hook is stored in place of the address
+	RzILEffectLabel *hook = rz_il_vm_create_label_lazy(vm, "hook");
+	hook->type = EFFECT_LABEL_HOOK;
+	hook->hook = test_rzil_vm_labels_without_address;
+	mu_assert_null(rz_il_hash_find_addr_by_lblname(vm, "hook"), "a hook is no address");
+	mu_assert_null(rz_il_vm_update_label(vm, "hook", vm->pc), "a hook gets no address");
+	mu_assert_ptreq(hook->hook, test_rzil_vm_labels_without_address, "hook not changed");
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
+/**
+ * Check that invalid or failing operands lead to a logged error and a failed evaluation,
+ * but neither to a violated assertion nor to an event for something that did not happen.
+ */
+static bool test_rzil_vm_failing_operands() {
+	RzILVM *vm = rz_il_vm_new(0, 8, false, RZ_IL_EVENT_EXC_NONE);
+	RzBuffer *buf = rz_buf_new_with_bytes((const ut8 *)"\x01\x02\x03\x04", 4);
+	rz_il_vm_add_mem(vm, 0, rz_il_mem_new_owned(buf, 16));
+	rz_il_vm_create_global_var(vm, "x", rz_il_sort_pure_bv(32));
+	rz_log_add_callback(count_assertion_messages);
+	assertion_messages = 0;
+
+#define UNDEFINED rz_il_op_new_var("undefined", RZ_IL_VAR_KIND_GLOBAL)
+#define NUM(n, v) rz_il_op_new_bitv_from_ut64(n, v)
+	RzILOpPure *pures[] = {
+		rz_il_op_new_float(RZ_FLOAT_IEEE754_BIN_32, UNDEFINED),
+		rz_il_op_new_forder(rz_il_op_new_float(RZ_FLOAT_IEEE754_BIN_32, UNDEFINED), rz_il_op_new_float_from_f32(1.0f)),
+		rz_il_op_new_forder(rz_il_op_new_float_from_f32(1.0f), rz_il_op_new_float(RZ_FLOAT_IEEE754_BIN_32, UNDEFINED)),
+		rz_il_op_new_div(NUM(8, 9), NUM(16, 3)),
+		rz_il_op_new_sdiv(NUM(8, 9), NUM(16, 3)),
+		rz_il_op_new_sdiv(NUM(8, 0xf0), NUM(16, 3)),
+		rz_il_op_new_mod(NUM(8, 9), NUM(16, 3)),
+		rz_il_op_new_smod(NUM(8, 9), NUM(16, 0xfff0)),
+		rz_il_op_new_load(0, NUM(8, 0)),
+		rz_il_op_new_loadw(0, NUM(8, 0), 16),
+		rz_il_op_new_fadd(RZ_FLOAT_RMODE_RNE, rz_il_op_new_float_from_f32(1.0f), rz_il_op_new_float_from_f64(1.0)),
+		rz_il_op_new_fmad(RZ_FLOAT_RMODE_RNE, rz_il_op_new_float_from_f32(1.0f), rz_il_op_new_float_from_f32(1.0f), rz_il_op_new_float_from_f64(1.0)),
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(pures); i++) {
+		RzILTypePure type;
+		void *res = rz_il_evaluate_pure(vm, pures[i], &type);
+		mu_assert_null(res, rz_il_op_pure_code_stringify(pures[i]->code));
+		rz_il_op_pure_free(pures[i]);
+	}
+
+	RzILOpEffect *effects[] = {
+		rz_il_op_new_set("undefined", false, NUM(8, 1)),
+		rz_il_op_new_set("x", false, NUM(8, 1)),
+		rz_il_op_new_store(0, NUM(8, 0), NUM(8, 0xff)),
+		rz_il_op_new_store(0, NUM(16, 0), NUM(16, 0xffff)),
+		rz_il_op_new_storew(0, NUM(8, 0), NUM(16, 0xffff)),
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(effects); i++) {
+		rz_il_evaluate_effect(vm, effects[i]);
+		rz_il_op_effect_free(effects[i]);
+	}
+	rz_log_del_callback(count_assertion_messages);
+	mu_assert_eq(assertion_messages, 0, "violated assertions");
+	mu_assert_eq(rz_pvector_len(vm->events), 0, "events");
+	mu_assert_eq(rz_bv_to_ut64(rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "x")->data.bv), 0, "variable not changed");
+	ut8 first = 0;
+	rz_buf_read_at(buf, 0, &first, 1);
+	mu_assert_eq(first, 1, "memory not changed");
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
+static bool test_rzil_vm_op_repeat_failing_condition() {
+	RzILVM *vm = rz_il_vm_new(0, 8, false, RZ_IL_EVENT_EXC_NONE);
+	rz_il_vm_create_global_var(vm, "x", rz_il_sort_pure_bv(8));
+
+	// the condition can't be evaluated, so nothing after it may be executed
+	RzILOpEffect *op = rz_il_op_new_seq(
+		rz_il_op_new_repeat(rz_il_op_new_is_zero(UNDEFINED), rz_il_op_new_nop()),
+		rz_il_op_new_set("x", false, NUM(8, 1)));
+	mu_assert_false(rz_il_evaluate_effect(vm, op), "failed");
+	rz_il_op_effect_free(op);
+	mu_assert_eq(rz_bv_to_ut64(rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "x")->data.bv), 0, "aborted");
+
+	op = rz_il_op_new_repeat(rz_il_op_new_b1(), rz_il_op_new_goto("nowhere"));
+	mu_assert_false(rz_il_evaluate_effect(vm, op), "failing body");
+	rz_il_op_effect_free(op);
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
+static bool test_rzil_vm_op_shift_large_distance() {
+	RzILVM *vm = rz_il_vm_new(0, 8, false, RZ_IL_EVENT_EXC_NONE);
+	// the low 32 bits of all these distances are 4
+	RzILOpBitVector *distances[] = {
+		NUM(64, 0x100000004),
+		rz_il_op_new_append(NUM(8, 1), NUM(64, 4)),
+		rz_il_op_new_append(NUM(64, 1ull << 63), NUM(64, 4)),
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(distances); i++) {
+		RzILOpBitVector *op = rz_il_op_new_shiftl(rz_il_op_new_b0(), NUM(16, 0x1234), rz_il_op_pure_dup(distances[i]));
+		RzBitVector *res = rz_il_evaluate_bitv(vm, op);
+		mu_assert_eq(rz_bv_to_ut64(res), 0, "everything shifted out to the left");
+		rz_bv_free(res);
+		rz_il_op_pure_free(op);
+		op = rz_il_op_new_shiftr(rz_il_op_new_b1(), NUM(16, 0x1234), distances[i]);
+		res = rz_il_evaluate_bitv(vm, op);
+		mu_assert_eq(rz_bv_to_ut64(res), 0xffff, "everything shifted out to the right");
+		rz_bv_free(res);
+		rz_il_op_pure_free(op);
+	}
+	RzILOpBitVector *op = rz_il_op_new_shiftl(rz_il_op_new_b0(), NUM(16, 0x1234), rz_il_op_new_unsigned(100, NUM(8, 4)));
+	RzBitVector *res = rz_il_evaluate_bitv(vm, op);
+	mu_assert_eq(rz_bv_to_ut64(res), 0x2340, "small distance in a long bitvector");
+	rz_bv_free(res);
+	rz_il_op_pure_free(op);
+	rz_il_vm_free(vm);
+	mu_end;
+}
+#undef UNDEFINED
+#undef NUM
+
+static bool test_rzil_vm_op_is_finite() {
+	RzILVM *vm = rz_il_vm_new(0, 8, false, RZ_IL_EVENT_EXC_NONE);
+	const struct {
+		float value;
+		bool finite;
+	} tests[] = {
+		{ 0.0f, true },
+		{ -12.5f, true },
+		{ F32_PINF, false },
+		{ F32_NINF, false },
+		{ F32_NAN, false },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzILOpBool *op = rz_il_op_new_is_finite(rz_il_op_new_float_from_f32(tests[i].value));
+		RzILBool *res = rz_il_evaluate_bool(vm, op);
+		mu_assert_notnull(res, "result");
+		mu_assert_eq(res->b, tests[i].finite, "is_finite");
+		rz_il_bool_free(res);
+		rz_il_op_pure_free(op);
+	}
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rzil_vm_init);
 	mu_run_test(test_rzil_vm_global_vars);
@@ -1684,6 +1888,13 @@ bool all_tests() {
 	mu_run_test(test_rzil_vm_runtime_rmode_avoids_let_capture);
 	mu_run_test(test_rzil_vm_runtime_rmode_compact_composition);
 	mu_run_test(test_rzil_vm_halt_on_exc);
+	mu_run_test(test_rzil_vm_init_failure);
+	mu_run_test(test_rzil_vm_add_mem);
+	mu_run_test(test_rzil_vm_labels_without_address);
+	mu_run_test(test_rzil_vm_failing_operands);
+	mu_run_test(test_rzil_vm_op_repeat_failing_condition);
+	mu_run_test(test_rzil_vm_op_shift_large_distance);
+	mu_run_test(test_rzil_vm_op_is_finite);
 	return tests_passed != tests_run;
 }
 
