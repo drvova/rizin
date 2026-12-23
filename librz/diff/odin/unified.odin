@@ -117,16 +117,24 @@ next_line :: proc "contextless" (reader: ^Line_Reader) -> (line: string, ok: boo
 		line = read_hex(reader)
 	case .Lines:
 		line = line_text(reader.array, reader.index)
-		reader.index += 1
+		// Only the last line can be without a newline. What follows in the
+		// range is behind the array and empty.
+		reader.index = reader.index + 1 if has_newline(line) else reader.end
 	case .Generic:
 		line = read_elements(reader)
 	}
 	return line, true
 }
 
+// A line behind the array is empty, because the bounds of an operation can come
+// from the caller.
 @(private = "file")
 line_text :: #force_inline proc "contextless" (lines: rawptr, index: i32) -> string {
-	return string(cstring(util.pointers((^util.Pointer_Vector)(lines))[index]))
+	lines := (^util.Pointer_Vector)(lines)
+	if u64(index) >= u64(lines.v.len) {
+		return ""
+	}
+	return string(cstring(util.pointers(lines)[index]))
 }
 
 @(private = "file")

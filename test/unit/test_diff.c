@@ -1432,7 +1432,10 @@ bool test_rz_diff_lcs_rolling(void) {
 	double similarity = 0.0;
 	const ut8 *text = (const ut8 *)"abc";
 	// The masks for the largest average chunk size have more than 32 bits.
-	if (sizeof(size_t) > 4) {
+	// The buffers for the chunks need 4 GiB of address space.
+	void *memory = sizeof(size_t) > 4 ? malloc((size_t)0xffffffff) : NULL;
+	if (memory) {
+		free(memory);
 		mu_assert_true(rz_diff_lcs_rolling_distance(text, 3, text, 3, 1u << 30, &distance, &similarity), "chunk size of 1 GiB");
 		mu_assert_eq(distance, 0, "distance of equal buffers");
 		mu_assert_eqf(similarity, 1.0, "similarity of equal buffers");
@@ -1455,6 +1458,22 @@ bool test_rz_diff_lcs_rolling(void) {
 	mu_assert_true(rz_diff_lcs_rolling_distance(a, sizeof(a), b, sizeof(b), 64, &distance, &similarity), "chunk size of 64");
 	mu_assert_eq(distance, 263, "distance of changed chunks");
 	mu_assert_eqf(similarity, 1.0 - 263.0 / 682, "similarity of changed chunks");
+	mu_end;
+}
+
+bool test_rz_diff_op_stringify_bounds(void) {
+	RzDiff *d = rz_diff_lines_new("one\ntwo\n", "one\nlast", NULL);
+	mu_assert_notnull(d, "lines diff created");
+	RzDiffOp op = { RZ_DIFF_OP_EQUAL, -2, 5, 1, 4 };
+	mu_assert_streq_free(rz_diff_op_stringify(d, &op, true), "one\ntwo\n\n", "range is longer than A");
+	mu_assert_streq_free(rz_diff_op_stringify(d, &op, false), "last\n", "range is longer than B");
+	op.a_beg = 1;
+	op.a_end = 0;
+	op.b_beg = 1000;
+	op.b_end = 1002;
+	mu_assert_streq_free(rz_diff_op_stringify(d, &op, true), "\n", "empty range");
+	mu_assert_streq_free(rz_diff_op_stringify(d, &op, false), "\n", "range behind B");
+	rz_diff_free(d);
 	mu_end;
 }
 
@@ -1528,6 +1547,7 @@ int all_tests() {
 	mu_run_test(test_rz_diff_lines_large_and_repeated);
 	mu_run_test(test_rz_diff_unified_json_bytes);
 	mu_run_test(test_rz_diff_lcs_rolling);
+	mu_run_test(test_rz_diff_op_stringify_bounds);
 	mu_run_test(test_rz_diff_distances_long);
 	mu_run_test(test_rz_diff_layout);
 	return tests_passed != tests_run;
