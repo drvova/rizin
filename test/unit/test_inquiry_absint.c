@@ -1615,7 +1615,94 @@ bool test_absint_instance_register_collision(void) {
 	mu_end;
 }
 
+/**
+ * The Odin version mirrors these structures, see librz/inquiry/odin/abi.odin and types.odin
+ */
+bool test_inquiry_layout(void) {
+	mu_assert_eq(RZ_IL_OP_PURE_MAX, 68, "number of pure ops");
+	mu_assert_eq(RZ_IL_OP_EFFECT_MAX, 11, "number of effect ops");
+	if (sizeof(size_t) != 8) {
+		mu_ignore;
+	}
+	// rz_il
+	mu_assert_eq(sizeof(RzILOpPure), 48, "size of RzILOpPure");
+	mu_assert_eq(offsetof(RzILOpPure, op), 8, "offset of RzILOpPure.op");
+	mu_assert_eq(offsetof(RzILOpPure, op.let.body), 32, "offset of RzILOpPure.op.let.body");
+	mu_assert_eq(offsetof(RzILOpPure, op.var.kind), 24, "offset of RzILOpPure.op.var.kind");
+	mu_assert_eq(offsetof(RzILOpPure, op.shift.x), 16, "offset of RzILOpPure.op.shift.x");
+	mu_assert_eq(offsetof(RzILOpPure, op.cast.val), 24, "offset of RzILOpPure.op.cast.val");
+	mu_assert_eq(offsetof(RzILOpPure, op.append.low), 16, "offset of RzILOpPure.op.append.low");
+	mu_assert_eq(offsetof(RzILOpPure, op.load.key), 16, "offset of RzILOpPure.op.load.key");
+	mu_assert_eq(offsetof(RzILOpPure, op.loadw.key), 16, "offset of RzILOpPure.op.loadw.key");
+	mu_assert_eq(offsetof(RzILOpPure, op.loadw.n_bits), 24, "offset of RzILOpPure.op.loadw.n_bits");
+	mu_assert_eq(sizeof(RzILOpEffect), 40, "size of RzILOpEffect");
+	mu_assert_eq(offsetof(RzILOpEffect, op), 8, "offset of RzILOpEffect.op");
+	mu_assert_eq(offsetof(RzILOpEffect, op.set.is_local), 24, "offset of RzILOpEffect.op.set.is_local");
+	mu_assert_eq(offsetof(RzILOpEffect, op.set.x), 32, "offset of RzILOpEffect.op.set.x");
+	mu_assert_eq(offsetof(RzILOpEffect, op.branch.false_eff), 24, "offset of RzILOpEffect.op.branch.false_eff");
+	mu_assert_eq(offsetof(RzILOpEffect, op.repeat.data_eff), 16, "offset of RzILOpEffect.op.repeat.data_eff");
+	mu_assert_eq(offsetof(RzILOpEffect, op.blk.ctrl_eff), 24, "offset of RzILOpEffect.op.blk.ctrl_eff");
+	mu_assert_eq(offsetof(RzILOpEffect, op.store.value), 24, "offset of RzILOpEffect.op.store.value");
+	mu_assert_eq(offsetof(RzILOpEffect, op.storew.value), 24, "offset of RzILOpEffect.op.storew.value");
+
+	// rz_analysis and rz_io
+	mu_assert_eq(offsetof(RzAnalysisPlugin, arch), 24, "offset of RzAnalysisPlugin.arch");
+	mu_assert_eq(offsetof(RzAnalysisPlugin, bits), 48, "offset of RzAnalysisPlugin.bits");
+	mu_assert_eq(offsetof(RzAnalysisPlugin, il_config), 128, "offset of RzAnalysisPlugin.il_config");
+	mu_assert_eq(sizeof(RzAnalysisOp), 1008, "size of RzAnalysisOp");
+	mu_assert_eq(offsetof(RzAnalysisOp, size), 36, "offset of RzAnalysisOp.size");
+	mu_assert_eq(offsetof(RzAnalysisOp, delay), 64, "offset of RzAnalysisOp.delay");
+	mu_assert_eq(offsetof(RzAnalysisOp, il_op), 808, "offset of RzAnalysisOp.il_op");
+	mu_assert_eq(offsetof(RzAnalysisBlock, addr), 32, "offset of RzAnalysisBlock.addr");
+	mu_assert_eq(offsetof(RzAnalysisBlock, jump), 48, "offset of RzAnalysisBlock.jump");
+	mu_assert_eq(offsetof(RzAnalysisBlock, fail), 56, "offset of RzAnalysisBlock.fail");
+	mu_assert_eq(sizeof(RzAnalysisXRef), 24, "size of RzAnalysisXRef");
+	mu_assert_eq(offsetof(RzAnalysisXRef, type), 16, "offset of RzAnalysisXRef.type");
+	mu_assert_eq(offsetof(RzAnalysisILConfig, big_endian), 4, "offset of RzAnalysisILConfig.big_endian");
+	mu_assert_eq(sizeof(RzAnalysisILMem), 16, "size of RzAnalysisILMem");
+	mu_assert_eq(offsetof(RzAnalysisILMem, base_buf), 8, "offset of RzAnalysisILMem.base_buf");
+	mu_assert_eq(sizeof(RzILRegBindingItem), 16, "size of RzILRegBindingItem");
+	mu_assert_eq(sizeof(RzILRegBinding), 16, "size of RzILRegBinding");
+	mu_assert_eq(offsetof(RzILRegBinding, regs), 8, "offset of RzILRegBinding.regs");
+	mu_assert_eq(sizeof(RzAnalysisILContext), 72, "size of RzAnalysisILContext");
+	mu_assert_eq(offsetof(RzAnalysisILContext, reg_binding), 8, "offset of RzAnalysisILContext.reg_binding");
+	mu_assert_eq(offsetof(RzAnalysisILContext, memory), 16, "offset of RzAnalysisILContext.memory");
+	mu_assert_eq(offsetof(RzIOMap, perm), 4, "offset of RzIOMap.perm");
+
+	// rz_inquiry
+	mu_assert_eq(sizeof(RzAbsIntValueDomain), 128, "size of RzAbsIntValueDomain");
+	mu_assert_eq(offsetof(RzAbsIntValueDomain, to_concrete_const), 64, "offset of RzAbsIntValueDomain.to_concrete_const");
+	mu_assert_eq(offsetof(RzAbsIntValueDomain, eval_unop), 120, "offset of RzAbsIntValueDomain.eval_unop");
+	mu_assert_eq(sizeof(RzAbsIntState), 40, "size of RzAbsIntState");
+	mu_assert_eq(offsetof(RzAbsIntState, globals), 16, "offset of RzAbsIntState.globals");
+	mu_assert_eq(sizeof(RzAbsIntBlock), 136, "size of RzAbsIntBlock");
+	mu_assert_eq(offsetof(RzAbsIntBlock, insn_offsets), 16, "offset of RzAbsIntBlock.insn_offsets");
+	mu_assert_eq(offsetof(RzAbsIntBlock, bounds_resolved), 72, "offset of RzAbsIntBlock.bounds_resolved");
+	mu_assert_eq(offsetof(RzAbsIntBlock, is_fallthrough), 76, "offset of RzAbsIntBlock.is_fallthrough");
+	mu_assert_eq(offsetof(RzAbsIntBlock, jump_targets), 80, "offset of RzAbsIntBlock.jump_targets");
+	mu_assert_eq(sizeof(RzAbsIntIOReadRequest), 40, "size of RzAbsIntIOReadRequest");
+	mu_assert_eq(offsetof(RzAbsIntIOReadRequest, addr), 16, "offset of RzAbsIntIOReadRequest.addr");
+	mu_assert_eq(sizeof(RzAbsIntConfig), 40, "size of RzAbsIntConfig");
+	mu_assert_eq(offsetof(RzAbsIntConfig, cb_user), 16, "offset of RzAbsIntConfig.cb_user");
+	mu_assert_eq(sizeof(RzAbsIntInstance), 64, "size of RzAbsIntInstance");
+	mu_assert_eq(offsetof(RzAbsIntInstance, il_ctx), 40, "offset of RzAbsIntInstance.il_ctx");
+	mu_assert_eq(sizeof(RzAbsIntRunContext), 88, "size of RzAbsIntRunContext");
+	mu_assert_eq(offsetof(RzAbsIntRunContext, blocks), 16, "offset of RzAbsIntRunContext.blocks");
+	mu_assert_eq(offsetof(RzAbsIntRunContext, res), 40, "offset of RzAbsIntRunContext.res");
+	mu_assert_eq(offsetof(RzAbsIntRunContext, astate), 64, "offset of RzAbsIntRunContext.astate");
+	mu_assert_eq(sizeof(RzAbsIntResult), 88, "size of RzAbsIntResult");
+	mu_assert_eq(offsetof(RzAbsIntResult, xrefs), 24, "offset of RzAbsIntResult.xrefs");
+	mu_assert_eq(offsetof(RzAbsIntResult, comments), 80, "offset of RzAbsIntResult.comments");
+	mu_assert_eq(sizeof(RzAbsIntDriverConfig), 64, "size of RzAbsIntDriverConfig");
+	mu_assert_eq(offsetof(RzAbsIntDriverConfig, dimens), 32, "offset of RzAbsIntDriverConfig.dimens");
+	mu_assert_eq(offsetof(RzAbsIntDriverConfig, n_threads), 40, "offset of RzAbsIntDriverConfig.n_threads");
+	mu_assert_eq(sizeof(RzILCacheInsnPkt), 16, "size of RzILCacheInsnPkt");
+	mu_assert_eq(sizeof(RzILCacheBlock), 24, "size of RzILCacheBlock");
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_inquiry_layout);
 	mu_run_test(test_absint_instance_register_collision);
 	mu_run_test(test_absint_block_resolve_bounds_single);
 	mu_run_test(test_absint_block_resolve_bounds_prepend, false, false);
