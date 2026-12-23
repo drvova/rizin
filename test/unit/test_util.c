@@ -174,6 +174,46 @@ bool test_getopt_reentrant(void) {
 	mu_end;
 }
 
+bool test_getopt_dash_in_group(void) {
+	const char *argv[] = { "test", "-a-b", "-c" };
+	RzGetopt opt;
+	rz_getopt_init(&opt, RZ_ARRAY_SIZE(argv), argv, "abc");
+	mu_assert_eq(rz_getopt_next(&opt), 'a', "option in front of the dash");
+	mu_assert_eq(rz_getopt_next(&opt), '-', "dash together with the option behind it");
+	mu_assert_eq(opt.opt, 'b', "option behind the dash");
+	mu_assert_eq(opt.ind, 2, "only the group is consumed");
+	mu_assert_eq(rz_getopt_next(&opt), 'c', "next argument is not skipped");
+	mu_assert_eq(rz_getopt_next(&opt), -1, "end of the arguments");
+	mu_assert_eq(opt.ind, 3, "index does not exceed argc");
+
+	const char *argv_positional[] = { "test", "-", "file" };
+	rz_getopt_init(&opt, RZ_ARRAY_SIZE(argv_positional), argv_positional, "a");
+	mu_assert_eq(rz_getopt_next(&opt), -1, "single dash is a positional argument");
+	mu_assert_eq(opt.ind, 1, "single dash is not consumed");
+	mu_end;
+}
+
+bool test_rz_getopt_layout(void) {
+	mu_assert_eq(rz_offsetof(RzGetopt, err), 0, "err");
+	mu_assert_eq(rz_offsetof(RzGetopt, ind), 4, "ind");
+	mu_assert_eq(rz_offsetof(RzGetopt, opt), 8, "opt");
+	mu_assert_eq(rz_offsetof(RzGetopt, reset), 12, "reset");
+	mu_assert_eq(rz_offsetof(RzGetopt, arg), 16, "arg");
+	mu_assert_eq(rz_offsetof(RzGetopt, place), 16 + sizeof(void *), "place");
+	mu_assert_eq(rz_offsetof(RzGetopt, argc), 16 + 2 * sizeof(void *), "argc");
+	mu_assert_eq(rz_offsetof(RzGetopt, argv), 16 + 3 * sizeof(void *), "argv");
+	mu_assert_eq(rz_offsetof(RzGetopt, ostr), 16 + 4 * sizeof(void *), "ostr");
+	mu_assert_eq(rz_offsetof(RzGetopt, longopts), 16 + 5 * sizeof(void *), "longopts");
+	mu_assert_eq(sizeof(RzGetopt), 16 + 6 * sizeof(void *), "RzGetopt");
+
+	mu_assert_eq(rz_offsetof(RzGetoptLong, name), 0, "name");
+	mu_assert_eq(rz_offsetof(RzGetoptLong, val), sizeof(void *), "val");
+	mu_assert_eq(rz_offsetof(RzGetoptLong, values), 2 * sizeof(void *), "values");
+	mu_assert_eq(rz_offsetof(RzGetoptLong, default_value), 3 * sizeof(void *), "default_value");
+	mu_assert_eq(sizeof(RzGetoptLong), 4 * sizeof(void *), "RzGetoptLong");
+	mu_end;
+}
+
 bool test_path_normalize_expand(void) {
 	char *out;
 
@@ -599,6 +639,8 @@ int all_tests() {
 	mu_run_test(test_path_prefix);
 	mu_run_test(test_getopt_long_option);
 	mu_run_test(test_getopt_reentrant);
+	mu_run_test(test_getopt_dash_in_group);
+	mu_run_test(test_rz_getopt_layout);
 	mu_run_test(test_path_normalize_expand);
 	mu_run_test(test_protobuf_decode_malformed);
 	mu_run_test(test_protobuf_decode_wire_types);
