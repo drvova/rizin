@@ -337,11 +337,14 @@ rz_type_db_rename_base_type :: proc "c" (typedb: ^Type_DB, from, to: cstring) ->
 	if !rz_type_db_save_base_type(typedb, renamed) {
 		return false
 	}
-	rename := Rename{from, to}
+	// The references own the old names which are freed, and from can be one of them.
+	old_name := util.rz_str_dup(from)
+	rename := Rename{old_name, to}
 	util.ht_sp_foreach(typedb.types, rename_in_base_type, &rename)
 	util.ht_sp_foreach(typedb.callables, rename_in_callables, &rename)
-	rename_in_formats(typedb, from, to)
-	// At the end, because from can be the name of the type.
+	rename_in_formats(typedb, old_name, to)
+	util.free(rawptr(old_name))
+	// At the end, because the type can own from and to.
 	rz_type_db_delete_base_type(typedb, type)
 	return true
 }
@@ -411,7 +414,8 @@ rz_type_db_base_type_unwrap_typedef :: proc "c" (typedb: ^Type_DB, type: ^Base_T
 	steps, distance := u64(0), u64(1)
 	for {
 		target := type.type
-		if !util.precondition(target != nil) {
+		if target == nil {
+			util.warn_if_reached()
 			return nil
 		}
 		if target.kind != .Identifier {

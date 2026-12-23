@@ -97,6 +97,10 @@ append_identifier :: proc "contextless" (
 		util.rz_strbuf_fini(&target)
 		return true
 	}
+	if base != nil && base.kind > max(Base_Type_Kind) {
+		util.warn_if_reached()
+		return true
+	}
 	if type.identifier.is_const {
 		append_text(buffer, "const ")
 	}
@@ -116,8 +120,6 @@ append_identifier :: proc "contextless" (
 		append_text(buffer, base.name)
 	case .Atomic:
 		append_text(buffer, name)
-	case:
-		util.warn_if_reached()
 	}
 	return true
 }
