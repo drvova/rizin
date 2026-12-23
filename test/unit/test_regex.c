@@ -578,9 +578,20 @@ bool test_rz_regex_bytes(void) {
 	mu_assert_streq_free(matches_to_str(rz_regex_match_all(re, "xa\0\xff\xff", 5, 0, 0)), "1+4", "match");
 	rz_regex_free(re);
 
-	// Matching bytes which are not UTF-8 with such a pattern reads beyond their end.
+	const ut8 literal[] = { '(', '*', '\0', 0xff };
+	re = rz_regex_new_bytes(literal, sizeof(literal), RZ_REGEX_LITERAL, 0, NULL);
+	mu_assert_notnull(re, "literal bytes");
+	mu_assert_streq_free(matches_to_str(rz_regex_match_all(re, "x(*\0\xff", 5, 0, 0)), "1+4", "literal match");
+	rz_regex_free(re);
+
+	// The last byte starts a sequence of 6 bytes, of which only one is in the buffer.
 	const char *utf_pattern = "(*UTF)[^b]+";
-	mu_assert_null(rz_regex_new_bytes((const ut8 *)utf_pattern, strlen(utf_pattern), RZ_REGEX_DEFAULT, 0, NULL), "UTF is disabled");
+	re = rz_regex_new_bytes((const ut8 *)utf_pattern, strlen(utf_pattern), RZ_REGEX_DEFAULT, 0, NULL);
+	mu_assert_notnull(re, "UTF pattern");
+	char *text = rz_mem_dup("\xc3\xa9\xfc", 3);
+	mu_assert_streq_free(matches_to_str(rz_regex_match_all(re, text, 3, 0, 0)), "0+2", "invalid UTF-8 is not matched");
+	free(text);
+	rz_regex_free(re);
 	mu_end;
 }
 
