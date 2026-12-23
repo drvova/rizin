@@ -122,22 +122,33 @@ report_pair :: proc "c" (user: rawptr, pair: ^HtSSKv) -> c.bool {
 }
 
 @(private = "file")
-report_contents :: proc "contextless" (comparison: ^Comparison, db: ^Sdb, add: bool) {
+report_contents :: proc "contextless" (comparison: ^Comparison, db: ^Sdb, add: bool, parent: ^Sdb_Ancestor) {
 	if db.ns != nil {
+		self := Sdb_Ancestor{db, parent}
 		for node := db.ns.head; node != nil; node = node.next {
-			report_namespace(comparison, (^SdbNs)(node.val), add)
+			// The pointer to self is only used during the call.
+			report_namespace(comparison, (^SdbNs)(node.val), add, (^Sdb_Ancestor)(rawptr(&self)))
 		}
 	}
 	side := Side{comparison, add}
 	sdb_foreach(db, report_pair, &side)
 }
 
-// Report a namespace which only one side has, with everything in it.
+// Report a namespace which only one side has, with everything in it unless this
+// is already being reported.
 @(private = "file")
-report_namespace :: proc "contextless" (comparison: ^Comparison, namespace: ^SdbNs, add: bool) {
+report_namespace :: proc "contextless" (
+	comparison: ^Comparison,
+	namespace: ^SdbNs,
+	add: bool,
+	ancestors: ^Sdb_Ancestor,
+) {
 	report(comparison, namespace.name, nil, add)
+	if sdb_is_ancestor(ancestors, namespace.sdb) {
+		return
+	}
 	rz_list_append(comparison.path, rawptr(namespace.name))
-	report_contents(comparison, namespace.sdb, add)
+	report_contents(comparison, namespace.sdb, add, ancestors)
 	rz_list_pop(comparison.path)
 }
 
@@ -175,11 +186,22 @@ compare_pair :: proc "c" (user: rawptr, pair: ^HtSSKv) -> c.bool {
 	return true
 }
 
+// Two namespaces which are being compared, inside of the ones of parent.
 @(private = "file")
-compare :: proc "contextless" (comparison: ^Comparison) {
+Pair :: struct {
+	a, b:   ^Sdb,
+	parent: ^Pair,
+}
+
+// Compare the current namespaces of comparison.
+@(private = "file")
+compare :: proc "contextless" (comparison: ^Comparison, parent: ^Pair) {
 	a, b := comparison.a, comparison.b
+	self := Pair{a, b, parent}
+	// The pointer to self is only used during the calls.
+	pairs := (^Pair)(rawptr(&self))
 	if a.ns != nil {
-		for node := a.ns.head; node != nil; node = node.next {
+		namespaces: for node := a.ns.head; node != nil; node = node.next {
 			namespace := (^SdbNs)(node.val)
 			other := sdb_ns(b, namespace.name, 0)
 			if other == nil {
@@ -187,12 +209,18 @@ compare :: proc "contextless" (comparison: ^Comparison) {
 				if comparison.callback == nil {
 					return
 				}
-				report_namespace(comparison, namespace, false)
+				report_namespace(comparison, namespace, false, nil)
 				continue
+			}
+			for pair := pairs; pair != nil; pair = pair.parent {
+				// Both sides have a cycle.
+				if pair.a == namespace.sdb && pair.b == other {
+					continue namespaces
+				}
 			}
 			comparison.a, comparison.b = namespace.sdb, other
 			rz_list_append(comparison.path, rawptr(namespace.name))
-			compare(comparison)
+			compare(comparison, pairs)
 			rz_list_pop(comparison.path)
 			comparison.a, comparison.b = a, b
 		}
@@ -207,7 +235,7 @@ compare :: proc "contextless" (comparison: ^Comparison) {
 			if comparison.callback == nil {
 				return
 			}
-			report_namespace(comparison, namespace, true)
+			report_namespace(comparison, namespace, true, nil)
 		}
 	}
 	side := Side{comparison, false}
@@ -239,6 +267,6 @@ sdb_diff_eq :: proc "c" (
 	}
 	defer rz_list_free(path)
 	comparison := Comparison{a, b, true, equals, path, callback, user}
-	compare(&comparison)
+	compare(&comparison, nil)
 	return c.bool(comparison.equal)
 }

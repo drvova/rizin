@@ -159,9 +159,10 @@ compare_namespaces :: proc "c" (a, b, user: rawptr) -> c.int {
 }
 
 // Write db, whose namespace is path, and everything below it. Returns false if
-// there is not enough memory, write errors are only stored in the writer.
+// there is not enough memory, write errors are only stored in the writer. A
+// namespace which contains itself is only written once.
 @(private = "file")
-save :: proc "contextless" (writer: ^Writer, db: ^Sdb, sorted: bool, path: ^List) -> bool {
+save :: proc "contextless" (writer: ^Writer, db: ^Sdb, sorted: bool, path: ^List, parent: ^Sdb_Ancestor) -> bool {
 	write_path(writer, path)
 
 	if sorted {
@@ -191,13 +192,19 @@ save :: proc "contextless" (writer: ^Writer, db: ^Sdb, sorted: bool, path: ^List
 	defer if sorted {
 		rz_list_free(namespaces)
 	}
+	self := Sdb_Ancestor{db, parent}
+	// The pointer to self is only used during the calls.
+	ancestors := (^Sdb_Ancestor)(rawptr(&self))
 	for node := namespaces.head; node != nil; node = node.next {
 		namespace := (^SdbNs)(node.val)
+		if sdb_is_ancestor(ancestors, namespace.sdb) {
+			continue
+		}
 		write_byte(writer, '\n')
 		if rz_list_append(path, rawptr(namespace.name)) == nil {
 			return false
 		}
-		saved := save(writer, namespace.sdb, sorted, path)
+		saved := save(writer, namespace.sdb, sorted, path, ancestors)
 		rz_list_pop(path)
 		if !saved {
 			return false
@@ -228,7 +235,7 @@ sdb_text_save_fd :: proc "c" (db: ^Sdb, fd: c.int, sorted: c.bool) -> c.bool {
 	writer.ok = true
 	writer.length = 0
 
-	saved := save(writer, db, bool(sorted), path)
+	saved := save(writer, db, bool(sorted), path, nil)
 	flush(writer)
 	return c.bool(saved && writer.ok)
 }

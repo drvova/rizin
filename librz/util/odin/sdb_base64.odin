@@ -34,14 +34,14 @@ sdb_encode :: proc "c" (input: [^]u8, length: c.int) -> [^]u8 {
 // Returns nil and stores 0 if input is nil, malformed, longer than the maximum
 // of a c.int or has nothing to decode.
 @(export)
-sdb_decode :: proc "c" (input: [^]u8, length: ^c.int) -> [^]u8 {
+sdb_decode :: proc "c" (input: cstring, length: ^c.int) -> [^]u8 {
 	if length != nil {
 		length^ = 0
 	}
 	if input == nil {
 		return nil
 	}
-	size := strlen(cstring(input))
+	size := strlen(input)
 	if size == 0 || size > c.size_t(max(c.int)) {
 		return nil
 	}
@@ -49,7 +49,7 @@ sdb_decode :: proc "c" (input: [^]u8, length: ^c.int) -> [^]u8 {
 	if output == nil {
 		return nil
 	}
-	written := rz_base64_decode(output, input, i64(size))
+	written := rz_base64_decode(output, ([^]u8)(input), i64(size))
 	if written < 1 {
 		free(output)
 		return nil
