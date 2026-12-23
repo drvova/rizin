@@ -59,7 +59,7 @@ append_bounded :: proc "contextless" (output: ^Bounded_String, text: cstring) {
 sdb_diff_format :: proc "c" (text: [^]u8, size: c.int, diff: ^Sdb_Diff) -> c.int {
 	output := Bounded_String {
 		bytes    = text,
-		capacity = int(size) - 1,
+		capacity = max(int(size), 0) - 1,
 	}
 	append_bounded(&output, "+" if diff.add else "-")
 	append_bounded(&output, "   " if diff.value != nil else "NS ")

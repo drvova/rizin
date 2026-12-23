@@ -5,8 +5,8 @@ package rz_util
 
 import "core:c"
 
-// Bytes behind the decoded data which are always 0, so that callers can use it
-// as a string of wide characters.
+// Zero bytes in addition to the length of the input. Decoding only needs one for
+// the NUL, but the C version has always had them.
 @(private = "file")
 DECODE_PADDING :: 16
 
