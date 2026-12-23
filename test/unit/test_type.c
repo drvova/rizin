@@ -9,6 +9,10 @@
 #include "minunit.h"
 #include "test_sdb.h"
 
+// types_parser.h only needs the type for prototypes, and tests have no tree_sitter/api.h.
+typedef struct TSNode TSNode;
+#include "types_parser.h"
+
 static void setup_sdb_for_struct(Sdb *res) {
 	// td "struct kappa {int bar;int cow;};"
 	sdb_set(res, "kappa", "struct");
@@ -2439,7 +2443,110 @@ static bool test_type_parser_leaks_and_errors(void) {
 	mu_end;
 }
 
+// The Odin version relies on this layout, see librz/type/odin/abi.odin.
+static bool test_type_layout(void) {
+	const size_t ptr = sizeof(void *);
+	mu_assert_eq(rz_offsetof(RzTypeTarget, bits), ptr, "RzTypeTarget.bits");
+	mu_assert_eq(rz_offsetof(RzTypeTarget, addr_bits), ptr + 4, "RzTypeTarget.addr_bits");
+	mu_assert_eq(rz_offsetof(RzTypeTarget, os), ptr + 8, "RzTypeTarget.os");
+	mu_assert_eq(rz_offsetof(RzTypeTarget, big_endian), 2 * ptr + 8, "RzTypeTarget.big_endian");
+	mu_assert_eq(rz_offsetof(RzTypeTarget, default_type), 3 * ptr + 8, "RzTypeTarget.default_type");
+	mu_assert_eq(sizeof(RzTypeTarget), 4 * ptr + 8, "RzTypeTarget");
+
+	mu_assert_eq(rz_offsetof(RzFormatDataInternal, oldslide), 4, "RzFormatDataInternal.oldslide");
+	mu_assert_eq(rz_offsetof(RzFormatDataInternal, ident), 8, "RzFormatDataInternal.ident");
+	mu_assert_eq(sizeof(RzFormatDataInternal), 12, "RzFormatDataInternal");
+
+	mu_assert_eq(rz_offsetof(RzTypeDB, types), ptr, "RzTypeDB.types");
+	mu_assert_eq(rz_offsetof(RzTypeDB, formats), 2 * ptr, "RzTypeDB.formats");
+	mu_assert_eq(rz_offsetof(RzTypeDB, callables), 3 * ptr, "RzTypeDB.callables");
+	mu_assert_eq(rz_offsetof(RzTypeDB, target), 4 * ptr, "RzTypeDB.target");
+	mu_assert_eq(rz_offsetof(RzTypeDB, parser), 5 * ptr, "RzTypeDB.parser");
+	mu_assert_eq(rz_offsetof(RzTypeDB, num), 6 * ptr, "RzTypeDB.num");
+	mu_assert_eq(rz_offsetof(RzTypeDB, iob), 7 * ptr, "RzTypeDB.iob");
+	mu_assert_eq(rz_offsetof(RzTypeDB, format_internal_data), 7 * ptr + sizeof(RzIOBind), "RzTypeDB.format_internal_data");
+	mu_assert_eq(rz_offsetof(RzTypeDB, pending_loads), 8 * ptr + sizeof(RzIOBind), "RzTypeDB.pending_loads");
+	mu_assert_eq(sizeof(RzTypeDB), 9 * ptr + sizeof(RzIOBind), "RzTypeDB");
+
+	mu_assert_eq(rz_offsetof(RzTypeStructMember, type), ptr, "RzTypeStructMember.type");
+	mu_assert_eq(rz_offsetof(RzTypeStructMember, offset), 2 * ptr, "RzTypeStructMember.offset");
+	mu_assert_eq(rz_offsetof(RzTypeStructMember, size), 3 * ptr, "RzTypeStructMember.size");
+	mu_assert_eq(sizeof(RzTypeStructMember), 4 * ptr, "RzTypeStructMember");
+	mu_assert_eq(rz_offsetof(RzTypeUnionMember, type), ptr, "RzTypeUnionMember.type");
+	mu_assert_eq(rz_offsetof(RzTypeUnionMember, offset), 2 * ptr, "RzTypeUnionMember.offset");
+	mu_assert_eq(rz_offsetof(RzTypeUnionMember, size), 3 * ptr, "RzTypeUnionMember.size");
+	mu_assert_eq(sizeof(RzTypeUnionMember), 4 * ptr, "RzTypeUnionMember");
+
+	mu_assert_eq(rz_offsetof(RzCallable, ret), ptr, "RzCallable.ret");
+	mu_assert_eq(rz_offsetof(RzCallable, args), 2 * ptr, "RzCallable.args");
+	mu_assert_eq(rz_offsetof(RzCallable, cc), 3 * ptr, "RzCallable.cc");
+	mu_assert_eq(sizeof(RzCallable), 5 * ptr, "RzCallable");
+	RzCallable callable = { 0 };
+	const ut8 *flags = (const ut8 *)&callable + 4 * ptr;
+	callable.noret = true;
+	mu_assert_eq(*flags, 1, "RzCallable.noret");
+	callable.has_unspecified_parameters = true;
+	mu_assert_eq(*flags, 3, "RzCallable.has_unspecified_parameters");
+
+	mu_assert_eq(rz_offsetof(RzCallableArg, type), ptr, "RzCallableArg.type");
+	mu_assert_eq(sizeof(RzCallableArg), 2 * ptr, "RzCallableArg");
+	mu_assert_eq(rz_offsetof(RzTypePath, path), ptr, "RzTypePath.path");
+	mu_assert_eq(sizeof(RzTypePath), 2 * ptr, "RzTypePath");
+	mu_assert_eq(rz_offsetof(RzTypePathTuple, root), ptr, "RzTypePathTuple.root");
+	mu_assert_eq(sizeof(RzTypePathTuple), 2 * ptr, "RzTypePathTuple");
+	mu_assert_eq(rz_offsetof(RzTypeFormat, body), ptr, "RzTypeFormat.body");
+	mu_assert_eq(sizeof(RzTypeFormat), 2 * ptr, "RzTypeFormat");
+
+	mu_assert_eq(rz_offsetof(CParserAnonymousTypesState, structs), ptr, "CParserAnonymousTypesState.structs");
+	mu_assert_eq(rz_offsetof(CParserAnonymousTypesState, enums), 2 * ptr, "CParserAnonymousTypesState.enums");
+	mu_assert_eq(rz_offsetof(CParserAnonymousTypesState, callables), 3 * ptr, "CParserAnonymousTypesState.callables");
+	mu_assert_eq(rz_offsetof(CParserState, types), ptr, "CParserState.types");
+	mu_assert_eq(rz_offsetof(CParserState, callables), 2 * ptr, "CParserState.callables");
+	mu_assert_eq(rz_offsetof(CParserState, forward), 3 * ptr, "CParserState.forward");
+	mu_assert_eq(rz_offsetof(CParserState, errors), 4 * ptr, "CParserState.errors");
+	mu_assert_eq(rz_offsetof(CParserState, warnings), 5 * ptr, "CParserState.warnings");
+	mu_assert_eq(rz_offsetof(CParserState, debug), 6 * ptr, "CParserState.debug");
+	mu_assert_eq(rz_offsetof(CParserState, anon), 7 * ptr, "CParserState.anon");
+	mu_assert_eq(sizeof(CParserState), 11 * ptr, "CParserState");
+	mu_assert_eq(rz_offsetof(ParserTypePair, type), ptr, "ParserTypePair.type");
+	mu_assert_eq(sizeof(ParserTypePair), 2 * ptr, "ParserTypePair");
+
+	if (sizeof(void *) == 8) {
+		mu_assert_eq(rz_offsetof(RzTypeEnumCase, val), 8, "RzTypeEnumCase.val");
+		mu_assert_eq(sizeof(RzTypeEnumCase), 16, "RzTypeEnumCase");
+		mu_assert_eq(rz_offsetof(RzTypeConstraint, val), 8, "RzTypeConstraint.val");
+		mu_assert_eq(sizeof(RzTypeConstraint), 16, "RzTypeConstraint");
+		mu_assert_eq(rz_offsetof(RzBaseType, type), 8, "RzBaseType.type");
+		mu_assert_eq(rz_offsetof(RzBaseType, size), 16, "RzBaseType.size");
+		mu_assert_eq(rz_offsetof(RzBaseType, kind), 24, "RzBaseType.kind");
+		mu_assert_eq(rz_offsetof(RzBaseType, attrs), 32, "RzBaseType.attrs");
+		mu_assert_eq(rz_offsetof(RzBaseType, struct_data.members), 40, "RzBaseType.struct_data");
+		mu_assert_eq(rz_offsetof(RzBaseType, union_data.members), 40, "RzBaseType.union_data");
+		mu_assert_eq(rz_offsetof(RzBaseType, enum_data.cases), 40, "RzBaseType.enum_data");
+		mu_assert_eq(sizeof(RzBaseType), 96, "RzBaseType");
+		mu_assert_eq(rz_offsetof(RzType, identifier.kind), 8, "RzType.identifier.kind");
+		mu_assert_eq(rz_offsetof(RzType, identifier.name), 16, "RzType.identifier.name");
+		mu_assert_eq(rz_offsetof(RzType, identifier.is_const), 24, "RzType.identifier.is_const");
+		mu_assert_eq(rz_offsetof(RzType, pointer.type), 8, "RzType.pointer.type");
+		mu_assert_eq(rz_offsetof(RzType, pointer.is_const), 16, "RzType.pointer.is_const");
+		mu_assert_eq(rz_offsetof(RzType, array.type), 8, "RzType.array.type");
+		mu_assert_eq(rz_offsetof(RzType, array.count), 16, "RzType.array.count");
+		mu_assert_eq(rz_offsetof(RzType, callable), 8, "RzType.callable");
+		mu_assert_eq(sizeof(RzType), 32, "RzType");
+	}
+
+	mu_assert_eq(RZ_TYPE_TYPECLASS_INVALID, 7, "RzTypeTypeclass");
+	mu_assert_eq(RZ_BASE_TYPE_KIND_ATOMIC, 4, "RzBaseTypeKind");
+	mu_assert_eq(RZ_TYPE_KIND_CALLABLE, 3, "RzTypeKind");
+	mu_assert_eq(RZ_TYPE_IDENTIFIER_KIND_ENUM, 3, "RzTypeIdentifierKind");
+	mu_assert_eq(RZ_TYPE_COND_LS, 15, "RzTypeCond");
+	mu_assert_eq(RZ_TYPE_COND_EXCEPTION, 20, "RzTypeCond");
+	mu_assert_eq(RZ_TYPE_PRINT_ALLOW_NON_EXISTENT_BASE_TYPE, 1 << 8, "RzTypePrintOpts");
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_type_layout);
 	mu_run_test(test_c_highlight);
 	mu_run_test(test_atomic_is_void_typedef);
 	mu_run_test(test_type_parser_leaks_and_errors);
