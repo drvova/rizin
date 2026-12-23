@@ -174,6 +174,10 @@ bool test_cons_misc(void) {
 	rz_sys_setenv("LANG", "C");
 	mu_assert_false(rz_cons_is_utf8(), "UTF-8 NOT detected with LANG=C");
 
+	rz_sys_setenv("LANG", "en_US.UTF-8");
+	rz_sys_setenv("LC_ALL", "");
+	mu_assert_true(rz_cons_is_utf8(), "empty LC_ALL is like an unset one");
+
 	for (int i = 0; i < 3; i++) {
 		rz_sys_setenv(env_vars[i], old_envs[i]);
 		free(old_envs[i]);
