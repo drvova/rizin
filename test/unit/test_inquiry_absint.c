@@ -1580,7 +1580,43 @@ bool test_absint_let_ite_top_cond_same_name_in_arms(void) {
 
 #include <rz_il/rz_il_opbuilder_end.h>
 
+static char *collision_reg_profile(RzAnalysis *analysis) {
+	return rz_str_dup("=PC	pc\n"
+			  "gpr	r0	.32	0	0\n"
+			  "gpr	pc	.32	4	0\n"
+			  "gpr	r0	.32	8	0\n");
+}
+
+static RzAnalysisILConfig *collision_il_config(RzAnalysis *analysis) {
+	return rz_analysis_il_config_new(32, false, 32);
+}
+
+/**
+ * A register name that is bound twice makes the instance fail, and its copy must not leak
+ */
+bool test_absint_instance_register_collision(void) {
+	RzAnalysisPlugin plugin = {
+		.name = "collision",
+		.arch = "collision",
+		.bits = 32,
+		.get_reg_profile = collision_reg_profile,
+		.il_config = collision_il_config
+	};
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_true(rz_analysis_plugin_add(analysis, &plugin), "add the plugin");
+	mu_assert_true(rz_analysis_use(analysis, "collision"), "use the plugin");
+	RzAbsIntConfig config = {
+		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
+		.io_read = io_read,
+		.lift_block = lift_block
+	};
+	mu_assert_null(rz_absint_instance_new(analysis, &config), "instance");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_absint_instance_register_collision);
 	mu_run_test(test_absint_block_resolve_bounds_single);
 	mu_run_test(test_absint_block_resolve_bounds_prepend, false, false);
 	mu_run_test(test_absint_block_resolve_bounds_prepend, false, true);

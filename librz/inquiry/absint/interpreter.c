@@ -89,9 +89,11 @@ RZ_API RZ_OWN RzAbsIntInstance *rz_absint_instance_new(RzAnalysis *analysis, RZ_
 	for (size_t i = 0; i < il_ctx->reg_binding->regs_count; i++) {
 		const char *rname = il_ctx->reg_binding->regs[i].name;
 		ut64 reg_hash = rz_il_var_name_hash(rname);
-		if (!ht_up_insert(inst->var_name_hashes, reg_hash, rz_str_dup(rname))) {
+		char *name = rz_str_dup(rname);
+		if (!ht_up_insert(inst->var_name_hashes, reg_hash, name)) {
 			RZ_LOG_ERROR("Hash collision of the register name %s. Hash = 0x%" PFMT64x "\n",
 				rname, reg_hash);
+			free(name);
 			goto err_var_name_hashes;
 		}
 	}
