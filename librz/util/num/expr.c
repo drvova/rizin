@@ -22,6 +22,7 @@
  * the librz_il converter only ever sees RzNumExpression.
  */
 
+#include <ctype.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -45,12 +46,17 @@ typedef struct {
 	const char *src;
 	const RzNumMathOptions *opts;
 	char *err; // first error encountered
+	ut32 depth; // current recursion depth of build_node()
 } BuildCtx;
+
+// Same limit as the one of the evaluator, which does not count wrappers either.
+// Without it, a long chain of operators exhausts the stack.
+#define EXPR_MAX_DEPTH 256
 
 #define EXPR_FIELD(node, name) \
 	ts_node_child_by_field_name((node), (name), (uint32_t)(sizeof(name) - 1))
 
-static RzNumExpression *build_node(BuildCtx *c, TSNode n);
+static RzNumExpression *build_node(BuildCtx *c, TSNode n, bool condition);
 
 /**
  * \brief Recursively free an RzNumExpression and all of its children.
@@ -178,69 +184,91 @@ static char *node_text(TSNode n, const char *src) {
 	return s;
 }
 
-// True if a numeric literal node's text is a float (a '.' or a non-hex
-// 'e'/'E' exponent). A hex literal like "0xea" contains 'e' but is not.
-static bool number_node_is_float(const char *src, TSNode n) {
-	TSNode v = n;
-	if (ts_node_symbol(n) == rz_num_parse_syms()->sym_number) {
-		v = ts_node_named_child(n, 0);
-		if (ts_node_is_null(v)) {
-			return false;
+// Skip the nodes which only wrap a single other one.
+static TSNode skip_wrappers(TSNode n) {
+	const RzNumSymCache *s = rz_num_parse_syms();
+	for (;;) {
+		TSSymbol sym = ts_node_symbol(n);
+		if ((sym != s->sym_expression && sym != s->sym_source_file &&
+			    sym != s->sym_parenthesized_expression && sym != s->sym_argument) ||
+			ts_node_named_child_count(n) != 1) {
+			return n;
 		}
+		n = ts_node_named_child(n, 0);
 	}
-	ut32 start = ts_node_start_byte(v), end = ts_node_end_byte(v);
-	for (ut32 i = start; i < end; i++) {
-		char ch = src[i];
-		if (ch == '.' || ch == 'e' || ch == 'E') {
-			if (ch == 'e' || ch == 'E') {
-				if (end - start >= 2 && src[start] == '0' &&
-					(src[start + 1] == 'x' || src[start + 1] == 'X')) {
-					continue;
-				}
-			}
-			return true;
-		}
-	}
-	return false;
 }
 
-// Conservative over-approximation of "this sub-expression is a float".
-static bool is_float_subexpr(const char *src, TSNode n) {
-	const RzNumSymCache *s = rz_num_parse_syms();
-	TSSymbol sym = ts_node_symbol(n);
-	if (sym == s->sym_number) {
-		return number_node_is_float(src, n);
-	}
-	// Typed reads are float only with a wired IO callback, which we
-	// cannot know statically; classify as non-float so a typed read
-	// mixed with a float literal is grounded rather than mis-lifted.
-	if (sym == s->sym_address_typed) {
+// Whether the evaluator gives a float for a literal. Neither the digit 'e' of a
+// hexadecimal one makes it a float, nor a point if a suffix gives it a width or
+// scales it to a number of bytes.
+static bool number_node_is_float(const char *src, TSNode n) {
+	TSNode v = ts_node_named_child(n, 0);
+	if (ts_node_is_null(v) || !strcmp(ts_node_type(v), "number_legacy_hex")) {
 		return false;
 	}
-	if (sym == s->sym_expression || sym == s->sym_source_file ||
-		sym == s->sym_parenthesized_expression || sym == s->sym_argument) {
-		TSNode child = ts_node_named_child(n, 0);
-		return !ts_node_is_null(child) && is_float_subexpr(src, child);
+	ut32 start = ts_node_start_byte(v), end = ts_node_end_byte(v);
+	bool hex = end - start >= 2 && src[start] == '0' && src[start + 1] == 'x';
+	const char *marks = hex ? ".pP" : ".eEpP";
+	bool is_float = false;
+	for (ut32 i = start; i < end && !is_float; i++) {
+		is_float = strchr(marks, src[i]) != NULL;
+	}
+	TSNode tail = ts_node_named_child(n, 1);
+	if (!is_float || ts_node_is_null(tail)) {
+		return is_float;
+	}
+	const char *type = ts_node_type(tail);
+	if (!strcmp(type, "number_legacy_suffix")) {
+		return false;
+	}
+	return strcmp(type, "number_suffix") || !isdigit((ut8)src[ts_node_end_byte(tail) - 1]);
+}
+
+typedef enum {
+	FLOAT_SHAPE_NONE, ///< not a float, as far as this is known without evaluating it
+	FLOAT_SHAPE_MIXED, ///< may give a float, but has no form with only float operations
+	FLOAT_SHAPE_PURE, ///< build_node() gives a float expression
+} FloatShape;
+
+static FloatShape combine_shapes(FloatShape a, FloatShape b) {
+	return a == b ? a : FLOAT_SHAPE_MIXED;
+}
+
+/**
+ * \brief Classify the use of floats in a sub-expression.
+ * \param budget Limits the recursion. Deeper trees are rejected by build_node().
+ *
+ * Function calls and typed reads can give floats too, which is only known after
+ * calling them. They count as integers, and are grounded to one.
+ */
+static FloatShape float_shape(const char *src, TSNode n, ut32 budget) {
+	if (!budget) {
+		return FLOAT_SHAPE_NONE;
+	}
+	budget--;
+	const RzNumSymCache *s = rz_num_parse_syms();
+	n = skip_wrappers(n);
+	TSSymbol sym = ts_node_symbol(n);
+	if (sym == s->sym_number) {
+		return number_node_is_float(src, n) ? FLOAT_SHAPE_PURE : FLOAT_SHAPE_NONE;
 	}
 	if (sym == s->sym_unary_minus || sym == s->sym_unary_plus) {
-		TSNode operand = EXPR_FIELD(n, "right");
-		return !ts_node_is_null(operand) && is_float_subexpr(src, operand);
+		return float_shape(src, EXPR_FIELD(n, "right"), budget);
 	}
 	if (sym == s->sym_sum || sym == s->sym_subtraction ||
 		sym == s->sym_product || sym == s->sym_division ||
 		sym == s->sym_modulo) {
-		TSNode l = EXPR_FIELD(n, "left");
-		TSNode r = EXPR_FIELD(n, "right");
-		return (!ts_node_is_null(l) && is_float_subexpr(src, l)) ||
-			(!ts_node_is_null(r) && is_float_subexpr(src, r));
+		FloatShape shape = combine_shapes(
+			float_shape(src, EXPR_FIELD(n, "left"), budget),
+			float_shape(src, EXPR_FIELD(n, "right"), budget));
+		return sym == s->sym_modulo && shape == FLOAT_SHAPE_PURE ? FLOAT_SHAPE_MIXED : shape;
 	}
 	if (sym == s->sym_conditional) {
-		TSNode then_n = EXPR_FIELD(n, "consequence");
-		TSNode else_n = EXPR_FIELD(n, "alternative");
-		return !ts_node_is_null(then_n) && !ts_node_is_null(else_n) &&
-			is_float_subexpr(src, then_n) && is_float_subexpr(src, else_n);
+		return combine_shapes(
+			float_shape(src, EXPR_FIELD(n, "consequence"), budget),
+			float_shape(src, EXPR_FIELD(n, "alternative"), budget));
 	}
-	return false;
+	return FLOAT_SHAPE_NONE;
 }
 
 // --- operator maps (node type -> RzNumExpressionOp) ---
@@ -419,7 +447,8 @@ static bool select_integer_op(BuildCtx *c, TSNode l, TSNode r, RzNumExpressionOp
 
 // Evaluate the sub-expression a node spans to a concrete value and emit
 // it as a constant leaf (used for constructs with no structural form).
-static RzNumExpression *build_ground(BuildCtx *c, TSNode n) {
+// Set condition if only the truth of the value matters.
+static RzNumExpression *build_ground(BuildCtx *c, TSNode n, bool condition) {
 	RzNumValue v;
 	if (!eval_subexpr(c, n, &v)) {
 		return NULL;
@@ -432,146 +461,145 @@ static RzNumExpression *build_ground(BuildCtx *c, TSNode n) {
 		return expr_bv(bv);
 	}
 	ut64 value = rz_num_value_to_ut64(&v);
+	if (condition) {
+		// The projection of 0.5 or 2 ** 64 is 0.
+		if (v.kind == RZ_NUM_KIND_BIG) {
+			value = !rz_big_is_zero(v.val.big);
+		} else if (v.kind == RZ_NUM_KIND_FLOAT) {
+			value = v.val.d != 0.0;
+		} else if (v.kind == RZ_NUM_KIND_BIGDECIMAL) {
+			value = !rz_big_decimal_is_zero(v.val.bigdec);
+		}
+	}
 	rz_num_value_fini(&v);
 	return expr_bv(rz_bv_new_from_ut64(EXPR_DEFAULT_WIDTH, value));
 }
 
-// Numeric literal -> float constant (for a '.'/'e' literal) or a grounded
-// bit-vector constant (which uniformly handles width and base suffixes).
-static RzNumExpression *build_number(BuildCtx *c, TSNode n) {
-	if (number_node_is_float(c->src, n)) {
-		char *text = node_text(n, c->src);
-		if (!text) {
-			build_set_err(c, "out of memory");
-			return NULL;
-		}
-		double d = strtod(text, NULL);
-		free(text);
-		return expr_float(d);
+// Numeric literal -> float constant or a grounded bit-vector constant (which
+// uniformly handles width and base suffixes).
+static RzNumExpression *build_number(BuildCtx *c, TSNode n, bool condition) {
+	if (!number_node_is_float(c->src, n)) {
+		return build_ground(c, n, condition);
 	}
-	return build_ground(c, n);
-}
-
-static RzNumExpression *build_node(BuildCtx *c, TSNode n) {
-	if (c->err) {
+	RzNumValue v;
+	if (!eval_subexpr(c, n, &v)) {
 		return NULL;
 	}
+	double d = rz_num_value_to_double(&v);
+	rz_num_value_fini(&v);
+	return expr_float(d);
+}
+
+static RzNumExpression *build_conditional(BuildCtx *c, TSNode n) {
+	TSNode cond = EXPR_FIELD(n, "condition");
+	TSNode then_n = EXPR_FIELD(n, "consequence");
+	TSNode else_n = EXPR_FIELD(n, "alternative");
+	// Both branches need the same type.
+	if (float_shape(c->src, then_n, EXPR_MAX_DEPTH) != float_shape(c->src, else_n, EXPR_MAX_DEPTH)) {
+		return build_ground(c, n, false);
+	}
+	bool cond_is_float = float_shape(c->src, cond, EXPR_MAX_DEPTH) == FLOAT_SHAPE_PURE;
+	RzNumExpression *ce = build_node(c, cond, true);
+	RzNumExpression *te = build_node(c, then_n, false);
+	RzNumExpression *ee = build_node(c, else_n, false);
+	// A float condition uses RzNum's "non-zero float is true" semantic,
+	// which RzIL's ite (Bool condition) does not share; the faithful form is
+	// is_fzero(cond) ? else : then (branches swapped because is_fzero is true
+	// exactly when the original condition was false).
+	if (cond_is_float) {
+		return expr_ite(expr_unop(RZ_NUM_EXPRESSION_OP_IS_FZERO, ce), ee, te);
+	}
+	return expr_ite(ce, te, ee);
+}
+
+static RzNumExpression *build_binop(BuildCtx *c, TSNode n, RzNumExpressionOp op, bool condition) {
+	TSNode l = EXPR_FIELD(n, "left");
+	TSNode r = EXPR_FIELD(n, "right");
+	FloatShape shape = combine_shapes(
+		float_shape(c->src, l, EXPR_MAX_DEPTH), float_shape(c->src, r, EXPR_MAX_DEPTH));
+	RzNumExpressionOp fop;
+	if (shape == FLOAT_SHAPE_PURE && float_binop_of(ts_node_symbol(n), &fop)) {
+		op = fop;
+	} else if (shape != FLOAT_SHAPE_NONE) {
+		// Do not fabricate a cast which the user did not write.
+		return build_ground(c, n, condition);
+	} else if ((op == RZ_NUM_EXPRESSION_OP_DIV || op == RZ_NUM_EXPRESSION_OP_MOD ||
+			   op == RZ_NUM_EXPRESSION_OP_EQ || op == RZ_NUM_EXPRESSION_OP_ULE ||
+			   op == RZ_NUM_EXPRESSION_OP_SDIV || op == RZ_NUM_EXPRESSION_OP_SMOD) &&
+		!select_integer_op(c, l, r, &op)) {
+		return c->err ? NULL : build_ground(c, n, condition);
+	}
+	// Grounded callbacks must run in the evaluator's left-to-right order.
+	RzNumExpression *left = build_node(c, l, false);
+	RzNumExpression *right = build_node(c, r, false);
+	return expr_binop(op, left, right);
+}
+
+static RzNumExpression *build_unary_minus(BuildCtx *c, TSNode n, bool condition) {
+	TSNode operand = EXPR_FIELD(n, "right");
+	FloatShape shape = float_shape(c->src, operand, EXPR_MAX_DEPTH);
+	if (shape == FLOAT_SHAPE_MIXED) {
+		return build_ground(c, n, condition);
+	}
+	RzNumExpression *e = build_node(c, operand, false);
+	if (shape == FLOAT_SHAPE_NONE || !e) {
+		return expr_unop(RZ_NUM_EXPRESSION_OP_NEG, e);
+	}
+	if (e->kind == RZ_NUM_EXPRESSION_KIND_FLOAT) {
+		e->f = -e->f;
+		return e;
+	}
+	// There is no float negation. -0.0 - x is -x for zeros too.
+	return expr_binop(RZ_NUM_EXPRESSION_OP_FSUB, expr_float(-0.0), e);
+}
+
+// The body of build_node() for a node without wrappers.
+static RzNumExpression *build_inner(BuildCtx *c, TSNode n, bool condition) {
 	const RzNumSymCache *s = rz_num_parse_syms();
 	TSSymbol sym = ts_node_symbol(n);
-
-	// A ';'-separated sequence is grounded as a whole: the evaluator
-	// computes the final value honouring earlier bindings; lifting only
-	// the last statement would lose variables bound before it.
-	if ((sym == s->sym_source_file || sym == s->sym_expression) &&
-		ts_node_named_child_count(n) > 1) {
-		return build_ground(c, n);
-	}
-
-	// Wrappers: descend into the single meaningful child.
-	if (sym == s->sym_source_file || sym == s->sym_expression ||
-		sym == s->sym_parenthesized_expression || sym == s->sym_argument) {
-		TSNode child = ts_node_named_child(n, 0);
-		if (ts_node_is_null(child)) {
-			build_set_err(c, "empty expression");
-			return NULL;
-		}
-		return build_node(c, child);
-	}
-
 	if (sym == s->sym_number) {
-		return build_number(c, n);
+		return build_number(c, n, condition);
 	}
-
-	// Ternary -> ITE. A float condition uses RzNum's "non-zero float is
-	// true" semantic, which RzIL's ite (Bool condition) does not share;
-	// the faithful form is is_fzero(cond) ? else : then (branches swapped
-	// because is_fzero is true exactly when the original condition was
-	// false).
 	if (sym == s->sym_conditional) {
-		TSNode cond = EXPR_FIELD(n, "condition");
-		TSNode then_n = EXPR_FIELD(n, "consequence");
-		TSNode else_n = EXPR_FIELD(n, "alternative");
-		if (ts_node_is_null(cond) || ts_node_is_null(then_n) || ts_node_is_null(else_n)) {
-			return build_ground(c, n);
-		}
-		bool cond_is_float = is_float_subexpr(c->src, cond);
-		RzNumExpression *ce = build_node(c, cond);
-		RzNumExpression *te = build_node(c, then_n);
-		RzNumExpression *ee = build_node(c, else_n);
-		if (cond_is_float) {
-			return expr_ite(expr_unop(RZ_NUM_EXPRESSION_OP_IS_FZERO, ce), ee, te);
-		}
-		return expr_ite(ce, te, ee);
+		return build_conditional(c, n);
 	}
-
-	// Float-pure arithmetic (+ - * / with two float operands) -> float
-	// binop; mixed float/bit-vector arithmetic is grounded rather than
-	// fabricating a cast the user did not write.
-	{
-		RzNumExpressionOp fop;
-		if (float_binop_of(sym, &fop)) {
-			TSNode l = EXPR_FIELD(n, "left");
-			TSNode r = EXPR_FIELD(n, "right");
-			if (!ts_node_is_null(l) && !ts_node_is_null(r)) {
-				bool lf = is_float_subexpr(c->src, l);
-				bool rf = is_float_subexpr(c->src, r);
-				if (lf && rf) {
-					RzNumExpression *left = build_node(c, l);
-					RzNumExpression *right = build_node(c, r);
-					return expr_binop(fop, left, right);
-				}
-				if (lf != rf) {
-					return build_ground(c, n);
-				}
-			}
-		}
+	RzNumExpressionOp op;
+	if (binop_of(sym, &op)) {
+		return build_binop(c, n, op, condition);
 	}
-
-	// Bit-vector binary operators.
-	{
-		RzNumExpressionOp iop;
-		if (binop_of(sym, &iop)) {
-			TSNode l = EXPR_FIELD(n, "left");
-			TSNode r = EXPR_FIELD(n, "right");
-			if (ts_node_is_null(l) || ts_node_is_null(r)) {
-				// e.g. exponent uses base/exponent fields and has no
-				// bit-vector op: ground the whole node.
-				return build_ground(c, n);
-			}
-			if ((iop == RZ_NUM_EXPRESSION_OP_DIV || iop == RZ_NUM_EXPRESSION_OP_MOD ||
-				    iop == RZ_NUM_EXPRESSION_OP_EQ || iop == RZ_NUM_EXPRESSION_OP_ULE ||
-				    iop == RZ_NUM_EXPRESSION_OP_SDIV || iop == RZ_NUM_EXPRESSION_OP_SMOD) &&
-				!select_integer_op(c, l, r, &iop)) {
-				return c->err ? NULL : build_ground(c, n);
-			}
-			// Grounded callbacks must run in the evaluator's left-to-right order.
-			RzNumExpression *left = build_node(c, l);
-			RzNumExpression *right = build_node(c, r);
-			return expr_binop(iop, left, right);
-		}
+	if (sym == s->sym_unary_minus) {
+		return build_unary_minus(c, n, condition);
 	}
-
-	// Unary minus / bitwise not: operand is in the "right" field.
-	if (sym == s->sym_unary_minus || sym == s->sym_logical_negation) {
+	if (sym == s->sym_logical_negation) {
 		TSNode operand = EXPR_FIELD(n, "right");
-		if (!ts_node_is_null(operand)) {
-			RzNumExpressionOp uop = (sym == s->sym_logical_negation)
-				? RZ_NUM_EXPRESSION_OP_LOGNOT
-				: RZ_NUM_EXPRESSION_OP_NEG;
-			return expr_unop(uop, build_node(c, operand));
+		if (float_shape(c->src, operand, EXPR_MAX_DEPTH) == FLOAT_SHAPE_NONE) {
+			return expr_unop(RZ_NUM_EXPRESSION_OP_LOGNOT, build_node(c, operand, false));
 		}
 	}
 	// unary_plus is a no-op on the value.
 	if (sym == s->sym_unary_plus) {
-		TSNode operand = EXPR_FIELD(n, "right");
-		if (!ts_node_is_null(operand)) {
-			return build_node(c, operand);
-		}
+		return build_node(c, EXPR_FIELD(n, "right"), condition);
 	}
-
 	// Everything else (function calls, typed reads, host variables,
-	// exponent / logarithm, string-bytes) has no structural form.
-	return build_ground(c, n);
+	// exponent / logarithm, string-bytes) has no structural form. Neither has
+	// a ';'-separated sequence: lifting only its last statement would lose the
+	// variables bound before it.
+	return build_ground(c, n, condition);
+}
+
+// Set condition if only the truth of the value matters.
+static RzNumExpression *build_node(BuildCtx *c, TSNode n, bool condition) {
+	if (c->err) {
+		return NULL;
+	}
+	if (c->depth >= EXPR_MAX_DEPTH) {
+		build_set_err(c, "expression nesting exceeds the evaluator depth limit");
+		return NULL;
+	}
+	c->depth++;
+	RzNumExpression *e = build_inner(c, skip_wrappers(n), condition);
+	c->depth--;
+	return e;
 }
 
 /**
@@ -606,13 +634,24 @@ RZ_API RZ_OWN RzNumExpression *rz_num_expression_parse(RZ_NULLABLE RzNum *num,
 		return NULL;
 	}
 
+	// Sub-expressions are evaluated on their own, but a variable has to be
+	// visible in the ones after its assignment.
+	RzNumMathOptions own_opts = { 0 };
+	HtSP *own_vars = NULL;
+	if (opts) {
+		own_opts = *opts;
+	}
+	if (!own_opts.vars) {
+		own_opts.vars = own_vars = rz_num_value_store_new();
+	}
 	BuildCtx c = {
 		.num = num,
 		.src = rz_num_parse_source(pr),
-		.opts = opts,
+		.opts = &own_opts,
 		.err = NULL
 	};
-	RzNumExpression *e = build_node(&c, rz_num_parse_root(pr));
+	RzNumExpression *e = build_node(&c, rz_num_parse_root(pr), false);
+	rz_num_value_store_free(own_vars);
 	rz_num_parse_result_free(pr);
 
 	if (!e || c.err) {

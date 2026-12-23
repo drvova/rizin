@@ -214,19 +214,23 @@ static bool literal_is_float(const char *t) {
 		RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT);
 }
 
-// Parse an unsigned integer literal. Returns true on success. On
-// ERANGE, sets *overflow=true so the caller can promote to bignum.
-// Thin wrapper over rz_num_is_int_literal() adding the evaluator's own
-// diagnostics. The three outcomes the caller distinguishes are: nothing after
-// the base prefix, no valid digit at all, and a digit run followed by a digit
-// invalid for the base (the '8' in 08 / 0187, which the grammar's permissive
-// decimal digit class lets through to here). The last one leaves *err unset so
-// the caller categorises it as a plain parse error.
-static bool parse_int_literal(const char *t, ut64 *out, bool *overflow, char **err) {
-	if (rz_num_is_int_literal(t, out, overflow)) {
+/**
+ * \brief Parse an integer literal and record an error if that fails.
+ * \param overflow Receives whether the literal is valid, but too large. This is
+ *        not recorded as an error if \p overflow is not NULL.
+ */
+static bool parse_int_literal(EvalCtx *c, const char *t, ut64 *out, RZ_NULLABLE bool *overflow) {
+	bool too_large = false;
+	if (rz_num_is_int_literal(t, out, &too_large)) {
 		return true;
 	}
-	if (!err || *err || (overflow && *overflow)) {
+	if (overflow) {
+		*overflow = too_large;
+	}
+	if (too_large) {
+		if (!overflow) {
+			set_err_code(c, RZ_NUM_ERR_OVERFLOW, "integer literal out of range: %s", t);
+		}
 		return false;
 	}
 	ut32 base = 10;
@@ -235,27 +239,30 @@ static bool parse_int_literal(const char *t, ut64 *out, bool *overflow, char **e
 	const char *digits = t + prefix_len;
 	ut8 first = 0;
 	if (!*digits) {
-		*err = rz_str_newf("empty integer literal: %s", t);
+		set_err_code(c, RZ_NUM_ERR_PARSE, "empty integer literal: %s", t);
 	} else if (rz_hex_to_byte(&first, (ut8)*digits) || first >= base) {
-		*err = rz_str_newf("not an integer: %s", t);
+		set_err_code(c, RZ_NUM_ERR_PARSE, "not an integer: %s", t);
+	} else {
+		// e.g. the '8' in 08, which the grammar accepts as a decimal digit
+		set_err_code(c, RZ_NUM_ERR_PARSE, "invalid integer literal: %s", t);
 	}
 	return false;
 }
 
-static bool parse_float_literal(const char *t, double *out, char **err) {
+static bool parse_float_literal(EvalCtx *c, const char *t, double *out) {
 	errno = 0;
 	char *endp = NULL;
-	double v = strtod(t, &endp);
+	double v = rz_num_str_to_double(t, &endp);
 	if (errno == ERANGE) {
-		if (err && !*err) {
-			*err = rz_str_newf("float literal out of range: %s", t);
-		}
+		set_err_code(c, RZ_NUM_ERR_OVERFLOW, "float literal out of range: %s", t);
 		return false;
 	}
-	if (endp == t) {
-		if (err && !*err) {
-			*err = rz_str_newf("not a float: %s", t);
-		}
+	if (endp != t && (*endp == 'f' || *endp == 'F')) {
+		endp++; // the suffix of C, as in "rz-ax 3.33f"
+	}
+	if (endp == t || *endp) {
+		// The grammar allows more than this accepts, e.g. 0b1.1, 1p5 or 1e5a.
+		set_err_code(c, RZ_NUM_ERR_PARSE, "not a float: %s", t);
 		return false;
 	}
 	*out = v;
@@ -536,82 +543,153 @@ static RzNumBig *big_from_u64(ut64 n) {
 // above this many bits cannot be represented exactly.
 #define RZ_BIG_MAX_BITS (RZ_BIG_ARRAY_SIZE * RZ_BIG_WORD_SIZE * 8)
 
-// Significant bit width of an integer-kind value's *magnitude*. A
-// ut64 with its top bit set is read as a negative st64, so its width
-// is that of the absolute value, not of the two's-complement pattern
-// (-76 is 7 bits, not 64). For a BIG operand the exact count is not
-// exposed by rz_big, so we bound it from the hex-string length (each
-// hex digit is at most 4 bits, and the leading '-' is skipped); this
-// is an upper bound, which is exactly what the overflow guard needs.
-static ut32 value_int_bit_width(const RzNumValue *v) {
+/**
+ * \brief Whether |v| ** exp fits in a big number, for an integer value \p v.
+ *
+ * A ut64 with its top bit set is read as a negative st64.
+ */
+static bool power_fits_big(const RzNumValue *v, ut64 exp) {
+	ut64 top = 0; // the highest bits of |v|
+	size_t lower_bits = 0; // the number of bits below them
 	if (v->kind == RZ_NUM_KIND_UT64) {
-		ut64 n = v->val.n;
-		ut64 mag = ((st64)n < 0) ? (0 - n) : n; // |n|, INT64_MIN-safe
-		return rz_bits_ut64_width(mag);
+		top = (st64)v->val.n < 0 ? (ut64)0 - v->val.n : v->val.n;
+	} else {
+		char *hex = rz_big_to_hexstr(v->val.big);
+		if (!hex) {
+			return false;
+		}
+		const char *digits = hex + (*hex == '-') + strlen("0x");
+		size_t len = strlen(digits);
+		size_t used = RZ_MIN(len, 16);
+		for (size_t i = 0; i < used; i++) {
+			ut8 nibble = 0;
+			rz_hex_to_byte(&nibble, (ut8)digits[i]);
+			top = top << 4 | nibble;
+		}
+		lower_bits = (len - used) * 4;
+		free(hex);
 	}
-	if (v->kind == RZ_NUM_KIND_BIG && v->val.big) {
-		char *h = rz_big_to_hexstr(v->val.big);
-		if (!h) {
-			return RZ_BIG_MAX_BITS; // be conservative: treat as too wide
-		}
-		const char *p = h;
-		if (p[0] == '-') {
-			p++;
-		}
-		size_t prefix_len = 0;
-		if (rz_num_base_prefix(p, NULL, &prefix_len) == RZ_NUM_BASE_PREFIX_HEX) {
-			p += prefix_len;
-		}
-		ut32 bits = (ut32)strlen(p) * 4;
-		free(h);
-		return bits;
+	if (exp > RZ_BIG_MAX_BITS) {
+		return false;
 	}
-	return 0;
+	if (!lower_bits && top <= 1) {
+		return true;
+	}
+	if (exp * (lower_bits + rz_bits_ut64_width(top)) <= RZ_BIG_MAX_BITS) {
+		return true;
+	}
+	// The logarithm is exact for powers of two. The margin covers the error
+	// for other numbers.
+	const double margin = 1e-6;
+	return (double)exp * (log2((double)top) + (double)lower_bits) < RZ_BIG_MAX_BITS - margin;
 }
 
-// Parse a run of digits in the given base into a freshly-allocated
-// RzNumBig. base must be one of {2, 8, 10, 16}; returns NULL on an
-// invalid digit or allocation failure.
-//
-// This compensates for rz_big lacking a generic from-string parser:
-// rz_big_from_hexstr is the only one, so for decimal/binary/octal/
-// ternary literals that overflow ut64 we have to build the big
-// number ourselves.
-static RzNumBig *big_from_base(const char *digits, int base) {
-	if (!digits || !*digits) {
-		return NULL;
+// Set acc to acc * base + digit. Returns false if that needs more than
+// RZ_BIG_MAX_BITS.
+static bool big_push_digit(RzNumBig *acc, RzNumBig *base, ut8 digit) {
+	RzNumBig prod, quot, add;
+	rz_big_init(&prod);
+	rz_big_mul(&prod, acc, base);
+	// A wrapped product is too small to give acc again.
+	rz_big_init(&quot);
+	rz_big_div(&quot, &prod, base);
+	if (rz_big_cmp(&quot, acc)) {
+		return false;
 	}
+	rz_big_from_int(&add, digit);
+	rz_big_add(acc, &prod, &add);
+	return rz_big_cmp(acc, &prod) >= 0;
+}
+
+/**
+ * \brief Parse digits which do not fit in 64 bits into a big number.
+ * \param digits Valid digits of \p base without a prefix.
+ * \param base One of 2, 3, 8, 10, 16.
+ * \return The number, or NULL after recording an error.
+ *
+ * rz_big_from_hexstr() is the only parser rz_big has, and numbers which are too
+ * wide for rz_big wrap silently.
+ */
+static RzNumBig *big_from_base(EvalCtx *c, const char *digits, ut32 base) {
+	while (*digits == '0') {
+		digits++;
+	}
+	// Upper bound of the bits of a digit, times 1000.
+	const size_t millibits = base == 2 ? 1000 : base == 3 ? 1585
+		: base == 8                                   ? 3000
+		: base == 10                                  ? 3322
+							      : 4000;
+	const size_t safe_digits = (size_t)RZ_BIG_MAX_BITS * 1000 / millibits;
 	RzNumBig *acc = rz_big_new();
-	RzNumBig *mul = rz_big_new();
-	RzNumBig *digit = rz_big_new();
-	RzNumBig *tmp = rz_big_new();
-	if (!acc || !mul || !digit || !tmp) {
-		rz_big_free(acc);
-		rz_big_free(mul);
-		rz_big_free(digit);
-		rz_big_free(tmp);
+	if (!acc) {
+		set_err_code(c, RZ_NUM_ERR_OUT_OF_MEMORY, "out of memory");
 		return NULL;
 	}
-	rz_big_from_int(acc, 0);
-	rz_big_from_int(mul, base);
-	for (const char *p = digits; *p; p++) {
+	if (base == 16 && strlen(digits) <= safe_digits) {
+		rz_big_from_hexstr(acc, digits);
+		return acc;
+	}
+	RzNumBig mul, prod, digit;
+	rz_big_init(&prod);
+	rz_big_from_int(&mul, base);
+	for (size_t i = 0; digits[i]; i++) {
 		ut8 v = 0;
-		if (rz_hex_to_byte(&v, (ut8)*p) || v >= base) {
+		if (rz_hex_to_byte(&v, (ut8)digits[i]) || v >= base) {
+			set_err_code(c, RZ_NUM_ERR_PARSE, "invalid base-%u literal: %s", base, digits);
 			rz_big_free(acc);
-			rz_big_free(mul);
-			rz_big_free(digit);
-			rz_big_free(tmp);
 			return NULL;
 		}
-		// acc = acc * base + v
-		rz_big_mul(tmp, acc, mul);
-		rz_big_from_int(digit, v);
-		rz_big_add(acc, tmp, digit);
+		if (i < safe_digits) {
+			rz_big_mul(&prod, acc, &mul);
+			rz_big_from_int(&digit, v);
+			rz_big_add(acc, &prod, &digit);
+		} else if (!big_push_digit(acc, &mul, v)) {
+			set_err_code(c, RZ_NUM_ERR_OVERFLOW, "integer literal has more than %u bits",
+				(ut32)RZ_BIG_MAX_BITS);
+			rz_big_free(acc);
+			return NULL;
+		}
 	}
-	rz_big_free(mul);
-	rz_big_free(digit);
-	rz_big_free(tmp);
 	return acc;
+}
+
+/**
+ * \brief Convert a bit-vector as an unsigned number.
+ *
+ * A number of more than RZ_BIG_MAX_BITS wraps, like the arithmetic of rz_big.
+ */
+static RzNumBig *big_from_bitvector(RzBitVector *bv) {
+	RzNumBig *big = rz_big_new();
+	char *hex = big ? rz_bv_as_hex_string(bv, false) : NULL;
+	if (!hex) {
+		rz_big_free(big);
+		return NULL;
+	}
+	const char *digits = hex + strlen("0x");
+	size_t len = strlen(digits);
+	const size_t max_digits = RZ_BIG_MAX_BITS / 4;
+	rz_big_from_hexstr(big, len > max_digits ? digits + len - max_digits : digits);
+	free(hex);
+	return big;
+}
+
+/** \brief Nearest double of a bit-vector, read as an unsigned number. */
+static double bitvector_to_double(RzBitVector *bv) {
+	ut32 len = rz_bv_len(bv);
+	ut32 width = len <= 64 ? len : len - rz_bv_clz(bv);
+	if (width <= 64) {
+		return (double)rz_bv_to_ut64(bv);
+	}
+	// The lowest bit of top tells whether one of the bits below it is set,
+	// which is enough to round correctly.
+	ut64 top = 0;
+	for (ut32 i = width; i-- > width - 64;) {
+		top = top << 1 | rz_bv_get(bv, i);
+	}
+	if (rz_bv_ctz(bv) < width - 64) {
+		top |= 1;
+	}
+	return ldexp((double)top, (int)(width - 64));
 }
 
 // Make a new RzNumBig holding the same value as the given RzNumValue.
@@ -636,6 +714,8 @@ static RzNumBig *value_to_big(const RzNumValue *v) {
 		return big_from_u64(rz_num_double_to_ut64(v->val.d));
 	case RZ_NUM_KIND_BIGDECIMAL:
 		return big_from_u64(v->val.bigdec ? rz_big_decimal_to_ut64(v->val.bigdec) : 0);
+	case RZ_NUM_KIND_BITVECTOR:
+		return v->val.bv ? big_from_bitvector(v->val.bv) : rz_big_new();
 	default:
 		return rz_big_new();
 	}
@@ -669,8 +749,17 @@ static RzBigDecimal *value_to_bigdecimal(const RzNumValue *v) {
 		free(dec);
 		return d;
 	}
-	case RZ_NUM_KIND_BITVECTOR:
-		return bigdecimal_from_u64(v->val.bv ? rz_bv_to_ut64(v->val.bv) : 0);
+	case RZ_NUM_KIND_BITVECTOR: {
+		if (!v->val.bv || rz_bv_len(v->val.bv) <= 64) {
+			return bigdecimal_from_u64(v->val.bv ? rz_bv_to_ut64(v->val.bv) : 0);
+		}
+		RzNumBig *big = big_from_bitvector(v->val.bv);
+		char *dec = big ? rz_big_to_decstr(big) : NULL;
+		RzBigDecimal *d = dec ? rz_big_decimal_new_from_str(dec) : NULL;
+		free(dec);
+		rz_big_free(big);
+		return d;
+	}
 	case RZ_NUM_KIND_FLOAT: {
 		// Defensive: decimal arithmetic never mixes in a raw double, but
 		// if asked, round-trip through the double's shortest decimal.
@@ -704,7 +793,7 @@ static double to_double(const RzNumValue *v) {
 		return d;
 	}
 	case RZ_NUM_KIND_BITVECTOR:
-		return v->val.bv ? (double)rz_bv_to_ut64(v->val.bv) : 0.0;
+		return v->val.bv ? bitvector_to_double(v->val.bv) : 0.0;
 	case RZ_NUM_KIND_BIGDECIMAL:
 		return v->val.bigdec ? rz_big_decimal_to_double(v->val.bigdec) : 0.0;
 	case RZ_NUM_KIND_NONE:
@@ -729,6 +818,10 @@ static ut64 to_u64(const RzNumValue *v) {
 		return 0;
 	}
 	return 0;
+}
+
+static bool value_big_is_negative(const RzNumValue *v) {
+	return v->kind == RZ_NUM_KIND_BIG && v->val.big && v->val.big->sign < 0;
 }
 
 // True when an integer-kind value represents a negative number: a
@@ -800,7 +893,8 @@ static ut32 bitvector_width_from_suffix(const char *suf, bool *has_width) {
 	if (!*p) {
 		return 0;
 	}
-	return (ut32)strtoul(p, NULL, 10);
+	unsigned long width = strtoul(p, NULL, 10);
+	return width > RZ_NUM_MAX_BV_WIDTH ? UT32_MAX : (ut32)width;
 }
 
 // Make an RzNumValue of bit-vector kind holding the low \p width bits
@@ -872,12 +966,14 @@ static RzNumValue value_to_bitvector_width(RzNumValue *src, ut32 width) {
 	return out;
 }
 
-// Coerce any value to a freshly-allocated bit-vector of \p width bits.
-// Truncates / zero-extends through a ut64 intermediate. NULL on OOM.
+// Coerce an operand to a freshly-allocated bit-vector of \p width bits, which
+// keeps the sign of a negative integer. NULL on OOM.
 static RzBitVector *value_to_bv_width(const RzNumValue *v, ut32 width) {
-	if (v->kind == RZ_NUM_KIND_BITVECTOR && v->val.bv &&
-		rz_bv_len(v->val.bv) == width) {
-		return rz_bv_dup(v->val.bv);
+	if (v->kind == RZ_NUM_KIND_BITVECTOR && v->val.bv) {
+		return rz_bv_cast(v->val.bv, width, false);
+	}
+	if (v->kind == RZ_NUM_KIND_UT64 && v->negative) {
+		return rz_bv_new_from_st64(width, (st64)v->val.n);
 	}
 	return rz_bv_new_from_ut64(width, to_u64(v));
 }
@@ -1084,6 +1180,14 @@ static int legacy_scale_pow_of(char s) {
 static RzNumValue eval_legacy_suffix(EvalCtx *c, const char *digits, char suffix) {
 	int base = legacy_base_of(suffix);
 	if (base) {
+		// A prefix of the same base is redundant, but strtoull() accepts 0x
+		// everywhere and 0b only in some C libraries.
+		ut32 prefix_base = 10;
+		size_t prefix_len = 0;
+		rz_num_base_prefix(digits, &prefix_base, &prefix_len);
+		if ((base == 16 || base == 2) && prefix_base == (ut32)base) {
+			digits += prefix_len;
+		}
 		// strtoull validates the digit run for us: an out-of-range
 		// digit (e.g. the '8' in 383o or the '3' in 131t) leaves
 		// *endp short of the terminator and is reported as a parse
@@ -1104,12 +1208,8 @@ static RzNumValue eval_legacy_suffix(EvalCtx *c, const char *digits, char suffix
 			    "use the 0%c prefix (0%c%s) instead\n",
 			digits, suffix, pfx, pfx, digits);
 		if (errno == ERANGE) {
-			RzNumBig *b = big_from_base(digits, base);
-			if (!b) {
-				set_err_code(c, RZ_NUM_ERR_OUT_OF_MEMORY, "out of memory");
-				return val_u64(0);
-			}
-			return val_big(b);
+			RzNumBig *b = big_from_base(c, digits, base);
+			return b ? val_big(b) : val_u64(0);
 		}
 		return val_u64((ut64)v);
 	}
@@ -1128,7 +1228,7 @@ static RzNumValue eval_legacy_suffix(EvalCtx *c, const char *digits, char suffix
 	// (ut64)(d * KB) projection.
 	if (strchr(digits, '.')) {
 		double d = 0.0;
-		if (!parse_float_literal(digits, &d, &c->err)) {
+		if (!parse_float_literal(c, digits, &d)) {
 			return val_u64(0);
 		}
 		return val_u64(rz_num_double_to_ut64(d * (double)mult));
@@ -1182,7 +1282,7 @@ static RzNumValue eval_number(EvalCtx *c, TSNode n) {
 	RzNumValue out;
 	if (literal_is_float(txt)) {
 		double d = 0.0;
-		if (!parse_float_literal(txt, &d, &c->err)) {
+		if (!parse_float_literal(c, txt, &d)) {
 			free(txt);
 			return val_u64(0);
 		}
@@ -1195,38 +1295,18 @@ static RzNumValue eval_number(EvalCtx *c, TSNode n) {
 	} else {
 		ut64 u = 0;
 		bool overflow = false;
-		if (!parse_int_literal(txt, &u, &overflow, &c->err)) {
+		if (!parse_int_literal(c, txt, &u, &overflow)) {
 			if (overflow) {
-				// Promote to RZ_NUM_KIND_BIG. The base prefix tells
-				// us how to interpret the digit string. Hex goes
-				// through rz_big_from_hexstr (the only direct
-				// rz_big parser); the other bases go through
-				// big_from_base, which builds the bignum by
-				// shift-and-add on rz_big_mul / rz_big_add.
 				ut32 base = 10;
 				size_t prefix_len = 0;
 				rz_num_base_prefix(txt, &base, &prefix_len);
-				const char *digits = txt + prefix_len;
-				RzNumBig *b = NULL;
-				if (base == 16) {
-					b = rz_big_new();
-					if (b) {
-						rz_big_from_hexstr(b, digits);
-					}
-				} else {
-					b = big_from_base(digits, base);
-				}
+				RzNumBig *b = big_from_base(c, txt + prefix_len, base);
 				if (!b) {
-					set_err_code(c, RZ_NUM_ERR_OUT_OF_MEMORY, "out of memory");
 					free(txt);
 					return val_u64(0);
 				}
 				out = val_big(b);
 			} else {
-				// Non-overflow integer parse failure (e.g. an invalid
-				// C-octal digit). parse_int_literal leaves c->err unset
-				// in that case so we can stamp the proper category here.
-				set_err_code(c, RZ_NUM_ERR_PARSE, "invalid integer literal: %s", txt);
 				free(txt);
 				return val_u64(0);
 			}
@@ -1289,8 +1369,8 @@ static RzNumValue eval_number(EvalCtx *c, TSNode n) {
 			ut32 width = bitvector_width_from_suffix(suf, &has_width);
 			if (has_width && (width < 1 || width > RZ_NUM_MAX_BV_WIDTH)) {
 				set_err_code(c, RZ_NUM_ERR_PARSE,
-					"bit-vector width must be 1..%u, got %u",
-					RZ_NUM_MAX_BV_WIDTH, width);
+					"bit-vector width must be 1..%u, got %s",
+					RZ_NUM_MAX_BV_WIDTH, suf + strcspn(suf, "0123456789"));
 				free(suf);
 				rz_num_value_fini(&out);
 				return val_u64(0);
@@ -1302,14 +1382,6 @@ static RzNumValue eval_number(EvalCtx *c, TSNode n) {
 		}
 	}
 	return out;
-}
-
-// Parse the leading sign-less integer text of a number_value into a
-// ut64. Used by address_typed where the numeric prefix is a bare
-// integer literal. Hex/bin/oct/ternary prefixes are honoured.
-static bool parse_addr_number(const char *t, ut64 *out, char **err) {
-	bool overflow = false;
-	return parse_int_literal(t, out, &overflow, err);
 }
 
 // Sign-extend the low `width_bits` of `bits` to a full 64-bit two's
@@ -1384,7 +1456,7 @@ static RzNumValue eval_address_typed(EvalCtx *c, TSNode n) {
 	}
 
 	ut64 addr = 0;
-	if (!parse_addr_number(nv_text, &addr, &c->err)) {
+	if (!parse_int_literal(c, nv_text, &addr, NULL)) {
 		free(nv_text);
 		free(aw_text);
 		return val_u64(0);
@@ -1886,6 +1958,13 @@ static RzNumValue builtin_popcount(EvalCtx *c, RzNumValue *a, int n) {
 		}
 		return val_u64(total);
 	}
+	if (a[0].kind == RZ_NUM_KIND_BITVECTOR && a[0].val.bv) {
+		ut64 total = 0;
+		for (ut32 i = 0; i < rz_bv_len(a[0].val.bv); i++) {
+			total += rz_bv_get(a[0].val.bv, i);
+		}
+		return val_u64(total);
+	}
 	return val_u64(rz_bits_count_ones_ut64(to_u64(&a[0])));
 }
 
@@ -2315,6 +2394,11 @@ typedef void (*big_binop_fn)(RzNumBig *c, RzNumBig *a, RzNumBig *b);
  */
 static RzNumValue do_big_binop(EvalCtx *c, const RzNumValue *lv,
 	const RzNumValue *rv, big_binop_fn fn, bool exact) {
+	if (!exact && (value_big_is_negative(lv) || value_big_is_negative(rv))) {
+		set_err_code(c, RZ_NUM_ERR_TYPE_MISMATCH,
+			"bitwise operators are not defined on negative big numbers");
+		return val_u64(0);
+	}
 	RzNumBig *a = exact ? value_to_big_exact(lv) : value_to_big(lv);
 	RzNumBig *b = exact ? value_to_big_exact(rv) : value_to_big(rv);
 	RzNumBig *r = rz_big_new();
@@ -2328,6 +2412,32 @@ static RzNumValue do_big_binop(EvalCtx *c, const RzNumValue *lv,
 	fn(r, a, b);
 	rz_big_free(a);
 	rz_big_free(b);
+	RzNumValue out = val_big(r);
+	demote_big_if_fits(&out);
+	return out;
+}
+
+/**
+ * \brief Shift \p lv by \p rv bits, at least one of which is a big number.
+ */
+static RzNumValue do_big_shift(EvalCtx *c, const RzNumValue *lv, const RzNumValue *rv, bool left) {
+	if (value_big_is_negative(lv) || value_big_is_negative(rv)) {
+		set_err_code(c, RZ_NUM_ERR_TYPE_MISMATCH,
+			"shifts are not defined on negative big numbers");
+		return val_u64(0);
+	}
+	// A big number of bits is more than any number has.
+	ut64 bits = rv->kind == RZ_NUM_KIND_BIG ? UT64_MAX : to_u64(rv);
+	RzNumBig *a = value_to_big(lv);
+	RzNumBig *r = rz_big_new();
+	if (!a || !r) {
+		rz_big_free(a);
+		rz_big_free(r);
+		set_err_code(c, RZ_NUM_ERR_OUT_OF_MEMORY, "out of memory in bignum shift");
+		return val_u64(0);
+	}
+	(left ? rz_big_lshift : rz_big_rshift)(r, a, (size_t)RZ_MIN(bits, RZ_BIG_MAX_BITS));
+	rz_big_free(a);
 	RzNumValue out = val_big(r);
 	demote_big_if_fits(&out);
 	return out;
@@ -2572,8 +2682,8 @@ static RzNumValue eval_bv_binop(EvalCtx *c, const RzNumValue *lv,
 		// width exceeds the mantissa, but stays consistent with the
 		// ut64/big paths so a mixed-kind expression behaves
 		// predictably.
-		double base = (double)rz_bv_to_ut64(a);
-		double value = (double)rz_bv_to_ut64(b);
+		double base = bitvector_to_double(a);
+		double value = bitvector_to_double(b);
 		ut64 r = 0;
 		if (base > 1.0 && value > 0.0) {
 			double lr = log(value) / log(base);
@@ -2618,6 +2728,13 @@ static RzNumValue eval_binop(EvalCtx *c, TSNode n, const char *op) {
 	}
 	RzNumValue rv = eval_node(c, r);
 	RzNumValue out = val_u64(0);
+	if (c->err) {
+		// The operands are not valid, so they must not cause side effects
+		// like num->dbz.
+		rz_num_value_fini(&lv);
+		rz_num_value_fini(&rv);
+		return out;
+	}
 
 	// Operator dispatch. Float dominates: if either operand is
 	// RZ_NUM_KIND_FLOAT, both are projected to double and the
@@ -2691,7 +2808,7 @@ static RzNumValue eval_binop(EvalCtx *c, TSNode n, const char *op) {
 		} else if (big_mode) {
 			// Zero divisor: bignum API does not define behaviour,
 			// so guard here.
-			if (rv.kind == RZ_NUM_KIND_UT64 && rv.val.n == 0) {
+			if (!value_is_truthy(&rv)) {
 				if (c->num) {
 					c->num->dbz = 1;
 				}
@@ -2719,7 +2836,7 @@ static RzNumValue eval_binop(EvalCtx *c, TSNode n, const char *op) {
 				out = val_f64(fmod(to_double(&lv), rd));
 			}
 		} else if (big_mode) {
-			if (rv.kind == RZ_NUM_KIND_UT64 && rv.val.n == 0) {
+			if (!value_is_truthy(&rv)) {
 				set_err_code(c, RZ_NUM_ERR_DIV_ZERO, "modulo by zero");
 				out = val_u64(0);
 			} else {
@@ -2803,37 +2920,17 @@ static RzNumValue eval_binop(EvalCtx *c, TSNode n, const char *op) {
 				exp = rv.val.n;
 				exp_ok = true;
 			} else {
-				// Non-negative BIG exponent. rz_big_to_int saturates
-				// past st64, which the magnitude check below rejects.
-				st64 e = rz_big_to_int(rv.val.big);
-				if (e >= 0) {
-					exp = (ut64)e;
-					exp_ok = true;
-				}
+				// rz_big_to_int() would only return the low bits.
+				RzNumValue e = val_big(value_to_big(&rv));
+				demote_big_if_fits(&e);
+				exp = e.kind == RZ_NUM_KIND_UT64 ? e.val.n : UT64_MAX;
+				exp_ok = true;
+				rz_num_value_fini(&e);
 			}
 		}
-		// The exact bignum path is only safe if the result actually
-		// fits the fixed bignum width. |base| ** exp needs about
-		// magnitude_bit_width(base) * exp bits; if that reaches the
-		// bignum ceiling, rz_big_pow would silently overflow (e.g.
-		// 2 ** 4096 is 4097 bits wide), so defer to the double path.
-		bool result_fits = false;
-		if (lv_int && exp_ok && exp <= 4096) {
-			ut32 base_bits = value_int_bit_width(&lv); // of |base|
-			if (base_bits <= 1) {
-				// base is 0 or +-1: result is 0 or +-1, always fits.
-				result_fits = true;
-			} else {
-				// The result has ceil(exp * log2(|base|)) bits, and
-				// log2(|base|) lies in (base_bits - 1, base_bits]. The
-				// bound exp * (base_bits - 1) + 1 is exact when |base|
-				// is a power of two and an upper bound otherwise, so it
-				// neither rejects values that fit (e.g. 2 ** 4095, which
-				// is 4096 bits) nor accepts one that would overflow.
-				ut64 result_bits = (ut64)exp * (base_bits - 1) + 1;
-				result_fits = (result_bits <= RZ_BIG_MAX_BITS);
-			}
-		}
+		// rz_big_pow() silently overflows, so a larger result has to use the
+		// double path.
+		bool result_fits = lv_int && exp_ok && power_fits_big(&lv, exp);
 		if (result_fits) {
 			RzNumBig *base = value_to_big_signed(&lv);
 			RzNumBig *e = big_from_u64(exp);
@@ -2893,40 +2990,14 @@ static RzNumValue eval_binop(EvalCtx *c, TSNode n, const char *op) {
 		// accepts an arbitrary shift count. Plain ut64 shifts mask
 		// to 6 bits to match the legacy parser.
 		if (big_mode) {
-			size_t s = (size_t)to_u64(&rv);
-			RzNumBig *a = value_to_big(&lv);
-			RzNumBig *rr = rz_big_new();
-			if (!a || !rr) {
-				rz_big_free(a);
-				rz_big_free(rr);
-				set_err_code(c, RZ_NUM_ERR_OUT_OF_MEMORY, "out of memory in bignum shift");
-				out = val_u64(0);
-			} else {
-				rz_big_lshift(rr, a, s);
-				rz_big_free(a);
-				out = val_big(rr);
-				demote_big_if_fits(&out);
-			}
+			out = do_big_shift(c, &lv, &rv, true);
 		} else {
 			ut64 s = to_u64(&rv) & 63;
 			out = val_u64(to_u64(&lv) << s);
 		}
 	} else if (!strcmp(op, ">>")) {
 		if (big_mode) {
-			size_t s = (size_t)to_u64(&rv);
-			RzNumBig *a = value_to_big(&lv);
-			RzNumBig *rr = rz_big_new();
-			if (!a || !rr) {
-				rz_big_free(a);
-				rz_big_free(rr);
-				set_err_code(c, RZ_NUM_ERR_OUT_OF_MEMORY, "out of memory in bignum shift");
-				out = val_u64(0);
-			} else {
-				rz_big_rshift(rr, a, s);
-				rz_big_free(a);
-				out = val_big(rr);
-				demote_big_if_fits(&out);
-			}
+			out = do_big_shift(c, &lv, &rv, false);
 		} else {
 			ut64 s = to_u64(&rv) & 63;
 			out = val_u64(to_u64(&lv) >> s);
@@ -3402,7 +3473,10 @@ RZ_API bool rz_num_math_value_ex(RZ_NULLABLE RzNum *num, RZ_NONNULL const char *
 	(void)rz_num_parse_syms();
 	ut64 deadline = 0;
 	if (options && options->timeout_ms > 0) {
-		deadline = rz_time_now_mono() + options->timeout_ms * 1000;
+		ut64 now = rz_time_now_mono();
+		deadline = options->timeout_ms > (UT64_MAX - now) / 1000
+			? UT64_MAX
+			: now + options->timeout_ms * 1000;
 	}
 	EvalCtx ctx = {
 		.num = num,
