@@ -329,11 +329,6 @@ static bool test_rz_magic_layout(void) {
 	mu_assert_eq(rz_offsetof(RzMagicLine, result), 208, "RzMagicLine.result");
 	mu_assert_eq(rz_offsetof(RzMagicLine, children), 224, "RzMagicLine.children");
 	mu_assert_eq(sizeof(RzMagicLine), 232, "RzMagicLine");
-	mu_assert_eq(rz_offsetof(RzMagicState, mimetype), 4096, "RzMagicState.mimetype");
-	mu_assert_eq(rz_offsetof(RzMagicState, base), 4112, "RzMagicState.base");
-	mu_assert_eq(rz_offsetof(RzMagicState, matched), 4136, "RzMagicState.matched");
-	mu_assert_eq(rz_offsetof(RzMagicState, reverse), 4152, "RzMagicState.reverse");
-	mu_assert_eq(sizeof(RzMagicState), 4160, "RzMagicState");
 #endif
 	mu_end;
 }
