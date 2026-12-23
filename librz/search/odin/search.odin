@@ -398,10 +398,10 @@ update :: proc "contextless" (
 		matcher.is_exact =
 			len(matcher.mask) == 0 && matcher.lower_case == nil && matcher.distance == 0 && matcher.is_inverse == 0
 
-		// Skip the last hit.
-		start := 0
+		// Skip the last hit, and matches which end in the previous block.
+		start := max(leftover.length - len(matcher.key) - EXTRA + 1, 0)
 		if gap := from - keyword.last; !search.overlap && gap < u64(leftover.length) {
-			start = leftover.length - int(gap)
+			start = max(start, leftover.length - int(gap))
 		}
 		result := scan(
 			search,
