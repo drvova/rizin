@@ -1242,7 +1242,7 @@ RZ_API int rz_cons_memcat(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, in
 		}
 	}
 	if (str && len > 0 && !cons->null) {
-		if (palloc(cons, len + 1)) {
+		if (palloc(cons, (size_t)len + 1)) {
 			memcpy(cons->context->buffer + cons->context->buffer_len, str, len);
 			cons->context->buffer_len += len;
 			(cons->context->buffer)[cons->context->buffer_len] = 0;
@@ -1262,7 +1262,7 @@ RZ_API int rz_cons_memcat(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, in
 
 RZ_API void rz_cons_memset(RZ_NONNULL RZ_BORROW RzCons *cons, char ch, int len) {
 	if (!cons->null && len > 0) {
-		if (palloc(cons, len + 1)) {
+		if (palloc(cons, (size_t)len + 1)) {
 			memset(cons->context->buffer + cons->context->buffer_len, ch, len);
 			cons->context->buffer_len += len;
 			(cons->context->buffer)[cons->context->buffer_len] = 0;

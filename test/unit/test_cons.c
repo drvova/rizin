@@ -490,6 +490,20 @@ static bool test_cons_printf_error(void) {
 	mu_end;
 }
 
+static bool test_cons_too_long(void) {
+	RzCons *cons = rz_cons_new();
+	rz_cons_strcat(cons, "x");
+	// more than an output can have, which must not change it
+	rz_cons_memset(cons, 'a', INT_MAX);
+	rz_cons_memset(cons, 'a', INT_MAX - 1);
+	rz_cons_memset(cons, 'a', INT_MAX - 32768);
+	mu_assert_streq(rz_cons_get_buffer(cons), "x", "output after a failure");
+	rz_cons_memset(cons, '\xe4', 2);
+	mu_assert_streq(rz_cons_get_buffer(cons), "x\xe4\xe4", "append after a failure");
+	rz_cons_free(cons);
+	mu_end;
+}
+
 static bool test_cons_no_output(void) {
 	RzCons *cons = rz_cons_new();
 	FILE *sink = rz_sys_fopen(RZ_SYS_DEVNULL, "w");
@@ -733,6 +747,7 @@ bool all_tests() {
 	mu_run_test(test_cons_free_contexts);
 	mu_run_test(test_cons_reset_sorted);
 	mu_run_test(test_cons_printf_error);
+	mu_run_test(test_cons_too_long);
 	mu_run_test(test_cons_no_output);
 	mu_run_test(test_cons_echo_lines);
 	mu_run_test(test_cons_cursor_position);
