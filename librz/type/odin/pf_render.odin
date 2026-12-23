@@ -5,6 +5,7 @@
 // output modes share.
 package rz_type
 
+import "base:intrinsics"
 import "core:c"
 import util "rz:util/odin"
 
@@ -355,18 +356,18 @@ pf_append_guid :: proc "contextless" (
 	bytes: [^]u8,
 	layout: Pf_Guid_Layout,
 ) {
-	first := (^u32le)(bytes)^
-	second := (^u16le)(bytes[4:])^
-	third := (^u16le)(bytes[6:])^
+	first := u32(intrinsics.unaligned_load((^u32le)(bytes)))
+	second := u16(intrinsics.unaligned_load((^u16le)(bytes[4:])))
+	third := u16(intrinsics.unaligned_load((^u16le)(bytes[6:])))
 	if layout == .Big {
-		first = transmute(u32le)u32be(first)
-		second = transmute(u16le)u16be(second)
-		third = transmute(u16le)u16be(third)
+		first = intrinsics.byte_swap(first)
+		second = intrinsics.byte_swap(second)
+		third = intrinsics.byte_swap(third)
 	}
 	util.rz_strbuf_appendf(
 		buffer,
 		"%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-		c.uint(first),
+		first,
 		c.uint(second),
 		c.uint(third),
 		c.uint(bytes[8]),
@@ -381,7 +382,8 @@ pf_append_guid :: proc "contextless" (
 }
 
 // Render the values of rz_pf_read(). The caller frees the text. Text is also
-// used for unknown modes.
+// used for unknown modes. The result is nil if the values are nested deeper than
+// a JSON document can be.
 @(export)
 rz_pf_render :: proc "c" (
 	values: [^]Pf_Value,
