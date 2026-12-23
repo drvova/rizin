@@ -33,13 +33,17 @@ RZ_API RzSocketHTTPRequest *rz_socket_http_accept(RzSocket *s, RzSocketHTTPOptio
 		}
 #endif
 		memset(buf, 0, sizeof(buf));
-		xx = rz_socket_gets(hr->s, buf, sizeof(buf));
+		xx = rz_socket_gets(hr->s, buf, sizeof(buf) - 1);
 		yy = rz_socket_ready(hr->s, 0, 20 * 1000); // this function uses usecs as argument
 		// 	eprintf ("READ %d (%s) READY %d\n", xx, buf, yy);
 		if (!yy || (!xx && !pxx)) {
 			break;
 		}
 		pxx = xx;
+		if (first && xx < 0) {
+			// the connection was closed or timed out
+			break;
+		}
 
 		if (first == 0) {
 			first = 1;
@@ -105,10 +109,17 @@ RZ_API RzSocketHTTPRequest *rz_socket_http_accept(RzSocket *s, RzSocketHTTPOptio
 			eprintf("Could not allocate hr data\n");
 			return NULL;
 		}
-		hr->data = malloc(content_length + 1);
-		hr->data_length = content_length;
-		rz_socket_read_block(hr->s, hr->data, hr->data_length);
-		hr->data[content_length] = 0;
+		hr->data = calloc(1, (size_t)content_length + 1);
+		if (!hr->data) {
+			rz_socket_http_close(hr);
+			eprintf("Could not allocate hr data\n");
+			return NULL;
+		}
+		hr->data_length = rz_socket_read_block(hr->s, hr->data, content_length);
+		if (hr->data_length < 0) {
+			hr->data_length = 0;
+			hr->data[0] = 0;
+		}
 	}
 	return hr;
 }
@@ -139,7 +150,7 @@ RZ_API ut8 *rz_socket_http_handle_upload(const ut8 *str, int len, int *retlen) {
 	if (retlen) {
 		*retlen = 0;
 	}
-	if (!strncmp((const char *)str, "----------", 10)) {
+	if (str && !strncmp((const char *)str, "----------", 10)) {
 		int datalen;
 		char *ret;
 		const char *data, *token = (const char *)str + 10;
@@ -158,11 +169,14 @@ RZ_API ut8 *rz_socket_http_handle_upload(const ut8 *str, int len, int *retlen) {
 			while (*data == 10 || *data == 13) {
 				data++;
 			}
+			if (len - 40 < data - (const char *)str) {
+				return NULL;
+			}
 			end = (const char *)str + len - 40;
-			while (*end == '-') {
+			while (end > data && *end == '-') {
 				end--;
 			}
-			if (*end == 10 || *end == 13) {
+			if (end > data && (*end == 10 || *end == 13)) {
 				end--;
 			}
 			datalen = (size_t)(end - data);
@@ -188,6 +202,7 @@ RZ_API void rz_socket_http_close(RzSocketHTTPRequest *rs) {
 	free(rs->host);
 	free(rs->agent);
 	free(rs->method);
+	free(rs->referer);
 	free(rs->data);
 	free(rs);
 }

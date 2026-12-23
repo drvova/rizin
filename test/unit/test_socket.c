@@ -800,6 +800,288 @@ static bool test_socket_layout(void) {
 	mu_end;
 }
 
+static bool test_socket_http_layout(void) {
+	const size_t word = sizeof(void *);
+	mu_assert_eq(offsetof(RzSocketHTTPOptions, timeout), word + 4, "timeout");
+	mu_assert_eq(offsetof(RzSocketHTTPOptions, httpauth), word + 8, "httpauth");
+	mu_assert_eq(offsetof(RzSocketHTTPOptions, breaked), word + 9, "breaked");
+	mu_assert_eq(offsetof(RzSocketHTTPRequest, path), word, "path");
+	mu_assert_eq(offsetof(RzSocketHTTPRequest, data), 6 * word, "data");
+	mu_assert_eq(offsetof(RzSocketHTTPRequest, data_length), 7 * word, "data_length");
+	mu_assert_eq(offsetof(RzSocketHTTPRequest, auth), 7 * word + 4, "auth");
+	mu_assert_eq(sizeof(RzSocketHTTPRequest), 8 * word, "size");
+	mu_end;
+}
+
+/**
+ * A server which sends one fixed response to each connection.
+ */
+typedef struct {
+	RzSocket *sock;
+	const char *responses[8]; ///< the last one is NULL
+	size_t sizes[8]; ///< 0 for strlen()
+	char request[4096]; ///< the last one
+} FixedServer;
+
+static void *fixed_server_th(void *user) {
+	FixedServer *server = user;
+	for (int i = 0; server->responses[i]; i++) {
+		RzSocket *client = rz_socket_accept_timeout(server->sock, 10);
+		if (!client) {
+			break;
+		}
+		rz_socket_block_time(client, true, 1, 0);
+		size_t size = 0;
+		// The request is sent as a whole, its data in another packet
+		while (size < sizeof(server->request) - 1 && rz_socket_ready(client, size ? 0 : 5, 50000) == 1) {
+			int r = rz_socket_read(client, (ut8 *)server->request + size, sizeof(server->request) - 1 - size);
+			if (r < 1) {
+				break;
+			}
+			size += r;
+		}
+		server->request[size] = 0;
+		const char *response = server->responses[i];
+		rz_socket_write(client, (void *)response, server->sizes[i] ? server->sizes[i] : strlen(response));
+		rz_socket_free(client);
+	}
+	return NULL;
+}
+
+static RzThread *fixed_server_start(FixedServer *server) {
+	server->sock = rz_socket_new(false);
+	server->sock->local = true;
+	return rz_socket_listen(server->sock, "42591", NULL) ? rz_th_new(fixed_server_th, server) : NULL;
+}
+
+static void fixed_server_stop(FixedServer *server, RzThread *th) {
+	rz_th_wait(th);
+	rz_th_free(th);
+	rz_socket_free(server->sock);
+}
+
+#define TEST_URL "http://127.0.0.1:42591"
+
+static bool check_http_get(const char *url, const char *response, const char *expected, int expected_code) {
+	FixedServer server = { .responses = { response } };
+	RzThread *th = fixed_server_start(&server);
+	mu_assert_notnull(th, "listen");
+	int code = -1, len = -1;
+	char *body = rz_socket_http_get(url, &code, &len);
+	fixed_server_stop(&server, th);
+	mu_assert_streq_free(body, expected, "body");
+	mu_assert_eq(len, expected ? strlen(expected) : 0, "length");
+	mu_assert_eq(code, expected_code, "status");
+	mu_end;
+}
+
+static bool test_socket_http_get(void) {
+	mu_assert_true(check_http_get(TEST_URL, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbody and more", "body", 200), "limited by the length");
+	mu_assert_true(check_http_get(TEST_URL "/", "HTTP/1.0 404 no\n\nno length", "no length", 404), "no length");
+	mu_assert_true(check_http_get(TEST_URL, "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\nshort", "short", 200), "shorter than the length");
+	mu_assert_true(check_http_get(TEST_URL, "HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\nbody", "", 200), "negative length");
+	mu_assert_true(check_http_get(TEST_URL, "HTTP/1.1 200 OK\r\nX-Content-Length: 1\r\ncontent-length:3\r\n\r\nbody", "bod", 200), "names of headers");
+	mu_assert_true(check_http_get(TEST_URL, "HTTP/1.1 200 OK\r\nContent-Location: /a\r\nX: y\r\n\r\nbody", "body", 200), "no redirect");
+	mu_assert_true(check_http_get(TEST_URL, "HTTP/1.1 200 OK\r\n", NULL, 0), "no end of the headers");
+	mu_assert_null(rz_socket_http_get("127.0.0.1", NULL, NULL), "no protocol");
+	mu_end;
+}
+
+static bool test_socket_http_get_large(void) {
+	FixedServer server = { 0 };
+	const char *header = "HTTP/1.0 200 OK\r\n\r\n";
+	const size_t size = 30000;
+	char *response = malloc(size);
+	memset(response, 'x', size);
+	memcpy(response, header, strlen(header));
+	server.responses[0] = response;
+	server.sizes[0] = size;
+	RzThread *th = fixed_server_start(&server);
+	mu_assert_notnull(th, "listen");
+	int len = 0;
+	char *body = rz_socket_http_get(TEST_URL, NULL, &len);
+	fixed_server_stop(&server, th);
+	mu_assert_notnull(body, "body");
+	mu_assert_eq(len, size - strlen(header), "the body ends with the connection");
+	mu_assert_memeq((ut8 *)body, (ut8 *)response + strlen(header), len, "body");
+	mu_assert_eq(strlen(body), len, "terminated");
+	free(body);
+	free(response);
+	mu_end;
+}
+
+static bool test_socket_http_redirect(void) {
+	const char *redirect = "HTTP/1.1 302 Found\r\nLocation: " TEST_URL "/next:1\r\n\r\n";
+	FixedServer server = { .responses = { redirect, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbody" } };
+	RzThread *th = fixed_server_start(&server);
+	mu_assert_notnull(th, "listen");
+	char *body = rz_socket_http_get(TEST_URL "/first", NULL, NULL);
+	fixed_server_stop(&server, th);
+	mu_assert_streq_free(body, "body", "the last header is a redirect");
+	mu_assert_true(rz_str_startswith(server.request, "GET /next:1 HTTP/1.1\r\n"), "path of the redirect");
+
+	server = (FixedServer){ .responses = { redirect, redirect, redirect, redirect, redirect, redirect } };
+	th = fixed_server_start(&server);
+	mu_assert_notnull(th, "listen");
+	body = rz_socket_http_get(TEST_URL, NULL, NULL);
+	fixed_server_stop(&server, th);
+	mu_assert_null(body, "too many redirects");
+	mu_end;
+}
+
+static bool test_socket_http_post(void) {
+	FixedServer server = { .responses = { "HTTP/1.0 200 OK\r\nContent-Length: 6\r\n\r\nposted" } };
+	RzThread *th = fixed_server_start(&server);
+	mu_assert_notnull(th, "listen");
+	int code = -1, len = -1;
+	char *body = rz_socket_http_post(TEST_URL "/some/path", "a=b", &code, &len);
+	fixed_server_stop(&server, th);
+	mu_assert_streq_free(body, "posted", "body");
+	mu_assert_eq(len, 6, "length");
+	mu_assert_eq(code, 200, "status");
+	mu_assert_true(rz_str_startswith(server.request, "POST /some/path HTTP/1.0\r\n"), "path");
+	mu_assert_notnull(strstr(server.request, "Content-Length: 3\r\n"), "length of the data");
+	mu_assert_true(rz_str_endswith(server.request, "\r\n\r\na=b"), "data");
+
+	// nothing listens
+	mu_assert_null(rz_socket_http_post(TEST_URL, "", &code, &len), "no connection");
+	mu_assert_eq(code, 0, "status");
+	mu_assert_eq(len, 0, "length");
+	mu_end;
+}
+
+/**
+ * Sends the text \p user and returns the response.
+ */
+static void *http_client_th(void *user) {
+	RzSocket *client = rz_socket_new(false);
+	if (!rz_socket_connect_tcp(client, "127.0.0.1", "42592", 5)) {
+		rz_socket_free(client);
+		return NULL;
+	}
+	rz_socket_write(client, user, strlen(user));
+#if __UNIX__
+	shutdown(client->fd, SHUT_WR);
+#endif
+	rz_socket_block_time(client, true, 5, 0);
+	char *response = calloc(1, 4096);
+	rz_socket_read_block(client, (ut8 *)response, 4095);
+	rz_socket_free(client);
+	return response;
+}
+
+static RzSocketHTTPRequest *accept_http_request(const char *text, RzSocketHTTPOptions *options, char **response) {
+	RzSocket *sock = rz_socket_new(false);
+	sock->local = true;
+	if (!rz_socket_listen(sock, "42592", NULL)) {
+		rz_socket_free(sock);
+		return NULL;
+	}
+	RzThread *th = rz_th_new(http_client_th, (void *)text);
+	RzSocketHTTPRequest *request = rz_socket_http_accept(sock, options);
+	if (request) {
+		rz_socket_http_response(request, 404, "gone", 0, "X: y\r\n");
+		rz_socket_close(request->s);
+	}
+	rz_socket_free(sock);
+	rz_th_wait(th);
+	*response = rz_th_get_retv(th);
+	rz_th_free(th);
+	return request;
+}
+
+static bool test_socket_http_accept(void) {
+	RzSocketHTTPOptions options = { .timeout = 2, .accept_timeout = true };
+	char *response = NULL;
+	RzSocketHTTPRequest *rs = accept_http_request("POST /cmd/x y HTTP/1.1\r\nHost: h\r\nReferer: r\r\nUser-Agent: u\r\n"
+						      "Content-Length: 4\r\n\r\ndata",
+		&options, &response);
+	mu_assert_notnull(rs, "request");
+	mu_assert_streq(rs->method, "POST", "method");
+	mu_assert_streq(rs->path, "/cmd/x y", "path");
+	mu_assert_streq(rs->host, "h", "host");
+	mu_assert_streq(rs->referer, "r", "referer");
+	mu_assert_streq(rs->agent, "u", "agent");
+	mu_assert_eq(rs->data_length, 4, "length");
+	mu_assert_streq((char *)rs->data, "data", "data");
+	mu_assert_true(rs->auth, "no authentication is needed");
+	mu_assert_streq_free(response, "HTTP/1.0 404 not found\r\nX: y\r\nConnection: close\r\nContent-Length: 4\r\n\r\ngone", "response");
+	rz_socket_http_close(rs);
+
+	rs = accept_http_request("POST / HTTP/1.1\r\nContent-Length: 1000\r\n\r\nshort", &options, &response);
+	mu_assert_notnull(rs, "request");
+	mu_assert_eq(rs->data_length, 5, "only the received data");
+	mu_assert_streq((char *)rs->data, "short", "data");
+	free(response);
+	rz_socket_http_close(rs);
+	mu_end;
+}
+
+static bool test_socket_http_accept_incomplete(void) {
+	RzSocketHTTPOptions options = { .timeout = 2 };
+	char *response = NULL;
+	RzSocketHTTPRequest *rs = accept_http_request("GET /path HTTP/1.1\r\n", &options, &response);
+	mu_assert_notnull(rs, "the connection ends in the headers");
+	mu_assert_streq(rs->path, "/path", "path");
+	free(response);
+	rz_socket_http_close(rs);
+
+	char *text = rz_str_newf("GET /%04000d HTTP/1.1\r\nHost: h\r\n\r\n", 0);
+	rs = accept_http_request(text, &options, &response);
+	free(text);
+	mu_assert_notnull(rs, "a line which is longer than the buffer");
+	mu_assert_streq(rs->host, "h", "host");
+	free(response);
+	rz_socket_http_close(rs);
+
+	rs = accept_http_request("\r\n", &options, &response);
+	mu_assert_null(rs, "no request");
+	free(response);
+	mu_end;
+}
+
+static bool test_socket_http_auth(void) {
+	RzSocketHTTPOptions options = { .timeout = 2, .httpauth = true, .authtokens = rz_list_new() };
+	rz_list_append(options.authtokens, "user:other");
+	rz_list_append(options.authtokens, "user:password");
+	char *response = NULL;
+	RzSocketHTTPRequest *rs = accept_http_request("GET / HTTP/1.1\r\nAuthorization: Basic dXNlcjpwYXNzd29yZA==\r\n\r\n", &options, &response);
+	mu_assert_notnull(rs, "request");
+	mu_assert_true(rs->auth, "known user");
+	free(response);
+	rz_socket_http_close(rs);
+	rs = accept_http_request("GET / HTTP/1.1\r\nHost: h\r\nAuthorization: Basic dXNlcjo=\r\n\r\n", &options, &response);
+	mu_assert_notnull(rs, "request");
+	mu_assert_false(rs->auth, "wrong password");
+	free(response);
+	rz_socket_http_close(rs);
+	rz_list_free(options.authtokens);
+	mu_end;
+}
+
+static bool test_socket_http_upload(void) {
+	const char *head = "-----------------------------0123456789\r\n"
+			   "Content-Disposition: form-data; name=\"f\"\r\n"
+			   "Content-Type: text/plain\r\n\r\n";
+	char *form = rz_str_newf("%sthe data\r\n-----------------------------0123456789--\r\n", head);
+	int len = -1;
+	ut8 *data = rz_socket_http_handle_upload((ut8 *)form, strlen(form), &len);
+	mu_assert_streq((char *)data, "the data", "data");
+	mu_assert_eq(len, 8, "length");
+	free(data);
+	// the end of the data is found from the end of the form, which may be incomplete
+	for (int i = strlen(form) - 1; i >= 0; i--) {
+		char *part = rz_str_ndup(form, i);
+		data = rz_socket_http_handle_upload((ut8 *)part, i, &len);
+		mu_assert_true(data ? len >= 0 && len <= i : !len, "length");
+		free(data);
+		free(part);
+	}
+	free(form);
+	mu_assert_null(rz_socket_http_handle_upload(NULL, 0, &len), "a request without data");
+	mu_end;
+}
+
 bool all_tests() {
 #if USE_PERTURBATOR
 	my_pid = getpid();
@@ -848,6 +1130,15 @@ bool all_tests() {
 	mu_run_test(test_rzpipe_spawn);
 	mu_run_test(test_rzpipe_open_dl);
 #endif
+	mu_run_test(test_socket_http_layout);
+	mu_run_test(test_socket_http_get);
+	mu_run_test(test_socket_http_get_large);
+	mu_run_test(test_socket_http_redirect);
+	mu_run_test(test_socket_http_post);
+	mu_run_test(test_socket_http_accept);
+	mu_run_test(test_socket_http_accept_incomplete);
+	mu_run_test(test_socket_http_auth);
+	mu_run_test(test_socket_http_upload);
 	return tests_passed != tests_run;
 }
 
