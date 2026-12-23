@@ -1011,6 +1011,8 @@ foreign {
 	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
 
 	rz_analysis_esil_new :: proc(config: ^Esil_Config) -> ^Esil ---
+	rz_analysis_esil_free :: proc(esil: ^Esil) ---
+	rz_analysis_esil_setup :: proc(esil: ^Esil, analysis: ^Analysis, core: rawptr) -> c.bool ---
 	rz_analysis_esil_set_pc :: proc(esil: ^Esil, addr: u64) -> c.bool ---
 	rz_analysis_esil_parse :: proc(esil: ^Esil, expression: cstring) -> c.bool ---
 	rz_analysis_esil_stack_free :: proc(esil: ^Esil) ---
