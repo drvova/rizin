@@ -404,6 +404,32 @@ bool test_callables_load_replace(void) {
 	mu_end;
 }
 
+bool test_callables_load_duplicate(void) {
+	// A damaged file can have the same key twice
+	const char *path = ".tmp_callables_duplicate.sdb";
+	Sdb *db = sdb_new(NULL, path, 0);
+	mu_assert_true(sdb_disk_create(db), "create file");
+	const char *names[] = { "first", "first", "second" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		sdb_disk_insert(db, names[i], "func");
+	}
+	sdb_disk_insert(db, "func.first.args", "1");
+	sdb_disk_insert(db, "func.first.arg.0", "int *,x");
+	sdb_disk_insert(db, "func.second.ret", "int *");
+	mu_assert_true(sdb_disk_finish(db), "finish file");
+	sdb_free(db);
+
+	RzTypeDB *typedb = atomic_typedb();
+	bool loaded = rz_type_db_load_callables_sdb(typedb, path);
+	rz_file_rm(path);
+	mu_assert_true(loaded, "load");
+	mu_assert_eq(rz_type_func_args_count(typedb, "first"), 1, "arguments count");
+	char *str = rz_type_as_string(typedb, rz_type_func_ret(typedb, "second"));
+	mu_assert_streq_free(str, "int *", "return type after a duplicate");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 bool test_types_save_load_values(void) {
 	RzTypeDB *typedb = atomic_typedb();
 	char *error_msg = NULL;
@@ -474,6 +500,7 @@ int all_tests() {
 	mu_run_test(test_callables_save_load);
 	mu_run_test(test_callables_load_function_pointer);
 	mu_run_test(test_callables_load_replace);
+	mu_run_test(test_callables_load_duplicate);
 	mu_run_test(test_types_save_load_values);
 	mu_run_test(test_types_load_malformed);
 	return tests_passed != tests_run;

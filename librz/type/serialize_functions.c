@@ -13,45 +13,27 @@
  * This cache is really only relevant because types are stored in the sdb as their C expression,
  * making them extremely slow to load. If they will be e.g. json in the future, this cache can be removed.
  *
- * \param newly_added list of strings where str is appended if it has been added to the cache in this pass
+ * \param cache owns its types, because a callable that is loaded can be freed or replaced at any time
+ * \return a type which does not depend on the cache
  */
-static RzType *parse_type_string_cached(RzTypeParser *parser, HtSP *cache, const char *str, char **error_msg, RZ_OUT RzList /*<char *>*/ *newly_added) {
+static RZ_OWN RzType *parse_type_string_cached(RzTypeParser *parser, HtSP *cache, const char *str, char **error_msg) {
 	rz_return_val_if_fail(str, NULL);
+	*error_msg = NULL;
 	RzType *r = ht_sp_find(cache, str, NULL);
-	if (r) {
-		*error_msg = NULL;
-		return rz_type_clone(r);
-	}
-	r = rz_type_parse_string_single(parser, str, error_msg);
-	if (r) {
-		char *reminder = rz_str_dup(str);
-		if (reminder) {
-			ht_sp_insert(cache, str, r);
-			rz_list_push(newly_added, reminder);
+	if (!r) {
+		r = rz_type_parse_string_single(parser, str, error_msg);
+		if (!r || !ht_sp_insert(cache, str, r)) {
+			return r;
 		}
 	}
-	return r;
-}
-
-static void type_string_cache_rollback(HtSP *cache, RzList /*<char *>*/ *newly_added) {
-	RzListIter *it;
-	char *s;
-	rz_list_foreach (newly_added, it, s) {
-		ht_sp_delete(cache, s);
-	}
+	return rz_type_clone(r);
 }
 
 static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *name, HtSP *type_str_cache) {
 	rz_return_val_if_fail(typedb && sdb && RZ_STR_ISNOTEMPTY(name), NULL);
 
-	RzList *cache_newly_added = rz_list_newf(free);
-	if (!cache_newly_added) {
-		return NULL;
-	}
-
 	RzCallable *callable = rz_type_func_new(typedb, name, NULL);
 	if (!callable) {
-		rz_list_free(cache_newly_added);
 		return NULL;
 	}
 
@@ -76,7 +58,7 @@ static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *nam
 			argument_name = rz_strf(arg_name, "arg%d", i);
 		}
 		char *error_msg = NULL;
-		RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, argument_type, &error_msg, cache_newly_added);
+		RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, argument_type, &error_msg);
 		if (!ttype || error_msg) {
 			eprintf("error parsing \"%s\" func arg type \"%s\": %s\n", name, argument_type, error_msg);
 			free(error_msg);
@@ -104,7 +86,7 @@ static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *nam
 	}
 
 	char *error_msg = NULL;
-	RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, rettype, &error_msg, cache_newly_added);
+	RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, rettype, &error_msg);
 	if (!ttype || error_msg) {
 		eprintf("error parsing \"%s\" func return type \"%s\": %s \n", name, rettype, error_msg);
 		free(error_msg);
@@ -116,13 +98,9 @@ static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *nam
 	callable->noret = sdb_bool_get(sdb, rz_strbuf_setf(&key, "func.%s.noreturn", name));
 
 	rz_strbuf_fini(&key);
-	rz_list_free(cache_newly_added);
 	return callable;
 
 error:
-	// remove any types from the cache that will be freed by the callable_free below
-	type_string_cache_rollback(type_str_cache, cache_newly_added);
-	rz_list_free(cache_newly_added);
 	rz_type_callable_free(callable);
 	rz_strbuf_fini(&key);
 	return NULL;
@@ -153,7 +131,7 @@ static void store_callable(RzTypeDB *typedb, RZ_OWN RzCallable *callable) {
 static bool sdb_load_callables(RzTypeDB *typedb, Sdb *sdb) {
 	rz_return_val_if_fail(typedb && sdb, false);
 	rz_type_db_load_pending(typedb);
-	HtSP *type_str_cache = ht_sp_new(HT_STR_DUP, NULL, NULL); // cache from a known C type extr to its RzType representation for skipping the parser if possible
+	HtSP *type_str_cache = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_free); // cache from a known C type extr to its RzType representation for skipping the parser if possible
 	if (!type_str_cache) {
 		return false;
 	}
