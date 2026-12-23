@@ -528,7 +528,7 @@ repeat:
 					}
 				} else {
 					// get/set specific element in array
-					i = atoi(cmd + 1);
+					i = RZ_MAX(atoi(cmd + 1), -ST32_MAX);
 					if (eq) {
 						/* [+3]foo=bla */
 						if (i < 0) {
@@ -653,8 +653,13 @@ repeat:
 			if (encode) {
 				val = sdb_encode((const ut8 *)val, -1);
 			}
-			while (*val && isspace(*val)) {
-				val++;
+			char *trimmed = NULL;
+			if (isspace((ut8)*val)) {
+				while (isspace((ut8)*val)) {
+					val++;
+				}
+				// The value can be the one which is replaced ("a=$a").
+				val = trimmed = strdup(val);
 			}
 			int i = strlen(cmd) - 1;
 			while (i >= 0 && isspace(cmd[i])) {
@@ -662,6 +667,7 @@ repeat:
 				i--;
 			}
 			ok = sdb_set(s, cmd, val);
+			free(trimmed);
 			if (encode) {
 				free((void *)val);
 				val = NULL;

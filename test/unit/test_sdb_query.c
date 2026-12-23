@@ -60,6 +60,8 @@ static bool test_sdb_query_arrays(void) {
 	assert_query(db, "s;+[0]n;+[1]n=3;n", "a,c\n2\n1,0x8,9,10\n");
 	assert_no_output(db, "%[1]s=enc");
 	assert_query(db, "s;%[1]s", "a,ZW5j\nenc\n");
+	assert_no_output(db, "[-2147483648]s");
+	assert_no_output(db, "[-2147483648]s=x");
 	sdb_free(db);
 	mu_end;
 }
@@ -166,6 +168,15 @@ static bool test_sdb_query_separator(void) {
 	Sdb *db = sdb_new0();
 	assert_query(db, "a=1;a;b=2;b;[0]a;a=3", "1\n2\n1\n");
 	assert_query(db, "a;b;*", "3\n2\na=3\nb=2\n");
+	sdb_free(db);
+	mu_end;
+}
+
+static bool test_sdb_query_trim_own_value(void) {
+	Sdb *db = sdb_new0();
+	sdb_set(db, "a", "  value");
+	assert_query(db, "a=$a;a", "value\n");
+	assert_query(db, "a=$a;a", "value\n");
 	sdb_free(db);
 	mu_end;
 }
@@ -416,6 +427,7 @@ int all_tests() {
 	mu_run_test(test_sdb_query_buffer);
 	mu_run_test(test_sdb_query_result_length);
 	mu_run_test(test_sdb_query_separator);
+	mu_run_test(test_sdb_query_trim_own_value);
 	mu_run_test(test_sdb_query_numbers);
 	mu_run_test(test_sdb_query_empty_value_on_disk);
 	mu_run_test(test_sdb_num);
