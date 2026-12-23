@@ -5,5 +5,6 @@
 #define PROCFS_H
 
 int procfs_pid_slurp(int pid, char *prop, char *out, size_t len);
+const char *procfs_status_field(const char *status, const char *name);
 
 #endif

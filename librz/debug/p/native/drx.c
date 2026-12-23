@@ -59,8 +59,8 @@
 #define I386_DR_GLOBAL_ENABLE(control, i) \
 	control |= (1 << (DR_GLOBAL_ENABLE_SHIFT + DR_ENABLE_SIZE * (i)))
 
-#define I386_DR_IS_LOCAL_ENABLED(control, i) \
-	(control & (1 << (DR_LOCAL_ENABLE_SHIFT + DR_ENABLE_SIZE * (i))))
+#define I386_DR_IS_GLOBAL_ENABLED(control, i) \
+	(control & (1 << (DR_GLOBAL_ENABLE_SHIFT + DR_ENABLE_SIZE * (i))))
 /* enable/disable */
 #define I386_DR_IS_ENABLED(control, i) \
 	control & (3 << (DR_ENABLE_SIZE * (i)))
@@ -72,8 +72,8 @@
 
 #define I386_DR_SET_RW_LEN(control, i, rwlen) \
 	do { \
-		control &= ~(0x0f << (DR_CONTROL_SHIFT + DR_CONTROL_SIZE * (i))); \
-		control |= ((rwlen) << (DR_CONTROL_SHIFT + DR_CONTROL_SIZE * (i))); \
+		control &= ~(0x0fU << (DR_CONTROL_SHIFT + DR_CONTROL_SIZE * (i))); \
+		control |= ((ut32)(rwlen) << (DR_CONTROL_SHIFT + DR_CONTROL_SIZE * (i))); \
 	} while (0)
 #define I386_DR_GET_RW_LEN(control, i) \
 	((control >> (DR_CONTROL_SHIFT + DR_CONTROL_SIZE * (i))) & 0x0f)
@@ -128,7 +128,7 @@ int drx_set(drxt *drx, int n, ut64 addr, int len, int rwx, int global) {
 ut64 drx_get(drxt *drx, int n, int *rwx, int *len, int *global, int *enabled) {
 	int ret = I386_DR_GET_RW_LEN(drx[DR_CONTROL], n);
 	if (global) {
-		*global = I386_DR_IS_LOCAL_ENABLED(drx[7], n);
+		*global = I386_DR_IS_GLOBAL_ENABLED(drx[7], n);
 	}
 	if (len) {
 		switch (ret & 0xC) {

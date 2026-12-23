@@ -13,7 +13,8 @@
 static RzList /*<RzDebugFrame *>*/ *backtrace_x86_32(RzDebug *dbg, ut64 at) {
 	RzRegItem *ri;
 	RzReg *reg = dbg->reg;
-	ut32 i, _esp, esp, ebp2;
+	int i;
+	ut32 _esp, esp, ebp2;
 	RzList *list = rz_list_new();
 	RzIOBind *bio = &dbg->iob;
 	ut8 buf[4];
@@ -24,10 +25,11 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_x86_32(RzDebug *dbg, ut64 at) {
 	// TODO: implement [stack] map uptrace method too
 	esp = _esp;
 	for (i = 0; i < dbg->btdepth; i++) {
+		ebp2 = UT32_MAX;
 		bio->read_at(bio->io, esp, (void *)&ebp2, 4);
 		if (ebp2 == UT32_MAX)
 			break;
-		*buf = '\0';
+		memset(buf, 0, sizeof(buf));
 		bio->read_at(bio->io, (ebp2 - 5) - (ebp2 - 5) % 4, (void *)&buf, 4);
 
 		// TODO: arch_is_call() here and this fun will be portable
@@ -47,7 +49,8 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_x86_32(RzDebug *dbg, ut64 at) {
 static RzList /*<RzDebugFrame *>*/ *backtrace_x86_32_analysis(RzDebug *dbg, ut64 at) {
 	RzRegItem *ri;
 	RzReg *reg = dbg->reg;
-	ut32 i, _esp, esp, eip, ebp2;
+	int i;
+	ut32 _esp, esp, eip, ebp2;
 	RzList *list;
 	RzIOBind *bio = &dbg->iob;
 	RzAnalysisFunction *fcn;
@@ -73,10 +76,11 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_x86_32_analysis(RzDebug *dbg, ut64
 	}
 
 	for (i = 1; i < dbg->btdepth; i++) {
+		ebp2 = UT32_MAX;
 		bio->read_at(bio->io, esp, (void *)&ebp2, 4);
 		if (ebp2 == UT32_MAX)
 			break;
-		*buf = '\0';
+		memset(buf, 0, sizeof(buf));
 		bio->read_at(bio->io, (ebp2 - 5) - (ebp2 - 5) % 4, (void *)&buf, 4);
 
 		// TODO: arch_is_call() here and this fun will be portable

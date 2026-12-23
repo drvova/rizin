@@ -6,10 +6,12 @@
 #include <sys/wait.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/uio.h>
 #include <rz_drx.h>
 #include "linux/linux_debug.h"
 #include "procfs.h"
 #include "linux/linux_coredump.h"
+#include "linux/linux_ptrace.h"
 #include "drx.c" // x86 specific
 #include "bt.c"
 
@@ -48,7 +50,9 @@ static int rz_debug_native_select(RzDebug *dbg, int pid, int tid) {
 }
 
 static int rz_debug_native_continue_syscall(RzDebug *dbg, int pid, int num) {
-	linux_set_options(dbg, pid);
+	if (!linux_set_options(dbg, pid)) {
+		return -1;
+	}
 	return rz_debug_ptrace(dbg, PTRACE_SYSCALL, pid, 0, 0);
 }
 
@@ -296,7 +300,7 @@ static int rz_debug_native_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) 
 	case RZ_REG_TYPE_YMM: {
 #if HAVE_YMM && __x86_64__ && defined(PTRACE_GETREGSET)
 		ut32 ymm_space[128]; // full ymm registers
-		struct _xstate xstate;
+		struct _xstate xstate = { 0 }; // the kernel does not write states which the CPU does not have
 		struct iovec iov;
 		iov.iov_base = &xstate;
 		iov.iov_len = sizeof(struct _xstate);
@@ -324,25 +328,40 @@ static int rz_debug_native_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) 
 	return false;
 }
 
+/**
+ * \brief Write the registers of the current thread.
+ * \param type One of the arenas RZ_REG_TYPE_DRX, RZ_REG_TYPE_GPR and RZ_REG_TYPE_FPU.
+ * \param buf Content of the arena.
+ * \param size Size of \p buf. The registers which are not in the buffer do not change.
+ */
 static int rz_debug_native_reg_write(RzDebug *dbg, int type, const ut8 *buf, int size) {
 	int pid = dbg->tid;
+	if (size < 1) {
+		return false;
+	}
 	switch (type) {
 	case RZ_REG_TYPE_DRX: {
-		int i;
-		long *val = (long *)buf;
-		for (i = 0; i < 8; i++) { // DR0-DR7
+		for (size_t i = 0; i < 8 && (i + 1) * sizeof(long) <= size; i++) { // DR0-DR7
 			if (i == 4 || i == 5) {
 				continue;
 			}
+			long val;
+			memcpy(&val, buf + i * sizeof(val), sizeof(val));
 			if (rz_debug_ptrace(dbg, PTRACE_POKEUSER, pid,
-				    (void *)rz_offsetof(struct user, u_debugreg[i]), (rz_ptrace_data_t)val[i])) {
+				    (void *)rz_offsetof(struct user, u_debugreg[i]), (rz_ptrace_data_t)val)) {
 				rz_sys_perror("ptrace POKEUSER");
 			}
 		}
 		return sizeof(RZ_DEBUG_REG_T);
 	}
 	case RZ_REG_TYPE_GPR: {
-		int ret = rz_debug_ptrace(dbg, PTRACE_SETREGS, pid, 0, (void *)buf);
+		RZ_DEBUG_REG_T regs;
+		if (size < sizeof(regs) && rz_debug_ptrace(dbg, PTRACE_GETREGS, pid, NULL, &regs) == -1) {
+			rz_sys_perror("reg_write");
+			return false;
+		}
+		memcpy(&regs, buf, RZ_MIN(size, sizeof(regs)));
+		int ret = rz_debug_ptrace(dbg, PTRACE_SETREGS, pid, 0, &regs);
 		if (ret == -1) {
 			rz_sys_perror("reg_write");
 			return false;
@@ -350,7 +369,12 @@ static int rz_debug_native_reg_write(RzDebug *dbg, int type, const ut8 *buf, int
 		return true;
 	}
 	case RZ_REG_TYPE_FPU: {
-		int ret = rz_debug_ptrace(dbg, PTRACE_SETFPREGS, pid, 0, (void *)buf);
+		struct user_fpregs_struct fpregs;
+		if (size < sizeof(fpregs) && rz_debug_ptrace(dbg, PTRACE_GETFPREGS, pid, NULL, &fpregs) == -1) {
+			return false;
+		}
+		memcpy(&fpregs, buf, RZ_MIN(size, sizeof(fpregs)));
+		int ret = rz_debug_ptrace(dbg, PTRACE_SETFPREGS, pid, 0, &fpregs);
 		return (ret == 0);
 	}
 	default:

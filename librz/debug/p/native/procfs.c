@@ -29,3 +29,23 @@ int procfs_pid_slurp(int pid, char *prop, char *out, size_t len) {
 	free(filename);
 	return ret;
 }
+
+/**
+ * \brief Find a field in the content of /proc/<pid>/status.
+ * \param status Content of the file. It starts with the name of the process, which can contain any text.
+ * \param name Name of the field with the colon.
+ * \return The value of the field, which starts with spaces, or NULL if there is no such field.
+ */
+const char *procfs_status_field(const char *status, const char *name) {
+	const size_t len = strlen(name);
+	while (status) {
+		if (!strncmp(status, name, len)) {
+			return status + len;
+		}
+		status = strchr(status, '\n');
+		if (status) {
+			status++;
+		}
+	}
+	return NULL;
+}

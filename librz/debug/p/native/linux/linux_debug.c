@@ -13,19 +13,8 @@
 #include "linux_ptrace.h"
 #include "rz_debug.h"
 
-#ifdef __GLIBC__
-#define HAVE_YMM 1
-#else
-#define HAVE_YMM 0
-#endif
-
-#define PROC_NAME_SZ   1024
-#define PROC_REGION_SZ 100
-// PROC_REGION_SZ - 2 (used for `0x`). Due to how RZ_STR_DEF works this can't be
-// computed.
-#define PROC_REGION_LEFT_SZ 98
-#define PROC_PERM_SZ        5
-#define PROC_UNKSTR_SZ      128
+#define PROC_PERM_SZ   5
+#define PROC_UNKSTR_SZ 128
 
 #if (__i386__ || __x86_64__) && defined(PTRACE_GETREGSET) && defined(NT_X86_XSTATE)
 long rz_debug_ptrace_get_x86_xstate(RzDebug *dbg, pid_t pid, struct iovec *iov) {
@@ -109,7 +98,7 @@ int linux_handle_signals(RzDebug *dbg, int tid) {
 			if (dbg->glob_libs || dbg->glob_unlibs) {
 				ut64 pc_addr = rz_debug_reg_get(dbg, "PC");
 				RzBreakpointItem *b = rz_bp_get_ending_at(dbg->bp, pc_addr);
-				if (b && b->internal) {
+				if (b && b->internal && b->data) {
 					char *p = strstr(b->data, "dbg.");
 					if (p) {
 						if (rz_str_startswith(p, "dbg.libs")) {
@@ -119,7 +108,12 @@ int linux_handle_signals(RzDebug *dbg, int tid) {
 							} else {
 								name = rz_reg_get_name(dbg->reg, RZ_REG_NAME_A1);
 							}
-							b->data = rz_str_appendf(b->data, ";ps@r:%s", name);
+							// The same breakpoint is hit for each library.
+							char *print_name = rz_str_newf(";ps@r:%s", name);
+							if (!rz_str_endswith(b->data, print_name)) {
+								b->data = rz_str_append(b->data, print_name);
+							}
+							free(print_name);
 							dbg->reason.type = RZ_DEBUG_REASON_NEW_LIB;
 							break;
 						} else if (rz_str_startswith(p, "dbg.unlibs")) {
@@ -361,6 +355,31 @@ int linux_step(RzDebug *dbg) {
 	return ret;
 }
 
+/**
+ * \brief Check whether the debugger traces a thread that still runs or waits.
+ */
+static bool is_traced_by_debugger(int tid) {
+	char status[1024], path[64];
+	if (procfs_pid_slurp(tid, "status", status, sizeof(status)) == -1) {
+		return false;
+	}
+	const char *state = procfs_status_field(status, "State:");
+	if (state) {
+		state = rz_str_trim_head_ro(state);
+		if (*state == 'Z' || *state == 'X') {
+			return false;
+		}
+	}
+	const char *tracer = procfs_status_field(status, "TracerPid:");
+	return !tracer || (atoi(tracer) > 0 && rz_file_is_directory(rz_strf(path, "/proc/self/task/%d", atoi(tracer))));
+}
+
+/**
+ * \brief Set the events of a thread that stop it.
+ * \param dbg The debugger.
+ * \param pid Id of the thread. The function waits until it is stopped.
+ * \return false if the debugger does not trace the thread or if the thread is dead.
+ */
 bool linux_set_options(RzDebug *dbg, int pid) {
 	int traceflags = 0;
 	traceflags |= PTRACE_O_TRACEFORK;
@@ -379,8 +398,11 @@ bool linux_set_options(RzDebug *dbg, int pid) {
 	traceflags |= PTRACE_O_TRACESYSGOOD;
 
 	// PTRACE_SETOPTIONS can fail because of the asynchronous nature of ptrace
-	// If the target is traced, the loop will always end with success
+	// The loop ends as soon as the target stops or dies
 	while (rz_debug_ptrace(dbg, PTRACE_SETOPTIONS, pid, 0, (rz_ptrace_data_t)(size_t)traceflags) == -1) {
+		if (!is_traced_by_debugger(pid)) {
+			return false;
+		}
 		void *bed = rz_interrupt_sleep_begin(dbg->intr);
 		usleep(1000);
 		rz_interrupt_sleep_end(dbg->intr, bed);
@@ -429,20 +451,26 @@ bool linux_select(RzDebug *dbg, int pid, int tid) {
 	return linux_attach(dbg, tid);
 }
 
-bool linux_attach_new_process(RzDebug *dbg, int pid) {
+/**
+ * \brief Detach from the current process and attach to another one.
+ *
+ * rz_debug_continue_kill() finds this function at run time by its name, so it has to be exported.
+ */
+RZ_API bool linux_attach_new_process(RzDebug *dbg, int pid) {
 	linux_detach_all(dbg);
 	if (dbg->threads) {
 		rz_list_free(dbg->threads);
 		dbg->threads = NULL;
 	}
 
+	// Select it first, because linux_attach() returns to the selected thread and attaches to it.
+	dbg->pid = pid;
+	dbg->tid = pid;
 	if (!linux_attach(dbg, pid)) {
 		return false;
 	}
 
-	// Call select to syncrhonize the thread's data.
-	dbg->pid = pid;
-	dbg->tid = pid;
+	// Call select to synchronize the thread's data.
 	rz_debug_select(dbg, pid, pid);
 
 	return true;
@@ -760,9 +788,9 @@ RzDebugPid *fill_pid_info(const char *info, const char *path, int tid) {
 	if (!pid_info) {
 		return NULL;
 	}
-	const char *ptr = strstr(info, "State:");
+	const char *ptr = procfs_status_field(info, "State:");
 	if (ptr) {
-		switch (*(ptr + 7)) {
+		switch (*rz_str_trim_head_ro(ptr)) {
 		case 'R':
 			pid_info->status = RZ_DBG_PROC_RUN;
 			break;
@@ -784,17 +812,17 @@ RzDebugPid *fill_pid_info(const char *info, const char *path, int tid) {
 			break;
 		}
 	}
-	ptr = strstr(info, "PPid:");
+	ptr = procfs_status_field(info, "PPid:");
 	if (ptr) {
-		pid_info->ppid = atoi(ptr + 5);
+		pid_info->ppid = atoi(ptr);
 	}
-	ptr = strstr(info, "Uid:");
+	ptr = procfs_status_field(info, "Uid:");
 	if (ptr) {
-		pid_info->uid = atoi(ptr + 5);
+		pid_info->uid = atoi(ptr);
 	}
-	ptr = strstr(info, "Gid:");
+	ptr = procfs_status_field(info, "Gid:");
 	if (ptr) {
-		pid_info->gid = atoi(ptr + 5);
+		pid_info->gid = atoi(ptr);
 	}
 
 	pid_info->pid = tid;
@@ -835,6 +863,8 @@ RzList /*<RzDebugPid *>*/ *linux_pid_list(int pid, RzList /*<RzDebugPid *>*/ *li
 		// Unless pid 0 is requested, only add the requested pid and it's child processes
 		if (0 == pid || i == pid || pid_info->ppid == pid) {
 			rz_list_append(list, pid_info);
+		} else {
+			rz_debug_pid_free(pid_info);
 		}
 	}
 	closedir(dh);
@@ -884,8 +914,8 @@ RZ_API ut64 get_linux_tls_val(RZ_NONNULL RzDebug *dbg, int tid) {
 		tls = rz_reg_get_value(dbg->reg, ri);
 	}
 #endif
-	// Must execute this block everytime
-	if (dbg->tid != tid) {
+	// Return to the previous thread
+	if (prev_tid != tid) {
 		linux_attach_single_pid(dbg, prev_tid);
 		dbg->tid = prev_tid;
 		rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
@@ -897,7 +927,8 @@ RZ_API ut64 get_linux_tls_val(RZ_NONNULL RzDebug *dbg, int tid) {
 
 RzList /*<RzDebugPid *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<RzDebugPid *>*/ *list) {
 	int i = 0, thid = 0;
-	char *ptr, buf[PATH_MAX];
+	const char *ptr;
+	char buf[PATH_MAX];
 	RzDebugPid *pid_info = NULL;
 	ut64 pc = 0;
 	ut64 tls = 0;
@@ -914,6 +945,11 @@ RzList /*<RzDebugPid *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<Rz
 	if (rz_file_is_directory(buf)) {
 		struct dirent *de;
 		DIR *dh = opendir(buf);
+		if (!dh) {
+			rz_sys_perror("opendir /proc/x/task");
+			rz_list_free(list);
+			return NULL;
+		}
 		// Update the process' memory maps to set correct paths
 		rz_debug_map_sync(dbg);
 		while ((de = readdir(dh))) {
@@ -924,13 +960,13 @@ RzList /*<RzDebugPid *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<Rz
 			char info[PATH_MAX];
 			int uid = 0;
 			if (!procfs_pid_slurp(tid, "status", info, sizeof(info))) {
-				ptr = strstr(info, "Uid:");
+				ptr = procfs_status_field(info, "Uid:");
 				if (ptr) {
-					uid = atoi(ptr + 4);
+					uid = atoi(ptr);
 				}
-				ptr = strstr(info, "Tgid:");
+				ptr = procfs_status_field(info, "Tgid:");
 				if (ptr) {
-					int tgid = atoi(ptr + 5);
+					int tgid = atoi(ptr);
 					if (tgid != pid) {
 						/* Ignore threads that aren't in the pid's thread group */
 						continue;
@@ -977,13 +1013,13 @@ RzList /*<RzDebugPid *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<Rz
 			}
 			int uid = 0;
 			/* look for a thread group id */
-			ptr = strstr(buf, "Uid:");
+			ptr = procfs_status_field(buf, "Uid:");
 			if (ptr) {
-				uid = atoi(ptr + 4);
+				uid = atoi(ptr);
 			}
-			ptr = strstr(buf, "Tgid:");
+			ptr = procfs_status_field(buf, "Tgid:");
 			if (ptr) {
-				int tgid = atoi(ptr + 5);
+				int tgid = atoi(ptr);
 
 				/* if it is not in our thread group, we don't want it */
 				if (tgid != pid) {
@@ -1377,21 +1413,19 @@ RzList /*<RzDebugDesc *>*/ *linux_desc_list(int pid) {
 		memcpy(file + len, de->d_name, len2 + 1);
 		buf[0] = 0;
 		if (readlink(file, buf, sizeof(buf) - 1) == -1) {
-			RZ_LOG_ERROR("readlink %s failed.\n", file);
-			goto fail;
+			// The process closed the descriptor after readdir().
+			continue;
 		}
 		buf[sizeof(buf) - 1] = 0;
 		type = perm = 0;
 		if (stat(file, &st) != -1) {
-			type = st.st_mode & S_IFIFO ? 'P' :
-#ifdef S_IFSOCK
-				st.st_mode & S_IFSOCK ? 'S'
-				:
-#endif
-				st.st_mode & S_IFCHR ? 'C'
-						     : '-';
+			type = S_ISFIFO(st.st_mode)    ? 'P'
+				: S_ISSOCK(st.st_mode) ? 'S'
+				: S_ISCHR(st.st_mode)  ? 'C'
+						       : '-';
 		}
-		if (lstat(path, &st) != -1) {
+		// The permissions of the link are the mode in which the process opened the file.
+		if (lstat(file, &st) != -1) {
 			if (st.st_mode & S_IRUSR) {
 				perm |= RZ_PERM_R;
 			}
@@ -1443,7 +1477,7 @@ static int linux_map_thp(RzDebug *dbg, ut64 addr, int size) {
 #if defined(MADV_HUGEPAGE)
 	RzBuffer *buf = NULL;
 	char code[1024];
-	int ret = true;
+	int ret = false;
 	char *asm_list[] = {
 		"x86", "x86.as",
 		"x64", "x86.as",
@@ -1621,24 +1655,17 @@ static void _map_free(RzDebugMap *map) {
 }
 
 RzList /*<RzDebugMap *>*/ *linux_map_get(RzDebug *dbg) {
-	RzList *list = NULL;
-	RzDebugMap *map;
-	int i, perm, unk = 0;
-	char *pos_c;
-	char path[1024], line[1024], name[PROC_NAME_SZ + 1];
-	char region[PROC_REGION_SZ + 1], region2[PROC_REGION_SZ + 1], perms[PROC_PERM_SZ + 1];
-	FILE *fd;
+	char path[64], perms[PROC_PERM_SZ + 1], unknown[PROC_UNKSTR_SZ];
+	char *line = NULL;
+	size_t line_size = 0;
+	ssize_t line_len;
+	int unk = 0;
 	if (dbg->pid == -1) {
-		// eprintf ("rz_debug_native_map_get: No selected pid (-1)\n");
 		return NULL;
 	}
-	/* prepend 0x prefix */
-	region[0] = region2[0] = '0';
-	region[1] = region2[1] = 'x';
 
-	snprintf(path, sizeof(path), "/proc/%d/maps", dbg->pid);
-
-	fd = rz_sys_fopen(path, "r");
+	rz_strf(path, "/proc/%d/maps", dbg->pid);
+	FILE *fd = rz_sys_fopen(path, "r");
 	if (!fd) {
 		char *errmsg = rz_str_newf("Cannot open '%s'", path);
 		rz_sys_perror(errmsg);
@@ -1646,77 +1673,53 @@ RzList /*<RzDebugMap *>*/ *linux_map_get(RzDebug *dbg) {
 		return NULL;
 	}
 
-	list = rz_list_new();
+	RzList *list = rz_list_newf((RzListFree)_map_free);
 	if (!list) {
 		fclose(fd);
 		return NULL;
 	}
-	list->free = (RzListFree)_map_free;
-	while (!feof(fd)) {
-		size_t line_len;
-		bool map_is_shared = false;
-		ut64 map_start, map_end;
-
-		if (!fgets(line, sizeof(line), fd)) {
-			break;
-		}
+	while ((line_len = getline(&line, &line_size, fd)) > 0) {
 		/* kill the newline if we got one */
-		line_len = strlen(line);
 		if (line[line_len - 1] == '\n') {
-			line[line_len - 1] = '\0';
-			line_len--;
+			line[--line_len] = '\0';
 		}
 		/* maps files should not have empty lines */
-		if (line_len == 0) {
+		if (!line_len) {
 			break;
 		}
 
-		ut64 offset = 0;
 		// 7fc8124c4000-7fc81278d000 r--p 00000000 fc:00 17043921 /usr/lib/locale/locale-archive
-		i = sscanf(line, "%" RZ_STR_DEF(PROC_REGION_LEFT_SZ) "s %" RZ_STR_DEF(PROC_PERM_SZ) "s %08" PFMT64x " %*s %*s %" RZ_STR_DEF(PROC_NAME_SZ) "[^\n]", &region[2], perms, &offset, name);
-
-		if (i == 3) {
-			name[0] = '\0';
-		} else if (i != 4) {
+		ut64 map_start, map_end, offset;
+		int name_pos = line_len;
+		if (sscanf(line, "%" PFMT64x "-%" PFMT64x " %" RZ_STR_DEF(PROC_PERM_SZ) "s %" PFMT64x " %*s %*s %n",
+			    &map_start, &map_end, perms, &offset, &name_pos) != 4) {
 			RZ_LOG_ERROR("%s: Unable to parse \"%s\"\n", __func__, path);
 			RZ_LOG_ERROR("%s: problematic line: %s\n", __func__, line);
 			rz_list_free(list);
-			return NULL;
+			list = NULL;
+			break;
 		}
-
-		/* split the region in two */
-		pos_c = strchr(&region[2], '-');
-		if (!pos_c) { // should this be an error?
-			continue;
-		}
-		strncpy(&region2[2], pos_c + 1, sizeof(region2) - 2 - 1);
-		// Terminate the start token at the '-'. rz_num_get() now parses
-		// its whole argument strictly, so an un-split "0x<start>-<end>"
-		// would evaluate as a subtraction - with the leading-zero <end>
-		// read as C-style octal - instead of yielding the start address.
-		*pos_c = 0;
-
+		const char *name = line + name_pos;
 		if (!*name) {
-			snprintf(name, sizeof(name), "unk%d", unk++);
+			name = rz_strf(unknown, "unk%d", unk++);
 		}
-		perm = 0;
-		for (i = 0; i < 5 && perms[i]; i++) {
-			switch (perms[i]) {
+
+		bool map_is_shared = false;
+		int perm = 0;
+		for (const char *p = perms; *p; p++) {
+			switch (*p) {
 			case 'r': perm |= RZ_PERM_R; break;
 			case 'w': perm |= RZ_PERM_W; break;
 			case 'x': perm |= RZ_PERM_X; break;
-			case 'p': map_is_shared = false; break;
 			case 's': map_is_shared = true; break;
 			}
 		}
 
-		map_start = rz_num_get(NULL, region);
-		map_end = rz_num_get(NULL, region2);
 		if (map_start == map_end || map_end == 0) {
-			RZ_LOG_WARN("%s: ignoring invalid map size: %s - %s\n", __func__, region, region2);
+			RZ_LOG_WARN("%s: ignoring invalid map size: %s\n", __func__, line);
 			continue;
 		}
-		map = rz_debug_map_new(name, map_start, map_end, perm, 0);
+		RzDebugMap *map = rz_debug_map_new((char *)name, map_start, map_end, perm, 0);
 		if (!map) {
 			break;
 		}
@@ -1725,6 +1728,7 @@ RzList /*<RzDebugMap *>*/ *linux_map_get(RzDebug *dbg) {
 		map->file = rz_str_dup(name);
 		rz_list_append(list, map);
 	}
+	free(line);
 	fclose(fd);
 	return list;
 }
