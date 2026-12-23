@@ -75,6 +75,14 @@ on every supported platform. Until then, fix bugs in both versions.
   that compiles a second instance of its functions and state into the library.
   `sys/odin_bindings.py` generates the bindings from the ported code during the
   build. They have no variables, and no helpers which use variables.
+  A helper of `rz_util` that another library needs must not be private to its
+  file.
+* **Plugins and hidden symbols:** Odin exports a symbol or keeps it local, but
+  cannot hide it like `RZ_IPI`. The linker hides an exported one if a C file of
+  the library declares it with hidden visibility. `<name>_plugins.c` does that
+  for plugins, and has the configured list of them for the Odin version.
+* **Exported variables:** write the type, `name: Type = value`, because the
+  bindings need it.
 * **Undefined behaviour in C:** do not reproduce it. Fix the C version and add a
   test that covers both.
 

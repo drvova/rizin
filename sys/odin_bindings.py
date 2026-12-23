@@ -69,7 +69,10 @@ class Declaration:
     def signature(self):
         """The foreign declaration of an exported procedure or variable."""
         if self.kind == "variable":
-            return re.match(rf"{NAME}\s*:\s*[^=]+", self.first)[0].rstrip(" {")
+            match = re.match(rf"{NAME}\s*:\s*([^=\s][^=]*)", self.first)
+            if not match:
+                sys.exit(f"{self.path}: the exported variable needs an explicit type: {self.first}")
+            return match[0].rstrip()
         lines = self.code.rstrip().split("\n")
         if len(lines) == 1:
             return lines[0][: lines[0].rindex("{")].rstrip() + " ---"
