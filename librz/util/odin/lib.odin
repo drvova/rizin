@@ -140,9 +140,15 @@ rz_lib_free :: proc "c" (lib: ^Lib) {
 	free(lib)
 }
 
+// The lists are nil if rz_lib_new() ran out of memory.
+@(private = "file")
+first_node :: proc "contextless" (list: ^List) -> ^List_Node {
+	return list.head if list != nil else nil
+}
+
 @(private = "file")
 find_handler :: proc "contextless" (lib: ^Lib, type: Lib_Type) -> ^Lib_Handler {
-	for node := lib.handlers.head; node != nil; node = node.next {
+	for node := first_node(lib.handlers); node != nil; node = node.next {
 		handler := (^Lib_Handler)(node.val)
 		if handler.type == type {
 			return handler
@@ -156,7 +162,7 @@ find_handler :: proc "contextless" (lib: ^Lib, type: Lib_Type) -> ^Lib_Handler {
 // destructor, or false if there is no such plugin.
 @(export)
 rz_lib_close :: proc "c" (lib: ^Lib, file: cstring) -> c.bool {
-	for node := lib.plugins.head; node != nil; {
+	for node := first_node(lib.plugins); node != nil; {
 		next := node.next
 		plugin := (^Lib_Plugin)(node.val)
 		if file == nil || strcmp(file, plugin.file) == 0 {
@@ -187,7 +193,7 @@ is_loaded :: proc "contextless" (lib: ^Lib, file: cstring) -> bool {
 	if name == nil {
 		return false
 	}
-	for node := lib.plugins.head; node != nil; node = node.next {
+	for node := first_node(lib.plugins); node != nil; node = node.next {
 		loaded := rz_str_rstr((^Lib_Plugin)(node.val).file, "/")
 		if loaded != nil && strcmp(name, loaded) == 0 {
 			return true
