@@ -181,12 +181,9 @@ RZ_IPI void rz_MD5Update(rz_MD5_CTX *ctx, const unsigned char *input, size_t len
 	need = MD5_BLOCK_LENGTH - have;
 
 	/* Update bitcount */
-	/*	ctx->count += (uint64_t)len << 3;*/
-	if ((ctx->count[0] += ((ut32)len << 3)) < (ut32)len) {
-		/* Overflowed ctx->count[0] */
-		ctx->count[1]++;
-	}
-	ctx->count[1] += ((ut32)len >> 29);
+	const ut64 bits = (((ut64)ctx->count[1] << 32) | ctx->count[0]) + ((ut64)len << 3);
+	ctx->count[0] = (ut32)bits;
+	ctx->count[1] = (ut32)(bits >> 32);
 
 	if (len >= need) {
 		if (have != 0) {

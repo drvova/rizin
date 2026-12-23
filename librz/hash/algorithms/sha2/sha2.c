@@ -103,12 +103,6 @@
 
 /*** ENDIAN REVERSAL MACROS *******************************************/
 #if BYTE_ORDER == LITTLE_ENDIAN
-#define REVERSE32(w, x) \
-	{ \
-		ut32 tmp = (w); \
-		tmp = (tmp >> 16) | (tmp << 16); \
-		(x) = ((tmp & 0xff00ff00UL) >> 8) | ((tmp & 0x00ff00ffUL) << 8); \
-	}
 #define REVERSE64(w, x) \
 	{ \
 		ut64 tmp = (w); \
@@ -172,7 +166,7 @@
  */
 void SHA512_Last(RZ_SHA512_CTX *);
 void SHA256_Transform(RZ_SHA256_CTX *, const ut8 *);
-void SHA512_Transform(RZ_SHA512_CTX *, const ut64 *);
+void SHA512_Transform(RZ_SHA512_CTX *, const ut8 *);
 
 /*** SHA-XYZ INITIAL HASH VALUES AND CONSTANTS ************************/
 /* Hash constant words K for SHA-256: */
@@ -482,7 +476,6 @@ void SHA256_Update(RZ_SHA256_CTX *context, const ut8 *data, size_t len) {
 }
 
 void SHA256_Final(ut8 *digest, RZ_SHA256_CTX *context) {
-	ut32 *d = (ut32 *)digest;
 	unsigned int usedspace;
 
 	/* Sanity check: */
@@ -534,18 +527,9 @@ void SHA256_Final(ut8 *digest, RZ_SHA256_CTX *context) {
 		/* Final transform: */
 		SHA256_Transform(context, context->buffer);
 
-#if BYTE_ORDER == LITTLE_ENDIAN
-		{
-			/* Convert TO host byte order */
-			int j;
-			for (j = 0; j < 8; j++) {
-				REVERSE32(context->state[j], context->state[j]);
-				*d++ = context->state[j];
-			}
+		for (int j = 0; j < 8; j++) {
+			rz_write_at_be32(digest, context->state[j], j * sizeof(ut32));
 		}
-#else
-		memcpy(d, context->state, SHA256_DIGEST_LENGTH);
-#endif
 	}
 
 	/* Clean up state data: */
@@ -596,26 +580,14 @@ void SHA512_Init(RZ_SHA512_CTX *context) {
 #ifdef SHA2_UNROLL_TRANSFORM
 
 /* Unrolled SHA-512 round macros: */
-#if BYTE_ORDER == LITTLE_ENDIAN
-
-#define ROUND512_0_TO_15(a, b, c, d, e, f, g, h) \
-	REVERSE64(*data++, W512[j]); \
-	T1 = (h) + Sigma1_512(e) + Ch((e), (f), (g)) + \
-		K512[j] + W512[j]; \
-	(d) += T1, \
-		(h) = T1 + Sigma0_512(a) + Maj((a), (b), (c)), \
-		j++
-
-#else /* BYTE_ORDER == LITTLE_ENDIAN */
 
 #define ROUND512_0_TO_15(a, b, c, d, e, f, g, h) \
 	T1 = (h) + Sigma1_512(e) + Ch((e), (f), (g)) + \
-		K512[j] + (W512[j] = *data++); \
+		K512[j] + (W512[j] = rz_read_be64(data)); \
+	data += 8; \
 	(d) += T1; \
 	(h) = T1 + Sigma0_512(a) + Maj((a), (b), (c)); \
 	j++
-
-#endif /* BYTE_ORDER == LITTLE_ENDIAN */
 
 #define ROUND512(a, b, c, d, e, f, g, h) \
 	s0 = W512[(j + 1) & 0x0f]; \
@@ -628,7 +600,7 @@ void SHA512_Init(RZ_SHA512_CTX *context) {
 	(h) = T1 + Sigma0_512(a) + Maj((a), (b), (c)); \
 	j++
 
-void SHA512_Transform(RZ_SHA512_CTX *context, const ut64 *data) {
+void SHA512_Transform(RZ_SHA512_CTX *context, const ut8 *data) {
 	ut64 a, b, c, d, e, f, g, h, s0, s1;
 	ut64 T1, *W512 = (ut64 *)context->buffer;
 	int j;
@@ -680,7 +652,7 @@ void SHA512_Transform(RZ_SHA512_CTX *context, const ut64 *data) {
 
 #else /* SHA2_UNROLL_TRANSFORM */
 
-void SHA512_Transform(RZ_SHA512_CTX *context, const ut64 *data) {
+void SHA512_Transform(RZ_SHA512_CTX *context, const ut8 *data) {
 	ut64 a, b, c, d, e, f, g, h, s0, s1;
 	ut64 T1, T2, *W512 = (ut64 *)context->buffer;
 	int j;
@@ -697,15 +669,9 @@ void SHA512_Transform(RZ_SHA512_CTX *context, const ut64 *data) {
 
 	j = 0;
 	do {
-#if BYTE_ORDER == LITTLE_ENDIAN
-		/* Convert TO host byte order */
-		REVERSE64(*data++, W512[j]);
-		/* Apply the SHA-512 compression function to update a..h */
-		T1 = h + Sigma1_512(e) + Ch(e, f, g) + K512[j] + W512[j];
-#else /* BYTE_ORDER == LITTLE_ENDIAN */
 		/* Apply the SHA-512 compression function to update a..h with copy */
-		T1 = h + Sigma1_512(e) + Ch(e, f, g) + K512[j] + (W512[j] = *data++);
-#endif /* BYTE_ORDER == LITTLE_ENDIAN */
+		T1 = h + Sigma1_512(e) + Ch(e, f, g) + K512[j] + (W512[j] = rz_read_be64(data));
+		data += 8;
 		T2 = Sigma0_512(a) + Maj(a, b, c);
 		h = g;
 		g = f;
@@ -779,7 +745,7 @@ void SHA512_Update(RZ_SHA512_CTX *context, const ut8 *data, size_t len) {
 			ADDINC128(context->bitcount, freespace << 3);
 			len -= freespace;
 			data += freespace;
-			SHA512_Transform(context, (ut64 *)context->buffer);
+			SHA512_Transform(context, context->buffer);
 		} else {
 			/* The buffer is not yet full */
 			memcpy(&context->buffer[usedspace], data, len);
@@ -789,7 +755,7 @@ void SHA512_Update(RZ_SHA512_CTX *context, const ut8 *data, size_t len) {
 	}
 	while (len >= SHA512_BLOCK_LENGTH) {
 		/* Process as many complete blocks as we can */
-		SHA512_Transform(context, (ut64 *)data);
+		SHA512_Transform(context, data);
 		ADDINC128(context->bitcount, SHA512_BLOCK_LENGTH << 3);
 		len -= SHA512_BLOCK_LENGTH;
 		data += SHA512_BLOCK_LENGTH;
@@ -822,7 +788,7 @@ void SHA512_Last(RZ_SHA512_CTX *context) {
 				memset(&context->buffer[usedspace], 0, SHA512_BLOCK_LENGTH - usedspace);
 			}
 			/* Do second-to-last transform: */
-			SHA512_Transform(context, (ut64 *)context->buffer);
+			SHA512_Transform(context, context->buffer);
 
 			/* And set-up for the last transform: */
 			memset(context->buffer, 0, SHA512_BLOCK_LENGTH - 2);
@@ -848,12 +814,10 @@ void SHA512_Last(RZ_SHA512_CTX *context) {
 #endif
 
 	/* Final transform: */
-	SHA512_Transform(context, (ut64 *)context->buffer);
+	SHA512_Transform(context, context->buffer);
 }
 
 void SHA512_Final(ut8 digest[], RZ_SHA512_CTX *context) {
-	ut64 *d = (ut64 *)digest;
-
 	/* Sanity check: */
 	if (!context) {
 		return;
@@ -864,18 +828,9 @@ void SHA512_Final(ut8 digest[], RZ_SHA512_CTX *context) {
 		SHA512_Last(context);
 
 		/* Save the hash data for output: */
-#if BYTE_ORDER == LITTLE_ENDIAN
-		{
-			/* Convert TO host byte order */
-			int j;
-			for (j = 0; j < 8; j++) {
-				REVERSE64(context->state[j], context->state[j]);
-				*d++ = context->state[j];
-			}
+		for (int j = 0; j < 8; j++) {
+			rz_write_at_be64(digest, context->state[j], j * sizeof(ut64));
 		}
-#else
-		memcpy(d, context->state, SHA512_DIGEST_LENGTH);
-#endif
 	}
 
 	/* Zero out state data */
@@ -930,8 +885,6 @@ void SHA384_Update(RZ_SHA384_CTX *context, const ut8 *data, size_t len) {
 }
 
 void SHA384_Final(ut8 digest[], RZ_SHA384_CTX *context) {
-	ut64 *d = (ut64 *)digest;
-
 	/* Sanity check: */
 	if (!context) {
 		return;
@@ -942,18 +895,9 @@ void SHA384_Final(ut8 digest[], RZ_SHA384_CTX *context) {
 		SHA512_Last((RZ_SHA512_CTX *)context);
 
 		/* Save the hash data for output: */
-#if BYTE_ORDER == LITTLE_ENDIAN
-		{
-			/* Convert TO host byte order */
-			int j;
-			for (j = 0; j < 6; j++) {
-				REVERSE64(context->state[j], context->state[j]);
-				*d++ = context->state[j];
-			}
+		for (int j = 0; j < 6; j++) {
+			rz_write_at_be64(digest, context->state[j], j * sizeof(ut64));
 		}
-#else
-		memcpy(d, context->state, SHA384_DIGEST_LENGTH);
-#endif
 	}
 
 	/* Zero out state data */

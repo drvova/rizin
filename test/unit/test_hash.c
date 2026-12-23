@@ -61,6 +61,30 @@ static hash_data_t hashes_to_test[] = {
 	{ INDATA("password"), .algo = "shake-128", .expected = "0ac28ef634f3a8415ae5ef6e614bf11f1a18df4d1fa05a4dd1e6a0acd93bfc57" },
 	{ INDATA("password"), .algo = "shake-256", .expected = "a5ee08f8e3abe7d592f6de77f1d3298a1149eba68b97f091c90b7736a1be63ab2d425f94c5346cac64807f20f654c5ad9063a4d12902c5e45533491215754883" },
 	{ INDATA("password"), .algo = "sm3", .expected = "08594e140bcc046e345325435218f67a85c38c63de6443b197b544d70ee62f26" },
+	{ INDATA(""), .algo = "md2", .expected = "8350e5a3e24c153df2275c9f80692773" },
+	{ INDATA(""), .algo = "md4", .expected = "31d6cfe0d16ae931b73c59d7e0c089c0" },
+	{ INDATA(""), .algo = "md5", .expected = "d41d8cd98f00b204e9800998ecf8427e" },
+	{ INDATA(""), .algo = "sha1", .expected = "da39a3ee5e6b4b0d3255bfef95601890afd80709" },
+	{ INDATA(""), .algo = "sha256", .expected = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+	{ INDATA(""), .algo = "sm3", .expected = "1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b" },
+	{ INDATA("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), .algo = "md2", .expected = "d5976f79d83d3a0dc9806c3c66f3efd8" },
+	{ INDATA("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), .algo = "md4", .expected = "e33b4ddc9c38f2199c3e7b164fcc0536" },
+	{ INDATA("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), .algo = "md5", .expected = "57edf4a22be3c955ac49da2e2107b67a" },
+	{ INDATA("0123456789abcdef0123456789abcdef"), .algo = "md2", .expected = "47c291dfc979fbae4a75cd477bc96cdd" },
+	{ INDATA("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), .algo = "sha1", .expected = "84983e441c3bd26ebaae4aa1f95129e5e54670f1" },
+	{ INDATA("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), .algo = "sha256", .expected = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha384", .expected = "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha512", .expected = "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha3-224", .expected = "543e6868e1666c1a643630df77367ae5a62a85070a51c14cbf665cbc" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha3-256", .expected = "916f6061fe879741ca6469b43971dfdb28b1a32dc36cb3254e812be27aad1d18" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha3-384", .expected = "79407d3b5916b59c3e30b09822974791c313fb9ecc849e406f23592d04f625dc8c709b98b43b3852b337216179aa7fc7" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha3-512", .expected = "afebb2ef542e6579c50cad06d2e578f9f8dd6881d7dc824d26360feebf18a4fa73e3261122948efcfd492e74e82e2189ed0fb440d187f382270cb455f21dd185" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "keccak-256", .expected = "f519747ed599024f3882238e5ab43960132572b7345fbeb9a90769dafd21ad67" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "keccak-384", .expected = "cc063f34685135368b34f7449108f6d10fa727b09d696ec5331771da46a923b6c34dbd1d4f77e595689c1f3800681c28" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "keccak-512", .expected = "ac2fb35251825d3aa48468a9948c0a91b8256f6d97d8fa4160faff2dd9dfcc24f3f1db7a983dad13d53439ccac0b37e24037e7b95f80f59f37a2f683c4ba4682" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "shake-128", .expected = "7b6df6ff181173b6d7898d7ff63fb07b7c237daf471a5ae5602adbccef9ccf4b" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "shake-256", .expected = "98be04516c04cc73593fef3ed0352ea9f6443942d6950e29a372a681c3deaf4535423709b02843948684e029010badcc0acd8303fc85fdad3eabf4f78cae1656" },
+	{ INDATA("abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd"), .algo = "sm3", .expected = "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732" },
 	{ INDATA("password"), .algo = "blake3", .expected = "7f2611ba158b6dcea4a69c229c303358c5e04493abeadee106a4bfa464d55787" },
 	{ INDATA("password"), .algo = "blake2b", .expected = "7c863950ac93c93692995e4732ce1e1466ad74a775352ffbaaf2a4a4ce9b549d0b414a1f3150452be6c7c72c694a7cb46f76452917298d33e67611f0a42addb8" },
 	{ INDATA("password"), .algo = "blake2bp", .expected = "080da63448654deb2826ef1ba1d64757a86f4c244f2133b5d6d8f469d002817c13b84f8f13267a7e184e7376e4ba5474fe7d54d9c3f673db98082d3a474f7841" },
@@ -527,6 +551,72 @@ bool test_randomart() {
 	mu_end;
 }
 
+/**
+ * Compares digests of messages with several lengths, which are passed in pieces
+ * from any alignment, with the digest of the whole message.
+ */
+bool test_digests_of_pieces() {
+	static const char *algos[] = {
+		"md2", "md4", "md5", "sha1", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384",
+		"sha3-512", "keccak-256", "keccak-384", "keccak-512", "shake-128", "shake-256", "sm3"
+	};
+	static const size_t sizes[] = { 0, 1, 15, 16, 32, 48, 55, 56, 63, 64, 65, 111, 112, 128, 135, 136, 168, 256, 272, 500 };
+	static const size_t chunks[] = { 1, 7, 16, 33, 64, 128, 129, 500 };
+	char message[256];
+	ut8 data[512];
+	for (size_t i = 0; i < sizeof(data); i++) {
+		data[i] = (ut8)(i * 7);
+	}
+	ut8 unaligned[sizeof(data) + 1];
+	memcpy(unaligned + 1, data, sizeof(data));
+
+	RzHash *rh = rz_hash_new();
+	for (size_t a = 0; a < RZ_ARRAY_SIZE(algos); a++) {
+		for (size_t s = 0; s < RZ_ARRAY_SIZE(sizes); s++) {
+			char *expected = rz_hash_cfg_calculate_small_block_string(rh, algos[a], data, sizes[s], NULL, false);
+			mu_assert_notnull(expected, "digest of the whole message");
+			for (size_t c = 0; c < RZ_ARRAY_SIZE(chunks); c++) {
+				RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, algos[a]);
+				mu_assert_notnull(md, "rz_hash_cfg_new_with_algo2");
+				for (size_t offset = 0; offset < sizes[s]; offset += chunks[c]) {
+					rz_hash_cfg_update(md, unaligned + 1 + offset, RZ_MIN(chunks[c], sizes[s] - offset));
+				}
+				rz_hash_cfg_final(md);
+				char *result = rz_hash_cfg_get_result_string(md, algos[a], NULL, false);
+				snprintf(message, sizeof(message), "%s of %" PFMTSZu " bytes in chunks of %" PFMTSZu, algos[a], sizes[s], chunks[c]);
+				mu_assert_streq(result, expected, message);
+				free(result);
+				rz_hash_cfg_free(md);
+			}
+			free(expected);
+		}
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
+/**
+ * The length of the message in bits does not fit in 32 bits.
+ */
+bool test_md5_long_message() {
+	const size_t size = 1000003;
+	ut8 *data = RZ_NEWS0(ut8, size);
+	mu_assert_notnull(data, "data");
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, "md5");
+	mu_assert_notnull(md, "md5 cfg");
+	for (size_t i = 0; i < 537; i++) {
+		rz_hash_cfg_update(md, data, size);
+	}
+	rz_hash_cfg_final(md);
+	char *result = rz_hash_cfg_get_result_string(md, "md5", NULL, false);
+	mu_assert_streq_free(result, "8d09f01afd026ce0d5566ba224cd5dc9", "md5 of 537001611 zeros");
+	rz_hash_cfg_free(md);
+	rz_hash_free(rh);
+	free(data);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_hash_layout);
 	mu_run_test(test_message_digest_configure);
@@ -542,6 +632,8 @@ bool all_tests() {
 	mu_run_test(test_hash_plugin_add);
 	mu_run_test(test_hash_statistics);
 	mu_run_test(test_randomart);
+	mu_run_test(test_digests_of_pieces);
+	mu_run_test(test_md5_long_message);
 	return tests_passed != tests_run;
 }
 
