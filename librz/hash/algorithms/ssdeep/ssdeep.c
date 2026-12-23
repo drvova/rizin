@@ -131,7 +131,7 @@ static void ssdeep_update_next_block(RzSSDeep *context) {
 
 static void ssdeep_update_start_block(RzSSDeep *context) {
 	if ((context->end - context->start) < 2 ||
-		context->total_size < context->block_limit ||
+		context->total_size <= context->block_limit ||
 		context->blocks[context->start + 1].length < SSDEEP_SPAMSUM_HALF_LENGTH) {
 		return;
 	}

@@ -683,6 +683,18 @@ bool test_ssdeep_reuse(void) {
 	mu_end;
 }
 
+// 3072 bytes are exactly 64 blocks of 48 bytes, so larger blocks are not needed.
+bool test_ssdeep_exact_size(void) {
+	const char *expected = "48:3HfSgFg+gqVOOJ1ZHmHGzvv/9Zja4HLrFkI72LgT5PgHmr/PvCWQ+3vmrIamxWiB:3HfSmgLGOk1xmHGzvv/9ZjaELrFkI72e";
+	ut8 data[3072];
+	for (ut32 i = 0; i < sizeof(data); i++) {
+		data[i] = (i * i * 2 + i / 5) >> 1;
+	}
+	char *digest = rz_hash_ssdeep(data, sizeof(data));
+	mu_assert_streq_free(digest, expected, "digest");
+	mu_end;
+}
+
 bool test_ssdeep_compare(void) {
 	const char *hash = "96:ABCDEFGHIJKLMNOP:QRSTUVWXYZ";
 	mu_assert_eqf(rz_hash_ssdeep_compare(hash, hash), 1.0, "same");
@@ -781,6 +793,7 @@ bool all_tests() {
 	mu_run_test(test_final_without_init);
 	mu_run_test(test_md5_long_message);
 	mu_run_test(test_ssdeep_reuse);
+	mu_run_test(test_ssdeep_exact_size);
 	mu_run_test(test_ssdeep_compare);
 	mu_run_test(test_murmur3_large);
 	mu_run_test(test_murmur3_chunks);
