@@ -221,8 +221,8 @@ void rz_ssdeep_fini(RzSSDeep *context, char *result) {
 
 	memset(result, 0, RZ_HASH_SSDEEP_DIGEST_SIZE);
 
-	DigestBlock tmp = { 0 };
-	DigestBlock *block_0 = NULL, *block_1 = NULL;
+	// the context is not changed, so that the digest can be generated again
+	DigestBlock block_0 = { 0 }, block_1 = { 0 };
 	ut32 start = context->start;
 	ut32 roll_hash = roll_hash_sum(&context->roll);
 
@@ -244,41 +244,47 @@ void rz_ssdeep_fini(RzSSDeep *context, char *result) {
 	}
 
 	ut64 block_size = SSDEEP_BLOCK_SIZE(start);
-	block_0 = &context->blocks[start];
-	block_1 = &context->blocks[start + 1];
+	block_0 = context->blocks[start];
 
 	if (roll_hash) {
-		block_0->digest[block_0->length++] = base64_charset[block_0->complete];
-	} else if (block_0->digest[block_0->length]) {
+		block_0.digest[block_0.length++] = base64_charset[block_0.complete];
+	} else if (block_0.digest[block_0.length]) {
 		// has a tail char, we must include it
-		block_0->length++;
+		block_0.length++;
 	}
 
 	// ensure the last char is always the delimiter
-	block_0->digest[block_0->length] = 0;
+	block_0.digest[block_0.length] = 0;
 
+	// blocks from context->end on may still have the content of a previous use
 	if (start < context->end - 1) {
-		if (block_1->length > SSDEEP_SPAMSUM_HALF_LENGTH - 1) {
-			block_1->length = SSDEEP_SPAMSUM_HALF_LENGTH - 1;
+		block_1 = context->blocks[start + 1];
+		if (block_1.length > SSDEEP_SPAMSUM_HALF_LENGTH - 1) {
+			block_1.length = SSDEEP_SPAMSUM_HALF_LENGTH - 1;
 		}
 		if (roll_hash) {
-			block_1->digest[block_1->length++] = base64_charset[block_1->half];
-		} else if (block_1->prev_half) {
-			block_1->digest[block_1->length++] = block_1->prev_half;
+			block_1.digest[block_1.length++] = base64_charset[block_1.half];
+		} else if (block_1.prev_half) {
+			block_1.digest[block_1.length++] = block_1.prev_half;
 		}
 	} else if (roll_hash) {
-		tmp.length++;
-		tmp.digest[0] = start ? base64_charset[context->lasth] : base64_charset[block_0->complete];
-		block_1 = &tmp;
+		block_1.length++;
+		block_1.digest[0] = start ? base64_charset[context->lasth] : base64_charset[block_0.complete];
 	}
 
 	// ensure the last char is always the delimiter
-	block_1->digest[block_1->length] = 0;
+	block_1.digest[block_1.length] = 0;
 
-	snprintf(result, RZ_HASH_SSDEEP_DIGEST_SIZE, "%" PFMT64u ":%s:%s", block_size, block_0->digest, block_1->digest);
+	snprintf(result, RZ_HASH_SSDEEP_DIGEST_SIZE, "%" PFMT64u ":%s:%s", block_size, block_0.digest, block_1.digest);
 }
 
-// removes char sequences longer than 3.
+/**
+ * \brief Removes char sequences longer than 3.
+ *
+ * \param old The digest to shorten
+ * \return The new digest, to release with free(), or NULL if its length is not
+ *         between 3 and SSDEEP_SPAMSUM_LENGTH
+ */
 static char *remove_triplets(const char *old) {
 	size_t len = strlen(old);
 	char *new_str = RZ_NEWS0(char, len + 1);
@@ -291,11 +297,16 @@ static char *remove_triplets(const char *old) {
 	new_str[1] = old[1];
 	new_str[2] = old[2];
 
-	for (size_t i = 3, j = 3; i < len; ++i) {
+	size_t j = 3;
+	for (size_t i = 3; i < len; ++i) {
 		if (old[i] == old[i - 1] && old[i] == old[i - 2] && old[i] == old[i - 3]) {
 			continue;
 		}
 		new_str[j++] = old[i];
+	}
+	if (j > SSDEEP_SPAMSUM_LENGTH) {
+		free(new_str);
+		return NULL;
 	}
 	return new_str;
 }

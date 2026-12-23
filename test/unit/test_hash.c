@@ -643,6 +643,125 @@ bool test_md5_long_message() {
 	mu_end;
 }
 
+static char *ssdeep_of(RzHashCfg *md, const ut8 *data, size_t size) {
+	if (!rz_hash_cfg_init(md) || !rz_hash_cfg_update(md, data, size) || !rz_hash_cfg_final(md)) {
+		return NULL;
+	}
+	return rz_hash_cfg_get_result_string(md, "ssdeep", NULL, false);
+}
+
+// A digest must not depend on what the context was used for before.
+bool test_ssdeep_reuse(void) {
+	const char *expected = "96:E1HNV9Ft3H31tVt3lt1HNV9Ft3H31tVt3lt1HNV9Ft3H31tVt3lt1HNVU:En9HHldFn9HHldFn9HHldFnU";
+	const ut8 zeros[8] = { 0 };
+	ut8 data[4096];
+	for (ut32 i = 0; i < sizeof(data); i++) {
+		data[i] = i * i * 7 + i / 5;
+	}
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new(rh);
+	mu_assert_true(rz_hash_cfg_configure(md, "ssdeep"), "configure ssdeep");
+	char *digest = ssdeep_of(md, zeros, sizeof(zeros));
+	mu_assert_streq_free(digest, "3::", "new context, zeros");
+	digest = ssdeep_of(md, data, sizeof(data));
+	mu_assert_streq_free(digest, expected, "used context, data");
+	digest = ssdeep_of(md, zeros, sizeof(zeros));
+	mu_assert_streq_free(digest, "3::", "used context, zeros");
+	rz_hash_cfg_free(md);
+
+	const RzHashPlugin *plugin = rz_hash_plugin_by_name(rh, "ssdeep");
+	void *context = plugin->context_new();
+	digest = RZ_NEWS0(char, plugin->digest_size(context));
+	mu_assert_true(plugin->update(context, data, sizeof(data)), "update");
+	for (int i = 0; i < 80; i++) {
+		mu_assert_true(plugin->final(context, (ut8 *)digest), "final");
+		mu_assert_streq(digest, expected, "repeated final");
+	}
+	free(digest);
+	plugin->context_free(context);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_ssdeep_compare(void) {
+	const char *hash = "96:ABCDEFGHIJKLMNOP:QRSTUVWXYZ";
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, hash), 1.0, "same");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "96:ABCDEFGHIJKLMNO:QRSTUVWXYz"), 1.0 - 1.0 / 31, "one char removed");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "192:QRSTUVWXYZ:abcdefghij"), 1.0, "larger blocks");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "48:abcdefghij:ABCDEFGHIJKLMNOP"), 1.0, "smaller blocks");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "192:ABCDEFGHIJKLMNOP:QRSTUVWXYZ"), 0.0, "larger blocks with other digests");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "384:ABCDEFGHIJKLMNOP:QRSTUVWXYZ"), 0.0, "different block sizes");
+	mu_assert_eqf(rz_hash_ssdeep_compare("3:ABCDEFGH:abcdefgh", "3:ABCDEFGH:abcdefgi"), 0.16, "limit of small blocks");
+	mu_assert_eqf(rz_hash_ssdeep_compare("3:ABCDEFGH", hash), -1.0, "missing digest");
+	mu_assert_eqf(rz_hash_ssdeep_compare("0:ABCDEFGH:abcdefgh", hash), -1.0, "no block size");
+
+	// a digest has at most 64 chars after the repeated ones are removed
+	char longest[4 + 64 + 1] = "96:";
+	for (int i = 0; i < 64; i++) {
+		longest[3 + i] = 'A' + (i * i) % 26;
+	}
+	char *valid = rz_str_newf("%s:abcdefgh", longest);
+	char repetition[100] = { 0 };
+	memset(repetition, 'P', sizeof(repetition) - 1);
+	char *repeated = rz_str_newf("96:ABCDEFGHIJKLMNO%s:abcdefgi", repetition);
+	char *invalid = rz_str_newf("%s%s:abcdefgi", longest, "abcdefghijklmnopqrstuvwxyz");
+	mu_assert_eqf(rz_hash_ssdeep_compare(valid, valid), 1.0, "64 chars");
+	mu_assert_eqf(rz_hash_ssdeep_compare(repeated, hash), 1.0 - 2.0 / 34, "more than 64 chars with a repetition");
+	mu_assert_eqf(rz_hash_ssdeep_compare(invalid, hash), -1.0, "first hash is too long");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, invalid), -1.0, "second hash is too long");
+	free(valid);
+	free(repeated);
+	free(invalid);
+	mu_end;
+}
+
+// The size does not fit into an int.
+bool test_murmur3_large(void) {
+	static const char *const expected[][2] = {
+		{ "murmur3-x86-32", "ca99b056" },
+		{ "murmur3-x86-128", "a14cb67e3ebfc1da2362c9911e0824d9" },
+		{ "murmur3-x64-128", "95c9b444b3de578e2521e3e2429eafca" },
+	};
+	const ut64 size = (1ull << 31) + 1;
+	// pages which are only read do not need memory
+	ut8 *zeros = sizeof(size_t) > 4 ? calloc(1, size) : NULL;
+	if (!zeros) {
+		mu_ignore;
+	}
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(expected); i++) {
+		char *digest = rz_hash_cfg_calculate_small_block_string(rh, expected[i][0], zeros, size, NULL, false);
+		mu_assert_streq_free(digest, expected[i][1], expected[i][0]);
+	}
+	rz_hash_free(rh);
+	free(zeros);
+	mu_end;
+}
+
+bool test_murmur3_chunks(void) {
+	static const char *const algorithms[] = { "murmur3-x86-32", "murmur3-x86-128", "murmur3-x64-128" };
+	ut8 data[100];
+	memset(data, 0xff, sizeof(data));
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(algorithms); i++) {
+		for (size_t size = 0; size <= sizeof(data); size++) {
+			char *expected = rz_hash_cfg_calculate_small_block_string(rh, algorithms[i], data, size, NULL, false);
+			RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, algorithms[i]);
+			for (size_t at = 0, length = 0; at <= size; at += length, length = (length + 1) % 23) {
+				mu_assert_true(rz_hash_cfg_update(md, data + at, RZ_MIN(length, size - at)), "update");
+			}
+			mu_assert_true(rz_hash_cfg_final(md), "final");
+			char *digest = rz_hash_cfg_get_result_string(md, algorithms[i], NULL, false);
+			mu_assert_streq(digest, expected, algorithms[i]);
+			free(digest);
+			free(expected);
+			rz_hash_cfg_free(md);
+		}
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_hash_layout);
 	mu_run_test(test_message_digest_configure);
@@ -661,6 +780,10 @@ bool all_tests() {
 	mu_run_test(test_digests_of_pieces);
 	mu_run_test(test_final_without_init);
 	mu_run_test(test_md5_long_message);
+	mu_run_test(test_ssdeep_reuse);
+	mu_run_test(test_ssdeep_compare);
+	mu_run_test(test_murmur3_large);
+	mu_run_test(test_murmur3_chunks);
 	return tests_passed != tests_run;
 }
 

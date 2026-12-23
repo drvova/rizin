@@ -63,18 +63,18 @@ static RZ_INLINE ut64 fmix64(ut64 k) {
 	return k;
 }
 
-RZ_IPI void MurmurHash3_x86_32(const void *key, RzRef len, size_t seed, void *out) {
+RZ_IPI void MurmurHash3_x86_32(const void *key, ut64 len, size_t seed, void *out) {
 	const ut8 *data = (const ut8 *)key;
-	const RzRef nblocks = len / 4;
-	RzRef i;
+	const ut64 nblocks = len / 4;
+	ut64 i;
 
 	ut32 h1 = seed;
 
 	ut32 c1 = 0xcc9e2d51;
 	ut32 c2 = 0x1b873593;
-	const ut32 *blocks = (const ut32 *)(data + nblocks * 4);
+	const ut32 *blocks = (const ut32 *)data;
 
-	for (i = -nblocks; i; i++) {
+	for (i = 0; i < nblocks; i++) {
 		ut32 k1 = getblock(blocks, i);
 
 		k1 *= c1;
@@ -92,10 +92,10 @@ RZ_IPI void MurmurHash3_x86_32(const void *key, RzRef len, size_t seed, void *ou
 
 	switch (len & 3) {
 	case 3:
-		k1 ^= tail[2] << 16;
+		k1 ^= (ut32)tail[2] << 16;
 		/* fall through */
 	case 2:
-		k1 ^= tail[1] << 8;
+		k1 ^= (ut32)tail[1] << 8;
 		/* fall through */
 	case 1:
 		k1 ^= tail[0];
@@ -111,10 +111,10 @@ RZ_IPI void MurmurHash3_x86_32(const void *key, RzRef len, size_t seed, void *ou
 	*(ut32 *)out = h1;
 }
 
-RZ_IPI void MurmurHash3_x86_128(const void *key, const RzRef len, size_t seed, void *out) {
+RZ_IPI void MurmurHash3_x86_128(const void *key, ut64 len, size_t seed, void *out) {
 	const ut8 *data = (const ut8 *)key;
-	const RzRef nblocks = len / 16;
-	RzRef i;
+	const ut64 nblocks = len / 16;
+	ut64 i;
 
 	size_t h1 = seed;
 	size_t h2 = seed;
@@ -126,9 +126,9 @@ RZ_IPI void MurmurHash3_x86_128(const void *key, const RzRef len, size_t seed, v
 	const size_t c3 = 0x38b34ae5;
 	const size_t c4 = 0xa1e38b93;
 
-	const ut32 *blocks = (const ut32 *)(data + nblocks * 16);
+	const ut32 *blocks = (const ut32 *)data;
 
-	for (i = -nblocks; i; i++) {
+	for (i = 0; i < nblocks; i++) {
 		ut32 k1 = getblock(blocks, i * 4 + 0);
 		ut32 k2 = getblock(blocks, i * 4 + 1);
 		ut32 k3 = getblock(blocks, i * 4 + 2);
@@ -180,13 +180,13 @@ RZ_IPI void MurmurHash3_x86_128(const void *key, const RzRef len, size_t seed, v
 
 	switch (len & 15) {
 	case 15:
-		k4 ^= tail[14] << 16;
+		k4 ^= (ut32)tail[14] << 16;
 		/* fall through */
 	case 14:
-		k4 ^= tail[13] << 8;
+		k4 ^= (ut32)tail[13] << 8;
 		/* fall through */
 	case 13:
-		k4 ^= tail[12] << 0;
+		k4 ^= (ut32)tail[12] << 0;
 		k4 *= c4;
 		k4 = ROTL32_Murmur3(k4, 18);
 		k4 *= c1;
@@ -194,16 +194,16 @@ RZ_IPI void MurmurHash3_x86_128(const void *key, const RzRef len, size_t seed, v
 		/* fall through */
 
 	case 12:
-		k3 ^= tail[11] << 24;
+		k3 ^= (ut32)tail[11] << 24;
 		/* fall through */
 	case 11:
-		k3 ^= tail[10] << 16;
+		k3 ^= (ut32)tail[10] << 16;
 		/* fall through */
 	case 10:
-		k3 ^= tail[9] << 8;
+		k3 ^= (ut32)tail[9] << 8;
 		/* fall through */
 	case 9:
-		k3 ^= tail[8] << 0;
+		k3 ^= (ut32)tail[8] << 0;
 		k3 *= c3;
 		k3 = ROTL32_Murmur3(k3, 17);
 		k3 *= c4;
@@ -211,16 +211,16 @@ RZ_IPI void MurmurHash3_x86_128(const void *key, const RzRef len, size_t seed, v
 		/* fall through */
 
 	case 8:
-		k2 ^= tail[7] << 24;
+		k2 ^= (ut32)tail[7] << 24;
 		/* fall through */
 	case 7:
-		k2 ^= tail[6] << 16;
+		k2 ^= (ut32)tail[6] << 16;
 		/* fall through */
 	case 6:
-		k2 ^= tail[5] << 8;
+		k2 ^= (ut32)tail[5] << 8;
 		/* fall through */
 	case 5:
-		k2 ^= tail[4] << 0;
+		k2 ^= (ut32)tail[4] << 0;
 		k2 *= c2;
 		k2 = ROTL32_Murmur3(k2, 16);
 		k2 *= c3;
@@ -228,16 +228,16 @@ RZ_IPI void MurmurHash3_x86_128(const void *key, const RzRef len, size_t seed, v
 		/* fall through */
 
 	case 4:
-		k1 ^= tail[3] << 24;
+		k1 ^= (ut32)tail[3] << 24;
 		/* fall through */
 	case 3:
-		k1 ^= tail[2] << 16;
+		k1 ^= (ut32)tail[2] << 16;
 		/* fall through */
 	case 2:
-		k1 ^= tail[1] << 8;
+		k1 ^= (ut32)tail[1] << 8;
 		/* fall through */
 	case 1:
-		k1 ^= tail[0] << 0;
+		k1 ^= (ut32)tail[0] << 0;
 		k1 *= c1;
 		k1 = ROTL32_Murmur3(k1, 15);
 		k1 *= c2;
@@ -274,10 +274,10 @@ RZ_IPI void MurmurHash3_x86_128(const void *key, const RzRef len, size_t seed, v
 	((ut32 *)out)[3] = h4;
 }
 
-RZ_IPI void MurmurHash3_x64_128(const void *key, const RzRef len, const ut64 seed, void *out) {
+RZ_IPI void MurmurHash3_x64_128(const void *key, ut64 len, const ut64 seed, void *out) {
 	const ut8 *data = (const ut8 *)key;
-	const RzRef nblocks = len / 16;
-	RzRef i;
+	const ut64 nblocks = len / 16;
+	ut64 i;
 
 	ut64 h1 = seed;
 	ut64 h2 = seed;

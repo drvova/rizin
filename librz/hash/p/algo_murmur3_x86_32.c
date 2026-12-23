@@ -47,6 +47,9 @@ static bool plugin_murmur3_x86_32_init(void *context) {
 static bool plugin_murmur3_x86_32_update(void *context, const ut8 *data, ut64 size) {
 	rz_return_val_if_fail(context && data, false);
 	Murmur3x86_32Context *ctx = (Murmur3x86_32Context *)context;
+	if (!size) {
+		return true;
+	}
 
 	ut64 new_len = ctx->buffer_len + size;
 	if (new_len > ctx->buffer_alloc) {
@@ -69,7 +72,7 @@ static bool plugin_murmur3_x86_32_final(void *context, ut8 *digest) {
 
 	ut32 result = 0;
 	ut8 empty = 0;
-	MurmurHash3_x86_32(ctx->buffer ? ctx->buffer : &empty, (int)ctx->buffer_len, ctx->seed, &result);
+	MurmurHash3_x86_32(ctx->buffer ? ctx->buffer : &empty, ctx->buffer_len, ctx->seed, &result);
 	rz_write_be32(digest, result);
 	return true;
 }
@@ -82,7 +85,7 @@ static bool plugin_murmur3_x86_32_small_block(const ut8 *data, ut64 size, ut8 **
 	}
 
 	ut32 result = 0;
-	MurmurHash3_x86_32(data, (int)size, 0, &result);
+	MurmurHash3_x86_32(data, size, 0, &result);
 	rz_write_be32(dgst, result);
 
 	*digest = dgst;
