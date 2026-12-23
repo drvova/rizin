@@ -59,12 +59,10 @@ static int shm__write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 static int shm__read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 	rz_return_val_if_fail(fd && fd->data, -1);
 	RzIOShm *shm = fd->data;
-	if (io->off + count >= shm->size) {
-		if (io->off > shm->size) {
-			return -1;
-		}
-		count = shm->size - io->off;
+	if (io->off > shm->size) {
+		return -1;
 	}
+	count = RZ_MIN(count, shm->size - io->off);
 	if (shm->buf) {
 		memcpy(buf, shm->buf + io->off, count);
 		return count;

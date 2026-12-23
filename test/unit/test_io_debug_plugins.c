@@ -399,6 +399,7 @@ static bool test_io_shm(void) {
 	mu_assert_eq(rz_io_desc_write_at(desc, 101, large, 1), 0, "write after the end");
 	mu_assert_eq(rz_io_desc_write_at(desc, 95, (const ut8 *)"hello", 5), 5, "write");
 	mu_assert_eq(rz_io_desc_read_at(desc, 95, large, 2 * PAGE), 5, "read behind the end");
+	mu_assert_eq(rz_io_plugin_read_at(desc, UT64_MAX - 3, large, 16), -1, "read where the end address overflows");
 	mu_assert_memeq(large, (const ut8 *)"hello", 5, "data");
 	mu_assert_true(rz_io_desc_close(desc), "close");
 	mu_assert_false(is_mapped(name), "memory is not mapped after closing it");
