@@ -156,7 +156,7 @@ Cons_Context :: struct {
 	cons_stack:              rawptr,
 	buffer:                  [^]u8,
 	buffer_len, buffer_sz:   c.size_t,
-	intr:                    rawptr,
+	intr:                    ^Interrupt,
 	cmd_depth:               c.int,
 	log_callback:            rawptr,
 	last_output:             [^]u8,

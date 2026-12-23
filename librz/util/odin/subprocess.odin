@@ -91,7 +91,7 @@ Subprocess :: struct {
 	// Exit code or negated signal, -1 while it is not known.
 	result:          c.int,
 	// Available as soon as the process was reaped.
-	ended:           ^Subprocess_Semaphore,
+	ended:           ^Thread_Semaphore,
 	out, err:        String_Buffer,
 	early_out:       Early_Output,
 	early_err:       Early_Output,
@@ -102,12 +102,6 @@ Subprocess :: struct {
 	// The last operation has expired, so rz_subprocess_ret() does not wait.
 	timed_out:       bool,
 }
-
-// Opaque types of the thread functions.
-@(private)
-Subprocess_Semaphore :: struct {}
-@(private = "file")
-Reaper_Thread :: struct {}
 
 @(private = "file")
 READ_END :: 0
@@ -127,23 +121,8 @@ foreign _ {
 	pthread_mutex_unlock :: proc(mutex: ^posix.pthread_mutex_t) -> c.int ---
 	cfmakeraw :: proc(parameters: ^posix.termios) ---
 
-	rz_sys_pipe :: proc(fds: ^[2]c.int, close_on_exec: c.bool) -> c.int ---
-	rz_sys_pipe_close :: proc(fd: c.int) -> c.int ---
-	rz_sys_fork :: proc() -> c.int ---
 	execvp :: proc(file: cstring, argv: [^]cstring) -> c.int ---
-	rz_sys_exit :: proc(status: c.int, no_cleanup: c.bool) -> ! ---
-	rz_sys_get_environ :: proc() -> [^]cstring ---
-	rz_sys_set_environ :: proc(environment: [^]cstring) ---
-	rz_sys_openpty :: proc(master, slave: ^c.int, name: [^]u8, attributes, size: rawptr) -> c.int ---
-	rz_sys_login_tty :: proc(fd: c.int) -> c.int ---
 
-	rz_th_new :: proc(function: proc "c" (user: rawptr) -> rawptr, user: rawptr) -> ^Reaper_Thread ---
-	rz_th_wait :: proc(thread: ^Reaper_Thread) -> c.bool ---
-	rz_th_free :: proc(thread: ^Reaper_Thread) ---
-	rz_th_sem_new :: proc(initial: c.uint) -> ^Subprocess_Semaphore ---
-	rz_th_sem_free :: proc(semaphore: ^Subprocess_Semaphore) ---
-	rz_th_sem_post :: proc(semaphore: ^Subprocess_Semaphore) ---
-	rz_th_sem_wait :: proc(semaphore: ^Subprocess_Semaphore) ---
 }
 
 // All processes which were not freed or not reaped yet, as ^Subprocess. It
@@ -174,7 +153,7 @@ init_pid: posix.pid_t
 reaper_pipe: Pipe
 
 @(private = "file")
-reaper: ^Reaper_Thread
+reaper: ^Thread
 
 @(private = "file")
 previous_sigchld: posix.sigaction_t

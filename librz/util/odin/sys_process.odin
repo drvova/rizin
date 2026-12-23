@@ -18,48 +18,8 @@ when !HAVE_PIPE2 {
 	#panic("systems without pipe2() need the wrappers of exec and system in sys.c")
 }
 
-@(private = "file")
-Subprocess :: struct {}
-
-@(private = "file")
-Subprocess_Pipe :: enum c.int {
-	None,
-	Create,
-	PTY,
-	Stdout,
-}
-
-// Mirrors RzSubprocessOpt in rz_subprocess.h.
-@(private = "file")
-Subprocess_Options :: struct {
-	file:                cstring,
-	arguments:           [^]cstring,
-	arguments_count:     c.size_t,
-	environment_names:   [^]cstring,
-	environment_values:  [^]cstring,
-	environment_count:   c.size_t,
-	input, output, error: Subprocess_Pipe,
-	pty:                 rawptr,
-	make_raw:            c.bool,
-}
-
-#assert(offset_of(Subprocess_Options, input) == 6 * size_of(rawptr))
-when size_of(rawptr) == 8 {
-	#assert(offset_of(Subprocess_Options, pty) == 64)
-	#assert(size_of(Subprocess_Options) == 80)
-}
-
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_subprocess_init :: proc() -> c.bool ---
-	rz_subprocess_fini :: proc() ---
-	rz_subprocess_start_opt :: proc(options: ^Subprocess_Options) -> ^Subprocess ---
-	rz_subprocess_stdin_write :: proc(process: ^Subprocess, data: [^]u8, size: c.size_t) -> int ---
-	rz_subprocess_wait :: proc(process: ^Subprocess, timeout: u64) -> c.int ---
-	rz_subprocess_out :: proc(process: ^Subprocess, length: ^c.int) -> [^]u8 ---
-	rz_subprocess_err :: proc(process: ^Subprocess, length: ^c.int) -> [^]u8 ---
-	rz_subprocess_free :: proc(process: ^Subprocess) ---
-
 	_exit :: proc(status: c.int) -> ! ---
 	exit :: proc(status: c.int) -> ! ---
 	close :: proc(fd: c.int) -> c.int ---
@@ -129,12 +89,12 @@ rz_sys_cmd_str_full :: proc "c" (
 		return 0
 	}
 	options := Subprocess_Options {
-		file            = arguments[0],
-		arguments       = arguments[1:],
-		arguments_count = c.size_t(count - 1),
-		input           = .Create if input != nil else .None,
-		output          = .Create if output != nil else .None,
-		error           = .Create if error != nil else .None,
+		file        = arguments[0],
+		args        = arguments[1:],
+		args_size   = c.size_t(count - 1),
+		stdin_pipe  = .Create if input != nil else .None,
+		stdout_pipe = .Create if output != nil else .None,
+		stderr_pipe = .Create if error != nil else .None,
 	}
 	if !rz_subprocess_init() {
 		rz_log(#procedure, #file, #line, .Error, nil, "Failed to initialize subprocess\n")

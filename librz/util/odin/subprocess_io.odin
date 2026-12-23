@@ -45,11 +45,6 @@ FOREVER :: max(u64)
 @(private = "file")
 MICROSECONDS_PER_MILLISECOND :: 1000
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_time_now_mono :: proc() -> u64 ---
-}
-
 // Append what is available in fd to buffer, at most limit bytes unless that is 0.
 @(private = "file")
 read_available :: proc "contextless" (

@@ -20,11 +20,6 @@ REFERENCE_FLAG :: 0
 @(private = "file")
 REFERENCE_DETAILS :: 1
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_interrupt_is_breaked :: proc(interrupt: rawptr) -> c.bool ---
-}
-
 @(private = "file")
 Hexdump :: struct {
 	print:           ^Print,

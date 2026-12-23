@@ -59,12 +59,6 @@ STACK_CAPACITY :: 6
 @(private = "file")
 TIMEOUT_SHIFT :: 20
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_sys_signal :: proc(signal: c.int, handler: proc "c" (signal: c.int)) -> c.int ---
-	rz_time_now_mono :: proc() -> u64 ---
-}
-
 // SIGINT was received. It is written by the signal handler, so it is only
 // accessed with volatile operations.
 @(private = "file")
