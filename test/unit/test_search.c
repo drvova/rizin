@@ -661,6 +661,36 @@ static bool test_search_adjacent_hits_of_blocks(void) {
 	mu_end;
 }
 
+// The end of the previous block, which is kept for the longest keyword, can have whole matches of a shorter one.
+static bool test_search_overlap_in_previous_block(void) {
+	const struct {
+		int mode;
+		const char *kw_short;
+		const char *kw_long;
+		const char *expected;
+	} cases[] = {
+		{ RZ_SEARCH_KEYWORD, "6161", "616161616162", "10:2 11:2 12:2 13:2 10:6 " },
+		{ RZ_SEARCH_DELTAKEY, "0000", "0000000001", "10:2 11:2 12:2 10:5 " },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzStrBuf hits;
+		RzSearch *s = legacy_search(cases[i].mode, &hits);
+		s->overlap = true;
+		s->contiguous = true;
+		rz_search_kw_add(s, rz_search_keyword_new_hex(cases[i].kw_short, NULL, NULL));
+		rz_search_kw_add(s, rz_search_keyword_new_hex(cases[i].kw_long, NULL, NULL));
+		int n_hits = 0;
+		for (int j = 0; j < 6; j++) {
+			n_hits += rz_search_update(s, 0x10 + j, (const ut8 *)"aaaaab" + j, 1);
+		}
+		mu_assert_eq(n_hits, i == 0 ? 5 : 4, "number of hits");
+		mu_assert_streq(rz_strbuf_get(&hits), cases[i].expected, "each hit once");
+		rz_strbuf_fini(&hits);
+		rz_search_free(s);
+	}
+	mu_end;
+}
+
 static bool test_search_block_before_last_hit(void) {
 	RzStrBuf hits;
 	RzSearch *s = legacy_search(RZ_SEARCH_KEYWORD, &hits);
@@ -976,6 +1006,7 @@ int all_tests() {
 	mu_run_test(test_rz_search_layout);
 	mu_run_test(test_search_longer_keyword_after_update);
 	mu_run_test(test_search_adjacent_hits_of_blocks);
+	mu_run_test(test_search_overlap_in_previous_block);
 	mu_run_test(test_search_block_before_last_hit);
 	mu_run_test(test_search_invalid_length);
 	mu_run_test(test_search_regexp_groups);

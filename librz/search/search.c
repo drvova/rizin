@@ -51,10 +51,13 @@ static RzSearchLeftover *prepare_leftover(RzSearch *s, ut64 from, size_t capacit
 
 /**
  * \brief Returns the index in the \p left_len bytes before \p from where the search for \p kw starts.
+ *
+ * Matches of \p match_len bytes which end before \p from belong to the previous block.
  */
-static int leftover_start(RzSearch *s, RzSearchKeyword *kw, ut64 from, int left_len) {
+static int leftover_start(RzSearch *s, RzSearchKeyword *kw, ut64 from, int left_len, ut32 match_len) {
+	const int start = left_len >= match_len ? left_len - match_len + 1 : 0;
 	const ut64 distance = from - kw->last;
-	return s->overlap || distance >= left_len ? 0 : left_len - distance;
+	return s->overlap || distance >= left_len ? start : RZ_MAX(start, left_len - (int)distance);
 }
 
 /**
@@ -256,7 +259,7 @@ RZ_API int rz_search_deltakey_update(RzSearch *s, ut64 from, const ut8 *buf, int
 			continue;
 		}
 		ut8 *a = kw->bin_keyword;
-		i = leftover_start(s, kw, from, left->len);
+		i = leftover_start(s, kw, from, left->len, kw->keyword_length + 1);
 		for (; i + kw->keyword_length < len1 && i < left->len; i++) {
 			if ((ut8)(left->data[i + 1] - left->data[i]) == a[0]) {
 				j = 1;
@@ -402,7 +405,7 @@ RZ_API int rz_search_mybinparse_update(RzSearch *s, ut64 from, const ut8 *buf, i
 			// Length of the last match of a regexp search
 			continue;
 		}
-		i = leftover_start(s, kw, from, left->len);
+		i = leftover_start(s, kw, from, left->len, kw->keyword_length);
 		for (; i + kw->keyword_length <= len1 && i < left->len; i++) {
 			if (brute_force_match(s, kw, left->data, i) != s->inverse) {
 				int t = rz_search_legacy_hit_new(s, kw, from + i - left->len);
