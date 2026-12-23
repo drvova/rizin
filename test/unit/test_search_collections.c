@@ -134,6 +134,23 @@ static bool test_hash_digest_size(void) {
 	mu_end;
 }
 
+static bool test_hash_block_sizes(void) {
+	RzHash *rh = rz_hash_new();
+	RzSearchCollection *col = rz_search_collection_hash();
+	mu_assert_true(rz_search_collection_hash_add(col, rh, "xor8", "03", 2), "blocks of 2 bytes");
+	mu_assert_true(rz_search_collection_hash_add(col, rh, "xor8", "03", 4), "blocks of 4 bytes");
+	mu_assert_true(rz_search_collection_hash_add(col, rh, "xor8", "03", 4), "a duplicate is ignored");
+	mu_assert_eq(rz_search_hash_get_element_size(col), 4, "element size");
+	size_t n_hits;
+	RzList *hits = find(col, (const ut8 *)"\x01\x02\x10\x10\x20", 5, 0, 1, true, &n_hits);
+	mu_assert_streq_free(describe_hits(hits), "0:2 0:4", "the same digest with both block sizes");
+	mu_assert_eq(n_hits, 2, "number of hits");
+	free_hits(hits);
+	rz_search_collection_free(col);
+	rz_hash_free(rh);
+	mu_end;
+}
+
 static bool test_magic_alignment(void) {
 	char *path = NULL;
 	int fd = rz_file_mkstemp("search_magic", &path);
@@ -303,6 +320,7 @@ int all_tests() {
 	mu_run_test(test_bytes_regex);
 	mu_run_test(test_byte_pattern_with_garbage);
 	mu_run_test(test_hash_digest_size);
+	mu_run_test(test_hash_block_sizes);
 	mu_run_test(test_magic_alignment);
 	mu_run_test(test_string_after_end);
 	mu_run_test(test_string_alignment);

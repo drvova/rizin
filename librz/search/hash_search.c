@@ -34,7 +34,7 @@ static bool rz_search_hash_data_eq(const SearchHashContext *a, const SearchHashC
 		return false;
 	}
 
-	if (!RZ_STR_EQ(a->algo, b->algo) || a->digest_len != b->digest_len) {
+	if (!RZ_STR_EQ(a->algo, b->algo) || a->digest_len != b->digest_len || a->block_size != b->block_size) {
 		return false;
 	}
 
