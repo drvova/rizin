@@ -1456,6 +1456,14 @@ bool test_rz_str_wrap_single_char(void) {
 	mu_end;
 }
 
+bool test_rz_str_escape_8bit_all(void) {
+	RzStrEscOptions opt = { 0 };
+	opt.show_asciidot = true;
+	char *escaped = rz_str_escape_8bit("abc\x01", false, &opt);
+	mu_assert_streq_free(escaped, "\\x61\\x62\\x63.", "printable characters take 4 bytes with show_asciidot");
+	mu_end;
+}
+
 // librz/util/odin/str_encoding.odin and str_escape.odin mirror these structures.
 bool test_rz_str_layout(void) {
 	mu_assert_eq(offsetof(RzStrEscOptions, show_asciidot), 0, "show_asciidot");
@@ -1553,6 +1561,7 @@ bool all_tests() {
 	mu_run_test(test_rz_str_highlight);
 	mu_run_test(test_rz_str_list_join);
 	mu_run_test(test_rz_str_wrap_single_char);
+	mu_run_test(test_rz_str_escape_8bit_all);
 	mu_run_test(test_rz_str_layout);
 	return tests_passed != tests_run;
 }

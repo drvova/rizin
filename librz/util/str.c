@@ -1584,9 +1584,9 @@ RZ_API bool rz_str_escape_code_point(ut32 /* RzCodePoint */ cp, size_t ch_bytes,
 static RZ_OWN char *rz_str_escape_(const char *buf, bool parse_esc_seq, bool ign_esc_seq, RzStrEscOptions *opt) {
 	rz_return_val_if_fail(buf, NULL);
 
-	/* Worst case scenario, we convert every byte to a single-char escape
-	 * (e.g. \n) if show_asciidot, or \xhh if !show_asciidot */
-	char *new_buf = RZ_NEWS0(char, 1 + strlen(buf) * (opt->show_asciidot ? 2 : 4));
+	/* Worst case scenario, we convert every byte to \xhh. Even with
+	 * show_asciidot this is done for printable ones if !keep_printable */
+	char *new_buf = RZ_NEWS0(char, 1 + strlen(buf) * 4);
 	if (!new_buf) {
 		return NULL;
 	}
