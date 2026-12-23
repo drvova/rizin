@@ -14,7 +14,6 @@ when ODIN_OS != .Linux {
 }
 
 // Meson passes the configured values.
-@(private = "file")
 RZ_VERSION :: #config(RZ_VERSION, "")
 @(private = "file")
 HAVE_BACKTRACE :: #config(HAVE_BACKTRACE, true)
