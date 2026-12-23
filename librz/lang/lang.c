@@ -59,7 +59,6 @@ RZ_API void rz_lang_free(RzLang *lang) {
 		plugin_fini(lang, p);
 	}
 
-	rz_lang_undef(lang, NULL);
 	rz_list_free(lang->langs);
 	rz_list_free(lang->defs);
 	rz_path_free(lang->sys_path);
@@ -100,20 +99,22 @@ RZ_API void rz_lang_def_free(RzLangDef *def) {
 	free(def);
 }
 
+/**
+ * \brief Remove the definition with the given name, or all of them if there is no name.
+ */
 RZ_API void rz_lang_undef(RzLang *lang, const char *name) {
-	if (name && *name) {
-		RzLangDef *def;
-		RzListIter *iter;
-		/* No _safe loop necessary because we return immediately after the delete. */
-		rz_list_foreach (lang->defs, iter, def) {
-			if (!name || !rz_str_casecmp(name, def->name)) {
-				rz_list_delete(lang->defs, iter);
-				break;
-			}
+	if (RZ_STR_ISEMPTY(name)) {
+		rz_list_purge(lang->defs);
+		return;
+	}
+	RzLangDef *def;
+	RzListIter *iter;
+	/* No _safe loop necessary because we return immediately after the delete. */
+	rz_list_foreach (lang->defs, iter, def) {
+		if (!rz_str_casecmp(name, def->name)) {
+			rz_list_delete(lang->defs, iter);
+			break;
 		}
-	} else {
-		rz_list_free(lang->defs);
-		lang->defs = NULL;
 	}
 }
 
@@ -140,6 +141,9 @@ RZ_API bool rz_lang_plugin_del(RzLang *lang, RZ_NONNULL RzLangPlugin *plugin) {
 	rz_return_val_if_fail(lang && plugin, false);
 	if (!plugin_fini(lang, plugin)) {
 		return false;
+	}
+	if (lang->cur == plugin) {
+		lang->cur = NULL;
 	}
 	return rz_list_delete_val(lang->langs, plugin);
 }

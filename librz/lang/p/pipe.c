@@ -22,7 +22,7 @@ RzLangPlugin rz_lang_plugin_pipe = {
 	.license = "LGPL",
 	.desc = "Use #!pipe node script.js",
 	.run = lang_pipe_run,
-	.run_file = (void *)lang_pipe_file,
+	.run_file = lang_pipe_file,
 };
 
 #ifndef RZ_PLUGIN_INCORE
