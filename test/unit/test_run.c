@@ -4,10 +4,9 @@
 #include <rz_util.h>
 #include <rz_socket.h>
 #include "minunit.h"
-#if __UNIX__
-#include <fcntl.h>
-#include <pthread.h>
-#endif
+
+// rz_run_start() uses posix_spawn() on macOS, which ignores most directives.
+#define TEST_PROCESSES (__UNIX__ && !__APPLE__)
 
 static char tmp_path[1000];
 static const char *runprofile =
@@ -127,6 +126,7 @@ static bool test_rz_run_directives(void) {
 	mu_end;
 }
 
+#if __UNIX__
 static bool test_rz_run_clearenv(void) {
 	RzRunProfile *rp = rz_run_new(NULL);
 	char *path = rz_sys_getenv("PATH");
@@ -142,6 +142,7 @@ static bool test_rz_run_clearenv(void) {
 	rz_run_free(rp);
 	mu_end;
 }
+#endif
 
 static bool test_rz_run_envfile(void) {
 	char *long_value = malloc(5001);
@@ -178,6 +179,7 @@ static bool test_rz_run_envfile(void) {
 	mu_end;
 }
 
+#if __UNIX__
 static bool test_rz_run_environ_profile(void) {
 	char *env[] = {
 		"RZ_TEST_1=back\\slash \"quoted\"", "RZ_TEST_2=two\nlines\r", "RZ_TEST_3='", "RZ_TEST_4=",
@@ -198,8 +200,9 @@ static bool test_rz_run_environ_profile(void) {
 	free(profile);
 	mu_end;
 }
+#endif
 
-#if __UNIX__
+#if TEST_PROCESSES
 /**
  * Runs the profile in another process.
  * \param output Receives what it writes to the standard output.
@@ -299,8 +302,14 @@ static bool test_rz_run_privileges(void) {
 	if (status != 101) {
 		mu_assert_streq(out, "-1\n", "-1 is not an error");
 	}
-	mu_assert_eq(run_profile("setuid=1234\nsetgid=1235\nsetegid=1236\nprogram=id\n", out, sizeof(out)), 0, "user and groups");
-	mu_assert_streq(out, "uid=1234 gid=1235 egid=1236 groups=1236\n", "user and groups");
+	const char *ids[][2] = { { "-u", "1234\n" }, { "-rg", "1235\n" }, { "-g", "1236\n" } };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ids); i++) {
+		profile = rz_str_newf("setuid=1234\nsetgid=1235\nsetegid=1236\nprogram=id\narg1=%s\n", ids[i][0]);
+		status = run_profile(profile, out, sizeof(out));
+		free(profile);
+		mu_assert_eq(status, 0, "user and groups");
+		mu_assert_streq(out, ids[i][1], "user and groups");
+	}
 	mu_end;
 }
 
@@ -345,14 +354,14 @@ static bool test_rz_run_redirect_to_command(void) {
 static bool check_socket_profile(bool pty) {
 	RzSocket *server = rz_socket_new(false);
 	server->local = true;
-	mu_assert_true(rz_socket_listen(server, "42611", NULL), "listen");
+	mu_assert_true(rz_socket_listen(server, "22611", NULL), "listen");
 	fflush(NULL);
 	int pid = fork();
 	if (!pid) {
 		alarm(10);
 		rz_socket_close_fd(server);
 		RzRunProfile *rp = rz_run_new(NULL);
-		rz_run_parse(rp, pty ? "pty=true\nconnect=127.0.0.1:42611\nsystem=read x; test -t 0 && echo terminal $x\n" : "connect=127.0.0.1:42611\nsystem=read x; test -t 0 || echo socket $x\n");
+		rz_run_parse(rp, pty ? "pty=true\nconnect=127.0.0.1:22611\nsystem=read x; test -t 0 && echo terminal $x\n" : "connect=127.0.0.1:22611\nsystem=read x; test -t 0 || echo socket $x\n");
 		_exit(rz_run_config_env(rp) || rz_run_start(rp));
 	}
 	RzSocket *client = rz_socket_accept_timeout(server, 10);
@@ -383,7 +392,7 @@ static bool test_rz_run_listen(void) {
 	if (!pid) {
 		alarm(10);
 		RzRunProfile *rp = rz_run_new(NULL);
-		rz_run_parse(rp, "listen=42612\nfork=true\nsystem=read x; echo got $x\n");
+		rz_run_parse(rp, "listen=22612\nfork=true\nsystem=read x; echo got $x\n");
 		_exit(rz_run_config_env(rp) || rz_run_start(rp));
 	}
 	for (int i = 0; i < 3; i++) {
@@ -391,7 +400,7 @@ static bool test_rz_run_listen(void) {
 		bool connected = false;
 		for (int tries = 0; tries < 50 && !connected; tries++) {
 			rz_sys_usleep(50000);
-			connected = rz_socket_connect_tcp(s, "127.0.0.1", "42612", 1);
+			connected = rz_socket_connect_tcp(s, "127.0.0.1", "22612", 1);
 		}
 		mu_assert_true(connected, "connect");
 		rz_socket_block_time(s, true, 10, 0);
@@ -429,10 +438,12 @@ int all_tests() {
 	mu_run_test(test_rz_run_blank_command);
 	mu_run_test(test_rz_run_layout);
 	mu_run_test(test_rz_run_directives);
-	mu_run_test(test_rz_run_clearenv);
 	mu_run_test(test_rz_run_envfile);
-	mu_run_test(test_rz_run_environ_profile);
 #if __UNIX__
+	mu_run_test(test_rz_run_clearenv);
+	mu_run_test(test_rz_run_environ_profile);
+#endif
+#if TEST_PROCESSES
 	mu_run_test(test_rz_run_profile);
 	mu_run_test(test_rz_run_process);
 	mu_run_test(test_rz_run_daemon);

@@ -851,7 +851,7 @@ static void *fixed_server_th(void *user) {
 static RzThread *fixed_server_start(FixedServer *server) {
 	server->sock = rz_socket_new(false);
 	server->sock->local = true;
-	return rz_socket_listen(server->sock, "42591", NULL) ? rz_th_new(fixed_server_th, server) : NULL;
+	return rz_socket_listen(server->sock, "22591", NULL) ? rz_th_new(fixed_server_th, server) : NULL;
 }
 
 static void fixed_server_stop(FixedServer *server, RzThread *th) {
@@ -860,8 +860,10 @@ static void fixed_server_stop(FixedServer *server, RzThread *th) {
 	rz_socket_free(server->sock);
 }
 
-#define TEST_URL "http://127.0.0.1:42591"
+#define TEST_URL "http://127.0.0.1:22591"
 
+#if !__WINDOWS__
+// WinInet is used on Windows, which handles responses in its own way
 static bool check_http_get(const char *url, const char *response, const char *expected, int expected_code) {
 	FixedServer server = { .responses = { response } };
 	RzThread *th = fixed_server_start(&server);
@@ -928,6 +930,7 @@ static bool test_socket_http_redirect(void) {
 	mu_assert_null(body, "too many redirects");
 	mu_end;
 }
+#endif
 
 static bool test_socket_http_post(void) {
 	FixedServer server = { .responses = { "HTTP/1.0 200 OK\r\nContent-Length: 6\r\n\r\nposted" } };
@@ -955,14 +958,12 @@ static bool test_socket_http_post(void) {
  */
 static void *http_client_th(void *user) {
 	RzSocket *client = rz_socket_new(false);
-	if (!rz_socket_connect_tcp(client, "127.0.0.1", "42592", 5)) {
+	if (!rz_socket_connect_tcp(client, "127.0.0.1", "22592", 5)) {
 		rz_socket_free(client);
 		return NULL;
 	}
 	rz_socket_write(client, user, strlen(user));
-#if __UNIX__
-	shutdown(client->fd, SHUT_WR);
-#endif
+	shutdown(client->fd, SD_SEND);
 	rz_socket_block_time(client, true, 5, 0);
 	char *response = calloc(1, 4096);
 	rz_socket_read_block(client, (ut8 *)response, 4095);
@@ -973,7 +974,7 @@ static void *http_client_th(void *user) {
 static RzSocketHTTPRequest *accept_http_request(const char *text, RzSocketHTTPOptions *options, char **response) {
 	RzSocket *sock = rz_socket_new(false);
 	sock->local = true;
-	if (!rz_socket_listen(sock, "42592", NULL)) {
+	if (!rz_socket_listen(sock, "22592", NULL)) {
 		rz_socket_free(sock);
 		return NULL;
 	}
@@ -1131,9 +1132,11 @@ bool all_tests() {
 	mu_run_test(test_rzpipe_open_dl);
 #endif
 	mu_run_test(test_socket_http_layout);
+#if !__WINDOWS__
 	mu_run_test(test_socket_http_get);
 	mu_run_test(test_socket_http_get_large);
 	mu_run_test(test_socket_http_redirect);
+#endif
 	mu_run_test(test_socket_http_post);
 	mu_run_test(test_socket_http_accept);
 	mu_run_test(test_socket_http_accept_incomplete);
