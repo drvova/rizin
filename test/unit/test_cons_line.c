@@ -431,6 +431,14 @@ static bool test_line_editor(void) {
 	line_type(line, "abcd\x02\x02\x18\x05\x06z\x0b\n");
 	free(edited);
 	assert_line(line, "cz", 2, "text of the editor is too long");
+#if CHAR_MIN < 0
+	// \xff is read like a timeout: an unknown alt key does not count as a key between ^X and ^E
+	edited = "xyz";
+	line_type(line, "abcd\x02\x02\x18\x1bq\xff\x05\n");
+	assert_line(line, "xyz", 3, "unknown alt key before ^E");
+	line_type(line, "abcd\x02\x02\x1b\x18\xff\x05\n");
+	assert_line(line, "abcd", 4, "alt and ^X is not ^X");
+#endif
 	rz_cons_free(line->cons);
 	mu_end;
 }

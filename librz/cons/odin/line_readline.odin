@@ -781,9 +781,12 @@ edit_line :: proc "contextless" (line: ^Line, callback: Line_Read_Callback, user
 			rz_cons_clear_line(line.cons, libc.stdout)
 		}
 		is_escape := character[0] == KEY_ESC
+		previous_key := session.previous_key
 		switch handle_character(&session, character[:size]) {
 		case .Next:
 		case .Skip:
+			// An unknown alt key does not come between ^X and ^E.
+			session.previous_key = previous_key
 			continue
 		case .Accept:
 			return true
