@@ -346,6 +346,11 @@ rz_spaces_rename :: proc "c" (spaces: ^Spaces, old, new: cstring) -> c.bool {
 		new   = new,
 	}
 	rz_event_send(spaces.event, c.int(Space_Event_Type.Rename), &event)
+	if rz_spaces_get(spaces, name) != nil {
+		// A callback has added a space with this name.
+		free(rawptr(name))
+		return false
+	}
 	rz_rbtree_delete(&spaces.spaces, rawptr(space.name), compare_name, nil, nil, nil)
 	replace_on_stack(spaces, space.name, name)
 	free(rawptr(space.name))
