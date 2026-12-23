@@ -331,6 +331,8 @@ static bool test_rz_run_redirect_to_command(void) {
 	mu_assert_streq(out, "from the command\n", "stdin");
 	mu_assert_eq(run_profile("stdout=!tr a-z A-Z\nsystem=echo from the program\n", out, sizeof(out)), 0, "stdout");
 	mu_assert_streq(out, "FROM THE PROGRAM\n", "stdout");
+	mu_assert_eq(run_profile("stderr=!tr a-z A-Z\nsystem=echo an error >&2\n", out, sizeof(out)), 0, "stderr");
+	mu_assert_streq(out, "AN ERROR\n", "stderr");
 	// the program answers the command, which ends with a status for the program
 	mu_assert_eq(run_profile("stdio=!echo question; read x; test \"$x\" = \"answer question\" && echo 7\n"
 				 "system=test -t 0 && read x; echo answer $x; read y; exit $y\n",

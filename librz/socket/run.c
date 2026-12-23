@@ -279,7 +279,7 @@ static char *resolve_value(char *src, size_t *result_len) {
 		}
 		free(copy);
 		copy = buf;
-		copy_len = at_size;
+		copy_len = buf ? at_size : 0;
 		break;
 	}
 	case '`': {
@@ -380,7 +380,7 @@ static bool parse_bool(const char *value) {
 }
 
 #if !__APPLE__
-static int handle_redirection_proc(const char *cmd, bool in, bool out) {
+static int handle_redirection_proc(const char *cmd, bool in, bool out, bool err) {
 #if HAVE_OPENPTY && HAVE_FORKPTY && HAVE_LOGIN_TTY
 	int fd, cmd_fd;
 	if (in && out) {
@@ -413,12 +413,12 @@ static int handle_redirection_proc(const char *cmd, bool in, bool out) {
 	}
 	if (pid == 0) {
 		close(fd);
-		redirect_fd(cmd_fd, out, in, false);
+		redirect_fd(cmd_fd, out || err, in, false);
 		_exit(rz_sys_system(cmd) ? 1 : 0);
 	}
 	// The command runs at the same time as the program, which may answer it.
 	close(cmd_fd);
-	redirect_fd(fd, in, out, false);
+	redirect_fd(fd, in, out, err);
 	return 0;
 #else
 #ifdef _MSC_VER
@@ -465,7 +465,7 @@ static int handle_redirection(const char *cmd, bool in, bool out, bool err) {
 #endif
 	} else if (cmd[0] == '!') {
 		// redirection to a process
-		if (handle_redirection_proc(cmd + 1, in, out) != 0) {
+		if (handle_redirection_proc(cmd + 1, in, out, err) != 0) {
 			RZ_LOG_ERROR("rz-run: cannot redirect to the command: %s\n", cmd + 1);
 			return 1;
 		}
