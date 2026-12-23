@@ -47,6 +47,8 @@ Type_DB :: struct {
 	// Calls of rz_type_db_init() which are not applied yet, see
 	// rz_type_db_load_pending(). Nil if there are none.
 	pending_loads:        ^util.Vector,
+	// Owns the names set by rz_type_func_cc_set(), which the callables borrow.
+	cc_names:             util.String_Const_Pool,
 }
 
 // Mirrors RzTypeAttribute. The lowest bits are the typeclass.
@@ -166,6 +168,7 @@ Callable :: struct {
 	ret:   ^Type,
 	// ^Callable_Arg
 	args:  ^util.Pointer_Vector,
+	// Borrowed.
 	cc:    cstring,
 	flags: bit_set[Callable_Flag;u8],
 }
@@ -303,7 +306,8 @@ TS_Node :: struct {
 #assert(offset_of(Type_DB, iob) == 7 * size_of(rawptr))
 #assert(offset_of(Type_DB, format_internal_data) == 7 * size_of(rawptr) + size_of(util.Print_Io_Bind))
 #assert(offset_of(Type_DB, pending_loads) == 8 * size_of(rawptr) + size_of(util.Print_Io_Bind))
-#assert(size_of(Type_DB) == 9 * size_of(rawptr) + size_of(util.Print_Io_Bind))
+#assert(offset_of(Type_DB, cc_names) == 9 * size_of(rawptr) + size_of(util.Print_Io_Bind))
+#assert(size_of(Type_DB) == 10 * size_of(rawptr) + size_of(util.Print_Io_Bind))
 
 #assert(offset_of(Member, type) == size_of(rawptr))
 #assert(offset_of(Member, offset) == 2 * size_of(rawptr))

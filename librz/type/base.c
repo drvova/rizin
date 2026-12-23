@@ -395,9 +395,8 @@ static bool callable_rename_refs_cb(void *user, RZ_UNUSED const char *k, const v
 // old name inside every stored format string (the "(name)" syntax) and re-key the
 // format that was stored under the old type name, if any.
 static void base_type_rename_formats(RzTypeDB *typedb, const char *from, const char *to) {
-	char from_ref[256], to_ref[256];
-	rz_strf(from_ref, "(%s)", from);
-	rz_strf(to_ref, "(%s)", to);
+	char *from_ref = rz_str_newf("(%s)", from);
+	char *to_ref = rz_str_newf("(%s)", to);
 	// rz_type_db_format_all returns shells with borrowed name/body pointers, so
 	// snapshot the needed updates before mutating the formats hash table.
 	RzList *formats = rz_type_db_format_all(typedb);
@@ -426,6 +425,8 @@ static void base_type_rename_formats(RzTypeDB *typedb, const char *from, const c
 	}
 	rz_pvector_fini(&renamed_names);
 	rz_pvector_fini(&renamed_bodies);
+	free(from_ref);
+	free(to_ref);
 	const char *own_format = rz_type_db_format_get(typedb, from);
 	if (own_format) {
 		char *moved = rz_str_dup(own_format);
@@ -467,7 +468,8 @@ RZ_API bool rz_type_db_rename_base_type(RzTypeDB *typedb, RZ_NONNULL const char 
 	}
 	// The types hash table owns its values and frees them on deletion, so we
 	// re-key the entry by inserting a clone under the new name and letting the
-	// deletion of the old entry free the original.
+	// deletion of the old entry free the original, at the end because from can
+	// be its name.
 	RzBaseType *renamed = rz_base_type_clone(type);
 	if (!renamed) {
 		return false;
@@ -478,12 +480,12 @@ RZ_API bool rz_type_db_rename_base_type(RzTypeDB *typedb, RZ_NONNULL const char 
 		// rz_type_db_save_base_type frees `renamed` on failure
 		return false;
 	}
-	rz_type_db_delete_base_type(typedb, type);
 	// Update every reference to the old name across all types and callables.
 	struct base_type_rename_ctx ctx = { from, to };
 	ht_sp_foreach(typedb->types, base_type_rename_refs_cb, &ctx);
 	ht_sp_foreach(typedb->callables, callable_rename_refs_cb, &ctx);
 	base_type_rename_formats(typedb, from, to);
+	rz_type_db_delete_base_type(typedb, type);
 	return true;
 }
 

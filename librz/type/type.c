@@ -62,6 +62,9 @@ RZ_API RzTypeDB *rz_type_db_new() {
 		goto rz_type_db_new_fail;
 	}
 	rz_type_parser_set_typedb(typedb->parser, typedb);
+	if (!rz_str_constpool_init(&typedb->cc_names)) {
+		goto rz_type_db_new_fail;
+	}
 	typedb->format_internal_data = RZ_NEW0(RzFormatDataInternal);
 	if (!typedb->format_internal_data) {
 		goto rz_type_db_new_fail;
@@ -71,6 +74,10 @@ RZ_API RzTypeDB *rz_type_db_new() {
 	return typedb;
 
 rz_type_db_new_fail:
+	if (typedb->parser) {
+		rz_type_parser_free(typedb->parser);
+	}
+	rz_str_constpool_fini(&typedb->cc_names);
 	free((void *)typedb->target->default_type);
 	free(typedb->target);
 	ht_sp_free(typedb->types);
@@ -92,6 +99,7 @@ RZ_API void rz_type_db_free(RzTypeDB *typedb) {
 	ht_sp_free(typedb->callables);
 	ht_sp_free(typedb->types);
 	ht_ss_free(typedb->formats);
+	rz_str_constpool_fini(&typedb->cc_names);
 	free((void *)typedb->target->default_type);
 	free(typedb->target->os);
 	free(typedb->target->cpu);
@@ -757,19 +765,12 @@ static ut64 atomic_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype)
 	return btype->size;
 }
 
-static ut64 enum_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype) {
-	rz_return_val_if_fail(typedb && btype && btype->kind == RZ_BASE_TYPE_KIND_ENUM, 0);
-	// A C23 enum can fix its underlying type ("enum E : long long { ... }");
-	// otherwise it defaults to the implementation's int width.
-	if (btype->type) {
-		return rz_type_db_get_bitsize(typedb, btype->type);
-	}
-	return 32;
-}
-
-static ut64 struct_union_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype, RZ_NULLABLE RzPVector /*<RzBaseType *>*/ *visited_btypes) {
-	rz_return_val_if_fail(typedb && btype && (btype->kind == RZ_BASE_TYPE_KIND_STRUCT || btype->kind == RZ_BASE_TYPE_KIND_UNION), 0);
-	RzPVector visited_btypes_owned; // for detecting self-referential typedefs (maybe in multiple steps)
+/**
+ * \brief Returns the size of a type which is made of other types: a struct, union or enum with a fixed underlying type
+ */
+static ut64 composite_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype, RZ_NULLABLE RzPVector /*<RzBaseType *>*/ *visited_btypes) {
+	rz_return_val_if_fail(typedb && btype, 0);
+	RzPVector visited_btypes_owned; // for detecting self-referential types (maybe in multiple steps)
 	if (!visited_btypes) {
 		// Lazy allocation of the visited_btypes stack, only at this point we will actually need it
 		rz_pvector_init(&visited_btypes_owned, NULL);
@@ -787,6 +788,8 @@ static ut64 struct_union_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *
 		rz_vector_foreach (&btype->struct_data.members, memb) {
 			size += type_get_bitsize_recurse(typedb, memb->type, visited_btypes);
 		}
+	} else if (btype->kind == RZ_BASE_TYPE_KIND_ENUM) {
+		size = type_get_bitsize_recurse(typedb, btype->type, visited_btypes);
 	} else {
 		RzTypeUnionMember *memb;
 		// Union has the size of the maximum size of its elements
@@ -813,15 +816,17 @@ static ut64 typedef_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype
 }
 
 /**
- * \param visited_btypes Stack of struct/union types visited higher up in the recursion, for loop detection
+ * \param visited_btypes Stack of struct/union/enum types visited higher up in the recursion, for loop detection
  * \return the base type size in bits (target dependent)
  */
 static ut64 base_type_get_bitsize_recurse(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype, RZ_NULLABLE RzPVector /*<RzBaseType *>*/ *visited_btypes) {
 	rz_return_val_if_fail(typedb && btype, 0);
 	if (btype->kind == RZ_BASE_TYPE_KIND_ENUM) {
-		return enum_bitsize(typedb, btype);
+		// A C23 enum can fix its underlying type ("enum E : long long { ... }");
+		// otherwise it defaults to the implementation's int width.
+		return btype->type ? composite_bitsize(typedb, btype, visited_btypes) : 32;
 	} else if (btype->kind == RZ_BASE_TYPE_KIND_STRUCT || btype->kind == RZ_BASE_TYPE_KIND_UNION) {
-		return struct_union_bitsize(typedb, btype, visited_btypes);
+		return composite_bitsize(typedb, btype, visited_btypes);
 	} else if (btype->kind == RZ_BASE_TYPE_KIND_ATOMIC) {
 		return atomic_bitsize(typedb, btype);
 	} else if (btype->kind == RZ_BASE_TYPE_KIND_TYPEDEF) {
@@ -843,7 +848,7 @@ RZ_API ut64 rz_type_db_base_get_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBas
 }
 
 /**
- * \param visited_btypes Stack of struct/union types visited higher up in the recursion, for loop detection
+ * \param visited_btypes Stack of struct/union/enum types visited higher up in the recursion, for loop detection
  * \return the type size in bits (target dependent)
  */
 static ut64 type_get_bitsize_recurse(const RzTypeDB *typedb, RZ_NONNULL RzType *type, RZ_NULLABLE RzPVector /*<RzBaseType *>*/ *visited_btypes) {
@@ -917,8 +922,8 @@ struct PrettyHelperBufs {
 	RzStrBuf *arraybuf;
 };
 
-static bool type_decl_as_pretty_string(const RzTypeDB *typedb, const RzType *type, HtSP *used_types, struct PrettyHelperBufs phbuf, bool *self_ref, char **self_ref_typename, bool zero_vla, bool print_anon, bool show_typedefs, bool allow_non_exist) {
-	rz_return_val_if_fail(typedb && type && used_types && self_ref, false);
+static bool type_decl_as_pretty_string(const RzTypeDB *typedb, const RzType *type, struct PrettyHelperBufs phbuf, bool zero_vla, bool print_anon, bool show_typedefs, bool allow_non_exist) {
+	rz_return_val_if_fail(typedb && type, false);
 
 	bool is_anon = false;
 	switch (type->kind) {
@@ -927,11 +932,6 @@ static bool type_decl_as_pretty_string(const RzTypeDB *typedb, const RzType *typ
 			return false;
 		}
 		is_anon = !strncmp(type->identifier.name, "anonymous ", strlen("anonymous "));
-		*self_ref = false;
-		ht_sp_find(used_types, type->identifier.name, self_ref);
-		*self_ref = *self_ref && !is_anon; // no self_ref for anon types
-		*self_ref_typename = *self_ref ? rz_str_dup(type->identifier.name) : NULL;
-
 		RzBaseType *btype = rz_type_db_get_base_type(typedb, type->identifier.name);
 		if (!btype && !allow_non_exist) {
 			rz_strbuf_append(phbuf.typename, "unknown_t");
@@ -984,8 +984,7 @@ static bool type_decl_as_pretty_string(const RzTypeDB *typedb, const RzType *typ
 			rz_strbuf_append(phbuf.typename, typestr);
 			free(typestr);
 		} else {
-			type_decl_as_pretty_string(typedb, type->pointer.type, used_types, phbuf, self_ref, self_ref_typename,
-				zero_vla, print_anon, show_typedefs, allow_non_exist);
+			type_decl_as_pretty_string(typedb, type->pointer.type, phbuf, zero_vla, print_anon, show_typedefs, allow_non_exist);
 			rz_strbuf_append(phbuf.pointerbuf, "*");
 			rz_strbuf_appendf(phbuf.pointerbuf, "%s", type->pointer.is_const ? " const " : "");
 		}
@@ -1001,8 +1000,7 @@ static bool type_decl_as_pretty_string(const RzTypeDB *typedb, const RzType *typ
 			} else { // variable length arrays
 				rz_strbuf_appendf(phbuf.arraybuf, "[%s]", zero_vla ? "0" : "");
 			}
-			type_decl_as_pretty_string(typedb, type->array.type, used_types, phbuf, self_ref, self_ref_typename,
-				zero_vla, print_anon, show_typedefs, allow_non_exist);
+			type_decl_as_pretty_string(typedb, type->array.type, phbuf, zero_vla, print_anon, show_typedefs, allow_non_exist);
 		}
 		break;
 	case RZ_TYPE_KIND_CALLABLE: {
@@ -1057,22 +1055,13 @@ static char *type_as_pretty_string(const RzTypeDB *typedb, const RzType *type, c
 	RzStrBuf *pointer_buf = rz_strbuf_new("");
 	RzStrBuf *array_buf = rz_strbuf_new("");
 	struct PrettyHelperBufs phbuf = { typename, pointer_buf, array_buf };
-	bool self_ref = false;
-	char *self_ref_typename = NULL;
-	bool decl = type_decl_as_pretty_string(typedb, type, used_types, phbuf, &self_ref, &self_ref_typename,
-		zero_vla, print_anon, show_typedefs, allow_non_exist);
+	bool decl = type_decl_as_pretty_string(typedb, type, phbuf, zero_vla, print_anon, show_typedefs, allow_non_exist);
 	if (!decl) {
 		rz_strbuf_free(buf);
 		rz_strbuf_free(typename);
 		rz_strbuf_free(pointer_buf);
 		rz_strbuf_free(array_buf);
 		return NULL;
-	}
-	if (self_ref) { // in case of self referntial type
-		unfold_level = 0; // no unfold
-		unfold_anon = unfold_all = false;
-	} else if (self_ref_typename) {
-		ht_sp_insert(used_types, self_ref_typename, NULL); // add the type to the ht
 	}
 	RzBaseType *btype = NULL;
 	bool is_anon = false;
@@ -1081,6 +1070,14 @@ static char *type_as_pretty_string(const RzTypeDB *typedb, const RzType *type, c
 		btype = rz_type_db_get_base_type(typedb, type->identifier.name);
 	} else if (rz_type_is_callable_ptr_nested(type) || type->kind == RZ_TYPE_KIND_CALLABLE) {
 		identifier = NULL; // no need to separately print identifier for function pointers or functions
+	}
+	bool entered = false; // whether this call added the type to used_types
+	if (btype && (btype->kind == RZ_BASE_TYPE_KIND_STRUCT || btype->kind == RZ_BASE_TYPE_KIND_UNION) &&
+		(unfold_all || (is_anon && unfold_anon))) {
+		entered = ht_sp_insert(used_types, type->identifier.name, NULL);
+		if (!entered) { // the type contains itself by value, do not unfold it again
+			unfold_anon = unfold_all = false;
+		}
 	}
 	char *typename_str = rz_strbuf_drain(phbuf.typename);
 	char *pointer_str = rz_strbuf_drain(phbuf.pointerbuf);
@@ -1210,9 +1207,8 @@ static char *type_as_pretty_string(const RzTypeDB *typedb, const RzType *type, c
 	if (end_newline) {
 		rz_strbuf_append(buf, "\n");
 	}
-	if (self_ref_typename) {
-		ht_sp_delete(used_types, self_ref_typename);
-		free(self_ref_typename);
+	if (entered) {
+		ht_sp_delete(used_types, type->identifier.name);
 	}
 	free(typename_str);
 	free(pointer_str);
@@ -1238,7 +1234,7 @@ RZ_API RZ_OWN char *rz_type_as_pretty_string(const RzTypeDB *typedb, RZ_NONNULL 
 	if (unfold_level < 0) { // any negative number means maximum unfolding
 		unfold_level = INT32_MAX;
 	}
-	HtSP *used_types = ht_sp_new(HT_STR_DUP, NULL, NULL); // use a hash table to keep track of unfolded types
+	HtSP *used_types = ht_sp_new(HT_STR_DUP, NULL, NULL); // the structs and unions which are being unfolded
 	if (!used_types) {
 		RZ_LOG_ERROR("Failed to create hashtable while pretty printing types\n")
 		return NULL;
@@ -1443,9 +1439,9 @@ RZ_API bool rz_type_db_edit_base_type(RzTypeDB *typedb, RZ_NONNULL const char *n
 			RZ_LOG_ERROR("%s\n", error_msg);
 		}
 		free(error_msg);
-		// There is an error during the parsing thus we restore the old type
-		// We insert the type back
-		ht_sp_insert(typedb->types, t->name, t);
+		// There is an error during the parsing thus we restore the old type.
+		// It replaces a new definition that was stored before the error.
+		ht_sp_update(typedb->types, t->name, t);
 		return false;
 	}
 	// Free now unnecessary old base type

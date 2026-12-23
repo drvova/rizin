@@ -215,8 +215,8 @@ RZ_API bool rz_type_func_delete(RzTypeDB *typedb, RZ_NONNULL const char *name) {
  */
 RZ_API void rz_type_func_delete_all(RzTypeDB *typedb) {
 	rz_type_db_load_pending(typedb);
-	ht_sp_free(typedb->callables);
-	typedb->callables = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_callable_free);
+	// The table itself has to stay, because the parser refers to it
+	ht_sp_clear(typedb->callables);
 }
 
 /**
@@ -267,7 +267,7 @@ RZ_API RZ_BORROW const char *rz_type_func_cc(RzTypeDB *typedb, RZ_NONNULL const 
  *
  * \param typedb Type Database instance
  * \param name Name of the callable to search
- * \param name Name of the calling convention to set
+ * \param cc Name of the calling convention to set, which is copied
  */
 RZ_API bool rz_type_func_cc_set(RzTypeDB *typedb, const char *name, const char *cc) {
 	rz_return_val_if_fail(typedb && name, false);
@@ -275,7 +275,7 @@ RZ_API bool rz_type_func_cc_set(RzTypeDB *typedb, const char *name, const char *
 	if (!callable) {
 		return false;
 	}
-	callable->cc = rz_str_dup(cc);
+	callable->cc = rz_str_constpool_get(&typedb->cc_names, cc);
 	return true;
 }
 
