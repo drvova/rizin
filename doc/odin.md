@@ -69,6 +69,12 @@ on every supported platform. Until then, fix bugs in both versions.
   Odin may silently drop the definition, and the C version is called or the
   symbol is missing. When you port a module, delete the foreign declarations of
   its functions and compare the exports of the object with the C version.
+* **Other libraries:** each library has its own package in `librz/<name>/odin`.
+  Use the types and functions of `rz_util` through its bindings, with
+  `import util "rz:util/odin"`. Never import the package by its path, because
+  that compiles a second instance of its functions and state into the library.
+  `sys/odin_bindings.py` generates the bindings from the ported code during the
+  build. They have no variables, and no helpers which use variables.
 * **Undefined behaviour in C:** do not reproduce it. Fix the C version and add a
   test that covers both.
 
@@ -79,8 +85,8 @@ on every supported platform. Until then, fix bugs in both versions.
    depend on it.
 2. Add unit tests for behaviour that is not covered yet, and run them against
    the C version first.
-3. Add the Odin file, list it in the `rz_util_odin` target, and move the C file
-   to `rz_util_ported_sources` in the library's `meson.build`.
+3. Add the Odin file, list it in the `meson.build` next to it, and move the C
+   file to the list of ported sources in the library's `meson.build`.
 4. Compare both versions on random and malformed input, not only on the unit
    tests. Investigate every difference.
 5. Run the unit tests with `use_odin` on and off.

@@ -467,6 +467,13 @@ if use_odin
   if get_option('debug')
     odin_args += '-debug'
   endif
+  # Packages of other libraries import the bindings of the ones they depend on,
+  # and get the whole configuration, because it may change the layout of types.
+  odin_bindings_py = files('sys/odin_bindings.py')
+  odin_import_args = [
+    '-collection:rz=' + meson.project_build_root() / 'librz',
+    '-ignore-unused-defineables',
+  ]
 endif
 
 userconf = configuration_data()
