@@ -12,16 +12,16 @@ bool rz_mod255_init(RzMod255 *ctx) {
 
 bool rz_mod255_update(RzMod255 *ctx, const ut8 *data, size_t len) {
 	rz_return_val_if_fail(ctx && data, false);
-	ut8 value = *ctx;
+	ut64 value = *ctx;
 	for (size_t i = 0; i < len; ++i) {
 		value += data[i];
 	}
-	*ctx = value;
+	*ctx = value % 255;
 	return true;
 }
 
 bool rz_mod255_final(ut8 *digest, RzMod255 *ctx) {
 	rz_return_val_if_fail(digest && ctx, false);
-	*digest = (*ctx) % 255;
+	rz_write_le32(digest, *ctx);
 	return true;
 }

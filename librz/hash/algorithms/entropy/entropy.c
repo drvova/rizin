@@ -31,7 +31,8 @@ bool rz_entropy_final(ut8 *digest, RzEntropy *ctx, bool fraction) {
 			entropy -= p * log2(p);
 		}
 	}
-	if (fraction && ctx->size) {
+	// The logarithm is 0 for a single byte, which has no entropy.
+	if (fraction && ctx->size > 1) {
 		entropy /= log2((double)RZ_MIN(ctx->size, 256));
 	}
 	rz_write_be_double(digest, entropy);

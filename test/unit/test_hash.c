@@ -133,6 +133,9 @@ static hash_data_t hashes_to_test[] = {
 	{ INDATA("password"), .algo = "parity", .expected = "01" },
 	{ INDATA("password"), .algo = "entropy", .expected = "2.75000000" },
 	{ INDATA("password"), .algo = "entropy_fract", .expected = "0.91666667" },
+	{ INDATA("a"), .algo = "entropy_fract", .expected = "0.00000000" },
+	{ INDATA("password"), .algo = "mod255", .expected = "76000000" },
+	{ INDATA("\xff\xff"), .algo = "mod255", .expected = "00000000" },
 	{ INDATA("abcdefgh"), .algo = "temperature", .expected = "1.00000000" },
 	{ INDATA("a"), .algo = "temperature", .expected = "0.00000000" },
 	{ INDATA("password"), .algo = "chisquare", .expected = "312.00000000" },
@@ -350,12 +353,195 @@ bool test_shake_edge_cases() {
 	mu_end;
 }
 
+bool test_hash_layout() {
+	// The Odin version mirrors these structures.
+	mu_assert_eq(rz_offsetof(RzHashPlugin, support_hmac), 4 * sizeof(void *), "RzHashPlugin.support_hmac");
+	mu_assert_eq(rz_offsetof(RzHashPlugin, context_new), 5 * sizeof(void *), "RzHashPlugin.context_new");
+	mu_assert_eq(rz_offsetof(RzHashPlugin, small_block), 12 * sizeof(void *), "RzHashPlugin.small_block");
+	mu_assert_eq(sizeof(RzHashPlugin), 13 * sizeof(void *), "RzHashPlugin");
+	mu_assert_eq(sizeof(RzHash), sizeof(void *), "RzHash");
+	mu_assert_eq(rz_offsetof(RzHashCfg, status), sizeof(void *), "RzHashCfg.status");
+	mu_assert_eq(rz_offsetof(RzHashCfg, hash), 2 * sizeof(void *), "RzHashCfg.hash");
+	mu_assert_eq(sizeof(RzHashCfg), 3 * sizeof(void *), "RzHashCfg");
+	mu_end;
+}
+
+bool test_message_digest_chunks() {
+	const char *algos[] = {
+		"xor8", "xor16", "parity", "mod255", "adler32", "fnv1a",
+		"fletcher8", "fletcher16", "fletcher32", "fletcher64",
+		"crc8smbus", "crc15can", "crc16", "crc24", "crc32", "crc64xz",
+		"entropy", "entropy_fract", "temperature", "chisquare", "ioc", "minentropy", "serialcorr"
+	};
+	const size_t chunks[] = { 1, 2, 3, 5, 7, 358, 359, 5801 };
+	const size_t size = 20011;
+	ut8 *data = malloc(size);
+	mu_assert_notnull(data, "malloc");
+	// Large values are close to an overflow of the sums.
+	for (size_t i = 0; i < size; i++) {
+		data[i] = i % 13 ? 0xff : (ut8)i;
+	}
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(algos); i++) {
+		char *expected = rz_hash_cfg_calculate_small_block_string(rh, algos[i], data, size, NULL, false);
+		mu_assert_notnull(expected, algos[i]);
+		RzHashCfg *md = rz_hash_cfg_new(rh);
+		mu_assert_true(rz_hash_cfg_configure(md, algos[i]), algos[i]);
+		for (size_t j = 0; j < RZ_ARRAY_SIZE(chunks); j++) {
+			mu_assert_true(rz_hash_cfg_init(md), "init");
+			for (size_t k = 0; k < size; k += chunks[j]) {
+				mu_assert_true(rz_hash_cfg_update(md, data + k, RZ_MIN(chunks[j], size - k)), "update");
+			}
+			mu_assert_true(rz_hash_cfg_final(md), "final");
+			char *result = rz_hash_cfg_get_result_string(md, algos[i], NULL, false);
+			mu_assert_streq_free(result, expected, algos[i]);
+		}
+		rz_hash_cfg_free(md);
+		free(expected);
+	}
+	rz_hash_free(rh);
+	free(data);
+	mu_end;
+}
+
+bool test_message_digest_mod255_final() {
+	RzHash *rh = rz_hash_new();
+	const RzHashPlugin *plugin = rz_hash_plugin_by_name(rh, "mod255");
+	mu_assert_notnull(plugin, "mod255");
+	void *context = plugin->context_new();
+	ut8 digest[4] = { 0xaa, 0xaa, 0xaa, 0xaa };
+	const ut8 expected[4] = { 'a' };
+	mu_assert_eq(plugin->digest_size(context), sizeof(digest), "digest size");
+	mu_assert_true(plugin->init(context), "init");
+	mu_assert_true(plugin->update(context, (const ut8 *)"a", 1), "update");
+	mu_assert_true(plugin->final(context, digest), "final");
+	mu_assert_memeq(digest, expected, sizeof(digest), "all bytes of the digest are set");
+	plugin->context_free(context);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_message_digest_hmac_replace_key() {
+	const char *key = "SuperSecretKeyWithSoManyWordsThatCouldBeBad";
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new(rh);
+	mu_assert_true(rz_hash_cfg_configure(md, "sha1"), "configure");
+	mu_assert_true(rz_hash_cfg_hmac(md, (const ut8 *)"other", 5), "first key");
+	mu_assert_true(rz_hash_cfg_hmac(md, (const ut8 *)key, strlen(key)), "second key");
+	mu_assert_true(rz_hash_cfg_init(md), "init");
+	mu_assert_true(rz_hash_cfg_update(md, (const ut8 *)"HelloWorld", 10), "update");
+	mu_assert_true(rz_hash_cfg_final(md), "final");
+	char *result = rz_hash_cfg_get_result_string(md, "sha1", NULL, false);
+	mu_assert_streq_free(result, "1c6989f139c68b7f55ecf88c4a288b6a45062894", "the last key is used");
+	rz_hash_cfg_free(md);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_message_digest_iterate() {
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, "md5");
+	mu_assert_true(rz_hash_cfg_update(md, (const ut8 *)"password", 8), "update");
+	mu_assert_true(rz_hash_cfg_final(md), "final");
+	mu_assert_true(rz_hash_cfg_iterate(md, 2), "iterate");
+	char *result = rz_hash_cfg_get_result_string(md, "md5", NULL, false);
+	mu_assert_streq_free(result, "89792a37233e3116d2c373cfaf34ee33", "md5(md5(md5()))");
+	mu_assert_eq(rz_hash_cfg_size(md, "md5"), 16, "size");
+	mu_assert_eq(rz_hash_cfg_size(md, "sha1"), 0, "size of an algorithm that is not configured");
+	rz_hash_cfg_free(md);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_message_digest_all() {
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new(rh);
+	mu_assert_true(rz_hash_cfg_configure(md, "all"), "configure");
+	mu_assert_eq(rz_list_length(md->configurations), ht_sp_size(rh->plugins), "all plugins are configured");
+	mu_assert_false(rz_hash_cfg_configure(md, "crc32"), "crc32 is already configured");
+	mu_assert_true(rz_hash_cfg_init(md), "init");
+	mu_assert_true(rz_hash_cfg_update(md, (const ut8 *)"password", 8), "update");
+	mu_assert_true(rz_hash_cfg_final(md), "final");
+	RzHashSize size = 0;
+	const ut8 *digest = rz_hash_cfg_get_result(md, "crc32", &size);
+	mu_assert_eq(size, 4, "crc32 size");
+	mu_assert_memeq(digest, (const ut8 *)"\x35\xc2\x46\xd5", 4, "crc32");
+	char *result = rz_hash_cfg_get_result_string(md, "crc32", &size, true);
+	mu_assert_streq_free(result, "d546c235", "inverted crc32");
+	mu_assert_eq(size, 9, "size of the string");
+	rz_hash_cfg_free(md);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_hash_plugin_add() {
+	RzHash *rh = rz_hash_new();
+	RzHashPlugin plugin = *rz_hash_plugin_by_name(rh, "xor8");
+	plugin.name = "custom";
+	mu_assert_null(rz_hash_plugin_by_name(rh, "custom"), "not registered yet");
+	mu_assert_true(rz_hash_plugin_add(rh, &plugin), "add");
+	mu_assert_ptreq(rz_hash_plugin_by_name(rh, "custom"), &plugin, "find");
+	char *result = rz_hash_cfg_calculate_small_block_string(rh, "custom", (const ut8 *)"password", 8, NULL, false);
+	mu_assert_streq_free(result, "1f", "custom plugin");
+	mu_assert_true(rz_hash_plugin_del(rh, &plugin), "delete");
+	mu_assert_false(rz_hash_plugin_del(rh, &plugin), "delete again");
+	mu_assert_null(rz_hash_plugin_by_name(rh, "custom"), "deleted");
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_hash_statistics() {
+	const ut8 *data = (const ut8 *)"password";
+	mu_assert_eqf(rz_hash_entropy(data, 8), 2.75, "entropy");
+	mu_assert_eqf(rz_hash_entropy(data, 0), 0.0, "entropy of nothing");
+	mu_assert_eqf(rz_hash_entropy_fraction(data, 1), 0.0, "fractional entropy of one byte");
+	mu_assert_eqf(rz_hash_entropy_fraction(data, 0), 0.0, "fractional entropy of nothing");
+	mu_assert_eqf(rz_hash_entropy_fraction((const ut8 *)"abcd", 4), 1.0, "fractional entropy");
+	mu_assert_eqf(rz_hash_temperature((const ut8 *)"abcdefgh", 8), 1.0, "temperature");
+	mu_assert_eqf(rz_hash_chisquare(data, 8), 312.0, "chisquare");
+	mu_assert_eqf(rz_hash_ioc((const ut8 *)"aaaa", 4), 1.0, "ioc");
+	mu_assert_eqf(rz_hash_min_entropy(data, 8), 2.0, "min-entropy");
+	mu_assert_eqf(rz_hash_serial_correlation((const ut8 *)"\x00\x01\x00\x01", 4), -1.0, "serial correlation");
+	mu_end;
+}
+
+bool test_randomart() {
+	char *art = rz_hash_cfg_randomart((const ut8 *)"\x5f\x4d\xcc\x3b\x5a\xa7\x65\xd6\x1d\x83\x27\xde\xb8\x82\xcf\x99", 16, 0x1000);
+	mu_assert_streq_free(art,
+		"+--[0x00001000]---+\n"
+		"|                 |\n"
+		"|             o.  |\n"
+		"|             o++ |\n"
+		"|            .o=.=|\n"
+		"|        S   .o=.B|\n"
+		"|         ... o.B |\n"
+		"|         ......  |\n"
+		"|          o +    |\n"
+		"|           E     |\n"
+		"+-----------------+",
+		"randomart");
+	// The upper border grows with the address.
+	art = rz_hash_cfg_randomart((const ut8 *)"\xff", 1, UT64_MAX);
+	mu_assert_true(rz_str_startswith(art, "+--[0xffffffffffffffff]-+\n|"), "long address");
+	free(art);
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_hash_layout);
 	mu_run_test(test_message_digest_configure);
 	mu_run_test(test_message_digest_api_stringified);
 	mu_run_test(test_message_digest_hmac_stringified);
 	mu_run_test(test_message_digest_small_block_stringified);
 	mu_run_test(test_shake_edge_cases);
+	mu_run_test(test_message_digest_chunks);
+	mu_run_test(test_message_digest_mod255_final);
+	mu_run_test(test_message_digest_hmac_replace_key);
+	mu_run_test(test_message_digest_iterate);
+	mu_run_test(test_message_digest_all);
+	mu_run_test(test_hash_plugin_add);
+	mu_run_test(test_hash_statistics);
+	mu_run_test(test_randomart);
 	return tests_passed != tests_run;
 }
 
