@@ -35,6 +35,9 @@ Crypto :: struct {
 }
 
 #assert(offset_of(Crypto, output) == 4 * size_of(rawptr))
+#assert(offset_of(Crypto, dir) == 5 * size_of(rawptr) + 2 * size_of(c.int))
+#assert(offset_of(Crypto, plugins) == offset_of(Crypto, user) + size_of(rawptr))
+#assert(size_of(Crypto) == offset_of(Crypto, plugins) + size_of(rawptr))
 
 // Mirrors RzCryptoPlugin.
 Crypto_Plugin :: struct {

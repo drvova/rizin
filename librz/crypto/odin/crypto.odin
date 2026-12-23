@@ -278,7 +278,7 @@ rz_crypto_append :: proc "c" (crypto: ^Crypto, data: [^]u8, length: c.int) -> c.
 		return 0
 	}
 	needed := i64(crypto.output_len) + i64(length)
-	if needed > i64(crypto.output_size) {
+	if crypto.output == nil || needed > i64(crypto.output_size) {
 		output: [^]u8
 		size := min(i64(crypto.output_size) + OUTPUT_SIZE + i64(length), i64(max(c.int)))
 		if needed <= i64(max(c.int)) {
