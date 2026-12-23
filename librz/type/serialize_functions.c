@@ -6,6 +6,7 @@
 #include <rz_vector.h>
 #include <rz_type.h>
 #include <sdb.h>
+#include "type_internal.h"
 
 /**
  * Parse a type or take it from the cache if it has been parsed before already.
@@ -69,7 +70,7 @@ static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *nam
 		}
 		char arg_name[32];
 		char *argument_name;
-		char *argument_type = sdb_anext(values, &argument_name);
+		char *argument_type = rz_type_serialized_split(values, &argument_name);
 		if (!argument_name) {
 			// Autoname unnamed arguments
 			argument_name = rz_strf(arg_name, "arg%d", i);
@@ -78,6 +79,7 @@ static RzCallable *get_callable_type(RzTypeDB *typedb, Sdb *sdb, const char *nam
 		RzType *ttype = parse_type_string_cached(typedb->parser, type_str_cache, argument_type, &error_msg, cache_newly_added);
 		if (!ttype || error_msg) {
 			eprintf("error parsing \"%s\" func arg type \"%s\": %s\n", name, argument_type, error_msg);
+			free(error_msg);
 			free(values);
 			goto error;
 		}
@@ -130,6 +132,24 @@ static bool filter_func(void *user, const SdbKv *kv) {
 	return sdbkv_value_len(kv) == 4 && !strcmp(sdbkv_value(kv), "func");
 }
 
+/**
+ * \brief Stores \p callable under its name, replacing the previous definition
+ *
+ * The RzType of a function pointer refers to its stored callable by address,
+ * so the previous one is changed in place instead of being freed.
+ */
+static void store_callable(RzTypeDB *typedb, RZ_OWN RzCallable *callable) {
+	RzCallable *stored = ht_sp_find(typedb->callables, callable->name, NULL);
+	if (!stored) {
+		ht_sp_update(typedb->callables, callable->name, callable);
+		return;
+	}
+	RzCallable previous = *stored;
+	*stored = *callable;
+	*callable = previous;
+	rz_type_callable_free(callable);
+}
+
 static bool sdb_load_callables(RzTypeDB *typedb, Sdb *sdb) {
 	rz_return_val_if_fail(typedb && sdb, false);
 	rz_type_db_load_pending(typedb);
@@ -144,8 +164,8 @@ static bool sdb_load_callables(RzTypeDB *typedb, Sdb *sdb) {
 		// eprintf("loading function: \"%s\"\n", sdbkv_key(kv));
 		RzCallable *callable = get_callable_type(typedb, sdb, sdbkv_key(kv), type_str_cache);
 		if (callable) {
-			ht_sp_update(typedb->callables, callable->name, callable);
 			RZ_LOG_DEBUG("inserting the \"%s\" callable type\n", callable->name);
+			store_callable(typedb, callable);
 		}
 	}
 	ht_sp_free(type_str_cache);
@@ -188,7 +208,7 @@ static void save_callable(const RzTypeDB *typedb, Sdb *sdb, const RzCallable *ca
 		func.name.args=N
 		func.name.arg.0=type,param1
 		func.name.arg.1=type,param2
-		func.name.arg.N=type,paramN
+		func.name.arg.N=type,paramN (only the type if the parameter has no name)
 		func.name.ret=type
 	*/
 	const char *cname = callable->name;
@@ -213,8 +233,8 @@ static void save_callable(const RzTypeDB *typedb, Sdb *sdb, const RzCallable *ca
 		char *arg_name = rz_str_sanitize_sdb_key(arg->name);
 		char *arg_type = rz_type_as_string(typedb, arg->type);
 		sdb_set(sdb,
-			rz_strbuf_setf(&param_key, "func.%s.arg.%zu", cname, i),
-			rz_strbuf_setf(&param_val, "%s,%s", arg_type, arg_name));
+			rz_strbuf_setf(&param_key, "func.%s.arg.%zu", cname, i++),
+			rz_strbuf_setf(&param_val, "%s%s%s", arg_type, arg_name ? "," : "", rz_str_get(arg_name)));
 		free(arg_name);
 		free(arg_type);
 	}
