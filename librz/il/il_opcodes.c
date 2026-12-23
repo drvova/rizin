@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_il/rz_il_opcodes.h>
+#include "il_opcodes_long_double.c"
 
 #define rz_il_op_new_0(sort, id) \
 	do { \
@@ -829,14 +830,6 @@ RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f32(float f) {
 
 RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f64(double f) {
 	RzFloat *value = rz_float_new_from_f64(f);
-	if (!value) {
-		return NULL;
-	}
-	return rz_il_op_new_float_from_rz_float(value);
-}
-
-RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f80(long double f) {
-	RzFloat *value = rz_float_new_from_f80(f);
 	if (!value) {
 		return NULL;
 	}

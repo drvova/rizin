@@ -466,7 +466,144 @@ static bool test_il_effect_label_dup() {
 	mu_end;
 }
 
+/**
+ * The Odin implementation in librz/il/odin/abi.odin relies on these layouts and values.
+ */
+static bool test_rz_il_layout() {
+	mu_assert_eq(RZ_IL_OP_PURE_MAX, 68, "number of pure ops");
+	mu_assert_eq(RZ_IL_OP_EFFECT_MAX, 11, "number of effect ops");
+	mu_assert_eq(RZ_IL_OP_LOADW, 67, "last pure op");
+	mu_assert_eq(RZ_IL_OP_BRANCH, 10, "last effect op");
+	mu_assert_eq(RZ_IL_TYPE_PURE_FLOAT, 2, "last pure type");
+	mu_assert_eq(RZ_IL_TYPE_EFFECT_DATA, 1, "data effect flag");
+	mu_assert_eq(RZ_IL_TYPE_EFFECT_CTRL, 2, "control effect flag");
+	mu_assert_eq(RZ_IL_VAR_KIND_LOCAL_PURE, 2, "last variable kind");
+	mu_assert_eq(EFFECT_LABEL_HOOK, 2, "last label type");
+	mu_assert_eq(RZ_IL_EVENT_VAR_WRITE, 5, "last event");
+	mu_assert_eq(RZ_IL_EVENT_EXC_DIV_ZERO, 1 << 1, "first exception");
+	mu_assert_eq(RZ_IL_EVENT_EXC_FP_INEXACT, 1 << 6, "last exception");
+	if (sizeof(size_t) != 8) {
+		mu_end;
+	}
+	mu_assert_eq(sizeof(RzILBool), 1, "size of RzILBool");
+	mu_assert_eq(sizeof(RzILSortPure), 8, "size of RzILSortPure");
+	mu_assert_eq(sizeof(RzILVal), 16, "size of RzILVal");
+	mu_assert_eq(sizeof(RzILVar), 16, "size of RzILVar");
+	mu_assert_eq(sizeof(RzILVarSet), 16, "size of RzILVarSet");
+	mu_assert_eq(sizeof(RzILEffectLabel), 24, "size of RzILEffectLabel");
+	mu_assert_eq(sizeof(RzILMem), 16, "size of RzILMem");
+	mu_assert_eq(sizeof(RzILOpArgFloatRMode), 16, "size of RzILOpArgFloatRMode");
+	mu_assert_eq(sizeof(RzILOpPure), 48, "size of RzILOpPure");
+	mu_assert_eq(sizeof(RzILOpEffect), 40, "size of RzILOpEffect");
+	mu_assert_eq(sizeof(RzILStringifyCtx), 16, "size of RzILStringifyCtx");
+	mu_assert_eq(sizeof(RzILEvent), 40, "size of RzILEvent");
+	mu_assert_eq(sizeof(RzILVM), 184, "size of RzILVM");
+	mu_assert_eq(sizeof(RzILRegBindingItem), 16, "size of RzILRegBindingItem");
+	mu_assert_eq(sizeof(RzILRegBinding), 16, "size of RzILRegBinding");
+	mu_assert_eq(offsetof(RzILSortPure, props), 4, "offset of RzILSortPure.props");
+	mu_assert_eq(offsetof(RzILVal, data), 8, "offset of RzILVal.data");
+	mu_assert_eq(offsetof(RzILVar, sort), 8, "offset of RzILVar.sort");
+	mu_assert_eq(offsetof(RzILVarSet, contents), 8, "offset of RzILVarSet.contents");
+	mu_assert_eq(offsetof(RzILEffectLabel, addr), 8, "offset of RzILEffectLabel.addr");
+	mu_assert_eq(offsetof(RzILEffectLabel, hook), 8, "offset of RzILEffectLabel.hook");
+	mu_assert_eq(offsetof(RzILEffectLabel, type), 16, "offset of RzILEffectLabel.type");
+	mu_assert_eq(offsetof(RzILMem, key_len), 8, "offset of RzILMem.key_len");
+	mu_assert_eq(offsetof(RzILOpArgFloatRMode, value), 8, "offset of RzILOpArgFloatRMode.value");
+	mu_assert_eq(offsetof(RzILOpPure, op), 8, "offset of RzILOpPure.op");
+	mu_assert_eq(offsetof(RzILOpPure, op.var.hash), 16, "offset of RzILOpPure.op.var.hash");
+	mu_assert_eq(offsetof(RzILOpPure, op.var.kind), 24, "offset of RzILOpPure.op.var.kind");
+	mu_assert_eq(offsetof(RzILOpPure, op.ite.x), 16, "offset of RzILOpPure.op.ite.x");
+	mu_assert_eq(offsetof(RzILOpPure, op.ite.y), 24, "offset of RzILOpPure.op.ite.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.let.hash), 16, "offset of RzILOpPure.op.let.hash");
+	mu_assert_eq(offsetof(RzILOpPure, op.let.exp), 24, "offset of RzILOpPure.op.let.exp");
+	mu_assert_eq(offsetof(RzILOpPure, op.let.body), 32, "offset of RzILOpPure.op.let.body");
+	mu_assert_eq(offsetof(RzILOpPure, op.booland.y), 16, "offset of RzILOpPure.op.booland.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.add.y), 16, "offset of RzILOpPure.op.add.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.eq.y), 16, "offset of RzILOpPure.op.eq.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.forder.y), 16, "offset of RzILOpPure.op.forder.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.shiftl.x), 16, "offset of RzILOpPure.op.shiftl.x");
+	mu_assert_eq(offsetof(RzILOpPure, op.shiftl.y), 24, "offset of RzILOpPure.op.shiftl.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.cast.fill), 16, "offset of RzILOpPure.op.cast.fill");
+	mu_assert_eq(offsetof(RzILOpPure, op.cast.val), 24, "offset of RzILOpPure.op.cast.val");
+	mu_assert_eq(offsetof(RzILOpPure, op.append.low), 16, "offset of RzILOpPure.op.append.low");
+	mu_assert_eq(offsetof(RzILOpPure, op.load.key), 16, "offset of RzILOpPure.op.load.key");
+	mu_assert_eq(offsetof(RzILOpPure, op.loadw.key), 16, "offset of RzILOpPure.op.loadw.key");
+	mu_assert_eq(offsetof(RzILOpPure, op.loadw.n_bits), 24, "offset of RzILOpPure.op.loadw.n_bits");
+	mu_assert_eq(offsetof(RzILOpPure, op.float_.bv), 16, "offset of RzILOpPure.op.float_.bv");
+	mu_assert_eq(offsetof(RzILOpPure, op.fcast_int.rmode), 16, "offset of RzILOpPure.op.fcast_int.rmode");
+	mu_assert_eq(offsetof(RzILOpPure, op.fcast_int.f), 32, "offset of RzILOpPure.op.fcast_int.f");
+	mu_assert_eq(offsetof(RzILOpPure, op.fcast_float.rmode), 16, "offset of RzILOpPure.op.fcast_float.rmode");
+	mu_assert_eq(offsetof(RzILOpPure, op.fcast_float.bv), 32, "offset of RzILOpPure.op.fcast_float.bv");
+	mu_assert_eq(offsetof(RzILOpPure, op.fconvert.rmode), 16, "offset of RzILOpPure.op.fconvert.rmode");
+	mu_assert_eq(offsetof(RzILOpPure, op.fconvert.f), 32, "offset of RzILOpPure.op.fconvert.f");
+	mu_assert_eq(offsetof(RzILOpPure, op.frequal.y), 12, "offset of RzILOpPure.op.frequal.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.fexcept.x), 16, "offset of RzILOpPure.op.fexcept.x");
+	mu_assert_eq(offsetof(RzILOpPure, op.fround.f), 24, "offset of RzILOpPure.op.fround.f");
+	mu_assert_eq(offsetof(RzILOpPure, op.fadd.x), 24, "offset of RzILOpPure.op.fadd.x");
+	mu_assert_eq(offsetof(RzILOpPure, op.fadd.y), 32, "offset of RzILOpPure.op.fadd.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.fmad.x), 24, "offset of RzILOpPure.op.fmad.x");
+	mu_assert_eq(offsetof(RzILOpPure, op.fmad.y), 32, "offset of RzILOpPure.op.fmad.y");
+	mu_assert_eq(offsetof(RzILOpPure, op.fmad.z), 40, "offset of RzILOpPure.op.fmad.z");
+	mu_assert_eq(offsetof(RzILOpPure, op.fcompound.f), 24, "offset of RzILOpPure.op.fcompound.f");
+	mu_assert_eq(offsetof(RzILOpPure, op.fcompound.n), 32, "offset of RzILOpPure.op.fcompound.n");
+	mu_assert_eq(offsetof(RzILOpEffect, op), 8, "offset of RzILOpEffect.op");
+	mu_assert_eq(offsetof(RzILOpEffect, op.set.hash), 16, "offset of RzILOpEffect.op.set.hash");
+	mu_assert_eq(offsetof(RzILOpEffect, op.set.is_local), 24, "offset of RzILOpEffect.op.set.is_local");
+	mu_assert_eq(offsetof(RzILOpEffect, op.set.x), 32, "offset of RzILOpEffect.op.set.x");
+	mu_assert_eq(offsetof(RzILOpEffect, op.seq.y), 16, "offset of RzILOpEffect.op.seq.y");
+	mu_assert_eq(offsetof(RzILOpEffect, op.blk.data_eff), 16, "offset of RzILOpEffect.op.blk.data_eff");
+	mu_assert_eq(offsetof(RzILOpEffect, op.blk.ctrl_eff), 24, "offset of RzILOpEffect.op.blk.ctrl_eff");
+	mu_assert_eq(offsetof(RzILOpEffect, op.repeat.data_eff), 16, "offset of RzILOpEffect.op.repeat.data_eff");
+	mu_assert_eq(offsetof(RzILOpEffect, op.branch.true_eff), 16, "offset of RzILOpEffect.op.branch.true_eff");
+	mu_assert_eq(offsetof(RzILOpEffect, op.branch.false_eff), 24, "offset of RzILOpEffect.op.branch.false_eff");
+	mu_assert_eq(offsetof(RzILOpEffect, op.store.key), 16, "offset of RzILOpEffect.op.store.key");
+	mu_assert_eq(offsetof(RzILOpEffect, op.store.value), 24, "offset of RzILOpEffect.op.store.value");
+	mu_assert_eq(offsetof(RzILOpEffect, op.storew.key), 16, "offset of RzILOpEffect.op.storew.key");
+	mu_assert_eq(offsetof(RzILOpEffect, op.storew.value), 24, "offset of RzILOpEffect.op.storew.value");
+	mu_assert_eq(offsetof(RzILStringifyCtx, indent_inc), 8, "offset of RzILStringifyCtx.indent_inc");
+	mu_assert_eq(offsetof(RzILEvent, data), 8, "offset of RzILEvent.data");
+	mu_assert_eq(offsetof(RzILEvent, data.pc_write.new_pc), 16, "offset of RzILEvent.data.pc_write.new_pc");
+	mu_assert_eq(offsetof(RzILEvent, data.mem_read.address), 16, "offset of RzILEvent.data.mem_read.address");
+	mu_assert_eq(offsetof(RzILEvent, data.mem_read.value), 24, "offset of RzILEvent.data.mem_read.value");
+	mu_assert_eq(offsetof(RzILEvent, data.mem_write.address), 16, "offset of RzILEvent.data.mem_write.address");
+	mu_assert_eq(offsetof(RzILEvent, data.mem_write.old_value), 24, "offset of RzILEvent.data.mem_write.old_value");
+	mu_assert_eq(offsetof(RzILEvent, data.mem_write.new_value), 32, "offset of RzILEvent.data.mem_write.new_value");
+	mu_assert_eq(offsetof(RzILEvent, data.var_read.value), 16, "offset of RzILEvent.data.var_read.value");
+	mu_assert_eq(offsetof(RzILEvent, data.var_write.old_value), 16, "offset of RzILEvent.data.var_write.old_value");
+	mu_assert_eq(offsetof(RzILEvent, data.var_write.new_value), 24, "offset of RzILEvent.data.var_write.new_value");
+	mu_assert_eq(offsetof(RzILVM, local_vars), 16, "offset of RzILVM.local_vars");
+	mu_assert_eq(offsetof(RzILVM, local_pure_vars), 32, "offset of RzILVM.local_pure_vars");
+	mu_assert_eq(offsetof(RzILVM, vm_memory), 48, "offset of RzILVM.vm_memory");
+	mu_assert_eq(offsetof(RzILVM, val_count), 104, "offset of RzILVM.val_count");
+	mu_assert_eq(offsetof(RzILVM, lab_count), 108, "offset of RzILVM.lab_count");
+	mu_assert_eq(offsetof(RzILVM, addr_size), 112, "offset of RzILVM.addr_size");
+	mu_assert_eq(offsetof(RzILVM, vm_global_label_table), 120, "offset of RzILVM.vm_global_label_table");
+	mu_assert_eq(offsetof(RzILVM, vm_local_label_table), 128, "offset of RzILVM.vm_local_label_table");
+	mu_assert_eq(offsetof(RzILVM, pc), 136, "offset of RzILVM.pc");
+	mu_assert_eq(offsetof(RzILVM, op_handler_pure_table), 144, "offset of RzILVM.op_handler_pure_table");
+	mu_assert_eq(offsetof(RzILVM, op_handler_effect_table), 152, "offset of RzILVM.op_handler_effect_table");
+	mu_assert_eq(offsetof(RzILVM, events), 160, "offset of RzILVM.events");
+	mu_assert_eq(offsetof(RzILVM, big_endian), 168, "offset of RzILVM.big_endian");
+	mu_assert_eq(offsetof(RzILVM, halt_exceptions), 172, "offset of RzILVM.halt_exceptions");
+	mu_assert_eq(offsetof(RzILVM, halt), 176, "offset of RzILVM.halt");
+	mu_assert_eq(offsetof(RzILRegBindingItem, size), 8, "offset of RzILRegBindingItem.size");
+	mu_assert_eq(offsetof(RzILRegBinding, regs), 8, "offset of RzILRegBinding.regs");
+	mu_end;
+}
+
+static bool test_il_float_stringify_exception(void) {
+	mu_assert_streq(rz_il_float_stringify_exception(RZ_FLOAT_E_INVALID_OP), "e_invalid_op", "invalid op");
+	mu_assert_streq(rz_il_float_stringify_exception(RZ_FLOAT_E_DIV_ZERO), "e_div_zero", "division by zero");
+	mu_assert_streq(rz_il_float_stringify_exception(RZ_FLOAT_E_OVERFLOW), "e_overflow", "overflow");
+	mu_assert_streq(rz_il_float_stringify_exception(RZ_FLOAT_E_UNDERFLOW), "e_underflow", "underflow");
+	mu_assert_streq(rz_il_float_stringify_exception(RZ_FLOAT_E_INEXACT), "e_inexact", "inexact");
+	mu_assert_streq(rz_il_float_stringify_exception(RZ_FLOAT_E_OVERFLOW | RZ_FLOAT_E_INEXACT), "e_unk", "more than one");
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_rz_il_layout);
+	mu_run_test(test_il_float_stringify_exception);
 	mu_run_test(test_il_bool_init);
 	mu_run_test(test_il_bool_logic);
 	mu_run_test(test_il_mem_load);
