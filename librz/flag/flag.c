@@ -606,10 +606,6 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at(RZ_BORROW RZ_NONNULL RzFlag *f, ut64
 			if (IS_FI_NOTIN_SPACE(f, item)) {
 				continue;
 			}
-			if (item->offset == off) {
-				// an alias which is evaluated to this offset
-				return evalFlag(f, item);
-			}
 			nice = item;
 			break;
 		}
