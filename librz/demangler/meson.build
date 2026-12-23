@@ -19,11 +19,17 @@ rz_demangler_sources = [
   'demangler.c'
 ]
 
+if use_odin
+  subdir('odin')
+  rz_demangler_sources = [rz_demangler_odin, 'demangler_plugins.c']
+endif
+
 dependencies = [rz_util_dep, libdemangle_dep]
 
 rz_demangler = library('rz_demangler', rz_demangler_sources,
   include_directories: [platform_inc],
   dependencies: dependencies,
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

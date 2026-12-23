@@ -305,8 +305,8 @@ save_backup :: proc "contextless" (flag: ^Flag, path: cstring) -> (saved: bool, 
 }
 
 // The spaces for the contents of object files.
-@(private = "file")
-OBJECT_SPACES :: [?]cstring {
+@(private = "file", rodata)
+object_spaces := [?]cstring {
 	"classes",
 	"imports",
 	"relocs",
@@ -318,7 +318,7 @@ OBJECT_SPACES :: [?]cstring {
 	"maps",
 }
 
-// Remove the flags in OBJECT_SPACES. If path is not nil, all flags are saved to this
+// Remove the flags in object_spaces. If path is not nil, all flags are saved to this
 // file before.
 @(export)
 rz_flag_reset_obj_flags :: proc "c" (flag: ^Flag, path: cstring) -> c.bool {
@@ -342,7 +342,7 @@ rz_flag_reset_obj_flags :: proc "c" (flag: ^Flag, path: cstring) -> c.bool {
 			return false
 		}
 	}
-	for name in OBJECT_SPACES {
+	for name in object_spaces {
 		rz_flag_unset_all_in_space(flag, name)
 	}
 	return true

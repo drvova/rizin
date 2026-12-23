@@ -83,6 +83,9 @@ on every supported platform. Until then, fix bugs in both versions.
   for plugins, and has the configured list of them for the Odin version.
 * **Exported variables:** write the type, `name: Type = value`, because the
   bindings need it.
+* **Constant tables:** give a table which a loop visits its own variable with
+  `@(rodata, private = "file")`. Odin exports a hidden copy of a constant array
+  (`ggv$...`) for `for x in TABLE`.
 * **Undefined behaviour in C:** do not reproduce it. Fix the C version and add a
   test that covers both.
 

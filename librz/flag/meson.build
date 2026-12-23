@@ -5,11 +5,17 @@ rz_flag_sources = [
   'serialize_flag.c'
 ]
 
+if use_odin
+  subdir('odin')
+  rz_flag_sources = [rz_flag_odin]
+endif
+
 rz_flag = library('rz_flag', rz_flag_sources,
   include_directories: [platform_inc],
   dependencies: [
     rz_util_dep
   ],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

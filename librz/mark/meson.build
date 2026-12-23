@@ -3,11 +3,17 @@ mark_sources = [
   'serialize_mark.c'
 ]
 
+if use_odin
+  subdir('odin')
+  mark_sources = [rz_mark_odin]
+endif
+
 rz_mark = library('rz_mark', mark_sources,
   include_directories: [platform_inc],
   dependencies: [
     rz_util_dep
   ],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,
