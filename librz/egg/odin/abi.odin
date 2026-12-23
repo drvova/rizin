@@ -124,7 +124,7 @@ Egg :: struct {
 	db:           ^util.Sdb,
 	// Name to ^Plugin
 	plugins:      ^util.HtSP,
-	// ^Patch, see egg.odin
+	// ^Patch, see payload.odin
 	patches:      ^util.List,
 	sys_path:     ^util.Path,
 	// nil if the architecture has no emitter.

@@ -420,10 +420,56 @@ static bool test_egg_compile_c(void) {
 }
 #endif
 
+static bool test_egg_layout(void) {
+	mu_assert_eq(sizeof(RzEggPlugin), 4 * sizeof(void *), "size of RzEggPlugin");
+	mu_assert_eq(offsetof(RzEggPlugin, build), 3 * sizeof(void *), "offset of build");
+	mu_assert_eq(sizeof(RzEggEmit), 28 * sizeof(void *), "size of RzEggEmit");
+	mu_assert_eq(offsetof(RzEggEmit, retvar), 2 * sizeof(void *), "offset of retvar");
+	mu_assert_eq(offsetof(RzEggEmit, syscall), 10 * sizeof(void *), "offset of syscall");
+	mu_assert_eq(offsetof(RzEggEmit, comment), 13 * sizeof(void *), "offset of comment");
+	mu_assert_eq(offsetof(RzEggEmit, get_var), 20 * sizeof(void *), "offset of get_var");
+	mu_assert_eq(offsetof(RzEggEmit, get_while_end), 27 * sizeof(void *), "offset of get_while_end");
+	mu_assert_eq(offsetof(RzEgg, lang), 5 * sizeof(void *), "offset of lang");
+	mu_assert_eq(offsetof(RzAsmCode, bytes), sizeof(void *), "offset of the bytes of RzAsmCode");
+	mu_assert_eq(offsetof(RzBinOptions, obj_opts), sizeof(ut64), "offset of obj_opts");
+#if UINTPTR_MAX == UINT64_MAX
+	mu_assert_eq(sizeof(RzEggLang), 22608, "size of RzEggLang");
+	mu_assert_eq(offsetof(RzEggLang, conditionstr), 16, "offset of conditionstr");
+	mu_assert_eq(offsetof(RzEggLang, commentmode), 56, "offset of commentmode");
+	mu_assert_eq(offsetof(RzEggLang, elem), 100, "offset of elem");
+	mu_assert_eq(offsetof(RzEggLang, elem_n), 1128, "offset of elem_n");
+	mu_assert_eq(offsetof(RzEggLang, callname), 1136, "offset of callname");
+	mu_assert_eq(offsetof(RzEggLang, file), 1408, "offset of file");
+	mu_assert_eq(offsetof(RzEggLang, ifelse_table), 1440, "offset of ifelse_table");
+	mu_assert_eq(offsetof(RzEggLang, ndstval), 9632, "offset of ndstval");
+	mu_assert_eq(offsetof(RzEggLang, inlines), 9672, "offset of inlines");
+	mu_assert_eq(offsetof(RzEggLang, ninlines), 13768, "offset of ninlines");
+	mu_assert_eq(offsetof(RzEggLang, syscalls), 13776, "offset of syscalls");
+	mu_assert_eq(offsetof(RzEggLang, aliases), 17872, "offset of aliases");
+	mu_assert_eq(offsetof(RzEggLang, nested), 21968, "offset of nested");
+	mu_assert_eq(offsetof(RzEggLang, nestedi), 22480, "offset of nestedi");
+	mu_assert_eq(sizeof(RzEgg), 22720, "size of RzEgg");
+	mu_assert_eq(offsetof(RzEgg, db), 22648, "offset of db");
+	mu_assert_eq(offsetof(RzEgg, sys_path), 22672, "offset of sys_path");
+	mu_assert_eq(offsetof(RzEgg, arch), 22696, "offset of arch");
+	mu_assert_eq(offsetof(RzEgg, os), 22708, "offset of os");
+	mu_assert_eq(offsetof(RzEgg, context), 22712, "offset of context");
+	mu_assert_eq(sizeof(RzBinObjectLoadOptions), 32, "size of RzBinObjectLoadOptions");
+	mu_assert_eq(offsetof(RzBinObjectLoadOptions, patch_relocs), 24, "offset of patch_relocs");
+	mu_assert_eq(sizeof(RzBinOptions), 64, "size of RzBinOptions");
+	mu_assert_eq(offsetof(RzBinOptions, sz), 40, "offset of sz");
+	mu_assert_eq(offsetof(RzBinFile, buf), 24, "offset of buf");
+	mu_assert_eq(offsetof(RzBinFile, o), 40, "offset of o");
+	mu_assert_eq(offsetof(RzBinSection, paddr), 32, "offset of paddr");
+#endif
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_egg_shellcode_variants_and_leaks);
 	mu_run_test(test_egg_arm64_unsupported_os);
 	mu_run_test(test_egg_xor_encoder_validation);
+	mu_run_test(test_egg_layout);
 	mu_run_test(test_egg_without_emitter);
 	mu_run_test(test_egg_padding);
 	mu_run_test(test_egg_patch);
