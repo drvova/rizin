@@ -112,8 +112,8 @@ syscall_args :: proc "c" (egg: ^Egg, count: c.int) {
 	}
 }
 
-// Store text at the variable destination of the stack and a pointer to it in
-// front of it. length is a multiple of the size of a register.
+// Store the first length bytes of text, which is padded with zeros, at the
+// variable destination of the stack and a pointer to it in front of it.
 @(private = "file")
 set_string :: proc "c" (egg: ^Egg, destination, text: cstring, length: c.int) {
 	m := machine(egg)
@@ -140,7 +140,7 @@ set_string :: proc "c" (egg: ^Egg, destination, text: cstring, length: c.int) {
 	rz_egg_printf(egg, "  mov dword %s, 0\n", operand)
 	util.free(rawptr(operand))
 
-	operand = rz_egg_lang_mkvar(egg, output, destination, 4 + base)
+	operand = rz_egg_lang_mkvar(egg, output, destination, length - offset + 8 + base)
 	rz_egg_printf(egg, "  lea %s, %s\n", m.ax, operand)
 	util.free(rawptr(operand))
 

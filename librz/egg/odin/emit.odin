@@ -80,7 +80,6 @@ register_name :: proc "contextless" (registers: []cstring, index: c.int) -> cstr
 	return registers[c.size_t(index) % len(registers)]
 }
 
-
 log_missing_register :: proc "contextless" (number: c.int) {
 	libc.fprintf(libc.stderr, "Cannot find gpr %d\n", number)
 }
