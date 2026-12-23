@@ -111,7 +111,8 @@ RZ_API RZ_BORROW RzBreakpointItem *rz_bp_get_ending_at(RZ_NONNULL RzBreakpoint *
 }
 
 static inline bool inRange(RzBreakpointItem *b, ut64 addr) {
-	return (addr >= b->addr && addr < (b->addr + b->size));
+	// Not compared with the end, which wraps around for the last bytes of the address space.
+	return addr >= b->addr && addr - b->addr < b->size;
 }
 
 static inline bool matchProt(RzBreakpointItem *b, int perm) {
@@ -168,7 +169,9 @@ static void unlinkBreakpoint(RzBreakpoint *bp, RzBreakpointItem *b) {
 			bp->bps_idx[i] = NULL;
 		}
 	}
-	rz_list_delete_val(bp->bps, b);
+	if (rz_list_delete_val(bp->bps, b)) {
+		bp->nbps--;
+	}
 }
 
 /**
@@ -202,17 +205,40 @@ RZ_IPI void rz_bp_item_insert(RzBreakpoint *bp, RzBreakpointItem *b) {
 	rz_list_append(bp->bps, b);
 }
 
+/**
+ * \brief Read the bytes for a software breakpoint, which replaces the original ones.
+ * \return false if the breakpoint instruction does not have the size of \p b.
+ */
+static bool init_sw_bytes(RzBreakpoint *bp, RzBreakpointItem *b) {
+	// The size may come from a file, so compare it before it is used for an allocation.
+	if (!rz_bp_set_opcode(bp, b->addr) || rz_bp_size(bp) != b->size) {
+		RZ_LOG_ERROR("Cannot get breakpoint bytes at 0x%08" PFMT64x "\n", b->addr);
+		return false;
+	}
+	b->bbytes = calloc((size_t)b->size + 16, 1);
+	b->obytes = calloc(1, b->size);
+	if (!b->bbytes || !b->obytes) {
+		return false;
+	}
+	memcpy(b->bbytes, rz_strbuf_getbin(bp->opcode, NULL), b->size);
+	if (bp->iob.read_at) {
+		bp->iob.read_at(bp->iob.io, b->addr, b->obytes, b->size);
+	}
+	return true;
+}
+
 /* TODO: detect overlapping of breakpoints */
 /**
  * \brief Create and register a breakpoint with its owning manager.
+ * \param saved see rz_bp_add_saved()
  * \return A breakpoint owned by \p bp, or NULL on failure.
  */
-static RZ_BORROW RzBreakpointItem *rz_bp_add(RZ_BORROW RZ_NONNULL RzBreakpoint *bp, RZ_NULLABLE const ut8 *obytes, ut64 addr, int size, int hw, int perm) {
+static RZ_BORROW RzBreakpointItem *rz_bp_add(RZ_BORROW RZ_NONNULL RzBreakpoint *bp, ut64 addr, int size, int hw, int perm, bool saved) {
 	rz_return_val_if_fail(bp, NULL);
 	if (addr == UT64_MAX || size < 1) {
 		return NULL;
 	}
-	if (rz_bp_get_in(bp, addr, perm)) {
+	if (saved ? rz_bp_get_at(bp, addr) : rz_bp_get_in(bp, addr, perm)) {
 		RZ_LOG_ERROR("Breakpoint already set at this address.\n");
 		return NULL;
 	}
@@ -221,6 +247,7 @@ static RZ_BORROW RzBreakpointItem *rz_bp_add(RZ_BORROW RZ_NONNULL RzBreakpoint *
 		return NULL;
 	}
 	b->addr = addr;
+	b->perm = perm;
 	if (bp->baddr > addr) {
 		RZ_LOG_ERROR("base addr should not be larger than the breakpoint address.\n");
 	}
@@ -231,34 +258,27 @@ static RZ_BORROW RzBreakpointItem *rz_bp_add(RZ_BORROW RZ_NONNULL RzBreakpoint *
 	b->delta = addr - bp->baddr;
 	b->size = size;
 	b->enabled = true;
-	b->perm = perm;
 	b->hw = hw;
 	// NOTE: for hw breakpoints there are no bytes to save/restore
-	if (!hw) {
-		b->bbytes = calloc(size + 16, 1);
-		if (!b->bbytes) {
-			goto err;
-		}
-		if (obytes) {
-			b->obytes = malloc(size);
-			if (!b->obytes) {
-				goto err;
-			}
-			memcpy(b->obytes, obytes, size);
-		} else {
-			b->obytes = NULL;
-		}
-		int ret = rz_bp_get_bytes(bp, b->addr, b->bbytes, size);
-		if (ret != size) {
-			RZ_LOG_ERROR("Cannot get breakpoint bytes at 0x%08" PFMT64x "\n", b->addr);
-			goto err;
-		}
+	if (!hw && !init_sw_bytes(bp, b)) {
+		rz_bp_item_free(b);
+		return NULL;
 	}
 	rz_bp_item_insert(bp, b);
 	return b;
-err:
-	rz_bp_item_free(b);
-	return NULL;
+}
+
+/**
+ * \brief Add a breakpoint that was saved before.
+ *
+ * Saved breakpoints come back in any order. So one that covers \p addr is only
+ * an error if it is at the same address: it may have been added after this one.
+ */
+RZ_IPI RZ_BORROW RzBreakpointItem *rz_bp_add_saved(RZ_BORROW RZ_NONNULL RzBreakpoint *bp, ut64 addr, int size, int hw, int perm) {
+	if (!hw && size < 1) {
+		size = rz_bp_size_at(bp, addr);
+	}
+	return rz_bp_add(bp, addr, size, hw, perm, true);
 }
 
 /**
@@ -267,21 +287,10 @@ err:
  */
 RZ_API RZ_BORROW RzBreakpointItem *rz_bp_add_sw(RZ_NONNULL RzBreakpoint *bp, ut64 addr, int size, int perm) {
 	rz_return_val_if_fail(bp, NULL);
-	RzBreakpointItem *item;
-	ut8 *bytes;
 	if (size < 1) {
 		size = rz_bp_size_at(bp, addr);
 	}
-	if (!(bytes = calloc(1, size))) {
-		return NULL;
-	}
-	memset(bytes, 0, size);
-	if (bp->iob.read_at) {
-		bp->iob.read_at(bp->iob.io, addr, bytes, size);
-	}
-	item = rz_bp_add(bp, bytes, addr, size, RZ_BP_TYPE_SW, perm);
-	free(bytes);
-	return item;
+	return rz_bp_add(bp, addr, size, RZ_BP_TYPE_SW, perm, false);
 }
 
 /**
@@ -291,7 +300,7 @@ RZ_API RZ_BORROW RzBreakpointItem *rz_bp_add_sw(RZ_NONNULL RzBreakpoint *bp, ut6
  */
 RZ_API RZ_BORROW RzBreakpointItem *rz_bp_add_hw(RZ_BORROW RZ_NONNULL RzBreakpoint *bp, ut64 addr, int size, int perm) {
 	rz_return_val_if_fail(bp, NULL);
-	return rz_bp_add(bp, NULL, addr, size, RZ_BP_TYPE_HW, perm);
+	return rz_bp_add(bp, addr, size, RZ_BP_TYPE_HW, perm, false);
 }
 
 RZ_API bool rz_bp_del_all(RzBreakpoint *bp) {
@@ -300,6 +309,7 @@ RZ_API bool rz_bp_del_all(RzBreakpoint *bp) {
 		for (int i = 0; i < bp->bps_idx_count; i++) {
 			bp->bps_idx[i] = NULL;
 		}
+		bp->nbps = 0;
 		return true;
 	}
 	return false;
@@ -359,13 +369,17 @@ RZ_API int rz_bp_get_index_at(RzBreakpoint *bp, ut64 addr) {
 	return -1;
 }
 
+/**
+ * \brief Delete the breakpoint with the given index.
+ * \return false if the index is invalid or unused.
+ */
 RZ_API int rz_bp_del_index(RzBreakpoint *bp, int idx) {
-	if (idx >= 0 && idx < bp->bps_idx_count) {
-		rz_list_delete_val(bp->bps, bp->bps_idx[idx]);
-		bp->bps_idx[idx] = 0;
-		return true;
+	RzBreakpointItem *b = rz_bp_get_index(bp, idx);
+	if (!b) {
+		return false;
 	}
-	return false;
+	unlinkBreakpoint(bp, b);
+	return true;
 }
 
 /**
