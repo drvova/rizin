@@ -109,7 +109,14 @@ load_mark :: proc "c" (user: rawptr, pair: ^util.SdbKv) -> c.bool {
 	if !has_from || !has_to {
 		return false
 	}
-	item := rz_mark_set((^Mark)(user), pair.key, from, to)
+	item: ^Mark_Item
+	if len(string(pair.key)) > 0 {
+		item = rz_mark_set((^Mark)(user), pair.key, from, to)
+	}
+	if item == nil {
+		// Marks with a blank name were saved by older versions.
+		return true
+	}
 	if saved.real_name != nil {
 		rz_mark_item_set_realname(item, saved.real_name)
 	}

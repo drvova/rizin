@@ -130,13 +130,13 @@ marks_starting_before :: proc "contextless" (mark: ^Mark, offset: u64) -> ^Marks
 }
 
 @(private = "file")
-is_blank :: proc "contextless" (text: cstring) -> bool {
+is_empty :: proc "contextless" (text: cstring) -> bool {
 	return text == nil || ([^]u8)(text)[0] == 0
 }
 
 @(private = "file")
-duplicate_unless_blank :: proc "contextless" (text: cstring) -> cstring {
-	return nil if is_blank(text) else util.rz_str_dup(text)
+duplicate_unless_empty :: proc "contextless" (text: cstring) -> cstring {
+	return nil if is_empty(text) else util.rz_str_dup(text)
 }
 
 @(private = "file")
@@ -148,16 +148,22 @@ is_real_name_shared :: proc "contextless" (item: ^Mark_Item) -> bool {
 @(private = "file")
 replace :: proc "contextless" (field: ^cstring, value: cstring) {
 	old := field^
-	field^ = duplicate_unless_blank(value)
+	field^ = duplicate_unless_empty(value)
 	util.free(rawptr(old))
 }
 
+// Returns nil if nothing is left of the name.
 @(private = "file")
 filter_name :: proc "contextless" (name: cstring) -> cstring {
 	filtered := util.rz_str_dup(name)
-	if filtered != nil {
-		util.rz_str_trim(([^]u8)(filtered))
-		util.rz_name_filter(([^]u8)(filtered), 0, true)
+	if filtered == nil {
+		return nil
+	}
+	util.rz_str_trim(([^]u8)(filtered))
+	util.rz_name_filter(([^]u8)(filtered), 0, true)
+	if is_empty(filtered) {
+		util.free(rawptr(filtered))
+		return nil
 	}
 	return filtered
 }
@@ -383,10 +389,11 @@ rz_mark_get_list :: proc "c" (mark: ^Mark, offset: u64) -> ^util.List {
 }
 
 // Moves the mark with this name after filtering it, or creates one. Returns the
-// mark, which is still owned by the container.
+// mark, which is still owned by the container, or nil if nothing is left of the
+// name.
 @(export)
 rz_mark_set :: proc "c" (mark: ^Mark, name: cstring, from, to: u64) -> ^Mark_Item {
-	if !util.precondition(mark != nil && !is_blank(name)) {
+	if !util.precondition(mark != nil && !is_empty(name)) {
 		return nil
 	}
 	filtered := filter_name(name)
@@ -529,10 +536,11 @@ rz_mark_item_set_comment :: proc "c" (item: ^Mark_Item, comment: cstring) {
 	replace(&item.comment, comment)
 }
 
-// Also resets the real name. Returns 0 if the filtered name is used already.
+// Also resets the real name. Returns 0 if the filtered name is used already or
+// blank.
 @(export)
 rz_mark_rename :: proc "c" (mark: ^Mark, item: ^Mark_Item, name: cstring) -> c.int {
-	if !util.precondition(mark != nil && item != nil && !is_blank(name)) {
+	if !util.precondition(mark != nil && item != nil && !is_empty(name)) {
 		return 0
 	}
 	if item.name != nil && util.strcmp(item.name, name) == 0 {
@@ -548,7 +556,7 @@ rz_mark_item_set_realname :: proc "c" (item: ^Mark_Item, real_name: cstring) {
 		return
 	}
 	if is_real_name_shared(item) {
-		item.real_name = duplicate_unless_blank(real_name)
+		item.real_name = duplicate_unless_empty(real_name)
 	} else {
 		replace(&item.real_name, real_name)
 	}
