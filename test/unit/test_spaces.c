@@ -169,6 +169,27 @@ bool test_space_rename_names(void) {
 	mu_end;
 }
 
+static void add_new_name(RzEvent *ev, int type, void *user, void *data) {
+	rz_spaces_add(user, ((RzSpaceEvent *)data)->data.rename.newname);
+}
+
+bool test_space_rename_name_taken_by_callback(void) {
+	RzSpaces *sps = rz_spaces_new("spacename");
+	rz_spaces_add(sps, "firstspace");
+	rz_event_hook(sps->event, RZ_SPACE_EVENT_RENAME, add_new_name, sps);
+	mu_assert_false(rz_spaces_rename(sps, "firstspace", "newname"), "name in use after the event");
+	int count = 0;
+	RBIter it;
+	RzSpace *s;
+	rz_spaces_foreach(sps, it, s) {
+		mu_assert_streq(s->name, count ? "newname" : "firstspace", "name");
+		count++;
+	}
+	mu_assert_eq(count, 2, "count");
+	rz_spaces_free(sps);
+	mu_end;
+}
+
 // The Odin version relies on these layouts, see librz/util/odin/spaces.odin.
 bool test_spaces_layout(void) {
 	mu_assert_eq(rz_offsetof(RzSpace, name), 0, "name");
@@ -197,6 +218,7 @@ int all_tests() {
 	mu_run_test(test_space_stack_unset);
 	mu_run_test(test_space_stack_rename);
 	mu_run_test(test_space_rename_names);
+	mu_run_test(test_space_rename_name_taken_by_callback);
 	mu_run_test(test_spaces_layout);
 	return tests_passed != tests_run;
 }

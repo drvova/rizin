@@ -254,6 +254,11 @@ RZ_API bool rz_spaces_rename(RzSpaces *sp, const char *oname, const char *nname)
 		.data.rename.space = s
 	};
 	rz_event_send(sp->event, RZ_SPACE_EVENT_RENAME, &ev);
+	if (rz_spaces_get(sp, name)) {
+		// A callback has added a space with this name.
+		free(name);
+		return false;
+	}
 
 	rz_rbtree_delete(&sp->spaces, (void *)s->name, name_space_cmp, NULL, NULL, NULL);
 	spacestack_replace(sp, s->name, name);
