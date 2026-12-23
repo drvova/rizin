@@ -555,7 +555,7 @@ static bool is_sparse_row(const ut8 *buf, size_t len, size_t from, size_t row, i
 }
 
 // Distance between the first bytes of two rows, the first of which shows the given number of bytes.
-// Rows keep their gap or overlap if fewer than row bytes were shown, but always advance.
+// The gap between them is kept if fewer than row bytes were shown, an overlap is not.
 static size_t row_distance(int stride, size_t row, size_t shown) {
 	if (!stride) {
 		return shown;

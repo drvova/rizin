@@ -204,6 +204,30 @@ static bool test_print_hexdump_stride(void) {
 	mu_end;
 }
 
+static int change_settings(void *user, const char *format, ...) {
+	RzPrint *p = user;
+	p->flags = RZ_PRINT_FLAGS_NONHEX;
+	p->stride = 1;
+	return 0;
+}
+
+static bool test_print_hexdump_command(void) {
+	// Settings changed by the command only apply to the next dump.
+	RzPrint *p = plain_print();
+	p->cols = 4;
+	p->cfmt = "x";
+	p->coreb.core = p;
+	p->coreb.cmdf = change_settings;
+	rz_print_set_cursor(p, true, -1, 1);
+	mu_assert_streq_free(rz_print_hexdump_str(p, 0, (const ut8 *)"01234567", 8, 16, 1, 1),
+		"0x00000000  30" Color_INVERT "31" Color_INVERT_RESET " 3233  0" Color_INVERT "1" Color_INVERT_RESET "23\n"
+		" ______________|\n| cmd.hexcursor = x\n"
+		"0x00000004  3435 3637  4567\n",
+		"settings of the dump");
+	rz_print_free(p);
+	mu_end;
+}
+
 static bool test_print_hexdump_segments(void) {
 	RzPrint *p = plain_print();
 	p->flags |= RZ_PRINT_FLAGS_SEGOFF;
@@ -299,6 +323,7 @@ static int all_tests(void) {
 	mu_run_test(test_print_hexdump_compact);
 	mu_run_test(test_print_hexdump_sparse);
 	mu_run_test(test_print_hexdump_stride);
+	mu_run_test(test_print_hexdump_command);
 	mu_run_test(test_print_hexdump_segments);
 	mu_run_test(test_print_hexdiff);
 	mu_run_test(test_print_jsondump);

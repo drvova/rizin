@@ -14,11 +14,11 @@ when ODIN_OS != .Linux {
 @(private = "file")
 DIFF_ROW :: 16
 
-// Values of RzOutputMode.
+// Modes for RzPrint.hasrefs: only the name of the flag, or RZ_OUTPUT_MODE_STANDARD.
 @(private = "file")
-OUTPUT_STANDARD :: 0
+REFERENCE_FLAG :: 0
 @(private = "file")
-OUTPUT_JSON :: 1
+REFERENCE_DETAILS :: 1
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
@@ -28,6 +28,9 @@ foreign _ {
 @(private = "file")
 Hexdump :: struct {
 	print:           ^Print,
+	// Copied from the RzPrint, which the command of the user may change.
+	flags:           Print_Flags,
+	stride:          int,
 	output:          ^String_Buffer,
 	data:            []u8,
 	address:         u64,
@@ -202,7 +205,7 @@ print_column_offset :: #force_inline proc "contextless" (output: ^String_Buffer,
 @(private = "file")
 print_header :: proc "contextless" (dump: ^Hexdump) {
 	p, output := dump.print, dump.output
-	styled := .Style in p.flags
+	styled := .Style in dump.flags
 	space := "." if styled else " "
 	if styled {
 		print_text(output, "..offset..")
@@ -213,7 +216,7 @@ print_header :: proc "contextless" (dump: ^Hexdump) {
 		}
 	}
 	// Offsets with more than 8 digits need more space.
-	if .Segment_Offset not_in p.flags {
+	if .Segment_Offset not_in dump.flags {
 		padding := 1
 		for rest := dump.address >> 32; rest != 0; rest >>= 4 {
 			padding += 1
@@ -227,13 +230,13 @@ print_header :: proc "contextless" (dump: ^Hexdump) {
 	}
 	print_text(output, "|" if dump.selected_column == 1 else space)
 
-	shows_offset := .Header_Offset in p.flags
+	shows_offset := .Header_Offset in dump.flags
 	low, high: u64
 	if shows_offset {
 		low = dump.address & 0xf
 		high = dump.address >> 4 & 0xf
 	}
-	if .No_Hexadecimal not_in p.flags {
+	if .No_Hexadecimal not_in dump.flags {
 		before: string
 		switch dump.base {
 		case -1:
@@ -366,7 +369,7 @@ print_word :: proc "contextless" (dump: ^Hexdump, row: ^Hexdump_Row, offset, siz
 	color := word_color(dump, offset, value)
 	dump.shows_value = !dump.is_references || value != 0
 	if dump.shows_value {
-		if dump.is_references && .Offset in p.flags {
+		if dump.is_references && .Offset in dump.flags {
 			print_section(output, p, row.address)
 			print_address(output, p, dump.address + u64(offset) * dump.zoom)
 		}
@@ -413,7 +416,7 @@ print_integer :: proc "contextless" (dump: ^Hexdump, offset, size, width: int) {
 @(private = "file")
 is_unallocated :: #force_inline proc "contextless" (dump: ^Hexdump, offset: int) -> bool {
 	p := dump.print
-	return .Unallocated in p.flags && !p.iob.is_valid_offset(p.iob.io, dump.address + u64(offset), 0)
+	return .Unallocated in dump.flags && !p.iob.is_valid_offset(p.iob.io, dump.address + u64(offset), 0)
 }
 
 @(private = "file")
@@ -447,8 +450,8 @@ print_single_byte :: proc "contextless" (dump: ^Hexdump, row: ^Hexdump_Row, offs
 @(private = "file")
 print_values :: proc "contextless" (dump: ^Hexdump, row: ^Hexdump_Row) -> (printed, offset: int) {
 	p, output := dump.print, dump.output
-	aligned := .Align in p.flags
-	styled := .Style in p.flags
+	aligned := .Align in dump.flags
+	styled := .Style in dump.flags
 	end := row.start + dump.row
 	if !dump.compact && !dump.is_references {
 		print_text(output, "|" if dump.selected_column == 1 else " ")
@@ -506,7 +509,7 @@ print_values :: proc "contextless" (dump: ^Hexdump, row: ^Hexdump_Row) -> (print
 // Same results as print_values() for the column with the characters.
 @(private = "file")
 print_characters :: proc "contextless" (dump: ^Hexdump, row: ^Hexdump_Row) -> (printed, offset: int) {
-	aligned := .Align in dump.print.flags
+	aligned := .Align in dump.flags
 	for offset = row.start; offset < row.start + dump.row; offset += 1 {
 		at_end := aligned && printed >= row.size
 		if at_end && offset != row.start && flag_size(dump, offset) >= 0 {
@@ -553,8 +556,8 @@ print_references :: proc "contextless" (dump: ^Hexdump, row: ^Hexdump_Row) {
 	if pointer == max(u64) || (dump.row == 2 && pointer == 0) {
 		return
 	}
-	print_reference(dump, " @ ", dump.address + u64(row.start), OUTPUT_STANDARD)
-	print_reference(dump, " ", pointer, OUTPUT_JSON)
+	print_reference(dump, " @ ", dump.address + u64(row.start), REFERENCE_FLAG)
+	print_reference(dump, " ", pointer, REFERENCE_DETAILS)
 }
 
 // Print the names and comments of the bytes in the row. offset is the end of what
@@ -565,7 +568,7 @@ print_comments :: proc "contextless" (dump: ^Hexdump, row: ^Hexdump_Row, offset:
 	for _ in offset ..< row.start + dump.row {
 		print_text(output, " ")
 	}
-	size := min(row.size, dump.row) if .Align in p.flags else dump.row
+	size := min(row.size, dump.row) if .Align in dump.flags else dump.row
 	for i in 0 ..< size {
 		address := dump.address + u64(row.start + i)
 		if p.offname != nil {
@@ -611,20 +614,19 @@ run_cursor_command :: proc "contextless" (dump: ^Hexdump, row: ^Hexdump_Row) {
 }
 
 // Returns the distance to the next row, if printed bytes of this one were shown.
-// Rows keep their gap or overlap if they are cut by a flag, but always advance.
+// The gap to the next row is kept if a flag cuts this one, an overlap is not.
 @(private = "file")
 row_distance :: proc "contextless" (dump: ^Hexdump, printed: int) -> int {
-	stride := int(dump.print.stride)
 	switch {
-	case stride == 0:
+	case dump.stride == 0:
 		return printed
-	case stride < 0:
+	case dump.stride < 0:
 		// Only one row is printed.
 		return len(dump.data)
-	case stride > dump.row:
-		return stride - dump.row + printed
+	case dump.stride > dump.row:
+		return dump.stride - dump.row + printed
 	}
-	return min(stride, printed)
+	return min(dump.stride, printed)
 }
 
 // Returns the distance to the next row.
@@ -638,22 +640,22 @@ print_row :: proc "contextless" (dump: ^Hexdump, start: int) -> (distance: int) 
 		address       = dump.address + u64(start) * dump.zoom,
 		cursor_column = -1,
 	}
-	if .Align in p.flags {
+	if .Align in dump.flags {
 		// Flags without a size do not cut the row.
 		if size := flag_size(dump, start); size > 0 {
 			row.size = size
 		}
 	}
-	if .Sparse in p.flags && skip_sparse(dump, start) {
+	if .Sparse in dump.flags && skip_sparse(dump, start) {
 		return
 	}
-	if .Offset in p.flags && (!dump.is_references || dump.row < 4) {
+	if .Offset in dump.flags && (!dump.is_references || dump.row < 4) {
 		print_section(output, p, row.address)
 		print_address(output, p, row.address)
 	}
 	printed: int
 	offset := start
-	if .No_Hexadecimal not_in p.flags {
+	if .No_Hexadecimal not_in dump.flags {
 		printed, offset = print_values(dump, &row)
 	}
 	if dump.shows_value {
@@ -674,7 +676,7 @@ print_row :: proc "contextless" (dump: ^Hexdump, start: int) -> (distance: int) 
 		if p.use_comments {
 			print_comments(dump, &row, offset)
 		}
-		if .Align in p.flags && row.size < dump.row && printed >= row.size {
+		if .Align in dump.flags && row.size < dump.row && printed >= row.size {
 			distance = row_distance(dump, printed)
 		}
 		print_text(output, "\n")
@@ -709,6 +711,8 @@ rz_print_hexdump_str :: proc "c" (
 	output: String_Buffer
 	dump := Hexdump {
 		print           = p,
+		flags           = p.flags,
+		stride          = int(p.stride),
 		// Released before the function returns.
 		output          = (^String_Buffer)(rawptr(&output)),
 		data            = data[:size],
