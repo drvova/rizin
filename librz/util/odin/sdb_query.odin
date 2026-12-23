@@ -7,6 +7,20 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
+// Offsets always have 64 bits, like with _FILE_OFFSET_BITS in rz_types.h.
+@(private = "file")
+LARGE_FILE_SUFFIX :: "64" when ODIN_OS == .Linux && size_of(rawptr) == 4 else ""
+
+@(private = "file", default_calling_convention = "c")
+foreign _ {
+	@(link_name = "open" + LARGE_FILE_SUFFIX)
+	open :: proc(path: cstring, flags: c.int, #c_vararg mode: ..any) -> c.int ---
+	@(link_name = "lseek" + LARGE_FILE_SUFFIX)
+	lseek :: proc(fd: c.int, offset: i64, whence: c.int) -> i64 ---
+	read :: proc(fd: c.int, data: rawptr, length: c.size_t) -> int ---
+	close :: proc(fd: c.int) -> c.int ---
+}
+
 @(private = "file")
 Pair_Callback :: proc "c" (user: rawptr, pair: ^HtSSKv) -> c.bool
 
@@ -716,28 +730,29 @@ sdb_query_lines :: proc "c" (db: ^Sdb, commands: cstring) -> c.int {
 	}
 }
 
+// Returns nil for files without a size or which can not be read, such as directories.
 @(private = "file")
 read_file :: proc "contextless" (path: cstring) -> [^]u8 {
 	if path == nil || ([^]u8)(path)[0] == 0 {
 		return nil
 	}
-	file := libc.fopen(path, "rb")
-	if file == nil {
+	O_RDONLY :: 0
+	file := open(path, O_RDONLY)
+	if file == -1 {
 		return nil
 	}
-	defer libc.fclose(file)
-	if libc.fseek(file, 0, .END) != 0 {
+	defer close(file)
+	size := lseek(file, 0, libc.SEEK_END)
+	// The end of a directory can be max(i64).
+	if size < 0 || size >= i64(max(int)) {
 		return nil
 	}
-	size := libc.ftell(file)
-	if size < 0 || size == max(libc.long) || libc.fseek(file, 0, .SET) != 0 {
-		return nil
-	}
+	lseek(file, 0, libc.SEEK_SET)
 	content := ([^]u8)(malloc(c.size_t(size) + 1))
 	if content == nil {
 		return nil
 	}
-	if libc.fread(content, 1, c.size_t(size), file) != c.size_t(size) {
+	if i64(read(file, content, c.size_t(size))) != size {
 		free(content)
 		return nil
 	}
