@@ -1595,6 +1595,50 @@ static bool test_graph_del_edges_stateful(void) {
 	return graph_del_edges_stateful(RZ_GRAPH_IMPL_LIST) && graph_del_edges_stateful(RZ_GRAPH_IMPL_MATRIX);
 }
 
+typedef struct {
+	RzGraph *g;
+	size_t n_incomplete;
+} InspectContext;
+
+static bool choose_after_inspection(const RzGraphEdge *e, void *user) {
+	InspectContext *ctx = user;
+	RzIterator it = { 0 };
+	if (rz_graph_in_edges(ctx->g, e->to, &it)) {
+		const RzGraphEdge *in;
+		rz_iterator_foreach(&it, in) {
+			ctx->n_incomplete += !in->from || in->to != e->to;
+		}
+		rz_iterator_fini(&it);
+	}
+	return e->from != e->to;
+}
+
+// The callback may read other edges of the graph, also those which it has chosen before.
+static bool graph_del_edges_inspect(RzGraphImplType type) {
+	n_edge_data_freed = 0;
+	RzGraph *g = rz_graph_new(type, NULL, NULL, count_edge_data_free);
+	RzGraphNode *n[4];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(n); i++) {
+		rz_graph_add_node(g, RZ_GRAPH_INT_AS_DATA(i), &n[i]);
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(n); i++) {
+		rz_graph_add_edge(g, n[i], n[3], strdup("edge"));
+	}
+	InspectContext ctx = { .g = g };
+	mu_assert_eq(rz_graph_del_edges(g, choose_after_inspection, &ctx), RZ_GRAPH_STATUS_EXISTED, "del");
+	mu_assert_eq(ctx.n_incomplete, 0, "all visible edges are complete");
+	mu_assert_eq(rz_graph_count_edges(g), 1, "the loop is left");
+	mu_assert_eq(rz_graph_has_edge(g, n[3], n[3]), RZ_GRAPH_STATUS_OK, "the loop is left");
+	mu_assert_eq(rz_graph_in_degree(g, n[3]), 1, "in degree");
+	mu_assert_eq(n_edge_data_freed, 3, "data of three edges is freed");
+	rz_graph_free(g);
+	mu_end;
+}
+
+static bool test_graph_del_edges_inspect(void) {
+	return graph_del_edges_inspect(RZ_GRAPH_IMPL_LIST) && graph_del_edges_inspect(RZ_GRAPH_IMPL_MATRIX);
+}
+
 static bool reverse_selector(const RzGraphEdge *e, RzGraphVisitor *vis) {
 	if (!e) {
 		return false;
@@ -1774,6 +1818,7 @@ static int all_tests(void) {
 	mu_run_test(test_graph_edge_data_ownership);
 	mu_run_test(test_graph_add_existing_node_data);
 	mu_run_test(test_graph_del_edges_stateful);
+	mu_run_test(test_graph_del_edges_inspect);
 	mu_run_test(test_graph_dfs_reverse_edge_selector);
 	mu_run_test(test_graph_drawable_node_info_existing);
 	mu_run_test(test_graph_drawable_address_nodes);

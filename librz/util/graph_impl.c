@@ -232,7 +232,7 @@ static RzGraphStatus rz_graph_list_impl_del_edges(RzGraph /*<NodeType *, EdgeTyp
 	void **it;
 
 	// The callback is only asked once per edge, because its answer may change.
-	// Chosen edges are marked for the second pass by clearing their source.
+	// It may read all incoming edges, so they stay valid until it was asked for the last time.
 	rz_pvector_foreach (impl->out_edges, it) {
 		RzPVector *node_out_edges = *it;
 		if (RZ_UNLIKELY(!node_out_edges)) {
@@ -240,12 +240,10 @@ static RzGraphStatus rz_graph_list_impl_del_edges(RzGraph /*<NodeType *, EdgeTyp
 		}
 		size_t i = 0;
 		while (i < rz_pvector_len(node_out_edges)) {
-			RzGraphEdge *edge = rz_pvector_at(node_out_edges, i);
-			if (cb && !cb(edge, cb_data)) {
+			if (cb && !cb(rz_pvector_at(node_out_edges, i), cb_data)) {
 				++i;
 				continue;
 			}
-			edge->from = NULL;
 			rz_pvector_remove_at_unsorted(node_out_edges, i);
 		}
 	}
@@ -259,7 +257,9 @@ static RzGraphStatus rz_graph_list_impl_del_edges(RzGraph /*<NodeType *, EdgeTyp
 		size_t i = 0;
 		while (i < rz_pvector_len(node_in_edges)) {
 			RzGraphEdge *edge = rz_pvector_at(node_in_edges, i);
-			if (edge->from) {
+			// Chosen edges are no longer among the outgoing edges of their source.
+			RzPVector *out_edges_of_src = rz_pvector_at(impl->out_edges, edge->from->_vec_id);
+			if (edge_vec_find_eid(out_edges_of_src, edge->from, edge->to) != -1) {
 				++i;
 				continue;
 			}
