@@ -18,6 +18,13 @@ bool test_rz_glob(void) {
 	mu_assert_eq(rz_str_glob("foo.c", "^f"), 1, "foo.c -> ^f -> 1");
 	mu_assert_eq(rz_str_glob("foo.c", "foo.c$"), 1, "foo.c -> foo.c$ -> 1");
 	mu_assert_eq(rz_str_glob("foo.c", "fooooooo"), 0, "foo.c -> fooooooo -> 0");
+	mu_assert_eq(rz_str_glob("foo.c", "foo.$"), 0, "$ only matches at the end");
+	mu_assert_eq(rz_str_glob("foo.c.d", "*.d"), 1, "* does not stop at the first candidate");
+	mu_assert_eq(rz_str_glob("foo.c.c", "*.c$"), 1, "* continues until the end");
+	mu_assert_eq(rz_str_glob("aab", "*ab$"), 1, "* with a repeated character");
+	mu_assert_eq(rz_str_glob("ab", "a*?"), 1, "? behind *");
+	mu_assert_eq(rz_str_glob("a", "a*?"), 0, "? needs a character");
+	mu_assert_eq(rz_str_glob("", "$"), 1, "end of an empty string");
 	mu_end;
 }
 

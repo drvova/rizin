@@ -51,7 +51,7 @@ static bool buf_ref_fini(RzBuffer *b) {
 static bool buf_ref_resize(RzBuffer *b, ut64 newsize) {
 	struct buf_ref_priv *priv = get_priv_ref(b);
 	ut64 parent_sz = rz_buf_size(priv->parent);
-	priv->size = RZ_MIN(parent_sz - priv->base, newsize);
+	priv->size = parent_sz > priv->base ? RZ_MIN(parent_sz - priv->base, newsize) : 0;
 	return true;
 }
 
@@ -76,21 +76,11 @@ static ut64 buf_ref_get_size(RzBuffer *b) {
 
 static st64 buf_ref_seek(RzBuffer *b, st64 addr, int whence) {
 	struct buf_ref_priv *priv = get_priv_ref(b);
-	switch (whence) {
-	case RZ_BUF_CUR:
-		priv->cur += addr;
-		break;
-	case RZ_BUF_SET:
-		priv->cur = addr;
-		break;
-	case RZ_BUF_END:
-		priv->cur = priv->size + addr;
-		break;
-	default:
-		rz_warn_if_reached();
+	st64 val = rz_seek_offset(priv->cur, priv->size, addr, whence);
+	if (val == -1) {
 		return -1;
 	}
-	return priv->cur;
+	return priv->cur = val;
 }
 
 static const RzBufferMethods buffer_ref_methods = {

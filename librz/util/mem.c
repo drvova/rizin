@@ -47,8 +47,19 @@ RZ_API bool rz_mem_eq_masked(const ut8 *a, const ut8 *b, const ut8 *mask, size_t
 	return true;
 }
 
+/**
+ * \brief Fill \p dest with repetitions of \p orig.
+ *
+ * \param dest The buffer to fill.
+ * \param orig The bytes to repeat.
+ * \param dsize Size of \p dest.
+ * \param osize Size of \p orig. \p dest is not changed if it is less than 1.
+ */
 RZ_API void rz_mem_copyloop(ut8 *dest, const ut8 *orig, int dsize, int osize) {
 	int i = 0, j;
+	if (osize < 1) {
+		return;
+	}
 	while (i < dsize) {
 		for (j = 0; j < osize && i < dsize; j++) {
 			dest[i++] = orig[j];
@@ -64,8 +75,16 @@ RZ_API void *rz_mem_copy(void *dest, size_t dmax, const void *src, size_t smax) 
 	return memcpy(dest, src, (smax < dmax) ? smax : dmax);
 }
 
+/**
+ * \brief Copy the first \p bits bits, starting at the most significant bit of each byte.
+ *
+ * The remaining bits of the last byte are preserved. Nothing is copied if \p bits is negative.
+ */
 RZ_API void rz_mem_copybits(ut8 *dst, const ut8 *src, int bits) {
 	ut8 srcmask, dstmask;
+	if (bits < 1) {
+		return;
+	}
 	int bytes = (int)(bits / 8);
 	bits = bits % 8;
 	memcpy(dst, src, bytes);
@@ -176,10 +195,10 @@ RZ_API int rz_mem_set_num(ut8 *dest, int dest_size, ut64 num) {
 
 /* \brief Finds the \p needle of \p nlen size into the \p haystack of \p hlen size */
 RZ_API const ut8 *rz_mem_mem(const ut8 *haystack, int hlen, const ut8 *needle, int nlen) {
-	int i, until = hlen - nlen + 1;
 	if (hlen < 1 || nlen < 1) {
 		return NULL;
 	}
+	int i, until = hlen - nlen + 1;
 	for (i = 0; i < until; i++) {
 		if (!memcmp(haystack + i, needle, nlen)) {
 			return haystack + i;
@@ -189,18 +208,25 @@ RZ_API const ut8 *rz_mem_mem(const ut8 *haystack, int hlen, const ut8 *needle, i
 }
 
 // TODO: rename to rz_mem_mem and refactor all calls to this function
+/**
+ * \brief Find the first \p needle whose offset in \p haystack is a multiple of \p align.
+ *
+ * \param haystack The bytes to search.
+ * \param hlen Size of \p haystack.
+ * \param needle The bytes to find.
+ * \param nlen Size of \p needle.
+ * \param align The alignment. Values less than 1 mean 1.
+ * \return Pointer into \p haystack or NULL if there is no match.
+ */
 RZ_API const ut8 *rz_mem_mem_aligned(const ut8 *haystack, int hlen, const ut8 *needle, int nlen, int align) {
-	int i, until = hlen - nlen + 1;
 	if (align < 1) {
 		align = 1;
 	}
 	if (hlen < 1 || nlen < 1) {
 		return NULL;
 	}
-	if (align > 1) {
-		until -= (until % align);
-	}
-	for (i = 0; i < until; i += align) {
+	const st64 until = (st64)hlen - nlen + 1;
+	for (st64 i = 0; i < until; i += align) {
 		if (!memcmp(haystack + i, needle, nlen)) {
 			return haystack + i;
 		}
@@ -418,8 +444,8 @@ RZ_API RZ_OWN ut8 *rz_mem_swap_bytes_2(RZ_NONNULL const ut8 *buf, size_t buf_siz
  * the result.
  * Remainders of less than 2 bytes at the end of the buffer won't be swapped.
  *
- * \param buf The input buffer.
- * \param buf_size The size of the input buffer. Must be greater than 0.
+ * \param dst The buffer to change. It does not need to be aligned.
+ * \param buf_size The size of the buffer. Must be greater than 0.
  *
  * \return Returns \p dst or NULL in case of failure.
  *
@@ -445,33 +471,12 @@ RZ_API RZ_OWN ut8 *rz_mem_swap_bytes_2(RZ_NONNULL const ut8 *buf, size_t buf_siz
  */
 RZ_API RZ_OWN ut8 *rz_mem_swap_bytes_2_inplace(RZ_OUT RZ_NONNULL ut8 *dst, size_t buf_size) {
 	rz_return_val_if_fail(dst && buf_size, NULL);
-	size_t al = rz_mem_ptr_alignment(dst);
-	if (al < 2) {
-		// malloc guarantees to return an aligned pointer for all data which fits
-		// into the allocated memory.
-		// So, if the pointer is only aligned to less than 2 bytes,
-		// it means buf_size was == 1.
-		// Hence we return simply a clone of the buffer.
-		return dst;
+	size_t i = 0;
+	for (; buf_size - i >= sizeof(ut64); i += sizeof(ut64)) {
+		rz_write_le64(dst + i, rz_swap_2b_ut64(rz_read_le64(dst + i)));
 	}
-
-	ut64 *dst_64 = (ut64 *)dst;
-	while (buf_size >= 8) {
-		*dst_64 = rz_swap_2b_ut64(*dst_64);
-		dst_64++;
-		buf_size -= 8;
-	}
-	ut32 *dst_32 = (ut32 *)dst_64;
-	while (buf_size >= 4) {
-		*dst_32 = rz_swap_2b_ut32(*dst_32);
-		dst_32++;
-		buf_size -= 4;
-	}
-	ut16 *dst_16 = (ut16 *)dst_32;
-	while (buf_size >= 2) {
-		*dst_16 = rz_swap_ut16(*dst_16);
-		dst_16++;
-		buf_size -= 2;
+	for (; buf_size - i >= sizeof(ut16); i += sizeof(ut16)) {
+		rz_write_le16(dst + i, rz_swap_ut16(rz_read_le16(dst + i)));
 	}
 	return dst;
 }
@@ -522,8 +527,8 @@ RZ_API RZ_OWN ut8 *rz_mem_swap_bytes_4(RZ_NONNULL const ut8 *buf, size_t buf_siz
  * the result.
  * Remainders of less than 4 bytes at the end of the buffer won't be swapped.
  *
- * \param buf The input buffer.
- * \param buf_size The size of the input buffer. Must be greater than 0.
+ * \param dst The buffer to change. It does not need to be aligned.
+ * \param buf_size The size of the buffer. Must be greater than 0.
  *
  * \return Returns \p dst or NULL in case of failure.
  *
@@ -549,27 +554,12 @@ RZ_API RZ_OWN ut8 *rz_mem_swap_bytes_4(RZ_NONNULL const ut8 *buf, size_t buf_siz
  */
 RZ_API RZ_OWN ut8 *rz_mem_swap_bytes_4_inplace(RZ_OUT RZ_NONNULL ut8 *dst, size_t buf_size) {
 	rz_return_val_if_fail(dst && buf_size, NULL);
-	size_t al = rz_mem_ptr_alignment(dst);
-	if (al < 4) {
-		// malloc guarantees to return an aligned pointer for all data which fits
-		// into the allocated memory.
-		// So, if the pointer is only aligned to less than 4 bytes,
-		// it means buf_size was <= 3.
-		// Hence we return simply a clone of the buffer.
-		return dst;
+	size_t i = 0;
+	for (; buf_size - i >= sizeof(ut64); i += sizeof(ut64)) {
+		rz_write_le64(dst + i, rz_swap_4b_ut64(rz_read_le64(dst + i)));
 	}
-
-	ut64 *dst_64 = (ut64 *)dst;
-	while (buf_size >= 8) {
-		*dst_64 = rz_swap_4b_ut64(*dst_64);
-		dst_64++;
-		buf_size -= 8;
-	}
-	ut32 *dst_32 = (ut32 *)dst_64;
-	while (buf_size >= 4) {
-		*dst_32 = rz_swap_ut32(*dst_32);
-		dst_32++;
-		buf_size -= 4;
+	if (buf_size - i >= sizeof(ut32)) {
+		rz_write_le32(dst + i, rz_swap_ut32(rz_read_le32(dst + i)));
 	}
 	return dst;
 }

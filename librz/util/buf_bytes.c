@@ -62,9 +62,14 @@ static bool buf_bytes_fini(RzBuffer *b) {
 static bool buf_bytes_resize(RzBuffer *b, ut64 newsize) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
 	if (newsize > priv->length) {
-		ut8 *t = realloc(priv->buf, newsize);
+		ut8 *t = realloc(priv->is_bufowner ? priv->buf : NULL, newsize);
 		if (!t) {
 			return false;
+		}
+		if (!priv->is_bufowner) {
+			// the borrowed bytes belong to the caller and can't be reallocated
+			memcpy(t, priv->buf, priv->length);
+			priv->is_bufowner = true;
 		}
 		priv->buf = t;
 		memset(priv->buf + priv->length, b->Oxff_priv, newsize - priv->length);
@@ -75,12 +80,10 @@ static bool buf_bytes_resize(RzBuffer *b, ut64 newsize) {
 
 static st64 buf_bytes_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
-	if (!priv->buf) {
-		// This can happen when called from buf_mmap.c, when you open a 0-length
-		// file.
-		return -1;
+	if (priv->length <= priv->offset) {
+		return 0;
 	}
-	ut64 real_len = priv->length < priv->offset ? 0 : RZ_MIN(priv->length - priv->offset, len);
+	ut64 real_len = RZ_MIN(priv->length - priv->offset, len);
 	memmove(buf, priv->buf + priv->offset, real_len);
 	priv->offset += real_len;
 	return real_len;
@@ -88,13 +91,23 @@ static st64 buf_bytes_read(RZ_BORROW RzBuffer *b, RZ_OUT ut8 *buf, ut64 len) {
 
 static st64 buf_bytes_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	struct buf_bytes_priv *priv = get_priv_bytes(b);
-	if (priv->offset > priv->length || priv->offset + len >= priv->length) {
-		bool r = rz_buf_resize(b, priv->offset + len);
-		if (!r) {
+	if (UT64_ADD_OVFCHK(priv->offset, len)) {
+		return -1;
+	}
+	if (priv->offset + len > priv->length) {
+		// buf moves together with the content if it is a part of it
+		const size_t own_offset = (size_t)buf - (size_t)priv->buf;
+		const bool is_own = priv->buf && own_offset < priv->length;
+		if (!rz_buf_resize(b, priv->offset + len)) {
 			return -1;
 		}
+		if (is_own) {
+			buf = priv->buf + own_offset;
+		}
 	}
-	rz_warn_if_fail(priv->buf);
+	if (!len) {
+		return 0;
+	}
 	memmove(priv->buf + priv->offset, buf, len);
 	priv->offset += len;
 	return len;

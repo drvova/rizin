@@ -27,10 +27,20 @@ static RzJson *json_new(void) {
 	return RZ_NEW0(RzJson);
 }
 
-static RzJson *create_json(RzJsonType type, const char *key, RzJson *parent) {
+/**
+ * \brief Append a new value to \p parent.
+ * \param out Set to the new value, or to NULL if there is none
+ * \param parent Container of the value, or NULL to validate without creating values
+ * \return false if the allocation failed
+ */
+static bool create_json(RZ_OUT RzJson **out, RzJsonType type, const char *key, RZ_NULLABLE RzJson *parent) {
+	*out = NULL;
+	if (!parent) {
+		return true;
+	}
 	RzJson *js = json_new();
 	if (!js) {
-		return NULL;
+		return false;
 	}
 	js->type = type;
 	js->key = key;
@@ -41,7 +51,8 @@ static RzJson *create_json(RzJsonType type, const char *key, RzJson *parent) {
 		parent->children.last = js;
 	}
 	parent->children.count++;
-	return js;
+	*out = js;
+	return true;
 }
 
 RZ_API void rz_json_free(RzJson *js) {
@@ -294,7 +305,9 @@ static char *parse_value(RzJson *parent, const char *key, char *p, bool strict, 
 		RZ_JSON_REPORT_ERROR("unexpected end of text", p);
 		return NULL; // error
 	case '{':
-		js = parent ? create_json(RZ_JSON_OBJECT, key, parent) : NULL;
+		if (!create_json(&js, RZ_JSON_OBJECT, key, parent)) {
+			return NULL;
+		}
 		p = skip_whitespace(p + 1, strict);
 		if (!p) {
 			return NULL;
@@ -334,7 +347,9 @@ static char *parse_value(RzJson *parent, const char *key, char *p, bool strict, 
 			}
 		}
 	case '[':
-		js = parent ? create_json(RZ_JSON_ARRAY, key, parent) : NULL;
+		if (!create_json(&js, RZ_JSON_ARRAY, key, parent)) {
+			return NULL;
+		}
 		p = skip_whitespace(p + 1, strict);
 		if (!p) {
 			return NULL;
@@ -373,8 +388,10 @@ static char *parse_value(RzJson *parent, const char *key, char *p, bool strict, 
 		if (!str) {
 			return NULL; // propagate error
 		}
-		if (parent) {
-			js = create_json(RZ_JSON_STRING, key, parent);
+		if (!create_json(&js, RZ_JSON_STRING, key, parent)) {
+			return NULL;
+		}
+		if (js) {
 			js->str_value = str;
 		}
 		return p;
@@ -393,7 +410,9 @@ static char *parse_value(RzJson *parent, const char *key, char *p, bool strict, 
 		if (strict) {
 			return skip_strict_number(p);
 		}
-		js = create_json(RZ_JSON_INTEGER, key, parent);
+		if (!create_json(&js, RZ_JSON_INTEGER, key, parent) || !js) {
+			return NULL;
+		}
 		errno = 0;
 		char *pe;
 		if (*p == '-') {
@@ -429,8 +448,10 @@ static char *parse_value(RzJson *parent, const char *key, char *p, bool strict, 
 	}
 	case 't':
 		if (!strncmp(p, "true", 4)) {
-			if (parent) {
-				js = create_json(RZ_JSON_BOOLEAN, key, parent);
+			if (!create_json(&js, RZ_JSON_BOOLEAN, key, parent)) {
+				return NULL;
+			}
+			if (js) {
 				js->num.u_value = 1;
 			}
 			return p + 4;
@@ -439,8 +460,10 @@ static char *parse_value(RzJson *parent, const char *key, char *p, bool strict, 
 		return NULL; // error
 	case 'f':
 		if (!strncmp(p, "false", 5)) {
-			if (parent) {
-				js = create_json(RZ_JSON_BOOLEAN, key, parent);
+			if (!create_json(&js, RZ_JSON_BOOLEAN, key, parent)) {
+				return NULL;
+			}
+			if (js) {
 				js->num.u_value = 0;
 			}
 			return p + 5;
@@ -449,8 +472,8 @@ static char *parse_value(RzJson *parent, const char *key, char *p, bool strict, 
 		return NULL; // error
 	case 'n':
 		if (!strncmp(p, "null", 4)) {
-			if (parent) {
-				create_json(RZ_JSON_NULL, key, parent);
+			if (!create_json(&js, RZ_JSON_NULL, key, parent)) {
+				return NULL;
 			}
 			return p + 4;
 		}

@@ -157,6 +157,8 @@ static RZ_OWN char *asn1_oid_copy_name(const RzASN1String *asn1str) {
 /**
  * \brief      Returns the algorithm name of a given PrivateKeyInfo
  *
+ * The name of an EC key is the one of its curve, or ecPublicKey if the key does not specify a valid one.
+ *
  * \param[in]  pki   The PrivateKeyInfo to use
  *
  * \return     On success returns a valid pointer to a C string, otherwise NULL.
@@ -165,7 +167,7 @@ RZ_API RZ_OWN char *rz_pkcs8_private_key_algorithm(RZ_NONNULL const RzPrivateKey
 	rz_return_val_if_fail(pki && pki->private_key_algorithm.algorithm, NULL);
 
 	const RzPKCS8PrivateKeyAlgorithm *pka = &pki->private_key_algorithm;
-	if (rz_str_startswith(pka->algorithm->string, "ecPublicKey")) {
+	if (pka->parameters && rz_str_startswith(pka->algorithm->string, "ecPublicKey")) {
 		// when ecPublicKey is found, params is an oid
 		char *copy = NULL;
 		RzASN1String *oid = rz_asn1_stringify_oid(pka->parameters->binary, pka->parameters->length);

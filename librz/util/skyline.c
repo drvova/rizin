@@ -9,15 +9,33 @@
 #define CMP_END_GTE_PART(addr, part) \
 	(((addr) < (rz_itv_end(((RzSkylineItem *)(part))->itv)) || !rz_itv_end(((RzSkylineItem *)(part))->itv)) ? -1 : 1)
 
+/**
+ * \brief Adds an interval to the skyline, which hides the parts of the previous intervals it covers.
+ * \param skyline The skyline to add to.
+ * \param itv The interval to add. Its end may overflow to 0, but not past that.
+ *            An empty interval covers nothing, so the skyline does not change. The exception
+ *            is { 0, 0 }: it hides all previous intervals, because RzIO maps an empty file
+ *            that way and writes to it must not reach the maps below. It is found at every
+ *            address until another interval is added.
+ * \param user Pointer returned by the lookup functions for the addresses in \p itv.
+ * \return `false` if the arguments are invalid, otherwise `true`.
+ */
 RZ_API bool rz_skyline_add(RzSkyline *skyline, RzInterval itv, void *user) {
 	rz_return_val_if_fail(skyline, false);
 	if (rz_itv_size(itv)) {
 		// Allow intervals whose end overflows to 0, but block if it overflows past that
 		rz_return_val_if_fail(!UT64_ADD_OVFCHK(rz_itv_begin(itv), rz_itv_size(itv) - 1), false);
+	} else if (rz_itv_begin(itv)) {
+		return true;
 	}
 	RzVector *skyline_vec = &skyline->v;
+	if (!rz_vector_empty(skyline_vec) && !rz_itv_size(((RzSkylineItem *)rz_vector_head(skyline_vec))->itv)) {
+		rz_vector_clear(skyline_vec);
+	}
 	RzSkylineItem new_part = { itv, user };
 	const ut64 new_part_end = rz_itv_end(new_part.itv);
+	// Compare the last addresses instead of the ends, because an end can be 0
+	const ut64 new_part_last = new_part_end - 1;
 
 	// `slot` is the index of the first RzSkylineItem with part->itv.addr >= new_part.itv.addr
 	size_t slot;
@@ -26,14 +44,14 @@ RZ_API bool rz_skyline_add(RzSkyline *skyline, RzInterval itv, void *user) {
 	bool is_inside_prev_part = false;
 	if (slot) {
 		RzSkylineItem *prev_part = rz_vector_index_ptr(skyline_vec, slot - 1);
-		const ut64 prev_part_end = rz_itv_end(prev_part->itv);
-		if (prev_part_end > rz_itv_begin(new_part.itv)) {
+		const ut64 prev_part_last = rz_itv_end(prev_part->itv) - 1;
+		if (prev_part_last >= rz_itv_begin(new_part.itv)) {
 			prev_part->itv.size = rz_itv_begin(new_part.itv) - rz_itv_begin(prev_part->itv);
-			if (prev_part_end > new_part_end) {
+			if (prev_part_last > new_part_last) {
 				RzSkylineItem tail;
 				tail.user = prev_part->user;
 				tail.itv.addr = new_part_end;
-				tail.itv.size = prev_part_end - rz_itv_begin(tail.itv);
+				tail.itv.size = prev_part_last - new_part_last;
 				rz_vector_insert(skyline_vec, slot, &tail);
 				is_inside_prev_part = true;
 			}

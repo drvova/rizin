@@ -43,6 +43,8 @@ static bool buf_mmap_init(RzBuffer *b, const void *user) {
 	priv->io = u->io;
 	b->priv = priv;
 	b->fd = priv->mmap->fd;
+	// writing to a read-only mapping would crash
+	b->readonly = !(u->perm & (O_WRONLY | O_RDWR));
 	return true;
 }
 
@@ -55,13 +57,12 @@ static bool buf_mmap_fini(RzBuffer *b) {
 
 static bool buf_mmap_resize(RzBuffer *b, ut64 newsize) {
 	struct buf_mmap_priv *priv = get_priv_mmap(b);
-	ut8 *t = rz_file_mmap_resize(priv->mmap, newsize);
-	if (!t) {
-		return false;
-	}
-	priv->bytes_priv.buf = t;
-	priv->bytes_priv.length = newsize;
-	return true;
+	rz_file_mmap_resize(priv->mmap, newsize);
+	// The mapping can change on failure as well, and it is NULL if the file is empty.
+	priv->bytes_priv.buf = priv->mmap->buf;
+	priv->bytes_priv.length = priv->mmap->len;
+	b->fd = priv->mmap->fd;
+	return priv->mmap->len == newsize;
 }
 
 static ut8 *buf_mmap_get_whole_buf(RzBuffer *b, ut64 *size) {

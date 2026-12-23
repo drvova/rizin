@@ -5,6 +5,8 @@
 // in librz/include/rz_util/. See doc/odin.md for the porting rules.
 package rz_util
 
+import "base:intrinsics"
+import "base:runtime"
 import "core:c"
 
 // Mirrors RZ_CHECKS_LEVEL in rz_assert.h. Meson passes the configured value.
@@ -82,17 +84,6 @@ Iterator :: struct {
 foreign {
 	rz_assert_log :: proc(level: Log_Level, format: cstring, #c_vararg args: ..any) ---
 	rz_log :: proc(function, file: cstring, line: u32, level: Log_Level, tag, format: cstring, #c_vararg args: ..any) ---
-	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
-	rz_str_dup :: proc(source: cstring) -> cstring ---
-	rz_str_ndup :: proc(source: [^]u8, length: int) -> cstring ---
-	rz_iterator_init :: proc(next: Iterator_Next, free, free_user: proc "c" (rawptr), user: rawptr, iterator: ^Iterator) -> c.bool ---
-	rz_iterator_next :: proc(iterator: ^Iterator) -> rawptr ---
-	rz_str_ansi_len :: proc(source: cstring) -> c.size_t ---
-	rz_num_math_ut64 :: proc(num: rawptr, expression: cstring) -> u64 ---
-	rz_unicode_code_point_is_legal_decode :: proc(code_point: Code_Point) -> c.bool ---
-	rz_unicode_code_point_is_defined :: proc(code_point: Code_Point) -> c.bool ---
-	rz_unicode_code_point_is_surrogate :: proc(code_point: Code_Point) -> c.bool ---
-	rz_unicode_code_point_is_printable :: proc(code_point: Code_Point) -> c.bool ---
 }
 
 // Mirrors struct rz_unicode_range_name_entry_t in rz_unicode.h.
@@ -108,8 +99,9 @@ foreign {
 }
 
 // Counterpart of rz_return_val_if_fail(): reports a violated precondition and
-// returns false so that the caller can return its error value.
-precondition :: proc "contextless" (
+// returns false so that the caller can return its error value. The report is
+// not inlined, so that short functions need no stack frame for it.
+precondition :: #force_inline proc "contextless" (
 	ok: bool,
 	expression := #caller_expression(ok),
 	location := #caller_location,
@@ -117,25 +109,43 @@ precondition :: proc "contextless" (
 	when CHECKS_LEVEL == 0 {
 		return true
 	} else {
-		if ok {
+		if intrinsics.expect(ok, true) {
 			return true
 		}
-		when CHECKS_LEVEL >= 2 {
-			rz_assert_log(
-				.Warn,
-				"%.*s: assertion '%.*s' failed (line %d); returning\n",
-				c.int(len(location.procedure)),
-				raw_data(location.procedure),
-				c.int(len(expression)),
-				raw_data(expression),
-				c.int(location.line),
-			)
-		}
-		when CHECKS_LEVEL >= 3 {
-			abort()
-		}
+		report_violation(expression, location)
 		return false
 	}
+}
+
+@(private = "file")
+report_violation :: #force_no_inline proc "contextless" (expression: string, location: runtime.Source_Code_Location) {
+	when CHECKS_LEVEL >= 2 {
+		rz_assert_log(
+			.Warn,
+			"%.*s: assertion '%.*s' failed (line %d); returning\n",
+			c.int(len(location.procedure)),
+			raw_data(location.procedure),
+			c.int(len(expression)),
+			raw_data(expression),
+			c.int(location.line),
+		)
+	}
+	when CHECKS_LEVEL >= 3 {
+		abort()
+	}
+}
+
+// Counterpart of rz_warn_if_reached(), which does not depend on CHECKS_LEVEL.
+warn_if_reached :: #force_no_inline proc "contextless" (location := #caller_location) {
+	rz_assert_log(
+		.Warn,
+		"(%.*s:%d):%.*s: code should not be reached\n",
+		c.int(len(location.file_path)),
+		raw_data(location.file_path),
+		c.int(location.line),
+		c.int(len(location.procedure)),
+		raw_data(location.procedure),
+	)
 }
 
 // View input whose length may be negative, which means "NUL-terminated".

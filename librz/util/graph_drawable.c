@@ -161,7 +161,9 @@ RZ_API RzGraphNode *rz_graph_add_node_info(RzGraph /*<RzGraphNodeInfo *, None *>
 		return NULL;
 	}
 	RzGraphNode *node = NULL;
-	if (rz_graph_add_node(graph, data, &node) != RZ_GRAPH_STATUS_OK) {
+	RzGraphStatus status = rz_graph_add_node(graph, data, &node);
+	// The graph frees the data of an already existing node itself, if it knows how to.
+	if (status == RZ_GRAPH_STATUS_ERR || (status == RZ_GRAPH_STATUS_EXISTED && !graph->node_data_free)) {
 		rz_graph_free_node_info(data);
 	}
 	return node;
@@ -348,7 +350,7 @@ RZ_API void rz_graph_drawable_to_json(RZ_NONNULL RzGraph /*<RzGraphNodeInfo *, N
 			}
 		} else if (print_node->type == RZ_GRAPH_NODE_TYPE_ICFG) {
 			pj_kn(pj, "address", print_node->icfg.address);
-			pj_kb(pj, "is_malloc", print_node->type & RZ_GRAPH_NODE_SUBTYPE_ICFG_MALLOC);
+			pj_kb(pj, "is_malloc", print_node->subtype & RZ_GRAPH_NODE_SUBTYPE_ICFG_MALLOC);
 		} else if (print_node->type == RZ_GRAPH_NODE_TYPE_CFG) {
 			pj_kn(pj, "address", print_node->cfg.address);
 			pj_kb(pj, "is_call", print_node->subtype & RZ_GRAPH_NODE_SUBTYPE_CFG_CALL);
@@ -403,7 +405,36 @@ RZ_API RZ_OWN char *rz_graph_drawable_to_json_str(RZ_NONNULL RzGraph /*<RzGraphN
 }
 
 /**
+ * \brief Get the title which identifies a node in the rizin commands.
+ * CFG and iCFG nodes get the same one as in the ASCII art graph.
+ *
+ * \param info The node info. Its type must be a known one.
+ * \param buf Buffer for generated titles.
+ * \param size Size of \p buf.
+ *
+ * \return The title. It is either \p buf or borrowed from \p info.
+ */
+static const char *cmd_node_title(const RzGraphNodeInfo *info, char *buf, size_t size) {
+	switch (info->type) {
+	case RZ_GRAPH_NODE_TYPE_CFG: {
+		char *annotation = rz_graph_get_node_subtype_annotation(info->subtype, false);
+		snprintf(buf, size, "0x%" PFMT64x "%s", info->cfg.address, rz_str_get(annotation));
+		free(annotation);
+		return buf;
+	}
+	case RZ_GRAPH_NODE_TYPE_ICFG:
+		snprintf(buf, size, "0x%" PFMT64x "%s", info->icfg.address,
+			info->subtype & RZ_GRAPH_NODE_SUBTYPE_ICFG_MALLOC ? " (alloc)" : "");
+		return buf;
+	default:
+		return info->def.title;
+	}
+}
+
+/**
  * \brief Convert \p graph to rizin cmd string.
+ *
+ * \return The commands, or NULL if a node has an unknown type or in case of failure.
  */
 RZ_API RZ_OWN char *rz_graph_drawable_to_cmd(RZ_NONNULL RzGraph /*<RzGraphNodeInfo *, None *>*/ *graph) {
 	rz_return_val_if_fail(graph, NULL);
@@ -413,6 +444,8 @@ RZ_API RZ_OWN char *rz_graph_drawable_to_cmd(RZ_NONNULL RzGraph /*<RzGraphNodeIn
 	}
 
 	RzGraphNode *node, *target;
+	char title[64] = { 0 };
+	char target_title[64] = { 0 };
 
 	RzIterator it_nodes = (RzIterator){ 0 };
 	if (!rz_graph_get_nodes(graph, &it_nodes)) {
@@ -421,6 +454,19 @@ RZ_API RZ_OWN char *rz_graph_drawable_to_cmd(RZ_NONNULL RzGraph /*<RzGraphNodeIn
 	}
 	rz_iterator_foreach(&it_nodes, node) {
 		RzGraphNodeInfo *print_node = node->data;
+		switch (print_node->type) {
+		default:
+			RZ_LOG_ERROR("Unhandled graph node info type %" PFMT32d "\n", print_node->type);
+			rz_iterator_fini(&it_nodes);
+			rz_strbuf_free(sb);
+			return NULL;
+		case RZ_GRAPH_NODE_TYPE_CFG:
+		case RZ_GRAPH_NODE_TYPE_ICFG:
+			rz_strbuf_appendf(sb, "agn \"%s\"\n", cmd_node_title(print_node, title, sizeof(title)));
+			continue;
+		case RZ_GRAPH_NODE_TYPE_DEFAULT:
+			break;
+		}
 		if (RZ_STR_ISNOTEMPTY(print_node->def.body)) {
 			ut32 len = strlen(print_node->def.body);
 			if (len > 0 && print_node->def.body[len - 1] == '\n') {
@@ -448,7 +494,9 @@ RZ_API RZ_OWN char *rz_graph_drawable_to_cmd(RZ_NONNULL RzGraph /*<RzGraphNodeIn
 		}
 		rz_iterator_foreach(&it_out_neighbours, target) {
 			RzGraphNodeInfo *to = target->data;
-			rz_strbuf_appendf(sb, "age \"%s\" \"%s\"\n", print_node->def.title, to->def.title);
+			rz_strbuf_appendf(sb, "age \"%s\" \"%s\"\n",
+				cmd_node_title(print_node, title, sizeof(title)),
+				cmd_node_title(to, target_title, sizeof(target_title)));
 		}
 		rz_iterator_fini(&it_out_neighbours);
 	}

@@ -37,33 +37,31 @@ static inline RBNode *zig_zag(RBNode *x, int dir, RBNodeSum sum) {
 	return z;
 }
 
+// Nodes with an equal key can be in both subtrees of the topmost one,
+// so the search has to go on after a match.
 static inline RBIter bound_iter(RBNode *x, void *data, RBComparator cmp, bool upper, void *user) {
 	RBIter it = { 0 };
 	while (x) {
 		int d = cmp(data, x, user);
-
-		if (d == 0) {
+		if (upper ? d >= 0 : d <= 0) {
 			it.path[it.len++] = x;
-			return it;
 		}
-
-		if (d < 0) {
-			if (!upper) {
-				it.path[it.len++] = x;
-			}
-			x = x->child[0];
-		} else {
-			if (upper) {
-				it.path[it.len++] = x;
-			}
-			x = x->child[1];
-		}
+		x = x->child[upper ? d >= 0 : d > 0];
 	}
-
 	return it;
 }
 
-/// Returns true if a node with an equal key is deleted
+static inline bool path_push(RBNode **path, int *dep, RBNode *x) {
+	if (*dep >= RZ_RBTREE_MAX_HEIGHT) {
+		RZ_LOG_ERROR("Red-black tree depth is too big\n");
+		return false;
+	}
+	path[(*dep)++] = x;
+	return true;
+}
+
+/// Returns true if a node with an equal key is deleted.
+/// Nothing is deleted if the tree is deeper than a valid red-black tree can be.
 RZ_API bool rz_rbtree_aug_delete(RBNode **root, void *data, RBComparator cmp, void *cmp_user, RBNodeFree freefn, void *free_user, RBNodeSum sum) {
 	RBNode head, *del = NULL, **del_link = NULL, *g = NULL, *p = NULL, *q = &head, *path[RZ_RBTREE_MAX_HEIGHT];
 	int d = 1, d2, dep = 0;
@@ -85,12 +83,9 @@ RZ_API bool rz_rbtree_aug_delete(RBNode **root, void *data, RBComparator cmp, vo
 				del_link = &q->child[d2];
 			}
 		}
-		if (q != &head) {
-			if (dep >= RZ_RBTREE_MAX_HEIGHT) {
-				RZ_LOG_ERROR("Red-black tree depth is too big\n");
-				break;
-			}
-			path[dep++] = q;
+		if (q != &head && !path_push(path, &dep, q)) {
+			del_link = NULL;
+			break;
 		}
 		q = q->child[d2];
 		if (q->red || red(q->child[d])) {
@@ -102,11 +97,10 @@ RZ_API bool rz_rbtree_aug_delete(RBNode **root, void *data, RBComparator cmp, vo
 			}
 			p->child[d2] = zag(q, !d, sum);
 			p = p->child[d2];
-			if (dep >= RZ_RBTREE_MAX_HEIGHT) {
-				RZ_LOG_ERROR("Red-black tree depth is too big\n");
+			if (!path_push(path, &dep, p)) {
+				del_link = NULL;
 				break;
 			}
-			path[dep++] = p;
 		} else {
 			RBNode *s = p->child[!d2];
 			if (!s) {
@@ -133,7 +127,10 @@ RZ_API bool rz_rbtree_aug_delete(RBNode **root, void *data, RBComparator cmp, vo
 				t->child[0]->red = t->child[1]->red = false;
 				g->child[d3] = t;
 				path[dep - 1] = t;
-				path[dep++] = p;
+				if (!path_push(path, &dep, p)) {
+					del_link = NULL;
+					break;
+				}
 			}
 		}
 	}
@@ -374,7 +371,6 @@ RZ_API RZ_OWN RContRBTree *rz_rbtree_cont_newf(RContRBFree f) {
 
 typedef struct rcrb_cmp_wrap_t {
 	RContRBCmp cmp;
-	RContRBFree free;
 	void *user;
 } RCRBCmpWrap;
 
@@ -389,16 +385,6 @@ static int cont_rbtree_search_cmp_wrapper(const void *incoming, const RBNode *in
 	RCRBCmpWrap *cmp_wrap = (RCRBCmpWrap *)user;
 	RContRBNode *in_tree_node = container_of((RBNode *)in_tree, RContRBNode, node);
 	return cmp_wrap->cmp((void *)incoming, in_tree_node->data, cmp_wrap->user);
-}
-
-static int cont_rbtree_free_cmp_wrapper(const void *data, const RBNode *in_tree, void *user) {
-	RCRBCmpWrap *cmp_wrap = (RCRBCmpWrap *)user;
-	const int ret = cont_rbtree_cmp_wrapper((void *)data, in_tree, user);
-	if (!ret && cmp_wrap->free) { // this is for deleting
-		RContRBNode *in_tree_node = container_of((void *)in_tree, RContRBNode, node);
-		cmp_wrap->free(in_tree_node->data);
-	}
-	return ret;
 }
 
 RZ_API bool rz_rbtree_cont_insert(RContRBTree *tree, void *data, RContRBCmp cmp, void *user) {
@@ -418,7 +404,7 @@ RZ_API bool rz_rbtree_cont_insert(RContRBTree *tree, void *data, RContRBCmp cmp,
 		return false;
 	}
 	incoming_node->data = data;
-	RCRBCmpWrap cmp_wrap = { cmp, NULL, user };
+	RCRBCmpWrap cmp_wrap = { cmp, user };
 	RBNode *root_node = &tree->root->node;
 	const bool ret = rz_rbtree_aug_insert(&root_node, incoming_node,
 		&incoming_node->node, cont_rbtree_cmp_wrapper, &cmp_wrap, NULL);
@@ -444,10 +430,10 @@ RZ_API bool rz_rbtree_cont_delete(RContRBTree *tree, void *data, RContRBCmp cmp,
 	if (!(tree && cmp && tree->root)) {
 		return false;
 	}
-	RCRBCmpWrap cmp_wrap = { cmp, tree->free, user };
+	RCRBCmpWrap cmp_wrap = { cmp, user };
 	RContRBNode data_wrap = { { { NULL, NULL }, false }, data };
 	RBNode *root_node = &tree->root->node;
-	const bool ret = rz_rbtree_aug_delete(&root_node, &data_wrap, cont_rbtree_free_cmp_wrapper, &cmp_wrap, cont_node_free, NULL, NULL);
+	const bool ret = rz_rbtree_aug_delete(&root_node, &data_wrap, cont_rbtree_cmp_wrapper, &cmp_wrap, cont_node_free, tree->free, NULL);
 	if (root_node != (&tree->root->node)) {
 		tree->root = container_of(root_node, RContRBNode, node);
 	}
@@ -459,7 +445,7 @@ RZ_API void *rz_rbtree_cont_find(RContRBTree *tree, void *data, RContRBCmp cmp, 
 	if (!tree->root) {
 		return NULL;
 	}
-	RCRBCmpWrap cmp_wrap = { cmp, NULL, user };
+	RCRBCmpWrap cmp_wrap = { cmp, user };
 	// RBNode search_node = tree->root->node;
 	RBNode *result_node = rz_rbtree_find(&tree->root->node, data, cont_rbtree_search_cmp_wrapper, &cmp_wrap);
 	if (result_node) {

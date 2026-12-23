@@ -73,7 +73,8 @@ static RzStructuredData *structured_data_new_map() {
 		return NULL;
 	}
 	sd->type = STRUCTURED_DATA_TYPE_MAP;
-	sd->v_map = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_structured_data_free);
+	// v_array owns the keys.
+	sd->v_map = ht_sp_new(HT_STR_CONST, NULL, (HtSPFreeValue)rz_structured_data_free);
 	sd->v_array = rz_pvector_new((RzPVectorFree)free);
 	if (!sd->v_map || !sd->v_array) {
 		rz_structured_data_free(sd);
@@ -182,17 +183,23 @@ static bool structured_data_map_add(RZ_NONNULL RzStructuredData *parent, const c
 		return false;
 	}
 
-	return rz_pvector_push(pvec, key_copy);
+	if (!rz_pvector_push(pvec, key_copy)) {
+		// deletes the child as well.
+		ht_sp_delete(map, key);
+		free(key_copy);
+		RZ_LOG_ERROR("struct_factory: cannot add value with key: '%s'\n", key);
+		return false;
+	}
+	return true;
 }
 
 static bool structured_data_array_add(RZ_NONNULL RzStructuredData *parent, RZ_NONNULL RZ_OWN RzStructuredData *child) {
 	RzPVector *pvec = parent->v_array;
-	if (!pvec || !child) {
+	if (!pvec || !child || !rz_pvector_push(pvec, child)) {
 		RZ_LOG_ERROR("struct_factory: invalid array value\n");
 		rz_structured_data_free(child);
 		return false;
 	}
-	rz_pvector_push(pvec, child);
 	return true;
 }
 
@@ -253,7 +260,8 @@ static char *structured_data_bytes_to_string(const ut8 *buffer, const size_t len
 	case RZ_STRUCTURED_DATA_FORMAT_HEXDUMP:
 		return structured_data_hexdump_padded(buffer, length);
 	default /* RZ_STRUCTURED_DATA_FORMAT_DEFAULT */:
-		return rz_hex_bin2strdup(buffer, length);
+		// the length of rz_hex_bin2strdup() is an int.
+		return length > ST32_MAX ? NULL : rz_hex_bin2strdup(buffer, length);
 	}
 }
 
@@ -832,6 +840,8 @@ RZ_API RZ_OWN char *rz_structured_data_to_json(RZ_NONNULL const RzStructuredData
  * \brief      Iterates over a given RzStructuredData and generates a yaml string
  *
  * \param[in]  sd  The RzStructuredData to iterate over
+ *
+ * \return     On success returns a yaml string, or NULL if the data is nested deeper than RZ_PRINT_JSON_DEPTH_LIMIT
  */
 RZ_API RZ_OWN char *rz_structured_data_to_yaml(RZ_NONNULL const RzStructuredData *sd) {
 	rz_return_val_if_fail(sd, NULL);

@@ -107,7 +107,7 @@ RZ_PACKED(
 namespace_t;
 
 static char *string_lookup(string_pool_t *pool, const ut8 *data, ut64 data_size, ut32 i, size_t *length) {
-	if (i > rz_read_le32(&pool->string_count)) {
+	if (i >= rz_read_le32(&pool->string_count)) {
 		return NULL;
 	}
 
@@ -137,6 +137,9 @@ static char *string_lookup(string_pool_t *pool, const ut8 *data, ut64 data_size,
 		}
 
 		name = calloc(n + 1, 1);
+		if (!name) {
+			return NULL;
+		}
 
 		if (n == 0) {
 			if (length) {
@@ -166,7 +169,7 @@ static char *string_lookup(string_pool_t *pool, const ut8 *data, ut64 data_size,
 		// If >0x7fff, stored as a big-endian ut32
 		ut32 n = rz_read_le16(start16++);
 		if (n & 0x8000) {
-			n |= ((n & 0x7fff) << 16) | rz_read_le16(start16++);
+			n = ((n & 0x7fff) << 16) | rz_read_le16(start16++);
 		}
 
 		// Size of UTF-16LE without NULL
@@ -176,7 +179,7 @@ static char *string_lookup(string_pool_t *pool, const ut8 *data, ut64 data_size,
 			return NULL;
 		}
 
-		name = (char *)rz_str_utf16_to_utf8((const ut8 *)start16, n, false);
+		name = n ? (char *)rz_str_utf16_to_utf8((const ut8 *)start16, n, false) : rz_str_dup("");
 		// If UTF-16LE, decode to UTF-8 so we can print it to the screen
 		if (!name) {
 			RZ_LOG_ERROR("Failed to decode UTF16-LE\n");
@@ -249,18 +252,12 @@ static bool dump_element(RzStrBuf *sb, string_pool_t *pool, namespace_t *namespa
 			if (key && *key == '\0') {
 				free((char *)key);
 				resource_key = true;
+				key = "null";
 				if (resource_map && key_index < resource_map_length) {
 					ut32 resource = rz_read_le32(&resource_map[key_index]);
-					if (resource >= 0x1010000) {
-						resource -= 0x1010000;
-						if (resource < ANDROID_ATTRIBUTE_NAMES_SIZE) {
-							key = ANDROID_ATTRIBUTE_NAMES[resource];
-						}
-					} else {
-						key = "null";
+					if (resource >= 0x1010000 && resource - 0x1010000 < ANDROID_ATTRIBUTE_NAMES_SIZE) {
+						key = ANDROID_ATTRIBUTE_NAMES[resource - 0x1010000];
 					}
-				} else {
-					key = "null";
 				}
 			}
 			char *value = resource_value(pool, data, data_size, &a.value);
@@ -288,6 +285,26 @@ static bool dump_element(RzStrBuf *sb, string_pool_t *pool, namespace_t *namespa
 	rz_strbuf_appendf(sb, ">\n");
 	free(name);
 	return true;
+}
+
+/**
+ * \brief Copy the content of a chunk
+ *
+ * \param offset Offset of the content, after the header of the chunk
+ * \param size Size of the content
+ * \param min_size Smallest valid size of the content
+ * \return The copy to release with free(), or NULL if the chunk is invalid
+ */
+static void *read_chunk(RzBuffer *buffer, ut64 offset, ut32 size, ut32 min_size) {
+	if (size < min_size || size > rz_buf_size(buffer) - offset) {
+		return NULL;
+	}
+	void *content = malloc(size);
+	if (content && rz_buf_read_at(buffer, offset, content, size) != size) {
+		free(content);
+		return NULL;
+	}
+	return content;
 }
 
 /**
@@ -346,21 +363,24 @@ RZ_API RZ_OWN char *rz_axml_decode(RZ_NONNULL const ut8 *data, const ut64 data_s
 		// After reading the original chunk header, read the type-specific
 		// header
 		offset += sizeof(header);
+		// The size includes the header
+		if (header.size < sizeof(header)) {
+			goto bad;
+		}
+		ut32 content_size = header.size - sizeof(header);
 
 		switch (type) {
 		case TYPE_STRING_POOL: {
-			ut16 header_size = header.size;
-			if (header_size == 0 || header_size > data_size) {
-				goto bad;
-			}
-
-			pool = malloc(header_size);
+			free(pool);
+			pool = read_chunk(buffer, offset, content_size, sizeof(*pool));
 			if (!pool) {
 				goto bad;
 			}
 
-			if (rz_buf_read_at(buffer, offset, (void *)pool, header_size) != header_size) {
-				goto bad;
+			// Strings after the end of the chunk do not exist
+			ut32 max_count = (content_size - sizeof(*pool)) / sizeof(pool->offsets[0]);
+			if (rz_read_le32(&pool->string_count) > max_count) {
+				rz_write_le32(&pool->string_count, max_count);
 			}
 			break;
 		}
@@ -370,17 +390,13 @@ RZ_API RZ_OWN char *rz_axml_decode(RZ_NONNULL const ut8 *data, const ut64 data_s
 				goto bad;
 			}
 
-			ut16 header_size = header.size;
-			if (header_size == 0 || header_size > data_size) {
-				goto bad;
-			}
-
-			start_element_t *element = malloc(header_size);
+			start_element_t *element = read_chunk(buffer, offset, content_size, sizeof(*element));
 			if (!element) {
 				goto bad;
 			}
 
-			if (rz_buf_read_at(buffer, offset, (void *)element, header_size) != header_size) {
+			ut32 max_count = (content_size - sizeof(*element)) / sizeof(element->attributes[0]);
+			if (rz_read_le16(&element->attribute_count) > max_count) {
 				free(element);
 				goto bad;
 			}
@@ -419,7 +435,7 @@ RZ_API RZ_OWN char *rz_axml_decode(RZ_NONNULL const ut8 *data, const ut64 data_s
 			// If there is already a start namespace, override it
 			free(namespace);
 			namespace = malloc(sizeof(*namespace));
-			if (rz_buf_fread_at(buffer, offset, (ut8 *)namespace, "iiii", 1) != sizeof(*namespace)) {
+			if (!namespace || rz_buf_fread_at(buffer, offset, (ut8 *)namespace, "iiii", 1) != sizeof(*namespace)) {
 				goto bad;
 			}
 			break;
@@ -427,7 +443,7 @@ RZ_API RZ_OWN char *rz_axml_decode(RZ_NONNULL const ut8 *data, const ut64 data_s
 			break;
 		case TYPE_RESOURCE_MAP:
 			resource_map = (ut32 *)(data + offset);
-			resource_map_length = header.size;
+			resource_map_length = content_size;
 			if (resource_map_length > data_size - offset) {
 				goto bad;
 			}
@@ -437,7 +453,7 @@ RZ_API RZ_OWN char *rz_axml_decode(RZ_NONNULL const ut8 *data, const ut64 data_s
 			RZ_LOG_WARN("Type is not recognized: %#x\n", type);
 		}
 
-		offset += header.size - sizeof(header);
+		offset += content_size;
 	}
 
 	rz_buf_free(buffer);
@@ -450,6 +466,7 @@ error:
 	if (buffer)
 		rz_buf_free(buffer);
 	free(pool);
+	free(namespace);
 	rz_strbuf_free(sb);
 	return NULL;
 }

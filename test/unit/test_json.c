@@ -1595,6 +1595,62 @@ static int test_json_indent_long_colors_and_tab() {
 	mu_end;
 }
 
+static int test_json_indent_escaped_delimiters() {
+	const char *in = "{\"a\":\"b\\\\\",\"c\":\"\\\\\\\"\",\"d\":\"x\\\"y\\n\"}";
+	char *out = rz_print_json_indent(in, false, "  ", NULL);
+	mu_assert_streq_free(out, "{\n  \"a\": \"b\\\\\",\n  \"c\": \"\\\\\\\"\",\n  \"d\": \"x\\\"y\\n\"\n}", "strings end at the right quote");
+	out = rz_print_json_human(in);
+	mu_assert_streq_free(out, "a: b\\\\\nc: \\\\\\\"\nd: x\\\"y\\n", "escaped quotes are kept");
+	// a color never splits an escaped delimiter
+	const char *palette[] = { "<f>", "<t>", "<k>", "<v>", "<r>" };
+	out = rz_print_json_indent("{\"\\\"\":\"\\\\\"}", true, "", palette);
+	mu_assert_streq_free(out, "{\n\"<k>\\\"<r>\": \"<v>\\\\<r>\"<r>\n}", "colored output");
+	mu_end;
+}
+
+static int test_json_indent_partial_palette() {
+	const char *palette[] = { NULL, NULL, "<k>", NULL, "<r>" };
+	char *out = rz_print_json_indent("{\"a\":true,\"b\":false,\"c\":\"d\"}", true, "", palette);
+	mu_assert_streq_free(out, "{\n\"<k>a<r>\": true<r>,\n\"<k>b<r>\": false<r>,\n\"<k>c<r>\": \"d<r>\"<r>\n}", "missing colors are left out");
+	mu_end;
+}
+
+static int test_json_indent_large() {
+	// 20 output bytes per input byte do not fit into an int.
+	const size_t len = 108 * 1000 * 1000;
+	char *in = malloc(len + 1);
+	mu_assert_notnull(in, "input");
+	memset(in, ' ', len);
+	in[0] = '[';
+	in[len - 2] = '1';
+	in[len - 1] = ']';
+	in[len] = '\0';
+	char *out = rz_print_json_indent(in, false, "  ", NULL);
+	mu_assert_streq_free(out, "[\n  1\n]", "indent");
+	out = rz_print_json_human(in);
+	mu_assert_streq_free(out, "1", "human");
+	free(in);
+	mu_end;
+}
+
+static int test_json_layout() {
+	// Mirrored by Json in librz/util/odin/json_parser.odin and Pj in pj.odin.
+	const size_t value = 2 * sizeof(void *);
+	mu_assert_eq(sizeof(RzJsonType), sizeof(int), "type");
+	mu_assert_eq(rz_offsetof(RzJson, key), sizeof(void *), "key");
+	mu_assert_eq(rz_offsetof(RzJson, str_value), value, "str_value");
+	mu_assert_eq(rz_offsetof(RzJson, num.u_value), value, "u_value");
+	mu_assert_eq(rz_offsetof(RzJson, num.dbl_value), value + sizeof(ut64), "dbl_value");
+	mu_assert_eq(rz_offsetof(RzJson, children.count), value, "count");
+	mu_assert_eq(rz_offsetof(RzJson, children.first), value + sizeof(size_t), "first");
+	mu_assert_eq(rz_offsetof(RzJson, children.last), value + 2 * sizeof(size_t), "last");
+	mu_assert_eq(sizeof(RzJson), rz_offsetof(RzJson, next) + sizeof(void *), "size");
+	if (sizeof(void *) == 8) {
+		mu_assert_eq(rz_offsetof(RzJson, next), 40, "next");
+	}
+	mu_end;
+}
+
 static int test_json_validate_stream(void) {
 	const char *valid_cases[] = {
 		"",
@@ -1702,6 +1758,10 @@ static int all_tests(void) {
 	mu_run_test(test_json_as_string_int);
 	mu_run_test(test_json_locale);
 	mu_run_test(test_json_indent_long_colors_and_tab);
+	mu_run_test(test_json_indent_escaped_delimiters);
+	mu_run_test(test_json_indent_partial_palette);
+	mu_run_test(test_json_indent_large);
+	mu_run_test(test_json_layout);
 	mu_run_test(test_json_validate_stream);
 	return tests_passed != tests_run;
 }

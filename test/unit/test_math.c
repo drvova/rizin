@@ -85,10 +85,43 @@ static bool test_welford_geometric(void) {
 	mu_end;
 }
 
+static bool test_welford_replacement(void) {
+	RzMathWelfordSums wf;
+	rz_math_welford_init(&wf, 2.0);
+	mu_assert_true(rz_math_welford_amean(&wf) == 0.0, "no mean of 0 values");
+	mu_assert_true(rz_math_welford_gmean(&wf) == 0.0, "no geometric mean of 0 values");
+	rz_math_welford_push(&wf, 8.0);
+	mu_assert_true(rz_math_welford_avar(&wf) == 0.0, "variance of 1 value");
+	mu_assert_true(rz_math_welford_gstddev(&wf) == 0.0, "geometric deviation of 1 value");
+	rz_math_welford_push(&wf, -5.0);
+	rz_math_welford_push(&wf, 0.0);
+	mu_assert_eq(rz_math_welford_n(&wf), 3, "n");
+	mu_assert_true(rz_math_welford_amean(&wf) == 4.0, "mean with replaced values");
+	mu_assert_true(rz_math_welford_avar(&wf) == 8.0, "variance with replaced values");
+	rz_math_welford_clear(&wf);
+	mu_assert_eq(rz_math_welford_n(&wf), 0, "cleared");
+	mu_assert_true(wf.geo_repl == 0.0, "replacement is cleared");
+	mu_end;
+}
+
+// The Odin implementation mirrors this structure.
+static bool test_welford_layout(void) {
+	mu_assert_eq(rz_offsetof(RzMathWelfordSums, amean), 8, "amean");
+	mu_assert_eq(rz_offsetof(RzMathWelfordSums, asums), 16, "asums");
+	mu_assert_eq(rz_offsetof(RzMathWelfordSums, gmean), 24, "gmean");
+	mu_assert_eq(rz_offsetof(RzMathWelfordSums, ln_v_sums), 32, "ln_v_sums");
+	mu_assert_eq(rz_offsetof(RzMathWelfordSums, gsums), 40, "gsums");
+	mu_assert_eq(rz_offsetof(RzMathWelfordSums, geo_repl), 48, "geo_repl");
+	mu_assert_eq(sizeof(RzMathWelfordSums), 56, "size");
+	mu_end;
+}
+
 static int all_tests(void) {
 
 	mu_run_test(test_welford_arithmetic);
 	mu_run_test(test_welford_geometric);
+	mu_run_test(test_welford_replacement);
+	mu_run_test(test_welford_layout);
 
 	return tests_passed != tests_run;
 }

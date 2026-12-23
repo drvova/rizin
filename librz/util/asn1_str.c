@@ -7,6 +7,10 @@
 
 static const char *_hex = "0123456789abcdef";
 
+#define ASN1_HEXDUMP_COLUMNS 16
+/// Two digits and a space per byte, the readable characters and a newline
+#define ASN1_HEXDUMP_ROW_SIZE (ASN1_HEXDUMP_COLUMNS * 4 + 1)
+
 /**
  * \brief      Allocates and initializes an RzASN1String structure
  *
@@ -232,7 +236,7 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_boolean(RZ_NULLABLE const ut8 *buf
  * \param[in]  buffer     The buffer to read from
  * \param[in]  length     The length of the buffer
  *
- * \return     On success returns a valid pointer, otherwise NULL
+ * \return     On success returns a valid pointer, otherwise NULL, also if the string is too long for RzASN1String
  */
 RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_integer(RZ_NULLABLE const ut8 *buffer, ut32 length) {
 	ut32 i, j;
@@ -242,7 +246,10 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_integer(RZ_NULLABLE const ut8 *buf
 	if (!buffer || !length) {
 		return NULL;
 	}
-	size = 3 * length;
+	size = 3 * (ut64)length;
+	if (size > UT32_MAX) {
+		return NULL;
+	}
 	str = (char *)malloc(size);
 	if (!str) {
 		return NULL;
@@ -268,34 +275,32 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_integer(RZ_NULLABLE const ut8 *buf
  * \param[in]  buffer     The buffer to read from
  * \param[in]  length     The length of the buffer
  *
- * \return     On success returns a valid pointer, otherwise NULL
+ * \return     On success returns a valid pointer, otherwise NULL, also if the string is too long for RzASN1String
  */
 RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_bytes(RZ_NULLABLE const ut8 *buffer, ut32 length) {
-	ut32 i, j, k;
-	ut64 size;
-	ut8 c;
-	char *str;
 	if (!buffer || !length) {
 		return NULL;
 	}
-	size = (4 * length);
-	size += (64 - (size % 64));
-	str = (char *)malloc(size);
+	const ut64 rows = ((ut64)length + ASN1_HEXDUMP_COLUMNS - 1) / ASN1_HEXDUMP_COLUMNS;
+	const ut64 size = rows * ASN1_HEXDUMP_ROW_SIZE;
+	if (size > UT32_MAX) {
+		return NULL;
+	}
+	char *str = (char *)malloc(size);
 	if (!str) {
 		return NULL;
 	}
-	memset(str, 0x20, size);
+	memset(str, ' ', size);
 
-	for (i = 0, j = 0, k = 48; i < length && j < size && k < size; i++, j += 3, k++) {
-		c = buffer[i];
-		str[j + 0] = _hex[c >> 4];
-		str[j + 1] = _hex[c & 15];
-		str[j + 2] = ' ';
-		str[k] = (c >= ' ' && c <= '~') ? c : '.';
-		if (i % 16 == 15) {
-			str[j + 19] = '\n';
-			j += 17;
-			k += 49;
+	for (ut32 i = 0; i < length; i++) {
+		const ut8 c = buffer[i];
+		const ut32 column = i % ASN1_HEXDUMP_COLUMNS;
+		char *row = str + (ut64)(i / ASN1_HEXDUMP_COLUMNS) * ASN1_HEXDUMP_ROW_SIZE;
+		row[column * 3 + 0] = _hex[c >> 4];
+		row[column * 3 + 1] = _hex[c & 15];
+		row[ASN1_HEXDUMP_COLUMNS * 3 + column] = (c >= ' ' && c <= '~') ? c : '.';
+		if (column == ASN1_HEXDUMP_COLUMNS - 1) {
+			row[ASN1_HEXDUMP_ROW_SIZE - 1] = '\n';
 		}
 	}
 	str[size - 1] = '\0';
@@ -310,6 +315,10 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_bytes(RZ_NULLABLE const ut8 *buffe
 
 /**
  * \brief      Allocates and initializes an RzASN1String structure containing a OID
+ *
+ * A known OID is printed as its name followed by the numbers, for example
+ * "commonName (2.5.4.3)". If only its first arcs are known, the other ones are
+ * appended to the name, separated by '/'.
  *
  * \param[in]  buffer     The buffer to read from
  * \param[in]  length     The length of the buffer
@@ -333,17 +342,23 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_oid(RZ_NULLABLE const ut8 *buffer,
 	end = buffer + length;
 	for (start = buffer; start < end && slen < RZ_ASN1_OID_LEN; start++) {
 		ut8 c = *start;
+		if (oid > (UT64_MAX >> 7)) {
+			// the arc does not fit.
+			rz_strbuf_fini(&sb);
+			return NULL;
+		}
 		oid <<= 7;
 		oid |= (c & 0x7F);
 		bits += 7;
 		if (!(c & 0x80)) {
 			if (!slen) {
-				ut32 m = oid / 40;
-				ut32 n = oid % 40;
-				rz_strbuf_appendf(&sb, "%01u.%01u", m, n);
+				// the first arc is at most 2, and only then the second one can exceed 39.
+				ut32 m = RZ_MIN(oid / 40, 2);
+				ut64 n = oid - m * 40;
+				rz_strbuf_appendf(&sb, "%u.%" PFMT64u, m, n);
 				slen = rz_strbuf_length(&sb);
 			} else {
-				rz_strbuf_appendf(&sb, ".%01u", (ut32)oid);
+				rz_strbuf_appendf(&sb, ".%" PFMT64u, oid);
 				slen = rz_strbuf_length(&sb);
 			}
 			oid = 0;
@@ -360,19 +375,24 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_oid(RZ_NULLABLE const ut8 *buffer,
 
 	slen = rz_strbuf_length(&sb);
 	oid_decoded = rz_strbuf_get(&sb);
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(known_oid_list); ++i) {
-		if (slen < known_oid_list[i].length ||
-			(oid_match && oid_match->length > known_oid_list[i].length)) {
+	for (size_t i = 0; i < rz_asn1_known_oids_count; ++i) {
+		if (slen < rz_asn1_known_oids[i].length ||
+			(oid_match && oid_match->length > rz_asn1_known_oids[i].length)) {
 			continue;
 		}
 
-		size_t oid_len = RZ_MIN(slen, known_oid_list[i].length);
-		if (strncmp(known_oid_list[i].oid, oid_decoded, oid_len)) {
+		size_t oid_len = RZ_MIN(slen, rz_asn1_known_oids[i].length);
+		if (strncmp(rz_asn1_known_oids[i].oid, oid_decoded, oid_len)) {
 			continue;
 		}
 
-		oid_match = &known_oid_list[i];
-		if (known_oid_list[i].length == slen) {
+		if (oid_decoded[oid_len] && oid_decoded[oid_len] != '.') {
+			// only a part of an arc is the same.
+			continue;
+		}
+
+		oid_match = &rz_asn1_known_oids[i];
+		if (rz_asn1_known_oids[i].length == slen) {
 			// perfect match
 			break;
 		}
@@ -394,7 +414,7 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_oid(RZ_NULLABLE const ut8 *buffer,
 		// partial match, so we return the partial name and the remaining ids.
 		rz_strbuf_append(&match, oid_decoded + oid_match->length);
 		const char *partial_str = rz_strbuf_get(&match);
-		rz_str_replace_ch((char *)partial_str + oid_match->length, '.', '/', 1);
+		rz_str_replace_ch((char *)partial_str + strlen(oid_match->name), '.', '/', 1);
 	}
 
 	rz_strbuf_appendf(&match, " (%s)", oid_decoded);

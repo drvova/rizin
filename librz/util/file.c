@@ -935,67 +935,101 @@ repeat:
 	return NULL;
 }
 
+/**
+ * \brief Map the whole file at \p m->fd.
+ * \return false on failure, \p m is not changed in this case.
+ *
+ * The buffer is NULL if the file is empty.
+ */
 #if __WINDOWS__
-static RzMmap *file_mmap(RzMmap *m) {
+static bool file_mmap(RzMmap *m) {
 	bool is_write = (m->perm & O_WRONLY) || (m->perm & O_RDWR);
 	HANDLE fh = (HANDLE)_get_osfhandle(m->fd);
-	m->len = (DWORD)GetFileSize(fh, (LPDWORD)((char *)&m->len + sizeof(DWORD)));
-	if (m->len == INVALID_FILE_SIZE) {
+	ut64 len = 0;
+	len = (DWORD)GetFileSize(fh, (LPDWORD)((char *)&len + sizeof(DWORD)));
+	if (len == INVALID_FILE_SIZE) {
 		rz_sys_perror("GetFileSize");
-		goto err;
+		return false;
 	}
-	if (m->len != 0) {
-		m->fm = CreateFileMappingW(fh,
+	void *fm = NULL;
+	ut8 *buf = NULL;
+	if (len != 0) {
+		fm = CreateFileMappingW(fh,
 			NULL,
 			is_write ? PAGE_READWRITE : PAGE_READONLY,
 			0, 0, NULL);
-		if (!m->fm) {
+		if (!fm) {
 			rz_sys_perror("CreateFileMapping mmap");
-			goto err;
+			return false;
 		}
-		m->buf = MapViewOfFileEx(m->fm,
+		buf = MapViewOfFileEx(fm,
 			is_write ? (FILE_MAP_READ | FILE_MAP_WRITE) : FILE_MAP_READ,
 			0, 0, 0, (void *)m->base);
-		if (!m->buf) {
+		if (!buf) {
 			rz_sys_perror("MapViewOfFileEx");
-			goto err;
+			CloseHandle(fm);
+			return false;
 		}
 	}
-	return m;
-err:
-	rz_file_mmap_free(m);
-	return NULL;
+	m->fm = fm;
+	m->buf = buf;
+	m->len = len;
+	return true;
 }
 #elif __UNIX__
-static RzMmap *file_mmap(RzMmap *m) {
-	m->len = lseek(m->fd, (off_t)0, SEEK_END);
-	if (m->len > 0) {
+static bool file_mmap(RzMmap *m) {
+	const ut64 len = lseek(m->fd, (off_t)0, SEEK_END);
+	ut8 *buf = NULL;
+	if (len > 0) {
 		bool is_write = (m->perm & O_WRONLY) || (m->perm & O_RDWR);
-		m->buf = mmap((void *)(size_t)m->base,
-			m->len,
+		buf = mmap((void *)(size_t)m->base,
+			len,
 			is_write ? PROT_READ | PROT_WRITE : PROT_READ,
 			MAP_SHARED, m->fd, 0);
-		if (m->buf == MAP_FAILED) {
+		if (buf == MAP_FAILED) {
 			rz_sys_perror("mmap");
-			rz_file_mmap_free(m);
-			return NULL;
+			return false;
 		}
 	}
-	return m;
+	m->buf = buf;
+	m->len = len;
+	return true;
 }
 #else
-static RzMmap *file_mmap(RzMmap *m) {
-	m->len = lseek(m->fd, (off_t)0, SEEK_END);
-	m->buf = malloc(m->len);
-	if (!m->buf) {
-		rz_file_mmap_free(m);
-		return NULL;
+static bool file_mmap(RzMmap *m) {
+	const ut64 len = lseek(m->fd, (off_t)0, SEEK_END);
+	ut8 *buf = malloc(len);
+	if (!buf) {
+		return false;
 	}
 	lseek(m->fd, (off_t)0, SEEK_SET);
-	rz_xread(m->fd, m->buf, m->len);
-	return m;
+	rz_xread(m->fd, buf, len);
+	m->buf = buf;
+	m->len = len;
+	return true;
 }
 #endif
+
+/// Release the mapping and leave an empty one.
+static void file_munmap(RzMmap *m) {
+#if __WINDOWS__
+	if (m->buf) {
+		UnmapViewOfFile(m->buf);
+	}
+	if (m->fm) {
+		CloseHandle(m->fm);
+	}
+	m->fm = NULL;
+#elif __UNIX__
+	if (m->buf) {
+		munmap(m->buf, m->len);
+	}
+#else
+	free(m->buf);
+#endif
+	m->buf = NULL;
+	m->len = 0;
+}
 
 RZ_API RzMmap *rz_file_mmap(const char *file, int perm, int mode, ut64 base) {
 	RzMmap *m = NULL;
@@ -1017,62 +1051,58 @@ RZ_API RzMmap *rz_file_mmap(const char *file, int perm, int mode, ut64 base) {
 		rz_file_mmap_free(m);
 		return NULL;
 	}
-	return file_mmap(m);
+	if (!file_mmap(m)) {
+		rz_file_mmap_free(m);
+		return NULL;
+	}
+	return m;
 }
 
 RZ_API void rz_file_mmap_free(RzMmap *m) {
 	if (!m) {
 		return;
 	}
-#if __WINDOWS__
-	if (m->buf) {
-		UnmapViewOfFile(m->buf);
-	}
-	if (m->fm) {
-		CloseHandle(m->fm);
-	}
-	if (m->fd != -1) {
-		_close(m->fd);
-	}
-#elif __UNIX__
-	munmap(m->buf, m->len);
+	file_munmap(m);
 	if (m->fd != -1) {
 		close(m->fd);
 	}
-#endif
 	free(m->filename);
 	free(m);
 }
 
+/**
+ * \brief Change the size of a mapped file and map it again.
+ * \param m The mapping, which stays valid if the function fails.
+ * \param newsize The new size of the file.
+ * \return The new address of the content. NULL on failure or if \p newsize is 0.
+ *
+ * The caller must take the address and the length from \p m after a failure too.
+ */
 RZ_API void *rz_file_mmap_resize(RzMmap *m, ut64 newsize) {
 #if __WINDOWS__
-	if (m->buf) {
-		UnmapViewOfFile(m->buf);
-	}
-	if (m->fm) {
-		CloseHandle(m->fm);
-	}
+	// a mapped file can't be truncated
+	file_munmap(m);
 	if (m->fd != -1) {
-		_close(m->fd);
+		close(m->fd);
 	}
-#elif __UNIX__
-	if (m->buf && m->len != 0 && munmap(m->buf, m->len) != 0) {
+	const bool truncated = rz_sys_truncate(m->filename, newsize);
+	m->fd = rz_sys_open(m->filename, m->perm, m->mode);
+	if (m->fd == -1 || !file_mmap(m)) {
 		return NULL;
 	}
-#endif
+	return truncated ? m->buf : NULL;
+#else
+	RzMmap old = *m;
 	if (!rz_sys_truncate(m->filename, newsize)) {
 		return NULL;
 	}
-	m->fd = rz_sys_open(m->filename, m->perm, m->mode);
-	if (m->fd == -1) {
-		rz_file_mmap_free(m);
-		return NULL;
-	}
-	// In case of mmap failure it frees the RzMmap and return NULL
 	if (!file_mmap(m)) {
+		rz_sys_truncate(m->filename, old.len);
 		return NULL;
 	}
+	file_munmap(&old);
 	return m->buf;
+#endif
 }
 
 RZ_API char *rz_file_temp(const char *prefix) {

@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-#define NELEM(N, ELEMPER) ((N + (ELEMPER) - 1) / (ELEMPER))
+#define NELEM(N, ELEMPER) ((N) / (ELEMPER) + ((N) % (ELEMPER) ? 1 : 0))
 #define BV_ELEM_SIZE      8U
 
 // optimization for reversing 8 bits which uses 32 bits
@@ -26,7 +26,18 @@ ut8 reverse_lt_8bits(ut8 x, ut8 w) {
 		s--;
 	}
 	r <<= s; // shift when v's highest bits are zero
-	return r;
+	return r & m; // r started with all bits of v
+}
+
+/**
+ * \brief Clear the bits past the length of \p bv, which must be zero for functions that work on entire bytes.
+ */
+static void clear_unused_bits(RzBitVector *bv) {
+	if (bv->len <= 64) {
+		bv->bits.small_u &= rz_num_bitmask(bv->len);
+	} else if (bv->len % BV_ELEM_SIZE) {
+		bv->bits.large_a[bv->len / BV_ELEM_SIZE] &= rz_num_bitmask(bv->len % BV_ELEM_SIZE);
+	}
 }
 
 /**
@@ -38,6 +49,9 @@ static bool resize_large_a(RzBitVector *bv, size_t n_bytes) {
 		// dont drop stack backed contents unless heap alloc succeeded.
 		if (!tmp) {
 			return false;
+		}
+		if (bv->bits.large_a) {
+			memcpy(tmp, bv->bits.large_a, RZ_MIN(bv->_elem_len, n_bytes));
 		}
 		bv->bits.large_a = tmp;
 		bv->stack_alloc = false;
@@ -126,15 +140,14 @@ RZ_API void rz_bv_free(RZ_NULLABLE RzBitVector *bv) {
 RZ_API RZ_OWN char *rz_bv_as_string(RZ_NONNULL const RzBitVector *bv) {
 	rz_return_val_if_fail(bv, NULL);
 
-	char *str = (char *)malloc(bv->len + 1);
+	char *str = (char *)malloc((size_t)bv->len + 1);
 	if (!str) {
 		return NULL;
 	}
 
-	for (ut32 i = bv->len - 1, j = 0; i > 0; --i, j++) {
-		str[j] = rz_bv_get(bv, i) ? '1' : '0';
+	for (ut32 i = bv->len, j = 0; i > 0; --i, j++) {
+		str[j] = rz_bv_get(bv, i - 1) ? '1' : '0';
 	}
-	str[bv->len - 1] = rz_bv_get(bv, 0) ? '1' : '0';
 	str[bv->len] = '\0';
 
 	return str;
@@ -282,30 +295,29 @@ static ut32 bv_copy_nbits_large_aligned(RzBitVector *dst, ut32 dst_start_pos, co
 	ut32 src_byte = src_start_pos / BV_ELEM_SIZE;
 	ut32 dst_byte = dst_start_pos / BV_ELEM_SIZE;
 
-	// Handle starting bits
+	// If both vectors are the same, then writing any part can overwrite the source of the others
+	ut8 start_byte = start_bits > 0 ? src->bits.large_a[src_byte++] : 0;
+	ut8 trailing_byte = trailing_bits > 0 ? src->bits.large_a[src_byte + middle_bytes] : 0;
+	ut32 dst_start_byte = dst_byte;
 	if (start_bits > 0) {
-		ut8 src_offset = src_start_pos % BV_ELEM_SIZE;
-		dst->bits.large_a[dst_byte] = rz_bits_copy_ut8(src->bits.large_a[src_byte], src_offset, dst->bits.large_a[dst_byte], src_offset, start_bits);
-		src_byte++;
 		dst_byte++;
 	}
 
 	// Handle middle bytes
 	if (middle_bytes > 0) {
-		if (src->bits.large_a == dst->bits.large_a) {
-			// Copy within the same vector
-			memmove(&dst->bits.large_a[dst_byte], &src->bits.large_a[src_byte], middle_bytes);
-		} else {
-			memcpy(&dst->bits.large_a[dst_byte], &src->bits.large_a[src_byte], middle_bytes);
-		}
-
-		src_byte += middle_bytes;
+		memmove(&dst->bits.large_a[dst_byte], &src->bits.large_a[src_byte], middle_bytes);
 		dst_byte += middle_bytes;
+	}
+
+	// Handle starting bits
+	if (start_bits > 0) {
+		ut8 offset = src_start_pos % BV_ELEM_SIZE;
+		dst->bits.large_a[dst_start_byte] = rz_bits_copy_ut8(start_byte, offset, dst->bits.large_a[dst_start_byte], offset, start_bits);
 	}
 
 	// Handle trailing bits
 	if (trailing_bits > 0) {
-		dst->bits.large_a[dst_byte] = rz_bits_copy_ut8(src->bits.large_a[src_byte], 0, dst->bits.large_a[dst_byte], 0, trailing_bits);
+		dst->bits.large_a[dst_byte] = rz_bits_copy_ut8(trailing_byte, 0, dst->bits.large_a[dst_byte], 0, trailing_bits);
 	}
 
 	return nbit;
@@ -434,7 +446,7 @@ static ut32 bv_copy_nbits_large_unaligned(RzBitVector *dst, ut32 dst_start_pos, 
 		ut8 bits_to_write = RZ_MIN(bits_remaining, BV_ELEM_SIZE - dst_offset);
 
 		ut16 buffer;
-		if (src_byte < dst->_elem_len - 1 && src_offset + bits_to_write > BV_ELEM_SIZE) {
+		if (src_offset + bits_to_write > BV_ELEM_SIZE) {
 			// If the bit subset spans across byte boundary, then read two bytes
 			buffer = src->bits.large_a[src_byte + 1] << BV_ELEM_SIZE | src->bits.large_a[src_byte];
 		} else {
@@ -468,11 +480,14 @@ static ut32 bv_copy_nbits_large_unaligned(RzBitVector *dst, ut32 dst_start_pos, 
 RZ_API ut32 rz_bv_copy_nbits(RZ_NONNULL RzBitVector *dst, ut32 dst_start_pos, RZ_NONNULL const RzBitVector *src, ut32 src_start_pos, ut32 nbit) {
 	rz_return_val_if_fail(src && dst, 0);
 
+	// prevent overflow
+	if (src_start_pos >= src->len || dst_start_pos >= dst->len) {
+		return 0;
+	}
+
 	ut32 max_nbit = RZ_MIN((src->len - src_start_pos),
 		(dst->len - dst_start_pos));
-
-	// prevent overflow
-	if (max_nbit < nbit) {
+	if (!nbit || max_nbit < nbit) {
 		return 0;
 	}
 
@@ -493,8 +508,10 @@ RZ_API ut32 rz_bv_copy_nbits(RZ_NONNULL RzBitVector *dst, ut32 dst_start_pos, RZ
 		}
 
 		// Use a temporary bitvector for same-vector copies
-		RzBitVector *temp = rz_bv_new(rz_bv_len(dst));
-		rz_bv_copy(temp, dst);
+		RzBitVector *temp = rz_bv_dup(dst);
+		if (!temp) {
+			return 0;
+		}
 		ut32 bits_copied = bv_copy_nbits_large_unaligned(temp, dst_start_pos, src, src_start_pos, nbit);
 		rz_bv_copy(dst, temp);
 		rz_bv_free(temp);
@@ -517,7 +534,7 @@ RZ_API ut32 rz_bv_copy_nbits(RZ_NONNULL RzBitVector *dst, ut32 dst_start_pos, RZ
  * \return ret RzBitVector, pointer to the new bitvector instance
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_prepend_zero(RZ_NONNULL RzBitVector *bv, ut32 delta_len) {
-	rz_return_val_if_fail(bv, NULL);
+	rz_return_val_if_fail(bv && delta_len <= UT32_MAX - bv->len, NULL);
 
 	ut32 new_len = bv->len + delta_len;
 	RzBitVector *ret = rz_bv_new(new_len);
@@ -539,7 +556,7 @@ RZ_API RZ_OWN RzBitVector *rz_bv_prepend_zero(RZ_NONNULL RzBitVector *bv, ut32 d
  * \return ret RzBitVector, pointert to the new btivector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_append_zero(RZ_NONNULL RzBitVector *bv, ut32 delta_len) {
-	rz_return_val_if_fail(bv, NULL);
+	rz_return_val_if_fail(bv && delta_len <= UT32_MAX - bv->len, NULL);
 
 	ut32 new_len = bv->len + delta_len;
 	RzBitVector *ret = rz_bv_new(new_len);
@@ -562,7 +579,7 @@ RZ_API RZ_OWN RzBitVector *rz_bv_append_zero(RZ_NONNULL RzBitVector *bv, ut32 de
  * \return ret RzBitVector, pointert to the new btivector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_cut_head(RZ_NONNULL RzBitVector *bv, ut32 delta_len) {
-	rz_return_val_if_fail(bv, NULL);
+	rz_return_val_if_fail(bv && delta_len <= bv->len, NULL);
 
 	ut32 new_len = bv->len - delta_len;
 	RzBitVector *ret = rz_bv_new(new_len);
@@ -584,7 +601,7 @@ RZ_API RZ_OWN RzBitVector *rz_bv_cut_head(RZ_NONNULL RzBitVector *bv, ut32 delta
  * \return ret RzBitVector, pointert to the new btivector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_cut_tail(RZ_NONNULL RzBitVector *bv, ut32 delta_len) {
-	rz_return_val_if_fail(bv, NULL);
+	rz_return_val_if_fail(bv && delta_len <= bv->len, NULL);
 
 	ut32 new_len = bv->len - delta_len;
 	RzBitVector *ret = rz_bv_new(new_len);
@@ -607,8 +624,11 @@ RZ_API RZ_OWN RzBitVector *rz_bv_cut_tail(RZ_NONNULL RzBitVector *bv, ut32 delta
  * \return ret RzBitVector, the new bitvector
  */
 RZ_API RZ_OWN RzBitVector *rz_bv_append(RZ_NONNULL const RzBitVector *low, RZ_NONNULL const RzBitVector *high) {
-	rz_return_val_if_fail(low && high, NULL);
+	rz_return_val_if_fail(low && high && high->len <= UT32_MAX - low->len, NULL);
 	RzBitVector *ret = rz_bv_new(high->len + low->len);
+	if (!ret) {
+		return NULL;
+	}
 	rz_bv_copy_nbits(ret, 0, low, 0, low->len);
 	rz_bv_copy_nbits(ret, low->len, high, 0, high->len);
 	return ret;
@@ -620,10 +640,14 @@ RZ_API RZ_OWN RzBitVector *rz_bv_append(RZ_NONNULL const RzBitVector *low, RZ_NO
  * \param high bitvector to occupy the most significant part of the result
  */
 RZ_API void rz_bv_append_inplace(RZ_INOUT RZ_NONNULL RzBitVector *low, RZ_NONNULL const RzBitVector *high) {
-	rz_return_if_fail(low && low);
+	rz_return_if_fail(low && high && high->len <= UT32_MAX - low->len);
 	ut32 low_len = low->len;
-	rz_bv_cast_inplace(low, low->len + high->len, false);
-	rz_bv_copy_nbits(low, low_len, high, 0, high->len);
+	// high can be the same vector as low, whose length changes
+	ut32 high_len = high->len;
+	if (!rz_bv_cast_inplace(low, low_len + high_len, false)) {
+		return;
+	}
+	rz_bv_copy_nbits(low, low_len, high, 0, high_len);
 }
 
 /**
@@ -663,7 +687,7 @@ RZ_API bool rz_bv_set_all(RZ_NONNULL RzBitVector *bv, bool b) {
 	rz_return_val_if_fail(bv, false);
 
 	if (bv->len <= 64) {
-		bv->bits.small_u = b ? UT64_MAX >> (64 - bv->len) : 0;
+		bv->bits.small_u = b ? rz_num_bitmask(bv->len) : 0;
 		return b;
 	}
 
@@ -706,6 +730,7 @@ RZ_API bool rz_bv_toggle_all(RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, false);
 	if (bv->len <= 64) {
 		bv->bits.small_u = ~(bv->bits.small_u);
+		clear_unused_bits(bv);
 		return true;
 	}
 
@@ -713,6 +738,7 @@ RZ_API bool rz_bv_toggle_all(RZ_NONNULL RzBitVector *bv) {
 	for (ut32 i = 0; i < NELEM(bv->len, BV_ELEM_SIZE); ++i) {
 		bv->bits.large_a[i] = ~(bv->bits.large_a[i]);
 	}
+	clear_unused_bits(bv);
 	return true;
 }
 
@@ -991,7 +1017,7 @@ RZ_API bool rz_bv_complement_1_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv) {
 	rz_return_val_if_fail(bv, false);
 	if (bv->len <= 64) {
 		bv->bits.small_u = ~bv->bits.small_u;
-		bv->bits.small_u &= UT64_MAX >> (64 - bv->len);
+		clear_unused_bits(bv);
 		return true;
 	}
 
@@ -1001,6 +1027,7 @@ RZ_API bool rz_bv_complement_1_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv) {
 	for (ut32 i = 0; i < NELEM(bv->len, BV_ELEM_SIZE); ++i) {
 		bv->bits.large_a[i] = ~bv->bits.large_a[i];
 	}
+	clear_unused_bits(bv);
 	return true;
 }
 
@@ -1246,8 +1273,17 @@ RZ_API RZ_OWN RzBitVector *rz_bv_sub(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBit
  */
 RZ_API bool rz_bv_mul_inplace(RZ_NONNULL RZ_INOUT RzBitVector *x, const RZ_NONNULL RzBitVector *y) {
 	rz_return_val_if_fail(x && y, false);
+	if (x == y) {
+		// x is overwritten before all bits of y are read
+		RzBitVector *factor = rz_bv_dup(y);
+		bool res = factor && rz_bv_mul_inplace(x, factor);
+		rz_bv_free(factor);
+		return res;
+	}
 	RzBitVector dup;
-	rz_bv_init(&dup, x->len);
+	if (!rz_bv_init(&dup, x->len)) {
+		return false;
+	}
 	rz_bv_copy(&dup, x);
 	rz_bv_set_all(x, false);
 
@@ -1584,6 +1620,7 @@ RZ_API RZ_OWN RzBitVector *rz_bv_smod(RZ_NONNULL RzBitVector *x, RZ_NONNULL RzBi
  * \return b bit, bool value of MSB
  */
 RZ_API bool rz_bv_msb(RZ_NONNULL const RzBitVector *bv) {
+	rz_return_val_if_fail(bv, false);
 	return rz_bv_get(bv, bv->len - 1);
 }
 
@@ -1732,7 +1769,7 @@ RZ_API ut32 rz_bv_len(RZ_NONNULL const RzBitVector *bv) {
  */
 RZ_API ut32 rz_bv_len_bytes(RZ_NONNULL const RzBitVector *bv) {
 	rz_return_val_if_fail(bv, 0);
-	return (bv->len + 7) >> 3;
+	return NELEM(bv->len, BV_ELEM_SIZE);
 }
 
 /**
@@ -1807,7 +1844,7 @@ RZ_API bool rz_bv_set_from_ut64(RZ_NONNULL RzBitVector *bv, ut64 value) {
 
 	if (bv->len <= 64) {
 		bv->bits.small_u = value;
-		bv->bits.small_u &= (UT64_MAX >> (64 - bv->len));
+		clear_unused_bits(bv);
 		return true;
 	}
 
@@ -1827,7 +1864,7 @@ RZ_API bool rz_bv_set_from_st64(RZ_NONNULL RzBitVector *bv, st64 value) {
 	rz_return_val_if_fail(bv, false);
 	if (bv->len <= 64) {
 		bv->bits.small_u = *((ut64 *)&value);
-		bv->bits.small_u &= (UT64_MAX >> (64 - bv->len));
+		clear_unused_bits(bv);
 		return true;
 	}
 	if (value == 0) {
@@ -1868,14 +1905,14 @@ RZ_API void rz_bv_set_from_bytes_le(RZ_NONNULL RzBitVector *bv, RZ_IN RZ_NONNULL
 		for (ut32 i = 0; i < (size + 7) / 8; i++) {
 			val |= (ut64)buf[i] << (i * 8);
 		}
-		val &= (UT64_MAX >> (64 - size));
+		val &= rz_num_bitmask(size);
 		rz_bv_set_from_ut64(bv, val);
 		return;
 	}
 	for (ut32 i = 0; i < bv->len; i++) {
 		bool bit = false;
 		if (i < size) {
-			ut32 idx = (bit_offset + i) >> 3;
+			ut64 idx = ((ut64)bit_offset + i) >> 3;
 			ut32 sh = (bit_offset + i) & 7;
 			bit = (buf[idx] >> sh) & 1;
 		}
@@ -1898,7 +1935,7 @@ RZ_API void rz_bv_set_from_bytes_be(RZ_NONNULL RzBitVector *bv, RZ_IN RZ_NONNULL
 	for (ut32 i = 0; i < bv->len; i++) {
 		bool bit = false;
 		if (i < size) {
-			ut32 idx = (bit_offset + i) >> 3;
+			ut64 idx = ((ut64)bit_offset + i) >> 3;
 			ut32 sh = ((bit_offset + i) & 7);
 			ut8 b8 = buf[idx];
 			b8 = (size < 8) ? reverse_lt_8bits(b8, size) : (ut8)reverse_byte(b8);
@@ -1957,6 +1994,7 @@ RZ_API bool rz_bv_set_from_buffer_le(RZ_NONNULL RZ_OUT RzBitVector *bv, RZ_NONNU
 
 	rz_buf_read(buf, bv->bits.large_a, byte_size);
 	rz_bv_set_range(bv, bit_size, len - 1, false);
+	clear_unused_bits(bv);
 	return true;
 }
 
@@ -2080,6 +2118,9 @@ RZ_API void rz_bv_set_to_bytes_ble(RZ_NONNULL const RzBitVector *bv, RZ_OUT RZ_N
 RZ_API void rz_bv_set_to_bytes_be(RZ_NONNULL const RzBitVector *bv, RZ_OUT RZ_NONNULL ut8 *buf) {
 	rz_return_if_fail(bv && buf);
 	ut32 bytes = rz_bv_len_bytes(bv);
+	if (!bytes) {
+		return;
+	}
 	if (bv->len > 64) {
 		ut32 end = bytes - 1;
 		for (ut32 i = 0; i < bytes; i++) {
@@ -2171,7 +2212,7 @@ RZ_API ut32 rz_bv_to_ut32(RZ_NONNULL const RzBitVector *x) {
 	ut32 ret = 0;
 	for (ut32 i = 0; i < x->len && i < 32; ++i) {
 		if (rz_bv_get(x, i)) {
-			ret |= 1 << i;
+			ret |= 1U << i;
 		}
 	}
 	return ret;
@@ -2207,7 +2248,7 @@ RZ_API ut64 rz_bv_to_ut64(RZ_NONNULL const RzBitVector *x) {
  */
 RZ_API bool rz_bv_set_range(RZ_NONNULL RzBitVector *bv, ut32 pos_start, ut32 pos_end, bool b) {
 	rz_return_val_if_fail(bv, false);
-	if (pos_start > bv->len - 1 || pos_end > bv->len - 1) {
+	if (pos_start >= bv->len || pos_end >= bv->len) {
 		return false;
 	}
 
@@ -2299,7 +2340,7 @@ RZ_API RZ_OWN RzBitVector *rz_bv_succ(RZ_NONNULL RzBitVector *bv) {
 	}
 
 	RzBitVector *one = rz_bv_new_one(len);
-	RzBitVector *result = rz_bv_sub(bv, one, NULL);
+	RzBitVector *result = rz_bv_add(bv, one, NULL);
 	rz_bv_free(one);
 
 	return result;
@@ -2354,6 +2395,8 @@ RZ_API bool rz_bv_cast_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv, ut32 to_size
 			return false;
 		}
 	} else if (to_size <= 64) {
+		// Can be set from a time when the vector was small
+		bv->bits.small_u = 0;
 		if (bv_copy_nbits_large_to_small(bv, 0, bv, 0, to_size) != to_size) {
 			return false;
 		}
@@ -2367,7 +2410,10 @@ RZ_API bool rz_bv_cast_inplace(RZ_INOUT RZ_NONNULL RzBitVector *bv, ut32 to_size
 		}
 	}
 	bv->len = to_size;
-	rz_bv_set_range(bv, old_size, to_size - 1, fill_bit);
+	if (to_size > old_size) {
+		rz_bv_set_range(bv, old_size, to_size - 1, fill_bit);
+	}
+	clear_unused_bits(bv);
 	return true;
 }
 
@@ -2383,6 +2429,9 @@ RZ_API RzBitVector *rz_bv_cast(RZ_NONNULL RzBitVector *bv, ut32 to_size, bool fi
 	rz_return_val_if_fail(bv, NULL);
 
 	RzBitVector *ret = rz_bv_new(to_size);
+	if (!ret) {
+		return NULL;
+	}
 	rz_bv_set_all(ret, fill_bit);
 	rz_bv_copy_nbits(ret, 0, bv, 0, RZ_MIN(bv->len, to_size));
 

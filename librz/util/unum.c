@@ -114,39 +114,53 @@ RZ_API RzNumBasePrefix rz_num_base_prefix(RZ_NONNULL const char *p, RZ_NULLABLE 
 	return kind;
 }
 
+#if HAVE_ARC4RANDOM && HAVE_ARC4RANDOM_UNIFORM
 static void rz_num_srand(int seed) {
-#if HAVE_ARC4RANDOM_UNIFORM
 	// no-op
 	(void)seed;
-#else
-	srand(seed);
-#endif
 }
 
 static ut32 rz_rand32(ut32 mod) {
-#if HAVE_ARC4RANDOM_UNIFORM
-	return (ut32)arc4random_uniform(mod);
-#else
-	return (ut32)rand() % mod;
-#endif
+	return arc4random_uniform(mod);
 }
 
 static ut64 rz_rand64(ut64 mod) {
-#if HAVE_ARC4RANDOM_UNIFORM && HAVE_ARC4RANDOM
 	if (mod <= UT32_MAX) {
-		return (ut64)arc4random_uniform(mod);
+		return arc4random_uniform(mod);
 	}
-	ut64 high_mod = mod >> 32;
+	// The upper half of a valid value can be equal to the one of mod.
+	const ut32 high_mod = mod >> 32;
 	ut64 value;
 	do {
-		value = (ut64)arc4random_uniform(high_mod) << 32 | (ut64)arc4random();
+		ut64 high = high_mod == UT32_MAX ? arc4random() : arc4random_uniform(high_mod + 1);
+		value = high << 32 | arc4random();
 	} while (value >= mod);
-
 	return value;
-#else
-	return ((ut64)rand() << 32 | (ut64)rand()) % mod;
-#endif
 }
+#else
+static void rz_num_srand(int seed) {
+	srand(seed);
+}
+
+/**
+ * \brief Get 64 random bits from rand(), whose RAND_MAX can be as low as 0x7fff.
+ */
+static ut64 rand_bits(void) {
+	ut64 bits = 0;
+	for (int i = 0; i < 5; i++) {
+		bits = (bits << 15) ^ (ut64)rand();
+	}
+	return bits;
+}
+
+static ut32 rz_rand32(ut32 mod) {
+	return rand_bits() % mod;
+}
+
+static ut64 rz_rand64(ut64 mod) {
+	return rand_bits() % mod;
+}
+#endif
 
 /**
  * \brief Seed the random number generator.
@@ -284,6 +298,7 @@ RZ_API char *rz_num_units(char *buf, size_t len, ut64 num) {
 		if (!buf) {
 			return NULL;
 		}
+		*buf = '\0';
 	}
 	fnum = (long double)num;
 	if (num >= EB) {
@@ -312,6 +327,18 @@ RZ_API char *rz_num_units(char *buf, size_t len, ut64 num) {
 		: "%.1" LDBLFMTf "%c";
 	snprintf(buf, len, fmt_str, fnum, unit);
 	return buf;
+}
+
+/**
+ * \brief Let nc.calc_buf refer to \p source again.
+ *
+ * An evaluation, also a nested one in a callback, leaves it pointing to its
+ * expression, which can be a temporary copy of a part of \p source.
+ */
+static void num_set_source(RZ_NULLABLE RzNum *num, const char *source) {
+	if (num) {
+		num->nc.calc_buf = source;
+	}
 }
 
 RZ_API ut64 rz_num_get(RZ_NULLABLE RzNum *num, RZ_NULLABLE const char *str) {
@@ -357,17 +384,23 @@ RZ_API ut64 rz_num_get_leading(RZ_NULLABLE RzNum *num, RZ_NONNULL const char *st
 		}
 		return 0;
 	}
-	char buf[128];
-	size_t len = (size_t)(p - str);
-	if (len >= sizeof(buf)) {
-		len = sizeof(buf) - 1;
-	}
-	memcpy(buf, str, len);
-	buf[len] = '\0';
 	if (endptr) {
 		*endptr = p;
 	}
-	return rz_num_math_ut64(num, buf);
+	char stack_copy[128];
+	const size_t len = p - str;
+	char *literal = len < sizeof(stack_copy) ? stack_copy : malloc(len + 1);
+	if (!literal) {
+		return 0;
+	}
+	memcpy(literal, str, len);
+	literal[len] = '\0';
+	ut64 value = rz_num_math_ut64(num, literal);
+	if (literal != stack_copy) {
+		free(literal);
+	}
+	num_set_source(num, str);
+	return value;
 }
 
 RZ_API const char *rz_num_calc_index(RZ_NULLABLE RzNum *num, RZ_NULLABLE const char *p) {
@@ -507,8 +540,9 @@ static bool num_leading_value(const char *str, ut64 *out) {
 // both sides by convention. The whole span must be consumed: a non-hex tail
 // fails rather than parsing a prefix and ignoring the rest. The first
 // character is required to be a hex digit so a sign or whitespace (which
-// strtoull would otherwise accept) is rejected.
-static bool num_parse_hex_span(const char *s, size_t len, ut64 *out) {
+// strtoull would otherwise accept) is rejected. A number which does not fit
+// gives UT64_MAX and sets *overflow.
+static bool num_parse_hex_span(const char *s, size_t len, ut64 *out, bool *overflow) {
 	if (!len || len >= 24) {
 		return false;
 	}
@@ -522,9 +556,13 @@ static bool num_parse_hex_span(const char *s, size_t len, ut64 *out) {
 	memcpy(buf, s, len);
 	buf[len] = '\0';
 	char *end = NULL;
+	errno = 0;
 	ut64 v = (ut64)strtoull(buf, &end, 16);
 	if (end != buf + len) {
 		return false;
+	}
+	if (errno == ERANGE) {
+		*overflow = true;
 	}
 	*out = v;
 	return true;
@@ -541,7 +579,8 @@ static bool num_parse_hex_span(const char *s, size_t len, ut64 *out) {
 // instead of dropping through to the leading-number fallback (which used to
 // return just the segment). A token carrying a second ':' (a C++ "a::b"
 // symbol, say) is not a seg:off and is left for the other fallbacks.
-static bool num_segoff_value(const char *str, ut64 *out) {
+// Overflow wraps, unless checked is set, which rejects it.
+static bool num_segoff_value(const char *str, bool checked, ut64 *out) {
 	const char *colon = strchr(str, ':');
 	if (!colon || colon == str || !colon[1]) {
 		return false;
@@ -550,8 +589,13 @@ static bool num_segoff_value(const char *str, ut64 *out) {
 		return false;
 	}
 	ut64 seg, off;
-	if (!num_parse_hex_span(str, (size_t)(colon - str), &seg) ||
-		!num_parse_hex_span(colon + 1, strlen(colon + 1), &off)) {
+	bool overflow = false;
+	if (!num_parse_hex_span(str, (size_t)(colon - str), &seg, &overflow) ||
+		!num_parse_hex_span(colon + 1, strlen(colon + 1), &off, &overflow)) {
+		return false;
+	}
+	overflow |= seg > UT64_MAX >> 4 || UT64_ADD_OVFCHK(seg << 4, off);
+	if (checked && overflow) {
 		return false;
 	}
 	*out = (seg << 4) + off;
@@ -587,7 +631,7 @@ static bool num_partial_octal_value(const char *str, ut64 *out) {
 	if (endp == p || *endp == '\0') {
 		return false;
 	}
-	*out = neg ? (ut64)(-(long long)v) : (ut64)v;
+	*out = neg ? 0 - (ut64)v : (ut64)v;
 	return true;
 }
 
@@ -690,7 +734,11 @@ static ut64 num_math_ut64(RzNum *num, const char *str, bool checked);
  * rz_num_math_value() directly.
  */
 RZ_API ut64 rz_num_math_ut64(RzNum *num, const char *str) {
-	return num_math_ut64(num, str, false);
+	ut64 ret = num_math_ut64(num, str, false);
+	if (str && *str) {
+		num_set_source(num, str);
+	}
+	return ret;
 }
 
 /**
@@ -712,6 +760,7 @@ RZ_API bool rz_num_math_ut64_checked(RZ_NONNULL RzNum *num, RZ_NONNULL const cha
 	ut64 value = num->value;
 	double fvalue = num->fvalue;
 	ut64 n = num_math_ut64(num, str, true);
+	num_set_source(num, str);
 	if (num->nc.errors) {
 		num->value = value;
 		num->fvalue = fvalue;
@@ -779,9 +828,6 @@ static ut64 num_math_ut64(RzNum *num, const char *str, bool checked) {
 		if (subst) {
 			ut64 dv = num_math_ut64(num, subst, checked);
 			free(subst);
-			// the recursive call pointed nc.calc_buf at the now-freed
-			// substituted buffer; restore the original
-			num->nc.calc_buf = str;
 			return dv;
 		}
 	}
@@ -897,7 +943,7 @@ static ut64 num_math_ut64(RzNum *num, const char *str, bool checked) {
 			// before the leading-number fallback, which would otherwise
 			// stop at the ':' and return just the segment.
 			ut64 segoff;
-			if (num_segoff_value(str, &segoff)) {
+			if (num_segoff_value(str, checked, &segoff)) {
 				free(new_err);
 				rz_num_value_fini(&v);
 				if (num) {
@@ -1184,77 +1230,63 @@ RZ_API int rz_num_to_trits(char *out, ut64 num) {
 	return true;
 }
 
+/**
+ * \brief Evaluate one condition of rz_num_conditional(), which is modified.
+ */
+static bool num_condition_holds(RzNum *num, char *condition) {
+	char *op = strchr(condition, '<');
+	if (!op) {
+		op = strchr(condition, '>');
+	}
+	if (op) {
+		const bool is_less = *op == '<';
+		*op++ = '\0';
+		const bool or_equal = *op == '=';
+		ut64 a = rz_num_math_ut64(num, condition);
+		ut64 b = rz_num_math_ut64(num, op + or_equal);
+		if (a == b) {
+			return or_equal;
+		}
+		return is_less == (a < b);
+	}
+	op = strchr(condition, '=');
+	if (!op) {
+		return !rz_num_math_ut64(num, condition);
+	}
+	const bool is_negated = op > condition && op[-1] == '!';
+	op[is_negated ? -1 : 0] = '\0';
+	op += op[1] == '=' ? 2 : 1;
+	ut64 a = rz_num_math_ut64(num, condition);
+	ut64 b = rz_num_math_ut64(num, op);
+	return is_negated == (a != b);
+}
+
+/**
+ * \brief Check a comma-separated list of conditions.
+ *
+ * A condition is two expressions with one of the operators `<`, `<=`, `>`, `>=`,
+ * `=`, `==` and `!=` between them, or a single expression, which must be 0.
+ * All values are compared as unsigned integers.
+ *
+ * \return 1 if all conditions hold, 0 otherwise.
+ */
 RZ_API int rz_num_conditional(RzNum *num, const char *str) {
-	char *lgt, *t, *p, *s = rz_str_dup(str);
-	int res = 0;
-	ut64 n, a, b;
-	p = s;
-	do {
-		t = strchr(p, ',');
-		if (t) {
-			*t = 0;
+	char *conditions = rz_str_dup(str);
+	if (!conditions) {
+		return 0;
+	}
+	bool holds = true;
+	for (char *condition = conditions; holds && condition;) {
+		char *next = strchr(condition, ',');
+		if (next) {
+			*next++ = '\0';
 		}
-		lgt = strchr(p, '<');
-		if (lgt) {
-			*lgt = 0;
-			a = rz_num_math_ut64(num, p);
-			if (lgt[1] == '=') {
-				b = rz_num_math_ut64(num, lgt + 2);
-				if (a > b) {
-					goto fail;
-				}
-			} else {
-				b = rz_num_math_ut64(num, lgt + 1);
-				if (a >= b) {
-					goto fail;
-				}
-			}
-		} else {
-			lgt = strchr(p, '>');
-			if (lgt) {
-				*lgt = 0;
-				a = rz_num_math_ut64(num, p);
-				if (lgt[1] == '=') {
-					b = rz_num_math_ut64(num, lgt + 2);
-					if (a < b) {
-						goto fail;
-					}
-				} else {
-					b = rz_num_math_ut64(num, lgt + 1);
-					if (a <= b) {
-						goto fail;
-					}
-				}
-			} else {
-				lgt = strchr(p, '=');
-				if (lgt && lgt > p) {
-					lgt--;
-					if (*lgt == '!') {
-						rz_str_replace_char(p, '!', ' ');
-						rz_str_replace_char(p, '=', '-');
-						n = rz_num_math_ut64(num, p);
-						if (!n) {
-							goto fail;
-						}
-					}
-				}
-				lgt = strstr(p, "==");
-				if (lgt) {
-					*lgt = ' ';
-				}
-				rz_str_replace_char(p, '=', '-');
-				n = rz_num_math_ut64(num, p);
-				if (n) {
-					goto fail;
-				}
-			}
-		}
-		p = t + 1;
-	} while (t);
-	res = 1;
-fail:
-	free(s);
-	return res;
+		holds = num_condition_holds(num, condition);
+		condition = next;
+	}
+	free(conditions);
+	num_set_source(num, str);
+	return holds;
 }
 
 RZ_API int rz_num_is_valid_input(RzNum *num, const char *input_value) {
@@ -1378,8 +1410,9 @@ RZ_API ut64 rz_num_tail(RzNum *num, ut64 addr, const char *hex) {
 			return addr;
 		}
 		free(p);
+		num_set_source(num, hex);
 	}
-	mask = UT64_MAX << i;
+	mask = i < 64 ? UT64_MAX << i : 0;
 	return (addr & mask) | n;
 }
 
@@ -1387,6 +1420,9 @@ RZ_API int rz_num_between(RzNum *num, const char *input_value) {
 	int i;
 	ut64 ns[3];
 	char *const str = rz_str_dup(input_value);
+	if (!str) {
+		return -1;
+	}
 	RzList *nums = rz_num_str_split_list(str);
 	int len = rz_list_length(nums);
 	if (len < 3) {
@@ -1402,6 +1438,7 @@ RZ_API int rz_num_between(RzNum *num, const char *input_value) {
 	}
 	free(str);
 	rz_list_free(nums);
+	num_set_source(num, input_value);
 	return num->value = RZ_BETWEEN(ns[0], ns[1], ns[2]);
 }
 

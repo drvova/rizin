@@ -106,6 +106,9 @@ RZ_API RTreeNode *rz_tree_add_node(RTree *t, RTreeNode *node, void *child_data) 
 	}
 
 	child = node_new(t, child_data);
+	if (!child) {
+		return NULL;
+	}
 	if (!node && !t->root) {
 		t->root = child;
 	} else if (node) {

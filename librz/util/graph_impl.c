@@ -164,16 +164,22 @@ static RzGraphStatus rz_graph_list_impl_add_edge(RzGraph /*<NodeType *, EdgeType
 	// build out edge and in edge, and maintain the edge table
 	// our view: oe to carry user data, ie carry a ref copy only
 	RzGraphEdge *ie = edge_new(from, to, edge_data);
+	if (!ie) {
+		if (g->edge_data_free) {
+			g->edge_data_free(edge_data);
+		}
+		return RZ_GRAPH_STATUS_ERR;
+	}
 
 	rz_pvector_push(out_vec, ie);
 	rz_pvector_push(in_vec, ie);
 	return RZ_GRAPH_STATUS_OK;
 }
 
-static void remove_free_edge_list(RzGraph /*<NodeType *, EdgeType *>*/ *g, RzPVector /*<RzGraphEdge *>*/ *edges, size_t index, bool free_data) {
+static void remove_free_edge_list(RzGraph /*<NodeType *, EdgeType *>*/ *g, RzPVector /*<RzGraphEdge *>*/ *edges, size_t index) {
 	RzGraphEdge *e = rz_pvector_at(edges, index);
 	// free user data
-	if (free_data && g->edge_data_free && e->data) {
+	if (g->edge_data_free && e->data) {
 		g->edge_data_free(e->data);
 	}
 	e->data = NULL;
@@ -213,7 +219,7 @@ static RzGraphStatus rz_graph_list_impl_del_edge(RzGraph /*<NodeType *, EdgeType
 	if (in_vec) {
 		eid = edge_vec_find_eid(in_vec, from, to);
 		if (eid != -1) {
-			remove_free_edge_list(g, in_vec, eid, true);
+			remove_free_edge_list(g, in_vec, eid);
 		}
 	}
 
@@ -225,6 +231,8 @@ static RzGraphStatus rz_graph_list_impl_del_edges(RzGraph /*<NodeType *, EdgeTyp
 	RzGraphListImpl *impl = g->impl;
 	void **it;
 
+	// The callback is only asked once per edge, because its answer may change.
+	// It may read all incoming edges, so they stay valid until it was asked for the last time.
 	rz_pvector_foreach (impl->out_edges, it) {
 		RzPVector *node_out_edges = *it;
 		if (RZ_UNLIKELY(!node_out_edges)) {
@@ -249,11 +257,13 @@ static RzGraphStatus rz_graph_list_impl_del_edges(RzGraph /*<NodeType *, EdgeTyp
 		size_t i = 0;
 		while (i < rz_pvector_len(node_in_edges)) {
 			RzGraphEdge *edge = rz_pvector_at(node_in_edges, i);
-			if (cb && !cb(edge, cb_data)) {
+			// Chosen edges are no longer among the outgoing edges of their source.
+			RzPVector *out_edges_of_src = rz_pvector_at(impl->out_edges, edge->from->_vec_id);
+			if (edge_vec_find_eid(out_edges_of_src, edge->from, edge->to) != -1) {
 				++i;
 				continue;
 			}
-			remove_free_edge_list(g, node_in_edges, i, true);
+			remove_free_edge_list(g, node_in_edges, i);
 			removed++;
 		}
 	}
@@ -463,10 +473,7 @@ static RZ_OWN bool rz_graph_list_impl_del_node(RzGraph /*<NodeType *, EdgeType *
 				// find id of node_to_dest_as_ie
 				ut64 eid = edge_vec_find_eid(in_edges_of_dest, node, dest_node);
 				if (eid != -1) {
-					// do not free edge data
-					RzGraphEdge *node_to_dest_as_ie = rz_pvector_at(in_edges_of_dest, eid);
-					edge_free(node_to_dest_as_ie);
-					rz_pvector_remove_at_unsorted(in_edges_of_dest, eid);
+					remove_free_edge_list(g, in_edges_of_dest, eid);
 				}
 			}
 			// Only delete don't free.
@@ -497,11 +504,9 @@ static RZ_OWN bool rz_graph_list_impl_del_node(RzGraph /*<NodeType *, EdgeType *
 				}
 			}
 
-			// free struct
 			// NOTE: reverse iteration allows safe rz_pvector_remove_at —
 			// removing from the tail does not shift earlier indices.
-			edge_free(src_to_node_as_ie);
-			rz_pvector_remove_at_unsorted(in_vec, i);
+			remove_free_edge_list(g, in_vec, i);
 			g->n_edges -= 1;
 		}
 		rz_pvector_purge(in_vec);
@@ -1359,13 +1364,14 @@ static RzGraphStatus internal_add(RzGraph /*<NodeType *, EdgeType *>*/ *g, RZ_OW
 
 	// insert node into hash table
 	if (!ht_up_insert(g->nodes, hash_id, node)) {
-		if (g->node_data_free && node->data) {
-			g->node_data_free(node->data);
+		RzGraphNode *existing = ht_up_find(g->nodes, hash_id, NULL);
+		// The same data can be added twice. Then the existing node still owns it.
+		if (g->node_data_free && node_data && (!existing || existing->data != node_data)) {
+			g->node_data_free(node_data);
 		}
-		node->data = NULL;
 		free(node);
 		if (out_ptr) {
-			*out_ptr = ht_up_find(g->nodes, hash_id, NULL);
+			*out_ptr = existing;
 		}
 		return RZ_GRAPH_STATUS_EXISTED;
 	}
@@ -1411,6 +1417,8 @@ static RzGraphStatus internal_add(RzGraph /*<NodeType *, EdgeType *>*/ *g, RZ_OW
  *
  * \param g The graph.
  * \param node_data Data attached to the node. NULL is considered valid data!
+ *                  If the node already existed, it is freed unless the existing node has the same data pointer.
+ *                  In case of RZ_GRAPH_STATUS_ERR it is not freed.
  * \param node_ptr The pointer to the node.
  *
  * \return RZ_GRAPH_STATUS_OK If node was added.
@@ -1484,7 +1492,7 @@ RZ_API RZ_BORROW RzGraphNode *rz_graph_find_node(RzGraph /*<NodeType *, EdgeType
  * \param g The graph.
  * \param from source node
  * \param to destination node
- * \param edge_data user data attached to the edge
+ * \param edge_data user data attached to the edge. It is freed if it is not attached.
  *
  * \return RZ_GRAPH_STATUS_OK If edge was added.
  * \return RZ_GRAPH_STATUS_EXISTED If edge existed.
@@ -1506,7 +1514,7 @@ RZ_API RzGraphStatus rz_graph_add_edge(RzGraph /*<NodeType *, EdgeType *>*/ *g, 
  * \param g The graph.
  * \param from source node
  * \param to destination node
- * \param edge_data user data attached to the edge
+ * \param edge_data user data attached to the edge. It is freed if it is not attached.
  * \param cb An optional callback which returns true if the edge should be updated, and false if it shouldn't.
  * \param cb_data The callback data.
  *
@@ -1534,6 +1542,9 @@ RZ_API RzGraphStatus rz_graph_update_edge(
 		e->data = edge_data;
 		return RZ_GRAPH_STATUS_UPDATED;
 	} else if (e && !update) {
+		if (g->edge_data_free) {
+			g->edge_data_free(edge_data);
+		}
 		return RZ_GRAPH_STATUS_NOT_UPDATED;
 	} else if (!e) {
 		RzGraphStatus s = g->impl_ops->add_edge(g, from, to, edge_data);
@@ -1553,7 +1564,7 @@ RZ_API RzGraphStatus rz_graph_update_edge(
  * \param g The graph.
  * \param from_id Source node id.
  * \param to_id Destination node id.
- * \param edge_data user data attached to the edge
+ * \param edge_data user data attached to the edge. It is freed if it is not attached.
  * \param cb An optional callback which returns true if the edge should be updated, and false if it shouldn't.
  * \param cb_data The callback data.
  *
@@ -1575,6 +1586,9 @@ RZ_API RzGraphStatus rz_graph_update_edge_by_id(
 	RzGraphNode *from = rz_graph_find_node(g, from_id);
 	RzGraphNode *to = rz_graph_find_node(g, to_id);
 	if (!from || !to) {
+		if (g->edge_data_free) {
+			g->edge_data_free(edge_data);
+		}
 		return RZ_GRAPH_STATUS_MISSING_NODE;
 	}
 	return rz_graph_update_edge(g, from, to, edge_data, cb, cb_data);
@@ -1776,11 +1790,7 @@ RZ_API bool rz_graph_out_neighbors(RzGraph /*<NodeType *, EdgeType *>*/ *g, RzGr
 	if (!g->impl_ops->get_out_edges(g, n, &edge_iter)) {
 		return false;
 	}
-	if (!as_neighbour_iter(edge_iter, false, iterator)) {
-		rz_iterator_fini(&edge_iter);
-		return false;
-	}
-	return true;
+	return as_neighbour_iter(edge_iter, false, iterator);
 }
 
 /**
@@ -1798,11 +1808,7 @@ RZ_API bool rz_graph_in_neighbors(RzGraph /*<NodeType *, EdgeType *>*/ *g, RzGra
 	if (!g->impl_ops->get_in_edges(g, n, &edge_iter)) {
 		return false;
 	}
-	if (!as_neighbour_iter(edge_iter, true, iterator)) {
-		rz_iterator_fini(&edge_iter);
-		return false;
-	}
-	return true;
+	return as_neighbour_iter(edge_iter, true, iterator);
 }
 
 /**
@@ -1953,6 +1959,7 @@ RZ_DEPRECATE RZ_API const RzPVector /*<RzGraphNode *>*/ *rz_graph_get_node_vec(R
 /**
  * \brief Delete all edges for which \p cb returns true.
  * If \p cb is NULL, it will delete all edges in the graph.
+ * \p cb is called exactly once for each edge.
  *
  * NOTE: This function is slow! It has a runtime of O(|E| + |E|) or O(|N| * |N|)
  *
@@ -1993,6 +2000,7 @@ RZ_API RzGraphStatus rz_graph_del_node_by_id(RzGraph /*<NodeType *, EdgeType *>*
  * \param g The graph.
  * \param from_id Node identifier
  * \param to_id Node identifier
+ * \param edge_data user data attached to the edge. It is freed if it is not attached.
  *
  * \return RZ_GRAPH_STATUS_OK If edge was added.
  * \return RZ_GRAPH_STATUS_EXISTED If edge existed.
@@ -2004,6 +2012,9 @@ RZ_API RzGraphStatus rz_graph_add_edge_by_id(RzGraph /*<NodeType *, EdgeType *>*
 	RzGraphNode *from = rz_graph_find_node(g, from_id);
 	RzGraphNode *to = rz_graph_find_node(g, to_id);
 	if (!from || !to) {
+		if (g->edge_data_free) {
+			g->edge_data_free(edge_data);
+		}
 		return RZ_GRAPH_STATUS_MISSING_NODE;
 	}
 	return rz_graph_add_edge(g, from, to, edge_data);
@@ -2200,7 +2211,7 @@ RZ_API RZ_OWN char *rz_graph_as_dot_str(
 
 	RzIterator nodes = (RzIterator){ 0 };
 	if (!rz_graph_get_nodes(g, &nodes)) {
-		rz_strbuf_drain(sb);
+		rz_strbuf_free(sb);
 		return NULL;
 	}
 	RzGraphNode *n;

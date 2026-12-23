@@ -66,7 +66,7 @@ RZ_API RzPVector /*<RzCodeAnnotation *>*/ *rz_annotated_code_annotations_range(R
 	}
 	RzCodeAnnotation *annotation;
 	rz_vector_foreach (&code->annotations, annotation) {
-		if (start >= annotation->end || end < annotation->start) {
+		if (start >= annotation->end || end <= annotation->start) {
 			continue;
 		}
 		rz_pvector_push(r, annotation);

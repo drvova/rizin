@@ -204,6 +204,72 @@ bool test_rz_interval_tree_all_at() {
 	mu_end;
 }
 
+bool test_rz_interval_tree_first_at(void) {
+	RzIntervalTree tree;
+	rz_interval_tree_init(&tree, NULL);
+	RzIntervalTreeIter it = rz_interval_tree_first_at(&tree, 0);
+	mu_assert_eq(it.len, 0, "empty tree");
+
+	const ut64 starts = 32;
+	const ut64 equals = 5;
+	for (ut64 i = 0; i < starts * equals; i++) {
+		rz_interval_tree_insert(&tree, i % starts * 2, 100, NULL);
+	}
+	for (ut64 start = 0; start < starts * 2; start++) {
+		it = rz_interval_tree_first_at(&tree, start);
+		if (start % 2) {
+			mu_assert_eq(it.len, 0, "no such start");
+			continue;
+		}
+		for (ut64 i = start / 2 * equals; i < starts * equals; i++) {
+			mu_assert("has node", rz_rbtree_iter_has(&it));
+			mu_assert_eq(rz_interval_tree_iter_get(&it)->start, i / equals * 2, "start");
+			rz_rbtree_iter_next(&it);
+		}
+		mu_assert_eq(it.len, 0, "end");
+	}
+	rz_interval_tree_fini(&tree);
+	mu_end;
+}
+
+// The C and Odin implementations and the macros in the header share this layout.
+bool test_rz_interval_tree_layout(void) {
+	// The alignment of ut64 in a structure depends on the platform.
+	struct aligned_t {
+		RBNode node;
+		ut64 value;
+	};
+	const size_t node_size = rz_offsetof(struct aligned_t, value);
+	mu_assert_eq(rz_offsetof(RzIntervalNode, node), 0, "node");
+	mu_assert_eq(rz_offsetof(RzIntervalNode, start), node_size, "start");
+	mu_assert_eq(rz_offsetof(RzIntervalNode, end), node_size + 8, "end");
+	mu_assert_eq(rz_offsetof(RzIntervalNode, max_end), node_size + 16, "max_end");
+	mu_assert_eq(rz_offsetof(RzIntervalNode, data), node_size + 24, "data");
+	mu_assert_eq(rz_offsetof(RzIntervalTree, root), 0, "root");
+	mu_assert_eq(rz_offsetof(RzIntervalTree, free), sizeof(void *), "free");
+	mu_assert_eq(sizeof(RzIntervalTree), 2 * sizeof(void *), "size of RzIntervalTree");
+	mu_end;
+}
+
+bool test_rz_interval_tree_not_in_tree(void) {
+	RzIntervalTree tree, other;
+	rz_interval_tree_init(&tree, NULL);
+	rz_interval_tree_init(&other, NULL);
+	RzIntervalNode *node = rz_interval_tree_insert(&other, 3, 4, NULL);
+	mu_assert_false(rz_interval_tree_delete(&tree, node, true), "delete from empty tree");
+	for (ut64 i = 0; i < 40; i++) {
+		rz_interval_tree_insert(&tree, i % 7, 100, NULL);
+	}
+	mu_assert_false(rz_interval_tree_delete(&tree, node, true), "delete node of another tree");
+	mu_assert_false(rz_interval_tree_resize(&tree, node, 3, 5), "resize node of another tree");
+	if (!check_invariants(tree.root)) {
+		return false;
+	}
+	rz_interval_tree_fini(&tree);
+	rz_interval_tree_fini(&other);
+	mu_end;
+}
+
 bool test_rz_interval_tree_node_at_data() {
 	RzIntervalTree tree;
 	rz_interval_tree_init(&tree, NULL);
@@ -333,6 +399,9 @@ int all_tests() {
 	mu_run_test(test_rz_interval_tree_in_end_exclusive_interval);
 	mu_run_test(test_rz_interval_tree_in_end_inclusive_interval);
 	mu_run_test(test_rz_interval_tree_all_at);
+	mu_run_test(test_rz_interval_tree_first_at);
+	mu_run_test(test_rz_interval_tree_layout);
+	mu_run_test(test_rz_interval_tree_not_in_tree);
 	mu_run_test(test_rz_interval_tree_node_at_data);
 	mu_run_test(test_rz_interval_tree_delete);
 	mu_run_test(test_rz_interval_tree_resize_start_and_end);

@@ -303,6 +303,65 @@ bool test_protobuf_decode_malformed(void) {
 	mu_end;
 }
 
+static char *decode_protobuf(const ut8 *data, size_t size) {
+	// ASAN finds reads after the end of an allocation of the exact size.
+	ut8 *copy = rz_mem_dup(data, size);
+	char *result = rz_protobuf_decode(copy, size, false);
+	free(copy);
+	return result;
+}
+
+bool test_protobuf_decode_wire_types(void) {
+	static const ut8 fixed[] = {
+		0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, // double 1.5
+		0x15, 0x00, 0x00, 0x20, 0xc0, // float -2.5
+		0x18, 0x01
+	};
+	mu_assert_streq_free(decode_protobuf(fixed, sizeof(fixed)),
+		"1: 4609434218613702656 | 4609434218613702656 | 1.500000\n"
+		"2: 3223322624 | -1071644672 | -2.500000\n"
+		"3: 1 | 1\n",
+		"fields with a fixed size");
+	mu_assert_streq_free(decode_protobuf(fixed, 8), "1", "truncated 64-bit field");
+	mu_assert_streq_free(decode_protobuf(fixed + 9, 4), "2", "truncated 32-bit field");
+
+	static const ut8 numbers[] = {
+		0x78, 0x01, // field 15
+		0x82, 0x01, 0x01, 'a', // field 16
+		0xf8, 0xff, 0xff, 0xff, 0x0f, 0x02 // field 2^29 - 1
+	};
+	mu_assert_streq_free(decode_protobuf(numbers, sizeof(numbers)),
+		"15: 1 | 1\n16: \"a\"\n536870911: 2 | 2\n", "field numbers which need several bytes");
+
+	static const ut8 groups[] = {
+		0x0b, 0x10, 0x01, 0x13, 0x18, 0x02, 0x14, 0x0c, // group 1 with group 2
+		0x20, 0x03,
+		0x2a, 0x04, 0x0b, 0x08, 0x01, 0x0c, // message 5 which ends with a group
+		0x33, 0x34 // group 6 at the end
+	};
+	mu_assert_streq_free(decode_protobuf(groups, sizeof(groups)),
+		"1 {\n"
+		"    2: 1 | 1\n"
+		"    2 {\n"
+		"        3: 2 | 2\n"
+		"    }\n"
+		"}\n"
+		"4: 3 | 3\n"
+		"5 {\n"
+		"    1 {\n"
+		"        1: 1 | 1\n"
+		"    }\n"
+		"}\n"
+		"6 {\n"
+		"}\n",
+		"groups");
+
+	static const ut8 unmatched[] = { 0x0c, 0x0a, 0x04, 0x0c, 0x0c, 0x08, 0x01, 0x08, 0x02 };
+	mu_assert_streq_free(decode_protobuf(unmatched, sizeof(unmatched)),
+		"}\n1 {\n    }\n    }\n    1: 1 | 1\n}\n1: 2 | 2\n", "end of a group without a start");
+	mu_end;
+}
+
 bool test_asn1_stringify_bits(void) {
 	// 1-byte bitstring with non-zero unused bits must be rejected (no heap underflow)
 	const ut8 invalid_unused[] = { 0x01 };
@@ -359,6 +418,181 @@ bool test_asn1_stringify_string_and_x509_params(void) {
 	mu_end;
 }
 
+bool test_rz_asn1_layout(void) {
+	// Mirrored in librz/util/odin/asn1.odin
+	mu_assert_eq(rz_offsetof(RzASN1String, string), sizeof(void *), "string");
+	mu_assert_eq(rz_offsetof(RzASN1String, allocated), 2 * sizeof(void *), "allocated");
+	mu_assert_eq(sizeof(RzASN1String), 3 * sizeof(void *), "size of a string");
+	mu_assert_eq(rz_offsetof(RzASN1List, objects), sizeof(void *), "objects");
+	mu_assert_eq(sizeof(RzASN1List), 2 * sizeof(void *), "size of a list");
+	mu_assert_eq(rz_offsetof(RzASN1Binary, binary), sizeof(void *), "binary");
+	mu_assert_eq(sizeof(RzASN1Binary), 2 * sizeof(void *), "size of a binary");
+	mu_assert_eq(rz_offsetof(RzASN1Object, form), 1, "form");
+	mu_assert_eq(rz_offsetof(RzASN1Object, tag), 2, "tag");
+	mu_assert_eq(rz_offsetof(RzASN1Object, sector), sizeof(void *), "sector");
+	mu_assert_eq(rz_offsetof(RzASN1Object, length), 2 * sizeof(void *), "length");
+	mu_assert_eq(rz_offsetof(RzASN1Object, total_size), rz_offsetof(RzASN1Object, offset) + 8, "total_size");
+	mu_assert_eq(rz_offsetof(RzASN1Object, list), rz_offsetof(RzASN1Object, offset) + 16, "list");
+	mu_end;
+}
+
+bool test_asn1_stringify_bytes_long(void) {
+	enum { ROW_SIZE = 65 };
+	const ut32 lengths[] = { 1, 15, 16, 17, 1024, 1039, 1040, 1041, 5000 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(lengths); i++) {
+		const ut32 length = lengths[i];
+		ut8 *bytes = malloc(length);
+		mu_assert_notnull(bytes, "bytes");
+		memset(bytes, 0x80, length);
+		RzASN1String *s = rz_asn1_stringify_bytes(bytes, length);
+		free(bytes);
+		mu_assert_notnull(s, "hexdump");
+		const ut32 last = (length - 1) % 16;
+		const ut32 expected = (length - 1) / 16 * ROW_SIZE + 48 + last + 1;
+		mu_assert_eq(strlen(s->string), expected, "every byte is printed");
+		mu_assert_memeq((const ut8 *)s->string + expected - last - 1, (const ut8 *)"................", last + 1, "last row");
+		mu_assert_memeq((const ut8 *)s->string + expected - last - 1 - 48, (const ut8 *)"80 ", 3, "last row bytes");
+		rz_asn1_string_free(s);
+	}
+	mu_end;
+}
+
+bool test_asn1_stringify_too_long(void) {
+	// The size of the string does not fit in 32 bits. The input is not read then.
+	const ut8 bytes[] = { 0x01, 0x02, 0x03, 0x04 };
+	mu_assert_null(rz_asn1_stringify_integer(bytes, 0x55555556), "integer");
+	mu_assert_null(rz_asn1_stringify_bytes(bytes, 0x40000001), "bytes");
+	mu_end;
+}
+
+static bool check_oid(const ut8 *bytes, ut32 length, const char *expected) {
+	RzASN1String *s = rz_asn1_stringify_oid(bytes, length);
+	mu_assert_notnull(s, "OID");
+	mu_assert_streq(s->string, expected, "OID");
+	mu_assert_eq(s->length, strlen(expected) + 1, "OID length");
+	rz_asn1_string_free(s);
+	return true;
+}
+
+#define CHECK_OID(expected, ...) \
+	do { \
+		const ut8 oid[] = { __VA_ARGS__ }; \
+		if (!check_oid(oid, sizeof(oid), expected)) { \
+			return false; \
+		} \
+	} while (0)
+
+bool test_asn1_stringify_oid(void) {
+	CHECK_OID("commonName (2.5.4.3)", 0x55, 0x04, 0x03);
+	CHECK_OID("1.2.3.4", 0x2a, 0x03, 0x04);
+	// Second arcs above 39 are allowed below 2
+	CHECK_OID("2.40", 0x78);
+	CHECK_OID("2.999", 0x88, 0x37);
+	CHECK_OID("tunneling (2.54.1775.6)", 0x81, 0x06, 0x8d, 0x6f, 0x06);
+	// Arcs of more than 32 bits
+	CHECK_OID("1.2.3.4294967297", 0x2a, 0x03, 0x90, 0x80, 0x80, 0x80, 0x01);
+	CHECK_OID("1.2.3.18446744073709551615", 0x2a, 0x03, 0x81, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f);
+	const ut8 too_big[] = { 0x2a, 0x03, 0x82, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00 };
+	mu_assert_null(rz_asn1_stringify_oid(too_big, sizeof(too_big)), "arc of more than 64 bits");
+	const ut8 incomplete[] = { 0x55, 0x84 };
+	mu_assert_null(rz_asn1_stringify_oid(incomplete, sizeof(incomplete)), "incomplete arc");
+	mu_end;
+}
+
+bool test_asn1_stringify_oid_partial(void) {
+	// The name is shorter than the known OID
+	CHECK_OID("Telesec/99/1 (0.2.262.1.10.99.1)", 0x02, 0x82, 0x06, 0x01, 0x0a, 0x63, 0x01);
+	// 2.5.4.20 is telephoneNumber, but 2.5.4.2001 is not below it
+	RzASN1String *s = rz_asn1_stringify_oid((const ut8 *)"\x55\x04\x8f\x51", 4);
+	mu_assert_notnull(s, "OID");
+	mu_assert_false(rz_str_startswith(s->string, "telephoneNumber"), "different arc");
+	mu_assert_true(rz_str_endswith(s->string, "2.5.4.2001") || rz_str_endswith(s->string, "(2.5.4.2001)"), "arcs");
+	rz_asn1_string_free(s);
+	mu_end;
+}
+
+static ut32 asn1_depth(const RzASN1Object *object) {
+	ut32 depth = 0;
+	while (object) {
+		depth++;
+		object = object->list.length ? object->list.objects[0] : NULL;
+	}
+	return depth;
+}
+
+// Returns SEQUENCEs which are nested inside each other around an INTEGER.
+static ut8 *asn1_nested_sequences(ut32 count, ut32 *length) {
+	enum { HEADER_SIZE = 6 };
+	*length = count * HEADER_SIZE + 3;
+	ut8 *bytes = malloc(*length);
+	if (!bytes) {
+		return NULL;
+	}
+	for (ut32 i = 0; i < count; i++) {
+		ut8 *header = bytes + i * HEADER_SIZE;
+		header[0] = 0x30;
+		header[1] = 0x84;
+		rz_write_be32(header + 2, *length - (i + 1) * HEADER_SIZE);
+	}
+	memcpy(bytes + count * HEADER_SIZE, "\x02\x01\x05", 3);
+	return bytes;
+}
+
+bool test_asn1_nesting(void) {
+	const ut32 max_nesting = 64;
+	ut32 length;
+	ut8 *bytes = asn1_nested_sequences(max_nesting - 1, &length);
+	mu_assert_notnull(bytes, "bytes");
+	RzASN1Object *object = rz_asn1_object_parse(bytes, length);
+	mu_assert_eq(asn1_depth(object), max_nesting, "every object is parsed");
+	RzStructuredData *sd = rz_asn1_to_structure(object, true);
+	char *json = rz_structured_data_to_json(sd);
+	mu_assert_notnull(json, "JSON");
+	mu_assert_notnull(strstr(json, "{\"type\":\"INTEGER\",\"value\":\"05\"}"), "innermost object");
+	free(json);
+	rz_structured_data_free(sd);
+	rz_asn1_object_free(object);
+	free(bytes);
+
+	// Deep enough to exhaust the stack without a limit
+	bytes = asn1_nested_sequences(100000, &length);
+	mu_assert_notnull(bytes, "bytes");
+	object = rz_asn1_object_parse(bytes, length);
+	mu_assert_eq(asn1_depth(object), max_nesting, "nesting is limited");
+	sd = rz_asn1_to_structure(object, true);
+	mu_assert_notnull(sd, "structure");
+	rz_structured_data_free(sd);
+	char *text = rz_asn1_to_string(object);
+	mu_assert_notnull(text, "text");
+	free(text);
+	rz_asn1_object_free(object);
+	free(bytes);
+	mu_end;
+}
+
+bool test_asn1_indefinite_length(void) {
+	const ut8 nested[] = { 0x30, 0x80, 0x02, 0x01, 0x05, 0x30, 0x80, 0x02, 0x01, 0x06, 0x00, 0x00, 0x00, 0x00, 0xaa, 0xbb };
+	RzASN1Object *object = rz_asn1_object_parse(nested, sizeof(nested));
+	mu_assert_notnull(object, "object");
+	mu_assert_eq(object->list.length, 3, "children and end-of-contents");
+	mu_assert_eq(object->list.objects[1]->list.length, 1, "children of the nested object");
+	mu_assert_eq(object->list.objects[1]->list.objects[0]->sector[0], 6, "innermost value");
+	rz_asn1_object_free(object);
+
+	const ut32 length = 4000000;
+	ut8 *bytes = malloc(length);
+	mu_assert_notnull(bytes, "bytes");
+	for (ut32 i = 0; i < length; i += 2) {
+		bytes[i] = 0x30;
+		bytes[i + 1] = 0x80;
+	}
+	object = rz_asn1_object_parse(bytes, length);
+	mu_assert_true(asn1_depth(object) <= 64, "nesting is limited");
+	rz_asn1_object_free(object);
+	free(bytes);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_file_slurp);
 	mu_run_test(test_leading_zeros);
@@ -367,8 +601,16 @@ int all_tests() {
 	mu_run_test(test_getopt_reentrant);
 	mu_run_test(test_path_normalize_expand);
 	mu_run_test(test_protobuf_decode_malformed);
+	mu_run_test(test_protobuf_decode_wire_types);
 	mu_run_test(test_asn1_stringify_bits);
 	mu_run_test(test_asn1_stringify_string_and_x509_params);
+	mu_run_test(test_rz_asn1_layout);
+	mu_run_test(test_asn1_stringify_bytes_long);
+	mu_run_test(test_asn1_stringify_too_long);
+	mu_run_test(test_asn1_stringify_oid);
+	mu_run_test(test_asn1_stringify_oid_partial);
+	mu_run_test(test_asn1_nesting);
+	mu_run_test(test_asn1_indefinite_length);
 	return tests_passed != tests_run;
 }
 

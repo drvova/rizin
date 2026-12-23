@@ -48,19 +48,13 @@ static void init_head(RzSkipListNode *head) {
 //
 // NOTE: `updates` should be big enough to contain `list->list_level + 1`
 //       elements, when provided.
-static RzSkipListNode *find_insertpoint(RzSkipList *list, void *data, RzSkipListNode **updates, bool by_data) {
+static RzSkipListNode *find_insertpoint(RzSkipList *list, void *data, RzSkipListNode **updates) {
 	RzSkipListNode *x = list->head;
 	int i;
 
 	for (i = list->list_level; i >= 0; i--) {
-		if (by_data) {
-			while (x->forward[i] != list->head && list->compare(x->forward[i]->data, data, NULL) < 0) {
-				x = x->forward[i];
-			}
-		} else {
-			while (x->forward[i] != list->head && x->forward[i] != data) {
-				x = x->forward[i];
-			}
+		while (x->forward[i] != list->head && list->compare(x->forward[i]->data, data, NULL) < 0) {
+			x = x->forward[i];
 		}
 		if (updates) {
 			updates[i] = x;
@@ -70,16 +64,10 @@ static RzSkipListNode *find_insertpoint(RzSkipList *list, void *data, RzSkipList
 	return x;
 }
 
-static bool delete_element(RzSkipList *list, void *data, bool by_data) {
+// Unlink and free `x`. `update` contains the nodes found by find_insertpoint()
+// for its data.
+static void delete_element(RzSkipList *list, RzSkipListNode *x, RzSkipListNode **update) {
 	int i;
-	RzSkipListNode *update[SKIPLIST_MAX_DEPTH + 1], *x;
-
-	// locate delete points in the lists of all levels
-	x = find_insertpoint(list, data, update, by_data);
-	// do nothing if the element is not present in the list
-	if (x == list->head || list->compare(x->data, data, NULL) != 0) {
-		return false;
-	}
 
 	// update forward links for all `update` points,
 	// by removing the element from the list in each level
@@ -97,7 +85,6 @@ static bool delete_element(RzSkipList *list, void *data, bool by_data) {
 		list->list_level--;
 	}
 	list->size--;
-	return true;
 }
 
 // Takes in a pointer to the function to free a list element, and a pointer to
@@ -159,7 +146,7 @@ RZ_API RzSkipListNode *rz_skiplist_insert(RzSkipList *list, void *data) {
 	int i, x_level, new_level;
 
 	// locate insertion points in the lists of all levels
-	x = find_insertpoint(list, data, update, true);
+	x = find_insertpoint(list, data, update);
 	// check whether the element is already in the list
 	if (x != list->head && !list->compare(x->data, data, NULL)) {
 		return x;
@@ -199,16 +186,37 @@ RZ_API RzSkipListNode *rz_skiplist_insert(RzSkipList *list, void *data) {
 
 // Delete node with data as it's payload.
 RZ_API bool rz_skiplist_delete(RzSkipList *list, void *data) {
-	return delete_element(list, data, true);
+	RzSkipListNode *update[SKIPLIST_MAX_DEPTH + 1];
+	RzSkipListNode *x = find_insertpoint(list, data, update);
+	// do nothing if the element is not present in the list
+	if (x == list->head || list->compare(x->data, data, NULL) != 0) {
+		return false;
+	}
+	delete_element(list, x, update);
+	return true;
 }
 
-// Delete the given RzSkipListNode from the skiplist
+/**
+ * \brief Deletes \p node and its data from \p list.
+ * \param list The list to delete from.
+ * \param node A node of \p list. The function does nothing for `NULL` and the list header.
+ * \return `true` if the node was deleted, `false` if it does not belong to the list.
+ */
 RZ_API bool rz_skiplist_delete_node(RzSkipList *list, RzSkipListNode *node) {
-	return delete_element(list, node, false);
+	if (!node || node == list->head) {
+		return false;
+	}
+	RzSkipListNode *update[SKIPLIST_MAX_DEPTH + 1];
+	// find the node by its data, because it is not linked in all levels
+	if (find_insertpoint(list, node->data, update) != node) {
+		return false;
+	}
+	delete_element(list, node, update);
+	return true;
 }
 
 RZ_API RzSkipListNode *rz_skiplist_find(RzSkipList *list, void *data) {
-	RzSkipListNode *x = find_insertpoint(list, data, NULL, true);
+	RzSkipListNode *x = find_insertpoint(list, data, NULL);
 	if (x != list->head && list->compare(x->data, data, NULL) == 0) {
 		return x;
 	}
@@ -216,7 +224,7 @@ RZ_API RzSkipListNode *rz_skiplist_find(RzSkipList *list, void *data) {
 }
 
 RZ_API RzSkipListNode *rz_skiplist_find_geq(RzSkipList *list, void *data) {
-	RzSkipListNode *x = find_insertpoint(list, data, NULL, true);
+	RzSkipListNode *x = find_insertpoint(list, data, NULL);
 	return x != list->head ? x : NULL;
 }
 
@@ -232,13 +240,25 @@ RZ_API RzSkipListNode *rz_skiplist_find_leq(RzSkipList *list, void *data) {
 	return x != list->head ? x : NULL;
 }
 
-// Move all the elements of `l2` in `l1`.
+/**
+ * \brief Moves all the elements of \p l2 to \p l1 and leaves \p l2 empty.
+ * \param l1 The list which receives the elements and takes over the ownership of them.
+ * \param l2 The list to empty. Elements which \p l1 already contains are freed with
+ *           the free function of \p l2. Nothing happens if it is the same as \p l1.
+ */
 RZ_API void rz_skiplist_join(RzSkipList *l1, RzSkipList *l2) {
 	RzSkipListNode *it;
 	void *data;
 
+	if (l1 == l2) {
+		return;
+	}
 	rz_skiplist_foreach (l2, it, data) {
-		(void)rz_skiplist_insert(l1, data);
+		RzSkipListNode *joined = rz_skiplist_insert(l1, data);
+		if (joined && joined->data == data) {
+			// owned by l1 now, so the purge must not free it
+			it->data = NULL;
+		}
 	}
 
 	rz_skiplist_purge(l2);

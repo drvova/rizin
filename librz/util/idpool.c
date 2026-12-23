@@ -50,8 +50,25 @@ RZ_API bool rz_id_pool_grab_id(RzIDPool *pool, ut32 *grabber) {
 	return false;
 }
 
+static bool is_freed(const RzIDPool *pool, ut32 id) {
+	if (!pool->freed_ids) {
+		return false;
+	}
+	ut32 *it;
+	rz_vector_foreach (pool->freed_ids, it) {
+		if (*it == id) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Give \p kick back to the pool, so that it can be grabbed again.
+ * \return false if the id is not in use or if the allocation fails, which leaves the pool unchanged.
+ */
 RZ_API bool rz_id_pool_kick_id(RzIDPool *pool, ut32 kick) {
-	if (!pool || (kick < pool->start_id) || (pool->start_id == pool->next_id)) {
+	if (!pool || kick < pool->start_id || kick >= pool->next_id || is_freed(pool, kick)) {
 		return false;
 	}
 	if (kick == (pool->next_id - 1)) {
@@ -63,10 +80,13 @@ RZ_API bool rz_id_pool_kick_id(RzIDPool *pool, ut32 kick) {
 		if (!pool->freed_ids) {
 			return false;
 		}
-		rz_vector_reserve(pool->freed_ids, 2);
+		// The vector must not stay empty, see rz_id_pool_grab_id().
+		if (!rz_vector_reserve(pool->freed_ids, 2)) {
+			RZ_FREE_CUSTOM(pool->freed_ids, rz_vector_free);
+			return false;
+		}
 	}
-	rz_vector_push(pool->freed_ids, &kick);
-	return true;
+	return rz_vector_push(pool->freed_ids, &kick) != NULL;
 }
 
 RZ_API void rz_id_pool_free(RzIDPool *pool) {
@@ -134,15 +154,11 @@ RZ_API bool rz_id_storage_set(RzIDStorage *storage, void *data, ut32 id) {
 		return false;
 	}
 	n = get_msb(id + 1);
-	if (n > ((storage->size / 2) + (storage->size / 4))) {
-		if ((n * 2) < storage->pool->last_id) {
-			if (!id_storage_reallocate(storage, n * 2)) {
-				return false;
-			}
-		} else if (n != (storage->pool->last_id)) {
-			if (!id_storage_reallocate(storage, storage->pool->last_id)) {
-				return false;
-			}
+	if (id >= storage->size || n > ((storage->size / 2) + (storage->size / 4))) {
+		// Both limits are above id.
+		const ut32 size = RZ_MIN((ut64)n * 2, storage->pool->last_id);
+		if (size > storage->size && !id_storage_reallocate(storage, size)) {
+			return false;
 		}
 	}
 	storage->data[id] = data;
@@ -251,6 +267,12 @@ RZ_API void *rz_id_storage_take(RzIDStorage *storage, ut32 id) {
 	return ret;
 }
 
+/**
+ * \brief Call \p cb for every element in the order of the ids, until it returns false.
+ * \return false if \p cb returned false or if the storage is empty.
+ *
+ * The callback may delete any element.
+ */
 RZ_API bool rz_id_storage_foreach(RzIDStorage *storage, RzIDStorageForeachCb cb, void *user) {
 	ut32 i;
 	if (!cb || !storage || !storage->data) {
@@ -261,7 +283,7 @@ RZ_API bool rz_id_storage_foreach(RzIDStorage *storage, RzIDStorageForeachCb cb,
 			return false;
 		}
 	}
-	if (storage->data[i]) {
+	if (i < storage->size && storage->data[i]) {
 		return cb(user, storage->data[i], i);
 	}
 	return true;
@@ -471,6 +493,12 @@ RZ_API void *rz_oids_first(ROIDStorage *storage) {
 	return NULL;
 }
 
+/**
+ * \brief Call \p cb for every element from the highest to the lowest order, until it returns false.
+ * \return false if \p cb returned false or if the storage is empty.
+ *
+ * The callback may delete any element.
+ */
 RZ_API bool rz_oids_foreach(ROIDStorage *storage, RzIDStorageForeachCb cb, void *user) {
 	ut32 i;
 	ut32 id;
@@ -478,10 +506,16 @@ RZ_API bool rz_oids_foreach(ROIDStorage *storage, RzIDStorageForeachCb cb, void 
 		return false;
 	}
 	for (i = storage->ptop - 1; i != 0; i--) {
+		if (i >= storage->ptop) {
+			continue;
+		}
 		id = storage->permutation[i];
 		if (!cb(user, storage->data->data[id], id)) {
 			return false;
 		}
+	}
+	if (!storage->ptop) {
+		return true;
 	}
 	id = storage->permutation[0];
 	return cb(user, storage->data->data[id], id);
@@ -573,7 +607,11 @@ RZ_API bool rz_oids_insert(ROIDStorage *storage, void *data, ut32 *id, ut32 *od,
 	if (storage->ptop > (storage->psize * 3 / 4)) {
 		oid_storage_preallocate(storage, storage->psize * 2);
 	}
-	return oids_od_binsert(storage, id[0], od, data, user);
+	if (storage->psize <= storage->ptop || !oids_od_binsert(storage, id[0], od, data, user)) {
+		rz_id_storage_delete(storage->data, *id);
+		return false;
+	}
+	return true;
 }
 
 RZ_API bool rz_oids_sort(ROIDStorage *storage, void *user) {

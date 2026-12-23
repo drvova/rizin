@@ -926,6 +926,12 @@ bool test_rz_bv_set_from_bytes_be(void) {
 	mu_assert_streq_free(rz_bv_as_hex_string(&bv, true), "0x8", "off+0  4, padding");
 	rz_bv_set_from_bytes_be(&bv, data_4, 0, 8);
 	mu_assert_streq_free(rz_bv_as_hex_string(&bv, true), "0xe", "off+0  4, cut off");
+	// Less than 8 bits are aligned to the least significant bit of a byte
+	const ut8 data_4_at_8[] = { 0xff, 0xe };
+	rz_bv_set_from_bytes_be(&bv, data_4_at_8, 8, 4);
+	mu_assert_streq_free(rz_bv_as_hex_string(&bv, true), "0xe", "off+8  4");
+	rz_bv_set_from_bytes_be(&bv, data_4, 4, 4);
+	mu_assert_streq_free(rz_bv_as_hex_string(&bv, true), "0x0", "off+4  4, no bits of the skipped part");
 	rz_bv_fini(&bv);
 
 	RzBitVector *hbv = rz_bv_new_from_bytes_be(data, 0, 64);
@@ -2017,6 +2023,262 @@ bool test_rz_bv_hash(void) {
 	mu_end;
 }
 
+static RzBitVector *new_ones(ut32 length) {
+	RzBitVector *bv = rz_bv_new(length);
+	rz_bv_set_all(bv, true);
+	return bv;
+}
+
+bool test_rz_bv_succ_pred_large(void) {
+	RzBitVector *bv = rz_bv_new_from_ut64(128, UT64_MAX);
+	RzBitVector *succ = rz_bv_succ(bv);
+	mu_assert_streq_free(rz_bv_as_hex_string(succ, false), "0x10000000000000000", "successor");
+	RzBitVector *pred = rz_bv_pred(succ);
+	mu_assert_true(rz_bv_eq(pred, bv), "predecessor of the successor");
+	rz_bv_free(pred);
+	rz_bv_free(succ);
+	rz_bv_free(bv);
+
+	bv = new_ones(70);
+	succ = rz_bv_succ(bv);
+	mu_assert_true(rz_bv_is_zero_vector(succ), "successor of the maximum");
+	rz_bv_free(succ);
+	rz_bv_free(bv);
+	mu_end;
+}
+
+bool test_rz_bv_no_bits_past_end(void) {
+	RzBitVector *bv = new_ones(8);
+	mu_assert_true(rz_bv_toggle_all(bv), "toggle small");
+	mu_assert_eq(rz_bv_to_ut64(bv), 0, "toggle small");
+	mu_assert_true(rz_bv_is_zero_vector(bv), "toggle small to zero");
+	rz_bv_free(bv);
+
+	bv = new_ones(70);
+	RzBitVector *zero = rz_bv_new(70);
+	RzBitVector *result = rz_bv_complement_1(bv);
+	mu_assert_true(rz_bv_is_zero_vector(result), "complement");
+	mu_assert_eq(rz_bv_hash(result), rz_bv_hash(zero), "equal vectors have equal hashes");
+	rz_bv_free(result);
+	mu_assert_true(rz_bv_toggle_all(bv), "toggle large");
+	mu_assert_true(rz_bv_is_zero_vector(bv), "toggle large to zero");
+	rz_bv_free(zero);
+	rz_bv_free(bv);
+
+	const ut8 data[] = { 1, 0, 0, 0, 0, 0, 0, 0, 0xff };
+	RzBuffer *buf = rz_buf_new_with_bytes(data, sizeof(data));
+	bv = rz_bv_new(70);
+	mu_assert_true(rz_bv_set_from_buffer_le(bv, buf, 70), "read all bits");
+	mu_assert_streq_free(rz_bv_as_hex_string(bv, true), "0x3f0000000000000001", "read all bits");
+	rz_buf_seek(buf, 0, RZ_BUF_SET);
+	mu_assert_true(rz_bv_set_from_buffer_le(bv, buf, 68), "read fewer bits");
+	mu_assert_streq_free(rz_bv_as_hex_string(bv, true), "0x0f0000000000000001", "read fewer bits");
+	rz_bv_free(bv);
+	rz_buf_free(buf);
+	mu_end;
+}
+
+bool test_rz_bv_cast_inplace_clean(void) {
+	// Large to a shorter large vector
+	RzBitVector *bv = rz_bv_new(128);
+	rz_bv_set(bv, 71, true);
+	mu_assert_true(rz_bv_cast_inplace(bv, 70, false), "cast");
+	mu_assert_true(rz_bv_is_zero_vector(bv), "cut off bits are gone");
+	rz_bv_free(bv);
+
+	// The value from the time as a small vector must not come back
+	bv = new_ones(64);
+	mu_assert_true(rz_bv_cast_inplace(bv, 128, false), "cast");
+	rz_bv_set_from_ut64(bv, 0x1234);
+	mu_assert_true(rz_bv_cast_inplace(bv, 8, false), "cast");
+	mu_assert_eq(rz_bv_to_ut64(bv), 0x34, "cast to small");
+	mu_assert_streq_free(rz_bv_as_hex_string(bv, false), "0x34", "cast to small");
+	rz_bv_free(bv);
+
+	// Growing a vector which uses memory of the caller
+	ut8 storage[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+	RzBitVector on_stack = { 0 };
+	on_stack.bits.large_a = storage;
+	on_stack.stack_alloc = true;
+	on_stack._elem_len = sizeof(storage);
+	on_stack.len = 128;
+	mu_assert_true(rz_bv_cast_inplace(&on_stack, 256, false), "cast");
+	mu_assert_false(on_stack.stack_alloc, "own memory");
+	mu_assert_streq_free(rz_bv_as_hex_string(&on_stack, false), "0xa090807060504030201", "content is kept");
+	mu_assert_eq(storage[0], 1, "memory of the caller is not changed");
+	rz_bv_fini(&on_stack);
+	mu_end;
+}
+
+bool test_rz_bv_copy_nbits_overlap(void) {
+	const ut32 len = 200;
+	const ut32 positions[] = { 0, 1, 7, 8, 9, 15, 16, 64, 65, 72, 73 };
+	const ut32 sizes[] = { 1, 6, 8, 20, 63, 64, 84, 100, 127 };
+	RzBitVector *src = rz_bv_new(len);
+	for (ut32 i = 0; i < len; i++) {
+		rz_bv_set(src, i, (i * i + i / 3) % 5 < 2);
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(positions); i++) {
+		for (size_t j = 0; j < RZ_ARRAY_SIZE(positions); j++) {
+			for (size_t k = 0; k < RZ_ARRAY_SIZE(sizes); k++) {
+				RzBitVector *bv = rz_bv_dup(src);
+				RzBitVector *expected = rz_bv_dup(src);
+				mu_assert_eq(rz_bv_copy_nbits(bv, positions[i], bv, positions[j], sizes[k]), sizes[k], "copied bits");
+				for (ut32 b = 0; b < sizes[k]; b++) {
+					rz_bv_set(expected, positions[i] + b, rz_bv_get(src, positions[j] + b));
+				}
+				mu_assert_true(rz_bv_eq(bv, expected), "copy within the same vector");
+				rz_bv_free(bv);
+				rz_bv_free(expected);
+			}
+		}
+	}
+	rz_bv_free(src);
+	mu_end;
+}
+
+bool test_rz_bv_copy_nbits_bounds(void) {
+	RzBitVector *src = new_ones(256);
+	RzBitVector *dst = rz_bv_new(72);
+	RzBitVector *small = rz_bv_new(16);
+
+	// The source position is past the size of the destination
+	mu_assert_eq(rz_bv_copy_nbits(dst, 0, src, 101, 72), 72, "copy from a larger vector");
+	mu_assert_true(rz_bv_is_all_one(dst), "copy from a larger vector");
+
+	rz_bv_set_all(dst, false);
+	mu_assert_eq(rz_bv_copy_nbits(dst, 0, src, 100000, 8), 0, "source position out of range");
+	mu_assert_eq(rz_bv_copy_nbits(dst, 100000, src, 0, 8), 0, "destination position out of range");
+	mu_assert_eq(rz_bv_copy_nbits(small, 0, src, 100000, 8), 0, "source position out of range");
+	mu_assert_eq(rz_bv_copy_nbits(small, 17, src, 0, 8), 0, "destination position out of range");
+	mu_assert_eq(rz_bv_copy_nbits(dst, 72, src, 256, 0), 0, "nothing to copy");
+	mu_assert_true(rz_bv_is_zero_vector(dst), "not changed");
+	mu_assert_true(rz_bv_is_zero_vector(small), "not changed");
+
+	rz_bv_free(src);
+	rz_bv_free(dst);
+	rz_bv_free(small);
+	mu_end;
+}
+
+bool test_rz_bv_same_operand(void) {
+	RzBitVector *bv = rz_bv_new_from_ut64(128, 7);
+	mu_assert_true(rz_bv_mul_inplace(bv, bv), "square");
+	mu_assert_eq(rz_bv_to_ut64(bv), 49, "square of a large vector");
+	rz_bv_free(bv);
+
+	bv = rz_bv_new_from_ut64(8, 7);
+	mu_assert_true(rz_bv_mul_inplace(bv, bv), "square");
+	mu_assert_eq(rz_bv_to_ut64(bv), 49, "square of a small vector");
+	rz_bv_free(bv);
+
+	bv = rz_bv_new_from_ut64(40, 0xabcdef0123);
+	rz_bv_append_inplace(bv, bv);
+	mu_assert_streq_free(rz_bv_as_hex_string(bv, true), "0xabcdef0123abcdef0123", "append to itself");
+	rz_bv_append_inplace(bv, NULL);
+	mu_assert_eq(rz_bv_len(bv), 80, "nothing to append");
+	rz_bv_free(bv);
+	mu_end;
+}
+
+bool test_rz_bv_length_limits(void) {
+	// Only the length is used
+	RzBitVector max = { 0 };
+	max.len = UT32_MAX;
+	mu_assert_eq(rz_bv_len_bytes(&max), 0x20000000, "bytes of the longest vector");
+
+	RzBitVector *bv = rz_bv_new_from_ut64(8, 0xa5);
+	mu_assert_null(rz_bv_cut_head(bv, 9), "cut more than there is");
+	mu_assert_null(rz_bv_cut_tail(bv, 9), "cut more than there is");
+	mu_assert_null(rz_bv_append_zero(bv, UT32_MAX - 3), "length overflow");
+	mu_assert_null(rz_bv_prepend_zero(bv, UT32_MAX - 3), "length overflow");
+	mu_assert_null(rz_bv_append(bv, &max), "length overflow");
+	mu_assert_null(rz_bv_cast(bv, 0, false), "empty cast");
+
+	// A vector without bits can only be made by casting
+	mu_assert_true(rz_bv_cast_inplace(bv, 0, true), "cast to nothing");
+	mu_assert_eq(rz_bv_len(bv), 0, "no bits");
+	mu_assert_false(rz_bv_set_range(bv, 0, UT32_MAX, true), "no range is valid");
+	mu_assert_true(rz_bv_set_all(bv, true), "set all");
+	mu_assert_eq(rz_bv_to_ut64(bv), 0, "no bits set");
+	mu_assert_streq_free(rz_bv_as_string(bv), "", "empty string");
+	ut8 byte = 0x5a;
+	rz_bv_set_to_bytes_be(bv, &byte);
+	rz_bv_set_to_bytes_le(bv, &byte);
+	mu_assert_eq(byte, 0x5a, "nothing written");
+	rz_bv_free(bv);
+
+	mu_assert_false(rz_bv_msb(NULL), "msb of NULL");
+	mu_end;
+}
+
+bool test_rz_bv_bytes_large_offset(void) {
+	const ut32 offset = 0xfffffff8;
+	ut8 *data = calloc(1, offset / 8 + 2);
+	if (!data) {
+		mu_ignore;
+	}
+	data[offset / 8 + 1] = 0xa5;
+	RzBitVector *bv = rz_bv_new_from_bytes_le(data, offset, 16);
+	mu_assert_eq(rz_bv_to_ut64(bv), 0xa500, "little endian");
+	rz_bv_free(bv);
+	bv = rz_bv_new_from_bytes_be(data, offset, 16);
+	mu_assert_eq(rz_bv_to_ut64(bv), 0xa5, "big endian");
+	rz_bv_free(bv);
+	free(data);
+	mu_end;
+}
+
+/**
+ * The Odin version relies on this layout, see librz/util/odin/bitvector.odin.
+ */
+bool test_rz_bv_layout(void) {
+	if (sizeof(void *) != 8) {
+		mu_ignore;
+	}
+	mu_assert_eq(rz_offsetof(RzBitVector, bits.large_a), 0, "bits.large_a");
+	mu_assert_eq(rz_offsetof(RzBitVector, bits.small_u), 8, "bits.small_u");
+	mu_assert_eq(rz_offsetof(RzBitVector, stack_alloc), 16, "stack_alloc");
+	mu_assert_eq(rz_offsetof(RzBitVector, _elem_len), 20, "_elem_len");
+	mu_assert_eq(rz_offsetof(RzBitVector, len), 24, "len");
+	mu_assert_eq(sizeof(RzBitVector), 32, "size");
+	mu_end;
+}
+
+/**
+ * Operands for which the first estimate of a digit is wrong when dividing by multiple digits
+ */
+bool test_rz_bv_div_mod_digits(void) {
+	const struct {
+		ut64 x_high, x_low, y_high, y_low;
+		const char *quotient, *remainder;
+	} cases[] = {
+		{ 0x80000000, 0xfffffffe00000000, 0, 0x80000000ffffffff, "0xffffffff", "0x7fffffffffffffff" },
+		{ 0x7fffffff80000000, 0, 0x80000000, 1, "0xfffffffe", "0x7fffffffffffffff00000002" },
+		{ 0x80000000, 3, 0x20000000, 1, "0x3", "0x200000000000000000000000" },
+		{ UT64_MAX, UT64_MAX, 0, 3, "0x55555555555555555555555555555555", "0x0" },
+		{ 1, 0, 1, 1, "0x0", "0x10000000000000000" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		ut8 x_bytes[16], y_bytes[16];
+		rz_write_be64(x_bytes, cases[i].x_high);
+		rz_write_be64(x_bytes + 8, cases[i].x_low);
+		rz_write_be64(y_bytes, cases[i].y_high);
+		rz_write_be64(y_bytes + 8, cases[i].y_low);
+		RzBitVector *x = rz_bv_new_from_bytes_be(x_bytes, 0, 128);
+		RzBitVector *y = rz_bv_new_from_bytes_be(y_bytes, 0, 128);
+		RzBitVector *result = rz_bv_div(x, y);
+		mu_assert_streq_free(rz_bv_as_hex_string(result, false), cases[i].quotient, "quotient");
+		rz_bv_free(result);
+		result = rz_bv_mod(x, y);
+		mu_assert_streq_free(rz_bv_as_hex_string(result, false), cases[i].remainder, "remainder");
+		rz_bv_free(result);
+		rz_bv_free(x);
+		rz_bv_free(y);
+	}
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bv_init32);
 	mu_run_test(test_rz_bv_init64);
@@ -2056,6 +2318,16 @@ bool all_tests() {
 	mu_run_test(test_rz_bv_cast_inplace);
 	mu_run_test(test_rz_bv_extra_operations);
 	mu_run_test(test_rz_bv_hash);
+	mu_run_test(test_rz_bv_succ_pred_large);
+	mu_run_test(test_rz_bv_no_bits_past_end);
+	mu_run_test(test_rz_bv_cast_inplace_clean);
+	mu_run_test(test_rz_bv_copy_nbits_overlap);
+	mu_run_test(test_rz_bv_copy_nbits_bounds);
+	mu_run_test(test_rz_bv_same_operand);
+	mu_run_test(test_rz_bv_length_limits);
+	mu_run_test(test_rz_bv_bytes_large_offset);
+	mu_run_test(test_rz_bv_layout);
+	mu_run_test(test_rz_bv_div_mod_digits);
 
 	return tests_passed != tests_run;
 }

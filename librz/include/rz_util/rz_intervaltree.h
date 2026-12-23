@@ -58,6 +58,7 @@ RZ_API bool rz_interval_tree_resize(RzIntervalTree *tree, RzIntervalNode *node, 
 
 // Returns an iterator that starts at the leftmost node that has the given start
 // Iterating over it will yield all nodes with given start, then all with a higher one.
+// It is empty if no node has the given start.
 RZ_API RBIter rz_interval_tree_first_at(RzIntervalTree *tree, ut64 start);
 
 // Returns a node that starts at exactly start or NULL

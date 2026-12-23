@@ -153,11 +153,10 @@ static void lang_byte_array_nodejs(RzStrBuf *sb, const ut8 *buffer, size_t size)
 		return;
 	}
 
-	char *base64 = calloc(size, 3);
+	char *base64 = rz_base64_encode_dyn(buffer, size);
 	if (!base64) {
 		return;
 	}
-	rz_base64_encode(base64, buffer, size);
 	rz_strbuf_appendf(sb, "var byteArray = new Buffer('%s', 'base64');", base64);
 	free(base64);
 }

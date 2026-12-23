@@ -201,6 +201,88 @@ bool test_rz_str_trim(void) {
 	mu_end;
 }
 
+bool test_rz_str_trim_variants(void) {
+	char *s = rz_str_dup("\t\r\n a b \t\r\n");
+	mu_assert_streq(rz_str_trim_head_wp("ab\ncd e"), " e", "first space, not newline");
+	mu_assert_ptreq(rz_str_trim_nc(s), s + 4, "pointer into the string");
+	mu_assert_streq(s, "\t\r\n a b", "only the tail is changed");
+	mu_assert_streq_free(rz_str_trim_dup(s), "a b", "trimmed copy");
+	free(s);
+	s = rz_str_dup("--a-b--");
+	rz_str_trim_char(s, '-');
+	mu_assert_streq_free(s, "a-b", "both ends");
+	s = rz_str_dup("---");
+	rz_str_trim_char(s, '-');
+	mu_assert_streq_free(s, "", "nothing left");
+	s = rz_str_dup("  a \n\n\t\n \x1b[31mb\x1b[0m ");
+	mu_assert_streq_free(rz_str_trim_lines(s), "a\nb\n", "without blank lines and colors");
+	mu_end;
+}
+
+bool test_rz_str_trim_path(void) {
+	static const char *paths[][2] = {
+		{ "", "" },
+		{ "/", "/" },
+		{ "//", "/" },
+		{ "a", "a" },
+		{ "/a//b/", "/a/b" },
+		{ "/a/./b/.", "/a/b" },
+		{ "/./a", "/a" },
+		{ "/a/..", "/" },
+		{ "/a/b/..", "/a" },
+		{ "/a/b/../../c", "/c" },
+		{ "/../a", "/a" },
+		// The second `..` has to remove a component as well.
+		{ "/a/../b/c/../d", "/b/d" },
+		{ "a/b/../c", "a/c" },
+		{ "a/b/..", "a" },
+		{ "a/../b", "b" },
+		{ "a/..", "." },
+		{ "a/../../b", "../b" },
+		{ "../../a", "../../a" },
+		{ "./a", "./a" },
+		{ "./../a", "../a" },
+		{ "/a/..b/.c/...", "/a/..b/.c/..." },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(paths); i++) {
+		char *path = rz_str_dup(paths[i][0]);
+		rz_str_trim_path(path);
+		mu_assert_streq_free(path, paths[i][1], paths[i][0]);
+	}
+	rz_str_trim_path(NULL);
+	mu_end;
+}
+
+bool test_rz_str_ansi_trim(void) {
+	static const struct {
+		const char *input;
+		int n;
+		const char *expected;
+	} cases[] = {
+		{ "abc", 5, "abc" },
+		{ "abc", 2, "ab" },
+		{ "abc", 0, "" },
+		{ "abc", -1, "" },
+		{ "\x1b[31mabc\x1b[0m", 2, "\x1b[31mab" },
+		{ "\x1b[Kabc", 2, "\x1b[Kab" },
+		{ "\xc3\xa4\xc3\xb6\xc3\xbc", 1, "\xc3\xa4" },
+		{ "a\x1b\\bc", 2, "a\x1b\\b" },
+		// Color sequences are skipped at any position.
+		{ "\x1b]4;12;rgb:01/02/03\x1b\\abc", 1, "\x1b]4;12;rgb:01/02/03\x1b\\a" },
+		{ "ab\x1b]4;12;rgb:01/02/03\x1b\\cde", 3, "ab\x1b]4;12;rgb:01/02/03\x1b\\c" },
+		// The sequence ends too early.
+		{ "\x1b[31", 1, "\x1b[31" },
+		{ "\x1b]a", 1, "\x1b]" },
+		{ "\x1b]4;12;rgb:01", 4, "\x1b]4;1" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		char *s = rz_str_dup(cases[i].input);
+		mu_assert_eq(rz_str_ansi_trim(s, -1, cases[i].n), strlen(cases[i].expected), cases[i].input);
+		mu_assert_streq_free(s, cases[i].expected, cases[i].input);
+	}
+	mu_end;
+}
+
 bool test_rz_str_bool(void) {
 	const char *one = rz_str_bool(1);
 	const char *zero = rz_str_bool(0);
@@ -1094,6 +1176,318 @@ bool test_rz_str_newlen_null(void) {
 	mu_end;
 }
 
+bool test_rz_str_replace_first_char(void) {
+	char *s = rz_str_replace(rz_str_dup("hello"), "l", "L", 0);
+	mu_assert_streq_free(s, "heLlo", "only the first match is replaced");
+	s = rz_str_replace(rz_str_dup("hello"), "l", "", 0);
+	mu_assert_streq_free(s, "helo", "only the first match is removed");
+	s = rz_str_replace(rz_str_dup("hello"), "l", "", 1);
+	mu_assert_streq_free(s, "heo", "all matches are removed");
+	s = rz_str_dup("lol");
+	mu_assert_eq(rz_str_replace_char_once(s, 'l', 0), 1, "one removed");
+	mu_assert_streq_free(s, "ol", "character is removed once");
+	// zero-length matches must not split a character
+	s = rz_str_replace_regex("\xc3\xa9x", "a*", "-", true, false);
+	mu_assert_streq_free(s, "-\xc3\xa9-x", "multi-byte character is kept");
+	mu_end;
+}
+
+bool test_rz_str_bits_from_string(void) {
+	mu_assert_eq(rz_str_bits_from_string("ac", "ABC"), 5, "bits a and c");
+	mu_assert_eq(rz_str_bits_from_string("ax", "ABC"), UT64_MAX, "unknown flag");
+	const char *flags = "0123456789012345678901234567890123456789012345678901234567890123Z";
+	mu_assert_eq(rz_str_bits_from_string("Z", flags), UT64_MAX, "flag does not fit in 64 bits");
+	mu_end;
+}
+
+bool test_rz_str_binstr2bin(void) {
+	ut8 out[4] = { 0xaa, 0xaa, 0xaa, 0xaa };
+	mu_assert_eq(rz_str_binstr2bin("0100000101000010", out, sizeof(out)), 2, "two bytes");
+	mu_assert_memeq(out, (ut8 *)"AB", 2, "converted bytes");
+	out[0] = 0xaa;
+	mu_assert_eq(rz_str_binstr2bin("01000001", out, 0), 0, "no space");
+	mu_assert_eq(out[0], 0xaa, "nothing is written without space");
+	// Heap strings sized exactly to their content (ASan catches over-reads)
+	char *s = rz_str_dup("        ");
+	mu_assert_eq(rz_str_binstr2bin(s, out, sizeof(out)), 1, "only spaces");
+	free(s);
+	mu_end;
+}
+
+bool test_rz_str_ranges_excluded_end(void) {
+	char *s = rz_str_dup("=abc.d");
+	mu_assert_null(rz_sub_str_lchr(s, 0, 0, '='), "empty range at the start");
+	mu_assert_null(rz_sub_str_lchr(s, 0, 4, '.'), "end is excluded");
+	mu_assert_null(rz_sub_str_lchr(s, 1, 4, '='), "match in front of the range");
+	mu_assert_ptreq(rz_sub_str_lchr(s, 0, 4, '='), s, "match at start");
+	mu_assert_null(rz_sub_str_rchr(s, 0, 4, '.'), "end is excluded");
+	mu_assert_ptreq(rz_sub_str_rchr(s, 0, 5, '.'), s + 4, "last in range");
+	mu_assert_ptreq(rz_sub_str_rchr(s, 0, 7, '\0'), s + 6, "terminator in range");
+	free(s);
+	s = rz_str_dup("");
+	mu_assert_ptreq(rz_str_ichr(s, '\0'), s, "terminator is not skipped");
+	free(s);
+	mu_end;
+}
+
+bool test_rz_str_format_failure(void) {
+	// the result would be longer than INT_MAX, volatile hides that from the compiler
+	volatile int width = INT_MAX;
+	mu_assert_null(rz_str_newf("%*d.", width, 1), "vsnprintf() fails");
+	char *s = rz_str_appendf(rz_str_dup("ab"), "%*d.", width, 1);
+	mu_assert_streq_free(s, "ab", "string is kept");
+	char buf[4] = "abc";
+	rz_snprintf(buf + 1, 0, "x");
+	mu_assert_streq(buf, "abc", "nothing is written without space");
+	rz_snprintf(buf, sizeof(buf), "%d", 12345);
+	mu_assert_streq(buf, "123", "truncated");
+	mu_end;
+}
+
+bool test_rz_str_ncat_full(void) {
+	char buf[6] = "abcd";
+	mu_assert_eq(rz_str_ncat(buf, "efgh", sizeof(buf)), 8, "size of the complete result");
+	mu_assert_streq(buf, "abcde", "truncated");
+	mu_assert_eq(rz_str_ncat(buf, "efgh", 3), 7, "no terminator within the size");
+	mu_assert_streq(buf, "abcde", "unchanged");
+	mu_end;
+}
+
+bool test_rz_str_cmp_list(void) {
+	mu_assert_true(rz_str_cmp_list("a,bc", "a", ','), "first item");
+	mu_assert_true(rz_str_cmp_list("a,bc", "bc", ','), "last item");
+	mu_assert_true(rz_str_cmp_list("a,,b", "", ','), "empty item");
+	mu_assert_false(rz_str_cmp_list("a,bc", "b", ','), "beginning of an item");
+	mu_assert_false(rz_str_cmp_list("a,bc", "ab", ','), "item is the beginning");
+	mu_assert_false(rz_str_cmp_list("a,bc", "bcd", ','), "last item is the beginning");
+	mu_assert_false(rz_str_cmp_list("", "a", ','), "empty list");
+	mu_assert_false(rz_str_cmp_list(NULL, "a", ','), "no list");
+	mu_end;
+}
+
+bool test_rz_str_ansi_truncated(void) {
+	// Heap strings sized exactly to their content (ASan catches over-reads)
+	char *s = rz_str_dup("a\x1b[31mb");
+	int *pos = NULL;
+	char *orig = NULL;
+	mu_assert_eq(rz_str_ansi_filter(s, &orig, &pos, 3), 1, "sequence continues behind len");
+	mu_assert_eq(pos[1], 3, "end position");
+	free(orig);
+	free(pos);
+	free(s);
+	s = rz_str_dup("ab\x1b[31");
+	char *crop = rz_str_ansi_crop(s, 0, 0, 10, 10);
+	mu_assert_streq_free(crop, "ab\x1b[31", "sequence without end");
+	free(s);
+	mu_end;
+}
+
+bool test_rz_str_crop(void) {
+	char *s = rz_str_crop("abc\ndef\nghi", 1, 1, 3, 2);
+	mu_assert_streq_free(s, "ef", "crop inside");
+	s = rz_str_crop("a\nb", 0, 5, 10, 1);
+	mu_assert_streq_free(s, "", "nothing before the end of the range");
+	int h = 0;
+	mu_assert_eq(rz_str_bounds("ab\n\nabc\nab\n", &h), 3, "width with an empty line");
+	mu_assert_eq(h, 4, "height with an empty line");
+	mu_end;
+}
+
+bool test_rz_str_escape_wide_unterminated(void) {
+	RzStrEscOptions opt = { .keep_printable = true };
+	char *s = rz_str_escape_utf16le("a\0b", 4, &opt);
+	mu_assert_streq_free(s, "ab", "utf16le up to the end of the buffer");
+	s = rz_str_escape_utf16be("\0a\0b\0", 6, &opt);
+	mu_assert_streq_free(s, "ab", "utf16be with the terminator at the end");
+	s = rz_str_escape_utf32le("a\0\0\0b\0\0", 8, &opt);
+	mu_assert_streq_free(s, "ab", "utf32le up to the end of the buffer");
+	s = rz_str_escape_utf16le("a\0b", 3, &opt);
+	mu_assert_streq_free(s, "a\\x62", "incomplete code unit");
+	s = rz_str_escape_utf16le("a", 0, &opt);
+	mu_assert_streq_free(s, "", "empty buffer");
+	mu_end;
+}
+
+bool test_rz_str_bounded_reads(void) {
+	// Buffers without terminator (ASan catches over-reads)
+	char *s = RZ_NEWS(char, 4);
+	memcpy(s, "\xc3\xa9\xc3\xa9", 4);
+	mu_assert_true(rz_str_is_printable_limited(s, 4), "multi-byte characters");
+	mu_assert_false(rz_str_is_printable_limited(s, 3), "incomplete character");
+	memcpy(s, "a\0b\0", 4);
+	mu_assert_eq(rz_str_nlen_w(s, 4), 2, "wide string");
+	mu_assert_eq(rz_str_nlen_w(s, 1), 1, "single byte");
+	memcpy(s, "abc\0", 4);
+	mu_assert_eq(rz_str_nlen_w(s, 4), 3, "narrow string");
+	free(s);
+	s = RZ_NEWS(char, 3);
+	memcpy(s, "a\0b", 3);
+	mu_assert_streq_free(rz_str_utf16_decode((ut8 *)s, 3), "a", "incomplete utf16 unit");
+	free(s);
+	s = rz_str_dup("\x80\x80\x80");
+	mu_assert_eq(rz_str_utf8_get_width_utf16(s), 2, "only continuation bytes");
+	free(s);
+	s = rz_str_dup("abc");
+	mu_assert_ptreq(rz_str_last(s, ""), s + 3, "last empty string is the end");
+	mu_assert_ptreq(rz_str_last(s, "b"), s + 1, "last b");
+	free(s);
+	mu_end;
+}
+
+bool test_rz_str_firstbut(void) {
+	const char *quotes = "abcdefghi";
+	const char *s = "i;i;a;a";
+	mu_assert_ptreq(rz_str_firstbut(s, ';', quotes), s + 3, "ninth quote character");
+	mu_assert_ptreq(rz_str_lastbut(s, ';', quotes), s + 3, "ninth quote character");
+	quotes = "0123456789ABCDEFi";
+	mu_assert_ptreq(rz_str_firstbut(s, ';', quotes), s + 3, "17th quote character");
+	mu_assert_ptreq(rz_str_firstbut(s, ';', NULL), s + 1, "no quote characters");
+	mu_end;
+}
+
+RZ_API void rz_str_range_foreach(const char *r, RzStrRangeCallback cb, void *u);
+
+static int append_number(void *user, int n) {
+	rz_strbuf_appendf(user, "%d ", n);
+	return 0;
+}
+
+static char *range_numbers(const char *range) {
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	char *s = rz_str_dup(range);
+	rz_str_range_foreach(s, append_number, &sb);
+	free(s);
+	return rz_strbuf_drain_nofree(&sb);
+}
+
+bool test_rz_str_range(void) {
+	mu_assert_streq_free(range_numbers("1-3"), "1 2 3 ", "range at the end");
+	mu_assert_streq_free(range_numbers("1-3,5,7-8"), "1 2 3 5 7 8 ", "number after a range");
+	mu_assert_streq_free(range_numbers("2147483646-2147483647"), "2147483646 2147483647 ", "last number");
+	char *s = rz_str_dup("0x10-0x20,5");
+	mu_assert_true(rz_str_range_in(s, 0x18), "in range");
+	mu_assert_true(rz_str_range_in(s, 5), "number after a range");
+	mu_assert_false(rz_str_range_in(s, 0), "not in the list");
+	free(s);
+	s = rz_str_dup("1-3");
+	mu_assert_false(rz_str_range_in(s, 7), "range at the end");
+	free(s);
+	mu_end;
+}
+
+bool test_rz_str_uri_decode(void) {
+	const char *cases[][2] = {
+		{ "a%20b%2F%2f", "a b//" },
+		{ "a%", "a%" },
+		{ "a%4", "a%4" },
+		{ "%zz%41", "%zzA" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		char *s = rz_str_dup(cases[i][0]);
+		rz_str_uri_decode(s);
+		mu_assert_streq_free(s, cases[i][1], cases[i][0]);
+	}
+	mu_end;
+}
+
+bool test_rz_str_split_empty_delimiter(void) {
+	RzList *l = rz_str_split_duplist("abc", "", false);
+	mu_assert_eq(rz_list_length(l), 1, "one token");
+	mu_assert_streq(rz_list_get_n(l, 0), "abc", "complete string");
+	rz_list_free(l);
+	mu_end;
+}
+
+bool test_rz_str_highlight(void) {
+	char str[] = "say hi to him";
+	char *s = rz_str_highlight(str, "hi", "<", ">");
+	mu_assert_streq_free(s, "say <hi> to <hi>m", "all matches");
+	char colored[] = "h\x1b[0mi\x1b[1m";
+	s = rz_str_highlight(colored, "hi", "<", ">");
+	mu_assert_streq_free(s, "<h\x1b[0mi>\x1b[1m", "color code in the match");
+	// Heap strings sized exactly to their content (ASan catches over-reads)
+	char *ends = rz_str_dup("h\x1b[0m");
+	char *word = rz_str_dup("h\x1b[0m");
+	s = rz_str_highlight(ends, word, "<", ">");
+	mu_assert_streq_free(s, "<h\x1b[0m>", "color code at the end");
+	free(ends);
+	free(word);
+
+	// neither a long string nor many color codes in a match are limited
+	char *longer = rz_str_pad('h', 3000);
+	s = rz_str_highlight(longer, "hi", "<", ">");
+	mu_assert_streq_free(s, longer, "long string without match");
+	free(longer);
+	char *codes = rz_str_repeat("\x1b[0m", 1000);
+	char *in = rz_str_newf("h%si", codes);
+	char *expect = rz_str_newf("<h%si>", codes);
+	s = rz_str_highlight(in, "hi", "<", ">");
+	mu_assert_streq_free(s, expect, "long match");
+	free(codes);
+	free(in);
+	free(expect);
+	mu_end;
+}
+
+bool test_rz_str_list_join(void) {
+	RzList *l = rz_list_newf(free);
+	rz_list_append(l, rz_str_dup("a"));
+	rz_list_append(l, rz_str_dup("b"));
+	mu_assert_streq_free(rz_str_list_join(l, ", "), "a, b", "joined");
+	mu_assert_eq(rz_list_length(l), 2, "list keeps its elements");
+	rz_list_free(l);
+	mu_assert_streq_free(rz_str_scale("abc\ndef\nghi", 3, 3), "abc\ndef\nghi", "same size");
+	mu_assert_streq_free(rz_str_scale("abcd\nefgh", 2, 2), "ac\neg", "half width");
+	mu_assert_streq_free(rz_str_scale("abc", -1, 1), "", "negative width");
+	mu_end;
+}
+
+bool test_rz_str_wrap_single_char(void) {
+	char s1[] = "a";
+	RzList *l = rz_str_wrap(s1, 10);
+	mu_assert_eq(rz_list_length(l), 1, "one line");
+	mu_assert_streq(rz_list_get_n(l, 0), "a", "one character");
+	rz_list_free(l);
+	char s2[] = "hello a ";
+	l = rz_str_wrap(s2, 5);
+	mu_assert_eq(rz_list_length(l), 2, "two lines");
+	mu_assert_streq(rz_list_get_n(l, 1), "a", "last line has one character");
+	rz_list_free(l);
+	mu_end;
+}
+
+bool test_rz_str_escape_8bit_all(void) {
+	RzStrEscOptions opt = { 0 };
+	opt.show_asciidot = true;
+	char *escaped = rz_str_escape_8bit("abc\x01", false, &opt);
+	mu_assert_streq_free(escaped, "\\x61\\x62\\x63.", "printable characters take 4 bytes with show_asciidot");
+	mu_end;
+}
+
+// librz/util/odin/str_encoding.odin and str_escape.odin mirror these structures.
+bool test_rz_str_layout(void) {
+	mu_assert_eq(offsetof(RzStrEscOptions, show_asciidot), 0, "show_asciidot");
+	mu_assert_eq(offsetof(RzStrEscOptions, esc_bslash), 1, "esc_bslash");
+	mu_assert_eq(offsetof(RzStrEscOptions, esc_double_quotes), 2, "esc_double_quotes");
+	mu_assert_eq(offsetof(RzStrEscOptions, dot_nl), 3, "dot_nl");
+	mu_assert_eq(offsetof(RzStrEscOptions, keep_printable), 4, "keep_printable");
+	mu_assert_eq(sizeof(RzStrEscOptions), 5, "RzStrEscOptions");
+	const size_t base = sizeof(void *);
+	mu_assert_eq(offsetof(RzStrStringifyOpt, buffer), 0, "buffer");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, length), base, "length");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, encoding), base + 4, "encoding");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, wrap_at), base + 8, "wrap_at");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, escape_nl), base + 12, "escape_nl");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, json), base + 13, "json");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, stop_at_nil), base + 14, "stop_at_nil");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, stop_at_unprintable), base + 15, "stop_at_unprintable");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, urlencode), base + 16, "urlencode");
+	mu_assert_eq(offsetof(RzStrStringifyOpt, user_unprintable), (RZ_ROUND(base + 17, base)), "user_unprintable");
+	mu_assert_eq(sizeof(RzStrStringifyOpt), (RZ_ROUND(base + 17, base)) + base, "RzStrStringifyOpt");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_str_newlen_null);
 	mu_run_test(test_rz_str_newf);
@@ -1109,6 +1503,9 @@ bool all_tests() {
 	mu_run_test(test_rz_str_rwx_i);
 	mu_run_test(test_rz_str_bool);
 	mu_run_test(test_rz_str_trim);
+	mu_run_test(test_rz_str_trim_variants);
+	mu_run_test(test_rz_str_trim_path);
+	mu_run_test(test_rz_str_ansi_trim);
 	mu_run_test(test_rz_str_case);
 	mu_run_test(test_rz_str_case_nstr);
 	mu_run_test(test_rz_str_split);
@@ -1147,6 +1544,26 @@ bool all_tests() {
 	mu_run_test(test_rz_str_utf8_to_utf32);
 	mu_run_test(test_rz_str_utf16_to_utf8);
 	mu_run_test(test_rz_str_utf32_to_utf8);
+	mu_run_test(test_rz_str_replace_first_char);
+	mu_run_test(test_rz_str_bits_from_string);
+	mu_run_test(test_rz_str_binstr2bin);
+	mu_run_test(test_rz_str_ranges_excluded_end);
+	mu_run_test(test_rz_str_format_failure);
+	mu_run_test(test_rz_str_ncat_full);
+	mu_run_test(test_rz_str_cmp_list);
+	mu_run_test(test_rz_str_ansi_truncated);
+	mu_run_test(test_rz_str_crop);
+	mu_run_test(test_rz_str_escape_wide_unterminated);
+	mu_run_test(test_rz_str_bounded_reads);
+	mu_run_test(test_rz_str_firstbut);
+	mu_run_test(test_rz_str_range);
+	mu_run_test(test_rz_str_uri_decode);
+	mu_run_test(test_rz_str_split_empty_delimiter);
+	mu_run_test(test_rz_str_highlight);
+	mu_run_test(test_rz_str_list_join);
+	mu_run_test(test_rz_str_wrap_single_char);
+	mu_run_test(test_rz_str_escape_8bit_all);
+	mu_run_test(test_rz_str_layout);
 	return tests_passed != tests_run;
 }
 
