@@ -375,14 +375,14 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_oid(RZ_NULLABLE const ut8 *buffer,
 
 	slen = rz_strbuf_length(&sb);
 	oid_decoded = rz_strbuf_get(&sb);
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(known_oid_list); ++i) {
-		if (slen < known_oid_list[i].length ||
-			(oid_match && oid_match->length > known_oid_list[i].length)) {
+	for (size_t i = 0; i < rz_asn1_known_oids_count; ++i) {
+		if (slen < rz_asn1_known_oids[i].length ||
+			(oid_match && oid_match->length > rz_asn1_known_oids[i].length)) {
 			continue;
 		}
 
-		size_t oid_len = RZ_MIN(slen, known_oid_list[i].length);
-		if (strncmp(known_oid_list[i].oid, oid_decoded, oid_len)) {
+		size_t oid_len = RZ_MIN(slen, rz_asn1_known_oids[i].length);
+		if (strncmp(rz_asn1_known_oids[i].oid, oid_decoded, oid_len)) {
 			continue;
 		}
 
@@ -391,8 +391,8 @@ RZ_API RZ_OWN RzASN1String *rz_asn1_stringify_oid(RZ_NULLABLE const ut8 *buffer,
 			continue;
 		}
 
-		oid_match = &known_oid_list[i];
-		if (known_oid_list[i].length == slen) {
+		oid_match = &rz_asn1_known_oids[i];
+		if (rz_asn1_known_oids[i].length == slen) {
 			// perfect match
 			break;
 		}

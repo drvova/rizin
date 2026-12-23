@@ -359,6 +359,24 @@ bool test_asn1_stringify_string_and_x509_params(void) {
 	mu_end;
 }
 
+bool test_rz_asn1_layout(void) {
+	// Mirrored in librz/util/odin/asn1.odin
+	mu_assert_eq(rz_offsetof(RzASN1String, string), sizeof(void *), "string");
+	mu_assert_eq(rz_offsetof(RzASN1String, allocated), 2 * sizeof(void *), "allocated");
+	mu_assert_eq(sizeof(RzASN1String), 3 * sizeof(void *), "size of a string");
+	mu_assert_eq(rz_offsetof(RzASN1List, objects), sizeof(void *), "objects");
+	mu_assert_eq(sizeof(RzASN1List), 2 * sizeof(void *), "size of a list");
+	mu_assert_eq(rz_offsetof(RzASN1Binary, binary), sizeof(void *), "binary");
+	mu_assert_eq(sizeof(RzASN1Binary), 2 * sizeof(void *), "size of a binary");
+	mu_assert_eq(rz_offsetof(RzASN1Object, form), 1, "form");
+	mu_assert_eq(rz_offsetof(RzASN1Object, tag), 2, "tag");
+	mu_assert_eq(rz_offsetof(RzASN1Object, sector), sizeof(void *), "sector");
+	mu_assert_eq(rz_offsetof(RzASN1Object, length), 2 * sizeof(void *), "length");
+	mu_assert_eq(rz_offsetof(RzASN1Object, total_size), rz_offsetof(RzASN1Object, offset) + 8, "total_size");
+	mu_assert_eq(rz_offsetof(RzASN1Object, list), rz_offsetof(RzASN1Object, offset) + 16, "list");
+	mu_end;
+}
+
 bool test_asn1_stringify_bytes_long(void) {
 	enum { ROW_SIZE = 65 };
 	const ut32 lengths[] = { 1, 15, 16, 17, 1024, 1039, 1040, 1041, 5000 };
@@ -526,6 +544,7 @@ int all_tests() {
 	mu_run_test(test_protobuf_decode_malformed);
 	mu_run_test(test_asn1_stringify_bits);
 	mu_run_test(test_asn1_stringify_string_and_x509_params);
+	mu_run_test(test_rz_asn1_layout);
 	mu_run_test(test_asn1_stringify_bytes_long);
 	mu_run_test(test_asn1_stringify_too_long);
 	mu_run_test(test_asn1_stringify_oid);
