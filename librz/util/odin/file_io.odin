@@ -63,7 +63,7 @@ rz_file_truncate :: proc "c" (path: cstring, size: u64) -> c.bool {
 	if !rz_file_exists(path) || !rz_file_is_regular(path) {
 		return false
 	}
-	fd := posix.FD(rz_sys_open(path, flags({.RDWR, .SYNC}), 0o644))
+	fd := posix.FD(rz_sys_open(path, flags({.RDWR, .SYNC, .DSYNC}), 0o644))
 	if fd == -1 {
 		return false
 	}
@@ -687,6 +687,9 @@ report_same_file :: proc "contextless" (prefix, a, b: cstring) {
 }
 
 // Copy a regular file and remove the source.
+// destination can be a link to source, but this fails if both are the same path,
+// or source is a symbolic link to destination, or both are symbolic links to one
+// file.
 @(export)
 rz_file_move :: proc "c" (source, destination: cstring) -> c.bool {
 	if !precondition(source != nil && destination != nil) {
@@ -696,7 +699,7 @@ rz_file_move :: proc "c" (source, destination: cstring) -> c.bool {
 		rz_log(#procedure, #file, #line, .Error, nil, "rz_file_move: '%s' is not a file\n", source)
 		return false
 	}
-	if is_same_file(source, destination) {
+	if is_lost_without(source, destination) {
 		report_same_file("rz_file_move: ", source, destination)
 		return false
 	}

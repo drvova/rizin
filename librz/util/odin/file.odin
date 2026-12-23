@@ -56,6 +56,32 @@ is_same_file :: proc "contextless" (a, b: cstring) -> bool {
 	)
 }
 
+// Check if the content of source would be lost by removing destination before it
+// is moved there.
+is_lost_without :: proc "contextless" (source, destination: cstring) -> bool {
+	if !is_same_file(source, destination) {
+		return false
+	}
+	source_status, destination_status: posix.stat_t
+	if posix.lstat(source, &source_status) != .OK || posix.lstat(destination, &destination_status) != .OK {
+		return true
+	}
+	if posix.S_ISLNK(destination_status.st_mode) {
+		// source may be a link to the link destination.
+		return posix.S_ISLNK(source_status.st_mode)
+	}
+	if destination_status.st_nlink > 1 {
+		source_path := rz_path_realpath(source)
+		defer free(source_path)
+		destination_path := rz_path_realpath(destination)
+		defer free(destination_path)
+		is_other_hard_link :=
+			source_path != nil && destination_path != nil && cstring(source_path) != cstring(destination_path)
+		return !is_other_hard_link
+	}
+	return true
+}
+
 @(export)
 rz_file_is_regular :: proc "c" (path: cstring) -> c.bool {
 	if str_is_empty(path) {
