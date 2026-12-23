@@ -165,6 +165,8 @@ RZ_API int rz_str_replace_ch(char *s, char a, char b, bool global) {
 			ret++;
 			if (b) {
 				*s = b;
+			} else if (!global) {
+				memmove(s, o + 1, strlen(o + 1) + 1);
 			} else {
 				/* remove char */
 				s--;
@@ -290,8 +292,11 @@ RZ_API ut64 rz_str_bits_from_string(const char *buf, const char *bitz) {
 			ch = strchr(bitz, tolower((const unsigned char)*buf));
 		}
 		if (ch) {
-			int bit = (int)(size_t)(ch - bitz);
-			out |= (ut64)(1LL << bit);
+			const size_t bit = ch - bitz;
+			if (bit >= 64) {
+				return UT64_MAX;
+			}
+			out |= 1ULL << bit;
 		} else {
 			return UT64_MAX;
 		}
@@ -301,11 +306,15 @@ RZ_API ut64 rz_str_bits_from_string(const char *buf, const char *bitz) {
 
 RZ_API int rz_str_binstr2bin(const char *str, ut8 *out, int outlen) {
 	int n, i, j, k, ret, len;
+	if (outlen < 1) {
+		return 0;
+	}
 	len = strlen(str);
 	for (n = i = 0; i < len; i += 8) {
 		ret = 0;
 		while (str[i] == ' ') {
 			str++;
+			len--;
 		}
 		if (i + 7 < len) {
 			for (k = 0, j = i + 7; j >= i; j--, k++) {
@@ -560,7 +569,7 @@ RZ_API int rz_str_word_count(const char *string) {
 // XXX if the string is only made up of chr, then the pointer will just point to
 // a null byte!
 RZ_API char *rz_str_ichr(char *str, char chr) {
-	while (*str == chr) {
+	while (*str && *str == chr) {
 		str++;
 	}
 	return str;
@@ -583,19 +592,26 @@ RZ_API const char *rz_str_lchr(const char *str, char chr) {
 /* find the last char chr in the substring str[start:end] with end not included */
 RZ_API const char *rz_sub_str_lchr(RZ_NONNULL const char *str, int start, int end, char chr) {
 	rz_return_val_if_fail(str, NULL);
-	do {
-		end--;
-	} while (str[end] != chr && end >= start);
-	return str[end] == chr ? &str[end] : NULL;
+	while (--end >= start) {
+		if (str[end] == chr) {
+			return str + end;
+		}
+	}
+	return NULL;
 }
 
 /* find the first char chr in the substring str[start:end] with end not included */
 RZ_API const char *rz_sub_str_rchr(RZ_NONNULL const char *str, int start, int end, char chr) {
 	rz_return_val_if_fail(str, NULL);
-	while (str[start] && str[start] != chr && start < end) {
-		start++;
+	for (; start < end; start++) {
+		if (str[start] == chr) {
+			return str + start;
+		}
+		if (!str[start]) {
+			break;
+		}
 	}
-	return str[start] == chr ? str + start : NULL;
+	return NULL;
 }
 
 /* \brief Extract a substring between two pointers inside some strings
@@ -848,7 +864,8 @@ RZ_API char *rz_str_newf(const char *fmt, ...) {
 	va_copy(ap2, ap);
 	int ret = vsnprintf(NULL, 0, fmt, ap2);
 	ret++;
-	char *p = calloc(1, ret);
+	// vsnprintf() fails if the result is longer than INT_MAX
+	char *p = ret > 0 ? calloc(1, ret) : NULL;
 	if (p) {
 		(void)vsnprintf(p, ret, fmt, ap);
 	}
@@ -895,9 +912,11 @@ RZ_API size_t rz_str_ncat(RZ_NONNULL RZ_OUT char *dst, RZ_NONNULL const char *sr
 #if HAVE_STRLCAT
 	return strlcat(dst, src, dst_size);
 #else
-	strncat(dst, src, dst_size - 1);
-	dst[dst_size - 1] = '\0';
-	return strlen(src);
+	const size_t dst_len = rz_str_nlen(dst, dst_size);
+	if (dst_len == dst_size) {
+		return dst_size + strlen(src);
+	}
+	return dst_len + rz_str_ncpy(dst + dst_len, src, dst_size - dst_len);
 #endif
 }
 
@@ -919,20 +938,22 @@ RZ_API bool rz_str_cmp_list(const char *list, const char *item, char sep) {
 	if (!list || !item) {
 		return false;
 	}
-	int i = 0, j = 0;
-	for (; list[i] && list[i] != sep; i++, j++) {
-		if (item[j] != list[i]) {
-			while (list[i] && list[i] != sep) {
-				i++;
-			}
-			if (!list[i]) {
-				return false;
-			}
-			j = -1;
-			continue;
+	for (;;) {
+		size_t i = 0;
+		while (list[i] && list[i] != sep && item[i] == list[i]) {
+			i++;
 		}
+		if (!item[i] && (!list[i] || list[i] == sep)) {
+			return true;
+		}
+		while (list[i] && list[i] != sep) {
+			i++;
+		}
+		if (!list[i]) {
+			return false;
+		}
+		list += i + 1;
 	}
-	return true;
 }
 
 /**
@@ -1094,7 +1115,8 @@ RZ_API RZ_OWN char *rz_str_appendf(RZ_OWN RZ_NULLABLE char *ptr, const char *fmt
 	va_copy(ap2, ap);
 	int ret = vsnprintf(NULL, 0, fmt, ap2);
 	ret++;
-	char *p = calloc(1, ret);
+	// vsnprintf() fails if the result is longer than INT_MAX
+	char *p = ret > 0 ? calloc(1, ret) : NULL;
 	if (p) {
 		(void)vsnprintf(p, ret, fmt, ap);
 		ptr = rz_str_append(ptr, p);
@@ -1136,7 +1158,7 @@ RZ_API RZ_OWN char *rz_str_replace(RZ_OWN char *str, const char *key, const char
 		return str;
 	}
 	if (key_len == 1 && val_len < 2) {
-		rz_str_replace_char(str, *key, *val);
+		rz_str_replace_ch(str, *key, *val, g);
 		return str;
 	}
 	if (key_len == val_len && !strcmp(key, val)) {
@@ -1237,12 +1259,15 @@ RZ_API RZ_OWN char *rz_str_replace_regex(const char *str, const char *pattern, c
 		}
 
 		if (match_len == 0) {
-			if (search_off < str_len) {
-				rz_strbuf_append_n(&sb, src + search_off, 1);
-				search_off++;
-			} else {
+			if (search_off >= str_len) {
 				break;
 			}
+			// continue behind the next UTF-8 character, not inside of it
+			const RzRegexSize char_off = search_off++;
+			while (search_off < str_len && (src[search_off] & 0xc0) == 0x80) {
+				search_off++;
+			}
+			rz_strbuf_append_n(&sb, src + char_off, search_off - char_off);
 		}
 	}
 
@@ -1669,6 +1694,20 @@ RZ_DEPRECATE RZ_API char *rz_str_escape_8bit(const char *buf, bool colors, RzStr
 	return rz_str_escape_(buf, colors, !colors, opt);
 }
 
+/**
+ * \brief Returns the size of the string in \p buf up to its terminator, which is an aligned
+ * code unit of \p width zero bytes, or \p buf_size if there is none.
+ */
+static int wide_str_size(const char *buf, int buf_size, int width) {
+	static const char nul[4] = { 0 };
+	for (int i = 0; i <= buf_size - width; i += width) {
+		if (!memcmp(buf + i, nul, width)) {
+			return i;
+		}
+	}
+	return buf_size;
+}
+
 static char *rz_str_escape_utf(const char *buf, int buf_size, RzStrEnc enc, const RzStrEscOptions *esc_opts) {
 	char *new_buf, *q;
 	const char *p, *end;
@@ -1685,22 +1724,12 @@ static char *rz_str_escape_utf(const char *buf, int buf_size, RzStrEnc enc, cons
 		if (buf_size < 0) {
 			return NULL;
 		}
-		if (enc == RZ_STRING_ENC_UTF16LE || enc == RZ_STRING_ENC_UTF16BE) {
-			end = (char *)rz_mem_mem_aligned((ut8 *)buf, buf_size, (ut8 *)"\0\0", 2, 2);
-		} else {
-			end = (char *)rz_mem_mem_aligned((ut8 *)buf, buf_size, (ut8 *)"\0\0\0\0", 4, 4);
-		}
-		if (!end) {
-			// NUL byte was not in buffer.
-			// Assume end of the buffer as end of string.
-			end = buf + buf_size - 1;
-		}
-		len = end - buf;
+		len = wide_str_size(buf, buf_size, enc == RZ_STRING_ENC_UTF16LE || enc == RZ_STRING_ENC_UTF16BE ? 2 : 4);
 		break;
 	default:
 		len = strlen(buf);
-		end = buf + len;
 	}
+	end = buf + len;
 	/* Worst case scenario, we convert every byte to an \U00hhhhhh */
 	new_buf = RZ_NEWS0(char, 1 + (len * RZ_UNICODE_ESCAPED_STR_WIDTH));
 	if (!new_buf) {
@@ -2056,25 +2085,26 @@ RZ_API size_t rz_str_nlen(const char *str, size_t n) {
 #endif
 }
 
-// to handle wide string as well
-// XXX can be error prone
+/**
+ * \brief Returns the number of characters of a string which is either narrow or
+ * wide, i.e. each character is followed by a zero byte (xx00yy00bb00).
+ *
+ * \param str The string, may be NULL.
+ * \param n The size of the buffer \p str in bytes.
+ */
 RZ_API size_t rz_str_nlen_w(const char *str, int n) {
 	size_t len = 0;
-	if (str) {
-		while (*str && n > 0) {
-			len++;
-			str++;
-			if (!*str) {
-				// handle wide strings
-				// xx00yy00bb00
-				if (n - 2 > 0) {
-					if (str[2]) {
-						break;
-					}
-				}
-				str++;
+	if (!str) {
+		return 0;
+	}
+	for (int i = 0; i < n && str[i];) {
+		len++;
+		i++;
+		if (i < n && !str[i]) {
+			if (n - i > 2 && str[i + 2]) {
+				break;
 			}
-			n--;
+			i++;
 		}
 	}
 	return len;
@@ -2152,6 +2182,7 @@ RZ_API bool rz_str_is_printable_limited(RZ_NONNULL const char *str, size_t size)
 		int ulen = rz_utf8_decode((const ut8 *)str, size, NULL, true);
 		if (ulen > 1) {
 			str += ulen;
+			size -= ulen;
 			continue;
 		}
 		if (!IS_PRINTABLE(*str)) {
@@ -2251,6 +2282,8 @@ RZ_API int rz_str_ansi_filter(char *str, char **out, int **cposs, int len) {
 			j++;
 		}
 	}
+	// a sequence may continue behind len
+	i = RZ_MIN(i, len);
 	cps[j] = i;
 	str[j] = tmp[i];
 
@@ -2336,7 +2369,9 @@ RZ_API char *rz_str_ansi_crop(const char *str, ut32 x, ut32 y, ut32 x2, ut32 y2)
 						for (ptr = str; *ptr && *ptr != 'J' && *ptr != 'm' && *ptr != 'H'; ptr++) {
 							*r++ = *ptr;
 						}
-						*r++ = *ptr++;
+						if (*ptr) {
+							*r++ = *ptr++;
+						}
 					}
 					str = ptr;
 					continue;
@@ -2489,6 +2524,16 @@ RZ_API void rz_str_filter(char *str) {
 	}
 }
 
+/**
+ * \brief Matches \p str against a simple pattern.
+ *
+ * `*` matches any number of characters and `?` matches one. The pattern only
+ * needs to match the beginning of \p str, unless it ends with `$`. Everything up
+ * to the first `^` in \p glob is ignored.
+ *
+ * \param str The string to match.
+ * \param glob The pattern, NULL matches everything.
+ */
 RZ_API bool rz_str_glob(const char *str, const char *glob) {
 	if (!glob) {
 		return true;
@@ -2497,40 +2542,27 @@ RZ_API bool rz_str_glob(const char *str, const char *glob) {
 	if (begin) {
 		glob = ++begin;
 	}
-	while (*str) {
+	// position behind the last '*' and the string which is left for it
+	const char *star = NULL, *star_str = NULL;
+	for (;;) {
 		if (!*glob) {
 			return true;
 		}
-		switch (*glob) {
-		case '*':
-			if (!*++glob) {
-				return true;
-			}
-			while (*str) {
-				if (*glob == *str) {
-					break;
-				}
-				str++;
-			}
-			break;
-		case '$':
-			return (*++glob == '\x00');
-		case '?':
-			str++;
+		if (*glob == '*') {
+			star = ++glob;
+			star_str = str;
+		} else if (!*str) {
+			return *glob == '$' && !glob[1];
+		} else if (*glob != '$' && (*glob == '?' || *glob == *str)) {
 			glob++;
-			break;
-		default:
-			if (*glob != *str) {
-				return false;
-			}
 			str++;
-			glob++;
+		} else if (star) {
+			glob = star;
+			str = ++star_str;
+		} else {
+			return false;
 		}
 	}
-	while (*glob == '*') {
-		++glob;
-	}
-	return ((*glob == '$' && !*glob++) || !*glob);
 }
 
 // Escape the string arg so that it is parsed as a single argument by rz_str_argv
@@ -2770,10 +2802,9 @@ RZ_API void rz_str_argv_free(char **argv) {
 }
 
 RZ_API const char *rz_str_firstbut(const char *s, char ch, const char *but) {
-	int idx, _b = 0;
-	ut8 *b = (ut8 *)&_b;
+	ut32 inside = 0; // bit i is set if s[..p] has an odd number of but[i]
 	const char *isbut, *p;
-	const int bsz = sizeof(_b) * 8;
+	const size_t bsz = sizeof(inside) * 8;
 	if (!but) {
 		return strchr(s, ch);
 	}
@@ -2784,11 +2815,10 @@ RZ_API const char *rz_str_firstbut(const char *s, char ch, const char *but) {
 	for (p = s; *p; p++) {
 		isbut = strchr(but, *p);
 		if (isbut) {
-			idx = (int)(size_t)(isbut - but);
-			_b = RZ_BIT_TOGGLE(b, idx);
+			inside ^= 1U << (isbut - but);
 			continue;
 		}
-		if (*p == ch && !_b) {
+		if (*p == ch && !inside) {
 			return p;
 		}
 	}
@@ -2796,10 +2826,9 @@ RZ_API const char *rz_str_firstbut(const char *s, char ch, const char *but) {
 }
 
 RZ_API const char *rz_str_lastbut(const char *s, char ch, const char *but) {
-	int idx, _b = 0;
-	ut8 *b = (ut8 *)&_b;
+	ut32 inside = 0; // bit i is set if s[..p] has an odd number of but[i]
 	const char *isbut, *p, *lp = NULL;
-	const int bsz = sizeof(_b) * 8;
+	const size_t bsz = sizeof(inside) * 8;
 	if (!but) {
 		return rz_str_lchr(s, ch);
 	}
@@ -2810,11 +2839,10 @@ RZ_API const char *rz_str_lastbut(const char *s, char ch, const char *but) {
 	for (p = s; *p; p++) {
 		isbut = strchr(but, *p);
 		if (isbut) {
-			idx = (int)(size_t)(isbut - but);
-			_b = RZ_BIT_TOGGLE(b, idx);
+			inside ^= 1U << (isbut - but);
 			continue;
 		}
-		if (*p == ch && !_b) {
+		if (*p == ch && !inside) {
 			lp = p;
 		}
 	}
@@ -2896,7 +2924,7 @@ RZ_API size_t rz_str_utf8_get_width_utf16(RZ_NONNULL const char *str) {
 		}
 		// Check if code point is >= 0x10000
 		extend_cnt++;
-		if (extend_cnt == 3) {
+		if (extend_cnt == 3 && i >= 3) {
 			RzCodePoint cp = 0;
 			rz_utf8_decode((ut8 *)str + (i - 3), 4, &cp, false);
 			if (cp >= RZ_UTF16_FIRST_4BYTES_CODE_POINT) {
@@ -3002,9 +3030,8 @@ RZ_API void rz_str_range_foreach(const char *r, RzStrRangeCallback cb, void *u) 
 		}
 		if (*r == '-') {
 			if (p != r) {
-				int from = atoi(p);
-				int to = atoi(r + 1);
-				for (; from <= to; from++) {
+				const st64 to = atoi(r + 1);
+				for (st64 from = atoi(p); from <= to; from++) {
 					cb(u, from);
 				}
 			} else {
@@ -3013,7 +3040,10 @@ RZ_API void rz_str_range_foreach(const char *r, RzStrRangeCallback cb, void *u) 
 			for (r++; *r && *r != ',' && *r != '-'; r++) {
 				;
 			}
-			p = r;
+			p = *r == ',' ? r + 1 : r;
+			if (!*r) {
+				break;
+			}
 		}
 	}
 	if (*p) {
@@ -3046,7 +3076,10 @@ RZ_API bool rz_str_range_in(const char *r, ut64 addr) {
 			for (r++; *r && *r != ',' && *r != '-'; r++) {
 				;
 			}
-			p = r;
+			p = *r == ',' ? r + 1 : r;
+			if (!*r) {
+				break;
+			}
 		}
 	}
 	if (*p) {
@@ -3058,14 +3091,13 @@ RZ_API bool rz_str_range_in(const char *r, ut64 addr) {
 }
 
 // convert from html escaped sequence "foo%20bar" to "foo bar"
+// A '%' which is not followed by two hexadecimal digits is kept.
 // TODO: find better name.. unencode? decode
 RZ_API void rz_str_uri_decode(char *s) {
-	int n;
 	char *d;
 	for (d = s; *s; s++, d++) {
-		if (*s == '%') {
-			sscanf(s + 1, "%02x", &n);
-			*d = n;
+		if (*s == '%' && IS_HEXCHAR(s[1]) && IS_HEXCHAR(s[2])) {
+			*d = rz_hex_digit_to_byte(s[1]) << 4 | rz_hex_digit_to_byte(s[2]);
 			s += 2;
 		} else {
 			*d = *s;
@@ -3108,7 +3140,7 @@ RZ_API char *rz_str_utf16_decode(const ut8 *s, int len) {
 	if (!s) {
 		return NULL;
 	}
-	for (i = 0; i < len && (s[i] || s[i + 1]); i += 2) {
+	for (i = 0; i < len - 1 && (s[i] || s[i + 1]); i += 2) {
 		if (!s[i + 1] && 0x20 <= s[i] && s[i] <= 0x7E) {
 			++count_ascii;
 		} else {
@@ -3119,7 +3151,7 @@ RZ_API char *rz_str_utf16_decode(const ut8 *s, int len) {
 	if (!(result = calloc(1 + count_ascii + count_unicode * 6, 1))) {
 		return NULL;
 	}
-	for (i = 0; i < len && j < lenresult && (s[i] || s[i + 1]); i += 2) {
+	for (i = 0; i < len - 1 && j < lenresult && (s[i] || s[i + 1]); i += 2) {
 		if (!s[i + 1] && IS_PRINTABLE(s[i])) {
 			result[j++] = s[i];
 		} else {
@@ -3328,7 +3360,8 @@ RZ_API int rz_str_bounds(const char *_str, int *h) {
 		while (*str) {
 			if (*str == '\n') {
 				H++;
-				cw = rz_str_ansi_nlen(ptr, (size_t)(str - ptr));
+				// length 0 would measure all of the remaining lines
+				cw = str > ptr ? rz_str_ansi_nlen(ptr, (size_t)(str - ptr)) : 0;
 				if (cw > W) {
 					W = cw;
 				}
@@ -3362,7 +3395,9 @@ RZ_API char *rz_str_crop(const char *str, unsigned int x, unsigned int y,
 	while (*str) {
 		/* crop height */
 		if (ch >= y2) {
-			r--;
+			if (r > ret) {
+				r--;
+			}
 			break;
 		}
 
@@ -3547,7 +3582,8 @@ static RzList /*<char *>*/ *str_split_list_common(char *str, const char *c, int 
 	char *e = aux;
 	size_t clen = strlen(c);
 	for (; e;) {
-		e = strstr(aux, c);
+		// an empty delimiter matches everywhere and would never stop
+		e = clen ? strstr(aux, c) : NULL;
 		if (n > 0 && ++i > n) {
 			rz_list_append(lst, dup ? rz_str_dup(aux) : aux);
 			break;
@@ -3767,6 +3803,9 @@ RZ_API const char *rz_str_last(const char *str, const char *ch) {
 	if (!str || !ch) {
 		return NULL;
 	}
+	if (!*ch) {
+		return str + strlen(str);
+	}
 	do {
 		ptr = strstr(str, ch);
 		if (!ptr) {
@@ -3778,25 +3817,24 @@ RZ_API const char *rz_str_last(const char *str, const char *ch) {
 	return end;
 }
 
-// copies the WHOLE string but check n against non color code chars only.
-static int strncpy_with_color_codes(char *s1, char *s2, int n) {
-	int i = 0, j = 0;
-	int count = 0;
-	while (s2[j] && count < n) {
+/**
+ * \brief Returns the size of the beginning of \p s which has \p n characters
+ * besides the color codes.
+ */
+static size_t size_with_color_codes(const char *s, size_t n) {
+	size_t i = 0;
+	for (size_t count = 0; s[i] && count < n; count++) {
 		// detect (consecutive) color codes
-		while (s2[j] == 0x1b) {
-			// copy till 'm'
-			while (s2[j] && s2[j] != 'm') {
-				s1[i++] = s2[j++];
+		while (s[i] == 0x1b) {
+			while (s[i] && s[i] != 'm') {
+				i++;
 			}
-			// copy 'm'
-			if (s2[j]) {
-				s1[i++] = s2[j++];
+			if (s[i]) {
+				i++;
 			}
 		}
-		if (s2[j]) {
-			s1[i++] = s2[j++];
-			count++;
+		if (s[i]) {
+			i++;
 		}
 	}
 	return i;
@@ -3825,6 +3863,10 @@ static int strncmp_skip_color_codes(const char *s1, const char *s2, int n) {
 		if (s1[i] != s2[j]) {
 			return -1;
 		}
+		if (!s1[i]) {
+			// both strings end with color codes
+			return 0;
+		}
 	}
 
 	if (count < n && s1[i] != s2[j]) {
@@ -3852,71 +3894,47 @@ static char *strchr_skip_color_codes(const char *s, int c) {
 	return NULL;
 }
 
-// Global buffer to speed up colorizing performance
-
+/**
+ * \brief Surrounds each occurrence of \p word in \p str with \p color and
+ * \p color_reset. Color codes in \p str and \p word are ignored by the search.
+ *
+ * \return A new string, or NULL if \p str is empty.
+ */
 RZ_API char *rz_str_highlight(char *str, const char *word, const char *color, const char *color_reset) {
 	if (!str || !*str) {
 		return NULL;
 	}
-	ut32 i = 0, j = 0, to_copy;
-	char *start = str;
-	ut32 l_str = strlen(str);
-	ut32 l_reset = strlen(color_reset);
-	ut32 l_color = color ? strlen(color) : 0;
 	if (!color) {
 		return rz_str_dup(str);
 	}
 	if (!word || !*word) {
 		return rz_str_newf("%s%s%s", color, str, color_reset);
 	}
-	ut32 l_word = strlen(word);
-	// XXX don't use static buffers
-	char o[1024] = { 0 };
-	while (start && (start < str + l_str)) {
-		int copied = 0;
+	const size_t l_word = strlen(word);
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	const char *rest = str;
+	while (*rest) {
 		// find first letter
-		start = strchr_skip_color_codes(str + i, *word);
-		if (start) {
-			to_copy = start - (str + i);
-			if (to_copy + j + 1 > sizeof(o)) {
-				// XXX. no limits
-				break;
-			}
-			strncpy(o + j, str + i, to_copy);
-			i += to_copy;
-			j += to_copy;
-			if (!strncmp_skip_color_codes(start, word, l_word)) {
-				if (j + strlen(color) >= sizeof(o)) {
-					// XXX. no limits
-					break;
-				}
-				strcpy(o + j, color);
-				j += l_color;
-				if (j + l_word >= sizeof(o)) {
-					// XXX. no limits
-					break;
-				}
-				copied = strncpy_with_color_codes(o + j, str + i, l_word);
-				i += copied;
-				j += copied;
-				if (j + strlen(color_reset) >= sizeof(o)) {
-					// XXX. no limits
-					break;
-				}
-				strcpy(o + j, color_reset);
-				j += l_reset;
-			} else {
-				o[j++] = str[i++];
-			}
-		} else {
-			if (j + strlen(str + i) >= sizeof(o)) {
-				break;
-			}
-			strcpy(o + j, str + i);
+		const char *start = strchr_skip_color_codes(rest, *word);
+		if (!start || !*start) {
 			break;
 		}
+		rz_strbuf_append_n(&sb, rest, start - rest);
+		rest = start;
+		if (!strncmp_skip_color_codes(start, word, l_word)) {
+			const size_t match_size = size_with_color_codes(start, l_word);
+			rz_strbuf_append(&sb, color);
+			rz_strbuf_append_n(&sb, start, match_size);
+			rz_strbuf_append(&sb, color_reset);
+			rest += match_size;
+		} else {
+			rz_strbuf_append_n(&sb, rest, 1);
+			rest++;
+		}
 	}
-	return rz_str_dup(o);
+	rz_strbuf_append(&sb, rest);
+	return rz_strbuf_drain_nofree(&sb);
 }
 
 RZ_API char *rz_str_from_ut64(ut64 val) {
@@ -3935,16 +3953,23 @@ RZ_API char *rz_str_from_ut64(ut64 val) {
 RZ_API int rz_snprintf(char *string, int len, const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
-	int ret = vsnprintf(string, len, fmt, ap);
-	string[len - 1] = 0;
+	int ret = vsnprintf(string, RZ_MAX(len, 0), fmt, ap);
+	if (len > 0) {
+		string[len - 1] = 0;
+	}
 	va_end(ap);
 	return ret;
 }
 
+/**
+ * \brief Joins the strings of the list \p str with \p sep in between, except
+ * after leading empty strings. The list is not changed.
+ */
 RZ_API char *rz_str_list_join(RzList /*<char *>*/ *str, const char *sep) {
 	RzStrBuf *sb = rz_strbuf_new("");
+	RzListIter *it;
 	const char *p;
-	while ((p = rz_list_pop_head(str))) {
+	rz_list_foreach (str, it, p) {
 		if (rz_strbuf_length(sb) != 0) {
 			rz_strbuf_append(sb, sep);
 		}
@@ -4033,18 +4058,11 @@ RZ_API char *rz_str_scale(const char *s, int w, int h) {
 	// compute how many lines we should remove or combine
 	// return a string containing
 	// for now this function is ascii only (no utf8 or ansi escapes)
-	RzListIter *iter;
-	char *line;
+	w = RZ_MAX(w, 0);
 	char *str = rz_str_dup(s);
 	RzList *lines = rz_str_split_list(str, "\n", 0);
 	int i, j;
-	int rows = 0;
-	int maxcol = 0;
-
-	rows = rz_list_length(lines);
-	rz_list_foreach (lines, iter, line) {
-		maxcol = RZ_MAX(strlen(line), maxcol);
-	}
+	int rows = rz_list_length(lines);
 
 	RzList *out = rz_list_newf(free);
 
@@ -4065,6 +4083,7 @@ RZ_API char *rz_str_scale(const char *s, int w, int h) {
 		memset(linetext, ' ', w);
 	}
 	free(linetext);
+	rz_list_free(lines);
 	free(str);
 
 	char *join = rz_str_list_join(out, "\n");
@@ -4138,7 +4157,7 @@ RZ_API RzList /*<char *>*/ *rz_str_wrap(char *str, size_t width) {
 		*p = '\0';
 		p--;
 	}
-	if (p > start_line) {
+	if (p >= start_line) {
 		rz_list_append(res, start_line);
 	}
 
