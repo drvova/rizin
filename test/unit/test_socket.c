@@ -5,6 +5,18 @@
 #include <rz_socket.h>
 #include "minunit.h"
 
+// Listen on a port which no other program or copy of this test uses, and write it to the string.
+static bool listen_on_free_port(RzSocket *sock, char port[16]) {
+	for (int i = 0; i < 50; i++) {
+		// Below the ports which Linux gives to outgoing connections
+		snprintf(port, 16, "%d", 20000 + (int)rz_num_rand32(12000));
+		if (rz_socket_listen(sock, port, NULL)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void *ping_back_th(void *user) {
 	rz_sys_usleep(10000);
 	RzSocket *sock = rz_socket_new(false);
@@ -33,12 +45,12 @@ static void *ping_back_th(void *user) {
 }
 
 bool test_socket_tcp() {
-	char *port = "42587"; // arbitrary
+	char port[16];
 
 	RzSocket *sock = rz_socket_new(false);
 	sock->local = true;
 	mu_assert_notnull(sock, "rz_socket_new()");
-	bool succ = rz_socket_listen(sock, port, NULL);
+	bool succ = listen_on_free_port(sock, port);
 	mu_assert_true(succ, "rz_socket_listen()");
 
 	RzThread *th = rz_th_new(ping_back_th, port);
@@ -62,7 +74,7 @@ bool test_socket_tcp() {
 }
 
 bool test_stop_pipe_nostop() {
-	char *port = "42588"; // arbitrary
+	char port[16];
 
 	RzStopPipe *sp = rz_stop_pipe_new();
 	mu_assert_notnull(sp, "rz_stop_pipe_new()");
@@ -70,7 +82,7 @@ bool test_stop_pipe_nostop() {
 	RzSocket *sock = rz_socket_new(false);
 	sock->local = true;
 	mu_assert_notnull(sock, "rz_socket_new()");
-	bool succ = rz_socket_listen(sock, port, NULL);
+	bool succ = listen_on_free_port(sock, port);
 	mu_assert_true(succ, "rz_socket_listen()");
 
 	RzThread *th = rz_th_new(ping_back_th, port);
@@ -108,7 +120,7 @@ bool test_stop_pipe_nostop() {
 }
 
 bool test_stop_pipe_stop() {
-	char *port = "42589"; // arbitrary
+	char port[16];
 
 	RzStopPipe *sp = rz_stop_pipe_new();
 	mu_assert_notnull(sp, "rz_stop_pipe_new()");
@@ -116,7 +128,7 @@ bool test_stop_pipe_stop() {
 	RzSocket *sock = rz_socket_new(false);
 	sock->local = true;
 	mu_assert_notnull(sock, "rz_socket_new()");
-	bool succ = rz_socket_listen(sock, port, NULL);
+	bool succ = listen_on_free_port(sock, port);
 	mu_assert_true(succ, "rz_socket_listen()");
 
 	rz_stop_pipe_stop(sp);
@@ -131,7 +143,7 @@ bool test_stop_pipe_stop() {
 }
 
 bool test_stop_pipe_timeout() {
-	char *port = "42590"; // arbitrary
+	char port[16];
 
 	RzStopPipe *sp = rz_stop_pipe_new();
 	mu_assert_notnull(sp, "rz_stop_pipe_new()");
@@ -139,7 +151,7 @@ bool test_stop_pipe_timeout() {
 	RzSocket *sock = rz_socket_new(false);
 	sock->local = true;
 	mu_assert_notnull(sock, "rz_socket_new()");
-	bool succ = rz_socket_listen(sock, port, NULL);
+	bool succ = listen_on_free_port(sock, port);
 	mu_assert_true(succ, "rz_socket_listen()");
 
 	RzStopPipeSelectResult spr = rz_stop_pipe_select_single(sp, sock, false, 10);
