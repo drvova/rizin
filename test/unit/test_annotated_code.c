@@ -294,6 +294,44 @@ static bool test_rz_annotated_code_line_offsets(void) {
 	mu_end;
 }
 
+/**
+ * \brief The end of a range is exclusive, so a line does not get the offset of the next one.
+ */
+static bool test_rz_annotated_code_line_offsets_next_line(void) {
+	RzAnnotatedCode *code = rz_annotated_code_new(strdup("{\nfoo();\nbar();"));
+	RzCodeAnnotation annotation = make_code_annotation(2, 8, RZ_CODE_ANNOTATION_TYPE_OFFSET, 0x1000, RZ_SYNTAX_HIGHLIGHT_TYPE_KEYWORD);
+	rz_annotated_code_add_annotation(code, &annotation);
+
+	RzPVector *out = rz_annotated_code_annotations_range(code, 0, 2);
+	mu_assert_eq(rz_pvector_len(out), 0, "annotation starts at the end of the range");
+	rz_pvector_free(out);
+
+	RzVector *offsets = rz_annotated_code_line_offsets(code);
+	mu_assert_eq(offsets->len, 3, "number of lines");
+	mu_assert_eq(*(ut64 *)rz_vector_index_ptr(offsets, 0), UT64_MAX, "line without an offset");
+	mu_assert_eq(*(ut64 *)rz_vector_index_ptr(offsets, 1), 0x1000, "line with an offset");
+	mu_assert_eq(*(ut64 *)rz_vector_index_ptr(offsets, 2), UT64_MAX, "line without an offset");
+	rz_vector_free(offsets);
+	rz_annotated_code_free(code);
+	mu_end;
+}
+
+// The Odin version relies on this layout, see librz/util/odin/annotated_code.odin.
+static bool test_rz_annotated_code_layout(void) {
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, start), 0, "start");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, end), sizeof(size_t), "end");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, type), 2 * sizeof(size_t), "type");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, offset.offset), 2 * sizeof(size_t) + 8, "offset");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, syntax_highlight.type), 2 * sizeof(size_t) + 8, "syntax_highlight.type");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, reference.name), 2 * sizeof(size_t) + 8, "reference.name");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, reference.offset), 2 * sizeof(size_t) + 16, "reference.offset");
+	mu_assert_eq(rz_offsetof(RzCodeAnnotation, variable.name), 2 * sizeof(size_t) + 8, "variable.name");
+	mu_assert_eq(sizeof(RzCodeAnnotation), 2 * sizeof(size_t) + 24, "RzCodeAnnotation");
+	mu_assert_eq(rz_offsetof(RzAnnotatedCode, code), 0, "code");
+	mu_assert_eq(rz_offsetof(RzAnnotatedCode, annotations), sizeof(void *), "annotations");
+	mu_end;
+}
+
 static bool test_rz_core_annotated_code_print_json(void) {
 	RzAnnotatedCode *code = get_hello_world();
 	char *actual;
@@ -435,6 +473,8 @@ static int all_tests(void) {
 	mu_run_test(test_rz_annotated_code_annotations_in);
 	mu_run_test(test_rz_annotated_code_annotations_range);
 	mu_run_test(test_rz_annotated_code_line_offsets);
+	mu_run_test(test_rz_annotated_code_line_offsets_next_line);
+	mu_run_test(test_rz_annotated_code_layout);
 	mu_run_test(test_rz_core_annotated_code_print_json);
 	mu_run_test(test_rz_core_annotated_code_print_json_context_annotations);
 	mu_run_test(test_rz_core_annotated_code_print);
