@@ -5,6 +5,14 @@
 #include <rz_cons.h>
 #include "minunit.h"
 
+#if __UNIX__
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <termios.h>
+#endif
+
 #define UT_TIMEOUT 100000000
 
 static char tmp_path[1000];
@@ -396,6 +404,438 @@ bool test_interactive_not_raw_pty(void) {
 }
 #endif // PTY functions
 
+bool test_subprocess_layout(void) {
+	mu_assert_eq(rz_offsetof(RzSubprocessOutput, out), 0, "out");
+	mu_assert_eq(rz_offsetof(RzSubprocessOutput, out_len), sizeof(void *), "out_len");
+	mu_assert_eq(rz_offsetof(RzSubprocessOutput, err), 2 * sizeof(void *), "err");
+	mu_assert_eq(rz_offsetof(RzSubprocessOutput, err_len), 3 * sizeof(void *), "err_len");
+	mu_assert_eq(rz_offsetof(RzSubprocessOutput, ret), 3 * sizeof(void *) + 4, "ret");
+	mu_assert_eq(rz_offsetof(RzSubprocessOutput, timeout), 3 * sizeof(void *) + 8, "timeout");
+	mu_assert_eq(rz_offsetof(RzPty, master_fd), 0, "master_fd");
+	mu_assert_eq(rz_offsetof(RzPty, slave_fd), 4, "slave_fd");
+	mu_assert_eq(rz_offsetof(RzPty, name), 8, "name");
+	mu_assert_eq(sizeof(RzPty), 8 + sizeof(void *), "size of RzPty");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, file), 0, "file");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, args), sizeof(void *), "args");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, args_size), 2 * sizeof(void *), "args_size");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, envvars), 3 * sizeof(void *), "envvars");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, envvals), 4 * sizeof(void *), "envvals");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, env_size), 5 * sizeof(void *), "env_size");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, stdin_pipe), 6 * sizeof(void *), "stdin_pipe");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, stdout_pipe), 6 * sizeof(void *) + 4, "stdout_pipe");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, stderr_pipe), 6 * sizeof(void *) + 8, "stderr_pipe");
+	const size_t pty = sizeof(void *) == 8 ? 64 : 36;
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, pty), pty, "pty");
+	mu_assert_eq(rz_offsetof(RzSubprocessOpt, make_raw), pty + sizeof(void *), "make_raw");
+	mu_assert_eq(sizeof(RzSubprocessOpt), pty + 2 * sizeof(void *), "size of RzSubprocessOpt");
+	mu_end;
+}
+
+#if __UNIX__
+static RzSubprocess *start_shell(const char *script) {
+	const char *args[] = { "-c", script };
+	return rz_subprocess_start("/bin/sh", args, RZ_ARRAY_SIZE(args), NULL, NULL, 0);
+}
+
+static int count_kill = 0;
+
+// Replaces the function of the C library, to see which signals are sent.
+int kill(pid_t pid, int sig) {
+	count_kill++;
+	return 0;
+}
+
+bool test_kill_exited(void) {
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("exit 3");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_wait(sp, UT_TIMEOUT), RZ_SUBPROCESS_DEAD, "it exits");
+	mu_assert_eq(rz_subprocess_ret(sp), 3, "return value");
+	count_kill = 0;
+	rz_subprocess_kill(sp);
+	mu_assert_eq(count_kill, 0, "the PID may belong to another process by now");
+	mu_assert_eq(rz_subprocess_ret(sp), 3, "return value");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_readline_eof(void) {
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("printf 'one\\n\\nlast'");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	const char *lines[] = { "one\n", "\n", "last", "", "" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(lines); i++) {
+		RzStrBuf *sb = rz_subprocess_stdout_readline(sp, UT_TIMEOUT);
+		mu_assert_streq(rz_strbuf_get(sb), lines[i], "line");
+	}
+	mu_assert_eq(rz_subprocess_ret(sp), 0, "return value");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_readline_timeout(void) {
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("printf abc; read line; echo $line");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	RzStrBuf *sb = rz_subprocess_stdout_readline(sp, 500);
+	mu_assert_streq(rz_strbuf_get(sb), "abc", "incomplete line");
+	sb = rz_subprocess_stdout_readline(sp, 10);
+	mu_assert_eq(rz_strbuf_length(sb), 0, "nothing to read");
+	mu_assert_eq(rz_subprocess_stdin_write(sp, (const ut8 *)"def\n", 4), 4, "write");
+	sb = rz_subprocess_stdout_readline(sp, UT_TIMEOUT);
+	mu_assert_streq(rz_strbuf_get(sb), "def\n", "complete line");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_timeout_while_reading(void) {
+	rz_subprocess_init();
+	// Ends without the test as well.
+	RzSubprocess *sp = start_shell("i=0; while [ $i -lt 2000000 ]; do echo a; i=$((i + 1)); done");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_wait(sp, 100), RZ_SUBPROCESS_TIMEDOUT, "timeout with constant output");
+	mu_assert_true(rz_strbuf_length(rz_subprocess_stdout_read(sp, 1, UT_TIMEOUT)) > 0, "output");
+	mu_assert_eq(rz_subprocess_wait(sp, 0), RZ_SUBPROCESS_TIMEDOUT, "no time");
+	mu_assert_eq(rz_subprocess_ret(sp), -1, "does not wait after a timeout");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_ret_after_timeout(void) {
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("read line; exec >&- 2>&-; sleep 0.3; exit 7");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(rz_strbuf_length(rz_subprocess_stdout_read(sp, 1, 10)), 0, "no output yet");
+	mu_assert_eq(rz_subprocess_wait(sp, UT64_MAX), RZ_SUBPROCESS_DEAD, "end of the output");
+	mu_assert_eq(rz_subprocess_ret(sp), 7, "waits for the process");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_long_timeout(void) {
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("sleep 0.1; echo a");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	// This many milliseconds are a multiple of 2^64 microseconds.
+	mu_assert_eq(rz_subprocess_wait(sp, 1ull << 61), RZ_SUBPROCESS_DEAD, "no timeout");
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	mu_assert_streq((char *)spo->out, "a\n", "output");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_nested_init(void) {
+	mu_assert_true(rz_subprocess_init(), "first init");
+	RzSubprocess *outer = start_shell("read line; exit 5");
+	mu_assert_notnull(outer, "the subprocess should be created");
+
+	mu_assert_true(rz_subprocess_init(), "second init");
+	RzSubprocess *inner = start_shell("exit 6");
+	mu_assert_notnull(inner, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_ret(inner), 6, "return value");
+	rz_subprocess_free(inner);
+	rz_subprocess_fini();
+
+	mu_assert_eq(rz_subprocess_wait(outer, UT_TIMEOUT), RZ_SUBPROCESS_DEAD, "it exits");
+	mu_assert_eq(rz_subprocess_ret(outer), 5, "return value");
+	rz_subprocess_free(outer);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+static void on_sigchld(int sig) {
+}
+
+bool test_other_children(void) {
+	struct sigaction action = { 0 }, current;
+	action.sa_handler = on_sigchld;
+	action.sa_flags = SA_RESTART;
+	mu_assert_eq(sigaction(SIGCHLD, &action, NULL), 0, "sigaction");
+
+	rz_subprocess_init();
+	pid_t child = fork();
+	if (!child) {
+		_exit(4);
+	}
+	RzSubprocess *sp = start_shell("sleep 0.2");
+	rz_subprocess_wait(sp, UT_TIMEOUT);
+	mu_assert_eq(rz_subprocess_ret(sp), 0, "return value");
+	rz_subprocess_free(sp);
+	int status = 0;
+	mu_assert_eq(waitpid(child, &status, 0), child, "the child was not started by rz_subprocess");
+	mu_assert_eq(WEXITSTATUS(status), 4, "exit status");
+	rz_subprocess_fini();
+
+	mu_assert_eq(sigaction(SIGCHLD, NULL, &current), 0, "sigaction");
+	mu_assert_true(current.sa_handler == on_sigchld, "handler is restored");
+	mu_assert_true(current.sa_flags & SA_RESTART, "flags are restored");
+	signal(SIGCHLD, SIG_DFL);
+	mu_end;
+}
+
+bool test_system_after_fini(void) {
+	rz_subprocess_init();
+	rz_subprocess_fini();
+	int status = system("exit 3");
+	mu_assert_neq(status, -1, "the exit status is available");
+	mu_assert_eq(WEXITSTATUS(status), 3, "exit status");
+	mu_end;
+}
+
+bool test_free_running(void) {
+	rz_subprocess_init();
+	for (int i = 0; i < 3; i++) {
+		RzSubprocess *sp = start_shell("read line");
+		mu_assert_notnull(sp, "the subprocess should be created");
+		rz_subprocess_free(sp);
+	}
+	RzSubprocess *sp = start_shell("sleep 0.2; exit 2");
+	mu_assert_eq(rz_subprocess_ret(sp), 2, "return value");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_assert_eq(waitpid(-1, NULL, WNOHANG), -1, "all of them were reaped");
+	mu_end;
+}
+
+bool test_stdin_closed_by_child(void) {
+	void (*previous)(int) = signal(SIGPIPE, SIG_IGN);
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("exec <&-; echo closed; sleep 0.3");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	rz_subprocess_stdout_readline(sp, UT_TIMEOUT);
+	mu_assert_eq(rz_subprocess_stdin_write(sp, (const ut8 *)"a", 1), -1, "nobody reads");
+	mu_assert_true(signal(SIGPIPE, SIG_DFL) == SIG_IGN, "disposition of SIGPIPE is kept");
+	mu_assert_eq(rz_subprocess_stdin_write(sp, (const ut8 *)"a", 1), -1, "does not kill this process");
+	sigset_t pending;
+	sigpending(&pending);
+	mu_assert_false(sigismember(&pending, SIGPIPE), "no signal is left");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	signal(SIGPIPE, previous);
+	mu_end;
+}
+
+bool test_large_input(void) {
+	const size_t size = 1000003;
+	ut8 *input = malloc(size);
+	mu_assert_notnull(input, "malloc");
+	for (size_t i = 0; i < size; i++) {
+		input[i] = i % 251;
+	}
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("echo first; tee /dev/stderr");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_stdin_write(sp, input, size), size, "everything is written");
+	RzStrBuf *sb = rz_subprocess_stdout_readline(sp, UT_TIMEOUT);
+	mu_assert_streq(rz_strbuf_get(sb), "first\n", "output from before the end of the input");
+	sb = rz_subprocess_stdout_read(sp, 1000, UT_TIMEOUT);
+	mu_assert_eq(rz_strbuf_length(sb), 1000, "requested length");
+	mu_assert_memeq(rz_strbuf_getbin(sb, NULL), input, 1000, "output");
+	mu_assert_eq(rz_subprocess_wait(sp, UT_TIMEOUT), RZ_SUBPROCESS_DEAD, "it exits");
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	mu_assert_eq(spo->out_len, size - 1000, "length of the remaining output");
+	mu_assert_memeq(spo->out, input + 1000, size - 1000, "remaining output");
+	mu_assert_eq(spo->err_len, size, "length of stderr");
+	mu_assert_memeq(spo->err, input, size, "stderr");
+	mu_assert_eq(spo->ret, 0, "return value");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	free(input);
+	mu_end;
+}
+
+bool test_closed_stdio(void) {
+	int saved = dup(STDIN_FILENO);
+	close(STDIN_FILENO);
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("read line; echo $line");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(fcntl(STDIN_FILENO, F_GETFD), -1, "no pipe replaces the closed file");
+	mu_assert_eq(rz_subprocess_stdin_write(sp, (const ut8 *)"input\n", 6), 6, "write");
+	rz_subprocess_wait(sp, UT_TIMEOUT);
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	if (saved != -1) {
+		dup2(saved, STDIN_FILENO);
+		close(saved);
+	}
+	mu_assert_streq((char *)spo->out, "input\n", "the child can read the input");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_many_files(void) {
+	struct rlimit limit, raised;
+	mu_assert_eq(getrlimit(RLIMIT_NOFILE, &limit), 0, "getrlimit");
+	raised = limit;
+	raised.rlim_cur = FD_SETSIZE + 64;
+	if (limit.rlim_max != RLIM_INFINITY && limit.rlim_max < raised.rlim_cur) {
+		mu_end;
+	}
+	mu_assert_eq(setrlimit(RLIMIT_NOFILE, &raised), 0, "setrlimit");
+	int first = open("/dev/null", O_RDONLY);
+	int last = first;
+	while (last < FD_SETSIZE + 8) {
+		last = dup(first);
+		mu_assert_neq(last, -1, "dup");
+	}
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("echo out; echo err >&2");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_wait(sp, UT_TIMEOUT), RZ_SUBPROCESS_DEAD, "it exits");
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	mu_assert_streq((char *)spo->out, "out\n", "stdout");
+	mu_assert_streq((char *)spo->err, "err\n", "stderr");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	for (int fd = first; fd <= last; fd++) {
+		close(fd);
+	}
+	setrlimit(RLIMIT_NOFILE, &limit);
+	mu_end;
+}
+
+bool test_missing_program(void) {
+	rz_subprocess_init();
+	RzSubprocess *sp = rz_subprocess_start("/nonexistent/program", NULL, 0, NULL, NULL, 0);
+	mu_assert_notnull(sp, "the failure is only known to the child");
+	mu_assert_eq(rz_subprocess_wait(sp, UT_TIMEOUT), RZ_SUBPROCESS_DEAD, "it exits");
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	mu_assert_streq((char *)spo->out, "", "stdout");
+	mu_assert_streq((char *)spo->err, "exec: No such file or directory\n", "stderr");
+	mu_assert_eq(spo->ret, 255, "return value");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_env_replace(void) {
+	rz_sys_setenv("RZ_TEST_SUBPROCESS", "parent");
+	rz_subprocess_init();
+	const char *args[] = { "-c", "echo $RZ_TEST_SUBPROCESS $RZ_TEST_SUBPROCESS_2" };
+	const char *envvars[] = { "RZ_TEST_SUBPROCESS_2", "RZ_TEST_SUBPROCESS", "RZ_TEST_SUB" };
+	const char *envvals[] = { "new", "child", "" };
+	RzSubprocess *sp = rz_subprocess_start("/bin/sh", args, 2, envvars, envvals, RZ_ARRAY_SIZE(envvars));
+	mu_assert_notnull(sp, "the subprocess should be created");
+	rz_subprocess_wait(sp, UT_TIMEOUT);
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	mu_assert_streq((char *)spo->out, "child new\n", "variables of the child");
+	char *value = rz_sys_getenv("RZ_TEST_SUBPROCESS");
+	mu_assert_streq_free(value, "parent", "variable of this process");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	rz_sys_setenv("RZ_TEST_SUBPROCESS", NULL);
+	mu_end;
+}
+#endif
+
+#if HAVE_FORKPTY && HAVE_OPENPTY && HAVE_LOGIN_TTY
+bool test_stderr_pty(void) {
+	const char *args[] = { "-c", "echo out; echo err >&2; test -t 2 && test ! -t 1" };
+	RzSubprocessOpt opt = { 0 };
+	opt.file = "/bin/sh";
+	opt.args = args;
+	opt.args_size = RZ_ARRAY_SIZE(args);
+	opt.stdout_pipe = RZ_SUBPROCESS_PIPE_CREATE;
+	opt.stderr_pipe = RZ_SUBPROCESS_PIPE_PTY;
+	opt.make_raw = true;
+	rz_subprocess_init();
+	RzSubprocess *sp = rz_subprocess_start_opt(&opt);
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_wait(sp, UT_TIMEOUT), RZ_SUBPROCESS_DEAD, "it exits");
+	RzSubprocessOutput *spo = rz_subprocess_drain(sp);
+	mu_assert_streq((char *)spo->out, "out\n", "stdout uses the pipe");
+	mu_assert_streq((char *)spo->err, "err\n", "stderr uses the PTY");
+	mu_assert_eq(spo->ret, 0, "only stderr is a terminal");
+	rz_subprocess_output_free(spo);
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_openpty_params(void) {
+	struct winsize size = { .ws_row = 12, .ws_col = 34 };
+	struct termios defaults, params, actual;
+	RzPty *pty = rz_subprocess_openpty(NULL, NULL, NULL);
+	mu_assert_notnull(pty, "openpty");
+	mu_assert_eq(tcgetattr(pty->slave_fd, &defaults), 0, "tcgetattr");
+	rz_subprocess_close_pty(pty);
+	rz_subprocess_pty_free(pty);
+
+	params = defaults;
+	params.c_lflag ^= ECHO;
+	pty = rz_subprocess_openpty(NULL, &params, &size);
+	mu_assert_notnull(pty, "openpty");
+	mu_assert_eq(tcgetattr(pty->slave_fd, &actual), 0, "tcgetattr");
+	mu_assert_eq(actual.c_lflag, params.c_lflag, "terminal attributes are used");
+	struct winsize actual_size = { 0 };
+	mu_assert_eq(ioctl(pty->slave_fd, TIOCGWINSZ, &actual_size), 0, "TIOCGWINSZ");
+	mu_assert_eq(actual_size.ws_row, 12, "rows");
+	mu_assert_eq(actual_size.ws_col, 34, "columns");
+	rz_subprocess_close_pty(pty);
+	rz_subprocess_pty_free(pty);
+	mu_end;
+}
+
+bool test_pty_after_failure(void) {
+	rz_subprocess_init();
+	RzSubprocessOpt opt = { 0 };
+	opt.file = "/bin/sh";
+	opt.stdin_pipe = RZ_SUBPROCESS_PIPE_PTY;
+	opt.stdout_pipe = RZ_SUBPROCESS_PIPE_CREATE;
+	opt.pty = rz_subprocess_openpty(NULL, NULL, NULL);
+	mu_assert_notnull(opt.pty, "openpty");
+	struct rlimit limit, none;
+	mu_assert_eq(getrlimit(RLIMIT_NOFILE, &limit), 0, "getrlimit");
+	none = limit;
+	none.rlim_cur = 0;
+	mu_assert_eq(setrlimit(RLIMIT_NOFILE, &none), 0, "setrlimit");
+	RzSubprocess *sp = rz_subprocess_start_opt(&opt);
+	setrlimit(RLIMIT_NOFILE, &limit);
+	mu_assert_null(sp, "there are no files left");
+	mu_assert_eq(fcntl(opt.pty->master_fd, F_GETFD), -1, "the PTY is closed");
+	mu_assert_eq(fcntl(opt.pty->slave_fd, F_GETFD), -1, "the PTY is closed");
+	rz_subprocess_pty_free(opt.pty);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_pty_not_inherited(void) {
+	rz_subprocess_init();
+	RzSubprocessOpt opt = { 0 };
+	const char *args[] = { "-c", "read line" };
+	opt.file = "/bin/sh";
+	opt.args = args;
+	opt.args_size = RZ_ARRAY_SIZE(args);
+	opt.stdin_pipe = RZ_SUBPROCESS_PIPE_PTY;
+	opt.pty = rz_subprocess_openpty(NULL, NULL, NULL);
+	RzSubprocess *terminal = rz_subprocess_start_opt(&opt);
+	mu_assert_notnull(terminal, "the subprocess should be created");
+	char script[64];
+	snprintf(script, sizeof(script), "test ! -e /dev/fd/%d", opt.pty->master_fd);
+	RzSubprocess *other = start_shell(script);
+	mu_assert_notnull(other, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_ret(other), 0, "the PTY of another subprocess is not inherited");
+	rz_subprocess_free(other);
+	rz_subprocess_free(terminal);
+	rz_subprocess_pty_free(opt.pty);
+	rz_subprocess_fini();
+	mu_end;
+}
+#endif
+
 bool all_tests() {
 	mu_run_test(test_noargs_noinput_outerr);
 	mu_run_test(test_args);
@@ -412,6 +852,31 @@ bool all_tests() {
 	mu_run_test(test_interactive_pty);
 	mu_run_test(test_interactive_custom_pty);
 	mu_run_test(test_interactive_not_raw_pty);
+	mu_run_test(test_subprocess_layout);
+#if __UNIX__
+	mu_run_test(test_kill_exited);
+	mu_run_test(test_readline_eof);
+	mu_run_test(test_readline_timeout);
+	mu_run_test(test_timeout_while_reading);
+	mu_run_test(test_ret_after_timeout);
+	mu_run_test(test_long_timeout);
+	mu_run_test(test_nested_init);
+	mu_run_test(test_other_children);
+	mu_run_test(test_system_after_fini);
+	mu_run_test(test_free_running);
+	mu_run_test(test_stdin_closed_by_child);
+	mu_run_test(test_large_input);
+	mu_run_test(test_closed_stdio);
+	mu_run_test(test_many_files);
+	mu_run_test(test_missing_program);
+	mu_run_test(test_env_replace);
+#endif
+#if HAVE_FORKPTY && HAVE_OPENPTY && HAVE_LOGIN_TTY
+	mu_run_test(test_stderr_pty);
+	mu_run_test(test_openpty_params);
+	mu_run_test(test_pty_after_failure);
+	mu_run_test(test_pty_not_inherited);
+#endif
 	return tests_passed != tests_run;
 }
 
