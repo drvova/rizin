@@ -147,6 +147,7 @@ static inline bool sysregs_reload_needed(RzSyscall *s, const char *arch, int bit
 static bool sdb_load_sysregs(RzSysregsDB *sysregdb, Sdb *sdb) {
 	rz_return_val_if_fail(sysregdb && sdb, false);
 
+	bool result = false;
 	void **iter;
 	RzPVector *items = sdb_get_items(sdb, false);
 	rz_pvector_foreach (items, iter) {
@@ -157,13 +158,13 @@ static bool sdb_load_sysregs(RzSysregsDB *sysregdb, Sdb *sdb) {
 			char *argument_key = rz_str_newf("%s.address", name);
 			if (!argument_key) {
 				rz_sysreg_item_free(sysregitem);
-				return false;
+				goto beach;
 			}
 			ut64 address = sdb_num_get(sdb, argument_key);
 			free(argument_key);
 			if (!address) {
 				rz_sysreg_item_free(sysregitem);
-				return false;
+				goto beach;
 			}
 
 			argument_key = rz_str_newf("%s.comment", name);
@@ -172,11 +173,15 @@ static bool sdb_load_sysregs(RzSysregsDB *sysregdb, Sdb *sdb) {
 			sysregitem->type = sdbkv_dup_value(kv);
 			sysregitem->comment = comment;
 
-			ht_up_insert(sysregdb->port, address, sysregitem);
+			if (!ht_up_insert(sysregdb->port, address, sysregitem)) {
+				rz_sysreg_item_free(sysregitem);
+			}
 		}
 	}
+	result = true;
+beach:
 	rz_pvector_free(items);
-	return true;
+	return result;
 }
 
 static bool sdb_load_by_path(RZ_NONNULL RzSysregsDB *sysregdb, const char *path) {
@@ -312,9 +317,9 @@ RZ_API RzSyscallItem *rz_syscall_item_new_from_string(const char *name, const ch
 	si->swi = (int)rz_num_get(NULL, rz_str_word_get0(o, 0));
 	si->num = (int)rz_num_get(NULL, rz_str_word_get0(o, 1));
 	si->args = (int)rz_num_get(NULL, rz_str_word_get0(o, 2));
-	si->sargs = calloc(si->args + 1, sizeof(char));
+	si->sargs = si->args < 0 ? NULL : calloc((size_t)si->args + 1, sizeof(char));
 	if (!si->sargs) {
-		free(si);
+		rz_syscall_item_free(si);
 		free(o);
 		return NULL;
 	}
@@ -389,7 +394,7 @@ RZ_API RzSyscallItem *rz_syscall_get(RzSyscall *s, int num, int swi) {
 RZ_API bool rz_syscall_get_num(RZ_NONNULL RZ_BORROW RzSyscall *s, RZ_NONNULL const char *str, RZ_OUT RZ_NULLABLE int *num) {
 	rz_return_val_if_fail(s && str && num, false);
 	if (!s->db) {
-		return -1;
+		return false;
 	}
 	const char *v = sdb_const_get(s->db, "_");
 	int idx = (v && atoi(v) >= 0) ? 1 : 0;
