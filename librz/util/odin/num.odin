@@ -180,19 +180,6 @@ index_of :: proc "contextless" (text: string, character: u8) -> int {
 	return -1
 }
 
-@(private = "file")
-warn_if_reached :: proc "contextless" (location := #caller_location) {
-	rz_assert_log(
-		.Warn,
-		"(%.*s:%d):%.*s: code should not be reached\n",
-		c.int(len(location.file_path)),
-		raw_data(location.file_path),
-		c.int(location.line),
-		c.int(len(location.procedure)),
-		raw_data(location.procedure),
-	)
-}
-
 // Truncates towards zero. Negative numbers become two's complement, NaN 0, and
 // numbers out of range saturate.
 @(private = "file")

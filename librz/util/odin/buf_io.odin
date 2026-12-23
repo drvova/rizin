@@ -263,7 +263,7 @@ io_fd_seek :: proc "c" (buffer: ^Buffer, address: i64, whence: c.int) -> i64 {
 	state := (^Io_Fd_Buffer)(buffer.priv)
 	whence := whence
 	if whence < BUFFER_SEEK_SET || whence > BUFFER_SEEK_END {
-		buffer_warn_reached()
+		warn_if_reached()
 		whence = BUFFER_SEEK_SET
 	}
 	// RZ_IO_SEEK_* have the same values as BUFFER_SEEK_*.

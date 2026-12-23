@@ -19,20 +19,6 @@ Page_Protection :: enum c.int {
 	Execute = 2,
 }
 
-// Counterpart of rz_warn_if_reached(), which does not depend on CHECKS_LEVEL.
-@(private = "file")
-warn_if_reached :: proc "contextless" (location := #caller_location) {
-	rz_assert_log(
-		.Warn,
-		"(%.*s:%d):%.*s: code should not be reached\n",
-		c.int(len(location.file_path)),
-		raw_data(location.file_path),
-		c.int(location.line),
-		c.int(len(location.procedure)),
-		raw_data(location.procedure),
-	)
-}
-
 // Returns the number of pointers in front of the terminating nil.
 @(export)
 rz_mem_count :: proc "c" (pointers: [^][^]u8) -> (count: c.int) {

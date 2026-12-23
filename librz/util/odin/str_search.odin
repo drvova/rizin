@@ -8,8 +8,6 @@ import "core:c"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_buf_get_whole_hot_paths :: proc(buffer: rawptr, size: ^u64) -> [^]u8 ---
-	rz_buf_read_at :: proc(buffer: rawptr, address: u64, output: [^]u8, length: u64) -> i64 ---
 	rz_regex_free_multi :: proc(regex: rawptr) ---
 	rz_str_enc_as_string :: proc(encoding: Scan_Encoding) -> cstring ---
 }
@@ -790,7 +788,7 @@ rz_scan_strings_single_at_start_raw :: proc "c" (
 // Memory which cannot be read is 0. Returns their number, or -1 on failure.
 @(export)
 rz_scan_strings :: proc "c" (
-	buffer: rawptr,
+	buffer: ^Buffer,
 	list: ^List,
 	options: ^Scan_Options,
 	from, to: u64,
@@ -831,7 +829,7 @@ rz_scan_strings :: proc "c" (
 // Returns their number, or -1 on failure.
 @(export)
 rz_scan_strings_whole_buf :: proc "c" (
-	buffer: rawptr,
+	buffer: ^Buffer,
 	list: ^List,
 	options: ^Scan_Options,
 	encoding: Scan_Encoding,

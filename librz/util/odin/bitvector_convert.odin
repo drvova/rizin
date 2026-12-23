@@ -9,7 +9,6 @@ import "core:c"
 @(private = "file")
 @(default_calling_convention = "c")
 foreign _ {
-	rz_buf_read :: proc(buffer: rawptr, output: [^]u8, length: u64) -> i64 ---
 	rz_str_num_subscript :: proc(n: u32) -> cstring ---
 }
 
@@ -38,7 +37,7 @@ set_word :: #force_inline proc "contextless" (bv: ^Bit_Vector, value: u64, exten
 
 @(export)
 rz_bv_set_from_ut64 :: proc "c" (bv: ^Bit_Vector, value: u64) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	set_word(bv, value, false)
@@ -47,7 +46,7 @@ rz_bv_set_from_ut64 :: proc "c" (bv: ^Bit_Vector, value: u64) -> c.bool {
 
 @(export)
 rz_bv_set_from_st64 :: proc "c" (bv: ^Bit_Vector, value: i64) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	set_word(bv, u64(value), value < 0)
@@ -70,12 +69,12 @@ new_from_word :: proc "contextless" (length: u32, value: u64, extension: bool) -
 
 @(export)
 rz_bv_new_from_ut64 :: proc "c" (length: u32, value: u64) -> ^Bit_Vector {
-	return new_from_word(length, value, false) if bv_precondition(length > 0) else nil
+	return new_from_word(length, value, false) if precondition(length > 0) else nil
 }
 
 @(export)
 rz_bv_new_from_st64 :: proc "c" (length: u32, value: i64) -> ^Bit_Vector {
-	return new_from_word(length, u64(value), value < 0) if bv_precondition(length > 0) else nil
+	return new_from_word(length, u64(value), value < 0) if precondition(length > 0) else nil
 }
 
 // Set count bits at a position to the ones at data_position, and all others to
@@ -119,7 +118,7 @@ input_bits :: #force_inline proc "contextless" (data: [^]u8, end: u64) -> []u8 {
 // the vector are zero.
 @(export)
 rz_bv_set_from_bytes_le :: proc "c" (bv: ^Bit_Vector, data: [^]u8, bit_offset, size: u32) {
-	if !bv_precondition(bv != nil && data != nil && size != 0) {
+	if !precondition(bv != nil && data != nil && size != 0) {
 		return
 	}
 	count := min(size, bv.len)
@@ -136,7 +135,7 @@ rz_bv_set_from_bytes_le :: proc "c" (bv: ^Bit_Vector, data: [^]u8, bit_offset, s
 // and are not found if bit_offset skips them.
 @(export)
 rz_bv_set_from_bytes_be :: proc "c" (bv: ^Bit_Vector, data: [^]u8, bit_offset, size: u32) {
-	if !bv_precondition(bv != nil && data != nil && size != 0) {
+	if !precondition(bv != nil && data != nil && size != 0) {
 		return
 	}
 	count := min(size, bv.len)
@@ -175,7 +174,7 @@ rz_bv_set_from_bytes_ble :: proc "c" (
 
 @(export)
 rz_bv_new_from_bytes_le :: proc "c" (data: [^]u8, bit_offset, size: u32) -> ^Bit_Vector {
-	if !bv_precondition(data != nil) {
+	if !precondition(data != nil) {
 		return nil
 	}
 	bv := rz_bv_new(size)
@@ -187,7 +186,7 @@ rz_bv_new_from_bytes_le :: proc "c" (data: [^]u8, bit_offset, size: u32) -> ^Bit
 
 @(export)
 rz_bv_new_from_bytes_be :: proc "c" (data: [^]u8, bit_offset, size: u32) -> ^Bit_Vector {
-	if !bv_precondition(data != nil) {
+	if !precondition(data != nil) {
 		return nil
 	}
 	bv := rz_bv_new(size)
@@ -201,8 +200,8 @@ rz_bv_new_from_bytes_be :: proc "c" (data: [^]u8, bit_offset, size: u32) -> ^Bit
 // moves on. If the buffer ends early, then the missing bytes are the old ones of
 // the vector.
 @(export)
-rz_bv_set_from_buffer_le :: proc "c" (bv: ^Bit_Vector, buffer: rawptr, bit_size: u32) -> c.bool {
-	if !bv_precondition(bv != nil && buffer != nil && bit_size != 0) {
+rz_bv_set_from_buffer_le :: proc "c" (bv: ^Bit_Vector, buffer: ^Buffer, bit_size: u32) -> c.bool {
+	if !precondition(bv != nil && buffer != nil && bit_size != 0) {
 		return false
 	}
 	count := min(bit_size, bv.len)
@@ -231,8 +230,8 @@ rz_bv_set_from_buffer_le :: proc "c" (bv: ^Bit_Vector, buffer: rawptr, bit_size:
 // moves on. If the buffer ends early, then the missing bytes are the old ones of
 // the vector, from the least significant one on.
 @(export)
-rz_bv_set_from_buffer_be :: proc "c" (bv: ^Bit_Vector, buffer: rawptr, bit_size: u32) -> c.bool {
-	if !bv_precondition(bv != nil && buffer != nil && bit_size != 0) {
+rz_bv_set_from_buffer_be :: proc "c" (bv: ^Bit_Vector, buffer: ^Buffer, bit_size: u32) -> c.bool {
+	if !precondition(bv != nil && buffer != nil && bit_size != 0) {
 		return false
 	}
 	count := min(bit_size, bv.len)
@@ -268,7 +267,7 @@ rz_bv_set_from_buffer_be :: proc "c" (bv: ^Bit_Vector, buffer: rawptr, bit_size:
 @(export)
 rz_bv_set_from_buffer_ble :: proc "c" (
 	bv: ^Bit_Vector,
-	buffer: rawptr,
+	buffer: ^Buffer,
 	bit_size: u32,
 	big_endian: c.bool,
 ) -> c.bool {
@@ -300,7 +299,7 @@ write_word :: #force_inline proc "contextless" (output: [^]u8, value: u64, size:
 // of the vector are not changed.
 @(export)
 rz_bv_set_to_bytes_le :: proc "c" (bv: ^Bit_Vector, output: [^]u8) {
-	if !bv_precondition(bv != nil && output != nil) {
+	if !precondition(bv != nil && output != nil) {
 		return
 	}
 	whole := bv.len / 8
@@ -321,7 +320,7 @@ rz_bv_set_to_bytes_le :: proc "c" (bv: ^Bit_Vector, output: [^]u8) {
 // Write rz_bv_len_bytes() bytes. Unused bits of the first byte are zero.
 @(export)
 rz_bv_set_to_bytes_be :: proc "c" (bv: ^Bit_Vector, output: [^]u8) {
-	if !bv_precondition(bv != nil && output != nil) {
+	if !precondition(bv != nil && output != nil) {
 		return
 	}
 	size := bv_byte_count(bv.len)
@@ -352,22 +351,22 @@ low_word :: #force_inline proc "contextless" (bv: ^Bit_Vector) -> u64 {
 
 @(export)
 rz_bv_to_ut8 :: proc "c" (bv: ^Bit_Vector) -> u8 {
-	return u8(low_word(bv)) if bv_precondition(bv != nil) else 0
+	return u8(low_word(bv)) if precondition(bv != nil) else 0
 }
 
 @(export)
 rz_bv_to_ut16 :: proc "c" (bv: ^Bit_Vector) -> u16 {
-	return u16(low_word(bv)) if bv_precondition(bv != nil) else 0
+	return u16(low_word(bv)) if precondition(bv != nil) else 0
 }
 
 @(export)
 rz_bv_to_ut32 :: proc "c" (bv: ^Bit_Vector) -> u32 {
-	return u32(low_word(bv)) if bv_precondition(bv != nil) else 0
+	return u32(low_word(bv)) if precondition(bv != nil) else 0
 }
 
 @(export)
 rz_bv_to_ut64 :: proc "c" (bv: ^Bit_Vector) -> u64 {
-	return low_word(bv) if bv_precondition(bv != nil) else 0
+	return low_word(bv) if precondition(bv != nil) else 0
 }
 
 // Hash of the content and the length. bv may be nil. The values decide the order
@@ -396,7 +395,7 @@ rz_bv_hash :: proc "c" (bv: ^Bit_Vector) -> u32 {
 // Returns the bits as a string of 0 and 1, to release with free().
 @(export)
 rz_bv_as_string :: proc "c" (bv: ^Bit_Vector) -> cstring {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return nil
 	}
 	text := ([^]u8)(malloc(c.size_t(bv.len) + 1))
@@ -422,7 +421,7 @@ rz_bv_as_string :: proc "c" (bv: ^Bit_Vector) -> cstring {
 // it has leading zeros which show the length.
 @(export)
 rz_bv_as_hex_string :: proc "c" (bv: ^Bit_Vector, pad: c.bool) -> cstring {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return nil
 	}
 	is_small := bv.len <= BV_SMALL_BITS
@@ -472,7 +471,7 @@ rz_bv_width_subscript :: proc "c" (width: u32) -> cstring {
 // to release with free().
 @(export)
 rz_bv_as_unicode_string :: proc "c" (bv: ^Bit_Vector, value: cstring) -> cstring {
-	if !bv_precondition(bv != nil && value != nil) {
+	if !precondition(bv != nil && value != nil) {
 		return nil
 	}
 	width := rz_bv_width_subscript(bv.len)

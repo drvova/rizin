@@ -88,19 +88,6 @@ Buffer :: struct {
 
 Buffer_Scan :: proc "c" (data: [^]u8, length: u64, user: rawptr) -> u64
 
-// Counterpart of rz_warn_if_reached().
-buffer_warn_reached :: proc "contextless" (location := #caller_location) {
-	rz_assert_log(
-		.Warn,
-		"(%.*s:%d):%.*s: code should not be reached\n",
-		c.int(len(location.file_path)),
-		raw_data(location.file_path),
-		c.int(location.line),
-		c.int(len(location.procedure)),
-		raw_data(location.procedure),
-	)
-}
-
 // Counterpart of rz_seek_offset(): returns the offset address is relative to by
 // whence, or -1 if the result would be negative or exceed max(i64).
 buffer_seek_offset :: #force_inline proc "contextless" (current, length: u64, address: i64, whence: c.int) -> i64 {
@@ -113,7 +100,7 @@ buffer_seek_offset :: #force_inline proc "contextless" (current, length: u64, ad
 	case BUFFER_SEEK_END:
 		start = i64(length)
 	case:
-		buffer_warn_reached()
+		warn_if_reached()
 		return -1
 	}
 	offset, overflow := intrinsics.overflow_add(start, address)

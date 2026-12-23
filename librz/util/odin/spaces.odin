@@ -59,48 +59,6 @@ Space_Event_Type :: enum c.int {
 // The name which stands for no particular space.
 ALL_SPACES :: cstring("*")
 
-// Mirrors RBNode in rz_rbtree.h.
-@(private = "file")
-RB_Node :: struct {
-	child: [2]^RB_Node,
-	red:   c.bool,
-}
-
-// Mirrors RBIter in rz_rbtree.h.
-@(private = "file")
-RB_Iterator :: struct {
-	length: c.int,
-	path:   [62]^RB_Node,
-}
-
-@(private = "file")
-RB_Compare :: proc "c" (incoming: rawptr, in_tree: ^RB_Node, user: rawptr) -> c.int
-@(private = "file")
-RB_Free :: proc "c" (node: ^RB_Node, user: rawptr)
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_rbtree_delete :: proc(
-		root: ^^RB_Node,
-		data: rawptr,
-		compare: RB_Compare,
-		compare_user: rawptr,
-		free_node: RB_Free,
-		free_user: rawptr,
-	) -> c.bool ---
-	rz_rbtree_insert :: proc(
-		root: ^^RB_Node,
-		data: rawptr,
-		node: ^RB_Node,
-		compare: RB_Compare,
-		user: rawptr,
-	) -> c.bool ---
-	rz_rbtree_find :: proc(root: ^RB_Node, data: rawptr, compare: RB_Compare, user: rawptr) -> ^RB_Node ---
-	rz_rbtree_free :: proc(root: ^RB_Node, free_node: RB_Free, user: rawptr) ---
-	rz_rbtree_first :: proc(root: ^RB_Node) -> RB_Iterator ---
-	rz_rbtree_iter_next :: proc(iterator: ^RB_Iterator) ---
-}
-
 @(private = "file")
 space_of :: #force_inline proc "contextless" (node: ^RB_Node) -> ^Space {
 	return container_of(node, Space, "rb")

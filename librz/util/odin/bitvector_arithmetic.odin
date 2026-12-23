@@ -91,7 +91,7 @@ step_limbs :: proc "contextless" (bv: ^Bit_Vector, $INCREMENT: bool) {
 // Two's complement of a vector.
 @(export)
 rz_bv_complement_2_inplace :: proc "c" (bv: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	if bv.len <= BV_SMALL_BITS {
@@ -109,7 +109,7 @@ rz_bv_complement_2_inplace :: proc "c" (bv: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_complement_2 :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return nil
 	}
 	result := rz_bv_dup(bv)
@@ -122,11 +122,11 @@ rz_bv_complement_2 :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
 // Set x to x + y. carry may be nil.
 @(export)
 rz_bv_add_inplace :: proc "c" (x, y: ^Bit_Vector, carry: ^c.bool) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	if x.len != y.len || x.len == 0 {
-		bv_warn_reached()
+		warn_if_reached()
 		return false
 	}
 	carry_out: bool
@@ -145,11 +145,11 @@ rz_bv_add_inplace :: proc "c" (x, y: ^Bit_Vector, carry: ^c.bool) -> c.bool {
 
 @(export)
 rz_bv_add :: proc "c" (x, y: ^Bit_Vector, carry: ^c.bool) -> ^Bit_Vector {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return nil
 	}
 	if x.len != y.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return nil
 	}
 	result := rz_bv_dup(x)
@@ -163,7 +163,7 @@ rz_bv_add :: proc "c" (x, y: ^Bit_Vector, carry: ^c.bool) -> ^Bit_Vector {
 // addition. It is set if x >= y and y is not 0.
 @(export)
 rz_bv_sub_inplace :: proc "c" (x, y: ^Bit_Vector, borrow: ^c.bool) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	return rz_bv_complement_2_inplace(y) && rz_bv_add_inplace(x, y, borrow)
@@ -172,7 +172,7 @@ rz_bv_sub_inplace :: proc "c" (x, y: ^Bit_Vector, borrow: ^c.bool) -> c.bool {
 // Returns x - y. See rz_bv_sub_inplace() for borrow.
 @(export)
 rz_bv_sub :: proc "c" (x, y: ^Bit_Vector, borrow: ^c.bool) -> ^Bit_Vector {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return nil
 	}
 	if x.len != y.len {
@@ -198,10 +198,10 @@ rz_bv_sub :: proc "c" (x, y: ^Bit_Vector, borrow: ^c.bool) -> ^Bit_Vector {
 // Set x to x * y. The length of y can be different.
 @(export)
 rz_bv_mul_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
-	if !bv_precondition(x.len != 0) {
+	if !precondition(x.len != 0) {
 		return false
 	}
 	if x.len <= BV_SMALL_BITS {
@@ -240,11 +240,11 @@ rz_bv_mul_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_mul :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return nil
 	}
 	if x.len != y.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return nil
 	}
 	result := rz_bv_dup(x)
@@ -373,7 +373,7 @@ divide_large :: proc "contextless" (x, y: ^Bit_Vector, $REMAINDER: bool) -> bool
 // Set x to x / y, or to all ones if y is 0.
 @(export)
 rz_bv_div_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil && x.len == y.len) {
+	if !precondition(x != nil && y != nil && x.len == y.len) {
 		return false
 	}
 	if rz_bv_is_zero_vector(y) {
@@ -389,7 +389,7 @@ rz_bv_div_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_div :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(x != nil && y != nil && x.len == y.len) {
+	if !precondition(x != nil && y != nil && x.len == y.len) {
 		return nil
 	}
 	result := rz_bv_dup(x)
@@ -403,7 +403,7 @@ rz_bv_div :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
 // Set x to the remainder of x / y, or keep it if y is 0.
 @(export)
 rz_bv_mod_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil && x.len == y.len) {
+	if !precondition(x != nil && y != nil && x.len == y.len) {
 		return false
 	}
 	if rz_bv_is_zero_vector(y) {
@@ -418,7 +418,7 @@ rz_bv_mod_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_mod :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(x != nil && y != nil && x.len == y.len) {
+	if !precondition(x != nil && y != nil && x.len == y.len) {
 		return nil
 	}
 	result := rz_bv_dup(x)
@@ -470,18 +470,18 @@ divide_signed :: proc "contextless" (x, y: ^Bit_Vector, $REMAINDER: bool) -> ^Bi
 
 @(export)
 rz_bv_sdiv :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
-	return divide_signed(x, y, false) if bv_precondition(x != nil && y != nil) else nil
+	return divide_signed(x, y, false) if precondition(x != nil && y != nil) else nil
 }
 
 @(export)
 rz_bv_smod :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
-	return divide_signed(x, y, true) if bv_precondition(x != nil && y != nil) else nil
+	return divide_signed(x, y, true) if precondition(x != nil && y != nil) else nil
 }
 
 // Predecessor modulo 2^length.
 @(export)
 rz_bv_pred :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return nil
 	}
 	if bv.len <= BV_SMALL_BITS {
@@ -497,7 +497,7 @@ rz_bv_pred :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
 // Successor modulo 2^length.
 @(export)
 rz_bv_succ :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return nil
 	}
 	if bv.len <= BV_SMALL_BITS {
@@ -514,11 +514,11 @@ rz_bv_succ :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
 // must be the same.
 @(export)
 bv_unsigned_cmp :: proc "c" (x, y: ^Bit_Vector) -> c.int {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return 0
 	}
 	if x.len != y.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return 0
 	}
 	if x.len <= BV_SMALL_BITS {
@@ -536,7 +536,7 @@ bv_unsigned_cmp :: proc "c" (x, y: ^Bit_Vector) -> c.int {
 
 @(export)
 rz_bv_eq :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	return x.len == y.len && bv_unsigned_cmp(x, y) == 0
@@ -545,11 +545,11 @@ rz_bv_eq :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 // Returns true if the vectors are different. The lengths should be the same.
 @(export)
 rz_bv_cmp :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	if x.len != y.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return true
 	}
 	return bv_unsigned_cmp(x, y) != 0
@@ -557,7 +557,7 @@ rz_bv_cmp :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_ule :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	return bv_unsigned_cmp(x, y) <= 0
@@ -565,7 +565,7 @@ rz_bv_ule :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_sle :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	x_negative := rz_bv_msb(x)
@@ -574,43 +574,43 @@ rz_bv_sle :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_slt :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	return !rz_bv_sle(y, x) if bv_precondition(x != nil && y != nil) else false
+	return !rz_bv_sle(y, x) if precondition(x != nil && y != nil) else false
 }
 
 @(export)
 rz_bv_ult :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	return !rz_bv_ule(y, x) if bv_precondition(x != nil && y != nil) else false
+	return !rz_bv_ule(y, x) if precondition(x != nil && y != nil) else false
 }
 
 @(export)
 rz_bv_sgt :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	return !rz_bv_sle(x, y) if bv_precondition(x != nil && y != nil) else false
+	return !rz_bv_sle(x, y) if precondition(x != nil && y != nil) else false
 }
 
 @(export)
 rz_bv_ugt :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	return !rz_bv_ule(x, y) if bv_precondition(x != nil && y != nil) else false
+	return !rz_bv_ule(x, y) if precondition(x != nil && y != nil) else false
 }
 
 @(export)
 rz_bv_sge :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	return rz_bv_sle(y, x) if bv_precondition(x != nil && y != nil) else false
+	return rz_bv_sle(y, x) if precondition(x != nil && y != nil) else false
 }
 
 @(export)
 rz_bv_uge :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	return rz_bv_ule(y, x) if bv_precondition(x != nil && y != nil) else false
+	return rz_bv_ule(y, x) if precondition(x != nil && y != nil) else false
 }
 
 @(export)
 rz_bv_is_zero_vector :: proc "c" (bv: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	if bv.len <= BV_SMALL_BITS {
 		return bv.small == 0
 	}
-	if !bv_precondition(bv.large != nil) {
+	if !precondition(bv.large != nil) {
 		return false
 	}
 	bytes := bv_bytes(bv)
@@ -624,7 +624,7 @@ rz_bv_is_zero_vector :: proc "c" (bv: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_is_all_one :: proc "c" (bv: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	if bv.len <= BV_SMALL_BITS {
@@ -641,7 +641,7 @@ rz_bv_is_all_one :: proc "c" (bv: ^Bit_Vector) -> c.bool {
 // Count the leading zeros, which are all bits of a zero vector.
 @(export)
 rz_bv_clz :: proc "c" (bv: ^Bit_Vector) -> u32 {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return 0
 	}
 	if bv.len <= BV_SMALL_BITS {
@@ -659,7 +659,7 @@ rz_bv_clz :: proc "c" (bv: ^Bit_Vector) -> u32 {
 // Count the trailing zeros, which are all bits of a zero vector.
 @(export)
 rz_bv_ctz :: proc "c" (bv: ^Bit_Vector) -> u32 {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return 0
 	}
 	for i in 0 ..< bv_limb_count(bv.len) {

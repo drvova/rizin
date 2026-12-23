@@ -14,19 +14,6 @@ import "core:c"
 #assert(offset_of(Iterator, free_user) == 4 * size_of(rawptr))
 #assert(size_of(Iterator) == 5 * size_of(rawptr))
 
-// Counterpart of rz_warn_if_reached(), which does not depend on CHECKS_LEVEL.
-warn_if_reached :: proc "contextless" (location := #caller_location) {
-	rz_assert_log(
-		.Warn,
-		"(%.*s:%d):%.*s: code should not be reached\n",
-		c.int(len(location.file_path)),
-		raw_data(location.file_path),
-		c.int(location.line),
-		c.int(len(location.procedure)),
-		raw_data(location.procedure),
-	)
-}
-
 // Fill iterator, which does not need to be initialized. Every element is passed
 // to free when the next one is requested, and user to free_user at the end.
 // Without next or user, user is released and false is returned.

@@ -4,7 +4,6 @@
 package rz_util
 
 import "base:intrinsics"
-import "base:runtime"
 import "core:c"
 
 // Vectors up to this length are stored in small, longer ones in large.
@@ -38,45 +37,6 @@ Bitwise_Operation :: enum {
 	And,
 	Or,
 	Xor,
-}
-
-@(private = "file")
-report_violation :: #force_no_inline proc "contextless" (
-	expression: string,
-	location: runtime.Source_Code_Location,
-) {
-	precondition(false, expression, location)
-}
-
-// precondition() for the short functions here. The report is not a part of them,
-// so that they need no stack frame.
-bv_precondition :: #force_inline proc "contextless" (
-	ok: bool,
-	expression := #caller_expression(ok),
-	location := #caller_location,
-) -> bool {
-	when CHECKS_LEVEL == 0 {
-		return true
-	} else {
-		if intrinsics.expect(ok, true) {
-			return true
-		}
-		report_violation(expression, location)
-		return false
-	}
-}
-
-// Counterpart of rz_warn_if_reached().
-bv_warn_reached :: #force_no_inline proc "contextless" (location := #caller_location) {
-	rz_assert_log(
-		.Warn,
-		"(%.*s:%d):%.*s: code should not be reached\n",
-		c.int(len(location.file_path)),
-		raw_data(location.file_path),
-		c.int(location.line),
-		c.int(len(location.procedure)),
-		raw_data(location.procedure),
-	)
 }
 
 // The lowest count bits set, all of them for a count of 64 or more.
@@ -336,7 +296,7 @@ bv_new_small :: #force_inline proc "contextless" (length: u32, value: u64) -> ^B
 // 0. Returns false if there is no memory.
 @(export)
 rz_bv_init :: proc "c" (bv: ^Bit_Vector, length: u32) -> c.bool {
-	if !bv_precondition(bv != nil && length != 0) {
+	if !precondition(bv != nil && length != 0) {
 		return false
 	}
 	bv^ = {}
@@ -354,7 +314,7 @@ rz_bv_init :: proc "c" (bv: ^Bit_Vector, length: u32) -> c.bool {
 
 @(export)
 rz_bv_fini :: proc "c" (bv: ^Bit_Vector) {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return
 	}
 	if bv.large != nil && !bv.stack_alloc {
@@ -365,7 +325,7 @@ rz_bv_fini :: proc "c" (bv: ^Bit_Vector) {
 
 @(export)
 rz_bv_new :: proc "c" (length: u32) -> ^Bit_Vector {
-	if !bv_precondition(length != 0) {
+	if !precondition(length != 0) {
 		return nil
 	}
 	if length <= BV_SMALL_BITS {
@@ -392,7 +352,7 @@ rz_bv_free :: proc "c" (bv: ^Bit_Vector) {
 
 @(export)
 rz_bv_dup :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return nil
 	}
 	if bv.len - 1 < BV_SMALL_BITS {
@@ -410,18 +370,18 @@ rz_bv_dup :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
 // copied bytes, which includes unused ones, or 0 on failure.
 @(export)
 rz_bv_copy :: proc "c" (dst, src: ^Bit_Vector) -> u32 {
-	if !bv_precondition(src != nil && dst != nil) {
+	if !precondition(src != nil && dst != nil) {
 		return 0
 	}
 	if dst.len != src.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return 0
 	}
 	if dst.len <= BV_SMALL_BITS {
 		dst.small = src.small
 		return size_of(dst.small)
 	}
-	if !bv_precondition(src.large != nil && dst.large != nil) {
+	if !precondition(src.large != nil && dst.large != nil) {
 		return 0
 	}
 	size := min(dst.capacity, src.capacity)
@@ -439,7 +399,7 @@ rz_bv_copy_nbits :: proc "c" (
 	src_position: u32,
 	count: u32,
 ) -> u32 {
-	if !bv_precondition(src != nil && dst != nil) {
+	if !precondition(src != nil && dst != nil) {
 		return 0
 	}
 	if src_position >= src.len || dst_position >= dst.len {
@@ -455,7 +415,7 @@ rz_bv_copy_nbits :: proc "c" (
 // Returns a new vector with additional zero bits at the most significant end.
 @(export)
 rz_bv_prepend_zero :: proc "c" (bv: ^Bit_Vector, delta: u32) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil && delta <= max(u32) - bv.len) {
+	if !precondition(bv != nil && delta <= max(u32) - bv.len) {
 		return nil
 	}
 	result := rz_bv_new(bv.len + delta)
@@ -468,7 +428,7 @@ rz_bv_prepend_zero :: proc "c" (bv: ^Bit_Vector, delta: u32) -> ^Bit_Vector {
 // Returns a new vector with additional zero bits at the least significant end.
 @(export)
 rz_bv_append_zero :: proc "c" (bv: ^Bit_Vector, delta: u32) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil && delta <= max(u32) - bv.len) {
+	if !precondition(bv != nil && delta <= max(u32) - bv.len) {
 		return nil
 	}
 	result := rz_bv_new(bv.len + delta)
@@ -481,7 +441,7 @@ rz_bv_append_zero :: proc "c" (bv: ^Bit_Vector, delta: u32) -> ^Bit_Vector {
 // Returns a new vector without the delta most significant bits.
 @(export)
 rz_bv_cut_head :: proc "c" (bv: ^Bit_Vector, delta: u32) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil && delta <= bv.len) {
+	if !precondition(bv != nil && delta <= bv.len) {
 		return nil
 	}
 	result := rz_bv_new(bv.len - delta)
@@ -494,7 +454,7 @@ rz_bv_cut_head :: proc "c" (bv: ^Bit_Vector, delta: u32) -> ^Bit_Vector {
 // Returns a new vector without the delta least significant bits.
 @(export)
 rz_bv_cut_tail :: proc "c" (bv: ^Bit_Vector, delta: u32) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil && delta <= bv.len) {
+	if !precondition(bv != nil && delta <= bv.len) {
 		return nil
 	}
 	result := rz_bv_new(bv.len - delta)
@@ -507,7 +467,7 @@ rz_bv_cut_tail :: proc "c" (bv: ^Bit_Vector, delta: u32) -> ^Bit_Vector {
 // Returns a new vector with low as its least significant part.
 @(export)
 rz_bv_append :: proc "c" (low, high: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(low != nil && high != nil && high.len <= max(u32) - low.len) {
+	if !precondition(low != nil && high != nil && high.len <= max(u32) - low.len) {
 		return nil
 	}
 	result := rz_bv_new(low.len + high.len)
@@ -521,7 +481,7 @@ rz_bv_append :: proc "c" (low, high: ^Bit_Vector) -> ^Bit_Vector {
 // Append high, which may be the same vector, to the most significant end of low.
 @(export)
 rz_bv_append_inplace :: proc "c" (low, high: ^Bit_Vector) {
-	if !bv_precondition(low != nil && high != nil && high.len <= max(u32) - low.len) {
+	if !precondition(low != nil && high != nil && high.len <= max(u32) - low.len) {
 		return
 	}
 	low_length := low.len
@@ -534,14 +494,14 @@ rz_bv_append_inplace :: proc "c" (low, high: ^Bit_Vector) {
 // Set a bit and return its new value, or false if the position is not valid.
 @(export)
 rz_bv_set :: proc "c" (bv: ^Bit_Vector, position: u32, bit: c.bool) -> c.bool {
-	if !bv_precondition(bv != nil && position < bv.len) {
+	if !precondition(bv != nil && position < bv.len) {
 		return false
 	}
 	if bv.len <= BV_SMALL_BITS {
 		bv.small = bv.small &~ (1 << (position & 63)) | u64(bit) << (position & 63)
 		return bit
 	}
-	if !bv_precondition(bv.large != nil) {
+	if !precondition(bv.large != nil) {
 		return false
 	}
 	target := &bv.large[position / 8]
@@ -551,14 +511,14 @@ rz_bv_set :: proc "c" (bv: ^Bit_Vector, position: u32, bit: c.bool) -> c.bool {
 
 @(export)
 rz_bv_set_all :: proc "c" (bv: ^Bit_Vector, bit: c.bool) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	if bv.len <= BV_SMALL_BITS {
 		bv.small = bv_mask(bv.len) if bit else 0
 		return bit
 	}
-	if !bv_precondition(bv.large != nil) {
+	if !precondition(bv.large != nil) {
 		return false
 	}
 	bytes := bv_bytes(bv)
@@ -570,7 +530,7 @@ rz_bv_set_all :: proc "c" (bv: ^Bit_Vector, bit: c.bool) -> c.bool {
 // Set the bits from first to last, which is included.
 @(export)
 rz_bv_set_range :: proc "c" (bv: ^Bit_Vector, first, last: u32, bit: c.bool) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	if last >= bv.len || first > last {
@@ -589,7 +549,7 @@ rz_bv_set_range :: proc "c" (bv: ^Bit_Vector, first, last: u32, bit: c.bool) -> 
 // Invert a bit and return its new value.
 @(export)
 rz_bv_toggle :: proc "c" (bv: ^Bit_Vector, position: u32) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	bit := !rz_bv_get(bv, position)
@@ -604,13 +564,13 @@ rz_bv_toggle_all :: proc "c" (bv: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_get :: proc "c" (bv: ^Bit_Vector, position: u32) -> c.bool {
-	if !bv_precondition(bv != nil && position < bv.len) {
+	if !precondition(bv != nil && position < bv.len) {
 		return false
 	}
 	if bv.len <= BV_SMALL_BITS {
 		return bv.small >> (position & 63) & 1 != 0
 	}
-	if !bv_precondition(bv.large != nil) {
+	if !precondition(bv.large != nil) {
 		return false
 	}
 	return bv.large[position / 8] >> (position % 8) & 1 != 0
@@ -618,7 +578,7 @@ rz_bv_get :: proc "c" (bv: ^Bit_Vector, position: u32) -> c.bool {
 
 @(export)
 rz_bv_msb :: proc "c" (bv: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	return rz_bv_get(bv, bv.len - 1)
@@ -631,12 +591,12 @@ rz_bv_lsb :: proc "c" (bv: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_len :: proc "c" (bv: ^Bit_Vector) -> u32 {
-	return bv.len if bv_precondition(bv != nil) else 0
+	return bv.len if precondition(bv != nil) else 0
 }
 
 @(export)
 rz_bv_len_bytes :: proc "c" (bv: ^Bit_Vector) -> u32 {
-	return bv_byte_count(bv.len) if bv_precondition(bv != nil) else 0
+	return bv_byte_count(bv.len) if precondition(bv != nil) else 0
 }
 
 @(export)
@@ -652,7 +612,7 @@ rz_bv_rshift :: proc "c" (bv: ^Bit_Vector, distance: u32) -> c.bool {
 // Shift to the most significant end and set the free bits to fill.
 @(export)
 rz_bv_lshift_fill :: proc "c" (bv: ^Bit_Vector, distance: u32, fill: c.bool) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	switch {
@@ -674,7 +634,7 @@ rz_bv_lshift_fill :: proc "c" (bv: ^Bit_Vector, distance: u32, fill: c.bool) -> 
 // Shift to the least significant end and set the free bits to fill.
 @(export)
 rz_bv_rshift_fill :: proc "c" (bv: ^Bit_Vector, distance: u32, fill: c.bool) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	switch {
@@ -698,7 +658,7 @@ rz_bv_rshift_fill :: proc "c" (bv: ^Bit_Vector, distance: u32, fill: c.bool) -> 
 // Arithmetic right shift.
 @(export)
 rz_bv_arshift :: proc "c" (bv: ^Bit_Vector, distance: u32) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	return rz_bv_rshift_fill(bv, distance, rz_bv_msb(bv))
@@ -738,7 +698,7 @@ combine_new :: #force_inline proc "contextless" (
 	$OPERATION: Bitwise_Operation,
 ) -> ^Bit_Vector {
 	if x.len != y.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return nil
 	}
 	result := rz_bv_dup(x)
@@ -750,11 +710,11 @@ combine_new :: #force_inline proc "contextless" (
 
 @(export)
 rz_bv_and_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	if x.len != y.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return false
 	}
 	combine_inplace(x, y, .And)
@@ -763,16 +723,16 @@ rz_bv_and_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_and :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
-	return combine_new(x, y, .And) if bv_precondition(x != nil && y != nil) else nil
+	return combine_new(x, y, .And) if precondition(x != nil && y != nil) else nil
 }
 
 @(export)
 rz_bv_or_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	if x.len != y.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return false
 	}
 	combine_inplace(x, y, .Or)
@@ -781,16 +741,16 @@ rz_bv_or_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_or :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
-	return combine_new(x, y, .Or) if bv_precondition(x != nil && y != nil) else nil
+	return combine_new(x, y, .Or) if precondition(x != nil && y != nil) else nil
 }
 
 @(export)
 rz_bv_xor_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(x != nil && y != nil) {
+	if !precondition(x != nil && y != nil) {
 		return false
 	}
 	if x.len != y.len {
-		bv_warn_reached()
+		warn_if_reached()
 		return false
 	}
 	combine_inplace(x, y, .Xor)
@@ -799,20 +759,20 @@ rz_bv_xor_inplace :: proc "c" (x, y: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_xor :: proc "c" (x, y: ^Bit_Vector) -> ^Bit_Vector {
-	return combine_new(x, y, .Xor) if bv_precondition(x != nil && y != nil) else nil
+	return combine_new(x, y, .Xor) if precondition(x != nil && y != nil) else nil
 }
 
 // Invert all bits.
 @(export)
 rz_bv_complement_1_inplace :: proc "c" (bv: ^Bit_Vector) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	if bv.len <= BV_SMALL_BITS {
 		bv.small = ~bv.small & bv_mask(bv.len)
 		return true
 	}
-	if !bv_precondition(bv.large != nil) {
+	if !precondition(bv.large != nil) {
 		return false
 	}
 	bytes := bv_bytes(bv)
@@ -829,7 +789,7 @@ rz_bv_complement_1_inplace :: proc "c" (bv: ^Bit_Vector) -> c.bool {
 
 @(export)
 rz_bv_complement_1 :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return nil
 	}
 	result := rz_bv_dup(bv)
@@ -879,7 +839,7 @@ bv_resize :: proc "contextless" (bv: ^Bit_Vector, length: u32, fill: bool) -> bo
 		return true
 	}
 	if !reserve_bytes(bv, bv_byte_count(length)) {
-		bv_warn_reached()
+		warn_if_reached()
 		return false
 	}
 	bv.len = length
@@ -897,7 +857,7 @@ bv_resize :: proc "contextless" (bv: ^Bit_Vector, length: u32, fill: bool) -> bo
 // Change the length. If it grows, then the new most significant bits are fill.
 @(export)
 rz_bv_cast_inplace :: proc "c" (bv: ^Bit_Vector, length: u32, fill: c.bool) -> c.bool {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return false
 	}
 	return c.bool(bv_resize(bv, length, bool(fill)))
@@ -905,7 +865,7 @@ rz_bv_cast_inplace :: proc "c" (bv: ^Bit_Vector, length: u32, fill: c.bool) -> c
 
 @(export)
 rz_bv_cast :: proc "c" (bv: ^Bit_Vector, length: u32, fill: c.bool) -> ^Bit_Vector {
-	if !bv_precondition(bv != nil) {
+	if !precondition(bv != nil) {
 		return nil
 	}
 	result := rz_bv_new(length)

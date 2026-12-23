@@ -30,11 +30,6 @@ String_Pool :: struct {
 #assert(offset_of(String_Pool, size) == size_of(rawptr) + 4)
 #assert(size_of(String_Pool) == size_of(rawptr) + 8)
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_ansi_trim :: proc(str: [^]u8, str_len, n: c.int) -> c.int ---
-}
-
 @(private = "file")
 content :: #force_inline proc "contextless" (pool: ^String_Pool) -> []u8 {
 	return pool.str[:pool.len]
