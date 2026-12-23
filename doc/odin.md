@@ -27,12 +27,14 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
+| `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
 | `rz_crypto` | [librz/crypto/odin](../librz/crypto/odin) | all; AES comes from nettle |
 | `rz_demangler` | [librz/demangler/odin](../librz/demangler/odin) | all |
 | `rz_diff` | [librz/diff/odin](../librz/diff/odin) | all |
 | `rz_egg` | [librz/egg/odin](../librz/egg/odin) | all |
 | `rz_flag` | [librz/flag/odin](../librz/flag/odin) | all |
 | `rz_hash` | [librz/hash/odin](../librz/hash/odin) | all; xxhash and BLAKE come from `subprojects` |
+| `rz_il` | [librz/il/odin](../librz/il/odin) | all except `il_opcodes_long_double.c` |
 | `rz_inquiry` | [librz/inquiry/odin](../librz/inquiry/odin) | all |
 | `rz_lang` | [librz/lang/odin](../librz/lang/odin) | all |
 | `rz_magic` | [librz/magic/odin](../librz/magic/odin) | all |
@@ -43,9 +45,10 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | `rz_socket` | [librz/socket/odin](../librz/socket/odin) | all, but only used without OpenSSL |
 | `rz_syscall` | [librz/syscall/odin](../librz/syscall/odin) | all |
 
-No other library has been started. This is about 14% of the C code in `librz` and
+No other library has been started. This is about 17% of the C code in `librz` and
 `binrz`. The files `<library>_plugins.c` with the table of the configured plugins
-belong to the Odin build. These files of `rz_util` stay in C:
+belong to the Odin build. `il_opcodes_long_double.c` has the only function of
+`rz_il` which takes a `long double`. These files of `rz_util` stay in C:
 
 * Tables, which both versions use: `asn1_oids.c`, `axml_resources.c`,
   `ebcdic_tables.c`, `unicode_blocks.c`, `unicode_tables.c`
