@@ -1633,6 +1633,9 @@ RZ_API bool rz_config_set_options2(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const ch
 /**
  * \brief      Sets the validator callback for a given RzConfigVar (owned types).
  *
+ * The validator must not add variables to the configuration, because that moves
+ * the one which is being changed.
+ *
  * \param[in]  cfg        The RzConfig to use
  * \param[in]  name       The name of the string type variable to update
  * \param[in]  validator  The validator callback to set (can be NULL)

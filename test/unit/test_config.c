@@ -643,6 +643,8 @@ bool test_config_value_aliases(void) {
 	mu_assert_notnull(rz_config_set(cfg, "legacy.int", rz_config_get(cfg, "legacy.int") + 1), "set legacy integer");
 	mu_assert_streq(rz_config_get(cfg, "legacy.int"), "23", "part of the legacy integer");
 	mu_assert_eq(rz_config_get_i(cfg, "legacy.int"), 23, "value of the legacy integer");
+	rz_config_desc(cfg, "legacy.int", "description");
+	mu_assert_streq(rz_config_desc(cfg, "legacy.int", rz_config_desc(cfg, "legacy.int", NULL) + 2), "scription", "part of the description");
 	rz_config_free(cfg);
 	mu_end;
 }

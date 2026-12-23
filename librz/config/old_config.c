@@ -397,8 +397,10 @@ RZ_API const char *rz_config_desc(RzConfig *cfg, RZ_NONNULL const char *name, RZ
 RZ_API const char *rz_config_node_desc(RzConfigNode *node, RZ_NULLABLE const char *desc) {
 	rz_return_val_if_fail(node, NULL);
 	if (desc) {
+		// desc may be a part of the current one.
+		char *copy = rz_str_dup(desc);
 		free(node->desc);
-		node->desc = rz_str_dup(desc);
+		node->desc = copy;
 	}
 	return node->desc;
 }
