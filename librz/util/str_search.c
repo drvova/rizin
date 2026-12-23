@@ -539,6 +539,17 @@ RZ_API bool rz_scan_strings_single_raw(RZ_NONNULL const ut8 *buf, ut64 size, RZ_
 }
 
 /**
+ * \brief Appends \p str to \p list, or frees it if that fails.
+ */
+static bool append_detected_string(RzList /*<RzDetectedString *>*/ *list, RZ_OWN RzDetectedString *str) {
+	if (!rz_list_append(list, str)) {
+		rz_detected_string_free(str);
+		return false;
+	}
+	return true;
+}
+
+/**
  * \brief Scans like rz_scan_strings_raw(), but only for strings starting
  * before \p start_before.
  */
@@ -596,8 +607,10 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 
 					count++;
 					needle = to_add->addr + to_add->size;
-					rz_list_append(list, to_add);
 					rz_detected_string_free(to_delete);
+					if (!append_detected_string(list, to_add)) {
+						return -1;
+					}
 					continue;
 				}
 				str_type = RZ_STRING_ENC_UTF32BE;
@@ -627,8 +640,10 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 
 					count++;
 					needle = to_add->addr + to_add->size;
-					rz_list_append(list, to_add);
 					rz_detected_string_free(to_delete);
+					if (!append_detected_string(list, to_add)) {
+						return -1;
+					}
 					continue;
 				}
 				str_type = RZ_STRING_ENC_UTF16BE;
@@ -670,9 +685,11 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 		}
 
 		count++;
-		rz_list_append(list, ds);
 		// The size includes a byte order mark in front of needle.
 		needle = ds->addr + ds->size;
+		if (!append_detected_string(list, ds)) {
+			return -1;
+		}
 	}
 	return count;
 }
