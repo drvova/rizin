@@ -28,6 +28,7 @@ foreign {
 	rz_type_callable_free :: proc(callable: ^Callable) ---
 	rz_type_clone :: proc(type: ^Type) -> ^Type ---
 	rz_type_db_load_pending :: proc(typedb: ^Type_DB) ---
+	rz_type_free :: proc(type: ^Type) ---
 	rz_type_func_new :: proc(typedb: ^Type_DB, name: cstring, type: ^Type) -> ^Callable ---
 	rz_type_parse_string_single :: proc(parser: ^Type_Parser, code: cstring, error_message: ^cstring) -> ^Type ---
 }
@@ -37,7 +38,8 @@ Loader :: struct {
 	typedb: ^Type_DB,
 	sdb:    ^util.Sdb,
 	// C expression to the ^Type which it was parsed to. Parsing is slow and most
-	// expressions occur many times. The types belong to the loaded callables.
+	// expressions occur many times. It owns its types, because a callable that is
+	// loaded can be freed or replaced at any time.
 	cache:  ^util.HtSP,
 	// Reused for all keys.
 	key:    util.String_Buffer,
@@ -58,8 +60,7 @@ parse_type :: proc "contextless" (loader: ^Loader, name, text: cstring, expressi
 	error_message: cstring
 	type := rz_type_parse_string_single(loader.typedb.parser, text, &error_message)
 	if type != nil {
-		util.ht_sp_insert(loader.cache, text, type)
-		return type
+		return rz_type_clone(type) if util.ht_sp_insert(loader.cache, text, type) else type
 	}
 	switch expression {
 	case .Argument:
@@ -72,16 +73,9 @@ parse_type :: proc "contextless" (loader: ^Loader, name, text: cstring, expressi
 }
 
 @(private = "file")
-get_argument :: proc "contextless" (loader: ^Loader, name: cstring, index: c.int) -> [^]u8 {
-	key := util.rz_strbuf_setf(&loader.key, "func.%s.arg.%d", name, index)
-	return ([^]u8)(util.sdb_get(loader.sdb, cstring(key)))
-}
-
-// Appends the argument to the callable. The type is nil if it could not be
-// parsed.
-@(private = "file")
 load_argument :: proc "contextless" (loader: ^Loader, callable: ^Callable, index: c.int) -> bool {
-	value := get_argument(loader, callable.name, index)
+	key := util.rz_strbuf_setf(&loader.key, "func.%s.arg.%d", callable.name, index)
+	value := ([^]u8)(util.sdb_get(loader.sdb, cstring(key)))
 	if value == nil {
 		return false
 	}
@@ -98,32 +92,13 @@ load_argument :: proc "contextless" (loader: ^Loader, callable: ^Callable, index
 	}
 	argument := rz_type_callable_arg_new(loader.typedb, name, type)
 	if argument == nil {
-		// The type is gone, but the cache could have it.
-		util.ht_sp_delete(loader.cache, cstring(value))
 		return false
 	}
 	if util.rz_vector_push(&callable.args.v, &argument) == nil {
-		util.ht_sp_delete(loader.cache, cstring(value))
 		rz_type_callable_arg_free(argument)
 		return false
 	}
 	return true
-}
-
-// Removes the types which belong to the callable from the cache.
-@(private = "file")
-forget_types :: proc "contextless" (loader: ^Loader, callable: ^Callable) {
-	for entry, i in util.pointers(callable.args) {
-		value := get_argument(loader, callable.name, c.int(i))
-		if value == nil {
-			continue
-		}
-		split_serialized_type(value)
-		if util.ht_sp_find(loader.cache, cstring(value), nil) == (^Callable_Arg)(entry).type {
-			util.ht_sp_delete(loader.cache, cstring(value))
-		}
-		util.free(value)
-	}
 }
 
 @(private = "file")
@@ -170,7 +145,7 @@ load_callables :: proc "contextless" (typedb: ^Type_DB, sdb: ^util.Sdb) -> bool 
 	loader := Loader {
 		typedb = typedb,
 		sdb    = sdb,
-		cache  = util.ht_sp_new(.Duplicate, nil, nil),
+		cache  = util.ht_sp_new(.Duplicate, nil, (proc "c" (rawptr))(rz_type_free)),
 	}
 	if loader.cache == nil {
 		return false
@@ -200,7 +175,6 @@ load_callables :: proc "contextless" (typedb: ^Type_DB, sdb: ^util.Sdb) -> bool 
 			}
 			store_callable(typedb, callable)
 		} else {
-			forget_types(&loader, callable)
 			rz_type_callable_free(callable)
 		}
 	}
