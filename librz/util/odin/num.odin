@@ -20,14 +20,6 @@ BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
 foreign _ {
 	arc4random :: proc() -> u32 ---
 	arc4random_uniform :: proc(upper_bound: u32) -> u32 ---
-	rz_num_math_value :: proc(num: ^Num, expression: cstring, value: ^Num_Value, error: ^cstring) -> c.bool ---
-	rz_num_value_store_free :: proc(store: rawptr) ---
-	rz_time_now :: proc() -> u64 ---
-	rz_big_to_int :: proc(big: rawptr) -> i64 ---
-	rz_big_free :: proc(big: rawptr) ---
-	rz_big_decimal_to_ut64 :: proc(decimal: rawptr) -> u64 ---
-	rz_big_decimal_to_double :: proc(decimal: rawptr) -> f64 ---
-	rz_big_decimal_free :: proc(decimal: rawptr) ---
 }
 
 // Mirrors RzNumKind in rz_num.h.

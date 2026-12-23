@@ -7,18 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_big_new :: proc() -> Num_Big_Pointer ---
-	rz_big_free :: proc(big: Num_Big_Pointer) ---
-	rz_big_from_hexstr :: proc(big: Num_Big_Pointer, text: cstring) ---
-	rz_big_mul :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_decimal_new_from_str :: proc(text: cstring) -> Num_Decimal_Pointer ---
-	rz_big_decimal_new_from_int :: proc(value: i64) -> Num_Decimal_Pointer ---
-	rz_big_decimal_mul :: proc(a, b: Num_Decimal_Pointer) -> Num_Decimal_Pointer ---
-	rz_big_decimal_free :: proc(decimal: Num_Decimal_Pointer) ---
-}
-
 // The widest bit vector which a suffix can create, so that a typo does not
 // allocate a lot of memory.
 @(private = "file")

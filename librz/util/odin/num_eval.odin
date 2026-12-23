@@ -7,33 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_time_now_mono :: proc() -> u64 ---
-	rz_big_new :: proc() -> Num_Big_Pointer ---
-	rz_big_free :: proc(big: Num_Big_Pointer) ---
-	rz_big_to_hexstr :: proc(big: Num_Big_Pointer) -> [^]u8 ---
-	rz_big_add :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_sub :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_mul :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_div :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_mod :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_and :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_or :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_xor :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_pow :: proc(result, a, b: Num_Big_Pointer) ---
-	rz_big_lshift :: proc(result, a: Num_Big_Pointer, count: c.size_t) ---
-	rz_big_rshift :: proc(result, a: Num_Big_Pointer, count: c.size_t) ---
-	rz_big_decimal_new_from_int :: proc(value: i64) -> Num_Decimal_Pointer ---
-	rz_big_decimal_free :: proc(decimal: Num_Decimal_Pointer) ---
-	rz_big_decimal_is_zero :: proc(decimal: Num_Decimal_Pointer) -> c.bool ---
-	rz_big_decimal_neg :: proc(decimal: Num_Decimal_Pointer) -> Num_Decimal_Pointer ---
-	rz_big_decimal_add :: proc(a, b: Num_Decimal_Pointer) -> Num_Decimal_Pointer ---
-	rz_big_decimal_sub :: proc(a, b: Num_Decimal_Pointer) -> Num_Decimal_Pointer ---
-	rz_big_decimal_mul :: proc(a, b: Num_Decimal_Pointer) -> Num_Decimal_Pointer ---
-	rz_big_decimal_div :: proc(a, b: Num_Decimal_Pointer, precision: u32) -> Num_Decimal_Pointer ---
-}
-
 // Trees which are deeper are rejected, so that long chains of operators do not
 // exhaust small stacks.
 NUM_MAX_DEPTH :: 256

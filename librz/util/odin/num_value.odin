@@ -7,27 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_big_new :: proc() -> Num_Big_Pointer ---
-	rz_big_free :: proc(big: Num_Big_Pointer) ---
-	rz_big_from_int :: proc(big: Num_Big_Pointer, value: i64) ---
-	rz_big_to_int :: proc(big: Num_Big_Pointer) -> i64 ---
-	rz_big_from_hexstr :: proc(big: Num_Big_Pointer, text: cstring) ---
-	rz_big_to_hexstr :: proc(big: Num_Big_Pointer) -> [^]u8 ---
-	rz_big_to_decstr :: proc(big: Num_Big_Pointer) -> [^]u8 ---
-	rz_big_assign :: proc(destination, source: Num_Big_Pointer) ---
-	rz_big_is_zero :: proc(big: Num_Big_Pointer) -> c.int ---
-	rz_big_cmp :: proc(a, b: Num_Big_Pointer) -> c.int ---
-	rz_big_decimal_new_from_str :: proc(text: cstring) -> Num_Decimal_Pointer ---
-	rz_big_decimal_new_from_int :: proc(value: i64) -> Num_Decimal_Pointer ---
-	rz_big_decimal_dup :: proc(decimal: Num_Decimal_Pointer) -> Num_Decimal_Pointer ---
-	rz_big_decimal_free :: proc(decimal: Num_Decimal_Pointer) ---
-	rz_big_decimal_is_zero :: proc(decimal: Num_Decimal_Pointer) -> c.bool ---
-	rz_big_decimal_cmp :: proc(a, b: Num_Decimal_Pointer) -> c.int ---
-	rz_big_decimal_to_double :: proc(decimal: Num_Decimal_Pointer) -> f64 ---
-}
-
 Num_Big_Pointer :: type_of(Num_Value{}.val.big)
 Num_Decimal_Pointer :: type_of(Num_Value{}.val.big_decimal)
 

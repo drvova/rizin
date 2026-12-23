@@ -5,14 +5,6 @@ package rz_util
 
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_big_to_hexstr :: proc(big: Num_Big_Pointer) -> [^]u8 ---
-	rz_big_to_decstr :: proc(big: Num_Big_Pointer) -> [^]u8 ---
-	rz_big_decimal_to_str :: proc(decimal: Num_Decimal_Pointer) -> [^]u8 ---
-	rz_big_decimal_to_double :: proc(decimal: Num_Decimal_Pointer) -> f64 ---
-}
-
 // Mirrors RzNumPrintOptions.
 Num_Print_Options :: struct {
 	// Print the width of bit vectors with subscript digits.

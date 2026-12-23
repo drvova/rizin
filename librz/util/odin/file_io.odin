@@ -31,13 +31,6 @@ INFLATE_BLOCK_SIZE :: 8 * 1024
 @(private = "file")
 HEXDUMP_WIDTH :: 16
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_inflate :: proc(data: [^]u8, length: c.int, consumed, result_length: ^c.int) -> [^]u8 ---
-	rz_deflate_buf :: proc(source, destination: ^Buffer, block_size: u64, consumed: ^u8) -> c.bool ---
-	rz_inflate_buf :: proc(source, destination: ^Buffer, block_size: u64, consumed: ^u8) -> c.bool ---
-}
-
 when HAS_COPY_FILE_RANGE {
 	@(private = "file", default_calling_convention = "c")
 	foreign _ {

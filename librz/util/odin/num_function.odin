@@ -7,16 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_big_to_hexstr :: proc(big: Num_Big_Pointer) -> [^]u8 ---
-	rz_big_decimal_new_from_int :: proc(value: i64) -> Num_Decimal_Pointer ---
-	rz_big_decimal_dup :: proc(decimal: Num_Decimal_Pointer) -> Num_Decimal_Pointer ---
-	rz_big_decimal_neg :: proc(decimal: Num_Decimal_Pointer) -> Num_Decimal_Pointer ---
-	rz_big_decimal_cmp :: proc(a, b: Num_Decimal_Pointer) -> c.int ---
-	rz_big_decimal_free :: proc(decimal: Num_Decimal_Pointer) ---
-}
-
 // Mirrors RzNumCallbackResult. kind selects the member of val, which owns its object.
 Num_Callback_Result :: struct {
 	ok:   c.bool,
