@@ -9,11 +9,10 @@
 
 #if __UNIX__
 
-#define GETCWD_BUFFER_SIZE 4096
-
 typedef struct {
 	char oper;
 	mode_t mode;
+	mode_t mask; ///< bits which `=` replaces
 } chmod_t;
 
 static bool parse_options(const char *str, chmod_t *chm) {
@@ -22,6 +21,7 @@ static bool parse_options(const char *str, chmod_t *chm) {
 	int octal;
 	mode_t mask = 0;
 
+	chm->mask = 07777;
 	octal = strtol(str, &end, 8);
 	if (*end == '\0') {
 		if (octal & 04000) {
@@ -63,16 +63,16 @@ static bool parse_options(const char *str, chmod_t *chm) {
 		switch (*p) {
 		/* masks */
 		case 'u':
-			mask |= S_IRWXU;
+			mask |= S_ISUID | S_IRWXU;
 			break;
 		case 'g':
-			mask |= S_IRWXG;
+			mask |= S_ISGID | S_IRWXG;
 			break;
 		case 'o':
 			mask |= S_IRWXO;
 			break;
 		case 'a':
-			mask |= S_IRWXU | S_IRWXG | S_IRWXO;
+			mask |= S_ISUID | S_ISGID | S_IRWXU | S_IRWXG | S_IRWXO;
 			break;
 		/* opers */
 		case '+':
@@ -101,23 +101,14 @@ static bool parse_options(const char *str, chmod_t *chm) {
 	}
 	if (mask) {
 		chm->mode &= mask;
+		chm->mask = mask;
 	}
 	return true;
 }
 
-static char *agetcwd(void) {
-	char *buf = malloc(GETCWD_BUFFER_SIZE);
-	if (!buf) {
-		return NULL;
-	}
-	if (!getcwd(buf, GETCWD_BUFFER_SIZE)) {
-		eprintf("getcwd:");
-	}
-	return buf;
-}
+static bool chmodr(const char *path, int rflag, chmod_t *chm);
 
-static void recurse(const char *path, int rec, bool (*fn)(const char *, int, chmod_t *), chmod_t *chm) {
-	char *cwd;
+static void recurse(const char *path, chmod_t *chm) {
 	struct dirent *d;
 	struct stat st;
 	DIR *dp;
@@ -128,24 +119,16 @@ static void recurse(const char *path, int rec, bool (*fn)(const char *, int, chm
 		eprintf("opendir %s:", path);
 		return;
 	}
-	cwd = agetcwd();
-	if (chdir(path) == -1) {
-		eprintf("chdir %s:", path);
-		closedir(dp);
-		free(cwd);
-		return;
-	}
 	while ((d = readdir(dp))) {
 		if (strcmp(d->d_name, ".") && strcmp(d->d_name, "..")) {
-			fn(d->d_name, 1, chm);
+			char *child = rz_file_path_join(path, d->d_name);
+			if (child) {
+				chmodr(child, 1, chm);
+			}
+			free(child);
 		}
 	}
-
 	closedir(dp);
-	if (chdir(cwd) == -1) {
-		eprintf("chdir %s:", cwd);
-	}
-	free(cwd);
 }
 
 /* copied from sbase/chmod.c (suckless.org) */
@@ -164,7 +147,7 @@ static bool chmodr(const char *path, int rflag, chmod_t *chm) {
 		st.st_mode &= ~chm->mode;
 		break;
 	case '=':
-		st.st_mode = chm->mode;
+		st.st_mode = (st.st_mode & ~chm->mask) | chm->mode;
 		break;
 	}
 	if (chmod(path, st.st_mode) == -1) {
@@ -172,13 +155,20 @@ static bool chmodr(const char *path, int rflag, chmod_t *chm) {
 		return false;
 	}
 	if (rflag) {
-		recurse(path, rflag, chmodr, chm);
+		recurse(path, chm);
 	}
 	return true;
 }
 
 #endif
 
+/**
+ * \brief Change the permissions of a file.
+ * \param file The path.
+ * \param mod An octal number or a single symbolic mode like "u+x".
+ * \param recursive Also change the content of directories.
+ * \return false if \p mod is invalid or the permissions of \p file can't be changed.
+ */
 RZ_API bool rz_file_chmod(const char *file, const char *mod, int recursive) {
 #if __UNIX__
 	chmod_t chm;

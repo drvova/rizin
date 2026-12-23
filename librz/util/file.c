@@ -23,6 +23,10 @@
 #endif
 
 #define BS 1024
+// Number of symbolic links which are followed, same as in the Linux kernel.
+#define MAX_LINKS 40
+// Maximum number of bytes to copy at once. The kernel may copy less.
+#define COPY_RANGE_SIZE (1 << 30)
 #ifdef __WINDOWS__
 #define StructStat struct _stat64
 #else
@@ -161,7 +165,7 @@ RZ_API bool rz_file_is_regular(const char *str) {
 	if (!str || !*str || file_stat(str, &buf) == -1) {
 		return false;
 	}
-	return ((S_IFREG & buf.st_mode) == S_IFREG);
+	return (buf.st_mode & S_IFMT) == S_IFREG;
 }
 
 /**
@@ -178,22 +182,18 @@ RZ_API bool rz_file_is_directory(RZ_NULLABLE const char *str) {
 	if (file_stat(str, &buf) == -1) {
 		return false;
 	}
-#ifdef S_IFBLK
-	if ((S_IFBLK & buf.st_mode) == S_IFBLK) {
-		return false;
-	}
-#endif
-	return S_IFDIR == (S_IFDIR & buf.st_mode);
+	return (buf.st_mode & S_IFMT) == S_IFDIR;
 }
 
 RZ_API bool rz_file_fexists(const char *fmt, ...) {
-	int ret;
-	char string[BS];
+	RzStrBuf path;
+	rz_strbuf_init(&path);
 	va_list ap;
 	va_start(ap, fmt);
-	vsnprintf(string, sizeof(string), fmt, ap);
-	ret = rz_file_exists(string);
+	const char *str = rz_strbuf_vsetf(&path, fmt, ap);
 	va_end(ap);
+	bool ret = rz_file_exists(str);
+	rz_strbuf_fini(&path);
 	return ret;
 }
 
@@ -208,14 +208,12 @@ RZ_API bool rz_file_exists(RZ_NULLABLE const char *str) {
 		return false;
 	}
 	char *absfile = rz_file_abspath(str);
-	StructStat buf = { 0 };
-
-	if (file_stat(absfile, &buf) == -1) {
-		free(absfile);
+	if (!absfile) {
 		return false;
 	}
+	bool ret = rz_file_is_regular(absfile);
 	free(absfile);
-	return S_IFREG == (S_IFREG & buf.st_mode);
+	return ret;
 }
 
 RZ_API ut64 rz_file_size(const char *str) {
@@ -280,17 +278,37 @@ RZ_API RZ_OWN char *rz_file_abspath_rel(const char *cwd, const char *file) {
 	return ret;
 }
 
+/**
+ * \brief Return the absolute path of \p file with all symbolic links resolved, if it exists.
+ * \param file Path, which may start with `~`, or an URL, which is returned unchanged.
+ * \return The new path. NULL if \p file is relative and there is no current directory.
+ */
 RZ_API RZ_OWN char *rz_file_abspath(const char *file) {
 	rz_return_val_if_fail(file, NULL);
 	char *cwd = rz_sys_getdir();
-	if (cwd) {
-		char *ret = rz_file_abspath_rel(cwd, file);
-		free(cwd);
-		return ret;
+	char *ret = rz_file_abspath_rel(cwd, file);
+	if (!cwd && ret && (!*ret || !rz_file_is_abspath(ret))) {
+		RZ_FREE(ret);
 	}
-	return NULL;
+	free(cwd);
+	return ret;
 }
 
+/// Length of the path component at the start of \p path.
+static size_t component_len(const char *path) {
+	size_t len = 0;
+	while (path[len] && path[len] != *RZ_SYS_DIR) {
+		len++;
+	}
+	return len;
+}
+
+/**
+ * \brief Return the path which leads from the directory \p base to \p path.
+ *
+ * Both paths must be absolute or relative to the same directory. They are only
+ * compared as strings, so "." and ".." are not resolved.
+ */
 RZ_API char *rz_file_relpath(const char *base, const char *path) {
 	// skip longest common prefix
 	while (*base && *path) {
@@ -300,22 +318,19 @@ RZ_API char *rz_file_relpath(const char *base, const char *path) {
 		while (*path == *RZ_SYS_DIR) {
 			path++;
 		}
-		while (*base && *path && *base != *RZ_SYS_DIR && *path != *RZ_SYS_DIR) {
-			if (*base != *path) {
-				goto diverge;
-			}
-			base++;
-			path++;
+		const size_t len = component_len(base);
+		if (!len || len != component_len(path) || memcmp(base, path, len)) {
+			break;
 		}
+		base += len;
+		path += len;
 	}
 	while (*path == *RZ_SYS_DIR) {
 		path++;
 	}
 
-	size_t ups;
-diverge:
 	// count number of ".." needed which is just the number of remaining tokens in base
-	ups = 0;
+	size_t ups = 0;
 	while (*base) {
 		while (*base == *RZ_SYS_DIR) {
 			base++;
@@ -367,42 +382,44 @@ RZ_API char *rz_file_path_unix_to_local(const char *path) {
 	return r;
 }
 
+/**
+ * \brief Search a file in the directories of the environment variable PATH.
+ * \param bin The name. It is not searched if it starts with "./".
+ * \return The path of the file, or a copy of \p bin if it is not found.
+ *         NULL if \p bin starts with "./" and does not exist.
+ */
 RZ_API char *rz_file_path(const char *bin) {
 	rz_return_val_if_fail(bin, NULL);
-	char *file = NULL;
-	char *path = NULL;
-	char *str, *ptr;
 	const char *extension = "";
 	if (!strncmp(bin, "./", 2)) {
 		return rz_file_exists(bin)
 			? rz_file_abspath(bin)
 			: NULL;
 	}
-	char *path_env = (char *)rz_sys_getenv("PATH");
+	char *path_env = rz_sys_getenv("PATH");
 #if __WINDOWS__
 	if (!rz_str_endswith(bin, ".exe")) {
 		extension = ".exe";
 	}
 #endif
-	if (path_env) {
-		str = path = rz_str_dup(path_env);
-		do {
-			ptr = strchr(str, RZ_SYS_ENVSEP[0]);
-			if (ptr) {
-				*ptr = '\0';
-				file = rz_str_newf(RZ_JOIN_2_PATHS("%s", "%s%s"), str, bin, extension);
-				if (rz_file_exists(file)) {
-					free(path);
-					free(path_env);
-					return file;
-				}
-				str = ptr + 1;
-				free(file);
-			}
-		} while (ptr);
+	char *next = path_env;
+	while (next) {
+		const char *dir = next;
+		next = strchr(next, RZ_SYS_ENVSEP[0]);
+		if (next) {
+			*next++ = '\0';
+		}
+		if (!*dir) {
+			continue;
+		}
+		char *file = rz_str_newf(RZ_JOIN_2_PATHS("%s", "%s%s"), dir, bin, extension);
+		if (rz_file_exists(file)) {
+			free(path_env);
+			return file;
+		}
+		free(file);
 	}
 	free(path_env);
-	free(path);
 	return rz_str_dup(bin);
 }
 
@@ -421,44 +438,39 @@ RZ_API char *rz_file_binsh(void) {
 	return bin_sh;
 }
 
+/**
+ * \brief Read the standard input until its end.
+ * \param sz If not NULL, set to the number of bytes.
+ * \return The NUL-terminated input. NULL if it is empty, too large for an int or on failure.
+ */
 RZ_API char *rz_stdin_slurp(int *sz) {
+	if (sz) {
+		*sz = 0;
+	}
 #if __UNIX__ || __WINDOWS__
-	int i, ret, newfd;
-	if ((newfd = dup(0)) < 0) {
-		return NULL;
-	}
-	char *buf = malloc(BS);
-	if (!buf) {
-		close(newfd);
-		return NULL;
-	}
-	for (i = 0; i >= 0; i += ret) {
-		char *new = realloc(buf, i + BS);
-		if (!new) {
-			eprintf("Cannot realloc to %d\n", i + BS);
+	int len = 0;
+	char *buf = NULL;
+	for (;;) {
+		char *tmp = len <= INT_MAX - BS ? realloc(buf, len + BS) : NULL;
+		if (!tmp) {
+			eprintf("Cannot allocate more than %d bytes for the standard input\n", len);
 			free(buf);
-			close(newfd);
 			return NULL;
 		}
-		buf = new;
-		ret = read(0, buf + i, BS);
+		buf = tmp;
+		int ret = read(0, buf + len, BS);
 		if (ret < 1) {
 			break;
 		}
+		len += ret;
 	}
-	if (i < 1) {
-		i = 0;
-		RZ_FREE(buf);
-	} else {
-		buf[i] = 0;
-		dup2(newfd, 0);
-		close(newfd);
+	if (!len) {
+		free(buf);
+		return NULL;
 	}
+	buf[len] = 0;
 	if (sz) {
-		*sz = i;
-	}
-	if (!i) {
-		RZ_FREE(buf);
+		*sz = len;
 	}
 	return buf;
 #else
@@ -487,43 +499,31 @@ RZ_API RZ_OWN char *rz_file_slurp(const char *str, RZ_NULLABLE size_t *usz) {
 		fclose(fd);
 		return NULL;
 	}
+	rewind(fd);
 	if (!sz) {
-		if (rz_file_is_regular(str)) {
-			char *buf = NULL;
-			long size = 0;
-			(void)fseek(fd, 0, SEEK_SET);
-			do {
-				char *nbuf = realloc(buf, size + BS);
-				if (!nbuf) {
-					break;
-				}
-				buf = nbuf;
-				size_t r = fread(buf + size, 1, BS, fd);
-				if (ferror(fd)) {
-					RZ_FREE(buf);
-					goto regular_err;
-				}
-				size += r;
-			} while (!feof(fd));
-			char *nbuf = realloc(buf, size + 1);
+		// The size of files in /proc is only known after reading them.
+		char *buf = NULL;
+		size_t size = 0;
+		do {
+			char *nbuf = realloc(buf, size + BS + 1);
 			if (!nbuf) {
-				fclose(fd);
-				free(buf);
-				return NULL;
+				break;
 			}
 			buf = nbuf;
-			buf[size] = '\0';
-			if (usz) {
-				*usz = size;
-			}
-		regular_err:
+			size += fread(buf + size, 1, BS, fd);
+		} while (!feof(fd) && !ferror(fd));
+		if (!feof(fd)) {
+			free(buf);
 			fclose(fd);
-			return buf;
+			return NULL;
 		}
-		// try to read 64K
-		sz = UT16_MAX;
+		fclose(fd);
+		buf[size] = '\0';
+		if (usz) {
+			*usz = size;
+		}
+		return buf;
 	}
-	rewind(fd);
 	char *ret = (char *)malloc(sz + 1);
 	if (!ret) {
 		fclose(fd);
@@ -552,7 +552,7 @@ RZ_API ut8 *rz_file_gzslurp(const char *str, int *outlen, int origonfail) {
 	if (!in) {
 		return NULL;
 	}
-	ut8 *out = rz_inflate(in, (int)sz, NULL, outlen);
+	ut8 *out = sz > 0 && sz <= INT_MAX ? rz_inflate(in, (int)sz, NULL, outlen) : NULL;
 	if (!out && origonfail) {
 		// if uncompression fails, return orig buffer ?
 		if (outlen) {
@@ -565,38 +565,64 @@ RZ_API ut8 *rz_file_gzslurp(const char *str, int *outlen, int origonfail) {
 	return out;
 }
 
+/// Skip white space and comments. Returns false at the end of the file or on failure.
+static bool skip_comments(FILE *fd) {
+	int c;
+	while ((c = fgetc(fd)) != EOF) {
+		if (c == '#') {
+			while (c != EOF && c != '\n') {
+				c = fgetc(fd);
+			}
+		} else if (!isspace(c)) {
+			return ungetc(c, fd) != EOF;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Read a file with hexadecimal bytes of one or two digits.
+ *
+ * White space between them and comments, which reach from a `#` to the end of the
+ * line, are ignored.
+ *
+ * \param str The file name.
+ * \param usz If not NULL, set to the number of bytes.
+ * \return The bytes and a terminating NUL. NULL if the file has other content.
+ */
 RZ_API ut8 *rz_file_slurp_hexpairs(const char *str, int *usz) {
 	rz_return_val_if_fail(str, NULL);
 	if (usz) {
 		*usz = 0;
 	}
-	ut8 *ret;
-	long sz;
-	int c, bytes = 0;
 	FILE *fd = rz_sys_fopen(str, "rb");
 	if (!fd) {
 		return NULL;
 	}
-	(void)fseek(fd, 0, SEEK_END);
-	sz = ftell(fd);
-	(void)fseek(fd, 0, SEEK_SET);
-	ret = (ut8 *)malloc((sz >> 1) + 1);
-	if (!ret) {
-		fclose(fd);
-		return NULL;
-	}
-	for (;;) {
-		if (fscanf(fd, " #%*[^\n]") == 1) {
-			continue;
-		}
-		if (fscanf(fd, "%02x", &c) == 1) {
-			ret[bytes++] = c;
-			continue;
-		}
-		if (feof(fd)) {
+	int bytes = 0, capacity = BS;
+	ut8 *ret = malloc(capacity);
+	while (ret) {
+		unsigned int c;
+		const bool at_end = !skip_comments(fd);
+		if (at_end && !ferror(fd)) {
 			break;
 		}
-		free(ret);
+		if (at_end || fscanf(fd, "%02x", &c) != 1) {
+			RZ_FREE(ret);
+			break;
+		}
+		ret[bytes++] = c;
+		if (bytes == capacity) {
+			ut8 *tmp = capacity <= INT_MAX / 2 ? realloc(ret, capacity * 2) : NULL;
+			if (!tmp) {
+				RZ_FREE(ret);
+				break;
+			}
+			ret = tmp;
+			capacity *= 2;
+		}
+	}
+	if (!ret) {
 		fclose(fd);
 		return NULL;
 	}
@@ -617,12 +643,14 @@ RZ_API ut8 *rz_file_slurp_hexpairs(const char *str, int *usz) {
  * \param sz The number of bytes to read.
  * \param osz If not NULL, the number of bytes read.
  *
- * \return Buffer with the read content. The buffer is always '\0' terminated.
+ * \return Buffer with \p sz bytes and a terminating '\0', or NULL on failure.
+ * The bytes after the end of the file are 0.
  */
 RZ_API RZ_OWN char *rz_file_slurp_range(RZ_NONNULL const char *str, ut64 off, int sz, RZ_OUT RZ_NULLABLE int *osz) {
 	rz_return_val_if_fail(str, NULL);
-	char *ret;
-	size_t read_items;
+	if (sz < 0) {
+		return NULL;
+	}
 	FILE *fd = rz_sys_fopen(str, "rb");
 	if (!fd) {
 		return NULL;
@@ -632,20 +660,52 @@ RZ_API RZ_OWN char *rz_file_slurp_range(RZ_NONNULL const char *str, ut64 off, in
 		fclose(fd);
 		return NULL;
 	}
-	ret = (char *)malloc(sz + 1);
+	char *ret = malloc((size_t)sz + 1);
 	if (ret) {
+		const size_t len = fread(ret, 1, sz, fd);
+		memset(ret + len, 0, sz - len + 1);
 		if (osz) {
-			*osz = (int)(size_t)fread(ret, 1, sz, fd);
-		} else {
-			read_items = fread(ret, 1, sz, fd);
-			if (!read_items) {
-				fclose(fd);
-				return ret;
-			}
+			*osz = (int)len;
 		}
-		ret[sz] = '\0';
 	}
 	fclose(fd);
+	return ret;
+}
+
+/// Find a line, counted from 1. Returns NULL if there is none and the end of \p str for less than 1.
+static char *find_line(char *str, int line) {
+	if (line < 1) {
+		return str + strlen(str);
+	}
+	for (; line > 1; line--) {
+		str = strchr(str, '\n');
+		if (!str) {
+			return NULL;
+		}
+		str++;
+	}
+	return *str ? str : NULL;
+}
+
+/// Return a copy of the line and \p newlines lines after it, or all of them if that is negative.
+static RZ_OWN char *dup_lines(RZ_OWN RZ_NULLABLE char *str, int line, int newlines) {
+	char *start = str ? find_line(str, line) : NULL;
+	if (!start) {
+		free(str);
+		return NULL;
+	}
+	char *end = strchr(start, '\n');
+	while (end && newlines) {
+		if (newlines > 0) {
+			newlines--;
+		}
+		end = strchr(end + 1, '\n');
+	}
+	if (end) {
+		*end = '\0';
+	}
+	char *ret = rz_str_dup(start);
+	free(str);
 	return ret;
 }
 
@@ -655,149 +715,85 @@ RZ_API char *rz_file_slurp_random_line(const char *file) {
 	return rz_file_slurp_random_line_count(file, &i);
 }
 
+/**
+ * \brief Select a random line, also from several files with a call for each of them.
+ * \param file The file name. Only lines which end with a newline are considered.
+ * \param line Number of lines in the previous files. The lines of this file are added.
+ * \return The line. NULL if no line of \p file is selected, so the one of a previous
+ *         file has to be used.
+ */
 RZ_API char *rz_file_slurp_random_line_count(const char *file, int *line) {
 	rz_return_val_if_fail(file && line, NULL);
 	/* Reservoir Sampling */
-	char *ptr = NULL, *str;
-	size_t i, lines, selection = -1;
-	int start = *line;
-	if ((str = rz_file_slurp(file, NULL))) {
-		rz_num_irand();
-		for (i = 0; str[i]; i++) {
-			if (str[i] == '\n') {
-				// here rand doesn't have any security implication
-				//  https://www.securecoding.cert.org/confluence/display/c/MSC30-C.+Do+not+use+the+rand()+function+for+generating+pseudorandom+numbers
-				if (!(rz_num_rand32((++(*line))))) {
-					selection = (*line - 1); /* The line we want. */
-				}
-			}
-		}
-		if ((selection < start) || (selection == -1)) {
-			free(str);
-			return NULL;
-		} else {
-			lines = selection - start;
-		}
-		if (lines > 0) {
-			for (i = 0; str[i] && lines; i++) {
-				if (str[i] == '\n') {
-					lines--;
-				}
-			}
-			ptr = str + i;
-			for (i = 0; ptr[i]; i++) {
-				if (ptr[i] == '\n') {
-					ptr[i] = '\0';
-					break;
-				}
-			}
-			ptr = rz_str_dup(ptr);
-		}
-		free(str);
+	const int start = *line;
+	char *str = rz_file_slurp(file, NULL);
+	if (!str) {
+		return NULL;
 	}
-	return ptr;
+	int selection = 0; // counted from 1
+	rz_num_irand();
+	for (const char *it = str; (it = strchr(it, '\n')); it++) {
+		// here rand doesn't have any security implication
+		//  https://www.securecoding.cert.org/confluence/display/c/MSC30-C.+Do+not+use+the+rand()+function+for+generating+pseudorandom+numbers
+		if (!rz_num_rand32(++(*line))) {
+			selection = *line - start;
+		}
+	}
+	if (!selection) {
+		free(str);
+		return NULL;
+	}
+	return dup_lines(str, selection, 0);
 }
 
+/**
+ * \brief Read a line of a file.
+ * \param file The file name.
+ * \param line Number of the line, starting at 1.
+ * \param context Ignored.
+ * \return The line without its newline. NULL if the file does not have it.
+ */
 RZ_API char *rz_file_slurp_line(const char *file, int line, int context) {
 	rz_return_val_if_fail(file, NULL);
-	int i, lines = 0;
-	size_t sz;
-	char *ptr = NULL, *str = rz_file_slurp(file, &sz);
 	// TODO: Implement context
-	if (str) {
-		for (i = 0; str[i]; i++) {
-			if (str[i] == '\n') {
-				lines++;
-			}
-		}
-		if (line > lines) {
-			free(str);
-			return NULL;
-		}
-		lines = line - 1;
-		for (i = 0; str[i] && lines; i++) {
-			if (str[i] == '\n') {
-				lines--;
-			}
-		}
-		ptr = str + i;
-		for (i = 0; ptr[i]; i++) {
-			if (ptr[i] == '\n') {
-				ptr[i] = '\0';
-				break;
-			}
-		}
-		ptr = rz_str_dup(ptr);
-		free(str);
-	}
-	return ptr;
+	return dup_lines(rz_file_slurp(file, NULL), line, 0);
 }
 
+/**
+ * \brief Read the last lines of a file.
+ * \param file The file name.
+ * \param line Number of lines.
+ * \return The lines, or the whole file if it does not have more.
+ */
 RZ_API RZ_OWN char *rz_file_slurp_lines_from_bottom(const char *file, int line) {
 	rz_return_val_if_fail(file, NULL);
-	int i, lines = 0;
-	size_t sz;
-	char *ptr = NULL, *str = rz_file_slurp(file, &sz);
-	// TODO: Implement context
-	if (str) {
-		for (i = 0; str[i]; i++) {
-			if (str[i] == '\n') {
-				lines++;
-			}
-		}
-		if (line > lines) {
-			return str; // number of lines requested in more than present, return all
-		}
-		i--;
-		for (; str[i] && line; i--) {
-			if (str[i] == '\n') {
-				line--;
-			}
-		}
-		ptr = str + i;
-		ptr = rz_str_dup(ptr);
-		free(str);
+	char *str = rz_file_slurp(file, NULL);
+	if (!str) {
+		return NULL;
 	}
-	return ptr;
+	char *start = str + strlen(str);
+	while (line > 0 && start > str) {
+		start--; // the newline of the line, if it has one
+		while (start > str && start[-1] != '\n') {
+			start--;
+		}
+		line--;
+	}
+	char *ret = rz_str_dup(start);
+	free(str);
+	return ret;
 }
 
+/**
+ * \brief Read several lines of a file.
+ * \param file The file name.
+ * \param line Number of the first line, starting at 1.
+ * \param count Number of lines to read after the first one, or a negative number for all of them.
+ * \return The lines without the last newline. NULL if the file does not have the first one.
+ */
 RZ_API char *rz_file_slurp_lines(const char *file, int line, int count) {
 	rz_return_val_if_fail(file, NULL);
-	int i, lines = 0;
-	size_t sz;
-	char *ptr = NULL, *str = rz_file_slurp(file, &sz);
-	// TODO: Implement context
-	if (str) {
-		for (i = 0; str[i]; i++) {
-			if (str[i] == '\n') {
-				lines++;
-			}
-		}
-		if (line > lines) {
-			free(str);
-			return NULL;
-		}
-		lines = line - 1;
-		for (i = 0; str[i] && lines; i++) {
-			if (str[i] == '\n') {
-				lines--;
-			}
-		}
-		ptr = str + i;
-		for (i = 0; ptr[i]; i++) {
-			if (ptr[i] == '\n') {
-				if (count) {
-					count--;
-				} else {
-					ptr[i] = '\0';
-					break;
-				}
-			}
-		}
-		ptr = rz_str_dup(ptr);
-		free(str);
-	}
-	return ptr;
+	return dup_lines(rz_file_slurp(file, NULL), line, count);
 }
 
 RZ_API char *rz_file_root(const char *root, const char *path) {
@@ -854,8 +850,8 @@ RZ_API bool rz_file_hexdump(const char *file, const ut8 *buf, int len, int appen
 		}
 		fprintf(fd, "\n");
 	}
-	fclose(fd);
-	return true;
+	const bool ret = !ferror(fd);
+	return !fclose(fd) && ret;
 }
 
 RZ_API bool rz_file_touch(const char *file) {
@@ -886,7 +882,11 @@ RZ_API bool rz_file_dump(const char *file, const ut8 *buf, int len, bool append)
 			return false;
 		}
 	}
-	fclose(fd);
+	// the data may only be written now
+	if (fclose(fd)) {
+		rz_sys_perror("rz_file_dump: fclose: error\n");
+		return false;
+	}
 	return true;
 }
 
@@ -917,20 +917,26 @@ RZ_API bool rz_file_rm(const char *file) {
 	}
 }
 
+/**
+ * \brief Follow symbolic links.
+ * \return The target of the last link, or \p path if it is not a link. NULL if there are too many.
+ *
+ * Relative targets are looked up in the current directory.
+ */
 RZ_API char *rz_file_readlink(const char *path) {
-	rz_return_val_if_fail(!RZ_STR_ISEMPTY(path), false);
+	rz_return_val_if_fail(!RZ_STR_ISEMPTY(path), NULL);
 #if __UNIX__
-	int ret;
 	char pathbuf[4096] = { 0 };
 	strncpy(pathbuf, path, sizeof(pathbuf) - 1);
-repeat:
-	ret = readlink(path, pathbuf, sizeof(pathbuf) - 1);
-	if (ret != -1) {
+	for (int i = 0; i <= MAX_LINKS; i++) {
+		char target[sizeof(pathbuf)];
+		int ret = readlink(i ? pathbuf : path, target, sizeof(target) - 1);
+		if (ret == -1) {
+			return rz_str_dup(pathbuf);
+		}
+		memcpy(pathbuf, target, ret);
 		pathbuf[ret] = 0;
-		path = pathbuf;
-		goto repeat;
 	}
-	return rz_str_dup(pathbuf);
 #endif
 	return NULL;
 }
@@ -1037,6 +1043,7 @@ RZ_API RzMmap *rz_file_mmap(const char *file, int perm, int mode, ut64 base) {
 	if (!m) {
 		return NULL;
 	}
+	m->fd = -1;
 	m->base = base;
 	m->perm = perm;
 	m->len = 0;
@@ -1115,6 +1122,12 @@ RZ_API char *rz_file_temp(const char *prefix) {
 	return res;
 }
 
+/**
+ * \brief Create a temporary file with a unique name.
+ * \param prefix Start of the name, followed by a `*` and the end of the name if that matters.
+ * \param oname If not NULL, set to the path of the file, or to NULL on failure.
+ * \return A descriptor of the file, or -1 on failure.
+ */
 RZ_API int rz_file_mkstemp(RZ_NULLABLE const char *prefix, char **oname) {
 	int h = -1;
 	char *path = rz_file_tmpdir();
@@ -1149,36 +1162,12 @@ err_r_file_mkstemp:
 	free(wpath);
 	free(wprefix);
 #else
-	char pfxx[1024];
-	const char *suffix = strchr(prefix, '*');
-
-	if (suffix) {
-		suffix++;
-		rz_str_ncpy(pfxx, prefix, (size_t)(suffix - prefix));
-		prefix = pfxx;
-	} else {
-		suffix = "";
-	}
-
-	char *name = rz_str_newf("%s/rz.%s.XXXXXX%s", path, prefix, suffix);
+	const char *star = strchr(prefix, '*');
+	const char *suffix = star ? star + 1 : "";
+	const int prefix_len = star ? (int)(star - prefix) : (int)strlen(prefix);
+	char *name = rz_str_newf("%s/rz.%.*s.XXXXXX%s", path, prefix_len, prefix, suffix);
 	mode_t mask = umask(S_IWGRP | S_IWOTH);
-	if (suffix && *suffix) {
-#if defined(__GLIBC__) && defined(__GLIBC_MINOR__) && 2 <= __GLIBC__ && 19 <= __GLIBC__MINOR__
-		h = mkstemps(name, strlen(suffix));
-#else
-		char *const xpos = strrchr(name, 'X');
-		const char c = (char)(NULL != xpos ? *(xpos + 1) : 0);
-		if (0 != c) {
-			xpos[1] = 0;
-			h = mkstemp(name);
-			xpos[1] = c;
-		} else {
-			h = -1;
-		}
-#endif
-	} else {
-		h = mkstemp(name);
-	}
+	h = mkstemps(name, strlen(suffix));
 	umask(mask);
 	if (oname) {
 		*oname = (h != -1) ? rz_str_dup(name) : NULL;
@@ -1236,6 +1225,41 @@ RZ_API char *rz_file_tmpdir(void) {
 	return path;
 }
 
+/// Check if both paths lead to the same regular file, so that writing to one of them destroys the other.
+static bool is_same_file(const char *a, const char *b) {
+#if __WINDOWS__
+	return false; // there are no inode numbers
+#else
+	StructStat a_stat, b_stat;
+	return !file_stat(a, &a_stat) && !file_stat(b, &b_stat) &&
+		(a_stat.st_mode & S_IFMT) == S_IFREG &&
+		a_stat.st_dev == b_stat.st_dev && a_stat.st_ino == b_stat.st_ino;
+#endif
+}
+
+#if !HAVE_COPYFILE && !__WINDOWS__
+static bool copy_fd(int srcfd, int dstfd) {
+#if HAVE_COPY_FILE_RANGE
+	// This does not work between all file systems and copies nothing from files in /proc.
+	// The rest is copied below.
+	while (copy_file_range(srcfd, NULL, dstfd, NULL, COPY_RANGE_SIZE, 0) > 0) {
+	}
+#endif
+	ut8 buffer[0x10000];
+	ssize_t len;
+	while ((len = read(srcfd, buffer, sizeof(buffer))) > 0) {
+		for (ssize_t done = 0; done < len;) {
+			ssize_t ret = write(dstfd, buffer + done, len - done);
+			if (ret < 1) {
+				return false;
+			}
+			done += ret;
+		}
+	}
+	return !len;
+}
+#endif
+
 /**
  * \brief      Copies a file from a source path to a destination.
  *
@@ -1247,31 +1271,13 @@ RZ_API char *rz_file_tmpdir(void) {
 RZ_API bool rz_file_copy(RZ_NONNULL const char *src, RZ_NONNULL const char *dst) {
 	rz_return_val_if_fail(src && dst, false);
 
+	if (is_same_file(src, dst)) {
+		RZ_LOG_ERROR("rz_file_copy: '%s' and '%s' are the same file\n", src, dst);
+		return false;
+	}
 	/* TODO: Use NO_CACHE for iOS dyldcache copying */
 #if HAVE_COPYFILE
 	return copyfile(src, dst, 0, COPYFILE_DATA | COPYFILE_XATTR) != -1;
-#elif HAVE_COPY_FILE_RANGE
-	int srcfd = open(src, O_RDONLY);
-	if (srcfd == -1) {
-		RZ_LOG_ERROR("rz_file_copy: Failed to open %s\n", src);
-		return false;
-	}
-	int mask = (S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
-	int dstfd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, mask);
-	if (dstfd == -1) {
-		RZ_LOG_ERROR("rz_file_copy: Failed to open %s\n", dst);
-		close(srcfd);
-		return false;
-	}
-	/* copy_file_path can handle large file up to SSIZE_MAX
-	 * with optimised performances.
-	 */
-	off_t sz = lseek(srcfd, 0, SEEK_END);
-	lseek(srcfd, 0, SEEK_SET);
-	ssize_t ret = copy_file_range(srcfd, 0, dstfd, 0, SSIZE_MAX, 0);
-	close(dstfd);
-	close(srcfd);
-	return ret == sz;
 #elif __WINDOWS__
 	PWCHAR s = rz_utf8_to_utf16(src);
 	PWCHAR d = rz_utf8_to_utf16(dst);
@@ -1289,42 +1295,21 @@ RZ_API bool rz_file_copy(RZ_NONNULL const char *src, RZ_NONNULL const char *dst)
 	free(d);
 	return ret;
 #else
-	if (rz_file_exists(dst)) {
-		if (!rz_file_is_regular(dst)) {
-			RZ_LOG_ERROR("rz_file_copy: '%s' is not a file\n", dst);
-			return false;
-		} else if (!rz_file_rm(dst)) {
-			RZ_LOG_ERROR("rz_file_copy: cannot remove '%s' before copying\n", dst);
-			return false;
-		}
-	}
-
-	ut8 buffer[0x100000]; // 1mb
-	FILE *input = fopen(src, "rb");
-	if (!input) {
+	int srcfd = open(src, O_RDONLY);
+	if (srcfd == -1) {
 		RZ_LOG_ERROR("rz_file_copy: Failed to open %s\n", src);
 		return false;
 	}
-
-	FILE *output = fopen(dst, "wb");
-	if (!output) {
+	int mask = (S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+	int dstfd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, mask);
+	if (dstfd == -1) {
 		RZ_LOG_ERROR("rz_file_copy: Failed to open %s\n", dst);
-		fclose(input);
+		close(srcfd);
 		return false;
 	}
-
-	ssize_t n_bytes = 0;
-	do {
-		n_bytes = fread(buffer, 1, sizeof(buffer), input);
-		if (n_bytes < 1) {
-			break;
-		}
-		fwrite(buffer, 1, n_bytes, output);
-	} while (n_bytes == sizeof(buffer));
-
-	fclose(input);
-	fclose(output);
-	return true;
+	bool ret = copy_fd(srcfd, dstfd);
+	close(srcfd);
+	return !close(dstfd) && ret;
 #endif
 }
 
@@ -1344,14 +1329,14 @@ RZ_API bool rz_file_move(RZ_NONNULL const char *src, RZ_NONNULL const char *dst)
 		return false;
 	}
 
-	if (rz_file_exists(dst)) {
-		if (!rz_file_is_regular(dst)) {
-			RZ_LOG_ERROR("rz_file_move: '%s' is not a file\n", dst);
-			return false;
-		} else if (!rz_file_rm(dst)) {
-			RZ_LOG_ERROR("rz_file_move: cannot remove '%s' before moving\n", dst);
-			return false;
-		}
+	if (is_same_file(src, dst)) {
+		RZ_LOG_ERROR("rz_file_move: '%s' and '%s' are the same file\n", src, dst);
+		return false;
+	}
+
+	if (rz_file_exists(dst) && !rz_file_rm(dst)) {
+		RZ_LOG_ERROR("rz_file_move: cannot remove '%s' before moving\n", dst);
+		return false;
 	}
 
 	if (!rz_file_copy(src, dst)) {
@@ -1408,7 +1393,7 @@ RZ_API RzList /*<char *>*/ *rz_file_globsearch(const char *_globbed_path, int ma
 		char *path, *glob_ptr;
 		if (last_slash) {
 			glob_ptr = last_slash + 1;
-			if (globbed_path[0] == '~') {
+			if (globbed_path[0] == '~' && globbed_path[1] == RZ_SYS_DIR[0]) {
 				char *rpath = rz_str_newlen(globbed_path + 2, last_slash - globbed_path - 1);
 				path = rz_str_home(rpath ? rpath : "");
 				free(rpath);
@@ -1467,6 +1452,11 @@ RZ_API RZ_OWN char *rz_file_path_join(RZ_NONNULL const char *s1, RZ_NULLABLE con
 RZ_API bool rz_file_deflate(RZ_NONNULL const char *src, RZ_NONNULL const char *dst) {
 	rz_return_val_if_fail(src && dst, false);
 
+	if (is_same_file(src, dst)) {
+		RZ_LOG_ERROR("'%s' and '%s' are the same file\n", src, dst);
+		return false;
+	}
+
 	bool ret = false;
 
 	RzBuffer *src_buf = rz_buf_new_file(src, O_RDONLY, 0);
@@ -1498,6 +1488,11 @@ return_goto:
  */
 RZ_API bool rz_file_inflate(RZ_NONNULL const char *src, RZ_NONNULL const char *dst) {
 	rz_return_val_if_fail(src && dst, false);
+
+	if (is_same_file(src, dst)) {
+		RZ_LOG_ERROR("'%s' and '%s' are the same file\n", src, dst);
+		return false;
+	}
 
 	bool ret = false;
 
