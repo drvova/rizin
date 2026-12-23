@@ -16,7 +16,7 @@ static RzAbsIntBlock *interp_block_new(RzAbsIntInstance *inst, RZ_BORROW RZ_NONN
 		free(block);
 		return NULL;
 	}
-	rz_vector_init(&block->insn_offsets, sizeof(ut16), NULL, NULL);
+	rz_vector_init(&block->insn_offsets, sizeof(ut32), NULL, NULL);
 	rz_vector_init(&block->jump_targets, sizeof(ut64), NULL, NULL);
 	return block;
 }
@@ -99,15 +99,19 @@ typedef struct interp_block_with_op_at_ctx_t {
 } InterpBlockWithOpAtCtx;
 
 static int interp_block_with_op_at_cmp(const void *a, const void *b, void *user) {
-	const ut16 *av = a;
-	const ut16 *bv = b;
-	return (st32)*av - (st32)*bv;
+	const ut32 *av = a;
+	const ut32 *bv = b;
+	return *av < *bv ? -1 : *av > *bv;
 }
 
 static bool interp_block_with_op_at_cb(RzIntervalNode *node, void *user) {
 	InterpBlockWithOpAtCtx *lctx = user;
 	RzAbsIntBlock *block = node->data;
-	ut16 off = (ut16)(lctx->addr - rz_absint_block_get_start(block));
+	ut64 distance = lctx->addr - rz_absint_block_get_start(block);
+	if (distance > UT32_MAX) {
+		return true;
+	}
+	ut32 off = (ut32)distance;
 	// insn_offsets does not contain the first instruction, which is just fine here since we are not looking for that
 	size_t hit_op_idx = rz_vector_find_sorted(&block->insn_offsets, &off, interp_block_with_op_at_cmp, NULL);
 	if (hit_op_idx != SZT_MAX) {
@@ -232,10 +236,10 @@ RZ_API void rz_absint_block_resolve_bounds(RZ_BORROW RzAbsIntRunContext *ctx, RZ
 		size_t our_ops_count = total_ops_count - hit_op_idx;
 		rz_vector_reserve(&interp_block->insn_offsets, our_ops_count - 1);
 		for (size_t i = hit_op_idx + 1; i < total_ops_count; i++) {
-			ut64 addr = *(ut16 *)rz_vector_index_ptr(&preceding->insn_offsets, i - 1);
+			ut64 addr = *(ut32 *)rz_vector_index_ptr(&preceding->insn_offsets, i - 1);
 			addr += rz_absint_block_get_start(preceding);
 			addr -= block_start;
-			ut16 off = (ut16)addr;
+			ut32 off = (ut32)addr;
 			rz_vector_push(&interp_block->insn_offsets, &off);
 		}
 		rz_vector_remove_range(&preceding->insn_offsets, hit_op_idx - 1, rz_vector_len(&preceding->insn_offsets) - (hit_op_idx - 1), NULL);
@@ -295,7 +299,7 @@ RZ_API void rz_absint_block_resolve_bounds(RZ_BORROW RzAbsIntRunContext *ctx, RZ
 			rz_rbtree_iter_next(&next_it);
 		}
 
-		ut16 off = cur - block_start;
+		ut32 off = (ut32)(cur - block_start);
 		rz_vector_push(&interp_block->insn_offsets, &off);
 		if (trace) {
 			RZ_LOG_INFO("  insn packet @ 0x%" PFMT64x "\n", cur);

@@ -15,10 +15,12 @@ typedef struct test_absint_t {
 	 * to lift, which leaves successors uninterpreted but still records the edges to them and their entry states.
 	 */
 	const RzILCacheBlock *handmade;
+	RzAbsIntIOReadResult io_result; ///< what every read gives
 } TestInterp;
 
 static RzAbsIntIOReadResult io_read(RzAbsIntIOReadRequest *req, void *user) {
-	return RZ_ABSINT_IO_READ_RESULT_TOP; // Currently we do not care about contents, just make the interpreter continue
+	TestInterp *interp = user;
+	return interp->io_result;
 }
 
 static RzAbsIntLiftBlockResult lift_block(ut64 addr, const RzILCacheBlock **block_out, void *user) {
@@ -47,6 +49,7 @@ static TestInterp *interp_new(const char *arch, int bits, ut64 baddr, const char
 	rz_analysis_set_bits(interp->analysis, bits);
 	interp->io = rz_io_new();
 	interp->io->va = 1;
+	interp->io_result = RZ_ABSINT_IO_READ_RESULT_TOP; // most tests do not care about contents, just make the interpreter continue
 	interp->il_cache = rz_il_cache_new(interp->analysis, interp->io, RZ_IL_CACHE_CONFIG_NOP_UNLIFTED);
 	RzAbsIntConfig config = {
 		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
@@ -264,10 +267,10 @@ bool test_absint_block_resolve_bounds_single(void) {
 	mu_assert_eq(rz_absint_block_get_start(block), 0x10008, "block start");
 	mu_assert_eq(rz_absint_block_get_end(block), 0x1001b, "block end");
 	mu_assert_eq(rz_vector_len(&block->insn_offsets), 4, "insn count");
-	mu_assert_eq(*(ut16 *)rz_vector_index_ptr(&block->insn_offsets, 0), 0x04, "insn offset");
-	mu_assert_eq(*(ut16 *)rz_vector_index_ptr(&block->insn_offsets, 1), 0x08, "insn offset");
-	mu_assert_eq(*(ut16 *)rz_vector_index_ptr(&block->insn_offsets, 2), 0x0c, "insn offset");
-	mu_assert_eq(*(ut16 *)rz_vector_index_ptr(&block->insn_offsets, 3), 0x10, "insn offset");
+	mu_assert_eq(*(ut32 *)rz_vector_index_ptr(&block->insn_offsets, 0), 0x04, "insn offset");
+	mu_assert_eq(*(ut32 *)rz_vector_index_ptr(&block->insn_offsets, 1), 0x08, "insn offset");
+	mu_assert_eq(*(ut32 *)rz_vector_index_ptr(&block->insn_offsets, 2), 0x0c, "insn offset");
+	mu_assert_eq(*(ut32 *)rz_vector_index_ptr(&block->insn_offsets, 3), 0x10, "insn offset");
 
 	rz_absint_run_context_fini(&ctx);
 	interp_free(interp);
@@ -326,7 +329,7 @@ bool test_absint_block_resolve_bounds_prepend(bool single_op_existing_block, boo
 	mu_assert_eq(rz_absint_block_get_end(block), existing_block_start - 1, "block end");
 	mu_assert_eq(rz_vector_len(&block->insn_offsets), single_op_prepend ? 0 : 1, "insn count");
 	if (!single_op_prepend) {
-		mu_assert_eq(*(ut16 *)rz_vector_index_ptr(&block->insn_offsets, 0), 0x04, "insn offset");
+		mu_assert_eq(*(ut32 *)rz_vector_index_ptr(&block->insn_offsets, 0), 0x04, "insn offset");
 	}
 
 	rz_absint_run_context_fini(&ctx);
@@ -377,7 +380,7 @@ bool test_absint_block_resolve_bounds_split(bool single_op_existing_block, bool 
 	size_t off_count_expect = (single_op_existing_block ? 0 : 1) + (single_op_split ? 1 : 2);
 	mu_assert_eq(rz_vector_len(&existing_block->insn_offsets), off_count_expect, "insn count");
 	for (size_t i = 0; i < off_count_expect; i++) {
-		mu_assert_eq(*(ut16 *)rz_vector_index_ptr(&existing_block->insn_offsets, i), 4 + 4 * i, "insn offset");
+		mu_assert_eq(*(ut32 *)rz_vector_index_ptr(&existing_block->insn_offsets, i), 4 + 4 * i, "insn offset");
 	}
 	existing_block->is_fallthrough = false;
 	ut64 target = 0x12345;
@@ -400,7 +403,7 @@ bool test_absint_block_resolve_bounds_split(bool single_op_existing_block, bool 
 	mu_assert_eq(rz_absint_block_get_end(splitting_block), splitting_block_start + (single_op_split ? 3 : 7), "block end");
 	mu_assert_eq(rz_vector_len(&splitting_block->insn_offsets), single_op_split ? 0 : 1, "insn count");
 	if (!single_op_split) {
-		mu_assert_eq(*(ut16 *)rz_vector_index_ptr(&splitting_block->insn_offsets, 0), 0x04, "insn offset");
+		mu_assert_eq(*(ut32 *)rz_vector_index_ptr(&splitting_block->insn_offsets, 0), 0x04, "insn offset");
 	}
 
 	// existing has been modified to go only until the splitting block
@@ -409,7 +412,7 @@ bool test_absint_block_resolve_bounds_split(bool single_op_existing_block, bool 
 	mu_assert_eq(rz_absint_block_get_end(existing_block), splitting_block_start - 1, "block end");
 	mu_assert_eq(rz_vector_len(&existing_block->insn_offsets), single_op_existing_block ? 0 : 1, "insn count");
 	if (!single_op_existing_block) {
-		mu_assert_eq(*(ut16 *)rz_vector_index_ptr(&existing_block->insn_offsets, 0), 0x04, "insn offset");
+		mu_assert_eq(*(ut32 *)rz_vector_index_ptr(&existing_block->insn_offsets, 0), 0x04, "insn offset");
 	}
 	mu_assert_true(existing_block->is_fallthrough, "existing fallthrough");
 	mu_assert_eq(rz_vector_len(&existing_block->jump_targets), 0, "existing jump targets");
@@ -1014,6 +1017,329 @@ bool test_absint_repeat_known(void) {
 
 #include <rz_il/rz_il_opbuilder_end.h>
 
+static size_t live_values; ///< number of allocated values of the counting value domain
+
+static RzAbsIntVal *counting_new_top(void) {
+	live_values++;
+	return rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST)->val_new_top();
+}
+
+static void counting_free(RzAbsIntVal *val) {
+	if (val) {
+		live_values--;
+	}
+	rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST)->val_free(val);
+}
+
+/**
+ * Run \p effect with reads that give \p io_result. No value may be left after it, whatever the result is.
+ */
+static bool single_effect_frees_values(RZ_OWN RzILOpEffect *effect, RzAbsIntIOReadResult io_result, RzAbsIntResultCode code_expect) {
+	TestInterp *interp = interp_new("arm", 64, 0, "hex://1f2003d5");
+	if (!interp) {
+		rz_il_op_effect_free(effect);
+		return false;
+	}
+	RzAbsIntValueDomain domain = *interp->inst->config.val_domain;
+	domain.val_new_top = counting_new_top;
+	domain.val_free = counting_free;
+	interp->inst->config.val_domain = &domain;
+	interp->io_result = io_result;
+	RzILCacheInsnPkt pkt = { .effect = effect, .insn_pkt_size = 4 };
+	RzILCacheBlock block = { .il_ops = rz_pvector_new(NULL), .size = 4, .addr = 0 };
+	rz_pvector_push(block.il_ops, &pkt);
+	interp->handmade = &block;
+
+	live_values = 0;
+	RzAbsIntResult *res = NULL;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0, RZ_ABSINT_RESULT_DIMEN_XREFS, &res);
+	rz_absint_result_free(interp->inst, res);
+	rz_pvector_free(block.il_ops);
+	rz_il_op_effect_free(effect);
+	interp_free(interp);
+	return code == code_expect && !live_values;
+}
+
+#include <rz_il/rz_il_opbuilder_begin.h>
+
+/**
+ * The state of a branch arm that can't be evaluated completely is released
+ */
+bool test_absint_branch_arm_break(void) {
+	RzILOpEffect *eff = BRANCH(IS_ZERO(VARG("x0")), SETG("x1", LOADW(64, U64(0x100))), NOP());
+	mu_assert_true(single_effect_frees_values(eff, RZ_ABSINT_IO_READ_RESULT_BREAK, RZ_ABSINT_RESULT_BREAK), "break in the true arm");
+	eff = BRANCH(IS_ZERO(VARG("x0")), NOP(), SETG("x1", LOADW(64, U64(0x100))));
+	mu_assert_true(single_effect_frees_values(eff, RZ_ABSINT_IO_READ_RESULT_BREAK, RZ_ABSINT_RESULT_BREAK), "break in the false arm");
+	eff = BRANCH(IS_ZERO(VARG("x0")), BRANCH(IS_ZERO(VARG("x1")), SETG("x1", LOADW(64, U64(0x100))), NOP()), NOP());
+	mu_assert_true(single_effect_frees_values(eff, RZ_ABSINT_IO_READ_RESULT_BREAK, RZ_ABSINT_RESULT_BREAK), "break in a nested arm");
+	eff = BRANCH(IS_ZERO(VARG("x0")), SETG("x1", LOADW(64, U64(0x100))), NOP());
+	mu_assert_true(single_effect_frees_values(eff, RZ_ABSINT_IO_READ_RESULT_TOP, RZ_ABSINT_RESULT_OK), "no break");
+	mu_end;
+}
+
+/**
+ * Loads of more than 64 bits use heap memory, which leaked and is only visible to a leak checker
+ */
+bool test_absint_load_wide(void) {
+	RzILOpEffect *eff = SETG("x1", LOADW(128, U64(0x100)));
+	mu_assert_true(single_effect_frees_values(eff, RZ_ABSINT_IO_READ_RESULT_OK, RZ_ABSINT_RESULT_OK), "known contents");
+	eff = SETG("x1", LOADW(128, U64(0x100)));
+	mu_assert_true(single_effect_frees_values(eff, RZ_ABSINT_IO_READ_RESULT_TOP, RZ_ABSINT_RESULT_OK), "unknown contents");
+	eff = SETG("x1", LOADW(128, U64(0x100)));
+	mu_assert_true(single_effect_frees_values(eff, RZ_ABSINT_IO_READ_RESULT_BREAK, RZ_ABSINT_RESULT_BREAK), "break");
+	mu_end;
+}
+
+#include <rz_il/rz_il_opbuilder_end.h>
+
+/**
+ * The lifter of sh gives a branch whose true arm is the fallthrough for bf.
+ * This is no explicit jump target either.
+ */
+bool test_absint_cfg_branch_fallthrough_first(void) {
+	TestInterp *interp = interp_new("sh", 32, 0x10000, "hex://" // clang-format off
+		"018b"  // 0x00  bf    0x6       ---
+		"01e0"  // 0x02  mov   1, r0        |
+		"02e0"  // 0x04  mov   2, r0        |
+		"0b00"  // 0x06  rts             <--
+		"0900"  // 0x08  nop
+		// clang-format on
+	);
+	mu_assert_notnull(interp, "init");
+	RzAbsIntResult *res;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+
+	EXTRACT_RESULT(code, res, 3);
+	ASSERT_BLOCK(0, 0x10000, 0x10002, true, 0x10006);
+	ASSERT_BLOCK(1, 0x10002, 0x10006, true, UT64_MAX);
+	ASSERT_BLOCK(2, 0x10006, 0x1000a, false, UT64_MAX);
+
+	rz_absint_result_apply_to_analysis(res, interp->analysis, NULL);
+	rz_absint_result_free(interp->inst, res);
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(interp->analysis, 0x10000);
+	mu_assert_notnull(fcn, "analysis function");
+	mu_assert_eq(rz_pvector_len(fcn->bbs), 3, "analysis block count");
+	ASSERT_ANALYSIS_BLOCK(rz_pvector_at(fcn->bbs, 0), 0x10000, 0x10002, 0x10006, 0x10002);
+
+	interp_free(interp);
+	mu_end;
+}
+
+/**
+ * Jumps into a block of more than 64 KiB. Only one to the start of an instruction splits it.
+ */
+bool test_absint_cfg_long_block(void) {
+	const ut64 insns_count = 0x10010 / 5;
+	const ut64 end = 0x10000 + insns_count * 5;
+	const struct {
+		ut64 target;
+		bool splits;
+	} cases[] = {
+		{ 0x20009, true }, // instruction 13109
+		{ 0x2000a, false } // 0xa, the distance modulo 0x10000, is instruction 2
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		ut64 target = cases[i].target;
+		RzStrBuf sb;
+		rz_strbuf_init(&sb);
+		rz_strbuf_append(&sb, "hex://");
+		for (ut64 j = 0; j < insns_count; j++) {
+			rz_strbuf_append(&sb, "b801000000"); // mov eax, 1
+		}
+		ut32 distance = target - (end + 6);
+		rz_strbuf_appendf(&sb, "0f84%02x%02x%02x%02x", distance & 0xff, (distance >> 8) & 0xff, (distance >> 16) & 0xff, distance >> 24); // je target
+		rz_strbuf_append(&sb, "c3"); // ret
+		TestInterp *interp = interp_new("x86", 64, 0x10000, rz_strbuf_get(&sb));
+		rz_strbuf_fini(&sb);
+		mu_assert_notnull(interp, "init");
+		RzAbsIntResult *res;
+		RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+		EXTRACT_RESULT(code, res, 3);
+		if (cases[i].splits) {
+			ASSERT_BLOCK(0, 0x10000, target, true, UT64_MAX);
+		} else {
+			ASSERT_BLOCK(0, 0x10000, end + 6, true, target);
+		}
+		ASSERT_BLOCK(1, target, end + 6, true, target);
+		ASSERT_BLOCK(2, end + 6, end + 7, false, UT64_MAX);
+		rz_absint_result_free(interp->inst, res);
+		interp_free(interp);
+	}
+	mu_end;
+}
+
+/**
+ * The function owns its blocks, so they are gone when it is deleted
+ */
+bool test_absint_apply_block_ownership(void) {
+	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://1f2003d5c0035fd6"); // nop; ret
+	mu_assert_notnull(interp, "init");
+	RzAbsIntResult *res;
+	RzAbsIntResultCode code = rz_absint_run(interp->inst, 0x10000, RZ_ABSINT_RESULT_DIMEN_BASE, &res);
+	EXTRACT_RESULT(code, res, 1);
+	ASSERT_BLOCK(0, 0x10000, 0x10008, false, UT64_MAX);
+	mu_assert_true(rz_absint_result_apply_to_analysis(res, interp->analysis, NULL), "apply");
+	mu_assert_notnull(rz_analysis_get_block_at(interp->analysis, 0x10000), "analysis block");
+	rz_analysis_function_delete(rz_analysis_get_function_at(interp->analysis, 0x10000));
+	mu_assert_null(rz_analysis_get_block_at(interp->analysis, 0x10000), "block deleted with the function");
+	rz_absint_result_free(interp->inst, res);
+	interp_free(interp);
+	mu_end;
+}
+
+#define MOCK_JMP 0x01
+
+/** One byte per instruction, MOCK_JMP is a jump with two delay slots, everything else a nop */
+static int mock_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
+	op->size = 1;
+	if (data[0] == MOCK_JMP) {
+		op->delay = 2;
+		op->il_op = rz_il_op_new_jmp(rz_il_op_new_bitv_from_ut64(32, 0));
+	} else {
+		op->il_op = rz_il_op_new_nop();
+	}
+	return op->size;
+}
+
+static RzAnalysisPlugin mock_analysis_plugin = {
+	.name = "mock",
+	.arch = "mock",
+	.bits = 32,
+	.op = mock_analysis_op
+};
+
+/**
+ * The first \p n delay slots of the jump are mapped. The IL of the slots leaked
+ * if one was missing, which is only visible to a leak checker.
+ */
+bool test_il_cache_delay_slots(size_t n) {
+	const char *urls[] = { "hex://0001", "hex://000100", "hex://00010000" };
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_plugin_add(analysis, &mock_analysis_plugin);
+	mu_assert_true(rz_analysis_use(analysis, "mock"), "use plugin");
+	RzIO *io = rz_io_new();
+	io->va = 1;
+	mu_assert_notnull(rz_io_open_at(io, urls[n], RZ_PERM_RX, 0644, 0x1000, NULL), "load code");
+	RzILCache *cache = rz_il_cache_new(analysis, io, RZ_IL_CACHE_CONFIG_DEFAULT);
+	const RzILCacheBlock *block = rz_il_cache_lift_il_block(cache, 0x1000);
+	if (n < 2) {
+		mu_assert_null(block, "delay slot missing");
+	} else {
+		mu_assert_notnull(block, "block");
+		mu_assert_eq(block->size, 4, "size");
+		char *str = rz_il_cache_block_str(block);
+		mu_assert_streq_free(str, "[0x1000, 0x1004)\n(sz = 0x1) nop\n(sz = 0x3) (seq nop nop (jmp (bv 32 0x0)))\n", "delay slots before the jump");
+	}
+	rz_il_cache_free(cache);
+	rz_io_free(io);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool failing_io_check(RzIO *io, const char *path, bool many) {
+	return rz_str_startswith(path, "failing://");
+}
+
+static RzIOPlugin failing_io_plugin;
+static ut64 failing_io_offset;
+
+static RzIODesc *failing_io_open(RzIO *io, const char *path, int perm, int mode) {
+	return rz_io_desc_new(io, &failing_io_plugin, path, perm, NULL);
+}
+
+/** Fails for the first bytes and gives jumps after them */
+static int failing_io_read(RzIO *io, RzIODesc *desc, ut8 *buf, size_t len) {
+	if (failing_io_offset < 0x10) {
+		return -1;
+	}
+	memset(buf, MOCK_JMP, len);
+	return (int)len;
+}
+
+static ut64 failing_io_lseek(RzIO *io, RzIODesc *desc, ut64 offset, int whence) {
+	switch (whence) {
+	case RZ_IO_SEEK_SET:
+		failing_io_offset = offset;
+		break;
+	case RZ_IO_SEEK_CUR:
+		failing_io_offset += offset;
+		break;
+	default:
+		failing_io_offset = 0x100 + offset;
+		break;
+	}
+	return failing_io_offset;
+}
+
+static RzIOPlugin failing_io_plugin = {
+	.name = "failing",
+	.uris = "failing://",
+	.check = failing_io_check,
+	.open = failing_io_open,
+	.read = failing_io_read,
+	.lseek = failing_io_lseek
+};
+
+/** Nothing must be lifted from memory which can't be read */
+bool test_il_cache_read_error(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_plugin_add(analysis, &mock_analysis_plugin);
+	mu_assert_true(rz_analysis_use(analysis, "mock"), "use plugin");
+	RzIO *io = rz_io_new();
+	io->va = 1;
+	mu_assert_true(rz_io_plugin_add(io, &failing_io_plugin), "add io plugin");
+	mu_assert_notnull(rz_io_open_at(io, "failing://", RZ_PERM_RX, 0644, 0, NULL), "open");
+	ut8 buf[4];
+	mu_assert_eq(rz_io_nread_at(io, 0, buf, sizeof(buf)), -1, "read fails");
+	RzILCache *cache = rz_il_cache_new(analysis, io, RZ_IL_CACHE_CONFIG_DEFAULT);
+	mu_assert_null(rz_il_cache_lift_il_block(cache, 0), "no block");
+	mu_assert_notnull(rz_il_cache_lift_il_block(cache, 0x10), "readable");
+	rz_il_cache_free(cache);
+	rz_io_free(io);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static char *interrupting_choose_fcn_name(ut64 addr, void *user) {
+	rz_sys_usleep(1000); // lets other threads finish as well
+	rz_interrupt_raise(user);
+	return NULL;
+}
+
+/**
+ * Results that nobody took yet when the driver is interrupted leaked, which is only visible to a leak checker
+ */
+bool test_absint_driver_interrupted(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "arm");
+	rz_analysis_set_bits(analysis, 64);
+	RzIO *io = rz_io_new();
+	io->va = 1;
+	mu_assert_notnull(rz_io_open_at(io, "hex://c0035fd6c0035fd6c0035fd6c0035fd6c0035fd6c0035fd6c0035fd6c0035fd6", RZ_PERM_RX, 0644, 0x10000, NULL), "load code");
+	RzSetU *entry_points = rz_set_u_new();
+	for (ut64 addr = 0x10000; addr < 0x10020; addr += 4) {
+		rz_set_u_add(entry_points, addr);
+	}
+	RzInterrupt *intr = rz_interrupt_new();
+	RzAbsIntDriverConfig config = {
+		.intr = intr,
+		.analysis = analysis,
+		.io = io,
+		.fcn_entry_points = entry_points,
+		.dimens = RZ_ABSINT_RESULT_DIMEN_XREFS,
+		.n_threads = 8,
+		.choose_fcn_name = interrupting_choose_fcn_name,
+		.choose_fcn_name_priv_data = intr
+	};
+	mu_assert_false(rz_absint_driver_run(&config), "interrupted");
+	mu_assert_eq(rz_list_length(rz_analysis_function_list(analysis)), 1, "only the first result is applied");
+	rz_interrupt_free(intr);
+	rz_set_u_free(entry_points);
+	rz_analysis_free(analysis);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool test_absint_comments(void) {
 	TestInterp *interp = interp_new("arm", 64, 0x10000, "hex://" // clang-format off
 		"600880d2"  // 0x00  mov   x0, 0x43
@@ -1293,6 +1619,16 @@ bool all_tests() {
 	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_top);
 	mu_run_test(test_absint_let_ite_top_cond_no_leak_between_arms_const);
 	mu_run_test(test_absint_let_ite_top_cond_same_name_in_arms);
+	mu_run_test(test_absint_branch_arm_break);
+	mu_run_test(test_absint_load_wide);
+	mu_run_test(test_absint_cfg_branch_fallthrough_first);
+	mu_run_test(test_absint_cfg_long_block);
+	mu_run_test(test_absint_apply_block_ownership);
+	mu_run_test(test_il_cache_delay_slots, 0);
+	mu_run_test(test_il_cache_delay_slots, 1);
+	mu_run_test(test_il_cache_delay_slots, 2);
+	mu_run_test(test_il_cache_read_error);
+	mu_run_test(test_absint_driver_interrupted);
 	mu_run_test(test_absint_driver, 1);
 	mu_run_test(test_absint_driver, 8);
 	return tests_passed != tests_run;

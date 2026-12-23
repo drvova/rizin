@@ -306,9 +306,11 @@ static EvalResult load_abstr_data(
 	io_req.big_endian = inst->il_ctx->config->big_endian;
 	RzAbsIntIOReadResult read_res = inst->config.io_read(&io_req, inst->config.cb_user);
 	if (read_res == RZ_ABSINT_IO_READ_RESULT_BREAK) {
+		rz_bv_fini(&out_bv);
 		return EVAL_RESULT_BREAK;
 	}
 	if (read_res != RZ_ABSINT_IO_READ_RESULT_OK) {
+		rz_bv_fini(&out_bv);
 		val_domain(inst)->set_top(out);
 		return EVAL_RESULT_OK;
 	}
@@ -317,6 +319,7 @@ static EvalResult load_abstr_data(
 	char *bytes = rz_bv_as_hex_string(&out_bv, true);
 	RZ_LOG_DEBUG("prototype: READ @ mem:%" PFMT32d " 0x%" PFMT64x " : %s\n", mem_idx, rz_bv_to_ut64(io_req.addr), bytes);
 	free(bytes);
+	rz_bv_fini(&out_bv);
 	return EVAL_RESULT_OK;
 }
 
@@ -842,17 +845,26 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 			RzAbsIntState *true_state = rz_absint_state_clone(ctx->inst, ctx->astate);
 			RzAbsIntState *false_state = ctx->astate;
 			ctx->astate = true_state;
-			EVAL_SUB_OR_RETURN(effect->op.branch.true_eff);
+			EVAL_SUB_OR_RETURN_CLEANUP(effect->op.branch.true_eff, {
+				ctx->astate = false_state;
+				rz_absint_state_free(ctx->inst, true_state);
+			});
 			ctx->astate = false_state;
-			EVAL_SUB_OR_RETURN(effect->op.branch.false_eff);
+			EVAL_SUB_OR_RETURN_CLEANUP(effect->op.branch.false_eff, {
+				rz_absint_state_free(ctx->inst, true_state);
+			});
 			if (true_state->pc_state == false_state->pc_state && true_state->pc == false_state->pc) {
 				// identical target location, simply join the data and continue
 				join_state(ctx->inst, false_state, true_state);
 			} else if (interp_is_collecting_states(ctx)) {
 				// different jump targets, branch rather than resorting to top pc
 				rz_absint_run_push(ctx, true_state, true_state->pc_state == RZ_ABSINT_PC_CONST && true_state->pc == fallthrough_pc);
-				if (true_state->pc_state == RZ_ABSINT_PC_CONST && !rz_vector_contains(&ctx->block->jump_targets, &true_state->pc)) {
-					rz_vector_push(&ctx->block->jump_targets, &true_state->pc);
+				if (true_state->pc_state == RZ_ABSINT_PC_CONST) {
+					if (true_state->pc == rz_absint_block_get_end(ctx->block) + 1) {
+						ctx->block->is_fallthrough = true;
+					} else {
+						interp_block_add_non_fallthrough_target(ctx->block, true_state->pc);
+					}
 				}
 				// false_state is already in ctx->inst->astate and will be continued automatically
 			}
@@ -1288,6 +1300,7 @@ RZ_API bool rz_absint_result_apply_to_analysis(RZ_NONNULL RzAbsIntResult *res, R
 		if (block->is_fallthrough) {
 			bb_add_target(abb, end_excl);
 		}
+		rz_analysis_block_unref(abb);
 	}
 
 	// Hint: Some of the xrefs, specifically code and call ones, could be determined from
