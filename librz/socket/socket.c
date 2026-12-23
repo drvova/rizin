@@ -100,14 +100,63 @@ WSACleanup: closes all network connections
 #define BUFFER_SIZE 4096
 
 /**
+ * Add \p fd to \p set, unless select() can't handle it because it is invalid or
+ * not less than FD_SETSIZE. FD_SET() would write out of bounds then.
+ */
+static bool add_to_fd_set(RzSocketFd fd, fd_set *set) {
+#if !__WINDOWS__
+	if (fd < 0 || fd >= FD_SETSIZE) {
+		errno = EINVAL;
+		return false;
+	}
+#endif
+	FD_SET(fd, set);
+	return true;
+}
+
+/**
+ * Multiply a timeout, or return UT64_MAX, which disables it, if the result is too large.
+ */
+static ut64 scale_timeout(ut64 timeout, ut64 factor) {
+	return timeout > UT64_MAX / factor ? UT64_MAX : timeout * factor;
+}
+
+/**
+ * Like recv(), but also reads from a pipe or a terminal.
+ */
+static int receive_bytes(RzSocketFd fd, void *buf, int len) {
+	int r = recv(fd, (char *)buf, len, 0);
+#if __UNIX__
+	if (r < 0 && errno == ENOTSOCK) {
+		r = read(fd, buf, len);
+	}
+#endif
+	return r;
+}
+
+/**
+ * Like send(), but also writes to a pipe or a terminal.
+ */
+static int send_bytes(RzSocketFd fd, const void *buf, int len) {
+	int r = send(fd, (const char *)buf, len, 0);
+#if __UNIX__
+	if (r < 0 && errno == ENOTSOCK) {
+		r = write(fd, buf, len);
+	}
+#endif
+	return r;
+}
+
+/**
  * Like select() but retries on EINTR and properly waits for only the remaining timeout in such cases.
  *
  * If the return value is -1, then errno can be read to get the errno from the underlying select().
  *
  * \p optional timeout in microseconds, disabled if UT64_MAX is passed
  */
-int select_no_eintr(int nfds, fd_set *readfds, fd_set *writefds, fd_set *errorfds, ut64 timeout_us) {
-	ut64 timeout_abs_us = timeout_us != UT64_MAX ? rz_time_now_mono() + timeout_us : UT64_MAX;
+static int select_no_eintr(int nfds, fd_set *readfds, fd_set *writefds, fd_set *errorfds, ut64 timeout_us) {
+	ut64 start_us = rz_time_now_mono();
+	ut64 timeout_abs_us = timeout_us < UT64_MAX - start_us ? start_us + timeout_us : UT64_MAX;
 	int r;
 	fd_set readfds_tmp;
 	fd_set writefds_tmp;
@@ -166,20 +215,34 @@ RZ_API bool rz_socket_is_connected(RzSocket *s) {
 }
 
 #if __UNIX__
+/**
+ * Store \p file in \p addr. Fails if it is too long, because a truncated path
+ * is the one of another file.
+ */
+static bool set_unix_address(struct sockaddr_un *addr, const char *file) {
+	size_t len = strlen(file);
+	memset(addr, 0, sizeof(*addr));
+	addr->sun_family = AF_UNIX;
+	if (len >= sizeof(addr->sun_path)) {
+		errno = ENAMETOOLONG;
+		return false;
+	}
+	memcpy(addr->sun_path, file, len);
+	return true;
+}
+
 static bool __connect_unix(RzSocket *s, const char *file) {
 	struct sockaddr_un addr;
+	if (!set_unix_address(&addr, file)) {
+		return false;
+	}
 	int sock = socket(PF_UNIX, SOCK_STREAM, 0);
 	if (sock < 0) {
-		free(s);
 		return false;
 	}
 	// TODO: set socket options
-	addr.sun_family = AF_UNIX;
-	strncpy(addr.sun_path, file, sizeof(addr.sun_path) - 1);
-
 	if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
 		close(sock);
-		free(s);
 		return false;
 	}
 	s->fd = sock;
@@ -189,13 +252,14 @@ static bool __connect_unix(RzSocket *s, const char *file) {
 
 static bool __listen_unix(RzSocket *s, const char *file) {
 	struct sockaddr_un unix_name;
+	if (!set_unix_address(&unix_name, file)) {
+		return false;
+	}
 	int sock = socket(PF_UNIX, SOCK_STREAM, 0);
 	if (sock < 0) {
 		return false;
 	}
 	// TODO: set socket options
-	unix_name.sun_family = AF_UNIX;
-	strncpy(unix_name.sun_path, file, sizeof(unix_name.sun_path) - 1);
 
 	/* just to make sure there is no other socket file */
 	unlink(unix_name.sun_path);
@@ -269,10 +333,10 @@ RZ_API bool rz_socket_spawn(RzSocket *s, const char *cmd, unsigned int timeout) 
 #endif
 		if (res != 0) {
 			eprintf("rz_socket_spawn: rz-run failed\n");
-			exit(1);
+			rz_sys_exit(1, true);
 		}
 		eprintf("rz_socket_spawn: %s is dead\n", cmd);
-		exit(0);
+		rz_sys_exit(0, true);
 	}
 	rz_sys_sleep(1);
 	rz_sys_usleep(timeout);
@@ -298,6 +362,14 @@ RZ_API bool rz_socket_spawn(RzSocket *s, const char *cmd, unsigned int timeout) 
 	return true;
 }
 
+/**
+ * \brief Connect \p s, which is in blocking mode afterwards.
+ * \param host Name or address of the host, or the path for RZ_SOCKET_PROTO_UNIX
+ * \param port Number or name of the port, not used for RZ_SOCKET_PROTO_UNIX
+ * \param proto One of the RZ_SOCKET_PROTO_* values
+ * \param timeout Seconds to wait for each address of the host, or 0 to wait without a limit
+ * \return false on failure. The caller has to free \p s in any case.
+ */
 RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, int proto, unsigned int timeout) {
 	rz_return_val_if_fail(s, false);
 #if __WINDOWS__
@@ -355,16 +427,13 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 				s->sa.sin_addr.s_addr = htonl(s->local ? INADDR_LOOPBACK : INADDR_ANY);
 				s->port = rz_socket_port_by_name(port);
 				if (s->port < 1) {
+					rz_socket_close(s);
 					continue;
 				}
 				s->sa.sin_port = htons(s->port);
 				if (bind(s->fd, (struct sockaddr *)&s->sa, sizeof(s->sa)) < 0) {
 					rz_sys_perror("bind");
-#ifdef __WINDOWS__
-					closesocket(s->fd);
-#else
-					close(s->fd);
-#endif
+					rz_socket_close(s);
 					continue;
 				}
 				ret = connect(s->fd, rp->ai_addr, rp->ai_addrlen);
@@ -376,8 +445,9 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 			}
 
 			if (ret == 0) {
+				rz_socket_block_time(s, true, 0, 0);
 				freeaddrinfo(res);
-				return true;
+				goto success;
 			}
 #if __WINDOWS__
 			if (WSAGetLastError() == WSAEWOULDBLOCK) {
@@ -386,8 +456,8 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 #endif
 				fd_set wfds;
 				FD_ZERO(&wfds);
-				FD_SET(s->fd, &wfds);
-				if (select_no_eintr(s->fd + 1, NULL, &wfds, NULL, timeout ? timeout * 1000000 : UT64_MAX) != -1) {
+				ut64 timeout_us = timeout ? scale_timeout(timeout, 1000000) : UT64_MAX;
+				if (add_to_fd_set(s->fd, &wfds) && select_no_eintr(s->fd + 1, NULL, &wfds, NULL, timeout_us) != -1) {
 					if (rz_socket_is_connected(s)) {
 						// reset to blocking since that is the usually expected default for new sockets
 						rz_socket_block_time(s, true, 0, 0);
@@ -449,12 +519,21 @@ success:
 	return true;
 }
 
-/* close the file descriptor associated with the RzSocket s */
+/**
+ * \brief Close the file descriptor of \p s, but keep the connection for copies of it in other processes.
+ * \return 0 on success or if it is closed already
+ */
 RZ_API int rz_socket_close_fd(RzSocket *s) {
-#ifdef _MSC_VER
-	return s->fd != INVALID_SOCKET ? closesocket(s->fd) : false;
+	RzSocketFd fd = s->fd;
+	if (fd == RZ_INVALID_SOCKET) {
+		return 0;
+	}
+	// It must not be closed again by rz_socket_free(), another file may have the same number then.
+	s->fd = RZ_INVALID_SOCKET;
+#if __WINDOWS__
+	return closesocket(fd);
 #else
-	return s->fd != -1 ? close(s->fd) : false;
+	return close(fd);
 #endif
 }
 
@@ -587,11 +666,7 @@ RZ_API bool rz_socket_listen(RzSocket *s, const char *port, const char *certfile
 #endif
 	if (ret < 0) {
 		rz_sys_perror("bind");
-#ifdef _MSC_VER
-		closesocket(s->fd);
-#else
-		close(s->fd);
-#endif
+		rz_socket_close(s);
 		return false;
 	}
 #if __UNIX__
@@ -607,11 +682,7 @@ RZ_API bool rz_socket_listen(RzSocket *s, const char *port, const char *certfile
 #endif
 		if (ret < 0) {
 			rz_sys_perror("listen");
-#ifdef _MSC_VER
-			closesocket(s->fd);
-#else
-			close(s->fd);
-#endif
+			rz_socket_close(s);
 			return false;
 		}
 	}
@@ -691,10 +762,11 @@ RZ_API RzSocket *rz_socket_accept_timeout(RzSocket *s, unsigned int timeout) {
 	fd_set except_fds;
 
 	FD_ZERO(&read_fds);
-	FD_SET(s->fd, &read_fds);
-
 	FD_ZERO(&except_fds);
-	FD_SET(s->fd, &except_fds);
+	if (!add_to_fd_set(s->fd, &read_fds) || !add_to_fd_set(s->fd, &except_fds)) {
+		perror("select");
+		return NULL;
+	}
 
 	struct timeval t = { timeout, 0 };
 
@@ -756,7 +828,9 @@ RZ_API int rz_socket_ready(RzSocket *s, int secs, int usecs) {
 		return -1;
 	}
 	FD_ZERO(&rfds);
-	FD_SET(s->fd, &rfds);
+	if (!add_to_fd_set(s->fd, &rfds)) {
+		return -1;
+	}
 	return select(s->fd + 1, &rfds, NULL, NULL, &tv);
 }
 
@@ -785,6 +859,11 @@ RZ_API char *rz_socket_to_string(RzSocket *s) {
 }
 
 /* Read/Write functions */
+
+/**
+ * \brief Send \p len bytes
+ * \return the number of sent bytes, or -1 on failure, even if some of them were sent
+ */
 RZ_API int rz_socket_write(RzSocket *s, void *buf, int len) {
 	D {
 		eprintf("WRITE ");
@@ -814,14 +893,20 @@ RZ_API int rz_socket_write(RzSocket *s, void *buf, int len) {
 		} else
 #endif
 		{
-			ret = send(s->fd, (char *)buf + delta, b, 0);
+			do {
+				ret = send_bytes(s->fd, (char *)buf + delta, b);
+#if __WINDOWS__
+			} while (false);
+#else
+			} while (ret < 0 && errno == EINTR);
+#endif
 		}
 		// if (ret == 0) return -1;
 		if (ret < 1) {
 			break;
 		}
 		if (ret == len) {
-			return len;
+			return delta + ret;
 		}
 		delta += ret;
 		len -= ret;
@@ -858,7 +943,7 @@ RZ_API int rz_socket_read(RzSocket *s, unsigned char *buf, int len) {
 #endif
 	int r;
 	do {
-		r = recv(s->fd, (char *)buf, len, 0);
+		r = receive_bytes(s->fd, buf, len);
 #if __WINDOWS__
 	} while (false);
 #else
@@ -897,32 +982,37 @@ RZ_API int rz_socket_read_block(RzSocket *s, ut8 *buf, int len) {
 	return ret;
 }
 
+/**
+ * \brief Read a line, which ends with a carriage return or a newline
+ * \param buf Receives the line without its end. It is always terminated, unless \p size is 0.
+ * \param size Size of \p buf. The rest of a longer line can be read by the next call.
+ * \return the length of the line, or -1 if there is no more data or on failure, which also closes \p s
+ */
 RZ_API int rz_socket_gets(RzSocket *s, char *buf, int size) {
 	int i = 0;
 	int ret = 0;
 
+	if (size > 0) {
+		buf[0] = '\0';
+	}
 	if (s->fd == RZ_INVALID_SOCKET) {
 		return -1;
 	}
-	while (i < size) {
-		ret = rz_socket_read(s, (ut8 *)buf + i, 1);
-		if (ret == 0) {
-			if (i > 0) {
-				return i;
+	while (i < size - 1) {
+		char c;
+		ret = rz_socket_read(s, (ut8 *)&c, 1);
+		if (ret < 1) {
+			if (ret < 0) {
+				rz_socket_close(s);
 			}
-			return -1;
-		}
-		if (ret < 0) {
-			rz_socket_close(s);
 			return i == 0 ? -1 : i;
 		}
-		if (buf[i] == '\r' || buf[i] == '\n') {
-			buf[i] = 0;
+		if (c == '\r' || c == '\n') {
 			break;
 		}
-		i += ret;
+		buf[i++] = c;
+		buf[i] = '\0';
 	}
-	buf[i] = '\0';
 	return i;
 }
 
@@ -1077,18 +1167,19 @@ RZ_API RzStopPipeSelectResult rz_stop_pipe_select_single(RzStopPipe *stop_pipe, 
 	fd_set rfds;
 	FD_ZERO(&rfds);
 	int stop_fd = stop_pipe->fds[0];
-	FD_SET(stop_fd, &rfds);
 	int nfds = stop_fd;
 
 	fd_set wfds;
 	FD_ZERO(&wfds);
-	FD_SET(sock->fd, sock_write ? &wfds : &rfds);
+	if (!add_to_fd_set(stop_fd, &rfds) || !add_to_fd_set(sock->fd, sock_write ? &wfds : &rfds)) {
+		return RZ_STOP_PIPE_ERROR;
+	}
 	if (sock->fd > nfds) {
 		nfds = sock->fd;
 	}
 	nfds++;
 
-	int r = select_no_eintr(nfds, &rfds, sock_write ? &wfds : NULL, NULL, timeout_ms != UT64_MAX ? timeout_ms * 1000 : UT64_MAX);
+	int r = select_no_eintr(nfds, &rfds, sock_write ? &wfds : NULL, NULL, scale_timeout(timeout_ms, 1000));
 	if (r < 0) {
 		return RZ_STOP_PIPE_ERROR;
 	}

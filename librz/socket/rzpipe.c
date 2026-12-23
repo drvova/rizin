@@ -20,6 +20,7 @@ Usage Example:
 #include <rz_util.h>
 #include <rz_lib.h>
 #include <rz_socket.h>
+#include <errno.h>
 
 #define RZP_PID(x)    (((RzPipe *)(x)->data)->pid)
 #define RZP_INPUT(x)  (((RzPipe *)(x)->data)->input[0])
@@ -30,6 +31,30 @@ static void env(const char *s, int f) {
 	char *a = rz_str_newf("%d", f);
 	rz_sys_setenv(s, a);
 	free(a);
+}
+
+/** Like read(), but retries if it was interrupted by a signal */
+static ssize_t read_no_eintr(int fd, void *buf, size_t len) {
+	ssize_t r;
+	do {
+		r = read(fd, buf, len);
+	} while (r < 0 && errno == EINTR);
+	return r;
+}
+
+static bool write_all(int fd, const char *buf, size_t len) {
+	while (len > 0) {
+		ssize_t r = write(fd, buf, len);
+		if (r < 0 && errno == EINTR) {
+			continue;
+		}
+		if (r < 1) {
+			return false;
+		}
+		buf += r;
+		len -= r;
+	}
+	return true;
 }
 #endif
 
@@ -51,7 +76,7 @@ RZ_API int rzpipe_write(RzPipe *rzpipe, const char *str) {
 	WriteFile(rzpipe->pipe, cmd, len, &dwWritten, NULL);
 	ret = (dwWritten == len);
 #else
-	ret = (write(rzpipe->input[1], cmd, len) == len);
+	ret = write_all(rzpipe->input[1], cmd, len);
 #endif
 	free(cmd);
 	return ret;
@@ -85,7 +110,7 @@ RZ_API char *rzpipe_read(RzPipe *rzpipe) {
 	char *newbuf;
 	int i, rv;
 	for (i = 0; i < bufsz; i++) {
-		rv = read(rzpipe->output[0], buf + i, 1);
+		rv = read_no_eintr(rzpipe->output[0], buf + i, 1);
 		if (i + 2 >= bufsz) {
 			bufsz += 4096;
 			newbuf = realloc(buf, bufsz);
@@ -125,6 +150,13 @@ RZ_API int rzpipe_close(RzPipe *rzpipe) {
 		rzpipe->pipe = NULL;
 	}
 #else
+	// Both ends are the same file if it was opened by the parent process
+	if (rzpipe->input[1] == rzpipe->input[0]) {
+		rzpipe->input[1] = -1;
+	}
+	if (rzpipe->output[1] == rzpipe->output[0]) {
+		rzpipe->output[1] = -1;
+	}
 	if (rzpipe->input[0] != -1) {
 		rz_sys_pipe_close(rzpipe->input[0]);
 		rzpipe->input[0] = -1;
@@ -143,7 +175,8 @@ RZ_API int rzpipe_close(RzPipe *rzpipe) {
 	}
 	if (rzpipe->child != -1) {
 		kill(rzpipe->child, SIGTERM);
-		waitpid(rzpipe->child, NULL, 0);
+		while (waitpid(rzpipe->child, NULL, 0) < 0 && errno == EINTR) {
+		}
 		rzpipe->child = -1;
 	}
 #endif
@@ -216,6 +249,10 @@ RZ_API RzPipe *rzpipe_open_corebind(RzCoreBind *coreb) {
 
 RZ_API RzPipe *rzpipe_open_dl(const char *libr_path) {
 	void *librz = rz_sys_dlopen(libr_path);
+	if (!librz) {
+		// A lookup without a library searches the program itself
+		return NULL;
+	}
 	void *(*rnew)() = rz_sys_dlsym(librz, "rz_core_new");
 	char *(*rcmd)(void *c, const char *cmd) = rz_sys_dlsym(librz, "rz_core_cmd_str");
 
@@ -229,6 +266,7 @@ RZ_API RzPipe *rzpipe_open_dl(const char *libr_path) {
 		return rzpipe;
 	}
 	eprintf("Cannot resolve rz_core_cmd, rz_core_cmd_str, rz_core_free\n");
+	rz_sys_dlclose(librz);
 	return NULL;
 }
 
@@ -268,7 +306,7 @@ RZ_API RzPipe *rzpipe_open(const char *cmd) {
 	if (rzp->child) {
 		signed char ch = -1;
 		// eprintf ("[+] rzpipeipe child is %d\n", rzpipe->child);
-		if (read(rzp->output[0], &ch, 1) != 1) {
+		if (read_no_eintr(rzp->output[0], &ch, 1) != 1) {
 			eprintf("Failed to read 1 byte\n");
 			rzpipe_close(rzp);
 			return NULL;
@@ -306,15 +344,23 @@ RZ_API RzPipe *rzpipe_open(const char *cmd) {
 		}
 		rzp->child = -1;
 		rzpipe_close(rzp);
-		exit(rc);
+		// Don't run the handlers of the parent and don't write its buffered output again
+		rz_sys_exit(rc, true);
 		return NULL;
 	}
 #endif
 	return rzp;
 }
 
+/**
+ * \brief Run the command \p str in the core of \p rzp or in the process at the other end of its pipe
+ * \return the output, which the caller has to free, or NULL on failure
+ */
 RZ_API char *rzpipe_cmd(RzPipe *rzp, const char *str) {
 	rz_return_val_if_fail(rzp && str, NULL);
+	if (rzp->coreb.core && rzp->coreb.cmdstr) {
+		return rzp->coreb.cmdstr(rzp->coreb.core, str);
+	}
 	if (!*str || !rzpipe_write(rzp, str)) {
 		perror("rzpipe_write");
 		return NULL;
@@ -328,7 +374,7 @@ RZ_API char *rzpipe_cmdf(RzPipe *rzp, const char *fmt, ...) {
 	va_list ap, ap2;
 	va_start(ap, fmt);
 	va_start(ap2, fmt);
-	ret = vsnprintf(string, sizeof(string) - 1, fmt, ap);
+	ret = vsnprintf(string, sizeof(string), fmt, ap);
 	if (ret < 1 || ret >= sizeof(string)) {
 		p = malloc(ret + 2);
 		if (!p) {
