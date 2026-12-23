@@ -253,7 +253,7 @@ RZ_API int rz_crypto_append(RZ_NONNULL RzCrypto *cry, RZ_NONNULL const ut8 *buf,
 		return 0;
 	}
 	const st64 needed = (st64)cry->output_len + len;
-	if (needed > cry->output_size) {
+	if (!cry->output || needed > cry->output_size) {
 		const st64 size = RZ_MIN((st64)cry->output_size + RZ_CRYPTO_OUTPUT_SIZE + len, ST32_MAX);
 		ut8 *output = needed <= ST32_MAX ? realloc(cry->output, size) : NULL;
 		if (!output) {

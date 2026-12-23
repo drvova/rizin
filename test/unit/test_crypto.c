@@ -289,6 +289,8 @@ static bool test_append_limits(void) {
 	mu_assert_null(rz_crypto_get_output(cry, NULL), "output stays incomplete");
 
 	rz_crypto_reset(cry);
+	mu_assert_eq(rz_crypto_append(cry, (const ut8 *)"", 0), 0, "append nothing after reset");
+	mu_assert_notnull(rz_crypto_get_output(cry, &out_len), "empty output after reset");
 	mu_assert_eq(rz_crypto_append(cry, (const ut8 *)"abc", 3), 3, "append after reset");
 	mu_assert_memeq(rz_crypto_get_output(cry, &out_len), (const ut8 *)"abc", 3, "output after reset");
 	rz_crypto_free(cry);
