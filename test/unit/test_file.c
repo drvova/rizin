@@ -549,9 +549,31 @@ static bool test_rz_file_copy_same(void) {
 	mu_assert_false(rz_file_move(a, a), "move to itself");
 	mu_assert_false(rz_file_deflate(a, a), "deflate to itself");
 	mu_assert_false(rz_file_inflate(a, a), "inflate to itself");
+	mu_assert_false(rz_file_move(b, a), "move a link to its target");
 	mu_assert_streq_free(rz_file_slurp(a, NULL), "content", "content is unchanged");
 	mu_assert_true(remove_file(b), "remove link");
 	mu_assert_true(remove_file(a), "remove file");
+	mu_end;
+}
+
+static bool test_rz_file_move_link(void) {
+	for (size_t i = 0; i < 2; i++) {
+		char *a = create_file("content");
+		char *b = rz_str_newf("%s.link", a);
+		mu_assert_eq(i ? link(a, b) : symlink(a, b), 0, "create link");
+		mu_assert_true(rz_file_move(a, b), "replace a link to the file");
+		mu_assert_false(rz_file_exists(a), "source is removed");
+		mu_assert_streq_free(rz_file_slurp(b, NULL), "content", "content is moved");
+		mu_assert_eq(link(b, a), 0, "create hard link");
+		char *dir = rz_file_dirname(a);
+		char *other = rz_str_newf("%s/./%s", dir, rz_file_basename(a));
+		mu_assert_false(rz_file_move(a, other), "move to another path of the same link");
+		mu_assert_true(rz_file_exists(a), "file is unchanged");
+		free(other);
+		free(dir);
+		mu_assert_true(remove_file(a), "remove hard link");
+		mu_assert_true(remove_file(b), "remove file");
+	}
 	mu_end;
 }
 #endif
@@ -642,6 +664,7 @@ int all_tests() {
 	mu_run_test(test_rz_file_chmod);
 	mu_run_test(test_rz_file_globsearch_tilde);
 	mu_run_test(test_rz_file_copy_same);
+	mu_run_test(test_rz_file_move_link);
 #endif
 #if __linux__
 	mu_run_test(test_rz_file_copy_proc);

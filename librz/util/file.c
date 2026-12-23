@@ -1237,6 +1237,32 @@ static bool is_same_file(const char *a, const char *b) {
 #endif
 }
 
+/// Check if the content of \p src would be lost by removing \p dst before it is moved there.
+static bool is_lost_without(const char *src, const char *dst) {
+	if (!is_same_file(src, dst)) {
+		return false;
+	}
+#if __UNIX__
+	struct stat src_stat, dst_stat;
+	if (lstat(src, &src_stat) || lstat(dst, &dst_stat)) {
+		return true;
+	}
+	if (S_ISLNK(dst_stat.st_mode)) {
+		// src may be a link to the link dst
+		return S_ISLNK(src_stat.st_mode);
+	}
+	if (dst_stat.st_nlink > 1) {
+		char *src_real = rz_path_realpath(src);
+		char *dst_real = rz_path_realpath(dst);
+		bool is_other_hard_link = src_real && dst_real && strcmp(src_real, dst_real);
+		free(src_real);
+		free(dst_real);
+		return !is_other_hard_link;
+	}
+#endif
+	return true;
+}
+
 #if !HAVE_COPYFILE && !__WINDOWS__
 static bool copy_fd(int srcfd, int dstfd) {
 #if HAVE_COPY_FILE_RANGE
@@ -1316,6 +1342,9 @@ RZ_API bool rz_file_copy(RZ_NONNULL const char *src, RZ_NONNULL const char *dst)
 /**
  * \brief      Moves a file from a source path to a destination by copying the contents and later removing the source.
  *
+ * The destination can be a link to the source. It fails if the content would be lost, because both paths
+ * are the same or the source is a symbolic link to the destination, or if both are symbolic links to one file.
+ *
  * \param[in]  src   The source path
  * \param[in]  dst   The destination ath
  *
@@ -1329,7 +1358,7 @@ RZ_API bool rz_file_move(RZ_NONNULL const char *src, RZ_NONNULL const char *dst)
 		return false;
 	}
 
-	if (is_same_file(src, dst)) {
+	if (is_lost_without(src, dst)) {
 		RZ_LOG_ERROR("rz_file_move: '%s' and '%s' are the same file\n", src, dst);
 		return false;
 	}
