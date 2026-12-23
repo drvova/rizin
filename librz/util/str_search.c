@@ -317,13 +317,13 @@ static RzDetectedString *process_one_string(const ut8 *buf, const ut64 from, ut6
 
 		switch (str_type) {
 		case RZ_STRING_ENC_UTF32LE:
-			char_bytes = rz_utf32le_decode(buf + needle - from, to - needle, &ucp, false);
+			char_bytes = rz_utf32_decode(buf + needle - from, to - needle, &ucp, false, false);
 			break;
 		case RZ_STRING_ENC_UTF16LE:
 			char_bytes = rz_utf16le_decode(buf + needle - from, to - needle, &ucp, false);
 			break;
 		case RZ_STRING_ENC_UTF32BE:
-			char_bytes = rz_utf32be_decode(buf + needle - from, to - needle, &ucp, false);
+			char_bytes = rz_utf32_decode(buf + needle - from, to - needle, &ucp, false, true);
 			break;
 		case RZ_STRING_ENC_UTF16BE:
 			char_bytes = rz_utf16be_decode(buf + needle - from, to - needle, &ucp, false);

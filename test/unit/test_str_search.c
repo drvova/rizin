@@ -915,6 +915,22 @@ bool test_rz_scan_strings_byte_mem_map(void) {
 	mu_end;
 }
 
+/**
+ * \brief Only the string is read, so the buffer does not have to be as big as claimed.
+ */
+bool test_rz_scan_strings_huge_buffer(void) {
+	const ut64 size = (ut64)INT32_MAX + 1;
+	if (size > SIZE_MAX / 2) {
+		mu_ignore;
+	}
+	static const ut8 str[] = "H\0\0\0e\0\0\0l\0\0\0l\0\0\0o\0\0\0\0\0\0\0";
+	RzDetectedString *s = NULL;
+	mu_assert_true(rz_scan_strings_single_at_start_raw(str, size, &g_opt, RZ_STRING_ENC_UTF32LE, &s), "string at start");
+	mu_assert_streq(s->string, "Hello", "string at start");
+	rz_detected_string_free(s);
+	mu_end;
+}
+
 // The Odin version relies on this layout, see librz/util/odin/str_search.odin.
 bool test_rz_str_search_layout(void) {
 	mu_assert_eq(rz_offsetof(RzDetectedString, string), 0, "string");
@@ -966,6 +982,7 @@ bool all_tests() {
 	mu_run_test(test_rz_scan_strings_min_str_length_zero);
 	mu_run_test(test_rz_scan_strings_single_raw_not_found);
 	mu_run_test(test_rz_scan_strings_byte_mem_map);
+	mu_run_test(test_rz_scan_strings_huge_buffer);
 	mu_run_test(test_rz_str_search_layout);
 
 	return tests_passed != tests_run;
