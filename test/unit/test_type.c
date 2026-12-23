@@ -2025,6 +2025,59 @@ bool test_offset_by_path_array(void) {
 	mu_end;
 }
 
+static RzTypeDB *typedb_from_sdb_str(const char *str) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_set_bits(typedb, 64);
+	rz_type_db_load_sdb_str(typedb, "int=type\ntype.int=d\ntype.int.size=32\n");
+	rz_type_db_load_sdb_str(typedb, str);
+	return typedb;
+}
+
+bool test_offset_by_path_elements(void) {
+	RzTypeDB *typedb = typedb_from_sdb_str(
+		"in_ner=struct\nstruct.in_ner=x_,y\nstruct.in_ner.x_=int,0,0\nstruct.in_ner.y=int,4,0\n"
+		"s=struct\nstruct.s=ptrs,inners,grid,unknown,tail\n"
+		"struct.s.ptrs=int *[4],8,0\n"
+		"struct.s.inners=struct in_ner [3],40,0\n"
+		"struct.s.grid=int [2][3],64,0\n"
+		"struct.s.unknown=nosuch [2],88,0\n"
+		"struct.s.tail=int [0],88,0\n");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "in_ner.x_"), 0, "underscore");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.ptrs[2]"), (8 + 2 * 8) * 8, "pointers");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.inners[2].y"), (40 + 2 * 8 + 4) * 8, "structs");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.grid[1][2]"), (64 + (3 + 2) * 4) * 8, "two dimensions");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.grid[1]"), -1, "missing dimension");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.unknown[1]"), -1, "unknown element type");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.tail[3]"), (88 + 3 * 4) * 8, "zero-length array");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "nosuch.a"), -1, "unknown type");
+	rz_type_db_free(typedb);
+
+	// The identifier says struct, but the type is an enum
+	typedb = typedb_from_sdb_str("s=struct\nstruct.s=m\nstruct.s.m=struct foo,0,0\n");
+	rz_type_db_load_sdb_str(typedb, "foo=enum\nenum.foo=A\nenum.foo.A=0x41414141\n");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.m.A"), -1, "enum used as struct");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_path_by_offset_loop(void) {
+	RzTypeDB *typedb = typedb_from_sdb_str(
+		"A=struct\nstruct.A=x,n\nstruct.A.x=struct A,0,0\nstruct.A.n=int,0,0\n"
+		"U=union\nunion.U=u,v\nunion.U.u=T,0,0\nunion.U.v=int,0,0\n"
+		"T=typedef\ntypedef.T=union U\n");
+	RzList *paths = rz_base_type_path_by_offset(typedb, rz_type_db_get_struct(typedb, "A"), 0, INT_MAX);
+	mu_assert_notnull(paths, "struct in itself");
+	mu_assert_eq(rz_list_length(paths), 1, "paths");
+	mu_assert_streq(((RzTypePath *)rz_list_first_val(paths))->path, ".x", "path");
+	rz_list_free(paths);
+	paths = rz_base_type_path_by_offset(typedb, rz_type_db_get_union(typedb, "U"), 0, INT_MAX);
+	mu_assert_notnull(paths, "union in itself");
+	mu_assert_eq(rz_list_length(paths), 2, "paths");
+	rz_list_free(paths);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 bool test_callable_unspecified_parameters(void) {
 	RzTypeDB *typedb = rz_type_db_new();
 	const char *types_dir = TEST_BUILD_TYPES_DIR;
@@ -3096,6 +3149,8 @@ int all_tests() {
 	mu_run_test(test_path_by_offset_typedef);
 	mu_run_test(test_offset_by_path_struct);
 	mu_run_test(test_offset_by_path_array);
+	mu_run_test(test_offset_by_path_elements);
+	mu_run_test(test_path_by_offset_loop);
 	mu_run_test(test_callable_unspecified_parameters);
 	mu_run_test(test_callable_as_string_with_suffix);
 	return tests_passed != tests_run;

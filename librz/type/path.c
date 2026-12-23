@@ -37,6 +37,46 @@ RZ_API void rz_type_path_free(RZ_NULLABLE RzTypePath *tpath) {
 	free(tpath);
 }
 
+static bool is_identifier_char(char c) {
+	return isalnum((ut8)c) || c == '_';
+}
+
+/**
+ * \brief Calculates the size in bits of one element of an array
+ *
+ * \param type Type of the element, which can be an array itself
+ * \return false if the type is unknown or its size is too large
+ */
+static bool array_element_bitsize(RZ_NONNULL const RzTypeDB *typedb, RZ_NONNULL RzType *type, RZ_NONNULL RZ_OUT st64 *size) {
+	st64 count = 1;
+	for (; type->kind == RZ_TYPE_KIND_ARRAY; type = type->array.type) {
+		if (type->array.count > ST64_MAX || ST64_MUL_OVFCHK(count, (st64)type->array.count)) {
+			RZ_LOG_ERROR("Too many array subscriptions\n");
+			return false;
+		}
+		count *= type->array.count;
+	}
+	ut64 bits = 0;
+	if (type->kind == RZ_TYPE_KIND_IDENTIFIER) {
+		RzBaseType *btype = rz_type_get_base_type(typedb, type);
+		if (!btype) {
+			RZ_LOG_ERROR("Could not find the type of the array elements\n");
+			return false;
+		}
+		// Known sizes include the padding
+		bits = btype->size;
+	}
+	if (!bits) {
+		bits = rz_type_db_get_bitsize(typedb, type);
+	}
+	if (bits > ST64_MAX || ST64_MUL_OVFCHK(count, (st64)bits)) {
+		RZ_LOG_ERROR("The size of the array elements is too large\n");
+		return false;
+	}
+	*size = count * (st64)bits;
+	return true;
+}
+
 /**
  * \brief Parses the array subscription 'arr[3]'
  * \param typedb
@@ -49,26 +89,14 @@ RZ_API void rz_type_path_free(RZ_NULLABLE RzTypePath *tpath) {
 static RZ_BORROW RzType *path_walker_parse_bracket(const RzTypeDB *typedb, RZ_BORROW RZ_NONNULL RzType *arr_type, RZ_NONNULL const char *path, RZ_NONNULL RZ_INOUT size_t *i, RZ_OUT st64 *offset) {
 	rz_return_val_if_fail(typedb && path, (*offset = -1, NULL));
 
-	size_t nd = 0;
 	RzType *typd = arr_type;
-	st64 cur_dim_off = 1; // product of all dimension sizes
 	while (typd->kind == RZ_TYPE_KIND_ARRAY) {
-		++nd;
-
-		if (!ST64_MUL_OVFCHK(cur_dim_off, typd->array.count)) { // check for overflow
-			cur_dim_off *= typd->array.count;
-		} else {
-			RZ_LOG_ERROR("Too many array subscriptions\n");
+		st64 element_bits;
+		if (!array_element_bitsize(typedb, typd->array.type, &element_bits)) {
 			*offset = -1;
 			return NULL;
 		}
 
-		typd = typd->array.type;
-	}
-	cur_dim_off *= rz_type_get_base_type(typedb, typd)->size; // elem size in bits
-
-	typd = arr_type;
-	for (size_t id = 0; id < nd; ++id) {
 		if (path[*i] != '[') {
 			RZ_LOG_ERROR("Expected '[' got '%c'\n", path[*i]);
 			*offset = -1;
@@ -77,7 +105,7 @@ static RZ_BORROW RzType *path_walker_parse_bracket(const RzTypeDB *typedb, RZ_BO
 
 		++*i; // skip '['
 		size_t tok_beg = *i;
-		for (; isdigit(path[*i]); ++*i)
+		for (; isdigit((ut8)path[*i]); ++*i)
 			;
 
 		if (path[*i] != ']') {
@@ -90,8 +118,7 @@ static RZ_BORROW RzType *path_walker_parse_bracket(const RzTypeDB *typedb, RZ_BO
 		size_t idx = rz_num_math(NULL, idx_str);
 		free(idx_str);
 
-		cur_dim_off /= typd->array.count;
-		*offset += cur_dim_off * idx;
+		*offset += element_bits * idx;
 		typd = typd->array.type;
 
 		// DONT check for "idx < array size"
@@ -118,7 +145,7 @@ static RZ_BORROW RzType *path_walker_parse_dot(RZ_NONNULL const RzTypeDB *typedb
 
 	++*i; // skip '.'
 	size_t tok_beg = *i;
-	for (; isalnum(path[*i]); ++*i)
+	for (; is_identifier_char(path[*i]); ++*i)
 		;
 
 	char *tok = rz_str_ndup(&path[tok_beg], *i - tok_beg);
@@ -126,6 +153,13 @@ static RZ_BORROW RzType *path_walker_parse_dot(RZ_NONNULL const RzTypeDB *typedb
 	RzBaseType *parent_btype = rz_type_get_base_type(typedb, parent);
 	if (!parent_btype) {
 		RZ_LOG_ERROR("Could not found btype for parent '%s'\n", parent->identifier.name);
+		*offset = -1;
+		free(tok);
+		return NULL;
+	}
+	// The kind of the identifier comes from the C expression and can differ from the stored type
+	if (parent_btype->kind != RZ_BASE_TYPE_KIND_STRUCT && parent_btype->kind != RZ_BASE_TYPE_KIND_UNION) {
+		RZ_LOG_ERROR("'%s' is not a struct or union\n", parent_btype->name);
 		*offset = -1;
 		free(tok);
 		return NULL;
@@ -179,7 +213,7 @@ static st64 path_walker(RZ_NONNULL const RzTypeDB *typedb, RZ_NONNULL const char
 	rz_return_val_if_fail(typedb && path, -1);
 
 	size_t i;
-	for (i = 0; isalnum(path[i]); ++i)
+	for (i = 0; is_identifier_char(path[i]); ++i)
 		;
 
 	if (path[i] != '.') {
@@ -189,6 +223,11 @@ static st64 path_walker(RZ_NONNULL const RzTypeDB *typedb, RZ_NONNULL const char
 
 	char *parent_name = rz_str_ndup(path, i);
 	RzType *struct_type = rz_type_identifier_of_base_type_str(typedb, parent_name);
+	if (!struct_type) {
+		RZ_LOG_ERROR("Could not find the type '%s'\n", parent_name);
+		free(parent_name);
+		return -1;
+	}
 	free(parent_name);
 
 	st64 offset = 0;
@@ -238,13 +277,33 @@ RZ_API st64 rz_type_offset_by_path(const RzTypeDB *typedb, RZ_NONNULL const char
 	return path_walker(typedb, path);
 }
 
-static void collect_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath *>*/ *list, const RzType *type, char *prefix, ut64 offset, unsigned int depth);
+/**
+ * \brief Types which contain the current one, innermost first
+ *
+ * Type libraries and projects can have a type that contains itself.
+ */
+typedef struct base_type_chain_t {
+	const RzBaseType *type;
+	const struct base_type_chain_t *outer;
+} BaseTypeChain;
 
-static void collect_base_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath *>*/ *list, const RzBaseType *btype, char *prefix, ut64 offset, unsigned int depth) {
+static bool base_type_chain_contains(RZ_NULLABLE const BaseTypeChain *chain, const RzBaseType *type) {
+	for (; chain; chain = chain->outer) {
+		if (chain->type == type) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void collect_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath *>*/ *list, const RzType *type, char *prefix, ut64 offset, unsigned int depth, RZ_NULLABLE const BaseTypeChain *outer);
+
+static void collect_base_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath *>*/ *list, const RzBaseType *btype, char *prefix, ut64 offset, unsigned int depth, RZ_NULLABLE const BaseTypeChain *outer) {
 	rz_return_if_fail(typedb && list && btype && prefix);
-	if (!depth) {
+	if (!depth || base_type_chain_contains(outer, btype)) {
 		return;
 	}
+	const BaseTypeChain chain = { btype, outer };
 	switch (btype->kind) {
 	case RZ_BASE_TYPE_KIND_STRUCT: {
 		RzTypeStructMember *memb;
@@ -259,7 +318,7 @@ static void collect_base_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath
 			ut64 bytesz = rz_type_db_get_bitsize(typedb, memb->type) / 8;
 			if (memb_offset + bytesz > offset) {
 				char *newpath = rz_str_newf("%s.%s", prefix, memb->name);
-				collect_type_paths(typedb, list, memb->type, newpath, offset - memb_offset, depth - 1);
+				collect_type_paths(typedb, list, memb->type, newpath, offset - memb_offset, depth - 1, &chain);
 				free(newpath);
 				break;
 			}
@@ -277,7 +336,7 @@ static void collect_base_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath
 					rz_list_append(list, tpath);
 				}
 			}
-			collect_type_paths(typedb, list, memb->type, newpath, offset, depth - 1);
+			collect_type_paths(typedb, list, memb->type, newpath, offset, depth - 1, &chain);
 			if (offset != 0) {
 				free(newpath);
 			}
@@ -289,7 +348,7 @@ static void collect_base_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath
 		if (!ttype) {
 			return;
 		}
-		collect_type_paths(typedb, list, ttype, prefix, offset, depth); // depth not decreased because this is not a visible step in the path
+		collect_type_paths(typedb, list, ttype, prefix, offset, depth, &chain); // depth not decreased because this is not a visible step in the path
 		break;
 	}
 	default:
@@ -297,7 +356,7 @@ static void collect_base_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath
 	}
 }
 
-static void collect_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath *>*/ *list, const RzType *type, char *prefix, ut64 offset, unsigned int depth) {
+static void collect_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath *>*/ *list, const RzType *type, char *prefix, ut64 offset, unsigned int depth, RZ_NULLABLE const BaseTypeChain *outer) {
 	rz_return_if_fail(typedb && list && type && prefix);
 	if (!depth) {
 		return;
@@ -309,7 +368,7 @@ static void collect_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath *>*/
 		if (!btype) {
 			return;
 		}
-		collect_base_type_paths(typedb, list, btype, prefix, offset, depth); // depth not decreased because this is not a visible step in the path
+		collect_base_type_paths(typedb, list, btype, prefix, offset, depth, outer); // depth not decreased because this is not a visible step in the path
 		break;
 	}
 	case RZ_TYPE_KIND_ARRAY: {
@@ -330,7 +389,7 @@ static void collect_type_paths(const RzTypeDB *typedb, RzList /*<RzTypePath *>*/
 				rz_list_append(list, tpath);
 			}
 		}
-		collect_type_paths(typedb, list, type->array.type, newpath, idx_offset, depth - 1);
+		collect_type_paths(typedb, list, type->array.type, newpath, idx_offset, depth - 1, outer);
 		if (idx_offset != 0) {
 			free(newpath);
 		}
@@ -354,7 +413,7 @@ RZ_API RZ_OWN RzList /*<RzTypePath *>*/ *rz_base_type_path_by_offset(const RzTyp
 	if (!list) {
 		return NULL;
 	}
-	collect_base_type_paths(typedb, list, btype, "", offset, max_depth);
+	collect_base_type_paths(typedb, list, btype, "", offset, max_depth, NULL);
 	return list;
 }
 
@@ -371,7 +430,7 @@ RZ_API RZ_OWN RzList /*<RzTypePath *>*/ *rz_type_path_by_offset(const RzTypeDB *
 	if (!list) {
 		return NULL;
 	}
-	collect_type_paths(typedb, list, type, "", offset, max_depth);
+	collect_type_paths(typedb, list, type, "", offset, max_depth, NULL);
 	return list;
 }
 
@@ -389,7 +448,7 @@ RZ_API RZ_OWN RzList /*<RzTypePath *>*/ *rz_type_db_get_by_offset(const RzTypeDB
 	RzBaseType *t;
 	rz_list_foreach (types, iter, t) {
 		if (t->kind == RZ_BASE_TYPE_KIND_STRUCT || t->kind == RZ_BASE_TYPE_KIND_UNION) {
-			collect_base_type_paths(typedb, result, t, t->name, offset, 1);
+			collect_base_type_paths(typedb, result, t, t->name, offset, 1, NULL);
 		}
 	}
 	rz_list_free(types);
