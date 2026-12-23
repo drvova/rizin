@@ -35,6 +35,9 @@ Hash_Plugin :: struct {
 	small_block:  proc "c" (data: [^]u8, size: u64, digest: ^[^]u8, digest_size: ^u32) -> c.bool,
 }
 
+#assert(offset_of(Hash_Plugin, support_hmac) == 4 * size_of(rawptr))
+#assert(offset_of(Hash_Plugin, context_new) == 5 * size_of(rawptr))
+#assert(offset_of(Hash_Plugin, small_block) == 12 * size_of(rawptr))
 #assert(size_of(Hash_Plugin) == 13 * size_of(rawptr))
 
 // Mirrors RzHash.
@@ -43,6 +46,8 @@ Hash :: struct {
 	plugins: ^util.HtSP,
 }
 
+#assert(size_of(Hash) == size_of(rawptr))
+
 // Mirrors RzHashCfg.
 Hash_Cfg :: struct {
 	configurations: ^util.List,
@@ -50,4 +55,6 @@ Hash_Cfg :: struct {
 	hash:           ^Hash,
 }
 
+#assert(offset_of(Hash_Cfg, status) == size_of(rawptr))
+#assert(offset_of(Hash_Cfg, hash) == 2 * size_of(rawptr))
 #assert(size_of(Hash_Cfg) == 3 * size_of(rawptr))
