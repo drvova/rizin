@@ -22,9 +22,11 @@ Big_Decimal :: struct {
 #assert(size_of(Big_Decimal) == 2 * size_of(rawptr))
 
 // Mirrors RZ_BIG_DECIMAL_DEFAULT_PREC.
+@(private = "file")
 DEFAULT_PRECISION :: 34
 
 // Larger scales are rejected.
+@(private = "file")
 MAX_SCALE :: i64(max(i32))
 
 // Returns nil if the scale is out of range or the allocation fails.
@@ -65,7 +67,7 @@ scale_up :: proc "contextless" (big: ^Num_Big, exponent: i64) {
 // The exponent must be less than the width in bits.
 @(private = "file")
 power_of_ten :: proc "contextless" (exponent: i64) -> Num_Big {
-	power := big_from_u64(1)
+	power := big_from_magnitude(1)
 	count := 1
 	rest := exponent
 	for rest >= BIG_CHUNK_DIGITS {
@@ -92,7 +94,7 @@ round_and_drop :: proc "contextless" (big: ^Num_Big, count: i64) {
 	quotient, remainder := big_divide(big, &divisor)
 	// The sum of the magnitude and a half may not fit.
 	if big_compare_magnitudes(&remainder, &half) >= 0 {
-		one := big_from_u64(1)
+		one := big_from_magnitude(1)
 		big_add(&quotient, &quotient, &one)
 	}
 	big^ = quotient

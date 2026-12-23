@@ -34,7 +34,7 @@ Num_Big :: struct {
 BIG_CHUNK :: 1_000_000_000
 BIG_CHUNK_DIGITS :: 9
 
-big_from_u64 :: proc "contextless" (magnitude: u64) -> (result: Num_Big) {
+big_from_magnitude :: proc "contextless" (magnitude: u64) -> (result: Num_Big) {
 	result.words[0] = u32(magnitude)
 	result.words[1] = u32(magnitude >> BIG_WORD_BITS)
 	result.sign = 1
@@ -469,7 +469,7 @@ rz_big_from_int :: proc "c" (big: ^Num_Big, value: i64) {
 		return
 	}
 	// The negation of the unsigned value also works for the smallest integer.
-	big^ = big_from_u64(-u64(value) if value < 0 else u64(value))
+	big^ = big_from_magnitude(-u64(value) if value < 0 else u64(value))
 	if value < 0 {
 		big.sign = -1
 	}
@@ -696,7 +696,7 @@ rz_big_is_zero :: proc "c" (big: ^Num_Big) -> c.int {
 @(export)
 rz_big_inc :: proc "c" (big: ^Num_Big) {
 	if precondition(big != nil) {
-		one := big_from_u64(1)
+		one := big_from_magnitude(1)
 		big_add(big, big, &one)
 	}
 }
@@ -704,7 +704,7 @@ rz_big_inc :: proc "c" (big: ^Num_Big) {
 @(export)
 rz_big_dec :: proc "c" (big: ^Num_Big) {
 	if precondition(big != nil) {
-		one := big_from_u64(1)
+		one := big_from_magnitude(1)
 		big_subtract(big, big, &one)
 	}
 }
@@ -714,7 +714,7 @@ rz_big_powm :: proc "c" (result, a, b, modulus: ^Num_Big) {
 	if !precondition(result != nil && a != nil && b != nil && modulus != nil) {
 		return
 	}
-	power := big_from_u64(1)
+	power := big_from_magnitude(1)
 	reduce(&power, modulus)
 	square := a^
 	reduce(&square, modulus)
@@ -742,7 +742,7 @@ rz_big_pow :: proc "c" (result, a, b: ^Num_Big) {
 		result^ = {sign = 1}
 		return
 	}
-	power := big_from_u64(1)
+	power := big_from_magnitude(1)
 	square := a^
 	length := bit_length(b)
 	for position in 0 ..< length {
@@ -769,7 +769,7 @@ rz_big_isqrt :: proc "c" (result, a: ^Num_Big) {
 	}
 	// Newton's method, which falls from a power of two not less than the root
 	// until it reaches the root.
-	root := big_from_u64(1)
+	root := big_from_magnitude(1)
 	shift_left(&root, (length + 1) / 2)
 	for {
 		next, _ := divide_magnitudes(a, &root)
