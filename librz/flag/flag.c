@@ -104,11 +104,20 @@ static RZ_BORROW RzFlagsAtOffset *rz_flag_get_nearest_list(RZ_BORROW RZ_NONNULL 
 static void remove_offsetmap(RzFlag *f, RzFlagItem *item) {
 	rz_return_if_fail(f && item);
 	RzFlagsAtOffset *flags = rz_flag_get_nearest_list(f, item->offset, 0);
-	if (flags) {
-		rz_list_delete_val(flags->flags, item);
-		if (rz_list_empty(flags->flags)) {
-			rz_skiplist_delete(f->by_off, flags);
+	if (!flags || !rz_list_delete_val(flags->flags, item)) {
+		// The evaluation of an alias changes the offset of the item, but not its place in by_off
+		RzSkipListNode *it;
+		rz_skiplist_foreach (f->by_off, it, flags) {
+			if (rz_list_delete_val(flags->flags, item)) {
+				break;
+			}
 		}
+		if (it == f->by_off->head) {
+			return;
+		}
+	}
+	if (rz_list_empty(flags->flags)) {
+		rz_skiplist_delete(f->by_off, flags);
 	}
 }
 
@@ -281,6 +290,7 @@ RZ_API RZ_OWN RzFlagItem *rz_flag_item_clone(RZ_BORROW RZ_NONNULL RzFlagItem *it
 	n->alias = STRDUP_OR_NULL(item->alias);
 	n->name = STRDUP_OR_NULL(item->name);
 	n->realname = STRDUP_OR_NULL(item->realname);
+	n->demangled = item->demangled;
 	n->offset = item->offset;
 	n->size = item->size;
 	n->space = item->space;
@@ -597,8 +607,8 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at(RZ_BORROW RZ_NONNULL RzFlag *f, ut64
 				continue;
 			}
 			if (item->offset == off) {
-				rz_warn_if_reached(); // corrupt skiplist
-				return NULL;
+				// an alias which is evaluated to this offset
+				return evalFlag(f, item);
 			}
 			nice = item;
 			break;
@@ -655,10 +665,7 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at_by_spaces(RZ_NONNULL RzFlag *f, bool
 	RzFlagItem *nice = NULL;
 	RzListIter *iter;
 	const RzFlagsAtOffset *flags_at = rz_flag_get_nearest_list(f, off, -1);
-	if (!flags_at) {
-		return NULL;
-	}
-	if (flags_at->off == off) {
+	if (flags_at && flags_at->off == off) {
 		RzFlagItem *item;
 		rz_list_foreach (flags_at->flags, iter, item) {
 			if (!flag_space_is_in_list(spaces, item)) {
@@ -672,23 +679,13 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_get_at_by_spaces(RZ_NONNULL RzFlag *f, bool
 				nice = item;
 			}
 		}
-		if (nice) {
-			return evalFlag(f, nice);
-		}
 	}
 
-	if (!closest) {
-		rz_list_free(spaces);
-		return NULL;
-	}
-	while (!nice && flags_at) {
+	while (closest && !nice && flags_at) {
 		RzFlagItem *item;
 		rz_list_foreach (flags_at->flags, iter, item) {
 			if (!flag_space_is_in_list(spaces, item)) {
 				continue;
-			}
-			if (item->offset == off) {
-				return evalFlag(f, item);
 			}
 			nice = item;
 			break;
@@ -745,7 +742,7 @@ RZ_API RZ_OWN char *rz_flag_get_liststr(RZ_BORROW RZ_NONNULL RzFlag *f, ut64 off
 	char *p = NULL;
 	rz_list_foreach (list, iter, fi) {
 		p = rz_str_appendf(p, "%s%s",
-			fi->realname, rz_list_has_next(iter) ? "," : "");
+			fi->realname ? fi->realname : fi->name, rz_list_has_next(iter) ? "," : "");
 	}
 	return p;
 }
@@ -877,36 +874,42 @@ RZ_API RZ_BORROW RzFlagItem *rz_flag_set_if_free(RZ_BORROW RZ_NONNULL RzFlag *f,
 	return rz_flag_set(f, name, off, size);
 }
 
+/**
+ * \brief Replace a string owned by a flag item with a copy of \p value, or with NULL if it is empty.
+ * \p value may be the current string.
+ */
+static void replace_string(RZ_NONNULL char **field, RZ_NULLABLE const char *value) {
+	char *copy = STRDUP_OR_NULL(value);
+	free(*field);
+	*field = copy;
+}
+
 /* add/replace/remove the alias of a flag item */
 RZ_API void rz_flag_item_set_alias(RzFlagItem *item, const char *alias) {
 	rz_return_if_fail(item);
-	free(item->alias);
-	item->alias = RZ_STR_ISEMPTY(alias) ? NULL : rz_str_dup(alias);
+	replace_string(&item->alias, alias);
 }
 
 /* add/replace/remove the comment of a flag item */
 RZ_API void rz_flag_item_set_comment(RzFlagItem *item, const char *comment) {
 	rz_return_if_fail(item);
-	free(item->comment);
-	item->comment = RZ_STR_ISEMPTY(comment) ? NULL : rz_str_dup(comment);
+	replace_string(&item->comment, comment);
 }
 
 /* add/replace/remove the realname of a flag item */
 RZ_API void rz_flag_item_set_realname(RzFlag *f, RzFlagItem *item, const char *realname) {
 	rz_return_if_fail(item);
+	// realname may be the current string
+	char *copy = STRDUP_OR_NULL(realname);
 	if (item->realname) { // item realname already exists
 		delete_item_realname(f, item);
 		free_item_realname(item);
 	}
-	if (RZ_STR_ISEMPTY(realname)) {
-		item->realname = NULL;
-	} else {
-		item->realname = rz_str_dup(realname);
-		if (strcmp(item->name, item->realname)) {
-			RzFlagItem *item_ref = rz_flag_item_add_ref(item);
-			if (!ht_sp_insert(f->ht_name, realname, item_ref)) {
-				rz_flag_item_free(item_ref);
-			}
+	item->realname = copy;
+	if (copy && strcmp(item->name, copy)) {
+		RzFlagItem *item_ref = rz_flag_item_add_ref(item);
+		if (!ht_sp_insert(f->ht_name, copy, item_ref)) {
+			rz_flag_item_free(item_ref);
 		}
 	}
 }
@@ -914,8 +917,7 @@ RZ_API void rz_flag_item_set_realname(RzFlag *f, RzFlagItem *item, const char *r
 /* add/replace/remove the color of a flag item */
 RZ_API const char *rz_flag_item_set_color(RzFlagItem *item, const char *color) {
 	rz_return_val_if_fail(item, NULL);
-	free(item->color);
-	item->color = STRDUP_OR_NULL(color);
+	replace_string(&item->color, color);
 	return item->color;
 }
 
@@ -1046,8 +1048,7 @@ struct flag_relocate_t {
 	int n;
 };
 
-static bool flag_relocate_foreach(RzFlagItem *fi, void *user) {
-	struct flag_relocate_t *u = (struct flag_relocate_t *)user;
+static void flag_relocate(struct flag_relocate_t *u, RzFlagItem *fi) {
 	ut64 fn = fi->offset & u->neg_mask;
 	ut64 on = u->off & u->neg_mask;
 	if (fn == on) {
@@ -1056,7 +1057,6 @@ static bool flag_relocate_foreach(RzFlagItem *fi, void *user) {
 		update_flag_item_offset(u->f, fi, (u->to & u->neg_mask) + fm + om, false, false);
 		u->n++;
 	}
-	return true;
 }
 
 RZ_API int rz_flag_relocate(RzFlag *f, ut64 off, ut64 off_mask, ut64 to) {
@@ -1070,7 +1070,17 @@ RZ_API int rz_flag_relocate(RzFlag *f, ut64 off, ut64 off_mask, ut64 to) {
 		.n = 0
 	};
 
-	rz_flag_foreach(f, flag_relocate_foreach, &u);
+	// Iterating over by_off would visit flags again which are moved ahead
+	RzList *flags = rz_flag_all_list(f, false);
+	if (!flags) {
+		return -1;
+	}
+	RzListIter *iter;
+	RzFlagItem *fi;
+	rz_list_foreach (flags, iter, fi) {
+		flag_relocate(&u, fi);
+	}
+	rz_list_free(flags);
 	return u.n;
 }
 
@@ -1078,7 +1088,12 @@ RZ_API bool rz_flag_move(RzFlag *f, ut64 at, ut64 to) {
 	rz_return_val_if_fail(f, false);
 	RzFlagItem *item = rz_flag_get_i(f, at);
 	if (item) {
-		rz_flag_set(f, item->name, to, item->size);
+		// rz_flag_set() only takes 32 bits of the size
+		ut64 size = item->size;
+		RzFlagItem *moved = rz_flag_set(f, item->name, to, size);
+		if (moved) {
+			moved->size = size;
+		}
 		return true;
 	}
 	return false;
