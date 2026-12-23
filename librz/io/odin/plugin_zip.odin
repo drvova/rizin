@@ -112,13 +112,14 @@ flush_file :: proc "contextless" (file: ^File) -> bool {
 	size: u64
 	data := util.rz_buf_data(file.buffer, &size)
 	source := zip_source_buffer(archive, data, size, 0)
+	entry := file.entry
 	is_stored := false
 	if source != nil && file.entry != NO_ENTRY {
 		is_stored = zip_file_replace(archive, u64(file.entry), source, 0) == 0
 	} else if source != nil && file.name != nil {
 		index := zip_file_add(archive, file.name, source, 0)
 		if index >= 0 {
-			file.entry = index
+			entry = index
 			is_stored = true
 		}
 	}
@@ -130,6 +131,8 @@ flush_file :: proc "contextless" (file: ^File) -> bool {
 		zip_discard(archive)
 		return false
 	}
+	// Only now a new file is in the archive.
+	file.entry = entry
 	return is_stored
 }
 
