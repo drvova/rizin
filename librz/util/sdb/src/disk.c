@@ -64,58 +64,61 @@ RZ_API bool sdb_disk_create(Sdb *s) {
 	return true;
 }
 
+/**
+ * \brief Append a pair to the file started with sdb_disk_create().
+ * \return false if the pair is too large for the format or could not be written.
+ */
 RZ_API bool sdb_disk_insert(Sdb *s, const char *key, const char *val) {
-	struct cdb_make *c = &s->m;
-	if (!key || !val) {
+	if (!s || s->fdump < 0 || !key || !val) {
 		return false;
 	}
 	// if (!*val) return 0; //undefine variable if no value
-	return cdb_make_add(c, key, strlen(key), val, strlen(val));
+	return cdb_make_add(&s->m, key, strlen(key), val, strlen(val));
 }
 
-#define IFRET(x) \
-	if (x) \
-	ret = 0
-RZ_API bool sdb_disk_finish(Sdb *s) {
-	bool reopen = false, ret = true;
-	IFRET(!cdb_make_finish(&s->m));
-#if HAVE_HEADER_SYS_MMAN_H
-	IFRET(fsync(s->fdump));
+static bool replace_file(const char *from, const char *to) {
+#if __WINDOWS__
+	wchar_t *from_ = rz_utf8_to_utf16(from);
+	wchar_t *to_ = rz_utf8_to_utf16(to);
+	bool ret = MoveFileExW(from_, to_, MOVEFILE_REPLACE_EXISTING);
+	if (!ret) {
+		rz_sys_perror("MoveFileExW SDB file to finale location");
+	}
+	free(from_);
+	free(to_);
+	return ret;
+#else
+	return !rename(from, to);
 #endif
-	IFRET(close(s->fdump));
+}
+
+/**
+ * \brief Complete the file started with sdb_disk_create() and open it.
+ * \return false if the file could not be written completely. In this case, the
+ * previous version of the file is kept and opened again.
+ */
+RZ_API bool sdb_disk_finish(Sdb *s) {
+	if (!s || s->fdump < 0) {
+		return false;
+	}
+	bool ret = cdb_make_finish(&s->m);
+#if HAVE_HEADER_SYS_MMAN_H
+	ret = !fsync(s->fdump) && ret;
+#endif
+	ret = !close(s->fdump) && ret;
 	s->fdump = -1;
 	// close current fd to avoid sharing violations
 	if (s->fd != -1) {
 		close(s->fd);
 		s->fd = -1;
-		reopen = true;
+		s->db.fd = -1;
 	}
-#if __WINDOWS__
-	wchar_t *ndump_ = rz_utf8_to_utf16(s->ndump);
-	wchar_t *dir_ = rz_utf8_to_utf16(s->dir);
-
-	if (!MoveFileExW(ndump_, dir_, MOVEFILE_REPLACE_EXISTING)) {
-		rz_sys_perror("MoveFileExW SDB file to finale location");
+	ret = ret && s->dir && replace_file(s->ndump, s->dir);
+	if (!ret) {
+		unlink(s->ndump);
 	}
-	free(ndump_);
-	free(dir_);
-#else
-	if (s->ndump && s->dir) {
-		IFRET(rename(s->ndump, s->dir));
-	}
-#endif
-	free(s->ndump);
-	s->ndump = NULL;
-	// reopen if was open before
-	reopen = true; // always reopen if possible
-	if (reopen) {
-		int rr = sdb_open(s, s->dir);
-		if (ret && rr < 0) {
-			ret = false;
-		}
-		cdb_init(&s->db, s->fd);
-	}
-	return ret;
+	RZ_FREE(s->ndump);
+	return sdb_open(s, s->dir) >= 0 && ret;
 }
 
 RZ_API bool sdb_disk_unlink(Sdb *s) {

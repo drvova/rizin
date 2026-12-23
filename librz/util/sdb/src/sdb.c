@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <rz_util/rz_mem.h>
+#include <rz_util/rz_str.h>
 #include <rz_util/rz_assert.h>
 #include "sdb.h"
 #include "sdb_private.h"
@@ -70,8 +71,6 @@ RZ_API RZ_OWN Sdb *sdb_new(const char *path, const char *name, int lock) {
 			// TODO: must fail if we cant open for write in sync
 		}
 		s->name = strdup(name);
-	} else {
-		s->fd = -1;
 	}
 	s->fdump = -1;
 	s->depth = 0;
@@ -82,11 +81,10 @@ RZ_API RZ_OWN Sdb *sdb_new(const char *path, const char *name, int lock) {
 	}
 	s->ht = sdb_ht_new();
 	s->lock = lock;
-	// if open fails ignore
-	cdb_init(&s->db, s->fd);
 	free(buf);
 	return s;
 fail:
+	cdb_free(&s->db);
 	if (s->fd != -1) {
 		close(s->fd);
 		s->fd = -1;
@@ -99,7 +97,10 @@ fail:
 	return NULL;
 }
 
-RZ_API void sdb_file(Sdb *s, const char *dir) {
+/**
+ * \brief Replace the path of the database file and move the lock along with it.
+ */
+static void set_dir(Sdb *s, RZ_NULLABLE RZ_OWN char *dir) {
 	char *buf = NULL;
 	if (s->lock) {
 		buf = sdb_lock_file(s->dir);
@@ -107,12 +108,16 @@ RZ_API void sdb_file(Sdb *s, const char *dir) {
 		free(buf);
 	}
 	free(s->dir);
-	s->dir = (dir && *dir) ? strdup(dir) : NULL;
+	s->dir = dir;
 	if (s->lock) {
 		buf = sdb_lock_file(s->dir);
 		sdb_lock(buf);
 		free(buf);
 	}
+}
+
+RZ_API void sdb_file(Sdb *s, const char *dir) {
+	set_dir(s, (dir && *dir) ? strdup(dir) : NULL);
 }
 
 static bool sdb_merge_cb(void *user, const SdbKv *kv) {
@@ -163,6 +168,12 @@ static void sdb_fini(Sdb *s, int donull) {
 		return;
 	}
 	cdb_free(&s->db);
+	if (s->fdump >= 0) {
+		// created with sdb_disk_create(), but not finished
+		cdb_make_free(&s->m);
+		close(s->fdump);
+		unlink(s->ndump);
+	}
 	if (s->lock) {
 		buf = sdb_lock_file(s->dir);
 		sdb_unlock(buf);
@@ -182,6 +193,7 @@ static void sdb_fini(Sdb *s, int donull) {
 	free(s->dir);
 	if (donull) {
 		memset(s, 0, sizeof(Sdb));
+		s->fd = s->db.fd = s->fdump = -1;
 	}
 }
 
@@ -199,9 +211,14 @@ RZ_API bool sdb_free(Sdb *s) {
 	return false;
 }
 
+/**
+ * \brief Get the value of \p key.
+ * \param[out] vlen Set to the length of the value without the trailing NUL, or to 0 if there is none.
+ * \return The value, which is valid until \p s changes, or NULL if it isn't set.
+ */
 RZ_API const char *sdb_const_get_len(Sdb *s, const char *key, int *vlen) {
 	ut32 pos, len;
-	bool found;
+	bool found = false;
 
 	if (vlen) {
 		*vlen = 0;
@@ -224,7 +241,7 @@ RZ_API const char *sdb_const_get_len(Sdb *s, const char *key, int *vlen) {
 		return sdbkv_value(kv);
 	}
 	/* search in disk */
-	if (s->fd == -1) {
+	if (s->fd == -1 || !s->db.map) {
 		return NULL;
 	}
 	(void)cdb_findstart(&s->db);
@@ -235,10 +252,13 @@ RZ_API const char *sdb_const_get_len(Sdb *s, const char *key, int *vlen) {
 	if (len < SDB_CDB_MIN_VALUE || len >= SDB_CDB_MAX_VALUE) {
 		return NULL;
 	}
-	if (vlen) {
-		*vlen = len;
-	}
 	pos = cdb_datapos(&s->db);
+	if (pos > s->db.size || len > s->db.size - pos || s->db.map[pos + len - 1]) {
+		return NULL;
+	}
+	if (vlen) {
+		*vlen = len - 1;
+	}
 	return s->db.map + pos;
 }
 
@@ -321,30 +341,16 @@ RZ_API bool sdb_add(Sdb *s, const char *key, const char *val) {
 }
 
 RZ_API bool sdb_exists(Sdb *s, const char *key) {
-	ut32 pos;
-	char ch;
-	bool found;
-	int klen = strlen(key) + 1;
-	if (!s) {
-		return false;
-	}
-	SdbKv *kv = (SdbKv *)sdb_ht_find_kvp(s->ht, key, &found);
-	if (found && kv) {
-		const char *v = sdbkv_value(kv);
-		return v && *v;
-	}
-	if (s->fd == -1) {
-		return false;
-	}
-	(void)cdb_findstart(&s->db);
-	if (cdb_findnext(&s->db, sdb_hash(key), key, klen)) {
-		pos = cdb_datapos(&s->db);
-		cdb_read(&s->db, &ch, 1, pos);
-		return ch != 0;
-	}
-	return false;
+	const char *value = sdb_const_get(s, key);
+	return value && *value;
 }
 
+/**
+ * \brief Read \p file in addition to the pairs in memory, which take precedence.
+ * \param file Path of the database, or NULL to read the current file again.
+ * \return The file descriptor, which belongs to \p s, or -1 on failure. After a
+ * failure \p s has no open file.
+ */
 RZ_API int sdb_open(Sdb *s, const char *file) {
 	struct stat st;
 	if (!s) {
@@ -353,13 +359,13 @@ RZ_API int sdb_open(Sdb *s, const char *file) {
 	if (file) {
 		if (s->fd != -1) {
 			close(s->fd);
-			s->fd = -1;
+			s->db.fd = -1;
 		}
 		s->fd = open(file, O_RDONLY | O_BINARY);
 		if (file != s->dir) {
-			free(s->dir);
-			s->dir = strdup(file);
-			s->path = NULL; // TODO: path is important
+			char *dir = strdup(file);
+			RZ_FREE(s->path); // TODO: path is important
+			set_dir(s, dir);
 		}
 	}
 	if (s->fd != -1 && fstat(s->fd, &st) != -1) {
@@ -367,12 +373,10 @@ RZ_API int sdb_open(Sdb *s, const char *file) {
 			eprintf("Database must be a file\n");
 			close(s->fd);
 			s->fd = -1;
-			return -1;
+			s->db.fd = -1;
 		}
 	}
-	if (s->fd != -1) {
-		cdb_init(&s->db, s->fd);
-	}
+	cdb_init(&s->db, s->fd);
 	return s->fd;
 }
 
@@ -387,8 +391,7 @@ RZ_API void sdb_close(Sdb *s) {
 			s->fd = -1;
 		}
 		if (s->dir) {
-			free(s->dir);
-			s->dir = NULL;
+			set_dir(s, NULL);
 		}
 	}
 }
@@ -442,7 +445,8 @@ RZ_API bool sdbkv_match(const SdbKv *kv, const char *expr) {
 		char *ep = e + (eq - expr);
 		*ep++ = 0;
 		bool res = !*e || match(sdbkv_key(kv), e);
-		bool res2 = !*ep || match(sdbkv_value(kv), ep);
+		const char *value = sdbkv_value(kv);
+		bool res2 = !*ep || match(value ? value : "", ep);
 		free(e);
 		return res && res2;
 	}
@@ -453,31 +457,28 @@ RZ_API SdbKv *sdbkv_new(const char *k, const char *v) {
 	return sdbkv_new2(k, strlen(k), v, strlen(v));
 }
 
+/**
+ * \brief Create a pair with copies of the first \p kl bytes of \p k and \p vl bytes of \p v.
+ *
+ * The copies are always NUL-terminated. The value is NULL only if \p v is NULL.
+ */
 RZ_API SdbKv *sdbkv_new2(const char *k, int kl, const char *v, int vl) {
-	SdbKv *kv;
-	if (!v) {
-		vl = 0;
-	}
-	kv = RZ_NEW0(SdbKv);
-	kv->base.key_len = kl;
-	kv->base.key = malloc(kv->base.key_len + 1);
-	if (!kv->base.key) {
-		free(kv);
+	if (!k || kl < 0 || (v && vl < 0)) {
 		return NULL;
 	}
-	memcpy(kv->base.key, k, kv->base.key_len + 1);
-	kv->base.value_len = vl;
-	if (vl) {
-		kv->base.value = malloc(vl + 1);
-		if (!kv->base.value) {
-			free(kv->base.key);
-			free(kv);
-			return NULL;
-		}
-		memcpy(kv->base.value, v, vl + 1);
-	} else {
-		kv->base.value = NULL;
-		kv->base.value_len = 0;
+	SdbKv *kv = RZ_NEW0(SdbKv);
+	if (!kv) {
+		return NULL;
+	}
+	kv->base.key_len = kl;
+	kv->base.key = rz_str_newlen(k, kl);
+	if (v) {
+		kv->base.value_len = vl;
+		kv->base.value = rz_str_newlen(v, vl);
+	}
+	if (!kv->base.key || (v && !kv->base.value)) {
+		sdbkv_free(kv);
+		return NULL;
 	}
 	return kv;
 }
@@ -500,22 +501,28 @@ static inline RZ_OWN SdbKv *sdbkv_dup(RZ_NONNULL const SdbKv *kv) {
 
 /**
  * \brief Create a duplicate of SdbKv value string
+ * \return NULL if \p kv has no value
  */
 RZ_API RZ_OWN char *sdbkv_dup_value(RZ_NONNULL const SdbKv *kv) {
 	rz_return_val_if_fail(kv, NULL);
-	return rz_mem_dup(sdbkv_value(kv), sdbkv_value_len(kv) + 1);
+	const char *value = sdbkv_value(kv);
+	return value ? rz_mem_dup(value, sdbkv_value_len(kv) + 1) : NULL;
 }
 
 static bool sdb_set_internal(Sdb *s, const char *key, char *val, int owned) {
 	ut32 vlen, klen;
 	SdbKv *kv;
-	bool found;
+	bool found = false;
+	bool ret = false;
 	if (!s || !key) {
-		return false;
+		goto release_val;
 	}
 	if (!val) {
 		if (owned) {
 			val = strdup("");
+			if (!val) {
+				return false;
+			}
 		} else {
 			val = "";
 		}
@@ -526,50 +533,70 @@ static bool sdb_set_internal(Sdb *s, const char *key, char *val, int owned) {
 	cdb_findstart(&s->db);
 	kv = sdb_ht_find_kvp(s->ht, key, &found);
 	if (found && sdbkv_value(kv)) {
-		if (cdb_findnext(&s->db, sdb_hash(key), key, klen)) {
-			if (vlen == sdbkv_value_len(kv) && !strcmp(sdbkv_value(kv), val)) {
-				return true;
-			}
-			if (owned) {
-				kv->base.value_len = vlen;
-				free(kv->base.value);
-				kv->base.value = val; // owned
-			} else {
-				if ((ut32)vlen > kv->base.value_len) {
-					free(kv->base.value);
-					kv->base.value = malloc(vlen + 1);
-				}
-				memcpy(kv->base.value, val, vlen + 1);
-				kv->base.value_len = vlen;
-			}
-		} else {
+		if (!vlen && !cdb_findnext(&s->db, sdb_hash(key), key, klen)) {
+			// an empty value is only needed to hide one in the file
 			sdb_ht_delete(s->ht, key);
+			ret = true;
+			goto release_val;
 		}
+		if (vlen == sdbkv_value_len(kv) && !strcmp(sdbkv_value(kv), val)) {
+			ret = true;
+			goto release_val;
+		}
+		if (owned) {
+			free(kv->base.value);
+			kv->base.value = val;
+		} else if (vlen > kv->base.value_len) {
+			char *copy = rz_str_newlen(val, vlen);
+			if (!copy) {
+				return false;
+			}
+			free(kv->base.value);
+			kv->base.value = copy;
+		} else {
+			// val may be a part of the current value
+			memmove(kv->base.value, val, vlen + 1);
+		}
+		kv->base.value_len = vlen;
 		return true;
 	}
 	// empty values are also stored
 	// TODO store only the ones that are in the CDB
+	kv = sdbkv_new2(key, klen, owned || !vlen ? NULL : val, vlen);
+	if (!kv) {
+		goto release_val;
+	}
 	if (owned) {
-		kv = sdbkv_new2(key, klen, NULL, 0);
-		if (kv) {
-			kv->base.value = val;
-			kv->base.value_len = vlen;
-		}
-	} else {
-		kv = sdbkv_new2(key, klen, val, vlen);
+		kv->base.value = val;
+		kv->base.value_len = vlen;
 	}
-	if (kv) {
-		sdb_ht_insert_kvp(s->ht, kv, true /*update*/);
-		free(kv);
-		return true;
+	if (!sdb_ht_insert_kvp(s->ht, kv, true /*update*/)) {
+		sdbkv_free(kv);
+		return false;
 	}
-	return false;
+	free(kv);
+	return true;
+
+release_val:
+	if (owned) {
+		free(val);
+	}
+	return ret;
 }
 
-RZ_API bool sdb_set_owned(Sdb *s, const char *key, char *val) {
+/**
+ * \brief Same as sdb_set(), but without a copy of the value.
+ * \param val Allocated value, which is always released by \p s, also on failure
+ */
+RZ_API bool sdb_set_owned(Sdb *s, const char *key, RZ_OWN char *val) {
 	return sdb_set_internal(s, key, val, 1);
 }
 
+/**
+ * \brief Set the value of \p key.
+ * \param val NUL-terminated value, which may be a part of the current one. If it
+ * is NULL or empty, the key is removed.
+ */
 RZ_API bool sdb_set(Sdb *s, const char *key, const char *val) {
 	return sdb_set_internal(s, key, (char *)val, 0);
 }
@@ -667,7 +694,7 @@ struct get_items_match_ctx {
 
 static bool get_items_match_cb(void *user, const SdbKv *kv) {
 	struct get_items_match_ctx *ctx = (struct get_items_match_ctx *)user;
-	if (sdbkv_match(kv, ctx->expr)) {
+	if (!sdbkv_match(kv, ctx->expr)) {
 		return true;
 	}
 	SdbKv *dup = sdbkv_dup(kv);
@@ -710,6 +737,7 @@ static bool sdb_foreach_end(Sdb *s, bool result) {
 /**
  * Apply callback \p cb to every key-value pair in cdb file.
  * Keys which are presented in HT are skipped.
+ * \p cb may start another iteration.
  */
 static bool sdb_foreach_cdb(Sdb *s, SdbForeachCallback cb, void *user) {
 	SdbKv it = { 0 };
@@ -718,7 +746,12 @@ static bool sdb_foreach_cdb(Sdb *s, SdbForeachCallback cb, void *user) {
 		if (sdb_ht_find_kvp(s->ht, sdbkv_key(&it), NULL)) {
 			continue;
 		}
-		if (!cb(user, &it)) {
+		const ut32 pos = s->pos;
+		const ut32 dump_end_pos = s->dump_end_pos;
+		const bool next = cb(user, &it);
+		s->pos = pos;
+		s->dump_end_pos = dump_end_pos;
+		if (!next) {
 			return false;
 		}
 	}
@@ -754,16 +787,23 @@ static bool _insert_into_disk(void *user, const SdbKv *kv) {
 	return false;
 }
 
-static bool sdb_sync_foreach_cb(void *user, const SdbKv *kv) {
+static bool remove_if_on_disk(void *user, const SdbKv *kv) {
 	Sdb *s = user;
-
-	if (sdb_disk_insert(s, sdbkv_key(kv), sdbkv_value(kv))) {
-		sdb_remove(s, sdbkv_key(kv));
+	const char *key = sdbkv_key(kv);
+	cdb_findstart(&s->db);
+	if (cdb_findnext(&s->db, sdb_hash(key), key, sdbkv_key_len(kv)) == 1) {
+		sdb_remove(s, key);
 	}
-
 	return true;
 }
 
+/**
+ * \brief Move the pairs in memory to the file of \p s, which is replaced.
+ * \return false if \p s has no file or if it can't be written. In this case, both
+ * the pairs in memory and the file are kept.
+ *
+ * Pairs which are too large for the file format stay in memory.
+ */
 RZ_API bool sdb_sync(Sdb *s) {
 	bool result;
 
@@ -774,8 +814,11 @@ RZ_API bool sdb_sync(Sdb *s) {
 	if (!result) {
 		return false;
 	}
-	sdb_ht_foreach_kv(s->ht, sdb_sync_foreach_cb, s);
-	sdb_disk_finish(s);
+	sdb_ht_foreach_kv(s->ht, _insert_into_disk, s);
+	if (!sdb_disk_finish(s)) {
+		return false;
+	}
+	sdb_ht_foreach_kv(s->ht, remove_if_on_disk, s);
 	// TODO: sdb_reset memory state?
 	return true;
 }
@@ -822,11 +865,14 @@ RZ_API bool sdb_stats(Sdb *s, ut32 *disk, ut32 *mem) {
  * \brief Get the next key-value pair
  *
  * Modifying of key/value strings is forbidden.
+ * \return false after the last pair, or if the file is malformed.
  */
 RZ_API bool sdb_dump_next(RZ_NONNULL Sdb *s, RZ_OUT RZ_NONNULL SdbKv *kv) {
 	rz_return_val_if_fail(s && kv, false);
 
-	if (!s->db.map || s->pos >= s->dump_end_pos) {
+	// the header of the file may be wrong
+	const ut32 end = RZ_MIN(s->dump_end_pos, s->db.size);
+	if (!s->db.map || s->pos >= end) {
 		return false;
 	}
 	// klen/vlen include trailing NUL
@@ -834,22 +880,15 @@ RZ_API bool sdb_dump_next(RZ_NONNULL Sdb *s, RZ_OUT RZ_NONNULL SdbKv *kv) {
 	if (!cdb_getkvlen(&s->db, &klen, &vlen, s->pos)) {
 		return false;
 	}
-	if (klen < SDB_CDB_MIN_KEY || vlen < SDB_CDB_MIN_VALUE) {
+	if (klen < SDB_CDB_MIN_KEY || vlen < SDB_CDB_MIN_VALUE || (ut64)KVLSZ + klen + vlen > end - s->pos) {
 		return false;
 	}
-	s->pos += 4;
-
-	char *key = s->db.map + s->pos;
-	s->pos += klen;
-	if (s->pos > s->dump_end_pos || key[klen - 1] != '\0') {
-		rz_return_val_if_reached(false);
+	char *key = s->db.map + s->pos + KVLSZ;
+	char *value = key + klen;
+	if (key[klen - 1] != '\0' || value[vlen - 1] != '\0') {
+		return false;
 	}
-
-	char *value = s->db.map + s->pos;
-	s->pos += vlen;
-	if (s->pos > s->dump_end_pos || value[vlen - 1] != '\0') {
-		rz_return_val_if_reached(false);
-	}
+	s->pos += KVLSZ + klen + vlen;
 
 	kv->base.key = key;
 	kv->base.key_len = klen - 1;
@@ -871,9 +910,18 @@ RZ_API void sdb_config(Sdb *s, int options) {
 	}
 }
 
+/**
+ * \brief Delete the file of \p s and release everything \p s holds.
+ *
+ * Only the empty structure is left, which must be released with free().
+ */
 RZ_API bool sdb_unlink(Sdb *s) {
+	if (!s) {
+		return false;
+	}
+	bool ret = sdb_disk_unlink(s);
 	sdb_fini(s, 1);
-	return sdb_disk_unlink(s);
+	return ret;
 }
 
 RZ_API void sdb_drain(Sdb *s, Sdb *f) {

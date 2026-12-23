@@ -25,7 +25,19 @@ bool test_sdb_itoa() {
 	mu_end;
 }
 
+bool test_sdb_itoa_invalid_base() {
+	const int bases[] = { 0, 17, -17, INT_MAX, INT_MIN };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bases); i++) {
+		char s[64] = "old";
+		mu_assert_null(sdb_itoa(1, s, bases[i]), "invalid base");
+		mu_assert_streq(s, "", "string is cleared");
+		mu_assert_null(sdb_itoa(1, NULL, bases[i]), "invalid base without a string");
+	}
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_sdb_itoa_invalid_base);
 	mu_run_test(test_sdb_itoa_null_arg);
 	mu_run_test(test_sdb_itoa);
 	return tests_passed != tests_run;

@@ -34,6 +34,12 @@ RZ_API ut8 sdb_hash_byte(const char *s) {
 RZ_API char *sdb_itoa(ut64 n, char *s, int base) {
 	static const char *lookup = "0123456789abcdef";
 	const int imax = 62;
+	if (!base || base > 16 || base < -16) {
+		if (s) {
+			*s = 0;
+		}
+		return NULL;
+	}
 	int i = imax, copy_string = 1, alloc = 0;
 	if (s) {
 		*s = 0;
@@ -47,12 +53,6 @@ RZ_API char *sdb_itoa(ut64 n, char *s, int base) {
 	if (base < 0) {
 		copy_string = 0;
 		base = -base;
-	}
-	if ((base > 16) || (base < 1)) {
-		if (alloc) {
-			free(s);
-		}
-		return NULL;
 	}
 	if (!n) {
 		strcpy(s, "0");
