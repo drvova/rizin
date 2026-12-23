@@ -7,13 +7,6 @@ package rz_type
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_pf_field_ctype :: proc(type: Pf_Field_Type) -> cstring ---
-	rz_pf_timefmt_ctype :: proc(format: Pf_Time_Format) -> cstring ---
-	rz_pf_timestamp_format_str :: proc(buffer: ^util.String_Buffer, format: Pf_Time_Format, raw: ^Pf_Scalar) ---
-}
-
 // The rest of an array is not printed.
 @(private = "file")
 MAX_ELEMENTS :: 6

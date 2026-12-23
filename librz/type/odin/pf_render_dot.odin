@@ -7,11 +7,6 @@ package rz_type
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_pf_timestamp_format_str :: proc(buffer: ^util.String_Buffer, format: Pf_Time_Format, raw: ^Pf_Scalar) ---
-}
-
 @(rodata, private = "file")
 type_glyphs: [Pf_Field_Type]u8 = {
 	.Hex8      = 'x',

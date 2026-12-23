@@ -10,12 +10,6 @@ package rz_type
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_type_db_format_get :: proc(typedb: ^Type_DB, name: cstring) -> cstring ---
-	rz_type_db_format_set :: proc(typedb: ^Type_DB, name, format: cstring) ---
-}
-
 @(private = "file")
 table_key :: proc "contextless" (table: cstring, tag: u64) -> cstring {
 	return util.rz_str_newf("tlv.%s.%llx", table, tag)

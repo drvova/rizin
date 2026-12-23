@@ -15,10 +15,6 @@ when ODIN_OS != .Linux {
 @(private = "file", default_calling_convention = "c")
 foreign {
 	fputs :: proc(text: cstring, file: ^libc.FILE) -> c.int ---
-	rz_type_base_type_free :: proc(type: ^Base_Type) ---
-	rz_type_callable_free :: proc(callable: ^Callable) ---
-	rz_type_db_load_pending :: proc(typedb: ^Type_DB) ---
-	rz_type_free :: proc(type: ^Type) ---
 }
 
 // Mirrors RZ_BUILD_DEBUG in rz_userconf.h. Only a debug build logs the debug
@@ -157,7 +153,6 @@ load_pending :: proc "contextless" (parser: ^Type_Parser) {
 }
 
 // Sets the database whose tables the parser uses.
-@(export)
 rz_type_parser_set_typedb :: proc "c" (parser: ^Type_Parser, typedb: ^Type_DB) {
 	if util.precondition(parser != nil) {
 		parser.typedb = typedb

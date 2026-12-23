@@ -9,14 +9,6 @@ package rz_type
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_pf_field_ctype :: proc(type: Pf_Field_Type) -> cstring ---
-	rz_pf_format_errors_to_string :: proc(format: ^Pf_Format) -> cstring ---
-	rz_pf_format_free :: proc(format: ^Pf_Format) ---
-	rz_pf_parse :: proc(text: cstring) -> ^Pf_Format ---
-}
-
 // Returns the smallest unsigned type which has enough bits. Without one, it is
 // the largest type.
 @(private = "file")

@@ -8,16 +8,6 @@ package rz_type
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_pf_field_size :: proc(type: Pf_Field_Type) -> c.int ---
-	rz_pf_field_ctype :: proc(type: Pf_Field_Type) -> cstring ---
-	rz_pf_timefmt_as_string :: proc(format: Pf_Time_Format) -> cstring ---
-	rz_pf_timefmt_size :: proc(format: Pf_Time_Format) -> c.int ---
-	rz_pf_timefmt_is_float :: proc(format: Pf_Time_Format) -> c.bool ---
-	rz_pf_timestamp_format_str :: proc(buffer: ^util.String_Buffer, format: Pf_Time_Format, raw: ^Pf_Scalar) ---
-}
-
 @(private = "file")
 type_name_of :: proc "contextless" (type: Pf_Field_Type) -> cstring {
 	if representation, _, ok := pf_integer_format(type); ok {

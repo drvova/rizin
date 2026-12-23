@@ -28,6 +28,11 @@ rz_type_sources = [
   'pf/pf_render_sd.c'
 ]
 
+if use_odin
+  subdir('odin')
+  rz_type_sources = [rz_type_odin]
+endif
+
 r = run_command(py3_exe, check_meson_subproject_py, 'rizin-grammar-c', check: false)
 if r.returncode() == 1 and get_option('subprojects_check')
   error('Subprojects are not updated. Please run `git clean -dxff subprojects/` to delete all local subprojects directories. If you want to compile against current subprojects then set option `subprojects_check=false`.')
@@ -52,6 +57,7 @@ rz_type = library('rz_type', rz_type_sources,
     lrt,
     mth,
   ],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

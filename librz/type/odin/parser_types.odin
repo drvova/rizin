@@ -9,14 +9,6 @@ import util "rz:util/odin"
 // Type specifiers, definitions and declarations. The functions which return a
 // type return a new one, or nil after they reported an error.
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_type_base_type_free :: proc(type: ^Base_Type) ---
-	rz_type_clone_shallow :: proc(type: ^Type) -> ^Type ---
-	rz_type_free :: proc(type: ^Type) ---
-	rz_type_identifier :: proc(type: ^Type) -> cstring ---
-}
-
 // What differs between structs and unions.
 @(private = "file")
 Record :: struct {

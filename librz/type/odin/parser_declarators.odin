@@ -9,12 +9,6 @@ import util "rz:util/odin"
 // callable. They nest from the outside to the inside: "*a[2]" is a pointer
 // declarator with an array declarator, and turns "int" into an array of pointers.
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_type_callable_free :: proc(callable: ^Callable) ---
-	rz_type_free :: proc(type: ^Type) ---
-}
-
 Node_Kinds :: bit_set[Node_Kind;u64]
 
 // Declarators of members, variables and parameters.

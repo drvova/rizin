@@ -21,21 +21,6 @@ package rz_type
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_type_db_base_type_unwrap_typedef :: proc(typedb: ^Type_DB, type: ^Base_Type) -> ^Type ---
-	rz_type_db_get_base_type :: proc(typedb: ^Type_DB, name: cstring) -> ^Base_Type ---
-	rz_type_db_load_pending :: proc(typedb: ^Type_DB) ---
-	rz_type_get_base_type :: proc(typedb: ^Type_DB, type: ^Type) -> ^Base_Type ---
-	rz_type_identifier :: proc(type: ^Type) -> cstring ---
-	rz_type_is_atomic :: proc(typedb: ^Type_DB, type: ^Type) -> c.bool ---
-	rz_type_is_callable_ptr :: proc(type: ^Type) -> c.bool ---
-	rz_type_is_callable_ptr_nested :: proc(type: ^Type) -> c.bool ---
-	rz_type_is_char_ptr :: proc(type: ^Type) -> c.bool ---
-	rz_type_is_identifier :: proc(type: ^Type) -> c.bool ---
-	rz_type_is_void_ptr :: proc(type: ^Type) -> c.bool ---
-}
-
 @(private = "file")
 warn_unless :: proc "contextless" (ok: bool, expression := #caller_expression(ok), location := #caller_location) {
 	if ok {

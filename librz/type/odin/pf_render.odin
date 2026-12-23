@@ -9,12 +9,6 @@ import "base:intrinsics"
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_type_db_get_base_type :: proc(typedb: ^Type_DB, name: cstring) -> ^Base_Type ---
-	rz_type_db_enum_member_by_val :: proc(typedb: ^Type_DB, name: cstring, value: u64) -> cstring ---
-}
-
 // Representation of the integer types with a fixed size.
 Pf_Representation :: enum {
 	Hex,

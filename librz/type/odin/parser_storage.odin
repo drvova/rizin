@@ -8,14 +8,6 @@ import util "rz:util/odin"
 
 // Finding, creating and storing the types and callables of the parser state.
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_type_base_type_free :: proc(type: ^Base_Type) ---
-	rz_type_base_type_new :: proc(kind: Base_Type_Kind) -> ^Base_Type ---
-	rz_type_callable_arg_free :: proc(argument: ^Callable_Arg) ---
-	rz_type_free :: proc(type: ^Type) ---
-}
-
 parser_find_type :: #force_inline proc "contextless" (state: ^Parser_State, name: cstring) -> ^Base_Type {
 	return (^Base_Type)(util.ht_sp_find(state.types, name, nil))
 }

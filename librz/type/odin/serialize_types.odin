@@ -27,17 +27,6 @@ import util "rz:util/odin"
 @(private = "file")
 BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_type_as_string :: proc(typedb: ^Type_DB, type: ^Type) -> cstring ---
-	rz_type_base_type_free :: proc(type: ^Base_Type) ---
-	rz_type_base_type_new :: proc(kind: Base_Type_Kind) -> ^Base_Type ---
-	rz_type_db_load_pending :: proc(typedb: ^Type_DB) ---
-	rz_type_parse_string_single :: proc(parser: ^Type_Parser, code: cstring, error_message: ^cstring) -> ^Type ---
-	rz_type_typeclass_as_string :: proc(typeclass: Typeclass) -> cstring ---
-	rz_type_typeclass_from_string :: proc(name: cstring) -> Typeclass ---
-}
-
 @(private = "file")
 log_debug :: #force_inline proc "contextless" (format, name: cstring, location := #caller_location) {
 	when BUILD_DEBUG {

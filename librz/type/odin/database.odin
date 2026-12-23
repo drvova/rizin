@@ -10,16 +10,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_type_parser_init :: proc(types, callables: ^util.HtSP) -> ^Type_Parser ---
-	rz_type_parser_free :: proc(parser: ^Type_Parser) ---
-	rz_type_parser_set_typedb :: proc(parser: ^Type_Parser, typedb: ^Type_DB) ---
-	rz_type_parse_string_stateless :: proc(parser: ^Type_Parser, code: cstring, error: ^cstring) -> c.int ---
-	rz_type_db_load_sdb :: proc(typedb: ^Type_DB, path: cstring) -> c.bool ---
-	rz_type_db_load_callables_sdb :: proc(typedb: ^Type_DB, path: cstring) -> c.bool ---
-}
-
 BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
 
 @(private = "file")

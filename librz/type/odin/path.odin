@@ -10,17 +10,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_type_db_base_type_unwrap_typedef :: proc(typedb: ^Type_DB, type: ^Base_Type) -> ^Type ---
-	rz_type_db_get_base_type :: proc(typedb: ^Type_DB, name: cstring) -> ^Base_Type ---
-	rz_type_db_get_base_types :: proc(typedb: ^Type_DB) -> ^util.List ---
-	rz_type_db_get_bitsize :: proc(typedb: ^Type_DB, type: ^Type) -> u64 ---
-	rz_type_free :: proc(type: ^Type) ---
-	rz_type_get_base_type :: proc(typedb: ^Type_DB, type: ^Type) -> ^Base_Type ---
-	rz_type_identifier_of_base_type_str :: proc(typedb: ^Type_DB, name: cstring) -> ^Type ---
-}
-
 // The path takes the ownership of the text, but not of the type.
 @(export)
 rz_type_path_new :: proc "c" (type: ^Type, path: cstring) -> ^Type_Path {

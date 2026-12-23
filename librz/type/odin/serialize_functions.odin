@@ -20,19 +20,6 @@ import util "rz:util/odin"
 @(private = "file")
 BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_type_as_string :: proc(typedb: ^Type_DB, type: ^Type) -> cstring ---
-	rz_type_callable_arg_free :: proc(argument: ^Callable_Arg) ---
-	rz_type_callable_arg_new :: proc(typedb: ^Type_DB, name: cstring, type: ^Type) -> ^Callable_Arg ---
-	rz_type_callable_free :: proc(callable: ^Callable) ---
-	rz_type_clone :: proc(type: ^Type) -> ^Type ---
-	rz_type_db_load_pending :: proc(typedb: ^Type_DB) ---
-	rz_type_free :: proc(type: ^Type) ---
-	rz_type_func_new :: proc(typedb: ^Type_DB, name: cstring, type: ^Type) -> ^Callable ---
-	rz_type_parse_string_single :: proc(parser: ^Type_Parser, code: cstring, error_message: ^cstring) -> ^Type ---
-}
-
 @(private = "file")
 Loader :: struct {
 	typedb: ^Type_DB,
