@@ -112,12 +112,17 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, false);
 	AesCbcCtx *ctx = (AesCbcCtx *)cry->user;
 
-	if (len < 1) {
+	if (!buf || len < 1) {
 		return false;
 	}
 
 	if (!ctx->iv_set) {
 		eprintf("IV not set. Use -I [iv]\n");
+		return false;
+	}
+
+	if (!ctx->st.key_size) {
+		RZ_LOG_ERROR("[!] crypto: the key of aes-cbc is not set\n");
 		return false;
 	}
 	const int diff = (AES_BLOCK_SIZE - (len % AES_BLOCK_SIZE)) % AES_BLOCK_SIZE;
@@ -157,7 +162,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 			for (j = 0; j < AES_BLOCK_SIZE; j++) {
 				obuf[i * AES_BLOCK_SIZE + j] ^= ctx->iv[j];
 			}
-			memcpy(ctx->iv, buf + AES_BLOCK_SIZE * i, AES_BLOCK_SIZE);
+			memcpy(ctx->iv, ibuf + AES_BLOCK_SIZE * i, AES_BLOCK_SIZE);
 		}
 	}
 

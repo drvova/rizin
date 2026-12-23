@@ -97,10 +97,18 @@ RZ_API bool rz_crypto_plugin_add(RZ_NONNULL RzCrypto *cry, RZ_NONNULL RzCryptoPl
 	return true;
 }
 
+/**
+ * \brief Remove a plugin from \p cry.
+ * \return true
+ *
+ * If the plugin is in use, it is terminated and no algorithm is selected afterwards.
+ */
 RZ_API bool rz_crypto_plugin_del(RZ_NONNULL RzCrypto *cry, RZ_NONNULL RzCryptoPlugin *plugin) {
 	rz_return_val_if_fail(cry && plugin, false);
-	if (cry->h == plugin && cry->h->fini) {
-		cry->h->fini(cry);
+	if (cry->h == plugin) {
+		if (cry->h->fini) {
+			cry->h->fini(cry);
+		}
 		cry->h = NULL;
 	}
 	ht_sp_delete(cry->plugins, plugin->name);
@@ -170,6 +178,14 @@ RZ_API void rz_crypto_reset(RZ_NONNULL RzCrypto *cry) {
 	cry->output_len = 0;
 }
 
+/**
+ * \brief Select the algorithm to be used by \p cry.
+ * \param algo Name of the algorithm.
+ * \return true if the algorithm exists and was initialized.
+ *
+ * The previous algorithm is terminated in any case. If the function fails, no
+ * algorithm is selected afterwards.
+ */
 RZ_API bool rz_crypto_use(RZ_NONNULL RzCrypto *cry, RZ_NONNULL const char *algo) {
 	rz_return_val_if_fail(cry && algo, false);
 	RzIterator it = (RzIterator){ 0 };
@@ -180,12 +196,13 @@ RZ_API bool rz_crypto_use(RZ_NONNULL RzCrypto *cry, RZ_NONNULL const char *algo)
 	if (cry->h && cry->h->fini && !cry->h->fini(cry)) {
 		RZ_LOG_ERROR("[!] crypto: error terminating '%s' plugin\n", cry->h->name);
 	}
+	cry->h = NULL;
 	rz_iterator_foreach(&it, val) {
 		RzCryptoPlugin *h = *val;
 		rz_warn_if_fail(h && h->use);
-		if (h && h->use(algo)) {
+		if (h && h->use && h->use(algo)) {
 			if (h->init && !h->init(cry)) {
-				RZ_LOG_ERROR("[!] crypto: error initializing '%s' plugin\n", cry->h->name);
+				RZ_LOG_ERROR("[!] crypto: error initializing '%s' plugin\n", h->name);
 				rz_iterator_fini(&it);
 				return false;
 			}
@@ -222,17 +239,33 @@ RZ_API int rz_crypto_final(RZ_NULLABLE RzCrypto *cry, RZ_NULLABLE const ut8 *buf
 	return (cry && cry->h && cry->h->final) ? cry->h->final(cry, buf, len) : 0;
 }
 
+/**
+ * \brief Append \p len bytes to the output, for the plugins.
+ * \return Length of the output, or 0 if the bytes could not be appended.
+ *
+ * If the output does not fit in memory or in an int, all of it is dropped, and
+ * nothing can be appended before rz_crypto_reset() was called.
+ */
 // TODO: internal api?? used from plugins? TODO: use rz_buf here
 RZ_API int rz_crypto_append(RZ_NONNULL RzCrypto *cry, RZ_NONNULL const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry && buf, -1);
-	if (cry->output_len + len > cry->output_size) {
-		cry->output_size += 4096 + len;
-		cry->output = realloc(cry->output, cry->output_size);
-	}
-	if (!cry->output) {
-		rz_warn_if_reached();
-		cry->output_size = 0;
+	if (len < 0 || (!cry->output && cry->output_len > 0)) {
 		return 0;
+	}
+	const st64 needed = (st64)cry->output_len + len;
+	if (needed > cry->output_size) {
+		const st64 size = RZ_MIN((st64)cry->output_size + RZ_CRYPTO_OUTPUT_SIZE + len, ST32_MAX);
+		ut8 *output = needed <= ST32_MAX ? realloc(cry->output, size) : NULL;
+		if (!output) {
+			RZ_LOG_ERROR("[!] crypto: failed to allocate %" PFMT64d " bytes for the output\n", needed);
+			RZ_FREE(cry->output);
+			cry->output_size = 0;
+			// A length without an output marks it as incomplete.
+			cry->output_len = RZ_MIN(needed, ST32_MAX);
+			return 0;
+		}
+		cry->output = output;
+		cry->output_size = size;
 	}
 	memcpy(cry->output + cry->output_len, buf, len);
 	cry->output_len += len;

@@ -149,6 +149,8 @@ RZ_API void rz_des_permute_key(ut32 *keylo, ut32 *keyhi) {
  * This is usually not necessary when executing DES.
  * Keep in mind that PC-1 is not injective on arbitrary values, as it drops the parity bits.
  * This inverse function simply sets the positions of those to 0.
+ * The halves are returned in the order of the key in memory: \p keylo receives the one
+ * which rz_des_permute_key() takes as \p keyhi, and the other way round.
  */
 RZ_API void rz_des_permute_key_inv(ut32 *keylo, ut32 *keyhi) {
 	rz_return_if_fail(keylo && keyhi);

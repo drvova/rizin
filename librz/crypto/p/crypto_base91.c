@@ -5,8 +5,6 @@
 #include <rz_crypto.h>
 #include <rz_util.h>
 
-#define INSIZE 32768
-
 static bool base91_set_key(RzCrypto *cry, const ut8 *key, int keylen, int mode, int direction) {
 	cry->dir = direction;
 	return true;
@@ -25,11 +23,12 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 		return false;
 	}
 
-	int olen = INSIZE;
+	int olen;
 	if (!cry || !buf || len < 1) {
 		return false;
 	}
-	ut8 *obuf = malloc(olen);
+	// The encoder writes two characters for 13 or 14 bits, the decoder at most one byte per character.
+	ut8 *obuf = malloc((size_t)len * 2 + 2);
 	if (!obuf) {
 		return false;
 	}

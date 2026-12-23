@@ -19,7 +19,7 @@ static bool base64_use(const char *algo) {
 }
 
 static bool update(RzCrypto *cry, const ut8 *buf, int len) {
-	if (len < 1) {
+	if (!buf || len < 1) {
 		return false;
 	}
 
@@ -33,11 +33,8 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 		}
 		rz_base64_encode((char *)obuf, (const ut8 *)buf, len);
 	} else {
-		olen = 4 + ((len / 4) * 3);
-		if (len > 0) {
-			olen -= (buf[len - 1] == '=') ? ((buf[len - 2] == '=') ? 2 : 1) : 0;
-		}
-		obuf = malloc(olen + 4);
+		// At most two bytes and a NUL byte follow the complete groups.
+		obuf = malloc((len / 4) * 3 + 3);
 		if (!obuf) {
 			return false;
 		}
