@@ -231,7 +231,10 @@ rz_spaces_unset :: proc "c" (spaces: ^Spaces, name: cstring) -> c.bool {
 		return false
 	}
 	spaces_foreach(spaces, proc "contextless" (space: ^Space, names: rawptr) {
-			rz_list_append((^List)(names), rawptr(rz_str_dup(space.name)))
+			name := rawptr(rz_str_dup(space.name))
+			if rz_list_append((^List)(names), name) == nil {
+				free(name)
+			}
 		}, names)
 	deleted := false
 	for node := names.head; node != nil; node = node.next {

@@ -127,7 +127,8 @@ rz_id_pool_grab_id :: proc "c" (pool: ^ID_Pool, id: ^u32) -> c.bool {
 	return true
 }
 
-// Give an id back to the pool. Returns false if it is not in use.
+// Give an id back to the pool. Returns false if it is not in use or if the
+// allocation fails.
 @(export)
 rz_id_pool_kick_id :: proc "c" (pool: ^ID_Pool, id: u32) -> c.bool {
 	if pool == nil || id < pool.start_id || id >= pool.next_id {
@@ -145,11 +146,15 @@ rz_id_pool_kick_id :: proc "c" (pool: ^ID_Pool, id: u32) -> c.bool {
 		if pool.freed_ids == nil {
 			return false
 		}
-		rz_vector_reserve(pool.freed_ids, 2)
+		// The vector must not stay empty, see rz_id_pool_grab_id().
+		if rz_vector_reserve(pool.freed_ids, 2) == nil {
+			rz_vector_free(pool.freed_ids)
+			pool.freed_ids = nil
+			return false
+		}
 	}
 	id := id
-	rz_vector_push(pool.freed_ids, &id)
-	return true
+	return rz_vector_push(pool.freed_ids, &id) != nil
 }
 
 @(export)
@@ -657,7 +662,7 @@ rz_oids_insert :: proc "c" (storage: ^Ordered_ID_Storage, data: rawptr, id, od: 
 		return false
 	}
 	order_grow(storage)
-	if !oids_od_binsert(storage, id^, od, data, user) {
+	if storage.psize <= storage.ptop || !oids_od_binsert(storage, id^, od, data, user) {
 		rz_id_storage_delete(storage.data, id^)
 		return false
 	}
