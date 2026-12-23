@@ -700,6 +700,27 @@ bool test_sdb_text_load_no_memory() {
 	sdb_free(db);
 	mu_end;
 }
+
+bool test_sdb_text_load_path_no_memory() {
+	const char *end = "sub\nk=v\n";
+	const size_t end_size = strlen(end);
+	const size_t size = MEMORY_LIMIT_SPARE + end_size;
+	char *buf = malloc(size);
+	mu_assert_notnull(buf, "allocate text");
+	memset(buf, '/', size - end_size);
+	memcpy(buf + size - end_size, end, end_size);
+	Sdb *db = sdb_new0();
+	struct rlimit old;
+	mu_assert_true(limit_memory(&old), "limit memory");
+	// an implementation which collects the empty names has no memory for the last one
+	bool succ = sdb_text_load_buf(db, buf, size);
+	mu_assert_eq(setrlimit(RLIMIT_AS, &old), 0, "restore limit");
+	free(buf);
+	mu_assert_null(sdb_const_get(db, "k"), "not loaded into another namespace");
+	mu_assert_streq(sdb_const_get(sdb_ns(db, "sub", false), "k"), succ ? "v" : NULL, "loaded or reported");
+	sdb_free(db);
+	mu_end;
+}
 #endif
 
 bool test_sdb_text_save_cycle() {
@@ -840,6 +861,7 @@ int all_tests() {
 	mu_run_test(test_sdb_text_load_unterminated);
 #if HAVE_MEMORY_LIMIT
 	mu_run_test(test_sdb_text_load_no_memory);
+	mu_run_test(test_sdb_text_load_path_no_memory);
 #endif
 	mu_run_test(test_sdb_text_save_empty_value);
 	mu_run_test(test_sdb_text_save_cycle);

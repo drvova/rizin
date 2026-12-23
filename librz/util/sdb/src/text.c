@@ -272,10 +272,12 @@ static bool text_save(Sdb *s, SdbTextBuf *tb, bool sort, RzList /*<char *>*/ *pa
 
 /**
  * \brief Save an Sdb database in plaintext format to a file descriptor using buffered writes.
+ *
+ * Namespaces that contain themselves, which sdb_ns_set() can create, are only saved once.
+ *
  * \param s Sdb instance to serialize
  * \param fd Destination file descriptor
  * \param sort Whether to sort keys and sub-namespaces lexicographically
- * Namespaces that contain themselves, which sdb_ns_set() can create, are only saved once.
  * \return true on success, false on allocation or write failure
  */
 RZ_API bool sdb_text_save_fd(Sdb *s, int fd, bool sort) {
@@ -320,7 +322,7 @@ typedef enum {
 } LoadState;
 
 typedef struct {
-	bool eof;
+	bool ok; // false if an allocation failed
 	char *buf;
 	size_t bufsz;
 	Sdb *root_db;
@@ -334,6 +336,13 @@ typedef struct {
 	bool unescape; // whether the prev char was a backslash, i.e. the current one is escaped
 } LoadCtx;
 
+// the namespace of the following lines is unknown if a part of the path is missing, so loading has to stop then
+static void load_push_path_token(LoadCtx *ctx) {
+	if (!rz_list_append(ctx->path, (void *)ctx->token_begin)) {
+		ctx->ok = false;
+	}
+}
+
 // to be called at the end of a line.
 // save all the data processed from the line into the database.
 // assumes that the ctx->buf is allocated until ctx->buf[ctx->pos] inclusive!
@@ -343,7 +352,10 @@ static void load_process_line(LoadCtx *ctx) {
 	ctx->buf[ctx->pos - ctx->shift] = '\0';
 	switch (ctx->state) {
 	case STATE_PATH: {
-		rz_list_append(ctx->path, (void *)ctx->token_begin);
+		load_push_path_token(ctx);
+		if (!ctx->ok) {
+			return;
+		}
 		RzListIter *it;
 		void *token_off_tmp;
 		ctx->cur_db = ctx->root_db;
@@ -422,7 +434,7 @@ static void load_process_single_char(LoadCtx *ctx) {
 	} else if (ctx->state == STATE_PATH && c == '/') {
 		// new path token
 		ctx->buf[ctx->pos - ctx->shift] = '\0';
-		rz_list_append(ctx->path, (void *)ctx->token_begin);
+		load_push_path_token(ctx);
 		ctx->token_begin = ctx->pos + 1;
 		ctx->shift = 0;
 	} else if (ctx->state == STATE_KEY && c == '=') {
@@ -461,7 +473,7 @@ static bool load_process_final_line(LoadCtx *ctx) {
 	load_process_line(ctx);
 	free(linebuf);
 	ctx->buf = NULL;
-	return true;
+	return ctx->ok;
 }
 
 static void load_ctx_fini(LoadCtx *ctx) {
@@ -469,7 +481,7 @@ static void load_ctx_fini(LoadCtx *ctx) {
 }
 
 static bool load_ctx_init(LoadCtx *ctx, Sdb *s, char *buf, size_t sz) {
-	ctx->eof = false;
+	ctx->ok = true;
 	ctx->buf = buf;
 	ctx->bufsz = sz;
 	ctx->root_db = s;
@@ -493,7 +505,7 @@ static bool load_ctx_init(LoadCtx *ctx, Sdb *s, char *buf, size_t sz) {
  * \param s Sdb instance which the entries and namespaces are added to
  * \param buf Data to load, does not have to be NUL-terminated. It is modified by unescaping in place.
  * \param sz Size of \p buf
- * \return false on allocation failure, in which case only a part of the data is loaded. Malformed lines are ignored.
+ * \return false if there is not enough memory to parse the data, in which case only a part of it is loaded. Malformed lines are ignored.
  */
 RZ_API bool sdb_text_load_buf(Sdb *s, char *buf, size_t sz) {
 	if (!sz) {
@@ -503,11 +515,11 @@ RZ_API bool sdb_text_load_buf(Sdb *s, char *buf, size_t sz) {
 	if (!load_ctx_init(&ctx, s, buf, sz)) {
 		return false;
 	}
-	bool ret = true;
-	while (ctx.pos < ctx.bufsz) {
+	while (ctx.ok && ctx.pos < ctx.bufsz) {
 		load_process_single_char(&ctx);
 	}
-	if (ctx.line_begin < ctx.bufsz && ctx.state != STATE_NEWLINE) {
+	bool ret = ctx.ok;
+	if (ret && ctx.line_begin < ctx.bufsz && ctx.state != STATE_NEWLINE) {
 		ret = load_process_final_line(&ctx);
 	}
 	load_ctx_fini(&ctx);
