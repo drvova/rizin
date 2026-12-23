@@ -283,6 +283,9 @@ RZ_IPI bool rz_line_replace_text(RZ_NONNULL RzLine *line, int start, int end, RZ
 	if (text_len >= RZ_LINE_BUFSIZE - rest_len) {
 		return false;
 	}
+	if (start == end && !text_len) {
+		return true;
+	}
 	undo_add_entry(line, start, rz_str_ndup(buf->data + start, end - start), rz_str_dup(text));
 	memmove(buf->data + start + text_len, buf->data + end, buf->length - end);
 	memcpy(buf->data + start, text, text_len);
@@ -1539,7 +1542,6 @@ static const char *readline_eof(RzLine *line) {
  * \param cb Called with \p user and the text before each key is read, or NULL. If it returns 0, the text is cleared.
  * \return The text, valid until the next call. Or NULL if there is no more input, or on ^D without any text.
  */
-
 RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallback cb, void *user) {
 	rz_return_val_if_fail(line, NULL);
 	int rows;

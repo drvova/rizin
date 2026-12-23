@@ -378,6 +378,25 @@ static bool test_line_undo_bounds(void) {
 	mu_end;
 }
 
+static bool test_line_undo_limit(void) {
+	RzLine *line = line_setup();
+	// "b" is the last entry, each "a" before it is one of its own
+	RzStrBuf keys;
+	rz_strbuf_init(&keys);
+	for (int i = 0; i < RZ_LINE_UNDOSIZE; i++) {
+		rz_strbuf_append(&keys, "a\x02");
+	}
+	// ^K at the end changes nothing, and must not drop the entries
+	rz_strbuf_append(&keys, "b\x05\x0b\x1f\n");
+	line_type(line, rz_strbuf_get(&keys));
+	rz_strbuf_fini(&keys);
+	char *text = repeat('a', RZ_LINE_UNDOSIZE);
+	mu_assert_streq_free(rz_str_dup(line->buffer.data), text, "undo after a command without effect");
+	free(text);
+	rz_cons_free(line->cons);
+	mu_end;
+}
+
 static bool test_line_undo_utf8(void) {
 	RzLine *line = line_setup();
 	line_type(line, "a\xc3\xa9\x7f\x1f\n");
@@ -904,6 +923,7 @@ bool all_tests() {
 	mu_run_test(test_line_kill_ring);
 	mu_run_test(test_line_backward_kill_word);
 	mu_run_test(test_line_undo_bounds);
+	mu_run_test(test_line_undo_limit);
 	mu_run_test(test_line_undo_utf8);
 	mu_run_test(test_line_editor);
 	mu_run_test(test_line_callback_clears);
