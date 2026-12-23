@@ -26,9 +26,21 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
+| `rz_config` | [librz/config/odin](../librz/config/odin) | all |
+| `rz_crypto` | [librz/crypto/odin](../librz/crypto/odin) | all; AES comes from nettle |
+| `rz_demangler` | [librz/demangler/odin](../librz/demangler/odin) | all |
+| `rz_diff` | [librz/diff/odin](../librz/diff/odin) | all |
+| `rz_flag` | [librz/flag/odin](../librz/flag/odin) | all |
+| `rz_hash` | [librz/hash/odin](../librz/hash/odin) | all; xxhash and BLAKE come from `subprojects` |
+| `rz_magic` | [librz/magic/odin](../librz/magic/odin) | all |
+| `rz_mark` | [librz/mark/odin](../librz/mark/odin) | all |
+| `rz_reg` | [librz/reg/odin](../librz/reg/odin) | all |
+| `rz_socket` | [librz/socket/odin](../librz/socket/odin) | all, but only used without OpenSSL |
+| `rz_syscall` | [librz/syscall/odin](../librz/syscall/odin) | all |
 
-No other library has been started. This is about 8% of the C code in `librz` and
-`binrz`. These files of `rz_util` stay in C:
+No other library has been started. This is about 11% of the C code in `librz` and
+`binrz`. The files `<library>_plugins.c` with the table of the configured plugins
+belong to the Odin build. These files of `rz_util` stay in C:
 
 * Tables, which both versions use: `asn1_oids.c`, `axml_resources.c`,
   `ebcdic_tables.c`, `unicode_blocks.c`, `unicode_tables.c`
