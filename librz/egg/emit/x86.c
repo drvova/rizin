@@ -315,7 +315,7 @@ static void emit_restore_stack(RzEgg *egg, int size) {
 }
 
 static void emit_get_while_end(RzEgg *egg, char *str, const char *ctxpush, const char *label) {
-	sprintf(str, "  push %s\n  jmp %s\n", ctxpush, label);
+	snprintf(str, RZ_EGG_WHILE_END_SIZE, "  push %s\n  jmp %s\n", ctxpush, label);
 }
 
 static void emit_while_end(RzEgg *egg, const char *labelback) {
@@ -511,7 +511,7 @@ static const char *emit_regs(RzEgg *egg, int idx) {
 }
 
 static void emit_get_ar(RzEgg *egg, char *out, int idx) {
-	const char *reg = emit_regs(egg, RZ_REG_AR_OFF + idx);
+	const char *reg = emit_regs(egg, (int)(RZ_REG_AR_OFF + (ut32)idx));
 
 	if (reg) {
 		strcpy(out, reg);

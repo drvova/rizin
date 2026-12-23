@@ -5,6 +5,9 @@
 
 #define CTX                  egg->context
 #define EGG_LANG_DSTVAL_SIZE 4096
+#define EGG_LANG_MAX_CONTEXT 31 ///< index of the last element of the arrays with an element for each context
+#define EGG_LANG_MAX_DEPTH   64 ///< of includes, inlines and syscall bodies inside of each other
+#define EGG_LANG_ABORTED     (-2) ///< result of the parser if the rest of the statement must be skipped
 
 static inline int is_var(char *x) {
 	return x[0] == '.' || ((x[0] == '*' || x[0] == '&') && x[1] == '.');
@@ -57,8 +60,56 @@ static char *trim(char *s) {
 	return s;
 }
 
+/**
+ * \brief Add numbers of the program, which wrap around instead of overflowing.
+ */
+static inline int add_wrapping(int a, int b) {
+	return (int)((ut32)a + (ut32)b);
+}
+
+/**
+ * \brief Append to the current element.
+ *
+ * An element which is too long is cut, and elem_n is the size of the buffer from then on, which
+ * rz_egg_compile() reports.
+ */
+static void elem_append(RzEgg *egg, char c) {
+	const int size = sizeof(egg->lang.elem);
+	if (egg->lang.elem_n < size - 1) {
+		egg->lang.elem[egg->lang.elem_n] = c;
+	}
+	if (egg->lang.elem_n < size) {
+		egg->lang.elem_n++;
+	}
+}
+
+static void elem_terminate(RzEgg *egg) {
+	egg->lang.elem[RZ_MIN(egg->lang.elem_n, (int)sizeof(egg->lang.elem) - 1)] = '\0';
+}
+
 static void rcc_pushstr(RzEgg *egg, char *str, int filter);
 static void rcc_context(RzEgg *egg, int delta);
+static int parse_char(RzEgg *egg, char c, int depth);
+
+/**
+ * \brief Parse the content of an include, an inline or a syscall body.
+ * \param depth Number of these which contain the caller
+ * \return false if the statement which caused this must be aborted
+ */
+static bool parse_nested(RzEgg *egg, const char *text, int depth) {
+	if (depth >= EGG_LANG_MAX_DEPTH) {
+		eprintf("%s:%d Includes, inlines and syscalls are nested too deeply\n",
+			egg->lang.file, egg->lang.line);
+		return false;
+	}
+	for (; *text; text++) {
+		if (parse_char(egg, *text, depth + 1) == EGG_LANG_ABORTED ||
+			egg->lang.elem_n >= (int)sizeof(egg->lang.elem)) {
+			return false;
+		}
+	}
+	return true;
+}
 
 enum {
 	NORMAL = 0,
@@ -134,10 +185,14 @@ RZ_API void rz_egg_lang_init(RzEgg *egg) {
 	egg->lang.mode = NORMAL;
 }
 
+/**
+ * \brief Free everything which the parser owns and reset its state.
+ */
 RZ_API void rz_egg_lang_free(RzEgg *egg) {
 	int i, j;
 
-	for (i = 0; i < egg->lang.nsyscalls; i++) {
+	// not only nsyscalls, because callers forget the syscalls by setting it to 0
+	for (i = 0; i < (int)RZ_ARRAY_SIZE(egg->lang.syscalls); i++) {
 		RZ_FREE(egg->lang.syscalls[i].name);
 		RZ_FREE(egg->lang.syscalls[i].arg);
 	}
@@ -300,6 +355,9 @@ static void rcc_mathop(RzEgg *egg, char **pos, int level) {
 	while (**pos && is_space(**pos)) {
 		(*pos)++;
 	}
+	if (!**pos) {
+		return;
+	}
 	next_pos = *pos + 1;
 
 	do {
@@ -447,7 +505,7 @@ static void rcc_element(RzEgg *egg, char *str) {
 			}
 			break;
 		case GOTO:
-			egg->lang.elem[egg->lang.elem_n] = 0;
+			elem_terminate(egg);
 			e->jmp(egg, egg->lang.elem, 0);
 			break;
 		case INCLUDE:
@@ -480,11 +538,11 @@ static void rcc_element(RzEgg *egg, char *str) {
 			} else {
 				num2 = 0;
 			}
-			num = atoi(str) + num2;
+			num = add_wrapping(atoi(str), num2);
 			egg->lang.stackframe = num;
 			egg->lang.stackfixed = num2;
 			if (egg->lang.mode != NAKED) {
-				e->frame(egg, egg->lang.stackframe + egg->lang.stackfixed);
+				e->frame(egg, add_wrapping(egg->lang.stackframe, egg->lang.stackfixed));
 			}
 		}
 		egg->lang.elem[0] = 0;
@@ -493,7 +551,7 @@ static void rcc_element(RzEgg *egg, char *str) {
 }
 
 static void rcc_pushstr(RzEgg *egg, char *str, int filter) {
-	int dotrim;
+	size_t dotrim;
 	int i, j, len, ch;
 	RzEggEmit *e = egg->remit;
 
@@ -531,6 +589,8 @@ static void rcc_pushstr(RzEgg *egg, char *str, int filter) {
 					break;
 				}
 				if (dotrim) {
+					// the string can end inside of the escape sequence
+					dotrim = RZ_MIN(dotrim, strlen(str + i + 1));
 					memmove(str + i + 1, str + i + dotrim + 1,
 						strlen(str + i + dotrim + 1) + 1);
 				}
@@ -545,11 +605,21 @@ static void rcc_pushstr(RzEgg *egg, char *str, int filter) {
 	RZ_FREE(egg->lang.dstvar);
 }
 
+/**
+ * \brief Get the operand for a variable, a string or anything else.
+ * \param out Buffer of at least 32 bytes for the operand of a variable. It is empty if there is none.
+ * \param _str Expression, for example `.var4:1`, `*.arg0` or `"string"`
+ * \param delta Offset which is added to the one of a variable
+ * \return The operand, which the caller must free, or NULL if \p _str is NULL
+ *
+ * Emits the code which stores a string in the stack. Sets the size and the prefix of the variable
+ * in the state of the parser.
+ */
 RZ_API char *rz_egg_lang_mkvar(RzEgg *egg, char *out, const char *_str, int delta) {
 	int i, len, qi;
 	char *oldstr = NULL, *str = NULL, foo[32], *q, *ret = NULL;
 
-	delta += egg->lang.stackfixed; // XXX can be problematic
+	delta = add_wrapping(delta, egg->lang.stackfixed); // XXX can be problematic
 	if (!_str) {
 		return NULL; /* fix segfault, but not badparsing */
 	}
@@ -571,14 +641,15 @@ RZ_API char *rz_egg_lang_mkvar(RzEgg *egg, char *out, const char *_str, int delt
 	}
 	if (str[0] == '.') {
 		RzEggEmit *e = egg->remit;
+		*out = '\0';
 		if (!strncmp(str + 1, "ret", 3)) {
 			rz_str_ncpy(out, e->retvar ? e->retvar : "", 32);
 		} else if (!strncmp(str + 1, "fix", 3)) {
-			int idx = (int)strtol(str + 4, NULL, 0) + delta + e->size;
-			e->get_var(egg, 0, out, idx - egg->lang.stackfixed);
+			int idx = add_wrapping((int)strtol(str + 4, NULL, 0), add_wrapping(delta, e->size));
+			e->get_var(egg, 0, out, (int)((ut32)idx - (ut32)egg->lang.stackfixed));
 			// sprintf(out, "%d(%%"RZ_BP")", -(atoi(str+4)+delta+RZ_SZ-egg->lang.stackfixed));
 		} else if (!strncmp(str + 1, "var", 3)) {
-			int idx = (int)strtol(str + 4, NULL, 0) + delta + e->size;
+			int idx = add_wrapping((int)strtol(str + 4, NULL, 0), add_wrapping(delta, e->size));
 			e->get_var(egg, 0, out, idx);
 			// sprintf(out, "%d(%%"RZ_BP")", -(atoi(str+4)+delta+RZ_SZ));
 		} else if (!strncmp(str + 1, "rarg", 4)) {
@@ -591,8 +662,8 @@ RZ_API char *rz_egg_lang_mkvar(RzEgg *egg, char *out, const char *_str, int delt
 				if (egg->lang.stackframe == 0) {
 					e->get_var(egg, 1, out, 4); // idx-4);
 				} else {
-					int idx = (int)strtol(str + 4, NULL, 0) + delta + e->size;
-					e->get_var(egg, 2, out, idx + 4);
+					int idx = add_wrapping((int)strtol(str + 4, NULL, 0), add_wrapping(delta, e->size));
+					e->get_var(egg, 2, out, add_wrapping(idx, 4));
 				}
 			} else {
 				/* TODO: return size of syscall */
@@ -776,9 +847,9 @@ static void set_nested(RzEgg *egg, const char *s) {
 
 static void rcc_context(RzEgg *egg, int delta) {
 	RzEggEmit *emit = egg->remit;
-	char str[256];
+	char str[RZ_EGG_WHILE_END_SIZE];
 
-	if (CTX > 31 || CTX < 0) {
+	if (CTX > EGG_LANG_MAX_CONTEXT || CTX < 0 || CTX + delta > EGG_LANG_MAX_CONTEXT || CTX + delta < 0) {
 		return;
 	}
 
@@ -799,7 +870,7 @@ static void rcc_context(RzEgg *egg, int delta) {
 
 	if (CTX == 0 && delta < 0) {
 		if (egg->lang.mode != NAKED) {
-			emit->frame_end(egg, egg->lang.stackframe + egg->lang.stackfixed, egg->lang.nbrackets);
+			emit->frame_end(egg, add_wrapping(egg->lang.stackframe, egg->lang.stackfixed), egg->lang.nbrackets);
 		}
 		if (egg->lang.mode == NORMAL) { /* XXX : commenting this makes hello.r unhappy! TODO: find a cleaner alternative */
 			egg->lang.stackframe = 0;
@@ -974,7 +1045,12 @@ static int parseinlinechar(RzEgg *egg, char c) {
 }
 
 /* TODO: split this function into several ones..quite long fun */
-static void rcc_next(RzEgg *egg) {
+/**
+ * \brief Handle the end of a statement.
+ * \param depth Number of includes, inlines and syscall bodies which contain it
+ * \return false if the statement was aborted
+ */
+static bool rcc_next(RzEgg *egg, int depth) {
 	const char *ocn;
 	RzEggEmit *e = egg->remit;
 	char *str = NULL, *p, *ptr, buf[64];
@@ -986,53 +1062,52 @@ static void rcc_next(RzEgg *egg) {
 		}
 		rz_sys_setenv(egg->lang.setenviron, egg->lang.elem);
 		RZ_FREE(egg->lang.setenviron);
-		return;
+		return true;
 	}
 	if (egg->lang.includefile) {
-		char *p, *q, *path;
+		char *text, *path;
 		if (egg->lang.elem_n > 0) {
 			egg->lang.elem[egg->lang.elem_n - 1] = 0;
 		}
 		path = find_include(egg->lang.includedir, egg->lang.includefile);
 		if (!path) {
 			eprintf("Cannot find include file '%s'\n", egg->lang.elem);
-			return;
+			return true;
 		}
 		RZ_FREE(egg->lang.includefile);
 		RZ_FREE(egg->lang.includedir);
 		rcc_reset_callname(egg);
-		p = q = rz_file_slurp(path, NULL);
-		if (p) {
+		text = rz_file_slurp(path, NULL);
+		bool parsed = true;
+		if (text) {
 			int oline = ++(egg->lang.line);
 			egg->lang.elem[0] = 0; // TODO: this must be a separate function
 			egg->lang.elem_n = 0;
 			egg->lang.line = 0;
-			for (; *p; p++) {
-				rz_egg_lang_parsechar(egg, *p);
-			}
-			free(q);
+			parsed = parse_nested(egg, text, depth);
+			free(text);
 			egg->lang.line = oline;
 		} else {
 			eprintf("Cannot find '%s'\n", path);
 		}
 		free(path);
-		return;
+		return parsed;
 	}
 	egg->lang.docall = 1;
 	if (egg->lang.callname) {
 		if (!strcmp(egg->lang.callname, "goto")) {
 			if (egg->lang.nargs != 1) {
 				eprintf("Invalid number of arguments for goto()\n");
-				return;
+				return true;
 			}
 			e->jmp(egg, egg->lang.ctxpush[CTX], 0);
 			rcc_reset_callname(egg);
-			return;
+			return true;
 		}
 		if (!strcmp(egg->lang.callname, "break")) {
 			e->trap(egg);
 			rcc_reset_callname(egg);
-			return;
+			return true;
 		}
 		ptr = strchr(egg->lang.callname, '=');
 		if (ptr) {
@@ -1041,22 +1116,22 @@ static void rcc_next(RzEgg *egg) {
 		}
 		ocn = skipspaces(egg->lang.callname);
 		if (!ocn) {
-			return;
+			return true;
 		}
 		str = rz_egg_lang_mkvar(egg, buf, ocn, 0);
 		if (!str) {
 			eprintf("Cannot mkvar\n");
-			return;
+			return true;
 		}
 		if (*ocn == '.') {
 			e->call(egg, str, 1);
 		}
 		if (!strcmp(str, "while")) {
 			char var[128];
-			if (egg->lang.lastctxdelta >= 0) {
+			if (egg->lang.lastctxdelta >= 0 || CTX < 1) {
 				eprintf("ERROR: Unsupported while syntax\n");
 				free(str);
-				return;
+				return true;
 			}
 			sprintf(var, "__begin_%d_%d_%d\n", egg->lang.nfunctions, CTX, egg->lang.nestedi[CTX - 1]);
 			e->while_end(egg, var); // get_frame_label (1));
@@ -1064,27 +1139,25 @@ static void rcc_next(RzEgg *egg) {
 		} else {
 			for (i = 0; i < egg->lang.nsyscalls; i++) {
 				if (!strcmp(str, egg->lang.syscalls[i].name)) {
-					p = egg->lang.syscallbody;
+					// a copy, because the body can define another one
+					p = egg->lang.syscallbody ? rz_str_dup(egg->lang.syscallbody) : NULL;
 					e->comment(egg, "set syscall args");
 					e->syscall_args(egg, egg->lang.nargs);
 					egg->lang.docall = 0;
 					e->comment(egg, "syscall");
-					rz_egg_lang_parsechar(egg, '\n'); /* FIX parsing issue */
-					if (p) {
-						for (; *p; p++) {
-							rz_egg_lang_parsechar(egg, *p);
-						}
-					} else {
-						char *q, *s = e->syscall(egg, egg->lang.nargs);
-						if (s) {
-							for (q = s; *q; q++) {
-								rz_egg_lang_parsechar(egg, *q);
-							}
-							free(s);
-						} else {
-							eprintf("Cannot get @syscall payload\n");
-						}
+					parse_char(egg, '\n', depth); /* FIX parsing issue */
+					if (!p) {
+						p = e->syscall(egg, egg->lang.nargs);
 					}
+					if (!p) {
+						eprintf("Cannot get @syscall payload\n");
+					} else if (!parse_nested(egg, p, depth)) {
+						free(p);
+						free(str);
+						rcc_reset_callname(egg);
+						return false;
+					}
+					free(p);
 					egg->lang.docall = 0;
 					break;
 				}
@@ -1092,12 +1165,13 @@ static void rcc_next(RzEgg *egg) {
 			if (egg->lang.docall) {
 				for (i = 0; i < egg->lang.ninlines; i++) {
 					if (!strcmp(str, egg->lang.inlines[i].name)) {
-						p = egg->lang.inlines[i].body;
 						egg->lang.docall = 0;
 						e->comment(egg, "inline");
-						rz_egg_lang_parsechar(egg, '\n'); /* FIX parsing issue */
-						for (; *p; p++) {
-							rz_egg_lang_parsechar(egg, *p);
+						parse_char(egg, '\n', depth); /* FIX parsing issue */
+						if (!parse_nested(egg, egg->lang.inlines[i].body, depth)) {
+							free(str);
+							rcc_reset_callname(egg);
+							return false;
 						}
 						egg->lang.docall = 0;
 						break;
@@ -1145,7 +1219,7 @@ static void rcc_next(RzEgg *egg) {
 	} else { // handle mathop
 		int vs = 'l';
 		char type, *eq, *ptr = egg->lang.elem, *tmp;
-		egg->lang.elem[egg->lang.elem_n] = '\0';
+		elem_terminate(egg);
 		ptr = (char *)skipspaces(ptr);
 		if (*ptr) {
 			eq = strchr(ptr, '=');
@@ -1216,9 +1290,10 @@ static void rcc_next(RzEgg *egg) {
 		}
 	}
 	free(str);
+	return true;
 }
 
-RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
+static int parse_char(RzEgg *egg, char c, int depth) {
 	RzEggEmit *e = egg->remit;
 	char *ptr, str[64], *tmp_ptr = NULL;
 	int i, j;
@@ -1245,14 +1320,14 @@ RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
 		if (c != egg->lang.quoteline) {
 			if (egg->lang.quotelinevar == 1) {
 				if (c == '`') {
-					egg->lang.elem[egg->lang.elem_n] = 0;
+					elem_terminate(egg);
 					egg->lang.elem_n = 0;
 					tmp_ptr = rz_egg_lang_mkvar(egg, str, egg->lang.elem, 0);
 					rz_egg_printf(egg, "%s", tmp_ptr);
 					free(tmp_ptr);
 					egg->lang.quotelinevar = 0;
 				} else {
-					egg->lang.elem[egg->lang.elem_n++] = c;
+					elem_append(egg, c);
 				}
 			} else {
 				if (c == '`') {
@@ -1287,7 +1362,7 @@ RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
 			return -1;
 		}
 		if (c == egg->lang.slurp && egg->lang.oc != '\\') { // close egg->lang.slurp
-			egg->lang.elem[egg->lang.elem_n] = '\0';
+			elem_terminate(egg);
 			if (egg->lang.elem_n > 0) {
 				rcc_element(egg, egg->lang.elem);
 			} else {
@@ -1296,13 +1371,15 @@ RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
 			egg->lang.elem_n = 0;
 			egg->lang.slurp = 0;
 		} else {
-			egg->lang.elem[egg->lang.elem_n++] = c;
+			elem_append(egg, c);
 		}
-		egg->lang.elem[egg->lang.elem_n] = '\0';
+		elem_terminate(egg);
 	} else {
 		switch (c) {
 		case ';':
-			rcc_next(egg);
+			if (!rcc_next(egg, depth)) {
+				return EGG_LANG_ABORTED;
+			}
 			break;
 		case '"':
 			egg->lang.slurp = '"';
@@ -1313,7 +1390,7 @@ RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
 			break;
 		case '{':
 			if (CTX > 0) {
-				if (CTX > 31 || CTX < 0) {
+				if (CTX >= EGG_LANG_MAX_CONTEXT || CTX < 0) {
 					eprintf("Sinking before overflow\n");
 					CTX = 0;
 					break;
@@ -1396,7 +1473,7 @@ RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
 			if (egg->lang.oc == '\n' || egg->lang.oc == '}') {
 				egg->lang.quoteline = '\n';
 			} else {
-				egg->lang.elem[egg->lang.elem_n++] = c;
+				elem_append(egg, c);
 			}
 			break;
 		case '#':
@@ -1408,16 +1485,16 @@ RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
 			if (egg->lang.oc == '/') {
 				egg->lang.skipline = 1;
 			} else {
-				egg->lang.elem[egg->lang.elem_n++] = c;
+				elem_append(egg, c);
 			}
 			break;
 		default:
-			egg->lang.elem[egg->lang.elem_n++] = c;
+			elem_append(egg, c);
 		}
 		if (egg->lang.slurp) {
 			if (egg->lang.elem_n) {
 				ptr = egg->lang.elem;
-				egg->lang.elem[egg->lang.elem_n] = '\0';
+				elem_terminate(egg);
 				while (is_space(*ptr)) {
 					ptr++;
 				}
@@ -1430,4 +1507,13 @@ RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
 		egg->lang.oc = c;
 	}
 	return 0;
+}
+
+/**
+ * \brief Parse the next character of the program and emit the assembly of what is complete.
+ * \return 0 to continue, 1 at the end of a data or inline block, or a negative number if the
+ *         current statement is not supported
+ */
+RZ_API int rz_egg_lang_parsechar(RzEgg *egg, char c) {
+	return parse_char(egg, c, 0);
 }
