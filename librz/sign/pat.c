@@ -273,7 +273,7 @@ static bool flirt_pat_parse_line(RzFlirtNode *root, RzStrBuf *sb, ut32 line_num,
 			// :0000 -> public function
 			offset = strtol(tmp_tok + 1, NULL, 16);
 			to_append = module->public_functions;
-		} else if (len_tok == 5 && tmp_tok[0] == '^') {
+		} else if (len_tok >= 5 && tmp_tok[0] == '^') {
 			// ^0000 -> reference function
 			offset = strtol(tmp_tok + 1, NULL, 16);
 			to_append = module->referenced_functions;
@@ -310,7 +310,7 @@ static bool flirt_pat_parse_line(RzFlirtNode *root, RzStrBuf *sb, ut32 line_num,
 			goto err;
 		}
 
-		for (ut32 i = 0, o = 0; i < len_tok && rz_list_length(module->tail_bytes) < 0xFF; i += 2, o++) {
+		for (ut32 i = 0, o = 0; i < len_tok && o <= UT16_MAX && rz_list_length(module->tail_bytes) < 0xFF; i += 2, o++) {
 			if (tmp_tok[i] == '.' && tmp_tok[i + 1] == '.') {
 				continue;
 			} else if (!IS_HEXCHAR(tmp_tok[i]) || !IS_HEXCHAR(tmp_tok[i + 1])) {
@@ -369,7 +369,6 @@ RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_string_pattern_from_buffer(RZ_NON
 	}
 
 	char buffer[PAT_LINE_BUFFER_SIZE];
-	const char *buffer_end = buffer + sizeof(buffer);
 	ut32 line_num = 1;
 	char *newline = NULL;
 	st64 read = 0;
@@ -398,22 +397,22 @@ RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_string_pattern_from_buffer(RZ_NON
 
 	bool tail_bytes = optimization != RZ_FLIRT_NODE_OPTIMIZE_MAX;
 	do {
-		if (newline && rz_strbuf_length(line) > 0) {
+		if (newline) {
 			char *p = newline + 1;
-			pat_dbg("%05u: %s\n", line_num, rz_strbuf_get(line));
-			bool parsed = flirt_pat_parse_line(root, line, line_num, tail_bytes);
-			rz_strbuf_fini(line);
-			rz_strbuf_init(line);
-			if (!parsed) {
-				break;
+			if (rz_strbuf_length(line) > 0) {
+				pat_dbg("%05u: %s\n", line_num, rz_strbuf_get(line));
+				bool parsed = flirt_pat_parse_line(root, line, line_num, tail_bytes);
+				rz_strbuf_fini(line);
+				rz_strbuf_init(line);
+				if (!parsed) {
+					break;
+				}
 			}
 			line_num++;
-			if (p < buffer_end && *p) {
-				if ((newline = strchr(p, '\n'))) {
-					newline[0] = 0;
-				}
-				rz_strbuf_append(line, p);
+			if ((newline = strchr(p, '\n'))) {
+				newline[0] = 0;
 			}
+			rz_strbuf_append(line, p);
 			continue;
 		}
 		memset(buffer, 0, sizeof(buffer));
@@ -449,7 +448,7 @@ RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_string_pattern_from_buffer(RZ_NON
 
 static void flirt_pat_append_prelude(RzStrBuf *prelude, RZ_NONNULL const RzFlirtNode *child) {
 	for (ut32 i = 0; i < child->length; i++) {
-		if (child->pattern_mask[i]) {
+		if (child->pattern_mask[i] == 0xFF) {
 			rz_strbuf_appendf(prelude, "%02X", child->pattern_bytes[i]);
 		} else {
 			rz_strbuf_append(prelude, "..");

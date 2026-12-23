@@ -257,10 +257,22 @@ static void flirt_node_shorten_pattern(RzFlirtNode *node, ut32 from) {
 	memmove(node->pattern_bytes, node->pattern_bytes + from, node->length);
 	memmove(node->pattern_mask, node->pattern_mask + from, node->length);
 
-	ut64 upper_mask = ~(UT64_MAX << node->length);
-	node->variant_mask &= upper_mask;
+	if (node->length < sizeof(node->variant_mask) * 8) {
+		ut64 upper_mask = ~(UT64_MAX << node->length);
+		node->variant_mask &= upper_mask;
+	}
 }
 
+static inline bool flirt_node_is_leaf(const RzFlirtNode *node) {
+	return rz_list_empty(node->child_list);
+}
+
+/**
+ * Inserts \p node, which is a leaf, in the tree of \p root and takes its ownership.
+ *
+ * A node has either modules or children, because only that can be written to a
+ * file. So a leaf whose pattern is only the begin of another one is its sibling.
+ */
 static bool flirt_node_shorten_and_insert(const RzFlirtNode *root, RzFlirtNode *node) {
 	RzListIter *it;
 	RzFlirtNode *child;
@@ -276,32 +288,28 @@ static bool flirt_node_shorten_and_insert(const RzFlirtNode *root, RzFlirtNode *
 				break;
 			}
 		}
+		bool child_ends = child->length == i;
+		bool node_ends = node->length == i;
 		if (i == 0) {
 			continue;
-		} else if (child->length == i && node->length == child->length) {
+		} else if (child_ends && node_ends && flirt_node_is_leaf(child)) {
 			// same pattern just merge.
 			rz_list_join(child->module_list, node->module_list);
 			rz_sign_flirt_node_free(node);
 			rz_list_sort(child->module_list, (RzListComparator)flirt_compare_module, NULL);
 			return true;
-		} else if (child->length == i) {
+		} else if (node_ends || (child_ends && flirt_node_is_leaf(child))) {
+			continue;
+		} else if (child_ends) {
 			// partial pattern match but matches the child
 			flirt_node_shorten_pattern(node, i);
 			if (!flirt_node_shorten_and_insert(child, node)) {
 				return false;
 			}
 			rz_list_sort(child->child_list, (RzListComparator)flirt_compare_node, NULL);
-		} else if (node->length == i) {
-			// partial pattern match but matches the node
-			rz_list_set_val(it, node);
-			flirt_node_shorten_pattern(child, i);
-			if (!rz_list_append(node->child_list, child)) {
-				RZ_LOG_ERROR("FLIRT: cannot append child to optimized list.\n");
-				rz_sign_flirt_node_free(child);
-				return false;
-			}
 		} else {
 			// partial pattern match, requires to check the middle node
+			i = RZ_MIN(i, RZ_FLIRT_MAX_PRELUDE_SIZE);
 			middle_node = flirt_create_child(child->pattern_bytes, child->pattern_mask, i);
 			if (!middle_node) {
 				rz_sign_flirt_node_free(node);

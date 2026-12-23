@@ -298,6 +298,277 @@ static void collect_errors(const char *output, const char *funcname, const char 
 	}
 }
 
+#define PATTERN_PART "554889E59090909090909090909090909090909090909090" \
+		     "90"
+
+static RzFlirtNode *parse_pat_info(const char *pat, ut32 optimization, RzFlirtInfo *info) {
+	RzBuffer *buffer = rz_buf_new_with_string(pat);
+	RzFlirtNode *node = rz_sign_flirt_parse_string_pattern_from_buffer(buffer, optimization, info);
+	rz_buf_free(buffer);
+	return node;
+}
+
+static char *write_pat(const RzFlirtNode *node) {
+	RzBuffer *buffer = rz_buf_new_empty(0);
+	bool written = rz_sign_flirt_write_string_pattern_to_buffer(node, buffer);
+	rz_buf_seek(buffer, 0, RZ_BUF_SET);
+	char *pat = written ? rz_buf_to_string(buffer) : NULL;
+	rz_buf_free(buffer);
+	return pat;
+}
+
+bool test_flirt_pat_empty_lines(void) {
+	const char *pat =
+		"\n"
+		"31C04885D2741F488D4417FF4839C77610EB1D0F1F4400004883E8014839C777 13 9867 0033 :0000 first\n"
+		"\n"
+		"\n"
+		"41C04885D2741F488D4417FF4839C77610EB1D0F1F4400004883E8014839C777 13 9867 0033 :0000 second\n"
+		"\r\n"
+		"51C04885D2741F488D4417FF4839C77610EB1D0F1F4400004883E8014839C777 13 9867 0033 :0000 third";
+	RzFlirtNode *node = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	mu_assert_notnull(node, "node");
+	mu_assert_eq(rz_list_length(node->child_list), 3, "the lines after an empty line are read");
+	rz_sign_flirt_node_free(node);
+
+	rz_strbuf_init(&logged_errors);
+	rz_log_add_callback(collect_errors);
+	node = parse_pat_info("\n\n31 bad\n", RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	rz_log_del_callback(collect_errors);
+	mu_assert_notnull(node, "node");
+	mu_assert_streq(rz_strbuf_get(&logged_errors), "ERROR: FLIRT: invalid crc16 length (bad) at line 3\n",
+		"empty lines count");
+	rz_strbuf_fini(&logged_errors);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_pat_large_reference_offset(void) {
+	RzFlirtNode *node = parse_pat_info("554889E5 00 0000 0040 :0000 name ^12345 ref \n---\n", RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	mu_assert_notnull(node, "node");
+	RzFlirtNode *child = rz_list_first_val(node->child_list);
+	mu_assert_notnull(child, "references can have offsets above 0xffff, which the writer creates");
+	RzFlirtModule *module = rz_list_first_val(child->module_list);
+	RzFlirtFunction *ref = rz_list_first_val(module->referenced_functions);
+	mu_assert_notnull(ref, "reference");
+	mu_assert_eq(ref->offset, 0x12345, "offset");
+	mu_assert_streq(ref->name, "ref", "name");
+	char *pat = write_pat(node);
+	mu_assert_notnull(pat, "write");
+	mu_assert_notnull(strstr(pat, " ^12345 ref "), "written like it was read");
+	free(pat);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_pat_tail_offset_limit(void) {
+#define TEST_TAIL_VARIANTS 0xffff
+	// Offsets of tail bytes have 16 bits.
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_strbuf_append(&sb, "554889E5 00 0000 0040 :0000 name ");
+	for (ut32 i = 0; i < TEST_TAIL_VARIANTS; i++) {
+		rz_strbuf_append(&sb, "..");
+	}
+	rz_strbuf_append(&sb, "AABBCC\n---\n");
+	RzFlirtNode *node = parse_pat_info(rz_strbuf_get(&sb), RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	rz_strbuf_fini(&sb);
+	mu_assert_notnull(node, "node");
+	RzFlirtNode *child = rz_list_first_val(node->child_list);
+	mu_assert_notnull(child, "child");
+	RzFlirtModule *module = rz_list_first_val(child->module_list);
+	mu_assert_eq(rz_list_length(module->tail_bytes), 1, "bytes behind the last offset are dropped");
+	RzFlirtTailByte *tail = rz_list_first_val(module->tail_bytes);
+	mu_assert_eq(tail->offset, TEST_TAIL_VARIANTS, "offset");
+	mu_assert_eq(tail->value, 0xAA, "value");
+	rz_sign_flirt_node_free(node);
+#undef TEST_TAIL_VARIANTS
+	mu_end;
+}
+
+bool test_flirt_pat_partial_mask(void) {
+	// Some architectures mask only a part of a byte, as 32-bit ARM branches do.
+	RzFlirtNode *node = parse_pat_info("55EB48 00 0000 0040 :0000 name \n---\n", RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	mu_assert_notnull(node, "node");
+	RzFlirtNode *child = rz_list_first_val(node->child_list);
+	mu_assert_notnull(child, "child");
+	child->pattern_mask[1] = 0xF0;
+	char *pat = write_pat(node);
+	mu_assert_streq(pat,
+		"55..48.......................................................... 00 0000 0040 :0000 name \n"
+		"---\n",
+		"a partly masked byte is variant");
+	free(pat);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_pat_optimize_nested_prefixes(void) {
+	// The pattern of every function is the begin of the next one, or differs in the last byte.
+	const char *pat =
+		"5548 00 0000 0002 :0000 short\n"
+		"554889E5 00 0000 0004 :0000 longer\n"
+		"554889E5C3 00 0000 0005 :0000 longest\n"
+		"554889E5C4 00 0000 0005 :0000 other\n"
+		"5548 00 0000 0003 :0000 short_too\n"
+		"554889E5 00 0000 0006 :0000 longer_too\n"
+		"5549 00 0000 0002 :0000 unrelated\n"
+		"---\n";
+	static const char *const names[] = { "short ", "longer ", "longest ", "other ", "short_too ", "longer_too ", "unrelated " };
+	RzFlirtInfo info = { 0 };
+	RzFlirtNode *node = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, &info);
+	mu_assert_notnull(node, "patterns that are the begin of another one");
+	mu_assert_eq(info.type, RZ_FLIRT_FILE_TYPE_PAT, "type");
+	mu_assert_eq(info.u.pat.n_modules, 5, "number of leaves, two of them have two modules");
+
+	char *written = write_pat(node);
+	mu_assert_notnull(written, "write");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		mu_assert_notnull(strstr(written, names[i]), names[i]);
+	}
+	free(written);
+
+	RzBuffer *sig = rz_buf_new_empty(0);
+	RzFlirtCompressedOptions opts = {
+		.version = 10,
+		.arch = RZ_FLIRT_SIG_ARCH_386,
+		.libname = "test_nested",
+	};
+	mu_assert_true(rz_sign_flirt_write_compressed_pattern_to_buffer(node, sig, &opts), "write sig");
+	rz_sign_flirt_node_free(node);
+	rz_buf_seek(sig, 0, RZ_BUF_SET);
+	node = rz_sign_flirt_parse_compressed_pattern_from_buffer(sig, RZ_FLIRT_SIG_ARCH_ANY, NULL);
+	rz_buf_free(sig);
+	mu_assert_notnull(node, "read sig");
+	written = write_pat(node);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		mu_assert_notnull(strstr(written, names[i]), names[i]);
+	}
+	free(written);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_pat_optimize_long_patterns(void) {
+	// The common part is longer than what one node of the optimized tree can hold.
+	const char *pat = PATTERN_PART PATTERN_PART "01" PATTERN_PART PATTERN_PART " 00 0000 0040 :0000 first\n" PATTERN_PART PATTERN_PART "02" PATTERN_PART ".." PATTERN_PART " 00 0000 0040 :0000 second\n"
+						    "---\n";
+	RzFlirtNode *flat = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	mu_assert_notnull(flat, "flat");
+	mu_assert_eq(rz_list_length(flat->child_list), 2, "two functions");
+	char *expected = write_pat(flat);
+	rz_sign_flirt_node_free(flat);
+	RzFlirtNode *tree = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, NULL);
+	mu_assert_notnull(tree, "tree");
+	mu_assert_eq(rz_list_length(tree->child_list), 1, "common prefix");
+	char *written = write_pat(tree);
+	mu_assert_streq(written, expected, "the patterns are complete");
+	free(written);
+	free(expected);
+	rz_sign_flirt_node_free(tree);
+
+	pat = "55" PATTERN_PART ".." PATTERN_PART PATTERN_PART "AABB 00 0000 0040 :0000 first\n"
+	      "5501 00 0000 0040 :0000 second\n"
+	      "---\n";
+	tree = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, NULL);
+	mu_assert_notnull(tree, "tree");
+	RzFlirtNode *middle = rz_list_first_val(tree->child_list);
+	mu_assert_notnull(middle, "common prefix");
+	mu_assert_eq(rz_list_length(middle->child_list), 2, "both functions");
+	RzFlirtNode *first = rz_list_last_val(middle->child_list);
+	mu_assert_eq(first->length, 78, "length without the common prefix");
+	mu_assert_eq(first->variant_mask, 1ull << 52, "variant byte");
+	rz_sign_flirt_node_free(tree);
+#undef PATTERN_PART
+	mu_end;
+}
+
+static RzSigDBEntry *new_entry(const char *bin_name, const char *path) {
+	RzSigDBEntry *entry = RZ_NEW0(RzSigDBEntry);
+	entry->bin_name = rz_str_dup(bin_name);
+	entry->file_path = rz_str_dup(path);
+	entry->short_path = entry->file_path;
+	return entry;
+}
+
+bool test_sigdb_merge_duplicates(void) {
+	RzSigDb *db = rz_sign_sigdb_new();
+	RzSigDb *other = rz_sign_sigdb_new();
+	mu_assert_true(rz_sign_sigdb_add_entry(db, new_entry("elf", "a.sig")), "add");
+	mu_assert_true(rz_sign_sigdb_add_entry(other, new_entry("elf", "a.sig")), "add the same to the other");
+	mu_assert_true(rz_sign_sigdb_add_entry(other, new_entry("pe", "b.sig")), "add another");
+	mu_assert_true(rz_sign_sigdb_merge(db, other), "merge");
+	mu_assert_eq(ht_pu_size(db->entries), 2, "entries of both");
+	mu_assert_eq(ht_pu_size(other->entries), 0, "moved");
+	mu_assert_true(other->entries->opt.finiKV != NULL, "the other database owns what is added later");
+	mu_assert_true(rz_sign_sigdb_add_entry(other, new_entry("elf", "c.sig")), "add later");
+	mu_assert_true(rz_sign_sigdb_merge(db, db), "merge with itself");
+	mu_assert_eq(ht_pu_size(db->entries), 2, "keeps the entries");
+	rz_sign_sigdb_free(other);
+	rz_sign_sigdb_free(db);
+	mu_end;
+}
+
+bool test_sigdb_list_without_path(void) {
+	RzSigDb *db = rz_sign_sigdb_new();
+	mu_assert_true(rz_sign_sigdb_add_entry(db, new_entry("elf", "a.sig")), "add");
+	mu_assert_true(rz_sign_sigdb_add_entry(db, new_entry("elf", NULL)), "add without path");
+	mu_assert_true(rz_sign_sigdb_add_entry(db, new_entry("pe", NULL)), "add another without path");
+	RzList *list = rz_sign_sigdb_list(db);
+	mu_assert_notnull(list, "list");
+	mu_assert_eq(rz_list_length(list), 3, "all entries");
+	RzSigDBEntry *last = rz_list_last_val(list);
+	mu_assert_streq(last->file_path, "a.sig", "sorted by path");
+	db->entries->opt.finiKV = NULL;
+	rz_sign_sigdb_free(db);
+	rz_list_free(list);
+	mu_end;
+}
+
+bool test_sigdb_load_long_path(void) {
+#define TEST_PATH_DEPTH  6
+#define TEST_NAME_LENGTH 200
+	char name[TEST_NAME_LENGTH + 1];
+	memset(name, 'd', sizeof(name));
+	name[TEST_NAME_LENGTH] = 0;
+	char *path = rz_file_temp("rz_test_sigdb_long");
+	const char *names[TEST_PATH_DEPTH + 4] = { name, name, name, name, name, name, "elf", "x86", "64", "a.pat" };
+	char *dirs[RZ_ARRAY_SIZE(names)];
+	bool created = true;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		created = created && rz_sys_mkdirp(path) && rz_file_is_directory(path);
+		dirs[i] = path;
+		path = rz_str_newf("%s" RZ_SYS_DIR "%s", path, names[i]);
+	}
+	const char *pat = "554889E5 00 0000 0020 :0000 name\n---\n";
+	created = created && rz_file_dump(path, (const ut8 *)pat, (int)strlen(pat), false);
+	RzSigDb *db = created ? rz_sign_sigdb_load_database(dirs[TEST_PATH_DEPTH], true) : NULL;
+	rz_file_rm(path);
+	free(path);
+	for (size_t i = RZ_ARRAY_SIZE(names); i > 0; i--) {
+		rz_file_rm(dirs[i - 1]);
+		free(dirs[i - 1]);
+	}
+	mu_assert_true(created, "create the sigdb");
+	mu_assert_notnull(db, "load");
+	RzList *list = rz_sign_sigdb_list(db);
+	mu_assert_eq(rz_list_length(list), 1, "found below a path of more than 1024 characters");
+	RzSigDBEntry *entry = rz_list_first_val(list);
+	mu_assert_streq(entry->short_path, "elf" RZ_SYS_DIR "x86" RZ_SYS_DIR "64" RZ_SYS_DIR "a.pat", "path in the sigdb");
+	mu_assert_streq(entry->base_name, "a.pat", "base name");
+	mu_assert_streq(entry->bin_name, "elf", "bin name");
+	mu_assert_streq(entry->arch_name, "x86", "arch name");
+	mu_assert_eq(entry->arch_bits, 64, "arch bits");
+	mu_assert_eq(entry->n_modules, 1, "modules");
+	mu_assert_null(entry->details, "details");
+	db->entries->opt.finiKV = NULL;
+	rz_sign_sigdb_free(db);
+	rz_list_free(list);
+#undef TEST_NAME_LENGTH
+#undef TEST_PATH_DEPTH
+	mu_end;
+}
+
 bool test_flirt_apply_without_functions(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "rz_core_new");
@@ -778,6 +1049,15 @@ int all_tests() {
 	mu_run_test(test_flirt_pat_unsorted_local_apply_no_delete);
 	mu_run_test(test_flirt_sig_truncated_multimodule_no_double_free);
 	mu_run_test(test_flirt_write_nondeflate_error_no_double_free);
+	mu_run_test(test_flirt_pat_empty_lines);
+	mu_run_test(test_flirt_pat_large_reference_offset);
+	mu_run_test(test_flirt_pat_tail_offset_limit);
+	mu_run_test(test_flirt_pat_partial_mask);
+	mu_run_test(test_flirt_pat_optimize_nested_prefixes);
+	mu_run_test(test_flirt_pat_optimize_long_patterns);
+	mu_run_test(test_sigdb_merge_duplicates);
+	mu_run_test(test_sigdb_list_without_path);
+	mu_run_test(test_sigdb_load_long_path);
 	mu_run_test(test_flirt_apply_without_functions);
 	mu_run_test(test_flirt_sigdb_apply_failure);
 	return tests_passed != tests_run;
