@@ -7,11 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_crypto_append :: proc(crypto: ^Crypto, data: [^]u8, length: c.int) -> c.int ---
-}
-
 // Gives the plugin a zeroed state, to be released with cipher_fini().
 cipher_new_state :: proc "contextless" (crypto: ^Crypto, $State: typeid) -> bool {
 	if !util.precondition(crypto != nil) {

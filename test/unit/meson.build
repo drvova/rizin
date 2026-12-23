@@ -68,6 +68,7 @@ if get_option('enable_tests')
     'core_seek',
     'core_task',
     'crypto',
+    'crypto_ciphers',
     'debruijn',
     'debug',
     'debug_session',

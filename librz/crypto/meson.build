@@ -55,12 +55,18 @@ rz_crypto_sources = [
   'p/crypto_sm4_ecb.c'
 ]
 
+if use_odin
+  subdir('odin')
+  rz_crypto_sources = [rz_crypto_odin, 'crypto_plugins.c']
+endif
+
 nettle_proj = subproject('nettle')
 aes_dep = nettle_proj.get_variable('aes_dep')
 
 rz_crypto = library('rz_crypto', rz_crypto_sources,
   include_directories: [platform_inc],
   dependencies: [rz_util_dep, aes_dep],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,
