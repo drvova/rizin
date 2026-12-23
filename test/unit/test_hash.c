@@ -774,6 +774,29 @@ bool test_murmur3_chunks(void) {
 	mu_end;
 }
 
+// A context has to be usable without init, because it can be added after rz_hash_cfg_init().
+bool test_configure_after_init(void) {
+	static const char *const algorithms[] = { "murmur3-x86-32", "murmur3-x86-128", "murmur3-x64-128", "jenkins", "ssdeep", "xxhash32", "xxhash64" };
+	ut8 data[100];
+	memset(data, 0xa5, sizeof(data));
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(algorithms); i++) {
+		RzHashCfg *md = rz_hash_cfg_new(rh);
+		mu_assert_true(rz_hash_cfg_init(md), "init");
+		mu_assert_true(rz_hash_cfg_configure(md, algorithms[i]), "configure");
+		mu_assert_true(rz_hash_cfg_update(md, data, sizeof(data)), "update");
+		mu_assert_true(rz_hash_cfg_final(md), "final");
+		char *digest = rz_hash_cfg_get_result_string(md, algorithms[i], NULL, false);
+		char *expected = rz_hash_cfg_calculate_small_block_string(rh, algorithms[i], data, sizeof(data), NULL, false);
+		mu_assert_streq(digest, expected, algorithms[i]);
+		free(digest);
+		free(expected);
+		rz_hash_cfg_free(md);
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_hash_layout);
 	mu_run_test(test_message_digest_configure);
@@ -797,6 +820,7 @@ bool all_tests() {
 	mu_run_test(test_ssdeep_compare);
 	mu_run_test(test_murmur3_large);
 	mu_run_test(test_murmur3_chunks);
+	mu_run_test(test_configure_after_init);
 	return tests_passed != tests_run;
 }
 
