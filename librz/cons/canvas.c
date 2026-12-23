@@ -331,13 +331,23 @@ RZ_API void rz_cons_canvas_write(RzConsCanvas *c, const char *s) {
 		}
 
 		int columns;
-		int slen = fit_columns(s_part, piece_len, c->w - column, &columns);
-		if (slen > 0) {
-			int end = seek_column(c, c->y, offset, columns);
+		const int room = c->w - column;
+		int slen = fit_columns(s_part, piece_len, room, &columns);
+		// The first half of a fullwidth character in the last column becomes a space.
+		const bool is_split = slen < piece_len && columns < room;
+		if (slen > 0 || is_split) {
+			int end = seek_column(c, c->y, offset, is_split ? room : columns);
 			if (end < 0 || !replace_bytes(c, c->y, offset, end - offset, s_part, slen)) {
 				break;
 			}
 			offset += slen;
+		}
+		if (is_split) {
+			if (!replace_bytes(c, c->y, offset, 0, " ", 1)) {
+				break;
+			}
+			offset++;
+			columns = room;
 		}
 
 		int attr_len = slen <= 0 && s_part != s ? 1 : columns;
@@ -349,9 +359,9 @@ RZ_API void rz_cons_canvas_write(RzConsCanvas *c, const char *s) {
 		s = s_part + piece_len;
 		if (ch == '\n') {
 			c->attr = Color_RESET;
-			// Behind a full line this is the beginning of the next one, which keeps its attribute.
+			// The text behind the written one, which may be the next line, keeps its attribute.
 			int loc = c->y * c->w + column;
-			if (column < c->w || !__attributeAt(c, loc)) {
+			if ((!columns && column < c->w) || !__attributeAt(c, loc)) {
 				__stampAttribute(c, loc, 0);
 			}
 			c->y++;

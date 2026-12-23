@@ -179,6 +179,9 @@ bool test_canvas_fullwidth(void) {
 	mu_assert_streq_free(rz_cons_canvas_to_string(c), "vwxyz", "first half replaced");
 	write_at(c, 1, 0, "日本語");
 	mu_assert_streq_free(rz_cons_canvas_to_string(c), "v日本", "last one does not fit");
+	write_at(c, 0, 0, "uvwxyz");
+	write_at(c, 1, 0, "日本語" Color_GREEN "a");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "u日本", "nothing behind the one which does not fit");
 	rz_cons_canvas_free(c);
 	rz_cons_free(cons);
 	mu_end;
@@ -200,6 +203,10 @@ bool test_canvas_attributes(void) {
 	write_at(c, 0, 1, "red");
 	write_at(c, 0, 0, Color_GREEN "abcdef\n");
 	mu_assert_streq_free(rz_cons_canvas_to_string(c), Color_GREEN "abcdef\n" Color_RESET "red", "color ends with the line");
+	rz_cons_canvas_clear(c);
+	write_at(c, 3, 0, Color_RED "red");
+	write_at(c, 0, 0, Color_GREEN "abc\n");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), Color_GREEN "abc" Color_RED "red\n", "text behind has its color");
 	rz_cons_canvas_free(c);
 
 	// More attributes than the text of the canvas has room for.
