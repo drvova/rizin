@@ -5,6 +5,11 @@ rz_diff_sources = [
   'fastcdc.c',
 ]
 
+if use_odin
+  subdir('odin')
+  rz_diff_sources = [rz_diff_odin]
+endif
+
 if host_machine.system() == 'sunos'
   # workaround for Solaris until https://github.com/mesonbuild/meson/issues/4328 is fixed
   dep_math = declare_dependency(link_args: '-lm')
@@ -17,6 +22,7 @@ dependencies = [rz_util_dep, dep_math]
 rz_diff = library('rz_diff', rz_diff_sources,
   include_directories: [platform_inc],
   dependencies: dependencies,
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

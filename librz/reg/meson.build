@@ -6,9 +6,15 @@ rz_reg_sources = [
   'rvalue.c',
 ]
 
+if use_odin
+  subdir('odin')
+  rz_reg_sources = [rz_reg_odin]
+endif
+
 rz_reg = library('rz_reg', rz_reg_sources,
   include_directories: [platform_inc],
   dependencies: [rz_util_dep],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

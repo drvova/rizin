@@ -5,6 +5,11 @@ rz_magic_sources = [
   'magic.c'
 ]
 
+if use_odin
+  subdir('odin')
+  rz_magic_sources = [rz_magic_odin]
+endif
+
 rz_magic_deps = [rz_util_dep]
 if sys_magic.found()
   message('Use system-provided magic library')
@@ -16,6 +21,7 @@ endif
 rz_magic = library('rz_magic', rz_magic_sources,
   include_directories: platform_inc,
   dependencies: rz_magic_deps,
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,
