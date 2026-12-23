@@ -80,11 +80,11 @@ clone :: #force_inline proc "contextless" (text: string) -> cstring {
 // Parses the number at the start of a part of a field.
 @(private = "file")
 parse_number :: proc "contextless" (text: string) -> u64 {
-	// strtoull() stops at the end of the field, but would skip spaces to the next one.
+	// strtoul() stops at the end of the field, but would skip spaces to the next one.
 	if len(text) == 0 {
 		return 0
 	}
-	return u64(libc.strtoull(cstring(raw_data(text)), nil, 0))
+	return u64(libc.strtoul(cstring(raw_data(text)), nil, 0))
 }
 
 // Returns the bits of a size, which is in bits after a '.', and in bytes otherwise.
