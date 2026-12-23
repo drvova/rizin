@@ -621,6 +621,204 @@ bool test_old_config_setter_rollback(void) {
 	mu_end;
 }
 
+bool test_config_value_aliases(void) {
+	RzConfig *cfg = rz_config_new(NULL);
+	mu_assert_true(rz_config_add_string(cfg, "alias.string", NULL, "abcdef"), "add string");
+	mu_assert_true(rz_config_set_string(cfg, "alias.string", rz_config_get_string(cfg, "alias.string")), "set string to itself");
+	mu_assert_streq(rz_config_get_string(cfg, "alias.string"), "abcdef", "same string");
+	mu_assert_true(rz_config_set_string(cfg, "alias.string", rz_config_get_string(cfg, "alias.string") + 2), "set string to a part of itself");
+	mu_assert_streq(rz_config_get_string(cfg, "alias.string"), "cdef", "part of the string");
+
+	mu_assert_true(rz_config_add_set(cfg, "alias.zet", NULL, "a", "b", NULL), "add set");
+	const RzConfigEntry *entry = rz_vector_index_ptr(&cfg->sorted_vars, 1);
+	mu_assert_streq(rz_config_entry_get_name(entry), "alias.zet", "second entry");
+	mu_assert_true(rz_config_set_set(cfg, "alias.zet", entry->var.value.set), "set the set to itself");
+	mu_assert_eq(rz_set_s_size(entry->var.value.set), 2, "same set");
+	mu_assert_true(rz_set_s_contains(entry->var.value.set, "b"), "same element");
+
+	rz_config_set(cfg, "legacy.string", "abcdef");
+	mu_assert_notnull(rz_config_set(cfg, "legacy.string", rz_config_get(cfg, "legacy.string") + 2), "set legacy string");
+	mu_assert_streq(rz_config_get(cfg, "legacy.string"), "cdef", "part of the legacy string");
+	rz_config_set_i(cfg, "legacy.int", 123);
+	mu_assert_notnull(rz_config_set(cfg, "legacy.int", rz_config_get(cfg, "legacy.int") + 1), "set legacy integer");
+	mu_assert_streq(rz_config_get(cfg, "legacy.int"), "23", "part of the legacy integer");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.int"), 23, "value of the legacy integer");
+	rz_config_free(cfg);
+	mu_end;
+}
+
+bool test_config_toggle_legacy(void) {
+	RzConfig *cfg = rz_config_new(NULL);
+	rz_config_set_b(cfg, "legacy.bool", true);
+	mu_assert_true(rz_config_toggle_bool(cfg, "legacy.bool"), "toggle legacy bool");
+	mu_assert_false(rz_config_get_b(cfg, "legacy.bool"), "legacy bool is off");
+	mu_assert_true(rz_config_toggle_bool(cfg, "legacy.bool"), "toggle legacy bool again");
+	mu_assert_true(rz_config_get_b(cfg, "legacy.bool"), "legacy bool is on");
+	rz_config_set_readonly(cfg, "legacy.bool", true);
+	mu_assert_false(rz_config_toggle_bool(cfg, "legacy.bool"), "toggle legacy read-only bool");
+
+	// The value has the bits of the flags of a bound boolean.
+	rz_config_set_i(cfg, "legacy.int", 0xc0000001);
+	mu_assert_false(rz_config_toggle_bool(cfg, "legacy.int"), "toggle legacy integer");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.int"), 0xc0000001, "integer is unchanged");
+
+	rz_config_set_cb(cfg, "legacy.rejected", "true", reject_setter);
+	mu_assert_false(rz_config_toggle(cfg, "legacy.rejected"), "toggle fails if the setter fails");
+	mu_assert_true(rz_config_get_b(cfg, "legacy.rejected"), "rejected value is unchanged");
+
+	mu_assert_true(rz_config_add_bool(cfg, "new.bool", NULL, true), "add bool");
+	mu_assert_true(rz_config_get_b(cfg, "new.bool"), "legacy getter of a new bool");
+	rz_config_free(cfg);
+	mu_end;
+}
+
+bool test_config_set_ownership(void) {
+	RzConfig *cfg = rz_config_new(NULL);
+	rz_config_add_set(cfg, "own.set", NULL, "a", NULL);
+	rz_config_add_bool(cfg, "own.bool", NULL, true);
+	RzConfigHold *hold = rz_config_hold_new2(cfg, "own.set", NULL);
+	mu_assert_notnull(hold, "hold set");
+	rz_config_set_readonly(cfg, "own.set", true);
+	// These only leak if the value is not released on failure.
+	mu_assert_false(rz_config_set_set2(cfg, "own.set", "b", NULL), "set read-only set");
+	mu_assert_false(rz_config_set_set3(cfg, "own.set", "b,c"), "set read-only set from string");
+	mu_assert_false(rz_config_set_set2(cfg, "own.bool", "b", NULL), "set bool to a set");
+	rz_config_hold_restore_and_free(hold);
+	RzSetS *set = rz_config_get_set(cfg, "own.set");
+	mu_assert_eq(rz_set_s_size(set), 1, "read-only set is unchanged");
+	mu_assert_true(rz_set_s_contains(set, "a"), "read-only element is unchanged");
+	rz_set_s_free(set);
+	rz_config_free(cfg);
+	mu_end;
+}
+
+static int logged_messages = 0;
+
+static void count_messages(const char *output, const char *funcname, const char *filename,
+	ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	logged_messages++;
+}
+
+bool test_old_config_string_integer(void) {
+	RzConfig *cfg = rz_config_new(NULL);
+	rz_config_set(cfg, "legacy.size", "10M");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.size"), 10 * 1024 * 1024, "initial size");
+	rz_config_set(cfg, "legacy.size", "2K");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.size"), 2048, "changed size");
+	rz_config_set(cfg, "legacy.size", "none");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.size"), 0, "no size");
+
+	// Strings which are no numbers are not evaluated, because that can cause a warning.
+	logged_messages = 0;
+	rz_log_add_callback(count_messages);
+	rz_config_set(cfg, "legacy.size", "beefh");
+	rz_log_del_callback(count_messages);
+	mu_assert_eq(logged_messages, 0, "a string is set without a message");
+
+	rz_config_set_i_cb(cfg, "legacy.max", UT64_MAX, reject_setter);
+	mu_assert_null(rz_config_set(cfg, "legacy.max", "5"), "rejected value");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.max"), UT64_MAX, "maximum is restored");
+	rz_config_free(cfg);
+	mu_end;
+}
+
+bool test_old_config_readonly_result(void) {
+	RzConfig *cfg = rz_config_new(NULL);
+	rz_config_set_i(cfg, "legacy.int", 1);
+	rz_config_set(cfg, "legacy.str", "a");
+	rz_config_set_b(cfg, "legacy.bool", true);
+	mu_assert_true(rz_config_set_integer(cfg, "legacy.int", 2), "set legacy integer");
+	mu_assert_true(rz_config_set_string(cfg, "legacy.str", "b"), "set legacy string");
+	mu_assert_true(rz_config_set_bool(cfg, "legacy.bool", false), "set legacy bool");
+	rz_config_set_readonly(cfg, "legacy.int", true);
+	rz_config_set_readonly(cfg, "legacy.str", true);
+	rz_config_set_readonly(cfg, "legacy.bool", true);
+	mu_assert_false(rz_config_set_integer(cfg, "legacy.int", 3), "set read-only legacy integer");
+	mu_assert_false(rz_config_set_string(cfg, "legacy.str", "c"), "set read-only legacy string");
+	mu_assert_false(rz_config_set_bool(cfg, "legacy.bool", true), "set read-only legacy bool");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.int"), 2, "read-only integer is unchanged");
+	mu_assert_streq(rz_config_get(cfg, "legacy.str"), "b", "read-only string is unchanged");
+	mu_assert_false(rz_config_get_b(cfg, "legacy.bool"), "read-only bool is unchanged");
+	rz_config_free(cfg);
+	mu_end;
+}
+
+typedef struct {
+	RzConfig *cfg;
+	bool result;
+	int counter;
+} GrowingSetter;
+
+// Adds so many variables that the entries of the configuration are moved.
+static bool grow_setter(void *user, void *data) {
+	(void)data;
+	GrowingSetter *ctx = user;
+	char name[32];
+	for (int i = 0; i < 200; i++) {
+		rz_config_add_bool(ctx->cfg, rz_strf(name, "added.%d", ctx->counter++), NULL, true);
+	}
+	return ctx->result;
+}
+
+bool test_old_config_setter_adds(void) {
+	GrowingSetter ctx = { 0 };
+	RzConfig *cfg = ctx.cfg = rz_config_new(&ctx);
+	rz_config_set_i(cfg, "legacy.int", 42);
+	rz_config_node_get(cfg, "legacy.int")->setter = grow_setter;
+	mu_assert_null(rz_config_set_i(cfg, "legacy.int", 99), "failing setter which adds variables");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.int"), 42, "old value is restored");
+	mu_assert_streq(rz_config_get(cfg, "legacy.int"), "42", "old string is restored");
+	mu_assert_null(rz_config_set(cfg, "legacy.int", "99"), "failing setter which adds variables, by string");
+	mu_assert_eq(rz_config_get_i(cfg, "legacy.int"), 42, "old value is restored again");
+
+	ctx.result = true;
+	RzConfigNode *node = rz_config_set_i(cfg, "legacy.int", 99);
+	mu_assert_ptreq(node, rz_config_node_get(cfg, "legacy.int"), "returned node is the current one");
+	mu_assert_eq(node->i_value, 99, "value of the returned node");
+	rz_config_free(cfg);
+	mu_end;
+}
+
+bool test_config_interval_null(void) {
+	RzConfig *cfg = rz_config_new(NULL);
+	rz_config_add_interval(cfg, "null.itv", NULL, 0x10, 0x20);
+	logged_messages = 0;
+	rz_log_add_callback(count_messages);
+	bool ret = rz_config_set_interval3(cfg, "null.itv", NULL);
+	rz_log_del_callback(count_messages);
+	mu_assert_true(ret, "set interval to NULL");
+	mu_assert_eq(logged_messages, 0, "NULL is a valid value");
+	RzInterval itv = rz_config_get_interval(cfg, "null.itv");
+	mu_assert_eq(rz_itv_begin(itv), 0, "begin of the empty interval");
+	mu_assert_eq(rz_itv_size(itv), 0, "size of the empty interval");
+	rz_config_free(cfg);
+	mu_end;
+}
+
+// The Odin version mirrors these structures, librz/config/odin/abi.odin has the same checks.
+bool test_config_layout(void) {
+#if UINTPTR_MAX == UINT64_MAX
+	mu_assert_eq(rz_offsetof(RzConfigVar, options), 16, "RzConfigVar.options");
+	mu_assert_eq(rz_offsetof(RzConfigVar, flags), 24, "RzConfigVar.flags");
+	mu_assert_eq(rz_offsetof(RzConfigVar, value), 32, "RzConfigVar.value");
+	mu_assert_eq(rz_offsetof(RzConfigVar, bind), 32, "RzConfigVar.bind");
+	mu_assert_eq(rz_offsetof(RzConfigOwned, validator), 16, "RzConfigOwned.validator");
+	mu_assert_eq(rz_offsetof(RzConfigOwned, validator_user), 24, "RzConfigOwned.validator_user");
+	mu_assert_eq(rz_offsetof(RzConfigBind, get_options), 24, "RzConfigBind.get_options");
+	mu_assert_eq(rz_offsetof(RzConfigNode, flags), 8, "RzConfigNode.flags");
+	mu_assert_eq(rz_offsetof(RzConfigNode, value), 16, "RzConfigNode.value");
+	mu_assert_eq(rz_offsetof(RzConfigNode, i_value), 24, "RzConfigNode.i_value");
+	mu_assert_eq(rz_offsetof(RzConfigNode, setter), 56, "RzConfigNode.setter");
+	mu_assert_eq(rz_offsetof(RzConfigNode, desc), 64, "RzConfigNode.desc");
+	mu_assert_eq(rz_offsetof(RzConfigNode, options), 72, "RzConfigNode.options");
+	mu_assert_eq(rz_offsetof(RzConfigEntry, var), 8, "RzConfigEntry.var");
+	mu_assert_eq(rz_offsetof(RzConfigEntry, node), 8, "RzConfigEntry.node");
+	mu_assert_eq(sizeof(RzConfigEntry), 88, "size of RzConfigEntry");
+#endif
+	mu_assert_eq(rz_offsetof(RzConfig, sorted_vars), sizeof(void *), "RzConfig.sorted_vars");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_config_strings);
 	mu_run_test(test_config_intergers);
@@ -630,6 +828,14 @@ bool all_tests() {
 	mu_run_test(test_config_invalid);
 	mu_run_test(test_config_binds);
 	mu_run_test(test_old_config_setter_rollback);
+	mu_run_test(test_config_value_aliases);
+	mu_run_test(test_config_toggle_legacy);
+	mu_run_test(test_config_set_ownership);
+	mu_run_test(test_old_config_string_integer);
+	mu_run_test(test_old_config_readonly_result);
+	mu_run_test(test_old_config_setter_adds);
+	mu_run_test(test_config_interval_null);
+	mu_run_test(test_config_layout);
 	return tests_passed != tests_run;
 }
 

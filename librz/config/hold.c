@@ -150,25 +150,25 @@ RZ_API RzConfigHold *rz_config_hold_new2(RZ_NONNULL RzConfig *cfg, ...) {
 	return hold;
 }
 
-static bool config_hold_set_bool(RzConfigEntry *entry, bool value, void *user) {
+static bool config_hold_set_bool(RzConfig *cfg, RzConfigEntry *entry, bool value) {
 	if (entry->is_variable) {
 		return rz_config_var_set_bool(&entry->var, value);
 	}
-	return rz_config_node_set_bool(&entry->node, value, user);
+	return rz_config_node_set_bool(cfg, &entry->node, value);
 }
 
-static bool config_hold_set_integer(RzConfigEntry *entry, ut64 value, void *user) {
+static bool config_hold_set_integer(RzConfig *cfg, RzConfigEntry *entry, ut64 value) {
 	if (entry->is_variable) {
 		return rz_config_var_set_integer(&entry->var, value);
 	}
-	return rz_config_node_set_integer(&entry->node, value, user);
+	return rz_config_node_set_integer(cfg, &entry->node, value);
 }
 
-static bool config_hold_set_string(RzConfigEntry *entry, const char *value, void *user) {
+static bool config_hold_set_string(RzConfig *cfg, RzConfigEntry *entry, const char *value) {
 	if (entry->is_variable) {
 		return rz_config_var_set_string(&entry->var, value);
 	}
-	return rz_config_node_set_string(&entry->node, value, user);
+	return rz_config_node_set_string(cfg, &entry->node, value);
 }
 
 /**
@@ -181,7 +181,7 @@ RZ_API void rz_config_hold_restore(RZ_NULLABLE RzConfigHold *hold) {
 		return;
 	}
 
-	void *cfg_user = hold->cfg->user;
+	RzConfig *cfg = hold->cfg;
 
 	ConfigValue *cv;
 	// we iterate from the last to the first as order matters.
@@ -190,18 +190,18 @@ RZ_API void rz_config_hold_restore(RZ_NULLABLE RzConfigHold *hold) {
 			continue;
 		}
 
-		RzConfigEntry *entry = config_find_entry(hold->cfg, cv->name);
+		RzConfigEntry *entry = config_find_entry(cfg, cv->name);
 		if (!entry) {
 			RZ_LOG_WARN("config-hold: failed to get node named '%s'\n", cv->name);
 			continue;
 		}
 
 		if (RZ_CONFIG_VAR_IS_TYPE(cv->flags, RZ_CONFIG_VAR_TYPE_BOOL)) {
-			config_hold_set_bool(entry, cv->value.boolean, cfg_user);
+			config_hold_set_bool(cfg, entry, cv->value.boolean);
 		} else if (RZ_CONFIG_VAR_IS_TYPE(cv->flags, RZ_CONFIG_VAR_TYPE_INT)) {
-			config_hold_set_integer(entry, cv->value.integer, cfg_user);
+			config_hold_set_integer(cfg, entry, cv->value.integer);
 		} else if (RZ_CONFIG_VAR_IS_TYPE(cv->flags, RZ_CONFIG_VAR_TYPE_STR)) {
-			config_hold_set_string(entry, cv->value.string, cfg_user);
+			config_hold_set_string(cfg, entry, cv->value.string);
 		} else if (RZ_CONFIG_VAR_IS_TYPE(cv->flags, RZ_CONFIG_VAR_TYPE_SET)) {
 			// ownership of set moved to var.
 			rz_config_var_set_set2(&entry->var, cv->value.set);
