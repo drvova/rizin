@@ -18,10 +18,51 @@
 RZ_LIB_VERSION(rz_search);
 
 typedef struct {
-	ut64 end;
+	ut64 end; ///< Address after the last byte of \p data.
+	size_t capacity; ///< Maximum of \p len. \p data has twice this size, to append the start of the next block.
 	int len;
 	ut8 data[];
 } RzSearchLeftover;
+
+/**
+ * \brief Returns the last bytes before \p from, with space for at least \p capacity bytes.
+ *
+ * Keywords can be added between two blocks, so \p capacity may be larger than for the previous one.
+ */
+static RzSearchLeftover *prepare_leftover(RzSearch *s, ut64 from, size_t capacity) {
+	RzSearchLeftover *left = s->data;
+	if (left && left->end != from) {
+		left->len = 0;
+	}
+	if (left && left->capacity >= capacity) {
+		return left;
+	}
+	const int len = left ? left->len : 0;
+	left = realloc(left, sizeof(RzSearchLeftover) + 2 * capacity);
+	if (!left) {
+		return NULL;
+	}
+	left->capacity = capacity;
+	left->len = len;
+	left->end = from;
+	s->data = left;
+	return left;
+}
+
+/**
+ * \brief Returns the index in the \p left_len bytes before \p from where the search for \p kw starts.
+ */
+static int leftover_start(RzSearch *s, RzSearchKeyword *kw, ut64 from, int left_len) {
+	const ut64 distance = from - kw->last;
+	return s->overlap || distance >= left_len ? 0 : left_len - distance;
+}
+
+/**
+ * \brief Returns the index in the block of \p len bytes at \p from where the search for \p kw starts.
+ */
+static int block_start(RzSearch *s, RzSearchKeyword *kw, ut64 from, int len) {
+	return s->overlap || from >= kw->last ? 0 : RZ_MIN(kw->last - from, len);
+}
 
 RZ_API RzSearch *rz_search_new(int mode) {
 	RzSearch *s = RZ_NEW0(RzSearch);
@@ -79,13 +120,16 @@ RZ_API int rz_search_set_string_limits(RzSearch *s, ut32 min, ut32 max) {
 
 RZ_API int rz_search_strings_update(RzSearch *s, ut64 from, const ut8 *buf, int len) {
 	rz_return_val_if_fail(s && buf && len, -1);
+	if (len < 0) {
+		return -1;
+	}
 
 	RzUtilStrScanOptions scan_opt = {
 		.max_str_length = len,
 		.min_str_length = s->string_min,
 		.prefer_big_endian = false,
 	};
-	RzList *str_list = rz_list_new();
+	RzList *str_list = rz_list_newf((RzListFree)rz_detected_string_free);
 	if (!str_list) {
 		return 0;
 	}
@@ -99,19 +143,21 @@ RZ_API int rz_search_strings_update(RzSearch *s, ut64 from, const ut8 *buf, int 
 	RzListIter *iter, *iter2;
 	RzSearchKeyword *kw;
 
-	int matches = 0;
+	const int old_nhits = s->nhits;
+	int t = 1;
 	rz_list_foreach (s->kws, iter, kw) {
 		RzDetectedString *dstr;
 		rz_list_foreach (str_list, iter2, dstr) {
-			if (rz_search_legacy_hit_new(s, kw, dstr->addr) != 1) {
+			t = rz_search_legacy_hit_new(s, kw, dstr->addr);
+			if (t != 1) {
 				// Max hits or error
-				break;
+				goto beach;
 			}
-			matches++;
 		}
 	}
-	RZ_FREE_CUSTOM(str_list, rz_list_free);
-	return matches;
+beach:
+	rz_list_free(str_list);
+	return t ? s->nhits - old_nhits : -1;
 }
 
 RZ_API int rz_search_magic_update(RzSearch *s, ut64 from, const ut8 *buf, int len) {
@@ -187,37 +233,30 @@ RZ_API int rz_search_deltakey_update(RzSearch *s, ut64 from, const ut8 *buf, int
 	RzListIter *iter;
 	int longest = 0, i, j;
 	RzSearchKeyword *kw;
-	RzSearchLeftover *left;
 	const int old_nhits = s->nhits;
+	if (len < 0) {
+		return -1;
+	}
 	rz_list_foreach (s->kws, iter, kw) {
 		longest = RZ_MAX(longest, kw->keyword_length + 1);
 	}
 	if (!longest) {
 		return 0;
 	}
-	if (s->data) {
-		left = s->data;
-		if (left->end != from) {
-			left->len = 0;
-		}
-	} else {
-		left = malloc(sizeof(RzSearchLeftover) + (size_t)2 * (longest - 1));
-		if (!left) {
-			return -1;
-		}
-		s->data = left;
-		left->len = 0;
+	RzSearchLeftover *left = prepare_leftover(s, from, longest - 1);
+	if (!left) {
+		return -1;
 	}
 
 	ut64 len1 = left->len + RZ_MIN(longest - 1, len);
 	memcpy(left->data + left->len, buf, len1 - left->len);
 	rz_list_foreach (s->kws, iter, kw) {
+		if (!kw->keyword_length) {
+			// Length of the last match of a regexp search
+			continue;
+		}
 		ut8 *a = kw->bin_keyword;
-		i = s->overlap ||
-				!kw->count
-			? 0
-			: from - kw->last < left->len ? kw->last + left->len - from
-						      : 0;
+		i = leftover_start(s, kw, from, left->len);
 		for (; i + kw->keyword_length < len1 && i < left->len; i++) {
 			if ((ut8)(left->data[i + 1] - left->data[i]) == a[0]) {
 				j = 1;
@@ -239,8 +278,7 @@ RZ_API int rz_search_deltakey_update(RzSearch *s, ut64 from, const ut8 *buf, int
 				}
 			}
 		}
-		i = s->overlap || !kw->count ? 0 : from < kw->last ? kw->last - from
-								   : 0;
+		i = block_start(s, kw, from, len);
 		for (; i + kw->keyword_length < len; i++) {
 			if ((ut8)(buf[i + 1] - buf[i]) == a[0]) {
 				j = 1;
@@ -340,35 +378,31 @@ static bool brute_force_match(RzSearch *s, RzSearchKeyword *kw, const ut8 *buf, 
 RZ_API int rz_search_mybinparse_update(RzSearch *s, ut64 from, const ut8 *buf, int len) {
 	RzSearchKeyword *kw;
 	RzListIter *iter;
-	RzSearchLeftover *left;
 	int longest = 0, i;
 	const int old_nhits = s->nhits;
 
+	if (len < 0) {
+		return -1;
+	}
 	rz_list_foreach (s->kws, iter, kw) {
 		longest = RZ_MAX(longest, kw->keyword_length);
 	}
 	if (!longest) {
 		return 0;
 	}
-	if (s->data) {
-		left = s->data;
-		if (left->end != from) {
-			left->len = 0;
-		}
-	} else {
-		left = malloc(sizeof(RzSearchLeftover) + (size_t)2 * (longest - 1));
-		if (!left) {
-			return -1;
-		}
-		s->data = left;
-		left->len = 0;
+	RzSearchLeftover *left = prepare_leftover(s, from, longest - 1);
+	if (!left) {
+		return -1;
 	}
 
 	ut64 len1 = left->len + RZ_MIN(longest - 1, len);
 	memcpy(left->data + left->len, buf, len1 - left->len);
 	rz_list_foreach (s->kws, iter, kw) {
-		i = s->overlap || !kw->count ? 0 : from - kw->last < left->len ? kw->last + left->len - from
-									       : 0;
+		if (!kw->keyword_length) {
+			// Length of the last match of a regexp search
+			continue;
+		}
+		i = leftover_start(s, kw, from, left->len);
 		for (; i + kw->keyword_length <= len1 && i < left->len; i++) {
 			if (brute_force_match(s, kw, left->data, i) != s->inverse) {
 				int t = rz_search_legacy_hit_new(s, kw, from + i - left->len);
@@ -383,8 +417,7 @@ RZ_API int rz_search_mybinparse_update(RzSearch *s, ut64 from, const ut8 *buf, i
 				}
 			}
 		}
-		i = s->overlap || !kw->count ? 0 : from < kw->last ? kw->last - from
-								   : 0;
+		i = block_start(s, kw, from, len);
 		for (; i + kw->keyword_length <= len; i++) {
 			if (brute_force_match(s, kw, buf, i) != s->inverse) {
 				int t = rz_search_legacy_hit_new(s, kw, from + i);
@@ -437,8 +470,14 @@ RZ_API void rz_search_set_callback(RzSearch *s, RzSearchCallback(callback), void
 
 // backward search: from points to the right endpoint
 // forward search: from points to the left endpoint
+/**
+ * \return The number of new hits, or -1 on failure, which includes a \p len that is negative or more than INT_MAX.
+ */
 RZ_API int rz_search_update(RzSearch *s, ut64 from, const ut8 *buf, long len) {
 	int ret = -1;
+	if (len < 0 || len > ST32_MAX) {
+		return -1;
+	}
 	if (s->update) {
 		if (s->maxhits && s->nhits >= s->maxhits) {
 			return 0;
@@ -594,11 +633,15 @@ static bool search_iterator_io_map_cb(void *element, void *user) {
 		rz_th_lock_leave(ctx->io_lock);
 	} else {
 		ut8 *window_data = RZ_NEWS(ut8, size);
-		rz_th_lock_enter(ctx->buffer_lock);
-		size = rz_buf_read_at(ctx->buffer, at, window_data, size);
-		rz_th_lock_leave(ctx->buffer_lock);
-		buffer = rz_buf_new_with_bytes(window_data, size);
-		free(window_data);
+		if (window_data) {
+			rz_th_lock_enter(ctx->buffer_lock);
+			const st64 n_read = rz_buf_read_at(ctx->buffer, at, window_data, size);
+			rz_th_lock_leave(ctx->buffer_lock);
+			if (n_read >= 0) {
+				buffer = rz_buf_new_with_bytes(window_data, n_read);
+			}
+			free(window_data);
+		}
 		if (!buffer) {
 			RZ_LOG_ERROR("search: failed to read at 0x%08" PFMT64x " (0x%08" PFMT64x " bytes)\n", at, size);
 			goto failure;
@@ -638,18 +681,18 @@ static RzList /*<RzInterval *>*/ *assemble_search_window_list(RzList /*<RzIOMap 
 	RzIOMap *map;
 	RzListIter *iter;
 	rz_list_foreach (search_in, iter, map) {
-		ut64 start = map->itv.addr;
-		ut64 end = start + map->itv.size;
-		for (size_t chunk_begin = start; chunk_begin < end; chunk_begin += opt->chunk_size) {
-			ut64 window_size = opt->chunk_size + opt->element_size - 1;
-			if (chunk_begin + window_size > end) {
-				window_size = end - chunk_begin;
-			}
-
+		// Offsets, because the end of the map can be the end of the address space.
+		for (ut64 offset = 0; offset < map->itv.size;) {
+			const ut64 left = map->itv.size - offset;
 			RzInterval *window = RZ_NEW0(RzInterval);
-			window->addr = chunk_begin;
-			window->size = window_size;
+			if (!window) {
+				rz_list_free(list);
+				return NULL;
+			}
+			window->addr = map->itv.addr + offset;
+			window->size = RZ_MIN(opt->chunk_size + opt->element_size - 1, left);
 			rz_list_append(list, window);
+			offset += RZ_MIN(opt->chunk_size, left);
 		}
 	}
 	return list;
@@ -740,6 +783,7 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_search_on_io(
 	cancel_th = rz_th_new(search_cancel_th, &ctx);
 	if (!cancel_th) {
 		RZ_LOG_ERROR("search: cannot allocate cancel thread.\n");
+		rz_th_lock_free(ctx.io_lock);
 		rz_th_queue_free(hits);
 		rz_th_queue_free(intervals);
 		rz_atomic_bool_free(ctx.loop);
@@ -860,6 +904,7 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_search_on_buffer(
 	cancel_th = rz_th_new(search_cancel_th, &ctx);
 	if (!cancel_th) {
 		RZ_LOG_ERROR("search: cannot allocate cancel thread.\n");
+		rz_th_lock_free(ctx.buffer_lock);
 		rz_th_queue_free(hits);
 		rz_th_queue_free(intervals);
 		rz_atomic_bool_free(ctx.loop);

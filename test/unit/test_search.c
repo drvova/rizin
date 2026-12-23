@@ -4,6 +4,8 @@
 #include <rz_search.h>
 #include <rz_util.h>
 #include <rz_crypto/rz_aes.h>
+#include <rz_io.h>
+#include "../../librz/search/search_internal.h"
 #include "minunit.h"
 
 #define SLOW_BUF_SIZE  0x40000
@@ -564,6 +566,405 @@ static bool test_search_crypto_chunk_boundary(void) {
 	mu_end;
 }
 
+// See librz/search/odin/abi.odin.
+static bool test_rz_search_layout(void) {
+	mu_assert_eq(offsetof(RzSearchKeyword, keyword_length), 2 * sizeof(void *), "keyword_length");
+	mu_assert_eq(offsetof(RzSearchKeyword, data), 2 * sizeof(void *) + 8, "data of keyword");
+	mu_assert_eq(offsetof(RzSearchKeyword, count), 3 * sizeof(void *) + 8, "count");
+	mu_assert_eq(offsetof(RzSearchKeyword, type), 3 * sizeof(void *) + 20, "type of keyword");
+	mu_assert_eq(offsetof(RzSearchLegacyHit, addr), 8, "addr of legacy hit");
+	mu_assert_eq(sizeof(RzSearchLegacyHit), 16, "size of RzSearchLegacyHit");
+	mu_assert_eq(offsetof(RzSearch, string_max), 16, "string_max");
+	mu_assert_eq(offsetof(RzSearchValueRange, width), sizeof(RzIntervalBoundedUt64), "width");
+	mu_assert_eq(offsetof(RzSearchValueRange, big_endian), sizeof(RzIntervalBoundedUt64) + sizeof(void *), "big_endian");
+	mu_assert_eq(offsetof(RzSearchHitDetail, string), 8, "string");
+	mu_assert_eq(offsetof(RzSearchHitDetail, length), 16, "length of detail");
+	mu_assert_eq(offsetof(RzSearchHit, address), 8, "address");
+	mu_assert_eq(offsetof(RzSearchHit, size), 16, "size");
+	mu_assert_eq(offsetof(RzSearchHit, detail), 16 + sizeof(void *), "detail");
+	mu_assert_eq(offsetof(RzSearchInterval, n_hits), 16, "n_hits");
+	mu_assert_eq(offsetof(RzSearchFindOpt, alignment), sizeof(void *), "alignment");
+	mu_assert_eq(offsetof(RzSearchOpt, max_hits), sizeof(void *), "max_hits");
+	mu_assert_eq(offsetof(RzSearchOpt, chunk_size), 2 * sizeof(void *), "chunk_size");
+	mu_assert_eq(offsetof(RzSearchOpt, max_threads), 2 * sizeof(void *) + 16, "max_threads");
+	mu_assert_eq(offsetof(RzSearchOpt, intr), 2 * sizeof(void *) + 24, "intr");
+	mu_assert_eq(offsetof(RzSearchCollection, find), 2 * sizeof(void *), "find");
+	mu_assert_eq(sizeof(RzSearchCollection), 5 * sizeof(void *), "size of RzSearchCollection");
+	mu_assert_eq(sizeof(RzSearchBytesPattern), 5 * sizeof(void *), "size of RzSearchBytesPattern");
+	mu_assert_eq(offsetof(RzIOMap, itv), 16, "itv of map");
+	mu_assert_eq(offsetof(RzIOMap, name), 40, "name of map");
+	mu_assert_eq(offsetof(RzIOMap, user), 40 + sizeof(void *), "user of map");
+	if (sizeof(void *) == 8) {
+		mu_assert_eq(offsetof(RzSearchKeyword, last), 48, "last");
+		mu_assert_eq(sizeof(RzSearchKeyword), 56, "size of RzSearchKeyword");
+		mu_assert_eq(offsetof(RzSearch, data), 24, "data of search");
+		mu_assert_eq(offsetof(RzSearch, nhits), 48, "nhits");
+		mu_assert_eq(offsetof(RzSearch, hits), 64, "hits");
+		mu_assert_eq(offsetof(RzSearch, overlap), 80, "overlap");
+		mu_assert_eq(offsetof(RzSearch, update), 96, "update");
+		mu_assert_eq(offsetof(RzSearch, iob), 112, "iob");
+		mu_assert_eq(offsetof(RzSearch, preludecnt), 112 + sizeof(RzIOBind), "preludecnt");
+		mu_assert_eq(sizeof(RzSearch), 120 + sizeof(RzIOBind), "size of RzSearch");
+		mu_assert_eq(sizeof(RzSearchValueRange), 40, "size of RzSearchValueRange");
+		mu_assert_eq(sizeof(RzSearchHitDetail), 24, "size of RzSearchHitDetail");
+		mu_assert_eq(sizeof(RzSearchHit), 32, "size of RzSearchHit");
+		mu_assert_eq(sizeof(RzSearchInterval), 24, "size of RzSearchInterval");
+		mu_assert_eq(sizeof(RzSearchFindOpt), 16, "size of RzSearchFindOpt");
+		mu_assert_eq(sizeof(RzSearchOpt), 48, "size of RzSearchOpt");
+		mu_assert_eq(sizeof(RzIOMap), 56, "size of RzIOMap");
+	}
+	mu_end;
+}
+
+static int append_hit(RzSearchKeyword *kw, void *user, ut64 where) {
+	rz_strbuf_appendf(user, "%" PFMT64x ":%u ", where, kw->keyword_length);
+	return 1;
+}
+
+static RzSearch *legacy_search(int mode, RzStrBuf *hits) {
+	RzSearch *s = rz_search_new(mode);
+	rz_strbuf_init(hits);
+	rz_search_set_callback(s, append_hit, hits);
+	return s;
+}
+
+// A keyword which is added after the first block needs more bytes of the previous block.
+static bool test_search_longer_keyword_after_update(void) {
+	const int modes[] = { RZ_SEARCH_KEYWORD, RZ_SEARCH_DELTAKEY };
+	const ut8 blocks[] = "..ab....................."
+			     "0123456789012345678901234567890123456789abcdefghij";
+	const char *expected[] = { "2:2 41:2 19:44 ", "" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(modes); i++) {
+		RzStrBuf hits;
+		RzSearch *s = legacy_search(modes[i], &hits);
+		rz_search_kw_add(s, rz_search_keyword_new_str("ab", NULL, NULL, 0));
+		mu_assert_eq(rz_search_update(s, 0, blocks, 5), i == 0, "first block");
+		rz_search_kw_add(s, rz_search_keyword_new_str("0123456789012345678901234567890123456789abcd", NULL, NULL, 0));
+		mu_assert_eq(rz_search_update(s, 5, blocks + 5, 35), 0, "second block");
+		rz_search_update(s, 40, blocks + 40, sizeof(blocks) - 41);
+		mu_assert_streq(rz_strbuf_get(&hits), expected[i], "hits");
+		rz_strbuf_fini(&hits);
+		rz_search_free(s);
+	}
+	mu_end;
+}
+
+static bool test_search_adjacent_hits_of_blocks(void) {
+	RzStrBuf hits;
+	RzSearch *s = legacy_search(RZ_SEARCH_KEYWORD, &hits);
+	rz_search_kw_add(s, rz_search_keyword_new_str("aa", NULL, NULL, 0));
+	rz_search_update(s, 0x10, (const ut8 *)"aaa", 3);
+	rz_search_update(s, 0x13, (const ut8 *)"aaa", 3);
+	mu_assert_streq(rz_strbuf_get(&hits), "10:2 ", "no overlapping hit in the second block");
+	rz_strbuf_fini(&hits);
+	rz_search_free(s);
+	mu_end;
+}
+
+static bool test_search_block_before_last_hit(void) {
+	RzStrBuf hits;
+	RzSearch *s = legacy_search(RZ_SEARCH_KEYWORD, &hits);
+	rz_search_kw_add(s, rz_search_keyword_new_str("a", NULL, NULL, 0));
+	rz_search_update(s, 0xfffffffe, (const ut8 *)"a", 1);
+	// not a constant, so that a read before the start is detected
+	ut8 *block = (ut8 *)rz_str_dup("aaa");
+	mu_assert_eq(rz_search_update(s, 0, block, 3), 0, "everything before the last hit is skipped");
+	rz_search_begin(s);
+	mu_assert_eq(rz_search_update(s, 0, block, 1), 1, "new search");
+	free(block);
+	rz_strbuf_fini(&hits);
+	rz_search_free(s);
+	mu_end;
+}
+
+static bool test_search_invalid_length(void) {
+	RzStrBuf hits;
+	RzSearch *s = legacy_search(RZ_SEARCH_KEYWORD, &hits);
+	rz_search_kw_add(s, rz_search_keyword_new_str("aa", NULL, NULL, 0));
+	mu_assert_eq(rz_search_update(s, 0, (const ut8 *)"aa", -1), -1, "failed read of the caller");
+	mu_assert_eq(rz_search_mybinparse_update(s, 0, (const ut8 *)"aa", -1), -1, "keyword");
+	mu_assert_eq(rz_search_deltakey_update(s, 0, (const ut8 *)"aa", -1), -1, "delta key");
+	mu_assert_eq(rz_search_strings_update(s, 0, (const ut8 *)"aa", -1), -1, "strings");
+	mu_assert_eq(rz_search_regexp_update(s, 0, (const ut8 *)"aa", -1), -1, "regexp");
+	mu_assert_eq(rz_search_update(s, 0, (const ut8 *)"aa", 0), 0, "empty block");
+	mu_assert_eq(rz_search_update(s, 0, (const ut8 *)"aa", 2), 1, "valid block");
+	rz_strbuf_fini(&hits);
+	rz_search_free(s);
+	mu_end;
+}
+
+static bool test_search_regexp_groups(void) {
+	RzStrBuf hits;
+	RzSearch *s = legacy_search(RZ_SEARCH_REGEXP, &hits);
+	rz_search_kw_add(s, rz_search_keyword_new_str("(a)|(bc)", NULL, NULL, 0));
+	rz_search_kw_add(s, rz_search_keyword_new_str("x+", NULL, NULL, 0));
+	mu_assert_eq(rz_search_update(s, 0x100, (const ut8 *)"xxbc", 4), 3, "number of hits");
+	mu_assert_streq(rz_strbuf_get(&hits), "102:2 102:2 100:2 ", "the group which did not match is no hit");
+	rz_strbuf_fini(&hits);
+	rz_search_free(s);
+
+	// The length of the keyword is the one of the last hit, here an empty group.
+	s = legacy_search(RZ_SEARCH_REGEXP, &hits);
+	rz_search_kw_add(s, rz_search_keyword_new_str("a(b*)", NULL, NULL, 0));
+	rz_search_kw_add(s, rz_search_keyword_new_str("x", NULL, NULL, 0));
+	mu_assert_eq(rz_search_update(s, 0x100, (const ut8 *)"xa", 2), 2, "number of hits");
+	const int modes[] = { RZ_SEARCH_KEYWORD, RZ_SEARCH_DELTAKEY };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(modes); i++) {
+		rz_search_reset(s, modes[i]);
+		rz_search_begin(s);
+		mu_assert_eq(rz_search_update(s, 0x200, (const ut8 *)"xa", 2), i == 0, "empty keyword is ignored");
+	}
+	mu_assert_streq(rz_strbuf_get(&hits), "101:1 100:1 200:1 ", "hits");
+	rz_strbuf_fini(&hits);
+	rz_search_free(s);
+	mu_end;
+}
+
+static bool test_search_strings_max_hits(void) {
+	const ut8 block[] = "hello\0world\0there\0foobar\0";
+	RzStrBuf hits;
+	RzSearch *s = legacy_search(RZ_SEARCH_STRING, &hits);
+	rz_search_kw_add(s, rz_search_keyword_new_hexmask("00", NULL));
+	rz_search_kw_add(s, rz_search_keyword_new_hexmask("00", NULL));
+	s->maxhits = 2;
+	mu_assert_eq(rz_search_update(s, 0, block, sizeof(block)), 2, "number of hits");
+	mu_assert_streq(rz_strbuf_get(&hits), "0:1 6:1 ", "hits");
+	rz_strbuf_fini(&hits);
+	rz_search_free(s);
+	mu_end;
+}
+
+static bool test_search_keyword_regexp_format(void) {
+	RzSearchKeyword *kw = rz_search_keyword_new_regexp(" /a\\/\\n\\\\/i", NULL);
+	mu_assert_notnull(kw, "escaped slash and escaped backslash");
+	mu_assert_streq((char *)kw->bin_keyword, "a\\/\\n\\\\", "expression");
+	mu_assert_eq(kw->keyword_length, 6, "length without the backslash of the special character");
+	mu_assert_true(kw->icase, "option");
+	rz_search_keyword_free(kw);
+	mu_assert_null(rz_search_keyword_new_regexp("/a\\/", NULL), "no end");
+	mu_assert_null(rz_search_keyword_new_regexp("/a/x", NULL), "unknown option");
+	mu_end;
+}
+
+#define PATTERN_IO_BASE 0x1000
+
+typedef struct {
+	const char *data;
+	size_t size;
+	bool out_of_range;
+} PatternIO;
+
+static bool pattern_read_at(RzIO *io, ut64 addr, ut8 *buf, size_t len) {
+	PatternIO *p = (PatternIO *)io;
+	if (addr < PATTERN_IO_BASE || addr - PATTERN_IO_BASE + len > p->size) {
+		p->out_of_range = true;
+		return false;
+	}
+	memcpy(buf, p->data + addr - PATTERN_IO_BASE, len);
+	return true;
+}
+
+static bool test_search_pattern(void) {
+	const char data[] = "abcdabcdabcdxyzwxyzwabcdQQxyz";
+	PatternIO io = { data, sizeof(data) - 1 };
+	RzSearch *s = rz_search_new(RZ_SEARCH_PATTERN);
+	s->iob.io = (RzIO *)&io;
+	s->iob.read_at = pattern_read_at;
+
+	char *path = NULL;
+	int fd = rz_file_mkstemp("pattern", &path);
+	mu_assert_neq(fd, -1, "temporary file");
+	fflush(stderr);
+	int old_stderr = dup(2);
+	dup2(fd, 2);
+	rz_search_pattern_size(s, 4);
+	bool ok = rz_search_pattern(s, PATTERN_IO_BASE, PATTERN_IO_BASE + io.size);
+	rz_search_pattern_size(s, 0);
+	bool ok_empty = rz_search_pattern(s, 0, 1);
+	rz_search_pattern_size(s, 1025);
+	bool ok_long = rz_search_pattern(s, 0, 1);
+	fflush(stderr);
+	dup2(old_stderr, 2);
+	close(old_stderr);
+	close(fd);
+	char *output = rz_file_slurp(path, NULL);
+	rz_file_rm(path);
+	free(path);
+
+	mu_assert_true(ok, "search");
+	mu_assert_false(ok_empty, "no pattern size");
+	mu_assert_false(ok_long, "too large pattern size");
+	mu_assert_false(io.out_of_range, "only reads the given range");
+	mu_assert_streq_free(output,
+		"Searching patterns between 0x00001000 and 0x0000101d\n"
+		"\nbytes: 0: 61626364\nfound: 0: 0x00001000 0x00001004 0x00001008 0x00001014 \ncount: 0: 4\n"
+		"\nbytes: 1: 78797a77\nfound: 1: 0x0000100c 0x00001010 \ncount: 1: 2\n"
+		"\n"
+		"Searching patterns between 0x00000000 and 0x00000001\n"
+		"Invalid pattern length (must be > 1 and < 1024)\n"
+		"Searching patterns between 0x00000000 and 0x00000001\n"
+		"Invalid pattern length (must be > 1 and < 1024)\n",
+		"output");
+	rz_search_free(s);
+	mu_end;
+}
+
+static bool test_search_opt_chunk_size(void) {
+	RzSearchOpt *opt = rz_search_opt_new();
+	mu_assert_notnull(opt, "options");
+	mu_assert_true(rz_search_opt_set_chunk_size(opt, 0x4000000), "largest element");
+	mu_assert_false(rz_search_opt_set_chunk_size(opt, 0x4000001), "too large element");
+	mu_assert_false(rz_search_opt_set_chunk_size(opt, (1ull << 58) + 1), "overflow of the chunk size");
+	mu_assert_eq(opt->element_size, 0x4000000, "element size");
+	mu_assert_eq(opt->chunk_size, 0x100000000ull, "chunk size");
+	rz_search_opt_free(opt);
+	mu_end;
+}
+
+#define THREADS 4
+
+static RzSearchOpt *threaded_search_opt(RzSearchProgress progress, size_t max_hits) {
+	RzSearchOpt *opt = rz_search_opt_new();
+	rz_search_opt_set_find_options(opt, rz_search_find_opt_new());
+	rz_search_opt_set_max_threads(opt, THREADS);
+	rz_search_opt_set_chunk_size(opt, 2);
+	rz_search_opt_set_show_progress(opt, progress);
+	rz_search_opt_set_max_hits(opt, max_hits);
+	return opt;
+}
+
+static RzSearchCollection *two_bytes_collection(void) {
+	RzSearchCollection *col = rz_search_collection_bytes();
+	rz_search_collection_bytes_add(col, "RZ", (const ut8 *)"RZ", (const ut8 *)"\xff\xff", 2);
+	return col;
+}
+
+static bool test_search_end_of_address_space(void) {
+	// The last chunk ends less than the size of a chunk before the end.
+	const ut64 addr = UT64_MAX - 0x2000;
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "io");
+	mu_assert_notnull(rz_io_open_at(io, "malloc://0x2000", RZ_PERM_RW, 0, addr, NULL), "open");
+	io->va = true;
+	mu_assert_true(rz_io_write_at(io, addr + 0xfff, (const ut8 *)"RZ", 2), "write at the boundary of the chunks");
+	mu_assert_true(rz_io_write_at(io, addr + 0x1ffe, (const ut8 *)"RZ", 2), "write at the end");
+	RzSearchOpt *opt = threaded_search_opt(RZ_SEARCH_PROGRESS_DISABLED, 0);
+	RzSearchCollection *col = two_bytes_collection();
+	RzIOMap map = { .itv = { addr, 0x2000 } };
+	RzList *maps = rz_list_new();
+	rz_list_append(maps, &map);
+	for (int i = 0; i < 2; i++) {
+		// with and without the last byte
+		map.itv.size = 0x2000 - i;
+		RzList *hits = rz_search_on_io(opt, col, io, maps);
+		mu_assert_notnull(hits, "hits");
+		mu_assert_eq(rz_list_length(hits), 2 - i, "number of hits");
+		mu_assert_eq(((RzSearchHit *)rz_list_first_val(hits))->address, addr + 0xfff, "first hit");
+		rz_list_free(hits);
+	}
+	rz_list_free(maps);
+	rz_search_collection_free(col);
+	rz_search_opt_free(opt);
+	rz_io_free(io);
+	mu_end;
+}
+
+static st64 failing_buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
+	SlowBufCtx *ctx = b->priv;
+	return ctx->offset < 0x2000 ? slow_buf_read(b, buf, len) : -1;
+}
+
+static bool test_search_failing_buffer(void) {
+	RzBufferMethods methods = slow_buf_methods;
+	methods.read = failing_buf_read;
+	SlowBufCtx buf_ctx = { 0 };
+	RzBuffer *buf = rz_buf_new_with_methods(&methods, &buf_ctx, RZ_BUFFER_CUSTOM);
+	RzSearchOpt *opt = threaded_search_opt(RZ_SEARCH_PROGRESS_INTERVALS, 0);
+	RzSearchCollection *col = rz_search_collection_bytes();
+	rz_search_collection_bytes_add(col, "R", (const ut8 *)"R", (const ut8 *)"\xff", 1);
+	RzList *hits = rz_search_on_buffer(opt, col, buf, NULL);
+	mu_assert_notnull(hits, "hits before the failure");
+	mu_assert_true(rz_list_length(hits) <= THREADS, "the search stops");
+	rz_list_free(hits);
+
+	// beyond the end, and an offset which cannot be read
+	RzInterval ranges[] = { { SLOW_BUF_SIZE + 5, 5 }, { UT64_MAX - 100, 50 } };
+	RzList *list = rz_list_new();
+	rz_list_append(list, &ranges[0]);
+	rz_list_append(list, &ranges[1]);
+	hits = rz_search_on_buffer(opt, col, buf, list);
+	mu_assert_notnull(hits, "hits of ranges");
+	mu_assert_eq(rz_list_length(hits), 0, "nothing to find");
+	rz_list_free(hits);
+	rz_list_free(list);
+	rz_search_collection_free(col);
+	rz_search_opt_free(opt);
+	rz_buf_free(buf);
+	mu_end;
+}
+
+// Many hits of several threads, also over the boundaries of the chunks.
+static bool test_search_threads(void) {
+	const size_t size = 0x100000;
+	const size_t period = 0x101;
+	ut8 *data = calloc(1, size);
+	mu_assert_notnull(data, "data");
+	size_t n_hits = 0;
+	for (size_t i = 0; i + 1 < size; i += period, n_hits++) {
+		memcpy(data + i, "RZ", 2);
+	}
+	RzBuffer *buf = rz_buf_new_with_pointers(data, size, true);
+	RzSearchCollection *col = two_bytes_collection();
+	const RzSearchProgress progress[] = { RZ_SEARCH_PROGRESS_DISABLED, RZ_SEARCH_PROGRESS_NUM_HITS, RZ_SEARCH_PROGRESS_INTERVALS };
+	for (size_t p = 0; p < RZ_ARRAY_SIZE(progress); p++) {
+		RzSearchOpt *opt = threaded_search_opt(progress[p], 0);
+		RzList *hits = rz_search_on_buffer(opt, col, buf, NULL);
+		mu_assert_notnull(hits, "hits");
+		mu_assert_eq(rz_list_length(hits), n_hits, "number of hits");
+		RzListIter *it;
+		RzSearchHit *hit;
+		ut64 expected = 0;
+		rz_list_foreach (hits, it, hit) {
+			mu_assert_eq(hit->address, expected, "address in ascending order");
+			mu_assert_eq(hit->size, 2, "size");
+			mu_assert_streq(hit->hit_desc, "RZ", "description");
+			expected += period;
+		}
+		rz_list_free(hits);
+
+		rz_search_opt_set_max_hits(opt, 7);
+		hits = rz_search_on_buffer(opt, col, buf, NULL);
+		mu_assert_notnull(hits, "limited hits");
+		mu_assert_eq(rz_list_length(hits), 7, "limited number of hits");
+		rz_list_free(hits);
+		rz_search_opt_free(opt);
+	}
+	rz_search_collection_free(col);
+	rz_buf_free(buf);
+	mu_end;
+}
+
+static bool test_search_threads_interrupted(void) {
+	RzInterrupt *intr = rz_interrupt_new();
+	mu_assert_notnull(intr, "interrupt");
+	rz_interrupt_raise(intr);
+	SlowBufCtx buf_ctx = { 0 };
+	RzBuffer *buf = rz_buf_new_with_methods(&slow_buf_methods, &buf_ctx, RZ_BUFFER_CUSTOM);
+	RzSearchOpt *opt = threaded_search_opt(RZ_SEARCH_PROGRESS_INTERVALS, 0);
+	rz_search_opt_set_interrupt(opt, intr);
+	RzSearchCollection *col = rz_search_collection_bytes();
+	rz_search_collection_bytes_add(col, "R", (const ut8 *)"R", (const ut8 *)"\xff", 1);
+	RzList *hits = rz_search_on_buffer(opt, col, buf, NULL);
+	mu_assert_notnull(hits, "search failed");
+	mu_assert_true(rz_list_length(hits) < SLOW_N_HITS, "search stops when interrupted");
+	rz_list_free(hits);
+	rz_search_collection_free(col);
+	rz_search_opt_free(opt);
+	rz_buf_free(buf);
+	rz_interrupt_free(intr);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_search_not_interrupted);
 	mu_run_test(test_search_interrupted);
@@ -572,6 +973,20 @@ int all_tests() {
 	mu_run_test(test_search_regexp_keyword_str);
 	mu_run_test(test_search_crypto_element_size);
 	mu_run_test(test_search_crypto_chunk_boundary);
+	mu_run_test(test_rz_search_layout);
+	mu_run_test(test_search_longer_keyword_after_update);
+	mu_run_test(test_search_adjacent_hits_of_blocks);
+	mu_run_test(test_search_block_before_last_hit);
+	mu_run_test(test_search_invalid_length);
+	mu_run_test(test_search_regexp_groups);
+	mu_run_test(test_search_strings_max_hits);
+	mu_run_test(test_search_keyword_regexp_format);
+	mu_run_test(test_search_pattern);
+	mu_run_test(test_search_opt_chunk_size);
+	mu_run_test(test_search_end_of_address_space);
+	mu_run_test(test_search_failing_buffer);
+	mu_run_test(test_search_threads);
+	mu_run_test(test_search_threads_interrupted);
 	return tests_passed != tests_run;
 }
 

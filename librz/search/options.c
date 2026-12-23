@@ -65,7 +65,7 @@ RZ_API bool rz_search_opt_set_chunk_size(RZ_NONNULL RzSearchOpt *opt, ut64 eleme
 		return true;
 	}
 	if (!element_chunk_ratio_ok(element_size, opt->chunk_size)) {
-		if (!set_chunk_size(opt, element_size * RZ_SEARCH_MIN_ELEMENTS_PER_CHUNK)) {
+		if (!set_chunk_size(opt, UT64_MUL_OVFCHK(element_size, RZ_SEARCH_MIN_ELEMENTS_PER_CHUNK) ? UT64_MAX : element_size * RZ_SEARCH_MIN_ELEMENTS_PER_CHUNK)) {
 			RZ_LOG_ERROR("search: Element to search is too big.\n");
 			return false;
 		}
