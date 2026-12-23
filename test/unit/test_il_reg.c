@@ -139,6 +139,29 @@ static bool test_il_reg_binding_derive() {
 	mu_assert_eq(rb->regs[8].size, 2, "bind size");
 	rz_il_reg_binding_free(rb);
 
+	// registers which are not stored anywhere do not overlap with others
+	const char *profile_unmapped =
+		"gpr	zero	.32	?	0\n"
+		"gpr	null	.64	?	0\n"
+		"gpr	r0	.32	0	0\n"
+		"gpr	r1	.32	4	0\n"
+		"gpr	f0	.1	?	0\n"
+		"gpr	f1	.1	?	0\n"
+		"gpr	f2	.1	8.0	0\n";
+	reg = rz_reg_new();
+	rz_reg_set_profile_string(reg, profile_unmapped);
+	rb = rz_il_reg_binding_derive(reg);
+	const char *unmapped[] = { "f0", "f1", "f2", "zero", "null", "r0", "r1" };
+	mu_assert_eq(rb->regs_count, RZ_ARRAY_SIZE(unmapped), "unmapped count");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(unmapped); i++) {
+		mu_assert_streq(rb->regs[i].name, unmapped[i], "unmapped name");
+	}
+	rz_il_reg_binding_free(rb);
+	rb = rz_il_reg_binding_exactly(reg, RZ_ARRAY_SIZE(unmapped), unmapped);
+	mu_assert_notnull(rb, "unmapped exactly");
+	rz_il_reg_binding_free(rb);
+	rz_reg_free(reg);
+
 	mu_end;
 }
 
@@ -251,6 +274,31 @@ static bool test_il_vm_sync_to_reg() {
 
 	rz_il_reg_binding_free(rb);
 	rz_il_vm_free(vm);
+	mu_end;
+}
+
+static bool test_il_vm_sync_float_to_reg() {
+	RzReg *reg = rz_reg_new();
+	rz_reg_set_profile_string(reg, "fpu	f0	.64	0	0\nfpu	f1	.32	8	0\n");
+	const char *bind[] = { "f0", "f1" };
+	RzILRegBinding *rb = rz_il_reg_binding_exactly(reg, RZ_ARRAY_SIZE(bind), bind);
+	mu_assert_notnull(rb, "binding");
+
+	// Existing variables keep their sort, only the contents matter for the register.
+	RzILVM *vm = rz_il_vm_new(0, 64, false, RZ_IL_EVENT_EXC_NONE);
+	rz_il_vm_create_global_var(vm, "f0", rz_il_sort_pure_float(RZ_FLOAT_IEEE754_BIN_64));
+	rz_il_vm_create_global_var(vm, "f1", rz_il_sort_pure_float(RZ_FLOAT_IEEE754_BIN_32));
+	rz_il_vm_setup_reg_binding(vm, rb);
+	rz_il_vm_set_global_var(vm, "f0", rz_il_value_new_float(rz_float_new_from_f64(1.0)));
+	rz_il_vm_set_global_var(vm, "f1", rz_il_value_new_float(rz_float_new_from_f32(-2.0f)));
+
+	rz_il_vm_sync_to_reg(vm, rb, reg);
+	mu_assert_eq(rz_reg_getv(reg, "f0"), 0x3ff0000000000000, "bits of f0");
+	mu_assert_eq(rz_reg_getv(reg, "f1"), 0xc0000000, "bits of f1");
+
+	rz_il_vm_free(vm);
+	rz_il_reg_binding_free(rb);
+	rz_reg_free(reg);
 	mu_end;
 }
 
@@ -398,6 +446,7 @@ bool all_tests() {
 	mu_run_test(test_il_reg_binding_derive);
 	mu_run_test(test_il_reg_binding_exactly);
 	mu_run_test(test_il_vm_sync_to_reg);
+	mu_run_test(test_il_vm_sync_float_to_reg);
 	mu_run_test(test_il_vm_sync_from_reg);
 	return tests_passed != tests_run;
 }

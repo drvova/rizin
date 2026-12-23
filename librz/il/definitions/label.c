@@ -32,7 +32,8 @@ RZ_API RzILEffectLabel *rz_il_effect_label_dup(RZ_NONNULL RzILEffectLabel *lbl) 
 		return NULL;
 	}
 	if (lbl->type == EFFECT_LABEL_ADDR) {
-		r->addr = rz_bv_dup(lbl->addr);
+		// The address is not known yet if the label was created by rz_il_vm_create_label_lazy().
+		r->addr = lbl->addr ? rz_bv_dup(lbl->addr) : NULL;
 	} else {
 		r->hook = lbl->hook;
 	}

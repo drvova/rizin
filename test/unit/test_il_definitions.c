@@ -356,6 +356,116 @@ static bool test_il_value_eq() {
 	mu_end;
 }
 
+/**
+ * Every op which has a dynamic rounding mode must own it, also after it was duplicated.
+ */
+static bool test_il_pure_dup_rmode() {
+#define F32 rz_il_op_new_float_from_f32(1.0f)
+#define BV  rz_il_op_new_bitv_from_ut64(32, 2)
+	RzILOpPure *ops[] = {
+		rz_il_op_new_fround_dyn_rmode(BV, F32),
+		rz_il_op_new_fsqrt_dyn_rmode(BV, F32),
+		rz_il_op_new_frsqrt_dyn_rmode(BV, F32),
+		rz_il_op_new_fcast_int_dyn_rmode(32, BV, F32),
+		rz_il_op_new_fcast_sint_dyn_rmode(32, BV, F32),
+		rz_il_op_new_fcast_float_dyn_rmode(RZ_FLOAT_IEEE754_BIN_32, BV, BV),
+		rz_il_op_new_fcast_sfloat_dyn_rmode(RZ_FLOAT_IEEE754_BIN_32, BV, BV),
+		rz_il_op_new_fconvert_dyn_rmode(RZ_FLOAT_IEEE754_BIN_64, BV, F32),
+		rz_il_op_new_fadd_dyn_rmode(BV, F32, F32),
+		rz_il_op_new_fmad_dyn_rmode(BV, F32, F32, F32),
+		rz_il_op_new_fcompound_dyn_rmode(BV, F32, BV),
+	};
+#undef F32
+#undef BV
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ops); i++) {
+		mu_assert_notnull(ops[i], "op");
+		RzILOpPure *dup = rz_il_op_pure_dup(ops[i]);
+		mu_assert_notnull(dup, "dup");
+		RzStrBuf expected, actual;
+		rz_strbuf_init(&expected);
+		rz_strbuf_init(&actual);
+		rz_il_op_pure_stringify(ops[i], &expected, false);
+		// The duplicate must still be complete when the original is gone.
+		rz_il_op_pure_free(ops[i]);
+		rz_il_op_pure_stringify(dup, &actual, false);
+		mu_assert_streq(rz_strbuf_get(&actual), rz_strbuf_get(&expected), "dup is equal");
+		rz_strbuf_fini(&expected);
+		rz_strbuf_fini(&actual);
+		rz_il_op_pure_free(dup);
+	}
+	mu_end;
+}
+
+/**
+ * rz_il_op_new_ite() accepts a missing branch, so such an op can also be duplicated.
+ */
+static bool test_il_pure_dup_ite() {
+	for (int missing = 0; missing < 3; missing++) {
+		RzILOpPure *op = rz_il_op_new_ite(rz_il_op_new_b1(),
+			missing == 1 ? NULL : rz_il_op_new_bitv_from_ut64(8, 1),
+			missing == 2 ? NULL : rz_il_op_new_bitv_from_ut64(8, 2));
+		mu_assert_notnull(op, "op");
+		RzILOpPure *dup = rz_il_op_pure_dup(op);
+		mu_assert_notnull(dup, "dup");
+		mu_assert_eq(dup->code, RZ_IL_OP_ITE, "code");
+		mu_assert_eq(dup->op.ite.condition->code, RZ_IL_OP_B1, "condition");
+		if (missing == 1) {
+			mu_assert_null(dup->op.ite.x, "missing x");
+		} else {
+			mu_assert_eq(rz_bv_to_ut64(dup->op.ite.x->op.bitv.value), 1, "x");
+		}
+		if (missing == 2) {
+			mu_assert_null(dup->op.ite.y, "missing y");
+		} else {
+			mu_assert_eq(rz_bv_to_ut64(dup->op.ite.y->op.bitv.value), 2, "y");
+		}
+		rz_il_op_pure_free(op);
+		rz_il_op_pure_free(dup);
+	}
+	mu_end;
+}
+
+static ut32 logged;
+
+static void count_log(const char *output, const char *funcname, const char *filename,
+	ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	logged++;
+}
+
+static bool test_il_effect_label_dup() {
+	RzILEffectLabel *label = rz_il_effect_label_new("beach", EFFECT_LABEL_ADDR);
+	mu_assert_notnull(label, "label");
+
+	// no address yet, like after rz_il_vm_create_label_lazy()
+	logged = 0;
+	rz_log_add_callback(count_log);
+	RzILEffectLabel *dup = rz_il_effect_label_dup(label);
+	rz_log_del_callback(count_log);
+	mu_assert_notnull(dup, "dup");
+	mu_assert_eq(logged, 0, "a missing address is valid");
+	mu_assert_streq(dup->label_id, "beach", "name");
+	mu_assert_eq(dup->type, EFFECT_LABEL_ADDR, "type");
+	mu_assert_null(dup->addr, "address");
+	rz_il_effect_label_free(dup);
+
+	label->addr = rz_bv_new_from_ut64(32, 0x1234);
+	dup = rz_il_effect_label_dup(label);
+	mu_assert_notnull(dup, "dup");
+	mu_assert_ptrneq(dup->addr, label->addr, "address is a copy");
+	mu_assert_eq(rz_bv_to_ut64(dup->addr), 0x1234, "address");
+	rz_il_effect_label_free(dup);
+	rz_il_effect_label_free(label);
+
+	label = rz_il_effect_label_new("hook", EFFECT_LABEL_HOOK);
+	label->hook = &logged;
+	dup = rz_il_effect_label_dup(label);
+	mu_assert_notnull(dup, "dup");
+	mu_assert_ptreq(dup->hook, &logged, "hook");
+	rz_il_effect_label_free(dup);
+	rz_il_effect_label_free(label);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_il_bool_init);
 	mu_run_test(test_il_bool_logic);
@@ -366,6 +476,9 @@ bool all_tests() {
 	mu_run_test(test_il_seqn);
 	mu_run_test(test_il_sort_pure_eq);
 	mu_run_test(test_il_value_eq);
+	mu_run_test(test_il_pure_dup_rmode);
+	mu_run_test(test_il_pure_dup_ite);
+	mu_run_test(test_il_effect_label_dup);
 	return tests_passed != tests_run;
 }
 

@@ -9,6 +9,14 @@ static int reg_offset_cmp(const void *value, const void *list_data, void *user) 
 	return ((RzRegItem *)value)->offset - ((RzRegItem *)list_data)->offset;
 }
 
+/**
+ * Registers with a negative offset are not stored anywhere, so they never overlap.
+ */
+static bool regs_overlap(const RzRegItem *a, const RzRegItem *b) {
+	return a->offset >= 0 && b->offset >= 0 &&
+		a->offset < b->offset + b->size && b->offset < a->offset + a->size;
+}
+
 static void reg_binding_item_fini(RzILRegBindingItem *item, void *unused) {
 	free(item->name);
 }
@@ -56,7 +64,7 @@ RZ_API RzILRegBinding *rz_il_reg_binding_derive(RZ_NONNULL RzReg *reg) {
 			RzRegItem *item2;
 			RzListIter *iter2;
 			rz_list_foreach (flags, iter2, item2) {
-				if (item2->offset == item->offset) {
+				if (regs_overlap(item2, item)) {
 					goto next_flag;
 				}
 			}
@@ -85,10 +93,13 @@ RZ_API RzILRegBinding *rz_il_reg_binding_derive(RZ_NONNULL RzReg *reg) {
 			goto err;
 		}
 		rz_list_foreach (reg->regset[i].regs, iter, item) {
+			if (item->size == 1) {
+				continue;
+			}
 			RzRegItem *flag;
 			RzListIter *fiter;
 			rz_list_foreach (flags, fiter, flag) {
-				if (flag->offset >= item->offset && flag->offset < item->offset + item->size) {
+				if (regs_overlap(flag, item)) {
 					goto next_reg;
 				}
 			}
@@ -107,7 +118,7 @@ RZ_API RzILRegBinding *rz_il_reg_binding_derive(RZ_NONNULL RzReg *reg) {
 		const char *pc = rz_reg_get_name(reg, RZ_REG_NAME_PC);
 		RzRegItem *prev = NULL;
 		rz_list_foreach (items, iter, item) {
-			if (prev && prev->offset + prev->size > item->offset) {
+			if (prev && regs_overlap(prev, item)) {
 				RZ_LOG_WARN("Could not bind register \"%s\"\n"
 					    "\t It is not fully contained in another but overlaps with one.\n",
 					item->name);
@@ -179,7 +190,7 @@ RZ_API RzILRegBinding *rz_il_reg_binding_exactly(RZ_NONNULL RzReg *reg, size_t r
 			if (items[j]->type != ri->type) {
 				continue;
 			}
-			if (items[j]->offset + items[j]->size <= ri->offset || items[j]->offset >= ri->offset + ri->size) {
+			if (!regs_overlap(items[j], ri)) {
 				continue;
 			}
 			// overlap detected
@@ -279,8 +290,8 @@ RZ_API bool rz_il_vm_sync_to_reg(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILRegBindin
 		}
 		RzBitVector *dupped = NULL;
 		const RzBitVector *bv;
-		if (val->type == RZ_IL_TYPE_PURE_BITVECTOR) {
-			bv = val->data.bv;
+		if (val->type != RZ_IL_TYPE_PURE_BOOL) {
+			bv = val->type == RZ_IL_TYPE_PURE_FLOAT ? val->data.f->s : val->data.bv;
 			if (rz_bv_len(bv) != ri->size) {
 				perfect = false;
 				dupped = rz_bv_new_zero(ri->size);
@@ -294,7 +305,7 @@ RZ_API bool rz_il_vm_sync_to_reg(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILRegBindin
 				}
 				bv = dupped;
 			}
-		} else { // RZ_IL_VAR_TYPE_BOOL
+		} else {
 			bv = dupped = val->data.b->b ? rz_bv_new_one(ri->size) : rz_bv_new_zero(ri->size);
 			if (!dupped) {
 				break;
