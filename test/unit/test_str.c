@@ -1231,9 +1231,10 @@ bool test_rz_str_ranges_excluded_end(void) {
 }
 
 bool test_rz_str_format_failure(void) {
-	// the result would be longer than INT_MAX
-	mu_assert_null(rz_str_newf("%2147483648d", 1), "vsnprintf() fails");
-	char *s = rz_str_appendf(rz_str_dup("ab"), "%2147483648d", 1);
+	// the result would be longer than INT_MAX, volatile hides that from the compiler
+	volatile int width = INT_MAX;
+	mu_assert_null(rz_str_newf("%*d.", width, 1), "vsnprintf() fails");
+	char *s = rz_str_appendf(rz_str_dup("ab"), "%*d.", width, 1);
 	mu_assert_streq_free(s, "ab", "string is kept");
 	char buf[4] = "abc";
 	rz_snprintf(buf + 1, 0, "x");

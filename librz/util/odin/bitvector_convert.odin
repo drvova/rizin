@@ -10,7 +10,6 @@ import "core:c"
 HEX_DIGITS := [16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
 
 // Reverse the order of the lowest width bits, at most 8, and drop the others.
-@(export)
 reverse_lt_8bits :: proc "c" (value, width: u8) -> u8 {
 	return intrinsics.reverse_bits(value) >> (8 - width) if width != 0 && width <= 8 else 0
 }

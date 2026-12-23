@@ -605,7 +605,6 @@ rz_oids_foreach_prev :: proc "c" (storage: ^Ordered_ID_Storage, callback: ID_Cal
 // Find the order of an element which is equal to incoming, or the one at which
 // it has to be inserted. Returns false if the storage is empty or if the
 // comparison fails.
-@(export)
 oids_od_bfind :: proc "c" (storage: ^Ordered_ID_Storage, od: ^u32, incoming, user: rawptr) -> c.bool {
 	if storage.ptop == 0 {
 		return false
@@ -637,7 +636,6 @@ oids_od_bfind :: proc "c" (storage: ^Ordered_ID_Storage, od: ^u32, incoming, use
 }
 
 // Insert an id in the order of its element. There must be room for it.
-@(export)
 oids_od_binsert :: proc "c" (storage: ^Ordered_ID_Storage, id: u32, od: ^u32, incoming, user: rawptr) -> c.bool {
 	if !oids_od_bfind(storage, od, incoming, user) {
 		return false

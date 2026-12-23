@@ -512,7 +512,6 @@ rz_bv_succ :: proc "c" (bv: ^Bit_Vector) -> ^Bit_Vector {
 
 // Returns -1, 0 or 1 for x < y, x == y or x > y as unsigned values. The lengths
 // must be the same.
-@(export)
 bv_unsigned_cmp :: proc "c" (x, y: ^Bit_Vector) -> c.int {
 	if !precondition(x != nil && y != nil) {
 		return 0

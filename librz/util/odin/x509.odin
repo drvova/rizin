@@ -218,7 +218,6 @@ parse_validity :: proc "contextless" (validity: ^X509_Validity, object: ^ASN1_Ob
 
 // Fills identifier, which must be zeroed. Release its content with
 // rz_x509_algorithmidentifier_fini(). Returns false if object is none.
-@(export)
 rz_x509_algorithmidentifier_parse :: proc "c" (identifier: ^X509_Algorithm_Identifier, object: ^ASN1_Object) -> c.bool {
 	if !precondition(identifier != nil && object != nil) {
 		return false
@@ -253,7 +252,6 @@ parse_public_key_info :: proc "contextless" (info: ^X509_Subject_Public_Key_Info
 
 // Fills name, which must be zeroed, with an entry for each object, also for the
 // invalid ones. Release its content with rz_x509_name_fini().
-@(export)
 rz_x509_name_parse :: proc "c" (name: ^X509_Name, object: ^ASN1_Object) -> c.bool {
 	if name == nil || object == nil || object.list.length == 0 {
 		return false
@@ -478,7 +476,6 @@ rz_x509_crl_parse :: proc "c" (object: ^ASN1_Object) -> ^X509_Revocation_List {
 }
 
 // Release what identifier refers to, but not identifier itself.
-@(export)
 rz_x509_algorithmidentifier_fini :: proc "c" (identifier: ^X509_Algorithm_Identifier) {
 	if identifier != nil {
 		rz_asn1_string_free(identifier.algorithm)
@@ -487,7 +484,6 @@ rz_x509_algorithmidentifier_fini :: proc "c" (identifier: ^X509_Algorithm_Identi
 }
 
 // Release what name refers to, but not name itself.
-@(export)
 rz_x509_name_fini :: proc "c" (name: ^X509_Name) {
 	if name == nil || name.names == nil {
 		return
@@ -527,7 +523,6 @@ rz_x509_certificate_free :: proc "c" (certificate: ^X509_Certificate) {
 	free(certificate)
 }
 
-@(export)
 rz_x509_crl_free :: proc "c" (list: ^X509_Revocation_List) {
 	if list == nil {
 		return
@@ -551,7 +546,6 @@ rz_x509_crl_free :: proc "c" (list: ^X509_Revocation_List) {
 
 // Add the fields of identifier to the map parent. The parameters are shown as
 // ASN.1 if they happen to be decodable.
-@(export)
 rz_x509_algorithmidentifier_to_structure :: proc "c" (parent: ^Structured_Data, identifier: ^X509_Algorithm_Identifier) {
 	if !precondition(parent != nil && identifier != nil) {
 		return
@@ -605,7 +599,6 @@ rz_x509_crl_to_structure :: proc "c" (list: ^X509_Revocation_List) -> ^Structure
 }
 
 // Add the complete entries of name to an array.
-@(export)
 rz_x509_name_to_structure :: proc "c" (array: ^Structured_Data, name: ^X509_Name) {
 	if array == nil || name == nil {
 		return
