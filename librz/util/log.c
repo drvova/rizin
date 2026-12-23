@@ -5,8 +5,8 @@
 
 #include <rz_cons.h>
 #include <rz_util.h>
-#include <rz_th.h>
 #include <stdarg.h>
+#include "thread.h"
 
 typedef struct log_config_s {
 	RzList /*<RzLogCallback *>*/ *callbacks;
@@ -17,7 +17,6 @@ typedef struct log_config_s {
 	bool show_sources;
 	FILE *file;
 	const char **tags;
-	RzThreadLock *lock;
 } log_config_t;
 
 ///< Log level to tag string lookup array
@@ -39,21 +38,29 @@ static const char *level_tags_colors[] = {
 	[RZ_LOGLVL_FATAL] = Color_MAGENTA "FATAL" Color_RESET,
 };
 
-static log_config_t logcfg = { 0 };
-
-static void log_init() {
-	if (logcfg.lock) {
-		return;
-	}
-	logcfg.callbacks = NULL;
-	logcfg.level = RZ_DEFAULT_LOGLVL;
+static log_config_t logcfg = {
+	.level = RZ_DEFAULT_LOGLVL,
 #if RZ_BUILD_DEBUG
-	logcfg.abortlevel = RZ_DEFAULT_LOGLVL_ABORT;
+	.abortlevel = RZ_DEFAULT_LOGLVL_ABORT,
 #endif
-	logcfg.show_sources = false;
-	logcfg.file = NULL;
-	logcfg.tags = level_tags_no_colors;
-	logcfg.lock = rz_th_lock_new(false);
+	.tags = level_tags_no_colors,
+};
+
+/**
+ * \brief Returns the lock of the configuration, which any thread may use first.
+ */
+static RzThreadLock *log_lock(void) {
+#if __WINDOWS__
+	// Critical sections have no static initializer.
+	static RzThreadLock *lock = NULL;
+	if (!lock) {
+		lock = rz_th_lock_new(false);
+	}
+	return lock;
+#else
+	static RzThreadLock lock = { .lock = PTHREAD_MUTEX_INITIALIZER };
+	return &lock;
+#endif
 }
 
 /**
@@ -62,10 +69,9 @@ static void log_init() {
  * \param[in]  level  The log level to set.
  */
 RZ_API void rz_log_set_level(RzLogLevel level) {
-	log_init();
-	rz_th_lock_enter(logcfg.lock);
+	rz_th_lock_enter(log_lock());
 	logcfg.level = level;
-	rz_th_lock_leave(logcfg.lock);
+	rz_th_lock_leave(log_lock());
 }
 
 /**
@@ -74,7 +80,6 @@ RZ_API void rz_log_set_level(RzLogLevel level) {
  * \param[in]  level  The current log level.
  */
 RZ_API RzLogLevel rz_log_get_level() {
-	log_init();
 	return logcfg.level;
 }
 
@@ -84,11 +89,10 @@ RZ_API RzLogLevel rz_log_get_level() {
  * \param[in]  level  The abort log level to set.
  */
 RZ_API void rz_log_set_abortlevel(RzLogLevel level) {
-	log_init();
 #if RZ_BUILD_DEBUG
-	rz_th_lock_enter(logcfg.lock);
+	rz_th_lock_enter(log_lock());
 	logcfg.abortlevel = level;
-	rz_th_lock_leave(logcfg.lock);
+	rz_th_lock_leave(log_lock());
 #else
 	(void)level;
 #endif
@@ -103,8 +107,7 @@ RZ_API void rz_log_set_abortlevel(RzLogLevel level) {
  * \param[in]  filename  The file name to log to.
  */
 RZ_API bool rz_log_set_file(RZ_NULLABLE const char *filename) {
-	log_init();
-	rz_th_lock_enter(logcfg.lock);
+	rz_th_lock_enter(log_lock());
 	bool ret = true;
 	if (logcfg.file) {
 		// if already open, then close the file handler.
@@ -129,7 +132,7 @@ RZ_API bool rz_log_set_file(RZ_NULLABLE const char *filename) {
 	}
 
 end:
-	rz_th_lock_leave(logcfg.lock);
+	rz_th_lock_leave(log_lock());
 	return ret;
 }
 
@@ -139,10 +142,9 @@ end:
  * \param[in]  show_sources  The boolean value to set show_sources to.
  */
 RZ_API void rz_log_set_show_sources(bool show_sources) {
-	log_init();
-	rz_th_lock_enter(logcfg.lock);
+	rz_th_lock_enter(log_lock());
 	logcfg.show_sources = show_sources;
-	rz_th_lock_leave(logcfg.lock);
+	rz_th_lock_leave(log_lock());
 }
 
 /**
@@ -151,10 +153,9 @@ RZ_API void rz_log_set_show_sources(bool show_sources) {
  * \param[in]  show_colors  Sets the pointer to colored or not colored tags.
  */
 RZ_API void rz_log_set_colors(bool show_colors) {
-	log_init();
-	rz_th_lock_enter(logcfg.lock);
+	rz_th_lock_enter(log_lock());
 	logcfg.tags = show_colors ? level_tags_colors : level_tags_no_colors;
-	rz_th_lock_leave(logcfg.lock);
+	rz_th_lock_leave(log_lock());
 }
 
 /**
@@ -166,15 +167,14 @@ RZ_API void rz_log_add_callback(RZ_NULLABLE RzLogCallback cbfunc) {
 	if (!cbfunc) {
 		return;
 	}
-	log_init();
-	rz_th_lock_enter(logcfg.lock);
+	rz_th_lock_enter(log_lock());
 	if (!logcfg.callbacks) {
 		logcfg.callbacks = rz_list_new();
 	}
 	if (!rz_list_contains(logcfg.callbacks, cbfunc)) {
 		rz_list_append(logcfg.callbacks, cbfunc);
 	}
-	rz_th_lock_leave(logcfg.lock);
+	rz_th_lock_leave(log_lock());
 }
 
 /**
@@ -186,12 +186,11 @@ RZ_API void rz_log_del_callback(RZ_NULLABLE RzLogCallback cbfunc) {
 	if (!cbfunc) {
 		return;
 	}
-	log_init();
-	rz_th_lock_enter(logcfg.lock);
+	rz_th_lock_enter(log_lock());
 	if (logcfg.callbacks) {
 		rz_list_delete_val(logcfg.callbacks, cbfunc);
 	}
-	rz_th_lock_leave(logcfg.lock);
+	rz_th_lock_leave(log_lock());
 }
 
 #if RZ_BUILD_DEBUG
@@ -203,8 +202,6 @@ RZ_API void rz_log_del_callback(RZ_NULLABLE RzLogCallback cbfunc) {
 RZ_API void rz_vlog(const char *funcname, const char *filename,
 	ut32 lineno, RzLogLevel level, const char *tag, RZ_OWN RZ_NULLABLE const char **out,
 	const char *fmtstr, va_list args) {
-	log_init();
-
 	if (is_log_quiet(level)) {
 		// Don't print if output level is lower than current level
 		// Don't ignore fatal/trap errors
@@ -234,7 +231,7 @@ RZ_API void rz_vlog(const char *funcname, const char *filename,
 	char *output_buf = rz_strbuf_drain_nofree(&sb);
 
 	// critical section
-	rz_th_lock_enter(logcfg.lock);
+	rz_th_lock_enter(log_lock());
 	if (out) {
 		*out = strdup(output_buf);
 	} else if (rz_list_length(logcfg.callbacks) > 0) {
@@ -265,7 +262,7 @@ RZ_API void rz_vlog(const char *funcname, const char *filename,
 		rz_sys_breakpoint();
 	}
 #endif
-	rz_th_lock_leave(logcfg.lock);
+	rz_th_lock_leave(log_lock());
 	free(output_buf);
 }
 
