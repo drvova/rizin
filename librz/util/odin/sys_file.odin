@@ -34,7 +34,8 @@ Permission :: enum c.int {
 	Create  = 6,
 }
 
-// Returns a list of the names in the directory, or nil if it can't be opened.
+// Returns a list of the names in the directory, or nil if it can't be opened or
+// there is not enough memory.
 @(export)
 rz_sys_dir :: proc "c" (path: cstring) -> ^List {
 	if !precondition(path != nil) {
@@ -46,9 +47,15 @@ rz_sys_dir :: proc "c" (path: cstring) -> ^List {
 	}
 	defer closedir(directory)
 	list := rz_list_newf(free)
-	if list != nil {
-		for entry := readdir(directory); entry != nil; entry = readdir(directory) {
-			rz_list_append(list, rawptr(rz_str_dup(cstring(raw_data(&entry.d_name)))))
+	if list == nil {
+		return nil
+	}
+	for entry := readdir(directory); entry != nil; entry = readdir(directory) {
+		name := rawptr(rz_str_dup(cstring(raw_data(&entry.d_name))))
+		if name == nil || rz_list_append(list, name) == nil {
+			free(name)
+			rz_list_free(list)
+			return nil
 		}
 	}
 	return list
