@@ -171,7 +171,8 @@ RZ_API void rz_log_add_callback(RZ_NULLABLE RzLogCallback cbfunc) {
 	if (!logcfg.callbacks) {
 		logcfg.callbacks = rz_list_new();
 	}
-	if (!rz_list_contains(logcfg.callbacks, cbfunc)) {
+	// the list functions would log a failed assertion while the lock is held
+	if (logcfg.callbacks && !rz_list_contains(logcfg.callbacks, cbfunc)) {
 		rz_list_append(logcfg.callbacks, cbfunc);
 	}
 	rz_th_lock_leave(log_lock());
@@ -229,6 +230,10 @@ RZ_API void rz_vlog(const char *funcname, const char *filename,
 	rz_strbuf_vappendf(&sb, fmtstr, args);
 
 	char *output_buf = rz_strbuf_drain_nofree(&sb);
+	if (!output_buf) {
+		va_end(args_copy);
+		return;
+	}
 
 	// critical section
 	rz_th_lock_enter(log_lock());
