@@ -1532,7 +1532,8 @@ static bool flirt_write_module(RZ_NONNULL const RzFlirtModule *module, RZ_NONNUL
 
 	value = rz_list_length(module->tail_bytes);
 	if (value) {
-		if (has_counters && !rz_write_versioned_vle(buffer, value, version)) {
+		// the counter became larger in version 10, one version after the offsets
+		if (has_counters && !rz_write_versioned_vle(buffer, value, version == 9 ? 8 : version)) {
 			return false;
 		}
 		value = 0;
@@ -1568,14 +1569,23 @@ static bool flirt_write_module(RZ_NONNULL const RzFlirtModule *module, RZ_NONNUL
 				return false;
 			}
 
-			// a negative offset is marked by the NUL at the end of the name
-			ut32 length = strlen(func->name) + (func->negative_offset ? 1 : 0);
+			ut32 name_length = strlen(func->name);
+			ut32 length = name_length;
+			if (func->negative_offset) {
+				// marked by a NUL, which counts as a part of the name
+				name_length = RZ_MIN(name_length, RZ_FLIRT_NAME_MAX - 2);
+				length = name_length + 1;
+			}
 			if (length > 0x7F || !length) {
 				tmp[0] = 0; // when name length is > 0x7F or 0, the length is preceeded by a 0x00
 				rz_buf_append_bytes(buffer, tmp, 1);
 			}
 			rz_write_vle16(buffer, length);
-			rz_buf_append_bytes(buffer, (ut8 *)func->name, length);
+			rz_buf_append_bytes(buffer, (ut8 *)func->name, name_length);
+			if (func->negative_offset) {
+				tmp[0] = 0;
+				rz_buf_append_bytes(buffer, tmp, 1);
+			}
 		}
 	}
 

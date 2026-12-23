@@ -610,6 +610,16 @@ bool test_flirt_sig_references(void) {
 	mu_assert_true(negative->negative_offset, "written negative offset");
 	rz_sign_flirt_node_free(copy);
 
+	// The NUL needs a place in the longest name that can be read.
+	negative = rz_list_first_val(module->referenced_functions);
+	memset(negative->name, 'n', RZ_FLIRT_NAME_MAX - 1);
+	copy = sig_roundtrip(node, 10);
+	mu_assert_notnull(nth_module(copy, 0), "written sig with a long name");
+	negative = rz_list_first_val(nth_module(copy, 0)->referenced_functions);
+	mu_assert_eq(strlen(negative->name), RZ_FLIRT_NAME_MAX - 2, "shortened name");
+	mu_assert_true(negative->negative_offset, "negative offset of a long name");
+	rz_sign_flirt_node_free(copy);
+
 	free(rz_list_pop_head(module->referenced_functions));
 	copy = sig_roundtrip(node, 10);
 	mu_assert_notnull(nth_module(copy, 0), "written sig without name");
@@ -644,6 +654,30 @@ bool test_flirt_sig_public_names(void) {
 	mu_assert_true(is_function(rz_list_get_n(module->public_functions, 1), "", 4), "written function without a name");
 	mu_assert_true(is_function(rz_list_get_n(module->public_functions, 2), "end", 8), "written last function");
 	rz_sign_flirt_node_free(copy);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_sig_many_tail_bytes(void) {
+	RzFlirtNode *node = parse_pat(SIG_PRELUDE " 04 1111 0040 :0000 mod AA\n---\n");
+	mu_assert_notnull(node, "parsed pat");
+	RzFlirtModule *module = nth_module(node, 0);
+	for (ut32 i = 1; i < 0x4001; i++) {
+		RzFlirtTailByte *tail = RZ_NEW0(RzFlirtTailByte);
+		tail->offset = i;
+		tail->value = i;
+		rz_list_append(module->tail_bytes, tail);
+	}
+	// The number of tail bytes has 15 bits in version 8 and 9.
+	for (ut8 version = 8; version <= 10; version++) {
+		RzFlirtNode *copy = sig_roundtrip(node, version);
+		mu_assert_notnull(nth_module(copy, 0), "written sig");
+		RzList *tail_bytes = nth_module(copy, 0)->tail_bytes;
+		mu_assert_eq(rz_list_length(tail_bytes), 0x4001, "number of tail bytes");
+		RzFlirtTailByte *last = rz_list_last_val(tail_bytes);
+		mu_assert_eq(last->offset, 0x4000, "last tail byte");
+		rz_sign_flirt_node_free(copy);
+	}
 	rz_sign_flirt_node_free(node);
 	mu_end;
 }
@@ -731,6 +765,7 @@ int all_tests() {
 	mu_run_test(test_flirt_sig_same_crc_other_length);
 	mu_run_test(test_flirt_sig_references);
 	mu_run_test(test_flirt_sig_public_names);
+	mu_run_test(test_flirt_sig_many_tail_bytes);
 	mu_run_test(test_flirt_sig_malformed_tree);
 	mu_run_test(test_flirt_apply_unusual_functions);
 	test_flirt_pat_run(parse_signature);
