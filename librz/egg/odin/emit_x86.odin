@@ -1,0 +1,387 @@
+// SPDX-FileCopyrightText: 2010-2013 pancake <pancake@nopcode.org>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+package rz_egg
+
+import "base:intrinsics"
+import "core:c"
+import "core:c/libc"
+import util "rz:util/odin"
+
+// The emitters of x86 and x64, which differ only by these parameters.
+@(private = "file")
+Machine :: struct {
+	size:           c.int,
+	ax, bp, sp:     cstring,
+	registers:      [7]cstring,
+	// Number of the register with the first argument of a function
+	first_argument: u32,
+	syscall:        cstring,
+	// Format of the syscalls of macOS
+	syscall_macos:  cstring,
+	push:           cstring,
+}
+
+@(rodata, private = "file")
+x86 := Machine {
+	size           = 4,
+	ax             = "eax",
+	bp             = "ebp",
+	sp             = "esp",
+	registers      = {"eax", "ebx", "ecx", "edx", "esi", "edi", "ebp"},
+	first_argument = 0,
+	syscall        = "\n : mov eax, `.arg`\n : int 0x80\n",
+	syscall_macos  = "\n  : mov eax, `.arg`\n  : push eax\n  : int 0x80\n  : add esp, 4\n",
+	push           = "  push %s\n",
+}
+
+@(rodata, private = "file")
+x64 := Machine {
+	size           = 8,
+	ax             = "rax",
+	bp             = "rbp",
+	sp             = "rsp",
+	registers      = {"rax", "rdi", "rsi", "rdx", "r10", "r8", "r9"},
+	first_argument = 1,
+	syscall        = "\n : mov rax, `.arg`\n : syscall\n",
+	syscall_macos  = "\n  : mov rax, `.arg`\n  : syscall\n",
+	// There is no push with an immediate operand of 64 bits.
+	push           = "  mov rax, %s\n  push rax\n",
+}
+
+// The callbacks are only called through the current emitter of egg.
+@(private = "file")
+machine :: #force_inline proc "contextless" (egg: ^Egg) -> ^Machine {
+	return &x64 if egg.remit.size == 8 else &x86
+}
+
+@(private = "file")
+begin :: proc "c" (egg: ^Egg) {
+	m := machine(egg)
+	rz_egg_printf(egg, "mov %s, %s\n", m.bp, m.sp)
+}
+
+@(private = "file")
+syscall_code :: proc "c" (egg: ^Egg, count: c.int) -> cstring {
+	switch egg.os {
+	case OS_LINUX:
+		return util.rz_str_dup(machine(egg).syscall)
+	case OS_OSX, OS_MACOS, OS_DARWIN:
+		return util.rz_str_dup(machine(egg).syscall_macos)
+	}
+	return nil
+}
+
+@(private = "file")
+frame :: proc "c" (egg: ^Egg, size: c.int) {
+	if size > 0 {
+		m := machine(egg)
+		rz_egg_printf(egg, "  push %s\n  mov %s, %s\n  sub %s, %d\n", m.bp, m.bp, m.sp, m.sp, size)
+	}
+}
+
+@(private = "file")
+frame_end :: proc "c" (egg: ^Egg, size, context_: c.int) {
+	if size > 0 {
+		m := machine(egg)
+		rz_egg_printf(egg, "  add %s, %d\n  pop %s\n", m.sp, size, m.bp)
+	}
+	if context_ > 0 {
+		rz_egg_printf(egg, "  ret\n")
+	}
+}
+
+@(private = "file")
+equ :: proc "c" (egg: ^Egg, key, value: cstring) {
+	rz_egg_printf(egg, ".equ %s,%s\n", key, value)
+}
+
+@(private = "file")
+syscall_args :: proc "c" (egg: ^Egg, count: c.int) {
+	m := machine(egg)
+	for i in 0 ..< count {
+		if i + 1 >= len(m.registers) {
+			log_missing_register(i + 1)
+			break
+		}
+		if i == 0 {
+			rz_egg_printf(egg, "  mov %s, [%s]\n", m.registers[i + 1], m.sp)
+		} else {
+			rz_egg_printf(egg, "  mov %s, [%s+%d]\n", m.registers[i + 1], m.sp, i * m.size)
+		}
+	}
+}
+
+// Store text at the variable destination of the stack and a pointer to it in
+// front of it. length is a multiple of the size of a register.
+@(private = "file")
+set_string :: proc "c" (egg: ^Egg, destination, text: cstring, length: c.int) {
+	m := machine(egg)
+	// The first variable is behind the pointer.
+	base := m.size - 4
+	operand_buffer: [OPERAND_SIZE]u8 = ---
+	output := raw_data(&operand_buffer)
+
+	bytes := ([^]u8)(text)[:util.strlen(text)]
+	offset: c.int = 4
+	for ; offset <= length; offset += 4 {
+		value: u32
+		for i in 0 ..< 4 {
+			if at := int(offset) - 4 + i; at < len(bytes) {
+				value |= u32(bytes[at]) << (8 * uint(i))
+			}
+		}
+		operand := rz_egg_lang_mkvar(egg, output, destination, offset + base)
+		rz_egg_printf(egg, "  mov dword %s, 0x%x\n", operand, value)
+		util.free(rawptr(operand))
+	}
+
+	operand := rz_egg_lang_mkvar(egg, output, destination, offset + base)
+	rz_egg_printf(egg, "  mov dword %s, 0\n", operand)
+	util.free(rawptr(operand))
+
+	operand = rz_egg_lang_mkvar(egg, output, destination, 4 + base)
+	rz_egg_printf(egg, "  lea %s, %s\n", m.ax, operand)
+	util.free(rawptr(operand))
+
+	operand = rz_egg_lang_mkvar(egg, output, destination, 0)
+	rz_egg_printf(egg, "  mov %s, %s\n", operand, m.ax)
+	util.free(rawptr(operand))
+}
+
+@(private = "file")
+call :: proc "c" (egg: ^Egg, address: cstring, is_pointer: c.int) {
+	rz_egg_printf(egg, "  call [%s]\n" if is_pointer != 0 else "  call %s\n", address)
+}
+
+@(private = "file")
+jmp :: proc "c" (egg: ^Egg, address: cstring, is_pointer: c.int) {
+	if address == nil {
+		libc.fprintf(libc.stderr, "Jump without destination\n")
+		return
+	}
+	rz_egg_printf(egg, "  jmp [%s]\n" if is_pointer != 0 else "  jmp %s\n", address)
+}
+
+@(private = "file")
+push_arg :: proc "c" (egg: ^Egg, prefix, number: c.int, text: cstring) {
+	m := machine(egg)
+	text := text
+	offset := libc.atoi(text)
+	if ([^]u8)(text)[0] == '$' {
+		text = cstring(([^]u8)(text)[1:])
+	}
+	switch prefix {
+	case 0:
+		rz_egg_printf(egg, m.push, text)
+	case '*':
+		rz_egg_printf(egg, "  push [%s]\n", text)
+	case '&':
+		if offset != 0 {
+			rz_egg_printf(egg, "  add %s, %d\n", m.bp, offset)
+		}
+		rz_egg_printf(egg, "  push %s\n", m.bp)
+		if offset != 0 {
+			rz_egg_printf(egg, "  sub %s, %d\n", m.bp, offset)
+		}
+	}
+}
+
+@(private = "file")
+get_result :: proc "c" (egg: ^Egg, destination: cstring) {
+	rz_egg_printf(egg, "  mov %s, %s\n", destination, machine(egg).ax)
+}
+
+@(private = "file")
+restore_stack :: proc "c" (egg: ^Egg, size: c.int) {
+	rz_egg_printf(egg, "  add %s, %d\n", machine(egg).sp, size)
+}
+
+@(private = "file")
+get_while_end :: proc "c" (egg: ^Egg, output: [^]u8, condition, label: cstring) {
+	util.snprintf(output, WHILE_END_SIZE, "  push %s\n  jmp %s\n", condition, label)
+}
+
+@(private = "file")
+while_end :: proc "c" (egg: ^Egg, label: cstring) {
+	ax := machine(egg).ax
+	rz_egg_printf(egg, "  pop %s\n  test %s, %s\n  jnz %s\n", ax, ax, ax, label)
+}
+
+@(private = "file")
+get_var :: proc "c" (egg: ^Egg, type: c.int, output: [^]u8, index: c.int) {
+	m := machine(egg)
+	base := m.bp
+	index := index
+	switch type {
+	case 0, 2:
+	case 1:
+		// Arguments of a function without a frame: always the first one.
+		libc.fprintf(libc.stderr, "WARNING: Using stack vars in naked functions\n")
+		base = m.sp
+		index = 8
+	case:
+		return
+	}
+	switch {
+	case index > 0:
+		util.snprintf(output, OPERAND_SIZE, "[%s+%d]", base, index)
+	case index < 0:
+		util.snprintf(output, OPERAND_SIZE, "[%s%d]", base, index)
+	case:
+		util.snprintf(output, OPERAND_SIZE, "[%s]", base)
+	}
+}
+
+@(private = "file")
+trap :: proc "c" (egg: ^Egg) {
+	rz_egg_printf(egg, "  int3\n")
+}
+
+@(private = "file")
+load_ptr :: proc "c" (egg: ^Egg, text: cstring) {
+	m := machine(egg)
+	offset := libc.atoi(text)
+	if offset == 0 {
+		// The operand of a variable
+		if plus := libc.strchr(text, '+'); plus != nil {
+			offset = libc.atoi(cstring(plus[1:]))
+		}
+	}
+	rz_egg_printf(egg, "  lea %s, [%s+%d]\n", m.ax, m.bp, offset)
+}
+
+// The jump over a block, thus with the opposite condition.
+@(rodata, private = "file")
+skip_jumps := [Comparison]cstring {
+	.Less          = "jg",
+	.Less_Equal    = "jge",
+	.Greater       = "jl",
+	.Greater_Equal = "jle",
+	.Equal         = "jne",
+	.Zero          = "jz",
+	.Not_Zero      = "jnz",
+}
+
+@(private = "file")
+branch :: proc "c" (egg: ^Egg, less, greater, equal, not: [^]u8, size: c.int, destination: cstring) {
+	ax := machine(egg).ax
+	comparison, text := split_condition(less, greater, equal, not)
+	operand_buffer: [OPERAND_SIZE]u8 = ---
+	operand := rz_egg_lang_mkvar(egg, raw_data(&operand_buffer), text, 0)
+	rz_egg_printf(egg, "  pop %s\n  cmp %s, %s\n", ax, ax, operand)
+	util.free(rawptr(operand))
+	rz_egg_printf(egg, "  %s %s\n", skip_jumps[comparison], destination)
+}
+
+@(private = "file")
+load :: proc "c" (egg: ^Egg, text: cstring, size: c.int) {
+	ax := machine(egg).ax
+	name: cstring = "movz" if size == 'b' else "mov"
+	rz_egg_printf(egg, "  mov %s, %s\n  %s %s, [%s]\n", ax, text, name, ax, ax)
+}
+
+@(private = "file")
+operation_name :: proc "contextless" (operation: c.int) -> cstring {
+	switch operation {
+	case '^':
+		return "xor"
+	case '&':
+		return "and"
+	case '|':
+		return "or"
+	case '-':
+		return "sub"
+	case '+':
+		return "add"
+	case '*':
+		return "mul"
+	case '/':
+		return "div"
+	}
+	return "mov"
+}
+
+@(private = "file")
+mathop :: proc "c" (egg: ^Egg, operation, size, type: c.int, source, destination: cstring) {
+	ax := machine(egg).ax
+	rz_egg_printf(
+		egg,
+		"  %s %s, [%s]\n" if type == '*' else "  %s %s, %s\n",
+		operation_name(operation),
+		ax if destination == nil else destination,
+		ax if source == nil else source,
+	)
+}
+
+@(private = "file")
+regs :: proc "c" (egg: ^Egg, index: c.int) -> cstring {
+	return register_name(machine(egg).registers[:], index)
+}
+
+@(private = "file")
+get_ar :: proc "c" (egg: ^Egg, output: [^]u8, index: c.int) {
+	m := machine(egg)
+	name := register_name(m.registers[:], c.int(m.first_argument + u32(index)))
+	intrinsics.mem_copy_non_overlapping(output, rawptr(name), int(util.strlen(name)) + 1)
+}
+
+@(export)
+emit_x86: Emit = {
+	arch          = "x86",
+	size          = 4,
+	retvar        = "eax",
+	regs          = regs,
+	begin         = begin,
+	call          = call,
+	jmp           = jmp,
+	frame         = frame,
+	syscall       = syscall_code,
+	trap          = trap,
+	frame_end     = frame_end,
+	comment       = emit_comment,
+	push_arg      = push_arg,
+	set_string    = set_string,
+	equ           = equ,
+	get_result    = get_result,
+	restore_stack = restore_stack,
+	syscall_args  = syscall_args,
+	get_var       = get_var,
+	get_ar        = get_ar,
+	while_end     = while_end,
+	load          = load,
+	load_ptr      = load_ptr,
+	branch        = branch,
+	mathop        = mathop,
+	get_while_end = get_while_end,
+}
+
+@(export)
+emit_x64: Emit = {
+	arch          = "x64",
+	size          = 8,
+	retvar        = "rax",
+	regs          = regs,
+	begin         = begin,
+	call          = call,
+	jmp           = jmp,
+	frame         = frame,
+	syscall       = syscall_code,
+	trap          = trap,
+	frame_end     = frame_end,
+	comment       = emit_comment,
+	push_arg      = push_arg,
+	set_string    = set_string,
+	equ           = equ,
+	get_result    = get_result,
+	restore_stack = restore_stack,
+	syscall_args  = syscall_args,
+	get_var       = get_var,
+	get_ar        = get_ar,
+	while_end     = while_end,
+	load          = load,
+	load_ptr      = load_ptr,
+	branch        = branch,
+	mathop        = mathop,
+	get_while_end = get_while_end,
+}

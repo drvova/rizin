@@ -242,6 +242,7 @@ static bool test_egg_lang_context_limit(void) {
 }
 
 static bool test_egg_lang_long_elements(void) {
+	mu_assert_eq(RZ_EGG_WHILE_END_SIZE, 1280, "WHILE_END_SIZE in librz/egg/odin/emit.odin");
 	RzEgg *egg = rz_egg_new();
 	char *file = NULL;
 	int fd = rz_file_mkstemp("egg", &file);
