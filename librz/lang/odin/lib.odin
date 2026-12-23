@@ -24,6 +24,9 @@ init :: proc "c" (lang: ^Lang) -> c.int {
 // does not exist. It has a directory, because the linker searches a plain name.
 @(private = "file")
 find_library :: proc "contextless" (file: cstring) -> cstring {
+	if file == nil {
+		return nil
+	}
 	has_directory := util.rz_str_startswith(file, "/") || util.rz_str_startswith(file, "./")
 	path := util.rz_str_newf("%s%s", cstring("" if has_directory else "./"), file)
 	if util.rz_file_exists(path) {

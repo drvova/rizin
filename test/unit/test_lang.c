@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_lang.h>
+#include <rz_lib.h>
 #include <rz_util.h>
 #include "minunit.h"
 
@@ -327,7 +328,7 @@ static bool test_pipe_commands(void) {
 	mu_assert_eq(rz_lang_run_file(core.lang, SEND("null") "reply=$(" RECEIVE "); " SEND("got ($reply)")), 1, "run_file");
 	mu_assert_streq(rz_strbuf_get(&core.commands), "<null><got ()>", "command without a reply");
 	rz_strbuf_set(&core.commands, "");
-	mu_assert_eq(rz_lang_run_string(core.lang, SEND("\\000") "sleep 0.1; " SEND("next\\n\\000")), 1, "run");
+	mu_assert_eq(rz_lang_run_string(core.lang, SEND("\\000") "sleep 0.3; " SEND("next\\n\\000")), 1, "run");
 	mu_assert_streq(rz_strbuf_get(&core.commands), "<next\n>", "an empty command is ignored");
 	mu_assert_eq(rz_lang_run_string(core.lang, "exit 3"), 1, "a program that fails");
 	mu_assert_eq(count_files(), files, "no file is left open");
@@ -508,7 +509,7 @@ static char *enter_directory(void) {
 	rz_sys_setenv("CC", "sh \"$TEST_LANG_DIR/cc\"");
 	rz_file_dump("cc", (const ut8 *)fake_compiler, strlen(fake_compiler), false);
 	rz_file_dump(".tmp.c", (const ut8 *)"mine", 4, false);
-	rz_file_dump("libx.so", (const ut8 *)"mine", 4, false);
+	rz_file_dump("libx." RZ_LIB_EXT, (const ut8 *)"mine", 4, false);
 	rz_file_dump("binx", (const ut8 *)"mine", 4, false);
 	rz_file_dump("x.c", (const ut8 *)"", 0, false);
 	rz_file_dump("-x.c", (const ut8 *)"", 0, false);
@@ -521,7 +522,7 @@ static char *enter_directory(void) {
 
 static void leave_directory(char *dir) {
 	static const char *const files[] = {
-		"cc", ".tmp.c", "libx.so", "binx", "x.c", "-x.c", "y.c2", "a$(touch injected)b.c",
+		"cc", ".tmp.c", "libx." RZ_LIB_EXT, "binx", "x.c", "-x.c", "y.c2", "a$(touch injected)b.c",
 		"d.config/z.c", "d.config", "arguments", "injected"
 	};
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(files); i++) {
@@ -546,6 +547,29 @@ static bool was_compiled(const char *argument) {
 	free(wanted);
 	free(arguments);
 	return found;
+}
+
+static bool test_lib_file(void) {
+	char *start = rz_sys_getdir();
+	char *dir = enter_directory();
+	mu_assert_notnull(dir, "temporary directory");
+	Core core;
+	core_init(&core, "lib");
+	mu_assert_eq(rz_lang_run_file(core.lang, NULL), -1, "no file");
+	mu_assert_eq(rz_lang_run_file(core.lang, "missing"), -1, "missing file");
+	mu_assert_eq(rz_lang_run_file(core.lang, "d.config"), -1, "directory");
+	// These files exist, but are not libraries
+	char *path = rz_file_path_join(dir, "libx");
+	mu_assert_eq(rz_lang_run_file(core.lang, "libx." RZ_LIB_EXT), 0, "name");
+	mu_assert_eq(rz_lang_run_file(core.lang, "libx"), 0, "name without its extension");
+	mu_assert_eq(rz_lang_run_file(core.lang, "./libx"), 0, "relative path without its extension");
+	mu_assert_eq(rz_lang_run_file(core.lang, path), 0, "absolute path without its extension");
+	free(path);
+	core_fini(&core);
+	leave_directory(dir);
+	mu_assert_eq(chdir(start), 0, "go back");
+	free(start);
+	mu_end;
 }
 
 static bool test_cpipe_file(void) {
@@ -608,7 +632,7 @@ static bool test_c_file(void) {
 	rz_lang_run_file(core.lang, "x");
 	mu_assert_true(was_compiled("x.c"), "source without its extension");
 	mu_assert_null(core.lang->argv, "the arguments are only valid for one run");
-	mu_assert_streq_free(rz_file_slurp("libx.so", NULL), "mine", "an existing file is not changed");
+	mu_assert_streq_free(rz_file_slurp("libx." RZ_LIB_EXT, NULL), "mine", "an existing file is not changed");
 	rz_lang_run_file(core.lang, "d.config/z");
 	mu_assert_true(was_compiled("d.config/z.c"), "the extension is not in the name of the directory");
 	rz_lang_run_file(core.lang, "-x.c");
@@ -644,6 +668,7 @@ static int all_tests(void) {
 	mu_run_test(test_pipe_interrupt);
 	mu_run_test(test_pipe_buffered_output);
 	mu_run_test(test_pipe_too_many_files);
+	mu_run_test(test_lib_file);
 	mu_run_test(test_cpipe_file);
 	mu_run_test(test_c_file);
 #endif
