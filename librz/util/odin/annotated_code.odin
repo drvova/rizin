@@ -40,12 +40,18 @@ Code_Annotation :: struct {
 	},
 }
 
+// u64 is only aligned to 4 bytes on some 32 bit platforms.
+@(private = "file")
+DATA_OFFSET :: (2 * size_of(c.size_t) + size_of(c.int) + align_of(u64) - 1) / align_of(u64) * align_of(u64)
+@(private = "file")
+NAME_SIZE :: max(size_of(rawptr), align_of(u64))
+
 // test_rz_annotated_code_layout checks the C side of the same layouts.
 #assert(offset_of(Code_Annotation, end) == size_of(c.size_t))
 #assert(offset_of(Code_Annotation, type) == 2 * size_of(c.size_t))
-#assert(offset_of(Code_Annotation, data) == 2 * size_of(c.size_t) + 8)
-#assert(offset_of(type_of(Code_Annotation{}.reference), offset) == 8)
-#assert(size_of(Code_Annotation) == 2 * size_of(c.size_t) + 24)
+#assert(offset_of(Code_Annotation, data) == DATA_OFFSET)
+#assert(offset_of(type_of(Code_Annotation{}.reference), offset) == NAME_SIZE)
+#assert(size_of(Code_Annotation) == DATA_OFFSET + NAME_SIZE + size_of(u64))
 
 // Mirrors RzAnnotatedCode, which owns code.
 Annotated_Code :: struct {

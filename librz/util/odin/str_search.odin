@@ -451,7 +451,7 @@ detect_string :: proc "contextless" (
 
 		if text.heap == nil && text.used + UTF8_MAX_BYTES > SCAN_STACK_SIZE {
 			// Each byte decodes to at most one character.
-			max_size := min(options.max_str_length, c.size_t(len(scan.bytes[start:])) * UTF8_MAX_BYTES)
+			max_size := c.size_t(min(u64(options.max_str_length), u64(len(scan.bytes) - start) * UTF8_MAX_BYTES))
 			if !text_to_heap(&text, max_size) {
 				return nil
 			}
@@ -659,7 +659,7 @@ guess_string :: proc "contextless" (scan: ^Scan, start: int, skip_ibm037: ^int) 
 }
 
 // Append the strings which start before start_before to list. Returns their
-// number.
+// number, or -1 if there is not enough memory for the list.
 @(private = "file")
 scan_bytes :: proc "contextless" (scan: ^Scan, list: ^List, encoding: Scan_Encoding, start_before: int) -> c.int {
 	options := scan.options
@@ -679,9 +679,12 @@ scan_bytes :: proc "contextless" (scan: ^Scan, list: ^List, encoding: Scan_Encod
 			continue
 		}
 		count += 1
-		rz_list_append(list, detected)
 		// The size includes a byte order mark in front of the text.
 		at = int(detected.address - scan.base) + int(detected.size)
+		if rz_list_append(list, detected) == nil {
+			rz_detected_string_free(detected)
+			return -1
+		}
 	}
 	return count
 }
@@ -703,9 +706,9 @@ first_string :: proc "contextless" (
 }
 
 @(private = "file")
-report_invalid_range :: proc "contextless" (from, to: u64) {
+report_invalid_range :: proc "contextless" (function: cstring, from, to: u64) {
 	rz_log(
-		#procedure,
+		function,
 		#file,
 		#line,
 		.Error,
@@ -744,7 +747,7 @@ rz_scan_strings_single_raw :: proc "c" (
 }
 
 // Append the strings in buffer, which holds the addresses from to before to, to
-// list. Returns their number, or -1 if from is after to.
+// list. Returns their number, or -1 on failure.
 @(export)
 rz_scan_strings_raw :: proc "c" (
 	buffer: [^]u8,
@@ -757,7 +760,7 @@ rz_scan_strings_raw :: proc "c" (
 		return -1
 	}
 	if from > to {
-		report_invalid_range(from, to)
+		report_invalid_range(#procedure, from, to)
 		return -1
 	}
 	scan := Scan{buffer[:to - from], from, options}
@@ -805,7 +808,7 @@ rz_scan_strings :: proc "c" (
 		return 0
 	}
 	if from > to {
-		report_invalid_range(from, to)
+		report_invalid_range(#procedure, from, to)
 		return -1
 	}
 	if encoding == .MUTF8 {
