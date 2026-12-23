@@ -281,8 +281,9 @@ static void parse_grep_expression(RzCons *cons, const char *str) {
 				str++;
 			}
 			if (*str == ':') {
-				grep->sort_row = atoi(++str);
-				str++;
+				char *end = NULL;
+				grep->sort_row = (int)strtol(str + 1, &end, 10);
+				str = end;
 			}
 			break;
 		case '&':
@@ -391,7 +392,7 @@ while_end:
 					if (is_range) {
 						range_end = rz_num_get_leading(cons->num, ptr2, NULL);
 						// check for bad value, if range_end == 0, we check if ptr2 == '0'
-						if (range_end == 0 && *ptr != '0') {
+						if (range_end == 0 && *ptr2 != '0') {
 							range_end = -1; // this allow [n- ]
 						}
 					} else {
@@ -405,6 +406,10 @@ while_end:
 	}
 
 	ptr2 = strchr_ns(ptr, ':'); // line number
+	if (end_ptr) {
+		// unescaping has moved the text behind the ':'
+		end_ptr = strchr(ptr, '[');
+	}
 	grep->range_line = 2; // there is not :
 	if (ptr2 && ptr2[1] != ':' && ptr2[1] && (IS_DIGIT(ptr2[1]) || ptr2[1] == '-' || ptr2[1] == '.')) {
 		end_ptr = end_ptr ? RZ_MIN(end_ptr, ptr2) : ptr2;
@@ -433,7 +438,7 @@ while_end:
 	}
 
 	len = strlen(buf) - 1;
-	if (len > 1 && buf[len] == '$' && buf[len - 1] != '\\') {
+	if (len > 0 && buf[len] == '$' && buf[len - 1] != '\\') {
 		grep->end = 1;
 		buf[len] = '\0';
 	}
@@ -455,17 +460,19 @@ while_end:
 				eprintf("grep string too long\n");
 				continue;
 			}
-			grep->nstrings++;
-			if (grep->nstrings > RZ_CONS_GREP_WORDS - 1) {
+			if (grep->nstrings >= RZ_CONS_GREP_WORDS) {
 				eprintf("too many grep strings\n");
 				break;
 			}
+			grep->nstrings++;
 			rz_str_ncpy(grep->strings[grep->nstrings - 1],
 				optr, RZ_CONS_GREP_WORD_SIZE);
 		} while (ptr);
 	} else {
 		grep->str = rz_str_dup(ptr);
-		grep->nstrings++;
+		if (grep->nstrings < RZ_CONS_GREP_WORDS) {
+			grep->nstrings++;
+		}
 		grep->strings[0][0] = 0;
 	}
 }
@@ -484,7 +491,7 @@ static char *find_next_intgrep(char *cmd, const char *quotes) {
 		}
 		// twiddle unescape
 		memmove(p - 1, p, strlen(p) + 1);
-		cmd = p + 1;
+		cmd = p;
 	} while (*cmd);
 	return NULL;
 }
@@ -600,6 +607,35 @@ static int cmp(const void *a, const void *b, void *user) {
 	return strcmp(a, b);
 }
 
+/**
+ * \brief Append a line of the result to \p out, with the words highlighted if it is enabled.
+ */
+static void append_line(RzCons *cons, RzStrBuf *out, const char *line) {
+	if (!cons->grep_highlight) {
+		rz_strbuf_append(out, line);
+		rz_strbuf_append(out, "\n");
+		return;
+	}
+	const RzConsGrep *grep = &cons->context->grep;
+	char *str = rz_str_dup(line);
+	for (int i = 0; i < grep->nstrings; i++) {
+		char *newstr = rz_str_newf(Color_INVERT "%s" Color_RESET, grep->strings[i]);
+		if (str && newstr) {
+			if (grep->icase) {
+				str = rz_str_replace_icase(str, grep->strings[i], newstr, 1, 1);
+			} else {
+				str = rz_str_replace(str, grep->strings[i], newstr, 1);
+			}
+		}
+		free(newstr);
+	}
+	if (str) {
+		rz_strbuf_append(out, str);
+		rz_strbuf_append(out, "\n");
+	}
+	free(str);
+}
+
 RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	cons->context->row = 0;
 	cons->context->col = 0;
@@ -616,10 +652,12 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 		return;
 	}
 
-	if ((!len || !buf || buf[0] == '\0') && (grep->json || grep->less)) {
+	if ((!len || !buf || buf[0] == '\0') && (grep->json || grep->less || grep->zoom)) {
 		grep->json = 0;
 		grep->less = 0;
 		grep->hud = 0;
+		grep->zoom = 0;
+		grep->zoomy = 0;
 		return;
 	}
 
@@ -680,7 +718,7 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 			grep->json = 0;
 			if (grep->hud) {
 				grep->hud = false;
-				rz_cons_hud_string(cons, cons->context->buffer);
+				free(rz_cons_hud_string(cons, cons->context->buffer));
 			} else if (grep->less) {
 				grep->less = 0;
 				rz_cons_less_str(cons, cons->context->buffer, NULL);
@@ -708,10 +746,24 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 		}
 		return;
 	}
+	if (!grep->str) {
+		// there is no valid expression
+		return;
+	}
 	if (!cons->context->buffer) {
-		cons->context->buffer_len = len + 20;
-		cons->context->buffer = malloc(cons->context->buffer_len);
-		cons->context->buffer[0] = 0;
+		// buffer_sz can still be the size of a buffer that was freed
+		cons->context->buffer = calloc(1, 1);
+		if (!cons->context->buffer) {
+			return;
+		}
+		cons->context->buffer_sz = 1;
+		buf = in = cons->context->buffer;
+	}
+	RzList *sorted_lines = NULL;
+	RzList *unsorted_lines = NULL;
+	if (grep->sort != -1) {
+		sorted_lines = rz_list_newf(free);
+		unsorted_lines = rz_list_newf(free);
 	}
 	RzStrBuf *ob = rz_strbuf_new("");
 	// if we modify cons->lines we should update I.context->buffer too
@@ -777,26 +829,12 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 			}
 			if ((!ret && is_range_line_grep_only) || ret > 0) {
 				if (show) {
-					char *str = rz_str_ndup(tline, ret);
-					if (cons->grep_highlight) {
-						int i;
-						for (i = 0; i < grep->nstrings; i++) {
-							char *newstr = rz_str_newf(Color_INVERT "%s" Color_RESET, grep->strings[i]);
-							if (str && newstr) {
-								if (grep->icase) {
-									str = rz_str_replace_icase(str, grep->strings[i], newstr, 1, 1);
-								} else {
-									str = rz_str_replace(str, grep->strings[i], newstr, 1);
-								}
-							}
-							free(newstr);
-						}
+					tline[ret] = '\0';
+					if (grep->sort == -1) {
+						append_line(cons, ob, tline);
+					} else {
+						rz_list_append(cons->lines >= grep->sort_row ? sorted_lines : unsorted_lines, rz_str_dup(tline));
 					}
-					if (str) {
-						rz_strbuf_append(ob, str);
-						rz_strbuf_append(ob, "\n");
-					}
-					free(str);
 				}
 				if (!grep->range_line) {
 					show = false;
@@ -804,6 +842,9 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 				cons->lines++;
 			} else if (ret < 0) {
 				free(tline);
+				rz_strbuf_free(ob);
+				rz_list_free(sorted_lines);
+				rz_list_free(unsorted_lines);
 				return;
 			}
 			free(tline);
@@ -813,18 +854,30 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 		}
 	}
 
-	cons->context->buffer_len = rz_strbuf_length(ob);
 	if (grep->counter) {
 		int cnt = grep->charCounter ? strlen(cons->context->buffer) : cons->lines;
-		if (cons->context->buffer_len < 10) {
-			cons->context->buffer_len = 10; // HACK
+		rz_strbuf_setf(ob, "%d\n", cnt);
+		if (cons->num) {
+			cons->num->value = cons->lines;
 		}
-		snprintf(cons->context->buffer, cons->context->buffer_len, "%d\n", cnt);
-		cons->context->buffer_len = strlen(cons->context->buffer);
-		cons->num->value = cons->lines;
-		rz_strbuf_free(ob);
-		return;
+	} else if (grep->sort != -1) {
+		RzListIter *iter;
+		char *str;
+		grep->sorted_column = grep->sort;
+		rz_list_sort(sorted_lines, cmp, grep);
+		if (grep->sort_invert) {
+			rz_list_reverse(sorted_lines);
+		}
+		rz_list_foreach (unsorted_lines, iter, str) {
+			append_line(cons, ob, str);
+		}
+		rz_list_foreach (sorted_lines, iter, str) {
+			append_line(cons, ob, str);
+		}
+		cons->lines = rz_list_length(unsorted_lines) + rz_list_length(sorted_lines);
 	}
+	rz_list_free(sorted_lines);
+	rz_list_free(unsorted_lines);
 
 	const int ob_len = rz_strbuf_length(ob);
 	if (ob_len >= cons->context->buffer_sz) {
@@ -837,50 +890,54 @@ RZ_API void rz_cons_grepbuf(RZ_NONNULL RZ_BORROW RzCons *cons) {
 		rz_strbuf_free(ob);
 	}
 	cons->context->buffer_len = ob_len;
+}
 
-	if (grep->sort != -1) {
-#define INSERT_LINES(list) \
-	do { \
-		rz_list_foreach (list, iter, str) { \
-			int len = strlen(str); \
-			memcpy(ptr, str, len); \
-			memcpy(ptr + len, "\n", 2); \
-			ptr += len + 1; \
-			nl++; \
-		} \
-	} while (false)
-
-		RzListIter *iter;
-		int nl = 0;
-		char *ptr = cons->context->buffer;
-		char *str;
-		grep->sorted_column = grep->sort;
-		if (!grep->sorted_lines || !grep->unsorted_lines) {
-			rz_list_free(grep->sorted_lines);
-			rz_list_free(grep->unsorted_lines);
-			grep->sorted_lines = NULL;
-			grep->unsorted_lines = NULL;
-			return;
-		}
-		rz_list_sort(grep->sorted_lines, cmp, grep);
-		if (grep->sort_invert) {
-			rz_list_reverse(grep->sorted_lines);
-		}
-		INSERT_LINES(grep->unsorted_lines);
-		INSERT_LINES(grep->sorted_lines);
-		cons->lines = nl;
-		rz_list_free(grep->sorted_lines);
-		grep->sorted_lines = NULL;
-		rz_list_free(grep->unsorted_lines);
-		grep->unsorted_lines = NULL;
+/**
+ * \brief Checks if \p line ends with \p word, outside of escape sequences.
+ */
+static bool ends_with_word(RZ_NONNULL const char *line, RZ_NONNULL const char *word, bool icase) {
+	const size_t line_len = strlen(line);
+	const size_t word_len = strlen(word);
+	if (word_len > line_len) {
+		return false;
 	}
+	const char *tail = line + line_len - word_len;
+	if (icase ? rz_str_casecmp(tail, word) : strcmp(tail, word)) {
+		return false;
+	}
+	const char *esc = strrchr(line, '\x1b');
+	if (!esc) {
+		return true;
+	}
+	const char *first = rz_strstr_ansi(esc, word, icase);
+	return first && first <= tail;
+}
+
+/**
+ * \brief Checks if \p line has \p word at the position which the expression wants.
+ */
+static bool match_word(RZ_NONNULL const RzConsGrep *grep, RZ_NONNULL const char *line, RZ_NONNULL const char *word) {
+	const char *p = rz_strstr_ansi(line, word, grep->icase);
+	if (!p) {
+		return false;
+	}
+	if (!grep->begin) {
+		return !grep->end || ends_with_word(line, word, grep->icase);
+	}
+	if (grep->end && strlen(p) != strlen(word)) {
+		return false;
+	}
+	while (p > line && IS_WHITESPACE(*(p - 1))) {
+		p--;
+	}
+	return p == line;
 }
 
 RZ_API int rz_cons_grep_line(RZ_NONNULL RZ_BORROW RzCons *cons, char *buf, int len) {
 	RzConsGrep *grep = &cons->context->grep;
 	const char *delims = " |,;=\t";
 	char *tok = NULL;
-	bool hit = grep->neg;
+	bool hit = true;
 	int outlen = 0;
 	bool use_tok = false;
 	size_t i;
@@ -896,38 +953,16 @@ RZ_API int rz_cons_grep_line(RZ_NONNULL RZ_BORROW RzCons *cons, char *buf, int l
 	}
 	memcpy(in, buf, len);
 
-	if (grep->nstrings > 0) {
-		int ampfail = grep->amp;
-		for (i = 0; i < grep->nstrings; i++) {
-			const char *p = rz_strstr_ansi(in, grep->strings[i], grep->icase);
-			if (!p) {
-				ampfail = 0;
-				continue;
-			}
-			if (grep->begin) {
-				while (p > in && IS_WHITESPACE(*(p - 1))) {
-					p--;
-				}
-				hit = (p == in);
-				if (grep->neg) {
-					hit = !hit;
-				}
-			} else {
-				hit = !grep->neg;
-			}
-			// TODO: optimize without strlen without breaking t/feat_grep (grep end)
-			if (grep->end && (strlen(grep->strings[i]) != strlen(p))) {
-				hit = 0;
-			}
-			if (!grep->amp) {
-				break;
-			}
+	if (grep->nstrings > 0 && grep->amp) {
+		for (i = 0; hit && i < grep->nstrings; i++) {
+			hit = rz_strstr_ansi(in, grep->strings[i], grep->icase) != NULL;
 		}
-		if (grep->amp) {
-			hit = ampfail;
+	} else if (grep->nstrings > 0) {
+		bool found = false;
+		for (i = 0; !found && i < grep->nstrings; i++) {
+			found = match_word(grep, in, grep->strings[i]);
 		}
-	} else {
-		hit = 1;
+		hit = grep->neg ? !found : found;
 	}
 
 	if (hit) {
@@ -979,23 +1014,6 @@ RZ_API int rz_cons_grep_line(RZ_NONNULL RZ_BORROW RzCons *cons, char *buf, int l
 	}
 	free(in);
 	free(out);
-	if (grep->sort != -1) {
-		char ch = buf[len];
-		buf[len] = 0;
-		if (!grep->sorted_lines) {
-			grep->sorted_lines = rz_list_newf(free);
-		}
-		if (!grep->unsorted_lines) {
-			grep->unsorted_lines = rz_list_newf(free);
-		}
-		if (cons->lines >= grep->sort_row) {
-			rz_list_append(grep->sorted_lines, rz_str_dup(buf));
-		} else {
-			rz_list_append(grep->unsorted_lines, rz_str_dup(buf));
-		}
-		buf[len] = ch;
-	}
-
 	return len;
 }
 
