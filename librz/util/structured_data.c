@@ -73,7 +73,8 @@ static RzStructuredData *structured_data_new_map() {
 		return NULL;
 	}
 	sd->type = STRUCTURED_DATA_TYPE_MAP;
-	sd->v_map = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_structured_data_free);
+	// v_array owns the keys.
+	sd->v_map = ht_sp_new(HT_STR_CONST, NULL, (HtSPFreeValue)rz_structured_data_free);
 	sd->v_array = rz_pvector_new((RzPVectorFree)free);
 	if (!sd->v_map || !sd->v_array) {
 		rz_structured_data_free(sd);
@@ -182,17 +183,23 @@ static bool structured_data_map_add(RZ_NONNULL RzStructuredData *parent, const c
 		return false;
 	}
 
-	return rz_pvector_push(pvec, key_copy);
+	if (!rz_pvector_push(pvec, key_copy)) {
+		// deletes the child as well.
+		ht_sp_delete(map, key);
+		free(key_copy);
+		RZ_LOG_ERROR("struct_factory: cannot add value with key: '%s'\n", key);
+		return false;
+	}
+	return true;
 }
 
 static bool structured_data_array_add(RZ_NONNULL RzStructuredData *parent, RZ_NONNULL RZ_OWN RzStructuredData *child) {
 	RzPVector *pvec = parent->v_array;
-	if (!pvec || !child) {
+	if (!pvec || !child || !rz_pvector_push(pvec, child)) {
 		RZ_LOG_ERROR("struct_factory: invalid array value\n");
 		rz_structured_data_free(child);
 		return false;
 	}
-	rz_pvector_push(pvec, child);
 	return true;
 }
 
