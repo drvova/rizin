@@ -20,8 +20,6 @@ foreign _ {
 	cfmakeraw :: proc(attributes: ^posix.termios) ---
 	ioctl :: proc(fd: posix.FD, request: c.ulong, #c_vararg args: ..any) -> c.int ---
 	system :: proc(command: cstring) -> c.int ---
-	rz_socket_close_fd :: proc(s: ^Socket) -> c.int ---
-	rz_socket_free :: proc(s: ^Socket) -> c.int ---
 }
 
 // The values are the file descriptors.

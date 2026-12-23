@@ -16,19 +16,6 @@ when ODIN_OS == .Windows {
 @(private = "file")
 LINE_SIZE :: 1500
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_socket_accept :: proc(s: ^Socket) -> ^Socket ---
-	rz_socket_accept_timeout :: proc(s: ^Socket, timeout: c.uint) -> ^Socket ---
-	rz_socket_block_time :: proc(s: ^Socket, block: c.bool, seconds, microseconds: c.int) -> c.bool ---
-	rz_socket_free :: proc(s: ^Socket) -> c.int ---
-	rz_socket_gets :: proc(s: ^Socket, buffer: [^]u8, size: c.int) -> c.int ---
-	rz_socket_printf :: proc(s: ^Socket, format: cstring, #c_vararg args: ..any) ---
-	rz_socket_read_block :: proc(s: ^Socket, buffer: [^]u8, length: c.int) -> c.int ---
-	rz_socket_ready :: proc(s: ^Socket, seconds, microseconds: c.int) -> c.int ---
-	rz_socket_write :: proc(s: ^Socket, data: [^]u8, length: c.int) -> c.int ---
-}
-
 // Mirrors RzSocketHTTPRequest. test_socket_http_layout checks the C side of the
 // same layout.
 Socket_HTTP_Request :: struct {

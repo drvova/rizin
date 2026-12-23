@@ -13,29 +13,11 @@ when ODIN_OS == .Windows {
 	#panic("the HTTP client for Windows was not ported")
 }
 
-when #config(HAVE_OPENSSL, false) {
-	#panic("the HTTP client was only ported without OpenSSL")
-}
-
 // The headers and the part of the body which is read with them.
 @(private = "file")
 MAX_HEADER_LENGTH :: 0x2000
 @(private = "file")
 MAX_REDIRECTS :: 5
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_socket_new :: proc(is_ssl: c.bool) -> ^Socket ---
-	rz_socket_close :: proc(s: ^Socket) -> c.int ---
-	rz_socket_free :: proc(s: ^Socket) -> c.int ---
-	rz_socket_connect :: proc(s: ^Socket, host, port: cstring, proto: c.int, timeout: c.uint) -> c.bool ---
-	rz_socket_block_time :: proc(s: ^Socket, block: c.bool, seconds, microseconds: c.int) -> c.bool ---
-	rz_socket_ready :: proc(s: ^Socket, seconds, microseconds: c.int) -> c.int ---
-	rz_socket_read_block :: proc(s: ^Socket, buffer: [^]u8, length: c.int) -> c.int ---
-	rz_socket_slurp :: proc(s: ^Socket, length: ^c.int) -> [^]u8 ---
-	rz_socket_write :: proc(s: ^Socket, data: [^]u8, length: c.int) -> c.int ---
-	rz_socket_printf :: proc(s: ^Socket, format: cstring, #c_vararg args: ..any) ---
-}
 
 @(private = "file")
 Uri :: struct {

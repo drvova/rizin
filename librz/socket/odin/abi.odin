@@ -13,11 +13,6 @@ when ODIN_OS != .Linux {
 	#panic("rz_socket was only ported for Linux")
 }
 
-// RzSocket has another layout with OpenSSL.
-when #config(HAVE_OPENSSL, false) {
-	#panic("rz_socket was only ported without OpenSSL")
-}
-
 // Values of the protocol which are not constants of the system.
 PROTOCOL_UNIX :: 0x1337
 PROTOCOL_NONE :: 0

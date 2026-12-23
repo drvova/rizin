@@ -30,12 +30,6 @@ foreign _ {
 	setgroups :: proc(count: c.size_t, groups: rawptr) -> c.int ---
 	setrlimit :: proc(resource: c.int, limit: ^posix.rlimit) -> c.int ---
 	system :: proc(command: cstring) -> c.int ---
-	rz_socket_new :: proc(is_ssl: c.bool) -> ^Socket ---
-	rz_socket_free :: proc(s: ^Socket) -> c.int ---
-	rz_socket_close_fd :: proc(s: ^Socket) -> c.int ---
-	rz_socket_connect :: proc(s: ^Socket, host, port: cstring, proto: c.int, timeout: c.uint) -> c.bool ---
-	rz_socket_listen :: proc(s: ^Socket, port, certificate: cstring) -> c.bool ---
-	rz_socket_accept :: proc(s: ^Socket) -> ^Socket ---
 }
 
 @(private = "file")
