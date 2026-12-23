@@ -317,7 +317,7 @@ static inline void diff_unified_json_data(RzDiff *diff, const void *array, st32 
 	ut32 count = 0;
 	const char *p;
 	const void *elem;
-	RzStrBuf tmp;
+	RzStrBuf value, tmp;
 	bool newline = false;
 	bool is_bytes = DIFF_IS_BYTES_METHOD(diff->methods);
 
@@ -327,19 +327,21 @@ static inline void diff_unified_json_data(RzDiff *diff, const void *array, st32 
 
 	pj_o(pj);
 	pj_ks(pj, "op", op);
-	rz_strbuf_init(&tmp);
+	rz_strbuf_init(&value);
 	for (st32 i = beg; i < end; ++i) {
 		if (newline || (is_bytes && count > 0 && !FAST_MOD64(count))) {
-			pj_ks(pj, "value", rz_strbuf_get(&tmp));
+			pj_ks(pj, "value", rz_strbuf_get(&value));
 			pj_end(pj);
 
-			rz_strbuf_fini(&tmp);
-			rz_strbuf_init(&tmp);
+			rz_strbuf_fini(&value);
+			rz_strbuf_init(&value);
 
 			pj_o(pj);
 			pj_ks(pj, "op", op);
 			newline = false;
 		}
+		// stringify may replace the content, so it cannot write to value.
+		rz_strbuf_init(&tmp);
 		elem = elem_at(array, i);
 		stringify(elem, &tmp);
 		len = rz_strbuf_length(&tmp);
@@ -348,10 +350,12 @@ static inline void diff_unified_json_data(RzDiff *diff, const void *array, st32 
 		if (len > 0 && p[len - 1] == '\n') {
 			newline = true;
 		}
+		rz_strbuf_append_n(&value, p, len);
+		rz_strbuf_fini(&tmp);
 	}
-	pj_ks(pj, "value", rz_strbuf_get(&tmp));
+	pj_ks(pj, "value", rz_strbuf_get(&value));
 	pj_end(pj);
-	rz_strbuf_fini(&tmp);
+	rz_strbuf_fini(&value);
 }
 
 /**

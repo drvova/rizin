@@ -91,7 +91,7 @@ RZ_API bool rz_diff_lcs_rolling_distance(RZ_NONNULL const ut8 *a, ut32 la, RZ_NO
 RZ_API bool rz_diff_myers_distance(RZ_NONNULL const ut8 *a, ut32 la, RZ_NONNULL const ut8 *b, ut32 lb, RZ_NULLABLE ut32 *distance, RZ_NULLABLE double *similarity) {
 	rz_return_val_if_fail(a && b, false);
 
-	const ut32 length = la + lb;
+	const ut64 length = (ut64)la + lb;
 	const ut8 *ea = a + la, *eb = b + lb;
 
 	for (; a < ea && b < eb && *a == *b; a++, b++) {
@@ -154,7 +154,8 @@ RZ_API bool rz_diff_levenshtein_distance(RZ_NONNULL const ut8 *a, ut32 la, RZ_NO
 
 	const ut32 length = RZ_MAX(la, lb);
 	const ut8 *ea = a + la, *eb = b + lb, *t;
-	ut32 *d, i, j;
+	ut32 *d, i;
+	size_t j;
 
 	for (; a < ea && b < eb && *a == *b; a++, b++) {
 		// find the first mismatch from the left
@@ -173,11 +174,12 @@ RZ_API bool rz_diff_levenshtein_distance(RZ_NONNULL const ut8 *a, ut32 la, RZ_NO
 		b = t;
 	}
 
-	if (sizeof(ut32) > SIZE_MAX / (lb + 1) || !(d = malloc((lb + 1) * sizeof(ut32)))) {
+	const size_t columns = (size_t)lb + 1;
+	if (columns < 1 || sizeof(ut32) > SIZE_MAX / columns || !(d = malloc(columns * sizeof(ut32)))) {
 		return false;
 	}
-	for (i = 0; i <= lb; i++) {
-		d[i] = i;
+	for (j = 0; j < columns; j++) {
+		d[j] = j;
 	}
 	for (i = 0; i < la; i++) {
 		ut32 ul = d[0];
