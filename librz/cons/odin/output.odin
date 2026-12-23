@@ -127,7 +127,7 @@ rz_cons_memcat :: proc "c" (cons: ^Cons, data: [^]u8, length: c.int) -> c.int {
 }
 
 @(export)
-rz_cons_memset :: proc "c" (cons: ^Cons, character: u8, count: c.int) {
+rz_cons_memset :: proc "c" (cons: ^Cons, character: i8, count: c.int) {
 	if cons.null == 0 && count > 0 && reserve_output(cons.current, c.size_t(count) + 1) {
 		state := cons.current
 		util.memset(state.buffer[state.buffer_len:], c.int(character), c.size_t(count))
@@ -211,7 +211,7 @@ rz_cons_printf :: proc "c" (cons: ^Cons, format: cstring, #c_vararg args: ..any)
 // What follows the last newline is not indented. If marker is not 0, it follows
 // the spaces, with one more space.
 @(export)
-rz_cons_strcat_justify :: proc "c" (cons: ^Cons, text: cstring, indentation: c.int, marker: u8) {
+rz_cons_strcat_justify :: proc "c" (cons: ^Cons, text: cstring, indentation: c.int, marker: i8) {
 	line := text
 	for {
 		end := libc.strchr(line, '\n')
