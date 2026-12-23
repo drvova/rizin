@@ -702,6 +702,24 @@ bool test_sdb_text_load_no_memory() {
 }
 #endif
 
+bool test_sdb_text_save_cycle() {
+	Sdb *db = sdb_new0();
+	Sdb *ns = sdb_ns(db, "ns", true);
+	sdb_set(ns, "key", "value");
+	sdb_ns_set(ns, "up", ns);
+
+	for (int sort = 0; sort < 2; sort++) {
+		mu_assert_true(sdb_text_save(db, ".text_save", sort), "save success");
+		char *text = rz_file_slurp(".text_save", NULL);
+		unlink(".text_save");
+		mu_assert_streq(text, "/\n\n/ns\nkey=value\n", "namespace is saved once");
+		free(text);
+	}
+	sdb_ns_unset(ns, "up", NULL);
+	sdb_free(db);
+	mu_end;
+}
+
 bool test_sdb_text_save_empty_value() {
 	const char *file = ".text_save_empty_value";
 	Sdb *db = sdb_new(NULL, file, 0);
@@ -824,6 +842,7 @@ int all_tests() {
 	mu_run_test(test_sdb_text_load_no_memory);
 #endif
 	mu_run_test(test_sdb_text_save_empty_value);
+	mu_run_test(test_sdb_text_save_cycle);
 	mu_run_test(test_sdb_text_load_file);
 	mu_run_test(test_sdb_sync_disk);
 	return tests_passed != tests_run;

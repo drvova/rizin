@@ -212,7 +212,7 @@ static bool save_kv_cb(void *user, const SdbKv *kv) {
 	return true;
 }
 
-static bool text_save(Sdb *s, SdbTextBuf *tb, bool sort, RzList /*<char *>*/ *path) {
+static bool text_save(Sdb *s, SdbTextBuf *tb, bool sort, RzList /*<char *>*/ *path, const SdbAncestor *parent) {
 	// path
 	write_path(tb, path);
 	text_buf_write(tb, "\n", 1);
@@ -243,16 +243,21 @@ static bool text_save(Sdb *s, SdbTextBuf *tb, bool sort, RzList /*<char *>*/ *pa
 		}
 		rz_list_sort(l, cmp_ns, NULL);
 	}
+	const SdbAncestor self = { s, parent };
 	bool ret = true;
 	SdbNs *ns;
 	RzListIter *it;
 	rz_list_foreach (l, it, ns) {
+		if (sdb_is_ancestor(&self, ns->sdb)) {
+			// a cycle has no end in this format
+			continue;
+		}
 		text_buf_write(tb, "\n", 1);
 		if (!rz_list_append(path, ns->name)) {
 			ret = false;
 			break;
 		}
-		ret = text_save(ns->sdb, tb, sort, path);
+		ret = text_save(ns->sdb, tb, sort, path, &self);
 		rz_list_pop(path);
 		if (!ret) {
 			break;
@@ -270,6 +275,7 @@ static bool text_save(Sdb *s, SdbTextBuf *tb, bool sort, RzList /*<char *>*/ *pa
  * \param s Sdb instance to serialize
  * \param fd Destination file descriptor
  * \param sort Whether to sort keys and sub-namespaces lexicographically
+ * Namespaces that contain themselves, which sdb_ns_set() can create, are only saved once.
  * \return true on success, false on allocation or write failure
  */
 RZ_API bool sdb_text_save_fd(Sdb *s, int fd, bool sort) {
@@ -288,7 +294,7 @@ RZ_API bool sdb_text_save_fd(Sdb *s, int fd, bool sort) {
 	tb->fd = fd;
 	tb->len = 0;
 	tb->ok = true;
-	bool r = text_save(s, tb, sort, path);
+	bool r = text_save(s, tb, sort, path, NULL);
 	text_buf_flush(tb);
 	bool ok = r && tb->ok;
 	free(tb);

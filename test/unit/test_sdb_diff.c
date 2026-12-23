@@ -281,6 +281,37 @@ bool test_sdb_diff_empty_value() {
 	mu_end;
 }
 
+static Sdb *sdb_with_cycle(void) {
+	Sdb *db = sdb_new0();
+	Sdb *ns = sdb_ns(db, "ns", true);
+	sdb_set(ns, "key", "value");
+	sdb_ns_set(ns, "up", ns);
+	return db;
+}
+
+bool test_sdb_diff_cycle() {
+	Sdb *a = sdb_with_cycle();
+	Sdb *b = sdb_with_cycle();
+	Sdb *empty = sdb_new0();
+	mu_assert("equal to itself (no diff)", diff_str(a, a, NULL));
+	char *diff;
+	mu_assert("equal cycles (diff)", diff_str(a, b, &diff));
+	mu_assert_streq(diff, "", "equal cycles");
+	free(diff);
+	mu_assert("cycle removed (diff)", !diff_str(a, empty, &diff));
+	mu_assert_streq(diff, "-NS ns\n-NS ns/up\n-   ns/key=value\n", "cycle is reported once");
+	free(diff);
+	mu_assert("cycle added (diff)", !diff_str(empty, b, &diff));
+	mu_assert_streq(diff, "+NS ns\n+NS ns/up\n+   ns/key=value\n", "cycle is reported once");
+	free(diff);
+	sdb_ns_unset(sdb_ns(a, "ns", false), "up", NULL);
+	sdb_ns_unset(sdb_ns(b, "ns", false), "up", NULL);
+	test_sdb_free(a);
+	test_sdb_free(b);
+	test_sdb_free(empty);
+	mu_end;
+}
+
 bool test_sdb_diff_format() {
 	RzList *path = rz_list_newf(NULL);
 	rz_list_append(path, "a");
@@ -334,6 +365,7 @@ int all_tests() {
 	mu_run_test(test_sdb_diff_kv);
 	mu_run_test(test_sdb_diff_kv_value);
 	mu_run_test(test_sdb_diff_empty_value);
+	mu_run_test(test_sdb_diff_cycle);
 	mu_run_test(test_sdb_diff_format);
 	mu_run_test(test_sdb_layout);
 	return tests_passed != tests_run;

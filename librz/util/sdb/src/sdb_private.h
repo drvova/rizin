@@ -10,6 +10,8 @@
 #ifndef SDB_PRIVATE_H_
 #define SDB_PRIVATE_H_
 
+#include "sdb.h"
+
 #if __WINDOWS__
 #include <io.h>
 #endif
@@ -36,6 +38,26 @@ extern "C" {
  */
 static inline int seek_set(int fd, off_t pos) {
 	return ((fd == -1) || (lseek(fd, (off_t)pos, SEEK_SET) == -1)) ? 0 : 1;
+}
+
+/**
+ * \brief A database on the path from the root to the current namespace.
+ *
+ * sdb_ns_set() can create cycles, so code which visits all namespaces
+ * recursively has to skip the ones which it is already in.
+ */
+typedef struct sdb_ancestor_t {
+	const Sdb *sdb;
+	const struct sdb_ancestor_t *parent;
+} SdbAncestor;
+
+static inline bool sdb_is_ancestor(const SdbAncestor *ancestor, const Sdb *s) {
+	for (; ancestor; ancestor = ancestor->parent) {
+		if (ancestor->sdb == s) {
+			return true;
+		}
+	}
+	return false;
 }
 
 #ifdef __cplusplus
