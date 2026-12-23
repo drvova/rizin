@@ -3295,6 +3295,28 @@ static bool test_pf_filter_index_bounds(void) {
 	mu_end;
 }
 
+/* An element has the offset where it was read. */
+static bool test_pf_filter_element_offset(void) {
+	const ut8 buf[] = { 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+	const struct {
+		const char *fmt;
+		const char *filter;
+		const char *expect;
+	} tests[] = {
+		{ "u1[@n]B1(A=1) n a", "a[2]", "0x00000003 : a = 0x00000003" },
+		{ "u1[@n]B2 n (perm)a", "a[2]", "0x00000005 : a = 0x00000506" },
+		{ "u1[@n]E n (en)a", "a[2]", "0x00000009 : a = 0x0c0b0a09" },
+		{ "v(24) a", "a[14]", "0x00000001 : a = [ 0 ]" },
+		{ "v(24) a", "a[22]", "0x00000002 : a = [ 1 ]" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		char *out = render_with(NULL, tests[i].fmt, buf, sizeof(buf), tests[i].filter);
+		mu_assert_strcontains(out, tests[i].expect, tests[i].fmt);
+		free(out);
+	}
+	mu_end;
+}
+
 /* The buffer ends in the third of eight array elements. */
 static bool test_pf_filter_short_struct_array(void) {
 	RzTypeDB *typedb = rz_type_db_new();
@@ -3434,6 +3456,13 @@ static bool test_pf_pointer_target_types(void) {
 	vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
 	mu_assert_eq(vals[0].ptr_addr, 1, "pointer");
 	mu_assert_eq(vals[0].scalars[0].v_u32, 0x3c00, "enum of 2 bytes");
+	mu_assert_eq(vals[1].scalars[0].v_u8, 0xaa, "next field");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	/* Neither is the number of bits of a bit vector. */
+	fmt = rz_pf_parse("*v(2)x1 v next");
+	vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+	mu_assert_eq(vals[1].offset, 8, "next field is behind the pointer");
 	mu_assert_eq(vals[1].scalars[0].v_u8, 0xaa, "next field");
 	rz_pf_values_free(vals, count);
 	rz_pf_format_free(fmt);
@@ -3716,6 +3745,7 @@ int all_tests(void) {
 	mu_run_test(test_pf_read_lenref_struct_and_skip);
 	mu_run_test(test_pf_read_lenref_scope);
 	mu_run_test(test_pf_filter_index_bounds);
+	mu_run_test(test_pf_filter_element_offset);
 	mu_run_test(test_pf_filter_short_struct_array);
 	mu_run_test(test_pf_struct_size_overflow);
 	mu_run_test(test_pf_enum_bitfield_width);

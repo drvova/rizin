@@ -2045,6 +2045,9 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 		return snap_advance;
 	}
 	elem_sz = pf_enum_bitfield_width(fld, elem_sz);
+	if (fld->type == RZ_PF_ENUM || fld->type == RZ_PF_BITFIELD) {
+		val->bit_width = elem_sz * 8;
+	}
 	int full_cnt = pf_resolve_array_count(fld, st);
 	int cnt = pf_limit_array_count(full_cnt, avail, elem_sz);
 	val->scalars = RZ_NEWS0(RzPfScalar, cnt);
@@ -2275,6 +2278,27 @@ static int pf_find_named(const RzPfValue *vals, int count, const char *name) {
 	return -1;
 }
 
+/* Offset of element \p idx behind the first one of an array. Elements with a
+ * variable size count as one byte. */
+static ut64 pf_element_offset(const RzPfValue *val, int idx) {
+	int width;
+	switch (val->type) {
+	case RZ_PF_BITVEC:
+		return idx / 8;
+	case RZ_PF_TIMESTAMP:
+		width = rz_pf_timefmt_size(val->timefmt);
+		break;
+	case RZ_PF_ENUM:
+	case RZ_PF_BITFIELD:
+		width = val->bit_width / 8;
+		break;
+	default:
+		width = rz_pf_field_size(val->type);
+		break;
+	}
+	return (ut64)idx * RZ_MAX(width, 1);
+}
+
 /* Walk a dotted/indexed path through a RzPfValue tree.
  *
  * The path syntax mirrors the legacy parser:
@@ -2480,12 +2504,6 @@ RZ_API RZ_OWN char *rz_pf_format(
 				 * original tree, which stays alive until the
 				 * end of this function. */
 				int idx = sub_stride - 1;
-				int width = sub->type == RZ_PF_TIMESTAMP
-					? rz_pf_timefmt_size(sub->timefmt)
-					: rz_pf_field_size(sub->type);
-				if (width <= 0) {
-					width = 1;
-				}
 				memset(&scalar_slice, 0, sizeof(scalar_slice));
 				scalar_slice.type = sub->type;
 				scalar_slice.endian = sub->endian;
@@ -2493,10 +2511,7 @@ RZ_API RZ_OWN char *rz_pf_format(
 				scalar_slice.type_name = sub->type_name;
 				scalar_slice.encoding = sub->encoding;
 				scalar_slice.timefmt = sub->timefmt;
-				/* Widen before multiplying: idx and width are int, but
-				 * offset is ut64, so compute the byte delta in 64-bit
-				 * to avoid a 32-bit overflow for large array indices. */
-				scalar_slice.offset = sub->offset + (ut64)idx * width;
+				scalar_slice.offset = sub->offset + pf_element_offset(sub, idx);
 				scalar_slice.is_pointer = sub->is_pointer;
 				scalar_slice.ptr_addr = sub->ptr_addr;
 				scalar_slice.count = 1;
