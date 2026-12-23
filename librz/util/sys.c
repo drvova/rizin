@@ -317,13 +317,33 @@ RZ_API RzList /*<char *>*/ *rz_sys_dir(const char *path) {
 	return list;
 }
 
+/**
+ * \brief Format a command line of any length.
+ * \return The command, or NULL if there is not enough memory.
+ */
+static RZ_OWN char *format_command(const char *fmt, va_list ap) {
+	RzStrBuf *sb = rz_strbuf_new(NULL);
+	if (!sb) {
+		return NULL;
+	}
+	if (!rz_strbuf_vsetf(sb, fmt, ap)) {
+		rz_strbuf_free(sb);
+		return NULL;
+	}
+	return rz_strbuf_drain(sb);
+}
+
+/**
+ * \brief Run a formatted command of any length, see rz_sys_cmd_str().
+ * \return The output of the command, to release with free(), or NULL on failure.
+ */
 RZ_API char *rz_sys_cmd_strf(const char *fmt, ...) {
-	char *ret, cmd[4096];
 	va_list ap;
 	va_start(ap, fmt);
-	vsnprintf(cmd, sizeof(cmd), fmt, ap);
-	ret = rz_sys_cmd_str(cmd, NULL, NULL);
+	char *cmd = format_command(fmt, ap);
 	va_end(ap);
+	char *ret = rz_sys_cmd_str(cmd, NULL, NULL);
+	free(cmd);
 	return ret;
 }
 
@@ -700,9 +720,11 @@ RZ_API bool rz_sys_aslr(bool enable) {
 	if (RZ_STR_ISNOTEMPTY(contents)) {
 		if (enable && (contents[0] == '1' || contents[0] == '2')) {
 			// already enabled.
+			free(contents);
 			return true;
 		} else if (!enable && contents[0] == '0') {
 			// already disabled.
+			free(contents);
 			return true;
 		}
 	}
@@ -716,9 +738,11 @@ RZ_API bool rz_sys_aslr(bool enable) {
 		return false;
 	}
 
-	int n_bytes = write(fd, (ut8 *)buf, sizeof(buf));
+	// The kernel does not consume anything after the line.
+	const ssize_t length = strlen(buf);
+	ssize_t n_bytes = write(fd, buf, length);
 	close(fd);
-	if (n_bytes != sizeof(buf)) {
+	if (n_bytes != length) {
 		RZ_LOG_ERROR("Cannot write %s to /proc/sys/kernel/randomize_va_space\n", buf);
 		return false;
 	}
@@ -832,6 +856,14 @@ RZ_API bool rz_sys_aslr(bool enable) {
 	return true;
 }
 
+/**
+ * \brief Run a command without a shell and wait for its end.
+ * \param input Text for the standard input, sent without its terminating zero. May be NULL.
+ * \param output Receives the standard output, to release with free(). May be NULL.
+ * \param len Receives the number of bytes in \p output. May be NULL.
+ * \param sterr Receives the standard error, to release with free(). May be NULL.
+ * \return true if the command was started, whatever its exit status is.
+ */
 RZ_API int rz_sys_cmd_str_full(const char *cmd, const char *input, char **output, int *len, char **sterr) {
 	int argc;
 	char **argv = rz_str_argv(cmd, &argc);
@@ -859,15 +891,17 @@ RZ_API int rz_sys_cmd_str_full(const char *cmd, const char *input, char **output
 
 	if (!rz_subprocess_init()) {
 		RZ_LOG_ERROR("Failed to initialize subprocess\n");
+		rz_str_argv_free(argv);
 		return false;
 	}
 	RzSubprocess *subprocess = rz_subprocess_start_opt(&opts);
 	if (!subprocess) {
 		rz_subprocess_fini();
+		rz_str_argv_free(argv);
 		return false;
 	}
 	if (input) {
-		rz_subprocess_stdin_write(subprocess, (ut8 *)input, strlen(input) + 1);
+		rz_subprocess_stdin_write(subprocess, (const ut8 *)input, strlen(input));
 	}
 	rz_subprocess_wait(subprocess, UT64_MAX);
 	if (output) {
@@ -882,14 +916,20 @@ RZ_API int rz_sys_cmd_str_full(const char *cmd, const char *input, char **output
 	return true;
 }
 
+/**
+ * \brief Run a formatted command of any length in the shell.
+ * \return The status as returned by system(), or -1 on failure.
+ */
 RZ_API int rz_sys_cmdf(const char *fmt, ...) {
-	int ret;
-	char cmd[4096];
 	va_list ap;
 	va_start(ap, fmt);
-	vsnprintf(cmd, sizeof(cmd), fmt, ap);
-	ret = rz_sys_system(cmd);
+	char *cmd = format_command(fmt, ap);
 	va_end(ap);
+	if (!cmd) {
+		return -1;
+	}
+	int ret = rz_sys_system(cmd);
+	free(cmd);
 	return ret;
 }
 
@@ -998,26 +1038,33 @@ RZ_API const char *rz_sys_arch_str(int arch) {
 }
 
 #define USE_FORK 0
+/**
+ * \brief Call a copy of position independent machine code in this process.
+ * \param buf Code of a function without parameters which returns an int.
+ * \param len Size of \p buf in bytes.
+ * \return What the code returned, or 0 if it could not be run.
+ */
 RZ_API int rz_sys_run(const ut8 *buf, int len) {
 	const int sz = 4096;
-	int pdelta, ret, (*cb)();
+	int ret, (*cb)();
 #if USE_FORK
 	int st, pid;
 #endif
-	// TODO: define RZ_SYS_ALIGN_FORWARD in rz_util.h
-	ut8 *ptr, *p = malloc((sz + len) << 1);
-	ptr = p;
-	pdelta = ((size_t)(p)) & (4096 - 1);
-	if (pdelta) {
-		ptr += (4096 - pdelta);
-	}
-	if (!ptr || !buf) {
+	if (!buf || len < 1) {
 		RZ_LOG_ERROR("rz_sys_run: Cannot run empty buffer\n");
-		free(p);
 		return false;
 	}
+	// TODO: define RZ_SYS_ALIGN_FORWARD in rz_util.h
+	ut8 *p = len <= INT_MAX - sz ? malloc((size_t)len + 2 * sz) : NULL;
+	if (!p) {
+		RZ_LOG_ERROR("rz_sys_run: Cannot allocate buffer\n");
+		return false;
+	}
+	ut8 *ptr = p + (sz - ((size_t)p & (sz - 1)));
+	// The protection applies to whole pages.
+	const int protected_size = (len + sz - 1) & ~(sz - 1);
 	memcpy(ptr, buf, len);
-	rz_mem_protect(ptr, sz, "rx");
+	rz_mem_protect(ptr, protected_size, "rx");
 	// rz_mem_protect (ptr, sz, "rwx"); // try, ignore if fail
 	cb = (int (*)())ptr;
 #if USE_FORK
@@ -1046,6 +1093,8 @@ RZ_API int rz_sys_run(const ut8 *buf, int len) {
 #else
 	ret = (*cb)();
 #endif
+	// The allocator reuses these pages.
+	rz_mem_protect(ptr, protected_size, "rw");
 	free(p);
 	return ret;
 }
@@ -1284,7 +1333,8 @@ RZ_API char *rz_sys_pid_to_path(int pid) {
 		pathbuf[0] = '\0';
 	}
 #else
-	char buf[128], pathbuf[1024];
+	// The kernel does not return longer paths, whatever PATH_MAX is.
+	char buf[128], pathbuf[4096];
 	snprintf(buf, sizeof(buf), "/proc/%d/exe", pid);
 	int ret = readlink(buf, pathbuf, sizeof(pathbuf) - 1);
 	if (ret < 1) {
@@ -1440,6 +1490,9 @@ beach:
 }
 
 RZ_API void rz_sys_info_free(RSysInfo *si) {
+	if (!si) {
+		return;
+	}
 	free(si->sysname);
 	free(si->nodename);
 	free(si->release);
