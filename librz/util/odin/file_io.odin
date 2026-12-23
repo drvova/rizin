@@ -33,10 +33,6 @@ HEXDUMP_WIDTH :: 16
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_sys_fopen :: proc(path, mode: cstring) -> ^libc.FILE ---
-	rz_sys_open :: proc(path: cstring, perm, mode: c.int) -> c.int ---
-	rz_sys_truncate :: proc(path: cstring, size: u64) -> c.int ---
-	rz_sys_perror_str :: proc(message: cstring) ---
 	rz_inflate :: proc(data: [^]u8, length: c.int, consumed, result_length: ^c.int) -> [^]u8 ---
 	rz_deflate_buf :: proc(source, destination: ^Buffer, block_size: u64, consumed: ^u8) -> c.bool ---
 	rz_inflate_buf :: proc(source, destination: ^Buffer, block_size: u64, consumed: ^u8) -> c.bool ---

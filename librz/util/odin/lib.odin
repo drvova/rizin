@@ -10,17 +10,6 @@ when ODIN_OS != .Linux {
 	#panic("Plugins are only implemented for Linux")
 }
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// The version of the build, which rz_lib has in common with rz_util.
-	rz_util_version :: proc() -> cstring ---
-	rz_file_path_join :: proc(directory, name: cstring) -> [^]u8 ---
-	rz_sys_dir :: proc(path: cstring) -> ^List ---
-	rz_sys_dlopen :: proc(path: cstring) -> rawptr ---
-	rz_sys_dlsym :: proc(handle: rawptr, name: cstring) -> rawptr ---
-	rz_sys_dlclose :: proc(handle: rawptr) -> c.int ---
-}
-
 @(private = "file")
 LOAD_LIBRARIES :: #config(WANT_DYLINK, true)
 

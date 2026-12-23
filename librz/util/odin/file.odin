@@ -23,10 +23,6 @@ LINK_BUFFER_SIZE :: 4096
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_sys_dir :: proc(path: cstring) -> ^List ---
-	rz_sys_getdir :: proc() -> [^]u8 ---
-	rz_sys_getenv :: proc(name: cstring) -> [^]u8 ---
-	rz_time_now :: proc() -> u64 ---
 	mkstemps :: proc(template: cstring, suffix_length: c.int) -> c.int ---
 }
 

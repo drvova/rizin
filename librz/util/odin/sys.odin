@@ -21,7 +21,6 @@ HAVE_BACKTRACE :: #config(HAVE_BACKTRACE, true)
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_file_slurp :: proc(path: cstring, size: ^c.size_t) -> [^]u8 ---
 
 	backtrace :: proc(frames: [^]rawptr, count: c.int) -> c.int ---
 	backtrace_symbols_fd :: proc(frames: [^]rawptr, count, fd: c.int) ---

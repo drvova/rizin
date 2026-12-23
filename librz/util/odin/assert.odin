@@ -9,8 +9,6 @@ import "core:c/libc"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_sys_getenv :: proc(name: cstring) -> [^]u8 ---
-	rz_sys_backtrace :: proc() ---
 	fputs :: proc(text: cstring, file: ^libc.FILE) -> c.int ---
 }
 

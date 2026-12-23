@@ -10,8 +10,6 @@ import "core:sys/posix"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_file_is_regular :: proc(path: cstring) -> c.bool ---
-	rz_path_home_expand :: proc(path: cstring) -> [^]u8 ---
 
 	chdir :: proc(path: cstring) -> c.int ---
 	getcwd :: proc(buffer: [^]u8, size: c.size_t) -> [^]u8 ---

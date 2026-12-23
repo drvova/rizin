@@ -16,7 +16,6 @@ when ODIN_OS != .Linux {
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_sys_fopen :: proc(path, mode: cstring) -> ^libc.FILE ---
 	fputs :: proc(text: cstring, file: ^libc.FILE) -> c.int ---
 	pthread_mutex_lock :: proc(mutex: ^posix.pthread_mutex_t) -> c.int ---
 	pthread_mutex_unlock :: proc(mutex: ^posix.pthread_mutex_t) -> c.int ---

@@ -126,7 +126,6 @@ foreign {
 	sem_wait :: proc(semaphore: ^Native_Semaphore) -> c.int ---
 	sem_destroy :: proc(semaphore: ^Native_Semaphore) -> c.int ---
 
-	rz_sys_usleep :: proc(microseconds: c.int) -> c.int ---
 }
 
 @(private = "file")

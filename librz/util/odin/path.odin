@@ -17,17 +17,6 @@ HOME_VARIABLE :: "HOME"
 @(private = "file")
 MAX_PATH_SIZE :: 4096
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_sys_getenv :: proc(name: cstring) -> [^]u8 ---
-	rz_sys_getpid :: proc() -> c.int ---
-	rz_sys_pid_to_path :: proc(pid: c.int) -> [^]u8 ---
-	rz_th_lock_new :: proc(recursive: c.bool) -> rawptr ---
-	rz_th_lock_enter :: proc(lock: rawptr) ---
-	rz_th_lock_leave :: proc(lock: rawptr) ---
-	rz_th_lock_free :: proc(lock: rawptr) ---
-}
-
 // Mirrors PathConfig in path_config.c, which takes the values from rz_userconf.h.
 @(private = "file")
 Path_Config :: struct {
@@ -61,7 +50,7 @@ Path :: struct {
 	// Only used if Rizin is portable. nil if it was not found.
 	prefix:          [^]u8,
 	prefix_searched: c.bool,
-	prefix_mutex:    rawptr,
+	prefix_mutex:    ^Thread_Lock,
 }
 
 // test_path_layout checks the C side of the same layout.

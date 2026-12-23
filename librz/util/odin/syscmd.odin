@@ -7,14 +7,6 @@ import "core:c"
 import "core:c/libc"
 import "core:sys/posix"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_file_slurp :: proc(path: cstring, size: ^c.size_t) -> [^]u8 ---
-	rz_file_slurp_lines :: proc(path: cstring, line, count: c.int) -> [^]u8 ---
-	rz_file_slurp_lines_from_bottom :: proc(path: cstring, line: c.int) -> [^]u8 ---
-	rz_sys_mkdirp :: proc(path: cstring) -> c.bool ---
-}
-
 @(private = "file")
 NO_FILE :: "No such file or directory\n"
 

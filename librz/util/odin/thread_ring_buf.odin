@@ -40,11 +40,6 @@ Thread_Ring_Buffer :: struct {
 @(private = "file")
 CLOSE_INTERVAL_MICROSECONDS :: 10000
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_sys_usleep :: proc(microseconds: c.int) -> c.int ---
-}
-
 @(private = "file")
 enter :: proc "contextless" (buffer: ^Thread_Ring_Buffer) {
 	rz_th_lock_enter(buffer.counter_lock)
