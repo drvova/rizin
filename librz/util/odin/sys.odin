@@ -279,14 +279,13 @@ when ODIN_ARCH == .amd64 {
 // chain has to end the process, because the old stack is lost.
 @(export)
 rz_sys_run_rop :: proc "c" (chain: [^]u8, length: c.int) -> c.int {
+	if chain == nil || length < 1 {
+		rz_log(#procedure, #file, #line, .Error, nil, "rz_sys_run_rop: Cannot execute empty rop chain\n")
+		return 0
+	}
 	buffer := malloc(c.size_t(length))
 	if buffer == nil {
 		rz_log(#procedure, #file, #line, .Error, nil, "rz_sys_run_rop: Cannot allocate buffer\n")
-		return 0
-	}
-	if chain == nil {
-		rz_log(#procedure, #file, #line, .Error, nil, "rz_sys_run_rop: Cannot execute empty rop chain\n")
-		free(buffer)
 		return 0
 	}
 	intrinsics.mem_copy_non_overlapping(buffer, chain, int(length))
