@@ -19,78 +19,17 @@
 #include "magic.h"
 #include "rz_util.h"
 
-static int file_vprintf(char **s, const char *fmt, va_list ap) {
-	va_list ap2;
-	char cbuf[4096];
-	char *buf, *newstr;
+// Rules nested deeper than this are not tested. Named rules can use themselves.
+#define MAGIC_MAX_DEPTH 512
 
-	va_copy(ap2, ap);
-	int len = vsnprintf(cbuf, sizeof(cbuf), fmt, ap2);
-	va_end(ap2);
-	if (len < 0) {
-		return -1;
-	}
-	if (len > sizeof(cbuf)) {
-		buf = malloc(len + 1);
-		va_copy(ap2, ap);
-		(void)vsnprintf(buf, len + 1, fmt, ap2);
-		va_end(ap2);
-	} else {
-		int nullbyte = len;
-		if (nullbyte > 0 && nullbyte == sizeof(cbuf)) {
-			nullbyte--;
-		}
-		cbuf[nullbyte] = 0;
-		buf = strdup(cbuf);
-	}
-	if (!buf) {
-		return -1;
-	}
+// Result of a test which stops because of MAGIC_MAX_DEPTH.
+#define MAGIC_TEST_ABORTED (-1)
 
-	int buflen = len;
-	if (*s) {
-		char *iter = *s;
-		while (*iter != '\n') {
-			iter++;
-		}
-		*iter = '\0';
+// Size of a formatted result. A longer one does not fit into RzMagicState.out,
+// even if it starts with a backspace sequence, which is removed.
+#define MAGIC_RESULT_SIZE (sizeof(((RzMagicState *)NULL)->out) + 2)
 
-		int obuflen = strlen(*s);
-		len = obuflen + buflen + 1;
-		newstr = malloc(len);
-		if (!newstr) {
-			free(buf);
-			return -1;
-		}
-		memcpy(newstr, *s, obuflen);
-		memcpy(newstr + obuflen, buf, buflen);
-		newstr[len - 1] = 0;
-		free(buf);
-		free(*s);
-		if (len < 0) {
-			free(newstr);
-			return -1;
-		}
-		buf = newstr;
-	}
-	*s = buf;
-	return 0;
-}
-
-/*
- * Like printf, only we append to a buffer.
- */
-int file_printf(char **s, const char *fmt, ...) {
-	va_list ap;
-	int ret;
-
-	va_start(ap, fmt);
-	ret = file_vprintf(s, fmt, ap);
-	va_end(ap);
-	return ret;
-}
-
-static int magic_test_line(RzMagicLine *, RzMagicState *);
+static int magic_test_line(RzMagicLine *, RzMagicState *, size_t depth);
 
 static RzMagicLine *magic_get_named(RzMagic *m, char *name) {
 	RzMagicLine ml;
@@ -238,41 +177,52 @@ static int magic_copy_from(RzMagicState *ms, ssize_t offset, void *dst, size_t s
 static void magic_add_result(RzMagicState *ms, RzMagicLine *ml,
 	const char *fmt, ...) {
 	va_list ap;
-	int separate;
-	char *s = NULL, *tmp = NULL, *add = NULL;
+	char value[MAGIC_RESULT_SIZE];
+	char tmp[MAGIC_RESULT_SIZE];
 
 	va_start(ap, fmt);
-	if (ml->stringify) {
-		if (file_vprintf(&s, fmt, ap) == -1) {
-			va_end(ap);
-			return;
-		}
-		va_end(ap);
-		if (file_printf(&tmp, ml->result, s) == -1) {
-			free(s);
-			return;
-		}
-		free(s);
-	} else {
-		if (file_vprintf(&tmp, ml->result, ap) == -1) {
-			va_end(ap);
-			return;
-		}
-		va_end(ap);
+	int len = ml->stringify ? vsnprintf(value, sizeof(value), fmt, ap) : vsnprintf(tmp, sizeof(tmp), ml->result, ap);
+	va_end(ap);
+	if (len >= 0 && ml->stringify) {
+		len = snprintf(tmp, sizeof(tmp), ml->result, value);
+	}
+	if (len < 0) {
+		return;
 	}
 
-	separate = 1;
+	const char *add = tmp;
 	if (tmp[0] == '\\' && tmp[1] == 'b') {
-		separate = 0;
-		add = tmp + 2;
-	} else
-		add = tmp;
-
-	if (separate && *ms->out != '\0')
+		add += 2;
+	} else if (*ms->out != '\0') {
 		rz_str_ncat(ms->out, " ", sizeof ms->out);
+	}
 	rz_str_ncat(ms->out, add, sizeof ms->out);
+}
 
-	free(tmp);
+/*
+ * Add the value of a byte, short or long rule. The format of its result may
+ * have an "l" modifier, which needs an argument of type long. Only the signed
+ * conversions of it print the sign, the others print 32 bits.
+ */
+static void magic_add_int(RzMagicState *ms, RzMagicLine *ml, const char *fmt, st64 value) {
+	const char *cp = ml->result;
+	while (!ml->stringify && *cp != '\0') {
+		if (*cp++ != '%') {
+			continue;
+		}
+		if (*cp == '%') {
+			cp++;
+			continue;
+		}
+		cp += strspn(cp, "-.0123456789");
+		if (*cp != 'l') {
+			break;
+		}
+		const bool is_signed = cp[1] == 'd' || cp[1] == 'i';
+		magic_add_result(ms, ml, fmt, is_signed ? (long)value : (long)(ut32)value);
+		return;
+	}
+	magic_add_result(ms, ml, fmt, (int)value);
 }
 
 static void magic_add_string(RzMagicState *ms, RzMagicLine *ml,
@@ -307,6 +257,80 @@ static void magic_add_string(RzMagicState *ms, RzMagicLine *ml,
 	magic_add_result(ms, ml, "%s", out);
 	free(out);
 	free(safe_s);
+}
+
+/*
+ * Apply the operator of the type to value. The result wraps around when it is
+ * truncated to the size of the type. Returns false if it is not defined.
+ */
+static bool magic_modify_signed(const RzMagicLine *ml, st64 operand, st64 *value) {
+	switch (ml->type_operator) {
+	case ' ':
+		return true;
+	case '&':
+		*value &= operand;
+		return true;
+	case '-':
+		*value = (st64)((ut64)*value - (ut64)operand);
+		return true;
+	case '+':
+		*value = (st64)((ut64)*value + (ut64)operand);
+		return true;
+	case '*':
+		*value = (st64)((ut64)*value * (ut64)operand);
+		return true;
+	case '/':
+		if (operand == 0) {
+			return false;
+		}
+		*value = operand == -1 ? (st64)(0 - (ut64)*value) : *value / operand;
+		return true;
+	case '%':
+		if (operand == 0) {
+			return false;
+		}
+		*value = operand == -1 ? 0 : *value % operand;
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool magic_modify_unsigned(const RzMagicLine *ml, ut64 operand, ut64 *value) {
+	switch (ml->type_operator) {
+	case ' ':
+		return true;
+	case '&':
+		*value &= operand;
+		return true;
+	case '-':
+		*value -= operand;
+		return true;
+	case '+':
+		*value += operand;
+		return true;
+	case '*':
+		*value *= operand;
+		return true;
+	case '/':
+		if (operand == 0) {
+			return false;
+		}
+		*value /= operand;
+		return true;
+	case '%':
+		if (operand == 0) {
+			return false;
+		}
+		*value %= operand;
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool magic_is_date_operator(char op) {
+	return op == ' ' || op == '&' || op == '-' || op == '+';
 }
 
 static int magic_test_signed(RzMagicLine *ml, int64_t value, int64_t wanted) {
@@ -375,24 +399,14 @@ static int magic_test_type_byte(RzMagicLine *ml, RzMagicState *ms) {
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
 
-	if (ml->type_operator == '&')
-		value &= (int8_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (int8_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (int8_t)ml->type_operand;
-	else if (ml->type_operator == '/')
-		value /= (int8_t)ml->type_operand;
-	else if (ml->type_operator == '%')
-		value %= (int8_t)ml->type_operand;
-	else if (ml->type_operator == '*')
-		value *= (int8_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	st64 wide = value;
+	if (!magic_modify_signed(ml, (int8_t)ml->type_operand, &wide))
 		return (-1);
+	value = (int8_t)wide;
 
 	result = magic_test_signed(ml, value, (int8_t)ml->test_signed);
 	if (result == !ml->test_not && ml->result != NULL) {
-		magic_add_result(ms, ml, "%c", (int)value);
+		magic_add_int(ms, ml, "%c", value);
 		ms->offset += sizeof value;
 	}
 	return (result);
@@ -408,24 +422,14 @@ static int magic_test_type_short(RzMagicLine *ml, RzMagicState *ms) {
 		value = rz_read_be16(&value);
 	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_LESHORT))
 		value = rz_read_le16(&value);
-	if (ml->type_operator == '&')
-		value &= (int16_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (int16_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (int16_t)ml->type_operand;
-	else if (ml->type_operator == '/')
-		value /= (int16_t)ml->type_operand;
-	else if (ml->type_operator == '%')
-		value %= (int16_t)ml->type_operand;
-	else if (ml->type_operator == '*')
-		value *= (int16_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	st64 wide = value;
+	if (!magic_modify_signed(ml, (int16_t)ml->type_operand, &wide))
 		return (-1);
+	value = (int16_t)wide;
 
 	result = magic_test_signed(ml, value, (int16_t)ml->test_signed);
 	if (result == !ml->test_not && ml->result != NULL) {
-		magic_add_result(ms, ml, "%hd", (int)value);
+		magic_add_int(ms, ml, "%hd", value);
 		ms->offset += sizeof value;
 	}
 	return (result);
@@ -443,24 +447,14 @@ static int magic_test_type_long(RzMagicLine *ml, RzMagicState *ms) {
 	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_LELONG))
 		value = rz_read_le32(&value);
 
-	if (ml->type_operator == '&')
-		value &= (int32_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (int32_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (int32_t)ml->type_operand;
-	else if (ml->type_operator == '/')
-		value /= (int32_t)ml->type_operand;
-	else if (ml->type_operator == '%')
-		value %= (int32_t)ml->type_operand;
-	else if (ml->type_operator == '*')
-		value *= (int32_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	st64 wide = value;
+	if (!magic_modify_signed(ml, (int32_t)ml->type_operand, &wide))
 		return (-1);
+	value = (int32_t)wide;
 
 	result = magic_test_signed(ml, value, (int32_t)ml->test_signed);
 	if (result == !ml->test_not && ml->result != NULL) {
-		magic_add_result(ms, ml, "%d", (int)value);
+		magic_add_int(ms, ml, "%d", value);
 		ms->offset += sizeof value;
 	}
 	return (result);
@@ -477,20 +471,10 @@ static int magic_test_type_quad(RzMagicLine *ml, RzMagicState *ms) {
 	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_LEQUAD))
 		value = rz_read_le64(&value);
 
-	if (ml->type_operator == '&')
-		value &= (int64_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (int64_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (int64_t)ml->type_operand;
-	else if (ml->type_operator == '/')
-		value /= (int64_t)ml->type_operand;
-	else if (ml->type_operator == '%')
-		value %= (int64_t)ml->type_operand;
-	else if (ml->type_operator == '*')
-		value *= (int64_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	st64 wide = value;
+	if (!magic_modify_signed(ml, (int64_t)ml->type_operand, &wide))
 		return (-1);
+	value = (int64_t)wide;
 
 	result = magic_test_signed(ml, value, (int64_t)ml->test_signed);
 	if (result == !ml->test_not && ml->result != NULL) {
@@ -507,24 +491,14 @@ static int magic_test_type_ubyte(RzMagicLine *ml, RzMagicState *ms) {
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
 
-	if (ml->type_operator == '&')
-		value &= (uint8_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (uint8_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (uint8_t)ml->type_operand;
-	else if (ml->type_operator == '/')
-		value /= (uint8_t)ml->type_operand;
-	else if (ml->type_operator == '%')
-		value %= (uint8_t)ml->type_operand;
-	else if (ml->type_operator == '*')
-		value *= (uint8_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	ut64 wide = value;
+	if (!magic_modify_unsigned(ml, (uint8_t)ml->type_operand, &wide))
 		return (-1);
+	value = (uint8_t)wide;
 
 	result = magic_test_unsigned(ml, value, (uint8_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
-		magic_add_result(ms, ml, "%c", (unsigned int)value);
+		magic_add_int(ms, ml, "%c", value);
 		ms->offset += sizeof value;
 	}
 	return (result);
@@ -536,29 +510,19 @@ static int magic_test_type_ushort(RzMagicLine *ml, RzMagicState *ms) {
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
-	if (ml->type == MAGIC_TYPE_UBESHORT)
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBESHORT))
 		value = rz_read_be16(&value);
-	if (ml->type == MAGIC_TYPE_ULESHORT)
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULESHORT))
 		value = rz_read_le16(&value);
 
-	if (ml->type_operator == '&')
-		value &= (uint16_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (uint16_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (uint16_t)ml->type_operand;
-	else if (ml->type_operator == '/')
-		value /= (uint16_t)ml->type_operand;
-	else if (ml->type_operator == '%')
-		value %= (uint16_t)ml->type_operand;
-	else if (ml->type_operator == '*')
-		value *= (uint16_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	ut64 wide = value;
+	if (!magic_modify_unsigned(ml, (uint16_t)ml->type_operand, &wide))
 		return (-1);
+	value = (uint16_t)wide;
 
 	result = magic_test_unsigned(ml, value, (uint16_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
-		magic_add_result(ms, ml, "%hu", (unsigned int)value);
+		magic_add_int(ms, ml, "%hu", value);
 		ms->offset += sizeof value;
 	}
 	return (result);
@@ -570,29 +534,19 @@ static int magic_test_type_ulong(RzMagicLine *ml, RzMagicState *ms) {
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
-	if (ml->type == MAGIC_TYPE_UBELONG)
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBELONG))
 		value = rz_read_be32(&value);
-	if (ml->type == MAGIC_TYPE_ULELONG)
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULELONG))
 		value = rz_read_le32(&value);
 
-	if (ml->type_operator == '&')
-		value &= (uint32_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (uint32_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (uint32_t)ml->type_operand;
-	else if (ml->type_operator == '/')
-		value /= (uint32_t)ml->type_operand;
-	else if (ml->type_operator == '%')
-		value %= (uint32_t)ml->type_operand;
-	else if (ml->type_operator == '*')
-		value *= (uint32_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	ut64 wide = value;
+	if (!magic_modify_unsigned(ml, (uint32_t)ml->type_operand, &wide))
 		return (-1);
+	value = (uint32_t)wide;
 
 	result = magic_test_unsigned(ml, value, (uint32_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
-		magic_add_result(ms, ml, "%u", (unsigned int)value);
+		magic_add_int(ms, ml, "%u", value);
 		ms->offset += sizeof value;
 	}
 	return (result);
@@ -604,25 +558,15 @@ static int magic_test_type_uquad(RzMagicLine *ml, RzMagicState *ms) {
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
-	if (ml->type == MAGIC_TYPE_UBEQUAD)
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBEQUAD))
 		value = rz_read_be64(&value);
-	if (ml->type == MAGIC_TYPE_ULEQUAD)
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULEQUAD))
 		value = rz_read_le64(&value);
 
-	if (ml->type_operator == '&')
-		value &= (uint64_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (uint64_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (uint64_t)ml->type_operand;
-	else if (ml->type_operator == '/')
-		value /= (uint64_t)ml->type_operand;
-	else if (ml->type_operator == '%')
-		value %= (uint64_t)ml->type_operand;
-	else if (ml->type_operator == '*')
-		value *= (uint64_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	ut64 wide = value;
+	if (!magic_modify_unsigned(ml, (uint64_t)ml->type_operand, &wide))
 		return (-1);
+	value = (uint64_t)wide;
 
 	result = magic_test_unsigned(ml, value, (uint64_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
@@ -653,7 +597,7 @@ static int magic_test_type_float(RzMagicLine *ml, RzMagicState *ms) {
 		magic_add_result(ms, ml, "%g", value);
 		ms->offset += sizeof value0;
 	}
-	return (1);
+	return (result);
 }
 
 static int
@@ -678,7 +622,7 @@ magic_test_type_double(RzMagicLine *ml, RzMagicState *ms) {
 		magic_add_result(ms, ml, "%g", value);
 		ms->offset += sizeof value0;
 	}
-	return (1);
+	return (result);
 }
 
 static int magic_test_type_string(RzMagicLine *ml, RzMagicState *ms) {
@@ -845,14 +789,11 @@ static int magic_test_type_date(RzMagicLine *ml, RzMagicState *ms) {
 		ml->type == magic_reverse_type(ms, MAGIC_TYPE_LELDATE))
 		value = rz_read_le32(&value);
 
-	if (ml->type_operator == '&')
-		value &= (int32_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (int32_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (int32_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	st64 wide = value;
+	if (!magic_is_date_operator(ml->type_operator) ||
+		!magic_modify_signed(ml, (int32_t)ml->type_operand, &wide))
 		return (-1);
+	value = (int32_t)wide;
 
 	result = magic_test_signed(ml, value, (int32_t)ml->test_signed);
 	if (result == !ml->test_not && ml->result != NULL) {
@@ -882,14 +823,11 @@ static int magic_test_type_qdate(RzMagicLine *ml, RzMagicState *ms) {
 		ml->type == magic_reverse_type(ms, MAGIC_TYPE_LEQLDATE))
 		value = rz_read_le64(&value);
 
-	if (ml->type_operator == '&')
-		value &= (int64_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (int64_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (int64_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	st64 wide = value;
+	if (!magic_is_date_operator(ml->type_operator) ||
+		!magic_modify_signed(ml, (int64_t)ml->type_operand, &wide))
 		return (-1);
+	value = (int64_t)wide;
 
 	result = magic_test_signed(ml, value, (int64_t)ml->test_signed);
 	if (result == !ml->test_not && ml->result != NULL) {
@@ -912,27 +850,24 @@ static int magic_test_type_udate(RzMagicLine *ml, RzMagicState *ms) {
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
-	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_BEDATE) ||
-		ml->type == magic_reverse_type(ms, MAGIC_TYPE_BELDATE))
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBEDATE) ||
+		ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBELDATE))
 		value = rz_read_be32(&value);
-	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_LEDATE) ||
-		ml->type == magic_reverse_type(ms, MAGIC_TYPE_LELDATE))
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULEDATE) ||
+		ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULELDATE))
 		value = rz_read_le32(&value);
 
-	if (ml->type_operator == '&')
-		value &= (uint32_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (uint32_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (uint32_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	ut64 wide = value;
+	if (!magic_is_date_operator(ml->type_operator) ||
+		!magic_modify_unsigned(ml, (uint32_t)ml->type_operand, &wide))
 		return (-1);
+	value = (uint32_t)wide;
 
 	result = magic_test_unsigned(ml, value, (uint32_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
-		bool is_local = ml->type == MAGIC_TYPE_LDATE ||
-			ml->type == MAGIC_TYPE_LELDATE ||
-			ml->type == MAGIC_TYPE_BELDATE;
+		bool is_local = ml->type == MAGIC_TYPE_ULDATE ||
+			ml->type == MAGIC_TYPE_ULELDATE ||
+			ml->type == MAGIC_TYPE_UBELDATE;
 		if (!magic_format_date_unsigned(value, is_local, s, sizeof(s))) {
 			return (0);
 		}
@@ -949,21 +884,18 @@ static int magic_test_type_uqdate(RzMagicLine *ml, RzMagicState *ms) {
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
-	if (ml->type == MAGIC_TYPE_UBEQDATE ||
-		ml->type == MAGIC_TYPE_UBEQLDATE)
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBEQDATE) ||
+		ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBEQLDATE))
 		value = rz_read_be64(&value);
-	if (ml->type == MAGIC_TYPE_ULEQDATE ||
-		ml->type == MAGIC_TYPE_ULEQLDATE)
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULEQDATE) ||
+		ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULEQLDATE))
 		value = rz_read_le64(&value);
 
-	if (ml->type_operator == '&')
-		value &= (uint64_t)ml->type_operand;
-	else if (ml->type_operator == '-')
-		value -= (uint64_t)ml->type_operand;
-	else if (ml->type_operator == '+')
-		value += (uint64_t)ml->type_operand;
-	else if (ml->type_operator != ' ')
+	ut64 wide = value;
+	if (!magic_is_date_operator(ml->type_operator) ||
+		!magic_modify_unsigned(ml, (uint64_t)ml->type_operand, &wide))
 		return (-1);
+	value = (uint64_t)wide;
 
 	result = magic_test_unsigned(ml, value, (uint64_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
@@ -1027,6 +959,9 @@ static int magic_test_type_regex(RzMagicLine *ml, RzMagicState *ms) {
 			}
 		}
 	}
+	if (!ml->test_string) {
+		return -1;
+	}
 	re = rz_regex_new(ml->test_string, RZ_REGEX_EXTENDED | RZ_REGEX_MULTILINE | flags, RZ_REGEX_DEFAULT, NULL);
 	if (!re) {
 		return -1;
@@ -1038,13 +973,12 @@ static int magic_test_type_regex(RzMagicLine *ml, RzMagicState *ms) {
 		res = false;
 	}
 	if (res == !ml->test_not) {
-		RzRegexMatch *match = NULL;
-		if (ml->result != NULL && res) {
-			match = rz_pvector_at(matches, 0);
+		RzRegexMatch *match = res ? rz_pvector_at(matches, 0) : NULL;
+		if (ml->result != NULL && match) {
 			magic_add_string(ms, ml, ms->base + match->start,
 				match->len);
 		}
-		if (res && match) {
+		if (match) {
 			if (sflag)
 				ms->offset = match->start;
 			else
@@ -1099,14 +1033,14 @@ static int magic_test_type_search(RzMagicLine *ml, RzMagicState *ms) {
 		range = ms->size - ms->offset;
 	size = ml->test_string_size;
 
-	/* Want to search every starting position from up to range + size. */
-	end = range + size;
-	if (end > ms->size - ms->offset) {
-		if (size > ms->size - ms->offset)
-			end = 0;
-		else
-			end = ms->size - ms->offset - size;
-	}
+	/*
+	 * Want to search every starting position from up to range + size which
+	 * leaves room for the string.
+	 */
+	if (size > ms->size - ms->offset)
+		end = 0;
+	else
+		end = RZ_MIN(range + size, ms->size - ms->offset - size + 1);
 
 	/*
 	 * < and > and the flags are only in /etc/magic with search/1 so don't
@@ -1199,7 +1133,7 @@ static int (*magic_test_functions[])(RzMagicLine *,
 	magic_test_type_udate,
 	magic_test_type_uqdate,
 	magic_test_type_udate,
-	magic_test_type_qdate,
+	magic_test_type_uqdate,
 	magic_test_type_short,
 	magic_test_type_long,
 	magic_test_type_quad,
@@ -1245,11 +1179,13 @@ static int (*magic_test_functions[])(RzMagicLine *,
 	magic_test_type_use,
 };
 
-static void magic_test_children(RzMagicLine *ml, RzMagicState *ms, size_t start,
-	int reverse) {
+/* Returns false if the test must stop. */
+static bool magic_test_children(RzMagicLine *ml, RzMagicState *ms, size_t start,
+	int reverse, size_t depth) {
 	RzMagicLine *child;
 	size_t saved_start, saved_offset;
 	int saved_reverse;
+	bool completed = true;
 
 	saved_start = ms->start;
 	saved_reverse = ms->reverse;
@@ -1263,15 +1199,31 @@ static void magic_test_children(RzMagicLine *ml, RzMagicState *ms, size_t start,
 		ms->reverse = reverse;
 		ms->offset = saved_offset;
 
-		magic_test_line(child, ms);
+		if (magic_test_line(child, ms, depth) == MAGIC_TEST_ABORTED) {
+			completed = false;
+			break;
+		}
 	}
 
 	ms->start = saved_start;
 	ms->reverse = saved_reverse;
 	ms->offset = saved_offset;
+	return completed;
 }
 
-static int magic_test_line(RzMagicLine *ml, RzMagicState *ms) {
+/*
+ * Check that adding a signed value to the current offset stays in the data. The
+ * negated value is unsigned, because the lowest value has no positive one.
+ */
+static bool magic_is_valid_relative(const RzMagicState *ms, st64 value) {
+	if (value < 0) {
+		return 0 - (ut64)value <= ms->offset;
+	}
+	return value == 0 || ms->offset + (ut64)value <= ms->size;
+}
+
+/* Returns if the rule matches and has a result, or MAGIC_TEST_ABORTED. */
+static int magic_test_line(RzMagicLine *ml, RzMagicState *ms, size_t depth) {
 	RzMagic *m = ml->root;
 	RzMagicLine *named;
 	st64 offset, wanted, next;
@@ -1280,14 +1232,17 @@ static int magic_test_line(RzMagicLine *ml, RzMagicState *ms) {
 	ut16 s;
 	ut32 l;
 
+	if (depth > MAGIC_MAX_DEPTH) {
+		RZ_LOG_DEBUG("rules are nested too deeply\n");
+		return (MAGIC_TEST_ABORTED);
+	}
+
 	if (ml->indirect_type == ' ')
 		wanted = ms->start + ml->offset;
 	else {
 		wanted = ml->indirect_offset;
 		if (ml->indirect_relative) {
-			if (wanted < 0 && (size_t)-wanted > ms->offset)
-				return (0);
-			if (wanted > 0 && ms->offset + wanted > ms->size)
+			if (!magic_is_valid_relative(ms, wanted))
 				return (0);
 			next = ms->offset + ml->indirect_offset;
 		} else
@@ -1313,32 +1268,30 @@ static int magic_test_line(RzMagicLine *ml, RzMagicState *ms) {
 		case 'l':
 			if (magic_copy_from(ms, next, &l, sizeof l) != 0)
 				return (0);
-			wanted = rz_read_le16(&l);
+			wanted = rz_read_le32(&l);
 			break;
 		case 'L':
 			if (magic_copy_from(ms, next, &l, sizeof l) != 0)
 				return (0);
-			wanted = rz_read_be16(&l);
+			wanted = rz_read_be32(&l);
 			break;
 		}
 
 		switch (ml->indirect_operator) {
 		case '+':
-			wanted += ml->indirect_operand;
+			wanted = (st64)((ut64)wanted + (ut64)ml->indirect_operand);
 			break;
 		case '-':
-			wanted -= ml->indirect_operand;
+			wanted = (st64)((ut64)wanted - (ut64)ml->indirect_operand);
 			break;
 		case '*':
-			wanted *= ml->indirect_operand;
+			wanted = (st64)((ut64)wanted * (ut64)ml->indirect_operand);
 			break;
 		}
 	}
 
 	if (ml->offset_relative) {
-		if (wanted < 0 && (size_t)-wanted > ms->offset)
-			return (0);
-		if (wanted > 0 && ms->offset + wanted > ms->size)
+		if (!magic_is_valid_relative(ms, wanted))
 			return (0);
 		offset = ms->offset + wanted;
 	} else
@@ -1378,10 +1331,12 @@ static int magic_test_line(RzMagicLine *ml, RzMagicState *ms) {
 			return (0);
 		}
 		RZ_LOG_DEBUG("use %s at offset %" PFMT64d "\n", ml->name, offset);
-		magic_test_children(named, ms, offset, *ml->name == '^');
+		if (!magic_test_children(named, ms, offset, *ml->name == '^', depth + 1))
+			return (MAGIC_TEST_ABORTED);
 	}
 
-	magic_test_children(ml, ms, ms->start, ms->reverse);
+	if (!magic_test_children(ml, ms, ms->start, ms->reverse, depth + 1))
+		return (MAGIC_TEST_ABORTED);
 
 	if (ml->type == MAGIC_TYPE_CLEAR)
 		ms->matched = 0;
@@ -1404,7 +1359,7 @@ RZ_OWN char *magic_test(RZ_NONNULL const RzMagic *m, RZ_NONNULL const void *base
 	RBIter rbiter;
 	rz_rbtree_foreach (m->magic_tree, rbiter, ml, RzMagicLine, rb) {
 		ms.offset = 0;
-		if (ml->text == ms.text && magic_test_line(ml, &ms))
+		if (ml->text == ms.text && magic_test_line(ml, &ms, 0))
 			break;
 	}
 

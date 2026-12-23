@@ -58,16 +58,22 @@ RZ_API void rz_magic_free(RZ_NULLABLE RZ_OWN RzMagic *m) {
 }
 
 /**
- * \brief Load magic rules from magic_path and store them in the RzMagic context
- *
+ * \brief Load magic rules from \p magic_path and store them in the RzMagic context
+ * \param m The context, which keeps the rules it already has.
+ * \param magic_path A magic file, or a directory whose files are all loaded.
+ * \return false if a file cannot be opened. Invalid rules are skipped.
  */
 RZ_API bool rz_magic_load(RZ_NONNULL RZ_BORROW RzMagic *m, RZ_NONNULL const char *magic_path) {
-	rz_return_val_if_fail(m, false);
+	rz_return_val_if_fail(m && magic_path, false);
 
-	if (m->path) {
-		free(m->path);
+	// magic_path may be the current path.
+	char *path = rz_str_dup(magic_path);
+	free(m->path);
+	m->path = path;
+	if (!path) {
+		return false;
 	}
-	m->path = rz_str_dup(magic_path);
+	magic_path = path;
 
 	if (rz_file_is_directory(magic_path)) {
 		RzList *files = rz_sys_dir(magic_path);
@@ -77,8 +83,6 @@ RZ_API bool rz_magic_load(RZ_NONNULL RZ_BORROW RzMagic *m, RZ_NONNULL const char
 		RzListIter *it;
 		const char *subname;
 		char *filepath = NULL;
-		RzStrBuf subpath;
-		rz_strbuf_init(&subpath);
 		bool result = true;
 		rz_list_foreach (files, it, subname) {
 			if (RZ_STR_EQ(subname, ".")) {
@@ -91,6 +95,7 @@ RZ_API bool rz_magic_load(RZ_NONNULL RZ_BORROW RzMagic *m, RZ_NONNULL const char
 			result &= magic_load_file(m, filepath);
 			if (!result) {
 				RZ_LOG_WARN("Failed to load magic file '%s'.\n", filepath);
+				free(filepath);
 				break;
 			}
 			free(filepath);

@@ -76,7 +76,9 @@ static int magic_set_result(RzMagicLine *ml, const char *s) {
 
 	fmt = NULL;
 	for (cp = s; *cp != '\0'; cp++) {
-		if (cp[0] == '%' && cp[1] != '%') {
+		if (cp[0] == '%' && cp[1] == '%') {
+			cp++;
+		} else if (cp[0] == '%') {
 			if (fmt != NULL) {
 				RZ_LOG_WARN("multiple formats\n");
 				return (-1);
@@ -351,6 +353,8 @@ static ut32 magic_get_strength(RzMagicLine *ml) {
 		break;
 	case MAGIC_TYPE_REGEX:
 	case MAGIC_TYPE_SEARCH:
+		if (ml->test_string_size == 0)
+			break;
 		size = MAGIC_STRENGTH_MULTIPLIER / ml->test_string_size;
 		if (size < 1)
 			size = 1;
@@ -805,6 +809,7 @@ static int magic_parse_value(RzMagicLine *ml, char **line) {
 	char *copy, *s, *cp, *endptr;
 	size_t slen;
 	ut64 u;
+	const bool has_name = ml->type == MAGIC_TYPE_NAME || ml->type == MAGIC_TYPE_USE;
 
 	while (isspace((ut8) * *line))
 		(*line)++;
@@ -816,11 +821,16 @@ static int magic_parse_value(RzMagicLine *ml, char **line) {
 	ml->test_unsigned = 0;
 	ml->test_signed = 0;
 
-	if (**line == '\0')
+	if (**line == '\0') {
+		if (has_name) {
+			RZ_LOG_WARN("missing name\n");
+			return (-1);
+		}
 		return (0);
+	}
 
 	s = *line;
-	if (s[0] == 'x' && (s[1] == '\0' || isspace((ut8)s[1]))) {
+	if (!has_name && s[0] == 'x' && (s[1] == '\0' || isspace((ut8)s[1]))) {
 		(*line)++;
 		ml->test_operator = 'x';
 		return (0);
@@ -970,6 +980,11 @@ static void magic_adjust_strength(RzMagic *m, ut32 at, RzMagicLine *ml,
 	char *cp, *s;
 	int64_t value;
 
+	if (ml == NULL) {
+		RZ_LOG_DEBUG("stray strength: %s\n", line);
+		return;
+	}
+
 	cp = line + (sizeof "!:strength") - 1;
 	while (isspace((ut8)*cp))
 		cp++;
@@ -1029,6 +1044,7 @@ static void magic_set_mimetype(RzMagic *m, ut32 at, RzMagicLine *ml, char *line)
 		RZ_LOG_DEBUG("stray MIME type: %s\n", mimetype);
 		return;
 	}
+	free(ml->mimetype);
 	ml->mimetype = rz_str_dup(mimetype);
 }
 
@@ -1039,6 +1055,9 @@ bool magic_load(RZ_NONNULL RZ_BORROW RzMagic *m, RZ_NONNULL FILE *f) {
 	RzMagicLine *ml = NULL, *parent, *parent0;
 	size_t size = 4092;
 	char *tmp = RZ_NEWS0(char, size);
+	if (!tmp) {
+		return false;
+	}
 	char *line = NULL;
 	ut32 at, level, n, i;
 
@@ -1126,7 +1145,7 @@ bool magic_load(RZ_NONNULL RZ_BORROW RzMagic *m, RZ_NONNULL FILE *f) {
 
 		ml->strength = magic_get_strength(ml);
 		if (ml->parent == NULL) {
-			if (ml->name != NULL) {
+			if (ml->name != NULL && ml->type != MAGIC_TYPE_USE) {
 				rz_rbtree_insert(&m->magic_named_tree, ml, &ml->rb, magic_named_compare, NULL);
 			} else {
 				rz_rbtree_insert(&m->magic_tree, ml, &ml->rb, magic_compare, NULL);
