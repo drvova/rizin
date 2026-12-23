@@ -7,18 +7,6 @@ package rz_search
 import "core:c"
 import util "rz:util/odin"
 
-@(default_calling_convention = "c")
-foreign _ {
-	rz_search_hit_new :: proc(description: cstring, address: u64, size: c.size_t, detail: ^Hit_Detail) -> ^Hit ---
-	rz_search_hit_free :: proc(hit: ^Hit) ---
-	rz_search_hit_detail_string_new :: proc(text: cstring) -> ^Hit_Detail ---
-	rz_search_hit_detail_unsigned_new :: proc(value: u64) -> ^Hit_Detail ---
-	rz_search_hit_detail_double_new :: proc(value: f64) -> ^Hit_Detail ---
-	rz_search_hit_detail_bytes_new :: proc(data: [^]u8, length: c.size_t) -> ^Hit_Detail ---
-	rz_search_collection_new_bytes_space :: proc(find: Find_Bytes, is_empty: Is_Empty, free_user: Free_User, user: rawptr) -> ^Collection ---
-	rz_search_collection_has_find_callback :: proc(collection: ^Collection, expected: rawptr) -> c.bool ---
-}
-
 // Returns the elements of a vector, which can be nil.
 vector_elements :: #force_inline proc "contextless" (vector: ^util.Vector, $T: typeid) -> []T {
 	if vector == nil {

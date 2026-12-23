@@ -29,9 +29,15 @@ if host_machine.system() != 'windows'
   ]
 endif
 
+if use_odin
+  subdir('odin')
+  rz_lang_sources = [rz_lang_odin, 'lang_plugins.c']
+endif
+
 rz_lang = library('rz_lang', rz_lang_sources,
   include_directories: platform_inc,
   dependencies: [rz_util_dep, rz_cons_dep],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

@@ -42,7 +42,6 @@ rz_search_collection_new_graph_space :: proc "c" (
 }
 
 // Create a collection which searches bytes. See collection_new().
-@(export)
 rz_search_collection_new_bytes_space :: proc "c" (
 	find: Find_Bytes,
 	is_empty: Is_Empty,
@@ -67,7 +66,6 @@ rz_search_collection_free :: proc "c" (collection: ^Collection) {
 }
 
 // Tells the kinds of collections apart.
-@(export)
 rz_search_collection_has_find_callback :: proc "c" (collection: ^Collection, expected: rawptr) -> c.bool {
 	if !util.precondition(collection != nil && expected != nil) {
 		return false

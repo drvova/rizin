@@ -10,11 +10,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(default_calling_convention = "c")
-foreign _ {
-	rz_egg_printf :: proc(egg: ^Egg, format: cstring, #c_vararg args: ..any) ---
-}
-
 // The size of the output of Emit.get_var and of the operands in general.
 OPERAND_SIZE :: 32
 

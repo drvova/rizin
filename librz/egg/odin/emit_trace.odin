@@ -135,7 +135,6 @@ regs :: proc "c" (egg: ^Egg, index: c.int) -> cstring {
 	return register_name(registers[:], index)
 }
 
-@(export)
 emit_trace: Emit = {
 	arch          = "trace",
 	size          = 8,

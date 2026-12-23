@@ -326,7 +326,6 @@ get_ar :: proc "c" (egg: ^Egg, output: [^]u8, index: c.int) {
 	intrinsics.mem_copy_non_overlapping(output, rawptr(name), int(util.strlen(name)) + 1)
 }
 
-@(export)
 emit_x86: Emit = {
 	arch          = "x86",
 	size          = 4,
@@ -356,7 +355,6 @@ emit_x86: Emit = {
 	get_while_end = get_while_end,
 }
 
-@(export)
 emit_x64: Emit = {
 	arch          = "x64",
 	size          = 8,

@@ -14,13 +14,6 @@ when ODIN_OS != .Linux {
 	#panic("The paths of the sigdb are only known for POSIX systems")
 }
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_sign_flirt_node_free :: proc(node: ^Flirt_Node) ---
-	rz_sign_flirt_info_fini :: proc(info: ^Flirt_Info) ---
-	rz_sign_flirt_parse_header_compressed_pattern_from_buffer :: proc(buffer: ^util.Buffer, info: ^Flirt_Info) -> c.bool ---
-}
-
 // Levels of directories below the path of a database which are searched.
 @(private = "file")
 SEARCH_DEPTH :: 10

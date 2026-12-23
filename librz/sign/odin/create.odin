@@ -11,13 +11,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	module_free :: proc(module: ^Flirt_Module) ---
-	flirt_crc16 :: proc(data: [^]u8, length: c.size_t) -> u16 ---
-	rz_sign_flirt_node_free :: proc(node: ^Flirt_Node) ---
-}
-
 // Limit of the length which the checksum covers, and of the number of tail bytes.
 CHECKSUM_MAX :: 0xff
 

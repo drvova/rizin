@@ -21,6 +21,11 @@ rz_egg_sources = [
   'p/egg_xor.c'
 ]
 
+if use_odin
+  subdir('odin')
+  rz_egg_sources = [rz_egg_odin, 'egg_plugins.c']
+endif
+
 rz_egg = library('rz_egg', rz_egg_sources,
   include_directories: [platform_inc],
   dependencies: [
@@ -29,6 +34,7 @@ rz_egg = library('rz_egg', rz_egg_sources,
     rz_arch_dep,
     rz_bin_dep,
   ],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

@@ -15,20 +15,6 @@ foreign _ {
 	rz_egg_static_plugins_count: c.size_t
 }
 
-// The emitters and the compiler of the language.
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	emit_arm: Emit
-	emit_trace: Emit
-	emit_x64: Emit
-	emit_x86: Emit
-
-	rz_egg_lang_free :: proc(egg: ^Egg) ---
-	rz_egg_lang_include_init :: proc(egg: ^Egg) ---
-	rz_egg_lang_init :: proc(egg: ^Egg) ---
-	rz_egg_lang_parsechar :: proc(egg: ^Egg, character: i8) -> c.int ---
-}
-
 // Selects an assembler for an emitter of the caller's choice, see rz_egg_assemble_asm().
 Assembler_Choice :: struct {
 	arch:      cstring,

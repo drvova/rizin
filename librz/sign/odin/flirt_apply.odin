@@ -22,11 +22,6 @@ MATCH_SIZE_MAX :: 1 << 20
 @(private = "file")
 NAME_PREFIX :: "flirt."
 
-@(default_calling_convention = "c", private = "file")
-foreign {
-	rz_sign_flirt_parse_string_pattern_from_buffer :: proc(buffer: ^util.Buffer, optimization: Flirt_Optimization, info: ^Flirt_Info) -> ^Flirt_Node ---
-}
-
 // data starts where the pattern of the node starts.
 @(private = "file")
 is_pattern_matching :: proc "contextless" (node: ^Flirt_Node, data: []u8) -> bool {

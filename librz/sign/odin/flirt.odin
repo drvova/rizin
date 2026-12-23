@@ -14,7 +14,6 @@ import util "rz:util/odin"
 @(private = "file")
 CRC16_POLYNOMIAL :: 0x8408
 
-@(export)
 flirt_crc16 :: proc "c" (data: [^]u8, length: c.size_t) -> u16 {
 	if !util.precondition(data != nil) {
 		return 0
@@ -33,7 +32,6 @@ flirt_crc16 :: proc "c" (data: [^]u8, length: c.size_t) -> u16 {
 	return u16(crc << 8 | crc >> 8 & 0xff)
 }
 
-@(export)
 module_free :: proc "c" (module: ^Flirt_Module) {
 	if module == nil {
 		return

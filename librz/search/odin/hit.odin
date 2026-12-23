@@ -23,7 +23,6 @@ detail_new :: proc "contextless" (type: Hit_Detail_Type) -> ^Hit_Detail {
 }
 
 // Returns nil for an empty text.
-@(export)
 rz_search_hit_detail_string_new :: proc "c" (text: cstring) -> ^Hit_Detail {
 	length := len(text)
 	if length == 0 {
@@ -43,7 +42,6 @@ rz_search_hit_detail_string_new :: proc "c" (text: cstring) -> ^Hit_Detail {
 	return detail
 }
 
-@(export)
 rz_search_hit_detail_unsigned_new :: proc "c" (value: u64) -> ^Hit_Detail {
 	detail := detail_new(.Unsigned)
 	if detail != nil {
@@ -60,7 +58,6 @@ rz_search_hit_detail_signed_new :: proc "c" (value: i64) -> ^Hit_Detail {
 	return detail
 }
 
-@(export)
 rz_search_hit_detail_double_new :: proc "c" (value: f64) -> ^Hit_Detail {
 	detail := detail_new(.Double)
 	if detail != nil {
@@ -70,7 +67,6 @@ rz_search_hit_detail_double_new :: proc "c" (value: f64) -> ^Hit_Detail {
 }
 
 // Returns nil if length is 0.
-@(export)
 rz_search_hit_detail_bytes_new :: proc "c" (data: [^]u8, length: c.size_t) -> ^Hit_Detail {
 	copy := copy_bytes(data, length)
 	if copy == nil {
@@ -217,7 +213,6 @@ rz_search_hit_detail_as_json :: proc "c" (hit: ^Hit, json: ^util.Pj) {
 }
 
 // Takes ownership of detail, also on failure. description and detail can be nil.
-@(export)
 rz_search_hit_new :: proc "c" (description: cstring, address: u64, size: c.size_t, detail: ^Hit_Detail) -> ^Hit {
 	hit := (^Hit)(util.malloc(size_of(Hit)))
 	if hit == nil {
@@ -228,7 +223,6 @@ rz_search_hit_new :: proc "c" (description: cstring, address: u64, size: c.size_
 	return hit
 }
 
-@(export)
 rz_search_hit_free :: proc "c" (hit: ^Hit) {
 	if hit == nil {
 		return

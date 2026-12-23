@@ -259,7 +259,6 @@ arm_operation_name :: proc "contextless" (operation: c.int) -> cstring {
 	return "mov"
 }
 
-@(export)
 emit_arm: Emit = {
 	arch          = "arm",
 	size          = REGISTER_SIZE,

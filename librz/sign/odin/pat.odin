@@ -19,13 +19,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	module_free :: proc(module: ^Flirt_Module) ---
-	rz_sign_flirt_node_free :: proc(node: ^Flirt_Node) ---
-	rz_sign_flirt_node_count_nodes :: proc(node: ^Flirt_Node) -> u32 ---
-}
-
 // Number of bytes which are read at once, and a NUL.
 @(private = "file")
 CHUNK_SIZE :: 1024
