@@ -2,16 +2,32 @@
 // SPDX-License-Identifier: MIT
 
 #include "sdb.h"
+#include "sdb_private.h"
 
-RZ_API void sdb_ns_lock(Sdb *s, int lock, int depth) {
+static void ns_lock(Sdb *s, int lock, int depth, const SdbAncestor *parent) {
 	SdbNs *ns;
 	RzListIter *it;
 	s->ns_lock = lock;
-	if (depth) { // handles -1 as infinite
-		rz_list_foreach (s->ns, it, ns) {
-			sdb_ns_lock(ns->sdb, lock, depth - 1);
+	if (!depth) {
+		return;
+	}
+	const SdbAncestor self = { s, parent };
+	rz_list_foreach (s->ns, it, ns) {
+		// sdb_ns_set() can create a cycle
+		if (!sdb_is_ancestor(&self, ns->sdb)) {
+			ns_lock(ns->sdb, lock, depth - 1, &self);
 		}
 	}
+}
+
+/**
+ * \brief Set if new namespaces can be created in \p s.
+ * \param s Database to lock or unlock.
+ * \param lock Set to non-zero to refuse new namespaces.
+ * \param depth Levels of namespaces below \p s to change as well, or -1 for all of them.
+ */
+RZ_API void sdb_ns_lock(Sdb *s, int lock, int depth) {
+	ns_lock(s, lock, depth, NULL);
 }
 
 static void ns_free_exc_list(Sdb *s, RzList /*<void *>*/ *list) {
@@ -84,12 +100,12 @@ static SdbNs *sdb_ns_new(Sdb *s, const char *name, ut32 hash) {
 		return NULL;
 	}
 	ns->hash = hash;
-	ns->name = name ? strdup(name) : NULL;
+	ns->name = strdup(name);
 	// ns->sdb = sdb_new (dir, ns->name, 0);
 	ns->sdb = sdb_new0();
 	// TODO: generate path
 
-	if (ns->sdb) {
+	if (ns->sdb && ns->name) {
 		free(ns->sdb->path);
 		ns->sdb->path = NULL;
 		if (*dir) {
@@ -100,6 +116,7 @@ static SdbNs *sdb_ns_new(Sdb *s, const char *name, ut32 hash) {
 			ns->sdb->name = strdup(name);
 		}
 	} else {
+		sdb_free(ns->sdb);
 		free(ns->name);
 		free(ns);
 		ns = NULL;
@@ -111,6 +128,30 @@ static void sdb_ns_free(SdbNs *ns) {
 	sdb_free(ns->sdb);
 	free(ns->name);
 	free(ns);
+}
+
+static SdbNs *find_ns(Sdb *s, const char *name, ut32 hash) {
+	SdbNs *ns;
+	RzListIter *it;
+	rz_list_foreach (s->ns, it, ns) {
+		if (ns->hash == hash && !strcmp(ns->name, name)) {
+			return ns;
+		}
+	}
+	return NULL;
+}
+
+// Takes the ownership of ns, also on failure
+static bool append_ns(Sdb *s, RZ_OWN SdbNs *ns) {
+	if (!s->ns) {
+		// after sdb_ns_free_all()
+		s->ns = rz_list_new();
+	}
+	if (!s->ns || !rz_list_append(s->ns, ns)) {
+		sdb_ns_free(ns);
+		return false;
+	}
+	return true;
 }
 
 RZ_API bool sdb_ns_unset(Sdb *s, const char *name, Sdb *r) {
@@ -133,61 +174,65 @@ RZ_API bool sdb_ns_unset(Sdb *s, const char *name, Sdb *r) {
 	return false;
 }
 
+/**
+ * \brief Use an existing database as the namespace \p name of \p s.
+ * \return 1 if the namespace has been added or replaced, 0 if it has been \p r before or if it
+ * could not be added.
+ *
+ * \p s gets its own reference to \p r on success. The caller keeps the one it has.
+ */
 RZ_API int sdb_ns_set(Sdb *s, const char *name, Sdb *r) {
-	SdbNs *ns;
-	RzListIter *it;
 	ut32 hash = sdb_hash(name);
 	if (!s || !r || !name) {
 		return 0;
 	}
-	rz_list_foreach (s->ns, it, ns) {
-		if (ns->hash == hash) {
-			if (ns->sdb == r) {
-				return 0;
-			}
-			sdb_free(ns->sdb);
-			r->refs++; // sdb_ref / sdb_unref //
-			ns->sdb = r;
-			return 1;
+	SdbNs *ns = find_ns(s, name, hash);
+	if (ns) {
+		if (ns->sdb == r) {
+			return 0;
 		}
+		r->refs++; // first, because r can be a namespace of the old one
+		sdb_free(ns->sdb);
+		ns->sdb = r;
+		return 1;
 	}
 	if (s->ns_lock) {
 		return 0;
 	}
 	ns = RZ_NEW(SdbNs);
+	if (!ns) {
+		return 0;
+	}
 	ns->name = strdup(name);
+	if (!ns->name) {
+		free(ns);
+		return 0;
+	}
 	ns->hash = hash;
 	ns->sdb = r;
 	r->refs++;
-	rz_list_append(s->ns, ns);
-	return 1;
+	return append_ns(s, ns);
 }
 
+/**
+ * \brief Get a namespace of \p s.
+ * \param create Set to non-zero to create the namespace if it does not exist.
+ * \return The namespace, which belongs to \p s, or NULL.
+ */
 RZ_API Sdb *sdb_ns(Sdb *s, const char *name, int create) {
-	RzListIter *it;
-	SdbNs *ns;
-	ut32 hash;
 	if (!s || !name || !*name) {
 		return NULL;
 	}
-	hash = sdb_hash(name);
-	rz_list_foreach (s->ns, it, ns) {
-		if (ns->hash == hash) {
-			return ns->sdb;
-		}
+	ut32 hash = sdb_hash(name);
+	SdbNs *ns = find_ns(s, name, hash);
+	if (ns) {
+		return ns->sdb;
 	}
-	if (!create) {
-		return NULL;
-	}
-	if (s->ns_lock) {
+	if (!create || s->ns_lock) {
 		return NULL;
 	}
 	ns = sdb_ns_new(s, name, hash);
-	if (!ns) {
-		return NULL;
-	}
-	rz_list_append(s->ns, ns);
-	return ns->sdb;
+	return ns && append_ns(s, ns) ? ns->sdb : NULL;
 }
 
 RZ_API Sdb *sdb_ns_path(Sdb *s, const char *path, int create) {

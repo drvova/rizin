@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <ctype.h>
 #include "sdb.h"
+#include "sdb_private.h"
 #include <rz_util.h>
 
 typedef struct {
@@ -86,7 +87,7 @@ RZ_API char *sdb_querysf(Sdb *s, char *buf, size_t buflen, const char *fmt, ...)
 typedef struct {
 	StrBuf *out;
 	int encode;
-	char *root;
+	const char *root;
 } ForeachListUser;
 
 static bool foreach_list_cb(void *user, const SdbKv *kv) {
@@ -97,10 +98,10 @@ static bool foreach_list_cb(void *user, const SdbKv *kv) {
 	char *line;
 	int rlen;
 	ut8 *v2 = NULL;
-	char *root = rlu->root;
+	const char *root = rlu->root;
 	const char *k = sdbkv_key(kv);
 	ut32 klen = sdbkv_key_len(kv);
-	const char *v = sdbkv_value(kv);
+	const char *v = sdbkv_value(kv) ? sdbkv_value(kv) : "";
 	ut32 vlen = sdbkv_value_len(kv);
 	if (rlu->encode) {
 		v2 = sdb_decode(v, NULL);
@@ -136,36 +137,46 @@ static bool foreach_list_cb(void *user, const SdbKv *kv) {
 	return true;
 }
 
-static void walk_namespace(StrBuf *sb, char *root, int left, char *p, SdbNs *ns, int encode) {
-	int len;
+// Append all items of ns and of the namespaces in it. root is the path of ns.
+static void walk_namespace(StrBuf *sb, const char *root, const SdbNs *ns, const SdbAncestor *parent, int encode) {
 	RzListIter *it;
-	char *_out, *out = sb->buf;
 	SdbNs *n;
 	ForeachListUser user = { sb, encode, root };
-	char *roote = root + strlen(root);
-	if (!ns->sdb) {
+	if (!ns->sdb || sdb_is_ancestor(parent, ns->sdb)) {
 		return;
 	}
+	const SdbAncestor self = { ns->sdb, parent };
 	/*Pick all key=value in the local ns*/
 	sdb_foreach(ns->sdb, foreach_list_cb, &user);
 
 	/*Pick "sub"-ns*/
 	rz_list_foreach (ns->sdb->ns, it, n) {
-		len = strlen(n->name);
-		p[0] = '/';
-		if (len + 2 < left) {
-			memcpy(p + 1, n->name, len + 1);
-			left -= len + 2;
+		char *path = rz_str_newf("%s/%s", root, n->name);
+		if (path) {
+			walk_namespace(sb, path, n, &self, encode);
+			free(path);
 		}
-		_out = out;
-		walk_namespace(sb, root, left,
-			roote + len + 1, n, encode);
-		out = _out;
 	}
 }
 
+// Append a result and put it into the buffer of the caller as well
+static void append_result(StrBuf *out, char *buf, size_t len, const char *result) {
+	strbuf_append(out, result, 1);
+	if (buf) {
+		snprintf(buf, len, "%s", result);
+	}
+}
+
+/**
+ * \brief Execute commands which are separated by ';'.
+ * \param r Database.
+ * \param buf Optional buffer of \p len bytes, which receives numbers and whole arrays or gets empty
+ * after a command that stores something. It is the input if \p _cmd is NULL.
+ * \param _cmd Commands.
+ * \return The output of all commands, which the caller has to free, or NULL if there is none.
+ */
 RZ_API char *sdb_querys(Sdb *r, char *buf, size_t len, const char *_cmd) {
-	int i, d, ok, w, alength, bufset = 0, is_ref = 0, encode = 0;
+	int i, ok, is_ref = 0, encode = 0;
 	const char *q, *val = NULL;
 	char *eq, *p, *next, *quot, *slash, *res,
 		*cmd = NULL, *newcmd = NULL, *original_cmd = NULL;
@@ -175,28 +186,18 @@ RZ_API char *sdb_querys(Sdb *r, char *buf, size_t len, const char *_cmd) {
 	if (!s || (!_cmd && !buf)) {
 		return NULL;
 	}
+	cmd = original_cmd = strdup(_cmd ? _cmd : buf);
+	if (!cmd) {
+		return NULL;
+	}
+	if ((int)len < 1) {
+		buf = NULL;
+	}
 	out = strbuf_new();
-	if ((int)len < 1 || !buf) {
-		bufset = 1;
-		buf = malloc((len = 64));
-		if (!buf) {
-			strbuf_free(out);
-			return NULL;
-		}
+	if (!out) {
+		free(original_cmd);
+		return NULL;
 	}
-	if (_cmd) {
-		cmd = original_cmd = strdup(_cmd);
-		if (!cmd) {
-			free(out);
-			if (bufset) {
-				free(buf);
-			}
-			return NULL;
-		}
-	} else {
-		cmd = buf;
-	}
-	// if cmd is null, we take buf as cmd
 	next = NULL;
 repeat:
 	/* skip spaces */
@@ -230,8 +231,12 @@ repeat:
 	if (next)
 		*next = ';';
 	eq = strchr(p, '=');
+	next = strchr(p, ';');
+	if (eq && next && next < eq) {
+		// it belongs to the next command
+		eq = NULL;
+	}
 	if (eq) {
-		d = 1;
 		*eq++ = 0;
 		if (*eq == '$') {
 			next = strchr(eq + 1, ';');
@@ -250,7 +255,6 @@ repeat:
 		}
 	} else {
 		val = NULL;
-		d = 0;
 	}
 	if (!is_ref) {
 		next = (char *)strchr(val ? val : cmd, ';');
@@ -299,19 +303,10 @@ repeat:
 		out_concat(type);
 	} else if (*cmd == '*') {
 		if (!strcmp(cmd, "***")) {
-			char root[1024]; // limit namespace length?
 			RzListIter *it;
 			SdbNs *ns;
 			rz_list_foreach (s->ns, it, ns) {
-				int name_len = strlen(ns->name);
-				if (name_len < (long)sizeof(root)) {
-					memcpy(root, ns->name, name_len + 1);
-					walk_namespace(out, root,
-						sizeof(root) - name_len,
-						root + name_len, ns, encode);
-				} else {
-					eprintf("TODO: Namespace too long\n");
-				}
+				walk_namespace(out, ns->name, ns, NULL, encode);
 			}
 			goto fail;
 		} else if (!strcmp(cmd, "**")) {
@@ -368,24 +363,17 @@ repeat:
 				SdbKv *kv = *it;
 				strbuf_append(out, sdbkv_key(kv), 0);
 				strbuf_append(out, "=", 0);
-				strbuf_append(out, sdbkv_value(kv), 1);
+				strbuf_append(out, sdbkv_value(kv) ? sdbkv_value(kv) : "", 1);
 			}
 			fflush(stdout);
 			rz_pvector_free(items);
 		} else {
-			d = 1;
 			sdb_unset_like(s, cmd + 1);
 		}
 	} else if (*cmd == '+' || *cmd == '-') {
-		d = 1;
-		if (!buf) {
-			buf = calloc(1, len);
-			if (!buf) {
-				goto fail;
-			}
-			bufset = 1;
+		if (buf) {
+			*buf = 0;
 		}
-		*buf = 0;
 		if (cmd[1] == '[') {
 			const char *eb = strchr(cmd, ']');
 			if (!eb) {
@@ -428,6 +416,7 @@ repeat:
 		} else if (val) {
 			if (sdb_isnum(val)) {
 				int op = *cmd;
+				ut64 d;
 				if (*val == '-') {
 					if (*cmd == '-') {
 						op = '+';
@@ -453,62 +442,20 @@ repeat:
 		} else {
 			int base = sdb_num_base(sdb_const_get(s, cmd + 1));
 			if (*cmd == '+') {
-				n = sdb_num_inc(s, cmd + 1, d);
+				n = sdb_num_inc(s, cmd + 1, 1);
 			} else {
-				n = sdb_num_dec(s, cmd + 1, d);
+				n = sdb_num_dec(s, cmd + 1, 1);
 			}
+			char number[SDB_NUM_BUFSZ];
 			// keep base
-			if (base == 16) {
-				w = snprintf(buf, len - 1, "0x%" PFMT64x "x", n);
-				if (w < 0 || (size_t)w > len) {
-					if (bufset && len < 0xff) {
-						free(buf);
-						buf = malloc(len = 0xff);
-						if (!buf) {
-							goto fail;
-						}
-					}
-					bufset = 1;
-					snprintf(buf, 0xff, "0x%" PFMT64x "x", n);
-				}
-			} else {
-				w = snprintf(buf, len - 1, "%" PFMT64x "d", n);
-				if (w < 0 || (size_t)w > len) {
-					if (bufset && len < 0xff) {
-						free(buf);
-						buf = malloc(len = 0xff);
-						if (!buf) {
-							goto fail;
-						}
-					}
-					bufset = 1;
-					snprintf(buf, 0xff, "%" PFMT64x "d", n);
-				}
-			}
+			append_result(out, buf, len, base == 16 ? rz_strf(number, "0x%" PFMT64x, n) : rz_strf(number, "%" PFMT64u, n));
 		}
-		out_concat(buf);
 	} else if (*cmd == '[') {
 		// [?] - count elements of array
 		if (cmd[1] == '?') {
 			// if (!eq) ...
-			alength = sdb_array_length(s, p);
-			if (!buf) {
-				buf = malloc(++len);
-				if (!buf) {
-					goto fail;
-				}
-				bufset = 1;
-			}
-			w = snprintf(buf, len, "%d", alength);
-			if (w < 0 || (size_t)w > len) {
-				if (bufset) {
-					free(buf);
-				}
-				buf = malloc(len = 32);
-				bufset = 1;
-				snprintf(buf, 31, "%d", alength);
-			}
-			out_concat(buf);
+			char count[16];
+			append_result(out, buf, len, rz_strf(count, "%d", sdb_array_length(s, p)));
 		} else if (cmd[1] == '!') {
 			if (cmd[2] == '+') {
 				// [!+]key=aa	# add_sorted
@@ -590,6 +537,7 @@ repeat:
 								if (encode) {
 									char *newtmp = (void *)sdb_decode(tmp, NULL);
 									if (!newtmp) {
+										free(tmp);
 										goto fail;
 									}
 									free(tmp);
@@ -611,10 +559,9 @@ repeat:
 								val = NULL;
 							}
 						}
-						if (ok && buf)
+						if (ok && buf) {
 							*buf = 0;
-						else
-							buf = NULL;
+						}
 					} else {
 						if (i == 0) {
 							/* [-b]foo */
@@ -668,60 +615,36 @@ repeat:
 			} else {
 				/* [3]foo */
 				const char *sval = sdb_const_get(s, p);
-				size_t wl;
+				char *text;
 				if (cmd[1]) {
 					i = atoi(cmd + 1);
-					buf = sdb_array_get(s, p, i);
-					if (buf) {
-						bufset = 1;
-						len = strlen(buf) + 1;
-					}
-					if (encode) {
-						char *newbuf = (void *)sdb_decode(buf, NULL);
-						if (newbuf) {
-							free(buf);
-							buf = newbuf;
-							len = strlen(buf) + 1;
-						}
-					}
-					out_concat(buf);
+					text = sdb_array_get(s, p, i);
 				} else {
 					if (!sval) {
 						goto fail;
 					}
-					wl = strlen(sval);
-					if (!buf || wl >= len) {
-						buf = malloc(wl + 2);
-						if (!buf) {
-							free(out->buf);
-							out->buf = NULL;
-							goto fail;
-						}
-						bufset = 1;
-						len = wl + 2;
+					text = strdup(sval);
+					if (!text) {
+						goto fail;
 					}
-					for (i = 0; sval[i]; i++) {
-						if (sval[i + 1]) {
-							buf[i] = (sval[i] == SDB_RS)
-								? '\n'
-								: sval[i];
-						} else {
-							buf[i] = sval[i];
+					for (i = 0; text[i]; i++) {
+						if (text[i] == SDB_RS && text[i + 1]) {
+							text[i] = '\n';
 						}
 					}
-					buf[i] = 0;
-					if (encode) {
-						char *newbuf = (void *)sdb_decode(buf, NULL);
-						if (newbuf) {
-							if (bufset) {
-								free(buf);
-							}
-							buf = newbuf;
-							len = strlen(buf) + 1;
-						}
+					if (buf && strlen(text) < len) {
+						strcpy(buf, text);
 					}
-					out_concat(buf);
 				}
+				if (encode) {
+					char *decoded = (char *)sdb_decode(text, NULL);
+					if (decoded) {
+						free(text);
+						text = decoded;
+					}
+				}
+				out_concat(text);
+				free(text);
 			}
 		}
 	} else {
@@ -762,22 +685,11 @@ repeat:
 	}
 runNext:
 	if (next) {
-		if (bufset) {
-			free(buf);
-			buf = NULL;
-			bufset = 0;
-		}
 		cmd = next + 1;
 		encode = 0;
 		goto repeat;
 	}
-	if (eq) {
-		*--eq = '=';
-	}
 fail:
-	if (bufset) {
-		free(buf);
-	}
 	if (out) {
 		res = out->buf;
 		free(out);

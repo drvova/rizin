@@ -15,18 +15,30 @@ RZ_API ut64 sdb_num_get(Sdb *s, const char *key) {
 	return (!v || *v == '-') ? 0LL : sdb_atoi(v);
 }
 
+/**
+ * \brief Format a number in the base of the value which \p key has now.
+ *
+ * sdb_itoa() writes no prefix for octal numbers. Without it, the result would
+ * be read as a decimal number.
+ */
+static const char *format_like_value(Sdb *s, const char *key, ut64 v, char buf[SDB_NUM_BUFSZ]) {
+	int base = sdb_num_base(sdb_const_get(s, key));
+	if (base != 8 || !v) {
+		return sdb_itoa(v, buf, base);
+	}
+	*buf = '0';
+	snprintf(buf + 1, SDB_NUM_BUFSZ - 1, "%" PFMT64o, v);
+	return buf;
+}
+
 RZ_API bool sdb_num_add(Sdb *s, const char *key, ut64 v) {
-	char *val, b[SDB_NUM_BUFSZ];
-	int numbase = sdb_num_base(sdb_const_get(s, key));
-	val = sdb_itoa(v, b, numbase);
-	return sdb_add(s, key, val);
+	char b[SDB_NUM_BUFSZ];
+	return sdb_add(s, key, format_like_value(s, key, v, b));
 }
 
 RZ_API bool sdb_num_set(Sdb *s, const char *key, ut64 v) {
-	char *val, b[SDB_NUM_BUFSZ];
-	int numbase = sdb_num_base(sdb_const_get(s, key));
-	val = sdb_itoa(v, b, numbase);
-	return sdb_set(s, key, val);
+	char b[SDB_NUM_BUFSZ];
+	return sdb_set(s, key, format_like_value(s, key, v, b));
 }
 
 RZ_API ut64 sdb_num_inc(Sdb *s, const char *key, ut64 n2) {

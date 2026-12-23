@@ -4,14 +4,14 @@
 #include "sdb.h"
 #include <ctype.h>
 
-static inline int haveSuffix(const char *glob, int glob_len, const char *sfx) {
+static inline bool haveSuffix(const char *glob, int glob_len, const char *sfx) {
 	const int sfx_len = strlen(sfx);
-	return (glob_len > sfx_len && !strcmp(glob + glob_len - sfx_len, sfx));
+	return glob_len > sfx_len && !memcmp(glob + glob_len - sfx_len, sfx, sfx_len);
 }
 
-static inline int havePrefix(const char *glob, int glob_len, const char *pfx) {
+static inline bool havePrefix(const char *glob, int glob_len, const char *pfx) {
 	const int pfx_len = strlen(pfx);
-	return (pfx_len < glob_len && !strncmp(glob, pfx, pfx_len));
+	return pfx_len < glob_len && !strncmp(glob, pfx, pfx_len);
 }
 
 enum MatchFlag {
@@ -22,36 +22,32 @@ enum MatchFlag {
 	SDB_LIKE_BASE64 = 8 // %
 };
 
-static inline int mycmp(const char *a, const char *b, int n, int any) {
-	int i, j;
-	for (i = j = 0; a[i] && b[j] && j < n; i++) {
-		if (tolower((const ut8)a[i]) == tolower((const ut8)b[j])) {
-			j++;
-		} else {
-			if (!any) {
-				return 0;
-			}
-			j = 0;
+static inline bool equal(const char *a, const char *b, int n, bool ignore_case) {
+	if (!ignore_case) {
+		return !memcmp(a, b, n);
+	}
+	for (int i = 0; i < n; i++) {
+		if (tolower((const ut8)a[i]) != tolower((const ut8)b[i])) {
+			return false;
 		}
 	}
-	return any ? j != n : 1;
+	return true;
 }
 
-static inline int strstr2(const char *a, const char *b, int n) {
-	int i, j;
-	for (i = j = 0; a[i] && b[j] && j < n; i++) {
-		if (a[i] == b[j]) {
-			j++;
-		} else {
-			j = 0;
+static inline bool contains(const char *a, const char *b, int n, bool ignore_case) {
+	const int alen = strlen(a);
+	for (int i = 0; i <= alen - n; i++) {
+		if (equal(a + i, b, n, ignore_case)) {
+			return true;
 		}
 	}
-	return j == n;
+	return false;
 }
 
 static inline bool compareString(const char *a, const char *b, int blen, int flags) {
 	const int start = flags & SDB_LIKE_START;
 	const int end = flags & SDB_LIKE_END;
+	const bool ignore_case = flags & SDB_LIKE_ICASE;
 	char *aa = NULL;
 	int alen;
 	bool ret = false;
@@ -68,30 +64,27 @@ static inline bool compareString(const char *a, const char *b, int blen, int fla
 		alen = strlen(a);
 	}
 	if (blen <= alen) {
-		if (flags & SDB_LIKE_ICASE) {
-			if (start && end)
-				ret = (alen == blen && !mycmp(a, b, blen, 0));
-			else if (start)
-				ret = !mycmp(a, b, blen, 0);
-			else if (end)
-				ret = !mycmp(a + (alen - blen), b, blen, 0);
-			else
-				ret = !mycmp(a, b, blen, 1);
+		if (start && end) {
+			ret = alen == blen && equal(a, b, blen, ignore_case);
+		} else if (start) {
+			ret = equal(a, b, blen, ignore_case);
+		} else if (end) {
+			ret = equal(a + (alen - blen), b, blen, ignore_case);
 		} else {
-			if (start && end)
-				ret = (alen == blen && !strncmp(a, b, blen));
-			else if (start)
-				ret = !strncmp(a, b, blen);
-			else if (end)
-				ret = !strncmp(a + (alen - blen), b, blen);
-			else
-				ret = strstr2(a, b, blen);
+			ret = contains(a, b, blen, ignore_case);
 		}
 	}
 	free(aa);
 	return ret;
 }
 
+/**
+ * \brief Check if a string contains a pattern.
+ * \param str String to check.
+ * \param glob Text to find. A leading '^' matches it only at the start, a trailing '$' only at the
+ * end. A trailing "?i", after the '$', ignores the case. If the first character is '%', in front of
+ * the '^', then \p str is decoded from base64 first.
+ */
 RZ_API bool sdb_match(const char *str, const char *glob) {
 	int glob_len, flags = SDB_LIKE_NONE;
 	if (!str || !glob) {
