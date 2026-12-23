@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util.h>
+#include <rz_util/rz_num_expression.h>
 #include <rz_il/rz_il_opcodes.h>
 #include <rz_il/rz_il_vm.h>
 #include <errno.h>
@@ -3344,6 +3345,262 @@ bool test_rz_num_get_leading() {
 	mu_end;
 }
 
+static void num_big_zero(void *user, const RzNumValue *args, int argc, RzNumCallbackResult *out) {
+	out->ok = true;
+	out->kind = RZ_NUM_KIND_BIG;
+	out->val.big = rz_big_new();
+}
+
+typedef struct {
+	const char *expr;
+	RzNumError err;
+	const char *text; ///< printed value, or the error message
+} NumValueCase;
+
+static bool check_num_values(const NumValueCase *cases, size_t count) {
+	RzNumFuncRegistry *funcs = rz_num_func_registry_new();
+	rz_num_func_registry_add(funcs, "big_zero", 0, num_big_zero, NULL);
+	const RzNumMathOptions opts = { .funcs = funcs };
+	for (size_t i = 0; i < count; i++) {
+		RzNumValue v;
+		char *err = NULL;
+		bool ok = rz_num_math_value_ex(NULL, cases[i].expr, &opts, &v, &err);
+		mu_assert_eq(v.err, cases[i].err, cases[i].expr);
+		mu_assert_eq(ok, cases[i].err == RZ_NUM_ERR_OK, cases[i].expr);
+		char *text = ok ? rz_num_value_tostring(&v) : rz_str_dup(err);
+		mu_assert_streq_free(text, cases[i].text, cases[i].expr);
+		free(err);
+		rz_num_value_fini(&v);
+	}
+	rz_num_func_registry_free(funcs);
+	return true;
+}
+
+bool test_rz_num_math_value_bad_literals() {
+	const NumValueCase cases[] = {
+		{ "1e999", RZ_NUM_ERR_OVERFLOW, "float literal out of range: 1e999" },
+		{ "1e-400", RZ_NUM_ERR_OVERFLOW, "float literal out of range: 1e-400" },
+		{ "1p5", RZ_NUM_ERR_PARSE, "not a float: 1p5" },
+		{ "0b1.1", RZ_NUM_ERR_PARSE, "not a float: 0b1.1" },
+		{ "1e5a", RZ_NUM_ERR_PARSE, "not a float: 1e5a" },
+		{ "3.25f", RZ_NUM_ERR_OK, "3.25" },
+		{ "3.25ff", RZ_NUM_ERR_PARSE, "not a float: 3.25ff" },
+		{ "08", RZ_NUM_ERR_PARSE, "invalid integer literal: 08" },
+		{ "1.5:8", RZ_NUM_ERR_PARSE, "invalid integer literal: 1.5" },
+		{ "08:16", RZ_NUM_ERR_PARSE, "invalid integer literal: 08" },
+		{ "0x1ffffffffffffffff:8", RZ_NUM_ERR_OVERFLOW, "integer literal out of range: 0x1ffffffffffffffff" },
+		{ "1u4294967304", RZ_NUM_ERR_PARSE, "bit-vector width must be 1..65536, got 4294967304" },
+		{ "0xfffffffffffffffffh", RZ_NUM_ERR_OK, "0xfffffffffffffffff" },
+		{ "0b1b", RZ_NUM_ERR_OK, "0x1" },
+	};
+	if (!check_num_values(cases, RZ_ARRAY_SIZE(cases))) {
+		return false;
+	}
+	mu_end;
+}
+
+bool test_rz_num_math_value_missing_token() {
+	const NumValueCase cases[] = {
+		{ "()", RZ_NUM_ERR_PARSE, "missing token at line 1 column 2" },
+		{ "x=", RZ_NUM_ERR_PARSE, "missing token at line 1 column 3" },
+		{ "let = 5", RZ_NUM_ERR_PARSE, "missing token at line 1 column 4" },
+		{ "0 & ~", RZ_NUM_ERR_PARSE, "missing token at line 1 column 6" },
+		{ "(1) + 2", RZ_NUM_ERR_OK, "0x3" },
+	};
+	if (!check_num_values(cases, RZ_ARRAY_SIZE(cases))) {
+		return false;
+	}
+	mu_end;
+}
+
+bool test_rz_num_math_value_literal_limit() {
+	const struct {
+		const char *prefix;
+		char digit;
+		size_t fits; ///< The most digits which fit into 4096 bits
+	} cases[] = {
+		{ "0x", 'f', 1024 },
+		{ "0x000", '8', 1024 },
+		{ "0b", '1', 4096 },
+		{ "", '9', 1233 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		for (size_t extra = 0; extra < 2; extra++) {
+			char *digits = rz_str_repeat("0", cases[i].fits + extra);
+			memset(digits, cases[i].digit, cases[i].fits + extra);
+			char *expr = rz_str_newf("%s%s", cases[i].prefix, digits);
+			RzNumValue v;
+			mu_assert_eq(rz_num_math_value(NULL, expr, &v, NULL), !extra, cases[i].prefix);
+			mu_assert_eq(v.err, extra ? RZ_NUM_ERR_OVERFLOW : RZ_NUM_ERR_OK, cases[i].prefix);
+			rz_num_value_fini(&v);
+			free(expr);
+			free(digits);
+		}
+	}
+	mu_end;
+}
+
+bool test_rz_num_math_value_wide_operands() {
+	const NumValueCase cases[] = {
+		// A bit-vector operand of a big number
+		{ "0x100000000000000000 + 5u8", RZ_NUM_ERR_OK, "0x100000000000000005" },
+		{ "0x100000000000000000 / 5u8", RZ_NUM_ERR_OK, "0x33333333333333333" },
+		{ "0x1000000000000000ff & 0x1ffu16", RZ_NUM_ERR_OK, "0xff" },
+		{ "max(0x100000000000000000, 5u8)", RZ_NUM_ERR_OK, "0x100000000000000000" },
+		{ "0x100000000000000000 << 4u8", RZ_NUM_ERR_OK, "0x1000000000000000000" },
+		{ "0x100000000000000000 >> 0x100000000000000000", RZ_NUM_ERR_OK, "0x0" },
+		// Bit-vectors of more than 64 bits
+		{ "0x1ffffffffffffffffu72 == 0x1ffffffffffffffffu80", RZ_NUM_ERR_OK, "0x1" },
+		{ "0x1ffffffffffffffffu72 + 0u80", RZ_NUM_ERR_OK, "0x0001ffffffffffffffff" },
+		{ "1u128 + -1", RZ_NUM_ERR_OK, "0x00000000000000000000000000000000" },
+		{ "1.5 + 0x1ffffffffffffffffu72", RZ_NUM_ERR_OK, "36893488147419103232.5" },
+		{ "sqrt(1) * 0x10000000000000000u72 == sqrt(1) * 2 ** 64", RZ_NUM_ERR_OK, "0x1" },
+		{ "popcount(0xffffffffffffffffffu72)", RZ_NUM_ERR_OK, "0x48" },
+		// Zero and negative big numbers
+		{ "5 / big_zero()", RZ_NUM_ERR_DIV_ZERO, "division by zero" },
+		{ "5 % big_zero()", RZ_NUM_ERR_DIV_ZERO, "modulo by zero" },
+		{ "-(2 ** 70) & 1", RZ_NUM_ERR_TYPE_MISMATCH, "bitwise operators are not defined on negative big numbers" },
+		{ "1 << -(2 ** 70)", RZ_NUM_ERR_TYPE_MISMATCH, "shifts are not defined on negative big numbers" },
+		{ "-(2 ** 70) >> 1", RZ_NUM_ERR_TYPE_MISMATCH, "shifts are not defined on negative big numbers" },
+		// Powers around the limit of 4096 bits
+		{ "3 ** 2584 / 3 ** 2583", RZ_NUM_ERR_OK, "0x3" },
+		{ "3 ** 2585", RZ_NUM_ERR_OK, "inf" },
+		{ "2 ** 4095 / 2 ** 4094", RZ_NUM_ERR_OK, "0x2" },
+		{ "(2 ** 65) ** 63 / 2 ** 4094", RZ_NUM_ERR_OK, "0x2" },
+		{ "(2 ** 64) ** 64", RZ_NUM_ERR_OK, "inf" },
+		{ "2 ** (2 ** 64)", RZ_NUM_ERR_OK, "inf" },
+		{ "2 ** big_zero()", RZ_NUM_ERR_OK, "0x1" },
+	};
+	if (!check_num_values(cases, RZ_ARRAY_SIZE(cases))) {
+		return false;
+	}
+	mu_end;
+}
+
+bool test_rz_num_math_value_failed_divisor() {
+	RzNum *local = rz_num_new(NULL, NULL, NULL);
+	RzNumValue v;
+	mu_assert_false(rz_num_math_value(local, "1 / $S", &v, NULL), "undefined divisor");
+	mu_assert_eq(v.err, RZ_NUM_ERR_UNDEFINED_VAR, "reason");
+	mu_assert_eq(local->dbz, 0, "not a division by zero");
+	rz_num_value_fini(&v);
+	mu_assert_false(rz_num_math_value(local, "1 / 0", &v, NULL), "zero divisor");
+	mu_assert_eq(local->dbz, 1, "division by zero");
+	rz_num_value_fini(&v);
+	rz_num_free(local);
+	mu_end;
+}
+
+bool test_rz_num_math_value_huge_timeout() {
+	const RzNumMathOptions opts = { .timeout_ms = UT64_MAX };
+	RzNumValue v;
+	mu_assert_true(rz_num_math_value_ex(NULL, "1 + 1", &opts, &v, NULL), "no timeout");
+	mu_assert_eq(rz_num_value_to_ut64(&v), 2, "value");
+	rz_num_value_fini(&v);
+	mu_end;
+}
+
+bool test_rz_num_math_long_chain() {
+	const size_t terms = 200000;
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_strbuf_append(&sb, "(1 2)");
+	for (size_t i = 0; i < terms; i++) {
+		rz_strbuf_append(&sb, "+1");
+	}
+	const char *invalid = rz_strbuf_get(&sb);
+	RzNumValue v;
+	char *err = NULL;
+	mu_assert_false(rz_num_math_value(NULL, invalid, &v, &err), "syntax error in a long chain");
+	mu_assert_streq_free(err, "syntax error at line 1 column 4", "position");
+	rz_num_value_fini(&v);
+
+	err = NULL;
+	RzNumExpression *e = rz_num_expression_parse(NULL, invalid + strlen("(1 2)+"), NULL, &err);
+	mu_assert_null(e, "too deep");
+	mu_assert_streq_free(err, "expression nesting exceeds the evaluator depth limit", "reason");
+	rz_strbuf_fini(&sb);
+	mu_end;
+}
+
+// Prints e as an S-expression, where floats end in 'f'.
+static void num_expression_print(const RzNumExpression *e, RzStrBuf *sb) {
+	switch (e->kind) {
+	case RZ_NUM_EXPRESSION_KIND_BV: {
+		char *hex = rz_bv_as_hex_string(e->bv, false);
+		rz_strbuf_appendf(sb, "%s:%u", hex, rz_bv_len(e->bv));
+		free(hex);
+		return;
+	}
+	case RZ_NUM_EXPRESSION_KIND_FLOAT:
+		rz_strbuf_appendf(sb, "%gf", e->f);
+		return;
+	case RZ_NUM_EXPRESSION_KIND_BINOP:
+		rz_strbuf_appendf(sb, "(%d", (int)e->op);
+		break;
+	case RZ_NUM_EXPRESSION_KIND_UNOP:
+		rz_strbuf_appendf(sb, "(%d", (int)e->op);
+		break;
+	case RZ_NUM_EXPRESSION_KIND_ITE:
+		rz_strbuf_append(sb, "(ite");
+		break;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(e->operands); i++) {
+		if (e->operands[i]) {
+			rz_strbuf_append(sb, " ");
+			num_expression_print(e->operands[i], sb);
+		}
+	}
+	rz_strbuf_append(sb, ")");
+}
+
+bool test_rz_num_expression_types() {
+	const struct {
+		const char *expr;
+		const char *tree; ///< operators are the numbers of RzNumExpressionOp
+	} cases[] = {
+		{ "1.5", "1.5f" },
+		{ "3e8", "3e+08f" },
+		// These look like floats, but the evaluator gives integers, and the other way round.
+		{ "3e8h", "0x3e8:64" },
+		{ "1.5k", "0x600:64" },
+		{ "1.5KiB", "1536f" },
+		{ "1.5u8", "0x1:8" },
+		{ "0x1e", "0x1e:64" },
+		{ "0x1p4", "16f" },
+		// A bit-vector operation must not get a float operand, and vice versa.
+		{ "5.5 % 2.0 + 1.0", "0x2:64" },
+		{ "(1.5 + 1) * 2.0", "0x5:64" },
+		{ "~1.5", "0xfffffffffffffffe:64" },
+		{ "1.5 << 1", "0x2:64" },
+		{ "1.5 & 3", "0x1:64" },
+		{ "1 ? 1.5 : 2", "0x1:64" },
+		{ "5.5 == 5.5", "0x1:64" },
+		{ "(0.5 + 0) ? 7 : 8", "(ite 0x1:64 0x7:64 0x8:64)" },
+		{ "-1.5", "-1.5f" },
+		{ "-1.5 + 2.5", "(15 -1.5f 2.5f)" },
+		{ "-(1.5 + 2.5)", "(16 -0f (15 1.5f 2.5f))" },
+		{ "-(1 + 2)", "(19 (0 0x1:64 0x2:64))" },
+		// A variable is visible after its assignment.
+		{ "(x = 5) + x", "(0 0x5:64 0x5:64)" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzNumExpression *e = rz_num_expression_parse(NULL, cases[i].expr, NULL, NULL);
+		mu_assert_notnull(e, cases[i].expr);
+		RzStrBuf sb;
+		rz_strbuf_init(&sb);
+		num_expression_print(e, &sb);
+		mu_assert_streq(rz_strbuf_get(&sb), cases[i].tree, cases[i].expr);
+		rz_strbuf_fini(&sb);
+		rz_num_expression_free(e);
+	}
+	char *err = NULL;
+	mu_assert_null(rz_num_expression_parse(NULL, "1e999", NULL, &err), "out of range");
+	mu_assert_notnull(err, "message");
+	free(err);
+	mu_end;
+}
+
 // The Odin implementation mirrors these structures. The offsets are for 64-bit hosts.
 bool test_rz_num_layout() {
 	if (sizeof(void *) != 8) {
@@ -3373,6 +3630,31 @@ bool test_rz_num_layout() {
 	mu_assert_eq(rz_offsetof(RzNum, nc), 48, "RzNum.nc");
 	mu_assert_eq(rz_offsetof(RzNum, expr_vars), 1136, "RzNum.expr_vars");
 	mu_assert_eq(sizeof(RzNum), 1144, "RzNum");
+	mu_assert_eq(rz_offsetof(RzNumMathOptions, timeout_ms), 0, "RzNumMathOptions.timeout_ms");
+	mu_assert_eq(rz_offsetof(RzNumMathOptions, funcs), 8, "RzNumMathOptions.funcs");
+	mu_assert_eq(rz_offsetof(RzNumMathOptions, io_read), 16, "RzNumMathOptions.io_read");
+	mu_assert_eq(rz_offsetof(RzNumMathOptions, io_read_user), 24, "RzNumMathOptions.io_read_user");
+	mu_assert_eq(rz_offsetof(RzNumMathOptions, vars), 32, "RzNumMathOptions.vars");
+	mu_assert_eq(sizeof(RzNumMathOptions), 40, "RzNumMathOptions");
+	mu_assert_eq(rz_offsetof(RzNumFuncEntry, name), 0, "RzNumFuncEntry.name");
+	mu_assert_eq(rz_offsetof(RzNumFuncEntry, arity), 8, "RzNumFuncEntry.arity");
+	mu_assert_eq(rz_offsetof(RzNumFuncEntry, fn), 16, "RzNumFuncEntry.fn");
+	mu_assert_eq(rz_offsetof(RzNumFuncEntry, user), 24, "RzNumFuncEntry.user");
+	mu_assert_eq(sizeof(RzNumFuncEntry), 32, "RzNumFuncEntry");
+	mu_assert_eq(rz_offsetof(RzNumFuncRegistry, entries), 0, "RzNumFuncRegistry.entries");
+	mu_assert_eq(sizeof(RzNumFuncRegistry), 56, "RzNumFuncRegistry");
+	mu_assert_eq(rz_offsetof(RzNumCallbackResult, ok), 0, "RzNumCallbackResult.ok");
+	mu_assert_eq(rz_offsetof(RzNumCallbackResult, kind), 4, "RzNumCallbackResult.kind");
+	mu_assert_eq(rz_offsetof(RzNumCallbackResult, val), 8, "RzNumCallbackResult.val");
+	mu_assert_eq(sizeof(RzNumCallbackResult), 16, "RzNumCallbackResult");
+	mu_assert_eq(rz_offsetof(RzNumPrintOptions, utf8), 0, "RzNumPrintOptions.utf8");
+	mu_assert_eq(sizeof(RzNumPrintOptions), 1, "RzNumPrintOptions");
+	mu_assert_eq(rz_offsetof(RzNumExpression, kind), 0, "RzNumExpression.kind");
+	mu_assert_eq(rz_offsetof(RzNumExpression, op), 4, "RzNumExpression.op");
+	mu_assert_eq(rz_offsetof(RzNumExpression, bv), 8, "RzNumExpression.bv");
+	mu_assert_eq(rz_offsetof(RzNumExpression, f), 16, "RzNumExpression.f");
+	mu_assert_eq(rz_offsetof(RzNumExpression, operands), 24, "RzNumExpression.operands");
+	mu_assert_eq(sizeof(RzNumExpression), 48, "RzNumExpression");
 	mu_end;
 }
 
@@ -3621,6 +3903,14 @@ bool all_tests() {
 	mu_run_test(test_rz_num_float_str_round_trip);
 	mu_run_test(test_rz_num_float_str_locale);
 	mu_run_test(test_rz_num_str_to_double);
+	mu_run_test(test_rz_num_math_value_bad_literals);
+	mu_run_test(test_rz_num_math_value_missing_token);
+	mu_run_test(test_rz_num_math_value_literal_limit);
+	mu_run_test(test_rz_num_math_value_wide_operands);
+	mu_run_test(test_rz_num_math_value_failed_divisor);
+	mu_run_test(test_rz_num_math_value_huge_timeout);
+	mu_run_test(test_rz_num_math_long_chain);
+	mu_run_test(test_rz_num_expression_types);
 	mu_run_test(test_rz_num_layout);
 	mu_run_test(test_rz_num_conditional);
 	mu_run_test(test_rz_num_tail);

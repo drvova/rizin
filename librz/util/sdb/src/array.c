@@ -100,12 +100,10 @@ RZ_API char *sdb_array_get(Sdb *s, const char *key, int idx) {
 		return NULL;
 	}
 	if (idx < 0) {
-		int len = sdb_alen(str);
-		idx = -idx;
-		if (idx > len) {
+		idx += sdb_alen(str);
+		if (idx < 0) {
 			return NULL;
 		}
-		idx = len - idx;
 	}
 	if (!idx) {
 		n = strchr(str, SDB_RS);
@@ -239,13 +237,12 @@ RZ_API bool sdb_array_add(Sdb *s, const char *key, const char *val) {
 
 RZ_API int sdb_array_add_sorted(Sdb *s, const char *key, const char *val) {
 	int lstr, lval, i, j;
-	const char *str_e, *str_lp, *str_p, *str = sdb_const_get_len(s, key, &lstr);
+	const char *str_e, *str_lp, *str_p, *str = sdb_const_get(s, key);
 	char *nstr, *nstr_p, **vals;
-	const char null = '\0';
-	if (!str || !*str) {
-		str = &null;
-		lstr = 0;
+	if (!str) {
+		str = "";
 	}
+	lstr = strlen(str);
 	str_e = str + lstr;
 	str_lp = str_p = str;
 	if (!val || !*val) {
@@ -253,6 +250,9 @@ RZ_API int sdb_array_add_sorted(Sdb *s, const char *key, const char *val) {
 	}
 	lval = strlen(val);
 	vals = sdb_fmt_array(val);
+	if (!vals) {
+		return 1;
+	}
 	for (i = 0; vals[i]; i++) {
 		/* empty */
 	}
@@ -261,6 +261,7 @@ RZ_API int sdb_array_add_sorted(Sdb *s, const char *key, const char *val) {
 	}
 	nstr_p = nstr = malloc(lstr + lval + 3);
 	if (!nstr) {
+		free(vals);
 		return 1;
 	}
 	for (i = 0; vals[i]; i++) {
@@ -318,12 +319,12 @@ RZ_API int sdb_array_unset(Sdb *s, const char *key, int idx) {
 }
 
 RZ_API bool sdb_array_append(Sdb *s, const char *key, const char *val) {
-	int str_len = 0;
-	const char *str = sdb_const_get_len(s, key, &str_len);
+	const char *str = sdb_const_get(s, key);
 	if (!val) {
 		return false;
 	}
-	if (str && *str && str_len > 0) {
+	if (str && *str) {
+		int str_len = strlen(str);
 		int val_len = strlen(val);
 		char *newval = malloc(str_len + val_len + 2);
 		if (!newval) {
@@ -361,6 +362,9 @@ RZ_API bool sdb_array_set(Sdb *s, const char *key, int idx, const char *val) {
 	lval = strlen(val);
 	if (idx > len) {
 		int ret, i, ilen = idx - len;
+		if (ilen > ST32_MAX - lval - 2 - (int)strlen(str)) {
+			return false;
+		}
 		char *newkey = malloc(ilen + lval + 1);
 		if (!newkey) {
 			return 0;
@@ -601,21 +605,25 @@ RZ_API char *sdb_array_pop_head(Sdb *s, const char *key) {
 	return str;
 }
 
+/**
+ * \brief Remove the last element of an array.
+ * \return The removed element, which the caller has to free, or NULL if the array is empty.
+ */
 RZ_API char *sdb_array_pop_tail(Sdb *s, const char *key) {
 	char *end, *str = sdb_get(s, key);
 	if (!str || !*str) {
 		free(str);
 		return NULL;
 	}
-	for (end = str + strlen(str) - 1; end > str && *end != SDB_RS; end--) {
-		// nothing to see here
+	end = strrchr(str, SDB_RS);
+	if (!end) {
+		sdb_unset(s, key);
+		return str;
 	}
-	if (*end == SDB_RS) {
-		*end++ = 0;
-	}
+	*end = 0;
+	char *tail = strdup(end + 1);
 	sdb_set_owned(s, key, str);
-	// XXX: probably wrong
-	return strdup(end);
+	return tail;
 }
 
 RZ_API void sdb_array_sort(Sdb *s, const char *key) {

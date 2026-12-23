@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util.h>
+#include <float.h>
 #include "minunit.h"
 
 #define is_equal_bv(x, y)    (!rz_bv_cmp(x, y))
@@ -2368,6 +2369,221 @@ bool f80_ieee_cast_test(void) {
 	mu_end;
 }
 
+bool rz_float_layout_test(void) {
+	mu_assert_eq(offsetof(RzFloat, r), 0, "offset of r");
+	mu_assert_eq(offsetof(RzFloat, s), sizeof(void *), "offset of s");
+	mu_assert_eq(offsetof(RzFloat, exception), 2 * sizeof(void *), "offset of exception");
+	mu_assert_eq(sizeof(RzFloat), 3 * sizeof(void *), "size of RzFloat");
+	mu_end;
+}
+
+bool rz_float_init_format_test(void) {
+	RzFloat f = { 0 };
+	mu_assert_true(rz_float_init(&f, RZ_FLOAT_IEEE754_BIN_64), "init binary64");
+	mu_assert_eq(f.r, RZ_FLOAT_IEEE754_BIN_64, "init sets the format");
+	mu_assert_eq(rz_bv_len(f.s), 64, "init sets the length");
+	rz_float_fini(&f);
+	mu_end;
+}
+
+bool rz_float_set_from_special_test(void) {
+	RzFloat *f32 = rz_float_new(RZ_FLOAT_IEEE754_BIN_32);
+	mu_assert_true(rz_float_set_from_f32(f32, 0.0f), "set 0.0f");
+	mu_assert_streq_free(rz_float_as_hex_string(f32, true), "0x00000000", "0.0f");
+	mu_assert_true(rz_float_set_from_f32(f32, -0.0f), "set -0.0f");
+	mu_assert_streq_free(rz_float_as_hex_string(f32, true), "0x80000000", "-0.0f");
+	mu_assert_true(rz_float_set_from_f32(f32, F32_NINF), "set negative infinity");
+	mu_assert_streq_free(rz_float_as_hex_string(f32, true), "0xff800000", "negative infinity");
+	mu_assert_true(rz_float_set_from_f32(f32, F32_NAN), "set NaN");
+	mu_assert_true(rz_float_is_nan(f32), "NaN");
+	mu_assert_true(rz_float_set_from_f32(f32, -1.5f), "set -1.5f");
+	mu_assert_streq_free(rz_float_as_hex_string(f32, true), "0xbfc00000", "-1.5f");
+	mu_assert_true(rz_float_set_from_zero(f32), "set zero");
+	mu_assert_streq_free(rz_float_as_hex_string(f32, true), "0x00000000", "zero");
+	rz_float_free(f32);
+
+	RzFloat *f64 = rz_float_new(RZ_FLOAT_IEEE754_BIN_64);
+	mu_assert_true(rz_float_set_from_f64(f64, 0.0), "set 0.0");
+	mu_assert_streq_free(rz_float_as_hex_string(f64, true), "0x0000000000000000", "0.0");
+	mu_assert_true(rz_float_set_from_f64(f64, F64_PINF), "set infinity");
+	mu_assert_streq_free(rz_float_as_hex_string(f64, true), "0x7ff0000000000000", "infinity");
+	mu_assert_true(rz_float_set_from_f64(f64, 0x1p-1074), "set the least double");
+	mu_assert_streq_free(rz_float_as_hex_string(f64, true), "0x0000000000000001", "least double");
+	mu_assert_false(rz_float_set_from_f32(f64, 1.0f), "other format");
+	rz_float_free(f64);
+
+	RzFloat *f80 = rz_float_new(RZ_FLOAT_IEEE754_BIN_80);
+	mu_assert_true(rz_float_set_from_f80(f80, 0.0l), "set 0.0l");
+	mu_assert_streq_free(rz_float_as_hex_string(f80, true), "0x00000000000000000000", "0.0l");
+	mu_assert_true(rz_float_set_from_f80(f80, F80_NINF), "set negative infinity");
+	mu_assert_streq_free(rz_float_as_hex_string(f80, true), "0xffff8000000000000000", "negative infinity");
+	rz_float_free(f80);
+
+	RzFloat *f128 = rz_float_new(RZ_FLOAT_IEEE754_BIN_128);
+	mu_assert_true(rz_float_set_from_f128(f128, 0.0l), "set 0.0l");
+	mu_assert_streq_free(rz_float_as_hex_string(f128, true), "0x00000000000000000000000000000000", "0.0l");
+	mu_assert_true(rz_float_set_from_f128(f128, F128_PINF), "set infinity");
+	mu_assert_streq_free(rz_float_as_hex_string(f128, true), "0x7fff0000000000000000000000000000", "infinity");
+	rz_float_free(f128);
+	mu_end;
+}
+
+bool f80_ieee_subnormal_test(void) {
+	RzFloat *f = new_f80_from_bytes("\x00\x00\x80\x00\x00\x00\x00\x00\x00\x01");
+	mu_assert_streq_free(rz_float_as_dec_string(f), "3.3621e-4932", "print the integer bit of a pseudo-denormal");
+	rz_float_free(f);
+#if LDBL_MIN_EXP == -16381
+	f = rz_float_new_from_f80(LDBL_MIN / 2);
+	mu_assert_streq_free(rz_float_as_hex_string(f, true), "0x00004000000000000000", "subnormal binary80 without integer bit");
+	rz_float_free(f);
+	f = rz_float_new_from_f80(LDBL_MIN);
+	mu_assert_streq_free(rz_float_as_hex_string(f, true), "0x00018000000000000000", "least normal binary80");
+	rz_float_free(f);
+#endif
+	mu_end;
+}
+
+static bool check_trunc(const char *input, const char *expected) {
+	RzFloat *f = new_f80_from_bytes(input);
+	RzFloat *result = rz_float_trunc(f);
+	mu_assert_streq_free(rz_float_as_hex_string(result, true), expected, "truncated binary80");
+	rz_float_free(f);
+	rz_float_free(result);
+	return true;
+}
+
+bool float_trunc_format_test(void) {
+	mu_assert_true(check_trunc("\x3f\xff\xc0\x00\x00\x00\x00\x00\x00\x00", "0x3fff8000000000000000"), "1.5");
+	mu_assert_true(check_trunc("\xc0\x00\xf0\x00\x00\x00\x00\x00\x00\x00", "0xc000c000000000000000"), "-3.75");
+	mu_assert_true(check_trunc("\x40\x3d\xff\xff\xff\xff\xff\xff\xff\xff", "0x403dfffffffffffffffe"), "a half at 2^62");
+	mu_assert_true(check_trunc("\x40\x3e\xff\xff\xff\xff\xff\xff\xff\xff", "0x403effffffffffffffff"), "integer");
+
+	RzFloat *f = rz_float_new_from_f32(-0.5f);
+	RzFloat *result = rz_float_trunc(f);
+	mu_assert_streq_free(rz_float_as_hex_string(result, true), "0x80000000", "keep the sign of zero");
+	rz_float_free(f);
+	rz_float_free(result);
+	mu_end;
+}
+
+static bool check_next(ut32 input, ut32 pred, ut32 succ) {
+	RzFloat *f = rz_float_new_from_ut32_as_f32(input);
+	RzFloat *next = rz_float_succ(f);
+	RzFloat *previous = rz_float_pred(f);
+	mu_assert_eq(rz_bv_to_ut32(next->s), succ, "successor");
+	mu_assert_eq(rz_bv_to_ut32(previous->s), pred, "predecessor");
+	rz_float_free(f);
+	rz_float_free(next);
+	rz_float_free(previous);
+	return true;
+}
+
+bool float_next_special_test(void) {
+	mu_assert_true(check_next(0x00000000, 0x80000001, 0x00000001), "0");
+	mu_assert_true(check_next(0x80000000, 0x80000001, 0x00000001), "-0");
+	mu_assert_true(check_next(0x00000001, 0x00000000, 0x00000002), "least subnormal");
+	mu_assert_true(check_next(0x80000001, 0x80000002, 0x80000000), "greatest negative subnormal");
+	mu_assert_true(check_next(0x7f800000, 0x7f7fffff, 0x7f800000), "infinity");
+	mu_assert_true(check_next(0xff800000, 0xff800000, 0xff7fffff), "negative infinity");
+	mu_assert_true(check_next(0x7fffffff, 0x7fffffff, 0x7fffffff), "NaN");
+	mu_assert_true(check_next(0xff800001, 0xff800001, 0xff800001), "negative NaN");
+
+	RzFloat *zero = rz_float_new_zero(RZ_FLOAT_IEEE754_BIN_80, true);
+	RzFloat *next = rz_float_succ(zero);
+	mu_assert_streq_free(rz_float_as_hex_string(next, true), "0x00000000000000000001", "successor of binary80 -0");
+	rz_float_free(zero);
+	rz_float_free(next);
+	mu_end;
+}
+
+bool float_mod_nan_exception_test(void) {
+	RzFloat *one = rz_float_new_from_f32(1.0f);
+	RzFloat *infinity = rz_float_new_from_f32(F32_PINF);
+	RzFloat *result = rz_float_mod(infinity, one, RZ_FLOAT_RMODE_RNE);
+	mu_assert_true(rz_float_is_nan(result), "infinity % 1 is NaN");
+	mu_assert_true(result->exception & RZ_FLOAT_E_INVALID_OP, "infinity % 1 is invalid");
+	rz_float_free(result);
+	rz_float_free(infinity);
+	rz_float_free(one);
+	mu_end;
+}
+
+bool f80_ieee_mod_reduced_precision_test(void) {
+	// x is less than y and z, but the quotient x / z rounds to 1
+	RzFloat *x = new_f80_from_bytes("\x40\x3e\xff\xff\xff\xff\xff\xff\xff\xff");
+	RzFloat *y = new_f80_from_bytes("\x40\x42\x80\x00\x00\x00\x00\x00\x00\x01");
+	RzFloat *z = new_f80_from_bytes("\x40\x3f\xc0\x00\x00\x00\x00\x00\x00\x01");
+	RzFloatRPrecision saved = rz_float_ext80_get_rounding_precision();
+	mu_assert_true(rz_float_ext80_set_rounding_precision(RZ_FLOAT_RPREC_32), "reduce the precision");
+	RzFloat *small = rz_float_mod(x, y, RZ_FLOAT_RMODE_RNE);
+	RzFloat *wrapped = rz_float_mod(x, z, RZ_FLOAT_RMODE_RNE);
+	RzFloatRPrecision after = rz_float_ext80_get_rounding_precision();
+	rz_float_ext80_set_rounding_precision(saved);
+	mu_assert_eq(after, RZ_FLOAT_RPREC_32, "keep the precision");
+	mu_assert_streq_free(rz_float_as_hex_string(small, true), "0x403effffffffffffffff", "exact result without a wrap");
+	mu_assert_streq_free(rz_float_as_hex_string(wrapped, true), "0x403effffffffffffffff", "exact result after a wrap");
+	mu_assert_eq(wrapped->exception, 0, "the result is exact");
+	rz_float_free(x);
+	rz_float_free(y);
+	rz_float_free(z);
+	rz_float_free(small);
+	rz_float_free(wrapped);
+	mu_end;
+}
+
+static bool check_f80_cast(ut64 high, ut64 low, RzFloatRMode mode, const char *expected, int exception) {
+	RzBitVector *bv = rz_bv_new_from_ut64(128, high);
+	rz_bv_lshift(bv, 64);
+	RzBitVector *low_bv = rz_bv_new_from_ut64(128, low);
+	rz_bv_add_inplace(bv, low_bv, NULL);
+	RzFloat *f = rz_float_cast_float(bv, RZ_FLOAT_IEEE754_BIN_80, mode);
+	mu_assert_streq_free(rz_float_as_hex_string(f, true), expected, "integer as binary80");
+	mu_assert_eq(f->exception, exception, "exception");
+	rz_float_free(f);
+	rz_bv_free(low_bv);
+	rz_bv_free(bv);
+	return true;
+}
+
+bool f80_ieee_cast_float_rounding_test(void) {
+	const int inexact = RZ_FLOAT_E_INEXACT;
+	mu_assert_true(check_f80_cast(0, UT64_MAX, RZ_FLOAT_RMODE_RNE, "0x403effffffffffffffff", 0), "2^64 - 1");
+	mu_assert_true(check_f80_cast(1, 1, RZ_FLOAT_RMODE_RNE, "0x403f8000000000000000", inexact), "2^64 + 1 ties to even");
+	mu_assert_true(check_f80_cast(1, 1, RZ_FLOAT_RMODE_RNA, "0x403f8000000000000001", inexact), "2^64 + 1 ties away");
+	mu_assert_true(check_f80_cast(1, 1, RZ_FLOAT_RMODE_RTP, "0x403f8000000000000001", inexact), "2^64 + 1 up");
+	mu_assert_true(check_f80_cast(1, 1, RZ_FLOAT_RMODE_RTZ, "0x403f8000000000000000", inexact), "2^64 + 1 to zero");
+	mu_assert_true(check_f80_cast(1, 3, RZ_FLOAT_RMODE_RNE, "0x403f8000000000000002", inexact), "2^64 + 3 ties to even");
+	mu_assert_true(check_f80_cast(1, UT64_MAX, RZ_FLOAT_RMODE_RNE, "0x40408000000000000000", inexact), "2^65 - 1 carries");
+	mu_end;
+}
+
+bool float_round_zero_significant_test(void) {
+	RzBitVector *zero = rz_bv_new(32);
+	bool should_inc = true;
+	RzBitVector *rounded = rz_float_round_significant(false, zero, 23, RZ_FLOAT_RMODE_RNE, &should_inc);
+	mu_assert_notnull(rounded, "round zero");
+	mu_assert_eq(rz_bv_len(rounded), 27, "length of rounded zero");
+	mu_assert_true(rz_bv_is_zero_vector(rounded), "rounded zero");
+	mu_assert_false(should_inc, "zero is exact");
+	rz_bv_free(rounded);
+	rz_bv_free(zero);
+
+	// the significand of a pseudo-infinity is zero
+	RzFloat *pseudo_inf = new_f80_from_bytes("\x7f\xff\x00\x00\x00\x00\x00\x00\x00\x00");
+	RzBitVector *integer = rz_float_cast_sint(pseudo_inf, 64, RZ_FLOAT_RMODE_RTZ);
+	mu_assert_true(rz_bv_is_zero_vector(integer), "cast pseudo-infinity");
+	rz_bv_free(integer);
+	rz_float_free(pseudo_inf);
+	mu_end;
+}
+
+bool float_cast_unsupported_format_test(void) {
+	RzBitVector *one = rz_bv_new_one(8);
+	mu_assert_null(rz_float_cast_float(one, RZ_FLOAT_IEEE754_DEC_64, RZ_FLOAT_RMODE_RNE), "cast to an unsupported format");
+	rz_bv_free(one);
+	mu_end;
+}
+
 bool all_tests() {
 	/* TinyCC builds use process-global SoftFloat state because THREAD_LOCAL is
 	 * empty, so the thread-isolation test is intentionally excluded. */
@@ -2420,6 +2636,17 @@ bool all_tests() {
 	mu_run_test(float_convert_noncanonical_nan_test);
 	mu_run_test(f80_ieee_fma_test);
 	mu_run_test(f128_ieee_div_test);
+	mu_run_test(rz_float_layout_test);
+	mu_run_test(rz_float_init_format_test);
+	mu_run_test(rz_float_set_from_special_test);
+	mu_run_test(f80_ieee_subnormal_test);
+	mu_run_test(float_trunc_format_test);
+	mu_run_test(float_next_special_test);
+	mu_run_test(float_mod_nan_exception_test);
+	mu_run_test(f80_ieee_mod_reduced_precision_test);
+	mu_run_test(f80_ieee_cast_float_rounding_test);
+	mu_run_test(float_round_zero_significant_test);
+	mu_run_test(float_cast_unsupported_format_test);
 	return tests_passed != tests_run;
 }
 

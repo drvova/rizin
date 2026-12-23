@@ -6,16 +6,11 @@ package rz_util
 import "base:intrinsics"
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_regex_free_multi :: proc(regex: rawptr) ---
-}
-
 // Mirrors RzDetectedString in rz_str_search.h. All members are owned.
 @(private = "file")
 Detected_String :: struct {
 	text:         [^]u8,
-	regex:        rawptr,
+	regex:        ^Regex_Multi,
 	address:      u64,
 	size:         u32,
 	length:       u32,

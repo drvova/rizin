@@ -26,7 +26,10 @@
 #if __linux__
 #include <sched.h>
 #endif
-#if __linux__ && __GLIBC_MINOR < 12
+#if __GLIBC__ == 2 && __GLIBC_MINOR__ < 12
+#define HAVE_PTHREAD_NP 0
+#elif __ANDROID__ && __ANDROID_API__ < 26
+// pthread_getname_np is missing.
 #define HAVE_PTHREAD_NP 0
 #else
 #define HAVE_PTHREAD_NP 1
@@ -86,7 +89,7 @@ struct rz_th_t {
 	RzThreadFunction function; ///< User defined thread function.
 	void *user; ///< User defined thread data to pass (can be NULL).
 	void *retv; ///< Thread return value.
-	bool terminated; ///< Set to true if the thread exited.
+	RzAtomicBool *terminated; ///< Set to true after retv was set.
 };
 
 RZ_IPI RZ_TH_TID rz_th_self(void);

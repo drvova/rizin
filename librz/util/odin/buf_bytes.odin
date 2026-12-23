@@ -6,13 +6,6 @@ package rz_util
 import "base:intrinsics"
 import "core:c"
 
-@(default_calling_convention = "c", private = "file")
-foreign _ {
-	rz_file_mmap :: proc(path: cstring, perm, mode: c.int, base: u64) -> ^File_Mapping ---
-	rz_file_mmap_resize :: proc(mapping: ^File_Mapping, size: u64) -> [^]u8 ---
-	rz_file_mmap_free :: proc(mapping: ^File_Mapping) ---
-}
-
 // O_WRONLY | O_RDWR, which have these values on every supported platform.
 @(private = "file")
 OPEN_WRITE_MASK :: 3

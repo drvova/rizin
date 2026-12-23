@@ -168,6 +168,8 @@ RZ_API RZ_BORROW RzThread *rz_th_pool_get_thread(RZ_NONNULL RzThreadPool *pool, 
 /**
  * \brief Waits the end of all the threads in the thread pool
  *
+ * If waiting for a thread fails, the remaining threads are still awaited.
+ *
  * \param  RzThreadPool The thread pool to wait for
  *
  * \return true if managed to wait all threads, otherwise false
@@ -178,7 +180,7 @@ RZ_API bool rz_th_pool_wait(RZ_NONNULL RzThreadPool *pool) {
 	for (ut32 i = 0; i < pool->size; ++i) {
 		if (pool->threads[i]) {
 			RZ_LOG_DEBUG("thread: waiting for thread %u\n", i);
-			has_exited = has_exited && rz_th_wait(pool->threads[i]);
+			has_exited = rz_th_wait(pool->threads[i]) && has_exited;
 		}
 	}
 	return has_exited;

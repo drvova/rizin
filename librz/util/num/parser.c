@@ -96,30 +96,32 @@ RZ_API RZ_BORROW const RzNumSymCache *rz_num_parse_syms(void) {
 }
 
 /**
- * Recursively walk the parse tree to find the first ERROR or MISSING
- * node and report its position. Returns true if the tree is clean.
+ * \brief Describe the first error of the tree.
+ * \return The message, or NULL if \p node has no error.
+ *
+ * This does not recurse, because the depth of the tree follows the input.
  */
-static bool tree_is_clean(TSNode node, char **out_err) {
+static RZ_OWN char *tree_error(TSNode node) {
 	if (!ts_node_has_error(node)) {
-		return true;
+		return NULL;
 	}
-	if (ts_node_is_missing(node) || ts_node_is_error(node)) {
-		if (out_err && !*out_err) {
-			TSPoint p = ts_node_start_point(node);
-			const char *kind = ts_node_is_missing(node) ? "missing token" : "syntax error";
-			*out_err = rz_str_newf("%s at line %u column %u",
-				kind, (unsigned)p.row + 1, (unsigned)p.column + 1);
+	while (!ts_node_is_error(node)) {
+		uint32_t n = ts_node_child_count(node);
+		uint32_t i = 0;
+		while (i < n && !ts_node_has_error(ts_node_child(node, i))) {
+			i++;
 		}
-		return false;
-	}
-	uint32_t n = ts_node_child_count(node);
-	for (uint32_t i = 0; i < n; i++) {
-		TSNode child = ts_node_child(node, i);
-		if (!tree_is_clean(child, out_err)) {
-			return false;
+		if (i == n) {
+			// Missing itself, or a part which is not visible in the tree is
+			// missing, like the name of an empty variable.
+			break;
 		}
+		node = ts_node_child(node, i);
 	}
-	return true;
+	TSPoint p = ts_node_start_point(node);
+	return rz_str_newf("%s at line %u column %u",
+		ts_node_is_error(node) ? "syntax error" : "missing token",
+		(unsigned)p.row + 1, (unsigned)p.column + 1);
 }
 
 /**
@@ -163,10 +165,9 @@ RZ_API RZ_OWN RzNumParseResult *rz_num_parse(RZ_NONNULL const char *expr) {
 		r->error_msg = rz_str_dup("empty expression");
 		return r;
 	}
-	char *err = NULL;
-	if (!tree_is_clean(root, &err)) {
+	if (ts_node_has_error(root)) {
 		r->has_error = true;
-		r->error_msg = err ? err : rz_str_dup("parse error");
+		r->error_msg = tree_error(root);
 	}
 	return r;
 }

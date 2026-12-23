@@ -741,7 +741,21 @@ RZ_API bool rz_subprocess_login_tty(RZ_BORROW RZ_NONNULL const RzPty *pty) {
 #else // !__WINDOWS__
 
 #include <errno.h>
+#include <pthread.h>
 #include <sys/wait.h>
+#if __APPLE__
+#include <sys/select.h>
+#else
+#include <poll.h>
+#endif
+
+/**
+ * Output which was read while writing to stdin. It is returned by the next read.
+ */
+typedef struct {
+	RzStrBuf data;
+	size_t taken; ///< Number of bytes which were already returned
+} EarlyOutput;
 
 struct rz_subprocess_t {
 	pid_t pid;
@@ -752,26 +766,103 @@ struct rz_subprocess_t {
 	RzThreadSemaphore *ret_sem;
 	RzStrBuf out;
 	RzStrBuf err;
+	EarlyOutput early_out;
+	EarlyOutput early_err;
 	int master_fd; ///< Needed to check whether PTY
 	int slave_fd;
+	bool reaped; ///< The PID is not ours anymore, protected by \p subprocs_mutex
+	bool detached; ///< Freed before the process was reaped, so \p subprocs is the owner
+	bool timed_out; ///< The last operation expired, so rz_subprocess_ret() does not wait
 };
 
-static RzPVector subprocs;
-static RzThreadLock *subprocs_mutex;
+/**
+ * Processes which were not freed or not reaped yet. It outlives rz_subprocess_fini() as long as
+ * there are any, the next rz_subprocess_init() goes on with them.
+ */
+static RzPVector /*<RzSubprocess *>*/ subprocs = { .v = { .elem_size = sizeof(void *) } };
+static pthread_mutex_t subprocs_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t init_mutex = PTHREAD_MUTEX_INITIALIZER;
+static size_t refcount = 0; ///< Protected by \p init_mutex
+static pid_t init_pid; ///< Process in which \p sigchld_thread runs, protected by \p init_mutex
 static int sigchld_pipe[2];
 static RzThread *sigchld_thread;
 
 static void subprocess_lock(void) {
-	rz_th_lock_enter(subprocs_mutex);
+	pthread_mutex_lock(&subprocs_mutex);
 }
 
 static void subprocess_unlock(void) {
-	rz_th_lock_leave(subprocs_mutex);
+	pthread_mutex_unlock(&subprocs_mutex);
 }
 
+#if HAVE_SIGACTION
+static struct sigaction sigchld_previous;
+#else
+static void (*sigchld_previous)(int);
+#endif
+
 static void handle_sigchld(int sig) {
+	int saved_errno = errno;
 	ut8 b = 1;
 	rz_xwrite(sigchld_pipe[1], &b, 1);
+	errno = saved_errno;
+}
+
+static bool hook_sigchld(void) {
+#if HAVE_SIGACTION
+	struct sigaction action = { 0 };
+	action.sa_handler = handle_sigchld;
+	sigemptyset(&action.sa_mask);
+	return !sigaction(SIGCHLD, &action, &sigchld_previous);
+#else
+	sigchld_previous = signal(SIGCHLD, handle_sigchld);
+	return sigchld_previous != SIG_ERR;
+#endif
+}
+
+static void unhook_sigchld(void) {
+#if HAVE_SIGACTION
+	sigaction(SIGCHLD, &sigchld_previous, NULL);
+#else
+	signal(SIGCHLD, sigchld_previous);
+#endif
+}
+
+/**
+ * Collect the subprocesses which have ended. Other children of this process are left alone, because
+ * the code which started them waits for them itself.
+ */
+static void reap_subprocs(void) {
+	subprocess_lock();
+	for (size_t i = rz_pvector_len(&subprocs); i-- > 0;) {
+		RzSubprocess *proc = rz_pvector_at(&subprocs, i);
+		if (proc->reaped) {
+			continue;
+		}
+		int wstat;
+		pid_t pid = waitpid(proc->pid, &wstat, WNOHANG);
+		if (!pid) {
+			continue;
+		}
+		// It fails if somebody else has reaped the process. The return value is unknown then.
+		if (pid > 0) {
+			if (WIFEXITED(wstat)) {
+				proc->ret = WEXITSTATUS(wstat);
+			} else if (WIFSIGNALED(wstat)) {
+				proc->ret = -(WTERMSIG(wstat));
+			} else {
+				proc->ret = -128;
+			}
+		}
+		proc->reaped = true;
+		if (proc->detached) {
+			rz_pvector_remove_at(&subprocs, i);
+			free(proc);
+		} else {
+			rz_th_sem_post(proc->ret_sem);
+		}
+	}
+	subprocess_unlock();
 }
 
 static void *sigchld_th(void *th) {
@@ -790,78 +881,128 @@ static void *sigchld_th(void *th) {
 		if (!b) {
 			break;
 		}
-		while (true) {
-			int wstat;
-			pid_t pid = waitpid(-1, &wstat, WNOHANG);
-			if (pid <= 0)
-				break;
-
-			subprocess_lock();
-			void **it;
-			RzSubprocess *proc = NULL;
-			rz_pvector_foreach (&subprocs, it) {
-				RzSubprocess *p = *it;
-				if (p->pid == pid) {
-					proc = p;
-					break;
-				}
-			}
-			if (!proc) {
-				subprocess_unlock();
-				continue;
-			}
-
-			if (WIFEXITED(wstat)) {
-				proc->ret = WEXITSTATUS(wstat);
-			} else if (WIFSIGNALED(wstat)) {
-				proc->ret = -(WTERMSIG(wstat));
-			} else {
-				proc->ret = -128;
-			}
-			rz_th_sem_post(proc->ret_sem);
-			subprocess_unlock();
-		}
+		reap_subprocs();
 	}
 	return NULL;
 }
 
-RZ_API bool rz_subprocess_init(void) {
-	rz_pvector_init(&subprocs, NULL);
-	subprocs_mutex = rz_th_lock_new(true);
-	if (!subprocs_mutex) {
-		return false;
+/**
+ * Open files in place of closed standard ones, so that the files which are opened next do not become
+ * stdin, stdout or stderr of this process and are not overwritten by dup2() in the child.
+ *
+ * \return Number of files in \p fds, which have to be closed again
+ */
+static int occupy_stdio(int fds[3]) {
+	int n = 0;
+	for (int i = STDIN_FILENO; i <= STDERR_FILENO; i++) {
+		if (fcntl(i, F_GETFD) != -1) {
+			continue;
+		}
+		int fd = open("/dev/null", O_RDWR);
+		if (fd != -1) {
+			fds[n++] = fd;
+		}
 	}
-	if (rz_sys_pipe(sigchld_pipe, true) == -1) {
+	return n;
+}
+
+static void release_stdio(int fds[3], int n) {
+	int saved_errno = errno;
+	for (int i = 0; i < n; i++) {
+		close(fds[i]);
+	}
+	errno = saved_errno;
+}
+
+/**
+ * A child created by fork() inherits \p refcount, but not the thread.
+ */
+static bool is_initialized(void) {
+	return refcount && init_pid == getpid();
+}
+
+/**
+ * \brief Set up the handling of subprocesses
+ *
+ * SIGCHLD is handled until the matching rz_subprocess_fini(). Calls can be nested.
+ *
+ * \return false on failure. rz_subprocess_fini() must not be called in this case.
+ */
+RZ_API bool rz_subprocess_init(void) {
+	pthread_mutex_lock(&init_mutex);
+	if (is_initialized()) {
+		refcount++;
+		pthread_mutex_unlock(&init_mutex);
+		return true;
+	}
+	if (refcount) {
+		refcount = 0;
+		unhook_sigchld();
+		rz_sys_pipe_close(sigchld_pipe[0]);
+		rz_sys_pipe_close(sigchld_pipe[1]);
+	}
+	int stdio[3];
+	int n_stdio = occupy_stdio(stdio);
+	int res = rz_sys_pipe(sigchld_pipe, true);
+	release_stdio(stdio, n_stdio);
+	if (res == -1) {
 		perror("pipe");
-		rz_th_lock_free(subprocs_mutex);
-		return false;
+		goto leave;
+	}
+	if (!hook_sigchld()) {
+		perror("sigaction");
+		goto close_pipe;
 	}
 	sigchld_thread = rz_th_new(sigchld_th, NULL);
 	if (!sigchld_thread) {
-		rz_sys_pipe_close(sigchld_pipe[0]);
-		rz_sys_pipe_close(sigchld_pipe[1]);
-		rz_th_lock_free(subprocs_mutex);
-		return false;
+		unhook_sigchld();
+		goto close_pipe;
 	}
-	if (rz_sys_signal(SIGCHLD, handle_sigchld) < 0) {
-		rz_sys_pipe_close(sigchld_pipe[0]);
-		rz_sys_pipe_close(sigchld_pipe[1]);
-		rz_th_lock_free(subprocs_mutex);
-		return false;
-	}
+	refcount = 1;
+	init_pid = getpid();
+	pthread_mutex_unlock(&init_mutex);
+	reap_subprocs();
 	return true;
+
+close_pipe:
+	rz_sys_pipe_close(sigchld_pipe[0]);
+	rz_sys_pipe_close(sigchld_pipe[1]);
+leave:
+	pthread_mutex_unlock(&init_mutex);
+	return false;
 }
 
+/**
+ * \brief Undo one call of rz_subprocess_init()
+ *
+ * The last one restores the disposition of SIGCHLD.
+ */
 RZ_API void rz_subprocess_fini(void) {
-	rz_sys_signal(SIGCHLD, SIG_IGN);
+	pthread_mutex_lock(&init_mutex);
+	if (!is_initialized()) {
+		// Somebody called this function excessively
+		pthread_mutex_unlock(&init_mutex);
+		rz_warn_if_reached();
+		return;
+	}
+	if (--refcount) {
+		pthread_mutex_unlock(&init_mutex);
+		return;
+	}
+	unhook_sigchld();
 	ut8 b = 0;
 	rz_xwrite(sigchld_pipe[1], &b, 1);
 	rz_sys_pipe_close(sigchld_pipe[1]);
 	rz_th_wait(sigchld_thread);
 	rz_sys_pipe_close(sigchld_pipe[0]);
 	rz_th_free(sigchld_thread);
-	rz_pvector_clear(&subprocs);
-	rz_th_lock_free(subprocs_mutex);
+	reap_subprocs();
+	subprocess_lock();
+	if (rz_pvector_empty(&subprocs)) {
+		rz_pvector_clear(&subprocs);
+	}
+	subprocess_unlock();
+	pthread_mutex_unlock(&init_mutex);
 }
 
 static char **create_child_env(const char *envvars[], const char *envvals[], size_t env_size) {
@@ -917,6 +1058,16 @@ static char **create_child_env(const char *envvars[], const char *envvals[], siz
 		}
 	}
 	free(positions);
+	for (size_t i = 0; i < size; i++) {
+		if (!new_env[i]) {
+			// A missing entry would end the environment
+			for (size_t j = 0; j < size; j++) {
+				free(new_env[j]);
+			}
+			free(new_env);
+			return NULL;
+		}
+	}
 	return new_env;
 }
 
@@ -951,12 +1102,19 @@ static bool init_pipes(RzSubprocess *proc, const RzSubprocessOpt *opt, int stdin
 	if (pty) {
 		proc->master_fd = pty->master_fd;
 		proc->slave_fd = pty->slave_fd;
+		// The child uses duplicates, and other subprocesses must not keep the PTY open
+		fcntl(pty->master_fd, F_SETFD, FD_CLOEXEC);
+		fcntl(pty->slave_fd, F_SETFD, FD_CLOEXEC);
 	}
 
 	switch (opt->stdin_pipe) {
 	case RZ_SUBPROCESS_PIPE_CREATE:
 		if (rz_sys_pipe(stdin_pipe, true) == -1) {
 			perror("pipe");
+			goto abort;
+		}
+		if (fcntl(stdin_pipe[1], F_SETFL, O_NONBLOCK) < 0) {
+			perror("fcntl");
 			goto abort;
 		}
 		proc->stdin_fd = stdin_pipe[1];
@@ -1010,9 +1168,9 @@ static bool init_pipes(RzSubprocess *proc, const RzSubprocessOpt *opt, int stdin
 		proc->stderr_fd = stderr_pipe[0];
 		break;
 	case RZ_SUBPROCESS_PIPE_PTY:
-		stdout_pipe[0] = pty->master_fd;
-		stdout_pipe[1] = pty->slave_fd;
-		proc->stdout_fd = stdout_pipe[0];
+		stderr_pipe[0] = pty->master_fd;
+		stderr_pipe[1] = pty->slave_fd;
+		proc->stderr_fd = stderr_pipe[0];
 		break;
 	case RZ_SUBPROCESS_PIPE_STDOUT:
 		stderr_pipe[0] = stdout_pipe[0];
@@ -1026,11 +1184,29 @@ static bool init_pipes(RzSubprocess *proc, const RzSubprocessOpt *opt, int stdin
 	return true;
 
 abort:
-	rz_subprocess_pty_free(pty);
+	// The files are closed by the caller, but a provided PTY still belongs to the user
 	if (new_pty) {
+		rz_subprocess_pty_free(*new_pty);
 		*new_pty = NULL;
 	}
 	return false;
+}
+
+/**
+ * Change the terminal attributes so that writes are not read back, and data is not translated
+ */
+static void make_raw(int fd) {
+#if HAVE_FORKPTY && HAVE_OPENPTY && HAVE_LOGIN_TTY
+	struct termios term_params;
+	if (tcgetattr(fd, &term_params) != 0) {
+		perror("tcgetattr");
+		return;
+	}
+	cfmakeraw(&term_params);
+	if (tcsetattr(fd, TCSANOW, &term_params) != 0) {
+		perror("tcsetattr");
+	}
+#endif
 }
 
 /**
@@ -1046,6 +1222,9 @@ RZ_API RZ_OWN RzSubprocess *rz_subprocess_start_opt(RZ_NONNULL const RzSubproces
 	char **child_env = NULL;
 	char **argv = calloc(opt->args_size + 2, sizeof(char *));
 	RzPty *new_pty = NULL;
+	int stdin_pipe[2] = { -1, -1 };
+	int stdout_pipe[2] = { -1, -1 };
+	int stderr_pipe[2] = { -1, -1 };
 	if (!argv) {
 		return NULL;
 	}
@@ -1060,11 +1239,6 @@ RZ_API RZ_OWN RzSubprocess *rz_subprocess_start_opt(RZ_NONNULL const RzSubproces
 		goto error;
 	}
 	proc->ret = -1;
-	proc->ret_sem = rz_th_sem_new(0);
-	if (!proc->ret_sem) {
-		perror("rz_th_sem_new");
-		goto error;
-	}
 	proc->stdin_fd = -1;
 	proc->stdout_fd = -1;
 	proc->stderr_fd = -1;
@@ -1072,18 +1246,33 @@ RZ_API RZ_OWN RzSubprocess *rz_subprocess_start_opt(RZ_NONNULL const RzSubproces
 	proc->slave_fd = -1;
 	rz_strbuf_init(&proc->out);
 	rz_strbuf_init(&proc->err);
-
-	int stdin_pipe[2] = { -1, -1 };
-	int stdout_pipe[2] = { -1, -1 };
-	int stderr_pipe[2] = { -1, -1 };
-
-	if (!init_pipes(proc, opt, stdin_pipe, stdout_pipe, stderr_pipe, &new_pty)) {
+	rz_strbuf_init(&proc->early_out.data);
+	rz_strbuf_init(&proc->early_err.data);
+	proc->ret_sem = rz_th_sem_new(0);
+	if (!proc->ret_sem) {
+		perror("rz_th_sem_new");
 		goto error;
+	}
+
+	int stdio[3];
+	int n_stdio = occupy_stdio(stdio);
+	bool has_pipes = init_pipes(proc, opt, stdin_pipe, stdout_pipe, stderr_pipe, &new_pty);
+	release_stdio(stdio, n_stdio);
+	if (!has_pipes) {
+		goto error;
+	}
+
+	// The child could already write something before the parent runs again after the fork
+	if (opt->make_raw && proc->slave_fd != -1) {
+		make_raw(proc->slave_fd);
 	}
 
 	// Let's create the environment for the child in the parent, with malloc,
 	// because we can't use functions that lock after fork
 	child_env = create_child_env(opt->envvars, opt->envvals, opt->env_size);
+	if (!child_env || !rz_pvector_reserve(&subprocs, rz_pvector_len(&subprocs) + 1)) {
+		goto error;
+	}
 	proc->pid = rz_sys_fork();
 
 	if (proc->pid == -1) {
@@ -1136,25 +1325,6 @@ RZ_API RZ_OWN RzSubprocess *rz_subprocess_start_opt(RZ_NONNULL const RzSubproces
 	destroy_child_env(child_env);
 	free(argv);
 
-	if (!opt->make_raw || proc->slave_fd == -1) {
-		goto no_term_change;
-	}
-
-#if HAVE_FORKPTY && HAVE_OPENPTY && HAVE_LOGIN_TTY
-	struct termios term_params;
-	/* Needed to avoid reading back the writes again from the TTY */
-	if (tcgetattr(proc->slave_fd, &term_params) != 0) {
-		perror("tcgetattr");
-		goto no_term_change;
-	}
-	cfmakeraw(&term_params);
-	/* This avoids ECHO, so we don't read back whatever we wrote */
-	if (tcsetattr(proc->slave_fd, TCSANOW, &term_params) != 0) {
-		perror("tcsetattr");
-	}
-#endif
-
-no_term_change:
 	if (proc->slave_fd != -1 && close(proc->slave_fd) == -1) {
 		perror("close");
 	}
@@ -1226,15 +1396,105 @@ static size_t read_to_strbuf(RzStrBuf *sb, int fd, bool *fd_eof, size_t n_bytes,
 		to_read = n_bytes;
 	}
 	ssize_t sz = read(fd, buf, to_read);
+	size_t received = 0;
 	if (sz == 0 || (is_pty && sz == -1 && errno == EIO)) {
 		/* In case of PTY, EIO (input/output error) denotes EOF, hence the manual checking */
 		*fd_eof = true;
 	} else if (sz < 0) {
 		perror("read");
 	} else {
-		rz_strbuf_append_n(sb, buf, (int)sz);
+		rz_strbuf_append_n(sb, buf, sz);
+		received = sz;
 	}
-	return sz;
+	return received;
+}
+
+/**
+ * Move up to \p n_bytes bytes of early output to \p sb, or all of it if \p n_bytes is 0
+ *
+ * \return Number of bytes that were moved
+ */
+static size_t take_early_output(RzStrBuf *sb, EarlyOutput *early, size_t n_bytes) {
+	size_t size = 0;
+	const ut8 *data = rz_strbuf_getbin(&early->data, &size);
+	size -= early->taken;
+	if (n_bytes && size > n_bytes) {
+		size = n_bytes;
+	}
+	if (!size) {
+		return 0;
+	}
+	rz_strbuf_append_n(sb, (const char *)data + early->taken, size);
+	early->taken += size;
+	if (early->taken == rz_strbuf_length(&early->data)) {
+		rz_strbuf_fini(&early->data);
+		early->taken = 0;
+	}
+	return size;
+}
+
+/// Index of the only file which wait_ready() checks for writing
+#define WAIT_STDIN 2
+#define WAIT_COUNT 3
+
+/**
+ * Wait until stdout or stderr can be read, or stdin can be written, without blocking. A file is
+ * also ready if the other side was closed.
+ *
+ * \param fds stdout, stderr and stdin, or -1 to ignore one of them
+ * \param ready Set to true for each file that is ready
+ * \param timeout_us Number of microseconds to wait at most, or UT64_MAX. It may return earlier.
+ * \return Number of ready files, 0 after a timeout, or -1 and errno
+ */
+static int wait_ready(const int fds[WAIT_COUNT], bool ready[WAIT_COUNT], ut64 timeout_us) {
+	int r;
+#if __APPLE__
+	// poll() does not support terminals there
+	fd_set rfds, wfds;
+	FD_ZERO(&rfds);
+	FD_ZERO(&wfds);
+	int nfds = 0;
+	for (size_t i = 0; i < WAIT_COUNT; i++) {
+		if (fds[i] >= FD_SETSIZE) {
+			errno = EINVAL;
+			return -1;
+		}
+		if (fds[i] != -1) {
+			FD_SET(fds[i], i == WAIT_STDIN ? &wfds : &rfds);
+			nfds = RZ_MAX(nfds, fds[i] + 1);
+		}
+	}
+	struct timeval timeout = {
+		.tv_sec = RZ_MIN(timeout_us / RZ_USEC_PER_SEC, ST32_MAX),
+		.tv_usec = timeout_us % RZ_USEC_PER_SEC,
+	};
+	r = select(nfds, &rfds, &wfds, NULL, timeout_us != UT64_MAX ? &timeout : NULL);
+	for (size_t i = 0; i < WAIT_COUNT; i++) {
+		ready[i] = r > 0 && fds[i] != -1 && FD_ISSET(fds[i], i == WAIT_STDIN ? &wfds : &rfds);
+	}
+#else
+	// select() can only handle small file descriptors
+	struct pollfd files[WAIT_COUNT];
+	for (size_t i = 0; i < WAIT_COUNT; i++) {
+		files[i].fd = fds[i];
+		files[i].events = i == WAIT_STDIN ? POLLOUT : POLLIN;
+		files[i].revents = 0;
+	}
+	int timeout_ms = -1;
+	if (timeout_us != UT64_MAX) {
+		// Rounded up, in order not to poll without waiting at the end
+		timeout_ms = (int)RZ_MIN(timeout_us / RZ_USEC_PER_MSEC + 1, ST32_MAX);
+	}
+	r = poll(files, WAIT_COUNT, timeout_ms);
+	for (size_t i = 0; i < WAIT_COUNT; i++) {
+		if (r > 0 && files[i].revents & POLLNVAL) {
+			errno = EBADF;
+			return -1;
+		}
+		ready[i] = r > 0 && files[i].revents;
+	}
+#endif
+	return r;
 }
 
 /**
@@ -1252,8 +1512,9 @@ static size_t read_to_strbuf(RzStrBuf *sb, int fd, bool *fd_eof, size_t n_bytes,
  */
 static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_ms, int pipe_fd, size_t n_bytes) {
 	ut64 timeout_abs = UT64_MAX;
-	if (timeout_ms != UT64_MAX) {
-		timeout_abs = rz_time_now_mono() + timeout_ms * RZ_USEC_PER_MSEC;
+	const ut64 start = rz_time_now_mono();
+	if (timeout_ms < (UT64_MAX - start) / RZ_USEC_PER_MSEC) {
+		timeout_abs = start + timeout_ms * RZ_USEC_PER_MSEC;
 	}
 
 	int r = 0;
@@ -1264,75 +1525,67 @@ static RzSubprocessWaitReason subprocess_wait(RzSubprocess *proc, ut64 timeout_m
 	bool child_dead = false;
 	bool timedout = true;
 	bool bytes_enabled = n_bytes != 0;
+	proc->timed_out = false;
+	if (stdout_enabled) {
+		size_t taken = take_early_output(&proc->out, &proc->early_out, n_bytes);
+		timedout = timedout && !taken;
+		n_bytes = n_bytes ? n_bytes - taken : 0;
+	}
+	if (stderr_enabled && (!bytes_enabled || n_bytes)) {
+		size_t taken = take_early_output(&proc->err, &proc->early_err, n_bytes);
+		timedout = timedout && !taken;
+		n_bytes = n_bytes ? n_bytes - taken : 0;
+	}
 
 	/* Check if stdout and stderr are connected to a PTY */
 	bool stdout_pty = proc->stdout_fd != -1 && proc->stdout_fd == proc->master_fd;
 	bool stderr_pty = proc->stderr_fd != -1 && proc->stderr_fd == proc->master_fd;
 
 	while ((!bytes_enabled || n_bytes) && ((stdout_enabled && !stdout_eof) || (stderr_enabled && !stderr_eof))) {
-		fd_set rfds;
-		FD_ZERO(&rfds);
-		int nfds = 0;
-		if (stdout_enabled && !stdout_eof) {
-			FD_SET(proc->stdout_fd, &rfds);
-			if (proc->stdout_fd > nfds) {
-				nfds = proc->stdout_fd;
-			}
-		}
-		if (stderr_enabled && !stderr_eof) {
-			FD_SET(proc->stderr_fd, &rfds);
-			if (proc->stderr_fd > nfds) {
-				nfds = proc->stderr_fd;
-			}
-		}
-		nfds++;
-
-		struct timeval timeout_s;
-		struct timeval *timeout = NULL;
-		if (timeout_ms != UT64_MAX) {
+		ut64 remaining = UT64_MAX;
+		if (timeout_abs != UT64_MAX) {
 			ut64 now = rz_time_now_mono();
 			if (now >= timeout_abs) {
+				timedout = true;
+				proc->timed_out = true;
 				break;
 			}
-			ut64 usec_diff = timeout_abs - rz_time_now_mono();
-			timeout_s.tv_sec = usec_diff / RZ_USEC_PER_SEC;
-			timeout_s.tv_usec = usec_diff % RZ_USEC_PER_SEC;
-			timeout = &timeout_s;
+			remaining = timeout_abs - now;
 		}
-		r = select(nfds, &rfds, NULL, NULL, timeout);
+		const int fds[WAIT_COUNT] = {
+			stdout_enabled && !stdout_eof ? proc->stdout_fd : -1,
+			stderr_enabled && !stderr_eof ? proc->stderr_fd : -1,
+			-1,
+		};
+		bool ready[WAIT_COUNT];
+		r = wait_ready(fds, ready, remaining);
 		if (r < 0) {
 			if (errno == EINTR) {
 				continue;
 			}
+			perror("poll");
 			break;
 		}
+		if (!r) {
+			continue;
+		}
 
-		timedout = true;
-		if (stdout_enabled && FD_ISSET(proc->stdout_fd, &rfds)) {
-			timedout = false;
-			size_t r = read_to_strbuf(&proc->out, proc->stdout_fd, &stdout_eof, n_bytes, stdout_pty);
-			if (r > 0 && n_bytes) {
-				n_bytes -= r;
+		timedout = false;
+		if (ready[0]) {
+			size_t received = read_to_strbuf(&proc->out, proc->stdout_fd, &stdout_eof, n_bytes, stdout_pty);
+			if (n_bytes) {
+				n_bytes -= received;
 			}
 		}
-		if (stderr_enabled && FD_ISSET(proc->stderr_fd, &rfds)) {
-			timedout = false;
-			size_t r = read_to_strbuf(&proc->err, proc->stderr_fd, &stderr_eof, n_bytes, stderr_pty);
-			if (r > 0 && n_bytes) {
-				n_bytes -= r;
+		if (ready[1]) {
+			size_t received = read_to_strbuf(&proc->err, proc->stderr_fd, &stderr_eof, n_bytes, stderr_pty);
+			if (n_bytes) {
+				n_bytes -= received;
 			}
 		}
 		if (stdout_eof && stderr_eof) {
-			timedout = false;
 			child_dead = true;
 		}
-		if (timedout) {
-			rz_th_sem_post(proc->ret_sem);
-			break;
-		}
-	}
-	if (r < 0) {
-		perror("select");
 	}
 	if (child_dead) {
 		return RZ_SUBPROCESS_DEAD;
@@ -1367,20 +1620,73 @@ RZ_API RzSubprocessWaitReason rz_subprocess_wait(RzSubprocess *proc, ut64 timeou
 }
 
 /**
+ * Write everything, and keep the output that the subprocess creates in the meantime. Otherwise it
+ * could stop reading its stdin, because nobody reads its output.
+ */
+static ssize_t write_stdin(RzSubprocess *proc, const ut8 *buf, size_t buf_size) {
+	bool stdout_eof = proc->stdout_fd == -1;
+	bool stderr_eof = proc->stderr_fd == -1 || proc->stderr_fd == proc->stdout_fd;
+	size_t written = 0;
+	do {
+		ssize_t w = write(proc->stdin_fd, buf + written, buf_size - written);
+		if (w >= 0) {
+			written += w;
+			continue;
+		}
+		if (errno == EAGAIN) {
+			const int fds[WAIT_COUNT] = {
+				stdout_eof ? -1 : proc->stdout_fd,
+				stderr_eof ? -1 : proc->stderr_fd,
+				proc->stdin_fd,
+			};
+			bool ready[WAIT_COUNT];
+			if (wait_ready(fds, ready, UT64_MAX) >= 0) {
+				if (ready[0]) {
+					read_to_strbuf(&proc->early_out.data, proc->stdout_fd, &stdout_eof, 0, proc->stdout_fd == proc->master_fd);
+				}
+				if (ready[1]) {
+					read_to_strbuf(&proc->early_err.data, proc->stderr_fd, &stderr_eof, 0, proc->stderr_fd == proc->master_fd);
+				}
+				continue;
+			}
+		}
+		if (errno != EINTR) {
+			return written ? (ssize_t)written : -1;
+		}
+	} while (written < buf_size);
+	return written;
+}
+
+/**
  * Sends some data to the stdin of the subprocess and returns the number of bytes sent.
+ *
+ * It waits until the subprocess has read enough to send everything. The result is only smaller than
+ * \p buf_size if the subprocess closes its stdin, and -1 if nothing could be sent.
  *
  * \param proc Subprocess to communicate with
  * \param buf Data that needs to be send to the subprocess stdin
  * \param buf_size Number of bytes to send
  */
 RZ_API ssize_t rz_subprocess_stdin_write(RzSubprocess *proc, const ut8 *buf, size_t buf_size) {
-	ssize_t written = -1;
 	if (proc->stdin_fd == -1) {
-		return written;
+		return -1;
 	}
-	rz_sys_signal(SIGPIPE, SIG_IGN);
-	written = write(proc->stdin_fd, buf, buf_size);
-	rz_sys_signal(SIGPIPE, SIG_DFL);
+	// SIGPIPE is only suppressed in this thread, because its disposition belongs to the application
+	sigset_t sigpipe, previous, pending;
+	sigemptyset(&sigpipe);
+	sigaddset(&sigpipe, SIGPIPE);
+	sigpending(&pending);
+	bool was_pending = sigismember(&pending, SIGPIPE) == 1;
+	rz_signal_sigmask(SIG_BLOCK, &sigpipe, &previous);
+	ssize_t written = write_stdin(proc, buf, buf_size);
+	int saved_errno = errno;
+	sigpending(&pending);
+	if (!was_pending && sigismember(&pending, SIGPIPE) == 1) {
+		int sig;
+		sigwait(&sigpipe, &sig);
+	}
+	rz_signal_sigmask(SIG_SETMASK, &previous, NULL);
+	errno = saved_errno;
 	return written;
 }
 
@@ -1404,6 +1710,7 @@ RZ_API RzStrBuf *rz_subprocess_stdout_read(RzSubprocess *proc, size_t n, ut64 ti
 /**
  * Read one line from the stdout of the subprocess and returns a \p RzStrBuf
  * containing it. Callers must not free the returned pointer.
+ * The line is incomplete after a timeout or at the end of the output.
  *
  * \param proc Subprocess to communicate with
  * \param timeout_ms Wait for at most this amount of millisecond to read subprocess' stdout
@@ -1412,19 +1719,25 @@ RZ_API RZ_BORROW RzStrBuf *rz_subprocess_stdout_readline(RzSubprocess *proc, ut6
 	rz_strbuf_fini(&proc->out);
 	rz_strbuf_init(&proc->out);
 	if (proc->stdout_fd != -1) {
-		char c = '\0';
-		RzSubprocessWaitReason reason;
+		size_t length;
 		// FIXME: the timeout should also be checked globally here
 		do {
-			reason = subprocess_wait(proc, timeout_ms, RZ_SUBPROCESS_STDOUT, 1);
-			c = rz_strbuf_get(&proc->out)[rz_strbuf_length(&proc->out) - 1];
-		} while (c != '\n' && reason == RZ_SUBPROCESS_BYTESREAD);
+			length = rz_strbuf_length(&proc->out);
+			subprocess_wait(proc, timeout_ms, RZ_SUBPROCESS_STDOUT, 1);
+		} while (rz_strbuf_length(&proc->out) > length && rz_strbuf_get(&proc->out)[length] != '\n');
 	}
 	return &proc->out;
 }
 
+/**
+ * \brief Kill the subprocess, unless it has already ended
+ */
 RZ_API void rz_subprocess_kill(RzSubprocess *proc) {
-	kill(proc->pid, SIGKILL);
+	subprocess_lock();
+	if (!proc->reaped) {
+		kill(proc->pid, SIGKILL);
+	}
+	subprocess_unlock();
 }
 
 RZ_API RzSubprocessOutput *rz_subprocess_drain(RzSubprocess *proc) {
@@ -1438,16 +1751,19 @@ RZ_API RzSubprocessOutput *rz_subprocess_drain(RzSubprocess *proc) {
 	return out;
 }
 
+/**
+ * \brief Close the pipes and free \p proc
+ *
+ * The process itself is not stopped if it is still running.
+ */
 RZ_API void rz_subprocess_free(RzSubprocess *proc) {
 	if (!proc) {
 		return;
 	}
-	subprocess_lock();
-	rz_pvector_remove_data(&subprocs, proc);
-	subprocess_unlock();
-	rz_th_sem_free(proc->ret_sem);
 	rz_strbuf_fini(&proc->out);
 	rz_strbuf_fini(&proc->err);
+	rz_strbuf_fini(&proc->early_out.data);
+	rz_strbuf_fini(&proc->early_err.data);
 
 	if (proc->master_fd != -1) {
 		rz_sys_pipe_close(proc->master_fd);
@@ -1461,7 +1777,16 @@ RZ_API void rz_subprocess_free(RzSubprocess *proc) {
 	if (proc->stderr_fd != -1 && proc->stderr_fd != proc->stdout_fd && proc->stderr_fd != proc->master_fd) {
 		rz_sys_pipe_close(proc->stderr_fd);
 	}
-	free(proc);
+
+	subprocess_lock();
+	rz_th_sem_free(proc->ret_sem);
+	if (proc->reaped) {
+		rz_pvector_remove_data(&subprocs, proc);
+		free(proc);
+	} else {
+		proc->detached = true;
+	}
+	subprocess_unlock();
 }
 
 /**
@@ -1478,7 +1803,13 @@ RZ_API void rz_subprocess_free(RzSubprocess *proc) {
  */
 RZ_API RZ_OWN RzPty *rz_subprocess_openpty(RZ_BORROW RZ_NULLABLE char *slave_name, RZ_NULLABLE void /* const struct termios */ *term_params, RZ_NULLABLE void /* const struct winsize */ *win_params) {
 	RzPty *pty = RZ_NEW0(RzPty);
-	int ret = rz_sys_openpty(&pty->master_fd, &pty->slave_fd, slave_name, NULL, NULL);
+	if (!pty) {
+		return NULL;
+	}
+	int stdio[3];
+	int n_stdio = occupy_stdio(stdio);
+	int ret = rz_sys_openpty(&pty->master_fd, &pty->slave_fd, slave_name, term_params, win_params);
+	release_stdio(stdio, n_stdio);
 
 	if (ret == -1) {
 		perror("openpty");
@@ -1542,7 +1873,22 @@ RZ_API void rz_subprocess_pty_free(RZ_OWN RzPty *pty) {
 
 #endif
 
+/**
+ * \brief Get the exit code of the subprocess, or the negated number of the signal which ended it
+ *
+ * This waits until the process ends, unless the last operation on it has timed out.
+ *
+ * \return -1 if the process is still running or its exit code is not known
+ */
 RZ_API int rz_subprocess_ret(RzSubprocess *proc) {
+#if !__WINDOWS__
+	if (proc->timed_out) {
+		subprocess_lock();
+		int current = proc->ret;
+		subprocess_unlock();
+		return current;
+	}
+#endif
 	rz_th_sem_wait(proc->ret_sem);
 	int ret = proc->ret;
 	rz_th_sem_post(proc->ret_sem);

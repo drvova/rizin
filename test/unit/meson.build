@@ -41,6 +41,7 @@ if get_option('enable_tests')
     'bitvector',
     'bits',
     'lang_byte_array',
+    'lib',
     'marks',
     'buf',
     'cmd',
@@ -116,9 +117,11 @@ if get_option('enable_tests')
     'name',
     'ovf',
     'parse',
+    'path',
     'pdb',
     'pf',
     'pj',
+    'print',
     'punycode',
     'rbtree',
     'reg',
@@ -129,6 +132,7 @@ if get_option('enable_tests')
     'rz_test',
     'sdb_array',
     'sdb_diff',
+    'sdb_query',
     'sdb_sdb',
     'sdb_util',
     'search',
@@ -140,6 +144,7 @@ if get_option('enable_tests')
     'serialize_seek',
     'serialize_spaces',
     'serialize_types',
+    'signal',
     'skiplist',
     'skyline',
     'socket',
@@ -155,10 +160,13 @@ if get_option('enable_tests')
     'structured_data',
     'str_search',
     'subprocess',
+    'sys',
     'syscall',
+    'syscmd',
     'table',
     'task',
     'threads',
+    'time',
     'tms320_dwarf_regs',
     'tokens',
     'tree',
@@ -181,6 +189,14 @@ if get_option('enable_tests')
   if test_env_common_path != []
     unit_test_env.prepend('PATH', test_env_common_path)
   endif
+
+  # Loaded by test_lib from its own directory.
+  lib_plugin = shared_module('test_lib_plugin', 'test_lib_plugin.c',
+    name_prefix: '',
+    dependencies: [rz_util_dep],
+    install: false,
+    implicit_include_directories: false,
+  )
 
   foreach test : tests
     exe = executable('test_@0@'.format(test), 'test_@0@.c'.format(test),
@@ -215,6 +231,6 @@ if get_option('enable_tests')
       install_rpath: rpath_exe,
       implicit_include_directories: false,
     )
-    test(test, exe, workdir: join_paths(meson.current_source_dir(), '..'), env: unit_test_env, depends: [auxiliaries, types_files], suite: 'unit')
+    test(test, exe, workdir: join_paths(meson.current_source_dir(), '..'), env: unit_test_env, depends: [auxiliaries, lib_plugin, types_files], suite: 'unit')
   endforeach
 endif

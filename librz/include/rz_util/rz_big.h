@@ -39,7 +39,7 @@ RZ_API void rz_big_fini(RzNumBig *b);
 /* Assignment operations */
 RZ_API void rz_big_from_int(RzNumBig *b, st64 v);
 RZ_API st64 rz_big_to_int(RzNumBig *b);
-RZ_API void rz_big_from_hexstr(RzNumBig *b, const char *str);
+RZ_API void rz_big_from_hexstr(RZ_NONNULL RzNumBig *b, RZ_NONNULL const char *str);
 RZ_API RZ_OWN char *rz_big_to_hexstr(RZ_NONNULL RzNumBig *b);
 RZ_API RZ_OWN char *rz_big_to_decstr(RZ_NONNULL RzNumBig *b);
 RZ_API void rz_big_assign(RzNumBig *dst, RzNumBig *src);
@@ -50,7 +50,7 @@ RZ_API void rz_big_sub(RzNumBig *c, RzNumBig *a, RzNumBig *b); /* c = a - b */
 RZ_API void rz_big_mul(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a, RZ_NONNULL RzNumBig *b); /* c = a * b */
 RZ_API void rz_big_div(RzNumBig *c, RzNumBig *a, RzNumBig *b); /* c = a / b */
 RZ_API void rz_big_mod(RzNumBig *c, RzNumBig *a, RzNumBig *b); /* c = a % b */
-RZ_API void rz_big_divmod(RzNumBig *c, RzNumBig *d, RzNumBig *a, RzNumBig *b); /* c = a/b, d = a%b */
+RZ_API void rz_big_divmod(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *d, RZ_NONNULL RzNumBig *a, RZ_NONNULL RzNumBig *b); /* c = a/b, d = a%b */
 
 /* Bitwise operations(for >= 0) */
 RZ_API void rz_big_and(RzNumBig *c, RzNumBig *a, RzNumBig *b); /* c = a & b */
@@ -64,9 +64,9 @@ RZ_API int rz_big_cmp(RzNumBig *a, RzNumBig *b); /* Return 1 if a>b, -1 if a<b, 
 RZ_API int rz_big_is_zero(RzNumBig *a); /* For comparison with zero */
 RZ_API void rz_big_inc(RzNumBig *a); /* Increment: add one to n */
 RZ_API void rz_big_dec(RzNumBig *a); /* Decrement: subtract one from n */
-RZ_API void rz_big_powm(RzNumBig *c, RzNumBig *a, RzNumBig *b, RzNumBig *m); /* Calculate a^b -- e.g. 2^10 => 1024 */
+RZ_API void rz_big_powm(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a, RZ_NONNULL RzNumBig *b, RZ_NONNULL RzNumBig *m); /* c = a^b % m */
 RZ_API void rz_big_pow(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a, RZ_NONNULL RzNumBig *b);
-RZ_API void rz_big_isqrt(RzNumBig *c, RzNumBig *a); /* Integer square root -- e.g. isqrt(5) => 2*/
+RZ_API void rz_big_isqrt(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a); /* Integer square root -- e.g. isqrt(5) => 2*/
 
 /* Arbitrary-precision base-10 decimal. */
 

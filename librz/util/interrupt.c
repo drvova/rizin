@@ -12,6 +12,7 @@
 typedef struct rz_interrupt_frame_t {
 	RzInterruptEvent cb;
 	void *user;
+	bool hooked; ///< Signals were hooked with this frame. hook_signals may have changed since then.
 } RzInterruptFrame;
 
 #if __WINDOWS__
@@ -106,6 +107,21 @@ static void break_stack_free(void *ptr) {
 }
 
 /**
+ * \brief Unhook signals if they were hooked together with the first frame.
+ */
+static void break_stack_unhook(RzInterrupt *intr) {
+#if __UNIX__ || __WINDOWS__
+	if (!intr->break_stack || rz_stack_is_empty(intr->break_stack)) {
+		return;
+	}
+	RzInterruptFrame *first = intr->break_stack->elems[0];
+	if (first->hooked) {
+		rz_interrupt_unhook();
+	}
+#endif
+}
+
+/**
  * \brief Allocate and initialize a new interrupt handler.
  *
  * \return Pointer to new RzInterrupt instance, or NULL on error.
@@ -132,11 +148,7 @@ RZ_API void rz_interrupt_free(RZ_NULLABLE RzInterrupt *intr) {
 	if (!intr) {
 		return;
 	}
-#if __UNIX__ || __WINDOWS__
-	if (intr->hook_signals && !rz_stack_is_empty(intr->break_stack)) {
-		rz_interrupt_unhook();
-	}
-#endif
+	break_stack_unhook(intr);
 	rz_stack_free(intr->break_stack);
 	free(intr);
 }
@@ -173,18 +185,22 @@ RZ_API void rz_interrupt_break_push(RZ_NULLABLE RzInterrupt *intr, RZ_NULLABLE R
 		return;
 	}
 
-	if (rz_stack_is_empty(intr->break_stack)) {
+	bool first = rz_stack_is_empty(intr->break_stack);
+	frame->cb = intr->current_cb;
+	frame->user = intr->current_user;
+	frame->hooked = first && intr->hook_signals;
+	if (!rz_stack_push(intr->break_stack, frame)) {
+		free(frame);
+		return;
+	}
+	if (first) {
 #if __UNIX__ || __WINDOWS__
-		if (intr->hook_signals) {
+		if (frame->hooked) {
 			rz_interrupt_hook();
 		}
 #endif
 		intr->is_breaked = false;
 	}
-
-	frame->cb = intr->current_cb;
-	frame->user = intr->current_user;
-	rz_stack_push(intr->break_stack, frame);
 
 	intr->current_cb = cb;
 	intr->current_user = user;
@@ -200,28 +216,22 @@ RZ_API void rz_interrupt_break_pop(RZ_NULLABLE RzInterrupt *intr) {
 		return;
 	}
 
-	RzInterruptFrame *frame = (RzInterruptFrame *)rz_stack_pop(intr->break_stack);
-	if (frame) {
-		intr->current_cb = frame->cb;
-		intr->current_user = frame->user;
-		free(frame);
-	}
-
-	if (rz_stack_is_empty(intr->break_stack)) {
-#if __UNIX__ || __WINDOWS__
-		if (intr->hook_signals) {
-			rz_interrupt_unhook();
-		}
-#endif
+	if (rz_stack_size(intr->break_stack) == 1) {
+		break_stack_unhook(intr);
 		intr->is_breaked = false;
 	}
+
+	RzInterruptFrame *frame = (RzInterruptFrame *)rz_stack_pop(intr->break_stack);
+	intr->current_cb = frame->cb;
+	intr->current_user = frame->user;
+	free(frame);
 }
 
 /**
- * \brief Set interrupt timeout in milliseconds.
+ * \brief Set interrupt timeout, or disable it if one is already set.
  *
  * \param intr Interrupt instance.
- * \param timeout Timeout in ms, or 0 to disable.
+ * \param timeout Timeout in units of 2^20 microseconds (about one second), or 0 to disable.
  */
 RZ_API void rz_interrupt_timeout(RZ_NULLABLE RzInterrupt *intr, int timeout) {
 	if (!intr) {
@@ -233,10 +243,17 @@ RZ_API void rz_interrupt_timeout(RZ_NULLABLE RzInterrupt *intr, int timeout) {
 /**
  * \brief Clear the interrupted state flag.
  *
+ * If \p intr hooks signals, this also forgets a SIGINT or Ctrl+C which was already received.
+ *
  * \param intr Interrupt instance.
  */
 RZ_API void rz_interrupt_break_clear(RZ_NONNULL RzInterrupt *intr) {
 	rz_return_if_fail(intr);
+#if __UNIX__ || __WINDOWS__
+	if (intr->hook_signals) {
+		g_sigint_flag = 0;
+	}
+#endif
 	intr->is_breaked = false;
 }
 
@@ -252,12 +269,7 @@ RZ_API void rz_interrupt_break_end(RZ_NULLABLE RzInterrupt *intr) {
 	intr->is_breaked = false;
 	intr->timeout = 0;
 
-#if __UNIX__ || __WINDOWS__
-	if (intr->hook_signals && !rz_stack_is_empty(intr->break_stack)) {
-		rz_interrupt_unhook();
-	}
-#endif
-
+	break_stack_unhook(intr);
 	if (intr->break_stack) {
 		rz_stack_free(intr->break_stack);
 		intr->break_stack = rz_stack_newf(6, break_stack_free);
@@ -294,10 +306,10 @@ RZ_API bool rz_interrupt_is_breaked(RZ_NULLABLE RzInterrupt *intr) {
 }
 
 /**
- * \brief Set break timeout in milliseconds.
+ * \brief Set break timeout, or disable it if one is already set.
  *
  * \param intr Interrupt instance.
- * \param timeout Timeout in ms, or 0 to disable.
+ * \param timeout Timeout in units of 2^20 microseconds (about one second), or 0 to disable.
  */
 RZ_API void rz_interrupt_break_timeout(RZ_NULLABLE RzInterrupt *intr, int timeout) {
 	if (!intr) {

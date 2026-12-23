@@ -25,11 +25,19 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
-| `rz_util` | [librz/util/odin](../librz/util/odin) | `annotated_code.c`, `ascii_table.c`, `asn1.c`, `asn1_str.c`, `axml.c`, `base16.c`, `base32.c`, `base36.c`, `base64.c`, `base85.c`, `base91.c`, `bits.c`, `bitvector.c`, `buf*.c`, `debruijn.c`, `ebcdic.c`, `event.c`, `graph_algorithm.c`, `graph_drawable.c`, `graph_impl.c`, `hex.c`, `ht/ht_*.c`, `idpool.c`, `intervaltree.c`, `iterator.c`, `itv.c`, `json_indent.c`, `json_parser.c`, `lang_byte_array.c`, `list.c`, `luhn.c`, `math.c`, `mem.c`, `mutual_info.c`, `name.c`, `pj.c`, `pkcs7.c`, `pkcs8.c`, `protobuf.c`, `punycode.c`, `rbtree.c`, `serialize_spaces.c`, `set.c`, `skiplist.c`, `skyline.c`, `spaces.c`, `stack.c`, `str.c`, `str_constpool.c`, `str_search.c`, `str_trim.c`, `strbuf.c`, `strpool.c`, `structured_data*.c`, `tree.c`, `trie.c`, `uleb128.c`, `unicode.c`, `unum.c`, `utf16.c`, `utf32.c`, `utf8.c` (without the Windows-only functions), `vector.c`, `x509.c` |
+| `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
 
-This is about half of the C code in `rz_util`, and about 4% of the code in
-`librz` and `binrz`. No other library has been started. Large tables stay in C
-files which both versions use.
+No other library has been started. This is about 8% of the C code in `librz` and
+`binrz`. These files of `rz_util` stay in C:
+
+* Tables, which both versions use: `asn1_oids.c`, `axml_resources.c`,
+  `ebcdic_tables.c`, `unicode_blocks.c`, `unicode_tables.c`
+* Values of the build configuration: `path_config.c`, `version.c`
+* Functions which pass a `long double`, for which Odin has no type:
+  `float/float_long_double.c`
+* Alternatives to `big.c`: `big-gmp.c`, `big-ssl.c`
+* Code for Windows: `w32-sys.c`
+* Code for tools of the build machine: `num/native_shim.c`, `sdb/src/main.c`
 
 The C version of a ported module stays until `use_odin` can become the default
 on every supported platform. Until then, fix bugs in both versions.

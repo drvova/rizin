@@ -13,6 +13,10 @@
 #define ALIGNMENT     sizeof(void *)
 #define RZ_ANEW(x, n) (x *)rz_malloc_aligned(n * sizeof(x), ALIGNMENT)
 
+static int write_fd(int fd, const char *buf, int len) {
+	return (int)write(fd, buf, len);
+}
+
 int cdb_make_start(struct cdb_make *c, int fd) {
 	int i;
 	c->head = 0;
@@ -21,7 +25,7 @@ int cdb_make_start(struct cdb_make *c, int fd) {
 	c->numentries = 0;
 	c->fd = fd;
 	c->pos = sizeof(c->final);
-	buffer_init(&c->b, (BufferOp)write, fd, c->bspace, sizeof(c->bspace));
+	buffer_init(&c->b, write_fd, fd, c->bspace, sizeof(c->bspace));
 	c->memsize = 1;
 	for (i = 0; i < 256; i++) {
 		c->count[i] = 0;
@@ -29,10 +33,34 @@ int cdb_make_start(struct cdb_make *c, int fd) {
 	return seek_set(fd, c->pos);
 }
 
+/**
+ * \brief Release the memory which is held between cdb_make_start() and cdb_make_finish().
+ */
+void cdb_make_free(struct cdb_make *c) {
+	struct cdb_hplist *x, *n;
+	for (x = c->head; x; x = n) {
+		n = x->next;
+		rz_free_aligned(x);
+	}
+	c->head = NULL;
+	if (c->split) {
+		rz_free_aligned(c->split);
+	}
+	c->split = c->hash = NULL;
+}
+
+/**
+ * \brief Remember that the file is incomplete, so that cdb_make_finish() fails.
+ */
+static int make_failed(struct cdb_make *c) {
+	c->fd = -1;
+	return 0;
+}
+
 static inline int incpos(struct cdb_make *c, ut32 len) {
 	ut32 newpos = c->pos + len;
 	if (newpos < len) {
-		return 0;
+		return make_failed(c);
 	}
 	c->pos = newpos;
 	return 1;
@@ -43,7 +71,7 @@ int cdb_make_addend(struct cdb_make *c, ut32 keylen, ut32 datalen, ut32 h) {
 	struct cdb_hplist *head = c->head;
 	if (!head || (head->num >= CDB_HPLIST)) {
 		if (!(head = RZ_ANEW(struct cdb_hplist, 1))) {
-			return 0;
+			return make_failed(c);
 		}
 		head->num = 0;
 		head->next = c->head;
@@ -80,9 +108,14 @@ int cdb_make_addbegin(struct cdb_make *c, ut32 keylen, ut32 datalen) {
 	if (!pack_kvlen(buf, keylen, datalen)) {
 		return 0;
 	}
-	return buffer_putalign(&c->b, (const char *)buf, KVLSZ);
+	return buffer_putalign(&c->b, (const char *)buf, KVLSZ) ? 1 : make_failed(c);
 }
 
+/**
+ * \brief Append a key-value pair to the file.
+ * \return 0 if the pair is too large, which leaves the file unchanged, or if
+ * writing failed. In the second case cdb_make_finish() is going to fail as well.
+ */
 int cdb_make_add(struct cdb_make *c, const char *key, ut32 keylen, const char *data, ut32 datalen) {
 	/* add tailing \0 to allow mmap to work later */
 	keylen++;
@@ -90,20 +123,17 @@ int cdb_make_add(struct cdb_make *c, const char *key, ut32 keylen, const char *d
 	if (!cdb_make_addbegin(c, keylen, datalen)) {
 		return 0;
 	}
-	if (!buffer_putalign(&c->b, key, keylen)) {
-		return 0;
-	}
-	if (!buffer_putalign(&c->b, data, datalen)) {
-		return 0;
+	if (!buffer_putalign(&c->b, key, keylen) || !buffer_putalign(&c->b, data, datalen)) {
+		return make_failed(c);
 	}
 	return cdb_make_addend(c, keylen, datalen, sdb_hash(key));
 }
 
-int cdb_make_finish(struct cdb_make *c) {
+static int write_tables(struct cdb_make *c) {
 	int i;
 	char buf[8];
 	struct cdb_hp *hp;
-	struct cdb_hplist *x, *n;
+	struct cdb_hplist *x;
 	ut32 len, u, memsize, count, where;
 
 	memsize = c->memsize + c->numentries;
@@ -163,12 +193,15 @@ int cdb_make_finish(struct cdb_make *c) {
 	if (!seek_set(c->fd, 0)) {
 		return 0;
 	}
-	// free children
-	for (x = c->head; x;) {
-		n = x->next;
-		rz_free_aligned(x);
-		x = n;
-	}
-	rz_free_aligned(c->split);
 	return buffer_putflush(&c->b, c->final, sizeof c->final);
+}
+
+/**
+ * \brief Write the hash tables and the header, and release all memory.
+ * \return 0 if anything could not be written since cdb_make_start().
+ */
+int cdb_make_finish(struct cdb_make *c) {
+	int ret = write_tables(c);
+	cdb_make_free(c);
+	return ret;
 }

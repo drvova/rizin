@@ -27,9 +27,19 @@ struct rz_th_queue_t {
 	bool closed; ///< Defines if the queue is closed (i.e. reads or writes cannot be performed).
 };
 
+static void th_queue_destroy(RZ_OWN RzThreadQueue *queue) {
+	rz_list_free(queue->list);
+	rz_th_cond_free(queue->empty_cond);
+	rz_th_lock_free(queue->reader_lock);
+	rz_th_cond_free(queue->reader_cond);
+	rz_th_lock_free(queue->data_lock);
+	free(queue);
+}
+
 static RZ_OWN RzThreadQueue *th_queue_new(RzThreadQueueSize max_size, RzList /*<void *>*/ *list) {
 	RzThreadQueue *queue = RZ_NEW0(RzThreadQueue);
 	if (!queue) {
+		rz_list_free(list);
 		return NULL;
 	}
 
@@ -44,7 +54,7 @@ static RZ_OWN RzThreadQueue *th_queue_new(RzThreadQueueSize max_size, RzList /*<
 		!queue->reader_lock ||
 		!queue->reader_cond ||
 		!queue->empty_cond) {
-		rz_th_queue_free(queue);
+		th_queue_destroy(queue);
 		return NULL;
 	}
 
@@ -185,13 +195,7 @@ RZ_API void rz_th_queue_free(RZ_NULLABLE RzThreadQueue *queue) {
 
 	// always close before freeing it.
 	rz_th_queue_close(queue);
-
-	rz_list_free(queue->list);
-	rz_th_cond_free(queue->empty_cond);
-	rz_th_lock_free(queue->reader_lock);
-	rz_th_cond_free(queue->reader_cond);
-	rz_th_lock_free(queue->data_lock);
-	free(queue);
+	th_queue_destroy(queue);
 }
 
 /**
@@ -333,6 +337,8 @@ RZ_API size_t rz_th_queue_size(RZ_NONNULL RzThreadQueue *queue) {
 /**
  * \brief  Removes all elements from the queue, but does not awaits when empty.
  *
+ * Threads which wait in rz_th_queue_close_when_empty() are notified.
+ *
  * \param  queue The RzThreadQueue to pop from
  *
  * \return On success returns a valid pointer, otherwise NULL
@@ -340,14 +346,14 @@ RZ_API size_t rz_th_queue_size(RZ_NONNULL RzThreadQueue *queue) {
 RZ_API RZ_OWN RzList /*<void *>*/ *rz_th_queue_pop_all(RZ_NONNULL RzThreadQueue *queue) {
 	rz_return_val_if_fail(queue, false);
 
-	RzList *list = rz_list_newf(queue->list->free);
-	if (!list) {
-		return NULL;
-	}
-
 	rz_th_lock_enter(queue->data_lock);
-	RzList *res = queue->list;
-	queue->list = list;
+	RzList *res = NULL;
+	RzList *list = rz_list_newf(queue->list->free);
+	if (list) {
+		res = queue->list;
+		queue->list = list;
+		rz_th_cond_signal_all(queue->empty_cond);
+	}
 	rz_th_lock_leave(queue->data_lock);
 	return res;
 }

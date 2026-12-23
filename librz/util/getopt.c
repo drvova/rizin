@@ -174,9 +174,15 @@ RZ_API int rz_getopt_next(RzGetopt *opt) {
 		 * assume it means -1.
 		 */
 		if (opt->opt == (int)'-') {
-			opt->ind++;
+			// in the middle of an argument, its last option moves on
+			const bool is_last = !*opt->place;
+			if (is_last) {
+				opt->ind++;
+			}
 			if (rz_getopt_next(opt) == -1) {
-				opt->ind--;
+				if (is_last) {
+					opt->ind--;
+				}
 				return -1;
 			}
 

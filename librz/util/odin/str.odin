@@ -18,8 +18,6 @@ FORMAT_STACK_SIZE :: 256
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_sys_getenv :: proc(name: cstring) -> [^]u8 ---
-	rz_file_tmpdir :: proc() -> [^]u8 ---
 	strdup :: proc(text: cstring) -> cstring ---
 	strnlen :: proc(text: [^]u8, max_length: c.size_t) -> c.size_t ---
 	write :: proc(fd: c.int, data: rawptr, size: c.size_t) -> int ---

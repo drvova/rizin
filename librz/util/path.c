@@ -17,44 +17,27 @@ static char *set_portable_prefix(void) {
 		return NULL;
 	}
 
-	const char *filename = rz_file_basename(pid_to_path);
 	char *it = rz_file_dirname(pid_to_path);
-
 	for (int i = 0; i < RZ_BINDIR_DEPTH && it; i++) {
 		char *tmp = it;
 		it = rz_file_dirname(tmp);
 		free(tmp);
 	}
-	if (!it) {
-		free(pid_to_path);
-		goto err;
-	}
 
-	char *bindir = rz_file_path_join(it, RZ_BINDIR);
-	if (!bindir) {
-		goto err;
-	}
+	// the prefix is only valid if the executable is also found from there
+	char *bindir = it ? rz_file_path_join(it, RZ_BINDIR) : NULL;
 	char *bindir_real = rz_path_realpath(bindir);
-	free(bindir);
-	bool in_bindir = bindir_real != NULL;
-	if (!in_bindir) {
-		goto err;
-	}
-
-	char *exe_path = rz_file_path_join(bindir_real, filename);
-	free(pid_to_path);
-	free(bindir_real);
+	char *exe_path = bindir_real ? rz_file_path_join(bindir_real, rz_file_basename(pid_to_path)) : NULL;
 	char *exe_path_real = rz_path_realpath(exe_path);
-	free(exe_path);
-	bool exe_exists = exe_path_real != NULL;
-	free(exe_path_real);
-
-	if (in_bindir && exe_exists && rz_file_is_directory(it)) {
-		return it;
+	if (!exe_path_real || !rz_file_is_directory(it)) {
+		RZ_FREE(it);
 	}
-err:
-	free(it);
-	return NULL;
+	free(exe_path_real);
+	free(exe_path);
+	free(bindir_real);
+	free(bindir);
+	free(pid_to_path);
+	return it;
 }
 #endif
 
@@ -178,7 +161,9 @@ RZ_API RZ_OWN char *rz_path_home_prefix(RZ_NULLABLE const char *path) {
 			return NULL;
 		}
 	}
-	char *res = rz_str_newf("%s" RZ_SYS_DIR "%s" RZ_SYS_DIR "%s", home, RZ_HOME_PREFIX, path);
+	char *res = path
+		? rz_str_newf("%s" RZ_SYS_DIR "%s" RZ_SYS_DIR "%s", home, RZ_HOME_PREFIX, path)
+		: rz_str_newf("%s" RZ_SYS_DIR "%s", home, RZ_HOME_PREFIX);
 	free(home);
 	return res;
 }
@@ -254,17 +239,18 @@ RZ_API RZ_OWN char *rz_path_home(RZ_NULLABLE const char *path) {
  *
  * \param path Original path that may or may not contain the `~` prefix to refer
  *             to the home directory
- * \return New path with the `~` character replaced with the full path of the home directory
+ * \return New path with the `~` character replaced with the full path of the home directory.
+ *         NULL if \p path is NULL.
  */
 RZ_API RZ_OWN char *rz_path_home_expand(RZ_NULLABLE const char *path) {
 	// if the path does not start with `~`, there is nothing to expand
-	if (path && path[0] != '~') {
+	if (!path || path[0] != '~') {
 		return rz_str_dup(path);
 	}
 
 	// if the path starts with `~` but it is not `~/` or just `~`, then it is a
 	// valid name (e.g. `~hello`)
-	if (path && path[0] && path[1] && path[1] != '/') {
+	if (path[1] && path[1] != '/') {
 		return rz_str_dup(path);
 	}
 
@@ -319,6 +305,7 @@ RZ_API RZ_OWN RzPath *rz_path_new(void) {
  * \brief This function converts arbitrary user input into a safe, normalized path:
  *  - Empty string ("") is converted to the current directory (".")
  *  - Relative paths are prefixed with "./"
+ *  - `~` and paths which start with "~/" are expanded to the home directory
  *  - Absolute paths are returned unchanged
  *  - On Windows, drive-letter paths (e.g. "C:\\") are preserved
  *
@@ -327,7 +314,9 @@ RZ_API RZ_OWN RzPath *rz_path_new(void) {
  * \return A new normalized path string.
  */
 RZ_API RZ_OWN char *rz_path_normalize_expand(char *usr_input, size_t len) {
-	char *input = rz_str_ndup(usr_input, len);
+	char *path = rz_str_ndup(usr_input, len);
+	char *input = rz_path_home_expand(path);
+	free(path);
 	if (RZ_STR_ISEMPTY(input)) {
 		free(input);
 		input = rz_str_dup(".");
@@ -346,14 +335,10 @@ RZ_API RZ_OWN char *rz_path_normalize_expand(char *usr_input, size_t len) {
 		input = tmp;
 	}
 
-	char *exp_path = rz_path_home_expand(input);
-
 #if __WINDOWS__
-	rz_str_replace_ch(exp_path, '/', '\\', true);
+	rz_str_replace_ch(input, '/', '\\', true);
 #endif
-
-	free(input);
-	return exp_path;
+	return input;
 }
 
 /**

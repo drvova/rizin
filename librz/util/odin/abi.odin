@@ -12,11 +12,15 @@ import "core:c"
 // Mirrors RZ_CHECKS_LEVEL in rz_assert.h. Meson passes the configured value.
 CHECKS_LEVEL :: #config(RZ_CHECKS_LEVEL, 2)
 
-// Mirrors RzLogLevel in rz_log.h, limited to the levels used here.
+// Mirrors RzLogLevel in rz_log.h.
 Log_Level :: enum c.int {
-	Warn  = 3,
-	Error = 4,
-	Fatal = 5,
+	Debug   = 0,
+	Verbose = 1,
+	Info    = 2,
+	Warn    = 3,
+	Error   = 4,
+	Fatal   = 5,
+	None    = 0xff,
 }
 
 // Memory that crosses the C ABI must come from the C allocator, because C
@@ -77,13 +81,6 @@ Iterator :: struct {
 	next:      Iterator_Next,
 	free:      proc "c" (rawptr),
 	free_user: proc "c" (rawptr),
-}
-
-// Provided by the C part of rz_util, which this object is linked into.
-@(default_calling_convention = "c")
-foreign {
-	rz_assert_log :: proc(level: Log_Level, format: cstring, #c_vararg args: ..any) ---
-	rz_log :: proc(function, file: cstring, line: u32, level: Log_Level, tag, format: cstring, #c_vararg args: ..any) ---
 }
 
 // Mirrors struct rz_unicode_range_name_entry_t in rz_unicode.h.

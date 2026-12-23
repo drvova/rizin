@@ -15,6 +15,9 @@
 // set a maximum output buffer of 256MiB (<= INT_MAX)
 #define MAXOUT (256ULL * 1024 * 1024)
 
+// limit of the block size for zlib, whose lengths are only 32 bits wide
+#define MAXBLOCK (16ULL * 1024 * 1024)
+
 /**
  * \brief inflate zlib compressed or gzipped, automatically accepts either the zlib or gzip format, and use MAX_WBITS as the window size logarithm.
  * \see rz_inflatew()
@@ -225,10 +228,9 @@ RZ_API bool rz_deflatew_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 	rz_return_val_if_fail(src && dst, false);
 	rz_return_val_if_fail(block_size > 0, false);
 
-	int err = 0, flush = Z_NO_FLUSH;
-	bool ret = true;
+	int err = Z_OK, flush = Z_NO_FLUSH;
+	bool ret = false;
 	ut64 dst_cursor = 0, src_cursor = 0;
-	st64 src_readlen = 0;
 	z_stream stream;
 
 	memset(&stream, 0, sizeof(z_stream));
@@ -241,29 +243,43 @@ RZ_API bool rz_deflatew_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 		return false;
 	}
 
+	block_size = RZ_MIN(block_size, MAXBLOCK);
 	ut8 *src_tmpbuf = malloc(block_size), *dst_tmpbuf = malloc(block_size);
+	if (!src_tmpbuf || !dst_tmpbuf) {
+		goto return_goto;
+	}
 
 	dst_cursor = rz_buf_tell(dst);
-	while ((src_readlen = rz_buf_read_at(src, src_cursor, src_tmpbuf, block_size)) > 0) {
+	do {
+		st64 src_readlen = rz_buf_read_at(src, src_cursor, src_tmpbuf, block_size);
+		if (src_readlen < 0) {
+			goto return_goto;
+		}
 		src_cursor += src_readlen;
 		stream.avail_in = src_readlen;
 		stream.next_in = (Bytef *)src_tmpbuf;
-		stream.next_out = dst_tmpbuf;
-		stream.avail_out = block_size;
-		stream.total_out = 0;
-
-		if (src_readlen < block_size) {
+		// a shorter read is not always the last one
+		if (!src_readlen) {
 			flush = Z_FINISH;
 		}
-		err = deflate(&stream, flush);
-		if (err < 0) {
-			RZ_LOG_ERROR("deflate error: %d %s\n", err, gzerr(-err));
-			ret = false;
-			goto return_goto;
-		}
 
-		dst_cursor += rz_buf_write(dst, dst_tmpbuf, stream.total_out);
-	}
+		do {
+			stream.next_out = dst_tmpbuf;
+			stream.avail_out = block_size;
+			err = deflate(&stream, flush);
+			// Z_BUF_ERROR only means that the last call already wrote everything
+			if (err < 0 && err != Z_BUF_ERROR) {
+				RZ_LOG_ERROR("deflate error: %d %s\n", err, gzerr(-err));
+				goto return_goto;
+			}
+
+			st64 written = block_size - stream.avail_out;
+			if (written > 0 && rz_buf_write(dst, dst_tmpbuf, written) != written) {
+				goto return_goto;
+			}
+			dst_cursor += written;
+		} while (!stream.avail_out);
+	} while (flush != Z_FINISH);
 
 	if (src_consumed) {
 		*src_consumed = src_cursor;
@@ -291,8 +307,8 @@ RZ_API bool rz_inflatew_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 	rz_return_val_if_fail(src && dst, false);
 	rz_return_val_if_fail(block_size > 0, false);
 
-	int err = 0, flush = Z_NO_FLUSH;
-	bool ret = true;
+	int err = Z_OK;
+	bool ret = false;
 	ut64 src_cursor = 0;
 	st64 src_readlen = 0;
 	z_stream stream;
@@ -307,37 +323,53 @@ RZ_API bool rz_inflatew_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, 
 		return false;
 	}
 
-	int comp_factor = 1032; // maximum compression ratio
-	ut8 *src_tmpbuf = malloc(block_size), *dst_tmpbuf = malloc(comp_factor * block_size);
+	block_size = RZ_MIN(block_size, MAXBLOCK);
+	ut8 *src_tmpbuf = malloc(block_size), *dst_tmpbuf = malloc(block_size);
+	if (!src_tmpbuf || !dst_tmpbuf) {
+		goto return_goto;
+	}
 
 	while ((src_readlen = rz_buf_read_at(src, src_cursor, src_tmpbuf, block_size)) > 0) {
 		src_cursor += src_readlen;
+		if (err == Z_STREAM_END) {
+			// data after the end of the stream is ignored
+			continue;
+		}
 		stream.avail_in = src_readlen;
 		stream.next_in = (Bytef *)src_tmpbuf;
-		stream.next_out = dst_tmpbuf;
-		stream.avail_out = comp_factor * block_size;
-		stream.total_out = 0;
 
-		if (src_readlen < block_size) {
-			flush = Z_FINISH;
-		}
-		err = inflate(&stream, flush);
-		if (err != Z_OK && err != Z_STREAM_END) {
-			if (err < 0) {
-				RZ_LOG_ERROR("inflate error: %d %s\n", err, gzerr(-err));
-			} else {
-				RZ_LOG_ERROR("inflate error: %d\n", err);
+		do {
+			stream.next_out = dst_tmpbuf;
+			stream.avail_out = block_size;
+			err = inflate(&stream, Z_NO_FLUSH);
+			// Z_BUF_ERROR only means that more input is needed
+			if (err != Z_OK && err != Z_STREAM_END && err != Z_BUF_ERROR) {
+				if (err < 0) {
+					RZ_LOG_ERROR("inflate error: %d %s\n", err, gzerr(-err));
+				} else {
+					RZ_LOG_ERROR("inflate error: %d\n", err);
+				}
+				goto return_goto;
 			}
-			ret = false;
-			goto return_goto;
-		}
 
-		rz_buf_write(dst, dst_tmpbuf, stream.total_out);
+			st64 written = block_size - stream.avail_out;
+			if (written > 0 && rz_buf_write(dst, dst_tmpbuf, written) != written) {
+				goto return_goto;
+			}
+		} while (!stream.avail_out && err != Z_STREAM_END);
+	}
+	if (src_readlen < 0) {
+		goto return_goto;
+	}
+	if (src_cursor && err != Z_STREAM_END) {
+		RZ_LOG_ERROR("inflate error: %d %s\n", Z_BUF_ERROR, gzerr(-Z_BUF_ERROR));
+		goto return_goto;
 	}
 
 	if (src_consumed) {
 		*src_consumed = src_cursor;
 	}
+	ret = true;
 
 return_goto:
 	inflateEnd(&stream);

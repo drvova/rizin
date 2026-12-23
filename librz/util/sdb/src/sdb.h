@@ -114,6 +114,7 @@ RZ_API bool sdb_foreach(RZ_NONNULL Sdb *s, RZ_NONNULL SdbForeachCallback cb, RZ_
 RZ_API RZ_OWN RzPVector /*<SdbKv *>*/ *sdb_get_items(RZ_NONNULL Sdb *s, bool sorted);
 RZ_API RZ_OWN RzPVector /*<SdbKv *>*/ *sdb_get_items_filter(RZ_NONNULL Sdb *s, RZ_NONNULL SdbForeachCallback filter, RZ_NULLABLE void *user, bool sorted);
 RZ_API RZ_OWN RzPVector /*<SdbKv *>*/ *sdb_get_items_match(RZ_NONNULL Sdb *s, RZ_NONNULL const char *expr, bool sorted);
+RZ_API bool sdbkv_match(const SdbKv *kv, const char *expr);
 
 RZ_API int sdb_query(Sdb *s, const char *cmd);
 RZ_API int sdb_queryf(Sdb *s, const char *fmt, ...);
@@ -159,7 +160,7 @@ RZ_API const char *sdb_const_get(Sdb *, const char *key);
 // `vlen` the length of the value string.
 RZ_API const char *sdb_const_get_len(Sdb *s, const char *key, int *vlen);
 RZ_API bool sdb_set(Sdb *, const char *key, const char *data);
-RZ_API bool sdb_set_owned(Sdb *s, const char *key, char *val);
+RZ_API bool sdb_set_owned(Sdb *s, const char *key, RZ_OWN char *val);
 RZ_API bool sdb_concat(Sdb *s, const char *key, const char *value);
 RZ_API bool sdb_uncat(Sdb *s, const char *key, const char *value);
 RZ_API bool sdb_add(Sdb *s, const char *key, const char *val);

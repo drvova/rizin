@@ -9,12 +9,37 @@ typedef struct row_info {
 	RzTableColumnTypeComparator cmp;
 } row_info_t;
 
-static int cmp_string(const void *a, const void *b) {
+// The compared cells are NULL if their row has fewer cells than the table has columns.
+static int cmp_string(RZ_NULLABLE const void *a, RZ_NULLABLE const void *b) {
+	if (!a || !b) {
+		return !!a - !!b;
+	}
 	return strcmp((const char *)a, (const char *)b);
 }
 
-static int cmp_number(const void *a, const void *b) {
-	return rz_num_get(NULL, a) - rz_num_get(NULL, b);
+static bool number_is_negative(RZ_NULLABLE const char *str, ut64 value) {
+	return str && *str == '-' && (st64)value < 0;
+}
+
+static int cmp_number(RZ_NULLABLE const void *a, RZ_NULLABLE const void *b) {
+	ut64 na = rz_num_get(NULL, a);
+	ut64 nb = rz_num_get(NULL, b);
+	bool neg_a = number_is_negative(a, na);
+	bool neg_b = number_is_negative(b, nb);
+	if (neg_a != neg_b) {
+		return neg_a ? -1 : 1;
+	}
+	return na < nb ? -1 : na > nb;
+}
+
+static ut64 bool_get(RZ_NULLABLE const char *str) {
+	return RZ_STR_EQ(str, "true") ? 1 : rz_num_get(NULL, str);
+}
+
+static int cmp_bool(RZ_NULLABLE const void *a, RZ_NULLABLE const void *b) {
+	ut64 na = bool_get(a);
+	ut64 nb = bool_get(b);
+	return na < nb ? -1 : na > nb;
 }
 
 static RzTableColumnTypeComparator table_type_to_comparator(const RzTableColumnType type) {
@@ -24,10 +49,15 @@ static RzTableColumnTypeComparator table_type_to_comparator(const RzTableColumnT
 	case RZ_TABLE_COLUMN_TYPE_NUMBER:
 		return cmp_number;
 	case RZ_TABLE_COLUMN_TYPE_BOOL:
-		return cmp_number;
+		return cmp_bool;
 	default:
 		return NULL;
 	}
+}
+
+// Returns NULL if there is no such column, because rows can have more cells than the table has columns.
+static RZ_BORROW RzTableColumn *table_column_at(const RzTable *t, size_t nth) {
+	return nth < rz_vector_len(t->cols) ? rz_vector_index_ptr(t->cols, nth) : NULL;
 }
 
 static void table_adjust(RzTable *t) {
@@ -47,7 +77,7 @@ static void table_adjust(RzTable *t) {
 		rz_pvector_foreach (row->items, pitem) {
 			item = *pitem;
 			length = rz_str_utf8_ansi_cols(item) + 1;
-			col = rz_vector_index_ptr(t->cols, ncol);
+			col = table_column_at(t, ncol);
 			if (col) {
 				col->width = RZ_MAX(col->width, length);
 			}
@@ -350,7 +380,7 @@ RZ_API void rz_table_add_column(RZ_NONNULL RzTable *t, const RzTableColumnType t
 
 static bool table_add_row(RzTable *t, RzPVector /*<char *>*/ *items, const char *arg, int col) {
 	int itemLength = rz_str_utf8_ansi_cols(arg);
-	RzTableColumn *c = rz_vector_index_ptr(t->cols, col);
+	RzTableColumn *c = table_column_at(t, col);
 	if (c) {
 		char *str = rz_str_dup(arg);
 		c->width = RZ_MAX(c->width, itemLength);
@@ -397,7 +427,7 @@ RZ_API void rz_table_set_vcolumnsf(RZ_NONNULL RzTable *t, RZ_NONNULL const char 
 		}
 		switch (*f) {
 		case 'b':
-			table_add_column(t, RZ_TABLE_COLUMN_TYPE_BOOL, cmp_number, name);
+			table_add_column(t, RZ_TABLE_COLUMN_TYPE_BOOL, cmp_bool, name);
 			break;
 		case 's':
 		case 'z':
@@ -527,6 +557,8 @@ RZ_API void rz_table_add_row_columnsf(RZ_NONNULL RzTable *t, RZ_NONNULL const ch
 	va_end(ap);
 	if (add_row) {
 		rz_table_add_row_vec(t, vec);
+	} else {
+		t->totalCols = RZ_MAX(t->totalCols, rz_pvector_len(vec));
 	}
 }
 
@@ -606,7 +638,7 @@ static const char *table_get_color(RzTable *t, const char *value, const RzTableC
 	return t->color(value, col->name, n_col, col->type, t->color_user);
 }
 
-static int table_strbuf_append_col_aligned_fancy(RzTable *t, RzStrBuf *sb, RzTableColumn *col, char *str, const char *color) {
+static int table_strbuf_append_col_aligned_fancy(RzTable *t, RzStrBuf *sb, RzTableColumn *col, const char *str, const char *color) {
 	const char *v_line = t->char_mode != RZ_TABLE_CHAR_MODE_ASCII ? RUNE_LINE_VERT : "|";
 	int ll = rz_strbuf_length(sb);
 	int pad = 0;
@@ -649,24 +681,38 @@ static int table_strbuf_append_col_aligned_fancy(RzTable *t, RzStrBuf *sb, RzTab
 	return rz_strbuf_length(sb) - ll;
 }
 
-static void table_compute_total(RzTable *t) {
+/**
+ * \brief Sum up the numbers in a column
+ *
+ * \param nth Index of an existing column
+ * \param out Receives the sum, which can exceed the range of \p RzTableColumn.total
+ * \return The sum in \p out, or an empty string if the column has no numbers
+ */
+static const char *table_column_total(RzTable *t, size_t nth, char out[64]) {
+	RzTableColumn *col = table_column_at(t, nth);
 	RzTableRow *row;
-	rz_vector_foreach (t->rows, row) {
-		void **pitem;
-		char *item;
-		int c = 0;
-		rz_pvector_foreach (row->items, pitem) {
-			item = *pitem;
-			RzTableColumn *col = rz_vector_index_ptr(t->cols, c);
-			if (col->type == RZ_TABLE_COLUMN_TYPE_NUMBER && rz_str_isnumber(item)) {
-				if (col->total < 0) {
-					col->total = 0;
-				}
-				col->total += sdb_atoi(item);
+	bool found = false;
+	ut64 total = 0;
+	if (col->type == RZ_TABLE_COLUMN_TYPE_NUMBER) {
+		rz_vector_foreach (t->rows, row) {
+			const char *item = rz_pvector_at(row->items, nth);
+			if (rz_str_isnumber(item)) {
+				found = true;
+				total += sdb_atoi(item);
 			}
-			c++;
 		}
 	}
+	col->total = found ? (int)RZ_MIN(total, (ut64)INT_MAX) : -1;
+	return found ? sdb_itoa(total, out, 10) : "";
+}
+
+// Not rz_str_repeat(), which is limited to UT16_MAX.
+static RZ_OWN char *table_line(const char *h_line, int len) {
+	RzStrBuf *sb = rz_strbuf_new("");
+	for (int i = 0; i < len; i++) {
+		rz_strbuf_append(sb, h_line);
+	}
+	return rz_strbuf_drain(sb);
 }
 
 /**
@@ -701,7 +747,7 @@ RZ_API RZ_OWN char *rz_table_tofancystring(RZ_NONNULL RzTable *t) {
 	}
 	int len = rz_str_utf8_ansi_cols(rz_strbuf_get(sb)) - 1;
 	int maxlen = len;
-	char *h_line_str = rz_str_repeat(h_line, maxlen);
+	char *h_line_str = table_line(h_line, maxlen);
 	{
 		char *s = rz_str_newf("%s%s%s\n", tl_corner, h_line_str, tr_corner);
 		rz_strbuf_prepend(sb, s);
@@ -728,11 +774,10 @@ RZ_API RZ_OWN char *rz_table_tofancystring(RZ_NONNULL RzTable *t) {
 
 	if (t->showSum) {
 		char tmp[64];
-		table_compute_total(t);
+		size_t n_col;
 		rz_strbuf_appendf(sb, "%s%s%s\n", l_intersect, h_line_str, rz_intersect);
-		rz_vector_foreach (t->cols, col) {
-			char *num = col->total == -1 ? "" : sdb_itoa(col->total, tmp, 10);
-			(void)table_strbuf_append_col_aligned_fancy(t, sb, col, num, NULL);
+		rz_vector_enumerate (t->cols, col, n_col) {
+			(void)table_strbuf_append_col_aligned_fancy(t, sb, col, table_column_total(t, n_col, tmp), NULL);
 		}
 		rz_strbuf_appendf(sb, "%s\n", v_line);
 	}
@@ -743,7 +788,6 @@ RZ_API RZ_OWN char *rz_table_tofancystring(RZ_NONNULL RzTable *t) {
 
 static int table_strbuf_append_col_aligned(RzStrBuf *sb, RzTableColumn *col, const char *str, bool nopad, const char *color) {
 	int ll = rz_strbuf_length(sb);
-	char *pad = "";
 	int padlen = 0;
 	int len1 = rz_str_utf8_cols(str);
 	int len2 = rz_str_utf8_ansi_cols(str);
@@ -765,26 +809,22 @@ static int table_strbuf_append_col_aligned(RzStrBuf *sb, RzTableColumn *col, con
 				rz_strbuf_appendf(sb, "%s", str);
 			}
 		} else {
-			pad = rz_str_repeat(" ", padlen);
 			if (color) {
-				rz_strbuf_appendf(sb, "%s%-*s" Color_RESET "%s", color, col->width, str, pad);
+				rz_strbuf_appendf(sb, "%s%-*s" Color_RESET "%*s", color, col->width, str, padlen, "");
 			} else {
-				rz_strbuf_appendf(sb, "%-*s%s", col->width, str, pad);
+				rz_strbuf_appendf(sb, "%-*s%*s", col->width, str, padlen, "");
 			}
-			free(pad);
 		}
 		break;
 	case RZ_TABLE_ALIGN_RIGHT:
 		if (!nopad) {
 			padlen++;
 		}
-		pad = rz_str_repeat(" ", padlen);
 		if (color) {
-			rz_strbuf_appendf(sb, "%s%*s" Color_RESET "%s", color, col->width - 1, str, pad);
+			rz_strbuf_appendf(sb, "%s%*s" Color_RESET "%*s", color, col->width - 1, str, padlen, "");
 		} else {
-			rz_strbuf_appendf(sb, "%*s%s", col->width - 1, str, pad);
+			rz_strbuf_appendf(sb, "%*s%*s", col->width - 1, str, padlen, "");
 		}
-		free(pad);
 		break;
 	case RZ_TABLE_ALIGN_CENTER: {
 		int pad = (col->width - len2) / 2;
@@ -852,7 +892,7 @@ RZ_API RZ_OWN char *rz_table_tosimplestring(RZ_NONNULL RzTable *t) {
 			maxlen = RZ_MAX(maxlen, ll);
 		}
 		int len = rz_str_utf8_ansi_cols(rz_strbuf_get(sb));
-		char *l = rz_str_repeat(h_line, RZ_MAX(maxlen, len));
+		char *l = table_line(h_line, RZ_MAX(maxlen, len));
 		if (l) {
 			rz_strbuf_appendf(sb, "\n%s\n", l);
 			free(l);
@@ -877,17 +917,17 @@ RZ_API RZ_OWN char *rz_table_tosimplestring(RZ_NONNULL RzTable *t) {
 	}
 	if (t->showSum) {
 		char tmp[64];
-		table_compute_total(t);
+		size_t n_col;
 		if (maxlen > 0) {
-			char *l = rz_str_repeat(h_line, maxlen);
+			char *l = table_line(h_line, maxlen);
 			if (l) {
 				rz_strbuf_appendf(sb, "\n%s\n", l);
 				free(l);
 			}
 		}
-		rz_vector_foreach (t->cols, col) {
+		rz_vector_enumerate (t->cols, col, n_col) {
 			bool nopad = (col == rz_vector_tail(t->cols));
-			(void)table_strbuf_append_col_aligned(sb, col, sdb_itoa(col->total, tmp, 10), nopad, NULL);
+			(void)table_strbuf_append_col_aligned(sb, col, table_column_total(t, n_col, tmp), nopad, NULL);
 		}
 	}
 	return rz_strbuf_drain(sb);
@@ -930,7 +970,7 @@ RZ_API RZ_OWN char *rz_table_tocsv(RZ_NONNULL RzTable *t) {
 		const char *comma = "";
 		rz_pvector_foreach (row->items, pitem) {
 			item = *pitem;
-			RzTableColumn *col = rz_vector_index_ptr(t->cols, c);
+			RzTableColumn *col = table_column_at(t, c);
 			if (col) {
 				if (strchr(item, ',')) {
 					rz_strbuf_appendf(sb, "%s\"%s\"", comma, item);
@@ -970,7 +1010,7 @@ RZ_API RZ_OWN char *rz_table_tojson(RZ_NONNULL RzTable *t) {
 		pj_o(pj);
 		rz_pvector_foreach (row->items, pitem) {
 			item = *pitem;
-			RzTableColumn *col = rz_vector_index_ptr(t->cols, c);
+			RzTableColumn *col = table_column_at(t, c);
 			if (col) {
 				if (col->type == RZ_TABLE_COLUMN_TYPE_NUMBER) {
 					ut64 n = rz_num_get(NULL, item);
@@ -991,6 +1031,10 @@ RZ_API RZ_OWN char *rz_table_tojson(RZ_NONNULL RzTable *t) {
 	}
 	pj_end(pj);
 	return pj_drain(pj);
+}
+
+static ut64 table_cell_number(const RzTableColumn *col, RZ_NULLABLE const char *item) {
+	return col->type == RZ_TABLE_COLUMN_TYPE_BOOL ? bool_get(item) : rz_num_math(NULL, item);
 }
 
 static void table_filter(RZ_NONNULL RzTable *t, size_t nth, int op, RZ_NONNULL const char *un) {
@@ -1016,12 +1060,12 @@ static void table_filter(RZ_NONNULL RzTable *t, size_t nth, int op, RZ_NONNULL c
 	case ')':
 	case '<':
 	case '(':
-		uv = rz_num_math(NULL, un);
+		uv = op == 'h' || op == 't' ? rz_num_math(NULL, un) : table_cell_number(col, un);
 		break;
 	case '=':
 	case '!':
 		if (col->type != RZ_TABLE_COLUMN_TYPE_STRING) {
-			uv = rz_num_math(NULL, un);
+			uv = table_cell_number(col, un);
 		}
 		break;
 	default:
@@ -1029,9 +1073,7 @@ static void table_filter(RZ_NONNULL RzTable *t, size_t nth, int op, RZ_NONNULL c
 	}
 	if (op == 't') {
 		size_t ll = rz_vector_len(t->rows);
-		if (ll > uv) {
-			uv = ll - uv;
-		}
+		lrow = ll > uv ? ll - uv : 0;
 	}
 	if (op == 'p') {
 		sscanf(un, "%zd/%zd", &page, &page_items);
@@ -1050,11 +1092,11 @@ static void table_filter(RZ_NONNULL RzTable *t, size_t nth, int op, RZ_NONNULL c
 		bool use_nv = op == '+' || op == '>' || op == ')' || op == '<' || op == '(' ||
 			(col->type != RZ_TABLE_COLUMN_TYPE_STRING && (op == '=' || op == '!'));
 		// avoid feeding arbitrary str cells into rz_num_math() unless the opr is num
-		ut64 nv = use_nv ? rz_num_math(NULL, nn) : 0;
+		ut64 nv = use_nv ? table_cell_number(col, nn) : 0;
 		switch (op) {
 		case 'p':
 			nrow++;
-			if (nrow < lrow) {
+			if (nrow <= lrow) {
 				match = false;
 			}
 			if (nrow > uv) {
@@ -1063,7 +1105,7 @@ static void table_filter(RZ_NONNULL RzTable *t, size_t nth, int op, RZ_NONNULL c
 			break;
 		case 't':
 			nrow++;
-			if (nrow < uv) {
+			if (nrow <= lrow) {
 				match = false;
 			}
 			break;
@@ -1114,17 +1156,17 @@ static void table_filter(RZ_NONNULL RzTable *t, size_t nth, int op, RZ_NONNULL c
 			break;
 		case 's':
 			if (nn != NULL && un != NULL) {
-				match = strlen(nn) == atoi(un);
+				match = (st64)strlen(nn) == atoi(un);
 			}
 			break;
 		case 'l':
 			if (nn != NULL && un != NULL) {
-				match = strlen(nn) > atoi(un);
+				match = (st64)strlen(nn) > atoi(un);
 			}
 			break;
 		case 'L':
 			if (nn != NULL && un != NULL) {
-				match = strlen(nn) < atoi(un);
+				match = (st64)strlen(nn) < atoi(un);
 			}
 			break;
 		case '\0':
@@ -1176,13 +1218,17 @@ RZ_API void rz_table_sort(RZ_NONNULL RzTable *t, size_t nth, bool reverse) {
 	rz_vector_sort(t->rows, cmp, reverse, &info);
 }
 
+static size_t cell_length(RZ_NULLABLE const char *item) {
+	return item ? strlen(item) : 0;
+}
+
 static int cmplen(const void *_a, const void *_b, void *user) {
 	row_info_t *info = (row_info_t *)user;
 	RzTableRow *a = (RzTableRow *)_a;
 	RzTableRow *b = (RzTableRow *)_b;
-	const char *wa = rz_pvector_at(a->items, info->nth);
-	const char *wb = rz_pvector_at(b->items, info->nth);
-	return strlen(wa) - strlen(wb);
+	size_t la = cell_length(rz_pvector_at(a->items, info->nth));
+	size_t lb = cell_length(rz_pvector_at(b->items, info->nth));
+	return la < lb ? -1 : la > lb;
 }
 
 /**
@@ -1402,6 +1448,10 @@ RZ_API void rz_table_columns_select(RZ_NONNULL RzTable *t, RZ_NONNULL RzList /*<
 			if (!item) {
 				continue;
 			}
+			// Keep the cell in its column if cells before it are missing.
+			while (rz_pvector_len(new_items) < i) {
+				rz_pvector_push(new_items, rz_str_dup(""));
+			}
 			if (col_sources[i].dup) {
 				item = rz_str_dup(item);
 			}
@@ -1413,7 +1463,7 @@ RZ_API void rz_table_columns_select(RZ_NONNULL RzTable *t, RZ_NONNULL RzList /*<
 		void **item;
 		size_t i = 0;
 		rz_pvector_enumerate (old_items, item, i) {
-			if (free_cols[i]) {
+			if (i >= rz_vector_len(t->cols) || free_cols[i]) {
 				free(*item);
 			}
 		}
@@ -1440,6 +1490,9 @@ RZ_API void rz_table_columns_select(RZ_NONNULL RzTable *t, RZ_NONNULL RzList /*<
 		rz_vector_push(new_cols, &copy);
 	}
 	t->cols = new_cols;
+	if (t->totalCols > 0) {
+		t->totalCols = new_count;
+	}
 
 	// Free dropped columns
 	RzTableColumn *col;
@@ -1759,6 +1812,10 @@ RZ_API RZ_OWN RzTable *rz_table_transpose(RZ_NONNULL RzTable *t) {
 			i = 0;
 			rz_pvector_foreach (row->items, pitem) {
 				item = *pitem;
+				if (i >= rz_vector_len(transpose->rows)) {
+					// there are no rows for the cells of a table without columns
+					break;
+				}
 				RzTableRow *tr_row = rz_vector_index_ptr(transpose->rows, i++);
 				RzPVector *tr_items = tr_row->items;
 				rz_pvector_push(tr_items, rz_str_dup(item));

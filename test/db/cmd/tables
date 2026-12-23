@@ -116,7 +116,6 @@ addr,size,space,name,realname
 ]
 space            name                  
 ---------------------------------------
-sections         section..interp
 segments         segment.INTERP
 symbols.sections sym..interp
 sections         section..note.ABI_tag
@@ -128,7 +127,6 @@ segments         segment.NOTE
 | sections         |  432 | section..dynsym            |
 | sections         |   56 | section..gnu.hash          |
 | sections         |   36 | section..note.gnu.build_id |
-| segments         |   68 | segment.NOTE               |
 | strings          |   15 | str.libstdc__.so.6         |
 | symbols.sections |    0 | sym..dynstr                |
 | symbols.sections |    0 | sym..dynsym                |

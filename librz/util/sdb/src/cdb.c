@@ -87,6 +87,7 @@ void cdb_free(struct cdb *c) {
 	free(c->map);
 #endif
 	c->map = NULL;
+	c->size = 0;
 }
 
 /**
@@ -114,7 +115,10 @@ void cdb_findstart(struct cdb *c) {
  * This function may be called more than once on the same
  * structure. It will close the associated file descriptor and
  * deallocate memory before associating with the new file descriptor
- * and allocating new memory.
+ * and allocating new memory. The same happens if it returns \c false.
+ *
+ * Offsets have 32 bits, so only the first \c UT32_MAX bytes of a larger
+ * file are used.
  *
  * \attention The \p fd parameter should be kept open at least until
  * the \ref cdb structure is disassociated with it.
@@ -144,36 +148,32 @@ bool cdb_init(struct cdb *c, int fd) {
 	if (fd != c->fd && c->fd != -1) {
 		close(c->fd);
 	}
+	cdb_free(c);
 	c->fd = fd;
 	cdb_findstart(c);
-	if (fd != -1 && !fstat(fd, &st) && st.st_size > 4 && st.st_size != (off_t)UT64_MAX) {
+	if (fd != -1 && !fstat(fd, &st) && st.st_size > 4) {
+		const ut32 size = RZ_MIN((ut64)st.st_size, UT32_MAX);
 #if HAVE_HEADER_SYS_MMAN_H
-		char *x = mmap(0, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+		char *x = mmap(0, size, PROT_READ, MAP_SHARED, fd, 0);
 		if (x == MAP_FAILED) {
-			eprintf("Cannot mmap %d\n", (int)st.st_size);
+			eprintf("Cannot mmap %u\n", size);
 			return false;
 		}
-		if (c->map) {
-			munmap(c->map, c->size);
-		}
 #else
-		char *x = calloc(1, st.st_size);
+		char *x = calloc(1, size);
 		if (!x) {
-			eprintf("Cannot malloc %d\n", (int)st.st_size);
+			eprintf("Cannot malloc %u\n", size);
 			return false;
 		}
 		/* TODO: read by chunks instead of a big huge syscall */
-		if (read(fd, x, st.st_size) != st.st_size) {
+		if (read(fd, x, size) != size) {
 			/* handle read error */
 		}
-		free(c->map);
 #endif
 		c->map = x;
-		c->size = st.st_size;
+		c->size = size;
 		return true;
 	}
-	c->map = NULL;
-	c->size = 0;
 	return false;
 }
 

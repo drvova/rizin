@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 #include "sdb.h"
+#include "sdb_private.h"
 
 RZ_API int sdb_diff_format(char *str, int size, const SdbDiff *diff) {
 	int r = 0;
+	// snprintf() would take a negative size for a huge one
+	size = RZ_MAX(size, 0);
 #define APPENDF(...) \
 	do { \
 		int sr = snprintf(str, size, __VA_ARGS__); \
@@ -76,8 +79,16 @@ typedef struct sdb_diff_kv_cb_ctx {
 	bool add;
 } SdbDiffKVCbCtx;
 
+// Keys with an empty value count as not set, but can be stored on the disk.
+static inline bool is_unset(const SdbKv *kv) {
+	return !sdbkv_value(kv) || !*sdbkv_value(kv);
+}
+
 static bool sdb_diff_report_kv_cb(void *user, const SdbKv *kv) {
 	const SdbDiffKVCbCtx *ctx = user;
+	if (is_unset(kv)) {
+		return true;
+	}
 	sdb_diff_report_kv(ctx->ctx, sdbkv_key(kv), sdbkv_value(kv), ctx->add);
 	return true;
 }
@@ -85,13 +96,17 @@ static bool sdb_diff_report_kv_cb(void *user, const SdbKv *kv) {
 /**
  * just report everything from sdb to buf with prefix
  */
-static void sdb_diff_report(SdbDiffCtx *ctx, Sdb *sdb, bool add) {
+static void sdb_diff_report(SdbDiffCtx *ctx, Sdb *sdb, bool add, const SdbAncestor *parent) {
+	const SdbAncestor self = { sdb, parent };
 	RzListIter *it;
 	SdbNs *ns;
 	rz_list_foreach (sdb->ns, it, ns) {
 		sdb_diff_report_ns(ctx, ns, add);
+		if (sdb_is_ancestor(&self, ns->sdb)) {
+			continue;
+		}
 		rz_list_append(ctx->path, ns->name);
-		sdb_diff_report(ctx, ns->sdb, add);
+		sdb_diff_report(ctx, ns->sdb, add, &self);
 		rz_list_pop(ctx->path);
 	}
 	SdbDiffKVCbCtx cb_ctx = { ctx, add };
@@ -100,6 +115,9 @@ static void sdb_diff_report(SdbDiffCtx *ctx, Sdb *sdb, bool add) {
 
 static bool sdb_diff_kv_cb(void *user, const SdbKv *kv) {
 	const SdbDiffKVCbCtx *ctx = user;
+	if (is_unset(kv)) {
+		return true;
+	}
 	const char *k = sdbkv_key(kv);
 	const char *v = sdbkv_value(kv);
 	Sdb *other = ctx->add ? ctx->ctx->a : ctx->ctx->b;
@@ -118,7 +136,24 @@ static bool sdb_diff_kv_cb(void *user, const SdbKv *kv) {
 	return true;
 }
 
-static void sdb_diff_ctx(SdbDiffCtx *ctx) {
+// Two namespaces which are being compared, inside of the ones of parent.
+typedef struct sdb_diff_pair_t {
+	const Sdb *a;
+	const Sdb *b;
+	const struct sdb_diff_pair_t *parent;
+} SdbDiffPair;
+
+static bool is_compared(const SdbDiffPair *pair, const Sdb *a, const Sdb *b) {
+	for (; pair; pair = pair->parent) {
+		if (pair->a == a && pair->b == b) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void sdb_diff_ctx(SdbDiffCtx *ctx, const SdbDiffPair *parent) {
+	const SdbDiffPair self = { ctx->a, ctx->b, parent };
 	RzListIter *it;
 	SdbNs *ns;
 	rz_list_foreach (ctx->a->ns, it, ns) {
@@ -127,9 +162,13 @@ static void sdb_diff_ctx(SdbDiffCtx *ctx) {
 			DIFF(ctx,
 				sdb_diff_report_ns(ctx, ns, false);
 				rz_list_append(ctx->path, ns->name);
-				sdb_diff_report(ctx, ns->sdb, false);
+				sdb_diff_report(ctx, ns->sdb, false, NULL);
 				rz_list_pop(ctx->path);
 				, );
+			continue;
+		}
+		if (is_compared(&self, ns->sdb, b_ns)) {
+			// both sides have a cycle
 			continue;
 		}
 		Sdb *a = ctx->a;
@@ -137,7 +176,7 @@ static void sdb_diff_ctx(SdbDiffCtx *ctx) {
 		ctx->a = ns->sdb;
 		ctx->b = b_ns;
 		rz_list_append(ctx->path, ns->name);
-		sdb_diff_ctx(ctx);
+		sdb_diff_ctx(ctx, &self);
 		rz_list_pop(ctx->path);
 		ctx->a = a;
 		ctx->b = b;
@@ -147,7 +186,7 @@ static void sdb_diff_ctx(SdbDiffCtx *ctx) {
 			DIFF(ctx,
 				sdb_diff_report_ns(ctx, ns, true);
 				rz_list_append(ctx->path, ns->name);
-				sdb_diff_report(ctx, ns->sdb, true);
+				sdb_diff_report(ctx, ns->sdb, true, NULL);
 				rz_list_pop(ctx->path);
 				, );
 		}
@@ -176,7 +215,7 @@ RZ_API bool sdb_diff_eq(Sdb *a, Sdb *b, VALUE_EQ_F eq, SdbDiffCallback cb, void 
 	if (!ctx.path) {
 		return false;
 	}
-	sdb_diff_ctx(&ctx);
+	sdb_diff_ctx(&ctx, NULL);
 	rz_list_free(ctx.path);
 	return ctx.equal;
 }

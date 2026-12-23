@@ -79,15 +79,13 @@ static const char *sdb_anext2(const char *str, const char **next) {
 // TODO: move this into fmt?
 RZ_API ut64 *sdb_fmt_array_num(const char *list) {
 	ut64 *retp, *ret = NULL;
-	ut32 size;
 	const char *next, *ptr = list;
 	if (list && *list) {
-		ut32 len = (ut32)sdb_alen(list);
-		size = sizeof(ut64) * (len + 1);
-		if (size < len) {
+		size_t len = sdb_alen(list);
+		if (len >= SIZE_MAX / sizeof(ut64)) {
 			return NULL;
 		}
-		retp = ret = (ut64 *)malloc(size);
+		retp = ret = (ut64 *)malloc(sizeof(ut64) * (len + 1));
 		if (!ret) {
 			return NULL;
 		}

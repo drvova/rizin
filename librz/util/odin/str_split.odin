@@ -7,25 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file")
-REGEX_EXTENDED :: 0x00000080
-@(private = "file")
-REGEX_ZERO_TERMINATED :: max(c.size_t)
-
-// Mirrors RzRegexMatch in rz_regex.h.
-@(private = "file")
-Regex_Match :: struct {
-	group_index:   u32,
-	start, length: c.size_t,
-}
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_regex_new :: proc(pattern: cstring, flags, jit_flags: u32, context_: rawptr) -> rawptr ---
-	rz_regex_free :: proc(regex: rawptr) ---
-	rz_regex_match_all :: proc(regex: rawptr, text: cstring, length, offset: c.size_t, flags: u32) -> ^Pointer_Vector ---
-}
-
 // Replace every separator by a NUL. Returns the number of parts.
 @(export)
 rz_str_split :: proc "c" (text: [^]u8, separator: i8) -> c.size_t {

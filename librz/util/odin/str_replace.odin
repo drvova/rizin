@@ -7,26 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file")
-REGEX_CASELESS :: 0x00000008
-
-// Mirrors RzRegexMatch in rz_regex.h.
-@(private = "file")
-Regex_Match :: struct {
-	group_index:   u32,
-	start, length: c.size_t,
-}
-
-#assert(offset_of(Regex_Match, start) == size_of(rawptr))
-#assert(size_of(Regex_Match) == 3 * size_of(rawptr))
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_regex_new :: proc(pattern: cstring, flags, jit_flags: u32, context_: rawptr) -> rawptr ---
-	rz_regex_free :: proc(regex: rawptr) ---
-	rz_regex_match_first :: proc(regex: rawptr, text: cstring, length, offset: c.size_t, flags: u32) -> ^Pointer_Vector ---
-}
-
 // Replace a by b, or remove it if b is 0. Returns the number of replacements,
 // which is at most 1 if global is not set.
 @(export)

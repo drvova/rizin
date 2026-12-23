@@ -12,6 +12,8 @@
 		RzThreadLock *lock; \
 	};
 
+// The table is NULL after it was moved. It must only be read while holding the
+// lock, so its functions check it instead of the ones defined here.
 #define th_ht_free(name, v) rz_th_##name##_free(v)
 #define th_ht_free_decl(name) \
 	RZ_API void rz_th_##name##_free(th_ht_type(name) * ht) { \
@@ -41,7 +43,7 @@
 
 #define th_ht_kv_op_decl(name, op, ktype, vtype) \
 	RZ_API bool rz_th_##name##_##op(th_ht_type(name) * ht, ktype key, vtype value) { \
-		rz_return_val_if_fail(ht && ht->table, false); \
+		rz_return_val_if_fail(ht, false); \
 		rz_th_lock_enter(ht->lock); \
 		bool ret = name##_##op(ht->table, key, value); \
 		rz_th_lock_leave(ht->lock); \
@@ -50,7 +52,7 @@
 
 #define th_ht_delete_decl(name, ktype) \
 	RZ_API bool rz_th_##name##_delete(th_ht_type(name) * ht, const ktype key) { \
-		rz_return_val_if_fail(ht && ht->table, false); \
+		rz_return_val_if_fail(ht, false); \
 		rz_th_lock_enter(ht->lock); \
 		bool ret = name##_delete(ht->table, key); \
 		rz_th_lock_leave(ht->lock); \
@@ -59,7 +61,7 @@
 
 #define th_ht_find_decl(name, ktype, vtype) \
 	RZ_API vtype rz_th_##name##_find(th_ht_type(name) * ht, const ktype key, bool *found) { \
-		rz_return_val_if_fail(ht && ht->table, 0); \
+		rz_return_val_if_fail(ht, 0); \
 		rz_th_lock_enter(ht->lock); \
 		vtype ret = name##_find(ht->table, key, found); \
 		rz_th_lock_leave(ht->lock); \
@@ -68,7 +70,7 @@
 
 #define th_ht_move_decl(name, type) \
 	RZ_API type *rz_th_##name##_move(th_ht_type(name) * ht) { \
-		rz_return_val_if_fail(ht && ht->table, false); \
+		rz_return_val_if_fail(ht, false); \
 		rz_th_lock_enter(ht->lock); \
 		type *ret = ht->table; \
 		ht->table = NULL; \
@@ -78,7 +80,7 @@
 
 #define th_ht_foreach_decl(name, type) \
 	RZ_API void rz_th_##name##_foreach(th_ht_type(name) * ht, type##ForeachCallback cb, void *user) { \
-		rz_return_if_fail(ht && ht->table && cb); \
+		rz_return_if_fail(ht && cb); \
 		rz_th_lock_enter(ht->lock); \
 		name##_foreach(ht->table, cb, user); \
 		rz_th_lock_leave(ht->lock); \

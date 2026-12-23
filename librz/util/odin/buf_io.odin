@@ -6,12 +6,6 @@ package rz_util
 
 import "core:c"
 
-@(default_calling_convention = "c", private = "file")
-foreign _ {
-	rz_sys_open :: proc(path: cstring, perm, mode: c.int) -> c.int ---
-	rz_sys_truncate_fd :: proc(fd: c.int, length: u64) -> c.int ---
-}
-
 // Access to file descriptors, whose names and types depend on the C library.
 when ODIN_OS == .Windows {
 	@(default_calling_convention = "c", private = "file")

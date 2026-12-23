@@ -201,14 +201,13 @@ RZ_API bool rz_lib_open(RzLib *lib, RZ_NONNULL const char *file) {
 	void *handler = rz_sys_dlopen(file);
 	if (!handler) {
 		RZ_LOG_INFO("Cannot open library: '%s'\n", file);
-		return -1;
+		return false;
 	}
 
 	RzLibStructFunc strf = (RzLibStructFunc)rz_sys_dlsym(handler, lib->symnamefunc);
-	RzLibStruct *stru = NULL;
-	if (strf) {
-		stru = strf();
-	}
+	// only the structure returned by the function is owned
+	RzLibStruct *owned = strf ? strf() : NULL;
+	RzLibStruct *stru = owned;
 	if (!stru) {
 		stru = (RzLibStruct *)rz_sys_dlsym(handler, lib->symname);
 	}
@@ -223,9 +222,7 @@ RZ_API bool rz_lib_open(RzLib *lib, RZ_NONNULL const char *file) {
 		rz_sys_dlclose(handler);
 	}
 
-	if (strf) {
-		free(stru);
-	}
+	free(owned);
 	return res;
 }
 
@@ -308,6 +305,7 @@ RZ_API bool rz_lib_opendir(RzLib *lib, const char *path, bool force) {
 		char *file = rz_file_path_join(path, de->d_name);
 		if (!file) {
 			RZ_LOG_ERROR("Cannot create full path for %s\n", de->d_name);
+			continue;
 		}
 		if (lib_dl_check_filename(file)) {
 			RZ_LOG_INFO("Loading %s\n", file);

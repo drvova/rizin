@@ -15,16 +15,8 @@ KEY_STACK :: "spacestack"
 @(private = "file")
 KEY_SPACES :: "spaces"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_set :: proc(db: rawptr, key, value: cstring) -> c.bool ---
-	sdb_get :: proc(db: rawptr, key: cstring) -> cstring ---
-	sdb_ns :: proc(db: rawptr, name: cstring, create: c.int) -> rawptr ---
-	sdb_foreach :: proc(db: rawptr, callback: proc "c" (user: rawptr, pair: ^HtSSKv) -> c.bool, user: rawptr) -> c.bool ---
-}
-
 @(export)
-rz_serialize_spaces_save :: proc "c" (db: rawptr, spaces: ^Spaces) {
+rz_serialize_spaces_save :: proc "c" (db: ^Sdb, spaces: ^Spaces) {
 	sdb_set(db, KEY_NAME, spaces.name)
 
 	json := pj_new()
@@ -41,7 +33,7 @@ rz_serialize_spaces_save :: proc "c" (db: rawptr, spaces: ^Spaces) {
 	pj_free(json)
 
 	spaces_foreach(spaces, proc "contextless" (space: ^Space, db: rawptr) {
-			sdb_set(db, space.name, "s")
+			sdb_set((^Sdb)(db), space.name, "s")
 		}, sdb_ns(db, KEY_SPACES, 1))
 }
 
@@ -62,7 +54,7 @@ load_space :: proc "c" (spaces: rawptr, pair: ^HtSSKv) -> c.bool {
 // Replace the content of spaces, and its name if load_name is set. The previous
 // content is lost on failure, except if the name is missing.
 @(export)
-rz_serialize_spaces_load :: proc "c" (db: rawptr, spaces: ^Spaces, load_name: c.bool, result: ^List) -> c.bool {
+rz_serialize_spaces_load :: proc "c" (db: ^Sdb, spaces: ^Spaces, load_name: c.bool, result: ^List) -> c.bool {
 	if load_name {
 		name := sdb_get(db, KEY_NAME)
 		if name == nil {

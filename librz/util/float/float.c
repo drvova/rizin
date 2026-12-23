@@ -25,6 +25,7 @@ static RzFloat *float_overflow_result(RzFloatFormat format, bool sign, RzFloatRM
 #include <math.h>
 #include <fenv.h>
 #include <softfloat.h>
+#include "float_long_double.c"
 
 RZ_API RzFloatRPrecision rz_float_ext80_get_rounding_precision(void) {
 	switch (extF80_roundingPrecision) {
@@ -51,7 +52,8 @@ RZ_API bool rz_float_ext80_set_rounding_precision(RzFloatRPrecision precision) {
 
 /**
  * \defgroup rz_float_special_group Special values
- * generates NaN and infinity for float/double/long double
+ * generates NaN and infinity for float/double
+ * \see float_long_double.c for long double
  * \{
  */
 #define define_types_gen_nan(fname, ftype) \
@@ -77,10 +79,8 @@ RZ_API bool rz_float_ext80_set_rounding_precision(RzFloatRPrecision precision) {
 
 define_types_gen_nan(f32, float);
 define_types_gen_nan(f64, double);
-define_types_gen_nan(f128, long double);
 define_types_gen_inf(f32, float);
 define_types_gen_inf(f64, double);
-define_types_gen_inf(f128, long double);
 /** \} */ // end rz_float_special_group
 
 /**
@@ -341,55 +341,6 @@ static int float_exponent(RzFloat *f) {
 	return value;
 }
 
-static bool float_is_mantissa_zero(RzFloat *f) {
-	RzBitVector *mantissa = rz_float_get_mantissa_squashed(f);
-	if (!mantissa) {
-		return false;
-	}
-	bool is_zero = rz_bv_is_zero_vector(mantissa);
-	rz_bv_free(mantissa);
-	return is_zero;
-}
-
-#define define_cast_to_type(fname, ftype, f_ldexp) \
-	static ftype cast_to_##fname(RzFloat *f) { \
-		const ftype zero = 0.0; \
-		const ftype one = 1.0; \
-		const ftype two = 2.0; \
-		bool is_negative = rz_float_is_negative(f); \
-		if (rz_float_is_inf(f)) { \
-			return is_negative ? (one / zero) : (-one / zero); \
-		} else if (rz_float_is_nan(f)) { \
-			return zero / zero; \
-		} else if (rz_float_is_zero(f)) { \
-			return zero; \
-		} \
-		int bias = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_BIAS) - 1; \
-		ut32 manl = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_MAN_LEN); \
-		if (f->r == RZ_FLOAT_IEEE754_BIN_80) { \
-			/* Special case, see [rz_float_info_bin80] for more. */ \
-			manl--; \
-		} \
-		int exponent = float_exponent(f) - bias; \
-		ftype fractional = 0.0; \
-		for (ut32 i = 0; i < manl; ++i) { \
-			if (rz_bv_get(f->s, i)) { \
-				fractional += one; \
-			} \
-			fractional /= two; \
-		} \
-		if (!(!float_exponent(f) && !float_is_mantissa_zero(f))) { \
-			fractional += one; \
-			fractional /= two; \
-		} \
-		ftype result = f_ldexp(fractional, exponent); \
-		return is_negative ? -result : result; \
-	}
-
-define_cast_to_type(float, float, ldexpf);
-define_cast_to_type(double, double, ldexp);
-define_cast_to_type(long_double, long double, ldexpl);
-
 /**
  * \brief return a decimal number (like -1.56) in string form of the float
  * \param f  Float
@@ -416,30 +367,19 @@ RZ_API RZ_OWN char *rz_float_as_dec_string(RZ_NULLABLE RzFloat *f) {
 		break;
 	}
 
-	long double result = 0;
 	switch (f->r) {
 	case RZ_FLOAT_IEEE754_BIN_32:
-		result = cast_to_float(f);
-		break;
 	case RZ_FLOAT_IEEE754_BIN_64:
-		result = cast_to_double(f);
-		break;
 	case RZ_FLOAT_IEEE754_BIN_80:
-		result = cast_to_long_double(f);
-		break;
 	case RZ_FLOAT_IEEE754_BIN_128:
-		result = cast_to_long_double(f);
-		break;
+		return rz_float_long_double_as_string(f);
+	case RZ_FLOAT_IEEE754_BIN_16:
 	case RZ_FLOAT_IEEE754_DEC_64:
-		/* fall-thru */
 	case RZ_FLOAT_IEEE754_DEC_128:
-		/* fall-thru */
 	default:
 		RZ_LOG_ERROR("float: string: unsupported format %u\n", f->r);
 		return NULL;
 	}
-
-	return rz_str_newf("%" LDBLFMTg, result);
 }
 
 /**
@@ -505,6 +445,7 @@ RZ_API bool rz_float_init(RZ_NONNULL RzFloat *f, RzFloatFormat format) {
 	if (!f->s) {
 		return false;
 	}
+	f->r = format;
 
 	return true;
 }
@@ -525,8 +466,6 @@ RZ_API RZ_OWN RzFloat *rz_float_new(RzFloatFormat format) {
 		rz_float_free(f);
 		return NULL;
 	}
-
-	f->r = format;
 
 	return f;
 }
@@ -551,59 +490,53 @@ RZ_API RZ_OWN RzFloat *rz_float_dup(RZ_NONNULL RzFloat *f) {
 	return cp;
 }
 
-#define define_cast_from_value(fname, ftype, f_frexp) \
-	static bool cast_from_##fname##_value(RzFloat *f, ftype value) { \
-		const ftype zero = 0.0; \
-		const ftype one = 1.0; \
-		const ftype two = 2.0; \
-		bool is_negative = false; \
-		if (value <= zero) { \
-			is_negative = true; \
-			value = -value; \
-		} \
+/**
+ * Defines a function which fills a zero float with a value, which must be finite
+ * and not zero. The format of the float must be the one of the type.
+ */
+#define define_store_value(fname, ftype, f_frexp, f_ldexp) \
+	static void store_##fname(RzFloat *f, ftype value) { \
+		st32 bias = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_BIAS); \
+		ut32 man_len = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_MAN_LEN); \
 		int exponent = 0; \
-		ftype fractional = f_frexp(value, &exponent); \
-		int bias = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_BIAS) - 1; \
-		ut32 expl = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_EXP_LEN); \
-		ut32 manl = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_MAN_LEN); \
-		if (exponent <= -bias) { \
-			exponent--; \
+		ftype fraction = f_frexp(value < 0 ? -value : value, &exponent); \
+		/* fraction * 2 is 1.M..M for a normal value */ \
+		st32 biased = exponent - 1 + bias; \
+		if (biased > 0) { \
+			fraction = fraction * 2 - 1; \
+		} else { \
+			fraction = f_ldexp(fraction, biased); \
+			biased = 0; \
 		} \
-		exponent += bias; \
-		while (exponent < 0) { \
-			/* denormalize */ \
-			fractional /= two; \
-			exponent++; \
-		} \
-		/* manbv is the significand's bitvector. */ \
-		RzBitVector *manbv = rz_bv_new_from_ut64(manl + 1, 0); \
-		if (!manbv) { \
-			return false; \
-		} \
-		for (ut32 i = 0; i < manl && fractional != zero; ++i) { \
-			fractional *= two; \
-			if (fractional >= one) { \
-				fractional -= one; \
-				rz_bv_set(manbv, manl - i, true); \
+		for (ut32 i = man_len; i > 0 && fraction != 0; i--) { \
+			fraction *= 2; \
+			if (fraction >= 1) { \
+				fraction -= 1; \
+				rz_bv_set(f->s, i - 1, true); \
 			} \
 		} \
-		if (roundl(fractional) > 0.5l) { \
-			rz_bv_set(manbv, 0, true); \
+		ut32 total_len = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_TOTAL_LEN); \
+		for (ut32 i = man_len; i < total_len - 1; i++, biased >>= 1) { \
+			rz_bv_set(f->s, i, biased & 1); \
 		} \
-		RzBitVector *expbv = rz_bv_new_from_ut64(expl, exponent); \
-		if (!expbv) { \
-			return false; \
-		} \
-		rz_bv_free(f->s); \
-		f->s = pack_float_bv(is_negative, expbv, manbv, f->r); \
-		rz_bv_free(manbv); \
-		rz_bv_free(expbv); \
-		return true; \
+		rz_bv_set(f->s, total_len - 1, value < 0); \
 	}
 
-define_cast_from_value(float, float, frexpf);
-define_cast_from_value(double, double, frexp);
-define_cast_from_value(long_double, long double, frexpl);
+define_store_value(f32, float, frexpf, ldexpf);
+define_store_value(f64, double, frexp, ldexp);
+
+/**
+ * Replaces the bits of \p f with the ones of \p value, which is freed.
+ */
+static bool replace_bits(RZ_NONNULL RzFloat *f, RZ_OWN RZ_NULLABLE RzFloat *value) {
+	if (!value) {
+		return false;
+	}
+	rz_bv_free(f->s);
+	f->s = value->s;
+	free(value);
+	return true;
+}
 
 /**
  * Set float bv from C type `float`
@@ -622,7 +555,7 @@ RZ_API bool rz_float_set_from_f32(RZ_NONNULL RzFloat *f, float value) {
 		return false;
 	}
 
-	return cast_from_float_value(f, value);
+	return replace_bits(f, rz_float_new_from_f32(value));
 }
 
 /**
@@ -642,47 +575,7 @@ RZ_API bool rz_float_set_from_f64(RZ_NONNULL RzFloat *f, double value) {
 		return false;
 	}
 
-	return cast_from_double_value(f, value);
-}
-
-/**
- * Set float bv from C type `long double`
- * \param f      A normal float
- * \param value  Value of type `long double`
- * \return       True if success
- */
-RZ_API bool rz_float_set_from_f80(RZ_NONNULL RzFloat *f, long double value) {
-	rz_return_val_if_fail(f, false);
-
-	// TODO : should we support quadruple float to a given format float ?
-	ut32 exp_len = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_EXP_LEN);
-	ut32 man_len = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_MAN_LEN);
-	if (exp_len != 15 || man_len != 64) {
-		RZ_LOG_ERROR("float: failed to cast float80 to other float conversion\n");
-		return false;
-	}
-
-	return cast_from_long_double_value(f, value);
-}
-
-/**
- * Set float bv from C type `long double`
- * \param f      A normal float
- * \param value  Value of type `long double`
- * \return       True if success
- */
-RZ_API bool rz_float_set_from_f128(RZ_NONNULL RzFloat *f, long double value) {
-	rz_return_val_if_fail(f, false);
-
-	// TODO : should we support quadruple float to a given format float ?
-	ut32 exp_len = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_EXP_LEN);
-	ut32 man_len = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_MAN_LEN);
-	if (exp_len != 15 || man_len != 112) {
-		RZ_LOG_ERROR("float: failed to cast float128 to other float conversion\n");
-		return false;
-	}
-
-	return cast_from_long_double_value(f, value);
+	return replace_bits(f, rz_float_new_from_f64(value));
 }
 
 /**
@@ -704,11 +597,7 @@ RZ_API RZ_OWN RzFloat *rz_float_new_from_f32(float value) {
 		RZ_LOG_ERROR("float: failed to allocate float32\n");
 		return NULL;
 	}
-	if (!rz_float_set_from_f32(f, value)) {
-		RZ_LOG_ERROR("float: failed converting to float32\n");
-		rz_float_free(f);
-		return NULL;
-	}
+	store_f32(f, value);
 	return f;
 }
 
@@ -731,71 +620,7 @@ RZ_API RZ_OWN RzFloat *rz_float_new_from_f64(double value) {
 		RZ_LOG_ERROR("float: failed to allocate float64\n");
 		return NULL;
 	}
-
-	if (!rz_float_set_from_f64(f, value)) {
-		RZ_LOG_ERROR("float: failed converting to float64\n");
-		rz_float_free(f);
-		return NULL;
-	}
-
-	return f;
-}
-
-/**
- * \brief Create a float80 by given the long double value
- * \param value  Long double value
- * \return       RzFloat representation of long double
- */
-RZ_API RZ_OWN RzFloat *rz_float_new_from_f80(long double value) {
-	if (isinf(value)) {
-		return rz_float_new_inf(RZ_FLOAT_IEEE754_BIN_80, value != F128_PINF);
-	} else if (isnan(value)) {
-		return rz_float_new_qnan(RZ_FLOAT_IEEE754_BIN_80);
-	} else if (value == 0) {
-		return rz_float_new_zero(RZ_FLOAT_IEEE754_BIN_80, IS_NEG_ZEROLD(value));
-	}
-
-	RzFloat *f = rz_float_new(RZ_FLOAT_IEEE754_BIN_80);
-	if (!f) {
-		RZ_LOG_ERROR("float: failed to allocate float80\n");
-		return NULL;
-	}
-
-	if (!rz_float_set_from_f80(f, value)) {
-		RZ_LOG_ERROR("float: failed converting to float80\n");
-		rz_float_free(f);
-		return NULL;
-	}
-
-	return f;
-}
-
-/**
- * \brief Create a float128 by given the long double value
- * \param value  Long double value
- * \return       RzFloat representation of long double
- */
-RZ_API RZ_OWN RzFloat *rz_float_new_from_f128(long double value) {
-	if (isinf(value)) {
-		return rz_float_new_inf(RZ_FLOAT_IEEE754_BIN_128, value != F128_PINF);
-	} else if (isnan(value)) {
-		return rz_float_new_qnan(RZ_FLOAT_IEEE754_BIN_128);
-	} else if (value == 0) {
-		return rz_float_new_zero(RZ_FLOAT_IEEE754_BIN_128, IS_NEG_ZEROLD(value));
-	}
-
-	RzFloat *f = rz_float_new(RZ_FLOAT_IEEE754_BIN_128);
-	if (!f) {
-		RZ_LOG_ERROR("float: failed to allocate float128\n");
-		return NULL;
-	}
-
-	if (!rz_float_set_from_f128(f, value)) {
-		RZ_LOG_ERROR("float: failed converting to float128\n");
-		rz_float_free(f);
-		return NULL;
-	}
-
+	store_f64(f, value);
 	return f;
 }
 
@@ -1212,8 +1037,10 @@ RZ_API bool rz_float_set_from_inf(RZ_NONNULL RzFloat *f, bool is_negative) {
  * \return   On success returns true, otherwise false
  */
 RZ_API bool rz_float_set_from_zero(RZ_NONNULL RzFloat *f) {
-	rz_return_val_if_fail(f, false);
-	return rz_bv_set_all(f->s, false);
+	rz_return_val_if_fail(f && f->s, false);
+	// returns the new value of the bits
+	rz_bv_set_all(f->s, false);
+	return true;
 }
 
 /**
@@ -1500,8 +1327,8 @@ RZ_API RZ_OWN RzFloat *rz_float_mod_ieee_bin(RZ_NONNULL RzFloat *left, RZ_NONNUL
 	rz_return_val_if_fail(left && right && left->r == right->r, NULL);
 
 	RzFloat *ret = rz_float_rem_ieee_bin(left, right, mode);
-	if (!ret) {
-		return NULL;
+	if (!ret || rz_float_is_nan(ret)) {
+		return ret;
 	}
 	if (rz_float_get_sign(ret) != rz_float_get_sign(left)) {
 		if (rz_float_is_zero(ret)) {
@@ -1510,6 +1337,10 @@ RZ_API RZ_OWN RzFloat *rz_float_mod_ieee_bin(RZ_NONNULL RzFloat *left, RZ_NONNUL
 		} else {
 			RzFloat *same_sign = NULL;
 			RzFloat *right_abs = rz_float_abs(right);
+			// The exact result is representable in binary80, but not always
+			// with a reduced rounding precision.
+			uint_fast8_t precision = extF80_roundingPrecision;
+			extF80_roundingPrecision = RZ_FLOAT_RPREC_80;
 
 			if (rz_float_is_negative(ret)) {
 				same_sign = rz_float_add(ret, right_abs, mode);
@@ -1517,6 +1348,7 @@ RZ_API RZ_OWN RzFloat *rz_float_mod_ieee_bin(RZ_NONNULL RzFloat *left, RZ_NONNUL
 				same_sign = rz_float_sub(ret, right_abs, mode);
 			}
 
+			extF80_roundingPrecision = precision;
 			rz_float_free(right_abs);
 			rz_float_free(ret);
 			ret = same_sign;
@@ -1688,25 +1520,19 @@ RZ_API RZ_OWN RzFloat *rz_float_trunc(RZ_NONNULL RzFloat *f) {
 	// Round to zero
 	rz_return_val_if_fail(f, NULL);
 	ut32 exp_val = float_exponent(f);
-	ut32 man_len = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_MAN_LEN);
-	ut32 max_pt_pos = man_len;
+	ut32 frac_len = fraction_len(f->r);
 	ut32 bias = rz_float_get_format_info(f->r, RZ_FLOAT_INFO_BIAS);
 
 	if (exp_val < bias) {
 		// magnitude < 1.0
-		return rz_float_new_zero(f->r, false);
+		return rz_float_new_zero(f->r, rz_float_is_negative(f));
 	}
 
-	ut32 pt_pos;
-	ut32 shift_dist = exp_val - bias;
-	pt_pos = max_pt_pos <= shift_dist ? max_pt_pos : shift_dist;
-
-	// set mantissa bits after pt_pos as zero
 	RzFloat *ret = rz_float_dup(f);
-	for (ut32 i = 0; i < max_pt_pos - pt_pos; ++i) {
-		rz_bv_set(ret->s, i, false);
+	ut32 integral_bits = exp_val - bias;
+	if (ret && integral_bits < frac_len) {
+		rz_bv_set_range(ret->s, 0, frac_len - integral_bits - 1, false);
 	}
-
 	return ret;
 }
 
@@ -2248,65 +2074,65 @@ static void normalize_f80_infinity(RzFloat *f, RzBitVector *bv) {
 }
 
 /**
+ * Returns the next float in one direction. NaN and the infinity in this direction
+ * are returned unchanged. Binary80 follows the order of the encoding, which has
+ * unsupported values with a clear integer bit between two exponents.
+ */
+static RZ_OWN RzFloat *next_float(RZ_NONNULL RzFloat *f, bool up) {
+	RzFloat *ret = rz_float_new_from_bv(f->s);
+	if (!ret) {
+		return NULL;
+	}
+	RzFloatSpec spec = rz_float_detect_spec(ret);
+	bool sign = rz_float_is_negative(ret);
+	bool is_nan = spec == RZ_FLOAT_SPEC_QNAN || spec == RZ_FLOAT_SPEC_SNAN;
+	if ((is_nan && !is_f80_noncanonical_nan(ret)) ||
+		spec == (up ? RZ_FLOAT_SPEC_PINF : RZ_FLOAT_SPEC_NINF)) {
+		return ret;
+	}
+	if (spec == RZ_FLOAT_SPEC_ZERO) {
+		// the subnormal number next to zero
+		rz_bv_set(ret->s, 0, true);
+		rz_float_set_sign(ret, !up);
+		return ret;
+	}
+
+	RzBitVector *one = rz_bv_new_one(rz_bv_len(ret->s));
+	if (!one) {
+		rz_float_free(ret);
+		return NULL;
+	}
+	if (up != sign) {
+		rz_bv_add_inplace(ret->s, one, NULL);
+	} else {
+		rz_bv_sub_inplace(ret->s, one, NULL);
+	}
+	rz_bv_free(one);
+	return ret;
+}
+
+/**
  * get least floating-point number representable in (sort x) that is greater than given float
  * BAP ref: val fsucc : 'f float -> 'f float
  * \param f float number
- * \return next float number (least number that is greater than current)
+ * \return next float number (least number that is greater than current), or \p f
+ * itself if it is NaN or positive infinity
  */
 RZ_API RZ_OWN RzFloat *rz_float_succ(RZ_NONNULL RzFloat *f) {
 	rz_return_val_if_fail(f, NULL);
-
-	ut32 len = rz_bv_len(f->s);
-	RzBitVector *bv = rz_bv_dup(f->s);
-	RzBitVector *one = rz_bv_new_one(len);
-	RzBitVector *bv_next;
-	RzFloat *ret = NULL;
-	if (rz_float_is_negative(f)) {
-		// neg succ is x - unit(1)
-		bv_next = rz_bv_sub(bv, one, NULL);
-	} else {
-		// pos succ is x + unit(1)
-		bv_next = rz_bv_add(bv, one, NULL);
-	}
-
-	ret = rz_float_new_from_bv(bv_next);
-
-	rz_bv_free(one);
-	rz_bv_free(bv);
-	rz_bv_free(bv_next);
-
-	return ret;
+	return next_float(f, true);
 }
 
 /**
  * get greatest floating-point number representable in (sort x) that is less than given float
  * BAP ref: fpred : 'f float -> 'f float
  * \param f float number
- * \return previous float number (greatest number that is less than current)
+ * \return previous float number (greatest number that is less than current), or
+ * \p f itself if it is NaN or negative infinity
  */
 RZ_API RZ_OWN RzFloat *rz_float_pred(RZ_NONNULL RzFloat *f) {
 	rz_return_val_if_fail(f, NULL);
-
-	ut32 len = rz_bv_len(f->s);
-	RzBitVector *bv = rz_bv_dup(f->s);
-	RzBitVector *one = rz_bv_new_one(len);
-	RzBitVector *bv_next;
-	RzFloat *ret = NULL;
-	if (rz_float_is_negative(f)) {
-		// neg pred is x + unit(1)
-		bv_next = rz_bv_add(bv, one, NULL);
-	} else {
-		// pos pred is x - unit(1)
-		bv_next = rz_bv_sub(bv, one, NULL);
-	}
-
-	ret = rz_float_new_from_bv(bv_next);
-
-	rz_bv_free(one);
-	rz_bv_free(bv);
-	rz_bv_free(bv_next);
-
-	return ret;
+	return next_float(f, false);
 }
 
 /**

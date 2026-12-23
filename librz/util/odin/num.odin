@@ -20,14 +20,6 @@ BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
 foreign _ {
 	arc4random :: proc() -> u32 ---
 	arc4random_uniform :: proc(upper_bound: u32) -> u32 ---
-	rz_time_now :: proc() -> u64 ---
-	rz_num_math_value :: proc(num: ^Num, expression: cstring, value: ^Num_Value, error: ^cstring) -> c.bool ---
-	rz_num_value_store_free :: proc(store: rawptr) ---
-	rz_big_to_int :: proc(big: rawptr) -> i64 ---
-	rz_big_free :: proc(big: rawptr) ---
-	rz_big_decimal_to_ut64 :: proc(decimal: rawptr) -> u64 ---
-	rz_big_decimal_to_double :: proc(decimal: rawptr) -> f64 ---
-	rz_big_decimal_free :: proc(decimal: rawptr) ---
 }
 
 // Mirrors RzNumKind in rz_num.h.
@@ -66,9 +58,9 @@ Num_Value :: struct {
 	val:      struct #raw_union {
 		n:           u64,
 		d:           f64,
-		big:         rawptr,
-		bit_vector: ^Bit_Vector,
-		big_decimal: rawptr,
+		big:         ^Num_Big,
+		bit_vector:  ^Bit_Vector,
+		big_decimal: ^Big_Decimal,
 	},
 }
 
@@ -106,8 +98,8 @@ Num :: struct {
 	userptr:       rawptr,
 	dbz:           c.int,
 	nc:            Num_Calc,
-	// HtSP of the variables which the evaluator keeps.
-	expr_vars:     rawptr,
+	// The variables which the evaluator keeps.
+	expr_vars:     ^HtSP,
 }
 
 // test_rz_num_layout checks the C side of the same layouts on 64-bit hosts.
@@ -182,8 +174,7 @@ index_of :: proc "contextless" (text: string, character: u8) -> int {
 
 // Truncates towards zero. Negative numbers become two's complement, NaN 0, and
 // numbers out of range saturate.
-@(private = "file")
-float_to_u64 :: proc "contextless" (value: f64) -> u64 {
+num_f64_to_u64 :: proc "contextless" (value: f64) -> u64 {
 	TWO_POW_64 :: 18446744073709551616.0
 	switch {
 	case value != value:
@@ -199,13 +190,12 @@ float_to_u64 :: proc "contextless" (value: f64) -> u64 {
 }
 
 // Counterpart of rz_num_value_to_ut64().
-@(private = "file")
-value_to_u64 :: proc "contextless" (value: ^Num_Value) -> u64 {
+num_value_to_u64 :: proc "contextless" (value: ^Num_Value) -> u64 {
 	switch value.kind {
 	case .Ut64:
 		return value.val.n
 	case .Float:
-		return float_to_u64(value.val.d)
+		return num_f64_to_u64(value.val.d)
 	case .Big:
 		return u64(rz_big_to_int(value.val.big))
 	case .Bit_Vector:
@@ -219,8 +209,7 @@ value_to_u64 :: proc "contextless" (value: ^Num_Value) -> u64 {
 }
 
 // Counterpart of rz_num_value_to_double(), which reads integers as signed.
-@(private = "file")
-value_to_f64 :: proc "contextless" (value: ^Num_Value) -> f64 {
+num_value_to_f64 :: proc "contextless" (value: ^Num_Value) -> f64 {
 	switch value.kind {
 	case .Ut64:
 		return f64(i64(value.val.n))
@@ -238,8 +227,7 @@ value_to_f64 :: proc "contextless" (value: ^Num_Value) -> f64 {
 	return 0
 }
 
-@(private = "file")
-value_fini :: proc "contextless" (value: ^Num_Value) {
+num_value_fini :: proc "contextless" (value: ^Num_Value) {
 	#partial switch value.kind {
 	case .Big:
 		rz_big_free(value.val.big)
@@ -558,9 +546,9 @@ leading_value :: proc "contextless" (text: cstring) -> (number: u64, ok: bool) {
 	ok = bool(rz_num_math_value(nil, token, &value, &error))
 	free(rawptr(error))
 	if ok {
-		number = value_to_u64(&value)
+		number = num_value_to_u64(&value)
 	}
-	value_fini(&value)
+	num_value_fini(&value)
 	return
 }
 
@@ -789,7 +777,7 @@ evaluate :: proc "contextless" (num: ^Num, expression: cstring, checked: bool) -
 	ok := rz_num_math_value(num, expression, &value, nil if checked else &error)
 	defer {
 		free(rawptr(error))
-		value_fini(&value)
+		num_value_fini(&value)
 	}
 	// Names with a colon and segment addresses are errors at this point, too.
 	if checked && value.err != .Parse && (!ok || !value_fits_u64(&value)) {
@@ -797,8 +785,8 @@ evaluate :: proc "contextless" (num: ^Num, expression: cstring, checked: bool) -
 		return 0
 	}
 	if ok {
-		number = value_to_u64(&value)
-		return finish(num, number, value_to_f64(&value) if num != nil else 0)
+		number = num_value_to_u64(&value)
+		return finish(num, number, num_value_to_f64(&value) if num != nil else 0)
 	}
 
 	#partial switch value.err {

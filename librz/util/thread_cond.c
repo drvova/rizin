@@ -61,7 +61,7 @@ RZ_API void rz_th_cond_signal_all(RZ_NONNULL RzThreadCond *cond) {
  * \param  lock  The RzThreadLock lock to use (the lock must be already taken by the thread)
  */
 RZ_API void rz_th_cond_wait(RZ_NONNULL RzThreadCond *cond, RZ_NONNULL RzThreadLock *lock) {
-	rz_return_if_fail(cond);
+	rz_return_if_fail(cond && lock);
 #if HAVE_PTHREAD
 	pthread_cond_wait(&cond->cond, &lock->lock);
 #elif __WINDOWS__

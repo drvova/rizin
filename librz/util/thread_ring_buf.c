@@ -17,11 +17,13 @@
  * think about pointer ownership or lifetime.
  */
 
+// The ring buffer may be freed as soon as threads_awaiting is 0, so nothing else
+// can be used after decrementing it.
 #define LEAVE_RBUF() \
+	rz_th_lock_leave(rbuf->lock); \
 	rz_th_lock_enter(rbuf->counter_lock); \
 	rbuf->threads_awaiting--; \
-	rz_th_lock_leave(rbuf->counter_lock); \
-	rz_th_lock_leave(rbuf->lock);
+	rz_th_lock_leave(rbuf->counter_lock);
 
 #define ENTER_RBUF() \
 	rz_th_lock_enter(rbuf->counter_lock); \
@@ -82,7 +84,9 @@ RZ_API RZ_OWN RzThreadRingBuf *rz_th_ring_buf_new(size_t n, size_t elem_size) {
 		rz_warn_if_reached();
 		return NULL;
 	}
-	rbuf->buf = RZ_NEWS(ut8, n * elem_size);
+	if (n <= SIZE_MAX / elem_size) {
+		rbuf->buf = RZ_NEWS(ut8, n * elem_size);
+	}
 	if (!rbuf->buf) {
 		goto err_free;
 	}
@@ -108,7 +112,15 @@ err_free:
 	rz_th_lock_free(rbuf->counter_lock);
 	rz_th_lock_free(rbuf->lock);
 	free(rbuf->buf);
+	free(rbuf);
 	return NULL;
+}
+
+static bool has_threads(RzThreadRingBuf *rbuf) {
+	rz_th_lock_enter(rbuf->counter_lock);
+	bool res = rbuf->threads_awaiting > 0;
+	rz_th_lock_leave(rbuf->counter_lock);
+	return res;
 }
 
 RZ_API void rz_th_ring_buf_free(RZ_OWN RZ_NULLABLE RzThreadRingBuf *rbuf) {
@@ -143,7 +155,7 @@ RZ_API RzThreadRingBufResult rz_th_ring_buf_close(RZ_BORROW RZ_NONNULL RzThreadR
 	rz_th_cond_signal_all(rbuf->reader_wait_cond);
 	LEAVE_RBUF();
 
-	while (rbuf->threads_awaiting) {
+	while (has_threads(rbuf)) {
 		rz_sys_usleep(RBUF_CLOSE_ITERVAL_US);
 	}
 	return RZ_THREAD_RING_BUF_OK;
@@ -320,9 +332,7 @@ RZ_API bool rz_th_ring_buf_is_open(RZ_BORROW RZ_NONNULL RzThreadRingBuf *rbuf) {
 
 	bool closed = rbuf->closed;
 
-	rz_th_lock_leave(rbuf->lock);
-	rbuf->threads_awaiting--;
-
+	LEAVE_RBUF();
 	return !closed;
 }
 

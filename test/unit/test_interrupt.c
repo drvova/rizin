@@ -134,6 +134,81 @@ bool test_rz_interrupt_null_inputs(void) {
 	mu_end;
 }
 
+bool test_rz_interrupt_layout(void) {
+	const size_t p = sizeof(void *);
+	mu_assert_eq(rz_offsetof(RzInterrupt, is_breaked), 0, "is_breaked");
+	mu_assert_eq(rz_offsetof(RzInterrupt, hook_signals), 1, "hook_signals");
+	const size_t timeout = rz_offsetof(RzInterrupt, timeout);
+	mu_assert_true(timeout == 8 || timeout == 4, "timeout");
+	mu_assert_eq(rz_offsetof(RzInterrupt, break_stack), timeout + 8, "break_stack");
+	mu_assert_eq(rz_offsetof(RzInterrupt, current_cb), timeout + 8 + p, "current_cb");
+	mu_assert_eq(rz_offsetof(RzInterrupt, current_user), timeout + 8 + 2 * p, "current_user");
+	mu_assert_eq(rz_offsetof(RzInterrupt, user), timeout + 8 + 3 * p, "user");
+	mu_assert_eq(rz_offsetof(RzInterrupt, sleep_begin), timeout + 8 + 4 * p, "sleep_begin");
+	mu_assert_eq(rz_offsetof(RzInterrupt, sleep_end), timeout + 8 + 5 * p, "sleep_end");
+	mu_assert_eq(rz_offsetof(RzInterrupt, cb_break), timeout + 8 + 6 * p, "cb_break");
+	mu_assert_eq(sizeof(RzInterrupt), timeout + 8 + 7 * p, "size");
+	mu_end;
+}
+
+bool test_rz_interrupt_clear_sigint(void) {
+	RzInterrupt *intr = rz_interrupt_new();
+	mu_assert_notnull(intr, "rz_interrupt_new failed");
+	rz_interrupt_set_hook_signals(intr, true);
+	rz_interrupt_break_push(intr, NULL, NULL);
+	rz_interrupt_raise_sigint();
+	mu_assert_true(rz_interrupt_is_breaked(intr), "should be breaked after raise_sigint");
+	rz_interrupt_break_clear(intr);
+	mu_assert_false(rz_interrupt_is_breaked(intr), "should not be breaked after clear");
+	rz_interrupt_raise_sigint();
+	mu_assert_true(rz_interrupt_is_breaked(intr), "should be breaked by the next signal");
+	rz_interrupt_break_pop(intr);
+	mu_assert_false(rz_interrupt_is_breaked(intr), "should not be breaked after pop");
+	rz_interrupt_free(intr);
+	mu_end;
+}
+
+bool test_rz_interrupt_change_hook_signals(void) {
+	RzInterrupt *intr = rz_interrupt_new();
+	mu_assert_notnull(intr, "rz_interrupt_new failed");
+
+	// The setting changes while signals are not hooked, and while they are.
+	rz_interrupt_break_push(intr, NULL, NULL);
+	rz_interrupt_set_hook_signals(intr, true);
+	rz_interrupt_break_pop(intr);
+	rz_interrupt_break_push(intr, NULL, NULL);
+	rz_interrupt_raise_sigint();
+	mu_assert_true(rz_interrupt_is_breaked(intr), "signals are hooked");
+	rz_interrupt_set_hook_signals(intr, false);
+	rz_interrupt_break_end(intr);
+
+	rz_interrupt_set_hook_signals(intr, true);
+	mu_assert_false(rz_interrupt_is_breaked(intr), "signals are not hooked anymore");
+	rz_interrupt_break_push(intr, NULL, NULL);
+	mu_assert_false(rz_interrupt_is_breaked(intr), "should not be breaked initially");
+	rz_interrupt_raise_sigint();
+	mu_assert_true(rz_interrupt_is_breaked(intr), "signals are hooked again");
+	rz_interrupt_free(intr);
+	mu_end;
+}
+
+bool test_rz_interrupt_timeout_expires(void) {
+	RzInterrupt *intr = rz_interrupt_new();
+	mu_assert_notnull(intr, "rz_interrupt_new failed");
+	rz_interrupt_timeout(intr, 1000);
+	mu_assert_true(intr->timeout > 0, "timeout is set");
+	mu_assert_false(rz_interrupt_is_breaked(intr), "timeout did not expire");
+	intr->timeout = 1;
+	mu_assert_true(rz_interrupt_is_breaked(intr), "timeout expired");
+	mu_assert_eq(intr->timeout, 0, "timeout is disabled");
+	rz_interrupt_break_timeout(intr, 1000);
+	mu_assert_true(intr->timeout > 0, "timeout is set");
+	rz_interrupt_break_timeout(intr, 1000);
+	mu_assert_eq(intr->timeout, 0, "a second call disables it");
+	rz_interrupt_free(intr);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_interrupt_new_free);
 	mu_run_test(test_rz_interrupt_raise_and_callbacks);
@@ -142,6 +217,10 @@ bool all_tests(void) {
 	mu_run_test(test_rz_interrupt_break_clear_and_end);
 	mu_run_test(test_rz_interrupt_timeout);
 	mu_run_test(test_rz_interrupt_null_inputs);
+	mu_run_test(test_rz_interrupt_layout);
+	mu_run_test(test_rz_interrupt_clear_sigint);
+	mu_run_test(test_rz_interrupt_change_hook_signals);
+	mu_run_test(test_rz_interrupt_timeout_expires);
 	return tests_passed != tests_run;
 }
 

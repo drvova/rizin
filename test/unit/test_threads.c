@@ -8,6 +8,12 @@
 #include <rz_userconf.h>
 #include "minunit.h"
 #include "rz_types.h"
+#if __linux__
+#include <pthread.h>
+#include <sched.h>
+#include <semaphore.h>
+#include <unistd.h>
+#endif
 
 bool test_thread_limit(void) {
 	const RzThreadNCores n_thread_limit = N_THREAD_LIMIT;
@@ -866,6 +872,363 @@ bool test_thread_ring_buf_reader_cond(void) {
 	mu_end;
 }
 
+#define THREAD_POLL_INTERVAL_US 1000
+#define THREAD_POLL_MAX         5000
+
+/**
+ * Waits until the thread terminated, but at most for some seconds.
+ */
+static bool thread_terminates(const RzThread *th) {
+	for (size_t i = 0; i < THREAD_POLL_MAX; i++) {
+		if (rz_th_terminated(th)) {
+			return true;
+		}
+		rz_sys_usleep(THREAD_POLL_INTERVAL_US);
+	}
+	return false;
+}
+
+bool test_thread_atomic_bool(void) {
+	for (int i = 0; i < 2; i++) {
+		RzAtomicBool *tbool = rz_atomic_bool_new(i);
+		mu_assert_notnull(tbool, "rz_atomic_bool_new() null check");
+		mu_assert_eq(rz_atomic_bool_get(tbool), i, "initial value");
+		rz_atomic_bool_set(tbool, !i);
+		mu_assert_eq(rz_atomic_bool_get(tbool), !i, "changed value");
+		rz_atomic_bool_free(tbool);
+	}
+	mu_end;
+}
+
+#if __linux__ && !__ANDROID__
+bool test_thread_native_types(void) {
+	// Limits and constants of librz/util/odin/thread.odin and thread_pool.odin.
+	mu_assert_eq(sizeof(pthread_t), sizeof(void *), "thread");
+	mu_assert_true(sizeof(pthread_mutex_t) <= 48, "mutex");
+	mu_assert_true(sizeof(pthread_cond_t) <= 48, "condition");
+	mu_assert_true(sizeof(sem_t) <= 32, "semaphore");
+	mu_assert_true(sizeof(pthread_mutexattr_t) <= 8, "mutex attributes");
+	mu_assert_eq(sizeof(cpu_set_t), 128, "set of CPUs");
+	mu_assert_eq(PTHREAD_CANCEL_ENABLE, 0, "enable cancellation");
+	mu_assert_eq(PTHREAD_CANCEL_ASYNCHRONOUS, 1, "asynchronous cancellation");
+	mu_assert_eq(PTHREAD_MUTEX_RECURSIVE, 1, "recursive mutex");
+	mu_assert_eq(_SC_NPROCESSORS_ONLN, 84, "number of processors");
+	mu_end;
+}
+#endif
+
+static void *thread_return_user(void *user) {
+	return user;
+}
+
+bool test_thread_terminated_retv(void) {
+	// The return value must be visible as soon as the thread counts as terminated.
+	int value = 0;
+	for (size_t i = 0; i < 100; i++) {
+		RzThread *th = rz_th_new(thread_return_user, &value);
+		mu_assert_notnull(th, "rz_th_new null check");
+		mu_assert_ptreq(rz_th_get_user(th), &value, "user");
+		mu_assert_true(thread_terminates(th), "thread terminates");
+		mu_assert_ptreq(rz_th_get_retv(th), &value, "return value");
+		mu_assert_true(rz_th_wait(th), "join");
+		rz_th_free(th);
+	}
+	mu_end;
+}
+
+#if __linux__ && defined(__GLIBC__)
+static void *thread_wait_sem(void *user) {
+	rz_th_sem_wait(user);
+	return NULL;
+}
+
+bool test_thread_name(void) {
+	char name[16] = "unchanged";
+	RzThreadSemaphore *stop = rz_th_sem_new(0);
+	mu_assert_notnull(stop, "rz_th_sem_new null check");
+	RzThread *th = rz_th_new(thread_wait_sem, stop);
+	mu_assert_notnull(th, "rz_th_new null check");
+	mu_assert_true(rz_th_set_name(th, "rizin-worker"), "set name");
+	mu_assert_true(rz_th_get_name(th, name, sizeof(name)), "get name");
+	mu_assert_streq(name, "rizin-worker", "name");
+	mu_assert_false(rz_th_set_name(th, "more than 15 bytes"), "name is too long");
+	mu_assert_false(rz_th_get_name(th, name, strlen("rizin-worker")), "buffer is too small");
+	rz_th_sem_post(stop);
+	rz_th_wait(th);
+	rz_th_free(th);
+	rz_th_sem_free(stop);
+	mu_end;
+}
+
+static void *thread_get_affinity(void *user) {
+	RzThreadSemaphore *start = user;
+	rz_th_sem_wait(start);
+	cpu_set_t set;
+	CPU_ZERO(&set);
+	if (sched_getaffinity(0, sizeof(set), &set) != 0 || CPU_COUNT(&set) != 1) {
+		return NULL;
+	}
+	for (size_t i = 0; i < CPU_SETSIZE; i++) {
+		if (CPU_ISSET(i, &set)) {
+			return (void *)(size_t)(i + 1);
+		}
+	}
+	return NULL;
+}
+
+bool test_thread_affinity(void) {
+	cpu_set_t before, after;
+	CPU_ZERO(&before);
+	CPU_ZERO(&after);
+	mu_assert_eq(sched_getaffinity(0, sizeof(before), &before), 0, "get affinity");
+	int cpuid = CPU_SETSIZE - 1;
+	while (cpuid > 0 && !CPU_ISSET(cpuid, &before)) {
+		cpuid--;
+	}
+
+	RzThreadSemaphore *start = rz_th_sem_new(0);
+	mu_assert_notnull(start, "rz_th_sem_new null check");
+	RzThread *th = rz_th_new(thread_get_affinity, start);
+	mu_assert_notnull(th, "rz_th_new null check");
+	bool res = rz_th_set_affinity(th, cpuid);
+	bool invalid = rz_th_set_affinity(th, -1);
+	rz_th_sem_post(start);
+	rz_th_wait(th);
+	mu_assert_true(res, "set affinity");
+	mu_assert_false(invalid, "set affinity to an invalid cpu");
+	mu_assert_eq((size_t)rz_th_get_retv(th), (size_t)cpuid + 1, "the thread runs only on the given cpu");
+	mu_assert_eq(sched_getaffinity(0, sizeof(after), &after), 0, "get affinity");
+	mu_assert_true(CPU_EQUAL(&before, &after), "the calling thread is not affected");
+	rz_th_free(th);
+	rz_th_sem_free(start);
+	mu_end;
+}
+
+bool test_thread_iterator_no_threads(void) {
+	bool visited = false;
+	bool user = false;
+	RzList *list = rz_list_new();
+	RzPVector *pvec = rz_pvector_new(NULL);
+	rz_list_append(list, &visited);
+	rz_pvector_push(pvec, &visited);
+
+	// No thread can start with a stack which does not fit into the address space.
+	pthread_attr_t normal, huge;
+	mu_assert_eq(pthread_getattr_default_np(&normal), 0, "get default attributes");
+	pthread_attr_init(&huge);
+	pthread_attr_setstacksize(&huge, SIZE_MAX / 4 * 3);
+	mu_assert_eq(pthread_setattr_default_np(&huge), 0, "set default attributes");
+	bool res_list = rz_th_iterate_list(list, (RzThreadIterator)thread_set_bool_arg, 2, &user);
+	bool res_pvec = rz_th_iterate_pvector(pvec, (RzThreadIterator)thread_set_bool_arg, 2, &user);
+	pthread_setattr_default_np(&normal);
+	pthread_attr_destroy(&normal);
+	pthread_attr_destroy(&huge);
+
+	mu_assert_false(visited, "nothing was visited");
+	mu_assert_false(res_list, "list was not iterated and must return false");
+	mu_assert_false(res_pvec, "pvec was not iterated and must return false");
+	rz_list_free(list);
+	rz_pvector_free(pvec);
+	mu_end;
+}
+
+typedef struct {
+	RzThreadPool *pool;
+	RzThreadSemaphore *start;
+	RzThread *other;
+	bool wait_result;
+	bool other_terminated;
+} PoolWaitCtx;
+
+static void *thread_pool_wait_all(void *user) {
+	PoolWaitCtx *ctx = user;
+	rz_th_sem_wait(ctx->start);
+	// This thread is a part of the pool, and glibc refuses to let a thread wait for itself.
+	ctx->wait_result = rz_th_pool_wait(ctx->pool);
+	ctx->other_terminated = rz_th_terminated(ctx->other);
+	return NULL;
+}
+
+static void *thread_sleep(void *user) {
+	rz_sys_usleep(THREAD_SLEEP_PUSH_MICROSEC);
+	return NULL;
+}
+
+bool test_thread_pool_wait_failure(void) {
+	PoolWaitCtx ctx = {
+		.pool = rz_th_pool_new(2),
+		.start = rz_th_sem_new(0),
+		.wait_result = true,
+	};
+	mu_assert_notnull(ctx.pool, "rz_th_pool_new null check");
+	mu_assert_eq(rz_th_pool_size(ctx.pool), 2, "pool size");
+	RzThread *waiter = rz_th_new(thread_pool_wait_all, &ctx);
+	ctx.other = rz_th_new(thread_sleep, NULL);
+	mu_assert_true(rz_th_pool_add_thread(ctx.pool, waiter), "add");
+	mu_assert_true(rz_th_pool_add_thread(ctx.pool, ctx.other), "add");
+	mu_assert_false(rz_th_pool_add_thread(ctx.pool, waiter), "pool is full");
+	mu_assert_ptreq(rz_th_pool_get_thread(ctx.pool, 0), waiter, "first thread");
+	mu_assert_ptreq(rz_th_pool_get_thread(ctx.pool, 1), ctx.other, "second thread");
+	rz_th_sem_post(ctx.start);
+	mu_assert_true(rz_th_wait(waiter), "wait");
+	if (!ctx.other_terminated) {
+		rz_th_wait(ctx.other);
+	}
+	mu_assert_false(ctx.wait_result, "not all threads could be waited for");
+	mu_assert_true(ctx.other_terminated, "the other thread was waited for");
+	rz_th_pool_free(ctx.pool);
+	rz_th_sem_free(ctx.start);
+	mu_end;
+}
+#endif
+
+bool test_thread_queue_pop_all_close(void) {
+	// Removing all elements must wake up threads which wait for an empty queue.
+	RzThreadQueue *queue = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, NULL);
+	rz_th_queue_push(queue, (void *)(size_t)42, true);
+	RzThread *waiter = rz_th_new((RzThreadFunction)thread_queue_waiter, queue);
+	rz_sys_usleep(THREAD_SETTLE_CHECK_US);
+	RzList *list = rz_th_queue_pop_all(queue);
+	mu_assert_eq(rz_list_length(list), 1, "popped elements");
+	rz_list_free(list);
+	bool terminated = thread_terminates(waiter);
+	if (!terminated) {
+		rz_th_queue_close(queue);
+	}
+	rz_th_wait(waiter);
+	mu_assert_true(terminated, "the waiter has closed the queue");
+	mu_assert_true(rz_th_queue_is_closed(queue), "queue closed");
+	rz_th_free(waiter);
+	rz_th_queue_free(queue);
+	mu_end;
+}
+
+static void *thread_queue_pop_all_many(void *user) {
+	for (size_t i = 0; i < 20000; i++) {
+		rz_list_free(rz_th_queue_pop_all(user));
+	}
+	return NULL;
+}
+
+bool test_thread_queue_pop_all_concurrent(void) {
+	// Each thread frees lists which the others may still see as the queue's list.
+	RzThreadQueue *queue = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, NULL);
+	RzThread *ths[4];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+		ths[i] = rz_th_new(thread_queue_pop_all_many, queue);
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+		rz_th_wait(ths[i]);
+		rz_th_free(ths[i]);
+	}
+	mu_assert_true(rz_th_queue_is_empty(queue), "queue is empty");
+	rz_th_queue_free(queue);
+	mu_end;
+}
+
+static void *thread_ht_move(void *user) {
+	return rz_th_ht_uu_move(user);
+}
+
+bool test_thread_ht_move(void) {
+	// Only one of several threads becomes the owner of the table.
+	RzThreadHtUU *ht = rz_th_ht_uu_new(ht_uu_new());
+	mu_assert_notnull(ht, "rz_th_ht_uu_new null check");
+	mu_assert_true(rz_th_ht_uu_insert(ht, 1, 42), "insert");
+	RzThread *ths[4];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+		ths[i] = rz_th_new(thread_ht_move, ht);
+	}
+	HtUU *table = NULL;
+	size_t owners = 0;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+		rz_th_wait(ths[i]);
+		HtUU *moved = rz_th_get_retv(ths[i]);
+		if (moved) {
+			table = moved;
+			owners++;
+		}
+		rz_th_free(ths[i]);
+	}
+	mu_assert_eq(owners, 1, "owners of the table");
+	mu_assert_eq(ht_uu_find(table, 1, NULL), 42, "moved value");
+	ht_uu_free(table);
+	rz_th_ht_uu_free(ht);
+	mu_end;
+}
+
+bool test_thread_ring_buf_overflow(void) {
+	mu_assert_null(rz_th_ring_buf_new(SIZE_MAX / 2 + 1, 2), "size overflows to 0");
+	mu_assert_null(rz_th_ring_buf_new(SIZE_MAX / 8 + 2, 8), "size overflows to 8");
+	mu_end;
+}
+
+static void *thread_rbuf_check_many(void *user) {
+	for (size_t i = 0; i < 50000; i++) {
+		rz_th_ring_buf_is_open(user);
+		rz_th_ring_buf_is_empty(user);
+	}
+	return NULL;
+}
+
+bool test_thread_ring_buf_is_open_concurrent(void) {
+	// rz_th_ring_buf_close() never returns if the counter of active threads is wrong.
+	RzThreadRingBuf *rbuf = rz_th_ring_buf_new(1, sizeof(ut64));
+	RzThread *ths[4];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+		ths[i] = rz_th_new(thread_rbuf_check_many, rbuf);
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+		rz_th_wait(ths[i]);
+		rz_th_free(ths[i]);
+	}
+	RzThread *closer = rz_th_new((RzThreadFunction)rz_th_ring_buf_close, rbuf);
+	mu_assert_true(thread_terminates(closer), "the ring buffer can be closed");
+	rz_th_wait(closer);
+	mu_assert_eq((size_t)rz_th_get_retv(closer), RZ_THREAD_RING_BUF_OK, "close");
+	rz_th_free(closer);
+	rz_th_ring_buf_free(rbuf);
+	mu_end;
+}
+
+typedef struct {
+	RzThreadRingBuf *rbuf;
+	RzThreadSemaphore *started;
+} RingBufWaitCtx;
+
+static void *thread_rbuf_take_until_closed(void *user) {
+	RingBufWaitCtx *ctx = user;
+	ut64 out;
+	rz_th_sem_post(ctx->started);
+	return (void *)(size_t)rz_th_ring_buf_take_blocking(ctx->rbuf, &out);
+}
+
+bool test_thread_ring_buf_free_waiting(void) {
+	// No waiting thread may use the ring buffer anymore when closing returns.
+	RzThreadSemaphore *started = rz_th_sem_new(0);
+	for (size_t round = 0; round < 20; round++) {
+		RingBufWaitCtx ctx = {
+			.rbuf = rz_th_ring_buf_new(1, sizeof(ut64)),
+			.started = started,
+		};
+		RzThread *ths[4];
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+			ths[i] = rz_th_new(thread_rbuf_take_until_closed, &ctx);
+			rz_th_sem_wait(started);
+		}
+		// Let all threads enter the ring buffer, they cannot be observed there.
+		rz_sys_usleep(2 * THREAD_SETTLE_CHECK_US);
+		rz_th_ring_buf_free(ctx.rbuf);
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+			rz_th_wait(ths[i]);
+			mu_assert_eq((size_t)rz_th_get_retv(ths[i]), RZ_THREAD_RING_BUF_CLOSED, "closed");
+			rz_th_free(ths[i]);
+		}
+	}
+	rz_th_sem_free(started);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_thread_limit);
 	mu_run_test(test_thread_pool_cores);
@@ -882,6 +1245,23 @@ int all_tests() {
 	mu_run_test(test_thread_ring_buf_writer_clear);
 	mu_run_test(test_thread_ring_buf_writer_close);
 	mu_run_test(test_thread_ring_buf_reader_cond);
+	mu_run_test(test_thread_atomic_bool);
+	mu_run_test(test_thread_terminated_retv);
+#if __linux__ && !__ANDROID__
+	mu_run_test(test_thread_native_types);
+#endif
+#if __linux__ && defined(__GLIBC__)
+	mu_run_test(test_thread_name);
+	mu_run_test(test_thread_affinity);
+	mu_run_test(test_thread_iterator_no_threads);
+	mu_run_test(test_thread_pool_wait_failure);
+#endif
+	mu_run_test(test_thread_queue_pop_all_close);
+	mu_run_test(test_thread_queue_pop_all_concurrent);
+	mu_run_test(test_thread_ht_move);
+	mu_run_test(test_thread_ring_buf_overflow);
+	mu_run_test(test_thread_ring_buf_is_open_concurrent);
+	mu_run_test(test_thread_ring_buf_free_waiting);
 	return tests_passed != tests_run;
 }
 

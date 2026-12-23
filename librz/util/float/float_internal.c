@@ -247,10 +247,19 @@ static bool rz_make_fabs(RzFloat *f) {
 }
 
 /**
+ * Number of fraction bits, which are the ones after the radix point. Only the
+ * mantissa of binary80 starts with an explicit integer bit.
+ */
+static ut32 fraction_len(RzFloatFormat format) {
+	ut32 man_len = rz_float_get_format_info(format, RZ_FLOAT_INFO_MAN_LEN);
+	return format == RZ_FLOAT_IEEE754_BIN_80 ? man_len - 1 : man_len;
+}
+
+/**
  * Pack sign, exponent, and significant together to float bv
  * \param sign sign of float
  * \param exp exponent part, can be squashed or normal
- * \param sig significant part (mantissa with a leading bit 1), can be squashed or normal
+ * \param sig significant part, whose lowest bits are the fraction, can be squashed or normal
  * \param format format of float
  * \return RzBitVector the final bitvector representation of RzFloat
  */
@@ -263,15 +272,12 @@ static RZ_OWN RzBitVector *pack_float_bv(bool sign, RZ_BORROW RZ_NONNULL const R
 	// copy exp to ret
 	rz_bv_copy_nbits(ret, man_len, exp, 0, exp_len);
 
+	rz_bv_copy_nbits(ret, 0, sig, 0, fraction_len(format));
 	if (format == RZ_FLOAT_IEEE754_BIN_80) {
-		/* 80-bit floats have a special bit at position 63 (man_len) which is
-		 * called the integer bit. We need to account for that, hence the
-		 * branching here. See https://en.wikipedia.org/wiki/Extended_precision
-		 * for more. */
-		rz_bv_set(ret, man_len - 1, true);
-		rz_bv_copy_nbits(ret, 0, sig, 1, man_len - 1);
-	} else {
-		rz_bv_copy_nbits(ret, 0, sig, 0, man_len);
+		/* 80-bit floats have a special bit at position 63 which is called the
+		 * integer bit, it is only clear for zero and subnormal numbers.
+		 * See https://en.wikipedia.org/wiki/Extended_precision for more. */
+		rz_bv_set(ret, man_len - 1, !rz_bv_is_zero_vector(exp));
 	}
 
 	rz_bv_set(ret, total - 1, sign);
@@ -293,7 +299,8 @@ static RZ_OWN RzBitVector *pack_float_bv(bool sign, RZ_BORROW RZ_NONNULL const R
  * \param should_inc pointer to a bool:
  * 0 if drop GRS,
  * 1 means caller should round by adding ULP to `return bitv`
- * \return new bitvector would be 0001MM...M, which length is `precision + 1 + 3`
+ * \return new bitvector would be 0001MM...M, which length is `precision + 1 + 3`,
+ * or a zero vector of the same length if \p sig is zero
  */
 static RzBitVector *round_significant(bool sign, RzBitVector *sig, ut32 precision, RzFloatRMode mode, bool *should_inc, bool *inexact) {
 	rz_return_val_if_fail(sig && should_inc && inexact, NULL);
@@ -302,6 +309,12 @@ static RzBitVector *round_significant(bool sign, RzBitVector *sig, ut32 precisio
 	ut32 mantissa_len = sig_len - 1;
 	ut32 ret_len = precision + 3 + 1;
 	RzBitVector *ret;
+
+	if (!sig_len) {
+		*should_inc = false;
+		*inexact = false;
+		return rz_bv_new(ret_len);
+	}
 
 	if (mantissa_len < ret_len) {
 		// copy and shift in one operation
@@ -383,8 +396,12 @@ static RZ_OWN RzFloat *round_float_bv_new(bool sign, st32 exp, RzBitVector *sig,
 	rz_return_val_if_fail(sig, NULL);
 	RzFloat *ret;
 
-	ut32 new_man_len = rz_float_get_format_info(new_format, RZ_FLOAT_INFO_MAN_LEN);
 	ut32 new_total_len = rz_float_get_format_info(new_format, RZ_FLOAT_INFO_TOTAL_LEN);
+	if (!new_total_len) {
+		return NULL;
+	}
+	ut32 new_exp_len = rz_float_get_format_info(new_format, RZ_FLOAT_INFO_EXP_LEN);
+	ut32 bit_prec = fraction_len(new_format);
 	st32 bias = rz_float_get_format_info(format, RZ_FLOAT_INFO_BIAS);
 	st32 new_bias = rz_float_get_format_info(new_format, RZ_FLOAT_INFO_BIAS);
 	st32 exp_val = exp;
@@ -403,7 +420,6 @@ static RZ_OWN RzFloat *round_float_bv_new(bool sign, st32 exp, RzBitVector *sig,
 
 	bool should_inc = false;
 	bool inexact = false;
-	ut32 bit_prec = new_man_len;
 	RzBitVector *rounded_tmp = round_significant(sign, sig, bit_prec, mode, &should_inc, &inexact);
 
 	if (rounded_tmp == NULL) {
@@ -420,7 +436,7 @@ static RZ_OWN RzFloat *round_float_bv_new(bool sign, st32 exp, RzBitVector *sig,
 	rounded_tmp = NULL;
 
 	if (should_inc) {
-		ut32 sig_carry_pos = new_man_len + 1;
+		ut32 sig_carry_pos = bit_prec + 1;
 		RzBitVector *one = rz_bv_new_one(new_total_len);
 		rounded_tmp = rz_bv_add(rounded_sig, one, NULL);
 		rz_bv_free(one);
@@ -451,9 +467,9 @@ static RZ_OWN RzFloat *round_float_bv_new(bool sign, st32 exp, RzBitVector *sig,
 	RzBitVector *exp_bv;
 	if (exp_val == 0) {
 		// sub normal one, zero exp bv
-		exp_bv = rz_bv_new_zero(new_total_len - new_man_len - 1);
+		exp_bv = rz_bv_new_zero(new_exp_len);
 		// hidden bit set to 0
-		rz_bv_set(rounded_sig, new_man_len, 0);
+		rz_bv_set(rounded_sig, bit_prec, 0);
 	} else {
 		// normal one
 		exp_bv = rz_bv_new_from_ut64(new_total_len, exp_val - bias + new_bias);

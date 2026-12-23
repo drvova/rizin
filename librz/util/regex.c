@@ -36,11 +36,40 @@ static void check_faulty_pcre2_word_width(size_t pcre2_word_width) {
 	}
 }
 
-static void print_pcre2_err(RZ_NULLABLE const char *utf8_pattern, RzRegexStatus err_num, size_t err_off) {
+static void print_pcre2_err_n(RZ_NONNULL const char *pattern, size_t pattern_len, RzRegexStatus err_num, size_t err_off) {
 	PCRE2_UCHAR8 buffer[256];
 	pcre2_get_error_message_8(err_num, buffer, sizeof(buffer));
-	RZ_LOG_ERROR("Regex compilation for '%s' failed at %" PFMTSZu ": %s\n", utf8_pattern ? utf8_pattern : "(null)", err_off,
+	RZ_LOG_ERROR("Regex compilation for '%.*s' failed at %" PFMTSZu ": %s\n", (int)RZ_MIN(pattern_len, INT_MAX), pattern, err_off,
 		buffer);
+}
+
+static void print_pcre2_err(RZ_NONNULL const char *utf8_pattern, RzRegexStatus err_num, size_t err_off) {
+	print_pcre2_err_n(utf8_pattern, strlen(utf8_pattern), err_num, err_off);
+}
+
+/**
+ * \brief Replaces the unescaped spaces in \p pattern with "\s".
+ * An escaped space matches a space with the extended flags as well, so it is kept.
+ */
+static RZ_OWN char *replace_pattern_spaces(RZ_NONNULL const char *pattern) {
+	char *replaced = malloc(strlen(pattern) * 2 + 1);
+	if (!replaced) {
+		return NULL;
+	}
+	char *out = replaced;
+	for (const char *in = pattern; *in; in++) {
+		if (*in == ' ') {
+			*out++ = '\\';
+			*out++ = 's';
+			continue;
+		}
+		*out++ = *in;
+		if (*in == '\\' && in[1]) {
+			*out++ = *++in;
+		}
+	}
+	*out = '\0';
+	return replaced;
 }
 
 static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflags, RzRegexFlags jflags,
@@ -73,7 +102,10 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 		if (!strchr(pattern, ' ')) {
 			pat = pattern;
 		} else {
-			fixed_pat = rz_str_replace(rz_str_dup(pattern), " ", "\\s", 1);
+			fixed_pat = replace_pattern_spaces(pattern);
+			if (!fixed_pat) {
+				return NULL;
+			}
 			pat = fixed_pat;
 		}
 	} else {
@@ -137,7 +169,7 @@ static RZ_OWN void *regex_new(RZ_NONNULL const char *pattern, RzRegexFlags cflag
 			&err_off,
 			ccontext);
 		if (!regex) {
-			print_pcre2_err(pat, err_num, err_off / 4);
+			print_pcre2_err(pat, err_num, err_off);
 			free(fixed_pat);
 			free(utf32_pat);
 			return NULL;
@@ -182,8 +214,8 @@ RZ_API RZ_OWN RzRegex *rz_regex_new(RZ_NONNULL const char *pattern, RzRegexFlags
  * In case of an error, an error message is printed and NULL is returned.
  *
  * NOTE: The pattern and matching will always be in the host's endianness.
- * NOTE: If RZ_REGEX_EXTENDED is passed, spaces in the pattern **will** be skipped!
- * This is the opposite behavior to the default UTF-8 regular expressions.
+ * NOTE: If RZ_REGEX_EXTENDED is passed, spaces in the pattern will **not** be skipped,
+ * see rz_regex_new().
  *
  * \param pattern The regex pattern string. It must be an UTF-8 encoded string.
  * \param cflags The compilation flags or zero for default.
@@ -222,6 +254,20 @@ RZ_API RZ_OWN RzRegex32 *rz_regex_new_32(RZ_NONNULL const char *pattern, RzRegex
 	rz_return_val_if_fail(pattern, NULL);
 	return regex_new(pattern, cflags, jflags, ccontext, 32);
 }
+
+#ifdef SUPPORTS_PCRE2_JIT
+static RZ_OWN void *jit_stack_new(RzRegexType type) {
+	switch (type) {
+	case RZ_REGEX_UTF8:
+		return pcre2_jit_stack_create_8(RZ_REGEX_JIT_STACK_MIN, RZ_REGEX_JIT_STACK_MAX, NULL);
+	case RZ_REGEX_UTF16:
+		return pcre2_jit_stack_create_16(RZ_REGEX_JIT_STACK_MIN, RZ_REGEX_JIT_STACK_MAX, NULL);
+	case RZ_REGEX_UTF32:
+		return pcre2_jit_stack_create_32(RZ_REGEX_JIT_STACK_MIN, RZ_REGEX_JIT_STACK_MAX, NULL);
+	}
+	return NULL;
+}
+#endif
 
 /**
  * \brief Compile an Regex pattern of \p type.
@@ -293,20 +339,7 @@ RZ_API RZ_OWN RzRegexMulti *rz_regex_new_multi(RZ_NONNULL const char *pattern, R
 		return NULL;
 	}
 #ifdef SUPPORTS_PCRE2_JIT
-	switch (type) {
-	default:
-		rz_warn_if_reached();
-		return NULL;
-	case RZ_REGEX_UTF8:
-		re->jit_stack = pcre2_jit_stack_create_8(RZ_REGEX_JIT_STACK_MIN, RZ_REGEX_JIT_STACK_MAX, NULL);
-		break;
-	case RZ_REGEX_UTF16:
-		re->jit_stack = pcre2_jit_stack_create_16(RZ_REGEX_JIT_STACK_MIN, RZ_REGEX_JIT_STACK_MAX, NULL);
-		break;
-	case RZ_REGEX_UTF32:
-		re->jit_stack = pcre2_jit_stack_create_32(RZ_REGEX_JIT_STACK_MIN, RZ_REGEX_JIT_STACK_MAX, NULL);
-		break;
-	}
+	re->jit_stack = jit_stack_new(type);
 	if (!re->jit_stack) {
 		rz_warn_if_reached();
 		rz_regex_free_multi(re);
@@ -322,6 +355,7 @@ RZ_API RZ_OWN RzRegexMulti *rz_regex_new_multi(RZ_NONNULL const char *pattern, R
  *
  * Unlike `rz_regex_new()` it doesn't compile the pattern with the PCRE2_UTF flag.
  * So any byte can be part of a pattern, not just UTF-8 compatible ones.
+ * If the pattern enables UTF itself, with "(*UTF)", invalid UTF-8 in the text is not matched.
  *
  * \param pattern The pattern. Bytes must not be escaped.
  * \param pattern_len The pattern length.
@@ -350,14 +384,27 @@ RZ_API RZ_OWN RzRegex *rz_regex_new_bytes(RZ_NONNULL const ut8 *pattern, size_t 
 		&err_num,
 		&err_off,
 		ccontext);
+	ut32 options = 0;
+	if (regex && !pcre2_pattern_info_8(regex, PCRE2_INFO_ALLOPTIONS, &options) &&
+		(options & PCRE2_UTF) && !(options & PCRE2_MATCH_INVALID_UTF)) {
+		// The text is not checked, so invalid UTF-8 in it would be read beyond its end.
+		pcre2_code_free_8(regex);
+		regex = pcre2_compile_8(
+			pattern,
+			pattern_len,
+			cflags | PCRE2_MATCH_INVALID_UTF,
+			&err_num,
+			&err_off,
+			ccontext);
+	}
 	if (!regex) {
-		print_pcre2_err((const char *)pattern, err_num, err_off);
+		print_pcre2_err_n((const char *)pattern, pattern_len, err_num, err_off);
 		return NULL;
 	}
 #ifdef SUPPORTS_PCRE2_JIT
 	RzRegexStatus jit_err = pcre2_jit_compile_8(regex, jflags);
 	if (jit_err < 0) {
-		print_pcre2_err((const char *)pattern, jit_err, 0);
+		print_pcre2_err_n((const char *)pattern, pattern_len, jit_err, 0);
 	}
 #endif
 	return regex;
@@ -443,6 +490,14 @@ RZ_API RZ_OWN RzRegexMulti *rz_regex_multi_clone(RZ_NONNULL RzRegexMulti *regex,
 	if (!(clone->re8 || clone->re16 || clone->re32)) {
 		free(clone);
 		return NULL;
+	}
+	if (clone_jit) {
+		// A stack can only be used by one thread at a time, so it is not shared.
+		clone->jit_stack = jit_stack_new(clone->re_type);
+		if (!clone->jit_stack) {
+			rz_regex_free_multi(clone);
+			return NULL;
+		}
 	}
 	return clone;
 #endif
@@ -680,7 +735,7 @@ RZ_API RzRegexStatus rz_regex_get_group_idx_by_name(RZ_NONNULL const RzRegex *re
 
 static RZ_OWN RzPVector /*<RzRegexMatch *>*/ *match_first_8(
 	RZ_NONNULL const void *regex,
-	RZ_NONNULL const ut8 *text,
+	RZ_NONNULL const void *text,
 	RzRegexSize text_size,
 	RzRegexSize text_offset,
 	RzRegexFlags mflags,
@@ -705,7 +760,7 @@ static RZ_OWN RzPVector /*<RzRegexMatch *>*/ *match_first_8(
 	rc = pcre2_match_8(regex, (PCRE2_SPTR8)text, text_size, text_offset, mflags | PCRE2_NO_UTF_CHECK, mdata, mcontext);
 
 	if (rc == PCRE2_ERROR_NOMATCH) {
-		// Nothing matched return empty vector.
+		// Nothing matched.
 		goto fini;
 	}
 
@@ -760,7 +815,7 @@ fini:
 
 static RZ_OWN RzPVector /*<RzRegexMatch *>*/ *match_first_16(
 	RZ_NONNULL const void *regex,
-	RZ_NONNULL const ut16 *text,
+	RZ_NONNULL const void *text,
 	RzRegexSize text_size_code_units,
 	RzRegexSize text_offset_code_units,
 	RzRegexFlags mflags,
@@ -785,7 +840,7 @@ static RZ_OWN RzPVector /*<RzRegexMatch *>*/ *match_first_16(
 	rc = pcre2_match_16(regex, (PCRE2_SPTR16)text, text_size_code_units, text_offset_code_units, mflags | PCRE2_NO_UTF_CHECK, mdata, mcontext);
 
 	if (rc == PCRE2_ERROR_NOMATCH) {
-		// Nothing matched, return an empty vector
+		// Nothing matched.
 		goto fini;
 	}
 
@@ -840,7 +895,7 @@ fini:
 
 static RZ_OWN RzPVector /*<RzRegexMatch *>*/ *match_first_32(
 	RZ_NONNULL const void *regex,
-	RZ_NONNULL const ut32 *text,
+	RZ_NONNULL const void *text,
 	RzRegexSize text_size_code_units,
 	RzRegexSize text_offset_code_units,
 	RzRegexFlags mflags,
@@ -865,7 +920,7 @@ static RZ_OWN RzPVector /*<RzRegexMatch *>*/ *match_first_32(
 	rc = pcre2_match_32(regex, (PCRE2_SPTR32)text, text_size_code_units, text_offset_code_units, mflags | PCRE2_NO_UTF_CHECK, mdata, mcontext);
 
 	if (rc == PCRE2_ERROR_NOMATCH) {
-		// Nothing matched return empty vector.
+		// Nothing matched.
 		goto fini;
 	}
 
@@ -929,7 +984,7 @@ fini:
  * \param text_offset The offset into \p text from where the search starts.
  * \param mflags Match flags.
  *
- * \return The matches as pvector. NULL in case of failure. Empty for no matches or regex related errors.
+ * \return The matches as pvector. NULL for no matches or in case of failure.
  */
 RZ_API RZ_OWN RzPVector /*<RzRegexMatch *>*/ *rz_regex_match_first(
 	RZ_NONNULL const RzRegex *regex,
@@ -959,7 +1014,7 @@ RZ_API RZ_OWN RzPVector /*<RzRegexMatch *>*/ *rz_regex_match_first(
  * \param text_offset The offset into \p text from where the search starts in code units.
  * \param mflags Match flags.
  *
- * \return The matches as pvector. NULL in case of failure. Empty for no matches or regex related errors.
+ * \return The matches as pvector. NULL for no matches or in case of failure.
  */
 RZ_API RZ_OWN RzPVector /*<RzRegexMatch *>*/ *rz_regex_match_first_16(
 	RZ_NONNULL const RzRegex16 *regex,
@@ -989,7 +1044,7 @@ RZ_API RZ_OWN RzPVector /*<RzRegexMatch *>*/ *rz_regex_match_first_16(
  * \param text_offset The offset into \p text from where the search starts in code units.
  * \param mflags Match flags.
  *
- * \return The matches as pvector. NULL in case of failure. Empty for no matches or regex related errors.
+ * \return The matches as pvector. NULL for no matches or in case of failure.
  */
 RZ_API RZ_OWN RzPVector /*<RzRegexMatch *>*/ *rz_regex_match_first_32(
 	RZ_NONNULL const RzRegex32 *regex,
@@ -1006,10 +1061,91 @@ RZ_API RZ_OWN RzPVector /*<RzRegexMatch *>*/ *rz_regex_match_first_32(
 		mflags, NULL);
 }
 
+static RzRegexSize text_length(size_t pcre2_word_width, RZ_NONNULL const void *text) {
+	RzRegexSize length = 0;
+	if (pcre2_word_width == 8) {
+		return strlen(text);
+	} else if (pcre2_word_width == 16) {
+		while (((const ut16 *)text)[length]) {
+			length++;
+		}
+	} else {
+		while (((const ut32 *)text)[length]) {
+			length++;
+		}
+	}
+	return length;
+}
+
+static RZ_OWN RzPVector /*<RzRegexMatch *>*/ *match_first(
+	size_t pcre2_word_width,
+	RZ_NONNULL const void *regex,
+	RZ_NONNULL const void *text,
+	RzRegexSize text_size,
+	RzRegexSize text_offset,
+	RzRegexFlags mflags,
+	RZ_NULLABLE void *jit_stack) {
+	if (pcre2_word_width == 8) {
+		return match_first_8(regex, text, text_size, text_offset, mflags, jit_stack);
+	} else if (pcre2_word_width == 16) {
+		return match_first_16(regex, text, text_size, text_offset, mflags, jit_stack);
+	}
+	return match_first_32(regex, text, text_size, text_offset, mflags, jit_stack);
+}
+
+/**
+ * \brief Finds all matches which are not empty. Sizes and offsets are in code units.
+ */
+static RZ_OWN RzPVector /*<RzPVector<RzRegexMatch *> *>*/ *match_all_internal(
+	size_t pcre2_word_width,
+	RZ_NONNULL const void *regex,
+	RZ_NONNULL const void *text,
+	RzRegexSize text_size,
+	RzRegexSize text_offset,
+	RzRegexFlags mflags,
+	bool allow_overlap,
+	RZ_NULLABLE void *jit_stack) {
+	rz_return_val_if_fail(regex && text, NULL);
+
+	RzPVector *all_matches = rz_pvector_new((RzPVectorFree)rz_pvector_free);
+	if (!all_matches) {
+		return NULL;
+	}
+	if (text_size == RZ_REGEX_ZERO_TERMINATED) {
+		text_size = text_length(pcre2_word_width, text);
+	}
+	// Set after an empty match, to look for a longer one at the same offset.
+	bool recheck = false;
+	while (true) {
+		RzRegexFlags flags = recheck ? mflags | PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED : mflags;
+		RzPVector *matches = match_first(pcre2_word_width, regex, text, text_size, text_offset, flags, jit_stack);
+		if (!matches || rz_pvector_empty(matches)) {
+			rz_pvector_free(matches);
+			if (!recheck || text_offset >= text_size) {
+				break;
+			}
+			recheck = false;
+			text_offset++;
+			continue;
+		}
+		RzRegexMatch *m = rz_pvector_head(matches);
+		if (m->len == 0) {
+			recheck = true;
+			text_offset = m->start;
+			rz_pvector_free(matches);
+			continue;
+		}
+		recheck = false;
+		text_offset = allow_overlap ? m->start + 1 : m->start + m->len;
+		rz_pvector_push(all_matches, matches);
+	}
+	return all_matches;
+}
+
 /**
  * \brief Finds all matches in a text and returns them as vector.
  * The result is a flat vector of matches. A single match with multiple
- * groups is simply appeneded to the resulting vector.
+ * groups is simply appended to the resulting vector. Empty matches are skipped.
  *
  * \param regex The regex pattern to match.
  * \param text The text to search in.
@@ -1029,140 +1165,25 @@ RZ_API RZ_OWN RzPVector /*<RzRegexMatch *>*/ *rz_regex_match_all_not_grouped(
 	RzRegexFlags mflags) {
 	rz_return_val_if_fail(regex && text, NULL);
 
+	RzPVector *grouped = match_all_internal(8, regex, text, text_size, text_offset, mflags, false, NULL);
 	RzPVector *all_matches = rz_pvector_new(free);
-	RzPVector *matches = rz_regex_match_first(regex, text, text_size, text_offset, mflags);
-	while (matches && rz_pvector_len(matches) > 0) {
-		RzRegexMatch *whole_match = rz_pvector_head(matches);
-		text_offset = whole_match->start + whole_match->len;
-
-		size_t mlen = rz_pvector_len(matches);
-		for (size_t i = 0; i < mlen; ++i) {
-			RzRegexMatch *m = rz_pvector_pop_front(matches);
-			rz_pvector_push(all_matches, m);
-		}
-		rz_pvector_free(matches);
-		// Search again after the whole first match.
-		matches = rz_regex_match_first(regex, text, text_size, text_offset, mflags);
+	if (!grouped || !all_matches) {
+		rz_pvector_free(grouped);
+		rz_pvector_free(all_matches);
+		return NULL;
 	}
-
-	// Free last vector without matches.
-	rz_pvector_free(matches);
+	void **it;
+	rz_pvector_foreach (grouped, it) {
+		RzPVector *matches = *it;
+		rz_pvector_join(all_matches, matches);
+	}
+	rz_pvector_free(grouped);
 	return all_matches;
 }
 
-static RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *match_all_internal_8(
-	RZ_NONNULL const RzRegex *regex,
-	RZ_NONNULL const ut8 *text,
-	RzRegexSize text_size,
-	RzRegexSize text_offset,
-	RzRegexFlags mflags,
-	bool allow_overlap,
-	RZ_NULLABLE void *jit_stack) {
-	rz_return_val_if_fail(regex && text, NULL);
-
-	RzPVector *all_matches = rz_pvector_new((RzPVectorFree)rz_pvector_free);
-	RzPVector *matches = NULL;
-	matches = match_first_8(regex, text, text_size, text_offset, mflags, jit_stack);
-	while (matches && rz_pvector_len(matches) > 0) {
-		RzRegexMatch *m = rz_pvector_head(matches);
-		if (m->len == 0) {
-			RzPVector *rechecked_matches = match_first_8(regex, text, text_size, text_offset, mflags | PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED, jit_stack);
-			if (rechecked_matches && rz_pvector_len(rechecked_matches) > 0) {
-				matches = rechecked_matches;
-				RzRegexMatch *m = rz_pvector_head(matches);
-				rz_pvector_push(all_matches, matches);
-				text_offset = allow_overlap ? m->start + 1 : m->start + m->len;
-			} else {
-				text_offset = m->start + 1;
-				matches = match_first_8(regex, text, text_size, text_offset, mflags, jit_stack);
-			}
-			continue;
-		}
-		rz_pvector_push(all_matches, matches);
-		text_offset = allow_overlap ? m->start + 1 : m->start + m->len;
-		matches = match_first_8(regex, text, text_size, text_offset, mflags, jit_stack);
-	}
-
-	// Free last vector without matches.
-	rz_pvector_free(matches);
-	return all_matches;
-}
-
-static RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *match_all_internal_16(
-	RZ_NONNULL const RzRegex *regex,
-	RZ_NONNULL const ut16 *text,
-	RzRegexSize text_size_code_units,
-	RzRegexSize text_offset_code_units,
-	RzRegexFlags mflags,
-	bool allow_overlap,
-	RZ_NULLABLE void *jit_stack) {
-	rz_return_val_if_fail(regex && text, NULL);
-
-	RzPVector *all_matches = rz_pvector_new((RzPVectorFree)rz_pvector_free);
-	RzPVector *matches = NULL;
-	matches = match_first_16(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
-	while (matches && rz_pvector_len(matches) > 0) {
-		RzRegexMatch *m = rz_pvector_head(matches);
-		if (m->len == 0) {
-			RzPVector *rechecked_matches = match_first_16(regex, text, text_size_code_units, text_offset_code_units, mflags | PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED, jit_stack);
-			if (rechecked_matches && rz_pvector_len(rechecked_matches) > 0) {
-				matches = rechecked_matches;
-				m = rz_pvector_head(matches);
-				rz_pvector_push(all_matches, matches);
-				text_offset_code_units = allow_overlap ? m->start + 1 : m->start + m->len;
-			} else {
-				text_offset_code_units = m->start + 1;
-				matches = match_first_16(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
-			}
-			continue;
-		}
-		rz_pvector_push(all_matches, matches);
-		text_offset_code_units = allow_overlap ? m->start + 1 : m->start + m->len;
-		matches = match_first_16(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
-	}
-
-	rz_pvector_free(matches);
-	return all_matches;
-}
-
-static RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *match_all_internal_32(
-	RZ_NONNULL const RzRegex *regex,
-	RZ_NONNULL const ut32 *text,
-	RzRegexSize text_size_code_units,
-	RzRegexSize text_offset_code_units,
-	RzRegexFlags mflags,
-	bool allow_overlap,
-	RZ_NULLABLE void *jit_stack) {
-	rz_return_val_if_fail(regex && text, NULL);
-
-	RzPVector *all_matches = rz_pvector_new((RzPVectorFree)rz_pvector_free);
-	RzPVector *matches = NULL;
-	matches = match_first_32(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
-	while (matches && rz_pvector_len(matches) > 0) {
-		RzRegexMatch *m = rz_pvector_head(matches);
-		if (m->len == 0) {
-			RzPVector *rechecked_matches = match_first_32(regex, text, text_size_code_units, text_offset_code_units, mflags | PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED, jit_stack);
-			if (rechecked_matches && rz_pvector_len(rechecked_matches) > 0) {
-				matches = rechecked_matches;
-				m = rz_pvector_head(matches);
-				rz_pvector_push(all_matches, matches);
-				text_offset_code_units = allow_overlap ? m->start + 1 : m->start + m->len;
-			} else {
-				text_offset_code_units = m->start + 1;
-				matches = match_first_32(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
-			}
-			continue;
-		}
-		rz_pvector_push(all_matches, matches);
-		text_offset_code_units = allow_overlap ? m->start + 1 : m->start + m->len;
-		matches = match_first_32(regex, text, text_size_code_units, text_offset_code_units, mflags, jit_stack);
-	}
-
-	rz_pvector_free(matches);
-	return all_matches;
-}
 /**
  * \brief Finds all matches in a text and returns them as vector of vector matches.
+ * Empty matches are skipped.
  *
  * \param pattern The regex pattern to match.
  * \param text The text to search in.
@@ -1170,7 +1191,6 @@ static RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *match_all_internal_32(
  *        Can be set to RZ_REGEX_ZERO_TERMINATED if the buffer is a zero terminated string.
  * \param text_offset The offset into \p text from where the search starts.
  * \param mflags Match flags.
- * \param allow_overlap If true it will match also overlapping patterns.
  *
  * \return PVector of every match in the given string or NULL in case of failure.
  *         One match with all its groups is again assembled in a pvector.
@@ -1181,11 +1201,12 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_ove
 	RzRegexSize text_size,
 	RzRegexSize text_offset,
 	RzRegexFlags mflags) {
-	return match_all_internal_8(regex, (ut8 *)text, text_size, text_offset, mflags, true, NULL);
+	return match_all_internal(8, regex, text, text_size, text_offset, mflags, true, NULL);
 }
 
 /**
  * \brief Finds all matches in a text and returns them as vector of vector matches.
+ * Empty matches are skipped.
  *
  * \param pattern The regex pattern to match.
  * \param text The text to search in.
@@ -1203,11 +1224,12 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all(
 	RzRegexSize text_size,
 	RzRegexSize text_offset,
 	RzRegexFlags mflags) {
-	return match_all_internal_8(regex, (ut8 *)text, text_size, text_offset, mflags, false, NULL);
+	return match_all_internal(8, regex, text, text_size, text_offset, mflags, false, NULL);
 }
 
 /**
  * \brief Finds all matches in a text and returns them as vector of vector matches.
+ * Empty matches are skipped.
  *
  * NOTE: This matches against UTF-16 host's endianness strings.
  *
@@ -1217,7 +1239,6 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all(
  *        Can be set to RZ_REGEX_ZERO_TERMINATED if the buffer is a zero terminated string.
  * \param text_offset The offset into \p text from where the search starts in code units..
  * \param mflags Match flags.
- * \param allow_overlap If true it will match also overlapping patterns.
  *
  * \return PVector of every match in the given string or NULL in case of failure.
  *         One match with all its groups is again assembled in a pvector.
@@ -1228,11 +1249,12 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_ove
 	RzRegexSize text_size,
 	RzRegexSize text_offset,
 	RzRegexFlags mflags) {
-	return match_all_internal_16(regex, text, text_size, text_offset, mflags, true, NULL);
+	return match_all_internal(16, regex, text, text_size, text_offset, mflags, true, NULL);
 }
 
 /**
  * \brief Finds all matches in a text and returns them as vector of vector matches.
+ * Empty matches are skipped.
  *
  * NOTE: This matches against UTF-16 host's endianness strings.
  *
@@ -1252,11 +1274,12 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_16(
 	RzRegexSize text_size,
 	RzRegexSize text_offset,
 	RzRegexFlags mflags) {
-	return match_all_internal_16(regex, text, text_size, text_offset, mflags, false, NULL);
+	return match_all_internal(16, regex, text, text_size, text_offset, mflags, false, NULL);
 }
 
 /**
  * \brief Finds all matches in a text and returns them as vector of vector matches.
+ * Empty matches are skipped.
  *
  * NOTE: This matches against UTF-32 host's endianness strings.
  *
@@ -1266,7 +1289,6 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_16(
  *        Can be set to RZ_REGEX_ZERO_TERMINATED if the buffer is a zero terminated string.
  * \param text_offset The offset into \p text from where the search starts in code units..
  * \param mflags Match flags.
- * \param allow_overlap If true it will match also overlapping patterns.
  *
  * \return PVector of every match in the given string or NULL in case of failure.
  *         One match with all its groups is again assembled in a pvector.
@@ -1277,11 +1299,15 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_ove
 	RzRegexSize text_size,
 	RzRegexSize text_offset,
 	RzRegexFlags mflags) {
-	return match_all_internal_32(regex, text, text_size, text_offset, mflags, true, NULL);
+	return match_all_internal(32, regex, text, text_size, text_offset, mflags, true, NULL);
+}
+
+static RzRegexSize text_size_in_code_units(RzRegexSize text_size, size_t code_unit_width) {
+	return text_size == RZ_REGEX_ZERO_TERMINATED ? text_size : text_size / code_unit_width;
 }
 
 /**
- * \brief TODO: Note that size and offset are in bytes. Not code points.
+ * \brief Like rz_regex_match_all_multi(), but a match can start inside of the previous one.
  */
 RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_overlap_multi(
 	RZ_NONNULL const RzRegexMulti *regex,
@@ -1291,16 +1317,29 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_ove
 	RzRegexFlags mflags) {
 	switch (regex->re_type) {
 	case RZ_REGEX_UTF8:
-		return match_all_internal_8(regex->re8, (ut8 *)text, text_size, text_offset, mflags, true, regex->jit_stack);
+		return match_all_internal(8, regex->re8, text, text_size, text_offset, mflags, true, regex->jit_stack);
 	case RZ_REGEX_UTF16:
-		return match_all_internal_16(regex->re16, (ut16 *)text, text_size / RZ_UTF16_CODE_POINT_WIDTH, text_offset / RZ_UTF16_CODE_POINT_WIDTH, mflags, true, regex->jit_stack);
+		return match_all_internal(16, regex->re16, text, text_size_in_code_units(text_size, RZ_UTF16_CODE_POINT_WIDTH), text_offset / RZ_UTF16_CODE_POINT_WIDTH, mflags, true, regex->jit_stack);
 	case RZ_REGEX_UTF32:
-		return match_all_internal_32(regex->re32, (ut32 *)text, text_size / RZ_UTF32_CODE_POINT_WIDTH, text_offset / RZ_UTF32_CODE_POINT_WIDTH, mflags, true, regex->jit_stack);
+		return match_all_internal(32, regex->re32, text, text_size_in_code_units(text_size, RZ_UTF32_CODE_POINT_WIDTH), text_offset / RZ_UTF32_CODE_POINT_WIDTH, mflags, true, regex->jit_stack);
 	}
 	rz_warn_if_reached();
 	return NULL;
 }
 
+/**
+ * \brief Finds all matches in a text and returns them as vector of vector matches.
+ * Empty matches are skipped.
+ *
+ * \param regex The regex pattern to match.
+ * \param text The text to search in. It has the encoding of \p regex, in the host's endianness.
+ * \param text_size The size of \p text in bytes, not in code units.
+ *        Can be set to RZ_REGEX_ZERO_TERMINATED if the buffer is a zero terminated string.
+ * \param text_offset The offset into \p text from where the search starts, in bytes.
+ * \param mflags Match flags.
+ *
+ * \return PVector of every match, whose start and length are in code units, or NULL in case of failure.
+ */
 RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_multi(
 	RZ_NONNULL const RzRegexMulti *regex,
 	RZ_NONNULL const ut8 *text,
@@ -1309,11 +1348,11 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_mul
 	RzRegexFlags mflags) {
 	switch (regex->re_type) {
 	case RZ_REGEX_UTF8:
-		return match_all_internal_8(regex->re8, (ut8 *)text, text_size, text_offset, mflags, false, regex->jit_stack);
+		return match_all_internal(8, regex->re8, text, text_size, text_offset, mflags, false, regex->jit_stack);
 	case RZ_REGEX_UTF16:
-		return match_all_internal_16(regex->re16, (ut16 *)text, text_size / RZ_UTF16_CODE_POINT_WIDTH, text_offset / RZ_UTF16_CODE_POINT_WIDTH, mflags, false, regex->jit_stack);
+		return match_all_internal(16, regex->re16, text, text_size_in_code_units(text_size, RZ_UTF16_CODE_POINT_WIDTH), text_offset / RZ_UTF16_CODE_POINT_WIDTH, mflags, false, regex->jit_stack);
 	case RZ_REGEX_UTF32:
-		return match_all_internal_32(regex->re32, (ut32 *)text, text_size / RZ_UTF32_CODE_POINT_WIDTH, text_offset / RZ_UTF32_CODE_POINT_WIDTH, mflags, false, regex->jit_stack);
+		return match_all_internal(32, regex->re32, text, text_size_in_code_units(text_size, RZ_UTF32_CODE_POINT_WIDTH), text_offset / RZ_UTF32_CODE_POINT_WIDTH, mflags, false, regex->jit_stack);
 	}
 	rz_warn_if_reached();
 	return NULL;
@@ -1321,6 +1360,7 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_mul
 
 /**
  * \brief Finds all matches in a text and returns them as vector of vector matches.
+ * Empty matches are skipped.
  *
  * NOTE: This matches against UTF-32 host's endianness strings.
  *
@@ -1340,7 +1380,7 @@ RZ_API RZ_OWN RzPVector /*<RzVector<RzRegexMatch *> *>*/ *rz_regex_match_all_32(
 	RzRegexSize text_size,
 	RzRegexSize text_offset,
 	RzRegexFlags mflags) {
-	return match_all_internal_32(regex, text, text_size, text_offset, mflags, false, NULL);
+	return match_all_internal(32, regex, text, text_size, text_offset, mflags, false, NULL);
 }
 
 /**
@@ -1392,7 +1432,7 @@ RZ_API RZ_OWN RzStrBuf *rz_regex_full_match_str(RZ_NONNULL const char *pattern, 
 
 	RzRegex *re = rz_regex_new(pattern, cflags, 0, NULL);
 	RzStrBuf *sbuf = rz_strbuf_new("");
-	RzPVector *matches = rz_regex_match_all(re, text, text_size, 0, mflags);
+	RzPVector *matches = re ? rz_regex_match_all(re, text, text_size, 0, mflags) : NULL;
 	if (!matches || !sbuf) {
 		goto fini;
 	}
@@ -1440,6 +1480,9 @@ RZ_API RzRegexSize rz_regex_find(RZ_NONNULL const char *pattern, RZ_NONNULL RZ_B
 	RzRegexFlags cflags, RzRegexFlags mflags) {
 	rz_return_val_if_fail(pattern && text, SZT_MAX);
 	RzRegex *regex = rz_regex_new(pattern, cflags, RZ_REGEX_DEFAULT, NULL);
+	if (!regex) {
+		return SZT_MAX;
+	}
 	RzPVector *matches = rz_regex_match_first(regex, text, text_size, text_offset, mflags);
 	if (rz_pvector_empty(matches)) {
 		rz_pvector_free(matches);
@@ -1569,7 +1612,7 @@ RZ_API RZ_OWN char *rz_regex_create_wildcard_pattern(size_t min_len, size_t max_
 	if (min_len == 0 && max_len == 0) {
 		return rz_str_dup(RZ_REGEX_STR_WILDARD "*");
 	} else if (min_len > max_len) {
-		return rz_str_newf(RZ_REGEX_STR_WILDARD "{%" PFMTSZd ",}", min_len);
+		return rz_str_newf(RZ_REGEX_STR_WILDARD "{%" PFMTSZu ",}", min_len);
 	}
-	return rz_str_newf(RZ_REGEX_STR_WILDARD "{%" PFMTSZd ",%" PFMTSZd "}", min_len, max_len);
+	return rz_str_newf(RZ_REGEX_STR_WILDARD "{%" PFMTSZu ",%" PFMTSZu "}", min_len, max_len);
 }

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <rz_util/rz_sys.h>
 #include "sdb.h"
 #if __WINDOWS__
@@ -30,6 +31,9 @@ RZ_API RZ_OWN char *sdb_lock_file(RZ_NULLABLE const char *f) {
 		return NULL;
 	}
 	char *buf = calloc(BUF_SIZE, sizeof(char));
+	if (!buf) {
+		return NULL;
+	}
 	memcpy(buf, f, len);
 	strcpy(buf + len, ".lock");
 	return buf;
@@ -48,7 +52,10 @@ RZ_API bool sdb_lock(const char *s) {
 	pid = sdb_itoa(rz_sys_getpid(), pidstr, 10);
 	if (pid) {
 		if ((write(fd, pid, strlen(pid)) < 0) || (write(fd, "\n", 1) < 0)) {
+			int saved_errno = errno;
 			close(fd);
+			unlink(s);
+			errno = saved_errno;
 			return false;
 		}
 	}
@@ -56,10 +63,20 @@ RZ_API bool sdb_lock(const char *s) {
 	return true;
 }
 
+/**
+ * \brief Wait until the lock file \p s can be created.
+ * \return 1 on success, 0 if it can't be created for another reason than being locked.
+ */
 RZ_API int sdb_lock_wait(const char *s) {
+	if (!s) {
+		return 0;
+	}
 	// TODO use flock() here
 	// wait forever here?
 	while (!sdb_lock(s)) {
+		if (errno != EEXIST) {
+			return 0;
+		}
 		// TODO: if waiting too much return 0
 		rz_sys_sleep(1);
 	}
@@ -68,5 +85,7 @@ RZ_API int sdb_lock_wait(const char *s) {
 
 RZ_API void sdb_unlock(const char *s) {
 	// flock (fd, LOCK_UN);
-	unlink(s);
+	if (s) {
+		unlink(s);
+	}
 }
