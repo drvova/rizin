@@ -391,7 +391,7 @@ common_prefix :: #force_inline proc "contextless" (a, b: ^Flirt_Node) -> u32 {
 // Insert node, which is a leaf, in the tree of root and take its ownership.
 //
 // A node has either modules or children, because only that can be written to a
-// file. So a leaf whose pattern is only the begin of another one is its sibling.
+// file. So a leaf whose pattern is only the beginning of another one is its sibling.
 @(private = "file")
 insert_leaf :: proc "contextless" (root, node: ^Flirt_Node) -> bool {
 	for it := list_first(root.child_list); it != nil; it = it.next {

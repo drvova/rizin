@@ -271,7 +271,7 @@ static inline bool flirt_node_is_leaf(const RzFlirtNode *node) {
  * Inserts \p node, which is a leaf, in the tree of \p root and takes its ownership.
  *
  * A node has either modules or children, because only that can be written to a
- * file. So a leaf whose pattern is only the begin of another one is its sibling.
+ * file. So a leaf whose pattern is only the beginning of another one is its sibling.
  */
 static bool flirt_node_shorten_and_insert(const RzFlirtNode *root, RzFlirtNode *node) {
 	RzListIter *it;

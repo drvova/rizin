@@ -404,7 +404,7 @@ bool test_flirt_pat_partial_mask(void) {
 }
 
 bool test_flirt_pat_optimize_nested_prefixes(void) {
-	// The pattern of every function is the begin of the next one, or differs in the last byte.
+	// The pattern of every function is the beginning of the next one, or differs in the last byte.
 	const char *pat =
 		"5548 00 0000 0002 :0000 short\n"
 		"554889E5 00 0000 0004 :0000 longer\n"
@@ -417,7 +417,7 @@ bool test_flirt_pat_optimize_nested_prefixes(void) {
 	static const char *const names[] = { "short ", "longer ", "longest ", "other ", "short_too ", "longer_too ", "unrelated " };
 	RzFlirtInfo info = { 0 };
 	RzFlirtNode *node = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, &info);
-	mu_assert_notnull(node, "patterns that are the begin of another one");
+	mu_assert_notnull(node, "patterns that are the beginning of another one");
 	mu_assert_eq(info.type, RZ_FLIRT_FILE_TYPE_PAT, "type");
 	mu_assert_eq(info.u.pat.n_modules, 5, "number of leaves, two of them have two modules");
 
