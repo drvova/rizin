@@ -85,7 +85,7 @@ static int __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 
 static bool __resize(RzIO *io, RzIODesc *fd, ut64 count) {
 	ut8 *new_buf = NULL;
-	if (!fd || !fd->data || count == 0) {
+	if (!fd || !fd->data || count == 0 || count > UT32_MAX) {
 		return false;
 	}
 	ut32 mallocsz = _io_malloc_sz(fd);
@@ -119,6 +119,7 @@ static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 		count = mallocsz - _io_malloc_off(fd);
 	}
 	memcpy(buf, _io_malloc_buf(fd) + _io_malloc_off(fd), count);
+	_io_malloc_set_off(fd, _io_malloc_off(fd) + count);
 	return count;
 }
 
@@ -167,14 +168,15 @@ static RzIODesc *__open(RzIO *io, const char *pathname, int rw, int mode) {
 		}
 		size_t len;
 		ut8 *data = (ut8 *)rz_file_slurp(pathname + 7, &len);
-		int *size = (int *)&mal->size;
-		mal->buf = rz_inflate(data, (int)len, NULL, size);
+		int size = 0;
+		mal->buf = data && len && len <= INT_MAX ? rz_inflate(data, (int)len, NULL, &size) : NULL;
+		mal->size = size;
 		if (mal->buf) {
 			free(data);
 			return rz_io_desc_new(io, &rz_io_plugin_gzip, pathname, rw, mal);
 		}
 		free(data);
-		eprintf("Cannot allocate (%s) %d byte(s)\n", pathname + 9, mal->size);
+		eprintf("Cannot allocate (%s) %d byte(s)\n", pathname + 7, mal->size);
 		free(mal);
 	}
 	return NULL;

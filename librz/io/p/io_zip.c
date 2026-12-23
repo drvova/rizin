@@ -209,15 +209,20 @@ int rz_io_zip_flush_file(RzIOZipFileObj *zfo) {
 			res = true;
 		}
 	} else if (s && zfo->name) {
-		if (zip_file_add(zipArch, zfo->name, s, 0) == 0) {
-			zfo->entry = zip_name_locate(zipArch, zfo->name, 0);
+		const zip_int64_t index = zip_file_add(zipArch, zfo->name, s, 0);
+		if (index >= 0) {
+			zfo->entry = index;
 			res = true;
 		}
 	}
-	// s (zip_source) is freed when the archive is closed, i think - dso
-	zip_close(zipArch);
-	if (s) {
+	if (!res) {
+		// the archive owns the source only after a success
 		zip_source_free(s);
+	}
+	if (zip_close(zipArch) < 0) {
+		eprintf("ZIP File Error: Cannot write the archive: %s\n", zip_strerror(zipArch));
+		zip_discard(zipArch);
+		return false;
 	}
 	return res;
 }
@@ -230,6 +235,7 @@ static void rz_io_zip_free_zipfileobj(RzIOZipFileObj *zfo) {
 		rz_io_zip_flush_file(zfo);
 	}
 	free(zfo->name);
+	free(zfo->archivename);
 	free(zfo->password);
 	rz_buf_free(zfo->b);
 	free(zfo);
@@ -323,7 +329,7 @@ static RzList /*<RzIODesc *>*/ *rz_io_zip_open_many(RzIO *io, const char *file, 
 	rz_list_foreach (filenames, iter, filename_in_zipfile) {
 		size_t v = strlen(filename_in_zipfile);
 
-		if (filename_in_zipfile[v - 1] == '/') {
+		if (v && filename_in_zipfile[v - 1] == '/') {
 			continue;
 		}
 
@@ -338,8 +344,8 @@ static RzList /*<RzIODesc *>*/ *rz_io_zip_open_many(RzIO *io, const char *file, 
 			zfo->io_backref = io;
 			res = rz_io_desc_new(io, &rz_io_plugin_zip,
 				zfo->name, rw, zfo);
+			rz_list_append(list_fds, res);
 		}
-		rz_list_append(list_fds, res);
 	}
 
 	free(zip_uri);
@@ -505,7 +511,7 @@ static RzIODesc *rz_io_zip_open(RzIO *io, const char *file, int rw, int mode) {
 		} else {
 			filename_in_zipfile = rz_str_newf("%s", zip_filename);
 			RZ_FREE(tmp);
-			zip_filename = rz_str_dup(uri_path + 3);
+			tmp = zip_filename = rz_str_dup(uri_path + 3);
 			if (!strcmp(zip_filename, filename_in_zipfile)) {
 				// RZ_FREE (zip_filename);
 				RZ_FREE(filename_in_zipfile);
@@ -618,13 +624,13 @@ static int rz_io_zip_realloc_buf(RzIOZipFileObj *zfo, size_t count) {
 	return rz_buf_resize(zfo->b, rz_buf_tell(zfo->b) + count);
 }
 
-static bool rz_io_zip_truncate_buf(RzIOZipFileObj *zfo, int size) {
-	return rz_buf_resize(zfo->b, size > 0 ? size : 0);
+static bool rz_io_zip_truncate_buf(RzIOZipFileObj *zfo, ut64 size) {
+	return size <= INT_MAX && rz_buf_resize(zfo->b, size);
 }
 
 static bool rz_io_zip_resize(RzIO *io, RzIODesc *fd, ut64 size) {
 	RzIOZipFileObj *zfo;
-	if (!fd || !fd->data) {
+	if (!fd || !fd->data || !(fd->perm & RZ_PERM_W)) {
 		return false;
 	}
 	zfo = fd->data;
@@ -643,7 +649,7 @@ static int rz_io_zip_write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count)
 		return -1;
 	}
 	zfo = fd->data;
-	if (!(zfo->perm & RZ_PERM_W)) {
+	if (!(fd->perm & RZ_PERM_W)) {
 		return -1;
 	}
 	if (rz_buf_tell(zfo->b) + count >= rz_buf_size(zfo->b)) {

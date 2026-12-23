@@ -31,12 +31,13 @@ static RzIODesc *__open(RzIO *io, const char *pathname, int rw, int mode) {
 				RZ_FREE(mal->buf);
 			}
 		} else {
-			mal->size = rz_num_math(NULL, pathname + 9);
-			if (((int)mal->size) <= 0) {
+			const ut64 size = rz_num_math(NULL, pathname + 9);
+			if (!size || size > INT_MAX) {
 				free(mal);
 				RZ_LOG_ERROR("Cannot allocate (%s) 0 bytes\n", pathname + 9);
 				return NULL;
 			}
+			mal->size = size;
 			mal->offset = 0;
 			mal->buf = calloc(1, mal->size + 1);
 		}
