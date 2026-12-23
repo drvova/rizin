@@ -10,8 +10,8 @@ import "core:sys/posix"
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	rz_file_slurp :: proc(path: cstring, size: ^c.size_t) -> [^]u8 ---
-	rz_file_slurp_lines :: proc(path: cstring, line, count: c.int) -> cstring ---
-	rz_file_slurp_lines_from_bottom :: proc(path: cstring, line: c.int) -> cstring ---
+	rz_file_slurp_lines :: proc(path: cstring, line, count: c.int) -> [^]u8 ---
+	rz_file_slurp_lines_from_bottom :: proc(path: cstring, line: c.int) -> [^]u8 ---
 	rz_sys_mkdirp :: proc(path: cstring) -> c.bool ---
 }
 
@@ -140,7 +140,7 @@ rz_syscmd_head :: proc "c" (file: cstring, count: c.int) -> cstring {
 		print_error(NO_FILE)
 		return nil
 	}
-	return data
+	return cstring(data)
 }
 
 @(export)
@@ -159,7 +159,7 @@ rz_syscmd_tail :: proc "c" (file: cstring, count: c.int) -> cstring {
 		print_error(NO_FILE)
 		return nil
 	}
-	return data
+	return cstring(data)
 }
 
 @(export)
@@ -273,7 +273,17 @@ rz_syscmd_cat :: proc "c" (file: cstring) -> cstring {
 	if !precondition(file != nil) {
 		return nil
 	}
-	return transform_file(file, "Usage: cat [file]\n", rz_str_dup)
+	path := path_argument(file)
+	if path == nil {
+		print_error("Usage: cat [file]\n")
+		return nil
+	}
+	defer free(path)
+	data := rz_file_slurp(cstring(path), nil)
+	if data == nil {
+		print_error(NO_FILE)
+	}
+	return cstring(data)
 }
 
 // Create the directory in "mkdir [-p] directory" and its parents, which are

@@ -88,8 +88,6 @@ UCP :: 0x0002_0000
 @(private = "file")
 UTF :: 0x0008_0000
 @(private = "file")
-NEVER_UTF :: 0x0000_1000
-@(private = "file")
 MATCH_INVALID_UTF :: 0x0400_0000
 @(private = "file")
 ANCHORED :: 0x8000_0000
@@ -103,6 +101,8 @@ JIT_COMPLETE :: 0x0000_0001
 NEWLINE_NUL :: 6
 @(private = "file")
 CONFIG_UNICODE :: 9
+@(private = "file")
+INFO_ALL_OPTIONS :: 0
 @(private = "file")
 INFO_NAME_COUNT :: 17
 @(private = "file")
@@ -443,8 +443,8 @@ rz_regex_new_multi :: proc "c" (
 }
 
 // Same as rz_regex_new() for bytes which are not UTF-8 and may contain a NUL.
-// Spaces in extended patterns are ignored. UTF can't be enabled, not even in the
-// pattern, because invalid UTF-8 in the text would be read beyond its end.
+// Spaces in extended patterns are ignored. If the pattern enables UTF itself, with
+// "(*UTF)", invalid UTF-8 in the text is not matched.
 @(export)
 rz_regex_new_bytes :: proc "c" (
 	pattern: [^]u8,
@@ -457,7 +457,16 @@ rz_regex_new_bytes :: proc "c" (
 	}
 	status: c.int
 	offset: c.size_t
-	code := pcre2_compile_8(pattern, length, flags | NEVER_UTF, &status, &offset, compile_context)
+	code := pcre2_compile_8(pattern, length, flags, &status, &offset, compile_context)
+	options: u32
+	if code != nil {
+		pcre2_pattern_info_8(code, INFO_ALL_OPTIONS, &options)
+	}
+	if options & (UTF | MATCH_INVALID_UTF) == UTF {
+		// The text is not checked, so invalid UTF-8 in it would be read beyond its end.
+		pcre2_code_free_8(code)
+		code = pcre2_compile_8(pattern, length, flags | MATCH_INVALID_UTF, &status, &offset, compile_context)
+	}
 	if code == nil {
 		log_compile_error(pattern, length, status, offset)
 		return nil
