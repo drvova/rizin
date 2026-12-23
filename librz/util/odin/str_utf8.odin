@@ -209,7 +209,7 @@ rz_str_utf8_cols :: proc "c" (text: cstring) -> c.size_t {
 }
 
 // Returns the number of console columns of text without its ANSI sequences.
-// Fullwidth characters are counted once, on which the layout of tables relies.
+// A fullwidth character counts as one column here.
 @(export)
 rz_str_utf8_ansi_cols :: proc "c" (text: cstring) -> c.size_t {
 	input := ([^]u8)(text)

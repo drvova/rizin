@@ -324,8 +324,7 @@ skip_color_codes :: #force_inline proc "contextless" (text: []u8, i: int) -> int
 	return i
 }
 
-// Check if text starts with word, or with its beginning if it ends there, where
-// the color codes of both are ignored. word is not empty.
+// Check if text starts with word, where the color codes of both are ignored.
 @(private = "file")
 starts_with_word :: proc "contextless" (text, word: []u8) -> bool {
 	i, j := 0, 0

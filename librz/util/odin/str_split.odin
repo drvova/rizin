@@ -423,11 +423,17 @@ rz_str_argv :: proc "c" (command: cstring, count: ^c.int) -> [^]cstring {
 			length += 1
 		}
 		arguments[used] = cstring(str_new(argument, c.size_t(length)))
+		if arguments[used] == nil {
+			rz_str_argv_free(arguments)
+			return nil
+		}
 		used += 1
 		if used == capacity {
 			capacity *= 2
 			larger := ([^]cstring)(realloc(arguments, c.size_t(capacity) * size_of(cstring)))
 			if larger == nil {
+				// Make space for the end.
+				free(rawptr(arguments[used - 1]))
 				arguments[used - 1] = nil
 				rz_str_argv_free(arguments)
 				return nil

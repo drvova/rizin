@@ -286,19 +286,16 @@ rz_str_replace_thunked :: proc "c" (
 	output: String_Buffer
 	copied: c.int
 	replaced := false
-	for i: c.int = 0; i < length; {
+	ok := true
+	for i: c.int = 0; i < length && ok; {
 		match := rz_mem_mem(clean[i:], length - i, ([^]u8)(key), key_length)
 		if match == nil {
 			break
 		}
 		i = c.int(uintptr(match) - uintptr(clean))
-		if !rz_strbuf_append_n(&output, text[copied:], c.size_t(positions[i] - copied)) ||
-		   !rz_strbuf_append_n(&output, ([^]u8)(value), c.size_t(value_length)) {
-			libc.fprintf(libc.stderr, "realloc fail\n")
-			rz_strbuf_fini(&output)
-			free(text)
-			return nil
-		}
+		ok =
+			bool(rz_strbuf_append_n(&output, text[copied:], c.size_t(positions[i] - copied))) &&
+			bool(rz_strbuf_append_n(&output, ([^]u8)(value), c.size_t(value_length)))
 		replaced = true
 		i += key_length
 		copied = positions[i]
@@ -309,8 +306,13 @@ rz_str_replace_thunked :: proc "c" (
 	if !replaced {
 		return text
 	}
-	rz_strbuf_append(&output, cstring(text[copied:]))
+	ok = ok && bool(rz_strbuf_append(&output, cstring(text[copied:])))
 	free(text)
+	if !ok {
+		libc.fprintf(libc.stderr, "realloc fail\n")
+		rz_strbuf_fini(&output)
+		return nil
+	}
 	return rz_strbuf_drain_nofree(&output)
 }
 
