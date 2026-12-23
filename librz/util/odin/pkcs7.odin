@@ -334,9 +334,9 @@ add_attributes :: proc "contextless" (parent: ^Der_Structure, key: cstring, attr
 		}
 		entry := rz_structured_data_array_add_map(array)
 		if attribute.data == nil {
-			rz_structured_data_map_add_string(entry, attribute.oid.text, "")
+			rz_structured_data_map_add_string(entry, attribute.oid.string, "")
 		} else {
-			der_add_binary(entry, attribute.oid.text, attribute.data, rz_asn1_stringify_bytes)
+			der_add_binary(entry, attribute.oid.string, attribute.data, rz_asn1_stringify_bytes)
 		}
 	}
 }
@@ -355,8 +355,8 @@ signer_info_to_structure :: proc "contextless" (info: ^Pkcs7_Signer_Info) -> ^De
 	signer := &info.issuer_and_serial_number
 	rz_x509_name_to_structure(rz_structured_data_map_add_array(root, "issuer"), &signer.issuer)
 	if signer.serial_number != nil {
-		serial := rz_asn1_stringify_integer(signer.serial_number.data, signer.serial_number.length)
-		rz_structured_data_map_add_string(root, "serialNumber", serial.text if serial != nil else "")
+		serial := rz_asn1_stringify_integer(signer.serial_number.binary, signer.serial_number.length)
+		rz_structured_data_map_add_string(root, "serialNumber", serial.string if serial != nil else "")
 		rz_asn1_string_free(serial)
 	}
 	rz_x509_algorithmidentifier_to_structure(
@@ -447,13 +447,13 @@ rz_pkcs7_spcinfo_parse :: proc "c" (cms: ^Pkcs7_Cms) -> ^Spc_Indirect_Data_Conte
 		return nil
 	}
 	info := &cms.signed_data.content_info
-	if info.content_type != nil && !rz_str_startswith(info.content_type.text, "spcIndirectDataContext") {
+	if info.content_type != nil && !rz_str_startswith(info.content_type.string, "spcIndirectDataContext") {
 		return nil
 	}
 	if info.content == nil {
 		return nil
 	}
-	object := rz_asn1_object_parse(info.content.data, info.content.length)
+	object := rz_asn1_object_parse(info.content.binary, info.content.length)
 	defer rz_asn1_object_free(object)
 	fields := der_children(object)
 	if len(fields) < 2 {

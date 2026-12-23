@@ -161,7 +161,7 @@ rz_pkcs8_private_key_info_free :: proc "c" (info: ^Pkcs8_Private_Key_Info) {
 // Copy the name out of a decoded OID, which has the form "name (1.2.3)".
 @(private = "file")
 copy_oid_name :: proc "contextless" (oid: ^Der_String) -> cstring {
-	text := ([^]u8)(oid.text)
+	text := ([^]u8)(oid.string)
 	length := 0
 	for text[length] != 0 && text[length] != ' ' && text[length] != '\t' {
 		length += 1
@@ -178,8 +178,8 @@ rz_pkcs8_private_key_algorithm :: proc "c" (info: ^Pkcs8_Private_Key_Info) -> cs
 		return nil
 	}
 	algorithm := &info.algorithm
-	if algorithm.parameters != nil && rz_str_startswith(algorithm.algorithm.text, EC_ALGORITHM) {
-		curve := rz_asn1_stringify_oid(algorithm.parameters.data, algorithm.parameters.length)
+	if algorithm.parameters != nil && rz_str_startswith(algorithm.algorithm.string, EC_ALGORITHM) {
+		curve := rz_asn1_stringify_oid(algorithm.parameters.binary, algorithm.parameters.length)
 		if curve != nil {
 			name := copy_oid_name(curve)
 			rz_asn1_string_free(curve)
@@ -193,7 +193,7 @@ rz_pkcs8_private_key_algorithm :: proc "c" (info: ^Pkcs8_Private_Key_Info) -> cs
 stringify_bytes_trimmed :: proc "c" (buffer: [^]u8, length: u32) -> ^Der_String {
 	text := rz_asn1_stringify_bytes(buffer, length)
 	if text != nil {
-		rz_str_trim_tail(([^]u8)(text.text))
+		rz_str_trim_tail(([^]u8)(text.string))
 	}
 	return text
 }
@@ -211,7 +211,7 @@ rz_pkcs8_private_key_info_to_structure :: proc "c" (info: ^Pkcs8_Private_Key_Inf
 	algorithm := rz_structured_data_map_add_map(parent, "privateKeyAlgorithm")
 	if name := info.algorithm.algorithm; name != nil {
 		der_add_text(algorithm, "algorithm", name)
-		is_curve := rz_str_startswith(name.text, EC_ALGORITHM)
+		is_curve := rz_str_startswith(name.string, EC_ALGORITHM)
 		der_add_binary(
 			algorithm,
 			"parameters",

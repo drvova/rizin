@@ -61,7 +61,7 @@ Der_Tag :: enum u8 {
 // Mirrors RzASN1String in rz_asn1.h.
 Der_String :: struct {
 	length:    u32,
-	text:      cstring,
+	string:    cstring,
 	allocated: c.bool,
 }
 
@@ -74,7 +74,7 @@ Der_List :: struct {
 // Mirrors RzASN1Binary in rz_asn1.h.
 Der_Binary :: struct {
 	length: u32,
-	data:   [^]u8,
+	binary: [^]u8,
 }
 
 // Mirrors RzASN1Object in rz_asn1.h. The sector points into the parsed buffer.
@@ -164,10 +164,10 @@ X509_Revocation_List :: struct {
 
 // test_x509_layout checks the C side of the same layouts.
 when size_of(rawptr) == 8 {
-	#assert(offset_of(Der_String, text) == 8)
+	#assert(offset_of(Der_String, string) == 8)
 	#assert(offset_of(Der_String, allocated) == 16)
 	#assert(size_of(Der_String) == 24)
-	#assert(offset_of(Der_Binary, data) == 8)
+	#assert(offset_of(Der_Binary, binary) == 8)
 	#assert(size_of(Der_Binary) == 16)
 	#assert(offset_of(Der_Object, tag) == 2)
 	#assert(offset_of(Der_Object, sector) == 8)
@@ -261,7 +261,7 @@ der_stringify_readable :: proc "c" (buffer: [^]u8, length: u32) -> ^Der_String {
 // Add text to a map, unless it is nil.
 der_add_text :: proc "contextless" (parent: ^Der_Structure, key: cstring, text: ^Der_String) {
 	if text != nil {
-		rz_structured_data_map_add_string(parent, key, text.text)
+		rz_structured_data_map_add_string(parent, key, text.string)
 	}
 }
 
@@ -275,7 +275,7 @@ der_add_binary :: proc "contextless" (
 	if binary == nil {
 		return
 	}
-	text := stringify(binary.data, binary.length)
+	text := stringify(binary.binary, binary.length)
 	der_add_text(parent, key, text)
 	rz_asn1_string_free(text)
 }
@@ -654,7 +654,7 @@ rz_x509_algorithmidentifier_to_structure :: proc "c" (parent: ^Der_Structure, id
 // Add binary to a map as decoded ASN.1. Returns false if it is not decodable.
 @(private = "file")
 add_decoded :: proc "contextless" (parent: ^Der_Structure, key: cstring, binary: ^Der_Binary) -> bool {
-	object := rz_asn1_object_parse(binary.data, binary.length)
+	object := rz_asn1_object_parse(binary.binary, binary.length)
 	if object == nil {
 		return false
 	}
@@ -730,14 +730,14 @@ add_extension_value :: proc "contextless" (parent: ^Der_Structure, value: ^Der_B
 	NUMBER_SIZE_LIMIT :: 20
 
 	text: ^Der_String
-	if rz_str_is_printable_limited(cstring(value.data), c.size_t(value.length)) {
-		text = rz_asn1_stringify_string(value.data, value.length)
+	if rz_str_is_printable_limited(cstring(value.binary), c.size_t(value.length)) {
+		text = rz_asn1_stringify_string(value.binary, value.length)
 	} else if value.length >= DECODABLE_SIZE && add_decoded(parent, "extnValue", value) {
 		return
 	}
 	if text == nil {
 		stringify := rz_asn1_stringify_integer if value.length < NUMBER_SIZE_LIMIT else rz_asn1_stringify_bytes
-		text = stringify(value.data, value.length)
+		text = stringify(value.binary, value.length)
 	}
 	der_add_text(parent, "extnValue", text)
 	rz_asn1_string_free(text)
