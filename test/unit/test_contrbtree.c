@@ -76,9 +76,44 @@ bool test_rz_rbtree_cont_delete() {
 	mu_end;
 }
 
+static int size_cmp(void *incoming, void *in, void *user) {
+	const size_t a = *(size_t *)incoming, b = *(size_t *)in;
+	return a < b ? -1 : a > b;
+}
+
+// A tree which is too deep to be a valid red-black tree must keep its nodes together with their data.
+bool test_rz_rbtree_cont_delete_too_deep(void) {
+	const size_t depth = 99;
+	RContRBTree *tree = rz_rbtree_cont_newf(free);
+	mu_assert_notnull(tree, "new tree");
+	RContRBNode **link = &tree->root;
+	for (size_t i = 0; i < depth; i++) {
+		RContRBNode *node = RZ_NEW0(RContRBNode);
+		size_t *data = RZ_NEW(size_t);
+		mu_assert("allocated", node && data);
+		// The matching root has a chain of predecessors.
+		*data = i ? i : depth;
+		node->data = data;
+		*link = node;
+		link = (RContRBNode **)&node->node.child[i ? 1 : 0];
+	}
+	size_t key = depth;
+	mu_assert_false(rz_rbtree_cont_delete(tree, &key, size_cmp, NULL), "delete");
+	size_t count = 0;
+	RContRBNode *node = tree->root;
+	mu_assert_eq(*(size_t *)node->data, depth, "data of the match");
+	for (node = (RContRBNode *)node->node.child[0]; node; node = (RContRBNode *)node->node.child[1]) {
+		mu_assert_eq(*(size_t *)node->data, ++count, "data");
+	}
+	mu_assert_eq(count, depth - 1, "no node lost");
+	rz_rbtree_cont_free(tree);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_rbtree_cont_insert);
 	mu_run_test(test_rz_rbtree_cont_delete);
+	mu_run_test(test_rz_rbtree_cont_delete_too_deep);
 	mu_run_test(test_rz_rbtree_cont_foreach_empty);
 	return tests_run != tests_passed;
 }

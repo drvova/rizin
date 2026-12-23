@@ -371,7 +371,6 @@ RZ_API RZ_OWN RContRBTree *rz_rbtree_cont_newf(RContRBFree f) {
 
 typedef struct rcrb_cmp_wrap_t {
 	RContRBCmp cmp;
-	RContRBFree free;
 	void *user;
 } RCRBCmpWrap;
 
@@ -386,16 +385,6 @@ static int cont_rbtree_search_cmp_wrapper(const void *incoming, const RBNode *in
 	RCRBCmpWrap *cmp_wrap = (RCRBCmpWrap *)user;
 	RContRBNode *in_tree_node = container_of((RBNode *)in_tree, RContRBNode, node);
 	return cmp_wrap->cmp((void *)incoming, in_tree_node->data, cmp_wrap->user);
-}
-
-static int cont_rbtree_free_cmp_wrapper(const void *data, const RBNode *in_tree, void *user) {
-	RCRBCmpWrap *cmp_wrap = (RCRBCmpWrap *)user;
-	const int ret = cont_rbtree_cmp_wrapper((void *)data, in_tree, user);
-	if (!ret && cmp_wrap->free) { // this is for deleting
-		RContRBNode *in_tree_node = container_of((void *)in_tree, RContRBNode, node);
-		cmp_wrap->free(in_tree_node->data);
-	}
-	return ret;
 }
 
 RZ_API bool rz_rbtree_cont_insert(RContRBTree *tree, void *data, RContRBCmp cmp, void *user) {
@@ -415,7 +404,7 @@ RZ_API bool rz_rbtree_cont_insert(RContRBTree *tree, void *data, RContRBCmp cmp,
 		return false;
 	}
 	incoming_node->data = data;
-	RCRBCmpWrap cmp_wrap = { cmp, NULL, user };
+	RCRBCmpWrap cmp_wrap = { cmp, user };
 	RBNode *root_node = &tree->root->node;
 	const bool ret = rz_rbtree_aug_insert(&root_node, incoming_node,
 		&incoming_node->node, cont_rbtree_cmp_wrapper, &cmp_wrap, NULL);
@@ -441,10 +430,10 @@ RZ_API bool rz_rbtree_cont_delete(RContRBTree *tree, void *data, RContRBCmp cmp,
 	if (!(tree && cmp && tree->root)) {
 		return false;
 	}
-	RCRBCmpWrap cmp_wrap = { cmp, tree->free, user };
+	RCRBCmpWrap cmp_wrap = { cmp, user };
 	RContRBNode data_wrap = { { { NULL, NULL }, false }, data };
 	RBNode *root_node = &tree->root->node;
-	const bool ret = rz_rbtree_aug_delete(&root_node, &data_wrap, cont_rbtree_free_cmp_wrapper, &cmp_wrap, cont_node_free, NULL, NULL);
+	const bool ret = rz_rbtree_aug_delete(&root_node, &data_wrap, cont_rbtree_cmp_wrapper, &cmp_wrap, cont_node_free, tree->free, NULL);
 	if (root_node != (&tree->root->node)) {
 		tree->root = container_of(root_node, RContRBNode, node);
 	}
@@ -456,7 +445,7 @@ RZ_API void *rz_rbtree_cont_find(RContRBTree *tree, void *data, RContRBCmp cmp, 
 	if (!tree->root) {
 		return NULL;
 	}
-	RCRBCmpWrap cmp_wrap = { cmp, NULL, user };
+	RCRBCmpWrap cmp_wrap = { cmp, user };
 	// RBNode search_node = tree->root->node;
 	RBNode *result_node = rz_rbtree_find(&tree->root->node, data, cont_rbtree_search_cmp_wrapper, &cmp_wrap);
 	if (result_node) {
