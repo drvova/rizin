@@ -770,7 +770,7 @@ static ut64 atomic_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype)
 }
 
 /**
- * \brief Returns the size of a type which is made of other types: a struct, union or enum with a fixed underlying type
+ * \brief Returns the size of a type which is made of other types: a struct, union, typedef or enum with a fixed underlying type
  */
 static ut64 composite_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype, RZ_NULLABLE RzPVector /*<RzBaseType *>*/ *visited_btypes) {
 	rz_return_val_if_fail(typedb && btype, 0);
@@ -794,6 +794,9 @@ static ut64 composite_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *bty
 		}
 	} else if (btype->kind == RZ_BASE_TYPE_KIND_ENUM) {
 		size = type_get_bitsize_recurse(typedb, btype->type, visited_btypes);
+	} else if (btype->kind == RZ_BASE_TYPE_KIND_TYPEDEF) {
+		RzType *unwrapped = rz_type_db_base_type_unwrap_typedef(typedb, btype);
+		size = unwrapped ? type_get_bitsize_recurse(typedb, unwrapped, visited_btypes) : 0;
 	} else {
 		RzTypeUnionMember *memb;
 		// Union has the size of the maximum size of its elements
@@ -809,18 +812,8 @@ static ut64 composite_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *bty
 	return size;
 }
 
-static ut64 typedef_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype, RZ_NULLABLE RzPVector /*<RzBaseType *>*/ *visited_btypes) {
-	rz_return_val_if_fail(typedb && btype && btype->kind == RZ_BASE_TYPE_KIND_TYPEDEF, 0);
-	rz_return_val_if_fail(btype->type, 0);
-	RzType *unwrapped = rz_type_db_base_type_unwrap_typedef(typedb, btype);
-	if (!unwrapped) {
-		return 0;
-	}
-	return type_get_bitsize_recurse(typedb, unwrapped, visited_btypes);
-}
-
 /**
- * \param visited_btypes Stack of struct/union/enum types visited higher up in the recursion, for loop detection
+ * \param visited_btypes Stack of types visited higher up in the recursion, for loop detection
  * \return the base type size in bits (target dependent)
  */
 static ut64 base_type_get_bitsize_recurse(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *btype, RZ_NULLABLE RzPVector /*<RzBaseType *>*/ *visited_btypes) {
@@ -834,7 +827,8 @@ static ut64 base_type_get_bitsize_recurse(const RzTypeDB *typedb, RZ_NONNULL RzB
 	} else if (btype->kind == RZ_BASE_TYPE_KIND_ATOMIC) {
 		return atomic_bitsize(typedb, btype);
 	} else if (btype->kind == RZ_BASE_TYPE_KIND_TYPEDEF) {
-		return typedef_bitsize(typedb, btype, visited_btypes);
+		rz_return_val_if_fail(btype->type, 0);
+		return composite_bitsize(typedb, btype, visited_btypes);
 	}
 	// Should not happen
 	rz_warn_if_reached();
@@ -852,7 +846,7 @@ RZ_API ut64 rz_type_db_base_get_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBas
 }
 
 /**
- * \param visited_btypes Stack of struct/union/enum types visited higher up in the recursion, for loop detection
+ * \param visited_btypes Stack of types visited higher up in the recursion, for loop detection
  * \return the type size in bits (target dependent)
  */
 static ut64 type_get_bitsize_recurse(const RzTypeDB *typedb, RZ_NONNULL RzType *type, RZ_NULLABLE RzPVector /*<RzBaseType *>*/ *visited_btypes) {

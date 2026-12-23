@@ -2467,7 +2467,9 @@ static bool test_types_containing_themselves(void) {
 			       "V=struct\nstruct.V=u,u2\nstruct.V.u=union U,0,0\nstruct.V.u2=union U,0,0\n"
 			       "E=enum\nenum.E=a\nenum.E.a=0x1\nenum.E.0x1=a\nenum.E.@type=enum E\n"
 			       "F=enum\nenum.F=b\nenum.F.b=0x1\nenum.F.0x1=b\nenum.F.@type=G\n"
-			       "G=typedef\ntypedef.G=enum F\n"),
+			       "G=typedef\ntypedef.G=enum F\n"
+			       "H=typedef\ntypedef.H=H[3]\n"
+			       "I=typedef\ntypedef.I=struct S[2]\n"),
 		"load recursive types");
 	static const struct {
 		const char *name;
@@ -2490,6 +2492,8 @@ static bool test_types_containing_themselves(void) {
 	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "E")), 0, "size of enum of itself");
 	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "F")), 0, "size of enum of typedef of itself");
 	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "G")), 0, "size of typedef of enum of itself");
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "H")), 0, "size of typedef of array of itself");
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "I")), 64, "size of typedef of array");
 	rz_type_db_free(typedb);
 	mu_end;
 }
