@@ -19,7 +19,6 @@ INFINITY :: f64(0h7ff0_0000_0000_0000)
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	strchr :: proc(s: cstring, char: c.int) -> [^]u8 ---
-	rz_str_escape_utf8_for_json :: proc(source: [^]u8, length: c.int) -> cstring ---
 }
 
 @(private = "file")
@@ -149,7 +148,7 @@ print_string :: proc "c" (user: rawptr, text: cstring) {
 	printer := (^Yaml_Printer)(user)
 	output := begin_value(printer)
 	if !is_multiline(text) {
-		escaped := rz_str_escape_utf8_for_json(([^]u8)(text), -1)
+		escaped := rz_str_escape_utf8_for_json(cstring(text), -1)
 		rz_strbuf_appendf(output, " \"%s\"\n", escaped)
 		free(rawptr(escaped))
 		return

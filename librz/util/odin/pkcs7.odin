@@ -3,13 +3,6 @@
 
 package rz_util
 
-import "core:c"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_startswith :: proc(text, needle: cstring) -> c.bool ---
-}
-
 // Mirrors the list types in rz_pkcs7.h, which only differ in the element. An
 // element is nil if it could not be parsed.
 Pkcs7_List :: struct($T: typeid) {

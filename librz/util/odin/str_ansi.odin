@@ -64,9 +64,8 @@ rz_str_ansi_nlen :: proc "c" (text: cstring, size: c.size_t) -> c.size_t {
 	return ansi_length_of(text, size, true) if size > 0 else ansi_length_of(text, 0, false)
 }
 
-// abi.odin declares this function for the files which use it.
-@(export, link_name = "rz_str_ansi_len")
-str_ansi_len :: proc "c" (text: cstring) -> c.size_t {
+@(export)
+rz_str_ansi_len :: proc "c" (text: cstring) -> c.size_t {
 	return ansi_length_of(text, 0, false)
 }
 
@@ -145,7 +144,7 @@ rz_str_ansi_filter :: proc "c" (text: [^]u8, original: ^[^]u8, positions: ^[^]c.
 @(export)
 rz_str_ansi_crop :: proc "c" (text: cstring, x, y, x2, y2: u32) -> [^]u8 {
 	if x2 <= x || y2 <= y || text == nil {
-		return ([^]u8)(str_dup(""))
+		return ([^]u8)(rz_str_dup(""))
 	}
 	input := str_slice(text)
 	size := len(input) + 1
@@ -234,7 +233,7 @@ copy_bytes :: #force_inline proc "contextless" (output: [^]u8, text: string) -> 
 @(export)
 rz_str_crop :: proc "c" (text: cstring, x, y, x2, y2: c.uint) -> [^]u8 {
 	if x2 < 1 || y2 < 1 || text == nil {
-		return ([^]u8)(str_dup(""))
+		return ([^]u8)(rz_str_dup(""))
 	}
 	input := str_slice(text)
 	output := ([^]u8)(malloc(c.size_t(len(input)) + 1))
@@ -373,10 +372,10 @@ rz_str_highlight :: proc "c" (text: [^]u8, word, color, reset: cstring) -> [^]u8
 		return nil
 	}
 	if color == nil {
-		return ([^]u8)(str_dup(cstring(text)))
+		return ([^]u8)(rz_str_dup(cstring(text)))
 	}
 	if word == nil || ([^]u8)(word)[0] == 0 {
-		return ([^]u8)(str_newf("%s%s%s", color, cstring(text), reset))
+		return ([^]u8)(rz_str_newf("%s%s%s", color, cstring(text), reset))
 	}
 	wanted := str_slice(word)
 	output: String_Buffer
@@ -415,7 +414,7 @@ rz_str_highlight :: proc "c" (text: [^]u8, word, color, reset: cstring) -> [^]u8
 @(export)
 rz_str_scale :: proc "c" (text: cstring, w, h: c.int) -> [^]u8 {
 	width := max(w, 0)
-	buffer := ([^]u8)(str_dup(text))
+	buffer := ([^]u8)(rz_str_dup(text))
 	defer free(buffer)
 	lines := rz_str_split_list(buffer, "\n", 0)
 	defer rz_list_free(lines)

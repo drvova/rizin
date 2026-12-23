@@ -5,8 +5,7 @@ package rz_util
 
 import "core:c"
 
-// The JSON printer in pj.c. The pointers are PJ.
-// The user is a PJ. It reports an excessive depth itself.
+// The user is a Pj. It reports an excessive depth itself.
 @(private = "file", rodata)
 json_iterator := Structured_Data_Iterator {
 	new_struct = proc "c" (pj: rawptr, block: Structured_Data_Block, count: c.size_t) {

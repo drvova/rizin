@@ -29,12 +29,6 @@ Escape_Options :: struct {
 #assert(offset_of(Escape_Options, keep_printable) == 4)
 #assert(size_of(Escape_Options) == 5)
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_unicode_code_point_escape :: proc(code_point: Code_Point, output: ^[^]u8, options: ^Escape_Options) ---
-	rz_unicode_byte_escape :: proc(value: i8, output: ^[^]u8, options: ^Escape_Options) ---
-}
-
 // Convert the escape sequences of C in place. A backslash is removed in front of
 // other characters. Returns the length, in which converted NULs are counted, or
 // 0 if a sequence like "\x41" is malformed, which is kept then.

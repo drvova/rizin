@@ -29,24 +29,6 @@ Unicode_Case_Mapping :: struct {
 	values: [3]Code_Point,
 }
 
-// Mirrors RzStrEscOptions in rz_str.h.
-Unicode_Escape_Options :: struct {
-	show_asciidot:     c.bool,
-	esc_bslash:        c.bool,
-	esc_double_quotes: c.bool,
-	dot_nl:            c.bool,
-	keep_printable:    c.bool,
-}
-
-// test_rz_unicode_layout checks the C side of the same layouts.
-#assert(offset_of(Unicode_Case_Mapping, values) == 4)
-#assert(size_of(Unicode_Case_Mapping) == 16)
-#assert(offset_of(Unicode_Escape_Options, esc_bslash) == 1)
-#assert(offset_of(Unicode_Escape_Options, esc_double_quotes) == 2)
-#assert(offset_of(Unicode_Escape_Options, dot_nl) == 3)
-#assert(offset_of(Unicode_Escape_Options, keep_printable) == 4)
-#assert(size_of(Unicode_Escape_Options) == 5)
-
 // Mirrors UnicodeTables in unicode_tables.h. A slice has the layout of its
 // members, which are a pointer and a size_t.
 @(private = "file")
@@ -67,17 +49,6 @@ Unicode_Tables :: struct {
 @(private = "file")
 foreign _ {
 	rz_unicode_tables: Unicode_Tables
-}
-
-// The values of RzStrEnc in rz_str.h which have a byte order mark.
-@(private = "file")
-Bom_Encoding :: enum c.int {
-	Utf8     = '8',
-	Utf16_LE = 'u',
-	Utf32_LE = 'U',
-	Utf16_BE = 'n',
-	Utf32_BE = 'N',
-	Guess    = 'g',
 }
 
 @(private = "file")
@@ -200,7 +171,7 @@ rz_unicode_code_point_find_upper :: proc "c" (code_point: Code_Point) -> Unicode
 // Returns the encoding which the byte order mark at the start of data stands
 // for, or Guess if there is none.
 @(export)
-rz_unicode_bom_encoding :: proc "c" (data: [^]u8, length: c.size_t) -> Bom_Encoding {
+rz_unicode_bom_encoding :: proc "c" (data: [^]u8, length: c.size_t) -> String_Encoding {
 	if !precondition(data != nil) {
 		return .Guess
 	}
@@ -228,7 +199,7 @@ rz_unicode_bom_encoding :: proc "c" (data: [^]u8, length: c.size_t) -> Bom_Encod
 write_short_escape :: proc "contextless" (
 	code_point: Code_Point,
 	output: ^[^]u8,
-	options: ^Unicode_Escape_Options,
+	options: ^Escape_Options,
 ) -> bool {
 	symbol: u8
 	is_escaped := true
@@ -285,7 +256,7 @@ hex_symbol :: #force_inline proc "contextless" (value: u8) -> u8 {
 rz_unicode_code_point_escape :: proc "c" (
 	code_point: Code_Point,
 	output: ^[^]u8,
-	options: ^Unicode_Escape_Options,
+	options: ^Escape_Options,
 ) {
 	if !precondition(output != nil && options != nil) {
 		return
@@ -314,7 +285,7 @@ rz_unicode_code_point_escape :: proc "c" (
 // of it, which is 1 to 4. keep_printable is ignored. The parameter is signed
 // because C callers sign-extend a char.
 @(export)
-rz_unicode_byte_escape :: proc "c" (character: i8, output: ^[^]u8, options: ^Unicode_Escape_Options) {
+rz_unicode_byte_escape :: proc "c" (character: i8, output: ^[^]u8, options: ^Escape_Options) {
 	if !precondition(output != nil && options != nil) {
 		return
 	}

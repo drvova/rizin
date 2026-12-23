@@ -3,13 +3,6 @@
 
 package rz_util
 
-import "core:c"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_startswith :: proc(text, needle: cstring) -> c.bool ---
-}
-
 // RZ_LOGLVL_INFO, which Log_Level does not name.
 @(private = "file")
 LOG_INFO :: Log_Level(2)

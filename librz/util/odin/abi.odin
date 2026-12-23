@@ -84,10 +84,6 @@ Iterator :: struct {
 foreign {
 	rz_assert_log :: proc(level: Log_Level, format: cstring, #c_vararg args: ..any) ---
 	rz_log :: proc(function, file: cstring, line: u32, level: Log_Level, tag, format: cstring, #c_vararg args: ..any) ---
-	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
-	rz_str_dup :: proc(source: cstring) -> cstring ---
-	rz_str_ndup :: proc(source: [^]u8, length: int) -> cstring ---
-	rz_str_ansi_len :: proc(source: cstring) -> c.size_t ---
 }
 
 // Mirrors struct rz_unicode_range_name_entry_t in rz_unicode.h.

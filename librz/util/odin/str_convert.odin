@@ -28,11 +28,6 @@ SYSTEM_BITS_64 :: 8
 @(private = "file")
 Range_Callback :: proc "c" (user: rawptr, number: c.int) -> c.int
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_num_get :: proc(num: rawptr, text: cstring) -> u64 ---
-}
-
 @(private = "file", rodata)
 subscript_digits := [10]cstring{"₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉"}
 @(private = "file", rodata)

@@ -25,10 +25,11 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
-| `rz_util` | [librz/util/odin](../librz/util/odin) | `base16.c`, `base32.c`, `base36.c`, `base64.c`, `base85.c`, `base91.c`, `bits.c`, `debruijn.c`, `hex.c`, `ht/ht_*.c`, `list.c`, `luhn.c`, `mutual_info.c`, `punycode.c`, `strbuf.c`, `uleb128.c`, `utf16.c`, `utf32.c`, `utf8.c` (without the Windows-only functions), `vector.c` |
+| `rz_util` | [librz/util/odin](../librz/util/odin) | `annotated_code.c`, `ascii_table.c`, `asn1.c`, `asn1_str.c`, `axml.c`, `base16.c`, `base32.c`, `base36.c`, `base64.c`, `base85.c`, `base91.c`, `bits.c`, `bitvector.c`, `buf*.c`, `debruijn.c`, `ebcdic.c`, `event.c`, `graph_algorithm.c`, `graph_drawable.c`, `graph_impl.c`, `hex.c`, `ht/ht_*.c`, `idpool.c`, `intervaltree.c`, `iterator.c`, `itv.c`, `json_indent.c`, `json_parser.c`, `lang_byte_array.c`, `list.c`, `luhn.c`, `math.c`, `mem.c`, `mutual_info.c`, `name.c`, `pj.c`, `pkcs7.c`, `pkcs8.c`, `protobuf.c`, `punycode.c`, `rbtree.c`, `serialize_spaces.c`, `set.c`, `skiplist.c`, `skyline.c`, `spaces.c`, `stack.c`, `str.c`, `str_constpool.c`, `str_search.c`, `str_trim.c`, `strbuf.c`, `strpool.c`, `structured_data*.c`, `tree.c`, `trie.c`, `uleb128.c`, `unicode.c`, `unum.c`, `utf16.c`, `utf32.c`, `utf8.c` (without the Windows-only functions), `vector.c`, `x509.c` |
 
-This is about 10% of the C code in `rz_util`, and slightly less than 1% of the
-code in `librz` and `binrz`. No other library has been started.
+This is about half of the C code in `rz_util`, and about 4% of the code in
+`librz` and `binrz`. No other library has been started. Large tables stay in C
+files which both versions use.
 
 The C version of a ported module stays until `use_odin` can become the default
 on every supported platform. Until then, fix bugs in both versions.
@@ -55,6 +56,11 @@ on every supported platform. Until then, fix bugs in both versions.
   string, not `nil`. Use `nil` or a variable without an initializer for `NULL`.
 * **Variadic functions:** use `#c_vararg` for `...` and `Va_List_Argument` for a
   `va_list` parameter, whose type depends on the platform.
+* **Foreign declarations:** never declare a function as foreign which another
+  file of the package exports, not even with `link_name`. This compiles, but
+  Odin may silently drop the definition, and the C version is called or the
+  symbol is missing. When you port a module, delete the foreign declarations of
+  its functions and compare the exports of the object with the C version.
 * **Undefined behaviour in C:** do not reproduce it. Fix the C version and add a
   test that covers both.
 

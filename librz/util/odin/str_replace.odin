@@ -25,7 +25,6 @@ foreign _ {
 	rz_regex_new :: proc(pattern: cstring, flags, jit_flags: u32, context_: rawptr) -> rawptr ---
 	rz_regex_free :: proc(regex: rawptr) ---
 	rz_regex_match_first :: proc(regex: rawptr, text: cstring, length, offset: c.size_t, flags: u32) -> ^Pointer_Vector ---
-	rz_mem_mem :: proc(haystack: [^]u8, length: c.int, needle: [^]u8, needle_length: c.int) -> [^]u8 ---
 }
 
 // Replace a by b, or remove it if b is 0. Returns the number of replacements,
@@ -322,7 +321,7 @@ rz_str_replace_in :: proc "c" (text: [^]u8, size: u32, key, value: cstring, glob
 	if text == nil || key == nil || value == nil {
 		return nil
 	}
-	replaced := rz_str_replace(([^]u8)(str_dup(cstring(text))), key, value, global)
+	replaced := rz_str_replace(([^]u8)(rz_str_dup(cstring(text))), key, value, global)
 	if replaced != nil {
 		libc.strncpy(text, cstring(replaced), c.size_t(size))
 		free(replaced)

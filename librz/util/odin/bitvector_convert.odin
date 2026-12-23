@@ -6,12 +6,6 @@ package rz_util
 import "base:intrinsics"
 import "core:c"
 
-@(private = "file")
-@(default_calling_convention = "c")
-foreign _ {
-	rz_str_num_subscript :: proc(n: u32) -> cstring ---
-}
-
 @(private = "file", rodata)
 HEX_DIGITS := [16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
 
@@ -464,7 +458,7 @@ rz_bv_as_hex_string :: proc "c" (bv: ^Bit_Vector, pad: c.bool) -> cstring {
 // Returns a width in Unicode subscript digits, to release with free().
 @(export)
 rz_bv_width_subscript :: proc "c" (width: u32) -> cstring {
-	return rz_str_num_subscript(width)
+	return cstring(rz_str_num_subscript(width))
 }
 
 // Returns value followed by the length of the vector in Unicode subscript digits,

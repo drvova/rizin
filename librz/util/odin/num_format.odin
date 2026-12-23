@@ -7,11 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_ncpy :: proc(destination: [^]u8, source: cstring, size: c.size_t) -> c.size_t ---
-}
-
 // The number of significant digits which a decimal number keeps when converted
 // to the type, and the number which every value of the type needs.
 @(private = "file")

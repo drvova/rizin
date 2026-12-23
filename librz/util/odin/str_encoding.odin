@@ -53,16 +53,6 @@ Stringify_Options :: struct {
 #assert(offset_of(Stringify_Options, user_unprintable) == size_of(rawptr) + 16 + size_of(rawptr))
 #assert(size_of(Stringify_Options) == 16 + 3 * size_of(rawptr))
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_unicode_bom_encoding :: proc(data: [^]u8, length: c.size_t) -> String_Encoding ---
-	rz_str_ibm037_to_unicode :: proc(value: u8, code_point: ^Code_Point) -> c.int ---
-	rz_str_ibm290_to_unicode :: proc(value: u8, code_point: ^Code_Point) -> c.int ---
-	rz_str_ebcdic_es_to_unicode :: proc(value: u8, code_point: ^Code_Point) -> c.int ---
-	rz_str_ebcdic_uk_to_unicode :: proc(value: u8, code_point: ^Code_Point) -> c.int ---
-	rz_str_ebcdic_us_to_unicode :: proc(value: u8, code_point: ^Code_Point) -> c.int ---
-}
-
 @(private = "file")
 Encoding_Name :: struct {
 	name:     cstring,

@@ -21,8 +21,6 @@ Regex_Match :: struct {
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_str_trim :: proc(text: [^]u8) ---
-	rz_str_trim_head_ro :: proc(text: cstring) -> cstring ---
 	rz_regex_new :: proc(pattern: cstring, flags, jit_flags: u32, context_: rawptr) -> rawptr ---
 	rz_regex_free :: proc(regex: rawptr) ---
 	rz_regex_match_all :: proc(regex: rawptr, text: cstring, length, offset: c.size_t, flags: u32) -> ^Pointer_Vector ---
@@ -141,7 +139,7 @@ rz_str_skip_separator_chars :: proc "c" (text: cstring) -> [^]u8 {
 	for is_separator(rest[0]) {
 		rest = rest[1:]
 	}
-	return ([^]u8)(str_dup(cstring(rest)))
+	return ([^]u8)(rz_str_dup(cstring(rest)))
 }
 
 @(export)
@@ -173,7 +171,7 @@ Tokens :: enum {
 split_text :: proc "contextless" (text: [^]u8, separator: cstring, limit: c.int, trim: bool, tokens: Tokens) -> ^List {
 	list := rz_list_newf(free if tokens == .Copied else nil)
 	add :: #force_inline proc "contextless" (list: ^List, token: [^]u8, tokens: Tokens) {
-		rz_list_append(list, rawptr(str_dup(cstring(token))) if tokens == .Copied else token)
+		rz_list_append(list, rawptr(rz_str_dup(cstring(token))) if tokens == .Copied else token)
 	}
 	separator_length := strlen(separator)
 	rest := text
@@ -206,7 +204,7 @@ split_text_regex :: proc "contextless" (text: [^]u8, regex: rawptr, limit: c.int
 	}
 	list := rz_list_newf(free if tokens == .Copied else nil)
 	add :: proc "contextless" (list: ^List, text: [^]u8, length: int, trim: bool, tokens: Tokens) {
-		token := ([^]u8)(str_ndup(text, length)) if tokens == .Copied else text
+		token := ([^]u8)(rz_str_ndup(text, length)) if tokens == .Copied else text
 		if trim {
 			rz_str_trim(token)
 		}
@@ -259,7 +257,7 @@ rz_str_split_duplist_n :: proc "c" (text, separator: cstring, limit: c.int, trim
 	if !precondition(text != nil && separator != nil) {
 		return nil
 	}
-	buffer := ([^]u8)(str_dup(text))
+	buffer := ([^]u8)(rz_str_dup(text))
 	if buffer == nil {
 		return nil
 	}

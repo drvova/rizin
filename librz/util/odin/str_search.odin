@@ -9,26 +9,6 @@ import "core:c"
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	rz_regex_free_multi :: proc(regex: rawptr) ---
-	rz_str_enc_as_string :: proc(encoding: Scan_Encoding) -> cstring ---
-}
-
-// Mirrors RzStrEnc in rz_str.h.
-@(private = "file")
-Scan_Encoding :: enum c.int {
-	Ascii     = 'b',
-	UTF8      = '8',
-	MUTF8     = 'm',
-	UTF16LE   = 'u',
-	UTF32LE   = 'U',
-	UTF16BE   = 'n',
-	UTF32BE   = 'N',
-	IBM037    = 'c',
-	IBM290    = 'd',
-	EBCDIC_UK = 'k',
-	EBCDIC_US = 's',
-	EBCDIC_ES = 't',
-	Guess     = 'g',
-	Settings  = 'S',
 }
 
 // Mirrors RzDetectedString in rz_str_search.h. All members are owned.
@@ -39,7 +19,7 @@ Detected_String :: struct {
 	address:      u64,
 	size:         u32,
 	length:       u32,
-	encoding:     Scan_Encoding,
+	encoding:     String_Encoding,
 	alignment:    c.size_t,
 	// The address of each byte of text and of its end, nil for ASCII and UTF-8.
 	// Only the first byte of a character has an address, the others have 0.
@@ -216,42 +196,42 @@ is_text :: #force_inline proc "contextless" (options: ^Scan_Options, code_point:
 }
 
 @(private = "file")
-has_address_map :: #force_inline proc "contextless" (encoding: Scan_Encoding) -> bool {
-	return encoding != .UTF8 && encoding != .Ascii
+has_address_map :: #force_inline proc "contextless" (encoding: String_Encoding) -> bool {
+	return encoding != .Utf8 && encoding != .Ascii
 }
 
 // Whether all characters have at least 2 bytes. Other encodings with characters
 // of more than one byte are UTF-8.
 @(private = "file")
-is_wide :: #force_inline proc "contextless" (encoding: Scan_Encoding) -> bool {
-	return encoding == .UTF16LE || encoding == .UTF16BE || encoding == .UTF32LE || encoding == .UTF32BE
+is_wide :: #force_inline proc "contextless" (encoding: String_Encoding) -> bool {
+	return encoding == .Utf16_LE || encoding == .Utf16_BE || encoding == .Utf32_LE || encoding == .Utf32_BE
 }
 
 // Decode the first code point of input. Returns the number of bytes used, or 0
 // if it is invalid.
 @(private = "file")
-decode_character :: #force_inline proc "contextless" (input: []u8, encoding: Scan_Encoding) -> (Code_Point, int) {
+decode_character :: #force_inline proc "contextless" (input: []u8, encoding: String_Encoding) -> (Code_Point, int) {
 	decoded: Code_Point
 	used: int
 	data, size := raw_data(input), c.size_t(len(input))
 	#partial switch encoding {
-	case .UTF16LE:
+	case .Utf16_LE:
 		used = int(rz_utf16_decode(data, size, &decoded, false, false))
-	case .UTF16BE:
+	case .Utf16_BE:
 		used = int(rz_utf16_decode(data, size, &decoded, false, true))
-	case .UTF32LE:
+	case .Utf32_LE:
 		used = int(rz_utf32_decode(data, size, &decoded, false, false))
-	case .UTF32BE:
+	case .Utf32_BE:
 		used = int(rz_utf32_decode(data, size, &decoded, false, true))
-	case .IBM037:
+	case .Ibm037:
 		used = int(rz_str_ibm037_to_unicode(input[0], &decoded))
-	case .IBM290:
+	case .Ibm290:
 		used = int(rz_str_ibm290_to_unicode(input[0], &decoded))
-	case .EBCDIC_ES:
+	case .Ebcdic_ES:
 		used = int(rz_str_ebcdic_es_to_unicode(input[0], &decoded))
-	case .EBCDIC_UK:
+	case .Ebcdic_UK:
 		used = int(rz_str_ebcdic_uk_to_unicode(input[0], &decoded))
-	case .EBCDIC_US:
+	case .Ebcdic_US:
 		used = int(rz_str_ebcdic_us_to_unicode(input[0], &decoded))
 	case:
 		if input[0] <= SCAN_LAST_ASCII {
@@ -264,11 +244,11 @@ decode_character :: #force_inline proc "contextless" (input: []u8, encoding: Sca
 
 // The space which has to be left for a character to be decoded.
 @(private = "file")
-reserved_space :: #force_inline proc "contextless" (encoding: Scan_Encoding) -> c.size_t {
+reserved_space :: #force_inline proc "contextless" (encoding: String_Encoding) -> c.size_t {
 	#partial switch encoding {
 	case .Ascii:
 		return 1
-	case .UTF16LE, .UTF16BE:
+	case .Utf16_LE, .Utf16_BE:
 		return 2
 	}
 	return UTF8_MAX_BYTES
@@ -301,9 +281,9 @@ count_blocks :: proc "contextless" (text: []u8) -> int {
 }
 
 @(private = "file")
-rate_text :: proc "contextless" (options: ^Scan_Options, text: []u8, encoding: Scan_Encoding) -> Text_Rating {
+rate_text :: proc "contextless" (options: ^Scan_Options, text: []u8, encoding: String_Encoding) -> Text_Rating {
 	#partial switch encoding {
-	case .UTF8, .UTF16LE, .UTF16BE, .UTF32LE, .UTF32BE:
+	case .Utf8, .Utf16_LE, .Utf16_BE, .Utf32_LE, .Utf32_BE:
 	case:
 		// The decoder only accepted printable ASCII, or there is no heuristic.
 		return .Text
@@ -332,20 +312,20 @@ rate_text :: proc "contextless" (options: ^Scan_Options, text: []u8, encoding: S
 
 // Returns the size of the byte order mark which ends at start.
 @(private = "file")
-byte_order_mark_size :: proc "contextless" (bytes: []u8, start: int, encoding: Scan_Encoding) -> int {
+byte_order_mark_size :: proc "contextless" (bytes: []u8, start: int, encoding: String_Encoding) -> int {
 	before := bytes[:start]
 	#partial switch encoding {
-	case .UTF16LE, .UTF16BE:
+	case .Utf16_LE, .Utf16_BE:
 		if start >= 2 {
 			mark := [2]u8{before[start - 2], before[start - 1]}
-			if mark == ([2]u8{0xff, 0xfe} if encoding == .UTF16LE else [2]u8{0xfe, 0xff}) {
+			if mark == ([2]u8{0xff, 0xfe} if encoding == .Utf16_LE else [2]u8{0xfe, 0xff}) {
 				return 2
 			}
 		}
-	case .UTF32LE, .UTF32BE:
+	case .Utf32_LE, .Utf32_BE:
 		if start >= 4 {
 			mark := [4]u8{before[start - 4], before[start - 3], before[start - 2], before[start - 1]}
-			if mark == ([4]u8{0xff, 0xfe, 0, 0} if encoding == .UTF32LE else [4]u8{0, 0, 0xfe, 0xff}) {
+			if mark == ([4]u8{0xff, 0xfe, 0, 0} if encoding == .Utf32_LE else [4]u8{0, 0, 0xfe, 0xff}) {
 				return 4
 			}
 		}
@@ -379,7 +359,7 @@ report_settings_encoding :: #force_no_inline proc "contextless" () {
 detect_string :: proc "contextless" (
 	scan: ^Scan,
 	start: int,
-	encoding: Scan_Encoding,
+	encoding: String_Encoding,
 	flags: Candidate_Flags,
 ) -> ^Detected_String {
 	options := scan.options
@@ -411,8 +391,8 @@ detect_string :: proc "contextless" (
 	}
 	for c.size_t(text.used) < limit && at < len(scan.bytes) {
 		code_point, used := decode_character(scan.bytes[at:], encoding)
-		if used > 1 && encoding != .UTF8 && !is_wide(encoding) {
-			encoding = .UTF8
+		if used > 1 && encoding != .Utf8 && !is_wide(encoding) {
+			encoding = .Utf8
 			limit = options.max_str_length - reserved_space(encoding)
 		}
 		if used == 0 || (.Ascii_Only in flags && code_point > SCAN_LAST_ASCII) {
@@ -504,7 +484,7 @@ detect_string :: proc "contextless" (
 // Check for little endian text whose last byte of the first character, which
 // must be valid UTF-8 on its own, is at the start of input.
 @(private = "file")
-little_endian_encoding :: #force_inline proc "contextless" (input: []u8) -> (Scan_Encoding, bool) {
+little_endian_encoding :: #force_inline proc "contextless" (input: []u8) -> (String_Encoding, bool) {
 	used := int(rz_utf8_decode(raw_data(input), c.size_t(len(input)), nil, true))
 	if used == 0 || len(input) - used < 5 {
 		return {}, false
@@ -513,19 +493,19 @@ little_endian_encoding :: #force_inline proc "contextless" (input: []u8) -> (Sca
 	if rest[0] != 0 || rest[2] != 0 || rest[3] == 0 || rest[4] != 0 {
 		return {}, false
 	}
-	return .UTF32LE if rest[1] == 0 else .UTF16LE, true
+	return .Utf32_LE if rest[1] == 0 else .Utf16_LE, true
 }
 
 @(private = "file")
-big_endian_encoding :: #force_inline proc "contextless" (input: []u8) -> (Scan_Encoding, bool) {
+big_endian_encoding :: #force_inline proc "contextless" (input: []u8) -> (String_Encoding, bool) {
 	if len(input) < 7 || input[0] != 0 || input[2] != 0 || input[3] == 0 || input[4] != 0 || input[6] != 0 {
 		return {}, false
 	}
 	switch {
 	case input[1] == 0 && input[5] == 0:
-		return .UTF32BE, true
+		return .Utf32_BE, true
 	case input[1] != 0 && input[5] != 0:
-		return .UTF16BE, true
+		return .Utf16_BE, true
 	}
 	return {}, false
 }
@@ -603,8 +583,8 @@ rate_ibm037 :: proc "contextless" (options: ^Scan_Options, input: []u8) -> (prin
 // Text of 16 or 32 bit units which starts with a zero byte may also be little
 // endian text which starts at the last byte of the first unit.
 @(private = "file")
-detect_ambiguous_string :: proc "contextless" (scan: ^Scan, start: int, little, big: Scan_Encoding) -> ^Detected_String {
-	unit := 4 if big == .UTF32BE else 2
+detect_ambiguous_string :: proc "contextless" (scan: ^Scan, start: int, little, big: String_Encoding) -> ^Detected_String {
+	unit := 4 if big == .Utf32_BE else 2
 	little_string := detect_string(scan, start + unit - 1, little, {})
 	big_string := detect_string(scan, start, big, {})
 	if big_string == nil || (little_string != nil && !scan.options.prefer_big_endian) {
@@ -622,13 +602,13 @@ guess_string :: proc "contextless" (scan: ^Scan, start: int, skip_ibm037: ^int) 
 	input := scan.bytes[start:]
 	first := input[0]
 	skip_ibm037^ -= 1
-	guess := Scan_Encoding.Ascii
+	guess := String_Encoding.Ascii
 	if little, is_little := little_endian_encoding(input); is_little {
 		guess = little
 	} else if big, is_big := big_endian_encoding(input); is_big {
-		unit := 4 if big == .UTF32BE else 2
+		unit := 4 if big == .Utf32_BE else 2
 		other, is_other := little_endian_encoding(input[unit - 1:])
-		if is_other && other == (.UTF32LE if big == .UTF32BE else .UTF16LE) {
+		if is_other && other == (.Utf32_LE if big == .Utf32_BE else .Utf16_LE) {
 			return detect_ambiguous_string(scan, start, other, big)
 		}
 		guess = big
@@ -636,7 +616,7 @@ guess_string :: proc "contextless" (scan: ^Scan, start: int, skip_ibm037: ^int) 
 		// Printable characters of IBM037 are not in the excluded range.
 		printable, is_likely := rate_ibm037(scan.options, input)
 		if is_likely {
-			guess = .IBM037
+			guess = .Ibm037
 		} else {
 			skip_ibm037^ = printable
 		}
@@ -645,7 +625,7 @@ guess_string :: proc "contextless" (scan: ^Scan, start: int, skip_ibm037: ^int) 
 		return nil
 	}
 	detected := detect_string(scan, start, guess, {.Check_False_Positives})
-	if detected != nil && guess == .IBM037 {
+	if detected != nil && guess == .Ibm037 {
 		skip_ibm037^ = 0
 	}
 	return detected
@@ -654,7 +634,7 @@ guess_string :: proc "contextless" (scan: ^Scan, start: int, skip_ibm037: ^int) 
 // Append the strings which start before start_before to list. Returns their
 // number, or -1 if there is not enough memory for the list.
 @(private = "file")
-scan_bytes :: proc "contextless" (scan: ^Scan, list: ^List, encoding: Scan_Encoding, start_before: int) -> c.int {
+scan_bytes :: proc "contextless" (scan: ^Scan, list: ^List, encoding: String_Encoding, start_before: int) -> c.int {
 	options := scan.options
 	count: c.int
 	// Number of the next candidates which are known not to be IBM037.
@@ -687,7 +667,7 @@ scan_bytes :: proc "contextless" (scan: ^Scan, list: ^List, encoding: Scan_Encod
 first_string :: proc "contextless" (
 	bytes: []u8,
 	options: ^Scan_Options,
-	encoding: Scan_Encoding,
+	encoding: String_Encoding,
 	start_before: int,
 ) -> ^Detected_String {
 	first_options := options^
@@ -729,7 +709,7 @@ rz_scan_strings_single_raw :: proc "c" (
 	buffer: [^]u8,
 	size: u64,
 	options: ^Scan_Options,
-	encoding: Scan_Encoding,
+	encoding: String_Encoding,
 	output: ^^Detected_String,
 ) -> c.bool {
 	if !precondition(buffer != nil && options != nil && output != nil) {
@@ -747,7 +727,7 @@ rz_scan_strings_raw :: proc "c" (
 	list: ^List,
 	options: ^Scan_Options,
 	from, to: u64,
-	encoding: Scan_Encoding,
+	encoding: String_Encoding,
 ) -> c.int {
 	if !precondition(options != nil && list != nil && buffer != nil) {
 		return -1
@@ -768,7 +748,7 @@ rz_scan_strings_single_at_start_raw :: proc "c" (
 	buffer: [^]u8,
 	size: u64,
 	options: ^Scan_Options,
-	encoding: Scan_Encoding,
+	encoding: String_Encoding,
 	output: ^^Detected_String,
 ) -> c.bool {
 	if !precondition(buffer != nil && options != nil && output != nil) {
@@ -792,7 +772,7 @@ rz_scan_strings :: proc "c" (
 	list: ^List,
 	options: ^Scan_Options,
 	from, to: u64,
-	encoding: Scan_Encoding,
+	encoding: String_Encoding,
 ) -> c.int {
 	if !precondition(options != nil && list != nil && buffer != nil) {
 		return -1
@@ -804,7 +784,7 @@ rz_scan_strings :: proc "c" (
 		report_invalid_range(#procedure, from, to)
 		return -1
 	}
-	if encoding == .MUTF8 {
+	if encoding == .Mutf8 {
 		rz_log(
 			#procedure,
 			#file,
@@ -832,12 +812,12 @@ rz_scan_strings_whole_buf :: proc "c" (
 	buffer: ^Buffer,
 	list: ^List,
 	options: ^Scan_Options,
-	encoding: Scan_Encoding,
+	encoding: String_Encoding,
 ) -> c.int {
 	if !precondition(options != nil && list != nil && buffer != nil) {
 		return -1
 	}
-	if encoding == .MUTF8 {
+	if encoding == .Mutf8 {
 		rz_log(
 			#procedure,
 			#file,

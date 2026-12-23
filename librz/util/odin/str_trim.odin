@@ -6,12 +6,6 @@ package rz_util
 import "base:intrinsics"
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_split_list :: proc(text: [^]u8, separator: cstring, count: c.int) -> ^List ---
-	rz_str_ansi_filter :: proc(text: [^]u8, original: ^[^]u8, positions: ^[^]c.int, length: c.int) -> c.int ---
-}
-
 @(private = "file")
 ESCAPE :: 0x1b
 

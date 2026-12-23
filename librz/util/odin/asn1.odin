@@ -7,11 +7,6 @@ import "base:intrinsics"
 import "core:c"
 
 // RzStructuredData is opaque here.
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_is_printable_limited :: proc(text: cstring, size: c.size_t) -> c.bool ---
-}
-
 // The values of RZ_ASN1_CLASS_* in rz_asn1.h.
 ASN1_Class :: enum u8 {
 	Universal   = 0x00,

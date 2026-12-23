@@ -5,11 +5,6 @@ package rz_util
 
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_is_printable_limited :: proc(text: cstring, size: c.size_t) -> c.bool ---
-}
-
 // Mirrors RzX509Validity in rz_x509.h, as the other X509 types do.
 X509_Validity :: struct {
 	not_before: ^ASN1_String,

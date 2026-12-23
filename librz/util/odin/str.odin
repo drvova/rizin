@@ -62,29 +62,25 @@ format_new :: proc "contextless" (format: cstring, arguments: ^c.va_list) -> [^]
 	return long
 }
 
-// The following four functions have different names here, because abi.odin
-// declares them for the files which use them.
-
 // Returns a copy of source, or nil if source is nil.
-@(export, link_name = "rz_str_dup")
-str_dup :: proc "c" (source: cstring) -> cstring {
+@(export)
+rz_str_dup :: proc "c" (source: cstring) -> cstring {
 	return strdup(source) if source != nil else nil
 }
 
 // Returns a copy of at most length bytes, or nil if source is nil or length is
 // negative.
-@(export, link_name = "rz_str_ndup")
-str_ndup :: proc "c" (source: [^]u8, length: int) -> cstring {
+@(export)
+rz_str_ndup :: proc "c" (source: [^]u8, length: int) -> cstring {
 	if source == nil || length < 0 {
 		return nil
 	}
 	return cstring(str_new(source, strnlen(source, c.size_t(length))))
 }
 
-@(export, link_name = "rz_str_newf")
-str_newf :: proc "c" (format: cstring, #c_vararg args: ..any) -> cstring {
-	// Report the exported name.
-	if !precondition(format != nil, location = {#file, #line, 0, "rz_str_newf"}) {
+@(export)
+rz_str_newf :: proc "c" (format: cstring, #c_vararg args: ..any) -> cstring {
+	if !precondition(format != nil) {
 		return nil
 	}
 	if libc.strchr(format, '%') == nil {
@@ -174,7 +170,7 @@ rz_snprintf :: proc "c" (output: [^]u8, size: c.int, format: cstring, #c_vararg 
 @(export)
 rz_str_prepend :: proc "c" (destination: [^]u8, source: cstring) -> [^]u8 {
 	if destination == nil {
-		return ([^]u8)(str_dup(source))
+		return ([^]u8)(rz_str_dup(source))
 	}
 	old_length := int(strlen(cstring(destination)))
 	length := int(strlen(source))
@@ -191,7 +187,7 @@ rz_str_prepend :: proc "c" (destination: [^]u8, source: cstring) -> [^]u8 {
 @(export)
 rz_str_append :: proc "c" (destination: [^]u8, source: cstring) -> [^]u8 {
 	if destination == nil {
-		return ([^]u8)(str_dup(source))
+		return ([^]u8)(rz_str_dup(source))
 	}
 	if source == nil || ([^]u8)(source)[0] == 0 {
 		return destination
@@ -283,7 +279,7 @@ rz_str_repeat :: proc "c" (text: cstring, times: u16) -> [^]u8 {
 @(export)
 rz_str_prefix_all :: proc "c" (text, prefix: cstring) -> [^]u8 {
 	if text == nil {
-		return ([^]u8)(str_dup(prefix))
+		return ([^]u8)(rz_str_dup(prefix))
 	}
 	if prefix == nil {
 		return ([^]u8)(strdup(text))

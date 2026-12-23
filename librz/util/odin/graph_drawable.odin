@@ -7,11 +7,6 @@ package rz_util
 import "core:c"
 
 // The JSON writer is a PJ.
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_replace_ch :: proc(text: [^]u8, from, to: i8, global: c.bool) -> c.int ---
-}
-
 // Mirrors RzGraphNodeType in rz_graph_drawable.h.
 Graph_Node_Type :: enum c.int {
 	None,

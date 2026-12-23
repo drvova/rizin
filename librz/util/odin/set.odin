@@ -14,11 +14,6 @@ Integer_Set :: HtUP
 @(private = "file")
 PRESENT :: rawptr(uintptr(1))
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_str_split_duplist :: proc(source, delimiter: cstring, trim: c.bool) -> ^List ---
-}
-
 // Returns the next used slot starting at index^, which is advanced behind it.
 // Slots may be deleted during the iteration, but none may be inserted.
 @(private = "file")
