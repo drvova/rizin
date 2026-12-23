@@ -10,8 +10,6 @@ import "core:c"
 @(default_calling_convention = "c", private = "file")
 foreign _ {
 	memchr :: proc(data: rawptr, value: c.int, size: c.size_t) -> rawptr ---
-	rz_file_slurp :: proc(path: cstring, size: ^c.size_t) -> [^]u8 ---
-	rz_file_dump :: proc(path: cstring, data: [^]u8, length: c.int, append: c.bool) -> c.bool ---
 }
 
 BUFFER_SEEK_SET :: 0
