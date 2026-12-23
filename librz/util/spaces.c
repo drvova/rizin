@@ -174,7 +174,10 @@ RZ_API bool rz_spaces_unset(RzSpaces *sp, const char *name) {
 	RBIter it;
 	RzSpace *s;
 	rz_spaces_foreach(sp, it, s) {
-		rz_list_append(names, rz_str_dup(s->name));
+		char *space_name = rz_str_dup(s->name);
+		if (!rz_list_append(names, space_name)) {
+			free(space_name);
+		}
 	}
 
 	RzListIter *lit;

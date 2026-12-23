@@ -65,7 +65,7 @@ static bool is_freed(const RzIDPool *pool, ut32 id) {
 
 /**
  * \brief Give \p kick back to the pool, so that it can be grabbed again.
- * \return false if the id is not in use, which leaves the pool unchanged.
+ * \return false if the id is not in use or if the allocation fails, which leaves the pool unchanged.
  */
 RZ_API bool rz_id_pool_kick_id(RzIDPool *pool, ut32 kick) {
 	if (!pool || kick < pool->start_id || kick >= pool->next_id || is_freed(pool, kick)) {
@@ -80,10 +80,13 @@ RZ_API bool rz_id_pool_kick_id(RzIDPool *pool, ut32 kick) {
 		if (!pool->freed_ids) {
 			return false;
 		}
-		rz_vector_reserve(pool->freed_ids, 2);
+		// The vector must not stay empty, see rz_id_pool_grab_id().
+		if (!rz_vector_reserve(pool->freed_ids, 2)) {
+			RZ_FREE_CUSTOM(pool->freed_ids, rz_vector_free);
+			return false;
+		}
 	}
-	rz_vector_push(pool->freed_ids, &kick);
-	return true;
+	return rz_vector_push(pool->freed_ids, &kick) != NULL;
 }
 
 RZ_API void rz_id_pool_free(RzIDPool *pool) {
@@ -604,7 +607,7 @@ RZ_API bool rz_oids_insert(ROIDStorage *storage, void *data, ut32 *id, ut32 *od,
 	if (storage->ptop > (storage->psize * 3 / 4)) {
 		oid_storage_preallocate(storage, storage->psize * 2);
 	}
-	if (!oids_od_binsert(storage, id[0], od, data, user)) {
+	if (storage->psize <= storage->ptop || !oids_od_binsert(storage, id[0], od, data, user)) {
 		rz_id_storage_delete(storage->data, *id);
 		return false;
 	}
