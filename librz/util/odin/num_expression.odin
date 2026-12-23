@@ -5,7 +5,6 @@ package rz_util
 
 import "core:c"
 
-
 // Mirrors RzNumExpressionKind.
 Num_Expression_Kind :: enum c.int {
 	Bits,

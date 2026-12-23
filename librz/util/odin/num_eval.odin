@@ -95,8 +95,11 @@ num_fail :: #force_no_inline proc "contextless" (evaluator: ^Num_Evaluator, kind
 }
 
 @(cold)
-num_fail_memory :: #force_no_inline proc "contextless" (evaluator: ^Num_Evaluator) {
-	num_fail(evaluator, .Out_Of_Memory, rz_str_dup("out of memory"))
+num_fail_memory :: #force_no_inline proc "contextless" (
+	evaluator: ^Num_Evaluator,
+	message: cstring = "out of memory",
+) {
+	num_fail(evaluator, .Out_Of_Memory, rz_str_dup(message))
 }
 
 @(private = "file")
@@ -112,17 +115,25 @@ fail_modulo :: proc "contextless" (evaluator: ^Num_Evaluator) {
 	num_fail(evaluator, .Div_Zero, rz_str_dup("modulo by zero"))
 }
 
-num_checked_bits :: proc "contextless" (evaluator: ^Num_Evaluator, bits: ^Bit_Vector) -> Num_Value {
+num_checked_bits :: proc "contextless" (
+	evaluator: ^Num_Evaluator,
+	bits: ^Bit_Vector,
+	message: cstring = "out of memory",
+) -> Num_Value {
 	if bits == nil {
-		num_fail_memory(evaluator)
+		num_fail_memory(evaluator, message)
 		return num_from_u64(0)
 	}
 	return num_from_bits(bits)
 }
 
-num_checked_decimal :: proc "contextless" (evaluator: ^Num_Evaluator, decimal: Num_Decimal_Pointer) -> Num_Value {
+num_checked_decimal :: proc "contextless" (
+	evaluator: ^Num_Evaluator,
+	decimal: Num_Decimal_Pointer,
+	message: cstring = "out of memory",
+) -> Num_Value {
 	if decimal == nil {
-		num_fail_memory(evaluator)
+		num_fail_memory(evaluator, message)
 		return num_from_u64(0)
 	}
 	return num_from_decimal(decimal)
@@ -262,7 +273,7 @@ apply_big :: proc "contextless" (
 	}
 	if x == nil || y == nil || result == nil {
 		rz_big_free(result)
-		num_fail_memory(evaluator)
+		num_fail_memory(evaluator, "out of memory in bignum operation")
 		return num_from_u64(0)
 	}
 	operation(result, x, y)
@@ -283,7 +294,7 @@ shift_big :: proc "contextless" (evaluator: ^Num_Evaluator, a, b: ^Num_Value, is
 	defer rz_big_free(x)
 	if x == nil || result == nil {
 		rz_big_free(result)
-		num_fail_memory(evaluator)
+		num_fail_memory(evaluator, "out of memory in bignum shift")
 		return num_from_u64(0)
 	}
 	if is_left {
@@ -300,13 +311,14 @@ apply_decimal :: proc "contextless" (
 	a, b: ^Num_Value,
 	operator: Num_Node_Kind,
 ) -> Num_Value {
+	NO_MEMORY :: "out of memory in decimal operation"
 	x, y := num_operand_decimal(a), num_operand_decimal(b)
 	defer {
 		rz_big_decimal_free(x)
 		rz_big_decimal_free(y)
 	}
 	if x == nil || y == nil {
-		num_fail_memory(evaluator)
+		num_fail_memory(evaluator, NO_MEMORY)
 		return num_from_u64(0)
 	}
 	result: Num_Decimal_Pointer
@@ -324,7 +336,7 @@ apply_decimal :: proc "contextless" (
 		}
 		result = rz_big_decimal_div(x, y, DECIMAL_PRECISION)
 	}
-	return num_checked_decimal(evaluator, result)
+	return num_checked_decimal(evaluator, result, NO_MEMORY)
 }
 
 @(private = "file")
@@ -377,7 +389,7 @@ raise_bits :: proc "contextless" (evaluator: ^Num_Evaluator, base, exponent: ^Bi
 		rz_bv_free(result)
 		result = nil
 	}
-	return num_checked_bits(evaluator, result)
+	return num_checked_bits(evaluator, result, "out of memory in bitvector operation")
 }
 
 // Apply an operator to operands of which at least one is a bit vector. The result
@@ -388,6 +400,7 @@ apply_bits :: proc "contextless" (
 	a, b: ^Num_Value,
 	operator: Num_Node_Kind,
 ) -> Num_Value {
+	NO_MEMORY :: "out of memory in bitvector operation"
 	width := num_common_width(a, b)
 	x, y := num_operand_bits(a, width), num_operand_bits(b, width)
 	defer {
@@ -395,7 +408,7 @@ apply_bits :: proc "contextless" (
 		rz_bv_free(y)
 	}
 	if x == nil || y == nil {
-		num_fail_memory(evaluator)
+		num_fail_memory(evaluator, NO_MEMORY)
 		return num_from_u64(0)
 	}
 	result: ^Bit_Vector
@@ -448,7 +461,7 @@ apply_bits :: proc "contextless" (
 		quotient := libc.log(argument) / libc.log(base) if base > 1 && argument > 0 else 0
 		result = rz_bv_new_from_ut64(width, u64(quotient) if quotient >= 0 && quotient < (1 << 64) else 0)
 	}
-	return num_checked_bits(evaluator, result)
+	return num_checked_bits(evaluator, result, NO_MEMORY)
 }
 
 // Returns whether the power of an integer is exact, whose highest bit is a sign.
@@ -522,7 +535,7 @@ raise :: proc "contextless" (evaluator: ^Num_Evaluator, a, b: ^Num_Value) -> Num
 		}
 		if x == nil || y == nil || result == nil {
 			rz_big_free(result)
-			num_fail_memory(evaluator)
+			num_fail_memory(evaluator, "out of memory in bignum power")
 			return num_from_u64(0)
 		}
 		rz_big_pow(result, x, y)
@@ -609,14 +622,13 @@ apply_signed :: proc "contextless" (
 		}
 		return num_from_i64(x % y)
 	}
-	return num_from_i64(x >> min(uint(u64(y)), 63))
+	return num_from_i64(x >> uint(min(u64(y), 63)))
 }
 
 @(private = "file")
 compare :: proc "contextless" (evaluator: ^Num_Evaluator, a, b: ^Num_Value, operator: Num_Node_Kind) -> Num_Value {
-	ordering, ok := num_compare(a, b)
+	ordering, ok := num_compare(evaluator, a, b)
 	if !ok {
-		num_fail_memory(evaluator)
 		return num_from_u64(0)
 	}
 	holds: bool
@@ -964,5 +976,7 @@ rz_num_math_value_ex :: proc "c" (
 		return false
 	}
 	value^ = result
+	// Variables of the host can have an error.
+	value.err = .Ok
 	return true
 }

@@ -450,9 +450,15 @@ num_common_width :: proc "contextless" (a, b: ^Num_Value) -> (width: u32) {
 	return width if width != 0 else 64
 }
 
-// Compare in the arithmetic of num_mode(), where bit vectors are unsigned. Returns
-// ok = false without memory.
-num_compare :: proc "contextless" (a, b: ^Num_Value) -> (ordering: Num_Ordering, ok: bool) {
+// Compare in the arithmetic of num_mode(), where bit vectors are unsigned. Reports an
+// error and returns ok = false without memory.
+num_compare :: proc "contextless" (
+	evaluator: ^Num_Evaluator,
+	a, b: ^Num_Value,
+) -> (
+	ordering: Num_Ordering,
+	ok: bool,
+) {
 	switch num_mode(a, b) {
 	case .Integer:
 		x, y := num_integer_value(a), num_integer_value(b)
@@ -464,6 +470,8 @@ num_compare :: proc "contextless" (a, b: ^Num_Value) -> (ordering: Num_Ordering,
 		x, y := num_operand_decimal(a), num_operand_decimal(b)
 		if x != nil && y != nil {
 			ordering, ok = ordering_from_difference(rz_big_decimal_cmp(x, y)), true
+		} else {
+			num_fail_memory(evaluator, "out of memory in decimal comparison")
 		}
 		rz_big_decimal_free(x)
 		rz_big_decimal_free(y)
@@ -471,6 +479,8 @@ num_compare :: proc "contextless" (a, b: ^Num_Value) -> (ordering: Num_Ordering,
 		x, y := num_operand_big(a, true), num_operand_big(b, true)
 		if x != nil && y != nil {
 			ordering, ok = ordering_from_difference(rz_big_cmp(x, y)), true
+		} else {
+			num_fail_memory(evaluator)
 		}
 		rz_big_free(x)
 		rz_big_free(y)
@@ -479,6 +489,8 @@ num_compare :: proc "contextless" (a, b: ^Num_Value) -> (ordering: Num_Ordering,
 		x, y := num_operand_bits(a, width), num_operand_bits(b, width)
 		if x != nil && y != nil {
 			ordering, ok = .Less if rz_bv_ult(x, y) else .Equal if rz_bv_eq(x, y) else .Greater, true
+		} else {
+			num_fail_memory(evaluator, "out of memory in bitvector comparison")
 		}
 		rz_bv_free(x)
 		rz_bv_free(y)

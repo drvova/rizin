@@ -163,19 +163,13 @@ built_ins := [?]Built_In {
 
 @(private = "file")
 minimum :: proc "contextless" (evaluator: ^Num_Evaluator, arguments: []Num_Value) -> Num_Value {
-	ordering, ok := num_compare(&arguments[0], &arguments[1])
-	if !ok {
-		num_fail_memory(evaluator)
-	}
+	ordering, ok := num_compare(evaluator, &arguments[0], &arguments[1])
 	return num_value_take(&arguments[0 if ordering == .Less && ok else 1])
 }
 
 @(private = "file")
 maximum :: proc "contextless" (evaluator: ^Num_Evaluator, arguments: []Num_Value) -> Num_Value {
-	ordering, ok := num_compare(&arguments[0], &arguments[1])
-	if !ok {
-		num_fail_memory(evaluator)
-	}
+	ordering, _ := num_compare(evaluator, &arguments[0], &arguments[1])
 	return num_value_take(&arguments[0 if ordering == .Greater else 1])
 }
 
@@ -382,7 +376,7 @@ call_registered :: proc "contextless" (
 	}
 	if result.kind == .Big || result.kind == .Bit_Vector {
 		for &argument in arguments {
-			if argument.kind == result.kind && argument.val.n == result.val.n {
+			if argument.kind == result.kind && argument.val.big == result.val.big {
 				argument = {}
 				break
 			}
