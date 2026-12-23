@@ -724,6 +724,219 @@ bool test_rz_scan_strings_single_same_as_full_scan(void) {
 	mu_end;
 }
 
+#define EMOJI       "\xf0\x9f\x98\x80"
+#define EMOJI_UTF16 "\x3d\xd8\x00\xde"
+
+static int scan(const ut8 *buf, size_t size, RzList /*<RzDetectedString *>*/ *list, const RzUtilStrScanOptions *opt, RzStrEnc type) {
+	rz_list_purge(list);
+	// The exact size on the heap, so that ASAN detects accesses out of bounds.
+	ut8 *copy = malloc(size);
+	memcpy(copy, buf, size);
+	int n = rz_scan_strings_raw(copy, list, opt, 0, size, type);
+	free(copy);
+	return n;
+}
+
+/**
+ * \brief A character which does not fit into max_str_length starts the next string.
+ */
+bool test_rz_scan_strings_max_str_length_wide_char(void) {
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+	RzUtilStrScanOptions opt = g_opt;
+	opt.max_str_length = 40;
+
+	// The first character with more than one byte is at the end.
+	const char *str = "aaaaaaaaaabbbbbbbbbbccccccccccdddddddd" EMOJI "tail";
+	mu_assert_eq(scan((const ut8 *)str, strlen(str), list, &opt, RZ_STRING_ENC_8BIT), 2, "number of strings");
+	RzDetectedString *s = rz_list_get_n(list, 0);
+	mu_assert_streq(s->string, "aaaaaaaaaabbbbbbbbbbccccccccccdddddddd", "string before the wide character");
+	mu_assert_eq(s->size, 38, "size without the wide character");
+	s = rz_list_get_n(list, 1);
+	mu_assert_streq(s->string, EMOJI "tail", "string from the wide character on");
+	mu_assert_eq(s->addr, 38, "address of the wide character");
+
+	ut8 utf16[37 * 2 + 4 + 4 * 2] = { 0 };
+	for (size_t i = 0; i < 37; i++) {
+		utf16[i * 2] = 'a';
+	}
+	memcpy(utf16 + 37 * 2, EMOJI_UTF16 "t\0a\0i\0l", 4 + 4 * 2);
+	mu_assert_eq(scan(utf16, sizeof(utf16), list, &opt, RZ_STRING_ENC_UTF16LE), 2, "UTF-16, number of strings");
+	s = rz_list_get_n(list, 0);
+	mu_assert_eq(strlen(s->string), 37, "UTF-16, string before the wide character");
+	mu_assert_eq(s->size, 37 * 2, "UTF-16, size without the wide character");
+	mu_assert_eq(s->byte_mem_map[37], 37 * 2, "UTF-16, end of the string in memory");
+	s = rz_list_get_n(list, 1);
+	mu_assert_streq(s->string, EMOJI "tail", "UTF-16, string from the wide character on");
+
+	rz_list_free(list);
+	mu_end;
+}
+
+bool test_rz_scan_strings_max_str_length_below_char_width(void) {
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+	RzUtilStrScanOptions opt = g_opt;
+
+	ut8 utf32[40 * 4] = { 0 };
+	for (size_t i = 0; i < 40; i++) {
+		utf32[i * 4] = 'a' + i % 26;
+	}
+	opt.max_str_length = 3;
+	opt.min_str_length = 3;
+	opt.max_matches = 2;
+	mu_assert_eq(scan(utf32, sizeof(utf32), list, &opt, RZ_STRING_ENC_UTF32LE), 2, "short limit, number of strings");
+	RzDetectedString *s = rz_list_get_n(list, 0);
+	mu_assert_streq(s->string, "abc", "short limit, first string");
+	s = rz_list_get_n(list, 1);
+	mu_assert_streq(s->string, "def", "short limit, second string");
+
+	rz_list_free(list);
+	mu_end;
+}
+
+bool test_rz_scan_strings_max_str_length_no_limit(void) {
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+	RzUtilStrScanOptions opt = g_opt;
+	opt.max_str_length = SIZE_MAX;
+	const char *str = "I am a string which is longer than the buffer on the stack";
+	mu_assert_eq(scan((const ut8 *)str, strlen(str), list, &opt, RZ_STRING_ENC_8BIT), 1, "no limit, number of strings");
+	RzDetectedString *s = rz_list_get_n(list, 0);
+	mu_assert_streq(s->string, str, "no limit, string");
+
+	rz_list_free(list);
+	mu_end;
+}
+
+/**
+ * \brief The decoded string has as many bytes as the scanner keeps on the stack.
+ */
+bool test_rz_scan_strings_fills_stack_buffer(void) {
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+	const char *str = EMOJI EMOJI EMOJI EMOJI EMOJI EMOJI EMOJI EMOJI;
+	mu_assert_eq(scan((const ut8 *)str, strlen(str), list, &g_opt, RZ_STRING_ENC_UTF8), 1, "number of strings");
+	RzDetectedString *s = rz_list_get_n(list, 0);
+	mu_assert_streq(s->string, str, "string");
+	mu_assert_eq(s->size, 32, "size");
+	mu_assert_eq(s->length, 8, "length");
+	rz_list_free(list);
+	mu_end;
+}
+
+/**
+ * \brief The scan goes on right after the preferred string, even if the same
+ * bytes are a longer string in the other endianness.
+ */
+bool test_rz_scan_strings_big_endian_then_ascii(void) {
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+	RzUtilStrScanOptions opt = g_opt;
+	opt.prefer_big_endian = true;
+	static const ut8 str[] = "\0a\0b\0c\0d\0e\0f\0\0I am an ASCII string";
+	mu_assert_eq(scan(str, sizeof(str), list, &opt, RZ_STRING_ENC_GUESS), 2, "number of strings");
+	RzDetectedString *s = rz_list_get_n(list, 0);
+	mu_assert_streq(s->string, "abcdef", "first string");
+	mu_assert_eq(s->encoding, RZ_STRING_ENC_UTF16BE, "first string, encoding");
+	s = rz_list_get_n(list, 1);
+	mu_assert_streq(s->string, "I am an ASCII string", "second string");
+	mu_assert_eq(s->addr, 14, "second string, address");
+	rz_list_free(list);
+	mu_end;
+}
+
+bool test_rz_scan_strings_after_byte_order_mark(void) {
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+	static const ut8 str[] = "\xff\xfeH\0e\0l\0l\0o\0\0\0World";
+	mu_assert_eq(scan(str, sizeof(str), list, &g_opt, RZ_STRING_ENC_GUESS), 2, "number of strings");
+	RzDetectedString *s = rz_list_get_n(list, 0);
+	mu_assert_streq(s->string, "Hello", "first string");
+	mu_assert_eq(s->addr, 0, "first string, address");
+	mu_assert_eq(s->size, 14, "first string, size");
+	s = rz_list_get_n(list, 1);
+	mu_assert_streq(s->string, "World", "second string");
+	mu_assert_eq(s->addr, 14, "second string, address");
+	rz_list_free(list);
+	mu_end;
+}
+
+bool test_rz_scan_strings_min_str_length_zero(void) {
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+	RzUtilStrScanOptions opt = g_opt;
+	opt.min_str_length = 0;
+	opt.max_matches = 100;
+	static const ut8 str[] = { 0xff, 0xff, 'a', 'b', 0xff, 'c', 0xff };
+	mu_assert_eq(scan(str, sizeof(str), list, &opt, RZ_STRING_ENC_UTF8), 2, "number of strings");
+	RzDetectedString *s = rz_list_get_n(list, 0);
+	mu_assert_streq(s->string, "ab", "first string");
+	s = rz_list_get_n(list, 1);
+	mu_assert_streq(s->string, "c", "second string");
+	rz_list_free(list);
+	mu_end;
+}
+
+bool test_rz_scan_strings_single_raw_not_found(void) {
+	static const ut8 str[] = { 0xff, 0xff, 'a', 0xff };
+	RzDetectedString stale = { 0 };
+	RzDetectedString *output = &stale;
+	mu_assert_false(rz_scan_strings_single_raw(str, sizeof(str), &g_opt, RZ_STRING_ENC_8BIT, &output), "no string");
+	mu_assert_null(output, "no string");
+	mu_end;
+}
+
+bool test_rz_scan_strings_byte_mem_map(void) {
+	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
+
+	const char *str = "I am an ASCII string which is longer than the map on the stack, and even twice as long as it";
+	mu_assert_eq(scan((const ut8 *)str, strlen(str), list, &g_opt, RZ_STRING_ENC_8BIT), 1, "ASCII, number of strings");
+	RzDetectedString *s = rz_list_get_n(list, 0);
+	mu_assert_null(s->byte_mem_map, "ASCII has no map");
+	mu_assert_eq(scan((const ut8 *)EMOJI "Hello", 9, list, &g_opt, RZ_STRING_ENC_UTF8), 1, "UTF-8, number of strings");
+	s = rz_list_get_n(list, 0);
+	mu_assert_null(s->byte_mem_map, "UTF-8 has no map");
+
+	// U+30A2 has 3 bytes in UTF-8. The end does not include what follows the string.
+	static const ut8 ends[][2] = { { 0x00, 0x00 }, { 0x81, 0x00 }, { 0x00, 0xd8 } };
+	static const char *names[] = { "NUL", "unprintable", "invalid" };
+	static const ut32 ends_in_size[] = { 2, 0, 0 };
+	ut8 utf16[31 * 2] = { 0 };
+	for (size_t i = 0; i < 30; i++) {
+		utf16[i * 2] = 0xa2;
+		utf16[i * 2 + 1] = 0x30;
+	}
+	for (size_t e = 0; e < RZ_ARRAY_SIZE(ends); e++) {
+		memcpy(utf16 + 30 * 2, ends[e], 2);
+		mu_assert_eq(scan(utf16, sizeof(utf16), list, &g_opt, RZ_STRING_ENC_UTF16LE), 1, names[e]);
+		s = rz_list_get_n(list, 0);
+		mu_assert_eq(s->length, 30, names[e]);
+		mu_assert_eq(s->size, 30 * 2 + ends_in_size[e], names[e]);
+		for (size_t i = 0; i < 90; i++) {
+			mu_assert_eq(s->byte_mem_map[i], i % 3 ? 0 : i / 3 * 2, names[e]);
+		}
+		mu_assert_eq(s->byte_mem_map[90], 30 * 2, names[e]);
+	}
+	rz_list_free(list);
+	mu_end;
+}
+
+// The Odin version relies on this layout, see librz/util/odin/str_search.odin.
+bool test_rz_str_search_layout(void) {
+	mu_assert_eq(rz_offsetof(RzDetectedString, string), 0, "string");
+	mu_assert_eq(rz_offsetof(RzDetectedString, regex), sizeof(void *), "regex");
+	mu_assert_eq(rz_offsetof(RzDetectedString, addr), 2 * sizeof(void *), "addr");
+	mu_assert_eq(rz_offsetof(RzDetectedString, size), 2 * sizeof(void *) + 8, "size");
+	mu_assert_eq(rz_offsetof(RzDetectedString, length), 2 * sizeof(void *) + 12, "length");
+	mu_assert_eq(rz_offsetof(RzDetectedString, encoding), 2 * sizeof(void *) + 16, "encoding");
+	mu_assert_eq(rz_offsetof(RzDetectedString, alignment), 2 * sizeof(void *) + 16 + sizeof(size_t), "alignment");
+	mu_assert_eq(rz_offsetof(RzDetectedString, byte_mem_map), 2 * sizeof(void *) + 16 + 2 * sizeof(size_t), "byte_mem_map");
+	mu_assert_eq(sizeof(RzStrEnc), 4, "RzStrEnc");
+
+	mu_assert_eq(rz_offsetof(RzUtilStrScanOptions, max_str_length), 0, "max_str_length");
+	mu_assert_eq(rz_offsetof(RzUtilStrScanOptions, min_str_length), sizeof(size_t), "min_str_length");
+	mu_assert_eq(rz_offsetof(RzUtilStrScanOptions, prefer_big_endian), 2 * sizeof(size_t), "prefer_big_endian");
+	mu_assert_eq(rz_offsetof(RzUtilStrScanOptions, check_ascii_freq), 2 * sizeof(size_t) + 1, "check_ascii_freq");
+	mu_assert_eq(rz_offsetof(RzUtilStrScanOptions, user_unprintable), 3 * sizeof(size_t), "user_unprintable");
+	mu_assert_eq(rz_offsetof(RzUtilStrScanOptions, max_matches), 4 * sizeof(size_t), "max_matches");
+	mu_assert_eq(sizeof(RzUtilStrScanOptions), 5 * sizeof(size_t), "RzUtilStrScanOptions");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_scan_strings_detect_ascii);
 	mu_run_test(test_rz_scan_strings_detect_ibm037);
@@ -744,6 +957,16 @@ bool all_tests() {
 	mu_run_test(test_rz_scan_strings_max_matches);
 	mu_run_test(test_rz_scan_strings_single_at_start);
 	mu_run_test(test_rz_scan_strings_single_same_as_full_scan);
+	mu_run_test(test_rz_scan_strings_max_str_length_wide_char);
+	mu_run_test(test_rz_scan_strings_max_str_length_below_char_width);
+	mu_run_test(test_rz_scan_strings_max_str_length_no_limit);
+	mu_run_test(test_rz_scan_strings_fills_stack_buffer);
+	mu_run_test(test_rz_scan_strings_big_endian_then_ascii);
+	mu_run_test(test_rz_scan_strings_after_byte_order_mark);
+	mu_run_test(test_rz_scan_strings_min_str_length_zero);
+	mu_run_test(test_rz_scan_strings_single_raw_not_found);
+	mu_run_test(test_rz_scan_strings_byte_mem_map);
+	mu_run_test(test_rz_str_search_layout);
 
 	return tests_passed != tests_run;
 }

@@ -253,25 +253,31 @@ static inline size_t buf_look_ahead(const RzUtilStrScanOptions *opt, RzStrEnc en
 #define SCANNING_STACK_BUF_CHARS 8
 #define SCANNING_STACK_BUF_SIZE  (RZ_UNICODE_MAX_BYTES_PER_CHAR * SCANNING_STACK_BUF_CHARS)
 
-static void add_byte_mem_mapping(ut64 **byte_mem_map, ut64 *byte_mm_stack_alloc, size_t *byte_mem_map_size, size_t utf8_char_offset, size_t mem_offset) {
+/**
+ * \brief Maps \p utf8_char_offset to \p mem_offset. Must be called with increasing offsets,
+ * which are at most RZ_UNICODE_MAX_BYTES_PER_CHAR apart. Offsets in between are mapped to 0.
+ *
+ * \return false if there is not enough memory.
+ */
+static bool add_byte_mem_mapping(ut64 **byte_mem_map, ut64 *byte_mm_stack_alloc, size_t *byte_mem_map_size, size_t utf8_char_offset, ut64 mem_offset) {
 	size_t current_size = *byte_mem_map_size;
 	if (utf8_char_offset >= current_size) {
-		ut32 new_size = current_size + SCANNING_STACK_BUF_SIZE;
-		if (*byte_mem_map == byte_mm_stack_alloc) {
-			// Switch from stack-allocated to heap-allocated memory map
-			*byte_mem_map = RZ_NEWS0(ut64, new_size);
-			rz_mem_copy(*byte_mem_map, new_size * sizeof(ut64), byte_mm_stack_alloc, current_size * sizeof(ut64));
-		} else {
-			// Extend the heap-allocated memory map
-			*byte_mem_map = realloc(*byte_mem_map, new_size * sizeof(ut64));
+		// Double it, so that long strings are not copied for each extension.
+		size_t new_size = current_size * 2;
+		bool on_stack = *byte_mem_map == byte_mm_stack_alloc;
+		ut64 *new_map = realloc(on_stack ? NULL : *byte_mem_map, new_size * sizeof(ut64));
+		if (!new_map) {
+			return false;
 		}
-		*byte_mem_map_size += SCANNING_STACK_BUF_SIZE;
-	}
-	if (utf8_char_offset >= *byte_mem_map_size) {
-		// Invalid string
-		return;
+		if (on_stack) {
+			memcpy(new_map, byte_mm_stack_alloc, current_size * sizeof(ut64));
+		}
+		memset(new_map + current_size, 0, (new_size - current_size) * sizeof(ut64));
+		*byte_mem_map = new_map;
+		*byte_mem_map_size = new_size;
 	}
 	(*byte_mem_map)[utf8_char_offset] = mem_offset;
+	return true;
 }
 
 static RzDetectedString *process_one_string(const ut8 *buf, const ut64 from, ut64 needle, const ut64 to,
@@ -285,7 +291,7 @@ static RzDetectedString *process_one_string(const ut8 *buf, const ut64 from, ut6
 	// Most calls to this function never produce a valid string (e.g. because they are too short).
 	// To save allocations and frees, we first decode the first few code points onto the stack.
 	// Then, if the stack buffer is full, we move it to the heap.
-	ut8 stack_alloc[SCANNING_STACK_BUF_SIZE] = { 0 };
+	ut8 stack_alloc[SCANNING_STACK_BUF_SIZE + 1] = { 0 }; // With space for a NUL
 	// Gets only set if the stack buffer is full.
 	ut8 *heap_alloc = NULL;
 	ut8 *output_buf = stack_alloc;
@@ -299,9 +305,12 @@ static RzDetectedString *process_one_string(const ut8 *buf, const ut64 from, ut6
 	// Counter of correctly decoded characters/code points.
 	int char_count = 0;
 	int i = 0;
-	bool stopped_with_undef_cp = false;
+	// Width of the code point which ended the string. It counts to the size, but not to the string.
+	int terminator_bytes = 0;
 
 	/* Eat a whole C string */
+	// If max_str_length is less than look_ahead, the difference wraps around and
+	// only the check of the encoded size below ends the string.
 	for (i = 0; i < opt->max_str_length - look_ahead && needle < to; i += char_bytes) {
 		// Decoded Unicode code point
 		RzCodePoint ucp = 0;
@@ -354,24 +363,33 @@ static RzDetectedString *process_one_string(const ut8 *buf, const ut64 from, ut6
 		}
 
 		if (!rz_string_enc_same_char_width_as_utf8(str_type)) {
-			add_byte_mem_mapping(&byte_mem_map, byte_mm_stack_alloc, &byte_mem_map_size, i, needle);
+			if (!add_byte_mem_mapping(&byte_mem_map, byte_mm_stack_alloc, &byte_mem_map_size, i, needle)) {
+				goto error;
+			}
 		}
 
 		needle += char_bytes;
 
-		if (i + RZ_UNICODE_MAX_BYTES_PER_CHAR > sizeof(stack_alloc) && !heap_alloc) {
+		if (i + RZ_UNICODE_MAX_BYTES_PER_CHAR > SCANNING_STACK_BUF_SIZE && !heap_alloc) {
 			// The decoded string now gets larger than the space on the stack.
 			// Allocate on the heap and move the string decoded so far.
-			heap_alloc = RZ_NEWS(ut8, opt->max_str_length + 1);
+			// Each byte decodes to at most one character.
+			size_t max_size = RZ_MIN(opt->max_str_length, (to - str_addr) * RZ_UNICODE_MAX_BYTES_PER_CHAR);
+			heap_alloc = RZ_NEWS(ut8, max_size + 1);
 			if (!heap_alloc) {
 				goto error;
 			}
-			rz_mem_copy(heap_alloc, opt->max_str_length + 1, stack_alloc, sizeof(stack_alloc));
+			rz_mem_copy(heap_alloc, max_size + 1, stack_alloc, i);
 			output_buf = heap_alloc;
 		}
 
 		bool user_defined_unprintable = is_user_defined_unprintable(opt, ucp);
 		if (rz_unicode_code_point_is_printable(ucp) && !user_defined_unprintable && ucp != '\\') {
+			if (i + rz_utf8_byte_length(ucp) > opt->max_str_length) {
+				// It starts the next string.
+				needle -= char_bytes;
+				break;
+			}
 			char_bytes = rz_utf8_encode(output_buf + i, ucp);
 			char_count++;
 		} else if (!user_defined_unprintable && ucp && ucp < 0x100 && is_c_escape_sequence((char)ucp)) {
@@ -379,16 +397,27 @@ static RzDetectedString *process_one_string(const ut8 *buf, const ut64 from, ut6
 				char_bytes = rz_utf8_encode(output_buf + i, ucp);
 			} else {
 				// String too long
+				terminator_bytes = char_bytes;
 				break;
 			}
 			char_count++;
 		} else {
 			/* \0 or undefined code point marks the end of C-strings */
-			stopped_with_undef_cp = ucp != 0;
+			if (ucp) {
+				needle -= char_bytes;
+			} else {
+				terminator_bytes = char_bytes;
+			}
 			break;
 		}
 	}
-	add_byte_mem_mapping(&byte_mem_map, byte_mm_stack_alloc, &byte_mem_map_size, i, needle);
+	if (needle == str_addr) {
+		goto error;
+	}
+	bool has_map = !rz_string_enc_same_char_width_as_utf8(str_type);
+	if (has_map && !add_byte_mem_mapping(&byte_mem_map, byte_mm_stack_alloc, &byte_mem_map_size, i, needle - terminator_bytes)) {
+		goto error;
+	}
 
 	int strbuf_size = i;
 	if (char_count >= opt->min_str_length && char_count <= opt->max_str_length) {
@@ -412,18 +441,21 @@ static RzDetectedString *process_one_string(const ut8 *buf, const ut64 from, ut6
 		ds->encoding = str_type;
 		ds->length = char_count;
 		ds->size = needle - str_addr;
-		if (stopped_with_undef_cp) {
-			// The decoding stops if a byte sequence is an undefined unicode code point.
-			// This last undefined code point still increments needle by its code point width.
-			// Subtract it again, so we don't have it in the string length.
-			ds->size -= char_bytes;
-		}
 		ds->addr = str_addr;
-		if (byte_mem_map == byte_mm_stack_alloc) {
-			ds->byte_mem_map = RZ_NEWS0(ut64, byte_mem_map_size);
-			rz_mem_copy(ds->byte_mem_map, byte_mem_map_size * sizeof(ut64), byte_mm_stack_alloc, sizeof(byte_mm_stack_alloc));
-		} else {
-			ds->byte_mem_map = byte_mem_map;
+		if (byte_mem_map != byte_mm_stack_alloc) {
+			if (has_map) {
+				ds->byte_mem_map = byte_mem_map;
+			} else {
+				// The encoding changed from MUTF-8 to UTF-8.
+				free(byte_mem_map);
+			}
+		} else if (has_map) {
+			ds->byte_mem_map = RZ_NEWS(ut64, byte_mem_map_size);
+			if (!ds->byte_mem_map) {
+				free(ds);
+				goto error;
+			}
+			memcpy(ds->byte_mem_map, byte_mm_stack_alloc, sizeof(byte_mm_stack_alloc));
 		}
 
 		ut64 off_adj = adjust_offset(str_type, buf, ds->addr - from);
@@ -484,13 +516,14 @@ static inline bool can_be_ebcdic(const ut8 *buf, ut64 size) {
  * \param buf     Pointer to a raw buffer to scan
  * \param opt     Pointer to a RzUtilStrScanOptions that specifies search parameters
  * \param type    Type of strings to search
- * \param output  Pointer to a RzDetectedString where to store the result.
+ * \param output  Pointer to a RzDetectedString where to store the result, NULL if there is none.
  *
  * \return On success returns true, otherwise false.
  */
 RZ_API bool rz_scan_strings_single_raw(RZ_NONNULL const ut8 *buf, ut64 size, RZ_NONNULL const RzUtilStrScanOptions *opt, RzStrEnc type, RZ_NONNULL RzDetectedString **output) {
 	rz_return_val_if_fail(buf && opt && output, false);
 
+	*output = NULL;
 	RzList *list = rz_list_newf((RzListFree)rz_detected_string_free);
 	if (!list) {
 		return false;
@@ -545,29 +578,24 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 
 					RzDetectedString *to_add = NULL;
 					RzDetectedString *to_delete = NULL;
-					ut64 needle_offset = 0;
 
 					if (!ds_le && !ds_be) {
 						needle++;
 						continue;
 					} else if (!ds_be) {
 						to_add = ds_le;
-						needle_offset = ds_le->size + 3;
 					} else if (!ds_le) {
 						to_add = ds_be;
-						needle_offset = ds_be->size;
 					} else if (!opt->prefer_big_endian) {
 						to_add = ds_le;
 						to_delete = ds_be;
-						needle_offset = ds_le->size + 3;
 					} else {
 						to_add = ds_be;
 						to_delete = ds_le;
-						needle_offset = ds_le->size;
 					}
 
 					count++;
-					needle += needle_offset;
+					needle = to_add->addr + to_add->size;
 					rz_list_append(list, to_add);
 					rz_detected_string_free(to_delete);
 					continue;
@@ -581,29 +609,24 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 
 					RzDetectedString *to_add = NULL;
 					RzDetectedString *to_delete = NULL;
-					ut64 needle_offset = 0;
 
 					if (!ds_le && !ds_be) {
 						needle++;
 						continue;
 					} else if (!ds_be) {
 						to_add = ds_le;
-						needle_offset = ds_le->size + 1;
 					} else if (!ds_le) {
 						to_add = ds_be;
-						needle_offset = ds_be->size;
 					} else if (!opt->prefer_big_endian) {
 						to_add = ds_le;
 						to_delete = ds_be;
-						needle_offset = ds_le->size + 1;
 					} else {
 						to_add = ds_be;
 						to_delete = ds_le;
-						needle_offset = ds_le->size;
 					}
 
 					count++;
-					needle += needle_offset;
+					needle = to_add->addr + to_add->size;
 					rz_list_append(list, to_add);
 					rz_detected_string_free(to_delete);
 					continue;
@@ -648,7 +671,8 @@ static int scan_strings_raw(const ut8 *buf, RzList /*<RzDetectedString *>*/ *lis
 
 		count++;
 		rz_list_append(list, ds);
-		needle += ds->size;
+		// The size includes a byte order mark in front of needle.
+		needle = ds->addr + ds->size;
 	}
 	return count;
 }
