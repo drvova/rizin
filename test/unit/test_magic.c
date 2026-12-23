@@ -175,6 +175,22 @@ static bool test_magic_operators(void) {
 	mu_end;
 }
 
+static bool test_magic_numbers(void) {
+	mu_assert_magic("0\tbyte\t0x61\tHEX\n", "abc", 3, "HEX");
+	mu_assert_magic("0\tbyte\t0141\tOCT\n", "abc", 3, "OCT");
+	mu_assert_magic("0\tubyte\tfaL\tHEX\n", "\xfa", 1, "HEX");
+	mu_assert_magic("0\tbyte\t0b2\tBAD\n", "abc", 3, NULL);
+#ifdef __GLIBC_PREREQ
+#if __GLIBC_PREREQ(2, 38)
+	// strtoll() of older versions stops at the b.
+	mu_assert_magic("0\tbyte\t0b1100001\tBIN\n", "abc", 3, "BIN");
+	mu_assert_magic("0\tubyte&0B11\t+0b1\tBIN\n", "abc", 3, "BIN");
+	mu_assert_magic("0\tbyte\t-0b1\tBIN\n", "\xff", 1, "BIN");
+#endif
+#endif
+	mu_end;
+}
+
 static bool test_magic_named(void) {
 	const char *reverse = "0\tname\tfoo\n>0\t%s\tx\t%%d\n0\tbyte\tx\tT\n>0\tuse\t%sfoo\n";
 	const char *types[] = { "beshort", "ubeshort", "leshort", "uleshort" };
@@ -342,6 +358,7 @@ static int all_tests(void) {
 	mu_run_test(test_magic_qdate_out_of_range);
 	mu_run_test(test_magic_incomplete_rules);
 	mu_run_test(test_magic_operators);
+	mu_run_test(test_magic_numbers);
 	mu_run_test(test_magic_named);
 	mu_run_test(test_magic_offsets);
 	mu_run_test(test_magic_search_end);

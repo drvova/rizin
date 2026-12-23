@@ -770,7 +770,8 @@ load_file :: proc "contextless" (magic: ^Magic, file: ^libc.FILE) -> bool {
 		switch {
 		case parent != nil:
 			util.rz_list_append(parent.children, rule)
-		case rule.name != nil && rule.type != .Use:
+		// The type of an invalid rule is not known anymore.
+		case rule.name != nil && rule.type_string == "name":
 			util.rz_rbtree_insert(&magic.named_rules, rule, &rule.node, compare_name, nil)
 		case:
 			util.rz_rbtree_insert(&magic.rules, rule, &rule.node, compare_strength, nil)
