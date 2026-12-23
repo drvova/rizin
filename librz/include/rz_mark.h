@@ -49,7 +49,7 @@ typedef enum {
 
 #ifdef RZ_API
 RZ_API RZ_OWN RzMark *rz_mark_new(void);
-RZ_API void rz_mark_free(RZ_OWN RzMark *b);
+RZ_API void rz_mark_free(RZ_OWN RZ_NULLABLE RzMark *b);
 RZ_API RZ_OWN RzMarkItem *rz_mark_set(RZ_NONNULL RzMark *b, RZ_NONNULL const char *name, ut64 from, ut64 to);
 RZ_API RZ_BORROW RzMarkItem *rz_mark_get(RZ_NONNULL RzMark *b, RZ_NONNULL const char *name);
 RZ_API RZ_BORROW RzMarkItem *rz_mark_get_start(RZ_NONNULL RzMark *b, ut64 off);

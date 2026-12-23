@@ -9,8 +9,6 @@
 
 RZ_LIB_VERSION(rz_mark);
 
-#define STRDUP_OR_NULL(s) (!RZ_STR_ISEMPTY(s) ? strdup(s) : NULL)
-
 static void mark_skiplist_free(void *data) {
 	RzMarksAtOffset *item = (RzMarksAtOffset *)data;
 	rz_list_free(item->marks);
@@ -42,6 +40,11 @@ static void set_name(RzMarkItem *item, char *name) {
 	item->name = name;
 	free_item_realname(item);
 	item->realname = item->name;
+}
+
+// An empty string is the same as none
+static char *dup_nonempty(const char *str) {
+	return RZ_STR_ISEMPTY(str) ? NULL : rz_str_dup(str);
 }
 
 /* return the list of marks at the nearest position.
@@ -270,7 +273,7 @@ RZ_API bool rz_mark_starts_or_ends(RZ_NONNULL RzMark *b, ut64 from, ut64 to) {
  *
  * \param b The mark container.
  * \param off The offset to query.
- * \return A list of all matching mark items. NULL if none are found.
+ * \return A new list of all matching mark items, which is empty if none are found.
  */
 RZ_API RZ_OWN RzList /*<RzMarkItem *>*/ *rz_mark_get_all_off(RZ_NONNULL RzMark *b, ut64 off) {
 	return mark_match_all(b, off, RZ_MARK_MATCH_CONTAINS);
@@ -380,10 +383,12 @@ err:
 /**
  * \brief Free a mark container and all its associated data.
  *
- * \param b The mark container to free.
+ * \param b The mark container to free. Nothing happens if it is NULL.
  */
-RZ_API void rz_mark_free(RZ_OWN RzMark *b) {
-	rz_warn_if_fail(b);
+RZ_API void rz_mark_free(RZ_OWN RZ_NULLABLE RzMark *b) {
+	if (!b) {
+		return;
+	}
 	rz_skiplist_free(b->by_off);
 	ht_sp_free(b->ht_name);
 	free(b);
@@ -449,6 +454,7 @@ RZ_API void rz_mark_foreach_regex(RZ_NONNULL RzMark *b, RZ_NONNULL const char *r
 struct unset_off_foreach_t {
 	RzMark *b;
 	ut64 offset;
+	bool unset;
 };
 
 /**
@@ -473,13 +479,13 @@ static bool unset_off_foreach(void *user, const char *k, const void *v) {
 
 	// check if any marked range contains the current offset
 	if (RZ_BETWEEN(bi->from, u->offset, bi->to)) {
-		rz_mark_unset(u->b, bi);
+		u->unset |= rz_mark_unset(u->b, bi);
 	}
 	return true;
 }
 
 /**
- * \brief Unset all marks found at a specific offset.
+ * \brief Unset all marks that contain a specific offset.
  *
  * \param b The mark container.
  * \param off The offset to clear marks from.
@@ -487,9 +493,9 @@ static bool unset_off_foreach(void *user, const char *k, const void *v) {
  */
 RZ_API bool rz_mark_unset_all_off(RZ_NONNULL RzMark *b, ut64 off) {
 	rz_return_val_if_fail(b, false);
-	struct unset_off_foreach_t u = { b, off };
+	struct unset_off_foreach_t u = { .b = b, .offset = off };
 	ht_sp_foreach(b->ht_name, unset_off_foreach, &u);
-	return true;
+	return u.unset;
 }
 
 struct unset_foreach_t {
@@ -539,8 +545,10 @@ RZ_API void rz_mark_unset_all(RZ_NONNULL RzMark *b) {
  */
 RZ_API RZ_NULLABLE const char *rz_mark_item_set_color(RZ_NONNULL RzMarkItem *item, RZ_NONNULL const char *color) {
 	rz_return_val_if_fail(item, NULL);
+	// color may be a part of the old one
+	char *copy = dup_nonempty(color);
 	free(item->color);
-	item->color = STRDUP_OR_NULL(color);
+	item->color = copy;
 	return item->color;
 }
 
@@ -552,8 +560,10 @@ RZ_API RZ_NULLABLE const char *rz_mark_item_set_color(RZ_NONNULL RzMarkItem *ite
  */
 RZ_API void rz_mark_item_set_comment(RZ_NONNULL RzMarkItem *item, RZ_NULLABLE const char *comment) {
 	rz_return_if_fail(item);
+	// comment may be a part of the old one
+	char *copy = dup_nonempty(comment);
 	free(item->comment);
-	item->comment = RZ_STR_ISEMPTY(comment) ? NULL : rz_str_dup(comment);
+	item->comment = copy;
 }
 
 /**
@@ -577,8 +587,10 @@ RZ_API int rz_mark_rename(RZ_NONNULL RzMark *b, RZ_NONNULL RzMarkItem *item, RZ_
  */
 RZ_API void rz_mark_item_set_realname(RZ_NONNULL RzMarkItem *item, RZ_NONNULL const char *realname) {
 	rz_return_if_fail(item);
+	// realname may be a part of the old one
+	char *copy = dup_nonempty(realname);
 	free_item_realname(item);
-	item->realname = RZ_STR_ISEMPTY(realname) ? NULL : rz_str_dup(realname);
+	item->realname = copy;
 }
 
 static bool mark_count_foreach(RzMarkItem *fi, void *user) {

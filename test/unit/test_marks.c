@@ -137,7 +137,101 @@ bool test_rz_mark_count_and_starts_or_ends() {
 	mu_end;
 }
 
+bool test_rz_mark_layout() {
+	mu_assert_eq(sizeof(RzMarkItem), 2 * sizeof(ut64) + 4 * sizeof(void *), "RzMarkItem size");
+	mu_assert_eq(rz_offsetof(RzMarkItem, from), 0, "from");
+	mu_assert_eq(rz_offsetof(RzMarkItem, to), sizeof(ut64), "to");
+	mu_assert_eq(rz_offsetof(RzMarkItem, name), 2 * sizeof(ut64), "name");
+	mu_assert_eq(rz_offsetof(RzMarkItem, realname), 2 * sizeof(ut64) + sizeof(void *), "realname");
+	mu_assert_eq(rz_offsetof(RzMarkItem, comment), 2 * sizeof(ut64) + 2 * sizeof(void *), "comment");
+	mu_assert_eq(rz_offsetof(RzMarkItem, color), 2 * sizeof(ut64) + 3 * sizeof(void *), "color");
+	mu_assert_eq(rz_offsetof(RzMarksAtOffset, marks), sizeof(ut64), "marks");
+	mu_assert_eq(sizeof(RzMark), 3 * sizeof(void *), "RzMark size");
+	mu_assert_eq(rz_offsetof(RzMark, ht_name), 0, "ht_name");
+	mu_assert_eq(rz_offsetof(RzMark, items), sizeof(void *), "items");
+	mu_assert_eq(rz_offsetof(RzMark, by_off), 2 * sizeof(void *), "by_off");
+	mu_assert_eq(sizeof(RzMarkMatchMode), sizeof(int), "RzMarkMatchMode size");
+	mu_end;
+}
+
+bool test_rz_mark_free_null() {
+	rz_mark_free(NULL);
+	rz_mark_item_free(NULL);
+	mu_end;
+}
+
+bool test_rz_mark_unset_all_off_result() {
+	RzMark *mark = rz_mark_new();
+	mu_assert_false(rz_mark_unset_all_off(mark, 6), "no marks at all");
+	rz_mark_set(mark, "a", 0, 10);
+	rz_mark_set(mark, "b", 5, 15);
+	rz_mark_set(mark, "c", 7, 15);
+	mu_assert_false(rz_mark_unset_all_off(mark, 16), "no mark contains the offset");
+	mu_assert_eq(rz_mark_count(mark, NULL), 3, "all marks are left");
+	mu_assert_true(rz_mark_unset_all_off(mark, 6), "two marks contain the offset");
+	mu_assert_eq(rz_mark_count(mark, NULL), 1, "one mark is left");
+	mu_assert_notnull(rz_mark_get(mark, "c"), "c is left");
+	rz_mark_free(mark);
+	mu_end;
+}
+
+bool test_rz_mark_set_own_properties() {
+	RzMark *mark = rz_mark_new();
+	RzMarkItem *item = rz_mark_set(mark, "foo", 100, 200);
+
+	rz_mark_item_set_comment(item, "a comment");
+	rz_mark_item_set_comment(item, item->comment + 2);
+	mu_assert_streq(item->comment, "comment", "part of the old comment");
+
+	rz_mark_item_set_color(item, "dark red");
+	mu_assert_streq(rz_mark_item_set_color(item, item->color + 5), "red", "part of the old color");
+
+	rz_mark_item_set_realname(item, "a real name");
+	rz_mark_item_set_realname(item, item->realname + 2);
+	mu_assert_streq(item->realname, "real name", "part of the old real name");
+	rz_mark_item_set_realname(item, item->name);
+	mu_assert_streq(item->realname, "foo", "the name as real name");
+
+	rz_mark_item_set_realname(item, "");
+	mu_assert_null(item->realname, "no real name");
+	mu_assert_streq(item->name, "foo", "the name is unchanged");
+	rz_mark_item_set_comment(item, NULL);
+	mu_assert_null(item->comment, "no comment");
+	mu_assert_null(rz_mark_item_set_color(item, ""), "no color");
+
+	rz_mark_free(mark);
+	mu_end;
+}
+
+bool test_rz_mark_names() {
+	RzMark *mark = rz_mark_new();
+	RzMarkItem *foo = rz_mark_set(mark, " foo bar ", 100, 200);
+	mu_assert_streq(foo->name, "foo_bar", "filtered name");
+	mu_assert_ptreq(foo->realname, foo->name, "the real name is shared");
+	mu_assert_ptreq(rz_mark_get(mark, "foo_bar"), foo, "found by the filtered name");
+	mu_assert_ptreq(rz_mark_set(mark, "foo bar", 300, 400), foo, "a known name moves the mark");
+	mu_assert_null(rz_mark_get_list(mark, 100), "nothing at the old offset");
+	mu_assert_eq(rz_list_length(rz_mark_get_list(mark, 300)), 1, "one mark at the new offset");
+
+	RzMarkItem *other = rz_mark_set(mark, "other", 300, 350);
+	mu_assert_false(rz_mark_rename(mark, other, "foo_bar"), "the name is used");
+	mu_assert_false(rz_mark_rename(mark, other, "other"), "the name is the same");
+	mu_assert_streq(other->name, "other", "the name is unchanged");
+	mu_assert_eq(rz_mark_count(mark, "f*"), 1, "count by glob");
+	mu_assert_eq(rz_mark_unset_glob(mark, "f*"), 1, "unset by glob");
+	mu_assert_eq(rz_list_length(rz_mark_get_list(mark, 300)), 1, "the other mark is left");
+	rz_mark_unset_all(mark);
+	mu_assert_eq(rz_mark_count(mark, NULL), 0, "no marks are left");
+	rz_mark_free(mark);
+	mu_end;
+}
+
 int all_tests(void) {
+	mu_run_test(test_rz_mark_layout);
+	mu_run_test(test_rz_mark_free_null);
+	mu_run_test(test_rz_mark_unset_all_off_result);
+	mu_run_test(test_rz_mark_set_own_properties);
+	mu_run_test(test_rz_mark_names);
 	mu_run_test(test_rz_mark_get_at);
 	mu_run_test(test_rz_mark_get_all_off);
 	mu_run_test(test_rz_mark_all_list);

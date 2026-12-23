@@ -102,7 +102,27 @@ static bool test_load(Sdb *db, RzMark *ref) {
 TEST_CALL(test_mark_0_save, test_save(ref_0_mark(), ref_0_db()));
 TEST_CALL(test_mark_0_load, test_load(ref_0_db(), ref_0_mark()));
 
+bool test_mark_load_invalid() {
+	const char *values[] = { "[{\"from\":1,\"to\":2}]", "\"text\"", "{", "{}", "{\"from\":1}", "{\"from\":\"1\",\"to\":2}" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(values); i++) {
+		Sdb *db = sdb_new0();
+		sdb_set(sdb_ns(db, "marks", true), "foo", values[i]);
+		RzMark *mark = rz_mark_new();
+		rz_mark_set(mark, "old", 1, 2);
+		RzSerializeResultInfo *res = rz_serialize_result_info_new();
+		mu_assert_false(rz_serialize_mark_load(db, mark, res), "load failure");
+		mu_assert_eq(rz_list_length(res), 1, "one message");
+		mu_assert_streq(rz_list_get_n(res, 0), "failed to parse mark json", "message");
+		mu_assert_eq(rz_mark_count(mark, NULL), 0, "no marks");
+		rz_serialize_result_info_free(res);
+		rz_mark_free(mark);
+		sdb_free(db);
+	}
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_mark_load_invalid);
 	mu_run_test(test_mark_0_save);
 	mu_run_test(test_mark_0_load);
 	return tests_passed != tests_run;
