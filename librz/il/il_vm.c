@@ -322,6 +322,9 @@ RZ_API void rz_il_vm_add_label(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILEffectLabel
 RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_create_label(RZ_NONNULL RzILVM *vm, RZ_NONNULL const char *name, RZ_NONNULL RZ_BORROW RzBitVector *addr) {
 	rz_return_val_if_fail(vm && name && addr, NULL);
 	RzILEffectLabel *lbl = rz_il_effect_label_new(name, EFFECT_LABEL_ADDR);
+	if (!lbl) {
+		return NULL;
+	}
 	lbl->addr = rz_bv_dup(addr);
 	rz_il_vm_add_label(vm, lbl);
 	return lbl;
@@ -336,6 +339,9 @@ RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_create_label(RZ_NONNULL RzILVM *vm, R
 RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_create_label_lazy(RZ_NONNULL RzILVM *vm, RZ_NONNULL const char *name) {
 	rz_return_val_if_fail(vm && name, NULL);
 	RzILEffectLabel *lbl = rz_il_effect_label_new(name, EFFECT_LABEL_ADDR);
+	if (!lbl) {
+		return NULL;
+	}
 	lbl->addr = NULL;
 	rz_il_vm_add_label(vm, lbl);
 	return lbl;
