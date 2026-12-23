@@ -5,6 +5,7 @@
 #include "minunit.h"
 #include "rz_util/rz_graph.h"
 #include "rz_util/rz_graph_drawable.h"
+#include "../../librz/util/graph_priv.h"
 
 static ut64 simple_hash(const void *data) {
 	return (ut64)(utptr)data;
@@ -1675,6 +1676,57 @@ static bool test_graph_drawable_address_nodes(void) {
 	mu_end;
 }
 
+// The Odin version relies on this layout, see librz/util/odin/graph*.odin.
+static bool test_graph_layout(void) {
+	const size_t word = sizeof(void *);
+	mu_assert_eq(rz_offsetof(RzGraphNode, hash_id), 0, "node hash_id");
+	mu_assert_eq(rz_offsetof(RzGraphNode, _vec_id), 8, "node _vec_id");
+	mu_assert_eq(rz_offsetof(RzGraphNode, data), 16, "node data");
+	mu_assert_eq(rz_offsetof(RzGraphEdge, from), 0, "edge from");
+	mu_assert_eq(rz_offsetof(RzGraphEdge, to), word, "edge to");
+	mu_assert_eq(rz_offsetof(RzGraphEdge, data), 2 * word, "edge data");
+	mu_assert_eq(sizeof(RzGraphEdge), 3 * word, "edge size");
+
+	mu_assert_eq(rz_offsetof(RzGraphImplOps, add_edge), 0, "ops add_edge");
+	mu_assert_eq(rz_offsetof(RzGraphImplOps, find_edge), 4 * word, "ops find_edge");
+	mu_assert_eq(rz_offsetof(RzGraphImplOps, get_out_edges), 6 * word, "ops get_out_edges");
+	mu_assert_eq(rz_offsetof(RzGraphImplOps, fini), 10 * word, "ops fini");
+	mu_assert_eq(sizeof(RzGraphImplOps), 11 * word, "ops size");
+
+	mu_assert_eq(rz_offsetof(RzGraph, n_nodes), 0, "graph n_nodes");
+	mu_assert_eq(rz_offsetof(RzGraph, n_edges), 8, "graph n_edges");
+	mu_assert_eq(rz_offsetof(RzGraph, nodes), 16, "graph nodes");
+	mu_assert_eq(rz_offsetof(RzGraph, free_vec_ids), 16 + word, "graph free_vec_ids");
+	mu_assert_eq(rz_offsetof(RzGraph, node_vec), 16 + 2 * word, "graph node_vec");
+	mu_assert_eq(rz_offsetof(RzGraph, impl_ops), 16 + 3 * word, "graph impl_ops");
+	mu_assert_eq(rz_offsetof(RzGraph, impl), 16 + 4 * word, "graph impl");
+	mu_assert_eq(rz_offsetof(RzGraph, impl_type), 16 + 5 * word, "graph impl_type");
+	mu_assert_eq(rz_offsetof(RzGraph, hash_func), 16 + 6 * word, "graph hash_func");
+	mu_assert_eq(rz_offsetof(RzGraph, node_data_free), 16 + 7 * word, "graph node_data_free");
+	mu_assert_eq(rz_offsetof(RzGraph, edge_data_free), 16 + 8 * word, "graph edge_data_free");
+
+	mu_assert_eq(rz_offsetof(RzGraphVisitor, discover_node), 0, "visitor discover_node");
+	mu_assert_eq(rz_offsetof(RzGraphVisitor, finish_node), word, "visitor finish_node");
+	mu_assert_eq(rz_offsetof(RzGraphVisitor, tree_edge), 2 * word, "visitor tree_edge");
+	mu_assert_eq(rz_offsetof(RzGraphVisitor, back_edge), 3 * word, "visitor back_edge");
+	mu_assert_eq(rz_offsetof(RzGraphVisitor, fcross_edge), 4 * word, "visitor fcross_edge");
+	mu_assert_eq(rz_offsetof(RzGraphVisitor, edge_selector), 5 * word, "visitor edge_selector");
+	mu_assert_eq(rz_offsetof(RzGraphVisitor, visitor_data), 6 * word, "visitor visitor_data");
+	mu_assert_eq(sizeof(RzGraphVisitor), 7 * word, "visitor size");
+
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, type), 0, "info type");
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, subtype), 4, "info subtype");
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, def.title), 8, "info def.title");
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, def.body), 8 + word, "info def.body");
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, def.offset), 8 + 2 * word, "info def.offset");
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, cfg.address), 8, "info cfg.address");
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, cfg.call_address), 16, "info cfg.call_address");
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, icfg.address), 8, "info icfg.address");
+	mu_assert_eq(rz_offsetof(RzGraphNodeInfo, icfg.is_malloc), 16, "info icfg.is_malloc");
+	mu_assert_eq(sizeof(RzGraphNodeInfo), 16 + 2 * word, "info size");
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_graph_basic);
 	// list impl
@@ -1718,6 +1770,7 @@ static int all_tests(void) {
 	mu_run_test(test_graph_impl_equivalence);
 
 	mu_run_test(test_graph_as_dot_str);
+	mu_run_test(test_graph_layout);
 	mu_run_test(test_graph_edge_data_ownership);
 	mu_run_test(test_graph_add_existing_node_data);
 	mu_run_test(test_graph_del_edges_stateful);
