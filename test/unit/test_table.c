@@ -680,6 +680,32 @@ bool test_rz_table_transpose_total_columns(void) {
 	mu_end;
 }
 
+// The Odin version of the module mirrors these structures.
+bool test_rz_table_layout(void) {
+	const size_t p = sizeof(void *);
+	mu_assert_eq(rz_offsetof(RzTableColumn, name), 0, "name");
+	mu_assert_eq(rz_offsetof(RzTableColumn, type), p, "type");
+	mu_assert_eq(rz_offsetof(RzTableColumn, type_cmp), 2 * p, "type_cmp");
+	mu_assert_eq(rz_offsetof(RzTableColumn, align), 3 * p, "align");
+	mu_assert_eq(rz_offsetof(RzTableColumn, width), 3 * p + 4, "width");
+	mu_assert_eq(rz_offsetof(RzTableColumn, total), 3 * p + 8, "total");
+	mu_assert_eq(sizeof(RzTableColumn), p == 8 ? 40 : 24, "size of RzTableColumn");
+	mu_assert_eq(sizeof(RzTableRow), p, "size of RzTableRow");
+	mu_assert_eq(rz_offsetof(RzTable, rows), 0, "rows");
+	mu_assert_eq(rz_offsetof(RzTable, cols), p, "cols");
+	mu_assert_eq(rz_offsetof(RzTable, totalCols), 2 * p, "totalCols");
+	mu_assert_eq(rz_offsetof(RzTable, showHeader), 3 * p, "showHeader");
+	mu_assert_eq(rz_offsetof(RzTable, showFancy), 3 * p + 1, "showFancy");
+	mu_assert_eq(rz_offsetof(RzTable, showJSON), 3 * p + 2, "showJSON");
+	mu_assert_eq(rz_offsetof(RzTable, showCSV), 3 * p + 3, "showCSV");
+	mu_assert_eq(rz_offsetof(RzTable, showSum), 3 * p + 4, "showSum");
+	mu_assert_eq(rz_offsetof(RzTable, char_mode), 3 * p + 8, "char_mode");
+	mu_assert_eq(rz_offsetof(RzTable, color), p == 8 ? 40 : 24, "color");
+	mu_assert_eq(rz_offsetof(RzTable, color_user), p == 8 ? 48 : 28, "color_user");
+	mu_assert_eq(sizeof(RzTable), p == 8 ? 56 : 32, "size of RzTable");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_table);
 	mu_run_test(test_rz_table_tostring);
@@ -700,6 +726,7 @@ bool all_tests() {
 	mu_run_test(test_rz_table_sum);
 	mu_run_test(test_rz_table_wide_column);
 	mu_run_test(test_rz_table_transpose_total_columns);
+	mu_run_test(test_rz_table_layout);
 	return tests_passed != tests_run;
 }
 
