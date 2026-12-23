@@ -596,6 +596,32 @@ bool test_digests_of_pieces() {
 }
 
 /**
+ * rz_hash_cfg_final() is allowed before rz_hash_cfg_init(). The sponges then work
+ * on a zeroed context, which has no capacity and the padding of SHA-3, not Keccak.
+ */
+bool test_final_without_init() {
+	static const struct {
+		const char *algo;
+		const char *expected;
+	} tests[] = {
+		{ "keccak-256", "4424dd46107b558773cecdd7dec826a8e2c6e69dd84c647fc2043196d86fdef6" },
+		{ "shake-128", "31fa8f5956a29fe07a114fea67bd795057902d58e25d94e91164e0049459238f" },
+	};
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzHashCfg *md = rz_hash_cfg_new(rh);
+		mu_assert_notnull(md, "rz_hash_cfg_new");
+		mu_assert_true(rz_hash_cfg_configure(md, tests[i].algo), "configure");
+		mu_assert_true(rz_hash_cfg_final(md), "final");
+		char *result = rz_hash_cfg_get_result_string(md, tests[i].algo, NULL, false);
+		mu_assert_streq_free(result, tests[i].expected, tests[i].algo);
+		rz_hash_cfg_free(md);
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
+/**
  * The length of the message in bits does not fit in 32 bits.
  */
 bool test_md5_long_message() {
@@ -633,6 +659,7 @@ bool all_tests() {
 	mu_run_test(test_hash_statistics);
 	mu_run_test(test_randomart);
 	mu_run_test(test_digests_of_pieces);
+	mu_run_test(test_final_without_init);
 	mu_run_test(test_md5_long_message);
 	return tests_passed != tests_run;
 }

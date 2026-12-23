@@ -8,21 +8,23 @@ import util "rz:util/odin"
 
 // SHA-3, the original Keccak and SHAKE. They absorb the message into the same
 // sponge and differ in its capacity and in the bits that end the message.
+// rz_hash_cfg_final() accepts a context without init(), whose state is zero. The
+// digest of that is the one of the C version, with SHA3_PADDING also for Keccak.
 @(private = "file")
 Sponge :: struct {
-	using lanes:   struct #raw_union {
+	using lanes: struct #raw_union {
 		words: [25]u64le,
 		bytes: [200]u8,
 	},
 	// Number of bytes that are not used for the message.
-	capacity:      int,
+	capacity:    int,
 	// Offset of the next byte of the message.
-	position:      int,
-	// The first byte after the message, with the suffix of the algorithm and
-	// the first bit of the padding.
-	first_padding: u8,
+	position:    int,
+	keccak:      bool,
 }
 
+// The first byte after the message, with the suffix of the algorithm and the
+// first bit of the padding.
 @(private = "file")
 SHA3_PADDING :: 0x06
 @(private = "file")
@@ -75,10 +77,10 @@ keccak_permute :: proc "contextless" (sponge: ^Sponge) {
 }
 
 @(private = "file")
-sponge_init :: proc "contextless" (state: rawptr, security_bits: int, first_padding: u8) -> bool {
+sponge_init :: proc "contextless" (state: rawptr, security_bits: int, keccak := false) -> bool {
 	(^Sponge)(state)^ = {
-		capacity      = 2 * security_bits / 8,
-		first_padding = first_padding,
+		capacity = 2 * security_bits / 8,
+		keccak   = keccak,
 	}
 	return true
 }
@@ -107,14 +109,24 @@ sponge_update :: proc "contextless" (state: rawptr, data: []u8) -> bool {
 // No digest is longer than the part of the state that the message is absorbed
 // into, so a single permutation provides all of it.
 @(private = "file")
-sponge_final :: proc "contextless" (state: rawptr, digest: []u8) -> bool {
-	sponge := (^Sponge)(state)
-	sponge.bytes[sponge.position] ~= sponge.first_padding
+sponge_final :: proc "contextless" (sponge: ^Sponge, digest: []u8, first_padding: u8) -> bool {
+	sponge.bytes[sponge.position] ~= first_padding
 	sponge.bytes[len(sponge.bytes) - sponge.capacity - 1] ~= 0x80
 	keccak_permute(sponge)
 	copy(digest, sponge.bytes[:])
 	wipe(sponge)
 	return true
+}
+
+@(private = "file")
+sha3_final :: proc "contextless" (state: rawptr, digest: []u8) -> bool {
+	sponge := (^Sponge)(state)
+	return sponge_final(sponge, digest, KECCAK_PADDING if sponge.keccak else SHA3_PADDING)
+}
+
+@(private = "file")
+shake_final :: proc "contextless" (state: rawptr, digest: []u8) -> bool {
+	return sponge_final((^Sponge)(state), digest, SHAKE_PADDING)
 }
 
 // The plugins of the sponge accept NULL as data to append nothing, but only for
@@ -128,67 +140,67 @@ sponge_plugin_update :: proc "c" (state: ^$A, data: [^]u8, size: u64) -> c.bool 
 }
 
 @(private = "file")
-Sha3_224 :: Algorithm(Sponge, 28, 144, sha3_224_init, sponge_update, sponge_final)
+Sha3_224 :: Algorithm(Sponge, 28, 144, sha3_224_init, sponge_update, sha3_final)
 @(private = "file")
-Sha3_256 :: Algorithm(Sponge, 32, 136, sha3_256_init, sponge_update, sponge_final)
+Sha3_256 :: Algorithm(Sponge, 32, 136, sha3_256_init, sponge_update, sha3_final)
 @(private = "file")
-Sha3_384 :: Algorithm(Sponge, 48, 104, sha3_384_init, sponge_update, sponge_final)
+Sha3_384 :: Algorithm(Sponge, 48, 104, sha3_384_init, sponge_update, sha3_final)
 @(private = "file")
-Sha3_512 :: Algorithm(Sponge, 64, 72, sha3_512_init, sponge_update, sponge_final)
+Sha3_512 :: Algorithm(Sponge, 64, 72, sha3_512_init, sponge_update, sha3_final)
 @(private = "file")
-Keccak_256 :: Algorithm(Sponge, 32, 136, keccak_256_init, sponge_update, sponge_final)
+Keccak_256 :: Algorithm(Sponge, 32, 136, keccak_256_init, sponge_update, sha3_final)
 @(private = "file")
-Keccak_384 :: Algorithm(Sponge, 48, 104, keccak_384_init, sponge_update, sponge_final)
+Keccak_384 :: Algorithm(Sponge, 48, 104, keccak_384_init, sponge_update, sha3_final)
 @(private = "file")
-Keccak_512 :: Algorithm(Sponge, 64, 72, keccak_512_init, sponge_update, sponge_final)
+Keccak_512 :: Algorithm(Sponge, 64, 72, keccak_512_init, sponge_update, sha3_final)
 @(private = "file")
-Shake_128 :: Algorithm(Sponge, 32, 168, shake_128_init, sponge_update, sponge_final)
+Shake_128 :: Algorithm(Sponge, 32, 168, shake_128_init, sponge_update, shake_final)
 @(private = "file")
-Shake_256 :: Algorithm(Sponge, 64, 136, shake_256_init, sponge_update, sponge_final)
+Shake_256 :: Algorithm(Sponge, 64, 136, shake_256_init, sponge_update, shake_final)
 
 @(private = "file")
 sha3_224_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 224, SHA3_PADDING)
+	return sponge_init(state, 224)
 }
 
 @(private = "file")
 sha3_256_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 256, SHA3_PADDING)
+	return sponge_init(state, 256)
 }
 
 @(private = "file")
 sha3_384_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 384, SHA3_PADDING)
+	return sponge_init(state, 384)
 }
 
 @(private = "file")
 sha3_512_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 512, SHA3_PADDING)
+	return sponge_init(state, 512)
 }
 
 @(private = "file")
 keccak_256_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 256, KECCAK_PADDING)
+	return sponge_init(state, 256, keccak = true)
 }
 
 @(private = "file")
 keccak_384_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 384, KECCAK_PADDING)
+	return sponge_init(state, 384, keccak = true)
 }
 
 @(private = "file")
 keccak_512_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 512, KECCAK_PADDING)
+	return sponge_init(state, 512, keccak = true)
 }
 
 @(private = "file")
 shake_128_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 128, SHAKE_PADDING)
+	return sponge_init(state, 128)
 }
 
 @(private = "file")
 shake_256_init :: proc "contextless" (state: rawptr) -> bool {
-	return sponge_init(state, 256, SHAKE_PADDING)
+	return sponge_init(state, 256)
 }
 
 @(export)
