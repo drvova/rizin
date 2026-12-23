@@ -1248,13 +1248,14 @@ RZ_API int rz_cons_memcat(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, in
 			(cons->context->buffer)[cons->context->buffer_len] = 0;
 		}
 	}
+	// the flush frees str if it is the last output
+	const bool has_break_word = cons->break_word && str && len > 0 &&
+		rz_mem_mem((const ut8 *)str, len, (const ut8 *)cons->break_word, cons->break_word_len);
 	if (cons->flush) {
 		rz_cons_flush(cons);
 	}
-	if (cons->break_word && str && len > 0) {
-		if (rz_mem_mem((const ut8 *)str, len, (const ut8 *)cons->break_word, cons->break_word_len)) {
-			rz_interrupt_set_breaked(cons->intr, true);
-		}
+	if (has_break_word) {
+		rz_interrupt_set_breaked(cons->intr, true);
 	}
 	return len;
 }

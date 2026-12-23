@@ -607,6 +607,19 @@ static bool test_cons_bind_breakword(void) {
 	mu_assert_false(bind.is_breaked(cons), "other output");
 	rz_cons_strcat(cons, "do stop now");
 	mu_assert_true(bind.is_breaked(cons), "interrupted by the word");
+
+	// the last output is replaced by the flush, while it is searched for the word
+	FILE *sink = rz_sys_fopen(RZ_SYS_DEVNULL, "w");
+	mu_assert_notnull(sink, "open output sink");
+	cons->fdout = fileno(sink);
+	rz_cons_flush(cons);
+	intr->is_breaked = false;
+	cons->flush = true;
+	rz_cons_last(cons);
+	cons->flush = false;
+	fclose(sink);
+	mu_assert_true(bind.is_breaked(cons), "interrupted by the last output");
+
 	rz_cons_breakword(cons, NULL);
 	mu_assert_null(cons->break_word, "no word");
 	rz_cons_free(cons);
