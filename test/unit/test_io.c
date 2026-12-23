@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_io.h>
+#include "../../librz/io/io_memory.h"
 #include "minunit.h"
 
 bool test_rz_io_read_at_mapped(void) {
@@ -798,7 +799,79 @@ bool test_rz_io_srec_malformed(void) {
 	mu_end;
 }
 
+/// The same layouts are asserted by librz/io/odin/abi.odin.
+bool test_rz_io_layout(void) {
+	mu_assert_eq(rz_offsetof(RzIO, ff), rz_offsetof(RzIO, off) + 16, "RzIO.ff");
+	mu_assert_eq(rz_offsetof(RzIO, p_cache), rz_offsetof(RzIO, off) + 40, "RzIO.p_cache");
+	mu_assert_eq(rz_offsetof(RzIOMalloc, size), sizeof(void *), "RzIOMalloc.size");
+	if (sizeof(void *) == 8) {
+#if USE_PTRACE_WRAP
+		const size_t args = 344;
+#else
+		const size_t args = 336;
+#endif
+#if HAVE_PTRACE
+		const size_t bind_size = 288;
+#else
+		const size_t bind_size = 272;
+#endif
+		mu_assert_eq(rz_offsetof(RzIO, off), 8, "RzIO.off");
+		mu_assert_eq(rz_offsetof(RzIO, map_ids), 56, "RzIO.map_ids");
+		mu_assert_eq(rz_offsetof(RzIO, maps), 64, "RzIO.maps");
+		mu_assert_eq(rz_offsetof(RzIO, map_skyline), 120, "RzIO.map_skyline");
+		mu_assert_eq(rz_offsetof(RzIO, files), 176, "RzIO.files");
+		mu_assert_eq(rz_offsetof(RzIO, cache), 184, "RzIO.cache");
+		mu_assert_eq(rz_offsetof(RzIO, cache_skyline), 240, "RzIO.cache_skyline");
+		mu_assert_eq(rz_offsetof(RzIO, write_mask), 296, "RzIO.write_mask");
+		mu_assert_eq(rz_offsetof(RzIO, plugins), 312, "RzIO.plugins");
+		mu_assert_eq(rz_offsetof(RzIO, envprofile), 328, "RzIO.envprofile");
+		mu_assert_eq(rz_offsetof(RzIO, args), args, "RzIO.args");
+		mu_assert_eq(rz_offsetof(RzIO, corebind), args + 32, "RzIO.corebind");
+		mu_assert_eq(rz_offsetof(RzIO, intr), args + 248, "RzIO.intr");
+		mu_assert_eq(sizeof(RzIO), args + 256, "RzIO");
+		mu_assert_eq(rz_offsetof(RzIODesc, uri), 8, "RzIODesc.uri");
+		mu_assert_eq(rz_offsetof(RzIODesc, cache), 32, "RzIODesc.cache");
+		mu_assert_eq(rz_offsetof(RzIODesc, io), 56, "RzIODesc.io");
+		mu_assert_eq(sizeof(RzIODesc), 64, "RzIODesc");
+		mu_assert_eq(rz_offsetof(RzIODescData, data), 16, "RzIODescData.data");
+		mu_assert_eq(sizeof(RzIODescData), 24, "RzIODescData");
+		mu_assert_eq(rz_offsetof(RzIOPlugin, isdbg), 64, "RzIOPlugin.isdbg");
+		mu_assert_eq(rz_offsetof(RzIOPlugin, open), 80, "RzIOPlugin.open");
+		mu_assert_eq(rz_offsetof(RzIOPlugin, read), 96, "RzIOPlugin.read");
+		mu_assert_eq(rz_offsetof(RzIOPlugin, close), 120, "RzIOPlugin.close");
+		mu_assert_eq(rz_offsetof(RzIOPlugin, resize), 168, "RzIOPlugin.resize");
+		mu_assert_eq(rz_offsetof(RzIOPlugin, check), 192, "RzIOPlugin.check");
+		mu_assert_eq(rz_offsetof(RzIOPlugin, download_file), 208, "RzIOPlugin.download_file");
+		mu_assert_eq(sizeof(RzIOPlugin), 216, "RzIOPlugin");
+		mu_assert_eq(rz_offsetof(RzIOMap, itv), 16, "RzIOMap.itv");
+		mu_assert_eq(rz_offsetof(RzIOMap, delta), 32, "RzIOMap.delta");
+		mu_assert_eq(rz_offsetof(RzIOMap, name), 40, "RzIOMap.name");
+		mu_assert_eq(sizeof(RzIOMap), 56, "RzIOMap");
+		mu_assert_eq(rz_offsetof(RzIOCache, data), 16, "RzIOCache.data");
+		mu_assert_eq(rz_offsetof(RzIOCache, written), 32, "RzIOCache.written");
+		mu_assert_eq(sizeof(RzIOCache), 40, "RzIOCache");
+		mu_assert_eq(rz_offsetof(RzIODescCache, cdata), 8, "RzIODescCache.cdata");
+		mu_assert_eq(sizeof(RzIODescCache), 72, "RzIODescCache");
+		mu_assert_eq(sizeof(RzEventIOWrite), 24, "RzEventIOWrite");
+		mu_assert_eq(sizeof(RzEventIODescClose), 8, "RzEventIODescClose");
+		mu_assert_eq(sizeof(RzEventIOMapDel), 8, "RzEventIOMapDel");
+		mu_assert_eq(rz_offsetof(RzIOMalloc, offset), 16, "RzIOMalloc.offset");
+		mu_assert_eq(sizeof(RzIOMalloc), 24, "RzIOMalloc");
+		mu_assert_eq(rz_offsetof(RzIOBind, read_at), 72, "RzIOBind.read_at");
+		mu_assert_eq(rz_offsetof(RzIOBind, fd_seek), 120, "RzIOBind.fd_seek");
+		mu_assert_eq(rz_offsetof(RzIOBind, fd_getbuf), 208, "RzIOBind.fd_getbuf");
+		mu_assert_eq(rz_offsetof(RzIOBind, map_add), 248, "RzIOBind.map_add");
+		mu_assert_eq(rz_offsetof(RzIOBind, p2v), 264, "RzIOBind.p2v");
+		mu_assert_eq(sizeof(RzIOBind), bind_size, "RzIOBind");
+	}
+	mu_assert_eq(RZ_EVENT_IO_WRITE, 11, "RZ_EVENT_IO_WRITE");
+	mu_assert_eq(RZ_EVENT_IO_DESC_CLOSE, 12, "RZ_EVENT_IO_DESC_CLOSE");
+	mu_assert_eq(RZ_EVENT_IO_MAP_DEL, 13, "RZ_EVENT_IO_MAP_DEL");
+	mu_end;
+}
+
 bool all_tests(void) {
+	mu_run_test(test_rz_io_layout);
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
 	mu_run_test(test_rz_io_cache);
