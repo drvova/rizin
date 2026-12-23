@@ -718,3 +718,23 @@ EXPECT=<<EOF
 ---
 EOF
 RUN
+
+# The first bytes of the call are partly masked.
+NAME=afsb: avr masks every instruction of the function
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+wx 00000e9410000895
+af
+afsb
+Ff
+EOF
+EXPECT=<<EOF
+pattern 00000e9410000895
+mask ffff0efe0000ffff
+search 0000........0895
+0000........0895................................................ 00 0000 0008 :0000 fcn.00000000 
+---
+EOF
+RUN
