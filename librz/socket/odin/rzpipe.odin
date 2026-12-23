@@ -151,8 +151,7 @@ rzpipe_read :: proc "c" (rzpipe: ^Pipe) -> [^]u8 {
 			}
 			output = grown
 		}
-		// The other end does not send anything after the NUL, but it may belong to
-		// the next command, so that must not be read here.
+		// Data after the NUL belongs to the next command, so only one byte is read.
 		if !read_byte(rzpipe.output[0], output[length:]) {
 			output[length] = 0
 			return output

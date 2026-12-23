@@ -10,6 +10,11 @@ when ODIN_OS != .Linux {
 	#panic("Serial ports were only ported for Linux")
 }
 
+@(private = "file", default_calling_convention = "c")
+foreign _ {
+	cfsetspeed :: proc(terminal: ^posix.termios, speed: posix.speed_t) -> c.int ---
+}
+
 @(private = "file")
 DEFAULT_SPEED :: 9600
 
@@ -61,6 +66,17 @@ to_speed_value :: proc "contextless" (speed: c.int) -> posix.speed_t {
 	return posix.speed_t(speed)
 }
 
+// The values of termios are not fixed: since version 2.42 of glibc they are the
+// speed itself. Its cfsetspeed() accepts the speed with every version, but that of
+// musl only the values.
+@(private = "file")
+set_speed :: proc "contextless" (terminal: ^posix.termios, speed: c.int) {
+	if cfsetspeed(terminal, posix.speed_t(speed)) != 0 {
+		posix.cfsetospeed(terminal, to_speed_value(speed))
+		posix.cfsetispeed(terminal, to_speed_value(speed))
+	}
+}
+
 // Transfer 8 bits per character, without changes and without flow control.
 // Reading waits up to half a second for data.
 @(private = "file")
@@ -69,8 +85,7 @@ configure :: proc "contextless" (fd: posix.FD, speed: c.int, parity: posix.CCont
 	if posix.tcgetattr(fd, &terminal) != .OK {
 		return
 	}
-	posix.cfsetospeed(&terminal, to_speed_value(speed))
-	posix.cfsetispeed(&terminal, to_speed_value(speed))
+	set_speed(&terminal, speed)
 	terminal.c_iflag -= {.IGNBRK, .IXON, .IXOFF, .IXANY}
 	terminal.c_oflag = {}
 	terminal.c_lflag = {}

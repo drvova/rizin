@@ -24,6 +24,11 @@ LOOPBACK_ADDRESS :: 0x7f000001
 @(private = "file")
 MICROSECONDS :: 1_000_000
 
+// core:sys/posix only has the option with 64-bit times, which needs Linux 5.1.
+// The old one is the same if time_t has the size of a register.
+@(private = "file")
+RECEIVE_TIMEOUT :: posix.Sock_Option(20) when size_of(posix.time_t) == size_of(rawptr) else posix.Sock_Option.RCVTIMEO
+
 @(export)
 rz_socket_new :: proc "c" (is_ssl: c.bool) -> ^Socket {
 	s := (^Socket)(util.calloc(1, size_of(Socket)))
@@ -441,7 +446,7 @@ rz_socket_block_time :: proc "c" (s: ^Socket, block: c.bool, seconds, microsecon
 	}
 	if seconds > 0 || microseconds > 0 {
 		time := to_timeval(seconds, microseconds)
-		return c.bool(set_option(fd, .RCVTIMEO, &time))
+		return c.bool(set_option(fd, RECEIVE_TIMEOUT, &time))
 	}
 	return true
 }
