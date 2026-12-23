@@ -402,8 +402,97 @@ static bool test_cons_print_is_interrupted(void) {
 	mu_end;
 }
 
+/// The Odin version of the library in librz/cons/odin/abi.odin checks the same values.
+/// They are the ones of 64-bit Linux, where the terminal state has 60 bytes.
+bool test_cons_layout(void) {
+	if (sizeof(void *) != 8) {
+		mu_end;
+	}
+#if __linux__
+	mu_assert_eq(rz_offsetof(RzConsGrep, str), 648, "RzConsGrep.str");
+	mu_assert_eq(rz_offsetof(RzConsGrep, json_path), 680, "RzConsGrep.json_path");
+	mu_assert_eq(rz_offsetof(RzConsGrep, tokens), 716, "RzConsGrep.tokens");
+	mu_assert_eq(rz_offsetof(RzConsGrep, sorted_lines), 1008, "RzConsGrep.sorted_lines");
+	mu_assert_eq(sizeof(RzConsGrep), 1024, "RzConsGrep");
+	mu_assert_eq(sizeof(RzColor), 9, "RzColor");
+	mu_assert_eq(sizeof(RzConsPalette), 675, "RzConsPalette");
+	mu_assert_eq(rz_offsetof(RzConsPrintablePalette, rainbow), 608, "RzConsPrintablePalette.rainbow");
+	mu_assert_eq(sizeof(RzConsPrintablePalette), 624, "RzConsPrintablePalette");
+	mu_assert_eq(rz_offsetof(RzConsCanvas, b), 16, "RzConsCanvas.b");
+	mu_assert_eq(rz_offsetof(RzConsCanvas, attrs), 48, "RzConsCanvas.attrs");
+	mu_assert_eq(rz_offsetof(RzConsCanvas, cons), 80, "RzConsCanvas.cons");
+	mu_assert_eq(sizeof(RzConsCanvas), 88, "RzConsCanvas");
+	mu_assert_eq(sizeof(RzCanvasLineStyle), 12, "RzCanvasLineStyle");
+	mu_assert_eq(sizeof(RzConsBind), 48, "RzConsBind");
+	mu_assert_eq(sizeof(RzConsInputContext), 24, "RzConsInputContext");
+	mu_assert_eq(rz_offsetof(RzConsContext, cons_stack), 1024, "RzConsContext.cons_stack");
+	mu_assert_eq(rz_offsetof(RzConsContext, buffer), 1032, "RzConsContext.buffer");
+	mu_assert_eq(rz_offsetof(RzConsContext, intr), 1056, "RzConsContext.intr");
+	mu_assert_eq(rz_offsetof(RzConsContext, log_callback), 1072, "RzConsContext.log_callback");
+	mu_assert_eq(rz_offsetof(RzConsContext, lastEnabled), 1092, "RzConsContext.lastEnabled");
+	mu_assert_eq(rz_offsetof(RzConsContext, color_mode), 1100, "RzConsContext.color_mode");
+	mu_assert_eq(rz_offsetof(RzConsContext, cpal), 1104, "RzConsContext.cpal");
+	mu_assert_eq(rz_offsetof(RzConsContext, pal), 1784, "RzConsContext.pal");
+	mu_assert_eq(rz_offsetof(RzConsContext, rowcol_calc_start), 2416, "RzConsContext.rowcol_calc_start");
+	mu_assert_eq(sizeof(RzConsContext), 2424, "RzConsContext");
+	mu_assert_eq(rz_offsetof(RzCons, default_context), 8, "RzCons.default_context");
+	mu_assert_eq(rz_offsetof(RzCons, input), 2432, "RzCons.input");
+	mu_assert_eq(rz_offsetof(RzCons, lines), 2444, "RzCons.lines");
+	mu_assert_eq(rz_offsetof(RzCons, fdin), 2480, "RzCons.fdin");
+	mu_assert_eq(rz_offsetof(RzCons, teefile), 2496, "RzCons.teefile");
+	mu_assert_eq(rz_offsetof(RzCons, mouse_event), 2536, "RzCons.mouse_event");
+	mu_assert_eq(rz_offsetof(RzCons, user), 2576, "RzCons.user");
+	mu_assert_eq(rz_offsetof(RzCons, oldraw), 2584, "RzCons.oldraw");
+	mu_assert_eq(rz_offsetof(RzCons, term_raw), 2588, "RzCons.term_raw");
+	mu_assert_eq(rz_offsetof(RzCons, term_buf), 2648, "RzCons.term_buf");
+	mu_assert_eq(rz_offsetof(RzCons, num), 2712, "RzCons.num");
+	mu_assert_eq(rz_offsetof(RzCons, null), 2748, "RzCons.null");
+	mu_assert_eq(rz_offsetof(RzCons, line), 2760, "RzCons.line");
+	mu_assert_eq(rz_offsetof(RzCons, vtmode), 2780, "RzCons.vtmode");
+	mu_assert_eq(rz_offsetof(RzCons, break_word), 2800, "RzCons.break_word");
+	mu_assert_eq(rz_offsetof(RzCons, rgbstr), 2824, "RzCons.rgbstr");
+	mu_assert_eq(rz_offsetof(RzCons, click_x), 2836, "RzCons.click_x");
+	mu_assert_eq(rz_offsetof(RzCons, intr), 2856, "RzCons.intr");
+	mu_assert_eq(sizeof(RzCons), 2864, "RzCons");
+	mu_assert_eq(rz_offsetof(RzHistogramOptions, cols), 8, "RzHistogramOptions.cols");
+	mu_assert_eq(rz_offsetof(RzHistogramOptions, value_scale), 56, "RzHistogramOptions.value_scale");
+	mu_assert_eq(rz_offsetof(RzHistogramOptions, pal), 80, "RzHistogramOptions.pal");
+	mu_assert_eq(sizeof(RzHistogramOptions), 88, "RzHistogramOptions");
+	mu_assert_eq(rz_offsetof(RzBarOptions, curpos), 24, "RzBarOptions.curpos");
+	mu_assert_eq(sizeof(RzBarOptions), 40, "RzBarOptions");
+	mu_assert_eq(rz_offsetof(RzHistogramInteractive, blocksize), 16, "RzHistogramInteractive.blocksize");
+	mu_assert_eq(rz_offsetof(RzHistogramInteractive, cursor_bytes), 48, "RzHistogramInteractive.cursor_bytes");
+	mu_assert_eq(rz_offsetof(RzHistogramInteractive, opts), 64, "RzHistogramInteractive.opts");
+	mu_assert_eq(sizeof(RzHistogramInteractive), 72, "RzHistogramInteractive");
+	mu_assert_eq(sizeof(RzSelWidget), 32, "RzSelWidget");
+	mu_assert_eq(rz_offsetof(RzLineHistory, top), 24, "RzLineHistory.top");
+	mu_assert_eq(sizeof(RzLineHistory), 40, "RzLineHistory");
+	mu_assert_eq(sizeof(RzLineBuffer), 4104, "RzLineBuffer");
+	mu_assert_eq(sizeof(RzLineHud), 16, "RzLineHud");
+	mu_assert_eq(rz_offsetof(RzLineCompletion, args), 24, "RzLineCompletion.args");
+	mu_assert_eq(sizeof(RzLineCompletion), 96, "RzLineCompletion");
+	mu_assert_eq(rz_offsetof(RzLineNSCompletionResult, start), 64, "RzLineNSCompletionResult.start");
+	mu_assert_eq(sizeof(RzLineNSCompletionResult), 88, "RzLineNSCompletionResult");
+	mu_assert_eq(sizeof(RzLineNSCompletion), 16, "RzLineNSCompletion");
+	mu_assert_eq(rz_offsetof(RzLine, ns_completion), 104, "RzLine.ns_completion");
+	mu_assert_eq(rz_offsetof(RzLine, buffer), 120, "RzLine.buffer");
+	mu_assert_eq(rz_offsetof(RzLine, history), 4224, "RzLine.history");
+	mu_assert_eq(rz_offsetof(RzLine, undo_vec), 4264, "RzLine.undo_vec");
+	mu_assert_eq(rz_offsetof(RzLine, prompt), 4328, "RzLine.prompt");
+	mu_assert_eq(rz_offsetof(RzLine, kill_ring_ptr), 4344, "RzLine.kill_ring_ptr");
+	mu_assert_eq(rz_offsetof(RzLine, clipboard), 4360, "RzLine.clipboard");
+	mu_assert_eq(rz_offsetof(RzLine, contents), 4400, "RzLine.contents");
+	mu_assert_eq(rz_offsetof(RzLine, vi_mode), 4412, "RzLine.vi_mode");
+	mu_assert_eq(rz_offsetof(RzLine, hud), 4432, "RzLine.hud");
+	mu_assert_eq(rz_offsetof(RzLine, vtmode), 4456, "RzLine.vtmode");
+	mu_assert_eq(sizeof(RzLine), 4464, "RzLine");
+#endif
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_cons);
+	mu_run_test(test_cons_layout);
 	mu_run_test(test_cons_justify);
 	mu_run_test(test_cons_at);
 	mu_run_test(test_cons_misc);
