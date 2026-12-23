@@ -205,9 +205,10 @@ as_array :: #force_inline proc "contextless" (data: ^Structured_Data) -> ^Struct
 }
 
 // Add child, which is freed on failure. It is nil if its allocation failed.
+// With CHECKS_LEVEL 0, parent is nil if it is not a map.
 @(private = "file")
 map_add :: proc "contextless" (parent: ^Structured_Map, key: cstring, child: ^Structured_Data) -> bool {
-	if child == nil || key == nil || ([^]u8)(key)[0] == 0 {
+	if parent == nil || child == nil || key == nil || ([^]u8)(key)[0] == 0 {
 		rz_structured_data_free(child)
 		rz_log(#procedure, #file, #line, .Error, nil, "struct_factory: invalid key: '%s'\n", key)
 		return false
@@ -219,11 +220,16 @@ map_add :: proc "contextless" (parent: ^Structured_Map, key: cstring, child: ^St
 		result = ht_sp_insert_ex(parent.children, owned_key, child, nil)
 	}
 	if result == .Inserted {
-		return rz_vector_push(&parent.keys.v, &owned_key) != nil
+		if rz_vector_push(&parent.keys.v, &owned_key) != nil {
+			return true
+		}
+		// Frees child as well.
+		ht_sp_delete(parent.children, owned_key)
+		result = .Error
+	} else {
+		rz_structured_data_free(child)
 	}
-
 	free(rawptr(owned_key))
-	rz_structured_data_free(child)
 	if result == .Existing {
 		rz_log(#procedure, #file, #line, .Error, nil, "struct_factory: found duplicated key: '%s'\n", key)
 	} else {
@@ -232,15 +238,16 @@ map_add :: proc "contextless" (parent: ^Structured_Map, key: cstring, child: ^St
 	return false
 }
 
-// Add child, which is nil if its allocation failed.
+// Add child, which is freed on failure. It is nil if its allocation failed.
+// With CHECKS_LEVEL 0, parent is nil if it is not an array.
 @(private = "file")
 array_add :: proc "contextless" (parent: ^Structured_Array, child: ^Structured_Data) -> bool {
-	if child == nil {
+	child := child
+	if parent == nil || child == nil || rz_vector_push(&parent.children.v, &child) == nil {
 		rz_log(#procedure, #file, #line, .Error, nil, "struct_factory: invalid array value\n")
+		rz_structured_data_free(child)
 		return false
 	}
-	child := child
-	rz_vector_push(&parent.children.v, &child)
 	return true
 }
 
