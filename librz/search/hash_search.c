@@ -57,9 +57,9 @@ static ut8 *parse_digest(const char *algo, const char *expected_digest, ut32 dig
 			RZ_LOG_ERROR("search: digest must be a hexadecimal string without spaces nor '0x' prefix. Got: '%s'\n", expected_digest);
 			goto error;
 		}
-		ut32 elen = strlen(expected_digest) / 2;
-		if (elen != digest_size || elen & 1) {
-			RZ_LOG_ERROR("search: invalid digest size. Expected: %" PFMT32u ", got: %" PFMT32u ".\n", digest_size, (elen / 2) + elen % 2);
+		size_t n_nibbles = strlen(expected_digest);
+		if (n_nibbles % 2 || n_nibbles / 2 != digest_size) {
+			RZ_LOG_ERROR("search: invalid digest size. Expected: %" PFMT32u ", got: %" PFMTSZu ".\n", digest_size, n_nibbles / 2 + n_nibbles % 2);
 			goto error;
 		}
 		rz_hex_str2bin(expected_digest, out);
@@ -163,6 +163,11 @@ static RzSearchHit *calculate_hash_and_compare(const SearchHashContext *data, ut
 
 static bool hash_find(RzSearchFindOpt *fopts, void *user, ut64 address, const RzBuffer *buffer,
 	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	if (!fopts) {
+		RZ_LOG_ERROR("hash_find requires valid find options.\n");
+		return false;
+	}
+
 	RzPVector /*<SearchHashContext *>*/ *pvec = (RzPVector *)user;
 
 	ut64 n_bytes = 0;

@@ -71,7 +71,7 @@ EXPECT_ERR=<<EOF
 ERROR: msg digest: 'asdasd' does not exist.
 ERROR: search: invalid hash algorithm 'asdasd'.
 ERROR: Failed to perform search.
-ERROR: search: invalid digest size. Expected: 16, got: 6.
+ERROR: search: invalid digest size. Expected: 16, got: 13.
 ERROR: Failed to perform search.
 ERROR: search: odd or zero block sizes are not allowed.
 ERROR: Failed to perform search.
