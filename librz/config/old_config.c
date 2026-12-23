@@ -62,7 +62,7 @@ static bool config_node_get_b(RzConfigNode *node) {
 	return rz_str_is_true(node->value);
 }
 
-static bool config_node_toggle(RzConfigNode *node, void *user) {
+static bool config_node_toggle(RzConfig *cfg, RzConfigNode *node) {
 	if (!rz_config_node_is_bool(node)) {
 		RZ_LOG_DEBUG("error: '%s' is not a boolean variable\n", node->name);
 		return false;
@@ -70,8 +70,7 @@ static bool config_node_toggle(RzConfigNode *node, void *user) {
 		RZ_LOG_DEBUG("error: '%s' config key is read only\n", node->name);
 		return false;
 	}
-	(void)rz_config_node_set_integer(node, !node->i_value, user);
-	return true;
+	return rz_config_node_set_integer(cfg, node, !node->i_value);
 }
 
 /**
@@ -103,7 +102,7 @@ RZ_API bool rz_config_toggle(RZ_BORROW RzConfig *cfg, RZ_NONNULL const char *nam
 		return rz_config_toggle_var_bool(&entry->var);
 	}
 
-	return config_node_toggle(&entry->node, cfg->user);
+	return config_node_toggle(cfg, &entry->node);
 }
 
 /**
@@ -131,9 +130,9 @@ RZ_API bool rz_config_get_b(RzConfig *cfg, RZ_NONNULL const char *name) {
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
 		RZ_LOG_DEBUG("config: variable '%s' not found\n", name);
-		return NULL;
+		return false;
 	} else if (entry->is_variable) {
-		return rz_config_var_get_integer(&entry->var);
+		return rz_config_var_get_bool(&entry->var);
 	}
 	return config_node_get_b(&entry->node);
 }
@@ -179,7 +178,32 @@ static bool __is_true_or_false(const char *s) {
 	return s && (!rz_str_casecmp(s, "true") || !rz_str_casecmp(s, "false"));
 }
 
-RZ_IPI bool rz_config_node_set_bool(RzConfigNode *node, bool value, void *user) {
+/**
+ * Calls the setter of \p node, if any, and restores the old value if it fails.
+ * The setter may add variables, so \p node is not valid any more afterwards.
+ */
+static bool config_node_call_setter(RzConfig *cfg, RzConfigNode *node, RZ_OWN char *old_value, ut64 old_i_value) {
+	if (!node->setter) {
+		free(old_value);
+		return true;
+	}
+	const char *name = node->name;
+	if (node->setter(cfg->user, node)) {
+		free(old_value);
+		return true;
+	}
+	node = rz_config_node_get(cfg, name);
+	if (!node) {
+		free(old_value);
+		return false;
+	}
+	node->i_value = old_i_value;
+	free(node->value);
+	node->value = old_value ? old_value : rz_str_dup("");
+	return false;
+}
+
+RZ_IPI bool rz_config_node_set_bool(RzConfig *cfg, RzConfigNode *node, bool value) {
 	char *ov = NULL;
 	ut64 oi = 0;
 	if (rz_config_node_is_ro(node)) {
@@ -204,23 +228,10 @@ RZ_IPI bool rz_config_node_set_bool(RzConfigNode *node, bool value, void *user) 
 		return false;
 	}
 
-	if (node && node->setter) {
-		if (!node->setter(user, node)) {
-			if (oi != UT64_MAX) {
-				node->i_value = oi;
-			}
-			free(node->value);
-			node->value = rz_str_dup(ov ? ov : "");
-			free(ov);
-			return false;
-		}
-	}
-
-	free(ov);
-	return true;
+	return config_node_call_setter(cfg, node, ov, oi);
 }
 
-RZ_IPI bool rz_config_node_set_integer(RzConfigNode *node, ut64 i, void *user) {
+RZ_IPI bool rz_config_node_set_integer(RzConfig *cfg, RzConfigNode *node, ut64 i) {
 	char buf[128], *ov = NULL;
 	if (rz_config_node_is_ro(node)) {
 		return false;
@@ -238,21 +249,20 @@ RZ_IPI bool rz_config_node_set_integer(RzConfigNode *node, ut64 i, void *user) {
 	}
 	node->i_value = i;
 
-	if (node && node->setter) {
-		if (!node->setter(user, node)) {
-			node->i_value = oi;
-			free(node->value);
-			node->value = rz_str_dup(ov ? ov : "");
-			free(ov);
-			return false;
-		}
-	}
-
-	free(ov);
-	return true;
+	return config_node_call_setter(cfg, node, ov, oi);
 }
 
-RZ_IPI bool rz_config_node_set_string(RzConfigNode *node, const char *value, void *user) {
+/**
+ * Only evaluates strings which start with a number, because others may cause messages.
+ */
+static ut64 config_string_to_integer(RZ_NULLABLE const char *value) {
+	if (!value || !(IS_DIGIT(value[0]) || (value[0] == '-' && IS_DIGIT(value[1])))) {
+		return 0;
+	}
+	return rz_num_get(NULL, value);
+}
+
+RZ_IPI bool rz_config_node_set_string(RzConfig *cfg, RzConfigNode *node, const char *value) {
 	char *ov = NULL;
 	ut64 oi;
 	if (rz_config_node_is_ro(node)) {
@@ -282,42 +292,27 @@ RZ_IPI bool rz_config_node_set_string(RzConfigNode *node, const char *value, voi
 			node->value = value;
 		}
 	} else if (rz_config_node_is_str(node)) {
+		// value may be a part of the current one.
+		char *copy = rz_str_dup(rz_str_get(value));
 		free(node->value);
-		node->value = rz_str_dup(rz_str_get(value));
+		node->value = copy;
+		if (RZ_STR_NE(copy, ov)) {
+			node->i_value = config_string_to_integer(copy);
+		}
 	} else {
 		if (!value) {
 			free(node->value);
 			node->value = rz_str_dup("0");
 			node->i_value = 0;
 		} else {
+			char *copy = rz_str_dup(value);
 			free(node->value);
-			node->value = rz_str_dup(value);
-			if (IS_DIGIT(*value) || (value[0] == '-' && IS_DIGIT(value[1]))) {
-				if (strchr(value, '/')) {
-					node->i_value = rz_num_get(NULL, value);
-				} else {
-					node->i_value = rz_num_math(NULL, value);
-				}
-			} else {
-				node->i_value = 0;
-			}
+			node->value = copy;
+			node->i_value = config_string_to_integer(copy);
 		}
 	}
 
-	if (node && node->setter) {
-		if (!node->setter(user, node)) {
-			if (oi != UT64_MAX) {
-				node->i_value = oi;
-			}
-			free(node->value);
-			node->value = rz_str_dup(ov ? ov : "");
-			free(ov);
-			return false;
-		}
-	}
-
-	free(ov);
-	return true;
+	return config_node_call_setter(cfg, node, ov, oi);
 }
 
 /**
@@ -347,10 +342,11 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_b(RZ_BORROW RzConfig *cfg, RZ_NONNU
 		node = rz_config_node_get(cfg, name);
 	}
 
-	if (!rz_config_node_set_bool(node, value, cfg->user)) {
+	if (!rz_config_node_set_bool(cfg, node, value)) {
 		return NULL;
 	}
-	return node;
+	// the setter may have moved the node.
+	return rz_config_node_get(cfg, name);
 }
 
 /* TODO: reduce number of strdups here */
@@ -382,10 +378,11 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set(RZ_BORROW RzConfig *cfg, RZ_NONNULL
 		node = rz_config_node_get(cfg, name);
 	}
 
-	if (!rz_config_node_set_string(node, value, cfg->user)) {
+	if (!rz_config_node_set_string(cfg, node, value)) {
 		return NULL;
 	}
-	return node;
+	// the setter may have moved the node.
+	return rz_config_node_get(cfg, name);
 }
 
 /* rz_config_desc takes a RzConfig and a name,
@@ -400,8 +397,10 @@ RZ_API const char *rz_config_desc(RzConfig *cfg, RZ_NONNULL const char *name, RZ
 RZ_API const char *rz_config_node_desc(RzConfigNode *node, RZ_NULLABLE const char *desc) {
 	rz_return_val_if_fail(node, NULL);
 	if (desc) {
+		// desc may be a part of the current one.
+		char *copy = rz_str_dup(desc);
 		free(node->desc);
-		node->desc = rz_str_dup(desc);
+		node->desc = copy;
 	}
 	return node->desc;
 }
@@ -456,11 +455,12 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_i(RZ_BORROW RzConfig *cfg, RZ_NONNU
 		node = rz_config_node_get(cfg, name);
 	}
 
-	if (!rz_config_node_set_integer(node, i, cfg->user)) {
+	if (!rz_config_node_set_integer(cfg, node, i)) {
 		return NULL;
 	}
 
-	return node;
+	// the setter may have moved the node.
+	return rz_config_node_get(cfg, name);
 }
 
 RZ_IPI bool rz_config_node_is_readonly(const RzConfigNode *n) {

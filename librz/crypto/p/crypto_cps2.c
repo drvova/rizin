@@ -543,7 +543,7 @@ static void expand_subkey(ut32 *subkey, ut16 seed) {
 	subkey[1] = 0;
 
 	for (i = 0; i < 64; i++) {
-		subkey[i / 32] |= BIT(seed, bits[i]) << (i % 32);
+		subkey[i / 32] |= (ut32)BIT(seed, bits[i]) << (i % 32);
 	}
 }
 
@@ -723,6 +723,9 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user && len > 0, false);
 	ut32 *cps2key = (ut32 *)cry->user;
 
+	if (!buf) {
+		return false;
+	}
 	size_t slen = len / 2;
 	ut16 *output = RZ_NEWS0(ut16, slen);
 	if (!output) {
@@ -777,7 +780,7 @@ RzCryptoPlugin rz_crypto_plugin_cps2 = {
 #ifndef RZ_PLUGIN_INCORE
 RZ_API RzLibStruct rizin_plugin = {
 	.type = RZ_LIB_TYPE_CRYPTO,
-	.data = &rz_crypto_plugin_rol,
+	.data = &rz_crypto_plugin_cps2,
 	.version = RZ_VERSION
 };
 #endif

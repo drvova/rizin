@@ -93,6 +93,10 @@ static void emit_equ(RzEgg *egg, const char *key, const char *value) {
 
 static void emit_syscall_args(RzEgg *egg, int nargs) {
 	for (int j = 0; j < nargs; j++) {
+		if (j + 1 >= RZ_NGP) {
+			eprintf("Cannot find gpr %d\n", j + 1);
+			break;
+		}
 		int k = j * RZ_SZ;
 		rz_egg_printf(egg, "  ldr %s, [sp, %d]\n",
 			regs[j + 1], k ? k + 4 : k + 8);
@@ -202,7 +206,7 @@ static void emit_restore_stack(RzEgg *egg, int size) {
 }
 
 static void emit_get_while_end(RzEgg *egg, char *str, const char *ctxpush, const char *label) {
-	sprintf(str, "  push {%s}\n  b %s\n", ctxpush, label);
+	snprintf(str, RZ_EGG_WHILE_END_SIZE, "  push {%s}\n  b %s\n", ctxpush, label);
 }
 
 static void emit_while_end(RzEgg *egg, const char *labelback) {
@@ -215,7 +219,7 @@ static void emit_while_end(RzEgg *egg, const char *labelback) {
 
 static void emit_get_var(RzEgg *egg, int type, char *out, int idx) {
 	switch (type) {
-	case 0: snprintf(out, 32, "sp, %d", idx - 1); break; /* variable */
+	case 0: snprintf(out, 32, "sp, %d", (int)((ut32)idx - 1)); break; /* variable */
 	case 1:
 		snprintf(out, 32, "r%d", idx);
 		break; /* registers */
@@ -305,7 +309,7 @@ static void emit_mathop(RzEgg *egg, int ch, int vs, int type, const char *eq, co
 }
 
 static const char *emit_regs(RzEgg *egg, int idx) {
-	return regs[idx % RZ_NGP];
+	return regs[(size_t)idx % RZ_NGP];
 }
 
 RzEggEmit EMIT_NAME = {

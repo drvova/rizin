@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2016 rakholiyajenish.07 <rakholiyajenish.07@gmail.com>
 // SPDX-License-Identifier: LGPL-3.0-only
 
-// Implemented AES version of RC6. keylen = 16, 23, or 32 bytes; w = 32; and r = 20.
+// Implemented AES version of RC6. keylen = 16, 24, or 32 bytes; w = 32; and r = 20.
 #include <rz_lib.h>
 #include <rz_crypto.h>
 #include <rz_util.h>
@@ -11,8 +11,8 @@
 #define BLOCK_SIZE 16
 #define r          20
 #define w          32
-#define ROTL(x, y) (((x) << ((y) & (w - 1))) | ((x) >> (w - ((y) & (w - 1)))))
-#define ROTR(x, y) (((x) >> ((y) & (w - 1))) | ((x) << (w - ((y) & (w - 1)))))
+#define ROTL(x, y) (((x) << ((y) & (w - 1))) | ((x) >> ((w - ((y) & (w - 1))) & (w - 1))))
+#define ROTR(x, y) (((x) >> ((y) & (w - 1))) | ((x) << ((w - ((y) & (w - 1))) & (w - 1))))
 
 struct rc6_state {
 	ut32 S[2 * r + 4];
@@ -55,7 +55,7 @@ static bool rc6_init_state(struct rc6_state *const state, const ut8 *key, int ke
 		j = (j + 1) % c;
 	}
 
-	state->key_size = keylen / 8;
+	state->key_size = keylen;
 
 	free(L);
 	return true;
@@ -106,13 +106,9 @@ static void rc6_decrypt(struct rc6_state *const state, const ut8 *inbuf, ut8 *ou
 	ut32 aux;
 	ut32 data[BLOCK_SIZE / 4];
 	int i;
-	int off = 0;
 
 	for (i = 0; i < BLOCK_SIZE / 4; i++) {
-		data[i] = (inbuf[off++] & 0xff);
-		data[i] |= ((inbuf[off++] & 0xff) << 8);
-		data[i] |= ((inbuf[off++] & 0xff) << 16);
-		data[i] |= ((inbuf[off++] & 0xff) << 24);
+		data[i] = rz_read_at_le32(inbuf, i * 4);
 	}
 
 	ut32 A = data[0], B = data[1], C = data[2], D = data[3];
@@ -172,6 +168,10 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 
 	if (len % BLOCK_SIZE != 0) { // let user handle with with pad.
 		eprintf("Input should be multiple of 128bit.\n");
+		return false;
+	}
+
+	if (!buf && len > 0) {
 		return false;
 	}
 

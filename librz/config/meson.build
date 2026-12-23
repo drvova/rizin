@@ -5,11 +5,17 @@ rz_config_sources = [
   'hold.c',
 ]
 
+if use_odin
+  subdir('odin')
+  rz_config_sources = [rz_config_odin]
+endif
+
 rz_config = library('rz_config', rz_config_sources,
   include_directories: [platform_inc],
   dependencies: [
     rz_util_dep
   ],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

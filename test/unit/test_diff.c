@@ -1395,6 +1395,125 @@ bool test_rz_diff_lines_large_and_repeated(void) {
 	mu_end;
 }
 
+bool test_rz_diff_unified_json_bytes(void) {
+	RzDiff *d = rz_diff_bytes_new((const ut8 *)"abcdef", 6, (const ut8 *)"abXYef", 6);
+	mu_assert_notnull(d, "bytes diff created");
+	PJ *pj = rz_diff_unified_json(d, "a", "b", false);
+	rz_diff_free(d);
+	mu_assert_notnull(pj, "unified_json returned a PJ");
+	const char *expected = "{\"from\":\"a\",\"to\":\"b\",\"diff\":[{\"from\":[0,7],\"to\":[0,7],\"ops\":["
+			       "{\"op\":\"equal\",\"value\":\"6162\"},"
+			       "{\"op\":\"delete\",\"value\":\"6364\"},"
+			       "{\"op\":\"insert\",\"value\":\"5859\"},"
+			       "{\"op\":\"equal\",\"value\":\"6566\"}]}]}";
+	mu_assert_streq(pj_string(pj), expected, "JSON has every byte");
+	pj_free(pj);
+
+	// A value has at most 32 bytes.
+	ut8 a[33] = { 0 }, b[33];
+	memset(b, 0xff, sizeof(b));
+	d = rz_diff_bytes_new(a, sizeof(a), b, sizeof(b));
+	mu_assert_notnull(d, "bytes diff created");
+	pj = rz_diff_unified_json(d, "a", "b", false);
+	rz_diff_free(d);
+	mu_assert_notnull(pj, "unified_json returned a PJ");
+	expected = "{\"from\":\"a\",\"to\":\"b\",\"diff\":[{\"from\":[1,33],\"to\":[1,33],\"ops\":["
+		   "{\"op\":\"delete\",\"value\":\"0000000000000000000000000000000000000000000000000000000000000000\"},"
+		   "{\"op\":\"delete\",\"value\":\"00\"},"
+		   "{\"op\":\"insert\",\"value\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},"
+		   "{\"op\":\"insert\",\"value\":\"ff\"}]}]}";
+	mu_assert_streq(pj_string(pj), expected, "JSON splits long values");
+	pj_free(pj);
+	mu_end;
+}
+
+bool test_rz_diff_lcs_rolling(void) {
+	ut32 distance = 1;
+	double similarity = 0.0;
+	const ut8 *text = (const ut8 *)"abc";
+	// The masks for the largest average chunk size have more than 32 bits.
+	// The buffers for the chunks need 4 GiB of address space.
+	void *memory = sizeof(size_t) > 4 ? malloc((size_t)0xffffffff) : NULL;
+	if (memory) {
+		free(memory);
+		mu_assert_true(rz_diff_lcs_rolling_distance(text, 3, text, 3, 1u << 30, &distance, &similarity), "chunk size of 1 GiB");
+		mu_assert_eq(distance, 0, "distance of equal buffers");
+		mu_assert_eqf(similarity, 1.0, "similarity of equal buffers");
+	}
+	mu_assert_false(rz_diff_lcs_rolling_distance(text, 3, text, 3, 32, NULL, NULL), "chunk size is too small");
+
+	// Equal chunks do not count. For the others the length of the common subsequence is added.
+	ut8 a[4096], b[4096];
+	ut32 state = 1;
+	for (ut32 i = 0; i < sizeof(a); i++) {
+		state = state * 1103515245u + 12345u;
+		a[i] = b[i] = state >> 16;
+	}
+	mu_assert_true(rz_diff_lcs_rolling_distance(a, sizeof(a), b, sizeof(b), 64, &distance, &similarity), "chunk size of 64");
+	mu_assert_eq(distance, 0, "distance of equal chunks");
+	mu_assert_eqf(similarity, 1.0, "similarity of equal chunks");
+	for (ut32 i = 2000; i < 2200; i += 10) {
+		b[i] ^= 0xff;
+	}
+	mu_assert_true(rz_diff_lcs_rolling_distance(a, sizeof(a), b, sizeof(b), 64, &distance, &similarity), "chunk size of 64");
+	mu_assert_eq(distance, 263, "distance of changed chunks");
+	mu_assert_eqf(similarity, 1.0 - 263.0 / 682, "similarity of changed chunks");
+	mu_end;
+}
+
+bool test_rz_diff_op_stringify_bounds(void) {
+	RzDiff *d = rz_diff_lines_new("one\ntwo\n", "one\nlast", NULL);
+	mu_assert_notnull(d, "lines diff created");
+	RzDiffOp op = { RZ_DIFF_OP_EQUAL, -2, 5, 1, 4 };
+	mu_assert_streq_free(rz_diff_op_stringify(d, &op, true), "one\ntwo\n\n", "range is longer than A");
+	mu_assert_streq_free(rz_diff_op_stringify(d, &op, false), "last\n", "range is longer than B");
+	op.a_beg = 1;
+	op.a_end = 0;
+	op.b_beg = 1000;
+	op.b_end = 1002;
+	mu_assert_streq_free(rz_diff_op_stringify(d, &op, true), "\n", "empty range");
+	mu_assert_streq_free(rz_diff_op_stringify(d, &op, false), "\n", "range behind B");
+	rz_diff_free(d);
+	mu_end;
+}
+
+// Long inputs, which need more than one machine word in a bit-parallel implementation.
+bool test_rz_diff_distances_long(void) {
+	ut8 a[1000], b[1000];
+	ut32 distance = 0;
+	double similarity = 0.0;
+	memset(a, 'a', sizeof(a));
+	memset(b, 'b', sizeof(b));
+	mu_assert_true(rz_diff_myers_distance(a, sizeof(a), b, sizeof(b), &distance, &similarity), "myers");
+	mu_assert_eq(distance, 2000, "nothing in common");
+	mu_assert_eqf(similarity, 0.0, "nothing in common");
+	mu_assert_true(rz_diff_levenshtein_distance(a, 700, b, sizeof(b), &distance, &similarity), "levenshtein");
+	mu_assert_eq(distance, 1000, "nothing in common");
+	mu_assert_eqf(similarity, 0.0, "nothing in common");
+	for (ut32 i = 0; i < sizeof(a); i++) {
+		a[i] = i * 7;
+		b[i] = (i + 3) * 7;
+	}
+	mu_assert_true(rz_diff_myers_distance(a, sizeof(a), b, sizeof(b), &distance, NULL), "myers");
+	mu_assert_eq(distance, 6, "shifted by 3 bytes");
+	mu_assert_true(rz_diff_levenshtein_distance(a, sizeof(a), b, sizeof(b), &distance, NULL), "levenshtein");
+	mu_assert_eq(distance, 6, "shifted by 3 bytes");
+	mu_end;
+}
+
+bool test_rz_diff_layout(void) {
+	mu_assert_eq(sizeof(RzDiffMethods), 5 * sizeof(void *), "RzDiffMethods");
+	mu_assert_eq(offsetof(RzDiffMethods, compare), 2 * sizeof(void *), "RzDiffMethods.compare");
+	mu_assert_eq(offsetof(RzDiffMethods, stringify), 3 * sizeof(void *), "RzDiffMethods.stringify");
+	mu_assert_eq(offsetof(RzDiffMethods, ignore), 4 * sizeof(void *), "RzDiffMethods.ignore");
+	mu_assert_eq(sizeof(RzDiffOp), 20, "RzDiffOp");
+	mu_assert_eq(offsetof(RzDiffOp, a_beg), 4, "RzDiffOp.a_beg");
+	mu_assert_eq(offsetof(RzDiffOp, b_end), 16, "RzDiffOp.b_end");
+	mu_assert_eq(sizeof(RzDiffMatch), 12, "RzDiffMatch");
+	mu_assert_eq(offsetof(RzDiffMatch, size), 8, "RzDiffMatch.size");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_diff_distances);
 	mu_run_test(test_rz_diff_unified_lines);
@@ -1426,6 +1545,11 @@ int all_tests() {
 	mu_run_test(test_rz_diff_long_common_prefix);
 	mu_run_test(test_rz_diff_op_stringify);
 	mu_run_test(test_rz_diff_lines_large_and_repeated);
+	mu_run_test(test_rz_diff_unified_json_bytes);
+	mu_run_test(test_rz_diff_lcs_rolling);
+	mu_run_test(test_rz_diff_op_stringify_bounds);
+	mu_run_test(test_rz_diff_distances_long);
+	mu_run_test(test_rz_diff_layout);
 	return tests_passed != tests_run;
 }
 

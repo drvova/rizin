@@ -79,14 +79,14 @@ bool rz_md2_update(RzMD2 *context, const ut8 *data, ut64 length) {
 
 		md2_digest_block(context);
 
-		// digest everything before last 16-byte block
-		for (; data_index + 16 < length; data_index += 16) {
+		// digest every complete block, rz_md2_fini() expects free space in the block-buffer
+		for (; length - data_index >= block_size; data_index += block_size) {
 			memcpy(context->block, &data[data_index], block_size);
 			md2_digest_block(context);
 		}
 	}
 
-	// buffer the last block
+	// buffer the incomplete last block
 	int remains_in_data = length - data_index;
 	memcpy(&context->block[context->index], &data[data_index], remains_in_data);
 	context->index += remains_in_data;

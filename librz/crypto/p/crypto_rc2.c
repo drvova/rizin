@@ -168,6 +168,7 @@ static void rc2_dcrypt(struct rc2_state *state, const ut8 *inbuf, ut8 *outbuf, i
 	}
 }
 
+// Pads an incomplete last block with zeros, so outbuf must have room for all blocks
 static void rc2_crypt(struct rc2_state *state, const ut8 *inbuf, ut8 *outbuf, int buflen) {
 	int i;
 	char data_block[BLOCK_SIZE] = { 0 };
@@ -182,7 +183,7 @@ static void rc2_crypt(struct rc2_state *state, const ut8 *inbuf, ut8 *outbuf, in
 		idx += 1;
 		if (idx % BLOCK_SIZE == 0) {
 			rc2_crypt8(state, (const ut8 *)data_block, (ut8 *)crypted_block);
-			strncpy(ptr, crypted_block, BLOCK_SIZE);
+			memcpy(ptr, crypted_block, BLOCK_SIZE);
 			ptr += BLOCK_SIZE;
 			idx = 0;
 		}
@@ -193,7 +194,7 @@ static void rc2_crypt(struct rc2_state *state, const ut8 *inbuf, ut8 *outbuf, in
 			data_block[idx++] = 0;
 		}
 		rc2_crypt8(state, (const ut8 *)data_block, (ut8 *)crypted_block);
-		strncpy(ptr, crypted_block, 8);
+		memcpy(ptr, crypted_block, BLOCK_SIZE);
 	}
 }
 
@@ -222,7 +223,16 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, false);
 	struct rc2_state *state = (struct rc2_state *)cry->user;
 
-	ut8 *obuf = calloc(1, len);
+	if (len < 0 || len > INT_MAX - BLOCK_SIZE || (!buf && len > 0)) {
+		return false;
+	}
+	int size = len;
+	if (cry->dir == RZ_CRYPTO_DIR_ENCRYPT && len % BLOCK_SIZE) {
+		// the whole last block is needed to decrypt it
+		size += BLOCK_SIZE - len % BLOCK_SIZE;
+	}
+
+	ut8 *obuf = calloc(1, size);
 	if (!obuf) {
 		return false;
 	}
@@ -231,7 +241,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	} else {
 		rc2_dcrypt(state, buf, obuf, len);
 	}
-	rz_crypto_append(cry, obuf, len);
+	rz_crypto_append(cry, obuf, size);
 	free(obuf);
 	return true;
 }

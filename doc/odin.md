@@ -26,9 +26,26 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
+| `rz_config` | [librz/config/odin](../librz/config/odin) | all |
+| `rz_crypto` | [librz/crypto/odin](../librz/crypto/odin) | all; AES comes from nettle |
+| `rz_demangler` | [librz/demangler/odin](../librz/demangler/odin) | all |
+| `rz_diff` | [librz/diff/odin](../librz/diff/odin) | all |
+| `rz_egg` | [librz/egg/odin](../librz/egg/odin) | all |
+| `rz_flag` | [librz/flag/odin](../librz/flag/odin) | all |
+| `rz_hash` | [librz/hash/odin](../librz/hash/odin) | all; xxhash and BLAKE come from `subprojects` |
+| `rz_inquiry` | [librz/inquiry/odin](../librz/inquiry/odin) | all |
+| `rz_lang` | [librz/lang/odin](../librz/lang/odin) | all |
+| `rz_magic` | [librz/magic/odin](../librz/magic/odin) | all |
+| `rz_mark` | [librz/mark/odin](../librz/mark/odin) | all |
+| `rz_reg` | [librz/reg/odin](../librz/reg/odin) | all |
+| `rz_search` | [librz/search/odin](../librz/search/odin) | all |
+| `rz_sign` | [librz/sign/odin](../librz/sign/odin) | all |
+| `rz_socket` | [librz/socket/odin](../librz/socket/odin) | all, but only used without OpenSSL |
+| `rz_syscall` | [librz/syscall/odin](../librz/syscall/odin) | all |
 
-No other library has been started. This is about 8% of the C code in `librz` and
-`binrz`. These files of `rz_util` stay in C:
+No other library has been started. This is about 14% of the C code in `librz` and
+`binrz`. The files `<library>_plugins.c` with the table of the configured plugins
+belong to the Odin build. These files of `rz_util` stay in C:
 
 * Tables, which both versions use: `asn1_oids.c`, `axml_resources.c`,
   `ebcdic_tables.c`, `unicode_blocks.c`, `unicode_tables.c`
@@ -69,6 +86,23 @@ on every supported platform. Until then, fix bugs in both versions.
   Odin may silently drop the definition, and the C version is called or the
   symbol is missing. When you port a module, delete the foreign declarations of
   its functions and compare the exports of the object with the C version.
+* **Other libraries:** each library has its own package in `librz/<name>/odin`.
+  Use the types and functions of `rz_util` through its bindings, with
+  `import util "rz:util/odin"`. Never import the package by its path, because
+  that compiles a second instance of its functions and state into the library.
+  `sys/odin_bindings.py` generates the bindings from the ported code during the
+  build. They have no internal variables, and no helpers which use them.
+  A helper of `rz_util` that another library needs must not be private to its
+  file.
+* **Plugins and hidden symbols:** Odin exports a symbol or keeps it local, but
+  cannot hide it like `RZ_IPI`. The linker hides an exported one if a C file of
+  the library declares it with hidden visibility. `<name>_plugins.c` does that
+  for plugins, and has the configured list of them for the Odin version.
+* **Exported variables:** write the type, `name: Type = value`, because the
+  bindings need it.
+* **Constant tables:** give a table which a loop visits its own variable with
+  `@(rodata, private = "file")`. Odin exports a hidden copy of a constant array
+  (`ggv$...`) for `for x in TABLE`.
 * **Undefined behaviour in C:** do not reproduce it. Fix the C version and add a
   test that covers both.
 
@@ -79,8 +113,8 @@ on every supported platform. Until then, fix bugs in both versions.
    depend on it.
 2. Add unit tests for behaviour that is not covered yet, and run them against
    the C version first.
-3. Add the Odin file, list it in the `rz_util_odin` target, and move the C file
-   to `rz_util_ported_sources` in the library's `meson.build`.
+3. Add the Odin file, list it in the `meson.build` next to it, and move the C
+   file to the list of ported sources in the library's `meson.build`.
 4. Compare both versions on random and malformed input, not only on the unit
    tests. Investigate every difference.
 5. Run the unit tests with `use_odin` on and off.

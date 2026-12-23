@@ -28,8 +28,8 @@ typedef enum rz_diff_op_type_t {
  * This interface allows to analyze any data using the same algorithm
  * elem_at(array, index)   [required] must return the an element of the array at position 'index'
  * elem_hash(elem)         [required] must return the hash value of the element (use rz_diff_hash_data)
- * compare(a_elem, b_elem) [required] must return true if the two elements are the same
- * stringify(elem, sb)     [required] appends into sb the stringified element of the array
+ * compare(a_elem, b_elem) [required] must return 0 if the two elements are the same
+ * stringify(elem, sb)     [required] writes the stringified element of the array into sb, which is empty
  * ignore(elem)            [optional] must return true if the element matches the user define
  *                                     rule (if set to NULL, it will be considered as always false)
  */

@@ -103,15 +103,36 @@ sdb_itoa :: proc "c" (number: u64, buffer: [^]u8, base: c.int) -> [^]u8 {
 	return output
 }
 
-// Convert a decimal, hexadecimal (0x) or octal (0) number. Returns 0 for nil and
-// negative numbers.
+// Returns the digits of a number with the prefix 0b, or nil if text has none. With
+// base 0, strtol() and strtoull() accept that prefix in C, because glibc 2.38 and
+// later redirect them to __isoc23_strtol() etc. Odin calls the old functions.
+binary_digits :: proc "contextless" (text: cstring) -> (digits: cstring, is_negative: bool) {
+	bytes := ([^]u8)(text)
+	for libc.isspace(c.int(bytes[0])) != 0 {
+		bytes = bytes[1:]
+	}
+	if bytes[0] == '-' || bytes[0] == '+' {
+		is_negative = bytes[0] == '-'
+		bytes = bytes[1:]
+	}
+	if bytes[0] == '0' && (bytes[1] == 'b' || bytes[1] == 'B') && (bytes[2] == '0' || bytes[2] == '1') {
+		return cstring(bytes[2:]), is_negative
+	}
+	return nil, false
+}
+
+// Convert a decimal, hexadecimal (0x), octal (0) or binary (0b) number. Returns 0
+// for nil and negative numbers.
 @(export)
 sdb_atoi :: proc "c" (text: cstring) -> u64 {
 	if text == nil || ([^]u8)(text)[0] == '-' {
 		return 0
 	}
-	end: [^]u8
-	return u64(libc.strtoull(text, &end, 0))
+	if digits, is_negative := binary_digits(text); digits != nil {
+		value := u64(libc.strtoull(digits, nil, 2))
+		return -value if is_negative && value != max(u64) else value
+	}
+	return u64(libc.strtoull(text, nil, 0))
 }
 
 // Remove the empty elements of an array in place, except for a single one at

@@ -60,16 +60,12 @@
 #if HAVE_OPENPTY && HAVE_FORKPTY && HAVE_LOGIN_TTY
 static int (*dyn_openpty)(int *amaster, int *aslave, char *name, struct termios *termp, struct winsize *winp) = NULL;
 static int (*dyn_login_tty)(int fd) = NULL;
-static id_t (*dyn_forkpty)(int *amaster, char *name, struct termios *termp, struct winsize *winp) = NULL;
 static void dyn_init(void) {
 	if (!dyn_openpty) {
 		dyn_openpty = rz_sys_dlsym(NULL, "openpty");
 	}
 	if (!dyn_login_tty) {
-		dyn_openpty = rz_sys_dlsym(NULL, "login_tty");
-	}
-	if (!dyn_forkpty) {
-		dyn_openpty = rz_sys_dlsym(NULL, "forkpty");
+		dyn_login_tty = rz_sys_dlsym(NULL, "login_tty");
 	}
 }
 
@@ -122,6 +118,9 @@ RZ_API void rz_run_free(RzRunProfile *r) {
 	if (!r) {
 		return;
 	}
+	for (size_t i = 0; i < RZ_RUN_PROFILE_NARGS; i++) {
+		free(r->_args[i]);
+	}
 	free(r->_system);
 	free(r->_program);
 	free(r->_runlib);
@@ -134,19 +133,88 @@ RZ_API void rz_run_free(RzRunProfile *r) {
 	free(r->_chroot);
 	free(r->_libpath);
 	free(r->_preload);
+	free(r->_pidfile);
+	free(r->_setuid);
+	free(r->_seteuid);
+	free(r->_setgid);
+	free(r->_setegid);
 	free(r->_input);
+	free(r->_connect);
+	free(r->_listen);
 	free(r);
 }
 
 #if __UNIX__
-static void set_limit(int n, int a, ut64 b) {
-	if (n) {
-		struct rlimit cl = { b, b };
-		setrlimit(RLIMIT_CORE, &cl);
-	} else {
-		struct rlimit cl = { 0, 0 };
-		setrlimit(a, &cl);
+static void set_limit(int resource, rlim_t limit) {
+	struct rlimit cl = { limit, limit };
+	setrlimit(resource, &cl);
+}
+
+static void start_timeout(RzRunProfile *p) {
+	int pid = getpid();
+	if (rz_sys_fork()) {
+		return;
 	}
+	sleep(p->_timeout);
+	kill(pid, p->_timeout_sig < 1 ? SIGKILL : p->_timeout_sig);
+	_exit(0);
+}
+
+/**
+ * Replaces the selected standard streams by \p fd, which is closed unless it is one of them.
+ */
+static void redirect_fd(int fd, bool in, bool out, bool err) {
+	const bool selected[] = { in, out, err };
+	for (int i = 0; i < 3; i++) {
+		if (selected[i] && fd != i) {
+			dup2(fd, i);
+		}
+	}
+	if (fd < 0 || fd > 2 || !selected[fd]) {
+		close(fd);
+	} else {
+		fcntl(fd, F_SETFD, 0);
+	}
+}
+
+/**
+ * Replaces the standard input by a pipe which contains \p data.
+ */
+static bool redirect_stdin_to_data(const char *data, size_t len) {
+	int pipes[2];
+	if (rz_sys_pipe(pipes, true) == -1) {
+		RZ_LOG_ERROR("rz-run: cannot create pipe\n");
+		return false;
+	}
+	bool ret = true;
+	// The program reads the pipe later, so data which does not fit has to be written by another process.
+	int flags = fcntl(pipes[1], F_GETFL);
+	fcntl(pipes[1], F_SETFL, flags | O_NONBLOCK);
+	ssize_t written = write(pipes[1], data, len);
+	fcntl(pipes[1], F_SETFL, flags);
+	if (written < 0 && errno == EAGAIN) {
+		written = 0;
+	}
+	if (written < 0) {
+		RZ_LOG_ERROR("rz-run: cannot write to the pipe\n");
+		ret = false;
+	} else if (written < len) {
+		int child = rz_sys_fork();
+		if (!child) {
+			close(pipes[0]);
+			for (size_t i = written; i < len; i += written) {
+				written = write(pipes[1], data + i, len - i);
+				if (written < 1) {
+					break;
+				}
+			}
+			_exit(0);
+		}
+		ret = child != -1;
+	}
+	rz_sys_pipe_close(pipes[1]);
+	redirect_fd(pipes[0], true, false, false);
+	return ret;
 }
 #endif
 
@@ -176,6 +244,9 @@ static char *resolve_value(char *src, size_t *result_len) {
 	} else {
 		copy = rz_str_dup(src);
 	}
+	if (!copy) {
+		return NULL;
+	}
 
 	copy_len = src_len = rz_str_unescape(copy);
 	if (src_len < 1) {
@@ -186,8 +257,8 @@ static char *resolve_value(char *src, size_t *result_len) {
 	switch (*copy) {
 	case '@': {
 		char *at_end = NULL;
-		size_t at_size = strtol(copy + 1, &at_end, 10);
-		if (!at_size || *at_end != '@') {
+		long at_size = strtol(copy + 1, &at_end, 10);
+		if (at_size < 1 || *at_end != '@') {
 			RZ_LOG_ERROR("rz-run: invalid @<num>@ in `%s`\n", copy);
 			free(copy);
 			return NULL;
@@ -199,16 +270,16 @@ static char *resolve_value(char *src, size_t *result_len) {
 			free(copy);
 			return NULL;
 		}
-		char *buf = malloc(at_size + 1);
+		char *buf = malloc((size_t)at_size + 1);
 		if (buf) {
 			buf[at_size] = 0;
-			for (size_t i = 0; i < at_size; i++) {
+			for (long i = 0; i < at_size; i++) {
 				buf[i] = at_end[i % suffix_len];
 			}
 		}
 		free(copy);
 		copy = buf;
-		copy_len = at_size;
+		copy_len = buf ? at_size : 0;
 		break;
 	}
 	case '`': {
@@ -274,15 +345,20 @@ static char *resolve_value(char *src, size_t *result_len) {
 			return NULL;
 		}
 		ut8 *buf = calloc(1, src_len);
+		if (!buf) {
+			free(copy);
+			return NULL;
+		}
 		int len = rz_hex_str2bin(copy, buf);
 		if (len < 1) {
 			RZ_LOG_ERROR("rz-run: invalid hexpair string `%s`\n", copy);
 			free(copy);
+			free(buf);
 			return NULL;
 		}
 		free(copy);
 		copy = (char *)buf;
-		copy_len = src_len >> 1;
+		copy_len = len;
 		break;
 	}
 	default:
@@ -303,94 +379,46 @@ static bool parse_bool(const char *value) {
 		!rz_str_casecmp(value, "1");
 }
 
-#if __APPLE__
-#else
-#if HAVE_OPENPTY && HAVE_FORKPTY && HAVE_LOGIN_TTY
-static void restore_saved_fd(int saved, bool restore, int fd) {
-	if (saved == -1) {
-		return;
-	}
-	if (restore) {
-		dup2(saved, fd);
-	}
-	close(saved);
-}
-#endif
-
+#if !__APPLE__
 static int handle_redirection_proc(const char *cmd, bool in, bool out, bool err) {
 #if HAVE_OPENPTY && HAVE_FORKPTY && HAVE_LOGIN_TTY
-	if (!dyn_forkpty) {
-		// No forkpty api found, maybe we should fallback to just fork without any pty allocated
-		return -1;
-	}
-	// use PTY to redirect I/O because pipes can be problematic in
-	// case of interactive programs.
-	int saved_stdin = dup(STDIN_FILENO);
-	if (saved_stdin == -1) {
-		return -1;
-	}
-	int saved_stdout = dup(STDOUT_FILENO);
-	if (saved_stdout == -1) {
-		close(saved_stdin);
-		return -1;
+	int fd, cmd_fd;
+	if (in && out) {
+		// use PTY to redirect I/O because pipes can be problematic in
+		// case of interactive programs.
+		if (!dyn_openpty || dyn_openpty(&fd, &cmd_fd, NULL, NULL, NULL) == -1) {
+			return -1;
+		}
+		// necessary because otherwise you can read the same thing you
+		// wrote on fd.
+		struct termios t;
+		tcgetattr(cmd_fd, &t);
+		cfmakeraw(&t);
+		tcsetattr(cmd_fd, TCSANOW, &t);
+	} else {
+		// closing a pipe does not discard the data in it, unlike a PTY
+		int pipes[2];
+		if (rz_sys_pipe(pipes, true) == -1) {
+			return -1;
+		}
+		fd = in ? pipes[0] : pipes[1];
+		cmd_fd = in ? pipes[1] : pipes[0];
 	}
 
-	int fdm, pid = dyn_forkpty(&fdm, NULL, NULL, NULL);
+	int pid = rz_sys_fork();
 	if (pid == -1) {
-		close(saved_stdin);
-		close(saved_stdout);
-		return -1;
-	}
-	const char *tn = ttyname(fdm);
-	if (!tn) {
-		close(saved_stdin);
-		close(saved_stdout);
-		return -1;
-	}
-	int fds = open(tn, O_RDWR);
-	if (fds == -1) {
-		close(saved_stdin);
-		close(saved_stdout);
+		close(fd);
+		close(cmd_fd);
 		return -1;
 	}
 	if (pid == 0) {
-		close(fdm);
-		// child process
-		if (in) {
-			dup2(fds, STDIN_FILENO);
-		}
-		if (out) {
-			dup2(fds, STDOUT_FILENO);
-		}
-		// child - program to run
-
-		// necessary because otherwise you can read the same thing you
-		// wrote on fdm.
-		struct termios t;
-		tcgetattr(fds, &t);
-		cfmakeraw(&t);
-		tcsetattr(fds, TCSANOW, &t);
-
-		int code = rz_sys_system(cmd);
-		restore_saved_fd(saved_stdin, in, STDIN_FILENO);
-		restore_saved_fd(saved_stdout, out, STDOUT_FILENO);
-		exit(code);
-	} else {
-		close(fds);
-		if (in) {
-			dup2(fdm, STDIN_FILENO);
-		}
-		if (out) {
-			dup2(fdm, STDOUT_FILENO);
-		}
-		// parent process
-		int status;
-		waitpid(pid, &status, 0);
+		close(fd);
+		redirect_fd(cmd_fd, out || err, in, false);
+		_exit(rz_sys_system(cmd) ? 1 : 0);
 	}
-
-	// parent
-	close(saved_stdin);
-	close(saved_stdout);
+	// The command runs at the same time as the program, which may answer it.
+	close(cmd_fd);
+	redirect_fd(fd, in, out, err);
 	return 0;
 #else
 #ifdef _MSC_VER
@@ -415,26 +443,18 @@ static int handle_redirection(const char *cmd, bool in, bool out, bool err) {
 	if (cmd[0] == '"') {
 #if __UNIX__
 		if (in) {
-			int pipes[2];
-			if (rz_sys_pipe(pipes, true) != -1) {
-				size_t cmdl = strlen(cmd) - 2;
-				if (write(pipes[1], cmd + 1, cmdl) != cmdl) {
-					RZ_LOG_ERROR("rz-run: cannot write to the pipe\n");
-					close(0);
-					return 1;
-				}
-				if (write(pipes[1], "\n", 1) != 1) {
-					RZ_LOG_ERROR("rz-run: cannot write to the pipe\n");
-					close(0);
-					return 1;
-				}
-				while ((dup2(pipes[0], STDIN_FILENO) == -1) && (errno == EINTR)) {
-				}
-				rz_sys_pipe_close(pipes[0]);
-				rz_sys_pipe_close(pipes[1]);
-			} else {
-				RZ_LOG_ERROR("rz-run: cannot create pipe\n");
+			size_t len = strlen(cmd);
+			if (len < 2 || cmd[len - 1] != '"') {
+				RZ_LOG_ERROR("rz-run: missing `\"` at the end of the value `%s`\n", cmd);
+				return 1;
 			}
+			char *text = rz_str_newf("%.*s\n", (int)(len - 2), cmd + 1);
+			if (!text) {
+				return 1;
+			}
+			bool ok = redirect_stdin_to_data(text, len - 1);
+			free(text);
+			return ok ? 0 : 1;
 		}
 #else
 #ifdef _MSC_VER
@@ -445,7 +465,10 @@ static int handle_redirection(const char *cmd, bool in, bool out, bool err) {
 #endif
 	} else if (cmd[0] == '!') {
 		// redirection to a process
-		return handle_redirection_proc(cmd + 1, in, out, err);
+		if (handle_redirection_proc(cmd + 1, in, out, err) != 0) {
+			RZ_LOG_ERROR("rz-run: cannot redirect to the command: %s\n", cmd + 1);
+			return 1;
+		}
 	} else {
 		// redirection to a file
 		int f, flag = 0, mode = 0;
@@ -462,6 +485,9 @@ static int handle_redirection(const char *cmd, bool in, bool out, bool err) {
 			RZ_LOG_ERROR("rz-run: cannot open: %s\n", cmd);
 			return 1;
 		}
+#if __UNIX__
+		redirect_fd(f, in, out, err);
+#else
 #define DUP(x) \
 	{ \
 		close(x); \
@@ -477,6 +503,7 @@ static int handle_redirection(const char *cmd, bool in, bool out, bool err) {
 			DUP(2);
 		}
 		close(f);
+#endif
 	}
 	return 0;
 #endif
@@ -508,7 +535,7 @@ static bool parse_key_value(const char *input, char **key, char **value) {
 
 	s_key = rz_str_ndup(input, equal - input);
 	if (equal[1] == '$') {
-		s_value = rz_sys_getenv(equal + 1);
+		s_value = rz_sys_getenv(equal + 2);
 	} else {
 		s_value = rz_str_dup(equal + 1);
 	}
@@ -524,8 +551,44 @@ static bool parse_key_value(const char *input, char **key, char **value) {
 	return true;
 }
 
+static void set_string(char **field, const char *value) {
+	free(*field);
+	*field = rz_str_dup(value);
+}
+
+/**
+ * Adds the variables of a file with lines like `var=value` to the environment.
+ */
+static bool load_environment(const char *path) {
+	size_t size = 0;
+	char *content = rz_file_slurp(path, &size);
+	if (!content) {
+		return false;
+	}
+	char *end = content + size;
+	for (char *line = content, *next; line < end; line = next) {
+		char *eol = memchr(line, '\n', end - line);
+		next = eol ? eol + 1 : end;
+		if (!eol) {
+			// rz_file_slurp() terminates the content
+			eol = end;
+		}
+		if (eol > line && eol[-1] == '\r') {
+			eol--;
+		}
+		*eol = 0;
+		char *value = strchr(line, '=');
+		if (value) {
+			*value++ = 0;
+			rz_sys_setenv(line, value);
+		}
+	}
+	free(content);
+	return true;
+}
+
 RZ_API bool rz_run_parseline(RzRunProfile *p, const char *b) {
-	if (RZ_STR_ISEMPTY(b)) {
+	if (RZ_STR_ISEMPTY(b) || *b == '#') {
 		return true;
 	} else if (!strcmp(b, "clearenv")) {
 		rz_sys_clearenv();
@@ -538,46 +601,46 @@ RZ_API bool rz_run_parseline(RzRunProfile *p, const char *b) {
 	}
 
 	if (!strcmp(key, "program")) {
-		p->_args[0] = rz_str_dup(value);
-		p->_program = rz_str_dup(value);
+		set_string(&p->_args[0], value);
+		set_string(&p->_program, value);
 	} else if (!strcmp(key, "daemon")) {
-		p->_daemon = true;
+		p->_daemon = parse_bool(value);
 	} else if (!strcmp(key, "system")) {
-		p->_system = rz_str_dup(value);
+		set_string(&p->_system, value);
 	} else if (!strcmp(key, "runlib")) {
-		p->_runlib = rz_str_dup(value);
+		set_string(&p->_runlib, value);
 	} else if (!strcmp(key, "runlib.fcn")) {
-		p->_runlib_fcn = rz_str_dup(value);
+		set_string(&p->_runlib_fcn, value);
 	} else if (!strcmp(key, "aslr")) {
 		p->_aslr = parse_bool(value);
 	} else if (!strcmp(key, "pid")) {
 		p->_pid = parse_bool(value);
 	} else if (!strcmp(key, "pidfile")) {
-		p->_pidfile = rz_str_dup(value);
+		set_string(&p->_pidfile, value);
 	} else if (!strcmp(key, "connect")) {
-		p->_connect = rz_str_dup(value);
+		set_string(&p->_connect, value);
 	} else if (!strcmp(key, "listen")) {
-		p->_listen = rz_str_dup(value);
+		set_string(&p->_listen, value);
 	} else if (!strcmp(key, "pty")) {
 		p->_pty = parse_bool(value);
 	} else if (!strcmp(key, "stdio")) {
 		if (value[0] == '!') {
-			p->_stdio = rz_str_dup(value);
+			set_string(&p->_stdio, value);
 		} else {
-			p->_stdout = rz_str_dup(value);
-			p->_stderr = rz_str_dup(value);
-			p->_stdin = rz_str_dup(value);
+			set_string(&p->_stdout, value);
+			set_string(&p->_stderr, value);
+			set_string(&p->_stdin, value);
 		}
 	} else if (!strcmp(key, "stdout")) {
-		p->_stdout = rz_str_dup(value);
+		set_string(&p->_stdout, value);
 	} else if (!strcmp(key, "stdin")) {
-		p->_stdin = rz_str_dup(value);
+		set_string(&p->_stdin, value);
 	} else if (!strcmp(key, "stderr")) {
-		p->_stderr = rz_str_dup(value);
+		set_string(&p->_stderr, value);
 	} else if (!strcmp(key, "input")) {
-		p->_input = rz_str_dup(value);
+		set_string(&p->_input, value);
 	} else if (!strcmp(key, "chdir")) {
-		p->_chgdir = rz_str_dup(value);
+		set_string(&p->_chgdir, value);
 	} else if (!strcmp(key, "core")) {
 		p->_docore = parse_bool(value);
 	} else if (!strcmp(key, "fork")) {
@@ -593,21 +656,21 @@ RZ_API bool rz_run_parseline(RzRunProfile *p, const char *b) {
 	} else if (!strcmp(key, "bits")) {
 		p->_bits = atoi(value);
 	} else if (!strcmp(key, "chroot")) {
-		p->_chroot = rz_str_dup(value);
+		set_string(&p->_chroot, value);
 	} else if (!strcmp(key, "libpath")) {
-		p->_libpath = rz_str_dup(value);
+		set_string(&p->_libpath, value);
 	} else if (!strcmp(key, "preload")) {
-		p->_preload = rz_str_dup(value);
+		set_string(&p->_preload, value);
 	} else if (!strcmp(key, "rzpreload")) {
 		p->_rzpreload = parse_bool(value);
 	} else if (!strcmp(key, "setuid")) {
-		p->_setuid = rz_str_dup(value);
+		set_string(&p->_setuid, value);
 	} else if (!strcmp(key, "seteuid")) {
-		p->_seteuid = rz_str_dup(value);
+		set_string(&p->_seteuid, value);
 	} else if (!strcmp(key, "setgid")) {
-		p->_setgid = rz_str_dup(value);
+		set_string(&p->_setgid, value);
 	} else if (!strcmp(key, "setegid")) {
-		p->_setegid = rz_str_dup(value);
+		set_string(&p->_setegid, value);
 	} else if (!strcmp(key, "nice")) {
 		p->_nice = atoi(value);
 	} else if (!strcmp(key, "timeout")) {
@@ -623,42 +686,23 @@ RZ_API bool rz_run_parseline(RzRunProfile *p, const char *b) {
 				free(value);
 				return false;
 			}
+			free(p->_args[n]);
 			p->_args[n] = arg_n;
 			p->_argc++;
 		} else {
 			RZ_LOG_ERROR("rz-run: out of bounds args index: %d\n", n);
 		}
 	} else if (!strcmp(key, "envfile")) {
-		char *p, buf[1024];
-		size_t len;
-		FILE *fd = rz_sys_fopen(value, "r");
-		if (!fd) {
+		if (!load_environment(value)) {
 			RZ_LOG_ERROR("rz-run: cannot open '%s'\n", value);
 			free(key);
 			free(value);
 			return false;
 		}
-		for (;;) {
-			if (!fgets(buf, sizeof(buf), fd)) {
-				break;
-			}
-			if (feof(fd)) {
-				break;
-			}
-			p = strchr(buf, '=');
-			if (p) {
-				*p++ = 0;
-				len = strlen(p);
-				if (len > 0 && p[len - 1] == '\n') {
-					p[len - 1] = 0;
-				}
-				if (len > 1 && p[len - 2] == '\r') {
-					p[len - 2] = 0;
-				}
-				rz_sys_setenv(buf, p);
-			}
+	} else if (!strcmp(key, "clearenv")) {
+		if (parse_bool(value)) {
+			rz_sys_clearenv();
 		}
-		fclose(fd);
 	} else if (!strcmp(key, "unsetenv")) {
 		rz_sys_setenv(value, NULL);
 	} else if (!strcmp(key, "setenv")) {
@@ -713,10 +757,6 @@ static int fd_forward(int in_fd, int out_fd, char **buff) {
 #endif
 
 static int redirect_socket_to_stdio(RzSocket *sock) {
-	close(0);
-	close(1);
-	close(2);
-
 	dup2(sock->fd, 0);
 	dup2(sock->fd, 1);
 	dup2(sock->fd, 2);
@@ -738,9 +778,9 @@ static int redirect_socket_to_pty(RzSocket *sock) {
 #if HAVE_OPENPTY && HAVE_FORKPTY && HAVE_LOGIN_TTY
 	// directly duplicating the fds using dup2() creates problems
 	// in case of interactive applications
-	int fdm, fds;
+	int fdm, slave;
 
-	if (!dyn_openpty || (dyn_openpty && dyn_openpty(&fdm, &fds, NULL, NULL, NULL) == -1)) {
+	if (!dyn_openpty || (dyn_openpty && dyn_openpty(&fdm, &slave, NULL, NULL, NULL) == -1)) {
 		perror("opening pty");
 		return -1;
 	}
@@ -750,52 +790,47 @@ static int redirect_socket_to_pty(RzSocket *sock) {
 	if (child_pid == -1) {
 		RZ_LOG_ERROR("rz-run: cannot fork\n");
 		close(fdm);
-		close(fds);
+		close(slave);
 		return -1;
 	}
 
 	if (child_pid == 0) {
 		// child process
-		close(fds);
+		close(slave);
 
 		char *buff = NULL;
 		int sockfd = sock->fd;
-		int max_fd = fdm > sockfd ? fdm : sockfd;
+		struct pollfd fds[] = {
+			{ .fd = fdm, .events = POLLIN },
+			{ .fd = sockfd, .events = POLLIN },
+		};
 
 		while (true) {
-			fd_set readfds;
-			FD_ZERO(&readfds);
-			FD_SET(fdm, &readfds);
-			FD_SET(sockfd, &readfds);
-
-			if (select(max_fd + 1, &readfds, NULL, NULL, NULL) == -1) {
-				perror("select error");
+			if (poll(fds, RZ_ARRAY_SIZE(fds), -1) == -1) {
+				if (errno == EINTR) {
+					continue;
+				}
+				perror("poll error");
 				break;
 			}
-
-			if (FD_ISSET(fdm, &readfds)) {
-				if (fd_forward(fdm, sockfd, &buff) != 0) {
-					break;
-				}
+			if (fds[0].revents && fd_forward(fdm, sockfd, &buff) != 0) {
+				break;
 			}
-
-			if (FD_ISSET(sockfd, &readfds)) {
-				if (fd_forward(sockfd, fdm, &buff) != 0) {
-					break;
-				}
+			if (fds[1].revents && fd_forward(sockfd, fdm, &buff) != 0) {
+				break;
 			}
 		}
 
 		free(buff);
 		close(fdm);
 		rz_socket_free(sock);
-		exit(0);
+		_exit(0);
 	}
 
 	// parent
 	rz_socket_close_fd(sock);
 	if (dyn_login_tty) {
-		dyn_login_tty(fds);
+		dyn_login_tty(slave);
 	}
 	close(fdm);
 
@@ -840,17 +875,17 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 		rz_sys_aslr(p->_aslr);
 	}
 #if __UNIX__
-	set_limit(p->_docore, RLIMIT_CORE, RLIM_INFINITY);
+	set_limit(RLIMIT_CORE, p->_docore ? RLIM_INFINITY : 0);
 	if (p->_maxfd) {
-		set_limit(p->_maxfd, RLIMIT_NOFILE, p->_maxfd);
+		set_limit(RLIMIT_NOFILE, p->_maxfd);
 	}
 #ifdef RLIMIT_NPROC
 	if (p->_maxproc) {
-		set_limit(p->_maxproc, RLIMIT_NPROC, p->_maxproc);
+		set_limit(RLIMIT_NPROC, p->_maxproc);
 	}
 #endif
 	if (p->_maxstack) {
-		set_limit(p->_maxstack, RLIMIT_STACK, p->_maxstack);
+		set_limit(RLIMIT_STACK, p->_maxstack);
 	}
 #else
 	if (p->_docore || p->_maxfd || p->_maxproc || p->_maxstack)
@@ -863,6 +898,7 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 			*q = 0;
 			if (!rz_socket_connect_tcp(fd, p->_connect, q + 1, 30)) {
 				RZ_LOG_ERROR("rz-run: cannot connect\n");
+				rz_socket_free(fd);
 				return 1;
 			}
 			if (p->_pty) {
@@ -889,6 +925,11 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 		}
 		while (true) {
 			child = rz_socket_accept(fd);
+#if __UNIX__
+			while (waitpid(-1, NULL, WNOHANG) > 0) {
+				// release the children of the previous connections
+			}
+#endif
 			if (child) {
 				is_child = true;
 
@@ -920,12 +961,12 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 					}
 					break;
 				} else {
+					// The connection stays open in the child, so it must not be shut down.
 					rz_socket_close_fd(child);
+					child->fd = RZ_INVALID_SOCKET;
+					rz_socket_free(child);
 				}
 			}
-		}
-		if (!is_child) {
-			rz_socket_free(child);
 		}
 		rz_socket_free(fd);
 	}
@@ -976,11 +1017,26 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 	}
 #endif
 #if __UNIX__
+	// The groups come first, because they can't be changed without the privileges of the user.
 	if (p->_setuid) {
 		ret = setgroups(0, NULL);
 		if (ret < 0) {
 			return 1;
 		}
+	}
+	if (p->_setgid) {
+		ret = setgid(atoi(p->_setgid));
+		if (ret < 0) {
+			return 1;
+		}
+	}
+	if (p->_setegid) {
+		ret = setegid(atoi(p->_setegid));
+		if (ret < 0) {
+			return 1;
+		}
+	}
+	if (p->_setuid) {
 		ret = setuid(atoi(p->_setuid));
 		if (ret < 0) {
 			return 1;
@@ -992,31 +1048,17 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 			return 1;
 		}
 	}
-	if (p->_setgid) {
-		ret = setgid(atoi(p->_setgid));
-		if (ret < 0) {
-			return 1;
-		}
-	}
 	if (p->_input) {
-		int f2[2];
-		if (rz_sys_pipe(f2, true) != -1) {
-			close(0);
-			dup2(f2[0], 0);
-		} else {
-			RZ_LOG_ERROR("rz-run: cannot create pipe\n");
-			return 1;
-		}
-		size_t inpl = 0;
-		char *inp = resolve_value(p->_input, &inpl);
-		if (inp) {
-			if (write(f2[1], inp, inpl) != inpl) {
-				RZ_LOG_ERROR("rz-run: cannot write to the pipe\n");
-			}
-			rz_sys_pipe_close(f2[1]);
-			free(inp);
-		} else {
+		size_t len = 0;
+		char *input = resolve_value(p->_input, &len);
+		if (!input) {
 			RZ_LOG_ERROR("rz-run: Invalid input\n");
+			len = 0;
+		}
+		bool ok = redirect_stdin_to_data(input ? input : "", len);
+		free(input);
+		if (!ok) {
+			return 1;
 		}
 	}
 #endif
@@ -1061,18 +1103,9 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 	}
 	if (p->_timeout) {
 #if __UNIX__
-		int mypid = getpid();
-		if (!rz_sys_fork()) {
-			int use_signal = p->_timeout_sig;
-			if (use_signal < 1) {
-				use_signal = SIGKILL;
-			}
-			sleep(p->_timeout);
-			if (!kill(mypid, 0)) {
-				// eprintf ("\nrz_run: Interrupted by timeout\n");
-			}
-			kill(mypid, use_signal);
-			exit(0);
+		// rz_run_start() starts it in the daemon, which is another process
+		if (!p->_daemon || (!p->_system && !p->_program)) {
+			start_timeout(p);
 		}
 #else
 		if (p->_timeout_sig < 1 || p->_timeout_sig == 9) {
@@ -1085,10 +1118,28 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 	return 0;
 }
 
+// Returns the exit status for the value of rz_sys_system().
+static int system_exit_status(int status) {
+#if __UNIX__
+	if (status != -1) {
+		return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+	}
+#endif
+	return status;
+}
+
+static int execute_program(RzRunProfile *p) {
+	// All elements of _args may be in use.
+	char *argv[RZ_RUN_PROFILE_NARGS + 1];
+	memcpy(argv, p->_args, sizeof(p->_args));
+	argv[RZ_RUN_PROFILE_NARGS] = NULL;
+	return rz_sys_execv(p->_program, argv);
+}
+
 // NOTE: return value is like in unix return code (0 = ok, 1 = not ok)
 RZ_API int rz_run_start(RzRunProfile *p) {
 	if (p->_execve) {
-		exit(rz_sys_execv(p->_program, (char *const *)p->_args));
+		exit(execute_program(p));
 	}
 #if __APPLE__ && HAVE_FORK
 	posix_spawnattr_t attr = { 0 };
@@ -1153,19 +1204,7 @@ RZ_API int rz_run_start(RzRunProfile *p) {
 			setsid();
 			if (p->_timeout) {
 #if __UNIX__
-				int mypid = getpid();
-				if (!rz_sys_fork()) {
-					int use_signal = p->_timeout_sig;
-					if (use_signal < 1) {
-						use_signal = SIGKILL;
-					}
-					sleep(p->_timeout);
-					if (!kill(mypid, 0)) {
-						// eprintf ("\nrz_run: Interrupted by timeout\n");
-					}
-					kill(mypid, use_signal);
-					exit(0);
-				}
+				start_timeout(p);
 #else
 				RZ_LOG_ERROR("rz-run: timeout not supported for this platform\n");
 #endif
@@ -1179,13 +1218,13 @@ RZ_API int rz_run_start(RzRunProfile *p) {
 			free(bin_sh);
 			exit(ret);
 #else
-			exit(rz_sys_system(p->_system));
+			exit(system_exit_status(rz_sys_system(p->_system)));
 #endif
 		} else {
 			if (p->_pidfile) {
 				RZ_LOG_WARN("pidfile doesnt work with 'system'.\n");
 			}
-			exit(rz_sys_system(p->_system));
+			exit(system_exit_status(rz_sys_system(p->_system)));
 		}
 	}
 	if (p->_program) {
@@ -1209,7 +1248,7 @@ RZ_API int rz_run_start(RzRunProfile *p) {
 			}
 		}
 		// TODO: use posix_spawn
-		if (p->_setgid) {
+		if (p->_setgid && getgid() != (gid_t)atoi(p->_setgid)) {
 			int ret = setgid(atoi(p->_setgid));
 			if (ret < 0) {
 				return 1;
@@ -1228,8 +1267,10 @@ RZ_API int rz_run_start(RzRunProfile *p) {
 #endif
 
 		if (p->_nice) {
-#if HAVE_NICE
-			if (nice(p->_nice) == -1) {
+#if __UNIX__
+			// -1 is also a valid result
+			errno = 0;
+			if (nice(p->_nice) == -1 && errno) {
 				return 1;
 			}
 #else
@@ -1252,14 +1293,19 @@ RZ_API int rz_run_start(RzRunProfile *p) {
 					rz_file_dump(p->_pidfile,
 						(const ut8 *)pidstr,
 						strlen(pidstr), 0);
-					exit(0);
 				}
+				exit(0);
 			}
 			setsid();
-			exit(rz_sys_execv(p->_program, (char *const *)p->_args));
+#if __UNIX__
+			if (p->_timeout) {
+				start_timeout(p);
+			}
+#endif
+			exit(execute_program(p));
 #endif
 		}
-		exit(rz_sys_execv(p->_program, (char *const *)p->_args));
+		exit(execute_program(p));
 	}
 	if (p->_runlib) {
 		if (!p->_runlib_fcn) {
@@ -1335,14 +1381,13 @@ RZ_API char *rz_run_get_environ_profile(char **env) {
 		char *v = strchr(k, '=');
 		if (v) {
 			*v++ = 0;
-			RzStrEscOptions opt = { 0 };
-			opt.show_asciidot = false;
-			opt.esc_bslash = true;
-			opt.keep_printable = true;
-			v = rz_str_escape_8bit(v, true, &opt);
-			if (v) {
+			if (strpbrk(v, "\r\n")) {
+				// a profile has one directive per line
+				char *hex = rz_hex_bin2strdup((const ut8 *)v, strlen(v));
+				rz_strbuf_appendf(sb, "setenv=%s=:%s\n", k, hex);
+				free(hex);
+			} else {
 				rz_strbuf_appendf(sb, "setenv=%s='%s'\n", k, v);
-				free(v);
 			}
 		}
 		free(k);

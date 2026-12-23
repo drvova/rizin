@@ -101,25 +101,15 @@ RZ_API bool rz_flag_zone_around(RzFlag *f, ut64 addr, const char **prev, const c
 			}
 		}
 		if (zi->from < addr) {
-			if (l == UT64_MAX) {
+			if (zi->from >= l) {
 				l = zi->from;
 				*prev = zi->name;
-			} else {
-				if (zi->from >= l) {
-					l = zi->from;
-					*prev = zi->name;
-				}
 			}
 		}
 		if (zi->to <= addr) {
-			if (l == UT64_MAX) {
+			if (zi->to >= l) {
 				l = zi->to;
 				*prev = zi->name;
-			} else {
-				if (zi->to >= l) {
-					l = zi->to;
-					*prev = zi->name;
-				}
 			}
 		}
 		if (zi->to > addr) {

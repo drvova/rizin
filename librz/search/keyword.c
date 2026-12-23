@@ -112,6 +112,10 @@ RZ_API RzSearchKeyword *rz_search_keyword_new_wide(const char *kwbuf, const char
 
 	len = strlen(kwbuf);
 	str = malloc((len + 1) * 2);
+	if (!str) {
+		free(bmbuf);
+		return NULL;
+	}
 	for (p2 = kwbuf, p = str; *p2;) {
 		RzCodePoint ch;
 		int num_utf8_bytes = rz_utf8_decode((const ut8 *)p2, kwbuf + len - p2, &ch, true);
@@ -217,14 +221,16 @@ RZ_API RzSearchKeyword *rz_search_keyword_new_regexp(const char *str, const char
 		return NULL;
 	}
 
-	/* Find the fist non backslash-escaped slash */
+	/* Find the first non backslash-escaped slash */
 	int specials = 0;
+	bool escaped = false;
 	for (start = i; str[i]; i++) {
-		if (str[i] == '/' && str[i - 1] != '\\') {
+		if (str[i] == '/' && !escaped) {
 			break;
-		} else if (str[i - 1] == '\\' && isalpha(str[i])) {
+		} else if (escaped && isalpha((const unsigned char)str[i])) {
 			specials++;
 		}
+		escaped = str[i] == '\\' && !escaped;
 	}
 
 	if (str[i++] != '/') {

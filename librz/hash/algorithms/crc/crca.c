@@ -13,12 +13,12 @@ void crc_init_custom(RzCrc *ctx, utcrc crc, ut32 size, int reflect, utcrc poly, 
 	ctx->xout = xout;
 }
 
-void crc_update(RzCrc *ctx, const ut8 *data, ut32 sz) {
+void crc_update(RzCrc *ctx, const ut8 *data, ut64 sz) {
 	utcrc crc, d;
-	int i, j;
+	int j;
 
 	crc = ctx->crc;
-	for (i = 0; i < sz; i++) {
+	for (ut64 i = 0; i < sz; i++) {
 		d = data[i];
 		if (ctx->reflect) {
 			for (j = 0; j < 4; j++) {

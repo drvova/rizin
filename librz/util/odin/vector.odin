@@ -68,7 +68,6 @@ move_bytes :: #force_inline proc "contextless" (destination, source: rawptr, siz
 	intrinsics.mem_copy(destination, source, int(size))
 }
 
-@(private = "file")
 pointers :: #force_inline proc "contextless" (vector: ^Pointer_Vector) -> []rawptr {
 	return ([^]rawptr)(vector.v.a)[:vector.v.len]
 }

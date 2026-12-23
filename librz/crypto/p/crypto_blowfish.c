@@ -173,7 +173,7 @@ static ut32 F(struct blowfish_state *const state, const ut32 inbuf) {
 	return ((state->s[0][a] + state->s[1][b]) ^ state->s[2][c]) + state->s[3][d];
 }
 
-static void blowfish_crypt(struct blowfish_state *const state, const ut8 *inbuf, ut8 *outbuf, int buflen) {
+static bool blowfish_crypt(struct blowfish_state *const state, const ut8 *inbuf, ut8 *outbuf, int buflen) {
 	ut32 left, right;
 	int index1, index2;
 
@@ -182,12 +182,12 @@ static void blowfish_crypt(struct blowfish_state *const state, const ut8 *inbuf,
 		if (buflen % 8 != 0) {
 			eprintf("Invalid input length %d. Expected length is multiple of 8 bytes.\n", buflen);
 		}
-		return;
+		return false;
 	}
 
 	for (index1 = 0; index1 < buflen; index1 += 8) {
-		left = (inbuf[index1 + 0] << 24 | inbuf[index1 + 1] << 16 | inbuf[index1 + 2] << 8 | inbuf[index1 + 3]);
-		right = (inbuf[index1 + 4] << 24 | inbuf[index1 + 5] << 16 | inbuf[index1 + 6] << 8 | inbuf[index1 + 7]);
+		left = rz_read_be32(inbuf + index1);
+		right = rz_read_be32(inbuf + index1 + 4);
 
 		for (index2 = 0; index2 < 16; index2 += 1) {
 			left ^= state->p[index2];
@@ -199,18 +199,13 @@ static void blowfish_crypt(struct blowfish_state *const state, const ut8 *inbuf,
 		right ^= state->p[16];
 		left ^= state->p[17];
 
-		outbuf[index1 + 0] = left >> 24;
-		outbuf[index1 + 1] = left >> 16;
-		outbuf[index1 + 2] = left >> 8;
-		outbuf[index1 + 3] = left;
-		outbuf[index1 + 4] = right >> 24;
-		outbuf[index1 + 5] = right >> 16;
-		outbuf[index1 + 6] = right >> 8;
-		outbuf[index1 + 7] = right;
+		rz_write_be32(outbuf + index1, left);
+		rz_write_be32(outbuf + index1 + 4, right);
 	}
+	return true;
 }
 
-static void blowfish_decrypt(struct blowfish_state *const state, const ut8 *inbuf, ut8 *outbuf, int buflen) {
+static bool blowfish_decrypt(struct blowfish_state *const state, const ut8 *inbuf, ut8 *outbuf, int buflen) {
 	ut32 left, right;
 	int index1, index2;
 
@@ -219,12 +214,12 @@ static void blowfish_decrypt(struct blowfish_state *const state, const ut8 *inbu
 		if ((buflen % 8) != 0) {
 			eprintf("Invalid input length %d. Expected length is multiple of 8 bytes.\n", buflen);
 		}
-		return;
+		return false;
 	}
 
 	for (index1 = 0; index1 < buflen; index1 += 8) {
-		left = (inbuf[index1 + 0] << 24 | inbuf[index1 + 1] << 16 | inbuf[index1 + 2] << 8 | inbuf[index1 + 3]);
-		right = (inbuf[index1 + 4] << 24 | inbuf[index1 + 5] << 16 | inbuf[index1 + 6] << 8 | inbuf[index1 + 7]);
+		left = rz_read_be32(inbuf + index1);
+		right = rz_read_be32(inbuf + index1 + 4);
 
 		for (index2 = 17; index2 > 1; index2 -= 1) {
 			left ^= state->p[index2];
@@ -236,19 +231,14 @@ static void blowfish_decrypt(struct blowfish_state *const state, const ut8 *inbu
 		right ^= state->p[1];
 		left ^= state->p[0];
 
-		outbuf[index1 + 0] = left >> 24;
-		outbuf[index1 + 1] = left >> 16;
-		outbuf[index1 + 2] = left >> 8;
-		outbuf[index1 + 3] = left;
-		outbuf[index1 + 4] = right >> 24;
-		outbuf[index1 + 5] = right >> 16;
-		outbuf[index1 + 6] = right >> 8;
-		outbuf[index1 + 7] = right;
+		rz_write_be32(outbuf + index1, left);
+		rz_write_be32(outbuf + index1 + 4, right);
 	}
+	return true;
 }
 
 static bool blowfish_init_state(struct blowfish_state *const state, const ut8 *key, int keylen) {
-	if (!state || !key || keylen > 56) {
+	if (!state || !key || keylen < 1 || keylen > 56) {
 		return false;
 	}
 
@@ -266,22 +256,22 @@ static bool blowfish_init_state(struct blowfish_state *const state, const ut8 *k
 	 * Key bits are reused when length is exceeded.
 	 * */
 	for (index1 = 0, index2 = 0; index1 < 18; index1 += 1, index2 += 4) {
-		state->p[index1] ^= ((key[index2 % keylen] << 24) | (key[(index2 + 1) % keylen] << 16) | (key[(index2 + 2) % keylen] << 8) | (key[(index2 + 3) % keylen]));
+		state->p[index1] ^= (((ut32)key[index2 % keylen] << 24) | (key[(index2 + 1) % keylen] << 16) | (key[(index2 + 2) % keylen] << 8) | (key[(index2 + 3) % keylen]));
 	}
 
 	/* Recalculating P-boxes */
 	for (index1 = 0; index1 < 18; index1 += 2) {
 		blowfish_crypt(state, block, block, 8);
-		state->p[index1] = (block[0] << 24 | block[1] << 16 | block[2] << 8 | block[3]);
-		state->p[index1 + 1] = (block[4] << 24 | block[5] << 16 | block[6] << 8 | block[7]);
+		state->p[index1] = rz_read_be32(block);
+		state->p[index1 + 1] = rz_read_be32(block + 4);
 	}
 
 	/* Recalculating S-boxes */
 	for (index1 = 0; index1 < 4; index1 += 1) {
 		for (index2 = 0; index2 < 256; index2 += 2) {
 			blowfish_crypt(state, block, block, 8);
-			state->s[index1][index2] = (block[0] << 24 | block[1] << 16 | block[2] << 8 | block[3]);
-			state->s[index1][index2 + 1] = (block[4] << 24 | block[5] << 16 | block[6] << 8 | block[7]);
+			state->s[index1][index2] = rz_read_be32(block);
+			state->s[index1][index2 + 1] = rz_read_be32(block + 4);
 		}
 	}
 	return true;
@@ -317,14 +307,14 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	if (!obuf) {
 		return false;
 	}
-	if (cry->dir == RZ_CRYPTO_DIR_ENCRYPT) {
-		blowfish_crypt(st, buf, obuf, len);
-	} else {
-		blowfish_decrypt(st, buf, obuf, len);
+	const bool done = cry->dir == RZ_CRYPTO_DIR_ENCRYPT
+		? blowfish_crypt(st, buf, obuf, len)
+		: blowfish_decrypt(st, buf, obuf, len);
+	if (done) {
+		rz_crypto_append(cry, obuf, len);
 	}
-	rz_crypto_append(cry, obuf, len);
 	free(obuf);
-	return true;
+	return done;
 }
 
 static bool final(RzCrypto *cry, const ut8 *buf, int len) {

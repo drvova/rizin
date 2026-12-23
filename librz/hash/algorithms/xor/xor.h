@@ -17,7 +17,11 @@ bool rz_xor8_final(ut8 *digest, RzXor8 *ctx);
 
 #define RZ_HASH_XOR16_DIGEST_SIZE 2
 
-typedef ut16 RzXor16;
+typedef struct xor16_t {
+	ut16 value;
+	ut8 pending[2]; ///< The last bytes of the input, which rz_xor16_final() handles.
+	ut8 pending_size;
+} RzXor16;
 
 bool rz_xor16_init(RzXor16 *ctx);
 bool rz_xor16_update(RzXor16 *ctx, const ut8 *data, size_t len);

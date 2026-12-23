@@ -13,53 +13,44 @@
  * \param      size  The size
  *
  * \return     On success returns a valid pointer, otherwise NULL.
+ *             There is nothing to copy if the size is 0, so this returns NULL as well.
  */
 RZ_API RZ_OWN ut8 *rz_reg_get_bytes(RZ_NONNULL RzReg *reg, int type, RZ_NULLABLE int *size) {
 	rz_return_val_if_fail(reg, NULL);
 
-	RzRegArena *arena;
-	int i, sz, osize;
-	ut8 *buf, *newbuf;
 	if (size) {
 		*size = 0;
 	}
-	if (type == -1) {
+	int first = type;
+	int last = type;
+	if (type == RZ_REG_TYPE_ANY) {
 		/* serialize ALL register types in a single buffer */
-		// owned buffer is returned
-		osize = sz = 0;
-		buf = malloc(8);
-		if (!buf) {
-			return NULL;
-		}
-		for (i = 0; i < RZ_REG_TYPE_LAST; i++) {
-			arena = reg->regset[i].arena;
-			sz += arena->size;
-			newbuf = realloc(buf, sz);
-			if (!newbuf) {
-				break;
-			}
-			buf = newbuf;
-			memcpy(buf + osize, arena->bytes, arena->size);
-			osize = sz;
-		}
-		if (size) {
-			*size = sz;
-		}
-		return buf;
-	}
-	if (type < 0 || type > (RZ_REG_TYPE_LAST - 1)) {
+		first = 0;
+		last = RZ_REG_TYPE_LAST - 1;
+	} else if (type < 0 || type >= RZ_REG_TYPE_LAST) {
 		return NULL;
 	}
-	sz = reg->regset[type].arena->size;
+	int sz = 0;
+	for (int i = first; i <= last; i++) {
+		sz += reg->regset[i].arena->size;
+	}
 	if (size) {
 		*size = sz;
 	}
 	if (!sz) {
 		return NULL;
 	}
-	buf = malloc(sz);
-	if (buf) {
-		memcpy(buf, reg->regset[type].arena->bytes, sz);
+	ut8 *buf = malloc(sz);
+	if (!buf) {
+		return NULL;
+	}
+	int off = 0;
+	for (int i = first; i <= last; i++) {
+		const RzRegArena *arena = reg->regset[i].arena;
+		if (arena->size) {
+			memcpy(buf + off, arena->bytes, arena->size);
+			off += arena->size;
+		}
 	}
 	return buf;
 }
@@ -69,6 +60,9 @@ RZ_API RZ_OWN ut8 *rz_reg_get_bytes(RZ_NONNULL RzReg *reg, int type, RZ_NULLABLE
 RZ_API bool rz_reg_read_regs(RzReg *reg, ut8 *buf, const int len) {
 	int i, off = 0;
 	RzRegArena *arena;
+	if (len < 0) {
+		return false;
+	}
 	for (i = 0; i < RZ_REG_TYPE_LAST; i++) {
 		if (reg->regset[i].arena) {
 			arena = reg->regset[i].arena;
@@ -81,12 +75,14 @@ RZ_API bool rz_reg_read_regs(RzReg *reg, ut8 *buf, const int len) {
 			arena->bytes = calloc(1, len);
 			if (!arena->bytes) {
 				rz_reg_arena_free(arena);
+				reg->regset[i].arena = NULL;
 				return false;
 			}
 		}
 		if (!arena->bytes) {
+			// A type without registers takes no bytes from the buffer.
 			arena->size = 0;
-			return false;
+			continue;
 		}
 		memset(arena->bytes, 0, arena->size);
 		memcpy(arena->bytes, buf + off,
@@ -99,50 +95,50 @@ RZ_API bool rz_reg_read_regs(RzReg *reg, ut8 *buf, const int len) {
 	return true;
 }
 
-/* TODO reduce number of return statements */
+/**
+ * \brief Set the bytes of the arena of a type.
+ *
+ * The arena grows if \p len is larger than its size. If it is smaller, the rest
+ * of the arena is set to 0.
+ */
 RZ_API bool rz_reg_set_bytes(RzReg *reg, int type, const ut8 *buf, const int len) {
-	int maxsz, minsz;
-	struct rz_reg_set_t *regset;
-	RzRegArena *arena;
 	if (len < 1 || !buf) {
 		return false;
 	}
 	if (type < 0 || type >= RZ_REG_TYPE_LAST) {
 		return false;
 	}
-	regset = &reg->regset[type];
-	arena = regset->arena;
+	RzRegArena *arena = reg->regset[type].arena;
 	if (!arena) {
 		return false;
 	}
-	maxsz = RZ_MAX(arena->size, len);
-	minsz = RZ_MIN(arena->size, len);
-	if ((arena->size != len) || (!arena->bytes)) {
+	if (arena->size < len || !arena->bytes) {
+		int size = RZ_MAX(arena->size, len);
 		free(arena->bytes);
-		arena->bytes = calloc(1, maxsz);
+		arena->bytes = malloc(size);
 		if (!arena->bytes) {
 			arena->size = 0;
 			return false;
 		}
-		arena->size = maxsz;
+		arena->size = size;
 	}
-	if (arena->size != maxsz) {
-		ut8 *tmp = realloc(arena->bytes, maxsz);
-		if (!tmp) {
-			eprintf("Error resizing arena to %d\n", len);
-			return false;
-		}
-		arena->size = maxsz;
-		arena->bytes = tmp;
-	}
-	if (arena->bytes) {
-		memset(arena->bytes, 0, arena->size);
-		memcpy(arena->bytes, buf, minsz);
-		return true;
-	}
-	return false;
+	memcpy(arena->bytes, buf, len);
+	memset(arena->bytes + len, 0, arena->size - len);
+	return true;
 }
 
+static void resize_arena(RzRegArena *arena, int size) {
+	free(arena->bytes);
+	arena->bytes = size > 0 ? calloc(1, size) : NULL;
+	arena->size = arena->bytes ? size : 0;
+}
+
+/**
+ * \brief Resize the arenas to the size of the registers and fill them with zeros.
+ *
+ * This includes the arenas on the stack, because any of them can become the
+ * active one with rz_reg_arena_pop() or rz_reg_arena_swap().
+ */
 RZ_API int rz_reg_fit_arena(RzReg *reg) {
 	RzRegArena *arena;
 	RzListIter *iter;
@@ -160,18 +156,11 @@ RZ_API int rz_reg_fit_arena(RzReg *reg) {
 			size = BITS2BYTES(r->offset + r->size);
 			newsize = RZ_MAX(size, newsize);
 		}
-		if (newsize < 1) {
-			RZ_FREE(arena->bytes);
-			arena->size = 0;
-		} else {
-			ut8 *buf = realloc(arena->bytes, newsize);
-			if (buf) {
-				arena->size = newsize;
-				arena->bytes = buf;
-				memset(arena->bytes, 0, arena->size);
-			} else {
-				arena->bytes = NULL;
-				arena->size = 0;
+		resize_arena(arena, newsize);
+		RzRegArena *saved;
+		rz_list_foreach (reg->regset[i].pool, iter, saved) {
+			if (saved != arena) {
+				resize_arena(saved, newsize);
 			}
 		}
 	}
@@ -321,6 +310,14 @@ RZ_API ut8 *rz_reg_arena_dup(RzReg *reg, const ut8 *source) {
 	return ret;
 }
 
+/**
+ * \brief Set the bytes of all arenas, one after the other, from a hex string.
+ *
+ * The sizes of the arenas do not change. If the string is too short, the rest
+ * of the last arena it reaches is set to 0 and the arenas after it are unchanged.
+ *
+ * \return 0 on success, -1 if \p str is not valid.
+ */
 RZ_API int rz_reg_arena_set_bytes(RzReg *reg, const char *str) {
 	str = rz_str_trim_head_ro(str);
 	int len = rz_hex_str_is_valid(str, true);
@@ -337,15 +334,10 @@ RZ_API int rz_reg_arena_set_bytes(RzReg *reg, const char *str) {
 	rz_hex_str2bin(str, bin_str);
 
 	int i, n = 0; // n - cumulative sum of arena's sizes
-	for (i = 0; i < RZ_REG_TYPE_LAST; i++) {
-		int sz = reg->regset[i].arena->size;
-		int bl = bin_str_len - n; // bytes left
-		int bln = bl - n;
-		if (bln > 0 && bln < sz) {
-			rz_reg_set_bytes(reg, i, bin_str + n, bln);
-			break;
-		}
-		rz_reg_set_bytes(reg, i, bin_str + n, bin_str_len - n);
+	for (i = 0; i < RZ_REG_TYPE_LAST && n < bin_str_len; i++) {
+		// rz_reg_set_bytes() would enlarge the arena for more bytes than its size.
+		int sz = RZ_MIN(reg->regset[i].arena->size, bin_str_len - n);
+		rz_reg_set_bytes(reg, i, bin_str + n, sz);
 		n += sz;
 	}
 	free(bin_str);

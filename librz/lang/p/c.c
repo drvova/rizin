@@ -8,105 +8,59 @@
 #include <rz_lib.h>
 #include <rz_core.h>
 #include <rz_lang.h>
+#include "pipe_helper.h"
 
 #if __UNIX__
-static bool lang_c_set_argv(RzLang *lang, int argc, const char **argv) {
+static int lang_c_set_argv(RzLang *lang, int argc, char **argv) {
 	lang->argc = argc;
-	lang->argv = argv;
+	lang->argv = (const char **)argv;
 	return true;
 }
 
-static int lang_c_file(RzLang *lang, const char *file) {
-	char *a, *cc, *p, name[512];
-	const char *libpath, *libname;
-	void *lib;
-
-	if (strlen(file) > (sizeof(name) - 10)) {
-		return false;
-	}
-	if (!strstr(file, ".c")) {
-		sprintf(name, "%s.c", file);
-	} else {
-		strcpy(name, file);
-	}
-	if (!rz_file_exists(name)) {
-		eprintf("file not found (%s)\n", name);
-		return false;
-	}
-
-	a = (char *)rz_str_lchr(name, '/');
-	if (a) {
-		*a = 0;
-		libpath = name;
-		libname = a + 1;
-	} else {
-		libpath = ".";
-		libname = name;
-	}
-	p = strstr(name, ".c");
-	if (p) {
-		*p = 0;
-	}
-	cc = rz_sys_getenv("CC");
-	if (RZ_STR_ISEMPTY(cc)) {
-		cc = rz_str_dup("gcc");
-	}
-	char *libdir = rz_path_libdir(lang->sys_path);
-	char *pkgconf_path = rz_file_path_join(libdir, "pkgconfig");
-	char *file_esc = rz_str_escape_sh(file);
-	char *libpath_esc = rz_str_escape_sh(libpath);
-	char *libname_esc = rz_str_escape_sh(libname);
-	char *buf = rz_str_newf("%s -fPIC -shared \"%s\" -o \"%s/lib%s." RZ_LIB_EXT "\""
-				" $(PKG_CONFIG_PATH=%s pkg-config --cflags --libs rz_core)",
-		cc, file_esc, libpath_esc, libname_esc, pkgconf_path);
-	free(libname_esc);
-	free(libpath_esc);
-	free(file_esc);
-	free(libdir);
-	free(pkgconf_path);
-	free(cc);
-	if (rz_sys_system(buf) != 0) {
-		free(buf);
-		return false;
-	}
-	free(buf);
-	buf = rz_str_newf("%s/lib%s." RZ_LIB_EXT, libpath, libname);
-	lib = rz_sys_dlopen(buf);
-	if (lib) {
-		void (*fcn)(RzCore *, int argc, const char **argv);
-		fcn = rz_sys_dlsym(lib, "entry");
-		if (fcn) {
-			fcn(lang->user, lang->argc, lang->argv);
-			lang->argc = 0;
-			lang->argv = NULL;
-		} else {
-			eprintf("Cannot find 'entry' symbol in library\n");
-		}
-		rz_sys_dlclose(lib);
-	} else {
+static void call_entry(RzLang *lang, const char *path) {
+	void *lib = rz_sys_dlopen(path);
+	if (!lib) {
 		eprintf("Cannot open library\n");
+		return;
 	}
-	rz_file_rm(buf); // remove lib
-	free(buf);
+	void (*entry)(RzCore *, int argc, const char **argv) = rz_sys_dlsym(lib, "entry");
+	if (entry) {
+		entry(lang->user, lang->argc, lang->argv);
+	} else {
+		eprintf("Cannot find 'entry' symbol in library\n");
+	}
+	rz_sys_dlclose(lib);
+}
+
+static void build_and_call(RzLang *lang, const char *file, const char *options) {
+	char *library = lang_c_build(lang, file, options, "rz_core");
+	if (library) {
+		call_entry(lang, library);
+	}
+	// The arguments belong to the caller of set_argv and are only valid for one run
+	lang->argc = 0;
+	lang->argv = NULL;
+	lang_c_remove(library);
+}
+
+static int lang_c_file(RzLang *lang, const char *file) {
+	build_and_call(lang, file, "-fPIC -shared");
 	return 0;
 }
 
-static int lang_c_init(void *user) {
+static int lang_c_init(RzLang *lang) {
 	// TODO: check if C compiler is found in path
 	return true;
 }
 
 static int lang_c_run(RzLang *lang, const char *code, int len) {
-	FILE *fd = rz_sys_fopen(".tmp.c", "w");
-	if (fd) {
-		fputs("#include <rz_core.h>\n\nvoid entry(RzCore *core, int argc, const char **argv) {\n", fd);
-		fputs(code, fd);
-		fputs("\n}\n", fd);
-		fclose(fd);
-		lang_c_file(lang, ".tmp.c");
-		rz_file_rm(".tmp.c");
-	} else
-		eprintf("Cannot open .tmp.c\n");
+	char *source = lang_c_write_source("#include <rz_core.h>\n\nvoid entry(RzCore *core, int argc, const char **argv) {\n", code);
+	if (!source) {
+		return false;
+	}
+	// Files of the working directory can be included
+	build_and_call(lang, source, "-fPIC -shared -iquote .");
+	lang_c_remove(source);
 	return true;
 }
 
@@ -116,9 +70,9 @@ RzLangPlugin rz_lang_plugin_c = {
 	.desc = "C language extension",
 	.license = "LGPL",
 	.run = lang_c_run,
-	.init = (void *)lang_c_init,
-	.run_file = (void *)lang_c_file,
-	.set_argv = (void *)lang_c_set_argv,
+	.init = lang_c_init,
+	.run_file = lang_c_file,
+	.set_argv = lang_c_set_argv,
 };
 
 #ifndef RZ_PLUGIN_INCORE

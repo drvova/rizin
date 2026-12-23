@@ -322,7 +322,7 @@ static HashCfgConfig *hash_cfg_config_new(const RzHashPlugin *plugin) {
 	rz_warn_if_fail(mdc->digest_size > 0);
 
 	mdc->digest = RZ_NEWS0(ut8, mdc->digest_size);
-	if (!mdc->context) {
+	if (!mdc->digest) {
 		RZ_LOG_ERROR("msg digest: cannot allocate memory for digest.\n");
 		plugin->context_free(mdc->context);
 		free(mdc);
@@ -486,6 +486,7 @@ RZ_API bool rz_hash_cfg_hmac(RZ_NONNULL RzHashCfg *md, RZ_NONNULL const ut8 *key
 			return false;
 		}
 
+		free(mdc->hmac_key);
 		mdc->hmac_key = malloc(block_size);
 		if (!mdc->hmac_key) {
 			RZ_LOG_ERROR("msg digest: cannot allocate memory for hmac key.\n");

@@ -190,7 +190,11 @@ static bool set_b(RzDiff *diff, const void *b, ut32 b_size) {
 				RZ_LOG_ERROR("rz_diff_set_b: cannot allocate vector\n");
 				return false;
 			}
-			ht_pp_insert(diff->b_hits, elem, vec);
+			if (!ht_pp_insert(diff->b_hits, elem, vec)) {
+				RZ_LOG_ERROR("rz_diff_set_b: cannot insert vector into hits\n");
+				rz_vector_free(vec);
+				return false;
+			}
 		}
 
 		if (!rz_vector_push(vec, &i)) {
@@ -798,7 +802,6 @@ RZ_API RZ_OWN RzList /*<RzList<RzDiffOp *> *>*/ *rz_diff_opcodes_grouped_new(RZ_
 				goto rz_diff_opcodes_grouped_new_fail;
 			} else if (!rz_list_append(groups, group)) {
 				RZ_LOG_ERROR("rz_diff_opcodes_grouped_new: cannot append group into groups\n");
-				rz_list_free(group);
 				goto rz_diff_opcodes_grouped_new_fail;
 			}
 
@@ -813,13 +816,11 @@ RZ_API RZ_OWN RzList /*<RzList<RzDiffOp *> *>*/ *rz_diff_opcodes_grouped_new(RZ_
 
 		op = opcode_new(op->type, a_beg, op->a_end, b_beg, op->b_end);
 		if (!op) {
-			rz_list_free(group);
 			RZ_LOG_ERROR("rz_diff_opcodes_grouped_new: cannot allocate op for group\n");
 			goto rz_diff_opcodes_grouped_new_fail;
 		} else if (!rz_list_append(group, op)) {
 			RZ_LOG_ERROR("rz_diff_opcodes_grouped_new: cannot append op into group\n");
 			free(op);
-			rz_list_free(group);
 			goto rz_diff_opcodes_grouped_new_fail;
 		}
 	}
@@ -828,7 +829,6 @@ RZ_API RZ_OWN RzList /*<RzList<RzDiffOp *> *>*/ *rz_diff_opcodes_grouped_new(RZ_
 	if (!(rz_list_length(opcodes) == 1 && op->type == RZ_DIFF_OP_EQUAL)) {
 		if (!rz_list_append(groups, group)) {
 			RZ_LOG_ERROR("rz_diff_opcodes_grouped_new: cannot append group into groups\n");
-			rz_list_free(group);
 			goto rz_diff_opcodes_grouped_new_fail;
 		}
 	} else {
@@ -839,6 +839,7 @@ RZ_API RZ_OWN RzList /*<RzList<RzDiffOp *> *>*/ *rz_diff_opcodes_grouped_new(RZ_
 	return groups;
 
 rz_diff_opcodes_grouped_new_fail:
+	rz_list_free(group);
 	rz_list_free(groups);
 	rz_list_free(opcodes);
 	return NULL;

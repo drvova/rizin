@@ -29,6 +29,55 @@ static size_t socket_slurp(RzSocket *s, RzBuffer *buf) {
 	return i;
 }
 
+typedef struct {
+	char *host;
+	char *port;
+	char *path; ///< without the leading '/'
+} HttpUri;
+
+/**
+ * Splits \p uri, which is modified. The members of \p result point into it.
+ */
+static bool parse_uri(char *uri, bool ssl, HttpUri *result) {
+	char *host = strstr(uri, "://");
+	if (!host) {
+		return false;
+	}
+	host += 3;
+	char *path = strchr(host, '/');
+	if (path) {
+		*path++ = 0;
+	}
+	char *port = strchr(host, ':');
+	if (port) {
+		*port++ = 0;
+	}
+	result->host = host;
+	result->port = port ? port : (ssl ? "443" : "80");
+	result->path = path ? path : "";
+	return true;
+}
+
+/**
+ * Returns the value of the header \p name, which includes the colon, or NULL.
+ */
+static const char *find_header(const char *headers, const char *name) {
+	const size_t len = strlen(name);
+	const char *line = headers;
+	while ((line = strchr(line, '\n'))) {
+		line++;
+		if (!rz_str_ncasecmp(line, name, len)) {
+			return line + len;
+		}
+	}
+	return NULL;
+}
+
+static int parse_status_code(const char *headers) {
+	const char *status = strchr(headers, ' ');
+	return rz_str_startswith(headers, "HTTP/") && status ? atoi(status + 1) : 0;
+}
+
 static char *socket_http_get_recursive(const char *url, int *code, int *rlen, ut32 redirections);
 
 static char *socket_http_answer(RzSocket *s, int *code, int *rlen, ut32 redirections) {
@@ -68,40 +117,56 @@ static char *socket_http_answer(RzSocket *s, int *code, int *rlen, ut32 redirect
 
 	olen -= delta;
 	*dn = 0; // chop headers
+	if (code) {
+		*code = parse_status_code(buf);
+	}
 
 	/* Follow redirects */
-	p = rz_str_casestr(buf, "Location:");
+	p = find_header(buf, "Location:");
 	if (p) {
 		if (!redirections) {
 			eprintf("Too many redirects\n");
 			goto exit;
 		}
-		p += strlen("Location:");
 		const char *end_url = strchr(p, '\n');
-		if (end_url) {
-			size_t url_len = end_url - p;
-			char *url = rz_str_ndup(p, url_len);
-			rz_str_trim(url);
-			res = socket_http_get_recursive(url, code, rlen, --redirections);
-			free(url);
-			len = *rlen;
-		}
+		char *url = rz_str_ndup(p, end_url ? end_url - p : strlen(p));
+		rz_str_trim(url);
+		res = socket_http_get_recursive(url, code, &len, --redirections);
+		free(url);
 		goto exit;
 	}
 
 	size_t len_after_header = olen - (dn - buf);
 
 	/* Parse Len */
-	p = rz_str_casestr(buf, "Content-Length: ");
+	p = find_header(buf, "Content-Length:");
 	if (p) {
-		len = atoi(p + 16);
+		len = RZ_MAX(atoi(p), 0);
 	} else {
 		len = len_after_header;
+		if (olen + delta == SOCKET_HTTP_MAX_HEADER_LENGTH) {
+			// the body ends with the connection
+			int rest_len = 0;
+			ut8 *rest = rz_socket_slurp(s, &rest_len);
+			if (rest && rest_len <= ST32_MAX - 1 - len) {
+				res = malloc((size_t)len + rest_len + 1);
+			}
+			if (res) {
+				memcpy(res, dn + delta, len);
+				memcpy(res + len, rest, rest_len);
+				len += rest_len;
+				res[len] = 0;
+				free(rest);
+				goto exit;
+			}
+			free(rest);
+		}
 	}
 	if (len > 0) {
 		if (len > len_after_header) {
-			res = malloc(len + 2);
+			res = malloc((size_t)len + 2);
 			if (!res) {
+				len = 0;
 				goto exit;
 			}
 			olen -= dn - buf;
@@ -240,35 +305,16 @@ static char *socket_http_get_recursive(const char *url, int *code, int *rlen, ut
 		return NULL;
 	}
 #endif
-	char *response, *host, *path, *port = "80";
+	char *response;
 	char *uri = rz_str_dup(url);
 	if (!uri) {
 		return NULL;
 	}
-	host = strstr(uri, "://");
-	if (!host) {
+	HttpUri parts;
+	if (!parse_uri(uri, ssl, &parts)) {
 		free(uri);
 		eprintf("rz_socket_http_get: Invalid URI");
 		return NULL;
-	}
-	host += 3;
-	port = strchr(host, ':');
-	if (!port) {
-#if HAVE_LIB_SSL
-		port = ssl ? "443" : "80";
-#else
-		port = "80";
-#endif
-		path = host;
-	} else {
-		*port++ = 0;
-		path = port;
-	}
-	path = strchr(path, '/');
-	if (!path) {
-		path = "";
-	} else {
-		*path++ = 0;
 	}
 	s = rz_socket_new(ssl);
 	if (!s) {
@@ -276,17 +322,17 @@ static char *socket_http_get_recursive(const char *url, int *code, int *rlen, ut
 		free(uri);
 		return NULL;
 	}
-	if (rz_socket_connect_tcp(s, host, port, 0)) {
+	if (rz_socket_connect_tcp(s, parts.host, parts.port, 0)) {
 		rz_socket_printf(s,
 			"GET /%s HTTP/1.1\r\n"
 			"User-Agent: rizin " RZ_VERSION "\r\n"
 			"Accept: */*\r\n"
 			"Host: %s:%s\r\n"
 			"\r\n",
-			path, host, port);
+			parts.path, parts.host, parts.port);
 		response = socket_http_answer(s, code, rlen, redirections);
 	} else {
-		eprintf("Cannot connect to %s:%s\n", host, port);
+		eprintf("Cannot connect to %s:%s\n", parts.host, parts.port);
 		response = NULL;
 	}
 	free(uri);
@@ -300,6 +346,12 @@ RZ_API char *rz_socket_http_get(const char *url, int *code, int *rlen) {
 }
 
 RZ_API char *rz_socket_http_post(const char *url, const char *data, int *code, int *rlen) {
+	if (code) {
+		*code = 0;
+	}
+	if (rlen) {
+		*rlen = 0;
+	}
 	RzSocket *s;
 	bool ssl = rz_str_startswith(url, "https://");
 	char *uri = rz_str_dup(url);
@@ -307,24 +359,11 @@ RZ_API char *rz_socket_http_post(const char *url, const char *data, int *code, i
 		return NULL;
 	}
 
-	char *host = strstr(uri, "://");
-	if (!host) {
+	HttpUri parts;
+	if (!parse_uri(uri, ssl, &parts)) {
 		free(uri);
 		printf("Invalid URI");
 		return NULL;
-	}
-	host += 3;
-	char *port = strchr(host, ':');
-	if (!port) {
-		port = (ssl) ? "443" : "80";
-	} else {
-		*port++ = 0;
-	}
-	char *path = strchr(host, '/');
-	if (!path) {
-		path = "";
-	} else {
-		*path++ = 0;
 	}
 	s = rz_socket_new(ssl);
 	if (!s) {
@@ -332,9 +371,10 @@ RZ_API char *rz_socket_http_post(const char *url, const char *data, int *code, i
 		free(uri);
 		return NULL;
 	}
-	if (!rz_socket_connect_tcp(s, host, port, 0)) {
-		eprintf("Cannot connect to %s:%s\n", host, port);
+	if (!rz_socket_connect_tcp(s, parts.host, parts.port, 0)) {
+		eprintf("Cannot connect to %s:%s\n", parts.host, parts.port);
 		free(uri);
+		rz_socket_free(s);
 		return NULL;
 	}
 	/* Send */
@@ -346,8 +386,10 @@ RZ_API char *rz_socket_http_post(const char *url, const char *data, int *code, i
 		"Content-Length: %i\r\n"
 		"Content-Type: application/x-www-form-urlencoded\r\n"
 		"\r\n",
-		path, host, (int)strlen(data));
+		parts.path, parts.host, (int)strlen(data));
 	free(uri);
 	rz_socket_write(s, (void *)data, strlen(data));
-	return socket_http_answer(s, code, rlen, 0);
+	char *response = socket_http_answer(s, code, rlen, 0);
+	rz_socket_free(s);
+	return response;
 }

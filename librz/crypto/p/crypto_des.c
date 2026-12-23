@@ -116,7 +116,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, false);
 	struct des_state *st = (struct des_state *)cry->user;
 
-	if (len <= 0) {
+	if (!buf || len <= 0) {
 		return false;
 	}
 
@@ -160,7 +160,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_crypto_append(cry, obuf, size);
 	free(obuf);
 	free(ibuf);
-	return 0;
+	return true;
 }
 
 static bool final(RzCrypto *cry, const ut8 *buf, int len) {

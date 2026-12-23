@@ -16,6 +16,9 @@ RZ_API int rz_search_regexp_update(RzSearch *s, ut64 from, const ut8 *buf, int l
 	RzRegex *compiled = NULL;
 	const int old_nhits = s->nhits;
 	int ret = 0;
+	if (len < 0) {
+		return -1;
+	}
 	RzRegexCompContext *ccontext = rz_regex_compile_context_new();
 	rz_regex_set_nul_as_newline(ccontext);
 
@@ -37,6 +40,10 @@ RZ_API int rz_search_regexp_update(RzSearch *s, ut64 from, const ut8 *buf, int l
 		void **it;
 		rz_pvector_foreach (matches, it) {
 			RzRegexMatch *m = *it;
+			if (m->start == RZ_REGEX_UNSET) {
+				// Group which is not a part of the match
+				continue;
+			}
 			kw->keyword_length = m->len; // For a regex search, the keyword can be of variable length
 			int t = rz_search_legacy_hit_new(s, kw, from + m->start);
 			if (t == 0) {
@@ -51,6 +58,8 @@ RZ_API int rz_search_regexp_update(RzSearch *s, ut64 from, const ut8 *buf, int l
 			}
 		}
 		rz_pvector_free(matches);
+		rz_regex_free(compiled);
+		compiled = NULL;
 	}
 
 beach:

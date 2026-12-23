@@ -69,8 +69,8 @@ RZ_IPI bool rz_config_toggle_var_bool(RzConfigVar *var);
 RZ_IPI void rz_config_node_fini(RZ_NULLABLE RzConfigNode *node);
 RZ_IPI bool rz_config_node_is_readonly(const RzConfigNode *node);
 RZ_IPI bool rz_config_node_set_readonly(RzConfigNode *node, bool read_only);
-RZ_IPI bool rz_config_node_set_string(RzConfigNode *node, const char *value, void *user);
-RZ_IPI bool rz_config_node_set_integer(RzConfigNode *node, ut64 i, void *user);
-RZ_IPI bool rz_config_node_set_bool(RzConfigNode *node, bool value, void *user);
+RZ_IPI bool rz_config_node_set_string(RzConfig *cfg, RzConfigNode *node, const char *value);
+RZ_IPI bool rz_config_node_set_integer(RzConfig *cfg, RzConfigNode *node, ut64 i);
+RZ_IPI bool rz_config_node_set_bool(RzConfig *cfg, RzConfigNode *node, bool value);
 
 #endif /* CONFIG_INTERNAL_H */

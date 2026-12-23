@@ -35,7 +35,8 @@ typedef struct interp_driver_message_t {
 	enum {
 		DRIVER_MESSAGE_IO_READ, ///< The interpreter requests an IO read.
 		DRIVER_MESSAGE_LIFT_BLOCK, ///< The interpreter requests lifting a block.
-		DRIVER_MESSAGE_INTERP_RESULT ///< The interpreter delivers its results.
+		DRIVER_MESSAGE_INTERP_RESULT, ///< The interpreter delivers its results.
+		DRIVER_MESSAGE_EXIT ///< The last message of an interpreter thread.
 	} type;
 	InterpThread *sender;
 	union {
@@ -128,8 +129,16 @@ static void *interp_th(void *user) {
 					.entry = entry_point_val,
 					.res = res } }
 		};
-		rz_th_ring_buf_put(ctx->driver->main_ch, &msg);
+		if (rz_th_ring_buf_put(ctx->driver->main_ch, &msg) != RZ_THREAD_RING_BUF_OK) {
+			rz_absint_result_free(inst, res);
+			break;
+		}
 	}
+	InterpDriverMessage exit_msg = {
+		.type = DRIVER_MESSAGE_EXIT,
+		.sender = ctx
+	};
+	rz_th_ring_buf_put(ctx->driver->main_ch, &exit_msg);
 	return NULL;
 }
 
@@ -216,12 +225,40 @@ static void interp_thread_free(InterpThread *th) {
 	if (!th) {
 		return;
 	}
-	rz_th_ring_buf_close(th->ch);
 	rz_th_wait(th->th);
 	rz_th_free(th->th);
 	rz_th_ring_buf_free(th->ch);
 	rz_absint_instance_free(th->inst);
 	free(th);
+}
+
+/**
+ * \brief Make all threads exit and drop what they still send.
+ *
+ * InterpDriver.main_ch must stay open until the last thread has sent its
+ * DRIVER_MESSAGE_EXIT: a closed ring buffer can't be read anymore, and results
+ * that are still in it when the driver is interrupted would be leaked.
+ */
+static void interp_threads_stop(InterpDriver *driver, InterpThread **threads, size_t n_threads) {
+	rz_th_queue_close(driver->entry_points_ch);
+	size_t running = 0;
+	for (size_t i = 0; i < n_threads; i++) {
+		if (threads[i]) {
+			rz_th_ring_buf_close(threads[i]->ch);
+			running++;
+		}
+	}
+	while (running) {
+		InterpDriverMessage msg;
+		if (rz_th_ring_buf_take_blocking(driver->main_ch, &msg) != RZ_THREAD_RING_BUF_OK) {
+			break;
+		}
+		if (msg.type == DRIVER_MESSAGE_EXIT) {
+			running--;
+		} else if (msg.type == DRIVER_MESSAGE_INTERP_RESULT) {
+			rz_absint_result_free(msg.sender->inst, msg.payload.interp_result.res);
+		}
+	}
 }
 
 static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx, RzAbsIntIOReadRequest *io_req) {
@@ -333,6 +370,9 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 			break;
 		}
 		if (rz_interrupt_is_breaked(config->intr)) {
+			if (msg.type == DRIVER_MESSAGE_INTERP_RESULT) {
+				rz_absint_result_free(msg.sender->inst, msg.payload.interp_result.res);
+			}
 			breaked = true;
 			break;
 		}
@@ -389,9 +429,7 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 	rz_interrupt_break_pop(config->intr);
 
 err_threads:
-	// Close channels to make interp threads stop.
-	rz_th_queue_close(driver.entry_points_ch);
-	rz_th_ring_buf_close(driver.main_ch);
+	interp_threads_stop(&driver, threads, config->n_threads);
 	for (size_t i = 0; i < config->n_threads; i++) {
 		interp_thread_free(threads[i]);
 	}

@@ -1415,3 +1415,22 @@ jmp
 {"name":"mmap","swi":128,"num":90}
 EOF
 RUN
+
+NAME=/p in a session with a console
+FILE=malloc://0x20
+CMDS=<<EOF
+w 0123456789abcdefghijklmnopqrstuv
+e search.in=range
+e search.from=0
+e search.to=0x20
+/p 4
+/p 1
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+-- 0 20
+Searching patterns between 0x00000000 and 0x00000020
+
+ERROR: Pattern size must be greater than 1.
+EOF
+RUN

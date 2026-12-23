@@ -93,7 +93,12 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, 0);
 	struct aes_ctx *st = (struct aes_ctx *)cry->user;
 
-	if (len < 1) {
+	if (!buf || len < 1) {
+		return false;
+	}
+
+	if (!st->key_size) {
+		RZ_LOG_ERROR("[!] crypto: the key of aes-ecb is not set\n");
 		return false;
 	}
 

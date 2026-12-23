@@ -9,7 +9,12 @@
 #define RZ_HASH_XXHASH64_BLOCK_LENGTH 0
 
 static void *plugin_xxhash64_context_new() {
-	return XXH64_createState();
+	// xxhash does not initialize the memory of the state
+	XXH64_state_t *context = XXH64_createState();
+	if (context) {
+		XXH64_reset(context, 0);
+	}
+	return context;
 }
 
 static void plugin_xxhash64_context_free(void *context) {

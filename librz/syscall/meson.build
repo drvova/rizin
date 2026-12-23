@@ -2,9 +2,15 @@ rz_syscall_sources = [
   'syscall.c',
 ]
 
+if use_odin
+  subdir('odin')
+  rz_syscall_sources = [rz_syscall_odin]
+endif
+
 rz_syscall = library('rz_syscall', rz_syscall_sources,
   include_directories: [platform_inc],
   dependencies: [rz_util_dep],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

@@ -111,6 +111,9 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, false);
 	struct rc4_state *st = (struct rc4_state *)cry->user;
 
+	if (!buf && len > 0) {
+		return false;
+	}
 	ut8 *obuf = calloc(1, len);
 	if (!obuf) {
 		return false;
@@ -118,7 +121,7 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rc4_crypt(st, buf, obuf, len);
 	rz_crypto_append(cry, obuf, len);
 	free(obuf);
-	return false;
+	return true;
 }
 
 static bool final(RzCrypto *cry, const ut8 *buf, int len) {

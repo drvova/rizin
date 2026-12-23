@@ -187,7 +187,7 @@ static bool sm4_update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry, 0);
 	sm4_state_t *state = (sm4_state_t *)cry->user;
 	int old_len = len;
-	if (len < 1) {
+	if (!buf || len < 1 || len > INT_MAX - 16) {
 		return false;
 	}
 

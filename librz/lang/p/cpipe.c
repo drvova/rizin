@@ -11,90 +11,47 @@
 #include "pipe_helper.h"
 
 #if __UNIX__
-static int lang_cpipe_file(RzLang *lang, const char *file) {
-	char *a, *cc, *p, name[512];
-	const char *libpath, *libname;
-
-	if (strlen(file) > (sizeof(name) - 10)) {
-		return false;
+static void build_and_run(RzLang *lang, const char *file, const char *options) {
+	char *program = lang_c_build(lang, file, options, "rz_socket");
+	if (!program) {
+		return;
 	}
-	if (!strstr(file, ".c")) {
-		sprintf(name, "%s.c", file);
-	} else {
-		strcpy(name, file);
-	}
-	if (!rz_file_exists(name)) {
-		eprintf("file not found (%s)\n", name);
-		return false;
-	}
-
-	a = (char *)rz_str_lchr(name, '/');
-	if (a) {
-		*a = 0;
-		libpath = name;
-		libname = a + 1;
-	} else {
-		libpath = ".";
-		libname = name;
-	}
-	p = strstr(name, ".c");
-	if (p) {
-		*p = 0;
-	}
-	cc = rz_sys_getenv("CC");
-	if (RZ_STR_ISEMPTY(cc)) {
-		free(cc);
-		cc = rz_str_dup("gcc");
-	}
+	char *previous_path = rz_sys_getenv("LD_LIBRARY_PATH");
 	char *libdir = rz_path_libdir(lang->sys_path);
-	char *pkgconf_path = rz_file_path_join(libdir, "pkgconfig");
-	char *file_esc = rz_str_escape_sh(file);
-	char *libpath_esc = rz_str_escape_sh(libpath);
-	char *libname_esc = rz_str_escape_sh(libname);
-	char *buf = rz_str_newf("%s \"%s\" -o \"%s/bin%s\""
-				" $(PKG_CONFIG_PATH=%s pkg-config --cflags --libs rz_socket)",
-		cc, file_esc, libpath_esc, libname_esc, pkgconf_path);
-	free(libname_esc);
-	free(libpath_esc);
-	free(file_esc);
-	free(pkgconf_path);
-	free(cc);
-	if (rz_sys_system(buf) == 0) {
-		char *o_ld_path = rz_sys_getenv("LD_LIBRARY_PATH");
-		rz_sys_setenv("LD_LIBRARY_PATH", libdir);
-		char *binfile = rz_str_newf("%s/bin%s", libpath, libname);
-		lang_pipe_run(lang, binfile, -1);
-		rz_file_rm(binfile);
-		rz_sys_setenv("LD_LIBRARY_PATH", o_ld_path);
-		free(o_ld_path);
-		free(binfile);
-	}
+	rz_sys_setenv("LD_LIBRARY_PATH", libdir);
 	free(libdir);
-	free(buf);
+	char *program_esc = rz_str_escape_sh(program);
+	char *command = rz_str_newf("\"%s\"", program_esc);
+	lang_pipe_run(lang, command, -1);
+	free(command);
+	free(program_esc);
+	rz_sys_setenv("LD_LIBRARY_PATH", previous_path);
+	free(previous_path);
+	lang_c_remove(program);
+}
+
+static int lang_cpipe_file(RzLang *lang, const char *file) {
+	build_and_run(lang, file, "");
 	return 0;
 }
 
-static int lang_cpipe_init(void *user) {
+static int lang_cpipe_init(RzLang *lang) {
 	// TODO: check if C compiler is found in path
 	return true;
 }
 
 static int lang_cpipe_run(RzLang *lang, const char *code, int len) {
-	FILE *fd = rz_sys_fopen(".tmp.c", "w");
-	if (!fd) {
-		eprintf("Cannot open .tmp.c\n");
+	char *source = lang_c_write_source("#include <rz_socket.h>\n\n"
+					   "#define RZP(x,y...) rzpipe_cmdf(rzp,x,##y)\n"
+					   "int main() {\n"
+					   "  RzPipe *rzp = rzpipe_open(NULL);",
+		code);
+	if (!source) {
 		return false;
 	}
-	fputs("#include <rz_socket.h>\n\n"
-	      "#define RZP(x,y...) rzpipe_cmdf(rzp,x,##y)\n"
-	      "int main() {\n"
-	      "  RzPipe *rzp = rzpipe_open(NULL);",
-		fd);
-	fputs(code, fd);
-	fputs("\n}\n", fd);
-	fclose(fd);
-	lang_cpipe_file(lang, ".tmp.c");
-	rz_file_rm(".tmp.c");
+	// Files of the working directory can be included
+	build_and_run(lang, source, "-iquote .");
+	lang_c_remove(source);
 	return true;
 }
 
@@ -104,9 +61,9 @@ RzLangPlugin rz_lang_plugin_cpipe = {
 	.desc = "rzpipe scripting in C",
 	.license = "LGPL",
 	.run = lang_cpipe_run,
-	.init = (void *)lang_cpipe_init,
+	.init = lang_cpipe_init,
 	.fini = NULL,
-	.run_file = (void *)lang_cpipe_file,
+	.run_file = lang_cpipe_file,
 };
 
 #ifndef RZ_PLUGIN_INCORE

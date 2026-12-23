@@ -177,8 +177,8 @@ RZ_IPI bool rz_fastcdc_init(RZ_NONNULL FastCDC *state, RZ_NONNULL const FastCDCO
 	state->fp_min_size = opts->min_size;
 	state->fp_max_size = opts->max_size;
 	state->fp_norm_size = opts->average_size;
-	state->mask_s = (1 << small_bits) - 1;
-	state->mask_l = (1 << large_bits) - 1;
+	state->mask_s = (1ull << small_bits) - 1;
+	state->mask_l = (1ull << large_bits) - 1;
 
 	return true;
 }

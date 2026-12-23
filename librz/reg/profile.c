@@ -211,7 +211,7 @@ static bool parse_def(RZ_OUT RzList /*<RzRegProfileDef *>*/ *def_list, RZ_BORROW
 	}
 
 	def->size = parse_size(rz_list_get_n(tokens, 2));
-	if (def->size == UT32_MAX || def->size == 0) {
+	if (def->size > INT32_MAX || def->size == 0) {
 		RZ_LOG_WARN("Invalid register size.\n");
 		goto reg_parse_error;
 	}
@@ -223,6 +223,11 @@ static bool parse_def(RZ_OUT RzList /*<RzRegProfileDef *>*/ *def_list, RZ_BORROW
 	}
 
 	if (!parse_offset(rz_list_get_n(tokens, 3), def)) {
+		RZ_LOG_WARN("Invalid register offset.\n");
+		goto reg_parse_error;
+	}
+	// A negative offset means that the register is not in the arena. The end of the others must fit into the int of RzRegItem.
+	if (def->offset <= INT32_MAX && def->offset > INT32_MAX - def->size) {
 		RZ_LOG_WARN("Invalid register offset.\n");
 		goto reg_parse_error;
 	}
@@ -507,7 +512,10 @@ RZ_API bool rz_reg_set_profile_string(RZ_NONNULL RzReg *reg, RZ_NONNULL const ch
 	rz_strbuf_fini(&comments);
 	if (!parsed) {
 		RZ_LOG_WARN("Could not parse register profile string.\n");
-		rz_reg_free_internal(reg, false);
+		// Leave the same state as an empty profile, so that another one can be loaded.
+		rz_reg_free_internal(reg, true);
+		rz_reg_fit_arena(reg);
+		rz_reg_arena_push(reg);
 		return false;
 	}
 
@@ -548,7 +556,7 @@ RZ_API bool rz_reg_set_profile(RzReg *reg, const char *profile) {
 	if (!str) {
 		base = rz_sys_getenv(RZ_LIB_ENV);
 		if (base) {
-			file = rz_str_append(base, profile);
+			file = rz_str_appendf(base, RZ_SYS_DIR "%s", profile);
 			str = rz_file_slurp(file, NULL);
 			free(file);
 		}
@@ -624,8 +632,8 @@ static char *gdb_to_rz_profile(const char *gdb) {
 			ptr = ptr1 + 1;
 			continue;
 		}
-		// If size is 0, skip
-		if (size == 0) {
+		// If size is 0 or does not fit into a profile, skip
+		if (size < 1 || size > INT32_MAX / 8) {
 			if (!ptr1) {
 				break;
 			}

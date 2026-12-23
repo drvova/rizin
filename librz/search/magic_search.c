@@ -30,6 +30,12 @@ static bool magic_is_empty(void *user) {
 
 static bool magic_find(RzSearchFindOpt *fopt, void *user, ut64 address, const RzBuffer *buffer,
 	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
+	if (!fopt) {
+		RZ_LOG_ERROR("magic_find requires valid find options.\n");
+		return false;
+	}
+
+	*n_hits = 0;
 	const char *magic_dir = user;
 	RzMagic *magic = setup_magic_instance(magic_dir);
 	if (!magic) {
@@ -38,11 +44,12 @@ static bool magic_find(RzSearchFindOpt *fopt, void *user, ut64 address, const Rz
 
 	ut64 size;
 	const ut8 *raw_buf = rz_buf_get_whole_hot_paths((RzBuffer *)buffer, &size);
-	// There are no single-byte signatures.
-	for (size_t i = 0; i < size; i += 2) {
-		RAW_BUF_ITER_ALIGN(fopt, address, i);
-		size_t leftovers = size - i;
-		char *match = rz_magic_buffer(magic, raw_buf + i, leftovers);
+	for (size_t offset = 0; offset < size;) {
+		RAW_BUF_ITER_ALIGN(fopt, address, offset);
+		size_t i = offset;
+		// There are no single-byte signatures.
+		offset += 2;
+		char *match = rz_magic_buffer(magic, raw_buf + i, size - i);
 		if (!match) {
 			continue;
 		}
@@ -51,6 +58,7 @@ static bool magic_find(RzSearchFindOpt *fopt, void *user, ut64 address, const Rz
 		free(match);
 		if (!detail) {
 			RZ_LOG_ERROR("search: failed to allocate magic hit detail.\n");
+			rz_magic_free(magic);
 			return false;
 		}
 		RzSearchHit *hit = rz_search_hit_new("magic", address + i, 0, detail);
@@ -59,6 +67,7 @@ static bool magic_find(RzSearchFindOpt *fopt, void *user, ut64 address, const Rz
 			rz_magic_free(magic);
 			return false;
 		}
+		(*n_hits)++;
 	}
 	rz_magic_free(magic);
 	return true;

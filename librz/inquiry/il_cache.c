@@ -79,6 +79,7 @@ static RZ_OWN RzILCacheBlock *lift_il_block(const RzILCache *cache, ut64 addr) {
 		return NULL;
 	}
 	RzILCacheBlock *il_block = NULL;
+	RzILOpEffect *delay_slot_effect = NULL;
 	RzAnalysisOp op = { 0 };
 	rz_analysis_op_init(&op);
 	// Estimate a reasonable number of bytes to read.
@@ -105,7 +106,6 @@ static RZ_OWN RzILCacheBlock *lift_il_block(const RzILCache *cache, ut64 addr) {
 	bool reorder_delay = !RZ_STR_EQ(rz_analysis_plugin_current(cache->analysis)->arch, "sparc");
 
 	RzILCacheInsnPkt *pkt = NULL;
-	RzILOpEffect *delay_slot_effect = NULL;
 	bool have_cf = false;
 	ut32 delay = 0;
 	while (!have_cf || delay) {
@@ -113,7 +113,7 @@ static RZ_OWN RzILCacheBlock *lift_il_block(const RzILCache *cache, ut64 addr) {
 		// It fails if it reads beyond a mapped memory region.
 		// Although this is expected here. rz_io_nread_at() on the other hand just
 		// reads less bytes.
-		if (rz_io_nread_at(cache->io, addr, buf, max_read_size) == 0) {
+		if (rz_io_nread_at(cache->io, addr, buf, max_read_size) <= 0) {
 			goto fail;
 		}
 		if (rz_analysis_op(cache->analysis, &op, addr, buf, max_read_size,
@@ -177,6 +177,7 @@ static RZ_OWN RzILCacheBlock *lift_il_block(const RzILCache *cache, ut64 addr) {
 
 fail:
 	free(buf);
+	rz_il_op_effect_free(delay_slot_effect);
 	rz_analysis_op_fini(&op);
 	rz_il_cache_block_free(il_block);
 	return NULL;

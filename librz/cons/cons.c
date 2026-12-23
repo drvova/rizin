@@ -36,6 +36,13 @@ typedef struct {
 
 static void cons_grep_reset(RzConsGrep *grep);
 
+// The last created console, whose interrupt rz_print_is_interrupted() checks
+static RzCons *interruptible_cons = NULL;
+
+static bool is_interrupted(void) {
+	return interruptible_cons && rz_interrupt_is_breaked(interruptible_cons->intr);
+}
+
 static void ctx_rowcol_calc_reset(RzCons *cons) {
 	cons->context->row = 0;
 	cons->context->col = 0;
@@ -614,7 +621,8 @@ RZ_API RZ_OWN RzCons *rz_cons_new() {
 	rz_cons_reset(cons);
 	rz_cons_rgb_init();
 
-	rz_print_set_is_interrupted_cb(rz_interrupt_is_breaked);
+	interruptible_cons = cons;
+	rz_print_set_is_interrupted_cb(is_interrupted);
 
 	return cons;
 }
@@ -622,6 +630,9 @@ RZ_API RZ_OWN RzCons *rz_cons_new() {
 RZ_API RzCons *rz_cons_free(RZ_NONNULL RzCons *cons) {
 	if (!cons) {
 		return NULL;
+	}
+	if (interruptible_cons == cons) {
+		interruptible_cons = NULL;
 	}
 #if __WINDOWS__
 	restore_console_state(cons);

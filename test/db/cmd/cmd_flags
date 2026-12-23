@@ -424,6 +424,44 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=remove a flag alias
+FILE==
+CMDS=<<EOF
+s 0x100
+f foo
+fa foo 0x200
+fl
+f- foo
+fl
+s 0x500
+f bar
+fl
+EOF
+EXPECT=<<EOF
+0x200 1 foo
+0x00000500 1 bar
+EOF
+RUN
+
+NAME=fR to an overlapping range
+FILE==
+CMDS=<<EOF
+s 0x10
+f a
+s 0x20
+f b
+s 0x30
+f c
+fR 0x10 0x18
+fl
+EOF
+EXPECT=<<EOF
+0x00000028 1 a
+0x00000038 1 b
+0x00000048 1 c
+EOF
+RUN
+
 NAME=rename flags from bin
 FILE=bins/elf/analysis/main
 CMDS=<<EOF

@@ -77,21 +77,27 @@ static void align_offsets(RzUtilStrScanOptions options, RzStrEnc encoding, RzDet
 	*str_mem_len = end - *str_mem_offset;
 }
 
-static bool native_string_find(RzSearchFindOpt *fopt, RzDetectedString *find, ut64 offset, const RzBuffer *buffer,
-	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
-
-	ut64 size;
-	const ut8 *raw_buf = rz_buf_get_whole_hot_paths((RzBuffer *)buffer, &size);
+/**
+ * \brief Matches the string in a buffer with the encoding and the byte order of the regex.
+ *
+ * \param find The string to search.
+ * \param alignment The alignment of the hits, relative to the searched chunk.
+ * \param chunk_address The address of the searched chunk.
+ * \param shift The offset of \p buf in the searched chunk.
+ */
+static bool native_string_find(RzDetectedString *find, size_t alignment, bool match_overlap, ut64 chunk_address, size_t shift,
+	const ut8 *buf, size_t size, RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	RzPVector *matches = NULL;
 
-	if (fopt->match_overlap) {
-		matches = rz_regex_match_all_overlap_multi(find->regex, raw_buf, size, 0, RZ_REGEX_DEFAULT);
+	if (match_overlap) {
+		matches = rz_regex_match_all_overlap_multi(find->regex, buf, size, 0, RZ_REGEX_DEFAULT);
 	} else {
-		matches = rz_regex_match_all_multi(find->regex, raw_buf, size, 0, RZ_REGEX_DEFAULT);
+		matches = rz_regex_match_all_multi(find->regex, buf, size, 0, RZ_REGEX_DEFAULT);
 	}
 	if (!matches) {
 		return false;
 	}
+	size_t code_point_width = rz_string_enc_code_point_width(find->encoding);
 	void **it;
 	rz_pvector_foreach (matches, it) {
 		RzPVector *match = *it;
@@ -101,16 +107,16 @@ static bool native_string_find(RzSearchFindOpt *fopt, RzDetectedString *find, ut
 			rz_pvector_free(matches);
 			return false;
 		}
-		ut64 str_mem_len = group0->len * rz_string_enc_code_point_width(find->encoding);
-		ut64 str_mem_offset = group0->start * rz_string_enc_code_point_width(find->encoding);
-		if (find->alignment > 1 && rz_mem_align_padding(str_mem_offset, find->alignment) != 0) {
+		ut64 str_mem_len = group0->len * code_point_width;
+		ut64 str_mem_offset = shift + group0->start * code_point_width;
+		if (alignment > 1 && rz_mem_align_padding(str_mem_offset, alignment) != 0) {
 			// Match has not the correct alignment in memory.
 			continue;
 		}
 		char hit_type[64] = { 0 };
 		rz_strf(hit_type, "string.%s", rz_str_enc_as_string(find->encoding));
 		RzSearchHitDetail *char_len = rz_search_hit_detail_unsigned_new(group0->len);
-		RzSearchHit *hit = rz_search_hit_new(hit_type, str_mem_offset + offset, str_mem_len, char_len);
+		RzSearchHit *hit = rz_search_hit_new(hit_type, str_mem_offset + chunk_address, str_mem_len, char_len);
 		if (!hit || !rz_th_queue_push(hits, hit, true)) {
 			rz_search_hit_free(hit);
 			rz_pvector_free(matches);
@@ -122,88 +128,47 @@ static bool native_string_find(RzSearchFindOpt *fopt, RzDetectedString *find, ut
 	return true;
 }
 
-static inline int next_i(int i, RzStrEnc enc, size_t alignment) {
-	if (i < 0 || alignment >= 4) {
-		return -1;
-	}
-	switch (enc) {
-	default:
-		return -1;
-	case RZ_STRING_ENC_UTF16BE:
-	case RZ_STRING_ENC_UTF16LE:
-		return i >= 1 || alignment != 1 ? -1 : i + 1;
-	case RZ_STRING_ENC_UTF32BE:
-	case RZ_STRING_ENC_UTF32LE:
-		return i >= 3 || !RZ_BETWEEN(1, alignment, 2) ? -1 : i + 1;
-	}
-}
-
-static bool adjusted_buffer_string_find(RzSearchFindOpt *fopt, RzDetectedString *find, ut64 offset, const RzBuffer *buffer,
+/**
+ * \brief PCRE2 can match UTF-8/16/32. But only if the buffer is aligned properly
+ * to the code point width and is of host endianness.
+ * This function handles the cases where one or both are not true.
+ */
+static bool adjusted_buffer_string_find(RzSearchFindOpt *fopt, RzDetectedString *find, size_t alignment, ut64 address, const ut8 *raw_buf, size_t size,
 	RZ_OUT RzThreadQueue /*<RzSearchHit *>*/ *hits, RZ_OUT size_t *n_hits) {
 	if (fopt->alignment < 4 && !RZ_BETWEEN(1, fopt->alignment, 2)) {
 		rz_warn_if_reached();
 		return false;
 	}
-	ut64 ab_size;
-	const ut8 *raw_buf = rz_buf_get_whole_hot_paths((RzBuffer *)buffer, &ab_size);
-	if (!raw_buf || !ab_size || ab_size != rz_buf_size((RzBuffer *)buffer)) {
+	if (!raw_buf || !size) {
 		rz_warn_if_reached();
-		return NULL;
+		return false;
 	}
 
-	// PCRE2 can match UTF-8/16/32. But only if the buffer is aligned properly
-	// to the code point width and is of host endianness.
-	// This branch handles the cases where one or both are not true.
-	size_t i = 0;
-	do {
+	size_t code_point_width = rz_string_enc_code_point_width(find->encoding);
+	bool swap = !rz_string_enc_is_utf_native_endian(find->encoding);
+	// The strings can start at any aligned offset, so all distinct sequences of code points are searched.
+	for (size_t shift = 0; shift < code_point_width && shift < size; shift += alignment) {
+		size_t shifted_size = size - shift;
 		ut8 *adjusted_buf = NULL;
-		// Check if the alignment missmatches. If so, adjust it.
-		if (!rz_string_code_points_align(find->encoding, find->alignment)) {
-			adjusted_buf = rz_mem_copy_offset(raw_buf, ab_size, i);
+		if (shift || swap) {
+			adjusted_buf = rz_mem_copy_offset(raw_buf, size, shift);
 			if (!adjusted_buf) {
 				rz_warn_if_reached();
-				return NULL;
-			}
-		}
-
-		// Now swap the endianness if required.
-		if (!rz_string_enc_is_utf_native_endian(find->encoding)) {
-			switch (find->encoding) {
-			default:
-				rz_warn_if_reached();
-				free(adjusted_buf);
-				return NULL;
-			case RZ_STRING_ENC_UTF32BE:
-			case RZ_STRING_ENC_UTF32LE:
-				adjusted_buf = adjusted_buf ? rz_mem_swap_bytes_4_inplace(adjusted_buf, ab_size) : rz_mem_swap_bytes_4(raw_buf, ab_size);
-				break;
-			case RZ_STRING_ENC_UTF16BE:
-			case RZ_STRING_ENC_UTF16LE:
-				adjusted_buf = adjusted_buf ? rz_mem_swap_bytes_2_inplace(adjusted_buf, ab_size) : rz_mem_swap_bytes_2(raw_buf, ab_size);
-				break;
-			}
-		}
-
-		if (!adjusted_buf) {
-			// Alignment is fine in this iteration and there is no endianness switch.
-			// So use the default buffer.
-			if (!native_string_find(fopt, find, offset, buffer, hits, n_hits)) {
 				return false;
 			}
-		} else {
-			RzBuffer *ab = rz_buf_new_from_bytes(adjusted_buf, ab_size);
-			if (!native_string_find(fopt, find, offset + i, ab, hits, n_hits)) {
-				rz_buf_free(ab);
-				return false;
-			}
-			rz_buf_free(ab);
 		}
-
-		i = next_i(i, find->encoding, find->alignment);
-		if (i == -1) {
-			break;
+		if (swap && code_point_width == RZ_UTF32_CODE_POINT_WIDTH) {
+			rz_mem_swap_bytes_4_inplace(adjusted_buf, shifted_size);
+		} else if (swap) {
+			rz_mem_swap_bytes_2_inplace(adjusted_buf, shifted_size);
 		}
-	} while (true);
+		bool ok = native_string_find(find, alignment, fopt->match_overlap, address, shift,
+			adjusted_buf ? adjusted_buf : raw_buf, shifted_size, hits, n_hits);
+		free(adjusted_buf);
+		if (!ok) {
+			return false;
+		}
+	}
 	return true;
 }
 
@@ -229,14 +194,21 @@ static bool string_find(RzSearchFindOpt *fopt, void *user, ut64 offset, const Rz
 	size_t *thread_id = data;
 	RzPVector *strings = rz_pvector_at(ss->strings, *thread_id);
 
+	ut64 size = 0;
+	// Remove const classifier. Because the buffer API is not constified, unfortunately.
+	const ut8 *raw_buf = rz_buf_get_whole_hot_paths((RzBuffer *)buffer, &size);
+
+	*n_hits = 0;
 	void **it_m = NULL;
 	rz_pvector_foreach (strings, it_m) {
 		RzDetectedString *find = *it_m;
+		// Both are powers of two, so the larger one satisfies both.
+		size_t alignment = RZ_MAX(fopt->alignment, find->alignment);
 		if (do_search_by_direct_matching(find->encoding, fopt->alignment)) {
 			// The expected encoding is UTF with native endian.
 			// Also, the alignment matches the code point width (offset is always aligned to 64bytes).
 			// For those we can do simple regex matching, skipping the whole decoding stuff.
-			if (!native_string_find(fopt, find, offset, buffer, hits, n_hits)) {
+			if (!native_string_find(find, alignment, fopt->match_overlap, offset, 0, raw_buf, size, hits, n_hits)) {
 				goto release_thread_id_ret_false;
 			}
 			continue;
@@ -244,7 +216,7 @@ static bool string_find(RzSearchFindOpt *fopt, void *user, ut64 offset, const Rz
 			// This string search is used for UTF encodings which:
 			// - Have the opposite endianness of the host system.
 			// - AND/OR have a code point width not congruent to fopt->alignment.
-			if (!adjusted_buffer_string_find(fopt, find, offset, buffer, hits, n_hits)) {
+			if (!adjusted_buffer_string_find(fopt, find, alignment, offset, raw_buf, size, hits, n_hits)) {
 				goto release_thread_id_ret_false;
 			}
 			continue;
@@ -278,7 +250,6 @@ static bool string_find(RzSearchFindOpt *fopt, void *user, ut64 offset, const Rz
 			goto release_thread_id_ret_false;
 		}
 
-		*n_hits = 0;
 		rz_list_foreach (found, it_s, detected) {
 			RzPVector *matches = NULL;
 			if (fopt->match_overlap) {
@@ -299,11 +270,7 @@ static bool string_find(RzSearchFindOpt *fopt, void *user, ut64 offset, const Rz
 				ut64 str_mem_len;
 				ut64 str_mem_offset;
 				align_offsets(options, detected->encoding, detected, group0, &str_mem_offset, &str_mem_len);
-				if (fopt->alignment > 1 && rz_mem_align_padding(str_mem_offset, fopt->alignment) != 0) {
-					// Match has not the correct alignment in memory.
-					continue;
-				}
-				if (find->alignment > 1 && rz_mem_align_padding(str_mem_offset, find->alignment) != 0) {
+				if (alignment > 1 && rz_mem_align_padding(str_mem_offset, alignment) != 0) {
 					// Match has not the correct alignment in memory.
 					continue;
 				}
@@ -474,16 +441,15 @@ RZ_API bool rz_search_collection_string_add(
 	size_t match_alignment,
 	RzStrEnc encoding) {
 	rz_return_val_if_fail(col && regex_pattern, false);
+	if (!rz_search_collection_has_find_callback(col, string_find)) {
+		RZ_LOG_ERROR("search: cannot add string to non-string collection\n");
+		return false;
+	}
 	StringSearch *ss = (StringSearch *)col->user;
 	if ((rz_search_str_enc_needs_scanning(encoding) &&
 		    ss->options.max_str_length == 0)) {
 		RZ_LOG_ERROR("Cannot add pattern to collection: RzUtilStrScanOptions::max_str_length == 0."
 			     "This is not allowed if the searched encoding requires string scanning.\n");
-		return false;
-	}
-
-	if (!rz_search_collection_has_find_callback(col, string_find)) {
-		RZ_LOG_ERROR("search: cannot add string to non-string collection\n");
 		return false;
 	} else if (RZ_STR_ISEMPTY(regex_pattern)) {
 		RZ_LOG_ERROR("search: cannot add an empty string to a string collection\n");
@@ -509,7 +475,7 @@ RZ_API bool rz_search_collection_string_add(
 /**
  * \brief Checks the elements of a string search and warns the user about possible optimizations.
  *
- * \param col The string search collection.
+ * \param col The string search collection. Nothing is checked for other collections.
  * \param boundaries The search boundaries.
  * \param search_options The search options.
  * \param scan_opts The string scan options.
@@ -523,7 +489,8 @@ RZ_API bool rz_search_collection_strings_check_config_improvements(
 	RZ_NULLABLE const RzSearchOpt *search_options,
 	RZ_NULLABLE const RzUtilStrScanOptions *scan_opt,
 	bool log_suggestions) {
-	if (!search_options || !search_options->find_opts || !col) {
+	if (!search_options || !search_options->find_opts || !col ||
+		col->find != string_find) {
 		return true;
 	}
 	StringSearch *ss = col->user;

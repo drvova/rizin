@@ -403,30 +403,16 @@ static int archinfo(RzAnalysis *analysis, RzAnalysisInfoType query) {
 	}
 }
 
-static ut8 *analysis_mask_avr(RzAnalysis *analysis, int size, const ut8 *data, ut64 at) {
-	ut8 *ret = NULL;
-	AVROp aop = { 0 };
-	RzStrBuf sb = { 0 };
-	rz_strbuf_init(&sb);
-	int opsize = avr_disassembler(data, size, at, rz_analysis_get_cpu(analysis), analysis->big_endian, &aop, &sb);
-	rz_strbuf_fini(&sb);
-
-	if (opsize < 2 || !(ret = malloc(opsize))) {
-		free(ret);
-		return NULL;
-	}
-
-	memset(ret, 0xff, opsize);
-
-	if (aop.size == 4) {
+static void mask_avr_op(ut8 *mask, const AVROp *aop, bool big_endian) {
+	if (aop->size == 4) {
 		// all the ops that consumes 4 bytes uses
 		// the last 2 bytes as addresses, therefore
 		// we need to mask them (i.e. set to zero)
-		ret[2] = 0;
-		ret[3] = 0;
+		mask[2] = 0;
+		mask[3] = 0;
 	}
 
-	switch (aop.mnemonic) {
+	switch (aop->mnemonic) {
 	case AVR_OP_BRCC:
 		/* fall through */
 	case AVR_OP_BRCS:
@@ -485,13 +471,39 @@ static ut8 *analysis_mask_avr(RzAnalysis *analysis, int size, const ut8 *data, u
 		/* fall through */
 	case AVR_OP_STS:
 		// jump & load instructions needs to be masked
-		rz_write_ble16(ret, aop.mask, analysis->big_endian);
+		rz_write_ble16(mask, aop->mask, big_endian);
 		break;
 	default:
 		// assume all the other instructions as un-maskable
 		break;
 	}
+}
 
+static ut8 *analysis_mask_avr(RzAnalysis *analysis, int size, const ut8 *data, ut64 at) {
+	ut8 *ret = malloc(size);
+	if (!ret) {
+		return NULL;
+	}
+	memset(ret, 0xff, size);
+
+	int idx = 0;
+	while (idx < size) {
+		AVROp aop = { 0 };
+		RzStrBuf sb;
+		rz_strbuf_init(&sb);
+		int opsize = avr_disassembler(data + idx, size - idx, at + idx, rz_analysis_get_cpu(analysis), analysis->big_endian, &aop, &sb);
+		rz_strbuf_fini(&sb);
+		if (opsize < 2) {
+			break;
+		}
+		mask_avr_op(ret + idx, &aop, analysis->big_endian);
+		idx += opsize;
+	}
+	if (!idx) {
+		// not even one instruction
+		free(ret);
+		return NULL;
+	}
 	return ret;
 }
 

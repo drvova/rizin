@@ -227,11 +227,46 @@ TEST_CALL(test_flag_1_save, test_save(ref_1_flag(), ref_1_db()));
 TEST_CALL(test_flag_0_load, test_load(ref_0_db(), ref_0_flag()));
 TEST_CALL(test_flag_1_load, test_load(ref_1_db(), ref_1_flag()));
 
+bool test_flag_large_size(void) {
+	RzFlag *flag = rz_flag_new();
+	rz_flag_set(flag, "large", 0x100, 0)->size = 0x100000002;
+	Sdb *db = sdb_new0();
+	rz_serialize_flag_save(db, flag);
+	mu_assert_true(rz_serialize_flag_load(db, flag, NULL), "load");
+	RzFlagItem *item = rz_flag_get(flag, "large");
+	mu_assert_notnull(item, "loaded flag");
+	mu_assert_eq(item->size, 0x100000002, "size");
+	sdb_free(db);
+	rz_flag_free(flag);
+	mu_end;
+}
+
+bool test_flag_load_invalid(void) {
+	const char *valid = "{\"offset\":1,\"size\":1}";
+	const char *invalid[] = { valid, "[1]", "3", "{", "{}", "{\"offset\":1}", "{\"offset\":\"1\",\"size\":1}" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(invalid); i++) {
+		RzFlag *flag = rz_flag_new();
+		Sdb *db = ref_1_db();
+		// The valid description belongs to a flag without a name.
+		sdb_set(sdb_ns(db, "flags", false), invalid[i] == valid ? "" : "foo", invalid[i]);
+		RzSerializeResultInfo *res = rz_serialize_result_info_new();
+		mu_assert_false(rz_serialize_flag_load(db, flag, res), "load invalid flag");
+		mu_assert_eq(rz_list_length(res), 1, "messages");
+		mu_assert_streq(rz_list_first_val(res), "failed to parse a flag json", "message");
+		rz_serialize_result_info_free(res);
+		sdb_free(db);
+		rz_flag_free(flag);
+	}
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_flag_0_save);
 	mu_run_test(test_flag_1_save);
 	mu_run_test(test_flag_0_load);
 	mu_run_test(test_flag_1_load);
+	mu_run_test(test_flag_large_size);
+	mu_run_test(test_flag_load_invalid);
 	return tests_passed != tests_run;
 }
 

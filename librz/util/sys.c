@@ -1113,16 +1113,14 @@ RZ_API int rz_sys_run_rop(const ut8 *buf, int len) {
 #if USE_FORK
 	int st;
 #endif
+	if (!buf || len < 1) {
+		RZ_LOG_ERROR("rz_sys_run_rop: Cannot execute empty rop chain\n");
+		return false;
+	}
 	// TODO: define RZ_SYS_ALIGN_FORWARD in rz_util.h
 	ut8 *bufptr = malloc(len);
 	if (!bufptr) {
 		RZ_LOG_ERROR("rz_sys_run_rop: Cannot allocate buffer\n");
-		return false;
-	}
-
-	if (!buf) {
-		RZ_LOG_ERROR("rz_sys_run_rop: Cannot execute empty rop chain\n");
-		free(bufptr);
 		return false;
 	}
 	memcpy(bufptr, buf, len);

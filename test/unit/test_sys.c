@@ -244,6 +244,10 @@ static bool test_sys_run(void) {
 	mu_assert_eq(rz_sys_run(code, 0), 0, "nothing to run");
 	mu_assert_eq(rz_sys_run(code, -1), 0, "negative length");
 	mu_assert_eq(rz_sys_run(NULL, 4), 0, "no code");
+
+	mu_assert_eq(rz_sys_run_rop(code, 0), 0, "empty chain");
+	mu_assert_eq(rz_sys_run_rop(code, -1), 0, "negative length of the chain");
+	mu_assert_eq(rz_sys_run_rop(NULL, 8), 0, "no chain");
 	mu_end;
 }
 #endif

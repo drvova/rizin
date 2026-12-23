@@ -193,9 +193,15 @@ if userconf.get('HAVE_OPENSSL_SM3', 0) == 0
   ]
 endif
 
+if use_odin
+  subdir('odin')
+  rz_hash_sources = [rz_hash_odin, 'hash_plugins.c']
+endif
+
 rz_hash = library('rz_hash', rz_hash_sources,
   include_directories: [platform_inc],
   dependencies: dependencies,
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

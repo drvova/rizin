@@ -73,6 +73,7 @@ static bool marks_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
+		rz_json_free(json);
 		free(json_str);
 		return false;
 	}
@@ -124,7 +125,12 @@ static bool marks_load_cb(void *user, const SdbKv *kv) {
 		goto beach;
 	}
 
-	RzMarkItem *item = rz_mark_set(ctx->mark, sdbkv_key(kv), proto.from, proto.to);
+	const char *name = sdbkv_key(kv);
+	RzMarkItem *item = RZ_STR_ISEMPTY(name) ? NULL : rz_mark_set(ctx->mark, name, proto.from, proto.to);
+	if (!item) {
+		// marks with a blank name were saved by older versions
+		goto beach;
+	}
 	if (proto.realname) {
 		rz_mark_item_set_realname(item, proto.realname);
 	}

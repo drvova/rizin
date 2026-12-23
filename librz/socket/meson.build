@@ -8,6 +8,12 @@ rz_socket_sources = [
   'run.c',
 ]
 
+# The Odin version has no support for TLS.
+if use_odin and not sys_openssl.found()
+  subdir('odin')
+  rz_socket_sources = [rz_socket_odin]
+endif
+
 dependencies = [utl, rz_util_dep, platform_deps]
 rz_socket_deps = []
 rz_socket_public_deps = []
@@ -35,6 +41,7 @@ endif
 rz_socket = library('rz_socket', rz_socket_sources,
   include_directories: [platform_inc],
   dependencies: dependencies,
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

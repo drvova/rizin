@@ -136,6 +136,8 @@ typedef struct rz_egg_t {
 #define RZ_EGG_FORMAT_DEFAULT "elf"
 #endif
 
+#define RZ_EGG_WHILE_END_SIZE 1280 ///< size of the buffer which RzEggEmit.get_while_end fills
+
 typedef struct rz_egg_emit_t RzEggEmit;
 struct rz_egg_emit_t {
 	const char *arch;

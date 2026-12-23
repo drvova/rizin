@@ -15,6 +15,9 @@ extern RzEggEmit emit_trace;
 
 static RzEggPlugin *egg_static_plugins[] = { RZ_EGG_STATIC_PLUGINS };
 
+/// Number of bytes whose hexadecimal digits and a NUL have a length that fits into an int
+#define RAW_LEN_MAX ((INT_MAX - 1) / 2)
+
 struct egg_patch_t {
 	RzBuffer *b;
 	int off;
@@ -248,14 +251,11 @@ RZ_API bool rz_egg_load_file(RzEgg *egg, const char *file) {
 	// We have to reset the RzEgg state first
 	rz_egg_reset(egg);
 	if (rz_str_endswith(file, ".c")) {
-		char *fileSanitized = rz_str_dup(file);
-		rz_str_sanitize(fileSanitized);
 		const char *arch = rz_sys_arch_str(egg->arch);
 		const char *os = rz_egg_os_as_string(egg->os);
-		char *textFile = rz_egg_compile_c_source(fileSanitized, arch, os, egg->bits, egg->sys_path);
+		char *textFile = rz_egg_compile_c_source(file, arch, os, egg->bits, egg->sys_path);
 		if (!textFile) {
-			RZ_LOG_ERROR("egg: failure while parsing '%s'\n", fileSanitized);
-			free(fileSanitized);
+			RZ_LOG_ERROR("egg: failure while parsing '%s'\n", file);
 			return false;
 		}
 		size_t l;
@@ -266,7 +266,6 @@ RZ_API bool rz_egg_load_file(RzEgg *egg, const char *file) {
 			RZ_LOG_ERROR("egg: error loading '%s'\n", textFile);
 		}
 		rz_file_rm(textFile);
-		free(fileSanitized);
 		free(textFile);
 		free(buf);
 	} else {
@@ -284,9 +283,12 @@ RZ_API bool rz_egg_load_file(RzEgg *egg, const char *file) {
 	return true;
 }
 
+/**
+ * \brief Lets the emitter create the code of the system call \p arg. Does nothing if there is no emitter.
+ */
 RZ_API void rz_egg_syscall(RzEgg *egg, const char *arg, ...) {
 	int num = 0;
-	if (!rz_syscall_get_num(egg->syscall, arg, &num)) {
+	if (!egg->remit || !rz_syscall_get_num(egg->syscall, arg, &num)) {
 		return;
 	}
 	RzSyscallItem *item = rz_syscall_get(egg->syscall,
@@ -297,7 +299,7 @@ RZ_API void rz_egg_syscall(RzEgg *egg, const char *arg, ...) {
 	if (!item) {
 		return;
 	}
-	egg->remit->syscall(egg, item->num);
+	free(egg->remit->syscall(egg, item->num));
 	rz_syscall_item_free(item);
 }
 
@@ -306,6 +308,9 @@ RZ_API void rz_egg_label(RzEgg *egg, const char *name) {
 }
 
 RZ_API int rz_egg_raw(RzEgg *egg, const ut8 *b, int len) {
+	if (len < 0 || len > RAW_LEN_MAX) {
+		return false;
+	}
 	int outlen = len * 2; // two hexadecimal digits per byte
 	char *out = malloc(outlen + 1);
 	if (!out) {
@@ -320,6 +325,9 @@ RZ_API int rz_egg_raw(RzEgg *egg, const ut8 *b, int len) {
 }
 
 static int rz_egg_raw_prepend(RzEgg *egg, const ut8 *b, int len) {
+	if (len < 0 || len > RAW_LEN_MAX) {
+		return false;
+	}
 	int outlen = len * 2; // two hexadecimal digits per byte
 	char *out = malloc(outlen + 1);
 	if (!out) {
@@ -372,7 +380,7 @@ RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
 	char *code = NULL;
 	char *asm_name = NULL;
 
-	if (asm_list) {
+	if (asm_list && egg->remit) {
 		char **asm_;
 
 		for (asm_ = asm_list; *asm_; asm_ += 2) {
@@ -390,7 +398,10 @@ RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
 		}
 	}
 	if (asm_name) {
-		rz_asm_use(egg->rasm, asm_name);
+		if (!rz_asm_use(egg->rasm, asm_name)) {
+			RZ_LOG_ERROR("egg: cannot use the assembler '%s'\n", asm_name);
+			return false;
+		}
 		rz_asm_set_bits(egg->rasm, egg->bits);
 		rz_asm_set_big_endian(egg->rasm, egg->endian);
 		rz_asm_set_syntax(egg->rasm, RZ_ASM_SYNTAX_INTEL);
@@ -488,20 +499,20 @@ static inline char *eon(char *n) {
 	return n;
 }
 
-/* padding looks like:
-  ([snatSNAT][0-9]+)*
-*/
+/**
+ * \brief Adds padding to the machine code and the assembly.
+ * \param pad Looks like ([snatSNAT][0-9]+)*, lower case prepends and upper case appends.
+ * \return false if \p pad is not valid or the padding is too long. The parts before that are added.
+ */
 RZ_API int rz_egg_padding(RzEgg *egg, const char *pad) {
-	int number;
 	ut8 *buf, padding_byte;
 	char *p, *o = rz_str_dup(pad);
 
 	for (p = o; *p;) { // parse pad string
 		const char f = *p++;
-		number = strtol(p, NULL, 10);
-
-		if (number < 1) {
-			RZ_LOG_ERROR("egg: invalid padding length at %d\n", number);
+		const long number = strtol(p, NULL, 10);
+		if (number < 1 || number > RAW_LEN_MAX) {
+			RZ_LOG_ERROR("egg: invalid padding length at %ld\n", number);
 			free(o);
 			return false;
 		}
@@ -522,7 +533,7 @@ RZ_API int rz_egg_padding(RzEgg *egg, const char *pad) {
 				     "	n N : nop\n"
 				     "	a A : 0x41\n"
 				     "	t T : trap (0xcc)\n",
-				*p ? *p : ' ');
+				f);
 			free(o);
 			return false;
 		}
@@ -534,12 +545,14 @@ RZ_API int rz_egg_padding(RzEgg *egg, const char *pad) {
 		}
 
 		memset(buf, padding_byte, number);
-		if (f >= 'a' && f <= 'z') {
-			rz_egg_prepend_bytes(egg, buf, number);
-		} else {
-			rz_egg_append_bytes(egg, buf, number);
-		}
+		const bool ok = f >= 'a' && f <= 'z'
+			? rz_egg_prepend_bytes(egg, buf, (int)number)
+			: rz_egg_append_bytes(egg, buf, (int)number);
 		free(buf);
+		if (!ok) {
+			free(o);
+			return false;
+		}
 	}
 	free(o);
 	return true;
@@ -645,8 +658,8 @@ RZ_API void rz_egg_finalize(RzEgg *egg) {
 		} else if (ep->off < rz_buf_size(egg->bin)) {
 			ut64 sz;
 			const ut8 *buf = rz_buf_data(ep->b, &sz);
-			int r = rz_buf_write_at(egg->bin, ep->off, buf, sz);
-			if (r < sz) {
+			st64 r = rz_buf_write_at(egg->bin, ep->off, buf, sz);
+			if (r < 0 || (ut64)r < sz) {
 				RZ_LOG_ERROR("egg: error during patch\n");
 				return;
 			}

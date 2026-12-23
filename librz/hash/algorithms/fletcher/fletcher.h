@@ -31,6 +31,8 @@ bool rz_fletcher16_final(ut8 *digest, RzFletcher16 *ctx);
 
 typedef struct fletcher32_t {
 	ut32 low, high;
+	ut8 pending; ///< First byte of an incomplete word.
+	bool has_pending;
 } RzFletcher32;
 
 bool rz_fletcher32_init(RzFletcher32 *ctx);
@@ -41,6 +43,8 @@ bool rz_fletcher32_final(ut8 *digest, RzFletcher32 *ctx);
 
 typedef struct fletcher64_t {
 	ut32 low, high;
+	ut8 pending[4]; ///< An incomplete word.
+	ut8 pending_size;
 } RzFletcher64;
 
 bool rz_fletcher64_init(RzFletcher64 *ctx);

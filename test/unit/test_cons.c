@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_cons.h>
+#include <rz_util/rz_print.h>
 #include "minunit.h"
 
 bool test_rz_cons() {
@@ -385,6 +386,22 @@ static bool test_cons_visual_write_carriage_return(void) {
 	mu_end;
 }
 
+static bool test_cons_print_is_interrupted(void) {
+	RzCons *cons = rz_cons_new();
+	mu_assert_notnull(cons, "console");
+	mu_assert_false(rz_print_is_interrupted(), "without an interrupt");
+	RzInterrupt *intr = rz_interrupt_new();
+	mu_assert_notnull(intr, "interrupt");
+	cons->intr = intr;
+	mu_assert_false(rz_print_is_interrupted(), "not interrupted");
+	rz_interrupt_raise(intr);
+	mu_assert_true(rz_print_is_interrupted(), "interrupted");
+	rz_cons_free(cons);
+	mu_assert_false(rz_print_is_interrupted(), "after the console was freed");
+	rz_interrupt_free(intr);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_cons);
 	mu_run_test(test_cons_justify);
@@ -395,6 +412,7 @@ bool all_tests() {
 	mu_run_test(test_cons_last_capture);
 	mu_run_test(test_cons_last_sizes);
 	mu_run_test(test_cons_visual_write_carriage_return);
+	mu_run_test(test_cons_print_is_interrupted);
 	return tests_passed != tests_run;
 }
 

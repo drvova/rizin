@@ -39,8 +39,22 @@ nodup
 false
 true
 false
-1
+true
 false
+EOF
+RUN
+
+NAME=names which are numbers
+FILE==
+CMDS=<<EOF
+e flirt.sig.library=0
+e flirt.sig.library
+e flirt.sig.library=3
+e flirt.sig.library
+EOF
+EXPECT=<<EOF
+0
+3
 EOF
 RUN
 

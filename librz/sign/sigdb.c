@@ -22,10 +22,6 @@ RZ_API void rz_sign_sigdb_signature_free(RZ_NULLABLE RzSigDBEntry *entry) {
 	free(entry);
 }
 
-static int sigdb_signature_cmp(const RzSigDBEntry *a, const RzSigDBEntry *b, void *user) {
-	return strcmp(a->short_path, b->short_path);
-}
-
 static bool sigdb_signature_resolve_details(RzSigDBEntry *entry, size_t path_len, bool with_details) {
 	char *bin_end = NULL;
 	char *arch_end = NULL;
@@ -105,7 +101,6 @@ skip_details:
  */
 RZ_API RZ_OWN RzSigDb *rz_sign_sigdb_load_database(RZ_NONNULL const char *sigdb_path, bool with_details) {
 	rz_return_val_if_fail(RZ_STR_ISNOTEMPTY(sigdb_path), NULL);
-	char glob[1024];
 	if (!rz_file_is_directory(sigdb_path)) {
 		RZ_LOG_ERROR("sigdb path is unknown or invalid (path: %s)\n", sigdb_path);
 		return NULL;
@@ -117,8 +112,13 @@ RZ_API RZ_OWN RzSigDb *rz_sign_sigdb_load_database(RZ_NONNULL const char *sigdb_
 		return NULL;
 	}
 
-	rz_strf(glob, RZ_JOIN_2_PATHS("%s", "**"), sigdb_path);
+	char *glob = rz_str_newf(RZ_JOIN_2_PATHS("%s", "**"), sigdb_path);
+	if (!glob) {
+		rz_sign_sigdb_free(sigs);
+		return NULL;
+	}
 	RzList *files = rz_file_globsearch(glob, 10);
+	free(glob);
 	char *file = NULL;
 	RzListIter *iter = NULL;
 	RzSigDBEntry *sig = NULL;
@@ -168,15 +168,19 @@ struct sigdb_move_data_t {
 
 static bool sigdb_move_entry(void *user, const void *k, const ut64 v) {
 	struct sigdb_move_data_t *move_data = (struct sigdb_move_data_t *)user;
-	rz_sign_sigdb_add_entry(move_data->dst, k);
 	ht_pu_delete(move_data->src->entries, k);
+	if (!rz_sign_sigdb_add_entry(move_data->dst, k)) {
+		// already in the other database
+		rz_sign_sigdb_signature_free((RzSigDBEntry *)k);
+	}
 	return true;
 }
 
 /**
  * \brief Merge the signatures from \p db2 into \p db
  *
- * Data within \p db2 is moved into \p db, making it empty.
+ * Data within \p db2 is moved into \p db, making it empty. Entries which \p db
+ * already has are freed. Nothing happens if both are the same database.
  *
  * \param db Database of signatures to extend
  * \param db2 Database of signatures that need to be merged into \p db
@@ -188,8 +192,14 @@ RZ_API bool rz_sign_sigdb_merge(RZ_NONNULL RzSigDb *db, RZ_NONNULL RzSigDb *db2)
 		.src = db2,
 		.dst = db,
 	};
+	if (db == db2) {
+		return true;
+	}
+	// the entries must not be freed while they are moved
+	HtPUFiniKv finiKV = db2->entries->opt.finiKV;
 	db2->entries->opt.finiKV = NULL;
 	ht_pu_foreach(db2->entries, sigdb_move_entry, &opt);
+	db2->entries->opt.finiKV = finiKV;
 	return true;
 }
 
@@ -214,6 +224,10 @@ static int strcmp_null(const char *a, const char *b) {
 		return 1;
 	}
 	return strcmp(a, b);
+}
+
+static int sigdb_signature_cmp(const RzSigDBEntry *a, const RzSigDBEntry *b, void *user) {
+	return strcmp_null(a->short_path, b->short_path);
 }
 
 static int sigdb_entry_cmp(const void *a, const void *b) {

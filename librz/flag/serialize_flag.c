@@ -151,6 +151,7 @@ static bool flag_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
+		rz_json_free(json);
 		free(json_str);
 		return false;
 	}
@@ -215,12 +216,19 @@ static bool flag_load_cb(void *user, const SdbKv *kv) {
 	});
 
 	bool res = true;
-	if (!offset_set || !size_set) {
+	const char *name = sdbkv_key(kv);
+	if (!offset_set || !size_set || RZ_STR_ISEMPTY(name)) {
 		res = false;
 		goto beach;
 	}
 
-	RzFlagItem *item = rz_flag_set(ctx->flag, sdbkv_key(kv), proto.offset, proto.size);
+	RzFlagItem *item = rz_flag_set(ctx->flag, name, proto.offset, proto.size);
+	if (!item) {
+		res = false;
+		goto beach;
+	}
+	// rz_flag_set() only takes 32 bits of the size
+	item->size = proto.size;
 	if (proto.realname) {
 		rz_flag_item_set_realname(ctx->flag, item, proto.realname);
 	}

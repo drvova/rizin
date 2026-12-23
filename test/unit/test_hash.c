@@ -61,6 +61,30 @@ static hash_data_t hashes_to_test[] = {
 	{ INDATA("password"), .algo = "shake-128", .expected = "0ac28ef634f3a8415ae5ef6e614bf11f1a18df4d1fa05a4dd1e6a0acd93bfc57" },
 	{ INDATA("password"), .algo = "shake-256", .expected = "a5ee08f8e3abe7d592f6de77f1d3298a1149eba68b97f091c90b7736a1be63ab2d425f94c5346cac64807f20f654c5ad9063a4d12902c5e45533491215754883" },
 	{ INDATA("password"), .algo = "sm3", .expected = "08594e140bcc046e345325435218f67a85c38c63de6443b197b544d70ee62f26" },
+	{ INDATA(""), .algo = "md2", .expected = "8350e5a3e24c153df2275c9f80692773" },
+	{ INDATA(""), .algo = "md4", .expected = "31d6cfe0d16ae931b73c59d7e0c089c0" },
+	{ INDATA(""), .algo = "md5", .expected = "d41d8cd98f00b204e9800998ecf8427e" },
+	{ INDATA(""), .algo = "sha1", .expected = "da39a3ee5e6b4b0d3255bfef95601890afd80709" },
+	{ INDATA(""), .algo = "sha256", .expected = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+	{ INDATA(""), .algo = "sm3", .expected = "1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b" },
+	{ INDATA("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), .algo = "md2", .expected = "d5976f79d83d3a0dc9806c3c66f3efd8" },
+	{ INDATA("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), .algo = "md4", .expected = "e33b4ddc9c38f2199c3e7b164fcc0536" },
+	{ INDATA("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), .algo = "md5", .expected = "57edf4a22be3c955ac49da2e2107b67a" },
+	{ INDATA("0123456789abcdef0123456789abcdef"), .algo = "md2", .expected = "47c291dfc979fbae4a75cd477bc96cdd" },
+	{ INDATA("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), .algo = "sha1", .expected = "84983e441c3bd26ebaae4aa1f95129e5e54670f1" },
+	{ INDATA("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), .algo = "sha256", .expected = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha384", .expected = "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha512", .expected = "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha3-224", .expected = "543e6868e1666c1a643630df77367ae5a62a85070a51c14cbf665cbc" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha3-256", .expected = "916f6061fe879741ca6469b43971dfdb28b1a32dc36cb3254e812be27aad1d18" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha3-384", .expected = "79407d3b5916b59c3e30b09822974791c313fb9ecc849e406f23592d04f625dc8c709b98b43b3852b337216179aa7fc7" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "sha3-512", .expected = "afebb2ef542e6579c50cad06d2e578f9f8dd6881d7dc824d26360feebf18a4fa73e3261122948efcfd492e74e82e2189ed0fb440d187f382270cb455f21dd185" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "keccak-256", .expected = "f519747ed599024f3882238e5ab43960132572b7345fbeb9a90769dafd21ad67" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "keccak-384", .expected = "cc063f34685135368b34f7449108f6d10fa727b09d696ec5331771da46a923b6c34dbd1d4f77e595689c1f3800681c28" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "keccak-512", .expected = "ac2fb35251825d3aa48468a9948c0a91b8256f6d97d8fa4160faff2dd9dfcc24f3f1db7a983dad13d53439ccac0b37e24037e7b95f80f59f37a2f683c4ba4682" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "shake-128", .expected = "7b6df6ff181173b6d7898d7ff63fb07b7c237daf471a5ae5602adbccef9ccf4b" },
+	{ INDATA("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), .algo = "shake-256", .expected = "98be04516c04cc73593fef3ed0352ea9f6443942d6950e29a372a681c3deaf4535423709b02843948684e029010badcc0acd8303fc85fdad3eabf4f78cae1656" },
+	{ INDATA("abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd"), .algo = "sm3", .expected = "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732" },
 	{ INDATA("password"), .algo = "blake3", .expected = "7f2611ba158b6dcea4a69c229c303358c5e04493abeadee106a4bfa464d55787" },
 	{ INDATA("password"), .algo = "blake2b", .expected = "7c863950ac93c93692995e4732ce1e1466ad74a775352ffbaaf2a4a4ce9b549d0b414a1f3150452be6c7c72c694a7cb46f76452917298d33e67611f0a42addb8" },
 	{ INDATA("password"), .algo = "blake2bp", .expected = "080da63448654deb2826ef1ba1d64757a86f4c244f2133b5d6d8f469d002817c13b84f8f13267a7e184e7376e4ba5474fe7d54d9c3f673db98082d3a474f7841" },
@@ -133,6 +157,9 @@ static hash_data_t hashes_to_test[] = {
 	{ INDATA("password"), .algo = "parity", .expected = "01" },
 	{ INDATA("password"), .algo = "entropy", .expected = "2.75000000" },
 	{ INDATA("password"), .algo = "entropy_fract", .expected = "0.91666667" },
+	{ INDATA("a"), .algo = "entropy_fract", .expected = "0.00000000" },
+	{ INDATA("password"), .algo = "mod255", .expected = "76000000" },
+	{ INDATA("\xff\xff"), .algo = "mod255", .expected = "00000000" },
 	{ INDATA("abcdefgh"), .algo = "temperature", .expected = "1.00000000" },
 	{ INDATA("a"), .algo = "temperature", .expected = "0.00000000" },
 	{ INDATA("password"), .algo = "chisquare", .expected = "312.00000000" },
@@ -350,12 +377,450 @@ bool test_shake_edge_cases() {
 	mu_end;
 }
 
+bool test_hash_layout() {
+	// The Odin version mirrors these structures.
+	mu_assert_eq(rz_offsetof(RzHashPlugin, support_hmac), 4 * sizeof(void *), "RzHashPlugin.support_hmac");
+	mu_assert_eq(rz_offsetof(RzHashPlugin, context_new), 5 * sizeof(void *), "RzHashPlugin.context_new");
+	mu_assert_eq(rz_offsetof(RzHashPlugin, small_block), 12 * sizeof(void *), "RzHashPlugin.small_block");
+	mu_assert_eq(sizeof(RzHashPlugin), 13 * sizeof(void *), "RzHashPlugin");
+	mu_assert_eq(sizeof(RzHash), sizeof(void *), "RzHash");
+	mu_assert_eq(rz_offsetof(RzHashCfg, status), sizeof(void *), "RzHashCfg.status");
+	mu_assert_eq(rz_offsetof(RzHashCfg, hash), 2 * sizeof(void *), "RzHashCfg.hash");
+	mu_assert_eq(sizeof(RzHashCfg), 3 * sizeof(void *), "RzHashCfg");
+	mu_end;
+}
+
+bool test_message_digest_chunks() {
+	const char *algos[] = {
+		"xor8", "xor16", "parity", "mod255", "adler32", "fnv1a",
+		"fletcher8", "fletcher16", "fletcher32", "fletcher64",
+		"crc8smbus", "crc15can", "crc16", "crc24", "crc32", "crc64xz",
+		"entropy", "entropy_fract", "temperature", "chisquare", "ioc", "minentropy", "serialcorr"
+	};
+	const size_t chunks[] = { 1, 2, 3, 5, 7, 358, 359, 5801 };
+	const size_t size = 20011;
+	ut8 *data = malloc(size);
+	mu_assert_notnull(data, "malloc");
+	// Large values are close to an overflow of the sums.
+	for (size_t i = 0; i < size; i++) {
+		data[i] = i % 13 ? 0xff : (ut8)i;
+	}
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(algos); i++) {
+		char *expected = rz_hash_cfg_calculate_small_block_string(rh, algos[i], data, size, NULL, false);
+		mu_assert_notnull(expected, algos[i]);
+		RzHashCfg *md = rz_hash_cfg_new(rh);
+		mu_assert_true(rz_hash_cfg_configure(md, algos[i]), algos[i]);
+		for (size_t j = 0; j < RZ_ARRAY_SIZE(chunks); j++) {
+			mu_assert_true(rz_hash_cfg_init(md), "init");
+			for (size_t k = 0; k < size; k += chunks[j]) {
+				mu_assert_true(rz_hash_cfg_update(md, data + k, RZ_MIN(chunks[j], size - k)), "update");
+			}
+			mu_assert_true(rz_hash_cfg_final(md), "final");
+			char *result = rz_hash_cfg_get_result_string(md, algos[i], NULL, false);
+			mu_assert_streq_free(result, expected, algos[i]);
+		}
+		rz_hash_cfg_free(md);
+		free(expected);
+	}
+	rz_hash_free(rh);
+	free(data);
+	mu_end;
+}
+
+bool test_message_digest_mod255_final() {
+	RzHash *rh = rz_hash_new();
+	const RzHashPlugin *plugin = rz_hash_plugin_by_name(rh, "mod255");
+	mu_assert_notnull(plugin, "mod255");
+	void *context = plugin->context_new();
+	ut8 digest[4] = { 0xaa, 0xaa, 0xaa, 0xaa };
+	const ut8 expected[4] = { 'a' };
+	mu_assert_eq(plugin->digest_size(context), sizeof(digest), "digest size");
+	mu_assert_true(plugin->init(context), "init");
+	mu_assert_true(plugin->update(context, (const ut8 *)"a", 1), "update");
+	mu_assert_true(plugin->final(context, digest), "final");
+	mu_assert_memeq(digest, expected, sizeof(digest), "all bytes of the digest are set");
+	plugin->context_free(context);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_message_digest_hmac_replace_key() {
+	const char *key = "SuperSecretKeyWithSoManyWordsThatCouldBeBad";
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new(rh);
+	mu_assert_true(rz_hash_cfg_configure(md, "sha1"), "configure");
+	mu_assert_true(rz_hash_cfg_hmac(md, (const ut8 *)"other", 5), "first key");
+	mu_assert_true(rz_hash_cfg_hmac(md, (const ut8 *)key, strlen(key)), "second key");
+	mu_assert_true(rz_hash_cfg_init(md), "init");
+	mu_assert_true(rz_hash_cfg_update(md, (const ut8 *)"HelloWorld", 10), "update");
+	mu_assert_true(rz_hash_cfg_final(md), "final");
+	char *result = rz_hash_cfg_get_result_string(md, "sha1", NULL, false);
+	mu_assert_streq_free(result, "1c6989f139c68b7f55ecf88c4a288b6a45062894", "the last key is used");
+	rz_hash_cfg_free(md);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_message_digest_iterate() {
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, "md5");
+	mu_assert_true(rz_hash_cfg_update(md, (const ut8 *)"password", 8), "update");
+	mu_assert_true(rz_hash_cfg_final(md), "final");
+	mu_assert_true(rz_hash_cfg_iterate(md, 2), "iterate");
+	char *result = rz_hash_cfg_get_result_string(md, "md5", NULL, false);
+	mu_assert_streq_free(result, "89792a37233e3116d2c373cfaf34ee33", "md5(md5(md5()))");
+	mu_assert_eq(rz_hash_cfg_size(md, "md5"), 16, "size");
+	mu_assert_eq(rz_hash_cfg_size(md, "sha1"), 0, "size of an algorithm that is not configured");
+	rz_hash_cfg_free(md);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_message_digest_all() {
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new(rh);
+	mu_assert_true(rz_hash_cfg_configure(md, "all"), "configure");
+	mu_assert_eq(rz_list_length(md->configurations), ht_sp_size(rh->plugins), "all plugins are configured");
+	mu_assert_false(rz_hash_cfg_configure(md, "crc32"), "crc32 is already configured");
+	mu_assert_true(rz_hash_cfg_init(md), "init");
+	mu_assert_true(rz_hash_cfg_update(md, (const ut8 *)"password", 8), "update");
+	mu_assert_true(rz_hash_cfg_final(md), "final");
+	RzHashSize size = 0;
+	const ut8 *digest = rz_hash_cfg_get_result(md, "crc32", &size);
+	mu_assert_eq(size, 4, "crc32 size");
+	mu_assert_memeq(digest, (const ut8 *)"\x35\xc2\x46\xd5", 4, "crc32");
+	char *result = rz_hash_cfg_get_result_string(md, "crc32", &size, true);
+	mu_assert_streq_free(result, "d546c235", "inverted crc32");
+	mu_assert_eq(size, 9, "size of the string");
+	rz_hash_cfg_free(md);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_hash_plugin_add() {
+	RzHash *rh = rz_hash_new();
+	RzHashPlugin plugin = *rz_hash_plugin_by_name(rh, "xor8");
+	plugin.name = "custom";
+	mu_assert_null(rz_hash_plugin_by_name(rh, "custom"), "not registered yet");
+	mu_assert_true(rz_hash_plugin_add(rh, &plugin), "add");
+	mu_assert_ptreq(rz_hash_plugin_by_name(rh, "custom"), &plugin, "find");
+	char *result = rz_hash_cfg_calculate_small_block_string(rh, "custom", (const ut8 *)"password", 8, NULL, false);
+	mu_assert_streq_free(result, "1f", "custom plugin");
+	mu_assert_true(rz_hash_plugin_del(rh, &plugin), "delete");
+	mu_assert_false(rz_hash_plugin_del(rh, &plugin), "delete again");
+	mu_assert_null(rz_hash_plugin_by_name(rh, "custom"), "deleted");
+	rz_hash_free(rh);
+	mu_end;
+}
+
+bool test_hash_statistics() {
+	const ut8 *data = (const ut8 *)"password";
+	mu_assert_eqf(rz_hash_entropy(data, 8), 2.75, "entropy");
+	mu_assert_eqf(rz_hash_entropy(data, 0), 0.0, "entropy of nothing");
+	mu_assert_eqf(rz_hash_entropy_fraction(data, 1), 0.0, "fractional entropy of one byte");
+	mu_assert_eqf(rz_hash_entropy_fraction(data, 0), 0.0, "fractional entropy of nothing");
+	mu_assert_eqf(rz_hash_entropy_fraction((const ut8 *)"abcd", 4), 1.0, "fractional entropy");
+	mu_assert_eqf(rz_hash_temperature((const ut8 *)"abcdefgh", 8), 1.0, "temperature");
+	mu_assert_eqf(rz_hash_chisquare(data, 8), 312.0, "chisquare");
+	mu_assert_eqf(rz_hash_ioc((const ut8 *)"aaaa", 4), 1.0, "ioc");
+	mu_assert_eqf(rz_hash_min_entropy(data, 8), 2.0, "min-entropy");
+	mu_assert_eqf(rz_hash_serial_correlation((const ut8 *)"\x00\x01\x00\x01", 4), -1.0, "serial correlation");
+	mu_end;
+}
+
+bool test_randomart() {
+	char *art = rz_hash_cfg_randomart((const ut8 *)"\x5f\x4d\xcc\x3b\x5a\xa7\x65\xd6\x1d\x83\x27\xde\xb8\x82\xcf\x99", 16, 0x1000);
+	mu_assert_streq_free(art,
+		"+--[0x00001000]---+\n"
+		"|                 |\n"
+		"|             o.  |\n"
+		"|             o++ |\n"
+		"|            .o=.=|\n"
+		"|        S   .o=.B|\n"
+		"|         ... o.B |\n"
+		"|         ......  |\n"
+		"|          o +    |\n"
+		"|           E     |\n"
+		"+-----------------+",
+		"randomart");
+	// The upper border grows with the address.
+	art = rz_hash_cfg_randomart((const ut8 *)"\xff", 1, UT64_MAX);
+	mu_assert_true(rz_str_startswith(art, "+--[0xffffffffffffffff]-+\n|"), "long address");
+	free(art);
+	mu_end;
+}
+
+/**
+ * Compares digests of messages with several lengths, which are passed in pieces
+ * from any alignment, with the digest of the whole message.
+ */
+bool test_digests_of_pieces() {
+	static const char *algos[] = {
+		"md2", "md4", "md5", "sha1", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384",
+		"sha3-512", "keccak-256", "keccak-384", "keccak-512", "shake-128", "shake-256", "sm3"
+	};
+	static const size_t sizes[] = { 0, 1, 15, 16, 32, 48, 55, 56, 63, 64, 65, 111, 112, 128, 135, 136, 168, 256, 272, 500 };
+	static const size_t chunks[] = { 1, 7, 16, 33, 64, 128, 129, 500 };
+	char message[256];
+	ut8 data[512];
+	for (size_t i = 0; i < sizeof(data); i++) {
+		data[i] = (ut8)(i * 7);
+	}
+	ut8 unaligned[sizeof(data) + 1];
+	memcpy(unaligned + 1, data, sizeof(data));
+
+	RzHash *rh = rz_hash_new();
+	for (size_t a = 0; a < RZ_ARRAY_SIZE(algos); a++) {
+		for (size_t s = 0; s < RZ_ARRAY_SIZE(sizes); s++) {
+			char *expected = rz_hash_cfg_calculate_small_block_string(rh, algos[a], data, sizes[s], NULL, false);
+			mu_assert_notnull(expected, "digest of the whole message");
+			for (size_t c = 0; c < RZ_ARRAY_SIZE(chunks); c++) {
+				RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, algos[a]);
+				mu_assert_notnull(md, "rz_hash_cfg_new_with_algo2");
+				for (size_t offset = 0; offset < sizes[s]; offset += chunks[c]) {
+					rz_hash_cfg_update(md, unaligned + 1 + offset, RZ_MIN(chunks[c], sizes[s] - offset));
+				}
+				rz_hash_cfg_final(md);
+				char *result = rz_hash_cfg_get_result_string(md, algos[a], NULL, false);
+				snprintf(message, sizeof(message), "%s of %" PFMTSZu " bytes in chunks of %" PFMTSZu, algos[a], sizes[s], chunks[c]);
+				mu_assert_streq(result, expected, message);
+				free(result);
+				rz_hash_cfg_free(md);
+			}
+			free(expected);
+		}
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
+/**
+ * rz_hash_cfg_final() is allowed before rz_hash_cfg_init(). The sponges then work
+ * on a zeroed context, which has no capacity and the padding of SHA-3, not Keccak.
+ */
+bool test_final_without_init() {
+	static const struct {
+		const char *algo;
+		const char *expected;
+	} tests[] = {
+		{ "keccak-256", "4424dd46107b558773cecdd7dec826a8e2c6e69dd84c647fc2043196d86fdef6" },
+		{ "shake-128", "31fa8f5956a29fe07a114fea67bd795057902d58e25d94e91164e0049459238f" },
+	};
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzHashCfg *md = rz_hash_cfg_new(rh);
+		mu_assert_notnull(md, "rz_hash_cfg_new");
+		mu_assert_true(rz_hash_cfg_configure(md, tests[i].algo), "configure");
+		mu_assert_true(rz_hash_cfg_final(md), "final");
+		char *result = rz_hash_cfg_get_result_string(md, tests[i].algo, NULL, false);
+		mu_assert_streq_free(result, tests[i].expected, tests[i].algo);
+		rz_hash_cfg_free(md);
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
+/**
+ * The length of the message in bits does not fit in 32 bits.
+ */
+bool test_md5_long_message() {
+	const size_t size = 1000003;
+	ut8 *data = RZ_NEWS0(ut8, size);
+	mu_assert_notnull(data, "data");
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, "md5");
+	mu_assert_notnull(md, "md5 cfg");
+	for (size_t i = 0; i < 537; i++) {
+		rz_hash_cfg_update(md, data, size);
+	}
+	rz_hash_cfg_final(md);
+	char *result = rz_hash_cfg_get_result_string(md, "md5", NULL, false);
+	mu_assert_streq_free(result, "8d09f01afd026ce0d5566ba224cd5dc9", "md5 of 537001611 zeros");
+	rz_hash_cfg_free(md);
+	rz_hash_free(rh);
+	free(data);
+	mu_end;
+}
+
+static char *ssdeep_of(RzHashCfg *md, const ut8 *data, size_t size) {
+	if (!rz_hash_cfg_init(md) || !rz_hash_cfg_update(md, data, size) || !rz_hash_cfg_final(md)) {
+		return NULL;
+	}
+	return rz_hash_cfg_get_result_string(md, "ssdeep", NULL, false);
+}
+
+// A digest must not depend on what the context was used for before.
+bool test_ssdeep_reuse(void) {
+	const char *expected = "96:E1HNV9Ft3H31tVt3lt1HNV9Ft3H31tVt3lt1HNV9Ft3H31tVt3lt1HNVU:En9HHldFn9HHldFn9HHldFnU";
+	const ut8 zeros[8] = { 0 };
+	ut8 data[4096];
+	for (ut32 i = 0; i < sizeof(data); i++) {
+		data[i] = i * i * 7 + i / 5;
+	}
+	RzHash *rh = rz_hash_new();
+	RzHashCfg *md = rz_hash_cfg_new(rh);
+	mu_assert_true(rz_hash_cfg_configure(md, "ssdeep"), "configure ssdeep");
+	char *digest = ssdeep_of(md, zeros, sizeof(zeros));
+	mu_assert_streq_free(digest, "3::", "new context, zeros");
+	digest = ssdeep_of(md, data, sizeof(data));
+	mu_assert_streq_free(digest, expected, "used context, data");
+	digest = ssdeep_of(md, zeros, sizeof(zeros));
+	mu_assert_streq_free(digest, "3::", "used context, zeros");
+	rz_hash_cfg_free(md);
+
+	const RzHashPlugin *plugin = rz_hash_plugin_by_name(rh, "ssdeep");
+	void *context = plugin->context_new();
+	digest = RZ_NEWS0(char, plugin->digest_size(context));
+	mu_assert_true(plugin->update(context, data, sizeof(data)), "update");
+	for (int i = 0; i < 80; i++) {
+		mu_assert_true(plugin->final(context, (ut8 *)digest), "final");
+		mu_assert_streq(digest, expected, "repeated final");
+	}
+	free(digest);
+	plugin->context_free(context);
+	rz_hash_free(rh);
+	mu_end;
+}
+
+// 3072 bytes are exactly 64 blocks of 48 bytes, so larger blocks are not needed.
+bool test_ssdeep_exact_size(void) {
+	const char *expected = "48:3HfSgFg+gqVOOJ1ZHmHGzvv/9Zja4HLrFkI72LgT5PgHmr/PvCWQ+3vmrIamxWiB:3HfSmgLGOk1xmHGzvv/9ZjaELrFkI72e";
+	ut8 data[3072];
+	for (ut32 i = 0; i < sizeof(data); i++) {
+		data[i] = (i * i * 2 + i / 5) >> 1;
+	}
+	char *digest = rz_hash_ssdeep(data, sizeof(data));
+	mu_assert_streq_free(digest, expected, "digest");
+	mu_end;
+}
+
+bool test_ssdeep_compare(void) {
+	const char *hash = "96:ABCDEFGHIJKLMNOP:QRSTUVWXYZ";
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, hash), 1.0, "same");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "96:ABCDEFGHIJKLMNO:QRSTUVWXYz"), 1.0 - 1.0 / 31, "one char removed");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "192:QRSTUVWXYZ:abcdefghij"), 1.0, "larger blocks");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "48:abcdefghij:ABCDEFGHIJKLMNOP"), 1.0, "smaller blocks");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "192:ABCDEFGHIJKLMNOP:QRSTUVWXYZ"), 0.0, "larger blocks with other digests");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, "384:ABCDEFGHIJKLMNOP:QRSTUVWXYZ"), 0.0, "different block sizes");
+	mu_assert_eqf(rz_hash_ssdeep_compare("3:ABCDEFGH:abcdefgh", "3:ABCDEFGH:abcdefgi"), 0.16, "limit of small blocks");
+	mu_assert_eqf(rz_hash_ssdeep_compare("3:ABCDEFGH", hash), -1.0, "missing digest");
+	mu_assert_eqf(rz_hash_ssdeep_compare("0:ABCDEFGH:abcdefgh", hash), -1.0, "no block size");
+
+	// a digest has at most 64 chars after the repeated ones are removed
+	char longest[4 + 64 + 1] = "96:";
+	for (int i = 0; i < 64; i++) {
+		longest[3 + i] = 'A' + (i * i) % 26;
+	}
+	char *valid = rz_str_newf("%s:abcdefgh", longest);
+	char repetition[100] = { 0 };
+	memset(repetition, 'P', sizeof(repetition) - 1);
+	char *repeated = rz_str_newf("96:ABCDEFGHIJKLMNO%s:abcdefgi", repetition);
+	char *invalid = rz_str_newf("%s%s:abcdefgi", longest, "abcdefghijklmnopqrstuvwxyz");
+	mu_assert_eqf(rz_hash_ssdeep_compare(valid, valid), 1.0, "64 chars");
+	mu_assert_eqf(rz_hash_ssdeep_compare(repeated, hash), 1.0 - 2.0 / 34, "more than 64 chars with a repetition");
+	mu_assert_eqf(rz_hash_ssdeep_compare(invalid, hash), -1.0, "first hash is too long");
+	mu_assert_eqf(rz_hash_ssdeep_compare(hash, invalid), -1.0, "second hash is too long");
+	free(valid);
+	free(repeated);
+	free(invalid);
+	mu_end;
+}
+
+// The size does not fit into an int.
+bool test_murmur3_large(void) {
+	static const char *const expected[][2] = {
+		{ "murmur3-x86-32", "ca99b056" },
+		{ "murmur3-x86-128", "a14cb67e3ebfc1da2362c9911e0824d9" },
+		{ "murmur3-x64-128", "95c9b444b3de578e2521e3e2429eafca" },
+	};
+	const ut64 size = (1ull << 31) + 1;
+	// pages which are only read do not need memory
+	ut8 *zeros = sizeof(size_t) > 4 ? calloc(1, size) : NULL;
+	if (!zeros) {
+		mu_ignore;
+	}
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(expected); i++) {
+		char *digest = rz_hash_cfg_calculate_small_block_string(rh, expected[i][0], zeros, size, NULL, false);
+		mu_assert_streq_free(digest, expected[i][1], expected[i][0]);
+	}
+	rz_hash_free(rh);
+	free(zeros);
+	mu_end;
+}
+
+bool test_murmur3_chunks(void) {
+	static const char *const algorithms[] = { "murmur3-x86-32", "murmur3-x86-128", "murmur3-x64-128" };
+	ut8 data[100];
+	memset(data, 0xff, sizeof(data));
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(algorithms); i++) {
+		for (size_t size = 0; size <= sizeof(data); size++) {
+			char *expected = rz_hash_cfg_calculate_small_block_string(rh, algorithms[i], data, size, NULL, false);
+			RzHashCfg *md = rz_hash_cfg_new_with_algo2(rh, algorithms[i]);
+			for (size_t at = 0, length = 0; at <= size; at += length, length = (length + 1) % 23) {
+				mu_assert_true(rz_hash_cfg_update(md, data + at, RZ_MIN(length, size - at)), "update");
+			}
+			mu_assert_true(rz_hash_cfg_final(md), "final");
+			char *digest = rz_hash_cfg_get_result_string(md, algorithms[i], NULL, false);
+			mu_assert_streq(digest, expected, algorithms[i]);
+			free(digest);
+			free(expected);
+			rz_hash_cfg_free(md);
+		}
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
+// A context has to be usable without init, because it can be added after rz_hash_cfg_init().
+bool test_configure_after_init(void) {
+	static const char *const algorithms[] = { "murmur3-x86-32", "murmur3-x86-128", "murmur3-x64-128", "jenkins", "ssdeep", "xxhash32", "xxhash64" };
+	ut8 data[100];
+	memset(data, 0xa5, sizeof(data));
+	RzHash *rh = rz_hash_new();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(algorithms); i++) {
+		RzHashCfg *md = rz_hash_cfg_new(rh);
+		mu_assert_true(rz_hash_cfg_init(md), "init");
+		mu_assert_true(rz_hash_cfg_configure(md, algorithms[i]), "configure");
+		mu_assert_true(rz_hash_cfg_update(md, data, sizeof(data)), "update");
+		mu_assert_true(rz_hash_cfg_final(md), "final");
+		char *digest = rz_hash_cfg_get_result_string(md, algorithms[i], NULL, false);
+		char *expected = rz_hash_cfg_calculate_small_block_string(rh, algorithms[i], data, sizeof(data), NULL, false);
+		mu_assert_streq(digest, expected, algorithms[i]);
+		free(digest);
+		free(expected);
+		rz_hash_cfg_free(md);
+	}
+	rz_hash_free(rh);
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_hash_layout);
 	mu_run_test(test_message_digest_configure);
 	mu_run_test(test_message_digest_api_stringified);
 	mu_run_test(test_message_digest_hmac_stringified);
 	mu_run_test(test_message_digest_small_block_stringified);
 	mu_run_test(test_shake_edge_cases);
+	mu_run_test(test_message_digest_chunks);
+	mu_run_test(test_message_digest_mod255_final);
+	mu_run_test(test_message_digest_hmac_replace_key);
+	mu_run_test(test_message_digest_iterate);
+	mu_run_test(test_message_digest_all);
+	mu_run_test(test_hash_plugin_add);
+	mu_run_test(test_hash_statistics);
+	mu_run_test(test_randomart);
+	mu_run_test(test_digests_of_pieces);
+	mu_run_test(test_final_without_init);
+	mu_run_test(test_md5_long_message);
+	mu_run_test(test_ssdeep_reuse);
+	mu_run_test(test_ssdeep_exact_size);
+	mu_run_test(test_ssdeep_compare);
+	mu_run_test(test_murmur3_large);
+	mu_run_test(test_murmur3_chunks);
+	mu_run_test(test_configure_after_init);
 	return tests_passed != tests_run;
 }
 

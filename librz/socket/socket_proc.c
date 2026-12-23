@@ -6,6 +6,7 @@
 
 #include <rz_socket.h>
 #include <rz_util.h>
+#include <errno.h>
 #include <signal.h>
 
 #if __UNIX__
@@ -13,6 +14,13 @@
 #endif
 
 #define BUFFER_SIZE 4096
+
+#if __UNIX__ && HAVE_FORK
+static void close_pipe(int fds[2]) {
+	rz_sys_pipe_close(fds[0]);
+	rz_sys_pipe_close(fds[1]);
+}
+#endif
 
 RZ_API struct rz_socket_proc_t *rz_socket_proc_open(char *const argv[]) {
 #if __UNIX__ && HAVE_FORK
@@ -29,6 +37,7 @@ RZ_API struct rz_socket_proc_t *rz_socket_proc_open(char *const argv[]) {
 
 	if (rz_sys_pipe(sp->fd1, true) == -1) {
 		perror("pipe");
+		close_pipe(sp->fd0);
 		goto error;
 	}
 
@@ -40,11 +49,13 @@ RZ_API struct rz_socket_proc_t *rz_socket_proc_open(char *const argv[]) {
 		close(1);
 		dup2(sp->fd1[1], 1);
 		rz_sys_execv(argv[0], argv);
-		exit(1);
+		// Don't run the handlers of the parent and don't write its buffered output again
+		rz_sys_exit(1, true);
 		break;
 	case -1:
 		perror("fork");
-		rz_socket_proc_close(sp);
+		close_pipe(sp->fd0);
+		close_pipe(sp->fd1);
 		goto error;
 		// rz_socket_block_time (sp, false, 0);
 	}
@@ -60,8 +71,12 @@ error:
 RZ_API int rz_socket_proc_close(struct rz_socket_proc_t *sp) {
 #if __UNIX__
 	/* this is wrong */
-	kill(sp->pid, SIGKILL);
-	waitpid(sp->pid, NULL, 0); // WNOHANG);
+	// Other values are groups of processes, and -1 is every process
+	if (sp->pid > 0) {
+		kill(sp->pid, SIGKILL);
+		while (waitpid(sp->pid, NULL, 0) < 0 && errno == EINTR) {
+		}
+	}
 	close(sp->fd0[0]);
 	close(sp->fd0[1]);
 	// close(sp->fd1[0]);

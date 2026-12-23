@@ -298,6 +298,277 @@ static void collect_errors(const char *output, const char *funcname, const char 
 	}
 }
 
+#define PATTERN_PART "554889E59090909090909090909090909090909090909090" \
+		     "90"
+
+static RzFlirtNode *parse_pat_info(const char *pat, ut32 optimization, RzFlirtInfo *info) {
+	RzBuffer *buffer = rz_buf_new_with_string(pat);
+	RzFlirtNode *node = rz_sign_flirt_parse_string_pattern_from_buffer(buffer, optimization, info);
+	rz_buf_free(buffer);
+	return node;
+}
+
+static char *write_pat(const RzFlirtNode *node) {
+	RzBuffer *buffer = rz_buf_new_empty(0);
+	bool written = rz_sign_flirt_write_string_pattern_to_buffer(node, buffer);
+	rz_buf_seek(buffer, 0, RZ_BUF_SET);
+	char *pat = written ? rz_buf_to_string(buffer) : NULL;
+	rz_buf_free(buffer);
+	return pat;
+}
+
+bool test_flirt_pat_empty_lines(void) {
+	const char *pat =
+		"\n"
+		"31C04885D2741F488D4417FF4839C77610EB1D0F1F4400004883E8014839C777 13 9867 0033 :0000 first\n"
+		"\n"
+		"\n"
+		"41C04885D2741F488D4417FF4839C77610EB1D0F1F4400004883E8014839C777 13 9867 0033 :0000 second\n"
+		"\r\n"
+		"51C04885D2741F488D4417FF4839C77610EB1D0F1F4400004883E8014839C777 13 9867 0033 :0000 third";
+	RzFlirtNode *node = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	mu_assert_notnull(node, "node");
+	mu_assert_eq(rz_list_length(node->child_list), 3, "the lines after an empty line are read");
+	rz_sign_flirt_node_free(node);
+
+	rz_strbuf_init(&logged_errors);
+	rz_log_add_callback(collect_errors);
+	node = parse_pat_info("\n\n31 bad\n", RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	rz_log_del_callback(collect_errors);
+	mu_assert_notnull(node, "node");
+	mu_assert_streq(rz_strbuf_get(&logged_errors), "ERROR: FLIRT: invalid crc16 length (bad) at line 3\n",
+		"empty lines count");
+	rz_strbuf_fini(&logged_errors);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_pat_large_reference_offset(void) {
+	RzFlirtNode *node = parse_pat_info("554889E5 00 0000 0040 :0000 name ^12345 ref \n---\n", RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	mu_assert_notnull(node, "node");
+	RzFlirtNode *child = rz_list_first_val(node->child_list);
+	mu_assert_notnull(child, "references can have offsets above 0xffff, which the writer creates");
+	RzFlirtModule *module = rz_list_first_val(child->module_list);
+	RzFlirtFunction *ref = rz_list_first_val(module->referenced_functions);
+	mu_assert_notnull(ref, "reference");
+	mu_assert_eq(ref->offset, 0x12345, "offset");
+	mu_assert_streq(ref->name, "ref", "name");
+	char *pat = write_pat(node);
+	mu_assert_notnull(pat, "write");
+	mu_assert_notnull(strstr(pat, " ^12345 ref "), "written like it was read");
+	free(pat);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_pat_tail_offset_limit(void) {
+#define TEST_TAIL_VARIANTS 0xffff
+	// Offsets of tail bytes have 16 bits.
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_strbuf_append(&sb, "554889E5 00 0000 0040 :0000 name ");
+	for (ut32 i = 0; i < TEST_TAIL_VARIANTS; i++) {
+		rz_strbuf_append(&sb, "..");
+	}
+	rz_strbuf_append(&sb, "AABBCC\n---\n");
+	RzFlirtNode *node = parse_pat_info(rz_strbuf_get(&sb), RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	rz_strbuf_fini(&sb);
+	mu_assert_notnull(node, "node");
+	RzFlirtNode *child = rz_list_first_val(node->child_list);
+	mu_assert_notnull(child, "child");
+	RzFlirtModule *module = rz_list_first_val(child->module_list);
+	mu_assert_eq(rz_list_length(module->tail_bytes), 1, "bytes behind the last offset are dropped");
+	RzFlirtTailByte *tail = rz_list_first_val(module->tail_bytes);
+	mu_assert_eq(tail->offset, TEST_TAIL_VARIANTS, "offset");
+	mu_assert_eq(tail->value, 0xAA, "value");
+	rz_sign_flirt_node_free(node);
+#undef TEST_TAIL_VARIANTS
+	mu_end;
+}
+
+bool test_flirt_pat_partial_mask(void) {
+	// Some architectures mask only a part of a byte, as 32-bit ARM branches do.
+	RzFlirtNode *node = parse_pat_info("55EB48 00 0000 0040 :0000 name \n---\n", RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	mu_assert_notnull(node, "node");
+	RzFlirtNode *child = rz_list_first_val(node->child_list);
+	mu_assert_notnull(child, "child");
+	child->pattern_mask[1] = 0xF0;
+	char *pat = write_pat(node);
+	mu_assert_streq(pat,
+		"55..48.......................................................... 00 0000 0040 :0000 name \n"
+		"---\n",
+		"a partly masked byte is variant");
+	free(pat);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_pat_optimize_nested_prefixes(void) {
+	// The pattern of every function is the beginning of the next one, or differs in the last byte.
+	const char *pat =
+		"5548 00 0000 0002 :0000 short\n"
+		"554889E5 00 0000 0004 :0000 longer\n"
+		"554889E5C3 00 0000 0005 :0000 longest\n"
+		"554889E5C4 00 0000 0005 :0000 other\n"
+		"5548 00 0000 0003 :0000 short_too\n"
+		"554889E5 00 0000 0006 :0000 longer_too\n"
+		"5549 00 0000 0002 :0000 unrelated\n"
+		"---\n";
+	static const char *const names[] = { "short ", "longer ", "longest ", "other ", "short_too ", "longer_too ", "unrelated " };
+	RzFlirtInfo info = { 0 };
+	RzFlirtNode *node = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, &info);
+	mu_assert_notnull(node, "patterns that are the beginning of another one");
+	mu_assert_eq(info.type, RZ_FLIRT_FILE_TYPE_PAT, "type");
+	mu_assert_eq(info.u.pat.n_modules, 5, "number of leaves, two of them have two modules");
+
+	char *written = write_pat(node);
+	mu_assert_notnull(written, "write");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		mu_assert_notnull(strstr(written, names[i]), names[i]);
+	}
+	free(written);
+
+	RzBuffer *sig = rz_buf_new_empty(0);
+	RzFlirtCompressedOptions opts = {
+		.version = 10,
+		.arch = RZ_FLIRT_SIG_ARCH_386,
+		.libname = "test_nested",
+	};
+	mu_assert_true(rz_sign_flirt_write_compressed_pattern_to_buffer(node, sig, &opts), "write sig");
+	rz_sign_flirt_node_free(node);
+	rz_buf_seek(sig, 0, RZ_BUF_SET);
+	node = rz_sign_flirt_parse_compressed_pattern_from_buffer(sig, RZ_FLIRT_SIG_ARCH_ANY, NULL);
+	rz_buf_free(sig);
+	mu_assert_notnull(node, "read sig");
+	written = write_pat(node);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		mu_assert_notnull(strstr(written, names[i]), names[i]);
+	}
+	free(written);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_pat_optimize_long_patterns(void) {
+	// The common part is longer than what one node of the optimized tree can hold.
+	const char *pat = PATTERN_PART PATTERN_PART "01" PATTERN_PART PATTERN_PART " 00 0000 0040 :0000 first\n" PATTERN_PART PATTERN_PART "02" PATTERN_PART ".." PATTERN_PART " 00 0000 0040 :0000 second\n"
+						    "---\n";
+	RzFlirtNode *flat = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
+	mu_assert_notnull(flat, "flat");
+	mu_assert_eq(rz_list_length(flat->child_list), 2, "two functions");
+	char *expected = write_pat(flat);
+	rz_sign_flirt_node_free(flat);
+	RzFlirtNode *tree = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, NULL);
+	mu_assert_notnull(tree, "tree");
+	mu_assert_eq(rz_list_length(tree->child_list), 1, "common prefix");
+	char *written = write_pat(tree);
+	mu_assert_streq(written, expected, "the patterns are complete");
+	free(written);
+	free(expected);
+	rz_sign_flirt_node_free(tree);
+
+	pat = "55" PATTERN_PART ".." PATTERN_PART PATTERN_PART "AABB 00 0000 0040 :0000 first\n"
+	      "5501 00 0000 0040 :0000 second\n"
+	      "---\n";
+	tree = parse_pat_info(pat, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, NULL);
+	mu_assert_notnull(tree, "tree");
+	RzFlirtNode *middle = rz_list_first_val(tree->child_list);
+	mu_assert_notnull(middle, "common prefix");
+	mu_assert_eq(rz_list_length(middle->child_list), 2, "both functions");
+	RzFlirtNode *first = rz_list_last_val(middle->child_list);
+	mu_assert_eq(first->length, 78, "length without the common prefix");
+	mu_assert_eq(first->variant_mask, 1ull << 52, "variant byte");
+	rz_sign_flirt_node_free(tree);
+#undef PATTERN_PART
+	mu_end;
+}
+
+static RzSigDBEntry *new_entry(const char *bin_name, const char *path) {
+	RzSigDBEntry *entry = RZ_NEW0(RzSigDBEntry);
+	entry->bin_name = rz_str_dup(bin_name);
+	entry->file_path = rz_str_dup(path);
+	entry->short_path = entry->file_path;
+	return entry;
+}
+
+bool test_sigdb_merge_duplicates(void) {
+	RzSigDb *db = rz_sign_sigdb_new();
+	RzSigDb *other = rz_sign_sigdb_new();
+	mu_assert_true(rz_sign_sigdb_add_entry(db, new_entry("elf", "a.sig")), "add");
+	mu_assert_true(rz_sign_sigdb_add_entry(other, new_entry("elf", "a.sig")), "add the same to the other");
+	mu_assert_true(rz_sign_sigdb_add_entry(other, new_entry("pe", "b.sig")), "add another");
+	mu_assert_true(rz_sign_sigdb_merge(db, other), "merge");
+	mu_assert_eq(ht_pu_size(db->entries), 2, "entries of both");
+	mu_assert_eq(ht_pu_size(other->entries), 0, "moved");
+	mu_assert_true(other->entries->opt.finiKV != NULL, "the other database owns what is added later");
+	mu_assert_true(rz_sign_sigdb_add_entry(other, new_entry("elf", "c.sig")), "add later");
+	mu_assert_true(rz_sign_sigdb_merge(db, db), "merge with itself");
+	mu_assert_eq(ht_pu_size(db->entries), 2, "keeps the entries");
+	rz_sign_sigdb_free(other);
+	rz_sign_sigdb_free(db);
+	mu_end;
+}
+
+bool test_sigdb_list_without_path(void) {
+	RzSigDb *db = rz_sign_sigdb_new();
+	mu_assert_true(rz_sign_sigdb_add_entry(db, new_entry("elf", "a.sig")), "add");
+	mu_assert_true(rz_sign_sigdb_add_entry(db, new_entry("elf", NULL)), "add without path");
+	mu_assert_true(rz_sign_sigdb_add_entry(db, new_entry("pe", NULL)), "add another without path");
+	RzList *list = rz_sign_sigdb_list(db);
+	mu_assert_notnull(list, "list");
+	mu_assert_eq(rz_list_length(list), 3, "all entries");
+	RzSigDBEntry *last = rz_list_last_val(list);
+	mu_assert_streq(last->file_path, "a.sig", "sorted by path");
+	db->entries->opt.finiKV = NULL;
+	rz_sign_sigdb_free(db);
+	rz_list_free(list);
+	mu_end;
+}
+
+bool test_sigdb_load_long_path(void) {
+#define TEST_PATH_DEPTH  6
+#define TEST_NAME_LENGTH 200
+	char name[TEST_NAME_LENGTH + 1];
+	memset(name, 'd', sizeof(name));
+	name[TEST_NAME_LENGTH] = 0;
+	char *path = rz_file_temp("rz_test_sigdb_long");
+	const char *names[TEST_PATH_DEPTH + 4] = { name, name, name, name, name, name, "elf", "x86", "64", "a.pat" };
+	char *dirs[RZ_ARRAY_SIZE(names)];
+	bool created = true;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		created = created && rz_sys_mkdirp(path) && rz_file_is_directory(path);
+		dirs[i] = path;
+		path = rz_str_newf("%s" RZ_SYS_DIR "%s", path, names[i]);
+	}
+	const char *pat = "554889E5 00 0000 0020 :0000 name\n---\n";
+	created = created && rz_file_dump(path, (const ut8 *)pat, (int)strlen(pat), false);
+	RzSigDb *db = created ? rz_sign_sigdb_load_database(dirs[TEST_PATH_DEPTH], true) : NULL;
+	rz_file_rm(path);
+	free(path);
+	for (size_t i = RZ_ARRAY_SIZE(names); i > 0; i--) {
+		rz_file_rm(dirs[i - 1]);
+		free(dirs[i - 1]);
+	}
+	mu_assert_true(created, "create the sigdb");
+	mu_assert_notnull(db, "load");
+	RzList *list = rz_sign_sigdb_list(db);
+	mu_assert_eq(rz_list_length(list), 1, "found below a path of more than 1024 characters");
+	RzSigDBEntry *entry = rz_list_first_val(list);
+	mu_assert_streq(entry->short_path, "elf" RZ_SYS_DIR "x86" RZ_SYS_DIR "64" RZ_SYS_DIR "a.pat", "path in the sigdb");
+	mu_assert_streq(entry->base_name, "a.pat", "base name");
+	mu_assert_streq(entry->bin_name, "elf", "bin name");
+	mu_assert_streq(entry->arch_name, "x86", "arch name");
+	mu_assert_eq(entry->arch_bits, 64, "arch bits");
+	mu_assert_eq(entry->n_modules, 1, "modules");
+	mu_assert_null(entry->details, "details");
+	db->entries->opt.finiKV = NULL;
+	rz_sign_sigdb_free(db);
+	rz_list_free(list);
+#undef TEST_NAME_LENGTH
+#undef TEST_PATH_DEPTH
+	mu_end;
+}
+
 bool test_flirt_apply_without_functions(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "rz_core_new");
@@ -408,7 +679,366 @@ bool test_flirt_sigdb_apply_failure(void) {
 	mu_end;
 }
 
+bool test_flirt_layout(void) {
+	// The Odin version mirrors these structures.
+	mu_assert_eq(RZ_FLIRT_SIG_ARCH_ANY, 76, "number of architectures");
+	mu_assert_eq(sizeof(RzFlirtTailByte), 4, "RzFlirtTailByte");
+	mu_assert_eq(offsetof(RzFlirtTailByte, value), 2, "RzFlirtTailByte.value");
+	mu_assert_eq(sizeof(RzFlirtFunction), RZ_FLIRT_NAME_MAX + 8, "RzFlirtFunction");
+	mu_assert_eq(offsetof(RzFlirtFunction, offset), RZ_FLIRT_NAME_MAX, "RzFlirtFunction.offset");
+	mu_assert_eq(offsetof(RzFlirtFunction, negative_offset), RZ_FLIRT_NAME_MAX + 4, "RzFlirtFunction.negative_offset");
+	mu_assert_eq(offsetof(RzFlirtFunction, is_local), RZ_FLIRT_NAME_MAX + 5, "RzFlirtFunction.is_local");
+	mu_assert_eq(offsetof(RzFlirtFunction, is_collision), RZ_FLIRT_NAME_MAX + 6, "RzFlirtFunction.is_collision");
+	mu_assert_eq(offsetof(RzFlirtModule, crc16), 4, "RzFlirtModule.crc16");
+	mu_assert_eq(offsetof(RzFlirtModule, length), 8, "RzFlirtModule.length");
+	mu_assert_eq(offsetof(RzFlirtModule, tail_bytes), offsetof(RzFlirtModule, public_functions) + sizeof(void *), "RzFlirtModule.tail_bytes");
+	mu_assert_eq(sizeof(RzFlirtModule), offsetof(RzFlirtModule, public_functions) + 3 * sizeof(void *), "RzFlirtModule");
+	mu_assert_eq(offsetof(RzFlirtNode, module_list), sizeof(void *), "RzFlirtNode.module_list");
+	mu_assert_eq(offsetof(RzFlirtNode, length), 2 * sizeof(void *), "RzFlirtNode.length");
+	mu_assert_eq(offsetof(RzFlirtNode, pattern_bytes), offsetof(RzFlirtNode, variant_mask) + 8, "RzFlirtNode.pattern_bytes");
+	mu_assert_eq(offsetof(RzFlirtNode, pattern_mask), offsetof(RzFlirtNode, pattern_bytes) + sizeof(void *), "RzFlirtNode.pattern_mask");
+	mu_assert_eq(offsetof(RzFlirtSigInfo, architecture), 1, "RzFlirtSigInfo.architecture");
+	mu_assert_eq(offsetof(RzFlirtSigInfo, n_modules), 4, "RzFlirtSigInfo.n_modules");
+	mu_assert_eq(offsetof(RzFlirtSigInfo, name), 8, "RzFlirtSigInfo.name");
+	mu_assert_eq(offsetof(RzFlirtInfo, u), sizeof(void *), "RzFlirtInfo.u");
+	mu_assert_eq(sizeof(RzFlirtInfo), 8 + 2 * sizeof(void *), "RzFlirtInfo");
+	mu_assert_eq(offsetof(RzFlirtCompressedOptions, arch), 1, "RzFlirtCompressedOptions.arch");
+	mu_assert_eq(offsetof(RzFlirtCompressedOptions, file), 4, "RzFlirtCompressedOptions.file");
+	mu_assert_eq(offsetof(RzFlirtCompressedOptions, os), 8, "RzFlirtCompressedOptions.os");
+	mu_assert_eq(offsetof(RzFlirtCompressedOptions, app), 10, "RzFlirtCompressedOptions.app");
+	mu_assert_eq(offsetof(RzFlirtCompressedOptions, deflate), 12, "RzFlirtCompressedOptions.deflate");
+	mu_assert_eq(offsetof(RzFlirtCompressedOptions, libname), 16, "RzFlirtCompressedOptions.libname");
+	mu_assert_eq(offsetof(RzSigDBEntry, arch_bits), 2 * sizeof(void *), "RzSigDBEntry.arch_bits");
+	mu_assert_eq(offsetof(RzSigDBEntry, base_name), 3 * sizeof(void *), "RzSigDBEntry.base_name");
+	mu_assert_eq(offsetof(RzSigDBEntry, file_path), 5 * sizeof(void *), "RzSigDBEntry.file_path");
+	mu_assert_eq(offsetof(RzSigDBEntry, n_modules), 7 * sizeof(void *), "RzSigDBEntry.n_modules");
+	mu_assert_eq(sizeof(RzSigDb), sizeof(void *), "RzSigDb");
+	mu_assert_eq(offsetof(RzIOBind, io), sizeof(void *), "RzIOBind.io");
+	mu_assert_eq(offsetof(RzIOBind, read_at), 9 * sizeof(void *), "RzIOBind.read_at");
+	if (sizeof(void *) == 8) {
+		mu_assert_eq(offsetof(RzAnalysisFunction, type), 12, "RzAnalysisFunction.type");
+		mu_assert_eq(offsetof(RzAnalysisFunction, addr), 24, "RzAnalysisFunction.addr");
+		mu_assert_eq(offsetof(RzAnalysisFunction, ninstr), 140, "RzAnalysisFunction.ninstr");
+		mu_assert_eq(offsetof(RzAnalysisFunction, bbs), 152, "RzAnalysisFunction.bbs");
+		mu_assert_eq(sizeof(RzAnalysisFunction), 200, "RzAnalysisFunction");
+	}
+	mu_end;
+}
+
+#define SIG_PRELUDE "554889E5909090909090909090909090909090909090909090909090909090C3"
+
+static RzFlirtNode *parse_pat(const char *pat) {
+	RzBuffer *buffer = rz_buf_new_with_string(pat);
+	RzFlirtNode *node = rz_sign_flirt_parse_string_pattern_from_buffer(buffer, RZ_FLIRT_NODE_OPTIMIZE_NORMAL, NULL);
+	rz_buf_free(buffer);
+	return node;
+}
+
+static RzFlirtNode *parse_sig(const ut8 *bytes, size_t length) {
+	RzBuffer *buffer = rz_buf_new_with_bytes(bytes, length);
+	RzFlirtNode *node = rz_sign_flirt_parse_compressed_pattern_from_buffer(buffer, RZ_FLIRT_SIG_ARCH_ANY, NULL);
+	rz_buf_free(buffer);
+	return node;
+}
+
+static bool write_sig(const RzFlirtNode *node, RzBuffer *buffer, ut8 version) {
+	RzFlirtCompressedOptions opts = {
+		.version = version,
+		.arch = RZ_FLIRT_SIG_ARCH_386,
+		.file = RZ_FLIRT_SIG_FILE_ALL,
+		.os = RZ_FLIRT_SIG_OS_ALL,
+		.app = RZ_FLIRT_SIG_APP_ALL,
+		.libname = "test",
+	};
+	return rz_sign_flirt_write_compressed_pattern_to_buffer(node, buffer, &opts);
+}
+
+static RzFlirtNode *sig_roundtrip(const RzFlirtNode *node, ut8 version) {
+	RzBuffer *buffer = rz_buf_new_with_bytes(NULL, 0);
+	RzFlirtNode *result = NULL;
+	if (write_sig(node, buffer, version)) {
+		rz_buf_seek(buffer, 0, RZ_BUF_SET);
+		result = rz_sign_flirt_parse_compressed_pattern_from_buffer(buffer, RZ_FLIRT_SIG_ARCH_ANY, NULL);
+	}
+	rz_buf_free(buffer);
+	return result;
+}
+
+static RzFlirtModule *nth_module(const RzFlirtNode *root, ut32 n) {
+	RzFlirtNode *child = root ? rz_list_first_val(root->child_list) : NULL;
+	return child ? rz_list_get_n(child->module_list, n) : NULL;
+}
+
+static bool is_function(const RzFlirtFunction *function, const char *name, ut32 offset) {
+	return function && !strcmp(function->name, name) && function->offset == offset;
+}
+
+// A version 10 signature whose library name is "x". The tree follows.
+#define SIG_V10_HEADER \
+	'I', 'D', 'A', 'S', 'G', 'N', 10, 0, \
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, \
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, \
+		0, 0, 0, 0, 32, 0, 0, 0, 'x'
+// One node with the byte 0x90 and one module, whose public functions follow.
+#define SIG_ONE_MODULE 1, 1, 0, 0x90, 0, 0, 0x11, 0x22, 0x40
+
+bool test_flirt_sig_roundtrip_all_versions(void) {
+	// The length and the offsets need 15 bits, the most of old versions.
+	RzFlirtNode *node = parse_pat(
+		SIG_PRELUDE " 04 1111 7F00 :0000 mod_a :4567 end_a ^6010 ref_a AABB\n" SIG_PRELUDE " 04 1111 0040 :0000 mod_b\n"
+			    "---\n");
+	mu_assert_notnull(node, "parsed pat");
+	mu_assert_eq(rz_list_length(nth_module(node, 1)->tail_bytes), 2, "two tail bytes");
+	for (ut8 version = 5; version <= 10; version++) {
+		RzFlirtNode *copy = sig_roundtrip(node, version);
+		mu_assert_notnull(copy, "parse the written sig");
+		RzFlirtModule *mod_b = nth_module(copy, 0);
+		RzFlirtModule *mod_a = nth_module(copy, 1);
+		mu_assert_notnull(mod_a, "both modules");
+		mu_assert_true(is_function(rz_list_first_val(mod_b->public_functions), "mod_b", 0), "mod_b");
+		mu_assert_eq(mod_a->length, 0x7f00, "length");
+		mu_assert_eq(rz_list_length(mod_a->public_functions), 2, "public functions");
+		mu_assert_true(is_function(rz_list_first_val(mod_a->public_functions), "mod_a", 0), "mod_a");
+		mu_assert_true(is_function(rz_list_last_val(mod_a->public_functions), "end_a", 0x4567), "end_a");
+		mu_assert_eq(rz_list_length(mod_a->referenced_functions), 1, "referenced functions");
+		RzFlirtFunction *reference = rz_list_first_val(mod_a->referenced_functions);
+		mu_assert_true(is_function(reference, "ref_a", 0x6010), "ref_a");
+		mu_assert_false(reference->negative_offset, "positive offset");
+		// Older versions have only one tail byte.
+		mu_assert_eq(rz_list_length(mod_a->tail_bytes), version < 8 ? 1 : 2, "tail bytes");
+		RzFlirtTailByte *tail = rz_list_first_val(mod_a->tail_bytes);
+		mu_assert_eq(tail->value, 0xaa, "first tail byte");
+		rz_sign_flirt_node_free(copy);
+	}
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_sig_write_too_big_for_version(void) {
+	const char *pats[] = {
+		SIG_PRELUDE " 00 0000 12345 :0000 long_module\n---\n",
+		SIG_PRELUDE " 00 0000 0040 :12345 far_function\n---\n",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(pats); i++) {
+		RzFlirtNode *node = parse_pat(pats[i]);
+		mu_assert_notnull(node, "parsed pat");
+		RzBuffer *buffer = rz_buf_new_with_bytes(NULL, 0);
+		mu_assert_false(write_sig(node, buffer, 8), "more than 15 bits need version 9");
+		rz_buf_free(buffer);
+		RzFlirtNode *copy = sig_roundtrip(node, 9);
+		RzFlirtModule *module = nth_module(copy, 0);
+		mu_assert_notnull(module, "version 9");
+		RzFlirtFunction *function = rz_list_first_val(module->public_functions);
+		mu_assert_eq(module->length + function->offset, i ? 0x12385 : 0x12345, "the value is kept");
+		rz_sign_flirt_node_free(copy);
+		rz_sign_flirt_node_free(node);
+	}
+	mu_end;
+}
+
+bool test_flirt_sig_same_crc_other_length(void) {
+	RzFlirtNode *node = parse_pat(
+		SIG_PRELUDE " 04 1111 0040 :0000 mod_a\n" SIG_PRELUDE " 07 1111 0040 :0000 mod_b\n"
+			    "---\n");
+	mu_assert_notnull(node, "parsed pat");
+	RzFlirtNode *copy = sig_roundtrip(node, 10);
+	mu_assert_notnull(nth_module(copy, 1), "two modules");
+	mu_assert_eq(nth_module(copy, 0)->crc_length, 4, "length of the first checksum");
+	mu_assert_eq(nth_module(copy, 1)->crc_length, 7, "length of the second checksum");
+	rz_sign_flirt_node_free(copy);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_sig_references(void) {
+	static const ut8 sig[] = {
+		SIG_V10_HEADER, SIG_ONE_MODULE, 0, 'f', 4, // f with references
+		3, // references
+		0x10, 3, 'a', 'b', 'c', // positive offset
+		0x20, 4, 'd', 'e', 'f', 0, // a NUL at the end of the name: negative offset
+		0x30, 0, 0 // no name
+	};
+	RzFlirtNode *node = parse_sig(sig, sizeof(sig));
+	RzFlirtModule *module = nth_module(node, 0);
+	mu_assert_notnull(module, "parsed sig");
+	mu_assert_eq(rz_list_length(module->referenced_functions), 3, "references");
+	RzFlirtFunction *positive = rz_list_get_n(module->referenced_functions, 0);
+	RzFlirtFunction *negative = rz_list_get_n(module->referenced_functions, 1);
+	RzFlirtFunction *unnamed = rz_list_get_n(module->referenced_functions, 2);
+	mu_assert_true(is_function(positive, "abc", 0x10), "first reference");
+	mu_assert_false(positive->negative_offset, "positive offset");
+	mu_assert_true(is_function(negative, "def", 0x20), "second reference");
+	mu_assert_true(negative->negative_offset, "negative offset");
+	mu_assert_true(is_function(unnamed, "", 0x30), "third reference");
+	mu_assert_false(unnamed->negative_offset, "no name");
+
+	// Only the first reference is written.
+	free(rz_list_pop_head(module->referenced_functions));
+	RzFlirtNode *copy = sig_roundtrip(node, 10);
+	mu_assert_notnull(nth_module(copy, 0), "written sig");
+	negative = rz_list_first_val(nth_module(copy, 0)->referenced_functions);
+	mu_assert_true(is_function(negative, "def", 0x20), "written reference");
+	mu_assert_true(negative->negative_offset, "written negative offset");
+	rz_sign_flirt_node_free(copy);
+
+	// The NUL needs a place in the longest name that can be read.
+	negative = rz_list_first_val(module->referenced_functions);
+	memset(negative->name, 'n', RZ_FLIRT_NAME_MAX - 1);
+	copy = sig_roundtrip(node, 10);
+	mu_assert_notnull(nth_module(copy, 0), "written sig with a long name");
+	negative = rz_list_first_val(nth_module(copy, 0)->referenced_functions);
+	mu_assert_eq(strlen(negative->name), RZ_FLIRT_NAME_MAX - 2, "shortened name");
+	mu_assert_true(negative->negative_offset, "negative offset of a long name");
+	rz_sign_flirt_node_free(copy);
+
+	free(rz_list_pop_head(module->referenced_functions));
+	copy = sig_roundtrip(node, 10);
+	mu_assert_notnull(nth_module(copy, 0), "written sig without name");
+	mu_assert_true(is_function(rz_list_first_val(nth_module(copy, 0)->referenced_functions), "", 0x30), "written reference without name");
+	rz_sign_flirt_node_free(copy);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_sig_public_names(void) {
+	// A name that is too long, a function without a name and one after them.
+	static const ut8 head[] = { SIG_V10_HEADER, SIG_ONE_MODULE, 0 };
+	static const ut8 rest[] = { 1, 4, 0, 1, 4, 'e', 'n', 'd', 0 };
+	const size_t name_length = RZ_FLIRT_NAME_MAX + 100;
+	ut8 sig[sizeof(head) + RZ_FLIRT_NAME_MAX + 100 + sizeof(rest)];
+	memcpy(sig, head, sizeof(head));
+	memset(sig + sizeof(head), 'A', name_length);
+	memcpy(sig + sizeof(head) + name_length, rest, sizeof(rest));
+	RzFlirtNode *node = parse_sig(sig, sizeof(sig));
+	RzFlirtModule *module = nth_module(node, 0);
+	mu_assert_notnull(module, "parsed sig");
+	mu_assert_eq(rz_list_length(module->public_functions), 3, "public functions");
+	RzFlirtFunction *function = rz_list_first_val(module->public_functions);
+	mu_assert_eq(strlen(function->name), RZ_FLIRT_NAME_MAX - 1, "shortened name");
+	mu_assert_true(is_function(rz_list_get_n(module->public_functions, 1), "", 4), "no name");
+	mu_assert_true(is_function(rz_list_get_n(module->public_functions, 2), "end", 8), "last function");
+
+	RzFlirtNode *copy = sig_roundtrip(node, 10);
+	mu_assert_notnull(nth_module(copy, 0), "written sig");
+	module = nth_module(copy, 0);
+	mu_assert_eq(rz_list_length(module->public_functions), 3, "written public functions");
+	mu_assert_true(is_function(rz_list_get_n(module->public_functions, 1), "", 4), "written function without a name");
+	mu_assert_true(is_function(rz_list_get_n(module->public_functions, 2), "end", 8), "written last function");
+	rz_sign_flirt_node_free(copy);
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_sig_many_tail_bytes(void) {
+	RzFlirtNode *node = parse_pat(SIG_PRELUDE " 04 1111 0040 :0000 mod AA\n---\n");
+	mu_assert_notnull(node, "parsed pat");
+	RzFlirtModule *module = nth_module(node, 0);
+	for (ut32 i = 1; i < 0x4001; i++) {
+		RzFlirtTailByte *tail = RZ_NEW0(RzFlirtTailByte);
+		tail->offset = i;
+		tail->value = i;
+		rz_list_append(module->tail_bytes, tail);
+	}
+	// The number of tail bytes has 15 bits in version 8 and 9.
+	for (ut8 version = 8; version <= 10; version++) {
+		RzFlirtNode *copy = sig_roundtrip(node, version);
+		mu_assert_notnull(nth_module(copy, 0), "written sig");
+		RzList *tail_bytes = nth_module(copy, 0)->tail_bytes;
+		mu_assert_eq(rz_list_length(tail_bytes), 0x4001, "number of tail bytes");
+		RzFlirtTailByte *last = rz_list_last_val(tail_bytes);
+		mu_assert_eq(last->offset, 0x4000, "last tail byte");
+		rz_sign_flirt_node_free(copy);
+	}
+	rz_sign_flirt_node_free(node);
+	mu_end;
+}
+
+bool test_flirt_sig_malformed_tree(void) {
+	static const ut8 header[] = { SIG_V10_HEADER };
+	// More nodes than an int can count.
+	static const ut8 many_nodes[] = { SIG_V10_HEADER, 0xff, 0xff, 0xff, 0xff, 0xff };
+	mu_assert_null(parse_sig(many_nodes, sizeof(many_nodes)), "nodes are missing");
+
+	// Each node has an empty pattern and one child.
+	const size_t depth = 1 << 20;
+	const size_t length = sizeof(header) + 3 * depth;
+	ut8 *nested = RZ_NEWS0(ut8, length);
+	mu_assert_notnull(nested, "alloc nested");
+	memcpy(nested, header, sizeof(header));
+	for (size_t i = 0; i < depth; i++) {
+		nested[sizeof(header) + 3 * i] = 1;
+	}
+	mu_assert_null(parse_sig(nested, length), "tree is too deep");
+	free(nested);
+
+	// The compression flag without anything to decompress.
+	ut8 compressed[] = { SIG_V10_HEADER };
+	compressed[16] = 0x10;
+	rz_strbuf_init(&logged_errors);
+	rz_log_add_callback(collect_errors);
+	RzFlirtNode *node = parse_sig(compressed, sizeof(compressed));
+	rz_log_del_callback(collect_errors);
+	mu_assert_null(node, "nothing to decompress");
+	mu_assert_streq(rz_strbuf_get(&logged_errors), "ERROR: FLIRT: the signature body is empty\n", "the only error");
+	rz_strbuf_fini(&logged_errors);
+	mu_end;
+}
+
+static bool add_function(RzAnalysis *analysis, const char *name, ut64 addr, ut64 size) {
+	RzAnalysisFunction *f = rz_analysis_create_function(analysis, name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb = size ? rz_analysis_create_block(analysis, addr, size) : NULL;
+	if (bb) {
+		rz_analysis_function_add_block(f, bb);
+		rz_analysis_block_unref(bb);
+	}
+	return f && (bb || !size);
+}
+
+bool test_flirt_apply_unusual_functions(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	mu_assert_notnull(rz_core_file_open(core, "malloc://128", RZ_PERM_RWX, 0), "open malloc://128");
+	rz_core_bin_load(core, "malloc://128", 0);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	static const ut8 code[] = { 0x31, 0xc0, 0xc3, 0x90, 0x55, 0x5d, 0xc3 };
+	mu_assert_true(rz_io_write_at(core->io, 0, code, sizeof(code)), "write code");
+	mu_assert_true(add_function(core->analysis, "fcn.no_blocks", 0x60, 0), "function without blocks");
+	// The blocks of this function are more than INT_MAX bytes apart.
+	mu_assert_true(add_function(core->analysis, "fcn.sparse", 0, 3), "sparse function");
+	RzAnalysisBlock *far_block = rz_analysis_create_block(core->analysis, 0x90000000, 1);
+	mu_assert_notnull(far_block, "far block");
+	rz_analysis_function_add_block(rz_analysis_get_function_at(core->analysis, 0), far_block);
+	rz_analysis_block_unref(far_block);
+	mu_assert_true(add_function(core->analysis, "fcn.normal", 4, 3), "normal function");
+
+	char *tmp = rz_file_temp("rz_test_flirt_unusual");
+	mu_assert_notnull(tmp, "rz_file_temp");
+	char *path = rz_str_newf("%s.pat", tmp);
+	free(tmp);
+	const char *pat = "31C0C3 00 0000 0003 :0000 clear\n555DC3 00 0000 0003 :0000 nothing\n---\n";
+	mu_assert_true(rz_file_dump(path, (const ut8 *)pat, (int)strlen(pat), false), "dump pat");
+	bool applied = rz_sign_flirt_apply(core->analysis, path, RZ_FLIRT_SIG_ARCH_ANY);
+	rz_file_rm(path);
+	free(path);
+	mu_assert_true(applied, "applied");
+	mu_assert_streq(rz_analysis_get_function_at(core->analysis, 0)->name, "flirt.clear", "sparse function");
+	mu_assert_streq(rz_analysis_get_function_at(core->analysis, 4)->name, "flirt.nothing", "normal function");
+	mu_assert_streq(rz_analysis_get_function_at(core->analysis, 0x60)->name, "fcn.no_blocks", "function without blocks");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_flirt_layout);
+	mu_run_test(test_flirt_sig_roundtrip_all_versions);
+	mu_run_test(test_flirt_sig_write_too_big_for_version);
+	mu_run_test(test_flirt_sig_same_crc_other_length);
+	mu_run_test(test_flirt_sig_references);
+	mu_run_test(test_flirt_sig_public_names);
+	mu_run_test(test_flirt_sig_many_tail_bytes);
+	mu_run_test(test_flirt_sig_malformed_tree);
+	mu_run_test(test_flirt_apply_unusual_functions);
 	test_flirt_pat_run(parse_signature);
 	test_flirt_pat_run(parse_comment);
 	test_flirt_pat_run(parse_trailer);
@@ -419,6 +1049,15 @@ int all_tests() {
 	mu_run_test(test_flirt_pat_unsorted_local_apply_no_delete);
 	mu_run_test(test_flirt_sig_truncated_multimodule_no_double_free);
 	mu_run_test(test_flirt_write_nondeflate_error_no_double_free);
+	mu_run_test(test_flirt_pat_empty_lines);
+	mu_run_test(test_flirt_pat_large_reference_offset);
+	mu_run_test(test_flirt_pat_tail_offset_limit);
+	mu_run_test(test_flirt_pat_partial_mask);
+	mu_run_test(test_flirt_pat_optimize_nested_prefixes);
+	mu_run_test(test_flirt_pat_optimize_long_patterns);
+	mu_run_test(test_sigdb_merge_duplicates);
+	mu_run_test(test_sigdb_list_without_path);
+	mu_run_test(test_sigdb_load_long_path);
 	mu_run_test(test_flirt_apply_without_functions);
 	mu_run_test(test_flirt_sigdb_apply_failure);
 	return tests_passed != tests_run;

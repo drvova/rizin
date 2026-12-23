@@ -23,7 +23,7 @@
  * This will make the search use the regex, instead of comparing the bytes.
  * The \p mask is ignored in this case.
  *
- * \return The initalized pattern or NULL in case of failure.
+ * \return The initalized pattern or NULL in case of failure, e.g. if the regex is invalid.
  */
 RZ_API RZ_OWN RzSearchBytesPattern *rz_search_bytes_pattern_new(RZ_OWN ut8 *bytes, RZ_NULLABLE RZ_OWN ut8 *mask, size_t length, RZ_NULLABLE const char *pattern_desc, bool compile_regex) {
 	rz_return_val_if_fail(bytes && length > 0, NULL);
@@ -35,10 +35,14 @@ RZ_API RZ_OWN RzSearchBytesPattern *rz_search_bytes_pattern_new(RZ_OWN ut8 *byte
 		return NULL;
 	}
 	pat->bytes = bytes;
+	pat->mask = mask;
 	if (compile_regex) {
 		pat->regex = rz_regex_new_bytes(bytes, length, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT, NULL);
+		if (!pat->regex) {
+			rz_search_bytes_pattern_free(pat);
+			return NULL;
+		}
 	}
-	pat->mask = mask;
 	pat->length = length;
 	pat->pattern_desc = pattern_desc;
 	return pat;
@@ -74,9 +78,13 @@ RZ_API size_t rz_search_bytes_pattern_len(RZ_NONNULL const RzSearchBytesPattern 
 	return bp->length;
 }
 
+static RZ_OWN ut8 *copy_mask(RZ_NULLABLE const ut8 *mask, size_t length) {
+	return mask ? rz_new_copy(length, mask) : NULL;
+}
+
 RZ_API RZ_OWN RzSearchBytesPattern *rz_search_bytes_pattern_copy(RZ_NONNULL RZ_BORROW RzSearchBytesPattern *hp) {
 	rz_return_val_if_fail(hp, NULL);
-	return rz_search_bytes_pattern_new(rz_new_copy(hp->length, hp->bytes), rz_new_copy(hp->length, hp->mask), hp->length, hp->pattern_desc, hp->regex != NULL);
+	return rz_search_bytes_pattern_new(rz_new_copy(hp->length, hp->bytes), copy_mask(hp->mask, hp->length), hp->length, hp->pattern_desc, hp->regex != NULL);
 }
 
 static bool parse_custom_mask(const char *bytes_pattern, const RzRegexMatch *mask_match, const RzRegexMatch *bytes_match, ut8 *mask) {
@@ -140,7 +148,7 @@ RZ_API RZ_OWN RzSearchBytesPattern *rz_search_parse_byte_pattern(const char *byt
 		RZ_LOG_ERROR("Pattern contains forbitten characters. Allowed is only '0x', '0-9', 'a-f', 'A-F', '.' and ':'.\n");
 		goto error;
 	}
-	RzRegex *regex = rz_regex_new("^(0x)?([a-fA-F.0-9]+)(:(0x)?([a-fA-F0-9.]+))?", RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
+	RzRegex *regex = rz_regex_new("^(0x)?([a-fA-F.0-9]+)(:(0x)?([a-fA-F0-9.]+))?$", RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, NULL);
 	matches = rz_regex_match_all_not_grouped(regex, byte_pattern, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
 	rz_regex_free(regex);
 
@@ -222,9 +230,7 @@ static bool bytes_find(RzSearchFindOpt *fopts, void *user, ut64 address, const R
 	rz_pvector_foreach (patterns, it) {
 		RzSearchBytesPattern *hp = (RzSearchBytesPattern *)*it;
 		if (hp->regex) {
-			RzRegexMulti *re = rz_regex_multi_clone(hp->regex, true);
 			RzPVector *matches = fopts->match_overlap ? rz_regex_match_all_overlap(hp->regex, (const char *)raw_buf, size, 0, RZ_REGEX_DEFAULT) : rz_regex_match_all(hp->regex, (const char *)raw_buf, size, 0, RZ_REGEX_DEFAULT);
-			rz_regex_free_multi_clone(re);
 			void **it;
 			RzPVector *match;
 			rz_pvector_foreach (matches, it) {
@@ -342,7 +348,7 @@ RZ_API bool rz_search_collection_bytes_add(RZ_NONNULL RzSearchCollection *col, R
 		return false;
 	}
 
-	RzSearchBytesPattern *hp = rz_search_bytes_pattern_new(rz_new_copy(length, bytes), rz_new_copy(length, mask), length, pattern_desc, false);
+	RzSearchBytesPattern *hp = rz_search_bytes_pattern_new(rz_new_copy(length, bytes), copy_mask(mask, length), length, pattern_desc, false);
 	if (!hp) {
 		return false;
 	} else if (!rz_pvector_push((RzPVector *)col->user, hp)) {

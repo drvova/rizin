@@ -3759,7 +3759,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETI("rzil.step.max", 0, "Maximum number of steps for aezsu/aezsue (0 = unlimited)");
 
 	/* FLIRT config */
-	SETBPREF("flirt.sig.library", RZ_FLIRT_LIBRARY_NAME_DFL, "FLIRT library name for sig format");
+	SETPREF("flirt.sig.library", RZ_FLIRT_LIBRARY_NAME_DFL, "FLIRT library name for sig format");
 	SETI("flirt.sig.version", 10, "FLIRT version for sig format");
 	n = NODECB("flirt.sig.file", "all", &cb_flirt);
 	SETDESC(n, "FLIRT file list (comma separated) for sig format");

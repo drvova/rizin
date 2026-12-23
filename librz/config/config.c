@@ -929,8 +929,10 @@ RZ_IPI bool rz_config_var_set_string(RzConfigVar *var, const char *value) {
 	} else if (!config_var_is_valid_value(var, value)) {
 		return false;
 	}
+	// value may be a part of the current one.
+	char *copy = rz_str_dup(value);
 	free(var->value.string);
-	var->value.string = rz_str_dup(value);
+	var->value.string = copy;
 	return true;
 }
 
@@ -947,15 +949,24 @@ RZ_IPI bool rz_config_var_set_set(RzConfigVar *var, const RzSetS *value) {
 		return false;
 	}
 
+	// value may be the current one.
+	RzSetS *copy = rz_config_dup_set(value);
 	rz_set_s_free(var->value.set);
-	var->value.set = rz_config_dup_set(value);
+	var->value.set = copy;
 	return true;
 }
 
+/**
+ * \brief      Like rz_config_var_set_set(), but takes the ownership of the value, also on failure.
+ */
 RZ_IPI bool rz_config_var_set_set2(RzConfigVar *var, RZ_OWN RzSetS *value) {
+	if (!RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_SET)) {
+		rz_set_s_free(value);
+	}
 	config_var_assert_return(RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_SET), var->name, false);
 	if (rz_config_var_is_readonly(var)) {
 		RZ_LOG_ERROR("config: '%s' is a read only variable\n", var->name);
+		rz_set_s_free(value);
 		return false;
 	}
 
@@ -1006,8 +1017,8 @@ static bool config_set_var_interval_from_string(RzConfigVar *var, const char *va
 	config_var_assert_return(RZ_CONFIG_VAR_IS_TYPE(var->flags, RZ_CONFIG_VAR_TYPE_ITV), var->name, false);
 
 	RzInterval itv = { 0 };
-	RzList *list = rz_str_split_duplist(value, ",", true);
-	if (rz_list_length(list) == 2) {
+	RzList *list = value ? rz_str_split_duplist(value, ",", true) : NULL;
+	if (list && rz_list_length(list) == 2) {
 		ut64 from = rz_num_get(NULL, rz_list_first_val(list));
 		ut64 to = rz_num_get(NULL, rz_list_last_val(list));
 		if (to < from) {
@@ -1058,10 +1069,16 @@ RZ_IPI bool rz_config_toggle_var_bool(RzConfigVar *var) {
  * \return     On success return true, otherwise false
  */
 RZ_API bool rz_config_toggle_bool(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *name) {
+	rz_return_val_if_fail(cfg && RZ_STR_ISNOTEMPTY(name), false);
+
 	RzConfigEntry *entry = config_find_entry(cfg, name);
 	if (!entry) {
 		RZ_LOG_ERROR("config: variable '%s' does not exist.\n", name);
 		return false;
+	}
+
+	if (!entry->is_variable) {
+		return rz_config_toggle(cfg, name);
 	}
 
 	return rz_config_toggle_var_bool(&entry->var);
@@ -1085,8 +1102,7 @@ RZ_API bool rz_config_set_string(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char
 		return false;
 	}
 	if (!entry->is_variable) {
-		rz_config_set(cfg, name, value);
-		return true;
+		return rz_config_set(cfg, name, value) != NULL;
 	}
 
 	return rz_config_var_set_string(&entry->var, value);
@@ -1110,8 +1126,7 @@ RZ_API bool rz_config_set_integer(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const cha
 		return false;
 	}
 	if (!entry->is_variable) {
-		rz_config_set_i(cfg, name, value);
-		return true;
+		return rz_config_set_i(cfg, name, value) != NULL;
 	}
 
 	return rz_config_var_set_integer(&entry->var, value);
@@ -1135,8 +1150,7 @@ RZ_API bool rz_config_set_bool(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const char *
 		return false;
 	}
 	if (!entry->is_variable) {
-		rz_config_set_b(cfg, name, value);
-		return true;
+		return rz_config_set_b(cfg, name, value) != NULL;
 	}
 
 	return rz_config_var_set_bool(&entry->var, value);
@@ -1618,6 +1632,9 @@ RZ_API bool rz_config_set_options2(RZ_NONNULL RzConfig *cfg, RZ_NONNULL const ch
 
 /**
  * \brief      Sets the validator callback for a given RzConfigVar (owned types).
+ *
+ * The validator must not add variables to the configuration, because that moves
+ * the one which is being changed.
  *
  * \param[in]  cfg        The RzConfig to use
  * \param[in]  name       The name of the string type variable to update

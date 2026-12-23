@@ -7,7 +7,6 @@ import "base:intrinsics"
 import "core:c"
 
 // Mirrors RzDetectedString in rz_str_search.h. All members are owned.
-@(private = "file")
 Detected_String :: struct {
 	text:         [^]u8,
 	regex:        ^Regex_Multi,
@@ -22,7 +21,6 @@ Detected_String :: struct {
 }
 
 // Mirrors RzUtilStrScanOptions.
-@(private = "file")
 Scan_Options :: struct {
 	max_str_length:    c.size_t,
 	min_str_length:    c.size_t,

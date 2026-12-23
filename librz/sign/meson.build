@@ -6,6 +6,11 @@ rz_sign_sources = [
    'sign.c',
 ]
 
+if use_odin
+  subdir('odin')
+  rz_sign_sources = [rz_sign_odin]
+endif
+
 rz_sign_inc = [
   platform_inc,
 ]
@@ -23,6 +28,7 @@ rz_sign_deps = [
 rz_sign = library('rz_sign', rz_sign_sources,
   include_directories: rz_sign_inc,
   dependencies: rz_sign_deps,
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,
