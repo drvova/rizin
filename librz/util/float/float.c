@@ -1037,8 +1037,10 @@ RZ_API bool rz_float_set_from_inf(RZ_NONNULL RzFloat *f, bool is_negative) {
  * \return   On success returns true, otherwise false
  */
 RZ_API bool rz_float_set_from_zero(RZ_NONNULL RzFloat *f) {
-	rz_return_val_if_fail(f, false);
-	return rz_bv_set_all(f->s, false);
+	rz_return_val_if_fail(f && f->s, false);
+	// returns the new value of the bits
+	rz_bv_set_all(f->s, false);
+	return true;
 }
 
 /**

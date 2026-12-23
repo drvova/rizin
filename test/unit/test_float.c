@@ -2398,6 +2398,8 @@ bool rz_float_set_from_special_test(void) {
 	mu_assert_true(rz_float_is_nan(f32), "NaN");
 	mu_assert_true(rz_float_set_from_f32(f32, -1.5f), "set -1.5f");
 	mu_assert_streq_free(rz_float_as_hex_string(f32, true), "0xbfc00000", "-1.5f");
+	mu_assert_true(rz_float_set_from_zero(f32), "set zero");
+	mu_assert_streq_free(rz_float_as_hex_string(f32, true), "0x00000000", "zero");
 	rz_float_free(f32);
 
 	RzFloat *f64 = rz_float_new(RZ_FLOAT_IEEE754_BIN_64);
