@@ -1147,6 +1147,13 @@ bool test_rz_io_write_i(void) {
 	mu_assert_true(rz_io_write_i(io, 5, &val, 3, false), "write 3 bytes");
 	rz_io_read_at_mapped(io, 0, buf, 8);
 	mu_assert_memeq(buf, (const ut8 *)"\x44\x55\x66\x77\x88\x88\x77\x66", 8, "sizes which are not a power of 2");
+	// The bytes behind the map are not read, and are not filled with io->Oxff either
+	io->ff = 0;
+	io->va = true;
+	val = UT64_MAX;
+	mu_assert_false(rz_io_write_i(io, 0x100, &val, 8, false), "write unmapped, which leaves other data on the stack");
+	mu_assert_true(rz_io_read_i(io, 5, &val, 8, false), "read behind the end");
+	mu_assert_eq(val, 0x667788, "missing bytes are 0");
 	rz_io_free(io);
 	mu_end;
 }

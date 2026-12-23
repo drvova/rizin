@@ -39,7 +39,7 @@ RZ_API bool rz_io_is_valid_offset(RzIO *io, ut64 offset, int hasperm) {
 
 // this is wrong, there is more than big and little endian
 RZ_API bool rz_io_read_i(RzIO *io, ut64 addr, ut64 *val, int size, bool endian) {
-	ut8 buf[8];
+	ut8 buf[8] = { 0 };
 	rz_return_val_if_fail(io && val, false);
 	size = RZ_DIM(size, 1, 8);
 	if (!rz_io_read_at_mapped(io, addr, buf, size)) {
