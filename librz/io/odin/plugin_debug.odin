@@ -122,6 +122,12 @@ run_child :: proc "c" (user: rawptr) {
 	libc.exit(1)
 }
 
+// posix.WIFSTOPPED() of the Odin library is also true for the exit code 1.
+@(private = "file")
+is_stopped :: #force_inline proc "contextless" (status: c.int) -> bool {
+	return status & 0xff == 0x7f
+}
+
 // Waits until the child process has stopped or ended. Returns false after an
 // error.
 @(private = "file")
@@ -165,7 +171,7 @@ start_program :: proc "contextless" (io: ^Io, command: cstring) -> c.int {
 	if !ok {
 		return -1
 	}
-	if posix.WIFSTOPPED(status) {
+	if is_stopped(status) {
 		libc.fprintf(libc.stderr, "Process with PID %d started...\n", pid)
 		return pid
 	}

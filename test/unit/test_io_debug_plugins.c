@@ -643,28 +643,67 @@ static bool test_io_winedbg(void) {
 	mu_end;
 }
 
-/// The child process has a copy of the output that is not written yet
-static bool test_io_debug_buffered_output(void) {
-	char path[] = "/tmp/rz_test_output_XXXXXX";
+/**
+ * Redirect a stream to a new file
+ *
+ * \param path Template of the file name for mkstemp()
+ * \return Copy of the original file descriptor for end_capture()
+ */
+static int begin_capture(FILE *stream, char *path) {
 	int file = mkstemp(path);
-	mu_assert_true(file >= 0, "create the file");
-	fflush(stdout);
-	int saved = dup(STDOUT_FILENO);
-	dup2(file, STDOUT_FILENO);
-	printf("once");
-
-	RzIO *io = rz_io_new();
-	RzIODesc *desc = rz_io_open_nomap(io, "dbg:///nonexistent/program", RZ_PERM_RX, 0);
-	rz_io_free(io);
-
-	fflush(stdout);
-	dup2(saved, STDOUT_FILENO);
-	close(saved);
+	fflush(stream);
+	int saved = dup(fileno(stream));
+	dup2(file, fileno(stream));
 	close(file);
+	return saved;
+}
+
+/// Restore the stream and return what was written to it
+static char *end_capture(FILE *stream, char *path, int saved) {
+	fflush(stream);
+	dup2(saved, fileno(stream));
+	close(saved);
 	char *output = rz_file_slurp(path, NULL);
 	unlink(path);
-	mu_assert_null(desc, "open a missing program");
-	mu_assert_streq_free(output, "once", "output");
+	return output;
+}
+
+/**
+ * Open a debugged program that ends before it runs
+ *
+ * \param profile File name of the rz-run profile or NULL
+ * \param output Set to the text that was written to stdout
+ * \param errors Set to the text that was written to stderr
+ * \return Whether it was opened
+ */
+static bool open_failing_program(const char *profile, char **output, char **errors) {
+	char out_path[] = "/tmp/rz_test_output_XXXXXX";
+	char err_path[] = "/tmp/rz_test_errors_XXXXXX";
+	int saved_out = begin_capture(stdout, out_path);
+	int saved_err = begin_capture(stderr, err_path);
+	// The child process has a copy of the output that is not written yet
+	printf("once");
+	RzIO *io = rz_io_new();
+	io->runprofile = rz_str_dup(profile);
+	bool opened = rz_io_open_nomap(io, "dbg:///nonexistent/program", RZ_PERM_RX, 0) != NULL;
+	RZ_FREE(io->runprofile);
+	rz_io_free(io);
+	*errors = end_capture(stderr, err_path, saved_err);
+	*output = end_capture(stdout, out_path, saved_out);
+	return opened;
+}
+
+static bool test_io_debug_failing_program(void) {
+	// Without the profile the child process ends with 1
+	static const char *profiles[] = { NULL, "/nonexistent/profile" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(profiles); i++) {
+		char *output, *errors;
+		mu_assert_false(open_failing_program(profiles[i], &output, &errors), "open");
+		mu_assert_streq_free(output, "once", "output");
+		mu_assert_strcontains(errors, "Killing child process", "the process has ended");
+		mu_assert_null(strstr(errors, "started..."), "the program was not started");
+		free(errors);
+	}
 	mu_end;
 }
 
@@ -708,7 +747,7 @@ bool all_tests(void) {
 	mu_run_test(test_io_qnx_refused);
 	mu_run_test(test_io_winkd_close);
 	mu_run_test(test_io_winedbg);
-	mu_run_test(test_io_debug_buffered_output);
+	mu_run_test(test_io_debug_failing_program);
 	mu_run_test(test_io_pidof);
 	return tests_passed != tests_run;
 }
