@@ -132,6 +132,19 @@ static inline long get_seconds_since_12am31Dec1969(struct tm *time) {
 }
 
 /**
+ * \brief Returns the seconds between two representations of the same time in different time zones
+ */
+static long get_seconds_between(const struct tm *a, const struct tm *b) {
+	long days = a->tm_yday - b->tm_yday;
+	if (a->tm_year != b->tm_year) {
+		const int year = 1900 + RZ_MIN(a->tm_year, b->tm_year);
+		const int year_days = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 366 : 365;
+		days += a->tm_year > b->tm_year ? year_days : -year_days;
+	}
+	return days * 86400 + (a->tm_hour - b->tm_hour) * 3600 + (a->tm_min - b->tm_min) * 60 + a->tm_sec - b->tm_sec;
+}
+
+/**
  * \brief Converts an unix epoch timestamp to string
  *
  * \param  timestamp  The unix epoch timestamp
@@ -140,37 +153,40 @@ static inline long get_seconds_since_12am31Dec1969(struct tm *time) {
 RZ_API RZ_OWN char *rz_time_stamp_to_str(ut32 timestamp) {
 	char timestr_buf[ASCTIME_BUF_MINLEN];
 	time_t ts = (time_t)timestamp;
+#if __UNIX__
+	// localtime_r() may miss a change of the time zone
+	tzset();
+#endif
 	struct tm gmt_tm;
 	rz_gmtime_r(&ts, &gmt_tm);
 	struct tm local_tm;
 	rz_localtime_r(&ts, &local_tm);
-	time_t gmt_time;
-	time_t local_time;
+	bool err = false;
 	long diff;
 	if (gmt_tm.tm_mday == 1 && gmt_tm.tm_mon == 0 && gmt_tm.tm_year == 70) {
-		gmt_time = get_seconds_since_12am31Dec1969(&gmt_tm);
-		local_time = get_seconds_since_12am31Dec1969(&local_tm);
+		long gmt_time = get_seconds_since_12am31Dec1969(&gmt_tm);
+		long local_time = get_seconds_since_12am31Dec1969(&local_tm);
 		diff = local_time - gmt_time;
+		err = gmt_time == -1 || local_time == -1;
 	} else {
-		gmt_time = mktime(&gmt_tm);
-		local_time = mktime(&local_tm);
-		diff = (long)difftime(local_time, gmt_time);
+		// mktime() does not help here, because it does not apply the daylight saving time to gmt_tm
+		diff = get_seconds_between(&local_tm, &gmt_tm);
 	}
-	bool err = gmt_time == -1 || local_time == -1;
 	char *timestr = rz_ctime_r(&ts, timestr_buf);
 	if (timestr) {
 		rz_str_trim(timestr);
-		long hours = diff / 3600;
+		const char sign = diff < 0 ? '-' : '+';
+		long hours = labs(diff / 3600);
 		long minutes = labs(diff % 3600 / 60);
 		long seconds = labs(diff % 3600 % 60);
 		if (err) {
 			timestr = rz_str_newf("%s ERR", timestr);
 		} else if (seconds) {
-			timestr = rz_str_newf("%s UTC%+ld:%ld:%ld", timestr, hours, minutes, seconds);
+			timestr = rz_str_newf("%s UTC%c%ld:%ld:%ld", timestr, sign, hours, minutes, seconds);
 		} else if (minutes) {
-			timestr = rz_str_newf("%s UTC%+ld:%ld", timestr, hours, minutes);
+			timestr = rz_str_newf("%s UTC%c%ld:%ld", timestr, sign, hours, minutes);
 		} else if (hours) {
-			timestr = rz_str_newf("%s UTC%+ld", timestr, hours);
+			timestr = rz_str_newf("%s UTC%c%ld", timestr, sign, hours);
 		} else {
 			timestr = rz_str_newf("%s UTC", timestr);
 		}
@@ -245,7 +261,8 @@ RZ_API RZ_OWN char *rz_time_date_dos_to_string(ut32 timestamp) {
  * \return           The timestamp in string format
  */
 RZ_API RZ_OWN char *rz_time_date_hfs_to_string(ut32 timestamp) {
-	timestamp += TIME_HFS_SINCE_1970; // add Mac HFS+ epoch
+	// Same as for Win32, earlier dates are not handled and defaulted to 0
+	timestamp = timestamp > TIME_HFS_SINCE_1970 ? timestamp - TIME_HFS_SINCE_1970 : 0;
 	return rz_time_stamp_to_str(timestamp);
 }
 
