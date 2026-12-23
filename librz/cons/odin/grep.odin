@@ -10,14 +10,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cons_hud_string :: proc(cons: ^Cons, text: cstring) -> cstring ---
-	rz_cons_less_str :: proc(cons: ^Cons, text, exit_keys: cstring) -> c.int ---
-	rz_cons_newline :: proc(cons: ^Cons) ---
-	rz_cons_println :: proc(cons: ^Cons, text: cstring) ---
-}
-
 @(private = "file")
 ESCAPE :: 0x1b
 

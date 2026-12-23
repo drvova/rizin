@@ -10,12 +10,6 @@ import "core:c/libc"
 import "core:sys/posix"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_line_get_prompt :: proc(line: ^Line) -> cstring ---
-	rz_line_set_prompt :: proc(line: ^Line, prompt: cstring) ---
-}
-
 // Returned by rz_cons_readchar() at the end of the input.
 @(private = "file")
 EOF :: -1

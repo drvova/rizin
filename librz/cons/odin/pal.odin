@@ -9,14 +9,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cons_color_random :: proc(cons: ^Cons, alpha: u8) -> Color ---
-	rz_cons_newline :: proc(cons: ^Cons) ---
-	rz_cons_printf :: proc(cons: ^Cons, format: cstring, #c_vararg args: ..any) -> c.int ---
-	rz_cons_strcat :: proc(cons: ^Cons, text: cstring) ---
-}
-
 @(private = "file")
 Palette_Key :: struct {
 	name:     cstring,

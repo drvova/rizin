@@ -8,12 +8,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_cons_printf :: proc(cons: ^Cons, format: cstring, #c_vararg args: ..any) -> c.int ---
-	rz_cons_get_size :: proc(cons: ^Cons, rows: ^c.int) -> c.int ---
-}
-
 @(private = "file")
 CAPACITY_WARNING :: "WARNING: Maximum completion capacity reached, increase scr.maxtab"
 

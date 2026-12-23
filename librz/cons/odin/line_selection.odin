@@ -9,15 +9,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_cons_printf :: proc(cons: ^Cons, format: cstring, #c_vararg args: ..any) -> c.int ---
-	rz_cons_memcat :: proc(cons: ^Cons, text: [^]u8, length: c.int) -> c.int ---
-	rz_cons_gotoxy :: proc(cons: ^Cons, x, y: c.int) ---
-	rz_cons_get_cur_line :: proc() -> c.int ---
-	rz_cons_flush :: proc(cons: ^Cons) ---
-}
-
 @(private = "file")
 append_text :: proc "contextless" (cons: ^Cons, text: string) {
 	rz_cons_memcat(cons, raw_data(text), c.int(len(text)))

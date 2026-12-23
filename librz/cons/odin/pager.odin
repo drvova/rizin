@@ -10,13 +10,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cons_hud_string :: proc(cons: ^Cons, text: cstring) -> cstring ---
-	rz_line_readline :: proc(line: ^Line) -> cstring ---
-	rz_line_set_prompt :: proc(line: ^Line, prompt: cstring) ---
-}
-
 @(private = "file")
 HELP :: " u/space  - page up/down\n" +
 	" jk       - line down/up\n" +

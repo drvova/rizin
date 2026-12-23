@@ -10,11 +10,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cons_cmd_help :: proc(cons: ^Cons, help: [^]cstring, use_color: c.bool) ---
-}
-
 // Longest expression with its NUL.
 @(private = "file")
 EXPRESSION_SIZE :: 4096

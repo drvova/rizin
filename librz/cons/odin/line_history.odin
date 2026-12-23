@@ -10,7 +10,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign {
-	rz_cons_printf :: proc(cons: ^Cons, format: cstring, #c_vararg args: ..any) -> c.int ---
 	fputs :: proc(text: cstring, stream: ^libc.FILE) -> c.int ---
 }
 

@@ -7,22 +7,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_cons_is_interactive :: proc(cons: ^Cons) -> c.bool ---
-	rz_cons_get_size :: proc(cons: ^Cons, rows: ^c.int) -> c.int ---
-	rz_cons_printf :: proc(cons: ^Cons, format: cstring, #c_vararg args: ..any) -> c.int ---
-	rz_cons_println :: proc(cons: ^Cons, text: cstring) ---
-	rz_cons_gotoxy :: proc(cons: ^Cons, x, y: c.int) ---
-	rz_cons_show_cursor :: proc(cons: ^Cons, cursor: c.int) ---
-	rz_cons_enable_mouse :: proc(cons: ^Cons, enable: c.bool) -> c.bool ---
-	rz_cons_set_raw :: proc(cons: ^Cons, raw: c.bool) ---
-	rz_cons_clear :: proc(cons: ^Cons) ---
-	rz_cons_flush :: proc(cons: ^Cons) ---
-	rz_cons_visual_flush :: proc(cons: ^Cons) ---
-	rz_cons_any_key :: proc(cons: ^Cons, message: cstring) -> c.int ---
-}
-
 // Longer filters are cut, and matches behind this size are not marked.
 @(private = "file")
 HUD_BUFFER_SIZE :: 512

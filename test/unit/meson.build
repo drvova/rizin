@@ -55,6 +55,7 @@ if get_option('enable_tests')
     'cons_histogram',
     'cons_html',
     'cons_hud',
+    'cons_input',
     'cons_line',
     'cons_pal',
     'cons_pager',

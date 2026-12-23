@@ -8,22 +8,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cons_grep :: proc(cons: ^Cons, grep: cstring) ---
-	rz_cons_pal_copy :: proc(destination, source: ^Context) ---
-	rz_cons_pal_free :: proc(state: ^Context) ---
-	rz_cons_pal_init :: proc(state: ^Context) ---
-	rz_cons_rgb_init :: proc() ---
-	rz_cons_rgb_str_off :: proc(cons: ^Cons, output: [^]u8, size: c.size_t, address: u64) -> cstring ---
-	rz_line_free :: proc(line: ^Line) ---
-	rz_line_new :: proc(cons: ^Cons) -> ^Line ---
-}
-
-@(private = "file")
-VERSION :: #config(RZ_VERSION, "")
-#assert(len(VERSION) > 0, "pass -define:RZ_VERSION")
-
 // Mirrors RZ_CONS_CMD_DEPTH.
 @(private = "file")
 COMMAND_DEPTH :: 100
@@ -44,7 +28,7 @@ interruptible_cons: ^Cons
 
 @(export)
 rz_cons_version :: proc "c" () -> cstring {
-	return VERSION
+	return util.RZ_VERSION
 }
 
 @(private = "file")

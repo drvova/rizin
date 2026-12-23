@@ -7,12 +7,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_cons_readchar :: proc(cons: ^Cons) -> c.int ---
-	rz_cons_arrow_to_hjkl :: proc(cons: ^Cons, key: c.int) -> c.int ---
-}
-
 Vi_Result :: enum {
 	// Continue in insert mode.
 	Done,

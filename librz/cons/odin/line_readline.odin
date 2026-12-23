@@ -8,18 +8,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_cons_readchar :: proc(cons: ^Cons) -> c.int ---
-	rz_cons_readchar_timeout :: proc(cons: ^Cons, milliseconds: u32) -> c.int ---
-	rz_cons_controlz :: proc(cons: ^Cons, key: c.int) -> c.int ---
-	rz_cons_get_size :: proc(cons: ^Cons, rows: ^c.int) -> c.int ---
-	rz_cons_set_raw :: proc(cons: ^Cons, raw: c.bool) ---
-	rz_cons_enable_mouse :: proc(cons: ^Cons, enable: c.bool) -> c.bool ---
-	rz_cons_clear_line :: proc(cons: ^Cons, stream: ^libc.FILE) ---
-	rz_cons_flush :: proc(cons: ^Cons) ---
-}
-
 @(private = "file")
 CTRL_A :: 1
 @(private = "file")

@@ -21,9 +21,15 @@ rz_cons_sources = [
   'emacs_mode.c'
 ]
 
+if use_odin
+  subdir('odin')
+  rz_cons_sources = [rz_cons_odin]
+endif
+
 rz_cons = library('rz_cons', rz_cons_sources,
   include_directories: [platform_inc],
   dependencies: [rz_util_dep],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

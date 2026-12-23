@@ -7,14 +7,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_cons_get_size :: proc(cons: ^Cons, rows: ^c.int) -> c.int ---
-	rz_cons_gotoxy :: proc(cons: ^Cons, x, y: c.int) ---
-	rz_cons_flush :: proc(cons: ^Cons) ---
-	rz_cons_clear_line :: proc(cons: ^Cons, stream: ^libc.FILE) ---
-}
-
 @(private = "file")
 print_bytes :: #force_inline proc "contextless" (bytes: []u8) {
 	libc.fwrite(raw_data(bytes), 1, c.size_t(len(bytes)), libc.stdout)

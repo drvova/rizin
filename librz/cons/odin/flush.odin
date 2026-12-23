@@ -11,12 +11,6 @@ import "core:c/libc"
 import "core:sys/posix"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cons_grepbuf :: proc(cons: ^Cons) ---
-	rz_cons_html_filter :: proc(cons: ^Cons, text: cstring, length: ^c.int) -> cstring ---
-}
-
 // Mirrors CONS_MAX_USER: ask before more bytes are printed.
 @(private = "file")
 MAX_UNCONFIRMED_SIZE :: 102400

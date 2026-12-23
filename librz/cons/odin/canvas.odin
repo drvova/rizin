@@ -6,11 +6,6 @@ package rz_cons
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cons_strcat :: proc(cons: ^Cons, str: cstring) ---
-}
-
 // Text with one of the codes RUNECODE_*, which take a single byte in a line.
 CODE_LINE_VERT :: "\xc8"
 CODE_CORNER_BR :: "\xca"

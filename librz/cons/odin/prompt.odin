@@ -5,11 +5,6 @@ package rz_cons
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_line_set_prompt :: proc(line: ^Line, prompt: cstring) ---
-}
-
 // Read a line with another prompt. text is shown in the prompt, or nil. Returns
 // nil for an empty line, otherwise a string which has to be freed.
 @(export)

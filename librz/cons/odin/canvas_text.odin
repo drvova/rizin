@@ -11,11 +11,6 @@ import util "rz:util/odin"
 // are columns, so a line with multibyte characters has more bytes than the canvas
 // is wide. The attributes are in a table, and apply until the next one.
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cons_get_rune :: proc(ch: u8) -> cstring ---
-}
-
 // Size of the longest string which rz_cons_get_rune() returns.
 @(private = "file")
 RUNE_MAX_SIZE :: 3
