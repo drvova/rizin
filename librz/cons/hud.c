@@ -49,6 +49,9 @@ RZ_API char *rz_cons_hud_string(RZ_NONNULL RZ_BORROW RzCons *cons, const char *s
 			os = o + i + 1;
 		}
 	}
+	if (*os && *os != '#') {
+		rz_list_append(fl, rz_str_dup(os));
+	}
 	ret = rz_cons_hud(cons, fl, NULL);
 	free(o);
 	rz_list_free(fl);
@@ -167,7 +170,7 @@ static RzList /*<char *>*/ *hud_filter(RzCons *cons, RzList /*<char *>*/ *list, 
 					rz_list_append(res, str);
 				} else {
 					// Otherwise we print the matching characters uppercase
-					for (j = 0; p[j]; j++) {
+					for (j = 0; p[j] && j < HUD_BUF_SIZE; j++) {
 						if (mask[j]) {
 							p[j] = toupper((unsigned char)p[j]);
 						}
@@ -199,7 +202,7 @@ static RzList /*<char *>*/ *hud_filter(RzCons *cons, RzList /*<char *>*/ *list, 
  * \param list List of candidate strings to display
  * \param prompt Optional prompt string shown above the filter line
  * \return Newly allocated copy of the selected entry, or NULL if cancelled or
- *         \p cons is non-interactive
+ *         \p cons is non-interactive or has no more input
  */
 RZ_API char *rz_cons_hud(RZ_NONNULL RZ_BORROW RzCons *cons, RzList /*<char *>*/ *list, const char *prompt) {
 	if (!rz_cons_is_interactive(cons)) {
@@ -258,7 +261,10 @@ RZ_API char *rz_cons_hud(RZ_NONNULL RZ_BORROW RzCons *cons, RzList /*<char *>*/ 
 		rz_list_free(filtered_list);
 #endif
 		rz_cons_visual_flush(cons);
-		(void)rz_line_readline(cons->line);
+		if (!rz_line_readline(cons->line)) {
+			// there is no more input
+			goto _beach;
+		}
 		rz_str_ncpy(user_input, cons->line->buffer.data, HUD_BUF_SIZE); // to search
 
 		if (!hud->activate) {
