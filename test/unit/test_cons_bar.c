@@ -62,9 +62,36 @@ bool test_rz_rangebar(void) {
 	mu_end;
 }
 
+bool test_rz_progressbar_narrow(void) {
+	RzBarOptions opts = { 0 };
+	mu_assert_streq_free(rz_strbuf_drain(rz_progressbar(&opts, 50, 16)), "[-]", "one column");
+	mu_assert_streq_free(rz_strbuf_drain(rz_progressbar(&opts, 50, 15)), "[]", "no columns");
+	mu_assert_streq_free(rz_strbuf_drain(rz_progressbar(&opts, 50, 3)), "[]", "too narrow");
+	mu_assert_streq_free(rz_strbuf_drain(rz_progressbar(&opts, 50, -20)), "[]", "negative width");
+	mu_end;
+}
+
+bool test_rz_rangebar_limits(void) {
+	RzBarOptions opts = { 0 };
+	const ut64 middle = 1ull << 39;
+	mu_assert_streq_free(rz_strbuf_drain(rz_rangebar(&opts, middle, middle + 5, 0, middle * 2, 10)),
+		"|-----#----|", "columns of more than 32 bits");
+	mu_assert_streq_free(rz_strbuf_drain(rz_rangebar(&opts, 0, 10, 0, 100, 0)), "||", "no columns");
+	mu_assert_streq_free(rz_strbuf_drain(rz_rangebar(&opts, 0, 10, 0, 100, -3)), "||", "negative width");
+
+	opts.color = true;
+	mu_assert_streq_free(rz_strbuf_drain(rz_rangebar(&opts, 25, 35, 0, 40, 4)),
+		"|--" Color_GREEN "##" Color_RESET "|", "color ends with the range");
+	mu_assert_streq_free(rz_strbuf_drain(rz_rangebar(&opts, 0, 5, 0, 20, 2)),
+		"|" Color_GREEN "#" Color_RESET "-|", "color ends inside of the bar");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_progressbar);
 	mu_run_test(test_rz_rangebar);
+	mu_run_test(test_rz_progressbar_narrow);
+	mu_run_test(test_rz_rangebar_limits);
 	return tests_passed != tests_run;
 }
 

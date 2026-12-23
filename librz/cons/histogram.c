@@ -313,8 +313,7 @@ RZ_API RZ_OWN RzStrBuf *rz_histogram_horizontal(RZ_NONNULL RzHistogramOptions *o
 
 		for (j = 0; j < cols; j++) {
 			int realJ = j * width / cols;
-			bool fill = cell_filled(opts, data, realJ, row_value, row_value_f,
-				vmin, vrange, data_storage_max);
+			bool fill = width > 0 && cell_filled(opts, data, realJ, row_value, row_value_f, vmin, vrange, data_storage_max);
 			render_chart_cell(buf, opts, fill, kol[koli], vline, block, is_baseline_row);
 		}
 		rz_strbuf_append(buf, "\n");
@@ -396,7 +395,7 @@ RZ_API RZ_OWN RzStrBuf *rz_histogram_vertical(RZ_NONNULL RzHistogramOptions *opt
 		int base = 0, k = 0;
 		if (step > 0) {
 			if (opts->offset) {
-				ut64 at = opts->offpos + (i * step);
+				ut64 at = opts->offpos + (ut64)i * step;
 				if (opts->cursor) {
 					if (i == opts->curpos) {
 						rz_strbuf_appendf(buf, Color_INVERT "> 0x%08" PFMT64x " " Color_RESET, at);
@@ -482,14 +481,20 @@ RZ_API void rz_histogram_interactive_free(RzHistogramInteractive *hist) {
 	free(hist);
 }
 
+// Number of screen columns, for which the terminal may report no size.
+static int interactive_width(const RzHistogramInteractive *hist) {
+	return hist->w > 0 ? hist->w : 80;
+}
+
 RZ_API void rz_histogram_interactive_zoom_in(RzHistogramInteractive *hist) {
+	const int width = interactive_width(hist);
 	hist->zoom += ZOOM_DEFAULT;
 	int logofwidth = 0;
-	while ((1 << logofwidth) <= hist->w) {
+	while ((1ull << logofwidth) <= width) {
 		logofwidth++;
 	}
 	logofwidth--;
-	if (hist->zoom > hist->size / hist->w + logofwidth) {
+	if (hist->zoom > hist->size / width + logofwidth) {
 		hist->zoom -= ZOOM_DEFAULT;
 	}
 }
@@ -654,7 +659,7 @@ static void render_visual_status(RzStrBuf *buf, const RzHistogramInteractive *hi
 	rz_strf(right, "0x%" PFMT64x "  %3d%%", cursor_off, percent);
 	left_len = (int)strlen(left);
 	right_len = (int)strlen(right);
-	total_w = hist->w > 0 ? (ut32)hist->w : 80;
+	total_w = interactive_width(hist);
 	rz_strbuf_append(buf, left);
 	if ((ut32)(left_len + right_len) + 1 <= total_w) {
 		int pad = (int)total_w - left_len - right_len;
@@ -703,7 +708,7 @@ static void render_visual_xaxis_ruler(RzStrBuf *buf, const RzHistogramInteractiv
 		space = 1;
 	}
 	for (int t = 0; t < ticks; t++) {
-		tick_cols[t] = (int)((ut64)t * space / (ticks - 1));
+		tick_cols[t] = ticks > 1 ? (int)((ut64)t * space / (ticks - 1)) : 0;
 	}
 	rz_strbuf_appendf(buf, "%*s", gutter_w, "");
 	next_tick = 0;
@@ -772,7 +777,8 @@ static ut64 histogram_column_value(const RzHistogramInteractive *hist, const ut8
 	ut64 curdata = 0;
 	if (sizeofonebar > 1) {
 		rj = adder + (int)j;
-		curdata = data[rj];
+		// There may be fewer values than columns.
+		curdata = rj < hist->size ? data[rj] : 0;
 	} else {
 		rj = adder + (j)*histogramwidth / (zoom * width);
 		rjnext = adder + (j + 1) * histogramwidth / (zoom * width);
@@ -919,9 +925,8 @@ RZ_API RZ_OWN RzStrBuf *rz_histogram_interactive_horizontal(RZ_NONNULL RzHistogr
 	}
 
 	RzHistogramOptions *opts = hist->opts;
-	ut32 width = hist->w;
-	ut32 height = hist->h;
-	ut32 rows = height > 0 ? height : 10;
+	ut32 width = interactive_width(hist);
+	ut32 rows = hist->h > 0 ? hist->h : 10;
 	rows--;
 	// Reserve 2 lines for the X-axis ruler (tick line + label line). The
 	// status line lives on the same final row as the prompt so it does not

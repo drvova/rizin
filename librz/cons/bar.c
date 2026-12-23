@@ -20,6 +20,8 @@ RZ_API RZ_OWN RzStrBuf *rz_progressbar(RZ_NONNULL RzBarOptions *opts, int pc, in
 		return NULL;
 	}
 	int i, cols = (width == -1) ? 78 : width;
+	// Columns for the brackets, the legend and a margin.
+	const int reserved = 15;
 	const char *h_line = opts->unicode ? RUNE_LONG_LINE_HORIZ : "-";
 	const char *block = opts->unicode ? UTF_BLOCK : "#";
 
@@ -27,7 +29,7 @@ RZ_API RZ_OWN RzStrBuf *rz_progressbar(RZ_NONNULL RzBarOptions *opts, int pc, in
 	if (opts->legend) {
 		rz_strbuf_appendf(buf, "%4d%% ", pc);
 	}
-	cols -= 15;
+	cols = cols > reserved ? cols - reserved : 0;
 	rz_strbuf_append(buf, "[");
 	for (i = cols * pc / 100; i; i--) {
 		rz_strbuf_append(buf, block);
@@ -59,8 +61,8 @@ RZ_API RZ_OWN RzStrBuf *rz_rangebar(RZ_NONNULL RzBarOptions *opts, ut64 startA, 
 	int cols = (width == -1) ? 78 : width;
 	const char *h_line = opts->unicode ? RUNE_LONG_LINE_HORIZ : "-";
 	const char *block = opts->unicode ? UTF_BLOCK : "#";
-	int mul = (max - min) / cols;
-	bool isFirst = true;
+	ut64 mul = cols > 0 ? (max - min) / cols : 0;
+	bool isFirst = true, isColored = false;
 	for (int j = 0; j < cols; j++) {
 		ut64 startB = min + (j * mul);
 		ut64 endB = min + ((j + 1) * mul);
@@ -68,14 +70,19 @@ RZ_API RZ_OWN RzStrBuf *rz_rangebar(RZ_NONNULL RzBarOptions *opts, ut64 startA, 
 			if (opts->color & isFirst) {
 				rz_strbuf_append(buf, Color_GREEN);
 				isFirst = false;
+				isColored = true;
 			}
 			rz_strbuf_append(buf, block);
 		} else {
 			if (!isFirst) {
 				rz_strbuf_append(buf, Color_RESET);
+				isColored = false;
 			}
 			rz_strbuf_append(buf, h_line);
 		}
+	}
+	if (isColored) {
+		rz_strbuf_append(buf, Color_RESET);
 	}
 	rz_strbuf_append(buf, "|");
 	return buf;
