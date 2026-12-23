@@ -4,6 +4,7 @@
 
 package rz_util
 
+import "base:intrinsics"
 import "core:c"
 
 // RFC 4648 Base64: 3 bytes are encoded as 4 symbols of 6 bits each.
@@ -61,11 +62,15 @@ rz_base64_encode :: proc "c" (destination: [^]u8, source: [^]u8, length: c.size_
 	}
 	input := source[:length]
 	written := 0
-	for len(input) > 0 {
+	for len(input) >= BASE64_BYTES {
+		symbols := base64_encode_group({input[0], input[1], input[2]})
+		intrinsics.unaligned_store((^[BASE64_SYMBOLS]u8)(&destination[written]), symbols)
+		input = input[BASE64_BYTES:]
+		written += BASE64_SYMBOLS
+	}
+	if len(input) > 0 {
 		group: [BASE64_BYTES]u8
 		count := copy(group[:], input)
-		input = input[count:]
-
 		symbols := base64_encode_group(group)
 		for &symbol in symbols[count + 1:] {
 			symbol = '='
