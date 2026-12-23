@@ -80,7 +80,8 @@ void parser_warning(CParserState *state, const char *fmt, ...) {
 static bool is_abstract_declarator(const char *declarator) {
 	return !strcmp(declarator, "abstract_pointer_declarator") ||
 		!strcmp(declarator, "abstract_array_declarator") ||
-		!strcmp(declarator, "abstract_function_declarator");
+		!strcmp(declarator, "abstract_function_declarator") ||
+		!strcmp(declarator, "abstract_parenthesized_declarator");
 }
 
 static bool is_declarator(const char *declarator) {
@@ -89,11 +90,13 @@ static bool is_declarator(const char *declarator) {
 		!strcmp(declarator, "function_declarator") ||
 		!strcmp(declarator, "identifier") ||
 		!strcmp(declarator, "field_identifier") ||
-		!strcmp(declarator, "parenthesized_declarator");
+		!strcmp(declarator, "parenthesized_declarator") ||
+		!strcmp(declarator, "attributed_declarator");
 }
 
 static bool is_function_declarator(const char *declarator) {
 	return !strcmp(declarator, "parenthesized_declarator") ||
+		!strcmp(declarator, "attributed_declarator") ||
 		!strcmp(declarator, "identifier");
 }
 
@@ -105,7 +108,33 @@ static bool is_type_declarator(const char *declarator) {
 	return !strcmp(declarator, "pointer_declarator") ||
 		!strcmp(declarator, "array_declarator") ||
 		!strcmp(declarator, "function_declarator") ||
+		!strcmp(declarator, "parenthesized_declarator") ||
+		!strcmp(declarator, "attributed_declarator") ||
 		!strcmp(declarator, "type_identifier");
+}
+
+/**
+ * \brief Applies one declarator of a declaration to the type which all its declarators share.
+ *
+ * In "int *a, b;" each declarator starts again from "int", so \p base is not changed.
+ *
+ * \param base The type in front of the declarators
+ * \param identifier Set to the name of the declarator, to be freed by the caller
+ * \return The type of the declarator, or NULL on failure, then \p identifier is NULL as well
+ */
+static RZ_OWN RzType *parse_declarator_of_type(CParserState *state, TSNode node, const char *text, const ParserTypePair *base, RZ_OUT char **identifier) {
+	*identifier = NULL;
+	ParserTypePair pair = {
+		.btype = base->btype,
+		.type = rz_type_clone_shallow(base->type)
+	};
+	ParserTypePair *tpair = &pair;
+	if (!pair.type || parse_type_declarator_node(state, node, text, &tpair, identifier)) {
+		rz_type_free(pair.type);
+		RZ_FREE(*identifier);
+		return NULL;
+	}
+	return pair.type;
 }
 
 // Parses primitive type - like "int", "char", "size_t"
@@ -541,7 +570,8 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 			if (!ts_node_is_null(next_sibling) && is_bitfield_clause(ts_node_type(next_sibling))) {
 				const char *bfnode_type = ts_node_type(field_type);
 				// As per C standard bitfields are defined only for atomic types, particularly "int"
-				if (strcmp(bfnode_type, "primitive_type") && strcmp(bfnode_type, "type_identifier")) {
+				if (strcmp(bfnode_type, "primitive_type") && strcmp(bfnode_type, "sized_type_specifier") &&
+					strcmp(bfnode_type, "type_identifier")) {
 					parser_error(state, "ERROR: Struct bitfield cannot contain non-primitive bitfield!\n");
 					node_malformed_error(state, child, text, "struct field");
 					result = -1;
@@ -565,8 +595,8 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 				parser_debug(state, "field type: %s field_identifier: %s bits: %d\n", real_type, real_identifier, bits);
 				// Then we augment resulting type field with the data from parsed declarator
 				char *membname = NULL;
-				if (parse_type_declarator_node(state, field_declarator, text, &membtpair, &membname)) {
-					free(membname);
+				RzType *membtype = parse_declarator_of_type(state, field_declarator, text, membtpair, &membname);
+				if (!membtype) {
 					parser_error(state, "ERROR: parsing bitfield struct member declarator\n");
 					node_malformed_error(state, child, text, "struct field");
 					result = -1;
@@ -576,13 +606,15 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 				RzVector *members = &struct_pair->btype->struct_data.members;
 				RzTypeStructMember memb = {
 					.name = membname,
-					.type = rz_type_clone_shallow(membtpair->type),
+					.type = membtype,
 					.offset = 0, // FIXME
 					.size = bits,
 				};
 				void *element = rz_vector_push(members, &memb); // returns null if no space available
 				if (!element) {
 					parser_error(state, "Error appending bitfield struct member to the base type\n");
+					free(membname);
+					rz_type_free(membtype);
 					result = -1;
 					goto srnexit;
 				}
@@ -593,8 +625,8 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 				// or type: (primitive_type) declarator: (...) declarator (...)
 				// Augment resulting type field with the data from parsed declarator
 				char *membname = NULL;
-				if (parse_type_declarator_node(state, field_declarator, text, &membtpair, &membname)) {
-					free(membname);
+				RzType *membtype = parse_declarator_of_type(state, field_declarator, text, membtpair, &membname);
+				if (!membtype) {
 					parser_error(state, "ERROR: parsing struct member declarator\n");
 					node_malformed_error(state, child, text, "struct field");
 					result = -1;
@@ -604,13 +636,15 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 				RzVector *members = &struct_pair->btype->struct_data.members;
 				RzTypeStructMember memb = {
 					.name = membname,
-					.type = rz_type_clone_shallow(membtpair->type),
+					.type = membtype,
 					.offset = 0, // FIXME
 					.size = 0, // FIXME
 				};
 				void *element = rz_vector_push(members, &memb); // returns null if no space available
 				if (!element) {
 					parser_error(state, "Error appending struct member to the base type\n");
+					free(membname);
+					rz_type_free(membtype);
 					result = -1;
 					goto srnexit;
 				}
@@ -622,20 +656,21 @@ int parse_struct_node(CParserState *state, TSNode node, const char *text, Parser
 			}
 			field_declarator = ts_node_next_named_sibling(field_declarator);
 		} while (!ts_node_is_null(field_declarator));
-		// The member type is cloned into each declarator above, so the
+		// Each declarator above made its own copy of the member type, so the
 		// type pair built for this field is no longer needed. Its btype
 		// is borrowed from the type database, only the type is owned.
 		parser_type_pair_free(membtpair, false);
 		membtpair = NULL;
 	}
 	// If parsing successfull completed - we store the state
-	if (struct_pair) {
-		c_parser_base_type_store(state, name, struct_pair);
-		// If it was a forward definition previously - remove it
-		if (c_parser_base_type_is_forward_definition(state, name)) {
-			c_parser_forward_definition_remove(state, name);
-		}
+	if (!c_parser_base_type_store(state, name, struct_pair)) {
+		// The body can define a type with the same name
+		parser_error(state, "Structure type \"%s\" already exists\n", name);
+		result = -1;
+		goto srnexit;
 	}
+	// If it was a forward definition previously - remove it
+	c_parser_forward_definition_remove(state, name);
 	*tpair = struct_pair;
 
 srnexit:
@@ -845,7 +880,8 @@ int parse_union_node(CParserState *state, TSNode node, const char *text, ParserT
 			if (!ts_node_is_null(next_sibling) && is_bitfield_clause(ts_node_type(next_sibling))) {
 				const char *bfnode_type = ts_node_type(field_type);
 				// As per C standard bitfields are defined only for atomic types, particularly "int"
-				if (strcmp(bfnode_type, "primitive_type") && strcmp(bfnode_type, "type_identifier")) {
+				if (strcmp(bfnode_type, "primitive_type") && strcmp(bfnode_type, "sized_type_specifier") &&
+					strcmp(bfnode_type, "type_identifier")) {
 					parser_error(state, "ERROR: Union bitfield cannot contain non-primitive bitfield!\n");
 					node_malformed_error(state, child, text, "union field");
 					result = -1;
@@ -869,8 +905,8 @@ int parse_union_node(CParserState *state, TSNode node, const char *text, ParserT
 				parser_debug(state, "field type: %s field_identifier: %s bits: %d\n", real_type, real_identifier, bits);
 				// Then we augment resulting type field with the data from parsed declarator
 				char *membname = NULL;
-				if (parse_type_declarator_node(state, field_declarator, text, &membtpair, &membname)) {
-					free(membname);
+				RzType *membtype = parse_declarator_of_type(state, field_declarator, text, membtpair, &membname);
+				if (!membtype) {
 					parser_error(state, "ERROR: parsing union member declarator\n");
 					node_malformed_error(state, child, text, "union field");
 					result = -1;
@@ -880,13 +916,15 @@ int parse_union_node(CParserState *state, TSNode node, const char *text, ParserT
 				RzVector *members = &union_pair->btype->union_data.members;
 				RzTypeUnionMember memb = {
 					.name = membname,
-					.type = rz_type_clone_shallow(membtpair->type),
+					.type = membtype,
 					.offset = 0, // Always 0 for unions
 					.size = bits,
 				};
 				void *element = rz_vector_push(members, &memb); // returns null if no space available
 				if (!element) {
 					parser_error(state, "Error appending union member to the base type\n");
+					free(membname);
+					rz_type_free(membtype);
 					result = -1;
 					goto urnexit;
 				}
@@ -896,8 +934,8 @@ int parse_union_node(CParserState *state, TSNode node, const char *text, ParserT
 				// type: (primitive_type) declarator: (field_identifier)
 				// Then we augment resulting type field with the data from parsed declarator
 				char *membname = NULL;
-				if (parse_type_declarator_node(state, field_declarator, text, &membtpair, &membname)) {
-					free(membname);
+				RzType *membtype = parse_declarator_of_type(state, field_declarator, text, membtpair, &membname);
+				if (!membtype) {
 					parser_error(state, "ERROR: parsing union member declarator\n");
 					node_malformed_error(state, child, text, "union field");
 					result = -1;
@@ -907,13 +945,15 @@ int parse_union_node(CParserState *state, TSNode node, const char *text, ParserT
 				RzVector *members = &union_pair->btype->union_data.members;
 				RzTypeUnionMember memb = {
 					.name = membname,
-					.type = rz_type_clone_shallow(membtpair->type),
+					.type = membtype,
 					.offset = 0, // Always 0 for unions
 					.size = 0, // FIXME
 				};
 				void *element = rz_vector_push(members, &memb); // returns null if no space available
 				if (!element) {
 					parser_error(state, "Error appending union member to the base type\n");
+					free(membname);
+					rz_type_free(membtype);
 					result = -1;
 					goto urnexit;
 				}
@@ -921,20 +961,21 @@ int parse_union_node(CParserState *state, TSNode node, const char *text, ParserT
 			}
 			field_declarator = ts_node_next_named_sibling(field_declarator);
 		} while (!ts_node_is_null(field_declarator));
-		// The member type is cloned into each declarator above, so the
+		// Each declarator above made its own copy of the member type, so the
 		// type pair built for this field is no longer needed. Its btype
 		// is borrowed from the type database, only the type is owned.
 		parser_type_pair_free(membtpair, false);
 		membtpair = NULL;
 	}
 	// If parsing successfull completed - we store the state
-	if (union_pair) {
-		c_parser_base_type_store(state, name, union_pair);
-		// If it was a forward definition previously - remove it
-		if (c_parser_base_type_is_forward_definition(state, name)) {
-			c_parser_forward_definition_remove(state, name);
-		}
+	if (!c_parser_base_type_store(state, name, union_pair)) {
+		// The body can define a type with the same name
+		parser_error(state, "Union type \"%s\" already exists\n", name);
+		result = -1;
+		goto urnexit;
 	}
+	// If it was a forward definition previously - remove it
+	c_parser_forward_definition_remove(state, name);
 	*tpair = union_pair;
 urnexit:
 	parser_type_pair_free(membtpair, false);
@@ -1081,7 +1122,7 @@ int parse_enum_node(CParserState *state, TSNode node, const char *text, ParserTy
 			st64 derived_val = 0;
 			if (!rz_vector_empty(cases)) {
 				RzTypeEnumCase *lastcase = rz_vector_tail(cases);
-				derived_val = lastcase->val + 1;
+				derived_val = (st64)((ut64)lastcase->val + 1);
 			}
 			RzTypeEnumCase cas = {
 				.name = real_identifier,
@@ -1137,13 +1178,14 @@ int parse_enum_node(CParserState *state, TSNode node, const char *text, ParserTy
 		}
 	}
 	// If parsing successfull completed - we store the state
-	if (enum_pair) {
-		c_parser_base_type_store(state, name, enum_pair);
-		// If it was a forward definition previously - remove it
-		if (c_parser_base_type_is_forward_definition(state, name)) {
-			c_parser_forward_definition_remove(state, name);
-		}
+	if (!c_parser_base_type_store(state, name, enum_pair)) {
+		// The underlying type can add a type with the same name
+		parser_error(state, "Enum type \"%s\" already exists\n", name);
+		result = -1;
+		goto rexit;
 	}
+	// If it was a forward definition previously - remove it
+	c_parser_forward_definition_remove(state, name);
 	*tpair = enum_pair;
 rexit:
 	if (result) {
@@ -1227,7 +1269,8 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 
 	do {
 		// Then we augment resulting type field with the data from parsed declarator
-		if (parse_type_declarator_node(state, typedef_declarator, text, &type_pair, &typedef_name)) {
+		RzType *type = parse_declarator_of_type(state, typedef_declarator, text, type_pair, &typedef_name);
+		if (!type) {
 			parser_error(state, "ERROR: parsing typedef declarator\n");
 			node_malformed_error(state, typedef_declarator, text, "typedef declarator");
 			result = -1;
@@ -1237,11 +1280,12 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 		// Now we form both RzType and RzBaseType to store in the Types database
 		// Note, that if base type is NULL then it's forward definition and we should
 		// use the RzType identifier instead;
-		const char *base_type_name = rz_type_identifier(type_pair->type);
+		const char *base_type_name = rz_type_identifier(type);
 		parser_debug(state, "typedef \"%s\" -> \"%s\"\n", typedef_name, base_type_name);
 		ParserTypePair *typedef_pair = c_parser_new_typedef(state, typedef_name, base_type_name);
 		if (!typedef_pair) {
 			parser_error(state, "Error forming RzType and RzBaseType pair out of typedef: \"%s\"\n", typedef_name);
+			rz_type_free(type);
 			result = -1;
 			goto tdexit;
 		}
@@ -1250,13 +1294,11 @@ int parse_typedef_node(CParserState *state, TSNode node, const char *text, Parse
 			// c_parser_new_typedef() may seed btype->type with a placeholder
 			// identifier; release it before overwriting with the resolved type.
 			rz_type_free(typedef_pair->btype->type);
-			typedef_pair->btype->type = rz_type_clone_shallow(type_pair->type);
+			typedef_pair->btype->type = type;
 			parser_debug(state, "storing typedef \"%s\" -> \"%s\"\n", typedef_name, base_type_name);
 			c_parser_base_type_store(state, typedef_name, typedef_pair);
 			// If it was a forward definition previously - remove it
-			if (c_parser_base_type_is_forward_definition(state, typedef_name)) {
-				c_parser_forward_definition_remove(state, typedef_name);
-			}
+			c_parser_forward_definition_remove(state, typedef_name);
 		}
 		// FIXME: We should return multiple types at once
 		parser_type_pair_free(*tpair, false);
@@ -1367,10 +1409,16 @@ int parse_parameter_list(CParserState *state, TSNode paramlist, const char *text
 		return 0;
 	}
 	int i;
+	int param_index = 0;
 	for (i = 0; i < paramlist_child_count; i++) {
 		parser_debug(state, "parameter_list: processing %d field...\n", i);
 		TSNode child = ts_node_named_child(paramlist, i);
 		const char *node_type = ts_node_type(child);
+
+		// Skip comments
+		if (!strcmp(node_type, "comment")) {
+			continue;
+		}
 		// Every field should have (parameter_declaration) AST clause
 		if (strcmp(node_type, "parameter_declaration") && strcmp(node_type, "variadic_parameter")) {
 			parser_error(state, "ERROR: Parameter field AST should contain (parameter_declaration|variadic_parameter) node!\n");
@@ -1398,8 +1446,9 @@ int parse_parameter_list(CParserState *state, TSNode paramlist, const char *text
 		// Store the parameters if available
 		// If the name is not available just name it as "argN" where N is argument index
 		if (!identifier) {
-			identifier = rz_str_newf("arg%d", i);
+			identifier = rz_str_newf("arg%d", param_index);
 		}
+		param_index++;
 		parser_debug(state, "Adding \"%s\" parameter\n", identifier);
 		RzType *argtp = argtpair->type;
 		free(argtpair);
@@ -1525,8 +1574,7 @@ int parse_type_abstract_declarator_node(CParserState *state, TSNode node, const 
 				free(type);
 				return -1;
 			}
-			int array_sz = rz_num_get(NULL, real_array_size);
-			type->array.count = array_sz;
+			type->array.count = rz_num_get(NULL, real_array_size);
 			free(real_array_size);
 		}
 		type->array.type = (*tpair)->type;
@@ -1550,6 +1598,13 @@ int parse_type_abstract_declarator_node(CParserState *state, TSNode node, const 
 		} else {
 			result = 0;
 		}
+	} else if (!strcmp(node_type, "abstract_parenthesized_declarator")) {
+		TSNode declarator = ts_node_named_child(node, 0);
+		if (ts_node_is_null(declarator) || !is_abstract_declarator(ts_node_type(declarator))) {
+			node_malformed_error(state, node, text, "abstract_parenthesized_declarator");
+			return -1;
+		}
+		result = parse_type_abstract_declarator_node(state, declarator, text, tpair);
 	} else if (!strcmp(node_type, "abstract_function_declarator")) {
 		// It can only contain two nodes:
 		// - abstract_parenthesized_declarator (usually empty)
@@ -1740,7 +1795,7 @@ int parse_type_declarator_node(CParserState *state, TSNode node, const char *tex
 		if (is_declarator(declarator_type) || is_identifier(declarator_type)) {
 			result = parse_type_declarator_node(state, pointer_declarator, text, tpair, identifier);
 		} else {
-			result = 0;
+			node_malformed_error(state, pointer_declarator, text, "pointer declarator");
 		}
 		free(real_ident);
 	} else if (!strcmp(node_type, "array_declarator")) {
@@ -1780,8 +1835,7 @@ int parse_type_declarator_node(CParserState *state, TSNode node, const char *tex
 				free(type);
 				return -1;
 			}
-			int array_sz = rz_num_get(NULL, real_array_size);
-			type->array.count = array_sz;
+			type->array.count = rz_num_get(NULL, real_array_size);
 			free(real_array_size);
 		}
 		type->array.type = (*tpair)->type;
@@ -1791,7 +1845,7 @@ int parse_type_declarator_node(CParserState *state, TSNode node, const char *tex
 		if (is_declarator(declarator_type) || is_identifier(declarator_type)) {
 			result = parse_type_declarator_node(state, array_declarator, text, tpair, identifier);
 		} else {
-			return 0;
+			node_malformed_error(state, array_declarator, text, "array declarator");
 		}
 	} else if (!strcmp(node_type, "function_declarator")) {
 		char *real_ident = ts_node_sub_string(node, text);
@@ -1888,6 +1942,14 @@ int parse_type_declarator_node(CParserState *state, TSNode node, const char *tex
 			parser_unwind_failed_callable(state, *tpair, naked_callable, orig_type, identifier);
 			return -1;
 		}
+	} else if (!strcmp(node_type, "attributed_declarator")) {
+		// The declarator is followed by attributes, which are ignored
+		TSNode declarator = ts_node_named_child(node, 0);
+		if (ts_node_is_null(declarator)) {
+			node_malformed_error(state, node, text, "attributed declarator");
+			return -1;
+		}
+		result = parse_type_declarator_node(state, declarator, text, tpair, identifier);
 	} else if (!strcmp(node_type, "parenthesized_declarator")) {
 		char *real_ident = ts_node_sub_string(node, text);
 		parser_debug(state, "parenthesized declarator: %s\n", real_ident);

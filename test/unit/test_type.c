@@ -2848,6 +2848,189 @@ static bool test_type_layout(void) {
 	mu_end;
 }
 
+static char *member_type(RzTypeDB *typedb, const char *name, size_t index) {
+	RzBaseType *btype = rz_type_db_get_struct(typedb, name);
+	if (!btype || index >= rz_vector_len(&btype->struct_data.members)) {
+		return NULL;
+	}
+	RzTypeStructMember *member = rz_vector_index_ptr(&btype->struct_data.members, index);
+	char *type = rz_type_as_string(typedb, member->type);
+	char *r = rz_str_newf("%s: %s", member->name, type);
+	free(type);
+	return r;
+}
+
+static bool test_type_parser_declarator_lists(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "struct S { int *a, b; char c[3], d; int *e : 2, f : 4; };\n"
+			     "typedef struct S *PS, SS;\n"
+			     "typedef int A[3], (*F)(int), I, (*P);\n",
+			     NULL),
+		0, "parse");
+	mu_assert_streq_free(member_type(typedb, "S", 0), "a: int *", "pointer");
+	mu_assert_streq_free(member_type(typedb, "S", 1), "b: int", "after a pointer");
+	mu_assert_streq_free(member_type(typedb, "S", 2), "c: char [3]", "array");
+	mu_assert_streq_free(member_type(typedb, "S", 3), "d: char", "after an array");
+	mu_assert_streq_free(member_type(typedb, "S", 5), "f: int", "bitfield after a pointer");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_db_get_typedef(typedb, "PS")->type), "struct S *", "first alias");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_db_get_typedef(typedb, "SS")->type), "struct S", "second alias");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_db_get_typedef(typedb, "I")->type), "int", "after a function pointer");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_func_get(typedb, "F")->ret), "int", "return type after an array");
+	RzBaseType *parenthesized = rz_type_db_get_typedef(typedb, "P");
+	mu_assert_notnull(parenthesized, "parenthesized declarator which is not the first one");
+	mu_assert_streq_free(rz_type_as_string(typedb, parenthesized->type), "int *", "parenthesized declarator");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_attributed_declarators(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "struct S { int a [[x]]; int *b [[x]]; int c; };\n"
+			     "typedef int *T [[x]];\n"
+			     "int (*f [[x]])(int);\n",
+			     NULL),
+		0, "parse");
+	mu_assert_streq_free(member_type(typedb, "S", 0), "a: int", "member");
+	mu_assert_streq_free(member_type(typedb, "S", 1), "b: int *", "pointer member");
+	mu_assert_streq_free(member_type(typedb, "S", 2), "c: int", "following member");
+	mu_assert_notnull(rz_type_db_get_typedef(typedb, "T"), "typedef");
+	mu_assert_true(rz_type_func_exist(typedb, "f"), "function pointer");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_name_conflicts(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	// Each call starts with a new parser state, but with the same types
+	mu_assert_eq(rz_type_parse_string(typedb, "typedef struct { int a; } A; typedef union { int a; } UA; typedef enum { EA } NA;", NULL), 0, "anonymous types");
+	mu_assert_eq(rz_type_parse_string(typedb, "typedef struct { char b; } B; typedef union { char b; } UB; typedef enum { EB } NB;", NULL), 0, "more anonymous types");
+	mu_assert_streq_free(member_type(typedb, "anonymous struct 0", 0), "a: int", "first struct");
+	mu_assert_streq_free(member_type(typedb, "anonymous struct 1", 0), "b: char", "second struct");
+	mu_assert_notnull(rz_type_db_get_union(typedb, "anonymous union 1"), "second union");
+	mu_assert_notnull(rz_type_db_get_enum(typedb, "anonymous enum 1"), "second enum");
+
+	// The body defines the type first
+	char *error = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, "struct S { struct S { int a; } b; };", &error), 0, "nested struct with the same name");
+	mu_assert_streq_free(error, "Structure type \"S\" already exists\n", "error");
+	error = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, "union U { struct U { int a; } b; };", &error), 0, "nested union with the same name");
+	mu_assert_streq_free(error, "Union type \"U\" already exists\n", "error");
+	error = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, "enum size_t : size_t { A };", &error), 0, "underlying type with the same name");
+	mu_assert_streq_free(error, "Enum type \"size_t\" already exists\n", "error");
+
+	// A forward definition ends with the definition
+	mu_assert_eq(rz_type_parse_string_stateless(typedb->parser, "typedef fwd fwd_alias;", NULL), 0, "forward definition");
+	mu_assert_eq(rz_type_parse_string_stateless(typedb->parser, "struct fwd { int a; }; struct user { fwd x; };", NULL), 0, "definition");
+	RzTypeStructMember *member = rz_vector_index_ptr(&rz_type_db_get_struct(typedb, "user")->struct_data.members, 0);
+	mu_assert_eq(member->type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "kind of the defined type");
+	rz_type_db_free(typedb);
+
+	// Tables which were not given belong to the parser
+	RzTypeParser *parser = rz_type_parser_init(NULL, NULL);
+	mu_assert_eq(rz_type_parse_string_stateless(parser, "struct S { int a; }; int f(int);", NULL), 0, "own tables");
+	rz_type_parser_free(parser);
+	mu_end;
+}
+
+static bool test_type_parser_abstract_declarators(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	char *error = NULL;
+	RzType *type = rz_type_parse_string_single(typedb->parser, "int (*)[3]", &error);
+	mu_assert_null(error, "no error");
+	mu_assert_notnull(type, "pointer to an array");
+	mu_assert_eq(type->kind, RZ_TYPE_KIND_POINTER, "pointer");
+	mu_assert_eq(type->pointer.type->kind, RZ_TYPE_KIND_ARRAY, "array");
+	rz_type_free(type);
+	mu_assert_eq(rz_type_parse_string(typedb, "void f(int (*)[3]);", &error), 0, "parameter");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_comments(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	char *error = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "/* a */ struct S { int /* b */ a; }; // c\n"
+			     "void f(int a /* d */, /* e */ int);",
+			     &error),
+		0, "comments between and in declarations");
+	mu_assert_null(error, "no error");
+	mu_assert_streq_free(member_type(typedb, "S", 0), "a: int", "member");
+	mu_assert_eq(rz_type_func_args_count(typedb, "f"), 2, "parameters");
+	mu_assert_streq(rz_type_func_args_name(typedb, "f", 1), "arg1", "unnamed parameter after a comment");
+	RzType *type = rz_type_parse_string_single(typedb->parser, "/* a */ int /* b */ *", &error);
+	mu_assert_notnull(type, "single type");
+	mu_assert_streq_free(rz_type_as_string(typedb, type), "int *", "single type");
+	rz_type_free(type);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_sized_bitfields(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_eq(rz_type_parse_string(typedb, "struct S { unsigned int a : 3, b : 5; }; union U { unsigned long long a : 40; };", NULL), 0, "parse");
+	mu_assert_streq_free(member_type(typedb, "S", 1), "b: unsigned int", "second bitfield");
+	RzTypeStructMember *member = rz_vector_index_ptr(&rz_type_db_get_struct(typedb, "S")->struct_data.members, 1);
+	mu_assert_eq(member->size, 5, "width of the second bitfield");
+	RzTypeUnionMember *union_member = rz_vector_index_ptr(&rz_type_db_get_union(typedb, "U")->union_data.members, 0);
+	mu_assert_eq(union_member->size, 40, "width in the union");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_number_limits(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "struct S { char a[0x80000000]; };\n"
+			     "enum E { MAX = 0x7fffffffffffffff, NEXT };",
+			     NULL),
+		0, "parse");
+	RzTypeStructMember *member = rz_vector_index_ptr(&rz_type_db_get_struct(typedb, "S")->struct_data.members, 0);
+	mu_assert_eq(member->type->array.count, 0x80000000, "array size above INT_MAX");
+	RzTypeEnumCase *cas = rz_vector_index_ptr(&rz_type_db_get_enum(typedb, "E")->enum_data.cases, 1);
+	mu_assert_eq(cas->val, INT64_MIN, "case after the largest value");
+	RzType *type = rz_type_parse_string_single(typedb->parser, "char[0x100000001]", NULL);
+	mu_assert_notnull(type, "array type");
+	mu_assert_eq(type->array.count, 0x100000001, "array size above UINT32_MAX");
+	rz_type_free(type);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_nesting_limit(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	RzStrBuf *source = rz_strbuf_new("int ");
+	for (size_t i = 0; i < 100000; i++) {
+		rz_strbuf_append(source, "*");
+	}
+	char *error = NULL;
+	RzType *type = rz_type_parse_string_single(typedb->parser, rz_strbuf_get(source), &error);
+	mu_assert_null(type, "abstract declarator");
+	mu_assert_streq_free(error, "ERROR: The declarations are nested too deeply!\n", "error");
+	rz_strbuf_append(source, "x;");
+	error = NULL;
+	type = rz_type_parse_string_declaration_single(typedb->parser, rz_strbuf_get(source), &error);
+	mu_assert_null(type, "declarator");
+	mu_assert_streq_free(error, "ERROR: The declarations are nested too deeply!\n", "error");
+	error = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, rz_strbuf_get(source), &error), 0, "declaration");
+	mu_assert_streq_free(error, "ERROR: The declarations are nested too deeply!\n", "error");
+
+	rz_strbuf_set(source, "int ");
+	for (size_t i = 0; i < 1000; i++) {
+		rz_strbuf_append(source, "*");
+	}
+	rz_strbuf_append(source, " x;");
+	mu_assert_eq(rz_type_parse_string(typedb, rz_strbuf_get(source), NULL), 0, "within the limit");
+	rz_strbuf_free(source);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_type_layout);
 	mu_run_test(test_types_containing_themselves);
@@ -2865,6 +3048,14 @@ int all_tests() {
 	mu_run_test(test_c_highlight);
 	mu_run_test(test_atomic_is_void_typedef);
 	mu_run_test(test_type_parser_leaks_and_errors);
+	mu_run_test(test_type_parser_declarator_lists);
+	mu_run_test(test_type_parser_attributed_declarators);
+	mu_run_test(test_type_parser_name_conflicts);
+	mu_run_test(test_type_parser_abstract_declarators);
+	mu_run_test(test_type_parser_comments);
+	mu_run_test(test_type_parser_sized_bitfields);
+	mu_run_test(test_type_parser_number_limits);
+	mu_run_test(test_type_parser_nesting_limit);
 	mu_run_test(test_type_format_to_c_declaration_struct);
 	mu_run_test(test_type_format_to_c_declaration_union);
 	mu_run_test(test_type_format_to_c_declaration_pointers_and_strings);

@@ -23,6 +23,42 @@ static char *ts_node_sub_string(TSNode node, const char *cstr) {
 	return rz_str_newf("%.*s", end - start, cstr + start);
 }
 
+// The parser, the string conversion of tree-sitter and the functions for types recurse
+// over nested nodes. The C standard only requires support for 63 nested declarators.
+#define PARSER_MAX_TREE_DEPTH 1024
+
+/**
+ * \brief Checks if the source is nested too deeply for recursive functions and reports that as an error
+ */
+static bool tree_too_deep(CParserState *state, TSNode root, const char *code) {
+	if (strlen(code) < PARSER_MAX_TREE_DEPTH) {
+		return false;
+	}
+	bool too_deep = false;
+	TSTreeCursor cursor = ts_tree_cursor_new(root);
+	size_t depth = 0;
+	do {
+		if (ts_tree_cursor_goto_first_child(&cursor)) {
+			depth++;
+			if (depth > PARSER_MAX_TREE_DEPTH) {
+				parser_error(state, "ERROR: The declarations are nested too deeply!\n");
+				too_deep = true;
+				break;
+			}
+			continue;
+		}
+		while (!ts_tree_cursor_goto_next_sibling(&cursor)) {
+			if (!ts_tree_cursor_goto_parent(&cursor)) {
+				goto done;
+			}
+			depth--;
+		}
+	} while (true);
+done:
+	ts_tree_cursor_delete(&cursor);
+	return too_deep;
+}
+
 // Declare the `tree_sitter_c` function, which is
 // implemented by the `rizin-grammar-c` (fork of `tree-sitter-c`) library.
 TSLanguage *tree_sitter_c();
@@ -36,8 +72,8 @@ CParserState *c_parser_state_new(HtSP *base_types, HtSP *callable_types) {
 	if (!state) {
 		return NULL;
 	}
-	state->types = base_types ? base_types : ht_sp_new(HT_STR_DUP, NULL, NULL);
-	state->callables = callable_types ? callable_types : ht_sp_new(HT_STR_DUP, NULL, NULL);
+	state->types = base_types ? base_types : ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_base_type_free);
+	state->callables = callable_types ? callable_types : ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_callable_free);
 	// Forward definitions require to have a special hashtable
 	state->forward = ht_sp_new(HT_STR_DUP, NULL, NULL);
 	if (!state->types || !state->callables || !state->forward) {
@@ -117,20 +153,7 @@ static void parser_load_pending(RzTypeParser *parser) {
  * hashtables for RzBaseTypes and RzCallable types.
  */
 RZ_API RZ_OWN RzTypeParser *rz_type_parser_new() {
-	RzTypeParser *parser = RZ_NEW0(RzTypeParser);
-	if (!parser) {
-		return NULL;
-	}
-	HtSP *types = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_base_type_free);
-	HtSP *callables = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_callable_free);
-	if (!types || !callables || !(parser->state = c_parser_state_new(types, callables))) {
-		ht_sp_free(types);
-		ht_sp_free(callables);
-		free(parser);
-		return NULL;
-	}
-	parser->owns_hts = true;
-	return parser;
+	return rz_type_parser_init(NULL, NULL);
 }
 
 /**
@@ -140,15 +163,23 @@ RZ_API RZ_OWN RzTypeParser *rz_type_parser_new() {
  * hashtables for RzBaseTypes and RzCallable types. It will
  * use provided hashtables for storing the parsed types as well.
  *
- * \param type RzBaseTypes hashtable to preload into the parser state
- * \param type RzCallable hashtable to preload into the parser state
+ * Without both hashtables the parser creates and owns them.
+ *
+ * \param types RzBaseTypes hashtable to preload into the parser state
+ * \param callables RzCallable hashtable to preload into the parser state
  */
 RZ_API RZ_OWN RzTypeParser *rz_type_parser_init(HtSP *types, HtSP *callables) {
+	rz_return_val_if_fail(!types == !callables, NULL);
 	RzTypeParser *parser = RZ_NEW0(RzTypeParser);
 	if (!parser) {
 		return NULL;
 	}
 	parser->state = c_parser_state_new(types, callables);
+	if (!parser->state) {
+		free(parser);
+		return NULL;
+	}
+	parser->owns_hts = !types;
 	return parser;
 }
 
@@ -192,7 +223,8 @@ static int type_parse_string(CParserState *state, const char *code, char **error
 	}
 
 	// Some debugging
-	if (state->verbose) {
+	bool too_deep = tree_too_deep(state, root_node, code);
+	if (state->verbose && !too_deep) {
 		parser_debug(state, "root_node (%d children): %s\n", root_node_child_count, ts_node_type(root_node));
 		// Print the syntax tree as an S-expression.
 		char *string = ts_node_string(root_node);
@@ -211,9 +243,12 @@ static int type_parse_string(CParserState *state, const char *code, char **error
 	// And only after that - run the normal C/C++ syntax parsing
 
 	// Filter types function prototypes and start parsing
-	int i = 0, result = 0;
-	for (i = 0; i < root_node_child_count; i++) {
+	int i = 0, result = too_deep ? -1 : 0;
+	for (i = 0; i < root_node_child_count && !too_deep; i++) {
 		TSNode child = ts_node_named_child(root_node, i);
+		if (!strcmp(ts_node_type(child), "comment")) {
+			continue;
+		}
 		// We skip ";" or "," - empty expressions
 		char *node_code = ts_node_sub_string(child, code);
 		if (!strcmp(node_code, ";") || !strcmp(node_code, ",")) {
@@ -381,7 +416,8 @@ RZ_API RZ_OWN RzType *rz_type_parse_string_single(RzTypeParser *parser, const ch
 	}
 
 	// Some debugging
-	if (parser->state->verbose) {
+	bool too_deep = tree_too_deep(parser->state, root_node, patched_code);
+	if (parser->state->verbose && !too_deep) {
 		parser_debug(parser->state, "code: \"%s\"\n", code);
 		parser_debug(parser->state, "patched code: \"%s\"\n", patched_code);
 		parser_debug(parser->state, "root_node (%d children): %s\n", root_node_child_count, ts_node_type(root_node));
@@ -403,9 +439,12 @@ RZ_API RZ_OWN RzType *rz_type_parse_string_single(RzTypeParser *parser, const ch
 
 	// Filter types function prototypes and start parsing
 	ParserTypePair *tpair = NULL;
-	for (int i = 0; i < root_node_child_count; i++) {
+	for (int i = 0; i < root_node_child_count && !too_deep; i++) {
 		parser_debug(parser->state, "Processing %d child...\n", i);
 		TSNode child = ts_node_named_child(root_node, i);
+		if (!strcmp(ts_node_type(child), "comment")) {
+			continue;
+		}
 		if (parse_type_descriptor_single(parser->state, child, patched_code, &tpair)) {
 			break;
 		}
@@ -472,7 +511,8 @@ RZ_API RZ_OWN RzType *rz_type_parse_string_declaration_single(RzTypeParser *pars
 	}
 
 	// Some debugging
-	if (parser->state->verbose) {
+	bool too_deep = tree_too_deep(parser->state, root_node, code);
+	if (parser->state->verbose && !too_deep) {
 		parser_debug(parser->state, "code: \"%s\"\n", code);
 		parser_debug(parser->state, "root_node (%d children): %s\n", root_node_child_count, ts_node_type(root_node));
 		// Print the syntax tree as an S-expression.
@@ -494,7 +534,7 @@ RZ_API RZ_OWN RzType *rz_type_parse_string_declaration_single(RzTypeParser *pars
 	// Filter types function prototypes and start parsing
 	int i = 0, result = -1;
 	ParserTypePair *tpair = NULL;
-	for (i = 0; i < root_node_child_count; i++) {
+	for (i = 0; i < root_node_child_count && !too_deep; i++) {
 		parser_debug(parser->state, "Processing %d child...\n", i);
 		TSNode child = ts_node_named_child(root_node, i);
 		result = parse_declaration_node(parser->state, child, code, &tpair);
