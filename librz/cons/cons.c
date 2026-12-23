@@ -26,7 +26,6 @@ RZ_LIB_VERSION(rz_cons);
 
 // this structure goes into cons_stack when rz_cons_push/pop
 typedef struct {
-	RzCons *cons;
 	char *buf;
 	int buf_len;
 	int buf_size;
@@ -83,17 +82,10 @@ static inline bool cons_flush_saves_last(const RzCons *cons) {
 
 static void cons_stack_free(void *ptr) {
 	RzConsStack *s = (RzConsStack *)ptr;
-	RzCons *cons = s->cons;
 	free(s->buf);
 	if (s->grep) {
-		if (cons->context->grep.str == s->grep->str) {
-			cons->context->grep.str = NULL;
-		}
-		RZ_FREE(s->grep->str);
-		if (cons->context->grep.json_path == s->grep->json_path) {
-			cons->context->grep.json_path = NULL;
-		}
-		RZ_FREE(s->grep->json_path);
+		free(s->grep->str);
+		free(s->grep->json_path);
 	}
 	free(s->grep);
 	free(s);
@@ -117,18 +109,17 @@ static RzConsStack *cons_stack_dump(RzCons *cons, bool recreate) {
 			if (cons->context->grep.json_path) {
 				data->grep->json_path = rz_str_dup(cons->context->grep.json_path);
 			}
+			// they only exist while a filter runs and stay with the context
+			data->grep->sorted_lines = NULL;
+			data->grep->unsorted_lines = NULL;
 		}
 		if (recreate && cons->context->buffer_sz > 0) {
 			cons->context->buffer = malloc(cons->context->buffer_sz);
 			ctx_rowcol_calc_reset(cons);
 			if (!cons->context->buffer) {
 				cons->context->buffer = data->buf;
-				if (data->grep) {
-					free(data->grep->str);
-					free(data->grep->json_path);
-					free(data->grep);
-				}
-				free(data);
+				data->buf = NULL;
+				cons_stack_free(data);
 				return NULL;
 			}
 		} else {
@@ -138,9 +129,13 @@ static RzConsStack *cons_stack_dump(RzCons *cons, bool recreate) {
 	return data;
 }
 
-static void cons_stack_load(RzConsStack *data, bool free_current) {
-	rz_return_if_fail(data && data->cons);
-	RzCons *cons = data->cons;
+/**
+ * \brief Replaces the output and the filter of the context by the saved ones.
+ *
+ * The context takes them over, only the rest of \p data remains to be freed.
+ */
+static void cons_stack_load(RzCons *cons, RzConsStack *data, bool free_current) {
+	rz_return_if_fail(cons && data);
 	if (free_current) {
 		free(cons->context->buffer);
 	}
@@ -149,9 +144,9 @@ static void cons_stack_load(RzConsStack *data, bool free_current) {
 	cons->context->buffer_len = data->buf_len;
 	cons->context->buffer_sz = data->buf_size;
 	if (data->grep) {
-		free(cons->context->grep.str);
-		free(cons->context->grep.json_path);
+		cons_grep_reset(&cons->context->grep);
 		memcpy(&cons->context->grep, data->grep, sizeof(RzConsGrep));
+		RZ_FREE(data->grep);
 	}
 	cons->context->noflush = data->noflush;
 	ctx_rowcol_calc_reset(cons);
@@ -283,31 +278,44 @@ RZ_API void rz_cons_println(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str) 
 	rz_cons_newline(cons);
 }
 
+/**
+ * \brief Appends \p str, every line that ends with a newline after \p j spaces.
+ *
+ * \param cons The cons reference
+ * \param str The lines to append. What follows the last newline is not justified.
+ * \param j The number of spaces
+ * \param c If not 0, a character printed between the spaces and the line, followed by one more space
+ */
 RZ_API void rz_cons_strcat_justify(RZ_NONNULL RZ_BORROW RzCons *cons, const char *str, int j, char c) {
-	int i, o, len;
-	for (o = i = len = 0; str[i]; i++, len++) {
-		if (str[i] == '\n') {
-			rz_cons_memset(cons, ' ', j);
-			if (c) {
-				rz_cons_memset(cons, c, 1);
-				rz_cons_memset(cons, ' ', 1);
-			}
-			rz_cons_memcat(cons, str + o, len);
-			if (str[o + len] == '\n') {
-				rz_cons_newline(cons);
-			}
-			o = i + 1;
-			len = 0;
+	const char *end;
+	while ((end = strchr(str, '\n'))) {
+		rz_cons_memset(cons, ' ', j);
+		if (c) {
+			rz_cons_memset(cons, c, 1);
+			rz_cons_memset(cons, ' ', 1);
 		}
+		rz_cons_memcat(cons, str, end - str);
+		rz_cons_newline(cons);
+		str = end + 1;
 	}
-	if (len > 0) {
-		rz_cons_memcat(cons, str + o, len);
+	if (*str) {
+		rz_cons_memcat(cons, str, strlen(str));
 	}
 }
 
+/**
+ * \brief Prints \p _str into a rectangle of the terminal and restores the cursor.
+ *
+ * Lines are cropped to \p w columns, and at most \p h lines are printed.
+ *
+ * \param cons The cons reference
+ * \param _str The lines to print
+ * \param x Column of the rectangle, counted from the right border if negative
+ * \param y Row of the rectangle, counted from the bottom if negative
+ * \param w Width of the rectangle
+ * \param h Height of the rectangle
+ */
 RZ_API void rz_cons_strcat_at(RZ_NONNULL RZ_BORROW RzCons *cons, const char *_str, int x, char y, int w, int h) {
-	int i, o, len;
-	int cols = 0;
 	int rows = 0;
 	if (x < 0 || y < 0) {
 		int H, W = rz_cons_get_size(cons, &H);
@@ -318,27 +326,22 @@ RZ_API void rz_cons_strcat_at(RZ_NONNULL RZ_BORROW RzCons *cons, const char *_st
 			y += H;
 		}
 	}
-	char *str = rz_str_ansi_crop(_str, 0, 0, w + 1, h);
-	rz_cons_strcat(cons, RZ_CONS_CURSOR_SAVE);
-	for (o = i = len = 0; str[i]; i++, len++) {
-		if (w < 0 || rows > w) {
-			break;
-		}
-		if (str[i] == '\n') {
-			rz_cons_gotoxy(cons, x, y + rows);
-			int ansilen = rz_str_ansi_len(str + o);
-			cols = RZ_MIN(w, ansilen);
-			const char *end = rz_str_ansi_chrn(str + o, cols);
-			cols = end - str + o;
-			rz_cons_memcat(cons, str + o, RZ_MIN(len, cols));
-			o = i + 1;
-			len = 0;
-			rows++;
-		}
+	char *str = rz_str_ansi_crop(_str, 0, 0, RZ_MAX(w, 0), RZ_MAX(h, 0));
+	if (!str) {
+		return;
 	}
-	if (len > 0) {
+	rz_cons_strcat(cons, RZ_CONS_CURSOR_SAVE);
+	const char *line = str;
+	const char *end;
+	while ((end = strchr(line, '\n'))) {
 		rz_cons_gotoxy(cons, x, y + rows);
-		rz_cons_memcat(cons, str + o, len);
+		rz_cons_memcat(cons, line, end - line);
+		line = end + 1;
+		rows++;
+	}
+	if (*line) {
+		rz_cons_gotoxy(cons, x, y + rows);
+		rz_cons_memcat(cons, line, strlen(line));
 	}
 	rz_cons_strcat(cons, Color_RESET);
 	rz_cons_strcat(cons, RZ_CONS_CURSOR_RESTORE);
@@ -375,6 +378,44 @@ RZ_API bool rz_cons_is_interactive(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	return cons->context->is_interactive;
 }
 
+#if __UNIX__
+/**
+ * \brief Asks the terminal for the position of the cursor, which it answers with ESC [ row ; column R.
+ *
+ * \return The row, starting with 1, or 0 if there was no such answer.
+ */
+static int query_cursor_row(void) {
+	struct termios save;
+	// flush the Arrow keys escape keys which was messing up the output
+	fflush(stdout);
+	if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &save)) {
+		return 0;
+	}
+	struct termios raw = save;
+	cfmakeraw(&raw);
+	(void)tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+	char buf[32];
+	size_t len = 0;
+	if (write(STDOUT_FILENO, RZ_CONS_GET_CURSOR_POSITION, strlen(RZ_CONS_GET_CURSOR_POSITION)) != -1) {
+		while (len < sizeof(buf) - 1 && read(STDIN_FILENO, buf + len, 1) == 1) {
+			const char ch = buf[len++];
+			const bool expected = len == 1 ? ch == '\x1b' : len == 2 ? ch == '['
+										 : isdigit((ut8)ch) || ch == ';';
+			if (!expected) {
+				break;
+			}
+		}
+	}
+	buf[len] = '\0';
+	(void)tcsetattr(STDIN_FILENO, TCSANOW, &save);
+	int row = 0;
+	return sscanf(buf, "\x1b[%d;", &row) == 1 ? row : 0;
+}
+#endif
+
+/**
+ * \brief Returns the row of the cursor in the terminal, starting with 1, or 0 if it is unknown.
+ */
 RZ_API int rz_cons_get_cur_line() {
 	int curline = 0;
 #if __WINDOWS__
@@ -385,26 +426,7 @@ RZ_API int rz_cons_get_cur_line() {
 	curline = info.dwCursorPosition.Y - info.srWindow.Top;
 #endif
 #if __UNIX__
-	char buf[8];
-	struct termios save, raw;
-	// flush the Arrow keys escape keys which was messing up the output
-	fflush(stdout);
-	(void)tcgetattr(0, &save);
-	cfmakeraw(&raw);
-	(void)tcsetattr(0, TCSANOW, &raw);
-	if (isatty(fileno(stdin))) {
-		if (write(1, RZ_CONS_GET_CURSOR_POSITION, sizeof(RZ_CONS_GET_CURSOR_POSITION)) != -1) {
-			if (read(0, buf, sizeof(buf)) != sizeof(buf)) {
-				if (isdigit(buf[2])) {
-					curline = (buf[2] - '0');
-				}
-				if (isdigit(buf[3])) {
-					curline = curline * 10 + (buf[3] - '0');
-				}
-			}
-		}
-	}
-	(void)tcsetattr(0, TCSANOW, &save);
+	curline = query_cursor_row();
 #endif
 	return curline;
 }
@@ -645,9 +667,9 @@ RZ_API RzCons *rz_cons_free(RZ_NONNULL RzCons *cons) {
 	RZ_FREE(cons->input);
 	RZ_FREE(cons->break_word);
 	RZ_FREE(cons->highlight);
-	cons_context_deinit(cons->context);
+	cons_context_deinit(&cons->default_context);
 	if (cons->context != &cons->default_context) {
-		RZ_FREE(cons->context);
+		rz_cons_context_free(cons->context);
 	}
 	cons->context = NULL;
 	rz_strbuf_free(cons->echobuf);
@@ -658,37 +680,34 @@ RZ_API RzCons *rz_cons_free(RZ_NONNULL RzCons *cons) {
 }
 
 #define MOAR (4096 * 8)
-static bool palloc(RzCons *cons, int moar) {
-	void *temp;
-	if (moar <= 0) {
+/**
+ * \brief Makes room for \p moar bytes after the output.
+ *
+ * \return false if there is none, then the output must not be extended.
+ */
+static bool palloc(RzCons *cons, size_t moar) {
+	RzConsContext *context = cons->context;
+	const size_t limit = INT_MAX - MOAR; // the length of the output is used as int
+	if (!moar || moar > limit) {
 		return false;
 	}
-	if (!cons->context->buffer) {
-		int new_sz;
-		if ((INT_MAX - MOAR) < moar) {
+	if (!context->buffer) {
+		char *buffer = calloc(1, moar + MOAR);
+		if (!buffer) {
 			return false;
 		}
-		new_sz = moar + MOAR;
-		temp = calloc(1, new_sz);
-		if (temp) {
-			cons->context->buffer_sz = new_sz;
-			cons->context->buffer = temp;
-			(cons->context->buffer)[0] = '\0';
-		}
-	} else if (moar + cons->context->buffer_len > cons->context->buffer_sz) {
-		char *new_buffer;
-		int old_buffer_sz = cons->context->buffer_sz;
-		if ((INT_MAX - MOAR - moar) < cons->context->buffer_sz) {
+		context->buffer = buffer;
+		context->buffer_sz = moar + MOAR;
+	} else if (moar + context->buffer_len > context->buffer_sz) {
+		if (context->buffer_sz > limit - moar) {
 			return false;
 		}
-		cons->context->buffer_sz += moar + MOAR;
-		new_buffer = realloc(cons->context->buffer, cons->context->buffer_sz);
-		if (new_buffer) {
-			cons->context->buffer = new_buffer;
-		} else {
-			cons->context->buffer_sz = old_buffer_sz;
+		char *buffer = realloc(context->buffer, context->buffer_sz + moar + MOAR);
+		if (!buffer) {
 			return false;
 		}
+		context->buffer = buffer;
+		context->buffer_sz += moar + MOAR;
 	}
 	return true;
 }
@@ -777,8 +796,8 @@ RZ_API void rz_cons_clear(RZ_NONNULL RZ_BORROW RzCons *cons) {
 static void cons_grep_reset(RzConsGrep *grep) {
 	RZ_FREE(grep->str);
 	RZ_FREE(grep->json_path);
-	RZ_FREE(grep->sorted_lines);
-	RZ_FREE(grep->unsorted_lines);
+	rz_list_free(grep->sorted_lines);
+	rz_list_free(grep->unsorted_lines);
 	ZERO_FILL(*grep);
 	grep->line = -1;
 	grep->sort = -1;
@@ -862,11 +881,10 @@ RZ_API void rz_cons_pop(RZ_NONNULL RZ_BORROW RzCons *cons) {
 		return;
 	}
 	RzConsStack *data = (RzConsStack *)rz_stack_pop(cons->context->cons_stack);
-	data->cons = cons;
 	if (!data) {
 		return;
 	}
-	cons_stack_load(data, true);
+	cons_stack_load(cons, data, true);
 	cons_stack_free((void *)data);
 }
 
@@ -916,11 +934,14 @@ RZ_API void rz_cons_last(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	rz_cons_memcat(cons, cons->context->lastOutput, cons->context->lastLength);
 }
 
+/**
+ * \brief Collects messages, one per line, which are printed by a call with \p msg being NULL.
+ */
 RZ_API void rz_cons_echo(RZ_NONNULL RZ_BORROW RzCons *cons, const char *msg) {
 	if (msg) {
 		if (cons->echobuf) {
-			rz_strbuf_append(cons->echobuf, msg);
 			rz_strbuf_append(cons->echobuf, "\n");
+			rz_strbuf_append(cons->echobuf, msg);
 		} else {
 			cons->echobuf = rz_strbuf_new(msg);
 		}
@@ -1008,7 +1029,7 @@ RZ_API void rz_cons_flush(RZ_NONNULL RZ_BORROW RzCons *cons) {
 
 	// is_html must be a filter, not a write endpoint
 	if (rz_cons_is_interactive(cons)) {
-		if (cons->linesleep > 0 && cons->linesleep < 1000) {
+		if (cons->linesleep > 0 && cons->linesleep < 1000 && cons->context->buffer) {
 			int i = 0;
 			int pagesize = RZ_MAX(1, cons->pagesize);
 			char *ptr = cons->context->buffer;
@@ -1047,15 +1068,17 @@ RZ_API void rz_cons_visual_flush(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	}
 	rz_cons_highlight(cons, cons->highlight);
 	if (!cons->null) {
+		char empty[] = "";
+		char *buffer = cons->context->buffer ? cons->context->buffer : empty;
 /* TODO: this ifdef must go in the function body */
 #if __WINDOWS__
 		if (cons->vtmode != RZ_VIRT_TERM_MODE_DISABLE) {
-			rz_cons_visual_write(cons, cons->context->buffer);
+			rz_cons_visual_write(cons, buffer);
 		} else {
-			rz_cons_w32_print(cons, cons->context->buffer, cons->context->buffer_len, true);
+			rz_cons_w32_print(cons, buffer, cons->context->buffer_len, true);
 		}
 #else
-		rz_cons_visual_write(cons, cons->context->buffer);
+		rz_cons_visual_write(cons, buffer);
 #endif
 	}
 	rz_cons_reset(cons);
@@ -1081,7 +1104,7 @@ RZ_API void rz_cons_visual_write(RZ_NONNULL RZ_BORROW RzCons *cons, char *buffer
 	if (cons->null) {
 		return;
 	}
-	rz_return_if_fail(cons->columns > 0); // modulo by 0 is UB
+	rz_return_if_fail(buffer && cons->columns > 0); // modulo by 0 is UB
 	unsigned int cols = cons->columns;
 
 	memset(&white, ' ', sizeof(white));
@@ -1152,35 +1175,34 @@ RZ_API void rz_cons_visual_write(RZ_NONNULL RZ_BORROW RzCons *cons, char *buffer
 }
 
 RZ_API void rz_cons_printf_list(RZ_NONNULL RZ_BORROW RzCons *cons, const char *format, va_list ap) {
-	size_t size, written;
-	va_list ap2, ap3;
-
-	va_copy(ap2, ap);
-	va_copy(ap3, ap);
 	if (cons->null || !format) {
-		va_end(ap2);
-		va_end(ap3);
 		return;
 	}
-	if (strchr(format, '%')) {
-		if (palloc(cons, MOAR + strlen(format) * 20)) {
-		club:
-			size = cons->context->buffer_sz - cons->context->buffer_len; /* remaining space in cons->context->buffer */
-			written = vsnprintf(cons->context->buffer + cons->context->buffer_len, size, format, ap3);
-			if (written >= size) { /* not all bytes were written */
-				if (palloc(cons, written + 1)) { /* + 1 byte for \0 termination */
-					va_end(ap3);
-					va_copy(ap3, ap2);
-					goto club;
-				}
-			}
-			cons->context->buffer_len += written;
-		}
-	} else {
+	if (!strchr(format, '%')) {
 		rz_cons_strcat(cons, format);
+		return;
 	}
-	va_end(ap2);
-	va_end(ap3);
+	if (!palloc(cons, MOAR + strlen(format) * 20)) {
+		return;
+	}
+	RzConsContext *context = cons->context;
+	va_list again;
+	va_copy(again, ap);
+	size_t size = context->buffer_sz - context->buffer_len;
+	int written = vsnprintf(context->buffer + context->buffer_len, size, format, ap);
+	if (written >= 0 && (size_t)written >= size) { /* not all bytes were written */
+		if (palloc(cons, (size_t)written + 1)) { /* + 1 byte for \0 termination */
+			size = context->buffer_sz - context->buffer_len;
+			written = vsnprintf(context->buffer + context->buffer_len, size, format, again);
+		} else {
+			written = -1;
+		}
+	}
+	va_end(again);
+	if (written > 0) {
+		context->buffer_len += written;
+	}
+	context->buffer[context->buffer_len] = '\0'; // the content is undefined on failure
 }
 
 RZ_API int rz_cons_printf(RZ_NONNULL RZ_BORROW RzCons *cons, const char *format, ...) {
@@ -1196,6 +1218,9 @@ RZ_API int rz_cons_printf(RZ_NONNULL RZ_BORROW RzCons *cons, const char *format,
 }
 
 RZ_API int rz_cons_get_column(RZ_NONNULL RZ_BORROW RzCons *cons) {
+	if (!cons->context->buffer) {
+		return rz_str_ansi_len("");
+	}
 	char *line = strrchr(cons->context->buffer, '\n');
 	if (!line) {
 		line = cons->context->buffer;
@@ -1285,19 +1310,20 @@ RZ_API int rz_cons_get_cursor(RZ_NONNULL RZ_BORROW RzCons *cons, RZ_NONNULL int 
 	int row = cons->context->row;
 	if (cons->context->rowcol_calc_start > cons->context->buffer_len) {
 		rz_warn_if_reached();
-		cons->context->rowcol_calc_start = 0;
+		ctx_rowcol_calc_reset(cons);
+		col = row = 0;
 	}
 	if (!cons->context->buffer) {
 		*rows = 0;
 		return 0;
 	}
-	const char *last_line = cons->context->buffer + cons->context->rowcol_calc_start;
+	const char *last_escape = cons->context->buffer + cons->context->rowcol_calc_start;
 	const char *ptr;
-	while ((ptr = strchr(last_line, '\n'))) {
-		last_line = ++ptr;
+	while ((ptr = strchr(last_escape, '\n'))) {
+		last_escape = ++ptr;
 		row++;
-	};
-	const char *last_escape = last_line;
+		col = 0;
+	}
 	while ((ptr = strchr(last_escape, '\x1b'))) {
 		// ignore ansi chars, copypasta from rz_str_ansi_len
 		col += ptr - last_escape;
@@ -1305,16 +1331,21 @@ RZ_API int rz_cons_get_cursor(RZ_NONNULL RZ_BORROW RzCons *cons, RZ_NONNULL int 
 		if (ch2 == '\\') {
 			ptr++;
 		} else if (ch2 == ']') {
-			if (!strncmp(ptr + 2 + 5, "rgb:", 4)) {
-				ptr += 18;
+			const size_t color_offset = 2 + 5;
+			if (rz_str_nlen(ptr, color_offset) == color_offset && !strncmp(ptr + color_offset, "rgb:", 4)) {
+				ptr += rz_str_nlen(ptr, 18);
 			}
 		} else if (ch2 == '[') {
 			for (++ptr; *ptr && *ptr != 'J' && *ptr != 'm' && *ptr != 'H'; ptr++) {
 				;
 			}
+			if (*ptr) {
+				ptr++;
+			}
 		}
 		last_escape = ptr;
 	}
+	col += strlen(last_escape);
 	*rows = row;
 	cons->context->row = row;
 	cons->context->col = col;
@@ -1733,12 +1764,10 @@ RZ_API bool rz_cons_set_cup(RZ_NONNULL RZ_BORROW RzCons *cons, bool enable) {
 }
 
 RZ_API void rz_cons_column(RZ_NONNULL RZ_BORROW RzCons *cons, int c) {
-	char *b = malloc(cons->context->buffer_len + 1);
+	char *b = rz_str_ndup(cons->context->buffer ? cons->context->buffer : "", cons->context->buffer_len);
 	if (!b) {
 		return;
 	}
-	memcpy(b, cons->context->buffer, cons->context->buffer_len);
-	b[cons->context->buffer_len] = 0;
 	rz_cons_reset(cons);
 	// align current buffer N chars right
 	rz_cons_strcat_justify(cons, b, c, 0);
@@ -1842,61 +1871,44 @@ RZ_API void rz_cons_highlight(RZ_NONNULL RZ_BORROW RzCons *cons, const char *wor
 	}
 }
 
+/**
+ * \brief Returns the start of the last line of the output, which is empty after a newline.
+ *
+ * \param cons The cons reference
+ * \param[out] len If not NULL, set to the length of the line in bytes
+ */
 RZ_API char *rz_cons_lastline(RZ_NONNULL RZ_BORROW RzCons *cons, int *len) {
-	char *b = cons->context->buffer + cons->context->buffer_len;
-	while (b > cons->context->buffer) {
-		if (*b == '\n') {
-			b++;
-			break;
-		}
-		b--;
+	const size_t buffer_len = cons->context->buffer_len;
+	size_t start = buffer_len;
+	while (start > 0 && cons->context->buffer[start - 1] != '\n') {
+		start--;
 	}
 	if (len) {
-		int delta = b - cons->context->buffer;
-		*len = cons->context->buffer_len - delta;
+		*len = buffer_len - start;
 	}
-	return b;
+	return cons->context->buffer + start;
 }
 
 // same as rz_cons_lastline(RzCons *cons), but len will be the number of
 // utf-8 characters excluding ansi escape sequences as opposed to just bytes
 RZ_API char *rz_cons_lastline_utf8_ansi_len(RZ_NONNULL RZ_BORROW RzCons *cons, int *len) {
+	int bytes = 0;
+	char *line = rz_cons_lastline(cons, &bytes);
 	if (!len) {
-		return rz_cons_lastline(cons, 0);
+		return line;
 	}
-
-	char *b = cons->context->buffer + cons->context->buffer_len;
 	int l = 0;
-	int last_possible_ansi_end = 0;
-	char ch = '\0';
-	char ch2;
-	while (b > cons->context->buffer) {
-		ch2 = ch;
-		ch = *b;
-
-		if (ch == '\n') {
-			b++;
-			l--;
-			break;
-		}
-
-		// utf-8
-		if ((ch & 0xc0) != 0x80) {
+	for (int i = 0; i < bytes; i++) {
+		if (line[i] == '\x1b' && i + 1 < bytes && line[i + 1] == '[') {
+			while (i < bytes && line[i] != 'J' && line[i] != 'm' && line[i] != 'H') {
+				i++;
+			}
+		} else if ((line[i] & 0xc0) != 0x80) {
 			l++;
 		}
-
-		// ansi
-		if (ch == 'J' || ch == 'm' || ch == 'H') {
-			last_possible_ansi_end = l - 1;
-		} else if (ch == '\x1b' && ch2 == '[') {
-			l = last_possible_ansi_end;
-		}
-
-		b--;
 	}
-
 	*len = l;
-	return b;
+	return line;
 }
 
 /* swap color from foreground to background, returned value must be freed */
@@ -1920,23 +1932,46 @@ RZ_API char *rz_cons_swap_ground(const char *col) {
 	return rz_str_dup(col);
 }
 
-RZ_API bool rz_cons_drop(RZ_NONNULL RZ_BORROW RzCons *cons, int n) {
-	if (n > cons->context->buffer_len) {
-		cons->context->buffer_len = 0;
-		return false;
+static void cons_truncate(RzCons *cons, size_t len) {
+	RzConsContext *context = cons->context;
+	context->buffer_len = len;
+	if (context->buffer) {
+		context->buffer[len] = '\0';
 	}
-	cons->context->buffer_len -= n;
-	return true;
+	if (context->rowcol_calc_start > len) {
+		ctx_rowcol_calc_reset(cons);
+	}
 }
 
+/**
+ * \brief Removes the last \p n bytes of the output.
+ *
+ * \return false if the output was shorter, then it is empty.
+ */
+RZ_API bool rz_cons_drop(RZ_NONNULL RZ_BORROW RzCons *cons, int n) {
+	const size_t len = cons->context->buffer_len;
+	const bool fits = n <= len;
+	cons_truncate(cons, fits ? len - n : 0);
+	return fits;
+}
+
+/**
+ * \brief Removes the whitespace and newlines at the end of the output.
+ */
 RZ_API void rz_cons_chop(RZ_NONNULL RZ_BORROW RzCons *cons) {
-	while (cons->context->buffer_len > 0) {
-		char ch = cons->context->buffer[cons->context->buffer_len - 1];
+	size_t len = cons->context->buffer_len;
+	while (len > 0) {
+		char ch = cons->context->buffer[len - 1];
 		if (ch != '\n' && !IS_WHITESPACE(ch)) {
 			break;
 		}
-		(cons->context->buffer_len)--;
+		len--;
 	}
+	cons_truncate(cons, len);
+}
+
+static bool cons_is_breaked(void *cons) {
+	return rz_interrupt_is_breaked(((RzCons *)cons)->intr);
 }
 
 RZ_API void rz_cons_bind(RzConsBind *bind) {
@@ -1948,7 +1983,7 @@ RZ_API void rz_cons_bind(RzConsBind *bind) {
 	bind->cb_printf = (PrintfCallback)rz_cons_printf;
 	bind->cb_flush = (RzConsFlush)rz_cons_flush;
 	bind->cb_grep = (RzConsGrepCallback)rz_cons_grep;
-	bind->is_breaked = (RzConsIsBreaked)rz_interrupt_is_breaked;
+	bind->is_breaked = cons_is_breaked;
 }
 
 RZ_API const char *rz_cons_get_rune(const ut8 ch) {
@@ -1969,14 +2004,10 @@ RZ_API const char *rz_cons_get_rune(const ut8 ch) {
 }
 
 RZ_API void rz_cons_breakword(RZ_NONNULL RZ_BORROW RzCons *cons, RZ_NULLABLE const char *s) {
+	char *word = rz_str_dup(s); // s may be the current word
 	free(cons->break_word);
-	if (s) {
-		cons->break_word = rz_str_dup(s);
-		cons->break_word_len = strlen(s);
-	} else {
-		cons->break_word = NULL;
-		cons->break_word_len = 0;
-	}
+	cons->break_word = word;
+	cons->break_word_len = word ? strlen(word) : 0;
 }
 
 /* Prints a coloured help message.
