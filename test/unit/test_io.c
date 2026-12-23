@@ -853,6 +853,28 @@ bool test_rz_io_incomplete_access(void) {
 	mu_end;
 }
 
+static void remove_map_cb(RzEvent *ev, int type, void *user, void *data) {
+	rz_io_map_del(ev->user, *(ut32 *)user);
+}
+
+bool test_rz_io_change_maps_during_write(void) {
+	RzIO *io = rz_io_new();
+	io->va = true;
+	rz_io_open_at(io, "malloc://4", RZ_PERM_RW, 0, 0, NULL);
+	RzIOMap *map = NULL;
+	RzIODesc *second = rz_io_open_at(io, "malloc://4", RZ_PERM_RW, 0, 4, &map);
+	ut32 id = map->id;
+	rz_event_hook(io->event, RZ_EVENT_IO_WRITE, remove_map_cb, &id);
+	mu_assert_true(rz_io_write_at(io, 0, (const ut8 *)"abcdefgh", 8), "write");
+	ut8 buf[4];
+	mu_assert_true(rz_io_read_at_mapped(io, 0, buf, 4), "read the first map");
+	mu_assert_memeq(buf, (const ut8 *)"abcd", 4, "first map");
+	mu_assert_eq(rz_io_desc_read_at(second, 0, buf, 4), 4, "read the file of the second map");
+	mu_assert_memeq(buf, (const ut8 *)"\0\0\0\0", 4, "a map which was removed is not written");
+	rz_io_free(io);
+	mu_end;
+}
+
 bool test_rz_io_map_resize_overflow(void) {
 	RzIO *io = rz_io_new();
 	int fd = rz_io_fd_open(io, "malloc://16", RZ_PERM_RW, 0);
@@ -890,6 +912,27 @@ bool test_rz_io_map_next(void) {
 	mu_assert_eq(rz_io_map_location(io, 0x1000), 0x60400000, "occupied second location");
 	rz_io_map_add(io, fd, RZ_PERM_R, 0, UT64_MAX - 0xf, 0x10);
 	mu_assert_eq(rz_io_map_next_available(io, UT64_MAX - 0x1f, 0x20, 0x10), UT64_MAX, "no space");
+	rz_io_map_reset(io);
+	rz_io_map_add(io, fd, RZ_PERM_R, 0, UT64_MAX - 0xf, 0x10);
+	mu_assert_eq(rz_io_map_next_available(io, UT64_MAX - 0x1f, 0x18, 0x10), UT64_MAX, "only space at 0");
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_rz_io_boundaries_empty(void) {
+	RzIO *io = rz_io_new();
+	RzInterval itv = { 0x10, 0x20 };
+	RzList *l = rz_io_get_boundaries_raw(io, itv);
+	mu_assert_eq(rz_list_length(l), 0, "no file");
+	rz_list_free(l);
+	int fd = rz_io_fd_open(io, "malloc://16", RZ_PERM_RW, 0);
+	rz_io_map_add(io, fd, RZ_PERM_R, 0, 0, 0);
+	l = rz_io_get_boundaries_io_maps(io, itv, 0, 0);
+	mu_assert_eq(rz_list_length(l), 0, "empty map");
+	rz_list_free(l);
+	l = rz_io_get_boundaries_io_skyline(io, itv, 0, 0);
+	mu_assert_eq(rz_list_length(l), 0, "empty skyline item");
+	rz_list_free(l);
 	rz_io_free(io);
 	mu_end;
 }
@@ -1118,10 +1161,19 @@ bool test_rz_io_nread_at_new_buf(void) {
 	rz_io_write_at(io, 0x10, (const ut8 *)"abcdefgh", 8);
 	RzBuffer *b = rz_io_nread_at_new_buf(io, 0x12, 0x20);
 	mu_assert_notnull(b, "buffer");
-	mu_assert_eq(rz_buf_size(b), 6, "number of bytes which were read");
-	ut8 buf[6];
-	rz_buf_read_at(b, 0, buf, 6);
-	mu_assert_memeq(buf, (const ut8 *)"cdefgh", 6, "content");
+	mu_assert_eq(rz_buf_size(b), 0x20, "requested size");
+	ut8 expect[0x20] = "cdefgh";
+	ut8 buf[0x20];
+	rz_buf_read_at(b, 0, buf, sizeof(buf));
+	mu_assert_memeq(buf, expect, sizeof(buf), "bytes behind the map are 0");
+	rz_buf_free(b);
+	io->ff = true;
+	io->Oxff = '_';
+	b = rz_io_nread_at_new_buf(io, 0x12, 0x20);
+	mu_assert_notnull(b, "buffer");
+	memset(expect + 6, '_', sizeof(expect) - 6);
+	rz_buf_read_at(b, 0, buf, sizeof(buf));
+	mu_assert_memeq(buf, expect, sizeof(buf), "bytes behind the map are filled");
 	rz_buf_free(b);
 	mu_assert_null(rz_io_nread_at_new_buf(io, 0, 0x20), "not mapped");
 	rz_io_free(io);
@@ -1324,8 +1376,10 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_srec_malformed);
 	mu_run_test(test_rz_io_address_space_end);
 	mu_run_test(test_rz_io_incomplete_access);
+	mu_run_test(test_rz_io_change_maps_during_write);
 	mu_run_test(test_rz_io_map_resize_overflow);
 	mu_run_test(test_rz_io_map_next);
+	mu_run_test(test_rz_io_boundaries_empty);
 	mu_run_test(test_rz_io_cache_address_space_end);
 	mu_run_test(test_rz_io_cache_empty_write);
 	mu_run_test(test_rz_io_cache_after_close_all);

@@ -43,7 +43,7 @@ static st64 on_map_skyline(RzIO *io, ut64 vaddr, ut8 *buf, size_t len, int match
 	rz_vector_lower_bound(skyline, vaddr, i, CMP);
 #undef CMP
 	while (offset < len && !rz_vector_empty(skyline)) {
-		if (i == rz_vector_len(skyline)) {
+		if (i >= rz_vector_len(skyline)) {
 			i = 0;
 		}
 		const RzSkylineItem *part = rz_vector_index_ptr(skyline, i);
@@ -347,20 +347,20 @@ RZ_API int rz_io_nread_at(RZ_NONNULL RzIO *io, ut64 addr, RZ_OUT RZ_NONNULL ut8 
 }
 
 /**
- * \brief Reads from IO and returns the result in a RzBuffer.
- * The actual number of bytes read, should be checked with rz_buf_size()
- * on the returned buffer.
+ * \brief Reads from IO like rz_io_nread_at() and returns the result in a RzBuffer.
+ * The buffer always has \p len bytes. Those which could not be read are filled with
+ * io->Oxff if io->ff is set, otherwise they are 0.
  *
  * \param io The IO object to read from.
  * \param addr The address to read data from.
  * \param len The number of bytes to read. It must be >0.
  *
- * \return The buffer holding the read bytes or NULL in case of failure.
+ * \return The buffer or NULL if no byte could be read.
  */
 RZ_API RZ_OWN RzBuffer *rz_io_nread_at_new_buf(RZ_NONNULL RzIO *io, ut64 addr, size_t len) {
 	rz_return_val_if_fail(io && len > 0, NULL);
 
-	ut8 *raw_buf = malloc(len);
+	ut8 *raw_buf = RZ_NEWS0(ut8, len);
 	if (!raw_buf) {
 		return NULL;
 	}
@@ -370,7 +370,7 @@ RZ_API RZ_OWN RzBuffer *rz_io_nread_at_new_buf(RZ_NONNULL RzIO *io, ut64 addr, s
 		free(raw_buf);
 		return NULL;
 	}
-	RzBuffer *buf = rz_buf_new_from_bytes(raw_buf, ret);
+	RzBuffer *buf = rz_buf_new_from_bytes(raw_buf, len);
 	if (!buf) {
 		RZ_LOG_ERROR("Failed to initialize RzBuffer.\n");
 		free(raw_buf);

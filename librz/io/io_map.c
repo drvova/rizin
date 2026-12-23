@@ -390,6 +390,10 @@ RZ_API ut64 rz_io_map_next_available(RzIO *io, ut64 addr, ut64 size, ut64 load_a
 		}
 		break;
 	}
+	if (next_addr < addr) {
+		// The search reached the end of the address space
+		return UT64_MAX;
+	}
 	const ut64 min_size = RZ_MAX(size, 1);
 	const RzIOMap *map;
 	while ((map = find_overlapping_map(io, next_addr, min_size))) {
