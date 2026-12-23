@@ -398,7 +398,10 @@ RZ_API bool rz_egg_assemble_asm(RzEgg *egg, char **asm_list) {
 		}
 	}
 	if (asm_name) {
-		rz_asm_use(egg->rasm, asm_name);
+		if (!rz_asm_use(egg->rasm, asm_name)) {
+			RZ_LOG_ERROR("egg: cannot use the assembler '%s'\n", asm_name);
+			return false;
+		}
 		rz_asm_set_bits(egg->rasm, egg->bits);
 		rz_asm_set_big_endian(egg->rasm, egg->endian);
 		rz_asm_set_syntax(egg->rasm, RZ_ASM_SYNTAX_INTEL);

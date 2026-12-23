@@ -426,7 +426,10 @@ rz_egg_assemble_asm :: proc "c" (egg: ^Egg, choices: [^]Assembler_Choice) -> c.b
 	if assembler == nil {
 		return true
 	}
-	rz_asm_use(egg.rasm, assembler)
+	if !rz_asm_use(egg.rasm, assembler) {
+		util.rz_log(#procedure, #file, #line, .Error, nil, "egg: cannot use the assembler '%s'\n", assembler)
+		return false
+	}
 	rz_asm_set_bits(egg.rasm, egg.bits)
 	rz_asm_set_big_endian(egg.rasm, egg.endian != 0)
 	rz_asm_set_syntax(egg.rasm, ASM_SYNTAX_INTEL)

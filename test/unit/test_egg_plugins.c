@@ -228,6 +228,20 @@ static bool test_egg_without_emitter(void) {
 	mu_end;
 }
 
+static bool test_egg_unknown_assembler(void) {
+	RzEgg *egg = rz_egg_new();
+	mu_assert_notnull(egg, "rz_egg_new");
+	mu_assert_true(rz_egg_setup(egg, "x86", 32, 0, "linux"), "setup linux x86-32");
+	rz_egg_load(egg, "nop\n", 'a');
+	char *assemblers[] = { "x86", "unknown", NULL };
+	mu_assert_false(rz_egg_assemble_asm(egg, assemblers), "the assembler does not exist");
+	mu_assert_true(rz_egg_assemble(egg), "default assembler");
+	mu_assert_false(rz_egg_assemble_asm(egg, assemblers), "the assembler does not exist, but another one is in use");
+	mu_assert_eq(rz_buf_size(rz_egg_get_bin(egg)), 1, "one instruction");
+	rz_egg_free(egg);
+	mu_end;
+}
+
 static bool test_egg_padding(void) {
 	RzEgg *egg = rz_egg_new();
 	mu_assert_notnull(egg, "rz_egg_new");
@@ -471,6 +485,7 @@ static int all_tests(void) {
 	mu_run_test(test_egg_xor_encoder_validation);
 	mu_run_test(test_egg_layout);
 	mu_run_test(test_egg_without_emitter);
+	mu_run_test(test_egg_unknown_assembler);
 	mu_run_test(test_egg_padding);
 	mu_run_test(test_egg_patch);
 #if __UNIX__
