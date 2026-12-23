@@ -356,14 +356,14 @@ int pf_tlv_read(const RzPfField *fld, const ut8 *buf,
 		const char *child_fmt = rz_pf_resolve_name(
 			ctx->typedb, child_fmt_name);
 		if (!RZ_STR_ISEMPTY(child_fmt) &&
-			pf_take_struct(st, child_fmt_name)) {
+			pf_take_struct(st->structs_left, child_fmt_name)) {
 			RzPfFormat *sub = rz_pf_parse(child_fmt);
 			if (sub) {
 				int sub_count = 0;
 				RzPfValue *sub_vals = pf_read_values(sub,
 					buf + value_off, (int)value_len,
 					base_addr + value_off, ctx, depth + 1,
-					st ? st->structs_left : NULL,
+					st->structs_left,
 					&sub_count);
 				rz_pf_format_free(sub);
 				if (sub_vals && sub_count > 0) {

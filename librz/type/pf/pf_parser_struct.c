@@ -39,7 +39,7 @@ int pf_read_nested_struct(const RzPfField *fld, const ut8 *buf,
 		RZ_LOG_WARN("pf: unknown format '%s'\n", fld->type_name);
 		return 0;
 	}
-	if (!pf_take_struct(st, fld->type_name)) {
+	if (!pf_take_struct(st->structs_left, fld->type_name)) {
 		return 0;
 	}
 	RzPfFormat *sub = rz_pf_parse(sub_str);
@@ -54,6 +54,9 @@ int pf_read_nested_struct(const RzPfField *fld, const ut8 *buf,
 	int total = 0;
 	int r;
 	for (r = 0; r < repeat && off + total < buf_len; r++) {
+		if (r > 0 && !pf_take_struct(st->structs_left, fld->type_name)) {
+			break;
+		}
 		if (child_cap - val->nchildren < sub->nfields) {
 			child_cap = RZ_MIN(child_cap * 2 + sub->nfields,
 				(size_t)sub->nfields * repeat);
@@ -69,7 +72,7 @@ int pf_read_nested_struct(const RzPfField *fld, const ut8 *buf,
 		 * lookup are scoped to this struct instance. */
 		ReadState sub_st = { 0 };
 		sub_st.siblings = val->children + val->nchildren;
-		sub_st.structs_left = st ? st->structs_left : NULL;
+		sub_st.structs_left = st->structs_left;
 		for (int fi = 0; fi < sub->nfields; fi++) {
 			if (sub->is_union) {
 				soff = 0;

@@ -1835,7 +1835,7 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 
 	/* Skip */
 	if (fld->type == RZ_PF_SKIP) {
-		int n = RZ_MAX(1, pf_resolve_array_count(fld, st));
+		int n = pf_resolve_array_count(fld, st);
 		return snap_advance + RZ_MIN(n, avail);
 	}
 
@@ -2010,8 +2010,6 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	/* Raw hex dump */
 	if (fld->type == RZ_PF_HEXDUMP) {
 		int n = pf_resolve_array_count(fld, st);
-		if (n < 1)
-			n = 1;
 		int actual = RZ_MIN(n, avail);
 		val->count = 1;
 		val->scalars = RZ_NEWS0(RzPfScalar, 1);
@@ -2047,7 +2045,7 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 		return snap_advance;
 	}
 	elem_sz = pf_enum_bitfield_width(fld, elem_sz);
-	int full_cnt = RZ_MAX(1, pf_resolve_array_count(fld, st));
+	int full_cnt = pf_resolve_array_count(fld, st);
 	int cnt = pf_limit_array_count(full_cnt, avail, elem_sz);
 	val->scalars = RZ_NEWS0(RzPfScalar, cnt);
 	if (!val->scalars) {
@@ -2063,25 +2061,23 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	return snap_advance + array_size(full_cnt, elem_sz, off);
 }
 
-/* Number of nested formats that a single rz_pf_read() reads in addition to
- * one for each byte. The recursion depth does not limit the work: a struct
- * with two pointers to itself, like the node of a cyclic doubly linked
- * list, doubles it on each level. */
+/* Number of structs that a single rz_pf_read() reads in addition to two for
+ * each byte. Each repetition is one, because it may not consume any data. The
+ * recursion depth does not limit the work: a struct with two pointers to
+ * itself, like the node of a cyclic doubly linked list, doubles it on each
+ * level. */
 #define PF_MAX_STRUCTS 65536
 
 /**
- * Counts one nested format. Returns false after a warning if there were too
- * many of them already.
+ * Counts one struct. Returns false after a warning if there were too many of
+ * them already.
  */
-bool pf_take_struct(const ReadState *st, const char *name) {
-	if (!st || !st->structs_left) {
-		return true;
-	}
-	if (*st->structs_left < 0) {
+bool pf_take_struct(int *structs_left, const char *name) {
+	if (*structs_left < 0) {
 		return false;
 	}
-	if (--*st->structs_left < 0) {
-		RZ_LOG_WARN("pf: too many nested formats, stopping at '%s'\n", name);
+	if (--*structs_left < 0) {
+		RZ_LOG_WARN("pf: too many nested structs, stopping at '%s'\n", name);
 		return false;
 	}
 	return true;
@@ -2096,6 +2092,9 @@ RzPfValue *pf_read_values(const RzPfFormat *fmt, const ut8 *buf,
 	size_t cap = RZ_MAX(1, fmt->nfields);
 	RzPfValue *vals = RZ_NEWS0(RzPfValue, cap);
 	for (int rep = 0; vals && rep < fmt->repeat && cur_off < buf_len; rep++) {
+		if (rep > 0 && !pf_take_struct(structs_left, fmt->source)) {
+			break;
+		}
 		if (cap - idx < fmt->nfields) {
 			cap = RZ_MIN(cap * 2, (size_t)fmt->nfields * fmt->repeat);
 			RzPfValue *tmp = realloc(vals, cap * sizeof(RzPfValue));
@@ -2170,7 +2169,7 @@ RZ_API RZ_OWN RzPfValue *rz_pf_read(
 	}
 
 	int count = 0;
-	int structs_left = (int)RZ_MIN((st64)PF_MAX_STRUCTS + RZ_MAX(buf_len, 0), INT_MAX);
+	int structs_left = (int)RZ_MIN(PF_MAX_STRUCTS + 2 * (st64)RZ_MAX(buf_len, 0), INT_MAX);
 	RzPfValue *vals = pf_read_values(fmt, buf, buf_len, base_addr,
 		ctx, 0, &structs_left, &count);
 	if (out_count) {

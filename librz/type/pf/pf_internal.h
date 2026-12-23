@@ -110,7 +110,7 @@ struct pf_read_state_t {
 	const RzPfValue *siblings; //<< borrowed array of values already
 				   //   parsed in this scope (for [@name]).
 	int n_siblings;
-	int *structs_left; //<< number of nested formats which the whole
+	int *structs_left; //<< number of structs which the whole
 			   //   rz_pf_read() may still read, see
 			   //   pf_take_struct().
 };
@@ -126,7 +126,7 @@ int pf_read_nested_struct(const RzPfField *fld, const ut8 *buf,
 	int off, int buf_len, ut64 base_addr,
 	const RzPfCtx *ctx, int depth, const ReadState *st, RzPfValue *val);
 
-bool pf_take_struct(const ReadState *st, const char *name);
+bool pf_take_struct(int *structs_left, const char *name);
 
 /* The core readers. Defined in pf_parser.c; declared here so the struct and
  * TLV readers can recurse back into them. */

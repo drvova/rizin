@@ -3151,6 +3151,14 @@ static int read_node(void *user, ut64 addr, ut8 *buf, int len) {
 	return len;
 }
 
+static size_t count_values(const RzPfValue *vals, int count) {
+	size_t sum = count;
+	for (int i = 0; i < count; i++) {
+		sum += count_values(vals[i].children, vals[i].nchildren);
+	}
+	return sum;
+}
+
 /* Two references of a struct to itself doubled the work on each of the 32
  * levels, which never ended. */
 static bool test_pf_exponential_nesting(void) {
@@ -3164,12 +3172,15 @@ static bool test_pf_exponential_nesting(void) {
 	RzPfCtx ctx = { .typedb = typedb, .bits = 64, .max_depth = 32, .read_at = read_node, .read_at_user = &reads };
 	ut8 buf[16];
 	memset(buf, 0x11, sizeof(buf));
-	const char *formats[] = { "?(node) n", "?(twice) n" };
+	rz_type_db_format_set(typedb, "empty", "4096@1");
+	rz_type_db_format_set(typedb, "deep", "4096?(empty)");
+	const char *formats[] = { "?(node) n", "?(twice) n", "[1000]?(deep) n" };
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(formats); i++) {
 		RzPfFormat *fmt = rz_pf_parse(formats[i]);
 		int count = 0;
 		RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
 		mu_assert_eq(count, 1, "one value");
+		mu_assert_true(count_values(vals, count) < 300000, formats[i]);
 		rz_pf_values_free(vals, count);
 		rz_pf_format_free(fmt);
 	}
