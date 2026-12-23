@@ -513,7 +513,10 @@ set_value :: proc "contextless" (db: ^Sdb, key, value: cstring, owned: [^]u8) ->
 // It is always released by the database, also on failure.
 @(export)
 sdb_set_owned :: proc "c" (db: ^Sdb, key: cstring, value: [^]u8) -> c.bool {
-	return set_value(db, key, cstring(value), value)
+	// A pair without a value is replaced by the next sdb_set() instead of being
+	// changed or removed, so nil must become an empty string.
+	owned := value if value != nil else str_new(nil, 0)
+	return owned != nil && set_value(db, key, cstring(owned), owned)
 }
 
 // Set the value, which may be a part of the current one. If it is nil or empty,
@@ -763,6 +766,9 @@ copy_namespace :: proc "contextless" (source, destination: ^Sdb, parent: ^Sdb_An
 	self := Sdb_Ancestor{source, parent}
 	// The list of ancestors is only used during the recursion.
 	ancestors := (^Sdb_Ancestor)(rawptr(&self))
+	if source.ns == nil {
+		return
+	}
 	for node := source.ns.head; node != nil; node = node.next {
 		ns := (^SdbNs)(node.val)
 		if !sdb_is_ancestor(ancestors, ns.sdb) {

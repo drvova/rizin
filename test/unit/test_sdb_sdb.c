@@ -1028,6 +1028,11 @@ bool test_sdb_set_owned_releases_value(void) {
 	mu_assert_true(sdb_set_owned(db, "new", strdup("")), "empty value");
 	mu_assert_false(sdb_set_owned(db, NULL, strdup("x")), "NULL key");
 	mu_assert_false(sdb_set_owned(NULL, "key", strdup("x")), "NULL database");
+	mu_assert_true(sdb_set_owned(db, "none", NULL), "NULL value");
+	mu_assert_null(sdb_const_get(db, "none"), "NULL value is an empty one");
+	mu_assert_eq(ht_ss_size(db->ht), 2, "key and none");
+	sdb_unset(db, "none");
+	mu_assert_eq(ht_ss_size(db->ht), 1, "only key");
 	disk_db_free(db);
 	mu_end;
 }

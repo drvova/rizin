@@ -190,10 +190,10 @@ key_is :: #force_inline proc "contextless" (db: ^Cdb, key: []u8, position: u32) 
 cdb_find :: proc "contextless" (db: ^Cdb, hash: u32, key: []u8) -> Cdb_Result {
 	terminated_key := raw_data(key)[:len(key) + 1]
 	db.loop = 0
-	db.slot_count = 0
 	if db.fd == -1 {
 		return .Error
 	}
+	db.slot_count = 0
 	buffer: [8]u8 = ---
 	index := hash & 0xff
 	// The last table ends at the end of the file.
