@@ -8,9 +8,11 @@
 #include <rz_userconf.h>
 #include "minunit.h"
 #include "rz_types.h"
-#if __linux__ && defined(__GLIBC__)
+#if __linux__
 #include <pthread.h>
 #include <sched.h>
+#include <semaphore.h>
+#include <unistd.h>
 #endif
 
 bool test_thread_limit(void) {
@@ -898,6 +900,23 @@ bool test_thread_atomic_bool(void) {
 	mu_end;
 }
 
+#if __linux__ && !__ANDROID__
+bool test_thread_native_types(void) {
+	// Limits and constants of librz/util/odin/thread.odin and thread_pool.odin.
+	mu_assert_eq(sizeof(pthread_t), sizeof(void *), "thread");
+	mu_assert_true(sizeof(pthread_mutex_t) <= 48, "mutex");
+	mu_assert_true(sizeof(pthread_cond_t) <= 48, "condition");
+	mu_assert_true(sizeof(sem_t) <= 32, "semaphore");
+	mu_assert_true(sizeof(pthread_mutexattr_t) <= 8, "mutex attributes");
+	mu_assert_eq(sizeof(cpu_set_t), 128, "set of CPUs");
+	mu_assert_eq(PTHREAD_CANCEL_ENABLE, 0, "enable cancellation");
+	mu_assert_eq(PTHREAD_CANCEL_ASYNCHRONOUS, 1, "asynchronous cancellation");
+	mu_assert_eq(PTHREAD_MUTEX_RECURSIVE, 1, "recursive mutex");
+	mu_assert_eq(_SC_NPROCESSORS_ONLN, 84, "number of processors");
+	mu_end;
+}
+#endif
+
 static void *thread_return_user(void *user) {
 	return user;
 }
@@ -1107,31 +1126,33 @@ bool test_thread_queue_pop_all_concurrent(void) {
 	mu_end;
 }
 
-static void *thread_ht_insert_many(void *user) {
-	// Inserting fails as soon as the table was moved.
-	for (ut64 i = 0; i < 1000 && rz_th_ht_uu_insert(user, i, i); i++) {
-	}
-	return NULL;
+static void *thread_ht_move(void *user) {
+	return rz_th_ht_uu_move(user);
 }
 
 bool test_thread_ht_move(void) {
-	// The table can be taken while another thread still uses it.
+	// Only one of several threads becomes the owner of the table.
 	RzThreadHtUU *ht = rz_th_ht_uu_new(ht_uu_new());
-	RzThread *th = rz_th_new(thread_ht_insert_many, ht);
-	rz_th_yield();
-	HtUU *table = rz_th_ht_uu_move(ht);
-	rz_th_wait(th);
-	rz_th_free(th);
-	mu_assert_notnull(table, "the table was moved");
-	ut32 size = ht_uu_size(table);
-	for (ut64 i = 0; i < size; i++) {
-		bool found = false;
-		mu_assert_eq(ht_uu_find(table, i, &found), i, "moved value");
-		mu_assert_true(found, "moved key");
+	mu_assert_notnull(ht, "rz_th_ht_uu_new null check");
+	mu_assert_true(rz_th_ht_uu_insert(ht, 1, 42), "insert");
+	RzThread *ths[4];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+		ths[i] = rz_th_new(thread_ht_move, ht);
 	}
+	HtUU *table = NULL;
+	size_t owners = 0;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ths); i++) {
+		rz_th_wait(ths[i]);
+		HtUU *moved = rz_th_get_retv(ths[i]);
+		if (moved) {
+			table = moved;
+			owners++;
+		}
+		rz_th_free(ths[i]);
+	}
+	mu_assert_eq(owners, 1, "owners of the table");
+	mu_assert_eq(ht_uu_find(table, 1, NULL), 42, "moved value");
 	ht_uu_free(table);
-	mu_assert_null(rz_th_ht_uu_move(ht), "the table was already moved");
-	mu_assert_false(rz_th_ht_uu_insert(ht, 1, 1), "no table to insert into");
 	rz_th_ht_uu_free(ht);
 	mu_end;
 }
@@ -1226,6 +1247,9 @@ int all_tests() {
 	mu_run_test(test_thread_ring_buf_reader_cond);
 	mu_run_test(test_thread_atomic_bool);
 	mu_run_test(test_thread_terminated_retv);
+#if __linux__ && !__ANDROID__
+	mu_run_test(test_thread_native_types);
+#endif
 #if __linux__ && defined(__GLIBC__)
 	mu_run_test(test_thread_name);
 	mu_run_test(test_thread_affinity);

@@ -27,6 +27,15 @@ struct rz_th_queue_t {
 	bool closed; ///< Defines if the queue is closed (i.e. reads or writes cannot be performed).
 };
 
+static void th_queue_destroy(RZ_OWN RzThreadQueue *queue) {
+	rz_list_free(queue->list);
+	rz_th_cond_free(queue->empty_cond);
+	rz_th_lock_free(queue->reader_lock);
+	rz_th_cond_free(queue->reader_cond);
+	rz_th_lock_free(queue->data_lock);
+	free(queue);
+}
+
 static RZ_OWN RzThreadQueue *th_queue_new(RzThreadQueueSize max_size, RzList /*<void *>*/ *list) {
 	RzThreadQueue *queue = RZ_NEW0(RzThreadQueue);
 	if (!queue) {
@@ -45,7 +54,7 @@ static RZ_OWN RzThreadQueue *th_queue_new(RzThreadQueueSize max_size, RzList /*<
 		!queue->reader_lock ||
 		!queue->reader_cond ||
 		!queue->empty_cond) {
-		rz_th_queue_free(queue);
+		th_queue_destroy(queue);
 		return NULL;
 	}
 
@@ -186,13 +195,7 @@ RZ_API void rz_th_queue_free(RZ_NULLABLE RzThreadQueue *queue) {
 
 	// always close before freeing it.
 	rz_th_queue_close(queue);
-
-	rz_list_free(queue->list);
-	rz_th_cond_free(queue->empty_cond);
-	rz_th_lock_free(queue->reader_lock);
-	rz_th_cond_free(queue->reader_cond);
-	rz_th_lock_free(queue->data_lock);
-	free(queue);
+	th_queue_destroy(queue);
 }
 
 /**
