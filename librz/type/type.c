@@ -62,7 +62,8 @@ RZ_API RzTypeDB *rz_type_db_new() {
 		goto rz_type_db_new_fail;
 	}
 	rz_type_parser_set_typedb(typedb->parser, typedb);
-	if (!rz_str_constpool_init(&typedb->cc_names)) {
+	typedb->removed_callables = rz_pvector_new((RzPVectorFree)rz_type_callable_free);
+	if (!rz_str_constpool_init(&typedb->cc_names) || !typedb->removed_callables) {
 		goto rz_type_db_new_fail;
 	}
 	typedb->format_internal_data = RZ_NEW0(RzFormatDataInternal);
@@ -78,6 +79,7 @@ rz_type_db_new_fail:
 		rz_type_parser_free(typedb->parser);
 	}
 	rz_str_constpool_fini(&typedb->cc_names);
+	rz_pvector_free(typedb->removed_callables);
 	free((void *)typedb->target->default_type);
 	free(typedb->target);
 	ht_sp_free(typedb->types);
@@ -100,6 +102,7 @@ RZ_API void rz_type_db_free(RzTypeDB *typedb) {
 	ht_sp_free(typedb->types);
 	ht_ss_free(typedb->formats);
 	rz_str_constpool_fini(&typedb->cc_names);
+	rz_pvector_free(typedb->removed_callables);
 	free((void *)typedb->target->default_type);
 	free(typedb->target->os);
 	free(typedb->target->cpu);
@@ -118,6 +121,7 @@ RZ_API void rz_type_db_purge(RzTypeDB *typedb) {
 	rz_type_db_load_pending(typedb);
 	ht_sp_free(typedb->callables);
 	typedb->callables = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_callable_free);
+	rz_pvector_clear(typedb->removed_callables);
 	ht_sp_free(typedb->types);
 	typedb->types = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)rz_type_base_type_free);
 	rz_type_parser_free(typedb->parser);

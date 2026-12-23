@@ -164,7 +164,22 @@ RZ_API bool rz_type_func_save(RzTypeDB *typedb, RZ_NONNULL RzCallable *callable)
 }
 
 /**
+ * \brief Takes the callable out of its entry, but keeps it until the database is freed
+ *
+ * The RzType of a function pointer refers to the callable by address, and the
+ * members and arguments with such types can stay longer than the entry.
+ */
+static void callable_detach(RzTypeDB *typedb, RzCallable **callable) {
+	if (*callable) {
+		rz_pvector_push(typedb->removed_callables, *callable);
+		*callable = NULL;
+	}
+}
+
+/**
  * \brief Update RzCallable type in the types database
+ *
+ * Types of function pointers which use the previous callable keep it.
  *
  * \param typedb Type Database instance
  * \param callable RzCallable type to save
@@ -172,6 +187,13 @@ RZ_API bool rz_type_func_save(RzTypeDB *typedb, RZ_NONNULL RzCallable *callable)
 RZ_API bool rz_type_func_update(RzTypeDB *typedb, RZ_NONNULL RzCallable *callable) {
 	rz_return_val_if_fail(typedb && callable && callable->name, false);
 	rz_type_db_load_pending(typedb);
+	HtSPKv *kv = ht_sp_find_kv(typedb->callables, callable->name, NULL);
+	if (kv && kv->value == callable) {
+		return true;
+	}
+	if (kv) {
+		callable_detach(typedb, (RzCallable **)&kv->value);
+	}
 	if (!ht_sp_update(typedb->callables, callable->name, (void *)callable)) {
 		rz_type_callable_free(callable);
 		return false;
@@ -206,7 +228,11 @@ RZ_API RZ_BORROW RzCallable *rz_type_func_get(RzTypeDB *typedb, RZ_NONNULL const
 RZ_API bool rz_type_func_delete(RzTypeDB *typedb, RZ_NONNULL const char *name) {
 	rz_return_val_if_fail(typedb && name, false);
 	rz_type_db_load_pending(typedb);
-	ht_sp_delete(typedb->callables, name);
+	HtSPKv *kv = ht_sp_find_kv(typedb->callables, name, NULL);
+	if (kv) {
+		callable_detach(typedb, (RzCallable **)&kv->value);
+		ht_sp_delete(typedb->callables, name);
+	}
 	return true;
 }
 
@@ -215,6 +241,13 @@ RZ_API bool rz_type_func_delete(RzTypeDB *typedb, RZ_NONNULL const char *name) {
  */
 RZ_API void rz_type_func_delete_all(RzTypeDB *typedb) {
 	rz_type_db_load_pending(typedb);
+	RzIterator it;
+	void **value;
+	ht_sp_as_iter_mut(typedb->callables, &it);
+	rz_iterator_foreach(&it, value) {
+		callable_detach(typedb, (RzCallable **)value);
+	}
+	rz_iterator_fini(&it);
 	// The table itself has to stay, because the parser refers to it
 	ht_sp_clear(typedb->callables);
 }

@@ -2562,6 +2562,30 @@ static bool test_func_delete_all(void) {
 	mu_end;
 }
 
+static bool test_removed_callables_in_members(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "struct S { int (*f)(int a); int (*g)(int b); int (*h)(int c); };", &error_msg), 0, "parse");
+	RzBaseType *btype = rz_type_db_get_base_type(typedb, "S");
+	mu_assert_notnull(btype, "struct");
+	const char *expect = "struct S { int (*f)(int a); int (*g)(int b); int (*h)(int c); }";
+	mu_assert_true(rz_type_func_delete(typedb, "f"), "delete");
+	mu_assert_false(rz_type_func_exist(typedb, "f"), "deleted");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, btype), expect, "after delete");
+	RzCallable *callable = rz_type_callable_new("g");
+	mu_assert_true(rz_type_func_update(typedb, callable), "update");
+	mu_assert_ptreq(rz_type_func_get(typedb, "g"), callable, "new callable");
+	mu_assert_true(rz_type_func_update(typedb, callable), "update with the stored callable");
+	mu_assert_ptreq(rz_type_func_get(typedb, "g"), callable, "same callable");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, btype), expect, "after update");
+	rz_type_func_delete_all(typedb);
+	mu_assert_false(rz_type_func_exist(typedb, "h"), "all deleted");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, btype), expect, "after deletion of all");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 static bool test_func_cc(void) {
 	RzTypeDB *typedb = rz_type_db_new();
 	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
@@ -2671,7 +2695,8 @@ static bool test_type_layout(void) {
 	mu_assert_eq(rz_offsetof(RzTypeDB, format_internal_data), 7 * ptr + sizeof(RzIOBind), "RzTypeDB.format_internal_data");
 	mu_assert_eq(rz_offsetof(RzTypeDB, pending_loads), 8 * ptr + sizeof(RzIOBind), "RzTypeDB.pending_loads");
 	mu_assert_eq(rz_offsetof(RzTypeDB, cc_names), 9 * ptr + sizeof(RzIOBind), "RzTypeDB.cc_names");
-	mu_assert_eq(sizeof(RzTypeDB), 10 * ptr + sizeof(RzIOBind), "RzTypeDB");
+	mu_assert_eq(rz_offsetof(RzTypeDB, removed_callables), 10 * ptr + sizeof(RzIOBind), "RzTypeDB.removed_callables");
+	mu_assert_eq(sizeof(RzTypeDB), 11 * ptr + sizeof(RzIOBind), "RzTypeDB");
 
 	mu_assert_eq(rz_offsetof(RzTypeStructMember, type), ptr, "RzTypeStructMember.type");
 	mu_assert_eq(rz_offsetof(RzTypeStructMember, offset), 2 * ptr, "RzTypeStructMember.offset");
@@ -2756,6 +2781,7 @@ int all_tests() {
 	mu_run_test(test_edit_types_restores_on_late_error);
 	mu_run_test(test_rename_base_type);
 	mu_run_test(test_func_delete_all);
+	mu_run_test(test_removed_callables_in_members);
 	mu_run_test(test_func_cc);
 	mu_run_test(test_integral_set_sign);
 	mu_run_test(test_cond_invert);

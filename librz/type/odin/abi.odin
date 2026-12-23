@@ -49,6 +49,9 @@ Type_DB :: struct {
 	pending_loads:        ^util.Vector,
 	// Owns the names set by rz_type_func_cc_set(), which the callables borrow.
 	cc_names:             util.String_Const_Pool,
+	// ^Callable. They are not in the database anymore, but types of function
+	// pointers may still refer to them.
+	removed_callables:    ^util.Pointer_Vector,
 }
 
 // Mirrors RzTypeAttribute. The lowest bits are the typeclass.
@@ -307,7 +310,8 @@ TS_Node :: struct {
 #assert(offset_of(Type_DB, format_internal_data) == 7 * size_of(rawptr) + size_of(util.Print_Io_Bind))
 #assert(offset_of(Type_DB, pending_loads) == 8 * size_of(rawptr) + size_of(util.Print_Io_Bind))
 #assert(offset_of(Type_DB, cc_names) == 9 * size_of(rawptr) + size_of(util.Print_Io_Bind))
-#assert(size_of(Type_DB) == 10 * size_of(rawptr) + size_of(util.Print_Io_Bind))
+#assert(offset_of(Type_DB, removed_callables) == 10 * size_of(rawptr) + size_of(util.Print_Io_Bind))
+#assert(size_of(Type_DB) == 11 * size_of(rawptr) + size_of(util.Print_Io_Bind))
 
 #assert(offset_of(Member, type) == size_of(rawptr))
 #assert(offset_of(Member, offset) == 2 * size_of(rawptr))

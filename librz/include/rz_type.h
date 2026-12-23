@@ -48,6 +48,7 @@ typedef struct rz_type_db_t {
 	RZ_DEPRECATE RzFormatDataInternal *format_internal_data; // for rz_type_format_data_internal state
 	RzVector /*<RzTypeDBPendingLoad>*/ *pending_loads; ///< rz_type_db_init() calls not applied yet, see rz_type_db_load_pending()
 	RzStrConstPool cc_names; ///< Owns the names set by rz_type_func_cc_set(), which the callables borrow
+	RzPVector /*<RzCallable *>*/ *removed_callables; ///< Callables which are not in the database anymore, but types of function pointers may still refer to them
 } RzTypeDB;
 
 // All types in RzTypeDB module are either concrete,
