@@ -164,6 +164,9 @@ RZ_API const char *rz_reg_get_name(const RzReg *reg, const int role) {
 
 RZ_API RzRegItem *rz_reg_get_by_role(RzReg *reg, RzRegisterId role) {
 	rz_return_val_if_fail(reg, NULL);
+	if ((int)role < 0 || role >= RZ_REG_NAME_LAST) {
+		return NULL;
+	}
 	return reg->by_role[role];
 }
 
@@ -198,8 +201,7 @@ RZ_API int rz_reg_role_by_name(RZ_NONNULL const char *str) {
 /**
  * \brief Clear register metadata, optionally preserving the arena pools.
  *
- * Free register lists even if a failed profile parse has removed their arena
- * pools. Profile loading creates new lists as needed; cleanup allocates nothing.
+ * Profile loading creates new lists as needed; cleanup allocates nothing.
  *
  * \param reg Register state to clear, or NULL.
  * \param keep_arenas Preserve arena pools during profile replacement.
@@ -224,6 +226,7 @@ RZ_IPI void rz_reg_free_internal(RZ_NULLABLE RzReg *reg, bool keep_arenas) {
 		reg->regset[i].ht_regs = NULL;
 		rz_list_free(reg->regset[i].regs);
 		reg->regset[i].regs = NULL;
+		reg->regset[i].maskregstype = 0;
 		if (keep_arenas || !reg->regset[i].pool) {
 			continue;
 		}
@@ -238,11 +241,12 @@ RZ_IPI void rz_reg_free_internal(RZ_NULLABLE RzReg *reg, bool keep_arenas) {
 	rz_list_free(reg->allregs);
 	reg->allregs = NULL;
 	reg->size = 0;
+	reg->bits = 0;
 }
 
 static int regcmp(RzRegItem *a, RzRegItem *b, void *user) {
-	int offa = (a->offset * 16) + a->size;
-	int offb = (b->offset * 16) + b->size;
+	st64 offa = ((st64)a->offset * 16) + a->size;
+	st64 offb = ((st64)b->offset * 16) + b->size;
 	return (offa > offb) - (offa < offb);
 }
 
@@ -366,6 +370,8 @@ RZ_API RzRegItem *rz_reg_get(const RzReg *reg, const char *name, int type) {
 				name = nname;
 			}
 		}
+	} else if (type < 0 || type >= RZ_REG_TYPE_LAST) {
+		return NULL;
 	} else {
 		i = type;
 		e = type + 1;
@@ -434,7 +440,13 @@ RZ_API RzRegItem *rz_reg_get_at(RzReg *reg, int type, int regsize, int delta) {
 	return NULL;
 }
 
-/* return the next register in the current regset that differs from */
+/**
+ * \brief Get the next register of a type whose bytes in the arena differ from \p buf.
+ *
+ * \param buf Bytes to compare the arena with
+ * \param buflen Size of \p buf, registers which are not completely in it are skipped
+ * \param prev_ri Register after whose end to start, or NULL to start with the first one
+ */
 RZ_API RzRegItem *rz_reg_next_diff(RzReg *reg, int type, const ut8 *buf, int buflen, RzRegItem *prev_ri, int regsize) {
 	rz_return_val_if_fail(reg && buf, NULL);
 	if (type < 0 || type > (RZ_REG_TYPE_LAST - 1)) {
@@ -447,9 +459,16 @@ RZ_API RzRegItem *rz_reg_next_diff(RzReg *reg, int type, const ut8 *buf, int buf
 	RzListIter *iter;
 	int offset;
 	rz_list_foreach (list, iter, ri) {
+		if (ri->offset < 0) {
+			continue;
+		}
 		offset = ri->offset / 8;
-		if (offset > prev_offset) {
-			if (memcmp(arena->bytes + offset, buf + offset, ri->size / 8)) {
+		int size = ri->size / 8;
+		if (offset > buflen - size || offset > arena->size - size) {
+			continue;
+		}
+		if (offset >= prev_offset && size) {
+			if (memcmp(arena->bytes + offset, buf + offset, size)) {
 				return ri;
 			}
 		}

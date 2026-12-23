@@ -110,7 +110,7 @@ RZ_API int rz_reg_cond_bits(RzReg *r, int type, RzRegFlags *f) {
 	// unsigned
 	case RZ_REG_COND_HI: return (!Z && C); // HIGHER
 	case RZ_REG_COND_HE: return Z || (!Z && C); // HIGHER OR EQUAL
-	case RZ_REG_COND_LO: return (Z || !C); // LOWER
+	case RZ_REG_COND_LO: return (!Z && !C); // LOWER
 	case RZ_REG_COND_LOE:
 		return (Z || !C); // LOWER OR EQUAL
 	// signed
@@ -143,12 +143,12 @@ RZ_API bool rz_reg_cond_bits_set(RzReg *r, int type, RzRegFlags *f, bool v) {
 			Z = 1;
 		} else {
 			Z = 0;
-			C = 1;
+			C = 0;
 		}
 		break;
 	case RZ_REG_COND_LO:
 		if (v) {
-			Z = 1;
+			Z = 0;
 			C = 0;
 		} else {
 			Z = 0;
