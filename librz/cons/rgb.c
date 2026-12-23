@@ -59,7 +59,7 @@ static int __lookup_rgb(int r, int g, int b) {
 static ut32 __approximate_rgb(int r, int g, int b) {
 	bool grey = (r > 0 && r < 255 && r == g && r == b);
 	if (grey) {
-		return 232 + (int)((double)r / (255 / 24.1));
+		return RZ_MIN(232 + (int)((double)r / (255 / 24.1)), 255);
 	}
 #if 0
 	const double M = 16;
@@ -78,9 +78,9 @@ static ut32 __approximate_rgb(int r, int g, int b) {
 	return (ut32)((G * M * M)  + (g * M) + b) + 16;
 #else
 	const int k = (256.0 / 6);
-	r = RZ_DIM(r / k, 0, 6);
-	g = RZ_DIM(g / k, 0, 6);
-	b = RZ_DIM(b / k, 0, 6);
+	r = RZ_DIM(r / k, 0, 5);
+	g = RZ_DIM(g / k, 0, 5);
+	b = RZ_DIM(b / k, 0, 5);
 	return 16 + (r * 36) + (g * 6) + b;
 #endif
 }
@@ -112,7 +112,7 @@ RZ_API void rz_cons_rgb_init(void) {
 
 /* Parse an ANSI code string into RGB values -- Used by HTML filter only */
 RZ_API int rz_cons_rgb_parse(const char *p, ut8 *r, ut8 *g, ut8 *b, ut8 *a) {
-	const char *q = 0;
+	const char *q = 0, *end = NULL;
 	ut8 isbg = 0, bold = 127;
 	if (!p) {
 		return 0;
@@ -148,7 +148,10 @@ RZ_API int rz_cons_rgb_parse(const char *p, ut8 *r, ut8 *g, ut8 *b, ut8 *a) {
 		*g = (y); \
 	if (b) \
 	*b = (z)
-	if (bold != 255 && strchr(p, ';')) {
+	// a ';' behind the sequence belongs to the text
+	q = strchr(p, ';');
+	end = strchr(p, 'm');
+	if (bold != 255 && q && (!end || q < end)) {
 		if (!p[0] || !p[1] || !p[2]) {
 			return 0;
 		}
@@ -170,14 +173,14 @@ RZ_API int rz_cons_rgb_parse(const char *p, ut8 *r, ut8 *g, ut8 *b, ut8 *a) {
 				*r = atoi(p);
 			}
 			q = strchr(p, ';');
-			if (!q) {
+			if (!q || (end && q > end)) {
 				return 0;
 			}
 			if (g) {
 				*g = atoi(q + 1);
 			}
 			q = strchr(q + 1, ';');
-			if (!q) {
+			if (!q || (end && q > end)) {
 				return 0;
 			}
 			if (b) {
@@ -289,6 +292,24 @@ static void rz_cons_rgb_gen(RzConsColorMode mode, char *outstr, size_t sz, ut8 a
 	}
 }
 
+/**
+ * \brief Returns the index of the named color in the 16-color table, or -1.
+ */
+static st8 ansi_color_index(ut8 r, ut8 g, ut8 b) {
+	static const RzColor ansi_colors[] = {
+		RzColor_BLACK, RzColor_RED, RzColor_GREEN, RzColor_YELLOW,
+		RzColor_BLUE, RzColor_MAGENTA, RzColor_CYAN, RzColor_WHITE,
+		RzColor_BBLACK, RzColor_BRED, RzColor_BGREEN, RzColor_BYELLOW,
+		RzColor_BBLUE, RzColor_BMAGENTA, RzColor_BCYAN, RzColor_BWHITE
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ansi_colors); i++) {
+		if (ansi_colors[i].r == r && ansi_colors[i].g == g && ansi_colors[i].b == b) {
+			return ansi_colors[i].id16;
+		}
+	}
+	return -1;
+}
+
 /* Return the computed color string for the specified color in the specified mode */
 RZ_API char *rz_cons_rgb_str_mode(RzConsColorMode mode, char *outstr, size_t sz, const RzColor *rcolor) {
 	if (!rcolor) {
@@ -298,14 +319,21 @@ RZ_API char *rz_cons_rgb_str_mode(RzConsColorMode mode, char *outstr, size_t sz,
 		sz = 64;
 		outstr = calloc(sz, 1);
 	}
+	if (!outstr || !sz) {
+		return outstr;
+	}
 	*outstr = 0;
 	if (rcolor->a == ALPHA_RESET) {
-		strcpy(outstr, Color_RESET);
+		if (sz >= sizeof(Color_RESET)) {
+			strcpy(outstr, Color_RESET);
+		}
 		return outstr;
 	}
 	// If the color handles both foreground and background, also add background
 	if (rcolor->a == ALPHA_FGBG) {
-		rz_cons_rgb_gen(mode, outstr, sz, 0, ALPHA_BG, rcolor->r2, rcolor->g2, rcolor->b2, rcolor->id16);
+		// id16 only describes the foreground
+		const st8 id16 = ansi_color_index(rcolor->r2, rcolor->g2, rcolor->b2);
+		rz_cons_rgb_gen(mode, outstr, sz, 0, ALPHA_BG, rcolor->r2, rcolor->g2, rcolor->b2, id16);
 	}
 	// APPEND
 	size_t len = strlen(outstr);
