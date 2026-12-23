@@ -1497,7 +1497,78 @@ bool test_histogram_interactive_horizontal_hex_preview(void) {
 	mu_end;
 }
 
+bool test_histogram_horizontal_empty(void) {
+	RzHistogramOptions opts = { 0 };
+	opts.cols = 5;
+	// An empty allocation, so that a sanitizer finds any access.
+	ut8 *data = calloc(0, 1);
+	char *res = rz_strbuf_drain(rz_histogram_horizontal(&opts, data, 0, 2));
+	free(data);
+	mu_assert_streq_free(res, "     \n_____\n", "no values");
+	mu_end;
+}
+
+bool test_histogram_vertical_large_step(void) {
+	RzHistogramOptions opts = { 0 };
+	opts.offset = true;
+	const ut8 data[3] = { 0 };
+	char *res = rz_strbuf_drain(rz_histogram_vertical(&opts, data, 3, 0x40000000));
+	mu_assert_streq_free(res,
+		"0x00000000 000 0000 |#\n"
+		"0x40000000 001 0000 |#\n"
+		"0x80000000 002 0000 |#\n",
+		"offsets above INT_MAX");
+	mu_end;
+}
+
+// The buffer has the exact size, so that a sanitizer finds reads behind it.
+static char *draw_small_hist(int w, int h, int zoom, bool ruler) {
+	RzHistogramOptions opts = { 0 };
+	opts.ruler = ruler;
+	RzHistogramInteractive hist = { .size = 4, .zoom = zoom, .w = w, .h = h, .opts = &opts };
+	ut8 *data = calloc(1, hist.size);
+	char *res = rz_strbuf_drain(rz_histogram_interactive_horizontal(&hist, data));
+	free(data);
+	return res;
+}
+
+bool test_histogram_interactive_horizontal_less_values_than_columns(void) {
+	const char *cell = Color_BGGRAY "#" Color_RESET;
+	char expected[256];
+	// The cursor is the first of the 3 columns of the first bar.
+	rz_strf(expected, "v%s%s%s%s%s%s%s%s%s%s%s      \nIndex 0 data 0 0x0    0%%",
+		cell, cell, cell, cell, cell, cell, cell, cell, cell, cell, cell);
+	mu_assert_streq_free(draw_small_hist(20, 2, 3, false), expected,
+		"4 bars of 3 columns");
+	mu_end;
+}
+
+bool test_histogram_interactive_horizontal_one_column(void) {
+	mu_assert_streq_free(draw_small_hist(1, 3, 1, true), "v\n^\n^\n0\nIndex 0 data 0 0x0    0%", "one tick");
+	mu_end;
+}
+
+bool test_histogram_interactive_no_size(void) {
+	char *unknown = draw_small_hist(0, 10, 1, true);
+	char *expected = draw_small_hist(80, 10, 1, true);
+	mu_assert_streq(unknown, expected, "80 columns by default");
+	free(unknown);
+	free(expected);
+
+	RzHistogramInteractive hist = { .size = 4, .zoom = 1 };
+	for (int i = 0; i < 10; i++) {
+		rz_histogram_interactive_zoom_in(&hist);
+	}
+	mu_assert_eq(hist.zoom, 6, "maximum zoom of 80 columns");
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_histogram_horizontal_empty);
+	mu_run_test(test_histogram_vertical_large_step);
+	mu_run_test(test_histogram_interactive_horizontal_less_values_than_columns);
+	mu_run_test(test_histogram_interactive_horizontal_one_column);
+	mu_run_test(test_histogram_interactive_no_size);
 	mu_run_test(test_histogram_horizontal);
 	mu_run_test(test_histogram_vertical);
 	mu_run_test(test_histogram_horizontal_ruler_percent);

@@ -9,6 +9,9 @@
 #define W(y)    rz_cons_canvas_write(c, y)
 #define G(x, y) rz_cons_canvas_gotoxy(c, x, y)
 
+// Size of the longest string which rz_cons_get_rune() returns
+#define RUNE_MAX_SZ 3
+
 static inline bool __isAnsiSequence(const char *s) {
 	return s && s[0] == 033 && s[1] == '[';
 }
@@ -57,7 +60,9 @@ static const char *set_attr(RzConsCanvas *c, const char *s) {
 		while (*p && *p != 'J' && *p != 'm' && *p != 'H') {
 			p++;
 		}
-		p++;
+		if (*p) {
+			p++;
+		}
 	}
 
 	const int slen = p - s;
@@ -71,74 +76,104 @@ static const char *set_attr(RzConsCanvas *c, const char *s) {
 	return p;
 }
 
-static int __getUtf8Length(const char *s, int n) {
-	int i = 0, j = 0, fullwidths = 0;
-	while (s[i] && n > 0) {
-		if ((s[i] & 0xc0) != 0x80) {
-			j++;
-			if (rz_str_char_fullwidth(s + i, n)) {
-				fullwidths++;
-			}
-		}
-		n--;
-		i++;
-	}
-	return j + fullwidths;
+static inline bool is_continuation(char ch) {
+	return (ch & 0xc0) == 0x80;
 }
 
-static int __getUtf8Length2(const char *s, int n, int left) {
-	int i = 0, fullwidths = 0;
-	while (n > -1 && i < left && s[i]) {
-		if (rz_str_char_fullwidth(s + i, left - i)) {
-			fullwidths++;
-		}
-		if ((s[i] & 0xc0) != 0x80) {
-			n--;
-		}
-		i++;
-	}
-	i -= fullwidths;
-	return n == -1 ? i - 1 : i;
+// Number of columns of the character at s, which has left bytes including the
+// rest of the line. A malformed character takes one column.
+static inline int character_columns(const char *s, int left) {
+	// Lead bytes below 0xe1 start characters before U+1100, which are narrow.
+	return (ut8)*s >= 0xe1 && rz_str_char_fullwidth(s, left - 1) ? 2 : 1;
 }
 
-static bool __expandLine(RzConsCanvas *c, int real_len, int utf8_len) {
-	if (real_len == 0) {
-		return true;
+/**
+ * \brief Finds the end of the characters which start in the first columns
+ *
+ * \param s Text of one line
+ * \param len Length of \p s in bytes
+ * \param columns Number of columns to skip. It is reduced by the columns of the skipped
+ *                characters: more than 0 are left if the text is too short, and -1 if
+ *                the last character is a fullwidth one that starts in the last column.
+ * \return Offset in bytes
+ */
+static int skip_columns(const char *s, int len, int *columns) {
+	int i = 0;
+	while (i < len && is_continuation(s[i])) {
+		i++;
 	}
-	int buf_utf8_len = __getUtf8Length2(c->b[c->y] + c->x, utf8_len, c->blen[c->y] - c->x);
-	int goback = RZ_MAX(0, (buf_utf8_len - utf8_len));
-	int padding = (real_len - utf8_len) - goback;
-
-	if (padding) {
-		if (padding > 0 && c->blen[c->y] + padding > c->bsize[c->y]) {
-			int newsize = RZ_MAX(c->bsize[c->y] * 1.5, c->blen[c->y] + padding);
-			char *newline = realloc(c->b[c->y], sizeof(*c->b[c->y]) * (newsize));
-			if (!newline) {
-				return false;
-			}
-			memset(newline + c->bsize[c->y], 0, newsize - c->bsize[c->y]);
-			c->b[c->y] = newline;
-			c->bsize[c->y] = newsize;
+	while (i < len && *columns > 0) {
+		*columns -= character_columns(s + i, len - i);
+		i++;
+		while (i < len && is_continuation(s[i])) {
+			i++;
 		}
-		int size = RZ_MAX(c->blen[c->y] - c->x - goback, 0);
-		char *start = c->b[c->y] + c->x + goback;
-		char *tmp = malloc(size);
-		if (!tmp) {
+	}
+	return i;
+}
+
+/**
+ * \brief Measures the beginning of a text that fits into a number of columns
+ *
+ * \param s Text of one line
+ * \param len Length of \p s in bytes
+ * \param max Number of available columns
+ * \param columns Is set to the used number of columns
+ * \return Length in bytes, which includes only complete characters
+ */
+static int fit_columns(const char *s, int len, int max, int *columns) {
+	int i, used = 0;
+	for (i = 0; i < len; i++) {
+		if (is_continuation(s[i])) {
+			continue;
+		}
+		int width = character_columns(s + i, len - i);
+		if (used + width > max) {
+			break;
+		}
+		used += width;
+	}
+	*columns = used;
+	return i;
+}
+
+// Replace size bytes at offset in the line y with s.
+static bool replace_bytes(RzConsCanvas *c, int y, int offset, int size, const char *s, int len) {
+	int blen = c->blen[y] - size + len;
+	if (blen > c->bsize[y]) {
+		int bsize = RZ_MAX(c->bsize[y] * 1.5, blen);
+		char *line = realloc(c->b[y], bsize);
+		if (!line) {
 			return false;
 		}
-		memcpy(tmp, start, size);
-		if (padding < 0) {
-			int lap = RZ_MAX(0, c->b[c->y] - (start + padding));
-			memcpy(start + padding + lap, tmp + lap, size - lap);
-			free(tmp);
-			c->blen[c->y] += padding;
-			return true;
-		}
-		memcpy(start + padding, tmp, size);
-		free(tmp);
-		c->blen[c->y] += padding;
+		c->b[y] = line;
+		c->bsize[y] = bsize;
 	}
+	char *start = c->b[y] + offset;
+	if (len != size) {
+		memmove(start + len, start + size, c->blen[y] - offset - size);
+	}
+	memcpy(start, s, len);
+	c->blen[y] = blen;
 	return true;
+}
+
+/**
+ * \brief Finds the byte at a column of the line y
+ *
+ * If the column is the second half of a fullwidth character, spaces replace that character.
+ * \return Offset in bytes, or -1 if there is not enough memory
+ */
+static int seek_column(RzConsCanvas *c, int y, int from, int columns) {
+	int offset = from + skip_columns(c->b[y] + from, c->blen[y] - from, &columns);
+	if (columns >= 0) {
+		return offset;
+	}
+	int start = offset - 1;
+	while (is_continuation(c->b[y][start])) {
+		start--;
+	}
+	return replace_bytes(c, y, start, offset - start, "  ", 2) ? start + 1 : -1;
 }
 
 RZ_API void rz_cons_canvas_free(RzConsCanvas *c) {
@@ -168,6 +203,8 @@ RZ_API void rz_cons_canvas_clear(RzConsCanvas *c) {
 	rz_return_if_fail(c && c->b);
 	for (size_t y = 0; y < c->h; y++) {
 		memset(c->b[y], '\n', c->bsize[y]);
+		// Multibyte characters may have made the line longer.
+		c->blen[y] = c->w;
 	}
 
 	ht_up_foreach(c->attrs, attribute_delete_cb, c->attrs);
@@ -278,64 +315,63 @@ RZ_API void rz_cons_canvas_write(RzConsCanvas *c, const char *s) {
 		return;
 	}
 
-	char ch;
-	int left, slen, attr_len, piece_len;
-	int orig_x = c->x, attr_x = c->x;
-
-	c->x = __getUtf8Length2(c->b[c->y], c->x, c->blen[c->y]);
+	const int orig_x = c->x;
+	// The current column, and the byte at this column.
+	int column = orig_x, offset = seek_column(c, c->y, 0, orig_x);
 
 	/* split the string into pieces of non-ANSI chars and print them normally,
 	** using the ANSI chars to set the attr of the canvas */
 	rz_interrupt_break_push(c->cons->intr, NULL, NULL);
 	do {
 		const char *s_part = set_attr(c, s);
-		ch = 0;
-		piece_len = __getAnsiPiece(s_part, &ch);
-		if (piece_len == 0 && ch == '\0' && s_part == s) {
+		char ch = 0;
+		int piece_len = __getAnsiPiece(s_part, &ch);
+		if (offset < 0 || (piece_len == 0 && ch == '\0' && s_part == s)) {
 			break;
 		}
-		left = c->blen[c->y] - c->x;
-		slen = piece_len;
 
-		if (piece_len > left) {
-			int utf8_piece_len = __getUtf8Length(s_part, piece_len);
-			if (utf8_piece_len > c->w - attr_x) {
-				slen = left;
+		int columns;
+		const int room = c->w - column;
+		int slen = fit_columns(s_part, piece_len, room, &columns);
+		// The first half of a fullwidth character in the last column becomes a space.
+		const bool is_split = slen < piece_len && columns < room;
+		if (slen > 0 || is_split) {
+			int end = seek_column(c, c->y, offset, is_split ? room : columns);
+			if (end < 0 || !replace_bytes(c, c->y, offset, end - offset, s_part, slen)) {
+				break;
 			}
+			offset += slen;
+		}
+		if (is_split) {
+			if (!replace_bytes(c, c->y, offset, 0, " ", 1)) {
+				break;
+			}
+			offset++;
+			columns = room;
 		}
 
-		int real_len = rz_str_nlen(s_part, slen);
-		int utf8_len = __getUtf8Length(s_part, slen);
-
-		if (!__expandLine(c, real_len, utf8_len)) {
-			break;
+		int attr_len = slen <= 0 && s_part != s ? 1 : columns;
+		if (attr_len > 0 && column < c->w) {
+			__stampAttribute(c, c->y * c->w + column, attr_len);
 		}
+		column += columns;
 
-		if (G(c->x - c->sx, c->y - c->sy)) {
-			memcpy(c->b[c->y] + c->x, s_part, slen);
-		}
-
-		attr_len = slen <= 0 && s_part != s ? 1 : utf8_len;
-		if (attr_len > 0 && attr_x < c->blen[c->y]) {
-			__stampAttribute(c, c->y * c->w + attr_x, attr_len);
-		}
-
-		s = s_part;
+		s = s_part + piece_len;
 		if (ch == '\n') {
 			c->attr = Color_RESET;
-			__stampAttribute(c, c->y * c->w + attr_x, 0);
+			// The text behind the written one, which may be the next line, keeps its attribute.
+			int loc = c->y * c->w + column;
+			if ((!columns && column < c->w) || !__attributeAt(c, loc)) {
+				__stampAttribute(c, loc, 0);
+			}
 			c->y++;
 			s++;
 			if (*s == '\0' || c->y >= c->h) {
 				break;
 			}
-			c->x = __getUtf8Length2(c->b[c->y], orig_x, c->blen[c->y]);
-			attr_x = orig_x;
-		} else {
-			c->x += slen;
-			attr_x += utf8_len;
+			column = orig_x;
+			offset = seek_column(c, c->y, 0, orig_x);
 		}
-		s += piece_len;
 	} while (*s && !rz_interrupt_is_breaked(c->cons->intr));
 	rz_interrupt_break_pop(c->cons->intr);
 	c->x = orig_x;
@@ -344,56 +380,66 @@ RZ_API void rz_cons_canvas_write(RzConsCanvas *c, const char *s) {
 RZ_API RZ_OWN char *rz_cons_canvas_to_string(RzConsCanvas *c) {
 	rz_return_val_if_fail(c, NULL);
 
-	int x, y, olen = 0, attr_x = 0;
-	bool is_first = true;
-
-	for (y = 0; y < c->h; y++) {
-		olen += c->blen[y] + 1;
+	// Each byte of a line needs up to RUNE_MAX_SZ bytes. The space for attributes, whose
+	// length is not limited, is added on demand.
+	size_t cells = 0;
+	for (int y = 0; y < c->h; y++) {
+		cells += c->blen[y] + 1;
 	}
-	char *o = calloc(1, olen * 4 * CONS_MAX_ATTR_SZ);
+	size_t attr_room = cells;
+	size_t size = cells * RUNE_MAX_SZ + attr_room + 1;
+	char *o = malloc(size);
 	if (!o) {
 		return NULL;
 	}
-	if (!olen) {
-		free(o);
-		return NULL;
-	}
 
-	olen = 0;
-	for (y = 0; y < c->h; y++) {
-		if (!is_first) {
+	size_t olen = 0;
+	for (int y = 0; y < c->h; y++) {
+		if (y > 0) {
 			o[olen++] = '\n';
 		}
-		is_first = false;
-		attr_x = 0;
-		for (x = 0; x < c->blen[y]; x++) {
-			if ((c->b[y][x] & 0xc0) != 0x80) {
+		const char *line = c->b[y];
+		const int blen = c->blen[y];
+		int attr_x = 0;
+		for (int x = 0; x < blen; x++) {
+			if (!is_continuation(line[x])) {
 				const char *atr = __attributeAt(c, y * c->w + attr_x);
 				if (atr) {
 					size_t len = strlen(atr);
+					if (len > attr_room) {
+						size_t extra = RZ_MAX(size, len);
+						char *grown = realloc(o, size + extra);
+						if (!grown) {
+							free(o);
+							return NULL;
+						}
+						o = grown;
+						size += extra;
+						attr_room += extra;
+					}
 					memcpy(o + olen, atr, len);
 					olen += len;
+					attr_room -= len;
 				}
-				attr_x++;
-				if (rz_str_char_fullwidth(c->b[y] + x, c->blen[y] - x)) {
-					attr_x++;
-				}
+				attr_x += character_columns(line + x, blen - x);
 			}
-			if (!c->b[y][x] || c->b[y][x] == '\n') {
+			if (!line[x] || line[x] == '\n') {
 				o[olen++] = ' ';
 				continue;
 			}
-			const char *rune = rz_cons_get_rune((const ut8)c->b[y][x]);
+			// The codes of the runes are also lead bytes of UTF-8 characters.
+			bool is_lead = x + 1 < blen && is_continuation(line[x + 1]);
+			const char *rune = is_lead ? NULL : rz_cons_get_rune((ut8)line[x]);
 			if (rune) {
 				size_t rune_len = strlen(rune);
-				memcpy(o + olen, rune, rune_len + 1);
+				memcpy(o + olen, rune, rune_len);
 				olen += rune_len;
 			} else {
-				o[olen++] = c->b[y][x];
+				o[olen++] = line[x];
 			}
 		}
 		while (olen > 0 && o[olen - 1] == ' ') {
-			o[--olen] = '\0';
+			olen--;
 		}
 	}
 	o[olen] = '\0';
@@ -478,6 +524,9 @@ RZ_API int rz_cons_canvas_resize(RzConsCanvas *c, int w, int h) {
 
 RZ_API void rz_cons_canvas_box(RzConsCanvas *c, int x, int y, int w, int h, const char *color) {
 	rz_return_if_fail(c && w && h);
+	if (w < 0) {
+		return;
+	}
 
 	if (color) {
 		c->attr = color;
@@ -503,7 +552,7 @@ RZ_API void rz_cons_canvas_box(RzConsCanvas *c, int x, int y, int w, int h, cons
 	char *row_ptr;
 
 	RzStrBuf *vline = rz_strbuf_new(NULL);
-	rz_strbuf_appendf(vline, Color_RESET "%s%s", color, vtmp);
+	rz_strbuf_appendf(vline, Color_RESET "%s%s", color ? color : "", vtmp);
 
 	row[0] = roundcorners ? '.' : tl_corner[0];
 	if (w > 2) {

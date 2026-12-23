@@ -390,7 +390,6 @@ RZ_API char *rz_cons_pal_parse(RZ_NONNULL RZ_BORROW RzCons *cons, const char *st
 			rcolor.r2 = colors[i].rcolor.r; // Initial color doesn't
 			rcolor.g2 = colors[i].rcolor.g; // have r2, g2, b2
 			rcolor.b2 = colors[i].rcolor.b;
-			rcolor.id16 = colors[i].rcolor.id16;
 			if (!outcol) {
 				strncat(out, colors[i].bgcode,
 					sizeof(out) - strlen(out) - 1);
@@ -673,6 +672,9 @@ RZ_API RzColor rz_cons_pal_get(RZ_NONNULL RZ_BORROW RzCons *cons, const char *ke
 
 /* Get the RzColor at specified index */
 RZ_API RzColor rz_cons_pal_get_i(RZ_NONNULL RZ_BORROW RzCons *cons, int index) {
+	if (index < 0 || index >= keys_len) {
+		return (RzColor)RzColor_NULL;
+	}
 	return *(RZCOLOR_AT(index));
 }
 
@@ -715,7 +717,7 @@ RZ_API char *rz_cons_rainbow_get(RZ_NONNULL RZ_BORROW RzCons *cons, int idx, int
 	}
 	int x = (last == cons->context->pal.rainbow_sz)
 		? idx
-		: (cons->context->pal.rainbow_sz * idx) / (last + 1);
+		: (int)((st64)cons->context->pal.rainbow_sz * idx / ((st64)last + 1));
 	const char *a = cons->context->pal.rainbow[x];
 	if (bg) {
 		char *dup = rz_str_newf("%s %s", a, a);

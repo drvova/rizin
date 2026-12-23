@@ -37,6 +37,11 @@ KK = 0 - (sum of all bytes)
 
 #include "rz_io_plugins.h"
 
+/// Offset of the data in a record
+#define IHEX_DATA_OFFSET 9
+/// The addresses of the format have 32 bits.
+#define IHEX_MAX_SIZE (1ULL << 32)
+
 // struct Rihex : holds sparse buffer + its own fd, for internal management
 typedef struct {
 	int fd;
@@ -50,6 +55,10 @@ static int __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 		return -1;
 	}
 	Rihex *rih = fd->data;
+	if (io->off > IHEX_MAX_SIZE || count > IHEX_MAX_SIZE - io->off || rz_buf_size(rih->rbuf) > IHEX_MAX_SIZE) {
+		eprintf("ihex:write(): the address is too large for the format\n");
+		return -1;
+	}
 	/* mem write */
 	if (rz_buf_write_at(rih->rbuf, io->off, buf, count) != count) {
 		eprintf("ihex:write(): sparse write failed\n");
@@ -131,7 +140,7 @@ static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 	memset(buf, io->Oxff, count);
 	int r = rz_buf_read_at(rih->rbuf, io->off, buf, count);
 	if (r >= 0) {
-		rz_buf_seek(rih->rbuf, r, RZ_BUF_CUR);
+		rz_buf_seek(rih->rbuf, count, RZ_BUF_CUR);
 	}
 	// sparse read return >= 0 but < count still means everything was read successfully,
 	// just maybe not entirely populated by chunks:
@@ -163,170 +172,102 @@ static bool __plugin_open(RzIO *io, const char *pathname, bool many) {
 	return (!strncmp(pathname, "ihex://", 7));
 }
 
-// ihex_parse : parse ihex file loaded at *str, fill sparse buffer "rbuf"
-// supported rec types : 00, 01, 02, 04
-// ret 0 if ok
-static bool ihex_parse(RzBuffer *rbuf, char *str) {
-	ut8 *sec_tmp;
-	ut32 sec_start = 0; // addr for next section write
-	ut32 segreg = 0; // basis for addr fields
-	ut32 addr_tmp = 0; // addr for record
-	ut16 next_addr = 0; // for checking if records are sequential
-	char *eol;
-	ut8 cksum;
-	int extH, extL;
-	int bc = 0, type, byte, i, l;
-	// fugly macro to prevent an overflow of rz_buf_write_at() len
-#define SEC_MAX (sec_size < INT_MAX) ? sec_size : INT_MAX
-	ut32 sec_size = 0;
-	const int sec_count = UT16_MAX;
-	sec_tmp = calloc(1, sec_count);
-	if (!sec_tmp) {
-		goto fail;
-	}
-	do {
-		l = sscanf(str, ":%02x%04x%02x", &bc, &addr_tmp, &type);
-		if (l != 3) {
-			eprintf("Invalid data in ihex file (%.*s)\n", 80, str);
-			goto fail;
+/**
+ * \brief Parse a number of exactly \p digits hexadecimal digits
+ *
+ * Does not read after the first character which is not a digit.
+ */
+static bool parse_hex(const char *str, size_t digits, RZ_OUT ut32 *value) {
+	*value = 0;
+	for (size_t i = 0; i < digits; i++) {
+		ut8 digit = rz_hex_digit_to_byte(str[i]);
+		if (digit == UT8_MAX) {
+			return false;
 		}
-		bc &= 0xff;
-		addr_tmp &= 0xffff;
-		type &= 0xff;
+		*value = *value << 4 | digit;
+	}
+	return true;
+}
+
+/**
+ * \brief Parse the data and the checksum of the record at \p str
+ * \param sum Sum of the bytes before the data
+ */
+static bool ihex_parse_data(const char *str, ut8 sum, RZ_OUT ut8 *data, ut32 size) {
+	ut32 byte;
+	str += IHEX_DATA_OFFSET;
+	for (ut32 i = 0; i < size; i++) {
+		if (!parse_hex(str + i * 2, 2, &byte)) {
+			eprintf("unparsable data !\n");
+			return false;
+		}
+		data[i] = byte;
+		sum += byte;
+	}
+	if (!parse_hex(str + size * 2, 2, &byte)) {
+		eprintf("unparsable data !\n");
+		return false;
+	}
+	ut8 expected = 0 - sum;
+	sum += byte;
+	if (sum) {
+		eprintf("Checksum failed %02x (got %02x expected %02x)\n", sum, byte, expected);
+		return false;
+	}
+	return true;
+}
+
+/**
+ * \brief Parse the content \p str of an ihex file and fill the sparse buffer \p rbuf
+ *
+ * Supports the record types 00, 01, 02 and 04, ignores 03 and 05. The record 01
+ * at the end of the file can be missing. Each data record becomes a chunk.
+ */
+static bool ihex_parse(RzBuffer *rbuf, const char *str) {
+	ut32 base = 0; // basis for addr fields
+	do {
+		ut32 size, addr, type;
+		if (*str != ':' || !parse_hex(str + 1, 2, &size) || !parse_hex(str + 3, 4, &addr) || !parse_hex(str + 7, 2, &type)) {
+			eprintf("Invalid data in ihex file (%.*s)\n", 80, str);
+			return false;
+		}
+		const ut8 sum = size + (addr >> 8) + addr + type;
+		ut8 data[UT8_MAX];
 
 		switch (type) {
 		case 0: // DATA
-			eol = strchr(str + 1, ':');
-			if (eol) {
-				*eol = 0;
+			if (!ihex_parse_data(str, sum, data, size)) {
+				return false;
 			}
-			cksum = bc;
-			cksum += addr_tmp >> 8;
-			cksum += addr_tmp;
-			cksum += type;
-
-			if ((next_addr != addr_tmp) || ((sec_size + bc) > SEC_MAX)) {
-				// previous block is not contiguous, or
-				// section buffer is full => write a sparse chunk
-				if (sec_size && sec_size < UT16_MAX) {
-					if (rz_buf_write_at(rbuf, sec_start, sec_tmp, (int)sec_size) != sec_size) {
-						eprintf("sparse buffer problem, giving up\n");
-						goto fail;
-					}
-				}
-				// advance cursor, reset section
-				sec_start = segreg + addr_tmp;
-				next_addr = addr_tmp;
-				sec_size = 0;
+			if (size && rz_buf_write_at(rbuf, (ut32)(base + addr), data, size) != size) {
+				eprintf("sparse buffer problem, giving up\n");
+				return false;
 			}
-
-			for (i = 0; i < bc; i++) {
-				if (sscanf(str + 9 + (i * 2), "%02x", &byte) != 1) {
-					eprintf("unparsable data !\n");
-					goto fail;
-				}
-				if (sec_size + i < sec_count) {
-					sec_tmp[sec_size + i] = (ut8)byte & 0xff;
-				}
-				cksum += byte;
-			}
-			sec_size += bc;
-			next_addr += bc;
-			if (eol) {
-				// checksum
-				if (sscanf(str + 9 + (i * 2), "%02x", &byte) != 1) {
-					eprintf("unparsable data !\n");
-					goto fail;
-				}
-				cksum += byte;
-				if (cksum != 0) {
-					ut8 fixedcksum = 0 - (cksum - byte);
-					eprintf("Checksum failed %02x (got %02x expected %02x)\n",
-						cksum, byte, fixedcksum);
-					goto fail;
-				}
-				*eol = ':';
-			}
-			str = eol;
 			break;
 		case 1: // EOF. we don't validate checksum here
-			if (sec_size) {
-				if (rz_buf_write_at(rbuf, sec_start, sec_tmp, sec_size) != sec_size) {
-					eprintf("sparse buffer problem, giving up. ssiz=%X, sstart=%X\n", sec_size, sec_start);
-					goto fail;
-				}
-			}
-			str = NULL;
-			break;
+			return true;
 		case 2: // extended segment record
 		case 4: // extended linear address rec
-			// both rec types are handled the same except :
-			//	new address = seg_reg <<4 for type 02; new address = lin_addr <<16 for type 04.
-			// write current section
-			if (sec_size) {
-				if (rz_buf_write_at(rbuf, sec_start, sec_tmp, sec_size) != sec_size) {
-					eprintf("sparse buffer problem, giving up\n");
-					goto fail;
-				}
-			}
-			sec_size = 0;
-
-			eol = strchr(str + 1, ':');
-			if (eol) {
-				*eol = 0;
-			}
-			cksum = bc;
-			cksum += addr_tmp >> 8;
-			cksum += addr_tmp;
-			cksum += type;
-			if ((bc != 2) || (addr_tmp != 0)) {
+			if (size != 2 || addr != 0) {
 				eprintf("invalid type 02/04 record!\n");
-				goto fail;
+				return false;
 			}
-			if ((sscanf(str + 9 + 0, "%02x", &extH) != 1) ||
-				(sscanf(str + 9 + 2, "%02x", &extL) != 1)) {
-				eprintf("unparsable data !\n");
-				goto fail;
+			if (!ihex_parse_data(str, sum, data, size)) {
+				return false;
 			}
-			extH &= 0xff;
-			extL &= 0xff;
-			cksum += extH + extL;
-
-			segreg = extH << 8 | extL;
-
 			// segment rec(02) gives bits 4..19; linear rec(04) is bits 16..31
-			segreg = segreg << ((type == 2) ? 4 : 16);
-			next_addr = 0;
-			sec_start = segreg;
-
-			if (eol) {
-				// checksum
-				byte = 0; // break checksum if sscanf failed
-				if (sscanf(str + 9 + 4, "%02x", &byte) != 1) {
-					cksum = 1;
-				}
-				cksum += byte;
-				if (cksum != 0) {
-					ut8 fixedcksum = 0 - (cksum - byte);
-					eprintf("Checksum failed %02x (got %02x expected %02x)\n",
-						cksum, byte, fixedcksum);
-					goto fail;
-				}
-				*eol = ':';
-			}
-			str = eol;
+			base = (ut32)rz_read_be16(data) << (type == 2 ? 4 : 16);
 			break;
 		case 3: // undefined rec. Just skip.
 		case 5: // non-standard, sometimes "start linear address"
-			str = strchr(str + 1, ':');
 			break;
+		default:
+			eprintf("invalid record type %02x in ihex file\n", type);
+			return false;
 		}
+		str = strchr(str + 1, ':');
 	} while (str);
-	free(sec_tmp);
 	return true;
-fail:
-	free(sec_tmp);
-	return false;
 }
 
 static bool ihex_write(RzIODesc *desc, Rihex *rih) {
@@ -426,7 +367,7 @@ static bool __resize(RzIO *io, RzIODesc *fd, ut64 size) {
 		return false;
 	}
 	Rihex *rih = fd->data;
-	if (!rih) {
+	if (!rih || !(fd->perm & RZ_PERM_W) || size > IHEX_MAX_SIZE) {
 		return false;
 	}
 	if (!rz_buf_resize(rih->rbuf, size)) {

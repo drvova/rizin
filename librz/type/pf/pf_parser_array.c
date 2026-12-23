@@ -80,7 +80,8 @@ ut64 pf_lookup_sibling_value(const ReadState *st, const char *name) {
 	return 0;
 }
 
-/* Resolve the effective array count for a field, honoring [@name]. */
+/* Resolve the effective array count for a field, honoring [@name]. A count of 0
+ * in the data is one element, like for a field without an array. */
 int pf_resolve_array_count(const RzPfField *fld, const ReadState *st) {
 	if (fld->length_ref) {
 		ut64 v = pf_lookup_sibling_value(st, fld->length_ref);
@@ -90,7 +91,15 @@ int pf_resolve_array_count(const RzPfField *fld, const ReadState *st) {
 				fld->length_ref, v);
 			v = INT32_MAX;
 		}
-		return (int)v;
+		return (int)RZ_MAX(v, 1);
 	}
 	return (fld->array_count > 0) ? fld->array_count : 1;
+}
+
+/* Limit the number of elements which are created for an array. The count can
+ * come from the data, so beyond the largest literal count only elements which
+ * fit into the \p avail bytes of the buffer are created. */
+int pf_limit_array_count(int count, int avail, int elem_sz) {
+	int limit = RZ_MAX(PF_MAX_ARRAY, avail / elem_sz);
+	return RZ_MIN(count, limit);
 }

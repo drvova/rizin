@@ -30,6 +30,8 @@
 #define TITXT_PATH_PREFIX_LEN (sizeof(TITXT_PATH_PREFIX) - 1)
 #define TITXT_SECTION_PREFIX  '@'
 #define TITXT_EOF_MARKER      'q'
+/// The addresses which the parser accepts have 32 bits.
+#define TITXT_MAX_SIZE (1ULL << 32)
 
 typedef struct titxt_t {
 	st32 fd;
@@ -62,6 +64,10 @@ static st32 __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 	const RzBufferSparseChunk *chunks = NULL;
 
 	ctx = (TITxt *)fd->data;
+	if (io->off > TITXT_MAX_SIZE || count > TITXT_MAX_SIZE - io->off || rz_buf_size(ctx->buf) > TITXT_MAX_SIZE) {
+		RZ_LOG_ERROR("titxt:write(): the address is too large for the format\n");
+		return -1;
+	}
 	pathname = fd->name + TITXT_PATH_PREFIX_LEN;
 	file_out = rz_sys_fopen(pathname, "w");
 
@@ -98,7 +104,7 @@ static st32 __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 	memset(buf, io->Oxff, count);
 	st32 r = rz_buf_read_at(ctx->buf, io->off, buf, count);
 	if (r >= 0) {
-		rz_buf_seek(ctx->buf, r, RZ_BUF_CUR);
+		rz_buf_seek(ctx->buf, count, RZ_BUF_CUR);
 	}
 	// sparse read return >= 0 but < count still means everything was read successfully,
 	// just maybe not entirely populated by chunks:
@@ -139,7 +145,7 @@ static bool titxt_parse_section(const char **str, RzBuffer *buf) {
 	ut8 digit = 0;
 	ut8 digit_count = 0;
 
-	// Parse address (up to 64 bit address)
+	// Parse address (up to 32 bit address)
 	while (*p && (digit = rz_hex_digit_to_byte(*p)) != UT8_MAX && digit_count < 8) {
 		address = (address << 4) | (ut64)digit;
 		digit_count++;
@@ -200,11 +206,13 @@ static bool titxt_parse_section(const char **str, RzBuffer *buf) {
 		// Terminate if we've reached end of section
 		if (end_of_section) {
 			*str = p;
-			break;
+			return true;
 		}
 	}
 
-	return true;
+	RZ_LOG_ERROR("titxt:parse_section(): end marker missing\n");
+	*str = p;
+	return false;
 }
 
 static void titxt_get_line_and_column(const char *str, size_t max_chars, int *line, int *column) {
@@ -300,7 +308,7 @@ static bool __resize(RzIO *io, RzIODesc *fd, ut64 size) {
 	rz_return_val_if_fail(fd && fd->data, false);
 
 	TITxt *ctx = (TITxt *)fd->data;
-	return rz_buf_resize(ctx->buf, size);
+	return size <= TITXT_MAX_SIZE && rz_buf_resize(ctx->buf, size);
 }
 
 RzIOPlugin rz_io_plugin_titxt = {

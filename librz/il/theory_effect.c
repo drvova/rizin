@@ -14,13 +14,20 @@ static RzILEvent *il_event_new_write_from_var(RzILVM *vm, RzILVar *var, RzILVal 
 	return rz_il_event_var_write_new(var->name, old_val, new_val);
 }
 
+// Nothing changes if the variable does not exist or has another sort, rz_il_var_set_bind() logs an error then.
+static bool can_bind(RzILVar *var, RzILVal *val) {
+	return var && rz_il_sort_pure_eq(var->sort, rz_il_value_get_sort(val));
+}
+
 static void rz_il_set(RzILVM *vm, const char *var_name, bool is_local, RZ_OWN RzILVal *val) {
 	if (is_local) {
 		rz_il_vm_set_local_var(vm, var_name, val);
 	} else {
 		RzILVar *var = rz_il_vm_get_var(vm, RZ_IL_VAR_KIND_GLOBAL, var_name);
-		RzILEvent *evt = il_event_new_write_from_var(vm, var, val);
-		rz_il_vm_event_add(vm, evt);
+		RzILEvent *evt = can_bind(var, val) ? il_event_new_write_from_var(vm, var, val) : NULL;
+		if (evt) {
+			rz_il_vm_event_add(vm, evt);
+		}
 		rz_il_vm_set_global_var(vm, var_name, val);
 	}
 }
@@ -76,6 +83,9 @@ bool rz_il_handler_goto(RzILVM *vm, RzILOpEffect *op) {
 	if (label->type == EFFECT_LABEL_SYSCALL || label->type == EFFECT_LABEL_HOOK) {
 		RzILVmHook internal_hook = (RzILVmHook)label->hook;
 		internal_hook(vm, op);
+	} else if (!label->addr) {
+		RZ_LOG_ERROR("RzIL: label \"%s\" has no address.\n", lname);
+		return false;
 	} else {
 		perform_jump(vm, rz_bv_dup(label->addr));
 	}
@@ -103,21 +113,20 @@ bool rz_il_handler_repeat(RzILVM *vm, RzILOpEffect *op) {
 	rz_return_val_if_fail(vm && op, false);
 
 	RzILOpArgsRepeat *op_repeat = &op->op.repeat;
-	bool res = true;
-	RzILBool *condition;
-	while ((condition = rz_il_evaluate_bool(vm, op_repeat->condition))) {
-		if (!condition->b) {
-			break;
+	while (true) {
+		RzILBool *condition = rz_il_evaluate_bool(vm, op_repeat->condition);
+		if (!condition) {
+			return false;
+		}
+		bool again = condition->b;
+		rz_il_bool_free(condition);
+		if (!again) {
+			return true;
 		}
 		if (!rz_il_evaluate_effect(vm, op_repeat->data_eff)) {
-			res = false;
-			break;
+			return false;
 		}
-		rz_il_bool_free(condition);
 	}
-	rz_il_bool_free(condition);
-
-	return res;
 }
 
 bool rz_il_handler_branch(RzILVM *vm, RzILOpEffect *op) {

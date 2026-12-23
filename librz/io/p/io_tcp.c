@@ -14,9 +14,9 @@ static bool __check(RzIO *io, const char *pathname, bool many) {
 	return (!strncmp(pathname, "tcp://", 6));
 }
 
-static ut8 *tcpme(const char *pathname, int *code, int *len) {
+static ut8 *tcpme(const char *pathname, int *len) {
 	pathname += 6;
-	*code = 404;
+	*len = 0;
 #if __UNIX__
 	rz_sys_signal(SIGINT, SIG_IGN);
 #endif
@@ -29,13 +29,10 @@ static ut8 *tcpme(const char *pathname, int *code, int *len) {
 			return NULL;
 		}
 		RzSocket *sc = rz_socket_accept(sl);
-		ut8 *res = rz_socket_slurp(sc, len);
+		ut8 *res = sc ? rz_socket_slurp(sc, len) : NULL;
 		rz_socket_free(sc);
 		rz_socket_free(sl);
-		if (res) {
-			*code = 200;
-			return res;
-		}
+		return res;
 	} else {
 		/* connect and slurp the end point */
 		char *host = rz_str_dup(pathname);
@@ -48,11 +45,6 @@ static ut8 *tcpme(const char *pathname, int *code, int *len) {
 			RzSocket *s = rz_socket_new(false);
 			if (rz_socket_connect(s, host, port, RZ_SOCKET_PROTO_TCP, 0)) {
 				ut8 *res = rz_socket_slurp(s, len);
-				if (*len < 1) {
-					RZ_FREE(res);
-				} else {
-					*code = 200;
-				}
 				rz_socket_free(s);
 				free(host);
 				return res;
@@ -68,18 +60,23 @@ static ut8 *tcpme(const char *pathname, int *code, int *len) {
 
 static RzIODesc *__open(RzIO *io, const char *pathname, int rw, int mode) {
 	if (__check(io, pathname, 0)) {
-		int rlen, code;
+		int rlen;
 		RzIOMalloc *mal = RZ_NEW0(RzIOMalloc);
 		if (!mal) {
 			return NULL;
 		}
 		mal->offset = 0;
-		mal->buf = tcpme(pathname, &code, &rlen);
+		mal->buf = tcpme(pathname, &rlen);
 		if (mal->buf && rlen > 0) {
 			mal->size = rlen;
-			return rz_io_desc_new(io, &rz_io_plugin_tcp, pathname, rw, mal);
+			RzIODesc *desc = rz_io_desc_new(io, &rz_io_plugin_tcp, pathname, rw, mal);
+			if (desc) {
+				return desc;
+			}
+		} else {
+			eprintf("No TCP segment\n");
 		}
-		eprintf("No TCP segment\n");
+		free(mal->buf);
 		free(mal);
 	}
 	return NULL;

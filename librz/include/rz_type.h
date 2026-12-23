@@ -8,6 +8,7 @@
 #include <rz_util/rz_num.h>
 #include <rz_util/rz_print.h>
 #include <rz_util/rz_annotated_code.h>
+#include <rz_util/rz_str_constpool.h>
 #include <rz_bind.h>
 #include <rz_io.h>
 #include <rz_list.h>
@@ -46,6 +47,8 @@ typedef struct rz_type_db_t {
 	RzIOBind iob; // for RzIO in formats
 	RZ_DEPRECATE RzFormatDataInternal *format_internal_data; // for rz_type_format_data_internal state
 	RzVector /*<RzTypeDBPendingLoad>*/ *pending_loads; ///< rz_type_db_init() calls not applied yet, see rz_type_db_load_pending()
+	RzStrConstPool cc_names; ///< Owns the names set by rz_type_func_cc_set(), which the callables borrow
+	RzPVector /*<RzCallable *>*/ *removed_callables; ///< Callables which are not in the database anymore, but types of function pointers may still refer to them
 } RzTypeDB;
 
 // All types in RzTypeDB module are either concrete,
@@ -156,7 +159,7 @@ typedef struct rz_callable_at {
 	RZ_NULLABLE char *name; // optional
 	RZ_NULLABLE RzType *ret; /// optional for the time being
 	RzPVector /*<RzCallableArg *>*/ *args;
-	RZ_NULLABLE const char *cc; // optional
+	RZ_NULLABLE const char *cc; // optional, borrowed
 	bool noret : 1; // Does not return
 	bool has_unspecified_parameters : 1;
 } RzCallable;

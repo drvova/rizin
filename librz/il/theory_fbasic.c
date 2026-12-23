@@ -9,6 +9,9 @@ void *rz_il_handler_float(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 
 	RzILOpArgsFloat op_f = op->op.float_;
 	RzBitVector *bv = rz_il_evaluate_bitv(vm, op_f.bv);
+	if (!bv) {
+		return NULL;
+	}
 	RzFloat *ret = rz_il_float_new(op_f.r, bv);
 
 	rz_bv_free(bv);
@@ -41,7 +44,7 @@ void *rz_il_handler_is_finite(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	if (!f) {
 		return NULL;
 	}
-	RzILBool *ret = rz_il_bool_new(!rz_float_is_inf(f));
+	RzILBool *ret = rz_il_bool_new(!rz_float_is_inf(f) && !rz_float_is_nan(f));
 
 	rz_float_free(f);
 
@@ -363,7 +366,7 @@ void *rz_il_handler_forder(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 	RzILOpArgsForder forder = op->op.forder;
 	RzFloat *x = rz_il_evaluate_float(vm, forder.x);
 	RzFloat *y = rz_il_evaluate_float(vm, forder.y);
-	RzILBool *order = rz_il_bool_new(rz_float_cmp(x, y) == -1);
+	RzILBool *order = x && y ? rz_il_bool_new(rz_float_cmp(x, y) == -1) : NULL;
 
 	rz_float_free(x);
 	rz_float_free(y);
@@ -551,7 +554,7 @@ static void *handle_float_binop(RzILVM *vm, RzILOpPure *op, RzILTypePure *type,
 		rz_float_free(x);
 		return NULL;
 	}
-	RzFloat *ret = float_binop_full_precision(x, y, mode, operation);
+	RzFloat *ret = x->r == y->r ? float_binop_full_precision(x, y, mode, operation) : NULL;
 	float_merge_operand_exceptions(ret, x, y, NULL);
 	rz_float_free(x);
 	rz_float_free(y);
@@ -618,7 +621,7 @@ void *rz_il_handler_fmad(RzILVM *vm, RzILOpPure *op, RzILTypePure *type) {
 		rz_float_free(y);
 		return NULL;
 	}
-	RzFloat *ret = float_terop_full_precision(x, y, z, mode, rz_float_fma);
+	RzFloat *ret = x->r == y->r && y->r == z->r ? float_terop_full_precision(x, y, z, mode, rz_float_fma) : NULL;
 	float_merge_operand_exceptions(ret, x, y, z);
 
 	rz_float_free(x);

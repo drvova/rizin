@@ -34,7 +34,7 @@ bool c_parser_base_type_exists(CParserState *state, RZ_NONNULL const char *name)
 }
 
 bool c_parser_base_type_store(CParserState *state, RZ_NONNULL const char *name, ParserTypePair *tpair) {
-	rz_return_val_if_fail(state && name && tpair && tpair->btype, -1);
+	rz_return_val_if_fail(state && name && tpair && tpair->btype, false);
 
 	if (c_parser_base_type_exists(state, name)) {
 		// We don't create the type if it exists already in the parser
@@ -48,7 +48,7 @@ bool c_parser_base_type_store(CParserState *state, RZ_NONNULL const char *name, 
 }
 
 bool c_parser_forward_definition_store(CParserState *state, RZ_NONNULL const char *name) {
-	rz_return_val_if_fail(state && name, -1);
+	rz_return_val_if_fail(state && name, false);
 
 	if (c_parser_base_type_exists(state, name)) {
 		// We don't create the forward definition if it exists already in the parser
@@ -68,16 +68,8 @@ bool c_parser_forward_definition_store(CParserState *state, RZ_NONNULL const cha
 }
 
 bool c_parser_forward_definition_remove(CParserState *state, RZ_NONNULL const char *name) {
-	rz_return_val_if_fail(state && name, -1);
-
-	if (c_parser_base_type_exists(state, name)) {
-		// We don't create the forward definition if it exists already in the parser
-		// types table state with the same name
-		return false;
-	}
-
-	ht_sp_delete(state->forward, name);
-	return true;
+	rz_return_val_if_fail(state && name, false);
+	return ht_sp_delete(state->forward, name);
 }
 
 // Callable types
@@ -96,9 +88,9 @@ bool c_parser_callable_type_exists(CParserState *state, RZ_NONNULL const char *n
 }
 
 bool c_parser_callable_type_store(CParserState *state, RZ_NONNULL const char *name, RZ_NONNULL RzType *type) {
-	rz_return_val_if_fail(state && name && type, -1);
-	rz_return_val_if_fail(type->kind == RZ_TYPE_KIND_CALLABLE, -1);
-	rz_return_val_if_fail(type->callable, -1);
+	rz_return_val_if_fail(state && name && type, false);
+	rz_return_val_if_fail(type->kind == RZ_TYPE_KIND_CALLABLE, false);
+	rz_return_val_if_fail(type->callable, false);
 
 	if (c_parser_callable_type_exists(state, name)) {
 		// We don't create the type if it exists already in the parser
@@ -897,22 +889,30 @@ bool c_parser_array_set_subtype(CParserState *state, RZ_BORROW ParserTypePair *t
 	return true;
 }
 
+// The counters start again with every new parser state, but the types table can
+// have anonymous types of an earlier one.
+static char *new_anonymous_type_name(CParserState *state, const char *kind, size_t *counter) {
+	char *name;
+	do {
+		name = rz_str_newf("anonymous %s %zu", kind, *counter);
+		(*counter)++;
+		if (!name || !c_parser_base_type_exists(state, name)) {
+			return name;
+		}
+		free(name);
+	} while (true);
+}
+
 RZ_OWN char *c_parser_new_anonymous_structure_name(CParserState *state) {
-	char *name = rz_str_newf("anonymous struct %zu", state->anon.structs);
-	state->anon.structs++;
-	return name;
+	return new_anonymous_type_name(state, "struct", &state->anon.structs);
 }
 
 RZ_OWN char *c_parser_new_anonymous_union_name(CParserState *state) {
-	char *name = rz_str_newf("anonymous union %zu", state->anon.unions);
-	state->anon.unions++;
-	return name;
+	return new_anonymous_type_name(state, "union", &state->anon.unions);
 }
 
 RZ_OWN char *c_parser_new_anonymous_enum_name(CParserState *state) {
-	char *name = rz_str_newf("anonymous enum %zu", state->anon.enums);
-	state->anon.enums++;
-	return name;
+	return new_anonymous_type_name(state, "enum", &state->anon.enums);
 }
 
 RZ_OWN char *c_parser_new_anonymous_callable_name(CParserState *state) {

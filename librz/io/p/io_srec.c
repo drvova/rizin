@@ -21,6 +21,8 @@
 #define SREC_SIZE        64
 #define NMAX             100
 #define SREC_PATH_PREFIX "srec://"
+/// The addresses of the format have 32 bits.
+#define SREC_MAX_SIZE (1ULL << 32)
 
 typedef struct srec_t {
 	st32 fd;
@@ -53,13 +55,15 @@ static st32 __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 	const char *pathname = NULL;
 	FILE *out = NULL;
 	SRecord *srec = NULL;
-	ut32 address = 0, size = 0;
-	ut8 n_bytes = 0;
 	size_t chunks_count = 0;
 	const RzBufferSparseChunk *chunks = NULL;
 	const RzBufferSparseChunk *sparse = NULL;
 
 	srec = (SRecord *)fd->data;
+	if (io->off > SREC_MAX_SIZE || count > SREC_MAX_SIZE - io->off || rz_buf_size(srec->buf) > SREC_MAX_SIZE) {
+		RZ_LOG_ERROR("srec:write(): the address is too large for the format\n");
+		return -1;
+	}
 	pathname = fd->name + strlen(SREC_PATH_PREFIX);
 	out = rz_sys_fopen(pathname, "w");
 
@@ -83,14 +87,9 @@ static st32 __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 
 	for (size_t i = 0; i < chunks_count; i++) {
 		sparse = &chunks[i];
-		size = sparse->to - sparse->from;
-		for (ut32 offset = 0; offset < size; offset += SREC_SIZE) {
-			address = sparse->from + offset;
-			n_bytes = SREC_SIZE;
-			if (offset + SREC_SIZE > size) {
-				n_bytes = size - offset + 1;
-			}
-			write_S3_record(out, address, sparse->data + offset, n_bytes);
+		const ut64 size = sparse->to - sparse->from + 1;
+		for (ut64 offset = 0; offset < size; offset += SREC_SIZE) {
+			write_S3_record(out, sparse->from + offset, sparse->data + offset, RZ_MIN(SREC_SIZE, size - offset));
 		}
 	}
 
@@ -108,7 +107,7 @@ static st32 __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 	memset(buf, io->Oxff, count);
 	st32 r = rz_buf_read_at(srec->buf, io->off, buf, count);
 	if (r >= 0) {
-		rz_buf_seek(srec->buf, r, RZ_BUF_CUR);
+		rz_buf_seek(srec->buf, count, RZ_BUF_CUR);
 	}
 	// sparse read return >= 0 but < count still means everything was read successfully,
 	// just maybe not entirely populated by chunks:
@@ -292,7 +291,7 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 			cksum += record_addr >> 8;
 
 			if ((record_next != record_addr) || ((record_size + counter) > UT16_MAX)) {
-				if (record_size && record_size < UT16_MAX) {
+				if (record_size && record_size <= UT16_MAX) {
 					if (rz_buf_write_at(buf, record_begin, record_data, (st32)record_size) != record_size) {
 						RZ_LOG_ERROR("srec:parse(): cannot write buffer at 0x%x\n", record_begin);
 						goto fail;
@@ -356,7 +355,7 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 			cksum += record_addr >> 16;
 
 			if ((record_next != record_addr) || ((record_size + counter) > UT16_MAX)) {
-				if (record_size && record_size < UT16_MAX) {
+				if (record_size && record_size <= UT16_MAX) {
 					if (rz_buf_write_at(buf, record_begin, record_data, (st32)record_size) != record_size) {
 						RZ_LOG_ERROR("srec:parse(): cannot write buffer at 0x%x\n", record_begin);
 						goto fail;
@@ -424,7 +423,7 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 			cksum += record_addr >> 24;
 
 			if ((record_next != record_addr) || ((record_size + counter) > UT16_MAX)) {
-				if (record_size && record_size < UT16_MAX) {
+				if (record_size && record_size <= UT16_MAX) {
 					if (rz_buf_write_at(buf, record_begin, record_data, (st32)record_size) != record_size) {
 						RZ_LOG_ERROR("srec:parse(): cannot write buffer at 0x%x\n", record_begin);
 						goto fail;
@@ -488,7 +487,7 @@ static bool srecord_parse(RzBuffer *buf, char *str) {
 		str = strchr(str + record_len, 'S');
 	} while (str);
 
-	if (record_size && record_size < UT16_MAX) {
+	if (record_size && record_size <= UT16_MAX) {
 		if (rz_buf_write_at(buf, record_begin, record_data, (st32)record_size) != record_size) {
 			RZ_LOG_ERROR("srec:parse(): cannot write buffer at 0x%x\n", record_begin);
 			goto fail;
@@ -540,10 +539,7 @@ static bool __resize(RzIO *io, RzIODesc *fd, ut64 size) {
 	rz_return_val_if_fail(fd && fd->data, false);
 
 	SRecord *srec = (SRecord *)fd->data;
-	if (srec) {
-		return rz_buf_resize(srec->buf, size);
-	}
-	return false;
+	return size <= SREC_MAX_SIZE && rz_buf_resize(srec->buf, size);
 }
 
 RzIOPlugin rz_io_plugin_srec = {

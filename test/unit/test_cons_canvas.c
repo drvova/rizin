@@ -140,7 +140,126 @@ bool test_canvas_lines(void) {
 	mu_end;
 }
 
+static void write_at(RzConsCanvas *c, int x, int y, const char *s) {
+	rz_cons_canvas_gotoxy(c, x, y);
+	rz_cons_canvas_write(c, s);
+}
+
+bool test_canvas_utf8(void) {
+	RzCons *cons = rz_cons_new();
+	RzConsCanvas *c = rz_cons_canvas_new(5, 1, cons);
+	write_at(c, 0, 0, "│││││││");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "│││││", "cut at the width");
+	write_at(c, 0, 0, "abcdefghij");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "abcde", "multibyte characters replaced");
+	write_at(c, 1, 0, "│││");
+	rz_cons_canvas_clear(c);
+	write_at(c, 0, 0, "abcdefghij");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "abcde", "width after clearing");
+	rz_cons_canvas_free(c);
+
+	// The lead byte of these characters is also the code of a corner.
+	c = rz_cons_canvas_new(8, 1, cons);
+	write_at(c, 0, 0, "Привет" RUNECODESTR_CORNER_TR);
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "Привет┐", "cyrillic");
+	rz_cons_canvas_free(c);
+	rz_cons_free(cons);
+	mu_end;
+}
+
+bool test_canvas_fullwidth(void) {
+	RzCons *cons = rz_cons_new();
+	RzConsCanvas *c = rz_cons_canvas_new(6, 1, cons);
+	write_at(c, 0, 0, "日本語");
+	write_at(c, 2, 0, "ab");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "日ab語", "character replaced");
+	write_at(c, 1, 0, "cde");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), " cde語", "second half replaced");
+	write_at(c, 0, 0, "vwxyz");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "vwxyz", "first half replaced");
+	write_at(c, 1, 0, "日本語");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "v日本", "last one does not fit");
+	write_at(c, 0, 0, "uvwxyz");
+	write_at(c, 1, 0, "日本語" Color_GREEN "a");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "u日本", "nothing behind the one which does not fit");
+	rz_cons_canvas_free(c);
+	rz_cons_free(cons);
+	mu_end;
+}
+
+bool test_canvas_attributes(void) {
+	RzCons *cons = rz_cons_new();
+	RzConsCanvas *c = rz_cons_canvas_new(6, 2, cons);
+	c->color = 1;
+	write_at(c, 0, 1, Color_RED "red");
+	write_at(c, 0, 0, Color_GREEN "ab\n");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), Color_GREEN "ab" Color_RESET "\n" Color_RED "red",
+		"text before a newline has its color");
+	rz_cons_canvas_clear(c);
+	write_at(c, 0, 1, Color_RED "red");
+	write_at(c, 0, 0, Color_GREEN "abcdef\n");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), Color_GREEN "abcdef\n" Color_RED "red", "next line has its color");
+	rz_cons_canvas_clear(c);
+	write_at(c, 0, 1, "red");
+	write_at(c, 0, 0, Color_GREEN "abcdef\n");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), Color_GREEN "abcdef\n" Color_RESET "red", "color ends with the line");
+	rz_cons_canvas_clear(c);
+	write_at(c, 3, 0, Color_RED "red");
+	write_at(c, 0, 0, Color_GREEN "abc\n");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), Color_GREEN "abc" Color_RED "red\n", "text behind has its color");
+	rz_cons_canvas_free(c);
+
+	// More attributes than the text of the canvas has room for.
+	c = rz_cons_canvas_new(3, 1, cons);
+	c->color = 1;
+	char attr[401];
+	for (int i = 0; i < 40; i++) {
+		rz_str_ncpy(attr + i * 10, "\x1b[38;5;11m", 11);
+	}
+	for (int i = 0; i < 3; i++) {
+		write_at(c, i, 0, attr);
+		c->x = i;
+		rz_cons_canvas_write(c, "x");
+	}
+	char *res = rz_cons_canvas_to_string(c);
+	mu_assert_eq(strlen(res), 3 * 401, "long attributes");
+	free(res);
+	rz_cons_canvas_free(c);
+	rz_cons_free(cons);
+	mu_end;
+}
+
+bool test_canvas_incomplete_sequence(void) {
+	RzCons *cons = rz_cons_new();
+	RzConsCanvas *c = rz_cons_canvas_new(5, 1, cons);
+	// Exact size, so that a sanitizer finds reads behind the terminator.
+	char *text = strdup("ab\x1b[31");
+	write_at(c, 0, 0, text);
+	free(text);
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "ab", "no text of the sequence");
+	rz_cons_canvas_free(c);
+	rz_cons_free(cons);
+	mu_end;
+}
+
+bool test_canvas_box_arguments(void) {
+	RzCons *cons = rz_cons_new();
+	RzConsCanvas *c = rz_cons_canvas_new(6, 3, cons);
+	rz_cons_canvas_box(c, 0, 0, -1, 3, "");
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), "\n\n", "negative width");
+	rz_cons_canvas_box(c, 0, 0, 6, 3, NULL);
+	mu_assert_streq_free(rz_cons_canvas_to_string(c), ".----.\n|    |\n`----'", "without color");
+	rz_cons_canvas_free(c);
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_canvas_utf8);
+	mu_run_test(test_canvas_fullwidth);
+	mu_run_test(test_canvas_attributes);
+	mu_run_test(test_canvas_incomplete_sequence);
+	mu_run_test(test_canvas_box_arguments);
 	mu_run_test(test_canvas_new_free);
 	mu_run_test(test_canvas_write_tostring);
 	mu_run_test(test_canvas_resize);

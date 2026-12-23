@@ -570,13 +570,13 @@ static void il_opdmp_frequal(RzILOpPure *op, RzStrBuf *sb, int pad) {
 		rz_strbuf_append(sb, "(frequal ");
 		rz_strbuf_append(sb, rz_il_float_stringify_rmode(opx->x));
 		rz_strbuf_append(sb, " ");
-		rz_strbuf_append(sb, rz_il_float_stringify_rmode(opx->x));
+		rz_strbuf_append(sb, rz_il_float_stringify_rmode(opx->y));
 		rz_strbuf_append(sb, ")");
 	} else {
 		rz_strbuf_appendf(sb, "%*.s(frequal\n%*.s", pad, "", pad + PRETTY_PAD, "");
 		rz_strbuf_append(sb, rz_il_float_stringify_rmode(opx->x));
 		rz_strbuf_appendf(sb, "\n%*.s", pad + PRETTY_PAD, "");
-		rz_strbuf_append(sb, rz_il_float_stringify_rmode(opx->x));
+		rz_strbuf_append(sb, rz_il_float_stringify_rmode(opx->y));
 		rz_strbuf_append(sb, ")");
 	}
 }

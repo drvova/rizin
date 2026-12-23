@@ -407,6 +407,15 @@ static void il_op_graph_frsqrt(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo *, NUL
 	il_op_param_1_with_rmode_arg("frsqrt", op->op.frsqrt, f, rmode);
 }
 
+static void il_op_graph_fexcept(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo *, NULL *>*/ *g, RzGraphNode *from) {
+	RzILOpArgsFexcept *opx = &op->op.fexcept;
+	char *value = rz_str_newf("fexcept: %s", rz_il_float_stringify_exception(opx->e));
+	RzGraphNode *to = graph_add_node_il(g, value);
+	free(value);
+	rz_graph_add_edge(g, from, to, NULL);
+	il_op_pure_graph_resolve(opx->x, g, to);
+}
+
 static void il_op_graph_fadd(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo *, NULL *>*/ *g, RzGraphNode *from) {
 	il_op_param_2_with_rmode_arg("fadd", op->op.fadd, pure, x, pure, y, rmode);
 }
@@ -722,6 +731,9 @@ static void il_op_pure_graph_resolve(RzILOpPure *op, RzGraph /*<RzGraphNodeInfo 
 		return;
 	case RZ_IL_OP_FRSQRT:
 		il_op_graph_frsqrt(op, g, from);
+		return;
+	case RZ_IL_OP_FEXCEPT:
+		il_op_graph_fexcept(op, g, from);
 		return;
 	case RZ_IL_OP_FADD:
 		il_op_graph_fadd(op, g, from);

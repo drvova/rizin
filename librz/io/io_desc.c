@@ -61,10 +61,10 @@ RZ_API bool rz_io_desc_add(RzIO *io, RzIODesc *desc) {
 RZ_API bool rz_io_desc_del(RzIO *io, int fd) { // can we pass this a riodesc and check if it belongs to the desc->io ?
 	rz_return_val_if_fail(io && io->files, false);
 	RzIODesc *desc = rz_id_storage_get(io->files, fd);
-	rz_io_desc_free(desc);
 	if (desc == io->desc) {
 		io->desc = NULL;
 	}
+	rz_io_desc_free(desc);
 	// remove all dead maps
 	rz_io_map_cleanup(io);
 	return true;
@@ -200,16 +200,23 @@ RZ_API int rz_io_desc_read(RzIODesc *desc, ut8 *buf, size_t len) {
 		return -1;
 	}
 	ut64 seek = rz_io_desc_seek(desc, 0LL, RZ_IO_SEEK_CUR);
-	if (desc->io->cachemode) {
-		if (seek != UT64_MAX && rz_io_cache_at(desc->io, seek)) {
-			return rz_io_cache_read(desc->io, seek, buf, len, NULL);
-		}
+	const bool cachemode = desc->io->cachemode && seek != UT64_MAX;
+	size_t copied = 0;
+	if (cachemode && rz_io_cache_read(desc->io, seek, buf, len, &copied) && copied == len) {
+		rz_io_desc_seek(desc, seek + len, RZ_IO_SEEK_SET);
+		return len;
 	}
 	int ret = rz_io_plugin_read(desc, buf, len);
-	if (ret > 0 && desc->io->cachemode) {
-		rz_io_cache_write(desc->io, seek, buf, len);
-	} else if ((ret > 0) && desc->io && (desc->io->p_cache & 1)) {
-		ret = rz_io_desc_cache_read(desc, seek, buf, ret);
+	if (ret <= 0) {
+		return ret;
+	}
+	if (cachemode) {
+		// The cache can have newer data for a part of the range
+		rz_io_cache_read(desc->io, seek, buf, ret, NULL);
+		rz_io_cache_write(desc->io, seek, buf, ret);
+		rz_io_desc_seek(desc, seek + ret, RZ_IO_SEEK_SET);
+	} else if (desc->io->p_cache & 1) {
+		rz_io_desc_cache_read(desc, seek, buf, ret);
 	}
 	return ret;
 }

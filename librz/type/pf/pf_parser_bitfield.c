@@ -24,8 +24,9 @@
 
 // Parse a comma-separated list of NAME=VALUE entries inside parens.
 // VALUE accepts decimal, 0x... hex, or 0b... binary. Returns the
-// number of entries appended; caller passes a growable array.
-int pf_parse_bitflag_list(const char *body,
+// number of entries appended; caller passes a growable array. The body is a
+// copy of the text at src, which is the position for diagnostics.
+int pf_parse_bitflag_list(const char *body, const char *src,
 	RzPfBitflag **out_arr, int *out_count) {
 	int cap = 8, n = 0;
 	RzPfBitflag *arr = RZ_NEWS0(RzPfBitflag, cap);
@@ -46,7 +47,8 @@ int pf_parse_bitflag_list(const char *body,
 		}
 		if (*p != '=') {
 			/* Bad entry -- skip to next comma. */
-			PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, nm,
+			PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX,
+				src + (nm - body),
 				"pf: bitfield entry without '=' (expected NAME=VALUE), skipping\n");
 			while (*p && *p != ',') {
 				p++;
@@ -70,7 +72,8 @@ int pf_parse_bitflag_list(const char *body,
 			vlen--;
 		}
 		if (nm_len <= 0 || vlen <= 0) {
-			PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX, nm,
+			PF_DIAG(RZ_PF_ERR_ERROR, RZ_PF_ERRC_SYNTAX,
+				src + (nm - body),
 				"pf: bitfield entry has empty name or value, skipping\n");
 			continue;
 		}
@@ -131,7 +134,7 @@ int pf_maybe_inline_bitfield(const char *p_after_spec,
 	}
 	fld->type = RZ_PF_BITFIELD;
 	fld->bitfield_size = size_bytes;
-	pf_parse_bitflag_list(body, &fld->bitflags, &fld->bitflag_count);
+	pf_parse_bitflag_list(body, p_after_spec + 1, &fld->bitflags, &fld->bitflag_count);
 	free(body);
 	return (cl - p_after_spec) + 1;
 }

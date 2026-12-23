@@ -88,8 +88,56 @@ bool test_hud_matchString(void) {
 	mu_end;
 }
 
+static char *hud_type(RzCons *cons, const char *text, const char *keys) {
+	cons->context->is_interactive = true;
+	rz_cons_readpush(cons, keys, strlen(keys));
+	return rz_cons_hud_string(cons, text);
+}
+
+static bool test_hud_string(void) {
+	RzCons *cons = rz_cons_new();
+	mu_assert_streq_free(hud_type(cons, "# comment\none\n\ntwo\n", "tw\n"), "two", "filter");
+	mu_assert_streq_free(hud_type(cons, "one\ntwo", "tw\n"), "two", "last line without a line break");
+	mu_assert_null(hud_type(cons, "one\n#two", "tw\n"), "comment without a line break");
+	mu_assert_streq_free(hud_type(cons, "one\ntwo\n", "\x1b[B\n"), "two", "second entry");
+	mu_assert_null(hud_type(cons, "one\ntwo\n", "\x03"), "cancelled");
+	rz_cons_free(cons);
+	mu_end;
+}
+
+static bool test_hud_long_entry(void) {
+	RzCons *cons = rz_cons_new();
+	char entry[4 * HUD_BUF_SIZE];
+	memset(entry, 'a', sizeof(entry) - 1);
+	entry[sizeof(entry) - 1] = '\0';
+	for (int color = 0; color < 2; color++) {
+		cons->context->color_mode = color;
+		mu_assert_streq_free(hud_type(cons, entry, "aa\n"), entry, "entry is longer than the mask");
+	}
+	rz_cons_free(cons);
+	mu_end;
+}
+
+#if __UNIX__
+static bool test_hud_eof(void) {
+	if (!freopen("/dev/null", "r", stdin)) {
+		mu_fail("no /dev/null");
+	}
+	RzCons *cons = rz_cons_new();
+	mu_assert_null(hud_type(cons, "one\ntwo\n", "tw"), "end of input");
+	mu_assert_null(cons->line->hud, "HUD is closed");
+	rz_cons_free(cons);
+	mu_end;
+}
+#endif
+
 bool all_tests() {
 	mu_run_test(test_hud_matchString);
+	mu_run_test(test_hud_string);
+	mu_run_test(test_hud_long_entry);
+#if __UNIX__
+	mu_run_test(test_hud_eof);
+#endif
 	return tests_passed != tests_run;
 }
 

@@ -2993,6 +2993,670 @@ static bool test_pf_render_sd_only_skips(void) {
 	mu_end;
 }
 
+/* --------------------------------------------------------------------
+ *  Memory layout, bounds and limits
+ * -------------------------------------------------------------------- */
+
+/* The Odin implementation in librz/type/odin/pf_abi.odin relies on these
+ * layouts and values. */
+static bool test_rz_pf_layout(void) {
+	mu_assert_eq(RZ_PF_MODE_DOT, 5, "last mode");
+	mu_assert_eq(RZ_PF_ERRC_DEPTH, 5, "last category");
+	mu_assert_eq(RZ_PF_ENDIAN_BE, 2, "last endian");
+	mu_assert_eq(RZ_PF_TIMEFMT_COCOA, 10, "last time format");
+	mu_assert_eq(RZ_PF_FLOAT16, 20, "first float");
+	mu_assert_eq(RZ_PF_TIMESTAMP, 25, "timestamp");
+	mu_assert_eq(RZ_PF_TLV, 40, "last field type");
+	mu_assert_eq(RZ_PF_GUID_LE, 2, "last GUID layout");
+	if (sizeof(size_t) != 8) {
+		mu_end;
+	}
+	mu_assert_eq(sizeof(RzPfError), 24, "size of RzPfError");
+	mu_assert_eq(offsetof(RzPfError, message), 16, "message");
+	mu_assert_eq(sizeof(RzPfPalette), 48, "size of RzPfPalette");
+	mu_assert_eq(sizeof(RzPfRenderOpts), 40, "size of RzPfRenderOpts");
+	mu_assert_eq(offsetof(RzPfRenderOpts, typedb), 24, "typedb");
+	mu_assert_eq(offsetof(RzPfRenderOpts, short_offsets), 32, "short_offsets");
+	mu_assert_eq(sizeof(RzPfBitflag), 16, "size of RzPfBitflag");
+	mu_assert_eq(sizeof(RzPfTlvSpec), 32, "size of RzPfTlvSpec");
+	mu_assert_eq(offsetof(RzPfTlvSpec, dispatch_name), 24, "dispatch_name");
+	mu_assert_eq(sizeof(RzPfField), 104, "size of RzPfField");
+	mu_assert_eq(offsetof(RzPfField, encoding), 24, "encoding");
+	mu_assert_eq(offsetof(RzPfField, array_count), 32, "array_count");
+	mu_assert_eq(offsetof(RzPfField, length_ref), 40, "length_ref");
+	mu_assert_eq(offsetof(RzPfField, str_len_in_bytes), 52, "str_len_in_bytes");
+	mu_assert_eq(offsetof(RzPfField, bit_width), 64, "bit_width");
+	mu_assert_eq(offsetof(RzPfField, bitflags), 80, "bitflags");
+	mu_assert_eq(offsetof(RzPfField, tlv_spec), 96, "tlv_spec");
+	mu_assert_eq(sizeof(RzPfFormat), 48, "size of RzPfFormat");
+	mu_assert_eq(offsetof(RzPfFormat, errors), 24, "errors");
+	mu_assert_eq(offsetof(RzPfFormat, source), 40, "source");
+	mu_assert_eq(sizeof(RzPfScalar), 8, "size of RzPfScalar");
+	mu_assert_eq(sizeof(RzPfValue), 136, "size of RzPfValue");
+	mu_assert_eq(offsetof(RzPfValue, offset), 32, "offset");
+	mu_assert_eq(offsetof(RzPfValue, overflow), 41, "overflow");
+	mu_assert_eq(offsetof(RzPfValue, ptr_addr), 48, "ptr_addr");
+	mu_assert_eq(offsetof(RzPfValue, count), 56, "count");
+	mu_assert_eq(offsetof(RzPfValue, scalars), 64, "scalars");
+	mu_assert_eq(offsetof(RzPfValue, raw_len), 72, "raw_len");
+	mu_assert_eq(offsetof(RzPfValue, guid_layout), 84, "guid_layout");
+	mu_assert_eq(offsetof(RzPfValue, bitflags), 88, "bitflags");
+	mu_assert_eq(offsetof(RzPfValue, tlv_tag), 104, "tlv_tag");
+	mu_assert_eq(offsetof(RzPfValue, children), 120, "children");
+	mu_assert_eq(offsetof(RzPfValue, nchildren), 128, "nchildren");
+	mu_assert_eq(sizeof(RzPfCtx), 40, "size of RzPfCtx");
+	mu_assert_eq(offsetof(RzPfCtx, bits), 12, "bits");
+	mu_assert_eq(offsetof(RzPfCtx, max_depth), 32, "max_depth");
+	mu_end;
+}
+
+static char *render_with(RzTypeDB *typedb, const char *fmt, const ut8 *buf, int len, const char *filter) {
+	RzPfCtx ctx = { .typedb = typedb, .bits = 64, .max_depth = 32 };
+	RzPfRenderOpts opts = { .typedb = typedb, .field_filter = filter };
+	return rz_pf_format(fmt, buf, len, 0, &ctx, RZ_PF_MODE_TEXT, &opts);
+}
+
+/* The count prefix of an unknown specifier was leaked (found with LSan). */
+static bool test_pf_parse_lenref_unknown_specifier(void) {
+	RzPfFormat *fmt = rz_pf_parse("u1[@n]![@n]x1[@n]! n a");
+	mu_assert_notnull(fmt, "parse");
+	mu_assert_eq(fmt->nfields, 2, "two fields");
+	mu_assert_eq(fmt->nerrors, 2, "two errors");
+	mu_assert_streq(fmt->fields[1].length_ref, "n", "reference");
+	rz_pf_format_free(fmt);
+	mu_end;
+}
+
+static bool test_pf_parse_repeat_limit(void) {
+	RzPfFormat *fmt = rz_pf_parse("4294967296x1");
+	mu_assert_eq(fmt->repeat, 4096, "limited");
+	rz_pf_format_free(fmt);
+	fmt = rz_pf_parse("4294967295x1");
+	mu_assert_eq(fmt->repeat, 4096, "limited");
+	rz_pf_format_free(fmt);
+	mu_end;
+}
+
+static bool test_pf_diag_bitfield_position(void) {
+	RzPfFormat *fmt = rz_pf_parse("x1B4(R=1,bad,W=) a b");
+	mu_assert_eq(fmt->nerrors, 2, "two errors");
+	mu_assert_eq(fmt->errors[0].pos, 9, "position of the entry without '='");
+	mu_assert_eq(fmt->errors[1].pos, 13, "position of the entry without value");
+	rz_pf_format_free(fmt);
+	mu_end;
+}
+
+/* An explicit upper-case type keeps its byte order. */
+static bool test_pf_parse_tlv_default_endian(void) {
+	RzPfFormat *fmt = rz_pf_parse("V(t=U2,l=u2,e=le)V(t=U2,l=u2,e=be) a b");
+	mu_assert_eq(fmt->nfields, 2, "fields");
+	mu_assert_eq(fmt->fields[0].tlv_spec->tag_endian, RZ_PF_ENDIAN_BE, "explicit");
+	mu_assert_eq(fmt->fields[0].tlv_spec->len_endian, RZ_PF_ENDIAN_LE, "default");
+	mu_assert_eq(fmt->fields[1].tlv_spec->tag_endian, RZ_PF_ENDIAN_BE, "explicit");
+	mu_assert_eq(fmt->fields[1].tlv_spec->len_endian, RZ_PF_ENDIAN_BE, "default");
+	rz_pf_format_free(fmt);
+	mu_end;
+}
+
+/* The flags of a nested format must live as long as the values. */
+static bool test_pf_nested_bitflags(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "perms", "B4(READ=1,WRITE=2) perm");
+	rz_pf_tlv_register(typedb, "tab", 1, "perms");
+	const ut8 buf[] = { 0, 0, 0, 3 };
+	char *out = render_with(typedb, "?(perms) p", buf, sizeof(buf), NULL);
+	mu_assert_strcontains(out, "READ | WRITE", "flags of a struct");
+	free(out);
+	const ut8 tlv[] = { 1, 4, 0, 0, 0, 3 };
+	out = render_with(typedb, "V(t=u1,l=u1,d=tab) p", tlv, sizeof(tlv), NULL);
+	mu_assert_strcontains(out, "READ | WRITE", "flags of a TLV record");
+	free(out);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+/* A table which refers to itself recursed until the end of the data. */
+static bool test_pf_tlv_recursion(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "rec", "V(t=u1,l=u4,d=tab) sub");
+	rz_pf_tlv_register(typedb, "tab", 1, "rec");
+	int len = 1024 * 1024;
+	ut8 *buf = malloc(len);
+	for (int i = 0; i < len; i++) {
+		buf[i] = i % 5 ? 0x7f : 1;
+	}
+	RzPfCtx ctx = { .typedb = typedb, .bits = 64, .max_depth = 32 };
+	RzPfFormat *fmt = rz_pf_parse("V(t=u1,l=u4,d=tab) top");
+	int count = 0;
+	RzPfValue *vals = rz_pf_read(fmt, buf, len, 0, &ctx, &count);
+	mu_assert_eq(count, 1, "one value");
+	int depth = 1;
+	const RzPfValue *v = vals;
+	while (v->nchildren) {
+		v = v->children;
+		depth++;
+	}
+	mu_assert_eq(depth, 32, "limited to max_depth");
+	mu_assert_eq(v->raw_len, len - 32 * 5, "raw rest");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	free(buf);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static int read_node(void *user, ut64 addr, ut8 *buf, int len) {
+	(*(int *)user)++;
+	memset(buf, 0x11, len);
+	return len;
+}
+
+static size_t count_values(const RzPfValue *vals, int count) {
+	size_t sum = count;
+	for (int i = 0; i < count; i++) {
+		sum += count_values(vals[i].children, vals[i].nchildren);
+	}
+	return sum;
+}
+
+/* Two references of a struct to itself doubled the work on each of the 32
+ * levels, which never ended. */
+static bool test_pf_exponential_nesting(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "node", "*?(node)*?(node) next prev");
+	rz_type_db_format_set(typedb, "twice", "0?(twice)?(twice)x1 a b c");
+	rz_type_db_format_set(typedb, "sum", "?(sum)?(sum)x1 a b c");
+	RzLogLevel level = rz_log_get_level();
+	rz_log_set_level(RZ_LOGLVL_ERROR);
+	int reads = 0;
+	RzPfCtx ctx = { .typedb = typedb, .bits = 64, .max_depth = 32, .read_at = read_node, .read_at_user = &reads };
+	ut8 buf[16];
+	memset(buf, 0x11, sizeof(buf));
+	rz_type_db_format_set(typedb, "empty", "4096@1");
+	rz_type_db_format_set(typedb, "deep", "4096?(empty)");
+	const char *formats[] = { "?(node) n", "?(twice) n", "[1000]?(deep) n" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(formats); i++) {
+		RzPfFormat *fmt = rz_pf_parse(formats[i]);
+		int count = 0;
+		RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+		mu_assert_eq(count, 1, "one value");
+		mu_assert_true(count_values(vals, count) < 300000, formats[i]);
+		rz_pf_values_free(vals, count);
+		rz_pf_format_free(fmt);
+	}
+	mu_assert_true(reads > 1000 && reads < 200000, "limited number of nodes");
+	mu_assert_true(rz_type_format_struct_size(typedb, "sum", 0, 0) > 0, "limited size");
+	rz_log_set_level(level);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+/* Array counts from the data overflowed the offset of the next field, which
+ * was read in front of the buffer. */
+static bool test_pf_read_lenref_huge(void) {
+	const char *types[] = { "x4", "x8", "u1", "f8", "U", "L", "t(unix64)", "c" };
+	const ut8 buf[] = { 0xff, 0xff, 0xff, 0x7f, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(types); i++) {
+		char text[64];
+		rz_strf(text, "u4[@n]%sx2 n a b", types[i]);
+		RzPfFormat *fmt = rz_pf_parse(text);
+		int count = 0;
+		RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, NULL, &count);
+		mu_assert_eq(count, 3, "values");
+		mu_assert_true(vals[1].count <= 4096, "limited count");
+		mu_assert_notnull(vals[1].scalars, "elements");
+		mu_assert_true(vals[2].offset >= 12, "next field is behind the array");
+		rz_pf_values_free(vals, count);
+		rz_pf_format_free(fmt);
+	}
+	mu_end;
+}
+
+/* An array whose length is in the data has all elements which are there. */
+static bool test_pf_read_lenref_long(void) {
+	int len = 4 + 10000;
+	ut8 *buf = malloc(len);
+	memset(buf, 7, len);
+	rz_write_le32(buf, 0x7fffffff);
+	RzPfFormat *fmt = rz_pf_parse("u4[@n]u1 n a");
+	int count = 0;
+	RzPfValue *vals = rz_pf_read(fmt, buf, len, 0, NULL, &count);
+	mu_assert_eq(count, 2, "values");
+	mu_assert_eq(vals[1].count, 10000, "elements");
+	mu_assert_eq(vals[1].scalars[9999].v_u8, 7, "last element");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	free(buf);
+	mu_end;
+}
+
+static bool test_pf_read_lenref_struct_and_skip(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "item", "x1x1 a b");
+	const ut8 buf[] = { 3, 1, 2, 3, 4, 5, 6, 0xaa };
+	RzPfCtx ctx = { .typedb = typedb, .bits = 64, .max_depth = 32 };
+	RzPfFormat *fmt = rz_pf_parse("u1[@n]?(item)x1 n items end");
+	int count = 0;
+	RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+	mu_assert_eq(vals[1].count, 3, "count");
+	mu_assert_eq(vals[1].nchildren, 6, "children");
+	mu_assert_eq(vals[2].scalars[0].v_u8, 0xaa, "next field");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	fmt = rz_pf_parse("u1[@n].x1 n next");
+	vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+	mu_assert_eq(vals[2].scalars[0].v_u8, 4, "skipped 3 bytes");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+/* References only see the fields of the same struct instance. */
+static bool test_pf_read_lenref_scope(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "item", "[@n]x1u1 a n");
+	const ut8 buf[] = { 1, 3, 4, 5, 6, 7 };
+	RzPfCtx ctx = { .typedb = typedb, .bits = 64, .max_depth = 32 };
+	RzPfFormat *fmt = rz_pf_parse("[2]?(item) items");
+	int count = 0;
+	RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+	mu_assert_eq(vals[0].nchildren, 4, "children");
+	mu_assert_eq(vals[0].children[2].count, 1, "n of the first instance is not used");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_pf_filter_index_bounds(void) {
+	const ut8 buf[] = { 1, 2, 3, 4 };
+	const struct {
+		const char *filter;
+		const char *expect;
+	} tests[] = {
+		{ "a[1]", "0x00000001 : a = 0x02 [LE]\n" },
+		{ "a[2]", "" },
+		{ "a[100000]", "" },
+		{ "a[2147483647]", "" },
+		{ "a[2147483648]", "" },
+		{ "a[4294967297]", "" },
+		{ "a[-1]", "" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		char *out = render_with(NULL, "[2]x1x1 a b", buf, sizeof(buf), tests[i].filter);
+		mu_assert_streq(out, tests[i].expect, tests[i].filter);
+		free(out);
+	}
+	const ut8 times[] = { 0, 0, 0, 0, 1, 0, 0, 0 };
+	char *out = render_with(NULL, "[2]t(unix32) t", times, sizeof(times), "t[1]");
+	mu_assert_strcontains(out, "0x00000004", "offset of the element");
+	free(out);
+	mu_end;
+}
+
+/* An element has the offset where it was read. */
+static bool test_pf_filter_element_offset(void) {
+	const ut8 buf[] = { 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+	const struct {
+		const char *fmt;
+		const char *filter;
+		const char *expect;
+	} tests[] = {
+		{ "u1[@n]B1(A=1) n a", "a[2]", "0x00000003 : a = 0x00000003" },
+		{ "u1[@n]B2 n (perm)a", "a[2]", "0x00000005 : a = 0x00000506" },
+		{ "u1[@n]E n (en)a", "a[2]", "0x00000009 : a = 0x0c0b0a09" },
+		{ "v(24) a", "a[14]", "0x00000001 : a = [ 0 ]" },
+		{ "v(24) a", "a[22]", "0x00000002 : a = [ 1 ]" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		char *out = render_with(NULL, tests[i].fmt, buf, sizeof(buf), tests[i].filter);
+		mu_assert_strcontains(out, tests[i].expect, tests[i].fmt);
+		free(out);
+	}
+	mu_end;
+}
+
+/* The buffer ends in the third of eight array elements. */
+static bool test_pf_filter_short_struct_array(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "item", "x1x1 a b");
+	const ut8 buf[] = { 1, 2, 3, 4, 5 };
+	char *out = render_with(typedb, "[8]?(item) items", buf, sizeof(buf), "items[1].b");
+	mu_assert_streq(out, "0x00000003 : b = 0x04 [LE]\n", "second element");
+	free(out);
+	out = render_with(typedb, "[8]?(item) items", buf, sizeof(buf), "items[3].a");
+	mu_assert_streq(out, "", "element behind the data");
+	free(out);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_pf_struct_size_overflow(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "a", "[4096]x8 x");
+	rz_type_db_format_set(typedb, "b", "[4096]?(a) x");
+	rz_type_db_format_set(typedb, "c", "[4096]?(b) x");
+	mu_assert_eq(rz_type_format_struct_size(typedb, "b", 0, 0), 1 << 27, "exact");
+	mu_assert_eq(rz_type_format_struct_size(typedb, "c", 0, 0), INT_MAX, "limited");
+	mu_assert_eq(rz_type_format_struct_size(typedb, "0?(c)x1 a b", 0, 0), INT_MAX, "union");
+	mu_assert_eq(rz_type_format_struct_size(typedb, "4096[2147483647]z a", 0, 0), INT_MAX, "repeat");
+	mu_assert_eq(rz_type_format_struct_size(typedb, "[2147483647]z[2147483647]z a", 0, 0), INT_MAX, "sum");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+/* The width in the specifier is the one that is read. */
+static bool test_pf_enum_bitfield_width(void) {
+	const ut8 buf[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+	const struct {
+		const char *fmt;
+		int size;
+		ut32 value;
+	} tests[] = {
+		{ "B1(A=1)x1 f next", 1, 0x01 },
+		{ "B2(A=1)x1 f next", 2, 0x0102 },
+		{ "B4(A=1)x1 f next", 4, 0x01020304 },
+		{ "B8(A=1)x1 f next", 8, 0x05060708 },
+		{ "B2x1 (perm)f next", 2, 0x0102 },
+		{ "b2x1 (perm)f next", 2, 0x0201 },
+		{ "Bx1 (perm)f next", 4, 0x04030201 },
+		{ "[3]Ex1 (en)f next", 3, 0x030201 },
+		{ "[8]Ex1 (en)f next", 8, 0x04030201 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzPfFormat *fmt = rz_pf_parse(tests[i].fmt);
+		int count = 0;
+		RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, NULL, &count);
+		mu_assert_eq(count, 2, tests[i].fmt);
+		mu_assert_eq(vals[0].scalars[0].v_u32, tests[i].value, tests[i].fmt);
+		mu_assert_eq(vals[1].offset, tests[i].size, tests[i].fmt);
+		mu_assert_eq(rz_type_format_struct_size(NULL, tests[i].fmt, 0, 0), tests[i].size + 1, tests[i].fmt);
+		rz_pf_values_free(vals, count);
+		rz_pf_format_free(fmt);
+	}
+	mu_end;
+}
+
+static bool test_pf_read_lenprefix_range(void) {
+	const struct {
+		const char *fmt;
+		ut8 buf[12];
+		const char *expect;
+	} tests[] = {
+		{ "z[4] s", { 0xff, 0xff, 0xff, 0xff, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h' }, "abcdefgh" },
+		{ "z[8] s", { 2, 0, 0, 0, 1, 0, 0, 0, 'a', 'b', 'c', 'd' }, "abcd" },
+		{ "z(utf32le)[4] s", { 1, 0, 0, 0x40, 'a', 0, 0, 0, 'b', 0, 0, 0 }, "ab" },
+		{ "z(utf16le)[4b] s", { 4, 0, 0, 0, 'a', 0, 'b', 0, 'c', 0, 'd', 0 }, "ab" },
+		{ "z(utf16le)[4] s", { 2, 0, 0, 0, 'a', 0, 'b', 0, 'c', 0, 'd', 0 }, "ab" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzPfFormat *fmt = rz_pf_parse(tests[i].fmt);
+		int count = 0;
+		RzPfValue *vals = rz_pf_read(fmt, tests[i].buf, sizeof(tests[i].buf), 0, NULL, &count);
+		mu_assert_eq(count, 1, "values");
+		mu_assert_streq(vals[0].scalars[0].v_str, tests[i].expect, tests[i].fmt);
+		rz_pf_values_free(vals, count);
+		rz_pf_format_free(fmt);
+	}
+	mu_end;
+}
+
+static bool test_pf_timestamp_range(void) {
+	const struct {
+		const char *format;
+		ut64 value;
+		const char *expect;
+	} tests[] = {
+		{ "unixms", -1500, "1969-12-31 23:59:58.500 UTC" },
+		{ "unixus", -1, "1969-12-31 23:59:59.999999 UTC" },
+		{ "unixns", -1, "1969-12-31 23:59:59.999999999 UTC" },
+		{ "filetime", 5000000, "1601-01-01 00:00:00.500000000 UTC" },
+		{ "webkit", 1, "1601-01-01 00:00:00.000001 UTC" },
+		{ "webkit", UT64_MAX / 2 + 1, "-290677-12-23 19:59:05.224192 UTC" },
+		{ "filetime", UT64_MAX / 2 + 1, "-27627-04-19 21:11:54.522419200 UTC" },
+		{ "oletime", 0x40D8F84000000000, "1970-01-01 00:00:00.000 UTC" }, // 25569
+		{ "oletime", 0x40D8F83FFFFF0000, "1969-12-31 23:59:59.979 UTC" },
+		{ "oletime", 0x7ff8000000000000, "(invalid timestamp)" }, // NaN
+		{ "oletime", 0x7fefffffffffffff, "(invalid timestamp)" }, // DBL_MAX
+		{ "cocoa", 0xfff0000000000000, "(invalid timestamp)" }, // -Infinity
+		{ "cocoa", 0x3fe0000000000000, "2001-01-01 00:00:00.500 UTC" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		char *text = rz_str_newf("t(%s) t", tests[i].format);
+		ut8 buf[8];
+		rz_write_le64(buf, tests[i].value);
+		char *out = rz_pf_format(text, buf, sizeof(buf), 0, NULL, RZ_PF_MODE_QUIET, NULL);
+		mu_assert_notnull(out, text);
+		rz_str_trim(out);
+		mu_assert_streq(out, tests[i].expect, text);
+		free(out);
+		free(text);
+	}
+	mu_end;
+}
+
+static int read_half(void *user, ut64 addr, ut8 *buf, int len) {
+	const ut8 data[8] = { 0x00, 0x3c, 0x01, 0x02 };
+	memcpy(buf, data, RZ_MIN(len, 8));
+	return len;
+}
+
+static bool test_pf_pointer_target_types(void) {
+	const ut8 buf[] = { 1, 0, 0, 0, 0, 0, 0, 0, 0xaa };
+	RzPfCtx ctx = { .bits = 64, .max_depth = 32, .read_at = read_half };
+	RzPfFormat *fmt = rz_pf_parse("*f2x1 f next");
+	int count = 0;
+	RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+	mu_assert_true(vals[0].scalars[0].v_f32 == 1.0f, "half precision float");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	/* The width of the enum is not the one of the pointer. */
+	fmt = rz_pf_parse("*[2]Ex1 (en)e next");
+	vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+	mu_assert_eq(vals[0].ptr_addr, 1, "pointer");
+	mu_assert_eq(vals[0].scalars[0].v_u32, 0x3c00, "enum of 2 bytes");
+	mu_assert_eq(vals[1].scalars[0].v_u8, 0xaa, "next field");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	/* Neither is the number of bits of a bit vector. */
+	fmt = rz_pf_parse("*v(2)x1 v next");
+	vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+	mu_assert_eq(vals[1].offset, 8, "next field is behind the pointer");
+	mu_assert_eq(vals[1].scalars[0].v_u8, 0xaa, "next field");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	mu_end;
+}
+
+/* A byte of which only some bits were read is not read again. */
+static bool test_pf_partial_bytes(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "flags", ":4 hi");
+	RzPfCtx ctx = { .typedb = typedb, .bits = 64, .max_depth = 32 };
+	const ut8 buf[] = { 0xa5, 0xc3 };
+	const struct {
+		const char *fmt;
+		ut64 first, second;
+		ut64 offset;
+	} tests[] = {
+		{ ":4x1 a b", 0xa, 0xc3, 1 }, // offset of the field behind the bits
+		{ "0:4:4 a b", 0xa, 0xa, 0 }, // members of a union start at the same bit
+		{ "0:4x1 a b", 0xa, 0xa5, 0 },
+		{ "{2}:4 a", 0xa, 0xc, 1 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzPfFormat *fmt = rz_pf_parse(tests[i].fmt);
+		int count = 0;
+		RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+		mu_assert_eq(count, 2, tests[i].fmt);
+		mu_assert_eq(vals[0].scalars[0].v_u64, tests[i].first, tests[i].fmt);
+		mu_assert_eq(vals[1].scalars[0].v_u64, tests[i].second, tests[i].fmt);
+		mu_assert_eq(vals[1].offset, tests[i].offset, tests[i].fmt);
+		rz_pf_values_free(vals, count);
+		rz_pf_format_free(fmt);
+	}
+	RzPfFormat *fmt = rz_pf_parse("?(flags)x1 f next");
+	int count = 0;
+	RzPfValue *vals = rz_pf_read(fmt, buf, sizeof(buf), 0, &ctx, &count);
+	mu_assert_eq(vals[1].scalars[0].v_u8, 0xc3, "byte behind the struct");
+	rz_pf_values_free(vals, count);
+	rz_pf_format_free(fmt);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+/* Format fmt with a small typedb: the format "pt" has two bytes, "tab" is a
+ * TLV table whose tag 1 holds a pt. Returns an owned string or NULL. */
+static char *render_with_db(const char *fmt, const ut8 *buf, int len, ut64 addr,
+	RzPfMode mode, const RzPfRenderOpts *opts) {
+	RzTypeDB *typedb = rz_type_db_new();
+	if (!typedb) {
+		return NULL;
+	}
+	rz_type_db_format_set(typedb, "pt", "x1x1 a b");
+	rz_pf_tlv_register(typedb, "tab", 1, "pt");
+	RzPfCtx *ctx = rz_pf_ctx_new();
+	rz_pf_ctx_setup(ctx, typedb, false, 32, NULL, NULL);
+	char *out = rz_pf_format(fmt, buf, len, addr, ctx, mode, opts);
+	rz_pf_ctx_free(ctx);
+	rz_type_db_free(typedb);
+	return out;
+}
+
+/* Like render_with_db(), but the RzStructuredData tree as JSON. */
+static char *sd_json_with_db(const char *fmt, const ut8 *buf, int len) {
+	RzTypeDB *typedb = rz_type_db_new();
+	if (!typedb) {
+		return NULL;
+	}
+	rz_type_db_format_set(typedb, "pt", "x1x1 a b");
+	rz_pf_tlv_register(typedb, "tab", 1, "pt");
+	RzPfCtx *ctx = rz_pf_ctx_new();
+	rz_pf_ctx_setup(ctx, typedb, false, 32, NULL, NULL);
+	RzPfFormat *f = rz_pf_parse(fmt);
+	int n = 0;
+	RzPfValue *vals = rz_pf_read(f, buf, len, 0, ctx, &n);
+	RzStructuredData *sd = rz_pf_render_sd(vals, n, NULL);
+	char *json = sd ? rz_structured_data_to_json(sd) : NULL;
+	rz_structured_data_free(sd);
+	rz_pf_values_free(vals, n);
+	rz_pf_format_free(f);
+	rz_pf_ctx_free(ctx);
+	rz_type_db_free(typedb);
+	return json;
+}
+
+/* A timestamp behind the end of the buffer has no value, a timestamp pointer
+ * has only its address. Both must leave the JSON document valid. */
+static bool test_pf_render_json_timestamp_without_value(void) {
+	const ut8 buf[] = { 1, 0, 0, 0 };
+	char *json = rz_pf_format("x4t(unix32) a t", buf, sizeof(buf), 0, NULL,
+		RZ_PF_MODE_JSON, NULL);
+	mu_assert_streq_free(json,
+		"[{\"name\":\"a\",\"type\":\"hex\",\"size\":4,\"offset\":0,\"endian\":\"little\",\"value\":1},"
+		"{\"name\":\"t\",\"type\":\"timestamp\",\"size\":4,\"offset\":4,"
+		"\"endian\":\"little\",\"timefmt\":\"unix32\",\"raw\":null,\"value\":null}]",
+		"timestamp without value");
+	RzPfCtx *ctx = rz_pf_ctx_new();
+	rz_pf_ctx_setup(ctx, NULL, false, 32, NULL, NULL);
+	json = rz_pf_format("*t(unix32) t", buf, sizeof(buf), 0, ctx,
+		RZ_PF_MODE_JSON, NULL);
+	rz_pf_ctx_free(ctx);
+	mu_assert_streq_free(json,
+		"[{\"name\":\"t\",\"type\":\"timestamp\",\"size\":4,\"offset\":0,"
+		"\"endian\":\"little\",\"pointer\":1}]",
+		"timestamp pointer");
+	mu_end;
+}
+
+/* JSON documents have a maximum depth, which a TLV that contains itself can
+ * exceed. Each value needs two levels. */
+static bool test_pf_render_json_too_deep(void) {
+	RzPfValue vals[100] = { 0 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(vals); i++) {
+		vals[i].type = RZ_PF_STRUCT;
+		if (i + 1 < RZ_ARRAY_SIZE(vals)) {
+			vals[i].children = &vals[i + 1];
+			vals[i].nchildren = 1;
+		}
+	}
+	mu_assert_null(rz_pf_render(vals, 1, RZ_PF_MODE_JSON, NULL), "too deep");
+	char *json = rz_pf_render(&vals[60], 1, RZ_PF_MODE_JSON, NULL);
+	mu_assert_notnull(json, "deep");
+	free(json);
+	mu_end;
+}
+
+/* The fields of a TLV value are relative to the base address, too. */
+static bool test_pf_render_tlv_short_offsets(void) {
+	const ut8 buf[] = { 1, 2, 0x11, 0x22 };
+	RzPfRenderOpts opts = { .short_offsets = true };
+	char *out = render_with_db("V(t=u1,l=u1,d=tab) r", buf, sizeof(buf), 0x1000,
+		RZ_PF_MODE_TEXT, &opts);
+	mu_assert_streq_free(out,
+		"   0 : r = tag=0x1 len=2\n"
+		"     +2 : a = 0x11 [LE]\n"
+		"     +3 : b = 0x22 [LE]\n",
+		"short offsets inside of a TLV");
+	mu_end;
+}
+
+/* Names may have characters with a meaning in record labels. */
+static bool test_pf_render_dot_escapes_names(void) {
+	const ut8 buf[] = { 0x01 };
+	char *out = rz_pf_format("x1 a|\"b", buf, sizeof(buf), 0, NULL,
+		RZ_PF_MODE_DOT, NULL);
+	mu_assert_notnull(out, "dot");
+	mu_assert_notnull(strstr(out, "|{name|<a\\|\\\"b>a\\|\\\"b}"), "escaped field name");
+	free(out);
+
+	RzPfValue child = { .type = RZ_PF_CHAR };
+	RzPfValue val = { .type = RZ_PF_STRUCT, .type_name = "s{\"t", .children = &child, .nchildren = 1 };
+	out = rz_pf_render(&val, 1, RZ_PF_MODE_DOT, NULL);
+	mu_assert_notnull(strstr(out, "|{value|s\\{\\\"t}"), "escaped type name of a struct");
+	free(out);
+
+	RzPfBitflag flag = { .name = "f", .value = 1 };
+	RzPfScalar scalar = { .v_u32 = 1 };
+	val = (RzPfValue){ .type = RZ_PF_BITFIELD, .type_name = "s|t", .count = 1, .scalars = &scalar, .bitflags = &flag, .bitflag_count = 1 };
+	out = rz_pf_render(&val, 1, RZ_PF_MODE_DOT, NULL);
+	mu_assert_notnull(strstr(out, "|{value|s\\|t.f}"), "escaped type name of a bitfield");
+	free(out);
+	mu_end;
+}
+
+/* The fields of a dispatched TLV value are not lost. */
+static bool test_pf_render_sd_tlv_children(void) {
+	const ut8 buf[] = { 1, 2, 0x11, 0x22, 2, 1, 0x33 };
+	char *json = sd_json_with_db("V(t=u1,l=u1,d=tab)V(t=u1,l=u1,d=tab) r s", buf, sizeof(buf));
+	mu_assert_streq_free(json, "{\"r\":{\"a\":17,\"b\":34},\"s\":\"33\"}", "TLV fields as a map");
+	mu_end;
+}
+
+/* An array of structs becomes an array of maps: in a single map the second
+ * element would have the same keys as the first one. */
+static bool test_pf_render_sd_struct_array(void) {
+	const ut8 buf[] = { 1, 2, 3, 4, 5, 6 };
+	char *json = sd_json_with_db("[2]?x1 (pt)p x", buf, sizeof(buf));
+	mu_assert_streq_free(json,
+		"{\"p\":[{\"_type\":\"pt\",\"a\":1,\"b\":2},{\"_type\":\"pt\",\"a\":3,\"b\":4}],\"x\":5}",
+		"struct array");
+	mu_end;
+}
+
+/* Only v_u32 is valid for the timestamp formats of 4 bytes. */
+static bool test_pf_render_sd_timestamp_raw_width(void) {
+	RzPfScalar scalar = { .v_u64 = UT64_MAX };
+	scalar.v_u32 = 5;
+	RzPfValue val = { .type = RZ_PF_TIMESTAMP, .timefmt = RZ_PF_TIMEFMT_UNIX32, .name = "t", .count = 1, .scalars = &scalar };
+	RzStructuredData *sd = rz_pf_render_sd(&val, 1, NULL);
+	char *json = rz_structured_data_to_json(sd);
+	rz_structured_data_free(sd);
+	mu_assert_streq_free(json, "{\"t\":\"1970-01-01 00:00:05 UTC\",\"t_raw\":5}", "raw value of 4 bytes");
+	mu_end;
+}
+
 int all_tests(void) {
 	/* Field size */
 	mu_run_test(test_pf_field_size_1byte);
@@ -3217,6 +3881,37 @@ int all_tests(void) {
 	mu_run_test(test_pf_render_sd_timestamp);
 	mu_run_test(test_pf_render_sd_yaml);
 	mu_run_test(test_pf_render_sd_only_skips);
+
+	/* Memory layout, bounds and limits */
+	mu_run_test(test_rz_pf_layout);
+	mu_run_test(test_pf_parse_lenref_unknown_specifier);
+	mu_run_test(test_pf_parse_repeat_limit);
+	mu_run_test(test_pf_diag_bitfield_position);
+	mu_run_test(test_pf_parse_tlv_default_endian);
+	mu_run_test(test_pf_nested_bitflags);
+	mu_run_test(test_pf_tlv_recursion);
+	mu_run_test(test_pf_exponential_nesting);
+	mu_run_test(test_pf_read_lenref_huge);
+	mu_run_test(test_pf_read_lenref_long);
+	mu_run_test(test_pf_read_lenref_struct_and_skip);
+	mu_run_test(test_pf_read_lenref_scope);
+	mu_run_test(test_pf_filter_index_bounds);
+	mu_run_test(test_pf_filter_element_offset);
+	mu_run_test(test_pf_filter_short_struct_array);
+	mu_run_test(test_pf_struct_size_overflow);
+	mu_run_test(test_pf_enum_bitfield_width);
+	mu_run_test(test_pf_read_lenprefix_range);
+	mu_run_test(test_pf_timestamp_range);
+	mu_run_test(test_pf_pointer_target_types);
+	mu_run_test(test_pf_partial_bytes);
+	/* Values which the renderers lost or which broke their output */
+	mu_run_test(test_pf_render_json_timestamp_without_value);
+	mu_run_test(test_pf_render_json_too_deep);
+	mu_run_test(test_pf_render_tlv_short_offsets);
+	mu_run_test(test_pf_render_dot_escapes_names);
+	mu_run_test(test_pf_render_sd_tlv_children);
+	mu_run_test(test_pf_render_sd_struct_array);
+	mu_run_test(test_pf_render_sd_timestamp_raw_width);
 
 	return tests_passed != tests_run;
 }

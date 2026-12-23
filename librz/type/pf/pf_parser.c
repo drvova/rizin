@@ -168,9 +168,10 @@ static int ctx_ptr_size(const RzPfCtx *ctx) {
 }
 
 /* Effective pointer width: per-field override (set by `p{2,4,8}` in
- * the DSL via fld->bit_width) wins over ctx.bits. Returns 2/4/8. */
+ * the DSL via fld->bit_width) wins over ctx.bits. Returns 2/4/8.
+ * bit_width has another meaning for all other types. */
 static int fld_ptr_size(const RzPfField *fld, const RzPfCtx *ctx) {
-	if (fld && fld->bit_width >= 2 && fld->bit_width <= 8 &&
+	if (fld && fld->type == RZ_PF_POINTER &&
 		(fld->bit_width == 2 || fld->bit_width == 4 || fld->bit_width == 8)) {
 		return fld->bit_width;
 	}
@@ -319,8 +320,9 @@ RZ_API int rz_pf_field_size(RzPfFieldType type) {
 }
 
 /* The `E`/`B` (enum/bitfield) forms accept an optional 1..8 byte-width
- * prefix (e.g. `E1`, `B2`) stored in bit_width. When present it
- * overrides the default 4-byte size. Returns the effective element
+ * prefix (e.g. `[1]E`, `[2]B`) stored in bit_width, and `B{1,2,4,8}` has
+ * its width in bitfield_size. When present they override the default
+ * 4-byte size. Returns the effective element
  * size for \p fld, or the supplied \p fallback when no override
  * applies. Centralises a rule that the reader and both struct-size
  * passes would otherwise each spell out. */
@@ -328,6 +330,9 @@ static int pf_enum_bitfield_width(const RzPfField *fld, int fallback) {
 	if ((fld->type == RZ_PF_ENUM || fld->type == RZ_PF_BITFIELD) &&
 		fld->bit_width >= 1 && fld->bit_width <= 8) {
 		return fld->bit_width;
+	}
+	if (fld->type == RZ_PF_BITFIELD && fld->bitfield_size > 0) {
+		return fld->bitfield_size;
 	}
 	return fallback;
 }
@@ -1119,12 +1124,8 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 
 	/* Optional leading repeat count */
 	if (isdigit((ut8)*p) && *p != '0') {
-		fmt->repeat = (int)strtol(p, (char **)&p, 10);
-		if (fmt->repeat < 1) {
-			fmt->repeat = 1;
-		} else if (fmt->repeat > 4096) {
-			fmt->repeat = 4096;
-		}
+		long repeat = strtol(p, (char **)&p, 10);
+		fmt->repeat = (int)RZ_MIN(repeat, 4096);
 	}
 
 	/* Allow whitespace between the leading repeat and the rest. */
@@ -1282,6 +1283,7 @@ RZ_API RZ_OWN RzPfFormat *rz_pf_parse(const char *fmt_str) {
 				"pf: unknown specifier '%c' at position %d, "
 				"skipping\n",
 				*p, (int)(p - spec_start));
+			RZ_FREE(fld->length_ref);
 			p++;
 			continue;
 		}
@@ -1509,6 +1511,7 @@ static void read_scalar(const ut8 *buf, int off, int avail,
 	case RZ_PF_OCT8:
 	case RZ_PF_BIN8:
 	case RZ_PF_CHAR:
+	case RZ_PF_SKIP:
 		if (avail >= 1) {
 			out->v_u8 = p[0];
 		}
@@ -1540,8 +1543,6 @@ static void read_scalar(const ut8 *buf, int off, int avail,
 	case RZ_PF_DEC_U32:
 	case RZ_PF_OCT32:
 	case RZ_PF_BIN32:
-	case RZ_PF_ENUM:
-	case RZ_PF_BITFIELD:
 		if (avail >= 4) {
 			out->v_u32 = rz_read_ble32(p, be);
 		}
@@ -1577,6 +1578,48 @@ static void read_scalar(const ut8 *buf, int off, int avail,
 	default:
 		break;
 	}
+}
+
+/* Read one element of \p elem_sz bytes for \p fld. Enums and bitfields have
+ * any width from 1 to 8 and keep the low 32 bits. */
+static void read_element(const RzPfField *fld, const ut8 *buf, int off,
+	int avail, int elem_sz, bool be, RzPfScalar *out) {
+	if (fld->type != RZ_PF_ENUM && fld->type != RZ_PF_BITFIELD) {
+		read_scalar(buf, off, avail, fld->type, be, out);
+		return;
+	}
+	memset(out, 0, sizeof(*out));
+	if (avail < elem_sz) {
+		return;
+	}
+	ut64 raw = 0;
+	for (int i = 0; i < elem_sz; i++) {
+		raw = (raw << 8) | buf[off + (be ? i : elem_sz - 1 - i)];
+	}
+	out->v_u32 = (ut32)raw;
+}
+
+/* Copy the flags of an inline bitfield, because the values can outlive the
+ * format of a nested struct. */
+static void copy_bitflags(const RzPfField *fld, RzPfValue *val) {
+	if (!fld->bitflags || fld->bitflag_count < 1) {
+		return;
+	}
+	val->bitflags = RZ_NEWS0(RzPfBitflag, fld->bitflag_count);
+	if (!val->bitflags) {
+		return;
+	}
+	for (int i = 0; i < fld->bitflag_count; i++) {
+		val->bitflags[i].name = rz_str_dup(fld->bitflags[i].name);
+		val->bitflags[i].value = fld->bitflags[i].value;
+	}
+	val->bitflag_count = fld->bitflag_count;
+}
+
+/* The number of bytes of \p count elements, limited so that the offset
+ * behind them is still valid. It can be more than the buffer has. */
+static int array_size(int count, int elem_sz, int off) {
+	return (int)RZ_MIN((st64)count * elem_sz, (st64)INT_MAX - off);
 }
 
 /* ReadState (per-format reading state) is defined in pf_internal.h so
@@ -1677,11 +1720,9 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	val->type_name = fld->type_name ? strdup(fld->type_name) : NULL;
 	val->encoding = fld->encoding;
 	val->timefmt = fld->timefmt;
-	val->offset = base_addr + off;
 	val->is_pointer = fld->is_pointer;
 	val->guid_layout = fld->guid_layout;
-	val->bitflags = fld->bitflags;
-	val->bitflag_count = fld->bitflag_count;
+	copy_bitflags(fld, val);
 
 	/* Snap-flush rule: any non-BITS field starting mid-byte rounds
 	 * the bit cursor up to the next byte boundary, advancing the
@@ -1692,6 +1733,7 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 		st->bit_cursor = 0;
 		off += 1;
 	}
+	val->offset = base_addr + off;
 
 	bool be = resolve_endian(fld->endian, ctx);
 	int avail = buf_len - off;
@@ -1756,7 +1798,7 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 						pf_read_nested_struct(fld, tbuf,
 							0, got,
 							val->ptr_addr,
-							ctx, depth + 1, val);
+							ctx, depth + 1, st, val);
 					}
 					free(tbuf);
 				}
@@ -1768,34 +1810,16 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 			 * target word through the I/O callback and present it
 			 * via scalars[0]. The renderer shows both the pointer
 			 * itself (`(*0x...)`) and the dereferenced value. */
-			int tsz = rz_pf_field_size(fld->type);
+			int tsz = pf_enum_bitfield_width(fld,
+				rz_pf_field_size(fld->type));
 			ut8 tbuf[8] = { 0 };
 			if (ctx->read_at(ctx->read_at_user, val->ptr_addr,
 				    tbuf, tsz) == tsz) {
 				val->count = 1;
 				val->scalars = RZ_NEWS0(RzPfScalar, 1);
 				if (val->scalars) {
-					bool be = (fld->endian == RZ_PF_ENDIAN_BE) ||
-						(fld->endian == RZ_PF_ENDIAN_CTX &&
-							ctx && ctx->big_endian);
-					switch (tsz) {
-					case 1:
-						val->scalars[0].v_u8 = tbuf[0];
-						val->scalars[0].v_s8 = (st8)tbuf[0];
-						break;
-					case 2:
-						val->scalars[0].v_u16 = rz_read_ble16(tbuf, be);
-						val->scalars[0].v_s16 = (st16)val->scalars[0].v_u16;
-						break;
-					case 4:
-						val->scalars[0].v_u32 = rz_read_ble32(tbuf, be);
-						val->scalars[0].v_s32 = (st32)val->scalars[0].v_u32;
-						break;
-					case 8:
-						val->scalars[0].v_u64 = rz_read_ble64(tbuf, be);
-						val->scalars[0].v_s64 = (st64)val->scalars[0].v_u64;
-						break;
-					}
+					read_element(fld, tbuf, 0, tsz, tsz,
+						be, &val->scalars[0]);
 				}
 			}
 		}
@@ -1806,12 +1830,12 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	if (fld->type == RZ_PF_STRUCT) {
 		return snap_advance +
 			pf_read_nested_struct(fld, buf, off, buf_len,
-				base_addr, ctx, depth, val);
+				base_addr, ctx, depth, st, val);
 	}
 
 	/* Skip */
 	if (fld->type == RZ_PF_SKIP) {
-		int n = (fld->array_count > 0) ? fld->array_count : 1;
+		int n = pf_resolve_array_count(fld, st);
 		return snap_advance + RZ_MIN(n, avail);
 	}
 
@@ -1839,17 +1863,19 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	if (fld->type == RZ_PF_TLV) {
 		return snap_advance +
 			pf_tlv_read(fld, buf, off, buf_len,
-				base_addr, ctx, depth, val);
+				base_addr, ctx, depth, st, val);
 	}
 
 	/* Timestamp (uses per-field be) */
 	if (fld->type == RZ_PF_TIMESTAMP) {
 		int sz = rz_pf_timefmt_size(fld->timefmt);
-		int cnt = pf_resolve_array_count(fld, st);
-		if (cnt < 1)
-			cnt = 1;
-		val->count = cnt;
+		int cnt = pf_limit_array_count(
+			pf_resolve_array_count(fld, st), avail, sz);
 		val->scalars = RZ_NEWS0(RzPfScalar, cnt);
+		if (!val->scalars) {
+			return snap_advance;
+		}
+		val->count = cnt;
 		int total = 0;
 		for (int k = 0; k < cnt && total + sz <= avail; k++) {
 			total += rz_pf_timestamp_read(buf, off + total,
@@ -1943,11 +1969,13 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 
 	/* ULEB128 */
 	if (fld->type == RZ_PF_ULEB128) {
-		int cnt = pf_resolve_array_count(fld, st);
-		if (cnt < 1)
-			cnt = 1;
-		val->count = cnt;
+		int cnt = pf_limit_array_count(
+			pf_resolve_array_count(fld, st), avail, 1);
 		val->scalars = RZ_NEWS0(RzPfScalar, cnt);
+		if (!val->scalars) {
+			return snap_advance;
+		}
+		val->count = cnt;
 		int total = 0;
 		for (int k = 0; k < cnt; k++) {
 			ut64 lv = 0;
@@ -1961,11 +1989,13 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 
 	/* SLEB128 */
 	if (fld->type == RZ_PF_SLEB128) {
-		int cnt = pf_resolve_array_count(fld, st);
-		if (cnt < 1)
-			cnt = 1;
-		val->count = cnt;
+		int cnt = pf_limit_array_count(
+			pf_resolve_array_count(fld, st), avail, 1);
 		val->scalars = RZ_NEWS0(RzPfScalar, cnt);
+		if (!val->scalars) {
+			return snap_advance;
+		}
+		val->count = cnt;
 		int total = 0;
 		for (int k = 0; k < cnt; k++) {
 			st64 lv = 0;
@@ -1980,8 +2010,6 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	/* Raw hex dump */
 	if (fld->type == RZ_PF_HEXDUMP) {
 		int n = pf_resolve_array_count(fld, st);
-		if (n < 1)
-			n = 1;
 		int actual = RZ_MIN(n, avail);
 		val->count = 1;
 		val->scalars = RZ_NEWS0(RzPfScalar, 1);
@@ -2011,43 +2039,105 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	/* Fixed-size scalar / array (uses per-field be).
 	 *
 	 * For RZ_PF_ENUM and RZ_PF_BITFIELD the default underlying
-	 * width is 4 bytes, but `[N]E` / `[N]B` in the spec may have
-	 * stored an explicit 1/2/4/8 width in fld->bit_width. We
-	 * fold that into elem_sz here, and read the corresponding
-	 * number of bytes into v_u32 (zero-extended). */
+	 * width is 4 bytes, but the spec may have an explicit one. */
 	int elem_sz = rz_pf_field_size(fld->type);
 	if (elem_sz <= 0) {
 		return snap_advance;
 	}
 	elem_sz = pf_enum_bitfield_width(fld, elem_sz);
-	int cnt = pf_resolve_array_count(fld, st);
-	if (cnt < 1)
-		cnt = 1;
-	val->count = cnt;
+	if (fld->type == RZ_PF_ENUM || fld->type == RZ_PF_BITFIELD) {
+		val->bit_width = elem_sz * 8;
+	}
+	int full_cnt = pf_resolve_array_count(fld, st);
+	int cnt = pf_limit_array_count(full_cnt, avail, elem_sz);
 	val->scalars = RZ_NEWS0(RzPfScalar, cnt);
 	if (!val->scalars) {
 		return snap_advance;
 	}
-	for (int k = 0; k < cnt && off + k * elem_sz + elem_sz <= buf_len; k++) {
+	val->count = cnt;
+	int in_buf = RZ_MIN(cnt, avail / elem_sz);
+	for (int k = 0; k < in_buf; k++) {
 		int elem_off = off + k * elem_sz;
-		if ((fld->type == RZ_PF_ENUM || fld->type == RZ_PF_BITFIELD) && elem_sz != 4) {
-			/* Read elem_sz bytes (1/2/4/8) zero-extended into u32
-			 * for elem_sz<=4, or into u64 truncated to u32 for 8. */
-			ut64 raw = 0;
-			switch (elem_sz) {
-			case 1: raw = buf[elem_off]; break;
-			case 2: raw = rz_read_ble16(buf + elem_off, be); break;
-			case 4: raw = rz_read_ble32(buf + elem_off, be); break;
-			case 8: raw = rz_read_ble64(buf + elem_off, be); break;
-			}
-			val->scalars[k].v_u32 = (ut32)raw;
-		} else {
-			read_scalar(buf, elem_off,
-				buf_len - elem_off,
-				fld->type, be, &val->scalars[k]);
-		}
+		read_element(fld, buf, elem_off, buf_len - elem_off,
+			elem_sz, be, &val->scalars[k]);
 	}
-	return snap_advance + cnt * elem_sz;
+	return snap_advance + array_size(full_cnt, elem_sz, off);
+}
+
+/* Number of structs that a single rz_pf_read() reads in addition to two for
+ * each byte. Each repetition is one, because it may not consume any data. The
+ * recursion depth does not limit the work: a struct with two pointers to
+ * itself, like the node of a cyclic doubly linked list, doubles it on each
+ * level. */
+#define PF_MAX_STRUCTS 65536
+
+/**
+ * Counts one struct. Returns false after a warning if there were too many of
+ * them already.
+ */
+bool pf_take_struct(int *structs_left, const char *name) {
+	if (*structs_left < 0) {
+		return false;
+	}
+	if (--*structs_left < 0) {
+		RZ_LOG_WARN("pf: too many nested structs, stopping at '%s'\n", name);
+		return false;
+	}
+	return true;
+}
+
+/* Worker of rz_pf_read(). \p depth is the depth of the value which \p buf
+ * belongs to. \p ctx must not be NULL. */
+RzPfValue *pf_read_values(const RzPfFormat *fmt, const ut8 *buf,
+	int buf_len, ut64 base_addr, const RzPfCtx *ctx,
+	int depth, int *structs_left, int *out_count) {
+	int idx = 0, cur_off = 0;
+	size_t cap = RZ_MAX(1, fmt->nfields);
+	RzPfValue *vals = RZ_NEWS0(RzPfValue, cap);
+	for (int rep = 0; vals && rep < fmt->repeat && cur_off < buf_len; rep++) {
+		if (rep > 0 && !pf_take_struct(structs_left, fmt->source)) {
+			break;
+		}
+		if (cap - idx < fmt->nfields) {
+			cap = RZ_MIN(cap * 2, (size_t)fmt->nfields * fmt->repeat);
+			RzPfValue *tmp = realloc(vals, cap * sizeof(RzPfValue));
+			if (!tmp) {
+				break;
+			}
+			vals = tmp;
+		}
+		int off = 0, max_off = 0;
+		/* Per-repetition state: the bit cursor resets between
+		 * outer repetitions, and the sibling lookup window
+		 * starts fresh too. */
+		ReadState st = { 0 };
+		st.siblings = vals + idx;
+		st.structs_left = structs_left;
+		for (int fi = 0; fi < fmt->nfields; fi++) {
+			if (fmt->is_union) {
+				off = 0;
+				st.bit_cursor = 0;
+			}
+			st.n_siblings = fi;
+			/* read_field computes val->offset = base_addr + off,
+			 * so we pass the full absolute byte offset (cur_off +
+			 * intra-iter off) as off, and the original base_addr
+			 * unchanged. Earlier this also added cur_off into the
+			 * base_addr, which double-counted the iteration offset
+			 * and broke the displayed addresses on rep>0 (the data
+			 * read was still correct because read_field uses the
+			 * off arg as its buf index). */
+			off += pf_read_field(&fmt->fields[fi], buf,
+				cur_off + off, buf_len,
+				base_addr, ctx, depth, &st, &vals[idx]);
+			idx++;
+			/* A byte of which only some bits were read is used. */
+			max_off = RZ_MAX(max_off, off + (st.bit_cursor ? 1 : 0));
+		}
+		cur_off += max_off;
+	}
+	*out_count = idx;
+	return vals;
 }
 
 /**
@@ -2081,51 +2171,12 @@ RZ_API RZ_OWN RzPfValue *rz_pf_read(
 		ctx = &fallback;
 	}
 
-	int total_cap = fmt->nfields * fmt->repeat;
-	RzPfValue *vals = RZ_NEWS0(RzPfValue, total_cap);
-	if (!vals) {
-		if (out_count) {
-			*out_count = 0;
-		}
-		return NULL;
-	}
-
-	int idx = 0, cur_off = 0;
-	for (int rep = 0; rep < fmt->repeat && cur_off < buf_len; rep++) {
-		int off = 0, max_off = 0;
-		/* Per-repetition state: bit cursor resets between
-		 * outer repetitions, and the sibling lookup window
-		 * starts fresh too. */
-		ReadState st = { 0 };
-		st.siblings = vals + idx;
-		for (int fi = 0; fi < fmt->nfields && idx < total_cap; fi++) {
-			if (fmt->is_union) {
-				off = 0;
-			}
-			st.n_siblings = idx - (int)(st.siblings - vals);
-			/* read_field computes val->offset = base_addr + off,
-			 * so we pass the full absolute byte offset (cur_off +
-			 * intra-iter off) as off, and the original base_addr
-			 * unchanged. Earlier this also added cur_off into the
-			 * base_addr, which double-counted the iteration offset
-			 * and broke the displayed addresses on rep>0 (the data
-			 * read was still correct because read_field uses the
-			 * off arg as its buf index). */
-			int c = pf_read_field(&fmt->fields[fi], buf,
-				cur_off + off, buf_len,
-				base_addr, ctx, 0, &st, &vals[idx]);
-			idx++;
-			if (fmt->is_union) {
-				max_off = RZ_MAX(max_off, c);
-			} else {
-				off += c;
-			}
-		}
-		cur_off += fmt->is_union ? max_off : off;
-	}
-
+	int count = 0;
+	int structs_left = (int)RZ_MIN(PF_MAX_STRUCTS + 2 * (st64)RZ_MAX(buf_len, 0), INT_MAX);
+	RzPfValue *vals = pf_read_values(fmt, buf, buf_len, base_addr,
+		ctx, 0, &structs_left, &count);
 	if (out_count) {
-		*out_count = idx;
+		*out_count = count;
 	}
 	return vals;
 }
@@ -2160,6 +2211,10 @@ RZ_API void rz_pf_values_free(RZ_NULLABLE RzPfValue *vals, int count) {
 			}
 			free(v->scalars);
 		}
+		for (int k = 0; k < v->bitflag_count; k++) {
+			free(v->bitflags[k].name);
+		}
+		free(v->bitflags);
 		rz_pf_values_free(v->children, v->nchildren);
 	}
 	free(vals);
@@ -2195,7 +2250,7 @@ static const char *pf_path_parse_one(const char *cursor,
 		}
 		char *tail = NULL;
 		long v = strtol(digits, &tail, 10);
-		if (tail != end || v < 0) {
+		if (tail != end || v < 0 || v >= INT_MAX) {
 			free(*out_name);
 			*out_name = NULL;
 			return NULL;
@@ -2221,6 +2276,27 @@ static int pf_find_named(const RzPfValue *vals, int count, const char *name) {
 		}
 	}
 	return -1;
+}
+
+/* Offset of element \p idx behind the first one of an array. Elements with a
+ * variable size count as one byte. */
+static ut64 pf_element_offset(const RzPfValue *val, int idx) {
+	int width;
+	switch (val->type) {
+	case RZ_PF_BITVEC:
+		return idx / 8;
+	case RZ_PF_TIMESTAMP:
+		width = rz_pf_timefmt_size(val->timefmt);
+		break;
+	case RZ_PF_ENUM:
+	case RZ_PF_BITFIELD:
+		width = val->bit_width / 8;
+		break;
+	default:
+		width = rz_pf_field_size(val->type);
+		break;
+	}
+	return (ut64)idx * RZ_MAX(width, 1);
 }
 
 /* Walk a dotted/indexed path through a RzPfValue tree.
@@ -2318,7 +2394,7 @@ static bool pf_path_navigate(
 			} else if (match->count > 1 && match->scalars) {
 				/* Scalar array. Path must end here (you can't
 				 * descend further from a scalar). */
-				if (*next) {
+				if (*next || idx >= match->count) {
 					return false;
 				}
 				*out_vals = match;
@@ -2428,10 +2504,6 @@ RZ_API RZ_OWN char *rz_pf_format(
 				 * original tree, which stays alive until the
 				 * end of this function. */
 				int idx = sub_stride - 1;
-				int width = rz_pf_field_size(sub->type);
-				if (width <= 0) {
-					width = 1;
-				}
 				memset(&scalar_slice, 0, sizeof(scalar_slice));
 				scalar_slice.type = sub->type;
 				scalar_slice.endian = sub->endian;
@@ -2439,10 +2511,7 @@ RZ_API RZ_OWN char *rz_pf_format(
 				scalar_slice.type_name = sub->type_name;
 				scalar_slice.encoding = sub->encoding;
 				scalar_slice.timefmt = sub->timefmt;
-				/* Widen before multiplying: idx and width are int, but
-				 * offset is ut64, so compute the byte delta in 64-bit
-				 * to avoid a 32-bit overflow for large array indices. */
-				scalar_slice.offset = sub->offset + (ut64)idx * width;
+				scalar_slice.offset = sub->offset + pf_element_offset(sub, idx);
 				scalar_slice.is_pointer = sub->is_pointer;
 				scalar_slice.ptr_addr = sub->ptr_addr;
 				scalar_slice.count = 1;
@@ -2503,12 +2572,15 @@ RZ_API RZ_OWN char *rz_pf_format(
  * dumps, LEB128, variable timestamps) contribute their *minimum* width,
  * since their real size depends on the input bytes. Returns 0 for an
  * unknown or empty format. \p f is either a named format (resolved via
- * \p typedb) or a raw pf string.
+ * \p typedb) or a raw pf string. Sizes above INT_MAX are returned as
+ * INT_MAX. \p formats_left is the number of formats which the whole walk
+ * may still parse, because a struct with two members of its own type
+ * doubles the work on each level.
  *
  * Forward-declared here because pf_field_static_size() (below) recurses
  * back into it for nested-struct fields. */
 static int pf_struct_size_impl(const RzTypeDB *typedb, const char *f,
-	int depth);
+	int depth, int *formats_left);
 
 /* Static (context-free) byte size of a single field, used by both the
  * sum and union passes of pf_struct_size_impl. Pointers fall back to an
@@ -2516,7 +2588,7 @@ static int pf_struct_size_impl(const RzTypeDB *typedb, const char *f,
  * walk has no RzPfCtx); variable-length fields report 0. \p typedb and
  * \p depth feed nested-struct recursion. */
 static int pf_field_static_size(const RzPfField *fld,
-	const RzTypeDB *typedb, int depth) {
+	const RzTypeDB *typedb, int depth, int *formats_left) {
 	if (fld->is_pointer || fld->type == RZ_PF_POINTER) {
 		return fld_ptr_size(fld, NULL);
 	}
@@ -2524,7 +2596,8 @@ static int pf_field_static_size(const RzPfField *fld,
 		return rz_pf_timefmt_size(fld->timefmt);
 	}
 	if (fld->type == RZ_PF_STRUCT && typedb && fld->type_name) {
-		return pf_struct_size_impl(typedb, fld->type_name, depth + 1);
+		return pf_struct_size_impl(typedb, fld->type_name, depth + 1,
+			formats_left);
 	}
 	if (fld->type == RZ_PF_UINT128) {
 		return 16;
@@ -2541,12 +2614,19 @@ static int pf_field_static_size(const RzPfField *fld,
 }
 
 static int pf_struct_size_impl(const RzTypeDB *typedb, const char *f,
-	int depth) {
+	int depth, int *formats_left) {
 	if (RZ_STR_ISEMPTY(f)) {
 		return 0;
 	}
 	if (depth >= PF_STRUCT_SIZE_MAX_DEPTH) {
 		RZ_LOG_WARN("pf: struct-size recursion limit at '%s'\n", f);
+		return 0;
+	}
+	if (*formats_left < 1) {
+		return 0;
+	}
+	if (--*formats_left == 0) {
+		RZ_LOG_WARN("pf: too many nested formats, stopping at '%s'\n", f);
 		return 0;
 	}
 	const char *raw = f;
@@ -2561,27 +2641,21 @@ static int pf_struct_size_impl(const RzTypeDB *typedb, const char *f,
 		return 0;
 	}
 
-	int total = 0;
+	/* The size of a union is the one of its largest field. */
+	st64 total = 0;
 	for (int i = 0; i < fmt->nfields; i++) {
 		const RzPfField *fld = &fmt->fields[i];
 		int cnt = (fld->array_count > 0) ? fld->array_count : 1;
-		total += pf_field_static_size(fld, typedb, depth) * cnt;
+		st64 sz = (st64)pf_field_static_size(fld, typedb, depth, formats_left) * cnt;
+		total = fmt->is_union ? RZ_MAX(total, sz) : total + sz;
+		total = RZ_MIN(total, INT_MAX);
 	}
-
-	int repeat = fmt->is_union ? 1 : fmt->repeat;
-	if (fmt->is_union) {
-		/* Union width = max field width, not sum. */
-		total = 0;
-		for (int i = 0; i < fmt->nfields; i++) {
-			const RzPfField *fld = &fmt->fields[i];
-			int cnt = (fld->array_count > 0) ? fld->array_count : 1;
-			int sz = pf_field_static_size(fld, typedb, depth);
-			total = RZ_MAX(total, sz * cnt);
-		}
+	if (!fmt->is_union) {
+		total = RZ_MIN(total * fmt->repeat, INT_MAX);
 	}
 
 	rz_pf_format_free(fmt);
-	return total * repeat;
+	return (int)total;
 }
 
 /**
@@ -2603,5 +2677,6 @@ RZ_API int rz_type_format_struct_size(const RzTypeDB *typedb,
 	const char *f, int mode, int n) {
 	(void)mode;
 	(void)n;
-	return pf_struct_size_impl(typedb, f, 0);
+	int formats_left = PF_MAX_STRUCTS;
+	return pf_struct_size_impl(typedb, f, 0, &formats_left);
 }

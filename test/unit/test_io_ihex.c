@@ -332,12 +332,87 @@ bool test_rz_io_ihex_resize_smaller(void) {
 	mu_end;
 }
 
+static char *create_file(const char *content) {
+	char *filename = rz_file_temp("ihex4");
+	rz_file_dump(filename, (const ut8 *)content, strlen(content), false);
+	return filename;
+}
+
+static bool opens(const char *content) {
+	char *filename = create_file(content);
+	char *uri = rz_str_newf("ihex://%s", filename);
+	RzIO *io = rz_io_new();
+	bool result = rz_io_open_nomap(io, uri, RZ_PERM_R, 0) != NULL;
+	rz_io_free(io);
+	rz_file_rm(filename);
+	free(filename);
+	free(uri);
+	return result;
+}
+
+bool test_rz_io_ihex_malformed(void) {
+	mu_assert_false(opens(""), "empty file");
+	mu_assert_true(opens(":00000001FF\n"), "empty image");
+	// The types 3 and 5 are ignored.
+	mu_assert_true(opens(":0400000300003800C1\n:04000005080049099D\n:00000001FF\n"), "start address");
+	// must not loop forever
+	mu_assert_false(opens(":00000006FA\n:00000001FF\n"), "unknown type");
+	mu_assert_false(opens(":00000006FA"), "unknown type at the end");
+	// must not read after the end of the file
+	mu_assert_false(opens(":0 0 2"), "short fields");
+	mu_assert_false(opens(":2 0 0"), "short fields of a data record");
+	mu_assert_false(opens(":02000000a"), "one digit of a data byte");
+	mu_assert_false(opens(":0200000041"), "missing data byte");
+	mu_assert_false(opens(":020000024"), "one digit of a segment");
+	mu_assert_false(opens(":0100000041BF\n:00000001FF\n"), "wrong checksum");
+	mu_assert_false(opens(":0200000410 0EA\n:00000001FF\n"), "invalid digit");
+	mu_end;
+}
+
+bool test_rz_io_ihex_without_end(void) {
+	// The last data record must not get lost.
+	char *filename = create_file(":0100000041BE\n:0100010042BC\n");
+	char *uri = rz_str_newf("ihex://%s", filename);
+	RzIO *io = rz_io_new();
+	RzIODesc *desc = rz_io_open_nomap(io, uri, RZ_PERM_R, 0);
+	mu_assert_notnull(desc, "open");
+	mu_assert_eq(rz_io_desc_size(desc), 2, "size");
+	ut8 buf[2];
+	mu_assert_eq(rz_io_fd_read_at(io, desc->fd, 0, buf, sizeof(buf)), 2, "read");
+	mu_assert_memeq(buf, (const ut8 *)"AB", sizeof(buf), "read");
+	rz_io_free(io);
+	rz_file_rm(filename);
+	free(filename);
+	free(uri);
+	mu_end;
+}
+
+bool test_rz_io_ihex_resize_read_only(void) {
+	char *filename = create_sample_file("ihex5");
+	char *uri = rz_str_newf("ihex://%s", filename);
+	RzIO *io = rz_io_new();
+	RzIODesc *desc = rz_io_open_nomap(io, uri, RZ_PERM_R, 0);
+	mu_assert_notnull(desc, "open");
+	mu_assert_false(rz_io_desc_resize(desc, 0x100), "resize");
+	mu_assert_eq(rz_io_desc_size(desc), 0x20120, "size");
+	rz_io_free(io);
+	char *content = rz_file_slurp(filename, NULL);
+	mu_assert_streq_free(content, ihex_sample, "the file is unchanged");
+	rz_file_rm(filename);
+	free(filename);
+	free(uri);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_ihex_read);
 	mu_run_test(test_rz_io_ihex_write);
 	mu_run_test(test_rz_io_ihex_write_large);
 	mu_run_test(test_rz_io_ihex_resize_bigger);
 	mu_run_test(test_rz_io_ihex_resize_smaller);
+	mu_run_test(test_rz_io_ihex_malformed);
+	mu_run_test(test_rz_io_ihex_without_end);
+	mu_run_test(test_rz_io_ihex_resize_read_only);
 	return tests_passed != tests_run;
 }
 

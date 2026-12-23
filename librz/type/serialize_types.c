@@ -6,6 +6,7 @@
 #include <rz_vector.h>
 #include <rz_type.h>
 #include <sdb.h>
+#include "type_internal.h"
 
 typedef struct {
 	RzBaseType *type;
@@ -33,6 +34,55 @@ static char *get_type_data(Sdb *sdb, const char *type, const char *sname) {
 	return members;
 }
 
+/**
+ * \brief Splits a serialized "type,..." value after the type
+ *
+ * The type of a function pointer has commas between its arguments, so only a comma
+ * outside of parentheses ends the type.
+ *
+ * \param value Serialized value, the comma after the type is replaced by a terminator
+ * \param rest Set to the text after that comma, or NULL if there is none
+ * \return \p value, which contains only the type now
+ */
+RZ_IPI RZ_BORROW char *rz_type_serialized_split(RZ_NONNULL char *value, RZ_NONNULL RZ_OUT char **rest) {
+	size_t depth = 0;
+	for (char *c = value; *c; c++) {
+		if (*c == '(') {
+			depth++;
+		} else if (*c == ')' && depth) {
+			depth--;
+		} else if (*c == SDB_RS && !depth) {
+			*c = '\0';
+			*rest = c + 1;
+			return value;
+		}
+	}
+	*rest = NULL;
+	return value;
+}
+
+/**
+ * \brief Returns the value of "<kind>.<name>.<member>"
+ *
+ * The member list has the original names, but the keys have sanitized ones.
+ */
+static RZ_OWN char *get_member_data(Sdb *sdb, const char *kind, const char *sname, const char *member) {
+	char *key = rz_str_newf("%s.%s.%s", kind, sname, member);
+	char *value = key ? sdb_get(sdb, key) : NULL;
+	free(key);
+	if (value) {
+		return value;
+	}
+	char *member_sname = rz_str_sanitize_sdb_key(member);
+	if (member_sname && strcmp(member_sname, member)) {
+		key = rz_str_newf("%s.%s.%s", kind, sname, member_sname);
+		value = key ? sdb_get(sdb, key) : NULL;
+		free(key);
+	}
+	free(member_sname);
+	return value;
+}
+
 static TypeFormatPair *get_enum_type(RzTypeDB *typedb, Sdb *sdb, const char *sname) {
 	rz_return_val_if_fail(typedb && sdb && RZ_STR_ISNOTEMPTY(sname), NULL);
 
@@ -54,18 +104,14 @@ static TypeFormatPair *get_enum_type(RzTypeDB *typedb, Sdb *sdb, const char *sna
 
 	char *cur;
 	sdb_aforeach(cur, members) {
-		char *val_key = rz_str_newf("enum.%s.%s", sname, cur);
-		if (!val_key) {
-			goto error;
-		}
-		const char *value = sdb_const_get(sdb, val_key);
-		free(val_key);
-
+		char *value = get_member_data(sdb, "enum", sname, cur);
 		if (!value) { // if nothing is found, ret NULL
 			goto error;
 		}
 
-		RzTypeEnumCase cas = { .name = rz_str_dup(cur), .val = strtol(value, NULL, 16) };
+		// Negative values are stored as their 64-bit two's complement
+		RzTypeEnumCase cas = { .name = rz_str_dup(cur), .val = (st64)strtoull(value, NULL, 16) };
+		free(value);
 
 		void *element = rz_vector_push(cases, &cas); // returns null if no space available
 		if (!element) {
@@ -129,18 +175,12 @@ static TypeFormatPair *get_struct_type(RzTypeDB *typedb, Sdb *sdb, const char *s
 
 		char *cur;
 		sdb_aforeach(cur, sdb_members) {
-			char *type_key = rz_str_newf("struct.%s.%s", sname, cur);
-			if (!type_key) {
-				goto error;
-			}
-			char *values = sdb_get(sdb, type_key);
-			free(type_key);
-
+			char *values = get_member_data(sdb, "struct", sname, cur);
 			if (!values) {
 				goto error;
 			}
 			char *offset = NULL;
-			char *type = sdb_anext(values, &offset);
+			char *type = rz_type_serialized_split(values, &offset);
 			if (!offset) { // offset is missing, malformed state
 				free(values);
 				goto error;
@@ -179,12 +219,12 @@ static TypeFormatPair *get_struct_type(RzTypeDB *typedb, Sdb *sdb, const char *s
 	}
 
 	RzStrBuf key;
-	const char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
+	char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
 	rz_strbuf_fini(&key);
 
 	TypeFormatPair *tpair = RZ_NEW0(TypeFormatPair);
 	tpair->type = base_type;
-	tpair->format = rz_str_dup(format);
+	tpair->format = format;
 
 	return tpair;
 
@@ -213,18 +253,12 @@ static TypeFormatPair *get_union_type(RzTypeDB *typedb, Sdb *sdb, const char *sn
 
 		char *cur;
 		sdb_aforeach(cur, sdb_members) {
-			char *type_key = rz_str_newf("union.%s.%s", sname, cur);
-			if (!type_key) {
-				goto error;
-			}
-			char *values = sdb_get(sdb, type_key);
-			free(type_key);
-
+			char *values = get_member_data(sdb, "union", sname, cur);
 			if (!values) {
 				goto error;
 			}
 			char *member_rest = NULL; // "offset,bitsize" tail after the type
-			char *value = sdb_anext(values, &member_rest);
+			char *value = rz_type_serialized_split(values, &member_rest);
 			char *error_msg = NULL;
 			RzType *ttype = rz_type_parse_string_single(typedb->parser, value, &error_msg);
 			if (!ttype || error_msg) {
@@ -258,12 +292,12 @@ static TypeFormatPair *get_union_type(RzTypeDB *typedb, Sdb *sdb, const char *sn
 	}
 
 	RzStrBuf key;
-	const char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
+	char *format = sdb_get(sdb, rz_strbuf_initf(&key, "type.%s", sname));
 	rz_strbuf_fini(&key);
 
 	TypeFormatPair *tpair = RZ_NEW0(TypeFormatPair);
 	tpair->type = base_type;
-	tpair->format = rz_str_dup(format);
+	tpair->format = format;
 
 	return tpair;
 
@@ -283,6 +317,9 @@ static TypeFormatPair *get_typedef_type(RzTypeDB *typedb, Sdb *sdb, const char *
 
 	base_type->name = rz_str_dup(sname);
 	char *type = get_type_data(sdb, "typedef", sname);
+	if (!type) {
+		goto error;
+	}
 	char *error_msg = NULL;
 	RzType *ttype = rz_type_parse_string_single(typedb->parser, type, &error_msg);
 	if (!ttype || error_msg) {

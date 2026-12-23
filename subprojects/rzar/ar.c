@@ -193,7 +193,9 @@ static int ar_parse_entry(RzArFp *arf, filetable *tbl, ut64 arsize) {
 	ut64 e_size = 0;
 	ut32 e_mode = 0;
 
-	ut64 e_offset = rz_buf_tell(b);
+	ut64 e_offset;
+next_entry:
+	e_offset = rz_buf_tell(b);
 	if (e_offset % 2 == 1) {
 		// headers start at even offset
 		ut8 tmp[1];
@@ -207,21 +209,27 @@ static int ar_parse_entry(RzArFp *arf, filetable *tbl, ut64 arsize) {
 		return -1;
 	}
 
+	// also negative sizes, which would go back to an earlier entry
+	const bool is_complete = e_size <= arsize && rz_buf_tell(b) <= arsize - e_size;
+
 	/*
 	 * handle fake files
 	 */
 	if (!strcmp(e_name, "/")) {
 		// skip over symbol table
-		if (rz_buf_seek(b, e_size, RZ_BUF_CUR) <= 0 || rz_buf_tell(b) > arsize) {
+		if (!is_complete || rz_buf_seek(b, e_size, RZ_BUF_CUR) <= 0) {
 			RZ_LOG_ERROR("ar: Malformed ar: too short\n");
 			return -1;
 		}
-		// return next entry
-		return ar_parse_entry(arf, tbl, arsize);
+		goto next_entry;
 	} else if (!strcmp(e_name, "//")) {
 		// table of file names
 		if (tbl->data || tbl->size != 0) {
 			RZ_LOG_ERROR("ar: invalid ar file: two filename lookup tables (at 0x%" PFMT64x ", and 0x%" PFMT64x ")\n", tbl->offset, e_offset);
+			return -1;
+		}
+		if (!is_complete) {
+			RZ_LOG_ERROR("ar: Malformed ar: too short\n");
 			return -1;
 		}
 		tbl->data = (char *)malloc(e_size + 1);
@@ -232,8 +240,7 @@ static int ar_parse_entry(RzArFp *arf, filetable *tbl, ut64 arsize) {
 		tbl->size = e_size;
 		tbl->offset = e_offset;
 
-		// return next entry
-		return ar_parse_entry(arf, tbl, arsize);
+		goto next_entry;
 	}
 
 	/*
@@ -277,7 +284,7 @@ static int ar_parse_entry(RzArFp *arf, filetable *tbl, ut64 arsize) {
 	ar_sanitize_name(arf);
 
 	// skip over file content and make sure it is all there
-	if (rz_buf_seek(b, e_size, RZ_BUF_CUR) <= 0 || rz_buf_tell(b) > arsize) {
+	if (!is_complete || rz_buf_seek(b, e_size, RZ_BUF_CUR) <= 0) {
 		RZ_LOG_ERROR("ar: Malformed ar: missing the end of %s (header offset: 0x%" PFMT64x ")\n", arf->name, e_offset);
 		arf_clean_name(arf);
 		return -1;

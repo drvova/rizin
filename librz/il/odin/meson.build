@@ -1,0 +1,53 @@
+rz_il_odin_files = [
+  'abi.odin',
+  'bool.odin',
+  'float.odin',
+  'il_events.odin',
+  'il_export.odin',
+  'il_export_event.odin',
+  'il_export_json.odin',
+  'il_export_string.odin',
+  'il_export_string_unicode.odin',
+  'il_graph.odin',
+  'il_num.odin',
+  'il_opcodes.odin',
+  'il_opcodes_tree.odin',
+  'il_reg.odin',
+  'il_routines.odin',
+  'il_validate.odin',
+  'il_vm.odin',
+  'il_vm_eval.odin',
+  'label.odin',
+  'memory.odin',
+  'theory_bitv.odin',
+  'theory_bool.odin',
+  'theory_effect.odin',
+  'theory_fbasic.odin',
+  'theory_init.odin',
+  'theory_mem.odin',
+  'value.odin',
+  'variable.odin',
+]
+
+rz_il_odin = custom_target('rz_il_odin',
+  input: files(rz_il_odin_files),
+  output: 'rz_il_odin.o',
+  command: [
+    odin_exe, 'build', meson.current_source_dir(),
+    odin_args,
+    odin_import_args,
+    odin_config,
+    '-out:@OUTPUT@',
+  ],
+  depends: [
+    rz_reg_odin_bindings,
+    rz_util_odin_bindings,
+  ],
+)
+
+# The Odin code of other libraries imports this package as `rz:il/odin`.
+rz_il_odin_bindings = custom_target('rz_il_odin_bindings',
+  input: files(rz_il_odin_files),
+  output: rz_il_odin_files,
+  command: [py3_exe, odin_bindings_py, '@OUTDIR@', '@INPUT@'],
+)

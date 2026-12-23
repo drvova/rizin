@@ -188,9 +188,56 @@ bool test_cons_to_html_truncated_escape() {
 	mu_end;
 }
 
+bool test_cons_to_html_sequences() {
+	RzCons *cons = rz_cons_new();
+	char *html = rz_cons_html_filter(cons, "a\x1b[2Jb", NULL);
+	mu_assert_streq_free(html, "a<hr />b", "Clear the screen");
+
+	html = rz_cons_html_filter(cons, "\x1b[1mabc 10mm", NULL);
+	mu_assert_streq_free(html, "abc&nbsp;10mm", "Text behind an unsupported attribute");
+
+	html = rz_cons_html_filter(cons, "\x1b[4mmov eax", NULL);
+	mu_assert_streq_free(html, "mov&nbsp;eax", "Text which starts with m behind an attribute");
+
+	html = rz_cons_html_filter(cons, "\x1b[1;31mfoo\x1b[0m", NULL);
+	mu_assert_streq_free(html, "<font color='#f00'>foo</font>", "Attribute and color");
+
+	html = rz_cons_html_filter(cons, "a\x1b[5;10Hb\x1b[Kc", NULL);
+	mu_assert_streq_free(html, "abc", "Unsupported sequences");
+
+	html = rz_cons_html_filter(cons, "\x1b[\n30m", NULL);
+	mu_assert_streq_free(html, "[<br />30m", "A line break ends a sequence");
+
+	html = rz_cons_html_filter(cons, "a && &lt;b", NULL);
+	mu_assert_streq_free(html, "a&nbsp;&amp;&amp;&nbsp;&amp;lt;b", "Escape ampersands");
+
+	rz_cons_free(cons);
+	mu_end;
+}
+
+bool test_cons_to_html_own_buffer() {
+	RzCons *cons = rz_cons_new();
+	rz_cons_print(cons, "\x1b[0;0H");
+	while (cons->context->buffer_len + 1 < cons->context->buffer_sz) {
+		rz_cons_print(cons, "x");
+	}
+	const int length = rz_cons_get_buffer_len(cons);
+	int html_length = 0;
+	// The filter must not write to the buffer which it reads
+	char *html = rz_cons_html_filter(cons, rz_cons_get_buffer(cons), &html_length);
+	mu_assert_notnull(html, "HTML of the console buffer");
+	mu_assert_eq(html_length, length - strlen("\x1b[0;0H"), "Length of the HTML");
+	mu_assert_eq(rz_cons_get_buffer_len(cons), length, "The console buffer is unchanged");
+	free(html);
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_cons_to_html);
 	mu_run_test(test_cons_to_html_truncated_escape);
+	mu_run_test(test_cons_to_html_sequences);
+	mu_run_test(test_cons_to_html_own_buffer);
 	return tests_passed != tests_run;
 }
 

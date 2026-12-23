@@ -375,12 +375,16 @@ static void fork_child_callback(void *user) {
 }
 
 static int fork_and_ptraceme_for_unix(RzIO *io, int bits, const char *cmd) {
-	int ret, status, child_pid;
+	int ret, child_pid;
+	// waitpid() does not set it as long as nothing has happened
+	int status = 0;
 	void *bed = NULL;
 	fork_child_data child_data;
 	child_data.io = io;
 	child_data.bits = bits;
 	child_data.cmd = cmd;
+	// The child process would write a copy of the buffered output when it exits
+	fflush(NULL);
 	child_pid = rz_io_ptrace_fork(io, fork_child_callback, &child_data);
 	switch (child_pid) {
 	case -1:
@@ -447,13 +451,16 @@ static int get_pid_of(RzIO *io, const char *procname) {
 		RzListIter *iter;
 		RzDebugPid *proc;
 		RzDebug *d = c->dbg;
-		RzList *pids = d->cur->pids(d, 0);
+		RzList *pids = d->cur->pids ? d->cur->pids(d, 0) : NULL;
 		rz_list_foreach (pids, iter, proc) {
-			if (strstr(proc->path, procname)) {
-				eprintf("Matching PID %d %s\n", proc->pid, proc->path);
-				return proc->pid;
+			if (proc->path && strstr(proc->path, procname)) {
+				int pid = proc->pid;
+				eprintf("Matching PID %d %s\n", pid, proc->path);
+				rz_list_free(pids);
+				return pid;
 			}
 		}
+		rz_list_free(pids);
 	} else {
 		eprintf("Cannot enumerate processes\n");
 	}

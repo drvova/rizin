@@ -73,7 +73,7 @@ int io_memory_write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 
 bool io_memory_resize(RzIO *io, RzIODesc *fd, ut64 count) {
 	ut8 *new_buf = NULL;
-	if (!fd || !fd->data || count == 0) {
+	if (!fd || !fd->data || count == 0 || count > UT32_MAX) {
 		return false;
 	}
 	ut32 mallocsz = _io_malloc_sz(fd);
@@ -91,6 +91,9 @@ bool io_memory_resize(RzIO *io, RzIODesc *fd, ut64 count) {
 	free(_io_malloc_buf(fd));
 	_io_malloc_set_buf(fd, new_buf);
 	_io_malloc_set_sz(fd, count);
+	if (_io_malloc_off(fd) > count) {
+		_io_malloc_set_off(fd, count);
+	}
 	return true;
 }
 

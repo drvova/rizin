@@ -448,6 +448,16 @@ static void il_opdmp_frsqrt(RzILOpPure *op, PJ *pj) {
 	il_op_param_1_with_rmode_arg("frsqrt", op->op.frsqrt, f, rmode);
 }
 
+static void il_opdmp_fexcept(RzILOpPure *op, PJ *pj) {
+	RzILOpArgsFexcept *opx = &op->op.fexcept;
+	pj_o(pj);
+	pj_ks(pj, "opcode", "fexcept");
+	pj_ks(pj, "exception", rz_il_float_stringify_exception(opx->e));
+	pj_k(pj, "x");
+	il_op_pure_json_resolve(opx->x, pj);
+	pj_end(pj);
+}
+
 static void il_opdmp_fadd(RzILOpPure *op, PJ *pj) {
 	il_op_param_2_with_rmode_arg("+.", op->op.fadd, pure, x, pure, y, rmode);
 }
@@ -767,6 +777,9 @@ static void il_op_pure_json_resolve(RzILOpPure *op, PJ *pj) {
 		return;
 	case RZ_IL_OP_FRSQRT:
 		il_opdmp_frsqrt(op, pj);
+		return;
+	case RZ_IL_OP_FEXCEPT:
+		il_opdmp_fexcept(op, pj);
 		return;
 	case RZ_IL_OP_FADD:
 		il_opdmp_fadd(op, pj);

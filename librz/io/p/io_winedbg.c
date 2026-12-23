@@ -43,43 +43,55 @@ static char *runcmd(const char *cmd) {
 	while (true) {
 		memset(buf, 0, sizeof(buf));
 		int rc = rz_socket_read(gs, (ut8 *)buf, sizeof(buf) - 1); // NULL-terminate the string always
-		if (rc == -1) {
+		if (rc < 1) {
 			break;
 		}
-		char *promptFound = strstr(buf, "Wine-dbg>");
+		str = rz_str_append(str, buf);
+		// The prompt can be split between two reads
+		char *promptFound = str ? strstr(str, "Wine-dbg>") : NULL;
 		if (promptFound) {
 			*promptFound = 0;
-			return rz_str_append(str, buf);
+			return str;
 		}
-		str = rz_str_append(str, buf);
 	}
 	free(str);
 	return NULL;
+}
+
+static void close_connection(void) {
+	rz_socket_free(gs);
+	gs = NULL;
+}
+
+/// \p word is not changed if it can't be read
+static bool read_word(ut64 addr, ut32 *word) {
+	char cmd[32];
+	char *res = runcmd(rz_strf(cmd, "x 0x%" PFMT64x, addr));
+	bool ok = res && sscanf(res, "%x", word) == 1;
+	free(res);
+	return ok;
+}
+
+static bool write_word(ut64 addr, ut32 word) {
+	char cmd[64];
+	char *res = runcmd(rz_strf(cmd, "set *0x%" PFMT64x " = 0x%x", addr, word));
+	free(res);
+	return res != NULL;
 }
 
 static int __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 	if (!fd || !fd->data) {
 		return -1;
 	}
-	int wordSize = 4;
-	ut32 *w = (ut32 *)buf;
-	int i;
-	int words = count / wordSize; // XXX must pad align to 4
-	for (i = 0; i < words; i++) {
-		ut64 addr = io->off + (i * wordSize);
-		char *cmd = rz_str_newf("set *0x%" PFMT64x " = 0x%x", addr, w[i]);
-		free(runcmd(cmd));
-		free(cmd);
-	}
-
-	int left = count % wordSize;
-	if (left > 0) {
-		ut32 leftW = -1;
-		memcpy(&leftW, w + words, left);
-		ut64 addr = io->off + (words * wordSize);
-		char *cmd = rz_str_newf("set *0x%" PFMT64x " = 0x%x", addr, leftW);
-		free(runcmd(cmd));
-		free(cmd);
+	for (size_t done = 0; done < count; done += sizeof(ut32)) {
+		const size_t size = RZ_MIN(count - done, sizeof(ut32));
+		ut32 word = 0;
+		// Winedbg can only write whole words, keep the bytes behind the end
+		bool ok = size == sizeof(word) || read_word(io->off + done, &word);
+		memcpy(&word, buf + done, size);
+		if (!ok || !write_word(io->off + done, word)) {
+			return done ? done : -1;
+		}
 	}
 	return count;
 }
@@ -105,33 +117,10 @@ Wine-dbg>x/128b 0x7b444730
 0x7b4447a0 ___wine_kernel_init+0x2a:  86 ca 48 1b 00 83 ec 08 31 db 53 ff 30 e8 e4 de
 Wine-dbg>
 #endif
-	int wordSize = 4;
-	ut32 *w = (ut32 *)buf;
-	int i;
-	memset(buf, 0xff, count);
-	int words = count / wordSize; // XXX must pad align to 4
-	for (i = 0; i < words; i++) {
-		ut64 addr = io->off + (i * wordSize);
-		char *cmd = rz_str_newf("x 0x%" PFMT64x, addr);
-		char *res = runcmd(cmd);
-		if (res) {
-			sscanf(res, "%x", &w[i]);
-			free(res);
-		}
-		free(cmd);
-	}
-
-	int left = count % wordSize;
-	if (left > 0) {
-		ut32 n = 0xff;
-		ut8 *wn = (ut8 *)&n;
-		ut64 addr = io->off + (i * wordSize);
-		char *cmd = rz_str_newf("x 0x%" PFMT64x, addr);
-		char *res = runcmd(cmd);
-		sscanf(res, "%x", &n);
-		free(res);
-		free(cmd);
-		memcpy(buf + (words * wordSize), wn, left);
+	for (size_t done = 0; done < count; done += sizeof(ut32)) {
+		ut32 word = UT32_MAX;
+		read_word(io->off + done, &word);
+		memcpy(buf + done, &word, RZ_MIN(count - done, sizeof(word)));
 	}
 	return count;
 }
@@ -140,6 +129,8 @@ static int __close(RzIODesc *fd) {
 	if (!fd || !fd->data) {
 		return -1;
 	}
+	close_connection();
+	fd->data = NULL;
 	// XXX
 	rz_sys_cmdf("pkill rz-run");
 	return 0;
@@ -156,8 +147,7 @@ static ut64 __lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
 	case RZ_IO_SEEK_END:
 		io->off = ST64_MAX;
 	}
-	io->off = offset;
-	return offset;
+	return io->off;
 }
 
 static bool __plugin_open(RzIO *io, const char *pathname, bool many) {
@@ -229,6 +219,7 @@ static RzIODesc *__open(RzIO *io, const char *pathname, int rw, int mode) {
 		int res = rz_socket_spawn(gs, cmd, 1000);
 		free(cmd);
 		if (!res) {
+			close_connection();
 			return NULL;
 		}
 		char *reply = runcmd(NULL);
@@ -236,9 +227,14 @@ static RzIODesc *__open(RzIO *io, const char *pathname, int rw, int mode) {
 			int rw = 7;
 			free(reply);
 			eprintf("Wine-dbg is ready to go!\n");
-			return rz_io_desc_new(io, &rz_io_plugin_winedbg, pathname, rw, gs);
+			RzIODesc *desc = rz_io_desc_new(io, &rz_io_plugin_winedbg, pathname, rw, gs);
+			if (desc) {
+				return desc;
+			}
+		} else {
+			eprintf("Can't find the Wine-dbg prompt\n");
 		}
-		eprintf("Can't find the Wine-dbg prompt\n");
+		close_connection();
 	}
 	return NULL;
 }
@@ -255,7 +251,7 @@ static struct winedbg_x86_32 regState(void) {
 	if (res) {
 		char *line = strstr(res, "EIP:");
 		if (line) {
-			ut32 eip, esp, ebp, eflags;
+			ut32 eip = 0, esp = 0, ebp = 0, eflags = 0;
 			(void)sscanf(line, "EIP:%08x ESP:%08x EBP:%08x EFLAGS:%08x",
 				&eip, &esp, &ebp, &eflags);
 			r.eip = eip;
@@ -264,7 +260,7 @@ static struct winedbg_x86_32 regState(void) {
 			r.eflags = eflags;
 			line = strstr(line, "EAX:");
 			if (line) {
-				ut32 eax, ebx, ecx, edx;
+				ut32 eax = 0, ebx = 0, ecx = 0, edx = 0;
 				(void)sscanf(line, "EAX:%08x EBX:%08x ECX:%08x EDX:%08x",
 					&eax, &ebx, &ecx, &edx);
 				r.eax = eax;
@@ -273,7 +269,7 @@ static struct winedbg_x86_32 regState(void) {
 				r.edx = edx;
 				line = strstr(line, "ESI:");
 				if (line) {
-					ut32 esi, edi;
+					ut32 esi = 0, edi = 0;
 					(void)sscanf(line, "ESI:%08x EDI:%08x", &esi, &edi);
 					r.esi = esi;
 					r.edi = edi;
@@ -374,7 +370,8 @@ static char *__system(RzIO *io, RzIODesc *fd, const char *cmd) {
 	} else if (!strncmp(cmd, "dr", 2)) {
 		printcmd(io, "info reg");
 	} else if (!strncmp(cmd, "db ", 3)) {
-		free(runcmd(rz_strf(tmpbuf, "break *%x", rz_num_get(NULL, cmd + 3) || io->off)));
+		ut64 addr = rz_num_get(NULL, cmd + 3);
+		free(runcmd(rz_strf(tmpbuf, "break *0x%" PFMT64x, addr ? addr : io->off)));
 	} else if (!strncmp(cmd, "ds", 2)) {
 		free(runcmd("stepi"));
 	} else if (!strncmp(cmd, "dc", 2)) {

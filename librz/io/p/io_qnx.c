@@ -25,6 +25,13 @@ typedef struct {
 	ut8 *c_buff;
 } RzIOQnx;
 
+static void free_connection(RzIOQnx *qnx) {
+	qnxr_cleanup(&qnx->desc);
+	rz_socket_free(qnx->desc.sock);
+	free(qnx->c_buff);
+	free(qnx);
+}
+
 static int debug_qnx_read_at(RzIOQnx *qnx, ut8 *buf, int sz, ut64 addr) {
 	ut32 size_max = 500;
 	ut32 packets = sz / size_max;
@@ -105,14 +112,21 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	}
 	qnx->c_addr = UT64_MAX;
 	qnx->c_size = UT32_MAX;
-	qnxr_init(&qnx->desc);
+	if (qnxr_init(&qnx->desc) < 0) {
+		free(qnx);
+		return NULL;
+	}
 	int i_port = atoi(port);
 	if (qnxr_connect(&qnx->desc, host, i_port) == 0) {
 		rioqnx = rz_io_desc_new(io, &rz_io_plugin_qnx, file, rw, qnx);
-		return rioqnx;
+		if (rioqnx) {
+			return rioqnx;
+		}
+		qnxr_disconnect(&qnx->desc);
+	} else {
+		eprintf("qnx.io.open: Cannot connect to host.\n");
 	}
-	eprintf("qnx.io.open: Cannot connect to host.\n");
-	free(qnx);
+	free_connection(qnx);
 	return NULL;
 }
 
@@ -126,7 +140,18 @@ static int __write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 }
 
 static ut64 __lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
-	return offset;
+	switch (whence) {
+	case RZ_IO_SEEK_SET:
+		io->off = offset;
+		break;
+	case RZ_IO_SEEK_CUR:
+		io->off += offset;
+		break;
+	case RZ_IO_SEEK_END:
+		io->off = ST64_MAX;
+		break;
+	}
+	return io->off;
 }
 
 static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
@@ -148,9 +173,7 @@ static int __close(RzIODesc *fd) {
 		return -1;
 	}
 	qnxr_disconnect(&qnx->desc);
-	qnxr_cleanup(&qnx->desc);
-	free(qnx->c_buff);
-	free(qnx);
+	free_connection(qnx);
 	fd->data = NULL;
 	return 0;
 }

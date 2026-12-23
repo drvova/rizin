@@ -294,12 +294,13 @@ int pf_read_lenprefix_string(const ut8 *buf, int off, int avail,
 		return 0;
 	}
 	int unit = rz_pf_enc_null_unit_size(enc);
-	int byte_count = len_in_bytes ? (int)raw_len : (int)(raw_len * unit);
-	if (byte_count < 0)
-		byte_count = 0;
 	int max_avail = avail - prefix_size;
-	if (byte_count > max_avail) {
-		byte_count = max_avail;
+	int byte_count = max_avail;
+	if (len_in_bytes) {
+		unit = 1;
+	}
+	if (raw_len <= max_avail / unit) {
+		byte_count = (int)raw_len * unit;
 	}
 	*out_str = pf_decode_string(buf + off + prefix_size, byte_count, enc);
 	return prefix_size + byte_count;

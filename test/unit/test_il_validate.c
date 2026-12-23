@@ -42,6 +42,34 @@ static bool test_il_validate_pure_null() {
 	mu_end;
 }
 
+static bool test_il_validate_invalid_opcode() {
+	RzILValidateGlobalContext *ctx = rz_il_validate_global_context_new_empty(24);
+	RzILValidateReport report;
+
+	RzILOpPure *op = rz_il_op_new_b0();
+	op->code = RZ_IL_OP_PURE_MAX;
+	bool val = rz_il_validate_pure(op, ctx, NULL, &report);
+	mu_assert_false(val, "invalid");
+	mu_assert_streq_free(report, "Encountered invalid opcode 68 for pure op.", "report");
+	op->code = (RzILOpPureCode)0x10000000;
+	val = rz_il_validate_pure(op, ctx, NULL, &report);
+	mu_assert_false(val, "invalid");
+	mu_assert_streq_free(report, "Encountered invalid opcode 268435456 for pure op.", "report");
+	op->code = RZ_IL_OP_B0;
+	rz_il_op_pure_free(op);
+
+	RzILOpEffect *eff = rz_il_op_new_nop();
+	eff->code = RZ_IL_OP_EFFECT_MAX;
+	val = rz_il_validate_effect(eff, ctx, NULL, NULL, &report);
+	mu_assert_false(val, "invalid");
+	mu_assert_streq_free(report, "Encountered invalid opcode 11 for effect op.", "report");
+	eff->code = RZ_IL_OP_NOP;
+	rz_il_op_effect_free(eff);
+
+	rz_il_validate_global_context_free(ctx);
+	mu_end;
+}
+
 static bool test_il_validate_pure_bitv() {
 	RzILValidateGlobalContext *ctx = rz_il_validate_global_context_new_empty(24);
 
@@ -1898,6 +1926,7 @@ static bool test_il_validate_float_rmode_argument() {
 
 bool all_tests() {
 	mu_run_test(test_il_validate_pure_null);
+	mu_run_test(test_il_validate_invalid_opcode);
 	mu_run_test(test_il_validate_pure_bitv);
 	mu_run_test(test_il_validate_pure_bool);
 	mu_run_test(test_il_validate_pure_ite);

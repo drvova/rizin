@@ -275,9 +275,9 @@ int pf_parse_tlv_spec(const char *p, const char *end,
 	/* Apply default endian override only to slots that were not set
 	 * with explicit upper-case. We treat the lower-case default as
 	 * "open to override". */
-	if (default_e != RZ_PF_ENDIAN_CTX) {
-		spec->tag_endian = default_e;
-		spec->len_endian = default_e;
+	if (default_e == RZ_PF_ENDIAN_BE) {
+		spec->tag_endian = RZ_PF_ENDIAN_BE;
+		spec->len_endian = RZ_PF_ENDIAN_BE;
 	}
 	free(body);
 	return (int)(cl - p) + 1;
@@ -309,7 +309,7 @@ static ut64 read_uN(const ut8 *buf, int sz, RzPfEndian e) {
  */
 int pf_tlv_read(const RzPfField *fld, const ut8 *buf,
 	int off, int buf_len, ut64 base_addr,
-	const RzPfCtx *ctx, int depth, RzPfValue *val) {
+	const RzPfCtx *ctx, int depth, const ReadState *st, RzPfValue *val) {
 	rz_return_val_if_fail(fld && fld->tlv_spec && buf && val, 0);
 	const RzPfTlvSpec *spec = fld->tlv_spec;
 	int header = spec->tag_size + spec->len_size;
@@ -355,13 +355,15 @@ int pf_tlv_read(const RzPfField *fld, const ut8 *buf,
 		 * here so we don't expose internals. */
 		const char *child_fmt = rz_pf_resolve_name(
 			ctx->typedb, child_fmt_name);
-		if (!RZ_STR_ISEMPTY(child_fmt)) {
+		if (!RZ_STR_ISEMPTY(child_fmt) &&
+			pf_take_struct(st->structs_left, child_fmt_name)) {
 			RzPfFormat *sub = rz_pf_parse(child_fmt);
 			if (sub) {
 				int sub_count = 0;
-				RzPfValue *sub_vals = rz_pf_read(sub,
+				RzPfValue *sub_vals = pf_read_values(sub,
 					buf + value_off, (int)value_len,
-					base_addr + value_off, ctx,
+					base_addr + value_off, ctx, depth + 1,
+					st->structs_left,
 					&sub_count);
 				rz_pf_format_free(sub);
 				if (sub_vals && sub_count > 0) {

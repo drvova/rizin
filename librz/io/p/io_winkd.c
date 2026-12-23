@@ -81,12 +81,15 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	io_desc_t *desc = io_desc_new(iob, io_ctx);
 	if (!desc) {
 		eprintf("Error: Could not create io_desc_t\n");
+		iob->close(io_ctx);
 		return NULL;
 	}
 
 	KdCtx *ctx = winkd_kdctx_new(desc);
 	if (!ctx) {
 		eprintf("Failed to initialize winkd context\n");
+		iob->close(io_ctx);
+		free(desc);
 		return NULL;
 	}
 	ctx->windctx.read_at_physical = read_at_phys;
@@ -94,13 +97,13 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	ctx->windctx.read_at_kernel_virtual = read_at_kernel_virtual;
 	ReadAtCtx *c = RZ_NEW0(ReadAtCtx);
 	if (!c) {
-		free(ctx);
+		winkd_kdctx_free(&ctx);
 		return NULL;
 	}
 	c->fd = rz_io_desc_new(io, &rz_io_plugin_winkd, file, rw, ctx);
 	if (!c->fd) {
 		free(c);
-		free(ctx);
+		winkd_kdctx_free(&ctx);
 		return NULL;
 	}
 	ctx->windctx.user = c;
@@ -143,8 +146,11 @@ static int __read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 }
 
 static int __close(RzIODesc *fd) {
+	if (!fd->data) {
+		return -1;
+	}
 	winkd_kdctx_free((KdCtx **)&fd->data);
-	return true;
+	return 0;
 }
 
 RzIOPlugin rz_io_plugin_winkd = {

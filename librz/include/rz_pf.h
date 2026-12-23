@@ -332,14 +332,16 @@ typedef struct rz_pf_value_t {
 	int raw_len; //<< total byte length for raw fields (X, Q)
 
 	/* Bit field metadata */
-	int bit_width; //<< 1..64 for RZ_PF_BITS
+	int bit_width; //<< 1..64 for RZ_PF_BITS, number of bits for
+		       //   RZ_PF_BITVEC, element size in bits for
+		       //   RZ_PF_ENUM/BITFIELD
 	int bit_offset; //<< 0..7, position within the starting byte
 
 	/* GUID metadata */
 	RzPfGuidLayout guid_layout;
 
-	/* Inline bitfield flag list (borrowed from the parsed field) */
-	const RzPfBitflag *bitflags;
+	/* Inline bitfield flag list (owned copy of the list of the parsed field) */
+	RzPfBitflag *bitflags;
 	int bitflag_count;
 
 	/* TLV metadata */

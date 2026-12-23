@@ -11,8 +11,7 @@ import "core:c/libc"
 MAX_INDENT :: 128
 
 // The order of the palette is part of the interface of rz_print_json_indent().
-@(private = "file")
-Color :: enum {
+Json_Color :: enum {
 	False,
 	True,
 	Key,
@@ -20,11 +19,10 @@ Color :: enum {
 	Reset,
 }
 
-@(private = "file")
-Palette :: [Color]cstring
+Json_Palette :: [Json_Color]cstring
 
 @(private = "file", rodata)
-default_palette := Palette {
+default_palette := Json_Palette {
 	.False = "\x1b[31m",
 	.True  = "\x1b[32m",
 	.Key   = "\x1b[33m",
@@ -210,11 +208,11 @@ put_string :: proc "contextless" (output: ^Output, content: string, is_closed: b
 // false, true, keys, values and the reset, of which each may be nil. A nil palette
 // stands for the default one. The caller releases the result with free().
 @(export)
-rz_print_json_indent :: proc "c" (source: cstring, color: c.bool, tab: cstring, palette: ^Palette) -> [^]u8 {
+rz_print_json_indent :: proc "c" (source: cstring, color: c.bool, tab: cstring, palette: ^Json_Palette) -> [^]u8 {
 	if !precondition(tab != nil) || source == nil {
 		return nil
 	}
-	colors: [Color]string
+	colors: [Json_Color]string
 	if color {
 		selected := palette^ if palette != nil else default_palette
 		for sequence, i in selected {

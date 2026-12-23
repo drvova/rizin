@@ -359,9 +359,15 @@ VALIDATOR_PURE(ite) {
 	VALIDATOR_DESCEND(args->x, &sx);
 	RzILSortPure sy;
 	VALIDATOR_DESCEND(args->y, &sy);
-	VALIDATOR_ASSERT(rz_il_sort_pure_eq(sx, sy), "Types of ite branches do not agree: %s vs. %s.\n",
-		rz_il_sort_pure_stringify(sx),
-		rz_il_sort_pure_stringify(sy));
+	if (!rz_il_sort_pure_eq(sx, sy)) {
+		rz_warn_if_reached();
+		char *sx_s = rz_il_sort_pure_stringify(sx);
+		char *sy_s = rz_il_sort_pure_stringify(sy);
+		rz_strbuf_appendf(report_builder, "Types of ite branches do not agree: %s vs. %s.\n", sx_s, sy_s);
+		free(sx_s);
+		free(sy_s);
+		return false;
+	}
 
 	*sort_out = sx;
 	return true;
@@ -856,6 +862,7 @@ static ValidatePureFn validate_pure_table[RZ_IL_OP_PURE_MAX] = {
 
 static bool validate_pure(VALIDATOR_PURE_ARGS) {
 	VALIDATOR_ASSERT(op, "Encountered NULL for pure op.\n");
+	VALIDATOR_ASSERT(op->code < RZ_IL_OP_PURE_MAX, "Encountered invalid opcode %u for pure op.\n", (unsigned int)op->code);
 	ValidatePureFn validator = validate_pure_table[op->code];
 	rz_return_val_if_fail(validator, false);
 	return validator(op, sort_out, report_builder, ctx, local_pure_var_stack);
@@ -1122,6 +1129,7 @@ static ValidateEffectFn validate_effect_table[RZ_IL_OP_EFFECT_MAX] = {
 
 static bool validate_effect(VALIDATOR_EFFECT_ARGS) {
 	VALIDATOR_ASSERT(op, "Encountered NULL for effect op.\n");
+	VALIDATOR_ASSERT(op->code < RZ_IL_OP_EFFECT_MAX, "Encountered invalid opcode %u for effect op.\n", (unsigned int)op->code);
 	ValidateEffectFn validator = validate_effect_table[op->code];
 	rz_return_val_if_fail(validator, false);
 	return validator(op, type_out, report_builder, ctx);

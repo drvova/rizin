@@ -196,12 +196,15 @@ RZ_API bool rz_cons_is_utf8(void) {
 	const char **key = keys;
 	for (; *key; key++) {
 		char *val = rz_sys_getenv(*key);
-		if (val) {
-			rz_str_case(val, false);
-			ret = strstr(val, "utf-8") || strstr(val, "utf8");
+		if (RZ_STR_ISEMPTY(val)) {
+			// like an unset one
 			free(val);
-			break;
+			continue;
 		}
+		rz_str_case(val, false);
+		ret = strstr(val, "utf-8") || strstr(val, "utf8");
+		free(val);
+		break;
 	}
 #endif
 #if UTF8_DETECT_LOCALE

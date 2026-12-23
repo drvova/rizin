@@ -6,12 +6,8 @@
 package rz_inquiry
 
 import "core:c"
+import il "rz:il/odin"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_var_name_hash :: proc(name: cstring) -> u64 ---
-}
 
 // Visits the variables of a table in the order of an iterator, without its
 // allocation.
@@ -136,7 +132,7 @@ rz_absint_state_new :: proc "c" (instance: ^Instance) -> ^State {
 			rz_absint_state_free(instance, state)
 			return nil
 		}
-		if !util.ht_up_insert(state.globals, rz_il_var_name_hash(register.name), value) {
+		if !util.ht_up_insert(state.globals, il.rz_il_var_name_hash(register.name), value) {
 			util.rz_log(
 				#procedure,
 				#file,

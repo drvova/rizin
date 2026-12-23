@@ -39,7 +39,7 @@ Sdb *types_ref_db() {
 }
 
 bool sdb_has_record(Sdb *db, const char *key, const char *value) {
-	const char *result = sdb_get(db, key);
+	const char *result = sdb_const_get(db, key);
 	if (!result) {
 		return false;
 	}
@@ -328,10 +328,181 @@ bool test_types_load_enum_underlying_forward() {
 	mu_end;
 }
 
+static RzTypeDB *atomic_typedb(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_set_bits(typedb, 64);
+	rz_type_db_load_sdb_str(typedb,
+		"char=type\ntype.char=c\ntype.char.size=8\n"
+		"int=type\ntype.int=d\ntype.int.size=32\n");
+	return typedb;
+}
+
+bool test_callables_save_load(void) {
+	RzTypeDB *typedb = atomic_typedb();
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "int kojima(int a, char b, int *c);", &error_msg), 0, "parse");
+	RzCallable *callable = rz_type_callable_new("silent");
+	callable->noret = true;
+	RzCallableArg *arg = RZ_NEW0(RzCallableArg); // the name is optional
+	arg->type = rz_type_parse_string_single(typedb->parser, "char", &error_msg);
+	rz_pvector_push(callable->args, arg);
+	mu_assert_true(rz_type_func_save(typedb, callable), "save callable");
+
+	Sdb *db = sdb_new0();
+	rz_serialize_callables_save(db, typedb);
+	rz_type_db_free(typedb);
+	mu_assert_streq(sdb_const_get(db, "kojima"), "func", "kind");
+	mu_assert_streq(sdb_const_get(db, "func.kojima.args"), "0x3", "arguments");
+	mu_assert_streq(sdb_const_get(db, "func.kojima.arg.0"), "int,a", "argument 0");
+	mu_assert_streq(sdb_const_get(db, "func.kojima.arg.1"), "char,b", "argument 1");
+	mu_assert_streq(sdb_const_get(db, "func.kojima.arg.2"), "int *,c", "argument 2");
+	mu_assert_streq(sdb_const_get(db, "func.kojima.ret"), "int", "return type");
+	mu_assert_streq(sdb_const_get(db, "func.silent.arg.0"), "char", "unnamed argument");
+	mu_assert_streq(sdb_const_get(db, "func.silent.noreturn"), "true", "noreturn");
+
+	typedb = atomic_typedb();
+	mu_assert_true(rz_serialize_callables_load(db, typedb, NULL), "load");
+	sdb_free(db);
+	mu_assert_eq(rz_type_func_args_count(typedb, "kojima"), 3, "arguments count");
+	mu_assert_streq(rz_type_func_args_name(typedb, "kojima", 1), "b", "argument name");
+	mu_assert_eq(rz_type_func_args_type(typedb, "kojima", 2)->kind, RZ_TYPE_KIND_POINTER, "argument type");
+	mu_assert_eq(rz_type_func_args_count(typedb, "silent"), 1, "arguments count");
+	mu_assert_streq(rz_type_func_args_name(typedb, "silent", 0), "arg0", "automatic name");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_callables_load_function_pointer(void) {
+	RzTypeDB *typedb = atomic_typedb();
+	mu_assert_true(rz_type_db_load_callables_sdb_str(typedb,
+			       "ocelot=func\nfunc.ocelot.args=2\nfunc.ocelot.ret=int\n"
+			       "func.ocelot.arg.0=int (*)(int, char),callback\n"
+			       "func.ocelot.arg.1=char,x\n"),
+		"load");
+	mu_assert_eq(rz_type_func_args_count(typedb, "ocelot"), 2, "arguments count");
+	mu_assert_streq(rz_type_func_args_name(typedb, "ocelot", 0), "callback", "name after a type with commas");
+	mu_assert_streq(rz_type_func_args_name(typedb, "ocelot", 1), "x", "argument name");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_callables_load_replace(void) {
+	// The type of the member refers to the stored callable "fn"
+	RzTypeDB *typedb = atomic_typedb();
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "struct cb { int (*fn)(int a, char b); };", &error_msg), 0, "parse");
+	mu_assert_true(rz_type_db_load_callables_sdb_str(typedb,
+			       "fn=func\nfunc.fn.args=1\nfunc.fn.arg.0=char,c\nfunc.fn.ret=char\n"),
+		"load");
+	mu_assert_eq(rz_type_func_args_count(typedb, "fn"), 1, "arguments count");
+	RzBaseType *btype = rz_type_db_get_struct(typedb, "cb");
+	mu_assert_notnull(btype, "struct");
+	RzTypeStructMember *member = rz_vector_index_ptr(&btype->struct_data.members, 0);
+	char *str = rz_type_as_string(typedb, member->type);
+	mu_assert_streq_free(str, "char (*fn)(char c)", "function pointer");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_callables_load_duplicate(void) {
+	// A damaged file can have the same key twice
+	const char *path = ".tmp_callables_duplicate.sdb";
+	Sdb *db = sdb_new(NULL, path, 0);
+	mu_assert_true(sdb_disk_create(db), "create file");
+	const char *names[] = { "first", "first", "second" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		sdb_disk_insert(db, names[i], "func");
+	}
+	sdb_disk_insert(db, "func.first.args", "1");
+	sdb_disk_insert(db, "func.first.arg.0", "int *,x");
+	sdb_disk_insert(db, "func.second.ret", "int *");
+	mu_assert_true(sdb_disk_finish(db), "finish file");
+	sdb_free(db);
+
+	RzTypeDB *typedb = atomic_typedb();
+	bool loaded = rz_type_db_load_callables_sdb(typedb, path);
+	rz_file_rm(path);
+	mu_assert_true(loaded, "load");
+	mu_assert_eq(rz_type_func_args_count(typedb, "first"), 1, "arguments count");
+	char *str = rz_type_as_string(typedb, rz_type_func_ret(typedb, "second"));
+	mu_assert_streq_free(str, "int *", "return type after a duplicate");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_types_save_load_values(void) {
+	RzTypeDB *typedb = atomic_typedb();
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "enum liquid { MINUS = -1, HIGH = 0x8000000000000001, na$ke = 3 };"
+			     "struct sol$id { int fir$t; int (*fn)(int a, char b); };"
+			     "union solidus { int a$b; };",
+			     &error_msg),
+		0, "parse");
+	RzBaseType *btype = rz_type_db_get_struct(typedb, "sol$id");
+	mu_assert_notnull(btype, "struct");
+	RzTypeStructMember *member = rz_vector_index_ptr(&btype->struct_data.members, 1);
+	member->offset = 8;
+
+	Sdb *db = sdb_new0();
+	rz_serialize_types_save(db, typedb);
+	rz_type_db_free(typedb);
+	mu_assert_streq(sdb_const_get(db, "enum.liquid.MINUS"), "0xffffffffffffffff", "negative value");
+	typedb = atomic_typedb();
+	mu_assert_true(rz_serialize_types_load(db, typedb, NULL), "load");
+	sdb_free(db);
+
+	btype = rz_type_db_get_enum(typedb, "liquid");
+	mu_assert_notnull(btype, "enum with sanitized keys");
+	mu_assert_eq(btype->enum_data.cases.len, 3, "cases");
+	RzTypeEnumCase *cas = rz_vector_index_ptr(&btype->enum_data.cases, 0);
+	mu_assert_eq(cas->val, -1, "negative value");
+	cas = rz_vector_index_ptr(&btype->enum_data.cases, 1);
+	mu_assert_eq((ut64)cas->val, 0x8000000000000001ULL, "high bit");
+	cas = rz_vector_index_ptr(&btype->enum_data.cases, 2);
+	mu_assert_streq(cas->name, "na$ke", "original name");
+	mu_assert_eq(cas->val, 3, "value");
+
+	btype = rz_type_db_get_struct(typedb, "sol$id");
+	mu_assert_notnull(btype, "struct with sanitized keys");
+	mu_assert_eq(btype->struct_data.members.len, 2, "members");
+	member = rz_vector_index_ptr(&btype->struct_data.members, 0);
+	mu_assert_streq(member->name, "fir$t", "original name");
+	member = rz_vector_index_ptr(&btype->struct_data.members, 1);
+	mu_assert_eq(member->offset, 8, "offset after a type with commas");
+	mu_assert_eq(member->size, 0, "not a bitfield");
+	mu_assert_notnull(rz_type_db_get_union(typedb, "solidus"), "union with sanitized keys");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_types_load_malformed(void) {
+	RzTypeDB *typedb = atomic_typedb();
+	// A struct format is owned by the database, a typedef needs a type
+	mu_assert_true(rz_type_db_load_sdb_str(typedb,
+			       "s=struct\nstruct.s=a\nstruct.s.a=int,0,0\ntype.s=d a\n"
+			       "u=union\nunion.u=a\nunion.u.a=int,0,0\ntype.u=0d a\n"
+			       "t=typedef\n"
+			       "m=struct\nstruct.m=a,b\nstruct.m.a=int,0,0\n"),
+		"load");
+	mu_assert_streq(rz_type_db_format_get(typedb, "s"), "d a", "struct format");
+	mu_assert_streq(rz_type_db_format_get(typedb, "u"), "0d a", "union format");
+	mu_assert_null(rz_type_db_get_base_type(typedb, "t"), "typedef without type");
+	mu_assert_null(rz_type_db_get_base_type(typedb, "m"), "member without type");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_types_save);
 	mu_run_test(test_types_load);
 	mu_run_test(test_types_load_enum_underlying_forward);
+	mu_run_test(test_callables_save_load);
+	mu_run_test(test_callables_load_function_pointer);
+	mu_run_test(test_callables_load_replace);
+	mu_run_test(test_callables_load_duplicate);
+	mu_run_test(test_types_save_load_values);
+	mu_run_test(test_types_load_malformed);
 	return tests_passed != tests_run;
 }
 

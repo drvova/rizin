@@ -25,6 +25,11 @@ rz_il_sources = [
    'il_vm_eval.c',
 ]
 
+if use_odin
+  subdir('odin')
+  rz_il_sources = [rz_il_odin, 'il_opcodes_long_double.c']
+endif
+
 rz_il_inc = [
   platform_inc,
 ]
@@ -35,6 +40,7 @@ rz_il = library('rz_il', rz_il_sources,
     rz_util_dep,
     rz_reg_dep
   ],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

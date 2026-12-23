@@ -16,12 +16,8 @@
 package rz_inquiry
 
 import "core:c"
+import il "rz:il/odin"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_loadw_into :: proc(buffer: ^util.Buffer, output, key: ^util.Bit_Vector, n_bits: u32, big_endian: c.bool) -> c.bool ---
-}
 
 // Not tuned: a larger one would make threads block less often.
 @(private = "file")
@@ -260,7 +256,7 @@ read_memory :: proc "contextless" (il_context: ^Analysis_IL_Context, request: ^R
 	}
 	// This also reads memory that can't be assumed to be constant, see
 	// https://github.com/rizinorg/rizin/issues/6655
-	ok := rz_il_loadw_into(buffer, request.data, request.addr, u32(request.n_bits), request.big_endian)
+	ok := il.rz_il_loadw_into(buffer, request.data, request.addr, u32(request.n_bits), request.big_endian)
 	when BUILD_DEBUG {
 		util.rz_log(
 			#procedure,

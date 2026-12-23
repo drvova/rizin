@@ -6,6 +6,8 @@
 package rz_inquiry
 
 import "core:c"
+import il "rz:il/odin"
+import rz_io "rz:io/odin"
 import util "rz:util/odin"
 
 // How an unknown value or address and an unreachable state are printed.
@@ -46,8 +48,8 @@ Value_Domain :: struct {
 	eval_cast:         proc "c" (length: u32, fill, value: ^Value),
 	eval_shift:        proc "c" (right: c.bool, x, y, fill_bit: ^Value),
 	// For Pure_Code.Append, x is the low part.
-	eval_binop:        proc "c" (code: Pure_Code, x, y: ^Value),
-	eval_unop:         proc "c" (code: Pure_Code, value: ^Value),
+	eval_binop:        proc "c" (code: il.Pure_Code, x, y: ^Value),
+	eval_unop:         proc "c" (code: il.Pure_Code, value: ^Value),
 }
 
 // Mirrors RzAbsIntPCState.
@@ -191,7 +193,7 @@ Builtin_Value_Domain :: enum c.uint {
 Driver_Config :: struct {
 	interrupt:               ^util.Interrupt,
 	analysis:                ^Analysis,
-	io:                      ^IO,
+	io:                      ^rz_io.Io,
 	function_entry_points:   ^util.Integer_Set,
 	dimensions:              Result_Dimensions,
 	trace_options:           Trace_Options,
@@ -203,7 +205,7 @@ Driver_Config :: struct {
 
 // Mirrors RzILCacheInsnPkt.
 Instruction_Packet :: struct {
-	effect: ^Effect,
+	effect: ^il.Effect,
 	size:   c.size_t,
 }
 

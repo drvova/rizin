@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_il/rz_il_opcodes.h>
+#include "il_opcodes_long_double.c"
 
 #define rz_il_op_new_0(sort, id) \
 	do { \
@@ -835,14 +836,6 @@ RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f64(double f) {
 	return rz_il_op_new_float_from_rz_float(value);
 }
 
-RZ_API RZ_OWN RzILOpFloat *rz_il_op_new_float_from_f80(long double f) {
-	RzFloat *value = rz_float_new_from_f80(f);
-	if (!value) {
-		return NULL;
-	}
-	return rz_il_op_new_float_from_rz_float(value);
-}
-
 RZ_API RZ_OWN RzILOpBitVector *rz_il_op_new_fbits(RZ_NONNULL RzILOpFloat *f) {
 	rz_return_val_if_fail(f, NULL);
 	RzILOpBitVector *ret;
@@ -1297,45 +1290,40 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 	if (!r) {
 		return NULL;
 	}
+// r is zeroed, so it can be freed with only a part of its operands.
 #define DUP_OP1(arg, m0) \
 	do { \
 		r->op.arg.m0 = rz_il_op_pure_dup(op->op.arg.m0); \
 		if (!r->op.arg.m0) { \
-			return NULL; \
+			goto err; \
 		} \
-	} while (0);
+	} while (0)
 #define DUP_OP2(arg, m0, m1) \
 	do { \
-		r->op.arg.m0 = rz_il_op_pure_dup(op->op.arg.m0); \
-		r->op.arg.m1 = rz_il_op_pure_dup(op->op.arg.m1); \
-		if (!r->op.arg.m0 || !r->op.arg.m1) { \
-			rz_il_op_pure_free(r->op.arg.m0); \
-			rz_il_op_pure_free(r->op.arg.m1); \
-			return NULL; \
-		} \
-	} while (0);
+		DUP_OP1(arg, m0); \
+		DUP_OP1(arg, m1); \
+	} while (0)
 #define DUP_OP3(arg, m0, m1, m2) \
 	do { \
-		r->op.arg.m0 = rz_il_op_pure_dup(op->op.arg.m0); \
-		r->op.arg.m1 = rz_il_op_pure_dup(op->op.arg.m1); \
-		r->op.arg.m2 = rz_il_op_pure_dup(op->op.arg.m2); \
-		if (!r->op.arg.m0 || !r->op.arg.m1 || !r->op.arg.m2) { \
-			rz_il_op_pure_free(r->op.arg.m0); \
-			rz_il_op_pure_free(r->op.arg.m1); \
-			rz_il_op_pure_free(r->op.arg.m2); \
-			return NULL; \
+		DUP_OP2(arg, m0, m1); \
+		DUP_OP1(arg, m2); \
+	} while (0)
+#define DUP_RMODE(arg) \
+	do { \
+		if (!float_rmode_dup(&r->op.arg.rmode, &op->op.arg.rmode)) { \
+			goto err; \
 		} \
-	} while (0);
+	} while (0)
 #define CONST_CP1(arg, m0) \
 	do { \
 		r->op.arg.m0 = op->op.arg.m0; \
-	} while (0);
+	} while (0)
 
 #define CONST_CP2(arg, m0, m1) \
 	do { \
 		r->op.arg.m0 = op->op.arg.m0; \
 		r->op.arg.m1 = op->op.arg.m1; \
-	} while (0);
+	} while (0)
 	r->code = op->code;
 	switch (op->code) {
 	case RZ_IL_OP_VAR:
@@ -1344,7 +1332,14 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		r->op.var.kind = op->op.var.kind;
 		break;
 	case RZ_IL_OP_ITE:
-		DUP_OP3(ite, condition, x, y);
+		DUP_OP1(ite, condition);
+		// One of the branches may be NULL.
+		if (op->op.ite.x) {
+			DUP_OP1(ite, x);
+		}
+		if (op->op.ite.y) {
+			DUP_OP1(ite, y);
+		}
 		break;
 	case RZ_IL_OP_LET:
 		r->op.let.name = op->op.let.name;
@@ -1369,6 +1364,9 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		break;
 	case RZ_IL_OP_BITV:
 		r->op.bitv.value = rz_bv_dup(op->op.bitv.value);
+		if (!r->op.bitv.value) {
+			goto err;
+		}
 		break;
 	case RZ_IL_OP_MSB:
 		DUP_OP1(msb, bv);
@@ -1481,30 +1479,18 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 	case RZ_IL_OP_FCAST_SINT:
 		CONST_CP1(fcast_int, length);
 		DUP_OP1(fcast_int, f);
-		if (!float_rmode_dup(&r->op.fcast_int.rmode, &op->op.fcast_int.rmode)) {
-			rz_il_op_pure_free(r->op.fcast_int.f);
-			free(r);
-			return NULL;
-		}
+		DUP_RMODE(fcast_int);
 		break;
 	case RZ_IL_OP_FCAST_FLOAT:
 	case RZ_IL_OP_FCAST_SFLOAT:
 		CONST_CP1(fcast_float, format);
 		DUP_OP1(fcast_float, bv);
-		if (!float_rmode_dup(&r->op.fcast_float.rmode, &op->op.fcast_float.rmode)) {
-			rz_il_op_pure_free(r->op.fcast_float.bv);
-			free(r);
-			return NULL;
-		}
+		DUP_RMODE(fcast_float);
 		break;
 	case RZ_IL_OP_FCONVERT:
 		CONST_CP1(fconvert, format);
 		DUP_OP1(fconvert, f);
-		if (!float_rmode_dup(&r->op.fconvert.rmode, &op->op.fconvert.rmode)) {
-			rz_il_op_pure_free(r->op.fconvert.f);
-			free(r);
-			return NULL;
-		}
+		DUP_RMODE(fconvert);
 		break;
 	case RZ_IL_OP_FREQUAL:
 		CONST_CP2(frequal, x, y);
@@ -1519,17 +1505,10 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 		DUP_OP2(forder, x, y);
 		break;
 	case RZ_IL_OP_FROUND:
-		CONST_CP1(fround, rmode);
-		DUP_OP1(fround, f);
-		break;
 	case RZ_IL_OP_FSQRT:
 	case RZ_IL_OP_FRSQRT:
 		DUP_OP1(fround, f);
-		if (!float_rmode_dup(&r->op.fround.rmode, &op->op.fround.rmode)) {
-			rz_il_op_pure_free(r->op.fround.f);
-			free(r);
-			return NULL;
-		}
+		DUP_RMODE(fround);
 		break;
 	case RZ_IL_OP_FEXCEPT:
 		CONST_CP1(fexcept, e);
@@ -1543,42 +1522,32 @@ RZ_API RzILOpPure *rz_il_op_pure_dup(RZ_NONNULL RzILOpPure *op) {
 	case RZ_IL_OP_FHYPOT:
 	case RZ_IL_OP_FPOW:
 		DUP_OP2(fadd, x, y);
-		if (!float_rmode_dup(&r->op.fadd.rmode, &op->op.fadd.rmode)) {
-			rz_il_op_pure_free(r->op.fadd.x);
-			rz_il_op_pure_free(r->op.fadd.y);
-			free(r);
-			return NULL;
-		}
+		DUP_RMODE(fadd);
 		break;
 	case RZ_IL_OP_FMAD:
 		DUP_OP3(fmad, x, y, z);
-		if (!float_rmode_dup(&r->op.fmad.rmode, &op->op.fmad.rmode)) {
-			rz_il_op_pure_free(r->op.fmad.x);
-			rz_il_op_pure_free(r->op.fmad.y);
-			rz_il_op_pure_free(r->op.fmad.z);
-			free(r);
-			return NULL;
-		}
+		DUP_RMODE(fmad);
 		break;
 	case RZ_IL_OP_FROOTN:
 	case RZ_IL_OP_FPOWN:
 	case RZ_IL_OP_FCOMPOUND:
 		DUP_OP2(fcompound, f, n);
-		if (!float_rmode_dup(&r->op.fcompound.rmode, &op->op.fcompound.rmode)) {
-			rz_il_op_pure_free(r->op.fcompound.f);
-			rz_il_op_pure_free(r->op.fcompound.n);
-			free(r);
-			return NULL;
-		}
+		DUP_RMODE(fcompound);
 		break;
 	default:
 		rz_warn_if_reached();
 		break;
 	}
-#undef DUP_OP
+	return r;
+err:
+	rz_il_op_pure_free(r);
+	return NULL;
+#undef DUP_OP1
 #undef DUP_OP2
 #undef DUP_OP3
-	return r;
+#undef DUP_RMODE
+#undef CONST_CP1
+#undef CONST_CP2
 }
 
 #define rz_il_op_free_1(sort, s, v0) \

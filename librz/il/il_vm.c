@@ -20,9 +20,17 @@ extern RZ_IPI RzILOpEffectHandler rz_il_op_handler_effect_table_default[RZ_IL_OP
  * \param addr_size Size of the address in the VM
  * \param big_endian True if the VM memory is big endian
  * \param halt_exc The exceptions the VM should halt for if encountered.
+ * \return whether the VM can be used. If not, there is nothing left to be freed and rz_il_vm_fini() must not be called.
  */
 RZ_API bool rz_il_vm_init(RzILVM *vm, ut64 start_addr, ut32 addr_size, bool big_endian, RzILEventException halt_exc) {
 	rz_return_val_if_fail(vm, false);
+
+	// rz_il_vm_fini() must only see valid members if something below fails
+	memset(vm, 0, sizeof(*vm));
+	if (!addr_size) {
+		RZ_LOG_ERROR("RzIL: cannot create a VM with an address size of 0 bits\n");
+		return false;
+	}
 
 	if (!rz_il_var_set_init(&vm->global_vars)) {
 		rz_il_vm_fini(vm);
@@ -54,8 +62,13 @@ RZ_API bool rz_il_vm_init(RzILVM *vm, ut64 start_addr, ut32 addr_size, bool big_
 
 	// init jump table of labels
 	vm->op_handler_pure_table = RZ_NEWS0(RzILOpPureHandler, RZ_IL_OP_PURE_MAX);
-	memcpy(vm->op_handler_pure_table, rz_il_op_handler_pure_table_default, sizeof(RzILOpPureHandler) * RZ_IL_OP_PURE_MAX);
 	vm->op_handler_effect_table = RZ_NEWS0(RzILOpEffectHandler, RZ_IL_OP_EFFECT_MAX);
+	if (!vm->op_handler_pure_table || !vm->op_handler_effect_table) {
+		RZ_LOG_ERROR("RzIL: cannot allocate VM handler tables\n");
+		rz_il_vm_fini(vm);
+		return false;
+	}
+	memcpy(vm->op_handler_pure_table, rz_il_op_handler_pure_table_default, sizeof(RzILOpPureHandler) * RZ_IL_OP_PURE_MAX);
 	memcpy(vm->op_handler_effect_table, rz_il_op_handler_effect_table_default, sizeof(RzILOpEffectHandler) * RZ_IL_OP_EFFECT_MAX);
 
 	vm->lab_count = 0;
@@ -106,13 +119,17 @@ RZ_API void rz_il_vm_fini(RzILVM *vm) {
  * \param addr_size Size of the address in the VM
  * \param big_endian True if the VM memory is big endian
  * \param halt_exc The exceptions the VM should halt for if encountered.
+ * \return The new VM, or NULL if it could not be initialized
  */
 RZ_API RzILVM *rz_il_vm_new(ut64 start_addr, ut32 addr_size, bool big_endian, RzILEventException halt_exc) {
 	RzILVM *vm = RZ_NEW0(RzILVM);
 	if (!vm) {
 		return NULL;
 	}
-	rz_il_vm_init(vm, start_addr, addr_size, big_endian, halt_exc);
+	if (!rz_il_vm_init(vm, start_addr, addr_size, big_endian, halt_exc)) {
+		free(vm);
+		return NULL;
+	}
 	return vm;
 }
 
@@ -140,12 +157,17 @@ RZ_API ut32 rz_il_vm_get_pc_len(RzILVM *vm) {
  * Ownership of the memory is transferred to the VM.
  */
 RZ_API void rz_il_vm_add_mem(RzILVM *vm, RzILMemIndex index, RZ_OWN RzILMem *mem) {
+	size_t count = (size_t)index + 1;
+	if (index == UT32_MAX || !rz_pvector_reserve(&vm->vm_memory, count)) {
+		RZ_LOG_ERROR("RzIL: cannot add a VM memory at index %u\n", (unsigned int)index);
+		rz_il_mem_free(mem);
+		return;
+	}
 	if (index < rz_pvector_len(&vm->vm_memory)) {
 		rz_il_mem_free(rz_pvector_at(&vm->vm_memory, index));
 	}
-	rz_pvector_reserve(&vm->vm_memory, index + 1);
 	// Fill up with NULLs until the given index
-	while (rz_pvector_len(&vm->vm_memory) < index + 1) {
+	while (rz_pvector_len(&vm->vm_memory) < count) {
 		rz_pvector_push(&vm->vm_memory, NULL);
 	}
 	rz_pvector_set(&vm->vm_memory, index, mem);
@@ -169,6 +191,7 @@ RZ_API RZ_BORROW RzILVar *rz_il_vm_create_global_var(RZ_NONNULL RzILVM *vm, RZ_N
 	}
 	RzILVal *val = rz_il_value_new_zero_of(sort);
 	if (!val) {
+		rz_il_var_set_remove_var(&vm->global_vars, name);
 		return NULL;
 	}
 	rz_il_var_set_bind(&vm->global_vars, name, val);
@@ -261,13 +284,13 @@ RZ_API RZ_BORROW RzILVal *rz_il_vm_get_var_value(RZ_NONNULL RzILVM *vm, RzILVarK
  * Find the bitvector address by given name
  * \param vm RzILVM* vm, pointer to VM
  * \param lbl_name string, the name of label
- * \return addr RzBitVector, address which has RzBitVector type
+ * \return addr RzBitVector, address which has RzBitVector type, or NULL if the label has a hook or no address yet
  */
 RZ_API RZ_BORROW RzBitVector *rz_il_hash_find_addr_by_lblname(RZ_NONNULL RzILVM *vm, RZ_NONNULL const char *lbl_name) {
 	rz_return_val_if_fail(vm && lbl_name, NULL);
 	bool found = false;
 	RzILEffectLabel *label = ht_sp_find(vm->vm_global_label_table, lbl_name, &found);
-	if (!found) {
+	if (!found || label->type != EFFECT_LABEL_ADDR) {
 		return NULL;
 	}
 	return label->addr;
@@ -299,6 +322,9 @@ RZ_API void rz_il_vm_add_label(RZ_NONNULL RzILVM *vm, RZ_NONNULL RzILEffectLabel
 RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_create_label(RZ_NONNULL RzILVM *vm, RZ_NONNULL const char *name, RZ_NONNULL RZ_BORROW RzBitVector *addr) {
 	rz_return_val_if_fail(vm && name && addr, NULL);
 	RzILEffectLabel *lbl = rz_il_effect_label_new(name, EFFECT_LABEL_ADDR);
+	if (!lbl) {
+		return NULL;
+	}
 	lbl->addr = rz_bv_dup(addr);
 	rz_il_vm_add_label(vm, lbl);
 	return lbl;
@@ -313,6 +339,9 @@ RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_create_label(RZ_NONNULL RzILVM *vm, R
 RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_create_label_lazy(RZ_NONNULL RzILVM *vm, RZ_NONNULL const char *name) {
 	rz_return_val_if_fail(vm && name, NULL);
 	RzILEffectLabel *lbl = rz_il_effect_label_new(name, EFFECT_LABEL_ADDR);
+	if (!lbl) {
+		return NULL;
+	}
 	lbl->addr = NULL;
 	rz_il_vm_add_label(vm, lbl);
 	return lbl;
@@ -323,14 +352,17 @@ RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_create_label_lazy(RZ_NONNULL RzILVM *
  * \param vm Pointer to the VM
  * \param name Name of this label
  * \param addr New address of the label
- * \return Pointer to the label instance
+ * \return Pointer to the label instance, or NULL if there is no label of this name which can have an address
  */
 RZ_API RZ_BORROW RzILEffectLabel *rz_il_vm_update_label(RZ_NONNULL RzILVM *vm, RZ_NONNULL char *name, RZ_NONNULL RZ_BORROW RzBitVector *addr) {
 	rz_return_val_if_fail(vm && name && addr, NULL);
 	RzILEffectLabel *lbl = ht_sp_find(vm->vm_global_label_table, name, NULL);
-	if (lbl->addr) {
-		rz_bv_free(lbl->addr);
+	if (!lbl || lbl->type != EFFECT_LABEL_ADDR) {
+		return NULL;
 	}
+	// addr may be the address which the label has now
+	RzBitVector *old_addr = lbl->addr;
 	lbl->addr = rz_bv_dup(addr);
+	rz_bv_free(old_addr);
 	return lbl;
 }

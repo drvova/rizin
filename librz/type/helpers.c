@@ -447,10 +447,12 @@ RZ_API RZ_OWN RzType *rz_type_new_default(const RzTypeDB *typedb) {
 }
 
 /**
- * \brief If the type is unsigned it sets the sign
+ * \brief Replaces an integral type by the one of the same size with the given sign
  *
  * \param typedb Type Database instance
- * \param type RzType type pointer
+ * \param type RzType type pointer, which is freed and set to a new type if it has another sign
+ * \param sign Whether the type should be signed
+ * \return true if the type has the sign now, false if it is not integral or there is no such type
  */
 RZ_API bool rz_type_integral_set_sign(const RzTypeDB *typedb, RZ_NONNULL RzType **type, bool sign) {
 	rz_return_val_if_fail(type && *type, false);
@@ -473,6 +475,9 @@ RZ_API bool rz_type_integral_set_sign(const RzTypeDB *typedb, RZ_NONNULL RzType 
 			return true;
 		}
 		size_t typesize = rz_type_db_base_get_bitsize(typedb, btype);
+		if (!typesize) {
+			return false;
+		}
 		RzBaseType *signedbtype = rz_type_typeclass_get_default_sized(typedb, typesubclass, typesize);
 		if (!signedbtype) {
 			return false;
@@ -483,6 +488,7 @@ RZ_API bool rz_type_integral_set_sign(const RzTypeDB *typedb, RZ_NONNULL RzType 
 		}
 		rz_type_free(t);
 		*type = signedtype;
+		return true;
 	}
 	return false;
 }
@@ -732,8 +738,8 @@ RZ_API bool rz_type_interval_constraints_from_string(RZ_NONNULL const char *str,
 			continue;
 		}
 		RzPVector /*<RzRegexMatch *>*/ *matches = rz_regex_match_first(re, tok, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
-		RzRegexMatch *op_match = rz_pvector_at(matches, 1);
-		RzRegexMatch *val_match = rz_pvector_at(matches, 2);
+		RzRegexMatch *op_match = matches ? rz_pvector_at(matches, 1) : NULL;
+		RzRegexMatch *val_match = matches ? rz_pvector_at(matches, 2) : NULL;
 		char *op = op_match ? rz_str_ndup(tok + op_match->start, op_match->len) : NULL;
 		char *valstr = val_match ? rz_str_ndup(tok + val_match->start, val_match->len) : NULL;
 		RzTypeCond cond = op ? rz_type_cond_fromstring(op) : RZ_TYPE_COND_AL;
@@ -764,7 +770,7 @@ RZ_API bool rz_type_interval_constraints_from_string(RZ_NONNULL const char *str,
 /**
  * \brief return the inverted condition
  *
- * \param cond RzTypeCond
+ * \param cond any condition except RZ_TYPE_COND_EXCEPTION, which has no inverse
  * \return RzTypeCond
  */
 RZ_API RzTypeCond rz_type_cond_invert(RzTypeCond cond) {
@@ -779,10 +785,36 @@ RZ_API RzTypeCond rz_type_cond_invert(RzTypeCond cond) {
 		return RZ_TYPE_COND_LE;
 	case RZ_TYPE_COND_AL:
 		return RZ_TYPE_COND_NV;
+	case RZ_TYPE_COND_NV:
+		return RZ_TYPE_COND_AL;
 	case RZ_TYPE_COND_NE:
 		return RZ_TYPE_COND_EQ;
 	case RZ_TYPE_COND_EQ:
 		return RZ_TYPE_COND_NE;
+	case RZ_TYPE_COND_HS:
+		return RZ_TYPE_COND_LO;
+	case RZ_TYPE_COND_LO:
+		return RZ_TYPE_COND_HS;
+	case RZ_TYPE_COND_MI:
+		return RZ_TYPE_COND_PL;
+	case RZ_TYPE_COND_PL:
+		return RZ_TYPE_COND_MI;
+	case RZ_TYPE_COND_VS:
+		return RZ_TYPE_COND_VC;
+	case RZ_TYPE_COND_VC:
+		return RZ_TYPE_COND_VS;
+	case RZ_TYPE_COND_HI:
+		return RZ_TYPE_COND_LS;
+	case RZ_TYPE_COND_LS:
+		return RZ_TYPE_COND_HI;
+	case RZ_TYPE_COND_HEX_SCL_TRUE:
+		return RZ_TYPE_COND_HEX_SCL_FALSE;
+	case RZ_TYPE_COND_HEX_SCL_FALSE:
+		return RZ_TYPE_COND_HEX_SCL_TRUE;
+	case RZ_TYPE_COND_HEX_VEC_TRUE:
+		return RZ_TYPE_COND_HEX_VEC_FALSE;
+	case RZ_TYPE_COND_HEX_VEC_FALSE:
+		return RZ_TYPE_COND_HEX_VEC_TRUE;
 	default:
 		rz_warn_if_reached();
 		break;

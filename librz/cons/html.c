@@ -90,6 +90,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 			need_to_set = false;
 		}
 		if (ptr[0] == '\n') {
+			esc = 0;
 			tmp = (int)(size_t)(ptr - str);
 			rz_strbuf_append_n(res, str, tmp);
 			if (!ptr[1]) {
@@ -100,19 +101,29 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 			}
 			str = ptr + 1;
 			continue;
+		} else if (ptr[0] == '&') {
+			esc = 0;
+			tmp = (int)(size_t)(ptr - str);
+			rz_strbuf_append_n(res, str, tmp);
+			rz_strbuf_append(res, "&amp;");
+			str = ptr + 1;
+			continue;
 		} else if (ptr[0] == '<') {
+			esc = 0;
 			tmp = (int)(size_t)(ptr - str);
 			rz_strbuf_append_n(res, str, tmp);
 			rz_strbuf_append(res, "&lt;");
 			str = ptr + 1;
 			continue;
 		} else if (ptr[0] == '>') {
+			esc = 0;
 			tmp = (int)(size_t)(ptr - str);
 			rz_strbuf_append_n(res, str, tmp);
 			rz_strbuf_append(res, "&gt;");
 			str = ptr + 1;
 			continue;
 		} else if (ptr[0] == ' ') {
+			esc = 0;
 			tmp = (int)(size_t)(ptr - str);
 			rz_strbuf_append_n(res, str, tmp);
 			rz_strbuf_append(res, "&nbsp;");
@@ -154,7 +165,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				rz_strbuf_append(res, "<hr />");
 				ptr++;
 				esc = 0;
-				str = ptr;
+				str = ptr + 1;
 				continue;
 			} else if (!strncmp(ptr, "48;5;", 5) || !strncmp(ptr, "48;2;", 5)) {
 				const char *end = strchr(ptr, 'm');
@@ -183,7 +194,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				str = ptr + 1;
 				esc = 0;
 			} else if (ptr[0] == '0' && ptr[1] == ';' && ptr[2] == '0' && ptr[3]) {
-				rz_cons_gotoxy(cons, 0, 0);
+				// cursor home: nothing to write, and ptr may be the buffer of cons
 				ptr += 3;
 				esc = 0;
 				str = ptr + 1;
@@ -220,7 +231,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				str = ptr + 1;
 				esc = 0;
 				continue;
-			} else if (ptr[0] == '3' && ptr[1] && ptr[2] == 'm') {
+			} else if (ptr[0] == '3' && IS_DIGIT(ptr[1]) && ptr[2] == 'm') {
 				const char *htmlColor = gethtmlcolor(ptr[1]);
 				if (htmlColor) {
 					rz_str_ncpy(text_color, htmlColor, sizeof(text_color));
@@ -238,7 +249,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				str = ptr + 1;
 				esc = 0;
 				continue;
-			} else if (ptr[0] == '4' && ptr[1] && ptr[2] == 'm') {
+			} else if (ptr[0] == '4' && IS_DIGIT(ptr[1]) && ptr[2] == 'm') {
 				const char *htmlColor = gethtmlcolor(ptr[1]);
 				if (htmlColor) {
 					rz_str_ncpy(background_color, htmlColor, sizeof(background_color));
@@ -248,7 +259,7 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				str = ptr + 1;
 				esc = 0;
 				continue;
-			} else if (ptr[0] == '9' && ptr[1] && ptr[2] == 'm') {
+			} else if (ptr[0] == '9' && IS_DIGIT(ptr[1]) && ptr[2] == 'm') {
 				const char *htmlColor = gethtmlbrightcolor(ptr[1]);
 				if (htmlColor) {
 					rz_str_ncpy(text_color, htmlColor, sizeof(text_color));
@@ -273,6 +284,13 @@ RZ_API char *rz_cons_html_filter(RZ_NONNULL RZ_BORROW RzCons *cons, const char *
 				str = ptr + 1;
 				esc = 0;
 				continue;
+			} else if (ptr[0] >= 0x40 && ptr[0] <= 0x7e) {
+				// last char of a sequence without a counterpart in HTML
+				str = ptr + 1;
+				esc = 0;
+			} else if (ptr[0] < 0x20 || ptr[0] > 0x3f) {
+				// not a sequence
+				esc = 0;
 			}
 		}
 	}

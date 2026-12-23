@@ -19,18 +19,6 @@
 
 typedef struct {
 	int fd;
-	int perm;
-	char *uri;
-	char *name;
-	char *referer;
-	HtUP *cache;
-	void *data;
-	struct rz_io_plugin_t *plugin;
-	RzIO *io;
-} RzIODescasd;
-
-typedef struct {
-	int fd;
 	Sdb *db;
 } PCacheSaveCtx;
 
@@ -41,8 +29,18 @@ static bool pcache_save_cb(void *user, const ut64 k, const void *v) {
 	if (snprintf(key, sizeof(key), "%d.0x%" PFMT64x, ctx->fd, k) < 0) {
 		return false;
 	}
-	char val[RZ_IO_DESC_CACHE_SIZE * 4 + 1];
-	rz_base64_encode(val, cache->cdata, RZ_IO_DESC_CACHE_SIZE);
+	char data[RZ_IO_DESC_CACHE_SIZE * 4 + 1];
+	rz_base64_encode(data, cache->cdata, RZ_IO_DESC_CACHE_SIZE);
+	PJ *j = pj_new();
+	if (!j) {
+		return false;
+	}
+	pj_o(j);
+	pj_kn(j, "cached", cache->cached);
+	pj_ks(j, "data", data);
+	pj_end(j);
+	sdb_set(ctx->db, key, pj_string(j));
+	pj_free(j);
 	return true;
 }
 
@@ -74,7 +72,7 @@ static bool file_save_cb(void *user, void *data, ut32 id) {
 	sdb_set(db, key, pj_string(j));
 	pj_free(j);
 
-	if (ht_up_size(desc->cache)) {
+	if (desc->cache && ht_up_size(desc->cache)) {
 		PCacheSaveCtx ctx = {
 			.fd = desc->fd,
 			.db = sdb_ns(db, "pcache", true)

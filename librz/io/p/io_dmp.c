@@ -23,7 +23,12 @@ static int op_at_phys(void *user, ut64 address, const ut8 *in, ut8 *out, size_t 
 	dmp->target = TARGET_BACKEND;
 	int saved_va = ctx->io->va;
 	ctx->io->va = 1;
-	int ret = write ? rz_io_write_at(ctx->io, address, in, len) : rz_io_nread_at(ctx->io, address, out, len);
+	int ret;
+	if (write) {
+		ret = rz_io_write_at(ctx->io, address, in, len) ? len : 0;
+	} else {
+		ret = rz_io_nread_at(ctx->io, address, out, len);
+	}
 	ctx->io->va = saved_va;
 	dmp->target = saved_target;
 	return ret;
@@ -54,12 +59,22 @@ static int read_at_kernel_virtual(void *user, ut64 address, ut8 *buf, int len) {
 	return ret;
 }
 
+/**
+ * The backend is not in the list of the open files, so rz_io_desc_close() can't free it
+ */
+static void dmp_close_backend(RzIODesc *backend) {
+	if (backend->plugin && backend->plugin->close) {
+		backend->plugin->close(backend);
+	}
+	rz_io_desc_free(backend);
+}
+
 static RzIODesc *dmp_open(RzIO *io, const char *file, int rw, int mode) {
 	if (!dmp_plugin_open(io, file, 0)) {
 		return NULL;
 	}
 	RzIOPlugin *p = rz_io_plugin_resolve(io, file + 6, false);
-	if (!p) {
+	if (!p || !p->open) {
 		return NULL;
 	}
 	DmpCtx *ctx = RZ_NEW0(DmpCtx);
@@ -78,12 +93,14 @@ static RzIODesc *dmp_open(RzIO *io, const char *file, int rw, int mode) {
 	ctx->windctx.read_at_kernel_virtual = read_at_kernel_virtual;
 	ReadAtCtx *c = RZ_NEW0(ReadAtCtx);
 	if (!c) {
+		dmp_close_backend(ctx->backend);
 		free(ctx);
 		return NULL;
 	}
 	c->io = io;
 	c->fd = rz_io_desc_new(io, &rz_io_plugin_dmp, file, rw, ctx);
 	if (!c->fd) {
+		dmp_close_backend(ctx->backend);
 		free(c);
 		free(ctx);
 		return NULL;
@@ -118,7 +135,12 @@ static int dmp_write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count) {
 static ut64 dmp_lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
 	DmpCtx *ctx = fd->data;
 	if (ctx->target == TARGET_BACKEND) {
-		return rz_io_desc_seek(ctx->backend, offset, whence);
+		const ut64 backend_offset = rz_io_desc_seek(ctx->backend, offset, whence);
+		// dmp_read() and dmp_write() use this offset, but not every backend sets it
+		if (backend_offset != UT64_MAX) {
+			io->off = backend_offset;
+		}
+		return backend_offset;
 	} else {
 		switch (whence) {
 		case RZ_IO_SEEK_SET: return io->off = offset;
@@ -153,12 +175,15 @@ static int dmp_read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 
 static int dmp_close(RzIODesc *fd) {
 	DmpCtx *ctx = fd->data;
-	rz_io_desc_close(ctx->backend);
+	if (!ctx) {
+		return -1;
+	}
+	dmp_close_backend(ctx->backend);
 	winkd_ctx_fini(&ctx->windctx);
 	rz_vector_fini(&ctx->KiProcessorBlock);
 	free(ctx->context);
 	RZ_FREE(fd->data);
-	return true;
+	return 0;
 }
 
 RzIOPlugin rz_io_plugin_dmp = {

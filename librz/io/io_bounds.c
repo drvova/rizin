@@ -10,7 +10,7 @@ static bool add_interval(RzIO *io, RzList /*<RzIOMap *>*/ *list, const RzInterva
 	if (interval.addr == UT64_MAX && !interval.size) {
 		// use the boundaries
 		map_itv = boundaries;
-	} else if (rz_itv_overlap(boundaries, interval)) {
+	} else if (boundaries.size && rz_itv_overlap(boundaries, interval)) {
 		// use the intersect.
 		map_itv = rz_itv_intersect(boundaries, interval);
 	}

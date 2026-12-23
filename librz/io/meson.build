@@ -125,9 +125,15 @@ if use_ptrace_wrap
   rz_io_deps += dependency('ptrace-wrap', default_options: ['is_static_build=' + is_static_build.to_string()])
 endif
 
+if use_odin
+  subdir('odin')
+  rz_io_sources = [rz_io_odin, 'io_plugins.c']
+endif
+
 rz_io = library('rz_io', rz_io_sources,
   include_directories: platform_inc,
   dependencies: rz_io_deps,
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

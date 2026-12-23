@@ -22,7 +22,26 @@ bool test_pager_splitlines(void) {
 	mu_end;
 }
 
+bool test_pager_matches(void) {
+	RzPVector *none = NULL;
+	RzPVector *some = rz_pvector_new(NULL);
+	rz_pvector_push(some, some);
+	RzPVector *matches[] = { some, none, some, none };
+	const int count = RZ_ARRAY_SIZE(matches);
+
+	mu_assert_eq(pager_next_match(0, matches, count), 2, "next match");
+	mu_assert_eq(pager_next_match(2, matches, count), 2, "no next match");
+	mu_assert_eq(pager_next_match(3, matches, count), 3, "last line");
+	mu_assert_eq(pager_prev_match(3, matches), 2, "previous match");
+	mu_assert_eq(pager_prev_match(2, matches), 0, "previous match in the first line");
+	mu_assert_eq(pager_prev_match(0, matches), 0, "first line");
+
+	rz_pvector_free(some);
+	mu_end;
+}
+
 bool all_tests() {
+	mu_run_test(test_pager_matches);
 	mu_run_test(test_pager_splitlines);
 	return tests_passed != tests_run;
 }

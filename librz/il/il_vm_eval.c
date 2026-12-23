@@ -205,6 +205,9 @@ RZ_API RzBitVector *rz_il_vm_mem_load(RzILVM *vm, RzILMemIndex index, RzBitVecto
 		return NULL;
 	}
 	RzBitVector *value = rz_il_mem_load(mem, key);
+	if (!value) {
+		return NULL;
+	}
 	rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
 	return value;
 }
@@ -226,8 +229,11 @@ RZ_API void rz_il_vm_mem_store(RzILVM *vm, RzILMemIndex index, RzBitVector *key,
 		return;
 	}
 	RzBitVector *old_value = rz_il_mem_load(mem, key);
-	rz_il_mem_store(mem, key, value);
-	rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+	if (rz_il_mem_store(mem, key, value)) {
+		rz_il_vm_event_add(vm, rz_il_event_mem_write_new(index, key, old_value, value));
+	} else {
+		RZ_LOG_ERROR("Store mem %u 0x%" PFMT64x " failed\n", (unsigned int)index, rz_bv_to_ut64(key));
+	}
 	rz_bv_free(old_value);
 }
 
@@ -247,6 +253,9 @@ RZ_API RzBitVector *rz_il_vm_mem_loadw(RzILVM *vm, RzILMemIndex index, RzBitVect
 		return NULL;
 	}
 	RzBitVector *value = rz_il_mem_loadw(mem, key, n_bits, vm->big_endian);
+	if (!value) {
+		return NULL;
+	}
 	rz_il_vm_event_add(vm, rz_il_event_mem_read_new(index, key, value));
 	return value;
 }
@@ -287,6 +296,7 @@ RZ_API void rz_il_vm_event_add(RzILVM *vm, RzILEvent *evt) {
 	if (!rz_pvector_push(vm->events, evt)) {
 		rz_warn_if_reached();
 		rz_il_event_free(evt);
+		return;
 	}
 	if (evt->type == RZ_IL_EVENT_EXCEPTION && (vm->halt_exceptions & evt->data.exception)) {
 		RZ_LOG_WARN("Reached exception '%s'. Requesting VM to halt.\n", rz_il_event_exception_msg(evt->data.exception));

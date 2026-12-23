@@ -39,7 +39,7 @@ RZ_API bool rz_io_is_valid_offset(RzIO *io, ut64 offset, int hasperm) {
 
 // this is wrong, there is more than big and little endian
 RZ_API bool rz_io_read_i(RzIO *io, ut64 addr, ut64 *val, int size, bool endian) {
-	ut8 buf[8];
+	ut8 buf[8] = { 0 };
 	rz_return_val_if_fail(io && val, false);
 	size = RZ_DIM(size, 1, 8);
 	if (!rz_io_read_at_mapped(io, addr, buf, size)) {
@@ -54,7 +54,7 @@ RZ_API bool rz_io_write_i(RzIO *io, ut64 addr, ut64 *val, int size, bool endian)
 	ut8 buf[8];
 	rz_return_val_if_fail(io && val, false);
 	size = RZ_DIM(size, 1, 8);
-	// size says the number of bytes to read transform to bits for rz_read_ble
-	rz_write_ble(buf, *val, endian, size * 8);
-	return rz_io_write_at(io, addr, buf, size) == size;
+	rz_write_ble64(buf, *val, endian);
+	// The low bytes of the value are at the end in big endian order
+	return rz_io_write_at(io, addr, endian ? buf + sizeof(buf) - size : buf, size);
 }

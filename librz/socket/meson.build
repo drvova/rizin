@@ -8,10 +8,12 @@ rz_socket_sources = [
   'run.c',
 ]
 
-# The Odin version has no support for TLS.
-if use_odin and not sys_openssl.found()
+if use_odin
   subdir('odin')
-  rz_socket_sources = [rz_socket_odin]
+  # The Odin version has no support for TLS, but other libraries need its bindings.
+  if not sys_openssl.found()
+    rz_socket_sources = [rz_socket_odin]
+  endif
 endif
 
 dependencies = [utl, rz_util_dep, platform_deps]

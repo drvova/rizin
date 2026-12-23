@@ -158,10 +158,44 @@ static bool dos_to_tm(ut32 dosval, struct tm *out) {
 	out->tm_mon = ((dos_date >> 5) & 0x0F) - 1;
 	out->tm_year = ((dos_date >> 9) & 0x7F) + 80;
 
-	return (out->tm_mon >= 0 && out->tm_mon <= 11 &&
+	if (out->tm_mon >= 0 && out->tm_mon <= 11 &&
 		out->tm_mday >= 1 && out->tm_mday <= 31 &&
 		out->tm_hour <= 23 && out->tm_min <= 59 &&
-		out->tm_sec <= 59);
+		out->tm_sec <= 59) {
+		return true;
+	}
+	memset(out, 0, sizeof(*out));
+	return false;
+}
+
+/**
+ * Split a number of ticks into whole seconds and the nanoseconds after them,
+ * which are never negative.
+ */
+static st64 split_ticks(st64 ticks, st64 ticks_per_sec, long *subsec_ns) {
+	st64 sec = ticks / ticks_per_sec;
+	st64 rest = ticks % ticks_per_sec;
+	if (rest < 0) {
+		sec--;
+		rest += ticks_per_sec;
+	}
+	*subsec_ns = (long)(rest * (1000000000LL / ticks_per_sec));
+	return sec;
+}
+
+/**
+ * Like split_ticks() for seconds with a fraction. Returns false if they are
+ * not finite or not in the range of 64-bit seconds.
+ */
+static bool split_seconds(double ts, st64 *sec, long *subsec_ns) {
+	if (!(ts >= -9223372036854775808.0 && ts < 9223372036854775808.0)) {
+		return false;
+	}
+	double whole = floor(ts);
+	*sec = (st64)whole;
+	/* The difference is rounded up to 1 if ts is a tiny negative number. */
+	*subsec_ns = (long)RZ_MIN((ts - whole) * 1e9, 999999999.0);
+	return true;
 }
 
 /**
@@ -190,75 +224,62 @@ RZ_API bool rz_pf_timestamp_to_tm(RzPfTimeFmt fmt,
 		*out_subsec_ns = 0;
 	}
 
-	time_t unix_sec = 0;
+	st64 sec = 0;
 	long subsec_ns = 0;
 
 	switch (fmt) {
 	case RZ_PF_TIMEFMT_UNIX32:
-		unix_sec = (time_t)(st32)raw->v_u32;
+		sec = (st32)raw->v_u32;
 		break;
 	case RZ_PF_TIMEFMT_UNIX64:
-		unix_sec = (time_t)(st64)raw->v_u64;
+		sec = (st64)raw->v_u64;
 		break;
-	case RZ_PF_TIMEFMT_UNIXMS: {
-		st64 ms = (st64)raw->v_u64;
-		unix_sec = (time_t)(ms / 1000LL);
-		subsec_ns = (long)(ms % 1000LL) * 1000000L;
+	case RZ_PF_TIMEFMT_UNIXMS:
+		sec = split_ticks((st64)raw->v_u64, 1000LL, &subsec_ns);
 		break;
-	}
-	case RZ_PF_TIMEFMT_UNIXUS: {
-		st64 us = (st64)raw->v_u64;
-		unix_sec = (time_t)(us / 1000000LL);
-		subsec_ns = (long)(us % 1000000LL) * 1000L;
+	case RZ_PF_TIMEFMT_UNIXUS:
+		sec = split_ticks((st64)raw->v_u64, 1000000LL, &subsec_ns);
 		break;
-	}
-	case RZ_PF_TIMEFMT_UNIXNS: {
-		st64 ns = (st64)raw->v_u64;
-		unix_sec = (time_t)(ns / 1000000000LL);
-		subsec_ns = (long)(ns % 1000000000LL);
+	case RZ_PF_TIMEFMT_UNIXNS:
+		sec = split_ticks((st64)raw->v_u64, 1000000000LL, &subsec_ns);
 		break;
-	}
-	case RZ_PF_TIMEFMT_FILETIME: {
-		/* FILETIME is 100ns ticks since 1601-01-01. Convert to
-		 * 100ns ticks since 1970-01-01, then split into sec / ns. */
-		st64 utk = (st64)raw->v_u64 -
-			EPOCH_DIFF_1601_1970 * FILETIME_TICKS_PER_SEC;
-		unix_sec = (time_t)(utk / FILETIME_TICKS_PER_SEC);
-		subsec_ns = (long)(utk % FILETIME_TICKS_PER_SEC) * 100L;
+	case RZ_PF_TIMEFMT_FILETIME:
+		/* FILETIME is 100ns ticks since 1601-01-01. */
+		sec = split_ticks((st64)raw->v_u64, FILETIME_TICKS_PER_SEC, &subsec_ns) -
+			EPOCH_DIFF_1601_1970;
 		break;
-	}
 	case RZ_PF_TIMEFMT_DOS:
 		return dos_to_tm(raw->v_u32, out_tm);
 	case RZ_PF_TIMEFMT_HFS:
-		unix_sec = (time_t)((st64)raw->v_u32 - EPOCH_DIFF_1904_1970);
+		sec = (st64)raw->v_u32 - EPOCH_DIFF_1904_1970;
 		break;
 	case RZ_PF_TIMEFMT_OLETIME: {
 		/* OLE Automation date: days since 1899-12-30 as a double. */
 		double ole = raw->v_f64;
 		double ts = (ole - OLE_DAYS_TO_UNIX_EPOCH) * 86400.0;
-		unix_sec = (time_t)ts;
-		subsec_ns = (long)((ts - (double)unix_sec) * 1e9);
+		if (!split_seconds(ts, &sec, &subsec_ns)) {
+			return false;
+		}
 		break;
 	}
-	case RZ_PF_TIMEFMT_WEBKIT: {
+	case RZ_PF_TIMEFMT_WEBKIT:
 		/* WebKit/Chrome: microseconds since 1601-01-01. */
-		st64 us1601 = (st64)raw->v_u64;
-		st64 us1970 = us1601 - EPOCH_DIFF_1601_1970 * 1000000LL;
-		unix_sec = (time_t)(us1970 / 1000000LL);
-		subsec_ns = (long)(us1970 % 1000000LL) * 1000L;
+		sec = split_ticks((st64)raw->v_u64, 1000000LL, &subsec_ns) -
+			EPOCH_DIFF_1601_1970;
 		break;
-	}
 	case RZ_PF_TIMEFMT_COCOA: {
 		/* Cocoa NSDate: seconds since 2001-01-01 as a double. */
 		double ts = raw->v_f64 + (double)EPOCH_DIFF_2001_1970;
-		unix_sec = (time_t)ts;
-		subsec_ns = (long)((ts - (double)unix_sec) * 1e9);
+		if (!split_seconds(ts, &sec, &subsec_ns)) {
+			return false;
+		}
 		break;
 	}
 	default:
 		return false;
 	}
 
+	time_t unix_sec = (time_t)sec;
 	struct tm *r = gmtime(&unix_sec);
 	if (!r) {
 		return false;

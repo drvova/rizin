@@ -13,8 +13,6 @@
 
 #include <sys/ptrace.h>
 #include <sys/types.h>
-#include <sys/wait.h>
-#include <errno.h>
 
 typedef struct {
 	int fd;
@@ -23,11 +21,6 @@ typedef struct {
 
 #define RzIOPROCPID_PID(x) (((RzIOProcpid *)(x)->data)->pid)
 #define RzIOPROCPID_FD(x)  (((RzIOProcpid *)(x)->data)->fd)
-
-static int __waitpid(int pid) {
-	int st = 0;
-	return (waitpid(pid, &st, 0) != -1);
-}
 
 static int debug_os_read_at(int fdn, void *buf, int sz, ut64 addr) {
 	if (lseek(fdn, addr, 0) < 0) {
@@ -61,22 +54,6 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	int fd;
 	if (__plugin_open(io, file, 0)) {
 		int pid = atoi(file + 10);
-		if (file[0] == 'a') {
-			int ret = ptrace(PTRACE_ATTACH, pid, 0, 0);
-			if (ret == -1) {
-				switch (errno) {
-				case EPERM:
-					eprintf("Operation not permitted\n");
-					break;
-				case EINVAL:
-					perror("ptrace: Cannot attach");
-					eprintf("ERRNO: %d (EINVAL)\n", errno);
-					break;
-				}
-			} else if (!__waitpid(pid)) {
-				eprintf("Error in waitpid\n");
-			}
-		}
 		snprintf(procpidpath, sizeof(procpidpath), "/proc/%d/mem", pid);
 		fd = rz_sys_open(procpidpath, O_RDWR, 0);
 		if (fd != -1) {
@@ -87,7 +64,12 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 			}
 			riop->pid = pid;
 			riop->fd = fd;
-			RzIODesc *d = rz_io_desc_new(io, &rz_io_plugin_procpid, file, true, riop);
+			RzIODesc *d = rz_io_desc_new(io, &rz_io_plugin_procpid, file, rw, riop);
+			if (!d) {
+				close(fd);
+				free(riop);
+				return NULL;
+			}
 			d->name = rz_sys_pid_to_path(riop->pid);
 			return d;
 		}
@@ -99,13 +81,29 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 }
 
 static ut64 __lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
-	return offset;
+	switch (whence) {
+	case RZ_IO_SEEK_SET:
+		io->off = offset;
+		break;
+	case RZ_IO_SEEK_CUR:
+		io->off += offset;
+		break;
+	case RZ_IO_SEEK_END:
+		io->off = ST64_MAX;
+		break;
+	}
+	return io->off;
 }
 
 static int __close(RzIODesc *fd) {
-	int ret = ptrace(PTRACE_DETACH, RzIOPROCPID_PID(fd), 0, 0);
+	if (!fd->data) {
+		return -1;
+	}
+	// The process is only attached if somebody else did it
+	(void)ptrace(PTRACE_DETACH, RzIOPROCPID_PID(fd), 0, 0);
+	close(RzIOPROCPID_FD(fd));
 	RZ_FREE(fd->data);
-	return ret;
+	return 0;
 }
 
 static char *__system(RzIO *io, RzIODesc *fd, const char *cmd) {

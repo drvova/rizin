@@ -55,6 +55,7 @@ if get_option('enable_tests')
     'cons_histogram',
     'cons_html',
     'cons_hud',
+    'cons_input',
     'cons_line',
     'cons_pal',
     'cons_pager',
@@ -106,6 +107,10 @@ if get_option('enable_tests')
     'intervaltree',
     'inquiry_absint',
     'io',
+    'io_debug_layout',
+    'io_debug_plugins',
+    'io_files',
+    'io_files_layout',
     'io_ihex',
     'itv',
     'json',
@@ -177,6 +182,7 @@ if get_option('enable_tests')
     'tree',
     'trie',
     'type',
+    'type_layout',
     'uleb128',
     'unicode',
     'unum',
@@ -189,6 +195,20 @@ if get_option('enable_tests')
   if not use_system_capstone
     tests += ['analysis_op', 'analysis_m68k']
   endif
+  if get_option('use_gpl')
+    tests += 'io_qnx_layout'
+  endif
+
+  # Libraries which only some tests need
+  test_deps = {
+    'hash_layout': [blake2_dep, blake3_dep],
+    'io_debug_layout': [dependency('rzgdb'), dependency('rzwinkd')],
+    'io_files_layout': [dependency('rzar'), libzip_dep],
+    'io_qnx_layout': get_option('use_gpl') ? [dependency('rzqnx')] : [],
+    'json': [mth],
+    'type_layout': [tree_sitter_dep],
+    'unum': [mth],
+  }
 
   unit_test_env = environment()
   if test_env_common_path != []
@@ -233,7 +253,7 @@ if get_option('enable_tests')
         rz_demangler_dep,
         rzheap_dep,
         lrt,
-      ] + (test in ['unum', 'json'] ? [mth] : []) + (test == 'hash_layout' ? [blake2_dep, blake3_dep] : []),
+      ] + test_deps.get(test, []),
       install: false,
       install_rpath: rpath_exe,
       implicit_include_directories: false,

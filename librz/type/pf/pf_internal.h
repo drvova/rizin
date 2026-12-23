@@ -84,7 +84,7 @@ char *pf_deref_string(const RzPfCtx *ctx, ut64 addr, RzStrEnc enc);
 
 /* ---- Bitfields (pf_parser_bitfield.c) -------------------------------- */
 
-int pf_parse_bitflag_list(const char *body,
+int pf_parse_bitflag_list(const char *body, const char *src,
 	RzPfBitflag **out_arr, int *out_count);
 int pf_maybe_inline_bitfield(const char *p_after_spec,
 	const char *spec_end, RzPfField *fld, int size_bytes);
@@ -97,6 +97,9 @@ int pf_read_bitvec_field(const RzPfField *fld, const ut8 *buf,
 
 /* ---- Arrays (pf_parser_array.c) -------------------------------------- */
 
+/* Largest number of elements of an array, as long as the data does not have more. */
+#define PF_MAX_ARRAY 4096
+
 /* Per-format reading state. Threads the bit cursor through consecutive
  * :N fields and lets [@name] fields look back at previously-parsed
  * siblings in the same format scope. Tagged so it can be forward-declared
@@ -107,30 +110,39 @@ struct pf_read_state_t {
 	const RzPfValue *siblings; //<< borrowed array of values already
 				   //   parsed in this scope (for [@name]).
 	int n_siblings;
+	int *structs_left; //<< number of structs which the whole
+			   //   rz_pf_read() may still read, see
+			   //   pf_take_struct().
 };
 typedef struct pf_read_state_t ReadState;
 
 ut64 pf_lookup_sibling_value(const ReadState *st, const char *name);
 int pf_resolve_array_count(const RzPfField *fld, const ReadState *st);
+int pf_limit_array_count(int count, int avail, int elem_sz);
 
 /* ---- Struct / union read (pf_parser_struct.c) ------------------------ */
 
 int pf_read_nested_struct(const RzPfField *fld, const ut8 *buf,
 	int off, int buf_len, ut64 base_addr,
-	const RzPfCtx *ctx, int depth, RzPfValue *val);
+	const RzPfCtx *ctx, int depth, const ReadState *st, RzPfValue *val);
 
-/* The core single-field reader. Defined in pf_parser.c; declared here so
- * the struct reader can recurse back into it. */
+bool pf_take_struct(int *structs_left, const char *name);
+
+/* The core readers. Defined in pf_parser.c; declared here so the struct and
+ * TLV readers can recurse back into them. */
 int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 	int buf_len, ut64 base_addr, const RzPfCtx *ctx,
 	int depth, ReadState *st, RzPfValue *val);
+RzPfValue *pf_read_values(const RzPfFormat *fmt, const ut8 *buf,
+	int buf_len, ut64 base_addr, const RzPfCtx *ctx,
+	int depth, int *structs_left, int *out_count);
 
 /* ---- TLV (pf_parser_tlv.c) ------------------------------------------- */
 
 int pf_parse_tlv_spec(const char *p, const char *end, RzPfField *fld);
 int pf_tlv_read(const RzPfField *fld, const ut8 *buf, int off,
 	int buf_len, ut64 base_addr, const RzPfCtx *ctx,
-	int depth, RzPfValue *val);
+	int depth, const ReadState *st, RzPfValue *val);
 
 #ifdef __cplusplus
 }

@@ -9,6 +9,10 @@
 #include "minunit.h"
 #include "test_sdb.h"
 
+// types_parser.h only needs the type for prototypes, and tests have no tree_sitter/api.h.
+typedef struct TSNode TSNode;
+#include "types_parser.h"
+
 static void setup_sdb_for_struct(Sdb *res) {
 	// td "struct kappa {int bar;int cow;};"
 	sdb_set(res, "kappa", "struct");
@@ -2021,6 +2025,87 @@ bool test_offset_by_path_array(void) {
 	mu_end;
 }
 
+static RzTypeDB *typedb_from_sdb_str(const char *str) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_set_bits(typedb, 64);
+	rz_type_db_load_sdb_str(typedb, "int=type\ntype.int=d\ntype.int.size=32\n");
+	rz_type_db_load_sdb_str(typedb, str);
+	return typedb;
+}
+
+bool test_offset_by_path_elements(void) {
+	RzTypeDB *typedb = typedb_from_sdb_str(
+		"in_ner=struct\nstruct.in_ner=x_,y\nstruct.in_ner.x_=int,0,0\nstruct.in_ner.y=int,4,0\n"
+		"s=struct\nstruct.s=ptrs,inners,grid,unknown,tail\n"
+		"struct.s.ptrs=int *[4],8,0\n"
+		"struct.s.inners=struct in_ner [3],40,0\n"
+		"struct.s.grid=int [2][3],64,0\n"
+		"struct.s.unknown=nosuch [2],88,0\n"
+		"struct.s.tail=int [0],88,0\n");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "in_ner.x_"), 0, "underscore");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.ptrs[2]"), (8 + 2 * 8) * 8, "pointers");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.inners[2].y"), (40 + 2 * 8 + 4) * 8, "structs");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.grid[1][2]"), (64 + (3 + 2) * 4) * 8, "two dimensions");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.grid[1]"), -1, "missing dimension");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.unknown[1]"), -1, "unknown element type");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.tail[3]"), (88 + 3 * 4) * 8, "zero-length array");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "nosuch.a"), -1, "unknown type");
+	rz_type_db_free(typedb);
+
+	// The identifier says struct, but the type is an enum
+	typedb = typedb_from_sdb_str("s=struct\nstruct.s=m\nstruct.s.m=struct foo,0,0\n");
+	rz_type_db_load_sdb_str(typedb, "foo=enum\nenum.foo=A\nenum.foo.A=0x41414141\n");
+	mu_assert_eq(rz_type_offset_by_path(typedb, "s.m.A"), -1, "enum used as struct");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_path_by_offset_loop(void) {
+	RzTypeDB *typedb = typedb_from_sdb_str(
+		"A=struct\nstruct.A=x,n\nstruct.A.x=struct A,0,0\nstruct.A.n=int,0,0\n"
+		"U=union\nunion.U=u,v\nunion.U.u=T,0,0\nunion.U.v=int,0,0\n"
+		"T=typedef\ntypedef.T=union U\n");
+	RzList *paths = rz_base_type_path_by_offset(typedb, rz_type_db_get_struct(typedb, "A"), 0, INT_MAX);
+	mu_assert_notnull(paths, "struct in itself");
+	mu_assert_eq(rz_list_length(paths), 1, "paths");
+	mu_assert_streq(((RzTypePath *)rz_list_first_val(paths))->path, ".x", "path");
+	rz_list_free(paths);
+	paths = rz_base_type_path_by_offset(typedb, rz_type_db_get_union(typedb, "U"), 0, INT_MAX);
+	mu_assert_notnull(paths, "union in itself");
+	mu_assert_eq(rz_list_length(paths), 2, "paths");
+	rz_list_free(paths);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_format_typedef_loop(void) {
+	RzTypeDB *typedb = typedb_from_sdb_str(
+		"A=typedef\ntypedef.A=B\nB=typedef\ntypedef.B=A\n"
+		"P=typedef\ntypedef.P=Q *\nQ=typedef\ntypedef.Q=P *\n"
+		"S=typedef\ntypedef.S=S *\n"
+		"s=struct\nstruct.s=a,p,n\nstruct.s.a=A,0,0\nstruct.s.p=P,8,0\nstruct.s.n=int,16,0\n");
+	mu_assert_streq_free(rz_type_format(typedb, "s"), "p**pd (A)a (P)p n", "loops as members");
+	mu_assert_streq_free(rz_type_format(typedb, "A"), "", "loop without a pointer");
+	mu_assert_streq_free(rz_type_format(typedb, "S"), "*p", "pointer to itself");
+	mu_assert_streq_free(rz_type_format(typedb, "P"), "**p", "loop through pointers");
+	char *error_msg = NULL;
+	RzType *type = rz_type_parse_string_single(typedb->parser, "A", &error_msg);
+	mu_assert_notnull(type, "type");
+	mu_assert_streq_free(rz_type_as_format(typedb, type), "p", "type of a loop");
+	rz_type_free(type);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+bool test_format_set_replaces(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	rz_type_db_format_set(typedb, "fmt", "x4 a");
+	rz_type_db_format_set(typedb, "fmt", "d4 b");
+	mu_assert_streq(rz_type_db_format_get(typedb, "fmt"), "d4 b", "replaced format");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 bool test_callable_unspecified_parameters(void) {
 	RzTypeDB *typedb = rz_type_db_new();
 	const char *types_dir = TEST_BUILD_TYPES_DIR;
@@ -2439,10 +2524,619 @@ static bool test_type_parser_leaks_and_errors(void) {
 	mu_end;
 }
 
+static const char *basic_types =
+	"int=type\n"
+	"type.int=d\n"
+	"type.int.size=32\n"
+	"type.int.typeclass=Signed Integral\n"
+	"uint32_t=type\n"
+	"type.uint32_t=u\n"
+	"type.uint32_t.size=32\n"
+	"type.uint32_t.typeclass=Unsigned Integral\n"
+	"unsized=type\n"
+	"type.unsized.typeclass=Signed Integral\n"
+	"float=type\n"
+	"type.float.size=32\n"
+	"type.float.typeclass=Floating\n";
+
+static bool test_types_containing_themselves(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	mu_assert_true(rz_type_db_load_sdb_str(typedb,
+			       "S=struct\nstruct.S=x,y\nstruct.S.x=struct S,0,0\nstruct.S.y=int,0,0\n"
+			       "U=union\nunion.U=v\nunion.U.v=struct V,0,0\n"
+			       "V=struct\nstruct.V=u,u2\nstruct.V.u=union U,0,0\nstruct.V.u2=union U,0,0\n"
+			       "E=enum\nenum.E=a\nenum.E.a=0x1\nenum.E.0x1=a\nenum.E.@type=enum E\n"
+			       "F=enum\nenum.F=b\nenum.F.b=0x1\nenum.F.0x1=b\nenum.F.@type=G\n"
+			       "G=typedef\ntypedef.G=enum F\n"
+			       "H=typedef\ntypedef.H=H[3]\n"
+			       "I=typedef\ntypedef.I=struct S[2]\n"),
+		"load recursive types");
+	static const struct {
+		const char *name;
+		int unfold_level;
+		const char *expect;
+	} cases[] = {
+		{ "S", -1, "struct S { struct S x; int y; };" },
+		{ "S", 3, "struct S { struct S x; int y; };" },
+		{ "S", 0, "struct S;" },
+		{ "U", -1, "union U { struct V { union U u; union U u2; } v; };" },
+		{ "V", -1, "struct V { union U { struct V v; } u; union U { struct V v; } u2; };" },
+		{ "E", -1, "enum E : enum E { a = 0x1 };" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzBaseType *btype = rz_type_db_get_base_type(typedb, cases[i].name);
+		mu_assert_notnull(btype, "base type");
+		char *str = rz_type_db_base_type_as_pretty_string(typedb, btype, RZ_TYPE_PRINT_NO_OPTS, cases[i].unfold_level);
+		mu_assert_streq_free(str, cases[i].expect, "recursive type");
+	}
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "E")), 0, "size of enum of itself");
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "F")), 0, "size of enum of typedef of itself");
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "G")), 0, "size of typedef of enum of itself");
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "H")), 0, "size of typedef of array of itself");
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, rz_type_db_get_base_type(typedb, "I")), 64, "size of typedef of array");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_size_of_nested_unions(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	// The time must not double with every level
+	const int levels = 64;
+	char name[16];
+	for (int i = 0; i < levels; i++) {
+		RzBaseType *btype = rz_type_base_type_new(RZ_BASE_TYPE_KIND_UNION);
+		btype->name = rz_str_newf("U%d", i);
+		RzTypeUnionMember member = { .name = rz_str_dup("a") };
+		member.type = rz_type_identifier_of_base_type_str(typedb, i ? rz_strf(name, "U%d", i - 1) : "int");
+		rz_vector_push(&btype->union_data.members, &member);
+		mu_assert_true(rz_type_db_save_base_type(typedb, btype), "save");
+	}
+	RzBaseType *outer = rz_type_db_get_base_type(typedb, rz_strf(name, "U%d", levels - 1));
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, outer), 32, "size of the innermost member");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_unwrap_typedef_without_type(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	RzBaseType *inner = rz_type_base_type_new(RZ_BASE_TYPE_KIND_TYPEDEF);
+	inner->name = rz_str_dup("inner");
+	RzBaseType *outer = rz_type_base_type_new(RZ_BASE_TYPE_KIND_TYPEDEF);
+	outer->name = rz_str_dup("outer");
+	outer->type = rz_type_identifier_of_base_type(typedb, inner, false);
+	mu_assert_true(rz_type_db_save_base_type(typedb, inner), "save inner");
+	mu_assert_true(rz_type_db_save_base_type(typedb, outer), "save outer");
+	mu_assert_null(rz_type_db_base_type_unwrap_typedef(typedb, outer), "no type at the end");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_edit_types_restores_on_late_error(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "struct foo { int a; int b; };", &error_msg), 0, "parse struct");
+	RzBaseType *original = rz_type_db_get_base_type(typedb, "foo");
+	mu_assert_notnull(original, "original type");
+	// The new definition is stored before the parser finds the error
+	mu_assert_false(rz_type_db_edit_base_type(typedb, "foo", "struct foo { int c; }; struct ) {"), "edit fails");
+	mu_assert_ptreq(rz_type_db_get_base_type(typedb, "foo"), original, "original type is restored");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, original), "struct foo { int a; int b; }", "original members");
+	mu_assert_true(rz_type_db_edit_base_type(typedb, "foo", "struct foo { int c; };"), "edit succeeds");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, rz_type_db_get_base_type(typedb, "foo")),
+		"struct foo { int c; }", "new members");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_rename_base_type(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "struct foo { struct foo *next; int b; }; int use(struct foo *f);", &error_msg), 0, "parse");
+	// The old name may be the one that the renamed type owns
+	RzBaseType *btype = rz_type_db_get_base_type(typedb, "foo");
+	mu_assert_true(rz_type_db_rename_base_type(typedb, btype->name, "bar"), "rename");
+	mu_assert_null(rz_type_db_get_base_type(typedb, "foo"), "old name is gone");
+	btype = rz_type_db_get_base_type(typedb, "bar");
+	mu_assert_notnull(btype, "new name");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, btype), "struct bar { struct bar *next; int b; }", "reference to itself");
+	RzCallable *callable = rz_type_func_get(typedb, "use");
+	mu_assert_streq_free(rz_type_callable_as_string(typedb, callable), "int use(struct bar *f)", "argument");
+
+	// Both names may be owned by types and callables which the renaming changes
+	mu_assert_eq(rz_type_parse_string(typedb, "struct A { int x; }; struct A *two(struct A *p, struct A *q);", &error_msg), 0, "parse");
+	callable = rz_type_func_get(typedb, "two");
+	mu_assert_true(rz_type_db_rename_base_type(typedb, callable->ret->pointer.type->identifier.name, "B"), "name from a reference");
+	mu_assert_streq_free(rz_type_callable_as_string(typedb, callable), "struct B * two(struct B *p, struct B *q)", "result and arguments");
+	btype = rz_type_db_get_base_type(typedb, "B");
+	RzTypeStructMember *member = rz_vector_index_ptr(&btype->struct_data.members, 0);
+	mu_assert_true(rz_type_db_rename_base_type(typedb, "B", member->name), "name of a member");
+	mu_assert_streq_free(rz_type_callable_as_string(typedb, callable), "struct x * two(struct x *p, struct x *q)", "result and arguments");
+
+	// Formats of types whose long name starts like the renamed one are not changed
+	char name[300];
+	memset(name, 'a', sizeof(name) - 1);
+	name[sizeof(name) - 1] = '\0';
+	char *code = rz_str_newf("struct %s { int a; };", name);
+	mu_assert_eq(rz_type_parse_string(typedb, code, &error_msg), 0, "parse long name");
+	free(code);
+	char *own = rz_str_newf("?d (%s)x y", name);
+	char *other = rz_str_newf("?d (%sb)x y", name);
+	rz_type_db_format_set(typedb, "own", own);
+	rz_type_db_format_set(typedb, "other", other);
+	mu_assert_true(rz_type_db_rename_base_type(typedb, name, "short"), "rename long name");
+	mu_assert_streq(rz_type_db_format_get(typedb, "own"), "?d (short)x y", "format of the renamed type");
+	mu_assert_streq(rz_type_db_format_get(typedb, "other"), other, "format of another type");
+	free(own);
+	free(other);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_bitfield_without_representation(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	RzBaseTypeKind kinds[] = { RZ_BASE_TYPE_KIND_STRUCT, RZ_BASE_TYPE_KIND_UNION };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(kinds); i++) {
+		RzBaseType *btype = rz_type_base_type_new(kinds[i]);
+		mu_assert_notnull(btype, "base type");
+		btype->name = rz_str_dup(rz_type_base_type_kind_as_string(kinds[i]));
+		RzType *type = RZ_NEW0(RzType);
+		mu_assert_notnull(type, "type without a name");
+		if (kinds[i] == RZ_BASE_TYPE_KIND_STRUCT) {
+			RzTypeStructMember member = { .name = rz_str_dup("a"), .type = type, .size = 3 };
+			rz_vector_push(&btype->struct_data.members, &member);
+		} else {
+			RzTypeUnionMember member = { .name = rz_str_dup("a"), .type = type, .size = 3 };
+			rz_vector_push(&btype->union_data.members, &member);
+		}
+		mu_assert_true(rz_type_db_save_base_type(typedb, btype), "save");
+		char *str = rz_type_db_base_type_as_string(typedb, btype);
+		mu_assert_notnull(str, "the type itself has a representation");
+		free(str);
+	}
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_func_delete_all(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string_stateless(typedb->parser, "int foo(int a);", &error_msg), 0, "parse foo");
+	mu_assert_true(rz_type_func_exist(typedb, "foo"), "foo exists");
+	rz_type_func_delete_all(typedb);
+	mu_assert_false(rz_type_func_exist(typedb, "foo"), "foo is deleted");
+	// The parser has to store new functions in the same database
+	mu_assert_eq(rz_type_parse_string_stateless(typedb->parser, "int bar(int a);", &error_msg), 0, "parse bar");
+	mu_assert_true(rz_type_func_exist(typedb, "bar"), "bar exists");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_removed_callables_in_members(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "struct S { int (*f)(int a); int (*g)(int b); int (*h)(int c); };", &error_msg), 0, "parse");
+	RzBaseType *btype = rz_type_db_get_base_type(typedb, "S");
+	mu_assert_notnull(btype, "struct");
+	const char *expect = "struct S { int (*f)(int a); int (*g)(int b); int (*h)(int c); }";
+	mu_assert_true(rz_type_func_delete(typedb, "f"), "delete");
+	mu_assert_false(rz_type_func_exist(typedb, "f"), "deleted");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, btype), expect, "after delete");
+	RzCallable *callable = rz_type_callable_new("g");
+	mu_assert_true(rz_type_func_update(typedb, callable), "update");
+	mu_assert_ptreq(rz_type_func_get(typedb, "g"), callable, "new callable");
+	mu_assert_true(rz_type_func_update(typedb, callable), "update with the stored callable");
+	mu_assert_ptreq(rz_type_func_get(typedb, "g"), callable, "same callable");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, btype), expect, "after update");
+	rz_type_func_delete_all(typedb);
+	mu_assert_false(rz_type_func_exist(typedb, "h"), "all deleted");
+	mu_assert_streq_free(rz_type_db_base_type_as_string(typedb, btype), expect, "after deletion of all");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_func_cc(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	mu_assert_false(rz_type_func_cc_set(typedb, "foo", "cdecl"), "unknown function");
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "int foo(int a);", &error_msg), 0, "parse foo");
+	mu_assert_null(rz_type_func_cc(typedb, "foo"), "no calling convention");
+	char cc[] = "cdecl";
+	mu_assert_true(rz_type_func_cc_set(typedb, "foo", cc), "set");
+	cc[0] = 'x';
+	mu_assert_streq(rz_type_func_cc(typedb, "foo"), "cdecl", "calling convention is copied");
+	mu_assert_true(rz_type_func_cc_set(typedb, "foo", "ms"), "set again");
+	mu_assert_streq(rz_type_func_cc(typedb, "foo"), "ms", "new calling convention");
+	mu_assert_true(rz_type_func_cc_set(typedb, "foo", NULL), "reset");
+	mu_assert_null(rz_type_func_cc(typedb, "foo"), "no calling convention");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_integral_set_sign(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	RzType *type = rz_type_identifier_of_base_type_str(typedb, "int");
+	mu_assert_true(rz_type_integral_set_sign(typedb, &type, true), "already signed");
+	mu_assert_streq(type->identifier.name, "int", "same type");
+	mu_assert_true(rz_type_integral_set_sign(typedb, &type, false), "make unsigned");
+	mu_assert_streq(type->identifier.name, "uint32_t", "unsigned type");
+	rz_type_free(type);
+	type = rz_type_identifier_of_base_type_str(typedb, "unsized");
+	mu_assert_false(rz_type_integral_set_sign(typedb, &type, false), "type without size");
+	mu_assert_streq(type->identifier.name, "unsized", "same type");
+	rz_type_free(type);
+	type = rz_type_identifier_of_base_type_str(typedb, "float");
+	mu_assert_false(rz_type_integral_set_sign(typedb, &type, false), "not integral");
+	rz_type_free(type);
+	mu_assert_null(rz_type_typeclass_get_default_sized(typedb, RZ_TYPE_TYPECLASS_FLOATING, 80), "no type of this size");
+	mu_assert_ptreq(rz_type_typeclass_get_default_sized(typedb, RZ_TYPE_TYPECLASS_FLOATING, 32),
+		rz_type_db_get_base_type(typedb, "float"), "type of this size");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_cond_invert(void) {
+	static const RzTypeCond pairs[][2] = {
+		{ RZ_TYPE_COND_AL, RZ_TYPE_COND_NV },
+		{ RZ_TYPE_COND_EQ, RZ_TYPE_COND_NE },
+		{ RZ_TYPE_COND_GE, RZ_TYPE_COND_LT },
+		{ RZ_TYPE_COND_GT, RZ_TYPE_COND_LE },
+		{ RZ_TYPE_COND_HS, RZ_TYPE_COND_LO },
+		{ RZ_TYPE_COND_MI, RZ_TYPE_COND_PL },
+		{ RZ_TYPE_COND_VS, RZ_TYPE_COND_VC },
+		{ RZ_TYPE_COND_HI, RZ_TYPE_COND_LS },
+		{ RZ_TYPE_COND_HEX_SCL_TRUE, RZ_TYPE_COND_HEX_SCL_FALSE },
+		{ RZ_TYPE_COND_HEX_VEC_TRUE, RZ_TYPE_COND_HEX_VEC_FALSE },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(pairs); i++) {
+		mu_assert_eq(rz_type_cond_invert(pairs[i][0]), pairs[i][1], rz_type_cond_tostring(pairs[i][0]));
+		mu_assert_eq(rz_type_cond_invert(pairs[i][1]), pairs[i][0], rz_type_cond_tostring(pairs[i][1]));
+	}
+	mu_end;
+}
+
+static size_t assertion_count;
+
+static void count_assertions(const char *output, const char *funcname, const char *filename,
+	ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	if (strstr(output, "assertion")) {
+		assertion_count++;
+	}
+}
+
+static bool test_constraints_without_operator(void) {
+	RzVector constraints;
+	rz_vector_init(&constraints, sizeof(RzTypeConstraint), NULL, NULL);
+	assertion_count = 0;
+	rz_log_add_callback(count_assertions);
+	bool parsed = rz_type_interval_constraints_from_string(">1,5", &constraints);
+	rz_log_del_callback(count_assertions);
+	mu_assert_false(parsed, "value without operator");
+	mu_assert_eq(rz_vector_len(&constraints), 1, "constraint before the error");
+	mu_assert_eq(assertion_count, 0, "input does not violate a precondition");
+	rz_vector_fini(&constraints);
+	mu_end;
+}
+
+// The Odin version relies on this layout, see librz/type/odin/abi.odin.
+static bool test_type_layout(void) {
+	const size_t ptr = sizeof(void *);
+	mu_assert_eq(rz_offsetof(RzTypeTarget, bits), ptr, "RzTypeTarget.bits");
+	mu_assert_eq(rz_offsetof(RzTypeTarget, addr_bits), ptr + 4, "RzTypeTarget.addr_bits");
+	mu_assert_eq(rz_offsetof(RzTypeTarget, os), ptr + 8, "RzTypeTarget.os");
+	mu_assert_eq(rz_offsetof(RzTypeTarget, big_endian), 2 * ptr + 8, "RzTypeTarget.big_endian");
+	mu_assert_eq(rz_offsetof(RzTypeTarget, default_type), 3 * ptr + 8, "RzTypeTarget.default_type");
+	mu_assert_eq(sizeof(RzTypeTarget), 4 * ptr + 8, "RzTypeTarget");
+
+	mu_assert_eq(rz_offsetof(RzFormatDataInternal, oldslide), 4, "RzFormatDataInternal.oldslide");
+	mu_assert_eq(rz_offsetof(RzFormatDataInternal, ident), 8, "RzFormatDataInternal.ident");
+	mu_assert_eq(sizeof(RzFormatDataInternal), 12, "RzFormatDataInternal");
+
+	mu_assert_eq(rz_offsetof(RzTypeDB, types), ptr, "RzTypeDB.types");
+	mu_assert_eq(rz_offsetof(RzTypeDB, formats), 2 * ptr, "RzTypeDB.formats");
+	mu_assert_eq(rz_offsetof(RzTypeDB, callables), 3 * ptr, "RzTypeDB.callables");
+	mu_assert_eq(rz_offsetof(RzTypeDB, target), 4 * ptr, "RzTypeDB.target");
+	mu_assert_eq(rz_offsetof(RzTypeDB, parser), 5 * ptr, "RzTypeDB.parser");
+	mu_assert_eq(rz_offsetof(RzTypeDB, num), 6 * ptr, "RzTypeDB.num");
+	mu_assert_eq(rz_offsetof(RzTypeDB, iob), 7 * ptr, "RzTypeDB.iob");
+	mu_assert_eq(rz_offsetof(RzTypeDB, format_internal_data), 7 * ptr + sizeof(RzIOBind), "RzTypeDB.format_internal_data");
+	mu_assert_eq(rz_offsetof(RzTypeDB, pending_loads), 8 * ptr + sizeof(RzIOBind), "RzTypeDB.pending_loads");
+	mu_assert_eq(rz_offsetof(RzTypeDB, cc_names), 9 * ptr + sizeof(RzIOBind), "RzTypeDB.cc_names");
+	mu_assert_eq(rz_offsetof(RzTypeDB, removed_callables), 10 * ptr + sizeof(RzIOBind), "RzTypeDB.removed_callables");
+	mu_assert_eq(sizeof(RzTypeDB), 11 * ptr + sizeof(RzIOBind), "RzTypeDB");
+
+	mu_assert_eq(rz_offsetof(RzTypeStructMember, type), ptr, "RzTypeStructMember.type");
+	mu_assert_eq(rz_offsetof(RzTypeStructMember, offset), 2 * ptr, "RzTypeStructMember.offset");
+	mu_assert_eq(rz_offsetof(RzTypeStructMember, size), 3 * ptr, "RzTypeStructMember.size");
+	mu_assert_eq(sizeof(RzTypeStructMember), 4 * ptr, "RzTypeStructMember");
+	mu_assert_eq(rz_offsetof(RzTypeUnionMember, type), ptr, "RzTypeUnionMember.type");
+	mu_assert_eq(rz_offsetof(RzTypeUnionMember, offset), 2 * ptr, "RzTypeUnionMember.offset");
+	mu_assert_eq(rz_offsetof(RzTypeUnionMember, size), 3 * ptr, "RzTypeUnionMember.size");
+	mu_assert_eq(sizeof(RzTypeUnionMember), 4 * ptr, "RzTypeUnionMember");
+
+	mu_assert_eq(rz_offsetof(RzCallable, ret), ptr, "RzCallable.ret");
+	mu_assert_eq(rz_offsetof(RzCallable, args), 2 * ptr, "RzCallable.args");
+	mu_assert_eq(rz_offsetof(RzCallable, cc), 3 * ptr, "RzCallable.cc");
+	mu_assert_eq(sizeof(RzCallable), 5 * ptr, "RzCallable");
+	RzCallable callable = { 0 };
+	const ut8 *flags = (const ut8 *)&callable + 4 * ptr;
+	callable.noret = true;
+	mu_assert_eq(*flags, 1, "RzCallable.noret");
+	callable.has_unspecified_parameters = true;
+	mu_assert_eq(*flags, 3, "RzCallable.has_unspecified_parameters");
+
+	mu_assert_eq(rz_offsetof(RzCallableArg, type), ptr, "RzCallableArg.type");
+	mu_assert_eq(sizeof(RzCallableArg), 2 * ptr, "RzCallableArg");
+	mu_assert_eq(rz_offsetof(RzTypePath, path), ptr, "RzTypePath.path");
+	mu_assert_eq(sizeof(RzTypePath), 2 * ptr, "RzTypePath");
+	mu_assert_eq(rz_offsetof(RzTypePathTuple, root), ptr, "RzTypePathTuple.root");
+	mu_assert_eq(sizeof(RzTypePathTuple), 2 * ptr, "RzTypePathTuple");
+	mu_assert_eq(rz_offsetof(RzTypeFormat, body), ptr, "RzTypeFormat.body");
+	mu_assert_eq(sizeof(RzTypeFormat), 2 * ptr, "RzTypeFormat");
+
+	mu_assert_eq(rz_offsetof(CParserAnonymousTypesState, structs), ptr, "CParserAnonymousTypesState.structs");
+	mu_assert_eq(rz_offsetof(CParserAnonymousTypesState, enums), 2 * ptr, "CParserAnonymousTypesState.enums");
+	mu_assert_eq(rz_offsetof(CParserAnonymousTypesState, callables), 3 * ptr, "CParserAnonymousTypesState.callables");
+	mu_assert_eq(rz_offsetof(CParserState, types), ptr, "CParserState.types");
+	mu_assert_eq(rz_offsetof(CParserState, callables), 2 * ptr, "CParserState.callables");
+	mu_assert_eq(rz_offsetof(CParserState, forward), 3 * ptr, "CParserState.forward");
+	mu_assert_eq(rz_offsetof(CParserState, errors), 4 * ptr, "CParserState.errors");
+	mu_assert_eq(rz_offsetof(CParserState, warnings), 5 * ptr, "CParserState.warnings");
+	mu_assert_eq(rz_offsetof(CParserState, debug), 6 * ptr, "CParserState.debug");
+	mu_assert_eq(rz_offsetof(CParserState, anon), 7 * ptr, "CParserState.anon");
+	mu_assert_eq(sizeof(CParserState), 11 * ptr, "CParserState");
+	mu_assert_eq(rz_offsetof(ParserTypePair, type), ptr, "ParserTypePair.type");
+	mu_assert_eq(sizeof(ParserTypePair), 2 * ptr, "ParserTypePair");
+
+	if (sizeof(void *) == 8) {
+		mu_assert_eq(rz_offsetof(RzTypeEnumCase, val), 8, "RzTypeEnumCase.val");
+		mu_assert_eq(sizeof(RzTypeEnumCase), 16, "RzTypeEnumCase");
+		mu_assert_eq(rz_offsetof(RzTypeConstraint, val), 8, "RzTypeConstraint.val");
+		mu_assert_eq(sizeof(RzTypeConstraint), 16, "RzTypeConstraint");
+		mu_assert_eq(rz_offsetof(RzBaseType, type), 8, "RzBaseType.type");
+		mu_assert_eq(rz_offsetof(RzBaseType, size), 16, "RzBaseType.size");
+		mu_assert_eq(rz_offsetof(RzBaseType, kind), 24, "RzBaseType.kind");
+		mu_assert_eq(rz_offsetof(RzBaseType, attrs), 32, "RzBaseType.attrs");
+		mu_assert_eq(rz_offsetof(RzBaseType, struct_data.members), 40, "RzBaseType.struct_data");
+		mu_assert_eq(rz_offsetof(RzBaseType, union_data.members), 40, "RzBaseType.union_data");
+		mu_assert_eq(rz_offsetof(RzBaseType, enum_data.cases), 40, "RzBaseType.enum_data");
+		mu_assert_eq(sizeof(RzBaseType), 96, "RzBaseType");
+		mu_assert_eq(rz_offsetof(RzType, identifier.kind), 8, "RzType.identifier.kind");
+		mu_assert_eq(rz_offsetof(RzType, identifier.name), 16, "RzType.identifier.name");
+		mu_assert_eq(rz_offsetof(RzType, identifier.is_const), 24, "RzType.identifier.is_const");
+		mu_assert_eq(rz_offsetof(RzType, pointer.type), 8, "RzType.pointer.type");
+		mu_assert_eq(rz_offsetof(RzType, pointer.is_const), 16, "RzType.pointer.is_const");
+		mu_assert_eq(rz_offsetof(RzType, array.type), 8, "RzType.array.type");
+		mu_assert_eq(rz_offsetof(RzType, array.count), 16, "RzType.array.count");
+		mu_assert_eq(rz_offsetof(RzType, callable), 8, "RzType.callable");
+		mu_assert_eq(sizeof(RzType), 32, "RzType");
+	}
+
+	mu_assert_eq(RZ_TYPE_TYPECLASS_INVALID, 7, "RzTypeTypeclass");
+	mu_assert_eq(RZ_BASE_TYPE_KIND_ATOMIC, 4, "RzBaseTypeKind");
+	mu_assert_eq(RZ_TYPE_KIND_CALLABLE, 3, "RzTypeKind");
+	mu_assert_eq(RZ_TYPE_IDENTIFIER_KIND_ENUM, 3, "RzTypeIdentifierKind");
+	mu_assert_eq(RZ_TYPE_COND_LS, 15, "RzTypeCond");
+	mu_assert_eq(RZ_TYPE_COND_EXCEPTION, 20, "RzTypeCond");
+	mu_assert_eq(RZ_TYPE_PRINT_ALLOW_NON_EXISTENT_BASE_TYPE, 1 << 8, "RzTypePrintOpts");
+	mu_end;
+}
+
+static char *member_type(RzTypeDB *typedb, const char *name, size_t index) {
+	RzBaseType *btype = rz_type_db_get_struct(typedb, name);
+	if (!btype || index >= rz_vector_len(&btype->struct_data.members)) {
+		return NULL;
+	}
+	RzTypeStructMember *member = rz_vector_index_ptr(&btype->struct_data.members, index);
+	char *type = rz_type_as_string(typedb, member->type);
+	char *r = rz_str_newf("%s: %s", member->name, type);
+	free(type);
+	return r;
+}
+
+static bool test_type_parser_declarator_lists(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "struct S { int *a, b; char c[3], d; int *e : 2, f : 4; };\n"
+			     "typedef struct S *PS, SS;\n"
+			     "typedef int A[3], (*F)(int), I, (*P);\n",
+			     NULL),
+		0, "parse");
+	mu_assert_streq_free(member_type(typedb, "S", 0), "a: int *", "pointer");
+	mu_assert_streq_free(member_type(typedb, "S", 1), "b: int", "after a pointer");
+	mu_assert_streq_free(member_type(typedb, "S", 2), "c: char [3]", "array");
+	mu_assert_streq_free(member_type(typedb, "S", 3), "d: char", "after an array");
+	mu_assert_streq_free(member_type(typedb, "S", 5), "f: int", "bitfield after a pointer");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_db_get_typedef(typedb, "PS")->type), "struct S *", "first alias");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_db_get_typedef(typedb, "SS")->type), "struct S", "second alias");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_db_get_typedef(typedb, "I")->type), "int", "after a function pointer");
+	mu_assert_streq_free(rz_type_as_string(typedb, rz_type_func_get(typedb, "F")->ret), "int", "return type after an array");
+	RzBaseType *parenthesized = rz_type_db_get_typedef(typedb, "P");
+	mu_assert_notnull(parenthesized, "parenthesized declarator which is not the first one");
+	mu_assert_streq_free(rz_type_as_string(typedb, parenthesized->type), "int *", "parenthesized declarator");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_attributed_declarators(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "struct S { int a [[x]]; int *b [[x]]; int c; };\n"
+			     "typedef int *T [[x]];\n"
+			     "int (*f [[x]])(int);\n",
+			     NULL),
+		0, "parse");
+	mu_assert_streq_free(member_type(typedb, "S", 0), "a: int", "member");
+	mu_assert_streq_free(member_type(typedb, "S", 1), "b: int *", "pointer member");
+	mu_assert_streq_free(member_type(typedb, "S", 2), "c: int", "following member");
+	mu_assert_notnull(rz_type_db_get_typedef(typedb, "T"), "typedef");
+	mu_assert_true(rz_type_func_exist(typedb, "f"), "function pointer");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_name_conflicts(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	// Each call starts with a new parser state, but with the same types
+	mu_assert_eq(rz_type_parse_string(typedb, "typedef struct { int a; } A; typedef union { int a; } UA; typedef enum { EA } NA;", NULL), 0, "anonymous types");
+	mu_assert_eq(rz_type_parse_string(typedb, "typedef struct { char b; } B; typedef union { char b; } UB; typedef enum { EB } NB;", NULL), 0, "more anonymous types");
+	mu_assert_streq_free(member_type(typedb, "anonymous struct 0", 0), "a: int", "first struct");
+	mu_assert_streq_free(member_type(typedb, "anonymous struct 1", 0), "b: char", "second struct");
+	mu_assert_notnull(rz_type_db_get_union(typedb, "anonymous union 1"), "second union");
+	mu_assert_notnull(rz_type_db_get_enum(typedb, "anonymous enum 1"), "second enum");
+
+	// The body defines the type first
+	char *error = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, "struct S { struct S { int a; } b; };", &error), 0, "nested struct with the same name");
+	mu_assert_streq_free(error, "Structure type \"S\" already exists\n", "error");
+	error = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, "union U { struct U { int a; } b; };", &error), 0, "nested union with the same name");
+	mu_assert_streq_free(error, "Union type \"U\" already exists\n", "error");
+	error = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, "enum size_t : size_t { A };", &error), 0, "underlying type with the same name");
+	mu_assert_streq_free(error, "Enum type \"size_t\" already exists\n", "error");
+
+	// A forward definition ends with the definition
+	mu_assert_eq(rz_type_parse_string_stateless(typedb->parser, "typedef fwd fwd_alias;", NULL), 0, "forward definition");
+	mu_assert_eq(rz_type_parse_string_stateless(typedb->parser, "struct fwd { int a; }; struct user { fwd x; };", NULL), 0, "definition");
+	RzTypeStructMember *member = rz_vector_index_ptr(&rz_type_db_get_struct(typedb, "user")->struct_data.members, 0);
+	mu_assert_eq(member->type->identifier.kind, RZ_TYPE_IDENTIFIER_KIND_STRUCT, "kind of the defined type");
+	rz_type_db_free(typedb);
+
+	// Tables which were not given belong to the parser
+	RzTypeParser *parser = rz_type_parser_init(NULL, NULL);
+	mu_assert_eq(rz_type_parse_string_stateless(parser, "struct S { int a; }; int f(int);", NULL), 0, "own tables");
+	rz_type_parser_free(parser);
+	mu_end;
+}
+
+static bool test_type_parser_abstract_declarators(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	char *error = NULL;
+	RzType *type = rz_type_parse_string_single(typedb->parser, "int (*)[3]", &error);
+	mu_assert_null(error, "no error");
+	mu_assert_notnull(type, "pointer to an array");
+	mu_assert_eq(type->kind, RZ_TYPE_KIND_POINTER, "pointer");
+	mu_assert_eq(type->pointer.type->kind, RZ_TYPE_KIND_ARRAY, "array");
+	rz_type_free(type);
+	mu_assert_eq(rz_type_parse_string(typedb, "void f(int (*)[3]);", &error), 0, "parameter");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_comments(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	char *error = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "/* a */ struct S { int /* b */ a; }; // c\n"
+			     "void f(int a /* d */, /* e */ int);",
+			     &error),
+		0, "comments between and in declarations");
+	mu_assert_null(error, "no error");
+	mu_assert_streq_free(member_type(typedb, "S", 0), "a: int", "member");
+	mu_assert_eq(rz_type_func_args_count(typedb, "f"), 2, "parameters");
+	mu_assert_streq(rz_type_func_args_name(typedb, "f", 1), "arg1", "unnamed parameter after a comment");
+	RzType *type = rz_type_parse_string_single(typedb->parser, "/* a */ int /* b */ *", &error);
+	mu_assert_notnull(type, "single type");
+	mu_assert_streq_free(rz_type_as_string(typedb, type), "int *", "single type");
+	rz_type_free(type);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_sized_bitfields(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_eq(rz_type_parse_string(typedb, "struct S { unsigned int a : 3, b : 5; }; union U { unsigned long long a : 40; };", NULL), 0, "parse");
+	mu_assert_streq_free(member_type(typedb, "S", 1), "b: unsigned int", "second bitfield");
+	RzTypeStructMember *member = rz_vector_index_ptr(&rz_type_db_get_struct(typedb, "S")->struct_data.members, 1);
+	mu_assert_eq(member->size, 5, "width of the second bitfield");
+	RzTypeUnionMember *union_member = rz_vector_index_ptr(&rz_type_db_get_union(typedb, "U")->union_data.members, 0);
+	mu_assert_eq(union_member->size, 40, "width in the union");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_number_limits(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_eq(rz_type_parse_string(typedb,
+			     "struct S { char a[0x80000000]; };\n"
+			     "enum E { MAX = 0x7fffffffffffffff, NEXT };",
+			     NULL),
+		0, "parse");
+	RzTypeStructMember *member = rz_vector_index_ptr(&rz_type_db_get_struct(typedb, "S")->struct_data.members, 0);
+	mu_assert_eq(member->type->array.count, 0x80000000, "array size above INT_MAX");
+	RzTypeEnumCase *cas = rz_vector_index_ptr(&rz_type_db_get_enum(typedb, "E")->enum_data.cases, 1);
+	mu_assert_eq(cas->val, INT64_MIN, "case after the largest value");
+	RzType *type = rz_type_parse_string_single(typedb->parser, "char[0x100000001]", NULL);
+	mu_assert_notnull(type, "array type");
+	mu_assert_eq(type->array.count, 0x100000001, "array size above UINT32_MAX");
+	rz_type_free(type);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_parser_nesting_limit(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	RzStrBuf *source = rz_strbuf_new("int ");
+	for (size_t i = 0; i < 100000; i++) {
+		rz_strbuf_append(source, "*");
+	}
+	char *error = NULL;
+	RzType *type = rz_type_parse_string_single(typedb->parser, rz_strbuf_get(source), &error);
+	mu_assert_null(type, "abstract declarator");
+	mu_assert_streq_free(error, "ERROR: The declarations are nested too deeply!\n", "error");
+	rz_strbuf_append(source, "x;");
+	error = NULL;
+	type = rz_type_parse_string_declaration_single(typedb->parser, rz_strbuf_get(source), &error);
+	mu_assert_null(type, "declarator");
+	mu_assert_streq_free(error, "ERROR: The declarations are nested too deeply!\n", "error");
+	error = NULL;
+	mu_assert_neq(rz_type_parse_string(typedb, rz_strbuf_get(source), &error), 0, "declaration");
+	mu_assert_streq_free(error, "ERROR: The declarations are nested too deeply!\n", "error");
+
+	rz_strbuf_set(source, "int ");
+	for (size_t i = 0; i < 1000; i++) {
+		rz_strbuf_append(source, "*");
+	}
+	rz_strbuf_append(source, " x;");
+	mu_assert_eq(rz_type_parse_string(typedb, rz_strbuf_get(source), NULL), 0, "within the limit");
+	rz_strbuf_free(source);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_type_layout);
+	mu_run_test(test_types_containing_themselves);
+	mu_run_test(test_size_of_nested_unions);
+	mu_run_test(test_unwrap_typedef_without_type);
+	mu_run_test(test_edit_types_restores_on_late_error);
+	mu_run_test(test_rename_base_type);
+	mu_run_test(test_bitfield_without_representation);
+	mu_run_test(test_func_delete_all);
+	mu_run_test(test_removed_callables_in_members);
+	mu_run_test(test_func_cc);
+	mu_run_test(test_integral_set_sign);
+	mu_run_test(test_cond_invert);
+	mu_run_test(test_constraints_without_operator);
 	mu_run_test(test_c_highlight);
 	mu_run_test(test_atomic_is_void_typedef);
 	mu_run_test(test_type_parser_leaks_and_errors);
+	mu_run_test(test_type_parser_declarator_lists);
+	mu_run_test(test_type_parser_attributed_declarators);
+	mu_run_test(test_type_parser_name_conflicts);
+	mu_run_test(test_type_parser_abstract_declarators);
+	mu_run_test(test_type_parser_comments);
+	mu_run_test(test_type_parser_sized_bitfields);
+	mu_run_test(test_type_parser_number_limits);
+	mu_run_test(test_type_parser_nesting_limit);
 	mu_run_test(test_type_format_to_c_declaration_struct);
 	mu_run_test(test_type_format_to_c_declaration_union);
 	mu_run_test(test_type_format_to_c_declaration_pointers_and_strings);
@@ -2483,6 +3177,10 @@ int all_tests() {
 	mu_run_test(test_path_by_offset_typedef);
 	mu_run_test(test_offset_by_path_struct);
 	mu_run_test(test_offset_by_path_array);
+	mu_run_test(test_offset_by_path_elements);
+	mu_run_test(test_path_by_offset_loop);
+	mu_run_test(test_format_typedef_loop);
+	mu_run_test(test_format_set_replaces);
 	mu_run_test(test_callable_unspecified_parameters);
 	mu_run_test(test_callable_as_string_with_suffix);
 	return tests_passed != tests_run;
