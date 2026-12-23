@@ -19,14 +19,20 @@ static bool th_run_iterator(RzThreadFunction th_cb, void *context, RzThreadNCore
 
 	ut32 pool_size = rz_th_pool_size(pool);
 	RZ_LOG_VERBOSE("th: using %u threads for threaded iteration\n", pool_size);
+	bool started = false;
 	for (ut32 i = 0; i < pool_size; ++i) {
 		RzThread *th = rz_th_new(th_cb, context);
+		if (!th) {
+			// The threads which did start visit all elements.
+			break;
+		}
 		rz_th_pool_add_thread(pool, th);
+		started = true;
 	}
 
 	rz_th_pool_wait(pool);
 	rz_th_pool_free(pool);
-	return true;
+	return started;
 }
 
 typedef struct th_list_ctx_s {

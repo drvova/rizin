@@ -18,9 +18,8 @@ static RZ_TH_RET_T thread_main_function(void *_th) {
 #endif
 #endif
 	RzThread *th = (RzThread *)_th;
-	th->terminated = false;
 	th->retv = th->function(th->user);
-	th->terminated = true;
+	rz_atomic_bool_set(th->terminated, true);
 	return (RZ_TH_RET_T)0;
 }
 
@@ -133,7 +132,13 @@ RZ_API bool rz_th_set_affinity(RZ_NONNULL RzThread *th, int cpuid) {
 	CPU_ZERO(&c);
 	CPU_SET(cpuid, &c);
 
-	if (sched_setaffinity((pid_t)th->tid, sizeof(c), &c) != 0) {
+#if __ANDROID__
+	// pthread_setaffinity_np is only available in recent versions.
+	bool failed = sched_setaffinity(pthread_gettid_np(th->tid), sizeof(c), &c) != 0;
+#else
+	bool failed = pthread_setaffinity_np(th->tid, sizeof(c), &c) != 0;
+#endif
+	if (failed) {
 		RZ_LOG_ERROR("thread: Failed to set cpu affinity\n");
 		return false;
 	}
@@ -208,6 +213,12 @@ RZ_API RZ_OWN RzThread *rz_th_new(RZ_NONNULL RzThreadFunction function, RZ_NULLA
 
 	th->function = function;
 	th->user = user;
+	th->terminated = rz_atomic_bool_new(false);
+	if (!th->terminated) {
+		RZ_LOG_ERROR("thread: Failed to allocate RzThread\n");
+		free(th);
+		return NULL;
+	}
 
 #if HAVE_PTHREAD
 	if (!pthread_create(&th->tid, NULL, thread_main_function, th)) {
@@ -219,6 +230,7 @@ RZ_API RZ_OWN RzThread *rz_th_new(RZ_NONNULL RzThreadFunction function, RZ_NULLA
 	}
 #endif
 	RZ_LOG_ERROR("thread: Failed to start the RzThread\n");
+	rz_atomic_bool_free(th->terminated);
 	free(th);
 	return NULL;
 }
@@ -252,6 +264,7 @@ RZ_API void rz_th_free(RZ_NULLABLE RzThread *th) {
 #if __WINDOWS__
 	CloseHandle(th->tid);
 #endif
+	rz_atomic_bool_free(th->terminated);
 	free(th);
 }
 
@@ -284,11 +297,11 @@ RZ_API RZ_OWN void *rz_th_get_retv(RZ_NONNULL RzThread *th) {
  *
  * \param th The thread to check.
  *
- * \return True if the thread terminated. False otherwise,
+ * \return True if the thread terminated and its return value can be read. False otherwise.
  */
 RZ_API bool rz_th_terminated(const RZ_NONNULL RzThread *th) {
 	rz_return_val_if_fail(th, false);
-	return th->terminated;
+	return rz_atomic_bool_get(th->terminated);
 }
 
 /**

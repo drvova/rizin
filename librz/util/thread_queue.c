@@ -30,6 +30,7 @@ struct rz_th_queue_t {
 static RZ_OWN RzThreadQueue *th_queue_new(RzThreadQueueSize max_size, RzList /*<void *>*/ *list) {
 	RzThreadQueue *queue = RZ_NEW0(RzThreadQueue);
 	if (!queue) {
+		rz_list_free(list);
 		return NULL;
 	}
 
@@ -333,6 +334,8 @@ RZ_API size_t rz_th_queue_size(RZ_NONNULL RzThreadQueue *queue) {
 /**
  * \brief  Removes all elements from the queue, but does not awaits when empty.
  *
+ * Threads which wait in rz_th_queue_close_when_empty() are notified.
+ *
  * \param  queue The RzThreadQueue to pop from
  *
  * \return On success returns a valid pointer, otherwise NULL
@@ -340,14 +343,14 @@ RZ_API size_t rz_th_queue_size(RZ_NONNULL RzThreadQueue *queue) {
 RZ_API RZ_OWN RzList /*<void *>*/ *rz_th_queue_pop_all(RZ_NONNULL RzThreadQueue *queue) {
 	rz_return_val_if_fail(queue, false);
 
-	RzList *list = rz_list_newf(queue->list->free);
-	if (!list) {
-		return NULL;
-	}
-
 	rz_th_lock_enter(queue->data_lock);
-	RzList *res = queue->list;
-	queue->list = list;
+	RzList *res = NULL;
+	RzList *list = rz_list_newf(queue->list->free);
+	if (list) {
+		res = queue->list;
+		queue->list = list;
+		rz_th_cond_signal_all(queue->empty_cond);
+	}
 	rz_th_lock_leave(queue->data_lock);
 	return res;
 }
