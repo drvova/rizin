@@ -98,7 +98,11 @@ rz_demangler_new :: proc "c" () -> ^Demangler {
 	}
 	plugins := ([^]^Demangler_Plugin)(&rz_demangler_static_plugins)[:rz_demangler_static_plugins_count]
 	for plugin, index in plugins {
-		if util.rz_list_append(demangler.plugins, plugin) == nil {
+		warn_unless(plugin.language != nil)
+		warn_unless(plugin.license != nil)
+		warn_unless(plugin.author != nil)
+		warn_unless(plugin.demangle != nil)
+		if plugin.demangle == nil || util.rz_list_append(demangler.plugins, plugin) == nil {
 			util.rz_log(
 				#procedure,
 				#file,
@@ -106,7 +110,7 @@ rz_demangler_new :: proc "c" () -> ^Demangler {
 				.Warn,
 				nil,
 				"rz_demangler: failed to add '%s' plugin at index %u\n",
-				plugin.language,
+				plugin.language if plugin.language != nil else "",
 				u32(index),
 			)
 		}
