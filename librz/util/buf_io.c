@@ -35,29 +35,27 @@ static st64 buf_io_seek(RzBuffer *b, st64 addr, int whence) {
 	if (val == -1) {
 		return -1;
 	}
-	return priv->offset = val;
+	priv->offset = val;
+	// can't express the seek right if the highest bit is set,
+	// but at least tell the caller there was no error:
+	return RZ_MIN(priv->offset, ST64_MAX);
 }
 
 static st64 buf_io_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	BufIOPriv *priv = b->priv;
 	len = RZ_MIN(INT_MAX, len); // remove if read_at takes ut64 at some point
 	bool success = priv->iob->read_at(priv->iob->io, priv->offset, buf, len);
-	if (!success) {
-		return -1;
+	if (success) {
+		rz_seek_offset(priv->offset, 0, len, RZ_BUF_CUR);
 	}
-	priv->offset += len;
-	return len;
+	return success ? len : -1;
 }
 
 static st64 buf_io_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 	BufIOPriv *priv = b->priv;
 	len = RZ_MIN(INT_MAX, len); // remove if write_at takes ut64 at some point
 	bool r = priv->iob->write_at(priv->iob->io, priv->offset, buf, len);
-	if (!r) {
-		return -1;
-	}
-	priv->offset += len;
-	return len;
+	return r ? len : -1;
 }
 
 static const RzBufferMethods buffer_io_methods = {

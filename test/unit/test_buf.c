@@ -1613,6 +1613,7 @@ bool test_rz_buf_mmap_resize(void) {
 	assert_content(b, "", "empty file");
 	mu_assert_eq(rz_buf_read(b, tmp, sizeof(tmp)), 0, "end of an empty file");
 	mu_assert_true(rz_buf_resize(b, 0), "empty file has this size already");
+	mu_assert_true(rz_buf_prepend_bytes(b, (const ut8 *)"a", 1), "prepend to an empty file");
 	mu_assert_true(rz_buf_set_bytes(b, (const ut8 *)"hello", 5), "set content of an empty file");
 	assert_content(b, "hello", "content");
 	mu_assert_true(rz_buf_append_buf(b, b), "append to itself");
@@ -1676,19 +1677,17 @@ bool test_rz_buf_io_cursor(void) {
 	RzBuffer *b = rz_buf_new_with_io(&bnd);
 	mu_assert_notnull(b, "rz_buf_new_with_io");
 
-	mu_assert_eq(rz_buf_fwrite(b, (const ut8 *)"abcd", "2c2c", 1), 4, "write two parts");
-	mu_assert_eq(rz_buf_tell(b), 4, "writing advances the cursor");
+	// The Hexagon plugin relies on a cursor which is only moved by rz_buf_seek().
 	ut8 tmp[4];
-	mu_assert_eq(rz_buf_read_at(b, 0, tmp, sizeof(tmp)), sizeof(tmp), "read");
-	mu_assert_memeq(tmp, (const ut8 *)"abcd", sizeof(tmp), "both parts are written");
-
-	mu_assert_eq(rz_buf_write_at(b, 0, (const ut8 *)"\xe5\x8e\x26", 3), 3, "write uleb128");
-	mu_assert_eq(rz_buf_tell(b), 4, "rz_buf_write_at() keeps the cursor");
-	rz_buf_seek(b, 0, RZ_BUF_SET);
-	ut64 value;
-	mu_assert_eq(rz_buf_uleb128(b, &value), 3, "uleb128 of several bytes");
-	mu_assert_eq(value, 624485, "uleb128 of several bytes");
-	mu_assert_eq(rz_buf_tell(b), 3, "reading advances the cursor");
+	mu_assert_eq(rz_buf_seek(b, 2, RZ_BUF_SET), 2, "seek");
+	mu_assert_eq(rz_buf_write(b, (const ut8 *)"abcd", 4), 4, "write");
+	mu_assert_eq(rz_buf_tell(b), 2, "writing keeps the cursor");
+	mu_assert_eq(rz_buf_read(b, tmp, sizeof(tmp)), sizeof(tmp), "read");
+	mu_assert_memeq(tmp, (const ut8 *)"abcd", sizeof(tmp), "read");
+	mu_assert_eq(rz_buf_tell(b), 2, "reading keeps the cursor");
+	mu_assert_eq(rz_buf_seek(b, -1, RZ_BUF_CUR), 1, "seek back");
+	mu_assert_eq(rz_buf_read(b, tmp, 2), 2, "read");
+	mu_assert_memeq(tmp, (const ut8 *)"\x00\x61", 2, "read");
 
 	rz_buf_free(b);
 	rz_io_free(io);

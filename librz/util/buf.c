@@ -1256,6 +1256,8 @@ static RzIO *get_io_from_buffer(RZ_NONNULL RzBuffer *b) {
  * \brief Reads \p len bytes from buffer \p b into \p buf.
  * \p buf should have enough space to contain the bytes.
  * The seek of \p b is advanced by the number of bytes read.
+ * EXCEPT: RZ_BUFFER_IO, whose seek is only changed by rz_buf_seek().
+ * The Hexagon plugin depends on it.
  *
  * \param b The buffer to read from.
  * \param buf The array to move te bytes into.
