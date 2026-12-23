@@ -104,6 +104,14 @@
 #include <rz_flirt.h>
 #define MAX_WBITS 15
 
+// A tree gets a new level for each part of the pattern, which has at most 64
+// bytes. The limit is only there to not exhaust the stack.
+#define FLIRT_TREE_DEPTH_MAX 1024
+
+// Number of bytes of a function to compare. The checksum and the tail bytes end
+// in the first 66 KB, and a longer pattern is not expected.
+#define FLIRT_MATCH_SIZE_MAX (1 << 20)
+
 #if 0
 #define sig_dbg(...) eprintf(__VA_ARGS__)
 static void sig_dbg_buffer(const char *name, const ut8 *buffer, ut32 b_size) {
@@ -530,13 +538,18 @@ static bool node_match_functions(RzAnalysis *analysis, const RzFlirtNode *root_n
 		}
 
 		ut64 func_size = rz_analysis_function_linear_size(func);
+		if (!func_size) {
+			// a function without blocks
+			continue;
+		}
+		func_size = RZ_MIN(func_size, FLIRT_MATCH_SIZE_MAX);
 		ut64 malloc_size = RZ_MAX(func_size, RZ_FLIRT_MAX_PRELUDE_SIZE);
 		ut8 *func_buf = calloc(1, malloc_size);
 		if (!func_buf) {
 			ret = false;
 			break;
 		}
-		if (!iob->read_at(iob->io, func->addr, func_buf, (int)func_size)) {
+		if (!iob->read_at(iob->io, func->addr, func_buf, func_size)) {
 			RZ_LOG_ERROR("FLIRT: Couldn't read function %s at 0x%" PFMT64x "\n", func->name, func->addr);
 			RZ_FREE(func_buf);
 			ret = false;
@@ -704,12 +717,8 @@ static ut8 read_module_referenced_functions(RzFlirtModule *module, ParseStatus *
 				goto err_exit;
 			}
 		}
-		if (!ref_function->name[ref_function_name_length]) {
-			// if the last byte of the name is 0, it means the offset is negative
-			ref_function->negative_offset = true;
-		} else {
-			ref_function->name[ref_function_name_length] = '\0';
-		}
+		// if the last byte of the name is 0, it means the offset is negative
+		ref_function->negative_offset = ref_function_name_length > 0 && !ref_function->name[ref_function_name_length - 1];
 		rz_list_append(module->referenced_functions, ref_function);
 		sig_dbg("dbg: (REF: %04X: %s)\n", ref_function->offset, ref_function->name);
 		ref_function = NULL;
@@ -725,7 +734,7 @@ err_exit:
 static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, ut8 *flags) {
 	/* Reads and set the public functions names and offsets associated within a module */
 	/* returns false on parsing error */
-	int i;
+	ut32 i;
 	ut32 offset = 0;
 	ut8 current_byte;
 	RzFlirtFunction *function = NULL;
@@ -773,8 +782,11 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 			}
 		}
 
-		for (i = 0; current_byte >= 0x20 && i < RZ_FLIRT_NAME_MAX; i++) {
-			function->name[i] = current_byte;
+		// the name ends at the parsing flags, even if it is too long to keep all of it.
+		for (i = 0; current_byte >= 0x20; i++) {
+			if (i < RZ_FLIRT_NAME_MAX - 1) {
+				function->name[i] = current_byte;
+			}
 			current_byte = read_byte(b);
 			if (is_status_err_or_eof(b)) {
 				RZ_LOG_ERROR("FLIRT: failed to read public function name[%u] because EOF.\n", i);
@@ -782,11 +794,8 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 			}
 		}
 
-		if (i == RZ_FLIRT_NAME_MAX) {
+		if (i >= RZ_FLIRT_NAME_MAX) {
 			RZ_LOG_WARN("FLIRT: public function name is too long\n");
-			function->name[RZ_FLIRT_NAME_MAX - 1] = '\0';
-		} else {
-			function->name[i] = '\0';
 		}
 
 		sig_dbg("dbg: %04X: %s \n", function->offset, function->name);
@@ -914,20 +923,14 @@ static bool read_node_variant_mask(RzFlirtNode *node, ParseStatus *b) {
 static bool read_node_bytes(RzFlirtNode *node, ParseStatus *b) {
 	/* Reads the node bytes, and also sets the variant bytes in pattern_mask */
 	/* returns false on parsing error */
-	int i;
-	ut64 current_mask_bit = 0;
-	if ((int)node->length < 0) {
-		return false;
-	}
-	current_mask_bit = 1ULL << (node->length - 1);
 	if (!(node->pattern_bytes = malloc(node->length))) {
 		return false;
 	}
 	if (!(node->pattern_mask = malloc(node->length))) {
 		return false;
 	}
-	for (i = 0; i < node->length; i++, current_mask_bit >>= 1) {
-		if (node->variant_mask & current_mask_bit) {
+	for (ut32 i = 0; i < node->length; i++) {
+		if (node->variant_mask & (1ULL << (node->length - 1 - i))) {
 			node->pattern_bytes[i] = 0;
 			node->pattern_mask[i] = 0;
 		} else {
@@ -943,11 +946,11 @@ static bool read_node_bytes(RzFlirtNode *node, ParseStatus *b) {
 	return true;
 }
 
-static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
+static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node, ut32 depth) {
 	/* parse a signature pattern tree or sub-tree */
 	/* returns false on parsing error */
 	RzFlirtNode *node = NULL;
-	int i, tree_nodes = read_multiple_bytes(b); // confirmed it's not read_byte(), XXX could it be read_max_2_bytes() ???
+	ut32 i, tree_nodes = read_multiple_bytes(b); // confirmed it's not read_byte(), XXX could it be read_max_2_bytes() ???
 	if (is_status_err_or_eof(b)) {
 		RZ_LOG_ERROR("FLIRT: failed to read tree node number because EOF.\n");
 		return false;
@@ -955,6 +958,10 @@ static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
 	sig_dbg("dbg: tree_nodes %02x\n", tree_nodes);
 	if (tree_nodes == 0) { // if there's no tree nodes remaining, that means we are on the leaf
 		return parse_leaf(b, root_node);
+	}
+	if (depth >= FLIRT_TREE_DEPTH_MAX) {
+		RZ_LOG_ERROR("FLIRT: the pattern tree is too deep.\n");
+		return false;
 	}
 	root_node->child_list = rz_list_newf((RzListFree)rz_sign_flirt_node_free);
 
@@ -975,7 +982,7 @@ static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
 			RZ_LOG_ERROR("FLIRT: failed to read pattern.\n");
 			goto err_exit;
 		}
-		if (!parse_tree(b, node)) {
+		if (!parse_tree(b, node, depth + 1)) {
 			goto err_exit; // parse child nodes
 		}
 		rz_list_append(root_node->child_list, node);
@@ -1267,6 +1274,10 @@ RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_compressed_pattern_from_buffer(RZ
 	}
 
 	if (header->features & IDASIG_FEATURE_COMPRESSED) {
+		if (size < 1) {
+			RZ_LOG_ERROR("FLIRT: the signature body is empty\n");
+			goto exit;
+		}
 		if (ps.version >= 5 && ps.version < 7) {
 			if (!(decompressed_buf = rz_inflate_ignore_header(buf, size, NULL, &decompressed_size))) {
 				RZ_LOG_ERROR("FLIRT: Failed to decompress buffer.\n");
@@ -1298,7 +1309,7 @@ RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_compressed_pattern_from_buffer(RZ
 		goto exit;
 	}
 
-	if (parse_tree(&ps, node)) {
+	if (parse_tree(&ps, node, 0)) {
 		ret = node;
 	} else {
 		rz_sign_flirt_node_free(node);
@@ -1400,7 +1411,7 @@ RZ_API ut32 rz_sign_flirt_node_count_nodes(RZ_NONNULL const RzFlirtNode *node) {
 	return count;
 }
 
-static inline bool rz_write_vle16(RzBuffer *buffer, ut16 val) {
+static inline bool rz_write_vle16(RzBuffer *buffer, ut32 val) {
 	ut8 tmp[10];
 	ut32 n_bytes = 0;
 	if (val > 0x7FFF) {
@@ -1473,13 +1484,16 @@ static bool flirt_write_module(RZ_NONNULL const RzFlirtModule *module, RZ_NONNUL
 	RzFlirtFunction *func;
 	RzFlirtTailByte *byte;
 	bool has_ref = flirt_has_references(module);
+	const bool has_counters = version >= 8; // of tail bytes and references
 
 	if (first) {
 		rz_buf_append_le_bits(buffer, tmp, module->crc_length, 8);
 
 		rz_buf_append_be_bits(buffer, tmp, module->crc16, 16);
 	}
-	rz_write_vle32(buffer, module->length);
+	if (!rz_write_versioned_vle(buffer, module->length, version)) {
+		return false;
+	}
 
 	if (has_ref) {
 		flags |= IDASIG_PARSE_READ_REFERENCED_FUNCTIONS;
@@ -1493,7 +1507,9 @@ static bool flirt_write_module(RZ_NONNULL const RzFlirtModule *module, RZ_NONNUL
 			tmp[0] = IDASIG_PARSE_MORE_PUBLIC_NAMES;
 			rz_buf_append_bytes(buffer, tmp, 1);
 		}
-		rz_write_vle32(buffer, func->offset - base_offset);
+		if (!rz_write_versioned_vle(buffer, func->offset - base_offset, version)) {
+			return false;
+		}
 		base_offset = func->offset;
 		tmp[0] = 0;
 		if (func->is_local) {
@@ -1502,7 +1518,8 @@ static bool flirt_write_module(RZ_NONNULL const RzFlirtModule *module, RZ_NONNUL
 		if (func->is_collision) {
 			tmp[0] |= IDASIG_FUNCTION_UNRESOLVED_COLLISION;
 		}
-		if (tmp[0]) {
+		if (tmp[0] || !func->name[0]) {
+			// without a name, the parsing flags would be read as these flags
 			rz_buf_append_bytes(buffer, tmp, 1);
 		}
 		rz_buf_append_string(buffer, func->name);
@@ -1515,27 +1532,30 @@ static bool flirt_write_module(RZ_NONNULL const RzFlirtModule *module, RZ_NONNUL
 
 	value = rz_list_length(module->tail_bytes);
 	if (value) {
-		if (version >= 8) {
-			// n of tail bytes.
-			rz_write_versioned_vle(buffer, value, version);
+		if (has_counters && !rz_write_versioned_vle(buffer, value, version)) {
+			return false;
 		}
 		value = 0;
 		rz_list_foreach (module->tail_bytes, it, byte) {
-			if (version < 8 && value > 1) {
+			if (!has_counters && value > 0) {
 				RZ_LOG_WARN("FLIRT: the number of tail bytes (%u) is > 1 when version %u does allow only 1\n", rz_list_length(module->tail_bytes), version);
 				break;
 			}
 			value++;
 
-			rz_write_versioned_vle(buffer, byte->offset, version);
+			if (!rz_write_versioned_vle(buffer, byte->offset, version)) {
+				return false;
+			}
 			rz_buf_append_le_bits(buffer, tmp, byte->value, 8);
 		}
 	}
 
 	if (has_ref) {
 		// on sig files, it is not allowed to have multiple references.
-		tmp[0] = 1;
-		rz_buf_append_bytes(buffer, tmp, 1);
+		if (has_counters) {
+			tmp[0] = 1;
+			rz_buf_append_bytes(buffer, tmp, 1);
+		}
 
 		value = 0;
 		rz_list_foreach (module->referenced_functions, it, func) {
@@ -1544,11 +1564,14 @@ static bool flirt_write_module(RZ_NONNULL const RzFlirtModule *module, RZ_NONNUL
 			}
 			value++;
 
-			rz_write_versioned_vle(buffer, func->offset, version);
+			if (!rz_write_versioned_vle(buffer, func->offset, version)) {
+				return false;
+			}
 
-			ut32 length = strlen(func->name);
-			if (length > 0x7F) {
-				tmp[0] = 0; // when name length is > 0x7F the length is preceeded by a 0x00
+			// a negative offset is marked by the NUL at the end of the name
+			ut32 length = strlen(func->name) + (func->negative_offset ? 1 : 0);
+			if (length > 0x7F || !length) {
+				tmp[0] = 0; // when name length is > 0x7F or 0, the length is preceeded by a 0x00
 				rz_buf_append_bytes(buffer, tmp, 1);
 			}
 			rz_write_vle16(buffer, length);
@@ -1581,7 +1604,7 @@ static bool flirt_write_node(RZ_NONNULL const RzFlirtNode *node, RZ_NONNULL RzBu
 			bool already_found = !(flags & IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC);
 			if (last != module) {
 				RzFlirtModule *next = rz_list_iter_get_next_data(it);
-				if (next && next->crc16 == module->crc16) {
+				if (next && next->crc16 == module->crc16 && next->crc_length == module->crc_length) {
 					flags = IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC;
 				} else {
 					flags = IDASIG_PARSE_MORE_MODULES;
@@ -1602,7 +1625,9 @@ static bool flirt_write_node(RZ_NONNULL const RzFlirtNode *node, RZ_NONNULL RzBu
 		ut8 plen = child->length;
 		rz_buf_append_bytes(buffer, &plen, 1);
 		if (child->length < 0x10) {
-			rz_write_vle16(buffer, child->variant_mask & UT16_MAX);
+			if (!rz_write_vle16(buffer, child->variant_mask & UT16_MAX)) {
+				return false;
+			}
 		} else if (child->length <= 0x20) {
 			rz_write_vle32(buffer, child->variant_mask & UT32_MAX);
 		} else if (child->length <= 0x40) {
