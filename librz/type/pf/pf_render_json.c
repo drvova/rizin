@@ -175,8 +175,9 @@ static void render_val_json(PJ *j, const RzPfValue *v,
 			rz_str_enc_as_string(v->encoding));
 	}
 
-	/* Timestamp: dual raw + formatted */
-	if (v->type == RZ_PF_TIMESTAMP) {
+	/* Timestamp: dual raw + formatted. A pointer to a timestamp has only
+	 * its address. */
+	if (v->type == RZ_PF_TIMESTAMP && !v->is_pointer) {
 		pj_ks(j, "timefmt",
 			rz_pf_timefmt_as_string(v->timefmt));
 
@@ -204,6 +205,9 @@ static void render_val_json(PJ *j, const RzPfValue *v,
 			} else {
 				pj_n(j, s->v_u64);
 			}
+		} else {
+			/* The field is behind the end of the buffer. */
+			pj_null(j);
 		}
 
 		/* Formatted */
@@ -224,6 +228,8 @@ static void render_val_json(PJ *j, const RzPfValue *v,
 				&v->scalars[0]);
 			pj_s(j, rz_strbuf_get(tmp));
 			rz_strbuf_free(tmp);
+		} else {
+			pj_null(j);
 		}
 		pj_end(j);
 		return;

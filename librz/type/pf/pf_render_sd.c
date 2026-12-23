@@ -22,6 +22,7 @@
  *   - struct array          -> array of sub-maps
  *   - bitvector v(N)        -> array of 0/1 unsigned entries
  *   - raw / uint128 / GUID  -> byte block (hex)
+ *   - TLV                   -> sub-map of the dispatched format, or byte block
  *   - timestamp             -> formatted string (+ raw under "<name>_raw")
  *   - pointer               -> unsigned pointer value (deref shown when present)
  *
@@ -209,6 +210,14 @@ static bool sd_is_skippable(const RzPfValue *v) {
 static void sd_fill_map(RzStructuredData *map,
 	const RzPfValue *vals, int count, const char *filter);
 
+/* Fill \p map with \p count children of \p v, starting at \p first. */
+static void sd_fill_struct(RzStructuredData *map, const RzPfValue *v, int first, int count) {
+	if (v->type_name) {
+		rz_structured_data_map_add_string(map, "_type", v->type_name);
+	}
+	sd_fill_map(map, v->children + first, count, NULL);
+}
+
 /* Render \p v under \p key into the parent map \p m. */
 static void sd_map_add_value(RzStructuredData *m, const char *key,
 	const RzPfValue *v) {
@@ -224,6 +233,9 @@ static void sd_map_add_value(RzStructuredData *m, const char *key,
 			if (rz_pf_timefmt_is_float(v->timefmt)) {
 				rz_structured_data_map_add_double(m, rawk,
 					v->scalars[0].v_f64);
+			} else if (rz_pf_timefmt_size(v->timefmt) == 4) {
+				rz_structured_data_map_add_unsigned(m, rawk,
+					v->scalars[0].v_u32, false);
 			} else {
 				rz_structured_data_map_add_unsigned(m, rawk,
 					v->scalars[0].v_u64, false);
@@ -246,19 +258,35 @@ static void sd_map_add_value(RzStructuredData *m, const char *key,
 		return;
 	}
 
-	/* Nested struct: a sub-map of its children. When the pointer-to-
-	 * struct deref produced children they are rendered the same way. */
-	if (v->type == RZ_PF_STRUCT && v->nchildren > 0) {
+	/* Array of structs: the children are a flat list with the fields of
+	 * all \c count elements, whose names repeat. */
+	if (v->type == RZ_PF_STRUCT && v->nchildren > 0 && v->count > 1 &&
+		v->nchildren % v->count == 0) {
+		RzStructuredData *arr =
+			rz_structured_data_map_add_array(m, key);
+		if (!arr) {
+			return;
+		}
+		int stride = v->nchildren / v->count;
+		for (int first = 0; first < v->nchildren; first += stride) {
+			RzStructuredData *sub = rz_structured_data_array_add_map(arr);
+			if (sub) {
+				sd_fill_struct(sub, v, first, stride);
+			}
+		}
+		return;
+	}
+
+	/* Nested struct or dispatched TLV: a sub-map of its children. When the
+	 * pointer-to-struct deref produced children they are rendered the same
+	 * way. */
+	if ((v->type == RZ_PF_STRUCT || v->type == RZ_PF_TLV) && v->nchildren > 0) {
 		RzStructuredData *sub =
 			rz_structured_data_map_add_map(m, key);
 		if (!sub) {
 			return;
 		}
-		if (v->type_name) {
-			rz_structured_data_map_add_string(sub, "_type",
-				v->type_name);
-		}
-		sd_fill_map(sub, v->children, v->nchildren, NULL);
+		sd_fill_struct(sub, v, 0, v->nchildren);
 		return;
 	}
 

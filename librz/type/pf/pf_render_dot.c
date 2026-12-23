@@ -104,8 +104,7 @@ static void render_dot_value_cell(RzStrBuf *sb, const RzPfValue *v,
 		return;
 	}
 	if (v->type == RZ_PF_STRUCT && v->nchildren > 0) {
-		rz_strbuf_appendf(sb, "%s",
-			v->type_name ? v->type_name : "struct");
+		dot_emit_escaped(sb, v->type_name ? v->type_name : "struct");
 		return;
 	}
 	if (pf_value_has_inline_bitflags(v)) {
@@ -119,7 +118,8 @@ static void render_dot_value_cell(RzStrBuf *sb, const RzPfValue *v,
 					rz_strbuf_append(sb, ", ");
 				}
 				if (*tn) {
-					rz_strbuf_appendf(sb, "%s.", tn);
+					dot_emit_escaped(sb, tn);
+					rz_strbuf_append(sb, ".");
 				}
 				dot_emit_escaped(sb, v->bitflags[i].name);
 				first = false;
@@ -234,7 +234,10 @@ char *pf_render_dot(const RzPfValue *vals, int count,
 		}
 		rz_strbuf_append(sb, "|");
 		if (v->name) {
-			rz_strbuf_appendf(sb, "<%s>%s", v->name, v->name);
+			rz_strbuf_append(sb, "<");
+			dot_emit_escaped(sb, v->name);
+			rz_strbuf_append(sb, ">");
+			dot_emit_escaped(sb, v->name);
 		}
 	}
 	rz_strbuf_append(sb, "}");

@@ -284,6 +284,8 @@ static void render_val_text(RzStrBuf *sb, const RzPfValue *v,
 		rz_strbuf_appendf(sb, " len=%" PFMT64u "\n", v->tlv_length);
 		RenderCtx sub = { .field_filter = NULL,
 			.pal = pal,
+			.short_offsets = rc ? rc->short_offsets : false,
+			.base_offset = rc ? rc->base_offset : 0,
 			.typedb = rc ? rc->typedb : NULL };
 		if (v->nchildren > 0) {
 			for (int c = 0; c < v->nchildren; c++) {

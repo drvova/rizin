@@ -3506,6 +3506,139 @@ static bool test_pf_partial_bytes(void) {
 	mu_end;
 }
 
+/* Format fmt with a small typedb: the format "pt" has two bytes, "tab" is a
+ * TLV table whose tag 1 holds a pt. Returns an owned string or NULL. */
+static char *render_with_db(const char *fmt, const ut8 *buf, int len, ut64 addr,
+	RzPfMode mode, const RzPfRenderOpts *opts) {
+	RzTypeDB *typedb = rz_type_db_new();
+	if (!typedb) {
+		return NULL;
+	}
+	rz_type_db_format_set(typedb, "pt", "x1x1 a b");
+	rz_pf_tlv_register(typedb, "tab", 1, "pt");
+	RzPfCtx *ctx = rz_pf_ctx_new();
+	rz_pf_ctx_setup(ctx, typedb, false, 32, NULL, NULL);
+	char *out = rz_pf_format(fmt, buf, len, addr, ctx, mode, opts);
+	rz_pf_ctx_free(ctx);
+	rz_type_db_free(typedb);
+	return out;
+}
+
+/* Like render_with_db(), but the RzStructuredData tree as JSON. */
+static char *sd_json_with_db(const char *fmt, const ut8 *buf, int len) {
+	RzTypeDB *typedb = rz_type_db_new();
+	if (!typedb) {
+		return NULL;
+	}
+	rz_type_db_format_set(typedb, "pt", "x1x1 a b");
+	rz_pf_tlv_register(typedb, "tab", 1, "pt");
+	RzPfCtx *ctx = rz_pf_ctx_new();
+	rz_pf_ctx_setup(ctx, typedb, false, 32, NULL, NULL);
+	RzPfFormat *f = rz_pf_parse(fmt);
+	int n = 0;
+	RzPfValue *vals = rz_pf_read(f, buf, len, 0, ctx, &n);
+	RzStructuredData *sd = rz_pf_render_sd(vals, n, NULL);
+	char *json = sd ? rz_structured_data_to_json(sd) : NULL;
+	rz_structured_data_free(sd);
+	rz_pf_values_free(vals, n);
+	rz_pf_format_free(f);
+	rz_pf_ctx_free(ctx);
+	rz_type_db_free(typedb);
+	return json;
+}
+
+/* A timestamp behind the end of the buffer has no value, a timestamp pointer
+ * has only its address. Both must leave the JSON document valid. */
+static bool test_pf_render_json_timestamp_without_value(void) {
+	const ut8 buf[] = { 1, 0, 0, 0 };
+	char *json = rz_pf_format("x4t(unix32) a t", buf, sizeof(buf), 0, NULL,
+		RZ_PF_MODE_JSON, NULL);
+	mu_assert_streq_free(json,
+		"[{\"name\":\"a\",\"type\":\"hex\",\"size\":4,\"offset\":0,\"endian\":\"little\",\"value\":1},"
+		"{\"name\":\"t\",\"type\":\"timestamp\",\"size\":4,\"offset\":4,"
+		"\"endian\":\"little\",\"timefmt\":\"unix32\",\"raw\":null,\"value\":null}]",
+		"timestamp without value");
+	RzPfCtx *ctx = rz_pf_ctx_new();
+	rz_pf_ctx_setup(ctx, NULL, false, 32, NULL, NULL);
+	json = rz_pf_format("*t(unix32) t", buf, sizeof(buf), 0, ctx,
+		RZ_PF_MODE_JSON, NULL);
+	rz_pf_ctx_free(ctx);
+	mu_assert_streq_free(json,
+		"[{\"name\":\"t\",\"type\":\"timestamp\",\"size\":4,\"offset\":0,"
+		"\"endian\":\"little\",\"pointer\":1}]",
+		"timestamp pointer");
+	mu_end;
+}
+
+/* The fields of a TLV value are relative to the base address, too. */
+static bool test_pf_render_tlv_short_offsets(void) {
+	const ut8 buf[] = { 1, 2, 0x11, 0x22 };
+	RzPfRenderOpts opts = { .short_offsets = true };
+	char *out = render_with_db("V(t=u1,l=u1,d=tab) r", buf, sizeof(buf), 0x1000,
+		RZ_PF_MODE_TEXT, &opts);
+	mu_assert_streq_free(out,
+		"   0 : r = tag=0x1 len=2\n"
+		"     +2 : a = 0x11 [LE]\n"
+		"     +3 : b = 0x22 [LE]\n",
+		"short offsets inside of a TLV");
+	mu_end;
+}
+
+/* Names may have characters with a meaning in record labels. */
+static bool test_pf_render_dot_escapes_names(void) {
+	const ut8 buf[] = { 0x01 };
+	char *out = rz_pf_format("x1 a|\"b", buf, sizeof(buf), 0, NULL,
+		RZ_PF_MODE_DOT, NULL);
+	mu_assert_notnull(out, "dot");
+	mu_assert_notnull(strstr(out, "|{name|<a\\|\\\"b>a\\|\\\"b}"), "escaped field name");
+	free(out);
+
+	RzPfValue child = { .type = RZ_PF_CHAR };
+	RzPfValue val = { .type = RZ_PF_STRUCT, .type_name = "s{\"t", .children = &child, .nchildren = 1 };
+	out = rz_pf_render(&val, 1, RZ_PF_MODE_DOT, NULL);
+	mu_assert_notnull(strstr(out, "|{value|s\\{\\\"t}"), "escaped type name of a struct");
+	free(out);
+
+	RzPfBitflag flag = { .name = "f", .value = 1 };
+	RzPfScalar scalar = { .v_u32 = 1 };
+	val = (RzPfValue){ .type = RZ_PF_BITFIELD, .type_name = "s|t", .count = 1, .scalars = &scalar, .bitflags = &flag, .bitflag_count = 1 };
+	out = rz_pf_render(&val, 1, RZ_PF_MODE_DOT, NULL);
+	mu_assert_notnull(strstr(out, "|{value|s\\|t.f}"), "escaped type name of a bitfield");
+	free(out);
+	mu_end;
+}
+
+/* The fields of a dispatched TLV value are not lost. */
+static bool test_pf_render_sd_tlv_children(void) {
+	const ut8 buf[] = { 1, 2, 0x11, 0x22, 2, 1, 0x33 };
+	char *json = sd_json_with_db("V(t=u1,l=u1,d=tab)V(t=u1,l=u1,d=tab) r s", buf, sizeof(buf));
+	mu_assert_streq_free(json, "{\"r\":{\"a\":17,\"b\":34},\"s\":\"33\"}", "TLV fields as a map");
+	mu_end;
+}
+
+/* An array of structs becomes an array of maps: in a single map the second
+ * element would have the same keys as the first one. */
+static bool test_pf_render_sd_struct_array(void) {
+	const ut8 buf[] = { 1, 2, 3, 4, 5, 6 };
+	char *json = sd_json_with_db("[2]?x1 (pt)p x", buf, sizeof(buf));
+	mu_assert_streq_free(json,
+		"{\"p\":[{\"_type\":\"pt\",\"a\":1,\"b\":2},{\"_type\":\"pt\",\"a\":3,\"b\":4}],\"x\":5}",
+		"struct array");
+	mu_end;
+}
+
+/* Only v_u32 is valid for the timestamp formats of 4 bytes. */
+static bool test_pf_render_sd_timestamp_raw_width(void) {
+	RzPfScalar scalar = { .v_u64 = UT64_MAX };
+	scalar.v_u32 = 5;
+	RzPfValue val = { .type = RZ_PF_TIMESTAMP, .timefmt = RZ_PF_TIMEFMT_UNIX32, .name = "t", .count = 1, .scalars = &scalar };
+	RzStructuredData *sd = rz_pf_render_sd(&val, 1, NULL);
+	char *json = rz_structured_data_to_json(sd);
+	rz_structured_data_free(sd);
+	mu_assert_streq_free(json, "{\"t\":\"1970-01-01 00:00:05 UTC\",\"t_raw\":5}", "raw value of 4 bytes");
+	mu_end;
+}
+
 int all_tests(void) {
 	/* Field size */
 	mu_run_test(test_pf_field_size_1byte);
@@ -3753,6 +3886,13 @@ int all_tests(void) {
 	mu_run_test(test_pf_timestamp_range);
 	mu_run_test(test_pf_pointer_target_types);
 	mu_run_test(test_pf_partial_bytes);
+	/* Values which the renderers lost or which broke their output */
+	mu_run_test(test_pf_render_json_timestamp_without_value);
+	mu_run_test(test_pf_render_tlv_short_offsets);
+	mu_run_test(test_pf_render_dot_escapes_names);
+	mu_run_test(test_pf_render_sd_tlv_children);
+	mu_run_test(test_pf_render_sd_struct_array);
+	mu_run_test(test_pf_render_sd_timestamp_raw_width);
 
 	return tests_passed != tests_run;
 }
