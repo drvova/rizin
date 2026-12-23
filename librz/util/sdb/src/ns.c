@@ -30,54 +30,33 @@ RZ_API void sdb_ns_lock(Sdb *s, int lock, int depth) {
 	ns_lock(s, lock, depth, NULL);
 }
 
-static void ns_free_exc_list(Sdb *s, RzList /*<void *>*/ *list) {
-	if (!list || !s) {
-		return;
-	}
-	if (rz_list_contains(list, s)) {
-		return;
-	}
-	rz_list_append(list, s);
-	SdbNs *ns;
-	RzListIter *it, *it2;
-	rz_list_foreach_safe (s->ns, it, it2, ns) {
-		bool deleted = false;
-		if (!rz_list_contains(list, ns)) {
-			rz_list_delete(s->ns, it); // free (it)
-			free(ns->name);
-			ns->name = NULL;
-			deleted = true;
-			if (ns->sdb) {
-				if (sdb_free(ns->sdb)) {
-					ns->sdb = NULL;
-					free(ns->name);
-					ns->name = NULL;
-				}
-			}
-			rz_list_append(list, ns);
-			rz_list_append(list, ns->sdb);
-			ns_free_exc_list(ns->sdb, list);
-		}
-		if (!deleted) {
-			sdb_free(ns->sdb);
-			s->ns->free = NULL;
-			rz_list_delete(s->ns, it); // free (it)
-		}
-		free(ns);
-	}
-	rz_list_free(s->ns);
-	s->ns = NULL;
+static void sdb_ns_free(SdbNs *ns) {
+	sdb_free(ns->sdb);
+	free(ns->name);
+	free(ns);
 }
 
+/**
+ * \brief Remove all namespaces of \p s and release their databases.
+ *
+ * This does not recurse for databases which are only used here, because the
+ * nesting depth comes from the input and can exceed the stack.
+ */
 RZ_API void sdb_ns_free_all(Sdb *s) {
-	if (!s) {
+	if (!s || !s->ns) {
 		return;
 	}
-	RzList *list = rz_list_new();
-	ns_free_exc_list(s, list);
-	rz_list_free(list);
-	rz_list_free(s->ns);
+	RzList /*<SdbNs *>*/ *pending = s->ns;
 	s->ns = NULL;
+	SdbNs *ns;
+	while ((ns = rz_list_pop_head(pending))) {
+		if (ns->sdb && ns->sdb->refs == 1 && ns->sdb->ns) {
+			// sdb_free() below destroys it
+			rz_list_join(pending, ns->sdb->ns);
+		}
+		sdb_ns_free(ns);
+	}
+	rz_list_free(pending);
 }
 
 static SdbNs *sdb_ns_new(Sdb *s, const char *name, ut32 hash) {
@@ -122,12 +101,6 @@ static SdbNs *sdb_ns_new(Sdb *s, const char *name, ut32 hash) {
 		ns = NULL;
 	}
 	return ns;
-}
-
-static void sdb_ns_free(SdbNs *ns) {
-	sdb_free(ns->sdb);
-	free(ns->name);
-	free(ns);
 }
 
 static SdbNs *find_ns(Sdb *s, const char *name, ut32 hash) {

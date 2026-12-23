@@ -6,6 +6,9 @@
 #include <rz_util/rz_str.h>
 #include <rz_util/rz_strbuf.h>
 #include "minunit.h"
+#if __UNIX__
+#include <pthread.h>
+#endif
 
 #define assert_query(db, cmd, expected) \
 	mu_assert_streq_free(sdb_querys(db, NULL, 0, cmd), expected, cmd)
@@ -372,6 +375,38 @@ static bool test_sdb_ns(void) {
 	mu_end;
 }
 
+#if __UNIX__
+static void *free_db(void *db) {
+	sdb_free(db);
+	return NULL;
+}
+
+static bool test_sdb_ns_free_nested(void) {
+	Sdb *db = sdb_new0();
+	Sdb *shared = sdb_new0();
+	Sdb *ns = db;
+	for (int i = 0; i < 5000; i++) {
+		ns = sdb_ns(ns, "n", 1);
+	}
+	sdb_ns_set(ns, "shared", shared);
+	sdb_ns_set(db, "shared", shared);
+	sdb_ns(shared, "kept", 1);
+
+	pthread_t thread;
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 256 * 1024);
+	mu_assert_eq(pthread_create(&thread, &attr, free_db, db), 0, "thread with a small stack");
+	pthread_join(thread, NULL);
+	pthread_attr_destroy(&attr);
+
+	mu_assert_eq(shared->refs, 1, "references to the shared database");
+	mu_assert_notnull(sdb_ns(shared, "kept", 0), "namespace of the shared database");
+	sdb_free(shared);
+	mu_end;
+}
+#endif
+
 int all_tests() {
 	mu_run_test(test_sdb_query_values);
 	mu_run_test(test_sdb_query_arrays);
@@ -394,6 +429,9 @@ int all_tests() {
 	mu_run_test(test_sdb_ns_hash_collision);
 	mu_run_test(test_sdb_ns_set_child);
 	mu_run_test(test_sdb_ns_after_free_all);
+#if __UNIX__
+	mu_run_test(test_sdb_ns_free_nested);
+#endif
 	return tests_passed != tests_run;
 }
 
