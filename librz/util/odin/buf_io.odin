@@ -324,7 +324,8 @@ io_seek :: proc "c" (buffer: ^Buffer, address: i64, whence: c.int) -> i64 {
 	return offset
 }
 
-// At most max(c.int) bytes are read or written at once.
+// Reading and writing do not move the cursor, which the Hexagon plugin depends
+// on. At most max(c.int) bytes are read or written at once.
 @(private = "file")
 io_read :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 	state := (^Io_Buffer)(buffer.priv)
@@ -332,7 +333,6 @@ io_read :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 	if !state.io_bind.read_at(state.io_bind.io, state.offset, data, c.size_t(count)) {
 		return -1
 	}
-	state.offset += count
 	return i64(count)
 }
 
@@ -343,6 +343,5 @@ io_write :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 	if !state.io_bind.write_at(state.io_bind.io, state.offset, data, c.size_t(count)) {
 		return -1
 	}
-	state.offset += count
 	return i64(count)
 }

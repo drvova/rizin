@@ -495,8 +495,8 @@ rz_buf_append_nbytes :: proc "c" (buffer: ^Buffer, length: u64) -> c.bool {
 }
 
 @(private = "file")
-append_number :: #force_inline proc "contextless" (buffer: ^Buffer, number: $T) -> bool {
-	if !precondition(buffer != nil && !buffer.readonly) {
+append_number :: #force_inline proc "contextless" (buffer: ^Buffer, number: $T, location := #caller_location) -> bool {
+	if !precondition(buffer != nil && !buffer.readonly, location = location) {
 		return false
 	}
 	number := number
@@ -833,7 +833,7 @@ fill_missing :: proc "contextless" (buffer: ^Buffer, data: [^]u8, length: u64, c
 	if io := buffer_io(buffer); io != nil {
 		if io.ff == 0 {
 			rz_log(
-				#procedure,
+				"rz_buf_read",
 				#file,
 				#line,
 				.Error,
@@ -850,9 +850,10 @@ fill_missing :: proc "contextless" (buffer: ^Buffer, data: [^]u8, length: u64, c
 	return true
 }
 
-// Read length bytes at the cursor and move it behind them. The rest of data is
-// filled with the overflow byte if there are fewer bytes. Returns the number of
-// bytes that were available, or -1 on failure.
+// Read length bytes at the cursor and move it behind them, except for buffers of
+// the type Io, which keep it. The rest of data is filled with the overflow byte if
+// there are fewer bytes. Returns the number of bytes that were available, or -1 on
+// failure.
 @(export)
 rz_buf_read :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 	if !precondition(buffer != nil && data != nil) {
@@ -905,9 +906,9 @@ rz_buf_seek :: proc "c" (buffer: ^Buffer, address: i64, whence: c.int) -> i64 {
 	return buffer.methods.seek(buffer, address, whence)
 }
 
-// Write at the cursor and move it behind the written bytes. data can be a part of
-// the whole content of the buffer. Returns the number of written bytes, or a
-// negative value on failure.
+// Write at the cursor and move it behind the written bytes, with the same
+// exception as rz_buf_read(). data can be a part of the whole content of the
+// buffer. Returns the number of written bytes, or a negative value on failure.
 @(export)
 rz_buf_write :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 	if !precondition(buffer != nil && data != nil && !buffer.readonly) {
