@@ -11,14 +11,6 @@ import util "rz:util/odin"
 // Checks the types and references of operations. The first problem ends the
 // validation with a report for the user.
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_vm_get_pc_len :: proc(vm: ^Vm) -> u32 ---
-	rz_il_vm_get_all_vars :: proc(vm: ^Vm, kind: Variable_Kind) -> ^util.Pointer_Vector ---
-	rz_il_op_pure_code_stringify :: proc(code: Pure_Code) -> cstring ---
-	rz_il_sort_pure_stringify :: proc(sort: Sort) -> cstring ---
-}
-
 // Create a context without variables and memories.
 @(export)
 rz_il_validate_global_context_new_empty :: proc "c" (pc_size: u32) -> ^Validate_Context {

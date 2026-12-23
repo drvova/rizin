@@ -9,13 +9,6 @@ package rz_il
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_bool_new :: proc(value: c.bool) -> ^Bool ---
-	rz_il_float_new :: proc(format: util.Float_Format, bv: ^util.Bit_Vector) -> ^util.Float ---
-	rz_il_op_pure_code_stringify :: proc(code: Pure_Code) -> cstring ---
-}
-
 handle_float :: proc "c" (vm: ^Vm, op: ^Pure, type: ^Pure_Type) -> rawptr {
 	type^ = .Float
 	bits := evaluate_bits(vm, op.op.float.bits)

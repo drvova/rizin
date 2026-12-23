@@ -4,15 +4,7 @@
 // Handlers of the operations on values of any type.
 package rz_il
 
-import "core:c"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_bool_new :: proc(value: c.bool) -> ^Bool ---
-	rz_il_bool_free :: proc(value: ^Bool) ---
-	rz_il_var_kind_name :: proc(kind: Variable_Kind) -> cstring ---
-}
 
 handle_ite :: proc "c" (vm: ^Vm, op: ^Pure, type: ^Pure_Type) -> rawptr {
 	args := &op.op.ite

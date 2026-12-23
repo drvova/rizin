@@ -7,30 +7,6 @@ package rz_il
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_op_pure_dup :: proc(op: ^Pure) -> ^Pure ---
-	rz_il_op_new_b0 :: proc() -> ^Pure ---
-	rz_il_op_new_bitv_from_ut64 :: proc(length: u32, number: u64) -> ^Pure ---
-	rz_il_op_new_cast :: proc(length: u32, fill, value: ^Pure) -> ^Pure ---
-	rz_il_op_new_var :: proc(name: cstring, kind: Variable_Kind) -> ^Pure ---
-	rz_il_op_new_let :: proc(name: cstring, value, body: ^Pure) -> ^Pure ---
-	rz_il_op_new_eq :: proc(x, y: ^Pure) -> ^Pure ---
-	rz_il_op_new_add :: proc(x, y: ^Pure) -> ^Pure ---
-	rz_il_op_new_sub :: proc(x, y: ^Pure) -> ^Pure ---
-	rz_il_op_new_log_and :: proc(x, y: ^Pure) -> ^Pure ---
-	rz_il_op_new_log_or :: proc(x, y: ^Pure) -> ^Pure ---
-	rz_il_op_new_log_not :: proc(x: ^Pure) -> ^Pure ---
-	rz_il_op_new_shiftl :: proc(fill, value, distance: ^Pure) -> ^Pure ---
-	rz_il_op_new_shiftr :: proc(fill, value, distance: ^Pure) -> ^Pure ---
-	rz_il_op_new_shiftr_arith :: proc(value, distance: ^Pure) -> ^Pure ---
-	rz_il_op_new_bool_and :: proc(x, y: ^Pure) -> ^Pure ---
-	rz_il_op_new_bool_or :: proc(x, y: ^Pure) -> ^Pure ---
-	rz_il_op_new_bool_inv :: proc(x: ^Pure) -> ^Pure ---
-	rz_il_op_new_is_nan :: proc(x: ^Pure) -> ^Pure ---
-	rz_il_op_new_forder :: proc(x, y: ^Pure) -> ^Pure ---
-}
-
 @(private = "file")
 number32 :: #force_inline proc "contextless" (value: u32) -> ^Pure {
 	return rz_il_op_new_bitv_from_ut64(32, u64(value))

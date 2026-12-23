@@ -6,6 +6,7 @@
 package rz_inquiry
 
 import "core:c"
+import il "rz:il/odin"
 import util "rz:util/odin"
 
 // The contents of Value for this domain.
@@ -172,7 +173,7 @@ eval_shift :: proc "c" (right: c.bool, x, y, fill_bit: ^Value) {
 }
 
 @(private = "file")
-eval_binop :: proc "c" (code: Pure_Code, x, y: ^Value) {
+eval_binop :: proc "c" (code: il.Pure_Code, x, y: ^Value) {
 	if !constant(x).is_const || !constant(y).is_const {
 		constant(x).is_const = false
 		return
@@ -219,7 +220,7 @@ eval_binop :: proc "c" (code: Pure_Code, x, y: ^Value) {
 }
 
 @(private = "file")
-eval_unop :: proc "c" (code: Pure_Code, value: ^Value) {
+eval_unop :: proc "c" (code: il.Pure_Code, value: ^Value) {
 	if !constant(value).is_const {
 		return
 	}

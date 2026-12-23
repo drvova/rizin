@@ -9,24 +9,6 @@ package rz_il
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_mem_free :: proc(memory: ^Memory) ---
-	rz_il_effect_label_new :: proc(name: cstring, type: Label_Type) -> ^Label ---
-	rz_il_effect_label_free :: proc(label: ^Label) ---
-	rz_il_value_new_zero_of :: proc(sort: Sort) -> ^Value ---
-	rz_il_value_get_sort :: proc(value: ^Value) -> Sort ---
-	rz_il_value_free :: proc(value: ^Value) ---
-	rz_il_var_set_init :: proc(set: ^Variable_Set) -> c.bool ---
-	rz_il_var_set_fini :: proc(set: ^Variable_Set) ---
-	rz_il_var_set_create_var :: proc(set: ^Variable_Set, name: cstring, sort: Sort) -> ^Variable ---
-	rz_il_var_set_remove_var :: proc(set: ^Variable_Set, name: cstring) -> ^Value ---
-	rz_il_var_set_bind :: proc(set: ^Variable_Set, name: cstring, value: ^Value) -> c.bool ---
-	rz_il_var_set_get :: proc(set: ^Variable_Set, name: cstring) -> ^Variable ---
-	rz_il_var_set_get_all :: proc(set: ^Variable_Set) -> ^util.Pointer_Vector ---
-	rz_il_var_set_get_value :: proc(set: ^Variable_Set, name: cstring) -> ^Value ---
-}
-
 // Counterpart of rz_warn_if_fail().
 vm_warn_unless :: proc "contextless" (ok: bool, expression := #caller_expression(ok), location := #caller_location) {
 	if ok {

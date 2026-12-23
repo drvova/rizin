@@ -8,11 +8,6 @@ package rz_il
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_il_float_stringify_rmode :: proc(mode: util.Float_Rounding_Mode) -> cstring ---
-}
-
 // Returns the new node, which has an edge from parent.
 @(private = "file")
 add_node :: proc "contextless" (graph: ^util.Graph, parent: ^util.Graph_Node, title: cstring) -> ^util.Graph_Node {

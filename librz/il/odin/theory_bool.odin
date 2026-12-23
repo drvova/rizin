@@ -4,18 +4,6 @@
 // Handlers of the operations on booleans.
 package rz_il
 
-import "core:c"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_bool_new :: proc(value: c.bool) -> ^Bool ---
-	rz_il_bool_free :: proc(value: ^Bool) ---
-	rz_il_bool_and :: proc(a, b: ^Bool) -> ^Bool ---
-	rz_il_bool_or :: proc(a, b: ^Bool) -> ^Bool ---
-	rz_il_bool_xor :: proc(a, b: ^Bool) -> ^Bool ---
-	rz_il_bool_not :: proc(a: ^Bool) -> ^Bool ---
-}
-
 handle_bool_false :: proc "c" (vm: ^Vm, op: ^Pure, type: ^Pure_Type) -> rawptr {
 	type^ = .Bool
 	return rz_il_bool_new(false)

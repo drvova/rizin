@@ -8,12 +8,6 @@ package rz_il
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_bool_free :: proc(value: ^Bool) ---
-	rz_il_value_get_sort :: proc(value: ^Value) -> Sort ---
-}
-
 handle_empty :: proc "c" (vm: ^Vm, op: ^Effect) -> c.bool {
 	pc := util.rz_bv_as_hex_string(vm.pc, true)
 	util.rz_log(#procedure, #file, #line, .Info, nil, "Encountered an empty instruction at %s\n", pc)

@@ -8,12 +8,6 @@ package rz_il
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_il_float_stringify_rmode :: proc(mode: util.Float_Rounding_Mode) -> cstring ---
-	rz_il_float_stringify_exception :: proc(exception: util.Float_Exception) -> cstring ---
-}
-
 @(private = "file")
 add :: #force_inline proc "contextless" (buffer: ^util.String_Buffer, text: cstring) -> bool {
 	return util.rz_strbuf_append(buffer, text)

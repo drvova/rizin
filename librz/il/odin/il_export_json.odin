@@ -14,13 +14,6 @@ package rz_il
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_il_float_stringify_rmode :: proc(mode: util.Float_Rounding_Mode) -> cstring ---
-	rz_il_float_stringify_exception :: proc(exception: util.Float_Exception) -> cstring ---
-	rz_il_float_stringify_format :: proc(format: util.Float_Format) -> cstring ---
-}
-
 @(private = "file")
 write_unknown :: proc "contextless" (json: ^util.Pj, code: u32) {
 	util.warn_if_reached()

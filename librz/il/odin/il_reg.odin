@@ -10,14 +10,6 @@ import util "rz:util/odin"
 
 // Binds variables of the VM to registers of an rz_reg.
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_vm_create_global_var :: proc(vm: ^Vm, name: cstring, sort: Sort) -> ^Variable ---
-	rz_il_vm_set_global_var :: proc(vm: ^Vm, name: cstring, value: ^Value) ---
-	rz_il_vm_get_var :: proc(vm: ^Vm, kind: Variable_Kind, name: cstring) -> ^Variable ---
-	rz_il_vm_get_var_value :: proc(vm: ^Vm, kind: Variable_Kind, name: cstring) -> ^Value ---
-}
-
 // RZ_REG_NAME_PC
 @(private = "file")
 PROGRAM_COUNTER :: 0

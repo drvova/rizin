@@ -7,12 +7,6 @@ package rz_il
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_value_dup :: proc(value: ^Value) -> ^Value ---
-	rz_il_value_free :: proc(value: ^Value) ---
-}
-
 @(export)
 rz_il_event_exception_msg :: proc "c" (id: Exceptions) -> cstring {
 	switch id {

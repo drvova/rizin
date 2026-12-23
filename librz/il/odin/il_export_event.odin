@@ -12,12 +12,6 @@ package rz_il
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_il_event_exception_msg :: proc(exception: Exceptions) -> cstring ---
-	rz_il_value_to_bv :: proc(value: ^Value) -> ^util.Bit_Vector ---
-}
-
 @(private = "file")
 UNINITIALIZED_MEMORY :: cstring("uninitialized memory")
 

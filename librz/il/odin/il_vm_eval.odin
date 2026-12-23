@@ -11,24 +11,6 @@ package rz_il
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_bool_free :: proc(value: ^Bool) ---
-	rz_il_value_new_bitv :: proc(bv: ^util.Bit_Vector) -> ^Value ---
-	rz_il_value_new_bool :: proc(b: ^Bool) -> ^Value ---
-	rz_il_value_new_float :: proc(f: ^util.Float) -> ^Value ---
-	rz_il_var_set_reset :: proc(set: ^Variable_Set) ---
-	rz_il_mem_load :: proc(memory: ^Memory, key: ^util.Bit_Vector) -> ^util.Bit_Vector ---
-	rz_il_mem_store :: proc(memory: ^Memory, key, value: ^util.Bit_Vector) -> c.bool ---
-	rz_il_mem_loadw :: proc(
-		memory: ^Memory,
-		key: ^util.Bit_Vector,
-		n_bits: u32,
-		big_endian: c.bool,
-	) -> ^util.Bit_Vector ---
-	rz_il_mem_storew :: proc(memory: ^Memory, key, value: ^util.Bit_Vector, big_endian: c.bool) -> c.bool ---
-}
-
 @(rodata)
 DEFAULT_PURE_HANDLERS := [Pure_Code]Pure_Handler {
 	.Var          = handle_var,

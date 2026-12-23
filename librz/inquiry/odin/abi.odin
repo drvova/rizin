@@ -7,6 +7,7 @@
 package rz_inquiry
 
 import "core:c"
+import il "rz:il/odin"
 import util "rz:util/odin"
 
 // Enables RZ_LOG_DEBUG(). Mirrors RZ_BUILD_DEBUG in rz_userconf.h.
@@ -14,193 +15,6 @@ BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
 
 // test_inquiry_layout in test_inquiry_absint.c checks the C side of all layouts
 // in this file and in types.odin.
-
-// Mirrors RzILVarKind.
-Variable_Kind :: enum c.uint {
-	Global,
-	Local,
-	// Bound by a let expression.
-	Local_Pure,
-}
-
-// Mirrors RzILOpPureCode.
-Pure_Code :: enum c.uint {
-	Var,
-	Ite,
-	Let,
-	B0,
-	B1,
-	Inv,
-	And,
-	Or,
-	Xor,
-	Bitv,
-	Msb,
-	Lsb,
-	Is_Zero,
-	Neg,
-	Lognot,
-	Add,
-	Sub,
-	Mul,
-	Div,
-	Sdiv,
-	Mod,
-	Smod,
-	Logand,
-	Logor,
-	Logxor,
-	Shiftr,
-	Shiftl,
-	Eq,
-	Sle,
-	Ule,
-	Cast,
-	Append,
-	Float,
-	Fbits,
-	Is_Finite,
-	Is_Nan,
-	Is_Inf,
-	Is_Fzero,
-	Is_Fneg,
-	Is_Fpos,
-	Fneg,
-	Fabs,
-	Fcast_Int,
-	Fcast_Sint,
-	Fcast_Float,
-	Fcast_Sfloat,
-	Fconvert,
-	Frequal,
-	Fsucc,
-	Fpred,
-	Forder,
-	Fround,
-	Fsqrt,
-	Frsqrt,
-	Fadd,
-	Fsub,
-	Fmul,
-	Fdiv,
-	Fmod,
-	Fhypot,
-	Fpow,
-	Fmad,
-	Frootn,
-	Fpown,
-	Fcompound,
-	Fexcept,
-	Load,
-	Loadw,
-}
-
-// Mirrors RzILOpPure. The union has the members that are used here and the
-// largest one.
-Pure :: struct {
-	code: Pure_Code,
-	op:   struct #raw_union {
-		var:    struct {
-			name: cstring,
-			hash: u64,
-			kind: Variable_Kind,
-		},
-		ite:    struct {
-			condition, x, y: ^Pure,
-		},
-		let:    struct {
-			name:       cstring,
-			hash:       u64,
-			value:      ^Pure,
-			// The scope of the variable, which gives the result.
-			body:       ^Pure,
-		},
-		unop:   struct {
-			x: ^Pure,
-		},
-		binop:  struct {
-			x, y: ^Pure,
-		},
-		bitv:   struct {
-			value: ^util.Bit_Vector,
-		},
-		shift:  struct {
-			fill_bit, x, y: ^Pure,
-		},
-		cast_:  struct {
-			length:      u32,
-			fill, value: ^Pure,
-		},
-		append: struct {
-			high, low: ^Pure,
-		},
-		load:   struct {
-			memory: u32,
-			key:    ^Pure,
-		},
-		loadw:  struct {
-			memory: u32,
-			key:    ^Pure,
-			n_bits: u32,
-		},
-		fmad:   struct {
-			rounding_kind: c.uint,
-			rounding:      rawptr,
-			x, y, z:       ^Pure,
-		},
-	},
-}
-
-// Mirrors RzILOpEffectCode.
-Effect_Code :: enum c.uint {
-	Store,
-	Storew,
-	Empty,
-	Nop,
-	Set,
-	Jmp,
-	Goto,
-	Seq,
-	Blk,
-	Repeat,
-	Branch,
-}
-
-// Mirrors RzILOpEffect.
-Effect :: struct {
-	code: Effect_Code,
-	op:   struct #raw_union {
-		set:    struct {
-			name:     cstring,
-			hash:     u64,
-			is_local: c.bool,
-			x:        ^Pure,
-		},
-		jmp:    struct {
-			destination: ^Pure,
-		},
-		seq:    struct {
-			x, y: ^Effect,
-		},
-		blk:    struct {
-			label:                       cstring,
-			data_effect, control_effect: ^Effect,
-		},
-		repeat: struct {
-			condition:   ^Pure,
-			data_effect: ^Effect,
-		},
-		branch: struct {
-			condition:                 ^Pure,
-			true_effect, false_effect: ^Effect,
-		},
-		// Both RZ_IL_OP_STORE and RZ_IL_OP_STOREW
-		store:  struct {
-			memory:     u32,
-			key, value: ^Pure,
-		},
-	},
-}
 
 // Opaque in C.
 Analysis :: struct {}
@@ -320,7 +134,7 @@ Analysis_Op :: struct {
 	esil:           util.String_Buffer,
 	opex:           rawptr,
 	// Owned, nil if the instruction can't be lifted.
-	il_op:          ^Effect,
+	il_op:          ^il.Effect,
 	reg:            cstring,
 	ireg:           cstring,
 	scale:          u64,
@@ -369,22 +183,10 @@ Analysis_IL_Memory :: struct {
 	buffer:   ^util.Buffer,
 }
 
-// Mirrors RzILRegBindingItem.
-Register_Binding :: struct {
-	name: cstring,
-	size: u32,
-}
-
-// Mirrors RzILRegBinding.
-Register_Bindings :: struct {
-	regs_count: c.size_t,
-	regs:       [^]Register_Binding,
-}
-
 // Mirrors RzAnalysisILContext.
 Analysis_IL_Context :: struct {
 	config:       ^Analysis_IL_Config,
-	reg_bindings: ^Register_Bindings,
+	reg_bindings: ^il.Register_Bindings,
 	// Of Analysis_IL_Memory
 	memory:       util.Vector,
 }
@@ -397,14 +199,7 @@ IO_Map :: struct {
 
 PERM_X :: 1
 
-#assert(len(Pure_Code) == 68)
-#assert(len(Effect_Code) == 11)
-
 when size_of(rawptr) == 8 {
-	#assert(offset_of(Pure, op) == 8)
-	#assert(size_of(Pure) == 48)
-	#assert(offset_of(Effect, op) == 8)
-	#assert(size_of(Effect) == 40)
 	#assert(offset_of(Analysis_Plugin, arch) == 24)
 	#assert(offset_of(Analysis_Plugin, bits) == 48)
 	#assert(offset_of(Analysis_Plugin, il_config) == 128)
@@ -421,8 +216,6 @@ when size_of(rawptr) == 8 {
 	#assert(size_of(Xref) == 24)
 	#assert(offset_of(Analysis_IL_Config, big_endian) == 4)
 	#assert(size_of(Analysis_IL_Memory) == 16)
-	#assert(size_of(Register_Binding) == 16)
-	#assert(size_of(Register_Bindings) == 16)
 	#assert(offset_of(Analysis_IL_Context, memory) == 16)
 	#assert(size_of(Analysis_IL_Context) == 72)
 	#assert(offset_of(IO_Map, perm) == 4)

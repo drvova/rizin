@@ -15,11 +15,6 @@ package rz_il
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_il_float_stringify_rmode :: proc(mode: util.Float_Rounding_Mode) -> cstring ---
-}
-
 // The indentation is the number of spaces in front of an operation, or COMPACT
 // if everything goes into a single line.
 @(private = "file")

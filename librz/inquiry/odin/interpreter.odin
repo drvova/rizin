@@ -12,6 +12,7 @@
 package rz_inquiry
 
 import "core:c"
+import il "rz:il/odin"
 import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
@@ -19,7 +20,6 @@ foreign _ {
 	rz_analysis_plugin_current :: proc(analysis: ^Analysis) -> ^Analysis_Plugin ---
 	rz_analysis_il_context_resolve :: proc(analysis: ^Analysis) -> ^Analysis_IL_Context ---
 	rz_analysis_il_context_free :: proc(il_context: ^Analysis_IL_Context) ---
-	rz_il_var_name_hash :: proc(name: cstring) -> u64 ---
 }
 
 // Whether results are collected, instead of discovering states.
@@ -31,7 +31,7 @@ is_analyzing :: #force_inline proc "contextless" (run: ^Run_Context) -> bool {
 fill_variable_names :: proc "contextless" (instance: ^Instance) -> bool {
 	bindings := instance.il_context.reg_bindings
 	for register in bindings.regs[:bindings.regs_count] {
-		hash := rz_il_var_name_hash(register.name)
+		hash := il.rz_il_var_name_hash(register.name)
 		name := util.rz_str_dup(register.name)
 		if !util.ht_up_insert(instance.variable_names, hash, rawptr(name)) {
 			util.rz_log(

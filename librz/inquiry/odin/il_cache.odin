@@ -6,6 +6,7 @@
 package rz_inquiry
 
 import "core:c"
+import il "rz:il/odin"
 import util "rz:util/odin"
 
 // Instructions of the word size of the architecture which are read at once.
@@ -20,10 +21,6 @@ foreign _ {
 	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
 	rz_io_map_get :: proc(io: ^IO, addr: u64) -> ^IO_Map ---
 	rz_io_nread_at :: proc(io: ^IO, addr: u64, output: [^]u8, length: c.size_t) -> c.int ---
-	rz_il_op_effect_stringify :: proc(effect: ^Effect, output: ^util.String_Buffer, pretty: c.bool) ---
-	rz_il_op_effect_free :: proc(effect: ^Effect) ---
-	rz_il_op_new_nop :: proc() -> ^Effect ---
-	rz_il_op_new_seq :: proc(x, y: ^Effect) -> ^Effect ---
 }
 
 // Mirrors RzILCacheConfig.
@@ -59,7 +56,7 @@ rz_il_cache_block_str :: proc "c" (block: ^IL_Block) -> [^]u8 {
 	util.rz_strbuf_appendf(&output, "[0x%llx, 0x%llx)\n", block.addr, block.addr + u64(block.size))
 	for packet in block_packets(block) {
 		util.rz_strbuf_appendf(&output, "(sz = 0x%llx) ", u64(packet.size))
-		rz_il_op_effect_stringify(packet.effect, &output, false)
+		il.rz_il_op_effect_stringify(packet.effect, &output, false)
 		util.rz_strbuf_append(&output, "\n")
 	}
 	return util.rz_strbuf_drain_nofree(&output)
@@ -71,7 +68,7 @@ free_packet :: proc "c" (pointer: rawptr) {
 	if packet == nil {
 		return
 	}
-	rz_il_op_effect_free(packet.effect)
+	il.rz_il_op_effect_free(packet.effect)
 	util.free(packet)
 }
 
@@ -86,7 +83,7 @@ free_block :: proc "c" (pointer: rawptr) {
 }
 
 @(private = "file")
-is_not_only_fallthrough :: proc "contextless" (effect: ^Effect, fallthrough_addr: u64) -> bool {
+is_not_only_fallthrough :: proc "contextless" (effect: ^il.Effect, fallthrough_addr: u64) -> bool {
 	#partial switch effect.code {
 	case .Jmp:
 		destination := effect.op.jmp.destination
@@ -119,8 +116,8 @@ lift_packets :: proc "contextless" (cache: ^IL_Cache, block: ^IL_Block, buffer: 
 	reorder_delay := util.strcmp(rz_analysis_plugin_current(cache.analysis).arch, "sparc") != 0
 	addr := block.addr
 	packet: ^Instruction_Packet
-	delayed: ^Effect
-	defer rz_il_op_effect_free(delayed)
+	delayed: ^il.Effect
+	defer il.rz_il_op_effect_free(delayed)
 	has_control_flow := false
 	delay := u32(0)
 	for !has_control_flow || delay != 0 {
@@ -141,7 +138,7 @@ lift_packets :: proc "contextless" (cache: ^IL_Cache, block: ^IL_Block, buffer: 
 		if effect != nil {
 			has_control_flow ||= is_not_only_fallthrough(effect, addr + size)
 		} else if .Nop_Unlifted in cache.options {
-			effect = rz_il_op_new_nop()
+			effect = il.rz_il_op_new_nop()
 		} else {
 			return false
 		}
@@ -150,21 +147,21 @@ lift_packets :: proc "contextless" (cache: ^IL_Cache, block: ^IL_Block, buffer: 
 		if delay != 0 {
 			// Run the delay slots before the jump. Their semantics are more
 			// complex, but this is the best approximation until RzArch.
-			delayed = rz_il_op_new_seq(delayed, effect) if delayed != nil else effect
+			delayed = il.rz_il_op_new_seq(delayed, effect) if delayed != nil else effect
 			packet.size += c.size_t(size)
 			delay -= 1
 			if delay == 0 {
 				if reorder_delay {
-					packet.effect = rz_il_op_new_seq(delayed, packet.effect)
+					packet.effect = il.rz_il_op_new_seq(delayed, packet.effect)
 				} else {
-					packet.effect = rz_il_op_new_seq(packet.effect, delayed)
+					packet.effect = il.rz_il_op_new_seq(packet.effect, delayed)
 				}
 				delayed = nil
 			}
 		} else {
 			packet = (^Instruction_Packet)(util.calloc(1, size_of(Instruction_Packet)))
 			if packet == nil {
-				rz_il_op_effect_free(effect)
+				il.rz_il_op_effect_free(effect)
 				return false
 			}
 			packet^ = {effect, c.size_t(size)}

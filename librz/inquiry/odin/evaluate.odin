@@ -7,12 +7,8 @@
 package rz_inquiry
 
 import "core:c"
+import il "rz:il/odin"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_il_var_kind_name :: proc(kind: Variable_Kind) -> cstring ---
-}
 
 Evaluation :: enum {
 	Ok,
@@ -97,7 +93,7 @@ write_variable :: proc "contextless" (run: ^Run_Context, is_local: bool, hash: u
 }
 
 @(private = "file")
-eval_variable :: #force_inline proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) -> Evaluation {
+eval_variable :: #force_inline proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Value) -> Evaluation {
 	variable := &pure.op.var
 	variables: ^util.HtUP
 	switch variable.kind {
@@ -122,7 +118,7 @@ eval_variable :: #force_inline proc "contextless" (run: ^Run_Context, pure: ^Pur
 			.Error,
 			nil,
 			"prototype: VAR failed to evaluate. The %s '%s' doesn't exist.\n",
-			rz_il_var_kind_name(variable.kind),
+			il.rz_il_var_kind_name(variable.kind),
 			variable.name,
 		)
 		return .Error
@@ -136,7 +132,7 @@ eval_variable :: #force_inline proc "contextless" (run: ^Run_Context, pure: ^Pur
 @(private = "file")
 eval_operand :: #force_inline proc "contextless" (
 	run: ^Run_Context,
-	pure: ^Pure,
+	pure: ^il.Pure,
 	output: ^Value,
 	name: cstring,
 ) -> Evaluation {
@@ -149,7 +145,7 @@ eval_operand :: #force_inline proc "contextless" (
 }
 
 @(private = "file")
-eval_let :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) -> Evaluation {
+eval_let :: proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Value) -> Evaluation {
 	domain := domain_of(run)
 	lets := run.state.lets
 	let := &pure.op.let
@@ -192,7 +188,7 @@ eval_let :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) 
 }
 
 @(private = "file")
-eval_ite :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) -> Evaluation {
+eval_ite :: proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Value) -> Evaluation {
 	domain := domain_of(run)
 	ite := &pure.op.ite
 	eval_operand(run, ite.condition, output, "pure->op.ite.condition") or_return
@@ -216,7 +212,7 @@ eval_ite :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) 
 }
 
 @(private = "file")
-eval_binop :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) -> Evaluation {
+eval_binop :: proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Value) -> Evaluation {
 	domain := domain_of(run)
 	x, y := pure.op.binop.x, pure.op.binop.y
 	if pure.code == .Append {
@@ -237,7 +233,7 @@ eval_binop :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value
 }
 
 @(private = "file")
-eval_shift :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) -> Evaluation {
+eval_shift :: proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Value) -> Evaluation {
 	domain := domain_of(run)
 	shift := &pure.op.shift
 	eval_operand(run, shift.x, output, "px") or_return
@@ -258,7 +254,7 @@ eval_shift :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value
 }
 
 @(private = "file")
-eval_cast :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) -> Evaluation {
+eval_cast :: proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Value) -> Evaluation {
 	domain := domain_of(run)
 	cast_ := &pure.op.cast_
 	eval_operand(run, cast_.value, output, "pure->op.cast.val") or_return
@@ -275,7 +271,7 @@ eval_cast :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value)
 // Only loads from a single constant address. If the set of addresses is small,
 // the results of all of them could be joined.
 @(private = "file")
-eval_load :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) -> Evaluation {
+eval_load :: proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Value) -> Evaluation {
 	domain := domain_of(run)
 	// The members of load are also the first ones of loadw.
 	memory := pure.op.load.memory
@@ -333,7 +329,7 @@ eval_load :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value)
 
 // Evaluates pure into output. Any result but .Ok, .Error and .Break is top.
 @(private = "file")
-eval_pure :: proc "contextless" (run: ^Run_Context, pure: ^Pure, output: ^Value) -> Evaluation {
+eval_pure :: proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Value) -> Evaluation {
 	result: Evaluation
 	#partial switch pure.code {
 	case .Let:
@@ -411,7 +407,7 @@ is_return_address :: proc "contextless" (run: ^Run_Context, value: ^Value) -> bo
 // a store, whose memory would have to be set to top as well. That is not done as
 // long as memory is not modelled.
 @(private = "file")
-set_written_variables_to_top :: proc "contextless" (run: ^Run_Context, effect: ^Effect) -> bool {
+set_written_variables_to_top :: proc "contextless" (run: ^Run_Context, effect: ^il.Effect) -> bool {
 	if effect == nil {
 		return true
 	}
@@ -449,7 +445,7 @@ set_written_variables_to_top :: proc "contextless" (run: ^Run_Context, effect: ^
 @(private = "file")
 eval_effect_operand :: #force_inline proc "contextless" (
 	run: ^Run_Context,
-	pure: ^Pure,
+	pure: ^il.Pure,
 	name: cstring,
 ) -> (
 	value: ^Value,
@@ -473,7 +469,7 @@ eval_effect_operand :: #force_inline proc "contextless" (
 @(private = "file")
 eval_sub_effect :: #force_inline proc "contextless" (
 	run: ^Run_Context,
-	effect: ^Effect,
+	effect: ^il.Effect,
 	packet_size: c.size_t,
 	name: cstring,
 ) -> Evaluation {
@@ -485,7 +481,7 @@ eval_sub_effect :: #force_inline proc "contextless" (
 }
 
 @(private = "file")
-eval_set :: proc "contextless" (run: ^Run_Context, effect: ^Effect) -> Evaluation {
+eval_set :: proc "contextless" (run: ^Run_Context, effect: ^il.Effect) -> Evaluation {
 	set := &effect.op.set
 	value := eval_effect_operand(run, set.x, "effect->op.set.x") or_return
 	defer domain_of(run).free(value)
@@ -513,7 +509,7 @@ eval_set :: proc "contextless" (run: ^Run_Context, effect: ^Effect) -> Evaluatio
 }
 
 @(private = "file")
-eval_jump :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_size: c.size_t) -> Evaluation {
+eval_jump :: proc "contextless" (run: ^Run_Context, effect: ^il.Effect, packet_size: c.size_t) -> Evaluation {
 	domain := domain_of(run)
 	value := eval_effect_operand(run, effect.op.jmp.destination, "effect->op.jmp.dst") or_return
 	defer domain.free(value)
@@ -582,7 +578,7 @@ eval_jump :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_size
 
 // Evaluates both arms of a branch and continues with the state of the false one.
 @(private = "file")
-eval_both_arms :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_size: c.size_t) -> Evaluation {
+eval_both_arms :: proc "contextless" (run: ^Run_Context, effect: ^il.Effect, packet_size: c.size_t) -> Evaluation {
 	branch := &effect.op.branch
 	fallthrough_pc := run.state.pc
 	false_state := run.state
@@ -613,7 +609,7 @@ eval_both_arms :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet
 }
 
 @(private = "file")
-eval_branch :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_size: c.size_t) -> Evaluation {
+eval_branch :: proc "contextless" (run: ^Run_Context, effect: ^il.Effect, packet_size: c.size_t) -> Evaluation {
 	domain := domain_of(run)
 	branch := &effect.op.branch
 	condition := eval_effect_operand(run, branch.condition, "effect->op.branch.condition") or_return
@@ -634,7 +630,7 @@ eval_branch :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_si
 // Memory is not modelled, so only the reference and a return address matter.
 // See https://github.com/rizinorg/rizin/issues/6749
 @(private = "file")
-eval_store :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_size: c.size_t) -> Evaluation {
+eval_store :: proc "contextless" (run: ^Run_Context, effect: ^il.Effect, packet_size: c.size_t) -> Evaluation {
 	store := &effect.op.store
 	addr := eval_effect_operand(run, store.key, "key") or_return
 	report_xref(run, packet_size, addr, .Mem_Write)
@@ -652,7 +648,7 @@ eval_store :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_siz
 }
 
 @(private = "file")
-eval_repeat :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_size: c.size_t) -> Evaluation {
+eval_repeat :: proc "contextless" (run: ^Run_Context, effect: ^il.Effect, packet_size: c.size_t) -> Evaluation {
 	domain := domain_of(run)
 	repeat := &effect.op.repeat
 	for runs := 0;; runs += 1 {
@@ -686,7 +682,7 @@ eval_repeat :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_si
 
 // Evaluates an effect of the instruction packet at run.insn_addr on run.state,
 // whose pc must be constant.
-eval_effect :: proc "contextless" (run: ^Run_Context, effect: ^Effect, packet_size: c.size_t) -> Evaluation {
+eval_effect :: proc "contextless" (run: ^Run_Context, effect: ^il.Effect, packet_size: c.size_t) -> Evaluation {
 	if !util.precondition(run.state.pc_state == .Const) {
 		return .Error
 	}
