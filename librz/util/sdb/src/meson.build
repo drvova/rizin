@@ -1,3 +1,4 @@
+# Replaced by the files in ../../odin with the option use_odin.
 libsdb_sources = files(
   'array.c',
   'base64.c',
@@ -14,8 +15,8 @@ libsdb_sources = files(
   'query.c',
   'sdb.c',
   'sdbht.c',
+  'text.c',
   'util.c',
-  'text.c'
 )
 
 libsdb_inc = [platform_inc, include_directories(['..', '.'])]
