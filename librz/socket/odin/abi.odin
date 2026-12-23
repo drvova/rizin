@@ -39,7 +39,7 @@ Socket :: struct {
 
 // Mirrors RzSocketHTTPOptions.
 Socket_HTTP_Options :: struct {
-	// Accepted credentials as cstring, "user:password" in base64
+	// Accepted credentials as cstring, "user:password" after decoding
 	authtokens:     ^util.List,
 	accept_timeout: c.bool,
 	timeout:        c.int,
