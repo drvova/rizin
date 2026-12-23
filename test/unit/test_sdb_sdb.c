@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: pancake <pancake@nopcode.org>
 // SPDX-License-Identifier: MIT
 
+#include "memory_limit.h"
 #include "minunit.h"
 #include <sdb.h>
 #include <fcntl.h>
@@ -664,6 +665,67 @@ bool test_sdb_text_load_path_last_line() {
 	mu_end;
 }
 
+bool test_sdb_text_load_unterminated() {
+	// buffers of the exact size, so that a read behind the end is detected
+	const char *texts[] = { "/", "a=b\n/", "\\", "/sub\n\\/k\\", "/sub\nk=v\\", "/sub\nk=v\\=\\n" };
+	const char *values[] = { NULL, NULL, NULL, NULL, "v", "v=\n" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(texts); i++) {
+		char *buf = rz_mem_dup(texts[i], strlen(texts[i]));
+		Sdb *db = sdb_new0();
+		mu_assert_true(sdb_text_load_buf(db, buf, strlen(texts[i])), "load success");
+		free(buf);
+		mu_assert_streq(sdb_const_get(db, "a"), i == 1 ? "b" : NULL, "root entry");
+		mu_assert_streq(sdb_const_get(sdb_ns(db, "sub", false), "k"), values[i], "last value");
+		sdb_free(db);
+	}
+	mu_end;
+}
+
+#if HAVE_MEMORY_LIMIT
+bool test_sdb_text_load_no_memory() {
+	const size_t size = 8 * MEMORY_LIMIT_SPARE;
+	char *buf = malloc(size);
+	mu_assert_notnull(buf, "allocate text");
+	memset(buf, 'v', size);
+	memcpy(buf, "a=b\nk=", strlen("a=b\nk="));
+	Sdb *db = sdb_new0();
+	struct rlimit old;
+	mu_assert_true(limit_memory(&old), "limit memory");
+	// the last line has to be copied, because there is no space for its terminator
+	bool succ = sdb_text_load_buf(db, buf, size);
+	mu_assert_eq(setrlimit(RLIMIT_AS, &old), 0, "restore limit");
+	free(buf);
+	mu_assert_false(succ, "failure is reported");
+	mu_assert_null(sdb_const_get(db, "k"), "last line is not loaded");
+	sdb_free(db);
+	mu_end;
+}
+#endif
+
+bool test_sdb_text_save_empty_value() {
+	const char *file = ".text_save_empty_value";
+	Sdb *db = sdb_new(NULL, file, 0);
+	mu_assert_true(sdb_disk_create(db), "create db");
+	mu_assert_true(sdb_disk_insert(db, "empty", ""), "insert empty value");
+	mu_assert_true(sdb_disk_insert(db, "key", "value"), "insert value");
+	mu_assert_true(sdb_disk_finish(db), "finish db");
+	unlink(file);
+
+	for (int sort = 0; sort < 2; sort++) {
+		int fd = tmpfile_new(".text_save", NULL, 0);
+		mu_assert_true(sdb_text_save_fd(db, fd, sort), "save success");
+		char buf[64] = { 0 };
+		lseek(fd, 0, SEEK_SET);
+		ssize_t size = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		unlink(".text_save");
+		mu_assert_neq(size, -1, "read");
+		mu_assert_streq(buf, "/\nempty=\nkey=value\n", "text save");
+	}
+	sdb_free(db);
+	mu_end;
+}
+
 bool test_sdb_text_load_file() {
 	close(tmpfile_new(".text_load_simple", text_ref_simple, strlen(text_ref_simple)));
 	Sdb *db = sdb_new0();
@@ -757,6 +819,11 @@ int all_tests() {
 	mu_run_test(test_sdb_text_load_bad_nl);
 	mu_run_test(test_sdb_text_load_broken);
 	mu_run_test(test_sdb_text_load_path_last_line);
+	mu_run_test(test_sdb_text_load_unterminated);
+#if HAVE_MEMORY_LIMIT
+	mu_run_test(test_sdb_text_load_no_memory);
+#endif
+	mu_run_test(test_sdb_text_save_empty_value);
 	mu_run_test(test_sdb_text_load_file);
 	mu_run_test(test_sdb_sync_disk);
 	return tests_passed != tests_run;

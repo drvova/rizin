@@ -237,6 +237,94 @@ bool test_sdb_diff_kv_value() {
 	mu_end;
 }
 
+static Sdb *sdb_with_empty_value(const char *file, const char *key, const char *value) {
+	Sdb *db = sdb_new(NULL, file, 0);
+	sdb_disk_create(db);
+	sdb_disk_insert(db, "empty", "");
+	sdb_disk_insert(db, key, value);
+	sdb_disk_finish(db);
+	unlink(file);
+	return db;
+}
+
+bool test_sdb_diff_empty_value() {
+	Sdb *a = sdb_with_empty_value(".empty_value_a.sdb", "key", "value");
+	mu_assert("equal to itself (no diff)", diff_str(a, a, NULL));
+
+	Sdb *b = sdb_new0();
+	sdb_set(b, "key", "value");
+	char *diff;
+	mu_assert("empty value removed (no diff)", diff_str(a, b, NULL));
+	mu_assert("empty value added (diff)", diff_str(b, a, &diff));
+	mu_assert_streq(diff, "", "empty value is not reported");
+	free(diff);
+
+	sdb_set(b, "empty", "filled");
+	mu_assert("value set (diff)", !diff_str(a, b, &diff));
+	mu_assert_streq(diff, "+   empty=filled\n", "value is reported once");
+	free(diff);
+	mu_assert("value unset (diff)", !diff_str(b, a, &diff));
+	mu_assert_streq(diff, "-   empty=filled\n", "value is reported once");
+	free(diff);
+
+	Sdb *with_ns = sdb_new0();
+	Sdb *without_ns = sdb_new0();
+	sdb_ns_set(with_ns, "ns", a);
+	mu_assert("ns removed (diff)", !diff_str(with_ns, without_ns, &diff));
+	mu_assert_streq(diff, "-NS ns\n-   ns/key=value\n", "empty value in a ns is not reported");
+	free(diff);
+
+	test_sdb_free(with_ns);
+	test_sdb_free(without_ns);
+	test_sdb_free(a);
+	test_sdb_free(b);
+	mu_end;
+}
+
+bool test_sdb_diff_format() {
+	RzList *path = rz_list_newf(NULL);
+	rz_list_append(path, "a");
+	rz_list_append(path, "bc");
+	const SdbDiff kv = { path, "key", "value", true };
+	const SdbDiff ns = { path, "key", NULL, false };
+	const char *expect = "+   a/bc/key=value";
+	const int length = strlen(expect);
+	char buf[32];
+	for (int size = 0; size <= length + 2; size++) {
+		memset(buf, 'x', sizeof(buf));
+		mu_assert_eq(sdb_diff_format(buf, size, &kv), length, "full length is returned");
+		int written = RZ_MIN(size - 1, length);
+		if (size) {
+			mu_assert_memeq((ut8 *)buf, (ut8 *)expect, written, "truncated text");
+			mu_assert_eq(buf[written], '\0', "terminated");
+		}
+		mu_assert_eq(buf[size ? written + 1 : 0], 'x', "nothing is written behind the end");
+	}
+	mu_assert_eq(sdb_diff_format(NULL, 0, &kv), length, "only measure");
+	buf[0] = 'x';
+	mu_assert_eq(sdb_diff_format(buf, -1, &kv), length, "negative size");
+	mu_assert_eq(buf[0], 'x', "nothing is written without space");
+	mu_assert_eq(sdb_diff_format(buf, sizeof(buf), &ns), strlen("-NS a/bc/key"), "namespace");
+	mu_assert_streq(buf, "-NS a/bc/key", "namespace");
+	rz_list_free(path);
+	mu_end;
+}
+
+bool test_sdb_layout() {
+#if __SIZEOF_POINTER__ == 8
+	mu_assert_eq(rz_offsetof(SdbDiff, path), 0, "SdbDiff.path");
+	mu_assert_eq(rz_offsetof(SdbDiff, k), 8, "SdbDiff.k");
+	mu_assert_eq(rz_offsetof(SdbDiff, v), 16, "SdbDiff.v");
+	mu_assert_eq(rz_offsetof(SdbDiff, add), 24, "SdbDiff.add");
+	mu_assert_eq(sizeof(SdbDiff), 32, "SdbDiff");
+	mu_assert_eq(rz_offsetof(SdbNs, name), 0, "SdbNs.name");
+	mu_assert_eq(rz_offsetof(SdbNs, hash), 8, "SdbNs.hash");
+	mu_assert_eq(rz_offsetof(SdbNs, sdb), 16, "SdbNs.sdb");
+	mu_assert_eq(sizeof(SdbNs), 24, "SdbNs");
+#endif
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_sdb_diff_equal_empty);
 	mu_run_test(test_sdb_diff_equal);
@@ -245,6 +333,9 @@ int all_tests() {
 	mu_run_test(test_sdb_diff_ns_sub);
 	mu_run_test(test_sdb_diff_kv);
 	mu_run_test(test_sdb_diff_kv_value);
+	mu_run_test(test_sdb_diff_empty_value);
+	mu_run_test(test_sdb_diff_format);
+	mu_run_test(test_sdb_layout);
 	return tests_passed != tests_run;
 }
 

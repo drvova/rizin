@@ -204,7 +204,10 @@ static bool save_kv_cb(void *user, const SdbKv *kv) {
 	SdbTextBuf *tb = (SdbTextBuf *)user;
 	write_key(tb, sdbkv_key(kv));
 	text_buf_write(tb, "=", 1);
-	write_value(tb, sdbkv_value(kv));
+	// a pair without a value, e.g. an empty one from the disk, has no string
+	if (sdbkv_value(kv)) {
+		write_value(tb, sdbkv_value(kv));
+	}
 	text_buf_write(tb, "\n", 1);
 	return true;
 }
@@ -217,6 +220,9 @@ static bool text_save(Sdb *s, SdbTextBuf *tb, bool sort, RzList /*<char *>*/ *pa
 	// k=v entries
 	if (sort) {
 		RzPVector *items = sdb_get_items(s, true);
+		if (!items) {
+			return false;
+		}
 		void **it;
 		rz_pvector_foreach (items, it) {
 			SdbKv *kv = *it;
@@ -230,23 +236,33 @@ static bool text_save(Sdb *s, SdbTextBuf *tb, bool sort, RzList /*<char *>*/ *pa
 
 	// sub-namespaces
 	RzList *l = s->ns;
-	if (sort) {
+	if (sort && l) {
 		l = rz_list_clone(l);
+		if (!l) {
+			return false;
+		}
 		rz_list_sort(l, cmp_ns, NULL);
 	}
+	bool ret = true;
 	SdbNs *ns;
 	RzListIter *it;
 	rz_list_foreach (l, it, ns) {
 		text_buf_write(tb, "\n", 1);
-		rz_list_append(path, ns->name);
-		text_save(ns->sdb, tb, sort, path);
+		if (!rz_list_append(path, ns->name)) {
+			ret = false;
+			break;
+		}
+		ret = text_save(ns->sdb, tb, sort, path);
 		rz_list_pop(path);
+		if (!ret) {
+			break;
+		}
 	}
 	if (l != s->ns) {
 		rz_list_free(l);
 	}
 
-	return true;
+	return ret;
 }
 
 /**
@@ -385,7 +401,6 @@ static void load_process_single_char(LoadCtx *ctx) {
 			ctx->state = STATE_PATH;
 			ctx->token_begin = ctx->pos + 1;
 			ctx->pos++;
-			c = ctx->buf[ctx->pos];
 			return;
 		}
 		ctx->state = STATE_KEY;
@@ -467,6 +482,13 @@ static bool load_ctx_init(LoadCtx *ctx, Sdb *s, char *buf, size_t sz) {
 	return true;
 }
 
+/**
+ * \brief Load data in plaintext format into an Sdb database.
+ * \param s Sdb instance which the entries and namespaces are added to
+ * \param buf Data to load, does not have to be NUL-terminated. It is modified by unescaping in place.
+ * \param sz Size of \p buf
+ * \return false on allocation failure, in which case only a part of the data is loaded. Malformed lines are ignored.
+ */
 RZ_API bool sdb_text_load_buf(Sdb *s, char *buf, size_t sz) {
 	if (!sz) {
 		return true;
@@ -480,7 +502,7 @@ RZ_API bool sdb_text_load_buf(Sdb *s, char *buf, size_t sz) {
 		load_process_single_char(&ctx);
 	}
 	if (ctx.line_begin < ctx.bufsz && ctx.state != STATE_NEWLINE) {
-		load_process_final_line(&ctx);
+		ret = load_process_final_line(&ctx);
 	}
 	load_ctx_fini(&ctx);
 	return ret;

@@ -5,6 +5,8 @@
 
 RZ_API int sdb_diff_format(char *str, int size, const SdbDiff *diff) {
 	int r = 0;
+	// snprintf() would take a negative size for a huge one
+	size = RZ_MAX(size, 0);
 #define APPENDF(...) \
 	do { \
 		int sr = snprintf(str, size, __VA_ARGS__); \
@@ -76,8 +78,16 @@ typedef struct sdb_diff_kv_cb_ctx {
 	bool add;
 } SdbDiffKVCbCtx;
 
+// Keys with an empty value count as not set, but can be stored on the disk.
+static inline bool is_unset(const SdbKv *kv) {
+	return !sdbkv_value(kv) || !*sdbkv_value(kv);
+}
+
 static bool sdb_diff_report_kv_cb(void *user, const SdbKv *kv) {
 	const SdbDiffKVCbCtx *ctx = user;
+	if (is_unset(kv)) {
+		return true;
+	}
 	sdb_diff_report_kv(ctx->ctx, sdbkv_key(kv), sdbkv_value(kv), ctx->add);
 	return true;
 }
@@ -100,6 +110,9 @@ static void sdb_diff_report(SdbDiffCtx *ctx, Sdb *sdb, bool add) {
 
 static bool sdb_diff_kv_cb(void *user, const SdbKv *kv) {
 	const SdbDiffKVCbCtx *ctx = user;
+	if (is_unset(kv)) {
+		return true;
+	}
 	const char *k = sdbkv_key(kv);
 	const char *v = sdbkv_value(kv);
 	Sdb *other = ctx->add ? ctx->ctx->a : ctx->ctx->b;

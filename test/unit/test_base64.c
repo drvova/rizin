@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util.h>
+#include <limits.h>
+#include "memory_limit.h"
 #include "minunit.h"
 
 bool test_rz_base64_decode_dyn(void) {
@@ -52,6 +54,32 @@ bool test_sdb_decode_invalid(void) {
 	mu_end;
 }
 
+bool test_sdb_encode(void) {
+	char *out = sdb_encode((const ut8 *)"AAA\0B", 5);
+	mu_assert_streq(out, "QUFBAEI=", "binary data");
+	free(out);
+	out = sdb_encode((const ut8 *)"AAA", -1);
+	mu_assert_streq(out, "QUFB", "string");
+	free(out);
+	out = sdb_encode((const ut8 *)"AAA", 0);
+	mu_assert_streq(out, "", "no data");
+	free(out);
+	mu_assert_null(sdb_encode(NULL, 3), "NULL");
+	mu_end;
+}
+
+#if HAVE_MEMORY_LIMIT
+bool test_sdb_encode_no_memory(void) {
+	struct rlimit old;
+	mu_assert_true(limit_memory(&old), "limit memory");
+	// the size of the output must not overflow, the input is not read without memory for it
+	char *out = sdb_encode((const ut8 *)"AAA", INT_MAX);
+	mu_assert_eq(setrlimit(RLIMIT_AS, &old), 0, "restore limit");
+	mu_assert_null(out, "no memory for the output");
+	mu_end;
+}
+#endif
+
 int test_rz_base64_encode_dyn(void) {
 	char *hello = rz_base64_encode_dyn((const ut8 *)"hello", 6);
 	mu_assert_streq(hello, "aGVsbG8A", "base64_encode_dyn");
@@ -91,6 +119,10 @@ int all_tests() {
 	mu_run_test(test_rz_base64_decode);
 	mu_run_test(test_rz_base64_decode_invalid);
 	mu_run_test(test_sdb_decode_invalid);
+	mu_run_test(test_sdb_encode);
+#if HAVE_MEMORY_LIMIT
+	mu_run_test(test_sdb_encode_no_memory);
+#endif
 	mu_run_test(test_rz_base64_encode_dyn);
 	mu_run_test(test_rz_base64_encode);
 	mu_run_test(test_rz_base64_decode_offby1);
