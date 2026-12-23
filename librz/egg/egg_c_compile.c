@@ -17,8 +17,8 @@ typedef struct egg_c_config {
 typedef struct c_env_s {
 	const char *asm_text_segment; ///< hardcoded `.text` segment name to use for dumping the compiled code.
 	const char *asm_text_header; ///< hardcoded header of the assembly.
-	char *exe_objcopy; ///< objcopy exec
-	char *exe_compiler; ///< compiler exec
+	char *exe_objcopy; ///< objcopy as the start of a shell command
+	char *exe_compiler; ///< compiler as the start of a shell command
 	char *cflags; ///< compiler CFLAGS
 	char *ldflags; ///< compiler LDFLAGS
 } c_env_t;
@@ -120,11 +120,38 @@ const egg_c_config_t c_configs[] = {
 	},
 };
 
-static char *egg_find_executable(const char *env_name, const char *exes[], const size_t length) {
+/**
+ * \brief Quotes \p path for the shell, and such that no program takes it for an option or a response file.
+ */
+static RZ_OWN char *egg_quote_path(RZ_NONNULL const char *path) {
+	char *escaped = rz_str_escape_sh(path);
+	if (!escaped) {
+		return NULL;
+	}
+	const char *prefix = *path == '-' || *path == '@' ? "." RZ_SYS_DIR : "";
+	char *quoted = rz_str_newf("\"%s%s\"", prefix, escaped);
+	free(escaped);
+	return quoted;
+}
+
+/**
+ * \brief Finds a program and returns it as the start of a shell command, or NULL.
+ *
+ * The environment variable has priority over \p exes. It is the path of the program, or the
+ * program and its arguments, as in `CC="ccache gcc"`.
+ */
+static RZ_OWN char *egg_find_executable(const char *env_name, const char *exes[], const size_t length) {
 	char *output = rz_sys_getenv(env_name);
 	if (RZ_STR_ISNOTEMPTY(output)) {
+		if (rz_file_exists(output)) {
+			char *quoted = egg_quote_path(output);
+			free(output);
+			return quoted;
+		}
+		rz_str_sanitize(output);
 		return output;
 	}
+	free(output);
 
 	for (size_t i = 0; i < length; i++) {
 		output = rz_file_path(exes[i]);
@@ -132,7 +159,9 @@ static char *egg_find_executable(const char *env_name, const char *exes[], const
 			free(output);
 			continue;
 		}
-		return output;
+		char *quoted = egg_quote_path(output);
+		free(output);
+		return quoted;
 	}
 	return NULL;
 }
@@ -176,14 +205,17 @@ static char *egg_find_sflib(RzPath *sys_path, const char *triplet) {
 
 static char *egg_get_cflags(const egg_c_config_t *config, RzPath *sys_path, const char *triplet) {
 	char *sflib_path = egg_find_sflib(sys_path, triplet);
+	char *sflib_quoted = egg_quote_path(rz_str_get(sflib_path));
 	char *env_cflags = rz_sys_getenv("CFLAGS");
 	char *cflags = rz_str_newf("%s %s"
 				   " -fno-stack-protector"
 				   " -nostdinc"
 				   " -fPIC"
 				   " -fPIE"
-				   " -include '%s'",
-		rz_str_get(env_cflags), rz_str_get(config->add_cflags), rz_str_get(sflib_path));
+				   " -include %s"
+				   " -S",
+		rz_str_get(env_cflags), rz_str_get(config->add_cflags), rz_str_get(sflib_quoted));
+	free(sflib_quoted);
 	free(sflib_path);
 	free(env_cflags);
 	return cflags;
@@ -251,7 +283,6 @@ static c_env_t *egg_c_env_new(RzPath *sys_path, const char *arch, const char *os
 		return NULL;
 	}
 
-	rz_str_sanitize(env->exe_compiler);
 	return env;
 }
 
@@ -286,12 +317,13 @@ static bool egg_append_tmp_to_assembly_file(const char *outfile_tmp, const char 
 	buffer = rz_str_replace(buffer, "get_pc_thunk.bx", "__getesp__", true);
 
 	const char *words[] = { ".cstring", "size", "___main", "section", "__alloca", "zero", "cfi" };
+	// the replaced words were longer
+	buffer_size = strlen(buffer);
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(words); i++) {
 		egg_str_strip_line(buffer, buffer_size, words[i]);
 	}
 
-	// the buffer size contains also the `\0` char
-	if (!rz_file_dump(assembly_file, (const ut8 *)buffer, buffer_size - 1, true)) {
+	if (!rz_file_dump(assembly_file, (const ut8 *)buffer, (int)buffer_size, true)) {
 		RZ_LOG_ERROR("egg: Error while opening %s\n", assembly_file);
 		goto fail;
 	}
@@ -304,17 +336,18 @@ fail:
 	return false;
 }
 
-static bool egg_compile_c_source_to_assembly(const c_env_t *env, const char *infile_C, const char *outfile_tmp) {
-	char *cmd = rz_str_newf("'%s' %s -o '%s' -S '%s'", env->exe_compiler, env->cflags, outfile_tmp, infile_C);
-	RZ_LOG_INFO("egg: executing sys command: %s\n", cmd);
-	int rc = rz_sys_system(cmd);
-	free(cmd);
-	// when zero, then no error.
-	return !rc;
-}
-
-static bool egg_compile_assembly_to_object(const c_env_t *env, const char *infile_asm, const char *outfile_obj) {
-	char *cmd = rz_str_newf("'%s' %s -o '%s' '%s'", env->exe_compiler, env->ldflags, outfile_obj, infile_asm);
+/**
+ * \brief Runs `<program> <options> "<infile>" <out_option> "<outfile>"` in the shell.
+ */
+static bool egg_run_program(const char *program, const char *options, const char *infile, const char *out_option, const char *outfile) {
+	char *infile_quoted = egg_quote_path(infile);
+	char *outfile_quoted = egg_quote_path(outfile);
+	char *cmd = infile_quoted && outfile_quoted ? rz_str_newf("%s %s %s %s %s", program, options, infile_quoted, out_option, outfile_quoted) : NULL;
+	free(infile_quoted);
+	free(outfile_quoted);
+	if (!cmd) {
+		return false;
+	}
 	RZ_LOG_INFO("egg: executing command: %s\n", cmd);
 	int rc = rz_sys_system(cmd);
 	free(cmd);
@@ -360,15 +393,6 @@ end:
 	return ok;
 }
 
-static bool egg_link_object_via_objdump(const c_env_t *env, const char *infile_obj, const char *outfile_text) {
-	char *cmd = rz_str_newf("'%s' -j .text -O binary '%s' '%s'", env->exe_objcopy, infile_obj, outfile_text);
-	RZ_LOG_INFO("egg: executing command: %s\n", cmd);
-	int rc = rz_sys_system(cmd);
-	free(cmd);
-	// when zero, then no error.
-	return !rc;
-}
-
 static bool egg_link_object(const c_env_t *env, const char *infile_obj, const char *outfile_text) {
 	if (egg_link_object_via_rz_bin(env, infile_obj, outfile_text)) {
 		return true;
@@ -376,11 +400,69 @@ static bool egg_link_object(const c_env_t *env, const char *infile_obj, const ch
 		return false;
 	}
 	RZ_LOG_WARN("egg: cannot dump the '%s' section of %s, using objcopy instead.\n", env->asm_text_segment, infile_obj);
-	return egg_link_object_via_objdump(env, infile_obj, outfile_text);
+	return egg_run_program(env->exe_objcopy, "-j .text -O binary", infile_obj, "", outfile_text);
 }
 
 /**
- * \brief      Compiles a given C source and returns the file path hexdump of the compiled code.
+ * \brief Creates a new directory for temporary files, in which only the current user can create files.
+ */
+static RZ_OWN char *egg_new_temporary_directory(void) {
+	const int attempts = 16;
+	for (int i = 0; i < attempts; i++) {
+		char *directory = rz_file_temp("rz_egg");
+		// fails if anything with this name exists, also a link
+		if (!directory || rz_sys_mkdir(directory)) {
+			return directory;
+		}
+		const bool is_used = rz_file_exists(directory);
+		free(directory);
+		if (!is_used) {
+			return NULL;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * \brief Writes the machine code of \p source_file to the new file \p outfile_text. Creates its other files in \p directory.
+ */
+static bool egg_compile_c_source(const c_env_t *env, const char *source_file, const char *directory, const char *outfile_text) {
+	bool ok = false;
+	char *outfile_tmp = rz_file_path_join(directory, "egg.tmp");
+	char *outfile_asm = rz_file_path_join(directory, "egg.s");
+	char *outfile_obj = rz_file_path_join(directory, "egg.o");
+	char *outfile_bin = rz_file_path_join(directory, "egg.text");
+	if (!outfile_tmp || !outfile_asm || !outfile_obj || !outfile_bin) {
+		RZ_LOG_ERROR("egg: failed to allocate memory\n");
+	} else if (!rz_file_dump(outfile_asm, (const ut8 *)env->asm_text_header, strlen(env->asm_text_header), false)) {
+		RZ_LOG_ERROR("egg: Error while opening %s\n", outfile_asm);
+	} else if (!egg_run_program(env->exe_compiler, env->cflags, source_file, "-o", outfile_tmp)) {
+		RZ_LOG_ERROR("egg: failed to compile source file: %s\n", source_file);
+	} else if (!egg_append_tmp_to_assembly_file(outfile_tmp, outfile_asm)) {
+		RZ_LOG_ERROR("egg: failed to append '%s' to %s\n", outfile_tmp, outfile_asm);
+	} else if (!egg_run_program(env->exe_compiler, env->ldflags, outfile_asm, "-o", outfile_obj)) {
+		RZ_LOG_ERROR("egg: failed to compile to object file: %s\n", outfile_asm);
+	} else if (!egg_link_object(env, outfile_obj, outfile_bin) || !rz_file_copy(outfile_bin, outfile_text)) {
+		RZ_LOG_ERROR("egg: failed to link object: %s\n", outfile_obj);
+	} else {
+		ok = true;
+	}
+
+	rz_file_rm(outfile_tmp);
+	rz_file_rm(outfile_asm);
+	rz_file_rm(outfile_obj);
+	rz_file_rm(outfile_bin);
+	free(outfile_tmp);
+	free(outfile_asm);
+	free(outfile_obj);
+	free(outfile_bin);
+	return ok;
+}
+
+/**
+ * \brief      Compiles a given C source and returns the path of a file with the raw bytes of the compiled code.
+ *
+ * All files are created in the directory for temporary files, none next to the source.
  *
  * \param[in]  source_file  The file
  * \param[in]  arch         The arch name
@@ -388,60 +470,31 @@ static bool egg_link_object(const c_env_t *env, const char *infile_obj, const ch
  * \param[in]  bits         The arch bits
  * \param      sys_path     The system path
  *
- * \return     { description_of_the_return_value }
+ * \return     The path of a new temporary file, which the caller has to remove, or NULL on failure.
  */
 RZ_API RZ_OWN char *rz_egg_compile_c_source(RZ_NONNULL const char *source_file, RZ_NONNULL const char *arch, RZ_NONNULL const char *os, int bits, RZ_BORROW RZ_NONNULL RzPath *sys_path) {
 	rz_return_val_if_fail(sys_path && source_file && arch && os, NULL);
 
-	bool ok = true;
-	c_env_t *env = NULL;
-	char *outfile_tmp = rz_str_newf("%s.tmp", source_file);
-	char *outfile_asm = rz_str_newf("%s.s", source_file);
-	char *outfile_obj = rz_str_newf("%s.o", source_file);
-	char *outfile_text = rz_str_newf("%s.text", source_file);
-	if (!outfile_tmp || !outfile_asm || !outfile_obj || !outfile_text) {
-		RZ_LOG_ERROR("egg: failed to allocate memory\n");
-		ok = false;
-		goto fail;
-	}
-
-	if (!(env = egg_c_env_new(sys_path, arch, os, bits))) {
+	c_env_t *env = egg_c_env_new(sys_path, arch, os, bits);
+	if (!env) {
 		RZ_LOG_ERROR("egg: failed to initialize C environment for '%s-%s-%d'\n", os, arch, bits);
-		ok = false;
-		goto fail;
+		return NULL;
 	}
 
-	// prepare assembly file.
-	if (!rz_file_dump(outfile_asm, (const ut8 *)env->asm_text_header, strlen(env->asm_text_header), false)) {
-		RZ_LOG_ERROR("egg: Error while opening %s\n", outfile_asm);
-		ok = false;
-	} else if (!egg_compile_c_source_to_assembly(env, source_file, outfile_tmp)) {
-		RZ_LOG_ERROR("egg: failed to compile source file: %s\n", source_file);
-		ok = false;
-	} else if (!egg_append_tmp_to_assembly_file(outfile_tmp, outfile_asm)) {
-		RZ_LOG_ERROR("egg: failed to append '%s' to %s\n", outfile_tmp, outfile_asm);
-		ok = false;
-	} else if (!egg_compile_assembly_to_object(env, outfile_asm, outfile_obj)) {
-		RZ_LOG_ERROR("egg: failed to compile to object file: %s\n", outfile_asm);
-		ok = false;
-	} else if (!egg_link_object(env, outfile_obj, outfile_text)) {
-		RZ_LOG_ERROR("egg: failed to link object: %s\n", outfile_obj);
-		ok = false;
+	char *outfile_text = NULL;
+	char *directory = egg_new_temporary_directory();
+	int fd = directory ? rz_file_mkstemp("egg", &outfile_text) : -1;
+	if (fd < 0) {
+		RZ_LOG_ERROR("egg: failed to create the temporary files\n");
+	} else {
+		close(fd);
+		if (!egg_compile_c_source(env, source_file, directory, outfile_text)) {
+			rz_file_rm(outfile_text);
+			RZ_FREE(outfile_text);
+		}
 	}
-
-	// cleanup.
-	rz_file_rm(outfile_tmp);
-	rz_file_rm(outfile_asm);
-	rz_file_rm(outfile_obj);
-
-fail:
-	free(outfile_tmp);
-	free(outfile_asm);
-	free(outfile_obj);
-	if (!ok) {
-		RZ_FREE(outfile_text)
-	}
+	rz_file_rm(directory);
+	free(directory);
 	egg_c_env_free(env);
-
 	return outfile_text;
 }
