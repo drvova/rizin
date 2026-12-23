@@ -10,6 +10,11 @@ rz_inquiry_sources = [
   'absint/state.c',
 ]
 
+if use_odin
+  subdir('odin')
+  rz_inquiry_sources = [rz_inquiry_odin]
+endif
+
 rz_inquiry_inc = [platform_inc]
 
 rz_inquiry = library('rz_inquiry', rz_inquiry_sources,
@@ -29,6 +34,7 @@ rz_inquiry = library('rz_inquiry', rz_inquiry_sources,
     rz_type_dep,
     rz_util_dep,
   ],
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

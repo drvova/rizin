@@ -30,15 +30,20 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | `rz_crypto` | [librz/crypto/odin](../librz/crypto/odin) | all; AES comes from nettle |
 | `rz_demangler` | [librz/demangler/odin](../librz/demangler/odin) | all |
 | `rz_diff` | [librz/diff/odin](../librz/diff/odin) | all |
+| `rz_egg` | [librz/egg/odin](../librz/egg/odin) | all |
 | `rz_flag` | [librz/flag/odin](../librz/flag/odin) | all |
 | `rz_hash` | [librz/hash/odin](../librz/hash/odin) | all; xxhash and BLAKE come from `subprojects` |
+| `rz_inquiry` | [librz/inquiry/odin](../librz/inquiry/odin) | all |
+| `rz_lang` | [librz/lang/odin](../librz/lang/odin) | all |
 | `rz_magic` | [librz/magic/odin](../librz/magic/odin) | all |
 | `rz_mark` | [librz/mark/odin](../librz/mark/odin) | all |
 | `rz_reg` | [librz/reg/odin](../librz/reg/odin) | all |
+| `rz_search` | [librz/search/odin](../librz/search/odin) | all |
+| `rz_sign` | [librz/sign/odin](../librz/sign/odin) | all |
 | `rz_socket` | [librz/socket/odin](../librz/socket/odin) | all, but only used without OpenSSL |
 | `rz_syscall` | [librz/syscall/odin](../librz/syscall/odin) | all |
 
-No other library has been started. This is about 11% of the C code in `librz` and
+No other library has been started. This is about 14% of the C code in `librz` and
 `binrz`. The files `<library>_plugins.c` with the table of the configured plugins
 belong to the Odin build. These files of `rz_util` stay in C:
 

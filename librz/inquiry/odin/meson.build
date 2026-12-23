@@ -1,0 +1,23 @@
+rz_inquiry_odin = custom_target('rz_inquiry_odin',
+  input: files(
+    'abi.odin',
+    'block.odin',
+    'driver.odin',
+    'evaluate.odin',
+    'il_cache.odin',
+    'interpreter.odin',
+    'result.odin',
+    'state.odin',
+    'types.odin',
+    'value_domain_constant.odin',
+  ),
+  output: 'rz_inquiry_odin.o',
+  command: [
+    odin_exe, 'build', meson.current_source_dir(),
+    odin_args,
+    odin_import_args,
+    odin_config,
+    '-out:@OUTPUT@',
+  ],
+  depends: rz_util_odin_bindings,
+)
