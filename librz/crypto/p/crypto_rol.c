@@ -60,6 +60,13 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 		eprintf("Use ROR algorithm to decrypt\n");
 		return false;
 	}
+	if (st->key_size < 1) {
+		// no valid key was set
+		return false;
+	}
+	if (!buf && len > 0) {
+		return false;
+	}
 	ut8 *obuf = calloc(1, len);
 	if (!obuf) {
 		return false;

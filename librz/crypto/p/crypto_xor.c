@@ -16,12 +16,13 @@ static bool xor_init_state(struct xor_state *const state, const ut8 *key, int ke
 	if (!state || !key || keylen < 1) { // || keylen > MAX_xor_KEY_SIZE) {
 		return false;
 	}
-	state->key_size = keylen;
-	state->key = malloc(keylen);
-	if (!state->key) {
+	ut8 *copy = rz_mem_dup(key, keylen);
+	if (!copy) {
 		return false;
 	}
-	memcpy(state->key, key, keylen);
+	free(state->key);
+	state->key = copy;
+	state->key_size = keylen;
 	return true;
 }
 
@@ -55,6 +56,13 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, false);
 	struct xor_state *st = (struct xor_state *)cry->user;
 
+	if (!st->key) {
+		// no valid key was set
+		return false;
+	}
+	if (!buf && len > 0) {
+		return false;
+	}
 	ut8 *obuf = calloc(1, len);
 	if (!obuf) {
 		return false;

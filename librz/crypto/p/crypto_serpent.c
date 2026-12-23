@@ -36,7 +36,7 @@ static bool serpent_use(const char *algo) {
 static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, 0);
 	serpent_state_t *st = (serpent_state_t *)cry->user;
-	if (len < 1) {
+	if (!buf || len < 1 || len > INT_MAX - BLOCK_SIZE || !st->key_size) {
 		return false;
 	}
 

@@ -5,7 +5,7 @@
 #include <rz_crypto.h>
 #include <rz_util.h>
 
-int mod(int a, int b) {
+static int mod(int a, int b) {
 	if (b < 0) {
 		return mod(-a, -b);
 	}
@@ -16,9 +16,14 @@ int mod(int a, int b) {
 	return ret;
 }
 
+#define MAX_ROT_KEY_SIZE 8
+
+// The key is a decimal number, which is not terminated.
 static bool rot_init_state(ut8 *rotkey, const ut8 *key, int keylen) {
-	if (rotkey && key && keylen > 0) {
-		int i = atoi((const char *)key);
+	if (rotkey && key && keylen > 0 && keylen <= MAX_ROT_KEY_SIZE) {
+		char number[MAX_ROT_KEY_SIZE + 1] = { 0 };
+		memcpy(number, key, keylen);
+		int i = atoi(number);
 		*rotkey = (ut8)mod(i, 26);
 		return true;
 	}
@@ -58,7 +63,7 @@ static bool rot_set_key(RzCrypto *cry, const ut8 *key, int keylen, int mode, int
 	rz_return_val_if_fail(cry->user && key, false);
 	ut8 *rot_key = (ut8 *)cry->user;
 
-	if (keylen > (sizeof(ut8) * 8) || keylen < 0) {
+	if (keylen > MAX_ROT_KEY_SIZE || keylen < 0) {
 		return false;
 	}
 
@@ -80,6 +85,9 @@ static bool update(RzCrypto *cry, const ut8 *buf, int len) {
 	rz_return_val_if_fail(cry->user, false);
 	ut8 *rot_key = (ut8 *)cry->user;
 
+	if (!buf && len > 0) {
+		return false;
+	}
 	ut8 *obuf = calloc(1, len);
 	if (!obuf) {
 		return false;
