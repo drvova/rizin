@@ -443,12 +443,10 @@ static int rz_line_readchar_utf8(RzLine *line, ut8 *s, int maxlen) {
 	}
 	for (i = 1; i < len; i++) {
 		int ch = rz_cons_readchar(line->cons);
-		if (ch != -1) {
-			s[i] = ch;
-		}
-		if ((s[i] & 0xc0) != 0x80) {
+		if (ch == -1 || (ch & 0xc0) != 0x80) {
 			return -1;
 		}
+		s[i] = ch;
 	}
 	return len;
 }
@@ -966,7 +964,7 @@ RZ_API void rz_line_autocomplete(RZ_NONNULL RzLine *line) {
 	char *p;
 	char *del_text = NULL;
 	const char **argv = NULL;
-	int argc = 0, i, j, plen;
+	int argc = 0, plen;
 	bool opt = false;
 	RzCons *cons = line->cons;
 
@@ -1061,34 +1059,22 @@ RZ_API void rz_line_autocomplete(RZ_NONNULL RzLine *line) {
 	} else if (argc > 0) {
 		if (*p) {
 			const char *t = line->buffer.data + line->buffer.index;
-			const char *root = argv[0];
-			int min_common_len = strlen(root);
+			char *common = get_max_common_pfx(&line->completion.args);
+			const int min_common_len = common ? strlen(common) : 0;
 			size_t len_t = strlen(t);
-
-			// try to autocomplete argument
-			for (i = 0; i < argc; i++) {
-				j = 0;
-				if (!argv[i]) {
-					break;
-				}
-				while (argv[i][j] == root[j] && root[j] != '\0')
-					j++;
-				if (j < min_common_len) {
-					min_common_len = j;
-				}
-				root = argv[i];
-			}
-			min_common_len = trim_common_len(root, min_common_len);
 			if (min_common_len + len_t < plen) {
 				memmove(p + min_common_len, t, len_t + 1);
-				memmove(p, root, min_common_len);
+				if (min_common_len > 0) {
+					memcpy(p, common, min_common_len);
+				}
 				line->buffer.length = strlen(line->buffer.data);
 				line->buffer.index = (p - line->buffer.data) + min_common_len;
 			}
+			free(common);
 		}
 	}
 
-	if (rz_str_cmp(del_text, line->buffer.data, line->buffer.length)) {
+	if (del_text && strcmp(del_text, line->buffer.data)) {
 		undo_add_entry(line, 0, del_text, rz_str_ndup(line->buffer.data, line->buffer.length));
 	} else {
 		RZ_FREE(del_text);
@@ -1171,7 +1157,7 @@ static void __print_prompt(RzLine *line) {
 	RzCons *cons = line->cons;
 	int columns = rz_cons_get_size(line->cons, NULL) - 2;
 	int chars = strlen(line->buffer.data);
-	int len, i, cols = RZ_MAX(1, columns - rz_str_ansi_len(line->prompt) - 2);
+	int len, i, cols = RZ_MAX(1, columns - (int)rz_str_ansi_len(line->prompt) - 2);
 	if (cons->line->prompt_type == RZ_LINE_PROMPT_OFFSET) {
 		rz_cons_gotoxy(line->cons, 0, cons->rows);
 		rz_cons_flush(line->cons);
@@ -1292,7 +1278,8 @@ static void __update_prompt_color(RzLine *line) {
 		}
 		END = cons->context->pal.reset;
 	}
-	char *prompt = rz_str_escape(line->prompt); // remote the color
+	char *prompt = rz_str_dup(line->prompt);
+	rz_str_ansi_filter(prompt, NULL, NULL, -1); // remove the color
 	free(line->prompt);
 	line->prompt = rz_str_newf("%s%s%s", BEGIN, prompt, END);
 	free(prompt);
@@ -2057,7 +2044,7 @@ RZ_API const char *rz_line_readline_cb(RZ_NONNULL RzLine *line, RzLineReadCallba
 									break;
 								}
 							}
-							if (line->buffer.data[i] != ' ') {
+							if (i == 0) {
 								line->buffer.index = 0;
 							}
 							break;

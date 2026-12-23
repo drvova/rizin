@@ -5,6 +5,10 @@
 #include <limits.h>
 #include <locale.h>
 #include "minunit.h"
+#if __UNIX__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 // A line of its own console, with a fixed size of the screen
 static RzLine *line_setup(void) {
@@ -597,6 +601,13 @@ static bool test_line_old_completion(void) {
 	line_set(line, "x", 0);
 	rz_line_autocomplete(line);
 	assert_line(line, "x", 0, "no part of a character is inserted");
+
+	line->buffer.length = line->buffer.index = 0;
+	argv_completion[0] = "foa";
+	argv_completion[1] = "fob";
+	line_type(line, "foo\t\x1f"
+			"\n");
+	assert_line(line, "foo", 3, "undo of a completion which shortens the text");
 	rz_cons_free(line->cons);
 	mu_end;
 }
@@ -721,6 +732,19 @@ static bool test_line_vi_insert(void) {
 	mu_end;
 }
 
+static bool test_line_vi_prompt(void) {
+	RzLine *line = line_setup();
+	line->enable_vi_mode = true;
+	rz_line_set_prompt(line, "\x1b[31m\xc3\xa9\\>\x1b[0m ");
+	line_type(line, "\x1b\xff"
+			"i\x1b\xff"
+			"i\n");
+	char *prompt = rz_line_get_prompt(line);
+	mu_assert_streq_free(prompt, "\xc3\xa9\\> ", "only the color is removed from the prompt");
+	rz_cons_free(line->cons);
+	mu_end;
+}
+
 static bool test_line_change_case(void) {
 	RzLine *line = line_setup();
 	line_type(line, "foo bar\x01\x1b"
@@ -783,6 +807,18 @@ static bool test_line_alt_key(void) {
 	mu_end;
 }
 
+static bool test_line_ctrl_arrows(void) {
+	RzLine *line = line_setup();
+	line_type(line, "foo bar\x1b[1;5Dx\n");
+	mu_assert_streq(line->buffer.data, "foxo bar", "ctrl and left");
+	line_type(line, " foo\x1b[1;5Dx\n");
+	mu_assert_streq(line->buffer.data, "x foo", "ctrl and left in the first word behind a space");
+	line_type(line, "foo bar\x01\x1b[1;5Cx\x1b[1;5Cy\n");
+	mu_assert_streq(line->buffer.data, "foo xbary", "ctrl and right");
+	rz_cons_free(line->cons);
+	mu_end;
+}
+
 static bool test_line_mouse_wheel(void) {
 	RzLine *line = line_setup();
 	RzLineHud hud = { .activate = 1, .current_entry_n = 2 };
@@ -798,7 +834,44 @@ static bool test_line_mouse_wheel(void) {
 	mu_end;
 }
 
+static bool test_line_incomplete_utf8(void) {
+	RzLine *line = line_setup();
+	// the byte 0xff can't be part of a character, the last one must not be completed with an old byte
+	mu_assert_null(line_type(line, "\xc3\xa9"
+				       "\xc3\xff"
+				       "\n"),
+		"invalid input");
+	mu_assert_streq(line->buffer.data, "\xc3\xa9", "only the complete character");
+	rz_cons_free(line->cons);
+	mu_end;
+}
+
 #if __UNIX__
+static bool test_line_narrow_terminal(void) {
+	RzLine *line = line_setup();
+	line->cons->force_columns = 5;
+	char *file = rz_file_temp("line");
+	fflush(stdout);
+	const int out = dup(STDOUT_FILENO);
+	const int fd = open(file, O_RDWR | O_CREAT | O_TRUNC, 0600);
+	dup2(fd, STDOUT_FILENO);
+	line_type(line, "abc\n");
+	fflush(stdout);
+	dup2(out, STDOUT_FILENO);
+	close(out);
+	close(fd);
+	size_t size = 0;
+	char *text = rz_file_slurp(file, &size);
+	rz_file_rm(file);
+	free(file);
+	mu_assert_notnull(text, "output");
+	mu_assert_true(size < 200, "only the text is printed if the prompt needs the whole width");
+	mu_assert_notnull(strstr(text, "\r> a\r> < c"), "one character before the cursor");
+	free(text);
+	rz_cons_free(line->cons);
+	mu_end;
+}
+
 static bool test_line_eof(void) {
 	RzLine *line = line_setup();
 	mu_assert_null(line_type(line, "abc"), "end of input");
@@ -845,10 +918,14 @@ bool all_tests() {
 	mu_run_test(test_line_vi_words);
 	mu_run_test(test_line_vi_utf8);
 	mu_run_test(test_line_vi_insert);
+	mu_run_test(test_line_vi_prompt);
 	mu_run_test(test_line_change_case);
 	mu_run_test(test_line_alt_key);
+	mu_run_test(test_line_ctrl_arrows);
 	mu_run_test(test_line_mouse_wheel);
+	mu_run_test(test_line_incomplete_utf8);
 #if __UNIX__
+	mu_run_test(test_line_narrow_terminal);
 	mu_run_test(test_line_eof);
 #endif
 	return tests_passed != tests_run;
