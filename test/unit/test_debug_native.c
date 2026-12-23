@@ -44,6 +44,7 @@
 /// Seconds after which a test that hangs is killed.
 #define TIME_LIMIT  120
 #define PAGE        0x1000ULL
+#define TITLE_LIMIT 0x1000
 
 /// Memory which the child shares with the test.
 typedef struct {
@@ -750,7 +751,396 @@ static bool test_backtrace_of_trace(void) {
 	mu_end;
 }
 
+typedef struct {
+	ut8 *data;
+	ut64 size;
+	Elf64_Ehdr *ehdr;
+	Elf64_Phdr *phdrs;
+} Core;
+
+static RzList /*<RzDebugMap *>*/ *(*native_map_get)(RzDebug *dbg);
+
+/// The maps of the process without the large ones, which sanitizers create.
+static RzList /*<RzDebugMap *>*/ *get_small_maps(RzDebug *dbg) {
+	RzList *maps = native_map_get(dbg);
+	RzListIter *it, *next;
+	RzDebugMap *map;
+	rz_list_foreach_safe (maps, it, next, map) {
+		if (map->addr_end - map->addr > 0x100000) {
+			rz_list_delete(maps, it);
+		}
+	}
+	return maps;
+}
+
+static int memory_pid;
+
+/// Reading with ptrace takes too long for the memory of a whole process.
+static bool read_process_memory(RzIO *io, ut64 addr, ut8 *buf, size_t len) {
+	struct iovec local = { .iov_base = buf, .iov_len = len };
+	struct iovec remote = { .iov_base = (void *)(size_t)addr, .iov_len = len };
+	return process_vm_readv(memory_pid, &local, 1, &remote, 1, 0) == len;
+}
+
+/// Returns false if the file has no valid headers.
+static bool core_dump(Debugger *d, Core *core) {
+	native_map_get = d->plugin.map_get;
+	d->plugin.map_get = get_small_maps;
+	memory_pid = d->dbg->pid;
+	d->dbg->iob.read_at = read_process_memory;
+	RzBuffer *buf = rz_buf_new_with_bytes(NULL, 0);
+	bool ok = d->plugin.gcore(d->dbg, NULL, buf);
+	core->size = rz_buf_size(buf);
+	core->data = malloc(core->size + 1);
+	rz_buf_read_at(buf, 0, core->data, core->size);
+	d->plugin.map_get = native_map_get;
+	rz_buf_free(buf);
+	core->ehdr = (Elf64_Ehdr *)core->data;
+	core->phdrs = (Elf64_Phdr *)(core->data + sizeof(Elf64_Ehdr));
+	return ok && core->size > sizeof(Elf64_Ehdr) && !memcmp(core->data, ELFMAG, SELFMAG) &&
+		core->ehdr->e_type == ET_CORE && core->ehdr->e_machine == EM_X86_64 &&
+		core->ehdr->e_phoff == sizeof(Elf64_Ehdr) && core->phdrs[0].p_type == PT_NOTE;
+}
+
+/// Returns the content of the note with this type after skipping some.
+static ut8 *core_note(Core *core, ut32 type, int skip, ut32 *size) {
+	ut64 pos = core->phdrs[0].p_offset;
+	ut64 end = pos + core->phdrs[0].p_filesz;
+	while (pos + sizeof(Elf64_Nhdr) <= end) {
+		Elf64_Nhdr *note = (Elf64_Nhdr *)(core->data + pos);
+		pos += sizeof(*note) + (RZ_ROUND(note->n_namesz, 4));
+		if (note->n_type == type && !skip--) {
+			if (size) {
+				*size = note->n_descsz;
+			}
+			return core->data + pos;
+		}
+		pos += (RZ_ROUND(note->n_descsz, 4));
+	}
+	return NULL;
+}
+
+static bool core_has_file(Core *core, const char *path) {
+	ut32 size;
+	ut8 *note = core_note(core, NT_FILE, 0, &size);
+	if (!note) {
+		return false;
+	}
+	ut64 count = *(ut64 *)note;
+	const char *name = (const char *)note + (2 + 3 * count) * 8;
+	const char *end = (const char *)note + size;
+	for (; count && name < end; count--) {
+		if (!strcmp(name, path)) {
+			return true;
+		}
+		name += strlen(name) + 1;
+	}
+	return false;
+}
+
+static void block_signals(void) {
+	sigset_t set;
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	sigaddset(&set, SIGTERM);
+	pthread_sigmask(SIG_BLOCK, &set, NULL);
+}
+
+static void child_for_core(Shared *shared) {
+	setsid();
+	prctl(PR_SET_NAME, "a b) R 1 2");
+	// A deleted file that has no anonymous pages before a file that has one
+	ut8 *base = mmap(NULL, 3 * PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	map_file(shared, base, 0);
+	unlink(shared->path);
+	shared->path[0] = '\0';
+	*map_file(shared, base + 2 * PAGE, 0) = 0x42;
+	shared->addr = (ut64)(size_t)(base + 2 * PAGE);
+	struct timespec time;
+	do {
+		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time);
+	} while (time.tv_sec == 0 && time.tv_nsec < 300000000);
+	block_signals();
+	syscall(SYS_tgkill, getpid(), getpid(), SIGUSR1);
+	child_with_thread(shared);
+}
+
+static bool test_core(void) {
+	Debugger d;
+	Core core, second;
+	int pid = start_child(child_for_core);
+	int tid = shared->tid;
+	debugger_init(&d);
+	debugger_attach(&d, pid);
+	mu_assert_true(core_dump(&d, &core), "core");
+
+	// The threads are still under the control of the debugger.
+	mu_assert_neq(tracer_of(pid, pid), 0, "main thread is traced");
+	mu_assert_neq(tracer_of(pid, tid), 0, "other thread is traced");
+
+	prpsinfo_t *info = (prpsinfo_t *)core_note(&core, NT_PRPSINFO, 0, NULL);
+	mu_assert_notnull(info, "NT_PRPSINFO");
+	mu_assert_eq(info->pr_pid, pid, "pr_pid");
+	mu_assert_eq(info->pr_ppid, getpid(), "pr_ppid");
+	mu_assert_eq(info->pr_pgrp, pid, "pr_pgrp");
+	mu_assert_eq(info->pr_sid, pid, "pr_sid");
+	mu_assert_eq(info->pr_sname, 't', "pr_sname");
+	mu_assert_eq(info->pr_state, 3, "pr_state");
+	mu_assert_eq(info->pr_uid, getuid(), "pr_uid");
+	mu_assert_eq(info->pr_gid, getgid(), "pr_gid");
+	mu_assert_true(strlen(info->pr_psargs) > 0, "pr_psargs");
+
+	for (int i = 0; i < 2; i++) {
+		int thread = i ? tid : pid;
+		prstatus_t *status = (prstatus_t *)core_note(&core, NT_PRSTATUS, i, NULL);
+		mu_assert_notnull(status, "NT_PRSTATUS");
+		mu_assert_eq(status->pr_pid, thread, "pr_pid");
+		mu_assert_eq(status->pr_sid, pid, "pr_sid");
+		mu_assert_eq(status->pr_sighold, 0x4200, "pr_sighold");
+		// The SIGSTOP of the debugger can still be pending, too.
+		mu_assert_eq(status->pr_sigpend & ~0x40000UL, i ? 0 : 0x200, "pr_sigpend");
+		ut64 microseconds = status->pr_utime.tv_sec * 1000000 + status->pr_utime.tv_usec +
+			status->pr_stime.tv_sec * 1000000 + status->pr_stime.tv_usec;
+		if (!i) {
+			mu_assert_true(microseconds >= 200000 && microseconds < 60000000, "time");
+		}
+		siginfo_t *signal = (siginfo_t *)core_note(&core, NT_SIGINFO, i, NULL);
+		mu_assert_notnull(signal, "NT_SIGINFO");
+		mu_assert_eq(signal->si_signo, SIGSTOP, "si_signo");
+		mu_assert_eq(status->pr_cursig, SIGSTOP, "pr_cursig");
+		d.dbg->tid = thread;
+		struct user_regs_struct regs;
+		struct user_fpregs_struct fpregs;
+		d.plugin.reg_read(d.dbg, RZ_REG_TYPE_GPR, (ut8 *)&regs, sizeof(regs));
+		d.plugin.reg_read(d.dbg, RZ_REG_TYPE_FPU, (ut8 *)&fpregs, sizeof(fpregs));
+		ut8 *xstate = calloc(1, 0x10000);
+		struct iovec iov = { .iov_base = xstate, .iov_len = 0x10000 };
+		if (rz_debug_ptrace(d.dbg, PTRACE_GETREGSET, thread, (void *)NT_X86_XSTATE, &iov) == 0) {
+			ut32 note_size;
+			ut8 *note = core_note(&core, NT_X86_XSTATE, i, &note_size);
+			mu_assert_notnull(note, "NT_X86_XSTATE");
+			mu_assert_eq(note_size, iov.iov_len, "size of NT_X86_XSTATE");
+			mu_assert_memeq(note, xstate, iov.iov_len, "NT_X86_XSTATE");
+		}
+		free(xstate);
+		mu_assert_memeq((ut8 *)&status->pr_reg, (ut8 *)&regs, sizeof(regs), "pr_reg");
+		mu_assert_memeq(core_note(&core, NT_FPREGSET, i, NULL), (ut8 *)&fpregs, sizeof(fpregs), "NT_FPREGSET");
+	}
+	d.dbg->tid = pid;
+
+	char path[64];
+	size_t size;
+	ut32 note_size;
+	char *auxv = rz_file_slurp(rz_strf(path, "/proc/%d/auxv", pid), &size);
+	ut8 *note = core_note(&core, NT_AUXV, 0, &note_size);
+	mu_assert_notnull(note, "NT_AUXV");
+	mu_assert_eq(note_size, size, "size of NT_AUXV");
+	mu_assert_memeq(note, (ut8 *)auxv, size, "NT_AUXV");
+	free(auxv);
+
+	mu_assert_true(core_has_file(&core, shared->path), "file with an anonymous page after a deleted file");
+	mu_assert_false(core_has_file(&core, "[vvar_vclock]"), "mapping of the kernel");
+
+	bool found = false;
+	for (int i = 1; i < core.ehdr->e_phnum; i++) {
+		Elf64_Phdr *phdr = &core.phdrs[i];
+		mu_assert_true(phdr->p_offset + phdr->p_filesz <= core.size, "segment in the file");
+		if (phdr->p_vaddr == shared->addr) {
+			found = true;
+			mu_assert_eq(core.data[phdr->p_offset], 0x42, "content");
+		}
+	}
+	mu_assert_true(found, "segment");
+
+	mu_assert_true(core_dump(&d, &second), "second core");
+	unlink(shared->path);
+	mu_assert_eq(second.phdrs[0].p_filesz, core.phdrs[0].p_filesz, "a second dump has notes of the same size");
+	free(core.data);
+	free(second.data);
+	debugger_fini(&d);
+	end_child(pid);
+	mu_end;
+}
+
+static void child_without_elf_headers(Shared *shared) {
+	int fd = open("/proc/self/coredump_filter", O_WRONLY);
+	require(write(fd, "0x3", 3) == 3, "coredump_filter");
+	close(fd);
+	become_ready(shared);
+}
+
+static bool test_core_without_filter_for_headers(void) {
+	Debugger d;
+	Core core;
+	int pid = start_child(child_without_elf_headers);
+	debugger_init(&d);
+	debugger_attach(&d, pid);
+	mu_assert_true(core_dump(&d, &core), "the file always starts with a header");
+	free(core.data);
+	debugger_fini(&d);
+	end_child(pid);
+	mu_end;
+}
+
+/// The maps which the plugin gets instead of those of the process
+static const RzDebugMap *fake_maps;
+static int fake_maps_count;
+
+static RzList /*<RzDebugMap *>*/ *get_fake_maps(RzDebug *dbg) {
+	RzList *list = rz_debug_map_list_new();
+	for (int i = 0; i < fake_maps_count; i++) {
+		rz_list_append(list, rz_debug_map_clone((RzDebugMap *)&fake_maps[i]));
+	}
+	return list;
+}
+
+/// Reads fail and leave the buffer alone.
+static bool read_nothing(RzIO *io, ut64 addr, ut8 *buf, size_t len) {
+	return false;
+}
+
+/// Buffer that only keeps the start of what is appended.
+typedef struct {
+	ut8 data[0x4000];
+	ut64 size;
+} Sink;
+
+static bool sink_init(RzBuffer *b, const void *user) {
+	b->priv = (void *)user;
+	return true;
+}
+
+static bool sink_fini(RzBuffer *b) {
+	return true;
+}
+
+static st64 sink_write(RzBuffer *b, const ut8 *buf, ut64 len) {
+	Sink *sink = b->priv;
+	if (sink->size < sizeof(sink->data)) {
+		memcpy(sink->data + sink->size, buf, RZ_MIN(len, sizeof(sink->data) - sink->size));
+	}
+	sink->size += len;
+	return len;
+}
+
+static ut64 sink_size(RzBuffer *b) {
+	return ((Sink *)b->priv)->size;
+}
+
+static st64 sink_seek(RzBuffer *b, st64 addr, int whence) {
+	return whence == RZ_BUF_END ? sink_size(b) : 0;
+}
+
+static bool test_core_of_large_maps(void) {
+	static const RzBufferMethods methods = {
+		.init = sink_init,
+		.fini = sink_fini,
+		.write = sink_write,
+		.get_size = sink_size,
+		.seek = sink_seek,
+	};
+	// The plugin always dumps the heap. It has to handle the short name of a file, too.
+	const RzDebugMap maps[] = {
+		{ .name = "/f", .addr = 0x1000, .addr_end = 0x2000, .perm = RZ_PERM_R },
+		{ .name = "[heap]", .addr = 0x10000, .addr_end = 0x100011000, .perm = RZ_PERM_RW },
+		{ .name = "[heap]", .addr = 0x200000000, .addr_end = 0x200001000, .perm = RZ_PERM_RW },
+		{ .name = "[heap]", .addr = 0x300000000, .addr_end = 0x300001000, .perm = RZ_PERM_RW },
+		{ .name = "unk0", .addr = 0x400000000, .addr_end = 0x400001000, .perm = RZ_PERM_RW, .shared = true },
+	};
+	Debugger d;
+	int pid = start_child(child_simple);
+	debugger_init(&d);
+	debugger_attach(&d, pid);
+	fake_maps = maps;
+	fake_maps_count = RZ_ARRAY_SIZE(maps);
+	d.plugin.map_get = get_fake_maps;
+	d.dbg->iob.read_at = read_nothing;
+	Sink *sink = RZ_NEW0(Sink);
+	RzBuffer *buf = rz_buf_new_with_methods(&methods, sink, RZ_BUFFER_CUSTOM);
+	mu_assert_true(d.plugin.gcore(d.dbg, NULL, buf), "core");
+	Elf64_Ehdr *ehdr = (Elf64_Ehdr *)sink->data;
+	Elf64_Phdr *phdrs = (Elf64_Phdr *)(ehdr + 1);
+	mu_assert_eq(ehdr->e_phnum, 5, "segments, including the shared one");
+	ut64 offset = phdrs[0].p_offset + phdrs[0].p_filesz;
+	for (int i = 1; i < ehdr->e_phnum; i++) {
+		mu_assert_eq(phdrs[i].p_vaddr, maps[i].addr, "address");
+		mu_assert_eq(phdrs[i].p_filesz, maps[i].addr_end - maps[i].addr, "size");
+		mu_assert_eq(phdrs[i].p_offset, offset, "offset");
+		offset += phdrs[i].p_filesz;
+	}
+	mu_assert_eq(sink->size, offset, "memory which can not be read takes space");
+	rz_buf_free(buf);
+	free(sink);
+	debugger_fini(&d);
+	end_child(pid);
+	mu_end;
+}
+
+static int fake_threads_pid;
+
+/// More threads than /proc says, the second does not exist
+static RzList /*<RzDebugPid *>*/ *get_fake_threads(RzDebug *dbg, int pid) {
+	RzList *list = rz_list_newf((RzListFree)rz_debug_pid_free);
+	rz_list_append(list, rz_debug_pid_new("main", fake_threads_pid, 0, 's', 0));
+	for (int i = 0; i < 8; i++) {
+		rz_list_append(list, rz_debug_pid_new("new", 0x7ffffff0 + i, 0, 's', 0));
+	}
+	return list;
+}
+
+static bool test_core_with_new_threads(void) {
+	Debugger d;
+	Core core;
+	int pid = start_child(child_simple);
+	debugger_init(&d);
+	debugger_attach(&d, pid);
+	fake_threads_pid = pid;
+	d.plugin.threads = get_fake_threads;
+	mu_assert_false(core_dump(&d, &core), "threads that do not exist");
+	free(core.data);
+	debugger_fini(&d);
+	end_child(pid);
+	mu_end;
+}
+
+/// Runs in a new process, whose arguments and environment are larger than a page.
+static int run_with_title(char **argv) {
+	Shared *shared = mmap(NULL, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED, atoi(argv[2]), 0);
+	memset(argv[0], 'x', 2 * TITLE_LIMIT);
+	become_ready(shared);
+	return 0;
+}
+
 static int shared_fd;
+
+static void child_with_title(Shared *shared) {
+	char fd[16];
+	char *variable = malloc(4 * TITLE_LIMIT);
+	memset(variable, 'e', 4 * TITLE_LIMIT);
+	memcpy(variable, "TITLE=", 6);
+	variable[4 * TITLE_LIMIT - 1] = '\0';
+	char *library_path = rz_str_newf("LD_LIBRARY_PATH=%s", rz_str_get(getenv("LD_LIBRARY_PATH")));
+	char *argv[] = { "title", "--title", rz_strf(fd, "%d", shared_fd), NULL };
+	char *env[] = { variable, library_path, NULL };
+	execve("/proc/self/exe", argv, env);
+}
+
+static bool test_core_with_long_title(void) {
+	Debugger d;
+	Core core;
+	int pid = start_child(child_with_title);
+	debugger_init(&d);
+	debugger_attach(&d, pid);
+	mu_assert_true(core_dump(&d, &core), "core");
+	prpsinfo_t *info = (prpsinfo_t *)core_note(&core, NT_PRPSINFO, 0, NULL);
+	char expected[ELF_PRARGSZ] = { 0 };
+	memset(expected, 'x', sizeof(expected) - 1);
+	mu_assert_memeq((ut8 *)info->pr_psargs, (ut8 *)expected, sizeof(expected), "pr_psargs");
+	free(core.data);
+	debugger_fini(&d);
+	end_child(pid);
+	mu_end;
+}
 
 static bool all_tests(void) {
 	mu_run_test(test_layouts);
@@ -770,10 +1160,18 @@ static bool all_tests(void) {
 	mu_run_test(test_drx_list);
 	mu_run_test(test_backtrace_of_unreadable_memory);
 	mu_run_test(test_backtrace_of_trace);
+	mu_run_test(test_core);
+	mu_run_test(test_core_without_filter_for_headers);
+	mu_run_test(test_core_of_large_maps);
+	mu_run_test(test_core_with_new_threads);
+	mu_run_test(test_core_with_long_title);
 	return tests_passed != tests_run;
 }
 
 int main(int argc, char **argv) {
+	if (argc == 3 && !strcmp(argv[1], "--title")) {
+		return run_with_title(argv);
+	}
 	alarm(TIME_LIMIT);
 	char *path = NULL;
 	shared_fd = rz_file_mkstemp("native", &path);
