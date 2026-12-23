@@ -322,6 +322,26 @@ static bool test_sdb_query_empty_value_on_disk(void) {
 	mu_end;
 }
 
+static bool test_sdb_query_file(void) {
+	Sdb *db = sdb_new0();
+	const char *path = ".sdb_query_file";
+	const char *query = "a=1\n[]b=x,y;+a\n\nc=$a";
+	mu_assert_true(rz_file_dump(path, (const ut8 *)query, strlen(query), false), "write");
+	int result = sdb_query_file(db, path);
+	mu_assert_true(rz_file_dump(path, (const ut8 *)"", 0, false), "write nothing");
+	int empty = sdb_query_file(db, path);
+	rz_file_rm(path);
+	mu_assert_eq(result, 1, "executed");
+	mu_assert_eq(empty, 1, "empty file");
+	assert_query(db, "a;b;c", "2\nx,y\n2\n");
+	mu_assert_eq(sdb_query_file(db, path), 0, "missing file");
+	mu_assert_eq(sdb_query_file(db, "."), 0, "directory");
+	mu_assert_eq(sdb_query_file(db, ""), 0, "empty path");
+	mu_assert_eq(sdb_query_file(db, NULL), 0, "no path");
+	sdb_free(db);
+	mu_end;
+}
+
 static bool test_sdb_ns_hash_collision(void) {
 	Sdb *db = sdb_new0();
 	mu_assert_eq(sdb_hash("bC"), sdb_hash("cb"), "colliding names");
@@ -430,6 +450,7 @@ int all_tests() {
 	mu_run_test(test_sdb_query_trim_own_value);
 	mu_run_test(test_sdb_query_numbers);
 	mu_run_test(test_sdb_query_empty_value_on_disk);
+	mu_run_test(test_sdb_query_file);
 	mu_run_test(test_sdb_num);
 	mu_run_test(test_sdb_num_octal);
 	mu_run_test(test_sdb_match);

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <ctype.h>
+#include <limits.h>
 #include "sdb.h"
 #include "sdb_private.h"
 #include <rz_util.h>
@@ -757,7 +758,8 @@ static char *slurp(const char *file) {
 		return NULL;
 	}
 	sz = lseek(fd, 0, SEEK_END);
-	if (sz < 0) {
+	if (sz < 0 || sz == LONG_MAX) {
+		// the end of a directory can be LONG_MAX
 		close(fd);
 		return NULL;
 	}

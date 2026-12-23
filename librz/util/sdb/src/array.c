@@ -242,7 +242,6 @@ RZ_API int sdb_array_add_sorted(Sdb *s, const char *key, const char *val) {
 	if (!str) {
 		str = "";
 	}
-	// not from sdb_const_get_len(), which counts the NUL of a value on disk
 	lstr = strlen(str);
 	str_e = str + lstr;
 	str_lp = str_p = str;
@@ -325,7 +324,6 @@ RZ_API bool sdb_array_append(Sdb *s, const char *key, const char *val) {
 		return false;
 	}
 	if (str && *str) {
-		// not from sdb_const_get_len(), which counts the NUL of a value on disk
 		int str_len = strlen(str);
 		int val_len = strlen(val);
 		char *newval = malloc(str_len + val_len + 2);
