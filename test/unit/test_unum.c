@@ -3344,7 +3344,7 @@ bool test_rz_num_get_leading() {
 	mu_end;
 }
 
-// The Odin implementation, which needs a 64-bit host, mirrors these structures.
+// The Odin implementation mirrors these structures. The offsets are for 64-bit hosts.
 bool test_rz_num_layout() {
 	if (sizeof(void *) != 8) {
 		mu_ignore;
