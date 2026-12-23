@@ -1276,7 +1276,15 @@ bool test_rz_io_ptrace_thread(void) {
 	mu_assert_neq(tid, syscall(SYS_gettid), "called in another thread");
 	mu_assert_eq(syscall(SYS_tgkill, getpid(), tid, 0), 0, "the thread is running");
 	rz_io_free(io);
-	mu_assert_neq(syscall(SYS_tgkill, getpid(), tid, 0), 0, "the thread has ended");
+	// The kernel removes a thread shortly after it can be joined.
+	bool running = true;
+	for (int i = 0; i < 1000 && running; i++) {
+		running = !syscall(SYS_tgkill, getpid(), tid, 0);
+		if (running) {
+			rz_sys_usleep(1000);
+		}
+	}
+	mu_assert_false(running, "the thread has ended");
 	mu_end;
 }
 #endif
