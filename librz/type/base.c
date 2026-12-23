@@ -468,8 +468,8 @@ RZ_API bool rz_type_db_rename_base_type(RzTypeDB *typedb, RZ_NONNULL const char 
 	}
 	// The types hash table owns its values and frees them on deletion, so we
 	// re-key the entry by inserting a clone under the new name and letting the
-	// deletion of the old entry free the original, at the end because from can
-	// be its name.
+	// deletion of the old entry free the original, at the end because it can own
+	// from and to.
 	RzBaseType *renamed = rz_base_type_clone(type);
 	if (!renamed) {
 		return false;
@@ -481,10 +481,13 @@ RZ_API bool rz_type_db_rename_base_type(RzTypeDB *typedb, RZ_NONNULL const char 
 		return false;
 	}
 	// Update every reference to the old name across all types and callables.
-	struct base_type_rename_ctx ctx = { from, to };
+	// This frees the old names, and from can be one of them.
+	char *old_name = rz_str_dup(from);
+	struct base_type_rename_ctx ctx = { old_name, to };
 	ht_sp_foreach(typedb->types, base_type_rename_refs_cb, &ctx);
 	ht_sp_foreach(typedb->callables, callable_rename_refs_cb, &ctx);
-	base_type_rename_formats(typedb, from, to);
+	base_type_rename_formats(typedb, old_name, to);
+	free(old_name);
 	rz_type_db_delete_base_type(typedb, type);
 	return true;
 }
@@ -576,7 +579,10 @@ RZ_API RZ_BORROW RzType *rz_type_db_base_type_unwrap_typedef(RZ_NONNULL const Rz
 			goto end;
 		}
 		ttype = btype->type;
-		rz_return_val_if_fail(ttype, NULL);
+		if (!ttype) {
+			rz_warn_if_reached();
+			goto end;
+		}
 		if (ttype->kind != RZ_TYPE_KIND_IDENTIFIER) {
 			goto end;
 		}

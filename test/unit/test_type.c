@@ -2498,6 +2498,40 @@ static bool test_types_containing_themselves(void) {
 	mu_end;
 }
 
+static bool test_size_of_nested_unions(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	// The time must not double with every level
+	const int levels = 64;
+	char name[16];
+	for (int i = 0; i < levels; i++) {
+		RzBaseType *btype = rz_type_base_type_new(RZ_BASE_TYPE_KIND_UNION);
+		btype->name = rz_str_newf("U%d", i);
+		RzTypeUnionMember member = { .name = rz_str_dup("a") };
+		member.type = rz_type_identifier_of_base_type_str(typedb, i ? rz_strf(name, "U%d", i - 1) : "int");
+		rz_vector_push(&btype->union_data.members, &member);
+		mu_assert_true(rz_type_db_save_base_type(typedb, btype), "save");
+	}
+	RzBaseType *outer = rz_type_db_get_base_type(typedb, rz_strf(name, "U%d", levels - 1));
+	mu_assert_eq(rz_type_db_base_get_bitsize(typedb, outer), 32, "size of the innermost member");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_unwrap_typedef_without_type(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	RzBaseType *inner = rz_type_base_type_new(RZ_BASE_TYPE_KIND_TYPEDEF);
+	inner->name = rz_str_dup("inner");
+	RzBaseType *outer = rz_type_base_type_new(RZ_BASE_TYPE_KIND_TYPEDEF);
+	outer->name = rz_str_dup("outer");
+	outer->type = rz_type_identifier_of_base_type(typedb, inner, false);
+	mu_assert_true(rz_type_db_save_base_type(typedb, inner), "save inner");
+	mu_assert_true(rz_type_db_save_base_type(typedb, outer), "save outer");
+	mu_assert_null(rz_type_db_base_type_unwrap_typedef(typedb, outer), "no type at the end");
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 static bool test_edit_types_restores_on_late_error(void) {
 	RzTypeDB *typedb = rz_type_db_new();
 	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
@@ -2531,6 +2565,16 @@ static bool test_rename_base_type(void) {
 	RzCallable *callable = rz_type_func_get(typedb, "use");
 	mu_assert_streq_free(rz_type_callable_as_string(typedb, callable), "int use(struct bar *f)", "argument");
 
+	// Both names may be owned by types and callables which the renaming changes
+	mu_assert_eq(rz_type_parse_string(typedb, "struct A { int x; }; struct A *two(struct A *p, struct A *q);", &error_msg), 0, "parse");
+	callable = rz_type_func_get(typedb, "two");
+	mu_assert_true(rz_type_db_rename_base_type(typedb, callable->ret->pointer.type->identifier.name, "B"), "name from a reference");
+	mu_assert_streq_free(rz_type_callable_as_string(typedb, callable), "struct B * two(struct B *p, struct B *q)", "result and arguments");
+	btype = rz_type_db_get_base_type(typedb, "B");
+	RzTypeStructMember *member = rz_vector_index_ptr(&btype->struct_data.members, 0);
+	mu_assert_true(rz_type_db_rename_base_type(typedb, "B", member->name), "name of a member");
+	mu_assert_streq_free(rz_type_callable_as_string(typedb, callable), "struct x * two(struct x *p, struct x *q)", "result and arguments");
+
 	// Formats of types whose long name starts like the renamed one are not changed
 	char name[300];
 	memset(name, 'a', sizeof(name) - 1);
@@ -2547,6 +2591,31 @@ static bool test_rename_base_type(void) {
 	mu_assert_streq(rz_type_db_format_get(typedb, "other"), other, "format of another type");
 	free(own);
 	free(other);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_bitfield_without_representation(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	RzBaseTypeKind kinds[] = { RZ_BASE_TYPE_KIND_STRUCT, RZ_BASE_TYPE_KIND_UNION };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(kinds); i++) {
+		RzBaseType *btype = rz_type_base_type_new(kinds[i]);
+		mu_assert_notnull(btype, "base type");
+		btype->name = rz_str_dup(rz_type_base_type_kind_as_string(kinds[i]));
+		RzType *type = RZ_NEW0(RzType);
+		mu_assert_notnull(type, "type without a name");
+		if (kinds[i] == RZ_BASE_TYPE_KIND_STRUCT) {
+			RzTypeStructMember member = { .name = rz_str_dup("a"), .type = type, .size = 3 };
+			rz_vector_push(&btype->struct_data.members, &member);
+		} else {
+			RzTypeUnionMember member = { .name = rz_str_dup("a"), .type = type, .size = 3 };
+			rz_vector_push(&btype->union_data.members, &member);
+		}
+		mu_assert_true(rz_type_db_save_base_type(typedb, btype), "save");
+		char *str = rz_type_db_base_type_as_string(typedb, btype);
+		mu_assert_notnull(str, "the type itself has a representation");
+		free(str);
+	}
 	rz_type_db_free(typedb);
 	mu_end;
 }
@@ -2782,8 +2851,11 @@ static bool test_type_layout(void) {
 int all_tests() {
 	mu_run_test(test_type_layout);
 	mu_run_test(test_types_containing_themselves);
+	mu_run_test(test_size_of_nested_unions);
+	mu_run_test(test_unwrap_typedef_without_type);
 	mu_run_test(test_edit_types_restores_on_late_error);
 	mu_run_test(test_rename_base_type);
+	mu_run_test(test_bitfield_without_representation);
 	mu_run_test(test_func_delete_all);
 	mu_run_test(test_removed_callables_in_members);
 	mu_run_test(test_func_cc);

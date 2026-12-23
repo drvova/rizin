@@ -801,7 +801,8 @@ static ut64 composite_bitsize(const RzTypeDB *typedb, RZ_NONNULL RzBaseType *bty
 		RzTypeUnionMember *memb;
 		// Union has the size of the maximum size of its elements
 		rz_vector_foreach (&btype->union_data.members, memb) {
-			size = RZ_MAX(type_get_bitsize_recurse(typedb, memb->type, visited_btypes), size);
+			ut64 memb_size = type_get_bitsize_recurse(typedb, memb->type, visited_btypes);
+			size = RZ_MAX(memb_size, size);
 		}
 	}
 	if (visited_btypes == &visited_btypes_owned) {
@@ -1097,7 +1098,7 @@ static char *type_as_pretty_string(const RzTypeDB *typedb, const RzType *type, c
 					char *unfold = type_as_pretty_string(typedb, memb->type, memb->name, used_types, opts, unfold_level - 1, indent_level + 1);
 					if (rz_type_struct_member_is_bitfield(memb)) {
 						// bitfield member: render the width as " : N" before the trailing ';'
-						char *semicolon = strrchr(unfold, ';');
+						char *semicolon = unfold ? strrchr(unfold, ';') : NULL;
 						if (semicolon) {
 							*semicolon = '\0';
 							rz_strbuf_appendf(buf, "%s : %u;%s%s", unfold, (unsigned)memb->size, semicolon + 1, separator);
@@ -1127,7 +1128,7 @@ static char *type_as_pretty_string(const RzTypeDB *typedb, const RzType *type, c
 					char *unfold = type_as_pretty_string(typedb, memb->type, memb->name, used_types, opts, unfold_level - 1, indent_level + 1);
 					if (rz_type_union_member_is_bitfield(memb)) {
 						// bitfield member: render the width as " : N" before the trailing ';'
-						char *semicolon = strrchr(unfold, ';');
+						char *semicolon = unfold ? strrchr(unfold, ';') : NULL;
 						if (semicolon) {
 							*semicolon = '\0';
 							rz_strbuf_appendf(buf, "%s : %u;%s%s", unfold, (unsigned)memb->size, semicolon + 1, separator);
