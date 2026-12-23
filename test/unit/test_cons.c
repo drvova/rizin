@@ -461,14 +461,16 @@ static bool test_cons_free_contexts(void) {
 }
 
 static bool test_cons_reset_sorted(void) {
-	// the lines collected for sorting are freed, which is checked by LSan
+	// the lines of the filter are freed, which is checked by LSan
 	RzCons *cons = rz_cons_new();
-	rz_cons_grep_process(cons, rz_str_dup("$"));
-	char line[] = "foo";
-	rz_cons_grep_line(cons, line, strlen(line));
-	mu_assert_notnull(cons->context->grep.sorted_lines, "collected line");
+	RzConsGrep *grep = &cons->context->grep;
+	grep->sorted_lines = rz_list_newf(free);
+	grep->unsorted_lines = rz_list_newf(free);
+	rz_list_append(grep->sorted_lines, rz_str_dup("foo"));
+	rz_list_append(grep->unsorted_lines, rz_str_dup("bar"));
 	rz_cons_reset(cons);
-	mu_assert_null(cons->context->grep.sorted_lines, "no lines after a reset");
+	mu_assert_null(grep->sorted_lines, "no sorted lines after a reset");
+	mu_assert_null(grep->unsorted_lines, "no other lines after a reset");
 	rz_cons_free(cons);
 	mu_end;
 }
