@@ -22,11 +22,6 @@ foreign _ {
 	arc4random_uniform :: proc(upper_bound: u32) -> u32 ---
 	rz_num_math_value :: proc(num: ^Num, expression: cstring, value: ^Num_Value, error: ^cstring) -> c.bool ---
 	rz_num_value_store_free :: proc(store: rawptr) ---
-	rz_big_to_int :: proc(big: rawptr) -> i64 ---
-	rz_big_free :: proc(big: rawptr) ---
-	rz_big_decimal_to_ut64 :: proc(decimal: rawptr) -> u64 ---
-	rz_big_decimal_to_double :: proc(decimal: rawptr) -> f64 ---
-	rz_big_decimal_free :: proc(decimal: rawptr) ---
 }
 
 // Mirrors RzNumKind in rz_num.h.
@@ -65,9 +60,9 @@ Num_Value :: struct {
 	val:      struct #raw_union {
 		n:           u64,
 		d:           f64,
-		big:         rawptr,
-		bit_vector: ^Bit_Vector,
-		big_decimal: rawptr,
+		big:         ^Num_Big,
+		bit_vector:  ^Bit_Vector,
+		big_decimal: ^Big_Decimal,
 	},
 }
 
