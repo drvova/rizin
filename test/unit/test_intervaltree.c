@@ -234,7 +234,12 @@ bool test_rz_interval_tree_first_at(void) {
 
 // The C and Odin implementations and the macros in the header share this layout.
 bool test_rz_interval_tree_layout(void) {
-	const size_t node_size = RZ_ROUND(sizeof(RBNode), sizeof(ut64));
+	// The alignment of ut64 in a structure depends on the platform.
+	struct aligned_t {
+		RBNode node;
+		ut64 value;
+	};
+	const size_t node_size = rz_offsetof(struct aligned_t, value);
 	mu_assert_eq(rz_offsetof(RzIntervalNode, node), 0, "node");
 	mu_assert_eq(rz_offsetof(RzIntervalNode, start), node_size, "start");
 	mu_assert_eq(rz_offsetof(RzIntervalNode, end), node_size + 8, "end");
