@@ -165,6 +165,10 @@ init_lock: posix.pthread_mutex_t
 @(private = "file")
 init_count: c.size_t
 
+// The process in which the reaper runs.
+@(private = "file")
+init_pid: posix.pid_t
+
 // Wakes the reaper with a byte that is not 0, and stops it with 0.
 @(private = "file")
 reaper_pipe: Pipe
@@ -280,16 +284,32 @@ release_standard_files :: proc "contextless" (placeholders: Placeholders) {
 	posix.set_errno(saved)
 }
 
+// A child created by fork() inherits init_count, but not the thread.
+@(private = "file")
+is_initialized :: proc "contextless" () -> bool {
+	return init_count > 0 && init_pid == posix.getpid()
+}
+
 // Prepare to handle SIGCHLD until the matching rz_subprocess_fini(). Calls can be
 // nested. rz_subprocess_fini() must not be called after a failure.
 @(export)
 rz_subprocess_init :: proc "c" () -> c.bool {
 	pthread_mutex_lock(&init_lock)
 	defer pthread_mutex_unlock(&init_lock)
-	if init_count == 0 && !start_reaper() {
+	if is_initialized() {
+		init_count += 1
+		return true
+	}
+	if init_count > 0 {
+		init_count = 0
+		posix.sigaction(.SIGCHLD, &previous_sigchld, nil)
+		close_pipe(reaper_pipe)
+	}
+	if !start_reaper() {
 		return false
 	}
-	init_count += 1
+	init_count = 1
+	init_pid = posix.getpid()
 	return true
 }
 
@@ -336,7 +356,7 @@ close_pipe :: proc "contextless" (pipe: Pipe) {
 rz_subprocess_fini :: proc "c" () {
 	pthread_mutex_lock(&init_lock)
 	defer pthread_mutex_unlock(&init_lock)
-	if init_count == 0 {
+	if !is_initialized() {
 		warn_if_reached()
 		return
 	}
@@ -412,6 +432,16 @@ create_environment :: proc "contextless" (options: ^Subprocess_Options) -> [^]cs
 		if !used[variable] {
 			environment[count] = rz_str_newf("%s=%s", options.envvars[variable], options.envvals[variable])
 			count += 1
+		}
+	}
+	// A missing entry would end the environment.
+	for entry in environment[:count] {
+		if entry == nil {
+			for allocated in environment[:count] {
+				free(rawptr(allocated))
+			}
+			free(environment)
+			return nil
 		}
 	}
 	return environment
@@ -718,7 +748,8 @@ close_child_ends :: proc "contextless" (process: ^Subprocess, pipes: ^Child_Pipe
 
 // Start a subprocess, whose program is searched in PATH. A failure to execute it
 // is only known to the child, which exits with 255 then.
-// Returns nil on failure. The files of a provided PTY are closed in any case.
+// Returns nil on failure. The files of a provided PTY are then closed as well, unless
+// memory was too short to begin.
 @(export)
 rz_subprocess_start_opt :: proc "c" (options: ^Subprocess_Options) -> ^Subprocess {
 	if !precondition(options != nil) {

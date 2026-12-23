@@ -103,6 +103,7 @@ Channel :: enum {
 // Wait until stdout or stderr can be read, or stdin can be written, without
 // blocking. A file is also ready if the other side was closed. Files which are -1
 // are ignored. ready is empty after a timeout, but this may also return earlier.
+// A failure is stored in errno.
 @(private = "file")
 wait_ready :: proc "contextless" (
 	files: [Channel]posix.FD,
@@ -125,6 +126,10 @@ wait_ready :: proc "contextless" (
 		return {}, false
 	}
 	for file, channel in polled {
+		if .NVAL in file.revents {
+			posix.set_errno(.EBADF)
+			return {}, false
+		}
 		if file.revents != {} {
 			ready += {channel}
 		}
