@@ -148,10 +148,15 @@ bool test_rz_itv_str_to_bounded_edge_cases(void) {
 
 // The Odin version relies on this layout, see librz/util/odin/itv.odin.
 bool test_rz_itv_layout(void) {
+	struct aligned {
+		char c;
+		RzIntervalBoundedUt64 itv;
+	};
 	mu_assert_eq(rz_offsetof(RzIntervalBoundedUt64, a), 0, "a");
 	mu_assert_eq(rz_offsetof(RzIntervalBoundedUt64, b), 8, "b");
 	mu_assert_eq(rz_offsetof(RzIntervalBoundedUt64, bound), 16, "bound");
 	mu_assert_eq(sizeof(RzIntervalBound), 4, "size of the bound");
+	mu_assert_eq(sizeof(RzIntervalBoundedUt64), 16 + rz_offsetof(struct aligned, itv), "size");
 	mu_assert_eq(rz_offsetof(RzRegexMatch, start), sizeof(size_t), "start");
 	mu_assert_eq(rz_offsetof(RzRegexMatch, len), 2 * sizeof(size_t), "len");
 	mu_assert_eq(sizeof(RzRegexMatch), 3 * sizeof(size_t), "size of the match");

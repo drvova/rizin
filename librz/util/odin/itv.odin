@@ -42,6 +42,7 @@ Bounded_Interval :: struct {
 #assert(offset_of(Bounded_Interval, a) == 0)
 #assert(offset_of(Bounded_Interval, b) == 8)
 #assert(offset_of(Bounded_Interval, bound) == 16)
+#assert(size_of(Bounded_Interval) == 16 + align_of(Bounded_Interval))
 #assert(size_of(Match) == 3 * size_of(c.size_t))
 
 @(private = "file")
