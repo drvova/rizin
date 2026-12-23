@@ -220,6 +220,7 @@ typedef RzSubprocessOutput *(*RzTestCmdRunner)(const char *file, const char *arg
 	const char *envvars[], const char *envvals[], size_t env_size, ut64 timeout_ms, void *user);
 
 RZ_API RzSubprocessOutput *rz_test_run_cmd_test(RzTestRunConfig *config, RzCmdTest *test, RzTestCmdRunner runner, void *user);
+RZ_API bool rz_test_has_nul(RZ_NONNULL const ut8 *output, int len);
 RZ_API bool rz_test_check_cmd_test(RzSubprocessOutput *out, RzCmdTest *test);
 RZ_API bool rz_test_cmp_cmd_output(const char *output, const char *expect, const char *regexp);
 RZ_API RZ_BORROW ut8 *rz_test_crlf2lf_buf(RZ_NULLABLE ut8 *buf, RZ_NULLABLE int *len);

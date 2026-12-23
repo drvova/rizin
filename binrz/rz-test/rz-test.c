@@ -283,6 +283,7 @@ int rz_test_main(int argc, const char **argv) {
 			}
 			break;
 		case 'r':
+			free(bin_path);
 			bin_path = rz_file_abspath(opt.arg);
 			break;
 		case 'C':
@@ -313,6 +314,7 @@ int rz_test_main(int argc, const char **argv) {
 			expect_succ = rz_num_math(NULL, opt.arg);
 			if (!rz_num_is_valid_input(NULL, opt.arg) || expect_succ < 0) {
 				RZ_LOG_ERROR("Number of expected successful tests is invalid\n");
+				ret = -1;
 				goto beach;
 			}
 			break;
@@ -320,6 +322,7 @@ int rz_test_main(int argc, const char **argv) {
 			expect_fail = rz_num_math(NULL, opt.arg);
 			if (!rz_num_is_valid_input(NULL, opt.arg) || expect_fail < 0) {
 				RZ_LOG_ERROR("Number of expected failed tests is invalid\n");
+				ret = -1;
 				goto beach;
 			}
 			break;
@@ -399,8 +402,10 @@ int rz_test_main(int argc, const char **argv) {
 		for (i = opt.ind; i < argc; i++) {
 			const char *arg = argv[i];
 			char *alloc_arg = NULL;
+			bool in_test_dir = false; // relative to the test root dir instead of the original cwd
 			if (*arg == '@') {
 				arg++;
+				in_test_dir = true;
 				eprintf("Category: %s\n", arg);
 				if (!strcmp(arg, "unit")) {
 					if (!rz_test_test_run_unit()) {
@@ -416,6 +421,8 @@ int rz_test_main(int argc, const char **argv) {
 					}
 					if (!rz_test_test_database_load_fuzz(state.db, fuzz_dir)) {
 						eprintf("Failed to load fuzz tests from \"%s\"\n", fuzz_dir);
+						ret = -1;
+						goto beach;
 					}
 					continue;
 				} else if (!strcmp(arg, "json")) {
@@ -428,10 +435,9 @@ int rz_test_main(int argc, const char **argv) {
 					arg = alloc_arg = rz_str_newf("db/%s", arg);
 				}
 			}
-			char *tf = rz_file_abspath_rel(cwd, arg);
+			char *tf = in_test_dir ? rz_file_abspath(arg) : rz_file_abspath_rel(cwd, arg);
 			if (!tf || !rz_test_test_database_load(state.db, tf)) {
 				eprintf("Failed to load tests from \"%s\"\n", tf ? tf : arg);
-				rz_test_test_database_free(state.db);
 				free(tf);
 				free(alloc_arg);
 				ret = -1;
@@ -444,12 +450,13 @@ int rz_test_main(int argc, const char **argv) {
 		// Default db path
 		if (!rz_test_test_database_load(state.db, "db")) {
 			eprintf("Failed to load tests from ./db\n");
-			rz_test_test_database_free(state.db);
 			ret = -1;
 			goto beach;
 		}
 		if (fuzz_dir && !rz_test_test_database_load_fuzz(state.db, fuzz_dir)) {
 			eprintf("Failed to load fuzz tests from \"%s\"\n", fuzz_dir);
+			ret = -1;
+			goto beach;
 		}
 	}
 
@@ -486,7 +493,7 @@ int rz_test_main(int argc, const char **argv) {
 	uint32_t loaded_tests = rz_pvector_len(&state.db->tests);
 	printf("Loaded %u tests.\n", loaded_tests);
 	if (nothing) {
-		goto coast;
+		goto beach;
 	}
 
 	if (rz_pvector_len(&state.db->tests) != 0) {
@@ -559,7 +566,7 @@ int rz_test_main(int argc, const char **argv) {
 
 	ut64 seconds = (rz_time_now_mono() - time_start) / 1000000;
 	printf("Finished in");
-	if (seconds > 60) {
+	if (seconds >= 60) {
 		ut64 minutes = seconds / 60;
 		printf(" %" PFMT64u " minutes and", minutes);
 		seconds -= (minutes * 60);
@@ -569,6 +576,7 @@ int rz_test_main(int argc, const char **argv) {
 	if (output_file) {
 		pj_end(state.test_results);
 		char *results = pj_drain(state.test_results);
+		state.test_results = NULL;
 		rz_file_dump(output_file, (ut8 *)results, strlen(results), false);
 		free(results);
 	}
@@ -581,11 +589,11 @@ int rz_test_main(int argc, const char **argv) {
 		accept_all(&state);
 	}
 
-	if (expect_succ > 0 && expect_succ != state.ok_count) {
+	if (expect_succ >= 0 && expect_succ != state.ok_count) {
 		ret = 1;
 	}
 
-	if (expect_fail > 0 && expect_fail != state.xx_count) {
+	if (expect_fail >= 0 && expect_fail != state.xx_count) {
 		ret = 1;
 	}
 
@@ -593,13 +601,15 @@ int rz_test_main(int argc, const char **argv) {
 		ret = 1;
 	}
 
-coast:
-	rz_pvector_clear(&state.queue);
-	rz_pvector_clear(&state.results);
-	rz_pvector_clear(&state.completed_paths);
-	rz_test_test_database_free(state.db);
-	ht_sp_free(state.path_left);
 beach:
+	if (state.db) {
+		rz_pvector_clear(&state.queue);
+		rz_pvector_clear(&state.results);
+		rz_pvector_clear(&state.completed_paths);
+		rz_test_test_database_free(state.db);
+	}
+	pj_free(state.test_results);
+	ht_sp_free(state.path_left);
 	free(bin_path);
 	free(output_file);
 	free(json_test_file);
@@ -826,6 +836,9 @@ static void print_result_diff(RzTestRunConfig *config, RzTestResultInfo *result)
 			printf("-- stdout\n");
 			print_diff(out, expect, regexp_out);
 		}
+		if (expect && rz_test_has_nul(result->proc_out->out, result->proc_out->out_len)) {
+			printf("-- stdout has a NUL byte\n");
+		}
 		expect = result->test->cmd_test->expect_err.value;
 		const char *err = (const char *)result->proc_out->err;
 		const char *regexp_err = result->test->cmd_test->regexp_err.value;
@@ -834,6 +847,9 @@ static void print_result_diff(RzTestRunConfig *config, RzTestResultInfo *result)
 			print_diff(err, expect, regexp_err);
 		} else if (*err) {
 			printf("-- stderr\n%s\n", err);
+		}
+		if (expect && rz_test_has_nul(result->proc_out->err, result->proc_out->err_len)) {
+			printf("-- stderr has a NUL byte\n");
 		}
 		if (result->proc_out->ret != result->test->cmd_test->exit_status.value) {
 			printf("-- exit status: " Color_RED "%d" Color_RESET "\n", result->proc_out->ret);
@@ -1121,6 +1137,21 @@ beach:
 	rz_pvector_clear(&failed_results);
 }
 
+/**
+ * \brief Check if rz_test_load_cmd_test_file() reads \p val back from the output of format_cmd_kv().
+ *
+ * Text of several lines always ends with a newline, and it is terminated by the first line which starts with EOF.
+ */
+static bool can_store_cmd_value(RZ_NONNULL const char *val) {
+	size_t len = strlen(val);
+	if (!strchr(val, '\n')) {
+		return !rz_str_startswith(val, "<<") &&
+			!(len > 1 && val[0] == '\'' && val[len - 1] == '\'') &&
+			!(len && val[len - 1] == '\r');
+	}
+	return val[len - 1] == '\n' && !strstr(val, "\r\n") && !rz_str_startswith(val, "EOF") && !strstr(val, "\nEOF");
+}
+
 static char *format_cmd_kv(const char *key, const char *val) {
 	RzStrBuf buf;
 	rz_strbuf_init(&buf);
@@ -1169,8 +1200,9 @@ static char *replace_lines(const char *src, size_t from, size_t to, const char *
 	return rz_strbuf_drain_nofree(&buf);
 }
 
-// After editing a test, fix the line numbers previously saved for all the other tests
-static void fixup_tests(RzPVector /*<RzTestResultInfo *>*/ *results, const char *edited_file, ut64 start_line, st64 delta) {
+// After replacing the lines from edit_begin to edit_end (exclusive), or inserting before them if they are equal,
+// fix the line numbers previously saved for all tests
+static void fixup_tests(RzPVector /*<RzTestResultInfo *>*/ *results, const char *edited_file, ut64 edit_begin, ut64 edit_end, st64 delta) {
 	void **it;
 	rz_pvector_foreach (results, it) {
 		RzTestResultInfo *result = *it;
@@ -1181,25 +1213,27 @@ static void fixup_tests(RzPVector /*<RzTestResultInfo *>*/ *results, const char 
 			continue;
 		}
 		RzCmdTest *test = result->test->cmd_test;
-		test->run_line += delta;
+		if (test->run_line >= edit_end) {
+			test->run_line += delta;
+		}
 
 #define DO_KEY_STR(key, field) \
 	if (test->field.value) { \
-		if (test->field.line_begin >= start_line) { \
+		if (test->field.line_begin >= edit_end) { \
 			test->field.line_begin += delta; \
 		} \
-		if (test->field.line_end >= start_line) { \
+		if (test->field.line_end >= edit_end && test->field.line_end > edit_begin) { \
 			test->field.line_end += delta; \
 		} \
 	}
 
 #define DO_KEY_BOOL(key, field) \
-	if (test->field.set && test->field.line >= start_line) { \
+	if (test->field.set && test->field.line >= edit_end) { \
 		test->field.line += delta; \
 	}
 
 #define DO_KEY_NUM(key, field) \
-	if (test->field.set && test->field.line >= start_line) { \
+	if (test->field.set && test->field.line >= edit_end) { \
 		test->field.line += delta; \
 	}
 
@@ -1241,10 +1275,7 @@ static char *replace_cmd_kv(const char *path, const char *content, size_t line_b
 	}
 	size_t lines_before = line_end - line_begin;
 	st64 delta = (st64)kv_lines - (st64)lines_before;
-	if (line_end == line_begin) {
-		delta++;
-	}
-	fixup_tests(fixup_results, path, line_end, delta);
+	fixup_tests(fixup_results, path, line_begin, line_end, delta);
 	return newc;
 }
 
@@ -1262,6 +1293,10 @@ static void replace_cmd_kv_file(const char *path, ut64 line_begin, ut64 line_end
 	free(newc);
 }
 
+static char *get_new_expect(RZ_NONNULL const char *output, RZ_NULLABLE const char *regexp) {
+	return regexp ? get_matched_str(regexp, output) : rz_str_dup(output);
+}
+
 static bool interact_fix_cmd(RzTestResultInfo *result, RzPVector /*<RzTestResultInfo *>*/ *fixup_results) {
 	assert(result->test->type == RZ_TEST_TYPE_CMD);
 	if (result->run_failed || result->proc_out->ret != result->test->cmd_test->exit_status.value) {
@@ -1269,25 +1304,30 @@ static bool interact_fix_cmd(RzTestResultInfo *result, RzPVector /*<RzTestResult
 	}
 	RzCmdTest *test = result->test->cmd_test;
 	RzSubprocessOutput *out = result->proc_out;
+	if ((test->expect.value && out->out && rz_test_has_nul(out->out, out->out_len)) ||
+		(test->expect_err.value && out->err && rz_test_has_nul(out->err, out->err_len))) {
+		return false;
+	}
+	char *new_out = NULL;
+	char *new_err = NULL;
 	if (test->expect.value && out->out) {
-		const char *out_str = (char *)out->out;
-		const char *regexp = test->regexp_out.value;
-		if (regexp) {
-			out_str = get_matched_str(regexp, out_str);
-		}
-		replace_cmd_kv_file(result->test->path, test->expect.line_begin, test->expect.line_end, "EXPECT",
-			out_str, fixup_results);
+		new_out = get_new_expect((const char *)out->out, test->regexp_out.value);
 	}
 	if (test->expect_err.value && out->err) {
-		const char *err_str = (char *)out->err;
-		const char *regexp = test->regexp_err.value;
-		if (regexp) {
-			err_str = get_matched_str(regexp, err_str);
-		}
-		replace_cmd_kv_file(result->test->path, test->expect_err.line_begin, test->expect_err.line_end, "EXPECT_ERR",
-			err_str, fixup_results);
+		new_err = get_new_expect((const char *)out->err, test->regexp_err.value);
 	}
-	return true;
+	bool ret = (!new_out || can_store_cmd_value(new_out)) && (!new_err || can_store_cmd_value(new_err));
+	if (ret && new_out) {
+		replace_cmd_kv_file(result->test->path, test->expect.line_begin, test->expect.line_end, "EXPECT",
+			new_out, fixup_results);
+	}
+	if (ret && new_err) {
+		replace_cmd_kv_file(result->test->path, test->expect_err.line_begin, test->expect_err.line_end, "EXPECT_ERR",
+			new_err, fixup_results);
+	}
+	free(new_out);
+	free(new_err);
+	return ret;
 }
 
 static void replace_file_line(const char *path, ut64 line_idx, const char *line_new) {
@@ -1353,9 +1393,13 @@ static bool interact_fix_asm(RzTestResultInfo *result) {
 	assert(result->test->type == RZ_TEST_TYPE_ASM);
 	RzAsmTest *test = result->test->asm_test;
 	RzAsmTestOutput *out = result->asm_out;
+	if (result->run_failed) {
+		return false;
+	}
 
 	const char *disasm = test->mode & RZ_ASM_TEST_MODE_DISASSEMBLE ? out->disasm : test->disasm;
-	if (!disasm) {
+	if (!disasm || strchr(disasm, '"')) {
+		// a disassembly with quotes can't be written to the test file
 		return false;
 	}
 
@@ -1403,7 +1447,7 @@ static void interact_break_cmd(RzTestResultInfo *result, RzPVector /*<RzTestResu
 	ut64 line_begin;
 	ut64 line_end;
 	if (test->broken.set) {
-		line_begin = test->broken.set;
+		line_begin = test->broken.line;
 		line_end = line_begin + 1;
 	} else {
 		line_begin = line_end = test->run_line;
@@ -1444,32 +1488,30 @@ static void interact_commands(RzTestResultInfo *result, RzPVector /*<RzTestResul
 		eprintf("Failed to open tmp file\n");
 		return;
 	}
+	char *newcmds = NULL;
 	size_t cmds_sz = strlen(test->cmds.value);
-	if (write(fd, test->cmds.value, cmds_sz) != cmds_sz) {
-		eprintf("Failed to write to tmp file\n");
-		free(name);
-		close(fd);
-		return;
-	}
+	bool written = write(fd, test->cmds.value, cmds_sz) == cmds_sz;
 	close(fd);
+	if (!written) {
+		eprintf("Failed to write to tmp file\n");
+		goto beach;
+	}
 
 	char *editor = rz_sys_getenv("EDITOR");
 	if (!editor || !*editor) {
 		free(editor);
 		editor = strdup("vim");
 		if (!editor) {
-			free(name);
-			return;
+			goto beach;
 		}
 	}
 	rz_sys_cmdf("%s '%s'", editor, name);
 	free(editor);
 
-	char *newcmds = rz_file_slurp(name, NULL);
+	newcmds = rz_file_slurp(name, NULL);
 	if (!newcmds) {
 		eprintf("Failed to read edited command file\n");
-		free(name);
-		return;
+		goto beach;
 	}
 	rz_str_trim(newcmds);
 
@@ -1479,12 +1521,17 @@ static void interact_commands(RzTestResultInfo *result, RzPVector /*<RzTestResul
 		newcmds = rz_str_newf("%s\n", newcmds);
 		free(tmp);
 		if (!newcmds) {
-			free(name);
-			return;
+			goto beach;
 		}
+	}
+	if (!can_store_cmd_value(newcmds)) {
+		eprintf("The edited commands can't be written to the test file\n");
+		goto beach;
 	}
 
 	replace_cmd_kv_file(result->test->path, test->cmds.line_begin, test->cmds.line_end, "CMDS", newcmds, fixup_results);
+beach:
+	rz_file_rm(name);
 	free(name);
 	free(newcmds);
 }
