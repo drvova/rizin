@@ -3345,7 +3345,6 @@ bool test_rz_num_get_leading() {
 	mu_end;
 }
 
-// The Odin implementation mirrors these structures. The offsets are for 64-bit hosts.
 static void num_big_zero(void *user, const RzNumValue *args, int argc, RzNumCallbackResult *out) {
 	out->ok = true;
 	out->kind = RZ_NUM_KIND_BIG;
@@ -3393,6 +3392,20 @@ bool test_rz_num_math_value_bad_literals() {
 		{ "1u4294967304", RZ_NUM_ERR_PARSE, "bit-vector width must be 1..65536, got 4294967304" },
 		{ "0xfffffffffffffffffh", RZ_NUM_ERR_OK, "0xfffffffffffffffff" },
 		{ "0b1b", RZ_NUM_ERR_OK, "0x1" },
+	};
+	if (!check_num_values(cases, RZ_ARRAY_SIZE(cases))) {
+		return false;
+	}
+	mu_end;
+}
+
+bool test_rz_num_math_value_missing_token() {
+	const NumValueCase cases[] = {
+		{ "()", RZ_NUM_ERR_PARSE, "missing token at line 1 column 2" },
+		{ "x=", RZ_NUM_ERR_PARSE, "missing token at line 1 column 3" },
+		{ "let = 5", RZ_NUM_ERR_PARSE, "missing token at line 1 column 4" },
+		{ "0 & ~", RZ_NUM_ERR_PARSE, "missing token at line 1 column 6" },
+		{ "(1) + 2", RZ_NUM_ERR_OK, "0x3" },
 	};
 	if (!check_num_values(cases, RZ_ARRAY_SIZE(cases))) {
 		return false;
@@ -3588,6 +3601,7 @@ bool test_rz_num_expression_types() {
 	mu_end;
 }
 
+// The Odin implementation mirrors these structures. The offsets are for 64-bit hosts.
 bool test_rz_num_layout() {
 	if (sizeof(void *) != 8) {
 		mu_ignore;
@@ -3890,6 +3904,7 @@ bool all_tests() {
 	mu_run_test(test_rz_num_float_str_locale);
 	mu_run_test(test_rz_num_str_to_double);
 	mu_run_test(test_rz_num_math_value_bad_literals);
+	mu_run_test(test_rz_num_math_value_missing_token);
 	mu_run_test(test_rz_num_math_value_literal_limit);
 	mu_run_test(test_rz_num_math_value_wide_operands);
 	mu_run_test(test_rz_num_math_value_failed_divisor);
