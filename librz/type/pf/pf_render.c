@@ -327,7 +327,8 @@ void pf_render_guid(RzStrBuf *sb, const ut8 *b, RzPfGuidLayout lay) {
  * \param opts Optional render-time parameters (field filter, graph
  *             label, palette). NULL = defaults.
  * \return Newly-allocated string. Caller frees. Returns NULL if
- *         allocation fails or \p count is non-positive.
+ *         allocation fails, \p count is non-positive or the values are
+ *         nested deeper than a JSON document can be.
  */
 RZ_API RZ_OWN char *rz_pf_render(
 	RZ_BORROW const RzPfValue *vals, int count,
@@ -346,15 +347,8 @@ RZ_API RZ_OWN char *rz_pf_render(
 		.typedb = typedb,
 	};
 	switch (mode) {
-	case RZ_PF_MODE_JSON: {
-		PJ *j = rz_pf_render_json(vals, count, opts);
-		if (!j) {
-			return NULL;
-		}
-		char *s = strdup(pj_string(j));
-		pj_free(j);
-		return s;
-	}
+	case RZ_PF_MODE_JSON:
+		return pj_drain(rz_pf_render_json(vals, count, opts));
 	case RZ_PF_MODE_CSTRUCT:
 		return pf_render_cstruct(vals, count, filter, label, typedb);
 	case RZ_PF_MODE_QUIET:

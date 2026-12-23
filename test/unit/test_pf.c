@@ -3570,6 +3570,24 @@ static bool test_pf_render_json_timestamp_without_value(void) {
 	mu_end;
 }
 
+/* JSON documents have a maximum depth, which a TLV that contains itself can
+ * exceed. Each value needs two levels. */
+static bool test_pf_render_json_too_deep(void) {
+	RzPfValue vals[100] = { 0 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(vals); i++) {
+		vals[i].type = RZ_PF_STRUCT;
+		if (i + 1 < RZ_ARRAY_SIZE(vals)) {
+			vals[i].children = &vals[i + 1];
+			vals[i].nchildren = 1;
+		}
+	}
+	mu_assert_null(rz_pf_render(vals, 1, RZ_PF_MODE_JSON, NULL), "too deep");
+	char *json = rz_pf_render(&vals[60], 1, RZ_PF_MODE_JSON, NULL);
+	mu_assert_notnull(json, "deep");
+	free(json);
+	mu_end;
+}
+
 /* The fields of a TLV value are relative to the base address, too. */
 static bool test_pf_render_tlv_short_offsets(void) {
 	const ut8 buf[] = { 1, 2, 0x11, 0x22 };
@@ -3888,6 +3906,7 @@ int all_tests(void) {
 	mu_run_test(test_pf_partial_bytes);
 	/* Values which the renderers lost or which broke their output */
 	mu_run_test(test_pf_render_json_timestamp_without_value);
+	mu_run_test(test_pf_render_json_too_deep);
 	mu_run_test(test_pf_render_tlv_short_offsets);
 	mu_run_test(test_pf_render_dot_escapes_names);
 	mu_run_test(test_pf_render_sd_tlv_children);
