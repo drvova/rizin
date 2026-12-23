@@ -102,7 +102,8 @@ append_public_functions :: proc "contextless" (
 append_tail_bytes :: proc "contextless" (buffer: ^util.Buffer, tail_bytes: ^util.List, version: u8) -> bool {
 	has_counter := version >= 8
 	if has_counter {
-		append_offset(buffer, tail_bytes.length, version) or_return
+		// The counter became larger in version 10, one version after the offsets.
+		append_offset(buffer, tail_bytes.length, 8 if version == 9 else version) or_return
 	}
 	for it := tail_bytes.head; it != nil; it = it.next {
 		if !has_counter && it != tail_bytes.head {
@@ -133,16 +134,22 @@ append_reference :: proc "contextless" (buffer: ^util.Buffer, function: ^Flirt_F
 	}
 	append_offset(buffer, function.offset, version) or_return
 	name := raw_data(function.name[:])
-	length := u32(util.strlen(cstring(name)))
+	name_length := u32(util.strlen(cstring(name)))
+	length := name_length
 	if function.negative_offset {
-		length += 1
+		// Marked by a NUL, which counts as a part of the name.
+		name_length = min(name_length, FLIRT_NAME_MAX - 2)
+		length = name_length + 1
 	}
 	// One byte can only hold the lengths from 1 to 0x7f.
 	if length > 0x7f || length == 0 {
 		append_byte(buffer, 0)
 	}
 	append_max_2_bytes(buffer, length) or_return
-	util.rz_buf_append_bytes(buffer, name, u64(length))
+	util.rz_buf_append_bytes(buffer, name, u64(name_length))
+	if function.negative_offset {
+		append_byte(buffer, 0)
+	}
 	return true
 }
 
