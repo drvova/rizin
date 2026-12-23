@@ -2229,6 +2229,56 @@ bool test_rz_bv_bytes_large_offset(void) {
 	mu_end;
 }
 
+/**
+ * The Odin version relies on this layout, see librz/util/odin/bitvector.odin.
+ */
+bool test_rz_bv_layout(void) {
+	if (sizeof(void *) != 8) {
+		mu_ignore;
+	}
+	mu_assert_eq(rz_offsetof(RzBitVector, bits.large_a), 0, "bits.large_a");
+	mu_assert_eq(rz_offsetof(RzBitVector, bits.small_u), 8, "bits.small_u");
+	mu_assert_eq(rz_offsetof(RzBitVector, stack_alloc), 16, "stack_alloc");
+	mu_assert_eq(rz_offsetof(RzBitVector, _elem_len), 20, "_elem_len");
+	mu_assert_eq(rz_offsetof(RzBitVector, len), 24, "len");
+	mu_assert_eq(sizeof(RzBitVector), 32, "size");
+	mu_end;
+}
+
+/**
+ * Operands for which the first estimate of a digit is wrong when dividing by multiple digits
+ */
+bool test_rz_bv_div_mod_digits(void) {
+	const struct {
+		ut64 x_high, x_low, y_high, y_low;
+		const char *quotient, *remainder;
+	} cases[] = {
+		{ 0x80000000, 0xfffffffe00000000, 0, 0x80000000ffffffff, "0xffffffff", "0x7fffffffffffffff" },
+		{ 0x7fffffff80000000, 0, 0x80000000, 1, "0xfffffffe", "0x7fffffffffffffff00000002" },
+		{ 0x80000000, 3, 0x20000000, 1, "0x3", "0x200000000000000000000000" },
+		{ UT64_MAX, UT64_MAX, 0, 3, "0x55555555555555555555555555555555", "0x0" },
+		{ 1, 0, 1, 1, "0x0", "0x10000000000000000" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		ut8 x_bytes[16], y_bytes[16];
+		rz_write_be64(x_bytes, cases[i].x_high);
+		rz_write_be64(x_bytes + 8, cases[i].x_low);
+		rz_write_be64(y_bytes, cases[i].y_high);
+		rz_write_be64(y_bytes + 8, cases[i].y_low);
+		RzBitVector *x = rz_bv_new_from_bytes_be(x_bytes, 0, 128);
+		RzBitVector *y = rz_bv_new_from_bytes_be(y_bytes, 0, 128);
+		RzBitVector *result = rz_bv_div(x, y);
+		mu_assert_streq_free(rz_bv_as_hex_string(result, false), cases[i].quotient, "quotient");
+		rz_bv_free(result);
+		result = rz_bv_mod(x, y);
+		mu_assert_streq_free(rz_bv_as_hex_string(result, false), cases[i].remainder, "remainder");
+		rz_bv_free(result);
+		rz_bv_free(x);
+		rz_bv_free(y);
+	}
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bv_init32);
 	mu_run_test(test_rz_bv_init64);
@@ -2276,6 +2326,8 @@ bool all_tests() {
 	mu_run_test(test_rz_bv_same_operand);
 	mu_run_test(test_rz_bv_length_limits);
 	mu_run_test(test_rz_bv_bytes_large_offset);
+	mu_run_test(test_rz_bv_layout);
+	mu_run_test(test_rz_bv_div_mod_digits);
 
 	return tests_passed != tests_run;
 }
