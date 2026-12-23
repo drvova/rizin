@@ -1186,6 +1186,46 @@ bool test_sdb_disk_unfinished(void) {
 	mu_end;
 }
 
+bool test_sdb_copy_cycle(void) {
+	Sdb *src = sdb_new0();
+	Sdb *child = sdb_ns(src, "child", 1);
+	sdb_set(child, "key", "value");
+	sdb_ns_set(child, "parent", src);
+	Sdb *dst = sdb_new0();
+	sdb_copy(src, dst);
+	Sdb *copy = sdb_ns(dst, "child", 0);
+	mu_assert_notnull(copy, "namespace");
+	mu_assert_streq(sdb_const_get(copy, "key"), "value", "value");
+	mu_assert_null(sdb_ns(copy, "parent", 0), "cycle is left out");
+	sdb_free(dst);
+	mu_assert_true(sdb_ns_unset(child, "parent", NULL), "remove cycle");
+	sdb_free(src);
+	mu_end;
+}
+
+// This is the state after sdb_reset() without memory for a new table.
+bool test_sdb_free_without_table(void) {
+	Sdb *db = sdb_new0();
+	sdb_ht_free(db->ht);
+	db->ht = NULL;
+	mu_assert_true(sdb_free(db), "free");
+	mu_end;
+}
+
+bool test_sdb_drain_unfinished(void) {
+	Sdb *db = sdb_new0();
+	Sdb *source = sdb_new(NULL, DISK_DB, 0);
+	mu_assert_true(sdb_disk_create(source), "create");
+	mu_assert_true(sdb_disk_insert(source, "one", "1"), "insert");
+	sdb_drain(db, source);
+	mu_assert_true(sdb_disk_insert(db, "two", "2"), "insert after drain");
+	mu_assert_true(sdb_disk_finish(db), "finish");
+	mu_assert_streq(sdb_const_get(db, "one"), "1", "first value");
+	mu_assert_streq(sdb_const_get(db, "two"), "2", "second value");
+	disk_db_free(db);
+	mu_end;
+}
+
 bool test_sdb_open_closes_once(void) {
 	Sdb *db = disk_db_new();
 	mu_assert_eq(sdb_open(db, ".missing"), -1, "open missing file");
@@ -1317,6 +1357,9 @@ int all_tests() {
 	mu_run_test(test_sdb_sync_failure);
 	mu_run_test(test_sdb_disk_without_create);
 	mu_run_test(test_sdb_disk_unfinished);
+	mu_run_test(test_sdb_copy_cycle);
+	mu_run_test(test_sdb_free_without_table);
+	mu_run_test(test_sdb_drain_unfinished);
 	mu_run_test(test_sdb_open_closes_once);
 	mu_run_test(test_sdb_lock);
 #endif

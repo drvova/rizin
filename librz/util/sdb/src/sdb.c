@@ -198,12 +198,11 @@ static void sdb_fini(Sdb *s, int donull) {
 }
 
 RZ_API bool sdb_free(Sdb *s) {
-	if (s && s->ht && s->refs) {
+	if (s && s->refs) {
 		s->refs--;
 		if (s->refs < 1) {
 			s->refs = 0;
 			sdb_fini(s, 0);
-			s->ht = NULL;
 			free(s);
 			return true;
 		}
@@ -929,6 +928,7 @@ RZ_API void sdb_drain(Sdb *s, Sdb *f) {
 		f->refs = s->refs;
 		sdb_fini(s, 1);
 		*s = *f;
+		s->m.b.x = s->m.bspace; // pointed into f
 		free(f);
 	}
 }
@@ -939,13 +939,24 @@ static bool copy_foreach_cb(void *user, const SdbKv *kv) {
 	return true;
 }
 
-RZ_API void sdb_copy(Sdb *src, Sdb *dst) {
+static void copy_namespace(Sdb *src, Sdb *dst, const SdbAncestor *parent) {
+	const SdbAncestor self = { src, parent };
 	sdb_foreach(src, copy_foreach_cb, dst);
 	RzListIter *it;
 	SdbNs *ns;
 	rz_list_foreach (src->ns, it, ns) {
-		sdb_copy(ns->sdb, sdb_ns(dst, ns->name, true));
+		if (!sdb_is_ancestor(&self, ns->sdb)) {
+			copy_namespace(ns->sdb, sdb_ns(dst, ns->name, true), &self);
+		}
 	}
+}
+
+/**
+ * \brief Copy all pairs and namespaces from \p src to \p dst, except for
+ * namespaces which contain themselves.
+ */
+RZ_API void sdb_copy(Sdb *src, Sdb *dst) {
+	copy_namespace(src, dst, NULL);
 }
 
 typedef struct {
