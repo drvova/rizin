@@ -1851,6 +1851,29 @@ static bool test_rzil_vm_op_is_finite() {
 	mu_end;
 }
 
+static bool invalid_rmode_logged;
+
+static void find_invalid_rmode_message(const char *output, const char *funcname, const char *filename,
+	ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	invalid_rmode_logged |= strstr(output, "invalid rounding-mode value 0xffffffff;") != NULL;
+}
+
+static bool test_rzil_vm_static_rmode_out_of_range() {
+	RzILVM *vm = rz_il_vm_new(0, 8, false, RZ_IL_EVENT_EXC_NONE);
+	RzILOpFloat *op = rz_il_op_new_fsqrt((RzFloatRMode)UT32_MAX, rz_il_op_new_float_from_f32(4.0f));
+	invalid_rmode_logged = false;
+	rz_log_add_callback(find_invalid_rmode_message);
+	RzFloat *res = rz_il_evaluate_float(vm, op);
+	rz_log_del_callback(find_invalid_rmode_message);
+	mu_assert_notnull(res, "falls back to RNE");
+	mu_assert_eq(rz_bv_to_ut64(res->s), 0x40000000, "square root");
+	mu_assert_true(invalid_rmode_logged, "the logged value has 32 bits");
+	rz_float_free(res);
+	rz_il_op_pure_free(op);
+	rz_il_vm_free(vm);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rzil_vm_init);
 	mu_run_test(test_rzil_vm_global_vars);
@@ -1895,6 +1918,7 @@ bool all_tests() {
 	mu_run_test(test_rzil_vm_op_repeat_failing_condition);
 	mu_run_test(test_rzil_vm_op_shift_large_distance);
 	mu_run_test(test_rzil_vm_op_is_finite);
+	mu_run_test(test_rzil_vm_static_rmode_out_of_range);
 	return tests_passed != tests_run;
 }
 

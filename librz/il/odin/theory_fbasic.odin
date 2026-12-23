@@ -153,8 +153,8 @@ resolve_mode :: proc "contextless" (
 ) {
 	switch rounding.kind {
 	case .Static:
-		// Negative values of the enum are invalid, they are large as u64.
-		return valid_mode(u64(rounding.value.static_mode), code), true
+		// The enum is unsigned in C, its value must not be sign-extended.
+		return valid_mode(u64(u32(rounding.value.static_mode)), code), true
 	case .Dynamic:
 		if rounding.value.dynamic_mode == nil {
 			util.warn_if_reached()
