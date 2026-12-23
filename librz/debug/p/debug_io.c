@@ -18,7 +18,10 @@ static bool __io_step_over(RzDebug *dbg) {
 }
 
 static RzList /*<RzDebugMap *>*/ *__io_maps(RzDebug *dbg) {
-	RzList *list = rz_list_new();
+	RzList *list = rz_debug_map_list_new();
+	if (!list) {
+		return NULL;
+	}
 	char *str = dbg->iob.system(dbg->iob.io, "dm");
 	if (!str) {
 		rz_list_free(list);
@@ -55,7 +58,9 @@ static RzList /*<RzDebugMap *>*/ *__io_maps(RzDebug *dbg) {
 				&map_start, &map_end, perm, name);
 			if (map_end != 0LL) {
 				RzDebugMap *map = rz_debug_map_new(name, map_start, map_end, rz_str_rwx(perm), 0);
-				rz_list_append(list, map);
+				if (map) {
+					rz_list_append(list, map);
+				}
 			}
 			str = nl + 1;
 		} else {
@@ -81,6 +86,7 @@ static char *__io_reg_profile(RzDebug *dbg) {
 	rz_cons_push(dbg->cons);
 	char *drp = dbg->iob.system(dbg->iob.io, "drp");
 	if (drp) {
+		rz_cons_pop(dbg->cons);
 		return drp;
 	}
 	char *buf = rz_cons_get_buffer_dup(dbg->cons);
@@ -106,29 +112,26 @@ static int __reg_read(RzDebug *dbg, int type, ut8 *buf, int size) {
 		dr8 = fb;
 		rz_cons_reset(dbg->cons);
 	}
-	ut8 *bregs = calloc(1, strlen(dr8));
+	rz_str_trim(dr8);
+	ut8 *bregs = malloc(strlen(dr8) + 1);
 	if (!bregs) {
 		free(dr8);
 		return -1;
 	}
-	rz_str_trim((char *)bregs);
+	int ret = -1;
 	int sz = rz_hex_str2bin(dr8, bregs);
 	if (sz > 0) {
-		memcpy(buf, bregs, RZ_MIN(size, sz));
-		free(bregs);
-		free(dr8);
-		return size;
-	} else {
-		// eprintf ("SIZE %d (%s)\n", sz, regs);
+		ret = RZ_MIN(size, sz);
+		memcpy(buf, bregs, ret);
 	}
 	free(bregs);
 	free(dr8);
-	return -1;
+	return ret;
 }
 
 // "dc" continue execution
 static int __io_continue(RzDebug *dbg, int pid, int tid, int sig) {
-	dbg->iob.system(dbg->iob.io, "dc");
+	free(dbg->iob.system(dbg->iob.io, "dc"));
 	rz_cons_flush(dbg->cons);
 	return true;
 }
@@ -137,7 +140,7 @@ static int __io_continue(RzDebug *dbg, int pid, int tid, int sig) {
 static bool __io_kill(RzDebug *dbg, int pid, int tid, int sig) {
 	char tmpbuf[32];
 	const char *cmd = rz_strf(tmpbuf, "dk %d", sig);
-	dbg->iob.system(dbg->iob.io, cmd);
+	free(dbg->iob.system(dbg->iob.io, cmd));
 	rz_cons_flush(dbg->cons);
 	return true;
 }

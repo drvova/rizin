@@ -20,6 +20,9 @@ RZ_API RzDebugPid *__r_debug_pid_new(const char *path, int pid, char status, ut6
 	return p;
 }
 RZ_API void *__r_debug_pid_free(RzDebugPid *pid) {
+	if (!pid) {
+		return NULL;
+	}
 	free(pid->path);
 	free(pid);
 	return NULL;
@@ -31,10 +34,30 @@ typedef struct {
 } RzIOQnx;
 
 typedef struct rz_debug_qnx_ctx_t {
-	libqnxr_t *desc;
+	int fd; ///< File of the connection
+	libqnxr_t *desc; ///< Belongs to the file, only use it through get_connection()
 	ut8 *reg_buf;
 	int buf_size;
 } RzDebugQnxCtx;
+
+static RzIOQnx *get_file_data(RzIODesc *d) {
+	return d && d->plugin && d->plugin->name && !strcmp("qnx", d->plugin->name) ? d->data : NULL;
+}
+
+/// Get the connection, or NULL if there is none or if its file was closed
+static libqnxr_t *get_connection(RzDebug *dbg) {
+	RzDebugQnxCtx *ctx = dbg->plugin_data;
+	if (!ctx) {
+		return NULL;
+	}
+	if (ctx->desc) {
+		RzIOQnx *g = get_file_data(dbg->iob.desc_get(dbg->iob.io, ctx->fd));
+		if (!g || &g->desc != ctx->desc) {
+			ctx->desc = NULL;
+		}
+	}
+	return ctx->desc;
+}
 
 static bool debug_qnx_init(RzDebug *dbg, void **user) {
 	RzDebugQnxCtx *ctx = RZ_NEW0(RzDebugQnxCtx);
@@ -60,15 +83,15 @@ static void pidlist_cb(void *ctx, pid_t pid, char *name) {
 }
 
 static int debug_qnx_select(RzDebug *dbg, int pid, int tid) {
-	RzDebugQnxCtx *ctx = dbg->plugin_data;
-	if (!ctx || !ctx->desc) {
+	libqnxr_t *desc = get_connection(dbg);
+	if (!desc) {
 		return -1;
 	}
-	return qnxr_select(ctx->desc, pid, tid);
+	return qnxr_select(desc, pid, tid);
 }
 
 static RzList /*<RzDebugPid *>*/ *debug_qnx_pids(RzDebug *dbg, int pid) {
-	RzDebugQnxCtx *ctx = dbg->plugin_data;
+	libqnxr_t *desc = get_connection(dbg);
 	RzList *list = rz_list_new();
 	if (!list) {
 		return NULL;
@@ -78,8 +101,8 @@ static RzList /*<RzDebugPid *>*/ *debug_qnx_pids(RzDebug *dbg, int pid) {
 	/* TODO */
 	if (pid) {
 		rz_list_append(list, __r_debug_pid_new("(current)", pid, 's', 0));
-	} else if (ctx && ctx->desc) {
-		qnxr_pidlist(ctx->desc, list, &pidlist_cb);
+	} else if (desc) {
+		qnxr_pidlist(desc, list, &pidlist_cb);
 	}
 
 	return list;
@@ -87,12 +110,13 @@ static RzList /*<RzDebugPid *>*/ *debug_qnx_pids(RzDebug *dbg, int pid) {
 
 static int debug_qnx_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) {
 	RzDebugQnxCtx *ctx = dbg->plugin_data;
+	libqnxr_t *desc = get_connection(dbg);
 	int copy_size;
 	int buflen = 0;
-	if (!ctx || !ctx->desc) {
+	if (!desc) {
 		return -1;
 	}
-	int len = qnxr_read_registers(ctx->desc);
+	int len = qnxr_read_registers(desc);
 	if (len <= 0) {
 		return -1;
 	}
@@ -105,14 +129,13 @@ static int debug_qnx_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) {
 	copy_size = RZ_MIN(len, size);
 	buflen = RZ_MAX(len, buflen);
 	if (ctx->reg_buf) {
-		if (ctx->buf_size < copy_size) {
-			ut8 *new_buf = realloc(ctx->reg_buf, copy_size);
+		if (ctx->buf_size < buflen) {
+			ut8 *new_buf = realloc(ctx->reg_buf, buflen);
 			if (!new_buf) {
 				return -1;
 			}
 			ctx->reg_buf = new_buf;
-			buflen = copy_size;
-			ctx->buf_size = len;
+			ctx->buf_size = buflen;
 		}
 	} else {
 		ctx->reg_buf = calloc(buflen, 1);
@@ -122,11 +145,11 @@ static int debug_qnx_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) {
 		ctx->buf_size = buflen;
 	}
 	memset((void *)(volatile void *)buf, 0, size);
-	memcpy((void *)(volatile void *)buf, ctx->desc->recv.data, copy_size);
+	memcpy((void *)(volatile void *)buf, desc->recv.data, copy_size);
 	memset((void *)(volatile void *)ctx->reg_buf, 0, buflen);
-	memcpy((void *)(volatile void *)ctx->reg_buf, ctx->desc->recv.data, copy_size);
+	memcpy((void *)(volatile void *)ctx->reg_buf, desc->recv.data, copy_size);
 
-	return len;
+	return copy_size;
 }
 
 static RzList /*<RzDebugMap *>*/ *debug_qnx_map_get(RzDebug *dbg) {
@@ -135,8 +158,9 @@ static RzList /*<RzDebugMap *>*/ *debug_qnx_map_get(RzDebug *dbg) {
 
 static int debug_qnx_reg_write(RzDebug *dbg, int type, const ut8 *buf, int size) {
 	RzDebugQnxCtx *ctx = dbg->plugin_data;
+	libqnxr_t *desc = get_connection(dbg);
 	int buflen = 0;
-	if (!ctx || !ctx->desc) {
+	if (!desc) {
 		return -1;
 	}
 	RzReg *rreg = rz_analysis_get_reg(dbg->analysis);
@@ -163,6 +187,7 @@ static int debug_qnx_reg_write(RzDebug *dbg, int type, const ut8 *buf, int size)
 		}
 		ctx->reg_buf = new_buf;
 		memset(new_buf + ctx->buf_size, 0, buflen - ctx->buf_size);
+		ctx->buf_size = buflen;
 	}
 
 	RzRegItem *current = NULL;
@@ -173,48 +198,48 @@ static int debug_qnx_reg_write(RzDebug *dbg, int type, const ut8 *buf, int size)
 		}
 		ut64 val = rz_reg_get_value(dbg->reg, current);
 		int bytes = bits / 8;
-		qnxr_write_reg(ctx->desc, current->name, (char *)&val, bytes);
+		qnxr_write_reg(desc, current->name, (char *)&val, bytes);
 	}
 	return true;
 }
 
 static int debug_qnx_continue(RzDebug *dbg, int pid, int tid, int sig) {
-	RzDebugQnxCtx *ctx = dbg->plugin_data;
-	if (!ctx || !ctx->desc) {
+	libqnxr_t *desc = get_connection(dbg);
+	if (!desc) {
 		return false;
 	}
-	qnxr_continue(ctx->desc, -1);
+	qnxr_continue(desc, -1);
 	return true;
 }
 
 static bool debug_qnx_step(RzDebug *dbg) {
-	RzDebugQnxCtx *ctx = dbg->plugin_data;
-	if (!ctx || !ctx->desc) {
+	libqnxr_t *desc = get_connection(dbg);
+	if (!desc) {
 		return false;
 	}
-	qnxr_step(ctx->desc, -1);
+	qnxr_step(desc, -1);
 	return true;
 }
 
 static RzDebugReasonType debug_qnx_wait(RzDebug *dbg, int pid) {
-	RzDebugQnxCtx *ctx = dbg->plugin_data;
-	if (!ctx || !ctx->desc) {
+	libqnxr_t *desc = get_connection(dbg);
+	if (!desc) {
 		return RZ_DEBUG_REASON_NONE;
 	}
-	ptid_t ptid = qnxr_wait(ctx->desc, pid);
+	ptid_t ptid = qnxr_wait(desc, pid);
 	if (!ptid_equal(ptid, null_ptid)) {
-		dbg->reason.signum = ctx->desc->signal;
-		return ctx->desc->notify_type;
+		dbg->reason.signum = desc->signal;
+		return desc->notify_type;
 	}
 	return RZ_DEBUG_REASON_NONE;
 }
 
 static int debug_qnx_stop(RzDebug *dbg) {
-	RzDebugQnxCtx *ctx = dbg->plugin_data;
-	if (!ctx || !ctx->desc) {
+	libqnxr_t *desc = get_connection(dbg);
+	if (!desc) {
 		return false;
 	}
-	qnxr_stop(ctx->desc);
+	qnxr_stop(desc);
 	return true;
 }
 
@@ -228,10 +253,11 @@ static int debug_qnx_attach(RzDebug *dbg, int pid) {
 	}
 
 	if (d && d->plugin && d->plugin->name && d->data) {
-		if (!strcmp("qnx", d->plugin->name)) {
-			RzIOQnx *g = d->data;
+		RzIOQnx *g = get_file_data(d);
+		if (g) {
 			int arch = rz_sys_arch_id(dbg->arch);
 			int bits = rz_analysis_get_bits(dbg->analysis);
+			ctx->fd = d->fd;
 			ctx->desc = &g->desc;
 			switch (arch) {
 			case RZ_SYS_ARCH_X86:
@@ -269,8 +295,9 @@ static int debug_qnx_detach(RzDebug *dbg, int pid) {
 	if (!ctx) {
 		return false;
 	}
-	if (ctx->desc) {
-		qnxr_disconnect(ctx->desc);
+	libqnxr_t *desc = get_connection(dbg);
+	if (desc) {
+		qnxr_disconnect(desc);
 	}
 	RZ_FREE(ctx->reg_buf);
 	ctx->buf_size = 0;
@@ -382,17 +409,17 @@ static int debug_qnx_breakpoint(RzBreakpoint *bp, RzBreakpointItem *b, bool set)
 		return false;
 	}
 	RzDebug *dbg = bp->user;
-	RzDebugQnxCtx *ctx = dbg->plugin_data;
-	if (!ctx || !ctx->desc) {
+	libqnxr_t *desc = get_connection(dbg);
+	if (!desc) {
 		return false;
 	}
 	int ret = set
 		? b->hw
-			? qnxr_set_hwbp(ctx->desc, b->addr, "")
-			: qnxr_set_bp(ctx->desc, b->addr, "")
+			? qnxr_set_hwbp(desc, b->addr, "")
+			: qnxr_set_bp(desc, b->addr, "")
 		: b->hw
-		? qnxr_remove_hwbp(ctx->desc, b->addr)
-		: qnxr_remove_bp(ctx->desc, b->addr);
+		? qnxr_remove_hwbp(desc, b->addr)
+		: qnxr_remove_bp(desc, b->addr);
 	return !ret;
 }
 
