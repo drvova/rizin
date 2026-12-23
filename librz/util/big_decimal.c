@@ -21,6 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/** Number of decimal digits which every mantissa of that length can hold: width * log10(2). */
+#define MANTISSA_DIGITS (RZ_BIG_ARRAY_SIZE * RZ_BIG_WORD_SIZE * 8 * 30103 / 100000)
+
 static RzNumBig *big_zero(void) {
 	RzNumBig *b = rz_big_new();
 	if (b) {
@@ -360,15 +363,19 @@ RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_sub(RZ_NONNULL const RzBigDecimal *a,
  * \brief Compute the exact product a * b.
  * \param a First factor.
  * \param b Second factor.
- * \return Result, or NULL on allocation failure.
+ * \return Result, or NULL on allocation failure or when its scale is out of range.
  */
 RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_mul(RZ_NONNULL const RzBigDecimal *a, RZ_NONNULL const RzBigDecimal *b) {
 	rz_return_val_if_fail(a && b, NULL);
+	ut64 scale = (ut64)a->scale + b->scale;
+	if (scale > ST32_MAX) {
+		return NULL;
+	}
 	RzNumBig *r = rz_big_new();
 	if (r) {
 		rz_big_mul(r, a->mantissa, b->mantissa);
 	}
-	return bd_new(r, a->scale + b->scale);
+	return bd_new(r, (ut32)scale);
 }
 
 /**
@@ -397,43 +404,37 @@ static RzNumBig *big_round_drop(RZ_NONNULL RzNumBig *q, ut32 drop) {
 		return big_clone(q);
 	}
 	RzNumBig *zero = big_zero();
-	bool neg = zero && rz_big_cmp(q, zero) < 0;
 	RzNumBig *aq = big_abs(q);
 	RzNumBig *divisor = big_pow10(drop);
 	RzNumBig *half = big_pow10(drop - 1); // *5 below
 	RzNumBig *five = big_from_i64(5);
-	RzNumBig *tmp = rz_big_new();
-	RzNumBig *bumped = rz_big_new();
+	RzNumBig *rem = rz_big_new();
 	RzNumBig *res = rz_big_new();
-	if (!zero || !aq || !divisor || !half || !five || !tmp || !bumped || !res) {
+	if (!zero || !aq || !divisor || !half || !five || !rem || !res) {
 		rz_big_free(zero);
 		rz_big_free(aq);
 		rz_big_free(divisor);
 		rz_big_free(half);
 		rz_big_free(five);
-		rz_big_free(tmp);
-		rz_big_free(bumped);
+		rz_big_free(rem);
 		rz_big_free(res);
 		return NULL;
 	}
-	rz_big_mul(tmp, half, five); // tmp = 5 * 10^(drop-1)
-	rz_big_add(bumped, aq, tmp); // |q| + half
-	rz_big_div(res, bumped, divisor); // floor((|q|+half)/10^drop)
-	if (neg) {
-		RzNumBig *nres = rz_big_new();
-		if (nres) {
-			rz_big_sub(nres, zero, res);
-			rz_big_free(res);
-			res = nres;
-		}
+	rz_big_mul(half, half, five); // half = 5 * 10^(drop-1)
+	// |q| + half may not fit, so decide by the remainder instead.
+	rz_big_divmod(res, rem, aq, divisor);
+	if (rz_big_cmp(rem, half) >= 0) {
+		rz_big_inc(res);
+	}
+	if (rz_big_cmp(q, zero) < 0) {
+		rz_big_sub(res, zero, res);
 	}
 	rz_big_free(zero);
 	rz_big_free(aq);
 	rz_big_free(divisor);
 	rz_big_free(half);
 	rz_big_free(five);
-	rz_big_free(tmp);
-	rz_big_free(bumped);
+	rz_big_free(rem);
 	return res;
 }
 
@@ -442,7 +443,8 @@ static RzNumBig *big_round_drop(RZ_NONNULL RzNumBig *q, ut32 drop) {
  * \param a Dividend.
  * \param b Divisor.
  * \param precision Significant digits to keep (0 selects RZ_BIG_DECIMAL_DEFAULT_PREC).
- * \return Quotient, or NULL when b is zero or on allocation failure.
+ *        The quotient has fewer digits if the scaled dividend would not fit the mantissa.
+ * \return Quotient, or NULL when b is zero, when its scale is out of range or on allocation failure.
  */
 RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_div(RZ_NONNULL const RzBigDecimal *a, RZ_NONNULL const RzBigDecimal *b, ut32 precision) {
 	rz_return_val_if_fail(a && b, NULL);
@@ -460,11 +462,11 @@ RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_div(RZ_NONNULL const RzBigDecimal *a,
 	if (da < 0 || db < 0) {
 		return NULL;
 	}
-	// Choose a shift so the integer quotient carries ~precision+1 digits.
-	st32 shift = (st32)precision + 1 - da + db;
-	if (shift < 0) {
-		shift = 0;
-	}
+	// Choose a shift so the integer quotient carries ~precision+1 digits,
+	// as far as the scaled dividend fits.
+	st64 shift = (st64)precision + 1 - da + db;
+	shift = RZ_MIN(shift, MANTISSA_DIGITS - da);
+	shift = RZ_MAX(shift, 0);
 	RzNumBig *num = big_scale_up(a->mantissa, (ut32)shift);
 	RzNumBig *q = rz_big_new();
 	if (!num || !q) {
@@ -475,7 +477,7 @@ RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_div(RZ_NONNULL const RzBigDecimal *a,
 	rz_big_div(q, num, b->mantissa); // truncated toward zero
 	rz_big_free(num);
 
-	st32 result_scale = shift + (st32)a->scale - (st32)b->scale;
+	st64 result_scale = shift + a->scale - b->scale;
 	int dq = big_digit_count(q);
 	if (dq < 0) {
 		rz_big_free(q);
@@ -489,7 +491,7 @@ RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_div(RZ_NONNULL const RzBigDecimal *a,
 			return NULL;
 		}
 		q = rounded;
-		result_scale -= (st32)drop;
+		result_scale -= drop;
 	}
 	if (result_scale < 0) {
 		RzNumBig *up = big_scale_up(q, (ut32)(-result_scale));
@@ -500,7 +502,35 @@ RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_div(RZ_NONNULL const RzBigDecimal *a,
 		q = up;
 		result_scale = 0;
 	}
-	return bd_new(q, result_scale);
+	if (result_scale > ST32_MAX) {
+		rz_big_free(q);
+		return NULL;
+	}
+	return bd_new(q, (ut32)result_scale);
+}
+
+/**
+ * \brief Compare the magnitudes of two decimals which are not zero.
+ * \param a Digits of the mantissa of the first operand, without a sign.
+ * \param b Digits of the mantissa of the second operand, without a sign.
+ *
+ * It works on the digits, because a common scale may need more than a mantissa can hold.
+ */
+static int digits_cmp(const char *a, ut32 a_scale, const char *b, ut32 b_scale) {
+	st64 a_integral = (st64)strlen(a) - a_scale;
+	st64 b_integral = (st64)strlen(b) - b_scale;
+	if (a_integral != b_integral) {
+		return a_integral > b_integral ? 1 : -1;
+	}
+	// The digits have the same position now, missing ones are zero.
+	while (*a || *b) {
+		char da = *a ? *a++ : '0';
+		char db = *b ? *b++ : '0';
+		if (da != db) {
+			return da > db ? 1 : -1;
+		}
+	}
+	return 0;
 }
 
 /**
@@ -511,14 +541,31 @@ RZ_API RZ_OWN RzBigDecimal *rz_big_decimal_div(RZ_NONNULL const RzBigDecimal *a,
  */
 RZ_API int rz_big_decimal_cmp(RZ_NONNULL const RzBigDecimal *a, RZ_NONNULL const RzBigDecimal *b) {
 	rz_return_val_if_fail(a && b, 0);
-	RzNumBig *ma, *mb;
-	st32 s;
-	if (!bd_align(a, b, &ma, &mb, &s)) {
+	if (a->scale == b->scale) {
+		return rz_big_cmp(a->mantissa, b->mantissa);
+	}
+	RzNumBig *zero = big_zero();
+	if (!zero) {
 		return 0;
 	}
-	int c = rz_big_cmp(ma, mb);
-	rz_big_free(ma);
-	rz_big_free(mb);
+	int a_sign = rz_big_cmp(a->mantissa, zero);
+	int b_sign = rz_big_cmp(b->mantissa, zero);
+	rz_big_free(zero);
+	if (a_sign != b_sign) {
+		return a_sign > b_sign ? 1 : -1;
+	}
+	if (a_sign == 0) {
+		return 0;
+	}
+	char *da = rz_big_to_decstr(a->mantissa);
+	char *db = rz_big_to_decstr(b->mantissa);
+	int c = 0;
+	if (da && db) {
+		size_t skip = a_sign < 0 ? 1 : 0;
+		c = a_sign * digits_cmp(da + skip, a->scale, db + skip, b->scale);
+	}
+	free(da);
+	free(db);
 	return c;
 }
 
@@ -591,6 +638,9 @@ RZ_API ut64 rz_big_decimal_to_ut64(RZ_NONNULL const RzBigDecimal *d) {
 	rz_return_val_if_fail(d, 0);
 	if (d->scale == 0) {
 		return (ut64)rz_big_to_int(d->mantissa);
+	}
+	if (d->scale > MANTISSA_DIGITS) {
+		return 0; // Every mantissa is less than 10^scale, which may not fit.
 	}
 	RzNumBig *pow = big_pow10((ut32)d->scale);
 	RzNumBig *q = rz_big_new();

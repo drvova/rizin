@@ -743,6 +743,207 @@ static bool test_rz_big_isqrt(void) {
 	mu_end;
 }
 
+static bool test_rz_big_from_hexstr_too_wide(void) {
+	// One word more than the fixed width, and an incomplete one
+	const size_t excess[] = { 8, 3 };
+	RzNumBig *a = rz_big_new();
+	RzNumBig *b = rz_big_new();
+	const size_t width = 2 * RZ_BIG_WORD_SIZE * RZ_BIG_ARRAY_SIZE;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excess); i++) {
+		char *str = calloc(1, 2 + excess[i] + width + 1);
+		mu_assert_notnull(str, "allocation");
+		str[0] = '0';
+		str[1] = 'x';
+		memset(str + 2, '7', excess[i]);
+		memset(str + 2 + excess[i], 'a', width);
+		rz_big_from_hexstr(a, str);
+		rz_big_from_hexstr(b, str + 2 + excess[i]);
+		free(str);
+		mu_assert_eq(rz_big_cmp(a, b), 0, "digits above the fixed width are dropped");
+	}
+	rz_big_free(a);
+	rz_big_free(b);
+	mu_end;
+}
+
+static bool test_rz_big_negative_zero(void) {
+	RzNumBig *a = rz_big_new();
+	RzNumBig *b = rz_big_new();
+	RzNumBig *c = rz_big_new();
+	RzNumBig *zero = rz_big_new();
+
+	rz_big_from_hexstr(a, "-0x0");
+	mu_assert_eq(rz_big_cmp(a, zero), 0, "-0 from a string");
+	rz_big_from_hexstr(a, "-0x000000000000");
+	mu_assert_eq(rz_big_cmp(a, zero), 0, "-0 from a long string");
+	rz_big_from_hexstr(a, "-0x");
+	mu_assert_eq(rz_big_cmp(a, zero), 0, "no digits");
+
+	// -2^4095 - 2^4095 wraps to zero
+	rz_big_from_int(a, 1);
+	rz_big_lshift(b, a, 4095);
+	rz_big_sub(a, zero, b);
+	rz_big_add(c, a, a);
+	mu_assert_eq(rz_big_cmp(c, zero), 0, "wrapped sum of negative numbers");
+	rz_big_sub(c, a, b);
+	mu_assert_eq(rz_big_cmp(c, zero), 0, "wrapped difference");
+
+	rz_big_free(a);
+	rz_big_free(b);
+	rz_big_free(c);
+	rz_big_free(zero);
+	mu_end;
+}
+
+static bool test_rz_big_bitwise_reused_destination(void) {
+	RzNumBig *a = rz_big_new();
+	RzNumBig *b = rz_big_new();
+	RzNumBig *c = rz_big_new();
+	rz_big_from_int(a, 0xc);
+	rz_big_from_int(b, 0xa);
+
+	// The sign of the previous value must not survive in the destination.
+	rz_big_from_int(c, -1);
+	rz_big_and(c, a, b);
+	mu_assert_eq(rz_big_to_int(c), 0x8, "and");
+	rz_big_from_int(c, -1);
+	rz_big_or(c, a, b);
+	mu_assert_eq(rz_big_to_int(c), 0xe, "or");
+	rz_big_from_int(c, -1);
+	rz_big_xor(c, a, b);
+	mu_assert_eq(rz_big_to_int(c), 0x6, "xor");
+
+	rz_big_free(a);
+	rz_big_free(b);
+	rz_big_free(c);
+	mu_end;
+}
+
+static bool test_rz_big_divmod_alias(void) {
+	RzNumBig *a = rz_big_new();
+	RzNumBig *b = rz_big_new();
+	RzNumBig *r = rz_big_new();
+
+	rz_big_from_int(a, 17);
+	rz_big_from_int(b, 5);
+	rz_big_divmod(a, r, a, b);
+	mu_assert_eq(rz_big_to_int(a), 3, "quotient replaces the dividend");
+	mu_assert_eq(rz_big_to_int(r), 2, "remainder with the quotient in the dividend");
+
+	rz_big_from_int(a, -17);
+	rz_big_divmod(b, r, a, b);
+	mu_assert_eq(rz_big_to_int(b), -3, "quotient replaces the divisor");
+	mu_assert_eq(rz_big_to_int(r), -2, "remainder with the quotient in the divisor");
+
+	rz_big_from_int(b, 5);
+	rz_big_divmod(b, a, a, b);
+	mu_assert_eq(rz_big_to_int(b), -3, "quotient and remainder replace the operands");
+	mu_assert_eq(rz_big_to_int(a), -2, "remainder replaces the dividend");
+
+	rz_big_free(a);
+	rz_big_free(b);
+	rz_big_free(r);
+	mu_end;
+}
+
+static bool test_rz_big_pow_exponent_top_bit(void) {
+	RzNumBig *a = rz_big_new();
+	RzNumBig *b = rz_big_new();
+	RzNumBig *c = rz_big_new();
+	RzNumBig *m = rz_big_new();
+	char *str;
+
+	// Bit 63 of an exponent is not a sign.
+	rz_big_from_int(a, 3);
+	rz_big_from_hexstr(b, "0x8000000000000001");
+	rz_big_from_int(m, 1000003);
+	rz_big_powm(c, a, b, m);
+	mu_assert_eq(rz_big_to_int(c), 566600, "3^(2^63 + 1) mod 1000003");
+
+	// RSA-like: 128-bit exponent and modulus
+	rz_big_from_int(a, 0x123456789);
+	rz_big_from_hexstr(b, "0xfedcba9876543210ffffffffffffffff");
+	rz_big_from_hexstr(m, "0xffffffffffffffffffffffffffffff61");
+	rz_big_powm(c, a, b, m);
+	str = rz_big_to_hexstr(c);
+	mu_assert_streq_free(str, "0x6dde0a2b7d004168c23be7dd795cf6ae", "powm with a 128-bit exponent");
+
+	rz_big_from_int(a, -1);
+	rz_big_from_hexstr(b, "0x8000000000000001");
+	rz_big_pow(c, a, b);
+	mu_assert_eq(rz_big_to_int(c), -1, "(-1)^(2^63 + 1)");
+
+	rz_big_free(a);
+	rz_big_free(b);
+	rz_big_free(c);
+	rz_big_free(m);
+	mu_end;
+}
+
+static bool test_rz_big_powm_edge(void) {
+	RzNumBig *a = rz_big_new();
+	RzNumBig *b = rz_big_new();
+	RzNumBig *c = rz_big_new();
+	RzNumBig *m = rz_big_new();
+
+	rz_big_from_int(a, 5);
+	rz_big_from_int(b, 0);
+	rz_big_from_int(m, 1);
+	rz_big_powm(c, a, b, m);
+	mu_assert_eq(rz_big_to_int(c), 0, "5^0 mod 1");
+	rz_big_from_int(m, 7);
+	rz_big_powm(c, a, b, m);
+	mu_assert_eq(rz_big_to_int(c), 1, "5^0 mod 7");
+
+	rz_big_from_int(b, 3);
+	rz_big_powm(m, a, b, m);
+	mu_assert_eq(rz_big_to_int(m), 6, "result replaces the modulus");
+
+	rz_big_free(a);
+	rz_big_free(b);
+	rz_big_free(c);
+	rz_big_free(m);
+	mu_end;
+}
+
+static bool test_rz_big_isqrt_wide(void) {
+	RzNumBig *a = rz_big_new();
+	RzNumBig *b = rz_big_new();
+	RzNumBig *c = rz_big_new();
+	char ones[2 * RZ_BIG_WORD_SIZE * RZ_BIG_ARRAY_SIZE + 1];
+
+	// The square of the first guess must not wrap.
+	rz_big_from_int(b, 1);
+	rz_big_lshift(a, b, 4000);
+	rz_big_lshift(b, b, 2000);
+	rz_big_isqrt(c, a);
+	mu_assert_eq(rz_big_cmp(c, b), 0, "isqrt(2^4000)");
+	rz_big_dec(a);
+	rz_big_dec(b);
+	rz_big_isqrt(c, a);
+	mu_assert_eq(rz_big_cmp(c, b), 0, "isqrt(2^4000 - 1)");
+
+	memset(ones, 'f', sizeof(ones) - 1);
+	ones[sizeof(ones) - 1] = '\0';
+	rz_big_from_hexstr(a, ones);
+	rz_big_from_hexstr(b, ones + sizeof(ones) / 2);
+	rz_big_isqrt(a, a);
+	mu_assert_eq(rz_big_cmp(a, b), 0, "isqrt(2^4096 - 1)");
+
+	const char *expect[] = { "0x0", "0x1", "0x1", "0x1", "0x2" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(expect); i++) {
+		rz_big_from_int(a, i);
+		rz_big_isqrt(c, a);
+		char *str = rz_big_to_hexstr(c);
+		mu_assert_streq_free(str, expect[i], "small isqrt");
+	}
+
+	rz_big_free(a);
+	rz_big_free(b);
+	rz_big_free(c);
+	mu_end;
+}
+
 static bool test_rz_big_decimal_str_roundtrip(void) {
 	const char *canonical[] = { "3.14", "0", "-2.5", "100", "0.001", "-0.5", NULL };
 	for (int i = 0; canonical[i]; i++) {
@@ -865,7 +1066,133 @@ static bool test_rz_big_decimal_to_ut64_double(void) {
 	mu_end;
 }
 
+static bool test_rz_big_layout(void) {
+	mu_assert_eq(rz_offsetof(RzNumBig, array), 0, "RzNumBig.array");
+	mu_assert_eq(rz_offsetof(RzNumBig, sign), 512, "RzNumBig.sign");
+	mu_assert_eq(sizeof(RzNumBig), 516, "RzNumBig");
+	mu_assert_eq(rz_offsetof(RzBigDecimal, mantissa), 0, "RzBigDecimal.mantissa");
+	mu_assert_eq(rz_offsetof(RzBigDecimal, scale), sizeof(void *), "RzBigDecimal.scale");
+	mu_assert_eq(sizeof(RzBigDecimal), 2 * sizeof(void *), "RzBigDecimal");
+	mu_end;
+}
+
+/** 10^1233 - 1 is the widest mantissa which consists of nines only. */
+#define MAX_NINES 1233
+
+static RzBigDecimal *decimal_nines(size_t count, const char *suffix) {
+	char *str = calloc(1, count + strlen(suffix) + 1);
+	if (!str) {
+		return NULL;
+	}
+	memset(str, '9', count);
+	strcpy(str + count, suffix);
+	RzBigDecimal *d = rz_big_decimal_new_from_str(str);
+	free(str);
+	return d;
+}
+
+static bool test_rz_big_decimal_cmp_scale(void) {
+	// a < b, with scales so different that they have no common mantissa
+	const char *pairs[][2] = {
+		{ "1e-5000", "1" },
+		{ "-1", "-1e-5000" },
+		{ "-1", "1e-5000" },
+		{ "-1e-5000", "1" },
+		{ "0", "1e-5000" },
+		{ "-1e-5000", "0" },
+		{ "1e-5001", "1e-5000" },
+		{ "1.5e-2000", "2" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(pairs); i++) {
+		RzBigDecimal *a = rz_big_decimal_new_from_str(pairs[i][0]);
+		RzBigDecimal *b = rz_big_decimal_new_from_str(pairs[i][1]);
+		mu_assert_true(rz_big_decimal_cmp(a, b) < 0, pairs[i][0]);
+		mu_assert_true(rz_big_decimal_cmp(b, a) > 0, pairs[i][1]);
+		rz_big_decimal_free(a);
+		rz_big_decimal_free(b);
+	}
+	const char *equal[][2] = {
+		{ "0", "0e-5000" },
+		{ "1.50", "1.5" },
+		{ "-20.0", "-2e1" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(equal); i++) {
+		RzBigDecimal *a = rz_big_decimal_new_from_str(equal[i][0]);
+		RzBigDecimal *b = rz_big_decimal_new_from_str(equal[i][1]);
+		mu_assert_eq(rz_big_decimal_cmp(a, b), 0, equal[i][0]);
+		mu_assert_eq(rz_big_decimal_cmp(b, a), 0, equal[i][1]);
+		rz_big_decimal_free(a);
+		rz_big_decimal_free(b);
+	}
+	mu_end;
+}
+
+static bool test_rz_big_decimal_to_ut64_scale(void) {
+	// 10^4000 does not fit into the mantissa type.
+	RzBigDecimal *d = decimal_nines(MAX_NINES, "e-4000");
+	mu_assert_notnull(d, "new_from_str");
+	mu_assert_eq(rz_big_decimal_to_ut64(d), 0, "10^-2767 truncates to 0");
+	rz_big_decimal_free(d);
+	d = decimal_nines(MAX_NINES, "e-1230");
+	mu_assert_notnull(d, "new_from_str");
+	mu_assert_eq(rz_big_decimal_to_ut64(d), 999, "999.99.. truncates to 999");
+	rz_big_decimal_free(d);
+	mu_end;
+}
+
+static bool test_rz_big_decimal_div_limits(void) {
+	RzBigDecimal *one = rz_big_decimal_new_from_int(1);
+	RzBigDecimal *four = rz_big_decimal_new_from_int(4);
+	const ut32 precisions[] = { 1232, 5000, ST32_MAX, UT32_MAX };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(precisions); i++) {
+		RzBigDecimal *r = rz_big_decimal_div(one, four, precisions[i]);
+		mu_assert_notnull(r, "1 / 4");
+		char *s = rz_big_decimal_to_str(r);
+		mu_assert_streq_free(s, "0.25", "precision beyond the width of the mantissa");
+		rz_big_decimal_free(r);
+	}
+
+	// The quotient of a wide divisor has fewer digits instead of wrong ones.
+	RzBigDecimal *wide = decimal_nines(1220, "");
+	RzBigDecimal *r = rz_big_decimal_div(one, wide, 0);
+	char *s = rz_big_decimal_to_str(r);
+	mu_assert_eq(strlen(s), 2 + 1220, "1 / (10^1220 - 1) has 1220 decimals");
+	mu_assert_true(rz_str_endswith(s, "0001"), "1 / (10^1220 - 1)");
+	free(s);
+	rz_big_decimal_free(r);
+	rz_big_decimal_free(wide);
+
+	// 2^4096 - 1, rounding it to one digit adds a carry which does not fit.
+	RzNumBig *max = rz_big_new();
+	rz_big_from_int(max, 0);
+	memset(max->array, 0xff, sizeof(max->array));
+	char *dec = rz_big_to_decstr(max);
+	wide = rz_big_decimal_new_from_str(dec);
+	free(dec);
+	rz_big_free(max);
+	r = rz_big_decimal_div(wide, one, 1);
+	RzBigDecimal *expect = rz_big_decimal_new_from_str("1e1233");
+	mu_assert_eq(rz_big_decimal_cmp(r, expect), 0, "(2^4096 - 1) / 1 to one digit");
+	rz_big_decimal_free(expect);
+	rz_big_decimal_free(r);
+	rz_big_decimal_free(wide);
+
+	// Scales beyond the range of the type
+	RzBigDecimal *tiny = rz_big_decimal_new_from_str("1e-2147483639");
+	mu_assert_notnull(tiny, "smallest scale");
+	RzBigDecimal *three = rz_big_decimal_new_from_int(3);
+	mu_assert_null(rz_big_decimal_div(tiny, three, 0), "scale of the quotient");
+	mu_assert_null(rz_big_decimal_mul(tiny, tiny), "scale of the product");
+	rz_big_decimal_free(three);
+	rz_big_decimal_free(tiny);
+
+	rz_big_decimal_free(one);
+	rz_big_decimal_free(four);
+	mu_end;
+}
+
 static int all_tests(void) {
+	mu_run_test(test_rz_big_layout);
 	mu_run_test(test_rz_big_from_to_int);
 	mu_run_test(test_rz_big_from_to_hexstr);
 	mu_run_test(test_rz_big_to_decstr);
@@ -890,6 +1217,13 @@ static int all_tests(void) {
 	mu_run_test(test_rz_big_powm);
 	mu_run_test(test_rz_big_pow);
 	mu_run_test(test_rz_big_isqrt);
+	mu_run_test(test_rz_big_from_hexstr_too_wide);
+	mu_run_test(test_rz_big_negative_zero);
+	mu_run_test(test_rz_big_bitwise_reused_destination);
+	mu_run_test(test_rz_big_divmod_alias);
+	mu_run_test(test_rz_big_pow_exponent_top_bit);
+	mu_run_test(test_rz_big_powm_edge);
+	mu_run_test(test_rz_big_isqrt_wide);
 	mu_run_test(test_rz_big_decimal_str_roundtrip);
 	mu_run_test(test_rz_big_decimal_from_int);
 	mu_run_test(test_rz_big_decimal_dup);
@@ -898,6 +1232,9 @@ static int all_tests(void) {
 	mu_run_test(test_rz_big_decimal_neg);
 	mu_run_test(test_rz_big_decimal_cmp_and_zero);
 	mu_run_test(test_rz_big_decimal_to_ut64_double);
+	mu_run_test(test_rz_big_decimal_cmp_scale);
+	mu_run_test(test_rz_big_decimal_to_ut64_scale);
+	mu_run_test(test_rz_big_decimal_div_limits);
 	return tests_passed != tests_run;
 }
 

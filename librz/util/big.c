@@ -91,15 +91,22 @@ RZ_API st64 rz_big_to_int(RzNumBig *b) {
 	return ret;
 }
 
-RZ_API void rz_big_from_hexstr(RzNumBig *n, const char *str) {
+/**
+ * \brief Assign a hexadecimal number.
+ *
+ * \param n Receives the value, wrapped to the fixed width like the results of
+ *          the arithmetic operations
+ * \param str Digits with an optional '-' and an optional "0x" in front
+ */
+RZ_API void rz_big_from_hexstr(RZ_NONNULL RzNumBig *n, RZ_NONNULL const char *str) {
 	rz_return_if_fail(n);
 	rz_return_if_fail(str);
 	int nbytes = strlen(str);
 
 	_r_big_zero_out(n);
 
-	if (str[0] == '-') {
-		n->sign = -1;
+	bool negative = str[0] == '-';
+	if (negative) {
 		str += 1;
 		nbytes -= 1;
 	}
@@ -114,7 +121,7 @@ RZ_API void rz_big_from_hexstr(RzNumBig *n, const char *str) {
 	int i = nbytes - (2 * RZ_BIG_WORD_SIZE); /* index into string */
 	int j = 0; /* index into array */
 
-	while (i >= 0) {
+	while (i >= 0 && j < RZ_BIG_ARRAY_SIZE) {
 		tmp = 0;
 		sscanf(&str[i], RZ_BIG_SSCANF_FORMAT_STR, &tmp);
 		n->array[j] = tmp;
@@ -122,7 +129,7 @@ RZ_API void rz_big_from_hexstr(RzNumBig *n, const char *str) {
 		j += 1; /* step one element forward in the array. */
 	}
 
-	if (-2 * RZ_BIG_WORD_SIZE < i) {
+	if (-2 * RZ_BIG_WORD_SIZE < i && j < RZ_BIG_ARRAY_SIZE) {
 		char buffer[2 * RZ_BIG_WORD_SIZE];
 		memset(buffer, 0, sizeof(buffer));
 		i += 2 * RZ_BIG_WORD_SIZE - 1;
@@ -132,6 +139,9 @@ RZ_API void rz_big_from_hexstr(RzNumBig *n, const char *str) {
 		tmp = 0;
 		sscanf(buffer, RZ_BIG_SSCANF_FORMAT_STR, &tmp);
 		n->array[j] = tmp;
+	}
+	if (negative && !rz_big_is_zero(n)) {
+		n->sign = -1;
 	}
 }
 
@@ -264,7 +274,7 @@ static int rz_big_cmp_mag(RzNumBig *a, RzNumBig *b) {
 	return 0;
 }
 
-static void rz_big_add_inner(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
+static void rz_big_add_inner(RzNumBig *c, RzNumBig *a, RzNumBig *b, int sign) {
 	RZ_BIG_DTYPE_TMP tmp;
 	int carry = 0;
 	int i;
@@ -273,6 +283,7 @@ static void rz_big_add_inner(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 		carry = (tmp > RZ_BIG_MAX_VAL);
 		c->array[i] = (tmp & RZ_BIG_MAX_VAL);
 	}
+	c->sign = rz_big_is_zero(c) ? 1 : sign; // no negative zero if the sum wraps
 }
 
 static void rz_big_sub_inner(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
@@ -305,8 +316,7 @@ RZ_API void rz_big_add(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 	rz_return_if_fail(c);
 
 	if (a->sign >= 0 && b->sign >= 0) {
-		rz_big_add_inner(c, a, b);
-		c->sign = 1;
+		rz_big_add_inner(c, a, b, 1);
 		return;
 	}
 	if (a->sign >= 0 && b->sign < 0) {
@@ -318,8 +328,7 @@ RZ_API void rz_big_add(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 		return;
 	}
 	if (a->sign < 0 && b->sign < 0) {
-		rz_big_add_inner(c, a, b);
-		c->sign = -1;
+		rz_big_add_inner(c, a, b, -1);
 		return;
 	}
 }
@@ -334,13 +343,11 @@ RZ_API void rz_big_sub(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 		return;
 	}
 	if (a->sign >= 0 && b->sign < 0) {
-		rz_big_add_inner(c, a, b);
-		c->sign = 1;
+		rz_big_add_inner(c, a, b, 1);
 		return;
 	}
 	if (a->sign < 0 && b->sign >= 0) {
-		rz_big_add_inner(c, a, b);
-		c->sign = -1;
+		rz_big_add_inner(c, a, b, -1);
 		return;
 	}
 	if (a->sign < 0 && b->sign < 0) {
@@ -469,32 +476,30 @@ RZ_API void rz_big_mod(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 	rz_big_free(tmp);
 }
 
-RZ_API void rz_big_divmod(RzNumBig *c, RzNumBig *d, RzNumBig *a, RzNumBig *b) {
-	/*
-    Puts a%b in d
-    and a/b in c
-
-    mod(a,b) = a - ((a / b) * b)
-
-    example:
-      mod(8, 3) = 8 - ((8 / 3) * 3) = 2
-    */
+/**
+ * \brief Divide and round towards zero: a == c * b + d.
+ *
+ * \param c Receives the quotient; may alias \p a or \p b
+ * \param d Receives the remainder, which has the sign of \p a; may alias \p a or \p b
+ * \param a Dividend
+ * \param b Divisor, not zero
+ */
+RZ_API void rz_big_divmod(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *d, RZ_NONNULL RzNumBig *a, RZ_NONNULL RzNumBig *b) {
 	rz_return_if_fail(a);
 	rz_return_if_fail(b);
 	rz_return_if_fail(c);
 	rz_return_if_fail(!rz_big_is_zero(b));
 
+	RzNumBig *quotient = rz_big_new();
 	RzNumBig *tmp = rz_big_new();
 
-	/* c = (a / b) */
-	rz_big_div(c, a, b);
+	rz_big_div(quotient, a, b);
+	rz_big_mul(tmp, quotient, b);
+	rz_big_sub(tmp, a, tmp);
+	rz_big_assign(c, quotient);
+	rz_big_assign(d, tmp);
 
-	/* tmp = (c * b) */
-	rz_big_mul(tmp, c, b);
-
-	/* d = a - tmp */
-	rz_big_sub(d, a, tmp);
-
+	rz_big_free(quotient);
 	rz_big_free(tmp);
 }
 
@@ -509,6 +514,7 @@ RZ_API void rz_big_and(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 	for (i = 0; i < RZ_BIG_ARRAY_SIZE; i++) {
 		c->array[i] = (a->array[i] & b->array[i]);
 	}
+	c->sign = 1;
 }
 
 RZ_API void rz_big_or(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
@@ -522,6 +528,7 @@ RZ_API void rz_big_or(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 	for (i = 0; i < RZ_BIG_ARRAY_SIZE; i++) {
 		c->array[i] = (a->array[i] | b->array[i]);
 	}
+	c->sign = 1;
 }
 
 RZ_API void rz_big_xor(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
@@ -535,6 +542,7 @@ RZ_API void rz_big_xor(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 	for (i = 0; i < RZ_BIG_ARRAY_SIZE; i++) {
 		c->array[i] = (a->array[i] ^ b->array[i]);
 	}
+	c->sign = 1;
 }
 
 RZ_API void rz_big_lshift(RzNumBig *b, RzNumBig *a, size_t nbits) {
@@ -649,7 +657,17 @@ RZ_API void rz_big_dec(RzNumBig *a) {
 	rz_big_free(tmp);
 }
 
-RZ_API void rz_big_powm(RzNumBig *c, RzNumBig *a, RzNumBig *b, RzNumBig *m) {
+/**
+ * \brief Modular exponentiation: c = a ^ b mod m.
+ *
+ * The square of \p m has to fit into the fixed width.
+ *
+ * \param c Result; may alias any operand
+ * \param a Base; the result has the sign of a ^ b
+ * \param b Exponent, whose sign is ignored
+ * \param m Modulus, not zero
+ */
+RZ_API void rz_big_powm(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a, RZ_NONNULL RzNumBig *b, RZ_NONNULL RzNumBig *m) {
 	rz_return_if_fail(a);
 	rz_return_if_fail(b);
 	rz_return_if_fail(c);
@@ -657,24 +675,28 @@ RZ_API void rz_big_powm(RzNumBig *c, RzNumBig *a, RzNumBig *b, RzNumBig *m) {
 
 	RzNumBig *bcopy = rz_big_new();
 	RzNumBig *acopy = rz_big_new();
+	RzNumBig *res = rz_big_new();
 
 	rz_big_assign(bcopy, b);
 	rz_big_assign(acopy, a);
 	rz_big_mod(acopy, acopy, m);
-	rz_big_from_int(c, 1);
+	rz_big_from_int(res, 1);
+	rz_big_mod(res, res, m); // zero for a modulus of one
 
 	while (!rz_big_is_zero(bcopy)) {
-		if (rz_big_to_int(bcopy) % 2 == 1) {
-			rz_big_mul(c, c, acopy);
-			rz_big_mod(c, c, m);
+		if (bcopy->array[0] & 1) {
+			rz_big_mul(res, res, acopy);
+			rz_big_mod(res, res, m);
 		}
 		_rshift_one_bit(bcopy);
 		rz_big_mul(acopy, acopy, acopy);
 		rz_big_mod(acopy, acopy, m);
 	}
+	rz_big_assign(c, res);
 
 	rz_big_free(bcopy);
 	rz_big_free(acopy);
+	rz_big_free(res);
 }
 
 /**
@@ -711,7 +733,7 @@ RZ_API void rz_big_pow(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a, RZ_NONNUL
 
 	// Square-and-multiply, like rz_big_powm() without the reduction.
 	while (!rz_big_is_zero(bcopy)) {
-		if (rz_big_to_int(bcopy) % 2 == 1) {
+		if (bcopy->array[0] & 1) {
 			rz_big_mul(c, c, base);
 		}
 		_rshift_one_bit(bcopy);
@@ -724,7 +746,13 @@ RZ_API void rz_big_pow(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a, RZ_NONNUL
 	rz_big_free(base);
 }
 
-RZ_API void rz_big_isqrt(RzNumBig *b, RzNumBig *a) {
+/**
+ * \brief Integer square root, rounded down.
+ *
+ * \param b Result; may alias \p a
+ * \param a Radicand; the root of a negative number is zero
+ */
+RZ_API void rz_big_isqrt(RZ_NONNULL RzNumBig *b, RZ_NONNULL RzNumBig *a) {
 	rz_return_if_fail(a);
 	rz_return_if_fail(b);
 
@@ -733,11 +761,19 @@ RZ_API void rz_big_isqrt(RzNumBig *b, RzNumBig *a) {
 	RzNumBig *high = rz_big_new();
 	RzNumBig *mid = rz_big_new();
 
-	rz_big_assign(high, a);
-	rz_big_rshift(mid, high, 1);
-	rz_big_inc(mid);
+	// The root has at most half of the words of a, rounded up, so that no
+	// square in the loop exceeds the fixed width.
+	if (a->sign > 0) {
+		size_t nwords = (big_significant_words(a) + 1) / 2;
+		memset(high->array, 0xff, nwords * sizeof(high->array[0]));
+	}
 
 	while (rz_big_cmp(high, low) > 0) {
+		// mid = low + (high - low) / 2 + 1, which is at most high
+		rz_big_sub(mid, high, low);
+		_rshift_one_bit(mid);
+		rz_big_add(mid, mid, low);
+		rz_big_inc(mid);
 		rz_big_mul(tmp, mid, mid);
 		if (rz_big_cmp(tmp, a) > 0) {
 			rz_big_assign(high, mid);
@@ -745,10 +781,6 @@ RZ_API void rz_big_isqrt(RzNumBig *b, RzNumBig *a) {
 		} else {
 			rz_big_assign(low, mid);
 		}
-		rz_big_sub(mid, high, low);
-		_rshift_one_bit(mid);
-		rz_big_add(mid, mid, low);
-		rz_big_inc(mid);
 	}
 	rz_big_assign(b, low);
 
