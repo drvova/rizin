@@ -238,7 +238,7 @@ free_digests :: proc "c" (user: rawptr) {
 }
 
 // Adds a digest of blocks with block_size bytes. The text is hexadecimal, except
-// for ssdeep. A digest which was already added is ignored.
+// for ssdeep. A digest which was already added with this block_size is ignored.
 @(export)
 rz_search_collection_hash_add :: proc "c" (
 	collection: ^Collection,
@@ -260,6 +260,7 @@ rz_search_collection_hash_add :: proc "c" (
 	digests := (^util.Pointer_Vector)(collection.user)
 	for other in pointer_elements(digests, Expected_Digest) {
 		if other.size == expected.size &&
+		   other.block_size == expected.block_size &&
 		   other.algorithm == expected.algorithm &&
 		   libc.memcmp(other.digest, expected.digest, c.size_t(other.size)) == 0 {
 			util.rz_log(
