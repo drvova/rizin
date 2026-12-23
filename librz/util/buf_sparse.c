@@ -49,7 +49,7 @@ static size_t chunk_index_in(SparsePriv *priv, ut64 addr) {
  */
 static st64 sparse_write(SparsePriv *priv, ut64 addr, const ut8 *data, ut64 len) {
 	if (!len) {
-		return -1;
+		return 0;
 	}
 	if (addr + len < addr) {
 		// clamp to UT64_MAX (inclusive)
@@ -69,8 +69,12 @@ static st64 sparse_write(SparsePriv *priv, ut64 addr, const ut8 *data, ut64 len)
 			in_start_index--;
 		}
 	}
-	if (!c) {
+	const bool inserted = !c;
+	if (inserted) {
 		c = rz_vector_insert(&priv->chunks, in_start_index, NULL);
+		if (!c) {
+			return -1;
+		}
 		if (in_end_index) {
 			// adjust after insertion
 			in_end_index++;
@@ -93,6 +97,9 @@ static st64 sparse_write(SparsePriv *priv, ut64 addr, const ut8 *data, ut64 len)
 	}
 	ut8 *newbuf = realloc(c->data, newto - c->from + 1);
 	if (!newbuf) {
+		if (inserted) {
+			rz_vector_remove_at(&priv->chunks, in_start_index, NULL);
+		}
 		return -1;
 	}
 	c->data = newbuf;
@@ -149,43 +156,6 @@ static bool buf_sparse_fini(RzBuffer *b) {
 	return true;
 }
 
-static bool buf_sparse_resize(RzBuffer *b, ut64 newsize) {
-	SparsePriv *priv = get_priv_sparse(b);
-	size_t n;
-	rz_vector_lower_bound(&priv->chunks, newsize, n, chunk_cmp);
-	// now n == index of the first chunk to be thrown away entirely
-	if (n < rz_vector_len(&priv->chunks)) {
-		// remove all excessive chunks if shrinking
-		for (size_t i = n; i < rz_vector_len(&priv->chunks); i++) {
-			chunk_fini(rz_vector_index_ptr(&priv->chunks, i), NULL);
-		}
-		rz_vector_remove_range(&priv->chunks, n, rz_vector_len(&priv->chunks) - n, NULL);
-	}
-	// now n == rz_vector_len(&priv->chunks)
-	bool must_extend = false; // whether we must add another artificial chunk to reach exactly the size
-	if (n) {
-		RzBufferSparseChunk *c = rz_vector_index_ptr(&priv->chunks, n - 1);
-		if (newsize <= c->to) {
-			// must chop the now-last block
-			rz_return_val_if_fail(newsize, false); // newsize > 0 is guaranteed when n > 0, otherwise the lower bound above would have returned 0.
-			c->to = newsize - 1;
-			ut8 *tmp = realloc(c->data, c->to - c->from + 1);
-			if (tmp) {
-				c->data = tmp;
-			}
-		} else {
-			must_extend = newsize && c->to < newsize - 1;
-		}
-	} else {
-		must_extend = !!newsize;
-	}
-	if (must_extend) {
-		// if necessary, add a byte to reach exactly the desired size
-		return !!sparse_write(priv, newsize - 1, &b->Oxff_priv, 1);
-	}
-	return true;
-}
-
 static ut64 buf_sparse_size(RzBuffer *b) {
 	SparsePriv *priv = get_priv_sparse(b);
 	ut64 max;
@@ -199,11 +169,44 @@ static ut64 buf_sparse_size(RzBuffer *b) {
 	return r;
 }
 
+static bool buf_sparse_resize(RzBuffer *b, ut64 newsize) {
+	SparsePriv *priv = get_priv_sparse(b);
+	size_t n;
+	rz_vector_lower_bound(&priv->chunks, newsize, n, chunk_cmp);
+	// now n == index of the first chunk to be thrown away entirely
+	if (n < rz_vector_len(&priv->chunks)) {
+		// remove all excessive chunks if shrinking
+		for (size_t i = n; i < rz_vector_len(&priv->chunks); i++) {
+			chunk_fini(rz_vector_index_ptr(&priv->chunks, i), NULL);
+		}
+		rz_vector_remove_range(&priv->chunks, n, rz_vector_len(&priv->chunks) - n, NULL);
+	}
+	// now n == rz_vector_len(&priv->chunks)
+	if (n) {
+		RzBufferSparseChunk *c = rz_vector_index_ptr(&priv->chunks, n - 1);
+		if (newsize <= c->to) {
+			// must chop the now-last block
+			rz_return_val_if_fail(newsize, false); // newsize > 0 is guaranteed when n > 0, otherwise the lower bound above would have returned 0.
+			c->to = newsize - 1;
+			ut8 *tmp = realloc(c->data, c->to - c->from + 1);
+			if (tmp) {
+				c->data = tmp;
+			}
+		}
+	}
+	if (buf_sparse_size(b) < newsize) {
+		// add a byte to reach exactly the desired size
+		return sparse_write(priv, newsize - 1, &b->Oxff_priv, 1) > 0;
+	}
+	return true;
+}
+
 static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
 	if (!len) {
 		return 0;
 	}
 	SparsePriv *priv = get_priv_sparse(b);
+	const ut64 start = priv->offset;
 	ut64 max = priv->offset + len - 1;
 	if (max < priv->offset) {
 		max = UT64_MAX;
@@ -241,7 +244,10 @@ static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		if (empty_to >= priv->offset) {
 			// fill non-chunk part with 0xff or base file
 			if (priv->base) {
-				rz_buf_read_at(priv->base, priv->offset, buf, empty_to - priv->offset + 1);
+				if (rz_buf_read_at(priv->base, priv->offset, buf, empty_to - priv->offset + 1) < 0) {
+					priv->offset = start;
+					return -1;
+				}
 			} else {
 				memset(buf, b->Oxff_priv, empty_to - priv->offset + 1);
 			}
@@ -274,29 +280,11 @@ static st64 buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 
 static st64 buf_sparse_seek(RzBuffer *b, st64 addr, int whence) {
 	struct buf_sparse_priv *priv = get_priv_sparse(b);
-	ut64 max;
-	if (addr < 0 && (-addr) > (st64)priv->offset) {
+	st64 val = rz_seek_offset(priv->offset, whence == RZ_BUF_END ? buf_sparse_size(b) : 0, addr, whence);
+	if (val == -1) {
 		return -1;
 	}
-
-	switch (whence) {
-	case RZ_BUF_CUR:
-		priv->offset += addr;
-		break;
-	case RZ_BUF_SET:
-		priv->offset = addr;
-		break;
-	case RZ_BUF_END:
-		if (!sparse_limits(priv, &max)) {
-			max = 0;
-		}
-		priv->offset = max + addr;
-		break;
-	default:
-		rz_warn_if_reached();
-		return -1;
-	}
-	return priv->offset;
+	return priv->offset = val;
 }
 
 static const RzBufferMethods buffer_sparse_methods = {
@@ -318,7 +306,7 @@ RZ_API const RzBufferSparseChunk *rz_buf_sparse_get_chunks(RzBuffer *b, RZ_NONNU
 	}
 	SparsePriv *priv = get_priv_sparse(b);
 	*count = rz_vector_len(&priv->chunks);
-	return rz_vector_index_ptr(&priv->chunks, 0);
+	return priv->chunks.a;
 }
 
 /// Only for sparse RzBuffers

@@ -76,28 +76,30 @@ typedef enum {
 
 /* utils */
 
-/// change cur according to addr and whence (RZ_BUF_SET/RZ_BUF_CUR/RZ_BUF_END)
+/**
+ * \brief Change \p cur according to \p addr and \p whence (RZ_BUF_SET/RZ_BUF_CUR/RZ_BUF_END).
+ * \return The new offset, or -1 if it would be negative or exceed ST64_MAX.
+ */
 static inline st64 rz_seek_offset(ut64 cur, ut64 length, st64 addr, int whence) {
+	ut64 start;
 	switch (whence) {
 	case RZ_BUF_CUR:
-		if (ST64_ADD_OVFCHK((st64)cur, addr)) {
-			return -1;
-		}
-		return cur + addr;
+		start = cur;
+		break;
 	case RZ_BUF_SET:
-		if ((st64)addr < 0) {
-			return -1;
-		}
-		return addr;
+		start = 0;
+		break;
 	case RZ_BUF_END:
-		if (ST64_ADD_OVFCHK((st64)length, addr)) {
-			return -1;
-		}
-		return length + addr;
+		start = length;
+		break;
 	default:
 		rz_warn_if_reached();
 		return -1;
 	}
+	if (ST64_ADD_OVFCHK((st64)start, addr)) {
+		return -1;
+	}
+	return RZ_MAX((st64)start + addr, -1);
 }
 
 /* constructors */

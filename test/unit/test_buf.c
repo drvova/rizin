@@ -1082,6 +1082,9 @@ bool test_rz_buf_format(void) {
 	ret = rz_buf_fread_at(b, 0, (ut8 *)a, "65536c", 1);
 	mu_assert_eq(ret, -1, "Big repeat count");
 
+	ret = rz_buf_fread_at(b, 0, (ut8 *)a, "4294967297c", 1);
+	mu_assert_eq(ret, -1, "Repeat count above 32 bits");
+
 	uint16_t a2[] = { 0xdead, 0xbeef, 0xcafe, 0xbabe };
 	ut8 buf2[8 * sizeof(uint16_t)];
 
@@ -1445,6 +1448,463 @@ bool test_rz_buf_negative(bool use_slice) {
 	mu_end;
 }
 
+static char *temp_file(const char *content) {
+	char *filename = NULL;
+	int fd = rz_file_mkstemp("", &filename);
+	if (fd == -1) {
+		return NULL;
+	}
+	rz_xwrite(fd, content, strlen(content));
+	close(fd);
+	return filename;
+}
+
+#define assert_content(b, expect, message) \
+	do { \
+		char *content = rz_buf_to_string(b); \
+		mu_assert_streq_free(content, expect, message); \
+		mu_assert_eq(rz_buf_size(b), strlen(expect), message); \
+	} while (0)
+
+bool test_rz_buf_layout(void) {
+	const size_t ptr = sizeof(void *);
+	mu_assert_eq(offsetof(RzBuffer, type), 0, "type");
+	mu_assert_eq(offsetof(RzBuffer, methods), ptr, "methods");
+	mu_assert_eq(offsetof(RzBuffer, priv), 2 * ptr, "priv");
+	mu_assert_eq(offsetof(RzBuffer, whole_buf), 3 * ptr, "whole_buf");
+	mu_assert_eq(offsetof(RzBuffer, readonly), 4 * ptr, "readonly");
+	mu_assert_eq(offsetof(RzBuffer, Oxff_priv), 4 * ptr + 1, "Oxff_priv");
+	mu_assert_eq(offsetof(RzBuffer, refctr), 4 * ptr + 4, "refctr");
+	mu_assert_eq(offsetof(RzBuffer, fd), 4 * ptr + 8, "fd");
+	mu_assert_eq(sizeof(RzBuffer), ptr == 8 ? 48 : 28, "RzBuffer");
+
+	mu_assert_eq(offsetof(RzBufferMethods, init), 0, "init");
+	mu_assert_eq(offsetof(RzBufferMethods, fini), ptr, "fini");
+	mu_assert_eq(offsetof(RzBufferMethods, read), 2 * ptr, "read");
+	mu_assert_eq(offsetof(RzBufferMethods, write), 3 * ptr, "write");
+	mu_assert_eq(offsetof(RzBufferMethods, get_size), 4 * ptr, "get_size");
+	mu_assert_eq(offsetof(RzBufferMethods, resize), 5 * ptr, "resize");
+	mu_assert_eq(offsetof(RzBufferMethods, seek), 6 * ptr, "seek");
+	mu_assert_eq(offsetof(RzBufferMethods, get_whole_buf), 7 * ptr, "get_whole_buf");
+	mu_assert_eq(offsetof(RzBufferMethods, free_whole_buf), 8 * ptr, "free_whole_buf");
+	mu_assert_eq(sizeof(RzBufferMethods), 9 * ptr, "RzBufferMethods");
+
+	mu_assert_eq(offsetof(RzBufferSparseChunk, from), 0, "from");
+	mu_assert_eq(offsetof(RzBufferSparseChunk, to), 8, "to");
+	mu_assert_eq(offsetof(RzBufferSparseChunk, data), 16, "data");
+
+	mu_assert_eq(offsetof(RzMmap, buf), 0, "RzMmap.buf");
+	mu_assert_eq(offsetof(RzMmap, len), offsetof(RzMmap, base) + 8, "RzMmap.len");
+	mu_assert_eq(offsetof(RzMmap, perm), offsetof(RzMmap, base) + 16, "RzMmap.perm");
+	mu_assert_eq(offsetof(RzMmap, filename), offsetof(RzMmap, base) + 24, "RzMmap.filename");
+	mu_assert_eq(offsetof(RzMmap, fd), offsetof(RzMmap, filename) + ptr, "RzMmap.fd");
+
+	// Only the members which RzBuffer uses
+	mu_assert_eq(offsetof(RzIO, off), sizeof(struct { void *desc; ut64 off; }) - 8, "RzIO.off");
+	mu_assert_eq(offsetof(RzIO, ff), offsetof(RzIO, off) + 16, "RzIO.ff");
+	mu_assert_eq(offsetof(RzIO, Oxff), offsetof(RzIO, off) + 20, "RzIO.Oxff");
+	mu_assert_eq(offsetof(RzIOBind, io), ptr, "RzIOBind.io");
+	mu_assert_eq(offsetof(RzIOBind, read_at), 9 * ptr, "RzIOBind.read_at");
+	mu_assert_eq(offsetof(RzIOBind, write_at), 11 * ptr, "RzIOBind.write_at");
+	mu_assert_eq(offsetof(RzIOBind, fd_seek), 15 * ptr, "RzIOBind.fd_seek");
+	mu_assert_eq(offsetof(RzIOBind, fd_size), 16 * ptr, "RzIOBind.fd_size");
+	mu_assert_eq(offsetof(RzIOBind, fd_resize), 17 * ptr, "RzIOBind.fd_resize");
+	mu_assert_eq(offsetof(RzIOBind, fd_read), 18 * ptr, "RzIOBind.fd_read");
+	mu_assert_eq(offsetof(RzIOBind, fd_write), 19 * ptr, "RzIOBind.fd_write");
+	mu_assert_eq(offsetof(RzIOBind, fd_getbuf), 26 * ptr, "RzIOBind.fd_getbuf");
+	mu_end;
+}
+
+bool test_rz_buf_seek_negative(void) {
+	mu_assert_eq(rz_seek_offset(5, 10, -5, RZ_BUF_CUR), 0, "to the start");
+	mu_assert_eq(rz_seek_offset(5, 10, -10, RZ_BUF_CUR), -1, "before the start");
+	mu_assert_eq(rz_seek_offset(5, 10, -11, RZ_BUF_END), -1, "before the start from the end");
+	mu_assert_eq(rz_seek_offset(5, 10, ST64_MIN, RZ_BUF_CUR), -1, "minimum");
+	mu_assert_eq(rz_seek_offset(5, 10, ST64_MAX, RZ_BUF_CUR), -1, "overflow");
+
+	RzBuffer *base = rz_buf_new_with_bytes((const ut8 *)"0123456789", 10);
+	RzBuffer *sparse = rz_buf_new_sparse(0);
+	rz_buf_write(sparse, (const ut8 *)"0123456789", 10);
+	RzBuffer *bufs[] = { base, rz_buf_new_slice(base, 0, 10), rz_buf_new_sparse_overlay(base, RZ_BUF_SPARSE_WRITE_MODE_SPARSE), sparse };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bufs); i++) {
+		RzBuffer *b = bufs[i];
+		ut8 tmp[4];
+		mu_assert_eq(rz_buf_seek(b, 5, RZ_BUF_SET), 5, "seek");
+		mu_assert_eq(rz_buf_seek(b, -10, RZ_BUF_CUR), -1, "seek before the start");
+		mu_assert_eq(rz_buf_seek(b, -1, RZ_BUF_SET), -1, "seek to a negative offset");
+		mu_assert_eq(rz_buf_seek(b, -11, RZ_BUF_END), -1, "seek before the start from the end");
+		mu_assert_eq(rz_buf_tell(b), 5, "failed seeks don't move the cursor");
+		mu_assert_eq(rz_buf_read(b, tmp, 2), 2, "read after failed seeks");
+		mu_assert_memeq(tmp, (const ut8 *)"56", 2, "read after failed seeks");
+		mu_assert_eq(rz_buf_seek(b, 0, RZ_BUF_SET), 0, "seek");
+		mu_assert_eq(rz_buf_seek(b, -9, RZ_BUF_END), 1, "seek from the end, which is not limited by the cursor");
+	}
+	for (size_t i = RZ_ARRAY_SIZE(bufs); i > 0; i--) {
+		rz_buf_free(bufs[i - 1]);
+	}
+	mu_end;
+}
+
+bool test_rz_buf_append_self(void) {
+	RzBuffer *b = rz_buf_new_with_bytes((const ut8 *)"0123456789", 10);
+	mu_assert_true(rz_buf_append_buf(b, b), "append bytes to themselves");
+	assert_content(b, "01234567890123456789", "bytes");
+	rz_buf_free(b);
+
+	b = rz_buf_new_with_bytes((const ut8 *)"0123456789", 10);
+	RzBuffer *through = rz_buf_new_sparse_overlay(b, RZ_BUF_SPARSE_WRITE_MODE_THROUGH);
+	mu_assert_true(rz_buf_append_buf(through, b), "append bytes to themselves through an overlay");
+	assert_content(b, "01234567890123456789", "bytes");
+	rz_buf_free(through);
+	rz_buf_free(b);
+
+	b = rz_buf_new_sparse(0);
+	rz_buf_write(b, (const ut8 *)"0123456789", 10);
+	mu_assert_true(rz_buf_append_buf(b, b), "append sparse to itself");
+	assert_content(b, "01234567890123456789", "sparse");
+	rz_buf_free(b);
+	mu_end;
+}
+
+bool test_rz_buf_borrowed_bytes(void) {
+	ut8 bytes[] = { 'a', 'b', 'c' };
+	RzBuffer *b = rz_buf_new_with_pointers(bytes, sizeof(bytes), false);
+	mu_assert_true(rz_buf_write8_at(b, 0, 'A'), "write inside of the borrowed bytes");
+	mu_assert_eq(bytes[0], 'A', "borrowed bytes are written in place");
+	mu_assert_true(rz_buf_append_string(b, "def"), "grow");
+	assert_content(b, "Abcdef", "grown");
+	mu_assert_true(rz_buf_write8_at(b, 0, 'x'), "write after growing");
+	mu_assert_eq(bytes[0], 'A', "borrowed bytes are not used any more");
+	rz_buf_free(b);
+
+	mu_assert_null(rz_buf_new_with_pointers(NULL, 5, false), "NULL with a length");
+	b = rz_buf_new_with_pointers(NULL, 0, false);
+	mu_assert_notnull(b, "NULL without a length");
+	assert_content(b, "", "empty");
+	rz_buf_free(b);
+	mu_end;
+}
+
+bool test_rz_buf_file_large(void) {
+	char *filename = temp_file("a");
+	mu_assert_notnull(filename, "temporary file");
+	RzBuffer *b = rz_buf_new_file(filename, O_RDWR, 0);
+	mu_assert_notnull(b, "rz_buf_new_file");
+	const ut64 size = 5ULL << 30;
+	// The file has a hole, so it needs no space on common file systems.
+	if (sizeof(off_t) == 8 && rz_buf_resize(b, size)) {
+		mu_assert_eq(rz_buf_size(b), size, "size above 32 bits");
+		mu_assert_eq(rz_buf_seek(b, 3LL << 30, RZ_BUF_SET), 3LL << 30, "seek above 31 bits");
+		mu_assert_eq(rz_buf_size(b), size, "size above 32 bits");
+		mu_assert_eq(rz_buf_tell(b), 3ULL << 30, "rz_buf_size() keeps the position");
+	}
+	rz_buf_free(b);
+	unlink(filename);
+	free(filename);
+	mu_end;
+}
+
+bool test_rz_buf_mmap_resize(void) {
+	ut8 tmp[8];
+	char *filename = temp_file("");
+	mu_assert_notnull(filename, "temporary file");
+	RzBuffer *b = rz_buf_new_mmap(filename, O_RDWR, 0, NULL);
+	mu_assert_notnull(b, "map an empty file");
+	assert_content(b, "", "empty file");
+	mu_assert_eq(rz_buf_read(b, tmp, sizeof(tmp)), 0, "end of an empty file");
+	mu_assert_true(rz_buf_resize(b, 0), "empty file has this size already");
+	mu_assert_true(rz_buf_set_bytes(b, (const ut8 *)"hello", 5), "set content of an empty file");
+	assert_content(b, "hello", "content");
+	mu_assert_true(rz_buf_append_buf(b, b), "append to itself");
+	assert_content(b, "hellohello", "appended to itself");
+	mu_assert_true(rz_buf_resize(b, 0), "shrink to nothing");
+	assert_content(b, "", "shrunk to nothing");
+	RzBuffer *dst = rz_buf_new_with_bytes((const ut8 *)"x", 1);
+	mu_assert_true(rz_buf_append_buf(dst, b), "append an empty file");
+	assert_content(dst, "x", "appended an empty file");
+	rz_buf_free(dst);
+	mu_assert_true(rz_buf_append_string(b, "abc"), "append to an empty file");
+	mu_assert_false(rz_buf_resize(b, UT64_MAX / 2 - 0xffff), "too large to be mapped");
+	assert_content(b, "abc", "content is kept if resizing failed");
+	const int fd = b->fd;
+	for (ut64 i = 4; i < 10; i++) {
+		mu_assert_true(rz_buf_resize(b, i), "resize");
+	}
+	rz_buf_free(b);
+#if __UNIX__
+	mu_assert_eq(fcntl(fd, F_GETFD), -1, "file is closed");
+	int next = open(filename, O_RDONLY);
+	mu_assert_eq(next, fd, "no other descriptors are left open");
+	close(next);
+
+	b = rz_buf_new_mmap(filename, O_RDWR, 0, NULL);
+	mu_assert_notnull(b, "map again");
+	unlink(filename);
+	mu_assert_false(rz_buf_resize(b, 100), "resize a deleted file");
+	mu_assert_eq(rz_buf_size(b), 9, "size is kept");
+	mu_assert_eq(rz_buf_read_at(b, 0, tmp, 3), 3, "content is still mapped");
+	mu_assert_memeq(tmp, (const ut8 *)"abc", 3, "content is still mapped");
+	rz_buf_free(b);
+#else
+	(void)fd;
+#endif
+	unlink(filename);
+	free(filename);
+	mu_end;
+}
+
+bool test_rz_buf_mmap_readonly(void) {
+	char *filename = temp_file("hello");
+	mu_assert_notnull(filename, "temporary file");
+	RzBuffer *b = rz_buf_new_mmap(filename, O_RDONLY, 0, NULL);
+	mu_assert_notnull(b, "map read-only");
+	mu_assert_eq(rz_buf_write_at(b, 0, (const ut8 *)"H", 1), -1, "can't be written");
+	assert_content(b, "hello", "unchanged");
+	rz_buf_free(b);
+	unlink(filename);
+	free(filename);
+	mu_end;
+}
+
+bool test_rz_buf_io_cursor(void) {
+	RzIO *io = rz_io_new();
+	io->ff = true;
+	io->Oxff = 0xff;
+	mu_assert_notnull(rz_io_open_at(io, "malloc://8", RZ_PERM_RW, 0644, 0, NULL), "open");
+	RzIOBind bnd;
+	rz_io_bind(io, &bnd);
+	RzBuffer *b = rz_buf_new_with_io(&bnd);
+	mu_assert_notnull(b, "rz_buf_new_with_io");
+
+	mu_assert_eq(rz_buf_fwrite(b, (const ut8 *)"abcd", "2c2c", 1), 4, "write two parts");
+	mu_assert_eq(rz_buf_tell(b), 4, "writing advances the cursor");
+	ut8 tmp[4];
+	mu_assert_eq(rz_buf_read_at(b, 0, tmp, sizeof(tmp)), sizeof(tmp), "read");
+	mu_assert_memeq(tmp, (const ut8 *)"abcd", sizeof(tmp), "both parts are written");
+
+	mu_assert_eq(rz_buf_write_at(b, 0, (const ut8 *)"\xe5\x8e\x26", 3), 3, "write uleb128");
+	mu_assert_eq(rz_buf_tell(b), 4, "rz_buf_write_at() keeps the cursor");
+	rz_buf_seek(b, 0, RZ_BUF_SET);
+	ut64 value;
+	mu_assert_eq(rz_buf_uleb128(b, &value), 3, "uleb128 of several bytes");
+	mu_assert_eq(value, 624485, "uleb128 of several bytes");
+	mu_assert_eq(rz_buf_tell(b), 3, "reading advances the cursor");
+
+	rz_buf_free(b);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_rz_buf_sparse_empty(void) {
+	RzBuffer *b = rz_buf_new_sparse(0);
+	mu_assert_eq(rz_buf_write(b, (const ut8 *)"", 0), 0, "write nothing");
+	mu_assert_eq(rz_buf_size(b), 0, "nothing is written");
+	mu_assert_true(rz_buf_prepend_bytes(b, (const ut8 *)"bc", 2), "prepend to an empty buffer");
+	mu_assert_eq(rz_buf_insert_bytes(b, 2, (const ut8 *)"d", 1), 1, "insert at the end");
+	mu_assert_true(rz_buf_prepend_bytes(b, (const ut8 *)"a", 1), "prepend");
+	assert_content(b, "abcd", "inserted");
+	rz_buf_free(b);
+	mu_end;
+}
+
+bool test_rz_buf_sparse_overlay_end(void) {
+	RzBuffer *base = rz_buf_new_with_bytes((const ut8 *)"hello", 5);
+	RzBuffer *b = rz_buf_new_sparse_overlay(base, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	rz_buf_set_overflow_byte(b, '#');
+	mu_assert_true(rz_buf_resize(b, 3), "the base limits the size");
+	assert_content(b, "hello", "resizing does not write into the base area");
+	mu_assert_true(rz_buf_append_string(b, "XY"), "append");
+	assert_content(b, "helloXY", "appended after the base");
+	mu_assert_true(rz_buf_resize(b, 9), "extend");
+	mu_assert_eq(rz_buf_size(b), 9, "extended");
+	mu_assert_true(rz_buf_resize(b, 6), "chop");
+	assert_content(b, "helloX", "chopped");
+	assert_content(base, "hello", "base is unchanged");
+	rz_buf_free(b);
+	rz_buf_free(base);
+	mu_end;
+}
+
+static st64 failing_read(RzBuffer *b, ut8 *buf, ut64 len) {
+	return -1;
+}
+
+static ut64 custom_size(RzBuffer *b) {
+	return 0x200;
+}
+
+bool test_rz_buf_sparse_overlay_read_failure(void) {
+	const RzBufferMethods methods = {
+		.init = custom_init,
+		.fini = custom_fini,
+		.read = failing_read,
+		.get_size = custom_size,
+		.seek = custom_seek
+	};
+	CustomCtx ctx = { 0 };
+	RzBuffer *base = rz_buf_new_with_methods(&methods, &ctx, RZ_BUFFER_CUSTOM);
+	RzBuffer *b = rz_buf_new_sparse_overlay(base, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	rz_buf_write_at(b, 0x10, (const ut8 *)"abc", 3);
+	ut8 tmp[8];
+	mu_assert_eq(rz_buf_read_at(b, 0x10, tmp, 3), 3, "read of a chunk only");
+	rz_buf_seek(b, 0x10, RZ_BUF_SET);
+	mu_assert_eq(rz_buf_read(b, tmp, sizeof(tmp)), -1, "failure of the base is reported");
+	mu_assert_eq(rz_buf_tell(b), 0x10, "cursor is kept");
+	rz_buf_free(b);
+	rz_buf_free(base);
+	mu_end;
+}
+
+bool test_rz_buf_sparse_alloc_failure(void) {
+// ASAN aborts by default if an allocation is too large.
+#if !defined(__SANITIZE_ADDRESS__)
+	RzBuffer *b = rz_buf_new_sparse(0x42);
+	ut8 tmp[4] = { 0 };
+	rz_buf_write_at(b, 0x100, tmp, sizeof(tmp));
+	mu_assert_eq(rz_buf_write_at(b, 1, tmp, 1ULL << 62), -1, "too large");
+	size_t count;
+	rz_buf_sparse_get_chunks(b, &count);
+	mu_assert_eq(count, 1, "no chunk is left behind");
+	mu_assert_eq(rz_buf_read_at(b, 0xfe, tmp, sizeof(tmp)), 4, "still readable");
+	mu_assert_memeq(tmp, (const ut8 *)"\x42\x42\x00\x00", 4, "still readable");
+	rz_buf_free(b);
+#endif
+	mu_end;
+}
+
+static ut64 fwd_sum(const ut8 *buf, ut64 sz, void *user) {
+	for (ut64 i = 0; i < sz; i++) {
+		*(ut64 *)user += buf[i];
+	}
+	return sz;
+}
+
+bool test_rz_buf_fwd_scan_changed(void) {
+	RzBuffer *b = rz_buf_new_sparse(1);
+	rz_buf_write(b, (const ut8 *)"\x05\x06", 2);
+	ut64 size, sum = 0;
+	mu_assert_notnull(rz_buf_data(b, &size), "whole buffer");
+	mu_assert_eq(size, 2, "whole buffer");
+	mu_assert_true(rz_buf_resize(b, 100), "resize");
+	mu_assert_eq(rz_buf_fwd_scan(b, 0, UT64_MAX, fwd_sum, &sum), 100, "everything is scanned");
+	mu_assert_eq(sum, 5 + 6 + 98, "current content is scanned");
+	rz_buf_free(b);
+
+	CustomCtx ctx = { 0 };
+	b = rz_buf_new_with_methods(&custom_methods2, &ctx, RZ_BUFFER_CUSTOM);
+	mu_assert_eq(rz_buf_fwd_scan(b, 0, 10, fwd_sum, &sum), 0, "no size");
+	mu_assert_null(ctx.whole_buf, "no whole buffer is requested without using it");
+	rz_buf_free(b);
+
+	const RzBufferMethods failing_methods = {
+		.init = custom_init,
+		.fini = custom_fini,
+		.read = failing_read,
+		.get_size = custom_size,
+		.seek = custom_seek
+	};
+	b = rz_buf_new_with_methods(&failing_methods, &ctx, RZ_BUFFER_CUSTOM);
+	mu_assert_eq(rz_buf_fwd_scan(b, 0, 10, fwd_sum, &sum), 0, "no scan of data that can't be read");
+	rz_buf_free(b);
+	mu_end;
+}
+
+static ut64 custom_size_error(RzBuffer *b) {
+	return UT64_MAX;
+}
+
+bool test_rz_buf_to_string_size_error(void) {
+	const RzBufferMethods methods = {
+		.init = custom_init,
+		.fini = custom_fini,
+		.read = failing_read,
+		.get_size = custom_size_error,
+		.seek = custom_seek
+	};
+	CustomCtx ctx = { 0 };
+	RzBuffer *b = rz_buf_new_with_methods(&methods, &ctx, RZ_BUFFER_CUSTOM);
+	mu_assert_null(rz_buf_to_string(b), "unknown size");
+	ctx.offset = 0x100;
+	RzBufferMethods readable = methods;
+	readable.read = custom_read;
+	b->methods = &readable;
+	mu_assert_null(rz_buf_to_string(b), "unknown size");
+	rz_buf_free(b);
+	mu_end;
+}
+
+bool test_rz_buf_leb128(void) {
+	static const struct {
+		const char *bytes;
+		ut64 len;
+		st64 used;
+		st64 value;
+	} signed_tests[] = {
+		{ "\x7f", 1, 1, -1 },
+		{ "\x3f", 1, 1, 63 },
+		{ "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x7f", 10, 10, ST64_MIN },
+		{ "\x80\x80\x80\x80\x80\x80\x80\x80\x80\xff\x7f", 11, 11, ST64_MIN },
+		{ "\x80\x80\x80\x80\x80\x80\x80\x80\x80\xff\xff\x7f", 12, 12, ST64_MIN },
+		{ "\x85\x80\x80\x80\x80\x80\x80\x80\x80\x80\x00", 11, 11, 5 },
+		{ "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x01", 10, -1, 0 },
+		{ "\x80", 1, -1, 0 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(signed_tests); i++) {
+		RzBuffer *b = rz_buf_new_with_bytes((const ut8 *)signed_tests[i].bytes, signed_tests[i].len);
+		st64 value = 0;
+		mu_assert_eq(rz_buf_sleb128(b, &value), signed_tests[i].used, "sleb128 length");
+		mu_assert_eq(value, signed_tests[i].value, "sleb128 value");
+		rz_buf_free(b);
+	}
+
+	// a buffer over another one can be read endlessly after its end
+	RzBuffer *base = rz_buf_new_with_bytes((const ut8 *)"\xff", 1);
+	rz_buf_set_overflow_byte(base, 0xff);
+	RzBuffer *overlay = rz_buf_new_sparse_overlay(base, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	st64 svalue = 7;
+	mu_assert_eq(rz_buf_sleb128(overlay, &svalue), -1, "endless sleb128");
+	mu_assert_eq(svalue, 7, "value is kept on failure");
+	rz_buf_free(overlay);
+	rz_buf_free(base);
+
+	RzBuffer *b = rz_buf_new_with_bytes((const ut8 *)"\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01\x80\x80\x80\x80\x80\x80\x80\x80\x80\x02", 20);
+	ut64 value = 0;
+	mu_assert_eq(rz_buf_uleb128(b, &value), 10, "uleb128 length");
+	mu_assert_eq(value, UT64_MAX, "uleb128 value");
+	mu_assert_eq(rz_buf_uleb128(b, &value), -1, "uleb128 too big");
+	mu_assert_eq(value, UT64_MAX, "value is kept on failure");
+	rz_buf_free(b);
+	mu_end;
+}
+
+bool test_rz_buf_slice_shrunk_parent(void) {
+	RzBuffer *parent = rz_buf_new_with_bytes((const ut8 *)"0123456789", 10);
+	RzBuffer *b = rz_buf_new_slice(parent, 5, 5);
+	rz_buf_resize(parent, 3);
+	mu_assert_true(rz_buf_resize(b, 4), "resize");
+	mu_assert_eq(rz_buf_size(b), 0, "nothing is left of the slice");
+	rz_buf_free(b);
+	rz_buf_free(parent);
+	mu_end;
+}
+
+bool test_rz_buf_get_nstring_limit(void) {
+	ut8 bytes[33];
+	memset(bytes, 'A', 32);
+	bytes[32] = 0;
+	RzBuffer *b = rz_buf_new_with_bytes(bytes, sizeof(bytes));
+	mu_assert_null(rz_buf_get_nstring(b, 16, 10, true), "terminator is after the allowed length");
+	mu_assert_null(rz_buf_get_nstring(b, 0, 31, true), "terminator is after the allowed length");
+	char *s = rz_buf_get_nstring(b, 16, 16, true);
+	mu_assert_streq_free(s, "AAAAAAAAAAAAAAAA", "exact length");
+	s = rz_buf_get_nstring(b, 0, 32, true);
+	mu_assert_streq_free(s, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "exact length of an internal block");
+	s = rz_buf_get_nstring(b, 16, 10, false);
+	mu_assert_streq_free(s, "AAAAAAAAAA", "cut");
+	rz_buf_free(b);
+	mu_end;
+}
+
 int all_tests() {
 	time_t seed = time(0);
 	printf("Jamie Seed: %" PFMT64u "\n", (ut64)seed);
@@ -1485,6 +1945,23 @@ int all_tests() {
 	mu_run_test(test_rz_buf_fwd_scan);
 	mu_run_test(test_rz_buf_negative, false);
 	mu_run_test(test_rz_buf_negative, true);
+	mu_run_test(test_rz_buf_layout);
+	mu_run_test(test_rz_buf_seek_negative);
+	mu_run_test(test_rz_buf_append_self);
+	mu_run_test(test_rz_buf_borrowed_bytes);
+	mu_run_test(test_rz_buf_file_large);
+	mu_run_test(test_rz_buf_mmap_resize);
+	mu_run_test(test_rz_buf_mmap_readonly);
+	mu_run_test(test_rz_buf_io_cursor);
+	mu_run_test(test_rz_buf_sparse_empty);
+	mu_run_test(test_rz_buf_sparse_overlay_end);
+	mu_run_test(test_rz_buf_sparse_overlay_read_failure);
+	mu_run_test(test_rz_buf_sparse_alloc_failure);
+	mu_run_test(test_rz_buf_fwd_scan_changed);
+	mu_run_test(test_rz_buf_to_string_size_error);
+	mu_run_test(test_rz_buf_leb128);
+	mu_run_test(test_rz_buf_slice_shrunk_parent);
+	mu_run_test(test_rz_buf_get_nstring_limit);
 	return tests_passed != tests_run;
 }
 

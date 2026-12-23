@@ -16,6 +16,9 @@
 
 #define GET_STRING_BUFFER_SIZE 32
 
+/// Limit of the padding of a SLEB128, because some buffers can be read endlessly after their end.
+#define SLEB128_MAX_LENGTH 128
+
 static void buf_whole_buf_free(RzBuffer *b) {
 	// free the whole_buf only if it was initially allocated by the buf types
 	if (b->methods->get_whole_buf) {
@@ -78,9 +81,10 @@ static st64 buf_read(RzBuffer *b, ut8 *buf, size_t len) {
 static st64 buf_write(RzBuffer *b, const ut8 *buf, size_t len) {
 	rz_return_val_if_fail(b && b->methods, -1);
 
+	const st64 result = b->methods->write ? b->methods->write(b, buf, len) : -1;
+	// buf can be the whole content, so it must stay valid until here
 	buf_whole_buf_free(b);
-
-	return b->methods->write ? b->methods->write(b, buf, len) : -1;
+	return result;
 }
 
 static st64 buf_seek(RzBuffer *b, st64 addr, int whence) {
@@ -116,7 +120,7 @@ typedef struct {
 static st64 buf_format(RzBuffer *dst, RzBuffer *src, const char *fmt, int n) {
 	RzVector /*<BufFormatToken>*/ tokens;
 	rz_vector_init(&tokens, sizeof(BufFormatToken), NULL, NULL);
-	unsigned repeat = 1;
+	unsigned long repeat = 1;
 	for (size_t j = 0; fmt[j]; j++) {
 		unsigned tsize = 0;
 		bool bigendian = false;
@@ -646,10 +650,13 @@ RZ_API RZ_OWN RzBuffer *rz_buf_new_with_methods(RZ_NONNULL const RzBufferMethods
  * \return Return the new allocated buffer.
  *
  * The function creates a new buffer in memory. The argument \p bytes is used
- * as the memory backend if \p steal is true, otherwise a new buffer is
- * allocated and its content is initialized with the one from \p bytes.
+ * as the memory backend. If \p steal is false, it still belongs to the caller and is
+ * used without copying it until the buffer has to grow. In that case, \p bytes
+ * must stay valid as long as the buffer. It can be NULL only if \p len is 0.
  */
 RZ_API RZ_OWN RzBuffer *rz_buf_new_with_pointers(const ut8 *bytes, ut64 len, bool steal) {
+	rz_return_val_if_fail(bytes || !len, NULL);
+
 	struct buf_bytes_user u = { 0 };
 
 	u.data_steal = bytes;
@@ -695,18 +702,27 @@ RZ_API RZ_OWN char *rz_buf_get_nstring(RZ_NONNULL RzBuffer *b, ut64 addr, size_t
 		}
 
 		size_t count = rz_str_nlen(tmp, r);
-		found_null = count != r;
+		found_null = count != r && count <= size;
 		if (count > size) {
 			count = size;
 		}
 
-		rz_strbuf_append_n(buf, tmp, count);
+		if (!rz_strbuf_append_n(buf, tmp, count)) {
+			rz_strbuf_free(buf);
+			return NULL;
+		}
 		if (count != r) {
 			break;
 		}
 
 		addr += r;
 		size -= count;
+	}
+
+	if (must_find_null && !found_null && !size) {
+		// all allowed characters were found, so only the terminator may follow
+		ut8 next;
+		found_null = rz_buf_read8_at(b, addr, &next) && !next;
 	}
 
 	if (must_find_null && !found_null) {
@@ -756,6 +772,10 @@ RZ_API RZ_OWN char *rz_buf_to_string(RZ_NONNULL RzBuffer *b) {
 	rz_return_val_if_fail(b, NULL);
 
 	ut64 size = rz_buf_size(b);
+	if (size == UT64_MAX) {
+		return NULL;
+	}
+
 	char *result = RZ_NEWS(char, size + 1);
 	if (!result) {
 		return NULL;
@@ -800,6 +820,10 @@ RZ_API bool rz_buf_append_buf(RZ_NONNULL RzBuffer *b, RZ_NONNULL RzBuffer *a) {
 
 	ut64 size = 0;
 	const ut8 *tmp = get_whole_buf(a, &size);
+	if (!tmp && !rz_buf_size(a)) {
+		// an empty file is not mapped
+		return rz_buf_seek(b, 0, RZ_BUF_END) >= 0;
+	}
 
 	return rz_buf_append_bytes(b, tmp, size);
 }
@@ -1231,10 +1255,7 @@ static RzIO *get_io_from_buffer(RZ_NONNULL RzBuffer *b) {
 /**
  * \brief Reads \p len bytes from buffer \p b into \p buf.
  * \p buf should have enough space to contain the bytes.
- * The seek of \p b is advanced by \p len bytes.
- * EXCEPT: RZ_BUF_IO_FD, RZ_BUF_FILE.
- * Because they were implemented without seek advancement.
- * And changing it breaks everything. Sorry :/
+ * The seek of \p b is advanced by the number of bytes read.
  *
  * \param b The buffer to read from.
  * \param buf The array to move te bytes into.
@@ -1458,29 +1479,18 @@ RZ_API ut64 rz_buf_fwd_scan(RZ_NONNULL RzBuffer *b, ut64 start, ut64 amount, RZ_
 	if (!amount) {
 		return 0;
 	}
-	if (b->methods->get_whole_buf) {
+	if (b->methods->get_whole_buf && (b->type == RZ_BUFFER_BYTES || b->type == RZ_BUFFER_MMAP)) {
 		ut64 sz;
-		ut8 *buf = NULL;
-		if (b->type == RZ_BUFFER_BYTES) {
-			buf = buf_bytes_get_whole_buf(b, &sz);
-		} else if (b->type == RZ_BUFFER_MMAP) {
-			buf = buf_mmap_get_whole_buf(b, &sz);
-		} else {
-			b->methods->get_whole_buf(b, &sz);
-		}
-		if (buf && (sz <= start)) {
+		ut8 *buf = b->type == RZ_BUFFER_BYTES ? buf_bytes_get_whole_buf(b, &sz) : buf_mmap_get_whole_buf(b, &sz);
+		if (sz <= start) {
 			return 0;
 		}
-		if (buf) {
-			return fwd_scan(buf + start, RZ_MIN(sz - start, amount), user);
-		}
+		return fwd_scan(buf + start, RZ_MIN(sz - start, amount), user);
 	}
+	// b->whole_buf is not used here, because it does not follow changes of the size and the content.
 	const ut64 size = rz_buf_size(b);
 	if (size <= start) {
 		return 0;
-	}
-	if (b->whole_buf) {
-		return fwd_scan(b->whole_buf + start, RZ_MIN(size - start, amount), user);
 	}
 	ut64 addr = start;
 	const ut64 user_end = UT64_ADD_OVFCHK(start, amount) ? UT64_MAX : start + amount;
@@ -1492,7 +1502,9 @@ RZ_API ut64 rz_buf_fwd_scan(RZ_NONNULL RzBuffer *b, ut64 start, ut64 amount, RZ_
 	}
 	while (addr < end) {
 		const ut64 read_amount = RZ_MIN(buf_size, end - addr);
-		rz_buf_read_at(b, addr, buf, read_amount);
+		if (rz_buf_read_at(b, addr, buf, read_amount) < 0) {
+			break;
+		}
 		ut64 read = fwd_scan(buf, read_amount, user);
 		if (!read) {
 			break;
@@ -1552,7 +1564,8 @@ RZ_API st64 rz_buf_uleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL ut64 *value) 
  *
  * \param  buffer Buffer used to decode the SLEB128.
  * \param  value  Decoded value.
- * \return The number of bytes used.
+ * \return The number of bytes used. -1 if the value is not terminated, does not
+ * fit or needs more than SLEB128_MAX_LENGTH bytes.
  */
 RZ_API st64 rz_buf_sleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL st64 *value) {
 	rz_return_val_if_fail(buffer && value, -1);
@@ -1568,12 +1581,15 @@ RZ_API st64 rz_buf_sleb128(RZ_NONNULL RzBuffer *buffer, RZ_NONNULL st64 *value) 
 		}
 		used++;
 		slice = byte & 0x7f;
-		if ((shift >= 64 && slice != (sum < 0 ? 0x7f : 0x00)) ||
+		if (used > SLEB128_MAX_LENGTH ||
+			(shift >= 64 && slice != (sum < 0 ? 0x7f : 0x00)) ||
 			(shift == 63 && slice != 0 && slice != 0x7f)) {
 			// sleb128 too big for st64
 			return -1;
 		}
-		sum |= slice << shift;
+		if (shift < 64) {
+			sum |= slice << shift;
+		}
 		shift += 7;
 	} while (byte >= 128);
 

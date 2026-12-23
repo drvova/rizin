@@ -47,8 +47,8 @@ static bool buf_file_fini(RzBuffer *b) {
 
 static ut64 buf_file_get_size(RzBuffer *b) {
 	struct buf_file_priv *priv = get_priv_file(b);
-	int pos = lseek(priv->fd, 0, SEEK_CUR);
-	int res = lseek(priv->fd, 0, SEEK_END);
+	st64 pos = lseek(priv->fd, 0, SEEK_CUR);
+	st64 res = lseek(priv->fd, 0, SEEK_END);
 	if (pos >= 0) {
 		lseek(priv->fd, (off_t)pos, SEEK_SET);
 	}
