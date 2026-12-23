@@ -571,6 +571,19 @@ bool test_rz_regex_error_messages(void) {
 	mu_end;
 }
 
+bool test_rz_regex_bytes(void) {
+	const ut8 pattern[] = { 'a', '\0', 0xff, '+' };
+	RzRegex *re = rz_regex_new_bytes(pattern, sizeof(pattern), RZ_REGEX_DEFAULT, 0, NULL);
+	mu_assert_notnull(re, "bytes");
+	mu_assert_streq_free(matches_to_str(rz_regex_match_all(re, "xa\0\xff\xff", 5, 0, 0)), "1+4", "match");
+	rz_regex_free(re);
+
+	// Matching bytes which are not UTF-8 with such a pattern reads beyond their end.
+	const char *utf_pattern = "(*UTF)[^b]+";
+	mu_assert_null(rz_regex_new_bytes((const ut8 *)utf_pattern, strlen(utf_pattern), RZ_REGEX_DEFAULT, 0, NULL), "UTF is disabled");
+	mu_end;
+}
+
 bool test_rz_regex_multi(void) {
 	const char *text = "xaay";
 	ut16 *text16 = rz_str_utf8_to_utf16(text, RZ_HOST_IS_BIG_ENDIAN);
@@ -672,6 +685,7 @@ int all_tests() {
 	mu_run_test(test_rz_regex_empty_matches_not_grouped);
 	mu_run_test(test_rz_regex_escaped_space);
 	mu_run_test(test_rz_regex_error_messages);
+	mu_run_test(test_rz_regex_bytes);
 	mu_run_test(test_rz_regex_multi);
 	mu_run_test(test_rz_regex_multi_clone_jit_stack);
 	mu_run_test(test_rz_regex_flags_and_wildcard);

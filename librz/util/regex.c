@@ -355,6 +355,8 @@ RZ_API RZ_OWN RzRegexMulti *rz_regex_new_multi(RZ_NONNULL const char *pattern, R
  *
  * Unlike `rz_regex_new()` it doesn't compile the pattern with the PCRE2_UTF flag.
  * So any byte can be part of a pattern, not just UTF-8 compatible ones.
+ * UTF can't be enabled in the pattern or with \p cflags either, because the text is not checked
+ * and invalid UTF-8 in it would be read beyond its end.
  *
  * \param pattern The pattern. Bytes must not be escaped.
  * \param pattern_len The pattern length.
@@ -379,7 +381,7 @@ RZ_API RZ_OWN RzRegex *rz_regex_new_bytes(RZ_NONNULL const ut8 *pattern, size_t 
 	RzRegex *regex = pcre2_compile_8(
 		pattern,
 		pattern_len,
-		cflags,
+		cflags | PCRE2_NEVER_UTF,
 		&err_num,
 		&err_off,
 		ccontext);
