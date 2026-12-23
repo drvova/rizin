@@ -19,9 +19,6 @@ foreign _ {
 	@(link_name = "open" + LARGE_FILE_SUFFIX)
 	open :: proc(path: cstring, flags: c.int, #c_vararg mode: ..any) -> c.int ---
 	close :: proc(fd: c.int) -> c.int ---
-	sdb_ns :: proc(db: ^Sdb, name: cstring, create: c.int) -> ^Sdb ---
-	sdb_ns_free_all :: proc(db: ^Sdb) ---
-	sdb_match :: proc(text, pattern: cstring) -> c.bool ---
 }
 
 // Mirrors Sdb in sdb.h. test_sdb_layout checks the C side of the same layouts.

@@ -15,11 +15,6 @@ KEY_STACK :: "spacestack"
 @(private = "file")
 KEY_SPACES :: "spaces"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_ns :: proc(db: ^Sdb, name: cstring, create: c.int) -> ^Sdb ---
-}
-
 @(export)
 rz_serialize_spaces_save :: proc "c" (db: ^Sdb, spaces: ^Spaces) {
 	sdb_set(db, KEY_NAME, spaces.name)

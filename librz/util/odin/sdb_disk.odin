@@ -18,10 +18,6 @@ foreign _ {
 	fsync :: proc(fd: c.int) -> c.int ---
 	rename :: proc(from, to: cstring) -> c.int ---
 	unlink :: proc(path: cstring) -> c.int ---
-	rz_file_dirname :: proc(path: cstring) -> [^]u8 ---
-	rz_sys_mkdirp :: proc(path: cstring) -> c.bool ---
-	rz_sys_getpid :: proc() -> c.int ---
-	rz_sys_sleep :: proc(seconds: c.int) -> c.int ---
 }
 
 // The values of these flags in Linux for all architectures which Odin supports.

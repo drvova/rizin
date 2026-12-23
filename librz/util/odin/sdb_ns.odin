@@ -6,14 +6,6 @@ package rz_util
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_new0 :: proc() -> ^Sdb ---
-	sdb_free :: proc(db: ^Sdb) -> c.bool ---
-	sdb_sync :: proc(db: ^Sdb) -> c.bool ---
-	sdb_hash :: proc(text: cstring) -> u32 ---
-}
-
 // Mirrors SDB_MAX_PATH in sdb.h.
 @(private = "file")
 MAX_PATH :: 256

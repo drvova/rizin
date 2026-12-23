@@ -6,14 +6,6 @@ package rz_util
 import "base:intrinsics"
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_encode :: proc(data: [^]u8, length: c.int) -> [^]u8 ---
-	sdb_itoa :: proc(n: u64, output: [^]u8, base: c.int) -> [^]u8 ---
-	sdb_atoi :: proc(text: cstring) -> u64 ---
-	sdb_alen :: proc(text: cstring) -> c.int ---
-}
-
 @(private = "file")
 read_integer :: #force_inline proc "contextless" (field: [^]u8, $T: typeid) -> u64 {
 	return u64(intrinsics.unaligned_load((^T)(field)))

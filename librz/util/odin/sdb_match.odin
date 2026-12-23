@@ -5,11 +5,6 @@ package rz_util
 
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_decode :: proc(text: cstring, length: ^c.int) -> [^]u8 ---
-}
-
 @(private = "file")
 to_lower :: #force_inline proc "contextless" (value: u8) -> u8 {
 	return value | 0x20 if value >= 'A' && value <= 'Z' else value

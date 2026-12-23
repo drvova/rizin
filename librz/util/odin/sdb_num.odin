@@ -5,16 +5,6 @@ package rz_util
 
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_const_get :: proc(db: ^Sdb, key: cstring) -> cstring ---
-	sdb_set :: proc(db: ^Sdb, key, value: cstring) -> c.bool ---
-	sdb_add :: proc(db: ^Sdb, key, value: cstring) -> c.bool ---
-	sdb_atoi :: proc(text: cstring) -> u64 ---
-	sdb_itoa :: proc(n: u64, output: [^]u8, base: c.int) -> [^]u8 ---
-	sdb_num_base :: proc(text: cstring) -> c.int ---
-}
-
 // Mirrors SDB_NUM_BUFSZ in sdb.h, which is what sdb_itoa() requires.
 SDB_NUMBER_SIZE :: 64
 

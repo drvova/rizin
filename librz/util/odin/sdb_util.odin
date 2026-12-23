@@ -7,11 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_time_now :: proc() -> u64 ---
-}
-
 // Mirrors SDB_NUM_BUFSZ in sdb.h, the size of the buffer for sdb_itoa().
 @(private = "file")
 SDB_NUMBER_SIZE :: 64

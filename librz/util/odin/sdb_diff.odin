@@ -6,13 +6,6 @@ package rz_util
 import "base:intrinsics"
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_const_get :: proc(db: ^Sdb, key: cstring) -> cstring ---
-	sdb_ns :: proc(db: ^Sdb, name: cstring, create: c.int) -> ^Sdb ---
-	sdb_foreach :: proc(db: ^Sdb, callback: proc "c" (user: rawptr, pair: ^HtSSKv) -> c.bool, user: rawptr) -> c.bool ---
-}
-
 // Mirrors SdbDiff in sdb.h.
 Sdb_Diff :: struct {
 	// Names of the namespaces which contain the difference.

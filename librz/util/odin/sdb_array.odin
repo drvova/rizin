@@ -14,20 +14,6 @@ import "core:c/libc"
 SDB_SEPARATOR :: ','
 SDB_NUMBER_BASE :: 16
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_const_get :: proc(db: ^Sdb, key: cstring) -> cstring ---
-	sdb_get :: proc(db: ^Sdb, key: cstring) -> cstring ---
-	sdb_set :: proc(db: ^Sdb, key, value: cstring) -> c.bool ---
-	// Takes the value, also on failure.
-	sdb_set_owned :: proc(db: ^Sdb, key: cstring, value: [^]u8) -> c.bool ---
-	sdb_unset :: proc(db: ^Sdb, key: cstring) -> c.int ---
-	sdb_atoi :: proc(text: cstring) -> u64 ---
-	sdb_itoa :: proc(n: u64, output: [^]u8, base: c.int) -> [^]u8 ---
-	sdb_alen :: proc(text: cstring) -> c.int ---
-	sdb_alen_ignore_empty :: proc(text: cstring) -> c.int ---
-}
-
 // View an array, which may be nil.
 sdb_elements :: #force_inline proc "contextless" (list: cstring) -> string {
 	return string(input_bytes(([^]u8)(list), -1)) if list != nil else ""

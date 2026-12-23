@@ -7,28 +7,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_const_get :: proc(db: ^Sdb, key: cstring) -> cstring ---
-	sdb_get :: proc(db: ^Sdb, key: cstring) -> cstring ---
-	sdb_set :: proc(db: ^Sdb, key, value: cstring) -> c.bool ---
-	sdb_set_owned :: proc(db: ^Sdb, key: cstring, value: [^]u8) -> c.bool ---
-	sdb_concat :: proc(db: ^Sdb, key, value: cstring) -> c.bool ---
-	sdb_uncat :: proc(db: ^Sdb, key, value: cstring) -> c.bool ---
-	sdb_unset_like :: proc(db: ^Sdb, pattern: cstring) -> c.int ---
-	sdb_foreach :: proc(db: ^Sdb, callback: Pair_Callback, user: rawptr) -> c.bool ---
-	sdb_get_items :: proc(db: ^Sdb, sorted: c.bool) -> ^Pointer_Vector ---
-	sdb_get_items_match :: proc(db: ^Sdb, expression: cstring, sorted: c.bool) -> ^Pointer_Vector ---
-	sdb_hash :: proc(text: cstring) -> u32 ---
-	sdb_atoi :: proc(text: cstring) -> u64 ---
-	sdb_itoa :: proc(n: u64, output: [^]u8, base: c.int) -> [^]u8 ---
-	sdb_isnum :: proc(text: cstring) -> c.int ---
-	sdb_num_base :: proc(text: cstring) -> c.int ---
-	sdb_type :: proc(text: cstring) -> cstring ---
-	sdb_encode :: proc(data: [^]u8, length: c.int) -> [^]u8 ---
-	sdb_decode :: proc(text: cstring, length: ^c.int) -> [^]u8 ---
-}
-
 @(private = "file")
 Pair_Callback :: proc "c" (user: rawptr, pair: ^HtSSKv) -> c.bool
 

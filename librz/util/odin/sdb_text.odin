@@ -13,14 +13,6 @@ when ODIN_OS != .Linux {
 	#panic("sdb_text.odin has not been ported to this system, see text.c")
 }
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	sdb_set :: proc(db: ^Sdb, key, value: cstring) -> c.bool ---
-	sdb_ns :: proc(db: ^Sdb, name: cstring, create: c.int) -> ^Sdb ---
-	sdb_foreach :: proc(db: ^Sdb, callback: proc "c" (user: rawptr, pair: ^HtSSKv) -> c.bool, user: rawptr) -> c.bool ---
-	sdb_get_items :: proc(db: ^Sdb, sorted: c.bool) -> ^Pointer_Vector ---
-}
-
 @(private = "file")
 WRITER_SIZE :: 65536
 
