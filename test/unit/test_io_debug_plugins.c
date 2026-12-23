@@ -740,15 +740,18 @@ bool all_tests(void) {
 	mu_run_test(test_io_dmp_close);
 	mu_run_test(test_io_download);
 	mu_run_test(test_io_procpid);
-	mu_run_test(test_io_ptrace_last_page);
-	mu_run_test(test_io_self);
 	mu_run_test(test_io_shm);
 	mu_run_test(test_io_gdb);
 	mu_run_test(test_io_qnx_refused);
 	mu_run_test(test_io_winkd_close);
 	mu_run_test(test_io_winedbg);
-	mu_run_test(test_io_debug_failing_program);
-	mu_run_test(test_io_pidof);
+	// These plugins are only placeholders without the native debugger.
+	if (DEBUGGER) {
+		mu_run_test(test_io_ptrace_last_page);
+		mu_run_test(test_io_self);
+		mu_run_test(test_io_debug_failing_program);
+		mu_run_test(test_io_pidof);
+	}
 	return tests_passed != tests_run;
 }
 
