@@ -124,3 +124,19 @@ EXPECT_ERR=<<EOF
 ERROR: pf: write mode: field 'bogus' not found
 EOF
 RUN
+
+NAME=pfw keeps the bytes behind a narrow bitfield
+FILE==
+CMDS=<<EOF
+wx 1122334455667788
+pfn foo "B1(A=1)x1B2(A=1) a b c"
+pfw foo.a 5
+pfw foo.c 7
+p8 8
+EOF
+EXPECT=<<EOF
+a : 0x00000000 = 5
+c : 0x00000002 = 7
+0522000755667788
+EOF
+RUN

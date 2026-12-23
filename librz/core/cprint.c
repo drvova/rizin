@@ -1421,6 +1421,8 @@ static RZ_OWN char *core_print_format(RzCore *core, const char *fmt, const char 
 			int width;
 			if (target->is_pointer) {
 				width = ctx.bits / 8;
+			} else if (target->type == RZ_PF_ENUM || target->type == RZ_PF_BITFIELD) {
+				width = target->bit_width / 8;
 			} else {
 				width = rz_pf_field_size(target->type);
 			}
