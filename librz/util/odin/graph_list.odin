@@ -145,16 +145,14 @@ list_del_edge :: proc "c" (graph: ^Graph, from, to: ^Graph_Node) -> Graph_Status
 list_del_edges :: proc "c" (graph: ^Graph, choose: Graph_Edge_Chooser, user: rawptr) -> Graph_Status {
 	backend := (^List_Backend)(graph.backend)
 	node_count := int(graph.nodes.v.len)
-	// Chosen edges are marked for the second pass by clearing their source,
-	// because choose must not be asked again.
+	// choose is asked once for each edge. It may read all incoming edges, so they
+	// stay valid until it was asked for the last time.
 	for &lists in backend.lists[:node_count] {
 		for i := 0; i < int(lists[.Out].length); {
-			edge := lists[.Out].edges[i]
-			if choose != nil && !choose(edge, user) {
+			if choose != nil && !choose(lists[.Out].edges[i], user) {
 				i += 1
 				continue
 			}
-			edge.from = nil
 			remove_edge_at(&lists[.Out], i)
 		}
 	}
@@ -162,7 +160,8 @@ list_del_edges :: proc "c" (graph: ^Graph, choose: Graph_Edge_Chooser, user: raw
 	for &lists in backend.lists[:node_count] {
 		for i := 0; i < int(lists[.In].length); {
 			edge := lists[.In].edges[i]
-			if edge.from != nil {
+			// Chosen edges are no longer among the outgoing edges of their source.
+			if kept, _ := find_edge(graph, edge.from, edge.to); kept != nil {
 				i += 1
 				continue
 			}

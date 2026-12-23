@@ -243,6 +243,7 @@ node_info :: #force_inline proc "contextless" (node: ^Graph_Node) -> ^Graph_Node
 @(private = "file")
 UNHANDLED_TYPE :: "Unhandled node type. Graph node either doesn't support dot graph printing or it isn't implemented.\n"
 
+// Returns false if the type of the node is unknown.
 @(private = "file")
 append_dot_node :: proc "contextless" (dot: ^String_Buffer, info: ^Graph_Node_Info, position: u64) -> bool {
 	Suffix :: struct {
@@ -285,18 +286,16 @@ append_dot_node :: proc "contextless" (dot: ^String_Buffer, info: ^Graph_Node_In
 			rz_strbuf_append(&label, info.text.title)
 		}
 	case:
-		rz_log(#procedure, #file, #line, .Error, nil, UNHANDLED_TYPE)
 		return false
 	}
-	return bool(
-		rz_strbuf_appendf(
-			dot,
-			"%lld [URL=\"%s\", color=\"lightgray\", label=\"%s\"]\n",
-			c.longlong(position),
-			url,
-			cstring(rz_strbuf_get(&label)),
-		),
+	rz_strbuf_appendf(
+		dot,
+		"%lld [URL=\"%s\", color=\"lightgray\", label=\"%s\"]\n",
+		c.longlong(position),
+		url,
+		cstring(rz_strbuf_get(&label)),
 	)
+	return true
 }
 
 // Returns the graph in the dot format, to be released with free(), or nil if a
@@ -327,6 +326,7 @@ rz_graph_drawable_to_dot :: proc "c" (graph: ^Graph, node_properties, edge_prope
 		}
 		position := positions[node.vec_id]
 		if !append_dot_node(&dot, node_info(node), position) {
+			rz_log(#procedure, #file, #line, .Error, nil, UNHANDLED_TYPE)
 			rz_strbuf_fini(&dot)
 			return nil
 		}

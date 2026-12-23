@@ -460,8 +460,8 @@ rz_graph_add_node :: proc "c" (graph: ^Graph, data: rawptr, out: ^^Graph_Node) -
 	if !precondition(graph != nil) {
 		return .Error
 	}
-	node := (^Graph_Node)(malloc(size_of(Graph_Node)))
 	hash_id := graph.hash(data)
+	node := (^Graph_Node)(malloc(size_of(Graph_Node)))
 	if node == nil {
 		return .Error
 	}

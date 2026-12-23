@@ -171,20 +171,23 @@ matrix_add_node :: proc "c" (graph: ^Graph, node: ^Graph_Node) -> c.bool {
 }
 
 @(private = "file")
-matrix_del_node :: proc "c" (graph: ^Graph, node: ^Graph_Node) -> c.bool {
-	node_count := u64(graph.nodes.v.len)
-	clear :: proc "contextless" (graph: ^Graph, slot: ^^Graph_Edge) {
-		if slot^ != nil {
-			graph_free_edge(graph, slot^)
-			slot^ = nil
-			graph.edge_count -= 1
-		}
+clear_cell :: #force_inline proc "contextless" (graph: ^Graph, slot: ^^Graph_Edge) {
+	if slot^ != nil {
+		graph_free_edge(graph, slot^)
+		slot^ = nil
+		graph.edge_count -= 1
 	}
+}
+
+@(private = "file")
+matrix_del_node :: proc "c" (graph: ^Graph, node: ^Graph_Node) -> c.bool {
+	backend := (^Matrix_Backend)(graph.backend)
+	node_count := u64(graph.nodes.v.len)
 	for to in 0 ..< node_count {
-		clear(graph, cell(graph, node.vec_id, to))
+		clear_cell(graph, &backend.cells[node.vec_id * backend.capacity + to])
 	}
 	for from in 0 ..< node_count {
-		clear(graph, cell(graph, from, node.vec_id))
+		clear_cell(graph, &backend.cells[from * backend.capacity + node.vec_id])
 	}
 	return true
 }
