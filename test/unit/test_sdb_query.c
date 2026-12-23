@@ -3,6 +3,7 @@
 
 #include <sdb.h>
 #include <rz_util/rz_file.h>
+#include <rz_util/rz_mem.h>
 #include <rz_util/rz_str.h>
 #include <rz_util/rz_strbuf.h>
 #include "minunit.h"
@@ -322,6 +323,33 @@ static bool test_sdb_query_empty_value_on_disk(void) {
 	mu_end;
 }
 
+// A value of a damaged file is longer than what can be decoded
+static bool test_sdb_query_decode_damaged_value(void) {
+	Sdb *db = sdb_new(NULL, DISK_DB, 0);
+	char value[256];
+	memset(value, 'A', sizeof(value) - 1);
+	memcpy(value, "YQ==", 4);
+	value[sizeof(value) - 1] = '\0';
+	sdb_set(db, "k", value);
+	mu_assert_true(sdb_sync(db), "write");
+	sdb_free(db);
+	size_t size;
+	char *content = rz_file_slurp(DISK_DB, &size);
+	mu_assert_notnull(content, "read");
+	ut8 *found = (ut8 *)rz_mem_mem((const ut8 *)content, size, (const ut8 *)"YQ==", 4);
+	mu_assert_notnull(found, "value in the file");
+	found[4] = 0;
+	mu_assert_true(rz_file_dump(DISK_DB, (const ut8 *)content, size, false), "damage");
+	free(content);
+
+	db = sdb_new(NULL, DISK_DB, 0);
+	char *all = sdb_querys(db, NULL, 0, "%*");
+	sdb_free(db);
+	rz_file_rm(DISK_DB);
+	mu_assert_streq_free(all, "k=a\n", "decoded value");
+	mu_end;
+}
+
 static bool test_sdb_query_file(void) {
 	Sdb *db = sdb_new0();
 	const char *path = ".sdb_query_file";
@@ -450,6 +478,7 @@ int all_tests() {
 	mu_run_test(test_sdb_query_trim_own_value);
 	mu_run_test(test_sdb_query_numbers);
 	mu_run_test(test_sdb_query_empty_value_on_disk);
+	mu_run_test(test_sdb_query_decode_damaged_value);
 	mu_run_test(test_sdb_query_file);
 	mu_run_test(test_sdb_num);
 	mu_run_test(test_sdb_num_octal);

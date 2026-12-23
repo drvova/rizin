@@ -108,6 +108,7 @@ static bool foreach_list_cb(void *user, const SdbKv *kv) {
 		v2 = sdb_decode(v, NULL);
 		if (v2) {
 			v = (const char *)v2;
+			vlen = strlen(v);
 		}
 	}
 	if (root) {
