@@ -195,6 +195,24 @@ static bool test_codec_vectors(void) {
 	mu_end;
 }
 
+static bool test_layout(void) {
+	mu_assert_eq(rz_offsetof(RzCrypto, h), 0, "h");
+	mu_assert_eq(rz_offsetof(RzCrypto, key), sizeof(void *), "key");
+	mu_assert_eq(rz_offsetof(RzCrypto, iv), 2 * sizeof(void *), "iv");
+	mu_assert_eq(rz_offsetof(RzCrypto, key_len), 3 * sizeof(void *), "key_len");
+	mu_assert_eq(rz_offsetof(RzCrypto, output), 4 * sizeof(void *), "output");
+	mu_assert_eq(rz_offsetof(RzCrypto, output_len), 5 * sizeof(void *), "output_len");
+	mu_assert_eq(rz_offsetof(RzCrypto, output_size), 5 * sizeof(void *) + sizeof(int), "output_size");
+	mu_assert_eq(rz_offsetof(RzCrypto, dir), 5 * sizeof(void *) + 2 * sizeof(int), "dir");
+	mu_assert_eq(rz_offsetof(RzCrypto, plugins), rz_offsetof(RzCrypto, user) + sizeof(void *), "plugins");
+	mu_assert_eq(sizeof(RzCrypto), rz_offsetof(RzCrypto, plugins) + sizeof(void *), "RzCrypto");
+	mu_assert_eq(rz_offsetof(RzCryptoPlugin, get_key_size), 4 * sizeof(void *), "get_key_size");
+	mu_assert_eq(rz_offsetof(RzCryptoPlugin, use), 9 * sizeof(void *), "use");
+	mu_assert_eq(rz_offsetof(RzCryptoPlugin, fini), 11 * sizeof(void *), "fini");
+	mu_assert_eq(sizeof(RzCryptoPlugin), 12 * sizeof(void *), "RzCryptoPlugin");
+	mu_end;
+}
+
 static bool test_use_unknown(void) {
 	RzCrypto *cry = rz_crypto_new();
 	mu_assert_true(rz_crypto_use(cry, "aes-ecb"), "use aes-ecb");
@@ -423,6 +441,7 @@ bool all_tests() {
 	mu_run_test(test_multi_use);
 	mu_run_test(test_base16_decrypt_unterminated);
 	mu_run_test(test_base16_decrypt_odd);
+	mu_run_test(test_layout);
 	mu_run_test(test_cipher_vectors);
 	mu_run_test(test_des_permute_key_inv);
 	mu_run_test(test_codec_vectors);
