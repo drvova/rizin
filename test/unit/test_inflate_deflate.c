@@ -216,6 +216,142 @@ bool test_rz_inflate_geometric_growth(void) {
 	mu_end;
 }
 
+static ut8 *test_payload(size_t len, bool compressible) {
+	ut8 *data = malloc(len + 1);
+	if (!data) {
+		return NULL;
+	}
+	ut32 state = 1;
+	for (size_t i = 0; i < len; i++) {
+		state = state * 1103515245 + 12345;
+		data[i] = compressible ? i / 64 : state >> 16;
+	}
+	return data;
+}
+
+static bool check_buf_roundtrip(size_t len, bool compressible, ut64 block_size) {
+	ut8 *data = test_payload(len, compressible);
+	mu_assert_notnull(data, "payload");
+	RzBuffer *plain = rz_buf_new_with_bytes(data, len);
+	RzBuffer *deflated = rz_buf_new_empty(0);
+	RzBuffer *inflated = rz_buf_new_empty(0);
+	mu_assert_true(rz_deflate_buf(plain, deflated, block_size, NULL), "deflate");
+
+	// the stream is complete and valid for the function without blocks
+	ut64 deflated_len = 0;
+	const ut8 *deflated_data = rz_buf_data(deflated, &deflated_len);
+	mu_assert_true(deflated_len >= 20, "a gzip stream is never empty");
+	int out_len = -1;
+	ut8 *out = rz_inflate(deflated_data, (int)deflated_len, NULL, &out_len);
+	mu_assert_notnull(out, "valid stream");
+	mu_assert_eq(out_len, len, "length in the stream");
+	mu_assert_true(!memcmp(out, data, len), "content of the stream");
+	free(out);
+
+	mu_assert_true(rz_inflate_buf(deflated, inflated, block_size, NULL), "inflate");
+	mu_assert_eq(rz_buf_size(inflated), len, "inflated length");
+	ut8 *result = malloc(len + 1);
+	mu_assert_eq(rz_buf_read_at(inflated, 0, result, len), len, "read result");
+	mu_assert_true(!memcmp(result, data, len), "inflated content");
+	free(result);
+
+	// a missing end is an error for every relation of length and block size
+	mu_assert_true(rz_buf_resize(deflated, deflated_len - 1), "truncate");
+	mu_assert_false(rz_inflate_buf(deflated, inflated, block_size, NULL), "truncated stream");
+	mu_assert_false(rz_inflate_buf(deflated, inflated, deflated_len - 1, NULL), "truncated stream in one block");
+
+	rz_buf_free(plain);
+	rz_buf_free(deflated);
+	rz_buf_free(inflated);
+	free(data);
+	return true;
+}
+
+bool test_rz_deflate_buf_blocks(void) {
+	const size_t lengths[] = { 0, 1, 63, 64, 65, 4000, 4096, 8192 };
+	const ut64 block_sizes[] = { 1, 64, 4096, 4097 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(lengths); i++) {
+		for (size_t j = 0; j < RZ_ARRAY_SIZE(block_sizes); j++) {
+			mu_assert_true(check_buf_roundtrip(lengths[i], true, block_sizes[j]), "compressible data");
+			mu_assert_true(check_buf_roundtrip(lengths[i], false, block_sizes[j]), "random data");
+		}
+	}
+	mu_assert_true(check_buf_roundtrip(1 << 20, true, 1 << 10), "high compression ratio");
+	mu_assert_true(check_buf_roundtrip(1000, false, 1ull << 32), "block size of more than 32 bits");
+	mu_end;
+}
+
+static st64 failing_read(RzBuffer *b, ut8 *buf, ut64 len) {
+	return -1;
+}
+
+static st64 failing_write(RzBuffer *b, const ut8 *buf, ut64 len) {
+	return -1;
+}
+
+static st64 fixed_seek(RzBuffer *b, st64 addr, int whence) {
+	return 0;
+}
+
+static bool any_resize(RzBuffer *b, ut64 size) {
+	return true;
+}
+
+bool test_rz_deflate_buf_io_errors(void) {
+	const RzBufferMethods failing_src = { .read = failing_read, .seek = fixed_seek };
+	const RzBufferMethods failing_dst = { .write = failing_write, .seek = fixed_seek, .resize = any_resize };
+	RzBuffer *src = rz_buf_new_with_methods(&failing_src, NULL, RZ_BUFFER_CUSTOM);
+	RzBuffer *dst = rz_buf_new_empty(0);
+	mu_assert_false(rz_deflate_buf(src, dst, 64, NULL), "deflate from a failing buffer");
+	mu_assert_false(rz_inflate_buf(src, dst, 64, NULL), "inflate from a failing buffer");
+	rz_buf_free(src);
+	rz_buf_free(dst);
+
+	dst = rz_buf_new_with_methods(&failing_dst, NULL, RZ_BUFFER_CUSTOM);
+	src = rz_buf_new_with_bytes((const ut8 *)test_cases[2].inflated, strlen(test_cases[2].inflated));
+	mu_assert_false(rz_deflate_buf(src, dst, 64, NULL), "deflate to a failing buffer");
+	rz_buf_free(src);
+	src = rz_buf_new_with_bytes((const ut8 *)test_cases[2].deflated, test_cases[2].deflated_length);
+	mu_assert_false(rz_inflate_buf(src, dst, 1 << 13, NULL), "inflate to a failing buffer");
+	rz_buf_free(src);
+	rz_buf_free(dst);
+	mu_end;
+}
+
+bool test_rz_file_deflate_large(void) {
+	char *src = rz_file_temp("rz_src");
+	char *gz = rz_file_temp("rz_gz");
+	char *out = rz_file_temp("rz_out");
+	// the block size of rz_file_deflate()
+	const size_t len = 1 << 18;
+	ut8 *data = test_payload(len, false);
+	mu_assert_notnull(data, "payload");
+	mu_assert_true(rz_file_dump(src, data, (int)len, false), "dump src");
+	mu_assert_true(rz_file_deflate(src, gz), "deflate file");
+	mu_assert_true(rz_file_inflate(gz, out), "inflate file");
+	size_t out_len = 0;
+	char *result = rz_file_slurp(out, &out_len);
+	mu_assert_notnull(result, "slurp");
+	mu_assert_eq(out_len, len, "length of the file");
+	mu_assert_true(!memcmp(result, data, len), "content of the file");
+	free(result);
+	free(data);
+
+	mu_assert_true(rz_file_dump(src, (const ut8 *)"", 0, false), "dump empty src");
+	mu_assert_true(rz_file_deflate(src, gz), "deflate empty file");
+	mu_assert_eq(rz_file_size(gz), 20, "empty gzip stream");
+	mu_assert_true(rz_file_inflate(gz, out), "inflate empty file");
+	mu_assert_eq(rz_file_size(out), 0, "empty file");
+
+	rz_file_rm(src);
+	rz_file_rm(gz);
+	rz_file_rm(out);
+	free(src);
+	free(gz);
+	free(out);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_inflate);
 	mu_run_test(test_rz_deflate);
@@ -225,6 +361,9 @@ int all_tests() {
 	mu_run_test(test_rz_project_load_and_compressed_overwrite);
 	mu_run_test(test_rz_inflate_need_dict_and_truncated);
 	mu_run_test(test_rz_inflate_geometric_growth);
+	mu_run_test(test_rz_deflate_buf_blocks);
+	mu_run_test(test_rz_deflate_buf_io_errors);
+	mu_run_test(test_rz_file_deflate_large);
 
 	return tests_passed != tests_run;
 }
