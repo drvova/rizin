@@ -152,15 +152,31 @@ static void x509_extension_free(RzX509Extension *ex) {
 	free(ex);
 }
 
+static void x509_extensions_fini(RzX509Extensions *ex) {
+	if (!ex) {
+		return;
+	}
+	if (ex->extensions) {
+		for (ut32 i = 0; i < ex->length; i++) {
+			x509_extension_free(ex->extensions[i]);
+		}
+		free(ex->extensions);
+	}
+	// no need to free ex, since this functions is used internally
+}
+
+// Replaces the extensions which are already in ext, if any.
 static bool x509_extensions_parse(RzX509Extensions *ext, RzASN1Object *object) {
 	if (!ext || !object || object->list.length != 1 || !object->list.objects[0]->length) {
 		return false;
 	}
 	object = object->list.objects[0];
-	ext->extensions = (RzX509Extension **)calloc(object->list.length, sizeof(RzX509Extension *));
-	if (!ext->extensions) {
+	RzX509Extension **extensions = (RzX509Extension **)calloc(object->list.length, sizeof(RzX509Extension *));
+	if (!extensions) {
 		return false;
 	}
+	x509_extensions_fini(ext);
+	ext->extensions = extensions;
 	ext->length = object->list.length;
 	for (ut32 i = 0; i < object->list.length; i++) {
 		ext->extensions[i] = RZ_NEW0(RzX509Extension);
@@ -210,14 +226,17 @@ static bool x509_tbscertificate_parse(RzX509TBSCertificate *tbsc, RzASN1Object *
 		return true;
 	}
 
+	// A malformed certificate may repeat these fields, then the last one counts.
 	for (ut32 i = shift + 6; i < object->list.length; i++) {
 		if (!elems[i] || elems[i]->klass != RZ_ASN1_CLASS_CONTEXT) {
 			continue;
 		}
 		if (elems[i]->tag == 1) {
+			rz_asn1_binary_free(tbsc->issuerUniqueID);
 			tbsc->issuerUniqueID = rz_asn1_binary_parse(elems[i]->sector, elems[i]->length);
 		}
 		if (elems[i]->tag == 2) {
+			rz_asn1_binary_free(tbsc->subjectUniqueID);
 			tbsc->subjectUniqueID = rz_asn1_binary_parse(elems[i]->sector, elems[i]->length);
 		}
 		if (tbsc->version == 2 && elems[i]->tag == 3 && elems[i]->form == RZ_ASN1_FORM_CONSTRUCTED) {
@@ -380,19 +399,6 @@ RZ_IPI void rz_x509_name_fini(RZ_NULLABLE RzX509Name *name) {
 	}
 	RZ_FREE(name->names);
 	RZ_FREE(name->oids);
-}
-
-static void x509_extensions_fini(RzX509Extensions *ex) {
-	if (!ex) {
-		return;
-	}
-	if (ex->extensions) {
-		for (ut32 i = 0; i < ex->length; i++) {
-			x509_extension_free(ex->extensions[i]);
-		}
-		free(ex->extensions);
-	}
-	// no need to free ex, since this functions is used internally
 }
 
 static void x509_subjectpublickeyinfo_fini(RzX509SubjectPublicKeyInfo *spki) {
