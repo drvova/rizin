@@ -1145,7 +1145,8 @@ bool magic_load(RZ_NONNULL RZ_BORROW RzMagic *m, RZ_NONNULL FILE *f) {
 
 		ml->strength = magic_get_strength(ml);
 		if (ml->parent == NULL) {
-			if (ml->name != NULL && ml->type != MAGIC_TYPE_USE) {
+			// The type of an invalid rule is not known anymore.
+			if (ml->name != NULL && strcmp(ml->type_string, "name") == 0) {
 				rz_rbtree_insert(&m->magic_named_tree, ml, &ml->rb, magic_named_compare, NULL);
 			} else {
 				rz_rbtree_insert(&m->magic_tree, ml, &ml->rb, magic_compare, NULL);

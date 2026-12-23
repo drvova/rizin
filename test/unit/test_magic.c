@@ -189,6 +189,7 @@ static bool test_magic_named(void) {
 	// A rule without a parent can use a named one, and does not hide it.
 	mu_assert_magic("0\tname\tfoo\n>0\tstring\ta\tNAMED\n0\tuse\tfoo\n", "abc", 3, "NAMED");
 	mu_assert_magic("0\tname\tx\n>0\tstring\ta\tNAMED\n0\tuse\tx\n", "abc", 3, "NAMED");
+	mu_assert_magic("0\tuse\tfoo %q\n0\tname\tfoo\n>0\tstring\ta\tNAMED\n0\tbyte\tx\tT\n>0\tuse\tfoo\n", "abc", 3, "T NAMED");
 	// Endless recursion stops the test, also if there are many ways to recurse.
 	mu_assert_magic("0\tname\tfoo\n>0\tuse\tfoo\n>0\tuse\tfoo\n0\tbyte\tx\tT\n>0\tuse\tfoo\n", "abc", 3, "T");
 	mu_end;
