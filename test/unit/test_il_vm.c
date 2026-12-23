@@ -1874,6 +1874,46 @@ static bool test_rzil_vm_static_rmode_out_of_range() {
 	mu_end;
 }
 
+static bool test_rzil_export_frequal() {
+	RzILOpBool *op = rz_il_op_new_frequal(RZ_FLOAT_RMODE_RNE, RZ_FLOAT_RMODE_RTZ);
+	mu_assert_notnull(op, "frequal op");
+	RzStrBuf text;
+	rz_strbuf_init(&text);
+	rz_il_op_pure_stringify(op, &text, false);
+	mu_assert_streq(rz_strbuf_get(&text), "(frequal rne rtz)", "compact export has both rounding modes");
+	rz_strbuf_fini(&text);
+	rz_strbuf_init(&text);
+	rz_il_op_pure_stringify(op, &text, true);
+	mu_assert_streq(rz_strbuf_get(&text), "(frequal\n  rne\n  rtz)", "pretty export has both rounding modes");
+	rz_strbuf_fini(&text);
+	rz_il_op_pure_free(op);
+	mu_end;
+}
+
+static bool test_rzil_export_fexcept() {
+	RzILOpBool *op = rz_il_op_new_fexcept(RZ_FLOAT_E_OVERFLOW, rz_il_op_new_var("f", RZ_IL_VAR_KIND_GLOBAL));
+	mu_assert_notnull(op, "fexcept op");
+
+	PJ *pj = pj_new();
+	mu_assert_notnull(pj, "json writer");
+	rz_il_op_pure_json(op, pj);
+	mu_assert_streq(pj_string(pj),
+		"{\"opcode\":\"fexcept\",\"exception\":\"e_overflow\",\"x\":{\"opcode\":\"var\",\"value\":\"f\"}}",
+		"JSON export of fexcept");
+	pj_free(pj);
+
+	RzGraph *graph = rz_il_op_pure_graph(op, NULL);
+	mu_assert_notnull(graph, "graph export");
+	char *dot = rz_graph_drawable_to_dot(graph, NULL, NULL);
+	mu_assert_notnull(dot, "graph rendering");
+	mu_assert_strcontains(dot, "label=\"fexcept: e_overflow\"", "graph has the opcode and the exception");
+	mu_assert_strcontains(dot, "label=\"var: f\"", "graph has the operand");
+	free(dot);
+	rz_graph_free(graph);
+	rz_il_op_pure_free(op);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rzil_vm_init);
 	mu_run_test(test_rzil_vm_global_vars);
@@ -1910,6 +1950,8 @@ bool all_tests() {
 	mu_run_test(test_rzil_opbuilder_float_rmode_aliases);
 	mu_run_test(test_rzil_vm_runtime_rmode_avoids_let_capture);
 	mu_run_test(test_rzil_vm_runtime_rmode_compact_composition);
+	mu_run_test(test_rzil_export_frequal);
+	mu_run_test(test_rzil_export_fexcept);
 	mu_run_test(test_rzil_vm_halt_on_exc);
 	mu_run_test(test_rzil_vm_init_failure);
 	mu_run_test(test_rzil_vm_add_mem);
