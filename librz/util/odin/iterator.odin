@@ -27,14 +27,11 @@ warn_if_reached :: proc "contextless" (location := #caller_location) {
 	)
 }
 
-// rz_iterator_init() and rz_iterator_next() are named differently here, because
-// abi.odin declares them for the files which use them.
-
 // Fill iterator, which does not need to be initialized. Every element is passed
 // to free when the next one is requested, and user to free_user at the end.
 // Without next or user, user is released and false is returned.
-@(export, link_name = "rz_iterator_init")
-iterator_init :: proc "c" (
+@(export)
+rz_iterator_init :: proc "c" (
 	next: Iterator_Next,
 	free, free_user: proc "c" (rawptr),
 	user: rawptr,
@@ -52,8 +49,8 @@ iterator_init :: proc "c" (
 }
 
 // Returns nil after the last element. The previous element becomes invalid.
-@(export, link_name = "rz_iterator_next")
-iterator_next :: proc "c" (iterator: ^Iterator) -> rawptr {
+@(export)
+rz_iterator_next :: proc "c" (iterator: ^Iterator) -> rawptr {
 	if !precondition(iterator != nil && iterator.next != nil) {
 		return nil
 	}

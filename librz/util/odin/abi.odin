@@ -85,14 +85,7 @@ foreign {
 	rz_str_newf :: proc(format: cstring, #c_vararg args: ..any) -> cstring ---
 	rz_str_dup :: proc(source: cstring) -> cstring ---
 	rz_str_ndup :: proc(source: [^]u8, length: int) -> cstring ---
-	rz_iterator_init :: proc(next: Iterator_Next, free, free_user: proc "c" (rawptr), user: rawptr, iterator: ^Iterator) -> c.bool ---
-	rz_iterator_next :: proc(iterator: ^Iterator) -> rawptr ---
 	rz_str_ansi_len :: proc(source: cstring) -> c.size_t ---
-	rz_num_math_ut64 :: proc(num: rawptr, expression: cstring) -> u64 ---
-	rz_unicode_code_point_is_legal_decode :: proc(code_point: Code_Point) -> c.bool ---
-	rz_unicode_code_point_is_defined :: proc(code_point: Code_Point) -> c.bool ---
-	rz_unicode_code_point_is_surrogate :: proc(code_point: Code_Point) -> c.bool ---
-	rz_unicode_code_point_is_printable :: proc(code_point: Code_Point) -> c.bool ---
 }
 
 // Mirrors struct rz_unicode_range_name_entry_t in rz_unicode.h.

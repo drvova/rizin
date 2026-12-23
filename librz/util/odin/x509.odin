@@ -7,121 +7,39 @@ import "core:c"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_asn1_object_parse :: proc(buffer: [^]u8, length: u32) -> ^Der_Object ---
-	rz_asn1_object_free :: proc(object: ^Der_Object) ---
-	rz_asn1_to_structure :: proc(object: ^Der_Object, simplified: c.bool) -> ^Der_Structure ---
-	rz_asn1_binary_parse :: proc(buffer: [^]u8, length: u32) -> ^Der_Binary ---
-	rz_asn1_binary_free :: proc(binary: ^Der_Binary) ---
-	rz_asn1_string_free :: proc(text: ^Der_String) ---
-	rz_asn1_stringify_bytes :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
-	rz_asn1_stringify_integer :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
-	rz_asn1_stringify_oid :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
-	rz_asn1_stringify_string :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
-	rz_asn1_stringify_time :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
-	rz_asn1_stringify_utctime :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
 	rz_str_is_printable_limited :: proc(text: cstring, size: c.size_t) -> c.bool ---
-	rz_structured_data_new_map :: proc() -> ^Der_Structure ---
-	rz_structured_data_map_add :: proc(parent: ^Der_Structure, key: cstring, child: ^Der_Structure) -> c.bool ---
-	rz_structured_data_map_add_map :: proc(parent: ^Der_Structure, key: cstring) -> ^Der_Structure ---
-	rz_structured_data_map_add_array :: proc(parent: ^Der_Structure, key: cstring) -> ^Der_Structure ---
-	rz_structured_data_map_add_boolean :: proc(parent: ^Der_Structure, key: cstring, value: c.bool) -> c.bool ---
-	rz_structured_data_map_add_signed :: proc(parent: ^Der_Structure, key: cstring, value: i64) -> c.bool ---
-	rz_structured_data_map_add_string :: proc(parent: ^Der_Structure, key, value: cstring) -> c.bool ---
-	rz_structured_data_array_add_map :: proc(parent: ^Der_Structure) -> ^Der_Structure ---
 }
-
-// The values of RZ_ASN1_CLASS_* in rz_asn1.h.
-Der_Class :: enum u8 {
-	Universal   = 0x00,
-	Application = 0x40,
-	Context     = 0x80,
-	Private     = 0xc0,
-}
-
-// The values of RZ_ASN1_FORM_* in rz_asn1.h.
-Der_Form :: enum u8 {
-	Primitive   = 0x00,
-	Constructed = 0x20,
-}
-
-// The values of RZ_ASN1_TAG_* in rz_asn1.h, limited to the tags used here. The
-// tag of an object can have any value up to 0x1f, also depending on its class.
-Der_Tag :: enum u8 {
-	Boolean          = 0x01,
-	Integer          = 0x02,
-	Bit_String       = 0x03,
-	Octet_String     = 0x04,
-	Oid              = 0x06,
-	Sequence         = 0x10,
-	Set              = 0x11,
-	Utc_Time         = 0x17,
-	Generalized_Time = 0x18,
-}
-
-// Mirrors RzASN1String in rz_asn1.h.
-Der_String :: struct {
-	length:    u32,
-	string:    cstring,
-	allocated: c.bool,
-}
-
-// Mirrors RzASN1List in rz_asn1.h.
-Der_List :: struct {
-	length:  u32,
-	objects: [^]^Der_Object,
-}
-
-// Mirrors RzASN1Binary in rz_asn1.h.
-Der_Binary :: struct {
-	length: u32,
-	binary: [^]u8,
-}
-
-// Mirrors RzASN1Object in rz_asn1.h. The sector points into the parsed buffer.
-Der_Object :: struct {
-	class:      Der_Class,
-	form:       Der_Form,
-	tag:        Der_Tag,
-	sector:     [^]u8,
-	length:     u32,
-	offset:     u64,
-	total_size: u64,
-	list:       Der_List,
-}
-
-// The opaque RzStructuredData.
-Der_Structure :: struct {}
 
 // Mirrors RzX509Validity in rz_x509.h, as the other X509 types do.
 X509_Validity :: struct {
-	not_before: ^Der_String,
-	not_after:  ^Der_String,
+	not_before: ^ASN1_String,
+	not_after:  ^ASN1_String,
 }
 
 X509_Name :: struct {
 	length: u32,
-	oids:   [^]^Der_String,
-	names:  [^]^Der_String,
+	oids:   [^]^ASN1_String,
+	names:  [^]^ASN1_String,
 }
 
 X509_Algorithm_Identifier :: struct {
-	algorithm:  ^Der_String,
-	parameters: ^Der_Binary,
+	algorithm:  ^ASN1_String,
+	parameters: ^ASN1_Binary,
 }
 
 // The C names of exponent and module are swapped with regard to RFC 8017: the
 // first one holds the modulus. Users see this in the output.
 X509_Subject_Public_Key_Info :: struct {
 	algorithm: X509_Algorithm_Identifier,
-	key:       ^Der_Binary,
-	exponent:  ^Der_Binary,
-	module:    ^Der_Binary,
+	key:       ^ASN1_Binary,
+	exponent:  ^ASN1_Binary,
+	module:    ^ASN1_Binary,
 }
 
 X509_Extension :: struct {
-	id:       ^Der_String,
+	id:       ^ASN1_String,
 	critical: c.bool,
-	value:    ^Der_Binary,
+	value:    ^ASN1_Binary,
 }
 
 X509_Extensions :: struct {
@@ -131,52 +49,52 @@ X509_Extensions :: struct {
 
 X509_Tbs_Certificate :: struct {
 	version:                 u32,
-	serial_number:           ^Der_String,
+	serial_number:           ^ASN1_String,
 	signature:               X509_Algorithm_Identifier,
 	issuer:                  X509_Name,
 	validity:                X509_Validity,
 	subject:                 X509_Name,
 	subject_public_key_info: X509_Subject_Public_Key_Info,
-	issuer_unique_id:        ^Der_Binary,
-	subject_unique_id:       ^Der_Binary,
+	issuer_unique_id:        ^ASN1_Binary,
+	subject_unique_id:       ^ASN1_Binary,
 	extensions:              X509_Extensions,
 }
 
 X509_Certificate :: struct {
 	tbs_certificate:      X509_Tbs_Certificate,
 	algorithm_identifier: X509_Algorithm_Identifier,
-	signature:            ^Der_Binary,
+	signature:            ^ASN1_Binary,
 }
 
 X509_Crl_Entry :: struct {
-	user_certificate: ^Der_Binary,
-	revocation_date:  ^Der_String,
+	user_certificate: ^ASN1_Binary,
+	revocation_date:  ^ASN1_String,
 }
 
 X509_Revocation_List :: struct {
 	signature:            X509_Algorithm_Identifier,
 	issuer:               X509_Name,
-	last_update:          ^Der_String,
-	next_update:          ^Der_String,
+	last_update:          ^ASN1_String,
+	next_update:          ^ASN1_String,
 	length:               u32,
 	revoked_certificates: [^]^X509_Crl_Entry,
 }
 
 // test_x509_layout checks the C side of the same layouts.
 when size_of(rawptr) == 8 {
-	#assert(offset_of(Der_String, string) == 8)
-	#assert(offset_of(Der_String, allocated) == 16)
-	#assert(size_of(Der_String) == 24)
-	#assert(offset_of(Der_Binary, binary) == 8)
-	#assert(size_of(Der_Binary) == 16)
-	#assert(offset_of(Der_Object, tag) == 2)
-	#assert(offset_of(Der_Object, sector) == 8)
-	#assert(offset_of(Der_Object, length) == 16)
-	#assert(offset_of(Der_Object, offset) == 24)
-	#assert(offset_of(Der_Object, total_size) == 32)
-	#assert(offset_of(Der_Object, list) == 40)
-	#assert(offset_of(Der_List, objects) == 8)
-	#assert(size_of(Der_Object) == 56)
+	#assert(offset_of(ASN1_String, string) == 8)
+	#assert(offset_of(ASN1_String, allocated) == 16)
+	#assert(size_of(ASN1_String) == 24)
+	#assert(offset_of(ASN1_Binary, binary) == 8)
+	#assert(size_of(ASN1_Binary) == 16)
+	#assert(offset_of(ASN1_Object, tag) == 2)
+	#assert(offset_of(ASN1_Object, sector) == 8)
+	#assert(offset_of(ASN1_Object, length) == 16)
+	#assert(offset_of(ASN1_Object, offset) == 24)
+	#assert(offset_of(ASN1_Object, total_size) == 32)
+	#assert(offset_of(ASN1_Object, list) == 40)
+	#assert(offset_of(ASN1_List, objects) == 8)
+	#assert(size_of(ASN1_Object) == 56)
 
 	#assert(offset_of(X509_Validity, not_after) == 8)
 	#assert(offset_of(X509_Name, oids) == 8)
@@ -214,29 +132,29 @@ when size_of(rawptr) == 8 {
 }
 
 // The objects contained in object, which are none if it is nil.
-der_children :: #force_inline proc "contextless" (object: ^Der_Object) -> []^Der_Object {
+der_children :: #force_inline proc "contextless" (object: ^ASN1_Object) -> []^ASN1_Object {
 	if object == nil || object.list.objects == nil {
 		return nil
 	}
 	return object.list.objects[:object.list.length]
 }
 
-der_is :: #force_inline proc "contextless" (object: ^Der_Object, class: Der_Class, tag: Der_Tag) -> bool {
+der_is :: #force_inline proc "contextless" (object: ^ASN1_Object, class: ASN1_Class, tag: ASN1_Tag) -> bool {
 	return object != nil && object.class == class && object.tag == tag
 }
 
 // An optional field, which is marked with [number] in the ASN.1 definition.
-der_is_context :: #force_inline proc "contextless" (object: ^Der_Object, number: u8) -> bool {
-	return der_is(object, .Context, Der_Tag(number))
+der_is_context :: #force_inline proc "contextless" (object: ^ASN1_Object, number: u8) -> bool {
+	return der_is(object, .Context, ASN1_Tag(number))
 }
 
 // Copy the content of an object. Returns nil if there is none.
-der_binary :: proc "contextless" (object: ^Der_Object) -> ^Der_Binary {
+der_binary :: proc "contextless" (object: ^ASN1_Object) -> ^ASN1_Binary {
 	return rz_asn1_binary_parse(object.sector, object.length) if object != nil else nil
 }
 
 // Decode the content of an object as OID, regardless of its tag.
-der_oid :: proc "contextless" (object: ^Der_Object) -> ^Der_String {
+der_oid :: proc "contextless" (object: ^ASN1_Object) -> ^ASN1_String {
 	return rz_asn1_stringify_oid(object.sector, object.length) if object != nil else nil
 }
 
@@ -248,10 +166,10 @@ der_allocate_array :: #force_inline proc "contextless" ($T: typeid, count: int) 
 	return cast([^]^T)calloc(c.size_t(count), size_of(^T))
 }
 
-Der_Stringify :: proc "c" (buffer: [^]u8, length: u32) -> ^Der_String
+Der_Stringify :: proc "c" (buffer: [^]u8, length: u32) -> ^ASN1_String
 
 // Printable contents are shown as they are, others as a hex dump.
-der_stringify_readable :: proc "c" (buffer: [^]u8, length: u32) -> ^Der_String {
+der_stringify_readable :: proc "c" (buffer: [^]u8, length: u32) -> ^ASN1_String {
 	if rz_str_is_printable_limited(cstring(buffer), c.size_t(length)) {
 		return rz_asn1_stringify_string(buffer, length)
 	}
@@ -259,7 +177,7 @@ der_stringify_readable :: proc "c" (buffer: [^]u8, length: u32) -> ^Der_String {
 }
 
 // Add text to a map, unless it is nil.
-der_add_text :: proc "contextless" (parent: ^Der_Structure, key: cstring, text: ^Der_String) {
+der_add_text :: proc "contextless" (parent: ^Structured_Data, key: cstring, text: ^ASN1_String) {
 	if text != nil {
 		rz_structured_data_map_add_string(parent, key, text.string)
 	}
@@ -267,9 +185,9 @@ der_add_text :: proc "contextless" (parent: ^Der_Structure, key: cstring, text: 
 
 // Add the content of binary to a map, unless there is none to show.
 der_add_binary :: proc "contextless" (
-	parent: ^Der_Structure,
+	parent: ^Structured_Data,
 	key: cstring,
-	binary: ^Der_Binary,
+	binary: ^ASN1_Binary,
 	stringify: Der_Stringify,
 ) {
 	if binary == nil {
@@ -281,7 +199,7 @@ der_add_binary :: proc "contextless" (
 }
 
 @(private = "file")
-parse_time :: proc "contextless" (object: ^Der_Object) -> ^Der_String {
+parse_time :: proc "contextless" (object: ^ASN1_Object) -> ^ASN1_String {
 	if object == nil || object.class != .Universal || object.form != .Primitive {
 		return nil
 	}
@@ -295,7 +213,7 @@ parse_time :: proc "contextless" (object: ^Der_Object) -> ^Der_String {
 }
 
 @(private = "file")
-parse_validity :: proc "contextless" (validity: ^X509_Validity, object: ^Der_Object) {
+parse_validity :: proc "contextless" (validity: ^X509_Validity, object: ^ASN1_Object) {
 	times := der_children(object)
 	if len(times) == 2 && der_is(object, .Universal, .Sequence) && object.form == .Constructed {
 		validity.not_before = parse_time(times[0])
@@ -306,7 +224,7 @@ parse_validity :: proc "contextless" (validity: ^X509_Validity, object: ^Der_Obj
 // Fills identifier, which must be zeroed. Release its content with
 // rz_x509_algorithmidentifier_fini(). Returns false if object is none.
 @(export)
-rz_x509_algorithmidentifier_parse :: proc "c" (identifier: ^X509_Algorithm_Identifier, object: ^Der_Object) -> c.bool {
+rz_x509_algorithmidentifier_parse :: proc "c" (identifier: ^X509_Algorithm_Identifier, object: ^ASN1_Object) -> c.bool {
 	if !precondition(identifier != nil && object != nil) {
 		return false
 	}
@@ -322,7 +240,7 @@ rz_x509_algorithmidentifier_parse :: proc "c" (identifier: ^X509_Algorithm_Ident
 }
 
 @(private = "file")
-parse_public_key_info :: proc "contextless" (info: ^X509_Subject_Public_Key_Info, object: ^Der_Object) {
+parse_public_key_info :: proc "contextless" (info: ^X509_Subject_Public_Key_Info, object: ^ASN1_Object) {
 	fields := der_children(object)
 	if len(fields) != 2 {
 		return
@@ -341,7 +259,7 @@ parse_public_key_info :: proc "contextless" (info: ^X509_Subject_Public_Key_Info
 // Fills name, which must be zeroed, with an entry for each object, also for the
 // invalid ones. Release its content with rz_x509_name_fini().
 @(export)
-rz_x509_name_parse :: proc "c" (name: ^X509_Name, object: ^Der_Object) -> c.bool {
+rz_x509_name_parse :: proc "c" (name: ^X509_Name, object: ^ASN1_Object) -> c.bool {
 	if name == nil || object == nil || object.list.length == 0 {
 		return false
 	}
@@ -349,8 +267,8 @@ rz_x509_name_parse :: proc "c" (name: ^X509_Name, object: ^Der_Object) -> c.bool
 		return true
 	}
 	sets := der_children(object)
-	oids := der_allocate_array(Der_String, len(sets))
-	names := der_allocate_array(Der_String, len(sets))
+	oids := der_allocate_array(ASN1_String, len(sets))
+	names := der_allocate_array(ASN1_String, len(sets))
 	if oids == nil || names == nil {
 		free(oids)
 		free(names)
@@ -380,7 +298,7 @@ rz_x509_name_parse :: proc "c" (name: ^X509_Name, object: ^Der_Object) -> c.bool
 }
 
 @(private = "file")
-parse_extension :: proc "contextless" (object: ^Der_Object) -> ^X509_Extension {
+parse_extension :: proc "contextless" (object: ^ASN1_Object) -> ^X509_Extension {
 	fields := der_children(object)
 	if len(fields) < 2 {
 		return nil
@@ -418,7 +336,7 @@ free_extensions :: proc "contextless" (extensions: ^X509_Extensions) {
 
 // Replaces the extensions which are already there, if any.
 @(private = "file")
-parse_extensions :: proc "contextless" (extensions: ^X509_Extensions, object: ^Der_Object) {
+parse_extensions :: proc "contextless" (extensions: ^X509_Extensions, object: ^ASN1_Object) {
 	fields := der_children(object)
 	if len(fields) != 1 || fields[0] == nil || fields[0].length == 0 {
 		return
@@ -436,7 +354,7 @@ parse_extensions :: proc "contextless" (extensions: ^X509_Extensions, object: ^D
 }
 
 @(private = "file")
-parse_tbs_certificate :: proc "contextless" (certificate: ^X509_Tbs_Certificate, object: ^Der_Object) {
+parse_tbs_certificate :: proc "contextless" (certificate: ^X509_Tbs_Certificate, object: ^ASN1_Object) {
 	MANDATORY_FIELDS :: 6
 	VERSION_2 :: 1
 	VERSION_3 :: 2
@@ -486,7 +404,7 @@ parse_tbs_certificate :: proc "contextless" (certificate: ^X509_Tbs_Certificate,
 // Parse a certificate. This always frees object. Returns nil if it is invalid,
 // but tolerates malformed fields of the signed part.
 @(export)
-rz_x509_certificate_parse :: proc "c" (object: ^Der_Object) -> ^X509_Certificate {
+rz_x509_certificate_parse :: proc "c" (object: ^ASN1_Object) -> ^X509_Certificate {
 	defer rz_asn1_object_free(object)
 	fields := der_children(object)
 	if len(fields) != 3 ||
@@ -521,7 +439,7 @@ rz_x509_certificate_parse2 :: proc "c" (buffer: [^]u8, length: u32) -> ^X509_Cer
 }
 
 @(private = "file")
-parse_crl_entry :: proc "contextless" (object: ^Der_Object) -> ^X509_Crl_Entry {
+parse_crl_entry :: proc "contextless" (object: ^ASN1_Object) -> ^X509_Crl_Entry {
 	fields := der_children(object)
 	if len(fields) != 2 || fields[0] == nil || fields[1] == nil {
 		return nil
@@ -536,7 +454,7 @@ parse_crl_entry :: proc "contextless" (object: ^Der_Object) -> ^X509_Crl_Entry {
 
 // Parse a certificate revocation list. The caller keeps object.
 @(export)
-rz_x509_crl_parse :: proc "c" (object: ^Der_Object) -> ^X509_Revocation_List {
+rz_x509_crl_parse :: proc "c" (object: ^ASN1_Object) -> ^X509_Revocation_List {
 	fields := der_children(object)
 	if len(fields) < 4 || fields[0] == nil || fields[1] == nil || fields[2] == nil || fields[3] == nil {
 		return nil
@@ -639,7 +557,7 @@ rz_x509_crl_free :: proc "c" (list: ^X509_Revocation_List) {
 // Add the fields of identifier to the map parent. The parameters are shown as
 // ASN.1 if they happen to be decodable.
 @(export)
-rz_x509_algorithmidentifier_to_structure :: proc "c" (parent: ^Der_Structure, identifier: ^X509_Algorithm_Identifier) {
+rz_x509_algorithmidentifier_to_structure :: proc "c" (parent: ^Structured_Data, identifier: ^X509_Algorithm_Identifier) {
 	if !precondition(parent != nil && identifier != nil) {
 		return
 	}
@@ -653,7 +571,7 @@ rz_x509_algorithmidentifier_to_structure :: proc "c" (parent: ^Der_Structure, id
 
 // Add binary to a map as decoded ASN.1. Returns false if it is not decodable.
 @(private = "file")
-add_decoded :: proc "contextless" (parent: ^Der_Structure, key: cstring, binary: ^Der_Binary) -> bool {
+add_decoded :: proc "contextless" (parent: ^Structured_Data, key: cstring, binary: ^ASN1_Binary) -> bool {
 	object := rz_asn1_object_parse(binary.binary, binary.length)
 	if object == nil {
 		return false
@@ -667,7 +585,7 @@ add_decoded :: proc "contextless" (parent: ^Der_Structure, key: cstring, binary:
 }
 
 @(export)
-rz_x509_crl_to_structure :: proc "c" (list: ^X509_Revocation_List) -> ^Der_Structure {
+rz_x509_crl_to_structure :: proc "c" (list: ^X509_Revocation_List) -> ^Structured_Data {
 	if list == nil {
 		return nil
 	}
@@ -693,7 +611,7 @@ rz_x509_crl_to_structure :: proc "c" (list: ^X509_Revocation_List) -> ^Der_Struc
 
 // Add the complete entries of name to an array.
 @(export)
-rz_x509_name_to_structure :: proc "c" (array: ^Der_Structure, name: ^X509_Name) {
+rz_x509_name_to_structure :: proc "c" (array: ^Structured_Data, name: ^X509_Name) {
 	if array == nil || name == nil {
 		return
 	}
@@ -709,7 +627,7 @@ rz_x509_name_to_structure :: proc "c" (array: ^Der_Structure, name: ^X509_Name) 
 }
 
 @(private = "file")
-add_public_key_info :: proc "contextless" (parent: ^Der_Structure, info: ^X509_Subject_Public_Key_Info) {
+add_public_key_info :: proc "contextless" (parent: ^Structured_Data, info: ^X509_Subject_Public_Key_Info) {
 	der_add_text(parent, "algorithm", info.algorithm.algorithm)
 	if info.module != nil && info.exponent != nil {
 		key := rz_structured_data_map_add_map(parent, "subjectPublicKey")
@@ -723,13 +641,13 @@ add_public_key_info :: proc "contextless" (parent: ^Der_Structure, info: ^X509_S
 // Extension values are shown as text if they are printable, otherwise as
 // decoded ASN.1, and as hexadecimal digits if both is impossible.
 @(private = "file")
-add_extension_value :: proc "contextless" (parent: ^Der_Structure, value: ^Der_Binary) {
+add_extension_value :: proc "contextless" (parent: ^Structured_Data, value: ^ASN1_Binary) {
 	// Smaller values are taken for a plain number instead of ASN.1.
 	DECODABLE_SIZE :: 4
 	// Larger values are shown as a hex dump.
 	NUMBER_SIZE_LIMIT :: 20
 
-	text: ^Der_String
+	text: ^ASN1_String
 	if rz_str_is_printable_limited(cstring(value.binary), c.size_t(value.length)) {
 		text = rz_asn1_stringify_string(value.binary, value.length)
 	} else if value.length >= DECODABLE_SIZE && add_decoded(parent, "extnValue", value) {
@@ -744,7 +662,7 @@ add_extension_value :: proc "contextless" (parent: ^Der_Structure, value: ^Der_B
 }
 
 @(private = "file")
-add_extensions :: proc "contextless" (parent: ^Der_Structure, extensions: ^X509_Extensions) {
+add_extensions :: proc "contextless" (parent: ^Structured_Data, extensions: ^X509_Extensions) {
 	array := rz_structured_data_map_add_array(parent, "extensions")
 	for i in 0 ..< extensions.length {
 		extension := extensions.extensions[i]
@@ -763,7 +681,7 @@ add_extensions :: proc "contextless" (parent: ^Der_Structure, extensions: ^X509_
 }
 
 @(private = "file")
-add_tbs_certificate :: proc "contextless" (root: ^Der_Structure, certificate: ^X509_Tbs_Certificate) {
+add_tbs_certificate :: proc "contextless" (root: ^Structured_Data, certificate: ^X509_Tbs_Certificate) {
 	parent := rz_structured_data_map_add_map(root, "tbsCertificate")
 	if parent == nil {
 		return
@@ -789,7 +707,7 @@ add_tbs_certificate :: proc "contextless" (root: ^Der_Structure, certificate: ^X
 }
 
 @(export)
-rz_x509_certificate_to_structure :: proc "c" (certificate: ^X509_Certificate) -> ^Der_Structure {
+rz_x509_certificate_to_structure :: proc "c" (certificate: ^X509_Certificate) -> ^Structured_Data {
 	if certificate == nil {
 		return nil
 	}

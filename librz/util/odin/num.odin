@@ -28,10 +28,6 @@ foreign _ {
 	rz_big_decimal_to_ut64 :: proc(decimal: rawptr) -> u64 ---
 	rz_big_decimal_to_double :: proc(decimal: rawptr) -> f64 ---
 	rz_big_decimal_free :: proc(decimal: rawptr) ---
-	rz_bv_len :: proc(vector: rawptr) -> u32 ---
-	rz_bv_clz :: proc(vector: rawptr) -> u32 ---
-	rz_bv_to_ut64 :: proc(vector: rawptr) -> u64 ---
-	rz_bv_free :: proc(vector: rawptr) ---
 }
 
 // Mirrors RzNumKind in rz_num.h.
@@ -71,7 +67,7 @@ Num_Value :: struct {
 		n:           u64,
 		d:           f64,
 		big:         rawptr,
-		bit_vector:  rawptr,
+		bit_vector: ^Bit_Vector,
 		big_decimal: rawptr,
 	},
 }

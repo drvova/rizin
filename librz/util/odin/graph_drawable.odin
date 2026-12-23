@@ -10,16 +10,6 @@ import "core:c"
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	rz_str_replace_ch :: proc(text: [^]u8, from, to: i8, global: c.bool) -> c.int ---
-	pj_new :: proc() -> rawptr ---
-	pj_drain :: proc(json: rawptr) -> [^]u8 ---
-	pj_o :: proc(json: rawptr) -> rawptr ---
-	pj_a :: proc(json: rawptr) -> rawptr ---
-	pj_end :: proc(json: rawptr) -> rawptr ---
-	pj_k :: proc(json: rawptr, key: cstring) -> rawptr ---
-	pj_n :: proc(json: rawptr, value: u64) -> rawptr ---
-	pj_kn :: proc(json: rawptr, key: cstring, value: u64) -> rawptr ---
-	pj_kb :: proc(json: rawptr, key: cstring, value: c.bool) -> rawptr ---
-	pj_ks :: proc(json: rawptr, key, value: cstring) -> rawptr ---
 }
 
 // Mirrors RzGraphNodeType in rz_graph_drawable.h.
@@ -342,7 +332,7 @@ rz_graph_drawable_to_dot :: proc "c" (graph: ^Graph, node_properties, edge_prope
 // Append the graph as an object to json, a PJ. Offsets of nodes with a text are
 // only included if use_offset is set.
 @(export)
-rz_graph_drawable_to_json :: proc "c" (graph: ^Graph, json: rawptr, use_offset: c.bool) {
+rz_graph_drawable_to_json :: proc "c" (graph: ^Graph, json: ^Pj, use_offset: c.bool) {
 	if !precondition(graph != nil && json != nil) {
 		return
 	}

@@ -8,11 +8,6 @@ import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_num_str_to_double :: proc(text: cstring, end: ^[^]u8) -> f64 ---
-}
-
 @(private = "file")
 MAX_DEPTH :: 1024
 

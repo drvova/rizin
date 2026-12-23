@@ -6,60 +6,43 @@ package rz_util
 import "core:c"
 
 // The JSON printer in pj.c. The pointers are PJ.
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	pj_new :: proc() -> rawptr ---
-	pj_drain :: proc(pj: rawptr) -> [^]u8 ---
-	pj_o :: proc(pj: rawptr) -> rawptr ---
-	pj_a :: proc(pj: rawptr) -> rawptr ---
-	pj_end :: proc(pj: rawptr) -> rawptr ---
-	pj_k :: proc(pj: rawptr, key: cstring) -> rawptr ---
-	pj_n :: proc(pj: rawptr, value: u64) -> rawptr ---
-	pj_N :: proc(pj: rawptr, value: i64) -> rawptr ---
-	pj_d :: proc(pj: rawptr, value: f64) -> rawptr ---
-	pj_f :: proc(pj: rawptr, value: f32) -> rawptr ---
-	pj_b :: proc(pj: rawptr, value: c.bool) -> rawptr ---
-	pj_s :: proc(pj: rawptr, value: cstring) -> rawptr ---
-	pj_null :: proc(pj: rawptr) -> rawptr ---
-}
-
 // The user is a PJ. It reports an excessive depth itself.
 @(private = "file", rodata)
 json_iterator := Structured_Data_Iterator {
 	new_struct = proc "c" (pj: rawptr, block: Structured_Data_Block, count: c.size_t) {
 		switch block {
 		case .Map:
-			pj_o(pj)
+			pj_o((^Pj)(pj))
 		case .Array:
-			pj_a(pj)
+			pj_a((^Pj)(pj))
 		}
 	},
 	end_struct = proc "c" (pj: rawptr) {
-		pj_end(pj)
+		pj_end((^Pj)(pj))
 	},
 	key = proc "c" (pj: rawptr, key: cstring) {
-		pj_k(pj, key)
+		pj_k((^Pj)(pj), key)
 	},
 	val_unsigned = proc "c" (pj: rawptr, value: u64, hex: c.bool) {
-		pj_n(pj, value)
+		pj_n((^Pj)(pj), value)
 	},
 	val_signed = proc "c" (pj: rawptr, value: i64) {
-		pj_N(pj, value)
+		pj_N((^Pj)(pj), value)
 	},
 	val_double = proc "c" (pj: rawptr, value: f64) {
-		pj_d(pj, value)
+		pj_d((^Pj)(pj), value)
 	},
 	val_bool = proc "c" (pj: rawptr, value: c.bool) {
-		pj_b(pj, value)
+		pj_b((^Pj)(pj), value)
 	},
 	val_string = proc "c" (pj: rawptr, value: cstring) {
-		pj_s(pj, value)
+		pj_s((^Pj)(pj), value)
 	},
 	val_null = proc "c" (pj: rawptr) {
-		pj_null(pj)
+		pj_null((^Pj)(pj))
 	},
 	val_float = proc "c" (pj: rawptr, value: f32) {
-		pj_f(pj, value)
+		pj_f((^Pj)(pj), value)
 	},
 }
 

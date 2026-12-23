@@ -6,15 +6,6 @@ package rz_util
 
 import "core:c"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	pj_new :: proc() -> rawptr ---
-	pj_a :: proc(json: rawptr) -> rawptr ---
-	pj_i :: proc(json: rawptr, value: c.int) -> rawptr ---
-	pj_end :: proc(json: rawptr) -> rawptr ---
-	pj_drain :: proc(json: rawptr) -> [^]u8 ---
-}
-
 @(private = "file")
 BYTES_PER_LINE :: 16
 

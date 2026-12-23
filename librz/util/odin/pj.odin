@@ -9,8 +9,6 @@ import "core:c/libc"
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	rz_str_escape_utf8_for_json :: proc(text: cstring, length: c.int) -> [^]u8 ---
-	rz_num_double_to_str :: proc(output: [^]u8, size: c.size_t, value: f64) -> [^]u8 ---
-	rz_num_float_to_str :: proc(output: [^]u8, size: c.size_t, value: f32) -> [^]u8 ---
 }
 
 // Mirrors RZ_PRINT_JSON_DEPTH_LIMIT in rz_pj.h.

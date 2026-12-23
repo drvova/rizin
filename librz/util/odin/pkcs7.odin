@@ -7,20 +7,7 @@ import "core:c"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_asn1_object_parse :: proc(buffer: [^]u8, length: u32) -> ^Der_Object ---
-	rz_asn1_object_free :: proc(object: ^Der_Object) ---
-	rz_asn1_binary_free :: proc(binary: ^Der_Binary) ---
-	rz_asn1_string_free :: proc(text: ^Der_String) ---
-	rz_asn1_stringify_bytes :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
-	rz_asn1_stringify_integer :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
 	rz_str_startswith :: proc(text, needle: cstring) -> c.bool ---
-	rz_structured_data_new_map :: proc() -> ^Der_Structure ---
-	rz_structured_data_map_add_map :: proc(parent: ^Der_Structure, key: cstring) -> ^Der_Structure ---
-	rz_structured_data_map_add_array :: proc(parent: ^Der_Structure, key: cstring) -> ^Der_Structure ---
-	rz_structured_data_map_add_signed :: proc(parent: ^Der_Structure, key: cstring, value: i64) -> c.bool ---
-	rz_structured_data_map_add_string :: proc(parent: ^Der_Structure, key, value: cstring) -> c.bool ---
-	rz_structured_data_array_add :: proc(parent, child: ^Der_Structure) -> c.bool ---
-	rz_structured_data_array_add_map :: proc(parent: ^Der_Structure) -> ^Der_Structure ---
 }
 
 // Mirrors the list types in rz_pkcs7.h, which only differ in the element. An
@@ -32,18 +19,18 @@ Pkcs7_List :: struct($T: typeid) {
 
 // Mirrors RzPKCS7ContentInfo in rz_pkcs7.h, as the other Pkcs7 types do.
 Pkcs7_Content_Info :: struct {
-	content_type: ^Der_String,
-	content:      ^Der_Binary,
+	content_type: ^ASN1_String,
+	content:      ^ASN1_Binary,
 }
 
 Pkcs7_Issuer_And_Serial_Number :: struct {
 	issuer:        X509_Name,
-	serial_number: ^Der_Binary,
+	serial_number: ^ASN1_Binary,
 }
 
 Pkcs7_Attribute :: struct {
-	oid:  ^Der_String,
-	data: ^Der_Binary,
+	oid:  ^ASN1_String,
+	data: ^ASN1_Binary,
 }
 
 Pkcs7_Signer_Info :: struct {
@@ -52,7 +39,7 @@ Pkcs7_Signer_Info :: struct {
 	digest_algorithm:            X509_Algorithm_Identifier,
 	authenticated_attributes:    Pkcs7_List(Pkcs7_Attribute),
 	digest_encryption_algorithm: X509_Algorithm_Identifier,
-	encrypted_digest:            ^Der_Binary,
+	encrypted_digest:            ^ASN1_Binary,
 	unauthenticated_attributes:  Pkcs7_List(Pkcs7_Attribute),
 }
 
@@ -67,20 +54,20 @@ Pkcs7_Signed_Data :: struct {
 
 // Mirrors RzCMS.
 Pkcs7_Cms :: struct {
-	content_type: ^Der_String,
+	content_type: ^ASN1_String,
 	signed_data:  Pkcs7_Signed_Data,
 }
 
 // Mirrors RzSpcAttributeTypeAndOptionalValue.
 Spc_Attribute :: struct {
-	type: ^Der_String,
-	data: ^Der_Binary,
+	type: ^ASN1_String,
+	data: ^ASN1_Binary,
 }
 
 // Mirrors RzSpcDigestInfo.
 Spc_Digest_Info :: struct {
 	digest_algorithm: X509_Algorithm_Identifier,
-	digest:           ^Der_Binary,
+	digest:           ^ASN1_Binary,
 }
 
 // Mirrors RzSpcIndirectDataContent.
@@ -121,8 +108,8 @@ when size_of(rawptr) == 8 {
 @(private = "file")
 parse_list :: proc "contextless" (
 	list: ^Pkcs7_List($T),
-	object: ^Der_Object,
-	parse: proc "c" (object: ^Der_Object) -> ^T,
+	object: ^ASN1_Object,
+	parse: proc "c" (object: ^ASN1_Object) -> ^T,
 ) -> bool {
 	children := der_children(object)
 	if len(children) == 0 {
@@ -152,7 +139,7 @@ free_list :: proc "contextless" (list: Pkcs7_List($T), release: proc "c" (elemen
 
 // The result has no content if object is invalid.
 @(private = "file")
-parse_algorithm :: proc "c" (object: ^Der_Object) -> ^X509_Algorithm_Identifier {
+parse_algorithm :: proc "c" (object: ^ASN1_Object) -> ^X509_Algorithm_Identifier {
 	identifier := der_allocate(X509_Algorithm_Identifier)
 	if identifier != nil {
 		rz_x509_algorithmidentifier_parse(identifier, object)
@@ -167,7 +154,7 @@ free_algorithm :: proc "c" (identifier: ^X509_Algorithm_Identifier) {
 }
 
 @(private = "file")
-parse_attribute :: proc "c" (object: ^Der_Object) -> ^Pkcs7_Attribute {
+parse_attribute :: proc "c" (object: ^ASN1_Object) -> ^Pkcs7_Attribute {
 	fields := der_children(object)
 	if len(fields) < 1 {
 		return nil
@@ -194,7 +181,7 @@ free_attribute :: proc "c" (attribute: ^Pkcs7_Attribute) {
 
 // The result has no content if object is invalid.
 @(private = "file")
-parse_signer_info :: proc "c" (object: ^Der_Object) -> ^Pkcs7_Signer_Info {
+parse_signer_info :: proc "c" (object: ^ASN1_Object) -> ^Pkcs7_Signer_Info {
 	MANDATORY_FIELDS :: 5
 
 	info := der_allocate(Pkcs7_Signer_Info)
@@ -240,7 +227,7 @@ free_signer_info :: proc "c" (info: ^Pkcs7_Signer_Info) {
 }
 
 @(private = "file")
-parse_signed_data :: proc "contextless" (data: ^Pkcs7_Signed_Data, object: ^Der_Object) {
+parse_signed_data :: proc "contextless" (data: ^Pkcs7_Signed_Data, object: ^ASN1_Object) {
 	MANDATORY_FIELDS :: 4
 
 	fields := der_children(object)
@@ -322,7 +309,7 @@ rz_pkcs7_cms_free :: proc "c" (cms: ^Pkcs7_Cms) {
 }
 
 @(private = "file")
-add_attributes :: proc "contextless" (parent: ^Der_Structure, key: cstring, attributes: Pkcs7_List(Pkcs7_Attribute)) {
+add_attributes :: proc "contextless" (parent: ^Structured_Data, key: cstring, attributes: Pkcs7_List(Pkcs7_Attribute)) {
 	if attributes.length == 0 {
 		return
 	}
@@ -342,7 +329,7 @@ add_attributes :: proc "contextless" (parent: ^Der_Structure, key: cstring, attr
 }
 
 @(private = "file")
-signer_info_to_structure :: proc "contextless" (info: ^Pkcs7_Signer_Info) -> ^Der_Structure {
+signer_info_to_structure :: proc "contextless" (info: ^Pkcs7_Signer_Info) -> ^Structured_Data {
 	if info == nil {
 		return nil
 	}
@@ -376,10 +363,10 @@ signer_info_to_structure :: proc "contextless" (info: ^Pkcs7_Signer_Info) -> ^De
 // Add an array with the elements of list which can be converted.
 @(private = "file")
 add_list :: proc "contextless" (
-	parent: ^Der_Structure,
+	parent: ^Structured_Data,
 	key: cstring,
 	list: Pkcs7_List($T),
-	convert: proc "contextless" (element: ^T) -> ^Der_Structure,
+	convert: proc "contextless" (element: ^T) -> ^Structured_Data,
 ) {
 	if list.elements == nil || list.length == 0 {
 		return
@@ -393,7 +380,7 @@ add_list :: proc "contextless" (
 }
 
 @(export)
-rz_pkcs7_cms_to_structure :: proc "c" (cms: ^Pkcs7_Cms) -> ^Der_Structure {
+rz_pkcs7_cms_to_structure :: proc "c" (cms: ^Pkcs7_Cms) -> ^Structured_Data {
 	if cms == nil {
 		return nil
 	}
@@ -408,7 +395,7 @@ rz_pkcs7_cms_to_structure :: proc "c" (cms: ^Pkcs7_Cms) -> ^Der_Structure {
 		parent,
 		"digestAlgorithms",
 		data.digest_algorithms,
-		proc "contextless" (identifier: ^X509_Algorithm_Identifier) -> ^Der_Structure {
+		proc "contextless" (identifier: ^X509_Algorithm_Identifier) -> ^Structured_Data {
 			if identifier == nil {
 				return nil
 			}
@@ -423,7 +410,7 @@ rz_pkcs7_cms_to_structure :: proc "c" (cms: ^Pkcs7_Cms) -> ^Der_Structure {
 		parent,
 		"certificates",
 		data.certificates,
-		proc "contextless" (certificate: ^X509_Certificate) -> ^Der_Structure {
+		proc "contextless" (certificate: ^X509_Certificate) -> ^Structured_Data {
 			return rz_x509_certificate_to_structure(certificate)
 		},
 	)
@@ -431,7 +418,7 @@ rz_pkcs7_cms_to_structure :: proc "c" (cms: ^Pkcs7_Cms) -> ^Der_Structure {
 		parent,
 		"crls",
 		data.crls,
-		proc "contextless" (list: ^X509_Revocation_List) -> ^Der_Structure {
+		proc "contextless" (list: ^X509_Revocation_List) -> ^Structured_Data {
 			return rz_x509_crl_to_structure(list)
 		},
 	)
@@ -495,7 +482,7 @@ rz_pkcs7_spcinfo_free :: proc "c" (spc: ^Spc_Indirect_Data_Content) {
 }
 
 @(export)
-rz_pkcs7_spcinfo_to_structure :: proc "c" (spc: ^Spc_Indirect_Data_Content) -> ^Der_Structure {
+rz_pkcs7_spcinfo_to_structure :: proc "c" (spc: ^Spc_Indirect_Data_Content) -> ^Structured_Data {
 	if spc == nil {
 		return nil
 	}

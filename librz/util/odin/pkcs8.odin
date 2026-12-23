@@ -7,16 +7,7 @@ import "core:c"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_asn1_object_parse :: proc(buffer: [^]u8, length: u32) -> ^Der_Object ---
-	rz_asn1_object_free :: proc(object: ^Der_Object) ---
-	rz_asn1_binary_free :: proc(binary: ^Der_Binary) ---
-	rz_asn1_string_free :: proc(text: ^Der_String) ---
-	rz_asn1_stringify_bytes :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
-	rz_asn1_stringify_oid :: proc(buffer: [^]u8, length: u32) -> ^Der_String ---
 	rz_str_startswith :: proc(text, needle: cstring) -> c.bool ---
-	rz_str_trim_tail :: proc(text: [^]u8) -> [^]u8 ---
-	rz_structured_data_new_map :: proc() -> ^Der_Structure ---
-	rz_structured_data_map_add_map :: proc(parent: ^Der_Structure, key: cstring) -> ^Der_Structure ---
 }
 
 // RZ_LOGLVL_INFO, which Log_Level does not name.
@@ -29,16 +20,16 @@ EC_ALGORITHM :: "ecPublicKey"
 
 // Mirrors RzPKCS8PrivateKeyAlgorithm in rz_pkcs8.h.
 Pkcs8_Private_Key_Algorithm :: struct {
-	algorithm:  ^Der_String,
-	parameters: ^Der_Binary,
+	algorithm:  ^ASN1_String,
+	parameters: ^ASN1_Binary,
 }
 
 // Mirrors RzPrivateKeyInfo in rz_pkcs8.h.
 Pkcs8_Private_Key_Info :: struct {
 	version:     u32,
 	algorithm:   Pkcs8_Private_Key_Algorithm,
-	private_key: ^Der_Binary,
-	public_key:  ^Der_Binary,
+	private_key: ^ASN1_Binary,
+	public_key:  ^ASN1_Binary,
 }
 
 // test_pkcs8_layout checks the C side of the same layouts.
@@ -51,7 +42,7 @@ when size_of(rawptr) == 8 {
 }
 
 @(private = "file")
-parse_key_algorithm :: proc "contextless" (algorithm: ^Pkcs8_Private_Key_Algorithm, object: ^Der_Object) -> bool {
+parse_key_algorithm :: proc "contextless" (algorithm: ^Pkcs8_Private_Key_Algorithm, object: ^ASN1_Object) -> bool {
 	fields := der_children(object)
 	if len(fields) < 1 || fields[0] == nil || fields[0].tag != .Oid || fields[0].length == 0 {
 		rz_log(#procedure, #file, #line, LOG_INFO, nil, "pkcs8: expected pka.tag=oid but wasn't\n")
@@ -74,7 +65,7 @@ parse_key_algorithm :: proc "contextless" (algorithm: ^Pkcs8_Private_Key_Algorit
 }
 
 @(private = "file")
-parse_key_info :: proc "contextless" (info: ^Pkcs8_Private_Key_Info, fields: []^Der_Object) -> bool {
+parse_key_info :: proc "contextless" (info: ^Pkcs8_Private_Key_Info, fields: []^ASN1_Object) -> bool {
 	VERSION_2 :: 1
 
 	version, algorithm, private_key := fields[0], fields[1], fields[2]
@@ -160,7 +151,7 @@ rz_pkcs8_private_key_info_free :: proc "c" (info: ^Pkcs8_Private_Key_Info) {
 
 // Copy the name out of a decoded OID, which has the form "name (1.2.3)".
 @(private = "file")
-copy_oid_name :: proc "contextless" (oid: ^Der_String) -> cstring {
+copy_oid_name :: proc "contextless" (oid: ^ASN1_String) -> cstring {
 	text := ([^]u8)(oid.string)
 	length := 0
 	for text[length] != 0 && text[length] != ' ' && text[length] != '\t' {
@@ -190,7 +181,7 @@ rz_pkcs8_private_key_algorithm :: proc "c" (info: ^Pkcs8_Private_Key_Info) -> cs
 }
 
 @(private = "file")
-stringify_bytes_trimmed :: proc "c" (buffer: [^]u8, length: u32) -> ^Der_String {
+stringify_bytes_trimmed :: proc "c" (buffer: [^]u8, length: u32) -> ^ASN1_String {
 	text := rz_asn1_stringify_bytes(buffer, length)
 	if text != nil {
 		rz_str_trim_tail(([^]u8)(text.string))
@@ -199,7 +190,7 @@ stringify_bytes_trimmed :: proc "c" (buffer: [^]u8, length: u32) -> ^Der_String 
 }
 
 @(export)
-rz_pkcs8_private_key_info_to_structure :: proc "c" (info: ^Pkcs8_Private_Key_Info) -> ^Der_Structure {
+rz_pkcs8_private_key_info_to_structure :: proc "c" (info: ^Pkcs8_Private_Key_Info) -> ^Structured_Data {
 	if info == nil {
 		return nil
 	}

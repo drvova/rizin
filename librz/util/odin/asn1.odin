@@ -10,11 +10,6 @@ import "core:c"
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	rz_str_is_printable_limited :: proc(text: cstring, size: c.size_t) -> c.bool ---
-	rz_structured_data_new_map :: proc() -> rawptr ---
-	rz_structured_data_map_add_array :: proc(parent: rawptr, key: cstring) -> rawptr ---
-	rz_structured_data_map_add_string :: proc(parent: rawptr, key, value: cstring) -> c.bool ---
-	rz_structured_data_map_add_unsigned :: proc(parent: rawptr, key: cstring, value: u64, hex: c.bool) -> c.bool ---
-	rz_structured_data_array_add_map :: proc(parent: rawptr) -> rawptr ---
 }
 
 // The values of RZ_ASN1_CLASS_* in rz_asn1.h.
@@ -553,7 +548,7 @@ rz_asn1_to_string :: proc "c" (object: ^ASN1_Object) -> [^]u8 {
 }
 
 @(private = "file")
-fill_structure :: proc "contextless" (object: ^ASN1_Object, parent: rawptr, simplified: bool) {
+fill_structure :: proc "contextless" (object: ^ASN1_Object, parent: ^Structured_Data, simplified: bool) {
 	// Integers and bit strings with less bytes are printed without a hexdump.
 	SHORT_LENGTH :: 20
 
@@ -612,7 +607,7 @@ fill_structure :: proc "contextless" (object: ^ASN1_Object, parent: rawptr, simp
 // Returns an RzStructuredData map. The position, length and form of the objects
 // are omitted if simplified is set.
 @(export)
-rz_asn1_to_structure :: proc "c" (object: ^ASN1_Object, simplified: c.bool) -> rawptr {
+rz_asn1_to_structure :: proc "c" (object: ^ASN1_Object, simplified: c.bool) -> ^Structured_Data {
 	if object == nil {
 		return nil
 	}

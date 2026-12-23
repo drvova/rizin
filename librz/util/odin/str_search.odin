@@ -12,11 +12,6 @@ foreign _ {
 	rz_buf_read_at :: proc(buffer: rawptr, address: u64, output: [^]u8, length: u64) -> i64 ---
 	rz_regex_free_multi :: proc(regex: rawptr) ---
 	rz_str_enc_as_string :: proc(encoding: Scan_Encoding) -> cstring ---
-	rz_str_ebcdic_es_to_unicode :: proc(source: u8, code_point: ^Code_Point) -> c.int ---
-	rz_str_ebcdic_uk_to_unicode :: proc(source: u8, code_point: ^Code_Point) -> c.int ---
-	rz_str_ebcdic_us_to_unicode :: proc(source: u8, code_point: ^Code_Point) -> c.int ---
-	rz_str_ibm037_to_unicode :: proc(source: u8, code_point: ^Code_Point) -> c.int ---
-	rz_str_ibm290_to_unicode :: proc(source: u8, code_point: ^Code_Point) -> c.int ---
 }
 
 // Mirrors RzStrEnc in rz_str.h.

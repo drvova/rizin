@@ -20,9 +20,6 @@ INFINITY :: f64(0h7ff0_0000_0000_0000)
 foreign _ {
 	strchr :: proc(s: cstring, char: c.int) -> [^]u8 ---
 	rz_str_escape_utf8_for_json :: proc(source: [^]u8, length: c.int) -> cstring ---
-	rz_str_trim_head_ro :: proc(source: cstring) -> cstring ---
-	rz_num_double_to_str :: proc(output: [^]u8, size: c.size_t, number: f64) -> cstring ---
-	rz_num_float_to_str :: proc(output: [^]u8, size: c.size_t, number: f32) -> cstring ---
 }
 
 @(private = "file")
@@ -188,7 +185,7 @@ yaml_iterator := Structured_Data_Iterator {
 	},
 	val_double = proc "c" (user: rawptr, value: f64) {
 		buffer: [FLOAT_SIZE]u8
-		print_float(user, value, rz_num_double_to_str(raw_data(&buffer), size_of(buffer), value))
+		print_float(user, value, cstring(rz_num_double_to_str(raw_data(&buffer), size_of(buffer), value)))
 	},
 	val_bool = proc "c" (user: rawptr, value: c.bool) {
 		rz_strbuf_append(begin_value(user), " true\n" if value else " false\n")
@@ -199,7 +196,7 @@ yaml_iterator := Structured_Data_Iterator {
 	},
 	val_float = proc "c" (user: rawptr, value: f32) {
 		buffer: [FLOAT_SIZE]u8
-		print_float(user, f64(value), rz_num_float_to_str(raw_data(&buffer), size_of(buffer), value))
+		print_float(user, f64(value), cstring(rz_num_float_to_str(raw_data(&buffer), size_of(buffer), value)))
 	},
 }
 

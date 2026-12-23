@@ -17,7 +17,6 @@ Known_Oid :: struct {
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_str_trim_tail :: proc(text: [^]u8) -> [^]u8 ---
 	// The table in asn1_oids.c, declared as its first element.
 	rz_asn1_known_oids: Known_Oid
 	rz_asn1_known_oids_count: c.size_t
