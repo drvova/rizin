@@ -416,48 +416,43 @@ RZ_API void rz_big_div(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 	rz_return_if_fail(c);
 	rz_return_if_fail(!rz_big_is_zero(b));
 
-	RzNumBig *current = rz_big_new();
-	RzNumBig *denom = rz_big_new();
-	RzNumBig *tmp = rz_big_new();
+	RzNumBig current, denom, tmp;
 	int sign = a->sign * b->sign;
 
-	rz_big_from_int(current, 1); // int current = 1;
-	rz_big_assign(denom, b); // denom = b
-	denom->sign = 1;
-	rz_big_assign(tmp, denom); // tmp = denom = b
-	_lshift_one_bit(tmp); // tmp <= 1
+	rz_big_from_int(&current, 1); // int current = 1;
+	rz_big_assign(&denom, b); // denom = b
+	denom.sign = 1;
+	rz_big_assign(&tmp, &denom); // tmp = denom = b
+	_lshift_one_bit(&tmp); // tmp <= 1
 
-	while (rz_big_cmp_mag(tmp, a) != 1) { // while (tmp <= |a|)
-		if ((denom->array[RZ_BIG_ARRAY_SIZE - 1] >> (RZ_BIG_WORD_SIZE * 8 - 1)) == 1) {
+	while (rz_big_cmp_mag(&tmp, a) != 1) { // while (tmp <= |a|)
+		if ((denom.array[RZ_BIG_ARRAY_SIZE - 1] >> (RZ_BIG_WORD_SIZE * 8 - 1)) == 1) {
 			break; // Reach the max value
 		}
-		_lshift_one_bit(tmp); // tmp <= 1
-		_lshift_one_bit(denom); // denom <= 1
-		_lshift_one_bit(current); // current <= 1
+		_lshift_one_bit(&tmp); // tmp <= 1
+		_lshift_one_bit(&denom); // denom <= 1
+		_lshift_one_bit(&current); // current <= 1
 	}
 
-	rz_big_assign(tmp, a); // tmp = a
-	tmp->sign = 1;
+	rz_big_assign(&tmp, a); // tmp = a
+	tmp.sign = 1;
 	_r_big_zero_out(c); // int answer = 0;
 
-	while (!rz_big_is_zero(current)) // while (current != 0)
+	while (!rz_big_is_zero(&current)) // while (current != 0)
 	{
-		if (rz_big_cmp(tmp, denom) != -1) //   if (dividend >= denom)
+		if (rz_big_cmp(&tmp, &denom) != -1) //   if (dividend >= denom)
 		{
-			rz_big_sub(tmp, tmp, denom); //     dividend -= denom;
-			rz_big_or(c, current, c); //     answer |= current;
+			rz_big_sub(&tmp, &tmp, &denom); //     dividend -= denom;
+			rz_big_or(c, &current, c); //     answer |= current;
 		}
-		_rshift_one_bit(current); //   current >>= 1;
-		_rshift_one_bit(denom); //   denom >>= 1;
+		_rshift_one_bit(&current); //   current >>= 1;
+		_rshift_one_bit(&denom); //   denom >>= 1;
 	} // return answer;
 
 	c->sign = sign;
 	if (rz_big_is_zero(c)) {
 		c->sign = 1; // For -1 * 0 case
 	}
-	rz_big_free(current);
-	rz_big_free(denom);
-	rz_big_free(tmp);
 }
 
 RZ_API void rz_big_mod(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
@@ -469,11 +464,8 @@ RZ_API void rz_big_mod(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
 	rz_return_if_fail(c);
 	rz_return_if_fail(!rz_big_is_zero(b));
 
-	RzNumBig *tmp = rz_big_new();
-
-	rz_big_divmod(tmp, c, a, b);
-
-	rz_big_free(tmp);
+	RzNumBig tmp;
+	rz_big_divmod(&tmp, c, a, b);
 }
 
 /**
@@ -490,17 +482,12 @@ RZ_API void rz_big_divmod(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *d, RZ_NON
 	rz_return_if_fail(c);
 	rz_return_if_fail(!rz_big_is_zero(b));
 
-	RzNumBig *quotient = rz_big_new();
-	RzNumBig *tmp = rz_big_new();
-
-	rz_big_div(quotient, a, b);
-	rz_big_mul(tmp, quotient, b);
-	rz_big_sub(tmp, a, tmp);
-	rz_big_assign(c, quotient);
-	rz_big_assign(d, tmp);
-
-	rz_big_free(quotient);
-	rz_big_free(tmp);
+	RzNumBig quotient, tmp;
+	rz_big_div(&quotient, a, b);
+	rz_big_mul(&tmp, &quotient, b);
+	rz_big_sub(&tmp, a, &tmp);
+	rz_big_assign(c, &quotient);
+	rz_big_assign(d, &tmp);
 }
 
 RZ_API void rz_big_and(RzNumBig *c, RzNumBig *a, RzNumBig *b) {
@@ -639,22 +626,18 @@ RZ_API int rz_big_is_zero(RzNumBig *a) {
 
 RZ_API void rz_big_inc(RzNumBig *a) {
 	rz_return_if_fail(a);
-	RzNumBig *tmp = rz_big_new();
 
-	rz_big_from_int(tmp, 1);
-	rz_big_add(a, a, tmp);
-
-	rz_big_free(tmp);
+	RzNumBig tmp;
+	rz_big_from_int(&tmp, 1);
+	rz_big_add(a, a, &tmp);
 }
 
 RZ_API void rz_big_dec(RzNumBig *a) {
 	rz_return_if_fail(a);
-	RzNumBig *tmp = rz_big_new();
 
-	rz_big_from_int(tmp, 1);
-	rz_big_sub(a, a, tmp);
-
-	rz_big_free(tmp);
+	RzNumBig tmp;
+	rz_big_from_int(&tmp, 1);
+	rz_big_sub(a, a, &tmp);
 }
 
 /**
@@ -673,30 +656,23 @@ RZ_API void rz_big_powm(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a, RZ_NONNU
 	rz_return_if_fail(c);
 	rz_return_if_fail(m);
 
-	RzNumBig *bcopy = rz_big_new();
-	RzNumBig *acopy = rz_big_new();
-	RzNumBig *res = rz_big_new();
+	RzNumBig bcopy, acopy, res;
+	rz_big_assign(&bcopy, b);
+	rz_big_assign(&acopy, a);
+	rz_big_mod(&acopy, &acopy, m);
+	rz_big_from_int(&res, 1);
+	rz_big_mod(&res, &res, m); // zero for a modulus of one
 
-	rz_big_assign(bcopy, b);
-	rz_big_assign(acopy, a);
-	rz_big_mod(acopy, acopy, m);
-	rz_big_from_int(res, 1);
-	rz_big_mod(res, res, m); // zero for a modulus of one
-
-	while (!rz_big_is_zero(bcopy)) {
-		if (bcopy->array[0] & 1) {
-			rz_big_mul(res, res, acopy);
-			rz_big_mod(res, res, m);
+	while (!rz_big_is_zero(&bcopy)) {
+		if (bcopy.array[0] & 1) {
+			rz_big_mul(&res, &res, &acopy);
+			rz_big_mod(&res, &res, m);
 		}
-		_rshift_one_bit(bcopy);
-		rz_big_mul(acopy, acopy, acopy);
-		rz_big_mod(acopy, acopy, m);
+		_rshift_one_bit(&bcopy);
+		rz_big_mul(&acopy, &acopy, &acopy);
+		rz_big_mod(&acopy, &acopy, m);
 	}
-	rz_big_assign(c, res);
-
-	rz_big_free(bcopy);
-	rz_big_free(acopy);
-	rz_big_free(res);
+	rz_big_assign(c, &res);
 }
 
 /**
@@ -719,31 +695,21 @@ RZ_API void rz_big_pow(RZ_NONNULL RzNumBig *c, RZ_NONNULL RzNumBig *a, RZ_NONNUL
 		return;
 	}
 
-	RzNumBig *bcopy = rz_big_new();
-	RzNumBig *base = rz_big_new();
-	if (!bcopy || !base) {
-		rz_big_free(bcopy);
-		rz_big_free(base);
-		rz_big_from_int(c, 0);
-		return;
-	}
-	rz_big_assign(bcopy, b);
-	rz_big_assign(base, a);
+	RzNumBig bcopy, base;
+	rz_big_assign(&bcopy, b);
+	rz_big_assign(&base, a);
 	rz_big_from_int(c, 1);
 
 	// Square-and-multiply, like rz_big_powm() without the reduction.
-	while (!rz_big_is_zero(bcopy)) {
-		if (bcopy->array[0] & 1) {
-			rz_big_mul(c, c, base);
+	while (!rz_big_is_zero(&bcopy)) {
+		if (bcopy.array[0] & 1) {
+			rz_big_mul(c, c, &base);
 		}
-		_rshift_one_bit(bcopy);
-		if (!rz_big_is_zero(bcopy)) {
-			rz_big_mul(base, base, base);
+		_rshift_one_bit(&bcopy);
+		if (!rz_big_is_zero(&bcopy)) {
+			rz_big_mul(&base, &base, &base);
 		}
 	}
-
-	rz_big_free(bcopy);
-	rz_big_free(base);
 }
 
 /**
@@ -756,38 +722,32 @@ RZ_API void rz_big_isqrt(RZ_NONNULL RzNumBig *b, RZ_NONNULL RzNumBig *a) {
 	rz_return_if_fail(a);
 	rz_return_if_fail(b);
 
-	RzNumBig *tmp = rz_big_new();
-	RzNumBig *low = rz_big_new();
-	RzNumBig *high = rz_big_new();
-	RzNumBig *mid = rz_big_new();
+	RzNumBig tmp, low, high, mid;
+	rz_big_init(&low);
+	rz_big_init(&high);
 
 	// The root has at most half of the words of a, rounded up, so that no
 	// square in the loop exceeds the fixed width.
 	if (a->sign > 0) {
 		size_t nwords = (big_significant_words(a) + 1) / 2;
-		memset(high->array, 0xff, nwords * sizeof(high->array[0]));
+		memset(high.array, 0xff, nwords * sizeof(high.array[0]));
 	}
 
-	while (rz_big_cmp(high, low) > 0) {
+	while (rz_big_cmp(&high, &low) > 0) {
 		// mid = low + (high - low) / 2 + 1, which is at most high
-		rz_big_sub(mid, high, low);
-		_rshift_one_bit(mid);
-		rz_big_add(mid, mid, low);
-		rz_big_inc(mid);
-		rz_big_mul(tmp, mid, mid);
-		if (rz_big_cmp(tmp, a) > 0) {
-			rz_big_assign(high, mid);
-			rz_big_dec(high);
+		rz_big_sub(&mid, &high, &low);
+		_rshift_one_bit(&mid);
+		rz_big_add(&mid, &mid, &low);
+		rz_big_inc(&mid);
+		rz_big_mul(&tmp, &mid, &mid);
+		if (rz_big_cmp(&tmp, a) > 0) {
+			rz_big_assign(&high, &mid);
+			rz_big_dec(&high);
 		} else {
-			rz_big_assign(low, mid);
+			rz_big_assign(&low, &mid);
 		}
 	}
-	rz_big_assign(b, low);
-
-	rz_big_free(tmp);
-	rz_big_free(low);
-	rz_big_free(high);
-	rz_big_free(mid);
+	rz_big_assign(b, &low);
 }
 
 /* Private / Static functions. */
