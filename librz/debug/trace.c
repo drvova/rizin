@@ -62,6 +62,8 @@ RZ_API bool rz_debug_trace_ins_before(RzDebug *dbg) {
 		RZ_LOG_ERROR("dbg->iob.read_at failure -- pc 0x%" PFMT64x "\n", pc);
 		return false;
 	}
+	// Still there if the last step failed
+	rz_analysis_op_free(dbg->cur_op);
 	dbg->cur_op = rz_analysis_op_new();
 	if (!dbg->cur_op) {
 		RZ_LOG_ERROR("rz_analysis_op_new failure\n");
@@ -298,8 +300,6 @@ RZ_API void rz_debug_trace_reset(RzDebug *dbg) {
 	rz_list_purge(t->traces);
 	ht_sp_free(t->ht);
 	t->ht = ht_sp_new(HT_STR_DUP, NULL, NULL);
-	t->traces = rz_list_new();
-	t->traces->free = free;
 }
 
 RZ_API RZ_OWN RzDbgListInfo *rz_debug_listinfo_new(RZ_NULLABLE const char *name, RzInterval pitv, RzInterval vitv, int perm, RZ_NULLABLE const char *extra) {
