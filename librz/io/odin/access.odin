@@ -18,6 +18,12 @@ Access :: enum {
 	Write,
 }
 
+// The slice is invalid after a change of the maps.
+@(private = "file")
+visible_items :: #force_inline proc "contextless" (io: ^Io) -> []util.Skyline_Item {
+	return ([^]util.Skyline_Item)(io.map_skyline.v.a)[:io.map_skyline.v.len]
+}
+
 // The index of the first item which contains addr or starts behind it.
 @(private = "file")
 find_item :: #force_inline proc "contextless" (items: []util.Skyline_Item, addr: u64) -> int {
@@ -43,17 +49,18 @@ access_maps :: proc "contextless" (io: ^Io, addr: u64, data: [^]u8, length: u64,
 	IS_PREFIX :: ACCESS == .Read_Prefix
 	PERM :: PERM_W when ACCESS == .Write else PERM_R
 
-	items := ([^]util.Skyline_Item)(io.map_skyline.v.a)[:io.map_skyline.v.len]
-	if len(items) == 0 || items[0].interval.size == 0 {
-		// An empty map at 0 is the only item, because it hides all others.
-		return 0
-	}
 	// Only for the other modes
 	is_mapped, is_complete := false, !IS_PREFIX
 	offset: u64
-	for i := find_item(items, addr); offset < length; i += 1 {
-		if i == len(items) {
+	for i := find_item(visible_items(io), addr); offset < length; i += 1 {
+		// A plugin or the handler of an event can have changed the maps.
+		items := visible_items(io)
+		if i >= len(items) {
 			i = 0
+		}
+		if len(items) == 0 || items[i].interval.size == 0 {
+			// An empty map at 0 is the only item, because it hides all others.
+			break
 		}
 		interval := items[i].interval
 		skipped := addr + offset - interval.addr
@@ -183,23 +190,23 @@ rz_io_nread_at :: proc "c" (io: ^Io, addr: u64, data: [^]u8, length: c.size_t) -
 }
 
 // Returns a buffer with the result of rz_io_nread_at(), or nil if that did not
-// read anything. The size of the buffer is the number of bytes which were read.
+// read anything. The buffer always has length bytes. Those which could not be
+// read are filled if io.ff is set, and 0 otherwise.
 @(export)
 rz_io_nread_at_new_buf :: proc "c" (io: ^Io, addr: u64, length: c.size_t) -> ^util.Buffer {
 	if !util.precondition(io != nil && length > 0) {
 		return nil
 	}
-	data := ([^]u8)(util.malloc(length))
+	data := ([^]u8)(util.calloc(length, 1))
 	if data == nil {
 		return nil
 	}
-	count := rz_io_nread_at(io, addr, data, length)
-	if count <= 0 {
+	if rz_io_nread_at(io, addr, data, length) <= 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to read from IO.\n")
 		util.free(data)
 		return nil
 	}
-	buffer := util.rz_buf_new_from_bytes(data, u64(count))
+	buffer := util.rz_buf_new_from_bytes(data, u64(length))
 	if buffer == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to initialize RzBuffer.\n")
 		util.free(data)

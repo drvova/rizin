@@ -39,7 +39,7 @@ add_interval :: proc "contextless" (
 	part: util.Address_Interval
 	if requested == {max(u64), 0} {
 		part = boundaries
-	} else if intervals_overlap(boundaries, requested) {
+	} else if boundaries.size != 0 && intervals_overlap(boundaries, requested) {
 		part = intersection(boundaries, requested)
 	}
 	if part.size == 0 {

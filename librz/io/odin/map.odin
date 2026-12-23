@@ -425,9 +425,9 @@ find_overlapping_map :: proc "contextless" (io: ^Io, range: util.Address_Interva
 }
 
 // Finds an address behind the first map where a map with this size would not
-// overlap any other. The result is addr or a higher multiple of load_alignment, where
-// 0 is the same as 1. It is max(u64) if there is no space up to the end of the
-// address space.
+// overlap any other. The result is addr or a higher multiple of load_alignment,
+// where 0 is the same as 1. It is max(u64) if there is no space up to the end of
+// the address space.
 @(export)
 rz_io_map_next_available :: proc "c" (io: ^Io, addr, size, load_alignment: u64) -> u64 {
 	alignment := max(load_alignment, 1)
@@ -444,6 +444,10 @@ rz_io_map_next_available :: proc "c" (io: ^Io, addr, size, load_alignment: u64) 
 			break
 		}
 		next = aligned_end
+	}
+	if next < addr {
+		// The search reached the end of the address space.
+		return max(u64)
 	}
 	range := util.Address_Interval{next, max(size, 1)}
 	for {
