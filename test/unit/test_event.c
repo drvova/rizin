@@ -115,10 +115,54 @@ bool test_rz_event_self_unhook(int hook_type, int send_type) {
 	mu_end;
 }
 
+typedef struct {
+	int hook_type;
+	int new_hooks;
+	int counter;
+} HookCtx;
+
+static void callback_hook_more(RzEvent *ev, int type, void *user, void *data) {
+	HookCtx *ctx = user;
+	for (; ctx->new_hooks; ctx->new_hooks--) {
+		rz_event_hook(ev, ctx->hook_type, callback_inc, &ctx->counter);
+	}
+}
+
+bool test_rz_event_hook_in_callback(int hook_type, int send_type) {
+	// enough new callbacks to move the elements of the vector during the iteration
+	HookCtx ctx = { hook_type, 100, 0 };
+	RzEvent *ev = rz_event_new(NULL);
+	rz_event_hook(ev, hook_type, callback_hook_more, &ctx);
+	rz_event_send(ev, send_type, NULL);
+	mu_assert_eq(ctx.counter, 100, "new callbacks are called for the same event");
+	rz_event_send(ev, send_type, NULL);
+	mu_assert_eq(ctx.counter, 200, "new callbacks are called for the next event");
+	rz_event_free(ev);
+	mu_end;
+}
+
+// The Odin version relies on these layouts, see librz/util/odin/event.odin.
+bool test_rz_event_layout(void) {
+	mu_assert_eq(rz_offsetof(RzEvent, user), 0, "user");
+	mu_assert_eq(rz_offsetof(RzEvent, incall), sizeof(void *), "incall");
+	mu_assert_eq(rz_offsetof(RzEvent, callbacks), 2 * sizeof(void *), "callbacks");
+	mu_assert_eq(rz_offsetof(RzEvent, all_callbacks), 3 * sizeof(void *), "all_callbacks");
+	mu_assert_eq(rz_offsetof(RzEvent, pending_unhook), 3 * sizeof(void *) + sizeof(RzVector), "pending_unhook");
+	mu_assert_eq(rz_offsetof(RzEvent, next_handle), 3 * sizeof(void *) + 2 * sizeof(RzVector), "next_handle");
+	mu_assert_eq(sizeof(RzEvent), 4 * sizeof(void *) + 2 * sizeof(RzVector), "size of RzEvent");
+	mu_assert_eq(rz_offsetof(RzEventCallbackHandle, handle), 0, "handle");
+	mu_assert_eq(rz_offsetof(RzEventCallbackHandle, type), 4, "type");
+	mu_assert_eq(sizeof(RzEventCallbackHandle), 8, "size of RzEventCallbackHandle");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_event);
 	mu_run_test(test_rz_event_self_unhook, RZ_EVENT_ALL, RZ_EVENT_META_SET);
 	mu_run_test(test_rz_event_self_unhook, RZ_EVENT_META_SET, RZ_EVENT_META_SET);
+	mu_run_test(test_rz_event_hook_in_callback, RZ_EVENT_ALL, RZ_EVENT_META_SET);
+	mu_run_test(test_rz_event_hook_in_callback, RZ_EVENT_META_SET, RZ_EVENT_META_SET);
+	mu_run_test(test_rz_event_layout);
 	return tests_passed != tests_run;
 }
 

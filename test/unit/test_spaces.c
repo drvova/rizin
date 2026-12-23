@@ -115,10 +115,89 @@ bool test_space_event(void) {
 	mu_end;
 }
 
+bool test_space_stack_unset(void) {
+	RzSpaces *sps = rz_spaces_new("spacename");
+	rz_spaces_set(sps, "firstspace");
+	rz_spaces_push(sps, "secondspace");
+	rz_spaces_push(sps, "thirdspace");
+	mu_assert_true(rz_spaces_unset(sps, "firstspace"), "unset");
+	mu_assert_streq(rz_list_get_n(sps->spacestack, 0), "*", "deleted space on the stack");
+	mu_assert_streq(rz_list_get_n(sps->spacestack, 1), "secondspace", "remaining space on the stack");
+	mu_assert_true(rz_spaces_pop(sps), "pop");
+	mu_assert_streq(rz_spaces_current_name(sps), "secondspace", "remaining space");
+	mu_assert_true(rz_spaces_pop(sps), "pop");
+	mu_assert_null(rz_spaces_current(sps), "deleted space");
+	mu_assert_false(rz_spaces_pop(sps), "pop from an empty stack");
+
+	rz_spaces_push(sps, "secondspace");
+	rz_spaces_push(sps, "thirdspace");
+	mu_assert_true(rz_spaces_unset(sps, NULL), "unset all");
+	mu_assert_true(rz_spaces_pop(sps), "pop");
+	mu_assert_null(rz_spaces_current(sps), "deleted space");
+	rz_spaces_free(sps);
+	mu_end;
+}
+
+bool test_space_stack_rename(void) {
+	RzSpaces *sps = rz_spaces_new("spacename");
+	RzSpace *first = rz_spaces_set(sps, "firstspace");
+	rz_spaces_push(sps, "secondspace");
+	mu_assert_true(rz_spaces_rename(sps, "firstspace", "newname"), "rename");
+	mu_assert_streq(rz_list_get_n(sps->spacestack, 0), "newname", "renamed space on the stack");
+	mu_assert_true(rz_spaces_pop(sps), "pop");
+	mu_assert_ptreq(rz_spaces_current(sps), first, "renamed space");
+	rz_spaces_free(sps);
+	mu_end;
+}
+
+bool test_space_rename_names(void) {
+	RzSpaces *sps = rz_spaces_new("spacename");
+	RzSpace *first = rz_spaces_add(sps, "firstspace");
+	rz_spaces_add(sps, "secondspace");
+	mu_assert_false(rz_spaces_rename(sps, NULL, "newname"), "no current space");
+	mu_assert_false(rz_spaces_rename(sps, "nospace", "newname"), "no such space");
+	mu_assert_false(rz_spaces_rename(sps, "firstspace", "secondspace"), "name in use");
+	mu_assert_false(rz_spaces_rename(sps, "firstspace", NULL), "NULL is reserved");
+	mu_assert_false(rz_spaces_rename(sps, "firstspace", ""), "empty name is reserved");
+	mu_assert_false(rz_spaces_rename(sps, "firstspace", "*"), "* is reserved");
+	mu_assert_streq(first->name, "firstspace", "not renamed");
+
+	mu_assert_true(rz_spaces_rename(sps, "firstspace", first->name + strlen("first")), "part of the old name");
+	mu_assert_streq(first->name, "space", "renamed");
+	mu_assert_ptreq(rz_spaces_get(sps, "space"), first, "renamed");
+	rz_spaces_free(sps);
+	mu_end;
+}
+
+// The Odin version relies on these layouts, see librz/util/odin/spaces.odin.
+bool test_spaces_layout(void) {
+	mu_assert_eq(rz_offsetof(RzSpace, name), 0, "name");
+	mu_assert_eq(rz_offsetof(RzSpace, rb), sizeof(void *), "rb");
+	mu_assert_eq(sizeof(RzSpace), 4 * sizeof(void *), "size of RzSpace");
+	mu_assert_eq(rz_offsetof(RzSpaceEvent, data.count.space), 0, "count.space");
+	mu_assert_eq(rz_offsetof(RzSpaceEvent, data.unset.space), 0, "unset.space");
+	mu_assert_eq(rz_offsetof(RzSpaceEvent, data.rename.space), 0, "rename.space");
+	mu_assert_eq(rz_offsetof(RzSpaceEvent, data.rename.oldname), sizeof(void *), "rename.oldname");
+	mu_assert_eq(rz_offsetof(RzSpaceEvent, data.rename.newname), 2 * sizeof(void *), "rename.newname");
+	mu_assert_eq(rz_offsetof(RzSpaceEvent, res), 3 * sizeof(void *), "res");
+	mu_assert_eq(sizeof(RzSpaceEvent), 4 * sizeof(void *), "size of RzSpaceEvent");
+	mu_assert_eq(rz_offsetof(RzSpaces, name), 0, "name");
+	mu_assert_eq(rz_offsetof(RzSpaces, current), sizeof(void *), "current");
+	mu_assert_eq(rz_offsetof(RzSpaces, spaces), 2 * sizeof(void *), "spaces");
+	mu_assert_eq(rz_offsetof(RzSpaces, spacestack), 3 * sizeof(void *), "spacestack");
+	mu_assert_eq(rz_offsetof(RzSpaces, event), 4 * sizeof(void *), "event");
+	mu_assert_eq(sizeof(RzSpaces), 5 * sizeof(void *), "size of RzSpaces");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_space_basic);
 	mu_run_test(test_space_stack);
 	mu_run_test(test_space_event);
+	mu_run_test(test_space_stack_unset);
+	mu_run_test(test_space_stack_rename);
+	mu_run_test(test_space_rename_names);
+	mu_run_test(test_spaces_layout);
 	return tests_passed != tests_run;
 }
 

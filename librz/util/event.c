@@ -108,24 +108,30 @@ RZ_API void rz_event_unhook(RzEvent *ev, RzEventCallbackHandle handle) {
 	}
 }
 
+static void call_hooks(RzEvent *ev, const RzVector /*<RzEventCallbackHook>*/ *hooks, int type, void *data) {
+	ev->incall = true;
+	for (size_t i = 0; i < rz_vector_len(hooks); i++) {
+		// A callback may hook another one, which can move the elements.
+		const RzEventCallbackHook hook = *(const RzEventCallbackHook *)rz_vector_index_ptr(hooks, i);
+		hook.cb(ev, type, hook.user, data);
+	}
+	ev->incall = false;
+}
+
+/**
+ * \brief Call all callbacks which are hooked to \p type or to RZ_EVENT_ALL.
+ *
+ * Callbacks may hook and unhook callbacks, but not send events. A new callback for
+ * the same type is already called for this event. Callbacks are only unhooked after it.
+ */
 RZ_API void rz_event_send(RzEvent *ev, int type, void *data) {
-	RzEventCallbackHook *hook;
 	rz_return_if_fail(ev && !ev->incall);
 
 	// send to both the per-type callbacks and to the all_callbacks
-	ev->incall = true;
-	rz_vector_foreach (&ev->all_callbacks, hook) {
-		hook->cb(ev, type, hook->user, data);
-	}
-	ev->incall = false;
-
+	call_hooks(ev, &ev->all_callbacks, type, data);
 	RzVector *cbs = ht_up_find(ev->callbacks, (ut64)type, NULL);
 	if (cbs) {
-		ev->incall = true;
-		rz_vector_foreach (cbs, hook) {
-			hook->cb(ev, type, hook->user, data);
-		}
-		ev->incall = false;
+		call_hooks(ev, cbs, type, data);
 	}
 
 	RzEventCallbackHandle *unhook_handle;

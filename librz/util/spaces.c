@@ -15,13 +15,12 @@ RZ_API RzSpaces *rz_spaces_new(const char *name) {
 
 RZ_API bool rz_spaces_init(RzSpaces *sp, const char *name) {
 	rz_return_val_if_fail(sp && name, false);
+	*sp = (RzSpaces){ 0 };
 	sp->name = rz_str_dup(name);
 	if (!sp->name) {
 		goto fail;
 	}
 
-	sp->spaces = NULL;
-	sp->current = NULL;
 	sp->spacestack = rz_list_new();
 	if (!sp->spacestack) {
 		goto fail;
@@ -93,9 +92,14 @@ static int space_cmp(const void *incoming, const RBNode *rb, void *user) {
 	return strcmp(a->name, b->name);
 }
 
+// These names stand for "all spaces".
+static inline bool is_reserved_name(const char *name) {
+	return !name || !*name || *name == '*';
+}
+
 RZ_API RzSpace *rz_spaces_add(RzSpaces *sp, const char *name) {
 	rz_return_val_if_fail(sp, NULL);
-	if (!name || !*name || *name == '*') {
+	if (is_reserved_name(name)) {
 		return NULL;
 	}
 
@@ -124,20 +128,39 @@ RZ_API RzSpace *rz_spaces_set(RzSpaces *sp, const char *name) {
 	return sp->current;
 }
 
+// The stack borrows the names of the spaces, so it has to follow when one of them is freed.
+static void spacestack_replace(RzSpaces *sp, const char *name, const char *replacement) {
+	RzListIter *it;
+	const char *n;
+	rz_list_foreach (sp->spacestack, it, n) {
+		if (n == name) {
+			rz_list_set_val(it, (void *)replacement);
+		}
+	}
+}
+
 static inline bool spaces_unset_single(RzSpaces *sp, const char *name) {
 	RzSpace *space = rz_spaces_get(sp, name);
 	if (!space) {
 		return false;
 	}
 
+	const char *space_name = space->name;
 	RzSpaceEvent ev = { .data.unset.space = space };
 	rz_event_send(sp->event, RZ_SPACE_EVENT_UNSET, &ev);
+	spacestack_replace(sp, space_name, "*");
 	if (sp->current == space) {
 		sp->current = NULL;
 	}
 	return rz_rbtree_delete(&sp->spaces, (void *)name, name_space_cmp, NULL, space_node_free, NULL);
 }
 
+/**
+ * \brief Delete the space with the given name, or all spaces if \p name is NULL.
+ * \return true if a space was deleted.
+ *
+ * Deleted spaces which are still on the stack are replaced by "*".
+ */
 RZ_API bool rz_spaces_unset(RzSpaces *sp, const char *name) {
 	if (name) {
 		return spaces_unset_single(sp, name);
@@ -193,8 +216,14 @@ RZ_API bool rz_spaces_pop(RzSpaces *sp) {
 	return true;
 }
 
+/**
+ * \brief Rename a space, also where it is on the stack.
+ * \param oname The name of the space. NULL means the current one.
+ * \param nname The new name, which must neither be in use nor reserved.
+ * \return true if the space was renamed.
+ */
 RZ_API bool rz_spaces_rename(RzSpaces *sp, const char *oname, const char *nname) {
-	if (!oname && !sp->current) {
+	if (is_reserved_name(nname) || (!oname && !sp->current)) {
 		return false;
 	}
 
@@ -213,6 +242,12 @@ RZ_API bool rz_spaces_rename(RzSpaces *sp, const char *oname, const char *nname)
 		return false;
 	}
 
+	// nname may be a part of the old name.
+	char *name = rz_str_dup(nname);
+	if (!name) {
+		return false;
+	}
+
 	RzSpaceEvent ev = {
 		.data.rename.oldname = s->name,
 		.data.rename.newname = nname,
@@ -221,8 +256,9 @@ RZ_API bool rz_spaces_rename(RzSpaces *sp, const char *oname, const char *nname)
 	rz_event_send(sp->event, RZ_SPACE_EVENT_RENAME, &ev);
 
 	rz_rbtree_delete(&sp->spaces, (void *)s->name, name_space_cmp, NULL, NULL, NULL);
+	spacestack_replace(sp, s->name, name);
 	free(s->name);
-	s->name = rz_str_dup(nname);
+	s->name = name;
 	rz_rbtree_insert(&sp->spaces, s, &s->rb, space_cmp, NULL);
 
 	return true;
