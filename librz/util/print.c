@@ -121,42 +121,42 @@ RZ_API void rz_print_set_cursor(RzPrint *p, int enable, int ocursor, int cursor)
 	p->cur = cursor;
 }
 
+/**
+ * \brief Check if the cursor or the selection is on one of \p len offsets starting at \p cur.
+ */
 RZ_API bool rz_print_have_cursor(RzPrint *p, int cur, int len) {
 	if (!p || !p->cur_enabled) {
 		return false;
 	}
-	if (p->ocur != -1) {
-		int from = p->ocur;
-		int to = p->cur;
-		rz_num_minmax_swap_i(&from, &to);
-		do {
-			if (cur + len - 1 >= from && cur + len - 1 <= to) {
-				return true;
-			}
-		} while (--len);
-	} else if (p->cur >= cur && p->cur <= cur + len - 1) {
-		return true;
-	}
-	return false;
+	int from = p->ocur != -1 ? p->ocur : p->cur;
+	int to = p->cur;
+	rz_num_minmax_swap_i(&from, &to);
+	return len > 0 && cur <= to && (st64)cur + len > from;
 }
 
+/**
+ * \brief Check if the cursor, regardless of the selection, is on one of \p len offsets starting at \p cur.
+ */
 RZ_API bool rz_print_cursor_pointer(RzPrint *p, int cur, int len) {
 	rz_return_val_if_fail(p, false);
 	if (!p->cur_enabled) {
 		return false;
 	}
-	int to = p->cur;
-	do {
-		if (cur + len - 1 == to) {
-			return true;
-		}
-	} while (--len);
-	return false;
+	return len > 0 && cur <= p->cur && (st64)cur + len > p->cur;
 }
 
+/**
+ * \brief Color a string of hexadecimal pairs and highlight the ones under the cursor.
+ * \param p RzPrint instance.
+ * \param str Pairs of hexadecimal digits. Each '.' counts as a pair if colors are disabled,
+ *        otherwise the output ends at the first invalid pair.
+ * \param n Offset of the first pair, relative to the origin of the cursor.
+ * \return String to release with free(), or NULL on failure.
+ */
 RZ_API char *rz_print_hexpair(RzPrint *p, const char *str, int n) {
 	const char *s, *lastcol = Color_WHITE;
-	char *d, *dst = (char *)calloc((strlen(str) + 2), 32);
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
 	bool colors = p->flags & RZ_PRINT_FLAGS_COLOR;
 	const char *color_0x00 = rz_print_byte_color(p, 0x00);
 	const char *color_0x7f = rz_print_byte_color(p, 0x7f);
@@ -174,25 +174,17 @@ RZ_API char *rz_print_hexpair(RzPrint *p, const char *str, int n) {
 		cur = ocur;
 	}
 	ocur++;
-	d = dst;
-// XXX: overflow here
-// TODO: Use rz_cons primitives here
-#define memcat(x, y) \
-	{ \
-		memcpy(x, y, strlen(y)); \
-		(x) += strlen(y); \
-	}
 	for (s = str, i = 0; s[0]; i++) {
 		int d_inc = 2;
 		if (p->cur_enabled) {
 			if (i == ocur - n) {
-				memcat(d, Color_RESET);
+				rz_strbuf_append(&sb, Color_RESET);
 			}
 			if (colors) {
-				memcat(d, lastcol);
+				rz_strbuf_append(&sb, lastcol);
 			}
 			if (i >= cur - n && i < ocur - n) {
-				memcat(d, Color_INVERT);
+				rz_strbuf_append(&sb, Color_INVERT);
 			}
 		}
 		if (colors) {
@@ -213,29 +205,26 @@ RZ_API char *rz_print_hexpair(RzPrint *p, const char *str, int n) {
 					lastcol = color_hi;
 				}
 			}
-			memcat(d, lastcol);
+			rz_strbuf_append(&sb, lastcol);
 		}
-		if (s[0] == '.') {
+		if (s[0] == '.' || !s[1]) {
 			d_inc = 1;
 		}
-		memcpy(d, s, d_inc);
-		d += d_inc;
+		rz_strbuf_append_n(&sb, s, d_inc);
 		s += d_inc;
 		if (bs) {
-			memcat(d, " ");
+			rz_strbuf_append(&sb, " ");
 		}
 	}
 	if (colors || p->cur_enabled) {
 		if (p->resetbg) {
-			memcat(d, Color_RESET);
+			rz_strbuf_append(&sb, Color_RESET);
 		} else {
-			memcat(d, Color_RESET_NOBG);
+			rz_strbuf_append(&sb, Color_RESET_NOBG);
 		}
 	}
-	*d = '\0';
-	return dst;
+	return rz_strbuf_drain_nofree(&sb);
 }
-#undef P
 
 /**
  * \brief Get the color for the given \p byte.
@@ -291,6 +280,10 @@ RZ_API const char *rz_print_byte_color(RZ_NULLABLE const RzPrint *p, ut8 ch) {
 	return rz_print_byte_color_pal(pal, ch, use_color);
 }
 
+static inline ut32 segment_of(const RzPrint *p, ut64 addr) {
+	return p->seggrn >= 0 && p->seggrn < 64 ? (addr & ~0xffffULL) >> p->seggrn : 0;
+}
+
 static bool checkSparse(const ut8 *p, int len, int ch) {
 	int i;
 	ut8 q = *p;
@@ -333,11 +326,11 @@ RZ_API void rz_print_hexii(RzPrint *rp, ut64 addr, const ut8 *buf, int len, int 
 		step = 1;
 	}
 	if (rp->flags & RZ_PRINT_FLAGS_HEADER) {
-		p(rp->cons, "         ");
+		p(rp->cb_printf_user, "         ");
 		for (i = 0; i < step; i++) {
-			p(rp->cons, "%3X", i);
+			p(rp->cb_printf_user, "%3X", i);
 		}
-		p(rp->cons, "\n");
+		p(rp->cb_printf_user, "\n");
 	}
 
 	for (i = 0; i < len; i += step) {
@@ -346,25 +339,25 @@ RZ_API void rz_print_hexii(RzPrint *rp, ut64 addr, const ut8 *buf, int len, int 
 			continue;
 		}
 		if (show_offset) {
-			p(rp->cons, "%8" PFMT64x ":", addr + i);
+			p(rp->cb_printf_user, "%8" PFMT64x ":", addr + i);
 		}
 		for (j = 0; j < inc; j++) {
 			ut8 ch = buf[i + j];
 			if (ch == 0x00) {
-				p(rp->cons, "   ");
+				p(rp->cb_printf_user, "   ");
 			} else if (ch == 0xff) {
-				p(rp->cons, "%s ##%s", color_0xff, color_reset);
+				p(rp->cb_printf_user, "%s ##%s", color_0xff, color_reset);
 			} else if (IS_PRINTABLE(ch) && !(rp->flags & RZ_PRINT_FLAGS_NODOT)) {
-				p(rp->cons, "%s .%c%s", color_text, ch, color_reset);
+				p(rp->cb_printf_user, "%s .%c%s", color_text, ch, color_reset);
 			} else if (IS_PRINTABLE(ch) && (rp->flags & RZ_PRINT_FLAGS_NODOT)) {
-				p(rp->cons, "%s  %c%s", color_text, ch, color_reset);
+				p(rp->cb_printf_user, "%s  %c%s", color_text, ch, color_reset);
 			} else {
-				p(rp->cons, "%s %02x%s", color_other, ch, color_reset);
+				p(rp->cb_printf_user, "%s %02x%s", color_other, ch, color_reset);
 			}
 		}
-		p(rp->cons, "\n");
+		p(rp->cb_printf_user, "\n");
 	}
-	p(rp->cons, "%8" PFMT64x ": ]\n", addr + i);
+	p(rp->cb_printf_user, "%8" PFMT64x ": ]\n", addr + i);
 }
 
 /**
@@ -426,7 +419,7 @@ static inline void print_addr(RzStrBuf *sb, RzPrint *p, ut64 addr) {
 	if (use_segoff) {
 		ut32 s, a;
 		a = addr & 0xffff;
-		s = (addr - a) >> (p ? p->seggrn : 0);
+		s = p ? segment_of(p, addr) : addr - a;
 		if (dec) {
 			rz_strf(space, "%d:%d", s & 0xffff, a & 0xffff);
 			white = allocated = rz_str_pad(' ', 9 - strlen(space));
@@ -556,6 +549,24 @@ RZ_API void rz_print_byte(RzPrint *p, const char *fmt, int idx, ut8 ch) {
 	free(s);
 }
 
+// Same as checkSparse() for the row at from, limited to the bytes which exist.
+static bool is_sparse_row(const ut8 *buf, size_t len, size_t from, size_t row, int ch) {
+	return from >= len || checkSparse(buf + from, RZ_MIN(row, len - from), ch);
+}
+
+// Distance between the first bytes of two rows, the first of which shows the given number of bytes.
+// Rows keep their gap or overlap if fewer than row bytes were shown, but always advance.
+static size_t row_distance(int stride, size_t row, size_t shown) {
+	if (!stride) {
+		return shown;
+	}
+	if (stride < 0) {
+		// Ends the dump after the first row.
+		return (size_t)stride;
+	}
+	return stride > row ? stride - row + shown : RZ_MIN(stride, shown);
+}
+
 /**
  * \brief Prints a hexdump of \p buf at \p addr.
  * \param p RzPrint instance
@@ -682,7 +693,7 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 				if (use_segoff) {
 					ut32 s, a;
 					a = addr & 0xffff;
-					s = ((addr - a) >> p->seggrn) & 0xffff;
+					s = segment_of(p, addr) & 0xffff;
 					snprintf(soff, sizeof(soff), "%04x:%04x ", s, a);
 					delta = strlen(soff) - 10;
 				} else {
@@ -774,39 +785,40 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 	bool oPrintValue = true;
 	bool isPxr = p->flags & RZ_PRINT_FLAGS_REFS;
 
-	for (i = j = 0; i < len; i += (stride ? stride : inc)) {
+	size_t distance = 0;
+	for (i = 0; i < len; i += distance) {
+		j = i;
+		distance = row_distance(stride, inc, inc);
 		if (p->cons && p->cons->context && rz_interrupt_is_breaked(p->cons->context->intr)) {
 			break;
 		}
 		rowbytes = inc;
 		if (use_align) {
-			int sz = p->offsize ? p->offsize(p->user, addr + j) : -1;
+			int sz = p->offsize ? p->offsize(p->user, addr + i) : -1;
 			if (sz > 0) { // flags with size 0 dont work
 				rowbytes = sz;
 			}
 		}
 
 		if (use_sparse) {
-			if (checkSparse(buf + i, inc, sparse_char)) {
-				if (i + inc >= len || checkSparse(buf + i + inc, inc, sparse_char)) {
-					if (i + inc + inc >= len ||
-						checkSparse(buf + i + inc + inc, inc, sparse_char)) {
-						sparse_char = buf[j];
-						last_sparse++;
-						if (last_sparse == 2) {
-							rz_strbuf_append(sb, " ...\n");
-							continue;
-						}
-						if (last_sparse > 2) {
-							continue;
-						}
+			if (is_sparse_row(buf, len, i, inc, sparse_char)) {
+				if (is_sparse_row(buf, len, i + inc, inc, sparse_char) &&
+					is_sparse_row(buf, len, i + inc + inc, inc, sparse_char)) {
+					sparse_char = buf[i];
+					last_sparse++;
+					if (last_sparse == 2) {
+						rz_strbuf_append(sb, " ...\n");
+						continue;
+					}
+					if (last_sparse > 2) {
+						continue;
 					}
 				}
 			} else {
 				last_sparse = 0;
 			}
 		}
-		ut64 at = addr + (j * zoomsz);
+		ut64 at = addr + (i * zoomsz);
 		if (use_offset && (!isPxr || inc < 4)) {
 			print_section(sb, p, at);
 			print_addr(sb, p, at);
@@ -918,16 +930,20 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 					oPrintValue = printValue;
 					j += step - 1;
 				} else if (base == -8) {
-					st64 w = rz_read_ble64(buf + j, p->big_endian);
-					print_cursor_l(sb, p, j, 8);
-					rz_strbuf_appendf(sb, "%23" PFMT64d " ", w);
-					print_cursor_r(sb, p, j, 8);
+					if (j + 7 < len) {
+						st64 w = rz_read_ble64(buf + j, p->big_endian);
+						print_cursor_l(sb, p, j, 8);
+						rz_strbuf_appendf(sb, "%23" PFMT64d " ", w);
+						print_cursor_r(sb, p, j, 8);
+					}
 					j += 7;
 				} else if (base == -1) {
-					st8 w = rz_read_ble8(buf + j);
-					print_cursor_l(sb, p, j, 1);
-					rz_strbuf_appendf(sb, "%4d ", w);
-					print_cursor_r(sb, p, j, 1);
+					if (j < len) {
+						st8 w = rz_read_ble8(buf + j);
+						print_cursor_l(sb, p, j, 1);
+						rz_strbuf_appendf(sb, "%4d ", w);
+						print_cursor_r(sb, p, j, 1);
+					}
 				} else if (base == -10) {
 					if (j + 1 < len) {
 						st16 w = rz_read_ble16(buf + j, p->big_endian);
@@ -1083,7 +1099,7 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 				}
 			}
 			if (use_align && rowbytes < inc && bytes >= rowbytes) {
-				i -= (inc - bytes);
+				distance = row_distance(stride, inc, bytes);
 			}
 			rz_strbuf_append(sb, "\n");
 		}
@@ -1204,14 +1220,14 @@ RZ_API RZ_OWN char *rz_print_hexdiff_str(RZ_NONNULL RzPrint *p, ut64 aa, RZ_NONN
 			rz_strbuf_appendf(sb, " %c 0x%08" PFMT64x " ", linediff, ba + i);
 			for (j = 0; j < min; j++) {
 				*fmt = color;
-				print_cursor_r(sb, p, i + j, 1);
+				print_cursor_l(sb, p, i + j, 1);
 				rz_strbuf_appendf(sb, "%s", BD(b, a));
 				print_cursor_r(sb, p, i + j, 1);
 			}
 			rz_strbuf_append(sb, " ");
 			for (j = 0; j < min; j++) {
 				*fmt = color;
-				print_cursor_r(sb, p, i + j, 1);
+				print_cursor_l(sb, p, i + j, 1);
 				rz_strbuf_appendf(sb, "%s", CD(b, a));
 				print_cursor_r(sb, p, i + j, 1);
 			}
@@ -1338,38 +1354,29 @@ RZ_API void rz_print_init_rowoffsets(RzPrint *p) {
 	}
 }
 
-// set the offset, from the start of the printing, of the i-th row
+/**
+ * \brief Set the offset of a row from the start of the printing.
+ * \param p RzPrint instance.
+ * \param i Index of the row. Rows in front of it which were never set have no offset.
+ * \param offset Offset of the first byte of the row, or UT32_MAX to mark the end.
+ * \param overwrite If false, nothing is done.
+ */
 RZ_API void rz_print_set_rowoff(RzPrint *p, int i, ut32 offset, bool overwrite) {
-	if (!overwrite) {
+	if (!overwrite || i < 0) {
 		return;
 	}
-	if (i < 0) {
-		return;
-	}
-	if (!p->row_offsets || !p->row_offsets_sz) {
-		const int initial_size = RZ_MAX(i + 1, DFLT_ROWS);
-		ut32 *row_offsets = RZ_NEWS(ut32, initial_size);
-		// keep the row offset state unchanged if first alloc fails.
+	const int old_size = p->row_offsets ? p->row_offsets_sz : 0;
+	if (i >= old_size) {
+		const int doubled = old_size > ST32_MAX / 2 ? ST32_MAX : old_size * 2;
+		const int size = RZ_MAX(RZ_MAX(doubled, i < ST32_MAX ? i + 1 : i), DFLT_ROWS);
+		ut32 *row_offsets = i < size ? realloc(p->row_offsets, sizeof(ut32) * (size_t)size) : NULL;
+		// Keep the state unchanged on failure.
 		if (!row_offsets) {
 			return;
 		}
+		memset(row_offsets + old_size, 0xff, sizeof(ut32) * (size_t)(size - old_size));
 		p->row_offsets = row_offsets;
-		p->row_offsets_sz = initial_size;
-	}
-	if (i >= p->row_offsets_sz) {
-		int new_row_offsets_sz = p->row_offsets_sz;
-		// XXX dangerous
-		while (i >= new_row_offsets_sz) {
-			new_row_offsets_sz *= 2;
-		}
-		size_t new_size = sizeof(ut32) * new_row_offsets_sz;
-		ut32 *tmp = realloc(p->row_offsets, new_size);
-		// only grow the metadata after the backing arr was resized successfully.
-		if (!tmp) {
-			return;
-		}
-		p->row_offsets = tmp;
-		p->row_offsets_sz = new_row_offsets_sz;
+		p->row_offsets_sz = size;
 	}
 	p->row_offsets[i] = offset;
 }
