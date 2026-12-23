@@ -190,11 +190,15 @@ static RzRunProfile *_get_run_profile(RzIO *io, int bits, char **argv) {
 		return NULL;
 	}
 	for (i = 0; argv[i]; i++) {
+		if (i >= RZ_RUN_PROFILE_NARGS) {
+			RZ_LOG_ERROR("io_debug: too many arguments\n");
+			rz_run_free(rp);
+			return NULL;
+		}
 		// exec needs literal path
 		rz_str_arg_unescape(argv[i]);
-		rp->_args[i] = argv[i];
+		rp->_args[i] = rz_str_dup(argv[i]);
 	}
-	rp->_args[i] = NULL;
 	if (!argv[0]) {
 		rz_run_free(rp);
 		return NULL;
