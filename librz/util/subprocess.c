@@ -783,6 +783,7 @@ static RzPVector /*<RzSubprocess *>*/ subprocs = { .v = { .elem_size = sizeof(vo
 static pthread_mutex_t subprocs_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t init_mutex = PTHREAD_MUTEX_INITIALIZER;
 static size_t refcount = 0; ///< Protected by \p init_mutex
+static pid_t init_pid; ///< Process in which \p sigchld_thread runs, protected by \p init_mutex
 static int sigchld_pipe[2];
 static RzThread *sigchld_thread;
 
@@ -914,6 +915,13 @@ static void release_stdio(int fds[3], int n) {
 }
 
 /**
+ * A child created by fork() inherits \p refcount, but not the thread.
+ */
+static bool is_initialized(void) {
+	return refcount && init_pid == getpid();
+}
+
+/**
  * \brief Set up the handling of subprocesses
  *
  * SIGCHLD is handled until the matching rz_subprocess_fini(). Calls can be nested.
@@ -922,10 +930,16 @@ static void release_stdio(int fds[3], int n) {
  */
 RZ_API bool rz_subprocess_init(void) {
 	pthread_mutex_lock(&init_mutex);
-	if (refcount) {
+	if (is_initialized()) {
 		refcount++;
 		pthread_mutex_unlock(&init_mutex);
 		return true;
+	}
+	if (refcount) {
+		refcount = 0;
+		unhook_sigchld();
+		rz_sys_pipe_close(sigchld_pipe[0]);
+		rz_sys_pipe_close(sigchld_pipe[1]);
 	}
 	int stdio[3];
 	int n_stdio = occupy_stdio(stdio);
@@ -945,6 +959,7 @@ RZ_API bool rz_subprocess_init(void) {
 		goto close_pipe;
 	}
 	refcount = 1;
+	init_pid = getpid();
 	pthread_mutex_unlock(&init_mutex);
 	reap_subprocs();
 	return true;
@@ -964,7 +979,7 @@ leave:
  */
 RZ_API void rz_subprocess_fini(void) {
 	pthread_mutex_lock(&init_mutex);
-	if (!refcount) {
+	if (!is_initialized()) {
 		// Somebody called this function excessively
 		pthread_mutex_unlock(&init_mutex);
 		rz_warn_if_reached();
@@ -1043,6 +1058,16 @@ static char **create_child_env(const char *envvars[], const char *envvals[], siz
 		}
 	}
 	free(positions);
+	for (size_t i = 0; i < size; i++) {
+		if (!new_env[i]) {
+			// A missing entry would end the environment
+			for (size_t j = 0; j < size; j++) {
+				free(new_env[j]);
+			}
+			free(new_env);
+			return NULL;
+		}
+	}
 	return new_env;
 }
 
@@ -1462,6 +1487,10 @@ static int wait_ready(const int fds[WAIT_COUNT], bool ready[WAIT_COUNT], ut64 ti
 	}
 	r = poll(files, WAIT_COUNT, timeout_ms);
 	for (size_t i = 0; i < WAIT_COUNT; i++) {
+		if (r > 0 && files[i].revents & POLLNVAL) {
+			errno = EBADF;
+			return -1;
+		}
 		ready[i] = r > 0 && files[i].revents;
 	}
 #endif

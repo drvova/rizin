@@ -12,6 +12,9 @@
 #include <sys/wait.h>
 #include <termios.h>
 #endif
+#if __linux__
+#include <sys/syscall.h>
+#endif
 
 #define UT_TIMEOUT 100000000
 
@@ -437,12 +440,56 @@ static RzSubprocess *start_shell(const char *script) {
 	return rz_subprocess_start("/bin/sh", args, RZ_ARRAY_SIZE(args), NULL, NULL, 0);
 }
 
+bool test_kill_running(void) {
+	rz_subprocess_init();
+	RzSubprocess *sp = start_shell("read line");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	rz_subprocess_kill(sp);
+	mu_assert_eq(rz_subprocess_ret(sp), -SIGKILL, "negated signal");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+bool test_init_after_fork(void) {
+	mu_assert_true(rz_subprocess_init(), "init");
+	// The thread must not be starting anymore, because sanitizers can deadlock after fork() then.
+	RzSubprocess *sp = start_shell("exit 7");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_ret(sp), 7, "return value");
+	rz_subprocess_free(sp);
+	pid_t child = fork();
+	if (!child) {
+		alarm(20);
+		rz_subprocess_init();
+		sp = start_shell("exit 9");
+		int ret = sp ? rz_subprocess_ret(sp) : -1;
+		rz_subprocess_free(sp);
+		rz_subprocess_fini();
+		struct sigaction action;
+		sigaction(SIGCHLD, NULL, &action);
+		_exit(action.sa_handler == SIG_DFL ? ret : 1);
+	}
+	int status = 0;
+	mu_assert_eq(waitpid(child, &status, 0), child, "waitpid");
+	mu_assert_true(WIFEXITED(status), "the child has its own thread");
+	mu_assert_eq(WEXITSTATUS(status), 9, "return value in the child");
+
+	sp = start_shell("exit 8");
+	mu_assert_notnull(sp, "the subprocess should be created");
+	mu_assert_eq(rz_subprocess_ret(sp), 8, "the parent is not affected");
+	rz_subprocess_free(sp);
+	rz_subprocess_fini();
+	mu_end;
+}
+
+#if __linux__
 static int count_kill = 0;
 
 // Replaces the function of the C library, to see which signals are sent.
 int kill(pid_t pid, int sig) {
 	count_kill++;
-	return 0;
+	return syscall(SYS_kill, pid, sig);
 }
 
 bool test_kill_exited(void) {
@@ -459,6 +506,7 @@ bool test_kill_exited(void) {
 	rz_subprocess_fini();
 	mu_end;
 }
+#endif
 
 bool test_readline_eof(void) {
 	rz_subprocess_init();
@@ -673,6 +721,7 @@ bool test_closed_stdio(void) {
 	mu_end;
 }
 
+#if !__APPLE__ // select() is used there, which does not support them
 bool test_many_files(void) {
 	struct rlimit limit, raised;
 	mu_assert_eq(getrlimit(RLIMIT_NOFILE, &limit), 0, "getrlimit");
@@ -704,6 +753,7 @@ bool test_many_files(void) {
 	setrlimit(RLIMIT_NOFILE, &limit);
 	mu_end;
 }
+#endif
 
 bool test_missing_program(void) {
 	rz_subprocess_init();
@@ -812,6 +862,27 @@ bool test_pty_after_failure(void) {
 	mu_end;
 }
 
+bool test_closed_pty(void) {
+	rz_subprocess_init();
+	RzSubprocessOpt opt = { 0 };
+	const char *args[] = { "-c", "exit 3" };
+	opt.file = "/bin/sh";
+	opt.args = args;
+	opt.args_size = RZ_ARRAY_SIZE(args);
+	opt.stdout_pipe = RZ_SUBPROCESS_PIPE_PTY;
+	opt.pty = rz_subprocess_openpty(NULL, NULL, NULL);
+	mu_assert_notnull(opt.pty, "openpty");
+	RzSubprocess *sp = rz_subprocess_start_opt(&opt);
+	mu_assert_notnull(sp, "the subprocess should be created");
+	rz_subprocess_close_pty(opt.pty);
+	mu_assert_eq(rz_subprocess_wait(sp, UT_TIMEOUT), RZ_SUBPROCESS_TIMEDOUT, "there is nothing to read");
+	mu_assert_eq(rz_subprocess_ret(sp), 3, "waits for the process");
+	rz_subprocess_free(sp);
+	rz_subprocess_pty_free(opt.pty);
+	rz_subprocess_fini();
+	mu_end;
+}
+
 bool test_pty_not_inherited(void) {
 	rz_subprocess_init();
 	RzSubprocessOpt opt = { 0 };
@@ -854,7 +925,11 @@ bool all_tests() {
 	mu_run_test(test_interactive_not_raw_pty);
 	mu_run_test(test_subprocess_layout);
 #if __UNIX__
+	mu_run_test(test_kill_running);
+	mu_run_test(test_init_after_fork);
+#if __linux__
 	mu_run_test(test_kill_exited);
+#endif
 	mu_run_test(test_readline_eof);
 	mu_run_test(test_readline_timeout);
 	mu_run_test(test_timeout_while_reading);
@@ -867,7 +942,9 @@ bool all_tests() {
 	mu_run_test(test_stdin_closed_by_child);
 	mu_run_test(test_large_input);
 	mu_run_test(test_closed_stdio);
+#if !__APPLE__
 	mu_run_test(test_many_files);
+#endif
 	mu_run_test(test_missing_program);
 	mu_run_test(test_env_replace);
 #endif
@@ -875,6 +952,7 @@ bool all_tests() {
 	mu_run_test(test_stderr_pty);
 	mu_run_test(test_openpty_params);
 	mu_run_test(test_pty_after_failure);
+	mu_run_test(test_closed_pty);
 	mu_run_test(test_pty_not_inherited);
 #endif
 	return tests_passed != tests_run;
