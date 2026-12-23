@@ -172,12 +172,35 @@ bool test_esil_watch_memory(void) {
 	mu_end;
 }
 
+static int warnings;
+
+static void count_warnings(const char *output, const char *function, const char *file, ut32 line, RzLogLevel level, const char *tag, const char *format, ...) {
+	if (level == RZ_LOGLVL_WARN) {
+		warnings++;
+	}
+}
+
+bool test_esil_without_expression(void) {
+	Target target;
+	mu_assert_true(target_init(&target), "debuggee");
+	target_code(&target, "0fae2b"); // xrstor [rbx], which has no ESIL
+	warnings = 0;
+	rz_log_add_callback(count_warnings);
+	bool matched = esil_matches(&target);
+	rz_log_del_callback(count_warnings);
+	mu_assert_false(matched, "no watchpoint");
+	mu_assert_eq(warnings, 0, "violated preconditions");
+	target_fini(&target);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_trace_memory_access);
 	mu_run_test(test_trace_failed_step);
 	mu_run_test(test_trace_points);
 	mu_run_test(test_esil_watch_register);
 	mu_run_test(test_esil_watch_memory);
+	mu_run_test(test_esil_without_expression);
 	return tests_passed != tests_run;
 }
 

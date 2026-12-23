@@ -237,8 +237,11 @@ static int step_with_esil(RzAnalysisEsil *esil) {
 			ret = 0;
 		} else {
 			rz_analysis_esil_set_pc(esil, opc);
-			eprintf("0x%08" PFMT64x "  %s\n", opc, RZ_STRBUF_SAFEGET(&op.esil));
-			(void)rz_analysis_esil_parse(esil, RZ_STRBUF_SAFEGET(&op.esil));
+			const char *expr = RZ_STRBUF_SAFEGET(&op.esil);
+			eprintf("0x%08" PFMT64x "  %s\n", opc, expr);
+			if (RZ_STR_ISNOTEMPTY(expr)) {
+				(void)rz_analysis_esil_parse(esil, expr);
+			}
 			// rz_analysis_esil_dumpstack (esil);
 			rz_analysis_esil_stack_free(esil);
 			ret = 1;
