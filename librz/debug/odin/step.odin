@@ -21,6 +21,10 @@ foreign _ {
 	rz_debug_trace_ins_after :: proc(debug: ^Debug) -> c.bool ---
 }
 
+// Mirrors RZ_ANALYSIS_STACK_DEC, which a pop has.
+@(private = "file")
+OP_STACK_DEC :: 3
+
 // The size of the longest instruction, with room to spare.
 @(private = "file")
 MIN_LEFT :: 32
@@ -55,13 +59,14 @@ rz_debug_execute :: proc "c" (debug: ^Debug, code: [^]u8, length: c.int, restore
 	if rz_debug_is_dead(debug) {
 		return 0
 	}
+	// This can replace the register profile and all of its items.
+	rz_debug_reg_sync(debug, REGISTERS_GPR, 0)
 	pc_item := reg.rz_reg_get_by_role(debug.reg, ROLE_PC)
 	if pc_item == nil {
 		libc.fprintf(libc.stderr, "rz_debug_execute: Cannot get program counter\n")
 		return 0
 	}
 	sp_item := reg.rz_reg_get_by_role(debug.reg, ROLE_SP)
-	rz_debug_reg_sync(debug, REGISTERS_GPR, 0)
 	registers_size: c.int
 	registers := reg.rz_reg_get_bytes(debug.reg, REGISTERS_ANY, &registers_size)
 	if registers == nil {
@@ -131,7 +136,7 @@ next_addresses :: proc "contextless" (debug: ^Debug, op: ^Analysis_Op, sp: u64) 
 	case OP_TYPE_RET:
 		link := reg.rz_reg_get_by_role(debug.reg, ROLE_LR)
 		returns_with_pop := libc.strcmp(debug.arch, "arm") == 0 && debug.bits <= BITS_32
-		if returns_with_pop && op.stackop == OP_STACK_INC {
+		if returns_with_pop && op.stackop == OP_STACK_DEC {
 			value: u32
 			debug.iob.read_at(debug.iob.io, sp - u64(op.stackptr) - 4, ([^]u8)(&value), size_of(value))
 			next[0] = u64(value)
@@ -226,6 +231,8 @@ rz_debug_step_hard :: proc "c" (debug: ^Debug, hit: ^^Breakpoint_Item) -> c.int 
 		}
 	}
 	if debug.cur.step == nil || !debug.cur.step(debug) {
+		// recoil() has written them.
+		rz_bp_restore(debug.bp, false)
 		return 0
 	}
 
