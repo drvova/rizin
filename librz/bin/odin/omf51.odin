@@ -293,6 +293,7 @@ load_include :: proc "contextless" (object: ^Omf51_Storage, cursor: ^Omf_Cursor)
 		include.index = omf_read_u16(cursor)
 		include.n = omf_read_u8(cursor)
 		omf_copy_name(&include.name, cursor^, int(include.n))
+		omf51_trace_include(include)
 	}
 	return true
 }
@@ -317,15 +318,60 @@ load_content :: proc "c" (
 	case SYMBOLS:
 		return load_symbols(object, record, &cursor)
 	case LINES:
+		omf51_trace_record(
+			"load_linnum92_data",
+			"load_omf: 0x92          [%05d] (%5llu) [0x%08llx] 0x%02x (%zu)\n",
+			record,
+			cursor,
+			file_offset,
+		)
 		return load_lines(object, record, &cursor)
 	case PEDATA:
 		return load_image_data(object, record, &cursor, file_offset)
 	case SOURCE_FILE:
 		return load_source_file(object, record, &cursor)
 	case OMF_INCLUDES:
+		omf51_trace_record(
+			"load_omf_unk1",
+			"load_omf: INCLUDES 0x61 [%05d] (%5llu) [0x%08llx] 0x%02x (%zu)\t\t",
+			record,
+			cursor,
+			file_offset,
+		)
 		return load_include(object, &cursor)
+	case OMF_UNKNOWN2:
+		omf51_trace_record(
+			"load_omf_unk2",
+			"load_omf: UNKNOWN2 0x62 [%05d] (%5llu) [0x%08llx] 0x%02x (%zu)\t\t",
+			record,
+			cursor,
+			file_offset,
+		)
+		omf51_trace_scope(cursor)
+	case OMF_UNKNOWN3:
+		omf51_trace_record(
+			"load_omf_unk3",
+			"load_omf: UNKNOWN3 0x63 [%05d] (%5llu) [0x%08llx] 0x%02x (%zu)\t\t",
+			record,
+			cursor,
+			file_offset,
+		)
+		omf51_trace_start(cursor)
 	case OMF_UNKNOWN4:
-		return !BUILD_DEBUG || omf_read_u16(&cursor) != 0
+		omf51_trace_record(
+			"load_omf_unk4",
+			"load_omf: UNKNOWN4 0x64 [%05d] (%5llu) [0x%08llx] 0x%02x (%zu)\t\t",
+			record,
+			cursor,
+			file_offset,
+		)
+		when BUILD_DEBUG {
+			count := omf_read_u16(&cursor)
+			if count == 0 {
+				return false
+			}
+			omf51_trace_references(&cursor, count)
+		}
 	}
 	// The other valid types have nothing which is used.
 	return true

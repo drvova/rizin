@@ -67,14 +67,17 @@ post_init :: proc "c" (target: rawptr) -> c.bool {
 			previous := segments[position - 1]
 			segment.vaddr = (previous.vaddr + u64(previous.length) + PARAGRAPH - 1) &~ (PARAGRAPH - 1)
 		}
-		if name_at(object, segment.name_idx) == nil {
+		name := name_at(object, segment.name_idx)
+		if name == nil {
 			libc.printf("unknown section segment id: 0x%02x\n", c.int(segment.name_idx))
 			util.warn_if_reached()
 		}
-		if name_at(object, segment.class_name_idx) == nil {
+		class := name_at(object, segment.class_name_idx)
+		if class == nil {
 			libc.printf("unknown section class id: 0x%02x\n", c.int(segment.class_name_idx))
 			util.warn_if_reached()
 		}
+		omf96_trace_placed_segment(segment, omf_name_or_unknown(name), omf_name_or_unknown(class))
 	}
 	util.rz_pvector_sort(object.lines, omf_compare_lines, nil)
 	return true
@@ -166,6 +169,7 @@ sections :: proc "c" (target: rawptr) -> ^util.Pointer_Vector {
 		}
 		class_name := omf_name_or_unknown(class)
 		section.name = util.rz_str_newf("%s_%s", omf_name_or_unknown(name), class_name)
+		omf96_trace_section(segment, omf_name_or_unknown(name), class_name)
 		section.size = u64(segment.length)
 		section.vsize = u64(segment.length)
 		section.paddr = u64(segment.paddr)
@@ -209,6 +213,7 @@ maps :: proc "c" (target: rawptr) -> ^util.Pointer_Vector {
 	name_or_warn :: proc "contextless" (object: ^Omf96_Storage, index: u16) -> cstring {
 		name := name_at(object, index)
 		if name == nil {
+			omf96_trace_unknown_name(index)
 			util.warn_if_reached()
 		}
 		return omf_name_or_unknown(name)
@@ -234,6 +239,7 @@ maps :: proc "c" (target: rawptr) -> ^util.Pointer_Vector {
 			util.rz_pvector_free(result)
 			return nil
 		}
+		omf96_trace_map(data, mapping)
 		append_pointer(result, mapping)
 	}
 	return result
@@ -257,6 +263,7 @@ symbols :: proc "c" (target: rawptr) -> ^util.Pointer_Vector {
 		symbol.vaddr = symbol_vaddr(object, source)
 		symbol.ordinal = u32(i)
 		symbol.bind = BIN_BIND_GLOBAL_STR
+		omf96_trace_bin_symbol(source, symbol)
 	}
 	return result
 }

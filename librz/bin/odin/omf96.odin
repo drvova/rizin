@@ -122,12 +122,12 @@ load_segment :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record,
 		log_error(MESSAGE, "load_omf_segdef")
 		return false
 	}
-	index := u8(vector_length(object.segments)) + 1
+	position := vector_length(object.segments)
 	segment := omf_add_new(object.segments, Omf96_Segment)
 	if segment == nil {
 		return false
 	}
-	segment.index = index
+	segment.index = u8(position) + 1
 	segment.attributes = omf_read_u8(cursor)
 	segment.alignment = segment.attributes >> 5
 	segment.combination = segment.attributes >> 2 & 7
@@ -138,6 +138,7 @@ load_segment :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record,
 		segment.frame_number = omf_read_u16(cursor)
 		segment.offset = u32(omf_read_u8(cursor))
 	}
+	omf96_trace_alignment(segment)
 	// The size of the length decides, not the type of the record.
 	switch record.size {
 	case 7:
@@ -159,7 +160,8 @@ load_segment :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record,
 	segment.name_idx = u16(omf_read_u8(cursor)) - 1
 	segment.class_name_idx = u16(omf_read_u8(cursor)) - 1
 	segment.overlay_name_idx = u16(omf_read_u8(cursor)) - 1
-	if omf_at(object.names, int(segment.name_idx), Omf_Logical_Name) == nil {
+	name := omf_at(object.names, int(segment.name_idx), Omf_Logical_Name)
+	if name == nil {
 		util.rz_log(
 			"load_omf_segdef",
 			#file,
@@ -171,6 +173,7 @@ load_segment :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record,
 		)
 		util.warn_if_reached()
 	}
+	omf96_trace_segment(record, segment, name, position)
 	return true
 }
 
@@ -208,6 +211,7 @@ load_symbols :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record,
 		cursor.at += int(length)
 		symbol.offset = omf_read_u32(cursor) if record.type & 1 != 0 else u32(omf_read_u16(cursor))
 		symbol.type_index = omf_read_index(cursor)
+		omf96_trace_symbol(symbol)
 		symbol.is_extdef = util.rz_set_s_contains(object.external_names, omf_text(&symbol.name))
 	}
 	return true
@@ -230,6 +234,7 @@ load_externals :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Recor
 		cursor.at += int(length)
 		external.type_index = u16(omf_read_u8(cursor))
 		external.record_type = record.type
+		omf96_trace_external(external)
 		util.rz_set_s_add(object.external_names, omf_text(&external.name))
 	}
 	return true
@@ -266,6 +271,7 @@ load_image_data :: proc "contextless" (
 	data.psize = u32(len(cursor.record) - cursor.at - 1)
 	data.size = data.psize
 	data.paddr = u32(file_offset) + u32(cursor.at)
+	omf96_trace_image_data(data, cursor^, file_offset)
 	return true
 }
 
@@ -277,6 +283,7 @@ load_file_name :: proc "contextless" (object: ^Omf96_Storage, cursor: ^Omf_Curso
 		return
 	}
 	omf_copy_name(&object.source_filename, cursor^, int(length))
+	omf96_trace_file_name(&object.source_filename, length)
 }
 
 @(private = "file")
@@ -287,22 +294,26 @@ load_comment :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record,
 	class := omf_read_u8(cursor)
 	// The other comments are only counted: line numbers have to follow one.
 	if type != OMF_COMMENT_FILENAME {
+		if record.size == 3 {
+			return true
+		}
 		switch class {
 		case CLASS_COMPILER_DATE:
-			if record.size == 3 {
-				return true
-			}
+			omf96_trace_time(cursor^)
 		case CLASS_DEPENDENCY:
 			// The time of the file and its name.
 			if int(record.size) <= cursor.at + 4 {
 				return true
 			}
-			cursor.at += 4
-			if length := omf_read_u8(cursor); !omf_has_name(cursor^, length) {
+			time := omf_read_u32(cursor)
+			length := omf_read_u8(cursor)
+			if !omf_has_name(cursor^, length) {
 				log_error("Invalid record (overflow)\n", "load_comment_data")
 				return true
 			}
+			omf96_trace_dependency(cursor^, time, length)
 		case:
+			omf96_trace_unused_comment(cursor^, type, class)
 			return true
 		}
 	}
@@ -322,9 +333,9 @@ load_comment :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record,
 load_lines :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record, cursor: ^Omf_Cursor) -> bool {
 	group_index := omf_read_index(cursor)
 	section_index := omf_read_index(cursor)
+	frame_number: u16
 	if group_index == 0 && section_index == 0 {
-		// The number of the frame.
-		cursor.at += 2
+		frame_number = omf_read_u16(cursor)
 	}
 	for cursor.at < int(record.size) {
 		if vector_length(object.comments) == 0 {
@@ -336,6 +347,7 @@ load_lines :: proc "contextless" (object: ^Omf96_Storage, record: ^Omf_Record, c
 		}
 		line.line_number = omf_read_u16(cursor)
 		line.address = omf96_segment_address(int(section_index) - 1) + u64(omf_read_u16(cursor))
+		omf96_trace_line(line, group_index, section_index, frame_number)
 	}
 	return true
 }
@@ -411,6 +423,7 @@ load_fixups :: proc "contextless" (object: ^Omf96_Storage, cursor: ^Omf_Cursor) 
 		if last := omf_last(object.image, Omf_Image_Data); last != nil {
 			fixup.ledata_seg_index = u8(last.seg_idx)
 		}
+		omf96_trace_fixup(fixup)
 	}
 	return true
 }
@@ -428,10 +441,12 @@ load_group :: proc "contextless" (object: ^Omf96_Storage, cursor: ^Omf_Cursor) -
 		return false
 	}
 	group.index = u16(index)
-	if omf_at(object.names, index - 1, Omf_Logical_Name) == nil {
+	name := omf_at(object.names, index - 1, Omf_Logical_Name)
+	if name == nil {
 		libc.printf("unknown group->index: 0x%02x\n", c.int(index - 1))
 		util.warn_if_reached()
 	}
+	omf96_trace_group("\t 0x%02x: `%s`\n", u32(index), name)
 	// Pairs of a constant and an index. The checksum behind them can have the value
 	// of the constant as well.
 	for cursor.at + 1 < len(cursor.record) - 1 && int(group.count) < len(group.sections) {
@@ -442,10 +457,15 @@ load_group :: proc "contextless" (object: ^Omf96_Storage, cursor: ^Omf_Cursor) -
 		group.sections[group.count] = u32(segment_index)
 		group.count += 1
 		segment := omf_at(object.segments, int(segment_index) - 1, Omf96_Segment)
-		if segment == nil || omf_at(object.names, int(segment.name_idx), Omf_Logical_Name) == nil {
+		segment_name: ^Omf_Logical_Name
+		if segment != nil {
+			segment_name = omf_at(object.names, int(segment.name_idx), Omf_Logical_Name)
+		}
+		if segment_name == nil {
 			libc.printf("unknown group->sections[group->count]: 0x%02x\n", c.uint(segment_index) - 1)
 			util.warn_if_reached()
 		}
+		omf96_trace_group("\t\t 0x%02x: `%s`\n", u32(segment_index), segment_name)
 	}
 	return true
 }
@@ -461,27 +481,102 @@ omf96_load_content :: proc "c" (
 	cursor := omf_cursor(buffer, buffer_size)
 	switch record.type {
 	case OMF_LNAMES:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"\t\trecord type: OMF_LNAMES (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
 		return omf_load_names(object.names, record, &cursor)
 	case SEGDEF, SEGDEF32:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"\t\trecord type: OMF_SEGDEF(32) (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
 		return load_segment(object, record, &cursor)
 	case OMF96_PUBDEF, OMF96_PUBDEF32, OMF96_LPUBDEF, OMF96_LPUBDEF32:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"\t\trecord type: OMF_(L)PUBDEF(32) (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
 		return load_symbols(object, record, &cursor)
 	case OMF_EXTDEF:
+		omf96_trace_record(
+			"load_omf_lextdef",
+			"Implemented record type: OMF_EXTDEF (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
 		return load_externals(object, record, &cursor)
 	case LEDATA, LEDATA32:
+		omf96_trace_record(
+			"load_omf_data",
+			"\t\trecord type: OMF_LEDATA(32) (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
 		return load_image_data(object, record, &cursor, file_offset)
 	case OMF_THEADR:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"Implemented record type: OMF_THEADR (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
 		load_file_name(object, &cursor)
 	case OMF_COMMENT:
+		omf96_trace_record(
+			"load_comment_data",
+			"\nImplemented record type: OMF_COMMENT (0x%02x) size: %d [%lld]\t\t",
+			record,
+			file_offset,
+		)
 		return load_comment(object, record, &cursor)
 	case OMF_GRPDEF:
 		return load_group(object, &cursor)
 	case FIXUPP:
 		return load_fixups(object, &cursor)
 	case OMF_LINNUM:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"Implemented record type: OMF_LINNUM (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
 		return load_lines(object, record, &cursor)
-	case LEXTDEF, FIXUPP32, LINNUM32, OMF_MODEND:
+	case LEXTDEF:
+	case FIXUPP32:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"Unimplemented record type: OMF_FIXUPP32 (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
+	case LINNUM32:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"Unimplemented record type: OMF_LINNUM32 (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
+	case OMF_MODEND:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"Unimplemented record type: OMF_MODEND (0x%02x) size: %d [%lld]\n",
+			record,
+			file_offset,
+		)
 	case:
+		omf96_trace_record(
+			"rz_bin_format_omf96_load_omf_content",
+			"Unimplemented record type: 0x%02x\n",
+			record,
+			file_offset,
+		)
 		util.warn_if_reached()
 	}
 	return true

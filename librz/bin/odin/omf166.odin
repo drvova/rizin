@@ -320,13 +320,17 @@ load_comment :: proc "contextless" (object: ^Omf166_Object, cursor: ^Omf_Cursor)
 @(private = "file")
 load_dependencies :: proc "contextless" (record: ^Omf_Record, cursor: ^Omf_Cursor) {
 	INVOCATION_LINE :: 0xff
-	name: Omf_Name
 	for cursor.at < int(record.size) {
-		if omf_read_u8(cursor) != INVOCATION_LINE {
-			// A mark and a time.
-			cursor.at += 5
+		type := omf_read_u8(cursor)
+		mark: u8
+		time: u32
+		if type != INVOCATION_LINE {
+			mark = omf_read_u8(cursor)
+			time = omf_read_u32(cursor)
 		}
-		omf166_read_name(cursor, &name)
+		name: Omf_Name
+		length := omf166_read_name(cursor, &name)
+		omf166_trace_dependency(type, mark, time, length, &name)
 	}
 }
 
@@ -413,7 +417,12 @@ load_section :: proc "contextless" (object: ^Omf166_Object, record: ^Omf_Record,
 // Records with information about the compilation are only read in debug builds, as
 // they are only of use for the development of the parser.
 @(private = "file")
-load_compiler_record :: proc "contextless" (object: ^Omf166_Object, record: ^Omf_Record, cursor: ^Omf_Cursor) -> bool {
+load_compiler_record :: proc "contextless" (
+	object: ^Omf166_Object,
+	record: ^Omf_Record,
+	cursor: ^Omf_Cursor,
+	file_offset: u64,
+) -> bool {
 	when BUILD_DEBUG {
 		switch record.type {
 		case OMF_INCLUDES:
@@ -423,12 +432,25 @@ load_compiler_record :: proc "contextless" (object: ^Omf166_Object, record: ^Omf
 			}
 			cursor.at = 9
 			include.n = omf166_read_name(cursor, &include.name)
+			omf166_trace_include(record, cursor^, &include.name, file_offset)
 		case OMF_UNKNOWN2, OMF_UNKNOWN3:
 			name: Omf_Name
 			cursor.at = 7
 			omf166_read_name(cursor, &name)
+			omf166_trace_unknown(record, cursor^, &name, file_offset)
 		case OMF_UNKNOWN4:
-			return omf_read_u16(cursor) != 0
+			omf166_trace_record(
+				"load_omf_unk4",
+				"load_omf = UNKNOWN4  =  [%05d] [0x%08llx] 0x%02x (%10zu)\n",
+				record,
+				cursor^,
+				file_offset,
+			)
+			count := omf_read_u16(cursor)
+			if count == 0 {
+				return false
+			}
+			omf166_trace_references(cursor, count)
 		}
 	}
 	return true
@@ -457,7 +479,9 @@ load_content :: proc "c" (
 	case OMF_THEADR, OMF_LHEADR:
 		name: Omf_Name
 		omf166_read_name(&cursor, &name)
+		omf166_trace_module(record, &name, file_offset)
 	case MODINF:
+		omf166_trace_module_info(cursor)
 		object.modinfo = omf_read_u8(&cursor)
 	case OMF_LINNUM:
 		return load_lines(object, record, &cursor)
@@ -478,9 +502,55 @@ load_content :: proc "c" (
 			omf166_read_name(&cursor, &name)
 		}
 	case OMF_INCLUDES, OMF_UNKNOWN2, OMF_UNKNOWN3, OMF_UNKNOWN4:
-		return load_compiler_record(object, record, &cursor)
-	case OMF_MODEND, BLKEND, REGDEF, GRPDEF, SSKDEF:
+		return load_compiler_record(object, record, &cursor, file_offset)
+	case OMF_MODEND:
+		omf166_trace_record(
+			"rz_bin_format_omf166_load_content",
+			"load_omf = MODEND  =  [%05d] [0x%08llx] 0x%02x (%zu)\n",
+			record,
+			cursor,
+			file_offset,
+		)
+	case BLKEND:
+		omf166_trace_record(
+			"rz_bin_format_omf166_load_content",
+			"load_omf = BLKEND  =  [%05d] [0x%08llx] 0x%02x (%zu)\n",
+			record,
+			cursor,
+			file_offset,
+		)
+	case REGDEF:
+		omf166_trace_record(
+			"rz_bin_format_omf166_load_content",
+			"load_omf = REGDEF  =  [%05d] [0x%08llx] 0x%02x (%zu)\n",
+			record,
+			cursor,
+			file_offset,
+		)
+	case GRPDEF:
+		omf166_trace_record(
+			"load_grpdef_data",
+			"load_omf = GRPDEF  =  [%05d] [0x%08llx] 0x%02x\n",
+			record,
+			cursor,
+			file_offset,
+		)
+	case SSKDEF:
+		omf166_trace_record(
+			"rz_bin_format_omf166_load_content",
+			"load_omf: [%05d] [0x%08llx] 0x%02x (%zu)\n",
+			record,
+			cursor,
+			file_offset,
+		)
 	case:
+		omf166_trace_record(
+			"rz_bin_format_omf166_load_content",
+			"load_omf: [%05d] [0x%08llx] 0x%02x (%zu)\t",
+			record,
+			cursor,
+			file_offset,
+		)
 		util.warn_if_reached()
 	}
 	return true
@@ -527,6 +597,7 @@ merge_blocks :: proc "contextless" (object: ^Omf166_Object) -> bool {
 			symbol.offset = u32(block.offset)
 			symbol.type_index = block.type_index
 			symbol.rec_type = BLKDEF
+			omf166_trace_new_symbol(symbol)
 			util.ht_up_insert(symbols_of_addresses, u64(address), symbol)
 		}
 		symbol.size = u64(block.length)
@@ -677,6 +748,7 @@ add_structure :: proc "contextless" (object: ^Omf166_Object, root: ^util.Structu
 	add_flag :: proc "contextless" (output: ^util.Structured_Data, name: cstring, modinfo, flag: u8) {
 		util.rz_structured_data_map_add_boolean(output, name, modinfo & flag != 0)
 	}
+	omf166_trace_structure(object.modinfo)
 	add_flag(modinfo, "DoubleUsed", object.modinfo, MODINFO_DOUBLE_USED)
 	add_flag(modinfo, "FloatUsed", object.modinfo, MODINFO_FLOAT_USED)
 	add_flag(modinfo, "MOD167", object.modinfo, MODINFO_MOD167)

@@ -54,6 +54,9 @@ load_buffer :: proc "c" (file: ^Bin_File, bin_object: ^Bin_Object, buffer: ^util
 		return false
 	}
 	if !omf_load_all_records(object, data[:size]) {
+		when BUILD_DEBUG {
+			log_text(.Debug, "%s", "rz_bin_internal_omf_load error\n", "load_buffer")
+		}
 		free_object(object)
 		return false
 	}

@@ -232,6 +232,7 @@ omf_load_names :: proc "contextless" (names: ^util.Pointer_Vector, record: ^Omf_
 		}
 		omf_copy_name(&name.name, cursor^, int(length))
 		name.index = index
+		omf_trace_name(name, length)
 		cursor.at += int(length)
 	}
 	return true
