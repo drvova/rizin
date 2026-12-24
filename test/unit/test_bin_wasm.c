@@ -211,6 +211,28 @@ static bool test_sparse_names(void) {
 	mu_end;
 }
 
+static bool test_exported_function(void) {
+	RzBin *bin = rz_bin_new();
+	RzBuffer *module = new_module();
+	SECTION(module, RZ_BIN_WASM_SECTION_EXPORT, 1, 1, 'e', RZ_BIN_WASM_EXTERNALKIND_Function, 0xab, 2);
+	const ut8 header[] = { RZ_BIN_WASM_SECTION_CODE, 0x86, 7, 0xac, 2 };
+	const ut8 function[] = { 2, 0, RZ_BIN_WASM_END_OF_CODE };
+	rz_buf_append_bytes(module, header, sizeof(header));
+	for (size_t i = 0; i < 300; i++) {
+		rz_buf_append_bytes(module, function, sizeof(function));
+	}
+	SECTION(module, RZ_BIN_WASM_SECTION_CUSTOM, 4, 'n', 'a', 'm', 'e',
+		RZ_BIN_WASM_NAMETYPE_Function, 9, 2, 0xaa, 2, 1, 'a', 0xab, 2, 1, 'b');
+	RzBinFile *bf = open_module(bin, module);
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(rz_pvector_len(bf->o->symbols), 300, "symbols");
+	mu_assert_streq(symbol_at(bf, 298)->bind, "NONE", "function 298");
+	mu_assert_streq(symbol_at(bf, 299)->name, "b", "name of function 299");
+	mu_assert_streq(symbol_at(bf, 299)->bind, RZ_BIN_BIND_GLOBAL_STR, "exported function 299");
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static bool test_unknown_names(void) {
 	// The names are in the second custom section, and there are names of globals and data segments.
 	RzBin *bin = rz_bin_new();
@@ -299,6 +321,7 @@ int all_tests(void) {
 	mu_run_test(test_start);
 	mu_run_test(test_init_expression);
 	mu_run_test(test_sparse_names);
+	mu_run_test(test_exported_function);
 	mu_run_test(test_unknown_names);
 	mu_run_test(test_unknown_section);
 	mu_run_test(test_multiple_results);
