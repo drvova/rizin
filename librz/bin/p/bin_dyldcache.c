@@ -723,12 +723,13 @@ static RzStructuredData *dyldcache_structure(RzBinFile *bf) {
 			return NULL;
 		}
 
-		ut64 total_size = (ut64)cache->hdr->imagesTextCount * sizeof(cache_text_info_t);
 		const ut64 buf_size = rz_buf_size(cache->buf);
-		if (cache->hdr->imagesTextOffset > buf_size || total_size > buf_size - cache->hdr->imagesTextOffset) {
+		if (cache->hdr->imagesTextOffset > buf_size ||
+			cache->hdr->imagesTextCount > (buf_size - cache->hdr->imagesTextOffset) / sizeof(cache_text_info_t)) {
 			RZ_LOG_ERROR("dyldcache: invalid images text info\n");
 			return info;
 		}
+		const ut64 total_size = cache->hdr->imagesTextCount * sizeof(cache_text_info_t);
 		cache_text_info_t *text_infos = malloc(total_size);
 		if (!text_infos) {
 			RZ_LOG_ERROR("dyldcache: failed to allocate size: %" PFMT64u "\n", total_size);

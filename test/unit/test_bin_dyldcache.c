@@ -384,6 +384,24 @@ bool test_dyldcache_plugin(void) {
 	mu_end;
 }
 
+bool test_dyldcache_images_text_overflow(void) {
+	ut8 *raw = malloc(FILE_SIZE);
+	init_cache(raw, DATA);
+	rz_write_le64(raw + 0x88, TEXTS);
+	rz_write_le64(raw + 0x90, 1ULL << 59); // the size of all text infos is 0 modulo 2^64
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_plugin(bin, raw);
+	mu_assert_notnull(bf, "open");
+	RzStructuredData *structure = bf->o->plugin->bin_structure(bf);
+	char *text = rz_structured_data_to_json(structure);
+	mu_assert_notnull(strstr(text, "\"images\":[]"), "no images");
+	free(text);
+	rz_structured_data_free(structure);
+	rz_bin_free(bin);
+	free(raw);
+	mu_end;
+}
+
 bool test_dyldcache_incomplete_classlist(void) {
 	ut8 *raw = malloc(FILE_SIZE);
 	init_cache(raw, DATA);
@@ -475,6 +493,7 @@ int all_tests() {
 	mu_run_test(test_dyldcache_local_symbols);
 	mu_run_test(test_dyldcache_filter);
 	mu_run_test(test_dyldcache_plugin);
+	mu_run_test(test_dyldcache_images_text_overflow);
 	mu_run_test(test_dyldcache_incomplete_classlist);
 	mu_run_test(test_dyldcache_layout);
 	return tests_passed != tests_run;
