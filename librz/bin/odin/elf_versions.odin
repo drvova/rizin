@@ -409,13 +409,3 @@ elf_new_versions :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^uti
 	}
 	return db
 }
-
-@(export)
-Elf32_rz_bin_elf_get_symbols_info :: proc "c" (object: ^Elf32_Object) -> ^util.Sdb {
-	return elf_new_versions(object) if util.precondition(object != nil) else nil
-}
-
-@(export)
-Elf64_rz_bin_elf_get_symbols_info :: proc "c" (object: ^Elf64_Object) -> ^util.Sdb {
-	return elf_new_versions(object) if util.precondition(object != nil) else nil
-}

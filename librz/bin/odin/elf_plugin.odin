@@ -16,6 +16,23 @@ is_loaded :: #force_no_inline proc "contextless" (file: ^Bin_File) -> bool {
 	return util.precondition(file != nil && file.o != nil && file.o.bin_obj != nil)
 }
 
+// Like is_loaded, without a failed precondition.
+@(private = "file")
+has_object :: proc "contextless" (file: ^Bin_File) -> bool {
+	return file != nil && file.o != nil && file.o.bin_obj != nil
+}
+
+@(private = "file")
+no_virtual_files :: proc "contextless" () -> ^util.Pointer_Vector {
+	return util.rz_pvector_new(util.Pointer_Free(rz_bin_virtual_file_free))
+}
+
+// Callers can tell a missing object of the file from a missing file.
+@(private = "file")
+no_address :: proc "contextless" (file: ^Bin_File) -> u64 {
+	return 0 if file != nil && file.o != nil else max(u64)
+}
+
 @(private = "file")
 object_32 :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Elf32_Object {
 	return (^Elf32_Object)(file.o.bin_obj)
@@ -80,12 +97,12 @@ check_buffer_32 :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 
 @(private = "file")
 baddr_32 :: proc "c" (file: ^Bin_File) -> u64 {
-	return elf_base_address(object_32(file), &file.o.opts) if is_loaded(file) else max(u64)
+	return elf_base_address(object_32(file), &file.o.opts) if is_loaded(file) else no_address(file)
 }
 
 @(private = "file")
 boffset_32 :: proc "c" (file: ^Bin_File) -> u64 {
-	return elf_base_offset(object_32(file)) if is_loaded(file) else max(u64)
+	return elf_base_offset(object_32(file)) if is_loaded(file) else no_address(file)
 }
 
 @(private = "file")
@@ -100,17 +117,17 @@ entries_32 :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 virtual_files_32 :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
-	return elf_new_virtual_files(object_32(file), file) if is_loaded(file) else nil
+	return elf_new_virtual_files(object_32(file), file) if has_object(file) else no_virtual_files()
 }
 
 @(private = "file")
 maps_32 :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
-	return elf_new_maps(object_32(file), file) if is_loaded(file) else nil
+	return elf_new_maps(object_32(file), file) if has_object(file) else nil
 }
 
 @(private = "file")
 sections_32 :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
-	return elf_new_sections(object_32(file), u64(file.size)) if is_loaded(file) else nil
+	return elf_new_sections(object_32(file), u64(file.size)) if has_object(file) else nil
 }
 
 @(private = "file")
@@ -192,12 +209,12 @@ check_buffer_64 :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 
 @(private = "file")
 baddr_64 :: proc "c" (file: ^Bin_File) -> u64 {
-	return elf_base_address(object_64(file), &file.o.opts) if is_loaded(file) else max(u64)
+	return elf_base_address(object_64(file), &file.o.opts) if is_loaded(file) else no_address(file)
 }
 
 @(private = "file")
 boffset_64 :: proc "c" (file: ^Bin_File) -> u64 {
-	return elf_base_offset(object_64(file)) if is_loaded(file) else max(u64)
+	return elf_base_offset(object_64(file)) if is_loaded(file) else no_address(file)
 }
 
 @(private = "file")
@@ -212,17 +229,17 @@ entries_64 :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 virtual_files_64 :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
-	return elf_new_virtual_files(object_64(file), file) if is_loaded(file) else nil
+	return elf_new_virtual_files(object_64(file), file) if has_object(file) else no_virtual_files()
 }
 
 @(private = "file")
 maps_64 :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
-	return elf_new_maps(object_64(file), file) if is_loaded(file) else nil
+	return elf_new_maps(object_64(file), file) if has_object(file) else nil
 }
 
 @(private = "file")
 sections_64 :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
-	return elf_new_sections(object_64(file), u64(file.size)) if is_loaded(file) else nil
+	return elf_new_sections(object_64(file), u64(file.size)) if has_object(file) else nil
 }
 
 @(private = "file")

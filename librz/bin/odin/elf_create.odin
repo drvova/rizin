@@ -57,21 +57,36 @@ init_program :: proc "contextless" (program: ^Program($A, $P), description: Desc
 	}
 }
 
-// A new buffer with the program and the code behind it.
 @(private = "file")
-new_file :: proc "contextless" (program: ^$T, code: [^]u8, code_size: c.int, data: [^]u8, data_size: c.int) -> ^util.Buffer {
-	buffer := util.rz_buf_new_with_bytes(([^]u8)(program), size_of(T))
+new_file :: proc "contextless" (program: ^$T) -> ^util.Buffer {
+	return util.rz_buf_new_with_bytes(([^]u8)(program), size_of(T))
+}
+
+@(private = "file")
+append_code :: proc "contextless" (buffer: ^util.Buffer, code: [^]u8, code_size: c.int) -> bool {
+	return util.rz_buf_append_bytes(buffer, code, u64(code_size))
+}
+
+@(private = "file")
+append_data :: proc "contextless" (buffer: ^util.Buffer, data: [^]u8, data_size: c.int, procedure: cstring) {
+	if data != nil && data_size > 0 {
+		elf_log(.Warn, "DATA section not support for ELF yet\n", procedure)
+		util.rz_buf_append_bytes(buffer, data, u64(data_size))
+	}
+}
+
+// A new buffer with the program, the code and the data, or nil if the code cannot be added.
+@(private = "file")
+new_elf_file :: proc "contextless" (program: ^$T, code: [^]u8, code_size: c.int, data: [^]u8, data_size: c.int) -> ^util.Buffer {
+	buffer := new_file(program)
 	if buffer == nil {
 		return nil
 	}
-	if !util.rz_buf_append_bytes(buffer, code, u64(code_size)) {
+	if !append_code(buffer, code, code_size) {
 		util.rz_buf_free(buffer)
 		return nil
 	}
-	if data != nil && data_size > 0 {
-		elf_log(.Warn, "DATA section not support for ELF yet\n", "create_elf")
-		util.rz_buf_append_bytes(buffer, data, u64(data_size))
-	}
+	append_data(buffer, data, data_size, "create_elf")
 	return buffer
 }
 
@@ -99,7 +114,7 @@ elf_create_32 :: proc "c" (
 			size = u64(code_size),
 		},
 	)
-	return new_file(&program, code, code_size, data, data_size)
+	return new_elf_file(&program, code, code_size, data, data_size)
 }
 
 elf_create_64 :: proc "c" (
@@ -125,7 +140,7 @@ elf_create_64 :: proc "c" (
 			size = u64(code_size),
 		},
 	)
-	return new_file(&program, code, code_size, data, data_size)
+	return new_elf_file(&program, code, code_size, data, data_size)
 }
 
 elf_create_cgc :: proc "c" (
@@ -150,7 +165,13 @@ elf_create_cgc :: proc "c" (
 			size = u64(code_size) + u64(data_size),
 		},
 	)
-	return new_file(&program, code, code_size, data, data_size)
+	buffer := new_file(&program)
+	if buffer == nil {
+		return nil
+	}
+	append_code(buffer, code, code_size)
+	append_data(buffer, data, data_size, "create")
+	return buffer
 }
 
 // Whether the file is for the Cyber Grand Challenge and has 32 bits.
