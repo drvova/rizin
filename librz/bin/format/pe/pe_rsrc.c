@@ -1354,7 +1354,10 @@ static int read_image_resource_data_entry(RzBuffer *b, ut64 addr, Pe_image_resou
 		return -1;
 	}
 	ut8 buf[sizeof(Pe_image_resource_data_entry)];
-	rz_buf_read(b, buf, sizeof(Pe_image_resource_data_entry));
+	if (rz_buf_read(b, buf, sizeof(buf)) < 0) {
+		rz_buf_seek(b, o_addr, RZ_BUF_SET);
+		return -1;
+	}
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, OffsetToData, 32);
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, Size, 32);
 	PE_READ_STRUCT_FIELD(entry, Pe_image_resource_data_entry, CodePage, 32);

@@ -483,6 +483,39 @@ static bool test_truncated_module(void) {
 }
 #endif
 
+static size_t export_errors;
+
+static void count_export_errors(const char *output, const char *funcname, const char *filename, ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	export_errors += strstr(output, "read (export directory)") != NULL;
+}
+
+/** The export directory of the module is behind the end of its image, where nothing can be read. */
+static bool test_exports_behind_image(void) {
+	RzBin *bin = rz_bin_new();
+	Dump dump = new_dump(FILE_SIZE);
+	const ut64 base = 0x10000000;
+	put_memory64_list(&dump, &base, 1);
+	const ut32 name = put_name(&dump, "a.dll");
+	add_stream(&dump, MODULE_LIST_STREAM);
+	put32(&dump, 1);
+	put_module(&dump, base, IMAGE_SIZE, name);
+	put_image(&dump, false);
+	ut8 *directories = dump.data + IMAGE + NT_HEADERS + 0x18 + rz_offsetof(Pe32_image_optional_header, DataDirectory);
+	rz_write_le32(directories + PE_IMAGE_DIRECTORY_ENTRY_EXPORT * 8, 0x40000000);
+	const RzLogLevel level = rz_log_get_level();
+	rz_log_set_level(RZ_LOGLVL_INFO);
+	export_errors = 0;
+	rz_log_add_callback(count_export_errors);
+	RzBinFile *bf = open_dump(bin, &dump);
+	rz_log_del_callback(count_export_errors);
+	rz_log_set_level(level);
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(export_errors, 1, "the directory is not used");
+	mu_assert_eq(rz_pvector_len(bf->o->symbols), 1, "only the import");
+	rz_bin_free(bin);
+	mu_end;
+}
+
 /** \brief A buffer of the given size which only has the bytes of the dump, whose data is released. */
 static RzBuffer *new_sparse(Dump *dump, ut64 size) {
 	RzBuffer *buf = rz_buf_new_sparse(0);
@@ -535,6 +568,7 @@ static int all_tests(void) {
 #if __UNIX__
 	mu_run_test(test_truncated_module);
 #endif
+	mu_run_test(test_exports_behind_image);
 	mu_run_test(test_huge_name);
 	mu_run_test(test_dump_larger_than_4_gib);
 	return tests_passed != tests_run;

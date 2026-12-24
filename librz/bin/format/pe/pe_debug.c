@@ -118,7 +118,10 @@ static int read_image_debug_directory_entry(RzBuffer *b, ut64 addr, PE_(image_de
 		return -1;
 	}
 	ut8 buf[sizeof(PE_(image_debug_directory_entry))];
-	rz_buf_read(b, buf, sizeof(buf));
+	if (rz_buf_read(b, buf, sizeof(buf)) < 0) {
+		rz_buf_seek(b, o_addr, RZ_BUF_SET);
+		return -1;
+	}
 	PE_READ_STRUCT_FIELD(entry, PE_(image_debug_directory_entry), Characteristics, 32);
 	PE_READ_STRUCT_FIELD(entry, PE_(image_debug_directory_entry), TimeDateStamp, 32);
 	PE_READ_STRUCT_FIELD(entry, PE_(image_debug_directory_entry), MajorVersion, 16);
