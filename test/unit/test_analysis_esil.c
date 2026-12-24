@@ -241,6 +241,19 @@ static bool test_esil_poke_some(void) {
 	mu_end;
 }
 
+static bool test_esil_peek_some(void) {
+	EsilTest t;
+	esil_test_new(&t);
+	mu_assert_eq(esil_shift(&t, "0x1122334455667788,0x100,=[8],r32,r24,2,0x100,[*]", "r32", 1), 0x11223344, "last register");
+	mu_assert_eq(rz_reg_getv(t.reg, "r24"), 0x667788, "first register");
+	/* There is no map */
+	mu_assert_eq(esil_shift(&t, "r32,r24,2,0x100000,[*]", "r32", 1), 0, "last register without memory");
+	mu_assert_eq(rz_reg_getv(t.reg, "r24"), 0, "first register without memory");
+	mu_assert_eq(t.esil->trap, RZ_ANALYSIS_TRAP_READ_ERR, "trap");
+	esil_test_fini(&t);
+	mu_end;
+}
+
 static bool test_esil_long_word(void) {
 	EsilTest t;
 	esil_test_new(&t);
@@ -418,6 +431,7 @@ static int all_tests(void) {
 	mu_run_test(test_esil_memory_width);
 	mu_run_test(test_esil_memory_operators);
 	mu_run_test(test_esil_poke_some);
+	mu_run_test(test_esil_peek_some);
 	mu_run_test(test_esil_long_word);
 	mu_run_test(test_esil_read_only);
 	mu_run_test(test_esil_stats_disabled);

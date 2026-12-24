@@ -1902,8 +1902,8 @@ static bool esil_peek_some(RzAnalysisEsil *esil) {
 			isregornum(esil, count, &regs);
 			if (regs > 0) {
 				ut32 num32;
-				ut8 a[4];
 				for (i = 0; i < regs; i++) {
+					ut8 a[4] = { 0 };
 					char *foo = rz_analysis_esil_pop(esil);
 					if (!foo) {
 						ESIL_LOG("Cannot pop in peek\n");
