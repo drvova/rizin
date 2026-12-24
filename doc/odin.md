@@ -26,7 +26,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
-| `rz_bin` | [librz/bin/odin](../librz/bin/odin) | all except the plugins in `p` and the file formats in `format` |
+| `rz_bin` | [librz/bin/odin](../librz/bin/odin) | all except the plugins and file formats below |
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
 | `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
 | `rz_crypto` | [librz/crypto/odin](../librz/crypto/odin) | all; AES comes from nettle |
@@ -53,7 +53,7 @@ The program `rz-test` is ported as well, in
 [binrz/rz-test/odin](../binrz/rz-test/odin). The other programs in `binrz` only
 call `rz_main`.
 
-No other library has been started. This is about 24% of the C code in `librz` and
+No other library has been started. This is about 28% of the C code in `librz` and
 `binrz`. The files `<library>_plugins.c` with the table of the configured plugins
 belong to the Odin build. `il_opcodes_long_double.c` has the only function of
 `rz_il` which takes a `long double`. These files of `rz_util` stay in C:
@@ -75,8 +75,11 @@ These files of `rz_debug` stay in C:
   both versions use
 * Code for Windows: `p/debug_windbg.c`
 
-The plugins and file formats of `rz_bin` are linked with the Odin objects. DWARF
-and PDB are ported, and use `libmspack` and `zstd` in C.
+These file formats of `rz_bin` are ported, with their plugins: ELF, PE, Mach-O
+with the dyld shared cache, the kernel cache of XNU and symbol caches, DWARF and
+PDB. They use `libmspack`, `yxml` and `zstd` in C. The other plugins in `p` and
+file formats in `format` stay in C and are linked with the Odin objects.
+`format/pe/pemixed.c` is left out, because its plugin is disabled.
 
 The C version of a ported module stays until `use_odin` can become the default
 on every supported platform. Until then, fix bugs in both versions.
@@ -117,14 +120,17 @@ on every supported platform. Until then, fix bugs in both versions.
   A helper of `rz_util` that another library needs must not be private to its
   file.
 * **Plugins and hidden symbols:** Odin exports a symbol or keeps it local, but
-  cannot hide it like `RZ_IPI`. The linker hides an exported one if a C file of
-  the library declares it with hidden visibility. `<name>_plugins.c` does that
-  for plugins, and has the configured list of them for the Odin version.
+  cannot hide it. The linker hides an exported one if a C file of the library
+  declares it with hidden visibility. `RZ_IPI` does that for functions, so the
+  headers need it for every internal function which C calls and Odin defines.
+  `<name>_plugins.c` does it for plugins, and has the configured list of them
+  for the Odin version.
 * **Exported variables:** write the type, `name: Type = value`, because the
   bindings need it.
 * **Constant tables:** give a table which a loop visits its own variable with
   `@(rodata, private = "file")`. Odin exports a hidden copy of a constant array
-  (`ggv$...`) for `for x in TABLE`.
+  (`ggv$...`) for `for x in TABLE`, and of a constant slice (`csba$...`) in a
+  global table.
 * **Undefined behaviour in C:** do not reproduce it. Fix the C version and add a
   test that covers both.
 
