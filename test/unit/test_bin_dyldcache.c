@@ -418,6 +418,29 @@ bool test_dyldcache_incomplete_classlist(void) {
 	mu_end;
 }
 
+bool test_dyldcache_objc_opt_info(void) {
+	ut8 *raw = malloc(FILE_SIZE);
+	init_cache(raw, DATA);
+	write_image(raw, 1, "/usr/lib/libobjc.A.dylib");
+	for (ut32 i = 0; i < N_IMAGES; i++) {
+		// the second section of each image
+		strncpy((char *)raw + IMAGE + i * IMAGE_SIZE + 32 + 72 + 80, "__objc_scoffs", 16);
+		const ut32 at = DATA + i * 0x100;
+		rz_write_le64(raw + at, 2);
+		rz_write_le64(raw + at + 8, CACHE_BASE + i);
+		rz_write_le64(raw + at + 16, CACHE_BASE + 0x100);
+	}
+	RzDyldCache *cache = open_cache(raw, FILE_SIZE);
+	mu_assert_notnull(cache, "cache");
+	objc_cache_opt_info *info = rz_dyldcache_get_objc_opt_info(NULL, cache);
+	mu_assert_notnull(info, "info");
+	mu_assert_eq(info->sel_string_base, CACHE_BASE + 1, "the last image is used");
+	free(info);
+	rz_dyldcache_free(cache);
+	free(raw);
+	mu_end;
+}
+
 #define check_offset(type, field, offset) mu_assert_eq(offsetof(type, field), offset, #type "." #field)
 
 bool test_dyldcache_layout(void) {
@@ -495,6 +518,7 @@ int all_tests() {
 	mu_run_test(test_dyldcache_plugin);
 	mu_run_test(test_dyldcache_images_text_overflow);
 	mu_run_test(test_dyldcache_incomplete_classlist);
+	mu_run_test(test_dyldcache_objc_opt_info);
 	mu_run_test(test_dyldcache_layout);
 	return tests_passed != tests_run;
 }

@@ -483,6 +483,8 @@ RZ_API objc_cache_opt_info *rz_dyldcache_get_objc_opt_info(RzBinFile *bf, RzDyld
 		if (!rz_buf_read_le64_at(cache->buf, scoffs_offset + 16, &sel_string_end) || sel_string_end == sel_string_base) {
 			break;
 		}
+		// several images can have the same name
+		free(result);
 		result = RZ_NEW0(objc_cache_opt_info);
 		if (!result) {
 			break;
