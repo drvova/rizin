@@ -45,6 +45,13 @@ java_constant_free :: proc "contextless" (constant: ^Java_Constant) {
 	}
 }
 
+// Whether one read of several values gives the same result as a read of each of
+// them. A read of a sparse buffer succeeds with a gap in it, but not with one at
+// its end.
+buffer_reads_records :: #force_inline proc "contextless" (buffer: ^util.Buffer) -> bool {
+	return buffer.type == .Bytes || buffer.type == .Mmap
+}
+
 // Read big endian values at the cursor. On failure, the cursor is behind the last
 // value that could be read, or in it. Hot path of the parser.
 java_read_values :: proc "contextless" (buffer: ^util.Buffer, values: []$T) -> bool {
@@ -56,17 +63,19 @@ java_read_values :: proc "contextless" (buffer: ^util.Buffer, values: []$T) -> b
 		values[0] = intrinsics.byte_swap(values[0])
 		return ok
 	}
-	start := util.rz_buf_tell(buffer)
-	size := u64(len(values)) * size_of(T)
-	if util.rz_buf_read(buffer, ([^]u8)(raw_data(values)), size) == i64(size) {
-		for &value in values {
-			value = intrinsics.byte_swap(value)
+	if buffer_reads_records(buffer) {
+		start := util.rz_buf_tell(buffer)
+		size := u64(len(values)) * size_of(T)
+		if util.rz_buf_read(buffer, ([^]u8)(raw_data(values)), size) == i64(size) {
+			for &value in values {
+				value = intrinsics.byte_swap(value)
+			}
+			return true
 		}
-		return true
-	}
-	// Another part of the parser can continue at the position of the failure.
-	if util.rz_buf_seek(buffer, i64(start), util.BUFFER_SEEK_SET) < 0 {
-		return false
+		// Another part of the parser can continue at the position of the failure.
+		if util.rz_buf_seek(buffer, i64(start), util.BUFFER_SEEK_SET) < 0 {
+			return false
+		}
 	}
 	for &value in values {
 		if util.rz_buf_read(buffer, ([^]u8)(&value), size_of(T)) != size_of(T) {

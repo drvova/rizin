@@ -674,6 +674,34 @@ static bool test_java_truncated(void) {
 	mu_end;
 }
 
+static bool test_java_gap(void) {
+	JavaBuilder b;
+	java_begin(&b, 52);
+	class_ref(&b, "Foo");
+	const ut64 flags = rz_strbuf_length(b.sb);
+	java_header(&b, ACCESS_FLAG_PUBLIC, 2, 2);
+	for (ut32 i = 0; i < 4; i++) {
+		be16(&b, 0);
+	}
+	RzBuffer *full = java_finish(&b);
+	ut8 raw[64];
+	const st64 size = rz_buf_read(full, raw, sizeof(raw));
+	rz_buf_free(full);
+	Sdb *sdb = sdb_new0();
+	for (ut64 gap = 0; gap <= 2; gap += 2) {
+		// a sparse buffer without the value between the flags and the superclass
+		RzBuffer *buf = rz_buf_new_sparse(0);
+		rz_buf_write_at(buf, 0, raw, flags + 2);
+		rz_buf_write_at(buf, flags + 2 + gap, raw + flags + 2 + gap, size - flags - 2 - gap);
+		RzBinJavaClass *java = rz_bin_java_class_new(buf, 0, sdb);
+		mu_assert_eq(java != NULL, gap == 0, "class with a gap");
+		rz_bin_java_class_free(java);
+		rz_buf_free(buf);
+	}
+	sdb_free(sdb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_java_layout);
 	mu_run_test(test_java_print);
@@ -687,6 +715,7 @@ int all_tests() {
 	mu_run_test(test_java_section_names);
 	mu_run_test(test_java_attribute_count);
 	mu_run_test(test_java_truncated);
+	mu_run_test(test_java_gap);
 	return tests_passed != tests_run;
 }
 

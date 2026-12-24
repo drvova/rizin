@@ -83,15 +83,13 @@ seek :: #force_inline proc "contextless" (reader: ^Reader, offset: u64) -> bool 
 	return util.rz_buf_seek(reader.buffer, i64(offset), util.BUFFER_SEEK_SET) >= 0
 }
 
-// Read an entry of a table and leave the cursor behind it. A buffer which can't
-// deliver the entry at once is asked for each part of it.
+// Read an entry of a table and leave the cursor behind it.
 @(private = "file")
 read_entry :: #force_inline proc "contextless" (reader: ^Reader, offset: u64, entry: [^]u8, parts: []u8, size: u64) -> bool {
 	seek(reader, offset) or_return
-	if util.rz_buf_read(reader.buffer, entry, size) == i64(size) {
-		return true
+	if buffer_reads_records(reader.buffer) {
+		return util.rz_buf_read(reader.buffer, entry, size) == i64(size)
 	}
-	seek(reader, offset) or_return
 	position := 0
 	for part in parts {
 		if util.rz_buf_read(reader.buffer, entry[position:], u64(part)) != i64(part) {
@@ -105,8 +103,8 @@ read_entry :: #force_inline proc "contextless" (reader: ^Reader, offset: u64, en
 // Same as read_entry(), but keeps the cursor.
 @(private = "file")
 read_entry_at :: #force_inline proc "contextless" (reader: ^Reader, offset: u64, entry: [^]u8, parts: []u8, size: u64) -> bool {
-	if util.rz_buf_read_at(reader.buffer, offset, entry, size) == i64(size) {
-		return true
+	if buffer_reads_records(reader.buffer) {
+		return util.rz_buf_read_at(reader.buffer, offset, entry, size) == i64(size)
 	}
 	position := 0
 	for part in parts {
@@ -575,11 +573,10 @@ load_types :: proc "contextless" (reader: ^Reader, dex: ^Bin_Dex) -> bool {
 		return false
 	}
 	seek(reader, u64(dex.type_ids_offset)) or_return
-	size := u64(count) * size_of(u32)
-	if size == 0 || util.rz_buf_read(reader.buffer, ([^]u8)(dex.types), size) == i64(size) {
-		return true
+	if buffer_reads_records(reader.buffer) {
+		size := u64(count) * size_of(u32)
+		return util.rz_buf_read(reader.buffer, ([^]u8)(dex.types), size) == i64(size)
 	}
-	seek(reader, u64(dex.type_ids_offset)) or_return
 	for &type in dex.types[:count] {
 		read_next(reader, &type) or_return
 	}

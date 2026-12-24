@@ -468,6 +468,29 @@ static bool test_dex_truncated(void) {
 	mu_end;
 }
 
+static bool test_dex_gap(void) {
+	Sample s;
+	init_sample(&s);
+	rz_buf_free(dex_finish(&s.d));
+	Sdb *sdb = sdb_new0();
+	// without the second value of an entry of each table, and without a gap
+	const struct {
+		ut32 at, size;
+	} gaps[] = { { DEX_TYPE_IDS + 4, 4 }, { DEX_PROTO_IDS + 4, 4 }, { DEX_FIELD_IDS + 2, 2 }, { DEX_METHOD_IDS + 2, 2 }, { DEX_CLASS_DEFS + 4, 4 }, { 0, 0 } };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(gaps); i++) {
+		RzBuffer *buf = rz_buf_new_sparse(0);
+		const ut32 end = gaps[i].at + gaps[i].size;
+		rz_buf_write_at(buf, 0, s.d.raw, gaps[i].at);
+		rz_buf_write_at(buf, end, s.d.raw + end, s.d.end - end);
+		RzBinDex *dex = rz_bin_dex_new(buf, 0, sdb);
+		mu_assert_eq(dex != NULL, !gaps[i].size, "file with a gap");
+		rz_bin_dex_free(dex);
+		rz_buf_free(buf);
+	}
+	sdb_free(sdb);
+	mu_end;
+}
+
 static bool test_art(void) {
 	ut8 raw[0x100] = "art\n009";
 	const ut32 values[] = { 0x70000000, 0x9000, 0x40, 0x20, 0xcafe, 0x71000000, 0x71001000, 0x71002000, 0x71003000, 0xfffff000, 0x70000100, 1 };
@@ -514,6 +537,7 @@ int all_tests() {
 	mu_run_test(test_dex_shared_strings);
 	mu_run_test(test_dex_invalid_indices);
 	mu_run_test(test_dex_truncated);
+	mu_run_test(test_dex_gap);
 	mu_run_test(test_art);
 	return tests_passed != tests_run;
 }
