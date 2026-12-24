@@ -1144,3 +1144,36 @@ EXPECT=<<EOF
 |           0x00004040      return r3, ... ,r[1]                       ; @sample0.lua:39 ; 0 out
 EOF
 RUN
+
+NAME=LUAC_5.0: string constant longer than its comment
+FILE=bins/luac/test_long_string50.luac
+CMDS=<<EOF
+aaa
+CCl~long
+EOF
+EXPECT=<<EOF
+0x00000000 CCu "r0 = Hello long string long_string_long_string_long_string_long_string_long_string_long_string_long_string_long_string_long_str"
+EOF
+RUN
+
+NAME=LUAC_5.2: string constant longer than its comment
+FILE=bins/luac/test_long_string52.luac
+CMDS=<<EOF
+aaa
+CCl~long
+EOF
+EXPECT=<<EOF
+0x00000000 CCu "r0 = Hello long string long_string_long_string_long_string_long_string_long_string_long_string_long_string_long_string_long_str"
+EOF
+RUN
+
+NAME=LUAC_5.3: function with an empty block
+FILE=bins/luac/none53.luac
+CMDS=<<EOF
+aaa
+afl~entry0
+EOF
+EXPECT=<<EOF
+0x00000000    1 0            entry0
+EOF
+RUN

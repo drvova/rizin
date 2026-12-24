@@ -1605,6 +1605,11 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	if (rz_interrupt_is_breaked(core->intr)) {
 		return false;
 	}
+	// analysis_block_on_exit() takes it for each block, also for skipped ones
+	int *parent_reg_set = rz_pvector_at(&ctx->reg_set, rz_pvector_len(&ctx->reg_set) - 1);
+	int *reg_set = RZ_NEWS(int, REG_SET_SIZE);
+	memcpy(reg_set, parent_reg_set, REG_SET_SIZE * sizeof(int));
+	rz_pvector_push(&ctx->reg_set, reg_set);
 	if (bb->size < 1) {
 		return true;
 	}
@@ -1612,10 +1617,6 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	if (bb->size > aopt->bb_max_size) {
 		return true;
 	}
-	int *parent_reg_set = rz_pvector_at(&ctx->reg_set, rz_pvector_len(&ctx->reg_set) - 1);
-	int *reg_set = RZ_NEWS(int, REG_SET_SIZE);
-	memcpy(reg_set, parent_reg_set, REG_SET_SIZE * sizeof(int));
-	rz_pvector_push(&ctx->reg_set, reg_set);
 	RzAnalysisFunction *fcn = ctx->fcn;
 	RzStackAddr sp = bb->sp_entry;
 	RzAnalysisSpTrack sp_track = { 0 };
