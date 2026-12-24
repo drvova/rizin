@@ -58,7 +58,9 @@ RZ_API bool rz_analysis_var_global_add(RzAnalysis *analysis, RZ_NONNULL RzAnalys
 	rz_return_val_if_fail(analysis && global_var, false);
 
 	RzAnalysisVarGlobal *existing_glob = NULL;
-	if ((existing_glob = rz_analysis_var_global_get_byaddr_in(analysis, global_var->addr))) {
+	// A variable of unknown size contains no address, but occupies its own one
+	if ((existing_glob = rz_analysis_var_global_get_byaddr_in(analysis, global_var->addr)) ||
+		(existing_glob = rz_analysis_var_global_get_byaddr_at(analysis, global_var->addr))) {
 		RZ_LOG_ERROR("Global variable %s at 0x%" PFMT64x " already exists!\n", existing_glob->name, existing_glob->addr);
 		return false;
 	}
@@ -66,10 +68,11 @@ RZ_API bool rz_analysis_var_global_add(RzAnalysis *analysis, RZ_NONNULL RzAnalys
 		RZ_LOG_ERROR("Global variable %s at 0x%" PFMT64x " already exists!\n", existing_glob->name, existing_glob->addr);
 		return false;
 	}
-	if (!ht_sp_insert(analysis->ht_global_var, global_var->name, global_var)) {
+	if (!rz_rbtree_aug_insert(&analysis->global_var_tree, &global_var->addr, &global_var->rb, global_var_node_cmp, NULL, NULL)) {
 		return false;
 	}
-	if (!rz_rbtree_aug_insert(&analysis->global_var_tree, &global_var->addr, &global_var->rb, global_var_node_cmp, NULL, NULL)) {
+	if (!ht_sp_insert(analysis->ht_global_var, global_var->name, global_var)) {
+		rz_rbtree_delete(&analysis->global_var_tree, &global_var->addr, global_var_node_cmp, NULL, NULL, NULL);
 		return false;
 	}
 
@@ -301,7 +304,7 @@ RZ_API RZ_BORROW RzAnalysisVarGlobal *rz_analysis_var_global_get_byaddr_in(RzAna
 		return NULL;
 	}
 	ut64 size = var->type ? rz_type_db_get_bitsize(analysis->typedb, var->type) / 8 : 0;
-	if (addr >= var->addr + size) {
+	if (addr - var->addr >= size) {
 		return NULL;
 	}
 	return var;
@@ -335,8 +338,8 @@ RZ_API RZ_OWN RzList /*<RzAnalysisVarGlobal *>*/ *rz_analysis_var_global_get_all
  *
  * \param analysis RzAnalysis
  * \param old_name The old name of the global variable
- * \param newname The new name of the global variable
- * \return true if succeed
+ * \param newname The new name of the global variable, which no other one may have
+ * \return true if succeed, nothing is changed otherwise
  */
 RZ_API bool rz_analysis_var_global_rename(RzAnalysis *analysis, RZ_NONNULL const char *old_name, RZ_NONNULL const char *newname) {
 	rz_return_val_if_fail(analysis && old_name && newname, false);
@@ -345,15 +348,25 @@ RZ_API bool rz_analysis_var_global_rename(RzAnalysis *analysis, RZ_NONNULL const
 		RZ_LOG_ERROR("Global variable '%s' does not exist!\n", old_name);
 		return false;
 	}
+	if (rz_analysis_var_global_get_byname(analysis, newname)) {
+		RZ_LOG_ERROR("Global variable '%s' already exists!\n", newname);
+		return false;
+	}
+	char *name = rz_str_dup(newname);
+	if (!name) {
+		return false;
+	}
 
 	RzFlagItem *flag = rz_analysis_var_global_get_flag_item(glob);
 	if (flag) {
 		rz_flag_rename(analysis->flb.f, flag, newname);
 	}
 
-	RZ_FREE(glob->name);
-	glob->name = rz_str_dup(newname);
-	return ht_sp_update_key(analysis->ht_global_var, old_name, newname);
+	// old_name can be the name of the variable itself
+	bool updated = ht_sp_update_key(analysis->ht_global_var, old_name, newname);
+	free(glob->name);
+	glob->name = name;
+	return updated;
 }
 
 /**

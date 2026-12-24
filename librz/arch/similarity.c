@@ -20,7 +20,7 @@
 
 #define iob_read_at(addr, buf, size) (analysis->iob.read_at(analysis->iob.io, addr, buf, size))
 
-typedef ut8 *(*AllocateBuffer)(RzAnalysis *analysis, void *data, ut8 **buffer, ut32 *buf_sz);
+typedef bool (*AllocateBuffer)(RzAnalysis *analysis, void *data, ut8 **buffer, ut32 *buf_sz);
 
 typedef struct shared_context_t {
 	const RzList /*<void *>*/ *list_b;
@@ -41,34 +41,19 @@ typedef struct match_ui_info_t {
 	RzAnalysisMatchThreadInfoCb callback;
 } MatchUIInfo;
 
+/// Fails if anything cannot be allocated. shared_context_fini() releases the rest also in that case.
 static bool shared_context_init(SharedContext *context, RzAnalysis *analysis_a, RzAnalysis *analysis_b, RzList /*<void *>*/ *list_a, RzList /*<void *>*/ *list_b, AllocateBuffer alloc_cb) {
-	RzThreadLock *lock_a = rz_th_lock_new(true);
-	RzThreadLock *lock_b = analysis_a == analysis_b ? lock_a : rz_th_lock_new(true);
-	RzThreadQueue *queue = rz_th_queue_from_list(list_a, NULL);
-	RzThreadQueue *matches = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, NULL);
-	RzThreadQueue *unmatch = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, NULL);
-	RzAtomicBool *loop = rz_atomic_bool_new(true);
-	if (!lock_a || !lock_b || !queue || !matches || !unmatch || !loop) {
-		rz_th_lock_free(lock_a);
-		lock_a = NULL;
-		rz_th_lock_free(lock_b);
-		rz_th_queue_free(queue);
-		rz_th_queue_free(matches);
-		rz_th_queue_free(unmatch);
-		rz_atomic_bool_free(loop);
-		return false;
-	}
-	context->queue = queue;
+	context->queue = rz_th_queue_from_list(list_a, NULL);
 	context->list_b = list_b;
-	context->matches = matches;
-	context->unmatch = unmatch;
+	context->matches = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, free);
+	context->unmatch = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, NULL);
 	context->alloc = alloc_cb;
-	context->lock_a = lock_a;
-	context->lock_b = lock_b;
+	context->lock_a = rz_th_lock_new(true);
+	context->lock_b = analysis_a == analysis_b ? context->lock_a : rz_th_lock_new(true);
 	context->analysis_a = analysis_a;
 	context->analysis_b = analysis_b;
-	context->loop = loop;
-	return true;
+	context->loop = rz_atomic_bool_new(true);
+	return context->queue && context->matches && context->unmatch && context->lock_a && context->lock_b && context->loop;
 }
 
 static void shared_context_fini(SharedContext *context) {
@@ -79,6 +64,7 @@ static void shared_context_fini(SharedContext *context) {
 	if (context->lock_a != context->lock_b) {
 		rz_th_lock_free(context->lock_b);
 	}
+	rz_atomic_bool_free(context->loop);
 }
 
 static bool shared_context_alloc_a(SharedContext *context, void *ptr, ut8 **buffer, ut32 *buf_sz) {
@@ -95,7 +81,8 @@ static bool shared_context_alloc_b(SharedContext *context, void *ptr, ut8 **buff
 	return res;
 }
 
-static bool basic_block_data_new(RzAnalysis *analysis, RzAnalysisBlock *bb, ut8 **buffer, ut32 *buf_sz) {
+static bool basic_block_data_new(RzAnalysis *analysis, void *block, ut8 **buffer, ut32 *buf_sz) {
+	RzAnalysisBlock *bb = block;
 	rz_return_val_if_fail(analysis && bb && buffer && buf_sz, false);
 	ut8 *data = NULL;
 
@@ -114,7 +101,8 @@ fail:
 	return false;
 }
 
-static bool function_data_new(RzAnalysis *analysis, RzAnalysisFunction *fcn, ut8 **buffer, ut32 *buf_sz) {
+static bool function_data_new(RzAnalysis *analysis, void *function, ut8 **buffer, ut32 *buf_sz) {
+	RzAnalysisFunction *fcn = function;
 	rz_return_val_if_fail(analysis && fcn && buffer && buf_sz, false);
 	size_t size = 0, current = 0;
 	ut8 *data = NULL;
@@ -190,7 +178,7 @@ fail:
  */
 RZ_API double rz_analysis_similarity_basic_block(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisBlock *bb_a, RZ_NONNULL RzAnalysisBlock *bb_b) {
 	rz_return_val_if_fail(analysis && bb_a && bb_b, -1.0);
-	return analysis_similarity_generic(analysis, bb_a, analysis, bb_b, (AllocateBuffer)basic_block_data_new);
+	return analysis_similarity_generic(analysis, bb_a, analysis, bb_b, basic_block_data_new);
 }
 
 /**
@@ -204,7 +192,7 @@ RZ_API double rz_analysis_similarity_basic_block(RZ_NONNULL RzAnalysis *analysis
  */
 RZ_API double rz_analysis_similarity_function(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn_a, RZ_NONNULL RzAnalysisFunction *fcn_b) {
 	rz_return_val_if_fail(analysis && fcn_a && fcn_b, -1.0);
-	return analysis_similarity_generic(analysis, fcn_a, analysis, fcn_b, (AllocateBuffer)function_data_new);
+	return analysis_similarity_generic(analysis, fcn_a, analysis, fcn_b, function_data_new);
 }
 
 /**
@@ -219,7 +207,7 @@ RZ_API double rz_analysis_similarity_function(RZ_NONNULL RzAnalysis *analysis, R
  */
 RZ_API double rz_analysis_similarity_basic_block_2(RZ_NONNULL RzAnalysis *analysis_a, RZ_NONNULL RzAnalysisBlock *bb_a, RZ_NONNULL RzAnalysis *analysis_b, RZ_NONNULL RzAnalysisBlock *bb_b) {
 	rz_return_val_if_fail(analysis_a && analysis_b && bb_a && bb_b, -1.0);
-	return analysis_similarity_generic(analysis_a, bb_a, analysis_b, bb_b, (AllocateBuffer)basic_block_data_new);
+	return analysis_similarity_generic(analysis_a, bb_a, analysis_b, bb_b, basic_block_data_new);
 }
 
 /**
@@ -234,7 +222,7 @@ RZ_API double rz_analysis_similarity_basic_block_2(RZ_NONNULL RzAnalysis *analys
  */
 RZ_API double rz_analysis_similarity_function_2(RZ_NONNULL RzAnalysis *analysis_a, RZ_NONNULL RzAnalysisFunction *fcn_a, RZ_NONNULL RzAnalysis *analysis_b, RZ_NONNULL RzAnalysisFunction *fcn_b) {
 	rz_return_val_if_fail(analysis_a && analysis_b && fcn_a && fcn_b, -1.0);
-	return analysis_similarity_generic(analysis_a, fcn_a, analysis_b, fcn_b, (AllocateBuffer)function_data_new);
+	return analysis_similarity_generic(analysis_a, fcn_a, analysis_b, fcn_b, function_data_new);
 }
 
 static RZ_OWN RzAnalysisMatchPair *match_pair_new(const void *pair_a, const void *pair_b, double similarity) {
@@ -273,14 +261,13 @@ static RZ_OWN RzAnalysisMatchResult *analysis_match_result_new(RZ_NONNULL RzAnal
 	RzListIter *iter;
 	RzAnalysisMatchPair *pair = NULL;
 	RzAnalysisMatchResult *result = NULL;
-	RzList *unmatch_a = rz_list_newf((RzListFree)free);
 	RzList *unmatch_b = rz_list_clone(list_b);
 	RzThreadPool *pool = rz_th_pool_new(RZ_THREAD_N_CORES_ALL_AVAILABLE);
 	RzThread *user_thread = NULL;
 	SharedContext shared = { 0 };
 	MatchUIInfo ui_info = { 0 };
 
-	if (!unmatch_a || !unmatch_b || !pool || !shared_context_init(&shared, opt->analysis_a, opt->analysis_b, list_a, list_b, alloc_cb)) {
+	if (!unmatch_b || !pool || !shared_context_init(&shared, opt->analysis_a, opt->analysis_b, list_a, list_b, alloc_cb)) {
 		RZ_LOG_ERROR("analysis_match: cannot initialize search context\n");
 		goto fail;
 	}
@@ -306,11 +293,12 @@ static RZ_OWN RzAnalysisMatchResult *analysis_match_result_new(RZ_NONNULL RzAnal
 
 	rz_th_queue_close_when_empty(shared.queue);
 	rz_th_pool_wait(pool);
+	if (user_thread) {
+		rz_th_wait(user_thread);
+	}
 
 	if (!rz_atomic_bool_get(shared.loop)) {
-		if (user_thread) {
-			rz_th_wait(user_thread);
-		}
+		// cancelled by the callback
 		goto fail;
 	}
 
@@ -324,7 +312,6 @@ static RZ_OWN RzAnalysisMatchResult *analysis_match_result_new(RZ_NONNULL RzAnal
 	result->unmatch_b = unmatch_b;
 
 	if (user_thread) {
-		rz_th_wait(user_thread);
 		opt->callback(0, rz_list_length(result->matches), opt->user);
 	}
 
@@ -341,7 +328,6 @@ static RZ_OWN RzAnalysisMatchResult *analysis_match_result_new(RZ_NONNULL RzAnal
 fail:
 	rz_th_pool_free(pool);
 	shared_context_fini(&shared);
-	rz_list_free(unmatch_a);
 	rz_list_free(unmatch_b);
 	rz_th_free(user_thread);
 	return NULL;
@@ -427,7 +413,7 @@ static void *analysis_match_basic_blocks(SharedContext *shared) {
  * \param      fcn_b  The input function B
  * \param      opt    The RzAnalysisMatchOpt struct to use
  *
- * \return     On success returns a valid pointer to RzAnalysisMatchResult otherwise NULL
+ * \return     On success returns a valid pointer to RzAnalysisMatchResult, NULL on failure or if the callback of \p opt cancels
  */
 RZ_API RZ_OWN RzAnalysisMatchResult *rz_analysis_match_basic_blocks(RZ_NONNULL RzAnalysisFunction *fcn_a, RZ_NONNULL RzAnalysisFunction *fcn_b, RZ_NONNULL RzAnalysisMatchOpt *opt) {
 	rz_return_val_if_fail(opt && opt->analysis_a && opt->analysis_b && fcn_a && fcn_b, NULL);
@@ -452,7 +438,7 @@ RZ_API RZ_OWN RzAnalysisMatchResult *rz_analysis_match_basic_blocks(RZ_NONNULL R
 		rz_list_append(list_b, *it);
 	}
 
-	RzAnalysisMatchResult *res = analysis_match_result_new(opt, list_a, list_b, (RzThreadFunction)analysis_match_basic_blocks, (AllocateBuffer)basic_block_data_new);
+	RzAnalysisMatchResult *res = analysis_match_result_new(opt, list_a, list_b, (RzThreadFunction)analysis_match_basic_blocks, basic_block_data_new);
 	rz_list_free(list_a);
 	rz_list_free(list_b);
 	return res;
@@ -522,55 +508,65 @@ static void *analysis_match_functions(SharedContext *shared) {
 	return NULL;
 }
 
+// Compares each function of the queue, which is the input B, with the only one of the input A.
 static void *analysis_match_one_function(SharedContext *shared) {
 	RzAnalysisFunction *fcn_a = NULL, *fcn_b = NULL;
 	RzAnalysisMatchPair *pair = NULL;
 	ut32 size_a = 0, size_b = 0;
 	ut8 *buf_a = NULL, *buf_b = NULL;
 
-	fcn_b = rz_list_first_val(shared->list_b);
-	if (!shared_context_alloc_a(shared, fcn_b, &buf_b, &size_b)) {
-		RZ_LOG_ERROR("analysis_match: cannot allocate buffer for function %s (B)\n", fcn_b->name);
-		return NULL;
+	fcn_a = rz_list_first_val(shared->list_b);
+	if (!shared_context_alloc_a(shared, fcn_a, &buf_a, &size_a)) {
+		RZ_LOG_ERROR("analysis_match: cannot allocate buffer for function %s (A)\n", fcn_a->name);
 	}
 
-	while ((fcn_a = shared_queue_pop(shared))) {
-		if (!shared_context_alloc_b(shared, fcn_a, &buf_a, &size_a)) {
-			RZ_LOG_ERROR("analysis_match: cannot allocate buffer for function %s (A)\n", fcn_a->name);
-			free(buf_b);
-			return NULL;
+	// always empty the queue, because the other threads wait for that.
+	while ((fcn_b = shared_queue_pop(shared))) {
+		if (!buf_a) {
+			rz_th_queue_push(shared->unmatch, fcn_b, true);
+			continue;
+		}
+		if (!shared_context_alloc_b(shared, fcn_b, &buf_b, &size_b)) {
+			RZ_LOG_ERROR("analysis_match: cannot allocate buffer for function %s (B)\n", fcn_b->name);
+			rz_th_queue_push(shared->unmatch, fcn_b, true);
+			continue;
 		}
 
-		double similarity = calculate_similarity(buf_a, size_a, buf_b, size_b);
-		free(buf_a);
+		double similarity = calculate_similarity(buf_b, size_b, buf_a, size_a);
+		free(buf_b);
 
-		if (!(pair = match_pair_new(fcn_a, fcn_b, similarity))) {
+		if (!(pair = match_pair_new(fcn_b, fcn_a, similarity))) {
 			RZ_LOG_ERROR("analysis_match: cannot allocate match pair\n");
-			free(buf_b);
-			return NULL;
+			rz_th_queue_push(shared->unmatch, fcn_b, true);
+			continue;
 		}
 		rz_th_queue_push(shared->matches, pair, true);
 	}
 
-	free(buf_b);
+	free(buf_a);
 	return NULL;
 }
 
 /**
  * \brief      Finds matching functions of 2 given lists of functions using the same RzAnalysis core
  *
+ * If \p list_a has only one function, then the result has a pair of it with each function of
+ * \p list_b that can be read, also with the ones that are not similar. The inputs are swapped in this
+ * result: pair_a and unmatch_a are from \p list_b, pair_b and unmatch_b from \p list_a.
+ *
  * \param      list_a  The input list A of functions
  * \param      list_b  The input list B of functions
  * \param      opt     The RzAnalysisMatchOpt struct to use
  *
- * \return     On success returns a valid pointer to RzAnalysisMatchResult otherwise NULL
+ * \return     On success returns a valid pointer to RzAnalysisMatchResult, NULL on failure or if the callback of \p opt cancels
  */
 RZ_API RZ_OWN RzAnalysisMatchResult *rz_analysis_match_functions(RzList /*<RzAnalysisFunction *>*/ *list_a, RzList /*<RzAnalysisFunction *>*/ *list_b, RZ_NONNULL RzAnalysisMatchOpt *opt) {
 	rz_return_val_if_fail(opt && opt->analysis_a && opt->analysis_b && list_a && list_b, NULL);
 	if (rz_list_length(list_a) == 1) {
-		return analysis_match_result_new(opt, list_b, list_a, (RzThreadFunction)analysis_match_one_function, (AllocateBuffer)function_data_new);
+		// the threads share the work of list_b, so the inputs are swapped.
+		return analysis_match_result_new(opt, list_b, list_a, (RzThreadFunction)analysis_match_one_function, function_data_new);
 	}
-	return analysis_match_result_new(opt, list_a, list_b, (RzThreadFunction)analysis_match_functions, (AllocateBuffer)function_data_new);
+	return analysis_match_result_new(opt, list_a, list_b, (RzThreadFunction)analysis_match_functions, function_data_new);
 }
 
 /**

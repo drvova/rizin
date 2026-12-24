@@ -776,6 +776,292 @@ static bool test_x86_chkstk_stack_delta(void) {
 	mu_end;
 }
 
+static bool test_var_storage_cmp(void) {
+	RzAnalysisVarStorage a, b;
+	rz_analysis_var_storage_init_stack(&a, 8);
+	rz_analysis_var_storage_init_stack(&b, 8 + (1LL << 32));
+	mu_assert_false(rz_analysis_var_storage_equals(&a, &b), "all bits of a stack offset are compared");
+	rz_analysis_var_storage_init_stack(&b, 1LL << 31);
+	mu_assert_true(rz_analysis_var_storage_cmp(&a, &b) < 0, "lower stack offset first");
+	mu_assert_true(rz_analysis_var_storage_cmp(&b, &a) > 0, "higher stack offset last");
+
+	rz_analysis_var_storage_init_composite(&a);
+	rz_analysis_var_storage_init_composite(&b);
+	for (ut32 i = 0; i < 9; i++) {
+		RzAnalysisVarStoragePiece piece = { .offset_in_bits = i * 32, .size_in_bits = 32 };
+		piece.storage = RZ_NEW0(RzAnalysisVarStorage);
+		rz_analysis_var_storage_init_stack(piece.storage, i * 4);
+		rz_vector_push(a.composite, &piece);
+		if (i < 2) {
+			piece.storage = RZ_NEW0(RzAnalysisVarStorage);
+			rz_analysis_var_storage_init_stack(piece.storage, i * 4);
+			rz_vector_push(b.composite, &piece);
+		}
+	}
+	mu_assert_true(rz_analysis_var_storage_cmp(&a, &b) > 0, "composite with more pieces");
+	mu_assert_true(rz_analysis_var_storage_cmp(&b, &a) < 0, "composite with less pieces");
+	rz_analysis_var_storage_fini(&a);
+	rz_analysis_var_storage_fini(&b);
+	mu_end;
+}
+
+static bool test_var_overlaps_up_to_return_address(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "fcn", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisVarStorage stor;
+	rz_analysis_var_storage_init_stack(&stor, -0x18);
+	mu_assert_notnull(set_var_str(fcn, &stor, "int64_t", 0, "below"), "var below the array");
+	rz_analysis_var_storage_init_stack(&stor, -8);
+	mu_assert_notnull(set_var_str(fcn, &stor, "int64_t", 0, "inside"), "var inside of the array");
+	rz_analysis_var_storage_init_stack(&stor, 8);
+	mu_assert_notnull(set_var_str(fcn, &stor, "int64_t", 0, "above"), "var above the array");
+	rz_analysis_var_storage_init_stack(&stor, -0x10);
+	mu_assert_notnull(set_var_str(fcn, &stor, "char [16]", 0, "buf"), "array which ends at offset 0");
+	mu_assert_notnull(rz_analysis_function_get_var_byname(fcn, "below"), "var below is kept");
+	mu_assert_null(rz_analysis_function_get_var_byname(fcn, "inside"), "overlaid var is deleted");
+	mu_assert_notnull(rz_analysis_function_get_var_byname(fcn, "above"), "var above is kept");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static void composite_of_reg(RzAnalysisVarStorage *stor, const char *reg) {
+	rz_analysis_var_storage_init_composite(stor);
+	RzAnalysisVarStoragePiece piece = { .size_in_bits = 64, .storage = RZ_NEW0(RzAnalysisVarStorage) };
+	rz_analysis_var_storage_init_reg(piece.storage, reg);
+	rz_vector_push(stor->composite, &piece);
+}
+
+// The leak of the replaced storage is only visible to LeakSanitizer.
+static bool test_function_set_var_replaces_composite(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "fcn", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisVarStorage stor;
+	composite_of_reg(&stor, "rax");
+	RzAnalysisVar *var = rz_analysis_function_set_var(fcn, &stor, NULL, 4, "first");
+	mu_assert_notnull(var, "create var");
+	composite_of_reg(&stor, "rax");
+	mu_assert_ptreq(rz_analysis_function_set_var(fcn, &stor, NULL, 4, "second"), var, "same storage, same var");
+	mu_assert_ptreq(var->storage.composite, stor.composite, "the storage was replaced");
+	mu_assert_ptreq(rz_analysis_function_set_var(fcn, &var->storage, NULL, 4, "third"), var, "storage of the var itself");
+	mu_assert_ptreq(var->storage.composite, stor.composite, "the storage was kept");
+	mu_assert_streq(var->name, "third", "the name was replaced");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_extract_rarg_call(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+	rz_analysis_cc_set(analysis, "rax testcc(rdi, rsi)");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "caller", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	fcn->cc = rz_str_constpool_get(&analysis->constpool, "testcc");
+	RzAnalysisFunction *callee = rz_analysis_create_function(analysis, "callee", 0x200, RZ_ANALYSIS_FCN_TYPE_FCN);
+	callee->cc = NULL;
+
+	int reg_set[RZ_ANALYSIS_CC_MAXARG + 2] = { 0 };
+	int count = 0;
+	RzAnalysisOp op;
+	rz_analysis_op_init(&op);
+	op.type = RZ_ANALYSIS_OP_TYPE_CALL;
+	op.addr = 0x100;
+	op.jump = 0x200;
+	rz_analysis_extract_rarg(analysis, &op, fcn, reg_set, &count);
+	mu_assert_eq(count, 0, "callee without a calling convention");
+	op.jump = 0x300;
+	rz_analysis_extract_rarg(analysis, &op, fcn, reg_set, &count);
+	mu_assert_eq(count, 0, "callee which is not known, analysis without a core");
+
+	callee->cc = fcn->cc;
+	RzAnalysisVarStorage stor;
+	rz_analysis_var_storage_init_reg(&stor, "rdi");
+	mu_assert_notnull(rz_analysis_function_set_var(callee, &stor, NULL, 8, "fd"), "arg of the callee");
+	op.jump = 0x200;
+	rz_analysis_extract_rarg(analysis, &op, fcn, reg_set, &count);
+	mu_assert_eq(count, 1, "arg which is passed on");
+	RzAnalysisVar *var = rz_analysis_function_get_reg_var_at(fcn, "rdi");
+	mu_assert_notnull(var, "arg which is passed on");
+	mu_assert_streq(var->name, "fd", "name of the arg of the callee");
+
+	// Debug info can describe more args in registers than the calling convention
+	rz_analysis_cc_set(analysis, "rax testcc(rdi, rsi, stack)");
+	const char *regs[] = { "rsi", "rdx", "rcx" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(regs); i++) {
+		rz_analysis_var_storage_init_reg(&stor, regs[i]);
+		var = rz_analysis_function_set_var(callee, &stor, NULL, 8, regs[i]);
+		mu_assert_notnull(var, "arg of the callee");
+		var->kind = RZ_ANALYSIS_VAR_KIND_FORMAL_PARAMETER;
+	}
+	memset(reg_set, 0, sizeof(reg_set));
+	count = 0;
+	rz_analysis_extract_rarg(analysis, &op, fcn, reg_set, &count);
+	mu_assert_null(rz_analysis_function_get_reg_var_at(fcn, "stack"), "the stack is not a register");
+	mu_assert_eq(count, 2, "not more args than the calling convention has");
+	rz_analysis_op_fini(&op);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_extract_vars_bits_below_byte(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+	char *error = NULL;
+	rz_type_parse_string(analysis->typedb, "int nibble(char a, char b);", &error);
+	mu_assert_null(error, "parse the function type");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "nibble", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisOp op = { 0 };
+	// mov rax, [rsp + 2]
+	const ut8 bytes[] = { 0x48, 0x8b, 0x44, 0x24, 0x02 };
+	mu_assert_eq(rz_analysis_op(analysis, &op, 0x100, bytes, sizeof(bytes), RZ_ANALYSIS_OP_MASK_VAL), sizeof(bytes), "decode stack load");
+	// The i4004 has 4 bits
+	fcn->bits = 4;
+	rz_analysis_extract_vars(analysis, fcn, &op, 0);
+	RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(fcn, 2);
+	mu_assert_notnull(var, "arg on the stack");
+	mu_assert_streq(var->name, "b", "arg after the one of a byte");
+	rz_analysis_op_fini(&op);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_vars_cache_order(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+	rz_analysis_cc_set(analysis, "rax testcc(rdi, rsi)");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "fcn", 0x100, RZ_ANALYSIS_FCN_TYPE_FCN);
+	fcn->cc = rz_str_constpool_get(&analysis->constpool, "testcc");
+	const struct {
+		const char *reg;
+		RzStackAddr stack;
+		const char *name;
+	} vars[] = {
+		{ "r10", 0, "local_reg" },
+		{ NULL, -8, "local_stack" },
+		{ "rsi", 0, "second" },
+		{ NULL, 8, "arg_stack" },
+		{ "rdi", 0, "first" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(vars); i++) {
+		RzAnalysisVarStorage stor;
+		if (vars[i].reg) {
+			rz_analysis_var_storage_init_reg(&stor, vars[i].reg);
+		} else {
+			rz_analysis_var_storage_init_stack(&stor, vars[i].stack);
+		}
+		mu_assert_notnull(rz_analysis_function_set_var(fcn, &stor, NULL, 8, vars[i].name), "create var");
+	}
+	RzAnalysisFcnVarsCache cache;
+	rz_analysis_fcn_vars_cache_init(analysis, &cache, fcn);
+	const char *expect[] = { "local_reg", "first", "second", "local_stack", "arg_stack" };
+	const char *expect_args[] = { "first", "second", "arg_stack" };
+	mu_assert_eq(rz_list_length(cache.sorted_vars), RZ_ARRAY_SIZE(expect), "all vars");
+	mu_assert_eq(rz_list_length(cache.arg_vars), 3, "args only");
+	RzListIter *it;
+	RzAnalysisVar *var;
+	size_t i = 0;
+	rz_list_foreach (cache.sorted_vars, it, var) {
+		mu_assert_streq(var->name, expect[i++], "order of the storage");
+	}
+	i = 0;
+	rz_list_foreach (cache.arg_vars, it, var) {
+		mu_assert_streq(var->name, expect_args[i++], "order of the args");
+	}
+	rz_analysis_fcn_vars_cache_fini(&cache);
+
+	RzAnalysisDwarfVariable low = { .offset = 0x10 }, high = { .offset = 0x80000020 }, higher = { .offset = 0x100000008 };
+	RzAnalysisDwarfVariable *dw_vars[] = { &higher, &low, &high };
+	RzAnalysisFunction *dbg = rz_analysis_create_function(analysis, "dbg", 0x200, RZ_ANALYSIS_FCN_TYPE_FCN);
+	for (i = 0; i < RZ_ARRAY_SIZE(dw_vars); i++) {
+		RzAnalysisVarStorage stor;
+		rz_analysis_var_storage_init_stack(&stor, -8 * (st64)(i + 1));
+		char name[16];
+		var = rz_analysis_function_set_var(dbg, &stor, NULL, 8, rz_strf(name, "v%d", (int)i));
+		var->origin.kind = RZ_ANALYSIS_VAR_ORIGIN_DWARF;
+		var->origin.dw_var = dw_vars[i];
+	}
+	rz_analysis_fcn_vars_cache_init(analysis, &cache, dbg);
+	const RzAnalysisDwarfVariable *dw_expect[] = { &low, &high, &higher };
+	i = 0;
+	rz_list_foreach (cache.sorted_vars, it, var) {
+		mu_assert_ptreq(var->origin.dw_var, dw_expect[i++], "order of the DIE offsets");
+	}
+	rz_analysis_fcn_vars_cache_fini(&cache);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_var_storage_dump_pending(void) {
+	RzAnalysisVar var = { 0 };
+	RzAnalysisVarStorage stor = { .type = RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING };
+	RzAnalysisDwarfVariable dw_var = { .offset = 42 };
+	var.origin.kind = RZ_ANALYSIS_VAR_ORIGIN_DWARF;
+	const struct {
+		RzAnalysisDwarfVariable *dw_var;
+		const char *expect;
+	} cases[] = {
+		{ &dw_var, "{\"storage\":{\"type\":\"eval_pending\",\"eval_pending\":42}}" },
+		// A project has no debug info
+		{ NULL, "{\"storage\":{\"type\":\"eval_pending\",\"eval_pending\":null}}" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		var.origin.dw_var = cases[i].dw_var;
+		PJ *pj = pj_new();
+		pj_o(pj);
+		rz_analysis_var_storage_dump_pj(pj, &var, &stor);
+		pj_end(pj);
+		mu_assert_streq(pj_string(pj), cases[i].expect, "pending storage");
+		pj_free(pj);
+	}
+	mu_end;
+}
+
+static bool test_global_var_same_address(void) {
+	RzCore *core = rz_core_new();
+	RzAnalysis *analysis = core->analysis;
+	RzTypeParser *parser = analysis->typedb->parser;
+	mu_assert_true(rz_analysis_var_global_create(analysis, "first", rz_type_parse_string_single(parser, "struct unknown", NULL), 0x100), "global var of unknown size");
+	mu_assert_false(rz_analysis_var_global_create(analysis, "second", rz_type_parse_string_single(parser, "struct unknown", NULL), 0x100), "another one at the same address");
+	mu_assert_null(rz_analysis_var_global_get_byname(analysis, "second"), "the other one was not added");
+	RzAnalysisVarGlobal *var = rz_analysis_var_global_get_byaddr_at(analysis, 0x100);
+	mu_assert_notnull(var, "the first one exists");
+	mu_assert_streq(var->name, "first", "the first one exists");
+
+	mu_assert_true(rz_analysis_var_global_create(analysis, "last", rz_type_parse_string_single(parser, "uint64_t", NULL), UT64_MAX - 7), "global var at the end");
+	mu_assert_ptreq(rz_analysis_var_global_get_byaddr_in(analysis, UT64_MAX), rz_analysis_var_global_get_byname(analysis, "last"), "its last byte");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_global_var_rename(void) {
+	RzCore *core = rz_core_new();
+	RzAnalysis *analysis = core->analysis;
+	RzTypeParser *parser = analysis->typedb->parser;
+	mu_assert_true(rz_analysis_var_global_create(analysis, "foo", rz_type_parse_string_single(parser, "int", NULL), 0x100), "create");
+	mu_assert_true(rz_analysis_var_global_create(analysis, "bar", rz_type_parse_string_single(parser, "int", NULL), 0x200), "create");
+	mu_assert_false(rz_analysis_var_global_rename(analysis, "foo", "bar"), "name is taken");
+	RzAnalysisVarGlobal *foo = rz_analysis_var_global_get_byname(analysis, "foo");
+	mu_assert_notnull(foo, "failed rename");
+	mu_assert_streq(foo->name, "foo", "failed rename keeps the name");
+	mu_assert_true(rz_analysis_var_global_delete(analysis, foo), "delete");
+	mu_assert_null(rz_analysis_var_global_get_byname(analysis, "foo"), "the var itself was deleted");
+	RzAnalysisVarGlobal *bar = rz_analysis_var_global_get_byname(analysis, "bar");
+	mu_assert_notnull(bar, "the other one was not deleted");
+	mu_assert_ptreq(rz_analysis_var_global_get_byaddr_at(analysis, 0x200), bar, "the other one was not deleted");
+	mu_assert_true(rz_analysis_var_global_rename(analysis, bar->name, "baz"), "rename by the name of the var itself");
+	mu_assert_ptreq(rz_analysis_var_global_get_byname(analysis, "baz"), bar, "new name");
+	mu_assert_null(rz_analysis_var_global_get_byname(analysis, "bar"), "old name");
+	mu_assert_streq(bar->name, "baz", "new name");
+	mu_assert_notnull(rz_analysis_var_global_get_flag_item(bar), "flag has the new name as well");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
@@ -789,6 +1075,15 @@ int all_tests() {
 	mu_run_test(test_stack_access_width_and_sp);
 	mu_run_test(test_stack_access_unknown_or_indexed);
 	mu_run_test(test_rz_analysis_var_is_arg);
+	mu_run_test(test_var_storage_cmp);
+	mu_run_test(test_var_overlaps_up_to_return_address);
+	mu_run_test(test_function_set_var_replaces_composite);
+	mu_run_test(test_extract_rarg_call);
+	mu_run_test(test_extract_vars_bits_below_byte);
+	mu_run_test(test_vars_cache_order);
+	mu_run_test(test_var_storage_dump_pending);
+	mu_run_test(test_global_var_same_address);
+	mu_run_test(test_global_var_rename);
 	return tests_passed != tests_run;
 }
 
