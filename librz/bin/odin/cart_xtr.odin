@@ -65,7 +65,17 @@ extract_from_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer, index: c.int) 
 
 @(private = "file")
 extract_all_from_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer) -> ^util.List {
-	return mach0_xtr_extract_all(bin, buffer, extract_from_buffer, false)
+	data := extract_from_buffer(bin, buffer, 0)
+	if data == nil {
+		return nil
+	}
+	list := util.rz_list_newf(rz_bin_xtrdata_free)
+	if list == nil {
+		rz_bin_xtrdata_free(data)
+		return nil
+	}
+	util.rz_list_append(list, data)
+	return list
 }
 
 @(export)

@@ -1380,6 +1380,72 @@ bool test_sep64_malformed(void) {
 	mu_end;
 }
 
+#define FAT_SLICE 0x300
+
+// Writes a fat file with one Mach-O file of a type
+static void init_fatmach0(ut8 *raw, ut32 type) {
+	memset(raw, 0, SEP64_SIZE);
+	rz_write_be32(raw + 0x00, FAT_MAGIC);
+	rz_write_be32(raw + 0x04, 1);
+	rz_write_be32(raw + 0x10, FAT_SLICE); // offset
+	rz_write_be32(raw + 0x14, SEP64_SIZE - FAT_SLICE); // size
+	write_header_64(raw + FAT_SLICE, CPU_TYPE_ARM64, 0, 0, 0);
+	rz_write_le32(raw + FAT_SLICE + 0x0c, type);
+}
+
+/** The slices belong to the opened buffer, not to the current file or its extractor. */
+bool test_xtr_with_other_current_file(void) {
+	RzBin *bin = rz_bin_new();
+	ut8 *raw = malloc(SEP64_SIZE);
+	mu_assert_notnull(raw, "alloc");
+	const struct {
+		const char *name;
+		const char *plugin;
+		ut32 type; ///< type of the Mach-O file, 0 for a SEP file
+		ut64 kernel; ///< address of the kernel of the SEP file
+	} files[] = {
+		{ "fat 1", "xtr.fatmach0", MH_EXECUTE, 0 },
+		{ "sep 1", "xtr.sep64", 0, SEP64_KERNEL },
+		{ "fat 2", "xtr.fatmach0", MH_DYLIB, 0 },
+		{ "sep 2", "xtr.sep64", 0, SEP64_INIT },
+	};
+	RzBinFile current = { 0 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(files); i++) {
+		if (files[i].type) {
+			init_fatmach0(raw, files[i].type);
+		} else {
+			init_sep64(raw);
+			rz_write_le64(raw + SEP64_HEADER + 24, files[i].kernel);
+		}
+		RzBuffer *buf = rz_buf_new_with_bytes(raw, SEP64_SIZE);
+		const int references = buf->refctr;
+		// no current file for the first one, then always the same one
+		bin->cur = i ? &current : NULL;
+		const RzBinXtrPlugin *plugin = rz_bin_xtrplugin_get(bin, files[i].plugin);
+		mu_assert_notnull(plugin, "plugin");
+		mu_assert_true(plugin->check_buffer(buf), files[i].name);
+		RzList *list = plugin->extractall_from_buffer(bin, buf);
+		mu_assert_eq(rz_list_length(list), files[i].type ? 1 : 4, files[i].name);
+		RzBinXtrData *data = rz_list_get_n(list, files[i].type ? 0 : 1);
+		mu_assert_eq(data->offset, files[i].type ? FAT_SLICE : files[i].kernel, "offset");
+		if (files[i].type) {
+			mu_assert_streq(data->metadata->type, files[i].type == MH_DYLIB ? "Dynamically bound shared library" : "Executable file", "type");
+		}
+		RzBinXtrData *single = plugin->extract_from_buffer(bin, buf, files[i].type ? 0 : 1);
+		mu_assert_notnull(single, "single slice");
+		mu_assert_eq(single->offset, data->offset, "offset of the single slice");
+		mu_assert_streq(single->metadata->type, data->metadata->type, "type of the single slice");
+		rz_bin_xtrdata_free(single);
+		rz_list_free(list);
+		mu_assert_eq(buf->refctr, references, "references to the buffer");
+		rz_buf_free(buf);
+	}
+	bin->cur = NULL;
+	free(raw);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 #if !RZ_SYS_ENDIAN
@@ -1419,6 +1485,7 @@ bool all_tests() {
 	mu_run_test(test_fatmach0_slice_without_header);
 	mu_run_test(test_sep64_slices);
 	mu_run_test(test_sep64_malformed);
+	mu_run_test(test_xtr_with_other_current_file);
 	return tests_passed != tests_run;
 }
 
