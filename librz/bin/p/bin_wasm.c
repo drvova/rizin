@@ -248,7 +248,7 @@ static RzPVector /*<RzBinImport *>*/ *imports(RzBinFile *bf) {
 		}
 		ptr->name = rz_str_dup(import->field_str);
 		ptr->classname = rz_str_dup(import->module_str);
-		ptr->ordinal = i;
+		ptr->ordinal = i++;
 		ptr->bind = "NONE";
 		switch (import->kind) {
 		case RZ_BIN_WASM_EXTERNALKIND_Function:
