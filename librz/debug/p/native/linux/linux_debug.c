@@ -687,9 +687,11 @@ static bool linux_attach_single_pid(RzDebug *dbg, int ptid) {
 			return false;
 		}
 
-		// Make sure SIGSTOP is delivered and wait for it since we can't affect the pid
-		// until it hits SIGSTOP.
-		if (!linux_stop_thread(dbg, ptid)) {
+		// Wait until the SIGSTOP of PTRACE_ATTACH is delivered, since we can't affect the pid before.
+		// Another SIGSTOP could arrive after the first one and stop the thread again when it continues.
+		int status;
+		if (waitpid(ptid, &status, __WALL) != ptid) {
+			perror("waitpid");
 			RZ_LOG_ERROR("Could not stop pid (%d)\n", ptid);
 			return false;
 		}
@@ -1411,12 +1413,12 @@ RzList /*<RzDebugDesc *>*/ *linux_desc_list(int pid) {
 		}
 		memcpy(file, path, len);
 		memcpy(file + len, de->d_name, len2 + 1);
-		buf[0] = 0;
-		if (readlink(file, buf, sizeof(buf) - 1) == -1) {
+		ssize_t target_len = readlink(file, buf, sizeof(buf) - 1);
+		if (target_len == -1) {
 			// The process closed the descriptor after readdir().
 			continue;
 		}
-		buf[sizeof(buf) - 1] = 0;
+		buf[target_len] = 0;
 		type = perm = 0;
 		if (stat(file, &st) != -1) {
 			type = S_ISFIFO(st.st_mode)    ? 'P'

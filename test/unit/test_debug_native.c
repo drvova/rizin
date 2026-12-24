@@ -358,6 +358,8 @@ static void child_with_files(Shared *shared) {
 static bool test_descriptors(void) {
 	const char types[] = { '-', 'C', 'P', 'S', '-' };
 	const int perms[] = { RZ_PERM_R, RZ_PERM_W, RZ_PERM_R, RZ_PERM_RW, RZ_PERM_R };
+	// Each of them comes after a longer path.
+	const char *paths[] = { NULL, "/dev/null", NULL, NULL, "/" };
 	Debugger d;
 	int pid = start_child(child_with_files);
 	debugger_init(&d);
@@ -373,6 +375,9 @@ static bool test_descriptors(void) {
 			if (desc->fd == shared->fds[i]) {
 				mu_assert_eq(desc->type, types[i], desc->path);
 				mu_assert_eq(desc->perm, perms[i], desc->path);
+				if (paths[i]) {
+					mu_assert_streq(desc->path, paths[i], "path");
+				}
 				found++;
 			}
 		}
@@ -592,6 +597,36 @@ static bool test_library_breakpoint(void) {
 	}
 	debugger_fini(&d);
 	end_child(pid);
+	mu_end;
+}
+
+static void child_busy(Shared *shared) {
+	while (true) {
+		shared->ready = 1;
+	}
+}
+
+/// Whether the debugger stops a process with one signal depends on the time, so attach to many.
+static bool test_attach_leaves_no_signal(void) {
+	const ut64 stop_signal = 1ULL << (SIGSTOP - 1);
+	int pending = 0;
+	for (int i = 0; i < 200; i++) {
+		Debugger d;
+		int pid = start_child(child_busy);
+		debugger_init(&d);
+		rz_debug_attach(d.dbg, pid);
+		char path[64];
+		char *status = rz_file_slurp(rz_strf(path, "/proc/%d/status", pid), NULL);
+		const char *field = status ? strstr(status, "\nSigPnd:") : NULL;
+		mu_assert_notnull(field, "status");
+		if (strtoull(field + strlen("\nSigPnd:"), NULL, 16) & stop_signal) {
+			pending++;
+		}
+		free(status);
+		debugger_fini(&d);
+		end_child(pid);
+	}
+	mu_assert_eq(pending, 0, "processes that would stop again");
 	mu_end;
 }
 
@@ -1156,6 +1191,7 @@ static bool all_tests(void) {
 	mu_run_test(test_write_of_few_registers);
 	mu_run_test(test_ymm);
 	mu_run_test(test_library_breakpoint);
+	mu_run_test(test_attach_leaves_no_signal);
 	mu_run_test(test_follow_child);
 	mu_run_test(test_drx_list);
 	mu_run_test(test_backtrace_of_unreadable_memory);
