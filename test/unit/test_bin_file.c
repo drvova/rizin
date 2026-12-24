@@ -73,14 +73,18 @@ bool test_bin_file_delete(void) {
 	ut8 data[DATA_SIZE] = { 0 };
 	RzBin *bin = mock_bin();
 	RzBinFile *first = mock_file(bin, "first", data);
+	RzBinFile *same_name = mock_file(bin, "second", data);
 	RzBinFile *second = mock_file(bin, "second", data);
 	mu_assert_notnull(first, "first file");
+	mu_assert_notnull(same_name, "file with the same name as the second one");
 	mu_assert_notnull(second, "second file");
 	mu_assert_streq(bin->file, "second", "name of the current file");
 	const ut32 first_id = first->id;
 	const ut32 second_id = second->id;
 
 	// the name of the current file is kept if another file is deleted
+	mu_assert_true(rz_bin_file_delete(bin, same_name), "delete");
+	mu_assert_streq(bin->file, "second", "name of the current file");
 	mu_assert_true(rz_bin_file_delete(bin, first), "delete");
 	mu_assert_streq(bin->file, "second", "name of the current file");
 	mu_assert_null(rz_id_storage_get(bin->ids, first_id), "id of a deleted file");

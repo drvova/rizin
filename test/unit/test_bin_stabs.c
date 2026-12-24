@@ -115,6 +115,29 @@ bool test_stabs_array_bounds(void) {
 	mu_end;
 }
 
+/// Types without a name are numbered.
+bool test_stabs_anonymous_types(void) {
+	static const char *const names[] = { "anonymous struct 0", "anonymous union 1", "anonymous enum 2" };
+	RzBinStabs stabs = { 0 };
+	rz_vector_init(&stabs.entries, sizeof(RzBinStabsEntry), NULL, NULL);
+	push_record(&stabs, RZ_BIN_STABS_N_GSYM, "a:G(0,1)=s4x:(0,9),0,32;;");
+	push_record(&stabs, RZ_BIN_STABS_N_GSYM, "b:G(0,2)=u4x:(0,9),0,32;;");
+	push_record(&stabs, RZ_BIN_STABS_N_GSYM, "c:G(0,3)=ex:1,;");
+	RzTypeDB *typedb = rz_type_db_new();
+	RzBinStabsDebugInfo *di = rz_bin_stabs_debug_info(&stabs, typedb);
+	mu_assert_notnull(di, "debug info");
+	mu_assert_eq(rz_pvector_len(&di->symbols), RZ_ARRAY_SIZE(names), "symbols");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		RzBinStabsSymbol *symbol = rz_pvector_at(&di->symbols, i);
+		mu_assert_streq(symbol->type->identifier.name, names[i], "name");
+		mu_assert_notnull(rz_type_db_get_base_type(typedb, names[i]), "base type");
+	}
+	rz_bin_stabs_debug_info_free(di);
+	rz_type_db_free(typedb);
+	rz_vector_fini(&stabs.entries);
+	mu_end;
+}
+
 /// The Odin version has its own declarations of the structures in rz_bin_stabs.h.
 bool test_bin_stabs_layout(void) {
 	mu_assert_eq(offsetof(RzBinStabsEntry, type), 4, "RzBinStabsEntry.type");
@@ -146,6 +169,7 @@ bool all_tests() {
 	mu_run_test(test_stabs_octal_range);
 	mu_run_test(test_stabs_nested_references);
 	mu_run_test(test_stabs_array_bounds);
+	mu_run_test(test_stabs_anonymous_types);
 	return tests_passed != tests_run;
 }
 
