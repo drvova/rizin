@@ -8,6 +8,7 @@ package rz_debug
 
 import "core:c"
 import "core:sys/posix"
+import io "rz:io/odin"
 
 // Mirrors enum __ptrace_request in sys/ptrace.h.
 PTRACE_PEEKUSER :: 3
@@ -256,14 +257,19 @@ Elf_Auxiliary_Value :: struct {
 #assert(offset_of(posix.dirent, d_name) == 19)
 
 // Every ptrace() call has to go through Io_Bind, because only the thread which
-// has attached to a process may access it.
+// has attached to a process may access it. Fails in a build without the debugger.
 native_ptrace :: #force_inline proc "contextless" (
 	debug: ^Debug,
 	request, tid: c.int,
 	addr: uintptr = 0,
 	data: rawptr = nil,
 ) -> c.long {
-	return debug.iob.ptrace(debug.iob.io, request, tid, rawptr(addr), data)
+	when io.HAVE_PTRACE {
+		return debug.iob.ptrace(debug.iob.io, request, tid, rawptr(addr), data)
+	} else {
+		posix.set_errno(.ENOSYS)
+		return -1
+	}
 }
 
 // Fails if the thread runs or if the debugger is not attached to it.
