@@ -303,8 +303,14 @@ assign_shift_right_arithmetic :: proc "c" (esil: ^Esil) -> c.bool {
 		return false
 	}
 	width := known_bits(size)
+	shift := source % width
+	if width == 32 {
+		// Hooks and the flags see the result with its sign extended.
+		target = u64(i64(i32(target)))
+		width = 64
+	}
 	// Unlike the other assignments, this one does not set the old value.
-	esil.cur = shift_right_arithmetic(target, source % width, width)
+	esil.cur = shift_right_arithmetic(target, shift, width)
 	esil.lastsz = esil_register_size(esil, operands.target)
 	rz_analysis_esil_reg_write(esil, operands.target, esil.cur)
 	return true
@@ -344,7 +350,7 @@ push_shift_right_arithmetic :: proc "c" (esil: ^Esil) -> c.bool {
 		// The operands of small architectures are often wider than their registers.
 		width = 64
 	}
-	rz_analysis_esil_pushnum(esil, shift_right_arithmetic(target, shift % width, width))
+	rz_analysis_esil_pushnum(esil, shift_right_arithmetic(target, min(shift, width - 1), width))
 	return true
 }
 
