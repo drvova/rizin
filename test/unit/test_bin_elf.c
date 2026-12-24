@@ -351,7 +351,6 @@ static bool test_elf_shared_object(void) {
 	mu_end;
 }
 
-/// Every shortened file has to load or to fail, without other effects.
 /// The address of an import is computed from its slot in the GOT, whose address is DT_PLTGOT.
 static bool test_elf_import_without_got(void) {
 	RzBin *bin = rz_bin_new();
@@ -381,6 +380,7 @@ static bool test_elf_import_without_got(void) {
 	mu_end;
 }
 
+/// Every shortened file has to load or to fail, without other effects.
 static bool test_elf_truncated(void) {
 	RzBin *bin = rz_bin_new();
 	for (int i = 0; i < 4; i++) {
@@ -522,18 +522,18 @@ static size_t put_note(Image *image, size_t offset, ut32 type, ut32 size) {
 	return at + 8;
 }
 
-static Image new_core(ut64 notes_size) {
+static Image new_core(ut64 notes_size, ut64 stack) {
 	const size_t notes = 0x400;
 	Image image = new_image(0x2000, true, false, ET_CORE, EM_X86_64, 0);
 	add_segment_at(&image, PT_NOTE, PF_R, notes, 0, notes_size, 0, 0);
 	add_segment_at(&image, PT_LOAD, PF_R | PF_W, 0x1000, 0x400000, 0x800, 0x1000, 0);
-	add_segment_at(&image, PT_LOAD, PF_R | PF_W, 0x1800, 0x7000000, 0x800, 0x800, 0);
+	add_segment_at(&image, PT_LOAD, PF_R | PF_W, 0x1800, stack, 0x800, 0x800, 0);
 	add_segment_at(&image, PT_LOAD, PF_R, 0x1800, 0x8000000, 0, 0x800, 0);
 	size_t at = put_note(&image, notes, NT_PRSTATUS, 336);
 	for (size_t i = 0; i < 27; i++) {
 		put(&image, at + 0x70 + i * 8, 8, i + 1);
 	}
-	put(&image, at + 0x70 + 0x98, 8, 0x7000010); // rsp
+	put(&image, at + 0x70 + 0x98, 8, stack + 0x10); // rsp
 	at = put_note(&image, at + 336, NT_FILE, 2 * 8 + 2 * 24 + 16);
 	at = put(&image, at, 8, 2);
 	at = put(&image, at, 8, 1);
@@ -548,9 +548,8 @@ static Image new_core(ut64 notes_size) {
 	return image;
 }
 
-static bool test_elf_core(void) {
-	RzBin *bin = rz_bin_new();
-	Image image = new_core(20 + 336 + 20 + 80);
+static bool check_core(RzBin *bin, ut64 stack) {
+	Image image = new_core(20 + 336 + 20 + 80, stack);
 	RzBinFile *bf = open_image(bin, &image);
 	mu_assert_notnull(bf, "opened");
 	mu_assert_eq(bf->o->plugin->file_type(bf), RZ_BIN_TYPE_CORE, "file type");
@@ -566,6 +565,15 @@ static bool test_elf_core(void) {
 	mu_assert_true(rz_str_startswith(registers, "01000000000000000200000000000000"), "first registers");
 	free(registers);
 	rz_bin_file_delete(bin, bf);
+	return true;
+}
+
+static bool test_elf_core(void) {
+	RzBin *bin = rz_bin_new();
+	// the end of the second stack is the end of the address space
+	if (!check_core(bin, 0x7000000) || !check_core(bin, UT64_MAX - 0x7ff)) {
+		return false;
+	}
 	rz_bin_free(bin);
 	mu_end;
 }
