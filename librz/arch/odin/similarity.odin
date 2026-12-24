@@ -278,9 +278,9 @@ log_unreadable_block :: proc "contextless" (item: rawptr, input: cstring) {
 }
 
 @(private = "file")
-log_unreadable_function :: proc "contextless" (item: rawptr, input: cstring) {
+log_unreadable_function :: proc "contextless" (item: rawptr, input, caller: cstring) {
 	util.rz_log(
-		"analysis_match_functions",
+		caller,
 		#file,
 		#line,
 		.Error,
@@ -341,7 +341,7 @@ match_functions_thread :: proc "c" (user: rawptr) -> rawptr {
 		}
 		bytes_a, ok_a := read_locked(ctx, ctx.analysis_a, ctx.lock_a, item)
 		if !ok_a {
-			log_unreadable_function(item, "A")
+			log_unreadable_function(item, "A", "analysis_match_functions")
 			push_result(ctx, item, nil, 0)
 			continue
 		}
@@ -350,7 +350,7 @@ match_functions_thread :: proc "c" (user: rawptr) -> rawptr {
 		for node := ctx.list_b.head; node != nil && bool(util.rz_atomic_bool_get(ctx.is_running)); node = node.next {
 			bytes_b, ok_b := read_locked(ctx, ctx.analysis_b, ctx.lock_b, node.val)
 			if !ok_b {
-				log_unreadable_function(node.val, "B")
+				log_unreadable_function(node.val, "B", "analysis_match_functions")
 				continue
 			}
 			similarity := compare_bytes(bytes_a, bytes_b)
@@ -381,7 +381,7 @@ match_one_function_thread :: proc "c" (user: rawptr) -> rawptr {
 	fcn_a := ctx.list_b.head.val
 	bytes_a, ok_a := read_locked(ctx, ctx.analysis_a, ctx.lock_a, fcn_a)
 	if !ok_a {
-		log_unreadable_function(fcn_a, "A")
+		log_unreadable_function(fcn_a, "A", "analysis_match_one_function")
 	}
 	defer util.free(raw_data(bytes_a))
 	// The queue must become empty in any case, because the other threads wait for
@@ -397,7 +397,7 @@ match_one_function_thread :: proc "c" (user: rawptr) -> rawptr {
 		}
 		bytes_b, ok_b := read_locked(ctx, ctx.analysis_b, ctx.lock_b, item)
 		if !ok_b {
-			log_unreadable_function(item, "B")
+			log_unreadable_function(item, "B", "analysis_match_one_function")
 			push_result(ctx, item, nil, 0)
 			continue
 		}
