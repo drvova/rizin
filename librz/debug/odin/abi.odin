@@ -341,7 +341,7 @@ Debug :: struct {
 	// nil unless the execution is recorded.
 	session:                 ^Debug_Session,
 	sgnls:                   ^util.Sdb,
-	corebind:                Core_Bind,
+	corebind:                util.Core_Bind,
 	mode:                    c.int,
 	num:                     ^util.Num,
 	egg:                     ^egg.Egg,
@@ -558,38 +558,6 @@ Breakpoint_Trace :: struct {
 	bits:     [^]u8,
 	length:   c.int,
 	bitlen:   c.int,
-}
-
-// Mirrors RzCoreBind. util.Core_Bind has the same layout, but only names the
-// first members.
-Core_Bind :: struct {
-	core:               rawptr,
-	cmd:                proc "c" (core: rawptr, command: cstring) -> c.int,
-	cmdf:               util.Printf_Callback,
-	cmdstr:             proc "c" (core: rawptr, command: cstring) -> cstring,
-	cmdstrf:            proc "c" (core: rawptr, format: cstring, #c_vararg args: ..any) -> cstring,
-	puts:               proc "c" (text: cstring),
-	bphit:              proc "c" (core, item: rawptr) -> c.int,
-	syshit:             proc "c" (core: rawptr),
-	setab:              proc "c" (core: rawptr, arch: cstring, bits: c.int),
-	getName:            proc "c" (core: rawptr, addr: u64) -> cstring,
-	getNameDelta:       proc "c" (core: rawptr, addr: u64) -> cstring,
-	archbits:           proc "c" (core: rawptr, addr: u64),
-	cfggeti:            proc "c" (core: rawptr, key: cstring) -> u64,
-	cfgGet:             proc "c" (core: rawptr, key: cstring) -> cstring,
-	cfgSet:             proc "c" (core: rawptr, key, value: cstring) -> c.bool,
-	cfgSetI:            proc "c" (core: rawptr, key: cstring, value: u64) -> c.bool,
-	config_get_integer: proc "c" (core: rawptr, key: cstring) -> u64,
-	config_get_bool:    proc "c" (core: rawptr, key: cstring) -> c.bool,
-	config_get_string:  proc "c" (core: rawptr, key: cstring) -> cstring,
-	config_set_string:  proc "c" (core: rawptr, key, value: cstring) -> c.bool,
-	config_set_bool:    proc "c" (core: rawptr, key: cstring, value: c.bool) -> c.bool,
-	config_set_integer: proc "c" (core: rawptr, key: cstring, value: u64) -> c.bool,
-	numGet:             proc "c" (core: rawptr, expression: cstring) -> u64,
-	flagsGet:           proc "c" (core: rawptr, addr: u64) -> ^util.List,
-	applyBinInfo:       proc "c" (core, file: rawptr, mask: u32) -> c.bool,
-	consPush:           proc "c" (core: rawptr),
-	consPop:            proc "c" (core: rawptr),
 }
 
 // Mirrors the values of RZ_CORE_BIN_ACC_* for Core_Bind.applyBinInfo.
@@ -988,12 +956,6 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Breakpoint_Trace, length) == 40)
 	#assert(offset_of(Breakpoint_Trace, bitlen) == 44)
 	#assert(size_of(Breakpoint_Trace) == 48)
-	#assert(offset_of(Core_Bind, puts) == 40)
-	#assert(offset_of(Core_Bind, archbits) == 88)
-	#assert(offset_of(Core_Bind, config_get_bool) == 136)
-	#assert(offset_of(Core_Bind, flagsGet) == 184)
-	#assert(offset_of(Core_Bind, consPop) == 208)
-	#assert(size_of(Core_Bind) == 216)
 	#assert(offset_of(Core, cons) == 144)
 	#assert(offset_of(Core, dbg) == 1288)
 	#assert(offset_of(Command_Output, d) == 8)
