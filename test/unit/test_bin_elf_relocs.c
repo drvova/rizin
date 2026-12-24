@@ -409,6 +409,31 @@ static bool test_sparc64(void) {
 	mu_end;
 }
 
+/// The displacements of these branches have their upper 2 bits apart from the others.
+static bool test_sparc_split_displacement(void) {
+	const Layout layout = { .offset = 0 };
+	static const RelocCase cases[] = {
+		// brz %g1
+		{ SPARC64_CASE(WDISP16), PLACE + 0x1b6d4, 0, "02c84000", "02d86db5" },
+		{ SPARC64_CASE(WDISP16), PLACE - 4, 0, "02c84000", "02f87fff" },
+		// cwbe %g1, %g1
+		{ SPARC64_CASE(WDISP10), PLACE + 0x69c, 0, "12c04001", "12c854e1" },
+		{ SPARC64_CASE(WDISP10), PLACE - 4, 0, "12c04001", "12d85fe1" },
+	};
+	mu_assert_true(check_cases(cases, RZ_ARRAY_SIZE(cases), &layout, 0), "split displacements");
+	mu_end;
+}
+
+/// The offset of R_SPARC_REGISTER is the number of a register, so there is no place to patch.
+static bool test_sparc_register(void) {
+	const Layout layout = { .offset = 2 };
+	static const RelocCase cases[] = {
+		{ SPARC64_CASE(REGISTER), 0x12345678, 0, "aabbccddeeff0011", "aabbccddeeff0011" },
+	};
+	mu_assert_true(check_cases(cases, RZ_ARRAY_SIZE(cases), &layout, 0), "REGISTER");
+	mu_end;
+}
+
 static bool test_ppc64_rel14_big_endian(void) {
 	const Layout layout = { .offset = 0 };
 	static const RelocCase cases[] = {
@@ -461,7 +486,7 @@ static bool test_alpha_srel(void) {
 
 /// A field outside or at the end of the file is not patched and does not make the patched file larger.
 static bool test_place_outside_of_file(void) {
-	static const ut64 offsets[] = { FILE_SIZE - TEXT - 2, FILE_SIZE - TEXT, FILE_SIZE, 0x7000000, UT64_MAX - TEXT };
+	static const ut64 offsets[] = { FILE_SIZE - TEXT - 2, FILE_SIZE - TEXT, FILE_SIZE, 0x7000000, 1ull << 32, UT64_MAX - TEXT };
 	static const RelocCase c = { SPARC64_CASE(32), 0x12345678, 0, "", "" };
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(offsets); i++) {
 		const Layout layout = { .offset = offsets[i] };
@@ -473,6 +498,10 @@ static bool test_place_outside_of_file(void) {
 		RzBinVirtualFile *vf = rz_bin_object_get_virtual_file(bf->o, "patched");
 		mu_assert_notnull(vf, "patched file");
 		mu_assert_eq(rz_buf_size(vf->buf), FILE_SIZE, "size of the patched file");
+		// The lower 32 bits of the offset 1 << 32 are those of the start of .text.
+		ut32 word = 1;
+		mu_assert_true(rz_buf_read_be32_at(vf->buf, TEXT, &word), "read .text");
+		mu_assert_eq(word, 0, "start of .text");
 		rz_bin_free(bin);
 		rz_buf_free(buf);
 	}
@@ -564,6 +593,8 @@ int all_tests(void) {
 	mu_run_test(test_arm_group_offset);
 	mu_run_test(test_sparc_small_fields);
 	mu_run_test(test_sparc64);
+	mu_run_test(test_sparc_split_displacement);
+	mu_run_test(test_sparc_register);
 	mu_run_test(test_ppc64_rel14_big_endian);
 	mu_run_test(test_avr_fields);
 	mu_run_test(test_riscv_rvc_lui);

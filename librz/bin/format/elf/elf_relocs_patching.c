@@ -664,9 +664,8 @@ static void patch_reloc_sparc(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		val = ((fs->S + fs->A) & 0xfff);
 		break;
 	case R_SPARC_REGISTER:
-		bitmask = R_SPARC_BITMASK_WORD32;
-		val = (fs->S + fs->A);
-		break;
+		// The offset of the relocation is the number of a register to initialize, not a place in the file.
+		return;
 	case R_SPARC_UA64:
 		bitmask = R_SPARC_BITMASK_XWORD64;
 		val = (fs->S + fs->A);
