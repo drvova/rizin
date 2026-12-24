@@ -182,14 +182,30 @@ meta_next :: proc "contextless" (
 	return (^Analysis_Meta_Item)(node.data), node, true
 }
 
+// Collects by the start address, while collect_intersecting() uses the order of the tree. The
+// order of the deletions decides about the shape of the remaining tree, thus which one of several
+// items at an address is found.
+@(private = "file")
+collect_all :: proc "contextless" (analysis: ^Analysis, filter: Filter) -> ^util.Pointer_Vector {
+	collection := Collection{filter, util.rz_pvector_new(nil)}
+	if collection.nodes != nil {
+		iterator := meta_iterate(&analysis.meta)
+		for _, node in meta_next(&iterator) {
+			collect(node, &collection)
+		}
+	}
+	return collection.nodes
+}
+
 // Delete the items which intersect with the range, or all if size is max(u64).
 @(private = "file")
 delete_items :: proc "contextless" (analysis: ^Analysis, filter: Filter, addr, size: u64) {
-	start, end := addr, meta_last_address(addr, max(size, 1))
+	victims: ^util.Pointer_Vector
 	if size == max(u64) {
-		start, end = 0, max(u64)
+		victims = collect_all(analysis, filter)
+	} else {
+		victims = collect_intersecting(analysis, filter, addr, meta_last_address(addr, max(size, 1)))
 	}
-	victims := collect_intersecting(analysis, filter, start, end)
 	if victims == nil {
 		return
 	}

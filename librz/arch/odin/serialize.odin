@@ -235,7 +235,7 @@ load :: proc "contextless" (loading: ^Loading, name, missing_message: cstring, l
 @(private = "file")
 release_blocks :: proc "contextless" (analysis: ^Analysis) {
 	// Deleting a block changes the tree
-	orphans := util.rz_pvector_new(nil)
+	orphans := util.rz_pvector_new(util.Pointer_Free(rz_analysis_block_unref))
 	if orphans == nil {
 		return
 	}
@@ -247,9 +247,6 @@ release_blocks :: proc "contextless" (analysis: ^Analysis) {
 			continue
 		}
 		rz_analysis_block_unref(block)
-	}
-	for block in util.pointers(orphans) {
-		rz_analysis_block_unref((^Analysis_Block)(block))
 	}
 	util.rz_pvector_free(orphans)
 }

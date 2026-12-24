@@ -617,6 +617,21 @@ bool test_meta_get_size() {
 	mu_end;
 }
 
+bool test_meta_del_all_order() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	for (ut64 i = 0; i < 13; i++) {
+		rz_meta_set(analysis, i % 2 ? RZ_META_TYPE_DATA : RZ_META_TYPE_CODE, 0x100 + i * 7 % 19, 20, NULL);
+	}
+	rz_meta_del(analysis, RZ_META_TYPE_CODE, 0, UT64_MAX);
+	mu_assert_eq(rz_meta_get_size(analysis, RZ_META_TYPE_CODE), 0, "deleted");
+	// All remaining items contain the address. Which one is found depends on the order of the deletions.
+	RzIntervalNode *node = rz_meta_get_in(analysis, 0x113, RZ_META_TYPE_ANY);
+	mu_assert_notnull(node, "item");
+	mu_assert_eq(node->start, 0x102, "start of the item");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool test_meta_set_borrowed() {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	rz_meta_set_string(analysis, RZ_META_TYPE_COMMENT, 0x100, "a comment of some length");
@@ -638,6 +653,7 @@ bool all_tests() {
 	mu_run_test(test_meta_rebase);
 	mu_run_test(test_meta_spaces);
 	mu_run_test(test_meta_get_size);
+	mu_run_test(test_meta_del_all_order);
 	mu_run_test(test_meta_set_borrowed);
 	return tests_passed != tests_run;
 }

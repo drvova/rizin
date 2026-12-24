@@ -209,20 +209,19 @@ load_function :: proc "c" (user: rawptr, pair: ^util.SdbKv) -> c.bool {
 	if !is_valid {
 		return document.text == nil
 	}
-	addr, has_addr := serialize_parse_address(pair.key)
-	if !has_addr {
-		return false
-	}
 	function := rz_analysis_function_new(ctx.analysis)
 	if function == nil {
 		return false
 	}
-	function.addr = addr
 	function.bits = 0
 	function.bp_frame = false
 	function.bp_off = 0
 	remaining := load_fields(function, document.json)
-	if function.name == nil || !rz_analysis_add_function(ctx.analysis, function) {
+	addr, has_addr := serialize_parse_address(pair.key)
+	function.addr = addr
+	if !has_addr ||
+	   function.name == nil ||
+	   !rz_analysis_add_function(ctx.analysis, function) {
 		rz_analysis_function_free(function)
 		return false
 	}
