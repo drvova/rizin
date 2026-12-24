@@ -630,6 +630,49 @@ static bool test_attach_leaves_no_signal(void) {
 	mu_end;
 }
 
+static void *end_thread(void *user) {
+	((Shared *)user)->tid = syscall(SYS_gettid);
+	return NULL;
+}
+
+static void child_with_short_thread(Shared *shared) {
+	shared->ready = 1;
+	while (!shared->addr) {
+		usleep(1000);
+	}
+	pthread_t thread;
+	pthread_create(&thread, NULL, end_thread, shared);
+	pthread_join(thread, NULL);
+	_exit(7);
+}
+
+static bool test_events(void) {
+	Debugger d;
+	int pid = start_child(child_with_short_thread);
+	debugger_init(&d);
+	d.dbg->trace_aftersyscall = true;
+	d.dbg->continue_all_threads = true;
+	debugger_attach(&d, pid);
+	shared->addr = 1;
+	int created = 0, thread_exits = 0, last = RZ_DEBUG_REASON_NONE;
+	// The order of the stops of both threads depends on the time, their numbers do not.
+	for (int i = 0; i < 20 && last != RZ_DEBUG_REASON_EXIT_PID && last != RZ_DEBUG_REASON_DEAD; i++) {
+		if (!d.plugin.cont(d.dbg, d.dbg->pid, d.dbg->tid, 0)) {
+			break;
+		}
+		last = d.plugin.wait(d.dbg, pid);
+		created += last == RZ_DEBUG_REASON_NEW_TID;
+		thread_exits += last == RZ_DEBUG_REASON_EXIT_TID;
+	}
+	mu_assert_neq(shared->tid, 0, "the thread runs");
+	mu_assert_eq(created, 1, "new thread");
+	mu_assert_eq(thread_exits, 1, "the thread exits");
+	mu_assert_eq(last, RZ_DEBUG_REASON_EXIT_PID, "the process exits");
+	debugger_fini(&d);
+	end_child(pid);
+	mu_end;
+}
+
 static void child_that_forks(Shared *shared) {
 	shared->ready = 1;
 	while (!shared->addr) {
@@ -1229,6 +1272,7 @@ static bool all_tests(void) {
 	mu_run_test(test_ymm);
 	mu_run_test(test_library_breakpoint);
 	mu_run_test(test_attach_leaves_no_signal);
+	mu_run_test(test_events);
 	mu_run_test(test_follow_child);
 	mu_run_test(test_drx_list);
 	mu_run_test(test_backtrace_of_unreadable_memory);
