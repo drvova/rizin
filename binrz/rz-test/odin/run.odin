@@ -244,7 +244,8 @@ run_fuzz_test :: proc "contextless" (
 }
 
 // Run rz-asm with the arguments. The output is only kept if it succeeds, unless
-// keep_failed is set. Returns false if it could not be started.
+// keep_failed is set, and never if it has a NUL. Returns false if it could not be
+// started.
 @(private = "file")
 run_asm_phase :: proc "contextless" (
 	file: cstring,
@@ -270,7 +271,12 @@ run_asm_phase :: proc "contextless" (
 	util.rz_str_trim(phase.error)
 	phase.status = util.rz_subprocess_ret(process)
 	if phase.status == 0 || keep_failed {
-		phase.text = util.rz_subprocess_out(process, nil)
+		length: c.int
+		phase.text = util.rz_subprocess_out(process, &length)
+		if phase.text != nil && has_nul(phase.text, length) {
+			util.free(phase.text)
+			phase.text = nil
+		}
 	}
 	return phase, true
 }

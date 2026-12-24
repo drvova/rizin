@@ -642,16 +642,27 @@ Test_Kind :: enum {
 	Json,
 }
 
-// The kind depends on the names of the directories, the last one wins.
+// The kind depends on the names of the directories, the last one wins. Whitespace
+// around the names is ignored.
 @(private = "file")
 classify :: proc "contextless" (path: string) -> (kind: Test_Kind, load_plugins: bool) {
+	is_whitespace :: proc "contextless" (symbol: u8) -> bool {
+		return symbol == ' ' || symbol == '\t' || symbol == '\n' || symbol == '\r'
+	}
 	rest := path
 	for {
 		slash := strings.index_byte(rest, '/')
 		if slash < 0 {
 			return
 		}
-		switch rest[:slash] {
+		name := rest[:slash]
+		for name != "" && is_whitespace(name[0]) {
+			name = name[1:]
+		}
+		for name != "" && is_whitespace(name[len(name) - 1]) {
+			name = name[:len(name) - 1]
+		}
+		switch name {
 		case "asm":
 			kind = .Asm
 		case "json":
