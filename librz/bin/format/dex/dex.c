@@ -1651,7 +1651,7 @@ static bool dex_resolve_symbol_in_class_methods(RzBinDex *dex, DexClassDef *clas
 
 	rz_list_foreach (class_def->direct_methods, it, encoded_method) {
 		if (encoded_method->method_idx >= rz_pvector_len(dex->method_ids)) {
-			RZ_LOG_INFO("cannot find virtual method with index %" PFMT64u "\n", encoded_method->method_idx);
+			RZ_LOG_INFO("cannot find direct method with index %" PFMT64u "\n", encoded_method->method_idx);
 			continue;
 		}
 		DexMethodId *method_id = (DexMethodId *)rz_pvector_at(dex->method_ids, encoded_method->method_idx);
@@ -1684,7 +1684,7 @@ static bool dex_resolve_symbol_in_class_methods(RzBinDex *dex, DexClassDef *clas
 
 	rz_list_foreach (class_def->virtual_methods, it, encoded_method) {
 		if (encoded_method->method_idx >= rz_pvector_len(dex->method_ids)) {
-			RZ_LOG_INFO("cannot find direct method with index %" PFMT64u "\n", encoded_method->method_idx);
+			RZ_LOG_INFO("cannot find virtual method with index %" PFMT64u "\n", encoded_method->method_idx);
 			continue;
 		}
 		DexMethodId *method_id = (DexMethodId *)rz_pvector_at(dex->method_ids, encoded_method->method_idx);
