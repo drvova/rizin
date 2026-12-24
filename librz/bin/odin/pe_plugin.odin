@@ -96,13 +96,6 @@ append_entry :: proc "contextless" (entries: ^util.Pointer_Vector, address: Pe_A
 	}
 }
 
-@(private = "file")
-callback_address :: proc "contextless" (bin: ^Pe_Object($A), format: cstring, index: c.int) -> u64 {
-	key: [64]u8 = ---
-	util.snprintf(raw_data(&key), len(key), format, index)
-	return u64(A(util.sdb_num_get(bin.kv, cstring(raw_data(&key)))))
-}
-
 // Returns the entry point and the callbacks for threads.
 @(private = "file")
 new_entries :: proc "contextless" (bin: ^Pe_Object($A)) -> ^util.Pointer_Vector {
@@ -117,15 +110,7 @@ new_entries :: proc "contextless" (bin: ^Pe_Object($A)) -> ^util.Pointer_Vector 
 	append_entry(entries, entry^, .Program)
 	util.free(entry)
 	for i: c.int = 0; true; i += 1 {
-		address := Pe_Address {
-			paddr = callback_address(bin, "pe.tls_callback%d_paddr", i),
-			vaddr = callback_address(bin, "pe.tls_callback%d_vaddr", i),
-			haddr = callback_address(bin, "pe.tls_callback%d_haddr", i),
-		}
-		if address.paddr == 0 || address.vaddr == 0 || address.haddr == 0 {
-			break
-		}
-		append_entry(entries, address, .Tls)
+		append_entry(entries, pe_tls_callback(bin, i) or_break, .Tls)
 	}
 	return entries
 }

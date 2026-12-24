@@ -65,3 +65,20 @@ pe_init_tls :: proc "contextless" (bin: ^Pe_Object($A)) {
 		entry += size_of(A)
 	}
 }
+
+@(private = "file")
+load_callback_address :: proc "contextless" (bin: ^Pe_Object($A), format: cstring, index: c.int) -> u64 {
+	key: [64]u8 = ---
+	util.snprintf(raw_data(&key), len(key), format, index)
+	return u64(A(util.sdb_num_get(bin.kv, cstring(raw_data(&key)))))
+}
+
+// The addresses of a function which runs before the entry point.
+pe_tls_callback :: proc "contextless" (bin: ^Pe_Object($A), index: c.int) -> (address: Pe_Address, ok: bool) {
+	address = {
+		paddr = load_callback_address(bin, "pe.tls_callback%d_paddr", index),
+		vaddr = load_callback_address(bin, "pe.tls_callback%d_vaddr", index),
+		haddr = load_callback_address(bin, "pe.tls_callback%d_haddr", index),
+	}
+	return address, address.paddr != 0 && address.vaddr != 0 && address.haddr != 0
+}

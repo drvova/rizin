@@ -175,7 +175,13 @@ static bool test_mtk_with_many_headers(void) {
 	RzBin *bin = rz_bin_new();
 	RzBinFile *bf = open_data(bin, "mtk", data, headers);
 	mu_assert_notnull(bf, "opened");
-	mu_assert_eq(rz_vector_len(((MtkObj *)bf->o->bin_obj)->extra_headers), 100, "headers");
+	char *text = structure_text(bf);
+	size_t count = 0;
+	for (const char *type = text; (type = strstr(type, "\"type\":\"brom_cfg\"")); type++) {
+		count++;
+	}
+	free(text);
+	mu_assert_eq(count, 100, "headers");
 	mu_assert_eq(rz_pvector_len(bf->o->maps), 0, "maps without code");
 	mu_assert_eq(rz_pvector_len(bf->o->sections), 1, "sections without code");
 	rz_write_le32(data + MTK_GFH_COMMON_HDR_SIZE + 32, headers + 1);
@@ -296,14 +302,16 @@ static bool test_md1img_truncated(void) {
 	const size_t size = put_section(data, "md1dsp", content, sizeof(content), 0);
 	RzBinFile *bf = open_data(bin, "md1img", data, size - 0x10);
 	mu_assert_notnull(bf, "opened");
-	Md1imgSection *section = rz_vector_index_ptr(((Md1imgObj *)bf->o->bin_obj)->sections, 0);
-	mu_assert_eq(section->dsize, sizeof(content) - 0x10, "size of truncated data");
+	char *text = structure_text(bf);
+	mu_assert_notnull(strstr(text, "\"data_size\":48,"), "size of truncated data");
+	free(text);
 
 	rz_write_le32(data + 52, size + 0x100);
 	bf = open_data(bin, "md1img", data, size);
 	mu_assert_notnull(bf, "opened");
-	section = rz_vector_index_ptr(((Md1imgObj *)bf->o->bin_obj)->sections, 0);
-	mu_assert_eq(section->dsize, 0, "size of missing data");
+	text = structure_text(bf);
+	mu_assert_notnull(strstr(text, "\"data_size\":0,"), "size of missing data");
+	free(text);
 	mu_assert_eq(rz_pvector_len(bf->o->entries), 0, "entries");
 	mu_assert_eq(rz_pvector_len(bf->o->maps), 0, "maps");
 
