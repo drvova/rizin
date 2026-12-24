@@ -542,7 +542,7 @@ omf:
   bits: 32
   num_names: 10
   num_sections: 4
-  num_symbols: 6
+  num_symbols: 4
   names:
     - "CODE"
     - "DATA"
@@ -586,24 +586,14 @@ omf:
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
       extrn: true
-    - name: ""
+    - name: "main_"
       base: 0
       seg_idx: 1
-      offset: 0x500
+      offset: 0x53
       segment: "_TEXT"
-      paddr: 0x500
-      vaddr: 0x10510
-      type_index: 109
-      visibility: "public"
-      type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
-    - name: "in_S"
-      base: 0
-      seg_idx: 1
-      offset: 0x6e7f
-      segment: "_TEXT"
-      paddr: 0x6e7f
-      vaddr: 0x16e8f
-      type_index: 120
+      paddr: 0x53
+      vaddr: 0x10063
+      type_index: 0
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
     - name: "_parity_ref"
@@ -617,26 +607,17 @@ omf:
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
       extrn: true
-    - name: ""
+    - name: "_seckrit"
       base: 1
       seg_idx: 4
-      offset: 0x800
+      offset: 0x1
       segment: ""
-      paddr: 0x800
-      vaddr: 0x10930
-      type_index: 95
-      visibility: "public"
-      type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
-    - name: ""
-      base: 1
-      seg_idx: 4
-      offset: 0x0
-      segment: ""
-      paddr: 0x0
-      vaddr: 0x10130
+      paddr: 0x1
+      vaddr: 0x10131
       type_index: 0
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
+      extrn: true
 
 arch     x86
 baddr    0x00000000
@@ -657,7 +638,7 @@ omf:
   bits: 32
   num_names: 20
   num_sections: 13
-  num_symbols: 6
+  num_symbols: 4
   names:
     - "CODE"
     - "DATA"
@@ -756,26 +737,17 @@ omf:
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
       extrn: true
-    - name: ""
+    - name: "main_"
       base: 0
       seg_idx: 1
-      offset: 0x500
+      offset: 0xad
       segment: "_TEXT"
-      paddr: 0x500
-      vaddr: 0x10510
-      type_index: 109
+      paddr: 0xad
+      vaddr: 0x100bd
+      type_index: 0
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
-    - name: "in_"
-      base: 0
-      seg_idx: 1
-      offset: 0x6170
-      segment: "_TEXT"
-      paddr: 0x6170
-      vaddr: 0x16180
-      type_index: 114
-      visibility: "public"
-      type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
+      extrn: true
     - name: "_parity_ref"
       base: 1
       seg_idx: 4
@@ -787,26 +759,17 @@ omf:
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
       extrn: true
-    - name: ""
+    - name: "_seckrit"
       base: 1
       seg_idx: 4
-      offset: 0x800
+      offset: 0x1
       segment: "DWARF"
-      paddr: 0x800
-      vaddr: 0x109f0
-      type_index: 95
-      visibility: "public"
-      type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
-    - name: "eckrit\u0001"
-      base: 1
-      seg_idx: 4
-      offset: 0x3000
-      segment: "DWARF"
-      paddr: 0x3000
-      vaddr: 0x131f0
+      paddr: 0x1
+      vaddr: 0x101f1
       type_index: 0
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
+      extrn: true
 
 arch     x86
 baddr    0x00000000
@@ -1144,7 +1107,7 @@ omf:
   bits: 32
   num_names: 10
   num_sections: 4
-  num_symbols: 5
+  num_symbols: 4
   names:
     - "CODE"
     - "DATA"
@@ -1188,24 +1151,14 @@ omf:
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
       extrn: true
-    - name: ""
+    - name: "main_"
       base: 0
       seg_idx: 1
-      offset: 0x500
+      offset: 0x58
       segment: "_TEXT"
-      paddr: 0x500
-      vaddr: 0x10510
-      type_index: 109
-      visibility: "public"
-      type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
-    - name: "in_X"
-      base: 0
-      seg_idx: 1
-      offset: 0x401
-      segment: "_TEXT"
-      paddr: 0x401
-      vaddr: 0x10411
-      type_index: 8
+      paddr: 0x58
+      vaddr: 0x10068
+      type_index: 0
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
     - name: "_parity_ref"
@@ -1246,7 +1199,7 @@ omf:
   bits: 32
   num_names: 20
   num_sections: 13
-  num_symbols: 5
+  num_symbols: 4
   names:
     - "CODE"
     - "DATA"
@@ -1345,26 +1298,17 @@ omf:
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
       extrn: true
-    - name: ""
+    - name: "main_"
       base: 0
       seg_idx: 1
-      offset: 0x500
+      offset: 0xa5
       segment: "_TEXT"
-      paddr: 0x500
-      vaddr: 0x10510
-      type_index: 109
+      paddr: 0xa5
+      vaddr: 0x100b5
+      type_index: 0
       visibility: "public"
       type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
-    - name: "in_"
-      base: 0
-      seg_idx: 1
-      offset: 0x74
-      segment: "_TEXT"
-      paddr: 0x74
-      vaddr: 0x10084
-      type_index: 17
-      visibility: "public"
-      type: "OMF_PUBDEF32 - Public Names Definition Record 32 bits"
+      extrn: true
     - name: "_parity_ref"
       base: 1
       seg_idx: 3
