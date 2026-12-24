@@ -6,55 +6,8 @@ package rz_bin
 
 import "core:c"
 import "core:c/libc"
+import sys "rz:syscall/odin"
 import util "rz:util/odin"
-
-// The library rz_syscall is still in C. test_kernelcache_layout checks the C side
-// of these layouts.
-
-// Mirrors RzSyscallItem.
-@(private = "file")
-Syscall_Item :: struct {
-	name:  cstring,
-	swi:   c.int,
-	num:   c.int,
-	args:  c.int,
-	sargs: cstring,
-}
-
-// Mirrors RzSyscall.
-@(private = "file")
-Syscall :: struct {
-	fd:     rawptr,
-	arch:   cstring,
-	os:     cstring,
-	bits:   c.int,
-	cpu:    cstring,
-	sysptr: ^Syscall_Item,
-	// nil if there is no database for the system.
-	db:     ^util.Sdb,
-	srdb:   rawptr,
-	refs:   c.int,
-}
-
-when size_of(rawptr) == 8 {
-	#assert(offset_of(Syscall_Item, sargs) == 24)
-	#assert(size_of(Syscall_Item) == 32)
-	#assert(offset_of(Syscall, db) == 48)
-	#assert(size_of(Syscall) == 72)
-}
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_syscall_new :: proc() -> ^Syscall ---
-	rz_syscall_free :: proc(syscall: ^Syscall) ---
-	rz_syscall_setup :: proc(syscall: ^Syscall, path: ^util.Path, arch: cstring, bits: c.int, cpu, os: cstring) -> c.bool ---
-	// Returns an item for the caller to free, or nil.
-	rz_syscall_get :: proc(syscall: ^Syscall, number, swi: c.int) -> ^Syscall_Item ---
-	rz_syscall_item_free :: proc(item: ^Syscall_Item) ---
-
-	// Returns an array which belongs to the object, the last element has last set.
-	get_symbols_64 :: proc(object: ^Mach0_Object(u64)) -> [^]Mach0_Symbol ---
-}
 
 // Add a symbol without a size. Takes the ownership of the name. Returns nil if
 // there is no memory.
@@ -80,7 +33,7 @@ add_symbol :: proc "contextless" (result: ^util.Pointer_Vector, name: cstring, v
 add_mach0_symbols :: proc "contextless" (result: ^util.Pointer_Vector, object: ^Mach0_Object(u64), paddr: u64) {
 	// Lower addresses are special values.
 	MINIMUM_ADDRESS :: 100
-	symbols := get_symbols_64(object)
+	symbols := mach0_get_symbols(object)
 	if symbols == nil {
 		return
 	}
@@ -176,18 +129,18 @@ find_sysent :: proc "contextless" (data: []u8, enosys: u64) -> (start: int, ok: 
 
 // Returns the system calls of iOS, or nil.
 @(private = "file")
-new_syscalls :: proc "contextless" () -> ^Syscall {
-	syscall := rz_syscall_new()
+new_syscalls :: proc "contextless" () -> ^sys.Syscall {
+	syscall := sys.rz_syscall_new()
 	if syscall == nil {
 		return nil
 	}
 	path := util.rz_path_new()
 	if path != nil {
-		rz_syscall_setup(syscall, path, "arm", 64, nil, "ios")
+		sys.rz_syscall_setup(syscall, path, "arm", 64, nil, "ios")
 		util.rz_path_free(path)
 	}
 	if syscall.db == nil {
-		rz_syscall_free(syscall)
+		sys.rz_syscall_free(syscall)
 		return nil
 	}
 	return syscall
@@ -212,7 +165,7 @@ add_syscalls :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^Kernel
 	if syscall == nil {
 		return
 	}
-	defer rz_syscall_free(syscall)
+	defer sys.rz_syscall_free(syscall)
 	table := add_symbol(result, util.rz_str_dup("sysent"), u64(start) + constants.vaddr, u64(start) + constants.offset)
 	if table == nil {
 		return
@@ -222,11 +175,11 @@ add_syscalls :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^Kernel
 	offset := start + SYSENT_SIZE
 	for number := c.int(1); number < count && offset + size_of(u64) <= len(data); number += 1 {
 		handler := cache_load(data[offset:], u64)
-		if item := rz_syscall_get(syscall, number, SVC_NUMBER); item != nil {
+		if item := sys.rz_syscall_get(syscall, number, SVC_NUMBER); item != nil {
 			if item.name != nil {
 				add_symbol(result, util.rz_str_newf("syscall.%d.%s", number, item.name), handler, handler)
 			}
-			rz_syscall_item_free(item)
+			sys.rz_syscall_item_free(item)
 		}
 		offset += SYSENT_SIZE
 	}
