@@ -9,17 +9,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	Elf32_rz_bin_elf_is_arm_binary_supporting_thumb :: proc(object: ^Elf32_Object) -> c.bool ---
-	Elf64_rz_bin_elf_is_arm_binary_supporting_thumb :: proc(object: ^Elf64_Object) -> c.bool ---
-	Elf32_rz_bin_elf_fix_arm_thumb_symbol :: proc(symbol: ^Bin_Symbol) ---
-	Elf64_rz_bin_elf_fix_arm_thumb_symbol :: proc(symbol: ^Bin_Symbol) ---
-}
-
-@(private = "file")
-supports_thumb :: proc{Elf32_rz_bin_elf_is_arm_binary_supporting_thumb, Elf64_rz_bin_elf_is_arm_binary_supporting_thumb}
-
 // What the conversion does with a type.
 Elf_Reloc_Action :: enum u8 {
 	// The addend is kept.
@@ -73,11 +62,7 @@ elf_find_number :: proc "contextless" (table: []$T, number: u32) -> ^T {
 	return &table[low] if low < len(table) && table[low].number == number else nil
 }
 
-@(private = "file")
-convert_symbol :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_symbol: ^Elf_Symbol) -> ^Bin_Symbol {
-	if !util.precondition(object != nil && elf_symbol != nil) {
-		return nil
-	}
+elf_convert_symbol :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_symbol: ^Elf_Symbol) -> ^Bin_Symbol {
 	symbol := (^Bin_Symbol)(util.calloc(1, size_of(Bin_Symbol)))
 	if symbol == nil {
 		return nil
@@ -95,21 +80,13 @@ convert_symbol :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_symbo
 	symbol.size = u32(elf_symbol.size)
 	symbol.ordinal = elf_symbol.ordinal
 	symbol.bits = object.bits
-	if supports_thumb(object) {
-		when size_of(A) == 8 {
-			Elf64_rz_bin_elf_fix_arm_thumb_symbol(symbol)
-		} else {
-			Elf32_rz_bin_elf_fix_arm_thumb_symbol(symbol)
-		}
+	if object.ehdr.e_machine == EM_ARM {
+		elf_fix_thumb_symbol(symbol)
 	}
 	return symbol
 }
 
-@(private = "file")
-convert_import :: proc "contextless" (elf_symbol: ^Elf_Symbol) -> ^Bin_Import {
-	if !util.precondition(elf_symbol != nil) {
-		return nil
-	}
+elf_convert_import :: proc "contextless" (elf_symbol: ^Elf_Symbol) -> ^Bin_Import {
 	result := (^Bin_Import)(util.calloc(1, size_of(Bin_Import)))
 	if result == nil {
 		return nil
@@ -130,12 +107,12 @@ new_reloc :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_reloc: ^El
 	}
 	reloc.addend = elf_reloc.addend
 	if elf_reloc.sym != 0 {
-		if symbol := elf_object_import(object, u32(elf_reloc.sym)); symbol != nil {
-			reloc.import_ = convert_import(symbol)
+		if symbol := elf_find_symbol(elf_imports_of(object), u32(elf_reloc.sym)); symbol != nil {
+			reloc.import_ = elf_convert_import(symbol)
 		}
 		if reloc.import_ == nil {
-			if symbol := elf_object_symbol(object, u32(elf_reloc.sym)); symbol != nil {
-				reloc.symbol = convert_symbol(object, symbol)
+			if symbol := elf_find_symbol(elf_symbols_of(object), u32(elf_reloc.sym)); symbol != nil {
+				reloc.symbol = elf_convert_symbol(object, symbol)
 			}
 		}
 	}
@@ -143,7 +120,7 @@ new_reloc :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_reloc: ^El
 	reloc.paddr = elf_reloc.paddr
 	reloc.target_vaddr = elf_reloc.target_vaddr
 	if elf_reloc.section != 0 {
-		if section := elf_object_section(object, elf_reloc.section); section != nil {
+		if section := elf_section_at(object, elf_reloc.section); section != nil {
 			reloc.section_vaddr = section.rva
 		}
 	}
@@ -256,13 +233,9 @@ describe :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_reloc: ^Elf
 	return description
 }
 
-@(private = "file")
-convert_relocation :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_reloc: ^Elf_Reloc, got: u64) -> ^Bin_Reloc {
+elf_convert_reloc :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_reloc: ^Elf_Reloc, got: u64) -> ^Bin_Reloc {
 	PROCEDURE :: "rz_bin_elf_convert_relocation"
 
-	if !util.precondition(object != nil && elf_reloc != nil) {
-		return nil
-	}
 	number := object.ehdr.e_machine
 	machine, is_supported := find_machine(number)
 	if !is_supported {
@@ -274,7 +247,7 @@ convert_relocation :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_r
 		return nil
 	}
 	if number == EM_ARM {
-		elf_reloc.thumb = elf_is_thumb_function(elf_object_symbol(object, u32(elf_reloc.sym)))
+		elf_reloc.thumb = elf_is_thumb_function(elf_find_symbol(elf_symbols_of(object), u32(elf_reloc.sym)))
 	}
 	description := describe(object, elf_reloc, machine)
 	if description.name == nil {
@@ -304,35 +277,4 @@ convert_relocation :: proc "contextless" (object: ^Elf_Object($A, $P, $S), elf_r
 	}
 	reloc.addend = i64(addend + offset_of_reloc(description.offset, elf_reloc.vaddr, object.baddr, got))
 	return reloc
-}
-
-@(export)
-Elf32_rz_bin_elf_convert_symbol :: proc "c" (object: ^Elf32_Object, symbol: ^Elf_Symbol) -> ^Bin_Symbol {
-	return convert_symbol(object, symbol)
-}
-
-@(export)
-Elf64_rz_bin_elf_convert_symbol :: proc "c" (object: ^Elf64_Object, symbol: ^Elf_Symbol) -> ^Bin_Symbol {
-	return convert_symbol(object, symbol)
-}
-
-@(export)
-Elf32_rz_bin_elf_convert_import :: proc "c" (symbol: ^Elf_Symbol) -> ^Bin_Import {
-	return convert_import(symbol)
-}
-
-@(export)
-Elf64_rz_bin_elf_convert_import :: proc "c" (symbol: ^Elf_Symbol) -> ^Bin_Import {
-	return convert_import(symbol)
-}
-
-// Returns nil if the machine is not supported.
-@(export)
-Elf32_rz_bin_elf_convert_relocation :: proc "c" (object: ^Elf32_Object, reloc: ^Elf_Reloc, got: u64) -> ^Bin_Reloc {
-	return convert_relocation(object, reloc, got)
-}
-
-@(export)
-Elf64_rz_bin_elf_convert_relocation :: proc "c" (object: ^Elf64_Object, reloc: ^Elf_Reloc, got: u64) -> ^Bin_Reloc {
-	return convert_relocation(object, reloc, got)
 }

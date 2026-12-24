@@ -11,60 +11,7 @@ import "base:intrinsics"
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	Elf32_rz_bin_elf_get_section :: proc(object: ^Elf32_Object, index: u16) -> ^Elf_Section ---
-	Elf64_rz_bin_elf_get_section :: proc(object: ^Elf64_Object, index: u16) -> ^Elf_Section ---
-	Elf32_rz_bin_elf_get_symbol :: proc(object: ^Elf32_Object, ordinal: u32) -> ^Elf_Symbol ---
-	Elf64_rz_bin_elf_get_symbol :: proc(object: ^Elf64_Object, ordinal: u32) -> ^Elf_Symbol ---
-	Elf32_rz_bin_elf_get_import :: proc(object: ^Elf32_Object, ordinal: u32) -> ^Elf_Symbol ---
-	Elf64_rz_bin_elf_get_import :: proc(object: ^Elf64_Object, ordinal: u32) -> ^Elf_Symbol ---
-	Elf32_rz_bin_elf_p2v :: proc(object: ^Elf32_Object, paddr: u64) -> u64 ---
-	Elf64_rz_bin_elf_p2v :: proc(object: ^Elf64_Object, paddr: u64) -> u64 ---
-	Elf32_rz_bin_elf_v2p :: proc(object: ^Elf32_Object, vaddr: u64) -> u64 ---
-	Elf64_rz_bin_elf_v2p :: proc(object: ^Elf64_Object, vaddr: u64) -> u64 ---
-	Elf32_rz_bin_elf_is_relocatable :: proc(object: ^Elf32_Object) -> c.bool ---
-	Elf64_rz_bin_elf_is_relocatable :: proc(object: ^Elf64_Object) -> c.bool ---
-	Elf32_rz_bin_elf_addr_scale :: proc(object: ^Elf32_Object) -> u32 ---
-	Elf64_rz_bin_elf_addr_scale :: proc(object: ^Elf64_Object) -> u32 ---
-	Elf32_rz_bin_elf_has_sections :: proc(object: ^Elf32_Object) -> c.bool ---
-	Elf64_rz_bin_elf_has_sections :: proc(object: ^Elf64_Object) -> c.bool ---
-	Elf32_rz_bin_elf_has_dt_dynamic :: proc(object: ^Elf32_Object) -> c.bool ---
-	Elf64_rz_bin_elf_has_dt_dynamic :: proc(object: ^Elf64_Object) -> c.bool ---
-	Elf32_rz_bin_elf_get_dt_info :: proc(object: ^Elf32_Object, key: u64, info: ^u64) -> c.bool ---
-	Elf64_rz_bin_elf_get_dt_info :: proc(object: ^Elf64_Object, key: u64, info: ^u64) -> c.bool ---
-	Elf32_rz_bin_elf_read_addr :: proc(object: ^Elf32_Object, offset: ^u64, result: ^u32) -> c.bool ---
-	Elf64_rz_bin_elf_read_addr :: proc(object: ^Elf64_Object, offset: ^u64, result: ^u64) -> c.bool ---
-	Elf32_rz_bin_elf_read_word_xword :: proc(object: ^Elf32_Object, offset: ^u64, result: ^u32) -> c.bool ---
-	Elf64_rz_bin_elf_read_word_xword :: proc(object: ^Elf64_Object, offset: ^u64, result: ^u64) -> c.bool ---
-	Elf32_rz_bin_elf_read_sword_sxword :: proc(object: ^Elf32_Object, offset: ^u64, result: ^i32) -> c.bool ---
-	Elf64_rz_bin_elf_read_sword_sxword :: proc(object: ^Elf64_Object, offset: ^u64, result: ^i64) -> c.bool ---
-}
-
 // The functions of the object for both classes.
-elf_object_section :: proc{Elf32_rz_bin_elf_get_section, Elf64_rz_bin_elf_get_section}
-elf_object_symbol :: proc{Elf32_rz_bin_elf_get_symbol, Elf64_rz_bin_elf_get_symbol}
-elf_object_import :: proc{Elf32_rz_bin_elf_get_import, Elf64_rz_bin_elf_get_import}
-elf_object_v2p :: proc{Elf32_rz_bin_elf_v2p, Elf64_rz_bin_elf_v2p}
-@(private = "file")
-object_p2v :: proc{Elf32_rz_bin_elf_p2v, Elf64_rz_bin_elf_p2v}
-@(private = "file")
-is_relocatable :: proc{Elf32_rz_bin_elf_is_relocatable, Elf64_rz_bin_elf_is_relocatable}
-@(private = "file")
-address_scale :: proc{Elf32_rz_bin_elf_addr_scale, Elf64_rz_bin_elf_addr_scale}
-@(private = "file")
-has_sections :: proc{Elf32_rz_bin_elf_has_sections, Elf64_rz_bin_elf_has_sections}
-@(private = "file")
-has_dynamic :: proc{Elf32_rz_bin_elf_has_dt_dynamic, Elf64_rz_bin_elf_has_dt_dynamic}
-@(private = "file")
-get_dynamic :: proc{Elf32_rz_bin_elf_get_dt_info, Elf64_rz_bin_elf_get_dt_info}
-@(private = "file")
-read_address :: proc{Elf32_rz_bin_elf_read_addr, Elf64_rz_bin_elf_read_addr}
-@(private = "file")
-read_info :: proc{Elf32_rz_bin_elf_read_word_xword, Elf64_rz_bin_elf_read_word_xword}
-@(private = "file")
-read_addend :: proc{Elf32_rz_bin_elf_read_sword_sxword, Elf64_rz_bin_elf_read_sword_sxword}
-
 // A table of relocations in the file.
 @(private = "file")
 Reloc_Table :: struct {
@@ -95,11 +42,14 @@ read_entry :: proc "contextless" (object: ^Elf_Object($A, $P, $S), table: ^Reloc
 	Addend :: i64 when size_of(A) == 8 else i32
 
 	offset := start
-	place, raw_info: A
 	addend: Addend
-	if !read_address(object, &offset, &place) ||
-	   !read_info(object, &offset, &raw_info) ||
-	   table.mode != DT_REL && !read_addend(object, &offset, &addend) {
+	has_addend := true
+	place, has_place := elf_read_next(object, &offset, A)
+	raw_info, has_info := elf_read_next(object, &offset, A)
+	if table.mode != DT_REL {
+		addend, has_addend = elf_read_next(object, &offset, Addend)
+	}
+	if !has_place || !has_info || !has_addend {
 		util.rz_log("read_reloc_entry", #file, #line, .Warn, nil, "Failed to read reloc at 0x%llx.\n", start)
 		return
 	}
@@ -110,7 +60,7 @@ read_entry :: proc "contextless" (object: ^Elf_Object($A, $P, $S), table: ^Reloc
 		info = info << 32 | u64(intrinsics.byte_swap(u32(info >> 32)))
 	}
 	reloc.mode = table.mode
-	reloc.offset = u64(place) * u64(address_scale(object))
+	reloc.offset = u64(place) * u64(elf_address_scale(object))
 	when size_of(A) == 8 {
 		reloc.sym = info >> 32
 		// SPARC V9 has the secondary addend in the upper 24 bits of the type.
@@ -123,7 +73,7 @@ read_entry :: proc "contextless" (object: ^Elf_Object($A, $P, $S), table: ^Reloc
 	reloc.addend = i64(addend)
 	reloc.info = info
 	reloc.sparc_secondary_addend = info << 32 >> 40
-	reloc.thumb = header.e_machine == EM_ARM && elf_is_thumb_function(elf_object_symbol(object, u32(reloc.sym)))
+	reloc.thumb = header.e_machine == EM_ARM && elf_is_thumb_function(elf_find_symbol(elf_symbols_of(object), u32(reloc.sym)))
 	return reloc, true
 }
 
@@ -131,10 +81,10 @@ read_entry :: proc "contextless" (object: ^Elf_Object($A, $P, $S), table: ^Reloc
 // table, or nil if the table was found with the dynamic section.
 @(private = "file")
 locate :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: ^Elf_Reloc, section: ^Elf_Section) {
-	if section != nil && is_relocatable(object) {
-		if target := elf_object_section(object, u16(section.info)); target != nil {
+	if section != nil && elf_is_relocatable(object) {
+		if target := elf_section_at(object, u16(section.info)); target != nil {
 			reloc.paddr = target.offset + reloc.offset
-			reloc.vaddr = object_p2v(object, reloc.paddr)
+			reloc.vaddr = elf_offset_to_address(object, reloc.paddr)
 			reloc.section = u16(section.info)
 		} else {
 			reloc.paddr = max(u64)
@@ -142,7 +92,7 @@ locate :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: ^Elf_Reloc
 		}
 		return
 	}
-	reloc.paddr = elf_object_v2p(object, reloc.offset)
+	reloc.paddr = elf_address_to_offset(object, reloc.offset)
 	if reloc.paddr == max(u64) {
 		reloc.paddr = reloc.offset
 	}
@@ -189,30 +139,30 @@ read_dynamic_table :: proc "contextless" (
 	relocs: ^util.Vector,
 	seen: ^util.HtUU,
 ) -> bool {
-	address, size: u64
-	if !get_dynamic(object, address_key, &address) || !get_dynamic(object, size_key, &size) {
+	address, has_address := elf_find_dynamic(object, address_key)
+	size, has_size := elf_find_dynamic(object, size_key)
+	if !has_address || !has_size {
 		return true
 	}
-	offset := elf_object_v2p(object, address)
+	offset := elf_address_to_offset(object, address)
 	return offset != max(u64) && read_table(object, nil, {offset, size, entry_size, mode}, relocs, seen)
 }
 
 @(private = "file")
 read_dynamic_tables :: proc "contextless" (object: ^Elf_Object($A, $P, $S), relocs: ^util.Vector, seen: ^util.HtUU) -> bool {
-	if !has_dynamic(object) {
+	if object.dt_dynamic == nil {
 		return true
 	}
-	value: u64
-	if get_dynamic(object, DT_PLTREL, &value) {
+	if value, ok := elf_find_dynamic(object, DT_PLTREL); ok {
 		read_dynamic_table(object, DT_JMPREL, DT_PLTRELSZ, entry_size_of(A, value), value, relocs, seen) or_return
 	}
-	if get_dynamic(object, DT_RELENT, &value) {
+	if value, ok := elf_find_dynamic(object, DT_RELENT); ok {
 		if value == 0 {
 			return false
 		}
 		read_dynamic_table(object, DT_REL, DT_RELSZ, value, DT_REL, relocs, seen) or_return
 	}
-	if get_dynamic(object, DT_RELAENT, &value) {
+	if value, ok := elf_find_dynamic(object, DT_RELAENT); ok {
 		if value == 0 {
 			return false
 		}
@@ -223,10 +173,7 @@ read_dynamic_tables :: proc "contextless" (object: ^Elf_Object($A, $P, $S), relo
 
 @(private = "file")
 read_section_tables :: proc "contextless" (object: ^Elf_Object($A, $P, $S), relocs: ^util.Vector, seen: ^util.HtUU) -> bool {
-	if !has_sections(object) {
-		return true
-	}
-	for &section in vector_elements(object.sections, Elf_Section) {
+	for &section in elf_sections_of(object) {
 		if !section.is_valid || section.type != SHT_REL && section.type != SHT_RELA {
 			continue
 		}
@@ -236,11 +183,8 @@ read_section_tables :: proc "contextless" (object: ^Elf_Object($A, $P, $S), relo
 	return true
 }
 
-@(private = "file")
-relocs_new :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^util.Vector {
-	if !util.precondition(object != nil) {
-		return nil
-	}
+// Returns a vector of Elf_Reloc, or nil if there are none or a table can't be read.
+elf_read_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^util.Vector {
 	seen := util.ht_uu_new()
 	if seen == nil {
 		return nil
@@ -258,52 +202,16 @@ relocs_new :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^util.Vect
 }
 
 // The number of relocations of the PLT according to the dynamic section.
-@(private = "file")
-count_plt_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> u64 {
-	mode, size: u64
-	if !util.precondition(object != nil) || !get_dynamic(object, DT_PLTREL, &mode) || !get_dynamic(object, DT_PLTRELSZ, &size) {
+elf_count_plt_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> u64 {
+	mode, has_mode := elf_find_dynamic(object, DT_PLTREL)
+	size, has_size := elf_find_dynamic(object, DT_PLTRELSZ)
+	if !has_mode || !has_size {
 		return 0
 	}
 	return size / entry_size_of(A, mode)
 }
 
-// Returns a vector of Elf_Reloc, or nil if there are none or a table can't be read.
-@(export)
-Elf32_rz_bin_elf_relocs_new :: proc "c" (object: ^Elf32_Object) -> ^util.Vector {
-	return relocs_new(object)
-}
-
-@(export)
-Elf64_rz_bin_elf_relocs_new :: proc "c" (object: ^Elf64_Object) -> ^util.Vector {
-	return relocs_new(object)
-}
-
 @(export)
 Elf32_rz_bin_elf_has_relocs :: proc "c" (object: ^Elf32_Object) -> c.bool {
 	return util.precondition(object != nil) && len(elf_relocs_of(object)) > 0
-}
-
-@(export)
-Elf64_rz_bin_elf_has_relocs :: proc "c" (object: ^Elf64_Object) -> c.bool {
-	return util.precondition(object != nil) && len(elf_relocs_of(object)) > 0
-}
-
-@(export)
-Elf32_rz_bin_elf_get_relocs_count :: proc "c" (object: ^Elf32_Object) -> c.size_t {
-	return len(elf_relocs_of(object)) if util.precondition(object != nil) else 0
-}
-
-@(export)
-Elf64_rz_bin_elf_get_relocs_count :: proc "c" (object: ^Elf64_Object) -> c.size_t {
-	return len(elf_relocs_of(object)) if util.precondition(object != nil) else 0
-}
-
-@(export)
-Elf32_rz_bin_elf_get_num_relocs_dynamic_plt :: proc "c" (object: ^Elf32_Object) -> u64 {
-	return count_plt_relocs(object)
-}
-
-@(export)
-Elf64_rz_bin_elf_get_num_relocs_dynamic_plt :: proc "c" (object: ^Elf64_Object) -> u64 {
-	return count_plt_relocs(object)
 }

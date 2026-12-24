@@ -9,15 +9,6 @@ package rz_bin
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	Elf32_rz_bin_elf_get_num_relocs_dynamic_plt :: proc(object: ^Elf32_Object) -> u64 ---
-	Elf64_rz_bin_elf_get_num_relocs_dynamic_plt :: proc(object: ^Elf64_Object) -> u64 ---
-}
-
-@(private = "file")
-count_plt_relocs :: proc{Elf32_rz_bin_elf_get_num_relocs_dynamic_plt, Elf64_rz_bin_elf_get_num_relocs_dynamic_plt}
-
 // The index of the relocated entry in the GOT, whose first entries are reserved.
 @(private = "file")
 got_index :: #force_inline proc "contextless" (reloc: ^Elf_Reloc, got: $A, reserved: u64) -> u64 {
@@ -166,7 +157,7 @@ locate_ppc :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: ^Elf_R
 	if !ok {
 		return max(u64)
 	}
-	count := count_plt_relocs(object)
+	count := elf_count_plt_relocs(object)
 	index := got_index(reloc, got, 0)
 	if object.big_endian {
 		return u64(glink) - count * 16 + index * 16

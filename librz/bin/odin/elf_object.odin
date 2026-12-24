@@ -9,15 +9,6 @@ package rz_bin
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	Elf32_rz_bin_elf_relocs_new :: proc(object: ^Elf32_Object) -> ^util.Vector ---
-	Elf64_rz_bin_elf_relocs_new :: proc(object: ^Elf64_Object) -> ^util.Vector ---
-}
-
-@(private = "file")
-read_relocs :: proc{Elf32_rz_bin_elf_relocs_new, Elf64_rz_bin_elf_relocs_new}
-
 @(private = "file")
 init_segments :: proc "contextless" (
 	object: ^Elf_Object($A, $P, $S),
@@ -195,7 +186,7 @@ init :: proc "contextless" (object: ^Elf_Object($A, $P, $S), options: ^Bin_Objec
 	}
 	object.boffset = elf_base_offset(object)
 	if !object.is_gnu_debugdata {
-		object.relocs = read_relocs(object)
+		object.relocs = elf_read_relocs(object)
 		object.reloc_targets_map_base = elf_relocation_targets_base(object)
 		object.notes = elf_read_notes(object)
 		object.symbols = elf_read_symbols(object)

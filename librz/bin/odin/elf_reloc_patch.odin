@@ -9,19 +9,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	Elf32_rz_bin_get_reloc_sym_offset_in_got :: proc(object: ^Elf32_Object, symbol: u64) -> u64 ---
-	Elf64_rz_bin_get_reloc_sym_offset_in_got :: proc(object: ^Elf64_Object, symbol: u64) -> u64 ---
-	Elf32_rz_bin_elf_parisc64_entry_word :: proc(object: ^Elf32_Object, descriptor: u64) -> u64 ---
-	Elf64_rz_bin_elf_parisc64_entry_word :: proc(object: ^Elf64_Object, descriptor: u64) -> u64 ---
-}
-
-@(private = "file")
-got_offset_of :: proc{Elf32_rz_bin_get_reloc_sym_offset_in_got, Elf64_rz_bin_get_reloc_sym_offset_in_got}
-@(private = "file")
-parisc_entry_word :: proc{Elf32_rz_bin_elf_parisc64_entry_word, Elf64_rz_bin_elf_parisc64_entry_word}
-
 // The values in the formulas of the ABI documents, with their names.
 Elf_Reloc_Values :: struct {
 	// Addend.
@@ -81,7 +68,7 @@ patch_x86_tls :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: ^El
 	if object.ehdr.e_type != ET_DYN {
 		return true
 	}
-	symbol := elf_object_symbol(object, u32(reloc.sym))
+	symbol := elf_find_symbol(elf_symbols_of(object), u32(reloc.sym))
 	if symbol == nil || symbol.type == nil || symbol.type != BIN_TYPE_TLS_STR || symbol.vaddr == max(u64) {
 		return true
 	}
@@ -107,14 +94,14 @@ patch_parisc :: proc "contextless" (object: ^Elf_Object($A, $P, $S), type: u32, 
 		elf_write_field(place, 4, target)
 	case R_PARISC_FPTR64:
 		// The dynamic linker has the descriptor of an imported function.
-		if parisc_entry_word(object, target) != max(u64) {
+		if elf_parisc64_entry_offset(object, target) != max(u64) {
 			elf_write_field(place, 8, target)
 		}
 	case R_PARISC_IPLT, R_PARISC_EPLT:
 		// The address of the code in a slot of the linker. Its gp is kept.
 		place := place
 		if type == R_PARISC_EPLT && size_of(A) == 8 {
-			place.address = parisc_entry_word(object, values.P)
+			place.address = elf_parisc64_entry_offset(object, values.P)
 			if place.address == max(u64) {
 				return
 			}
@@ -130,24 +117,20 @@ patch_parisc :: proc "contextless" (object: ^Elf_Object($A, $P, $S), type: u32, 
 // Whether the target is a function in Arm code of this file. An import can be both.
 @(private = "file")
 is_arm_function :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: ^Elf_Reloc) -> bool {
-	if reloc.thumb || elf_object_import(object, u32(reloc.sym)) != nil {
+	if reloc.thumb || elf_find_symbol(elf_imports_of(object), u32(reloc.sym)) != nil {
 		return false
 	}
-	symbol := elf_object_symbol(object, u32(reloc.sym))
+	symbol := elf_find_symbol(elf_symbols_of(object), u32(reloc.sym))
 	return symbol != nil && symbol.type != nil && symbol.type == BIN_TYPE_FUNC_STR
 }
 
-@(private = "file")
-patch_relocation :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: ^Elf_Reloc, symbol, size, base, plt, got: u64) {
+elf_patch_reloc :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: ^Elf_Reloc, symbol, size, base, plt, got: u64) {
 	PROCEDURE :: "rz_bin_elf_patch_relocation"
 
-	if !util.precondition(object != nil && reloc != nil) {
-		return
-	}
 	values := Elf_Reloc_Values {
 		A   = u64(reloc.addend),
 		B   = base,
-		G   = got_offset_of(object, reloc.sym),
+		G   = elf_offset_in_got(object, reloc.sym),
 		GOT = got,
 		L   = plt,
 		P   = reloc.vaddr,
@@ -157,7 +140,7 @@ patch_relocation :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: 
 	}
 	place := Elf_Reloc_Place {
 		buffer     = object.buf_patched,
-		address    = reloc.paddr if reloc.paddr != max(u64) else elf_object_v2p(object, reloc.vaddr),
+		address    = reloc.paddr if reloc.paddr != max(u64) else elf_address_to_offset(object, reloc.vaddr),
 		big_endian = object.big_endian,
 	}
 	type := u32(reloc.type)
@@ -202,15 +185,4 @@ patch_relocation :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: 
 			util.rz_log(PROCEDURE, #file, #line, .Info, nil, "Relocation patching for machine %d is not implemented.\n", c.int(machine))
 		}
 	}
-}
-
-// Changes buf_patched. The parameters after reloc are the values S, Z, B, L and GOT of the formulas.
-@(export)
-Elf32_rz_bin_elf_patch_relocation :: proc "c" (object: ^Elf32_Object, reloc: ^Elf_Reloc, symbol, size, base, plt, got: u64) {
-	patch_relocation(object, reloc, symbol, size, base, plt, got)
-}
-
-@(export)
-Elf64_rz_bin_elf_patch_relocation :: proc "c" (object: ^Elf64_Object, reloc: ^Elf_Reloc, symbol, size, base, plt, got: u64) {
-	patch_relocation(object, reloc, symbol, size, base, plt, got)
 }

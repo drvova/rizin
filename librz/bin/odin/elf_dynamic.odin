@@ -265,35 +265,3 @@ elf_count_dynamic_symbols :: proc "contextless" (object: ^Elf_Object($A, $P, $S)
 	elf_log(.Error, "Failed to determine the number of dynamic symbols from heuristics.\n", PROCEDURE)
 	return 0
 }
-
-@(private = "file")
-get_dynamic_value :: #force_inline proc "contextless" (object: ^Elf_Object($A, $P, $S), tag: u64, result: ^u64) -> c.bool {
-	if !util.precondition(object != nil) {
-		return false
-	}
-	value, ok := elf_find_dynamic(object, tag)
-	if ok && result != nil {
-		result^ = value
-	}
-	return c.bool(ok)
-}
-
-@(export)
-Elf32_rz_bin_elf_get_dt_info :: proc "c" (object: ^Elf32_Object, tag: u64, value: ^u64) -> c.bool {
-	return get_dynamic_value(object, tag, value)
-}
-
-@(export)
-Elf64_rz_bin_elf_get_dt_info :: proc "c" (object: ^Elf64_Object, tag: u64, value: ^u64) -> c.bool {
-	return get_dynamic_value(object, tag, value)
-}
-
-@(export)
-Elf32_rz_bin_elf_has_dt_dynamic :: proc "c" (object: ^Elf32_Object) -> c.bool {
-	return util.precondition(object != nil) && object.dt_dynamic != nil
-}
-
-@(export)
-Elf64_rz_bin_elf_has_dt_dynamic :: proc "c" (object: ^Elf64_Object) -> c.bool {
-	return util.precondition(object != nil) && object.dt_dynamic != nil
-}

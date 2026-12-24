@@ -11,29 +11,10 @@ import "core:c"
 import util "rz:util/odin"
 import io "rz:io/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	Elf32_rz_bin_elf_relocs_read_addends :: proc(object: ^Elf32_Object) ---
-	Elf64_rz_bin_elf_relocs_read_addends :: proc(object: ^Elf64_Object) ---
-	Elf32_rz_bin_elf_patch_relocation :: proc(object: ^Elf32_Object, reloc: ^Elf_Reloc, S, Z, B, L, GOT: u64) ---
-	Elf64_rz_bin_elf_patch_relocation :: proc(object: ^Elf64_Object, reloc: ^Elf_Reloc, S, Z, B, L, GOT: u64) ---
-}
-
-@(private = "file")
-read_addends :: proc{Elf32_rz_bin_elf_relocs_read_addends, Elf64_rz_bin_elf_relocs_read_addends}
-
-@(private = "file")
-patch_relocation :: proc{Elf32_rz_bin_elf_patch_relocation, Elf64_rz_bin_elf_patch_relocation}
-
 @(private = "file")
 RELOC_TARGETS_NAME :: "reloc-targets"
 @(private = "file")
 PATCHED_NAME :: "patched"
-
-@(private = "file")
-relocs_of :: #force_inline proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> []Elf_Reloc {
-	return vector_elements(object.relocs, Elf_Reloc) if object.relocs != nil else nil
-}
 
 @(private = "file")
 target_size :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> u64 {
@@ -43,7 +24,7 @@ target_size :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> u64 {
 // The size of the virtual file which has one target for each relocation.
 @(private = "file")
 reloc_targets_size :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> u64 {
-	return u64(len(relocs_of(object))) * target_size(object)
+	return u64(len(elf_relocs_of(object))) * target_size(object)
 }
 
 // The address of the global offset table, 0 if there is none.
@@ -69,7 +50,7 @@ index_got :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) {
 		if section == nil {
 			continue
 		}
-		for &reloc in relocs_of(object) {
+		for &reloc in elf_relocs_of(object) {
 			if elf_contains(section.rva, section.size, reloc.vaddr) {
 				util.ht_uu_insert(object.got_sym_id_off, reloc.sym, reloc.vaddr - got)
 			}
@@ -82,7 +63,7 @@ index_got :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) {
 // different: is_segment skips the relocations without a symbol.
 @(private = "file")
 patch_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), base: u64, buffer: ^util.Buffer, is_segment := false) {
-	relocs := relocs_of(object)
+	relocs := elf_relocs_of(object)
 	if object.relocs_patched || len(relocs) == 0 {
 		return
 	}
@@ -103,7 +84,7 @@ patch_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), base: u64, 
 		index_got(object)
 	}
 	got := got_address(object)
-	read_addends(object)
+	elf_read_reloc_addends(object)
 	for &reloc in relocs {
 		if is_segment && reloc.sym == 0 {
 			continue
@@ -127,7 +108,7 @@ patch_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), base: u64, 
 				address = rz_bin_reloc_target_builder_get_target(targets, reloc.sym)
 			}
 		}
-		patch_relocation(object, &reloc, address, size, base, address, got)
+		elf_patch_reloc(object, &reloc, address, size, base, address, got)
 		reloc.target_vaddr = address
 	}
 	// From now on, all writes go to the file.
@@ -354,7 +335,7 @@ new_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), base: u64, bu
 	if got == 0 {
 		got = object.reloc_targets_map_base
 	}
-	for &reloc in relocs_of(object) {
+	for &reloc in elf_relocs_of(object) {
 		if converted := elf_convert_reloc(object, &reloc, got); converted != nil && !append_pointer(result, converted) {
 			rz_bin_reloc_free(converted)
 		}
@@ -363,28 +344,14 @@ new_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), base: u64, bu
 }
 
 elf_new_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), file: ^Bin_File) -> ^util.Pointer_Vector {
-	return new_relocs(object, file.o.opts.baseaddr, file.buf) if len(relocs_of(object)) != 0 else nil
-}
-
-@(private = "file")
-offset_in_got :: proc "contextless" (object: ^Elf_Object($A, $P, $S), symbol: u64) -> u64 {
-	if !util.precondition(object != nil) {
-		return max(u64)
-	}
-	found: c.bool
-	offset := util.ht_uu_find(object.got_sym_id_off, symbol, &found)
-	return offset if found else max(u64)
+	return new_relocs(object, file.o.opts.baseaddr, file.buf) if len(elf_relocs_of(object)) != 0 else nil
 }
 
 // The offset of the entry for the symbol in the global offset table, or max(u64).
-@(export)
-Elf32_rz_bin_get_reloc_sym_offset_in_got :: proc "c" (object: ^Elf32_Object, symbol: u64) -> u64 {
-	return offset_in_got(object, symbol)
-}
-
-@(export)
-Elf64_rz_bin_get_reloc_sym_offset_in_got :: proc "c" (object: ^Elf64_Object, symbol: u64) -> u64 {
-	return offset_in_got(object, symbol)
+elf_offset_in_got :: proc "contextless" (object: ^Elf_Object($A, $P, $S), symbol: u64) -> u64 {
+	found: c.bool
+	offset := util.ht_uu_find(object.got_sym_id_off, symbol, &found)
+	return offset if found else max(u64)
 }
 
 // The next ones are used for the segments of MDT files. The names of both virtual files

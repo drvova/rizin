@@ -389,26 +389,6 @@ elf_find_symbol :: proc "contextless" (symbols: []Elf_Symbol, ordinal: u32) -> ^
 }
 
 @(export)
-Elf32_rz_bin_elf_get_symbol :: proc "c" (object: ^Elf32_Object, ordinal: u32) -> ^Elf_Symbol {
-	return elf_find_symbol(elf_symbols_of(object), ordinal) if util.precondition(object != nil) else nil
-}
-
-@(export)
-Elf64_rz_bin_elf_get_symbol :: proc "c" (object: ^Elf64_Object, ordinal: u32) -> ^Elf_Symbol {
-	return elf_find_symbol(elf_symbols_of(object), ordinal) if util.precondition(object != nil) else nil
-}
-
-@(export)
-Elf32_rz_bin_elf_get_import :: proc "c" (object: ^Elf32_Object, ordinal: u32) -> ^Elf_Symbol {
-	return elf_find_symbol(elf_imports_of(object), ordinal) if util.precondition(object != nil) else nil
-}
-
-@(export)
-Elf64_rz_bin_elf_get_import :: proc "c" (object: ^Elf64_Object, ordinal: u32) -> ^Elf_Symbol {
-	return elf_find_symbol(elf_imports_of(object), ordinal) if util.precondition(object != nil) else nil
-}
-
-@(export)
 Elf32_rz_bin_elf_has_symbols :: proc "c" (object: ^Elf32_Object) -> c.bool {
 	return util.precondition(object != nil) && object.symbols != nil
 }

@@ -10,20 +10,6 @@ import "core:c"
 import util "rz:util/odin"
 import io "rz:io/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	Elf32_rz_bin_elf_convert_symbol :: proc(object: ^Elf32_Object, symbol: ^Elf_Symbol) -> ^Bin_Symbol ---
-	Elf64_rz_bin_elf_convert_symbol :: proc(object: ^Elf64_Object, symbol: ^Elf_Symbol) -> ^Bin_Symbol ---
-	Elf32_rz_bin_elf_convert_import :: proc(symbol: ^Elf_Symbol) -> ^Bin_Import ---
-	Elf32_rz_bin_elf_convert_relocation :: proc(object: ^Elf32_Object, reloc: ^Elf_Reloc, GOT: u64) -> ^Bin_Reloc ---
-	Elf64_rz_bin_elf_convert_relocation :: proc(object: ^Elf64_Object, reloc: ^Elf_Reloc, GOT: u64) -> ^Bin_Reloc ---
-}
-
-@(private = "file")
-convert_symbol :: proc{Elf32_rz_bin_elf_convert_symbol, Elf64_rz_bin_elf_convert_symbol}
-
-elf_convert_reloc :: proc{Elf32_rz_bin_elf_convert_relocation, Elf64_rz_bin_elf_convert_relocation}
-
 // Mirrors RZ_META_TYPE_DATA of rz_analysis.h.
 @(private = "file")
 META_TYPE_DATA :: 1
@@ -253,7 +239,7 @@ elf_new_symbols :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^util
 	util.rz_vector_reserve(&result.v, c.size_t(len(symbols) + len(imports)))
 	has_descriptors := size_of(A) == 8 && object.ehdr.e_machine == EM_PARISC
 	for &symbol in symbols {
-		converted := convert_symbol(object, &symbol)
+		converted := elf_convert_symbol(object, &symbol)
 		if converted == nil || !append_pointer(result, converted) {
 			rz_bin_symbol_free(converted)
 			util.rz_pvector_free(result)
@@ -267,7 +253,7 @@ elf_new_symbols :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^util
 		}
 	}
 	for &symbol in imports {
-		converted := convert_symbol(object, &symbol)
+		converted := elf_convert_symbol(object, &symbol)
 		if converted == nil || !append_pointer(result, converted) {
 			rz_bin_symbol_free(converted)
 			util.rz_pvector_free(result)
@@ -289,8 +275,7 @@ elf_new_imports :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^util
 		return nil
 	}
 	for &symbol in elf_imports_of(object) {
-		// This is the same for both classes.
-		converted := Elf32_rz_bin_elf_convert_import(&symbol)
+		converted := elf_convert_import(&symbol)
 		if converted == nil || !append_pointer(result, converted) {
 			rz_bin_import_free(converted)
 			util.rz_pvector_free(result)

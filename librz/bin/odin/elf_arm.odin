@@ -33,8 +33,7 @@ elf_fix_thumb_address :: proc "contextless" (paddr, vaddr: ^u64, bits: ^c.int) {
 }
 
 // $a, $t and $d mark the start of code for ARM, code for Thumb and data.
-@(private = "file")
-fix_symbol :: proc "contextless" (symbol: ^Bin_Symbol) {
+elf_fix_thumb_symbol :: proc "contextless" (symbol: ^Bin_Symbol) {
 	if !util.precondition(symbol != nil && symbol.name != nil) {
 		return
 	}
@@ -43,24 +42,4 @@ fix_symbol :: proc "contextless" (symbol: ^Bin_Symbol) {
 	} else if !is_mapping_symbol(symbol.name, 'd') {
 		elf_fix_thumb_address(&symbol.paddr, &symbol.vaddr, &symbol.bits)
 	}
-}
-
-@(export)
-Elf32_rz_bin_elf_fix_arm_thumb_symbol :: proc "c" (symbol: ^Bin_Symbol) {
-	fix_symbol(symbol)
-}
-
-@(export)
-Elf64_rz_bin_elf_fix_arm_thumb_symbol :: proc "c" (symbol: ^Bin_Symbol) {
-	fix_symbol(symbol)
-}
-
-@(export)
-Elf32_rz_bin_elf_is_arm_binary_supporting_thumb :: proc "c" (object: ^Elf32_Object) -> c.bool {
-	return util.precondition(object != nil) && object.ehdr.e_machine == EM_ARM
-}
-
-@(export)
-Elf64_rz_bin_elf_is_arm_binary_supporting_thumb :: proc "c" (object: ^Elf64_Object) -> c.bool {
-	return util.precondition(object != nil) && object.ehdr.e_machine == EM_ARM
 }

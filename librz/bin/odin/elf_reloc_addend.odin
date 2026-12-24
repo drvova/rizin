@@ -39,7 +39,7 @@ is_mips :: proc "contextless" (machine: u16) -> bool {
 read_implicit_addend :: proc "contextless" (object: ^Elf_Object($A, $P, $S), reloc: ^Elf_Reloc) -> bool {
 	place := Elf_Reloc_Place {
 		buffer     = object.b,
-		address    = reloc.paddr if reloc.paddr != max(u64) else elf_object_v2p(object, reloc.vaddr),
+		address    = reloc.paddr if reloc.paddr != max(u64) else elf_address_to_offset(object, reloc.vaddr),
 		big_endian = object.big_endian,
 	}
 	switch machine := object.ehdr.e_machine; {
@@ -57,11 +57,7 @@ read_implicit_addend :: proc "contextless" (object: ^Elf_Object($A, $P, $S), rel
 
 // The fields are read from the file without patches, so the addends do not depend
 // on the relocations which are patched already.
-@(private = "file")
-read_addends :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) {
-	if !util.precondition(object != nil) {
-		return
-	}
+elf_read_reloc_addends :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) {
 	for &reloc in elf_relocs_of(object) {
 		if reloc.mode == DT_REL && !read_implicit_addend(object, &reloc) {
 			util.rz_log(
@@ -73,14 +69,4 @@ read_addends :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) {
 	if is_mips(object.ehdr.e_machine) {
 		elf_pair_mips_addends(object)
 	}
-}
-
-@(export)
-Elf32_rz_bin_elf_relocs_read_addends :: proc "c" (object: ^Elf32_Object) {
-	read_addends(object)
-}
-
-@(export)
-Elf64_rz_bin_elf_relocs_read_addends :: proc "c" (object: ^Elf64_Object) {
-	read_addends(object)
 }

@@ -232,23 +232,3 @@ elf_relocation_targets_base :: proc "contextless" (object: ^Elf_Object($A, $P, $
 Elf32_rz_bin_elf_has_segments :: proc "c" (object: ^Elf32_Object) -> c.bool {
 	return util.precondition(object != nil) && object.segments != nil
 }
-
-@(export)
-Elf32_rz_bin_elf_p2v :: proc "c" (object: ^Elf32_Object, offset: u64) -> u64 {
-	return elf_offset_to_address(object, offset) if util.precondition(object != nil) else max(u64)
-}
-
-@(export)
-Elf64_rz_bin_elf_p2v :: proc "c" (object: ^Elf64_Object, offset: u64) -> u64 {
-	return elf_offset_to_address(object, offset) if util.precondition(object != nil) else max(u64)
-}
-
-@(export)
-Elf32_rz_bin_elf_v2p :: proc "c" (object: ^Elf32_Object, address: u64) -> u64 {
-	return elf_address_to_offset(object, address) if util.precondition(object != nil) else max(u64)
-}
-
-@(export)
-Elf64_rz_bin_elf_v2p :: proc "c" (object: ^Elf64_Object, address: u64) -> u64 {
-	return elf_address_to_offset(object, address) if util.precondition(object != nil) else max(u64)
-}

@@ -12,7 +12,7 @@ ELF_MIPS_REL32_64 :: R_MIPS_REL32 | R_MIPS_64 << 8
 
 @(private = "file")
 is_local :: proc "contextless" (object: ^Elf_Object($A, $P, $S), ordinal: u64) -> bool {
-	symbol := elf_object_symbol(object, u32(ordinal))
+	symbol := elf_find_symbol(elf_symbols_of(object), u32(ordinal))
 	return symbol != nil && symbol.bind != nil && symbol.bind == BIN_BIND_LOCAL_STR
 }
 

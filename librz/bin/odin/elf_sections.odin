@@ -352,31 +352,6 @@ elf_parisc64_entry_offset :: proc "contextless" (object: ^Elf_Object($A, $P, $S)
 }
 
 @(export)
-Elf32_rz_bin_elf_get_section :: proc "c" (object: ^Elf32_Object, index: u16) -> ^Elf_Section {
-	return elf_section_at(object, index) if util.precondition(object != nil) else nil
-}
-
-@(export)
-Elf64_rz_bin_elf_get_section :: proc "c" (object: ^Elf64_Object, index: u16) -> ^Elf_Section {
-	return elf_section_at(object, index) if util.precondition(object != nil) else nil
-}
-
-@(export)
 Elf32_rz_bin_elf_has_sections :: proc "c" (object: ^Elf32_Object) -> c.bool {
 	return util.precondition(object != nil) && object.sections != nil
-}
-
-@(export)
-Elf64_rz_bin_elf_has_sections :: proc "c" (object: ^Elf64_Object) -> c.bool {
-	return util.precondition(object != nil) && object.sections != nil
-}
-
-@(export)
-Elf32_rz_bin_elf_parisc64_entry_word :: proc "c" (object: ^Elf32_Object, descriptor: u64) -> u64 {
-	return elf_parisc64_entry_offset(object, descriptor)
-}
-
-@(export)
-Elf64_rz_bin_elf_parisc64_entry_word :: proc "c" (object: ^Elf64_Object, descriptor: u64) -> u64 {
-	return elf_parisc64_entry_offset(object, descriptor)
 }

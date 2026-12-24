@@ -527,26 +527,6 @@ elf_new_libraries :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^ut
 	return names
 }
 
-@(export)
-Elf32_rz_bin_elf_is_relocatable :: proc "c" (object: ^Elf32_Object) -> c.bool {
-	return util.precondition(object != nil) && elf_is_relocatable(object)
-}
-
-@(export)
-Elf64_rz_bin_elf_is_relocatable :: proc "c" (object: ^Elf64_Object) -> c.bool {
-	return util.precondition(object != nil) && elf_is_relocatable(object)
-}
-
-@(export)
-Elf32_rz_bin_elf_addr_scale :: proc "c" (object: ^Elf32_Object) -> u32 {
-	return elf_address_scale(object) if util.precondition(object != nil) else 1
-}
-
-@(export)
-Elf64_rz_bin_elf_addr_scale :: proc "c" (object: ^Elf64_Object) -> u32 {
-	return elf_address_scale(object) if util.precondition(object != nil) else 1
-}
-
 // The next ones are only used for MDT, whose segments are ELF files with 32 bits.
 
 @(export)

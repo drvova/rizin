@@ -6,7 +6,6 @@
 package rz_bin
 
 import "base:intrinsics"
-import "core:c"
 import util "rz:util/odin"
 
 // The part of a record which was not decoded yet.
@@ -106,47 +105,4 @@ elf_log_number :: #force_no_inline proc "contextless" (
 	location := #caller_location,
 ) {
 	util.rz_log(procedure, #file, u32(location.line), level, nil, format, number)
-}
-
-// Reads the number and moves the offset for the C functions below.
-@(private = "file")
-read_to :: #force_inline proc "contextless" (object: ^Elf_Object($A, $P, $S), offset: ^u64, result: ^$T) -> c.bool {
-	if !util.precondition(object != nil && offset != nil && result != nil) {
-		return false
-	}
-	value, ok := elf_read_next(object, offset, T)
-	if ok {
-		result^ = value
-	}
-	return c.bool(ok)
-}
-
-@(export)
-Elf32_rz_bin_elf_read_addr :: proc "c" (object: ^Elf32_Object, offset: ^u64, result: ^u32) -> c.bool {
-	return read_to(object, offset, result)
-}
-
-@(export)
-Elf64_rz_bin_elf_read_addr :: proc "c" (object: ^Elf64_Object, offset: ^u64, result: ^u64) -> c.bool {
-	return read_to(object, offset, result)
-}
-
-@(export)
-Elf32_rz_bin_elf_read_word_xword :: proc "c" (object: ^Elf32_Object, offset: ^u64, result: ^u32) -> c.bool {
-	return read_to(object, offset, result)
-}
-
-@(export)
-Elf64_rz_bin_elf_read_word_xword :: proc "c" (object: ^Elf64_Object, offset: ^u64, result: ^u64) -> c.bool {
-	return read_to(object, offset, result)
-}
-
-@(export)
-Elf32_rz_bin_elf_read_sword_sxword :: proc "c" (object: ^Elf32_Object, offset: ^u64, result: ^i32) -> c.bool {
-	return read_to(object, offset, result)
-}
-
-@(export)
-Elf64_rz_bin_elf_read_sword_sxword :: proc "c" (object: ^Elf64_Object, offset: ^u64, result: ^i64) -> c.bool {
-	return read_to(object, offset, result)
 }
