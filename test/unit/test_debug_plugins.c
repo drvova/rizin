@@ -225,7 +225,7 @@ static void send_file(int client, const char *request) {
 	free(text);
 }
 
-/// A minimal gdbserver that ends at a watchpoint at 0x666
+/// A minimal gdbserver that ends at a watchpoint at 0x666 and if it has to continue
 static void serve_gdb(int client) {
 	char packet[4096];
 	size_t length = 0;
@@ -261,6 +261,8 @@ static void serve_gdb(int client) {
 			memcpy(registers, "0102030405060708", 16);
 			registers[2 * GDB_REGISTERS] = '\0';
 			send_packet(client, registers);
+		} else if (packet[0] == 'c') {
+			return;
 		} else if (packet[0] == 'H') {
 			send_packet(client, "OK");
 		} else if (packet[0] == 'Z') {
@@ -357,6 +359,24 @@ static bool test_debug_gdb_detach(void) {
 	dbg->pid = 1;
 	dbg->cur->detach(dbg, 1);
 	mu_assert_eq(dbg->cur->detach(dbg, 1), -1, "detach again");
+	stop_child(child);
+	rz_core_free(core);
+	mu_end;
+}
+
+/// The target can only stop as long as there is a server
+static bool test_debug_gdb_lost(void) {
+	RzCore *core = rz_core_new();
+	RzDebug *dbg = core->dbg;
+	pid_t child;
+	mu_assert_notnull(open_server(core, "gdb", serve_gdb, &child), "open");
+	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
+	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
+	// This was endless
+	alarm(60);
+	dbg->cur->cont(dbg, 1, 1, 0);
+	alarm(0);
+	mu_assert_eq(dbg->cur->wait(dbg, 1), RZ_DEBUG_REASON_UNKNOWN, "wait");
 	stop_child(child);
 	rz_core_free(core);
 	mu_end;
@@ -567,6 +587,7 @@ bool all_tests() {
 	mu_run_test(test_debug_gdb_not_connected);
 	mu_run_test(test_debug_gdb);
 	mu_run_test(test_debug_gdb_detach);
+	mu_run_test(test_debug_gdb_lost);
 	mu_run_test(test_debug_gdb_two);
 	mu_run_test(test_debug_io);
 	mu_run_test(test_debug_qnx);
