@@ -85,6 +85,14 @@ bool test_trace_failed_step(void) {
 	mu_assert_true(rz_debug_trace_ins_before(&target.dbg), "before the next step");
 	mu_assert_true(rz_debug_trace_ins_after(&target.dbg), "after the next step");
 	mu_assert_false(rz_debug_trace_ins_after(&target.dbg), "no instruction");
+
+	size_t changes = ht_up_size(target.dbg.session->memory);
+	rz_reg_setv(target.dbg.reg, "rbx", 0x80);
+	mu_assert_true(rz_debug_trace_ins_before(&target.dbg), "before a step which fails");
+	rz_reg_setv(target.dbg.reg, "rip", 0x8000);
+	mu_assert_false(rz_debug_trace_ins_before(&target.dbg), "unreadable instruction");
+	mu_assert_false(rz_debug_trace_ins_after(&target.dbg), "unknown instruction");
+	mu_assert_eq(ht_up_size(target.dbg.session->memory), changes, "no changes of the failed step");
 	target_fini(&target);
 	mu_end;
 }
@@ -117,7 +125,6 @@ bool test_trace_points(void) {
  * step after it fails unless a watchpoint matched.
  */
 static bool esil_matches(Target *target) {
-	rz_debug_esil_step(&target->dbg, 0); // forgets the last match
 	return rz_debug_esil_stepi(&target->dbg);
 }
 
@@ -168,6 +175,8 @@ bool test_esil_watch_memory(void) {
 	rz_debug_esil_watch(&target.dbg, RZ_PERM_R, 'r', "rbx");
 	rz_debug_esil_watch(&target.dbg, RZ_PERM_W, 'm', "0x70..0x7f");
 	mu_assert_true(esil_matches(&target), "a later access must not hide the match");
+	rz_debug_esil_watch_reset(&target.dbg);
+	mu_assert_false(esil_matches(&target), "the match belongs to the last instruction");
 	target_fini(&target);
 	mu_end;
 }

@@ -267,6 +267,7 @@ static int step_with_esil(RzAnalysisEsil *esil) {
  */
 RZ_API int rz_debug_esil_stepi(RzDebug *d) {
 	dbg = d;
+	has_match = 0;
 	RzAnalysisEsil *esil = rz_analysis_get_esil(d->analysis);
 	if (esil) {
 		return step_with_esil(esil);
