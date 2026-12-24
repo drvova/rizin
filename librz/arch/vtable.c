@@ -9,7 +9,7 @@
 
 #define VTABLE_READ_ADDR_FUNC(fname, read_fname, sz) \
 	static bool fname(RzAnalysis *analysis, ut64 addr, ut64 *buf) { \
-		ut8 tmp[sz]; \
+		ut8 tmp[sz] = { 0 }; \
 		if (!analysis->iob.read_at(analysis->iob.io, addr, tmp, sz)) { \
 			return false; \
 		} \
@@ -37,11 +37,16 @@ RZ_API ut64 rz_analysis_vtable_info_get_size(RVTableContext *context, RVTableInf
 	return (ut64)vtable->methods.len * context->word_size;
 }
 
+/**
+ * \brief Set up \p context to read vtables with the settings of \p analysis
+ * \return false if vtables can not be read, because the size of a pointer is not supported.
+ *         \p context can not be used to read memory then.
+ */
 RZ_API bool rz_analysis_vtable_begin(RzAnalysis *analysis, RVTableContext *context) {
 	context->analysis = analysis;
 	context->abi = analysis->cpp_abi;
 	context->word_size = (ut8)(analysis->bits / 8);
-	const bool is_arm = analysis->cur->arch && rz_str_startswith(analysis->cur->arch, "arm");
+	const bool is_arm = analysis->cur && analysis->cur->arch && rz_str_startswith(analysis->cur->arch, "arm");
 	if (is_arm && context->word_size < 4) {
 		context->word_size = 4;
 	}
@@ -68,7 +73,7 @@ static bool vtable_addr_in_text_section(RVTableContext *context, ut64 curAddress
 	// section of the curAddress
 	RzBinSection *value = context->analysis->binb.get_vsect_at(context->analysis->binb.bin, curAddress);
 	// If the pointed value lies in .text section
-	return value && strstr(value->name, "text") && (value->perm & 1) != 0;
+	return value && value->name && strstr(value->name, "text") && (value->perm & 1) != 0;
 }
 
 static bool vtable_is_value_in_text_section(RVTableContext *context, ut64 curAddress, ut64 *value) {
@@ -86,7 +91,7 @@ static bool vtable_is_value_in_text_section(RVTableContext *context, ut64 curAdd
 }
 
 static bool vtable_section_can_contain_vtables(RzBinSection *section) {
-	if (section->is_segment) {
+	if (section->is_segment || !section->name) {
 		return false;
 	}
 	return !strcmp(section->name, ".rodata") ||
@@ -102,6 +107,9 @@ static bool section_can_contain_rtti(RzBinSection *section) {
 	}
 	if (section->is_data) {
 		return true;
+	}
+	if (!section->name) {
+		return false;
 	}
 	return !strcmp(section->name, ".data.rel.ro") ||
 		!strcmp(section->name, ".data.rel.ro.local") ||
@@ -151,7 +159,7 @@ static bool vtable_is_addr_vtable_start_msvc(RVTableContext *context, ut64 curAd
 	rz_list_foreach (xrefs, xrefIter, xref) {
 		// section in which currenct xref lies
 		if (vtable_addr_in_text_section(context, xref->from)) {
-			ut8 buf[VTABLE_BUFF_SIZE];
+			ut8 buf[VTABLE_BUFF_SIZE] = { 0 };
 			context->analysis->iob.read_at(context->analysis->iob.io, xref->from, buf, sizeof(buf));
 
 			RzAnalysisOp aop = { 0 };
@@ -248,13 +256,16 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 			continue;
 		}
 
-		ut64 startAddress = section->vaddr;
-		ut64 endAddress = startAddress + (section->vsize) - context->word_size;
-		ut64 ss = endAddress - startAddress;
-		if (ss > ST32_MAX) {
+		if (section->vsize < context->word_size) {
+			continue;
+		}
+		const ut64 lastOffset = section->vsize - context->word_size;
+		if (lastOffset > ST32_MAX) {
 			break;
 		}
-		while (startAddress <= endAddress) {
+		ut64 offset = 0;
+		while (offset <= lastOffset) {
+			const ut64 startAddress = section->vaddr + offset;
 			if (rz_interrupt_is_breaked(analysis->intr)) {
 				break;
 			}
@@ -268,12 +279,12 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 					rz_list_append(vtables, vtable);
 					ut64 size = rz_analysis_vtable_info_get_size(context, vtable);
 					if (size > 0) {
-						startAddress += size;
+						offset += size;
 						continue;
 					}
 				}
 			}
-			startAddress += context->word_size;
+			offset += context->word_size;
 		}
 	}
 
@@ -289,14 +300,14 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 
 RZ_API void rz_analysis_list_vtables(RzAnalysis *analysis, RzOutputMode mode, RZ_NONNULL RZ_BORROW RzCons *cons) {
 	RVTableContext context;
-	rz_analysis_vtable_begin(analysis, &context);
+	const bool supported = rz_analysis_vtable_begin(analysis, &context);
 
 	const char *noMethodName = "No Name found";
 	RVTableMethodInfo *curMethod;
 	RzListIter *vtableIter;
 	RVTableInfo *table;
 
-	RzList *vtables = rz_analysis_vtable_search(&context);
+	RzList *vtables = supported ? rz_analysis_vtable_search(&context) : NULL;
 
 	if (mode == RZ_OUTPUT_MODE_JSON) {
 		PJ *pj = pj_new();

@@ -7,7 +7,7 @@ static void add_metaclass_info(HtUP *swift_metaclass_info, RzList /*<RzBinClassF
 	RzListIter *iter;
 	RzBinClassField *field;
 	rz_list_foreach (fields, iter, field) {
-		if (!field) {
+		if (!field || !field->name) {
 			continue;
 		}
 		if (strstr(field->name, "type metadata for ")) {
@@ -16,9 +16,10 @@ static void add_metaclass_info(HtUP *swift_metaclass_info, RzList /*<RzBinClassF
 	}
 }
 
-static void add_class_base(RzAnalysis *analysis, char *class_name, char *super_class_name) {
-	RzAnalysisBaseClass base = { .class_name = super_class_name, .offset = 0 };
+static void add_class_base(RzAnalysis *analysis, const char *class_name, const char *super_class_name) {
+	RzAnalysisBaseClass base = { .class_name = rz_str_dup(super_class_name), .offset = 0 };
 	rz_analysis_class_base_set(analysis, class_name, &base);
+	rz_analysis_class_base_fini(&base);
 }
 
 static void rz_add_swift_base_classes(RzAnalysis *analysis, RzBinClass *bin_class, HtUP *swift_metaclass_info) {
@@ -27,7 +28,7 @@ static void rz_add_swift_base_classes(RzAnalysis *analysis, RzBinClass *bin_clas
 	RzBinClassField *field;
 	ut64 vaddr = UT64_MAX;
 	rz_list_foreach (fields, iter, field) {
-		if (!field) {
+		if (!field || !field->name) {
 			continue;
 		}
 		if (strstr(field->name, "type metadata for ")) {
@@ -75,6 +76,7 @@ static void identify_constructor_destructor(RzAnalysis *analysis) {
 				rz_analysis_class_method_set(analysis, class_name, method);
 			}
 		}
+		rz_vector_free(methods);
 	}
 	rz_pvector_free(vect);
 }
@@ -86,10 +88,14 @@ static void identify_constructor_destructor(RzAnalysis *analysis) {
  * \param analysis The RzAnalysis context to use for processing.
  */
 RZ_API void rz_analysis_rtti_swift(RzAnalysis *analysis) {
-	HtUP *swift_metaclass_info = ht_up_new(NULL, free);
 	RzBinObject *bin_obj = rz_bin_cur_object(analysis->binb.bin);
 	const RzPVector *classes = rz_bin_object_get_classes(bin_obj);
 	if (!classes) {
+		return;
+	}
+	// The names belong to the classes
+	HtUP *swift_metaclass_info = ht_up_new(NULL, NULL);
+	if (!swift_metaclass_info) {
 		return;
 	}
 	void **iter_class;
@@ -107,8 +113,12 @@ RZ_API void rz_analysis_rtti_swift(RzAnalysis *analysis) {
 
 	rz_pvector_foreach (classes, iter_class) {
 		class = *iter_class;
+		if (!class) {
+			continue;
+		}
 		rz_add_swift_base_classes(analysis, class, swift_metaclass_info);
 	}
+	ht_up_free(swift_metaclass_info);
 
 	identify_constructor_destructor(analysis);
 }
