@@ -538,7 +538,9 @@ ecoff_read :: proc "contextless" (reader: ^Ecoff_Reader, record: rawptr, members
 	}
 	data: [MAX_SIZE]u8 = ---
 	bytes := raw_data(data[:])
-	is_complete := util.rz_buf_read_at(reader.buffer, reader.offset, bytes, u64(size)) == i64(size)
+	is_complete :=
+		mach0_reads_records(reader.buffer) &&
+		util.rz_buf_read_at(reader.buffer, reader.offset, bytes, u64(size)) == i64(size)
 	position := 0
 	for &member in members {
 		width := size_in_file(member.kind, reader.is_64)

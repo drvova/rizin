@@ -148,7 +148,7 @@ coff_read_reloc :: proc "contextless" (object: ^Coff_Object, offset: ^u64) -> (r
 // Sets the addresses of a relocation in the section with the index.
 coff_set_reloc_address :: proc "contextless" (object: ^Coff_Object, reloc: ^Bin_Reloc, index: int, vaddr: u32) {
 	section := &coff_section_headers(object)[index]
-	offset := u64(vaddr - section.vaddr) * coff_section_scale(object, section)
+	offset := coff_section_offset(object, section, vaddr)
 	reloc.paddr = u64(section.data_offset) + offset
 	reloc.vaddr = object.section_vaddrs[index] + offset if object.section_vaddrs != nil else 0
 }

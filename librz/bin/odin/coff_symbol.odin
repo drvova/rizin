@@ -23,15 +23,14 @@ is_import :: #force_inline proc "contextless" (symbol: ^Coff_Symbol) -> bool {
 set_address :: proc "contextless" (object: ^Coff_Object, result: ^Bin_Symbol, value: u32, index: int) {
 	section := &coff_section_headers(object)[index]
 	data_offset := u64(section.data_offset)
-	scale := coff_section_scale(object, section)
+	offset := coff_section_offset(object, section, value)
 	if !coff_is_executable(object) {
-		offset := u64(value) * scale
 		result.paddr = data_offset + offset
 		result.vaddr = object.section_vaddrs[index] + offset
 	} else if section.flags & COFF_SECTION_LOADABLE != 0 {
 		// The value is the address, not the offset in the section.
-		result.vaddr = u64(value) * scale
-		result.paddr = data_offset + u64(value - section.vaddr) * scale
+		result.vaddr = u64(value) * u64(rz_coff_addr_scale(object))
+		result.paddr = data_offset + offset
 	} else {
 		// The value is no address in the memory of the target. TI has the addresses
 		// of source lines in .debug_line for example, where symbols would split the

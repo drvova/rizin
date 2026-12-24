@@ -72,6 +72,17 @@ coff_section_scale :: #force_inline proc "contextless" (object: ^Coff_Object, se
 	return u64(rz_coff_addr_scale(object)) if section.flags & COFF_SECTION_LOADABLE != 0 else 1
 }
 
+// Returns the number of bytes from the start of the section to the address.
+// Symbols and relocations have addresses which include the one of their section,
+// which is not always 0 in relocatable objects.
+coff_section_offset :: proc "contextless" (
+	object: ^Coff_Object,
+	section: ^Coff_Section_Header,
+	address: u32,
+) -> u64 {
+	return u64(address - section.vaddr) * coff_section_scale(object, section)
+}
+
 @(export)
 rz_coff_perms_from_section_flags :: proc "c" (flags: u32) -> u64 {
 	perm: u64
@@ -148,7 +159,8 @@ rz_coff_get_entry :: proc "c" (object: ^Coff_Object) -> ^Bin_Addr {
 		for &symbol in symbols {
 			number := int(symbol.section_number)
 			if number >= 1 && number <= len(sections) && (is_named(&symbol, "start") || is_named(&symbol, "main")) {
-				paddr = u64(sections[number - 1].data_offset) + u64(symbol.value)
+				section := &sections[number - 1]
+				paddr = u64(section.data_offset) + coff_section_offset(object, section, symbol.value)
 				is_found = true
 				break
 			}

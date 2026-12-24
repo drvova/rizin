@@ -44,6 +44,13 @@ swap_run :: proc "contextless" (bytes: [^]u8, run: Mach0_Run) {
 	}
 }
 
+// Whether one read of several members gives the same result as a read of each of
+// them. A read of a sparse buffer succeeds with a gap in it, but not with one at
+// its end.
+mach0_reads_records :: #force_inline proc "contextless" (buffer: ^util.Buffer) -> bool {
+	return buffer.type != .Sparse
+}
+
 // Reads the members one by one. The members before the first one that cannot be
 // read are set in the destination, the rest keeps its value.
 @(private = "file")
@@ -84,7 +91,9 @@ read_runs :: proc "contextless" (
 		size += int(run.width * run.count)
 	}
 	stage: [STAGE_SIZE]u8 = ---
-	if size > STAGE_SIZE || util.rz_buf_read_at(source.buffer, offset^, raw_data(stage[:]), u64(size)) != i64(size) {
+	if size > STAGE_SIZE ||
+	   !mach0_reads_records(source.buffer) ||
+	   util.rz_buf_read_at(source.buffer, offset^, raw_data(stage[:]), u64(size)) != i64(size) {
 		return read_members(source, offset, destination, runs)
 	}
 	if source.big_endian {
@@ -132,7 +141,8 @@ mach0_read_elements :: proc "contextless" (
 	runs: ..Mach0_Run,
 ) -> bool {
 	size := u64(len(elements)) * size_of(T)
-	if util.rz_buf_read_at(source.buffer, offset, ([^]u8)(raw_data(elements)), size) != i64(size) {
+	if !mach0_reads_records(source.buffer) ||
+	   util.rz_buf_read_at(source.buffer, offset, ([^]u8)(raw_data(elements)), size) != i64(size) {
 		// The buffer can have the elements but return less than the requested size.
 		cursor := offset
 		for &element in elements {
