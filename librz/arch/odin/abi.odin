@@ -13,7 +13,6 @@ package rz_arch
 
 import "core:c"
 import flag "rz:flag/odin"
-import util "rz:util/odin"
 
 when ODIN_OS != .Linux {
 	#panic("rz_arch is only ported for Linux")
@@ -138,9 +137,4 @@ resolve_hppa_pc_link :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_O
 // Mirrors RZ_TYPE_COND_SINGLE().
 is_single_condition :: #force_inline proc "contextless" (condition: ^Analysis_Cond) -> bool {
 	return condition.arg[1] == nil || condition.arg[0] == condition.arg[1]
-}
-
-@(export)
-rz_arch_version :: proc "c" () -> cstring {
-	return util.RZ_VERSION
 }
