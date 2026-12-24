@@ -82,48 +82,29 @@ static const LuacBinInfo *get_luac_bin_info(const RzAnalysis *analysis) {
 	return bobj->bin_obj;
 }
 
-static char *get_const_string_b(const LuacBinInfo *lbi, ut64 addr, ut32 index, st32 *data_len, char *out_buffer) {
-	LuaConstEntry *const_entrie = get_const_entry(lbi, addr, index);
-	if (!const_entrie) {
-		RZ_LOG_DEBUG("const_entrie is null, addr: 0x%" PFMT64x ", index: %d\n", addr, index);
-		*data_len = 0;
-		return NULL;
+/**
+ * \brief Writes the text of a constant to \p buffer, which gets truncated to \p size bytes.
+ *
+ * The buffer is empty for a missing constant and for one without a text.
+ */
+RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *buffer, size_t size) {
+	buffer[0] = '\0';
+	const LuaConstEntry *entry = get_const_entry(get_luac_bin_info(analysis), addr, index);
+	if (!entry) {
+		return buffer;
 	}
-	*data_len = const_entrie->data_len;
-	switch (const_entrie->tag) {
+	switch (entry->tag) {
 	case LUA_VNUMINT:
-		sprintf(out_buffer, "%" PFMT64u, *(ut64 *)const_entrie->data);
-		return out_buffer;
-	case LUA_VNUMFLT: {
-		const double r = *(double *)const_entrie->data;
-		sprintf(out_buffer, "%f", r);
-		return out_buffer;
-	}
+		return fmt_str(size, buffer, "%" PFMT64u, *(ut64 *)entry->data);
+	case LUA_VNUMFLT:
+		return fmt_str(size, buffer, "%f", *(double *)entry->data);
 	case LUA_TSTRING:
-		sprintf(out_buffer, "%s", (char *)const_entrie->data);
-		return out_buffer;
+		return fmt_str(size, buffer, "%s", (char *)entry->data);
 	case LUA_TBOOLEAN:
-		sprintf(out_buffer, "%s", const_entrie->data ? "true" : "false");
-		return out_buffer;
-	case LUA_TNIL:
+		return fmt_str(size, buffer, "%s", entry->data ? "true" : "false");
 	default:
-		return NULL;
+		return buffer;
 	}
-}
-
-RZ_IPI char *get_const_string(const RzAnalysis *analysis, ut64 addr, ut32 index, st32 *data_len, char *out_buffer) {
-	const LuacBinInfo *lbi = get_luac_bin_info(analysis);
-	if (!lbi) {
-		RZ_LOG_DEBUG("LuacBinInfo is null, addr: 0x%" PFMT64x ", index: %d\n", addr, index);
-		return NULL;
-	}
-	return get_const_string_b(lbi, addr, index, data_len, out_buffer);
-}
-
-RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *out_buffer) {
-	st32 data_len = 0;
-	get_const_string(analysis, addr, index, &data_len, out_buffer);
-	return out_buffer;
 }
 
 RZ_IPI ut64 get_const_address_b(const LuacBinInfo *lbi, ut64 addr, ut32 index) {

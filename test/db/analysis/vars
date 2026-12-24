@@ -1220,3 +1220,15 @@ arg struct file *file @ rsi
 |           0x0040bbe0      test  rsi, rsi                             ; expand.c:458 ; file
 EOF
 RUN
+
+NAME=variables of a function with blocks above analysis.bb.maxsize
+FILE=bins/elf/ls
+CMDS=<<EOF
+e analysis.bb.maxsize=4
+aaa
+afl~main
+EOF
+EXPECT=<<EOF
+0x00004070   37 697  -> 214  main
+EOF
+RUN
