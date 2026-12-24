@@ -6,6 +6,7 @@ package rz_egg
 import "core:c"
 import "core:c/libc"
 import "core:sys/posix"
+import binary "rz:bin/odin"
 import util "rz:util/odin"
 
 // Compiles C to position independent machine code with the tools of the system.
@@ -342,27 +343,27 @@ append_assembly :: proc "contextless" (compiled_path, assembly_path: cstring) ->
 // missing, empty or cut short by the end of the file.
 @(private = "file")
 dump_section :: proc "contextless" (section_name, object_path, output_path: cstring) -> bool {
-	bin := rz_bin_new()
-	defer rz_bin_free(bin)
+	bin := binary.rz_bin_new()
+	defer binary.rz_bin_free(bin)
 	buffer := util.rz_buf_new_slurp(object_path)
 	defer util.rz_buf_free(buffer)
 	if bin == nil || buffer == nil {
 		return false
 	}
 	// rz_bin_open_buf() does not keep the address.
-	options: Bin_Options
-	rz_bin_options_init((^Bin_Options)(rawptr(&options)), -1, 0, 0, false)
+	options: binary.Bin_Options
+	binary.rz_bin_options_init((^binary.Bin_Options)(rawptr(&options)), -1, 0, 0, false)
 	options.filename = object_path
-	file := rz_bin_open_buf(bin, buffer, (^Bin_Options)(rawptr(&options)))
+	file := binary.rz_bin_open_buf(bin, buffer, (^binary.Bin_Options)(rawptr(&options)))
 	if file == nil {
 		return false
 	}
-	sections := rz_bin_object_get_sections_all(file.o)
+	sections := binary.rz_bin_object_get_sections_all(file.o)
 	if sections == nil {
 		return false
 	}
 	for element in util.pointers(sections) {
-		section := (^Bin_Section)(element)
+		section := (^binary.Bin_Section)(element)
 		if section.name == nil || util.strcmp(section.name, section_name) != 0 {
 			continue
 		}

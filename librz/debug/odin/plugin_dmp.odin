@@ -6,15 +6,11 @@
 package rz_debug
 
 import "core:c"
+import binary "rz:bin/odin"
 import io "rz:io/odin"
 import reg "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_bin_file_find_by_id :: proc(bin: ^Bin, id: u32) -> ^Bin_File ---
-}
 
 @(private = "file")
 State :: struct {
@@ -320,7 +316,7 @@ init :: proc "c" (debug: ^Debug, user: ^rawptr) -> c.bool {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Open a file with dmp:// to use the 'dmp' debug plugin\n")
 		return false
 	}
-	file := rz_bin_cur(core.bin)
+	file := binary.rz_bin_cur(core.bin)
 	information := file.o.info if file != nil && file.o != nil else nil
 	if information == nil || information.rclass == nil || util.strcmp(information.rclass, "dmp64") != 0 {
 		util.rz_log(
@@ -605,7 +601,7 @@ list_modules :: proc "contextless" (debug: ^Debug, dump: ^Dump_Context) -> ^util
 		return winkd_list_modules(&dump.windows)
 	}
 	core := (^Core)(debug.corebind.core)
-	file := rz_bin_file_find_by_id(core.bin, (^State)(debug.plugin_data).binary_file_id)
+	file := binary.rz_bin_file_find_by_id(core.bin, (^State)(debug.plugin_data).binary_file_id)
 	if file == nil || file.o == nil {
 		return nil
 	}
@@ -674,9 +670,9 @@ load_module :: proc "contextless" (debug: ^Debug, module: ^Windows_Module) -> bo
 	if !ok {
 		return false
 	}
-	options: Bin_Options
+	options: binary.Bin_Options
 	options.obj_opts.baseaddr = module.addr
-	file := rz_bin_open(core.bin, executable, &options)
+	file := binary.rz_bin_open(core.bin, executable, &options)
 	if file == nil {
 		return false
 	}

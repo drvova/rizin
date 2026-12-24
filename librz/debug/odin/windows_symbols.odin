@@ -5,42 +5,10 @@
 package rz_debug
 
 import "core:c"
+import binary "rz:bin/odin"
 import io "rz:io/odin"
-import cons "rz:cons/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
-
-// Mirrors SPDBOptions.
-@(private = "file")
-Pdb_Options :: struct {
-	symbol_server:     cstring,
-	symbol_store_path: cstring,
-	extract:           c.bool,
-}
-
-// Mirrors SPDBDownloaderOpt.
-@(private = "file")
-Symbol_Server_Options :: struct {
-	symbol_server:     cstring,
-	file:              cstring,
-	guid:              cstring,
-	symbol_store_path: cstring,
-	extract:           c.bool,
-}
-
-when size_of(rawptr) == 8 {
-	#assert(size_of(Pdb_Options) == 24)
-	#assert(offset_of(Symbol_Server_Options, extract) == 32)
-	#assert(size_of(Symbol_Server_Options) == 40)
-}
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// From librz/bin/pdb/pdb_downloader.c
-	rz_bin_pdb_download :: proc(bin: ^Bin, pj: ^util.Pj, json: c.int, options: ^Pdb_Options, cons: ^cons.Cons) -> c.int ---
-	// The caller frees the returned path, nil if the file was not found.
-	rz_bin_symserver_download :: proc(options: ^Symbol_Server_Options) -> cstring ---
-}
 
 @(private = "file")
 Member :: struct {
@@ -101,21 +69,21 @@ download_pdb :: proc "contextless" (path, server, store: cstring) -> [^]u8 {
 		return nil
 	}
 	if files := io.rz_io_new(); files != nil {
-		if bin := rz_bin_new(); bin != nil {
+		if bin := binary.rz_bin_new(); bin != nil {
 			io.rz_io_bind(files, &bin.iob)
-			bin.filter_rules = BIN_REQ_INFO
-			options: Bin_Options
-			if rz_bin_open(bin, path, &options) != nil {
+			bin.filter_rules = binary.BIN_REQ_INFO
+			options: binary.Bin_Options
+			if binary.rz_bin_open(bin, path, &options) != nil {
 				util.pj_o(pj)
-				pdb_options := Pdb_Options {
+				pdb_options := binary.Pdb_Options {
 					symbol_server     = server,
 					symbol_store_path = store,
 					extract           = true,
 				}
-				rz_bin_pdb_download(bin, pj, 1, &pdb_options, nil)
+				binary.rz_bin_pdb_download(bin, pj, 1, &pdb_options, nil)
 				util.pj_end(pj)
 			}
-			rz_bin_free(bin)
+			binary.rz_bin_free(bin)
 		}
 		io.rz_io_free(files)
 	}
@@ -140,14 +108,14 @@ winkd_download_module_and_pdb :: proc "contextless" (
 		file = cstring(([^]u8)(separator)[1:])
 	}
 	util.rz_log(#procedure, #file, #line, .Info, nil, "Downloading module and pdb for '%s'\n", file)
-	options := Symbol_Server_Options {
+	options := binary.Pdb_Downloader_Options {
 		symbol_server     = server,
-		file              = file,
+		dbg_file          = file,
 		guid              = id,
 		symbol_store_path = store,
 		extract           = true,
 	}
-	executable = rz_bin_symserver_download(&options)
+	executable = binary.rz_bin_symserver_download(&options)
 	util.free(rawptr(id))
 	if executable == nil {
 		return

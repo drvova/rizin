@@ -173,7 +173,7 @@ Emit :: struct {
 	get_while_end: proc "c" (egg: ^Egg, output: [^]u8, condition, label: cstring),
 }
 
-// The part of rz_arch and rz_bin, which are in C, that is used here.
+// The part of rz_arch, which is in C, that is used here.
 Asm :: struct {}
 
 // Mirrors the prefix of RzAsmCode.
@@ -183,52 +183,6 @@ Asm_Code :: struct {
 }
 
 ASM_SYNTAX_INTEL :: 1
-
-Bin :: struct {}
-
-Bin_Object :: struct {}
-
-// Mirrors RzBinObjectLoadOptions.
-Bin_Object_Load_Options :: struct {
-	force_elf_to_use_baddr: c.bool,
-	baseaddr:               u64,
-	loadaddr:               u64,
-	patch_relocs:           c.bool,
-	big_endian:             c.bool,
-	elf_load_sections:      c.bool,
-	elf_checks_sections:    c.bool,
-	elf_checks_segments:    c.bool,
-}
-
-// Mirrors RzBinOptions.
-Bin_Options :: struct {
-	pluginname: cstring,
-	obj_opts:   Bin_Object_Load_Options,
-	sz:         u64,
-	xtr_idx:    c.int,
-	fd:         c.int,
-	filename:   cstring,
-}
-
-// Mirrors the prefix of RzBinFile.
-Bin_File :: struct {
-	file:   cstring,
-	fd:     c.int,
-	size:   c.int,
-	id:     u32,
-	buf:    ^util.Buffer,
-	offset: u64,
-	o:      ^Bin_Object,
-}
-
-// Mirrors the prefix of RzBinSection.
-Bin_Section :: struct {
-	name:  cstring,
-	size:  u64,
-	vsize: u64,
-	vaddr: u64,
-	paddr: u64,
-}
 
 @(default_calling_convention = "c")
 foreign _ {
@@ -240,13 +194,6 @@ foreign _ {
 	rz_asm_set_syntax :: proc(assembler: ^Asm, syntax: c.int) ---
 	rz_asm_massemble :: proc(assembler: ^Asm, text: cstring) -> ^Asm_Code ---
 	rz_asm_code_free :: proc(code: ^Asm_Code) -> rawptr ---
-
-	rz_bin_new :: proc() -> ^Bin ---
-	rz_bin_free :: proc(bin: ^Bin) ---
-	rz_bin_options_init :: proc(options: ^Bin_Options, fd: c.int, base, load: u64, patch_relocs: c.bool) ---
-	rz_bin_open_buf :: proc(bin: ^Bin, buffer: ^util.Buffer, options: ^Bin_Options) -> ^Bin_File ---
-	// The elements are ^Bin_Section.
-	rz_bin_object_get_sections_all :: proc(object: ^Bin_Object) -> ^util.Pointer_Vector ---
 }
 
 // test_egg_layout checks the C side of the same layouts.
@@ -260,7 +207,6 @@ foreign _ {
 #assert(offset_of(Emit, get_while_end) == 27 * size_of(rawptr))
 #assert(offset_of(Egg, lang) == 5 * size_of(rawptr))
 #assert(offset_of(Asm_Code, bytes) == size_of(rawptr))
-#assert(offset_of(Bin_Options, obj_opts) == size_of(u64))
 when size_of(rawptr) == 8 {
 	#assert(size_of(Lang) == 22608)
 	#assert(offset_of(Lang, conditionstr) == 16)
@@ -283,13 +229,6 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Egg, arch) == 22696)
 	#assert(offset_of(Egg, os) == 22708)
 	#assert(offset_of(Egg, context_) == 22712)
-	#assert(size_of(Bin_Object_Load_Options) == 32)
-	#assert(offset_of(Bin_Object_Load_Options, patch_relocs) == 24)
-	#assert(size_of(Bin_Options) == 64)
-	#assert(offset_of(Bin_Options, sz) == 40)
-	#assert(offset_of(Bin_File, buf) == 24)
-	#assert(offset_of(Bin_File, o) == 40)
-	#assert(offset_of(Bin_Section, paddr) == 32)
 }
 
 @(export)

@@ -9,6 +9,7 @@ package rz_debug
 
 import "base:intrinsics"
 import "core:c"
+import binary "rz:bin/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
@@ -183,7 +184,7 @@ Dump_Context :: struct {
 	// Owned, the registers in the header of the dump.
 	thread_context:         [^]u8,
 	thread_context_size:    c.size_t,
-	binary_file:            ^Bin_File,
+	binary_file:            ^binary.Bin_File,
 }
 
 // The part of dmp64_header which is used here. Always use it through a pointer.
