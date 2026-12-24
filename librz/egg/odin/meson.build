@@ -1,19 +1,21 @@
+rz_egg_odin_files = [
+  'abi.odin',
+  'compile_c.odin',
+  'egg.odin',
+  'emit.odin',
+  'emit_arm.odin',
+  'emit_trace.odin',
+  'emit_x86.odin',
+  'lang.odin',
+  'lang_operand.odin',
+  'lang_statement.odin',
+  'payload.odin',
+  'plugin_exec.odin',
+  'plugin_xor.odin',
+]
+
 rz_egg_odin = custom_target('rz_egg_odin',
-  input: files(
-    'abi.odin',
-    'compile_c.odin',
-    'egg.odin',
-    'emit.odin',
-    'emit_arm.odin',
-    'emit_trace.odin',
-    'emit_x86.odin',
-    'lang.odin',
-    'lang_operand.odin',
-    'lang_statement.odin',
-    'payload.odin',
-    'plugin_exec.odin',
-    'plugin_xor.odin',
-  ),
+  input: files(rz_egg_odin_files),
   output: 'rz_egg_odin.o',
   command: [
     odin_exe, 'build', meson.current_source_dir(),
@@ -26,4 +28,11 @@ rz_egg_odin = custom_target('rz_egg_odin',
     rz_syscall_odin_bindings,
     rz_util_odin_bindings,
   ],
+)
+
+# The Odin code of other libraries imports this package as `rz:egg/odin`.
+rz_egg_odin_bindings = custom_target('rz_egg_odin_bindings',
+  input: files(rz_egg_odin_files),
+  output: rz_egg_odin_files,
+  command: [py3_exe, odin_bindings_py, '@OUTDIR@', '@INPUT@'],
 )

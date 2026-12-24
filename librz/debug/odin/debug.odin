@@ -15,15 +15,6 @@ import reg "rz:reg/odin"
 import syscall "rz:syscall/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_bp_new :: proc(ctx: ^Breakpoint_Context) -> ^Breakpoint ---
-	rz_bp_free :: proc(bp: ^Breakpoint) ---
-	rz_debug_trace_new :: proc() -> ^Debug_Trace ---
-	rz_debug_trace_free :: proc(trace: ^Debug_Trace) ---
-	rz_debug_session_free :: proc(session: ^Debug_Session) ---
-}
-
 @(export)
 rz_debug_info :: proc "c" (debug: ^Debug, argument: cstring) -> ^Debug_Info {
 	if debug == nil || debug.cur == nil || debug.cur.info == nil || debug.pid < 0 {

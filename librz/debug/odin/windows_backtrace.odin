@@ -9,11 +9,6 @@ import "core:c"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_debug_modules_list :: proc(debug: ^Debug) -> ^util.List ---
-}
-
 // More unwind information than this for one function can only be a cycle.
 @(private = "file")
 MAX_CHAINED_UNWIND_INFO :: 32

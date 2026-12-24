@@ -14,15 +14,6 @@ import util "rz:util/odin"
 // state at any position is that of the checkpoint before it, with the last
 // change up to this position.
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_debug_reg_sync :: proc(debug: ^Debug, type: c.int, write: c.int) -> c.bool ---
-	rz_debug_map_sync :: proc(debug: ^Debug) -> c.bool ---
-	rz_debug_snap_map :: proc(debug: ^Debug, mapping: ^Debug_Map) -> ^Debug_Snap ---
-	rz_debug_snap_free :: proc(snap: ^Debug_Snap) ---
-	rz_debug_snap_get_hash :: proc(debug: ^Debug, snap: ^Debug_Snap, size: ^u32) -> [^]u8 ---
-}
-
 @(export)
 rz_debug_session_free :: proc "c" (session: ^Debug_Session) {
 	if session == nil {

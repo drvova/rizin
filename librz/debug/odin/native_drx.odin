@@ -10,13 +10,6 @@ import "core:c/libc"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_debug_reg_sync :: proc(debug: ^Debug, type, write: c.int) -> c.bool ---
-	rz_debug_drx_set :: proc(debug: ^Debug, index: c.int, addr: u64, size, rwx, global: c.int) -> c.int ---
-	rz_debug_drx_unset :: proc(debug: ^Debug, index: c.int) -> c.int ---
-}
-
 // The registers which hold an address, the first ones.
 @(private = "file")
 ADDRESS_COUNT :: 4

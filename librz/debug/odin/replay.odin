@@ -12,12 +12,6 @@ import "core:c/libc"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_bp_get_in :: proc(bp: ^Breakpoint, addr: u64, perm: c.int) -> ^Breakpoint_Item ---
-	rz_debug_session_restore_reg_mem :: proc(debug: ^Debug, cnum: u32) ---
-}
-
 @(export)
 rz_debug_goto_cnum :: proc "c" (debug: ^Debug, cnum: u32) -> c.bool {
 	if cnum > debug.session.maxcnum {

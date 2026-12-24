@@ -11,14 +11,6 @@ import "core:sys/posix"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_debug_desc_free :: proc(descriptor: ^Debug_Descriptor) ---
-	rz_debug_desc_new :: proc(fd: c.int, path: cstring, perm, type, offset: c.int) -> ^Debug_Descriptor ---
-	rz_debug_pid_free :: proc(process: ^Debug_Process) -> ^Debug_Process ---
-	rz_debug_pid_new :: proc(path: cstring, pid, uid: c.int, status: i8, pc: u64) -> ^Debug_Process ---
-}
-
 @(private = "file")
 process_state :: proc "contextless" (status: string) -> i8 {
 	state, found := status_field(status, "State:")

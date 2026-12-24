@@ -8,12 +8,6 @@ package rz_debug
 
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_debug_pid_free :: proc(process: ^Debug_Process) -> ^Debug_Process ---
-	rz_debug_map_free :: proc(m: ^Debug_Map) ---
-}
-
 @(private = "file")
 free_process :: proc "c" (process: rawptr) {
 	rz_debug_pid_free((^Debug_Process)(process))

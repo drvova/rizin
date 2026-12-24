@@ -16,11 +16,6 @@ import util "rz:util/odin"
 @(private = "file", default_calling_convention = "c")
 foreign {
 	perror :: proc(prefix: cstring) ---
-	rz_debug_map_sync :: proc(debug: ^Debug) -> c.bool ---
-	rz_debug_pid_new :: proc(path: cstring, pid, uid: c.int, status: i8, pc: u64) -> ^Debug_Process ---
-	rz_debug_reg_get :: proc(debug: ^Debug, name: cstring) -> u64 ---
-	rz_debug_reg_sync :: proc(debug: ^Debug, type, write: c.int) -> c.bool ---
-	rz_debug_select :: proc(debug: ^Debug, pid, tid: c.int) -> c.bool ---
 	usleep :: proc(microseconds: c.uint) -> c.int ---
 }
 

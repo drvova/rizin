@@ -7,12 +7,6 @@ import "core:c"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_debug_reg_sync :: proc(debug: ^Debug, type: c.int, write: c.int) -> c.bool ---
-	rz_debug_reg_get_by_role :: proc(debug: ^Debug, role: c.uint) -> u64 ---
-}
-
 @(private = "file")
 BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
 

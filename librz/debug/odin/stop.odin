@@ -19,19 +19,6 @@ import cons "rz:cons/odin"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_bp_size_at :: proc(bp: ^Breakpoint, addr: u64) -> c.size_t ---
-	rz_bp_get_at :: proc(bp: ^Breakpoint, addr: u64) -> ^Breakpoint_Item ---
-	rz_bp_get_ending_at :: proc(bp: ^Breakpoint, addr: u64) -> ^Breakpoint_Item ---
-	rz_bp_add_sw :: proc(bp: ^Breakpoint, addr: u64, size, perm: c.int) -> ^Breakpoint_Item ---
-	rz_bp_add_hw :: proc(bp: ^Breakpoint, addr: u64, size, perm: c.int) -> ^Breakpoint_Item ---
-	rz_bp_watch_add :: proc(bp: ^Breakpoint, addr: u64, size, hw, perm: c.int) -> ^Breakpoint_Item ---
-	rz_bp_restore :: proc(bp: ^Breakpoint, set: c.bool) -> c.int ---
-	rz_bp_restore_except :: proc(bp: ^Breakpoint, set: c.bool, addr: u64) -> c.bool ---
-	rz_debug_trace_pc :: proc(debug: ^Debug, pc: u64) -> c.int ---
-}
-
 // Mirrors RZ_PERM_X.
 PERMISSION_EXECUTE :: 1
 

@@ -240,9 +240,24 @@ debug_plugins = {
   'list': debug_plugins_list,
 }
 
+if use_odin
+  subdir('odin')
+  # The native debugger is only written in Odin for x86-64.
+  native_sources = []
+  if host_machine.cpu_family() != 'x86_64'
+    foreach source : rz_debug_sources
+      if source.startswith('p/native/')
+        native_sources += source
+      endif
+    endforeach
+  endif
+  rz_debug_sources = [rz_debug_odin, 'debug_plugins.c'] + native_sources
+endif
+
 rz_debug = library('rz_debug', rz_debug_sources,
   include_directories: rz_debug_inc,
   dependencies: rz_debug_deps,
+  link_language: 'c',
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,

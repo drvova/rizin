@@ -18,7 +18,6 @@ import util "rz:util/odin"
 @(private = "file", default_calling_convention = "c")
 foreign {
 	perror :: proc(prefix: cstring) ---
-	rz_debug_map_sync :: proc(debug: ^Debug) -> c.bool ---
 }
 
 // The kinds of maps in /proc/<pid>/coredump_filter, see core(5).

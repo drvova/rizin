@@ -11,12 +11,6 @@ import "core:c/libc"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_debug_map_new :: proc(name: cstring, begin, end: u64, perm, user: c.int) -> ^Debug_Map ---
-	rz_debug_map_list_new :: proc() -> ^util.List ---
-}
-
 // Returns the owned output, or nil if there is none.
 @(private = "file")
 run :: proc "contextless" (debug: ^Debug, command: cstring) -> [^]u8 {

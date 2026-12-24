@@ -17,14 +17,6 @@ import util "rz:util/odin"
 // (0x10..0x20). One for registers has a name, for writes also a comparison with
 // the value after the step (rax>=4).
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_debug_reg_sync :: proc(debug: ^Debug, type: c.int, write: c.int) -> c.bool ---
-	rz_debug_reg_get :: proc(debug: ^Debug, name: cstring) -> u64 ---
-	rz_debug_reg_get_by_role :: proc(debug: ^Debug, role: c.uint) -> u64 ---
-	rz_debug_step :: proc(debug: ^Debug, steps: c.int) -> c.int ---
-}
-
 @(private = "file")
 RESET :: "\x1b[0m"
 @(private = "file")

@@ -104,11 +104,6 @@ when size_of(rawptr) == 8 {
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_debug_map_new :: proc(name: cstring, begin, end: u64, perm, user: c.int) -> ^Debug_Map ---
-	rz_debug_map_list_new :: proc() -> ^util.List ---
-	rz_debug_map_free :: proc(m: ^Debug_Map) ---
-	rz_debug_pid_free :: proc(process: ^Debug_Process) -> ^Debug_Process ---
-
 	// From subprojects/rzgdb. Negative results are errors. The first group accepts
 	// nil as the connection and fails.
 	gdbr_threads_list :: proc(gdb: ^Gdb, pid: c.int) -> ^util.List ---

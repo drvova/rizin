@@ -15,15 +15,6 @@ import reg "rz:reg/odin"
 import syscall "rz:syscall/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_debug_execute :: proc(debug: ^Debug, code: [^]u8, length, restore: c.int) -> u64 ---
-	rz_debug_map_free :: proc(memory_map: ^Debug_Map) ---
-	rz_debug_map_get :: proc(debug: ^Debug, addr: u64) -> ^Debug_Map ---
-	rz_debug_map_new :: proc(name: cstring, begin, end: u64, perm, user: c.int) -> ^Debug_Map ---
-	rz_debug_map_sync :: proc(debug: ^Debug) -> c.bool ---
-}
-
 // Mirrors MADV_HUGEPAGE.
 @(private = "file")
 ADVICE_HUGE_PAGE :: 14

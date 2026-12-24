@@ -15,14 +15,6 @@ import util "rz:util/odin"
 @(private = "file", default_calling_convention = "c")
 foreign {
 	perror :: proc(prefix: cstring) ---
-	rz_bp_get_ending_at :: proc(bp: ^Breakpoint, addr: u64) -> ^Breakpoint_Item ---
-	rz_bp_get_index_at :: proc(bp: ^Breakpoint, addr: u64) -> c.int ---
-	rz_bp_restore :: proc(bp: ^Breakpoint, set: c.bool) -> c.int ---
-	rz_debug_bp_update :: proc(debug: ^Debug) ---
-	rz_debug_drx_unset :: proc(debug: ^Debug, index: c.int) -> c.int ---
-	rz_debug_reg_get :: proc(debug: ^Debug, name: cstring) -> u64 ---
-	rz_debug_reg_sync :: proc(debug: ^Debug, type, write: c.int) -> c.bool ---
-	rz_debug_select :: proc(debug: ^Debug, pid, tid: c.int) -> c.bool ---
 }
 
 @(private = "file")

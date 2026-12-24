@@ -11,16 +11,6 @@ import "core:c/libc"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_bp_get_at :: proc(bp: ^Breakpoint, addr: u64) -> ^Breakpoint_Item ---
-	rz_bp_add_sw :: proc(bp: ^Breakpoint, addr: u64, size, perm: c.int) -> ^Breakpoint_Item ---
-	rz_bp_del :: proc(bp: ^Breakpoint, addr: u64) -> c.bool ---
-	rz_bp_restore :: proc(bp: ^Breakpoint, set: c.bool) -> c.int ---
-	rz_debug_trace_ins_before :: proc(debug: ^Debug) -> c.bool ---
-	rz_debug_trace_ins_after :: proc(debug: ^Debug) -> c.bool ---
-}
-
 // Mirrors RZ_ANALYSIS_STACK_DEC, which a pop has.
 @(private = "file")
 OP_STACK_DEC :: 3

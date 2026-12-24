@@ -13,11 +13,6 @@ import io "rz:io/odin"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_debug_map_free :: proc(m: ^Debug_Map) ---
-}
-
 @(private = "file")
 TIMEOUT_MILLISECONDS :: 5
 @(private = "file")

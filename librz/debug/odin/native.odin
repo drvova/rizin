@@ -13,7 +13,6 @@ import util "rz:util/odin"
 @(private = "file", default_calling_convention = "c")
 foreign {
 	perror :: proc(prefix: cstring) ---
-	rz_debug_kill :: proc(debug: ^Debug, pid, tid, signal: c.int) -> c.int ---
 }
 
 @(private = "file")
