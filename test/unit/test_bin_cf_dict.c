@@ -3,6 +3,7 @@
 
 #include <rz_util.h>
 #include "../../librz/bin/format/xnu/rz_cf_dict.h"
+#include "../../subprojects/yxml/yxml.h"
 #include "minunit.h"
 
 static RzCFValueDict *parse_data(const char *b64) {
@@ -276,6 +277,19 @@ bool test_cf_dict_layout(void) {
 	mu_assert_eq(sizeof(RzCFValueBool), 4, "RzCFValueBool");
 	mu_assert_eq(sizeof(RzCFValueNULL), 4, "RzCFValueNULL");
 	mu_assert_eq(RZ_CF_FALSE, 8, "RZ_CF_FALSE");
+
+	// the Odin version of the parser has its own declaration of these types
+	if (sizeof(void *) == 8) {
+		mu_assert_eq(offsetof(yxml_t, attr), 16, "yxml_t.attr");
+		mu_assert_eq(offsetof(yxml_t, line), 48, "yxml_t.line");
+		mu_assert_eq(offsetof(yxml_t, stack), 56, "yxml_t.stack");
+		mu_assert_eq(offsetof(yxml_t, string), 96, "yxml_t.string");
+		mu_assert_eq(sizeof(yxml_t), 104, "yxml_t");
+	}
+	mu_assert_eq(YXML_EEOF, -5, "YXML_EEOF");
+	mu_assert_eq(YXML_ESYN, -1, "YXML_ESYN");
+	mu_assert_eq(YXML_ELEMSTART, 1, "YXML_ELEMSTART");
+	mu_assert_eq(YXML_PIEND, 9, "YXML_PIEND");
 	mu_end;
 }
 

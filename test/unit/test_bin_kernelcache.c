@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_bin.h>
+#include <rz_syscall.h>
 #include "../../librz/bin/format/mach0/kernelcache.h"
 #include "minunit.h"
 #include "macho_builder.h"
@@ -432,7 +433,7 @@ bool test_kernelcache_rebase(void) {
 	}
 	RzBinVirtualFile *vf = rz_bin_object_get_virtual_file(p.bf->o, "patched");
 	mu_assert_notnull(vf, "patched file");
-	ut64 value;
+	ut64 value = 0;
 	mu_assert_true(rz_buf_read_le64_at(vf->buf, DATA_CONST, &value), "read");
 	mu_assert_eq(value, BASE + 0x1234, "authenticated pointer");
 	mu_assert_true(rz_buf_read_le64_at(vf->buf, DATA_CONST + 8, &value), "read");
@@ -472,7 +473,7 @@ bool test_kernelcache_overlapping_chains(void) {
 	}
 	RzBinVirtualFile *vf = rz_bin_object_get_virtual_file(p.bf->o, "patched");
 	mu_assert_notnull(vf, "patched file");
-	ut64 value;
+	ut64 value = 0;
 	mu_assert_true(rz_buf_read_le64_at(vf->buf, chain, &value), "read");
 	mu_assert_eq(value, BASE, "first pointer");
 	mu_assert_true(rz_buf_read_le64_at(vf->buf, size - 8, &value), "read");
@@ -501,6 +502,14 @@ bool test_kernelcache_layout(void) {
 	mu_assert_eq(offsetof(RzXNUKernelCacheObj, original_io_read), 64, "original_io_read");
 	mu_assert_eq(offsetof(RzXNUKernelCacheObj, rebase_info_populated), 72, "rebase_info_populated");
 	mu_assert_eq(offsetof(RzXNUKernelCacheObj, kexts_initialized), 73, "kexts_initialized");
+
+	mu_assert_eq(offsetof(RzSyscallItem, swi), 8, "swi");
+	mu_assert_eq(offsetof(RzSyscallItem, num), 12, "num");
+	mu_assert_eq(offsetof(RzSyscallItem, sargs), 24, "sargs");
+	mu_assert_eq(sizeof(RzSyscallItem), 32, "syscall item");
+	mu_assert_eq(offsetof(RzSyscall, sysptr), 40, "sysptr");
+	mu_assert_eq(offsetof(RzSyscall, db), 48, "db");
+	mu_assert_eq(sizeof(RzSyscall), 72, "syscall");
 	mu_end;
 }
 

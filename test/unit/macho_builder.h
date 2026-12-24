@@ -86,8 +86,9 @@ static inline ut32 macho_command(MachoBuilder *m, ut32 type, ut32 size) {
 static inline void macho_section(MachoBuilder *m, const char *segment, const char *name, ut32 offset, ut64 size) {
 	rz_return_if_fail(m->n_sections < m->max_sections);
 	ut32 at = m->section_at;
-	strncpy((char *)m->raw + at, name, 16);
-	strncpy((char *)m->raw + at + 16, segment, 16);
+	// a name with 16 characters has no terminating zero
+	memcpy(m->raw + at, name, RZ_MIN(strlen(name), 16));
+	memcpy(m->raw + at + 16, segment, RZ_MIN(strlen(segment), 16));
 	at = macho_wptr(m, at + 32, m->base + offset);
 	at = macho_wptr(m, at, size);
 	macho_w32(m, at, offset);

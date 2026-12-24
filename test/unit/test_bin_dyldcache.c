@@ -412,7 +412,7 @@ bool test_dyldcache_incomplete_classlist(void) {
 	ut8 *raw = malloc(FILE_SIZE);
 	init_cache(raw, DATA);
 	const ut32 at = IMAGE + 32 + 72 + 80;
-	strncpy((char *)raw + at, "__objc_classlist", 16);
+	memcpy(raw + at, "__objc_classlist", 16);
 	rz_write_le64(raw + at + 40, 12);
 	RzBin *bin = rz_bin_new();
 	RzBinFile *bf = open_plugin(bin, raw);
@@ -431,7 +431,7 @@ bool test_dyldcache_unreadable_classlist(void) {
 	const ut16 pages[] = { 0 };
 	write_slide_v2(raw, 2, 0, DELTA_MASK, 0, 1, pages);
 	const ut32 at = IMAGE + 32 + 72 + 80;
-	strncpy((char *)raw + at, "__objc_classlist", 16);
+	memcpy(raw + at, "__objc_classlist", 16);
 	rz_write_le64(raw + at + 40, 16);
 	RzBin *bin = rz_bin_new();
 	RzBinFile *bf = open_plugin(bin, raw);
