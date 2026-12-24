@@ -1026,6 +1026,9 @@ foreign {
 
 // test_debug_layout.c checks the C side.
 when size_of(rawptr) == 8 {
+	// Io_Bind has two members less in a build without ptrace().
+	WITHOUT_PTRACE :: 0 when io.HAVE_PTRACE else 16
+
 	#assert(size_of(Event_Process_Finished) == 4)
 	#assert(offset_of(Debug_Frame, bp) == 24)
 	#assert(size_of(Debug_Frame) == 32)
@@ -1068,12 +1071,12 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Debug, consbreak) == 120)
 	#assert(offset_of(Debug, trace) == 200)
 	#assert(offset_of(Debug, snap_path) == 248)
-	#assert(offset_of(Debug, plugins) == 576)
-	#assert(offset_of(Debug, maps) == 616)
-	#assert(offset_of(Debug, corebind) == 664)
-	#assert(offset_of(Debug, glibc_version) == 908)
-	#assert(offset_of(Debug, cons) == 944)
-	#assert(size_of(Debug) == 952)
+	#assert(offset_of(Debug, plugins) == 576 - WITHOUT_PTRACE)
+	#assert(offset_of(Debug, maps) == 616 - WITHOUT_PTRACE)
+	#assert(offset_of(Debug, corebind) == 664 - WITHOUT_PTRACE)
+	#assert(offset_of(Debug, glibc_version) == 908 - WITHOUT_PTRACE)
+	#assert(offset_of(Debug, cons) == 944 - WITHOUT_PTRACE)
+	#assert(size_of(Debug) == 952 - WITHOUT_PTRACE)
 	#assert(offset_of(Debug_Descriptor_Plugin, dup) == 40)
 	#assert(offset_of(Debug_Descriptor_Plugin, list) == 48)
 	#assert(size_of(Debug_Descriptor_Plugin) == 56)
@@ -1107,9 +1110,9 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Breakpoint_Context, get_sw_breakpoint_size_at) == 32)
 	#assert(size_of(Breakpoint_Context) == 40)
 	#assert(offset_of(Breakpoint, iob) == 64)
-	#assert(offset_of(Breakpoint, nhwbps) == 388)
-	#assert(offset_of(Breakpoint, baddr) == 416)
-	#assert(size_of(Breakpoint) == 424)
+	#assert(offset_of(Breakpoint, nhwbps) == 388 - WITHOUT_PTRACE)
+	#assert(offset_of(Breakpoint, baddr) == 416 - WITHOUT_PTRACE)
+	#assert(size_of(Breakpoint) == 424 - WITHOUT_PTRACE)
 	#assert(offset_of(Breakpoint_Trace, length) == 40)
 	#assert(offset_of(Breakpoint_Trace, bitlen) == 44)
 	#assert(size_of(Breakpoint_Trace) == 48)
@@ -1170,9 +1173,9 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Bin_File, o) == 40)
 	#assert(offset_of(Bin, maxstrbuf) == 40)
 	#assert(offset_of(Bin, binfiles) == 88)
-	#assert(offset_of(Bin, force) == 456)
-	#assert(offset_of(Bin, srcdir) == 488)
-	#assert(offset_of(Bin, filter_rules) == 504)
+	#assert(offset_of(Bin, force) == 456 - WITHOUT_PTRACE)
+	#assert(offset_of(Bin, srcdir) == 488 - WITHOUT_PTRACE)
+	#assert(offset_of(Bin, filter_rules) == 504 - WITHOUT_PTRACE)
 }
 
 @(export)

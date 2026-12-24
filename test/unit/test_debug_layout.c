@@ -12,6 +12,8 @@
  */
 static bool test_debug_layout(void) {
 #if __linux__ && (__x86_64__ || __aarch64__)
+	// RzIOBind has two members less in a build without ptrace()
+	const size_t without_ptrace = HAVE_PTRACE ? 0 : 2 * sizeof(void *);
 	// Event_Process_Finished
 	mu_assert_eq(sizeof(RzEventDebugProcessFinished), 4, "RzEventDebugProcessFinished");
 	// Debug_Frame
@@ -71,12 +73,12 @@ static bool test_debug_layout(void) {
 	mu_assert_eq(offsetof(RzDebug, consbreak), 120, "RzDebug.consbreak");
 	mu_assert_eq(offsetof(RzDebug, trace), 200, "RzDebug.trace");
 	mu_assert_eq(offsetof(RzDebug, snap_path), 248, "RzDebug.snap_path");
-	mu_assert_eq(offsetof(RzDebug, plugins), 576, "RzDebug.plugins");
-	mu_assert_eq(offsetof(RzDebug, maps), 616, "RzDebug.maps");
-	mu_assert_eq(offsetof(RzDebug, corebind), 664, "RzDebug.corebind");
-	mu_assert_eq(offsetof(RzDebug, glibc_version), 908, "RzDebug.glibc_version");
-	mu_assert_eq(offsetof(RzDebug, cons), 944, "RzDebug.cons");
-	mu_assert_eq(sizeof(RzDebug), 952, "RzDebug");
+	mu_assert_eq(offsetof(RzDebug, plugins), 576 - without_ptrace, "RzDebug.plugins");
+	mu_assert_eq(offsetof(RzDebug, maps), 616 - without_ptrace, "RzDebug.maps");
+	mu_assert_eq(offsetof(RzDebug, corebind), 664 - without_ptrace, "RzDebug.corebind");
+	mu_assert_eq(offsetof(RzDebug, glibc_version), 908 - without_ptrace, "RzDebug.glibc_version");
+	mu_assert_eq(offsetof(RzDebug, cons), 944 - without_ptrace, "RzDebug.cons");
+	mu_assert_eq(sizeof(RzDebug), 952 - without_ptrace, "RzDebug");
 	// Debug_Descriptor_Plugin
 	mu_assert_eq(offsetof(RzDebugDescPlugin, dup), 40, "RzDebugDescPlugin.dup");
 	mu_assert_eq(offsetof(RzDebugDescPlugin, list), 48, "RzDebugDescPlugin.list");
@@ -120,9 +122,9 @@ static bool test_debug_layout(void) {
 	mu_assert_eq(sizeof(RzBreakpointContext), 40, "RzBreakpointContext");
 	// Breakpoint
 	mu_assert_eq(offsetof(RzBreakpoint, iob), 64, "RzBreakpoint.iob");
-	mu_assert_eq(offsetof(RzBreakpoint, nhwbps), 388, "RzBreakpoint.nhwbps");
-	mu_assert_eq(offsetof(RzBreakpoint, baddr), 416, "RzBreakpoint.baddr");
-	mu_assert_eq(sizeof(RzBreakpoint), 424, "RzBreakpoint");
+	mu_assert_eq(offsetof(RzBreakpoint, nhwbps), 388 - without_ptrace, "RzBreakpoint.nhwbps");
+	mu_assert_eq(offsetof(RzBreakpoint, baddr), 416 - without_ptrace, "RzBreakpoint.baddr");
+	mu_assert_eq(sizeof(RzBreakpoint), 424 - without_ptrace, "RzBreakpoint");
 	// Breakpoint_Trace
 	mu_assert_eq(offsetof(RzBreakpointTrace, length), 40, "RzBreakpointTrace.length");
 	mu_assert_eq(offsetof(RzBreakpointTrace, bitlen), 44, "RzBreakpointTrace.bitlen");
@@ -201,9 +203,9 @@ static bool test_debug_layout(void) {
 	// Bin
 	mu_assert_eq(offsetof(RzBin, maxstrbuf), 40, "RzBin.maxstrbuf");
 	mu_assert_eq(offsetof(RzBin, binfiles), 88, "RzBin.binfiles");
-	mu_assert_eq(offsetof(RzBin, force), 456, "RzBin.force");
-	mu_assert_eq(offsetof(RzBin, srcdir), 488, "RzBin.srcdir");
-	mu_assert_eq(offsetof(RzBin, filter_rules), 504, "RzBin.filter_rules");
+	mu_assert_eq(offsetof(RzBin, force), 456 - without_ptrace, "RzBin.force");
+	mu_assert_eq(offsetof(RzBin, srcdir), 488 - without_ptrace, "RzBin.srcdir");
+	mu_assert_eq(offsetof(RzBin, filter_rules), 504 - without_ptrace, "RzBin.filter_rules");
 #endif
 	mu_end;
 }
