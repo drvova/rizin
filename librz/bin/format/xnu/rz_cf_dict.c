@@ -11,7 +11,12 @@
 #include <yxml.h>
 #include "rz_cf_dict.h"
 
-#define XMLBUFSIZE 4096
+#define XMLBUFSIZE     4096
+#define READ_CHUNK_LEN 4096
+
+/// Limit of the memory for copies of elements which IDREF refers to. Nested references grow exponentially.
+#define MAX_CLONED_SIZE  0x10000000
+#define CLONED_NODE_SIZE 64
 
 typedef enum {
 	RZ_CF_STATE_ROOT,
@@ -34,11 +39,22 @@ typedef struct rz_cf_parse_state {
 	RzCFParsePhase phase;
 	RzCFIDState idstate;
 	ut32 id;
-	char *key;
+	char *key; ///< the last key of a dict without a value yet
 	RzCFValueType value_type;
 	RzCFValueDict *dict;
 	RzCFValueArray *array;
 } RzCFParseState;
+
+typedef struct rz_cf_parser {
+	yxml_t xml;
+	int options;
+	RzList /*<RzCFParseState *>*/ *stack; ///< the open elements, the first state is above of the root element
+	HtUP /*<ut64, RzCFValue *>*/ *ids; ///< borrowed values by ID, NULL without RZ_CF_OPTION_SUPPORT_IDREF
+	RzList /*<RzCFValue *>*/ *orphans; ///< values without a dict or array to add them to, `ids` may refer to them
+	RzStrBuf content; ///< text of the current element or attribute
+	ut64 cloned_size;
+	RzCFValueDict *result;
+} RzCFParser;
 
 static RzCFParseState *rz_cf_parse_state_new(RzCFParsePhase phase);
 static void rz_cf_parse_state_free(RzCFParseState *state);
@@ -75,333 +91,383 @@ static RzCFValueBool *rz_cf_value_bool_new(bool value);
 static void rz_cf_value_bool_free(RzCFValueBool *bool_value);
 static void rz_cf_value_bool_print(RzCFValueBool *bool_value);
 
-static RzCFValue *rz_cf_value_clone(RzCFValue *value);
+static RzCFValue *rz_cf_value_clone(RzCFParser *parser, RzCFValue *value);
 static void rz_cf_value_free(RzCFValue *value);
 
-RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut64 size, int options) {
-	RzList *idlist = NULL;
-	RzCFValueDict *result = NULL;
-	yxml_t x;
-	int i;
-	char *content = NULL;
+static RzCFParseState *parser_push(RzCFParser *parser, RzCFParsePhase phase) {
+	RzCFParseState *state = rz_cf_parse_state_new(phase);
+	if (!state) {
+		return NULL;
+	}
+	if (!rz_list_push(parser->stack, state)) {
+		rz_cf_parse_state_free(state);
+		return NULL;
+	}
+	return state;
+}
 
+static bool parser_push_scalar(RzCFParser *parser, RzCFValueType type) {
+	RzCFParseState *state = parser_push(parser, RZ_CF_STATE_IN_SCALAR);
+	if (!state) {
+		return false;
+	}
+	state->value_type = type;
+	return true;
+}
+
+/**
+ * \brief Take the text of the current element, NULL if it has none
+ */
+static RZ_OWN char *parser_take_content(RzCFParser *parser) {
+	return rz_strbuf_length(&parser->content) ? rz_strbuf_drain_nofree(&parser->content) : NULL;
+}
+
+static bool parser_element_start(RzCFParser *parser) {
+	RzCFParseState *parent = rz_list_last_val(parser->stack);
+	const char *elem = parser->xml.elem;
+	// text before the element, usually only whitespace
+	rz_strbuf_fini(&parser->content);
+
+	if (!strcmp(elem, "dict")) {
+		RzCFParseState *state = parser_push(parser, RZ_CF_STATE_IN_DICT);
+		return state && (state->dict = rz_cf_value_dict_new());
+	} else if (!strcmp(elem, "array")) {
+		RzCFParseState *state = parser_push(parser, RZ_CF_STATE_IN_ARRAY);
+		return state && (state->array = rz_cf_value_array_new());
+	} else if (!strcmp(elem, "key") && parent->phase == RZ_CF_STATE_IN_DICT) {
+		return parser_push(parser, RZ_CF_STATE_IN_KEY);
+	} else if (!strcmp(elem, "string")) {
+		return parser_push_scalar(parser, RZ_CF_STRING);
+	} else if (!strcmp(elem, "integer")) {
+		return parser_push_scalar(parser, RZ_CF_INTEGER);
+	} else if (!strcmp(elem, "data")) {
+		if (parser->options & RZ_CF_OPTION_SKIP_NSDATA) {
+			return parser_push(parser, RZ_CF_STATE_IN_IGNORE);
+		}
+		return parser_push_scalar(parser, RZ_CF_DATA);
+	} else if (!strcmp(elem, "true")) {
+		return parser_push_scalar(parser, RZ_CF_TRUE);
+	} else if (!strcmp(elem, "false")) {
+		return parser_push_scalar(parser, RZ_CF_FALSE);
+	}
+
+	RZ_LOG_ERROR("Missing next state for elem: %s phase: %d\n", elem, parent->phase);
+	// Each element needs a state, because its end removes one. Elements above of the root dict, like plist, are transparent.
+	return parser_push(parser, parent->phase == RZ_CF_STATE_ROOT ? RZ_CF_STATE_ROOT : RZ_CF_STATE_IN_IGNORE);
+}
+
+static RzCFValue *parser_resolve_idref(RzCFParser *parser, RzCFParseState *state) {
+	RzCFValue *value = ht_up_find(parser->ids, state->id, NULL);
+	if (!value) {
+		RZ_LOG_ERROR("Missing value for IDREF %" PFMT32u "\n", state->id);
+		return NULL;
+	}
+	if (state->phase == RZ_CF_STATE_IN_DICT && !rz_list_empty(state->dict->pairs)) {
+		RZ_LOG_ERROR("Dict with IDREF already has elements\n");
+		return NULL;
+	} else if (state->phase == RZ_CF_STATE_IN_ARRAY && !rz_list_empty(state->array->values)) {
+		RZ_LOG_ERROR("Array with IDREF already has elements\n");
+		return NULL;
+	} else if (state->phase == RZ_CF_STATE_IN_SCALAR && rz_strbuf_length(&parser->content)) {
+		RZ_LOG_ERROR("Element with IDREF already has content\n");
+		return NULL;
+	}
+	return rz_cf_value_clone(parser, value);
+}
+
+static RzCFValue *parser_scalar_value(RzCFParser *parser, RzCFValueType type) {
+	if (type == RZ_CF_TRUE || type == RZ_CF_FALSE) {
+		return (RzCFValue *)rz_cf_value_bool_new(type == RZ_CF_TRUE);
+	}
+	char *content = parser_take_content(parser);
+	if (!content) {
+		return (RzCFValue *)rz_cf_value_null_new();
+	}
+	RzCFValue *value = NULL;
+	switch (type) {
+	case RZ_CF_STRING:
+		value = (RzCFValue *)rz_cf_value_string_new(content);
+		if (value) {
+			// owned by the value
+			content = NULL;
+		}
+		break;
+	case RZ_CF_INTEGER:
+		value = (RzCFValue *)rz_cf_value_integer_new(content);
+		break;
+	case RZ_CF_DATA:
+		value = (RzCFValue *)rz_cf_value_data_new(content);
+		break;
+	default:
+		break;
+	}
+	free(content);
+	return value;
+}
+
+/**
+ * \brief Take the value of the element which \p state belongs to, NULL on failure and for ignored elements
+ */
+static RZ_OWN RzCFValue *parser_take_value(RzCFParser *parser, RzCFParseState *state) {
+	RzCFValue *value = NULL;
+	switch (state->phase) {
+	case RZ_CF_STATE_IN_DICT:
+		value = (RzCFValue *)state->dict;
+		state->dict = NULL;
+		break;
+	case RZ_CF_STATE_IN_ARRAY:
+		value = (RzCFValue *)state->array;
+		state->array = NULL;
+		break;
+	case RZ_CF_STATE_IN_SCALAR:
+		value = parser_scalar_value(parser, state->value_type);
+		break;
+	default:
+		break;
+	}
+	if (parser->ids && state->idstate == RZ_CF_ID_STATE_SET) {
+		if (value) {
+			ht_up_update(parser->ids, state->id, value);
+		} else {
+			RZ_LOG_WARN("Missing value for ID %" PFMT32u "\n", state->id);
+		}
+	}
+	return value;
+}
+
+static bool parser_add_to_dict(RzCFParseState *parent, RZ_OWN RzCFValue *value, bool is_ignored) {
+	char *key = parent->key;
+	parent->key = NULL;
+	if (!value) {
+		if (!is_ignored) {
+			RZ_LOG_ERROR("Missing value for key %s\n", rz_str_get(key));
+		}
+		free(key);
+		return is_ignored;
+	}
+	if (!key) {
+		RZ_LOG_ERROR("Value without a key\n");
+		rz_cf_value_free(value);
+		return false;
+	}
+	RzCFKeyValue *key_value = rz_cf_key_value_new(key, value);
+	if (!key_value) {
+		free(key);
+		rz_cf_value_free(value);
+		return false;
+	}
+	rz_cf_value_dict_add(parent->dict, key_value);
+	return true;
+}
+
+static bool parser_add_to_array(RzCFParseState *parent, RZ_OWN RzCFValue *value, bool is_ignored) {
+	if (!value) {
+		if (!is_ignored) {
+			RZ_LOG_ERROR("Missing value for array\n");
+		}
+		return is_ignored;
+	}
+	rz_cf_value_array_add(parent->array, value);
+	return true;
+}
+
+static bool parser_close_element(RzCFParser *parser, RzCFParseState *state, RzCFParseState *parent) {
+	if (parent->phase == RZ_CF_STATE_ROOT) {
+		if (state->phase == RZ_CF_STATE_ROOT) {
+			return true;
+		}
+		if (state->phase != RZ_CF_STATE_IN_DICT) {
+			RZ_LOG_ERROR("Root element is not a dict\n");
+			return false;
+		}
+		parser->result = state->dict;
+		state->dict = NULL;
+		return true;
+	}
+
+	if (state->phase == RZ_CF_STATE_IN_KEY) {
+		char *key = parser_take_content(parser);
+		if (!key) {
+			RZ_LOG_ERROR("NULL key is not supported\n");
+			return false;
+		}
+		free(parent->key);
+		parent->key = key;
+		return true;
+	}
+
+	RzCFValue *value;
+	if (parser->ids && state->idstate == RZ_CF_ID_STATE_REF) {
+		value = parser_resolve_idref(parser, state);
+		if (!value) {
+			return false;
+		}
+	} else {
+		value = parser_take_value(parser, state);
+	}
+
+	const bool is_ignored = state->phase == RZ_CF_STATE_IN_IGNORE;
+	switch (parent->phase) {
+	case RZ_CF_STATE_IN_DICT:
+		return parser_add_to_dict(parent, value, is_ignored);
+	case RZ_CF_STATE_IN_ARRAY:
+		return parser_add_to_array(parent, value, is_ignored);
+	default:
+		if (value) {
+			rz_list_push(parser->orphans, value);
+		}
+		return true;
+	}
+}
+
+static bool parser_element_end(RzCFParser *parser) {
+	RzCFParseState *state = rz_list_pop(parser->stack);
+	RzCFParseState *parent = rz_list_last_val(parser->stack);
+	const bool ok = state && parent && parser_close_element(parser, state, parent);
+	rz_cf_parse_state_free(state);
+	rz_strbuf_fini(&parser->content);
+	return ok;
+}
+
+static bool parser_attribute_start(RzCFParser *parser) {
+	RzCFParseState *state = rz_list_last_val(parser->stack);
+	if (!parser->ids || (state->phase != RZ_CF_STATE_IN_DICT && state->phase != RZ_CF_STATE_IN_ARRAY && state->phase != RZ_CF_STATE_IN_SCALAR)) {
+		return true;
+	}
+	RzCFParsePhase phase;
+	if (!strcmp(parser->xml.attr, "ID")) {
+		phase = RZ_CF_STATE_IN_ATTR_ID;
+	} else if (!strcmp(parser->xml.attr, "IDREF")) {
+		phase = RZ_CF_STATE_IN_ATTR_IDREF;
+	} else {
+		return true;
+	}
+	if (state->idstate != RZ_CF_ID_STATE_NONE) {
+		RZ_LOG_ERROR("Cannot have ID and IDREF on the same element");
+		return false;
+	}
+	return parser_push(parser, phase);
+}
+
+static bool is_id_attribute(RzCFParseState *state) {
+	return state->phase == RZ_CF_STATE_IN_ATTR_ID || state->phase == RZ_CF_STATE_IN_ATTR_IDREF;
+}
+
+static void parser_attribute_end(RzCFParser *parser) {
+	if (!is_id_attribute(rz_list_last_val(parser->stack))) {
+		return;
+	}
+	RzCFParseState *state = rz_list_pop(parser->stack);
+	RzCFParseState *element = rz_list_last_val(parser->stack);
+	element->id = (ut32)rz_num_get(NULL, rz_strbuf_get(&parser->content));
+	element->idstate = state->phase == RZ_CF_STATE_IN_ATTR_ID ? RZ_CF_ID_STATE_SET : RZ_CF_ID_STATE_REF;
+	rz_strbuf_fini(&parser->content);
+	rz_cf_parse_state_free(state);
+}
+
+static bool parser_handle_token(RzCFParser *parser, yxml_ret_t token) {
+	switch (token) {
+	case YXML_ELEMSTART:
+		return parser_element_start(parser);
+	case YXML_ELEMEND:
+		return parser_element_end(parser);
+	case YXML_CONTENT: {
+		RzCFParseState *state = rz_list_last_val(parser->stack);
+		return state->phase == RZ_CF_STATE_IN_IGNORE || rz_strbuf_append(&parser->content, parser->xml.data);
+	}
+	case YXML_ATTRSTART:
+		return parser_attribute_start(parser);
+	case YXML_ATTRVAL:
+		return !is_id_attribute(rz_list_last_val(parser->stack)) || rz_strbuf_append(&parser->content, parser->xml.data);
+	case YXML_ATTREND:
+		parser_attribute_end(parser);
+		return true;
+	default:
+		return true;
+	}
+}
+
+static bool parser_init(RzCFParser *parser, void *xml_buf, int options) {
+	yxml_init(&parser->xml, xml_buf, XMLBUFSIZE);
+	parser->options = options;
+	parser->stack = rz_list_newf((RzListFree)rz_cf_parse_state_free);
+	parser->orphans = rz_list_newf((RzListFree)rz_cf_value_free);
+	rz_strbuf_init(&parser->content);
+	if (options & RZ_CF_OPTION_SUPPORT_IDREF) {
+		parser->ids = ht_up_new(NULL, NULL);
+		if (!parser->ids) {
+			return false;
+		}
+	}
+	return parser->stack && parser->orphans && parser_push(parser, RZ_CF_STATE_ROOT);
+}
+
+static void parser_fini(RzCFParser *parser) {
+	rz_list_free(parser->stack);
+	rz_list_free(parser->orphans);
+	ht_up_free(parser->ids);
+	rz_strbuf_fini(&parser->content);
+}
+
+/**
+ * \brief Parse the text at \p offset until the root dict is complete
+ * \return false if the text is malformed
+ */
+static bool parser_run(RzCFParser *parser, RzBuffer *file_buf, ut64 offset, ut64 size) {
+	ut8 chunk[READ_CHUNK_LEN];
+	for (ut64 done = 0; done < size;) {
+		const st64 len = rz_buf_read_at(file_buf, offset + done, chunk, RZ_MIN(size - done, sizeof(chunk)));
+		if (len <= 0) {
+			return true;
+		}
+		for (st64 i = 0; i < len; i++) {
+			if (!chunk[i]) {
+				return true;
+			}
+			const yxml_ret_t token = yxml_parse(&parser->xml, chunk[i]);
+			if (token < 0) {
+				RZ_LOG_ERROR("Parsing error at :%" PRIu32 ":%" PRIu64 " byte offset %" PRIu64 "\n",
+					parser->xml.line, parser->xml.byte, parser->xml.total);
+				return false;
+			}
+			if (!parser_handle_token(parser, token)) {
+				return false;
+			}
+			if (parser->result) {
+				return true;
+			}
+		}
+		done += len;
+	}
+	return true;
+}
+
+/**
+ * \brief Parse a property list in XML, like the info of the kexts in a kernelcache
+ * \param file_buf Buffer with the text
+ * \param offset Offset of the text in \p file_buf
+ * \param size Maximum size of the text, which ends earlier at a zero byte or at the end of the root dict
+ * \param options Flags RZ_CF_OPTION_*
+ * \return The root dict to be freed with rz_cf_value_dict_free(), or NULL if there is no complete one
+ *
+ * Values whose type is not supported and data that is skipped are left out of the result together with their key.
+ */
+RZ_API RzCFValueDict *rz_cf_value_dict_parse(RzBuffer *file_buf, ut64 offset, ut64 size, int options) {
 	void *xml_buf = malloc(XMLBUFSIZE);
 	if (!xml_buf) {
 		return NULL;
 	}
 
-	yxml_init(&x, xml_buf, XMLBUFSIZE);
-
-	RzList *stack = rz_list_newf((RzListFree)&rz_cf_parse_state_free);
-	if (!stack) {
-		goto beach;
-	}
-
-	if (options & RZ_CF_OPTION_SUPPORT_IDREF) {
-		idlist = rz_list_new();
-		if (!idlist) {
-			goto beach;
+	RzCFParser parser = { 0 };
+	if (parser_init(&parser, xml_buf, options) && parser_run(&parser, file_buf, offset, size)) {
+		if (yxml_eof(&parser.xml) < 0) {
+			RZ_LOG_ERROR("Invalid xml\n");
 		}
 	}
 
-	rz_list_push(stack, rz_cf_parse_state_new(RZ_CF_STATE_ROOT));
-
-	for (i = 0; i < size; i++) {
-		ut8 doc = 0;
-		rz_buf_read_at(file_buf, offset + i, &doc, 1);
-		if (!doc) {
-			break;
-		}
-
-		yxml_ret_t r = yxml_parse(&x, doc);
-		if (r < 0) {
-			RZ_LOG_ERROR("Parsing error at :%" PRIu32 ":%" PRIu64 " byte offset %" PRIu64 "\n",
-				x.line, x.byte, x.total);
-			goto beach;
-		}
-
-		switch (r) {
-		case YXML_ELEMSTART: {
-			RzCFParseState *state = (RzCFParseState *)rz_list_last_val(stack);
-			RzCFParseState *next_state = NULL;
-
-			if (!strcmp(x.elem, "dict")) {
-				next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_DICT);
-				if (!next_state) {
-					goto beach;
-				}
-				next_state->dict = rz_cf_value_dict_new();
-			} else if (!strcmp(x.elem, "array")) {
-				next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_ARRAY);
-				if (!next_state) {
-					goto beach;
-				}
-				next_state->array = rz_cf_value_array_new();
-			} else if (!strcmp(x.elem, "key") && state->phase == RZ_CF_STATE_IN_DICT) {
-				next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_KEY);
-				if (!next_state) {
-					goto beach;
-				}
-				next_state->dict = state->dict;
-			} else if (!strcmp(x.elem, "string")) {
-				next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_SCALAR);
-				if (!next_state) {
-					goto beach;
-				}
-				next_state->value_type = RZ_CF_STRING;
-			} else if (!strcmp(x.elem, "integer")) {
-				next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_SCALAR);
-				if (!next_state) {
-					goto beach;
-				}
-				next_state->value_type = RZ_CF_INTEGER;
-			} else if (!strcmp(x.elem, "data")) {
-				if (options & RZ_CF_OPTION_SKIP_NSDATA) {
-					next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_IGNORE);
-				} else {
-					next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_SCALAR);
-					if (!next_state) {
-						goto beach;
-					}
-					next_state->value_type = RZ_CF_DATA;
-				}
-			} else if (!strcmp(x.elem, "true")) {
-				next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_SCALAR);
-				if (!next_state) {
-					goto beach;
-				}
-				next_state->value_type = RZ_CF_TRUE;
-			} else if (!strcmp(x.elem, "false")) {
-				next_state = rz_cf_parse_state_new(RZ_CF_STATE_IN_SCALAR);
-				if (!next_state) {
-					goto beach;
-				}
-				next_state->value_type = RZ_CF_FALSE;
-			}
-
-			if (next_state) {
-				rz_list_push(stack, next_state);
-			} else {
-				RZ_LOG_ERROR("Missing next state for elem: %s phase: %d\n", x.elem, state->phase);
-				break;
-			}
-			break;
-		}
-		case YXML_ELEMEND: {
-			RzCFParseState *state = (RzCFParseState *)rz_list_pop(stack);
-			RzCFParseState *next_state = (RzCFParseState *)rz_list_last_val(stack);
-			if (!state || !next_state) {
-				goto beach;
-			}
-
-			if (next_state->phase == RZ_CF_STATE_ROOT) {
-				if (state->phase == RZ_CF_STATE_IN_DICT) {
-					result = state->dict;
-					rz_cf_parse_state_free(state);
-					break;
-				} else {
-					RZ_LOG_ERROR("Root element is not a dict\n");
-					goto beach;
-				}
-			}
-
-			if (next_state->phase == RZ_CF_STATE_IN_DICT && state->phase == RZ_CF_STATE_IN_KEY) {
-				if (!content) {
-					RZ_LOG_ERROR("NULL key is not supported\n");
-					goto beach;
-				}
-				next_state->key = content;
-			}
-
-			if (state->phase != RZ_CF_STATE_IN_KEY) {
-				RzCFValue *value = NULL;
-
-				if (idlist && state->idstate == RZ_CF_ID_STATE_REF) {
-					value = rz_list_get_n(idlist, (int)state->id);
-					if (!value) {
-						RZ_LOG_ERROR("Missing value for IDREF %" PFMT32u "\n", state->id);
-						goto beach;
-					}
-					if (state->phase == RZ_CF_STATE_IN_DICT) {
-						if (rz_list_length(state->dict->pairs) != 0) {
-							RZ_LOG_ERROR("Dict with IDREF already has elements\n");
-							goto beach;
-						}
-						rz_cf_value_dict_free(state->dict);
-						state->dict = NULL;
-					} else if (state->phase == RZ_CF_STATE_IN_ARRAY) {
-						if (rz_list_length(state->dict->pairs) != 0) {
-							RZ_LOG_ERROR("Array with IDREF already has elements\n");
-							goto beach;
-						}
-						rz_cf_value_array_free(state->array);
-						state->array = NULL;
-					} else if (state->phase == RZ_CF_STATE_IN_SCALAR && content) {
-						RZ_LOG_ERROR("Element with IDREF already has content\n");
-						goto beach;
-					}
-					value = rz_cf_value_clone(value);
-					if (!value) {
-						goto beach;
-					}
-				} else {
-					switch (state->phase) {
-					case RZ_CF_STATE_IN_DICT:
-						value = (RzCFValue *)state->dict;
-						break;
-					case RZ_CF_STATE_IN_ARRAY:
-						value = (RzCFValue *)state->array;
-						break;
-					case RZ_CF_STATE_IN_SCALAR:
-						if (!content && state->value_type != RZ_CF_FALSE && state->value_type != RZ_CF_TRUE) {
-							value = (RzCFValue *)rz_cf_value_null_new();
-						} else {
-							switch (state->value_type) {
-							case RZ_CF_STRING:
-								value = (RzCFValue *)rz_cf_value_string_new(content);
-								break;
-							case RZ_CF_INTEGER:
-								value = (RzCFValue *)rz_cf_value_integer_new(content);
-								RZ_FREE(content);
-								break;
-							case RZ_CF_DATA:
-								value = (RzCFValue *)rz_cf_value_data_new(content);
-								RZ_FREE(content);
-								break;
-							case RZ_CF_TRUE:
-								value = (RzCFValue *)rz_cf_value_bool_new(true);
-								break;
-							case RZ_CF_FALSE:
-								value = (RzCFValue *)rz_cf_value_bool_new(false);
-								break;
-							default:
-								break;
-							}
-						}
-						break;
-					default:
-						break;
-					}
-
-					if (idlist && state->idstate == RZ_CF_ID_STATE_SET) {
-						if (value) {
-							rz_list_insert(idlist, state->id, value);
-						} else {
-							RZ_LOG_WARN("Missing value for ID %" PFMT32u "\n", state->id);
-						}
-					}
-				}
-
-				if (next_state->phase == RZ_CF_STATE_IN_DICT) {
-					if (value) {
-						RzCFKeyValue *key_value = rz_cf_key_value_new(next_state->key, value);
-						rz_cf_value_dict_add(next_state->dict, key_value);
-					} else if (state->phase != RZ_CF_STATE_IN_IGNORE) {
-						RZ_LOG_ERROR("Missing value for key %s\n", next_state->key);
-						rz_cf_value_free((RzCFValue *)value);
-						rz_cf_parse_state_free(state);
-						goto beach;
-					}
-				} else if (next_state->phase == RZ_CF_STATE_IN_ARRAY) {
-					if (value) {
-						rz_cf_value_array_add(next_state->array, value);
-					} else if (state->phase != RZ_CF_STATE_IN_IGNORE) {
-						RZ_LOG_ERROR("Missing value for array\n");
-						rz_cf_value_free((RzCFValue *)value);
-						goto beach;
-					}
-				}
-			}
-
-			content = NULL;
-			rz_cf_parse_state_free(state);
-			break;
-		}
-		case YXML_CONTENT: {
-			RzCFParseState *state = (RzCFParseState *)rz_list_last_val(stack);
-			if (state->phase == RZ_CF_STATE_IN_IGNORE) {
-				break;
-			}
-			if (!content) {
-				content = rz_str_dup(x.data);
-			} else {
-				content = rz_str_append(content, x.data);
-			}
-			break;
-		}
-		case YXML_ATTRSTART: {
-			if (idlist) {
-				RzCFParseState *state = (RzCFParseState *)rz_list_last_val(stack);
-				if (state->phase != RZ_CF_STATE_IN_DICT && state->phase != RZ_CF_STATE_IN_ARRAY && state->phase != RZ_CF_STATE_IN_SCALAR) {
-					break;
-				}
-				RzCFParsePhase next_phase;
-				if (!strcmp(x.attr, "ID")) {
-					next_phase = RZ_CF_STATE_IN_ATTR_ID;
-				} else if (!strcmp(x.attr, "IDREF")) {
-					next_phase = RZ_CF_STATE_IN_ATTR_IDREF;
-				} else {
-					break;
-				}
-				if (state->idstate != RZ_CF_ID_STATE_NONE) {
-					RZ_LOG_ERROR("Cannot have ID and IDREF on the same element");
-					goto beach;
-				}
-				RzCFParseState *next_state = rz_cf_parse_state_new(next_phase);
-				if (!next_state) {
-					goto beach;
-				}
-				rz_list_push(stack, next_state);
-			}
-			break;
-		}
-		case YXML_ATTRVAL: {
-			if (idlist) {
-				RzCFParseState *state = (RzCFParseState *)rz_list_last_val(stack);
-				if (state->phase != RZ_CF_STATE_IN_ATTR_ID && state->phase != RZ_CF_STATE_IN_ATTR_IDREF) {
-					break;
-				}
-				content = rz_str_append(content, x.data);
-			}
-			break;
-		}
-		case YXML_ATTREND: {
-			if (idlist) {
-				RzCFParseState *state = (RzCFParseState *)rz_list_last_val(stack);
-				if (state->phase != RZ_CF_STATE_IN_ATTR_ID && state->phase != RZ_CF_STATE_IN_ATTR_IDREF) {
-					break;
-				}
-				rz_list_pop(stack);
-				RzCFParseState *next_state = (RzCFParseState *)rz_list_last_val(stack);
-				next_state->id = (ut32)rz_num_get(NULL, content);
-				next_state->idstate = state->phase == RZ_CF_STATE_IN_ATTR_ID ? RZ_CF_ID_STATE_SET : RZ_CF_ID_STATE_REF;
-				RZ_FREE(content);
-				content = NULL;
-				rz_cf_parse_state_free(state);
-			}
-			break;
-		}
-		default:
-			break;
-		}
-
-		if (result) {
-			break;
-		}
-	}
-
-	yxml_ret_t r = yxml_eof(&x);
-	if (r < 0) {
-		RZ_LOG_ERROR("Invalid xml\n");
-	}
-
-beach:
-	RZ_FREE(xml_buf);
-	rz_list_free(stack);
-	rz_list_free(idlist);
-	free(content);
-
-	return result;
+	parser_fini(&parser);
+	free(xml_buf);
+	return parser.result;
 }
 
 static RzCFParseState *rz_cf_parse_state_new(RzCFParsePhase phase) {
@@ -413,9 +479,15 @@ static RzCFParseState *rz_cf_parse_state_new(RzCFParsePhase phase) {
 }
 
 static void rz_cf_parse_state_free(RzCFParseState *state) {
-	if (state) {
-		RZ_FREE(state);
+	if (!state) {
+		return;
 	}
+	free(state->key);
+	if (state->dict) {
+		rz_cf_value_dict_free(state->dict);
+	}
+	rz_cf_value_array_free(state->array);
+	free(state);
 }
 
 static RzCFKeyValue *rz_cf_key_value_new(char *key, RzCFValue *value) {
@@ -454,6 +526,10 @@ static RzCFValueDict *rz_cf_value_dict_new(void) {
 
 	dict->type = RZ_CF_DICT;
 	dict->pairs = rz_list_newf((RzListFree)&rz_cf_key_value_free);
+	if (!dict->pairs) {
+		free(dict);
+		return NULL;
+	}
 
 	return dict;
 }
@@ -470,10 +546,6 @@ RZ_API void rz_cf_value_dict_free(RzCFValueDict *dict) {
 }
 
 static void rz_cf_value_dict_add(RzCFValueDict *dict, RzCFKeyValue *key_value) {
-	if (!dict || !dict->pairs) {
-		return;
-	}
-
 	rz_list_push(dict->pairs, key_value);
 }
 
@@ -501,6 +573,10 @@ static RzCFValueArray *rz_cf_value_array_new(void) {
 
 	array->type = RZ_CF_ARRAY;
 	array->values = rz_list_newf((RzListFree)&rz_cf_value_free);
+	if (!array->values) {
+		free(array);
+		return NULL;
+	}
 
 	return array;
 }
@@ -520,10 +596,6 @@ static void rz_cf_value_array_free(RzCFValueArray *array) {
 }
 
 static void rz_cf_value_array_add(RzCFValueArray *array, RzCFValue *value) {
-	if (!array || !array->values) {
-		return;
-	}
-
 	rz_list_push(array->values, value);
 }
 
@@ -692,107 +764,109 @@ static void rz_cf_value_bool_print(RzCFValueBool *bool_value) {
 	}
 }
 
-static RzCFValue *rz_cf_value_clone(RzCFValue *value) {
-	if (!value) {
+static bool clone_pairs(RzCFParser *parser, RzCFValueDict *copy, RzCFValueDict *dict) {
+	RzListIter *iter;
+	RzCFKeyValue *item;
+	rz_list_foreach (dict->pairs, iter, item) {
+		RzCFValue *value = rz_cf_value_clone(parser, item->value);
+		if (!value) {
+			return false;
+		}
+		char *key = rz_str_dup(item->key);
+		RzCFKeyValue *pair = rz_cf_key_value_new(key, value);
+		if (!pair) {
+			free(key);
+			rz_cf_value_free(value);
+			return false;
+		}
+		rz_cf_value_dict_add(copy, pair);
+	}
+	return true;
+}
+
+static bool clone_items(RzCFParser *parser, RzCFValueArray *copy, RzCFValueArray *array) {
+	RzListIter *iter;
+	RzCFValue *item;
+	rz_list_foreach (array->values, iter, item) {
+		RzCFValue *value = rz_cf_value_clone(parser, item);
+		if (!value) {
+			return false;
+		}
+		rz_cf_value_array_add(copy, value);
+	}
+	return true;
+}
+
+/**
+ * \return a copy of \p value, or NULL if the copies of the whole text need too much memory
+ */
+static RzCFValue *rz_cf_value_clone(RzCFParser *parser, RzCFValue *value) {
+	ut64 size = CLONED_NODE_SIZE;
+	if (value->type == RZ_CF_STRING) {
+		size += strlen(((RzCFValueString *)value)->value);
+	} else if (value->type == RZ_CF_DATA) {
+		size += rz_buf_size(((RzCFValueData *)value)->value);
+	}
+	if (size > MAX_CLONED_SIZE - parser->cloned_size) {
+		RZ_LOG_ERROR("The elements with an IDREF are too large\n");
 		return NULL;
 	}
-
-	RzCFValue *copy = NULL;
+	parser->cloned_size += size;
 
 	switch (value->type) {
 	case RZ_CF_DICT: {
 		RzCFValueDict *dict = rz_cf_value_dict_new();
-		if (dict) {
-			copy = (RzCFValue *)dict;
-			RzListIter *iter;
-			RzCFKeyValue *item;
-			rz_list_foreach (((RzCFValueDict *)value)->pairs, iter, item) {
-				char *key = rz_str_dup(item->key);
-				if (key) {
-					RzCFValue *clone = rz_cf_value_clone(item->value);
-					if (clone) {
-						RzCFKeyValue *pair = rz_cf_key_value_new(key, clone);
-						if (pair) {
-							rz_cf_value_dict_add(dict, pair);
-						}
-						rz_cf_value_free(clone);
-					}
-					RZ_FREE(key);
-				}
-				rz_cf_value_dict_free(dict);
-				copy = NULL;
-				break;
-			}
+		if (dict && !clone_pairs(parser, dict, (RzCFValueDict *)value)) {
+			rz_cf_value_dict_free(dict);
+			return NULL;
 		}
-		break;
+		return (RzCFValue *)dict;
 	}
 	case RZ_CF_ARRAY: {
 		RzCFValueArray *array = rz_cf_value_array_new();
-		if (array) {
-			copy = (RzCFValue *)array;
-			RzListIter *iter;
-			RzCFValue *item;
-			rz_list_foreach (((RzCFValueArray *)value)->values, iter, item) {
-				RzCFValue *clone = rz_cf_value_clone(item);
-				if (clone) {
-					rz_cf_value_array_add(array, clone);
-					continue;
-				}
-				rz_cf_value_array_free(array);
-				copy = NULL;
-				break;
-			}
+		if (array && !clone_items(parser, array, (RzCFValueArray *)value)) {
+			rz_cf_value_array_free(array);
+			return NULL;
 		}
-		break;
+		return (RzCFValue *)array;
 	}
 	case RZ_CF_STRING: {
-		RzCFValueString *string = RZ_NEW0(RzCFValueString);
-		if (string) {
-			string->value = rz_str_dup(((RzCFValueString *)value)->value);
-			if (string->value) {
-				copy = (RzCFValue *)string;
-			} else {
-				RZ_FREE(string);
-			}
+		char *text = rz_str_dup(((RzCFValueString *)value)->value);
+		RzCFValueString *string = text ? rz_cf_value_string_new(text) : NULL;
+		if (!string) {
+			free(text);
 		}
-		break;
+		return (RzCFValue *)string;
 	}
 	case RZ_CF_INTEGER: {
 		RzCFValueInteger *integer = RZ_NEW0(RzCFValueInteger);
 		if (integer) {
+			integer->type = RZ_CF_INTEGER;
 			integer->value = ((RzCFValueInteger *)value)->value;
-			copy = (RzCFValue *)integer;
 		}
-		break;
+		return (RzCFValue *)integer;
 	}
 	case RZ_CF_DATA: {
 		RzCFValueData *data = RZ_NEW0(RzCFValueData);
-		if (data) {
-			data->value = rz_buf_new_with_buf(((RzCFValueData *)value)->value);
-			if (data->value) {
-				copy = (RzCFValue *)data;
-			} else {
-				RZ_FREE(data);
-			}
+		if (!data) {
+			return NULL;
 		}
-		break;
+		data->type = RZ_CF_DATA;
+		data->value = rz_buf_new_with_buf(((RzCFValueData *)value)->value);
+		if (!data->value) {
+			free(data);
+			return NULL;
+		}
+		return (RzCFValue *)data;
 	}
 	case RZ_CF_NULL:
-		copy = (RzCFValue *)(RZ_NEW0(RzCFValueNULL));
-		break;
+		return (RzCFValue *)rz_cf_value_null_new();
 	case RZ_CF_TRUE:
 	case RZ_CF_FALSE:
-		copy = (RzCFValue *)(RZ_NEW0(RzCFValueBool));
-		break;
+		return (RzCFValue *)rz_cf_value_bool_new(value->type == RZ_CF_TRUE);
 	default:
-		break;
+		return NULL;
 	}
-
-	if (copy) {
-		copy->type = value->type;
-	}
-
-	return copy;
 }
 
 static void rz_cf_value_free(RzCFValue *value) {
