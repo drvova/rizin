@@ -124,7 +124,7 @@ static RzPVector /*<RzBinMap *>*/ *maps(RzBinFile *bf) {
 		}
 
 		ut32 sig0sz;
-		if (!rz_buf_read_le32_at(bf->buf, sig0 + 4, &sig0sz)) {
+		if (!rz_buf_read_le32_at(bf->buf, (ut64)sig0 + 4, &sig0sz)) {
 			rz_pvector_free(ret);
 			ret = NULL;
 			goto maps_err;
@@ -242,7 +242,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 			return ret;
 		}
 		ut32 mod0sz;
-		if (!rz_buf_read_le32_at(bf->buf, mod0 + 4, &mod0sz)) {
+		if (!rz_buf_read_le32_at(bf->buf, (ut64)mod0 + 4, &mod0sz)) {
 			free(ptr);
 			rz_pvector_free(ret);
 			return NULL;

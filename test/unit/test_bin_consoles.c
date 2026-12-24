@@ -223,6 +223,11 @@ static bool test_n3ds(void) {
 	check_section(section_at(bf, 2), "entry.arm9", 0x500, 0x10000, 0xffff0000, 0x10000, RZ_PERM_RWX);
 	check_entry(bf, 0, 0x520, 0xffff0020);
 
+	// The magic of the first section is at 4 GiB, not at the start of the file.
+	put_firm_section(&image, 0, 0xffffff00, 0x18000000, 0x200, N3DS_COPY_MODE_XDMA);
+	mu_assert_null(open_image(bin, &image, "nin3ds"), "section outside of the file");
+	put_firm_section(&image, 0, 0x200, 0x18000000, 0x200, N3DS_COPY_MODE_XDMA);
+
 	mu_assert_true(is_detected(bin, &image, "nin3ds", 0xff), "detected");
 	image.size = 3;
 	mu_assert_false(is_detected(bin, &image, "nin3ds", 'M'), "truncated magic");
@@ -318,6 +323,74 @@ static bool test_nds(void) {
 	rz_write_le32(image.data + 0x4c, 0);
 	rz_write_le32(image.data + 0x50, 0xffffffe0);
 	mu_assert_null(open_image(bin, &image, "ninds"), "overlay table outside of the file");
+	free(image.data);
+	rz_bin_free(bin);
+	mu_end;
+}
+
+#define ENDLESS_READS 1000
+
+typedef struct {
+	const Image *image;
+	st64 position;
+	size_t reads;
+} Endless;
+
+static bool endless_init(RzBuffer *buf, const void *user) {
+	buf->priv = (void *)user;
+	return true;
+}
+
+static st64 endless_read(RzBuffer *buf, ut8 *output, ut64 size) {
+	Endless *endless = buf->priv;
+	// The test ends if the loader does not.
+	if (++endless->reads > ENDLESS_READS) {
+		return -1;
+	}
+	memset(output, 0, size);
+	if (endless->position < endless->image->size) {
+		memcpy(output, endless->image->data + endless->position, RZ_MIN(size, endless->image->size - endless->position));
+	}
+	endless->position += size;
+	return size;
+}
+
+static ut64 endless_size(RzBuffer *buf) {
+	return ((Endless *)buf->priv)->image->size;
+}
+
+static st64 endless_seek(RzBuffer *buf, st64 offset, int whence) {
+	Endless *endless = buf->priv;
+	return endless->position = whence == RZ_BUF_CUR ? endless->position + offset : offset;
+}
+
+/** \brief Reads after the end of the file succeed, as those of a sparse overlay. */
+static bool test_nds_endless(void) {
+	const RzBufferMethods methods = {
+		.init = endless_init,
+		.read = endless_read,
+		.get_size = endless_size,
+		.seek = endless_seek,
+	};
+	RzBin *bin = rz_bin_new();
+	Image image = new_image(0x400);
+	put(&image, 0xc0, "\x24\xff\xae\x51\x69\x9a", 6);
+	RzBinFile *bf = open_image(bin, &image, "ninds");
+	mu_assert_notnull(bf, "opened");
+	const RzBinPlugin *plugin = bf->o->plugin;
+	// The tables of the files and of the overlays of both processors
+	for (size_t table = 0x48; table < 0x60; table += 8) {
+		rz_write_le32(image.data + table, 0x200);
+		rz_write_le32(image.data + table + 4, 0xfffffff0);
+		Endless endless = { &image };
+		RzBuffer *buf = rz_buf_new_with_methods(&methods, &endless, RZ_BUFFER_CUSTOM);
+		mu_assert_notnull(buf, "endless file");
+		RzBinObject object = { 0 };
+		mu_assert_false(plugin->load_buffer(NULL, &object, buf, NULL), "table of the endless file");
+		mu_assert_true(endless.reads <= ENDLESS_READS, "the loader ends");
+		rz_buf_free(buf);
+		rz_write_le32(image.data + table + 4, 0);
+	}
 	free(image.data);
 	rz_bin_free(bin);
 	mu_end;
@@ -636,6 +709,57 @@ static bool test_nro(void) {
 	bf = open_image(bin, &image, "nro");
 	mu_assert_notnull(bf, "opened");
 	mu_assert_eq(rz_pvector_len(bf->o->symbols), 0, "no symbols");
+	free(image.data);
+	rz_bin_free(bin);
+	mu_end;
+}
+
+/** \brief The headers of SIG0 and MOD0 are at both sides of the offset 4 GiB. */
+static bool test_nro_large(void) {
+	const ut32 offset = 0xfffffffc;
+	RzBin *bin = rz_bin_new();
+	Image image = new_nro();
+	rz_write_le32(image.data + 4, offset);
+	rz_write_le32(image.data + 0x18, offset);
+	RzBuffer *large = rz_buf_new_sparse(0xff);
+	mu_assert_notnull(large, "large file");
+	mu_assert_eq(rz_buf_write_at(large, 0, image.data, image.size), image.size, "start of the file");
+	// The object of the module is at the start of the file, as its offset has 32 bits.
+	ut8 header[0x40] = "MOD0";
+	rz_write_le32(header + 4, 0x30);
+	rz_write_le32(header + 24, MODULE_OFFSET + 0x20 - offset);
+	mu_assert_eq(rz_buf_write_at(large, offset, header, sizeof(header)), sizeof(header), "headers");
+
+	RzBinFile *bf = open_image(bin, &image, "nro");
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(rz_pvector_len(bf->o->symbols), 0, "no symbols in the short file");
+	const RzBinPlugin *plugin = bf->o->plugin;
+	RzBuffer *original = bf->buf;
+	RzBinObject *original_object = bf->o;
+	RzBinObject object = { 0 };
+	bf->buf = large;
+	bf->o = &object;
+	RzPVector *maps = plugin->maps(bf);
+	RzPVector *sections = plugin->sections(bf);
+	mu_assert_true(plugin->load_buffer(bf, &object, large, NULL), "loaded");
+	RzPVector *symbols = plugin->symbols(bf);
+	RzPVector *imports = plugin->imports(bf);
+	plugin->destroy(bf);
+	bf->buf = original;
+	bf->o = original_object;
+
+	RzBinMap *map = rz_pvector_at(maps, 0);
+	mu_assert_streq(map->name, "sig0", "map");
+	mu_assert_eq(map->paddr, offset, "offset of the map");
+	mu_assert_eq(map->psize, 0x30, "size of the map");
+	check_section(rz_pvector_at(sections, 1), "mod0", offset, 0x30, 2 * (ut64)offset, 0x30, RZ_PERM_R);
+	mu_assert_eq(rz_pvector_len(symbols), 3, "symbols");
+	mu_assert_eq(rz_pvector_len(imports), 1, "imports");
+	rz_pvector_free(symbols);
+	rz_pvector_free(imports);
+	rz_pvector_free(maps);
+	rz_pvector_free(sections);
+	rz_buf_free(large);
 	free(image.data);
 	rz_bin_free(bin);
 	mu_end;
@@ -1068,12 +1192,14 @@ static int all_tests(void) {
 	mu_run_test(test_n3ds);
 	mu_run_test(test_n64);
 	mu_run_test(test_nds);
+	mu_run_test(test_nds_endless);
 	mu_run_test(test_gb);
 	mu_run_test(test_gba);
 	mu_run_test(test_snes_lorom);
 	mu_run_test(test_snes_file_sizes);
 	mu_run_test(test_snes_hirom);
 	mu_run_test(test_nro);
+	mu_run_test(test_nro_large);
 	mu_run_test(test_nso);
 	mu_run_test(test_nso_sizes);
 	mu_run_test(test_nso_small);

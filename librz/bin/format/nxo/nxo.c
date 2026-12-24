@@ -138,12 +138,12 @@ void parseMod(RzBuffer *buf, RzBinNXOObj *bin, ut32 mod0, ut64 baddr) {
 		RZ_LOG_INFO("is mode0\n");
 		MODHeader mh = { 0 };
 		if (!rz_buf_read_le32_at(buf, mod0, &mh.magic) ||
-			!rz_buf_read_le32_at(buf, mod0 + 4, &mh.dynamic) ||
-			!rz_buf_read_le32_at(buf, mod0 + 8, &mh.bss_start) ||
-			!rz_buf_read_le32_at(buf, mod0 + 12, &mh.bss_end) ||
-			!rz_buf_read_le32_at(buf, mod0 + 16, &mh.unwind_start) ||
-			!rz_buf_read_le32_at(buf, mod0 + 20, &mh.unwind_end) ||
-			!rz_buf_read_le32_at(buf, mod0 + 24, &mh.mod_object)) {
+			!rz_buf_read_le32_at(buf, (ut64)mod0 + 4, &mh.dynamic) ||
+			!rz_buf_read_le32_at(buf, (ut64)mod0 + 8, &mh.bss_start) ||
+			!rz_buf_read_le32_at(buf, (ut64)mod0 + 12, &mh.bss_end) ||
+			!rz_buf_read_le32_at(buf, (ut64)mod0 + 16, &mh.unwind_start) ||
+			!rz_buf_read_le32_at(buf, (ut64)mod0 + 20, &mh.unwind_end) ||
+			!rz_buf_read_le32_at(buf, (ut64)mod0 + 24, &mh.mod_object)) {
 			return;
 		}
 		mh.mod_object += mod0;

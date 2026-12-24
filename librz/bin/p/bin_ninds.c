@@ -39,6 +39,11 @@ static bool nds_read_overlay_table(RzBuffer *buf, RzPVector /*<NDSOverlayTblEntr
 		return true;
 	}
 	ut64 offset_end = (ut64)offset_begin + size;
+	// Reads after the end of a sparse buffer succeed.
+	if (offset_end > rz_buf_size(buf)) {
+		rz_warn_if_reached();
+		return false;
+	}
 	for (ut64 offset = offset_begin; offset < offset_end;) {
 		NDSOverlayTblEntry *entry = RZ_NEW0(NDSOverlayTblEntry);
 		if (!entry || !nds_read_overlay_entry(buf, entry, &offset)) {
@@ -67,6 +72,10 @@ static bool nds_read_file_alloc_table(RzBuffer *buf, RzPVector /*<NDSFatEntry *>
 		return true;
 	}
 	ut64 offset_end = (ut64)header->fat_offset + header->fat_size;
+	if (offset_end > rz_buf_size(buf)) {
+		rz_warn_if_reached();
+		return false;
+	}
 	for (ut64 offset = header->fat_offset; offset < offset_end;) {
 		NDSFatEntry *entry = RZ_NEW0(NDSFatEntry);
 		if (!entry || !nds_read_file_alloc_entry(buf, entry, &offset)) {

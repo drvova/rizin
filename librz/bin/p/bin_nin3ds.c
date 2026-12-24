@@ -47,7 +47,7 @@ static bool n3ds_read_firm_sect_hdr(RzBuffer *buf, ut64 *offset, N3DSFirmSectHdr
 		hdr->type = N3DS_TYPE_ARM11;
 	} else {
 		ut8 tmp[4];
-		if (rz_buf_read_at(buf, hdr->offset + 0x100, tmp, sizeof(tmp)) != sizeof(tmp)) {
+		if (rz_buf_read_at(buf, (ut64)hdr->offset + 0x100, tmp, sizeof(tmp)) != sizeof(tmp)) {
 			return false;
 		}
 		if (!memcmp(tmp, "NCCH", 4)) {
