@@ -543,10 +543,11 @@ RZ_API ut64 rz_debug_execute(RzDebug *dbg, const ut8 *buf, int len, int restore)
 	if (rz_debug_is_dead(dbg)) {
 		return false;
 	}
+	// This can replace the register profile and all of its items
+	rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
 	ripc = rz_reg_get_by_role(dbg->reg, RZ_REG_NAME_PC);
 	risp = rz_reg_get_by_role(dbg->reg, RZ_REG_NAME_SP);
 	if (ripc) {
-		rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
 		orig = rz_reg_get_bytes(dbg->reg, RZ_REG_TYPE_ANY, &orig_sz);
 		if (!orig) {
 			eprintf("Cannot get register arena bytes\n");
@@ -829,11 +830,12 @@ static int debug_step_soft(RzDebug *dbg) {
 		return false;
 	}
 
-	RzRegItem *rilr = rz_reg_get_by_role(dbg->reg, RZ_REG_NAME_LR);
 	const bool arch_ret_is_pop = !strcmp(dbg->arch, "arm") && dbg->bits <= RZ_SYS_BITS_32;
 
 	ut64 pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
 	ut64 sp = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_SP);
+	// Reading the registers can replace the register profile and all of its items
+	RzRegItem *rilr = rz_reg_get_by_role(dbg->reg, RZ_REG_NAME_LR);
 
 	if (!dbg->iob.read_at) {
 		return false;
@@ -852,7 +854,7 @@ static int debug_step_soft(RzDebug *dbg) {
 	}
 	switch (op.type) {
 	case RZ_ANALYSIS_OP_TYPE_RET:
-		if (arch_ret_is_pop && op.stackop == RZ_ANALYSIS_STACK_INC) {
+		if (arch_ret_is_pop && op.stackop == RZ_ANALYSIS_STACK_DEC) {
 			dbg->iob.read_at(dbg->iob.io, sp - op.stackptr - 4, (ut8 *)&sp_top, 4);
 			next[0] = sp_top.r32[0];
 		} else if (rilr && rilr->name) {
@@ -972,6 +974,8 @@ RZ_API int rz_debug_step_hard(RzDebug *dbg, RzBreakpointItem **pb) {
 	}
 
 	if (!dbg->cur->step || !dbg->cur->step(dbg)) {
+		// rz_debug_recoil() has written them
+		rz_bp_restore(dbg->bp, false);
 		return false;
 	}
 

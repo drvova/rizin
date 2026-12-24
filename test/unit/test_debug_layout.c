@@ -239,6 +239,7 @@ static bool test_debug_constants(void) {
 	mu_assert_eq(RZ_ANALYSIS_OP_TYPE_SWI, 11, "swi");
 	mu_assert_eq(RZ_ANALYSIS_OP_PREFIX_LOCK, 8, "lock");
 	mu_assert_eq(RZ_ANALYSIS_STACK_INC, 2, "stack");
+	mu_assert_eq(RZ_ANALYSIS_STACK_DEC, 3, "stack after a pop");
 	mu_assert_eq(RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN, 2, "align");
 	mu_assert_eq(RZ_ANALYSIS_ACC_W, 2, "write access");
 	mu_assert_eq(RZ_ANALYSIS_VAL_IMM, 3, "immediate");

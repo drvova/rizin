@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2020 Khairulmizam Samsudin <xource@gmail.com>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+#include <rz_core.h>
 #include <rz_debug.h>
 #include "minunit.h"
 #if __linux__
@@ -1055,6 +1056,187 @@ static bool test_debug_recoil_fail(void) {
 }
 
 /**
+ * \brief A failed step must not leave breakpoints in the memory
+ */
+static bool test_debug_step_fail_memory(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	RzDebugPlugin plugin = dbg_mock_plugin;
+	plugin.step = dbg_mock_step_fail;
+	plugin.breakpoint = NULL; // software breakpoints are in the memory
+	SETUP_DEBUG(&plugin, &bp_ctx);
+	dbg->analysis = mock_analysis_x86();
+	mu_assert_notnull(dbg->analysis, "analysis");
+	rz_io_open_at(io, "malloc://0x1000", RZ_PERM_RW, 0644, 0x0, NULL);
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+	mu_assert_notnull(rz_debug_bp_add(dbg, 0x40, 0, false, false, 0, NULL, 0), "add bp");
+
+	const ut8 zeros[0x40] = { 0 };
+	ut8 data[0x40];
+	mu_assert_eq(rz_debug_step(dbg, 1), 0, "failed step");
+	rz_io_read_at_mapped(io, 0x30, data, sizeof(data));
+	mu_assert_memeq(data, zeros, sizeof(data), "memory after a step");
+
+	dbg->session = rz_debug_session_new();
+	mu_assert_true(rz_debug_add_checkpoint(dbg), "checkpoint");
+	dbg->trace_continue = true;
+	mu_assert_false(rz_debug_continue_until(dbg, 0x50), "address is not reached");
+	rz_io_read_at_mapped(io, 0x30, data, sizeof(data));
+	mu_assert_memeq(data, zeros, sizeof(data), "memory without the temporary breakpoint");
+	mu_assert_eq(rz_list_length(dbg->bp->bps), 1, "only the breakpoint of the user is left");
+
+	rz_analysis_free(dbg->analysis);
+	dbg->analysis = NULL;
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+static int arm_mock_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) {
+	const ut32 regs[] = { 0x30, 0x100, 0x300 };
+	if (type != RZ_REG_TYPE_GPR || size < sizeof(regs)) {
+		return 0;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(regs); i++) {
+		rz_write_le32(buf + i * 4, regs[i]);
+	}
+	return sizeof(regs);
+}
+
+static char *arm_mock_reg_profile(RzDebug *dbg) {
+	return strdup(
+		"=PC	pc\n"
+		"=SP	sp\n"
+		"=LR	lr\n"
+		"gpr	pc	.32	0	0\n"
+		"gpr	sp	.32	4	0\n"
+		"gpr	lr	.32	8	0\n");
+}
+
+static ut64 arm_mock_next;
+
+static int arm_mock_cont(RzDebug *dbg, int pid, int tid, int sig) {
+	RzBreakpointItem *b = rz_list_first_val(dbg->bp->bps);
+	arm_mock_next = b ? b->addr : UT64_MAX;
+	return 0;
+}
+
+static RzDebugReasonType arm_mock_wait(RzDebug *dbg, int pid) {
+	return RZ_DEBUG_REASON_STEP;
+}
+
+/**
+ * \brief Return with a pop, where the link register has another address
+ */
+static bool test_debug_step_soft_arm(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	RzDebugPlugin plugin = {
+		.name = "mock_arm",
+		.attach = dbg_mock_attach,
+		.reg_read = arm_mock_reg_read,
+		.reg_profile = arm_mock_reg_profile,
+		.cont = arm_mock_cont,
+		.wait = arm_mock_wait,
+	};
+	SETUP_DEBUG(&plugin, &bp_ctx);
+	dbg->analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(dbg->analysis, "analysis");
+	rz_analysis_use(dbg->analysis, "arm");
+	rz_analysis_set_bits(dbg->analysis, 32);
+	mu_assert_true(rz_debug_set_arch(dbg, "arm", 32), "arch");
+	rz_io_open_at(io, "malloc://0x1000", RZ_PERM_RW, 0644, 0x0, NULL);
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+	dbg->swstep = true;
+
+	const ut8 stack[] = { 0x11, 0x11, 0, 0, 0x00, 0x02, 0, 0 };
+	rz_io_write_at(io, 0x100, stack, sizeof(stack));
+	rz_io_write_at(io, 0x30, (const ut8 *)"\x10\x80\xbd\xe8", 4); // pop {r4, pc}
+	mu_assert_eq(rz_debug_step(dbg, 1), 1, "step over the pop");
+	mu_assert_eq(arm_mock_next, 0x200, "address on the stack");
+	rz_io_write_at(io, 0x30, (const ut8 *)"\x1e\xff\x2f\xe1", 4); // bx lr
+	mu_assert_eq(rz_debug_step(dbg, 1), 1, "step over the branch");
+	mu_assert_eq(arm_mock_next, 0x300, "address in the link register");
+
+	rz_analysis_free(dbg->analysis);
+	dbg->analysis = NULL;
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+static ut64 core_mock_config(void *core, const char *key) {
+	return 0;
+}
+
+/**
+ * \brief The registers of the binary are used if the plugin can not read them,
+ * and replace the register profile
+ */
+static bool test_debug_binary_registers(void) {
+	RzDebug *dbg;
+	RzIO *io;
+	RzDebugPlugin plugin = dbg_mock_plugin;
+	plugin.reg_read = NULL;
+	plugin.breakpoint = NULL;
+	SETUP_DEBUG(&plugin, &bp_ctx);
+	dbg->analysis = mock_analysis_x86();
+	mu_assert_notnull(dbg->analysis, "analysis");
+	rz_io_open_at(io, "malloc://0x1000", RZ_PERM_RW, 0644, 0x0, NULL);
+	const ut8 ret = 0xc3;
+	rz_io_write_at(io, 0x30, &ret, 1);
+	mu_assert_true(rz_debug_attach(dbg, 42), "attach");
+	const char *profile =
+		"=PC	pc\n"
+		"=SP	sp\n"
+		"=LR	lr\n"
+		"=A0	a\n"
+		"gpr	pc	.64	0	0\n"
+		"gpr	sp	.64	8	0\n"
+		"gpr	lr	.64	16	0\n"
+		"gpr	a	.64	24	0\n";
+	RzReg *reg = rz_analysis_get_reg(dbg->analysis);
+	rz_reg_set_profile_string(reg, profile);
+
+	char regstate[] = "300000000000000040000000000000005000000000000000beef000000000000";
+	RzBinObject obj = { .regstate = regstate };
+	RzBinFile file = { .o = &obj };
+	RzCore *core = RZ_NEW0(RzCore);
+	mu_assert_notnull(core, "core");
+	core->bin = rz_bin_new();
+	core->bin->cur = &file;
+	core->analysis = dbg->analysis;
+	core->num = rz_num_new(NULL, NULL, NULL);
+	core->dbg = dbg;
+	dbg->corebind.core = core;
+	dbg->corebind.cfggeti = core_mock_config;
+
+	const char *old_profile = "=PC	pc\n=LR	link\ngpr	link	.64	0	0\ngpr	pc	.64	8	0\n";
+	rz_reg_set_profile_string(dbg->reg, old_profile);
+	dbg->swstep = true;
+	mu_assert_eq(rz_debug_step(dbg, 1), 1, "step in a different profile");
+	dbg->swstep = false;
+	mu_assert_streq(dbg->reg->reg_profile_str, profile, "profile after a step");
+	rz_reg_set_profile_string(dbg->reg, old_profile);
+	DebugMockCtx *ctx = dbg->plugin_data;
+	ctx->pc = 0x30;
+	mu_assert_eq(rz_debug_execute(dbg, (const ut8 *)"PRNT", 4, 1), 0xefbe, "result of the code");
+	mu_assert_streq(rz_strbuf_get(&ctx->output), "PRNT with next pc = 0x34\n", "code is at the program counter");
+	mu_assert_streq(dbg->reg->reg_profile_str, profile, "profile after the execution");
+
+	dbg->corebind.core = NULL;
+	core->bin->cur = NULL;
+	rz_bin_free(core->bin);
+	rz_num_free(core->num);
+	free(core);
+	rz_analysis_free(dbg->analysis);
+	dbg->analysis = NULL;
+	rz_debug_free(dbg);
+	rz_io_free(io);
+	mu_end;
+}
+
+/**
  * \brief A step with software breakpoints must not remove the one of the user
  */
 static bool test_debug_step_soft_keeps_bp(void) {
@@ -1409,6 +1591,9 @@ int all_tests() {
 	mu_run_test(test_debug_step_soft_session);
 	mu_run_test(test_debug_step_soft_session_bp);
 	mu_run_test(test_debug_recoil_fail);
+	mu_run_test(test_debug_step_fail_memory);
+	mu_run_test(test_debug_binary_registers);
+	mu_run_test(test_debug_step_soft_arm);
 	mu_run_test(test_debug_step_soft_keeps_bp);
 	mu_run_test(test_debug_bp_add_module);
 	mu_run_test(test_debug_execute);
