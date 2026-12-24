@@ -11,6 +11,9 @@
 #include "te_specs.h"
 #include "te.h"
 
+/** Offset of the call of the main function in the start code. */
+#define TE_ENTRY_CALL_OFFSET 367
+
 ut64 rz_bin_te_get_stripped_delta(struct rz_bin_te_obj_t *bin) {
 	if (bin && bin->header) {
 		return bin->header->StrippedSize - sizeof(TE_image_file_header);
@@ -87,43 +90,38 @@ static int rz_bin_te_init_hdr(struct rz_bin_te_obj_t *bin) {
 	return true;
 }
 
-ut64 rz_bin_te_get_main_paddr(struct rz_bin_te_obj_t *bin) {
-	RzBinAddr *entry = rz_bin_te_get_entrypoint(bin);
-	ut64 addr = 0LL;
-	ut8 buf[512];
-	if (!bin) {
-		return 0LL;
-	}
-	if (rz_buf_read_at(bin->b, entry->paddr, buf, sizeof(buf)) == -1) {
-		RZ_LOG_ERROR("Failed to read TE entry\n");
-	} else {
-		if (buf[367] == 0xe8) {
-			int delta = rz_read_at_le32(buf, 368);
-			delta += 367 + 5;
-			addr = entry->vaddr;
-			if (delta >= (UT64_MAX - addr)) {
-				free(entry);
-				return UT64_MAX;
-			}
-			addr += delta;
-		}
-	}
-	free(entry);
-	return addr;
-}
-
-static TE_DWord rz_bin_te_vaddr_to_paddr(struct rz_bin_te_obj_t *bin, TE_DWord vaddr) {
-	TE_DWord section_base;
-	int i, section_size;
-
-	for (i = 0; i < bin->header->NumberOfSections; i++) {
-		section_base = bin->section_header[i].VirtualAddress;
-		section_size = bin->section_header[i].VirtualSize;
-		if (vaddr >= section_base && vaddr < section_base + section_size) {
-			return bin->section_header[i].PointerToRawData + (vaddr - section_base);
+/** \brief Get the offset in the file of an address which does not contain the stripped headers, or 0. */
+static ut64 rz_bin_te_vaddr_to_paddr(struct rz_bin_te_obj_t *bin, ut64 vaddr) {
+	const ut64 delta = rz_bin_te_get_stripped_delta(bin);
+	for (size_t i = 0; i < bin->header->NumberOfSections; i++) {
+		const TE_image_section_header *section = &bin->section_header[i];
+		const ut64 offset = vaddr + delta - section->VirtualAddress;
+		if (offset < section->VirtualSize) {
+			return section->PointerToRawData - delta + offset;
 		}
 	}
 	return 0;
+}
+
+/**
+ * \brief Get the target of the call in the start code.
+ *
+ * \return The address or NULL if there is no call.
+ */
+RZ_OWN RzBinAddr *rz_bin_te_get_main(struct rz_bin_te_obj_t *bin) {
+	RzBinAddr *addr = rz_bin_te_get_entrypoint(bin);
+	if (!addr) {
+		return NULL;
+	}
+	ut8 call[5]; // opcode and the distance to the end of the instruction
+	if (rz_buf_read_at(bin->b, addr->paddr + TE_ENTRY_CALL_OFFSET, call, sizeof(call)) != sizeof(call) ||
+		call[0] != 0xe8) {
+		free(addr);
+		return NULL;
+	}
+	addr->vaddr += TE_ENTRY_CALL_OFFSET + sizeof(call) + (st32)rz_read_at_le32(call, 1);
+	addr->paddr = rz_bin_te_vaddr_to_paddr(bin, addr->vaddr);
+	return addr;
 }
 
 static int rz_bin_te_init_sections(struct rz_bin_te_obj_t *bin) {
@@ -137,7 +135,7 @@ static int rz_bin_te_init_sections(struct rz_bin_te_obj_t *bin) {
 		return false;
 	}
 	if (rz_buf_read_at(bin->b, sizeof(TE_image_file_header),
-		    (ut8 *)bin->section_header, sections_size) == -1) {
+		    (ut8 *)bin->section_header, sections_size) != sections_size) {
 		RZ_LOG_ERROR("Failed to read TE sections headers\n");
 		return false;
 	}
