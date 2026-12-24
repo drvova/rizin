@@ -94,7 +94,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -183,7 +182,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -273,7 +271,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -365,7 +362,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -425,7 +421,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -485,7 +480,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -501,7 +495,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -547,7 +540,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -563,7 +555,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 
@@ -612,7 +603,6 @@ REGEXP_FILTER_ERR=<<EOF
 free_object\s\(0\)
 EOF
 EXPECT_ERR=<<EOF
-free_object (0)
 EOF
 RUN
 

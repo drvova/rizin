@@ -15,47 +15,39 @@ static bool check_buffer(RzBuffer *b) {
 	return false;
 }
 
-static bool init_pyc_cache(RzBinPycObj *pyc, RzBuffer *buf) {
-	RzList *shared = rz_list_newf((RzListFree)rz_list_free);
-	if (!shared) {
-		return false;
-	}
-	RzList *cobjs = rz_list_newf((RzListFree)free);
-	if (!cobjs) {
-		rz_list_free(shared);
-		return false;
-	}
-	pyc->interned_table = rz_list_newf((RzListFree)free);
-	if (!pyc->interned_table) {
-		rz_list_free(shared);
-		rz_list_free(cobjs);
-		return false;
-	}
-	rz_list_append(shared, cobjs);
-	rz_list_append(shared, pyc->interned_table);
-	pyc->shared = shared;
-	RzPVector *sections = rz_pvector_new((RzPVectorFree)free);
-	if (!sections) {
-		rz_list_free(shared);
-		return false;
-	}
-	pyc->sections_cache = sections;
-	RzPVector *symbols = rz_pvector_new((RzPVectorFree)free);
-	if (!symbols) {
-		rz_list_free(shared);
-		rz_pvector_free(sections);
-		return false;
-	}
-	pyc->symbols_cache = symbols;
-	RzPVector *strings = rz_pvector_new((RzPVectorFree)free);
-	if (!strings) {
-		rz_list_free(shared);
-		return false;
-	}
-	pyc->strings_cache = strings;
+static void fini_pyc_cache(RzBinPycObj *pyc) {
+	rz_list_free(pyc->shared);
+	rz_pvector_free(pyc->interned_table);
+	rz_pvector_free(pyc->refs);
+	rz_pvector_free(pyc->objects);
+	rz_pvector_free(pyc->sections_cache);
+	rz_pvector_free(pyc->symbols_cache);
+	rz_pvector_free(pyc->strings_cache);
+	pyc->shared = NULL;
+	pyc->interned_table = pyc->refs = pyc->objects = NULL;
+	pyc->sections_cache = pyc->symbols_cache = pyc->strings_cache = NULL;
+}
 
+static bool init_pyc_cache(RzBinPycObj *pyc, RzBuffer *buf) {
+	fini_pyc_cache(pyc);
+	pyc->shared = rz_list_newf((RzListFree)rz_list_free);
+	pyc->interned_table = rz_pvector_new(NULL);
+	pyc->refs = rz_pvector_new(NULL);
+	pyc->objects = rz_pvector_new((RzPVectorFree)pyc_object_free);
+	pyc->sections_cache = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	pyc->symbols_cache = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	pyc->strings_cache = rz_pvector_new((RzPVectorFree)rz_bin_string_free);
+	RzList /*<pyc_code_object *>*/ *cobjs = rz_list_new();
+	if (!pyc->shared || !pyc->interned_table || !pyc->refs || !pyc->objects ||
+		!pyc->sections_cache || !pyc->symbols_cache || !pyc->strings_cache ||
+		!cobjs || !rz_list_append(pyc->shared, cobjs)) {
+		rz_list_free(cobjs);
+		fini_pyc_cache(pyc);
+		return false;
+	}
+	pyc->symbols_ordinal = 0;
 	rz_buf_seek(buf, pyc->code_start_offset, RZ_BUF_SET);
-	pyc_get_sections_symbols(pyc, sections, symbols, cobjs, buf, pyc->version.magic);
+	pyc_get_sections_symbols(pyc, pyc->sections_cache, pyc->symbols_cache, cobjs, buf, pyc->version.magic);
 	return true;
 }
 
@@ -74,7 +66,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 static ut64 get_entrypoint(RzBinFile *arch) {
 	RzBinPycObj *pyc = arch->o->bin_obj;
 	RzBuffer *buf = arch->buf;
-	ut8 b;
+	ut8 b = 0;
 	ut64 result;
 	int addr;
 	for (addr = 0x8; addr <= 0x10; addr += 0x4) {
@@ -149,22 +141,40 @@ static ut64 baddr(RzBinFile *bf) {
 
 static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *arch) {
 	RzBinPycObj *ctx = arch->o->bin_obj;
-	return ctx->sections_cache;
+	return ctx->sections_cache ? rz_pvector_clone(ctx->sections_cache) : NULL;
 }
 
 static RzPVector /*<RzBinSymbol *>*/ *symbols(RzBinFile *arch) {
 	RzBinPycObj *pyc = arch->o->bin_obj;
-	return pyc->symbols_cache;
+	return pyc->symbols_cache ? rz_pvector_clone(pyc->symbols_cache) : NULL;
 }
 
 static RzPVector /*<RzBinString *>*/ *strings(RzBinFile *bf) {
 	RzBinPycObj *pyc = bf->o->bin_obj;
-	return pyc->strings_cache;
+	if (!pyc->strings_cache) {
+		return NULL;
+	}
+	// the strings can be requested again, so the caller gets copies
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_string_free);
+	if (!ret) {
+		return NULL;
+	}
+	void **it;
+	rz_pvector_foreach (pyc->strings_cache, it) {
+		const RzBinString *string = *it;
+		RzBinString *copy = rz_mem_dup(string, sizeof(*string));
+		if (!copy) {
+			break;
+		}
+		copy->string = rz_str_dup(string->string);
+		rz_pvector_push(ret, copy);
+	}
+	return ret;
 }
 
 static void destroy(RzBinFile *bf) {
 	RzBinPycObj *pyc = bf->o->bin_obj;
-	rz_list_free(pyc->shared);
+	fini_pyc_cache(pyc);
 	RZ_FREE(bf->o->bin_obj);
 }
 
