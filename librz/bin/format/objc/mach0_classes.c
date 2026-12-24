@@ -1190,11 +1190,20 @@ RZ_API void MACH0_(get_class_t)(mach0_ut p, RzBinFile *bf, RzBuffer *buf, RzBinC
 	}
 }
 
+/**
+ * \brief Checks if the pointer at the offset \p paddr is in the file
+ *
+ * The buffer with the patched relocs also returns data behind the end of the file.
+ */
+static bool is_ptr_in_file(RzBinFile *bf, ut64 paddr) {
+	return bf->size >= sizeof(mach0_ut) && paddr <= bf->size - sizeof(mach0_ut);
+}
+
 RZ_API RZ_OWN RzPVector /*<RzBinClass *>*/ *MACH0_(parse_classes)(RzBinFile *bf, objc_cache_opt_info *oi) {
 	RzPVector /*<RzBinClass *>*/ *ret = NULL;
 	ut64 num_of_unnamed_class = 0;
 	RzBinClass *klass = NULL;
-	ut32 i = 0, size = 0;
+	ut32 i = 0;
 	bool is_found = false;
 	mach0_ut p = 0;
 	ut32 left = 0;
@@ -1273,11 +1282,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinClass *>*/ *MACH0_(parse_classes)(RzBinFile *bf,
 			// RZ_LOG_ERROR("RzList<RzBinSymbol> allocation error\n");
 			goto get_classes_error;
 		}
-		size = sizeof(mach0_ut);
-		if (paddr > bf->size || paddr + size > bf->size) {
-			goto get_classes_error;
-		}
-		if (paddr + size < paddr) {
+		if (!is_ptr_in_file(bf, paddr + i)) {
 			goto get_classes_error;
 		}
 		len = rz_buf_read_at(buf, paddr + i, pp, sizeof(mach0_ut));
@@ -1364,7 +1369,7 @@ static RzPVector /*<RzBinClass *>*/ *MACH0_(parse_categories)(RzBinFile *bf, RzB
 			RZ_FREE(klass);
 			goto error;
 		}
-		if (!read_ptr_pa(bf, buf, paddr + i, &p)) {
+		if (!is_ptr_in_file(bf, paddr + i) || !read_ptr_pa(bf, buf, paddr + i, &p)) {
 			rz_list_free(klass->methods);
 			rz_list_free(klass->fields);
 			RZ_FREE(klass);

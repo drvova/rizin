@@ -322,6 +322,53 @@ bool test_objc_truncated_classlist(void) {
 	mu_end;
 }
 
+bool test_objc_classlist_behind_patched_file(void) {
+	Image img;
+	Parsed p;
+	init_image(&img, 64, false, "Foo");
+	if (!parse_image(&p, &img)) {
+		return false;
+	}
+	RzBinObject *object = p.bf->o;
+	if (!object->vfiles) {
+		object->vfiles = rz_pvector_new((RzPVectorFree)rz_bin_virtual_file_free);
+	}
+	// reads behind the end of this buffer do not fail
+	RzBinVirtualFile *patched = RZ_NEW0(RzBinVirtualFile);
+	patched->buf = rz_buf_new_sparse_overlay(p.bf->buf, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	patched->buf_owned = true;
+	patched->name = rz_str_dup("patched");
+	rz_pvector_push(object->vfiles, patched);
+	RzPVector *classes = parse_classes_64(p.bf, NULL);
+	mu_assert_eq(rz_pvector_len(classes), 2, "a category and a class");
+	rz_pvector_free(classes);
+	rz_pvector_free(p.classes);
+	p.classes = NULL;
+
+	const ut32 sections = 32 + 72;
+	for (size_t i = 0; i < 2; i++) {
+		// the list of the classes, then the one of the categories
+		rz_buf_write_le64_at(p.bf->buf, sections + 80 * i + 32 + 8, 0x10000);
+		RzBinObject fresh = *object;
+		Sdb *sdb = sdb_new0();
+		mu_assert_true(object->plugin->load_buffer(p.bf, &fresh, p.bf->buf, sdb), "load");
+		p.bf->o = &fresh;
+		classes = parse_classes_64(p.bf, NULL);
+		if (i == 0) {
+			mu_assert_null(classes, "the list is not in the file");
+		} else {
+			mu_assert_eq(rz_pvector_len(classes), 1, "only the class");
+		}
+		rz_pvector_free(classes);
+		object->plugin->destroy(p.bf);
+		p.bf->o = object;
+		sdb_free(sdb);
+		rz_buf_write_le64_at(p.bf->buf, sections + 80 * i + 32 + 8, 8);
+	}
+	parsed_fini(&p);
+	mu_end;
+}
+
 bool test_objc_cycles(void) {
 	Image img;
 	Parsed p;
@@ -405,6 +452,7 @@ int all_tests() {
 	mu_run_test(test_objc_superclass);
 	mu_run_test(test_objc_far_ivars);
 	mu_run_test(test_objc_truncated_classlist);
+	mu_run_test(test_objc_classlist_behind_patched_file);
 	mu_run_test(test_objc_cycles);
 	mu_run_test(test_objc_relative_methods);
 	mu_run_test(test_objc_sections_not_loaded);
