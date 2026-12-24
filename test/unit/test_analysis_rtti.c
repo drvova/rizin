@@ -593,7 +593,8 @@ static bool test_rtti_objc(void) {
 	put(&f, DATA_ADDR + 0x108, DATA_ADDR + 0x200, 64);
 	rz_analysis_class_create(f.analysis, "Child");
 	rz_analysis_class_create(f.analysis, "Parent");
-	rz_analysis_rtti_objc(f.analysis);
+	f.object.lang = RZ_BIN_LANGUAGE_OBJC | RZ_BIN_LANGUAGE_BLOCKS;
+	rz_analysis_rtti_recover_all(f.analysis);
 	mu_assert_streq_free(base_names(&f, "Child"), "Parent", "bases");
 	mu_assert_streq_free(base_names(&f, "Parent"), "", "bases");
 	// A superclass whose name is not known
@@ -641,7 +642,8 @@ static bool test_rtti_swift(void) {
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(methods); i++) {
 		rz_analysis_class_method_set(f.analysis, "Child", &methods[i]);
 	}
-	rz_analysis_rtti_swift(f.analysis);
+	f.object.lang = RZ_BIN_LANGUAGE_SWIFT | RZ_BIN_LANGUAGE_BLOCKS;
+	rz_analysis_rtti_recover_all(f.analysis);
 	mu_assert_streq_free(base_names(&f, "Child"), "Parent", "bases");
 	mu_assert_streq_free(base_names(&f, "Parent"), "", "bases");
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(methods); i++) {

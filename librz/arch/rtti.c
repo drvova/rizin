@@ -90,7 +90,7 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 	if (!bin_obj) {
 		return;
 	}
-	switch (bin_obj->lang) {
+	switch (RZ_BIN_LANGUAGE_MASK(bin_obj->lang)) {
 	case RZ_BIN_LANGUAGE_DLANG:
 		rz_analysis_rtti_dlang(analysis);
 		break;
