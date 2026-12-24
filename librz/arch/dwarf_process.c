@@ -18,11 +18,16 @@ static void String_free(String *str) {
 	free(str);
 }
 
+/// Deepest nesting of types and DIEs which is followed, damaged files can have any depth
+#define DWARF_MAX_DEPTH 256
+
 typedef struct dwarf_context_t {
 	RzAnalysis *analysis;
 	RzBinDwarfCompUnit *unit;
 	RzBinDWARF *dw;
 	HtUP /*<ut64, String *>*/ *str_escaped;
+	RzSetU *functions; ///< offsets of the functions which are being parsed, their types can refer to them
+	size_t depth;
 } DwContext;
 
 static RZ_OWN RzType *type_parse_from_offset_internal(
@@ -595,6 +600,17 @@ static void variable_fini(RzAnalysisDwarfVariable *var) {
 	rz_mem_memzero(var, sizeof(RzAnalysisDwarfVariable));
 }
 
+/// The last of several attributes of the same kind counts
+static void replace_string(char **dst, RZ_OWN char *str) {
+	free(*dst);
+	*dst = str;
+}
+
+static void replace_type(RzType **dst, RZ_OWN RzType *type) {
+	rz_type_free(*dst);
+	*dst = type;
+}
+
 static char *at_string_escaped(const RzBinDwarfAttr *attr, DwContext *ctx) {
 	if (!attr) {
 		return NULL;
@@ -651,28 +667,25 @@ static char *die_name(const RzBinDwarfDie *die, DwContext *ctx) {
 	return at_string_escaped(name_at, ctx);
 }
 
-static RzPVector /*<RzBinDwarfDie *>*/ *die_children(const RzBinDwarfDie *die, RzBinDWARF *dw) {
-	RzPVector /*<RzBinDwarfDie *>*/ *vec = rz_pvector_new(NULL);
-	if (!vec) {
-		return NULL;
-	}
-	RzBinDwarfCompUnit *unit = ht_up_find(dw->info->unit_by_offset, die->unit_offset, NULL);
-	if (!unit) {
-		goto err;
-	}
+static const RzBinDwarfCompUnit *die_unit(const RzBinDwarfDie *die, const RzBinDWARF *dw) {
+	return ht_up_find(dw->info->unit_by_offset, die->unit_offset, NULL);
+}
 
-	for (size_t i = die->index + 1; i < rz_vector_len(&unit->dies); ++i) {
-		RzBinDwarfDie *child_die = rz_vector_index_ptr(&unit->dies, i);
-		if (child_die->depth >= die->depth + 1) {
-			rz_pvector_push(vec, child_die);
-		} else if (child_die->depth == die->depth) {
+/**
+ * \brief Get the next child of a DIE, children of children included
+ * \param index index of the DIE in the unit at first, then the one of the last child
+ * \return the child or NULL if there is no other one
+ */
+static RzBinDwarfDie *die_next_child(const RzBinDwarfCompUnit *unit, const RzBinDwarfDie *die, RZ_INOUT size_t *index) {
+	while (++*index < rz_vector_len(&unit->dies)) {
+		RzBinDwarfDie *child_die = rz_vector_index_ptr(&unit->dies, *index);
+		if (child_die->depth > die->depth) {
+			return child_die;
+		}
+		if (child_die->depth == die->depth) {
 			break;
 		}
 	}
-
-	return vec;
-err:
-	rz_pvector_free(vec);
 	return NULL;
 }
 
@@ -752,11 +765,11 @@ static RzBaseType *RzBaseType_from_die(DwContext *ctx, const RzBinDwarfDie *die)
 			if (!decl) {
 				goto err;
 			}
-			btype->name = die_name(decl, ctx);
+			replace_string(&btype->name, die_name(decl, ctx));
 			break;
 		}
 		case DW_AT_name:
-			btype->name = at_string_escaped(attr, ctx);
+			replace_string(&btype->name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_byte_size:
 			btype->size = rz_bin_dwarf_attr_udata(attr) * CHAR_BIT;
@@ -765,7 +778,7 @@ static RzBaseType *RzBaseType_from_die(DwContext *ctx, const RzBinDwarfDie *die)
 			btype->size = rz_bin_dwarf_attr_udata(attr);
 			break;
 		case DW_AT_type:
-			btype->type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &btype->size);
+			replace_type(&btype->type, type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &btype->size));
 			if (!btype->type) {
 				goto err;
 			}
@@ -820,14 +833,14 @@ static ut64 array_count_parse(DwContext *ctx, RzBinDwarfDie *die) {
 	if (!die->has_children) {
 		return 0;
 	}
-	RzPVector *children = die_children(die, ctx->dw);
-	if (!children) {
+	const RzBinDwarfCompUnit *unit = die_unit(die, ctx->dw);
+	if (!unit) {
 		return 0;
 	}
 
-	void **it;
-	rz_pvector_foreach (children, it) {
-		RzBinDwarfDie *child_die = *it;
+	size_t index = die->index;
+	RzBinDwarfDie *child_die;
+	while ((child_die = die_next_child(unit, die, &index))) {
 		if (child_die->tag != DW_TAG_subrange_type) {
 			continue;
 		}
@@ -835,15 +848,14 @@ static ut64 array_count_parse(DwContext *ctx, RzBinDwarfDie *die) {
 		rz_vector_foreach (&child_die->attrs, attr) {
 			switch (attr->at) {
 			case DW_AT_upper_bound:
-			case DW_AT_count:
-				rz_pvector_free(children);
 				return rz_bin_dwarf_attr_udata(attr) + 1;
+			case DW_AT_count:
+				return rz_bin_dwarf_attr_udata(attr);
 			default:
 				break;
 			}
 		}
 	}
-	rz_pvector_free(children);
 	return 0;
 }
 
@@ -911,15 +923,16 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 		return rz_type_clone_shallow(type);
 	}
 
-	if (rz_set_u_contains(visited, offset)) {
+	if (ctx->depth >= DWARF_MAX_DEPTH || rz_set_u_contains(visited, offset)) {
 		return NULL;
 	}
-	rz_set_u_add(visited, offset);
 
 	RzBinDwarfDie *die = ht_up_find(ctx->dw->info->die_by_offset, offset, NULL);
 	if (!die) {
 		return NULL;
 	}
+	rz_set_u_add(visited, offset);
+	ctx->depth++;
 
 	// get size of first type DIE that has size
 	if (size && *size == 0) {
@@ -1056,6 +1069,7 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 	}
 
 end:
+	ctx->depth--;
 	rz_set_u_delete(visited, offset);
 	return type;
 }
@@ -1093,14 +1107,14 @@ static RzType *type_parse_from_abstract_origin(DwContext *ctx, ut64 offset, char
 	rz_vector_foreach (&die->attrs, attr) {
 		switch (attr->at) {
 		case DW_AT_name:
-			name = at_string_escaped(attr, ctx);
+			replace_string(&name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_linkage_name:
 		case DW_AT_MIPS_linkage_name:
-			linkname = at_string_escaped(attr, ctx);
+			replace_string(&linkname, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_type:
-			type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &size);
+			replace_type(&type, type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &size));
 		default:
 			break;
 		}
@@ -1110,7 +1124,7 @@ static RzType *type_parse_from_abstract_origin(DwContext *ctx, ut64 offset, char
 	}
 	const char *prefer_name = select_name(NULL, linkname, name, ctx->unit->language);
 	if (prefer_name && name_out) {
-		*name_out = rz_str_dup(prefer_name);
+		replace_string(name_out, rz_str_dup(prefer_name));
 	}
 beach:
 	free(name);
@@ -1135,12 +1149,12 @@ static RzTypeStructMember *struct_member_parse(
 	rz_vector_foreach (&die->attrs, attr) {
 		switch (attr->at) {
 		case DW_AT_name:
-			name = at_string_escaped(attr, ctx);
+			replace_string(&name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_type:
 			// The member type's own size is not the member size; the bitfield
 			// width, if any, is taken from DW_AT_bit_size below.
-			type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), NULL);
+			replace_type(&type, type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), NULL));
 			break;
 		case DW_AT_data_member_location:
 			/*
@@ -1205,14 +1219,14 @@ static bool struct_union_children_parse(
 	if (!die->has_children) {
 		return true;
 	}
-	RzPVector *children = die_children(die, ctx->dw);
-	if (!children) {
+	const RzBinDwarfCompUnit *unit = die_unit(die, ctx->dw);
+	if (!unit) {
 		return false;
 	}
 
-	void **it;
-	rz_pvector_foreach (children, it) {
-		RzBinDwarfDie *child_die = *it;
+	size_t index = die->index;
+	RzBinDwarfDie *child_die;
+	while ((child_die = die_next_child(unit, die, &index))) {
 		// we take only direct descendats of the structure
 		if (!(child_die->depth == die->depth + 1 &&
 			    child_die->tag == DW_TAG_member)) {
@@ -1222,19 +1236,15 @@ static bool struct_union_children_parse(
 		RzTypeStructMember member = { 0 };
 		RzTypeStructMember *result = struct_member_parse(ctx, child_die, &member);
 		if (!result) {
-			goto err;
+			return false;
 		}
 		void *element = rz_vector_push(&base_type->struct_data.members, &member);
 		if (!element) {
 			rz_type_free(result->type);
-			goto err;
+			return false;
 		}
 	}
-	rz_pvector_free(children);
 	return true;
-err:
-	rz_pvector_free(children);
-	return false;
 }
 
 /**
@@ -1265,14 +1275,14 @@ static bool enum_children_parse(
 	if (!die->has_children) {
 		return true;
 	}
-	RzPVector *children = die_children(die, ctx->dw);
-	if (!children) {
+	const RzBinDwarfCompUnit *unit = die_unit(die, ctx->dw);
+	if (!unit) {
 		return false;
 	}
 
-	void **it;
-	rz_pvector_foreach (children, it) {
-		RzBinDwarfDie *child_die = *it;
+	size_t index = die->index;
+	RzBinDwarfDie *child_die;
+	while ((child_die = die_next_child(unit, die, &index))) {
 		if (!(child_die->depth == die->depth + 1 &&
 			    child_die->tag == DW_TAG_enumerator)) {
 			die_parse(ctx, child_die);
@@ -1281,19 +1291,15 @@ static bool enum_children_parse(
 		RzTypeEnumCase cas = { 0 };
 		RzTypeEnumCase *result = enumerator_parse(ctx, child_die, &cas);
 		if (!result) {
-			goto err;
+			return false;
 		}
 		void *element = rz_vector_push(&base_type->enum_data.cases, &cas);
 		if (!element) {
 			rz_type_base_enum_case_free(result, NULL);
-			goto err;
+			return false;
 		}
 	}
-	rz_pvector_free(children);
 	return true;
-err:
-	rz_pvector_free(children);
-	return false;
 }
 
 static void function_apply_specification(DwContext *ctx, const RzBinDwarfDie *die, RzAnalysisDwarfFunction *fn) {
@@ -1462,11 +1468,11 @@ static bool function_var_parse(
 	rz_vector_foreach (&var_die->attrs, attr) {
 		switch (attr->at) {
 		case DW_AT_name:
-			v->name = at_string_escaped(attr, ctx);
+			replace_string(&v->name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_linkage_name:
 		case DW_AT_MIPS_linkage_name:
-			v->link_name = at_string_escaped(attr, ctx);
+			replace_string(&v->link_name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_type: {
 			RzType *type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), NULL);
@@ -1484,6 +1490,7 @@ static bool function_var_parse(
 			}
 		} break;
 		case DW_AT_location:
+			rz_bin_dwarf_location_free(v->location);
 			v->location = location_parse(ctx, var_die, attr, fn_die);
 			has_location = true;
 			break;
@@ -1510,13 +1517,13 @@ static bool function_children_parse(
 	if (!die->has_children) {
 		return false;
 	}
-	RzPVector *children = die_children(die, ctx->dw);
-	if (!children) {
+	const RzBinDwarfCompUnit *unit = die_unit(die, ctx->dw);
+	if (!unit) {
 		return false;
 	}
-	void **it;
-	rz_pvector_foreach (children, it) {
-		RzBinDwarfDie *child_die = *it;
+	size_t index = die->index;
+	RzBinDwarfDie *child_die;
+	while ((child_die = die_next_child(unit, die, &index))) {
 		if (child_die->depth != die->depth + 1) {
 			die_parse(ctx, child_die);
 			continue;
@@ -1540,13 +1547,17 @@ static bool function_children_parse(
 				ctx->analysis->typedb, v.prefer_name, rz_type_clone_shallow(v.type));
 			rz_type_callable_arg_add(callable, arg);
 		}
-		RzAnalysisDwarfVariable *ptr = rz_vector_push(&fn->variables, &v);
-		ht_up_insert(ctx->analysis->debug_info->variable_by_offset, v.offset, ptr);
+		rz_vector_push(&fn->variables, &v);
 		continue;
 	loop_end:
 		variable_fini(&v);
 	}
-	rz_pvector_free(children);
+
+	// The variables stay at their place from now on
+	RzAnalysisDwarfVariable *var;
+	rz_vector_foreach (&fn->variables, var) {
+		ht_up_insert(ctx->analysis->debug_info->variable_by_offset, var->offset, var);
+	}
 	return true;
 }
 
@@ -1576,21 +1587,25 @@ static bool function_from_die(
 	if (rz_bin_dwarf_die_get_attr(die, DW_AT_declaration)) {
 		return true; /* just declaration skip */
 	}
+	if (rz_set_u_contains(ctx->functions, die->offset)) {
+		return false;
+	}
 	RzAnalysisDwarfFunction *fcn = RZ_NEW0(RzAnalysisDwarfFunction);
 	if (!fcn) {
-		goto cleanup;
+		return false;
 	}
+	rz_set_u_add(ctx->functions, die->offset);
 	fcn->offset = die->offset;
 	RZ_LOG_DEBUG("DWARF function parsing [0x%" PFMT64x "]\n", die->offset);
 	RzBinDwarfAttr *attr;
 	rz_vector_foreach (&die->attrs, attr) {
 		switch (attr->at) {
 		case DW_AT_name:
-			fcn->name = at_string_escaped(attr, ctx);
+			replace_string(&fcn->name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_linkage_name:
 		case DW_AT_MIPS_linkage_name:
-			fcn->link_name = at_string_escaped(attr, ctx);
+			replace_string(&fcn->link_name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_low_pc:
 			fcn->low_pc = rz_bin_dwarf_attr_addr(
@@ -1616,8 +1631,7 @@ static bool function_from_die(
 			break;
 		}
 		case DW_AT_type:
-			rz_type_free(fcn->ret_type);
-			fcn->ret_type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), NULL);
+			replace_type(&fcn->ret_type, type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), NULL));
 			break;
 		case DW_AT_virtuality:
 			fcn->is_method = true; /* method specific attr */
@@ -1659,6 +1673,7 @@ static bool function_from_die(
 	callable->ret = fcn->ret_type ? rz_type_clone_shallow(fcn->ret_type) : NULL;
 	rz_vector_init(&fcn->variables, sizeof(RzAnalysisDwarfVariable), (RzVectorFree)variable_fini, NULL);
 	function_children_parse(ctx, die, callable, fcn);
+	rz_set_u_delete(ctx->functions, die->offset);
 
 	RZ_LOG_DEBUG("DWARF function saving %s 0x%" PFMT64x " [0x%" PFMT64x "]\n",
 		fcn->prefer_name, fcn->low_pc, die->offset);
@@ -1747,10 +1762,12 @@ beach:
 }
 
 static void die_parse(DwContext *ctx, RzBinDwarfDie *die) {
-	if (rz_set_u_contains(ctx->analysis->debug_info->visited, die->offset)) {
+	// What is nested too deeply stays unvisited, so that one of the outer DIEs parses it
+	if (ctx->depth >= DWARF_MAX_DEPTH || rz_set_u_contains(ctx->analysis->debug_info->visited, die->offset)) {
 		return;
 	}
 	rz_set_u_add(ctx->analysis->debug_info->visited, die->offset);
+	ctx->depth++;
 	switch (die->tag) {
 	case DW_TAG_structure_type:
 	case DW_TAG_union_type:
@@ -1772,17 +1789,16 @@ static void die_parse(DwContext *ctx, RzBinDwarfDie *die) {
 	default:
 		break;
 	}
+	ctx->depth--;
 }
 
-static RzBinDwarfDie *die_next(RzBinDwarfDie *die, RzBinDWARF *dw) {
-	return (die->sibling > die->offset)
-		? ht_up_find(dw->info->die_by_offset, die->sibling, NULL)
-		: die + 1;
-}
-
-static RzBinDwarfDie *die_end(RzBinDwarfCompUnit *unit) {
-	RzVector *vec = &unit->dies;
-	return (RzBinDwarfDie *)((char *)vec->a + vec->elem_size * vec->len);
+/// Index of the DIE behind \p die and its children, or the number of DIEs if the unit has no such DIE
+static size_t die_next(const RzBinDwarfCompUnit *unit, const RzBinDwarfDie *die, const RzBinDWARF *dw) {
+	if (die->sibling <= die->offset) {
+		return die->index + 1;
+	}
+	const RzBinDwarfDie *sibling = ht_up_find(dw->info->die_by_offset, die->sibling, NULL);
+	return sibling && sibling->unit_offset == unit->offset ? sibling->index : rz_vector_len(&unit->dies);
 }
 
 /**
@@ -1803,6 +1819,7 @@ RZ_API void rz_analysis_dwarf_preprocess_info(
 		.analysis = analysis,
 		.dw = dw,
 		.str_escaped = ht_up_new(NULL, (HtUPFreeValue)String_free),
+		.functions = rz_set_u_new(),
 		.unit = NULL,
 	};
 	RzBinDwarfCompUnit *unit;
@@ -1811,14 +1828,14 @@ RZ_API void rz_analysis_dwarf_preprocess_info(
 			continue;
 		}
 		ctx.unit = unit;
-		for (RzBinDwarfDie *die = rz_vector_head(&unit->dies);
-			die && die < die_end(unit);
-			die = die_next(die, dw)) {
-
+		for (size_t i = 0; i < rz_vector_len(&unit->dies);) {
+			RzBinDwarfDie *die = rz_vector_index_ptr(&unit->dies, i);
 			die_parse(&ctx, die);
+			i = die_next(unit, die, dw);
 		}
 	}
 	ht_up_free(ctx.str_escaped);
+	rz_set_u_free(ctx.functions);
 }
 
 #define SWAP(T, a, b) \
@@ -1871,7 +1888,7 @@ static bool store_base_type(void *u, const char *k, const void *v) {
 			db_save_renamed(analysis->typedb, rz_base_type_clone(b), rz_str_newf("%s_0", name));
 			goto beach;
 		}
-		if (a->type->kind != RZ_TYPE_KIND_IDENTIFIER) {
+		if (!a->type || a->type->kind != RZ_TYPE_KIND_IDENTIFIER) {
 			RZ_LOG_WARN("BaseType: type of typedef [%s] is not RZ_TYPE_KIND_IDENTIFIER\n", name);
 			goto beach;
 		}
@@ -1882,8 +1899,8 @@ static bool store_base_type(void *u, const char *k, const void *v) {
 		if (RZ_STR_EQ(a->type->identifier.name, name)) {
 			free(a->type->identifier.name);
 			a->type->identifier.name = rz_str_dup(newname);
-			update_base_type(analysis->typedb, a);
 		}
+		update_base_type(analysis->typedb, a);
 		db_save_renamed(analysis->typedb, rz_base_type_clone(b), newname);
 	} else {
 		RZ_LOG_WARN("BaseType: same name [%s] type count is more than 3\n", name);
@@ -1996,7 +2013,11 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 	var->origin.dw_var = dw_var;
 	switch (loc->kind) {
 	case RzBinDwarfLocationKind_REGISTER: {
-		rz_analysis_var_storage_init_reg(storage, a->debug_info->dwarf_register_mapping(loc->register_number));
+		// Not every number has a name, the storage is unknown then
+		const char *reg = a->debug_info->dwarf_register_mapping(loc->register_number);
+		if (reg) {
+			rz_analysis_var_storage_init_reg(storage, reg);
+		}
 		break;
 	}
 	case RzBinDwarfLocationKind_REGISTER_OFFSET: {
@@ -2006,21 +2027,7 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 		}
 		break;
 	}
-	case RzBinDwarfLocationKind_ADDRESS: {
-		RzBinDwarfDie *die = ht_up_find(a->debug_info->dw->info->die_by_offset, dw_var->offset, NULL);
-		if (!die) {
-			return false;
-		}
-		DwContext context = {
-			.analysis = a,
-			.dw = a->debug_info->dw,
-			.unit = rz_vector_index_ptr(&a->debug_info->dw->info->units, dw_var->cu_index),
-			.str_escaped = NULL
-		};
-		try_create_var_global(&context, die, dw_var);
-		rz_analysis_var_fini(var);
-		return false;
-	}
+	case RzBinDwarfLocationKind_ADDRESS: // a piece of the variable, the storage of a variable has no addresses
 	case RzBinDwarfLocationKind_EMPTY:
 	case RzBinDwarfLocationKind_DECODE_ERROR:
 	case RzBinDwarfLocationKind_VALUE:
@@ -2073,9 +2080,27 @@ static bool RzBinDwarfLocation_as_RzAnalysisVarStorage(
 	return true;
 }
 
+/// Variables of a function at a fixed address are global ones
+static void variable_make_global(RzAnalysis *a, RzAnalysisDwarfVariable *dw_var) {
+	RzBinDwarfDie *die = ht_up_find(a->debug_info->dw->info->die_by_offset, dw_var->offset, NULL);
+	if (!die) {
+		return;
+	}
+	DwContext context = {
+		.analysis = a,
+		.dw = a->debug_info->dw,
+		.unit = rz_vector_index_ptr(&a->debug_info->dw->info->units, dw_var->cu_index),
+	};
+	try_create_var_global(&context, die, dw_var);
+}
+
 static bool RzAnalysisDwarfVariable_as_RzAnalysisVar(RzAnalysis *a, RzAnalysisFunction *f, RzAnalysisDwarfVariable *DW_var, RzAnalysisVar *var) {
 	RzBinDwarfLocation *loc = DW_var->location;
 	if (!loc) {
+		return false;
+	}
+	if (loc->kind == RzBinDwarfLocationKind_ADDRESS) {
+		variable_make_global(a, DW_var);
 		return false;
 	}
 	var->type = DW_var->type ? rz_type_clone_shallow(DW_var->type) : rz_type_new_default(a->typedb);
