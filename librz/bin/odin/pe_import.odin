@@ -57,7 +57,7 @@ init_import_directory :: proc "contextless" (bin: ^Pe_Object($A)) -> bool {
 			break
 		}
 		directories = grown
-		if !buffer_read(bin.b, u64(address) + u64(i) * size_of(Pe_Import_Directory), &directories[i]) {
+		if !buffer_read_record(bin.b, u64(address) + u64(i) * size_of(Pe_Import_Directory), &directories[i]) {
 			pe_log(.Info, "read (import directory)\n")
 			util.free(directories)
 			return false
@@ -315,7 +315,7 @@ append_imports :: proc "contextless" (bin: ^Pe_Object($A), imports: ^Imports) ->
 		return .Complete
 	}
 	directory: Pe_Import_Directory
-	if !buffer_read(bin.b, address, &directory) || bin.import_directory_size < 1 {
+	if !buffer_read_record(bin.b, address, &directory) || bin.import_directory_size < 1 {
 		return .Failed
 	}
 	if address + u64(bin.import_directory_size) > bin.size {
@@ -332,7 +332,7 @@ append_imports :: proc "contextless" (bin: ^Pe_Object($A), imports: ^Imports) ->
 			break
 		}
 		address += size_of(directory)
-		if !buffer_read(bin.b, address, &directory) {
+		if !buffer_read_record(bin.b, address, &directory) {
 			return .Failed
 		}
 	}
@@ -439,7 +439,7 @@ pe_new_libraries :: proc "contextless" (bin: ^Pe_Object($A)) -> ^util.Pointer_Ve
 	if address != 0 {
 		for ; address < end; address += size_of(Pe_Import_Directory) {
 			directory: Pe_Import_Directory
-			if !buffer_read(bin.b, address, &directory) ||
+			if !buffer_read_record(bin.b, address, &directory) ||
 			   is_empty_directory(&directory) ||
 			   !add_library(bin, libraries, directory.name) {
 				break

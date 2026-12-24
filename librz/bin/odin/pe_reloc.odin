@@ -18,7 +18,7 @@ read_blocks :: proc "contextless" (
 	end := offset + u64(directory.size)
 	for offset < end {
 		block: Pe_Reloc_Block
-		if !buffer_read(bin.b, offset, &block) {
+		if !buffer_read_record(bin.b, offset, &block) {
 			return false
 		}
 		page_rva := pe_byte_order(block.page_rva, big_endian)

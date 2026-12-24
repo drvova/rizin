@@ -46,7 +46,7 @@ read_header :: proc "contextless" (
 	header: ^$T,
 	name: ^[PE_DEBUG_FILE_NAME_LENGTH]u8,
 ) -> bool {
-	if size < size_of(T) || !buffer_read(buffer, address, header) {
+	if size < size_of(T) || !buffer_read_record(buffer, address, header) {
 		return false
 	}
 	length := min(size - size_of(T), PE_DEBUG_FILE_NAME_LENGTH - 1)
@@ -112,7 +112,7 @@ pe_debug_info :: proc "contextless" (bin: ^Pe_Object($A)) -> (info: Pe_Debug_Inf
 		return
 	}
 	entry: Pe_Debug_Directory_Entry
-	if !buffer_read(bin.b, u64(address), &entry) {
+	if !buffer_read_record(bin.b, u64(address), &entry) {
 		return
 	}
 	data := min(u64(entry.pointer_to_raw_data), bin.size)

@@ -34,7 +34,7 @@ pe_init_tls :: proc "contextless" (bin: ^Pe_Object($A)) {
 	if directory == nil {
 		return
 	}
-	if !buffer_read(bin.b, u64(pe_rva_to_paddr(bin, A(data_directory.virtual_address))), directory) {
+	if !buffer_read_record(bin.b, u64(pe_rva_to_paddr(bin, A(data_directory.virtual_address))), directory) {
 		pe_log(.Info, "read (image_tls_directory)\n")
 		util.free(directory)
 		return

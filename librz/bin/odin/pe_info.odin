@@ -264,7 +264,7 @@ pe_has_canary :: proc "contextless" (bin: ^Pe_Object($A)) -> bool {
 	config: Pe_Load_Config_Directory(A)
 	return(
 		address != 0 &&
-		buffer_read(bin.b, u64(pe_rva_to_paddr(bin, A(address))), &config) &&
+		buffer_read_record(bin.b, u64(pe_rva_to_paddr(bin, A(address))), &config) &&
 		config.security_cookie != 0 \
 	)
 }
