@@ -356,11 +356,12 @@ static String *Pe_r_bin_pe_parse_string(RzBinPEObj *bin, PE_DWord *curAddr) {
 		}
 	}
 	align32(*curAddr);
-	len_value = RZ_MIN(string->wValueLength * 2, string->wLength - (*curAddr - begAddr));
-	string->wValueLength = len_value;
-	if (len_value < 0) {
-		len_value = 0;
+	// the padding after the key can end after the string
+	const PE_DWord offset_value = *curAddr - begAddr;
+	if (offset_value < string->wLength) {
+		len_value = RZ_MIN(string->wValueLength * 2, string->wLength - offset_value);
 	}
+	string->wValueLength = len_value;
 	string->Value = (ut16 *)calloc(len_value + 1, 1);
 	if (!string->Value) {
 		RZ_LOG_INFO("malloc (String Value)\n");
@@ -695,6 +696,14 @@ out_error:
 	return NULL;
 }
 
+/**
+ * \brief Add \p child as a namespace of \p sdb, which becomes its only owner
+ */
+static void set_namespace(Sdb *sdb, const char *name, RZ_OWN RZ_NULLABLE Sdb *child) {
+	sdb_ns_set(sdb, name, child);
+	sdb_free(child);
+}
+
 static Sdb *Pe_r_bin_store_var(Var *var) {
 	unsigned int i = 0;
 	char key[20];
@@ -723,7 +732,7 @@ static Sdb *Pe_r_bin_store_var_file_info(VarFileInfo *varFileInfo) {
 	}
 	for (; i < varFileInfo->numOfChildren; i++) {
 		snprintf(key, 20, "var%d", i);
-		sdb_ns_set(sdb, key, Pe_r_bin_store_var(varFileInfo->Children[i]));
+		set_namespace(sdb, key, Pe_r_bin_store_var(varFileInfo->Children[i]));
 	}
 	return sdb;
 }
@@ -777,7 +786,7 @@ static Sdb *Pe_r_bin_store_string_table(StringTable *stringTable) {
 	free(encodedKey);
 	for (; i < stringTable->numOfChildren; i++) {
 		snprintf(key, 20, "string%d", i);
-		sdb_ns_set(sdb, key, Pe_r_bin_store_string(stringTable->Children[i]));
+		set_namespace(sdb, key, Pe_r_bin_store_string(stringTable->Children[i]));
 	}
 	return sdb;
 }
@@ -795,7 +804,7 @@ static Sdb *Pe_r_bin_store_string_file_info(StringFileInfo *stringFileInfo) {
 	}
 	for (; i < stringFileInfo->numOfChildren; i++) {
 		snprintf(key, 30, "stringtable%d", i);
-		sdb_ns_set(sdb, key, Pe_r_bin_store_string_table(stringFileInfo->Children[i]));
+		set_namespace(sdb, key, Pe_r_bin_store_string_table(stringFileInfo->Children[i]));
 	}
 	return sdb;
 }
@@ -819,7 +828,7 @@ static Sdb *Pe_r_bin_store_fixed_file_info(PE_VS_FIXEDFILEINFO *vs_fixedFileInfo
 	sdb_num_set(sdb, "FileFlags", vs_fixedFileInfo->dwFileFlags);
 	sdb_num_set(sdb, "FileOS", vs_fixedFileInfo->dwFileOS);
 	sdb_num_set(sdb, "FileType", vs_fixedFileInfo->dwFileType);
-	sdb_num_set(sdb, "FileSubtype", vs_fixedFileInfo->dwFileSubtype);
+	sdb_num_set(sdb, "FileSubType", vs_fixedFileInfo->dwFileSubtype);
 	sdb_num_set(sdb, "FileDateMS", vs_fixedFileInfo->dwFileDateMS);
 	sdb_num_set(sdb, "FileDateLS", vs_fixedFileInfo->dwFileDateLS);
 	return sdb;
@@ -835,13 +844,13 @@ static Sdb *Pe_r_bin_store_resource_version_info(PE_VS_VERSIONINFO *vs_VersionIn
 		return NULL;
 	}
 	if (vs_VersionInfo->Value) {
-		sdb_ns_set(sdb, "fixed_file_info", Pe_r_bin_store_fixed_file_info(vs_VersionInfo->Value));
+		set_namespace(sdb, "fixed_file_info", Pe_r_bin_store_fixed_file_info(vs_VersionInfo->Value));
 	}
 	if (vs_VersionInfo->varFileInfo) {
-		sdb_ns_set(sdb, "var_file_info", Pe_r_bin_store_var_file_info(vs_VersionInfo->varFileInfo));
+		set_namespace(sdb, "var_file_info", Pe_r_bin_store_var_file_info(vs_VersionInfo->varFileInfo));
 	}
 	if (vs_VersionInfo->stringFileInfo) {
-		sdb_ns_set(sdb, "string_file_info", Pe_r_bin_store_string_file_info(vs_VersionInfo->stringFileInfo));
+		set_namespace(sdb, "string_file_info", Pe_r_bin_store_string_file_info(vs_VersionInfo->stringFileInfo));
 	}
 	return sdb;
 }
@@ -1354,13 +1363,47 @@ static int read_image_resource_data_entry(RzBuffer *b, ut64 addr, Pe_image_resou
 	return sizeof(Pe_image_resource_data_entry);
 }
 
-static void _parse_resource_directory(RzBinPEObj *bin, Pe_image_resource_directory *dir, ut64 offDir, int type, int id, HtUU *dirs, const char *resource_name) {
+/**
+ * \brief Store the content of a version resource as namespace vs_version_info
+ */
+static void store_version_resource(RzBinPEObj *bin, const Pe_image_resource_data_entry *data) {
+	const PE_DWord data_paddr = PE_(bin_pe_rva_to_paddr)(bin, data->OffsetToData);
+	Sdb *sdb = sdb_new0();
+	if (!sdb) {
+		return;
+	}
+	char key[64];
+	int counter = 0;
+	PE_DWord cur_paddr = data_paddr;
+	while (cur_paddr < (data_paddr + data->Size) && cur_paddr < bin->size) {
+		PE_VS_VERSIONINFO *vs_VersionInfo = Pe_r_bin_pe_parse_version_info(bin, cur_paddr);
+		if (!vs_VersionInfo) {
+			break;
+		}
+		set_namespace(sdb, rz_strf(key, "VS_VERSIONINFO%d", counter++), Pe_r_bin_store_resource_version_info(vs_VersionInfo));
+		const ut16 length = vs_VersionInfo->wLength;
+		free_VS_VERSIONINFO(vs_VersionInfo);
+		if (!length) {
+			// Invalid version length
+			break;
+		}
+		cur_paddr += length;
+		align32(cur_paddr);
+	}
+	set_namespace(bin->kv, "vs_version_info", sdb);
+}
+
+/**
+ * \brief Add the resources in a directory and in the directories below it to bin->resources
+ * \param depth Number of directories above this one
+ */
+static void _parse_resource_directory(RzBinPEObj *bin, Pe_image_resource_directory *dir, ut64 offDir, int type, int id, HtUU *dirs, const char *resource_name, size_t depth) {
 	char *resourceEntryName = NULL;
 	int index = 0;
 	ut32 totalRes = dir->NumberOfNamedEntries + dir->NumberOfIdEntries;
 	ut64 rsrc_base = bin->resource_directory_offset;
 	ut64 off;
-	if (totalRes > RZ_PE_MAX_RESOURCES) {
+	if (totalRes > RZ_PE_MAX_RESOURCES || depth > RZ_PE_MAX_RESOURCE_DEPTH) {
 		return;
 	}
 	for (index = 0; index < totalRes; index++) {
@@ -1379,12 +1422,11 @@ static void _parse_resource_directory(RzBinPEObj *bin, Pe_image_resource_directo
 		}
 		if (entry.u1.Name >> 31) {
 			int i;
-			ut16 buf;
+			ut16 resourceEntryNameLength;
 			ut32 NameOffset = entry.u1.Name & 0x7fffffff;
-			if (!rz_buf_read_le16_at(bin->b, bin->resource_directory_offset + NameOffset, &buf)) {
+			if (!rz_buf_read_le16_at(bin->b, bin->resource_directory_offset + NameOffset, &resourceEntryNameLength)) {
 				break;
 			}
-			ut16 resourceEntryNameLength = rz_read_le16(&buf);
 			resourceEntryName = calloc(resourceEntryNameLength + 1, 1);
 			if (resourceEntryName) {
 				for (i = 0; i < resourceEntryNameLength; i++) { /* Convert Unicode to ASCII */
@@ -1404,10 +1446,11 @@ static void _parse_resource_directory(RzBinPEObj *bin, Pe_image_resource_directo
 			ut32 OffsetToDirectory = entry.u2.OffsetToData & 0x7fffffff;
 			off = rsrc_base + OffsetToDirectory;
 			int len = read_image_resource_directory(bin->b, off, &identEntry);
-			if (len < 1 || len != sizeof(Pe_image_resource_directory)) {
+			if (len != sizeof(Pe_image_resource_directory)) {
 				RZ_LOG_ERROR("parsing resource directory\n");
+			} else {
+				_parse_resource_directory(bin, &identEntry, OffsetToDirectory, type, entry.u1.Name & 0xffff, dirs, resourceEntryName, depth + 1);
 			}
-			_parse_resource_directory(bin, &identEntry, OffsetToDirectory, type, entry.u1.Name & 0xffff, dirs, resourceEntryName);
 			RZ_FREE(resourceEntryName);
 			continue;
 		}
@@ -1428,45 +1471,12 @@ static void _parse_resource_directory(RzBinPEObj *bin, Pe_image_resource_directo
 			break;
 		}
 		if (type == PE_RESOURCE_ENTRY_VERSION) {
-			char key[64];
-			int counter = 0;
-			Sdb *sdb = sdb_new0();
-			if (!sdb) {
+			const PE_DWord data_paddr = PE_(bin_pe_rva_to_paddr)(bin, data->OffsetToData);
+			if (!data_paddr || (data_paddr & 0x3)) {
+				RZ_LOG_INFO("bad address of version info\n");
 				free(data);
-				sdb_free(sdb);
 				continue;
 			}
-			PE_DWord data_paddr = PE_(bin_pe_rva_to_paddr)(bin, data->OffsetToData);
-			if (!data_paddr) {
-				RZ_LOG_INFO("bad RVA in resource data entry\n");
-				free(data);
-				sdb_free(sdb);
-				continue;
-			}
-			PE_DWord cur_paddr = data_paddr;
-			if ((cur_paddr & 0x3) != 0) {
-				RZ_LOG_INFO("not aligned version info address\n");
-				free(data);
-				sdb_free(sdb);
-				continue;
-			}
-			while (cur_paddr < (data_paddr + data->Size) && cur_paddr < bin->size) {
-				PE_VS_VERSIONINFO *vs_VersionInfo = Pe_r_bin_pe_parse_version_info(bin, cur_paddr);
-				if (vs_VersionInfo) {
-					snprintf(key, 30, "VS_VERSIONINFO%d", counter++);
-					sdb_ns_set(sdb, key, Pe_r_bin_store_resource_version_info(vs_VersionInfo));
-				} else {
-					break;
-				}
-				if (vs_VersionInfo->wLength < 1) {
-					// Invalid version length
-					break;
-				}
-				cur_paddr += vs_VersionInfo->wLength;
-				free_VS_VERSIONINFO(vs_VersionInfo);
-				align32(cur_paddr);
-			}
-			sdb_ns_set(bin->kv, "vs_version_info", sdb);
 		}
 		rz_pe_resource *rs = RZ_NEW0(rz_pe_resource);
 		if (!rs) {
@@ -1518,8 +1528,7 @@ static void _store_resource_sdb(RzBinPEObj *bin) {
 		sdb_set(sdb, key, rs->language);
 		index++;
 	}
-	sdb_ns_set(bin->kv, "pe_resource", sdb);
-	sdb_free(sdb);
+	set_namespace(bin->kv, "pe_resource", sdb);
 }
 
 RZ_API void PE_(bin_pe_parse_resource)(RzBinPEObj *bin) {
@@ -1562,10 +1571,20 @@ RZ_API void PE_(bin_pe_parse_resource)(RzBinPEObj *bin) {
 			int len = read_image_resource_directory(bin->b, off, &identEntry);
 			if (len != sizeof(identEntry)) {
 				RZ_LOG_ERROR("parsing resource directory\n");
+				continue;
 			}
-			(void)_parse_resource_directory(bin, &identEntry, OffsetToDirectory, typeEntry.u1.Name & 0xffff, 0, dirs, NULL);
+			_parse_resource_directory(bin, &identEntry, OffsetToDirectory, typeEntry.u1.Name & 0xffff, 0, dirs, NULL, 1);
 		}
 	}
 	ht_uu_free(dirs);
+	// Only the last version resource is kept, so the others do not have to be parsed
+	RzListIter *it;
+	rz_pe_resource *rs;
+	rz_list_foreach_prev(bin->resources, it, rs) {
+		if (RZ_STR_EQ(rs->type, "VERSION")) {
+			store_version_resource(bin, rs->data);
+			break;
+		}
+	}
 	_store_resource_sdb(bin);
 }

@@ -13,13 +13,11 @@
 #include <time.h>
 
 PE_DWord PE_(bin_pe_rva_to_paddr)(RzBinPEObj *bin, PE_DWord rva) {
-	PE_DWord section_base;
-	int i, section_size;
-	for (i = 0; i < bin->num_sections; i++) {
-		section_base = bin->sections[i].vaddr;
-		section_size = bin->sections[i].vsize;
-		if (rva >= section_base && rva < section_base + section_size) {
-			return bin->sections[i].paddr + (rva - section_base);
+	for (int i = 0; i < bin->num_sections; i++) {
+		const struct rz_bin_pe_section_t *section = &bin->sections[i];
+		// the end of the section can be the end of the address space
+		if (rva >= section->vaddr && rva - section->vaddr < section->vsize) {
+			return section->paddr + (rva - section->vaddr);
 		}
 	}
 	return rva;
@@ -76,7 +74,7 @@ static int bin_pe_init(RzBinPEObj *bin) {
 	return true;
 }
 
-void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
+RZ_IPI void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
 	if (!bin) {
 		return NULL;
 	}
@@ -105,7 +103,7 @@ void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
 	return NULL;
 }
 
-RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose) {
+RZ_IPI RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose) {
 	RzBinPEObj *bin = RZ_NEW0(RzBinPEObj);
 	if (!bin) {
 		return NULL;

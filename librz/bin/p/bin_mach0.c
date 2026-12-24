@@ -38,7 +38,7 @@ static RzBuffer *mach0_create(RzBin *bin, const ut8 *code, int clen, const ut8 *
 #ifndef RZ_BIN_MACH064
 	if (opt->bits == 64) {
 		RZ_LOG_ERROR("Please use mach064 instead of mach0\n");
-		free(buf);
+		rz_buf_free(buf);
 		return NULL;
 	}
 #endif

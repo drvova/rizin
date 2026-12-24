@@ -235,17 +235,17 @@ static st64 buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		return -1;
 	}
 
-	st64 result = 0;
-	ut64 offset_in_data = ctx->off - rebase_info->start_of_data;
-	ut64 page_offset = offset_in_data % rebase_info->page_size;
-
-	ut64 internal_offset = ctx->off & ~((ut64)rebase_info->page_size - 1);
 	if (UT64_ADD_OVFCHK(ctx->off, len)) {
 		return -1;
 	}
-	ut64 buf_size = rz_buf_size(cache->buf);
+	st64 result = 0;
+	const ut64 start_of_data = rebase_info->start_of_data;
+	// Pointers are linked from the start of their page, so whole pages are needed. The first page begins at start_of_data.
+	const ut64 page_offset = ctx->off > start_of_data ? (ctx->off - start_of_data) % rebase_info->page_size : 0;
+	const ut64 internal_offset = ctx->off - page_offset;
+	const ut64 buf_size = rz_buf_size(cache->buf);
 	ut64 internal_end = RZ_MIN(ctx->off + len, buf_size);
-	ut64 rem = internal_end % rebase_info->page_size;
+	const ut64 rem = internal_end > start_of_data ? (internal_end - start_of_data) % rebase_info->page_size : 0;
 	if (rem) {
 		ut64 pad = rebase_info->page_size - rem;
 		internal_end += RZ_MIN(pad, buf_size - internal_end);
@@ -266,7 +266,11 @@ static st64 buf_read(RzBuffer *b, ut8 *buf, ut64 len) {
 
 	st64 internal_result = rz_buf_read_at(cache->buf, internal_offset, internal_buf, rounded_count);
 	if (internal_result > 0 && !UT64_ADD_OVFCHK(page_offset, len) && (ut64)internal_result >= page_offset + len) {
-		rebase_bytes(rebase_info, internal_buf, internal_offset, internal_result, page_offset);
+		// nothing before the data is a pointer to rebase
+		const ut64 skip = start_of_data > internal_offset ? start_of_data - internal_offset : 0;
+		if (skip < (ut64)internal_result) {
+			rebase_bytes(rebase_info, internal_buf + skip, internal_offset + skip, internal_result - skip, page_offset);
+		}
 		result = RZ_MIN(len, (ut64)internal_result - page_offset);
 		memcpy(buf, internal_buf + page_offset, result);
 	} else {

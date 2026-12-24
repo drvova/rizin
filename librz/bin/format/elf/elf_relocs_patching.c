@@ -143,6 +143,25 @@ static ut32 hexagon_get_bitmask_r16(ut32 insn) {
 }
 
 /**
+ * \brief Writes the field of a relocation. All writes of this file go through this function.
+ *
+ * A field which is not completely in the file is left alone. Writing it would make the patched file larger.
+ */
+static bool write_field(RZ_INOUT RzBuffer *buf_patched, ut64 addr, const ut8 *data, ut64 size) {
+	ut64 file_size = rz_buf_size(buf_patched);
+	return addr <= file_size && size <= file_size - addr && rz_buf_write_at(buf_patched, addr, data, size) == size;
+}
+
+/**
+ * \brief Writes the low \p bits of \p val as the field of a relocation.
+ */
+static bool write_ble_field(RZ_INOUT RzBuffer *buf_patched, ut64 addr, ut64 val, bool big_endian, int bits) {
+	ut8 data[8];
+	rz_write_ble(data, val, big_endian, bits);
+	return write_field(buf_patched, addr, data, bits / 8);
+}
+
+/**
  * \brief Patches a given value into an opcode at \p addr in \p buf_patched.
  * The bits from \p val are spread into the resulting value according to \p mask.
  *
@@ -150,6 +169,7 @@ static ut32 hexagon_get_bitmask_r16(ut32 insn) {
  * If a relocation value is patched into the opcode,
  * its bits must be aligned with bit locations in the opcode.
  * The parameter \p mask indicates where the immediate bits are located.
+ * The other bits of the opcode are kept. An opcode which is not completely in the buffer is left alone.
  *
  * \param buf_patched Pointer to buffer.
  * \param big_endian If set reads and writes the buffer in big endian.
@@ -157,29 +177,14 @@ static ut32 hexagon_get_bitmask_r16(ut32 insn) {
  * \param mask The bitmask (patchable bits) of the opcode bits to set.
  * \param val The value patched into the opcode.
  */
-static void patch_val_over_mask_32(RZ_INOUT RzBuffer *buf_patched, bool big_endian, const ut32 addr, const ut32 mask, const ut32 val) {
+static void patch_val_over_mask_32(RZ_INOUT RzBuffer *buf_patched, bool big_endian, const ut64 addr, const ut32 mask, const ut32 val) {
 	rz_return_if_fail(buf_patched);
-	ut8 buf[4] = { 0 };
-
-	rz_buf_read_at(buf_patched, addr, buf, 4);
-	ut32 opcode = (rz_read_ble32(buf, big_endian) & ~mask) | rz_bits_spread(mask, val);
-
-	rz_write_ble32(buf, opcode, big_endian);
-	rz_buf_write_at(buf_patched, addr, buf, 4);
-}
-
-/**
- * \brief Does the same as patch_val_over_mask_32 but for 64bit values.
- */
-static void patch_val_over_mask_64(RZ_INOUT RzBuffer *buf_patched, bool big_endian, const ut64 addr, const ut64 mask, const ut64 val) {
-	rz_return_if_fail(buf_patched);
-	ut8 buf[8] = { 0 };
-
-	rz_buf_read_at(buf_patched, addr, buf, 8);
-	ut64 opcode = rz_read_ble64(buf, big_endian) | rz_bits_spread(mask, val);
-
-	rz_write_ble64(buf, opcode, big_endian);
-	rz_buf_write_at(buf_patched, addr, buf, 8);
+	ut32 opcode;
+	if (!rz_buf_read_ble32_at(buf_patched, addr, &opcode, big_endian)) {
+		return;
+	}
+	opcode = (opcode & ~mask) | rz_bits_spread(mask, val);
+	write_ble_field(buf_patched, addr, opcode, big_endian, 32);
 }
 
 /**
@@ -187,13 +192,12 @@ static void patch_val_over_mask_64(RZ_INOUT RzBuffer *buf_patched, bool big_endi
  */
 static void patch_val_over_mask_16(RZ_INOUT RzBuffer *buf_patched, bool big_endian, const ut64 addr, const ut16 mask, const ut16 val) {
 	rz_return_if_fail(buf_patched);
-	ut8 buf[2] = { 0 };
-
-	rz_buf_read_at(buf_patched, addr, buf, 2);
-	ut16 opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(mask, val);
-
-	rz_write_ble16(buf, opcode, big_endian);
-	rz_buf_write_at(buf_patched, addr, buf, 2);
+	ut16 opcode;
+	if (!rz_buf_read_ble16_at(buf_patched, addr, &opcode, big_endian)) {
+		return;
+	}
+	opcode = (opcode & ~mask) | rz_bits_spread(mask, val);
+	write_ble_field(buf_patched, addr, opcode, big_endian, 16);
 }
 
 #define UNHANDL(NAME) \
@@ -410,10 +414,28 @@ static void patch_reloc_hexagon(RZ_INOUT RzBuffer *buf_patched, const ut64 patch
 	}
 }
 
-static void patch_reloc_sparc(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const int rel_type, bool big_endian, const RelocFormularSymbols *fs) {
+/**
+ * \brief Patches the field of a SPARC relocation.
+ *
+ * \param is_64 Whether the object is of ELFCLASS64, where the dynamic relocations of an address have 64 bits.
+ */
+static void patch_reloc_sparc(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const int rel_type, bool big_endian, bool is_64, const RelocFormularSymbols *fs) {
 	ut64 val = 0;
 	ut64 bitmask = 0;
 
+	switch (rel_type) {
+	case R_SPARC_GOT10:
+	case R_SPARC_GOT13:
+	case R_SPARC_GOT22:
+	case R_SPARC_GOTDATA_OP_HIX22:
+	case R_SPARC_GOTDATA_OP_LOX10:
+		if (fs->G == UT64_MAX) {
+			return;
+		}
+		break;
+	default:
+		break;
+	}
 	switch (rel_type) {
 	default:
 		UNHANDL_DEF("Sparc", rel_type);
@@ -518,11 +540,11 @@ static void patch_reloc_sparc(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		val = ((fs->L + fs->A - fs->P) >> 2);
 		break;
 	case R_SPARC_GLOB_DAT:
-		bitmask = R_SPARC_BITMASK_WORD32;
+		bitmask = is_64 ? R_SPARC_BITMASK_XWORD64 : R_SPARC_BITMASK_WORD32;
 		val = (fs->S + fs->A);
 		break;
 	case R_SPARC_RELATIVE:
-		bitmask = R_SPARC_BITMASK_WORD32;
+		bitmask = is_64 ? R_SPARC_BITMASK_XWORD64 : R_SPARC_BITMASK_WORD32;
 		val = (fs->B + fs->A);
 		break;
 	case R_SPARC_UA32:
@@ -642,9 +664,8 @@ static void patch_reloc_sparc(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		val = ((fs->S + fs->A) & 0xfff);
 		break;
 	case R_SPARC_REGISTER:
-		bitmask = R_SPARC_BITMASK_WORD32;
-		val = (fs->S + fs->A);
-		break;
+		// The offset of the relocation is the number of a register to initialize, not a place in the file.
+		return;
 	case R_SPARC_UA64:
 		bitmask = R_SPARC_BITMASK_XWORD64;
 		val = (fs->S + fs->A);
@@ -686,10 +707,19 @@ static void patch_reloc_sparc(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		val = ((fs->S + fs->A - fs->P) >> 2);
 		break;
 	}
-	if (bitmask == R_SPARC_BITMASK_XWORD64) {
-		patch_val_over_mask_64(buf_patched, big_endian, patch_addr, bitmask, val);
-	} else {
+	switch (bitmask) {
+	case R_SPARC_BITMASK_BYTE8:
+		write_ble_field(buf_patched, patch_addr, (ut8)val, big_endian, 8);
+		break;
+	case R_SPARC_BITMASK_HALF16:
+		write_ble_field(buf_patched, patch_addr, (ut16)val, big_endian, 16);
+		break;
+	case R_SPARC_BITMASK_XWORD64:
+		write_ble_field(buf_patched, patch_addr, val, big_endian, 64);
+		break;
+	default:
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, bitmask, val);
+		break;
 	}
 }
 
@@ -703,7 +733,7 @@ static void patch_mips_halfwords(RZ_INOUT RzBuffer *buf_patched, bool big_endian
 	insn = (insn & ~mask) | (val & mask);
 	rz_write_ble16(buf, insn >> 16, big_endian);
 	rz_write_ble16(buf + 2, insn & 0xffff, big_endian);
-	rz_buf_write_at(buf_patched, addr, buf, 4);
+	write_field(buf_patched, addr, buf, 4);
 }
 
 /**
@@ -748,7 +778,7 @@ static void patch_reloc_mips(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_ad
 	case R_MIPS_16: {
 		ut8 buf[2];
 		rz_write_ble16(buf, fs->S + fs->A, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, sizeof(buf));
+		write_field(buf_patched, patch_addr, buf, sizeof(buf));
 		return;
 	}
 	case R_MIPS_32:
@@ -808,7 +838,7 @@ static void patch_reloc_mips(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_ad
 		// Composed with R_MIPS_64, R_MIPS_REL32 relocates a doubleword.
 		ut8 buf[8];
 		rz_write_ble64(buf, (rel->sym ? fs->S : fs->B) + fs->A, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, sizeof(buf));
+		write_field(buf_patched, patch_addr, buf, sizeof(buf));
 		return;
 	}
 	case R_MICROMIPS_JALR:
@@ -837,7 +867,7 @@ static void patch_reloc_mips(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_ad
 		ut16 insn = rz_read_ble16(buf, big_endian);
 		insn = (insn & ~field) | (((fs->S + fs->A - fs->P) >> 1) & field);
 		rz_write_ble16(buf, insn, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, sizeof(buf));
+		write_field(buf_patched, patch_addr, buf, sizeof(buf));
 		return;
 	}
 	case R_MIPS16_26:
@@ -946,7 +976,7 @@ static ut32 convert_alu_group_mask(ut32 X, int n) {
 			if (shift % 2 != 0)
 				shift++; // the rotation is even, so round up to keep the msb
 
-			ut32 g_n = residual & (0xFF << shift);
+			ut32 g_n = residual & (0xFFU << shift);
 
 			ut32 imm8 = g_n >> shift;
 			ut32 rot = (shift == 0) ? 0 : (32 - shift) / 2;
@@ -983,7 +1013,7 @@ static ut32 convert_ldr_group_mask(ut32 X, int n) {
 		if (shift % 2 != 0)
 			shift++; // the rotation is even, so round up to keep the msb
 
-		ut32 g_n = residual & (0xFF << shift);
+		ut32 g_n = residual & (0xFFU << shift);
 		residual &= ~g_n;
 	}
 
@@ -1135,7 +1165,7 @@ static void patch_reloc_c6000(RZ_INOUT RzBuffer *buf_patched, ut64 patch_addr,
 	} else {
 		buf[0] = (buf[0] & ~(mask << f->offset)) | field;
 	}
-	rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+	write_field(buf_patched, patch_addr, buf, nbytes);
 }
 
 /**
@@ -1236,13 +1266,13 @@ static void patch_reloc_c28x(RZ_INOUT RzBuffer *buf_patched, ut64 patch_addr,
 			(ut16)(((ut32)val & mask) << f->offset);
 		rz_write_ble16(buf, word, big_endian);
 	}
-	rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+	write_field(buf_patched, patch_addr, buf, nbytes);
 
 	if (f->split22) {
 		// the low sixteen bits of the same result live in the following word
 		ut8 lo[2] = { 0 };
 		rz_write_ble16(lo, (ut16)(result & 0xffff), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr + 2, lo, sizeof(lo));
+		write_field(buf_patched, patch_addr + 2, lo, sizeof(lo));
 	}
 }
 
@@ -1283,6 +1313,23 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 	ut64 abs_val = 0;
 	bool T = rel->thumb;
 
+	switch (rel->type) {
+	case R_ARM_GOT_BREL:
+	case R_ARM_GOT_PREL:
+	case R_ARM_GOT_ABS:
+	case R_ARM_GOT_BREL12:
+	case R_ARM_THM_GOT_BREL12:
+	case R_ARM_TLS_GD32:
+	case R_ARM_TLS_LDM32:
+	case R_ARM_TLS_IE32:
+	case R_ARM_TLS_IE12GP:
+		if (fs->G == UT64_MAX) {
+			return;
+		}
+		break;
+	default:
+		break;
+	}
 	switch (rel->type) {
 	case R_ARM_NONE:
 	case R_ARM_V4BX:
@@ -1325,7 +1372,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 				((val >> 1) & 0x07FF),
 			big_endian);
 
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_ABS32:
@@ -1333,13 +1380,13 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = (fs->S + fs->A) | T;
 		rz_write_ble32(buf, val, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_REL32:
 		val = ((fs->S + fs->A) | T) - fs->P;
 		rz_write_ble32(buf, val, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_PC24:
@@ -1361,7 +1408,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 			keep &= 0xFF000000;
 		}
 		rz_write_ble32(buf, keep | rz_bits_extract(val, 2, 24), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_MOVW_PREL_NC:
@@ -1388,7 +1435,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_write_ble16(&buf[0], keephw1, big_endian);
 		rz_write_ble16(&buf[2], keephw2, big_endian);
 
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_THM_JUMP19:
@@ -1410,7 +1457,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		rz_write_ble16(&buf[0], keephw1, big_endian);
 		rz_write_ble16(&buf[2], keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_THM_ALU_PREL_11_0:
@@ -1439,14 +1486,14 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		ut8 out[4];
 		rz_write_ble16(out, keephw1, big_endian);
 		rz_write_ble16(out + 2, keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, out, 4);
+		write_field(buf_patched, patch_addr, out, 4);
 		break;
 
 	case R_ARM_ABS16:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
+		rz_buf_read_at(buf_patched, patch_addr, buf, 2);
 		val = fs->S + fs->A;
 		rz_write_ble16(buf, (val & 0xFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_ABS12:
@@ -1455,65 +1502,63 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		break;
 
 	case R_ARM_THM_ABS5:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
+		rz_buf_read_at(buf_patched, patch_addr, buf, 2);
 		val = ((fs->S + fs->A) & 0x7C) >> 2;
 		keephw1 = rz_read_ble16(buf, big_endian);
 		keephw1 = (keephw1 & 0xF83F) |
 			(val << 6);
 		rz_write_ble16(buf, keephw1, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_ABS8:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->S + fs->A;
-		rz_write_ble8(buf, (val & 0xFF));
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_ble_field(buf_patched, patch_addr, val & 0xFF, big_endian, 8);
 		break;
 
 	case R_ARM_SBREL32:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = ((fs->S + fs->A) | T) - fs->B;
 		rz_write_ble32(buf, val, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_THM_PC8:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
+		rz_buf_read_at(buf_patched, patch_addr, buf, 2);
 		val = fs->S + fs->A - (fs->P & 0xFFFFFFFC);
 		val = (val & 0x3FC) >> 2;
 		keephw1 = rz_read_ble16(buf, big_endian);
 		keephw1 = (keephw1 & 0xFF00) | val;
 		rz_write_ble16(buf, keephw1, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_GOTOFF32:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = ((fs->S + fs->A) | T) - fs->GOT;
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_BASE_PREL:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->B + fs->A - fs->P;
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_GOT_BREL:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->G + fs->A;
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_BASE_ABS:
 		val = fs->B + fs->A;
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_PREL31:
@@ -1556,7 +1601,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		rz_write_ble16(&buf[0], keephw1, big_endian);
 		rz_write_ble16(&buf[2], keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_THM_MOVT_ABS:
@@ -1581,11 +1626,11 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		rz_write_ble16(&buf[0], keephw1, big_endian);
 		rz_write_ble16(&buf[2], keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_THM_JUMP6:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
+		rz_buf_read_at(buf_patched, patch_addr, buf, 2);
 		// val = i:imm5
 		val = ((fs->S + fs->A - fs->P) & 0x7E) >> 1;
 		keephw1 = rz_read_ble16(buf, big_endian);
@@ -1593,7 +1638,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 			((val << 4) & 0x0200) | // i
 			((val << 3) & 0x00F8); // imm5
 		rz_write_ble16(buf, keephw1, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_THM_PC12:
@@ -1614,20 +1659,20 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		rz_write_ble16(&buf[0], keephw1, big_endian);
 		rz_write_ble16(&buf[2], keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_ABS32_NOI:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->S + fs->A;
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 	case R_ARM_REL32_NOI:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->S + fs->A - fs->P;
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_MOVW_BREL:
@@ -1662,7 +1707,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		rz_write_ble16(&buf[0], keephw1, big_endian);
 		rz_write_ble16(&buf[2], keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_THM_MOVT_BREL:
@@ -1682,24 +1727,27 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		rz_write_ble16(&buf[0], keephw1, big_endian);
 		rz_write_ble16(&buf[2], keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_GOT_PREL:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->G + fs->GOT + fs->A - fs->P;
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 	case R_ARM_GOT_ABS:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->G + fs->GOT + fs->A;
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_THM_GOT_BREL12:
-		/* fall through */
+		// val = imm12, in the second halfword
+		patch_val_over_mask_16(buf_patched, big_endian, patch_addr + 2, 0xFFF, fs->G + fs->A);
+		break;
+
 	case R_ARM_TLS_IE12GP:
 		/* fall through */
 	case R_ARM_GOT_BREL12:
@@ -1715,23 +1763,23 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		break;
 
 	case R_ARM_THM_JUMP11:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
+		rz_buf_read_at(buf_patched, patch_addr, buf, 2);
 		// val = imm11
 		val = ((fs->S + fs->A - fs->P) & 0xFFE) >> 1;
 		keephw1 = rz_read_ble16(buf, big_endian);
 		keephw1 = (keephw1 & 0xF800) | val;
 		rz_write_ble16(buf, keephw1, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_THM_JUMP8:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
+		rz_buf_read_at(buf_patched, patch_addr, buf, 2);
 		// val - imm8
 		val = ((fs->S + fs->A - fs->P) & 0x1FE) >> 1;
 		keephw1 = rz_read_ble16(buf, big_endian);
 		keephw1 = (keephw1 & 0xFF00) | val;
 		rz_write_ble16(buf, keephw1, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_TLS_GD32:
@@ -1742,7 +1790,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->G + fs->GOT + fs->A - fs->P;
 		rz_write_ble32(buf, (val & 0xFFFFFFFF), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 
 	case R_ARM_ALU_PC_G0:
@@ -1767,7 +1815,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF0FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_ALU_PC_G1:
@@ -1792,7 +1840,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF0FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_ALU_PC_G2:
@@ -1813,7 +1861,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF0FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDR_PC_G0:
@@ -1827,8 +1875,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 0);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | (offset & 0xFFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDR_SB_G0:
@@ -1842,8 +1890,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 0);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | (offset & 0xFFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDR_PC_G1:
@@ -1857,8 +1905,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 1);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | (offset & 0xFFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDR_SB_G1:
@@ -1872,8 +1920,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 1);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | (offset & 0xFFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDR_PC_G2:
@@ -1887,8 +1935,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 2);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | (offset & 0xFFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDR_SB_G2:
@@ -1902,8 +1950,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 2);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | offset), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FF000) | u_bit | (offset & 0xFFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDRS_PC_G0:
@@ -1918,7 +1966,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF7FF0F0) | u_bit | ((offset & 0xF0) << 4) | (offset & 0x0F)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDRS_SB_G0:
@@ -1933,7 +1981,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF7FF0F0) | u_bit | ((offset & 0xF0) << 4) | (offset & 0x0F)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDRS_PC_G1:
@@ -1948,7 +1996,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF7FF0F0) | u_bit | ((offset & 0xF0) << 4) | (offset & 0x0F)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDRS_SB_G1:
@@ -1963,7 +2011,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF7FF0F0) | u_bit | ((offset & 0xF0) << 4) | (offset & 0x0F)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDRS_PC_G2:
@@ -1978,7 +2026,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF7FF0F0) | u_bit | ((offset & 0xF0) << 4) | (offset & 0x0F)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDRS_SB_G2:
@@ -1993,7 +2041,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
 		rz_write_ble32(buf, ((keep & 0xFF7FF0F0) | u_bit | ((offset & 0xF0) << 4) | (offset & 0x0F)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDC_PC_G0:
@@ -2007,8 +2055,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 0);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | (offset >> 2)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | ((offset >> 2) & 0xFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDC_SB_G0:
@@ -2022,8 +2070,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 0);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | (offset >> 2)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | ((offset >> 2) & 0xFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDC_PC_G1:
@@ -2037,8 +2085,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 1);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | (offset >> 2)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | ((offset >> 2) & 0xFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDC_SB_G1:
@@ -2052,8 +2100,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 1);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | (offset >> 2)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | ((offset >> 2) & 0xFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDC_PC_G2:
@@ -2067,8 +2115,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 2);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | (offset >> 2)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | ((offset >> 2) & 0xFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_LDC_SB_G2:
@@ -2082,8 +2130,8 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		offset = convert_ldr_group_mask(abs_val, 2);
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian);
-		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | (offset >> 2)), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, ((keep & 0xFF7FFF00) | u_bit | ((offset >> 2) & 0xFF)), big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_ARM_THM_ALU_ABS_G0_NC:
@@ -2093,7 +2141,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		keep = (keep & 0xFF00) | (val & 0xFF);
 		rz_write_ble16(buf, (ut16)keep, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_THM_ALU_ABS_G1_NC:
@@ -2103,7 +2151,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		keep = (keep & 0xFF00) | ((val >> 8) & 0xFF);
 		rz_write_ble16(buf, (ut16)keep, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_THM_ALU_ABS_G2_NC:
@@ -2113,7 +2161,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		keep = (keep & 0xFF00) | ((val >> 16) & 0xFF);
 		rz_write_ble16(buf, (ut16)keep, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_ARM_THM_ALU_ABS_G3:
@@ -2123,7 +2171,7 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 
 		keep = (keep & 0xFF00) | ((val >> 24) & 0xFF);
 		rz_write_ble16(buf, (ut16)keep, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	/*
@@ -2131,60 +2179,26 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
 		Check the docs: https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst#56114armv81-m-mainline-branch-future-relocations
 	 */
 	case R_ARM_THM_BF16:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
-		val = (fs->S + fs->A - fs->P) & 0x0001FFFE;
-		keephw1 = rz_read_ble16(buf, big_endian);
-		keephw2 = rz_read_ble16(buf + 2, big_endian);
-		// insn[10:1] = (val >> 2) & 0x3FF
-		// insn[11] = (val >> 1) & 0x1
-		// insn[20:16] = val >> 12
-		keephw1 = (keephw1 & 0xF800) | ((val >> 2) & 0x3FF) | (((val >> 1) & 0x1) << 11);
-		keephw2 = (keephw2 & 0xFFE0) | ((val >> 12) & 0x1F);
-
-		rz_write_ble16(buf, keephw1, big_endian);
-		rz_write_ble16(buf + 2, keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
-		break;
-
 	case R_ARM_THM_BF12:
-		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
-		val = fs->S + fs->A - fs->P;
-		val = val & 0x00001FFE;
-		keephw1 = rz_read_ble16(buf, big_endian);
-		keephw2 = rz_read_ble16(buf + 2, big_endian);
-		// insn[10:1] = (val >> 2) & 0x3FF
-		// insn[11] = (val >> 1) & 0x1
-		// insn[16] = val >> 12
-		keephw1 = (keephw1 & 0xF800) | ((val >> 2) & 0x3FF) | (((val >> 1) & 0x1) << 11);
-		keephw2 = (keephw2 & 0xFFFE) | ((val >> 12) & 0x1);
-
-		rz_write_ble16(buf, keephw1, big_endian);
-		rz_write_ble16(buf + 2, keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
-		break;
-
 	case R_ARM_THM_BF18:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->S + fs->A - fs->P;
-		val = val & 0x0007FFFE;
-		keephw1 = rz_read_ble16(buf, big_endian);
-		keephw2 = rz_read_ble16(buf + 2, big_endian);
-		// insn[10:1] = (val >> 2) & 0x3FF
-		// insn[11] = (val >> 1) & 0x1
-		// insn[22:16] = val >> 12
-		keephw1 = (keephw1 & 0xF800) | ((val >> 2) & 0x3FF) | (((val >> 1) & 0x1) << 11);
-		keephw2 = (keephw2 & 0xFF80) | ((val >> 12) & 0x7F);
+		keep = rel->type == R_ARM_THM_BF16 ? 0x1F : (rel->type == R_ARM_THM_BF12 ? 0x1 : 0x7F);
+		// The first halfword ends with immA = val[:12], the second one has immC = val[1] in bit 11
+		// and immB = val[11:2] in bits 10:1.
+		keephw1 = (rz_read_ble16(buf, big_endian) & ~keep) | ((val >> 12) & keep);
+		keephw2 = (rz_read_ble16(buf + 2, big_endian) & 0xF001) | (((val >> 1) & 0x1) << 11) | (((val >> 2) & 0x3FF) << 1);
 
 		rz_write_ble16(buf, keephw1, big_endian);
 		rz_write_ble16(buf + 2, keephw2, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	default:
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		val = fs->S + fs->A;
 		rz_write_ble32(buf, val, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		write_field(buf_patched, patch_addr, buf, nbytes);
 		break;
 	}
 }
@@ -2197,9 +2211,10 @@ static void patch_reloc_arm(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_add
  * \param buf_patched Buffer from which the opcode is read and the patched opcode is written to.
  * \param patch_addr The address of the opcode being patched.
  * \param rel The relocation elf structure.
+ * \param data_big_endian The endianness of data - true if BE, false if LE. Instructions are always LE.
  * \param fs Formular values to calculate the new relocation value.
  */
-static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const RzBinElfReloc *rel, const RelocFormularSymbols *fs) {
+static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const RzBinElfReloc *rel, bool data_big_endian, const RelocFormularSymbols *fs) {
 	rz_return_if_fail(buf_patched && rel && fs);
 
 // Take the PAGE component of an address or offset.
@@ -2213,7 +2228,8 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 	ut32 keep = 0;
 	ut8 buf[8] = { 0 };
 	ut64 val = 0;
-	bool big_endian = false;
+	bool big_endian = false; // of the instructions
+	const ut64 G = fs->G + fs->GOT; // address of the GOT entry of the symbol
 
 #define MOVW_IMM_MASK (0xFFFFU << 5) // bits [20:5]
 #define MOVW_HW_MASK  (0x3U << 21) // bits [22:21]
@@ -2231,6 +2247,31 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 #define ADD_IMM12_MASK (0xFFFU << 10) // bits [21:10]
 
 	switch (rel->type) {
+	case R_AARCH64_ADR_GOT_PAGE:
+	case R_AARCH64_P32_ADR_GOT_PAGE:
+	case R_AARCH64_LD64_GOT_LO12_NC:
+	case R_AARCH64_MOVW_GOTOFF_G0:
+	case R_AARCH64_MOVW_GOTOFF_G0_NC:
+	case R_AARCH64_MOVW_GOTOFF_G1:
+	case R_AARCH64_MOVW_GOTOFF_G1_NC:
+	case R_AARCH64_MOVW_GOTOFF_G2:
+	case R_AARCH64_MOVW_GOTOFF_G2_NC:
+	case R_AARCH64_MOVW_GOTOFF_G3:
+	case R_AARCH64_GOT_LD_PREL19:
+	case R_AARCH64_P32_GOT_LD_PREL19:
+	case R_AARCH64_LD64_GOTOFF_LO15:
+	case R_AARCH64_P32_LD32_GOT_LO12_NC:
+	case R_AARCH64_LD64_GOTPAGE_LO15:
+	case R_AARCH64_P32_LD32_GOTPAGE_LO14:
+		if (fs->G == UT64_MAX) {
+			return;
+		}
+		break;
+	default:
+		break;
+	}
+
+	switch (rel->type) {
 	case R_AARCH64_NONE:
 		return;
 
@@ -2238,54 +2279,54 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 	case R_AARCH64_P32_ABS16:
 		// S + A
 		val = fs->S + fs->A;
-		rz_write_le16(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		rz_write_ble16(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_AARCH64_ABS32:
 	case R_AARCH64_P32_ABS32:
 		// S + A
 		val = fs->S + fs->A;
-		rz_write_le32(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_ABS64:
 		// S + A
 		val = fs->S + fs->A;
-		rz_write_le64(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		rz_write_ble64(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 8);
 		break;
 
 	case R_AARCH64_PREL16:
 	case R_AARCH64_P32_PREL16:
 		// S + A - P
 		val = fs->S + fs->A - fs->P;
-		rz_write_le16(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		rz_write_ble16(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 
 	case R_AARCH64_PREL32:
 	case R_AARCH64_P32_PREL32:
 		// S + A - P
 		val = fs->S + fs->A - fs->P;
-		rz_write_le32(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_PREL64:
 		// S + A - P
 		val = fs->S + fs->A - fs->P;
-		rz_write_le64(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		rz_write_ble64(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 8);
 		break;
 
 	case R_AARCH64_PLT32:
 	case R_AARCH64_P32_PLT32:
 		// S + A - P
 		val = fs->S + fs->A - fs->P;
-		rz_write_le32(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_UABS_G0:
@@ -2332,7 +2373,7 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 			// MOVN: opc = 00, immediate = NOT(bits)
 			rz_write_ble32(buf, keep | (0x0U << 29) | ((((~val) & 0xFFFF) << 5)), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_SABS_G1:
@@ -2345,7 +2386,7 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | (((((~val) >> 16) & 0xFFFF) << 5)), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_SABS_G2:
@@ -2358,7 +2399,7 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | (((((~val) >> 32) & 0xFFFF) << 5)), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_LD_PREL_LO19:
@@ -2378,7 +2419,7 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		keep = rz_read_ble32(buf, big_endian) & ~ADR_IMM_MASK;
 		// immlo = bits[1:0], immhi = bits[20:2]
 		rz_write_ble32(buf, keep | ((val & 0x3) << 29) | (((val >> 2) & 0x7FFFF) << 5), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_ADR_PREL_PG_HI21:
@@ -2393,13 +2434,13 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian) & ~ADR_IMM_MASK;
 		if (rel->type == R_AARCH64_ADR_GOT_PAGE || rel->type == R_AARCH64_P32_ADR_GOT_PAGE) {
-			val = ((st64)(PG(fs->G) - PG(fs->P))) >> 12;
+			val = ((st64)(PG(G) - PG(fs->P))) >> 12;
 		} else {
 			val = ((st64)(PG(fs->S + fs->A) - PG(fs->P))) >> 12;
 		}
 		// immlo = bits[1:0], immhi = bits[20:2]
 		rz_write_ble32(buf, keep | ((val & 0x3) << 29) | (((val >> 2) & 0x7FFFF) << 5), big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_ADD_ABS_LO12_NC:
@@ -2415,21 +2456,21 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		// Set LD/ST immediate to bits [11:0] of (S + A)
 		// LD/ST: imm12 at bits [21:10]
 		val = PG_OFFSET(fs->S + fs->A);
-		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, (val & 0xFFF) << 10);
+		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
 	case R_AARCH64_LDST16_ABS_LO12_NC:
 	case R_AARCH64_P32_LDST16_ABS_LO12_NC:
 		// Set LD/ST immediate to bits [11:1] of (S + A)
 		val = PG_OFFSET(fs->S + fs->A) >> 1;
-		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, (val & 0xFFF) << 10);
+		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
 	case R_AARCH64_LDST32_ABS_LO12_NC:
 	case R_AARCH64_P32_LDST32_ABS_LO12_NC:
 		// Set LD/ST immediate to bits [11:2] of (S + A)
 		val = PG_OFFSET(fs->S + fs->A) >> 2;
-		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, (val & 0xFFF) << 10);
+		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
 	case R_AARCH64_LDST64_ABS_LO12_NC:
@@ -2438,18 +2479,18 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 	case R_AARCH64_LD64_GOT_LO12_NC:
 		// Set LD/ST immediate to bits [11:3] of (S + A) or G
 		if (rel->type == R_AARCH64_LD64_GOT_LO12_NC) {
-			val = PG_OFFSET(fs->G) >> 3;
+			val = PG_OFFSET(G) >> 3;
 		} else {
 			val = PG_OFFSET(fs->S + fs->A) >> 3;
 		}
-		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, (val & 0xFFF) << 10);
+		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
 	case R_AARCH64_LDST128_ABS_LO12_NC:
 	case R_AARCH64_P32_LDST128_ABS_LO12_NC:
 		// Set LD/ST immediate to bits [11:4] of (S + A)
 		val = PG_OFFSET(fs->S + fs->A) >> 4;
-		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, (val & 0xFFF) << 10);
+		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
 	case R_AARCH64_TSTBR14:
@@ -2490,7 +2531,7 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | (((~val) & 0xFFFF) << 5), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_PREL_G0_NC:
@@ -2511,7 +2552,7 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | ((((~val) >> 16) & 0xFFFF) << 5), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_PREL_G1_NC:
@@ -2530,7 +2571,7 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | ((((~val) >> 32) & 0xFFFF) << 5), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_PREL_G2_NC:
@@ -2549,12 +2590,12 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | ((((~val) >> 48) & 0xFFFF) << 5), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_GOTOFF_G0:
 		// Set MOV[NZ] immediate to bits [15:0] of (G(GDAT(S+A)) - GOT)
-		val = fs->G - fs->GOT;
+		val = G - fs->GOT;
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian) & ~(MOVW_IMM_MASK | MOVW_OPC_MASK);
 		if ((st64)val >= 0) {
@@ -2562,18 +2603,18 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | (((~val) & 0xFFFF) << 5), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_GOTOFF_G0_NC:
 		// Set MOVK immediate to bits [15:0] of (G(GDAT(S+A)) - GOT)
-		val = (fs->G - fs->GOT) & 0xFFFF;
+		val = (G - fs->GOT) & 0xFFFF;
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, MOVW_IMM_MASK, val);
 		break;
 
 	case R_AARCH64_MOVW_GOTOFF_G1:
 		// Set MOV[NZ] immediate to bits [31:16] of (G(GDAT(S+A)) - GOT)
-		val = fs->G - fs->GOT;
+		val = G - fs->GOT;
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian) & ~(MOVW_IMM_MASK | MOVW_OPC_MASK);
 		if ((st64)val >= 0) {
@@ -2581,18 +2622,18 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | ((((~val) >> 16) & 0xFFFF) << 5), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_GOTOFF_G1_NC:
 		// Set MOVK immediate to bits [31:16] of (G(GDAT(S+A)) - GOT)
-		val = ((fs->G - fs->GOT) >> 16) & 0xFFFF;
+		val = ((G - fs->GOT) >> 16) & 0xFFFF;
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, MOVW_IMM_MASK, val);
 		break;
 
 	case R_AARCH64_MOVW_GOTOFF_G2:
 		// Set MOV[NZ] immediate to bits [47:32] of (G(GDAT(S+A)) - GOT)
-		val = fs->G - fs->GOT;
+		val = G - fs->GOT;
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian) & ~(MOVW_IMM_MASK | MOVW_OPC_MASK);
 		if ((st64)val >= 0) {
@@ -2600,18 +2641,18 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | ((((~val) >> 32) & 0xFFFF) << 5), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_MOVW_GOTOFF_G2_NC:
 		// Set MOVK immediate to bits [47:32] of (G(GDAT(S+A)) - GOT)
-		val = ((fs->G - fs->GOT) >> 32) & 0xFFFF;
+		val = ((G - fs->GOT) >> 32) & 0xFFFF;
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, MOVW_IMM_MASK, val);
 		break;
 
 	case R_AARCH64_MOVW_GOTOFF_G3:
 		// Set MOV[NZ] immediate to bits [63:48] of (G(GDAT(S+A)) - GOT)
-		val = fs->G - fs->GOT;
+		val = G - fs->GOT;
 		rz_buf_read_at(buf_patched, patch_addr, buf, 4);
 		keep = rz_read_ble32(buf, big_endian) & ~(MOVW_IMM_MASK | MOVW_OPC_MASK);
 		if ((st64)val >= 0) {
@@ -2619,52 +2660,52 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		} else {
 			rz_write_ble32(buf, keep | (0x0U << 29) | ((((~val) >> 48) & 0xFFFF) << 5), big_endian);
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_GOTREL64:
 		// Set data to 64-bit offset (S + A - GOT)
 		val = fs->S + fs->A - fs->GOT;
-		rz_write_le64(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		rz_write_ble64(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 8);
 		break;
 
 	case R_AARCH64_GOTREL32:
 		// Set data to 32-bit offset (S + A - GOT)
 		val = fs->S + fs->A - fs->GOT;
-		rz_write_le32(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_GOT_LD_PREL19:
 	case R_AARCH64_P32_GOT_LD_PREL19:
 		// Set load-literal immediate to bits [20:2] of (G(GDAT(S+A)) - P)
 		// LDR literal: imm19 at bits [23:5]
-		val = ((st64)(fs->G - fs->P)) >> 2;
+		val = ((st64)(G - fs->P)) >> 2;
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, BRANCH_IMM19_MASK, val & 0x7FFFF);
 		break;
 
 	case R_AARCH64_LD64_GOTOFF_LO15:
 		// Set LD/ST immediate to bits [14:3] of (G(GDAT(S+A)) - GOT)
-		val = (fs->G - fs->GOT) >> 3;
+		val = (G - fs->GOT) >> 3;
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
 	case R_AARCH64_P32_LD32_GOT_LO12_NC:
 		// Set LD/ST immediate to bits [11:2] of G(GDAT(S+A))
-		val = PG_OFFSET(fs->G) >> 2;
+		val = PG_OFFSET(G) >> 2;
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
 	case R_AARCH64_LD64_GOTPAGE_LO15:
 		// Set LD/ST immediate to bits [14:3] of (G(GDAT(S+A)) - Page(GOT))
-		val = (fs->G - PG(fs->GOT)) >> 3;
+		val = (G - PG(fs->GOT)) >> 3;
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
 	case R_AARCH64_P32_LD32_GOTPAGE_LO14:
 		// Set LD/ST immediate to bits [13:2] of (G(GDAT(S+A)) - Page(GOT))
-		val = (fs->G - PG(fs->GOT)) >> 2;
+		val = (G - PG(fs->GOT)) >> 2;
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, LDST_IMM12_MASK, val & 0xFFF);
 		break;
 
@@ -2681,32 +2722,37 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 	case R_AARCH64_P32_JUMP_SLOT:
 		// S + A - set GOT/PLT entry
 		val = fs->S + fs->A;
-		rz_write_le64(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		if (rel->type == R_AARCH64_P32_GLOB_DAT || rel->type == R_AARCH64_P32_JUMP_SLOT) {
+			rz_write_ble32(buf, val, data_big_endian);
+			write_field(buf_patched, patch_addr, buf, 4);
+			break;
+		}
+		rz_write_ble64(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 8);
 		break;
 
 	case R_AARCH64_RELATIVE:
 		val = fs->B + fs->A;
-		rz_write_le64(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		rz_write_ble64(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 8);
 		break;
 
 	case R_AARCH64_P32_RELATIVE:
 		val = fs->B + fs->A;
-		rz_write_le32(buf, (ut32)val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, (ut32)val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_TLS_TPREL:
 		// TPREL(S+A) - thread pointer relative offset
 		val = fs->TLS;
-		rz_write_le64(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		rz_write_ble64(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 8);
 		break;
 
 	case R_AARCH64_P32_TLS_TPREL:
-		rz_write_le32(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 
 	case R_AARCH64_TLSDESC:
@@ -2722,14 +2768,14 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 	case R_AARCH64_IRELATIVE:
 		// Indirect(Delta(S) + A) - resolver function address
 		val = fs->B + fs->A;
-		rz_write_le64(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		rz_write_ble64(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 8);
 		break;
 
 	case R_AARCH64_P32_IRELATIVE:
 		val = fs->B + fs->A;
-		rz_write_le32(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		rz_write_ble32(buf, val, data_big_endian);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 	default:
 		UNHANDL_DEF("AARCH 64", rel->type);
@@ -2757,100 +2803,61 @@ static void patch_reloc_arm64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
  */
 static void patch_reloc_ppc64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const int rel_type, bool big_endian, const RelocFormularSymbols *fs) {
 	rz_return_if_fail(buf_patched && fs);
-	ut8 buf[8] = { 0 };
 	ut64 val = 0;
-	ut32 low = 0, word = 0;
+	ut32 mask = 0; // of the opcode, or 0 for data
+	int bits = 16; // size of data
 	switch (rel_type) {
 	case R_PPC64_NONE:
 		return;
 	case R_PPC64_ADDR24:
-		low = 24;
+		mask = 0x3fffffc;
 		val = (fs->S + fs->A) >> 2;
 		break;
 	case R_PPC64_ADDR16_HI:
-		word = 2;
 		val = (fs->S + fs->A) >> 16;
 		break;
 	case R_PPC64_ADDR16_HA:
-		word = 2;
 		val = (fs->S + fs->A + 0x8000) >> 16;
 		break;
 	case R_PPC64_REL16_HA:
-		word = 2;
 		val = (fs->S + fs->A - fs->P + 0x8000) >> 16;
 		break;
 	case R_PPC64_ADDR16_LO:
-		word = 2;
 		val = (fs->S + fs->A) & 0xffff;
 		break;
 	case R_PPC64_RELATIVE:
 		// R_PPC64_RELATIVE          22       doubleword64  B + A
-		word = 8;
+		bits = 64;
 		val = (fs->B + fs->A);
 		break;
 	case R_PPC64_ADDR64:
 		// R_PPC64_ADDR64            38       doubleword64  S + A
-		word = 8;
+		bits = 64;
 		val = (fs->S + fs->A);
 		break;
 	case R_PPC64_REL16_LO:
-		word = 2;
 		val = (fs->S + fs->A - fs->P) & 0xffff;
 		break;
 	case R_PPC64_REL14:
-		low = 14;
+		mask = 0xfffc;
 		val = (st64)(fs->S + fs->A - fs->P) >> 2;
 		break;
 	case R_PPC64_REL24:
-		low = 24;
+		mask = 0x3fffffc;
 		val = (st64)(fs->S + fs->A - fs->P) >> 2;
 		break;
 	case R_PPC64_REL32:
-		word = 4;
+		bits = 32;
 		val = fs->S + fs->A - fs->P;
 		break;
 	default:
 		UNHANDL_DEF("PowerPC 64", rel_type);
 		return;
 	}
-	if (low) {
-		switch (low) {
-		case 14:
-			val &= (1 << 14) - 1;
-			rz_buf_read_at(buf_patched, patch_addr, buf, 2);
-			rz_write_ble32(buf, (rz_read_ble32(buf, big_endian) & ~(RZ_BIT_MASK32(16, 2))) | val << 2, big_endian);
-			rz_buf_write_at(buf_patched, patch_addr, buf, 2);
-			break;
-		case 24:
-			val &= (1 << 24) - 1;
-			rz_buf_read_at(buf_patched, patch_addr, buf, 4);
-			rz_write_ble32(buf, (rz_read_ble32(buf, big_endian) & ~(RZ_BIT_MASK32(26, 2))) | val << 2, big_endian);
-			rz_buf_write_at(buf_patched, patch_addr, buf, 4);
-			break;
-		default:
-			RZ_LOG_WARN("PowerPC 64: Unhandled patching case for relocation %d with low %u bits.\n", rel_type, low);
-			return;
-		}
-	} else if (word) {
-		switch (word) {
-		case 2:
-			rz_write_ble16(buf, val, big_endian);
-			rz_buf_write_at(buf_patched, patch_addr, buf, 2);
-			break;
-		case 4:
-			rz_write_ble32(buf, val, big_endian);
-			rz_buf_write_at(buf_patched, patch_addr, buf, 4);
-			break;
-		case 8:
-			rz_write_ble64(buf, val, big_endian);
-			rz_buf_write_at(buf_patched, patch_addr, buf, 8);
-			break;
-		default:
-			RZ_LOG_WARN("PowerPC 64: Unhandled patching case for relocation %d with word size %u.\n", rel_type, word);
-			return;
-		}
+	if (mask) {
+		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, mask, val);
 	} else {
-		UNHANDL_DEF("PowerPC 64", rel_type);
+		write_ble_field(buf_patched, patch_addr, val, big_endian, bits);
 	}
 }
 
@@ -2927,7 +2934,7 @@ static void patch_reloc_x86_32(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_
 		return;
 	}
 	rz_write_ble(buf, val, false, width * 8);
-	rz_buf_write_at(buf_patched, patch_addr, buf, width);
+	write_field(buf_patched, patch_addr, buf, width);
 }
 
 /**
@@ -3065,19 +3072,19 @@ static void patch_reloc_x86_64(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_
 		break;
 	case 1:
 		buf[0] = val;
-		rz_buf_write_at(buf_patched, patch_addr, buf, 1);
+		write_field(buf_patched, patch_addr, buf, 1);
 		break;
 	case 2:
 		rz_write_le16(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 	case 4:
 		rz_write_le32(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 	case 8:
 		rz_write_le64(buf, val);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		write_field(buf_patched, patch_addr, buf, 8);
 		break;
 	}
 }
@@ -3105,7 +3112,7 @@ static void patch_reloc_rx(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr
 		return;
 	case R_RX_DIR32:
 		val = fs->S + fs->A;
-		rz_buf_write_ble32_at(buf_patched, patch_addr, val, big_endian);
+		write_ble_field(buf_patched, patch_addr, val, big_endian, 32);
 		break;
 	case R_RX_DIR24S_PCREL:
 		val = fs->S + fs->A - fs->P + 1;
@@ -3119,7 +3126,7 @@ static void patch_reloc_rx(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr
 			buf[2] = val >> 16;
 		}
 		// write 3 Bytes
-		rz_buf_write_at(buf_patched, patch_addr, buf, 3);
+		write_field(buf_patched, patch_addr, buf, 3);
 		break;
 	default:
 		UNHANDL_DEF("Renesas RX", rel_type);
@@ -3148,14 +3155,14 @@ static void patch_reloc_alpha(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		return;
 	case R_ALPHA_REFLONG:
 		val = fs->S + fs->A;
-		rz_buf_write_ble32_at(buf_patched, patch_addr, val, big_endian);
+		write_ble_field(buf_patched, patch_addr, val, big_endian, 32);
 		break;
 	case R_ALPHA_REFQUAD:
 		val = fs->S + fs->A;
-		rz_buf_write_ble64_at(buf_patched, patch_addr, val, big_endian);
+		write_ble_field(buf_patched, patch_addr, val, big_endian, 64);
 		break;
 	case R_ALPHA_SREL16:
-		val = fs->S + fs->A - fs->P + 1;
+		val = fs->S + fs->A - fs->P;
 		if (big_endian) {
 			buf[1] = val;
 			buf[0] = val >> 8;
@@ -3163,10 +3170,10 @@ static void patch_reloc_alpha(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 			buf[0] = val;
 			buf[1] = val >> 8;
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		write_field(buf_patched, patch_addr, buf, 2);
 		break;
 	case R_ALPHA_SREL32:
-		val = fs->S + fs->A - fs->P + 1;
+		val = fs->S + fs->A - fs->P;
 		if (big_endian) {
 			buf[3] = val;
 			buf[2] = val >> 8;
@@ -3178,7 +3185,7 @@ static void patch_reloc_alpha(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 			buf[2] = val >> 16;
 			buf[3] = val >> 24;
 		}
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		break;
 	default:
 		UNHANDL_DEF("Alpha", rel_type);
@@ -3206,12 +3213,12 @@ static void patch_reloc_parisc(ELFOBJ *bin, ut64 patch_addr, const int rel_type,
 	case R_PARISC_DIR32: // S + A
 	case R_PARISC_PLABEL32: // the function itself rather than a descriptor of it
 		rz_write_ble32(buf, fs->S + fs->A, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+		write_field(buf_patched, patch_addr, buf, 4);
 		return;
 	case R_PARISC_FPTR64:
 		// An imported function's descriptor is supplied by the dynamic linker.
 		if (Elf_(rz_bin_elf_parisc64_entry_word)(bin, fs->S + fs->A) != UT64_MAX) {
-			rz_buf_write_ble64_at(buf_patched, patch_addr, fs->S + fs->A, big_endian);
+			write_ble_field(buf_patched, patch_addr, fs->S + fs->A, big_endian, 64);
 		}
 		return;
 	case R_PARISC_EPLT:
@@ -3225,229 +3232,127 @@ static void patch_reloc_parisc(ELFOBJ *bin, ut64 patch_addr, const int rel_type,
 	case R_PARISC_IPLT: // code address of the linker slot, leaving its gp intact
 		if (sizeof(Elf_(Addr)) == 4) {
 			rz_write_ble32(buf, fs->S + fs->A, big_endian);
-			rz_buf_write_at(buf_patched, patch_addr, buf, 4);
+			write_field(buf_patched, patch_addr, buf, 4);
 			return;
 		}
 		// fallthrough
 	case R_PARISC_DIR64: // S + A
 		rz_write_ble64(buf, fs->S + fs->A, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		write_field(buf_patched, patch_addr, buf, 8);
 		return;
 	}
 }
 
+/// The immediate K of LDI and similar instructions
+#define AVR_LDI_IMM_MASK 0xF0F
+
+/**
+ * \brief Patches the field of an AVR relocation.
+ *
+ * Program memory is addressed in words, so the relocations of code addresses (_PM, _GS, branches) store them halved.
+ *
+ * \param buf_patched Buffer from which the opcode is read and the patched opcode is written to.
+ * \param patch_addr The address of the opcode being patched.
+ * \param rel_type The relocation type.
+ * \param big_endian The endianness - true if BE, false if LE
+ * \param fs Formular values to calculate the new relocation value.
+ */
 static void patch_reloc_avr(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const int rel_type, bool big_endian, const RelocFormularSymbols *fs) {
 	rz_return_if_fail(buf_patched && fs);
 
-	ut8 buf[4] = { 0 };
-	st64 offset = 0;
-	ut16 opcode = 0;
-	ut32 nbytes = 2;
-
 	ut64 val = fs->S + fs->A;
+	ut16 mask = AVR_LDI_IMM_MASK;
 
 	switch (rel_type) {
 	case R_AVR_NONE:
 		return;
 	case R_AVR_32:
-		rz_buf_write_ble32_at(buf_patched, patch_addr, val, big_endian);
-		break;
+		write_ble_field(buf_patched, patch_addr, val, big_endian, 32);
+		return;
+	case R_AVR_32_PCREL:
+		write_ble_field(buf_patched, patch_addr, val - fs->P, big_endian, 32);
+		return;
+	case R_AVR_16:
+		write_ble_field(buf_patched, patch_addr, val, big_endian, 16);
+		return;
+	case R_AVR_16_PM:
+		write_ble_field(buf_patched, patch_addr, val / 2, big_endian, 16);
+		return;
+	case R_AVR_8:
+	/* fall through */
+	case R_AVR_8_LO8:
+		write_ble_field(buf_patched, patch_addr, val, big_endian, 8);
+		return;
+	case R_AVR_8_HI8:
+		write_ble_field(buf_patched, patch_addr, val >> 8, big_endian, 8);
+		return;
+	case R_AVR_8_HLO8:
+		write_ble_field(buf_patched, patch_addr, val >> 16, big_endian, 8);
+		return;
+	case R_AVR_DIFF8:
+	/* fall through */
+	case R_AVR_DIFF16:
+	/* fall through */
+	case R_AVR_DIFF32:
+		/* Value already written by assembler */
+		return;
+	case R_AVR_CALL:
+		// The upper 6 bits of the address of the word are in the opcode, the others follow it.
+		val /= 2;
+		patch_val_over_mask_16(buf_patched, big_endian, patch_addr, 0x1F1, val >> 16);
+		patch_val_over_mask_16(buf_patched, big_endian, patch_addr + 2, 0xFFFF, val);
+		return;
 	case R_AVR_7_PCREL:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (val - fs->P - 2) / 2;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0x3F8, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
+		mask = 0x3F8;
+		val = (val - fs->P - 2) / 2;
 		break;
 	case R_AVR_13_PCREL:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (val - fs->P - 2) / 2;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xFFF, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_16:
-		rz_buf_write_ble16_at(buf_patched, patch_addr, val, big_endian);
-		break;
-	case R_AVR_16_PM:
-		rz_buf_write_ble16_at(buf_patched, patch_addr, val / 2, big_endian);
+		mask = 0xFFF;
+		val = (val - fs->P - 2) / 2;
 		break;
 	case R_AVR_LO8_LDI:
 	/* fall through */
 	case R_AVR_LDI:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = val & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
 		break;
-	case R_AVR_HI8_LDI:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (val >> 8) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_HH8_LDI:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (val >> 16) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_LO8_LDI_NEG:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (-val) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_HI8_LDI_NEG:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = ((-val) >> 8) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_HH8_LDI_NEG:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = ((-val) >> 16) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
+	case R_AVR_HI8_LDI: val >>= 8; break;
+	case R_AVR_HH8_LDI: val >>= 16; break;
+	case R_AVR_MS8_LDI: val >>= 24; break;
+	case R_AVR_LO8_LDI_NEG: val = -val; break;
+	case R_AVR_HI8_LDI_NEG: val = (-val) >> 8; break;
+	case R_AVR_HH8_LDI_NEG: val = (-val) >> 16; break;
+	case R_AVR_MS8_LDI_NEG: val = (-val) >> 24; break;
 	case R_AVR_LO8_LDI_PM:
-		/* fall through */
-	case R_AVR_LO8_LDI_GS:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = val & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset / 2);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
+	/* fall through */
+	case R_AVR_LO8_LDI_GS: val >>= 1; break;
 	case R_AVR_HI8_LDI_PM:
-		/* fall through */
-	case R_AVR_HI8_LDI_GS:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (val >> 8) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset / 2);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_HH8_LDI_PM:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (val >> 16) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset / 2);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_LO8_LDI_PM_NEG:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (-val) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset / 2);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_HI8_LDI_PM_NEG:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = ((-val) >> 8) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset / 2);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_HH8_LDI_PM_NEG:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = ((-val) >> 16) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset / 2);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_CALL:
-		nbytes = 4;
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		val = val / 2;
-		break;
-	case R_AVR_6:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0x2C07, val);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_6_ADIW:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xCF, val);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_MS8_LDI:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (val >> 24) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_MS8_LDI_NEG:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = ((-val) >> 24) & 0xFF;
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF0F, offset);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_8:
-		/* fall through */
-	case R_AVR_8_LO8:
-		offset = val & 0xFF;
-		rz_buf_write_ble32_at(buf_patched, patch_addr, offset, big_endian);
-		break;
-	case R_AVR_8_HI8:
-		offset = (val >> 8) & 0xFF;
-		rz_buf_write_ble32_at(buf_patched, patch_addr, offset, big_endian);
-		break;
-	case R_AVR_8_HLO8:
-		offset = (val >> 16) & 0xFF;
-		rz_buf_write_ble32_at(buf_patched, patch_addr, offset, big_endian);
-		break;
-	case R_AVR_DIFF8:
-		/* fall through */
-	case R_AVR_DIFF16:
-		/* fall through */
-	case R_AVR_DIFF32:
-		/* Value already written by assembler */
-		break;
+	/* fall through */
+	case R_AVR_HI8_LDI_GS: val >>= 9; break;
+	case R_AVR_HH8_LDI_PM: val >>= 17; break;
+	case R_AVR_LO8_LDI_PM_NEG: val = (-val) >> 1; break;
+	case R_AVR_HI8_LDI_PM_NEG: val = (-val) >> 9; break;
+	case R_AVR_HH8_LDI_PM_NEG: val = (-val) >> 17; break;
+	case R_AVR_6: mask = 0x2C07; break;
+	case R_AVR_6_ADIW: mask = 0xCF; break;
+	case R_AVR_PORT6: mask = 0x60F; break;
+	case R_AVR_PORT5: mask = 0xF8; break;
 	case R_AVR_LDS_STS_16:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		offset = (val - 0x40) & 0x7F;
-		offset = (val & 0x0f) | ((val & 0x30) << 5) | ((val & 0x40) << 2);
-		opcode = rz_read_ble16(buf, big_endian) | offset;
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_PORT6:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0x60F, val);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_PORT5:
-		rz_buf_read_at(buf_patched, patch_addr, buf, nbytes);
-		opcode = rz_read_ble16(buf, big_endian) | rz_bits_spread(0xF8, val);
-		rz_write_ble16(buf, opcode, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, nbytes);
-		break;
-	case R_AVR_32_PCREL:
-		rz_buf_write_ble32_at(buf_patched, patch_addr, val - fs->P, big_endian);
+		// The bits of the address are not in order: 6, 5:4, 3:0
+		mask = 0x70F;
+		val = (val & 0xF) | ((val & 0x40) >> 2) | ((val & 0x30) << 1);
 		break;
 	default:
 		UNHANDL_DEF("AVR", rel_type);
-		break;
+		return;
 	}
+	patch_val_over_mask_16(buf_patched, big_endian, patch_addr, mask, val);
 }
+
 // U-Type: 32-bit instructions that store a 20-bit immediate in their upper 20 bit
 static const ut32 RISCV_U_TYPE_IMM_MASK = ((1ULL << 20) - 1) << 12;
 // I-Type: 32-bit instructions that store a 12-bit immediate in their upper 12 bit
 static const ut32 RISCV_I_TYPE_IMM_MASK = ((1ULL << 12) - 1) << 20;
 // S-Type: 32-bit instructions that store a 12-bit immediate scattered over 2 places but still in relative order
-static const ut32 RISCV_S_TYPE_IMM_MASK = ((0x7F << 25) | (0x1F << 7));
+static const ut32 RISCV_S_TYPE_IMM_MASK = ((0x7FU << 25) | (0x1FU << 7));
 // B-TYPE: 32-bit instructions that store an 11-bit immediate scattered all over and out of order
 static const ut32 RISCV_B_TYPE_IMM_MASKS[] = {
 	1ULL << 31, // bit 31: imm[12]
@@ -3515,13 +3420,13 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 
 	case R_RISCV_32: {
 		val = S + A;
-		bool success = rz_buf_write_ble32_at(buf_patched, patch_addr, val, big_endian);
+		bool success = write_ble_field(buf_patched, patch_addr, val, big_endian, 32);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_32");
 		break;
 	}
 	case R_RISCV_64: {
 		val = S + A;
-		bool success = rz_buf_write_ble64_at(buf_patched, patch_addr, val, big_endian);
+		bool success = write_ble_field(buf_patched, patch_addr, val, big_endian, 64);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_64");
 		break;
 	}
@@ -3529,12 +3434,12 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		val = A + B;
 		switch (bits) {
 		case 32: {
-			bool success = rz_buf_write_ble32_at(buf_patched, patch_addr, val, big_endian);
+			bool success = write_ble_field(buf_patched, patch_addr, val, big_endian, 32);
 			RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_RELATIVE 32");
 			break;
 		}
 		case 64: {
-			bool success = rz_buf_write_ble64_at(buf_patched, patch_addr, val, big_endian);
+			bool success = write_ble_field(buf_patched, patch_addr, val, big_endian, 64);
 			RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_RELATIVE 64");
 			break;
 		}
@@ -3590,12 +3495,12 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 	case R_RISCV_JUMP_SLOT:
 		switch (bits) {
 		case 32: {
-			bool success = rz_buf_write_ble32_at(buf_patched, patch_addr, S, big_endian);
+			bool success = write_ble_field(buf_patched, patch_addr, S, big_endian, 32);
 			RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_JUMP_SLOT 32");
 			break;
 		}
 		case 64: {
-			bool success = rz_buf_write_ble64_at(buf_patched, patch_addr, S, big_endian);
+			bool success = write_ble_field(buf_patched, patch_addr, S, big_endian, 64);
 			RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_JUMP_SLOT 64");
 			break;
 		}
@@ -3607,12 +3512,15 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 
 	case R_RISCV_32_PCREL: {
 		val = S + A - P;
-		bool success = rz_buf_write_ble32_at(buf_patched, patch_addr, val, big_endian);
+		bool success = write_ble_field(buf_patched, patch_addr, val, big_endian, 32);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_32_PCREL");
 		break;
 	}
 
 	case R_RISCV_GOT_HI20: {
+		if (fs->G == UT64_MAX) {
+			return;
+		}
 		val = fs->G + fs->GOT + A - P;
 		ut32 hi20 = RISCV_HI20(val);
 		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, RISCV_U_TYPE_IMM_MASK, hi20);
@@ -3681,15 +3589,14 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 
 	case R_RISCV_RVC_LUI:
 		val = S + A;
-		patch_val_over_mask_16(buf_patched, big_endian, patch_addr, RISCV_CI_TYPE_IMM_MASK, val >> 12);
+		patch_val_over_mask_16(buf_patched, big_endian, patch_addr, RISCV_CI_TYPE_IMM_MASK, RISCV_HI20(val));
 		break;
 
 	case R_RISCV_ADD8: {
 		ut8 old_val = 0;
 		rz_buf_read_ble8_at(buf_patched, patch_addr, &old_val, big_endian);
 		ut64 result = ((ut64)old_val) + S + A;
-		ut64 addr = patch_addr;
-		bool success = rz_buf_write_ble8_offset(buf_patched, &addr, (ut8)result, big_endian);
+		bool success = write_ble_field(buf_patched, patch_addr, (ut8)result, big_endian, 8);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_ADD8");
 		break;
 	}
@@ -3699,7 +3606,7 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		bool success = rz_buf_read_ble16_at(buf_patched, patch_addr, &old_val, big_endian);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_ADD16 [r]");
 		ut64 result = ((ut64)old_val) + S + A;
-		success = rz_buf_write_ble16_at(buf_patched, patch_addr, (ut16)result, big_endian);
+		success = write_ble_field(buf_patched, patch_addr, (ut16)result, big_endian, 16);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_ADD16 [w]");
 		break;
 	}
@@ -3709,7 +3616,7 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		bool success = rz_buf_read_ble32_at(buf_patched, patch_addr, &old_val, big_endian);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_ADD32 [r]");
 		ut64 result = ((ut64)old_val) + S + A;
-		success = rz_buf_write_ble32_at(buf_patched, patch_addr, (ut32)result, big_endian);
+		success = write_ble_field(buf_patched, patch_addr, (ut32)result, big_endian, 32);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_ADD32 [w]");
 		break;
 	}
@@ -3719,7 +3626,7 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		bool success = rz_buf_read_ble64_at(buf_patched, patch_addr, &old_val, big_endian);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_ADD64 [r]");
 		ut64 result = old_val + S + A;
-		success = rz_buf_write_ble64_at(buf_patched, patch_addr, result, big_endian);
+		success = write_ble_field(buf_patched, patch_addr, result, big_endian, 64);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_ADD64 [w]");
 		break;
 	}
@@ -3729,8 +3636,7 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		bool success = rz_buf_read_ble8_at(buf_patched, patch_addr, &old_val, big_endian);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SUB8 [r]");
 		ut64 result = ((ut64)old_val) - S - A;
-		ut64 addr = patch_addr;
-		success = rz_buf_write_ble8_offset(buf_patched, &addr, (ut8)result, big_endian);
+		success = write_ble_field(buf_patched, patch_addr, (ut8)result, big_endian, 8);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SUB8 [w]");
 		break;
 	}
@@ -3740,7 +3646,7 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		bool success = rz_buf_read_ble16_at(buf_patched, patch_addr, &old_val, big_endian);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SUB16 [r]");
 		ut64 result = ((ut64)old_val) - S - A;
-		success = rz_buf_write_ble16_at(buf_patched, patch_addr, (ut16)result, big_endian);
+		success = write_ble_field(buf_patched, patch_addr, (ut16)result, big_endian, 16);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SUB16 [w]");
 		break;
 	}
@@ -3750,7 +3656,7 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		bool success = rz_buf_read_ble32_at(buf_patched, patch_addr, &old_val, big_endian);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SUB32 [r]");
 		ut64 result = ((ut64)old_val) - S - A;
-		success = rz_buf_write_ble32_at(buf_patched, patch_addr, (ut32)result, big_endian);
+		success = write_ble_field(buf_patched, patch_addr, (ut32)result, big_endian, 32);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SUB32 [w]");
 		break;
 	}
@@ -3760,27 +3666,26 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		bool success = rz_buf_read_ble64_at(buf_patched, patch_addr, &old_val, big_endian);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SUB64 [r]");
 		ut64 result = ((ut64)old_val) - S - A;
-		success = rz_buf_write_ble64_at(buf_patched, patch_addr, result, big_endian);
+		success = write_ble_field(buf_patched, patch_addr, result, big_endian, 64);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SUB64 [w]");
 		break;
 	}
 
 	case R_RISCV_SET8: {
 		val = S + A;
-		ut64 addr = patch_addr;
-		bool success = rz_buf_write_ble8_offset(buf_patched, &addr, (ut8)val, big_endian);
+		bool success = write_ble_field(buf_patched, patch_addr, (ut8)val, big_endian, 8);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SET8");
 		break;
 	}
 	case R_RISCV_SET16: {
 		val = S + A;
-		bool success = rz_buf_write_ble16_at(buf_patched, patch_addr, (ut16)val, big_endian);
+		bool success = write_ble_field(buf_patched, patch_addr, (ut16)val, big_endian, 16);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SET16");
 		break;
 	}
 	case R_RISCV_SET32: {
 		val = S + A;
-		bool success = rz_buf_write_ble32_at(buf_patched, patch_addr, (ut32)val, big_endian);
+		bool success = write_ble_field(buf_patched, patch_addr, (ut32)val, big_endian, 32);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, "R_RISCV_SET32");
 		break;
 	}
@@ -3792,7 +3697,7 @@ static void patch_reloc_riscv(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_a
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, rel_type == R_RISCV_SET6 ? "R_RISCV_SET6 [r]" : "R_RISCV_SUB6 [r]");
 		val = S + A;
 		ut8 result = (rel_type == R_RISCV_SET6) ? val : ((old_val & 0x3F) - val);
-		success = rz_buf_write_ble8_at(buf_patched, patch_addr, (old_val & 0xC0) | (result & 0x3F), big_endian);
+		success = write_ble_field(buf_patched, patch_addr, (old_val & 0xC0) | (result & 0x3F), big_endian, 8);
 		RISCV_CHECK_SUCCESS_RET_IF_FAIL(success, rel_type == R_RISCV_SET6 ? "R_RISCV_SET6 [w]" : "R_RISCV_SUB6 [w]");
 		break;
 	}
@@ -3899,7 +3804,7 @@ static bool patch_x86_tls_reloc(ELFOBJ *bin, const RzBinElfReloc *rel, ut64 patc
 	} else {
 		rz_write_le32(buf, symbol->vaddr);
 	}
-	rz_buf_write_at(bin->buf_patched, patch_addr, buf, is_64 ? 8 : 4);
+	write_field(bin->buf_patched, patch_addr, buf, is_64 ? 8 : 4);
 	return true;
 }
 
@@ -3934,7 +3839,7 @@ void Elf_(rz_bin_elf_patch_relocation)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzBinE
 		patch_reloc_arm(bin->buf_patched, patch_addr, rel, big_endian, arm_reloc_targets_arm_func(bin, rel), &formular_sym);
 		break;
 	case EM_AARCH64:
-		patch_reloc_arm64(bin->buf_patched, patch_addr, rel, &formular_sym);
+		patch_reloc_arm64(bin->buf_patched, patch_addr, rel, big_endian, &formular_sym);
 		break;
 	case EM_PPC64:
 		patch_reloc_ppc64(bin->buf_patched, patch_addr, rel->type, big_endian, &formular_sym);
@@ -3961,7 +3866,7 @@ void Elf_(rz_bin_elf_patch_relocation)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzBinE
 	case EM_SPARC:
 	case EM_SPARC32PLUS:
 	case EM_SPARCV9:
-		patch_reloc_sparc(bin->buf_patched, patch_addr, rel->type, big_endian, &formular_sym);
+		patch_reloc_sparc(bin->buf_patched, patch_addr, rel->type, big_endian, sizeof(Elf_(Addr)) == 8, &formular_sym);
 		break;
 	case EM_PARISC:
 		patch_reloc_parisc(bin, patch_addr, rel->type, &formular_sym);

@@ -631,6 +631,7 @@ typedef struct {
 
 // resource types
 #define RZ_PE_MAX_RESOURCES            2056
+#define RZ_PE_MAX_RESOURCE_DEPTH       32 // Windows uses three levels
 #define PE_RESOURCE_ENTRY_CURSOR       1
 #define PE_RESOURCE_ENTRY_BITMAP       2
 #define PE_RESOURCE_ENTRY_ICON         3
@@ -886,14 +887,14 @@ typedef struct {
 	PE64_SCOPE_RECORD ScopeRecord[];
 } PE64_SCOPE_TABLE;
 
-bool Pe32_read_dos_header(RzBuffer *buf, Pe32_image_dos_header *header);
-bool Pe32_read_nt_headers(RzBuffer *buf, ut64 addr, Pe32_image_nt_headers *headers);
-bool Pe32_read_image_section_header(RzBuffer *b, ut64 addr, Pe32_image_section_header *section_header);
-void Pe32_write_image_section_header(RzBuffer *b, ut64 addr, Pe32_image_section_header *section_header);
+RZ_IPI bool Pe32_read_dos_header(RzBuffer *buf, Pe32_image_dos_header *header);
+RZ_IPI bool Pe32_read_nt_headers(RzBuffer *buf, ut64 addr, Pe32_image_nt_headers *headers);
+RZ_IPI bool Pe32_read_image_section_header(RzBuffer *b, ut64 addr, Pe32_image_section_header *section_header);
+RZ_IPI void Pe32_write_image_section_header(RzBuffer *b, ut64 addr, Pe32_image_section_header *section_header);
 
-bool Pe64_read_dos_header(RzBuffer *buf, Pe64_image_dos_header *header);
-bool Pe64_read_nt_headers(RzBuffer *buf, ut64 addr, Pe64_image_nt_headers *headers);
-bool Pe64_read_image_section_header(RzBuffer *b, ut64 addr, Pe64_image_section_header *section_header);
-void Pe64_write_image_section_header(RzBuffer *b, ut64 addr, Pe64_image_section_header *section_header);
+RZ_IPI bool Pe64_read_dos_header(RzBuffer *buf, Pe64_image_dos_header *header);
+RZ_IPI bool Pe64_read_nt_headers(RzBuffer *buf, ut64 addr, Pe64_image_nt_headers *headers);
+RZ_IPI bool Pe64_read_image_section_header(RzBuffer *b, ut64 addr, Pe64_image_section_header *section_header);
+RZ_IPI void Pe64_write_image_section_header(RzBuffer *b, ut64 addr, Pe64_image_section_header *section_header);
 
 #endif

@@ -7,7 +7,7 @@
 
 // This function try to detect anomalies within section
 // we check if there is a section mapped at entrypoint, otherwise add it up
-void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t **sects) {
+RZ_IPI void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t **sects) {
 	int i = 0;
 	struct rz_bin_pe_section_t *sections = *sects;
 	ut64 addr_beg, addr_end, new_section_size, new_perm, base_addr;
@@ -175,7 +175,7 @@ RzList /*<char *>*/ *PE_(section_flag_to_rzlist)(ut64 flag) {
 #undef ADD_FLAG_MASK
 #undef ADD_FLAG
 
-bool PE_(read_image_section_header)(RzBuffer *b, ut64 addr, PE_(image_section_header) * section_header) {
+RZ_IPI bool PE_(read_image_section_header)(RzBuffer *b, ut64 addr, PE_(image_section_header) * section_header) {
 	ut8 buf[sizeof(PE_(image_section_header))];
 	if (rz_buf_read_at(b, addr, buf, sizeof(buf)) != sizeof(buf)) {
 		return false;
@@ -193,7 +193,7 @@ bool PE_(read_image_section_header)(RzBuffer *b, ut64 addr, PE_(image_section_he
 	return true;
 }
 
-void PE_(write_image_section_header)(RzBuffer *b, ut64 addr, PE_(image_section_header) * section_header) {
+RZ_IPI void PE_(write_image_section_header)(RzBuffer *b, ut64 addr, PE_(image_section_header) * section_header) {
 	ut8 buf[sizeof(PE_(image_section_header))];
 	memcpy(buf, section_header->Name, PE_IMAGE_SIZEOF_SHORT_NAME);
 	rz_write_at_le32(buf, section_header->Misc.PhysicalAddress, PE_IMAGE_SIZEOF_SHORT_NAME);
@@ -235,9 +235,7 @@ struct rz_bin_pe_section_t *PE_(rz_bin_pe_get_sections)(RzBinPEObj *bin) {
 			int idx = atoi(sec_name + 1);
 			ut64 sym_tbl_off = bin->nt_headers->file_header.PointerToSymbolTable;
 			st64 num_symbols = bin->nt_headers->file_header.NumberOfSymbols;
-			if (ST32_MUL_OVFCHK(num_symbols, COFF_SYMBOL_SIZE)) {
-				continue;
-			}
+			// there is no name if the symbols cannot be in the file
 			st64 off = num_symbols * COFF_SYMBOL_SIZE;
 			if (off > 0 && sym_tbl_off &&
 				sym_tbl_off + off + idx < bin->size &&

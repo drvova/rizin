@@ -703,12 +703,21 @@ static ut64 decode_chained_pointer(const struct MACH0_(obj_t) * obj, const struc
 
 /**
  * \brief Walks the chain starting at \p cursor and stores the fixups into obj->chained_fixups.fixups
+ *
+ * The chain ends at a pointer which was already visited: malformed starts can share the same
+ * chain, the number of fixups would be the product of the starts and the length of the chain.
+ *
+ * \param visited Bitmap of the physical addresses of the pointers in obj->chained_fixups.fixups
  * \return false when the pointer format is unsupported
  */
-static bool walk_chain(struct MACH0_(obj_t) * obj, RzBuffer *buf, const struct rz_dyld_chained_starts_in_segment *segment, ut64 cursor, ut64 end) {
+static bool walk_chain(struct MACH0_(obj_t) * obj, RzBuffer *buf, const struct rz_dyld_chained_starts_in_segment *segment, ut64 cursor, ut64 end, ut8 *visited) {
 	const ut64 eob = obj->size;
 	const ut16 fmt = segment->pointer_format;
 	while (cursor < eob && cursor < end) {
+		if (visited[cursor / 8] & (1 << (cursor % 8))) {
+			break;
+		}
+		visited[cursor / 8] |= 1 << (cursor % 8);
 		ut64 raw_ptr = 0;
 		ut64 raw_ptr_offset = cursor;
 		if (!mach0_init_chained_raw_ptr(buf, &raw_ptr_offset, fmt, &raw_ptr)) {
@@ -747,6 +756,10 @@ RZ_IPI void MACH0_(parse_chained_fixups_pointers)(RZ_NONNULL struct MACH0_(obj_t
 		return;
 	}
 	ut64 eob = obj->size;
+	ut8 *visited = calloc(eob / 8 + 1, 1);
+	if (!visited) {
+		return;
+	}
 	ut64 nsegs_to_rebase = RZ_MIN(obj->chained_fixups.starts_count, obj->nsegs);
 	for (int i = 0; i < nsegs_to_rebase; i++) {
 		if (!obj->chained_fixups.starts[i]) {
@@ -772,13 +785,13 @@ RZ_IPI void MACH0_(parse_chained_fixups_pointers)(RZ_NONNULL struct MACH0_(obj_t
 			}
 			const ut64 page_offset = start + page_idx * page_size;
 			if (!(page_start & DYLD_CHAINED_PTR_START_MULTI)) {
-				supported = walk_chain(obj, buf, segment, page_offset + page_start, end);
+				supported = walk_chain(obj, buf, segment, page_offset + page_start, end, visited);
 				continue;
 			}
 			// the page has multiple chains (32 bit formats), listed in chain_starts
 			for (ut32 k = page_start & ~DYLD_CHAINED_PTR_START_MULTI; k < segment->chain_starts_count; k++) {
 				const ut16 chain_start = segment->chain_starts[k];
-				if (!walk_chain(obj, buf, segment, page_offset + (chain_start & ~DYLD_CHAINED_PTR_START_LAST), end)) {
+				if (!walk_chain(obj, buf, segment, page_offset + (chain_start & ~DYLD_CHAINED_PTR_START_LAST), end, visited)) {
 					supported = false;
 					break;
 				}
@@ -788,6 +801,7 @@ RZ_IPI void MACH0_(parse_chained_fixups_pointers)(RZ_NONNULL struct MACH0_(obj_t
 			}
 		}
 	}
+	free(visited);
 }
 
 /**

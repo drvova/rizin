@@ -103,11 +103,12 @@ static const char *sdb_elf_header_format = "?[2]E[2]E[4]En4n4n4n4n2n2n2n2n2n2"
 #endif
 
 static bool in_virtual_phdr(RzBinElfSegment *segment, ut64 addr) {
-	return addr >= segment->data.p_vaddr && addr < segment->data.p_vaddr + segment->data.p_filesz;
+	// the end of the segment can be the end of the address space
+	return addr >= segment->data.p_vaddr && addr - segment->data.p_vaddr < segment->data.p_filesz;
 }
 
 static bool in_physical_phdr(RzBinElfSegment *segment, ut64 addr) {
-	return addr >= segment->data.p_offset && addr < segment->data.p_offset + segment->data.p_filesz;
+	return addr >= segment->data.p_offset && addr - segment->data.p_offset < segment->data.p_filesz;
 }
 
 static bool init_phdr_sdb(ELFOBJ *bin) {
@@ -407,7 +408,7 @@ static ELFOBJ *elf_new_buf(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadO
 	return bin;
 }
 
-RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options) {
+RZ_IPI RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options) {
 	rz_return_val_if_fail(buf && options, NULL);
 	return elf_new_buf(buf, options, false);
 }
@@ -429,7 +430,7 @@ RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_gnu_debugdata_buf)(RZ_NONNULL RzBuffer *buf, 
  *
  * ...
  */
-void Elf_(rz_bin_elf_free)(RZ_NULLABLE ELFOBJ *bin) {
+RZ_IPI void Elf_(rz_bin_elf_free)(RZ_NULLABLE ELFOBJ *bin) {
 	if (!bin) {
 		return;
 	}

@@ -40,12 +40,14 @@ RzBinPEObj *rz_bin_pemixed_init_dos(RzBinPEObj *pe_bin) {
 
 	if ((rz_buf_read_at(pe_bin->b, 0, tmp_buf, pe_hdr_off)) == -1) {
 		RZ_LOG_ERROR("Cannot read buffer\n");
+		free(tmp_buf);
 		return NULL;
 	}
 
 	RzBinPEObj *sub_bin_dos = RZ_NEW0(RzBinPEObj);
-	if (!(sub_bin_dos->b = rz_buf_new_with_bytes(tmp_buf, pe_hdr_off))) {
-		PE_(rz_bin_pe_free)(sub_bin_dos);
+	if (!sub_bin_dos || !(sub_bin_dos->b = rz_buf_new_with_bytes(tmp_buf, pe_hdr_off))) {
+		free(sub_bin_dos);
+		free(tmp_buf);
 		return NULL;
 	}
 
@@ -60,6 +62,9 @@ RzBinPEObj *rz_bin_pemixed_init_native(RzBinPEObj *pe_bin) {
 	ut8 *zero_out;
 
 	RzBinPEObj *sub_bin_native = RZ_NEW0(RzBinPEObj);
+	if (!sub_bin_native) {
+		return NULL;
+	}
 	memcpy(sub_bin_native, pe_bin, sizeof(RzBinPEObj));
 
 	// copy pe_bin->b and assign to sub_bin_native
@@ -139,10 +144,13 @@ void *rz_bin_pemixed_free(struct rz_bin_pemixed_obj_t *bin) {
 	}
 	// only one free is nessescary since they all point
 	// to the same original pe struct
-	// possible memleak here
 	PE_(rz_bin_pe_free)(bin->sub_bin_net);
+	// except for the buffers of the parts
 	if (bin->sub_bin_dos) {
-		rz_buf_free(bin->sub_bin_dos->b); // dos is the only one with its own buf
+		rz_buf_free(bin->sub_bin_dos->b);
+	}
+	if (bin->sub_bin_native) {
+		rz_buf_free(bin->sub_bin_native->b);
 	}
 	free(bin->sub_bin_dos);
 	free(bin->sub_bin_native);

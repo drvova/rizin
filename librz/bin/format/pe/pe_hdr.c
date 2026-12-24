@@ -22,7 +22,7 @@ static bool read_dos_header_aux(RzBuffer *buf, ut64 *offset, PE_(image_dos_heade
 		rz_buf_read_le16_offset(buf, offset, &header->e_ovno);
 }
 
-bool PE_(read_dos_header)(RzBuffer *buf, PE_(image_dos_header) * header) {
+RZ_IPI bool PE_(read_dos_header)(RzBuffer *buf, PE_(image_dos_header) * header) {
 	ut64 offset = 0;
 	if (!read_dos_header_aux(buf, &offset, header)) {
 		return false;
@@ -106,7 +106,7 @@ static bool read_nt_headers_aux(RzBuffer *buf, ut64 *offset, PE_(image_nt_header
 		rz_buf_read_le32_offset(buf, offset, &headers->optional_header.NumberOfRvaAndSizes);
 }
 
-bool PE_(read_nt_headers)(RzBuffer *buf, ut64 addr, PE_(image_nt_headers) * headers) {
+RZ_IPI bool PE_(read_nt_headers)(RzBuffer *buf, ut64 addr, PE_(image_nt_headers) * headers) {
 	ut64 offset = addr;
 	if (!read_nt_headers_aux(buf, &offset, headers)) {
 		return false;

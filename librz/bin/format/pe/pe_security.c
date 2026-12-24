@@ -85,7 +85,7 @@ int PE_(bin_pe_init_security)(RzBinPEObj *bin) {
 	PE_(image_data_directory) *data_dir_security = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_SECURITY];
 	PE_DWord paddr = data_dir_security->VirtualAddress;
 	ut32 size = data_dir_security->Size;
-	if (size < 8 || paddr > bin->size || paddr + size > bin->size) {
+	if (size < 8 || paddr > bin->size || size > bin->size - paddr) {
 		RZ_LOG_INFO("Invalid certificate table\n");
 		return false;
 	}
@@ -96,8 +96,9 @@ int PE_(bin_pe_init_security)(RzBinPEObj *bin) {
 	}
 	bin->security_directory = security_directory;
 
-	PE_DWord offset = paddr;
-	while (offset < paddr + size) {
+	const ut64 end = (ut64)paddr + size;
+	ut64 offset = paddr;
+	while (offset < end) {
 		Pe_certificate **tmp = (Pe_certificate **)realloc(security_directory->certificates, (security_directory->length + 1) * sizeof(Pe_certificate *));
 		if (!tmp) {
 			return false;
@@ -112,7 +113,7 @@ int PE_(bin_pe_init_security)(RzBinPEObj *bin) {
 			return false;
 		}
 		cert->dwLength += (8 - (cert->dwLength & 7)) & 7; // align32
-		if (offset + cert->dwLength > paddr + size) {
+		if (cert->dwLength > end - offset) {
 			RZ_LOG_INFO("Invalid certificate entry\n");
 			RZ_FREE(cert);
 			return false;

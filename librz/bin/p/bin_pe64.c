@@ -4,6 +4,9 @@
 #define RZ_BIN_PE64 1
 #include "bin_pe.inc"
 
+// The limit of Windows, it protects against data that refers to itself
+#define UNWIND_CHAIN_LIMIT 32
+
 // equivalent of PE64_UNWIND_INFO but endian-free
 typedef struct windows_x64_unwind_info_t {
 	ut8 Version; // : 3;
@@ -74,7 +77,7 @@ static RzPVector /*<RzBinField *>*/ *pe64_fields(RzBinFile *bf) {
 	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
 	ut64 addr = bin->rich_header_offset ? bin->rich_header_offset : 128;
 
-	char tmpbuf[15];
+	char tmpbuf[32];
 	RzListIter *it;
 	Pe_image_rich_entry *rich;
 	rz_list_foreach (bin->rich_entries, it, rich) {
@@ -119,8 +122,8 @@ static RzPVector /*<RzBinField *>*/ *pe64_fields(RzBinFile *bf) {
 	addr += 4;
 	ROWL(tmpbuf, "BaseOfCode", 4, bin->nt_headers->optional_header.BaseOfCode, "x");
 	addr += 4;
-	ROWL(tmpbuf, "ImageBase", 4, bin->nt_headers->optional_header.ImageBase, "x");
-	addr += 4;
+	ROWL(tmpbuf, "ImageBase", 8, bin->nt_headers->optional_header.ImageBase, "x");
+	addr += 8;
 	ROWL(tmpbuf, "SectionAlignment", 4, bin->nt_headers->optional_header.SectionAlignment, "x");
 	addr += 4;
 	ROWL(tmpbuf, "FileAlignment", 4, bin->nt_headers->optional_header.FileAlignment, "x");
@@ -149,14 +152,14 @@ static RzPVector /*<RzBinField *>*/ *pe64_fields(RzBinFile *bf) {
 	addr += 2;
 	ROWL(tmpbuf, "DllCharacteristics", 2, bin->nt_headers->optional_header.DllCharacteristics, "x");
 	addr += 2;
-	ROWL(tmpbuf, "SizeOfStackReserve", 4, bin->nt_headers->optional_header.SizeOfStackReserve, "x");
-	addr += 4;
-	ROWL(tmpbuf, "SizeOfStackCommit", 4, bin->nt_headers->optional_header.SizeOfStackCommit, "x");
-	addr += 4;
-	ROWL(tmpbuf, "SizeOfHeapReserve", 4, bin->nt_headers->optional_header.SizeOfHeapReserve, "x");
-	addr += 4;
-	ROWL(tmpbuf, "SizeOfHeapCommit", 4, bin->nt_headers->optional_header.SizeOfHeapCommit, "x");
-	addr += 4;
+	ROWL(tmpbuf, "SizeOfStackReserve", 8, bin->nt_headers->optional_header.SizeOfStackReserve, "x");
+	addr += 8;
+	ROWL(tmpbuf, "SizeOfStackCommit", 8, bin->nt_headers->optional_header.SizeOfStackCommit, "x");
+	addr += 8;
+	ROWL(tmpbuf, "SizeOfHeapReserve", 8, bin->nt_headers->optional_header.SizeOfHeapReserve, "x");
+	addr += 8;
+	ROWL(tmpbuf, "SizeOfHeapCommit", 8, bin->nt_headers->optional_header.SizeOfHeapCommit, "x");
+	addr += 8;
 	ROWL(tmpbuf, "LoaderFlags", 4, bin->nt_headers->optional_header.LoaderFlags, "x");
 	addr += 4;
 	ROWL(tmpbuf, "NumberOfRvaAndSizes", 4, bin->nt_headers->optional_header.NumberOfRvaAndSizes, "x");
@@ -445,12 +448,9 @@ static RzStructuredData *pe64_structure(RzBinFile *bf) {
 
 #define RzBinPEObj struct PE_(rz_bin_pe_obj_t)
 static inline int find_section(RzBinPEObj *bin, PE_DWord rva) {
-	PE_DWord section_base;
-	int i, section_size;
-	for (i = 0; i < bin->num_sections; i++) {
-		section_base = bin->sections[i].vaddr;
-		section_size = bin->sections[i].vsize;
-		if (rva >= section_base && rva < section_base + section_size) {
+	for (int i = 0; i < bin->num_sections; i++) {
+		const struct rz_bin_pe_section_t *section = &bin->sections[i];
+		if (rva >= section->vaddr && rva - section->vaddr < section->vsize) {
 			return i;
 		}
 	}
@@ -521,6 +521,9 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 	const struct rz_bin_pe_section_t *unwind_data_section = NULL;
 
 	const ut64 end = RZ_MIN(rz_buf_size(bin->b), pdata->paddr + pdata->size);
+	// Every scope belongs to one function, so there are not more than fit into the file.
+	// Otherwise many functions could use the same large table.
+	ut64 scopes_left = rz_buf_size(bin->b) / sizeof(PE64_SCOPE_RECORD);
 
 	for (offset = paddr; offset < end; offset += sizeof(PE64_RUNTIME_FUNCTION)) {
 		PE64_RUNTIME_FUNCTION rfcn = { 0 };
@@ -530,7 +533,11 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 		}
 		ut32 savedBeginOff = rfcn.BeginAddress;
 		ut32 savedEndOff = rfcn.EndAddress;
-		while (suc && rfcn.UnwindData & 1) {
+		for (size_t depth = 0; suc && rfcn.UnwindData & 1; depth++) {
+			if (depth >= UNWIND_CHAIN_LIMIT) {
+				suc = false;
+				break;
+			}
 			ut64 paddr = rva_to_paddr(pdata, rfcn.UnwindData & ~1);
 			suc = read_pe64_runtime_function(bin->b, paddr, &rfcn, bin->big_endian);
 		}
@@ -560,12 +567,19 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 		if (info.Flags & PE64_UNW_FLAG_CHAININFO) {
 			savedBeginOff = rfcn.BeginAddress;
 			savedEndOff = rfcn.EndAddress;
+			size_t depth = 0;
 			do {
+				if (++depth > UNWIND_CHAIN_LIMIT) {
+					info.Flags = 0;
+					break;
+				}
 				if (!read_pe64_runtime_function(bin->b, exceptionDataOff, &rfcn, bin->big_endian)) {
 					break;
 				}
 				unwind_data_section = get_section(bin, unwind_data_section, rfcn.UnwindData);
 				if (!unwind_data_section) {
+					// the data of the handler can not be found
+					info.Flags = 0;
 					break;
 				}
 				unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
@@ -573,11 +587,15 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 				if (!suc || info.Version != 1) {
 					break;
 				}
-				while (suc && (unwind_data_paddr & 1)) {
+				for (size_t indirections = 0; suc && (unwind_data_paddr & 1); indirections++) {
+					if (indirections >= UNWIND_CHAIN_LIMIT) {
+						suc = false;
+						break;
+					}
 					suc = read_pe64_runtime_function(bin->b, unwind_data_paddr & ~1, &rfcn, bin->big_endian);
 					unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
 				}
-				if (!suc || info.Version != 1) {
+				if (!suc) {
 					break;
 				}
 				sizeOfCodeEntries = info.CountOfCodes % 2 ? info.CountOfCodes + 1 : info.CountOfCodes;
@@ -601,11 +619,14 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 		if (!rz_buf_read_ble32_at(bin->b, exceptionDataOff, &tbl.Count, bin->big_endian)) {
 			continue;
 		}
-		const ut64 last_scope_addr = RZ_MIN(rz_buf_size(bin->b), unwind_data_section->paddr + unwind_data_section->size) - sizeof(PE64_SCOPE_RECORD);
+		const ut64 scopes_end = RZ_MIN(rz_buf_size(bin->b), unwind_data_section->paddr + unwind_data_section->size);
 		PE64_SCOPE_RECORD scope;
 		ut64 scopeRecOff = exceptionDataOff + sizeof(tbl);
-		int i;
-		for (i = 0; i < tbl.Count && scopeRecOff <= last_scope_addr; i++, scopeRecOff += sizeof(PE64_SCOPE_RECORD)) {
+		for (ut32 i = 0; i < tbl.Count && scopeRecOff + sizeof(scope) <= scopes_end; i++, scopeRecOff += sizeof(PE64_SCOPE_RECORD)) {
+			if (!scopes_left) {
+				return tc_vec;
+			}
+			scopes_left--;
 			if (!read_pe64_scope_record(bin->b, scopeRecOff, &scope, bin->big_endian)) {
 				break;
 			}

@@ -89,6 +89,9 @@ bool PE_(rz_bin_pe_has_canary)(RzBinPEObj *bin) {
 	PE_(image_load_config_directory)
 	config_dir = { 0 };
 	ut64 load_cfg_va = bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress;
+	if (!load_cfg_va) {
+		return false;
+	}
 	ut64 load_cfg_pa = PE_(bin_pe_rva_to_paddr)(bin, load_cfg_va);
 	if (!read_image_load_config_directory(bin->b, load_cfg_pa, &config_dir)) {
 		return false;
@@ -507,7 +510,7 @@ static inline bool image_import_directory_is_empty(const PE_(image_import_direct
 	return !(dir->FirstThunk || dir->Name || dir->TimeDateStamp || dir->Characteristics || dir->ForwarderChain);
 }
 
-RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin) {
+RZ_IPI RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin) {
 	if (!bin) {
 		return NULL;
 	}
@@ -572,7 +575,7 @@ int PE_(rz_bin_pe_get_image_size)(RzBinPEObj *bin) {
 	return bin->nt_headers->optional_header.SizeOfImage;
 }
 
-struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin) {
+RZ_IPI struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin) {
 	struct rz_bin_pe_addr_t *entry = NULL;
 	int i;
 	ut64 base_addr = PE_(rz_bin_pe_get_image_base)(bin);

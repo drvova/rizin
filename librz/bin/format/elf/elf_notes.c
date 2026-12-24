@@ -270,7 +270,7 @@ static bool parse_register_note(ELFOBJ *bin, RzVector /*<RzBinElfNote>*/ *notes,
 	note->type = n_type;
 
 	note->prstatus.regstate_size = layout->regsize;
-	note->prstatus.regstate = RZ_NEWS(ut8, layout->regsize);
+	note->prstatus.regstate = RZ_NEWS0(ut8, layout->regsize);
 	if (!note->prstatus.regstate) {
 		return false;
 	}
@@ -293,18 +293,16 @@ static bool get_note_file(ELFOBJ *bin, RzBinElfNoteFile *file, ut64 *offset) {
 	ut64 tmp = *offset;
 	if (!get_note_file_aux(bin, file, offset)) {
 		RZ_LOG_WARN("Failed to read NT_FILE at 0x%" PFMT64x ".\n", tmp);
+		return false;
 	}
 
 	return true;
 }
 
 static bool set_note_file(ELFOBJ *bin, RzBinElfNoteFile *file, ut64 *offset, char *name) {
-	if (!get_note_file(bin, file, offset)) {
-		return false;
-	}
-
+	// The note owns the name, also if it is not complete.
 	file->file = name;
-	return true;
+	return get_note_file(bin, file, offset);
 }
 
 static bool parse_note_file(ELFOBJ *bin, RzVector /*<RzBinElfNote>*/ *notes, Elf_(Nhdr) * note_segment_header, ut64 offset) {
@@ -539,7 +537,6 @@ RZ_BORROW RzBinElfPrStatusLayout *Elf_(rz_bin_elf_get_regset_layout)(RZ_NONNULL 
 		if (n_type == NT_FPREGSET) {
 			off = FP_LAYOUT | X86;
 		} else {
-			rz_warn_if_reached();
 			return NULL;
 		}
 		break;
@@ -547,7 +544,6 @@ RZ_BORROW RzBinElfPrStatusLayout *Elf_(rz_bin_elf_get_regset_layout)(RZ_NONNULL 
 		if (n_type == NT_FPREGSET) {
 			off = FP_LAYOUT | X86_64;
 		} else {
-			rz_warn_if_reached();
 			return NULL;
 		}
 		break;
@@ -555,7 +551,6 @@ RZ_BORROW RzBinElfPrStatusLayout *Elf_(rz_bin_elf_get_regset_layout)(RZ_NONNULL 
 		if (n_type == NT_FPREGSET && bin->ehdr.e_ident[EI_CLASS] == ELFCLASS32) {
 			off = M68K_FP;
 		} else {
-			rz_warn_if_reached();
 			return NULL;
 		}
 		break;
@@ -567,7 +562,6 @@ RZ_BORROW RzBinElfPrStatusLayout *Elf_(rz_bin_elf_get_regset_layout)(RZ_NONNULL 
 		if (n_type == NT_FPREGSET) {
 			off = elf_get_prstatus_layout_mips(bin, true);
 		} else {
-			rz_warn_if_reached();
 			return NULL;
 		}
 		break;
@@ -575,7 +569,6 @@ RZ_BORROW RzBinElfPrStatusLayout *Elf_(rz_bin_elf_get_regset_layout)(RZ_NONNULL 
 		if (n_type == NT_FPREGSET) {
 			off = FP_LAYOUT | SPARC;
 		} else {
-			rz_warn_if_reached();
 			return NULL;
 		}
 		break;
@@ -583,7 +576,6 @@ RZ_BORROW RzBinElfPrStatusLayout *Elf_(rz_bin_elf_get_regset_layout)(RZ_NONNULL 
 		if (n_type == NT_FPREGSET) {
 			off = FP_LAYOUT | SPARC_V8PLUS;
 		} else {
-			rz_warn_if_reached();
 			return NULL;
 		}
 		break;

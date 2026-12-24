@@ -4242,6 +4242,7 @@ ARM32 relocations:
 #define R_RISCV_NUM 59
 
 /* RISCV Tags */
+#define T_RISCV_file               1 // attributes of the whole file, not of a section or symbol
 #define T_RISCV_stack_align        4
 #define T_RISCV_arch               5
 #define T_RISCV_unaligned_access   6
@@ -4576,8 +4577,8 @@ ARM32 relocations:
  * I struggle to find the documentation for it.
  */
 #define R_SPARC_BITMASK_DISP32    0xffffffff
-#define R_SPARC_BITMASK_D2_DISP8  0x00101fe0
-#define R_SPARC_BITMASK_D2_DISP14 0x00201fff
+#define R_SPARC_BITMASK_D2_DISP8  0x00181fe0
+#define R_SPARC_BITMASK_D2_DISP14 0x00303fff
 #define R_SPARC_BITMASK_IMM5      0x0000001f
 #define R_SPARC_BITMASK_IMM6      0x0000003f
 #define R_SPARC_BITMASK_IMM7      0x0000007f

@@ -42,7 +42,7 @@ typedef struct symbols_metadata_t { // 0x40
 
 // header starts at offset 0 and ends at offset 0x40
 static SymbolsHeader parseHeader(RzBuffer *buf) {
-	ut8 b[64];
+	ut8 b[64] = { 0 };
 	SymbolsHeader sh = { 0 };
 	(void)rz_buf_read_at(buf, 0, b, sizeof(b));
 	sh.magic = rz_read_le32(b);
@@ -175,7 +175,7 @@ static RzBinSymbol *bin_symbol_from_symbol(RzCoreSymCacheElement *element, RzCor
 		} else if (s->name) {
 			sym->name = rz_str_dup(s->name);
 		} else if (s->mangled_name) {
-			sym->name = s->mangled_name;
+			sym->name = rz_str_dup(s->mangled_name);
 		}
 		sym->paddr = s->paddr;
 		sym->vaddr = rz_coresym_cache_element_pa2va(element, s->paddr);
@@ -347,7 +347,7 @@ static RzBinInfo *coresyms_info(RzBinFile *bf) {
 }
 
 static bool coresyms_check_buffer(RzBuffer *b) {
-	ut8 buf[4];
+	ut8 buf[4] = { 0 };
 	rz_buf_read_at(b, 0, buf, sizeof(buf));
 	return !memcmp(buf, "\x02\xff\x01\xff", 4);
 }

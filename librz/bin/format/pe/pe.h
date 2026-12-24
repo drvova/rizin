@@ -214,7 +214,7 @@ bool PE_(rz_bin_pe_get_debug_data)(RzBinPEObj *bin, SDebugInfo *res);
 
 // pe_exports.c
 int PE_(bin_pe_init_exports)(RzBinPEObj *bin);
-struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin);
+RZ_IPI struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin);
 
 // pe_hdr.c
 int PE_(bin_pe_init_hdr)(RzBinPEObj *bin);
@@ -223,7 +223,7 @@ int PE_(bin_pe_init_hdr)(RzBinPEObj *bin);
 int PE_(bin_pe_init_imports)(RzBinPEObj *bin);
 int PE_(read_image_import_directory)(RzBuffer *b, ut64 addr, PE_(image_import_directory) * import_dir);
 int PE_(read_image_delay_import_directory)(RzBuffer *b, ut64 addr, PE_(image_delay_import_directory) * directory);
-struct rz_bin_pe_import_t *PE_(rz_bin_pe_get_imports)(RzBinPEObj *bin);
+RZ_IPI struct rz_bin_pe_import_t *PE_(rz_bin_pe_get_imports)(RzBinPEObj *bin);
 
 // pe_relocs.c
 int PE_(bin_pe_init_relocs)(RZ_NONNULL RzBinPEObj *bin);
@@ -251,14 +251,14 @@ bool PE_(rz_bin_pe_has_canary)(RzBinPEObj *bin);
 struct rz_bin_pe_addr_t *PE_(check_unknow)(RzBinPEObj *bin);
 struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin);
 struct rz_bin_pe_addr_t *PE_(check_mingw)(RzBinPEObj *bin);
-struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin);
+RZ_IPI struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin);
 struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_main_vaddr)(RzBinPEObj *bin);
 int PE_(rz_bin_pe_get_image_size)(RzBinPEObj *bin);
-RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin);
+RZ_IPI RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin);
 ut64 PE_(rz_bin_pe_get_image_base)(RzBinPEObj *bin);
 
 // pe_overlay.c
-int PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size);
+ut64 PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size);
 int PE_(bin_pe_init_overlay)(RzBinPEObj *bin);
 
 // pe_rsrc.c
@@ -268,7 +268,7 @@ int PE_(bin_pe_init_resource)(RzBinPEObj *bin);
 
 // pe_section.c
 int PE_(bin_pe_init_sections)(RzBinPEObj *bin);
-void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t **sects);
+RZ_IPI void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t **sects);
 RzList /*<char *>*/ *PE_(section_flag_to_rzlist)(ut64 flag);
 struct rz_bin_pe_section_t *PE_(rz_bin_pe_get_sections)(RzBinPEObj *bin);
 
@@ -286,6 +286,6 @@ int PE_(bin_pe_init_tls)(RzBinPEObj *bin);
 PE_DWord PE_(bin_pe_rva_to_paddr)(RzBinPEObj *bin, PE_DWord rva);
 PE_DWord PE_(bin_pe_rva_to_va)(RzBinPEObj *bin, PE_DWord rva);
 PE_DWord PE_(bin_pe_va_to_rva)(RzBinPEObj *bin, PE_DWord va);
-void *PE_(rz_bin_pe_free)(RzBinPEObj *bin);
+RZ_IPI void *PE_(rz_bin_pe_free)(RzBinPEObj *bin);
 RzBinPEObj *PE_(rz_bin_pe_new)(const char *file, bool verbose);
-RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose);
+RZ_IPI RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose);

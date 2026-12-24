@@ -59,7 +59,7 @@ static bool verify_phdr_entry(ELFOBJ *bin, RzBinObjectLoadOptions *options, Elf_
 		ret = false;
 	}
 
-	if (entry->p_flags == PT_LOAD && (!entry->p_memsz || entry->p_filesz > entry->p_memsz)) {
+	if (entry->p_type == PT_LOAD && (!entry->p_memsz || entry->p_filesz > entry->p_memsz)) {
 		RZ_LOG_WARN("phdr entry: p_memsz and/or p_filesz are invalid for a PT_LOAD segment.\n");
 		ret = false;
 	}
@@ -129,12 +129,12 @@ static size_t get_number_of_segments(ELFOBJ *bin, RzVector /*<Elf_(Shdr)>*/ *sec
 		return 0;
 	}
 
-	Elf_(Shdr) *section = rz_vector_index_ptr(sections, 0);
-	if (!section) {
+	if (rz_vector_empty(sections)) {
 		RZ_LOG_WARN("Failed to fetch the number of segments from the section 0.\n");
 		return 0;
 	}
 
+	Elf_(Shdr) *section = rz_vector_index_ptr(sections, 0);
 	return section->sh_info;
 }
 
@@ -167,7 +167,7 @@ RZ_OWN RzVector /*<RzBinElfSegment>*/ *Elf_(rz_bin_elf_segments_new)(RZ_NONNULL 
 	return get_segments_from_phdr(bin, count, options);
 }
 
-bool Elf_(rz_bin_elf_has_segments)(RZ_NONNULL ELFOBJ *bin) {
+RZ_IPI bool Elf_(rz_bin_elf_has_segments)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, false);
 	return bin->segments;
 }

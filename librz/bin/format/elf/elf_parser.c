@@ -20,7 +20,7 @@
 #include "elf_parser.h"
 #include "bin/p/bin_elf.inc"
 
-ut64 elf_reloc_targets_vfile_size(ELFOBJ *obj) {
+RZ_IPI ut64 elf_reloc_targets_vfile_size(ELFOBJ *obj) {
 	return Elf_(rz_bin_elf_get_relocs_count)(obj) * reloc_target_size(obj);
 }
 
@@ -71,10 +71,10 @@ void elf_patch_relocs_elfobj_only(ELFOBJ *obj, RzBuffer *bin_buf, ut64 baseaddr)
 				if (Elf_(rz_bin_elf_is_arm_binary_supporting_thumb)(obj) && RZ_STR_EQ(symbol->type, RZ_BIN_TYPE_FUNC_STR) && Elf_(rz_bin_elf_is_thumb_addr)(sym_addr)) {
 					Elf_(rz_bin_elf_fix_arm_thumb_addr)(&sym_addr);
 				}
+				sym_size = symbol->size;
 			} else {
 				sym_addr = rz_bin_reloc_target_builder_get_target(targets, reloc->sym);
 			}
-			sym_size = symbol->size;
 		}
 		Elf_(rz_bin_elf_patch_relocation)(obj, reloc, sym_addr, sym_size, baddr, sym_addr, got_addr);
 		reloc->target_vaddr = sym_addr;
@@ -84,7 +84,7 @@ void elf_patch_relocs_elfobj_only(ELFOBJ *obj, RzBuffer *bin_buf, ut64 baseaddr)
 	rz_buf_sparse_set_write_mode(obj->buf_patched, RZ_BUF_SPARSE_WRITE_MODE_THROUGH);
 }
 
-RzPVector /*<RzBinMap *>*/ *patched_maps_elf_only(ELFOBJ *obj, ut64 psize, RzBuffer *obj_buf, ut64 baseaddr, const char *patches_vfile_name, const char *reloc_vfile_name) {
+RZ_IPI RzPVector /*<RzBinMap *>*/ *patched_maps_elf_only(ELFOBJ *obj, ut64 psize, RzBuffer *obj_buf, ut64 baseaddr, const char *patches_vfile_name, const char *reloc_vfile_name) {
 	if (!obj) {
 		return NULL;
 	}
@@ -138,7 +138,7 @@ RzPVector /*<RzBinSection *>*/ *elf_sections(RzBinFile *bf) {
 	return sections(bf);
 }
 
-RzPVector /*<RzBinSymbol *>*/ *elf_symbols_obj(void *elf_obj) {
+RZ_IPI RzPVector /*<RzBinSymbol *>*/ *elf_symbols_obj(void *elf_obj) {
 	return symbols_obj(elf_obj);
 }
 
@@ -154,7 +154,7 @@ RzBinInfo *elf_info(RzBinFile *bf) {
 	return info(bf);
 }
 
-RzStructuredData *elf_structure(ELFOBJ *bin) {
+RZ_IPI RzStructuredData *elf_structure(ELFOBJ *bin) {
 	return Elf_(rz_bin_elf_ehdr)(bin);
 }
 
@@ -186,7 +186,7 @@ void elf_destroy(RzBinFile *bf) {
 	return destroy(bf);
 }
 
-int elf_check_buffer_aux(RzBuffer *buf) {
+RZ_IPI int elf_check_buffer_aux(RzBuffer *buf) {
 	return check_buffer_aux(buf);
 }
 
@@ -198,7 +198,7 @@ RzPVector /*<RzBinMap *>*/ *elf_maps_unpatched_obj(void *elf_obj, size_t size) {
 	return maps_unpatched_obj(elf_obj, size);
 }
 
-RzBinAddr *elf_addr_new_from_paddr(ELFOBJ *bin, ut64 paddr) {
+RZ_IPI RzBinAddr *elf_addr_new_from_paddr(ELFOBJ *bin, ut64 paddr) {
 	return rz_bin_addr_new_from_paddr(bin, paddr);
 }
 
@@ -210,7 +210,7 @@ ut64 elf_get_got_addr(ELFOBJ *bin) {
 	return get_got_addr(bin);
 }
 
-RzPVector /*<RzBinSection *>*/ *elf_sections_obj(ELFOBJ *obj, size_t psize) {
+RZ_IPI RzPVector /*<RzBinSection *>*/ *elf_sections_obj(ELFOBJ *obj, size_t psize) {
 	return sections_obj(obj, psize);
 }
 
@@ -218,6 +218,6 @@ void elf_patch_relocs_obj(ELFOBJ *bin, ut64 baddr, RzBuffer *patch_buf) {
 	patch_relocs_obj(bin, baddr, patch_buf);
 }
 
-RzPVector /*<RzBinReloc *>*/ *elf_relocs_obj(ELFOBJ *obj, ut64 baddr, RzBuffer *patch_buf) {
+RZ_IPI RzPVector /*<RzBinReloc *>*/ *elf_relocs_obj(ELFOBJ *obj, ut64 baddr, RzBuffer *patch_buf) {
 	return relocs_obj(obj, baddr, patch_buf);
 }

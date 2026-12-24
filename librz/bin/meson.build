@@ -331,10 +331,26 @@ rz_bin_sources = [
 
 if use_odin
   subdir('odin')
-  # The plugins and the file formats are still in C.
+  # Only the other plugins and file formats are still in C.
+  odin_formats = ['elf', 'mach0', 'objc', 'pe', 'xnu']
+  odin_plugins = [
+    'p/bin_cgc.c',
+    'p/bin_dyldcache.c',
+    'p/bin_elf.c',
+    'p/bin_elf64.c',
+    'p/bin_mach0.c',
+    'p/bin_mach064.c',
+    'p/bin_pe.c',
+    'p/bin_pe64.c',
+    'p/bin_symbols.c',
+    'p/bin_xnu_kernelcache.c',
+    'p/bin_xtr_fatmach0.c',
+    'p/bin_xtr_sep64.c',
+  ]
   c_sources = []
   foreach source : rz_bin_sources
-    if source.startswith('p/') or source.startswith('format/')
+    parts = source.split('/')
+    if parts[0] == 'format' and parts[1] not in odin_formats or parts[0] == 'p' and source not in odin_plugins
       c_sources += source
     endif
   endforeach

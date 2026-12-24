@@ -79,6 +79,14 @@ typedef struct _RKmodInfo {
 #define KEXT_INFER_PSIZE(index, i) \
 	((i + 1 < index->length) ? index->entries[i + 1]->range.offset - index->entries[i]->range.offset : UT64_MAX)
 
+/// Fields of a kext which were found in the prelink info
+#define KEXT_HAS_TYPE     (1 << 0)
+#define KEXT_HAS_ADDRESS  (1 << 1)
+#define KEXT_HAS_SIZE     (1 << 2)
+#define KEXT_HAS_MOD_INFO (1 << 3)
+#define KEXT_HAS_NAME     (1 << 4)
+#define KEXT_HAS_ALL      (KEXT_HAS_TYPE | KEXT_HAS_ADDRESS | KEXT_HAS_SIZE | KEXT_HAS_MOD_INFO | KEXT_HAS_NAME)
+
 #define RZ_K_CONSTRUCTOR_TO_ENTRY  0
 #define RZ_K_CONSTRUCTOR_TO_SYMBOL 1
 
@@ -137,6 +145,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *o, RzBuffer *buf, Sdb *sdb) 
 	(&opts);
 	struct MACH0_(obj_t) *main_mach0 = MACH0_(new_buf)(fbuf, &opts);
 	if (!main_mach0) {
+		rz_buf_free(fbuf);
 		return false;
 	}
 
@@ -171,6 +180,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *o, RzBuffer *buf, Sdb *sdb) 
 	obj->cache_buf = fbuf;
 	obj->pa2va_exec = prelink_range->pa2va_exec;
 	obj->pa2va_data = prelink_range->pa2va_data;
+	free(prelink_range);
 
 	o->bin_obj = obj;
 
@@ -181,9 +191,10 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *o, RzBuffer *buf, Sdb *sdb) 
 	return true;
 
 beach:
-	rz_buf_free(fbuf);
+	rz_rebase_info_free(rebase_info);
 	MACH0_(mach0_free)
 	(main_mach0);
+	rz_buf_free(fbuf);
 	return false;
 }
 
@@ -287,7 +298,9 @@ static RzList /*<RKext *>*/ *filter_kexts(RzXNUKernelCacheObj *obj) {
 	RzCFKeyValue *item;
 	rz_list_foreach (obj->prelink_info->pairs, iter, item) {
 		if (!strcmp(item->key, "_PrelinkInfoDictionary")) {
-			kext_array = (RzCFValueArray *)item->value;
+			if (item->value->type == RZ_CF_ARRAY) {
+				kext_array = (RzCFValueArray *)item->value;
+			}
 			break;
 		}
 	}
@@ -303,15 +316,19 @@ static RzList /*<RKext *>*/ *filter_kexts(RzXNUKernelCacheObj *obj) {
 
 	bool is_sorted = true;
 	RKext *prev_kext = NULL;
-	RzCFValueDict *kext_item;
-	rz_list_foreach (kext_array->values, iter, kext_item) {
+	RzCFValue *kext_value;
+	rz_list_foreach (kext_array->values, iter, kext_value) {
+		if (kext_value->type != RZ_CF_DICT) {
+			continue;
+		}
+		RzCFValueDict *kext_item = (RzCFValueDict *)kext_value;
 		RKext *kext = RZ_NEW0(RKext);
 		if (!kext) {
-			RZ_FREE(kexts);
+			rz_list_free(kexts);
 			return NULL;
 		}
 
-		int kext_incomplete = 5;
+		ut32 found = 0;
 		RzListIter *internal_iter;
 		rz_list_foreach (kext_item->pairs, internal_iter, item) {
 			if (!strcmp(item->key, "CFBundlePackageType")) {
@@ -322,19 +339,19 @@ static RzList /*<RKext *>*/ *filter_kexts(RzXNUKernelCacheObj *obj) {
 				if (strcmp(type->value, "KEXT")) {
 					break;
 				}
-				kext_incomplete--;
+				found |= KEXT_HAS_TYPE;
 			}
 
 			if (!strcmp(item->key, "_PrelinkExecutableLoadAddr")) {
 				if (item->value->type == RZ_CF_INTEGER) {
-					kext_incomplete--;
+					found |= KEXT_HAS_ADDRESS;
 					kext->vaddr = ((RzCFValueInteger *)item->value)->value;
 					kext->range.offset = kext->vaddr - obj->pa2va_exec;
 				}
 			}
 
 			if (!strcmp(item->key, "_PrelinkExecutableSize")) {
-				kext_incomplete--;
+				found |= KEXT_HAS_SIZE;
 				if (item->value->type == RZ_CF_INTEGER) {
 					kext->range.size = ((RzCFValueInteger *)item->value)->value;
 				} else {
@@ -344,7 +361,7 @@ static RzList /*<RKext *>*/ *filter_kexts(RzXNUKernelCacheObj *obj) {
 
 			if (!strcmp(item->key, "_PrelinkKmodInfo")) {
 				if (item->value->type == RZ_CF_INTEGER) {
-					kext_incomplete--;
+					found |= KEXT_HAS_MOD_INFO;
 					kext->mod_info = ((RzCFValueInteger *)item->value)->value;
 					kext->mod_info -= obj->pa2va_data;
 				}
@@ -352,21 +369,16 @@ static RzList /*<RKext *>*/ *filter_kexts(RzXNUKernelCacheObj *obj) {
 
 			if (!strcmp(item->key, "CFBundleIdentifier")) {
 				if (item->value->type == RZ_CF_STRING) {
-					kext_incomplete--;
+					found |= KEXT_HAS_NAME;
 					kext->name = ((RzCFValueString *)item->value)->value;
 				}
 			}
 		}
 
-		if (kext_incomplete) {
+		if (found != KEXT_HAS_ALL) {
 			rz_kext_free(kext);
 			continue;
 		}
-
-		if (prev_kext && kext->vaddr < prev_kext->vaddr) {
-			is_sorted = false;
-		}
-		prev_kext = kext;
 
 		kext->mach0 = create_kext_mach0(obj, kext);
 		if (!kext->mach0) {
@@ -375,6 +387,11 @@ static RzList /*<RKext *>*/ *filter_kexts(RzXNUKernelCacheObj *obj) {
 		}
 
 		rz_kext_fill_text_range(kext);
+
+		if (prev_kext && kext->vaddr < prev_kext->vaddr) {
+			is_sorted = false;
+		}
+		prev_kext = kext;
 
 		rz_list_push(kexts, kext);
 	}
@@ -556,7 +573,7 @@ static RzList /*<RKext *>*/ *kexts_from_load_commands(RzXNUKernelCacheObj *obj) 
 
 	ut64 length = rz_buf_size(obj->cache_buf);
 
-	ut32 cursor = sizeof(struct MACH0_(mach_header));
+	ut64 cursor = sizeof(struct MACH0_(mach_header));
 	for (i = 0; i < ncmds && cursor < length; i++) {
 		ut32 cmdtype;
 		if (!rz_buf_read_le32_at(obj->cache_buf, cursor, &cmdtype)) {
@@ -568,6 +585,11 @@ static RzList /*<RKext *>*/ *kexts_from_load_commands(RzXNUKernelCacheObj *obj) 
 		if (!rz_buf_read_le32_at(obj->cache_buf, cursor + 4, &cmdsize)) {
 			rz_list_free(kexts);
 			return NULL;
+		}
+
+		if (cmdsize < sizeof(struct load_command)) {
+			// it would loop on the same command for ncmds (up to UT32_MAX) times
+			break;
 		}
 
 		if (cmdtype != LC_FILESET_ENTRY) {
@@ -593,7 +615,7 @@ static RzList /*<RKext *>*/ *kexts_from_load_commands(RzXNUKernelCacheObj *obj) 
 			continue;
 		}
 
-		char *padded_name = calloc(1, padded_name_length);
+		char *padded_name = calloc(1, (size_t)padded_name_length + 1);
 		if (!padded_name) {
 			goto beach;
 		}
@@ -676,33 +698,30 @@ static void rz_kext_fill_text_range(RKext *kext) {
 }
 
 static int kexts_sort_vaddr_func(const void *a, const void *b, void *user) {
-	RKext *A = (RKext *)a;
-	RKext *B = (RKext *)b;
-	int vaddr_compare = A->vaddr - B->vaddr;
-	if (vaddr_compare == 0) {
-		return A->text_range.size - B->text_range.size;
+	const RKext *A = a;
+	const RKext *B = b;
+	if (A->vaddr != B->vaddr) {
+		return A->vaddr < B->vaddr ? -1 : 1;
 	}
-	return vaddr_compare;
+	return A->text_range.size < B->text_range.size ? -1 : A->text_range.size > B->text_range.size;
 }
 
-static RKextIndex *rz_kext_index_new(RzList /*<RKext *>*/ *kexts) {
+static RKextIndex *rz_kext_index_new(RZ_OWN RzList /*<RKext *>*/ *kexts) {
 	if (!kexts) {
 		return NULL;
 	}
 
 	int length = rz_list_length(kexts);
-	if (!length) {
-		return NULL;
-	}
-
-	RKextIndex *index = RZ_NEW0(RKextIndex);
+	RKextIndex *index = length ? RZ_NEW0(RKextIndex) : NULL;
 	if (!index) {
+		rz_list_free(kexts);
 		return NULL;
 	}
 
 	index->entries = malloc(length * sizeof(RKext *));
 	if (!index->entries) {
 		RZ_FREE(index);
+		rz_list_free(kexts);
 		return NULL;
 	}
 
@@ -714,6 +733,9 @@ static RKextIndex *rz_kext_index_new(RzList /*<RKext *>*/ *kexts) {
 	}
 	index->length = i;
 
+	// the index owns the kexts now
+	kexts->free = NULL;
+	rz_list_free(kexts);
 	return index;
 }
 
@@ -729,8 +751,8 @@ static void rz_kext_index_free(RKextIndex *index) {
 		index->entries[i] = NULL;
 	}
 
-	index->length = 0;
-	RZ_FREE(index);
+	free(index->entries);
+	free(index);
 }
 
 static RKext *rz_kext_index_vget(RKextIndex *index, ut64 vaddr) {
@@ -1262,7 +1284,7 @@ static void symbols_from_mach0(RzPVector /*<RzBinSymbol *>*/ *ret, struct MACH0_
 	}
 	int i;
 	for (i = 0; !symbols[i].last; i++) {
-		if (!symbols[i].name[0] || symbols[i].addr < 100) {
+		if (RZ_STR_ISEMPTY(symbols[i].name) || symbols[i].addr < 100) {
 			continue;
 		}
 		RzBinSymbol *sym = RZ_NEW0(RzBinSymbol);
@@ -1336,7 +1358,7 @@ static RzList /*<RzBinSymbol *>*/ *resolve_syscalls(RzXNUKernelCacheObj *obj, ut
 		cursor += 8;
 	}
 
-	if (cursor >= end) {
+	if (cursor + sizeof(ut64) > end) {
 		goto beach;
 	}
 
@@ -1733,6 +1755,7 @@ static RStubsInfo *get_stubs_info(struct MACH0_(obj_t) * mach0, ut64 paddr, RzXN
 
 	RStubsInfo *stubs_info = RZ_NEW0(RStubsInfo);
 	if (!stubs_info) {
+		free(sections);
 		return NULL;
 	}
 
@@ -1809,13 +1832,10 @@ static void rz_kernel_cache_free(RzXNUKernelCacheObj *obj) {
 		MACH0_(mach0_free)
 		(obj->mach0);
 		obj->mach0 = NULL;
-		obj->cache_buf = NULL;
 	}
 
-	if (obj->cache_buf) {
-		rz_buf_free(obj->cache_buf);
-		obj->cache_buf = NULL;
-	}
+	rz_buf_free(obj->patched_buf);
+	rz_buf_free(obj->cache_buf);
 
 	if (obj->prelink_info) {
 		rz_cf_value_dict_free(obj->prelink_info);

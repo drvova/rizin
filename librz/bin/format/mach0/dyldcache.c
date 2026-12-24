@@ -483,6 +483,8 @@ RZ_API objc_cache_opt_info *rz_dyldcache_get_objc_opt_info(RzBinFile *bf, RzDyld
 		if (!rz_buf_read_le64_at(cache->buf, scoffs_offset + 16, &sel_string_end) || sel_string_end == sel_string_base) {
 			break;
 		}
+		// several images can have the same name
+		free(result);
 		result = RZ_NEW0(objc_cache_opt_info);
 		if (!result) {
 			break;
@@ -689,11 +691,13 @@ static RzList /*<RzDyldBinImage *>*/ *create_cache_bins(RzDyldCache *cache) {
 	if (target_libs) {
 		target_lib_names = rz_str_split_list(target_libs, ":", 0);
 		if (!target_lib_names) {
+			free(target_libs);
 			rz_list_free(bins);
 			return NULL;
 		}
 		deps = RZ_NEWS0(int, cache->hdr->imagesCount);
 		if (!deps) {
+			free(target_libs);
 			rz_list_free(bins);
 			rz_list_free(target_lib_names);
 			return NULL;
@@ -1064,6 +1068,11 @@ static RzDyldRebaseInfo *get_rebase_info(RzDyldCache *cache, ut64 slideInfoOffse
 		if (slide_info.page_extras_offset == 0 ||
 			slide_info.page_extras_offset > slideInfoSize ||
 			(ut64)slide_info.page_extras_offset + (ut64)slide_info.page_extras_count * 2 > slideInfoSize) {
+			return NULL;
+		}
+
+		// deltas count 4 bytes, their mask cannot cover the lowest bits of a pointer
+		if (slide_info.delta_mask & 3) {
 			return NULL;
 		}
 
@@ -1503,24 +1512,24 @@ static RzDyldLocSym *rz_dyld_locsym_new(RzDyldCache *cache) {
 			if (!large_entries) {
 				goto beach;
 			}
+			entries = large_entries;
 			if (rz_buf_fread_at(cache->buf, hdr->localSymbolsOffset + info->entriesOffset, (ut8 *)large_entries, "lii",
 				    info->entriesCount) != entries_size) {
 				RZ_LOG_ERROR("Cannot read cache_locsym_entry_large_t\n");
 				goto beach;
 			}
-			entries = large_entries;
 		} else {
 			ut64 entries_size = sizeof(cache_locsym_entry_t) * info->entriesCount;
 			cache_locsym_entry_t *regular_entries = RZ_NEWS0(cache_locsym_entry_t, info->entriesCount);
 			if (!regular_entries) {
 				goto beach;
 			}
+			entries = regular_entries;
 			if (rz_buf_fread_at(cache->buf, hdr->localSymbolsOffset + info->entriesOffset, (ut8 *)regular_entries, "iii",
 				    info->entriesCount) != entries_size) {
 				RZ_LOG_ERROR("Cannot read cache_locsym_entry_t\n");
 				goto beach;
 			}
-			entries = regular_entries;
 		}
 		RzDyldLocSym *locsym = RZ_NEW0(RzDyldLocSym);
 		if (!locsym) {

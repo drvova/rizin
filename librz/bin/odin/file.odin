@@ -64,6 +64,8 @@ rz_bin_file_free :: proc "c" (element: rawptr) {
 	util.free(rawptr(file.file))
 	rz_bin_object_free(file.o)
 	util.rz_list_free(file.xtr_data)
+	// The database contains itself when the plugin returned it as that of the object.
+	util.sdb_ns_unset(file.sdb, nil, file.sdb)
 	util.sdb_free(file.sdb)
 	if file.id != NO_ID {
 		if util.rz_id_storage_get(bin.ids, file.id) == file {
@@ -455,20 +457,6 @@ rz_bin_file_xtr_load_buffer :: proc "c" (
 	}
 	file.loadaddr = options.loadaddr
 	return file
-}
-
-// Takes ownership of the bytes if steal is set, otherwise they are copied.
-rz_bin_file_set_bytes :: proc "c" (file: ^Bin_File, bytes: [^]u8, size: u64, steal: c.bool) -> c.bool {
-	if !util.precondition(file != nil && bytes != nil) {
-		return false
-	}
-	util.rz_buf_free(file.buf)
-	if steal {
-		file.buf = util.rz_buf_new_with_pointers(bytes, size, true)
-	} else {
-		file.buf = util.rz_buf_new_with_bytes(bytes, size)
-	}
-	return file.buf != nil
 }
 
 @(export)

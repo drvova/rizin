@@ -33,13 +33,6 @@ dwarf_line :: proc "contextless" (dw: ^Dwarf) -> ^Dwarf_Line {
 	return dw.line if dw.line != nil else dw.parent.line if dw.parent != nil else nil
 }
 
-// Offsets in struct obj_t of mach0.h, which are the same for 32 and 64 bits.
-// test_dwarf_layout checks them.
-@(private = "file")
-MACH0_KV_OFFSET :: 888
-@(private = "file")
-MACH0_UUIDN_OFFSET :: 912
-
 // A binary which was opened only for its DWARF.
 @(private = "file")
 Debug_Binary :: struct {
@@ -296,8 +289,11 @@ mach0_uuid :: proc "contextless" (file: ^Bin_File) -> cstring {
 	if info == nil || info.rclass == nil || util.strcmp(info.rclass, "mach0") != 0 {
 		return nil
 	}
-	object := ([^]u8)(file.o.bin_obj)
-	count := (^c.int)(object[MACH0_UUIDN_OFFSET:])^
+	// The class of the object is not known here.
+	#assert(offset_of(Mach0_Object(u32), kv) == offset_of(Mach0_Object(u64), kv))
+	#assert(offset_of(Mach0_Object(u32), uuidn) == offset_of(Mach0_Object(u64), uuidn))
+	object := (^Mach0_Object(u64))(file.o.bin_obj)
+	count := object.uuidn
 	if count <= 0 {
 		util.rz_log(#procedure, #file, #line, .Warn, nil, "mach0 file don't contains uuid\n")
 		return nil
@@ -307,7 +303,7 @@ mach0_uuid :: proc "contextless" (file: ^Bin_File) -> cstring {
 	}
 	key: [32]u8
 	util.snprintf(&key[0], size_of(key), "uuid.%d", count - 1)
-	return util.sdb_const_get((^^util.Sdb)(object[MACH0_KV_OFFSET:])^, cstring(&key[0]))
+	return util.sdb_const_get(object.kv, cstring(&key[0]))
 }
 
 // Loads the symbols from the .dSYM directory next to a Mach-O file, if both

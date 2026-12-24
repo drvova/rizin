@@ -55,6 +55,11 @@ typedef struct _RSepApp64 {
 	ut64 unknown8;
 } RSepApp64;
 
+// limits the number of slices, real firmware images have a few dozens of them
+#define SEP64_MAX_APPS 0xffff
+// a slice needs at least this number of bytes between its address and the end of the image
+#define SEP64_MIN_SLICE_SIZE 1024
+
 typedef struct _RSepMachoInfo {
 	struct MACH0_(mach_header) * hdr;
 	ut64 total_size;
@@ -81,7 +86,7 @@ static RSepXtr64Ctx *sep64_xtr_ctx_new(RzBuffer *buf);
 static void sep64_xtr_ctx_free(void *p);
 static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, int idx);
 
-static RSepMachoInfo *mach0_info_new(RzBuffer *buf, ut64 at, ut64 max_size);
+static RSepMachoInfo *mach0_info_new(RzBuffer *buf, ut64 at, ut64 whole_size);
 static void mach0_info_free(RSepMachoInfo *info);
 
 static bool read_arm64_ins(RzBuffer *b, int idx, ut64 *result);
@@ -192,6 +197,9 @@ static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
 	RSepXtr64Ctx *ctx = bin->cur->xtr_obj;
 
 	RSepSlice64 *slice = sep64_xtr_ctx_get_slice(ctx, b, idx);
+	if (!slice) {
+		return NULL;
+	}
 	RzBinXtrData *res = rz_bin_xtrdata_new(slice->buf, slice->nominal_offset, slice->total_size, 3 + ctx->hdr->n_apps, slice->meta);
 
 	rz_buf_free(slice->buf);
@@ -212,9 +220,12 @@ static RzList /*<RzBinXtrData *>*/ *oneshotall_buffer(RzBin *bin, RzBuffer *b) {
 	}
 	rz_list_append(res, data);
 	int i;
-	for (i = 1; data && i < narch; i++) {
+	for (i = 1; i < narch; i++) {
+		// a malformed slice does not hide the others
 		data = oneshot_buffer(bin, b, i);
-		rz_list_append(res, data);
+		if (data) {
+			rz_list_append(res, data);
+		}
 	}
 	return res;
 }
@@ -241,11 +252,12 @@ static RSepXtr64Ctx *sep64_xtr_ctx_new(RzBuffer *buf) {
 		goto beach;
 	}
 
-	if (!hdr->n_apps) {
+	const ut64 apps_at = hdr_offset + sizeof(RSepHdr64);
+	const ut64 max_apps = (rz_buf_size(buf) - apps_at) / sizeof(RSepApp64);
+	if (!hdr->n_apps || hdr->n_apps > RZ_MIN(max_apps, SEP64_MAX_APPS)) {
 		goto beach;
 	}
 
-	ut64 apps_at = hdr_offset + sizeof(RSepHdr64);
 	apps = RZ_NEWS0(RSepApp64, hdr->n_apps);
 	if (!apps) {
 		goto beach;
@@ -285,7 +297,7 @@ static void sep64_xtr_ctx_free(void *p) {
 }
 
 static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, int idx) {
-	if (idx >= ctx->hdr->n_apps + 3) {
+	if (idx < 0 || idx >= ctx->hdr->n_apps + 3) {
 		return NULL;
 	}
 
@@ -304,7 +316,7 @@ static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, 
 		total_size = ctx->hdr->kernel_base_paddr;
 	} else if (idx == 1) {
 		name = rz_str_dup("kernel");
-		info = mach0_info_new(whole, ctx->hdr->kernel_base_paddr, whole_size - ctx->hdr->kernel_base_paddr);
+		info = mach0_info_new(whole, ctx->hdr->kernel_base_paddr, whole_size);
 		if (!info) {
 			goto beach;
 		}
@@ -313,7 +325,7 @@ static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, 
 		total_size = info->total_size;
 	} else if (idx == 2) {
 		name = get_proper_name(ctx->hdr->init_name);
-		info = mach0_info_new(whole, ctx->hdr->init_base_paddr, whole_size - ctx->hdr->init_base_paddr);
+		info = mach0_info_new(whole, ctx->hdr->init_base_paddr, whole_size);
 		if (!info) {
 			goto beach;
 		}
@@ -323,7 +335,7 @@ static RSepSlice64 *sep64_xtr_ctx_get_slice(RSepXtr64Ctx *ctx, RzBuffer *whole, 
 	} else {
 		int app_idx = idx - 3;
 		name = get_proper_name(ctx->apps[app_idx].app_name);
-		info = mach0_info_new(whole, ctx->apps[app_idx].phys_text, whole_size - ctx->apps[app_idx].phys_text);
+		info = mach0_info_new(whole, ctx->apps[app_idx].phys_text, whole_size);
 		if (!info) {
 			goto beach;
 		}
@@ -381,8 +393,16 @@ beach:
 	return NULL;
 }
 
-static RSepMachoInfo *mach0_info_new(RzBuffer *buf, ut64 at, ut64 max_size) {
-	rz_return_val_if_fail(max_size >= 1024, NULL);
+/**
+ * \brief Reads the header and the segments of the Mach-O file at \p at
+ * \param whole_size Size of \p buf, which limits the size of the file
+ * \return NULL if it is malformed or has no text or data segment
+ */
+static RSepMachoInfo *mach0_info_new(RzBuffer *buf, ut64 at, ut64 whole_size) {
+	if (at > whole_size || whole_size - at < SEP64_MIN_SLICE_SIZE) {
+		return NULL;
+	}
+	const ut64 max_size = whole_size - at;
 
 	RSepMachoInfo *result = NULL;
 	struct MACH0_(mach_header) *hdr = NULL;
@@ -410,23 +430,37 @@ static RSepMachoInfo *mach0_info_new(RzBuffer *buf, ut64 at, ut64 max_size) {
 	}
 
 	ut32 i;
-	ut8 *cursor = commands;
+	const ut8 *cursor = commands;
+	ut64 left = hdr->sizeofcmds;
 	for (i = 0; i < hdr->ncmds; i++) {
-		const struct load_command *cmd = (struct load_command *)cursor;
-		if (cmd->cmd == LC_SEGMENT_64) {
-			const struct MACH0_(segment_command) *seg = (struct MACH0_(segment_command) *)cursor;
-			ut64 end = seg->fileoff + seg->filesize;
-			if (total_size < end) {
-				total_size = end;
+		struct load_command cmd;
+		if (left < sizeof(cmd)) {
+			goto beach;
+		}
+		memcpy(&cmd, cursor, sizeof(cmd));
+		if (cmd.cmdsize < sizeof(cmd) || cmd.cmdsize > left) {
+			goto beach;
+		}
+		if (cmd.cmd == LC_SEGMENT_64) {
+			struct MACH0_(segment_command) seg;
+			if (cmd.cmdsize < sizeof(seg)) {
+				goto beach;
 			}
-			if (!strcmp(seg->segname, "__TEXT")) {
-				text_size = seg->filesize;
-			} else if (!strcmp(seg->segname, "__DATA")) {
-				data_offset = seg->fileoff;
-				data_size = seg->filesize;
+			memcpy(&seg, cursor, sizeof(seg));
+			// the slice is assembled in memory, so it cannot be bigger than the image
+			if (seg.fileoff > whole_size || seg.filesize > whole_size - seg.fileoff) {
+				goto beach;
+			}
+			total_size = RZ_MAX(total_size, seg.fileoff + seg.filesize);
+			if (!strncmp(seg.segname, "__TEXT", sizeof(seg.segname))) {
+				text_size = seg.filesize;
+			} else if (!strncmp(seg.segname, "__DATA", sizeof(seg.segname))) {
+				data_offset = seg.fileoff;
+				data_size = seg.filesize;
 			}
 		}
-		cursor = cursor + cmd->cmdsize;
+		cursor += cmd.cmdsize;
+		left -= cmd.cmdsize;
 	}
 
 	if (total_size == 0 || text_size == 0 || data_offset == 0 || data_size == 0) {
@@ -469,7 +503,8 @@ static void mach0_info_free(RSepMachoInfo *info) {
 static RzBuffer *extract_slice(RzBuffer *whole, RSepMachoInfo *info) {
 	ut8 *content = NULL;
 
-	content = (ut8 *)malloc(info->total_size);
+	// what is between the segments is not copied
+	content = calloc(info->total_size, 1);
 	if (!content) {
 		goto beach;
 	}
@@ -495,22 +530,15 @@ static inline void fill_metadata_info_from_hdr(RzBinXtrMetadata *meta, struct MA
 	meta->type = MACH0_(get_filetype_from_hdr)(hdr);
 }
 
+/**
+ * \brief Copies a name which is padded with spaces to 16 bytes
+ */
 static char *get_proper_name(const char *app_name) {
-	char *proper_name = calloc(13, 1);
-	if (!proper_name) {
-		return NULL;
+	size_t len = 0;
+	while (len < 16 && app_name[len] && app_name[len] != ' ') {
+		len++;
 	}
-	int i;
-
-	for (i = 12; i != -1; i--) {
-		if (app_name[i] == ' ') {
-			proper_name[i] = 0;
-		} else {
-			proper_name[i] = app_name[i];
-		}
-	}
-
-	return proper_name;
+	return rz_str_ndup(app_name, len);
 }
 
 static bool read_arm64_ins(RzBuffer *b, int idx, ut64 *result) {

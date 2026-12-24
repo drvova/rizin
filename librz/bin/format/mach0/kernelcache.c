@@ -6,11 +6,6 @@
 
 #include "kernelcache.h"
 
-typedef bool (*OnRebaseFunc)(ut64 offset, ut64 decorated_addr, void *user_data);
-static ut64 rebase_offset_to_paddr(RzXNUKernelCacheObj *obj, struct section_t *sections, ut64 offset);
-static ut64 iterate_rebase_list(RzBuffer *cache_buf, ut64 multiplier, ut64 start_offset, OnRebaseFunc func, void *user_data);
-static bool on_rebase_pointer(ut64 offset, ut64 decorated_addr, void *user);
-
 RZ_API bool rz_xnu_kernelcache_buf_is_kernelcache(RzBuffer *b) {
 	ut64 length = rz_buf_size(b);
 	if (length < sizeof(struct MACH0_(mach_header))) {
@@ -95,64 +90,6 @@ RZ_API bool rz_xnu_kernelcache_buf_is_kernelcache(RzBuffer *b) {
 	return has_kext || (has_unixthread && has_negative_vaddr);
 }
 
-static ut64 iterate_rebase_list(RzBuffer *cache_buf, ut64 multiplier, ut64 start_offset, OnRebaseFunc func, void *user_data) {
-	ut8 bytes[8];
-	ut64 cursor = start_offset;
-
-	while (true) {
-		if (rz_buf_read_at(cache_buf, cursor, bytes, 8) < 8) {
-			return UT64_MAX;
-		}
-
-		ut64 decorated_addr = rz_read_le64(bytes);
-
-		if (func) {
-			bool carry_on = func(cursor, decorated_addr, user_data);
-			if (!carry_on) {
-				break;
-			}
-		}
-
-		ut64 delta = ((decorated_addr >> 51) & 0x7ff) * multiplier;
-		if (delta == 0) {
-			break;
-		}
-		cursor += delta;
-	}
-
-	return cursor;
-}
-
-static void rebase_info_populate(RzXNUKernelCacheRebaseInfo *info, RzXNUKernelCacheObj *obj) {
-	struct section_t *sections = NULL;
-	int i = 0;
-
-	if (obj->rebase_info_populated) {
-		return;
-	}
-	obj->rebase_info_populated = true;
-
-	for (; i < info->n_ranges; i++) {
-		if (info->ranges[i].size != UT64_MAX) {
-			goto cleanup;
-		} else if (sections == NULL) {
-			if (!(sections = MACH0_(get_sections)(obj->mach0))) {
-				return;
-			}
-		}
-		info->ranges[i].offset = rebase_offset_to_paddr(obj, sections, info->ranges[i].offset);
-		ut64 end = iterate_rebase_list(obj->cache_buf, info->multiplier, info->ranges[i].offset, NULL, NULL);
-		if (end != UT64_MAX) {
-			info->ranges[i].size = end - info->ranges[i].offset + 8;
-		} else {
-			info->ranges[i].size = 0;
-		}
-	}
-
-cleanup:
-	RZ_FREE(sections);
-}
-
 static ut64 rebase_offset_to_paddr(RzXNUKernelCacheObj *obj, struct section_t *sections, ut64 offset) {
 	ut64 vaddr = obj->rebase_info->kernel_base + offset;
 	int i = 0;
@@ -164,39 +101,61 @@ static ut64 rebase_offset_to_paddr(RzXNUKernelCacheObj *obj, struct section_t *s
 	return offset;
 }
 
-typedef struct {
-	ut64 eob;
-	RzBuffer *dst;
-	RzXNUKernelCacheObj *obj;
-} RebaseCtx;
+/**
+ * \brief Turn the starts of the chains, which are offsets from the base of the kernel, into physical addresses
+ */
+static void rebase_info_populate(RzXNUKernelCacheRebaseInfo *info, RzXNUKernelCacheObj *obj) {
+	if (obj->rebase_info_populated) {
+		return;
+	}
+	obj->rebase_info_populated = true;
+
+	struct section_t *sections = MACH0_(get_sections)(obj->mach0);
+	if (!sections) {
+		return;
+	}
+	for (ut64 i = 0; i < info->n_ranges; i++) {
+		info->ranges[i].offset = rebase_offset_to_paddr(obj, sections, info->ranges[i].offset);
+	}
+	free(sections);
+}
+
+/**
+ * \brief Write the rebased pointers of the chain which starts at \p offset to \p dst
+ * \param visited A bit for each offset whose pointer was already rebased. A chain which joins another one ends there,
+ *        else overlapping chains in a malformed file would take quadratic time.
+ */
+static void rebase_chain(RzXNUKernelCacheObj *obj, RzBuffer *dst, ut8 *visited, ut64 offset) {
+	const ut64 size = rz_buf_size(obj->cache_buf);
+	while (offset < size && !(visited[offset / 8] & (1 << (offset % 8)))) {
+		visited[offset / 8] |= 1 << (offset % 8);
+		ut64 decorated_addr;
+		if (!rz_buf_read_le64_at(obj->cache_buf, offset, &decorated_addr)) {
+			return;
+		}
+		RzXNUKernelCacheParsedPointer ptr;
+		rz_xnu_kernelcache_parse_pointer(&ptr, decorated_addr, obj);
+		rz_buf_write_le64_at(dst, offset, ptr.address);
+
+		const ut64 delta = ((decorated_addr >> 51) & 0x7ff) * obj->rebase_info->multiplier;
+		if (!delta) {
+			return;
+		}
+		offset += delta;
+	}
+}
 
 static void rebase_buffer(RzXNUKernelCacheObj *obj, RzBuffer *dst) {
 	rebase_info_populate(obj->rebase_info, obj);
 
-	ut64 eob = rz_buf_size(obj->cache_buf);
-	int i = 0;
-	RebaseCtx ctx;
-	ctx.eob = eob;
-	ctx.dst = dst;
-	ctx.obj = obj;
-
-	for (; i < obj->rebase_info->n_ranges; i++) {
-		ut64 start = obj->rebase_info->ranges[i].offset;
-		if (start < eob) {
-			iterate_rebase_list(obj->cache_buf, obj->rebase_info->multiplier, start, on_rebase_pointer, &ctx);
-		}
+	ut8 *visited = calloc(1, rz_buf_size(obj->cache_buf) / 8 + 1);
+	if (!visited) {
+		return;
 	}
-}
-
-static bool on_rebase_pointer(ut64 offset, ut64 decorated_addr, void *user) {
-	RebaseCtx *ctx = user;
-	if (offset >= ctx->eob) {
-		return false;
+	for (ut64 i = 0; i < obj->rebase_info->n_ranges; i++) {
+		rebase_chain(obj, dst, visited, obj->rebase_info->ranges[i].offset);
 	}
-	RzXNUKernelCacheParsedPointer ptr;
-	rz_xnu_kernelcache_parse_pointer(&ptr, decorated_addr, ctx->obj);
-	rz_buf_write_le64_at(ctx->dst, offset, ptr.address);
-	return true;
+	free(visited);
 }
 
 RZ_API bool rz_xnu_kernelcache_parse_pointer(RzXNUKernelCacheParsedPointer *ptr, ut64 decorated_addr, RzXNUKernelCacheObj *obj) {

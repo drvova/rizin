@@ -402,6 +402,9 @@ RZ_API RzCoreSymCacheElement *rz_coresym_cache_element_new(RzBinFile *bf, RzBuff
 
 beach:
 	free(b);
+	if (!result) {
+		free(hdr);
+	}
 	rz_coresym_cache_element_free(result);
 	return NULL;
 }
