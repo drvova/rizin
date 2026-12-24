@@ -25,6 +25,7 @@ if get_option('enable_tests')
     'analysis_var',
     'analysis_xrefs',
     'annotated_code',
+    'asm_pyc',
     'axml',
     'base16',
     'base32',

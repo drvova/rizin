@@ -70,8 +70,14 @@ const char *format_extended_arg_36(ut32 oparg) {
 	return rz_str_newf("%u", oparg * (1 << 8));
 }
 
+static const char *const compare_ops[] = { "<", "<=", "==", "!=", ">", ">=" };
+
+const char *format_COMPARE_OP_312(ut32 oparg) {
+	const ut32 index = oparg >> 4;
+	return index < RZ_ARRAY_SIZE(compare_ops) ? rz_str_dup(compare_ops[index]) : NULL;
+}
+
 const char *format_COMPARE_OP_313(ut32 oparg) {
-	const char *const compare_ops[] = { "<", "<=", "==", "!=", ">", ">=" };
 	ut32 index = oparg >> 5;
 	if (index < RZ_ARRAY_SIZE(compare_ops)) {
 		if (oparg & 16) {
