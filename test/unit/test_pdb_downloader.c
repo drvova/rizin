@@ -317,6 +317,28 @@ static bool check_cab(const char **names, const ut16 *attributes, const char **e
 	mu_end;
 }
 
+static bool test_extract_failure(void) {
+	// The directory of the second file does not exist
+	const char *names[] = { "a.pdb", "sub\\b.pdb", "c.pdb" };
+	const ut16 attributes[3] = { 0 };
+	size_t size = 0;
+	ut8 *cab = cab_new(names, attributes, 3, &size);
+	char *dir = store_new();
+	char *path = rz_str_newf("%s/x.cab", dir);
+	mu_assert_true(rz_file_dump(path, cab, size, false), "write");
+	free(cab);
+	mu_assert_false(rz_bin_pdb_extract_in_folder(path, dir), "extract");
+	char *file = rz_str_newf("%s/a.pdb", dir);
+	mu_assert_true(rz_file_exists(file), "file before the error");
+	free(file);
+	file = rz_str_newf("%s/c.pdb", dir);
+	mu_assert_false(rz_file_exists(file), "file behind the error");
+	free(file);
+	free(path);
+	store_free(dir);
+	mu_end;
+}
+
 static bool test_extract(void) {
 	const ut16 plain[4] = { 0 };
 	const ut16 utf8[4] = { 0x80, 0x80, 0x80, 0x80 };
@@ -380,6 +402,7 @@ int all_tests(void) {
 	mu_run_test(test_download_path_traversal);
 	mu_run_test(test_download_bin);
 	mu_run_test(test_extract);
+	mu_run_test(test_extract_failure);
 #endif
 	mu_run_test(test_extract_errors);
 	mu_run_test(test_downloader_null);

@@ -423,6 +423,92 @@ bool test_pdb_repeated_blocks(void) {
 	mu_end;
 }
 
+// A buffer with one block that cannot be read
+
+typedef struct {
+	ut8 *data;
+	ut64 size;
+	ut64 cursor;
+	ut32 block; ///< the broken one
+} BrokenBuffer;
+
+static bool broken_init(RzBuffer *b, const void *user) {
+	b->priv = (void *)user;
+	return true;
+}
+
+static bool broken_fini(RzBuffer *b) {
+	BrokenBuffer *broken = b->priv;
+	free(broken->data);
+	free(broken);
+	return true;
+}
+
+static st64 broken_read(RzBuffer *b, ut8 *buf, ut64 len) {
+	BrokenBuffer *broken = b->priv;
+	ut64 n = 0;
+	for (; n < len && broken->cursor < broken->size; n++, broken->cursor++) {
+		if (broken->cursor / MSF_BLOCK_SIZE == broken->block) {
+			return n ? (st64)n : -1;
+		}
+		buf[n] = broken->data[broken->cursor];
+	}
+	return n;
+}
+
+static ut64 broken_get_size(RzBuffer *b) {
+	return ((BrokenBuffer *)b->priv)->size;
+}
+
+static st64 broken_seek(RzBuffer *b, st64 addr, int whence) {
+	BrokenBuffer *broken = b->priv;
+	return broken->cursor = rz_seek_offset(broken->cursor, broken->size, addr, whence);
+}
+
+static const RzBufferMethods broken_methods = {
+	.init = broken_init,
+	.fini = broken_fini,
+	.read = broken_read,
+	.get_size = broken_get_size,
+	.seek = broken_seek,
+};
+
+bool test_pdb_unreadable_block(void) {
+	ut8 info[28] = { 0 };
+	rz_write_le32(info, VC70);
+	ut8 tpi[TPI_HEADER_SIZE] = { 0 };
+	rz_write_le32(tpi + 4, TPI_HEADER_SIZE);
+	ut8 dbi[DBI_HEADER_SIZE + 22] = { 0 };
+	rz_write_le16(dbi + 20, UT16_MAX);
+	memset(dbi + DBI_HEADER_SIZE, 0xff, 22);
+	ut8 content[3 * MSF_BLOCK_SIZE];
+	memset(content, 'x', sizeof(content));
+	const TestStream streams[] = {
+		{ NULL, 0 }, { info, sizeof(info) }, { tpi, sizeof(tpi) }, { dbi, sizeof(dbi) }, { content, sizeof(content) }
+	};
+	// The content is in the blocks from 7 on, the last ones of the file
+	for (ut32 i = 0; i < 3; i++) {
+		RzBuffer *whole = msf_new(streams, RZ_ARRAY_SIZE(streams));
+		BrokenBuffer *broken = RZ_NEW0(BrokenBuffer);
+		broken->block = 7 + i;
+		broken->size = rz_buf_size(whole);
+		broken->data = malloc(broken->size);
+		rz_buf_read_at(whole, 0, broken->data, broken->size);
+		rz_buf_free(whole);
+
+		RzPdb *pdb = rz_bin_pdb_parse_from_buf(rz_buf_new_with_methods(&broken_methods, broken, RZ_BUFFER_CUSTOM));
+		mu_assert_notnull(pdb, "parse");
+		RzPdbMsfStream *stream = rz_pvector_at(pdb->streams, 4);
+		ut8 actual[sizeof(content)], expected[sizeof(content)];
+		mu_assert_eq(rz_buf_read_at(stream->stream_data, 0, actual, sizeof(actual)), sizeof(actual), "size");
+		memcpy(expected, content, sizeof(expected));
+		memset(expected + i * MSF_BLOCK_SIZE, 0, MSF_BLOCK_SIZE);
+		mu_assert_memeq(actual, expected, sizeof(expected), "zeros in place of the block, and all others");
+		rz_bin_pdb_free(pdb);
+	}
+	mu_end;
+}
+
 bool test_pdb_empty_streams(void) {
 	// Must not depend on the checks of rz_buf, which RZ_CHECKS_LEVEL can disable
 	TestPdb t;
@@ -828,6 +914,7 @@ int all_tests(void) {
 	mu_run_test(test_pdb_omap_and_pe_streams);
 	mu_run_test(test_pdb_directory_size_overflow);
 	mu_run_test(test_pdb_repeated_blocks);
+	mu_run_test(test_pdb_unreadable_block);
 	mu_run_test(test_pdb_empty_streams);
 	mu_run_test(test_pdb_module_truncated_name);
 	mu_run_test(test_pdb_vftable);

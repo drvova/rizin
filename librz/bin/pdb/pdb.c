@@ -156,7 +156,8 @@ static RzPVector /*<RzPdbMsfStream *>*/ *pdb7_extract_streams(RzPdb *pdb, RzPdbM
 			rz_pvector_set(streams, stream->stream_idx, stream);
 			continue;
 		}
-		ut8 *stream_data = (ut8 *)malloc((size_t)stream->blocks_num * pdb->super_block->block_size);
+		// Blocks which cannot be read stay zero
+		ut8 *stream_data = RZ_NEWS0(ut8, (size_t)stream->blocks_num * pdb->super_block->block_size);
 		if (!stream_data) {
 			RZ_FREE(stream);
 			rz_pvector_free(streams);
@@ -227,7 +228,7 @@ static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 	}
 
 	size_t stream_directory_len = (size_t)block_num * pdb->super_block->block_size;
-	ut8 *stream_directory = (ut8 *)malloc(stream_directory_len);
+	ut8 *stream_directory = RZ_NEWS0(ut8, stream_directory_len);
 	if (!stream_directory) {
 		RZ_FREE(block_map);
 		goto error_memory;
