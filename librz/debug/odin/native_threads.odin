@@ -217,7 +217,7 @@ native_select :: proc "c" (debug: ^Debug, pid, tid: c.int) -> c.int {
 
 // Detaches from the current process and attaches to another one.
 // rz_debug_continue_kill() finds this at run time by its name.
-@(export)
+@(export = DEBUGGER)
 linux_attach_new_process :: proc "c" (debug: ^Debug, pid: c.int) -> c.bool {
 	detach_all(debug)
 	free_native_threads(debug)
@@ -364,7 +364,7 @@ rz_debug_native_threads :: proc "c" (debug: ^Debug, pid: c.int) -> ^util.List {
 
 // Returns the address of the thread-local storage of a thread. Another thread
 // than the current one is selected for that, but only until the end.
-@(export)
+@(export = DEBUGGER)
 get_linux_tls_val :: proc "c" (debug: ^Debug, tid: c.int) -> u64 {
 	if !util.precondition(debug != nil) {
 		return 0

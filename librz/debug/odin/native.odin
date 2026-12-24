@@ -105,7 +105,7 @@ generate_core :: proc "c" (debug: ^Debug, path: cstring, destination: ^util.Buff
 	return c.bool(write_native_core(debug, destination))
 }
 
-@(export)
+@(export = DEBUGGER)
 rz_debug_plugin_native: Debug_Plugin = {
 	name        = "native",
 	license     = "LGPL3",
