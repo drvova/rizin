@@ -789,6 +789,24 @@ static bool test_trycatch_with_cycles(void) {
 	mu_end;
 }
 
+/** A function whose unwind data belongs to an address in no section has no blocks. */
+static bool test_trycatch_with_broken_chain(void) {
+	const size_t functions = DATA + 0x200;
+	const size_t unwind = DATA + 0x400;
+	RzBin *bin = rz_bin_new();
+	Image image = new_image(true, FILE_SIZE);
+	put_directory(&image, PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION, rva_of(functions), 12);
+	put_runtime_function(&image, functions, DATA_RVA, DATA_RVA + 0x100, rva_of(unwind));
+	image.data[unwind] = 1 | (PE64_UNW_FLAG_CHAININFO | PE64_UNW_FLAG_EHANDLER) << 3;
+	put_runtime_function(&image, unwind + 4, DATA_RVA, DATA_RVA + 0x100, 0x7ffffff0);
+	RzBinFile *bf = open_image(bin, &image);
+	mu_assert_notnull(bf, "opened");
+	RzPVector *blocks = rz_bin_file_get_trycatch(bf);
+	mu_assert_true(!blocks || rz_pvector_empty(blocks), "no blocks");
+	rz_bin_free(bin);
+	mu_end;
+}
+
 /** Many functions which use the same scopes do not multiply the blocks without limit. */
 static bool test_trycatch_with_shared_scopes(void) {
 	const size_t size = KIB(64);
@@ -1023,6 +1041,7 @@ static int all_tests(void) {
 	}
 	mu_run_test(test_trycatch);
 	mu_run_test(test_trycatch_with_cycles);
+	mu_run_test(test_trycatch_with_broken_chain);
 	mu_run_test(test_trycatch_with_shared_scopes);
 	mu_run_test(test_create);
 	return tests_passed != tests_run;

@@ -578,6 +578,8 @@ static RzPVector /*<RzBinTrycatch *>*/ *pe64_trycatch(RzBinFile *bf) {
 				}
 				unwind_data_section = get_section(bin, unwind_data_section, rfcn.UnwindData);
 				if (!unwind_data_section) {
+					// the data of the handler can not be found
+					info.Flags = 0;
 					break;
 				}
 				unwind_data_paddr = rva_to_paddr(unwind_data_section, rfcn.UnwindData);
