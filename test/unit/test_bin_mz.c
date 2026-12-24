@@ -347,6 +347,10 @@ static bool test_te(void) {
 	mu_assert_notnull(main_addr, "main");
 	mu_assert_eq(main_addr->vaddr, entry->vaddr + 372 + 0x20, "address of main");
 	mu_assert_eq(main_addr->paddr, entry->paddr + 372 + 0x20, "offset of main");
+	mu_assert_eq(main_addr->hvaddr, 0, "header address of main");
+	mu_assert_eq(main_addr->hpaddr, 0, "header offset of main");
+	mu_assert_eq(main_addr->type, RZ_BIN_ENTRY_TYPE_PROGRAM, "type of main");
+	mu_assert_eq(main_addr->bits, 0, "bits of main");
 	rz_bin_free(bin);
 	mu_end;
 }

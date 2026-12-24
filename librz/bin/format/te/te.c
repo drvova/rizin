@@ -193,7 +193,7 @@ RzBinAddr *rz_bin_te_get_entrypoint(struct rz_bin_te_obj_t *bin) {
 	if (!bin || !bin->header) {
 		return NULL;
 	}
-	if (!(entry = malloc(sizeof(RzBinAddr)))) {
+	if (!(entry = RZ_NEW0(RzBinAddr))) {
 		perror("malloc (entrypoint)");
 		return NULL;
 	}
