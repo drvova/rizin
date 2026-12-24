@@ -171,19 +171,6 @@ Search :: struct {
 	skip:    int,
 }
 
-// How the startup code of MSVC with SEH calls main() after pushing the arguments.
-@(private = "file", rodata)
-seh_searches := [?]Search {
-	// push eax; push dword [edi]; push dword [esi]; call
-	{{0x50, 0xff, ANY, 0xff, ANY, 0xe8}, 6},
-	// push eax; push dword [address]; push dword [address]; call
-	{{0x50, 0xff, ANY, ANY, ANY, ANY, ANY, 0xff, ANY, ANY, ANY, ANY, ANY, 0xe8}, 20},
-	// push eax; push edi; push dword [esi]; call
-	{{0x50, 0x57, 0xff, ANY, 0xe8}, 5},
-	// push edi; push esi; push dword [eax]; call
-	{{0x57, 0x56, 0xff, ANY, 0xe8}, 5},
-}
-
 @(private = "file")
 follow_seh :: proc "contextless" (code: ^Code, image_base: u32) -> bool {
 	// push the image base; call
@@ -197,7 +184,18 @@ follow_seh :: proc "contextless" (code: ^Code, image_base: u32) -> bool {
 			return true
 		}
 	}
-	for &search in seh_searches {
+	// How the startup code of MSVC with SEH calls main() after pushing the arguments.
+	searches := [?]Search {
+		// push eax; push dword [edi]; push dword [esi]; call
+		{{0x50, 0xff, ANY, 0xff, ANY, 0xe8}, 6},
+		// push eax; push dword [address]; push dword [address]; call
+		{{0x50, 0xff, ANY, ANY, ANY, ANY, ANY, 0xff, ANY, ANY, ANY, ANY, ANY, 0xe8}, 20},
+		// push eax; push edi; push dword [esi]; call
+		{{0x50, 0x57, 0xff, ANY, 0xe8}, 5},
+		// push edi; push esi; push dword [eax]; call
+		{{0x57, 0x56, 0xff, ANY, 0xe8}, 5},
+	}
+	for &search in searches {
 		if call, found := find_call(code, search.pattern, search.skip); found {
 			follow(code, call)
 			return true
