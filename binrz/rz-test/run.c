@@ -474,6 +474,19 @@ RZ_API bool rz_test_check_json_test(RzSubprocessOutput *out, RzJsonTest *test) {
 }
 
 /**
+ * \brief Get the stdout of \p proc, or NULL if it has a NUL byte, which would hide the rest of it.
+ */
+static RZ_OWN char *get_text_output(RZ_NONNULL RzSubprocess *proc) {
+	int len = 0;
+	ut8 *out = rz_subprocess_out(proc, &len);
+	if (out && rz_test_has_nul(out, len)) {
+		free(out);
+		return NULL;
+	}
+	return (char *)crlf2lf(out);
+}
+
+/**
  * \brief Runs rz-asm for each of the modes of \p test.
  *
  * \return NULL if rz-asm could not be started.
@@ -535,8 +548,8 @@ RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest 
 		if (out->as_ret != 0) {
 			goto rip;
 		}
-		char *hex = (char *)crlf2lf(rz_subprocess_out(proc, NULL));
-		size_t hexlen = strlen(hex);
+		char *hex = get_text_output(proc);
+		size_t hexlen = hex ? strlen(hex) : 0;
 		if (!hexlen) {
 			free(hex);
 			goto rip;
@@ -578,7 +591,10 @@ RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest 
 		if (out->disas_ret != 0) {
 			goto ship;
 		}
-		char *disasm = (char *)crlf2lf(rz_subprocess_out(proc, NULL));
+		char *disasm = get_text_output(proc);
+		if (!disasm) {
+			goto ship;
+		}
 		rz_str_trim(disasm);
 		rz_str_replace_char(disasm, '\n', ';');
 		out->disasm = disasm;
@@ -604,9 +620,11 @@ RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest 
 			rz_subprocess_kill(proc);
 			out->il_timeout = true;
 		} else {
-			char *il = (char *)crlf2lf(rz_subprocess_out(proc, NULL));
-			rz_str_trim(il);
-			rz_str_replace_char(il, '\n', ';');
+			char *il = get_text_output(proc);
+			if (il) {
+				rz_str_trim(il);
+				rz_str_replace_char(il, '\n', ';');
+			}
 			char *il_err = (char *)crlf2lf(rz_subprocess_err(proc, NULL));
 			rz_str_trim(il_err);
 			out->il = il;

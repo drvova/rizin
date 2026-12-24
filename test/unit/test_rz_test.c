@@ -515,6 +515,39 @@ bool test_rz_test_main(void) {
 	mu_end;
 }
 
+bool test_rz_test_run_asm_nul(void) {
+	char *root = make_test_root();
+	mu_assert_notnull(root, "test root");
+	RzAsmTest test = { .bits = 32, .disasm = "nop", .bytes = (ut8 *)"\x90", .bytes_size = 1 };
+	RzTestRunConfig config = { .bin_path = root, .timeout_ms = UT64_MAX };
+	mu_assert_true(rz_subprocess_init(), "subprocess init");
+	const struct {
+		int mode;
+		const char *il;
+		const char *script;
+		const char *script_nul;
+	} cases[] = {
+		{ RZ_ASM_TEST_MODE_ASSEMBLE, NULL, "#!/bin/sh\nprintf '90\\n'\n", "#!/bin/sh\nprintf '90\\n\\0ff'\n" },
+		{ RZ_ASM_TEST_MODE_DISASSEMBLE, NULL, "#!/bin/sh\nprintf 'nop\\n'\n", "#!/bin/sh\nprintf 'nop\\n\\0ret'\n" },
+		{ 0, "(nop)", "#!/bin/sh\nprintf '(nop)\\n'\n", "#!/bin/sh\nprintf '(nop)\\n\\0(bad)'\n" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		test.mode = cases[i].mode;
+		test.il = (char *)cases[i].il;
+		write_tool(root, "rz-asm", cases[i].script);
+		RzAsmTestOutput *out = rz_test_run_asm_test(&config, &test);
+		mu_assert_true(rz_test_check_asm_test(out, &test), "no NUL");
+		rz_test_asm_test_output_free(out);
+		write_tool(root, "rz-asm", cases[i].script_nul);
+		out = rz_test_run_asm_test(&config, &test);
+		mu_assert_false(rz_test_check_asm_test(out, &test), "output after a NUL");
+		rz_test_asm_test_output_free(out);
+	}
+	rz_subprocess_fini();
+	remove_test_root(root);
+	mu_end;
+}
+
 bool test_rz_test_run_asm_failure(void) {
 	RzAsmTest test = { .bits = 32, .disasm = "nop", .bytes = (ut8 *)"\x90", .bytes_size = 1, .il = "(nop)" };
 	RzTestRunConfig config = { .timeout_ms = UT64_MAX };
@@ -549,6 +582,7 @@ int all_tests() {
 	mu_run_test(test_rz_test_main_invalid_count);
 #if __UNIX__
 	mu_run_test(test_rz_test_main);
+	mu_run_test(test_rz_test_run_asm_nul);
 	mu_run_test(test_rz_test_run_asm_failure);
 #endif
 	return tests_passed != tests_run;
