@@ -161,14 +161,14 @@ static int debug_qnx_reg_write(RzDebug *dbg, int type, const ut8 *buf, int size)
 	libqnxr_t *desc = get_connection(dbg);
 	int buflen = 0;
 	if (!desc) {
-		return -1;
+		return false;
 	}
 	RzReg *rreg = rz_analysis_get_reg(dbg->analysis);
 	int bits = rz_analysis_get_bits(dbg->analysis);
 	RzRegItem *reg = rz_reg_get_by_role(rreg, RZ_REG_NAME_PC);
 	if (!ctx->reg_buf) {
 		// we cannot write registers before we once read them
-		return -1;
+		return false;
 	}
 	if (reg && bits != reg->size) {
 		bits = reg->size;
@@ -183,7 +183,7 @@ static int debug_qnx_reg_write(RzDebug *dbg, int type, const ut8 *buf, int size)
 	if (ctx->buf_size < buflen) {
 		ut8 *new_buf = realloc(ctx->reg_buf, buflen * sizeof(ut8));
 		if (!new_buf) {
-			return -1;
+			return false;
 		}
 		ctx->reg_buf = new_buf;
 		memset(new_buf + ctx->buf_size, 0, buflen - ctx->buf_size);

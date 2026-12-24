@@ -291,6 +291,9 @@ static bool test_debug_gdb_not_connected(void) {
 	mu_assert_false(dbg->cur->attach(dbg, 1), "attach");
 	mu_assert_false(dbg->cur->step(dbg), "step");
 	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), -1, "read registers");
+	mu_assert_true(rz_reg_set_profile_string(dbg->reg, "=PC\trip\ngpr\trip\t8\t0\t0\n"), "set profile");
+	dbg->pid = 1;
+	mu_assert_false(rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, true), "write registers");
 	mu_assert_null(dbg->cur->map_get(dbg), "maps");
 	mu_assert_null(dbg->cur->threads(dbg, 1), "threads");
 	mu_assert_null(dbg->cur->pids(dbg, 1), "processes");
@@ -317,12 +320,14 @@ static bool test_debug_gdb(void) {
 	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
 	dbg->pid = 1;
 	ut8 data[8] = { 0 };
+	mu_assert_true(rz_reg_set_profile_string(dbg->reg, "=PC\trip\ngpr\trip\t2\t0\t0\n"), "small profile");
+	mu_assert_false(rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, true), "write registers that were never read");
 	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), 8, "read registers");
 	mu_assert_memeq(data, (const ut8 *)"\1\2\3\4\5\6\7\10", 8, "registers");
 	mu_assert_true(dbg->cur->set_reg_profile(dbg, "=PC\trip\ngpr\trip\t2\t0\t0\n"), "set profile");
-	mu_assert_true(rz_reg_set_profile_string(dbg->reg, "=PC\trip\ngpr\trip\t2\t0\t0\n"), "small profile");
 	mu_assert_true(rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false), "more registers than in the profile");
 	mu_assert_eq(register_value(dbg, "rip"), 0x0201, "rip");
+	mu_assert_true(rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, true), "write registers");
 
 	RzList *maps = dbg->cur->map_get(dbg);
 	mu_assert_eq(rz_list_length(maps), MAPS_COUNT, "maps");
@@ -562,6 +567,7 @@ static bool test_debug_qnx(void) {
 	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), -1, "read registers before attaching");
 	mu_assert_true(dbg->cur->attach(dbg, 0), "attach");
 	mu_assert_true(set_profile(dbg), "profile");
+	mu_assert_false(dbg->cur->reg_write(dbg, RZ_REG_TYPE_GPR, data, 4), "write registers that were never read");
 	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), QNX_REGISTERS, "read registers");
 	mu_assert_eq(rz_read_le32(data), 7, "eax");
 	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, 4), 4, "read registers into a small buffer");
@@ -572,6 +578,7 @@ static bool test_debug_qnx(void) {
 
 	rz_io_desc_close(desc);
 	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), -1, "read registers after the file was closed");
+	mu_assert_false(dbg->cur->reg_write(dbg, RZ_REG_TYPE_GPR, data, 4), "write registers after the file was closed");
 	mu_assert_true(dbg->cur->detach(dbg, 0), "detach after the file was closed");
 	stop_child(child);
 	rz_core_free(core);

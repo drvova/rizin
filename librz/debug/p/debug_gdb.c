@@ -344,11 +344,11 @@ static int rz_debug_gdb_reg_write(RzDebug *dbg, int type, const ut8 *buf, int si
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
 	libgdbr_t *desc = check_connection(dbg);
 	if (!desc) {
-		return -1;
+		return false;
 	}
 	if (!ctx->reg_buf) {
 		// we cannot write registers before we once read them
-		return -1;
+		return false;
 	}
 	int buflen = 0;
 	RzReg *rreg = rz_analysis_get_reg(dbg->analysis);
@@ -367,7 +367,7 @@ static int rz_debug_gdb_reg_write(RzDebug *dbg, int type, const ut8 *buf, int si
 	if (ctx->buf_size < buflen) {
 		ut8 *new_buf = realloc(ctx->reg_buf, buflen * sizeof(ut8));
 		if (!new_buf) {
-			return -1;
+			return false;
 		}
 		ctx->reg_buf = new_buf;
 		memset(new_buf + ctx->buf_size, 0, buflen - ctx->buf_size);
