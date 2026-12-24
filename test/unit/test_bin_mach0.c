@@ -857,15 +857,19 @@ typedef struct {
 	RzBuffer *buf;
 } OpenedBin;
 
-// Opens the bytes as a file, relocs are patched like in rizin
-static bool open_raw(OpenedBin *o, const ut8 *raw, size_t size) {
+// Opens the buffer as a file, relocs are patched like in rizin
+static bool open_buffer(OpenedBin *o, RZ_OWN RzBuffer *buf) {
 	o->bin = rz_bin_new();
-	o->buf = rz_buf_new_with_bytes(raw, size);
+	o->buf = buf;
 	RzBinOptions opt = { 0 };
 	rz_bin_options_init(&opt, 0, 0, 0, true);
 	opt.filename = "mach0";
 	o->bf = rz_bin_open_buf(o->bin, o->buf, &opt);
 	return o->bf && o->bf->o;
+}
+
+static bool open_raw(OpenedBin *o, const ut8 *raw, size_t size) {
+	return open_buffer(o, rz_buf_new_with_bytes(raw, size));
 }
 
 static void close_raw(OpenedBin *o) {
@@ -1170,21 +1174,20 @@ bool test_mach0_buffer_with_short_reads(void) {
 	rz_write_le16(raw + fixups + 28 + 40 + 22 + (npages - 1) * 2, DYLD_CHAINED_PTR_START_NONE);
 
 	RzBuffer *parent = rz_buf_new_with_bytes(raw, sizeof(raw));
-	RzBuffer *buf = rz_buf_new_with_methods(&limited_methods, parent, RZ_BUFFER_CUSTOM);
-	struct MACH0_(obj_t) *obj = MACH0_(new_buf)(buf, NULL);
-	mu_assert_notnull(obj, "object");
+	OpenedBin o;
+	mu_assert_true(open_buffer(&o, rz_buf_new_with_methods(&limited_methods, parent, RZ_BUFFER_CUSTOM)), "open");
+	mu_assert_streq(o.bf->o->plugin->name, "mach064", "plugin");
+	const struct MACH0_(obj_t) *obj = o.bf->o->bin_obj;
 	mu_assert_notnull(obj->symtab, "symbol table");
 	mu_assert_eq(obj->symtab[nsyms - 1].n_value, nsyms, "last symbol");
-	mu_assert_eq(MACH0_(chained_imports_count)(obj), nimports, "imports");
-	struct MACH0_(chained_import_t) import = { 0 };
-	mu_assert_true(MACH0_(get_chained_import)(obj, nimports - 1, &import), "last import");
-	mu_assert_eq(import.lib_ordinal, nimports, "library of the last import");
+	mu_assert_eq(rz_vector_len(&obj->chained_fixups.imports), nimports, "imports");
+	const struct dyld_chained_import *import = rz_vector_index_ptr(&obj->chained_fixups.imports, nimports - 1);
+	mu_assert_eq(import->lib_ordinal, nimports, "library of the last import");
 	const struct rz_dyld_chained_starts_in_segment *starts = obj->chained_fixups.starts[0];
 	mu_assert_notnull(starts, "starts");
 	mu_assert_eq(starts->page_count, npages, "pages");
 	mu_assert_eq(starts->page_start[npages - 1], DYLD_CHAINED_PTR_START_NONE, "last page");
-	MACH0_(mach0_free)(obj);
-	rz_buf_free(buf);
+	close_raw(&o);
 	rz_buf_free(parent);
 	mu_end;
 }

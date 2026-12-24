@@ -3,7 +3,7 @@
 
 #include <rz_util.h>
 #include "../../librz/bin/format/xnu/rz_cf_dict.h"
-#include "../../subprojects/yxml/yxml.h"
+#include <yxml.h>
 #include "minunit.h"
 
 static RzCFValueDict *parse_data(const char *b64) {

@@ -7,7 +7,7 @@
 
 #include <rz_bin.h>
 #include "minunit.h"
-#include "../../librz/bin/format/pe/pemixed.h"
+#include "../../librz/bin/format/pe/pe.h"
 #include "../../librz/bin/format/pe/pe64.h"
 
 #define check_offset(type, member, offset) mu_assert_eq(offsetof(type, member), offset, #type "." #member)
@@ -507,13 +507,6 @@ static bool test_pe_pointer_layout(void) {
 	check_offset(struct Pe64_rz_bin_pe_obj_t, is_signed, 265);
 	check_offset(struct Pe64_rz_bin_pe_obj_t, hash, 272);
 	check_size(struct Pe64_rz_bin_pe_obj_t, 280);
-	check_offset(struct rz_bin_pemixed_obj_t, file, 0);
-	check_offset(struct rz_bin_pemixed_obj_t, size, 8);
-	check_offset(struct rz_bin_pemixed_obj_t, sub_bin_dos, 16);
-	check_offset(struct rz_bin_pemixed_obj_t, sub_bin_native, 24);
-	check_offset(struct rz_bin_pemixed_obj_t, sub_bin_net, 32);
-	check_offset(struct rz_bin_pemixed_obj_t, b, 40);
-	check_size(struct rz_bin_pemixed_obj_t, 48);
 	mu_end;
 }
 #endif
