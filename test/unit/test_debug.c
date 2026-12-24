@@ -23,6 +23,7 @@ bool test_rz_debug_use(void) {
 
 	res = rz_debug_use(dbg, "null");
 	mu_assert_eq(res, true, "rz_debug_use () failed");
+	mu_assert_true(dbg->bits == RZ_SYS_BITS_32 || dbg->bits == RZ_SYS_BITS_64, "bits are the size of a word");
 
 	rz_debug_free(dbg);
 	mu_end;

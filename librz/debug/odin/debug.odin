@@ -186,7 +186,9 @@ supported_bits :: proc "contextless" (supported: c.int, bits: c.int, current: c.
 	if supported == 0 {
 		return 0
 	}
-	if supported & wanted != 0 {
+	// RZ_SYS_BITS, the initial value, can have both, but Debug.bits is used as the
+	// size of a word.
+	if supported & wanted != 0 && wanted != (BITS_32 | BITS_64) {
 		return wanted
 	}
 	return BITS_64 if supported & BITS_64 != 0 else BITS_32

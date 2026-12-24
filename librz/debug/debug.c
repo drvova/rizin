@@ -514,7 +514,8 @@ RZ_API bool rz_debug_set_arch(RzDebug *dbg, const char *arch, int bits) {
 		}
 		if (!dbg->cur->bits) {
 			dbg->bits = dbg->cur->bits;
-		} else if (!(dbg->cur->bits & dbg->bits)) {
+		} else if (!(dbg->cur->bits & dbg->bits) || dbg->bits == (RZ_SYS_BITS_32 | RZ_SYS_BITS_64)) {
+			// RZ_SYS_BITS, the initial value, can have both, but dbg->bits is used as the size of a word
 			dbg->bits = dbg->cur->bits & RZ_SYS_BITS_64;
 			if (!dbg->bits) {
 				dbg->bits = dbg->cur->bits & RZ_SYS_BITS_32;

@@ -316,6 +316,8 @@ static bool test_debug_gdb(void) {
 	RzDebug *dbg = core->dbg;
 	RzIODesc *desc = open_server(core, "gdb", serve_gdb, &child);
 	mu_assert_notnull(desc, "open");
+	// As after the native plugin, so the registers are not read yet
+	dbg->reason.type = RZ_DEBUG_REASON_DEAD;
 	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
 	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
 	dbg->pid = 1;

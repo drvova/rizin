@@ -742,7 +742,9 @@ bool all_tests(void) {
 	mu_run_test(test_io_procpid);
 	mu_run_test(test_io_shm);
 	mu_run_test(test_io_gdb);
-	mu_run_test(test_io_qnx_refused);
+	if (WITH_GPL) {
+		mu_run_test(test_io_qnx_refused);
+	}
 	mu_run_test(test_io_winkd_close);
 	mu_run_test(test_io_winedbg);
 	// These plugins are only placeholders without the native debugger.
