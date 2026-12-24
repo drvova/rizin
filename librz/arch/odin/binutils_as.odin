@@ -15,6 +15,9 @@ import util "rz:util/odin"
 OUTPUT_SIZE :: 4096
 
 @(private = "file")
+O_RDONLY :: 0
+
+@(private = "file")
 BEGIN_MARK :: "BEGINMARK"
 @(private = "file")
 END_MARK :: "ENDMARK"
@@ -39,7 +42,7 @@ write_source :: proc "contextless" (fd: posix.FD, header, instructions: cstring)
 // Set the bytes to the ones between the marks. Returns their number.
 @(private = "file")
 read_output :: proc "contextless" (op: ^Asm_Op, path: cstring) -> (size: c.int, ok: bool) {
-	fd := posix.FD(util.rz_sys_open(path, transmute(c.int)posix.O_Flags{}, 0o644))
+	fd := posix.FD(util.rz_sys_open(path, O_RDONLY, 0o644))
 	if fd < 0 {
 		return 0, false
 	}

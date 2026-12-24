@@ -236,8 +236,8 @@ is_lea :: proc "contextless" (text: [^]u8) -> bool {
 	return next != 0 && next != '\n'
 }
 
-// Flags of the plugins of binaries, whose names contain no '.', are only used if
-// they are an entry point.
+// A name without a '.', like the one of a flag which the user has set, is only
+// shown for an entry point.
 @(private = "file")
 is_shown_flag :: proc "contextless" (item: ^flag.Flag_Item) -> bool {
 	return(

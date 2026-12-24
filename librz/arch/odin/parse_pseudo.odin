@@ -9,8 +9,8 @@ import "core:c/libc"
 import util "rz:util/odin"
 
 // Mirrors RzPseudoGrammar. The digits in grammar are replaced by the tokens of
-// the instruction, where 0 is the mnemonic. A '#' and the characters after it up
-// to the next white space are ignored, so that "1 = 2 << #16" is possible.
+// the instruction, where 0 is the mnemonic. The digits after a '#', which is
+// removed, are kept up to the next white space, as in "1 = 2 << #16".
 Pseudo_Grammar :: struct {
 	mnemonic:        cstring,
 	mnemonic_length: c.size_t,
