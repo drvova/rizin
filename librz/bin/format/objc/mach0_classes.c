@@ -150,12 +150,13 @@ static mach0_ut va2pa(mach0_ut p, ut32 *offset, ut32 *left, RzBinFile *bf) {
 		return bin->va2pa(p, offset, left, bin->user);
 	}
 
+	if (!bin->sections_cache) {
+		// this fills the cache and returns a copy of it
+		rz_pvector_free(rz_bin_plugin_mach.sections(bf));
+	}
 	const RzPVector *sctns = bin->sections_cache;
 	if (!sctns) {
-		sctns = rz_bin_plugin_mach.sections(bf);
-		if (!sctns) {
-			return 0;
-		}
+		return 0;
 	}
 
 	addr = p;

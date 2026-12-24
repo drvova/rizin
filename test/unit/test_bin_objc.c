@@ -375,6 +375,30 @@ bool test_objc_relative_methods(void) {
 	mu_end;
 }
 
+bool test_objc_sections_not_loaded(void) {
+	Image img;
+	Parsed p;
+	init_image(&img, 64, false, "Foo");
+	if (!parse_image(&p, &img)) {
+		return false;
+	}
+	// an object whose sections were not requested before the classes
+	RzBinObject *object = p.bf->o;
+	RzBinObject fresh = *object;
+	Sdb *sdb = sdb_new0();
+	mu_assert_true(object->plugin->load_buffer(p.bf, &fresh, p.bf->buf, sdb), "load");
+	p.bf->o = &fresh;
+	RzPVector *classes = parse_classes_64(p.bf, NULL);
+	mu_assert_notnull(classes, "classes");
+	mu_assert_eq(rz_pvector_len(classes), rz_pvector_len(p.classes), "a category and a class");
+	rz_pvector_free(classes);
+	object->plugin->destroy(p.bf);
+	p.bf->o = object;
+	sdb_free(sdb);
+	parsed_fini(&p);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_objc_class);
 	mu_run_test(test_objc_swift_class_name);
@@ -383,6 +407,7 @@ int all_tests() {
 	mu_run_test(test_objc_truncated_classlist);
 	mu_run_test(test_objc_cycles);
 	mu_run_test(test_objc_relative_methods);
+	mu_run_test(test_objc_sections_not_loaded);
 	return tests_passed != tests_run;
 }
 
