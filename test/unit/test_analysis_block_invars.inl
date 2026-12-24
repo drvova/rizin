@@ -15,6 +15,15 @@ static bool block_check_invariants(RzAnalysis *analysis) {
 		}
 		last_start = block->addr;
 
+		ut64 max_end = block->addr + block->size;
+		for (size_t i = 0; i < 2; i++) {
+			if (block->_rb.child[i]) {
+				ut64 child_end = container_of (block->_rb.child[i], RzAnalysisBlock, _rb)->_max_end;
+				max_end = RZ_MAX (max_end, child_end);
+			}
+		}
+		mu_assert_eq (block->_max_end, max_end, "maximum end in the tree of blocks");
+
 		mu_assert ("block->ref < 1, but it is still in the tree", block->ref >= 1);
 		mu_assert ("block->ref < rz_list_length (block->fcns)", block->ref >= rz_list_length (block->fcns));
 

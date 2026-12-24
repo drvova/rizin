@@ -120,7 +120,7 @@ RZ_API void rz_analysis_function_free(void *_fcn) {
 	if (ht_up_find(analysis->ht_addr_fun, fcn->addr, NULL) == _fcn) {
 		ht_up_delete(analysis->ht_addr_fun, fcn->addr);
 	}
-	if (ht_sp_find(analysis->ht_name_fun, fcn->name, NULL) == _fcn) {
+	if (fcn->name && ht_sp_find(analysis->ht_name_fun, fcn->name, NULL) == _fcn) {
 		ht_sp_delete(analysis->ht_name_fun, fcn->name);
 	}
 

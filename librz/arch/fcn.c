@@ -145,6 +145,29 @@ static bool isInvalidMemory(RzAnalysis *analysis, const ut8 *buf, int len) {
 	return !memcmp(buf, "\xff\xff\xff\xff", RZ_MIN(len, 4));
 }
 
+/**
+ * \brief Check if \p fcn can be found by its address, unlike a function that is not added yet.
+ */
+static bool is_registered(const RzAnalysisFunction *fcn) {
+	return rz_analysis_get_function_at(fcn->analysis, fcn->addr) == fcn;
+}
+
+/**
+ * \brief Move the entry of a function, and its registration if it has one.
+ * \return false if another registered function is in the way of a registered one
+ */
+static bool move_entry(RzAnalysisFunction *fcn, ut64 addr) {
+	if (is_registered(fcn)) {
+		return rz_analysis_function_relocate(fcn, addr);
+	}
+	fcn->addr = addr;
+	return true;
+}
+
+static bool can_move_entry(const RzAnalysisFunction *fcn, ut64 addr) {
+	return !is_registered(fcn) || !rz_analysis_get_function_at(fcn->analysis, addr);
+}
+
 static bool isSymbolNextInstruction(RzAnalysis *analysis, RzAnalysisOp *op) {
 	rz_return_val_if_fail(analysis && op && analysis->flb.get_at, false);
 
@@ -416,12 +439,12 @@ static bool regs_exist(RzAnalysisValue *src, RzAnalysisValue *dst) {
 static int skip_hp(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisOp *op, RzAnalysisBlock *bb, ut64 addr,
 	char *tmp_buf, int oplen, int un_idx, int *idx) {
 	// this step is required in order to prevent infinite recursion in some cases
-	if ((addr + un_idx - oplen) == fcn->addr) {
+	if ((addr + un_idx - oplen) == fcn->addr && can_move_entry(fcn, fcn->addr + oplen)) {
 		// use addr instead of op->addr to mark repeat
 		if (!analysis->flb.exist_at(analysis->flb.f, "skip", 4, addr)) {
 			snprintf(tmp_buf + 5, MAX_FLG_NAME_SIZE - 6, "%" PFMT64u, addr);
 			analysis->flb.set(analysis->flb.f, tmp_buf, addr, oplen);
-			fcn->addr += oplen;
+			move_entry(fcn, fcn->addr + oplen);
 			rz_analysis_block_relocate(bb, bb->addr + oplen, bb->size - oplen);
 			*idx = un_idx;
 			return 1;
@@ -567,6 +590,7 @@ static bool fcn_takeover_block_recursive_followthrough_cb(RzAnalysisBlock *block
 	while (!rz_list_empty(block->fcns)) {
 		RzAnalysisFunction *other_fcn = rz_list_first_val(block->fcns);
 		if (other_fcn->addr == block->addr) {
+			rz_analysis_block_unref(block);
 			return false;
 		}
 		// Steal vars from this block
@@ -1035,8 +1059,9 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			RzFlagItem *fi = analysis->flb.get_at(analysis->flb.f, addr, false);
 			if (!fi || strncmp(fi->name, "sym.", 4)) {
 				if ((addr + delay.un_idx - oplen) == fcn->addr) {
-					if (rz_analysis_block_relocate(bb, bb->addr + oplen, bb->size - oplen)) {
-						fcn->addr += oplen;
+					if (can_move_entry(fcn, fcn->addr + oplen) &&
+						rz_analysis_block_relocate(bb, bb->addr + oplen, bb->size - oplen)) {
+						move_entry(fcn, fcn->addr + oplen);
 						idx = delay.un_idx;
 						goto repeat;
 					}
@@ -1050,9 +1075,10 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				/* fall through */
 			case RZ_ANALYSIS_OP_TYPE_TRAP:
 			case RZ_ANALYSIS_OP_TYPE_ILL:
-				if (rz_analysis_block_relocate(bb, at + op.size, bb->size)) {
+				if (can_move_entry(fcn, at + op.size) &&
+					rz_analysis_block_relocate(bb, at + op.size, bb->size)) {
 					addr = at + op.size;
-					fcn->addr = addr;
+					move_entry(fcn, addr);
 					goto repeat;
 				}
 			}
@@ -1092,6 +1118,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				// If previous instruction was a jump there would already be a split.
 				// So setting jump here shouldn't overwrite any real jumps.
 				bb->jump = at;
+				rz_analysis_block_update_hash(bb);
 				rz_analysis_block_unref(bb);
 				item->block = bb = next;
 				next->sp_entry = sp;
@@ -1827,7 +1854,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			if (dst_is_variadic && !op_is_cmp) {
 				has_variadic_reg = false;
 			} else if (op_is_cmp) {
-				if (op.src[0] && op.src[0]->reg && (op.dst->reg == op.src[0]->reg) && dst_is_variadic) {
+				if (dst_is_variadic && op.src[0] && op.src[0]->reg && op.dst->reg == op.src[0]->reg) {
 					fcn->is_variadic = true;
 				}
 			}
@@ -2808,14 +2835,14 @@ static void update_vars_analysis(RzAnalysisFunction *fcn, RzAnalysisBlock *block
 	if (!buf) {
 		return;
 	}
-	if (analysis->iob.read_at(analysis->iob.io, from, buf, len) < len) {
+	if (!analysis->iob.read_at(analysis->iob.io, from, buf, len)) {
 		free(buf);
 		return;
 	}
 	RzAnalysisOp op = { 0 };
 	for (cur_addr = from; cur_addr < to; cur_addr += opsz, len -= opsz) {
 		rz_analysis_op_init(&op);
-		int ret = rz_analysis_op(analysis, &op, cur_addr, buf, len, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL);
+		int ret = rz_analysis_op(analysis, &op, cur_addr, buf + (cur_addr - from), len, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL);
 		if (ret < 1 || op.size < 1) {
 			rz_analysis_op_fini(&op);
 			break;
@@ -2848,7 +2875,7 @@ static void clear_bb_vars(RzAnalysisFunction *fcn, RzAnalysisBlock *bb, ut64 fro
 			rz_pvector_foreach (vars_clone, v) {
 				rz_analysis_var_remove_access_at((RzAnalysisVar *)*v, addr);
 			}
-			rz_pvector_clear(vars_clone);
+			rz_pvector_free(vars_clone);
 		}
 	}
 }
@@ -2883,7 +2910,7 @@ static void update_analysis(RzAnalysis *analysis, RzList /*<RzAnalysisFunction *
 				i++;
 				continue;
 			}
-			HtUP *o_visited = ht_up_find(reachable, fcn->addr, NULL);
+			HtUP *o_visited = ht_up_find(reachable, (ut64)(size_t)fcn, NULL);
 			if (!ht_up_find_kv(o_visited, bb->addr, NULL)) {
 				// Avoid removing blocks that were already not reachable
 				i++;
@@ -2903,6 +2930,10 @@ static void update_analysis(RzAnalysis *analysis, RzList /*<RzAnalysisFunction *
 	analysis->opt.jmpmid = old_jmpmid;
 }
 
+/**
+ * \param reachable Addresses of the blocks which were reachable before the first removal, for each function.
+ *        The key is the pointer, because the entry of a function can move.
+ */
 static void calc_reachable_and_remove_block(RzList /*<RzAnalysisFunction *>*/ *fcns, RzAnalysisFunction *fcn, RzAnalysisBlock *bb, HtUP *reachable) {
 	clear_bb_vars(fcn, bb, bb->addr, bb->addr + bb->size);
 	if (!rz_list_contains(fcns, fcn)) {
@@ -2911,8 +2942,11 @@ static void calc_reachable_and_remove_block(RzList /*<RzAnalysisFunction *>*/ *f
 		// Calculate reachable blocks from the start of function
 		HtUP *ht = ht_up_new(NULL, NULL);
 		BlockRecurseCtx ctx = { fcn, ht };
-		rz_analysis_block_recurse(rz_analysis_get_block_at(fcn->analysis, fcn->addr), mark_as_visited, &ctx);
-		ht_up_insert(reachable, fcn->addr, ht);
+		RzAnalysisBlock *entry = rz_analysis_get_block_at(fcn->analysis, fcn->addr);
+		if (entry) {
+			rz_analysis_block_recurse(entry, mark_as_visited, &ctx);
+		}
+		ht_up_insert(reachable, (ut64)(size_t)fcn, ht);
 	}
 	fcn->ninstr -= bb->ninstr;
 	rz_analysis_function_remove_block(fcn, bb);
@@ -2986,6 +3020,9 @@ RZ_API void rz_analysis_function_update_analysis(RzAnalysisFunction *fcn) {
 /**
  * \brief Returns vector of all function arguments
  *
+ * The vector has NULL at the positions of unknown arguments.
+ * Updates the number of arguments of \p fcn.
+ *
  * \param a RzAnalysis instance
  * \param fcn Function
  */
@@ -3015,6 +3052,7 @@ RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_args(RzAnaly
 		rz_pvector_free(tmp);
 		return NULL;
 	}
+	fcn->argnum = 0;
 	rz_pvector_foreach (tmp, it) {
 		var = *it;
 		if (rz_analysis_var_is_arg(var)) {
@@ -3026,7 +3064,8 @@ RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_args(RzAnaly
 					continue;
 				}
 			} else {
-				argnum = fcn->argnum;
+				// behind all registers, some of them can be missing
+				argnum = rz_pvector_len(args);
 			}
 			// pvector api is a bit ugly here, essentially we make a (possibly sparse) array
 			// where each var is assigned at its argnum
@@ -3091,12 +3130,13 @@ RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_get_arg_idx(RZ_NONNULL RzAn
 		RZ_LOG_VERBOSE("Function %s has no arguments\n", f->name);
 		return NULL;
 	}
-	if (rz_pvector_len(args) < index) {
+	if (rz_pvector_len(args) <= index) {
 		RZ_LOG_VERBOSE("Function %s has less arguments (%zu) than requested (%zu)\n",
 			f->name, rz_pvector_len(args), index);
-		return NULL;
 	}
-	return rz_pvector_at(args, index);
+	RzAnalysisVar *var = rz_pvector_at(args, index);
+	rz_pvector_free(args);
+	return var;
 }
 
 static int typecmp(const void *a, const void *b, void *user) {
