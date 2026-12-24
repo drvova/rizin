@@ -332,6 +332,114 @@ bool test_rz_parse_filter_lea_truncated_output_no_oob(void) {
 	mu_end;
 }
 
+static bool filter_is(FilterSubstCtx *ctx, RzFlag *flags, RzAnalysisHint *hint, ut64 addr, const char *operand, const char *expected) {
+	// An exact allocation, so that writing past its end is found.
+	char *data = rz_str_dup(operand);
+	char str[256] = "";
+	rz_parse_filter(ctx->p, addr, flags, hint, data, str, sizeof(str), false);
+	free(data);
+	mu_assert_streq(str, expected, operand);
+	return true;
+}
+
+// The operand is replaced by a longer one, whose capacity is not known.
+bool test_rz_parse_filter_registers(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+	ctx.p->subreg = true;
+	mu_assert_true(filter_is(&ctx, NULL, NULL, 0, "mov rdi, rsi", "mov A0, A1"), "x86");
+	// The register R0 has the role R0, and A has the role A0.
+	rz_analysis_use(ctx.analysis, "bpf");
+	mu_assert_true(filter_is(&ctx, NULL, NULL, 0, "mov R0, 1", "mov R0, 1"), "role with the name of its register");
+	rz_analysis_use(ctx.analysis, "cbpf");
+	mu_assert_true(filter_is(&ctx, NULL, NULL, 0, "tax A", "tax R00"), "role which contains its register");
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+bool test_rz_parse_filter_relative(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+	ctx.p->subtail = true;
+	ctx.p->minval = 0;
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 5, "jmp 5", "jmp $$"), "replacement is longer");
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0x100000005, "cmp 0x100000001, eax", "cmp ..1, eax"), "replacement is shorter");
+	// The rest of the operand is searched, not the remains of the longer one.
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0x100000005, "cmp 0x100000001,1,0x8000", "cmp ..1,..1,loc.sub_8000"), "number after a replacement");
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+bool test_rz_parse_filter_brackets(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+	ctx.p->subrel_addr = 0x8000;
+	rz_parse_use(ctx.p, "arm.pseudo");
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0, "ldr r0, [0x8000]", "ldr r0, loc.sub_8000"), "ldr");
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0, "0x8000]", "loc.sub_8000"), "no bracket before the number");
+	rz_parse_use(ctx.p, "x86.pseudo");
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0, "lea rax, [0x8000]", "lea rax, loc.sub_8000"), "lea");
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0, "lea x\x1b, [0x8000]", "lea x\x1b, loc.sub_8000"), "escape character before the bracket");
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+bool test_rz_parse_filter_labels_and_spaces(void) {
+	FilterSubstCtx ctx;
+	mu_assert_true(filter_subst_ctx_init(&ctx), "ctx init");
+	ctx.p->label_get = rz_analysis_function_get_label_at;
+	RzAnalysisFunction *fcn = rz_analysis_create_function(ctx.analysis, "fcn.x", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *block = rz_analysis_create_block(ctx.analysis, 0x1000, 0x20);
+	rz_analysis_function_add_block(fcn, block);
+	rz_analysis_block_unref(block);
+	rz_analysis_function_set_label(fcn, "lab", 0x1010);
+	mu_assert_true(filter_is(&ctx, NULL, NULL, 0, "call 0x1000", "call fcn.x"), "function without flags");
+
+	RzSpace *space = rz_flag_space_set(ctx.flags, "ports");
+	mu_assert_notnull(rz_flag_set(ctx.flags, "port.a", 0x2000, 1), "flag in a space");
+	ctx.p->flagspace = space;
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0, "jmp 0x1010", "jmp 0x1010"), "label is not in the space");
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0, "jmp 0x2000", "jmp port.a"), "flag in the space");
+	ctx.p->notin_flagspace = space;
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0, "jmp 0x1010", "jmp .lab"), "label is not in the excluded space");
+	mu_assert_true(filter_is(&ctx, ctx.flags, NULL, 0, "jmp 0x2000", "jmp 0x2000"), "flag in the excluded space");
+	filter_subst_ctx_fini(&ctx);
+	mu_end;
+}
+
+bool test_rz_parse_filter_hint_without_analysis(void) {
+	RzParse *p = rz_parse_new();
+	p->minval = INT_MAX;
+	RzAnalysisHint hint = { .immbase = 10 };
+	char data[] = "mov eax, 0x10";
+	char str[32];
+	rz_parse_filter(p, 0, NULL, &hint, data, str, sizeof(str), false);
+	mu_assert_streq(str, "mov eax, 16", "decimal");
+	char *dup = rz_parse_filter_dup(p, 0, "mov eax, 0x10");
+	mu_assert_streq_free(dup, "mov eax, 0x10", "operand is returned without a plugin which filters");
+	rz_parse_free(p);
+	mu_end;
+}
+
+static bool upper_assemble(RzParse *p, char *data, char *str) {
+	strcpy(data, str);
+	rz_str_case(data, true);
+	return true;
+}
+
+bool test_rz_parse_assemble(void) {
+	RzParsePlugin plugin = { .name = "upper", .assemble = upper_assemble };
+	RzParse *p = rz_parse_new();
+	rz_parse_plugin_add(p, &plugin);
+	mu_assert_true(rz_parse_use(p, "upper"), "use plugin");
+	char data[64] = "";
+	char str[] = "ab;c;def;g";
+	mu_assert_true(rz_parse_assemble(p, data, str), "assemble");
+	mu_assert_streq(data, "AB\nC\nDEF\nG", "all parts");
+	rz_parse_free(p);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_parse_filter_ansi_truncation_no_partial_escape);
 	mu_run_test(test_rz_parse_filter_ansi_truncation_realistic_symbol);
@@ -341,6 +449,12 @@ int all_tests() {
 	mu_run_test(test_rz_parse_filter_plain_varname_hex_tail_not_number);
 	mu_run_test(test_rz_parse_filter_maxflagnamelen_lea_no_oob);
 	mu_run_test(test_rz_parse_filter_lea_truncated_output_no_oob);
+	mu_run_test(test_rz_parse_filter_registers);
+	mu_run_test(test_rz_parse_filter_relative);
+	mu_run_test(test_rz_parse_filter_brackets);
+	mu_run_test(test_rz_parse_filter_labels_and_spaces);
+	mu_run_test(test_rz_parse_filter_hint_without_analysis);
+	mu_run_test(test_rz_parse_assemble);
 	return tests_passed != tests_run;
 }
 
