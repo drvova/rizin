@@ -197,7 +197,7 @@ read_image :: proc "contextless" (buffer: ^util.Buffer, object: ^Bootimg_Object)
 // Load an image. The result has to be released with bootimg_free(). Returns nil if the
 // header is truncated or has an unknown version.
 bootimg_new :: proc "contextless" (buffer: ^util.Buffer) -> ^Bootimg_Object {
-	object := cache_new(Bootimg_Object)
+	object := new_zeroed(Bootimg_Object)
 	if object == nil {
 		return nil
 	}

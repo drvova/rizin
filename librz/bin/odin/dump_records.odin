@@ -8,27 +8,6 @@ package rz_bin
 import "base:intrinsics"
 import util "rz:util/odin"
 
-// Reads a little endian record without padding. It fails if not all of its bytes can be
-// read, then the record can be changed.
-dump_read :: #force_inline proc "contextless" (buffer: ^util.Buffer, offset: u64, record: ^$T) -> bool {
-	return pe_read(buffer, offset, record) && dump_has_bytes(buffer, offset, size_of(T))
-}
-
-// One read succeeds in a sparse buffer although there are gaps before its end. Slices and
-// buffers of other modules can refer to such a buffer.
-dump_has_bytes :: proc "contextless" (buffer: ^util.Buffer, offset, size: u64) -> bool {
-	#partial switch buffer.type {
-	case .Sparse, .Ref, .Custom:
-		for i in 0 ..< size {
-			value: u8
-			if util.rz_buf_read_at(buffer, offset + i, &value, 1) != 1 {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // Adds a copy of the content to a vector of pointers. The strings of the content belong to
 // the vector afterwards.
 dump_append :: proc "contextless" (vector: ^util.Pointer_Vector, content: $T) -> bool {

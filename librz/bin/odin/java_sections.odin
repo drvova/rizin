@@ -23,7 +23,7 @@ Names :: struct {
 
 @(private = "file")
 add_section :: proc "contextless" (sections: ^util.Pointer_Vector, name: cstring, start, end: u64, permissions: u32) {
-	section := cache_new(Bin_Section)
+	section := new_zeroed(Bin_Section)
 	if section == nil {
 		util.warn_if_reached()
 		return

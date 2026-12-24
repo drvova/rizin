@@ -110,7 +110,7 @@ free_program :: proc "contextless" (program: ^Program) {
 @(private = "file")
 read_number :: proc "contextless" (loader: ^Loader) -> (number: u32, ok: bool) {
 	value: u32be
-	cache_read(loader.buffer, loader.paddr, &value) or_return
+	buffer_read(loader.buffer, loader.paddr, &value) or_return
 	loader.paddr += size_of(value)
 	return u32(value), true
 }
@@ -206,11 +206,11 @@ load_symbols :: proc "contextless" (loader: ^Loader) -> bool {
 
 @(private = "file")
 read_name :: proc "contextless" (loader: ^Loader, length: u32) -> (name: cstring, ok: bool) {
-	text := cache_new_array(u8, u64(length) + 1)
+	text := new_zeroed_array(u8, u64(length) + 1)
 	if text == nil {
 		return nil, false
 	}
-	if !cache_read_slice(loader.buffer, loader.paddr, text[:length]) {
+	if !buffer_read_slice(loader.buffer, loader.paddr, text[:length]) {
 		util.free(text)
 		return nil, false
 	}
@@ -272,7 +272,7 @@ load_program :: proc "contextless" (file: ^Bin_File, program: ^Program) -> bool 
 		return false
 	}
 	if count > 0 {
-		program.hunks = cache_new_array(Hunk, u64(count))
+		program.hunks = new_zeroed_array(Hunk, u64(count))
 		if program.hunks == nil {
 			return false
 		}
@@ -296,7 +296,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 	if !util.precondition(file != nil) {
 		return false
 	}
-	program := cache_new(Program)
+	program := new_zeroed(Program)
 	if program == nil {
 		return false
 	}
@@ -314,7 +314,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 		return false
 	}
 	magic: u32be
-	return cache_read(buffer, 0, &magic) && Block_Type(magic) == .Header
+	return buffer_read(buffer, 0, &magic) && Block_Type(magic) == .Header
 }
 
 @(private = "file")
@@ -346,7 +346,7 @@ maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	for &hunk, i in hunks_of(file) {
-		mapping := cache_new(Bin_Map)
+		mapping := new_zeroed(Bin_Map)
 		if mapping == nil {
 			return result
 		}
@@ -375,7 +375,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		if hunk.type != .Code {
 			continue
 		}
-		entry := cache_new(Bin_Addr)
+		entry := new_zeroed(Bin_Addr)
 		if entry != nil {
 			entry.vaddr = hunk.vaddr
 			entry.paddr = hunk.paddr
@@ -398,7 +398,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	for &hunk, i in hunks_of(file) {
-		section := cache_new(Bin_Section)
+		section := new_zeroed(Bin_Section)
 		if section == nil {
 			util.rz_pvector_free(result)
 			return nil
@@ -445,7 +445,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if !util.precondition(file != nil) {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -471,7 +471,7 @@ relocs :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	}
 	for &hunk in hunks_of(file) {
 		for source in ([^]Relocation)(hunk.relocs.a)[:hunk.relocs.len] {
-			reloc := cache_new(Bin_Reloc)
+			reloc := new_zeroed(Bin_Reloc)
 			if reloc == nil {
 				return result
 			}

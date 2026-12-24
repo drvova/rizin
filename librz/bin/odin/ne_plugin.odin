@@ -24,7 +24,7 @@ file_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Ne_File {
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	size := util.rz_buf_size(buffer)
 	offset: u16
-	if size <= 0x3d || !cache_read(buffer, 0x3c, &offset) || u64(offset) + 26 >= size {
+	if size <= 0x3d || !buffer_read(buffer, 0x3c, &offset) || u64(offset) + 26 >= size {
 		return false
 	}
 	magic: [2]u8
@@ -116,7 +116,7 @@ structure :: proc "c" (file: ^Bin_File) -> ^util.Structured_Data {
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -130,7 +130,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 
 @(private = "file")
 add_entry :: proc "contextless" (result: ^util.Pointer_Vector, address: u64) -> bool {
-	entry := cache_new(Bin_Addr)
+	entry := new_zeroed(Bin_Addr)
 	if entry == nil {
 		return false
 	}
@@ -181,7 +181,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	for &segment in vector_elements(source.segments, Ne_Segment) {
-		section := cache_new(Bin_Section)
+		section := new_zeroed(Bin_Section)
 		if section == nil || !append_pointer(result, section) {
 			util.free(section)
 			break
@@ -214,7 +214,7 @@ add_symbols :: proc "contextless" (
 	type, prefix: cstring,
 ) {
 	for &name in vector_elements(names, Ne_Name) {
-		symbol := cache_new(Bin_Symbol)
+		symbol := new_zeroed(Bin_Symbol)
 		if symbol == nil || !append_pointer(result, symbol) {
 			util.free(symbol)
 			break
@@ -254,7 +254,7 @@ symbols :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 // Returns the import of a relocation, or nil on failure. The caller owns it.
 @(private = "file")
 new_import :: proc "contextless" (source: ^Ne_File, reloc: ^Ne_Reloc, by_ordinal: bool) -> ^Bin_Import {
-	result := cache_new(Bin_Import)
+	result := new_zeroed(Bin_Import)
 	if result == nil {
 		return nil
 	}
@@ -381,7 +381,7 @@ relocs :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 			)
 			break
 		}
-		reloc := cache_new(Bin_Reloc)
+		reloc := new_zeroed(Bin_Reloc)
 		if reloc == nil || !append_pointer(result, reloc) {
 			util.free(reloc)
 			break

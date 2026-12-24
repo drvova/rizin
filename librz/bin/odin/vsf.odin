@@ -270,7 +270,7 @@ load :: proc "contextless" (snapshot: ^Snapshot, file: ^Bin_File) -> bool {
 	size := util.rz_buf_size(file.buf)
 	for offset := u64(size_of(Header)); offset < size; {
 		module: Module
-		if !console_read(file.buf, offset, &module) {
+		if !buffer_read_record(file.buf, offset, &module) {
 			libc.fprintf(libc.stderr, "Truncated Header\n")
 			return false
 		}
@@ -284,7 +284,7 @@ load :: proc "contextless" (snapshot: ^Snapshot, file: ^Bin_File) -> bool {
 			}
 		case 1:
 			if module_has_name(&module, "MAINCPU") {
-				snapshot.has_cpu = cache_read(file.buf, data, &snapshot.main_cpu)
+				snapshot.has_cpu = buffer_read(file.buf, data, &snapshot.main_cpu)
 			}
 		}
 		if module.length == 0 {
@@ -301,7 +301,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 	if !check_buffer(file.buf) {
 		return false
 	}
-	snapshot := cache_new(Snapshot)
+	snapshot := new_zeroed(Snapshot)
 	if snapshot == nil {
 		return false
 	}
@@ -382,7 +382,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 		return nil
 	}
 	header: Header
-	if !cache_read(file.buf, 0, &header) {
+	if !buffer_read(file.buf, 0, &header) {
 		libc.fprintf(libc.stderr, "Truncated Header\n")
 		return nil
 	}

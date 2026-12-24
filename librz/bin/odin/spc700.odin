@@ -31,7 +31,7 @@ RAM_SIZE :: 0x10000
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [len(MAGIC)]u8
-	return cache_read(buffer, 0, &magic) && string(magic[:]) == MAGIC
+	return buffer_read(buffer, 0, &magic) && string(magic[:]) == MAGIC
 }
 
 @(private = "file")
@@ -42,7 +42,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 @(private = "file")
 has_header :: proc "contextless" (file: ^Bin_File) -> bool {
 	header: Header
-	if !cache_read(file.buf, 0, &header) {
+	if !buffer_read(file.buf, 0, &header) {
 		libc.fprintf(libc.stderr, "Truncated Header\n")
 		return false
 	}
@@ -80,7 +80,7 @@ structure :: proc "c" (file: ^Bin_File) -> ^util.Structured_Data {
 		return nil
 	}
 	header: Header
-	if !cache_read(file.buf, 0, &header) {
+	if !buffer_read(file.buf, 0, &header) {
 		return nil
 	}
 	root, fields := console_new_structure("spc700")

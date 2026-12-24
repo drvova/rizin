@@ -14,7 +14,7 @@ object_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Te_Object {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	signature: u16
-	return pe_read(buffer, 0, &signature) && signature == TE_SIGNATURE
+	return buffer_read(buffer, 0, &signature) && signature == TE_SIGNATURE
 }
 
 @(private = "file")

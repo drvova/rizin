@@ -56,7 +56,7 @@ DEBUGGER_SETUP :: "Brainfuck debugger setup:\n" +
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -108,7 +108,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	if result == nil {
 		return nil
 	}
-	if entry := cache_new(Bin_Addr); entry != nil {
+	if entry := new_zeroed(Bin_Addr); entry != nil {
 		append_pointer(result, entry)
 	}
 	return result
@@ -117,8 +117,8 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 @(private = "file")
 maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	result := util.rz_pvector_new(util.Pointer_Free(rawptr(rz_bin_map_free)))
-	code := cache_new(Bin_Map)
-	memory := cache_new(Bin_Map)
+	code := new_zeroed(Bin_Map)
+	memory := new_zeroed(Bin_Map)
 	if result == nil || code == nil || memory == nil {
 		util.free(code)
 		util.free(memory)
@@ -138,16 +138,15 @@ maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	return result
 }
 
-// Count each byte of the file. It stops at the first one which cannot be read.
+// Count each byte of the file. It stops at the first one which cannot be read,
+// also in a gap of the buffer.
 @(private = "file")
 count_bytes :: proc "contextless" (buffer: ^util.Buffer) -> (counts: [256]u64) {
 	if buffer == nil {
 		return
 	}
 	block: [4096]u8 = ---
-	// Other buffers can have a gap, which is only visible if a read ends in it.
-	is_contiguous := buffer.type == .Bytes || buffer.type == .Mmap || buffer.type == .Io_Fd
-	step: u64 = len(block) if is_contiguous else 1
+	step: u64 = len(block) if buffer_reads_records(buffer) else 1
 	size := util.rz_buf_size(buffer)
 	for offset: u64 = 0; offset < size; {
 		length := util.rz_buf_read_at(buffer, offset, &block[0], min(size - offset, step))

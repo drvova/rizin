@@ -210,7 +210,7 @@ decode :: #force_inline proc "contextless" (r: ^Reader($W), data: $T, $E: typeid
 
 @(private = "file")
 read_word_at :: proc "contextless" (r: ^Reader($W), paddr: u64) -> (value: W, ok: bool) {
-	cache_read(r.buffer, paddr, &value) or_return
+	buffer_read(r.buffer, paddr, &value) or_return
 	return decode(r, value, W), true
 }
 
@@ -323,7 +323,7 @@ fill_ivar :: proc "contextless" (r: ^Reader($W), field: ^Bin_Class_Field, addres
 		using ivar: Ivar(W),
 		rest:       [IVAR_REST_SIZE / size_of(W)]W,
 	}
-	cache_read(r.buffer, u64(paddr), &data) or_return
+	buffer_read(r.buffer, u64(paddr), &data) or_return
 	ivar := decode(r, data.ivar, W)
 	field.vaddr = u64(ivar.offset)
 
@@ -375,7 +375,7 @@ add_ivars :: proc "contextless" (r: ^Reader($W), list: W) {
 		return
 	}
 	header: List_Header
-	if !cache_read(r.buffer, u64(paddr), &header) {
+	if !buffer_read(r.buffer, u64(paddr), &header) {
 		return
 	}
 	header = decode(r, header, u32)
@@ -595,7 +595,7 @@ add_methods :: proc "contextless" (r: ^Reader($W), address: W, class_name: cstri
 		if !is_valid {
 			return
 		}
-		symbol := cache_new(Bin_Symbol)
+		symbol := new_zeroed(Bin_Symbol)
 		if symbol == nil {
 			return
 		}
@@ -792,7 +792,7 @@ add_class :: proc "contextless" (r: ^Reader($W), address: W, is_duplicate: bool)
 		log_error("Cannot parse obj class info (out of bounds)\n", "add_class")
 		return
 	}
-	if !cache_read(r.buffer, u64(paddr), &data) {
+	if !buffer_read(r.buffer, u64(paddr), &data) {
 		return
 	}
 	data = decode(r, data, W)
@@ -872,7 +872,7 @@ add_category :: proc "contextless" (r: ^Reader($W), address: W) {
 		log_error("Cannot parse obj category info out of bounds\n", "add_category")
 		return
 	}
-	if !cache_read(r.buffer, u64(paddr), &data) {
+	if !buffer_read(r.buffer, u64(paddr), &data) {
 		return
 	}
 	data = decode(r, data, W)
@@ -898,7 +898,7 @@ add_category :: proc "contextless" (r: ^Reader($W), address: W) {
 
 // Returns a class without members to be released with rz_bin_class_free(), or nil.
 objc_new_class :: proc "contextless" () -> ^Bin_Class {
-	class := cache_new(Bin_Class)
+	class := new_zeroed(Bin_Class)
 	if class == nil {
 		return nil
 	}

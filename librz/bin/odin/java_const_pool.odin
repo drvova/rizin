@@ -45,13 +45,6 @@ java_constant_free :: proc "contextless" (constant: ^Java_Constant) {
 	}
 }
 
-// Whether one read of several values gives the same result as a read of each of
-// them. A read of a sparse buffer succeeds with a gap in it, but not with one at
-// its end.
-buffer_reads_records :: #force_inline proc "contextless" (buffer: ^util.Buffer) -> bool {
-	return buffer.type == .Bytes || buffer.type == .Mmap
-}
-
 // Read big endian values at the cursor. On failure, the cursor is behind the last
 // value that could be read, or in it. Hot path of the parser.
 java_read_values :: proc "contextless" (buffer: ^util.Buffer, values: []$T) -> bool {
@@ -88,7 +81,7 @@ java_read_values :: proc "contextless" (buffer: ^util.Buffer, values: []$T) -> b
 
 // Returns a constant without data, which follows an 8 byte constant.
 java_constant_null_new :: proc "contextless" (offset: u64) -> ^Java_Constant {
-	constant := cache_new(Java_Constant)
+	constant := new_zeroed(Java_Constant)
 	if constant != nil {
 		constant.offset = offset
 	}

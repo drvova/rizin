@@ -15,12 +15,6 @@ pe_log :: #force_no_inline proc "contextless" (level: util.Log_Level, message: c
 	util.rz_log("pe", #file, u32(location.line), level, nil, "%s", message)
 }
 
-// Reads a little endian integer or a structure without padding. It fails if not
-// all bytes can be read, then the value can be changed.
-pe_read :: #force_inline proc "contextless" (buffer: ^util.Buffer, address: u64, value: ^$T) -> bool {
-	return util.rz_buf_read_at(buffer, address, ([^]u8)(value), size_of(T)) == size_of(T)
-}
-
 // Reads a structure whose end can be after the end of the file, where the bytes
 // are 0xff.
 pe_read_partly :: #force_inline proc "contextless" (buffer: ^util.Buffer, address: u64, value: ^$T) -> bool {

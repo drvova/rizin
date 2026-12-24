@@ -12,6 +12,7 @@ rz_bin_odin_files = [
   'bios_plugin.odin',
   'bootimg.odin',
   'bootimg_plugin.odin',
+  'buffer_io.odin',
   'c166.odin',
   'c166_plugin.odin',
   'cache_io.odin',

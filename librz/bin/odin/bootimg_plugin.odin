@@ -16,7 +16,7 @@ object_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Bootimg_Obje
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [8]u8
-	return c.bool(cache_read(buffer, 0, &magic) && magic == BOOTIMG_MAGIC)
+	return c.bool(buffer_read(buffer, 0, &magic) && magic == BOOTIMG_MAGIC)
 }
 
 @(private = "file")
@@ -85,7 +85,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if file == nil || file.o == nil || file.o.bin_obj == nil {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

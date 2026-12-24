@@ -35,7 +35,7 @@ coff_is_executable :: #force_inline proc "contextless" (object: ^Coff_Object) ->
 @(private = "file")
 guess_byte_order :: proc "contextless" (buffer: ^util.Buffer) -> (big_endian: bool, ok: bool) {
 	magic: u16
-	if !pe_read(buffer, 0, &magic) {
+	if !buffer_read(buffer, 0, &magic) {
 		return false, false
 	}
 	if coff_is_known_magic(magic) {
@@ -224,7 +224,7 @@ Ti_Section_Members :: struct {
 // Reads the name, which has no byte order, and moves on to the member after it.
 @(private = "file")
 read_name :: proc "contextless" (source: Mach0_Source, offset: ^u64, name: ^[8]u8) -> bool {
-	pe_read(source.buffer, offset^, name) or_return
+	buffer_read(source.buffer, offset^, name) or_return
 	offset^ += size_of(name^)
 	return true
 }

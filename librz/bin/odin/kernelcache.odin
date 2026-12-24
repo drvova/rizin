@@ -86,7 +86,7 @@ has_kernel_commands :: proc "contextless" (buffer: ^util.Buffer, size: u64, coun
 			break
 		}
 		command: Mach0_Command_Header
-		cache_read(buffer, cursor, &command) or_return
+		buffer_read(buffer, cursor, &command) or_return
 		#partial switch command.cmd {
 		case .Fileset_Entry:
 			has_kext = true
@@ -97,7 +97,7 @@ has_kernel_commands :: proc "contextless" (buffer: ^util.Buffer, size: u64, coun
 		case .Segment_64:
 			if !has_kernel_address {
 				address: i64
-				cache_read(buffer, cursor + u64(offset_of(Mach0_Segment_Command(u64), vmaddr)), &address) or_return
+				buffer_read(buffer, cursor + u64(offset_of(Mach0_Segment_Command(u64), vmaddr)), &address) or_return
 				has_kernel_address = address < 0
 			}
 		}
@@ -114,7 +114,7 @@ has_kernel_commands :: proc "contextless" (buffer: ^util.Buffer, size: u64, coun
 rz_xnu_kernelcache_buf_is_kernelcache :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	size := util.rz_buf_size(buffer)
 	header: Mach0_Header(u64)
-	if size < size_of(header) || !cache_read(buffer, 0, &header) || header.cputype != .Arm64 {
+	if size < size_of(header) || !buffer_read(buffer, 0, &header) || header.cputype != .Arm64 {
 		return false
 	}
 	if header.filetype == .Fileset {
@@ -191,7 +191,7 @@ rebase_chain :: proc "contextless" (cache: ^Kernelcache, output: ^util.Buffer, v
 		}
 		visited[offset / 8] |= bit
 		encoded: u64
-		if !cache_read(cache.cache_buf, offset, &encoded) {
+		if !buffer_read(cache.cache_buf, offset, &encoded) {
 			return
 		}
 		address := kernelcache_decode(cache, encoded)
@@ -208,7 +208,7 @@ rebase_chain :: proc "contextless" (cache: ^Kernelcache, output: ^util.Buffer, v
 rebase :: proc "contextless" (cache: ^Kernelcache, output: ^util.Buffer) {
 	populate_rebase_info(cache)
 	size := util.rz_buf_size(cache.cache_buf)
-	visited := cache_new_array(u8, size / 8 + 1)
+	visited := new_zeroed_array(u8, size / 8 + 1)
 	if visited == nil {
 		return
 	}
@@ -273,14 +273,14 @@ kernelcache_read_rebase_info :: proc "contextless" (buffer: ^util.Buffer, object
 		return nil
 	}
 	count := starts.size / size_of(u32)
-	if count <= 1 || !cache_in_buffer(util.rz_buf_size(buffer), starts.offset, count * size_of(u32)) {
+	if count <= 1 || !is_range_in_buffer(util.rz_buf_size(buffer), starts.offset, count * size_of(u32)) {
 		return nil
 	}
 	values := ([^]u32)(util.malloc(c.size_t(count * size_of(u32))))
 	defer util.free(values)
-	ranges := cache_new_array(Kernelcache_Range, count - 1)
-	info := cache_new(Kernelcache_Rebase_Info)
-	if values == nil || ranges == nil || info == nil || !cache_read_slice(buffer, starts.offset, values[:count]) {
+	ranges := new_zeroed_array(Kernelcache_Range, count - 1)
+	info := new_zeroed(Kernelcache_Rebase_Info)
+	if values == nil || ranges == nil || info == nil || !buffer_read_slice(buffer, starts.offset, values[:count]) {
 		util.free(ranges)
 		util.free(info)
 		return nil

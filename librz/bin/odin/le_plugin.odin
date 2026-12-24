@@ -124,7 +124,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	objects := le_objects(source)
 	counter: Map_Counter
 	for &m in le_maps(source) {
-		section := cache_new(Bin_Section)
+		section := new_zeroed(Bin_Section)
 		if section == nil || !append_pointer(result, section) {
 			util.free(section)
 			util.rz_pvector_free(result)
@@ -145,7 +145,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 add_entry :: proc "contextless" (result: ^util.Pointer_Vector, source: ^Le_File, address: u32) {
-	entry := cache_new(Bin_Addr)
+	entry := new_zeroed(Bin_Addr)
 	if entry == nil {
 		return
 	}
@@ -203,7 +203,7 @@ add_virtual_file :: proc "contextless" (
 	buffer: ^util.Buffer,
 	owned: bool,
 ) -> bool {
-	virtual_file := cache_new(Bin_Virtual_File)
+	virtual_file := new_zeroed(Bin_Virtual_File)
 	if virtual_file == nil {
 		return false
 	}
@@ -252,7 +252,7 @@ virtual_files :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 add_reloc :: proc "contextless" (result: ^util.Pointer_Vector, reloc: Bin_Reloc) -> bool {
-	added := cache_new(Bin_Reloc)
+	added := new_zeroed(Bin_Reloc)
 	if added == nil {
 		return false
 	}
@@ -313,7 +313,7 @@ fill_maps :: proc "contextless" (result: ^util.Pointer_Vector, source: ^Le_File)
 	objects := le_objects(source)
 	counter: Map_Counter
 	for &m in le_maps(source) {
-		added := cache_new(Bin_Map)
+		added := new_zeroed(Bin_Map)
 		if added == nil || !append_pointer(result, added) {
 			util.free(added)
 			return false
@@ -331,7 +331,7 @@ fill_maps :: proc "contextless" (result: ^util.Pointer_Vector, source: ^Le_File)
 		}
 	}
 	size := u64(source.reloc_targets_count) * LE_TARGET_SIZE
-	targets := cache_new(Bin_Map)
+	targets := new_zeroed(Bin_Map)
 	if targets == nil || !append_pointer(result, targets) {
 		util.free(targets)
 		return false
@@ -357,7 +357,7 @@ maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

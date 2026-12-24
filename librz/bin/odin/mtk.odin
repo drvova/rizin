@@ -137,7 +137,7 @@ find_file_info :: proc "contextless" (buffer: ^util.Buffer) -> (offset: u64, fou
 	limit := min(util.rz_buf_size(buffer), SCAN_LIMIT)
 	for ; offset + MTK_MIN_SIZE <= limit; offset += 4 {
 		header: Mtk_Block_Header
-		if dump_read(buffer, offset, &header) &&
+		if buffer_read_record(buffer, offset, &header) &&
 		   mtk_is_magic(header.magic) &&
 		   header.type == .File_Info &&
 		   header.size >= MTK_MIN_SIZE {
@@ -149,7 +149,7 @@ find_file_info :: proc "contextless" (buffer: ^util.Buffer) -> (offset: u64, fou
 
 @(private = "file")
 read_file_info :: proc "contextless" (buffer: ^util.Buffer, offset: u64, info: ^Mtk_File_Info) -> bool {
-	if !dump_read(buffer, offset + size_of(Mtk_Block_Header), info) {
+	if !buffer_read_record(buffer, offset + size_of(Mtk_Block_Header), info) {
 		return false
 	}
 	info.name[len(info.name) - 1] = 0
@@ -159,7 +159,7 @@ read_file_info :: proc "contextless" (buffer: ^util.Buffer, offset: u64, info: ^
 @(private = "file")
 fill_object :: proc "contextless" (object: ^Mtk_Object, buffer: ^util.Buffer) -> bool {
 	start, found := find_file_info(buffer)
-	if !found || !dump_read(buffer, start, &object.header) || !read_file_info(buffer, start, &object.info) {
+	if !found || !buffer_read_record(buffer, start, &object.header) || !read_file_info(buffer, start, &object.info) {
 		return false
 	}
 	object.gfh_offset = start
@@ -188,7 +188,7 @@ fill_object :: proc "contextless" (object: ^Mtk_Object, buffer: ^util.Buffer) ->
 		block := Mtk_Block {
 			offset = offset,
 		}
-		if !dump_read(buffer, offset, &block.header) ||
+		if !buffer_read_record(buffer, offset, &block.header) ||
 		   !mtk_is_magic(block.header.magic) ||
 		   block.header.size < size_of(Mtk_Block_Header) {
 			break

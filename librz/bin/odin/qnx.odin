@@ -153,7 +153,7 @@ add_content :: proc "contextless" (
 	if loader_add_section(object.sections, name, start, u64(address), size, size, 0) == nil {
 		return false
 	}
-	mapping := cache_new(Bin_Map)
+	mapping := new_zeroed(Bin_Map)
 	if mapping == nil {
 		return false
 	}
@@ -232,7 +232,7 @@ read_file :: proc "contextless" (buffer: ^util.Buffer, object: ^Qnx_Object) -> b
 // Load a file. The result has to be released with qnx_free(). Returns nil if the last
 // record is missing or if one is malformed.
 qnx_new :: proc "contextless" (buffer: ^util.Buffer) -> ^Qnx_Object {
-	object := cache_new(Qnx_Object)
+	object := new_zeroed(Qnx_Object)
 	if object == nil {
 		return nil
 	}

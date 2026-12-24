@@ -47,7 +47,7 @@ handlers_of :: #force_inline proc "contextless" (rom: ^Rom) -> []u64 {
 
 @(private = "file")
 read_opcode :: proc "contextless" (buffer: ^util.Buffer, address: u64) -> (opcode: u16, ok: bool) {
-	ok = cache_read(buffer, address, &opcode)
+	ok = buffer_read(buffer, address, &opcode)
 	return
 }
 
@@ -182,7 +182,7 @@ resolve_handlers :: proc "contextless" (rom: ^Rom, buffer: ^util.Buffer) {
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	C166_JMP :: 0xfa
 	first: u8
-	if util.rz_buf_size(buffer) < MIN_FILE_SIZE || !cache_read(buffer, 0, &first) || first == C166_JMP {
+	if util.rz_buf_size(buffer) < MIN_FILE_SIZE || !buffer_read(buffer, 0, &first) || first == C166_JMP {
 		return false
 	}
 	_, ok := detect_vector_size(buffer)
@@ -198,7 +198,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 		return false
 	}
 	vector_size := detect_vector_size(buffer) or_return
-	rom := cache_new(Rom)
+	rom := new_zeroed(Rom)
 	if rom == nil {
 		return false
 	}
@@ -231,7 +231,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if !util.precondition(file != nil) {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -252,7 +252,7 @@ new_main :: proc "contextless" (rom: ^Rom) -> ^Bin_Addr {
 	if len(handlers) == 0 || handlers[0] == NO_HANDLER {
 		return nil
 	}
-	main := cache_new(Bin_Addr)
+	main := new_zeroed(Bin_Addr)
 	if main != nil {
 		main.type = c.int(Bin_Special_Symbol.Main)
 		main.paddr = handlers[0]
@@ -266,7 +266,7 @@ new_main :: proc "contextless" (rom: ^Rom) -> ^Bin_Addr {
 // The entry point is the first vector, which is at the address 0.
 @(private = "file")
 new_entry :: proc "contextless" () -> ^Bin_Addr {
-	entry := cache_new(Bin_Addr)
+	entry := new_zeroed(Bin_Addr)
 	if entry != nil {
 		entry.type = c.int(Bin_Special_Symbol.Entry)
 	}
@@ -309,7 +309,7 @@ binsym :: proc "c" (file: ^Bin_File, symbol: Bin_Special_Symbol) -> ^Bin_Addr {
 // Takes the ownership of the name.
 @(private = "file")
 add_symbol :: proc "contextless" (symbols: ^util.Pointer_Vector, name: cstring, address: u64) {
-	symbol := cache_new(Bin_Symbol)
+	symbol := new_zeroed(Bin_Symbol)
 	if symbol == nil {
 		util.free(rawptr(name))
 		return

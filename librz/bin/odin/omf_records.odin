@@ -122,7 +122,7 @@ omf_last :: #force_inline proc "contextless" (vector: ^util.Pointer_Vector, $T: 
 
 // Allocate a zeroed value and add it to the vector, which owns it.
 omf_add_new :: proc "contextless" (vector: ^util.Pointer_Vector, $T: typeid) -> ^T {
-	value := cache_new(T)
+	value := new_zeroed(T)
 	if value != nil {
 		append_pointer(vector, value)
 	}
@@ -255,14 +255,14 @@ omf_dialect_of :: proc "contextless" (buffer: ^util.Buffer) -> Omf_Dialect {
 	length := util.rz_buf_size(buffer)
 	type: u8
 	size: u16le
-	if length == 0 || util.rz_buf_read_at(buffer, 0, &type, 1) == 0 || !cache_read(buffer, 1, &size) {
+	if length == 0 || util.rz_buf_read_at(buffer, 0, &type, 1) == 0 || !buffer_read(buffer, 1, &size) {
 		return .None
 	}
 	dialect := Omf_Dialect.None
 	switch type {
 	case OMF_THEADR, OMF_LHEADR:
 		name_length: u8
-		if !cache_read(buffer, 3, &name_length) ||
+		if !buffer_read(buffer, 3, &name_length) ||
 		   int(name_length) + 2 != int(size) ||
 		   length < u64(size) + OMF_HEADER_SIZE {
 			return .None
@@ -276,7 +276,7 @@ omf_dialect_of :: proc "contextless" (buffer: ^util.Buffer) -> Omf_Dialect {
 		dialect = .Omf96
 	case OMF_DEPLST, OMF166_REGMSK:
 		translator: [5]u8
-		if length < u64(size) + OMF_HEADER_SIZE || !cache_read(buffer, 5, &translator) {
+		if length < u64(size) + OMF_HEADER_SIZE || !buffer_read(buffer, 5, &translator) {
 			return .None
 		}
 		switch string(translator[:]) {

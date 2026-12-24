@@ -64,7 +64,7 @@ Ecoff_Old_Symbol :: struct {
 // Finds the machine of the file, or returns nil.
 ecoff_find_machine :: proc "contextless" (buffer: ^util.Buffer) -> ^Ecoff_Machine {
 	magic: u16
-	if !pe_read(buffer, 0, &magic) {
+	if !buffer_read(buffer, 0, &magic) {
 		return nil
 	}
 	swapped := intrinsics.byte_swap(magic)
@@ -130,7 +130,7 @@ read_sections :: proc "contextless" (object: ^Ecoff_Object, reader: ^Ecoff_Reade
 		start := reader.offset
 		section: Ecoff_Section
 		name: [8]u8
-		pe_read(reader.buffer, start, &name) or_return
+		buffer_read(reader.buffer, start, &name) or_return
 		reader.offset += size_of(name)
 		ecoff_read(reader, &section, ecoff_section_members[:]) or_return
 		section.name = new_name(object, reader.buffer, &name)

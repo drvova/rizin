@@ -64,7 +64,7 @@ baddr :: proc "c" (file: ^Bin_File) -> u64 {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [4]u8
-	return util.rz_buf_size(buffer) >= 0x20 && cache_read(buffer, 0, &magic) && nxo_format_name(magic) != nil
+	return util.rz_buf_size(buffer) >= 0x20 && buffer_read(buffer, 0, &magic) && nxo_format_name(magic) != nil
 }
 
 // Decompress a block that has to give exactly the bytes of content.
@@ -77,9 +77,9 @@ decompress :: proc "contextless" (buffer: ^util.Buffer, offset, size: u64, conte
 	   content_size / MAX_LZ4_RATIO > size {
 		return false
 	}
-	block := cache_new_array(u8, size)
+	block := new_zeroed_array(u8, size)
 	defer util.free(block)
-	if block == nil || !cache_read_slice(buffer, offset, block[:size]) {
+	if block == nil || !buffer_read_slice(buffer, offset, block[:size]) {
 		return false
 	}
 	return LZ4_decompress_safe(block, raw_data(content), c.int(size), c.int(content_size)) == c.int(content_size)
@@ -102,7 +102,7 @@ new_content :: proc "contextless" (header: ^Header, buffer: ^util.Buffer) -> ^ut
 		log_error("Invalid size of the NSO sections\n", PROCEDURE)
 		return nil
 	}
-	content := cache_new_array(u8, size)
+	content := new_zeroed_array(u8, size)
 	if content == nil {
 		return nil
 	}
@@ -136,13 +136,13 @@ load :: proc "contextless" (object: ^Object, buffer: ^util.Buffer) -> bool {
 	   util.rz_buf_size(buffer) < size_of(Header) {
 		return false
 	}
-	console_read(buffer, 0, &object.header) or_return
+	buffer_read_record(buffer, 0, &object.header) or_return
 	object.content = new_content(&object.header, buffer)
 	if object.content == nil {
 		return false
 	}
 	module_offset: u32le
-	cache_read(object.content, u64(offset_of(Nxo_Start, module_offset)), &module_offset) or_return
+	buffer_read(object.content, u64(offset_of(Nxo_Start, module_offset)), &module_offset) or_return
 	util.rz_log(
 		"load_buffer",
 		#file,
@@ -171,7 +171,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 	if !util.precondition(file != nil && buffer != nil) {
 		return false
 	}
-	result := cache_new(Object)
+	result := new_zeroed(Object)
 	if result == nil {
 		return false
 	}
@@ -198,8 +198,8 @@ binsym :: proc "c" (file: ^Bin_File, type: Bin_Special_Symbol) -> ^Bin_Addr {
 entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	OFFSET :: u64(offset_of(Header, text))
 	offset, address: u32le
-	if !console_read(file.buf, OFFSET + u64(offset_of(Segment, offset)), &offset) ||
-	   !console_read(file.buf, OFFSET + u64(offset_of(Segment, address)), &address) {
+	if !buffer_read_record(file.buf, OFFSET + u64(offset_of(Segment, offset)), &offset) ||
+	   !buffer_read_record(file.buf, OFFSET + u64(offset_of(Segment, address)), &address) {
 		return nil
 	}
 	return console_new_entry({paddr = u64(offset), vaddr = u64(address) + BASE_ADDRESS})
@@ -266,7 +266,7 @@ maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 @(private = "file")
 sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	header_size: u32le
-	if !cache_read(file.buf, u64(offset_of(Header, text)), &header_size) {
+	if !buffer_read(file.buf, u64(offset_of(Header, text)), &header_size) {
 		return nil
 	}
 	result := console_new_sections()
@@ -281,7 +281,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	magic: [4]u8
-	if !cache_read(file.buf, 0, &magic) {
+	if !buffer_read(file.buf, 0, &magic) {
 		return nil
 	}
 	format := nxo_format_name(magic)

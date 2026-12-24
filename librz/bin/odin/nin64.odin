@@ -69,7 +69,7 @@ is_homebrew :: proc "contextless" (rom: ^Rom) -> bool {
 @(private = "file")
 find_byte_order :: proc "contextless" (buffer: ^util.Buffer) -> (big_endian, ok: bool) {
 	magic: [4]u8
-	if util.rz_buf_size(buffer) < HEADER_SIZE || !cache_read(buffer, 0, &magic) {
+	if util.rz_buf_size(buffer) < HEADER_SIZE || !buffer_read(buffer, 0, &magic) {
 		return false, false
 	}
 	return magic == MAGIC_BIG_ENDIAN, magic == MAGIC_BIG_ENDIAN || magic == MAGIC_LITTLE_ENDIAN
@@ -80,7 +80,7 @@ find_byte_order :: proc "contextless" (buffer: ^util.Buffer) -> (big_endian, ok:
 @(private = "file")
 read_rom :: proc "contextless" (rom: ^Rom, buffer: ^util.Buffer) -> bool {
 	big_endian := find_byte_order(buffer) or_return
-	cache_read(buffer, 0, rom) or_return
+	buffer_read(buffer, 0, rom) or_return
 	if !big_endian {
 		words := (^[size_of(Rom) / 4]u32)(rom)
 		for &word in words {
@@ -103,7 +103,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	rom := cache_new(Rom)
+	rom := new_zeroed(Rom)
 	if rom == nil {
 		return false
 	}

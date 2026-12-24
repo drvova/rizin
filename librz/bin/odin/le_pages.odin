@@ -166,7 +166,7 @@ le_load_pages :: proc "contextless" (file: ^Le_File) -> bool {
 		return false
 	}
 	check_object_pages(file) or_return
-	file.le_pages = cache_new_array(Le_Page, u64(header.mpages))
+	file.le_pages = new_zeroed_array(Le_Page, u64(header.mpages))
 	if file.le_pages == nil {
 		return false
 	}

@@ -47,7 +47,7 @@ baddr :: proc "c" (file: ^Bin_File) -> u64 {
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

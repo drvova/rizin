@@ -30,7 +30,7 @@ load_header :: proc "contextless" (object: ^Dmp_Object) -> bool {
 		log_error("Cannot allocate dmp64_header.\n", #procedure)
 		return false
 	}
-	if !pe_read(object.b, 0, object.header) {
+	if !buffer_read(object.b, 0, object.header) {
 		log_error("cannot read dmp64 header\n", #procedure)
 		return false
 	}
@@ -190,7 +190,7 @@ load_triage_header :: proc "contextless" (object: ^Dmp_Object) -> bool {
 		return false
 	}
 	object.triage = (^Dmp_Triage)(util.calloc(1, size_of(Dmp_Triage)))
-	return object.triage != nil && dump_read(object.b, size_of(Dmp_Header), object.triage)
+	return object.triage != nil && buffer_read_record(object.b, size_of(Dmp_Header), object.triage)
 }
 
 // The memory in a triage dump. The number of blocks is limited by the file.
@@ -206,7 +206,7 @@ load_data_blocks :: proc "contextless" (object: ^Dmp_Object) -> bool {
 	for i in 0 ..< u64(triage.data_blocks_count) {
 		block: Dmp_Data_Block
 		offset := u64(triage.data_blocks_offset) + i * size_of(Dmp_Data_Block)
-		if offset >= end || !dump_read(object.b, offset, &block) || !append(object.data_blocks, block) {
+		if offset >= end || !buffer_read_record(object.b, offset, &block) || !append(object.data_blocks, block) {
 			break
 		}
 	}
@@ -229,7 +229,7 @@ load_data_blocks :: proc "contextless" (object: ^Dmp_Object) -> bool {
 new_driver_name :: proc "contextless" (buffer: ^util.Buffer, offset: u64) -> (name: cstring, ok: bool) {
 	MAX_LENGTH :: 1024
 	length: u32
-	if !dump_read(buffer, offset, &length) {
+	if !buffer_read_record(buffer, offset, &length) {
 		length = 0
 	}
 	if length > MAX_LENGTH {
@@ -282,10 +282,10 @@ load_drivers :: proc "contextless" (object: ^Dmp_Object) -> bool {
 @(private = "file")
 read_driver_entry :: proc "contextless" (buffer: ^util.Buffer, offset: u64, entry: ^Dmp_Driver_Entry) -> bool {
 	return(
-		dump_read(buffer, offset + u64(offset_of(Dmp_Driver_Entry, size_of_image)), &entry.size_of_image) &&
-		dump_read(buffer, offset + u64(offset_of(Dmp_Driver_Entry, time_date_stamp)), &entry.time_date_stamp) &&
-		dump_read(buffer, offset + u64(offset_of(Dmp_Driver_Entry, dll_base)), &entry.dll_base) &&
-		dump_read(buffer, offset + u64(offset_of(Dmp_Driver_Entry, driver_name_offset)), &entry.driver_name_offset) \
+		buffer_read_record(buffer, offset + u64(offset_of(Dmp_Driver_Entry, size_of_image)), &entry.size_of_image) &&
+		buffer_read_record(buffer, offset + u64(offset_of(Dmp_Driver_Entry, time_date_stamp)), &entry.time_date_stamp) &&
+		buffer_read_record(buffer, offset + u64(offset_of(Dmp_Driver_Entry, dll_base)), &entry.dll_base) &&
+		buffer_read_record(buffer, offset + u64(offset_of(Dmp_Driver_Entry, driver_name_offset)), &entry.driver_name_offset) \
 	)
 }
 

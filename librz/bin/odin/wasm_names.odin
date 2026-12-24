@@ -46,7 +46,7 @@ free_names :: proc "c" (value: rawptr) {
 
 @(private = "file")
 read_name :: proc "contextless" (reader: ^Wasm_Reader) -> ^Wasm_Name {
-	name := cache_new(Wasm_Name)
+	name := new_zeroed(Wasm_Name)
 	if name == nil {
 		return nil
 	}
@@ -91,7 +91,7 @@ read_local_names :: proc "contextless" (reader: ^Wasm_Reader, all: ^Wasm_All_Loc
 		return false
 	}
 	for _ in 0 ..< all.count {
-		names := cache_new(Wasm_Local_Names)
+		names := new_zeroed(Wasm_Local_Names)
 		if names == nil {
 			return false
 		}
@@ -123,13 +123,13 @@ read_names :: proc "contextless" (reader: ^Wasm_Reader, names: ^Wasm_Names) -> b
 		names.module = read_name(&part)
 		return names.module != nil
 	case .Function:
-		names.function = cache_new(Wasm_Function_Names)
+		names.function = new_zeroed(Wasm_Function_Names)
 		if names.function == nil {
 			return false
 		}
 		names.function.names, names.function.count = read_name_map(&part) or_return
 	case .Local:
-		names.local = cache_new(Wasm_All_Local_Names)
+		names.local = new_zeroed(Wasm_All_Local_Names)
 		return names.local != nil && read_local_names(&part, names.local)
 	}
 	// Other names, for example of globals and data segments, are skipped.
@@ -145,7 +145,7 @@ wasm_load_names :: proc "contextless" (reader: Wasm_Reader) -> ^util.List {
 	}
 	// A part has at least two bytes.
 	for reader.offset + 1 < reader.end {
-		names := cache_new(Wasm_Names)
+		names := new_zeroed(Wasm_Names)
 		if names == nil || util.rz_list_append(result, names) == nil {
 			util.free(names)
 			util.rz_list_free(result)

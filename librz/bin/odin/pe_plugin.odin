@@ -43,7 +43,7 @@ has_magic :: proc "contextless" (buffer: ^util.Buffer, magic: u16) -> bool {
 	size := util.rz_buf_size(buffer)
 	// Files with a larger offset are not detected.
 	offset: u16
-	if size <= OFFSET_ADDRESS + 1 || !pe_read(buffer, OFFSET_ADDRESS, &offset) {
+	if size <= OFFSET_ADDRESS + 1 || !buffer_read(buffer, OFFSET_ADDRESS, &offset) {
 		return false
 	}
 	address := u64(offset)

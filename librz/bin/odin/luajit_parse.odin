@@ -169,7 +169,7 @@ free_proto :: proc "c" (pointer: rawptr) {
 
 @(private = "file")
 new_proto :: proc "contextless" () -> ^Luajit_Proto {
-	proto := cache_new(Luajit_Proto)
+	proto := new_zeroed(Luajit_Proto)
 	if proto == nil {
 		return nil
 	}
@@ -505,7 +505,7 @@ read_proto :: proc "contextless" (
 		return nil
 	}
 	proto.data = ([^]u8)(util.malloc(c.size_t(size)))
-	if proto.data == nil || !cache_read_slice(buffer, offset + length_size, proto.data[:size]) {
+	if proto.data == nil || !buffer_read_slice(buffer, offset + length_size, proto.data[:size]) {
 		free_proto(proto)
 		return nil
 	}
@@ -592,8 +592,8 @@ read_file_name :: proc "contextless" (buffer: ^util.Buffer, info: ^Luajit_Info) 
 		log_error("Truncated luajit header\n", "read_file_name")
 		return false
 	}
-	name := cache_new_array(u8, length + 1)
-	if name == nil || !cache_read_slice(buffer, offset, name[:length]) {
+	name := new_zeroed_array(u8, length + 1)
+	if name == nil || !buffer_read_slice(buffer, offset, name[:length]) {
 		util.free(name)
 		return false
 	}
@@ -606,7 +606,7 @@ read_file_name :: proc "contextless" (buffer: ^util.Buffer, info: ^Luajit_Info) 
 @(private = "file")
 read_file_header :: proc "contextless" (file: ^Bin_File, info: ^Luajit_Info) -> (ok: bool) {
 	flags: u8
-	if !cache_read(file.buf, FLAGS_OFFSET, &flags) {
+	if !buffer_read(file.buf, FLAGS_OFFSET, &flags) {
 		flags = 0
 	}
 	info.is_stripped = flags & FLAG_STRIPPED != 0
@@ -614,7 +614,7 @@ read_file_header :: proc "contextless" (file: ^Bin_File, info: ^Luajit_Info) -> 
 	if !info.is_stripped {
 		read_file_name(file.buf, info) or_return
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return false
 	}
@@ -638,7 +638,7 @@ read_file_header :: proc "contextless" (file: ^Bin_File, info: ^Luajit_Info) -> 
 
 @(private = "file")
 new_info :: proc "contextless" () -> ^Luajit_Info {
-	info := cache_new(Luajit_Info)
+	info := new_zeroed(Luajit_Info)
 	if info == nil {
 		return nil
 	}
@@ -669,7 +669,7 @@ luajit_free_info :: proc "contextless" (info: ^Luajit_Info) {
 
 luajit_load :: proc "contextless" (file: ^Bin_File, buffer: ^util.Buffer, baddr: u64) -> ^Luajit_Info {
 	version: u8
-	if !cache_read(buffer, VERSION_OFFSET, &version) {
+	if !buffer_read(buffer, VERSION_OFFSET, &version) {
 		version = 0
 	}
 	if version != 2 {

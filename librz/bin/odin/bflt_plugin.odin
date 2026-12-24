@@ -20,7 +20,7 @@ object_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Bflt_Object 
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [4]u8
-	return c.bool(cache_read(buffer, 0, &magic) && magic == "bFLT")
+	return c.bool(buffer_read(buffer, 0, &magic) && magic == "bFLT")
 }
 
 @(private = "file")
@@ -61,7 +61,7 @@ maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		},
 	}
 	for segment in segments {
-		mapping := cache_new(Bin_Map)
+		mapping := new_zeroed(Bin_Map)
 		if mapping == nil {
 			util.rz_pvector_free(result)
 			return nil
@@ -137,7 +137,7 @@ virtual_files :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	if result == nil || object.patched == nil {
 		return result
 	}
-	if patched := cache_new(Bin_Virtual_File); patched != nil {
+	if patched := new_zeroed(Bin_Virtual_File); patched != nil {
 		patched.buf = object.patched
 		patched.name = util.rz_str_dup(PATCHED_FILE_NAME)
 		append_pointer(result, patched)
@@ -156,7 +156,7 @@ relocs :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	for reloc in vector_elements(&object.relocs, Bflt_Reloc) {
-		converted := cache_new(Bin_Reloc)
+		converted := new_zeroed(Bin_Reloc)
 		if converted == nil {
 			break
 		}
@@ -175,7 +175,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 		return nil
 	}
 	object := object_of(file)
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

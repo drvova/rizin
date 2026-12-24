@@ -157,7 +157,7 @@ add_fixup :: proc "contextless" (file: ^Le_File, fixup: ^Le_Reloc, target: Targe
 	if target.skip || fixup.src_off < 0 {
 		return true
 	}
-	added := cache_new(Le_Reloc)
+	added := new_zeroed(Le_Reloc)
 	if added == nil {
 		return false
 	}
@@ -304,7 +304,7 @@ Object_End :: struct {
 @(private = "file")
 extend_objects :: proc "contextless" (file: ^Le_File) -> bool {
 	objects := le_objects(file)
-	ends := cache_new_array(Object_End, u64(len(objects)))
+	ends := new_zeroed_array(Object_End, u64(len(objects)))
 	if ends == nil {
 		return false
 	}

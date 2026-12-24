@@ -96,7 +96,7 @@ load_entries :: proc "contextless" (
 		if !le_read_integers(buffer, offset, ([^]u16)(&info)[:MEMBERS]) {
 			return
 		}
-		entry := cache_new(Ne_Resource_Entry)
+		entry := new_zeroed(Ne_Resource_Entry)
 		if entry == nil {
 			return
 		}
@@ -139,7 +139,7 @@ ne_load_resources :: proc "contextless" (file: ^Ne_File, buffer: ^util.Buffer) -
 		if !le_read_record(buffer, &offset, &info, {2, 2, 4}) || info.type == 0 {
 			break
 		}
-		resource := cache_new(Ne_Resource)
+		resource := new_zeroed(Ne_Resource)
 		if resource == nil {
 			break
 		}
@@ -199,7 +199,7 @@ ne_resources :: proc "contextless" (file: ^Ne_File) -> ^util.Pointer_Vector {
 		entry_node := resource.entries.head
 		for element in next_value(&entry_node) {
 			entry := (^Ne_Resource_Entry)(element)
-			added := cache_new(Bin_Resource)
+			added := new_zeroed(Bin_Resource)
 			if added == nil {
 				break
 			}

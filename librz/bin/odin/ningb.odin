@@ -442,7 +442,7 @@ gb_check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 
 @(private = "file")
 load :: proc "contextless" (cartridge: ^Cartridge, buffer: ^util.Buffer) -> bool {
-	console_read(buffer, HEADER_OFFSET, &cartridge.header) or_return
+	buffer_read_record(buffer, HEADER_OFFSET, &cartridge.header) or_return
 	code := cartridge.entry_code
 	cartridge.main_address = u32(code[3]) << 8 | u32(code[2]) if code[1] == JUMP_OPCODE else NO_ADDRESS
 
@@ -462,7 +462,7 @@ load :: proc "contextless" (cartridge: ^Cartridge, buffer: ^util.Buffer) -> bool
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	cartridge := cache_new(Cartridge)
+	cartridge := new_zeroed(Cartridge)
 	if cartridge == nil {
 		return false
 	}
@@ -511,7 +511,7 @@ binsym :: proc "c" (file: ^Bin_File, type: Bin_Special_Symbol) -> ^Bin_Addr {
 	if address == NO_ADDRESS {
 		return nil
 	}
-	result := cache_new(Bin_Addr)
+	result := new_zeroed(Bin_Addr)
 	if result != nil {
 		result^ = address_of(address, type)
 	}

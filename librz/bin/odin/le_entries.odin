@@ -42,7 +42,7 @@ compare_imports :: proc "c" (a, b: rawptr) -> c.int {
 // Returns a symbol which the file owns. The ordinal is the next one if it is 0.
 @(private = "file")
 add_symbol :: proc "contextless" (file: ^Le_File, ordinal, address: u32) -> ^Bin_Symbol {
-	symbol := cache_new(Bin_Symbol)
+	symbol := new_zeroed(Bin_Symbol)
 	if symbol == nil {
 		return nil
 	}
@@ -65,7 +65,7 @@ add_symbol :: proc "contextless" (file: ^Le_File, ordinal, address: u32) -> ^Bin
 // Returns an import which the file owns, with the next address behind the objects.
 @(private = "file")
 add_bin_import :: proc "contextless" (file: ^Le_File, source: ^Le_Import) -> ^Bin_Import {
-	import_ := cache_new(Bin_Import)
+	import_ := new_zeroed(Bin_Import)
 	if import_ == nil {
 		return nil
 	}
@@ -132,7 +132,7 @@ le_add_import :: proc "contextless" (
 		return (^Le_Import)(pair.key)
 	}
 
-	added := cache_new(Le_Import)
+	added := new_zeroed(Le_Import)
 	if added == nil {
 		util.free(rawptr(key.proc_name))
 		return nil

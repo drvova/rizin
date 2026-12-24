@@ -15,7 +15,7 @@ dex_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Bin_Dex {
 @(private = "file")
 get_info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	dex := dex_of(file)
-	info := cache_new(Bin_Info) if dex != nil else nil
+	info := new_zeroed(Bin_Info) if dex != nil else nil
 	if info == nil {
 		return nil
 	}
@@ -57,7 +57,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 		return false
 	}
 	magic: [4]u8
-	return cache_read(buffer, 0, &magic) && magic == {'d', 'e', 'x', '\n'}
+	return buffer_read(buffer, 0, &magic) && magic == {'d', 'e', 'x', '\n'}
 }
 
 @(private = "file")
@@ -128,7 +128,7 @@ get_virtual_files :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		rz_bin_virtual_file_free((^Bin_Virtual_File)(value))
 	}
 	files := util.rz_pvector_new(free_file)
-	entry := cache_new(Bin_Virtual_File) if files != nil else nil
+	entry := new_zeroed(Bin_Virtual_File) if files != nil else nil
 	if entry == nil {
 		return files
 	}

@@ -229,7 +229,7 @@ mark_segments :: proc "contextless" (object: ^Mz_Object, segments: []bool) {
 			continue
 		}
 		segment: u16
-		if pe_read(object.buffer, mz_paddr(object, address), &segment) && linear_address(segment, 0) <= module_size {
+		if buffer_read(object.buffer, mz_paddr(object, address), &segment) && linear_address(segment, 0) <= module_size {
 			segments[segment] = true
 		}
 	}

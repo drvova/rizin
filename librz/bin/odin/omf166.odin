@@ -281,7 +281,7 @@ load_logical_data :: proc "contextless" (object: ^Omf166_Object, record: ^Omf_Re
 
 @(private = "file")
 load_block :: proc "contextless" (object: ^Omf166_Object, cursor: ^Omf_Cursor) -> bool {
-	block := cache_new(Omf_Block)
+	block := new_zeroed(Omf_Block)
 	if block == nil {
 		return false
 	}
@@ -620,7 +620,7 @@ post_init :: proc "c" (target: rawptr) -> c.bool {
 
 @(private = "file")
 entry :: proc "c" (target: rawptr) -> ^Bin_Addr {
-	address := cache_new(Bin_Addr)
+	address := new_zeroed(Bin_Addr)
 	if address != nil {
 		address.vaddr = (^Omf166_Object)(target).base_addr
 	}
@@ -786,7 +786,7 @@ structure :: proc "c" (target: rawptr) -> ^util.Structured_Data {
 @(private = "file")
 info :: proc "c" (target: rawptr) -> ^Bin_Info {
 	object := (^Omf166_Object)(target)
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

@@ -39,14 +39,14 @@ read_image_infos :: proc "contextless" (buffer: ^util.Buffer, header: ^Dyld_Cach
 	if count == 0 || header.images_offset == 0 || header.images_offset == max(u32) || count == max(u32) {
 		return nil
 	}
-	if !cache_in_buffer(util.rz_buf_size(buffer), u64(header.images_offset), size_of(Dyld_Image_Info) * u64(count)) {
+	if !is_range_in_buffer(util.rz_buf_size(buffer), u64(header.images_offset), size_of(Dyld_Image_Info) * u64(count)) {
 		return nil
 	}
-	infos := cache_new_array(Dyld_Image_Info, u64(count))
+	infos := new_zeroed_array(Dyld_Image_Info, u64(count))
 	if infos == nil {
 		return nil
 	}
-	if !cache_read_slice(buffer, u64(header.images_offset), infos[:count]) {
+	if !buffer_read_slice(buffer, u64(header.images_offset), infos[:count]) {
 		util.free(infos)
 		return nil
 	}
@@ -61,14 +61,14 @@ read_image_infos :: proc "contextless" (buffer: ^util.Buffer, header: ^Dyld_Cach
 read_image_extras :: proc "contextless" (buffer: ^util.Buffer, accelerator: ^Dyld_Accelerator) -> [^]Dyld_Image_Extra {
 	count := u64(accelerator.image_extras_count)
 	offset := u64(accelerator.images_extras_offset)
-	if count == 0 || offset == 0 || !cache_in_buffer(util.rz_buf_size(buffer), offset, size_of(Dyld_Image_Extra) * count) {
+	if count == 0 || offset == 0 || !is_range_in_buffer(util.rz_buf_size(buffer), offset, size_of(Dyld_Image_Extra) * count) {
 		return nil
 	}
-	extras := cache_new_array(Dyld_Image_Extra, count)
+	extras := new_zeroed_array(Dyld_Image_Extra, count)
 	if extras == nil {
 		return nil
 	}
-	if !cache_read_slice(buffer, offset, extras[:count]) {
+	if !buffer_read_slice(buffer, offset, extras[:count]) {
 		util.free(extras)
 		return nil
 	}
@@ -80,14 +80,14 @@ read_image_extras :: proc "contextless" (buffer: ^util.Buffer, accelerator: ^Dyl
 read_dependencies :: proc "contextless" (buffer: ^util.Buffer, accelerator: ^Dyld_Accelerator) -> [^]u16 {
 	count := u64(accelerator.dep_list_count)
 	offset := u64(accelerator.dep_list_offset)
-	if !cache_in_buffer(util.rz_buf_size(buffer), offset, size_of(u16) * count) {
+	if !is_range_in_buffer(util.rz_buf_size(buffer), offset, size_of(u16) * count) {
 		return nil
 	}
-	dependencies := cache_new_array(u16, count)
+	dependencies := new_zeroed_array(u16, count)
 	if dependencies == nil {
 		return nil
 	}
-	if !cache_read_slice(buffer, offset, dependencies[:count]) {
+	if !buffer_read_slice(buffer, offset, dependencies[:count]) {
 		util.free(dependencies)
 		return nil
 	}
@@ -102,7 +102,7 @@ init_filter :: proc "contextless" (filter: ^Filter, images_count: u32) -> bool {
 		return true
 	}
 	filter.names = util.rz_str_split_list(filter.text, ":", 0)
-	references := cache_new_array(c.int, u64(images_count))
+	references := new_zeroed_array(c.int, u64(images_count))
 	filter.references = references[:images_count] if references != nil else nil
 	return filter.names != nil && references != nil
 }
@@ -234,7 +234,7 @@ add_loaded_dependencies :: proc "contextless" (
 	NAME_OFFSET :: size_of(Mach0_Command_Header) + size_of(Mach0_Dylib)
 	offset, _ := dyld_find_offset(dyld_maps(cache), address)
 	header: Mach0_Header(u64)
-	if offset == CACHE_UNMAPPED || !cache_read(cache.buf, offset, &header) {
+	if offset == CACHE_UNMAPPED || !buffer_read(cache.buf, offset, &header) {
 		return
 	}
 	size := header.sizeofcmds
@@ -247,13 +247,13 @@ add_loaded_dependencies :: proc "contextless" (
 		return
 	}
 	defer util.free(data)
-	if !cache_read_slice(cache.buf, offset + size_of(header), data[:size]) {
+	if !buffer_read_slice(cache.buf, offset + size_of(header), data[:size]) {
 		return
 	}
 	data[size] = 0
 	commands := data[:size]
 	for len(commands) >= size_of(Mach0_Command_Header) {
-		command := cache_load(commands, Mach0_Command_Header)
+		command := load_value(commands, Mach0_Command_Header)
 		if command.cmdsize < size_of(Mach0_Command_Header) || int(command.cmdsize) > len(commands) {
 			return
 		}
@@ -332,7 +332,7 @@ new_image :: proc "contextless" (
 	info: ^Dyld_Image_Info,
 	header_at, header_offset: u64,
 ) -> ^Dyld_Image {
-	image := cache_new(Dyld_Image)
+	image := new_zeroed(Dyld_Image)
 	if image == nil {
 		return nil
 	}
@@ -436,12 +436,12 @@ assign_local_symbols :: proc "contextless" (cache: ^Dyld_Cache, entries: []Dyld_
 
 @(private = "file")
 read_local_symbols_entries :: proc "contextless" (cache: ^Dyld_Cache, $T: typeid, offset: u64, count: u32, failure: cstring) -> bool {
-	entries := cache_new_array(Dyld_Local_Symbols_Entry(T), u64(count))
+	entries := new_zeroed_array(Dyld_Local_Symbols_Entry(T), u64(count))
 	if entries == nil {
 		return false
 	}
 	defer util.free(entries)
-	if !cache_read_slice(cache.buf, offset, entries[:count]) {
+	if !buffer_read_slice(cache.buf, offset, entries[:count]) {
 		log_error(failure, "read_local_symbols_entries")
 		return false
 	}
@@ -452,7 +452,7 @@ read_local_symbols_entries :: proc "contextless" (cache: ^Dyld_Cache, $T: typeid
 @(private = "file")
 read_local_symbols_at :: proc "contextless" (cache: ^Dyld_Cache, offset: u64) -> ^Dyld_Local_Symbols {
 	info: Dyld_Local_Symbols_Info
-	if !cache_read(cache.buf, offset, &info) {
+	if !buffer_read(cache.buf, offset, &info) {
 		log_error("Cannot read cache_locsym_info_t from header\n", "read_local_symbols_at")
 		return nil
 	}
@@ -460,7 +460,7 @@ read_local_symbols_at :: proc "contextless" (cache: ^Dyld_Cache, offset: u64) ->
 		log_error("The number of entries count differs from cache header image count\n", "read_local_symbols_at")
 		return nil
 	}
-	symbols := cache_new(Dyld_Local_Symbols)
+	symbols := new_zeroed(Dyld_Local_Symbols)
 	if symbols == nil {
 		return nil
 	}
@@ -530,13 +530,13 @@ rz_dyldcache_symbols_from_locsym :: proc "c" (
 		return
 	}
 	Entry :: Mach0_Symbol_Entry(u64)
-	entries := cache_new_array(Entry, count)
+	entries := new_zeroed_array(Entry, count)
 	if entries == nil {
 		return
 	}
 	defer util.free(entries)
 	offset := table.local_symbols_offset + table.nlists_offset + first * size_of(Entry)
-	if !cache_read_slice(cache.buf, offset, entries[:count]) {
+	if !buffer_read_slice(cache.buf, offset, entries[:count]) {
 		return
 	}
 	slide := rz_dyldcache_get_slide(cache)
@@ -548,7 +548,7 @@ rz_dyldcache_symbols_from_locsym :: proc "c" (
 		if u64(entry.n_strx) >= table.strings_size {
 			continue
 		}
-		symbol := cache_new(Bin_Symbol)
+		symbol := new_zeroed(Bin_Symbol)
 		if symbol == nil {
 			break
 		}

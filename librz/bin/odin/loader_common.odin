@@ -50,7 +50,7 @@ loader_add_section :: proc "contextless" (
 	size, vsize: u64,
 	perm: u32,
 ) -> ^Bin_Section {
-	section := cache_new(Bin_Section)
+	section := new_zeroed(Bin_Section)
 	if section == nil {
 		return nil
 	}
@@ -77,7 +77,7 @@ loader_new_entry :: proc "contextless" (paddr, vaddr: u64) -> ^util.Pointer_Vect
 	if entries == nil {
 		return nil
 	}
-	if entry := cache_new(Bin_Addr); entry != nil {
+	if entry := new_zeroed(Bin_Addr); entry != nil {
 		entry.paddr = paddr
 		entry.vaddr = vaddr
 		append_pointer(entries, entry)

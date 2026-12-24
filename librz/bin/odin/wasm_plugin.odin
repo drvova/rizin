@@ -22,7 +22,7 @@ file_of :: proc "contextless" (file: ^Bin_File) -> ^Wasm_File {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [4]u8
-	return buffer != nil && cache_read(buffer, 0, &magic) && magic == MAGIC
+	return buffer != nil && buffer_read(buffer, 0, &magic) && magic == MAGIC
 }
 
 @(private = "file")
@@ -75,7 +75,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	if result == nil {
 		return nil
 	}
-	if entry := cache_new(Bin_Addr); entry != nil {
+	if entry := new_zeroed(Bin_Addr); entry != nil {
 		entry.paddr = u64(address)
 		entry.vaddr = u64(address)
 		append_pointer(result, entry)
@@ -96,7 +96,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	node := source.sections.head
 	for value in next_value(&node) {
 		section := (^Wasm_Section)(value)
-		added := cache_new(Bin_Section)
+		added := new_zeroed(Bin_Section)
 		if added == nil || !append_pointer(result, added) {
 			util.free(added)
 			util.rz_pvector_free(result)
@@ -117,7 +117,7 @@ add_import_symbols :: proc "contextless" (result: ^util.Pointer_Vector, source: 
 	node := source.imports.head
 	for value in next_value(&node) {
 		import_ := (^Wasm_Import)(value)
-		symbol := cache_new(Bin_Symbol)
+		symbol := new_zeroed(Bin_Symbol)
 		if symbol == nil {
 			return
 		}
@@ -176,7 +176,7 @@ add_function_symbols :: proc "contextless" (result: ^util.Pointer_Vector, source
 	node := source.codes.head
 	for value in next_value(&node) {
 		code := (^Wasm_Code)(value)
-		symbol := cache_new(Bin_Symbol)
+		symbol := new_zeroed(Bin_Symbol)
 		if symbol == nil {
 			return false
 		}
@@ -235,7 +235,7 @@ imports :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	node := source.imports.head
 	for value in next_value(&node) {
 		import_ := (^Wasm_Import)(value)
-		added := cache_new(Bin_Import)
+		added := new_zeroed(Bin_Import)
 		if added == nil {
 			util.rz_pvector_free(result)
 			return nil
@@ -270,7 +270,7 @@ libraries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

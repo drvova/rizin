@@ -76,12 +76,12 @@ header_of :: proc "contextless" (file: ^Bin_File) -> ^Pebble_Header {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [8]u8
-	return c.bool(cache_read(buffer, 0, &magic) && magic == MAGIC)
+	return c.bool(buffer_read(buffer, 0, &magic) && magic == MAGIC)
 }
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	header := cache_new(Pebble_Header)
+	header := new_zeroed(Pebble_Header)
 	if header == nil || !read_header(buffer, header) {
 		util.free(header)
 		return false
@@ -107,7 +107,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if header == nil {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		log_error("Failed to allocate Pebble RzBinInfo\n", "info")
 		return nil

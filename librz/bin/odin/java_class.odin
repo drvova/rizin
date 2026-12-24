@@ -42,7 +42,7 @@ read_count :: proc "contextless" (reader: ^Reader, count: ^u16, minimum_size: u6
 
 @(private = "file")
 load_constants :: proc "contextless" (reader: ^Reader, class: ^Java_Class) -> bool {
-	class.constant_pool = cache_new_array(^Java_Constant, u64(class.constant_pool_count))
+	class.constant_pool = new_zeroed_array(^Java_Constant, u64(class.constant_pool_count))
 	if class.constant_pool == nil {
 		return false
 	}
@@ -74,7 +74,7 @@ load_constants :: proc "contextless" (reader: ^Reader, class: ^Java_Class) -> bo
 
 @(private = "file")
 load_interfaces :: proc "contextless" (reader: ^Reader, class: ^Java_Class) -> bool {
-	class.interfaces = cache_new_array(^Java_Interface, u64(class.interfaces_count))
+	class.interfaces = new_zeroed_array(^Java_Interface, u64(class.interfaces_count))
 	if class.interfaces == nil {
 		return false
 	}
@@ -82,7 +82,7 @@ load_interfaces :: proc "contextless" (reader: ^Reader, class: ^Java_Class) -> b
 		offset := position(reader)
 		index: [1]u16
 		if java_read_values(reader.buffer, index[:]) {
-			entry = cache_new(Java_Interface)
+			entry = new_zeroed(Java_Interface)
 			if entry != nil {
 				entry^ = {offset, index[0]}
 			}
@@ -113,7 +113,7 @@ member_new :: proc "contextless" (reader: ^Reader, class: ^Java_Class, is_oak: b
 			return nil
 		}
 	}
-	result := cache_new(Java_Member)
+	result := new_zeroed(Java_Member)
 	if result == nil {
 		java_free_attributes(member.attributes, member.attributes_count)
 		return nil
@@ -124,7 +124,7 @@ member_new :: proc "contextless" (reader: ^Reader, class: ^Java_Class, is_oak: b
 
 @(private = "file")
 load_fields :: proc "contextless" (reader: ^Reader, class: ^Java_Class) -> bool {
-	class.fields = cache_new_array(^Java_Member, u64(class.fields_count))
+	class.fields = new_zeroed_array(^Java_Member, u64(class.fields_count))
 	if class.fields == nil {
 		return false
 	}
@@ -137,7 +137,7 @@ load_fields :: proc "contextless" (reader: ^Reader, class: ^Java_Class) -> bool 
 // In contrast to fields, all methods must be valid.
 @(private = "file")
 load_methods :: proc "contextless" (reader: ^Reader, class: ^Java_Class, is_oak: bool) -> bool {
-	class.methods = cache_new_array(^Java_Member, u64(class.methods_count))
+	class.methods = new_zeroed_array(^Java_Member, u64(class.methods_count))
 	if class.methods == nil {
 		return false
 	}
@@ -286,7 +286,7 @@ rz_bin_java_class_free :: proc "c" (class: ^Java_Class) {
 // offsets of the result are relative to offset. Returns nil if it is malformed.
 @(export)
 rz_bin_java_class_new :: proc "c" (buffer: ^util.Buffer, offset: u64, database: ^util.Sdb) -> ^Java_Class {
-	class := cache_new(Java_Class)
+	class := new_zeroed(Java_Class)
 	if !util.precondition(class != nil) {
 		return nil
 	}

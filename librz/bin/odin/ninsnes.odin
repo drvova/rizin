@@ -159,7 +159,7 @@ find_header :: proc "contextless" (buffer: ^util.Buffer, rom: ^Rom) -> bool {
 		for candidate in candidates {
 			// The byte with the coprocessor is in front of the header.
 			offset := u64(candidate.offset + skipped - 1)
-			if console_read(buffer, offset, &rom.header) &&
+			if buffer_read_record(buffer, offset, &rom.header) &&
 			   is_valid_header(&rom.header, candidate.mode, size) {
 				rom.skipped = skipped
 				return true
@@ -177,7 +177,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	rom := cache_new(Rom)
+	rom := new_zeroed(Rom)
 	if rom == nil {
 		return false
 	}

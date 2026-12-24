@@ -100,7 +100,7 @@ read_header :: proc "contextless" (buffer: ^util.Buffer) -> (header: Menuet_Head
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [8]u8
-	if !cache_read(buffer, 0, &magic) || util.rz_buf_size(buffer) < SMALLEST_SIZE || !has_magic(magic) {
+	if !buffer_read(buffer, 0, &magic) || util.rz_buf_size(buffer) < SMALLEST_SIZE || !has_magic(magic) {
 		return false
 	}
 	switch magic[7] {
@@ -199,7 +199,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

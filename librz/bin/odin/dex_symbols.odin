@@ -130,7 +130,7 @@ bind_of :: #force_inline proc "contextless" (access_flags: u64) -> cstring {
 
 @(private = "file")
 method_symbol :: proc "contextless" (dex: ^Bin_Dex, method: ^Dex_Encoded_Method, id: ^Dex_Method_Id) -> ^Bin_Symbol {
-	symbol := cache_new(Bin_Symbol)
+	symbol := new_zeroed(Bin_Symbol)
 	if symbol == nil {
 		return nil
 	}
@@ -150,7 +150,7 @@ method_symbol :: proc "contextless" (dex: ^Bin_Dex, method: ^Dex_Encoded_Method,
 
 @(private = "file")
 field_symbol :: proc "contextless" (dex: ^Bin_Dex, field: ^Dex_Encoded_Field, id: ^Dex_Field_Id) -> ^Bin_Symbol {
-	symbol := cache_new(Bin_Symbol)
+	symbol := new_zeroed(Bin_Symbol)
 	if symbol == nil {
 		return nil
 	}
@@ -169,7 +169,7 @@ field_symbol :: proc "contextless" (dex: ^Bin_Dex, field: ^Dex_Encoded_Field, id
 
 @(private = "file")
 class_field :: proc "contextless" (dex: ^Bin_Dex, field: ^Dex_Encoded_Field, id: ^Dex_Field_Id, is_static: bool) -> ^Bin_Class_Field {
-	result := cache_new(Bin_Class_Field)
+	result := new_zeroed(Bin_Class_Field)
 	if result == nil {
 		return nil
 	}
@@ -327,7 +327,7 @@ add_field_symbols :: proc "contextless" (dex: ^Bin_Dex, class: ^Dex_Class_Def, s
 // One flag for each entry of a table.
 @(private = "file")
 new_marks :: #force_inline proc "contextless" (table: ^util.Pointer_Vector) -> [^]bool {
-	return cache_new_array(bool, u64(vector_length(table)))
+	return new_zeroed_array(bool, u64(vector_length(table)))
 }
 
 // Returns a vector of ^Bin_Class for the caller to free, or nil.
@@ -351,7 +351,7 @@ rz_bin_dex_classes :: proc "c" (dex: ^Bin_Dex) -> ^util.Pointer_Vector {
 	}
 	for pointer in util.pointers(dex.class_defs) {
 		definition := (^Dex_Class_Def)(pointer)
-		class := cache_new(Bin_Class)
+		class := new_zeroed(Bin_Class)
 		if class == nil {
 			break
 		}
@@ -421,7 +421,7 @@ rz_bin_dex_symbols :: proc "c" (dex: ^Bin_Dex) -> ^util.Pointer_Vector {
 			continue
 		}
 		id := (^Dex_Field_Id)(pointer)
-		symbol := cache_new(Bin_Symbol)
+		symbol := new_zeroed(Bin_Symbol)
 		if symbol == nil {
 			break
 		}
@@ -442,7 +442,7 @@ rz_bin_dex_symbols :: proc "c" (dex: ^Bin_Dex) -> ^util.Pointer_Vector {
 			continue
 		}
 		id := (^Dex_Method_Id)(pointer)
-		symbol := cache_new(Bin_Symbol)
+		symbol := new_zeroed(Bin_Symbol)
 		if symbol == nil {
 			break
 		}
@@ -465,7 +465,7 @@ rz_bin_dex_symbols :: proc "c" (dex: ^Bin_Dex) -> ^util.Pointer_Vector {
 // Returns for each type whether the file has a definition of the class.
 @(private = "file")
 defined_classes :: proc "contextless" (dex: ^Bin_Dex) -> [^]bool {
-	defined := cache_new_array(bool, DEX_MAX_TYPES)
+	defined := new_zeroed_array(bool, DEX_MAX_TYPES)
 	if defined != nil {
 		for pointer in util.pointers(dex.class_defs) {
 			defined[(^Dex_Class_Def)(pointer).class_idx] = true
@@ -477,7 +477,7 @@ defined_classes :: proc "contextless" (dex: ^Bin_Dex) -> [^]bool {
 // Append an import whose name is taken, or free it.
 @(private = "file")
 add_import :: proc "contextless" (imports: ^util.Pointer_Vector, dex: ^Bin_Dex, name, type: cstring, class_idx: u16) -> bool {
-	entry := cache_new(Bin_Import)
+	entry := new_zeroed(Bin_Import)
 	if entry == nil {
 		util.free(rawptr(name))
 		return false
@@ -614,7 +614,7 @@ rz_bin_dex_strings :: proc "c" (dex: ^Bin_Dex) -> ^util.Pointer_Vector {
 	}
 	for pointer in util.pointers(dex.strings) {
 		source := (^Dex_String)(pointer)
-		entry := cache_new(Bin_String)
+		entry := new_zeroed(Bin_String)
 		if entry == nil {
 			continue
 		}
@@ -633,7 +633,7 @@ rz_bin_dex_strings :: proc "c" (dex: ^Bin_Dex) -> ^util.Pointer_Vector {
 
 @(private = "file")
 add_section :: proc "contextless" (sections: ^util.Pointer_Vector, name: cstring, permissions, size: u32, paddr, vaddr: u64) {
-	section := cache_new(Bin_Section)
+	section := new_zeroed(Bin_Section)
 	if section == nil {
 		return
 	}
@@ -724,7 +724,7 @@ rz_bin_dex_resolve_symbol :: proc "c" (dex: ^Bin_Dex, symbol: Bin_Special_Symbol
 	if !util.precondition(dex != nil) {
 		return nil
 	}
-	address := cache_new(Bin_Addr)
+	address := new_zeroed(Bin_Addr)
 	if address == nil {
 		return nil
 	}
@@ -771,7 +771,7 @@ rz_bin_dex_entrypoints :: proc "c" (dex: ^Bin_Dex) -> ^util.Pointer_Vector {
 				if name == nil || string(name) != "main" && !is_constructor(string(name)) {
 					continue
 				}
-				entrypoint := cache_new(Bin_Addr)
+				entrypoint := new_zeroed(Bin_Addr)
 				if entrypoint == nil {
 					break
 				}

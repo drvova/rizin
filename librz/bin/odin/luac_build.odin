@@ -16,7 +16,7 @@ luac_add_section :: proc "contextless" (sections: ^util.Pointer_Vector, proto, m
 	if size == 0 {
 		return
 	}
-	section := cache_new(Bin_Section)
+	section := new_zeroed(Bin_Section)
 	if section == nil {
 		return
 	}
@@ -35,7 +35,7 @@ luac_add_section :: proc "contextless" (sections: ^util.Pointer_Vector, proto, m
 }
 
 luac_add_entry :: proc "contextless" (entries: ^util.Pointer_Vector, offset: u64) {
-	entry := cache_new(Bin_Addr)
+	entry := new_zeroed(Bin_Addr)
 	if entry == nil {
 		return
 	}
@@ -63,7 +63,7 @@ bin_copy_strings :: proc "contextless" (strings: ^util.Pointer_Vector) -> ^util.
 		return nil
 	}
 	for original in elements(strings, Bin_String) {
-		copy := cache_new(Bin_String)
+		copy := new_zeroed(Bin_String)
 		if copy == nil {
 			break
 		}
@@ -92,7 +92,7 @@ luac_free_info :: proc "contextless" (info: ^Luac_Bin_Info) {
 
 @(private = "file")
 new_info :: proc "contextless" () -> ^Luac_Bin_Info {
-	info := cache_new(Luac_Bin_Info)
+	info := new_zeroed(Luac_Bin_Info)
 	if info == nil {
 		return nil
 	}
@@ -136,7 +136,7 @@ add_function_symbol :: proc "contextless" (info: ^Luac_Bin_Info, name: cstring, 
 add_lines :: proc "contextless" (info: ^Luac_Bin_Info, proto: ^Lua_Proto) {
 	for node := proto.line_info_entries.head; node != nil; node = node.next {
 		line := (^Lua_Lineinfo_Entry)(node.val)
-		sample := cache_new(Bin_Source_Line_Sample)
+		sample := new_zeroed(Bin_Source_Line_Sample)
 		if sample == nil {
 			return
 		}

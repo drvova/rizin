@@ -46,7 +46,7 @@ has_bytes :: proc "contextless" (reader: ^Reader($A), size: u64) -> bool {
 
 @(private = "file")
 read_field :: proc "contextless" (reader: ^Reader($A), block, name: cstring) -> (value: u16, ok: bool) {
-	if !pe_read(reader.buffer, u64(reader.address), &value) {
+	if !buffer_read(reader.buffer, u64(reader.address), &value) {
 		log_field("read (%s %s)\n", block, name)
 		return 0, false
 	}
@@ -253,7 +253,7 @@ parse_string_table :: proc "contextless" (reader: ^Reader($A)) -> (sdb: ^util.Sd
 	header := read_block_header(reader, "StringTable", false) or_return
 	// 8 hexadecimal digits and a NUL.
 	key: [9]u16
-	if !pe_read(reader.buffer, u64(reader.address), &key) {
+	if !buffer_read(reader.buffer, u64(reader.address), &key) {
 		log_field("read (%s %s)\n", "StringTable", "szKey")
 		return nil, false
 	}
@@ -337,7 +337,7 @@ parse_fixed_file_info :: proc "contextless" (reader: ^Reader($A), length: u16) -
 	if !has_bytes(reader, size_of(values)) {
 		return nil
 	}
-	if !pe_read(reader.buffer, u64(reader.address), &values) {
+	if !buffer_read(reader.buffer, u64(reader.address), &values) {
 		pe_log(.Info, "read (VS_VERSIONINFO Value)\n")
 		return nil
 	}
@@ -400,7 +400,7 @@ parse_children_of_version :: proc "contextless" (
 		return false
 	}
 	letter: u8
-	if !pe_read(reader.buffer, u64(reader.address) + size_of(Block_Header), &letter) {
+	if !buffer_read(reader.buffer, u64(reader.address) + size_of(Block_Header), &letter) {
 		pe_log(.Info, "read (VS_VERSIONINFO Children V or S)\n")
 		return false
 	}

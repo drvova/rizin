@@ -188,7 +188,7 @@ read_records :: proc "contextless" (buffer: ^util.Buffer, offset, count: u32, re
 	for i in 0 ..< u64(count) {
 		record: T
 		at := u64(offset) + i * size_of(T)
-		if at >= end || !dump_read(buffer, at, &record) || util.rz_vector_push(records, &record) == nil {
+		if at >= end || !buffer_read_record(buffer, at, &record) || util.rz_vector_push(records, &record) == nil {
 			return
 		}
 	}
@@ -213,7 +213,7 @@ object_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Xbe_Object {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [len(MAGIC)]u8
-	return c.bool(dump_read(buffer, 0, &magic)) && string(magic[:]) == MAGIC
+	return c.bool(buffer_read_record(buffer, 0, &magic)) && string(magic[:]) == MAGIC
 }
 
 @(private = "file")
@@ -223,7 +223,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 		return false
 	}
 	header := &result.header
-	if !dump_read(buffer, 0, header) {
+	if !buffer_read_record(buffer, 0, header) {
 		util.free(result)
 		return false
 	}
@@ -317,7 +317,7 @@ new_section_name :: proc "contextless" (file: ^Bin_File, address: u32, number: i
 @(private = "file")
 add_section :: proc "contextless" (file: ^Bin_File, offset: u64, number: int, sections: ^util.Pointer_Vector) -> bool {
 	section: Xbe_Section
-	if !dump_read(file.buf, offset, &section) {
+	if !buffer_read_record(file.buf, offset, &section) {
 		return false
 	}
 	name := new_section_name(file, section.name_address, number)
@@ -388,7 +388,7 @@ libs :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	for i in 0 ..< u64(header.library_count) {
 		offset := start + i * size_of(Xbe_Library)
 		library: Xbe_Library
-		if offset + size_of(Xbe_Library) > size || !dump_read(file.buf, offset, &library) {
+		if offset + size_of(Xbe_Library) > size || !buffer_read_record(file.buf, offset, &library) {
 			break
 		}
 		name: [len(library.name) + 1]u8
@@ -422,7 +422,7 @@ find_kernel_imports :: proc "contextless" (file: ^Bin_File) -> (offset: u32, fou
 	for i in 0 ..< count {
 		section: Xbe_Section
 		at := start + u32(i) * size_of(Xbe_Section)
-		if at > u32(size) || u64(at) + size_of(Xbe_Section) > size || !dump_read(file.buf, u64(at), &section) {
+		if at > u32(size) || u64(at) + size_of(Xbe_Section) > size || !buffer_read_record(file.buf, u64(at), &section) {
 			return
 		}
 		if distance := object.kernel_imports - section.vaddr;
@@ -446,7 +446,7 @@ symbols :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	if !found ||
 	   offset > u32(size) ||
 	   u64(offset) + size_of(imports) > size ||
-	   !dump_read(file.buf, u64(offset), &imports) {
+	   !buffer_read_record(file.buf, u64(offset), &imports) {
 		return nil
 	}
 	result := util.rz_pvector_new(util.Pointer_Free(rz_bin_symbol_free))

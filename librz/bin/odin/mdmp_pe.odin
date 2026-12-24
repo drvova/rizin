@@ -55,13 +55,13 @@ type_of_image :: proc "contextless" (buffer: ^util.Buffer, size: u64) -> Image_T
 	OFFSET_OF_HEADERS :: 0x3c
 	OFFSET_OF_MAGIC :: 0x18
 	first, second, magic, headers: u16
-	if !dump_read(buffer, OFFSET_OF_HEADERS, &headers) {
+	if !buffer_read_record(buffer, OFFSET_OF_HEADERS, &headers) {
 		return .None
 	}
 	at := u64(headers)
-	if !dump_read(buffer, 0, &first) ||
-	   !dump_read(buffer, at, &second) ||
-	   !dump_read(buffer, at + OFFSET_OF_MAGIC, &magic) ||
+	if !buffer_read_record(buffer, 0, &first) ||
+	   !buffer_read_record(buffer, at, &second) ||
+	   !buffer_read_record(buffer, at + OFFSET_OF_MAGIC, &magic) ||
 	   first != 0x5a4d ||
 	   second != 0x4550 {
 		return .None
@@ -81,7 +81,7 @@ type_of_image :: proc "contextless" (buffer: ^util.Buffer, size: u64) -> Image_T
 patch_section_headers :: proc "contextless" (buffer: ^util.Buffer) {
 	dos: Pe_Dos_Header
 	headers: Pe_Nt_Headers(u64)
-	if !dump_read(buffer, 0, &dos) || !dump_read(buffer, u64(dos.e_lfanew), &headers) {
+	if !buffer_read_record(buffer, 0, &dos) || !buffer_read_record(buffer, u64(dos.e_lfanew), &headers) {
 		return
 	}
 	offset :=

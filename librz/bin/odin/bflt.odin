@@ -139,7 +139,7 @@ guess_cpu :: proc "contextless" (buffer: ^util.Buffer) -> (arch: cstring, big_en
 		{0xe92d, 0xfdff}, // push
 	}
 	code: [2]u16be
-	if !cache_read(buffer, CODE_START, &code) {
+	if !buffer_read(buffer, CODE_START, &code) {
 		return "arm", false
 	}
 	start := u16(code[0])
@@ -236,7 +236,7 @@ new_patched :: proc "contextless" (object: ^Bflt_Object) -> ^util.Buffer {
 // Load a file at the address, which is max(u64) if it is unknown. The result has to
 // be released with bflt_free(). Returns nil if the file cannot be loaded.
 bflt_new :: proc "contextless" (buffer: ^util.Buffer, baddr: u64, patch_relocs: bool) -> ^Bflt_Object {
-	object := cache_new(Bflt_Object)
+	object := new_zeroed(Bflt_Object)
 	if object == nil {
 		return nil
 	}

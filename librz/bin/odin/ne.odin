@@ -421,9 +421,9 @@ system_name :: proc "contextless" (header: ^Ne_Header) -> cstring {
 
 @(private = "file")
 load :: proc "contextless" (file: ^Ne_File, buffer: ^util.Buffer) -> bool {
-	cache_read(buffer, 0x3c, &file.header_offset) or_return
+	buffer_read(buffer, 0x3c, &file.header_offset) or_return
 	file.path = util.rz_path_new()
-	file.header = cache_new(Ne_Header)
+	file.header = new_zeroed(Ne_Header)
 	if file.header == nil || file.path == nil {
 		return false
 	}
@@ -470,7 +470,7 @@ ne_free :: proc "contextless" (file: ^Ne_File) {
 
 // Returns nil on failure.
 ne_new :: proc "contextless" (buffer: ^util.Buffer) -> ^Ne_File {
-	file := cache_new(Ne_File)
+	file := new_zeroed(Ne_File)
 	if file == nil || !load(file, buffer) {
 		ne_free(file)
 		return nil

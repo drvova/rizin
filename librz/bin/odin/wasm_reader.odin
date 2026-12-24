@@ -74,7 +74,7 @@ wasm_read_text :: proc "contextless" (reader: ^Wasm_Reader) -> (text: cstring, l
 	if u64(length) > reader.end - reader.offset {
 		return nil, 0, false
 	}
-	content := cache_new_array(u8, u64(length) + 1)
+	content := new_zeroed_array(u8, u64(length) + 1)
 	if content == nil {
 		return nil, 0, false
 	}
@@ -102,7 +102,7 @@ read_byte :: proc "contextless" (reader: ^Wasm_Reader) -> (byte: u8, ok: bool) {
 	if reader.offset >= reader.end {
 		return
 	}
-	cache_read(reader.buffer, reader.offset, &byte) or_return
+	buffer_read(reader.buffer, reader.offset, &byte) or_return
 	reader.offset += 1
 	return byte, true
 }

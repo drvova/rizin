@@ -64,7 +64,7 @@ compare_sections :: proc "c" (a, b, user: rawptr) -> c.int {
 
 @(private = "file")
 load_luac :: proc "contextless" (file: ^Bin_File, buffer: ^util.Buffer) -> ^Luac_Bin_Info {
-	header := cache_new(Lua_Header_Info)
+	header := new_zeroed(Lua_Header_Info)
 	if header == nil {
 		return nil
 	}
@@ -175,7 +175,7 @@ strings :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 add_map :: proc "contextless" (maps: ^util.Pointer_Vector, value: Bin_Map) -> bool {
-	mapping := cache_new(Bin_Map)
+	mapping := new_zeroed(Bin_Map)
 	if mapping == nil {
 		return false
 	}

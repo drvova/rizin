@@ -171,7 +171,7 @@ pe_append_clr_resources :: proc "contextless" (
 		}
 		rva := base + manifest.offset
 		paddr := u64(pe_rva_to_paddr(bin, A(rva)))
-		if !pe_read(bin.b, paddr, &length) || length > size - manifest.offset - size_of(length) {
+		if !buffer_read(bin.b, paddr, &length) || length > size - manifest.offset - size_of(length) {
 			continue
 		}
 		name := new_name(bin.clr, manifest.name)

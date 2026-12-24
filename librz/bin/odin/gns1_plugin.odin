@@ -98,9 +98,9 @@ is_in_file :: proc "contextless" (segment: Segment, file_size: u64) -> bool {
 // The members are read one by one, as buffers of several parts read one part at once.
 @(private = "file")
 read_segment :: proc "contextless" (buffer: ^util.Buffer, offset: u64) -> (segment: Segment, ok: bool) {
-	cache_read(buffer, offset, &segment.size) or_return
-	cache_read(buffer, offset + size_of(u32), &segment.paddr) or_return
-	cache_read(buffer, offset + 2 * size_of(u32), &segment.offset) or_return
+	buffer_read(buffer, offset, &segment.size) or_return
+	buffer_read(buffer, offset + size_of(u32), &segment.paddr) or_return
+	buffer_read(buffer, offset + 2 * size_of(u32), &segment.offset) or_return
 	return segment, true
 }
 
@@ -119,7 +119,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	}
 	// The data of the first segment is behind the end of the table.
 	marker: u32le
-	return cache_read(buffer, u64(first.offset) - size_of(marker), &marker) && marker == 0
+	return buffer_read(buffer, u64(first.offset) - size_of(marker), &marker) && marker == 0
 }
 
 @(private = "file")
@@ -154,7 +154,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 	if !util.precondition(file != nil && object != nil && buffer != nil) {
 		return false
 	}
-	firmware := cache_new(Firmware)
+	firmware := new_zeroed(Firmware)
 	if firmware == nil {
 		return false
 	}
@@ -224,7 +224,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		if segment == nil {
 			continue
 		}
-		if entry := cache_new(Bin_Addr); entry != nil {
+		if entry := new_zeroed(Bin_Addr); entry != nil {
 			entry.paddr = u64(segment.offset)
 			entry.vaddr = virtual_address(segment^)
 			append_pointer(result, entry)
@@ -243,7 +243,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	for segment, i in segments_of(file) {
-		section := cache_new(Bin_Section)
+		section := new_zeroed(Bin_Section)
 		if section == nil {
 			return result
 		}
@@ -265,7 +265,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

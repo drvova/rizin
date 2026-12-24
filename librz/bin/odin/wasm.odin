@@ -86,7 +86,7 @@ load_sections :: proc "contextless" (file: ^Wasm_File) -> ^util.List {
 			reader.offset += u64(size)
 			continue
 		}
-		section := cache_new(Wasm_Section)
+		section := new_zeroed(Wasm_Section)
 		if section == nil {
 			break
 		}
@@ -145,7 +145,7 @@ load_elements :: proc "contextless" (
 		if reader.offset >= reader.end {
 			break
 		}
-		element := cache_new(T)
+		element := new_zeroed(T)
 		if element == nil || util.rz_list_append(result, element) == nil {
 			util.free(element)
 			break
@@ -182,7 +182,7 @@ read_type :: proc "contextless" (reader: ^Wasm_Reader, type: ^Wasm_Type) -> bool
 		return false
 	}
 	if type.parameter_count != 0 {
-		type.parameters = cache_new_array(i8, u64(type.parameter_count))
+		type.parameters = new_zeroed_array(i8, u64(type.parameter_count))
 		if type.parameters == nil {
 			return false
 		}
@@ -290,7 +290,7 @@ read_code :: proc "contextless" (reader: ^Wasm_Reader, code: ^Wasm_Code) -> bool
 		if u64(code.local_count) > (reader.end - reader.offset) / 2 {
 			return false
 		}
-		code.locals = cache_new_array(Wasm_Local, u64(code.local_count))
+		code.locals = new_zeroed_array(Wasm_Local, u64(code.local_count))
 		if code.locals == nil {
 			return false
 		}
@@ -308,7 +308,7 @@ read_code :: proc "contextless" (reader: ^Wasm_Reader, code: ^Wasm_Code) -> bool
 	reader.offset = end
 	return(
 		code.length != 0 &&
-		cache_read(reader.buffer, end - 1, &code.last_byte) &&
+		buffer_read(reader.buffer, end - 1, &code.last_byte) &&
 		code.last_byte == WASM_END_OF_CODE \
 	)
 }
@@ -335,7 +335,7 @@ load_start :: proc "contextless" (file: ^Wasm_File) -> ^Wasm_Start {
 		log_error("wasm: failed to read start payload\n", "wasm")
 		return nil
 	}
-	start := cache_new(Wasm_Start)
+	start := new_zeroed(Wasm_Start)
 	if start != nil {
 		start.index = index
 	}
@@ -391,7 +391,7 @@ wasm_free :: proc "contextless" (file: ^Wasm_File) {
 // Takes its own reference to the buffer. All lists except of the names are set.
 // Returns nil if there is no memory, malformed parts are left out.
 wasm_new :: proc "contextless" (buffer: ^util.Buffer, file_size: u64) -> ^Wasm_File {
-	file := cache_new(Wasm_File)
+	file := new_zeroed(Wasm_File)
 	if file == nil {
 		return nil
 	}

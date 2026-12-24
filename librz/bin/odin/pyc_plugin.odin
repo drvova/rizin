@@ -22,7 +22,7 @@ context_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Pyc_Context
 @(private = "file")
 find_version :: proc "contextless" (buffer: ^util.Buffer) -> (version: Pyc_Version, ok: bool) {
 	magic: u32
-	if !cache_read(buffer, 0, &magic) {
+	if !buffer_read(buffer, 0, &magic) {
 		magic = 0
 	}
 	return pyc_version_of(pyc_find_release(magic) or_return), true
@@ -84,7 +84,7 @@ new_objects :: proc "contextless" (pyc: ^Pyc_Context) -> ^util.List {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	pyc := cache_new(Pyc_Context)
+	pyc := new_zeroed(Pyc_Context)
 	if pyc == nil {
 		return false
 	}
@@ -114,7 +114,7 @@ find_entry :: proc "contextless" (pyc: ^Pyc_Context, buffer: ^util.Buffer) -> u6
 	offsets := CODE_OFFSETS
 	for offset in offsets {
 		type: u8
-		if !cache_read(buffer, offset, &type) || !is_code_type(type, pyc.version.magic) {
+		if !buffer_read(buffer, offset, &type) || !is_code_type(type, pyc.version.magic) {
 			continue
 		}
 		pyc.code_start_offset = offset
@@ -134,7 +134,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 		log_error("Cannot find pyc target_magic.\n", "info")
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -157,7 +157,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	pyc := context_of(file)
 	result := util.rz_pvector_new(util.free)
-	entry := cache_new(Bin_Addr)
+	entry := new_zeroed(Bin_Addr)
 	if result == nil || entry == nil {
 		util.free(entry)
 		util.rz_pvector_free(result)

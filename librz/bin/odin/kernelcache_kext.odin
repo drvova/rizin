@@ -204,7 +204,7 @@ kexts_from_prelink_info :: proc "contextless" (cache: ^Kernelcache) -> ^util.Lis
 		if (^Cf_Value)(item).type != .Dict {
 			continue
 		}
-		kext := cache_new(Kext)
+		kext := new_zeroed(Kext)
 		if kext == nil {
 			util.rz_list_free(kexts)
 			return nil
@@ -243,25 +243,25 @@ add_fileset_entry :: proc "contextless" (cache: ^Kernelcache, kexts: ^util.List,
 	location: struct {
 		vaddr, paddr: u64,
 	}
-	if !cache_read(cache.cache_buf, offset + size_of(Mach0_Command_Header), &location) {
+	if !buffer_read(cache.cache_buf, offset + size_of(Mach0_Command_Header), &location) {
 		return .Error
 	}
 	name_size := i32(size) - NAME_OFFSET
 	if name_size <= 0 {
 		return .Ok
 	}
-	if !cache_in_buffer(util.rz_buf_size(cache.cache_buf), offset + NAME_OFFSET, u64(name_size)) {
+	if !is_range_in_buffer(util.rz_buf_size(cache.cache_buf), offset + NAME_OFFSET, u64(name_size)) {
 		return .Stop
 	}
-	name := cache_new_array(u8, u64(name_size) + 1)
+	name := new_zeroed_array(u8, u64(name_size) + 1)
 	if name == nil {
 		return .Error
 	}
 	defer util.free(name)
-	if !cache_read_slice(cache.cache_buf, offset + NAME_OFFSET, name[:name_size]) {
+	if !buffer_read_slice(cache.cache_buf, offset + NAME_OFFSET, name[:name_size]) {
 		return .Stop
 	}
-	kext := cache_new(Kext)
+	kext := new_zeroed(Kext)
 	if kext == nil {
 		return .Error
 	}
@@ -285,7 +285,7 @@ add_fileset_entry :: proc "contextless" (cache: ^Kernelcache, kexts: ^util.List,
 kexts_from_load_commands :: proc "contextless" (cache: ^Kernelcache) -> ^util.List {
 	size := util.rz_buf_size(cache.cache_buf)
 	header: Mach0_Header(u64)
-	if !cache_read(cache.cache_buf, 0, &header) {
+	if !buffer_read(cache.cache_buf, 0, &header) {
 		return nil
 	}
 	kexts := util.rz_list_newf(free_kext)
@@ -298,7 +298,7 @@ kexts_from_load_commands :: proc "contextless" (cache: ^Kernelcache) -> ^util.Li
 			break
 		}
 		command: Mach0_Command_Header
-		result: Command_Result = .Ok if cache_read(cache.cache_buf, cursor, &command) else .Error
+		result: Command_Result = .Ok if buffer_read(cache.cache_buf, cursor, &command) else .Error
 		if result == .Ok && command.cmdsize < size_of(command) {
 			// The next command would be this one again.
 			break
@@ -369,19 +369,19 @@ read_module_infos :: proc "contextless" (cache: ^Kernelcache, ranges: ^Carve_Ran
 	NAME_OFFSET :: 0x10
 	START_OFFSET :: 0xb4
 	count = ranges.infos.size / size_of(u64)
-	if count == 0 || !cache_in_buffer(util.rz_buf_size(cache.cache_buf), ranges.infos.offset, count * size_of(u64)) {
+	if count == 0 || !is_range_in_buffer(util.rz_buf_size(cache.cache_buf), ranges.infos.offset, count * size_of(u64)) {
 		return nil, 0
 	}
-	infos = cache_new_array(Module_Info, count)
+	infos = new_zeroed_array(Module_Info, count)
 	if infos == nil {
 		return nil, 0
 	}
 	for &info, i in infos[:count] {
 		pointer, start: u64
-		ok := cache_read(cache.cache_buf, ranges.infos.offset + u64(i) * size_of(u64), &pointer)
+		ok := buffer_read(cache.cache_buf, ranges.infos.offset + u64(i) * size_of(u64), &pointer)
 		paddr := kernelcache_decode(cache, pointer) - ranges.pa2va_data
-		ok = ok && cache_read(cache.cache_buf, paddr + START_OFFSET, &start)
-		ok = ok && cache_read_slice(cache.cache_buf, paddr + NAME_OFFSET, info.name[:len(info.name) - 1])
+		ok = ok && buffer_read(cache.cache_buf, paddr + START_OFFSET, &start)
+		ok = ok && buffer_read_slice(cache.cache_buf, paddr + NAME_OFFSET, info.name[:len(info.name) - 1])
 		if !ok {
 			util.free(infos)
 			return nil, 0
@@ -395,7 +395,7 @@ read_module_infos :: proc "contextless" (cache: ^Kernelcache, ranges: ^Carve_Ran
 // or has no info.
 @(private = "file")
 carve_kext :: proc "contextless" (cache: ^Kernelcache, ranges: ^Carve_Ranges, infos: []Module_Info, pointer: u64) -> ^Kext {
-	kext := cache_new(Kext)
+	kext := new_zeroed(Kext)
 	if kext == nil {
 		return nil
 	}
@@ -435,7 +435,7 @@ carve_kexts :: proc "contextless" (cache: ^Kernelcache) -> ^util.List {
 	}
 	for offset := u64(0); offset < ranges.starts.size; offset += size_of(u64) {
 		pointer: u64
-		if !cache_read(cache.cache_buf, ranges.starts.offset + offset, &pointer) {
+		if !buffer_read(cache.cache_buf, ranges.starts.offset + offset, &pointer) {
 			util.rz_list_free(kexts)
 			return nil
 		}
@@ -456,11 +456,11 @@ new_index :: proc "contextless" (kexts: ^util.List) -> ^Kext_Index {
 	if kexts.length == 0 {
 		return nil
 	}
-	index := cache_new(Kext_Index)
+	index := new_zeroed(Kext_Index)
 	if index == nil {
 		return nil
 	}
-	index.entries = cache_new_array(^Kext, u64(kexts.length))
+	index.entries = new_zeroed_array(^Kext, u64(kexts.length))
 	if index.entries == nil {
 		util.free(index)
 		return nil

@@ -99,7 +99,7 @@ new_certificate :: proc "contextless" (bin: ^Pe_Object($A), address, max_size: u
 	if certificate == nil {
 		return nil
 	}
-	if !pe_read(bin.b, address, &certificate.length) {
+	if !buffer_read(bin.b, address, &certificate.length) {
 		free_certificate(certificate)
 		return nil
 	}
@@ -109,8 +109,8 @@ new_certificate :: proc "contextless" (bin: ^Pe_Object($A), address, max_size: u
 		free_certificate(certificate)
 		return nil
 	}
-	if !pe_read(bin.b, address + u64(offset_of(Pe_Certificate, revision)), &certificate.revision) ||
-	   !pe_read(bin.b, address + u64(offset_of(Pe_Certificate, certificate_type)), &certificate.certificate_type) {
+	if !buffer_read(bin.b, address + u64(offset_of(Pe_Certificate, revision)), &certificate.revision) ||
+	   !buffer_read(bin.b, address + u64(offset_of(Pe_Certificate, certificate_type)), &certificate.certificate_type) {
 		free_certificate(certificate)
 		return nil
 	}

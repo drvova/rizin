@@ -133,7 +133,7 @@ add_object_maps :: proc "contextless" (file: ^Le_File, object: ^Le_Object_Entry,
 fill_map :: proc "contextless" (file: ^Le_File, m: ^Le_Map, number: u32) -> bool {
 	page_size := file.header.pagesize
 	size := m.size if m.size != 0 else m.vsize
-	data := cache_new_array(u8, u64(size))
+	data := new_zeroed_array(u8, u64(size))
 	if data == nil {
 		return false
 	}
@@ -239,7 +239,7 @@ le_extend_object :: proc "contextless" (file: ^Le_File, index: u32, end: u32) ->
 		m = &le_maps(file)[index]
 	}
 	size := end - m.vaddr
-	data := cache_new_array(u8, u64(size))
+	data := new_zeroed_array(u8, u64(size))
 	if data == nil {
 		return false
 	}

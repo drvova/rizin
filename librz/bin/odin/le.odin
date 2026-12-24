@@ -10,7 +10,7 @@ import util "rz:util/odin"
 
 // Read a little endian value and move the offset behind it.
 le_read :: #force_inline proc "contextless" (buffer: ^util.Buffer, offset: ^u64, value: ^$T) -> bool {
-	cache_read(buffer, offset^, value) or_return
+	buffer_read(buffer, offset^, value) or_return
 	offset^ += size_of(T)
 	return true
 }
@@ -45,7 +45,7 @@ le_read_text :: proc "contextless" (buffer: ^util.Buffer, offset: ^u64) -> (text
 	if length == 0 {
 		return nil, true
 	}
-	content := cache_new_array(u8, u64(length) + 1)
+	content := new_zeroed_array(u8, u64(length) + 1)
 	if content == nil {
 		return
 	}
@@ -96,7 +96,7 @@ find_headers :: proc "contextless" (buffer: ^util.Buffer) -> (mz_offset, le_offs
 	offset: u64
 	for {
 		magic: [2]u8
-		cache_read(buffer, offset, &magic) or_return
+		buffer_read(buffer, offset, &magic) or_return
 		is_mz: bool
 		switch magic {
 		case {'L', 'E'}, {'L', 'X'}, {'L', 'C'}:
@@ -104,7 +104,7 @@ find_headers :: proc "contextless" (buffer: ^util.Buffer) -> (mz_offset, le_offs
 		case {'M', 'Z'}:
 			is_mz = true
 			bound: u32
-			cache_read(buffer, offset + 0x3c, &bound) or_return
+			buffer_read(buffer, offset + 0x3c, &bound) or_return
 			if bound & 0xffff != 0 {
 				mz_offset = offset
 				offset += u64(bound)
@@ -115,8 +115,8 @@ find_headers :: proc "contextless" (buffer: ^util.Buffer) -> (mz_offset, le_offs
 			return
 		}
 		last_page_size, page_count: u16
-		cache_read(buffer, offset + 2, &last_page_size) or_return
-		cache_read(buffer, offset + 4, &page_count) or_return
+		buffer_read(buffer, offset + 2, &last_page_size) or_return
+		buffer_read(buffer, offset + 4, &page_count) or_return
 		next := offset + (u64(page_count) - u64(is_mz)) * 512 + u64(last_page_size)
 		if next <= offset {
 			return
@@ -133,7 +133,7 @@ HEADER_SIZES := [?]u8{0 = 2, 1 ..= 2 = 1, 3 = 4, 4 ..= 5 = 2, 6 ..= 46 = 4}
 @(private = "file")
 load_header :: proc "contextless" (file: ^Le_File) -> bool {
 	file.mz_off, file.le_off = find_headers(file.buf) or_return
-	header := cache_new(Le_Header)
+	header := new_zeroed(Le_Header)
 	if header == nil {
 		return false
 	}
@@ -168,7 +168,7 @@ load_objects :: proc "contextless" (file: ^Le_File) -> bool {
 	if util.rz_buf_size(file.buf) < offset + u64(count) * size_of(Le_Object_Entry) {
 		return false
 	}
-	file.objects = cache_new_array(Le_Object_Entry, u64(count))
+	file.objects = new_zeroed_array(Le_Object_Entry, u64(count))
 	if file.objects == nil {
 		return false
 	}
@@ -322,7 +322,7 @@ le_free :: proc "contextless" (file: ^Le_File) {
 // Borrows the buffer. Returns nil on failure.
 le_new :: proc "contextless" (buffer: ^util.Buffer) -> ^Le_File {
 	failed: cstring = ", unable to load file header."
-	file := cache_new(Le_File)
+	file := new_zeroed(Le_File)
 	if file != nil {
 		file.buf = buffer
 		failed = load(file)

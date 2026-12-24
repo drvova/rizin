@@ -80,7 +80,7 @@ zimage_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Zimage {
 @(private = "file")
 has_bytes :: proc "contextless" (buffer: ^util.Buffer, offset: u64, expected: [$N]u8) -> bool {
 	found: [N]u8
-	return cache_read(buffer, offset, &found) && found == expected
+	return buffer_read(buffer, offset, &found) && found == expected
 }
 
 @(private = "file")
@@ -165,7 +165,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 	if !ok {
 		return false
 	}
-	zimage := cache_new(Zimage)
+	zimage := new_zeroed(Zimage)
 	if zimage == nil {
 		return false
 	}
@@ -228,7 +228,7 @@ cpu_of :: proc "contextless" (zimage: ^Zimage) -> (cpu: cstring, bits: c.int) {
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	zimage := zimage_of(file)
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -261,7 +261,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	if result == nil {
 		return nil
 	}
-	entry := cache_new(Bin_Addr)
+	entry := new_zeroed(Bin_Addr)
 	if entry == nil {
 		util.rz_pvector_free(result)
 		return nil

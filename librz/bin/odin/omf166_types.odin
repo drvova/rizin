@@ -83,7 +83,7 @@ omf166_init_types :: proc "contextless" (object: ^Omf166_Object) -> bool {
 		return false
 	}
 	for &source in final_types {
-		type := cache_new(Omf_Type)
+		type := new_zeroed(Omf_Type)
 		if type == nil {
 			return false
 		}
@@ -168,7 +168,7 @@ load_components :: proc "contextless" (type: ^Omf_Type, cursor: ^Omf_Cursor) -> 
 		log_error("Invalid component list (bad size)\n", "load_omf_typnew")
 		return false
 	}
-	components := cache_new_array(Omf_Component, u64(count))
+	components := new_zeroed_array(Omf_Component, u64(count))
 	if components == nil {
 		return false
 	}
@@ -188,7 +188,7 @@ load_components :: proc "contextless" (type: ^Omf_Type, cursor: ^Omf_Cursor) -> 
 // Load a TYPNEW record.
 omf166_load_type :: proc "contextless" (object: ^Omf166_Object, cursor: ^Omf_Cursor) -> bool {
 	object.type_index |= FIRST_INDEX
-	type := cache_new(Omf_Type)
+	type := new_zeroed(Omf_Type)
 	if type == nil {
 		return false
 	}

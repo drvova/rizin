@@ -54,7 +54,7 @@ extract_from_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer, index: c.int) 
 		return nil
 	}
 	defer util.rz_buf_free(payload)
-	metadata := cache_new(Bin_Xtr_Metadata)
+	metadata := new_zeroed(Bin_Xtr_Metadata)
 	if metadata == nil {
 		return nil
 	}

@@ -90,7 +90,7 @@ members := [?]Dump_Member {
 // Returns nil if the buffer is too short. The result is released with free().
 mbn_new_header :: proc "contextless" (buffer: ^util.Buffer) -> ^Mbn_Header {
 	header := (^Mbn_Header)(util.calloc(1, size_of(Mbn_Header)))
-	if header == nil || !dump_read(buffer, 0, header) {
+	if header == nil || !buffer_read_record(buffer, 0, header) {
 		util.free(header)
 		return nil
 	}
@@ -123,7 +123,7 @@ header_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Mbn_Header {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	header: Mbn_Header
-	if !util.precondition(buffer != nil) || !dump_read(buffer, 0, &header) {
+	if !util.precondition(buffer != nil) || !buffer_read_record(buffer, 0, &header) {
 		return false
 	}
 	// The other values belong to images for NAND memory.

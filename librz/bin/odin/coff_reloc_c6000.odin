@@ -134,7 +134,7 @@ replace_bits :: proc "contextless" (
 	$T: typeid,
 ) -> Coff_Patch {
 	word: T
-	if !pe_read(object.buffer, paddr, &word) {
+	if !buffer_read(object.buffer, paddr, &word) {
 		return {}
 	}
 	big_endian := bool(object.big_endian)
@@ -205,7 +205,7 @@ emit_store :: proc "contextless" (
 @(private = "file")
 read_addend :: proc "contextless" (object: ^Coff_Object, paddr: u64, $T: typeid) -> i64 {
 	value: T
-	return i64(coff_byte_order(value, bool(object.big_endian))) if pe_read(object.buffer, paddr, &value) else 0
+	return i64(coff_byte_order(value, bool(object.big_endian))) if buffer_read(object.buffer, paddr, &value) else 0
 }
 
 // Adds the symbol to a field that is a whole word.

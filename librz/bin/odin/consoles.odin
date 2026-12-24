@@ -35,32 +35,16 @@ console_object :: #force_inline proc "contextless" (file: ^Bin_File, $T: typeid)
 	return (^T)(file.o.bin_obj) if file != nil && file.o != nil else nil
 }
 
-// Read a structure of the file, whose bytes must all be in the buffer. The count
-// of a single read does not tell this for a sparse buffer: it includes a gap if
-// there is data after it.
-console_read :: proc "contextless" (buffer: ^util.Buffer, offset: u64, value: ^$T) -> bool {
-	if buffer.type == .Bytes || buffer.type == .Mmap {
-		return cache_read(buffer, offset, value)
-	}
-	data := ([^]u8)(value)
-	for i in 0 ..< u64(size_of(T)) {
-		if util.rz_buf_read_at(buffer, offset + i, &data[i], 1) != 1 {
-			return false
-		}
-	}
-	return true
-}
-
 // Whether the magic is completely in the buffer at offset.
 console_has_magic :: proc "contextless" (buffer: ^util.Buffer, offset: u64, magic: $T/[$N]u8) -> bool {
 	found: T
-	return cache_read(buffer, offset, &found) && found == magic
+	return buffer_read(buffer, offset, &found) && found == magic
 }
 
 // Allocate a header and read it from the offset, or return nil.
 console_new_header :: proc "contextless" ($T: typeid, buffer: ^util.Buffer, offset: u64) -> ^T {
-	header := cache_new(T)
-	if header != nil && !console_read(buffer, offset, header) {
+	header := new_zeroed(T)
+	if header != nil && !buffer_read_record(buffer, offset, header) {
 		util.free(header)
 		return nil
 	}
@@ -69,7 +53,7 @@ console_new_header :: proc "contextless" ($T: typeid, buffer: ^util.Buffer, offs
 
 // Append a copy of a record, e.g. of a section, which owns its strings.
 console_append :: proc "contextless" (vector: ^util.Pointer_Vector, value: $T) -> ^T {
-	copied := cache_new(T)
+	copied := new_zeroed(T)
 	if copied != nil {
 		copied^ = value
 		append_pointer(vector, copied)
@@ -160,7 +144,7 @@ console_add_symbol :: proc "contextless" (
 
 // The description of the file without its name.
 console_new_info :: proc "contextless" (machine: Console_Machine) -> ^Bin_Info {
-	info := cache_new(Bin_Info)
+	info := new_zeroed(Bin_Info)
 	if info != nil {
 		info.type = util.rz_str_dup(machine.type)
 		info.machine = util.rz_str_dup(machine.machine)

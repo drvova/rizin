@@ -97,7 +97,7 @@ omf_name_or_unknown :: proc "contextless" (name: ^Omf_Logical_Name) -> cstring {
 
 // The map takes the ownership of the name.
 omf_new_map :: proc "contextless" (data: ^Omf_Image_Data, vaddr: u64, name: cstring, permissions: u32) -> ^Bin_Map {
-	mapping := cache_new(Bin_Map)
+	mapping := new_zeroed(Bin_Map)
 	if mapping == nil {
 		util.free(rawptr(name))
 		return nil
@@ -113,7 +113,7 @@ omf_new_map :: proc "contextless" (data: ^Omf_Image_Data, vaddr: u64, name: cstr
 
 // The section takes the ownership of the name.
 omf_new_section :: proc "contextless" (source: ^Omf_Section, name: cstring) -> ^Bin_Section {
-	section := cache_new(Bin_Section)
+	section := new_zeroed(Bin_Section)
 	if section == nil {
 		util.free(rawptr(name))
 		return nil

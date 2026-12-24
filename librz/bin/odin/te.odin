@@ -99,7 +99,7 @@ te_free :: proc "contextless" (object: ^Te_Object) {
 @(private = "file")
 read_header :: proc "contextless" (object: ^Te_Object) -> bool {
 	header := &object.header
-	if !pe_read(object.buffer, 0, header) {
+	if !buffer_read(object.buffer, 0, header) {
 		// Find out which member is missing.
 		for &member in header_members {
 			destination := ([^]u8)(header)[member.offset:]
@@ -250,7 +250,7 @@ te_main :: proc "contextless" (object: ^Te_Object) -> ^Bin_Addr {
 		return nil
 	}
 	call: Call
-	if !pe_read(object.buffer, address.paddr + CALL_OFFSET, &call) || call.opcode != CALL_OPCODE {
+	if !buffer_read(object.buffer, address.paddr + CALL_OFFSET, &call) || call.opcode != CALL_OPCODE {
 		util.free(address)
 		return nil
 	}

@@ -258,7 +258,7 @@ read_records :: proc "contextless" (object: ^Mdmp_Object, start, count: u64, rec
 	offset := start
 	for i := u64(0); i < count && offset < object.size; i += 1 {
 		record: T
-		if !dump_read(object.b, offset, &record) || util.rz_vector_push(records, &record) == nil {
+		if !buffer_read_record(object.b, offset, &record) || util.rz_vector_push(records, &record) == nil {
 			return
 		}
 		offset += size_of(T)
@@ -326,7 +326,7 @@ load_stream :: proc "contextless" (object: ^Mdmp_Object, type, offset: u32) {
 	}
 	start := u64(offset)
 	if util.rz_buf_read_at(object.b, start, &data.bytes[0], u64(stream.size)) != i64(stream.size) ||
-	   !dump_has_bytes(object.b, start, u64(stream.size)) {
+	   !buffer_has_bytes(object.b, start, u64(stream.size)) {
 		return
 	}
 	add_description(object.kv, stream, offset, &data.bytes)
@@ -381,7 +381,7 @@ load_directory :: proc "contextless" (object: ^Mdmp_Object) -> bool {
 	}
 	for i in 0 ..< count {
 		entry: Mdmp_Directory
-		if !dump_read(object.b, start + i * size_of(Mdmp_Directory), &entry) {
+		if !buffer_read_record(object.b, start + i * size_of(Mdmp_Directory), &entry) {
 			return false
 		}
 		if u64(entry.location.rva) + u64(entry.location.data_size) > object.size {
@@ -398,7 +398,7 @@ load_directory :: proc "contextless" (object: ^Mdmp_Object) -> bool {
 @(private = "file")
 load_header :: proc "contextless" (object: ^Mdmp_Object) -> bool {
 	header := &object.header
-	if !dump_read(object.b, 0, header) {
+	if !buffer_read_record(object.b, 0, header) {
 		return false
 	}
 	if header.number_of_streams == 0 {

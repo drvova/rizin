@@ -41,7 +41,7 @@ Header_Reader :: struct {
 @(private = "file")
 take :: #force_inline proc "contextless" (r: ^Header_Reader, value: ^$T) -> bool {
 	data: T
-	if r.cursor + size_of(T) > r.end || !cache_read(r.buffer, r.cursor, &data) {
+	if r.cursor + size_of(T) > r.end || !buffer_read(r.buffer, r.cursor, &data) {
 		return false
 	}
 	value^ = data
@@ -91,7 +91,7 @@ read_optional_members :: proc "contextless" (r: ^Header_Reader, header: ^Dyld_Ca
 	take(r, &header.sub_cache_array_offset) or_return
 	take(r, &header.sub_cache_array_count) or_return
 	// The start of a truncated one is kept.
-	if r.cursor + size_of(header.symbol_file_uuid) > r.end || !cache_read(r.buffer, r.cursor, &header.symbol_file_uuid) {
+	if r.cursor + size_of(header.symbol_file_uuid) > r.end || !buffer_read(r.buffer, r.cursor, &header.symbol_file_uuid) {
 		return false
 	}
 	r.cursor += size_of(header.symbol_file_uuid)
@@ -122,7 +122,7 @@ read_header :: proc "contextless" (buffer: ^util.Buffer, offset: u64, header: ^D
 	REQUIRED_SIZE :: u64(offset_of(Dyld_Cache_Header, patch_info_address))
 	header^ = {}
 	required := ([^]u8)(header)[:REQUIRED_SIZE]
-	if !cache_read_slice(buffer, offset, required) || !rz_dyldcache_check_magic(cstring(&header.magic[0])) {
+	if !buffer_read_slice(buffer, offset, required) || !rz_dyldcache_check_magic(cstring(&header.magic[0])) {
 		return false
 	}
 	r := Header_Reader {
@@ -177,8 +177,8 @@ dyld_read_headers :: proc "contextless" (cache: ^Dyld_Cache) {
 	if count == 0 {
 		return
 	}
-	cache.hdr = cache_new_array(Dyld_Cache_Header, u64(count))
-	cache.hdr_offset = cache_new_array(u64, u64(count))
+	cache.hdr = new_zeroed_array(Dyld_Cache_Header, u64(count))
+	cache.hdr_offset = new_zeroed_array(u64, u64(count))
 	if cache.hdr == nil || cache.hdr_offset == nil {
 		util.free(cache.hdr)
 		util.free(cache.hdr_offset)
@@ -196,7 +196,7 @@ has_maps :: proc "contextless" (header: ^Dyld_Cache_Header, buffer_size: u64) ->
 	return(
 		header.mapping_count != 0 &&
 		header.mapping_offset != 0 &&
-		cache_in_buffer(buffer_size, u64(header.mapping_offset), size_of(Dyld_Map) * u64(header.mapping_count)) \
+		is_range_in_buffer(buffer_size, u64(header.mapping_offset), size_of(Dyld_Map) * u64(header.mapping_count)) \
 	)
 }
 
@@ -218,9 +218,9 @@ dyld_read_maps :: proc "contextless" (cache: ^Dyld_Cache) {
 	if total == 0 {
 		return
 	}
-	indices := cache_new_array(u32, u64(len(headers)))
-	counts := cache_new_array(u32, u64(len(headers)))
-	maps := cache_new_array(Dyld_Map, u64(total))
+	indices := new_zeroed_array(u32, u64(len(headers)))
+	counts := new_zeroed_array(u32, u64(len(headers)))
+	maps := new_zeroed_array(Dyld_Map, u64(total))
 	if indices == nil || counts == nil || maps == nil {
 		util.free(indices)
 		util.free(counts)
@@ -236,7 +236,7 @@ dyld_read_maps :: proc "contextless" (cache: ^Dyld_Cache) {
 			continue
 		}
 		own := maps[next:][:header.mapping_count]
-		if !cache_read_slice(cache.buf, u64(header.mapping_offset), own) {
+		if !buffer_read_slice(cache.buf, u64(header.mapping_offset), own) {
 			continue
 		}
 		for &mapping in own {
@@ -282,11 +282,11 @@ dyld_read_accelerator :: proc "contextless" (cache: ^Dyld_Cache) -> ^Dyld_Accele
 	if offset == 0 {
 		return nil
 	}
-	accelerator := cache_new(Dyld_Accelerator)
+	accelerator := new_zeroed(Dyld_Accelerator)
 	if accelerator == nil {
 		return nil
 	}
-	if !cache_read(cache.buf, offset, accelerator) {
+	if !buffer_read(cache.buf, offset, accelerator) {
 		util.free(accelerator)
 		return nil
 	}

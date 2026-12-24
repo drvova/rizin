@@ -96,7 +96,7 @@ object_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Dmp_Object {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [len(DMP_MAGIC)]u8
-	return c.bool(dump_read(buffer, 0, &magic)) && string(magic[:]) == DMP_MAGIC
+	return c.bool(buffer_read_record(buffer, 0, &magic)) && string(magic[:]) == DMP_MAGIC
 }
 
 @(private = "file")

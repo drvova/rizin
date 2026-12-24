@@ -65,7 +65,7 @@ cpu_of_magic :: proc "contextless" (magic: u32) -> (arch: cstring, bits: c.int) 
 @(private = "file")
 read_cpu :: proc "contextless" (buffer: ^util.Buffer) -> (arch: cstring, bits: c.int) {
 	magic: u32be
-	if !cache_read(buffer, 0, &magic) {
+	if !buffer_read(buffer, 0, &magic) {
 		return nil, 0
 	}
 	return cpu_of_magic(u32(magic))
@@ -84,7 +84,7 @@ Part :: struct {
 read_parts :: proc "contextless" (buffer: ^util.Buffer) -> (parts: [5]Part, ok: bool) {
 	read_size :: #force_inline proc "contextless" (buffer: ^util.Buffer, $MEMBER: uintptr) -> (size: u32, ok: bool) {
 		value: u32be
-		ok = cache_read(buffer, u64(MEMBER), &value)
+		ok = buffer_read(buffer, u64(MEMBER), &value)
 		return u32(value), ok
 	}
 	parts = {
@@ -153,7 +153,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if arch == nil {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

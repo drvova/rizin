@@ -37,7 +37,7 @@ HEADER_SIZE :: 0x80
 @(private = "file")
 baddr :: proc "c" (file: ^Bin_File) -> u64 {
 	base: u32le
-	if file == nil || !cache_read(file.buf, u64(offset_of(Header, module_offset)), &base) {
+	if file == nil || !buffer_read(file.buf, u64(offset_of(Header, module_offset)), &base) {
 		return 0
 	}
 	return u64(base)
@@ -46,16 +46,16 @@ baddr :: proc "c" (file: ^Bin_File) -> u64 {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [4]u8
-	return cache_read(buffer, u64(offset_of(Header, magic)), &magic) && nxo_format_name(magic) != nil
+	return buffer_read(buffer, u64(offset_of(Header, magic)), &magic) && nxo_format_name(magic) != nil
 }
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
 	module_offset: u32le
-	if !cache_read(buffer, u64(offset_of(Header, module_offset)), &module_offset) {
+	if !buffer_read(buffer, u64(offset_of(Header, module_offset)), &module_offset) {
 		return false
 	}
-	result := cache_new(Nxo_Symbols)
+	result := new_zeroed(Nxo_Symbols)
 	if result == nil {
 		return false
 	}
@@ -109,13 +109,13 @@ find_part :: proc "contextless" (
 	part: Segment,
 	found, ok: bool,
 ) {
-	cache_read(file.buf, offset_field, &part.offset) or_return
+	buffer_read(file.buf, offset_field, &part.offset) or_return
 	offset := u64(part.offset)
 	if offset == 0 || offset + 8 >= util.rz_buf_size(file.buf) {
 		log_error(message, procedure)
 		return part, false, true
 	}
-	cache_read(file.buf, offset + 4, &part.size) or_return
+	buffer_read(file.buf, offset + 4, &part.size) or_return
 	return part, true, true
 }
 
@@ -161,7 +161,7 @@ maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	}
 	for part in parts {
 		segment: Segment
-		if !console_read(file.buf, u64(part.offset), &segment) {
+		if !buffer_read_record(file.buf, u64(part.offset), &segment) {
 			break
 		}
 		add_map(result, part.name, segment, base, part.permissions)

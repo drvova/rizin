@@ -89,11 +89,11 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	header := cache_new(Header)
+	header := new_zeroed(Header)
 	if header == nil {
 		return false
 	}
-	if !cache_read(buffer, 0, header) || header.id != MAGIC {
+	if !buffer_read(buffer, 0, header) || header.id != MAGIC {
 		util.free(header)
 		return false
 	}

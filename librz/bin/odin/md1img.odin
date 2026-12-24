@@ -76,13 +76,13 @@ members := [?]Dump_Member {
 
 md1img_has_magic :: proc "contextless" (buffer: ^util.Buffer) -> bool {
 	magic: [len(MAGIC)]u8
-	return dump_read(buffer, 0, &magic) && string(magic[:]) == MAGIC
+	return buffer_read_record(buffer, 0, &magic) && string(magic[:]) == MAGIC
 }
 
 @(private = "file")
 read_section :: proc "contextless" (buffer: ^util.Buffer, offset: u64, section: ^Md1img_Section) -> bool {
 	header := &section.header
-	if !dump_read(buffer, offset, header) ||
+	if !buffer_read_record(buffer, offset, header) ||
 	   string(header.magic[:]) != MAGIC ||
 	   string(header.second_magic[:]) != SECOND_MAGIC ||
 	   header.header_size < MIN_HEADER_SIZE {
@@ -105,7 +105,7 @@ load_code :: proc "contextless" (object: ^Md1img_Object, section: ^Md1img_Sectio
 	offset: u64
 	for ; offset + MTK_MIN_SIZE <= size; offset += size_of(u32) {
 		magic: u32
-		if !dump_read(buffer, offset, &magic) || mtk_is_magic(magic) {
+		if !buffer_read_record(buffer, offset, &magic) || mtk_is_magic(magic) {
 			break
 		}
 	}

@@ -51,7 +51,7 @@ read_type_size :: proc "contextless" (r: ^Luac_Reader, size: ^u8) -> (test_offse
 @(private = "file")
 check_integer :: proc "contextless" (r: ^Luac_Reader, offset: u64, expected: $T) -> bool {
 	value: T
-	if cache_read(r.buffer, offset, &value) && value == expected {
+	if buffer_read(r.buffer, offset, &value) && value == expected {
 		return true
 	}
 	log_error("Integer format does not match with the expected integer\n", "check_integer")
@@ -61,7 +61,7 @@ check_integer :: proc "contextless" (r: ^Luac_Reader, offset: u64, expected: $T)
 @(private = "file")
 check_number :: proc "contextless" (r: ^Luac_Reader, offset: u64, expected: f64) -> bool {
 	value: f64
-	if !cache_read(r.buffer, offset, &value) {
+	if !buffer_read(r.buffer, offset, &value) {
 		value = 0
 	}
 	if value == expected {
@@ -204,7 +204,7 @@ has_expected_sizes :: proc "contextless" (header: ^Lua_Header_Info) -> bool {
 }
 
 luac_make_info :: proc "contextless" (file: ^Bin_File, header: ^Lua_Header_Info) -> ^Bin_Info {
-	info := cache_new(Bin_Info)
+	info := new_zeroed(Bin_Info)
 	if info == nil {
 		return nil
 	}

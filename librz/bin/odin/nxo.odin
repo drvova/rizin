@@ -144,7 +144,7 @@ add_symbols :: proc "contextless" (
 	// The first name belongs to the null symbol.
 	for offset := u64(8); offset < MAX_SYMBOL_OFFSET; offset += SYMBOL_SIZE {
 		symbol: Symbol
-		if !console_read(buffer, symbol_table + offset, &symbol) {
+		if !buffer_read_record(buffer, symbol_table + offset, &symbol) {
 			return
 		}
 		name := read_name(buffer, string_table + u64(symbol.next_name))
@@ -156,7 +156,7 @@ add_symbols :: proc "contextless" (
 		if is_imported {
 			imports_count += 1
 			plt_entry: u64le
-			if !cache_read(buffer, plt_relocs + imports_count * RELOC_SIZE, &plt_entry) {
+			if !buffer_read(buffer, plt_relocs + imports_count * RELOC_SIZE, &plt_entry) {
 				util.free(rawptr(name))
 				return
 			}
@@ -212,7 +212,7 @@ add_symbols :: proc "contextless" (
 nxo_parse_module :: proc "contextless" (symbols: Nxo_Symbols, buffer: ^util.Buffer, offset: u32, base: u64) {
 	PROCEDURE :: "parseMod"
 	magic: u32le
-	if !cache_read(buffer, u64(offset), &magic) {
+	if !buffer_read(buffer, u64(offset), &magic) {
 		return
 	}
 	util.rz_log(PROCEDURE, #file, #line, .Info, nil, "magic %x at 0x%x\n", c.uint(magic), c.uint(offset))
@@ -221,7 +221,7 @@ nxo_parse_module :: proc "contextless" (symbols: Nxo_Symbols, buffer: ^util.Buff
 	}
 	util.rz_log(PROCEDURE, #file, #line, .Info, nil, "is mode0\n")
 	header: Module_Header
-	if !console_read(buffer, u64(offset), &header) {
+	if !buffer_read_record(buffer, u64(offset), &header) {
 		return
 	}
 	object_offset := u32(header.object) + offset
@@ -251,7 +251,7 @@ nxo_parse_module :: proc "contextless" (symbols: Nxo_Symbols, buffer: ^util.Buff
 	log_info(PROCEDURE, "mod 0x%llx\n", object_offset)
 
 	object: Module_Object
-	if !console_read(buffer, u64(object_offset), &object) {
+	if !buffer_read_record(buffer, u64(object_offset), &object) {
 		return
 	}
 	// The addresses of the tables are relative to the base.

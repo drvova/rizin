@@ -122,7 +122,7 @@ read_container :: proc "contextless" (buffer: ^util.Buffer, symbols: ^util.Point
 // of the buffer.
 md1img_new_symbols :: proc "contextless" (buffer: ^util.Buffer) -> ^util.Pointer_Vector {
 	magic: [len(MAGIC)]u8
-	if !dump_read(buffer, 0, &magic) || !has_magic(&magic) {
+	if !buffer_read_record(buffer, 0, &magic) || !has_magic(&magic) {
 		return nil
 	}
 	util.rz_buf_seek(buffer, len(MAGIC), util.BUFFER_SEEK_SET)

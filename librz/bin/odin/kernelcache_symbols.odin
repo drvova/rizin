@@ -13,7 +13,7 @@ import util "rz:util/odin"
 // there is no memory.
 @(private = "file")
 add_symbol :: proc "contextless" (result: ^util.Pointer_Vector, name: cstring, vaddr, paddr: u64) -> ^Bin_Symbol {
-	symbol := cache_new(Bin_Symbol)
+	symbol := new_zeroed(Bin_Symbol)
 	if symbol == nil {
 		util.free(rawptr(name))
 		return nil
@@ -80,14 +80,14 @@ is_valid :: proc "contextless" (section: Kernel_Section) -> bool {
 // in the file.
 @(private = "file")
 load_content :: proc "contextless" (cache: ^Kernelcache, offset, size: u64) -> []u8 {
-	if size == 0 || !cache_in_buffer(util.rz_buf_size(cache.cache_buf), offset, size) {
+	if size == 0 || !is_range_in_buffer(util.rz_buf_size(cache.cache_buf), offset, size) {
 		return nil
 	}
 	data := ([^]u8)(util.malloc(c.size_t(size)))
 	if data == nil {
 		return nil
 	}
-	if !cache_read_slice(cache.cache_buf, offset, data[:size]) {
+	if !buffer_read_slice(cache.cache_buf, offset, data[:size]) {
 		util.free(data)
 		return nil
 	}
@@ -107,16 +107,16 @@ find_sysent :: proc "contextless" (data: []u8, enosys: u64) -> (start: int, ok: 
 		if offset + size_of(u64) > len(data) {
 			return 0, false
 		}
-		if cache_load(data[offset:], u64) == enosys {
+		if load_value(data[offset:], u64) == enosys {
 			break
 		}
 	}
 	// Go back to the first value which is definitely not an element.
 	for offset >= SYSENT_SIZE {
 		offset -= SYSENT_SIZE
-		handler := cache_load(data[offset:], u64)
-		munger := cache_load(data[offset + 8:], u64)
-		types := cache_load(data[offset + 16:], u64)
+		handler := load_value(data[offset:], u64)
+		munger := load_value(data[offset + 8:], u64)
+		types := load_value(data[offset + 16:], u64)
 		if !is_kernel_address(handler) ||
 		   (munger != 0 && !is_kernel_address(munger)) ||
 		   types == 0 ||
@@ -174,7 +174,7 @@ add_syscalls :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^Kernel
 	count := util.sdb_count(syscall.db)
 	offset := start + SYSENT_SIZE
 	for number := c.int(1); number < count && offset + size_of(u64) <= len(data); number += 1 {
-		handler := cache_load(data[offset:], u64)
+		handler := load_value(data[offset:], u64)
 		if item := sys.rz_syscall_get(syscall, number, SVC_NUMBER); item != nil {
 			if item.name != nil {
 				add_symbol(result, util.rz_str_newf("syscall.%d.%s", number, item.name), handler, handler)
@@ -248,7 +248,7 @@ is_in_code :: #force_inline proc "contextless" (code: Kernel_Section, address: u
 @(private = "file")
 is_routine_array :: proc "contextless" (cache: ^Kernelcache, code: Kernel_Section, routines: []u8) -> bool {
 	for offset := 0; offset < len(routines); offset += size_of(Mig_Descriptor) {
-		routine := cache_load(routines[offset:], Mig_Descriptor)
+		routine := load_value(routines[offset:], Mig_Descriptor)
 		stub := kernelcache_decode(cache, routine.stub)
 		if routine.implementation != 0 || (stub != 0 && !is_in_code(code, stub)) {
 			return false
@@ -267,7 +267,7 @@ add_routines :: proc "contextless" (
 ) {
 	number := i32(first_number)
 	for offset := 0; offset < len(routines); offset += size_of(Mig_Descriptor) {
-		stub := kernelcache_decode(cache, cache_load(routines[offset:], Mig_Descriptor).stub)
+		stub := kernelcache_decode(cache, load_value(routines[offset:], Mig_Descriptor).stub)
 		if stub != 0 {
 			name := kernelcache_mig_name(number)
 			text := util.rz_str_newf("mig.%d.%s", number, name) if name != nil else util.rz_str_newf("mig.%d", number)
@@ -294,12 +294,12 @@ add_mig_subsystems :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^
 	data := load_content(cache, constants.offset, constants.size)
 	defer util.free(raw_data(data))
 	for offset := 0; offset + HEADER_SIZE <= len(data); {
-		if !is_in_code(code, kernelcache_decode(cache, cache_load(data[offset:], u64))) {
+		if !is_in_code(code, kernelcache_decode(cache, load_value(data[offset:], u64))) {
 			offset += size_of(u64)
 			continue
 		}
-		start := cache_load(data[offset + int(offset_of(Mig_Subsystem, start)):], u32)
-		end := cache_load(data[offset + int(offset_of(Mig_Subsystem, end)):], u32)
+		start := load_value(data[offset + int(offset_of(Mig_Subsystem, start)):], u32)
+		end := load_value(data[offset + int(offset_of(Mig_Subsystem, end)):], u32)
 		routines_at := offset + size_of(Mig_Subsystem)
 		routines_end := routines_at + (int(end) - int(start)) * size_of(Mig_Descriptor)
 		if start >= end || end - start > MAX_ROUTINES || routines_end > len(data) {
@@ -428,7 +428,7 @@ for_each_constructor :: proc "contextless" (
 
 // Add an entry point, which is a ^Bin_Addr, to a vector.
 kernelcache_add_entry :: proc "contextless" (result: ^util.Pointer_Vector, paddr, vaddr: u64, type: Bin_Entry_Type) {
-	entry := cache_new(Bin_Addr)
+	entry := new_zeroed(Bin_Addr)
 	if entry == nil {
 		return
 	}
@@ -446,7 +446,7 @@ kernelcache_add_entry :: proc "contextless" (result: ^util.Pointer_Vector, paddr
 kernelcache_add_constructor_entries :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^Kernelcache) {
 	add :: proc "contextless" (cache: ^Kernelcache, pointers: []u8, paddr: u64, type: Bin_Entry_Type, user: rawptr) {
 		for offset := 0; offset < len(pointers); offset += size_of(u64) {
-			address := kernelcache_decode(cache, cache_load(pointers[offset:], u64))
+			address := kernelcache_decode(cache, load_value(pointers[offset:], u64))
 			kernelcache_add_entry((^util.Pointer_Vector)(user), paddr + u64(offset), address, type)
 		}
 	}
@@ -464,7 +464,7 @@ add_constructor_symbols :: proc "contextless" (result: ^util.Pointer_Vector, cac
 		kind: cstring = "init" if type == .Init else "fini"
 		for offset := 0; offset < len(pointers); offset += size_of(u64) {
 			name := util.rz_str_newf("%s.%s.%d", user.name, kind, c.int(offset / size_of(u64)))
-			address := kernelcache_decode(cache, cache_load(pointers[offset:], u64))
+			address := kernelcache_decode(cache, load_value(pointers[offset:], u64))
 			if add_symbol(user.result, name, address, paddr + u64(offset)) == nil {
 				return
 			}
@@ -523,7 +523,7 @@ resolve_stub :: proc "contextless" (cache: ^Kernelcache, names: ^util.HtUP, poin
 			return
 		}
 		pointer: u64
-		if !cache_read(cache.cache_buf, address - cache.pa2va_exec, &pointer) {
+		if !buffer_read(cache.cache_buf, address - cache.pa2va_exec, &pointer) {
 			return
 		}
 		if level == 0 {
@@ -551,7 +551,7 @@ add_stubs :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^Kernelcac
 	end := stubs.offset + stubs.size
 	for paddr := stubs.offset; paddr < end; paddr += STUB_SIZE {
 		code: [2]u32
-		if !cache_read(cache.cache_buf, paddr, &code) {
+		if !buffer_read(cache.cache_buf, paddr, &code) {
 			return
 		}
 		vaddr := paddr + cache.pa2va_exec
@@ -592,7 +592,7 @@ add_stubs :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^Kernelcac
 // Whether there is a Mach-O file at the start of a kext. Reports if not.
 kernelcache_has_mach0 :: proc "contextless" (cache: ^Kernelcache, kext: ^Kext) -> bool {
 	magic: Mach0_Magic
-	if cache_read(cache.cache_buf, kext.range.offset, &magic) && magic == .Mach_64 {
+	if buffer_read(cache.cache_buf, kext.range.offset, &magic) && magic == .Mach_64 {
 		return true
 	}
 	libc.fprintf(libc.stderr, "Unknown sub-bin\n")

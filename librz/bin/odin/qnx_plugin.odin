@@ -14,7 +14,7 @@ object_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Qnx_Object {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [6]u8
-	return c.bool(cache_read(buffer, 0, &magic) && magic == QNX_MAGIC)
+	return c.bool(buffer_read(buffer, 0, &magic) && magic == QNX_MAGIC)
 }
 
 @(private = "file")
@@ -39,7 +39,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if !util.precondition(file != nil && file.o != nil && file.o.bin_obj != nil) {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -67,7 +67,7 @@ relocs :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	for fixup in vector_elements(&object_of(file).fixups, Qnx_Fixup) {
-		reloc := cache_new(Bin_Reloc)
+		reloc := new_zeroed(Bin_Reloc)
 		if reloc == nil {
 			break
 		}

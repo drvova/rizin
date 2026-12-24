@@ -73,10 +73,10 @@ rz_bin_cart_check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 		return false
 	}
 	magic: [4]u8
-	if !cache_read(buffer, 0, &magic) || magic != "CART" {
+	if !buffer_read(buffer, 0, &magic) || magic != "CART" {
 		return false
 	}
-	return c.bool(cache_read(buffer, size - CART_FOOTER_SIZE, &magic) && magic == "TRAC")
+	return c.bool(buffer_read(buffer, size - CART_FOOTER_SIZE, &magic) && magic == "TRAC")
 }
 
 @(private = "file")
@@ -153,7 +153,7 @@ rz_bin_cart_new_from_buffer :: proc "c" (buffer: ^util.Buffer) -> ^Cart_Object {
 	if !util.precondition(buffer != nil) || !rz_bin_cart_check_buffer(buffer) {
 		return nil
 	}
-	object := cache_new(Cart_Object)
+	object := new_zeroed(Cart_Object)
 	if object == nil {
 		return nil
 	}
@@ -177,7 +177,7 @@ decrypt_data :: proc "contextless" (buffer: ^util.Buffer, object: ^Cart_Object) 
 		return nil
 	}
 	defer util.free(encrypted)
-	if !cache_read_slice(buffer, object.data_start, encrypted[:object.data_len]) {
+	if !buffer_read_slice(buffer, object.data_start, encrypted[:object.data_len]) {
 		return nil
 	}
 	decrypted := ([^]u8)(util.malloc(c.size_t(object.data_len)))

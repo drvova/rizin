@@ -133,9 +133,9 @@ coff_read_reloc :: proc "contextless" (object: ^Coff_Object, offset: ^u64) -> (r
 	size, type_offset := entry_layout(object)
 	start := offset^
 	offset^ += size
-	pe_read(object.buffer, start, &reloc.vaddr) or_return
-	pe_read(object.buffer, start + size_of(u32), &reloc.symbol) or_return
-	pe_read(object.buffer, start + type_offset, &reloc.type) or_return
+	buffer_read(object.buffer, start, &reloc.vaddr) or_return
+	buffer_read(object.buffer, start + size_of(u32), &reloc.symbol) or_return
+	buffer_read(object.buffer, start + type_offset, &reloc.type) or_return
 	big_endian := bool(object.big_endian)
 	return {
 			pe_byte_order(reloc.vaddr, big_endian),
@@ -167,7 +167,7 @@ add_target :: proc "contextless" (
 	reloc.type = .Bits_32
 	reloc.additive = true
 	value: u32
-	if !pe_read(object.buffer, reloc.paddr, &value) {
+	if !buffer_read(object.buffer, reloc.paddr, &value) {
 		return {}
 	}
 	reloc.addend = i64(i32(value))
@@ -192,7 +192,7 @@ set_thumb_branch :: proc "contextless" (
 	reloc.print_name = name
 	reloc.type = .Bits_32
 	high, low: u16
-	if !pe_read(object.buffer, reloc.paddr, &high) || !pe_read(object.buffer, reloc.paddr + size_of(high), &low) {
+	if !buffer_read(object.buffer, reloc.paddr, &high) || !buffer_read(object.buffer, reloc.paddr + size_of(high), &low) {
 		return {}
 	}
 	distance := target - reloc.vaddr - 4
@@ -213,7 +213,7 @@ set_arm64_branch :: proc "contextless" (object: ^Coff_Object, reloc: ^Bin_Reloc,
 	OFFSET_MASK :: 0x3ffffff
 	reloc.type = .Bits_32
 	instruction: u32
-	if !pe_read(object.buffer, reloc.paddr, &instruction) {
+	if !buffer_read(object.buffer, reloc.paddr, &instruction) {
 		return {}
 	}
 	reloc.print_name = "IMAGE_REL_ARM64_BRANCH26"

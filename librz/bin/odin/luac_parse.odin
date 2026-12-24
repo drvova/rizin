@@ -61,7 +61,7 @@ luac_remaining :: #force_inline proc "contextless" (r: ^Luac_Reader) -> u64 {
 
 @(private = "file")
 read :: #force_inline proc "contextless" (r: ^Luac_Reader, $T: typeid) -> (value: T, ok: bool) {
-	if luac_remaining(r) < size_of(T) || !cache_read(r.buffer, r.offset, &value) {
+	if luac_remaining(r) < size_of(T) || !buffer_read(r.buffer, r.offset, &value) {
 		return
 	}
 	r.offset += size_of(T)
@@ -191,7 +191,7 @@ read_string :: proc "contextless" (r: ^Luac_Reader, constant: ^Lua_Const_Entry) 
 	if data == nil {
 		return
 	}
-	if length != 0 && !cache_read_slice(r.buffer, r.offset, data[:length]) {
+	if length != 0 && !buffer_read_slice(r.buffer, r.offset, data[:length]) {
 		util.free(data)
 		return
 	}
@@ -339,7 +339,7 @@ read_constant :: proc "contextless" (r: ^Luac_Reader, entry: ^Lua_Const_Entry) -
 // Allocate the next element of a vector, which owns it even if reading it fails.
 @(private = "file")
 add_element :: proc "contextless" (vector: ^util.Pointer_Vector, $T: typeid) -> (element: ^T, ok: bool) {
-	element = cache_new(T)
+	element = new_zeroed(T)
 	if element != nil && !append_pointer(vector, element) {
 		util.free(element)
 		return nil, false
@@ -349,7 +349,7 @@ add_element :: proc "contextless" (vector: ^util.Pointer_Vector, $T: typeid) -> 
 
 @(private = "file")
 append_element :: proc "contextless" (list: ^util.List, $T: typeid) -> (element: ^T, ok: bool) {
-	element = cache_new(T)
+	element = new_zeroed(T)
 	if element != nil && util.rz_list_append(list, element) == nil {
 		util.free(element)
 		return nil, false

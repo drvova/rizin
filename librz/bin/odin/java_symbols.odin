@@ -365,7 +365,7 @@ rz_bin_java_class_const_pool_as_imports :: proc "c" (class: ^Java_Class) -> ^uti
 			return nil
 		}
 		defer util.free(rawptr(name))
-		entry := cache_new(Bin_Import)
+		entry := new_zeroed(Bin_Import)
 		if entry == nil {
 			util.warn_if_reached()
 			return nil
@@ -484,7 +484,7 @@ rz_bin_java_class_strings :: proc "c" (class: ^Java_Class) -> ^util.Pointer_Vect
 		size: u32,
 		encoding: util.String_Encoding,
 	) {
-		entry := cache_new(Bin_String)
+		entry := new_zeroed(Bin_String)
 		if entry == nil {
 			util.free(rawptr(text))
 			util.warn_if_reached()
@@ -534,7 +534,7 @@ rz_bin_java_class_resolve_symbol :: proc "c" (class: ^Java_Class, symbol: Bin_Sp
 	if !util.precondition(class != nil) {
 		return nil
 	}
-	address := cache_new(Bin_Addr)
+	address := new_zeroed(Bin_Addr)
 	if address == nil {
 		return nil
 	}
@@ -599,7 +599,7 @@ rz_bin_java_class_entrypoints :: proc "c" (class: ^Java_Class) -> ^util.Pointer_
 			log_error("java bin: can't resolve entrypoint address\n", "rz_bin_java_class_entrypoints")
 			continue
 		}
-		entrypoint := cache_new(Bin_Addr)
+		entrypoint := new_zeroed(Bin_Addr)
 		if entrypoint == nil {
 			util.warn_if_reached()
 			continue
@@ -624,7 +624,7 @@ rz_bin_java_class_as_classes :: proc "c" (class: ^Java_Class) -> ^util.Pointer_V
 	if classes == nil {
 		return nil
 	}
-	result := cache_new(Bin_Class)
+	result := new_zeroed(Bin_Class)
 	if result == nil {
 		util.rz_pvector_free(classes)
 		return nil

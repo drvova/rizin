@@ -34,7 +34,7 @@ pe_init_tls :: proc "contextless" (bin: ^Pe_Object($A)) {
 	if directory == nil {
 		return
 	}
-	if !pe_read(bin.b, u64(pe_rva_to_paddr(bin, A(data_directory.virtual_address))), directory) {
+	if !buffer_read(bin.b, u64(pe_rva_to_paddr(bin, A(data_directory.virtual_address))), directory) {
 		pe_log(.Info, "read (image_tls_directory)\n")
 		util.free(directory)
 		return
@@ -51,7 +51,7 @@ pe_init_tls :: proc "contextless" (bin: ^Pe_Object($A)) {
 	entry := pe_rva_to_paddr(bin, callbacks_rva)
 	for index: c.int = 0; ; index += 1 {
 		callback: A
-		if !pe_read(bin.b, u64(entry), &callback) {
+		if !buffer_read(bin.b, u64(entry), &callback) {
 			pe_log(.Info, "read (tls_callback)\n")
 			return
 		}

@@ -86,7 +86,7 @@ Rom :: struct {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	start: [6]u8
-	return cache_read(buffer, LOGO_OFFSET, &start) && (start == LOGO_START || start == HOMEBREW_START)
+	return buffer_read(buffer, LOGO_OFFSET, &start) && (start == LOGO_START || start == HOMEBREW_START)
 }
 
 // Append the elements of a table, whose size may end in the last one.
@@ -126,7 +126,7 @@ load :: proc "contextless" (rom: ^Rom, buffer: ^util.Buffer) -> bool {
 	rom.files = util.rz_pvector_new(util.free)
 	rom.overlays9 = util.rz_pvector_new(util.free)
 	rom.overlays7 = util.rz_pvector_new(util.free)
-	console_read(buffer, 0, &rom.header) or_return
+	buffer_read_record(buffer, 0, &rom.header) or_return
 	read_table(rom.files, File_Range, buffer, rom.file_allocation) or_return
 	read_table(rom.overlays9, Overlay, buffer, rom.arm9_overlays) or_return
 	return read_table(rom.overlays7, Overlay, buffer, rom.arm7_overlays)
@@ -144,7 +144,7 @@ free_rom :: proc "contextless" (rom: ^Rom) {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	rom := cache_new(Rom)
+	rom := new_zeroed(Rom)
 	if rom == nil {
 		return false
 	}

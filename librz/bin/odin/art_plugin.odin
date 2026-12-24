@@ -85,7 +85,7 @@ get_sdb :: proc "c" (file: ^Bin_File) -> ^util.Sdb {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	art := cache_new(Art_Object)
+	art := new_zeroed(Art_Object)
 	if art == nil {
 		return false
 	}
@@ -125,14 +125,14 @@ get_info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if !util.precondition(file != nil && file.o != nil && file.o.bin_obj != nil) {
 		return nil
 	}
-	info := cache_new(Bin_Info)
+	info := new_zeroed(Bin_Info)
 	if info == nil {
 		return nil
 	}
 	header := &art_of(file).header
 	info.file = util.rz_str_dup(file.file)
 	info.type = util.rz_str_dup("ART")
-	version := cache_new_array(u8, 5)
+	version := new_zeroed_array(u8, 5)
 	if version != nil {
 		copy(version[:3], header.version[:3])
 	}
@@ -152,13 +152,13 @@ get_info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [4]u8
-	return cache_read(buffer, 0, &magic) && magic == {'a', 'r', 't', '\n'}
+	return buffer_read(buffer, 0, &magic) && magic == {'a', 'r', 't', '\n'}
 }
 
 @(private = "file")
 get_entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	entries := util.rz_pvector_new(util.free)
-	entry := cache_new(Bin_Addr) if entries != nil else nil
+	entry := new_zeroed(Bin_Addr) if entries != nil else nil
 	if entry != nil {
 		append_pointer(entries, entry)
 	}
@@ -179,7 +179,7 @@ get_sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	add :: proc "contextless" (sections: ^util.Pointer_Vector, name: cstring, size, vsize: u64, paddr, vaddr, permissions: u32) {
-		section := cache_new(Bin_Section)
+		section := new_zeroed(Bin_Section)
 		if section == nil {
 			return
 		}

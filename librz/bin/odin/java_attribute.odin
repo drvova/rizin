@@ -37,7 +37,7 @@ read_value :: #force_inline proc "contextless" (buffer: ^util.Buffer, value: ^$T
 // Read an array of structures, which consist of 16 bit values.
 @(private = "file")
 read_structures :: proc "contextless" (buffer: ^util.Buffer, $T: typeid, count: u16) -> (table: [^]T, ok: bool) {
-	table = cache_new_array(T, u64(count))
+	table = new_zeroed_array(T, u64(count))
 	if table == nil {
 		util.warn_if_reached()
 		return nil, false
@@ -55,7 +55,7 @@ read_index :: proc "contextless" (attribute: ^Java_Attribute, buffer: ^util.Buff
 	warn_unless(attribute.attribute_length == size_of(u16))
 	value: Java_Index
 	read_value(buffer, &value.index) or_return
-	info := cache_new(Java_Index)
+	info := new_zeroed(Java_Index)
 	if info == nil {
 		util.warn_if_reached()
 		return false
@@ -80,7 +80,7 @@ read_table :: proc "contextless" (
 	if value.table_length > 0 {
 		value.table = read_structures(buffer, T, value.table_length) or_return
 	}
-	info := cache_new(Java_Table)
+	info := new_zeroed(Java_Table)
 	if info == nil {
 		util.free(value.table)
 		util.warn_if_reached()
@@ -123,7 +123,7 @@ read_code_content :: proc "contextless" (
 	}
 	read_value(buffer, &code.attributes_count) or_return
 	if code.attributes_count > 0 {
-		code.attributes = cache_new_array(^Java_Attribute, u64(code.attributes_count))
+		code.attributes = new_zeroed_array(^Java_Attribute, u64(code.attributes_count))
 		if code.attributes == nil {
 			util.warn_if_reached()
 			return false
@@ -152,7 +152,7 @@ read_code :: proc "contextless" (
 	buffer: ^util.Buffer,
 	is_oak: bool,
 ) -> bool {
-	code := cache_new(Java_Code)
+	code := new_zeroed(Java_Code)
 	if code == nil {
 		util.warn_if_reached()
 		return false
@@ -191,7 +191,7 @@ read_debug_extension :: proc "contextless" (attribute: ^Java_Attribute, buffer: 
 // Read the array of an entry of a module.
 @(private = "file")
 read_indices :: proc "contextless" (buffer: ^util.Buffer, indices: ^[^]u16, count: u16) -> bool {
-	indices^ = cache_new_array(u16, u64(count))
+	indices^ = new_zeroed_array(u16, u64(count))
 	return indices^ != nil && java_read_values(buffer, indices[:count])
 }
 
@@ -201,7 +201,7 @@ read_exports :: proc "contextless" (buffer: ^util.Buffer, exports: ^[^]Java_Modu
 	if count^ == 0 {
 		return true
 	}
-	exports^ = cache_new_array(Java_Module_Export, u64(count^))
+	exports^ = new_zeroed_array(Java_Module_Export, u64(count^))
 	if exports^ == nil {
 		return false
 	}
@@ -235,7 +235,7 @@ read_module_content :: proc "contextless" (module: ^Java_Module, buffer: ^util.B
 	if module.provides_count == 0 {
 		return true
 	}
-	module.provides = cache_new_array(Java_Module_Provide, u64(module.provides_count))
+	module.provides = new_zeroed_array(Java_Module_Provide, u64(module.provides_count))
 	if module.provides == nil {
 		return false
 	}
@@ -276,7 +276,7 @@ free_module :: proc "contextless" (module: ^Java_Module) {
 @(private = "file")
 read_module :: proc "contextless" (attribute: ^Java_Attribute, buffer: ^util.Buffer) -> bool {
 	warn_unless(attribute.attribute_length >= 16)
-	module := cache_new(Java_Module)
+	module := new_zeroed(Java_Module)
 	if module == nil {
 		util.warn_if_reached()
 		return false
@@ -299,7 +299,7 @@ read_packages :: proc "contextless" (attribute: ^Java_Attribute, buffer: ^util.B
 		util.free(value.package_index)
 		return false
 	}
-	info := cache_new(Java_Packages)
+	info := new_zeroed(Java_Packages)
 	if info == nil {
 		util.free(value.package_index)
 		util.warn_if_reached()
@@ -368,7 +368,7 @@ attribute_new :: proc "contextless" (
 		return nil
 	}
 	defer util.free(rawptr(name))
-	attribute := cache_new(Java_Attribute)
+	attribute := new_zeroed(Java_Attribute)
 	if attribute == nil {
 		return nil
 	}
@@ -417,7 +417,7 @@ java_read_attributes :: proc "contextless" (
 	count: u16,
 	is_oak: bool,
 ) -> [^]^Java_Attribute {
-	attributes := cache_new_array(^Java_Attribute, u64(count))
+	attributes := new_zeroed_array(^Java_Attribute, u64(count))
 	if attributes == nil {
 		return nil
 	}

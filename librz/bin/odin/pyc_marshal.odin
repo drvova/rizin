@@ -75,7 +75,7 @@ remaining :: #force_inline proc "contextless" (r: ^Reader) -> u64 {
 
 @(private = "file")
 read :: #force_inline proc "contextless" (r: ^Reader, $T: typeid) -> (value: T, ok: bool) {
-	if !cache_read(r.buffer, r.offset, &value) {
+	if !buffer_read(r.buffer, r.offset, &value) {
 		return
 	}
 	r.offset += size_of(T)
@@ -103,7 +103,7 @@ read_text :: proc "contextless" (r: ^Reader, size: u32) -> cstring {
 	if text == nil {
 		return nil
 	}
-	if size != 0 && !cache_read_slice(r.buffer, r.offset, text[:size]) {
+	if size != 0 && !buffer_read_slice(r.buffer, r.offset, text[:size]) {
 		util.free(text)
 		return nil
 	}
@@ -118,7 +118,7 @@ new_object :: proc "contextless" (r: ^Reader, type: Pyc_Type, data: rawptr) -> ^
 	if data == nil {
 		return nil
 	}
-	object := cache_new(Pyc_Object)
+	object := new_zeroed(Pyc_Object)
 	if object == nil {
 		pyc_free_data(type, data)
 		return nil
@@ -272,7 +272,7 @@ read_listed_string :: proc "contextless" (r: ^Reader, type: Pyc_Type, size: u32)
 	if object == nil || size == 0 {
 		return object
 	}
-	listed := cache_new(Bin_String)
+	listed := new_zeroed(Bin_String)
 	if listed == nil {
 		return nil
 	}
@@ -487,7 +487,7 @@ read_code_members :: proc "contextless" (r: ^Reader, code: ^Pyc_Code_Object) -> 
 
 @(private = "file")
 read_code :: proc "contextless" (r: ^Reader, type: Pyc_Type) -> ^Pyc_Object {
-	code := cache_new(Pyc_Code_Object)
+	code := new_zeroed(Pyc_Code_Object)
 	object := new_object(r, type, code)
 	if object == nil || !read_code_members(r, code) {
 		return nil
@@ -707,7 +707,7 @@ pyc_find_instructions :: proc "contextless" (pyc: ^Pyc_Context, buffer: ^util.Bu
 
 @(private = "file")
 add_section :: proc "contextless" (pyc: ^Pyc_Context, name: cstring, offset, size: u64) {
-	section := cache_new(Bin_Section)
+	section := new_zeroed(Bin_Section)
 	if section == nil {
 		return
 	}

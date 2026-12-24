@@ -8,7 +8,7 @@ import util "rz:util/odin"
 // Takes the ownership of the name.
 @(private = "file")
 add_symbol :: proc "contextless" (info: ^Luajit_Info, name: cstring, offset: u64, size: u32, type: cstring) {
-	symbol := cache_new(Bin_Symbol)
+	symbol := new_zeroed(Bin_Symbol)
 	if symbol == nil {
 		util.free(rawptr(name))
 		return
@@ -27,7 +27,7 @@ add_symbol :: proc "contextless" (info: ^Luajit_Info, name: cstring, offset: u64
 // The text can have less characters than length, because it ends at a NUL byte.
 @(private = "file")
 add_string :: proc "contextless" (info: ^Luajit_Info, text: []u8, offset: u64, length, size: u32) {
-	string := cache_new(Bin_String)
+	string := new_zeroed(Bin_String)
 	if string == nil {
 		return
 	}

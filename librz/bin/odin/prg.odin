@@ -26,7 +26,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 @(private = "file")
 baddr :: proc "c" (file: ^Bin_File) -> u64 {
 	address: u16le
-	return u64(address) if cache_read(file.buf, 0, &address) else 0
+	return u64(address) if buffer_read(file.buf, 0, &address) else 0
 }
 
 @(private = "file")

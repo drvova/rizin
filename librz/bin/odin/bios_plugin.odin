@@ -28,7 +28,7 @@ NEAR_JUMP :: 0xe9
 // Returns the first byte at the reset vector of an image with at least one segment.
 @(private = "file")
 read_first_opcode :: proc "contextless" (buffer: ^util.Buffer) -> (opcode: u8, ok: bool) {
-	ok = cache_read(buffer, util.rz_buf_size(buffer) - SEGMENT_SIZE + RESET_VECTOR, &opcode)
+	ok = buffer_read(buffer, util.rz_buf_size(buffer) - SEGMENT_SIZE + RESET_VECTOR, &opcode)
 	return
 }
 
@@ -47,7 +47,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	}
 	// A file of one of these formats can have the opcode at this offset by chance.
 	start: [3]u8
-	if !cache_read(buffer, 0, &start) {
+	if !buffer_read(buffer, 0, &start) {
 		return false
 	}
 	if start[0] == 0xcf || start[0] == 0x7f || start == "dex" || start[0] == 'M' && start[1] == 'Z' {
@@ -69,7 +69,7 @@ baddr :: proc "c" (file: ^Bin_File) -> u64 {
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

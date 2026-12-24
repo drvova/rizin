@@ -46,7 +46,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if container == nil {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

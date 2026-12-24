@@ -4,8 +4,6 @@
 
 package rz_bin
 
-import "base:intrinsics"
-import "core:c"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
@@ -14,43 +12,12 @@ import util "rz:util/odin"
 // Counterpart of UT64_MAX as an address that is not mapped.
 CACHE_UNMAPPED :: max(u64)
 
-// Read a little endian value, which must be completely in the buffer.
-cache_read :: #force_inline proc "contextless" (buffer: ^util.Buffer, address: u64, value: ^$T) -> bool {
-	return util.rz_buf_read_at(buffer, address, ([^]u8)(value), size_of(T)) == size_of(T)
-}
-
-// Load a little endian value from the start of data, which must be large enough.
-cache_load :: #force_inline proc "contextless" (data: []u8, $T: typeid) -> T {
-	#assert(size_of(T) > 0)
-	return intrinsics.unaligned_load((^T)(raw_data(data[:size_of(T)])))
-}
-
-cache_read_slice :: proc "contextless" (buffer: ^util.Buffer, address: u64, values: []$T) -> bool {
-	size := u64(len(values)) * size_of(T)
-	return util.rz_buf_read_at(buffer, address, ([^]u8)(raw_data(values)), size) == i64(size)
-}
-
-// Whether size bytes from offset are in a buffer of buffer_size bytes.
-cache_in_buffer :: #force_inline proc "contextless" (buffer_size, offset, size: u64) -> bool {
-	return offset <= buffer_size && size <= buffer_size - offset
-}
-
-// Allocate a zeroed value to be released with free().
-cache_new :: #force_inline proc "contextless" ($T: typeid) -> ^T {
-	return (^T)(util.calloc(1, size_of(T)))
-}
-
-// Allocate a zeroed array to be released with free().
-cache_new_array :: #force_inline proc "contextless" ($T: typeid, count: u64) -> [^]T {
-	return ([^]T)(util.calloc(c.size_t(count), size_of(T)))
-}
-
 CACHE_PATH_SIZE :: 256
 
 // Read a path of up to 255 characters. It fails if there are less than 256
 // bytes from offset to the end of the buffer.
 cache_read_path :: proc "contextless" (buffer: ^util.Buffer, offset: u64, path: ^[CACHE_PATH_SIZE]u8) -> bool {
-	if !cache_read(buffer, offset, path) {
+	if !buffer_read(buffer, offset, path) {
 		return false
 	}
 	path[CACHE_PATH_SIZE - 1] = 0

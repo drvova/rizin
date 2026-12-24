@@ -43,7 +43,7 @@ load_buffer :: proc "c" (file: ^Bin_File, bin_object: ^Bin_Object, buffer: ^util
 		util.warn_if_reached()
 		return false
 	}
-	object := cache_new(Omf_Object)
+	object := new_zeroed(Omf_Object)
 	if object == nil {
 		return false
 	}
@@ -160,7 +160,7 @@ binsym :: proc "c" (file: ^Bin_File, symbol: Bin_Special_Symbol) -> ^Bin_Addr {
 	#partial switch symbol {
 	case .Entry:
 		// Without an address.
-		address = cache_new(Bin_Addr)
+		address = new_zeroed(Bin_Addr)
 	case .Main:
 		object := object_of(file)
 		address = object.get_entry(object.target_obj)

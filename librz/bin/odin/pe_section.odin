@@ -90,7 +90,7 @@ pe_init_section_headers :: proc "contextless" (bin: ^Pe_Object($A)) -> bool {
 	valid := 0
 	for i in 0 ..< count {
 		address := bin.section_header_offset + u64(i) * size_of(Pe_Section_Header)
-		if pe_read(bin.b, address, &headers[valid]) {
+		if buffer_read(bin.b, address, &headers[valid]) {
 			valid += 1
 		} else {
 			util.rz_log(

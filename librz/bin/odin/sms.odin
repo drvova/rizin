@@ -90,7 +90,7 @@ system_of :: proc "contextless" (rom: ^Rom) -> System {
 find_header :: proc "contextless" (buffer: ^util.Buffer) -> (offset: u64, ok: bool) {
 	for candidate in ([?]u64{0x1ff0, 0x3ff0, 0x7ff0}) {
 		magic: [8]u8
-		cache_read(buffer, candidate, &magic) or_return
+		buffer_read(buffer, candidate, &magic) or_return
 		if magic == MAGIC {
 			return candidate, true
 		}
@@ -126,8 +126,8 @@ read_text :: proc "contextless" (buffer: ^util.Buffer, offset: u16le) -> cstring
 @(private = "file")
 load :: proc "contextless" (rom: ^Rom, buffer: ^util.Buffer) -> bool {
 	rom.offset = find_header(buffer) or_return
-	cache_read(buffer, rom.offset, &rom.header) or_return
-	cache_read(buffer, rom.offset - size_of(Homebrew_Header), &rom.homebrew) or_return
+	buffer_read(buffer, rom.offset, &rom.header) or_return
+	buffer_read(buffer, rom.offset - size_of(Homebrew_Header), &rom.homebrew) or_return
 	if rom.homebrew.magic == HOMEBREW_MAGIC {
 		rom.author = read_text(buffer, rom.homebrew.author)
 		rom.name = read_text(buffer, rom.homebrew.name)
@@ -138,7 +138,7 @@ load :: proc "contextless" (rom: ^Rom, buffer: ^util.Buffer) -> bool {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	rom := cache_new(Rom)
+	rom := new_zeroed(Rom)
 	if rom == nil {
 		return false
 	}

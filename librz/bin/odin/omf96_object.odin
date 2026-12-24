@@ -95,7 +95,7 @@ entry :: proc "c" (target: rawptr) -> ^Bin_Addr {
 			log_error("Invalid segment index for symbol _start\n", "rz_bin_omf96_get_entry")
 			return nil
 		}
-		address := cache_new(Bin_Addr)
+		address := new_zeroed(Bin_Addr)
 		if address == nil {
 			return nil
 		}
@@ -271,7 +271,7 @@ symbols :: proc "c" (target: rawptr) -> ^util.Pointer_Vector {
 @(private = "file")
 info :: proc "c" (target: rawptr) -> ^Bin_Info {
 	object := (^Omf96_Storage)(target)
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

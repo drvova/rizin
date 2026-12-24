@@ -119,17 +119,17 @@ read_entry_at :: #force_inline proc "contextless" (reader: ^Reader, offset: u64,
 // Read a list of 16 bit values, whose size is at offset.
 @(private = "file")
 read_type_list :: proc "contextless" (reader: ^Reader, offset: u32) -> (list: [^]u16, count: u32, ok: bool) {
-	cache_read(reader.buffer, u64(offset), &count) or_return
+	buffer_read(reader.buffer, u64(offset), &count) or_return
 	start := u64(offset) + size_of(count)
 	list_size := u64(count) * size_of(u16)
-	if !cache_in_buffer(reader.size, start, list_size) || !take(reader, list_size) {
+	if !is_range_in_buffer(reader.size, start, list_size) || !take(reader, list_size) {
 		return
 	}
-	list = cache_new_array(u16, u64(max(count, 1)))
+	list = new_zeroed_array(u16, u64(max(count, 1)))
 	if list == nil {
 		return
 	}
-	if !cache_read_slice(reader.buffer, start, list[:count]) {
+	if !buffer_read_slice(reader.buffer, start, list[:count]) {
 		util.free(list)
 		return
 	}
@@ -181,7 +181,7 @@ string_new :: proc "contextless" (reader: ^Reader, offset: u32) -> ^Dex_String {
 	// A size which can't be read is 0.
 	unit_count: u64
 	util.rz_buf_uleb128(reader.buffer, &unit_count)
-	entry := cache_new(Dex_String)
+	entry := new_zeroed(Dex_String)
 	if entry == nil {
 		return nil
 	}
@@ -208,7 +208,7 @@ proto_new :: proc "contextless" (reader: ^Reader, offset: u64) -> ^Dex_Proto_Id 
 	if !read_entry(reader, offset, ([^]u8)(&raw), raw_proto_parts[:], size_of(raw)) {
 		return nil
 	}
-	proto := cache_new(Dex_Proto_Id)
+	proto := new_zeroed(Dex_Proto_Id)
 	if proto == nil {
 		return nil
 	}
@@ -239,7 +239,7 @@ field_new :: proc "contextless" (reader: ^Reader, offset: u64) -> ^Dex_Field_Id 
 	if !read_entry(reader, offset, ([^]u8)(&raw), raw_member_parts[:], size_of(raw)) {
 		return nil
 	}
-	field := cache_new(Dex_Field_Id)
+	field := new_zeroed(Dex_Field_Id)
 	if field != nil {
 		field^ = {raw.class_idx, raw.other_idx, raw.name_idx, reader.base + offset}
 	}
@@ -252,7 +252,7 @@ method_new :: proc "contextless" (reader: ^Reader, offset: u64) -> ^Dex_Method_I
 	if !read_entry(reader, offset, ([^]u8)(&raw), raw_member_parts[:], size_of(raw)) {
 		return nil
 	}
-	method := cache_new(Dex_Method_Id)
+	method := new_zeroed(Dex_Method_Id)
 	if method != nil {
 		method.class_idx = raw.class_idx
 		method.proto_idx = raw.other_idx
@@ -379,7 +379,7 @@ load_class :: proc "contextless" (reader: ^Reader, class: ^Dex_Class_Def, offset
 
 @(private = "file")
 class_new :: proc "contextless" (reader: ^Reader, offset: u64, ids: []rawptr) -> ^Dex_Class_Def {
-	class := cache_new(Dex_Class_Def)
+	class := new_zeroed(Dex_Class_Def)
 	if class == nil {
 		return nil
 	}
@@ -409,7 +409,7 @@ resolve_inherited_methods :: proc "contextless" (dex: ^Bin_Dex) -> bool {
 	}
 	methods := util.ht_up_new(nil, nil)
 	defer util.ht_up_free(methods)
-	classes := cache_new_array(^Dex_Class_Def, DEX_MAX_TYPES)
+	classes := new_zeroed_array(^Dex_Class_Def, DEX_MAX_TYPES)
 	defer util.free(classes)
 	if methods == nil || classes == nil {
 		return false
@@ -568,7 +568,7 @@ load_table :: #force_inline proc "contextless" (
 @(private = "file")
 load_types :: proc "contextless" (reader: ^Reader, dex: ^Bin_Dex) -> bool {
 	count := dex.type_ids_size
-	dex.types = cache_new_array(u32, u64(count))
+	dex.types = new_zeroed_array(u32, u64(count))
 	if dex.types == nil {
 		return false
 	}
@@ -595,7 +595,7 @@ load :: proc "contextless" (reader: ^Reader, dex: ^Bin_Dex) -> bool {
 
 	string_at :: proc "contextless" (reader: ^Reader, offset: u64) -> ^Dex_String {
 		string_offset: u32
-		return string_new(reader, string_offset) if cache_read(reader.buffer, offset, &string_offset) else nil
+		return string_new(reader, string_offset) if buffer_read(reader.buffer, offset, &string_offset) else nil
 	}
 	load_table(reader, dex.strings, dex.string_ids_offset, dex.string_ids_size, size_of(u32), string_at) or_return
 	load_types(reader, dex) or_return
@@ -640,7 +640,7 @@ rz_bin_dex_new :: proc "c" (buffer: ^util.Buffer, base: u64, database: ^util.Sdb
 	if !util.precondition(buffer != nil) {
 		return nil
 	}
-	dex := cache_new(Bin_Dex)
+	dex := new_zeroed(Bin_Dex)
 	if dex == nil {
 		return nil
 	}

@@ -263,7 +263,7 @@ free_local_var_entry :: proc "c" (pointer: rawptr) {
 }
 
 luac_new_proto :: proc "contextless" () -> ^Lua_Proto {
-	proto := cache_new(Lua_Proto)
+	proto := new_zeroed(Lua_Proto)
 	if proto == nil {
 		return nil
 	}

@@ -35,7 +35,7 @@ object_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Mz_Object {
 is_new_format :: proc "contextless" (buffer: ^util.Buffer, offset, size: u64) -> bool {
 	OPTIONAL_HEADER_OFFSET :: u64(offset_of(Pe_Nt_Headers(u32), optional_header))
 	signature: u16
-	if !pe_read(buffer, offset, &signature) {
+	if !buffer_read(buffer, offset, &signature) {
 		return false
 	}
 	switch signature {
@@ -45,7 +45,7 @@ is_new_format :: proc "contextless" (buffer: ^util.Buffer, offset, size: u64) ->
 		magic: u16
 		return(
 			offset + MIN_ENTRY_OFFSET < size &&
-			pe_read(buffer, offset + OPTIONAL_HEADER_OFFSET, &magic) &&
+			buffer_read(buffer, offset + OPTIONAL_HEADER_OFFSET, &magic) &&
 			magic == PE_MAGIC_PE32 \
 		)
 	}
@@ -57,9 +57,9 @@ has_entry :: proc "contextless" (buffer: ^util.Buffer, new_header, size: u64) ->
 	// Smaller files with a PE header are not detected as PE.
 	MIN_PE_SIZE :: 0x104
 	header_paragraphs, ip, cs: u16
-	pe_read(buffer, u64(offset_of(Mz_Header, cs)), &cs) or_return
-	pe_read(buffer, u64(offset_of(Mz_Header, ip)), &ip) or_return
-	pe_read(buffer, u64(offset_of(Mz_Header, header_paragraphs)), &header_paragraphs) or_return
+	buffer_read(buffer, u64(offset_of(Mz_Header, cs)), &cs) or_return
+	buffer_read(buffer, u64(offset_of(Mz_Header, ip)), &ip) or_return
+	buffer_read(buffer, u64(offset_of(Mz_Header, header_paragraphs)), &header_paragraphs) or_return
 	// The address in the image wraps, also if the segment starts before the image.
 	entry := u64(header_paragraphs) * 16 + (u64(cs) * 16 + u64(ip)) & MZ_ADDRESS_MASK
 	if entry < MIN_ENTRY_OFFSET || entry + 1 >= size {
@@ -69,7 +69,7 @@ has_entry :: proc "contextless" (buffer: ^util.Buffer, new_header, size: u64) ->
 	is_pe :=
 		new_header + size_of(signature) < size &&
 		size > MIN_PE_SIZE &&
-		pe_read(buffer, new_header, &signature) &&
+		buffer_read(buffer, new_header, &signature) &&
 		signature == SIGNATURE_PE
 	return !is_pe
 }
@@ -84,10 +84,10 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 		return false
 	}
 	signature, new_header: u16
-	if !pe_read(buffer, 0, &signature) || signature != MZ_SIGNATURE {
+	if !buffer_read(buffer, 0, &signature) || signature != MZ_SIGNATURE {
 		return false
 	}
-	pe_read(buffer, NEW_HEADER_OFFSET, &new_header) or_return
+	buffer_read(buffer, NEW_HEADER_OFFSET, &new_header) or_return
 	offset := u64(new_header)
 	if size > offset + size_of(signature) && is_new_format(buffer, offset, size) {
 		return false

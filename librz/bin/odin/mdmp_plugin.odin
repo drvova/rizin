@@ -15,7 +15,7 @@ object_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Mdmp_Object 
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [len(MDMP_MAGIC)]u8
-	return c.bool(dump_read(buffer, 0, &magic)) && string(magic[:]) == MDMP_MAGIC
+	return c.bool(buffer_read_record(buffer, 0, &magic)) && string(magic[:]) == MDMP_MAGIC
 }
 
 @(private = "file")
@@ -212,7 +212,7 @@ new_module_name :: proc "contextless" (object: ^Mdmp_Object, module: ^Mdmp_Modul
 	MAX_LENGTH :: 127
 	offset := u64(module.module_name_rva)
 	length: u32
-	if !dump_read(object.b, offset, &length) {
+	if !buffer_read_record(object.b, offset, &length) {
 		log_error("bin: mdmp: failed to read utf16 string length\n", #procedure)
 		return nil, .Stop
 	}

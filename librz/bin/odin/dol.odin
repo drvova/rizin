@@ -49,7 +49,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 		return false
 	}
 	text, entry: u32be
-	if !cache_read(buffer, 0, &text) || !cache_read(buffer, u64(offset_of(Header, entry)), &entry) {
+	if !buffer_read(buffer, 0, &text) || !buffer_read(buffer, u64(offset_of(Header, entry)), &entry) {
 		return false
 	}
 	return text >= HEADER_SIZE && u64(text) < size && text % 4 == 0 && entry & 0xf0000000 == 0x80000000

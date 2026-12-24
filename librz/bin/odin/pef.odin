@@ -225,7 +225,7 @@ pef_new :: proc "contextless" (buffer: ^util.Buffer) -> ^Pef_Container {
 	if !pef_check_buffer(buffer) {
 		return nil
 	}
-	container := cache_new(Pef_Container)
+	container := new_zeroed(Pef_Container)
 	if container == nil {
 		return nil
 	}

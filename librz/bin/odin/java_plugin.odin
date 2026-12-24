@@ -20,7 +20,7 @@ class_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Java_Class {
 @(private = "file")
 get_info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	class := class_of(file)
-	info := cache_new(Bin_Info) if class != nil else nil
+	info := new_zeroed(Bin_Info) if class != nil else nil
 	if info == nil {
 		return nil
 	}
@@ -60,7 +60,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 		return false
 	}
 	magic: [4]u8
-	return cache_read(buffer, 0, &magic) && magic == {0xca, 0xfe, 0xba, 0xbe}
+	return buffer_read(buffer, 0, &magic) && magic == {0xca, 0xfe, 0xba, 0xbe}
 }
 
 @(private = "file")

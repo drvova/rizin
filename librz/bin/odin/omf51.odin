@@ -387,7 +387,7 @@ post_init :: proc "c" (target: rawptr) -> c.bool {
 entry :: proc "c" (target: rawptr) -> ^Bin_Addr {
 	for symbol in elements((^Omf51_Storage)(target).symbols, Omf_Symbol) {
 		if util.strcmp(omf_text(&symbol.name), "main") == 0 {
-			address := cache_new(Bin_Addr)
+			address := new_zeroed(Bin_Addr)
 			if address != nil {
 				address.vaddr = u64(symbol.base + symbol.offset)
 			}
@@ -441,7 +441,7 @@ symbols :: proc "c" (target: rawptr) -> ^util.Pointer_Vector {
 
 @(private = "file")
 info :: proc "c" (target: rawptr) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

@@ -60,7 +60,7 @@ load_buffer :: proc "c" (file: ^Bin_File, bin_object: ^Bin_Object, buffer: ^util
 	if data == nil || size < C166_VECTOR_SIZE || data[0] != OPCODE_JMPS {
 		return false
 	}
-	object := cache_new(C166_Object)
+	object := new_zeroed(C166_Object)
 	if object == nil {
 		return false
 	}
@@ -90,7 +90,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if object == nil || file.buf == nil {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

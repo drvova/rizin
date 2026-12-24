@@ -68,7 +68,7 @@ destroy :: proc "c" (file: ^Bin_File) {
 // Read the header again from the file, which can have been changed.
 @(private = "file")
 read_header :: proc "contextless" (file: ^Bin_File, procedure: cstring) -> (header: Header, ok: bool) {
-	ok = cache_read(file.buf, 0, &header)
+	ok = buffer_read(file.buf, 0, &header)
 	if !ok {
 		log_error("Truncated Header\n", procedure)
 	}

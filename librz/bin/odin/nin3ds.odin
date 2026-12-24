@@ -95,13 +95,13 @@ find_section_type :: proc "contextless" (
 		return .Arm11, true
 	}
 	magic: [4]u8
-	cache_read(buffer, u64(section.offset) + 0x100, &magic) or_return
+	buffer_read(buffer, u64(section.offset) + 0x100, &magic) or_return
 	return .System_Module if magic == {'N', 'C', 'C', 'H'} else .Kernel_Extension, true
 }
 
 @(private = "file")
 load :: proc "contextless" (firmware: ^Firmware, buffer: ^util.Buffer) -> bool {
-	console_read(buffer, 0, &firmware.header) or_return
+	buffer_read_record(buffer, 0, &firmware.header) or_return
 	for &section, i in firmware.sections {
 		firmware.types[i] = find_section_type(buffer, &firmware.header, &section) or_return
 	}
@@ -115,7 +115,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	firmware := cache_new(Firmware)
+	firmware := new_zeroed(Firmware)
 	if firmware == nil {
 		return false
 	}
