@@ -582,6 +582,43 @@ static bool test_rtti_no_rtti(void) {
 	mu_end;
 }
 
+/** A function of a project can have no name. */
+static bool test_rtti_function_without_name(void) {
+	for (int abi = RZ_ANALYSIS_CPP_ABI_ITANIUM; abi <= RZ_ANALYSIS_CPP_ABI_MSVC; abi++) {
+		Fixture f;
+		fixture_init(&f);
+		f.analysis->cpp_abi = abi;
+		RzAnalysisFunction *fcn = add_function(&f, "function", TEXT_ADDR + 0x10, 4);
+		char *name = fcn->name;
+		fcn->name = NULL;
+		put_str(&f, DATA_ADDR + 0x1000, "3Foo");
+		put(&f, DATA_ADDR + 0x808, DATA_ADDR + 0x1000, 64);
+		ut64 itanium = put_itanium_vtable(&f, DATA_ADDR + 0x100, DATA_ADDR + 0x800);
+		put_msvc_class(&f, DATA_ADDR + 0x200, ".?AVBar@@", 0);
+		ut64 msvc = DATA_ADDR + 0x208;
+		RVTableContext context;
+		rz_analysis_vtable_begin(f.analysis, &context);
+		RzList *vtables = rz_list_newf((RzListFree)rz_analysis_vtable_info_free);
+		rz_list_append(vtables, rz_analysis_vtable_parse_at(&context, abi == RZ_ANALYSIS_CPP_ABI_MSVC ? msvc : itanium));
+		const char *class_name = "3Foo";
+		if (abi == RZ_ANALYSIS_CPP_ABI_MSVC) {
+			class_name = "Bar";
+			rz_analysis_rtti_msvc_recover_all(&context, vtables);
+		} else {
+			rz_analysis_rtti_itanium_recover_all(&context, vtables);
+		}
+		mu_assert_true(rz_analysis_class_method_exists(f.analysis, class_name, "virtual_0"), "method");
+
+		rz_analysis_xrefs_set(f.analysis, TEXT_ADDR + 0x10, itanium, RZ_ANALYSIS_XREF_TYPE_DATA);
+		rz_analysis_xrefs_set(f.analysis, TEXT_ADDR + 0x10, msvc, RZ_ANALYSIS_XREF_TYPE_DATA);
+		rz_analysis_no_rtti_analysis(&context, vtables);
+		rz_list_free(vtables);
+		fcn->name = name;
+		fixture_fini(&f);
+	}
+	mu_end;
+}
+
 /* ---- Objective-C and Swift ---- */
 
 static bool test_rtti_objc(void) {
@@ -774,6 +811,7 @@ int all_tests() {
 	mu_run_test(test_rtti_msvc_unterminated_name);
 	mu_run_test(test_rtti_msvc_deep_inheritance);
 	mu_run_test(test_rtti_no_rtti);
+	mu_run_test(test_rtti_function_without_name);
 	mu_run_test(test_rtti_objc);
 	mu_run_test(test_rtti_swift);
 	mu_run_test(test_rtti_dlang);
