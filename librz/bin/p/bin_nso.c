@@ -83,30 +83,43 @@ static NSOHeader *parse_header(RzBuffer *buf) {
 	return r;
 }
 
-static RzBinNXOObj *nso_new(RzBuffer *buf) {
-	RzBinNXOObj *bin = RZ_NEW0(RzBinNXOObj);
-	if (!bin) {
-		return NULL;
-	}
-	bin->header = parse_header(buf);
-	if (!bin->header) {
-		free(bin);
-		return NULL;
-	}
-	return bin;
-}
-
 static void nso_free(RzBinNXOObj *bin) {
 	if (!bin) {
 		return;
 	}
+	rz_pvector_free(bin->methods_vec);
+	rz_pvector_free(bin->imports_vec);
 	rz_buf_free(bin->decompressed);
 	free(bin->header);
 	free(bin);
 }
 
+static RzBinNXOObj *nso_new(RzBuffer *buf) {
+	RzBinNXOObj *bin = RZ_NEW0(RzBinNXOObj);
+	if (!bin) {
+		return NULL;
+	}
+	bin->methods_vec = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	bin->imports_vec = rz_pvector_new((RzPVectorFree)rz_bin_import_free);
+	bin->header = parse_header(buf);
+	if (!bin->methods_vec || !bin->imports_vec || !bin->header) {
+		nso_free(bin);
+		return NULL;
+	}
+	return bin;
+}
+
+/**
+ * \brief Whether \p size bytes can be the content of an LZ4 block of \p compressed_size bytes.
+ *
+ * A byte of the block stands for 255 bytes of the content at most.
+ */
+static bool is_possible_size(ut64 compressed_size, ut64 size) {
+	return compressed_size && compressed_size <= INT_MAX && size <= INT_MAX && size / 255 <= compressed_size;
+}
+
 static bool decompress(RzBuffer *source_buf, ut64 source_offset, ut64 source_size, ut8 *dst_buf, ut64 decompressed_size) {
-	if (!source_size || decompressed_size > (ut64)SIZE_MAX || source_size > (ut64)INT_MAX || decompressed_size > (ut64)INT_MAX) {
+	if (!is_possible_size(source_size, decompressed_size)) {
 		return false;
 	}
 	ut8 *tmp = RZ_NEWS0(ut8, source_size);
@@ -134,9 +147,10 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 		RZ_LOG_ERROR("NSO file smaller than ro section offset\n");
 		goto another_castle;
 	}
-	ut64 total_size = hdr->text_size + hdr->ro_size + hdr->data_size;
-	if (total_size < hdr->text_size) {
-		// Prevent integer overflow
+	ut64 total_size = (ut64)hdr->text_size + hdr->ro_size + hdr->data_size;
+	if (total_size / 255 > rz_buf_size(buf)) {
+		// The file is too small for the content, so do not allocate memory for it.
+		RZ_LOG_ERROR("Invalid size of the NSO sections\n");
 		goto another_castle;
 	}
 	tmp = RZ_NEWS0(ut8, total_size);
@@ -162,6 +176,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 	if (!bin->decompressed) {
 		goto another_castle;
 	}
+	tmp = NULL; // owned by the buffer
 
 	/* Load unpacked binary */
 	ut32 modoff;
@@ -324,14 +339,14 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	ut32 tmp;
 	if (!rz_buf_read_le32_at(b, NSO_OFF(text_memoffset), &tmp)) {
 		rz_pvector_free(ret);
-		free(ptr);
+		rz_bin_section_free(ptr);
 		return NULL;
 	}
 	ptr->size = tmp;
 
 	if (!rz_buf_read_le32_at(b, NSO_OFF(text_memoffset), &tmp)) {
 		rz_pvector_free(ret);
-		free(ptr);
+		rz_bin_section_free(ptr);
 		return NULL;
 	}
 	ptr->vsize = tmp;

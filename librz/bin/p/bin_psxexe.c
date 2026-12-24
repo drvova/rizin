@@ -70,7 +70,7 @@ static RzBinInfo *info(RzBinFile *bf) {
 	RzBinInfo *ret = NULL;
 	psxexe_header psxheader;
 
-	if (rz_buf_read_at(bf->buf, 0, (ut8 *)&psxheader, sizeof(psxexe_header)) < sizeof(psxexe_header)) {
+	if (rz_buf_read_at(bf->buf, 0, (ut8 *)&psxheader, sizeof(psxexe_header)) != sizeof(psxexe_header)) {
 		RZ_LOG_ERROR("Truncated Header\n");
 		return NULL;
 	}
@@ -105,7 +105,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 		return NULL;
 	}
 
-	if (rz_buf_fread_at(bf->buf, 0, (ut8 *)&psxheader, "8c17i", 1) < sizeof(psxexe_header)) {
+	if (rz_buf_fread_at(bf->buf, 0, (ut8 *)&psxheader, "8c17i", 1) != sizeof(psxexe_header)) {
 		RZ_LOG_ERROR("Truncated Header\n");
 		free(sect);
 		rz_pvector_free(ret);
@@ -116,7 +116,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 
 	sect->name = rz_str_dup("TEXT");
 	sect->paddr = PSXEXE_TEXTSECTION_OFFSET;
-	sect->size = sz - PSXEXE_TEXTSECTION_OFFSET;
+	sect->size = sz > PSXEXE_TEXTSECTION_OFFSET ? sz - PSXEXE_TEXTSECTION_OFFSET : 0;
 	sect->vaddr = psxheader.t_addr;
 	sect->vsize = psxheader.t_size;
 	sect->perm = RZ_PERM_RX;
@@ -140,7 +140,7 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 		return NULL;
 	}
 
-	if (rz_buf_fread_at(bf->buf, 0, (ut8 *)&psxheader, "8c17i", 1) < sizeof(psxexe_header)) {
+	if (rz_buf_fread_at(bf->buf, 0, (ut8 *)&psxheader, "8c17i", 1) != sizeof(psxexe_header)) {
 		RZ_LOG_ERROR("Truncated Header\n");
 		rz_pvector_free(ret);
 		free(addr);

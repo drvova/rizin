@@ -95,6 +95,11 @@ static RzPVector /*<RzBinSymbol *>*/ *nes_symbols(RzBinFile *bf) {
 	return ret;
 }
 
+/// Offset of the PRG-ROM, which follows the header and the optional trainer.
+static ut64 nes_prg_offset(const ines_hdr *hdr) {
+	return INES_HDR_SIZE + (INES_TRAINER(hdr->rom_control_byte_0) ? INES_TRAINER_SIZE : 0);
+}
+
 static RzPVector /*<RzBinSection *>*/ *nes_sections(RzBinFile *bf) {
 	const ines_hdr *hdr = bf->o->bin_obj;
 	if (!hdr) {
@@ -109,7 +114,7 @@ static RzPVector /*<RzBinSection *>*/ *nes_sections(RzBinFile *bf) {
 		return ret;
 	}
 	ptr->name = rz_str_dup("ROM");
-	ptr->paddr = INES_HDR_SIZE;
+	ptr->paddr = nes_prg_offset(hdr);
 	ptr->size = hdr->prg_page_count_16k * PRG_PAGE_SIZE;
 	bool mirror = ROM_START_ADDRESS + ptr->size <= ROM_MIRROR_ADDRESS;
 	ptr->vaddr = ROM_START_ADDRESS;
@@ -121,7 +126,7 @@ static RzPVector /*<RzBinSection *>*/ *nes_sections(RzBinFile *bf) {
 			return ret;
 		}
 		ptr->name = rz_str_dup("ROM_MIRROR");
-		ptr->paddr = INES_HDR_SIZE;
+		ptr->paddr = nes_prg_offset(hdr);
 		ptr->size = hdr->prg_page_count_16k * PRG_PAGE_SIZE;
 		ptr->vaddr = ROM_MIRROR_ADDRESS;
 		ptr->vsize = ROM_MIRROR_SIZE;
@@ -211,6 +216,10 @@ static RzPVector /*<RzBinMem *>*/ *nes_mem(RzBinFile *bf) {
 
 // Should be 3 offsets pointed by NMI, RESET, IRQ after mapping && default = 1st CHR
 static RzPVector /*<RzBinAddr *>*/ *nes_entries(RzBinFile *bf) {
+	const ines_hdr *hdr = bf->o->bin_obj;
+	if (!hdr) {
+		return NULL;
+	}
 	RzPVector *ret;
 	RzBinAddr *ptr = NULL;
 	if (!(ret = rz_pvector_new(free))) {
@@ -219,7 +228,7 @@ static RzPVector /*<RzBinAddr *>*/ *nes_entries(RzBinFile *bf) {
 	if (!(ptr = RZ_NEW0(RzBinAddr))) {
 		return ret;
 	}
-	ptr->paddr = INES_HDR_SIZE;
+	ptr->paddr = nes_prg_offset(hdr);
 	ptr->vaddr = ROM_START_ADDRESS;
 	rz_pvector_push(ret, ptr);
 	return ret;

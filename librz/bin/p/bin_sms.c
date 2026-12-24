@@ -219,12 +219,13 @@ static char *sms_parse_sdsc_string(RzBuffer *b, ut64 offset) {
 	}
 
 	ut8 data[256];
-	if (rz_buf_read_at(b, offset, data, sizeof(data)) < 1) {
+	st64 read = rz_buf_read_at(b, offset, data, sizeof(data));
+	if (read < 1) {
 		return NULL;
 	}
 
-	// ensure the terminator always at the end of the buffer.
-	data[sizeof(data) - 1] = 0;
+	// ensure the terminator always at the end of the text.
+	data[RZ_MIN(read, sizeof(data) - 1)] = 0;
 	return rz_str_ndup((const char *)data, sizeof(data));
 }
 

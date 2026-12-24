@@ -51,6 +51,8 @@
 
 #define SNES_ROM_GAME_TITLE_SIZE 21
 
+#define SNES_ROM_SIZE_EXPONENT_MAX 31 // Sizes are 1<<N kilobytes
+
 #define SNES_ROM_SPEED_MASK    (0x10)
 #define SNES_ROM_MAP_MODE_MASK (0x0f)
 
@@ -215,8 +217,8 @@ static bool snes_is_header_at(RzBuffer *b, SNESRom *rom, const SNESSearchOffset 
 		return false;
 	}
 
-	// the rom size header value cannot be 0
-	if (!rom->rom_size) {
+	// the rom size header value cannot be 0 or larger than any address
+	if (!rom->rom_size || rom->rom_size > SNES_ROM_SIZE_EXPONENT_MAX) {
 		return false;
 	}
 
@@ -355,7 +357,7 @@ static RzPVector /*<RzBinSection *>*/ *snes_lorom_to_sections(const SNESRom *rom
 	// mapped from 0x8000 and has a size of 0x8000
 
 	ut64 vaddr = SNES_BANK_TO_VADDR(0x80) + 0x8000;
-	for (ut32 offset = 0; offset < file_size;) {
+	for (ut64 offset = 0; offset < file_size;) {
 		ut32 bank_id = SNES_VADDR_TO_BANK(vaddr);
 		ut64 paddr = rom->skip_offset + offset;
 
@@ -375,7 +377,7 @@ static RzPVector /*<RzBinSection *>*/ *snes_lorom_to_sections(const SNESRom *rom
 
 	// mirror is mapped from bank 0x00-0x7D always at offset 0x8000
 	vaddr = 0x8000;
-	for (ut32 offset = 0; offset < file_size;) {
+	for (ut64 offset = 0; offset < file_size;) {
 		ut32 bank_id = SNES_VADDR_TO_BANK(vaddr);
 		ut64 paddr = rom->skip_offset + offset;
 
@@ -407,7 +409,7 @@ static RzPVector /*<RzBinSection *>*/ *snes_hirom_to_sections(const SNESRom *rom
 	// mapped from 0x0000 and has a size of 0x10000
 
 	ut64 vaddr = SNES_BANK_TO_VADDR(0xC0);
-	for (ut32 offset = 0; offset < file_size;) {
+	for (ut64 offset = 0; offset < file_size;) {
 		ut32 bank_id = SNES_VADDR_TO_BANK(vaddr);
 
 		char *name = rz_str_newf("rom_%02x", bank_id);
@@ -428,7 +430,7 @@ static RzPVector /*<RzBinSection *>*/ *snes_hirom_to_sections(const SNESRom *rom
 	// mirror is mapped from bank 0x00-0x3F and 0x80-0xBF
 	// banks 0x00-0x3F only have 0x0000-0x7fff at 0x8000 offset
 	vaddr = 0x8000;
-	for (ut32 offset = 0; offset < file_size;) {
+	for (ut64 offset = 0; offset < file_size;) {
 		ut32 bank_id = SNES_VADDR_TO_BANK(vaddr);
 		ut64 paddr = rom->skip_offset + offset;
 
@@ -448,7 +450,7 @@ static RzPVector /*<RzBinSection *>*/ *snes_hirom_to_sections(const SNESRom *rom
 
 	// banks 0x80-0xBF only have 0x8000-0xffff at 0x8000 offset
 	vaddr = SNES_BANK_TO_VADDR(0x80) + 0x8000;
-	for (ut32 offset = 0x8000; offset < file_size;) {
+	for (ut64 offset = 0x8000; offset < file_size;) {
 		ut32 bank_id = SNES_VADDR_TO_BANK(vaddr);
 		ut64 paddr = rom->skip_offset + offset;
 
@@ -472,8 +474,10 @@ static RzPVector /*<RzBinSection *>*/ *snes_hirom_to_sections(const SNESRom *rom
 static RzPVector /*<RzBinSection *>*/ *snes_sections(RzBinFile *bf) {
 	rz_return_val_if_fail(bf, NULL);
 
-	size_t file_size = rz_buf_size(bf->buf);
 	const SNESRom *rom = bf->o->bin_obj;
+	// the header of the dumper is not part of the rom
+	ut64 file_size = rz_buf_size(bf->buf);
+	file_size -= RZ_MIN(file_size, rom->skip_offset);
 
 	switch (rom->mode.map) {
 	case SNES_ROM_MODE_LOROM_32K:
@@ -673,7 +677,7 @@ static RzPVector /*<RzBinMem *>*/ *snes_hirom_memory(void) {
 	// banks 0x80-0xBF only have 0x8000-0x10000 of banks 0xC0-0xFF
 	for (size_t bank_id = 0x80; bank_id < 0xC0; ++bank_id) {
 		ut64 mirror = SNES_BANK_TO_VADDR(bank_id) + 0x8000;
-		ut64 original = SNES_BANK_TO_VADDR(0xC0 + bank_id) + 0x8000;
+		ut64 original = SNES_BANK_TO_VADDR(0x40 + bank_id) + 0x8000;
 		if (!snes_add_memory_bank(memory_map, "ROM", original, mirror, SNES_HIROM_MIRROR_SIZE)) {
 			rz_pvector_free(memory_map);
 			return NULL;
@@ -783,7 +787,7 @@ static const char *snes_rom_get_cartridge_type_base(const SNESRom *rom) {
 	ut8 base = rom->cartridge_type & 0x0f;
 	switch (base) {
 	case 0x0:
-		if (rz_str_ncasecmp(rom->game_title, "042J", 4)) {
+		if (!rz_str_ncasecmp(rom->game_title, "042J", 4)) {
 			return "ROM+SGB2";
 		}
 		return "ROM";
@@ -861,24 +865,25 @@ static char *snes_rom_get_cartridge_type(const SNESRom *rom) {
 	return rz_str_newf("%s+%s", base, cop);
 }
 
-static char *snes_rom_get_rom_size(const SNESRom *rom) {
-	ut32 size = 1u << rom->rom_size;
-	if (rom->rom_size > 10) {
-		return rz_str_newf("%u MB", size);
+/// Size of 1<<exponent kilobytes.
+static char *snes_size_to_string(ut8 exponent) {
+	if (exponent > SNES_ROM_SIZE_EXPONENT_MAX) {
+		return rz_str_newf("unknown 0x%02x", (ut32)exponent);
+	} else if (exponent > 10) {
+		return rz_str_newf("%u MB", 1u << (exponent - 10));
 	}
-	return rz_str_newf("%u KB", size);
+	return rz_str_newf("%u KB", 1u << exponent);
+}
+
+static char *snes_rom_get_rom_size(const SNESRom *rom) {
+	return snes_size_to_string(rom->rom_size);
 }
 
 static char *snes_rom_get_sram_size(const SNESRom *rom) {
 	if (!rom->sram_size) {
 		return NULL;
 	}
-
-	ut32 size = 1u << rom->sram_size;
-	if (rom->sram_size > 10) {
-		return rz_str_newf("%u MB", size);
-	}
-	return rz_str_newf("%u KB", size);
+	return snes_size_to_string(rom->sram_size);
 }
 
 static const char *snes_rom_get_country(const SNESRom *rom) {

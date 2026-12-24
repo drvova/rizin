@@ -11,13 +11,13 @@
 #include <rz_bin.h>
 #include "nxo.h"
 
-static char *readString(RzBuffer *buf, int off) {
+static char *readString(RzBuffer *buf, ut64 off) {
 	char symbol[128]; // assume 128 as max symbol name length
-	int left = rz_buf_read_at(buf, off, (ut8 *)symbol, sizeof(symbol));
+	st64 left = rz_buf_read_at(buf, off, (ut8 *)symbol, sizeof(symbol));
 	if (left < 1) {
 		return NULL;
 	}
-	symbol[sizeof(symbol) - 1] = 0;
+	symbol[RZ_MIN(left, sizeof(symbol) - 1)] = 0;
 	return rz_str_dup(symbol);
 }
 

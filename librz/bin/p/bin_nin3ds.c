@@ -39,7 +39,7 @@ static bool n3ds_read_firm_sect_hdr(RzBuffer *buf, ut64 *offset, N3DSFirmSectHdr
 	}
 
 	ut64 beg_section = hdr->address;
-	ut64 end_section = hdr->address + hdr->size;
+	ut64 end_section = beg_section + hdr->size;
 
 	if (beg_section <= arm9_ep && arm9_ep < end_section) {
 		hdr->type = N3DS_TYPE_ARM9;
@@ -75,13 +75,13 @@ static bool n3ds_read_firm_hdr(RzBuffer *buf, N3DSFirmHdr *hdr) {
 
 static bool n3ds_check_buffer(RzBuffer *b) {
 	ut8 magic[4];
-	rz_buf_read_at(b, 0, magic, sizeof(magic));
-	return (!memcmp(magic, "FIRM", 4));
+	return rz_buf_read_at(b, 0, magic, sizeof(magic)) == sizeof(magic) &&
+		!memcmp(magic, "FIRM", 4);
 }
 
 static bool n3ds_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) {
 	N3DSFirmHdr *hdr = RZ_NEW0(N3DSFirmHdr);
-	if (!n3ds_read_firm_hdr(b, hdr)) {
+	if (!hdr || !n3ds_read_firm_hdr(b, hdr)) {
 		free(hdr);
 		return false;
 	}
@@ -192,13 +192,11 @@ static RzPVector /*<RzBinAddr *>*/ *n3ds_entries(RzBinFile *bf) {
 		}
 
 		ut64 beg_section = shdr->address;
-		ut64 end_section = shdr->address + shdr->size;
+		ut64 end_section = beg_section + shdr->size;
 		if (beg_section <= ptr9->vaddr && ptr9->vaddr < end_section) {
-			ut32 diff = shdr->address - hdr->arm9_ep;
-			ptr9->paddr = shdr->offset + diff;
+			ptr9->paddr = shdr->offset + (ptr9->vaddr - beg_section);
 		} else if (beg_section <= ptr11->vaddr && ptr11->vaddr < end_section) {
-			ut32 diff = shdr->address - hdr->arm11_ep;
-			ptr11->paddr = shdr->offset + diff;
+			ptr11->paddr = shdr->offset + (ptr11->vaddr - beg_section);
 		}
 	}
 
