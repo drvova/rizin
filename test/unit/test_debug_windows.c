@@ -760,6 +760,48 @@ static RzIODesc *open_dump(RzCore *core, const DumpOptions *options) {
 	return desc;
 }
 
+/// The low parts of each register are in it
+static bool test_x64_profile(void) {
+	static const char *names[][4] = {
+		{ "rax", "eax", "ax", "al" },
+		{ "rbx", "ebx", "bx", "bl" },
+		{ "rcx", "ecx", "cx", "cl" },
+		{ "rdx", "edx", "dx", "dl" },
+		{ "rsi", "esi", "si", "sil" },
+		{ "rdi", "edi", "di", "dil" },
+		{ "rbp", "ebp", "bp", "bpl" },
+		{ "rsp", "esp", "sp", "spl" },
+		{ "r8", "r8d", "r8w", "r8b" },
+		{ "r9", "r9d", "r9w", "r9b" },
+		{ "r10", "r10d", "r10w", "r10b" },
+		{ "r11", "r11d", "r11w", "r11b" },
+		{ "r12", "r12d", "r12w", "r12b" },
+		{ "r13", "r13d", "r13w", "r13b" },
+		{ "r14", "r14d", "r14w", "r14b" },
+		{ "r15", "r15d", "r15w", "r15b" },
+	};
+	RzCore *core = new_core("/");
+	// The profile without a dump
+	RzDebugPlugin *plugin = ht_sp_find(core->dbg->plugins, "dmp", NULL);
+	mu_assert_notnull(plugin, "plugin");
+	char *profile = plugin->reg_profile(core->dbg);
+	RzReg *reg = rz_reg_new();
+	mu_assert_true(rz_reg_set_profile_string(reg, profile), "profile");
+	free(profile);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		mu_assert_true(rz_reg_setv(reg, names[i][0], 0x1122334455667700 + i), "set");
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		ut64 value = 0x1122334455667700 + i;
+		mu_assert_eq(rz_reg_getv(reg, names[i][1]), (ut32)value, names[i][1]);
+		mu_assert_eq(rz_reg_getv(reg, names[i][2]), (ut16)value, names[i][2]);
+		mu_assert_eq(rz_reg_getv(reg, names[i][3]), (ut8)value, names[i][3]);
+	}
+	rz_reg_free(reg);
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_dmp_no_target(void) {
 	RzCore *core = new_core("/");
 	mu_assert_false(rz_debug_use(core->dbg, "dmp"), "use without a file");
@@ -981,6 +1023,7 @@ bool all_tests() {
 	mu_run_test(test_winkd);
 	mu_run_test(test_winkd_unknown_build);
 #endif
+	mu_run_test(test_x64_profile);
 	mu_run_test(test_dmp_no_target);
 	mu_run_test(test_dmp_triage);
 	mu_run_test(test_dmp_kernel);

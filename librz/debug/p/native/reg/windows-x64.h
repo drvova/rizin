@@ -32,7 +32,7 @@ return rz_str_dup(
 	"gpr	rcx	8	0x080	0	\n"
 	"gpr	ecx	4	0x080	0	\n"
 	"gpr	cx	2	0x080	0	\n"
-	"gpr	cl	1	0x078	0	\n"
+	"gpr	cl	1	0x080	0	\n"
 	"gpr	rdx	8	0x088	0	\n"
 	"gpr	edx	4	0x088	0	\n"
 	"gpr	dx	2	0x088	0	\n"
