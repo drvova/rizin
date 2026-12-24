@@ -22,6 +22,7 @@ typedef struct {
 	ut32 section_at; ///< offset of the next section header
 	ut32 n_sections;
 	ut32 max_sections;
+	ut32 command_at; ///< offset of the next load command
 } MachoBuilder;
 
 static inline void macho_w32(MachoBuilder *m, ut32 off, ut32 value) {
@@ -65,6 +66,21 @@ static inline void macho_begin(MachoBuilder *m, ut32 header_at, ut32 cputype, ut
 	macho_w32(m, at + 4, 7);
 	macho_w32(m, at + 8, max_sections);
 	m->section_at = at + 16;
+	m->command_at = header_at + header_size + command_size;
+}
+
+/**
+ * \brief Append a load command after the one of the segment
+ * \return offset of its data, which follows the type and the size of the command
+ */
+static inline ut32 macho_command(MachoBuilder *m, ut32 type, ut32 size) {
+	const ut32 at = m->command_at;
+	macho_w32(m, at, type);
+	macho_w32(m, at + 4, size);
+	m->command_at += size;
+	macho_w32(m, m->header_at + 16, rz_read_ble32(m->raw + m->header_at + 16, m->big_endian) + 1);
+	macho_w32(m, m->header_at + 20, rz_read_ble32(m->raw + m->header_at + 20, m->big_endian) + size);
+	return at + 8;
 }
 
 static inline void macho_section(MachoBuilder *m, const char *segment, const char *name, ut32 offset, ut64 size) {

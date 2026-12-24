@@ -17,7 +17,7 @@ typedef struct rz_xnu_kernelcache_file_range_t {
 } RzXNUKernelCacheFileRange;
 
 typedef struct rz_xnu_kernelcache_rebase_info_t {
-	RzXNUKernelCacheFileRange *ranges;
+	RzXNUKernelCacheFileRange *ranges; ///< chains of pointers, their size is unknown (UT64_MAX)
 	ut64 n_ranges;
 	ut64 multiplier;
 	ut64 kernel_base;
