@@ -408,7 +408,7 @@ static ELFOBJ *elf_new_buf(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadO
 	return bin;
 }
 
-RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options) {
+RZ_IPI RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options) {
 	rz_return_val_if_fail(buf && options, NULL);
 	return elf_new_buf(buf, options, false);
 }
@@ -430,7 +430,7 @@ RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_gnu_debugdata_buf)(RZ_NONNULL RzBuffer *buf, 
  *
  * ...
  */
-void Elf_(rz_bin_elf_free)(RZ_NULLABLE ELFOBJ *bin) {
+RZ_IPI void Elf_(rz_bin_elf_free)(RZ_NULLABLE ELFOBJ *bin) {
 	if (!bin) {
 		return;
 	}

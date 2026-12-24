@@ -510,7 +510,7 @@ static inline bool image_import_directory_is_empty(const PE_(image_import_direct
 	return !(dir->FirstThunk || dir->Name || dir->TimeDateStamp || dir->Characteristics || dir->ForwarderChain);
 }
 
-RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin) {
+RZ_IPI RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin) {
 	if (!bin) {
 		return NULL;
 	}
@@ -575,7 +575,7 @@ int PE_(rz_bin_pe_get_image_size)(RzBinPEObj *bin) {
 	return bin->nt_headers->optional_header.SizeOfImage;
 }
 
-struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin) {
+RZ_IPI struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin) {
 	struct rz_bin_pe_addr_t *entry = NULL;
 	int i;
 	ut64 base_addr = PE_(rz_bin_pe_get_image_base)(bin);

@@ -74,7 +74,7 @@ static int bin_pe_init(RzBinPEObj *bin) {
 	return true;
 }
 
-void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
+RZ_IPI void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
 	if (!bin) {
 		return NULL;
 	}
@@ -103,7 +103,7 @@ void *PE_(rz_bin_pe_free)(RzBinPEObj *bin) {
 	return NULL;
 }
 
-RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose) {
+RZ_IPI RzBinPEObj *PE_(rz_bin_pe_new_buf)(RzBuffer *buf, bool verbose) {
 	RzBinPEObj *bin = RZ_NEW0(RzBinPEObj);
 	if (!bin) {
 		return NULL;

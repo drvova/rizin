@@ -221,7 +221,7 @@ static RZ_OWN ut32 *find_export_names(const PE_Word *ordinals, ut32 number_of_na
 	return names;
 }
 
-struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
+RZ_IPI struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 	rz_return_val_if_fail(bin, NULL);
 	struct rz_bin_pe_export_t *exp, *exports = NULL;
 	PE_VWord functions_paddr, names_paddr, ordinals_paddr, function_rva, name_vaddr, name_paddr;

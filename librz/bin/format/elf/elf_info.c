@@ -2030,7 +2030,7 @@ RZ_IPI RZ_OWN Sdb *Elf_(rz_bin_elf_get_symbols_info)(RZ_NONNULL ELFOBJ *bin) {
  *
  * ...
  */
-RZ_OWN char *Elf_(rz_bin_elf_get_compiler)(RZ_NONNULL ELFOBJ *bin) {
+RZ_IPI RZ_OWN char *Elf_(rz_bin_elf_get_compiler)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, NULL);
 
 	RzBinElfSection *section = Elf_(rz_bin_elf_get_section_with_name)(bin, ".comment");
@@ -2094,7 +2094,7 @@ RZ_OWN char *Elf_(rz_bin_elf_get_abi)(RZ_NONNULL ELFOBJ *bin) {
  *
  * With the elf header (e_machine) deduce the elf architecture
  */
-RZ_OWN char *Elf_(rz_bin_elf_get_arch)(RZ_NONNULL ELFOBJ *bin) {
+RZ_IPI RZ_OWN char *Elf_(rz_bin_elf_get_arch)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, NULL);
 
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(arch_translation_table); i++) {
@@ -2115,7 +2115,7 @@ RZ_OWN char *Elf_(rz_bin_elf_get_arch)(RZ_NONNULL ELFOBJ *bin) {
  *
  * Use the elf header to deduce the cpu
  */
-RZ_OWN char *Elf_(rz_bin_elf_get_cpu)(RZ_NONNULL ELFOBJ *bin) {
+RZ_IPI RZ_OWN char *Elf_(rz_bin_elf_get_cpu)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, NULL);
 
 	if (arch_is_nanomips(bin)) {
@@ -2216,7 +2216,7 @@ RZ_OWN char *Elf_(rz_bin_elf_get_head_flag)(RZ_NONNULL ELFOBJ *bin) {
  * Use http://www.sco.com/developers/gabi/latest/ch4.eheader.html and the elf
  * header (e_machine)
  */
-RZ_OWN char *Elf_(rz_bin_elf_get_machine_name)(RZ_NONNULL ELFOBJ *bin) {
+RZ_IPI RZ_OWN char *Elf_(rz_bin_elf_get_machine_name)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, NULL);
 
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(machine_name_translation_table); i++) {
@@ -2276,7 +2276,7 @@ RZ_OWN char *Elf_(rz_bin_elf_get_rpath)(RZ_NONNULL ELFOBJ *bin) {
  *
  * Get the program interpreter from the phdr
  */
-RZ_OWN char *Elf_(rz_bin_elf_get_intrp)(RZ_NONNULL ELFOBJ *bin) {
+RZ_IPI RZ_OWN char *Elf_(rz_bin_elf_get_intrp)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, NULL);
 
 	if (!Elf_(rz_bin_elf_has_segments)(bin)) {
@@ -2323,7 +2323,7 @@ bool Elf_(rz_bin_elf_is_stripped)(RZ_NONNULL ELFOBJ *bin) {
  *
  * Check p_flags from the segment PT_GNU_STACK
  */
-bool Elf_(rz_bin_elf_has_nx)(RZ_NONNULL ELFOBJ *bin) {
+RZ_IPI bool Elf_(rz_bin_elf_has_nx)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, false);
 
 	if (!Elf_(rz_bin_elf_has_segments)(bin)) {
@@ -2345,7 +2345,7 @@ bool Elf_(rz_bin_elf_has_nx)(RZ_NONNULL ELFOBJ *bin) {
  *
  * Return always true
  */
-bool Elf_(rz_bin_elf_has_va)(ELFOBJ *bin) {
+RZ_IPI bool Elf_(rz_bin_elf_has_va)(ELFOBJ *bin) {
 	return true;
 }
 
@@ -2492,7 +2492,7 @@ bool Elf_(rz_bin_elf_has_nobtcfi)(RZ_NONNULL ELFOBJ *bin) {
  *
  * Use the elf header (e_ident[EI_DATA]) to check the binary endianness
  */
-bool Elf_(rz_bin_elf_is_big_endian)(RZ_NONNULL ELFOBJ *bin) {
+RZ_IPI bool Elf_(rz_bin_elf_is_big_endian)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, false);
 
 	return bin->ehdr.e_ident[EI_DATA] == ELFDATA2MSB;

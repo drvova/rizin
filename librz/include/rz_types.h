@@ -388,7 +388,12 @@ typedef int (*PrintfCallback)(void *user, const char *str, ...) RZ_PRINTF_CHECK(
 #undef RZ_IPI
 #endif
 
+// The visibility also applies to calls of functions which are defined in Odin
+#if defined(__GNUC__) && __GNUC__ >= 4 && !defined(_WIN32)
+#define RZ_IPI __attribute__((visibility("hidden")))
+#else
 #define RZ_IPI
+#endif
 
 #ifdef RZ_HEAP
 #undef RZ_HEAP
