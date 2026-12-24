@@ -159,6 +159,16 @@ RZ_IPI ut32 rz_coff_section_scale(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NON
 	return (hdr->s_flags & COFF_SCN_LOADABLE) ? rz_coff_addr_scale(obj) : 1;
 }
 
+/**
+ * \brief Number of bytes from the start of the section \p hdr to \p address
+ *
+ * Symbols and relocations have addresses which include the one of their section,
+ * which is not always 0 in relocatable objects.
+ */
+RZ_IPI ut64 rz_coff_section_offset(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL const struct coff_scn_hdr *hdr, ut32 address) {
+	return (ut64)(ut32)(address - hdr->s_vaddr) * rz_coff_section_scale(obj, hdr);
+}
+
 RZ_API ut64 rz_coff_perms_from_section_flags(ut32 flags) {
 	ut32 r = 0;
 	if (flags & COFF_SCN_MEM_READ) {
@@ -211,7 +221,7 @@ static bool coff_rebase_sym(struct rz_bin_coff_obj *obj, RzBinAddr *addr, struct
 		return false;
 	}
 	CoffScnHdr *scn_hdr = rz_vector_index_ptr(obj->scn_hdrs, sym->n_scnum - 1);
-	addr->paddr = (ut64)scn_hdr->s_scnptr + sym->n_value;
+	addr->paddr = scn_hdr->s_scnptr + rz_coff_section_offset(obj, scn_hdr, sym->n_value);
 	return true;
 }
 

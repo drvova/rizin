@@ -39,6 +39,7 @@ struct rz_bin_coff_obj {
 RZ_API bool rz_coff_supported_arch(RzBuffer *b);
 RZ_API ut32 rz_coff_addr_scale(RZ_NONNULL struct rz_bin_coff_obj *obj);
 RZ_IPI ut32 rz_coff_section_scale(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL const struct coff_scn_hdr *hdr);
+RZ_IPI ut64 rz_coff_section_offset(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL const struct coff_scn_hdr *hdr, ut32 address);
 RZ_API ut64 rz_coff_perms_from_section_flags(ut32 flags);
 RZ_API struct rz_bin_coff_obj *rz_bin_coff_new_buf(RzBuffer *buf);
 RZ_API void rz_bin_coff_free(struct rz_bin_coff_obj *obj);

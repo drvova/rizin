@@ -474,6 +474,37 @@ static RzBinFile *open_reloc(RzBin *bin, ut16 machine, const Symbol *symbol, ut1
 	return open_image(bin, &image, NULL);
 }
 
+/** The values of symbols include the address of their section, like the relocations. */
+static bool test_coff_symbol_in_section_with_address(void) {
+	const Section sections[] = {
+		{ ".text", 0, 0x12, DATA, SECTION_CODE, 0x800, 1 },
+		{ ".data", 0x12, 4, DATA + 0x12, SECTION_DATA },
+		{ ".init", 0x16, 8, DATA + 0x16, SECTION_CODE },
+	};
+	const Symbol symbols[] = {
+		{ "variable", 0x13, 2, 0, COFF_SYM_CLASS_STATIC },
+		{ "_start", 0x18, 3, 0, COFF_SYM_CLASS_EXTERNAL },
+	};
+	const Coff coff = COFF(COFF_FILE_MACHINE_I386, sections, symbols);
+	Image image = coff_image(&coff);
+	image.at = 0x800;
+	put_reloc(&image, 4, 0, 0, COFF_REL_I386_DIR32);
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_image(bin, &image, "coff");
+	mu_assert_notnull(bf, "opened");
+	const RzBinSection *section = rz_pvector_at(bf->o->sections, 1);
+	const RzBinSymbol *symbol = rz_pvector_at(bf->o->symbols, 0);
+	mu_assert_eq(symbol->vaddr, section->vaddr + 1, "address of the variable");
+	mu_assert_eq(symbol->paddr, DATA + 0x13, "offset of the variable");
+	const RzBinAddr *entry = rz_pvector_at(bf->o->entries, 0);
+	mu_assert_eq(entry->paddr, DATA + 0x18, "entry");
+	mu_assert_eq(relocs_count(bf), 1, "relocs");
+	mu_assert_eq(bf->o->relocs->relocs[0]->target_vaddr, section->vaddr + 1, "target");
+	mu_assert_eq(patched32(bf, DATA + 4, false), section->vaddr + 1, "patched value");
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static bool test_coff_reloc_x86(void) {
 	const Symbol symbol = { "one", 0x1000, 1, 0, COFF_SYM_CLASS_EXTERNAL };
 	const struct {
@@ -608,7 +639,7 @@ static bool test_coff_reloc_c6000(void) {
 	const Section sections[] = {
 		{ ".text", 0x100, 0x20, DATA, COFF_SCN_CNT_CODE, 0x800, 9 },
 	};
-	const Symbol symbols[] = { { "one", 0x12345678, 1, 0, COFF_SYM_CLASS_EXTERNAL } };
+	const Symbol symbols[] = { { "one", 0x100 + 0x12345678, 1, 0, COFF_SYM_CLASS_EXTERNAL } };
 	for (size_t i = 0; i < 2; i++) {
 		const bool big_endian = i == 1;
 		const Coff coff = COFF(COFF_FILE_MACHINE_TI_2, sections, symbols, .target = COFF_FILE_TARGET_TI_TMS320C6000, .big_endian = big_endian);
@@ -1201,6 +1232,7 @@ static bool all_tests(void) {
 	mu_run_test(test_coff_reloc_entries);
 	mu_run_test(test_coff_relocs_at_end);
 	mu_run_test(test_coff_reloc_in_section_with_address);
+	mu_run_test(test_coff_symbol_in_section_with_address);
 	mu_run_test(test_coff_reloc_x86);
 	mu_run_test(test_coff_reloc_to_first_address);
 	mu_run_test(test_coff_reloc_without_target);

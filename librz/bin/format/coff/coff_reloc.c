@@ -59,7 +59,7 @@ static bool are_relocs_in_file(const struct rz_bin_coff_obj *bin, const CoffScnH
 /** \brief Set the addresses of a relocation. \p r_vaddr includes the address of the section \p index in the file. */
 static void set_reloc_address(struct rz_bin_coff_obj *bin, RzBinReloc *reloc, size_t index, ut32 r_vaddr) {
 	const CoffScnHdr *scn_hdr = rz_vector_index_ptr(bin->scn_hdrs, index);
-	const ut64 offset = (ut64)(ut32)(r_vaddr - scn_hdr->s_vaddr) * rz_coff_section_scale(bin, scn_hdr);
+	const ut64 offset = rz_coff_section_offset(bin, scn_hdr, r_vaddr);
 	reloc->paddr = scn_hdr->s_scnptr + offset;
 	reloc->vaddr = bin->scn_va ? bin->scn_va[index] + offset : 0;
 }

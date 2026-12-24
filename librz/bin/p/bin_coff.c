@@ -81,9 +81,8 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 		// section's file pointer plus the symbol's offset within the section.
 		if ((bin->hdr.f_flags & COFF_FLAGS_TI_F_EXEC) != 0) {
 			if (sc_hdr->s_flags & COFF_SCN_LOADABLE) {
-				const ut32 scale = rz_coff_addr_scale(bin);
-				ptr->vaddr = (ut64)s->n_value * scale;
-				ptr->paddr = sc_hdr->s_scnptr + (ut64)(s->n_value - sc_hdr->s_vaddr) * scale;
+				ptr->vaddr = (ut64)s->n_value * rz_coff_addr_scale(bin);
+				ptr->paddr = sc_hdr->s_scnptr + rz_coff_section_offset(bin, sc_hdr, s->n_value);
 			} else {
 				// Symbol belongs to a non-loadable section (DWARF/debug, build
 				// attributes, .pinit). Its n_value is not an address in the
@@ -97,10 +96,10 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 				ptr->paddr = (ut64)sc_hdr->s_scnptr + s->n_value;
 			}
 		} else {
-			const ut32 scale = rz_coff_section_scale(bin, sc_hdr);
-			ptr->paddr = sc_hdr->s_scnptr + (ut64)s->n_value * scale;
+			const ut64 offset = rz_coff_section_offset(bin, sc_hdr, s->n_value);
+			ptr->paddr = sc_hdr->s_scnptr + offset;
 			if (bin->scn_va) {
-				ptr->vaddr = bin->scn_va[s->n_scnum - 1] + (ut64)s->n_value * scale;
+				ptr->vaddr = bin->scn_va[s->n_scnum - 1] + offset;
 			}
 		}
 	}
