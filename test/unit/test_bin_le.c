@@ -496,6 +496,77 @@ static bool test_lx_empty_module_name(void) {
 	mu_end;
 }
 
+typedef struct endless_t {
+	const ut8 *data;
+	ut64 size;
+	ut64 offset;
+	ut64 *last; ///< Largest offset which was read
+} Endless;
+
+static bool endless_init(RzBuffer *b, const void *user) {
+	b->priv = rz_mem_dup(user, sizeof(Endless));
+	return b->priv != NULL;
+}
+
+static bool endless_fini(RzBuffer *b) {
+	free(b->priv);
+	return true;
+}
+
+static st64 endless_read(RzBuffer *b, ut8 *out, ut64 len) {
+	Endless *endless = b->priv;
+	for (ut64 i = 0; i < len; i++, endless->offset++) {
+		out[i] = endless->offset < endless->size ? endless->data[endless->offset] : 0;
+	}
+	*endless->last = RZ_MAX(*endless->last, endless->offset);
+	return len;
+}
+
+static ut64 endless_size(RzBuffer *b) {
+	return ((Endless *)b->priv)->size;
+}
+
+static st64 endless_seek(RzBuffer *b, st64 addr, int whence) {
+	Endless *endless = b->priv;
+	const st64 offset = rz_seek_offset(endless->offset, endless->size, addr, whence);
+	if (offset >= 0) {
+		endless->offset = offset;
+	}
+	return offset;
+}
+
+/** \brief Tables which are longer than the file, in a buffer that has zeros behind its end like a sparse one. */
+static bool test_lx_long_tables(void) {
+	static const RzBufferMethods methods = {
+		.init = endless_init,
+		.fini = endless_fini,
+		.read = endless_read,
+		.get_size = endless_size,
+		.seek = endless_seek,
+	};
+	RzBin *bin = rz_bin_new();
+	Image image = new_image("LX");
+	PUT_HEADER(&image, impmodcnt, 100000);
+	PUT_HEADER(&image, nrestab, DATA);
+	PUT_HEADER(&image, cbnrestab, 100000);
+	ut64 last = 0;
+	Endless endless = { .data = image.data, .size = image.size, .last = &last };
+	RzBuffer *buf = rz_buf_new_with_methods(&methods, &endless, RZ_BUFFER_CUSTOM);
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.pluginname = "le";
+	opt.filename = "image.exe";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	rz_buf_free(buf);
+	mu_assert_true(bf && bf->o && bf->o->bin_obj, "opened");
+	const rz_bin_le_obj_t *le = bf->o->bin_obj;
+	mu_assert_eq(rz_pvector_len(le->imp_mod_names), FILE_SIZE - MODULES, "modules in the file");
+	mu_assert_true(last < FILE_SIZE + 0x100, "no table is read far behind the end");
+	rz_bin_free(bin);
+	free(image.data);
+	mu_end;
+}
+
 static ut32 patched32(RzBinFile *bf, ut32 offset) {
 	ut8 value[4] = { 0 };
 	return read_vfile(bf, "patched", offset, value, sizeof(value)) ? rz_read_le32(value) : UT32_MAX;
@@ -878,6 +949,7 @@ int all_tests(void) {
 	mu_run_test(test_lx_entries);
 	mu_run_test(test_lx_many_entries);
 	mu_run_test(test_lx_empty_module_name);
+	mu_run_test(test_lx_long_tables);
 	mu_run_test(test_lx_fixups);
 	mu_run_test(test_lx_fixup_chain);
 	mu_run_test(test_lx_shared_fixups);

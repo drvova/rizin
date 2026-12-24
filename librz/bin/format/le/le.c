@@ -713,9 +713,10 @@ static RZ_OWN RzVector /*<LE_entry>*/ *le_load_entries(rz_bin_le_obj_t *bin) {
 	LE_header *h = bin->header;
 	ut64 offset_beg[2] = { bin->le_off + h->restab, bin->mz_off + h->nrestab };
 	ut64 offset_end[2] = { bin->le_off + h->enttab, bin->mz_off + h->nrestab + h->cbnrestab };
+	const ut64 size = rz_buf_size(bin->buf); // reads behind it can succeed, for example in a sparse buffer
 	for (ut32 i = 0; i < 2; i++) {
 		ut64 off = offset_beg[i], end = offset_end[i];
-		while (off + 1 <= end) {
+		while (off + 1 <= end && off < size) {
 			if (!le_read_len_str_offset(bin->buf, &off, &name)) {
 				break;
 			}
@@ -1196,7 +1197,8 @@ static RZ_OWN RzPVector /*<char *>*/ *le_load_import_mod_names(rz_bin_le_obj_t *
 		return NULL;
 	}
 	ut64 off = bin->le_off + bin->header->impmod;
-	for (ut32 i = 0; i < bin->header->impmodcnt; i++) {
+	const ut64 size = rz_buf_size(bin->buf);
+	for (ut32 i = 0; i < bin->header->impmodcnt && off < size; i++) {
 		if (!le_read_len_str_offset(bin->buf, &off, &modname)) {
 			break;
 		}
