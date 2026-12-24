@@ -712,7 +712,7 @@ static bool test_qnx(void) {
 	mu_end;
 }
 
-/** The plugin releases its database when the file is closed, and when it cannot be loaded. */
+/** The records end with the file, also if reads after its end succeed. */
 static bool test_qnx_without_end(void) {
 	ut8 data[0x200];
 	const size_t size = qnx_init(data, sizeof(data)) - QNX_RECORD_SIZE;
@@ -734,6 +734,7 @@ static bool test_qnx_without_end(void) {
 	mu_end;
 }
 
+/** The plugin releases its database when the file is closed. */
 static bool test_qnx_database_is_released(void) {
 	ut8 data[0x200];
 	const size_t size = qnx_init(data, sizeof(data));
@@ -962,6 +963,21 @@ static bool test_cart_plugin(void) {
 	mu_end;
 }
 
+/** Closing the current file does not affect another container, which is opened again. */
+static bool test_cart_without_current_file(void) {
+	RzBin *bin = rz_bin_new();
+	bin->use_xtr = true;
+	mu_assert_notnull(cart_open(bin, "first", "one", 0), "first container");
+	mu_assert_notnull(cart_open(bin, "second", "two", 0), "second container");
+	mu_assert_true(rz_bin_file_delete(bin, rz_bin_cur(bin)), "closed");
+	mu_assert_null(rz_bin_cur(bin), "current file");
+	RzBinXtrData *xtr = cart_open(bin, "first", "three", 0);
+	mu_assert_notnull(xtr, "opened again");
+	mu_assert_eq(rz_buf_size(xtr->buf), 5, "size of the new payload");
+	rz_bin_free(bin);
+	mu_end;
+}
+
 /** Checks the layouts which the Odin version mirrors. */
 static bool test_layout(void) {
 #if __linux__ && UINTPTR_MAX == UINT64_MAX
@@ -1030,6 +1046,7 @@ static bool all_tests(void) {
 	mu_run_test(test_cart_extract);
 	mu_run_test(test_cart_invalid_positions);
 	mu_run_test(test_cart_plugin);
+	mu_run_test(test_cart_without_current_file);
 	mu_run_test(test_layout);
 	return tests_passed != tests_run;
 }

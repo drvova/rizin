@@ -36,13 +36,13 @@ static int size(RzBin *bin) {
 }
 
 static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
-	rz_return_val_if_fail(bin && bin->cur && b, NULL);
+	rz_return_val_if_fail(bin && b, NULL);
 
 	if (idx != 0) {
 		return NULL;
 	}
 
-	// bin->cur can be another file than the one which is opened, so its object is not used
+	// bin->cur can be another file than the one which is opened or NULL, so its object is not used
 	CartObj *obj = rz_bin_cart_new_from_buffer(b);
 	if (!obj) {
 		return NULL;
