@@ -65,13 +65,17 @@ static void put_name(Image *image, const char *name, ut32 offset) {
 	image->at += 8;
 }
 
-static RzBinFile *open_image(RzBin *bin, Image *image, const char *plugin) {
-	RzBuffer *buf = rz_buf_new_with_pointers(image->data, image->size, true);
+static RzBinFile *open_buffer(RzBin *bin, RzBuffer *buf, const char *plugin) {
 	RzBinOptions opt;
 	rz_bin_options_init(&opt, -1, 0, 0, false);
 	opt.pluginname = plugin;
 	opt.filename = "image.o";
-	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	return rz_bin_open_buf(bin, buf, &opt);
+}
+
+static RzBinFile *open_image(RzBin *bin, Image *image, const char *plugin) {
+	RzBuffer *buf = rz_buf_new_with_pointers(image->data, image->size, true);
+	RzBinFile *bf = open_buffer(bin, buf, plugin);
 	rz_buf_free(buf);
 	return bf;
 }
@@ -1054,9 +1058,9 @@ static bool test_ecoff_shared_symbols(void) {
 /** Names come only from the table of strings, and indices close to the limit do not overflow. */
 static bool test_ecoff_name_outside_of_table(void) {
 	Image image = alpha_image((ECoffCounts){ .locals = 3, .files = 1, .strings = 0x10 }, 80);
-	image.at = ECOFF_STRINGS + 0x10;
+	image.at = ECOFF_STRINGS + 0x11;
 	put_text(&image, "outside");
-	put_alpha_symbol(&image, 0, 0, 0x10, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	put_alpha_symbol(&image, 0, 0, 0x11, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
 	put_alpha_symbol(&image, 1, 0, ST32_MAX, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
 	put_alpha_symbol(&image, 2, 0, -1, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
 	put_alpha_file(&image, 0, 0, 0, 3, 0, 0);
@@ -1077,10 +1081,7 @@ static bool overlay_is_rejected(Image *image) {
 	RzBuffer *overlay = rz_buf_new_sparse_overlay(file, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
 	rz_buf_free(file);
 	RzBin *bin = rz_bin_new();
-	RzBinOptions opt;
-	rz_bin_options_init(&opt, -1, 0, 0, false);
-	opt.pluginname = "ecoff";
-	RzBinFile *bf = rz_bin_open_buf(bin, overlay, &opt);
+	RzBinFile *bf = open_buffer(bin, overlay, "ecoff");
 	const bool rejected = !bf || !bf->o || !bf->o->bin_obj;
 	rz_bin_free(bin);
 	rz_buf_free(overlay);
@@ -1089,7 +1090,9 @@ static bool overlay_is_rejected(Image *image) {
 
 /** The size of the tables is limited by the size of the file. */
 static bool test_ecoff_large_tables(void) {
-	const ut32 large = ST32_MAX;
+	Image small = alpha_image((ECoffCounts){ .locals = 2, .externals = 2, .files = 2, .procs = 2 }, 80);
+	mu_assert_false(overlay_is_rejected(&small), "tables in the file");
+	const ut32 large = 1000;
 	const ECoffCounts counts[] = { { .locals = large }, { .externals = large }, { .files = large }, { .procs = large } };
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(counts); i++) {
 		Image image = alpha_image(counts[i], 80);
@@ -1203,8 +1206,11 @@ static bool test_ecoff_old_symbols(void) {
 	mu_end;
 }
 
+/** The same for the symbols in the format of COFF. */
 static bool test_ecoff_many_old_symbols(void) {
-	Image image = mips_image(0x800, ST32_MAX);
+	Image small = mips_image(0x800, 2);
+	mu_assert_false(overlay_is_rejected(&small), "table in the file");
+	Image image = mips_image(0x800, 1000);
 	mu_assert_true(overlay_is_rejected(&image), "large table");
 	mu_end;
 }
