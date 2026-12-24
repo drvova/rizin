@@ -763,6 +763,43 @@ static bool test_backtrace_of_unreadable_memory(void) {
 	mu_end;
 }
 
+/// Code of arm64 with a call at 0x1008, and a stack with three addresses in it.
+static bool read_arm_memory(RzIO *io, ut64 addr, ut8 *buf, size_t len) {
+	const ut64 stack[] = { 0x100c, 0x1010, 0x1014 };
+	const ut32 nop = 0xd503201f, call = 0x94000010;
+	memset(buf, 0, len);
+	for (size_t i = 0; i < len; i++) {
+		const ut64 at = addr + i;
+		if (at >= 0x1000 && at < 0x2000) {
+			buf[i] = (at / 4 * 4 == 0x1008 ? call : nop) >> (at % 4 * 8);
+		} else if (at >= FAKE_STACK && at < FAKE_STACK + sizeof(stack)) {
+			buf[i] = ((const ut8 *)stack)[at - FAKE_STACK];
+		}
+	}
+	return true;
+}
+
+static bool test_backtrace_of_other_arch(void) {
+	Debugger d;
+	debugger_init(&d);
+	d.dbg->iob.read_at = read_arm_memory;
+	d.dbg->analysis = rz_analysis_new(NULL);
+	rz_analysis_use(d.dbg->analysis, "arm");
+	rz_analysis_set_bits(d.dbg->analysis, 64);
+	set_string(&d.dbg->arch, "arm");
+	set_string(&d.dbg->btalgo, "fuzzy");
+	d.dbg->btdepth = 128;
+	RzList *frames = d.plugin.frames(d.dbg, FAKE_STACK);
+	mu_assert_eq(rz_list_length(frames), 3, "pc and the addresses after the call and after its delay slot");
+	mu_assert_eq(((RzDebugFrame *)rz_list_get_n(frames, 1))->addr, 0x100c, "after the call");
+	mu_assert_eq(((RzDebugFrame *)rz_list_get_n(frames, 2))->addr, 0x1010, "after the delay slot");
+	rz_list_free(frames);
+	rz_analysis_free(d.dbg->analysis);
+	d.dbg->analysis = NULL;
+	debugger_fini(&d);
+	mu_end;
+}
+
 static bool test_backtrace_of_trace(void) {
 	Debugger d;
 	debugger_init(&d);
@@ -1195,6 +1232,7 @@ static bool all_tests(void) {
 	mu_run_test(test_follow_child);
 	mu_run_test(test_drx_list);
 	mu_run_test(test_backtrace_of_unreadable_memory);
+	mu_run_test(test_backtrace_of_other_arch);
 	mu_run_test(test_backtrace_of_trace);
 	mu_run_test(test_core);
 	mu_run_test(test_core_without_filter_for_headers);

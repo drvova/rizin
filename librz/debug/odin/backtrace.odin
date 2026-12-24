@@ -105,12 +105,13 @@ ALL_OP_FLAGS :: Analysis_Op_Mask{.Esil, .Val, .Hint, .Opex, .Disasm, .Il}
 @(private = "file")
 follows_other_call :: proc "contextless" (debug: ^Debug, addr: u64) -> bool {
 	code: [8]u8
-	// The second distance is for a call with a delay slot of one instruction.
-	for distance := u64(len(code)); distance >= 4; distance -= 4 {
-		debug.iob.read_at(debug.iob.io, addr - distance, raw_data(&code), c.size_t(distance))
+	start := addr - size_of(code)
+	read_into(debug, start, &code)
+	// The first offset is for a call with a delay slot of one instruction.
+	for offset := 0; offset < len(code); offset += 4 {
 		op: Analysis_Op
 		rz_analysis_op_init(&op)
-		rz_analysis_op(debug.analysis, &op, addr - distance, raw_data(&code), distance, {})
+		rz_analysis_op(debug.analysis, &op, start + u64(offset), raw_data(code[offset:]), u64(len(code) - offset), {})
 		found := is_call(&op)
 		rz_analysis_op_fini(&op)
 		if found {
