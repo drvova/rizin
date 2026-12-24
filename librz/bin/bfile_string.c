@@ -283,6 +283,8 @@ static void *search_string_thread_runner(SearchThreadData *std) {
 			RzBinString *bstr = to_bin_string(detected);
 			if (!bstr || !rz_pvector_push(std->results, bstr)) {
 				rz_bin_string_free(bstr);
+				// the caller waits until the queue is empty or closed
+				rz_th_queue_close(std->intervals);
 				loop = false;
 				break;
 			} else if (!bf->o) {
@@ -491,11 +493,11 @@ RZ_API void rz_bin_string_search_opt_init(RZ_NONNULL RzBinStringSearchOpt *opt) 
 	opt->mode = RZ_BIN_STRING_SEARCH_MODE_AUTO;
 }
 
-static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinStringSearchOpt *opt, size_t pool_size, bool list_doesnt_own) {
+static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinStringSearchOpt *opt, size_t pool_size) {
 	bool has_sections = bf->o && !rz_pvector_empty(bf->o->sections);
 	const size_t raw_alignment = RZ_MAX(opt->raw_alignment, 1);
 	RzBinStringSearchMode mode = opt->mode;
-	RzList *intervals = list_doesnt_own ? rz_list_new() : rz_list_newf((RzListFree)rz_itv_free);
+	RzList *intervals = rz_list_newf((RzListFree)rz_itv_free);
 	if (!intervals) {
 		goto fail;
 	}
@@ -536,6 +538,7 @@ static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinString
 			itv->psize = size;
 			if (!rz_list_push(intervals, itv)) {
 				RZ_LOG_ERROR("bin_file_strings: failed to push SearchInterval.\n");
+				free(itv);
 				goto fail;
 			}
 		}
@@ -569,6 +572,7 @@ static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinString
 			itv->psize = size_in_file(bf, section->paddr, section->size);
 			if (!rz_list_push(intervals, itv)) {
 				RZ_LOG_ERROR("bin_file_strings: failed to push SearchInterval.\n");
+				free(itv);
 				goto fail;
 			}
 		}
@@ -610,7 +614,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 	}
 	pool_size = rz_th_pool_size(pool);
 	bool scan_for_strings = rz_search_str_enc_needs_scanning(opt->string_encoding);
-	itv_list = gen_intervals(bf, opt, pool_size, scan_for_strings);
+	itv_list = gen_intervals(bf, opt, pool_size);
 
 	if (!itv_list) {
 		RZ_LOG_ERROR("bin_file_strings: Failed to generate interval list.\n");
@@ -640,17 +644,14 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 		goto fail;
 	}
 
-	RzListIter *it;
-	RzInterval *itv;
-	rz_list_foreach (itv_list, it, itv) {
+	while (!rz_list_empty(itv_list)) {
+		RzInterval *itv = rz_list_pop_head(itv_list);
 		if (!rz_th_queue_push(intervals, itv, true)) {
 			free(itv);
 			RZ_LOG_ERROR("bin_file_strings: cannot append SearchInterval to list.\n");
 			goto fail;
 		}
 	}
-	rz_list_free(itv_list);
-	itv_list = NULL;
 
 	if (rz_th_queue_is_empty(intervals)) {
 		// we just fail directly and return an empty vector, since there are no search intervals.
