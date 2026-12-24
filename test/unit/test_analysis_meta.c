@@ -594,6 +594,39 @@ bool test_meta_spaces() {
 	mu_end;
 }
 
+bool test_meta_get_size() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_eq(rz_meta_get_size(analysis, RZ_META_TYPE_ANY), 0, "empty");
+	rz_meta_set(analysis, RZ_META_TYPE_DATA, 0x100, 0x10, NULL);
+	rz_meta_set(analysis, RZ_META_TYPE_DATA, 0x200, 0x10, NULL);
+	mu_assert_eq(rz_meta_get_size(analysis, RZ_META_TYPE_DATA), 0x20, "disjoint");
+	mu_assert_eq(rz_meta_get_size(analysis, RZ_META_TYPE_CODE), 0, "other type");
+
+	// a part of an item which was counted already
+	rz_meta_set(analysis, RZ_META_TYPE_DATA, 0x104, 4, NULL);
+	mu_assert_eq(rz_meta_get_size(analysis, RZ_META_TYPE_DATA), 0x20, "nested");
+	rz_meta_set(analysis, RZ_META_TYPE_DATA, 0x10c, 8, NULL);
+	mu_assert_eq(rz_meta_get_size(analysis, RZ_META_TYPE_DATA), 0x24, "overlapping");
+	rz_meta_set(analysis, RZ_META_TYPE_DATA, 0x20f, 2, NULL);
+	mu_assert_eq(rz_meta_get_size(analysis, RZ_META_TYPE_DATA), 0x25, "overlapping by one byte");
+
+	rz_meta_set(analysis, RZ_META_TYPE_DATA, UT64_MAX - 0xf, 0x10, NULL);
+	rz_meta_set(analysis, RZ_META_TYPE_DATA, UT64_MAX, 1, NULL);
+	mu_assert_eq(rz_meta_get_size(analysis, RZ_META_TYPE_DATA), 0x35, "end of the address space");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+bool test_meta_set_borrowed() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_meta_set_string(analysis, RZ_META_TYPE_COMMENT, 0x100, "a comment of some length");
+	const char *comment = rz_meta_get_string(analysis, RZ_META_TYPE_COMMENT, 0x100);
+	mu_assert_true(rz_meta_set_string(analysis, RZ_META_TYPE_COMMENT, 0x100, comment), "set own string");
+	mu_assert_streq(rz_meta_get_string(analysis, RZ_META_TYPE_COMMENT, 0x100), "a comment of some length", "own string set again");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_meta_set);
 	mu_run_test(test_meta_get_at);
@@ -604,6 +637,8 @@ bool all_tests() {
 	mu_run_test(test_meta_del);
 	mu_run_test(test_meta_rebase);
 	mu_run_test(test_meta_spaces);
+	mu_run_test(test_meta_get_size);
+	mu_run_test(test_meta_set_borrowed);
 	return tests_passed != tests_run;
 }
 

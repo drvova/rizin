@@ -241,6 +241,7 @@ RZ_API RzAnalysisXRefType rz_analysis_xrefs_type(char ch) {
 	case RZ_ANALYSIS_XREF_TYPE_CALL:
 	case RZ_ANALYSIS_XREF_TYPE_DATA:
 	case RZ_ANALYSIS_XREF_TYPE_STRING:
+	case RZ_ANALYSIS_XREF_TYPE_MEM_WRITE:
 	case RZ_ANALYSIS_XREF_TYPE_NULL:
 		return (RzAnalysisXRefType)ch;
 	default:
