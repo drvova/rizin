@@ -186,9 +186,7 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 			// RzStackAddr stack_off; rz_analysis_var_storage_init_stack(&stor, stack_off);
 
 			const int instruction_size = rz_asm_get_bits(core->rasm) / 8;
-			const ut64 start_addr = PROTO_VADDRESS(proto->index) + (var->start_pc * instruction_size);
-			const ut64 end_addr = PROTO_VADDRESS(proto->index) + (var->end_pc * instruction_size);
-			(void)end_addr;
+			const ut64 start_addr = PROTO_VADDRESS(proto->index) + (st64)var->start_pc * instruction_size;
 			RzAnalysisVar *avar = rz_analysis_function_set_var(
 				fcn, &stor, var_type, (int)rz_analysis_guessed_mem_access_width(core->analysis),
 				var->varname ? (const char *)var->varname : "unknown");

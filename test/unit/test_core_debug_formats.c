@@ -470,6 +470,28 @@ static bool test_luac_lines(void) {
 	mu_end;
 }
 
+static bool test_luac_position(void) {
+	lua_start();
+	lua_function("@main.lua", 1, 0);
+	put32(0); // lines
+	put32(1); // locals
+	put_lua_string("local0");
+	put32(0x40000001);
+	put32(0x40000002);
+	put32(0); // names of upvalues
+	mu_assert_true(open_file("luac", "luac"), "loaded");
+	mu_assert_true(apply_luac(), "applied");
+	const RzAnalysisFunction *fcn = rz_analysis_get_function_at(file.core->analysis, 0);
+	mu_assert_notnull(fcn, "main function");
+	mu_assert_eq(rz_pvector_len(&fcn->vars), 1, "variables");
+	const RzAnalysisVar *var = rz_pvector_at(&fcn->vars, 0);
+	mu_assert_eq(rz_vector_len(&var->accesses), 1, "accesses");
+	const RzAnalysisVarAccess *access = rz_vector_index_ptr(&var->accesses, 0);
+	mu_assert_eq(access->offset, 0x100000004, "position beyond 32 bits");
+	close_file();
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_omf166_types);
 	mu_run_test(test_omf166_functions);
@@ -479,6 +501,7 @@ static int all_tests(void) {
 	mu_run_test(test_luac_locals);
 	mu_run_test(test_luac_blocks);
 	mu_run_test(test_luac_lines);
+	mu_run_test(test_luac_position);
 	return tests_passed != tests_run;
 }
 
