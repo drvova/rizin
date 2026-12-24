@@ -100,7 +100,12 @@ static bool qnx_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb 
 	}
 	offset += lrec.data_nbytes;
 
+	const ut64 size = rz_buf_size(buf);
 	for (;;) {
+		// Some buffers fill reads after their end, so the reads do not have to fail there
+		if (offset >= size) {
+			goto beach;
+		}
 		if (!(rz_buf_read8_offset(buf, &offset, &lrec.rec_type) &&
 			    rz_buf_read8_offset(buf, &offset, &lrec.reserved) &&
 			    rz_buf_read_le16_offset(buf, &offset, &lrec.data_nbytes) &&

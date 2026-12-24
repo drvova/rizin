@@ -713,6 +713,27 @@ static bool test_qnx(void) {
 }
 
 /** The plugin releases its database when the file is closed, and when it cannot be loaded. */
+static bool test_qnx_without_end(void) {
+	ut8 data[0x200];
+	const size_t size = qnx_init(data, sizeof(data)) - QNX_RECORD_SIZE;
+	// Reads of an overlay do not fail after its end
+	RzBuffer *base = rz_buf_new_with_bytes(data, size);
+	RzBuffer *buf = rz_buf_new_sparse_overlay(base, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	rz_buf_free(base);
+	RzBin *bin = rz_bin_new();
+	const RzBinPlugin *plugin = rz_bin_plugin_get(bin, "qnx");
+	RzBinObject object = { 0 };
+	RzBinFile bf = { .buf = buf, .o = &object };
+	Sdb *sdb = sdb_new0();
+	mu_assert_true(plugin->check_buffer(buf), "magic");
+	mu_assert_false(plugin->load_buffer(&bf, &object, buf, sdb), "no end record");
+	mu_assert_null(object.bin_obj, "object");
+	sdb_free(sdb);
+	rz_bin_free(bin);
+	rz_buf_free(buf);
+	mu_end;
+}
+
 static bool test_qnx_database_is_released(void) {
 	ut8 data[0x200];
 	const size_t size = qnx_init(data, sizeof(data));
@@ -1017,6 +1038,7 @@ static bool all_tests(void) {
 	mu_run_test(test_pebble_truncated);
 	mu_run_test(test_pef);
 	mu_run_test(test_qnx);
+	mu_run_test(test_qnx_without_end);
 	mu_run_test(test_qnx_database_is_released);
 	mu_run_test(test_zimage_arm);
 	mu_run_test(test_zimage_riscv);
