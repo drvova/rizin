@@ -59,35 +59,32 @@ RZ_API void rz_platform_item_free(RzPlatformItem *item) {
 static bool sdb_load_platform_profile(RZ_NONNULL RzPlatformTargetIndex *t, RZ_NONNULL Sdb *sdb) {
 	rz_return_val_if_fail(t && sdb, false);
 
+	bool result = true;
 	void **iter;
 	RzPVector *items = sdb_get_items(sdb, false);
 	rz_pvector_foreach (items, iter) {
 		SdbKv *kv = *iter;
-		if (!strcmp(sdbkv_value(kv), "name")) {
-			const char *name = sdbkv_key(kv);
-
-			RzPlatformItem *item = rz_platform_item_new(name);
-
-			char *argument_key = rz_str_newf("%s.address", item->name);
-			if (!argument_key) {
-				rz_platform_item_free(item);
-				return false;
-			}
-			ut64 address = sdb_num_get(sdb, argument_key);
-			if (!address) {
-				rz_platform_item_free(item);
-				return false;
-			}
-
-			argument_key = rz_str_newf("%s.comment", item->name);
-			char *comment = sdb_get(sdb, argument_key);
-			if (comment) {
-				item->comment = comment;
-			}
-			ht_up_insert(t->platforms, address, item);
+		if (strcmp(sdbkv_value(kv), "name")) {
+			continue;
+		}
+		const char *name = sdbkv_key(kv);
+		char *key = rz_str_newf("%s.address", name);
+		ut64 address = key ? sdb_num_get(sdb, key) : 0;
+		free(key);
+		RzPlatformItem *item = address ? rz_platform_item_new(name) : NULL;
+		if (!item) {
+			result = false;
+			break;
+		}
+		key = rz_str_newf("%s.comment", name);
+		item->comment = key ? sdb_get(sdb, key) : NULL;
+		free(key);
+		if (!ht_up_insert(t->platforms, address, item)) {
+			rz_platform_item_free(item);
 		}
 	}
-	return true;
+	rz_pvector_free(items);
+	return result;
 }
 
 static bool sdb_load_arch_platform_by_path(RZ_NONNULL RzPlatformTargetIndex *t, RZ_NULLABLE const char *path) {
@@ -122,6 +119,8 @@ RZ_API bool rz_platform_target_index_load_sdb(RZ_NONNULL RzPlatformTargetIndex *
 /**
  * \brief Initialize Platform Profiles by setting the path to the corresponding SDB file
  *
+ * The items of a platform which was set before are removed.
+ *
  * \param t reference to RzPlatformTargetIndex
  * \param arch reference to the selected architecture (value of `asm.arch`
  * \param platform reference to the selected platform (value of `asm.platform`)
@@ -141,6 +140,16 @@ RZ_API bool rz_platform_target_index_init(RzPlatformTargetIndex *t, RZ_NONNULL c
 	if (t->path && !strcmp(t->path, path)) {
 		free(path);
 		return true;
+	}
+	if (t->path) {
+		// The registers of the previous platform do not exist on this one.
+		HtUP *platforms = ht_up_new(NULL, (HtUPFreeValue)rz_platform_item_free);
+		if (!platforms) {
+			free(path);
+			return false;
+		}
+		ht_up_free(t->platforms);
+		t->platforms = platforms;
 	}
 	free(t->path);
 	t->path = path;
