@@ -258,12 +258,12 @@ reg_read :: proc "c" (debug: ^Debug, type: c.int, data: [^]u8, size: c.int) -> c
 reg_write :: proc "c" (debug: ^Debug, type: c.int, data: [^]u8, size: c.int) -> c.int {
 	connection := connect(debug)
 	if connection == nil {
-		return -1
+		return 0
 	}
 	state := (^State)(debug.plugin_data)
 	length, bits, ok := prepare_remote_registers(&state.registers, debug, type)
 	if !ok {
-		return -1
+		return 0
 	}
 	arena := debug.reg.sets[type].arena
 	item: ^reg.Item
