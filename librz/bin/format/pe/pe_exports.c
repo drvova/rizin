@@ -199,16 +199,37 @@ int PE_(bin_pe_init_exports)(RzBinPEObj *bin) {
 	return true;
 }
 
+/**
+ * \brief Find the first name of each exported function
+ * \param ordinals Index of the function for each name, as in the file
+ * \return Array with an index into the names for each function, UT32_MAX for functions without a name
+ */
+static RZ_OWN ut32 *find_export_names(const PE_Word *ordinals, ut32 number_of_names, ut32 number_of_functions, bool big_endian) {
+	ut32 *names = RZ_NEWS(ut32, (size_t)number_of_functions + 1);
+	if (!names) {
+		return NULL;
+	}
+	for (ut32 i = 0; i < number_of_functions; i++) {
+		names[i] = UT32_MAX;
+	}
+	for (ut32 n = 0; n < number_of_names; n++) {
+		const PE_Word function = rz_read_at_ble16((const ut8 *)ordinals, (size_t)n * sizeof(PE_Word), big_endian);
+		if (function < number_of_functions && names[function] == UT32_MAX) {
+			names[function] = n;
+		}
+	}
+	return names;
+}
+
 struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 	rz_return_val_if_fail(bin, NULL);
 	struct rz_bin_pe_export_t *exp, *exports = NULL;
-	PE_Word function_ordinal = 0;
 	PE_VWord functions_paddr, names_paddr, ordinals_paddr, function_rva, name_vaddr, name_paddr;
 	char function_name[PE_NAME_LENGTH + 1], forwarder_name[PE_NAME_LENGTH + 1];
 	char dll_name[PE_NAME_LENGTH + 1];
 	PE_(image_data_directory) * data_dir_export;
-	PE_VWord export_dir_rva;
-	int n, i, export_dir_size;
+	PE_VWord export_dir_rva, export_dir_size;
+	int i;
 	size_t exports_sz = 0;
 
 	if (!bin->data_directory) {
@@ -219,6 +240,7 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 	export_dir_size = data_dir_export->Size;
 	PE_VWord *func_rvas = NULL;
 	PE_Word *ordinals = NULL;
+	ut32 *name_indices = NULL;
 	if (bin->export_directory) {
 		if (bin->export_directory->NumberOfFunctions + 1 <
 			bin->export_directory->NumberOfFunctions) {
@@ -245,12 +267,15 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 
 		const size_t names_sz = bin->export_directory->NumberOfNames * sizeof(PE_Word);
 		const size_t funcs_sz = bin->export_directory->NumberOfFunctions * sizeof(PE_VWord);
+		if (names_sz > bin->size || funcs_sz > bin->size) {
+			goto beach;
+		}
 		ordinals = malloc(names_sz);
 		func_rvas = malloc(funcs_sz);
 		if (!ordinals || !func_rvas) {
 			goto beach;
 		}
-		int r = rz_buf_read_at(bin->b, ordinals_paddr, (ut8 *)ordinals, names_sz);
+		st64 r = rz_buf_read_at(bin->b, ordinals_paddr, (ut8 *)ordinals, names_sz);
 		if (r != names_sz) {
 			goto beach;
 		}
@@ -258,50 +283,42 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 		if (r != funcs_sz) {
 			goto beach;
 		}
+		name_indices = find_export_names(ordinals, bin->export_directory->NumberOfNames, bin->export_directory->NumberOfFunctions, bin->big_endian);
+		if (!name_indices) {
+			goto beach;
+		}
 		for (i = 0; i < bin->export_directory->NumberOfFunctions; i++) {
 			// get vaddr from AddressOfFunctions array
 			function_rva = rz_read_at_ble32((ut8 *)func_rvas, i * sizeof(PE_VWord), bin->big_endian);
-			// have exports by name?
-			if (bin->export_directory->NumberOfNames > 0) {
-				// search for value of i into AddressOfOrdinals
-				name_vaddr = 0;
-				for (n = 0; n < bin->export_directory->NumberOfNames; n++) {
-					PE_Word fo = rz_read_at_ble16((ut8 *)ordinals, n * sizeof(PE_Word), bin->big_endian);
-					// if exist this index into AddressOfOrdinals
-					if (i == fo) {
-						function_ordinal = fo;
-						// get the VA of export name  from AddressOfNames
-						if (!rz_buf_read_le32_at(bin->b, names_paddr + n * sizeof(PE_VWord), &name_vaddr)) {
-							goto beach;
-						}
-						break;
-					}
-				}
-				// have an address into name_vaddr?
-				if (name_vaddr) {
-					// get the name of the Export
-					name_paddr = PE_(bin_pe_rva_to_paddr)(bin, name_vaddr);
-					if (rz_buf_read_at(bin->b, name_paddr, (ut8 *)function_name, PE_NAME_LENGTH) < 1) {
-						RZ_LOG_INFO("read (function name)\n");
-						exports[i].last = 1;
-						free(ordinals);
-						free(func_rvas);
-						return exports;
-					}
-				} else { // No name export, get the ordinal
-					function_ordinal = i;
-					snprintf(function_name, PE_NAME_LENGTH, "Ordinal_%i", i + bin->export_directory->Base);
+			name_vaddr = 0;
+			// get the VA of export name  from AddressOfNames
+			if (name_indices[i] != UT32_MAX &&
+				!rz_buf_read_le32_at(bin->b, names_paddr + name_indices[i] * sizeof(PE_VWord), &name_vaddr)) {
+				goto beach;
+			}
+			// have an address into name_vaddr?
+			if (name_vaddr) {
+				// get the name of the Export
+				name_paddr = PE_(bin_pe_rva_to_paddr)(bin, name_vaddr);
+				if (rz_buf_read_at(bin->b, name_paddr, (ut8 *)function_name, PE_NAME_LENGTH) < 1) {
+					RZ_LOG_INFO("read (function name)\n");
+					exports[i].last = 1;
+					free(ordinals);
+					free(func_rvas);
+					free(name_indices);
+					return exports;
 				}
 			} else { // if export by name dont exist, get the ordinal taking in mind the Base value.
 				snprintf(function_name, PE_NAME_LENGTH, "Ordinal_%i", i + bin->export_directory->Base);
 			}
 			// check if VA are into export directory, this mean a forwarder export
-			if (function_rva >= export_dir_rva && function_rva < (export_dir_rva + export_dir_size)) {
+			if (function_rva >= export_dir_rva && function_rva - export_dir_rva < export_dir_size) {
 				// if forwarder, the VA point to Forwarded name
 				if (rz_buf_read_at(bin->b, PE_(bin_pe_rva_to_paddr)(bin, function_rva), (ut8 *)forwarder_name, PE_NAME_LENGTH) < 1) {
 					exports[i].last = 1;
 					free(ordinals);
 					free(func_rvas);
+					free(name_indices);
 					return exports;
 				}
 			} else { // no forwarder export
@@ -311,7 +328,7 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 			function_name[PE_NAME_LENGTH] = '\0';
 			exports[i].vaddr = PE_(bin_pe_rva_to_va)(bin, function_rva);
 			exports[i].paddr = PE_(bin_pe_rva_to_paddr)(bin, function_rva);
-			exports[i].ordinal = function_ordinal + bin->export_directory->Base;
+			exports[i].ordinal = (PE_Word)i + bin->export_directory->Base;
 			memcpy(exports[i].forwarder, forwarder_name, PE_NAME_LENGTH);
 			exports[i].forwarder[PE_NAME_LENGTH] = '\0';
 			memcpy(exports[i].name, function_name, PE_NAME_LENGTH);
@@ -323,6 +340,7 @@ struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
 		exports[i].last = 1;
 		free(ordinals);
 		free(func_rvas);
+		free(name_indices);
 	}
 	size_t prev_exports_sz = exports ? exports_sz - sizeof(struct rz_bin_pe_export_t) : 0;
 	exp = parse_symbol_table(bin, exports, prev_exports_sz);
@@ -334,5 +352,6 @@ beach:
 	free(exports);
 	free(ordinals);
 	free(func_rvas);
+	free(name_indices);
 	return NULL;
 }

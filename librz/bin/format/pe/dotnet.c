@@ -163,7 +163,7 @@ static int read_image_metadata_tilde_header(RzBuffer *b, ut64 addr, Pe_image_clr
 			ROW_READ_WITH_INDEX(field);
 			break;
 		case BIT_METHODDEFPTR:
-			ROW_READ(methoddef);
+			ROW_READ(methoddefptr);
 			break;
 		case BIT_METHODDEF:
 			ROW_READ_WITH_INDEX(methoddef);
@@ -902,7 +902,7 @@ int bin_pe_dotnet_init_metadata(Pe_image_clr *clr, bool big_endian, RzBuffer *b,
 	clr->metadata_header = metadata;
 
 	// read metadata streams
-	int start_of_stream = metadata_directory + 20 + metadata->VersionStringLength;
+	ut64 start_of_stream = metadata_directory + 20 + metadata->VersionStringLength;
 	Pe_image_metadata_stream *stream;
 	RzList *streams = rz_list_newf((RzListFree)_free_stream);
 	if (!streams) {

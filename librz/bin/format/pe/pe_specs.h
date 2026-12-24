@@ -631,6 +631,7 @@ typedef struct {
 
 // resource types
 #define RZ_PE_MAX_RESOURCES            2056
+#define RZ_PE_MAX_RESOURCE_DEPTH       32 // Windows uses three levels
 #define PE_RESOURCE_ENTRY_CURSOR       1
 #define PE_RESOURCE_ENTRY_BITMAP       2
 #define PE_RESOURCE_ENTRY_ICON         3

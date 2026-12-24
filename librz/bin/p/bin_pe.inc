@@ -335,7 +335,10 @@ static ut64 find_go_pclntab(RzBinFile *bf, ut32 *size, ut64 *vaddr) {
 			if ((section_size - pos) < 16) {
 				break;
 			}
-			rz_buf_read_at(bf->buf, offset + pos, magic, sizeof(magic));
+			if (rz_buf_read_at(bf->buf, offset + pos, magic, sizeof(magic)) < 8) {
+				// the section can claim to be larger than the file
+				break;
+			}
 			if ((magic[6] != 1 && magic[6] != 2 && magic[6] != 4) || // pc quantum
 				(magic[7] != 4 && magic[7] != 8)) { // pointer size
 				continue;

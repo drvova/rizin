@@ -13,7 +13,7 @@ static void computeOverlayOffset(ut64 offset, ut64 size, ut64 file_size, ut64 *l
 }
 
 /* Inspired from https://github.com/erocarrera/pefile/blob/master/pefile.py#L5425 */
-int PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size) {
+ut64 PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size) {
 	ut64 largest_offset = 0;
 	ut64 largest_size = 0;
 	*size = 0;

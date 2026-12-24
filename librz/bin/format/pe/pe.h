@@ -258,7 +258,7 @@ RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin);
 ut64 PE_(rz_bin_pe_get_image_base)(RzBinPEObj *bin);
 
 // pe_overlay.c
-int PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size);
+ut64 PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size);
 int PE_(bin_pe_init_overlay)(RzBinPEObj *bin);
 
 // pe_rsrc.c

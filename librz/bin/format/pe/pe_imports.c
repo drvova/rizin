@@ -87,6 +87,11 @@ static int bin_pe_parse_imports(RZ_BORROW RZ_NONNULL RzPath *sys_path,
 		if (off + i * sizeof(PE_DWord) > bin->size) {
 			break;
 		}
+		if (*nimp >= bin->size / sizeof(PE_DWord)) {
+			// every import has its own entry in a table, so directories use the same table repeatedly
+			RZ_LOG_WARN("More imports than fit into the file, ignoring the rest.\n");
+			goto error;
+		}
 		if (!RZ_BUF_READ_PE_DWORD_AT(bin->b, off + i * sizeof(PE_DWord), &import_table)) {
 			RZ_LOG_INFO("read (import table)\n");
 			goto error;
@@ -162,12 +167,16 @@ static int bin_pe_parse_imports(RZ_BORROW RZ_NONNULL RzPath *sys_path,
 					RZ_LOG_WARN("Import name '%s' has been truncated.\n", import_name);
 				}
 			}
-			struct rz_bin_pe_import_t *new_importp = realloc(*importp, (*nimp + 1) * sizeof(struct rz_bin_pe_import_t));
-			if (!new_importp) {
-				rz_sys_perror("realloc (import)");
-				goto error;
+			// the capacity is the next power of two
+			if (!(*nimp & (*nimp - 1))) {
+				const size_t capacity = RZ_MAX((size_t)*nimp * 2, 1);
+				struct rz_bin_pe_import_t *new_importp = realloc(*importp, capacity * sizeof(struct rz_bin_pe_import_t));
+				if (!new_importp) {
+					rz_sys_perror("realloc (import)");
+					goto error;
+				}
+				*importp = new_importp;
 			}
-			*importp = new_importp;
 			memcpy((*importp)[*nimp].name, import_name, PE_NAME_LENGTH);
 			(*importp)[*nimp].name[PE_NAME_LENGTH] = '\0';
 			memcpy((*importp)[*nimp].libname, dll_name, PE_NAME_LENGTH);
@@ -410,13 +419,13 @@ int PE_(bin_pe_init_imports)(RzBinPEObj *bin) {
 
 	indx = 0;
 	if (rz_buf_size(bin->b) > 0) {
-		if ((delay_import_dir_offset != 0) && (delay_import_dir_offset < (ut32)rz_buf_size(bin->b))) {
+		if ((delay_import_dir_offset != 0) && (delay_import_dir_offset < rz_buf_size(bin->b))) {
 			ut64 off;
 			bin->delay_import_directory_offset = delay_import_dir_offset;
 			do {
 				indx++;
-				off = indx * delay_import_size;
-				if (off >= rz_buf_size(bin->b)) {
+				off = delay_import_dir_offset + (ut64)indx * delay_import_size;
+				if (off > rz_buf_size(bin->b)) {
 					RZ_LOG_INFO("Cannot find end of import symbols\n");
 					break;
 				}
@@ -431,7 +440,7 @@ int PE_(bin_pe_init_imports)(RzBinPEObj *bin) {
 				curr_delay_import_dir = delay_import_dir + (indx - 1);
 				rr = PE_(read_image_delay_import_directory)(bin->b, delay_import_dir_offset + (indx - 1) * delay_import_size,
 					curr_delay_import_dir);
-				if (rr != dir_size) {
+				if (rr != delay_import_size) {
 					RZ_LOG_INFO("read (delay import directory)\n");
 					goto fail;
 				}

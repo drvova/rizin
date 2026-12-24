@@ -44,7 +44,7 @@ static bool scv_rsds_header_init(RzBuffer *buf, ut64 base_offset, size_t size, S
 		rz_buf_read_le16_offset(buf, &offset, &res->guid.data3) &&
 		rz_buf_read_offset(buf, &offset, res->guid.data4, sizeof(res->guid.data4)) &&
 		rz_buf_read_le32_offset(buf, &offset, &res->age) &&
-		rz_buf_read_offset(buf, &offset, (ut8 *)res->file_name, PE_DEBUG_INFO_NAME_LEN(size - offset));
+		rz_buf_read_offset(buf, &offset, (ut8 *)res->file_name, PE_DEBUG_INFO_NAME_LEN(size - SCV_RSDS_HEADER_MIN_SIZE));
 }
 
 static bool scv_nb10_header_init(RzBuffer *buf, ut64 base_offset, size_t size, ScvNb10Header *res) {
@@ -57,7 +57,7 @@ static bool scv_nb10_header_init(RzBuffer *buf, ut64 base_offset, size_t size, S
 		rz_buf_read_le32_offset(buf, &offset, &res->offset) &&
 		rz_buf_read_le32_offset(buf, &offset, &res->timestamp) &&
 		rz_buf_read_le32_offset(buf, &offset, &res->age) &&
-		rz_buf_read_offset(buf, &offset, (ut8 *)res->file_name, PE_DEBUG_INFO_NAME_LEN(size - offset));
+		rz_buf_read_offset(buf, &offset, (ut8 *)res->file_name, PE_DEBUG_INFO_NAME_LEN(size - SCV_NB10_HEADER_MIN_SIZE));
 }
 
 static bool read_pe_debug_info(RzBinPEObj *bin, PE_(image_debug_directory_entry) * entry, RzBuffer *buffer, ut64 offset, size_t size, SDebugInfo *res) {

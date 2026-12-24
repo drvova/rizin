@@ -89,6 +89,9 @@ bool PE_(rz_bin_pe_has_canary)(RzBinPEObj *bin) {
 	PE_(image_load_config_directory)
 	config_dir = { 0 };
 	ut64 load_cfg_va = bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress;
+	if (!load_cfg_va) {
+		return false;
+	}
 	ut64 load_cfg_pa = PE_(bin_pe_rva_to_paddr)(bin, load_cfg_va);
 	if (!read_image_load_config_directory(bin->b, load_cfg_pa, &config_dir)) {
 		return false;

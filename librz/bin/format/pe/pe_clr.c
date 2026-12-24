@@ -7,6 +7,13 @@
 #include <rz_util/rz_set.h>
 #include <rz_util/rz_utf16.h>
 
+// Longer identifiers are not valid, and many entries can refer to the same long string
+#define PE_CLR_NAME_MAX 1023
+
+static char *get_clr_name(RzBinPEObj *bin, ut32 offset) {
+	return rz_buf_get_nstring(bin->clr->strings, offset, PE_CLR_NAME_MAX, true);
+}
+
 RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_pe_get_clr_symbols)(RzBinPEObj *bin) {
 	if (!bin || !bin->clr || !bin->clr->methoddefs) {
 		return NULL;
@@ -34,8 +41,8 @@ RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_pe_get_clr_symbols)(RzBinPEObj *bi
 
 	if (type_it) {
 		Pe_image_metadata_typedef *typedef_ = rz_list_val(type_it);
-		type_name = rz_buf_get_string(bin->clr->strings, typedef_->name);
-		type_namespace = rz_buf_get_string(bin->clr->strings, typedef_->namespace);
+		type_name = get_clr_name(bin, typedef_->name);
+		type_namespace = get_clr_name(bin, typedef_->namespace);
 
 		type_methods_start = typedef_->methodlist;
 		type_methods_end = rz_pvector_len(bin->clr->methoddefs) + 1;
@@ -52,16 +59,15 @@ RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_pe_get_clr_symbols)(RzBinPEObj *bi
 	rz_pvector_foreach (bin->clr->methoddefs, it) {
 		Pe_image_metadata_methoddef *methoddef = *it;
 
-		if ((type_name || type_namespace) && i >= type_methods_start && i >= type_methods_end) {
-			rz_break_if_fail(type_it);
-
+		// Types without methods have the same start as the next type
+		while (type_it && i >= type_methods_start && i >= type_methods_end) {
 			// Update class and namespace
 			free(type_name);
 			free(type_namespace);
 
 			Pe_image_metadata_typedef *typedef_ = rz_list_val(type_it);
-			type_name = rz_buf_get_string(bin->clr->strings, typedef_->name);
-			type_namespace = rz_buf_get_string(bin->clr->strings, typedef_->namespace);
+			type_name = get_clr_name(bin, typedef_->name);
+			type_namespace = get_clr_name(bin, typedef_->namespace);
 
 			// Update next end
 			type_it = rz_list_next(type_it);
@@ -77,7 +83,7 @@ RZ_OWN RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_pe_get_clr_symbols)(RzBinPEObj *bi
 		if (!(sym = RZ_NEW0(RzBinSymbol))) {
 			break;
 		}
-		char *name = rz_buf_get_string(bin->clr->strings, methoddef->name);
+		char *name = get_clr_name(bin, methoddef->name);
 		sym->name = rz_str_newf("%s%s%s::%s",
 			type_namespace ? type_namespace : "",
 			type_namespace && type_namespace[0] != '\x00' ? "::" : "", // separator
@@ -173,7 +179,7 @@ void PE_(rz_bin_pe_get_clr_resources)(RzBinPEObj *bin, RzPVector /*<RzBinResourc
 		if (!rz_buf_read_le32_at(bin->b, entry_paddr, &res_len) || res_len > rsrc_size - mr->offset - 4) {
 			continue;
 		}
-		char *name = rz_buf_get_string(bin->clr->strings, mr->name);
+		char *name = get_clr_name(bin, mr->name);
 		if (!name) {
 			continue;
 		}
