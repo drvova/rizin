@@ -955,6 +955,7 @@ ELF_ARM_VER_V8_A :: 14
 ELF_ARM_VER_V8_1_M_MAINLINE :: 21
 ELF_ARM_VER_V9_A :: 22
 ELF_ARM_PROFILE_M :: 77
+ELF_T_RISCV_file :: 1
 ELF_T_RISCV_arch :: 5
 
 // Values which only Rizin uses.
