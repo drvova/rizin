@@ -212,6 +212,31 @@ static bool test_string_filter_numbers(void) {
 	mu_end;
 }
 
+static bool is_purged(RzBin *bin, const char *rules, const char *str, ut64 addr) {
+	bin->strpurge = (char *)rules;
+	bool purged = rz_bin_strpurge(bin, str, addr);
+	bin->strpurge = NULL;
+	return purged;
+}
+
+static bool test_string_purge_rules(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_false(is_purged(bin, NULL, "string", 0x10), "no rules");
+	mu_assert_true(is_purged(bin, "all", "string", 0x10), "all");
+	mu_assert_true(is_purged(bin, "true", "strin", 0x10), "false positive");
+	mu_assert_false(is_purged(bin, "true", "a real string", 0x10), "real string");
+	mu_assert_false(is_purged(bin, "all,!0x10", "string", 0x10), "all except this one");
+	mu_assert_true(is_purged(bin, "all,!0x10", "string", 0x11), "all except another one");
+	mu_assert_true(is_purged(bin, "0x20,0x10", "string", 0x10), "second address");
+	mu_assert_true(is_purged(bin, "0x8-0xf,0x10-0x12,0x20", "string", 0x12), "end of range");
+	mu_assert_false(is_purged(bin, "0x8-0xf,0x10-0x12,0x20", "string", 0x13), "after range");
+	mu_assert_false(is_purged(bin, "0x8-0x20,!0x10-0x12", "string", 0x11), "range without another range");
+	mu_assert_true(is_purged(bin, "0", "string", 0), "address 0");
+	mu_assert_false(is_purged(bin, "unknown", "string", 0), "not a value");
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static bool test_select_without_file(void) {
 	RzBin *bin = rz_bin_new();
 	violations = 0;
@@ -464,6 +489,7 @@ static bool all_tests(void) {
 	mu_run_test(test_static_without_info);
 	mu_run_test(test_strings_with_shared_address);
 	mu_run_test(test_string_filter_numbers);
+	mu_run_test(test_string_purge_rules);
 	mu_run_test(test_select_without_file);
 	mu_run_test(test_object_size_overflow);
 	mu_run_test(test_xtr_plugin);
