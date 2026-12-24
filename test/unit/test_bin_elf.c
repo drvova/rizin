@@ -397,6 +397,25 @@ static bool test_elf_truncated(void) {
 	mu_end;
 }
 
+/// The number of segments is in the first section, but there are no sections.
+static bool test_elf_segment_count_without_sections(void) {
+	RzBin *bin = rz_bin_new();
+	for (int i = 0; i < 4; i++) {
+		Image image = new_shared_object(i & 1, i & 2);
+		put(&image, image.is_64 ? 56 : 44, 2, PN_XNUM);
+		put(&image, image.is_64 ? 60 : 48, 2, 0);
+		messages = 0;
+		rz_log_add_callback(count_messages);
+		RzBinFile *bf = open_image(bin, &image);
+		rz_log_del_callback(count_messages);
+		mu_assert_notnull(bf, "open");
+		mu_assert_eq(messages, 0, "no failed assertion");
+		rz_bin_file_delete(bin, bf);
+	}
+	rz_bin_free(bin);
+	mu_end;
+}
+
 /// The names of the versions are in a string table which cannot be read.
 static bool test_elf_versions_without_strings(void) {
 	RzBin *bin = rz_bin_new();
@@ -808,6 +827,7 @@ static int all_tests(void) {
 	mu_run_test(test_elf_shared_object);
 	mu_run_test(test_elf_import_without_got);
 	mu_run_test(test_elf_truncated);
+	mu_run_test(test_elf_segment_count_without_sections);
 	mu_run_test(test_elf_versions_without_strings);
 	mu_run_test(test_elf_overlapping_versions);
 	mu_run_test(test_elf_duplicate_dynamic_entry);

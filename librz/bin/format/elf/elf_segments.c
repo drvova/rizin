@@ -129,12 +129,12 @@ static size_t get_number_of_segments(ELFOBJ *bin, RzVector /*<Elf_(Shdr)>*/ *sec
 		return 0;
 	}
 
-	Elf_(Shdr) *section = rz_vector_index_ptr(sections, 0);
-	if (!section) {
+	if (rz_vector_empty(sections)) {
 		RZ_LOG_WARN("Failed to fetch the number of segments from the section 0.\n");
 		return 0;
 	}
 
+	Elf_(Shdr) *section = rz_vector_index_ptr(sections, 0);
 	return section->sh_info;
 }
 
