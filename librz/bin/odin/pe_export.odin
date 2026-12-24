@@ -238,7 +238,7 @@ append_symbols :: proc "contextless" (bin: ^Pe_Object($A), exports: [^]Pe_Export
 		set_symbol_name(bin, export, &symbol, address + size, used)
 		export.libname[0] = 0
 		export.forwarder[0] = 0
-		export.vaddr = u64(pe_rva_to_va(bin, A(text_rva + symbol.value)))
+		export.vaddr = u64(pe_rva_to_va(bin, A(text_rva) + A(symbol.value)))
 		export.paddr = text_paddr + u64(symbol.value)
 		export.ordinal = u64(used)
 		export.last = 0

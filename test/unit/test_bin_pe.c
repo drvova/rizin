@@ -378,6 +378,39 @@ static bool test_exports_without_names(bool is64) {
 	mu_end;
 }
 
+static void put_coff_symbol(Image *image, size_t offset, ut32 value) {
+	put32(image, offset + 8, value);
+	put16(image, offset + 12, 1); // number of the section
+	put16(image, offset + 14, 0x20); // function
+}
+
+/** Functions of the COFF symbol table. Only the addresses of PE32 wrap at 32 bits. */
+static bool test_coff_symbols(bool is64) {
+	const size_t table = DATA + 0x100;
+	const size_t strings = table + 2 * COFF_SYMBOL_SIZE;
+	const size_t file_header = NT_HEADERS + 4;
+	RzBin *bin = rz_bin_new();
+	Image image = new_image(is64, FILE_SIZE);
+	put32(&image, file_header + rz_offsetof(Pe32_image_file_header, PointerToSymbolTable), table);
+	put32(&image, file_header + rz_offsetof(Pe32_image_file_header, NumberOfSymbols), 2);
+	put_text(&image, table, "near");
+	put_coff_symbol(&image, table, 0x10);
+	put32(&image, table + COFF_SYMBOL_SIZE + 4, 4); // offset of the name
+	put_coff_symbol(&image, table + COFF_SYMBOL_SIZE, 0xfffff800);
+	put_text(&image, strings + 4, "function_with_long_name");
+	RzBinFile *bf = open_image(bin, &image);
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(rz_pvector_len(bf->o->symbols), 2, "symbols");
+	RzBinSymbol *symbol = rz_pvector_at(bf->o->symbols, 0);
+	mu_assert_streq(symbol->name, "near", "name of the first symbol");
+	mu_assert_eq(symbol->vaddr, IMAGE_BASE + DATA_RVA + 0x10, "address of the first symbol");
+	symbol = rz_pvector_at(bf->o->symbols, 1);
+	mu_assert_streq(symbol->name, "function_with_long_name", "name of the second symbol");
+	mu_assert_eq(symbol->vaddr, IMAGE_BASE + (is64 ? 0x100000800 : 0x800), "address of the second symbol");
+	rz_bin_free(bin);
+	mu_end;
+}
+
 #if __UNIX__
 static ut64 peak_memory(void) {
 	struct rusage usage;
@@ -1020,6 +1053,7 @@ static int all_tests(void) {
 		mu_run_test(test_exports, is64);
 		mu_run_test(test_exports_with_many_names, is64);
 		mu_run_test(test_exports_without_names, is64);
+		mu_run_test(test_coff_symbols, is64);
 #if __UNIX__
 		mu_run_test(test_huge_sizes, is64);
 #endif
