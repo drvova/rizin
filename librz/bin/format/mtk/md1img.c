@@ -358,7 +358,7 @@ RZ_IPI bool md1img_load_buffer(RZ_BORROW RZ_NONNULL RzBinFile *bf, RZ_BORROW RZ_
 		// Validate that data fits in the buffer
 		if (sec.data_offset + sec.dsize > buf_size) {
 			RZ_LOG_WARN("md1img: section '%s' data exceeds file size, truncating\n", sec.name);
-			sec.dsize = buf_size - sec.data_offset;
+			sec.dsize = buf_size > sec.data_offset ? buf_size - sec.data_offset : 0;
 		}
 
 		int sec_idx = rz_vector_len(md1->sections);
@@ -444,8 +444,9 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinAddr *>*/ *md1img_entries(RZ_BORROW RZ_NONNULL R
 	if (md1->mtk) {
 		RzBinAddr *entry = RZ_NEW0(RzBinAddr);
 		if (entry) {
-			entry->vaddr = md1img_baddr(bf) + (md1->mtk->file_info.jump_offset - md1->mtk->code_offset);
-			entry->paddr = md1->gfh_offset + md1->mtk->file_info.jump_offset;
+			// The file info can be behind the first GFH block of the section
+			entry->vaddr = md1->mtk->entry_vaddr;
+			entry->paddr = md1->gfh_offset + md1->mtk->gfh_offset + md1->mtk->file_info.jump_offset;
 			rz_pvector_push(ret, entry);
 		}
 	}
@@ -565,7 +566,7 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinSymbol *>*/ *md1img_symbols(RZ_BORROW RZ_NONNULL
 		if (md1->mtk) {
 			ut64 code_paddr = md1->gfh_offset + md1->mtk->code_offset;
 			ut64 kseg0_end = md1img_baddr(bf) + md1->mtk->code_size;
-			ut64 kuseg_base = md1->mtk->file_info.load_addr + md1->mtk->code_offset;
+			ut64 kuseg_base = (ut64)md1->mtk->file_info.load_addr + md1->mtk->file_info.hdr_size;
 			ut64 kuseg_end = kuseg_base + md1->mtk->code_size;
 			if (dbg->addr >= md1img_baddr(bf) && dbg->addr < kseg0_end) {
 				sym->paddr = code_paddr + (dbg->addr - md1img_baddr(bf));
