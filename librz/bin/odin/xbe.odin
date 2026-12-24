@@ -179,13 +179,16 @@ keys_of :: proc "contextless" (header: ^Xbe_Header) -> Keys {
 	return DEBUG_KEYS if header.entry ~ RETAIL_KEYS.entry > ENTRY_LIMIT else RETAIL_KEYS
 }
 
-// Reads up to count records until one is not complete.
+// Reads up to count records until one is not complete. The count is only limited by the
+// size of the file, reads behind its end can succeed.
 @(private = "file")
 read_records :: proc "contextless" (buffer: ^util.Buffer, offset, count: u32, records: ^util.Vector, $T: typeid) {
 	util.rz_vector_init(records, size_of(T), nil, nil)
+	end := util.rz_buf_size(buffer)
 	for i in 0 ..< u64(count) {
 		record: T
-		if !dump_read(buffer, u64(offset) + i * size_of(T), &record) || util.rz_vector_push(records, &record) == nil {
+		at := u64(offset) + i * size_of(T)
+		if at >= end || !dump_read(buffer, at, &record) || util.rz_vector_push(records, &record) == nil {
 			return
 		}
 	}

@@ -201,10 +201,12 @@ load_data_blocks :: proc "contextless" (object: ^Dmp_Object) -> bool {
 		return false
 	}
 	triage := object.triage
+	// Reads behind the end can succeed.
+	end := util.rz_buf_size(object.b)
 	for i in 0 ..< u64(triage.data_blocks_count) {
 		block: Dmp_Data_Block
 		offset := u64(triage.data_blocks_offset) + i * size_of(Dmp_Data_Block)
-		if !dump_read(object.b, offset, &block) || !append(object.data_blocks, block) {
+		if offset >= end || !dump_read(object.b, offset, &block) || !append(object.data_blocks, block) {
 			break
 		}
 	}
@@ -254,9 +256,11 @@ load_drivers :: proc "contextless" (object: ^Dmp_Object) -> bool {
 		return false
 	}
 	triage := object.triage
+	end := util.rz_buf_size(object.b)
 	for i in 0 ..< u64(triage.driver_count) {
 		entry: Dmp_Driver_Entry
-		if !read_driver_entry(object.b, u64(triage.driver_list_offset) + i * size_of(Dmp_Driver_Entry), &entry) {
+		offset := u64(triage.driver_list_offset) + i * size_of(Dmp_Driver_Entry)
+		if offset >= end || !read_driver_entry(object.b, offset, &entry) {
 			return false
 		}
 		name := new_driver_name(object.b, u64(entry.driver_name_offset)) or_return

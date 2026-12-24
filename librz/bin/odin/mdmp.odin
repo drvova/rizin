@@ -250,15 +250,18 @@ add_description :: proc "contextless" (sdb: ^util.Sdb, stream: ^Stream, offset: 
 	}
 }
 
-// Reads up to count records until one is not complete. The count is not checked by anyone
-// before, but the file limits it. Hot loop, full dumps have 100000 memory ranges.
+// Reads up to count records until one is not complete. The count is only limited by the
+// size of the file, reads behind its end can succeed. Hot loop, full dumps have 100000
+// memory ranges.
 @(private = "file")
-read_records :: proc "contextless" (buffer: ^util.Buffer, offset, count: u64, records: ^util.Vector, $T: typeid) {
-	for i in 0 ..< count {
+read_records :: proc "contextless" (object: ^Mdmp_Object, start, count: u64, records: ^util.Vector, $T: typeid) {
+	offset := start
+	for i := u64(0); i < count && offset < object.size; i += 1 {
 		record: T
-		if !dump_read(buffer, offset + i * size_of(T), &record) || util.rz_vector_push(records, &record) == nil {
+		if !dump_read(object.b, offset, &record) || util.rz_vector_push(records, &record) == nil {
 			return
 		}
+		offset += size_of(T)
 	}
 }
 
@@ -266,7 +269,7 @@ read_records :: proc "contextless" (buffer: ^util.Buffer, offset, count: u64, re
 load_memories64 :: proc "contextless" (object: ^Mdmp_Object, offset: u64, header: ^Mdmp_Memory64_List) {
 	object.base_rva = header.base_rva
 	read_records(
-		object.b,
+		object,
 		offset + size_of(Mdmp_Memory64_List),
 		header.number_of_ranges,
 		&object.memories64,
@@ -285,7 +288,7 @@ load_memories64 :: proc "contextless" (object: ^Mdmp_Object, offset: u64, header
 @(private = "file")
 load_memory_infos :: proc "contextless" (object: ^Mdmp_Object, offset: u64, header: ^Mdmp_Memory_Info_List) {
 	read_records(
-		object.b,
+		object,
 		offset + size_of(Mdmp_Memory_Info_List),
 		header.number_of_entries,
 		&object.memory_infos,
@@ -328,9 +331,9 @@ load_stream :: proc "contextless" (object: ^Mdmp_Object, type, offset: u32) {
 	add_description(object.kv, stream, offset, &data.bytes)
 	switch type {
 	case MDMP_STREAM_MODULE_LIST:
-		read_records(object.b, start + size_of(u32), u64((^u32)(&data)^), &object.modules, Mdmp_Module)
+		read_records(object, start + size_of(u32), u64((^u32)(&data)^), &object.modules, Mdmp_Module)
 	case MDMP_STREAM_MEMORY_LIST:
-		read_records(object.b, start + size_of(u32), u64((^u32)(&data)^), &object.memories, Mdmp_Memory)
+		read_records(object, start + size_of(u32), u64((^u32)(&data)^), &object.memories, Mdmp_Memory)
 	case MDMP_STREAM_SYSTEM_INFO:
 		object.system_info = (^Mdmp_System_Info)(&data)^
 		object.has_system_info = true

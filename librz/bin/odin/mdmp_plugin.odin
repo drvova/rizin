@@ -216,16 +216,15 @@ new_module_name :: proc "contextless" (object: ^Mdmp_Object, module: ^Mdmp_Modul
 		log_error("bin: mdmp: failed to read utf16 string length\n", #procedure)
 		return nil, .Stop
 	}
-	if length > MAX_LENGTH {
+	if length < size_of(u16) || length > MAX_LENGTH {
 		return nil, .Skip
 	}
 	offset += size_of(length)
 	if offset + u64(length) > object.size {
 		return nil, .Stop
 	}
-	// There must be at least one character, even if the name is empty.
 	data: [MAX_LENGTH]u8
-	if util.rz_buf_read_at(object.b, offset, &data[0], max(u64(length), 2)) < 2 {
+	if util.rz_buf_read_at(object.b, offset, &data[0], u64(length)) < size_of(u16) {
 		log_error("bin: mdmp: failed to read utf16 string\n", #procedure)
 		return nil, .Stop
 	}
