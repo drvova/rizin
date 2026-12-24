@@ -6,6 +6,8 @@
 
 #define NE_64K (64 * 1024)
 
+#define NE_RELOCATION_ENTRY_SIZE 8 ///< In the file
+
 static char *ne_get_target_os(ne_t *bin) {
 	switch (bin->ne_header->targOS) {
 	case 1:
@@ -115,6 +117,10 @@ static ut64 ne_image_segment_entry_to_paddr(ne_t *bin, const NE_image_segment_en
 	return entry->sector_base * bin->alignment;
 }
 
+static ut32 ne_image_segment_entry_size(const NE_image_segment_entry *entry) {
+	return entry->seg_bytes ? entry->seg_bytes : NE_64K;
+}
+
 static int ne_segment_flags_to_perms(const NE_image_segment_entry *se) {
 	ut16 type = se->seg_flags & SEGFLAGS_TYPE_MASK;
 	if (type == SEGFLAGS_TYPE_DATA) {
@@ -138,7 +144,7 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinSection *>*/ *ne_get_sections(RZ_NONNULL ne_t *b
 		if (!bs) {
 			break;
 		}
-		bs->size = se->seg_bytes ? se->seg_bytes : NE_64K;
+		bs->size = ne_image_segment_entry_size(se);
 		bs->vsize = se->min_alloc ? se->min_alloc : NE_64K;
 		bs->bits = RZ_SYS_BITS_16;
 		bs->type = se->seg_flags & SEGFLAGS_TYPE_MASK;
@@ -364,6 +370,10 @@ static bool ne_read_resources(RzBuffer *buf, ne_t *bin) {
 	if (!bin->resources) {
 		return false;
 	}
+	if (bin->ne_header->ResTableOffset == bin->ne_header->ResidNamTable) {
+		// The resident names follow the resource table, so there is none.
+		return true;
+	}
 
 	ut64 base_off = bin->ne_header->ResTableOffset + bin->header_offset;
 	ut64 offset = base_off;
@@ -404,8 +414,9 @@ static bool ne_read_resources(RzBuffer *buf, ne_t *bin) {
 			if (!ren) {
 				break;
 			}
-			ren->offset = ni.rnOffset << alignment;
-			ren->size = ni.rnLength;
+			// both are in units of the alignment
+			ren->offset = (ut32)ni.rnOffset << alignment;
+			ren->size = (ut32)ni.rnLength << alignment;
 			ren->flags = ni.rnFlags;
 			if (ni.rnID & 0x8000) {
 				ren->name = rz_str_newf("%d", ni.rnID & ~0x8000);
@@ -471,7 +482,7 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinImport *>*/ *ne_get_imports(RZ_NONNULL ne_t *bin
 		return NULL;
 	}
 
-	HtSU *seen = ht_su_new(HT_STR_CONST);
+	HtSU *seen = ht_su_new(HT_STR_DUP);
 
 	const NE_relocation_entry *entry = NULL;
 	rz_vector_foreach (bin->relocation_entries, entry) {
@@ -489,17 +500,18 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinImport *>*/ *ne_get_imports(RZ_NONNULL ne_t *bin
 			break;
 		}
 
-		bool found = false;
-		ht_su_find_kv(seen, imp->name, &found);
-		if (found) {
-			// we remove and duplicate.
+		// Different modules can have the same ordinals and names.
+		char *key = rz_str_newf("%s\n%s", rz_str_get(imp->libname), imp->name);
+		if (!key || !ht_su_insert(seen, key, 1)) {
+			// we remove any duplicate.
+			free(key);
 			rz_bin_import_free(imp);
 			continue;
 		}
+		free(key);
 
 		imp->type = RZ_BIN_TYPE_FUNC_STR;
 		rz_pvector_push(imports, imp);
-		ht_su_insert(seen, imp->name, 1);
 	}
 
 	ht_su_free(seen);
@@ -529,8 +541,8 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinAddr *>*/ *ne_get_entrypoints(RZ_NONNULL ne_t *b
 
 	// CS is index into segment table
 	size_t segment_number = bin->ne_header->csEntryPoint;
-	if (segment_number > 0) {
-		const NE_image_segment_entry *segment = ne_safe_vector_at(bin->image_segment_entries, segment_number - 1);
+	const NE_image_segment_entry *segment = ne_safe_vector_at(bin->image_segment_entries, segment_number - 1);
+	if (segment) {
 		ut64 addr = ne_image_segment_entry_to_paddr(bin, segment) + bin->ne_header->ipEntryPoint;
 		RzBinAddr *baddr = ne_new_bin_addr(addr, RZ_BIN_ENTRY_TYPE_PROGRAM);
 		if (baddr) {
@@ -555,7 +567,8 @@ static void ne_resolve_reloc_internal_ref(ne_t *bin, const NE_relocation_entry *
 	ut32 segment_index = entry->seg_reloc.internal_ref.segment_index;
 	if (entry->seg_reloc.internal_ref.segment_number == 0xFF) {
 		// movable segment, segment_index is ordinal number index into Entry Table
-		const NE_segment_entry *seg_entry = ne_safe_vector_at(bin->segment_entries, segment_index);
+		// index always starts from 1.
+		const NE_segment_entry *seg_entry = ne_safe_vector_at(bin->segment_entries, (size_t)segment_index - 1);
 		reloc->vaddr = reloc->paddr = ne_resolve_entry_addr(bin, seg_entry);
 		return;
 	}
@@ -768,10 +781,9 @@ RZ_IPI RZ_OWN RzPVector /*<char *>*/ *ne_get_libraries(RZ_NONNULL ne_t *bin) {
 	rz_pvector_foreach (bin->imported_modules, it) {
 		const char *module = *it;
 		char *name = rz_str_dup(module);
-		if (!name) {
-			break;
+		if (name) { // the name of a module can be empty
+			rz_pvector_push(libs, name);
 		}
-		rz_pvector_push(libs, name);
 	}
 
 	return libs;
@@ -864,14 +876,18 @@ static bool ne_parse_seg_relocation_entry(RzBuffer *buf, ut64 *offset, NE_seg_re
 		rz_buf_read_le16_offset(buf, offset, &entry->import_name.proc_name_offset);
 }
 
-static bool ne_read_seg_relocation_entries(RzBuffer *buf, ne_t *bin, const NE_image_segment_entry *segment) {
+/**
+ * \brief Append the relocations of a segment.
+ * \param left Number of relocations which can still be read
+ */
+static bool ne_read_seg_relocation_entries(RzBuffer *buf, ne_t *bin, const NE_image_segment_entry *segment, ut64 *left) {
 	if (!(segment->seg_flags & SEGFLAGS_HAS_RELOCS)) {
 		// this segment does not have relocations.
 		return true;
 	}
 
 	// relocation is always located after the NE_image_segment_entry
-	ut64 offset = ne_image_segment_entry_to_paddr(bin, segment) + segment->seg_bytes;
+	ut64 offset = ne_image_segment_entry_to_paddr(bin, segment) + ne_image_segment_entry_size(segment);
 	ut64 import_table = bin->ne_header->ImportNameTable + bin->header_offset;
 
 	ut16 reloc_entry_count = 0;
@@ -885,6 +901,11 @@ static bool ne_read_seg_relocation_entries(RzBuffer *buf, ne_t *bin, const NE_im
 	}
 
 	for (size_t i = 0; i < (size_t)reloc_entry_count; ++i) {
+		if (!*left) {
+			RZ_LOG_WARN("ne: segments share relocations, skipping the remainder\n");
+			return true;
+		}
+		(*left)--;
 		NE_relocation_entry entry = { 0 };
 		if (!ne_parse_seg_relocation_entry(buf, &offset, &entry.seg_reloc)) {
 			RZ_LOG_ERROR("ne: failed to parse seg_relocation_entry\n");
@@ -950,9 +971,11 @@ static bool ne_read_relocation_entries(RzBuffer *buf, ne_t *bin) {
 		return false;
 	}
 	// requires all the segments to be resolved first.
+	// Every segment has its own relocations, so all of them together are not larger than the file.
+	ut64 left = rz_buf_size(buf) / NE_RELOCATION_ENTRY_SIZE;
 	const NE_image_segment_entry *segment = NULL;
 	rz_vector_foreach (bin->image_segment_entries, segment) {
-		if (!ne_read_seg_relocation_entries(buf, bin, segment)) {
+		if (!ne_read_seg_relocation_entries(buf, bin, segment, &left)) {
 			return false;
 		}
 	}
@@ -966,8 +989,14 @@ static void ne_resident_name_entry_fini(void *e, void *user) {
 }
 
 static bool ne_parse_resident_name_entry(RzBuffer *buf, ut64 *offset, NE_resident_name_entry *entry) {
-	return ne_parse_pascal_string(buf, offset, &entry->name) &&
-		rz_buf_read_le16_offset(buf, offset, &entry->ordinal_number);
+	if (!ne_parse_pascal_string(buf, offset, &entry->name)) {
+		return false;
+	}
+	if (!rz_buf_read_le16_offset(buf, offset, &entry->ordinal_number)) {
+		RZ_FREE(entry->name);
+		return false;
+	}
+	return true;
 }
 
 static bool ne_parse_resident_name_table(RzVector /*<NE_resident_name_entry>*/ *entries, RzBuffer *buf, ut64 offset) {
@@ -1066,6 +1095,10 @@ static bool ne_read_segment_entries(RzBuffer *buf, ne_t *bin) {
 			RZ_LOG_ERROR("ne: failed to parse NE_segment_entry segment indicator\n");
 			return false;
 		}
+		if (rz_vector_len(bin->segment_entries) + entry_count > UT16_MAX) {
+			RZ_LOG_WARN("ne: entry table is longer than the largest ordinal, skipping the remainder\n");
+			break;
+		}
 		if (!ne_read_segment_entries_by_count(buf, bin, &offset, entry_count, segment_indicator)) {
 			RZ_LOG_ERROR("ne: failed to parse NE_segment_entry segment indicator\n");
 			return false;
@@ -1121,7 +1154,7 @@ static bool ne_buf_init(RzBuffer *buf, ne_t *bin) {
 	if (bin->ne_header->FileAlnSzShftCnt > 31) {
 		return false;
 	}
-	bin->alignment = 1 << bin->ne_header->FileAlnSzShftCnt;
+	bin->alignment = 1u << bin->ne_header->FileAlnSzShftCnt;
 	if (!bin->alignment) {
 		bin->alignment = 1 << 9;
 	}
