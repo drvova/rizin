@@ -70,8 +70,7 @@ static ut64 get_entrypoint(RzBinFile *arch) {
 	ut64 result;
 	int addr;
 	for (addr = 0x8; addr <= 0x10; addr += 0x4) {
-		rz_buf_read_at(buf, addr, &b, sizeof(b));
-		if (pyc_is_code(b, pyc->version.magic)) {
+		if (rz_buf_read8_at(buf, addr, &b) && pyc_is_code(b, pyc->version.magic)) {
 			pyc->code_start_offset = addr;
 			rz_buf_seek(buf, addr + 1, RZ_BUF_SET);
 			if ((result = get_code_object_addr(pyc, buf, pyc->version.magic)) == 0) {

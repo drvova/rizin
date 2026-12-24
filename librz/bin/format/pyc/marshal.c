@@ -10,6 +10,7 @@
 
 #define PYC_MAX_DEPTH    2000 ///< nested objects, same limit as in CPython
 #define PYC_NAMES_BUDGET (64ull << 20) ///< bytes for all names of the functions
+#define PYC_LISTS_BUDGET (1ull << 20) ///< elements of the lists of all functions
 #define PYC_LONG_SHIFT   15 ///< bits per digit of a long
 
 /**
@@ -41,6 +42,7 @@ typedef struct {
 	pyc_object *none;
 	pyc_object *empty_tuple;
 	ut64 names_budget; ///< bytes which names of functions can still take
+	ut64 lists_budget; ///< elements which lists of functions can still have
 } PycReader;
 
 static bool get_object(PycReader *r, pyc_object **object);
@@ -450,12 +452,28 @@ static pyc_object *get_ref_object(PycReader *r) {
 }
 
 /**
+ * \brief Counts the elements of a list which is read for a function.
+ *
+ * Many functions can refer to the same list, only such files reach the limit.
+ */
+static bool take_list(PycReader *r, const RzList /*<pyc_object *>*/ *list) {
+	const ut32 length = rz_list_length(list);
+	if (length > r->lists_budget) {
+		RZ_LOG_ERROR("Lists of the code objects are too long\n");
+		return false;
+	}
+	r->lists_budget -= length;
+	return true;
+}
+
+/**
  * \brief Splits the names of all variables of a function by their kind (>= 3.11.0).
  */
 static bool extract_variables_from_localsplus(PycReader *r, pyc_code_object *cobj) {
 	const pyc_object *names = cobj->localsplusnames;
 	const pyc_object *kinds = cobj->localspluskinds;
-	if (!names || !is_list_type(names->type) || !kinds || kinds->type != TYPE_STRING) {
+	if (!names || !is_list_type(names->type) || !kinds || kinds->type != TYPE_STRING ||
+		!take_list(r, names->data)) {
 		return false;
 	}
 	cobj->varnames = new_object(r, names->type, rz_list_new());
@@ -491,12 +509,16 @@ static bool extract_variables_from_localsplus(PycReader *r, pyc_code_object *cob
  * \brief Returns \p object if it is a list of names, an empty one otherwise.
  *
  * Users of the code objects read the lists without looking at the types.
+ * \return NULL if the lists of all code objects are too long
  */
 static pyc_object *check_names(PycReader *r, pyc_object *object) {
 	if (!object || !is_list_type(object->type)) {
 		return r->empty_tuple;
 	}
 	const RzList *names = object->data;
+	if (!take_list(r, names)) {
+		return NULL;
+	}
 	RzListIter *iter;
 	const pyc_object *name;
 	rz_list_foreach (names, iter, name) {
@@ -586,7 +608,9 @@ static pyc_object *get_code_object(PycReader *r, pyc_marshal_type type) {
 	cobj->cellvars = check_names(r, cobj->cellvars);
 	cobj->filename = check_name(r, cobj->filename);
 	cobj->name = check_name(r, cobj->name);
-	return cobj->filename && cobj->name ? ret : NULL;
+	const bool is_complete = cobj->names && cobj->varnames && cobj->freevars && cobj->cellvars &&
+		cobj->filename && cobj->name;
+	return is_complete ? ret : NULL;
 }
 
 static pyc_object *get_object_of_type(PycReader *r, ut8 type) {
@@ -703,6 +727,7 @@ static bool init_reader(PycReader *r, RzBinPycObj *pyc, RzBuffer *buffer, ut32 m
 		.offset = rz_buf_tell(buffer),
 		.size = rz_buf_size(buffer),
 		.names_budget = PYC_NAMES_BUDGET,
+		.lists_budget = RZ_MAX(PYC_LISTS_BUDGET, rz_buf_size(buffer)),
 		.layout = {
 			.v10_to_12 = magic_int_within(magic, 39170, 16679, &error),
 			.v13_to_22 = magic_int_within(magic, 11913, 60718, &error),
@@ -787,6 +812,10 @@ static bool extract_sections_symbols(PycReader *r, const pyc_object *obj, RzPVec
 		rz_bin_symbol_free(symbol);
 	}
 	const RzList *constants = cobj->consts->data;
+	if (!take_list(r, constants)) {
+		free(name);
+		return true;
+	}
 	RzListIter *iter;
 	const pyc_object *constant;
 	rz_list_foreach (constants, iter, constant) {

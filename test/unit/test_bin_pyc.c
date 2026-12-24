@@ -677,6 +677,85 @@ static bool test_pyc_long_names(void) {
 	mu_end;
 }
 
+/** The bytes behind the end of a file are no code object */
+static bool test_pyc_header_only(void) {
+	RzBin *bin = new_bin();
+	Writer w = start(PYC_2_7);
+	RzBuffer *buf = rz_buf_new_with_bytes(w.data, w.len);
+	rz_buf_set_overflow_byte(buf, 'c');
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	opt.pluginname = "pyc";
+	opt.filename = "test";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	rz_buf_free(buf);
+	mu_assert_notnull(bf, "file");
+	const RzBinAddr *entry = rz_pvector_at(bf->o->entries, 0);
+	mu_assert_eq(entry->paddr, 0, "no entry");
+	rz_bin_file_delete(bin, bf);
+	free(w.data);
+	free_bin(bin);
+	mu_end;
+}
+
+/** Functions which refer to the same long list must not take the square of the file size */
+static bool test_pyc_shared_lists(void) {
+	const ut32 names = 20000;
+	const ut32 versions[] = { PYC_3_8, PYC_3_14 };
+	RzBin *bin = new_bin();
+	for (size_t v = 0; v < RZ_ARRAY_SIZE(versions); v++) {
+		for (ut32 functions = 10; functions <= 200; functions += 190) {
+			Writer w = start(versions[v]);
+			put_code_start(&w, 'c');
+			put_number(&w, '(', functions + 3);
+			put(&w, "\xfa\x01n", 3); // the objects 0 to 2: a name, a list of names and their kinds
+			put_number(&w, '(' | 0x80, names);
+			for (ut32 i = 0; i < names; i++) {
+				put_number(&w, 'r', 0);
+			}
+			put_number(&w, 's' | 0x80, names);
+			for (ut32 i = 0; i < names; i++) {
+				put8(&w, RZ_PYC_CO_FAST_LOCAL);
+			}
+			for (ut32 i = 0; i < functions; i++) {
+				put_code_start(&w, 'c');
+				put_number(&w, '(', 0);
+				put_number(&w, '(', 0);
+				put_number(&w, 'r', 1);
+				if (versions[v] == PYC_3_14) {
+					put_number(&w, 'r', 2);
+				} else {
+					put_number(&w, '(', 0);
+					put_number(&w, '(', 0);
+				}
+				put_text(&w, 's', "file.py");
+				put_text(&w, 's', "f");
+				if (versions[v] == PYC_3_14) {
+					put_text(&w, 's', "f");
+				}
+				put32(&w, 1);
+				put_text(&w, 's', "");
+				if (versions[v] == PYC_3_14) {
+					put_text(&w, 's', "");
+				}
+			}
+			put_code_end(&w, 's', "main");
+			RzBinFile *bf = open_data(bin, &w, w.len);
+			mu_assert_notnull(bf, "file");
+			const bool is_valid = functions == 10;
+			mu_assert_eq(rz_list_length(code_objects(bf)), is_valid ? functions + 1 : 0, "functions within the limit");
+			if (is_valid) {
+				const pyc_code_object *cobj = rz_list_get_n(code_objects(bf), functions);
+				mu_assert_eq(rz_list_length(cobj->varnames->data), names, "variables");
+			}
+			rz_bin_file_delete(bin, bf);
+			free(w.data);
+		}
+	}
+	free_bin(bin);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_pyc_layout);
 	mu_run_test(test_pyc_versions);
@@ -688,6 +767,8 @@ static int all_tests(void) {
 	mu_run_test(test_pyc_nesting);
 	mu_run_test(test_pyc_repeated_code);
 	mu_run_test(test_pyc_long_names);
+	mu_run_test(test_pyc_header_only);
+	mu_run_test(test_pyc_shared_lists);
 	return tests_passed != tests_run;
 }
 
