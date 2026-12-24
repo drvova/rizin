@@ -9,8 +9,8 @@ static void process_objc_symbol(RzBinObject *o, RzBinSymbol *symbol) {
 		char *dot = strchr(symbol->dname, '.');
 		if (!dot) {
 			return;
-		} else if (IS_UPPER(symbol->name[0])) {
-			symbol->classname = rz_str_ndup(symbol->name, dot - symbol->name);
+		} else if (IS_UPPER(symbol->dname[0])) {
+			symbol->classname = rz_str_ndup(symbol->dname, dot - symbol->dname);
 		} else if (IS_UPPER(dot[1])) {
 			dot++;
 			char *next_dot = strchr(dot, '.');

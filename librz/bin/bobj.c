@@ -15,25 +15,18 @@
 RZ_IPI void rz_bin_string_decode_base64(RZ_NONNULL RzBinString *bstr) {
 	rz_return_if_fail(bstr);
 
-	char *decoded = bstr->string;
-	do {
-		// ensure to decode base64 strings encoded multiple times.
-		char *tmp = (char *)rz_base64_decode_dyn(decoded, -1);
-		if (!tmp || !rz_str_is_printable(tmp)) {
-			free(tmp);
-			break;
+	// ensure to decode base64 strings encoded multiple times.
+	while (RZ_STR_ISNOTEMPTY(bstr->string)) {
+		char *decoded = (char *)rz_base64_decode_dyn(bstr->string, -1);
+		if (RZ_STR_ISEMPTY(decoded) || !rz_str_is_printable(decoded)) {
+			free(decoded);
+			return;
 		}
-		free(decoded);
-		decoded = tmp;
-	} while (1);
-
-	if (decoded == bstr->string) {
-		return;
+		free(bstr->string);
+		bstr->string = decoded;
+		bstr->length = strlen(decoded);
+		bstr->type = RZ_STRING_ENC_UTF8;
 	}
-	free(bstr->string);
-	bstr->string = decoded;
-	bstr->length = strlen(decoded);
-	bstr->type = RZ_STRING_ENC_UTF8;
 }
 
 RZ_API void rz_bin_mem_free(RZ_NULLABLE void *data) {
@@ -160,7 +153,7 @@ RZ_API RzBinReloc *rz_bin_reloc_storage_get_reloc_in(RzBinRelocStorage *storage,
 		return NULL;
 	}
 	RzBinReloc *r = storage->relocs[i];
-	return r->vaddr >= vaddr && r->vaddr < vaddr + size ? r : NULL;
+	return r->vaddr >= vaddr && r->vaddr - vaddr < size ? r : NULL;
 }
 
 static int reloc_target_vaddr_cmp(ut64 ref, RzBinReloc *reloc) {
@@ -401,6 +394,7 @@ RZ_API RZ_BORROW RzBinSymbol *rz_bin_object_add_method(RZ_NONNULL RzBinObject *o
 		}
 		if (symbol->vaddr == UT64_MAX && vaddr != UT64_MAX) {
 			symbol->vaddr = vaddr;
+			ht_up_insert(o->vaddr_to_class_method, vaddr, symbol);
 		}
 		return symbol;
 	}
@@ -415,6 +409,10 @@ RZ_API RZ_BORROW RzBinSymbol *rz_bin_object_add_method(RZ_NONNULL RzBinObject *o
 	}
 	symbol->classname = rz_str_dup(klass);
 
+	if (!c->methods && !(c->methods = rz_list_newf((RzListFree)rz_bin_symbol_free))) {
+		rz_bin_symbol_free(symbol);
+		return NULL;
+	}
 	if (!c->methods->sorted) {
 		rz_list_sort(c->methods, (RzListComparator)bin_compare_method, NULL);
 	}
@@ -493,6 +491,10 @@ RZ_API RZ_BORROW RzBinClassField *rz_bin_object_add_field(RZ_NONNULL RzBinObject
 		return NULL;
 	}
 
+	if (!c->fields && !(c->fields = rz_list_newf((RzListFree)rz_bin_class_field_free))) {
+		rz_bin_class_field_free(field);
+		return NULL;
+	}
 	if (!c->fields->sorted) {
 		rz_list_sort(c->fields, (RzListComparator)bin_compare_class_field, NULL);
 	}
@@ -518,7 +520,7 @@ RZ_IPI RzBinObject *rz_bin_object_new(RzBinFile *bf, RzBinPlugin *plugin, RzBinO
 		// no loadaddr means 0 loadaddr
 		o->opts.loadaddr = 0;
 	}
-	o->obj_size = (bytes_sz >= sz + offset) ? sz : 0;
+	o->obj_size = (offset <= bytes_sz && sz <= bytes_sz - offset) ? sz : 0;
 	o->boffset = offset;
 	o->regstate = NULL;
 	o->baddr_shift = 0;
@@ -653,7 +655,7 @@ RZ_API ut64 rz_bin_object_get_vaddr(RzBinObject *o, ut64 paddr, ut64 vaddr) {
 		if (o->info->bits == 16) {
 			RzBinSection *s = rz_bin_get_section_at(o, paddr, false);
 			// autodetect thumb
-			if (s && (s->perm & RZ_PERM_X) && strstr(s->name, "text")) {
+			if (s && (s->perm & RZ_PERM_X) && s->name && strstr(s->name, "text")) {
 				if (!strcmp(o->info->arch, "arm") && (vaddr & 1)) {
 					vaddr = (vaddr >> 1) << 1;
 				}
@@ -842,7 +844,7 @@ RZ_API bool rz_bin_object_is_big_endian(RZ_NONNULL RzBinObject *obj) {
 RZ_API bool rz_bin_object_is_static(RZ_NONNULL RzBinObject *obj) {
 	rz_return_val_if_fail(obj, false);
 	if (obj->libs && rz_pvector_len(obj->libs) > 0) {
-		return RZ_BIN_DBG_STATIC & obj->info->dbg_info;
+		return obj->info && (RZ_BIN_DBG_STATIC & obj->info->dbg_info);
 	}
 	return true;
 }
@@ -851,6 +853,17 @@ static void bin_section_map_fini(void *e, void *user) {
 	(void)user;
 	RzBinSectionMap *bsm = (RzBinSectionMap *)e;
 	rz_pvector_fini(&bsm->sections);
+}
+
+/**
+ * \brief Check if the section is in the segment completely, also if this ends at the end of the address space
+ */
+static bool section_in_segment(const RzBinSection *section, const RzBinSection *segment) {
+	if (section->vaddr < segment->vaddr) {
+		return false;
+	}
+	ut64 delta = section->vaddr - segment->vaddr;
+	return delta <= segment->size && section->vsize <= segment->size - delta;
 }
 
 /**
@@ -888,7 +901,6 @@ RZ_API RZ_OWN RzVector /*<RzBinSectionMap>*/ *rz_bin_object_sections_mapping_lis
 		if (segment->vaddr == UT64_MAX) {
 			continue;
 		}
-		RzInterval segment_itv = (RzInterval){ segment->vaddr, segment->size };
 		RzListIter *iter2;
 
 		RzBinSectionMap map;
@@ -899,8 +911,7 @@ RZ_API RZ_OWN RzVector /*<RzBinSectionMap>*/ *rz_bin_object_sections_mapping_lis
 			if (section->vaddr == UT64_MAX) {
 				continue;
 			}
-			RzInterval section_itv = (RzInterval){ section->vaddr, section->vsize };
-			if (rz_itv_begin(section_itv) >= rz_itv_begin(segment_itv) && rz_itv_end(section_itv) <= rz_itv_end(segment_itv) && section->name[0]) {
+			if (section_in_segment(section, segment) && RZ_STR_ISNOTEMPTY(section->name)) {
 				rz_pvector_push(&map.sections, section);
 			}
 		}
@@ -1073,8 +1084,17 @@ RZ_API bool rz_bin_string_database_add(RZ_NONNULL RzBinStrDb *db, RZ_NONNULL RzB
 	return true;
 }
 
+static void remove_string_at(HtUP /*<ut64, RzBinString *>*/ *strings, ut64 address, const RzBinString *bstr) {
+	// The address can belong to another string by now.
+	if (ht_up_find(strings, address, NULL) == bstr) {
+		ht_up_delete(strings, address);
+	}
+}
+
 /**
- * \brief Return true if the given \p address \p has been removed to the RzBinObject string database
+ * \brief Remove the string at the given \p address from the string database and free it
+ *
+ * \return true if there was a string
  */
 RZ_API bool rz_bin_string_database_remove(RZ_NONNULL RzBinStrDb *db, ut64 address, bool is_va) {
 	rz_return_val_if_fail(db, false);
@@ -1084,8 +1104,12 @@ RZ_API bool rz_bin_string_database_remove(RZ_NONNULL RzBinStrDb *db, ut64 addres
 		return false;
 	}
 
-	ht_up_delete(db->virt, bstr->vaddr);
-	ht_up_delete(db->phys, bstr->paddr);
+	remove_string_at(db->virt, bstr->vaddr, bstr);
+	remove_string_at(db->phys, bstr->paddr, bstr);
 	rz_pvector_remove_data(db->pvec, bstr);
+	RzPVectorFree free_string = (RzPVectorFree)db->pvec->v.free_user;
+	if (free_string) {
+		free_string(bstr);
+	}
 	return true;
 }

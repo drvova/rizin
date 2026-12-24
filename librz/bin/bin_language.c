@@ -117,6 +117,9 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 		rz_pvector_foreach (o->imports, vec_it) {
 			imp = *vec_it;
 			const char *name = imp->name;
+			if (!name) {
+				continue;
+			}
 			if (!strcmp(name, "_NSConcreteGlobalBlock")) {
 				is_blocks = true;
 			} else if (!strncmp(name, "objc_", 5)) {
