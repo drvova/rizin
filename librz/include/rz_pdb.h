@@ -72,7 +72,7 @@ typedef struct {
 typedef struct
 {
 	RzList /*<OmapEntry *>*/ *entries;
-	ut64 *froms;
+	ut64 *froms; ///< source addresses of all entries, followed by the targets
 } RzPdbOmapStream;
 
 // PE Stream

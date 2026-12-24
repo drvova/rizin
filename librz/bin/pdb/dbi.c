@@ -4,16 +4,19 @@
 
 #include "pdb.h"
 
+static void module_free(void *data) {
+	PDB_DBIModule *m = data;
+	if (!m) {
+		return;
+	}
+	free(m->module_name);
+	free(m->object_file_name);
+	free(m);
+}
+
 RZ_IPI void dbi_stream_free(RzPdbDbiStream *stream) {
 	if (!stream) {
 		return;
-	}
-	void **it;
-	rz_pvector_foreach (stream->modules, it) {
-		PDB_DBIModule *m = *it;
-		RZ_FREE(m->module_name);
-		RZ_FREE(m->object_file_name);
-		RZ_FREE(m);
 	}
 	rz_pvector_free(stream->modules);
 	free(stream);
@@ -87,7 +90,7 @@ static bool parse_dbi_dbg_header(RzPdbDbiStream *s, RzBuffer *buf) {
 }
 
 static bool modules_parse(RzPdbDbiStream *s, RzBuffer *stream_buffer) {
-	s->modules = rz_pvector_new(NULL);
+	s->modules = rz_pvector_new(module_free);
 	if (!s->modules) {
 		return false;
 	}
@@ -100,7 +103,7 @@ static bool modules_parse(RzPdbDbiStream *s, RzBuffer *stream_buffer) {
 		PDB_DBIModule *m = RZ_NEW0(PDB_DBIModule);
 		if (!(m && PDB_DBIModule_parse(b, m) &&
 			    buf_align(b, 4))) {
-			free(m);
+			module_free(m);
 			goto err;
 		}
 		rz_pvector_push(s->modules, m);

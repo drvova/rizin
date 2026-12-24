@@ -147,6 +147,12 @@ static RzPVector /*<RzPdbMsfStream *>*/ *pdb7_extract_streams(RzPdb *pdb, RzPdbM
 		stream->stream_size = msd->StreamSizes[i];
 		stream->blocks_num = count_blocks(stream->stream_size, pdb->super_block->block_size);
 		if (!stream->stream_size) {
+			stream->stream_data = rz_buf_new_with_bytes(NULL, 0);
+			if (!stream->stream_data) {
+				RZ_FREE(stream);
+				rz_pvector_free(streams);
+				goto error_memory;
+			}
 			rz_pvector_set(streams, stream->stream_idx, stream);
 			continue;
 		}
@@ -184,10 +190,20 @@ error_memory:
 	return NULL;
 }
 
+/**
+ * Whether the streams have more blocks than the file, whose size limits the memory for all
+ * streams that way. Stream 0 is an old directory, the blocks of which can be in use again.
+ */
+static bool has_shared_blocks(const RzPdb *pdb, const RzPdbMsfStreamDirectory *msd, ut64 total_blocks) {
+	const RzPdbMsfSuperBlock *super_block = pdb->super_block;
+	const ut64 old_blocks = msd->NumStreams ? count_blocks(msd->StreamSizes[0], super_block->block_size) : 0;
+	return old_blocks > super_block->num_blocks || total_blocks - old_blocks > super_block->num_blocks;
+}
+
 static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 	// Get block map
 	ut32 block_num = count_blocks(pdb->super_block->num_directory_bytes, pdb->super_block->block_size);
-	if (!block_num) {
+	if (!block_num || block_num > pdb->super_block->num_blocks) {
 		RZ_LOG_ERROR("Error block map size.\n");
 		goto error;
 	}
@@ -202,7 +218,7 @@ static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 			RZ_FREE(block_map);
 			goto error;
 		}
-		if (block_idx > pdb->super_block->num_blocks) {
+		if (block_idx >= pdb->super_block->num_blocks) {
 			RZ_LOG_ERROR("Error block index.\n");
 			RZ_FREE(block_map);
 			goto error;
@@ -210,7 +226,7 @@ static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 		block_map[i] = block_idx;
 	}
 
-	ut32 stream_directory_len = block_num * pdb->super_block->block_size;
+	size_t stream_directory_len = (size_t)block_num * pdb->super_block->block_size;
 	ut8 *stream_directory = (ut8 *)malloc(stream_directory_len);
 	if (!stream_directory) {
 		RZ_FREE(block_map);
@@ -279,7 +295,7 @@ static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 	}
 	//				NumStreams 						StreamsSizes 				StreamsBlockMap
 	ut64 msd_size = dir_header_bytes + total_blocks * sizeof(ut32);
-	if (msd_size != pdb->super_block->num_directory_bytes) {
+	if (msd_size != pdb->super_block->num_directory_bytes || has_shared_blocks(pdb, msd, total_blocks)) {
 		RZ_LOG_ERROR("Error stream directory size.\n");
 		rz_buf_free(msd->sd);
 		RZ_FREE(msd->StreamSizes);

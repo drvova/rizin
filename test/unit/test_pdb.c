@@ -3,6 +3,7 @@
 
 #include <rz_pdb.h>
 #include <rz_endian.h>
+#include "../../librz/bin/pdb/pdb.h"
 #include "minunit.h"
 
 // Regression cluster for the PDB TPI NULL-data crash.
@@ -250,6 +251,573 @@ bool test_pdb_omap_and_pe_streams(void) {
 	mu_end;
 }
 
+#define MSF_BLOCK_SIZE 4096
+
+typedef struct {
+	const ut8 *data;
+	ut32 size;
+} TestStream;
+
+static void write_msf_header(ut8 *raw, ut32 block_size, ut32 num_blocks, ut32 directory_size, ut32 map_block) {
+	memcpy(raw, PDB_SIGNATURE, PDB_SIGNATURE_LEN);
+	rz_write_le32(raw + 32, block_size);
+	rz_write_le32(raw + 36, 1);
+	rz_write_le32(raw + 40, num_blocks);
+	rz_write_le32(raw + 44, directory_size);
+	rz_write_le32(raw + 52, map_block);
+}
+
+static ut32 msf_blocks(ut32 size) {
+	return (size + MSF_BLOCK_SIZE - 1) / MSF_BLOCK_SIZE;
+}
+
+/**
+ * A file with the given streams. The directory has to fit into one block.
+ */
+static RzBuffer *msf_new(const TestStream *streams, ut32 count) {
+	ut32 blocks = 0;
+	for (ut32 i = 0; i < count; i++) {
+		blocks += msf_blocks(streams[i].size);
+	}
+	const ut32 total = 4 + blocks;
+	ut8 *raw = RZ_NEWS0(ut8, (size_t)total * MSF_BLOCK_SIZE);
+	write_msf_header(raw, MSF_BLOCK_SIZE, total, 4 + (count + blocks) * 4, 2);
+	rz_write_le32(raw + 2 * MSF_BLOCK_SIZE, 3);
+	ut8 *directory = raw + 3 * MSF_BLOCK_SIZE;
+	rz_write_le32(directory, count);
+	ut8 *map = directory + 4 + count * 4;
+	ut32 block = 4;
+	for (ut32 i = 0; i < count; i++) {
+		rz_write_le32(directory + 4 + i * 4, streams[i].size);
+		if (streams[i].size) {
+			memcpy(raw + block * MSF_BLOCK_SIZE, streams[i].data, streams[i].size);
+		}
+		for (ut32 j = msf_blocks(streams[i].size); j; j--, map += 4) {
+			rz_write_le32(map, block++);
+		}
+	}
+	RzBuffer *b = rz_buf_new_with_bytes(raw, (ut64)total * MSF_BLOCK_SIZE);
+	free(raw);
+	return b;
+}
+
+// Fields of the header at the end of the DBI stream
+enum {
+	DBG_OMAP_TO_SRC = 3,
+	DBG_OMAP_FROM_SRC = 4,
+	DBG_SECTION_HDR = 5,
+	DBG_SECTION_HDR_ORIG = 10,
+};
+
+typedef struct {
+	RzStrBuf types; ///< records of the TPI stream
+	ut32 types_count;
+	RzStrBuf modules; ///< of the DBI stream
+	ut16 symbols; ///< index of the stream with the global symbols
+	ut16 dbg[11];
+	TestStream extra[5]; ///< the streams from index 4 on
+} TestPdb;
+
+static void test_pdb_init(TestPdb *t) {
+	memset(t, 0, sizeof(*t));
+	rz_strbuf_init(&t->types);
+	rz_strbuf_init(&t->modules);
+	t->symbols = UT16_MAX;
+	memset(t->dbg, 0xff, sizeof(t->dbg));
+}
+
+static void test_pdb_add_type(TestPdb *t, const ut8 *record, ut16 size) {
+	ut8 length[2];
+	rz_write_le16(length, size);
+	rz_strbuf_append_n(&t->types, (const char *)length, sizeof(length));
+	rz_strbuf_append_n(&t->types, (const char *)record, size);
+	t->types_count++;
+}
+
+#define TPI_HEADER_SIZE 56
+#define DBI_HEADER_SIZE 64
+
+static RzPdb *test_pdb_open(TestPdb *t) {
+	ut8 info[28] = { 0 };
+	rz_write_le32(info, VC70);
+
+	const ut32 tpi_size = TPI_HEADER_SIZE + t->types.len;
+	ut8 *tpi = RZ_NEWS0(ut8, tpi_size);
+	rz_write_le32(tpi, V80);
+	rz_write_le32(tpi + 4, TPI_HEADER_SIZE);
+	rz_write_le32(tpi + 8, 0x1000);
+	rz_write_le32(tpi + 12, 0x1000 + t->types_count);
+	memcpy(tpi + TPI_HEADER_SIZE, rz_strbuf_get(&t->types), t->types.len);
+
+	const ut32 dbi_size = DBI_HEADER_SIZE + t->modules.len + sizeof(t->dbg);
+	ut8 *dbi = RZ_NEWS0(ut8, dbi_size);
+	rz_write_le16(dbi + 20, t->symbols);
+	rz_write_le32(dbi + 24, t->modules.len);
+	memcpy(dbi + DBI_HEADER_SIZE, rz_strbuf_get(&t->modules), t->modules.len);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(t->dbg); i++) {
+		rz_write_le16(dbi + DBI_HEADER_SIZE + t->modules.len + i * 2, t->dbg[i]);
+	}
+
+	TestStream streams[4 + RZ_ARRAY_SIZE(t->extra)] = {
+		{ NULL, 0 }, { info, sizeof(info) }, { tpi, tpi_size }, { dbi, dbi_size }
+	};
+	memcpy(streams + 4, t->extra, sizeof(t->extra));
+	RzPdb *pdb = rz_bin_pdb_parse_from_buf(msf_new(streams, RZ_ARRAY_SIZE(streams)));
+	free(tpi);
+	free(dbi);
+	rz_strbuf_fini(&t->types);
+	rz_strbuf_fini(&t->modules);
+	return pdb;
+}
+
+/**
+ * A file with a single type at index 0x1000.
+ */
+static RzPdb *open_with_type(const ut8 *record, ut16 size) {
+	TestPdb t;
+	test_pdb_init(&t);
+	test_pdb_add_type(&t, record, size);
+	return test_pdb_open(&t);
+}
+
+bool test_pdb_directory_size_overflow(void) {
+	// The size of the 0x100000 blocks of the directory is 0 in 32 bits
+	const ut32 block_size = 0x1000;
+	const ut32 num_blocks = 0x402;
+	ut8 *raw = RZ_NEWS0(ut8, (size_t)num_blocks * block_size);
+	write_msf_header(raw, block_size, num_blocks, UT32_MAX, 2);
+	RzBuffer *buf = rz_buf_new_with_bytes(raw, (ut64)num_blocks * block_size);
+	free(raw);
+	mu_assert_null(rz_bin_pdb_parse_from_buf(buf), "directory larger than the file");
+	mu_end;
+}
+
+bool test_pdb_repeated_blocks(void) {
+	// 64 streams with the 6 blocks of the file, more than the file has
+	enum { count = 64,
+		blocks = 6 };
+	ut8 raw[blocks * MSF_BLOCK_SIZE * 2] = { 0 };
+	const ut32 directory_size = 4 + count * 4 + 3 * 4 + (count - 4) * blocks * 4;
+	mu_assert_true(directory_size <= 4 * MSF_BLOCK_SIZE, "size of the directory");
+	write_msf_header(raw, MSF_BLOCK_SIZE, blocks * 2, directory_size, 2);
+	for (ut32 i = 0; i < 4; i++) {
+		rz_write_le32(raw + 2 * MSF_BLOCK_SIZE + i * 4, 3 + i);
+	}
+	ut8 *directory = raw + 3 * MSF_BLOCK_SIZE;
+	rz_write_le32(directory, count);
+	ut8 *map = directory + 4 + count * 4;
+	const ut32 sizes[] = { 0, 28, TPI_HEADER_SIZE, DBI_HEADER_SIZE + 22 };
+	for (ut32 i = 0; i < count; i++) {
+		const ut32 size = i < 4 ? sizes[i] : blocks * MSF_BLOCK_SIZE;
+		rz_write_le32(directory + 4 + i * 4, size);
+		for (ut32 j = 0; j < msf_blocks(size); j++, map += 4) {
+			rz_write_le32(map, i < 4 ? 6 + i : j);
+		}
+	}
+	rz_write_le32(raw + 7 * MSF_BLOCK_SIZE, VC70);
+	rz_write_le32(raw + 8 * MSF_BLOCK_SIZE + 4, TPI_HEADER_SIZE);
+	memset(raw + 9 * MSF_BLOCK_SIZE + DBI_HEADER_SIZE, 0xff, 22);
+	rz_write_le16(raw + 9 * MSF_BLOCK_SIZE + 20, UT16_MAX);
+	RzPdb *pdb = rz_bin_pdb_parse_from_buf(rz_buf_new_with_bytes(raw, sizeof(raw)));
+	mu_assert_null(pdb, "streams with more blocks than the file");
+	mu_end;
+}
+
+bool test_pdb_empty_streams(void) {
+	// Must not depend on the checks of rz_buf, which RZ_CHECKS_LEVEL can disable
+	TestPdb t;
+	test_pdb_init(&t);
+	t.symbols = 4;
+	t.dbg[DBG_SECTION_HDR] = 5;
+	t.dbg[DBG_OMAP_FROM_SRC] = 6;
+	RzPdb *pdb = test_pdb_open(&t);
+	mu_assert_notnull(pdb, "parse");
+	for (ut32 i = 4; i < 7; i++) {
+		RzPdbMsfStream *stream = rz_pvector_at(pdb->streams, i);
+		mu_assert_notnull(stream->stream_data, "an empty stream has a buffer");
+		mu_assert_eq(rz_buf_size(stream->stream_data), 0, "size");
+	}
+	mu_assert_notnull(pdb->s_gdata, "symbols");
+	mu_assert_eq(rz_pvector_len(pdb->s_gdata->global_symbols), 0, "no symbols");
+	mu_assert_eq(rz_list_length(pdb->s_pe->sections_hdrs), 0, "no sections");
+	mu_assert_eq(rz_list_length(pdb->s_omap->entries), 0, "no entries");
+	rz_bin_pdb_free(pdb);
+	mu_end;
+}
+
+bool test_pdb_module_truncated_name(void) {
+	// The second name has no end. The first one must be released, which LeakSanitizer checks
+	TestPdb t;
+	test_pdb_init(&t);
+	ut8 module[80] = { 0 };
+	strcpy((char *)module + 64, "module");
+	memset(module + 71, 'x', sizeof(module) - 71);
+	rz_strbuf_append_n(&t.modules, (const char *)module, sizeof(module));
+	// The debug header follows, which is not part of the modules
+	mu_assert_null(test_pdb_open(&t), "module without the end of a name");
+	mu_end;
+}
+
+bool test_pdb_vftable(void) {
+	ut8 record[] = {
+		0x1d, 0x15, // LF_VFTABLE
+		0x01, 0x10, 0, 0, // class
+		0x02, 0x10, 0, 0, // base
+		8, 0, 0, 0, // offset
+		10, 0, // size of the names
+		'a', 'b', 0, 'c', 0, 0xf3, 0xf2, 0xf1
+	};
+	RzPdb *pdb = open_with_type(record, sizeof(record));
+	mu_assert_notnull(pdb, "parse");
+	RzPdbTpiType *type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+	mu_assert_eq(type->kind, TpiKind_VFTABLE, "kind");
+	Tpi_LF_Vftable *vft = type->data;
+	mu_assert_eq(rz_pvector_len(&vft->method_names), 2, "names");
+	mu_assert_streq(rz_pvector_at(&vft->method_names, 0), "ab", "first name");
+	mu_assert_streq(rz_pvector_at(&vft->method_names, 1), "c", "second name");
+	rz_bin_pdb_free(pdb);
+
+	// The parser must end if a name has no end
+	record[sizeof(record) - 4] = 'd';
+	record[sizeof(record) - 3] = 'e';
+	record[sizeof(record) - 2] = 'f';
+	record[sizeof(record) - 1] = 'g';
+	pdb = open_with_type(record, sizeof(record));
+	mu_assert_notnull(pdb, "parse");
+	type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+	mu_assert_eq(type->kind, TpiKind_INVALID, "kind");
+	rz_bin_pdb_free(pdb);
+	mu_end;
+}
+
+bool test_pdb_members_of_other_type(void) {
+	// The list of the members refers to a simple type, and then to the structure itself
+	const ut32 indices[] = { 0x74, 0x1000 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(indices); i++) {
+		ut8 record[] = {
+			0x05, 0x15, // LF_STRUCTURE
+			1, 0, // count
+			0, 0, // properties
+			0, 0, 0, 0, // fields
+			0, 0, 0, 0,
+			0, 0, 0, 0,
+			4, 0, // size
+			's', 0
+		};
+		rz_write_le32(record + 6, indices[i]);
+		RzPdb *pdb = open_with_type(record, sizeof(record));
+		mu_assert_notnull(pdb, "parse");
+		RzPdbTpiType *type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+		mu_assert_eq(type->kind, TpiKind_CLASS, "kind");
+		mu_assert_null(rz_bin_pdb_get_type_members(pdb->s_tpi, type), "not a list of members");
+		rz_bin_pdb_free(pdb);
+	}
+	mu_end;
+}
+
+bool test_pdb_nested_field_lists(void) {
+	// Each field list is the only member of the previous one
+	enum { size = 0xfffe };
+	ut8 *record = malloc(size);
+	for (ut32 i = 0; i < size; i += 2) {
+		rz_write_le16(record + i, LF_FIELDLIST);
+	}
+	RzPdb *pdb = open_with_type(record, size);
+	free(record);
+	mu_assert_notnull(pdb, "parse");
+	RzPdbTpiType *type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+	mu_assert_notnull(type, "type");
+	mu_assert_eq(type->kind, TpiKind_INVALID, "a field list is no member");
+	rz_bin_pdb_free(pdb);
+	mu_end;
+}
+
+bool test_pdb_pascal_strings(void) {
+	const ut8 record[] = {
+		0x03, 0x12, // LF_FIELDLIST
+		0x05, 0x14, 3, 0, 0x74, 0, 0, 0, 0, 0, 3, 'f', 'o', 'o', // LF_MEMBER_ST
+		0x05, 0x14, 3, 0, 0x70, 0, 0, 0, 4, 0, 2, 'h', 'i', 0xf1, // LF_MEMBER_ST
+		0x03, 0x04, 3, 0, 7, 0, 1, 'e', // LF_ENUMERATE_ST
+	};
+	RzPdb *pdb = open_with_type(record, sizeof(record));
+	mu_assert_notnull(pdb, "parse");
+	RzPdbTpiType *type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+	RzPVector *members = rz_bin_pdb_get_type_members(pdb->s_tpi, type);
+	mu_assert_notnull(members, "members");
+	mu_assert_eq(rz_pvector_len(members), 3, "members");
+	mu_assert_streq(rz_bin_pdb_get_type_name(rz_pvector_at(members, 0)), "foo", "first name");
+	mu_assert_streq(rz_bin_pdb_get_type_name(rz_pvector_at(members, 1)), "hi", "second name");
+	mu_assert_eq(rz_bin_pdb_get_type_val(rz_pvector_at(members, 1)), 4, "offset");
+	mu_assert_streq(rz_bin_pdb_get_type_name(rz_pvector_at(members, 2)), "e", "third name");
+	mu_assert_eq(rz_bin_pdb_get_type_val(rz_pvector_at(members, 2)), 7, "value");
+	rz_bin_pdb_free(pdb);
+
+	// Shorter than its length
+	const ut8 truncated[] = { 0x05, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 5, 'a', 'b' };
+	pdb = open_with_type(truncated, sizeof(truncated));
+	mu_assert_notnull(pdb, "parse");
+	type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+	mu_assert_eq(type->kind, TpiKind_INVALID, "truncated name");
+	rz_bin_pdb_free(pdb);
+	mu_end;
+}
+
+bool test_pdb_attributes(void) {
+	ut8 structure[] = {
+		0x05, 0x15, // LF_STRUCTURE
+		1, 0, // count
+		0, 0, // properties
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // indices
+		4, 0, // size
+		's', 0, 'u', 0
+	};
+	for (ut32 bit = 0; bit < 16; bit++) {
+		rz_write_le16(structure + 4, 1 << bit);
+		RzPdb *pdb = open_with_type(structure, sizeof(structure));
+		mu_assert_notnull(pdb, "parse");
+		RzPdbTpiType *type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+		TpiCVProperty prop = ((Tpi_LF_Class *)type->data)->prop;
+		mu_assert_eq(prop.packed, bit == 0, "packed");
+		mu_assert_eq(prop.ctor, bit == 1, "ctor");
+		mu_assert_eq(prop.ovlops, bit == 2, "ovlops");
+		mu_assert_eq(prop.isnested, bit == 3, "isnested");
+		mu_assert_eq(prop.cnested, bit == 4, "cnested");
+		mu_assert_eq(prop.opassign, bit == 5, "opassign");
+		mu_assert_eq(prop.fwdref, bit == 7, "fwdref");
+		mu_assert_eq(prop.has_uniquename, bit == 9, "has_uniquename");
+		mu_assert_eq(prop.hfa, bit == 11 ? 1 : (bit == 12 ? 2 : 0), "hfa");
+		mu_assert_eq(prop.mocom, bit == 14 ? 1 : (bit == 15 ? 2 : 0), "mocom");
+		rz_bin_pdb_free(pdb);
+	}
+
+	// The low byte of the attributes is the calling convention
+	const ut8 procedure[] = { 0x08, 0x10, 3, 0, 0, 0, THISCALL, 0x02, 0, 0, 0, 0, 0, 0 };
+	RzPdb *pdb = open_with_type(procedure, sizeof(procedure));
+	mu_assert_notnull(pdb, "parse");
+	RzPdbTpiType *type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+	TpiCVFuncattr attr = ((Tpi_LF_Procedure *)type->data)->func_attr;
+	mu_assert_eq(attr.calling_convention, THISCALL, "calling convention");
+	mu_assert_eq(attr.cxxreturnudt, 0, "cxxreturnudt");
+	mu_assert_eq(attr.ctor, 1, "ctor");
+	mu_assert_eq(attr.ctorvbase, 0, "ctorvbase");
+	rz_bin_pdb_free(pdb);
+	mu_end;
+}
+
+bool test_pdb_arglist_count(void) {
+	const ut8 valid[] = { 0x01, 0x12, 2, 0, 0, 0, 0x74, 0, 0, 0, 0x70, 0, 0, 0 };
+	RzPdb *pdb = open_with_type(valid, sizeof(valid));
+	mu_assert_notnull(pdb, "parse");
+	RzPdbTpiType *type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+	mu_assert_eq(type->kind, TpiKind_ARGLIST, "kind");
+	Tpi_LF_Arglist *arglist = type->data;
+	mu_assert_eq(arglist->count, 2, "count");
+	mu_assert_eq(arglist->arg_type[1], 0x70, "second argument");
+	rz_bin_pdb_free(pdb);
+
+	// 4 bytes in 32 bits
+	ut8 record[] = { 0x01, 0x12, 1, 0, 0, 0x40, 0x74, 0, 0, 0, 0x74, 0, 0, 0, 0x74, 0, 0, 0 };
+	pdb = open_with_type(record, sizeof(record));
+	mu_assert_notnull(pdb, "parse");
+	type = rz_bin_pdb_get_type_by_index(pdb->s_tpi, 0x1000);
+	mu_assert_eq(type->kind, TpiKind_INVALID, "more arguments than the record has");
+	rz_bin_pdb_free(pdb);
+	mu_end;
+}
+
+bool test_pdb_omap_remap(void) {
+	ut8 omap_from[3 * 8];
+	const ut32 entries[] = { 0x1000, 0x5000, 0x1010, 0, 0x1020, 0x4000 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(entries); i++) {
+		rz_write_le32(omap_from + i * 4, entries[i]);
+	}
+	// The other direction, which must not be used
+	ut8 omap_to[2 * 8] = { 0 };
+	rz_write_le32(omap_to, 0x1000);
+	rz_write_le32(omap_to + 4, 0x7000);
+	rz_write_le32(omap_to + 8, 0x4000);
+	rz_write_le32(omap_to + 12, 0x1020);
+	ut8 section[40] = ".new";
+	rz_write_le32(section + 12, 0x4000);
+	ut8 original_section[40] = ".old";
+	rz_write_le32(original_section + 12, 0x1000);
+
+	TestPdb t;
+	test_pdb_init(&t);
+	t.dbg[DBG_OMAP_TO_SRC] = 4;
+	t.dbg[DBG_OMAP_FROM_SRC] = 5;
+	t.dbg[DBG_SECTION_HDR] = 6;
+	t.dbg[DBG_SECTION_HDR_ORIG] = 7;
+	t.extra[0] = (TestStream){ omap_to, sizeof(omap_to) };
+	t.extra[1] = (TestStream){ omap_from, sizeof(omap_from) };
+	t.extra[2] = (TestStream){ section, sizeof(section) };
+	t.extra[3] = (TestStream){ original_section, sizeof(original_section) };
+	RzPdb *pdb = test_pdb_open(&t);
+	mu_assert_notnull(pdb, "parse");
+	mu_assert_eq(rz_list_length(pdb->s_pe->sections_hdrs), 1, "original sections");
+	const ut64 expected[][2] = {
+		{ 0, 0x5000 },
+		{ 0xf, 0x500f },
+		{ 0x10, 0 }, // was removed
+		{ 0x18, 0 },
+		{ 0x20, 0x4000 },
+		{ 0x123, 0x4103 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(expected); i++) {
+		const PDBSectionOffset offset = { .section_index = 1, .offset = expected[i][0] };
+		mu_assert_eq(rz_bin_pdb_to_rva(pdb, &offset), expected[i][1], "address");
+	}
+	const PDBSectionOffset none = { .section_index = 2 };
+	mu_assert_eq(rz_bin_pdb_to_rva(pdb, &none), UT64_MAX, "no such section");
+	rz_bin_pdb_free(pdb);
+
+	// Below the first entry
+	test_pdb_init(&t);
+	t.dbg[DBG_OMAP_FROM_SRC] = 4;
+	t.dbg[DBG_SECTION_HDR] = 5;
+	t.extra[0] = (TestStream){ omap_from + 8, 16 };
+	t.extra[1] = (TestStream){ original_section, sizeof(original_section) };
+	pdb = test_pdb_open(&t);
+	mu_assert_notnull(pdb, "parse");
+	const PDBSectionOffset first = { .section_index = 1 };
+	mu_assert_eq(rz_bin_pdb_to_rva(pdb, &first), UT64_MAX, "below the first entry");
+	rz_bin_pdb_free(pdb);
+	mu_end;
+}
+
+// The Odin version has the same layouts
+bool test_pdb_layout(void) {
+#define CHECK_SIZE(T, size)           mu_assert_eq(sizeof(T), size, #T)
+#define CHECK_OFFSET(T, member, offs) mu_assert_eq(rz_offsetof(T, member), offs, #T "." #member)
+	CHECK_SIZE(RzPdbRzPdbDbiStreamHdr, 64);
+	CHECK_OFFSET(RzPdbRzPdbDbiStreamHdr, sym_record_stream, 20);
+	CHECK_OFFSET(RzPdbRzPdbDbiStreamHdr, machine, 58);
+	CHECK_SIZE(RzPdbRzPdbDbiStreamDbgHeader, 22);
+	CHECK_SIZE(RzPdbTpiStreamHeader, 56);
+	CHECK_OFFSET(RzPdbTpiStreamHeader, HashKeySize, 24);
+	CHECK_SIZE(RzRzPdbStreamHeader, 28);
+	CHECK_SIZE(RzPdbMsfSuperBlock, 56);
+	CHECK_SIZE(PDBSectionOffset, 8);
+	CHECK_OFFSET(PDBSectionOffset, section_index, 4);
+	CHECK_SIZE(PeImageSectionHeader, 40);
+	CHECK_OFFSET(PeImageSectionHeader, charactestics, 36);
+	CHECK_SIZE(OmapEntry, 8);
+	CHECK_SIZE(TpiCVProperty, 2);
+	CHECK_SIZE(TpiCVFldattr, 2);
+	CHECK_SIZE(TpiCVModifier, 2);
+	CHECK_SIZE(TpiCVPointerAttr, 4);
+	CHECK_SIZE(TpiCVFuncattr, 8);
+	CHECK_SIZE(TpiVariant, 16);
+	CHECK_OFFSET(TpiVariant, u64v, 8);
+	CHECK_SIZE(Tpi_LF_Procedure, 24);
+	CHECK_OFFSET(Tpi_LF_Procedure, arg_list, 16);
+	CHECK_SIZE(Tpi_LF_MFcuntion, 36);
+	CHECK_OFFSET(Tpi_LF_MFcuntion, arglist, 24);
+	CHECK_OFFSET(Tpi_LF_MFcuntion, this_adjust, 28);
+	CHECK_SIZE(Tpi_LF_Modifier, 8);
+	CHECK_SIZE(Tpi_LF_Pointer, 16);
+	CHECK_SIZE(Tpi_LF_Bitfield, 8);
+	CHECK_SIZE(Tpi_LF_Label, 4);
+	CHECK_SIZE(Tpi_LF_VFuncTab, 8);
+	CHECK_SIZE(Tpi_LF_Index, 8);
+	CHECK_SIZE(Tpi_Type_MethodListMember, 12);
+	CHECK_SIZE(Tpi_LF_VBClass, 32);
+	CHECK_OFFSET(Tpi_LF_VBClass, vb_pointer_offset, 16);
+	CHECK_SIZE(Tpi_LF_BClass, 32);
+	CHECK_OFFSET(Tpi_LF_BClass, offset, 16);
+	if (sizeof(void *) == 8) {
+		CHECK_SIZE(RzPdbDbiStream, 104);
+		CHECK_OFFSET(RzPdbDbiStream, modules, 72);
+		CHECK_OFFSET(RzPdbDbiStream, dbg_hdr, 80);
+		CHECK_SIZE(RzPdbOmapStream, 16);
+		CHECK_SIZE(RzPdbPeStream, 8);
+		CHECK_SIZE(RzPdbGDataStream, 8);
+		CHECK_SIZE(RzPdbTpiType, 56);
+		CHECK_OFFSET(RzPdbTpiType, index, 24);
+		CHECK_OFFSET(RzPdbTpiType, leaf, 28);
+		CHECK_OFFSET(RzPdbTpiType, length, 30);
+		CHECK_OFFSET(RzPdbTpiType, kind, 32);
+		CHECK_OFFSET(RzPdbTpiType, data, 40);
+		CHECK_OFFSET(RzPdbTpiType, parsed, 48);
+		CHECK_SIZE(RzPdbTpiStream, 80);
+		CHECK_OFFSET(RzPdbTpiStream, types, 56);
+		CHECK_OFFSET(RzPdbTpiStream, print_type, 72);
+		CHECK_SIZE(RzPdbMsfStream, 24);
+		CHECK_OFFSET(RzPdbMsfStream, stream_data, 16);
+		CHECK_SIZE(RzPdbMsfStreamDirectory, 24);
+		CHECK_SIZE(PDBModuleInfo, 24);
+		CHECK_OFFSET(PDBModuleInfo, stream_index, 12);
+		CHECK_SIZE(RzPdb, 104);
+		CHECK_OFFSET(RzPdb, s_pe, 72);
+		CHECK_OFFSET(RzPdb, RtlpLFHKeyOffset, 96);
+		CHECK_SIZE(PDBSData, 24);
+		CHECK_OFFSET(PDBSData, type_index, 4);
+		CHECK_OFFSET(PDBSData, name, 16);
+		CHECK_SIZE(PDBSPublic, 24);
+		CHECK_OFFSET(PDBSPublic, offset, 4);
+		CHECK_OFFSET(PDBSPublic, name, 16);
+		CHECK_SIZE(PDBSymbol, 24);
+		CHECK_OFFSET(PDBSymbol, raw_kind, 4);
+		CHECK_OFFSET(PDBSymbol, kind, 8);
+		CHECK_SIZE(PDB_DBISectionContrbution, 28);
+		CHECK_SIZE(PDB_DBIModule, 80);
+		CHECK_OFFSET(PDB_DBIModule, symbols_size, 36);
+		CHECK_OFFSET(PDB_DBIModule, module_name, 64);
+		CHECK_SIZE(Tpi_LF_Arglist, 24);
+		CHECK_SIZE(Tpi_LF_Array, 80);
+		CHECK_OFFSET(Tpi_LF_Array, dimensions, 16);
+		CHECK_SIZE(Tpi_LF_Class, 56);
+		CHECK_OFFSET(Tpi_LF_Class, prop, 8);
+		CHECK_OFFSET(Tpi_LF_Class, size, 24);
+		CHECK_OFFSET(Tpi_LF_Class, mangled_name, 40);
+		CHECK_SIZE(Tpi_LF_Union, 40);
+		CHECK_OFFSET(Tpi_LF_Union, name, 16);
+		CHECK_SIZE(Tpi_LF_Vtshape, 72);
+		CHECK_SIZE(Tpi_LF_Vftable, 72);
+		CHECK_OFFSET(Tpi_LF_Vftable, method_names, 16);
+		CHECK_SIZE(Tpi_LF_Enum, 40);
+		CHECK_SIZE(Tpi_LF_Enumerate, 40);
+		CHECK_OFFSET(Tpi_LF_Enumerate, name, 24);
+		CHECK_SIZE(Tpi_LF_NestType, 16);
+		CHECK_SIZE(Tpi_LF_Method, 24);
+		CHECK_SIZE(Tpi_LF_MethodList, 56);
+		CHECK_SIZE(Tpi_LF_Member, 32);
+		CHECK_SIZE(Tpi_LF_StaticMember, 24);
+		CHECK_SIZE(Tpi_LF_OneMethod, 32);
+		CHECK_OFFSET(Tpi_LF_OneMethod, name, 16);
+		CHECK_SIZE(Tpi_LF_FieldList, 8);
+		CHECK_SIZE(Tpi_LF_SimpleType, 16);
+	}
+
+	// Bit fields
+	union {
+		TpiCVFldattr fldattr;
+		TpiCVModifier modifier;
+		TpiCVFuncattr funcattr;
+		TpiCVPointerAttr pointer;
+		PDBSData data;
+		PDBSPublic public;
+		ut32 raw;
+	} bits = { 0 };
+	bits.fldattr.mprop = 7;
+	mu_assert_eq(bits.raw, 7 << 2, "mprop");
+	bits.raw = 0;
+	bits.modifier.unaligned = 1;
+	mu_assert_eq(bits.raw, 1 << 2, "unaligned");
+	bits.raw = 0;
+	bits.pointer.size = 0x3f;
+	mu_assert_eq(bits.raw, 0x3f << 13, "size");
+	bits.raw = 0;
+	bits.data.managed = true;
+	mu_assert_eq(bits.raw, 1 << 1, "managed");
+	bits.raw = 0;
+	bits.public.msil = true;
+	mu_assert_eq(bits.raw, 1 << 3, "msil");
+#undef CHECK_SIZE
+#undef CHECK_OFFSET
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_pdb_is_fwdref_null_data);
 	mu_run_test(test_pdb_get_type_members_null_data);
@@ -258,6 +826,18 @@ int all_tests(void) {
 	mu_run_test(test_pdb_msf_dir_overflow);
 	mu_run_test(test_pdb_invalid_stream_block_map);
 	mu_run_test(test_pdb_omap_and_pe_streams);
+	mu_run_test(test_pdb_directory_size_overflow);
+	mu_run_test(test_pdb_repeated_blocks);
+	mu_run_test(test_pdb_empty_streams);
+	mu_run_test(test_pdb_module_truncated_name);
+	mu_run_test(test_pdb_vftable);
+	mu_run_test(test_pdb_members_of_other_type);
+	mu_run_test(test_pdb_nested_field_lists);
+	mu_run_test(test_pdb_pascal_strings);
+	mu_run_test(test_pdb_attributes);
+	mu_run_test(test_pdb_arglist_count);
+	mu_run_test(test_pdb_omap_remap);
+	mu_run_test(test_pdb_layout);
 	return tests_passed != tests_run;
 }
 
