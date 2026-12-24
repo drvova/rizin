@@ -28,8 +28,8 @@ Search :: struct {
 	// Name of a function => name of the class with this method
 	classes:   ^util.HtSS,
 	vtable:    ^Vtable_Info,
-	// Functions which were found already, since most of them have several
-	// references
+	// Functions whose references are or will be followed. Following them for each
+	// of their references would take exponential time.
 	seen:      ^util.Integer_Set,
 	// Of u64, the addresses whose references are followed next
 	addresses: util.Vector,
@@ -70,11 +70,13 @@ follow :: proc "contextless" (search: ^Search, addr: u64, callers: ^util.Vector)
 	is_found := false
 	for node := xrefs.head; node != nil; node = node.next {
 		function := rz_analysis_get_fcn_in(search.analysis, (^Xref)(node.val).from, 0)
-		if function == nil || util.rz_set_u_contains(search.seen, function.addr) {
+		if function == nil {
 			continue
 		}
-		util.rz_set_u_add(search.seen, function.addr)
-		util.rz_vector_push(callers, &function.addr)
+		if !util.rz_set_u_contains(search.seen, function.addr) {
+			util.rz_set_u_add(search.seen, function.addr)
+			util.rz_vector_push(callers, &function.addr)
+		}
 		if function.name == nil {
 			continue
 		}
