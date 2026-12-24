@@ -291,6 +291,29 @@ bool test_bin_file_go(void) {
 	mu_end;
 }
 
+bool test_bin_file_sdb_released(void) {
+	// The Java plugin returns the database of the file as the one of the object
+	ut8 raw[64] = { 0xca, 0xfe, 0xba, 0xbe };
+	raw[7] = 52; // major version
+	raw[9] = 1; // the constant pool is empty
+	RzBin *bin = rz_bin_new();
+	RzBuffer *buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	opt.filename = "file";
+	opt.pluginname = "java";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open");
+	mu_assert_ptreq(sdb_ns(bf->sdb, "info", 0), bf->sdb, "the database contains itself");
+	Sdb *sdb = bf->sdb;
+	sdb->refs++;
+	rz_bin_free(bin);
+	mu_assert_eq(sdb->refs, 1, "the file does not keep the database");
+	sdb_free(sdb);
+	rz_buf_free(buf);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_bin_file_delete);
 	mu_run_test(test_bin_file_close);
@@ -298,6 +321,7 @@ bool all_tests() {
 	mu_run_test(test_bin_file_strings_overlap);
 	mu_run_test(test_bin_file_strings_raw);
 	mu_run_test(test_bin_file_go);
+	mu_run_test(test_bin_file_sdb_released);
 	return tests_passed != tests_run;
 }
 

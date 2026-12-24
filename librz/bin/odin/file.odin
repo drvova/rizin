@@ -64,6 +64,8 @@ rz_bin_file_free :: proc "c" (element: rawptr) {
 	util.free(rawptr(file.file))
 	rz_bin_object_free(file.o)
 	util.rz_list_free(file.xtr_data)
+	// The database contains itself when the plugin returned it as that of the object.
+	util.sdb_ns_unset(file.sdb, nil, file.sdb)
 	util.sdb_free(file.sdb)
 	if file.id != NO_ID {
 		if util.rz_id_storage_get(bin.ids, file.id) == file {

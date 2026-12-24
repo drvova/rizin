@@ -56,6 +56,8 @@ RZ_IPI void rz_bin_file_free(void /*RzBinFile*/ *_bf) {
 	free(bf->file);
 	rz_bin_object_free(bf->o);
 	rz_list_free(bf->xtr_data);
+	// the database contains itself when the plugin returned it as the one of the object
+	sdb_ns_unset(bf->sdb, NULL, bf->sdb);
 	sdb_free(bf->sdb);
 	if (bf->id != -1) {
 		if (rz_id_storage_get(bf->rbin->ids, bf->id) == bf) {
