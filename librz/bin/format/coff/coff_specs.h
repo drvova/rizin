@@ -104,6 +104,9 @@
 
 #define COFF_SCN_ALIGN_MASK 0x00F00000
 
+/// Set for the sections which are loaded into the memory of the target
+#define COFF_SCN_LOADABLE (COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA)
+
 #define COFF_SYM_SCNUM_UNDEF 0
 #define COFF_SYM_SCNUM_ABS   0xffff
 #define COFF_SYM_SCNUM_DEBUG 0xfffe
@@ -262,8 +265,17 @@ typedef struct coff_symbol {
 
 #define COFF_SYMBOL_SIZE 18
 
+/// Size of an entry in the file: address, index of the symbol, type
+#define COFF_RELOC_SIZE 10
+
+/// Size of an entry in the first and second version of the format of TI: address, index of the symbol, r_disp, type
+#define COFF_RELOC_SIZE_TI 12
+
+/// Size of an entry for H8/300 and H8/500: address, index of the symbol, 32 bit offset, type, magic
+#define COFF_RELOC_SIZE_H8 16
+
 struct coff_reloc {
-	ut32 rz_vaddr; /* Reference Address */
+	ut32 rz_vaddr; /* Reference Address, relative to the same base as s_vaddr */
 	ut32 rz_symndx; /* Symbol index */
 	ut16 rz_type; /* Type of relocation */
 };
