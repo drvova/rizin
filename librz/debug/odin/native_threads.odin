@@ -315,9 +315,12 @@ find_hidden_threads :: proc "contextless" (pid: c.int, threads: ^util.List) {
 }
 
 // Implements Debug_Plugin.threads. Attaches to all threads of the process, but
-// selects the current one at the end.
+// selects the current one at the end. The list is empty without the debugger.
 @(export)
 rz_debug_native_threads :: proc "c" (debug: ^Debug, pid: c.int) -> ^util.List {
+	if !DEBUGGER {
+		return util.rz_list_new()
+	}
 	if pid == 0 {
 		return nil
 	}
@@ -394,6 +397,9 @@ get_linux_tls_val :: proc "c" (debug: ^Debug, tid: c.int) -> u64 {
 
 @(export)
 rz_debug_get_tls :: proc "c" (debug: ^Debug, tid: c.int) -> u64 {
+	if !DEBUGGER {
+		return 0
+	}
 	if !util.precondition(debug != nil) {
 		return 0
 	}
