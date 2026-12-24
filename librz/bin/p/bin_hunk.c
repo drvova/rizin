@@ -108,14 +108,20 @@ static void hunk_data_fini(HunkData *hunk_data) {
 	rz_vector_free(hunk_data->symbols);
 }
 
+static void hunk_program_data_free(ProgramData *program_data) {
+	if (!program_data) {
+		return;
+	}
+	rz_vector_free(program_data->hunks);
+	free(program_data);
+}
+
 static void hunk_destroy(RzBinFile *bf) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return;
 	}
 
-	ProgramData *program_data = bf->o->bin_obj;
-	rz_vector_free(program_data->hunks);
-	free(program_data);
+	hunk_program_data_free(bf->o->bin_obj);
 	bf->o->bin_obj = NULL;
 }
 
@@ -128,6 +134,10 @@ static void hunk_symbol_fini(HunkSymbol *hunk_symbol) {
 
 static bool hunk_handle_code_data_bss(RzBinFile *bf, ProgramData *program_data,
 	ut32 current_hunk_index, ut64 *paddr, ut32 hunk_type, ut64 *vaddr) {
+	/* more hunks than the header has announced */
+	if (current_hunk_index >= rz_vector_len(program_data->hunks)) {
+		return false;
+	}
 
 	HunkData *hunk_data = (HunkData *)rz_vector_index_ptr(program_data->hunks, current_hunk_index);
 	if (!hunk_data) {
@@ -185,7 +195,8 @@ static bool hunk_handle_reloc(RzBinFile *bf, ProgramData *program_data,
 		ut32 i;
 		for (i = 0; i < relocs_count; i++) {
 			ut32 offset = 0;
-			if (!rz_buf_read_be32_offset(bf->buf, paddr, &offset)) {
+			/* some buffers can be read behind their end */
+			if (*paddr >= bf->size || !rz_buf_read_be32_offset(bf->buf, paddr, &offset)) {
 				return false;
 			}
 
@@ -241,6 +252,7 @@ static bool hunk_handle_symbol(RzBinFile *bf, ProgramData *program_data,
 		}
 
 		if (rz_buf_read_at(bf->buf, *paddr, (ut8 *)symbol_name, symbol_length) < symbol_length) {
+			free(symbol_name);
 			return false;
 		}
 		symbol_name[symbol_length] = 0;
@@ -248,6 +260,7 @@ static bool hunk_handle_symbol(RzBinFile *bf, ProgramData *program_data,
 
 		ut32 symbol_offset = 0;
 		if (!rz_buf_read_be32_offset(bf->buf, paddr, &symbol_offset)) {
+			free(symbol_name);
 			return false;
 		}
 
@@ -321,32 +334,28 @@ static bool handle_hunk(ut32 hunk_type, RzBinFile *bf, ProgramData *program_data
 	}
 }
 
-static bool hunk_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
-	rz_return_val_if_fail(bf, false);
-
-	ProgramData *program_data = RZ_NEW0(ProgramData);
-	if (!program_data) {
-		return false;
-	}
-	obj->bin_obj = program_data;
-
+static bool hunk_program_data_load(RzBinFile *bf, ProgramData *program_data) {
 	ut64 paddr = 4; /* skip the header */
 	ut64 vaddr = VADDR_START;
 
 	ut32 strings_length = 0;
 	while (rz_buf_read_be32_offset(bf->buf, &paddr, &strings_length) && strings_length > 0) {
-		paddr += strings_length * 4; /* skip the strings */
+		paddr += (ut64)strings_length * 4; /* skip the strings */
 	}
 
 	ut32 hunks_count = 0;
 	if (!rz_buf_read_be32_offset(bf->buf, &paddr, &hunks_count)) {
 		return false;
 	}
+	paddr += 4; /* skip the first hunk index (0) */
+	paddr += 4; /* skip the last hunk index (hunks_count - 1) */
+	paddr += (ut64)hunks_count * 4; /* skip the sizes */
+	if (paddr > rz_buf_size(bf->buf)) {
+		return false;
+	}
 
 	program_data->hunks = rz_vector_new(sizeof(HunkData), (RzVectorFree)hunk_data_fini, NULL);
 	if (!program_data->hunks) {
-		free(program_data);
-		obj->bin_obj = NULL;
 		return false;
 	}
 
@@ -355,26 +364,16 @@ static bool hunk_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb
 
 		hunk_data.relocs = rz_vector_new(sizeof(HunkReloc), NULL, NULL);
 		if (!hunk_data.relocs) {
-			rz_vector_free(program_data->hunks);
-			free(program_data);
-			obj->bin_obj = NULL;
 			return false;
 		}
 
 		hunk_data.symbols = rz_vector_new(sizeof(HunkSymbol), (RzVectorFree)hunk_symbol_fini, NULL);
 		if (!hunk_data.symbols) {
 			rz_vector_free(hunk_data.relocs);
-			rz_vector_free(program_data->hunks);
-			free(program_data);
-			obj->bin_obj = NULL;
 			return false;
 		}
 		rz_vector_push(program_data->hunks, &hunk_data); // uses memcpy to assign
 	}
-
-	paddr += 4; /* skip the first hunk index (0) */
-	paddr += 4; /* skip the last hunk index (hunks_count - 1) */
-	paddr += hunks_count * 4; /* skip the sizes */
 
 	ut32 current_hunk_index = 0;
 	ut32 hunk_type = 0;
@@ -387,6 +386,21 @@ static bool hunk_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb
 		}
 	}
 	return current_hunk_index == hunks_count;
+}
+
+static bool hunk_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
+	rz_return_val_if_fail(bf, false);
+
+	ProgramData *program_data = RZ_NEW0(ProgramData);
+	if (!program_data) {
+		return false;
+	}
+	if (!hunk_program_data_load(bf, program_data)) {
+		hunk_program_data_free(program_data);
+		return false;
+	}
+	obj->bin_obj = program_data;
+	return true;
 }
 
 static bool hunk_check_buffer(RzBuffer *buf) {
