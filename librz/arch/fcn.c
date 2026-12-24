@@ -1414,7 +1414,9 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			}
 			if (analysis->opt.ijmp) {
 				if ((op.size + 4 <= bytes_read) && !memcmp(buf + op.size, "\x00\x00\x00\x00", 4)) {
-					rz_analysis_block_set_size(bb, bb->size - oplen);
+					if (!overlapped) {
+						rz_analysis_block_set_size(bb, bb->size - oplen);
+					}
 					op.type = RZ_ANALYSIS_OP_TYPE_RET;
 					gotoBeach(RZ_ANALYSIS_RET_END);
 				}
@@ -2637,21 +2639,19 @@ RZ_API ut32 rz_analysis_function_cost(RzAnalysisFunction *fcn) {
 	void **it;
 	rz_pvector_foreach (fcn->bbs, it) {
 		bb = (RzAnalysisBlock *)*it;
-		ut64 at, end = bb->addr + bb->size;
 		ut8 *buf = malloc(bb->size);
 		if (!buf) {
 			continue;
 		}
 		(void)analysis->iob.read_at(analysis->iob.io, bb->addr, (ut8 *)buf, bb->size);
-		int idx = 0;
-		for (at = bb->addr; at < end;) {
+		// Addresses behind the block can wrap around.
+		for (ut64 idx = 0; idx < bb->size;) {
 			rz_analysis_op_init(&op);
-			(void)rz_analysis_op(analysis, &op, at, buf + idx, bb->size - idx, RZ_ANALYSIS_OP_MASK_BASIC);
+			(void)rz_analysis_op(analysis, &op, bb->addr + idx, buf + idx, bb->size - idx, RZ_ANALYSIS_OP_MASK_BASIC);
 			if (op.size < 1) {
 				op.size = 1;
 			}
 			idx += op.size;
-			at += op.size;
 			totalCycles += op.cycles;
 			rz_analysis_op_fini(&op);
 		}
@@ -2728,16 +2728,15 @@ static void __analysis_fcn_check_bp_use(RzAnalysis *analysis, RzAnalysisFunction
 	void **it;
 	rz_pvector_foreach (fcn->bbs, it) {
 		bb = (RzAnalysisBlock *)*it;
-		ut64 at, end = bb->addr + bb->size;
 		ut8 *buf = malloc(bb->size);
 		if (!buf) {
 			continue;
 		}
 		(void)analysis->iob.read_at(analysis->iob.io, bb->addr, (ut8 *)buf, bb->size);
-		int idx = 0;
-		for (at = bb->addr; at < end;) {
+		// Addresses behind the block can wrap around.
+		for (ut64 idx = 0; idx < bb->size;) {
 			rz_analysis_op_init(&op);
-			rz_analysis_op(analysis, &op, at, buf + idx, bb->size - idx, RZ_ANALYSIS_OP_MASK_VAL);
+			rz_analysis_op(analysis, &op, bb->addr + idx, buf + idx, bb->size - idx, RZ_ANALYSIS_OP_MASK_VAL);
 			if (op.size < 1) {
 				op.size = 1;
 			}
@@ -2790,7 +2789,6 @@ static void __analysis_fcn_check_bp_use(RzAnalysis *analysis, RzAnalysisFunction
 				break;
 			}
 			idx += op.size;
-			at += op.size;
 			rz_analysis_op_fini(&op);
 		}
 		free(buf);
@@ -2851,7 +2849,11 @@ static bool analize_addr_cb(ut64 addr, void *user) {
 		size_t old_len = rz_pvector_len(ctx->fcn->bbs);
 		analyze_function_locally(ctx->fcn->analysis, ctx->fcn, addr);
 		if (old_len != rz_pvector_len(ctx->fcn->bbs)) {
-			rz_analysis_block_recurse(rz_analysis_get_block_at(analysis, addr), mark_as_visited, user);
+			// The new blocks can be others, for example the ones of an exception handler.
+			RzAnalysisBlock *added = rz_analysis_get_block_at(analysis, addr);
+			if (added) {
+				rz_analysis_block_recurse(added, mark_as_visited, user);
+			}
 		}
 	}
 	ht_up_insert(ctx->visited, addr, NULL);
@@ -2864,8 +2866,6 @@ static bool analize_descendents(RzAnalysisBlock *bb, void *user) {
 
 static void update_vars_analysis(RzAnalysisFunction *fcn, RzAnalysisBlock *block, int align, ut64 from, ut64 to) {
 	RzAnalysis *analysis = fcn->analysis;
-	ut64 cur_addr;
-	int opsz;
 	from = align ? from - (from % align) : from;
 	to = align ? RZ_ROUND(to, align) : to;
 	if (UT64_SUB_OVFCHK(to, from)) {
@@ -2881,14 +2881,15 @@ static void update_vars_analysis(RzAnalysisFunction *fcn, RzAnalysisBlock *block
 		return;
 	}
 	RzAnalysisOp op = { 0 };
-	for (cur_addr = from; cur_addr < to; cur_addr += opsz, len -= opsz) {
+	for (ut64 offset = 0; offset < len;) {
+		const ut64 cur_addr = from + offset;
 		rz_analysis_op_init(&op);
-		int ret = rz_analysis_op(analysis, &op, cur_addr, buf + (cur_addr - from), len, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL);
+		int ret = rz_analysis_op(analysis, &op, cur_addr, buf + offset, len - offset, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_VAL);
 		if (ret < 1 || op.size < 1) {
 			rz_analysis_op_fini(&op);
 			break;
 		}
-		opsz = op.size;
+		offset += op.size;
 		rz_analysis_extract_vars(analysis, fcn, &op, rz_analysis_block_get_sp_at(block, cur_addr));
 		rz_analysis_op_fini(&op);
 	}

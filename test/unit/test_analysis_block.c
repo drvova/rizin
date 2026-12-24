@@ -836,7 +836,21 @@ bool test_rz_analysis_block_chop_noreturn(void) {
 	RzAnalysisFunction *fb = rz_analysis_create_function(analysis, "fcn2", 0x130, RZ_ANALYSIS_FCN_TYPE_FCN);
 	fb->is_noreturn = true;
 
-	rz_analysis_block_chop_noreturn(b, 0x111);
+	// The entry does not reach b, so that the chop removes it from its function.
+	// Without another reference the block is gone, and must not be returned.
+	rz_analysis_block_unref(b);
+	RzAnalysisBlock *chopped = rz_analysis_block_chop_noreturn(b, 0x111);
+	mu_assert_null(chopped, "removed block is not returned");
+	mu_assert_null(rz_analysis_get_block_at(analysis, 0x110), "removed block");
+
+	// a block with another reference still exists
+	RzAnalysisBlock *d = rz_analysis_create_block(analysis, 0x140, 0x10);
+	rz_analysis_function_add_block(fa, d);
+	chopped = rz_analysis_block_chop_noreturn(d, 0x144);
+	mu_assert_ptreq(chopped, d, "referenced block is returned");
+	mu_assert_true(rz_list_empty(d->fcns), "referenced block is removed from the function");
+	mu_assert_eq(d->size, 4, "chopped size");
+	rz_analysis_block_unref(d);
 
 	assert_block_invariants(analysis);
 	rz_analysis_free(analysis);

@@ -858,8 +858,9 @@ RZ_API RzAnalysisBlock *rz_analysis_block_chop_noreturn(RzAnalysisBlock *block, 
 	rz_pvector_foreach (merge_blocks, vit) {
 		block = (RzAnalysisBlock *)*vit;
 		if (block->addr == block_addr) {
-			// block is still there
-			ret = block;
+			// Block is still there, unless it was removed from all functions and
+			// only merge_blocks refers to it.
+			ret = block->ref > 1 ? block : NULL;
 			break;
 		}
 	}
@@ -1254,7 +1255,7 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 	// Try to start at the known sp_entry, or fallback to 0 to at least get relative deltas right
 	RzStackAddr init_sp = block->sp_entry != RZ_STACK_ADDR_INVALID ? block->sp_entry : 0;
 	RzStackAddr sp = init_sp;
-	ut64 addr = block->addr;
+	ut64 offset = 0;
 	size_t i = 0;
 
 	RzAnalysisOp op = { 0 };
@@ -1263,10 +1264,10 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 		? RZ_ANALYSIS_OP_MASK_VAL
 		: RZ_ANALYSIS_OP_MASK_BASIC;
 	// Offsets which do not fit can not be stored, UT16_MAX is the unknown one.
-	while (addr < block->addr + block->size && addr - block->addr < UT16_MAX) {
+	while (offset < block->size && offset < UT16_MAX) {
 		rz_analysis_op_init(&op);
-		if (rz_analysis_op(block->analysis, &op, addr,
-			    buf + (addr - block->addr), block->addr + block->size - addr, op_mask) <= 0) {
+		if (rz_analysis_op(block->analysis, &op, block->addr + offset,
+			    buf + offset, block->size - offset, op_mask) <= 0) {
 			rz_analysis_op_fini(&op);
 			break;
 		}
@@ -1274,10 +1275,10 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 		sp = rz_analysis_op_apply_sp_effect_tracked(a, &op, sp, &sp_track);
 		rz_analysis_block_set_op_sp_delta(block, i, sp - init_sp);
 		if (i > 0) {
-			rz_analysis_block_set_op_offset(block, i, (ut16)(addr - block->addr));
+			rz_analysis_block_set_op_offset(block, i, (ut16)offset);
 		}
 		i++;
-		addr += op.size > 0 ? op.size : 1;
+		offset += op.size > 0 ? op.size : 1;
 		rz_analysis_op_fini(&op);
 	}
 	free(buf);

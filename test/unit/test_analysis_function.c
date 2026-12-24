@@ -1315,6 +1315,86 @@ bool test_analysis_update_moves_entry(void) {
 	mu_end;
 }
 
+bool test_analysis_function_zero_area_after_overlap(void) {
+	const ut8 code[] = {
+		0x31, 0xc9, // 0x1000: xor ecx, ecx
+		0x31, 0xc0, // 0x1002: xor eax, eax
+		0x05, 0x01, 0x00, 0x00, 0x00 // 0x1004: add eax, 1, and zeros behind it
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0), "fixture");
+	rz_config_set_b(f.core->config, "analysis.jmp.indir", true);
+	RzAnalysisFunction *inner = code_fixture_analyze(&f, "inner", 0x1002);
+	RzAnalysisFunction *outer = code_fixture_analyze(&f, "outer", 0x1000);
+	mu_assert_true(inner && outer, "functions");
+	// The instruction before the zeros belongs to the other block, and must not
+	// be subtracted from the one which leads there.
+	RzAnalysisBlock *block = rz_analysis_get_block_at(f.analysis, 0x1000);
+	mu_assert_notnull(block, "first block");
+	mu_assert_eq(block->size, 2, "size of the first block");
+	mu_assert_eq(block->jump, 0x1002, "successor of the first block");
+	assert_block_invariants(f.analysis);
+	rz_core_free(f.core);
+	mu_end;
+}
+
+static RzPVector update_trycatch;
+
+static RzPVector /*<RzBinTrycatch *>*/ *update_get_trycatch(RzBin *bin) {
+	return &update_trycatch;
+}
+
+bool test_analysis_update_successor_without_block(void) {
+	const ut8 code[] = {
+		0xeb, 0x0e, // 0x1000: jmp 0x1010
+		[0x10] = 0xc3, // 0x1010: ret
+		[0x20] = 0x31, 0xc0, 0xc3 // 0x1020: xor eax, eax; ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0), "fixture");
+	rz_config_set_b(f.core->config, "analysis.jmp.indir", true);
+	f.analysis->opt.trycatch = true;
+	RzBinTrycatch trycatch = { .from = 0x1010, .to = 0x1016, .handler = 0x1020 };
+	rz_pvector_init(&update_trycatch, NULL);
+	rz_pvector_push(&update_trycatch, &trycatch);
+	f.analysis->binb.get_trycatch = update_get_trycatch;
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "fcn", 0x1000);
+	mu_assert_notnull(fcn, "function");
+	mu_assert_notnull(rz_analysis_get_block_at(f.analysis, 0x1010), "successor");
+	const ut8 patch[] = { 0x04, 0x01, 0x00, 0x00, 0x00, 0x00 }; // add al, 1, and zeros behind it
+	rz_analysis_function_remove_block(fcn, rz_analysis_get_block_at(f.analysis, 0x1020));
+	mu_assert_true(rz_io_write_at(f.core->io, 0x1010, patch, sizeof(patch)), "write");
+	rz_analysis_update_analysis_range(f.analysis, 0x1010, sizeof(patch));
+	// The successor gets no block any more, but its handler does.
+	mu_assert_null(rz_analysis_get_block_at(f.analysis, 0x1010), "no block of the successor");
+	mu_assert_notnull(rz_analysis_get_block_at(f.analysis, 0x1000), "entry");
+	assert_block_invariants(f.analysis);
+	rz_core_free(f.core);
+	rz_pvector_clear(&update_trycatch);
+	mu_end;
+}
+
+bool test_analysis_ops_at_end_of_address_space(void) {
+	const ut8 code[] = { 0 };
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "arm", 64, code, sizeof(code), 0x10, 0), "fixture");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(f.analysis, "last", UT64_MAX - 5, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *block = rz_analysis_create_block(f.analysis, UT64_MAX - 5, 5);
+	mu_assert_true(fcn && block, "function and block");
+	rz_analysis_function_add_block(fcn, block);
+	// The size of the second instruction leads to an address behind the last one,
+	// which must not restart at 0.
+	rz_analysis_function_cost(fcn);
+	rz_analysis_function_check_bp_use(fcn);
+	mu_assert_true(fcn->bp_frame, "no use of the frame pointer");
+	rz_analysis_block_analyze_ops(block);
+	mu_assert_true(block->ninstr <= 2, "instructions");
+	rz_analysis_block_unref(block);
+	assert_block_invariants(f.analysis);
+	rz_core_free(f.core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
@@ -1344,6 +1424,9 @@ int all_tests() {
 	mu_run_test(test_analysis_update_keeps_vars);
 	mu_run_test(test_analysis_update_function_without_entry);
 	mu_run_test(test_analysis_update_moves_entry);
+	mu_run_test(test_analysis_function_zero_area_after_overlap);
+	mu_run_test(test_analysis_update_successor_without_block);
+	mu_run_test(test_analysis_ops_at_end_of_address_space);
 	return tests_passed != tests_run;
 }
 
