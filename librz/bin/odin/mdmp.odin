@@ -325,7 +325,8 @@ load_stream :: proc "contextless" (object: ^Mdmp_Object, type, offset: u32) {
 		bytes: [MAX_STREAM_SIZE]u8,
 	}
 	start := u64(offset)
-	if util.rz_buf_read_at(object.b, start, &data.bytes[0], u64(stream.size)) != i64(stream.size) {
+	if util.rz_buf_read_at(object.b, start, &data.bytes[0], u64(stream.size)) != i64(stream.size) ||
+	   !dump_has_bytes(object.b, start, u64(stream.size)) {
 		return
 	}
 	add_description(object.kv, stream, offset, &data.bytes)

@@ -30,7 +30,7 @@ load_header :: proc "contextless" (object: ^Dmp_Object) -> bool {
 		log_error("Cannot allocate dmp64_header.\n", #procedure)
 		return false
 	}
-	if !dump_read(object.b, 0, object.header) {
+	if !pe_read(object.b, 0, object.header) {
 		log_error("cannot read dmp64 header\n", #procedure)
 		return false
 	}
@@ -278,11 +278,15 @@ load_drivers :: proc "contextless" (object: ^Dmp_Object) -> bool {
 	return true
 }
 
-// The file can end in the padding after the last member.
+// The rest of the entry can be missing.
 @(private = "file")
 read_driver_entry :: proc "contextless" (buffer: ^util.Buffer, offset: u64, entry: ^Dmp_Driver_Entry) -> bool {
-	SIZE :: offset_of(Dmp_Driver_Entry, padding_4)
-	return util.rz_buf_read_at(buffer, offset, ([^]u8)(entry), u64(SIZE)) == i64(SIZE)
+	return(
+		dump_read(buffer, offset + u64(offset_of(Dmp_Driver_Entry, size_of_image)), &entry.size_of_image) &&
+		dump_read(buffer, offset + u64(offset_of(Dmp_Driver_Entry, time_date_stamp)), &entry.time_date_stamp) &&
+		dump_read(buffer, offset + u64(offset_of(Dmp_Driver_Entry, dll_base)), &entry.dll_base) &&
+		dump_read(buffer, offset + u64(offset_of(Dmp_Driver_Entry, driver_name_offset)), &entry.driver_name_offset) \
+	)
 }
 
 @(private = "file")

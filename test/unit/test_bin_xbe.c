@@ -183,6 +183,25 @@ static bool test_invalid(void) {
 	mu_end;
 }
 
+/** A number of the header is missing in a sparse buffer, there are bytes before and behind it. */
+static bool test_gap_in_header(void) {
+	const size_t gap = FIELDS + 5 * sizeof(ut32);
+	RzBin *bin = rz_bin_new();
+	ut8 *data = new_xbe(&default_options);
+	for (int with_gap = 0; with_gap < 2; with_gap++) {
+		RzBuffer *buf = rz_buf_new_sparse(0);
+		const size_t next = gap + (with_gap ? sizeof(ut32) : 0);
+		mu_assert_eq(rz_buf_write_at(buf, 0, data, gap), gap, "bytes before the gap");
+		mu_assert_eq(rz_buf_write_at(buf, next, data + next, FILE_SIZE - next), FILE_SIZE - next, "bytes behind the gap");
+		RzBinFile *bf = open_buffer(bin, buf);
+		mu_assert_eq(bf != NULL, !with_gap, "opened");
+		rz_buf_free(buf);
+	}
+	free(data);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static size_t count_text(const char *text, const char *part) {
 	size_t count = 0;
 	for (; (text = strstr(text, part)); text++) {
@@ -219,6 +238,7 @@ static int all_tests(void) {
 	mu_run_test(test_section_at_end_of_memory);
 	mu_run_test(test_size_near_address_of_sections);
 	mu_run_test(test_invalid);
+	mu_run_test(test_gap_in_header);
 	mu_run_test(test_counts_of_overlay);
 	return tests_passed != tests_run;
 }
