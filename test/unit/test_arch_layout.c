@@ -7,6 +7,7 @@
 
 #include <rz_analysis.h>
 #include <rz_arch.h>
+#include <rz_core.h>
 #include "librz/arch/analysis_private.h"
 #include "librz/arch/asm_private.h"
 #include "minunit.h"
@@ -307,6 +308,8 @@ static bool test_arch_layout(void) {
 	check_size(RzPlatformItem, 16);
 	check_offset(RzPlatformTargetIndex, path, 8);
 	check_size(RzPlatformTargetIndex, 16);
+	check_offset(RzCore, analysis, 16);
+	check_offset(RzCore, cons, 144);
 	mu_end;
 }
 

@@ -12,7 +12,7 @@ typedef struct {
 	const char *right;
 } HppaFloatRegNames;
 
-extern const char *const hppa_gpr_names[32];
-extern const HppaFloatRegNames hppa_fpr_names[32];
+RZ_IPI extern const char *const hppa_gpr_names[32];
+RZ_IPI extern const HppaFloatRegNames hppa_fpr_names[32];
 
 #endif // RZ_HPPA_REGISTERS_H
