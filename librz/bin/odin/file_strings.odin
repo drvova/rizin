@@ -486,6 +486,8 @@ run_scan_thread :: proc "c" (user: rawptr) -> rawptr {
 				break
 			}
 			if !append_detected(thread.results, scan.file, detected) {
+				// The caller waits until the queue is empty or closed.
+				util.rz_th_queue_close(scan.intervals)
 				break intervals
 			}
 		}

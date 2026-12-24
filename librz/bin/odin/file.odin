@@ -133,7 +133,12 @@ mark_xtr_data_as_unloaded :: proc "contextless" (bin: ^Bin) {
 // Destroys the previous object of the file, which was loaded from the buffer,
 // and tells the users of its virtual files to drop them.
 @(private = "file")
-destroy_replaced_object :: proc "contextless" (file: ^Bin_File, replaced: ^Bin_Object, buffer: ^util.Buffer) {
+destroy_replaced_object :: proc "contextless" (
+	bin: ^Bin,
+	file: ^Bin_File,
+	replaced: ^Bin_Object,
+	buffer: ^util.Buffer,
+) {
 	if plugin := replaced.plugin; plugin != nil && plugin.destroy != nil {
 		// Plugins destroy the data of the object of the file, as in
 		// rz_bin_file_free(), and can read from its buffer.
@@ -144,7 +149,7 @@ destroy_replaced_object :: proc "contextless" (file: ^Bin_File, replaced: ^Bin_O
 	}
 	rz_bin_object_free(replaced)
 	event := Event_Bin_File{file}
-	util.rz_event_send(file.rbin.event, EVENT_BIN_OBJECT_REPLACED, &event)
+	util.rz_event_send(bin.event, EVENT_BIN_OBJECT_REPLACED, &event)
 }
 
 @(private = "file")
@@ -180,7 +185,7 @@ rz_bin_file_set_xtr_data_as_current_obj :: proc "c" (
 	}
 	if previous != nil && previous != object {
 		file.o = object
-		destroy_replaced_object(file, previous, previous_buffer)
+		destroy_replaced_object(bin, file, previous, previous_buffer)
 	}
 	util.rz_buf_free(previous_buffer)
 
