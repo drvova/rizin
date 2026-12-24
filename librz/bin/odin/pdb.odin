@@ -60,26 +60,39 @@ count_blocks :: proc "contextless" (length: u64, block_size: u32) -> u64 {
 	return (length + u64(block_size) - 1) / u64(block_size)
 }
 
-// Copy the content of blocks to destination, with one read for consecutive
-// ones. Returns false if the number of a block is invalid.
+// Copy the content of consecutive blocks to destination, which is zero. Blocks
+// which cannot be read stay zero.
+@(private = "file")
+read_run :: proc "contextless" (pdb: ^Pdb, first, count: u64, destination: [^]u8) {
+	block_size := u64(pdb.super_block.block_size)
+	size := count * block_size
+	util.rz_buf_seek(pdb.buffer, i64(first * block_size), util.BUFFER_SEEK_SET)
+	if util.rz_buf_read(pdb.buffer, destination, size) == i64(size) || count == 1 {
+		return
+	}
+	// Read the blocks behind the error, too. The buffer filled the rest of the
+	// destination if it could read a part.
+	util.memset(destination, 0, c.size_t(size))
+	for i in 0 ..< count {
+		util.rz_buf_seek(pdb.buffer, i64((first + i) * block_size), util.BUFFER_SEEK_SET)
+		util.rz_buf_read(pdb.buffer, destination[i * block_size:], block_size)
+	}
+}
+
+// Copy the content of blocks to destination, which is zero, with one read for
+// consecutive ones. Returns false if the number of a block is invalid.
 @(private = "file")
 read_blocks :: proc "contextless" (pdb: ^Pdb, blocks: ^Pdb_Reader, count: u64, destination: [^]u8) -> bool {
 	block_size := u64(pdb.super_block.block_size)
 	first, length: u64
 	written := destination
-	flush :: proc "contextless" (pdb: ^Pdb, address, size: u64, destination: [^]u8) {
-		if util.rz_buf_seek(pdb.buffer, i64(address), util.BUFFER_SEEK_SET) < 0 ||
-		   util.rz_buf_read(pdb.buffer, destination, size) < 0 {
-			util.memset(destination, 0, c.size_t(size))
-		}
-	}
 	for _ in 0 ..< count {
 		block: u32
 		if !pdb_read(blocks, &block) || block >= pdb.super_block.num_blocks {
 			return false
 		}
 		if length > 0 && u64(block) != first + length {
-			flush(pdb, first * block_size, length * block_size, written)
+			read_run(pdb, first, length, written)
 			written = written[length * block_size:]
 			length = 0
 		}
@@ -89,7 +102,7 @@ read_blocks :: proc "contextless" (pdb: ^Pdb, blocks: ^Pdb_Reader, count: u64, d
 		length += 1
 	}
 	if length > 0 {
-		flush(pdb, first * block_size, length * block_size, written)
+		read_run(pdb, first, length, written)
 	}
 	return true
 }
@@ -133,7 +146,7 @@ read_directory_blocks :: proc "contextless" (pdb: ^Pdb) -> ^util.Buffer {
 	blocks.offset = 0
 
 	size := block_count * u64(super_block.block_size)
-	content := ([^]u8)(util.malloc(c.size_t(size)))
+	content := ([^]u8)(util.calloc(1, c.size_t(size)))
 	if content == nil {
 		log_error("Error memory allocation.\n", #procedure)
 		return nil
@@ -209,7 +222,7 @@ read_stream :: proc "contextless" (pdb: ^Pdb, index: u32, size: u32, blocks: ^Pd
 	stream.block_count = u32(count_blocks(u64(size), block_size))
 	content: [^]u8
 	if size > 0 {
-		content = ([^]u8)(util.malloc(c.size_t(stream.block_count) * c.size_t(block_size)))
+		content = ([^]u8)(util.calloc(c.size_t(stream.block_count), c.size_t(block_size)))
 		if content == nil {
 			log_error("Error allocating memory.\n", #procedure)
 			util.free(stream)
