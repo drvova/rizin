@@ -636,6 +636,41 @@ static Image new_object(ut16 machine, bool big_endian, const char *names, size_t
 	return image;
 }
 
+/// A buffer which remembers the longest read.
+typedef struct {
+	const Image *image;
+	ut64 cursor;
+	ut64 longest_read;
+} Reads;
+
+static bool reads_init(RzBuffer *buf, const void *user) {
+	buf->priv = (void *)user;
+	return true;
+}
+
+static bool reads_fini(RzBuffer *buf) {
+	return true;
+}
+
+static ut64 reads_size(RzBuffer *buf) {
+	return ((Reads *)buf->priv)->image->size;
+}
+
+static st64 reads_seek(RzBuffer *buf, st64 addr, int whence) {
+	Reads *reads = buf->priv;
+	reads->cursor = rz_seek_offset(reads->cursor, reads->image->size, addr, whence);
+	return reads->cursor;
+}
+
+static st64 reads_read(RzBuffer *buf, ut8 *out, ut64 size) {
+	Reads *reads = buf->priv;
+	reads->longest_read = RZ_MAX(reads->longest_read, size);
+	size = RZ_MIN(size, reads->image->size - RZ_MIN(reads->cursor, reads->image->size));
+	memcpy(out, reads->image->data + reads->cursor, size);
+	reads->cursor += size;
+	return size;
+}
+
 static char *cpu_with_attributes(ut16 machine, bool big_endian, const char *section, const ut8 *content, size_t size) {
 	char names[32] = { 0 };
 	strcpy(names + 1, section);
@@ -695,6 +730,30 @@ static bool test_elf_arm_attributes(void) {
 	for (size_t size = 1; size + 1 < sizeof(little); size++) {
 		mu_assert_streq_free(cpu_with_attributes(EM_ARM, false, ".ARM.attributes", little, size), size < 0x1b ? "" : "cortexm v8", "shortened");
 	}
+	mu_end;
+}
+
+/// The attributes claim to be much longer than the file.
+static bool test_elf_arm_attributes_too_long(void) {
+	const ut8 attributes[] = "A\x1a\0\0\0aeabi\0\1\x10\0\0\0\5m33\0\6\x11\7M\x0e\0";
+	const char names[] = "\0.ARM.attributes";
+	RzBin *bin = rz_bin_new();
+	Image image = new_object(EM_ARM, false, names, sizeof(names), SHT_ARM_ATTRIBUTES, attributes, sizeof(attributes));
+	put(&image, SHDRS + sizeof(Elf32_Shdr) + 20, 4, 0x4000000);
+	Reads reads = { .image = &image };
+	const RzBufferMethods methods = { .init = reads_init, .fini = reads_fini, .read = reads_read, .get_size = reads_size, .seek = reads_seek };
+	RzBuffer *buf = rz_buf_new_with_methods(&methods, &reads, RZ_BUFFER_CUSTOM);
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "test";
+	opt.obj_opts.elf_load_sections = true;
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	rz_buf_free(buf);
+	mu_assert_notnull(bf, "opened");
+	mu_assert_streq(bf->o->info->cpu, "", "no attributes");
+	mu_assert_true(reads.longest_read < 0x100000, "size of the largest read");
+	rz_bin_free(bin);
+	free(image.data);
 	mu_end;
 }
 
@@ -838,6 +897,7 @@ static int all_tests(void) {
 	mu_run_test(test_elf_core_too_many_files);
 	mu_run_test(test_elf_riscv_attributes);
 	mu_run_test(test_elf_arm_attributes);
+	mu_run_test(test_elf_arm_attributes_too_long);
 	mu_run_test(test_elf_relocatable);
 	mu_run_test(test_elf_gnu_hash);
 	mu_run_test(test_elf_create);

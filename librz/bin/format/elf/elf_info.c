@@ -1339,7 +1339,7 @@ static int get_modes_from_arm_aeabi_vendor_data(const char *data, ut32 size, boo
 static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 	int modes = 0;
 	RzBinElfSection *section = Elf_(rz_bin_elf_get_section_with_name)(bin, ".ARM.attributes");
-	if (!section || !section->is_valid || section->type != SHT_ARM_ATTRIBUTES || section->size < 1) {
+	if (!section || !section->is_valid || section->type != SHT_ARM_ATTRIBUTES || section->size < 1 || section->size > bin->size) {
 		return modes;
 	}
 
