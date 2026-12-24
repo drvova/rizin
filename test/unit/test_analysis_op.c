@@ -913,7 +913,245 @@ static bool test_analysis_optype_names(void) {
 	mu_end;
 }
 
+static int analysis_op_received_len;
+
+static int analysis_op_record_len(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
+	analysis_op_received_len = len;
+	op->size = 1;
+	return 1;
+}
+
+static RzAnalysisPlugin analysis_op_len_plugin = {
+	.name = "op_len_test",
+	.arch = "op_len_test",
+	.bits = 32,
+	.op = analysis_op_record_len,
+};
+
+static bool test_analysis_op_hexstr_len(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	rz_analysis_plugin_add(analysis, &analysis_op_len_plugin);
+	mu_assert_true(rz_analysis_use(analysis, "op_len_test"), "use plugin");
+	static const struct {
+		const char *hex;
+		int len;
+	} cases[] = { { "c", 1 }, { "9090", 2 }, { "9090c", 3 } };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		rz_analysis_op_free(rz_analysis_op_hexstr(analysis, 0, cases[i].hex));
+		mu_assert_eq(analysis_op_received_len, cases[i].len, "length of the bytes");
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_analysis_op_mem_access_width(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	mu_assert_true(rz_analysis_set_bits(analysis, 16), "set bits");
+	mu_assert_eq(rz_analysis_guessed_mem_access_width(analysis), 2, "width without a plugin");
+	mu_assert_true(rz_analysis_use(analysis, "arm"), "use arm");
+	mu_assert_eq(rz_analysis_guessed_mem_access_width(analysis), 4, "width of thumb");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_analysis_op_copy_ownership(void) {
+	RzAnalysisOp *op = rz_analysis_op_new();
+	mu_assert_notnull(op, "op");
+	op->mnemonic = rz_str_dup("switch");
+	op->src[0] = rz_analysis_value_new();
+	op->src[4] = rz_analysis_value_new();
+	op->src[4]->imm = 7;
+	op->opex = rz_structured_data_new_map();
+	op->il_op = rz_il_op_new_nop();
+	op->switch_op = rz_analysis_switch_op_new(0x10, 1, 2, 0x40);
+	rz_analysis_switch_op_add_case(op->switch_op, 0x20, 1, 0x30);
+	rz_analysis_switch_op_add_case(op->switch_op, 0x24, 2, 0x34);
+	rz_strbuf_set(&op->esil, "a value which does not fit into the small buffer of a string");
+
+	RzAnalysisOp *copy = rz_analysis_op_copy(op);
+	mu_assert_notnull(copy, "copy");
+	rz_analysis_op_free(op);
+	mu_assert_streq(copy->mnemonic, "switch", "mnemonic");
+	mu_assert_notnull(copy->src[0], "first source");
+	mu_assert_null(copy->src[1], "missing source");
+	mu_assert_eq(copy->src[4]->imm, 7, "source with a high index");
+	mu_assert_null(copy->opex, "opex is not copied");
+	mu_assert_null(copy->il_op, "il_op is not copied");
+	mu_assert_eq(copy->switch_op->addr, 0x10, "switch address");
+	mu_assert_eq(copy->switch_op->min_val, 1, "switch minimum");
+	mu_assert_eq(copy->switch_op->max_val, 2, "switch maximum");
+	mu_assert_eq(copy->switch_op->def_val, 0x40, "switch default");
+	mu_assert_eq(rz_list_length(copy->switch_op->cases), 2, "switch cases");
+	RzAnalysisCaseOp *last = rz_list_last_val(copy->switch_op->cases);
+	mu_assert_eq(last->addr, 0x24, "case address");
+	mu_assert_eq(last->value, 2, "case value");
+	mu_assert_eq(last->jump, 0x34, "case jump");
+	mu_assert_streq(rz_strbuf_get(&copy->esil), "a value which does not fit into the small buffer of a string", "esil");
+	rz_analysis_op_free(copy);
+	mu_end;
+}
+
+static bool test_analysis_op_cond_ownership(void) {
+	RzAnalysisCond *cond = rz_analysis_cond_new();
+	mu_assert_notnull(cond, "cond");
+	cond->type = RZ_TYPE_COND_GE;
+	cond->arg[0] = rz_analysis_value_new();
+	cond->arg[0]->imm = 5;
+	RzAnalysisCond *clone = rz_analysis_cond_clone(cond);
+	mu_assert_notnull(clone, "clone");
+	rz_analysis_cond_free(cond);
+	mu_assert_eq(clone->type, RZ_TYPE_COND_GE, "type");
+	mu_assert_eq(clone->arg[0]->imm, 5, "value");
+	mu_assert_null(clone->arg[1], "missing value");
+	rz_analysis_cond_free(clone);
+
+	cond = rz_analysis_cond_new_from_string("==");
+	mu_assert_notnull(cond, "cond from string");
+	mu_assert_null(cond->arg[0], "no first value");
+	mu_assert_null(cond->arg[1], "no second value");
+	rz_analysis_cond_free(cond);
+	mu_end;
+}
+
+static bool test_analysis_op_cond_to_string(void) {
+	static const struct {
+		RzTypeCond type;
+		const char *pair;
+		const char *single;
+	} cases[] = {
+		{ RZ_TYPE_COND_AL, "0x1 == 0x2", "!0x1" },
+		{ RZ_TYPE_COND_EQ, "0x1 == 0x2", "!0x1" },
+		{ RZ_TYPE_COND_NE, "0x1 != 0x2", "0x1" },
+		{ RZ_TYPE_COND_GE, "0x1 >= 0x2", "0<=0x1" },
+		{ RZ_TYPE_COND_GT, "0x1 > 0x2", "0<0x1" },
+		{ RZ_TYPE_COND_LE, "0x1 <= 0x2", "0>=0x1" },
+		{ RZ_TYPE_COND_LT, "0x1 < 0x2", "0>0x1" },
+		{ RZ_TYPE_COND_HS, "0x1 >= 0x2", "0<=0x1" },
+		{ RZ_TYPE_COND_LO, "0x1 < 0x2", "0>0x1" },
+		{ RZ_TYPE_COND_HI, "0x1 > 0x2", "0<0x1" },
+		{ RZ_TYPE_COND_LS, "0x1 <= 0x2", "0>=0x1" },
+		{ RZ_TYPE_COND_VS, "0x1 ? 0x2", "?0x1" },
+	};
+	RzAnalysisValue a = { .imm = 1 }, b = { .imm = 2 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzAnalysisCond cond = { .type = cases[i].type, .arg = { &a, &b } };
+		mu_assert_streq_free(rz_analysis_cond_to_string(&cond), cases[i].pair, "comparison of two values");
+		cond.arg[1] = NULL;
+		mu_assert_streq_free(rz_analysis_cond_to_string(&cond), cases[i].single, "comparison with zero");
+	}
+	mu_end;
+}
+
+static bool test_analysis_op_block_without_cond(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	RzAnalysisBlock *block = rz_analysis_create_block(analysis, 0x1000, 0x10);
+	mu_assert_notnull(block, "block");
+	RzAnalysisOp op;
+	rz_analysis_op_init(&op);
+	op.addr = 0x1004;
+	op.jump = 0x2000;
+	op.type = RZ_ANALYSIS_OP_TYPE_CJMP;
+	mu_assert_streq_free(rz_analysis_op_to_string(analysis, &op), "if (?) goto 0x2000", "conditional jump");
+	op.type = RZ_ANALYSIS_OP_TYPE_CCALL;
+	mu_assert_streq_free(rz_analysis_op_to_string(analysis, &op), "if (unk) 0x2000()", "conditional call");
+	op.type = RZ_ANALYSIS_OP_TYPE_CRET;
+	mu_assert_streq_free(rz_analysis_op_to_string(analysis, &op), "if (unk) ret", "conditional return");
+	rz_analysis_op_fini(&op);
+	rz_analysis_block_unref(block);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static ut64 analysis_op_written;
+
+static bool analysis_op_count_write(RzIO *io, ut64 addr, const ut8 *buf, size_t len) {
+	analysis_op_written += len;
+	return true;
+}
+
+static bool test_analysis_op_write_value(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	RzIO *io = rz_io_new();
+	RzIOBind *bind = rz_analysis_get_io_bind(analysis);
+	bind->io = io;
+	bind->write_at = analysis_op_count_write;
+	RzAnalysisValue value = { .base = 0x10, .memref = 4 };
+	analysis_op_written = 0;
+	rz_analysis_value_set_ut64(analysis, &value, 1);
+	mu_assert_eq(analysis_op_written, 4, "write a word");
+	// the operand of a vector instruction
+	value.memref = 16;
+	rz_analysis_value_set_ut64(analysis, &value, 1);
+	mu_assert_eq(analysis_op_written, 4, "a number has at most 8 bytes");
+	bind->io = NULL;
+	rz_io_free(io);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool analysis_op_no_offset(RzIO *io, ut64 addr, int hasperm) {
+	return false;
+}
+
+static bool test_analysis_op_data_bounds(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	rz_analysis_set_bits(analysis, 64);
+	rz_analysis_get_io_bind(analysis)->is_valid_offset = analysis_op_no_offset;
+
+	ut8 *header = malloc(4);
+	mu_assert_notnull(header, "header");
+	memcpy(header, "\x7f\x45\x4c\x46", 4);
+	RzAnalysisData *data = rz_analysis_data(analysis, 0, header, 4, 0);
+	mu_assert_notnull(data, "data of a header");
+	mu_assert_eq(data->type, RZ_ANALYSIS_DATA_INFO_TYPE_HEADER, "header");
+	mu_assert_eq(data->len, 4, "a header shorter than a word");
+	rz_analysis_data_free(data);
+	free(header);
+
+	ut8 words[32] = { 0 };
+	words[31] = 1;
+	data = rz_analysis_data(analysis, 0, words, sizeof(words), 16);
+	mu_assert_notnull(data, "data of a wide word");
+	mu_assert_eq(data->type, RZ_ANALYSIS_DATA_INFO_TYPE_NULL, "wide null");
+	rz_analysis_data_free(data);
+	words[12] = 1;
+	data = rz_analysis_data(analysis, 0, words, sizeof(words), 16);
+	mu_assert_notnull(data, "data of a wide word");
+	mu_assert_neq(data->type, RZ_ANALYSIS_DATA_INFO_TYPE_NULL, "every byte of the word is checked");
+	rz_analysis_data_free(data);
+
+	// The result must not depend on the sign of char
+	ut8 bytes[64];
+	memset(bytes, 0xcc, sizeof(bytes));
+	data = rz_analysis_data(analysis, 0, bytes, sizeof(bytes), 0);
+	mu_assert_notnull(data, "data of a pattern");
+	mu_assert_eq(data->type, RZ_ANALYSIS_DATA_INFO_TYPE_PATTERN, "pattern of a high byte");
+	rz_analysis_data_free(data);
+	for (size_t i = 0; i < sizeof(bytes); i++) {
+		bytes[i] = 0x90 + i;
+	}
+	data = rz_analysis_data(analysis, 0, bytes, sizeof(bytes), 0);
+	mu_assert_notnull(data, "data of a sequence");
+	mu_assert_eq(data->type, RZ_ANALYSIS_DATA_INFO_TYPE_SEQUENCE, "sequence of high bytes");
+	rz_analysis_data_free(data);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_analysis_op_hexstr_len);
+	mu_run_test(test_analysis_op_mem_access_width);
+	mu_run_test(test_analysis_op_copy_ownership);
+	mu_run_test(test_analysis_op_cond_ownership);
+	mu_run_test(test_analysis_op_cond_to_string);
+	mu_run_test(test_analysis_op_block_without_cond);
+	mu_run_test(test_analysis_op_write_value);
+	mu_run_test(test_analysis_op_data_bounds);
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
 	mu_run_test(test_dalvik_switch_offsets);

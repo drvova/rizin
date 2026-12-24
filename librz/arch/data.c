@@ -24,8 +24,12 @@ static int is_number(const ut8 *buf, int size) {
 }
 
 static int is_null(const ut8 *buf, int size) {
-	const char zero[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-	return (!memcmp(buf, &zero, size)) ? 1 : 0;
+	for (int i = 0; i < size; i++) {
+		if (buf[i]) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 static int is_invalid(const ut8 *buf, int size) {
@@ -265,8 +269,8 @@ RZ_API RZ_OWN RzAnalysisData *rz_analysis_data(RZ_NONNULL RzAnalysis *analysis, 
 		size_t len = RZ_MIN(size, 64);
 		int is_pattern = 0;
 		int is_sequence = 0;
-		char ch = buf[0];
-		char ch2 = ch + 1;
+		ut8 ch = buf[0];
+		ut8 ch2 = ch + 1;
 		for (size_t i = 1; i < len; i++) {
 			if (ch2 == buf[i]) {
 				ch2++;
@@ -291,7 +295,7 @@ RZ_API RZ_OWN RzAnalysisData *rz_analysis_data(RZ_NONNULL RzAnalysis *analysis, 
 		return rz_analysis_data_new(addr, RZ_ANALYSIS_DATA_INFO_TYPE_NULL, -1, buf, word);
 	}
 	if (is_bin(buf, size)) {
-		return rz_analysis_data_new(addr, RZ_ANALYSIS_DATA_INFO_TYPE_HEADER, -1, buf, word);
+		return rz_analysis_data_new(addr, RZ_ANALYSIS_DATA_INFO_TYPE_HEADER, -1, buf, RZ_MIN(word, size));
 	}
 	if (size >= word) {
 		dst = is_pointer(analysis, buf, word);

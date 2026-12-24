@@ -1395,7 +1395,46 @@ bool test_analysis_ops_at_end_of_address_space(void) {
 	mu_end;
 }
 
+bool test_analysis_function_delete_label_by_own_name(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	RzAnalysisFunction *f = rz_analysis_create_function(analysis, "do_something", 0x1337, 0);
+	mu_assert_notnull(f, "function");
+	mu_assert_true(rz_analysis_function_set_label(f, "beach", 0x1340), "set label");
+	const char *name = rz_analysis_function_get_label_at(f, 0x1340);
+	mu_assert_true(rz_analysis_function_delete_label(f, name), "delete label by the name of the function");
+	mu_assert_null(rz_analysis_function_get_label_at(f, 0x1340), "label is gone");
+	mu_assert_eq(rz_analysis_function_get_label(f, "beach"), UT64_MAX, "address is gone");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+bool test_analysis_noreturn_follows_jumps(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzAnalysis *analysis = core->analysis;
+	mu_assert_notnull(rz_io_open_at(core->io, "malloc://0x100", RZ_PERM_RX, 0644, 0x1000, NULL), "map");
+	mu_assert_true(rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL), "x86");
+	// 0x1000 -> 0x1002 -> 0x1004 -> 0x1006 -> 0x1002, 0x1010 -> 0x1012 -> 0x1014
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, (const ut8 *)"\xeb\x00\xeb\x00\xeb\x00\xeb\xfa", 8), "loop");
+	mu_assert_true(rz_io_write_at(core->io, 0x1010, (const ut8 *)"\xeb\x00\xe8\xfd\xff\xff\xff", 7), "chain");
+	mu_assert_true(rz_io_write_at(core->io, 0x1020, (const ut8 *)"\xeb\xee", 2), "jump to the chain");
+	mu_assert_true(rz_io_write_at(core->io, 0x1030, (const ut8 *)"\xeb\xfe", 2), "jump to itself");
+	mu_assert_true(rz_analysis_noreturn_add(analysis, NULL, 0x1014), "no return");
+
+	mu_assert_false(rz_analysis_noreturn_at(analysis, 0x1010), "jumps are not followed by default");
+	rz_analysis_set_recursive_noreturn(analysis, true);
+	mu_assert_true(rz_analysis_noreturn_at(analysis, 0x1010), "two steps");
+	mu_assert_true(rz_analysis_noreturn_at(analysis, 0x1020), "three steps");
+	mu_assert_false(rz_analysis_noreturn_at(analysis, 0x1000), "a loop ends");
+	mu_assert_false(rz_analysis_noreturn_at(analysis, 0x1030), "a jump to itself ends");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_analysis_function_delete_label_by_own_name);
+	mu_run_test(test_analysis_noreturn_follows_jumps);
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
 	mu_run_test(test_ignore_prefixes);

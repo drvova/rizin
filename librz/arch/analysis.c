@@ -13,7 +13,7 @@
  * \return The default width of a memory access in bytes.
  */
 RZ_API ut32 rz_analysis_guessed_mem_access_width(RZ_NONNULL const RzAnalysis *analysis) {
-	if (analysis->bits == 16 && RZ_STR_EQ(analysis->cur->arch, "arm")) {
+	if (analysis->bits == 16 && analysis->cur && RZ_STR_EQ(analysis->cur->arch, "arm")) {
 		// Thumb access is usually 4 bytes of memory by default.
 		return 4;
 	}
@@ -951,8 +951,9 @@ RZ_API RzAnalysisOp *rz_analysis_op_hexstr(RzAnalysis *analysis, ut64 addr, cons
 		free(op);
 		return NULL;
 	}
-	int len = rz_hex_str2bin(str, buf);
-	rz_analysis_op(analysis, op, addr, buf, len, RZ_ANALYSIS_OP_MASK_BASIC);
+	// The length is negative for an odd number of digits, whose last byte is filled with a zero.
+	const int len = rz_hex_str2bin(str, buf);
+	rz_analysis_op(analysis, op, addr, buf, RZ_ABS(len), RZ_ANALYSIS_OP_MASK_BASIC);
 	free(buf);
 	return op;
 }
@@ -1199,16 +1200,21 @@ RZ_API bool rz_analysis_noreturn_at_addr(RzAnalysis *analysis, ut64 addr) {
 	return sdb_noret_addr_get(analysis->sdb_noret, addr);
 }
 
-static bool noreturn_recurse(RzAnalysis *analysis, ut64 addr) {
+/**
+ * \brief Get the destination of the jump or call at \p addr.
+ * \return The address, or UT64_MAX if there is no other instruction or it is unknown.
+ */
+static ut64 noreturn_follow(RzAnalysis *analysis, ut64 addr) {
 	RzAnalysisOp op = { 0 };
 	ut8 bbuf[0x10] = { 0 };
 	ut64 recurse_addr = UT64_MAX;
 	if (!analysis->iob.read_at(analysis->iob.io, addr, bbuf, sizeof(bbuf))) {
 		RZ_LOG_ERROR("Cannot read buffer at 0x%" PFMT64x "\n", addr);
-		return false;
+		return UT64_MAX;
 	}
 	if (rz_analysis_op(analysis, &op, addr, bbuf, sizeof(bbuf), RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL) < 1) {
-		return false;
+		rz_analysis_op_fini(&op);
+		return UT64_MAX;
 	}
 	switch (op.type & RZ_ANALYSIS_OP_TYPE_MASK) {
 	case RZ_ANALYSIS_OP_TYPE_JMP:
@@ -1229,16 +1235,11 @@ static bool noreturn_recurse(RzAnalysis *analysis, ut64 addr) {
 		recurse_addr = op.jump;
 		break;
 	}
-	if (recurse_addr == UT64_MAX || recurse_addr == addr) {
-		return false;
-	}
-	return rz_analysis_noreturn_at(analysis, recurse_addr);
+	rz_analysis_op_fini(&op);
+	return recurse_addr == addr ? UT64_MAX : recurse_addr;
 }
 
-RZ_API bool rz_analysis_noreturn_at(RzAnalysis *analysis, ut64 addr) {
-	if (!addr || addr == UT64_MAX) {
-		return false;
-	}
+static bool is_noreturn_target(RzAnalysis *analysis, ut64 addr) {
 	if (rz_analysis_noreturn_at_addr(analysis, addr)) {
 		return true;
 	}
@@ -1255,8 +1256,36 @@ RZ_API bool rz_analysis_noreturn_at(RzAnalysis *analysis, ut64 addr) {
 			return true;
 		}
 	}
-	if (analysis->recursive_noreturn) {
-		return noreturn_recurse(analysis, addr);
+	return false;
+}
+
+/**
+ * \brief Check whether a function which does not return is at \p addr.
+ *
+ * With analysis.rnr, the jumps and calls at \p addr and at their destinations are followed
+ * until such a function is found or they repeat.
+ */
+RZ_API bool rz_analysis_noreturn_at(RzAnalysis *analysis, ut64 addr) {
+	// Brent's algorithm: a loop comes back to the address kept after a power of two steps.
+	ut64 kept = addr;
+	ut64 steps = 0;
+	ut64 limit = 1;
+	while (addr && addr != UT64_MAX) {
+		if (is_noreturn_target(analysis, addr)) {
+			return true;
+		}
+		if (!analysis->recursive_noreturn) {
+			return false;
+		}
+		addr = noreturn_follow(analysis, addr);
+		if (addr == kept) {
+			return false;
+		}
+		if (++steps == limit) {
+			kept = addr;
+			steps = 0;
+			limit *= 2;
+		}
 	}
 	return false;
 }

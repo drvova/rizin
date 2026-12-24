@@ -50,7 +50,10 @@ RZ_API int rz_analysis_value_set_ut64(RzAnalysis *analysis, RzAnalysisValue *val
 		if (analysis->iob.io) {
 			ut8 data[8];
 			ut64 addr = rz_analysis_value_to_ut64(analysis, val);
-			rz_mem_set_num(data, val->memref, num);
+			if (!rz_mem_set_num(data, val->memref, num)) {
+				RZ_LOG_ERROR("Cannot write a number of %d bytes\n", val->memref);
+				return false;
+			}
 			analysis->iob.write_at(analysis->iob.io, addr, data, val->memref);
 		} else {
 			RZ_LOG_ERROR("No IO binded to rz_analysis\n");
@@ -104,7 +107,7 @@ RZ_API char *rz_analysis_value_to_string(RzAnalysisValue *value) {
 			if (value->delta > 0) {
 				out = rz_str_appendf(out, "+0x%" PFMT64x, value->delta);
 			} else if (value->delta < 0) {
-				out = rz_str_appendf(out, "-0x%" PFMT64x, -value->delta);
+				out = rz_str_appendf(out, "-0x%" PFMT64x, -(ut64)value->delta);
 			}
 			if (value->memref) {
 				out = rz_str_append(out, "]");

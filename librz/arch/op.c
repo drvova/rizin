@@ -157,6 +157,26 @@ RZ_API int rz_analysis_op(RZ_NONNULL RzAnalysis *analysis, RZ_OUT RzAnalysisOp *
 	return ret;
 }
 
+static RzAnalysisSwitchOp *switch_op_copy(const RzAnalysisSwitchOp *swop) {
+	RzAnalysisSwitchOp *copy = rz_analysis_switch_op_new(swop->addr, swop->min_val, swop->max_val, swop->def_val);
+	if (!copy) {
+		return NULL;
+	}
+	copy->enum_type = swop->enum_type;
+	RzListIter *it;
+	RzAnalysisCaseOp *c;
+	rz_list_foreach (swop->cases, it, c) {
+		rz_analysis_switch_op_add_case(copy, c->addr, c->value, c->jump);
+	}
+	return copy;
+}
+
+/**
+ * \brief Copy an instruction with everything it owns except \p opex and \p il_op.
+ *
+ * \return An instruction to release with rz_analysis_op_free(), or NULL on failure.
+ * Its members \p opex and \p il_op are NULL, because these types cannot be copied.
+ */
 RZ_API RzAnalysisOp *rz_analysis_op_copy(RzAnalysisOp *op) {
 	RzAnalysisOp *nop = RZ_NEW0(RzAnalysisOp);
 	if (!nop) {
@@ -172,10 +192,13 @@ RZ_API RzAnalysisOp *rz_analysis_op_copy(RzAnalysisOp *op) {
 	} else {
 		nop->mnemonic = NULL;
 	}
-	nop->src[0] = rz_analysis_value_copy(op->src[0]);
-	nop->src[1] = rz_analysis_value_copy(op->src[1]);
-	nop->src[2] = rz_analysis_value_copy(op->src[2]);
-	nop->dst = rz_analysis_value_copy(op->dst);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(op->src); i++) {
+		nop->src[i] = op->src[i] ? rz_analysis_value_copy(op->src[i]) : NULL;
+	}
+	nop->dst = op->dst ? rz_analysis_value_copy(op->dst) : NULL;
+	nop->switch_op = op->switch_op ? switch_op_copy(op->switch_op) : NULL;
+	nop->opex = NULL;
+	nop->il_op = NULL;
 	if (op->access) {
 		RzListIter *it;
 		RzAnalysisValue *val;
@@ -380,7 +403,7 @@ RZ_API char *rz_analysis_op_to_string(RzAnalysis *analysis, RzAnalysisOp *op) {
 		snprintf(ret, sizeof(ret), "%s = %s", r0, a0);
 		break;
 	case RZ_ANALYSIS_OP_TYPE_CJMP:
-		if ((bb = rz_analysis_find_most_relevant_block_in(analysis, op->addr))) {
+		if ((bb = rz_analysis_find_most_relevant_block_in(analysis, op->addr)) && bb->cond) {
 			cstr = rz_analysis_cond_to_string(bb->cond);
 			snprintf(ret, sizeof(ret), "if (%s) goto 0x%" PFMT64x, cstr, op->jump);
 			free(cstr);
@@ -421,7 +444,7 @@ RZ_API char *rz_analysis_op_to_string(RzAnalysis *analysis, RzAnalysisOp *op) {
 		break;
 	case RZ_ANALYSIS_OP_TYPE_CCALL:
 		f = rz_analysis_get_fcn_in(analysis, op->jump, RZ_ANALYSIS_FCN_TYPE_NULL);
-		if ((bb = rz_analysis_find_most_relevant_block_in(analysis, op->addr))) {
+		if ((bb = rz_analysis_find_most_relevant_block_in(analysis, op->addr)) && bb->cond) {
 			cstr = rz_analysis_cond_to_string(bb->cond);
 			if (f) {
 				snprintf(ret, sizeof(ret), "if (%s) %s()", cstr, f->name);
@@ -499,7 +522,7 @@ RZ_API char *rz_analysis_op_to_string(RzAnalysis *analysis, RzAnalysisOp *op) {
 		memcpy(ret, "ret", 4);
 		break;
 	case RZ_ANALYSIS_OP_TYPE_CRET:
-		if ((bb = rz_analysis_find_most_relevant_block_in(analysis, op->addr))) {
+		if ((bb = rz_analysis_find_most_relevant_block_in(analysis, op->addr)) && bb->cond) {
 			cstr = rz_analysis_cond_to_string(bb->cond);
 			snprintf(ret, sizeof(ret), "if (%s) ret", cstr);
 			free(cstr);
