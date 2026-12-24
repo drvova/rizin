@@ -65,6 +65,20 @@ read_decl :: proc "contextless" (reader: ^Endian_Reader, decl: ^Dwarf_Abbrev_Dec
 		)
 		return false
 	}
+	when BUILD_DEBUG {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Debug,
+			nil,
+			"0x%llx:\t[%llu] %s, has_children: %d\n",
+			decl.offset,
+			decl.code,
+			rz_bin_dwarf_tag(decl.tag),
+			decl.has_children,
+		)
+	}
 	for {
 		spec: Dwarf_Attribute_Spec
 		spec.at = Dwarf_Attribute_Name(u32(reader_read_unsigned(reader) or_return))
@@ -88,6 +102,20 @@ read_decl :: proc "contextless" (reader: ^Endian_Reader, decl: ^Dwarf_Abbrev_Dec
 		if spec.form == .Implicit_Const {
 			// The value is here and not in .debug_info.
 			spec.special = reader_read_signed(reader) or_return
+		}
+		when BUILD_DEBUG {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Debug,
+				nil,
+				"0x%llx:\t\t%s [%s] special = %lld\n",
+				reader.offset,
+				rz_bin_dwarf_attr(spec.at),
+				rz_bin_dwarf_form(spec.form),
+				spec.special,
+			)
 		}
 		util.rz_vector_push(&decl.defs, &spec)
 	}

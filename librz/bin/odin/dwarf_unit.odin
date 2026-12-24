@@ -102,6 +102,21 @@ read_attributes :: proc "contextless" (
 	die: ^Dwarf_Die,
 	decl: ^Dwarf_Abbrev_Decl,
 ) {
+	when BUILD_DEBUG {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Debug,
+			nil,
+			"0x%llx:\t%s%s [%lld] %s\n",
+			die.offset,
+			util.rz_str_indent(c.int(die.depth)),
+			rz_bin_dwarf_tag(die.tag),
+			die.abbrev_code,
+			rz_bin_dwarf_children(die.has_children),
+		)
+	}
 	reader := parser.info.R
 	for &spec in vector_elements(&decl.defs, Dwarf_Attribute_Spec) {
 		attribute := Dwarf_Attribute {
@@ -211,6 +226,18 @@ read_dies :: proc "contextless" (parser: ^Unit_Parser, unit: ^Dwarf_Unit, table:
 		}
 		if code == 0 {
 			// It ends a list of children, and is an entry on its own.
+			when BUILD_DEBUG {
+				util.rz_log(
+					#procedure,
+					#file,
+					#line,
+					.Debug,
+					nil,
+					"0x%llx:\t%sNULL\n",
+					offset,
+					util.rz_str_indent(c.int(depth)),
+				)
+			}
 			util.rz_vector_push(&unit.dies, &die)
 			depth -= 1
 			if depth <= 0 {
@@ -309,6 +336,19 @@ read_units :: proc "contextless" (parser: ^Unit_Parser) -> bool {
 		)
 		if table == nil {
 			return false
+		}
+		when BUILD_DEBUG {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Debug,
+				nil,
+				"0x%llx:\tcompile unit length = 0x%llx, abbr_offset: 0x%llx\n",
+				unit.offset,
+				unit.hdr.length,
+				unit.hdr.abbrev_offset,
+			)
 		}
 		read_dies(parser, &unit, table)
 		info.die_count += unit.dies.len

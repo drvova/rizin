@@ -10,6 +10,9 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
+// Enables RZ_LOG_DEBUG(). Mirrors RZ_BUILD_DEBUG in rz_userconf.h.
+BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
+
 // Mirrors DW_LNS, a standard opcode of the line number program.
 Dwarf_Line_Standard_Op :: enum c.uint {
 	Copy               = 0x01,

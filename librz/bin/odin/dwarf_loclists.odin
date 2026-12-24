@@ -97,6 +97,17 @@ read_entry :: proc "contextless" (
 		log_error("GNU_view_pair not implemented\n", #procedure)
 		return false
 	case:
+		when BUILD_DEBUG {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Debug,
+				nil,
+				"Invalid location list encoding: %u\n",
+				entry.encoding,
+			)
+		}
 		return false
 	}
 	entry.data = read_expression(reader, encoding) or_return

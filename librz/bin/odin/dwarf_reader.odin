@@ -222,7 +222,13 @@ relocated :: #force_inline proc "contextless" (reader: ^Endian_Reader, offset, v
 		return value
 	}
 	addend := (^u64)(util.ht_up_find(reader.relocations, offset, nil))
-	return addend^ if addend != nil else value
+	if addend == nil {
+		return value
+	}
+	when BUILD_DEBUG {
+		util.rz_log(#procedure, #file, #line, .Debug, nil, "Relocating 0x%llx\n", offset)
+	}
+	return addend^
 }
 
 // Reads a number with the size of an offset in the 64 bit or 32 bit format.

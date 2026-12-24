@@ -55,7 +55,13 @@ release_unit :: proc "c" (value: rawptr) {
 
 // Exactly one of the formats has to be a path.
 @(private = "file")
-read_entry_formats :: proc "contextless" (reader: ^Endian_Reader, formats: ^util.Vector) -> (ok: bool) {
+read_entry_formats :: proc "contextless" (
+	reader: ^Endian_Reader,
+	formats: ^util.Vector,
+	unit_offset: u64,
+) -> (
+	ok: bool,
+) {
 	count := reader_read(reader, u8) or_return
 	util.rz_vector_reserve(formats, c.size_t(count))
 	path_count := 0
@@ -80,7 +86,21 @@ read_entry_formats :: proc "contextless" (reader: ^Endian_Reader, formats: ^util
 		}
 		util.rz_vector_push(formats, &format)
 	}
-	return path_count == 1
+	if path_count != 1 {
+		when BUILD_DEBUG {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Debug,
+				nil,
+				"Missing file entry format path <.debug_line+0x%llx>\n",
+				unit_offset,
+			)
+		}
+		return false
+	}
+	return true
 }
 
 @(private = "file")
@@ -150,7 +170,7 @@ read_file_v4 :: proc "contextless" (reader: ^Endian_Reader, entry: ^Dwarf_File_E
 @(private = "file")
 read_tables_v5 :: proc "contextless" (parser: ^Line_Parser, header: ^Dwarf_Line_Header) -> (ok: bool) {
 	reader := parser.reader
-	read_entry_formats(reader, &header.directory_entry_formats) or_return
+	read_entry_formats(reader, &header.directory_entry_formats, header.offset) or_return
 	directory_count := reader_read_unsigned(reader) or_return
 	for _ in 0 ..< directory_count {
 		directory := read_directory_v5(parser, header)
@@ -160,7 +180,7 @@ read_tables_v5 :: proc "contextless" (parser: ^Line_Parser, header: ^Dwarf_Line_
 		dwarf_push_pointer(&header.directories, rawptr(directory))
 	}
 
-	read_entry_formats(reader, &header.file_name_entry_formats) or_return
+	read_entry_formats(reader, &header.file_name_entry_formats, header.offset) or_return
 	file_count := reader_read_unsigned(reader) or_return
 	for _ in 0 ..< file_count {
 		entry: Dwarf_File_Entry

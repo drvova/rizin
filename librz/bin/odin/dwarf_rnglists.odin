@@ -65,6 +65,17 @@ read_entry :: proc "contextless" (
 		entry.begin = reader_read_address(reader, size) or_return
 		entry.length = reader_read_unsigned(reader) or_return
 	case:
+		when BUILD_DEBUG {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Debug,
+				nil,
+				"Invalid address range list encoding: %u\n",
+				entry.encoding,
+			)
+		}
 		return false
 	}
 	return true
