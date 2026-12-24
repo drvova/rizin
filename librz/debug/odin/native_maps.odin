@@ -120,8 +120,9 @@ native_maps :: proc "c" (debug: ^Debug) -> ^util.List {
 	for line in next_procfs_line(&rest) {
 		parsed, ok := parse_map_line(line)
 		if !ok {
-			util.rz_log(#procedure, #file, #line, .Error, nil, "Unable to parse \"/proc/%d/maps\"\n", debug.pid)
-			util.rz_log(#procedure, #file, #line, .Error, nil, "problematic line: %s\n", terminate(line))
+			util.rz_log(#procedure, #file, #line, .Error, nil, "linux_map_get: Unable to parse \"/proc/%d/maps\"\n", debug.pid)
+			util.rz_log(#procedure, #file, #line, .Error, nil, "linux_map_get: problematic line: %s\n", terminate(line))
+			util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot create process map list.\n")
 			util.rz_list_free(maps)
 			return nil
 		}
@@ -134,7 +135,7 @@ native_maps :: proc "c" (debug: ^Debug) -> ^util.List {
 			unnamed += 1
 		}
 		if parsed.start == parsed.end || parsed.end == 0 {
-			util.rz_log(#procedure, #file, #line, .Warn, nil, "ignoring invalid map size: %s\n", terminate(line))
+			util.rz_log(#procedure, #file, #line, .Warn, nil, "linux_map_get: ignoring invalid map size: %s\n", terminate(line))
 			continue
 		}
 		memory_map := new_map(parsed, name)
@@ -172,16 +173,16 @@ syscall_number :: proc "contextless" (debug: ^Debug, name: cstring) -> (number: 
 }
 
 // Compiles the program and runs it in the process, which has its previous
-// registers afterwards. purpose is for error messages. use_gas is false for the
-// assembler of the configuration.
+// registers afterwards. compile_error is the message for a program that can't be
+// compiled. use_gas is false for the assembler of the configuration.
 @(private = "file")
-inject :: proc "contextless" (debug: ^Debug, purpose, program: cstring, use_gas: bool) -> (result: u64, ok: bool) {
+inject :: proc "contextless" (debug: ^Debug, compile_error, program: cstring, use_gas: bool) -> (result: u64, ok: bool) {
 	compiler := debug.egg
 	egg.rz_egg_reset(compiler)
 	egg.rz_egg_setup(compiler, debug.arch, 8 * debug.bits, 0, nil)
 	egg.rz_egg_load(compiler, program, 0)
 	if egg.rz_egg_compile(compiler) == 0 {
-		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot compile egg code for %s.\n", purpose)
+		util.rz_log(#procedure, #file, #line, .Error, nil, "%s\n", compile_error)
 		return
 	}
 	is_assembled: c.bool
@@ -246,7 +247,7 @@ use_huge_pages :: proc "contextless" (debug: ^Debug, addr: u64, size: c.int) -> 
 		size,
 		c.int(ADVICE_HUGE_PAGE),
 	)
-	result, ok := inject(debug, "madvise", cstring(raw_data(&program)), true)
+	result, ok := inject(debug, "Cannot compile.", cstring(raw_data(&program)), true)
 	return ok && result == 0
 }
 
@@ -272,7 +273,7 @@ native_map_alloc :: proc "c" (debug: ^Debug, addr: u64, size: c.int, huge_pages:
 		c.int(-1),
 		c.int(0),
 	)
-	allocated, ok := inject(debug, "map allocation", cstring(raw_data(&program)), true)
+	allocated, ok := inject(debug, "Cannot compile egg code for map allocation.", cstring(raw_data(&program)), true)
 	if !ok || allocated == max(u64) {
 		return nil
 	}
@@ -300,7 +301,7 @@ native_map_dealloc :: proc "c" (debug: ^Debug, addr: u64, size: c.int) -> c.int 
 		addr,
 		size,
 	)
-	result, ok := inject(debug, "map deallocation", cstring(raw_data(&program)), true)
+	result, ok := inject(debug, "Cannot compile egg code for map deallocation.", cstring(raw_data(&program)), true)
 	return c.int(ok && result == 0)
 }
 
@@ -326,14 +327,14 @@ native_map_protect :: proc "c" (debug: ^Debug, addr: u64, size, perms: c.int) ->
 		raw_data(&program),
 		len(program),
 		"sc@syscall(%d);\n" +
-		"main@global(0) { sc(0x%llx,%d,%d);\n" +
+		"main@global(0) { sc(%p,%d,%d);\n" +
 		":int3\n" +
 		"}\n",
 		number,
-		addr,
+		rawptr(uintptr(addr)),
 		size,
 		transmute(c.int)protection,
 	)
-	_, ok := inject(debug, "mprotect", cstring(raw_data(&program)), false)
+	_, ok := inject(debug, "Cannot compile egg code for mprotect.", cstring(raw_data(&program)), false)
 	return c.int(ok)
 }
