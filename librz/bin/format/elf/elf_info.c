@@ -749,132 +749,97 @@ static RzBuffer *get_riscv_attributes_section(ELFOBJ *bin) {
 	return rz_buf_new_slice(bin->b, section->offset, section->size);
 }
 
-/// All possible results of getting a riscv attribute of a given tag
-typedef enum {
-	RISCV_ATTR_NONE = 0, //< no attribute was found with the given tag or parsing error of the section format
-	RISCV_ATTR_TRUNCATED_NT_STRING = 1, //< attribute of type null-terminated string, too long to fit into result buffer
-	RISCV_ATTR_NT_STRING = 2, //< attribute of type null-terminated string
-	RISCV_ATTR_ULEB128 = 3, //< attribute of type uleb128 integer
-	RISCV_ATTR_TRUNCATED_ULEB128 = 4, //< attribute of type uleb128 integer, too big to fit into result buffer
-} riscv_attr_type;
+static bool skip_nul(RzBuffer *buf, ut64 *offset) {
+	ut8 byte;
+	do {
+		if (!rz_buf_read8_offset(buf, offset, &byte)) {
+			return false;
+		}
+	} while (byte);
+	return true;
+}
+
+static bool read_uleb128(RzBuffer *buf, ut64 *offset, ut64 *value) {
+	st64 size = rz_buf_uleb128_at(buf, *offset, value);
+	if (size < 0) {
+		return false;
+	}
+	*offset += size;
+	return true;
+}
 
 /**
- * \brief Get a riscv attribute of a given tag from the .riscv.attributes section
- * 		  This section is defined in the RISC-V ELF psABI as a sequence of uleb128 encoded tags
- *        paired with either null-terminated string or uleb128 values.
+ * \brief Find the value of the first attribute with \p attr_tag between \p curr and \p end.
+ *
+ * Even tags have a ULEB128 value, odd ones a null-terminated string.
+ *
+ * \return Offset of the value or UT64_MAX.
+ */
+static ut64 find_riscv_attribute(RzBuffer *sec, ut64 attr_tag, ut64 curr, ut64 end) {
+	while (curr < end) {
+		ut64 tag;
+		if (!read_uleb128(sec, &curr, &tag)) {
+			break;
+		}
+		if (tag == attr_tag) {
+			return curr < end ? curr : UT64_MAX;
+		}
+		ut64 ignored;
+		if (!(tag & 1 ? skip_nul(sec, &curr) : read_uleb128(sec, &curr, &ignored))) {
+			break;
+		}
+	}
+	return UT64_MAX;
+}
+
+/**
+ * \brief Get a string from the attributes of the whole file in .riscv.attributes.
+ *
+ * The section has the format of the RISC-V ELF psABI:
+ * 'A' <4-byte length> <null-terminated vendor name> <sub-subsection>...
+ * <sub-subsection> = <uleb128 tag> <4-byte length, includes tag and length> <attribute>...
  *
  * \param sec The .riscv.attributes section
- * \param attr_tag The tag of the attribute to get
- * \param result_maxlen The maximum capacity of the result buffer
- * \param [out] result The result buffer
- * \param [out] result_len The length of usable data in the result buffer, always <= result_maxlen
- * \return riscv_attr_type The type of the found attribute, indicating whether it's a string or uleb128 integer and whether it was truncated
+ * \param attr_tag The odd tag of the attribute to get
+ * \param max_length Longer strings are ignored
+ * \return The string or NULL if there is none
  */
-static riscv_attr_type get_riscv_attribute_from_section(RzBuffer *sec, ut64 attr_tag, size_t result_maxlen, ut8 *result, size_t *result_len) {
-	// format:
-	/*
-	 * <format-byte> <subsection 4-byte length> <null-terminated vendor name> <one or more tag-value pairs> */
-	/* <tag-value-pair> = <even uleb128 tag> <uleb128 value>
-	 *				    | <odd  uleb128 tag> <null-terminated string value>
-	 */
+static RZ_OWN char *get_riscv_string_attribute(RZ_NULLABLE RzBuffer *sec, ut64 attr_tag, size_t max_length) {
 	ut64 curr = 0;
-
-	// format byte
 	ut8 format = 0;
 	if (!sec || !rz_buf_read8_offset(sec, &curr, &format) || format != 'A') {
 		RZ_LOG_ERROR("Can't read the format byte of the RISCV attribute section or found a different format (expected 'A' at section start)\n");
-		return RISCV_ATTR_NONE;
+		return NULL;
 	}
 
-	// subsection length
 	ut32 subsec_len = 0;
 	if (!rz_buf_read_ble32_offset(sec, &curr, &subsec_len, /* big endian? */ false)) {
 		RZ_LOG_ERROR("Can't read the subsection length of the RISCV attribute section\n");
-		return RISCV_ATTR_NONE;
+		return NULL;
 	}
 
-	// skip vendor name
-	ut8 byte = 1;
-	while (byte != '\0') {
-		if (!rz_buf_read8_offset(sec, &curr, &byte)) {
-			RZ_LOG_ERROR("Can't read vendor name in RISCV attribute section\n");
-			return RISCV_ATTR_NONE;
-		}
+	if (!skip_nul(sec, &curr)) {
+		RZ_LOG_ERROR("Can't read vendor name in RISCV attribute section\n");
+		return NULL;
 	}
 
-	// now parse the tag-value array
-	while (curr < rz_buf_size(sec)) {
-		ut64 tag = 0;
-		ut32 num_bytes_read = rz_buf_uleb128_at(sec, curr, &tag);
-		curr += num_bytes_read;
-
-		if (num_bytes_read > 8) {
-			RZ_LOG_WARN("Can't interpret tag value between offsets %" PFMT64u "-%" PFMT64u ": "
-				    "tag is too large at %d bytes, parser can only represent 64-bit tags (skipped)\n",
-				curr - num_bytes_read, curr, num_bytes_read);
-			continue;
+	const ut64 size = rz_buf_size(sec);
+	while (curr < size) {
+		const ut64 start = curr;
+		ut64 tag;
+		ut32 length;
+		if (!read_uleb128(sec, &curr, &tag) || !rz_buf_read_ble32_offset(sec, &curr, &length, false) || length < curr - start) {
+			RZ_LOG_WARN("Invalid sub-subsection of the RISCV attribute section at offset 0x%" PFMT64x "\n", start);
+			return NULL;
 		}
-		if (tag != attr_tag) {
-			continue;
+		const ut64 end = start + RZ_MIN(length, size - start);
+		const ut64 value = tag == T_RISCV_file ? find_riscv_attribute(sec, attr_tag, curr, end) : UT64_MAX;
+		if (value != UT64_MAX) {
+			return rz_buf_get_nstring(sec, value, max_length, true);
 		}
-
-		// RISCV ABI spec says that there are only 2 types of values associated with tags
-		// 		1- Even tags: ULEB128 values (self-delimiting, no header length necessary)
-		// 		2- Odd tags: Null-terminated strings (also self-delimiting)
-		// Like ARM but even simpler, no special cases for tags below 32
-		bool tag_is_odd = tag & 0x1;
-
-		size_t result_curr = 0;
-		// value is a null-terminated string
-		if (tag_is_odd) {
-			int string_starts_at = curr;
-			while (curr < rz_buf_size(sec) && result_curr < result_maxlen) {
-				bool succeeded = rz_buf_read8_offset(sec, &curr, &result[result_curr++]);
-				if (!succeeded) {
-					RZ_LOG_ERROR("Can't read the null-terminated string for tag %" PFMT64d ", starting at offset %d\n", tag, string_starts_at);
-					break;
-				}
-				// done
-				if (result[result_curr - 1] == '\0') {
-					break;
-				}
-			}
-
-			bool result_overflow = false;
-			// have we filled the buffer ?
-			if (result_curr >= result_maxlen) {
-				result_overflow = result[result_maxlen - 1] != '\0';
-				// must force the last byte to null, in case the original string was too long
-				result[result_maxlen - 1] = '\0';
-			}
-			*result_len = result_curr;
-			return result_overflow ? RISCV_ATTR_TRUNCATED_NT_STRING : RISCV_ATTR_NT_STRING;
-		} else { // value is a self-delimiting ULEB128 integer
-			int uleb_starts_at = curr;
-			while (curr < rz_buf_size(sec) && result_curr < result_maxlen) {
-				bool succeeded = rz_buf_read8_offset(sec, &curr, &result[result_curr++]);
-				if (!succeeded) {
-					RZ_LOG_ERROR("Can't read the ULEB128 value for tag %" PFMT64d ", starting at offset %d\n", tag, uleb_starts_at);
-					break;
-				}
-				// last byte in the variable encoding, most-significant bit not set
-				if (!(result[result_curr - 1] & 0x80)) {
-					break;
-				}
-			}
-
-			bool result_overflow = false;
-			// have we filled the buffer ?
-			if (result_curr >= result_maxlen) {
-				result_overflow = result[result_maxlen - 1] & 0x80;
-				// must force the last byte to a terminal byte, in case the original number was too long
-				result[result_maxlen - 1] = result[result_maxlen - 1] & 0x7F;
-			}
-			*result_len = result_curr;
-			return result_overflow ? RISCV_ATTR_TRUNCATED_ULEB128 : RISCV_ATTR_ULEB128;
-		}
+		curr = end;
 	}
-	return RISCV_ATTR_NONE;
+	return NULL;
 }
 
 static int get_bits_mips(ELFOBJ *bin) {
@@ -1569,14 +1534,11 @@ static char *get_cpu_h8xx(ELFOBJ *bin) {
 }
 
 static char *get_cpu_riscv(ELFOBJ *bin) {
-	char bin_arch[256] = { 0 };
-	size_t len = 0;
 	RzBuffer *sec = get_riscv_attributes_section(bin);
-	riscv_attr_type typ = get_riscv_attribute_from_section(sec, T_RISCV_arch, sizeof(bin_arch), (ut8 *)bin_arch, &len);
+	char *arch = get_riscv_string_attribute(sec, T_RISCV_arch, 255);
 	rz_buf_free(sec);
-	len = RZ_MIN(len, sizeof(bin_arch));
-	if (typ == RISCV_ATTR_NT_STRING) {
-		return rz_str_ndup((const char *)bin_arch, len);
+	if (arch) {
+		return arch;
 	}
 
 	// some hardcoded fallback, the mafd + vector
@@ -1690,61 +1652,60 @@ static bool get_verneed_entry(ELFOBJ *bin, ut64 offset, Elf_(Verneed) * entry) {
 	return true;
 }
 
-static bool get_versym_entry_sdb_from_verneed(ELFOBJ *bin, Sdb *sdb, const char *key, Elf_(Versym) versym) {
+/// The string or NULL if there is none, also if the string table cannot be read.
+static RZ_BORROW const char *get_version_string(ELFOBJ *bin, ut64 index) {
+	return bin->dynstr ? Elf_(rz_bin_elf_strtab_get)(bin->dynstr, index) : NULL;
+}
+
+/**
+ * Valid entries do not overlap, so there are not more than this.
+ * Without the limit all files of a crafted DT_VERNEED can share the same
+ * versions, whose number is then quadratic.
+ */
+static ut64 get_max_vernaux_entries(ELFOBJ *bin) {
+	return bin->size / sizeof(Elf_(Vernaux));
+}
+
+/**
+ * \brief Collect the names of all versions in DT_VERNEED, up to the first entry which cannot be read.
+ * \param names Version to name, which is NULL if it is invalid. The first one is kept.
+ */
+static void add_needed_version_names(ELFOBJ *bin, HtUP /*<ut64, const char *>*/ *names) {
 	ut64 verneed_addr;
 	ut64 verneed_num;
 
 	if (!Elf_(rz_bin_elf_get_dt_info)(bin, DT_VERNEED, &verneed_addr) || !Elf_(rz_bin_elf_get_dt_info)(bin, DT_VERNEEDNUM, &verneed_num)) {
-		return false;
+		return;
 	}
 
-	ut64 verneed_offset = Elf_(rz_bin_elf_v2p(bin, verneed_addr));
-
-	if (verneed_offset == UT64_MAX) {
-		return false;
+	ut64 verneed_entry_offset = Elf_(rz_bin_elf_v2p(bin, verneed_addr));
+	if (verneed_entry_offset == UT64_MAX) {
+		return;
 	}
 
-	ut64 verneed_entry_offset = verneed_offset;
+	ut64 left = get_max_vernaux_entries(bin);
 
 	for (size_t i = 0; i < verneed_num; i++) {
 		Elf_(Verneed) verneed_entry;
 		if (!get_verneed_entry(bin, verneed_entry_offset, &verneed_entry)) {
-			return false;
+			return;
 		}
 
 		ut64 vernaux_entry_offset = verneed_entry_offset + verneed_entry.vn_aux;
 
 		for (size_t j = 0; j < verneed_entry.vn_cnt; j++) {
 			Elf_(Vernaux) vernaux_entry;
-			if (!get_vernaux_entry(bin, vernaux_entry_offset, &vernaux_entry)) {
-				return false;
+			if (!left-- || !get_vernaux_entry(bin, vernaux_entry_offset, &vernaux_entry)) {
+				return;
 			}
 
-			if (vernaux_entry.vna_other != versym) {
+			ht_up_insert(names, vernaux_entry.vna_other, (void *)get_version_string(bin, vernaux_entry.vna_name));
 
-				if (!vernaux_entry.vna_next) {
-					break;
-				}
-
-				vernaux_entry_offset += vernaux_entry.vna_next;
-				continue;
+			if (!vernaux_entry.vna_next) {
+				break;
 			}
 
-			const char *tmp = Elf_(rz_bin_elf_strtab_get)(bin->dynstr, vernaux_entry.vna_name);
-			if (!tmp) {
-				return false;
-			}
-
-			char *value = rz_str_newf("%u (%s)", versym & VERSYM_VERSION, tmp);
-			if (!value) {
-				return false;
-			}
-
-			if (!sdb_set_owned(sdb, key, value)) {
-				return false;
-			}
-
-			return true;
+			vernaux_entry_offset += vernaux_entry.vna_next;
 		}
 
 		if (!verneed_entry.vn_next) {
@@ -1753,72 +1714,95 @@ static bool get_versym_entry_sdb_from_verneed(ELFOBJ *bin, Sdb *sdb, const char 
 
 		verneed_entry_offset += verneed_entry.vn_next;
 	}
-
-	return false;
 }
 
-static bool get_versym_entry_sdb_from_verdef(ELFOBJ *bin, Sdb *sdb, const char *key, Elf_(Versym) versym) {
+/// Like add_needed_version_names(), but for DT_VERDEF.
+static void add_defined_version_names(ELFOBJ *bin, HtUP /*<ut64, const char *>*/ *names) {
 	ut64 verdef_addr;
 	ut64 verdef_num;
 
 	if (!Elf_(rz_bin_elf_get_dt_info)(bin, DT_VERDEF, &verdef_addr) || !Elf_(rz_bin_elf_get_dt_info)(bin, DT_VERDEFNUM, &verdef_num)) {
-		return false;
+		return;
 	}
 
-	ut64 verdef_offset = Elf_(rz_bin_elf_v2p(bin, verdef_addr));
-
-	if (verdef_offset == UT64_MAX) {
-		return false;
+	ut64 verdef_entry_offset = Elf_(rz_bin_elf_v2p(bin, verdef_addr));
+	if (verdef_entry_offset == UT64_MAX) {
+		return;
 	}
-
-	ut64 verdef_entry_offset = verdef_offset;
 
 	for (size_t i = 0; i < verdef_num; i++) {
 		Elf_(Verdef) verdef_entry;
 		if (!get_verdef_entry(bin, verdef_entry_offset, &verdef_entry)) {
-			return false;
+			return;
 		}
 
-		if (!verdef_entry.vd_cnt || verdef_entry.vd_ndx != (versym & VERSYM_VERSION)) {
-			if (!verdef_entry.vd_next) {
-				break;
+		if (verdef_entry.vd_cnt) {
+			// the first auxiliary entry has the name of the version, the others its parents
+			Elf_(Verdaux) verdaux_entry;
+			const char *name = NULL;
+			if (get_verdaux_entry(bin, verdef_entry_offset + verdef_entry.vd_aux, &verdaux_entry)) {
+				name = get_version_string(bin, verdaux_entry.vda_name);
 			}
-			verdef_entry_offset += verdef_entry.vd_next;
-			continue;
+			ht_up_insert(names, verdef_entry.vd_ndx, (void *)name);
 		}
 
-		ut64 verdaux_entry_offset = verdef_entry_offset + verdef_entry.vd_aux;
+		if (!verdef_entry.vd_next) {
+			break;
+		}
 
-		Elf_(Verdaux) verdaux_entry;
-		if (!get_verdaux_entry(bin, verdaux_entry_offset, &verdaux_entry)) {
+		verdef_entry_offset += verdef_entry.vd_next;
+	}
+}
+
+static bool set_versym_entry(Sdb *sdb, const char *key, HtUP *needed, HtUP *defined, Elf_(Versym) versym) {
+	const ut32 version = versym & VERSYM_VERSION;
+	const char *name = ht_up_find(needed, versym, NULL);
+	if (!name) {
+		name = ht_up_find(defined, version, NULL);
+	}
+	if (!name) {
+		return false;
+	}
+	return sdb_set_owned(sdb, key, rz_str_newf("%u (%s)", version, name));
+}
+
+static bool fill_gnu_versym(ELFOBJ *bin, Sdb *sdb, HtUP *needed, HtUP *defined, ut64 offset, ut64 number_of_symbols) {
+	for (size_t i = 0; i < number_of_symbols; i++) {
+		char key[32];
+		if (rz_strf(key, "entry%zu", i) == NULL) {
 			return false;
 		}
 
-		const char *tmp = Elf_(rz_bin_elf_strtab_get)(bin->dynstr, verdaux_entry.vda_name);
-		if (!tmp) {
+		Elf_(Versym) versym_entry;
+		if (!Elf_(rz_bin_elf_read_versym)(bin, &offset, &versym_entry)) {
 			return false;
 		}
 
-		char *value = rz_str_newf("%u (%s)", versym & VERSYM_VERSION, tmp);
-		if (!value) {
+		bool added;
+		switch (versym_entry) {
+		case VER_NDX_LOCAL:
+			added = sdb_set(sdb, key, "0 (*local*)");
+			break;
+		case VER_NDX_GLOBAL:
+			added = sdb_set(sdb, key, "1 (*global*)");
+			break;
+		default:
+			added = set_versym_entry(sdb, key, needed, defined, versym_entry);
+			break;
+		}
+		if (!added) {
 			return false;
 		}
-
-		if (!sdb_set_owned(sdb, key, value)) {
-			return false;
-		}
-
-		return true;
 	}
 
-	return false;
+	return true;
 }
 
 static Sdb *get_gnu_versym(ELFOBJ *bin) {
 	ut64 versym_addr;
 
 	if (!Elf_(rz_bin_elf_get_dt_info)(bin, DT_VERSYM, &versym_addr)) {
-		return false;
+		return NULL;
 	}
 
 	ut64 versym_offset = Elf_(rz_bin_elf_v2p(bin, versym_addr));
@@ -1833,62 +1817,28 @@ static Sdb *get_gnu_versym(ELFOBJ *bin) {
 	}
 
 	Sdb *sdb = sdb_new0();
-	if (!sdb) {
-		return NULL;
+	HtUP *needed = ht_up_new(NULL, NULL);
+	HtUP *defined = ht_up_new(NULL, NULL);
+	bool filled = false;
+	if (sdb && needed && defined &&
+		sdb_num_set(sdb, "num_entries", number_of_symbols) &&
+		sdb_num_set(sdb, "addr", versym_addr) &&
+		sdb_num_set(sdb, "offset", versym_offset)) {
+		add_needed_version_names(bin, needed);
+		add_defined_version_names(bin, defined);
+		filled = fill_gnu_versym(bin, sdb, needed, defined, versym_offset, number_of_symbols);
 	}
-
-	if (!sdb_num_set(sdb, "num_entries", number_of_symbols) ||
-		!sdb_num_set(sdb, "addr", versym_addr) ||
-		!sdb_num_set(sdb, "offset", versym_offset)) {
+	ht_up_free(needed);
+	ht_up_free(defined);
+	if (!filled) {
 		sdb_free(sdb);
 		return NULL;
 	}
-
-	ut64 versym_entry_offset = versym_offset;
-
-	for (size_t i = 0; i < number_of_symbols; i++) {
-		char key[32];
-		if (rz_strf(key, "entry%zu", i) == NULL) {
-			sdb_free(sdb);
-			return NULL;
-		}
-
-		Elf_(Versym) versym_entry;
-		if (!Elf_(rz_bin_elf_read_versym)(bin, &versym_entry_offset, &versym_entry)) {
-			sdb_free(sdb);
-			return NULL;
-		}
-
-		switch (versym_entry) {
-		case VER_NDX_LOCAL:
-			if (!sdb_set(sdb, key, "0 (*local*)")) {
-				sdb_free(sdb);
-				return NULL;
-			}
-			break;
-		case VER_NDX_GLOBAL:
-			if (!sdb_set(sdb, key, "1 (*global*)")) {
-				sdb_free(sdb);
-				return NULL;
-			}
-			break;
-		default:
-			if (get_versym_entry_sdb_from_verneed(bin, sdb, key, versym_entry)) {
-				break;
-			}
-
-			if (!get_versym_entry_sdb_from_verdef(bin, sdb, key, versym_entry)) {
-				sdb_free(sdb);
-				return NULL;
-			}
-		}
-	}
-
 	return sdb;
 }
 
 static Sdb *get_vernaux_entry_sdb(ELFOBJ *bin, Elf_(Vernaux) vernaux_entry, size_t index) {
-	const char *tmp = Elf_(rz_bin_elf_strtab_get)(bin->dynstr, vernaux_entry.vna_name);
+	const char *tmp = get_version_string(bin, vernaux_entry.vna_name);
 	if (!tmp) {
 		return NULL;
 	}
@@ -1915,7 +1865,7 @@ static Sdb *get_vernaux_entry_sdb(ELFOBJ *bin, Elf_(Vernaux) vernaux_entry, size
 }
 
 static Sdb *get_verneed_entry_sdb_aux(ELFOBJ *bin, Elf_(Verneed) verneed_entry, size_t index) {
-	const char *tmp = Elf_(rz_bin_elf_strtab_get)(bin->dynstr, verneed_entry.vn_file);
+	const char *tmp = get_version_string(bin, verneed_entry.vn_file);
 	if (!tmp) {
 		return NULL;
 	}
@@ -1936,7 +1886,7 @@ static Sdb *get_verneed_entry_sdb_aux(ELFOBJ *bin, Elf_(Verneed) verneed_entry, 
 	return sdb_version;
 }
 
-static Sdb *get_verneed_entry_sdb(ELFOBJ *bin, Elf_(Verneed) verneed_entry, size_t offset) {
+static Sdb *get_verneed_entry_sdb(ELFOBJ *bin, Elf_(Verneed) verneed_entry, size_t offset, ut64 *left) {
 	Sdb *sdb_version = get_verneed_entry_sdb_aux(bin, verneed_entry, offset);
 	if (!sdb_version) {
 		return NULL;
@@ -1945,6 +1895,13 @@ static Sdb *get_verneed_entry_sdb(ELFOBJ *bin, Elf_(Verneed) verneed_entry, size
 	ut64 vernaux_entry_offset = offset + verneed_entry.vn_aux;
 
 	for (size_t i = 0; i < verneed_entry.vn_cnt; i++) {
+		if (!*left) {
+			RZ_LOG_WARN("The needed versions overlap.\n");
+			sdb_free(sdb_version);
+			return NULL;
+		}
+		*left -= 1;
+
 		Elf_(Vernaux) vernaux_entry;
 		if (!get_vernaux_entry(bin, vernaux_entry_offset, &vernaux_entry)) {
 			sdb_free(sdb_version);
@@ -2002,6 +1959,7 @@ static Sdb *get_gnu_verneed(ELFOBJ *bin) {
 		return NULL;
 	}
 
+	ut64 left = get_max_vernaux_entries(bin);
 	for (size_t i = 0; i < verneed_num; i++) {
 		Elf_(Verneed) verneed_entry;
 		if (!get_verneed_entry(bin, verneed_offset, &verneed_entry)) {
@@ -2009,7 +1967,7 @@ static Sdb *get_gnu_verneed(ELFOBJ *bin) {
 			return NULL;
 		}
 
-		Sdb *sdb_version = get_verneed_entry_sdb(bin, verneed_entry, verneed_offset);
+		Sdb *sdb_version = get_verneed_entry_sdb(bin, verneed_entry, verneed_offset, &left);
 		if (!sdb_version) {
 			sdb_free(sdb);
 			return NULL;

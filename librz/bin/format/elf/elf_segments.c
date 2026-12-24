@@ -59,7 +59,7 @@ static bool verify_phdr_entry(ELFOBJ *bin, RzBinObjectLoadOptions *options, Elf_
 		ret = false;
 	}
 
-	if (entry->p_flags == PT_LOAD && (!entry->p_memsz || entry->p_filesz > entry->p_memsz)) {
+	if (entry->p_type == PT_LOAD && (!entry->p_memsz || entry->p_filesz > entry->p_memsz)) {
 		RZ_LOG_WARN("phdr entry: p_memsz and/or p_filesz are invalid for a PT_LOAD segment.\n");
 		ret = false;
 	}

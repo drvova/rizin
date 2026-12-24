@@ -4242,6 +4242,7 @@ ARM32 relocations:
 #define R_RISCV_NUM 59
 
 /* RISCV Tags */
+#define T_RISCV_file               1 // attributes of the whole file, not of a section or symbol
 #define T_RISCV_stack_align        4
 #define T_RISCV_arch               5
 #define T_RISCV_unaligned_access   6

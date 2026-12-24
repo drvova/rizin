@@ -53,7 +53,8 @@ static bool fill_dt_dynamic(ELFOBJ *bin, RzBinElfDtDynamic *ptr, ut64 offset, ut
 		}
 
 		if (get_dt_info(ptr, entry.d_tag, NULL)) {
-			RZ_LOG_WARN("DT_DYNAMIC entry (0x%" PFMT64x ") at 0x%" PFMT64x " was already handled.\n", (ut64)entry.d_tag, offset);
+			RZ_LOG_WARN("DT_DYNAMIC entry (0x%" PFMT64x ") at 0x%" PFMT64x " was already handled.\n", (ut64)entry.d_tag, entry_offset);
+			continue;
 		}
 
 		if (!add_dt_dynamic_entry(ptr, entry.d_tag, entry.d_un.d_val)) {

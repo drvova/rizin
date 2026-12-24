@@ -103,11 +103,12 @@ static const char *sdb_elf_header_format = "?[2]E[2]E[4]En4n4n4n4n2n2n2n2n2n2"
 #endif
 
 static bool in_virtual_phdr(RzBinElfSegment *segment, ut64 addr) {
-	return addr >= segment->data.p_vaddr && addr < segment->data.p_vaddr + segment->data.p_filesz;
+	// the end of the segment can be the end of the address space
+	return addr >= segment->data.p_vaddr && addr - segment->data.p_vaddr < segment->data.p_filesz;
 }
 
 static bool in_physical_phdr(RzBinElfSegment *segment, ut64 addr) {
-	return addr >= segment->data.p_offset && addr < segment->data.p_offset + segment->data.p_filesz;
+	return addr >= segment->data.p_offset && addr - segment->data.p_offset < segment->data.p_filesz;
 }
 
 static bool init_phdr_sdb(ELFOBJ *bin) {
