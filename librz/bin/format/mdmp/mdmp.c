@@ -659,7 +659,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 				module_list.number_of_modules));
 
 		offset = entry->location.rva + sizeof(module_list);
-		for (i = 0; i < module_list.number_of_modules; i++) {
+		for (i = 0; i < module_list.number_of_modules && offset < obj->size; i++) {
 			MiniDmpModule *module = RZ_NEW(MiniDmpModule);
 			if (!module) {
 				break;
@@ -685,7 +685,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 				memory_list.number_of_memory_ranges));
 
 		offset = entry->location.rva + sizeof(MiniDmpModuleList);
-		for (i = 0; i < memory_list.number_of_memory_ranges; i++) {
+		for (i = 0; i < memory_list.number_of_memory_ranges && offset < obj->size; i++) {
 			MiniDmpMemDescr32 *desc = RZ_NEW(MiniDmpMemDescr32);
 			if (!desc ||
 				!mdmp_read_memory_descriptor32(obj->b, &offset, desc) ||
@@ -756,7 +756,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 				thread_ex_list.number_of_threads));
 
 		offset = entry->location.rva + sizeof(MiniDmpThreadExList);
-		for (i = 0; i < thread_ex_list.number_of_threads; i++) {
+		for (i = 0; i < thread_ex_list.number_of_threads && offset < obj->size; i++) {
 			MiniDmpThreadEx *thread = RZ_NEW(MiniDmpThreadEx);
 			if (!thread ||
 				!mdmp_read_thread_ex(obj->b, &offset, thread) ||
@@ -782,7 +782,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		obj->streams.memories64.base_rva = memory64_list.base_rva;
 		offset = entry->location.rva + sizeof(MiniDmpMemList64);
 		ut64 paddr = memory64_list.base_rva;
-		for (i = 0; i < memory64_list.number_of_memory_ranges; i++) {
+		for (i = 0; i < memory64_list.number_of_memory_ranges && offset < obj->size; i++) {
 			MiniDmpMemDescr64 *desc = RZ_NEW(MiniDmpMemDescr64);
 			if (!desc ||
 				!mdmp_read_memory_descriptor64(obj->b, &offset, desc) ||
@@ -875,7 +875,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		sdb_set(obj->kv, "mdmp_unloaded_module_list.format", "d4d4d4 "
 								     "SizeOfHeader SizeOfEntry NumberOfEntries");
 
-		for (i = 0; i < unloaded_module_list.number_of_entries; i++) {
+		for (i = 0; i < unloaded_module_list.number_of_entries && offset < obj->size; i++) {
 			MiniDmpUnloadedModule *module = RZ_NEW(MiniDmpUnloadedModule);
 			if (!module ||
 				!mdmp_read_unloaded_module(obj->b, &offset, module) ||
@@ -923,7 +923,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 					"NumberOfEntries (mdmp_memory_info)MemoryInfo",
 				memory_info_list.number_of_entries));
 
-		for (i = 0; i < memory_info_list.number_of_entries; i++) {
+		for (i = 0; i < memory_info_list.number_of_entries && offset < obj->size; i++) {
 			MiniDmpMemInfo *info = RZ_NEW(MiniDmpMemInfo);
 			if (!info ||
 				!mdmp_read_memory_info(obj->b, &offset, info) ||
@@ -951,7 +951,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		sdb_set(obj->kv, "mdmp_thread_info_list.format", "d4d4d4 "
 								 "SizeOfHeader SizeOfEntry NumberOfEntries");
 
-		for (i = 0; i < thread_info_list.number_of_entries; i++) {
+		for (i = 0; i < thread_info_list.number_of_entries && offset < obj->size; i++) {
 			MiniDmpThreadInfo *info = RZ_NEW(MiniDmpThreadInfo);
 			if (!info ||
 				!mdmp_read_thread_info(obj->b, &offset, info) ||
@@ -973,7 +973,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		sdb_set(obj->kv, "mdmp_handle_operation_list.format", "d4d4d4d4 "
 								      "SizeOfHeader SizeOfEntry NumberOfEntries Reserved");
 
-		for (i = 0; i < handle_operation_list.number_of_entries; i++) {
+		for (i = 0; i < handle_operation_list.number_of_entries && offset < obj->size; i++) {
 			AVRFHandleOp *op = RZ_NEW(AVRFHandleOp);
 			if (!op ||
 				!mdmp_read_avrf_handle_operation(obj->b, &offset, op) ||
@@ -999,7 +999,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		sdb_set(obj->kv, "mdmp_token_info_list.format", "d4d4d4d4 "
 								"TokenListSize TokenListEntries ListHeaderSize ElementHeaderSize");
 
-		for (i = 0; i < token_info_list.number_of_entries; i++) {
+		for (i = 0; i < token_info_list.number_of_entries && offset < obj->size; i++) {
 			MiniDmpTokenInfo *info = RZ_NEW(MiniDmpTokenInfo);
 			if (!info ||
 				!mdmp_read_token_info(obj->b, &offset, info) ||

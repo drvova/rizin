@@ -483,6 +483,54 @@ static bool test_truncated_module(void) {
 }
 #endif
 
+static size_t failed_assertions;
+
+static void count_assertions(const char *output, const char *funcname, const char *filename, ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	failed_assertions += strstr(output, "assertion") != NULL;
+}
+
+/** A name with less than one character is no reason for a failed assertion. */
+static bool test_empty_name(void) {
+	RzBin *bin = rz_bin_new();
+	Dump dump = new_dump(FILE_SIZE);
+	const ut32 name = put_name(&dump, "");
+	put16(&dump, 0);
+	add_stream(&dump, MODULE_LIST_STREAM);
+	put32(&dump, 1);
+	put_module(&dump, 0x10000000, 0x1000, name);
+	failed_assertions = 0;
+	rz_log_add_callback(count_assertions);
+	RzBinFile *bf = open_dump(bin, &dump);
+	rz_log_del_callback(count_assertions);
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(failed_assertions, 0, "no failed assertion");
+	mu_assert_eq(rz_pvector_len(bf->o->sections), 0, "sections");
+	rz_bin_free(bin);
+	mu_end;
+}
+
+/** Reads behind the end of a sparse overlay succeed, so the counts are not limited by them. */
+static bool test_counts_of_overlay(void) {
+	RzBin *bin = rz_bin_new();
+	Dump dump = new_dump(FILE_SIZE);
+	dump.end = FILE_SIZE - 0x40;
+	add_stream(&dump, MEMORY_LIST_STREAM);
+	put32(&dump, 100000);
+	dump.end = FILE_SIZE - 0x20;
+	add_stream(&dump, MEMORY_64_LIST_STREAM);
+	put64(&dump, 100000);
+	put64(&dump, 0);
+	RzBuffer *bytes = rz_buf_new_with_pointers(dump.data, dump.size, true);
+	RzBuffer *overlay = rz_buf_new_sparse_overlay(bytes, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	RzBinFile *bf = open_buffer(bin, overlay);
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(rz_pvector_len(bf->o->maps), 5, "only the ranges before the end of the file");
+	rz_buf_free(overlay);
+	rz_buf_free(bytes);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static size_t export_errors;
 
 static void count_export_errors(const char *output, const char *funcname, const char *filename, ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
@@ -568,6 +616,8 @@ static int all_tests(void) {
 #if __UNIX__
 	mu_run_test(test_truncated_module);
 #endif
+	mu_run_test(test_empty_name);
+	mu_run_test(test_counts_of_overlay);
 	mu_run_test(test_exports_behind_image);
 	mu_run_test(test_huge_name);
 	mu_run_test(test_dump_larger_than_4_gib);

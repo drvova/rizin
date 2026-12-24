@@ -30,14 +30,18 @@ static ut8 *new_dump(size_t size, ut32 type) {
 	return data;
 }
 
-/** \brief Open the dump and release its data. */
-static RzBinFile *open_dump(RzBin *bin, ut8 *data, size_t size) {
-	RzBuffer *buf = rz_buf_new_with_pointers(data, size, true);
+static RzBinFile *open_buffer(RzBin *bin, RzBuffer *buf) {
 	RzBinOptions opt;
 	rz_bin_options_init(&opt, -1, 0, 0, false);
 	opt.pluginname = "dmp64";
 	opt.filename = "file.dmp";
-	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	return rz_bin_open_buf(bin, buf, &opt);
+}
+
+/** \brief Open the dump and release its data. */
+static RzBinFile *open_dump(RzBin *bin, ut8 *data, size_t size) {
+	RzBuffer *buf = rz_buf_new_with_pointers(data, size, true);
+	RzBinFile *bf = open_buffer(bin, buf);
 	rz_buf_free(buf);
 	return bf;
 }
@@ -249,6 +253,26 @@ static bool test_triage_with_long_name(void) {
 	mu_end;
 }
 
+/** Reads behind the end of a sparse overlay succeed, so the counts are not limited by them. */
+static bool test_counts_of_overlay(void) {
+	RzBin *bin = rz_bin_new();
+	RzBuffer *bytes = rz_buf_new_with_pointers(new_triage(0, 100000), TRIAGE_SIZE, true);
+	RzBuffer *overlay = rz_buf_new_sparse_overlay(bytes, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	RzBinFile *bf = open_buffer(bin, overlay);
+	rz_buf_free(overlay);
+	rz_buf_free(bytes);
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(rz_pvector_len(bf->o->maps), (TRIAGE_SIZE - TRIAGE_BLOCKS) / sizeof(dmp64_triage_datablock) + 1, "blocks before the end of the file and the one of the debugger");
+
+	bytes = rz_buf_new_with_pointers(new_triage(100000, 0), TRIAGE_SIZE, true);
+	overlay = rz_buf_new_sparse_overlay(bytes, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	mu_assert_null(open_buffer(bin, overlay), "drivers behind the end of the file");
+	rz_buf_free(overlay);
+	rz_buf_free(bytes);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_header);
 	mu_run_test(test_memory_runs);
@@ -258,6 +282,7 @@ static int all_tests(void) {
 	mu_run_test(test_triage);
 	mu_run_test(test_triage_with_huge_counts);
 	mu_run_test(test_triage_with_long_name);
+	mu_run_test(test_counts_of_overlay);
 	return tests_passed != tests_run;
 }
 

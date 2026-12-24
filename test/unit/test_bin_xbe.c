@@ -64,14 +64,18 @@ static ut8 *new_xbe(const Options *options) {
 	return data;
 }
 
-/** \brief Open the data and release it. */
-static RzBinFile *open_xbe(RzBin *bin, ut8 *data, size_t size) {
-	RzBuffer *buf = rz_buf_new_with_pointers(data, size, true);
+static RzBinFile *open_buffer(RzBin *bin, RzBuffer *buf) {
 	RzBinOptions opt;
 	rz_bin_options_init(&opt, -1, 0, 0, false);
 	opt.pluginname = "xbe";
 	opt.filename = "file.xbe";
-	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	return rz_bin_open_buf(bin, buf, &opt);
+}
+
+/** \brief Open the data and release it. */
+static RzBinFile *open_xbe(RzBin *bin, ut8 *data, size_t size) {
+	RzBuffer *buf = rz_buf_new_with_pointers(data, size, true);
+	RzBinFile *bf = open_buffer(bin, buf);
 	rz_buf_free(buf);
 	return bf;
 }
@@ -179,12 +183,43 @@ static bool test_invalid(void) {
 	mu_end;
 }
 
+static size_t count_text(const char *text, const char *part) {
+	size_t count = 0;
+	for (; (text = strstr(text, part)); text++) {
+		count++;
+	}
+	return count;
+}
+
+/** Reads behind the end of a sparse overlay succeed, so the counts are not limited by them. */
+static bool test_counts_of_overlay(void) {
+	RzBin *bin = rz_bin_new();
+	ut8 *data = new_xbe(&default_options);
+	put_field(data, FIELDS, 6, 100000);
+	put_field(data, DEBUG_FIELDS, 5, 100000);
+	RzBuffer *bytes = rz_buf_new_with_pointers(data, FILE_SIZE, true);
+	RzBuffer *overlay = rz_buf_new_sparse_overlay(bytes, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	RzBinFile *bf = open_buffer(bin, overlay);
+	mu_assert_notnull(bf, "opened");
+	RzStructuredData *structure = bf->o->plugin->bin_structure(bf);
+	char *text = rz_structured_data_to_json(structure);
+	rz_structured_data_free(structure);
+	mu_assert_eq(count_text(text, "\"refcount\""), (FILE_SIZE - SECTIONS + sizeof(xbe_section) - 1) / sizeof(xbe_section), "sections before the end of the file");
+	mu_assert_eq(count_text(text, "\"major\""), (FILE_SIZE - LIBRARIES) / sizeof(xbe_lib), "libraries before the end of the file");
+	free(text);
+	rz_buf_free(overlay);
+	rz_buf_free(bytes);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_keys);
 	mu_run_test(test_content);
 	mu_run_test(test_section_at_end_of_memory);
 	mu_run_test(test_size_near_address_of_sections);
 	mu_run_test(test_invalid);
+	mu_run_test(test_counts_of_overlay);
 	return tests_passed != tests_run;
 }
 

@@ -261,7 +261,7 @@ static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 		}
 
 		const ut64 ptr_name_len = ((ut64)str_length + 2) * 4;
-		if (ptr_name_len < 1 || ptr_name_len > (sizeof(str_buffer) + sizeof(str_length))) {
+		if (str_length < sizeof(ut16) || ptr_name_len > (sizeof(str_buffer) + sizeof(str_length))) {
 			continue;
 		} else if ((module->module_name_rva + sizeof(str_length) + str_length) > rz_buf_size(obj->b)) {
 			break;

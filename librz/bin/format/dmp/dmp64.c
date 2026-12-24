@@ -192,8 +192,12 @@ static bool rz_bin_dmp64_init_triage_drivers(struct rz_bin_dmp64_obj_t *obj) {
 	if (!obj->drivers) {
 		return false;
 	}
+	const ut64 size = rz_buf_size(obj->b);
 	ut64 address = obj->triage64_header->DriverListOffset;
 	for (ut32 i = 0; i < obj->triage64_header->DriverCount; i++) {
+		if (address >= size) {
+			return false;
+		}
 		dmp_driver_desc *driver = RZ_NEW0(dmp_driver_desc);
 		if (!driver) {
 			break;
@@ -221,8 +225,8 @@ static bool rz_bin_dmp64_init_triage_drivers(struct rz_bin_dmp64_obj_t *obj) {
 			return false;
 		}
 		rz_buf_read(obj->b, file, str.count * sizeof(ut16));
-		const size_t size = (str.count + 1) * sizeof(ut16);
-		driver->file = (char *)rz_str_utf16_to_utf8(file, size, false);
+		const size_t name_size = (str.count + 1) * sizeof(ut16);
+		driver->file = (char *)rz_str_utf16_to_utf8(file, name_size, false);
 		free(file);
 		rz_list_push(obj->drivers, driver);
 		address += sizeof(dmp_driver_entry64);
@@ -240,10 +244,11 @@ static bool rz_bin_dmp64_init_triage_datablocks(struct rz_bin_dmp64_obj_t *obj) 
 		return false;
 	}
 
+	const ut64 size = rz_buf_size(obj->b);
 	rz_buf_seek(obj->b, obj->triage64_header->DataBlocksOffset, SEEK_SET);
 
 	ut32 i;
-	for (i = 0; i < obj->triage64_header->DataBlocksCount; i++) {
+	for (i = 0; i < obj->triage64_header->DataBlocksCount && rz_buf_tell(obj->b) < size; i++) {
 		dmp64_triage_datablock *db = RZ_NEW0(dmp64_triage_datablock);
 		if (!db) {
 			break;
