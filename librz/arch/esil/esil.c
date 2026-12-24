@@ -21,7 +21,7 @@
 /* Returns the number that has bits + 1 least significant bits set. */
 static inline ut64 genmask(int bits) {
 	ut64 m = UT64_MAX;
-	if (bits > 0 && bits < 64) {
+	if (bits >= 0 && bits < 64) {
 		m = (ut64)(((ut64)(2) << bits) - 1);
 		if (!m) {
 			m = UT64_MAX;
@@ -251,7 +251,7 @@ static int internal_esil_mem_read(RzAnalysisEsil *esil, ut64 addr, ut8 *buf, int
 
 	addr &= esil->addrmask;
 	if (rz_analysis_esil_call_cmd_in_mdev(esil, addr, esil->config->cmd_mdev, addr, 0)) {
-		return true;
+		return len;
 	}
 	// TODO: Check if error return from read_at.(on previous version of r2 this call always return len)
 	(void)EANALYSIS(esil)->iob.read_at(EANALYSIS(esil)->iob.io, addr, buf, len);
@@ -310,7 +310,7 @@ static int internal_esil_mem_write(RzAnalysisEsil *esil, ut64 addr, const ut8 *b
 	}
 	addr &= esil->addrmask;
 	if (rz_analysis_esil_call_cmd_in_mdev(esil, addr, esil->config->cmd_mdev, addr, 1)) {
-		return true;
+		return len;
 	}
 	if (EANALYSIS(esil)->iob.write_at(EANALYSIS(esil)->iob.io, addr, buf, len)) {
 		ret = len;
@@ -463,13 +463,10 @@ not_a_number:
 }
 
 RZ_API int rz_analysis_esil_get_parm_size(RzAnalysisEsil *esil, const char *str, ut64 *num, int *size) {
-	if (!str || !*str) {
+	if (!str || !*str || !num || !esil) {
 		return false;
 	}
 	int parm_type = rz_analysis_esil_get_parm_type(esil, str);
-	if (!num || !esil) {
-		return false;
-	}
 	switch (parm_type) {
 	case RZ_ANALYSIS_ESIL_PARM_NUM:
 		*num = rz_num_get(NULL, str);
@@ -566,12 +563,11 @@ RZ_API int rz_analysis_esil_signext(RzAnalysisEsil *esil, bool assign) {
 		free(p_dst);
 	}
 
-	// Make sure the other bits are 0
-	src &= UT64_MAX >> (64 - dst);
-
 	ut64 m = 0;
 	if (dst < 64) {
-		m = 1ULL << (dst - 1);
+		// Make sure the other bits are 0
+		src &= (1ULL << dst) - 1;
+		m = dst ? 1ULL << (dst - 1) : 0;
 	}
 
 	// dst = (dst & ((1U << src_bit) - 1)); // clear upper bits
@@ -1110,6 +1106,24 @@ static bool esil_lsreq(RzAnalysisEsil *esil) {
 	return ret;
 }
 
+/* Registers of more than 64 bits are only known by their lower half. */
+static ut32 known_bits(int regsize) {
+	return regsize > 0 && regsize < 64 ? regsize : 64;
+}
+
+/* The shift must be less than the number of bits, which must not exceed 64. */
+static ut64 shift_right_arithmetic(ut64 value, ut64 shift, ut32 bits) {
+	const bool is_negative = (value >> (bits - 1)) & 1;
+	if (bits == 32) {
+		value = (st64)(st32)value;
+	}
+	value >>= shift;
+	if (is_negative && shift) {
+		value |= ((1ULL << shift) - 1) << (bits - shift);
+	}
+	return value;
+}
+
 static bool esil_asreq(RzAnalysisEsil *esil) {
 	bool ret = false;
 	int regsize = 0;
@@ -1118,52 +1132,8 @@ static bool esil_asreq(RzAnalysisEsil *esil) {
 	char *param = rz_analysis_esil_pop(esil);
 	if (op && rz_analysis_esil_get_parm_size(esil, op, &op_num, &regsize)) {
 		if (param && rz_analysis_esil_get_parm(esil, param, &param_num)) {
-			ut64 mask = (regsize - 1);
-			param_num &= mask;
-			bool isNegative;
-			if (regsize == 32) {
-				isNegative = ((st32)op_num) < 0;
-				st32 snum = op_num;
-				op_num = snum;
-			} else {
-				isNegative = ((st64)op_num) < 0;
-			}
-			if (isNegative) {
-				if (regsize == 32) {
-					op_num = -(st64)op_num;
-					if (op_num >> param_num) {
-						op_num >>= param_num;
-						op_num = -(st64)op_num;
-					} else {
-						op_num = -1;
-					}
-				} else {
-					ut64 mask = (regsize - 1);
-					param_num &= mask;
-					ut64 left_bits = 0;
-					int shift = regsize - 1;
-					if (shift < 0 || shift > regsize - 1) {
-						ESIL_LOG("Invalid asreq shift of %d at 0x%" PFMT64x "\n", shift, esil->address);
-						shift = 0;
-					}
-					if (param_num > regsize - 1) {
-						// capstone bug?
-						ESIL_LOG("Invalid asreq shift of %" PFMT64d " at 0x%" PFMT64x "\n", param_num, esil->address);
-						param_num = 30;
-					}
-					if (shift >= 63) {
-						// LL can't handle LShift of 63 or more
-						ESIL_LOG("Invalid asreq shift of %d at 0x%08" PFMT64x "\n", shift, esil->address);
-					} else if (op_num & (1LL << shift)) {
-						left_bits = (1 << param_num) - 1;
-						left_bits <<= regsize - param_num;
-					}
-					op_num = left_bits | (op_num >> param_num);
-				}
-			} else {
-				op_num >>= param_num;
-			}
-			ut64 res = op_num;
+			const ut32 bits = known_bits(regsize);
+			ut64 res = shift_right_arithmetic(op_num, param_num % bits, bits);
 			esil->cur = res;
 			esil->lastsz = esil_internal_sizeof_reg(esil, op);
 			rz_analysis_esil_reg_write(esil, op, res);
@@ -1186,33 +1156,17 @@ static bool esil_asr(RzAnalysisEsil *esil) {
 	char *param = rz_analysis_esil_pop(esil);
 	if (op && rz_analysis_esil_get_parm_size(esil, op, &op_num, &regsize)) {
 		if (param && rz_analysis_esil_get_parm(esil, param, &param_num)) {
-			if (param_num > regsize - 1) {
+			ut32 bits = known_bits(regsize);
+			if (param_num > bits - 1) {
 				// capstone bug?
 				ESIL_LOG("Invalid asr shift of %" PFMT64d " at 0x%" PFMT64x "\n", param_num, esil->address);
 				param_num = 30;
 			}
-			bool isNegative;
-			if (regsize == 32) {
-				isNegative = ((st32)op_num) < 0;
-				st32 snum = op_num;
-				op_num = snum;
-			} else {
-				isNegative = ((st64)op_num) < 0;
+			if (bits < 32 && rz_analysis_esil_get_parm_type(esil, op) == RZ_ANALYSIS_ESIL_PARM_NUM) {
+				// The operands of small architectures are often wider than their registers
+				bits = 64;
 			}
-			if (isNegative) {
-				ut64 mask = (regsize - 1);
-				param_num &= mask;
-				ut64 left_bits = 0;
-				if (op_num & (1ULL << (regsize - 1))) {
-					left_bits = (1ULL << param_num) - 1;
-					left_bits <<= regsize - param_num;
-				}
-				op_num = left_bits | (op_num >> param_num);
-			} else {
-				op_num >>= param_num;
-			}
-			ut64 res = op_num;
-			rz_analysis_esil_pushnum(esil, res);
+			rz_analysis_esil_pushnum(esil, shift_right_arithmetic(op_num, param_num % bits, bits));
 			ret = true;
 		} else {
 			ESIL_LOG("esil_asr: empty stack\n");
@@ -1223,6 +1177,11 @@ static bool esil_asr(RzAnalysisEsil *esil) {
 	return ret;
 }
 
+static ut64 rotate_right(ut64 value, ut64 shift, ut32 bits) {
+	shift %= bits;
+	return shift ? (value >> shift) | (value << (bits - shift)) : value;
+}
+
 static bool esil_ror(RzAnalysisEsil *esil) {
 	bool ret = 0;
 	int regsize;
@@ -1231,10 +1190,7 @@ static bool esil_ror(RzAnalysisEsil *esil) {
 	char *src = rz_analysis_esil_pop(esil);
 	if (dst && rz_analysis_esil_get_parm_size(esil, dst, &num, &regsize)) {
 		if (src && rz_analysis_esil_get_parm(esil, src, &num2)) {
-			ut64 mask = (regsize - 1);
-			num2 &= mask;
-			ut64 res = (num >> num2) | (num << ((-(st64)num2) & mask));
-			rz_analysis_esil_pushnum(esil, res);
+			rz_analysis_esil_pushnum(esil, rotate_right(num, num2, known_bits(regsize)));
 			ret = true;
 		} else {
 			ESIL_LOG("esil_ror: empty stack\n");
@@ -1253,10 +1209,8 @@ static bool esil_rol(RzAnalysisEsil *esil) {
 	char *src = rz_analysis_esil_pop(esil);
 	if (dst && rz_analysis_esil_get_parm_size(esil, dst, &num, &regsize)) {
 		if (src && rz_analysis_esil_get_parm(esil, src, &num2)) {
-			ut64 mask = (regsize - 1);
-			num2 &= mask;
-			ut64 res = (num << num2) | (num >> ((-(st64)num2) & mask));
-			rz_analysis_esil_pushnum(esil, res);
+			const ut32 bits = known_bits(regsize);
+			rz_analysis_esil_pushnum(esil, rotate_right(num, bits - num2 % bits, bits));
 			ret = true;
 		} else {
 			ESIL_LOG("esil_rol: empty stack\n");
@@ -1727,6 +1681,14 @@ static bool esil_deceq(RzAnalysisEsil *esil) {
 	return ret;
 }
 
+/* Reads a number of 1 to 8 bytes from a buffer of 8 bytes. */
+static ut64 read_number(const ut8 *buf, bool big_endian, int bytes) {
+	if (bytes < 1) {
+		return 0;
+	}
+	return big_endian ? rz_read_be64(buf) >> (64 - bytes * 8) : rz_read_le64(buf) & genmask(bytes * 8 - 1);
+}
+
 /* POKE */
 static bool esil_poke_n(RzAnalysisEsil *esil, int bits) {
 	ut64 bitmask = genmask(bits - 1);
@@ -1764,7 +1726,7 @@ static bool esil_poke_n(RzAnalysisEsil *esil, int bits) {
 			esil->cb.hook_mem_read = NULL;
 			rz_analysis_esil_mem_read(esil, addr, b, bytes);
 			esil->cb.hook_mem_read = oldhook;
-			n = rz_read_ble64(b, EANALYSIS(esil)->big_endian);
+			n = read_number(b, EANALYSIS(esil)->big_endian, bytes);
 			esil->old = n;
 			esil->cur = num;
 			esil->lastsz = bits;
@@ -1813,44 +1775,44 @@ static bool esil_poke_some(RzAnalysisEsil *esil) {
 	bool ret = false;
 	int i, regsize;
 	ut64 ptr, regs = 0, tmp;
-	char *count, *dst = rz_analysis_esil_pop(esil);
+	char *count = NULL, *dst = rz_analysis_esil_pop(esil);
 
 	if (dst && rz_analysis_esil_get_parm_size(esil, dst, &tmp, &regsize)) {
 		// reg
 		isregornum(esil, dst, &ptr);
 		count = rz_analysis_esil_pop(esil);
 		if (count) {
+			ret = true;
 			isregornum(esil, count, &regs);
-			if (regs > 0) {
-				ut8 b[8] = { 0 };
-				ut64 num64;
-				for (i = 0; i < regs; i++) {
-					char *foo = rz_analysis_esil_pop(esil);
-					if (!foo) {
-						// avoid looping out of stack
-						free(dst);
-						free(count);
-						return true;
-					}
-					rz_analysis_esil_get_parm_size(esil, foo, &tmp, &regsize);
-					isregornum(esil, foo, &num64);
-					rz_write_ble(b, num64, EANALYSIS(esil)->big_endian, regsize);
-					const int size_bytes = regsize / 8;
-					const ut32 written = rz_analysis_esil_mem_write(esil, ptr, b, size_bytes);
-					if (written != size_bytes) {
-						esil->trap = 1;
-					}
-					ptr += size_bytes;
-					free(foo);
+			ut8 b[8] = { 0 };
+			ut64 num64;
+			for (i = 0; i < regs; i++) {
+				char *foo = rz_analysis_esil_pop(esil);
+				if (!foo) {
+					// avoid looping out of stack
+					break;
 				}
+				rz_analysis_esil_get_parm_size(esil, foo, &tmp, &regsize);
+				isregornum(esil, foo, &num64);
+				free(foo);
+				const int size_bytes = regsize / 8;
+				if (size_bytes > sizeof(b)) {
+					ESIL_LOG("Cannot poke a register of %d bits\n", regsize);
+					ret = false;
+					break;
+				}
+				rz_write_ble(b, num64, EANALYSIS(esil)->big_endian, regsize);
+				const ut32 written = rz_analysis_esil_mem_write(esil, ptr, b, size_bytes);
+				if (written != size_bytes) {
+					esil->trap = 1;
+				}
+				ptr += size_bytes;
 			}
-			free(dst);
-			free(count);
-			return ret;
 		}
-		free(dst);
 	}
-	return false;
+	free(count);
+	free(dst);
+	return ret;
 }
 
 /* PEEK */
@@ -1872,8 +1834,8 @@ static bool esil_peek_n(RzAnalysisEsil *esil, int bits) {
 		if (bits == 128) {
 			ut8 a[sizeof(ut64) * 2] = { 0 };
 			rz_analysis_esil_mem_read(esil, addr, a, bytes);
-			ut64 b = rz_read_ble(a, EANALYSIS(esil)->big_endian, bits);
-			ut64 c = rz_read_ble(a + 8, EANALYSIS(esil)->big_endian, bits);
+			ut64 b = rz_read_ble64(a, EANALYSIS(esil)->big_endian);
+			ut64 c = rz_read_ble64(a + 8, EANALYSIS(esil)->big_endian);
 			rz_strf(res, "0x%" PFMT64x, b);
 			rz_analysis_esil_push(esil, res);
 			rz_strf(res, "0x%" PFMT64x, c);
@@ -1884,7 +1846,7 @@ static bool esil_peek_n(RzAnalysisEsil *esil, int bits) {
 		ut64 bitmask = genmask(bits - 1);
 		ut8 a[sizeof(ut64)] = { 0 };
 		rz_analysis_esil_mem_read(esil, addr, a, bytes);
-		ut64 b = rz_read_ble(a, EANALYSIS(esil)->big_endian, bits);
+		ut64 b = read_number(a, EANALYSIS(esil)->big_endian, bytes);
 		rz_strf(res, "0x%" PFMT64x, b & bitmask);
 		rz_analysis_esil_push(esil, res);
 		esil->lastsz = bits;
@@ -2216,8 +2178,7 @@ static bool esil_mem_modeq_n(RzAnalysisEsil *esil, int bits) {
 			rz_analysis_esil_push(esil, dst);
 			ret = (!!esil_peek_n(esil, bits));
 			src1 = rz_analysis_esil_pop(esil);
-			if (src1 && rz_analysis_esil_get_parm(esil, src1, &d) && s >= 1) {
-				rz_analysis_esil_pushnum(esil, d % s);
+			if (src1 && rz_analysis_esil_get_parm(esil, src1, &d)) {
 				d = d % s;
 				rz_analysis_esil_pushnum(esil, d);
 				rz_analysis_esil_push(esil, dst);
@@ -2515,7 +2476,7 @@ static bool esil_mem_lsreq_n(RzAnalysisEsil *esil, int bits) {
 		ret = (!!esil_peek_n(esil, bits));
 		src1 = rz_analysis_esil_pop(esil);
 		if (src1 && rz_analysis_esil_get_parm(esil, src1, &d)) {
-			d >>= s;
+			d >>= RZ_MIN(s, 63);
 			rz_analysis_esil_pushnum(esil, d);
 			rz_analysis_esil_push(esil, dst);
 			ret &= (!!esil_poke_n(esil, bits));
@@ -2887,7 +2848,7 @@ static int evalWord(RzAnalysisEsil *esil, const char *ostr, const char **str) {
 	}
 	if (esil->parse_stop) {
 		if (esil->parse_stop == 2) {
-			RZ_LOG_DEBUG("[esil at 0x%08" PFMT64x "] TODO: %s\n", esil->address, *str + 1);
+			RZ_LOG_DEBUG("[esil at 0x%08" PFMT64x "] TODO: %s\n", esil->address, **str ? *str + 1 : "");
 		}
 		return 1;
 	}
@@ -2934,7 +2895,7 @@ repeat:
 	wordi = 0;
 	while (*str) {
 		if (str == hashbang) {
-			if (EANALYSIS(esil) && EANALYSIS(esil)->coreb.setab) {
+			if (EANALYSIS(esil) && EANALYSIS(esil)->coreb.cmd) {
 				EANALYSIS(esil)->coreb.cmd(EANALYSIS(esil)->coreb.core, str + 2);
 			}
 			break;
@@ -2942,7 +2903,7 @@ repeat:
 		if (wordi > 62) {
 			ESIL_LOG("Invalid esil string\n");
 			esil_step_out(esil, esil->config->cmd_stepout);
-			return -1;
+			return false;
 		}
 		dorunword = 0;
 		if (*str == ';') {
@@ -3227,8 +3188,11 @@ RZ_API bool rz_analysis_esil_setup(RzAnalysisEsil *esil, void /*RzAnalysis*/ *pa
 		esil->cb.mem_read = internal_esil_mem_read;
 		esil->cb.mem_write = internal_esil_mem_write;
 	}
-	rz_analysis_esil_mem_ro(esil, esil->config->romem);
 	rz_analysis_esil_stats(esil, esil->config->stats);
+	if (esil->config->romem) {
+		// This replaces the hook of the statistics
+		rz_analysis_esil_mem_ro(esil, true);
+	}
 	rz_analysis_esil_setup_ops(esil);
 
 	RzAnalysis *analysis = panalysis;

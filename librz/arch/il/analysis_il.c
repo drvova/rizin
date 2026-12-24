@@ -387,7 +387,7 @@ static RzAnalysisILStepResult analysis_il_vm_step_while(
 		il_events(vm->vm, &sb);
 
 		rz_cons_printf(cons, "0x%08" PFMT64x " [", addr);
-		for (int i = 0; i < op.size; ++i) {
+		for (int i = 0; i < RZ_MIN(op.size, (int)sizeof(code)); ++i) {
 			rz_cons_printf(cons, "%02x", code[i]);
 		}
 		rz_cons_printf(cons, "] %s\n%s\n", op.mnemonic, rz_strbuf_get(&sb));

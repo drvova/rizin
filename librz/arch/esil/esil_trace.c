@@ -285,6 +285,11 @@ RZ_API void rz_analysis_esil_trace_op(RzAnalysisEsil *esil, ut64 pc, RZ_NULLABLE
 		rz_analysis_esil_trace_restore(esil, esil->trace->idx + 1);
 		return;
 	}
+	RzAnalysis *analysis = esil->panalysis;
+	RzRegItem *pc_ri = rz_reg_get(analysis->reg, "PC", -1);
+	if (!pc_ri) {
+		return;
+	}
 	/* save old callbacks */
 	RzEsilConfig *config = (RzEsilConfig *)esil->config;
 	if (esil->esilinterstate->callbacks_set) {
@@ -296,11 +301,6 @@ RZ_API void rz_analysis_esil_trace_op(RzAnalysisEsil *esil, ut64 pc, RZ_NULLABLE
 	RzILTraceInstruction *instruction = rz_analysis_il_trace_instruction_new(pc);
 	rz_pvector_push(esil->trace->instructions, instruction);
 
-	RzAnalysis *analysis = esil->panalysis;
-	RzRegItem *pc_ri = rz_reg_get(analysis->reg, "PC", -1);
-	if (!pc_ri) {
-		return;
-	}
 	add_reg_change(esil->trace, esil->trace->idx, pc_ri, pc);
 	/* set hooks */
 	const ut64 verbose_save = config->verbose;
@@ -352,6 +352,9 @@ static bool restore_register(RzAnalysisEsil *esil, RzRegItem *ri, int idx) {
 
 RZ_API void rz_analysis_esil_trace_restore(RzAnalysisEsil *esil, int idx) {
 	rz_return_if_fail(esil);
+	if (!esil->trace) {
+		return;
+	}
 	size_t i;
 	RzAnalysis *analysis = esil->panalysis;
 	RzAnalysisEsilTrace *trace = esil->trace;
@@ -361,8 +364,9 @@ RZ_API void rz_analysis_esil_trace_restore(RzAnalysisEsil *esil, int idx) {
 		for (i = 0; i < RZ_REG_TYPE_LAST; i++) {
 			RzRegArena *a = analysis->reg->regset[i].arena;
 			RzRegArena *b = trace->arena[i];
-			if (a && b) {
-				memcpy(a->bytes, b->bytes, a->size);
+			if (a && b && a->bytes && b->bytes) {
+				// The register profile can be another one now
+				memcpy(a->bytes, b->bytes, RZ_MIN(a->size, b->size));
 			}
 		}
 		// Restore initial stack memory
