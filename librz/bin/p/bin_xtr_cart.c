@@ -42,15 +42,13 @@ static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
 		return NULL;
 	}
 
-	if (!bin->cur->xtr_obj) {
-		bin->cur->xtr_obj = rz_bin_cart_new_from_buffer(b);
-	}
-	if (!bin->cur->xtr_obj) {
+	// bin->cur can be another file than the one which is opened, so its object is not used
+	CartObj *obj = rz_bin_cart_new_from_buffer(b);
+	if (!obj) {
 		return NULL;
 	}
-
-	CartObj *obj = (CartObj *)bin->cur->xtr_obj;
 	RzBuffer *payload_buf = rz_bin_cart_extract_buf(b, obj);
+	rz_bin_cart_free(obj);
 	if (!payload_buf) {
 		return NULL;
 	}

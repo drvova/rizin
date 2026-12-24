@@ -291,7 +291,7 @@ static bool zimage_signature_check(RzBuffer *b, const zimage_signature_t *sig) {
 	ut8 bytes[16] = { 0 };
 	rz_return_val_if_fail(sig->size < sizeof(bytes), false);
 
-	if (!rz_buf_read_at(b, sig->offset, bytes, sig->size)) {
+	if (rz_buf_read_at(b, sig->offset, bytes, sig->size) != sig->size) {
 		return false;
 	}
 

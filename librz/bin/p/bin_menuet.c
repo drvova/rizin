@@ -256,7 +256,8 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	ptr->perm = RZ_PERM_RX; // r-x
 	rz_pvector_push(ret, ptr);
 
-	if (MENUET_VERSION(buf)) {
+	// the header of the other versions ends before these fields
+	if (MENUET_VERSION(buf) == '2') {
 		/* add data section */
 		if (!(ptr = RZ_NEW0(RzBinSection))) {
 			return ret;
@@ -264,7 +265,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 		ptr->name = rz_str_dup("idata");
 		const ut32 idata_start = rz_read_ble32(buf + 40, false);
 		const ut32 idata_end = rz_read_ble32(buf + 44, false);
-		ptr->size = idata_end - idata_start;
+		ptr->size = RZ_MAX(idata_end, idata_start) - idata_start;
 		ptr->vsize = ptr->size + (ptr->size % 4096);
 		ptr->paddr = rz_read_ble32(buf + 40, false);
 		ptr->vaddr = ptr->paddr + baddr(bf);
@@ -314,8 +315,9 @@ static RzBuffer *create(RzBin *bin, const ut8 *code, int codelen, const ut8 *dat
 #define D(x)    rz_buf_append_ut32(buf, x)
 	B("MENUET01", 8);
 	D(1); // header version
-	D(32); // program start
+	D(36); // program start
 	D(0x1000); // program image size
+	D(0x1000); // required amount of memory
 	D(0x1000); // ESP
 	D(0); // no parameters
 	D(0); // no path

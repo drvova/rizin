@@ -61,7 +61,7 @@ static RzPVector /*<RzBinMap *>*/ *bflt_maps(RzBinFile *bf) {
 	}
 	map->paddr = obj->hdr.data_start;
 	map->vaddr = rz_bflt_get_data_base(obj);
-	map->psize = obj->hdr.data_end - obj->hdr.data_start;
+	map->psize = rz_bflt_get_data_size(obj);
 	map->vsize = rz_bflt_get_data_vsize(obj);
 	map->perm = RZ_PERM_RWX;
 	map->name = rz_str_dup("data+bss");
@@ -99,7 +99,7 @@ static RzPVector /*<RzBinSection *>*/ *bflt_sections(RzBinFile *bf) {
 	}
 	sec->paddr = obj->hdr.data_start;
 	sec->vaddr = rz_bflt_get_data_base(obj);
-	sec->size = obj->hdr.data_start;
+	sec->size = rz_bflt_get_data_size(obj);
 	sec->vsize = rz_bflt_get_data_vsize(obj);
 	sec->perm = RZ_PERM_RWX;
 	sec->name = rz_str_dup("DATA");
@@ -126,8 +126,8 @@ static RzPVector /*<RzBinSection *>*/ *bflt_sections(RzBinFile *bf) {
 	}
 	sec->paddr = BFLT_HDR_SIZE;
 	sec->vaddr = rz_bflt_get_text_base(obj) + BFLT_HDR_SIZE;
-	sec->size = obj->hdr.data_start - BFLT_HDR_SIZE;
-	sec->vsize = obj->hdr.data_start - BFLT_HDR_SIZE;
+	sec->size = RZ_MAX(obj->hdr.data_start, BFLT_HDR_SIZE) - BFLT_HDR_SIZE;
+	sec->vsize = sec->size;
 	sec->perm = RZ_PERM_RWX;
 	sec->name = rz_str_dup("text");
 	rz_pvector_push(ret, sec);
@@ -138,8 +138,8 @@ static RzPVector /*<RzBinSection *>*/ *bflt_sections(RzBinFile *bf) {
 	}
 	sec->paddr = obj->hdr.data_start;
 	sec->vaddr = rz_bflt_get_data_base(obj);
-	sec->size = obj->hdr.data_end - obj->hdr.data_start;
-	sec->vsize = obj->hdr.data_end - obj->hdr.data_start;
+	sec->size = rz_bflt_get_data_size(obj);
+	sec->vsize = sec->size;
 	sec->perm = RZ_PERM_RWX;
 	sec->name = rz_str_dup("data");
 	sec->is_data = true;
@@ -150,9 +150,9 @@ static RzPVector /*<RzBinSection *>*/ *bflt_sections(RzBinFile *bf) {
 		goto beach;
 	}
 	sec->paddr = obj->hdr.data_end;
-	sec->vaddr = rz_bflt_get_data_base(obj) + obj->hdr.data_end - obj->hdr.data_start;
+	sec->vaddr = rz_bflt_get_data_base(obj) + rz_bflt_get_data_size(obj);
 	sec->size = 0;
-	sec->vsize = obj->hdr.bss_end - obj->hdr.data_end;
+	sec->vsize = rz_bflt_get_data_vsize(obj) - rz_bflt_get_data_size(obj);
 	sec->perm = RZ_PERM_RWX;
 	sec->name = rz_str_dup("bss");
 	sec->is_data = true;

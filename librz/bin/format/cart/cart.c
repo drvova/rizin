@@ -102,18 +102,18 @@ RZ_API RZ_OWN CartObj *rz_bin_cart_new_from_buffer(RZ_NONNULL RzBuffer *buf) {
 		goto fail;
 	}
 
-	if (obj->footer.opt_footer_pos + obj->footer.opt_footer_len != footer_start) {
+	if (obj->footer.opt_footer_pos > footer_start || obj->footer.opt_footer_len != footer_start - obj->footer.opt_footer_pos) {
 		RZ_LOG_WARN("CaRT: Invalid footer position/length\n");
+		goto fail;
+	}
+
+	if (obj->footer.opt_footer_pos < CART_HEADER_LENGTH || obj->header.opt_header_len > obj->footer.opt_footer_pos - CART_HEADER_LENGTH) {
+		RZ_LOG_WARN("CaRT: Invalid data block boundaries\n");
 		goto fail;
 	}
 
 	obj->data_start = CART_HEADER_LENGTH + obj->header.opt_header_len;
 	obj->data_len = obj->footer.opt_footer_pos - obj->data_start;
-
-	if (obj->data_start > sz || obj->data_start + obj->data_len > sz) {
-		RZ_LOG_WARN("CaRT: Invalid data block boundaries\n");
-		goto fail;
-	}
 
 	return obj;
 

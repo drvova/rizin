@@ -6,6 +6,11 @@
 #include <rz_lib.h>
 #include <rz_bin.h>
 
+/// Offset of the address F000:FFF0 in an image of \p size bytes, which are at least 64 KiB
+static ut64 reset_vector_offset(ut64 size) {
+	return size - 0x10000 + 0xfff0;
+}
+
 static bool check_buffer(RzBuffer *buf) {
 	rz_return_val_if_fail(buf, false);
 
@@ -14,7 +19,7 @@ static bool check_buffer(RzBuffer *buf) {
 		return false;
 	}
 
-	const ut32 ep = sz - 0x10000 + 0xfff0; /* F000:FFF0 address */
+	const ut64 ep = reset_vector_offset(sz);
 	/* hacky check to avoid detecting multidex or MZ bins as bios */
 	/* need better fix for this */
 	ut8 tmp[3];
@@ -110,8 +115,7 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 }
 
 static void bios_structure_add_entry_info(RzStructuredData *bios, RzBuffer *buf) {
-	ut64 sz = rz_buf_size(buf);
-	ut32 ep = sz - 0x10000 + 0xfff0;
+	const ut64 ep = reset_vector_offset(rz_buf_size(buf));
 
 	RzStructuredData *entry = rz_structured_data_map_add_map(bios, "entry_point");
 	if (!entry) {

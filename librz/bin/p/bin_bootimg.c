@@ -14,13 +14,18 @@
 #define BOOT_EXTRA_ARGS_SIZE          1024
 #define BOOT_HEADER_VERSION_OFFSET    0x28
 #define BOOT_IMAGE_HEADER_V3_PAGESIZE 4096
+#define BOOT_IMAGE_HEADER_V0_SIZE     1632
+#define BOOT_IMAGE_HEADER_V1_SIZE     1648
+#define BOOT_IMAGE_HEADER_V2_SIZE     1660
+#define BOOT_IMAGE_HEADER_V3_SIZE     1580
+#define BOOT_IMAGE_HEADER_V4_SIZE     1584
 #define BOOT_KERNEL_ADDR_DEFAULT      0x00008000
 #define BOOT_SECOND_ADDR_DEFAULT      0x00f00000
 #define BOOT_RAMDISK_ADDR_DEFAULT     0x01000000
 #define BOOT_DTB_ADDR_DEFAULT         0x01f00000
 
 #define ADD_REMAINDER(val, aln) ((val) + ((aln) != 0 ? ((val) % (aln)) : 0))
-#define ROUND_DOWN(val, aln)    ((aln) != 0 ? (((val) / (aln)) * (aln)) : (val))
+#define ROUND_UP(val, aln)      ((aln) != 0 ? ((((val) + (aln) - 1) / (aln)) * (aln)) : (val))
 
 /**
  * Boot image version 0
@@ -129,7 +134,7 @@ typedef struct boot_img_hdr_4 {
 typedef struct boot_image_obj_s {
 	Sdb *kv;
 	ut32 version;
-	ut32 header_size;
+	ut32 header_size; ///< in the file, where the members have no padding
 	union {
 		BootImage0 v0;
 		BootImage1 v1;
@@ -301,19 +306,19 @@ static bool bootimg_parse(RzBuffer *buf, ut64 off, BootImageObj *img) {
 	sdb_num_set(img->kv, "header_version", img->version);
 	switch (img->version) {
 	case 0:
-		img->header_size = sizeof(BootImage0);
+		img->header_size = BOOT_IMAGE_HEADER_V0_SIZE;
 		return bootimg_parse_v0(buf, off, &img->bootimg.v0, img->kv);
 	case 1:
-		img->header_size = sizeof(BootImage1);
+		img->header_size = BOOT_IMAGE_HEADER_V1_SIZE;
 		return bootimg_parse_v1(buf, off, &img->bootimg.v1, img->kv);
 	case 2:
-		img->header_size = sizeof(BootImage2);
+		img->header_size = BOOT_IMAGE_HEADER_V2_SIZE;
 		return bootimg_parse_v2(buf, off, &img->bootimg.v2, img->kv);
 	case 3:
-		img->header_size = sizeof(BootImage3);
+		img->header_size = BOOT_IMAGE_HEADER_V3_SIZE;
 		return bootimg_parse_v3(buf, off, &img->bootimg.v3, img->kv);
 	case 4:
-		img->header_size = sizeof(BootImage4);
+		img->header_size = BOOT_IMAGE_HEADER_V4_SIZE;
 		return bootimg_parse_v4(buf, off, &img->bootimg.v4, img->kv);
 	default:
 		RZ_LOG_ERROR("bootimg: unsupported version v%u\n", img->version);
@@ -742,8 +747,8 @@ static void bootimg_sections_add_ramdisk(BootImageObj *img, RzPVector /*<RzBinSe
 		return;
 	}
 
-	ut64 base = kernel_size + 2 * page_size - 1;
-	ut64 paddr = ROUND_DOWN(base, page_size);
+	// the header uses one page
+	ut64 paddr = page_size + ROUND_UP(kernel_size, page_size);
 	size_t vsize = ADD_REMAINDER(ramdisk_size, page_size);
 
 	RzBinSection *ptr = bootimg_bin_section_new("ramdisk", paddr, ramdisk_size, ramdisk_addr, vsize, RZ_PERM_RX);
@@ -762,8 +767,8 @@ static void bootimg_sections_add_secondary_bootloader(BootImageObj *img, RzPVect
 		return;
 	}
 
-	ut64 base = kernel_size + ramdisk_size + 2 * page_size - 1;
-	ut64 paddr = ROUND_DOWN(base, page_size);
+	// the header uses one page, the kernel and the ramdisk start at a page each
+	ut64 paddr = page_size + ROUND_UP(kernel_size, page_size) + ROUND_UP(ramdisk_size, page_size);
 	size_t vsize = ADD_REMAINDER(second_size, page_size);
 
 	RzBinSection *ptr = bootimg_bin_section_new("second", paddr, second_size, second_addr, vsize, RZ_PERM_RX);

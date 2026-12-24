@@ -73,7 +73,6 @@ static bool pebble_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb
 	if (!pai ||
 		!parse_pebble_app_info(b, pai)) {
 		free(pai);
-		rz_warn_if_reached();
 		return false;
 	}
 	obj->bin_obj = pai;
@@ -157,7 +156,7 @@ static RzPVector /*<RzBinSection *>*/ *pebble_sections(RzBinFile *bf) {
 	}
 	ptr->name = rz_str_dup("text");
 	ptr->vaddr = ptr->paddr = 0x80;
-	ptr->vsize = ptr->size = textsize - ptr->paddr;
+	ptr->vsize = ptr->size = RZ_MAX(textsize, ptr->paddr) - ptr->paddr;
 	ptr->perm = RZ_PERM_RWX;
 	rz_pvector_push(ret, ptr);
 

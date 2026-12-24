@@ -90,6 +90,9 @@ static void bflt_load_relocs(RzBfltObj *bin) {
 		if (!rz_buf_read_be32_at(bin->b, table_paddr, &reloc_paddr)) {
 			break;
 		}
+		if (reloc_paddr > UT32_MAX - BFLT_HDR_SIZE) {
+			continue;
+		}
 		reloc_paddr += BFLT_HDR_SIZE;
 		if (reloc_paddr + 4 < reloc_paddr || reloc_paddr > bin->size) {
 			continue;
@@ -229,9 +232,15 @@ ut64 rz_bflt_get_data_base(RzBfltObj *bin) {
 	return r + rz_num_align_delta(r, FLAT_DATA_ALIGN);
 }
 
+/// Size of data in the file, 0 if the header has an end before the start
+ut64 rz_bflt_get_data_size(RzBfltObj *bin) {
+	return RZ_MAX(bin->hdr.data_end, bin->hdr.data_start) - bin->hdr.data_start;
+}
+
 /// Total size of data+bss
 ut64 rz_bflt_get_data_vsize(RzBfltObj *bin) {
-	return RZ_MAX(bin->hdr.data_end, bin->hdr.bss_end) - bin->hdr.data_start;
+	ut32 end = RZ_MAX(bin->hdr.data_end, bin->hdr.bss_end);
+	return RZ_MAX(end, bin->hdr.data_start) - bin->hdr.data_start;
 }
 
 ut64 rz_bflt_paddr_to_vaddr(RzBfltObj *bin, ut32 paddr) {
