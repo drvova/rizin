@@ -149,7 +149,10 @@ parse_image :: proc "contextless" (image: ^Image, buffer: ^util.Buffer) -> bool 
 		return false
 	}
 	header := &image.header
-	mach0_read_bytes(buffer, offset, ([^]u8)(header), size_of(Header)) or_return
+	HEADER_WORDS :: size_of(Header) / size_of(u64)
+	if mach0_read_pieces(buffer, offset, ([^]u8)(header), size_of(u64), HEADER_WORDS) != HEADER_WORDS {
+		return false
+	}
 	offset += size_of(Header)
 	limit := (util.rz_buf_size(buffer) - offset) / size_of(App)
 	if header.n_apps == 0 || header.n_apps > min(limit, MAX_APPS) {
@@ -159,7 +162,8 @@ parse_image :: proc "contextless" (image: ^Image, buffer: ^util.Buffer) -> bool 
 	if image.apps == nil {
 		return false
 	}
-	return mach0_read_bytes(buffer, offset, ([^]u8)(image.apps), header.n_apps * size_of(App))
+	words := header.n_apps * (size_of(App) / size_of(u64))
+	return mach0_read_pieces(buffer, offset, ([^]u8)(image.apps), size_of(u64), words) == words
 }
 
 @(private = "file")

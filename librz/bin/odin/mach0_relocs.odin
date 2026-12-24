@@ -378,6 +378,9 @@ mach0_parse_patches :: proc "contextless" (object: ^Mach0_Object($W)) {
 		}
 		rz_bin_reloc_target_builder_free(targets)
 	}
+	if !mach0_has_chained_fixups(object) {
+		return
+	}
 	for &fixup in vector_elements(&object.chained_fixups.fixups, Mach0_Chained_Fixup) {
 		if !fixup.is_bind {
 			add_patch(object, fixup.paddr, fixup.size, fixup.result)

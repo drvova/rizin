@@ -133,7 +133,12 @@ mach0_read_elements :: proc "contextless" (
 ) -> bool {
 	size := u64(len(elements)) * size_of(T)
 	if util.rz_buf_read_at(source.buffer, offset, ([^]u8)(raw_data(elements)), size) != i64(size) {
-		return false
+		// The buffer can have the elements but return less than the requested size.
+		cursor := offset
+		for &element in elements {
+			read_members(source, &cursor, ([^]u8)(&element), runs) or_return
+		}
+		return true
 	}
 	if source.big_endian {
 		for &element in elements {
@@ -154,6 +159,23 @@ mach0_read_bytes :: #force_inline proc "contextless" (
 	size: u64,
 ) -> bool {
 	return util.rz_buf_read_at(buffer, offset, bytes, size) == i64(size)
+}
+
+// Reads pieces of the given size and returns how many could be read. A buffer
+// can return less than the requested size although there is more, so what one
+// read does not return is read piece by piece.
+mach0_read_pieces :: proc "contextless" (
+	buffer: ^util.Buffer,
+	offset: u64,
+	bytes: [^]u8,
+	piece_size: u64,
+	count: u64,
+) -> u64 {
+	done := u64(max(util.rz_buf_read_at(buffer, offset, bytes, count * piece_size), 0)) / piece_size
+	for done < count && mach0_read_bytes(buffer, offset + done * piece_size, bytes[done * piece_size:], piece_size) {
+		done += 1
+	}
+	return done
 }
 
 // The text of a member which is not terminated if it uses all bytes.

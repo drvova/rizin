@@ -1093,6 +1093,102 @@ bool test_mach0_chained_fixup_address(void) {
 	mu_end;
 }
 
+#define LIMITED_READ 32
+
+typedef struct {
+	RzBuffer *parent;
+	ut64 offset;
+} LimitedBuffer;
+
+static bool limited_init(RzBuffer *b, const void *user) {
+	LimitedBuffer *limited = RZ_NEW0(LimitedBuffer);
+	if (!limited) {
+		return false;
+	}
+	limited->parent = (RzBuffer *)user;
+	b->priv = limited;
+	return true;
+}
+
+static bool limited_fini(RzBuffer *b) {
+	free(b->priv);
+	return true;
+}
+
+static ut64 limited_size(RzBuffer *b) {
+	const LimitedBuffer *limited = b->priv;
+	return rz_buf_size(limited->parent);
+}
+
+static st64 limited_read(RzBuffer *b, ut8 *buf, ut64 len) {
+	LimitedBuffer *limited = b->priv;
+	st64 ret = rz_buf_read_at(limited->parent, limited->offset, buf, RZ_MIN(len, LIMITED_READ));
+	limited->offset += RZ_MAX(ret, 0);
+	return ret;
+}
+
+static st64 limited_seek(RzBuffer *b, st64 addr, int whence) {
+	LimitedBuffer *limited = b->priv;
+	limited->offset = rz_seek_offset(limited->offset, limited_size(b), addr, whence);
+	return limited->offset;
+}
+
+// Returns at most LIMITED_READ bytes for each read
+static const RzBufferMethods limited_methods = {
+	.init = limited_init,
+	.fini = limited_fini,
+	.read = limited_read,
+	.get_size = limited_size,
+	.seek = limited_seek,
+};
+
+bool test_mach0_buffer_with_short_reads(void) {
+	const ut32 nsyms = 5, nimports = 20, npages = 40, fixups = 0x400;
+	ut8 raw[0x800] = { 0 };
+	ut8 *cmd = write_segment_64(raw + 0x20, "__TEXT", "__text", 0x100000000ULL, sizeof(raw), 0, 5);
+	rz_write_le32(cmd + 0x00, LC_SYMTAB);
+	rz_write_le32(cmd + 0x04, 24);
+	rz_write_le32(cmd + 0x08, 0x300); // symoff
+	rz_write_le32(cmd + 0x0c, nsyms);
+	rz_write_le32(cmd + 0x10, 0x380); // stroff
+	rz_write_le32(cmd + 0x14, 8); // strsize
+	cmd += 24;
+	rz_write_le32(cmd + 0x00, LC_DYLD_CHAINED_FIXUPS);
+	rz_write_le32(cmd + 0x04, 16);
+	rz_write_le32(cmd + 0x08, fixups);
+	const ut32 imports = write_chained_fixups(raw + fixups, 1, 0x1000, npages);
+	rz_write_le32(cmd + 0x0c, imports + nimports * 4);
+	write_header_64(raw, CPU_TYPE_ARM64, 0, 3, cmd + 16 - raw - 0x20);
+	for (ut32 i = 0; i < nsyms; i++) {
+		rz_write_le64(raw + 0x300 + i * 16 + 8, i + 1); // n_value
+	}
+	rz_write_le32(raw + fixups + 0x08, imports);
+	rz_write_le32(raw + fixups + 0x10, nimports);
+	for (ut32 i = 0; i < nimports; i++) {
+		rz_write_le32(raw + fixups + imports + i * 4, i + 1); // lib_ordinal
+	}
+	rz_write_le16(raw + fixups + 28 + 40 + 22 + (npages - 1) * 2, DYLD_CHAINED_PTR_START_NONE);
+
+	RzBuffer *parent = rz_buf_new_with_bytes(raw, sizeof(raw));
+	RzBuffer *buf = rz_buf_new_with_methods(&limited_methods, parent, RZ_BUFFER_CUSTOM);
+	struct MACH0_(obj_t) *obj = MACH0_(new_buf)(buf, NULL);
+	mu_assert_notnull(obj, "object");
+	mu_assert_notnull(obj->symtab, "symbol table");
+	mu_assert_eq(obj->symtab[nsyms - 1].n_value, nsyms, "last symbol");
+	mu_assert_eq(MACH0_(chained_imports_count)(obj), nimports, "imports");
+	struct MACH0_(chained_import_t) import = { 0 };
+	mu_assert_true(MACH0_(get_chained_import)(obj, nimports - 1, &import), "last import");
+	mu_assert_eq(import.lib_ordinal, nimports, "library of the last import");
+	const struct rz_dyld_chained_starts_in_segment *starts = obj->chained_fixups.starts[0];
+	mu_assert_notnull(starts, "starts");
+	mu_assert_eq(starts->page_count, npages, "pages");
+	mu_assert_eq(starts->page_start[npages - 1], DYLD_CHAINED_PTR_START_NONE, "last page");
+	MACH0_(mach0_free)(obj);
+	rz_buf_free(buf);
+	rz_buf_free(parent);
+	mu_end;
+}
+
 bool test_mach0_callbacks_without_object(void) {
 	RzBin *bin = rz_bin_new();
 	const char *names[] = { "mach0", "mach064" };
@@ -1314,6 +1410,7 @@ bool all_tests() {
 	mu_run_test(test_mach0_symbol_after_import_without_stub);
 	mu_run_test(test_mach0_chained_fixups_shared_chain);
 	mu_run_test(test_mach0_chained_fixup_address);
+	mu_run_test(test_mach0_buffer_with_short_reads);
 	mu_run_test(test_mach0_callbacks_without_object);
 	mu_run_test(test_mach0_create);
 	mu_run_test(test_fatmach0_slice_without_header);

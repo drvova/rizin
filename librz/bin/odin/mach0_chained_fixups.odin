@@ -107,8 +107,9 @@ parse_imports :: proc "contextless" (
 		return
 	}
 	// The elements have the same layout as in the file.
-	length := util.rz_buf_read_at(buffer, start, ([^]u8)(fixups.imports.a), total)
-	fixups.imports.len = uint(max(length, 0)) / size
+	fixups.imports.len = uint(
+		mach0_read_pieces(buffer, start, ([^]u8)(fixups.imports.a), u64(size), u64(header.imports_count)),
+	)
 }
 
 // Copies the names of the imports, which are from start to end.
@@ -145,12 +146,13 @@ parse_starts :: proc "contextless" (source: Mach0_Source, offset: u64, starts: ^
 		Mach0_Run{2, 1},
 	) or_return
 	if starts.page_count > 0 {
-		size := u64(starts.page_count) * size_of(u16)
+		count := u64(starts.page_count)
 		starts.page_start = ([^]u16)(util.calloc(uint(starts.page_count), size_of(u16)))
-		if starts.page_start == nil || !mach0_read_bytes(source.buffer, cursor, ([^]u8)(starts.page_start), size) {
+		if starts.page_start == nil ||
+		   mach0_read_pieces(source.buffer, cursor, ([^]u8)(starts.page_start), size_of(u16), count) != count {
 			return false
 		}
-		cursor += size
+		cursor += count * size_of(u16)
 	}
 	// The rest are the starts for pages that have more than one.
 	parsed := cursor - offset
@@ -161,7 +163,7 @@ parse_starts :: proc "contextless" (source: Mach0_Source, offset: u64, starts: ^
 		}
 		chain_starts := ([^]u16)(util.calloc(uint(count), size_of(u16)))
 		if chain_starts != nil &&
-		   mach0_read_bytes(source.buffer, cursor, ([^]u8)(chain_starts), count * size_of(u16)) {
+		   mach0_read_pieces(source.buffer, cursor, ([^]u8)(chain_starts), size_of(u16), count) == count {
 			starts.chain_starts = chain_starts
 			starts.chain_starts_count = u16(count)
 		} else {
