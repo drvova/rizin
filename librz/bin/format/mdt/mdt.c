@@ -118,7 +118,7 @@ static bool load_mbn_obj_data(RZ_OUT RzBinMdtPart *part, RZ_OWN RzBinElfSegment 
 	ut64 offset = 0;
 	if (!mbn || !mbn_read_sbl_header(vfile->buf, mbn, &offset)) {
 		mbn_destroy_obj(mbn);
-		mbn = NULL;
+		return false;
 	}
 	part->obj.mbn = mbn;
 	return true;
@@ -181,11 +181,6 @@ static bool load_elf_obj_data(RZ_OUT RzBinMdtPart *part, RZ_OWN RzBinElfSegment 
 	elf = Elf32_rz_bin_elf_new_buf(vfile->buf, &obj_opts);
 	if (!elf) {
 		RZ_LOG_ERROR("Failed to load segment '%s' as ELF.\n", part->name);
-		rz_buf_free(vfile->buf);
-		rz_bin_map_free(map);
-		free(vfile);
-		part->vfile = NULL;
-		part->map = NULL;
 		return false;
 	}
 
@@ -309,6 +304,7 @@ static RzBinMdtPart *segment_to_mdt_part(RzBinElfSegment *segment, size_t part_n
 
 	vfile = RZ_NEW0(RzBinVirtualFile);
 	if (!vfile) {
+		rz_buf_free(vfile_buffer);
 		goto error;
 	}
 	vfile->buf = vfile_buffer;
@@ -645,8 +641,11 @@ RZ_IPI RzStructuredData *rz_bin_mdt_structure(RzBinFile *bf) {
 			break;
 		case RZ_BIN_MDT_PART_MBN:
 			rz_structured_data_map_add_string(segment, "format", "mbn signature");
-			content = mbn_structure(part->obj.mbn);
-			rz_structured_data_map_add(segment, "content", content);
+			// The header is missing if the file of the signature is too short
+			if (part->obj.mbn) {
+				content = mbn_structure(part->obj.mbn);
+				rz_structured_data_map_add(segment, "content", content);
+			}
 			break;
 		case RZ_BIN_MDT_PART_COMPRESSED_Q6ZIP:
 			rz_structured_data_map_add_string(segment, "format", "Q6ZIP compressed");
