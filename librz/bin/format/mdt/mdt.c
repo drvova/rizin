@@ -528,7 +528,7 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinAddr *>*/ *rz_bin_mdt_get_entry_points(RzBinFile
 	rz_bin_elf_foreach_segments(mdt->header, seg) {
 		RzIntervalBoundedUt64 seg_phy_range;
 		seg_phy_range.a = seg->data.p_paddr;
-		seg_phy_range.b = seg->data.p_paddr + seg->data.p_memsz;
+		seg_phy_range.b = seg_phy_range.a + seg->data.p_memsz;
 		seg_phy_range.bound = RZ_INTERVAL_BOUND_RIGHT_OPEN;
 
 		if (rz_itv_bound_contains_ut64(&seg_phy_range, entry->paddr) == RZ_INTERVAL_IN) {

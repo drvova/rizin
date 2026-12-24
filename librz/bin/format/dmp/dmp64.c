@@ -11,39 +11,39 @@ static bool rz_bin_dmp64_init_triage(struct rz_bin_dmp64_obj_t *obj) {
 	if (rz_buf_size(obj->b) < sizeof(dmp64_header) + sizeof(dmp64_triage)) {
 		return false;
 	}
-	obj->triage64_header = RZ_NEW(dmp64_triage);
-	if (!obj->triage64_header) {
+	dmp64_triage *triage = RZ_NEW0(dmp64_triage);
+	if (!triage) {
 		return false;
 	}
+	obj->triage64_header = triage;
 	rz_buf_seek(obj->b, sizeof(dmp64_header), SEEK_SET);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->ServicePackBuild);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->SizeOfDump);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->ValidOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->ContextOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->ExceptionOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->MmOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->UnloadedDriversOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->PrcbOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->ProcessOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->ThreadOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->CallStackOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->SizeOfCallStack);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->DriverListOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->DriverCount);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->StringPoolOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->StringPoolSize);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->BrokenDriverOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->TriageOptions);
-	rz_buf_read_le64(obj->b, &obj->triage64_header->TopOfStack);
-	rz_buf_read(obj->b, (ut8 *)&obj->triage64_header->ArchitectureSpecific, sizeof(obj->triage64_header->ArchitectureSpecific));
-	rz_buf_read_le64(obj->b, &obj->triage64_header->DataPageAddress);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->DataPageOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->DataPageSize);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->DebuggerDataOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->DebuggerDataSize);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->DataBlocksOffset);
-	rz_buf_read_le32(obj->b, &obj->triage64_header->DataBlocksCount);
-	return true;
+	return rz_buf_read_le32(obj->b, &triage->ServicePackBuild) &&
+		rz_buf_read_le32(obj->b, &triage->SizeOfDump) &&
+		rz_buf_read_le32(obj->b, &triage->ValidOffset) &&
+		rz_buf_read_le32(obj->b, &triage->ContextOffset) &&
+		rz_buf_read_le32(obj->b, &triage->ExceptionOffset) &&
+		rz_buf_read_le32(obj->b, &triage->MmOffset) &&
+		rz_buf_read_le32(obj->b, &triage->UnloadedDriversOffset) &&
+		rz_buf_read_le32(obj->b, &triage->PrcbOffset) &&
+		rz_buf_read_le32(obj->b, &triage->ProcessOffset) &&
+		rz_buf_read_le32(obj->b, &triage->ThreadOffset) &&
+		rz_buf_read_le32(obj->b, &triage->CallStackOffset) &&
+		rz_buf_read_le32(obj->b, &triage->SizeOfCallStack) &&
+		rz_buf_read_le32(obj->b, &triage->DriverListOffset) &&
+		rz_buf_read_le32(obj->b, &triage->DriverCount) &&
+		rz_buf_read_le32(obj->b, &triage->StringPoolOffset) &&
+		rz_buf_read_le32(obj->b, &triage->StringPoolSize) &&
+		rz_buf_read_le32(obj->b, &triage->BrokenDriverOffset) &&
+		rz_buf_read_le32(obj->b, &triage->TriageOptions) &&
+		rz_buf_read_le64(obj->b, &triage->TopOfStack) &&
+		rz_buf_read(obj->b, (ut8 *)&triage->ArchitectureSpecific, sizeof(triage->ArchitectureSpecific)) == sizeof(triage->ArchitectureSpecific) &&
+		rz_buf_read_le64(obj->b, &triage->DataPageAddress) &&
+		rz_buf_read_le32(obj->b, &triage->DataPageOffset) &&
+		rz_buf_read_le32(obj->b, &triage->DataPageSize) &&
+		rz_buf_read_le32(obj->b, &triage->DebuggerDataOffset) &&
+		rz_buf_read_le32(obj->b, &triage->DebuggerDataSize) &&
+		rz_buf_read_le32(obj->b, &triage->DataBlocksOffset) &&
+		rz_buf_read_le32(obj->b, &triage->DataBlocksCount);
 }
 
 static void dmp64_memory_run_endian_to_host(dmp_p_memory_run *run) {

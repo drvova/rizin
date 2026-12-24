@@ -175,6 +175,22 @@ static bool test_invalid_segments(void) {
 	mu_end;
 }
 
+/** The end of the physical memory of the segment does not fit into 32 bits. */
+static bool test_entry_at_end_of_memory(void) {
+	Firmware firmware;
+	mu_assert_true(new_firmware(&firmware), "files");
+	put_segment(&firmware, SEGMENT_CODE, 0xc0000000, 0xfffff000, 0x80, 0x1000, PF_R | PF_X);
+	rz_write_le32(firmware.header + rz_offsetof(Elf32_Ehdr, e_entry), 0xfffff040);
+	RzBinFile *bf = open_firmware(&firmware, ".mdt");
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(rz_pvector_len(bf->o->entries), 1, "entries");
+	RzBinAddr *entry = rz_pvector_at(bf->o->entries, 0);
+	mu_assert_eq(entry->vaddr, 0xc0000040, "address of the entry");
+	mu_assert_eq(entry->paddr, 0x40, "offset of the entry");
+	free_firmware(&firmware);
+	mu_end;
+}
+
 static bool test_not_supported(void) {
 	Firmware firmware;
 	mu_assert_true(new_firmware(&firmware), "files");
@@ -189,6 +205,7 @@ static int all_tests(void) {
 	mu_run_test(test_segments);
 	mu_run_test(test_truncated_signature);
 	mu_run_test(test_invalid_segments);
+	mu_run_test(test_entry_at_end_of_memory);
 	mu_run_test(test_not_supported);
 	return tests_passed != tests_run;
 }

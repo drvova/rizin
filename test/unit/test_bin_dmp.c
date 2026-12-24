@@ -253,6 +253,64 @@ static bool test_triage_with_long_name(void) {
 	mu_end;
 }
 
+typedef struct {
+	const ut8 *data;
+	ut64 size, readable, position;
+} PartialData;
+
+static bool partial_init(RzBuffer *buf, const void *user) {
+	buf->priv = (void *)user;
+	return true;
+}
+
+static bool partial_fini(RzBuffer *buf) {
+	return true;
+}
+
+static ut64 partial_size(RzBuffer *buf) {
+	return ((PartialData *)buf->priv)->size;
+}
+
+static st64 partial_read(RzBuffer *buf, ut8 *output, ut64 size) {
+	PartialData *partial = buf->priv;
+	if (partial->position >= partial->readable) {
+		return -1;
+	}
+	size = RZ_MIN(size, partial->readable - partial->position);
+	memcpy(output, partial->data + partial->position, size);
+	partial->position += size;
+	return size;
+}
+
+static st64 partial_seek(RzBuffer *buf, st64 offset, int whence) {
+	PartialData *partial = buf->priv;
+	partial->position = rz_seek_offset(partial->position, partial->size, offset, whence);
+	return partial->position;
+}
+
+/** The end of the file can not be read, for example because its disk is damaged. */
+static bool test_unreadable_triage_header(void) {
+	const RzBufferMethods methods = {
+		.init = partial_init,
+		.fini = partial_fini,
+		.get_size = partial_size,
+		.read = partial_read,
+		.seek = partial_seek,
+	};
+	const ut64 readable[] = { DATA, DATA + sizeof(dmp64_triage) - 1 };
+	RzBin *bin = rz_bin_new();
+	ut8 *data = new_triage(0, 0);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(readable); i++) {
+		PartialData partial = { data, TRIAGE_SIZE, readable[i], 0 };
+		RzBuffer *buf = rz_buf_new_with_methods(&methods, &partial, RZ_BUFFER_CUSTOM);
+		mu_assert_null(open_buffer(bin, buf), "refused");
+		rz_buf_free(buf);
+	}
+	free(data);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 /** Reads behind the end of a sparse overlay succeed, so the counts are not limited by them. */
 static bool test_counts_of_overlay(void) {
 	RzBin *bin = rz_bin_new();
@@ -282,6 +340,7 @@ static int all_tests(void) {
 	mu_run_test(test_triage);
 	mu_run_test(test_triage_with_huge_counts);
 	mu_run_test(test_triage_with_long_name);
+	mu_run_test(test_unreadable_triage_header);
 	mu_run_test(test_counts_of_overlay);
 	return tests_passed != tests_run;
 }
