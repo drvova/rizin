@@ -38,6 +38,10 @@ RZ_IPI void rz_bin_file_free(void /*RzBinFile*/ *_bf) {
 	if (bf->rbin->cur == bf) {
 		bf->rbin->cur = NULL;
 	}
+	if (bf->file && bf->rbin->file == bf->file) {
+		// borrowed from bf by rz_bin_set_cur_binfile
+		bf->rbin->file = NULL;
+	}
 	RzBinPlugin *plugin = rz_bin_file_cur_plugin(bf);
 	// Binary format objects are connected to the
 	// RzBinObject, so the plugin must destroy the
@@ -54,7 +58,9 @@ RZ_IPI void rz_bin_file_free(void /*RzBinFile*/ *_bf) {
 	rz_list_free(bf->xtr_data);
 	sdb_free(bf->sdb);
 	if (bf->id != -1) {
-		// TODO: use rz_storage api
+		if (rz_id_storage_get(bf->rbin->ids, bf->id) == bf) {
+			rz_id_storage_set(bf->rbin->ids, NULL, bf->id);
+		}
 		rz_id_pool_kick_id(bf->rbin->ids->pool, bf->id);
 	}
 	free(bf);
@@ -73,7 +79,7 @@ static RzBinPlugin *get_plugin_from_buffer(RzBin *bin, const char *pluginname, R
 	if (plugin) {
 		return plugin;
 	}
-	plugin = rz_bin_get_binplugin_by_filename(bin);
+	plugin = bin->file ? rz_bin_get_binplugin_by_filename(bin) : NULL;
 	if (plugin) {
 		return plugin;
 	}
@@ -446,16 +452,17 @@ RZ_API ut64 rz_bin_file_get_baddr(RzBinFile *bf) {
 	return UT64_MAX;
 }
 
+/**
+ * \brief Remove a file from \p bin and free it, like rz_bin_file_delete().
+ *
+ * \param bin The RzBin instance.
+ * \param bd The id of the file.
+ * \return true if there was a file with this id.
+ */
 RZ_API bool rz_bin_file_close(RzBin *bin, int bd) {
 	rz_return_val_if_fail(bin, false);
-	RzBinFile *bf = rz_id_storage_take(bin->ids, bd);
-	if (bf) {
-		// file_free removes the fd already.. maybe its unnecessary
-		rz_id_storage_delete(bin->ids, bd);
-		rz_bin_file_free(bf);
-		return true;
-	}
-	return false;
+	RzBinFile *bf = rz_id_storage_get(bin->ids, bd);
+	return bf && rz_bin_file_delete(bin, bf);
 }
 
 static inline bool add_file_hash(RzHashCfg *md, const char *name, RzPVector /*<RzBinFileHash *>*/ *vec) {

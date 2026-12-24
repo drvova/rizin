@@ -16,7 +16,6 @@ typedef struct search_interval_t {
 typedef struct shared_data_t {
 	RzThreadLock *lock;
 	RzBinFile *bf;
-	HtUP *strings_db;
 	RzStrEnc string_encoding;
 	size_t max_uni_blocks;
 	size_t buffer_size;
@@ -40,11 +39,10 @@ static st64 shared_data_read_at(SharedData *sd, ut64 addr, ut8 *buf, ut64 size) 
 	return ret;
 }
 
-static bool shared_ht_up_insert(SharedData *sd, const ut64 key, void *value) {
-	rz_th_lock_enter(sd->lock);
-	bool ret = ht_up_insert(sd->strings_db, key, value);
-	rz_th_lock_leave(sd->lock);
-	return ret;
+/// Size of the part of an interval which is in the file.
+static ut64 size_in_file(const RzBinFile *bf, ut64 paddr, ut64 size) {
+	const ut64 file_size = bf->size;
+	return paddr < file_size ? RZ_MIN(size, file_size - paddr) : 0;
 }
 
 static bool is_data_section(RzBinFile *a, RzBinSection *s) {
@@ -197,7 +195,7 @@ static RzPVector /*<RzBinString *>*/ *string_wildcard_search(
 			free(bfs->string);
 			bfs->string = (char *)utf8_str;
 		}
-		ut64 length;
+		ut64 length = 0;
 		rz_search_hit_detail_get_unsigned(hit->detail, &length);
 		bfs->length = length;
 		bfs->size = hit->size;
@@ -221,7 +219,7 @@ convert_error:
 }
 
 static RzList /*<RzDetectedString *>*/ *string_scan_range(SharedData *shared, const ut64 paddr, const ut64 interval_size) {
-	RzList *found = rz_list_newf((RzListFree)free);
+	RzList *found = rz_list_newf((RzListFree)rz_detected_string_free);
 	if (!found) {
 		return NULL;
 	}
@@ -294,8 +292,6 @@ static void *search_string_thread_runner(SearchThreadData *std) {
 			// find virt address.
 			bstr->paddr += bf->o->boffset;
 			bstr->vaddr = rz_bin_object_p2v(bf->o, bstr->paddr);
-
-			shared_ht_up_insert(shared, bstr->vaddr, bstr);
 		}
 
 		rz_list_free(list);
@@ -370,17 +366,18 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 	const int cfstr_size = (bits == 64) ? 32 : 16;
 	const int cfstr_offs = (bits == 64) ? 16 : 8;
 
-	ut8 *sbuf = calloc(section->size, 1);
+	const ut64 size = size_in_file(bf, section->paddr, section->size);
+	ut8 *sbuf = calloc(size, 1);
 	if (!sbuf) {
 		RZ_LOG_ERROR("bin_file_strings: cannot allocate RzBinString.\n");
 		return;
 	}
 
-	rz_buf_read_at(bf->buf, section->paddr + cfstr_offs, sbuf, section->size);
-	for (ut64 i = 0; i < section->size; i += cfstr_size) {
+	rz_buf_read_at(bf->buf, section->paddr + cfstr_offs, sbuf, size);
+	for (ut64 i = 0; i < size; i += cfstr_size) {
 		ut8 *buf = sbuf;
 		ut8 *p = buf + i;
-		if ((i + ((bits == 64) ? 8 : 4)) >= section->size) {
+		if ((i + ((bits == 64) ? 8 : 4)) >= size) {
 			break;
 		}
 
@@ -413,6 +410,10 @@ static void string_scan_range_cfstring(RzBinFile *bf, HtUP *strings_db, RzPVecto
 	free(sbuf);
 }
 
+/**
+ * Overlapping sections have strings with the same address. They are ordered by
+ * their size and type, because their order depends on the threads otherwise.
+ */
 static int string_compare_sort(const RzBinString *a, const RzBinString *b, void *user) {
 	if (b->paddr > a->paddr) {
 		return -1;
@@ -422,11 +423,29 @@ static int string_compare_sort(const RzBinString *a, const RzBinString *b, void 
 		return -1;
 	} else if (b->vaddr < a->vaddr) {
 		return 1;
+	} else if (b->size != a->size) {
+		return b->size > a->size ? -1 : 1;
 	}
-	return 0;
+	return RZ_NUM_CMP(a->type, b->type);
 }
 
-static void scan_cfstring_table(RzBinFile *bf, HtUP *strings_db, RzPVector /*<RzBinString *>*/ *results, ut64 max_region_size) {
+/// Map the virtual addresses to the sorted strings. The longest one is used if there are several at an address.
+static HtUP /*<ut64, RzBinString *>*/ *strings_by_vaddr(const RzPVector /*<RzBinString *>*/ *strings) {
+	HtUP *strings_db = ht_up_new(NULL, NULL);
+	if (!strings_db) {
+		RZ_LOG_ERROR("bin_file_strings: cannot allocate string map.\n");
+		return NULL;
+	}
+	void **iter;
+	rz_pvector_foreach (strings, iter) {
+		RzBinString *string = *iter;
+		ht_up_update(strings_db, string->vaddr, string);
+	}
+	return strings_db;
+}
+
+static void scan_cfstring_table(RzBinFile *bf, RzPVector /*<RzBinString *>*/ *results, ut64 max_region_size) {
+	HtUP *strings_db = NULL;
 	void **iter = NULL;
 	RzBinSection *section = NULL;
 	RzBinObject *o = bf->o;
@@ -445,9 +464,13 @@ static void scan_cfstring_table(RzBinFile *bf, HtUP *strings_db, RzPVector /*<Rz
 		}
 
 		if (strstr(section->name, "__cfstring")) {
+			if (!strings_db && !(strings_db = strings_by_vaddr(results))) {
+				return;
+			}
 			string_scan_range_cfstring(bf, strings_db, results, section);
 		}
 	}
+	ht_up_free(strings_db);
 }
 
 /**
@@ -470,7 +493,7 @@ RZ_API void rz_bin_string_search_opt_init(RZ_NONNULL RzBinStringSearchOpt *opt) 
 
 static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinStringSearchOpt *opt, size_t pool_size, bool list_doesnt_own) {
 	bool has_sections = bf->o && !rz_pvector_empty(bf->o->sections);
-	const size_t raw_alignment = opt->raw_alignment;
+	const size_t raw_alignment = RZ_MAX(opt->raw_alignment, 1);
 	RzBinStringSearchMode mode = opt->mode;
 	RzList *intervals = list_doesnt_own ? rz_list_new() : rz_list_newf((RzListFree)rz_itv_free);
 	if (!intervals) {
@@ -499,18 +522,18 @@ static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinString
 			goto fail;
 		}
 
-		for (ut64 from = 0; from < bf->size; from += section_size) {
+		const ut64 file_size = bf->size;
+		ut64 size = 0;
+		for (ut64 from = 0; from < file_size; from += size) {
 			SearchInterval *itv = RZ_NEW0(SearchInterval);
 			if (!itv) {
 				RZ_LOG_ERROR("bin_file_strings: cannot allocate SearchInterval.\n");
 				goto fail;
 			}
 
+			size = size_in_file(bf, from, section_size);
 			itv->paddr = from;
-			itv->psize = section_size;
-			if ((itv->paddr + itv->psize) > bf->size) {
-				itv->psize = bf->size - itv->paddr;
-			}
+			itv->psize = size;
 			if (!rz_list_push(intervals, itv)) {
 				RZ_LOG_ERROR("bin_file_strings: failed to push SearchInterval.\n");
 				goto fail;
@@ -543,10 +566,7 @@ static RzList /*<RzInterval *>*/ *gen_intervals(RzBinFile *bf, const RzBinString
 			}
 
 			itv->paddr = section->paddr;
-			itv->psize = section->size;
-			if ((itv->paddr + itv->psize) > bf->size) {
-				itv->psize = bf->size - itv->paddr;
-			}
+			itv->psize = size_in_file(bf, section->paddr, section->size);
 			if (!rz_list_push(intervals, itv)) {
 				RZ_LOG_ERROR("bin_file_strings: failed to push SearchInterval.\n");
 				goto fail;
@@ -575,7 +595,6 @@ fail:
 RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBinFile *bf, RZ_NONNULL const RzBinStringSearchOpt *opt) {
 	rz_return_val_if_fail(bf && opt, NULL);
 
-	HtUP *strings_db = NULL;
 	RzPVector *results = NULL;
 	RzThreadQueue *intervals = NULL;
 	RzThreadPool *pool = NULL;
@@ -621,12 +640,6 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 		goto fail;
 	}
 
-	strings_db = ht_up_new(NULL, NULL);
-	if (!strings_db) {
-		RZ_LOG_ERROR("bin_file_strings: cannot allocate string map.\n");
-		goto fail;
-	}
-
 	RzListIter *it;
 	RzInterval *itv;
 	rz_list_foreach (itv_list, it, itv) {
@@ -653,7 +666,6 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 	SharedData shared = {
 		.lock = lock,
 		.bf = bf,
-		.strings_db = strings_db,
 		.buffer_size = opt->max_length,
 		.string_encoding = opt->string_encoding,
 		.min_str_length = opt->min_length,
@@ -670,6 +682,8 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 	RZ_LOG_VERBOSE("bin_file_strings: using %u threads\n", (ut32)pool_size);
 	for (size_t i = 0; i < pool_size; ++i) {
 		if (!create_string_search_thread(pool, intervals, &shared)) {
+			// wakes up the threads which wait for intervals
+			rz_th_queue_close(intervals);
 			interrupt_pool(pool);
 			goto fail;
 		}
@@ -695,10 +709,14 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_file_strings(RZ_NONNULL RzBi
 		}
 	}
 
-	if (opt->mode != RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY) {
-		scan_cfstring_table(bf, strings_db, results, opt->max_region_size);
-	}
 	rz_pvector_sort(results, (RzPVectorComparator)string_compare_sort, NULL);
+	if (opt->mode != RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY) {
+		const size_t count = rz_pvector_len(results);
+		scan_cfstring_table(bf, results, opt->max_region_size);
+		if (rz_pvector_len(results) != count) {
+			rz_pvector_sort(results, (RzPVectorComparator)string_compare_sort, NULL);
+		}
+	}
 
 fail:
 	if (pool) {
@@ -713,7 +731,6 @@ fail:
 		rz_th_pool_free(pool);
 	}
 	rz_list_free(itv_list);
-	ht_up_free(strings_db);
 	rz_th_lock_free(lock);
 	rz_th_queue_free(intervals);
 	return results;

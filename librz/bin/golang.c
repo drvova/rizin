@@ -220,6 +220,10 @@ static void parse_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, ut64 bi_pad
 		go_info->settings = go_string_from_table(bf, ptr_size, setting_offset, big_endian, &setting_sz);
 	}
 
+	if (!go_info->version) {
+		// the settings are only used together with a version
+		RZ_FREE(go_info->settings);
+	}
 	if (!go_info->settings) {
 		return;
 	}
@@ -227,7 +231,7 @@ static void parse_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, ut64 bi_pad
 	char *str = go_info->settings;
 	// settings contains some whitespaces, we convert them into spaces.
 	for (ut32 i = 0; str[i]; ++i) {
-		if (str[i] < ' ') {
+		if ((ut8)str[i] < ' ') {
 			str[i] = ' ';
 		}
 	}
@@ -301,6 +305,9 @@ RZ_IPI RZ_OWN char *rz_bin_file_golang_compiler(RZ_NONNULL RzBinFile *bf) {
 
 	rz_pvector_foreach (sections, it) {
 		section = *it;
+		if (!section->name) {
+			continue;
+		}
 		if (is_pe && strstr(section->name, "data") && section->size > 16) {
 			find_go_build_info(bf, &go_info, section);
 		} else if (!is_pe && (strstr(section->name, "go_buildinfo") || strstr(section->name, "go.buildinfo"))) {
