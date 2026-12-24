@@ -126,6 +126,10 @@ static bool get_reloc_entry(ELFOBJ *bin, RzBinElfReloc *reloc, ut64 offset, ut64
 	reloc->offset = (ut64)tmp.r_offset * Elf_(rz_bin_elf_addr_scale)(bin);
 	reloc->sym = ELF_R_SYM(tmp.r_info);
 	reloc->type = ELF_R_TYPE(tmp.r_info);
+	if (bin->ehdr.e_machine == EM_SPARCV9 && sizeof(Elf_(Addr)) == 8) {
+		// SPARC V9 has the secondary addend in the upper 24 bits of the type.
+		reloc->type &= 0xff;
+	}
 	reloc->addend = tmp.r_addend;
 	reloc->info = tmp.r_info;
 	reloc->sparc_secondary_addend = ELF64_SPARC_R_TYPE_DATA(tmp.r_info);

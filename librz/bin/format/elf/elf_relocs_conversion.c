@@ -110,7 +110,7 @@ static RzBinReloc *reloc_convert_add(ELFOBJ *bin, RzBinElfReloc *rel, RzBinReloc
 	}
 
 	r->reloc_base = reloc_base;
-	r->addend += addend;
+	r->addend = (st64)((ut64)r->addend + (ut64)addend);
 	r->type = type;
 	r->print_name = print_name;
 	return r;
@@ -148,7 +148,7 @@ static RzBinReloc *reloc_convert_add_t(ELFOBJ *bin, RzBinElfReloc *rel, RzBinRel
 	}
 
 	r->reloc_base = reloc_base;
-	r->addend = (r->addend | T) + addend;
+	r->addend = (st64)(((ut64)r->addend | T) + (ut64)addend);
 	r->type = type;
 	r->print_name = print_name;
 	return r;
@@ -425,9 +425,9 @@ static RzBinReloc *reloc_convert_arm(ELFOBJ *bin, RzBinElfReloc *rel, ut64 GOT) 
 	case R_ARM_THM_TLS_DESCSEQ32: UNHANDL("R_ARM_THM_TLS_DESCSEQ32");
 	case R_ARM_THM_GOT_BREL12: ADD(32, 0, "R_ARM_THM_GOT_BREL12", RZ_RELOC_BASE_GOT_SYMBOL);
 	case R_ARM_THM_ALU_ABS_G0_NC: ADD_T(16, T, 0, "R_ARM_THM_ALU_ABS_G0_NC", RZ_RELOC_BASE_SYMBOL);
-	case R_ARM_THM_ALU_ABS_G1_NC: ADD_T(16, T, 0, "R_ARM_THM_ALU_ABS_G1_NC", RZ_RELOC_BASE_SYMBOL);
-	case R_ARM_THM_ALU_ABS_G2_NC: ADD_T(16, 0, T, "R_ARM_THM_ALU_ABS_G2_NC", RZ_RELOC_BASE_SYMBOL);
-	case R_ARM_THM_ALU_ABS_G3: ADD_T(16, 0, T, "R_ARM_THM_ALU_ABS_G3", RZ_RELOC_BASE_SYMBOL);
+	case R_ARM_THM_ALU_ABS_G1_NC: ADD(16, 0, "R_ARM_THM_ALU_ABS_G1_NC", RZ_RELOC_BASE_SYMBOL);
+	case R_ARM_THM_ALU_ABS_G2_NC: ADD(16, 0, "R_ARM_THM_ALU_ABS_G2_NC", RZ_RELOC_BASE_SYMBOL);
+	case R_ARM_THM_ALU_ABS_G3: ADD(16, 0, "R_ARM_THM_ALU_ABS_G3", RZ_RELOC_BASE_SYMBOL);
 	case R_ARM_THM_BF16: ADD_T(16, T, -P, "R_ARM_THM_BF16", RZ_RELOC_BASE_SYMBOL);
 	case R_ARM_THM_BF12: ADD_T(16, T, -P, "R_ARM_THM_BF12", RZ_RELOC_BASE_SYMBOL);
 	case R_ARM_THM_BF18: ADD_T(16, T, -P, "R_ARM_THM_BF18", RZ_RELOC_BASE_SYMBOL);
@@ -1410,6 +1410,9 @@ static RzBinReloc *reloc_convert_sparc(ELFOBJ *bin, RzBinElfReloc *rel, ut64 GOT
 		// ((L + A - P) >> 2);
 		UNHANDL("R_SPARC_WPLT30");
 	case R_SPARC_GLOB_DAT:
+		if (sizeof(Elf_(Addr)) == 8) {
+			ADD(64, 0, "R_SPARC_GLOB_DAT", RZ_RELOC_BASE_SYMBOL);
+		}
 		ADD(32, 0, "R_SPARC_GLOB_DAT", RZ_RELOC_BASE_SYMBOL);
 	case R_SPARC_RELATIVE:
 		// (B + A);
@@ -1494,9 +1497,9 @@ static RzBinReloc *reloc_convert_sparc(ELFOBJ *bin, RzBinElfReloc *rel, ut64 GOT
 	case R_SPARC_REGISTER:
 		ADD(32, 0, "R_SPARC_REGISTER", RZ_RELOC_BASE_SYMBOL);
 	case R_SPARC_UA64:
-		ADD(32, 0, "R_SPARC_UA64", RZ_RELOC_BASE_SYMBOL);
+		ADD(64, 0, "R_SPARC_UA64", RZ_RELOC_BASE_SYMBOL);
 	case R_SPARC_UA16:
-		ADD(32, 0, "R_SPARC_UA16", RZ_RELOC_BASE_SYMBOL);
+		ADD(16, 0, "R_SPARC_UA16", RZ_RELOC_BASE_SYMBOL);
 	case R_SPARC_H34:
 		// ((S + A) >> 12);
 		UNHANDL("R_SPARC_H34");
