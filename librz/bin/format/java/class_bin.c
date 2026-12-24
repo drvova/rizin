@@ -9,6 +9,12 @@
 
 #define ACCESS_FLAG_MASK_SRC (ACCESS_FLAG_PUBLIC | ACCESS_FLAG_PRIVATE | ACCESS_FLAG_PROTECTED | ACCESS_FLAG_STATIC | ACCESS_FLAG_FINAL)
 
+// Valid constants need less than half of it.
+#define CONST_POOL_MAX_DEPTH 8
+
+// Longer names of fields and methods are cut in the names of sections.
+#define SECTION_MAX_MEMBER_NAME 470
+
 #define CLASS_ACCESS_FLAGS_SIZE 16
 static const AccessFlagsReadable access_flags_list[CLASS_ACCESS_FLAGS_SIZE] = {
 	{ ACCESS_FLAG_PUBLIC, /*    */ "public" },
@@ -259,9 +265,9 @@ static void java_set_sdb(Sdb *kv, RzBinJavaClass *bin, ut64 offset, ut64 size) {
 
 	sdb_num_set(kv, "java_class.offset", offset);
 	sdb_num_set(kv, "java_class.size", size);
-	sdb_num_set(kv, "java_class.magic", size);
-	sdb_num_set(kv, "java_class.minor_version", size);
-	sdb_num_set(kv, "java_class.major_version", size);
+	sdb_num_set(kv, "java_class.magic", bin->magic);
+	sdb_num_set(kv, "java_class.minor_version", bin->minor_version);
+	sdb_num_set(kv, "java_class.major_version", bin->major_version);
 
 	tmp_val = rz_bin_java_class_version(bin);
 	if (tmp_val) {
@@ -650,15 +656,18 @@ static inline bool is_dual_index(const ConstPool *cpool) {
 }
 
 /**
- * \brief Returns the string linked to the class const pool index
+ * \param depth Number of constants which led to this one, invalid files can have cycles
  */
-RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJavaClass *bin, st32 index) {
-	rz_return_val_if_fail(bin && index >= 0, NULL);
+static char *const_pool_resolve_index(RzBinJavaClass *bin, st32 index, ut32 depth) {
 	ut16 arg0, arg1;
 	char *tmp;
 	const ConstPool *cpool = java_class_constant_pool_at(bin, index);
 
 	if (!cpool || !index) {
+		return NULL;
+	}
+	if (depth >= CONST_POOL_MAX_DEPTH) {
+		RZ_LOG_ERROR("java bin: too many references to resolve constant pool index %d\n", index);
 		return NULL;
 	}
 	if (java_constant_pool_is_string(cpool) ||
@@ -669,7 +678,11 @@ RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJ
 			RZ_LOG_ERROR("java bin: can't resolve constant pool index %u\n", index);
 			return NULL;
 		}
-		tmp = rz_bin_java_class_const_pool_resolve_index(bin, arg0);
+		tmp = const_pool_resolve_index(bin, arg0, depth + 1);
+		if (!tmp) {
+			RZ_LOG_ERROR("java bin: can't resolve constant pool index %u\n", index);
+			return NULL;
+		}
 		if (tmp[0] == '[' && tmp[1] == 'L') {
 			return tmp;
 		}
@@ -681,7 +694,7 @@ RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJ
 			RZ_LOG_ERROR("java bin: can't resolve constant pool index %u\n", index);
 			return NULL;
 		}
-		char *s0 = rz_bin_java_class_const_pool_resolve_index(bin, arg0);
+		char *s0 = const_pool_resolve_index(bin, arg0, depth + 1);
 		tmp = rz_str_newf("\"%s\"", s0);
 		free(s0);
 		return tmp;
@@ -690,8 +703,8 @@ RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJ
 			RZ_LOG_ERROR("java bin: can't resolve constant pool index %u\n", index);
 			return NULL;
 		}
-		char *s0 = arg0 ? rz_bin_java_class_const_pool_resolve_index(bin, arg0) : NULL;
-		char *s1 = rz_bin_java_class_const_pool_resolve_index(bin, arg1);
+		char *s0 = arg0 ? const_pool_resolve_index(bin, arg0, depth + 1) : NULL;
+		char *s1 = const_pool_resolve_index(bin, arg1, depth + 1);
 		if ((arg0 && !s0) || !s1) {
 			RZ_LOG_ERROR("java bin: can't resolve constant pool index %u\n", index);
 			free(s0);
@@ -711,6 +724,14 @@ RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJ
 		return tmp;
 	}
 	return NULL;
+}
+
+/**
+ * \brief Returns the string linked to the class const pool index
+ */
+RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJavaClass *bin, st32 index) {
+	rz_return_val_if_fail(bin && index >= 0, NULL);
+	return const_pool_resolve_index(bin, index, 0);
 }
 
 /**
@@ -756,7 +777,7 @@ RZ_API void rz_bin_java_class_as_source_code(RZ_NONNULL RzBinJavaClass *bin, RZ_
 
 	if (bin->access_flags & ACCESS_FLAG_SUPER) {
 		tmp = rz_bin_java_class_super(bin);
-		if (strcmp(tmp, "Ljava/lang/Object;") != 0) {
+		if (tmp && strcmp(tmp, "Ljava/lang/Object;") != 0) {
 			rz_str_replace_char(tmp, '/', '.');
 			rz_strbuf_appendf(sb, " extends %s", tmp);
 		}
@@ -780,11 +801,7 @@ RZ_API void rz_bin_java_class_as_source_code(RZ_NONNULL RzBinJavaClass *bin, RZ_
 				free(tmp);
 				tmp = dem;
 			}
-			if (k > 0) {
-				rz_strbuf_appendf(sb, ", %s", tmp);
-			} else {
-				rz_strbuf_append(sb, tmp);
-			}
+			rz_strbuf_appendf(sb, "%s%s", k > 0 ? ", " : "", tmp ? tmp : "?");
 			free(tmp);
 			k++;
 		}
@@ -1032,7 +1049,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_bin_java_class_strings(RZ_NONNUL
 
 	for (ut32 i = 0; i < bin->attributes_count; ++i) {
 		Attribute *attr = bin->attributes[i];
-		if (attr && attr->type == ATTRIBUTE_TYPE_SOURCEDEBUGEXTENSION) {
+		if (attr && attr->type == ATTRIBUTE_TYPE_SOURCEDEBUGEXTENSION && attr->info) {
 			RzBinString *bstr = RZ_NEW0(RzBinString);
 			if (!bstr) {
 				rz_warn_if_reached();
@@ -1755,9 +1772,37 @@ static void section_free(void *u) {
 	rz_bin_section_free((RzBinSection *)u);
 }
 
-static int compare_section_names(const void *a, const void *b) {
-	RzBinSection *sec = (RzBinSection *)b;
-	return strcmp((const char *)a, sec->name);
+/// Names of the sections of fields and methods
+typedef struct {
+	RzSetS *used;
+	HtSU *next_index; ///< For names with duplicates, all smaller indices are used
+} SectionNames;
+
+/**
+ * \brief Returns whether the section of the field or method \p name exists already
+ * \param kind Either "fields" or "methods"
+ * \param index Set to the first index whose name with this index is unused
+ */
+static bool section_name_is_used(SectionNames *names, const char *kind, const char *name, ut32 *index) {
+	char secname[512];
+	*index = 0;
+	snprintf(secname, sizeof(secname), "class.%s.%s.attr", kind, name);
+	if (!rz_set_s_contains(names->used, secname)) {
+		return false;
+	}
+	char base[sizeof(secname)];
+	rz_str_ncpy(base, secname, sizeof(base));
+	ut32 i = ht_su_find(names->next_index, base, NULL);
+	while (true) {
+		snprintf(secname, sizeof(secname), "class.%s.%s_%u.attr", kind, name, i);
+		if (!rz_set_s_contains(names->used, secname)) {
+			break;
+		}
+		i++;
+	}
+	ht_su_update(names->next_index, base, i);
+	*index = i;
+	return true;
 }
 
 /**
@@ -1767,11 +1812,18 @@ RZ_API RZ_OWN RzPVector /*<RzBinSection *>*/ *rz_bin_java_class_as_sections(RZ_N
 	rz_return_val_if_fail(bin, NULL);
 
 	RzPVector *sections = rz_pvector_new(section_free);
-	if (!sections) {
-		return NULL;
+	SectionNames names = {
+		.used = rz_set_s_new(HT_STR_DUP),
+		.next_index = ht_su_new(HT_STR_DUP),
+	};
+	if (!sections || !names.used || !names.next_index) {
+		rz_pvector_free(sections);
+		sections = NULL;
+		goto beach;
 	}
 	ut32 iname;
 	char *tmp;
+	char name[SECTION_MAX_MEMBER_NAME + 1];
 	char secname[512];
 	ut64 end_offset;
 	if (bin->constant_pool) {
@@ -1799,16 +1851,19 @@ RZ_API RZ_OWN RzPVector /*<RzBinSection *>*/ *rz_bin_java_class_as_sections(RZ_N
 				rz_warn_if_reached();
 				continue;
 			}
-			snprintf(secname, sizeof(secname), "class.fields.%s.attr", tmp);
+			rz_str_ncpy(name, tmp, sizeof(name));
+			free(tmp);
 			if ((i + 1) < bin->fields_count && bin->fields[i + 1]) {
 				end_offset = bin->fields[i + 1]->offset;
 			} else {
 				end_offset = bin->methods_offset;
 			}
-			for (iname = 0; rz_pvector_find(sections, secname, (RzPVectorComparator)compare_section_names, NULL); iname++) {
-				snprintf(secname, sizeof(secname), "class.fields.%s_%d.attr", tmp, iname);
+			if (section_name_is_used(&names, "fields", name, &iname)) {
+				snprintf(secname, sizeof(secname), "class.fields.%s_%u.attr", name, iname);
+			} else {
+				snprintf(secname, sizeof(secname), "class.fields.%s.attr", name);
 			}
-			free(tmp);
+			rz_set_s_add(names.used, secname);
 			rz_pvector_push(sections, new_section(secname, field->offset, end_offset, RZ_PERM_R));
 		}
 		rz_pvector_push(sections,
@@ -1834,25 +1889,25 @@ RZ_API RZ_OWN RzPVector /*<RzBinSection *>*/ *rz_bin_java_class_as_sections(RZ_N
 				rz_warn_if_reached();
 				continue;
 			}
-			snprintf(secname, sizeof(secname), "class.methods.%s.attr", tmp);
-			for (iname = 0; rz_pvector_find(sections, secname, (RzPVectorComparator)compare_section_names, NULL); iname++) {
-				snprintf(secname, sizeof(secname), "class.methods.%s_%d.attr", tmp, iname);
-			}
+			rz_str_ncpy(name, tmp, sizeof(name));
+			free(tmp);
 
 			if ((i + 1) < bin->methods_count && bin->methods[i + 1]) {
 				end_offset = bin->methods[i + 1]->offset;
 			} else {
 				end_offset = bin->attributes_offset;
 			}
-			if (iname > 0) {
-				snprintf(secname, sizeof(secname), "class.methods.%s_%d.attr", tmp, iname);
+			// the index of a method is the one behind the first unused index
+			if (section_name_is_used(&names, "methods", name, &iname)) {
+				iname++;
+				snprintf(secname, sizeof(secname), "class.methods.%s_%u.attr", name, iname);
 			} else {
-				snprintf(secname, sizeof(secname), "class.methods.%s.attr", tmp);
+				snprintf(secname, sizeof(secname), "class.methods.%s.attr", name);
 			}
+			rz_set_s_add(names.used, secname);
 			rz_pvector_push(sections, new_section(secname, method->offset, end_offset, RZ_PERM_R));
 
 			if (!method->attributes) {
-				free(tmp);
 				continue;
 			}
 
@@ -1861,16 +1916,15 @@ RZ_API RZ_OWN RzPVector /*<RzBinSection *>*/ *rz_bin_java_class_as_sections(RZ_N
 				if (attr && attr->type == ATTRIBUTE_TYPE_CODE) {
 					AttributeCode *ac = (AttributeCode *)attr->info;
 					if (iname > 0) {
-						snprintf(secname, sizeof(secname), "class.methods.%s_%d.attr.%d.code", tmp, iname, k);
+						snprintf(secname, sizeof(secname), "class.methods.%s_%u.attr.%u.code", name, iname, k);
 					} else {
-						snprintf(secname, sizeof(secname), "class.methods.%s.attr.%d.code", tmp, k);
+						snprintf(secname, sizeof(secname), "class.methods.%s.attr.%u.code", name, k);
 					}
 					ut64 size = ac->code_offset + attr->attribute_length;
 					rz_pvector_push(sections, new_section(secname, ac->code_offset, size, RZ_PERM_R | RZ_PERM_X));
 					break;
 				}
 			}
-			free(tmp);
 		}
 	}
 	if (bin->attributes) {
@@ -1881,11 +1935,10 @@ RZ_API RZ_OWN RzPVector /*<RzBinSection *>*/ *rz_bin_java_class_as_sections(RZ_N
 				RZ_PERM_R));
 	}
 
+beach:
+	rz_set_s_free(names.used);
+	ht_su_free(names.next_index);
 	return sections;
-}
-
-static int compare_strings(const void *a, const void *b, void *user) {
-	return strcmp((const char *)a, (const char *)b);
 }
 
 /**
@@ -1895,7 +1948,10 @@ RZ_API RZ_OWN RzPVector /*<char *>*/ *rz_bin_java_class_as_libraries(RZ_NONNULL 
 	rz_return_val_if_fail(bin, NULL);
 
 	RzPVector *vec = rz_pvector_new(free);
-	if (!vec) {
+	RzSetS *known = rz_set_s_new(HT_STR_CONST);
+	if (!vec || !known) {
+		rz_pvector_free(vec);
+		rz_set_s_free(known);
 		return NULL;
 	}
 	ut16 arg0, arg1;
@@ -1930,13 +1986,15 @@ RZ_API RZ_OWN RzPVector /*<char *>*/ *rz_bin_java_class_as_libraries(RZ_NONNULL 
 				// arg0 is name_index
 				tmp = java_class_constant_pool_stringify_at(bin, arg0);
 			}
-			if (tmp && !rz_pvector_find(vec, tmp, compare_strings, NULL)) {
+			if (tmp && !rz_set_s_contains(known, tmp)) {
 				rz_pvector_push(vec, tmp);
+				rz_set_s_add(known, tmp);
 			} else {
 				free(tmp);
 			}
 		}
 	}
+	rz_set_s_free(known);
 	return vec;
 }
 

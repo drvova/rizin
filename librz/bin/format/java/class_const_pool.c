@@ -10,7 +10,7 @@ static ConstPool *constant_pool_copy_from_buffer(RzBuffer *buf, ConstPool *cpool
 	cpool->size = size;
 	cpool->buffer = (ut8 *)malloc(size);
 	if (!cpool->buffer || rz_buf_read(buf, cpool->buffer, size) != size) {
-		free(cpool);
+		java_constant_pool_free(cpool);
 		rz_warn_if_reached();
 		return NULL;
 	}

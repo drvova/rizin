@@ -55,6 +55,10 @@ Field *java_field_new(ConstPool **pool, ut32 poolsize, RzBuffer *buf, ut64 offse
 	if (field->attributes_count < 1) {
 		return field;
 	}
+	if (field->attributes_count * 6 + rz_buf_tell(buf) >= rz_buf_size(buf)) {
+		free(field);
+		return NULL;
+	}
 	field->attributes = RZ_NEWS0(Attribute *, field->attributes_count);
 	if (!field->attributes) {
 		free(field);
