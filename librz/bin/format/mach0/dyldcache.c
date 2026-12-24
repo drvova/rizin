@@ -689,11 +689,13 @@ static RzList /*<RzDyldBinImage *>*/ *create_cache_bins(RzDyldCache *cache) {
 	if (target_libs) {
 		target_lib_names = rz_str_split_list(target_libs, ":", 0);
 		if (!target_lib_names) {
+			free(target_libs);
 			rz_list_free(bins);
 			return NULL;
 		}
 		deps = RZ_NEWS0(int, cache->hdr->imagesCount);
 		if (!deps) {
+			free(target_libs);
 			rz_list_free(bins);
 			rz_list_free(target_lib_names);
 			return NULL;
@@ -1064,6 +1066,11 @@ static RzDyldRebaseInfo *get_rebase_info(RzDyldCache *cache, ut64 slideInfoOffse
 		if (slide_info.page_extras_offset == 0 ||
 			slide_info.page_extras_offset > slideInfoSize ||
 			(ut64)slide_info.page_extras_offset + (ut64)slide_info.page_extras_count * 2 > slideInfoSize) {
+			return NULL;
+		}
+
+		// deltas count 4 bytes, their mask cannot cover the lowest bits of a pointer
+		if (slide_info.delta_mask & 3) {
 			return NULL;
 		}
 

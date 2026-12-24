@@ -204,6 +204,8 @@ static void sections_from_bin(RzPVector /*<RzBinSection *>*/ *ret, RzBinFile *bf
 
 	struct section_t *sections = NULL;
 	if (!(sections = MACH0_(get_sections)(mach0))) {
+		MACH0_(mach0_free)
+		(mach0);
 		return;
 	}
 
@@ -447,6 +449,8 @@ static RzPVector /*<RzBinClass *>*/ *dyldcache_classes(RzBinFile *bf) {
 
 			for (; cursor < pointers_end; cursor += 8) {
 				if ((cursor + 8) > pointers_end) {
+					free(pointers);
+					free(sections);
 					MACH0_(mach0_free)
 					(mach0);
 					goto beach;
