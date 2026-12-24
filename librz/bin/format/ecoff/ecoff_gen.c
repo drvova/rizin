@@ -248,9 +248,11 @@
 			return true; \
 		} \
 		ut64 offset = ecoff_symhdr_cb_sym_offset_##bits(&ecoff->symhdr); \
+		/* some buffers can also be read after their end */ \
+		const ut64 size = rz_buf_size(b); \
 		for (st32 i = 0; i < count; ++i) { \
 			ECoff_LocalSymbol_##bits lsym = { 0 }; \
-			if (!ecoff_init_local_symbol_##bits(b, &offset, &lsym, ecoff->big_endian)) { \
+			if (offset >= size || !ecoff_init_local_symbol_##bits(b, &offset, &lsym, ecoff->big_endian)) { \
 				return false; \
 			} \
 			rz_vector_push(ecoff->local_symbols, &lsym); \
@@ -291,9 +293,11 @@
 			return true; \
 		} \
 		ut64 offset = ecoff_symhdr_cb_ext_offset_##bits(&ecoff->symhdr); \
+		/* some buffers can also be read after their end */ \
+		const ut64 size = rz_buf_size(b); \
 		for (st32 i = 0; i < count; ++i) { \
 			ECoff_ExternSymbol_##bits esym = { 0 }; \
-			if (!ecoff_init_external_symbol_##bits(b, &offset, &esym, ecoff->big_endian)) { \
+			if (offset >= size || !ecoff_init_external_symbol_##bits(b, &offset, &esym, ecoff->big_endian)) { \
 				return false; \
 			} \
 			rz_vector_push(ecoff->extern_symbols, &esym); \
@@ -389,9 +393,11 @@
 			return true; \
 		} \
 		ut64 offset = ecoff_symhdr_cb_fd_offset_##bits(&ecoff->symhdr); \
+		/* some buffers can also be read after their end */ \
+		const ut64 size = rz_buf_size(b); \
 		for (st32 i = 0; i < count; ++i) { \
 			ECoff_FileDescEntry_##bits fde = { 0 }; \
-			if (!ecoff_init_file_descriptor_entry_##bits(b, &offset, ecoff, &fde)) { \
+			if (offset >= size || !ecoff_init_file_descriptor_entry_##bits(b, &offset, ecoff, &fde)) { \
 				return false; \
 			} \
 			rz_vector_push(ecoff->file_descs, &fde); \
@@ -467,9 +473,11 @@
 			return true; \
 		} \
 		ut64 offset = ecoff_symhdr_cb_pd_offset_##bits(&ecoff->symhdr); \
+		/* some buffers can also be read after their end */ \
+		const ut64 size = rz_buf_size(b); \
 		for (st32 i = 0; i < count; ++i) { \
 			ECoff_ProcDescEntry_##bits pde = { 0 }; \
-			if (!ecoff_init_proc_descriptor_entry_##bits(b, &offset, ecoff, &pde, ecoff->big_endian)) { \
+			if (offset >= size || !ecoff_init_proc_descriptor_entry_##bits(b, &offset, ecoff, &pde, ecoff->big_endian)) { \
 				return false; \
 			} \
 			rz_vector_push(ecoff->proc_descs, &pde); \

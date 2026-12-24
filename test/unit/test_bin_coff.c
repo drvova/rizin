@@ -1040,6 +1040,33 @@ static bool test_ecoff_name_outside_of_table(void) {
 	mu_end;
 }
 
+/** \brief Open the file through an overlay, which can also be read after the end of the file. */
+static bool overlay_is_rejected(Image *image) {
+	RzBuffer *file = rz_buf_new_with_pointers(image->data, image->size, true);
+	RzBuffer *overlay = rz_buf_new_sparse_overlay(file, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	rz_buf_free(file);
+	RzBin *bin = rz_bin_new();
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.pluginname = "ecoff";
+	RzBinFile *bf = rz_bin_open_buf(bin, overlay, &opt);
+	const bool rejected = !bf || !bf->o || !bf->o->bin_obj;
+	rz_bin_free(bin);
+	rz_buf_free(overlay);
+	return rejected;
+}
+
+/** The size of the tables is limited by the size of the file. */
+static bool test_ecoff_large_tables(void) {
+	const ut32 large = ST32_MAX;
+	const ECoffCounts counts[] = { { .locals = large }, { .externals = large }, { .files = large }, { .procs = large } };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(counts); i++) {
+		Image image = alpha_image(counts[i], 80);
+		mu_assert_true(overlay_is_rejected(&image), "large table");
+	}
+	mu_end;
+}
+
 #define MIPS_TEXT 0x80001000
 
 /** \brief Write the headers for MIPS with one section for code. */
@@ -1145,6 +1172,12 @@ static bool test_ecoff_old_symbols(void) {
 	mu_end;
 }
 
+static bool test_ecoff_many_old_symbols(void) {
+	Image image = mips_image(0x800, ST32_MAX);
+	mu_assert_true(overlay_is_rejected(&image), "large table");
+	mu_end;
+}
+
 static bool test_ecoff_section_flags(void) {
 	Image image = mips_image(0, 0);
 	RzBin *bin = rz_bin_new();
@@ -1185,6 +1218,8 @@ static bool all_tests(void) {
 	mu_run_test(test_ecoff_name_outside_of_table);
 	mu_run_test(test_ecoff_mips_high_address);
 	mu_run_test(test_ecoff_old_symbols);
+	mu_run_test(test_ecoff_large_tables);
+	mu_run_test(test_ecoff_many_old_symbols);
 	mu_run_test(test_ecoff_section_flags);
 	mu_run_test(test_ecoff_shared_symbols);
 	return tests_passed != tests_run;

@@ -197,10 +197,11 @@ static bool ecoff_parse_old_symbols(RzBuffer *b, ECoff_32 *ecoff) {
 		return false;
 	}
 	const size_t count = ecoff->header.f_nsyms;
+	const ut64 size = rz_buf_size(b); // some buffers can also be read after their end
 	for (size_t i = 0; i < count; ++i) {
 		ut64 location = offset;
 		ECoff_Symbol_Old symbol = { 0 };
-		if (!ecoff_init_symbol_old(b, &offset, &symbol, ecoff->big_endian)) {
+		if (offset >= size || !ecoff_init_symbol_old(b, &offset, &symbol, ecoff->big_endian)) {
 			return false;
 		}
 		symbol.resolved_name = ecoff_resolve_name_32(b, ecoff, symbol.e_name);
@@ -293,7 +294,7 @@ static bool ecoff_parse_ecoff_64(RzBuffer *buffer, ECoff_64 *ecoff, const bool b
 		RZ_LOG_ERROR("ecoff: failed to parse ecoff64 symbols\n");
 		return false;
 	} else if (!ecoff_parse_sections_64(buffer, &offset, ecoff)) {
-		RZ_LOG_ERROR("ecoff: failed to read ecoff32 section table\n");
+		RZ_LOG_ERROR("ecoff: failed to read ecoff64 section table\n");
 		return false;
 	}
 	return true;
