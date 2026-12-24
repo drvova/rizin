@@ -39,10 +39,10 @@ size :: proc "c" (bin: ^Bin) -> c.int {
 
 @(private = "file")
 extract_from_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer, index: c.int) -> ^Bin_Xtr_Data {
-	if !util.precondition(bin != nil && bin.cur != nil && buffer != nil) || index != 0 {
+	if !util.precondition(bin != nil && buffer != nil) || index != 0 {
 		return nil
 	}
-	// The current file can be another one than the one which is opened, so its object
+	// The current file can be another one than the one which is opened or nil, so its object
 	// is not used.
 	object := rz_bin_cart_new_from_buffer(buffer)
 	if object == nil {
