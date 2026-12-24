@@ -1512,24 +1512,24 @@ static RzDyldLocSym *rz_dyld_locsym_new(RzDyldCache *cache) {
 			if (!large_entries) {
 				goto beach;
 			}
+			entries = large_entries;
 			if (rz_buf_fread_at(cache->buf, hdr->localSymbolsOffset + info->entriesOffset, (ut8 *)large_entries, "lii",
 				    info->entriesCount) != entries_size) {
 				RZ_LOG_ERROR("Cannot read cache_locsym_entry_large_t\n");
 				goto beach;
 			}
-			entries = large_entries;
 		} else {
 			ut64 entries_size = sizeof(cache_locsym_entry_t) * info->entriesCount;
 			cache_locsym_entry_t *regular_entries = RZ_NEWS0(cache_locsym_entry_t, info->entriesCount);
 			if (!regular_entries) {
 				goto beach;
 			}
+			entries = regular_entries;
 			if (rz_buf_fread_at(cache->buf, hdr->localSymbolsOffset + info->entriesOffset, (ut8 *)regular_entries, "iii",
 				    info->entriesCount) != entries_size) {
 				RZ_LOG_ERROR("Cannot read cache_locsym_entry_t\n");
 				goto beach;
 			}
-			entries = regular_entries;
 		}
 		RzDyldLocSym *locsym = RZ_NEW0(RzDyldLocSym);
 		if (!locsym) {

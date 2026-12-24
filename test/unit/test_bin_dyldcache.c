@@ -311,6 +311,12 @@ bool test_dyldcache_local_symbols(void) {
 	rz_set_u_free(hash);
 	rz_pvector_free(symbols);
 	rz_dyldcache_free(cache);
+
+	rz_write_le32(raw + LOCSYM + 16, FILE_SIZE - LOCSYM - 8);
+	cache = open_cache(raw, FILE_SIZE);
+	mu_assert_notnull(cache, "cache with truncated entries");
+	mu_assert_null(cache->locsym, "truncated entries");
+	rz_dyldcache_free(cache);
 	free(raw);
 	mu_end;
 }
