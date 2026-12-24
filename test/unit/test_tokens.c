@@ -314,6 +314,42 @@ static bool test_rz_tokenize_generic_4(void) {
 	mu_end;
 }
 
+static bool test_rz_tokenize_generic_only_mnemonic(void) {
+	// Longer than the part of the string buffer which is not on the heap.
+	const char *names[] = { "nop", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		RzStrBuf *asm_str = rz_strbuf_new("ffffffff");
+		rz_strbuf_set(asm_str, names[i]);
+		RzAsmTokenString *toks = rz_asm_tokenize_asm_string(asm_str, NULL);
+		mu_assert_eq(rz_pvector_len(toks->tokens), 1, "Number of generated tokens");
+		RzAsmToken *tok = rz_pvector_at(toks->tokens, 0);
+		mu_assert_eq(tok->type, RZ_ASM_TOKEN_MNEMONIC, "Token type");
+		mu_assert_eq(tok->len, strlen(names[i]), "Token length");
+		rz_strbuf_free(asm_str);
+		rz_asm_token_string_free(toks);
+	}
+	mu_end;
+}
+
+static bool test_rz_token_string_clone(void) {
+	RzStrBuf *asm_str = rz_strbuf_new("mov eax, 0x11");
+	RzAsmTokenString *toks = rz_asm_tokenize_asm_string(asm_str, NULL);
+	toks->op_type = 9;
+	RzAsmTokenString *clone = rz_asm_token_string_clone(toks);
+	mu_assert_notnull(clone, "clone");
+	mu_assert_streq(rz_strbuf_get(clone->str), "mov eax, 0x11", "string");
+	mu_assert_eq(clone->op_type, 9, "type");
+	mu_assert_eq(rz_pvector_len(clone->tokens), rz_pvector_len(toks->tokens), "number of tokens");
+	for (size_t i = 0; i < rz_pvector_len(toks->tokens); i++) {
+		mu_assert_ptrneq(rz_pvector_at(clone->tokens, i), rz_pvector_at(toks->tokens, i), "token is copied");
+		mu_assert_memeq(rz_pvector_at(clone->tokens, i), rz_pvector_at(toks->tokens, i), sizeof(RzAsmToken), "token");
+	}
+	rz_strbuf_free(asm_str);
+	rz_asm_token_string_free(toks);
+	rz_asm_token_string_free(clone);
+	mu_end;
+}
+
 static bool test_rz_tokenize_custom_hexagon_0(void) {
 	RzAsm *a = setup_hexagon_asm();
 	hexagon_set_next_pc(a);
@@ -943,6 +979,8 @@ static int all_tests() {
 	mu_run_test(test_rz_tokenize_generic_2);
 	mu_run_test(test_rz_tokenize_generic_3);
 	mu_run_test(test_rz_tokenize_generic_4);
+	mu_run_test(test_rz_tokenize_generic_only_mnemonic);
+	mu_run_test(test_rz_token_string_clone);
 	mu_run_test(test_rz_tokenize_custom_hexagon_0);
 	mu_run_test(test_rz_tokenize_custom_hexagon_1);
 	mu_run_test(test_rz_colorize_generic_0);
