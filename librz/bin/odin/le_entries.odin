@@ -285,7 +285,9 @@ load_bundles :: proc "contextless" (file: ^Le_File) -> bool {
 load_names :: proc "contextless" (file: ^Le_File, start, end: u64) -> bool {
 	offset := start
 	entries := vector_elements(file.le_entries, Le_Entry)
-	for offset + 1 <= end {
+	// Reads behind the size can succeed, for example in a sparse buffer.
+	size := util.rz_buf_size(file.buf)
+	for offset + 1 <= end && offset < size {
 		name := le_read_text(file.buf, &offset) or_break
 		if offset + 2 > end {
 			util.free(rawptr(name))

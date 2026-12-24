@@ -183,7 +183,11 @@ load_module_names :: proc "contextless" (file: ^Le_File) -> bool {
 		return false
 	}
 	offset := file.le_off + u64(file.header.impmod)
+	size := util.rz_buf_size(file.buf)
 	for _ in 0 ..< file.header.impmodcnt {
+		if offset >= size {
+			break
+		}
 		name := le_read_text(file.buf, &offset) or_break
 		if !append_pointer(file.imp_mod_names, rawptr(name)) {
 			util.free(rawptr(name))

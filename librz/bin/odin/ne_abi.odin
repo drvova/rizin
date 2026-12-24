@@ -38,7 +38,7 @@ Ne_Header :: struct {
 	// Offset in the file.
 	non_resident_names:     u32,
 	movable_entry_count:    u16,
-	// Shift of the sectors, 0 is the same as 9.
+	// Shift of the sectors, see Ne_File.alignment.
 	alignment_shift:        u16,
 	resource_entry_count:   u16,
 	os:                     u8,
@@ -182,7 +182,7 @@ Ne_Resource :: struct {
 Ne_File :: struct {
 	header:             ^Ne_Header,
 	header_offset:      u16,
-	// Size of a sector.
+	// Size of a sector: 1 if the shift is 0, and 512 if the size does not fit.
 	alignment:          u16,
 	// Elements are of type Ne_Segment.
 	segments:           ^util.Vector,

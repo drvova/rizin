@@ -135,7 +135,7 @@ find_ordinal_name :: proc "contextless" (file: ^Ne_File, module: cstring, ordina
 }
 
 @(private = "file")
-read_reloc_entry :: proc "contextless" (file: ^Ne_File, buffer: ^util.Buffer, offset: ^u64, entry: ^Ne_Reloc_Entry) -> bool {
+read_reloc_entry :: proc "contextless" (buffer: ^util.Buffer, offset: ^u64, entry: ^Ne_Reloc_Entry) -> bool {
 	le_read(buffer, offset, &entry.source) or_return
 	le_read(buffer, offset, &entry.flags_and_target) or_return
 	le_read(buffer, offset, &entry.chain) or_return
@@ -180,7 +180,7 @@ load_segment_relocs :: proc "contextless" (
 		}
 		left^ -= 1
 		reloc: Ne_Reloc
-		if !read_reloc_entry(file, buffer, &offset, &reloc.entry) {
+		if !read_reloc_entry(buffer, &offset, &reloc.entry) {
 			log_error("ne: failed to parse seg_relocation_entry\n", "ne")
 			return false
 		}
