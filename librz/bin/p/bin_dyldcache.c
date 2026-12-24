@@ -440,7 +440,7 @@ static RzPVector /*<RzBinClass *>*/ *dyldcache_classes(RzBinFile *bf) {
 				continue;
 			}
 
-			if (rz_buf_read_at(buf, offset, pointers, sections[i].size) < sections[i].size) {
+			if (rz_buf_read_at(buf, offset, pointers, sections[i].size) != sections[i].size) {
 				RZ_FREE(pointers);
 				continue;
 			}

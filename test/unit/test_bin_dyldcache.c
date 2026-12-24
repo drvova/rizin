@@ -418,6 +418,27 @@ bool test_dyldcache_incomplete_classlist(void) {
 	mu_end;
 }
 
+bool test_dyldcache_unreadable_classlist(void) {
+	ut8 *raw = malloc(FILE_SIZE);
+	init_cache(raw, DATA);
+	// nothing can be read from the data if its pages have no size
+	const ut16 pages[] = { 0 };
+	write_slide_v2(raw, 2, 0, DELTA_MASK, 0, 1, pages);
+	const ut32 at = IMAGE + 32 + 72 + 80;
+	strncpy((char *)raw + at, "__objc_classlist", 16);
+	rz_write_le64(raw + at + 40, 16);
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_plugin(bin, raw);
+	mu_assert_notnull(bf, "open");
+	RzPVector *classes = bf->o->plugin->classes(bf);
+	mu_assert_notnull(classes, "classes");
+	mu_assert_eq(rz_pvector_len(classes), 0, "the section is skipped");
+	rz_pvector_free(classes);
+	rz_bin_free(bin);
+	free(raw);
+	mu_end;
+}
+
 bool test_dyldcache_objc_opt_info(void) {
 	ut8 *raw = malloc(FILE_SIZE);
 	init_cache(raw, DATA);
@@ -518,6 +539,7 @@ int all_tests() {
 	mu_run_test(test_dyldcache_plugin);
 	mu_run_test(test_dyldcache_images_text_overflow);
 	mu_run_test(test_dyldcache_incomplete_classlist);
+	mu_run_test(test_dyldcache_unreadable_classlist);
 	mu_run_test(test_dyldcache_objc_opt_info);
 	mu_run_test(test_dyldcache_layout);
 	return tests_passed != tests_run;
