@@ -243,12 +243,14 @@ RZ_API RzBinFile *rz_bin_reload(RzBin *bin, RzBinFile *bf, ut64 baseaddr) {
 	bool elf_load_sections = bf->o ? bf->o->opts.elf_load_sections : false;
 	bool elf_checks_sections = bf->o ? bf->o->opts.elf_checks_sections : false;
 	bool elf_checks_segments = bf->o ? bf->o->opts.elf_checks_segments : false;
+	bool force_elf_to_use_baddr = bf->o ? bf->o->opts.force_elf_to_use_baddr : false;
 
 	RzBinOptions opt;
 	rz_bin_options_init(&opt, bf->fd, baseaddr, bf->loadaddr, patch_relocs);
 	opt.obj_opts.elf_load_sections = elf_load_sections;
 	opt.obj_opts.elf_checks_sections = elf_checks_sections;
 	opt.obj_opts.elf_checks_segments = elf_checks_segments;
+	opt.obj_opts.force_elf_to_use_baddr = force_elf_to_use_baddr;
 	opt.obj_opts.big_endian = big_endian;
 	opt.filename = bf->file;
 	rz_buf_seek(bf->buf, 0, RZ_BUF_SET);
@@ -1486,7 +1488,8 @@ RZ_API RzBinFile *rz_bin_file_at(RzBin *bin, ut64 at) {
 		if (map) {
 			return bf;
 		}
-		if (at >= bf->o->opts.baseaddr && at < (bf->o->opts.baseaddr + bf->size)) {
+		// The size of a file with more than 2 GiB can be negative.
+		if (range_contains(bf->o->opts.baseaddr, RZ_MAX(bf->size, 0), at)) {
 			return bf;
 		}
 	}

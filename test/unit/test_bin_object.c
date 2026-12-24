@@ -105,6 +105,54 @@ static bool test_ranges_at_the_end_of_the_address_space(void) {
 	mu_end;
 }
 
+static bool test_addresses_of_moved_object(void) {
+	RzBinObject o = { .baddr_shift = 0x10000 };
+	o.maps = rz_pvector_new((RzPVectorFree)rz_bin_map_free);
+	RzBinMap *map = new_map(0x1000, 0x100, 0x1000);
+	rz_pvector_push(o.maps, map);
+	mu_assert_ptreq(rz_bin_object_get_map_at(&o, 0x11080, true), map, "moved map");
+	mu_assert_eq(rz_bin_object_p2v(&o, 0x180), 0x1080, "p2v");
+	mu_assert_eq(rz_bin_object_v2p(&o, 0x1080), 0x180, "v2p reverses p2v");
+	mu_assert_eq(rz_bin_object_v2p(&o, 0x11080), UT64_MAX, "moved address");
+	rz_pvector_free(o.maps);
+	mu_end;
+}
+
+static bool test_reload_keeps_options(void) {
+	RzBin *bin = rz_bin_new();
+	RzBinPlugin plugin = { .name = "options", .info = plugin_info };
+	RzBinFile *bf = open_with(bin, &plugin);
+	mu_assert_notnull(bf, "open");
+	bf->o->opts.force_elf_to_use_baddr = true;
+	bf->o->opts.elf_load_sections = false;
+	bf->o->opts.elf_checks_segments = true;
+	bf = rz_bin_reload(bin, bf, 0x1000);
+	mu_assert_notnull(bf, "reload");
+	mu_assert_eq(bf->o->opts.baseaddr, 0x1000, "baseaddr");
+	mu_assert_true(bf->o->opts.force_elf_to_use_baddr, "force_elf_to_use_baddr");
+	mu_assert_false(bf->o->opts.elf_load_sections, "elf_load_sections");
+	mu_assert_true(bf->o->opts.elf_checks_segments, "elf_checks_segments");
+	rz_bin_free(bin);
+	mu_end;
+}
+
+static bool test_file_at_the_end_of_the_address_space(void) {
+	RzBin *bin = rz_bin_new();
+	RzBinPlugin plugin = { .name = "last", .info = plugin_info };
+	RzBinFile *bf = open_with(bin, &plugin);
+	mu_assert_notnull(bf, "open");
+	bf->o->opts.baseaddr = UT64_MAX - 6;
+	mu_assert_ptreq(rz_bin_file_at(bin, UT64_MAX - 7), NULL, "before the file");
+	mu_assert_ptreq(rz_bin_file_at(bin, UT64_MAX - 6), bf, "first byte");
+	mu_assert_ptreq(rz_bin_file_at(bin, UT64_MAX), bf, "last byte");
+	mu_assert_ptreq(rz_bin_file_at(bin, 0), NULL, "no wrap around");
+	bf->o->opts.baseaddr = 0x1000;
+	bf->size = -1;
+	mu_assert_ptreq(rz_bin_file_at(bin, 0x2000), NULL, "size does not fit into an int");
+	rz_bin_free(bin);
+	mu_end;
+}
+
 /// A section which wraps around does not fit into any segment.
 static bool test_wrapping_section_is_in_no_segment(void) {
 	RzBinObject o = { 0 };
@@ -484,6 +532,9 @@ static bool test_members_of_plugin_class(void) {
 
 static bool all_tests(void) {
 	mu_run_test(test_ranges_at_the_end_of_the_address_space);
+	mu_run_test(test_addresses_of_moved_object);
+	mu_run_test(test_reload_keeps_options);
+	mu_run_test(test_file_at_the_end_of_the_address_space);
 	mu_run_test(test_wrapping_section_is_in_no_segment);
 	mu_run_test(test_unnamed_sections_and_imports);
 	mu_run_test(test_static_without_info);

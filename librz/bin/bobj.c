@@ -981,12 +981,12 @@ RZ_API RzVector /*<ut64>*/ *rz_bin_object_p2v_all(RZ_NONNULL RzBinObject *obj, u
  * \brief Convert virtual address to offset in the file according to binary mappings
  *
  * \param obj Reference to \p RzBinObject
- * \param paddr Virtual address
+ * \param vaddr Virtual address before rebasing, like those of the maps and the result of rz_bin_object_p2v()
  * \return Converted virtual address to offset in the file or UT64_MAX if the conversion cannot be done
  */
 RZ_API ut64 rz_bin_object_v2p(RZ_NONNULL RzBinObject *obj, ut64 vaddr) {
 	rz_return_val_if_fail(obj, UT64_MAX);
-	RzBinMap *m = rz_bin_object_get_map_at(obj, vaddr, true);
+	RzBinMap *m = rz_bin_object_get_map_at(obj, rz_bin_object_addr_with_base(obj, vaddr), true);
 	if (!m) {
 		return UT64_MAX;
 	}
