@@ -739,32 +739,31 @@ beach:
 }
 
 static void *parse_element_entry(RzBuffer *b, ut64 max) {
-	RzBinWasmElementEntry *ptr = NULL;
-	ut32 index;
-	ut32 count;
-	if (!(consume_u32_r(b, max, &index))) {
+	RzBinWasmElementEntry *ptr = RZ_NEW0(RzBinWasmElementEntry);
+	if (!ptr) {
 		return NULL;
 	}
-	const size_t init = consume_init_expr_r(b, max);
-	if (!init || !(consume_u32_r(b, max, &count))) {
-		return NULL;
+	if (!(consume_u32_r(b, max, &ptr->index))) {
+		goto beach;
 	}
-	if (rz_buf_tell(b) + count > max + 1) {
-		return NULL; // every element has at least one byte
+	if (!(consume_init_expr_r(b, max))) {
+		goto beach;
 	}
-	if (!(ptr = calloc(1, sizeof(RzBinWasmElementEntry) + count * sizeof(ut32)))) {
-		return NULL;
+	if (!(consume_u32_r(b, max, &ptr->num_elem))) {
+		goto beach;
 	}
-	ptr->index = index;
-	ptr->init.len = init;
-	ptr->num_elem = count;
-	for (ut32 j = 0; j < count; j++) {
-		if (!(consume_u32_r(b, max, &ptr->elems[j]))) {
-			free(ptr);
-			return NULL;
+	ut32 j = 0;
+	while (rz_buf_tell(b) <= max && j < ptr->num_elem) {
+		// TODO: allocate space and fill entry
+		if (!(consume_u32_r(b, max, NULL))) {
+			goto beach;
 		}
 	}
 	return ptr;
+
+beach:
+	free(ptr);
+	return NULL;
 }
 
 static RzList /*<RzBinWasmTypeEntry *>*/ *rz_bin_wasm_get_type_entries(RzBinWasmObj *bin, RzBinWasmSection *sec) {
@@ -907,7 +906,6 @@ void rz_bin_wasm_destroy(RzBinFile *bf) {
 	rz_list_free(bin->g_tables);
 	rz_list_free(bin->g_memories);
 	rz_list_free(bin->g_globals);
-	rz_list_free(bin->g_elements);
 	rz_list_free(bin->g_codes);
 	rz_list_free(bin->g_datas);
 	rz_list_free(bin->g_names);
