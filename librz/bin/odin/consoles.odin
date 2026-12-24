@@ -35,16 +35,18 @@ console_object :: #force_inline proc "contextless" (file: ^Bin_File, $T: typeid)
 	return (^T)(file.o.bin_obj) if file != nil && file.o != nil else nil
 }
 
-// Read a structure of the file in as many parts as necessary. It is only valid
-// if this succeeds.
+// Read a structure of the file, whose bytes must all be in the buffer. The count
+// of a single read does not tell this for a sparse buffer: it includes a gap if
+// there is data after it.
 console_read :: proc "contextless" (buffer: ^util.Buffer, offset: u64, value: ^$T) -> bool {
+	if buffer.type == .Bytes || buffer.type == .Mmap {
+		return cache_read(buffer, offset, value)
+	}
 	data := ([^]u8)(value)
-	for done: u64 = 0; done < size_of(T); {
-		count := util.rz_buf_read_at(buffer, offset + done, data[done:], size_of(T) - done)
-		if count <= 0 {
+	for i in 0 ..< u64(size_of(T)) {
+		if util.rz_buf_read_at(buffer, offset + i, &data[i], 1) != 1 {
 			return false
 		}
-		done += u64(count)
 	}
 	return true
 }

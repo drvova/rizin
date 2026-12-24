@@ -105,6 +105,11 @@ read_table :: proc "contextless" (
 		return true
 	}
 	end := u64(table.offset) + u64(table.size)
+	// Reads after the end of a sparse buffer succeed.
+	if end > util.rz_buf_size(buffer) {
+		util.warn_if_reached()
+		return false
+	}
 	for offset := u64(table.offset); offset < end; offset += size_of(T) {
 		element := console_new_header(T, buffer, offset)
 		if element == nil {

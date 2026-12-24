@@ -95,7 +95,7 @@ find_section_type :: proc "contextless" (
 		return .Arm11, true
 	}
 	magic: [4]u8
-	cache_read(buffer, u64(section.offset + 0x100), &magic) or_return
+	cache_read(buffer, u64(section.offset) + 0x100, &magic) or_return
 	return .System_Module if magic == {'N', 'C', 'C', 'H'} else .Kernel_Extension, true
 }
 
