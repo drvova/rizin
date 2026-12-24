@@ -13474,6 +13474,7 @@ nx       false
       vaddr      paddr     hvaddr      haddr type 
 --------------------------------------------------
 0x120001c30 0x00001c30 ---------- ---------- init
+0x120001d20 0x00001d20 ---------- ---------- main
 === exports ===
 nth      paddr       vaddr bind   type size lib name               
 -------------------------------------------------------------------
@@ -13494,6 +13495,13 @@ nth      paddr       vaddr bind   type size lib name
   0 0x000043ec 0x1200043ec GLOBAL FUNC    0     xcalloc
   0 0x00004448 0x120004448 GLOBAL FUNC    0     xrealloc
   0 0x000044c0 0x1200044c0 GLOBAL FUNC    0     gnu_basename
+  0 0x00001c30 0x120001c30 GLOBAL FUNC    0     fcn.120001c30
+  0 0x00001d00 0x120001d00 GLOBAL FUNC    0     fcn.120001d00
+  0 0x00001d10 0x120001d10 GLOBAL FUNC    0     fcn.120001d10
+  0 0x000045a0 0x1200045a0 GLOBAL FUNC    0     fcn.1200045a0
+  0 0x000045f0 0x1200045f0 GLOBAL FUNC    0     fcn.1200045f0
+  0 0x00004630 0x120004630 GLOBAL FUNC    0     fcn.120004630
+  0 0x00004710 0x120004710 GLOBAL FUNC    0     fcn.120004710
 === imports ===
 nth vaddr bind type lib name 
 -----------------------------
@@ -13502,31 +13510,31 @@ nth      paddr       vaddr bind   type   size lib name
 ---------------------------------------------------------------------------------------
   0 ---------- 0x140008b10 LOCAL  NOTYPE    0     _gp
   0 ----------  ---------- LOCAL  FILE      0     gettext.c
-  0 0x000068d0 0x1400008d0 LOCAL  FUNC      0     long_options
+  0 0x000068d0 0x1400008d0 LOCAL  STATIC    0     long_options
   0 0x00001d20 0x120001d20 GLOBAL FUNC      0     main
   0 ----------  ---------- LOCAL  FIELD     0     argc
   0 ----------  ---------- LOCAL  FIELD     0     argv
   0 ----------  ---------- LOCAL  OBJ       0     no_name_5
   0 ----------  ---------- LOCAL  FIELD     0     optchar
-  0 0x00004398 0x120004398 LOCAL  FUNC      0     msgid
+  0 ----------  ---------- LOCAL  FIELD     0     msgid
   0 ----------  ---------- LOCAL  FIELD     0     do_help
   0 ----------  ---------- LOCAL  FIELD     0     do_shell
-  0 0x00003de4 0x120003de4 LOCAL  FUNC      0     do_version
-  0 0x00002760 0x120002760 LOCAL  FUNC      0     domain
+  0 ----------  ---------- LOCAL  FIELD     0     do_version
+  0 ----------  ---------- LOCAL  FIELD     0     domain
   0 ----------  ---------- LOCAL  FIELD     0     domaindir
-  0 0x00001c30 0x120001c30 LOCAL  FUNC   1388     no_name_13
-  0 0x00001d00 0x120001d00 LOCAL  FUNC   1428     main
+  0 ----------  ---------- LOCAL  NOTYPE 1388     no_name_13
+  0 ----------  ---------- LOCAL  NOTYPE 1428     main
   0 0x000022b4 0x1200022b4 GLOBAL FUNC      0     usage
   0 ----------  ---------- LOCAL  FIELD     0     status
-  0 0x000027a8 0x1200027a8 LOCAL  FUNC      0     no_name_17
+  0 ----------  ---------- LOCAL  OBJ       0     no_name_17
   0 ----------  ---------- LOCAL  NOTYPE  272     no_name_18
   0 ----------  ---------- LOCAL  NOTYPE  288     usage
   0 0x000023d4 0x1200023d4 GLOBAL FUNC      0     expand_escape
   0 ----------  ---------- LOCAL  FIELD     0     str
-  0 0x000045a0 0x1200045a0 LOCAL  FUNC      0     no_name_22
-  0 0x000045f0 0x1200045f0 LOCAL  FUNC      0     retval
-  0 0x00004630 0x120004630 LOCAL  FUNC      0     rp
-  0 0x00004710 0x120004710 LOCAL  FUNC      0     cp
+  0 ----------  ---------- LOCAL  OBJ       0     no_name_22
+  0 ----------  ---------- LOCAL  FIELD     0     retval
+  0 ----------  ---------- LOCAL  FIELD     0     rp
+  0 ----------  ---------- LOCAL  FIELD     0     cp
   0 ----------  ---------- LOCAL  OBJ       0     no_name_26
   0 ----------  ---------- LOCAL  FIELD     0     ch
   0 ----------  ---------- LOCAL  NOTYPE  752     no_name_28
@@ -13535,14 +13543,14 @@ nth      paddr       vaddr bind   type   size lib name
   0 ----------  ---------- LOCAL  NOTYPE    0     gettext.c
   0 ----------  ---------- LOCAL  FILE      0     ../lib/getopt.h
   0 ----------  ---------- LOCAL  NOTYPE    0     ../lib/getopt.h
-  0 0x000028f0 0x1200028f0 LOCAL  FUNC      0     ../lib/getopt.h
+  0 ----------  ---------- LOCAL  FILE      0     ../lib/getopt.h
   0 ----------  ---------- LOCAL  OBJ      32     option
   0 ----------  ---------- LOCAL  OBJ       0     name
   0 ----------  ---------- LOCAL  OBJ       0     has_arg
   0 ----------  ---------- LOCAL  OBJ       0     flag
   0 ----------  ---------- LOCAL  OBJ       0     val
   0 ----------  ---------- LOCAL  NOTYPE    0     option
-  0 0x000029cc 0x1200029cc LOCAL  FUNC      0     ../lib/getopt.h
+  0 ----------  ---------- LOCAL  NOTYPE    0     ../lib/getopt.h
   0 ----------  ---------- LOCAL  FILE      0     /usr/include/sys/types.h
   0 ----------  ---------- LOCAL  NOTYPE    0     ptrdiff_t
   0 ----------  ---------- LOCAL  NOTYPE    0     wchar_t
@@ -13575,7 +13583,7 @@ nth      paddr       vaddr bind   type   size lib name
   0 ----------  ---------- LOCAL  NOTYPE    0     ino_t
   0 ----------  ---------- LOCAL  NOTYPE    0     cnt_t
   0 ----------  ---------- LOCAL  NOTYPE    0     dev_t
-  0 0x00003d20 0x120003d20 LOCAL  FUNC      0     chan_t
+  0 ----------  ---------- LOCAL  NOTYPE    0     chan_t
   0 ----------  ---------- LOCAL  NOTYPE    0     off_t
   0 ----------  ---------- LOCAL  NOTYPE    0     t_scalar_t
   0 ----------  ---------- LOCAL  NOTYPE    0     t_uscalar_t
@@ -14773,6 +14781,13 @@ nth      paddr       vaddr bind   type   size lib name
   0 ----------  ---------- LOCAL  NOTYPE    0     basename.c
   0 ----------  ---------- LOCAL  FILE      0     /usr/include/assert.h
   0 ----------  ---------- LOCAL  NOTYPE    0     /usr/include/assert.h
+  0 0x00001c30 0x120001c30 GLOBAL FUNC      0     fcn.120001c30
+  0 0x00001d00 0x120001d00 GLOBAL FUNC      0     fcn.120001d00
+  0 0x00001d10 0x120001d10 GLOBAL FUNC      0     fcn.120001d10
+  0 0x000045a0 0x1200045a0 GLOBAL FUNC      0     fcn.1200045a0
+  0 0x000045f0 0x1200045f0 GLOBAL FUNC      0     fcn.1200045f0
+  0 0x00004630 0x120004630 GLOBAL FUNC      0     fcn.120004630
+  0 0x00004710 0x120004710 GLOBAL FUNC      0     fcn.120004710
 === sections ===
      paddr   size       vaddr  vsize align perm name     type flags          
 -----------------------------------------------------------------------------

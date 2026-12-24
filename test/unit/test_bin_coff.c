@@ -793,6 +793,372 @@ static bool test_coff_section_flags(void) {
 	mu_end;
 }
 
+// ECOFF
+
+#define ECOFF_SECTION   0x1000
+#define ECOFF_SYMHDR    0x800
+#define ECOFF_LOCALS    0x900
+#define ECOFF_EXTERNALS 0xa00
+#define ECOFF_FILES     0xb00
+#define ECOFF_PROCS     0xd00
+#define ECOFF_STRINGS   0xe00
+#define ALPHA_TEXT      0x120001000ULL
+
+typedef struct ecoff_counts_t {
+	ut32 locals;
+	ut32 externals;
+	ut32 files;
+	ut32 procs;
+	ut32 strings; ///< Size of the table
+} ECoffCounts;
+
+/** \brief Write the headers for Alpha and the symbolic header, with a section for code and one for data right after it. */
+static Image alpha_image(ECoffCounts counts, ut16 optional_header_size) {
+	Image image = new_image(FILE_SIZE, false);
+	put16(&image, ECOFF_MACHINE_ALPHA_BSD);
+	put16(&image, 2);
+	put32(&image, 0);
+	put64(&image, ECOFF_SYMHDR);
+	put32(&image, COFF_SYMBOLIC_HDR_SIZE_64);
+	put16(&image, optional_header_size);
+	put16(&image, 0);
+
+	const size_t start = image.at;
+	put16(&image, ECOFF_AOUTHDR_ZMAGIC);
+	image.at = start + 32;
+	put64(&image, ALPHA_TEXT + 0x10);
+	image.at = start + 72;
+	put64(&image, ALPHA_TEXT + 0x120);
+	image.at = start + optional_header_size;
+
+	const ut32 types[] = { ECOFF_SECTION_TYPE_TEXT, ECOFF_SECTION_TYPE_DATA };
+	for (size_t i = 0; i < 2; i++) {
+		put_name(&image, i ? ".data" : ".text", 0);
+		put64(&image, ALPHA_TEXT + i * 0x100);
+		put64(&image, ALPHA_TEXT + i * 0x100);
+		put64(&image, 0x100);
+		put64(&image, i ? 0x1800 : ECOFF_SECTION);
+		image.at += 8 + 8 + 2 + 2;
+		put32(&image, types[i]);
+	}
+
+	image.at = ECOFF_SYMHDR;
+	put16(&image, ECOFF_SYMBOLIC_HEADER_MAGIC_1992);
+	put16(&image, 0x30d);
+	const ut32 numbers[] = { 0, 0, counts.procs, counts.locals, 0, 0, counts.strings, 0, counts.files, 0, counts.externals };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(numbers); i++) {
+		put32(&image, numbers[i]);
+	}
+	const ut64 offsets[] = { 0, 0, 0, ECOFF_PROCS, ECOFF_LOCALS, 0, 0, ECOFF_STRINGS, 0, ECOFF_FILES, 0, ECOFF_EXTERNALS };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(offsets); i++) {
+		put64(&image, offsets[i]);
+	}
+	return image;
+}
+
+static void put_alpha_symbol(Image *image, size_t index, ut64 value, st32 name, ut32 type, ut32 storage, ut32 reserved) {
+	image->at = ECOFF_LOCALS + index * 16;
+	put64(image, value);
+	put32(image, name);
+	put32(image, type | storage << 6 | reserved << 11 | 0x12345 << 12);
+}
+
+static void put_alpha_file(Image *image, size_t index, st32 strings, st32 first_symbol, st32 symbols, st32 first_proc, st32 procs) {
+	image->at = ECOFF_FILES + index * 96 + 32 + 4;
+	put32(image, strings);
+	put32(image, first_symbol);
+	put32(image, symbols);
+	image->at += 16;
+	put32(image, first_proc);
+	put32(image, procs);
+	image->at += 16;
+	put16(image, 0x1ff);
+	put16(image, 0x102);
+}
+
+static void put_alpha_proc(Image *image, size_t index, ut64 vaddr, st32 symbol) {
+	image->at = ECOFF_PROCS + index * 64;
+	put64(image, vaddr);
+	put64(image, 0);
+	put32(image, symbol);
+}
+
+static RzBinSymbol *find_symbol(RzBinFile *bf, const char *name) {
+	void **it;
+	rz_pvector_foreach (bf->o->symbols, it) {
+		RzBinSymbol *symbol = *it;
+		if (symbol->name && !strcmp(symbol->name, name)) {
+			return symbol;
+		}
+	}
+	return NULL;
+}
+
+static bool test_ecoff_alpha(void) {
+	Image image = alpha_image((ECoffCounts){ .locals = 6, .files = 2, .procs = 4, .strings = 0x40 }, 80);
+	image.at = ECOFF_STRINGS;
+	put_text(&image, "");
+	put_text(&image, "main"); // 1
+	put_text(&image, "variable"); // 6
+	put_text(&image, "local"); // 15
+	image.at = ECOFF_STRINGS + 0x20;
+	put_text(&image, "");
+	put_text(&image, "helper"); // 1
+	put_text(&image, "file.c"); // 8
+	put_alpha_symbol(&image, 0, ALPHA_TEXT + 0x20, 1, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	put_alpha_symbol(&image, 1, ALPHA_TEXT + 0x100, 6, ECOFF_LOCAL_SYM_ST_STATIC, ECOFF_LOCAL_SYM_SC_DATA, 0);
+	put_alpha_symbol(&image, 2, 4, 15, ECOFF_LOCAL_SYM_ST_LOCAL, ECOFF_LOCAL_SYM_SC_ABS, 0);
+	put_alpha_symbol(&image, 3, 0, 8, ECOFF_LOCAL_SYM_ST_FILE, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	put_alpha_symbol(&image, 4, 0, 1, ECOFF_LOCAL_SYM_ST_STATICPROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	put_alpha_symbol(&image, 5, ALPHA_TEXT + 0x40, 0, ECOFF_LOCAL_SYM_ST_LABEL, ECOFF_LOCAL_SYM_SC_TEXT, 1);
+	put_alpha_file(&image, 0, 0, 0, 3, 0, 1);
+	put_alpha_file(&image, 1, 0x20, 3, 3, 1, 3);
+	// The symbol of a procedure is relative to the first one of its file.
+	put_alpha_proc(&image, 0, ALPHA_TEXT + 0x20, 0);
+	put_alpha_proc(&image, 1, ALPHA_TEXT + 0x30, 1);
+	put_alpha_proc(&image, 2, UT64_MAX, 1);
+	put_alpha_proc(&image, 3, ALPHA_TEXT + 0x50, 3);
+
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_image(bin, &image, "ecoff");
+	mu_assert_notnull(bf, "opened");
+	mu_assert_streq(bf->o->info->machine, "Alpha BSD", "machine");
+	mu_assert_eq(bf->o->info->bits, 64, "bits");
+	mu_assert_eq(rz_pvector_len(bf->o->sections), 2, "sections");
+	RzBinSection *section = rz_pvector_at(bf->o->sections, 0);
+	mu_assert_streq(section->name, ".text", "name of the code");
+	section = rz_pvector_at(bf->o->sections, 1);
+	mu_assert_eq(section->perm, RZ_PERM_RW, "permissions of the data");
+	mu_assert_true(section->is_data, "data");
+
+	// _gp, the local symbols and the procedure without a symbol
+	mu_assert_eq(rz_pvector_len(bf->o->symbols), 8, "symbols");
+	RzBinSymbol *symbol = find_symbol(bf, "_gp");
+	mu_assert_notnull(symbol, "global pointer");
+	mu_assert_eq(symbol->vaddr, ALPHA_TEXT + 0x120, "value of the global pointer");
+	symbol = find_symbol(bf, "main");
+	mu_assert_notnull(symbol, "first procedure");
+	mu_assert_eq(symbol->paddr, ECOFF_SECTION + 0x20, "offset of the first procedure");
+	symbol = find_symbol(bf, "variable");
+	mu_assert_notnull(symbol, "variable");
+	mu_assert_streq(symbol->type, RZ_BIN_TYPE_STATIC_STR, "type of the variable");
+	mu_assert_eq(symbol->paddr, 0x1800, "offset at the start of the second section");
+	symbol = find_symbol(bf, "local");
+	mu_assert_notnull(symbol, "local variable");
+	mu_assert_eq(symbol->vaddr, UT64_MAX, "address of the local variable");
+	symbol = find_symbol(bf, "helper");
+	mu_assert_notnull(symbol, "second procedure");
+	mu_assert_eq(symbol->vaddr, ALPHA_TEXT + 0x30, "address of the second procedure");
+	mu_assert_streq(symbol->type, RZ_BIN_TYPE_FUNC_STR, "type of the second procedure");
+	symbol = find_symbol(bf, "file.c");
+	mu_assert_notnull(symbol, "file");
+	mu_assert_streq(symbol->type, RZ_BIN_TYPE_FILE_STR, "type of the file");
+	symbol = find_symbol(bf, "no_name_5");
+	mu_assert_notnull(symbol, "symbol without a name");
+	mu_assert_eq(symbol->vaddr, ALPHA_TEXT + 0x40, "address of the symbol with a reserved bit");
+	symbol = find_symbol(bf, "fcn.120001050");
+	mu_assert_notnull(symbol, "procedure without a symbol");
+
+	mu_assert_eq(rz_pvector_len(bf->o->entries), 2, "entries");
+	RzBinAddr *entry = rz_pvector_at(bf->o->entries, 0);
+	mu_assert_eq(entry->paddr, ECOFF_SECTION + 0x10, "entry");
+	entry = rz_pvector_at(bf->o->entries, 1);
+	mu_assert_eq(entry->type, RZ_BIN_ENTRY_TYPE_MAIN, "type of the second entry");
+	mu_assert_eq(entry->vaddr, ALPHA_TEXT + 0x20, "address of main");
+
+	RzStructuredData *structure = bf->o->plugin->bin_structure(bf);
+	mu_assert_notnull(structure, "structure");
+	char *text = rz_structured_data_to_yaml(structure);
+	mu_assert_notnull(strstr(text, "vstamp: \"v3.13\""), "version of the symbols");
+	mu_assert_notnull(strstr(text, "st: \"Static Procedure\""), "type of a symbol");
+	mu_assert_notnull(strstr(text, "vstamp: \"v1.2\""), "version of a file");
+	free(text);
+	rz_structured_data_free(structure);
+	rz_bin_free(bin);
+	mu_end;
+}
+
+/** The size in the file header decides where the sections start. */
+static bool test_ecoff_optional_header(void) {
+	Image image = alpha_image((ECoffCounts){ 0 }, 96);
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_image(bin, &image, "ecoff");
+	mu_assert_notnull(bf, "opened");
+	RzBinSection *section = rz_pvector_at(bf->o->sections, 0);
+	mu_assert_streq(section->name, ".text", "name");
+	mu_assert_eq(section->vaddr, ALPHA_TEXT, "address");
+	rz_bin_free(bin);
+	mu_end;
+}
+
+/** Files that claim the same symbols do not replace names, and their counters do not decide how long it takes. */
+static bool test_ecoff_shared_symbols(void) {
+	Image image = alpha_image((ECoffCounts){ .locals = 2, .files = 100, .strings = 0x20 }, 80);
+	image.at = ECOFF_STRINGS;
+	put_text(&image, "");
+	put_text(&image, "first");
+	put_text(&image, "second");
+	put_alpha_symbol(&image, 0, 0, 1, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	put_alpha_symbol(&image, 1, 0, 7, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	// Overlaps the strings, but not the entries which are read back
+	image.data = realloc(image.data, 0x10000);
+	memset(image.data + image.size, 0, 0x10000 - image.size);
+	image.size = 0x10000;
+	rz_write_le64(image.data + ECOFF_SYMHDR + 48 + 9 * 8, 0x8000);
+	for (size_t i = 0; i < 100; i++) {
+		image.at = 0x8000 + i * 96 + 32 + 4;
+		put32(&image, 0);
+		put32(&image, 0);
+		put32(&image, ST32_MAX);
+	}
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_image(bin, &image, "ecoff");
+	mu_assert_notnull(bf, "opened");
+	mu_assert_notnull(find_symbol(bf, "first"), "first symbol");
+	mu_assert_notnull(find_symbol(bf, "second"), "second symbol");
+	rz_bin_free(bin);
+	mu_end;
+}
+
+/** Names come only from the table of strings, and indices close to the limit do not overflow. */
+static bool test_ecoff_name_outside_of_table(void) {
+	Image image = alpha_image((ECoffCounts){ .locals = 3, .files = 1, .strings = 0x10 }, 80);
+	image.at = ECOFF_STRINGS + 0x10;
+	put_text(&image, "outside");
+	put_alpha_symbol(&image, 0, 0, 0x10, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	put_alpha_symbol(&image, 1, 0, ST32_MAX, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	put_alpha_symbol(&image, 2, 0, -1, ECOFF_LOCAL_SYM_ST_PROC, ECOFF_LOCAL_SYM_SC_TEXT, 0);
+	put_alpha_file(&image, 0, 0, 0, 3, 0, 0);
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_image(bin, &image, "ecoff");
+	mu_assert_notnull(bf, "opened");
+	mu_assert_null(find_symbol(bf, "outside"), "text after the table");
+	mu_assert_notnull(find_symbol(bf, "no_name_0"), "first symbol");
+	mu_assert_notnull(find_symbol(bf, "no_name_1"), "second symbol");
+	mu_assert_notnull(find_symbol(bf, "no_name_2"), "third symbol");
+	rz_bin_free(bin);
+	mu_end;
+}
+
+#define MIPS_TEXT 0x80001000
+
+/** \brief Write the headers for MIPS with one section for code. */
+static Image mips_image(ut32 symbols, ut32 symbols_count) {
+	Image image = new_image(FILE_SIZE, true);
+	put16(&image, ECOFF_MACHINE_MIPS2_BE);
+	put16(&image, 1);
+	put32(&image, 0);
+	put32(&image, symbols);
+	put32(&image, symbols_count);
+	put16(&image, 56);
+	put16(&image, ECOFF_F_FLAGS_EXEC);
+	const size_t start = image.at;
+	put16(&image, ECOFF_AOUTHDR_OMAGIC);
+	image.at = start + 16;
+	put32(&image, MIPS_TEXT + 0x10);
+	image.at = start + 56;
+	put_name(&image, ".text", 0);
+	put32(&image, MIPS_TEXT);
+	put32(&image, MIPS_TEXT);
+	put32(&image, 0x100);
+	put32(&image, ECOFF_SECTION);
+	image.at += 4 + 4 + 2 + 2;
+	put32(&image, ECOFF_SECTION_TYPE_TEXT);
+	return image;
+}
+
+/** Addresses of the kernel use the highest bit and are not negative. */
+static bool test_ecoff_mips_high_address(void) {
+	Image image = mips_image(ECOFF_SYMHDR, 96);
+	image.at = ECOFF_SYMHDR;
+	put16(&image, ECOFF_SYMBOLIC_HEADER_MAGIC_7009);
+	image.at = ECOFF_SYMHDR + 4 + 7 * 4;
+	put32(&image, 1); // isym_max
+	put32(&image, ECOFF_LOCALS);
+	image.at = ECOFF_LOCALS;
+	put32(&image, MIPS_TEXT + 0x20);
+	put32(&image, 0);
+	put32(&image, ECOFF_LOCAL_SYM_ST_PROC | ECOFF_LOCAL_SYM_SC_TEXT << 6);
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_image(bin, &image, "ecoff");
+	mu_assert_notnull(bf, "opened");
+	mu_assert_true(bf->o->info->big_endian, "byte order");
+	mu_assert_eq(rz_pvector_len(bf->o->symbols), 1, "symbols");
+	RzBinSymbol *symbol = rz_pvector_at(bf->o->symbols, 0);
+	mu_assert_eq(symbol->vaddr, MIPS_TEXT + 0x20, "address");
+	mu_assert_eq(symbol->paddr, ECOFF_SECTION + 0x20, "offset");
+	RzStructuredData *structure = bf->o->plugin->bin_structure(bf);
+	char *text = rz_structured_data_to_yaml(structure);
+	mu_assert_notnull(strstr(text, "value: 0x80001020"), "value in the structure");
+	free(text);
+	rz_structured_data_free(structure);
+	rz_bin_free(bin);
+	mu_end;
+}
+
+/** Without a symbolic header, the symbols have the format of COFF. */
+static bool test_ecoff_old_symbols(void) {
+	Image image = mips_image(ECOFF_SYMHDR, 4);
+	image.at = ECOFF_SYMHDR;
+	const Symbol symbols[] = {
+		{ "main", MIPS_TEXT + 0x20, 1, ECOFF_SYMBOL_OLD_DERIVED_TYPE_FCN << 4 | ECOFF_SYMBOL_OLD_BASE_TYPE_INT, ECOFF_SYMBOL_OLD_SC_EXT, 1 },
+		{ "auxiliar", 0x1234, 0, 0, 0 },
+		{ NULL, 0, ECOFF_SYMBOL_SECT_NUM_UNDEF, 0, ECOFF_SYMBOL_OLD_SC_EXT, 0, 4 },
+		{ "strange", 0, 7, 0, 77 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(symbols); i++) {
+		put_name(&image, symbols[i].name, symbols[i].offset);
+		put32(&image, symbols[i].value);
+		put16(&image, symbols[i].section);
+		put16(&image, symbols[i].type);
+		put8(&image, symbols[i].storage);
+		put8(&image, symbols[i].auxiliaries);
+	}
+	put32(&image, 0x20);
+	put_text(&image, "imported_function");
+
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_image(bin, &image, "ecoff");
+	mu_assert_notnull(bf, "opened");
+	mu_assert_eq(rz_pvector_len(bf->o->symbols), 3, "symbols");
+	RzBinSymbol *symbol = rz_pvector_at(bf->o->symbols, 0);
+	mu_assert_streq(symbol->name, "main", "name of the function");
+	mu_assert_streq(symbol->type, RZ_BIN_TYPE_FUNC_STR, "type of the function");
+	mu_assert_eq(symbol->paddr, ECOFF_SECTION + 0x20, "offset of the function");
+	mu_assert_eq(symbol->size, 4, "size of the function");
+	symbol = rz_pvector_at(bf->o->symbols, 1);
+	mu_assert_streq(symbol->name, "imported_function", "name of the import");
+	mu_assert_true(symbol->is_imported, "import");
+	symbol = rz_pvector_at(bf->o->symbols, 2);
+	mu_assert_streq(symbol->type, RZ_BIN_TYPE_NOTYPE_STR, "symbol without a type");
+	mu_assert_eq(rz_pvector_len(bf->o->entries), 2, "entries");
+	RzBinAddr *entry = rz_pvector_at(bf->o->entries, 1);
+	mu_assert_eq(entry->paddr, ECOFF_SECTION + 0x20, "main");
+
+	RzStructuredData *structure = bf->o->plugin->bin_structure(bf);
+	char *text = rz_structured_data_to_yaml(structure);
+	mu_assert_notnull(strstr(text, "e_scnum: \".text\""), "section of the function");
+	mu_assert_notnull(strstr(text, "e_sclass: \"C_EXT\""), "storage class of the function");
+	free(text);
+	rz_structured_data_free(structure);
+	rz_bin_free(bin);
+	mu_end;
+}
+
+static bool test_ecoff_section_flags(void) {
+	Image image = mips_image(0, 0);
+	RzBin *bin = rz_bin_new();
+	RzBinFile *bf = open_image(bin, &image, "ecoff");
+	mu_assert_notnull(bf, "opened");
+	RzList *flags = rz_bin_section_flag_to_list(bin, ECOFF_SECTION_TYPE_INIT | ECOFF_SECTION_EXT_TYPE_COMMENT2);
+	char *text = rz_list_to_str(flags, ',', false);
+	mu_assert_streq(text, "STYP_INIT,STYP_COMMENT2", "flags");
+	free(text);
+	rz_list_free(flags);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_coff_layout);
 	mu_run_test(test_coff_object);
@@ -814,6 +1180,13 @@ static bool all_tests(void) {
 	mu_run_test(test_coff_large_offsets);
 	mu_run_test(test_coff_machines);
 	mu_run_test(test_coff_section_flags);
+	mu_run_test(test_ecoff_alpha);
+	mu_run_test(test_ecoff_optional_header);
+	mu_run_test(test_ecoff_name_outside_of_table);
+	mu_run_test(test_ecoff_mips_high_address);
+	mu_run_test(test_ecoff_old_symbols);
+	mu_run_test(test_ecoff_section_flags);
+	mu_run_test(test_ecoff_shared_symbols);
 	return tests_passed != tests_run;
 }
 
