@@ -51,15 +51,15 @@ static void dmp64_memory_run_endian_to_host(dmp_p_memory_run *run) {
 	run->PageCount = rz_read_le64((ut8 *)&run->PageCount);
 }
 
+/** \brief The runs in the header, which follow each other in the file. Each of them becomes one element of the pages. */
 static int rz_bin_dmp64_init_memory_runs(struct rz_bin_dmp64_obj_t *obj) {
-	int i, j;
 	dmp64_p_memory_desc *mem_desc = &obj->header->PhysicalMemoryBlock;
 	if (!memcmp(mem_desc, DMP_UNUSED_MAGIC, 4)) {
 		RZ_LOG_ERROR("Invalid PhysicalMemoryDescriptor magic\n");
 		return false;
 	}
-	ut64 num_runs = mem_desc->NumberOfRuns;
-	if (num_runs * sizeof(dmp_p_memory_run) >= rz_offsetof(dmp64_header, ContextRecord)) {
+	const ut32 num_runs = mem_desc->NumberOfRuns;
+	if (num_runs > (DMP_PHYSICAL_MEMORY_BLOCK_SIZE - rz_offsetof(dmp64_p_memory_desc, Run)) / sizeof(dmp_p_memory_run)) {
 		RZ_LOG_ERROR("Invalid PhysicalMemoryDescriptor offset\n");
 		return false;
 	}
@@ -67,45 +67,41 @@ static int rz_bin_dmp64_init_memory_runs(struct rz_bin_dmp64_obj_t *obj) {
 	if (!obj->pages) {
 		return false;
 	}
-	dmp_p_memory_run *runs = calloc(num_runs, sizeof(dmp_p_memory_run));
-	ut64 num_runs_offset = rz_offsetof(dmp64_header, PhysicalMemoryBlockBuffer) + rz_offsetof(dmp64_p_memory_desc, NumberOfRuns);
-	if (rz_buf_read_at(obj->b, num_runs_offset, (ut8 *)runs, num_runs * sizeof(dmp_p_memory_run)) < 0) {
-		RZ_LOG_ERROR("Cannot read memory runs value from dmp64.\n");
-		free(runs);
-		return false;
-	};
 
-	ut64 dump_size = rz_buf_size(obj->b);
-	ut64 acc_pages_size = 0;
+	const ut8 *runs = obj->header->PhysicalMemoryBlockBuffer + rz_offsetof(dmp64_p_memory_desc, Run);
+	const ut64 max_pages = rz_buf_size(obj->b) / DMP_PAGE_SIZE;
 	ut64 num_page = 0;
-	ut64 base = sizeof(dmp64_header);
-	for (i = 0; i < num_runs; i++) {
-		dmp_p_memory_run *run = &runs[i];
-		dmp64_memory_run_endian_to_host(run);
-		acc_pages_size += run->PageCount * DMP_PAGE_SIZE;
-		if (acc_pages_size > dump_size) {
+	for (ut32 i = 0; i < num_runs; i++) {
+		dmp_p_memory_run run;
+		// The first run is part of the header structure and was converted with it
+		memcpy(&run, runs + i * sizeof(run), sizeof(run));
+		if (i) {
+			dmp64_memory_run_endian_to_host(&run);
+		}
+		if (run.PageCount > max_pages - num_page) {
 			RZ_LOG_ERROR("Invalid Page count.\n");
-			rz_list_purge(obj->pages);
-			free(runs);
 			return false;
 		}
-		for (j = 0; j < run->PageCount; j++) {
-			dmp_page_desc *page = RZ_NEW0(dmp_page_desc);
-			if (!page) {
-				free(runs);
-				return false;
-			}
-			page->start = (run->BasePage + j) * DMP_PAGE_SIZE;
-			page->file_offset = base + num_page * DMP_PAGE_SIZE;
-			rz_list_append(obj->pages, page);
-			num_page++;
+		if (!run.PageCount) {
+			continue;
 		}
+		if (run.BasePage > UT64_MAX / DMP_PAGE_SIZE - run.PageCount) {
+			RZ_LOG_ERROR("Invalid address of a memory run.\n");
+			return false;
+		}
+		dmp_page_desc *page = RZ_NEW0(dmp_page_desc);
+		if (!page) {
+			return false;
+		}
+		page->start = run.BasePage * DMP_PAGE_SIZE;
+		page->file_offset = sizeof(dmp64_header) + num_page * DMP_PAGE_SIZE;
+		page->size = run.PageCount * DMP_PAGE_SIZE;
+		rz_list_append(obj->pages, page);
+		num_page += run.PageCount;
 	}
 	if (mem_desc->NumberOfPages != num_page) {
 		RZ_LOG_WARN("The number of pages in the structure does not match with the counted one.\n");
 	}
-
-	free(runs);
 	return true;
 }
 
@@ -137,6 +133,7 @@ static int rz_bin_dmp64_init_header(struct rz_bin_dmp64_obj_t *obj) {
 
 	if (rz_buf_read_at(obj->b, 0, (ut8 *)dhdr, sizeof(dmp64_header)) != sizeof(dmp64_header)) {
 		RZ_LOG_ERROR("cannot read dmp64 header\n");
+		free(dhdr);
 		return false;
 	}
 
@@ -195,19 +192,21 @@ static bool rz_bin_dmp64_init_triage_drivers(struct rz_bin_dmp64_obj_t *obj) {
 	if (!obj->drivers) {
 		return false;
 	}
-	ut32 address = obj->triage64_header->DriverListOffset;
-	int i;
-	for (i = 0; i < obj->triage64_header->DriverCount; i++) {
+	ut64 address = obj->triage64_header->DriverListOffset;
+	for (ut32 i = 0; i < obj->triage64_header->DriverCount; i++) {
 		dmp_driver_desc *driver = RZ_NEW0(dmp_driver_desc);
 		if (!driver) {
 			break;
 		}
 		ut32 name_offset = 0;
 		const ut64 kldr_entry_addr = address + rz_offsetof(dmp_driver_entry64, LdrEntry);
-		rz_buf_read_le32_at(obj->b, kldr_entry_addr + rz_offsetof(dmp_kldr_data_table_entry64, SizeOfImage), &driver->size);
-		rz_buf_read_le32_at(obj->b, kldr_entry_addr + rz_offsetof(dmp_kldr_data_table_entry64, TimeDateStamp), &driver->timestamp);
-		rz_buf_read_le64_at(obj->b, kldr_entry_addr + rz_offsetof(dmp_kldr_data_table_entry64, DllBase), &driver->base);
-		rz_buf_read_le32_at(obj->b, address + rz_offsetof(dmp_driver_entry64, DriverNameOffset), &name_offset);
+		if (!rz_buf_read_le32_at(obj->b, kldr_entry_addr + rz_offsetof(dmp_kldr_data_table_entry64, SizeOfImage), &driver->size) ||
+			!rz_buf_read_le32_at(obj->b, kldr_entry_addr + rz_offsetof(dmp_kldr_data_table_entry64, TimeDateStamp), &driver->timestamp) ||
+			!rz_buf_read_le64_at(obj->b, kldr_entry_addr + rz_offsetof(dmp_kldr_data_table_entry64, DllBase), &driver->base) ||
+			!rz_buf_read_le32_at(obj->b, address + rz_offsetof(dmp_driver_entry64, DriverNameOffset), &name_offset)) {
+			free(driver);
+			return false;
+		}
 
 		dmp_string str = { 0 };
 		rz_buf_seek(obj->b, name_offset, SEEK_SET);
@@ -219,17 +218,12 @@ static bool rz_bin_dmp64_init_triage_drivers(struct rz_bin_dmp64_obj_t *obj) {
 		ut8 *file = calloc(str.count + 1, sizeof(ut16));
 		if (!file) {
 			free(driver);
-			free(file);
 			return false;
 		}
 		rz_buf_read(obj->b, file, str.count * sizeof(ut16));
 		const size_t size = (str.count + 1) * sizeof(ut16);
 		driver->file = (char *)rz_str_utf16_to_utf8(file, size, false);
 		free(file);
-		if (!driver) {
-			free(driver);
-			return false;
-		}
 		rz_list_push(obj->drivers, driver);
 		address += sizeof(dmp_driver_entry64);
 	}
@@ -254,9 +248,12 @@ static bool rz_bin_dmp64_init_triage_datablocks(struct rz_bin_dmp64_obj_t *obj) 
 		if (!db) {
 			break;
 		}
-		rz_buf_read_le64(obj->b, &db->virtualAddress);
-		rz_buf_read_le32(obj->b, &db->offset);
-		rz_buf_read_le32(obj->b, &db->size);
+		if (!rz_buf_read_le64(obj->b, &db->virtualAddress) ||
+			!rz_buf_read_le32(obj->b, &db->offset) ||
+			!rz_buf_read_le32(obj->b, &db->size)) {
+			free(db);
+			break;
+		}
 		rz_list_push(obj->datablocks, db);
 	}
 
@@ -284,14 +281,12 @@ static int rz_bin_dmp64_init_bmp_pages(struct rz_bin_dmp64_obj_t *obj) {
 	}
 	ut64 paddr_base = obj->bmp_header->FirstPage;
 	ut64 num_pages = obj->bmp_header->Pages;
-	RzBitVector *bitmap = rz_bv_new(num_pages);
-	rz_bv_set_from_bytes_le(bitmap, obj->bitmap, 0, num_pages);
 
 	ut64 num_bitset = 0;
 	bool create_new_page = true;
 	dmp_page_desc *page;
 	for (ut64 i = 0; i < num_pages; i++) {
-		if (!rz_bv_get(bitmap, i)) {
+		if (!(obj->bitmap[i / 8] >> (i % 8) & 1)) {
 			create_new_page = true;
 			continue;
 		}
@@ -302,7 +297,6 @@ static int rz_bin_dmp64_init_bmp_pages(struct rz_bin_dmp64_obj_t *obj) {
 		}
 		page = RZ_NEW0(dmp_page_desc);
 		if (!page) {
-			rz_bv_free(bitmap);
 			return false;
 		}
 		if (UT64_MUL_OVFCHK(i, DMP_PAGE_SIZE)) {
@@ -320,11 +314,8 @@ static int rz_bin_dmp64_init_bmp_pages(struct rz_bin_dmp64_obj_t *obj) {
 		RZ_LOG_ERROR("The total present pages number (%" PFMT64u ") in the header "
 			     "does not match with the counted one (%" PFMT64u ").\n",
 			obj->bmp_header->TotalPresentPages, num_bitset);
-		rz_bv_free(bitmap);
 		return false;
 	}
-
-	rz_bv_free(bitmap);
 	return true;
 }
 
@@ -347,17 +338,19 @@ static int rz_bin_dmp64_init_bmp_header(struct rz_bin_dmp64_obj_t *obj) {
 	obj->bmp_header->TotalPresentPages = rz_read_le64((ut8 *)&obj->bmp_header->TotalPresentPages);
 	obj->bmp_header->Pages = rz_read_le64((ut8 *)&obj->bmp_header->Pages);
 
-	ut64 bitmapsize = obj->bmp_header->Pages / 8;
-	if (bitmapsize > rz_buf_size(obj->b)) {
+	const ut64 bitmap_offset = sizeof(dmp64_header) + rz_offsetof(dmp_bmp_header, Bitmap);
+	const ut64 size = rz_buf_size(obj->b);
+	const ut64 bitmapsize = obj->bmp_header->Pages / 8 + (obj->bmp_header->Pages % 8 ? 1 : 0);
+	if (size < bitmap_offset || bitmapsize > size - bitmap_offset) {
 		RZ_LOG_ERROR("Invalid bitmap\n");
 		return false;
 	}
-	obj->bitmap = calloc(1, bitmapsize);
+	obj->bitmap = calloc(1, RZ_MAX(bitmapsize, 1));
 	if (!obj->bitmap) {
 		RZ_LOG_ERROR("Cannot allocate bitmap\n");
 		return false;
 	}
-	if (rz_buf_read_at(obj->b, sizeof(dmp64_header) + rz_offsetof(dmp_bmp_header, Bitmap), obj->bitmap, bitmapsize) < 0) {
+	if (rz_buf_read_at(obj->b, bitmap_offset, obj->bitmap, bitmapsize) != bitmapsize) {
 		RZ_LOG_ERROR("Cannot read bitmap\n");
 		return false;
 	}
@@ -403,13 +396,15 @@ void rz_bin_dmp64_free(struct rz_bin_dmp64_obj_t *obj) {
 	}
 
 	rz_buf_free(obj->b);
-	obj->b = NULL;
+	sdb_free(obj->kv);
 	free(obj->header);
 	free(obj->bmp_header);
 	free(obj->triage64_header);
 	free(obj->runs);
 	free(obj->bitmap);
 	rz_list_free(obj->pages);
+	rz_list_free(obj->datablocks);
+	rz_list_free(obj->drivers);
 	free(obj);
 }
 
