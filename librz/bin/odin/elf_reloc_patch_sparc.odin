@@ -6,6 +6,12 @@
 // Patches SPARC relocations.
 package rz_bin
 
+// The displacements which have their upper 2 bits apart from the others, imm10 of CBcond and d16 of BPr.
+@(private = "file")
+SPLIT_10_MASK :: 0x181fe0
+@(private = "file")
+SPLIT_16_MASK :: 0x303fff
+
 // address_size is the size of an address in the file, 4 or 8.
 elf_patch_sparc :: proc "contextless" (place: Elf_Reloc_Place, type: u32, address_size: uint, values: ^Elf_Reloc_Values) {
 	S, A, P, B, G, GOT, L, Z, O := values.S, values.A, values.P, values.B, values.G, values.GOT, values.L, values.Z, values.O
@@ -21,8 +27,9 @@ elf_patch_sparc :: proc "contextless" (place: Elf_Reloc_Place, type: u32, addres
 		}
 	}
 	switch type {
-	case R_SPARC_NONE, R_SPARC_GOTDATA_OP:
+	case R_SPARC_NONE, R_SPARC_GOTDATA_OP, R_SPARC_REGISTER:
 		// GOTDATA_OP only marks an instruction which the linker can replace.
+		// The offset of REGISTER is the number of a register, not a place in the file.
 
 	case R_SPARC_JMP_SLOT, R_SPARC_COPY:
 		// The dynamic linker writes instructions to the PLT, and copies data from a library.
@@ -32,7 +39,7 @@ elf_patch_sparc :: proc "contextless" (place: Elf_Reloc_Place, type: u32, addres
 		elf_write_field(place, 1, target)
 	case R_SPARC_16, R_SPARC_UA16:
 		elf_write_field(place, 2, target)
-	case R_SPARC_32, R_SPARC_UA32, R_SPARC_REGISTER:
+	case R_SPARC_32, R_SPARC_UA32:
 		elf_write_field(place, 4, target)
 	case R_SPARC_64, R_SPARC_UA64:
 		elf_write_field(place, 8, target)
@@ -68,9 +75,9 @@ elf_patch_sparc :: proc "contextless" (place: Elf_Reloc_Place, type: u32, addres
 	case R_SPARC_WDISP19:
 		elf_patch_bits(place, 4, R_SPARC_BITMASK_DISP19, distance >> 2)
 	case R_SPARC_WDISP16:
-		elf_patch_bits(place, 4, R_SPARC_BITMASK_D2_DISP14, distance >> 2)
+		elf_patch_bits(place, 4, SPLIT_16_MASK, distance >> 2)
 	case R_SPARC_WDISP10:
-		elf_patch_bits(place, 4, R_SPARC_BITMASK_D2_DISP8, distance >> 2)
+		elf_patch_bits(place, 4, SPLIT_10_MASK, distance >> 2)
 
 	case R_SPARC_22:
 		elf_patch_bits(place, 4, R_SPARC_BITMASK_IMM22, target)
