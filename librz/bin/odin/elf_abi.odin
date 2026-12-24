@@ -11,7 +11,6 @@
 //   S: Elf32_Sym or Elf64_Sym.
 // The parameters of a procedure follow from its argument ^Elf_Object($A, $P, $S).
 //
-// The code for MDT is in C and accesses the members directly.
 // test_elf_layout.c checks the C side of the same layouts.
 package rz_bin
 

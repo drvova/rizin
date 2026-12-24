@@ -102,7 +102,7 @@ mdt_is_layout :: #force_inline proc "contextless" (part: ^Mdt_Part) -> bool {
 
 @(private = "file")
 is_elf32 :: proc "contextless" (buffer: ^util.Buffer) -> bool {
-	return elf_check_buffer_aux(buffer) == ELFCLASS32
+	return elf_class_of(buffer) == ELFCLASS32
 }
 
 mdt_check_buffer :: proc "contextless" (buffer: ^util.Buffer) -> bool {
@@ -161,7 +161,7 @@ prefix_name :: proc "contextless" (name: ^cstring, prefix: cstring) {
 @(private = "file")
 load_elf_maps :: proc "contextless" (part: ^Mdt_Part) -> bool {
 	mapping := part.mapping
-	part.maps = patched_maps_elf_only(
+	part.maps = elf_new_segment_maps(
 		part.elf,
 		mapping.psize,
 		part.virtual_file.buf,
@@ -223,7 +223,7 @@ load_elf :: proc "contextless" (part: ^Mdt_Part, is_loaded_segment, big_endian: 
 		util.rz_pvector_free(sections)
 	}
 	if len(elf_relocs_of(part.elf)) != 0 && part.elf.buf_patched != nil {
-		part.relocs = elf_relocs_obj(part.elf, base, part.elf.buf_patched)
+		part.relocs = elf_new_relocs_from(part.elf, base, part.elf.buf_patched)
 		if !util.precondition(part.relocs != nil) {
 			return false
 		}

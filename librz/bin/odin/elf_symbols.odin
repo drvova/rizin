@@ -387,8 +387,3 @@ elf_find_symbol :: proc "contextless" (symbols: []Elf_Symbol, ordinal: u32) -> ^
 	}
 	return nil
 }
-
-@(export)
-Elf32_rz_bin_elf_has_symbols :: proc "c" (object: ^Elf32_Object) -> c.bool {
-	return util.precondition(object != nil) && object.symbols != nil
-}

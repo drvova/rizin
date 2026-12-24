@@ -210,8 +210,3 @@ elf_count_plt_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> 
 	}
 	return size / entry_size_of(A, mode)
 }
-
-@(export)
-Elf32_rz_bin_elf_has_relocs :: proc "c" (object: ^Elf32_Object) -> c.bool {
-	return util.precondition(object != nil) && len(elf_relocs_of(object)) > 0
-}

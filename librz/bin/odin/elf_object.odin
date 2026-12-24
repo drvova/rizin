@@ -243,13 +243,3 @@ elf_free :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) {
 	}
 	util.free(object)
 }
-
-@(export)
-Elf32_rz_bin_elf_new_buf :: proc "c" (buffer: ^util.Buffer, options: ^Bin_Object_Load_Options) -> ^Elf32_Object {
-	return elf_new(Elf32_Object, buffer, options) if util.precondition(buffer != nil && options != nil) else nil
-}
-
-@(export)
-Elf32_rz_bin_elf_free :: proc "c" (object: ^Elf32_Object) {
-	elf_free(object)
-}

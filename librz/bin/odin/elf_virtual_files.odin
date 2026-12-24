@@ -22,8 +22,7 @@ target_size :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> u64 {
 }
 
 // The size of the virtual file which has one target for each relocation.
-@(private = "file")
-reloc_targets_size :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> u64 {
+elf_reloc_targets_size :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> u64 {
 	return u64(len(elf_relocs_of(object))) * target_size(object)
 }
 
@@ -262,7 +261,7 @@ new_file_maps :: proc "contextless" (object: ^Elf_Object($A, $P, $S), size: u64)
 // The size of the targets, 0 if the file is not patched.
 @(private = "file")
 targets_size_of_file :: proc "contextless" (object: ^Elf_Object($A, $P, $S), file: ^Bin_File) -> u64 {
-	return reloc_targets_size(object) if file.o.opts.patch_relocs else 0
+	return elf_reloc_targets_size(object) if file.o.opts.patch_relocs else 0
 }
 
 elf_new_maps :: proc "contextless" (object: ^Elf_Object($A, $P, $S), file: ^Bin_File) -> ^util.Pointer_Vector {
@@ -324,8 +323,7 @@ elf_new_virtual_files :: proc "contextless" (object: ^Elf_Object($A, $P, $S), fi
 }
 
 // A new vector of ^Bin_Reloc for all relocations which can be converted.
-@(private = "file")
-new_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), base: u64, buffer: ^util.Buffer) -> ^util.Pointer_Vector {
+elf_new_relocs_from :: proc "contextless" (object: ^Elf_Object($A, $P, $S), base: u64, buffer: ^util.Buffer) -> ^util.Pointer_Vector {
 	patch_relocs(object, base, buffer)
 	result := util.rz_pvector_new(util.Pointer_Free(rz_bin_reloc_free))
 	if result == nil {
@@ -344,7 +342,7 @@ new_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), base: u64, bu
 }
 
 elf_new_relocs :: proc "contextless" (object: ^Elf_Object($A, $P, $S), file: ^Bin_File) -> ^util.Pointer_Vector {
-	return new_relocs(object, file.o.opts.baseaddr, file.buf) if len(elf_relocs_of(object)) != 0 else nil
+	return elf_new_relocs_from(object, file.o.opts.baseaddr, file.buf) if len(elf_relocs_of(object)) != 0 else nil
 }
 
 // The offset of the entry for the symbol in the global offset table, or max(u64).
@@ -354,11 +352,9 @@ elf_offset_in_got :: proc "contextless" (object: ^Elf_Object($A, $P, $S), symbol
 	return offset if found else max(u64)
 }
 
-// The next ones are used for the segments of MDT files. The names of both virtual files
-// are given, because each segment has its own ones.
-
-@(export)
-patched_maps_elf_only :: proc "c" (
+// The maps of a segment of an MDT file. The names of both virtual files are given, because
+// each segment has its own ones.
+elf_new_segment_maps :: proc "contextless" (
 	object: ^Elf32_Object,
 	size: u64,
 	buffer: ^util.Buffer,
@@ -380,19 +376,9 @@ patched_maps_elf_only :: proc "c" (
 		object.buf_patched,
 		0,
 		object.reloc_targets_map_base,
-		reloc_targets_size(object),
+		elf_reloc_targets_size(object),
 		patched_name,
 		targets_name,
 	)
 	return maps
-}
-
-@(export)
-elf_reloc_targets_vfile_size :: proc "c" (object: ^Elf32_Object) -> u64 {
-	return reloc_targets_size(object)
-}
-
-@(export)
-elf_relocs_obj :: proc "c" (object: ^Elf32_Object, base: u64, buffer: ^util.Buffer) -> ^util.Pointer_Vector {
-	return new_relocs(object, base, buffer) if util.precondition(object != nil && buffer != nil) else nil
 }

@@ -68,7 +68,7 @@ virtual_files :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 			result,
 			Bin_Virtual_File{name = util.rz_str_dup(part.patched_file_name), buf = part.elf.buf_patched},
 		)
-		size := elf_reloc_targets_vfile_size(part.elf)
+		size := elf_reloc_targets_size(part.elf)
 		targets := util.rz_buf_new_empty(size) if size != 0 else nil
 		if targets != nil {
 			dump_append(
@@ -121,7 +121,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	header := object_of(file).header
-	entry := elf_addr_new_from_paddr(header, u64(header.ehdr.e_entry))
+	entry := elf_new_address_of_offset(header, u64(header.ehdr.e_entry))
 	result := util.rz_pvector_new(util.free) if entry != nil else nil
 	if result == nil {
 		util.free(entry)

@@ -227,8 +227,3 @@ elf_relocation_targets_base :: proc "contextless" (object: ^Elf_Object($A, $P, $
 	end += 8
 	return end + -end % size_of(A)
 }
-
-@(export)
-Elf32_rz_bin_elf_has_segments :: proc "c" (object: ^Elf32_Object) -> c.bool {
-	return util.precondition(object != nil) && object.segments != nil
-}
