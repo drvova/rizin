@@ -224,6 +224,9 @@ static RzPVector /*<RzBinAddr *>*/ *xbe_sections(RzBinFile *bf) {
 			goto out_error;
 		}
 		RzBinSection *item = RZ_NEW0(RzBinSection);
+		if (!item) {
+			goto out_error;
+		}
 		ut32 name_addr = sect.name_addr - h->base;
 		tmp[0] = 0;
 		if (name_addr > bf->size || name_addr + sizeof(tmp) > bf->size) {
@@ -322,8 +325,9 @@ static RzPVector /*<RzBinSymbol *>*/ *xbe_symbols(RzBinFile *bf) {
 	if (!ret) {
 		return NULL;
 	}
-	int limit = h->sections;
-	if (limit * (sizeof(xbe_section)) >= bf->size - h->sechdr_addr) {
+	const ut32 limit = h->sections;
+	const ut32 sections_offset = h->sechdr_addr - h->base;
+	if (sections_offset + limit * sizeof(xbe_section) > bf->size) {
 		goto out_error;
 	}
 	xbe_section sect;
@@ -334,7 +338,7 @@ static RzPVector /*<RzBinSymbol *>*/ *xbe_symbols(RzBinFile *bf) {
 			!read_xbe_section(&sect, bf->buf, addr)) {
 			goto out_error;
 		}
-		if (kt_addr >= sect.vaddr && kt_addr < sect.vaddr + sect.vsize) {
+		if (kt_addr >= sect.vaddr && kt_addr - sect.vaddr < sect.vsize) {
 			found = true;
 		}
 	}
