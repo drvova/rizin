@@ -988,6 +988,18 @@ bool test_analysis_function_takeover_composite_var(void) {
 	mu_end;
 }
 
+bool test_analysis_function_rename_without_name(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzAnalysisFunction *fcn = rz_analysis_function_new(analysis);
+	mu_assert_null(fcn->name, "new function has no name");
+	mu_assert_true(rz_analysis_function_rename(fcn, "named"), "rename");
+	mu_assert_streq(fcn->name, "named", "name");
+	mu_assert_null(rz_analysis_get_function_byname(analysis, "named"), "function is not added");
+	rz_analysis_function_free(fcn);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool test_analysis_jmptbl_entry_size(void) {
 	const ut8 code[] = { 0xc3 };
 	CodeFixture f;
@@ -1322,6 +1334,7 @@ int all_tests() {
 	mu_run_test(test_analysis_function_split_large_block);
 	mu_run_test(test_analysis_function_takeover_references);
 	mu_run_test(test_analysis_function_takeover_composite_var);
+	mu_run_test(test_analysis_function_rename_without_name);
 	mu_run_test(test_analysis_jmptbl_entry_size);
 	mu_run_test(test_analysis_jmptbl_command);
 	mu_run_test(test_analysis_jmptbl_count_hint);
