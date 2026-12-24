@@ -198,6 +198,9 @@ static int rz_debug_bp_hit(RzDebug *dbg, RzRegItem *pc_ri, ut64 pc, RzBreakpoint
 	return true;
 }
 
+static int debug_continue(RzDebug *dbg, int sig, bool in_step);
+static int debug_continue_until(RzDebug *dbg, ut64 addr, bool block, bool leave);
+
 /* enable all software breakpoints */
 static int rz_debug_bps_enable(RzDebug *dbg) {
 	/* restore all sw breakpoints. we are about to step/continue so these need
@@ -806,7 +809,7 @@ RZ_API RzDebugReasonType rz_debug_wait(RzDebug *dbg, RzBreakpointItem **bp) {
 	return reason;
 }
 
-RZ_API int rz_debug_step_soft(RzDebug *dbg) {
+static int debug_step_soft(RzDebug *dbg) {
 	ut8 buf[32];
 	ut64 r;
 	ut64 next[2];
@@ -816,15 +819,11 @@ RZ_API int rz_debug_step_soft(RzDebug *dbg) {
 	union {
 		ut64 r64;
 		ut32 r32[2];
-	} sp_top;
+	} sp_top = { 0 };
 	union {
 		ut64 r64;
 		ut32 r32[2];
-	} memval;
-
-	if (dbg->recoil_mode == RZ_DBG_RECOIL_NONE) {
-		dbg->recoil_mode = RZ_DBG_RECOIL_STEP;
-	}
+	} memval = { 0 };
 
 	if (rz_debug_is_dead(dbg)) {
 		return false;
@@ -925,7 +924,7 @@ RZ_API int rz_debug_step_soft(RzDebug *dbg) {
 		}
 	}
 
-	ret = rz_debug_continue(dbg);
+	ret = debug_continue(dbg, 0, true);
 
 	for (i = 0; i < br; i++) {
 		// Adding fails if the user has a breakpoint there
@@ -934,6 +933,19 @@ RZ_API int rz_debug_step_soft(RzDebug *dbg) {
 		}
 	}
 
+	return ret;
+}
+
+RZ_API int rz_debug_step_soft(RzDebug *dbg) {
+	const bool is_recoiling = dbg->recoil_mode != RZ_DBG_RECOIL_NONE;
+	if (!is_recoiling) {
+		dbg->recoil_mode = RZ_DBG_RECOIL_STEP;
+	}
+	int ret = debug_step_soft(dbg);
+	if (!is_recoiling) {
+		// Otherwise a session would not record this step and the next one
+		dbg->recoil_mode = RZ_DBG_RECOIL_NONE;
+	}
 	return ret;
 }
 
@@ -1064,7 +1076,7 @@ static bool isStepOverable(ut64 opType) {
 RZ_API int rz_debug_step_over(RzDebug *dbg, int steps) {
 	RzAnalysisOp op = { 0 };
 	ut64 buf_pc, pc, ins_size;
-	ut8 buf[DBG_BUF_SIZE];
+	ut8 buf[DBG_BUF_SIZE] = { 0 };
 	int steps_taken = 0;
 
 	if (rz_debug_is_dead(dbg)) {
@@ -1122,14 +1134,14 @@ RZ_API int rz_debug_step_over(RzDebug *dbg, int steps) {
 		}
 		// Skip over all the subroutine calls
 		if (isStepOverable(op.type)) {
-			if (!rz_debug_continue_until(dbg, ins_size)) {
+			if (!debug_continue_until(dbg, ins_size, true, true)) {
 				rz_analysis_op_fini(&op);
 				eprintf("Could not step over call @ 0x%" PFMT64x "\n", pc);
 				return steps_taken;
 			}
 		} else if ((op.prefix & (RZ_ANALYSIS_OP_PREFIX_REP | RZ_ANALYSIS_OP_PREFIX_REPNE | RZ_ANALYSIS_OP_PREFIX_LOCK))) {
 			// eprintf ("REP: skip to next instruction...\n");
-			if (!rz_debug_continue_until(dbg, ins_size)) {
+			if (!debug_continue_until(dbg, ins_size, true, true)) {
 				eprintf("step over failed over rep\n");
 				rz_analysis_op_fini(&op);
 				return steps_taken;
@@ -1176,7 +1188,7 @@ RZ_API int rz_debug_step_cnum(RzDebug *dbg, int steps) {
 }
 
 static bool skip_current_instruction(RzDebug *dbg) {
-	ut8 buf[64];
+	ut8 buf[64] = { 0 };
 	RzAnalysisOp op = { 0 };
 	ut64 pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
 
@@ -1270,6 +1282,13 @@ static int session_forward_to_breakpoint(RzDebug *dbg) {
  *         process died.
  */
 RZ_API int rz_debug_continue_kill(RzDebug *dbg, int sig) {
+	return debug_continue(dbg, sig, false);
+}
+
+/**
+ * \param in_step whether this is the implementation of a step with software breakpoints
+ */
+static int debug_continue(RzDebug *dbg, int sig, bool in_step) {
 	if (!dbg) {
 		return 0;
 	}
@@ -1288,10 +1307,12 @@ RZ_API int rz_debug_continue_kill(RzDebug *dbg, int sig) {
 			return 0;
 		}
 
-		if (dbg->session && dbg->trace_continue) {
+		// A session records each step, but a step can not consist of steps
+		if (dbg->session && dbg->trace_continue && !in_step) {
 			while (!rz_interrupt_is_breaked(dbg->intr)) {
 				if (rz_debug_step(dbg, 1) != 1) {
-					break;
+					// The reason in the session is that of an earlier step
+					return 0;
 				}
 				if (dbg->session->reasontype != RZ_DEBUG_REASON_STEP) {
 					break;
@@ -1442,7 +1463,7 @@ RZ_API int rz_debug_continue_kill(RzDebug *dbg, int sig) {
 	}
 
 	// Add a Time-Travel checkpoint snapshot at this stop
-	if (dbg->session && !dbg->trace_continue) {
+	if (dbg->session && !dbg->trace_continue && !in_step) {
 		dbg->session->cnum++;
 		dbg->session->maxcnum++;
 		rz_debug_add_checkpoint(dbg);
@@ -1468,7 +1489,7 @@ RZ_API int rz_debug_continue_until_optype(RzDebug *dbg, int type, int over) {
 	int ret, n = 0;
 	ut64 pc, buf_pc = 0;
 	RzAnalysisOp op = { 0 };
-	ut8 buf[DBG_BUF_SIZE];
+	ut8 buf[DBG_BUF_SIZE] = { 0 };
 
 	if (rz_debug_is_dead(dbg)) {
 		return false;
@@ -1525,8 +1546,16 @@ RZ_API int rz_debug_continue_until_optype(RzDebug *dbg, int type, int over) {
 	return n;
 }
 
-static int rz_debug_continue_until_internal(RzDebug *dbg, ut64 addr, bool block) {
+/**
+ * \param block whether to stop at other breakpoints
+ * \param leave whether to leave the current instruction, even if a breakpoint is there
+ */
+static int debug_continue_until(RzDebug *dbg, ut64 addr, bool block, bool leave) {
 	if (rz_debug_is_dead(dbg)) {
+		return false;
+	}
+	if (!rz_reg_get_by_role(dbg->reg, RZ_REG_NAME_PC)) {
+		RZ_LOG_ERROR("debug: no PC register known\n");
 		return false;
 	}
 	// Check if there was another breakpoint set at addr
@@ -1547,10 +1576,19 @@ static int rz_debug_continue_until_internal(RzDebug *dbg, ut64 addr, bool block)
 			break;
 		}
 		if (block && rz_bp_get_at(dbg->bp, pc)) {
-			break;
+			if (!leave) {
+				break;
+			}
+			if (!dbg->session || dbg->session->cnum == dbg->session->maxcnum) {
+				// Let rz_debug_recoil() step past it, as if it had been hit
+				dbg->reason.bp_addr = pc;
+			}
 		}
-		if (!rz_debug_continue(dbg) && !(dbg->cur && dbg->cur->cont)) {
-			// The plugin can not continue, so the address will never be reached
+		leave = false;
+		// The result is the thread, which is 0 for some remote targets
+		if (!rz_debug_continue(dbg) &&
+			(!dbg->cur || !dbg->cur->cont || (dbg->tid && !rz_debug_is_dead(dbg)))) {
+			// The target can not be resumed, so the address will never be reached
 			reached = false;
 			break;
 		}
@@ -1563,11 +1601,11 @@ static int rz_debug_continue_until_internal(RzDebug *dbg, ut64 addr, bool block)
 }
 
 RZ_API int rz_debug_continue_until(RzDebug *dbg, ut64 addr) {
-	return rz_debug_continue_until_internal(dbg, addr, true);
+	return debug_continue_until(dbg, addr, true, false);
 }
 
 RZ_API int rz_debug_continue_until_nonblock(RzDebug *dbg, ut64 addr) {
-	return rz_debug_continue_until_internal(dbg, addr, false);
+	return debug_continue_until(dbg, addr, false, false);
 }
 
 RZ_API bool rz_debug_continue_back(RzDebug *dbg) {
@@ -1817,7 +1855,7 @@ RZ_API ut64 rz_debug_get_baddr(RzDebug *dbg, const char *file) {
 	}
 	if (!strcmp(dbg->iob.io->desc->plugin->name, "gdb")) { // this is very bad
 		// Tell gdb that we want baddr, not full mem map
-		dbg->iob.system(dbg->iob.io, "baddr");
+		free(dbg->iob.system(dbg->iob.io, "baddr"));
 	}
 	int pid = rz_io_desc_get_pid(dbg->iob.io->desc);
 	int tid = rz_io_desc_get_tid(dbg->iob.io->desc);
