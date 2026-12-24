@@ -67,7 +67,22 @@ bool test_platform_target_index(void) {
 	mu_end;
 }
 
+// The names can be the ones which the target has already.
+bool test_platform_profiles_init_own_names(void) {
+	RzPlatformTarget *target = rz_platform_target_new();
+	mu_assert_true(rz_platform_profiles_init(target, "cpu_with_a_long_name", "arch_with_a_long_name", "nosuch"), "init");
+	mu_assert_true(rz_platform_profiles_init(target, target->cpu, "other", "nosuch"), "other architecture");
+	mu_assert_streq(target->cpu, "cpu_with_a_long_name", "cpu");
+	mu_assert_streq(target->arch, "other", "architecture");
+	mu_assert_true(rz_platform_profiles_init(target, "x", target->arch, "nosuch"), "other cpu");
+	mu_assert_streq(target->cpu, "x", "cpu");
+	mu_assert_streq(target->arch, "other", "architecture");
+	rz_platform_target_free(target);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_platform_profiles_init_own_names);
 	mu_run_test(test_platform_target_index);
 	return tests_passed != tests_run;
 }

@@ -231,6 +231,19 @@ bool test_rz_asm_ownership(void) {
 	mu_end;
 }
 
+// The bytes can be the ones which op has already.
+bool test_rz_asm_op_set_buf_shorten(void) {
+	ut8 bytes[40];
+	memset(bytes, 0x5a, sizeof(bytes));
+	RzAsmOp *op = rz_asm_op_new();
+	rz_asm_op_set_buf(op, bytes, sizeof(bytes));
+	rz_asm_op_set_buf(op, rz_asm_op_get_buf(op), 20);
+	char *hex = rz_asm_op_get_hex(op);
+	mu_assert_streq_free(hex, "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a", "first bytes");
+	rz_asm_op_free(op);
+	mu_end;
+}
+
 static int plugin_users = 0;
 
 static bool plugin_init(void **user) {
@@ -287,6 +300,7 @@ int all_tests() {
 	mu_run_test(test_rz_asm_disassemble_invalid_short);
 	mu_run_test(test_rz_asm_mdisassemble_truncated);
 	mu_run_test(test_rz_asm_ownership);
+	mu_run_test(test_rz_asm_op_set_buf_shorten);
 	mu_run_test(test_rz_asm_use_same_arch);
 	return tests_passed != tests_run;
 }

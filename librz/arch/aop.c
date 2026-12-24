@@ -101,5 +101,4 @@ RZ_API int rz_asm_op_set_hexbuf(RZ_NONNULL RzAsmOp *op, RZ_NONNULL const ut8 *bu
 RZ_API void rz_asm_op_set_buf(RZ_NONNULL RzAsmOp *op, RZ_NONNULL const ut8 *buf, int len) {
 	rz_return_if_fail(op && buf && len >= 0);
 	rz_strbuf_setbin(&op->buf, buf, len);
-	rz_asm_op_set_hexbuf(op, buf, len);
 }
