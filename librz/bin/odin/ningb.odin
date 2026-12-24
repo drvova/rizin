@@ -436,7 +436,6 @@ machine_name :: proc "contextless" (cartridge: ^Cartridge) -> cstring {
 
 // Also used by the loader of C166 dumps, whose first instruction is no reliable
 // magic, to leave out these ROMs.
-@(export)
 gb_check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	return console_has_magic(buffer, LOGO_OFFSET, LOGO)
 }

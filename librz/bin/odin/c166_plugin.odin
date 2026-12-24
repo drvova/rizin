@@ -10,13 +10,6 @@ import util "rz:util/odin"
 
 // Raw dumps of the flash memory, which start with the vector table.
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// Replace this by a direct call when the Game Boy plugin is part of the package.
-	@(link_name = "gb_check_buffer")
-	c166_gb_check_buffer :: proc(buffer: ^util.Buffer) -> c.bool ---
-}
-
 // JMPS, a jump into the segment of the next byte.
 @(private = "file")
 OPCODE_JMPS :: 0xfa
@@ -33,7 +26,7 @@ object_of :: proc "contextless" (file: ^Bin_File) -> ^C166_Object {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	opcode: u8
-	return util.rz_buf_read8_at(buffer, 0, &opcode) && opcode == OPCODE_JMPS && !c166_gb_check_buffer(buffer)
+	return util.rz_buf_read8_at(buffer, 0, &opcode) && opcode == OPCODE_JMPS && !gb_check_buffer(buffer)
 }
 
 // Find the used vectors. The table can have single unused vectors.

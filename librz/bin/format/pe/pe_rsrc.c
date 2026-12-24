@@ -1534,7 +1534,7 @@ static void _store_resource_sdb(RzBinPEObj *bin) {
 	set_namespace(bin->kv, "pe_resource", sdb);
 }
 
-RZ_API void PE_(bin_pe_parse_resource)(RzBinPEObj *bin) {
+RZ_IPI void PE_(bin_pe_parse_resource)(RzBinPEObj *bin) {
 	int index = 0;
 	ut64 off = 0, rsrc_base = bin->resource_directory_offset;
 	Pe_image_resource_directory *rs_directory = bin->resource_directory;

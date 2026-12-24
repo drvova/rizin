@@ -41,7 +41,7 @@ class Declaration:
         self.kind = self.classify()
         plain = STRING.sub('""', re.sub(r"//.*", "", self.code))
         # Fields and enumerators are not references to declarations.
-        plain = re.sub(rf"^(\s+)(?:{NAME}, )*{NAME}:(?![:=])", r"\1", plain, flags=re.M)
+        plain = re.sub(rf"^(\s+)(?:{NAME}, )*{NAME}:(?![:=]|$)", r"\1", plain, flags=re.M)
         self.references = set(re.findall(r"(?<![\w.])" + NAME, plain))
 
     def classify(self):

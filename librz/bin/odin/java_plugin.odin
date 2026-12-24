@@ -188,7 +188,7 @@ enrich_assembly :: proc "c" (file: ^Bin_File, assembly: cstring, length: c.int) 
 }
 
 @(export)
-rz_bin_plugin_java := Bin_Plugin {
+rz_bin_plugin_java: Bin_Plugin = {
 	name          = "java",
 	desc          = "Java binary",
 	license       = "LGPL3",

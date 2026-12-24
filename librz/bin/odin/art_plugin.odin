@@ -213,7 +213,7 @@ get_sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 }
 
 @(export)
-rz_bin_plugin_art := Bin_Plugin {
+rz_bin_plugin_art: Bin_Plugin = {
 	name         = "art",
 	desc         = "Android Runtime",
 	license      = "LGPL3",

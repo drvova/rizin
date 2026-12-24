@@ -197,7 +197,7 @@ get_offset :: proc "c" (file: ^Bin_File, type, index: c.int) -> u64 {
 }
 
 @(export)
-rz_bin_plugin_dex := Bin_Plugin {
+rz_bin_plugin_dex: Bin_Plugin = {
 	name          = "dex",
 	desc          = "DEX (Dalvik Executable)",
 	license       = "LGPL3",
