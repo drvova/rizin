@@ -19,6 +19,7 @@ typedef struct minidump_object_t {
 
 	/* Encountered streams */
 	struct minidump_streams {
+		ut32 seen; ///< Bit N is set if there was a stream of type N
 		ut8 *comments_a;
 		ut8 *comments_w;
 
@@ -51,6 +52,12 @@ typedef struct minidump_object_t {
 	/* Binary memory objects */
 	RzList /*<struct Pe32_rz_bin_mdmp_pe_bin *>*/ *pe32_bins;
 	RzList /*<struct Pe64_rz_bin_mdmp_pe_bin *>*/ *pe64_bins;
+
+	/* Borrowed elements of the lists above by address, the first one for each address */
+	HtUU *memory64_paddrs; ///< Offset in the file of each non-empty range in memories64
+	HtUP /*<ut64, MiniDmpMemInfo *>*/ *memory_info_by_address;
+	HtUP /*<ut64, struct Pe32_rz_bin_mdmp_pe_bin *>*/ *pe32_by_address;
+	HtUP /*<ut64, struct Pe64_rz_bin_mdmp_pe_bin *>*/ *pe64_by_address;
 
 	RzBuffer *b;
 	size_t size;
