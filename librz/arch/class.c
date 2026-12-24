@@ -216,9 +216,9 @@ RZ_API RzAnalysisClassErr rz_analysis_class_rename(RzAnalysis *analysis, const c
 
 	RzAnalysisClassErr err = RZ_ANALYSIS_CLASS_ERR_SUCCESS;
 
-	rz_analysis_class_base_rename_class(analysis, old_name, new_name);
-	rz_analysis_class_method_rename_class(analysis, old_name, new_name);
-	rz_analysis_class_vtable_rename_class(analysis, old_name, new_name);
+	rz_analysis_class_base_rename_class(analysis, old_name_sanitized, new_name_sanitized);
+	rz_analysis_class_method_rename_class(analysis, old_name_sanitized, new_name_sanitized);
+	rz_analysis_class_vtable_rename_class(analysis, old_name_sanitized, new_name_sanitized);
 
 	if (!rename_key(analysis->sdb_classes, key_class(old_name_sanitized), key_class(new_name_sanitized))) {
 		err = RZ_ANALYSIS_CLASS_ERR_NONEXISTENT_CLASS;
@@ -231,7 +231,7 @@ RZ_API RzAnalysisClassErr rz_analysis_class_rename(RzAnalysis *analysis, const c
 		free(key);
 		char *attr_type_cur;
 		sdb_aforeach(attr_type_cur, attr_types) {
-			char *key = key_attr_type_attrs(old_name, attr_type_cur);
+			char *key = key_attr_type_attrs(old_name_sanitized, attr_type_cur);
 			if (!key) {
 				continue;
 			}
@@ -239,8 +239,8 @@ RZ_API RzAnalysisClassErr rz_analysis_class_rename(RzAnalysis *analysis, const c
 			free(key);
 			char *attr_id_cur;
 			sdb_aforeach(attr_id_cur, attr_ids) {
-				key = key_attr_content(old_name, attr_type_cur, attr_id_cur);
-				char *new_key = key_attr_content(new_name, attr_type_cur, attr_id_cur);
+				key = key_attr_content(old_name_sanitized, attr_type_cur, attr_id_cur);
+				char *new_key = key_attr_content(new_name_sanitized, attr_type_cur, attr_id_cur);
 				if (key && new_key) {
 					rename_key(analysis->sdb_classes_attrs, key, new_key);
 				}
@@ -249,11 +249,13 @@ RZ_API RzAnalysisClassErr rz_analysis_class_rename(RzAnalysis *analysis, const c
 				sdb_aforeach_next(attr_id_cur);
 			}
 			free(attr_ids);
-			key = key_attr_type_attrs(old_name, attr_type_cur);
-			char *new_key = key_attr_type_attrs(new_name, attr_type_cur);
+			key = key_attr_type_attrs(old_name_sanitized, attr_type_cur);
+			char *new_key = key_attr_type_attrs(new_name_sanitized, attr_type_cur);
 			if (key && new_key) {
 				rename_key(analysis->sdb_classes_attrs, key, new_key);
 			}
+			free(key);
+			free(new_key);
 			sdb_aforeach_next(attr_type_cur);
 		}
 		free(attr_types);
@@ -392,7 +394,11 @@ static RzAnalysisClassErr rz_analysis_class_delete_attr_raw(RzAnalysis *analysis
 	if (key) {
 		sdb_array_remove(analysis->sdb_classes_attrs, key, attr_id);
 		if (!sdb_exists(analysis->sdb_classes_attrs, key)) {
-			sdb_array_remove(analysis->sdb_classes_attrs, key_attr_types(class_name), attr_type_str);
+			char *types_key = key_attr_types(class_name);
+			if (types_key) {
+				sdb_array_remove(analysis->sdb_classes_attrs, types_key, attr_type_str);
+				free(types_key);
+			}
 		}
 		free(key);
 	}
@@ -449,28 +455,20 @@ static RzAnalysisClassErr rz_analysis_class_rename_attr_raw(RzAnalysis *analysis
 	free(key);
 
 	key = key_attr_content(class_name, attr_type_str, attr_id_old);
-	if (key) {
-		char *content = sdb_get(analysis->sdb_classes_attrs, key);
-		if (content) {
-			sdb_remove(analysis->sdb_classes_attrs, key);
-			key = key_attr_content(class_name, attr_type_str, attr_id_new);
-			sdb_set(analysis->sdb_classes_attrs, key, content);
-			free(content);
-		}
-		free(key);
+	char *new_key = key_attr_content(class_name, attr_type_str, attr_id_new);
+	if (key && new_key) {
+		rename_key(analysis->sdb_classes_attrs, key, new_key);
 	}
+	free(key);
+	free(new_key);
 
 	key = key_attr_content_specific(class_name, attr_type_str, attr_id_old);
-	if (key) {
-		char *content = sdb_get(analysis->sdb_classes_attrs, key);
-		if (content) {
-			sdb_remove(analysis->sdb_classes_attrs, key);
-			key = key_attr_content_specific(class_name, attr_type_str, attr_id_new);
-			sdb_set(analysis->sdb_classes_attrs, key, content);
-			free(content);
-		}
-		free(key);
+	new_key = key_attr_content_specific(class_name, attr_type_str, attr_id_new);
+	if (key && new_key) {
+		rename_key(analysis->sdb_classes_attrs, key, new_key);
 	}
+	free(key);
+	free(new_key);
 
 	RzEventClassAttrRename event = {
 		.attr = {
@@ -532,7 +530,7 @@ static char *flagname_attr(const char *attr_type, const char *class_name, const 
 		free(class_name_sanitized);
 		return NULL;
 	}
-	char *r = rz_str_newf("%s.%s.%s", attr_type, class_name, attr_id);
+	char *r = rz_str_newf("%s.%s.%s", attr_type, class_name_sanitized, attr_id_sanitized);
 	free(class_name_sanitized);
 	free(attr_id_sanitized);
 	return r;
@@ -629,10 +627,7 @@ RZ_API void rz_analysis_class_method_recover(RzAnalysis *analysis, RzBinClass *c
 				rz_str_split(method_name, '(');
 			}
 			method.name = fcn ? rz_str_dup(fcn->name) : rz_str_dup(method_name);
-			// this replace is required due SDB using commas to split the stored data.
-			// some c++ function names might have templates like foo<char, int>()
-			// which breaks the decoding from the SDB data
-			method.real_name = method_name ? rz_str_replace(method_name, ",", "#_#", 1) : method_name;
+			method.real_name = method_name;
 			method.method_type = RZ_ANALYSIS_CLASS_METHOD_DEFAULT;
 			rz_analysis_class_method_set(analysis, cls->name, &method);
 			rz_analysis_class_method_fini(&method);
@@ -642,11 +637,8 @@ RZ_API void rz_analysis_class_method_recover(RzAnalysis *analysis, RzBinClass *c
 
 RZ_API bool rz_analysis_class_method_exists(RzAnalysis *analysis, const char *class_name, const char *meth_name) {
 	char *content = rz_analysis_class_get_attr(analysis, class_name, RZ_ANALYSIS_CLASS_ATTR_TYPE_METHOD, meth_name, false);
-	if (!content) {
-		return false;
-	}
-
-	return true;
+	free(content);
+	return content != NULL;
 }
 
 RZ_API bool rz_analysis_class_method_exists_by_addr(RzAnalysis *analysis, const char *class_name, ut64 addr) {
@@ -781,7 +773,15 @@ RZ_API RzVector /*<RzAnalysisMethod>*/ *rz_analysis_class_method_get_all(RzAnaly
 }
 
 RZ_API RzAnalysisClassErr rz_analysis_class_method_set(RzAnalysis *analysis, const char *class_name, RzAnalysisMethod *meth) {
-	char *content = rz_str_newf("%" PFMT64u "%c%" PFMT64d "%c%" PFMT32u "%c%s", meth->addr, SDB_RS, meth->vtable_offset, SDB_RS, meth->method_type, SDB_RS, meth->real_name);
+	// this replace is required due SDB using commas to split the stored data.
+	// some c++ function names might have templates like foo<char, int>()
+	// which breaks the decoding from the SDB data
+	char *real_name = rz_str_replace(rz_str_dup(rz_str_get(meth->real_name)), ",", "#_#", 1);
+	if (!real_name) {
+		return RZ_ANALYSIS_CLASS_ERR_OTHER;
+	}
+	char *content = rz_str_newf("%" PFMT64u "%c%" PFMT64d "%c%" PFMT32u "%c%s", meth->addr, SDB_RS, meth->vtable_offset, SDB_RS, meth->method_type, SDB_RS, real_name);
+	free(real_name);
 	if (!content) {
 		return RZ_ANALYSIS_CLASS_ERR_OTHER;
 	}
@@ -801,6 +801,7 @@ RZ_API RzAnalysisClassErr rz_analysis_class_method_set(RzAnalysis *analysis, con
 RZ_API RzAnalysisClassErr rz_analysis_class_method_rename(RzAnalysis *analysis, const char *class_name, const char *old_meth_name, const char *new_meth_name) {
 	RzAnalysisMethod meth;
 	if (rz_analysis_class_method_get(analysis, class_name, old_meth_name, &meth) == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+		free(meth.real_name);
 		meth.real_name = rz_str_dup(new_meth_name);
 		rz_analysis_class_method_set(analysis, class_name, &meth);
 		rz_analysis_class_method_fini(&meth);
@@ -850,6 +851,7 @@ static void rz_analysis_class_method_delete_class(RzAnalysis *analysis, const ch
 		return;
 	}
 	char *array = sdb_get(analysis->sdb_classes_attrs, key);
+	free(key);
 	if (!array) {
 		return;
 	}
@@ -985,6 +987,9 @@ static RzAnalysisClassErr rz_analysis_class_base_set_raw(RzAnalysis *analysis, c
 		base->id = malloc(16);
 		if (base->id) {
 			err = rz_analysis_class_add_attr_unique(analysis, class_name, RZ_ANALYSIS_CLASS_ATTR_TYPE_BASE, content, base->id, 16);
+			if (err != RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+				RZ_FREE(base->id);
+			}
 		} else {
 			err = RZ_ANALYSIS_CLASS_ERR_OTHER;
 		}
@@ -1007,7 +1012,7 @@ RZ_API RzAnalysisClassErr rz_analysis_class_base_set(RzAnalysis *analysis, const
 	if (bases) {
 		RzAnalysisBaseClass *existing_base;
 		rz_vector_foreach (bases, existing_base) {
-			if (!strcmp(existing_base->class_name, base->class_name)) {
+			if (!strcmp(existing_base->class_name, base_class_name_sanitized)) {
 				free(base_class_name_sanitized);
 				rz_vector_free(bases);
 				return RZ_ANALYSIS_CLASS_ERR_OTHER;
@@ -1193,6 +1198,7 @@ RZ_API RzAnalysisClassErr rz_analysis_class_vtable_set(RzAnalysis *analysis, con
 	RzAnalysisClassErr err = rz_analysis_class_add_attr_unique(analysis, class_name, RZ_ANALYSIS_CLASS_ATTR_TYPE_VTABLE, content, vtable->id, 16);
 	free(content);
 	if (err != RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
+		RZ_FREE(vtable->id);
 		return err;
 	}
 
@@ -1239,7 +1245,9 @@ static void rz_analysis_class_vtable_delete_class(RzAnalysis *analysis, const ch
 	}
 	char *cur;
 	sdb_aforeach(cur, array) {
-		rz_analysis_class_unset_flag(analysis, flagname_vtable(class_name, cur));
+		char *fn = flagname_vtable(class_name, cur);
+		rz_analysis_class_unset_flag(analysis, fn);
+		free(fn);
 		sdb_aforeach_next(cur);
 	}
 	free(array);
@@ -1257,7 +1265,9 @@ RZ_API RzAnalysisClassErr rz_analysis_class_vtable_delete(RzAnalysis *analysis, 
 	}
 	RzAnalysisClassErr err = rz_analysis_class_delete_attr_raw(analysis, class_name_sanitized, RZ_ANALYSIS_CLASS_ATTR_TYPE_VTABLE, vtable_id_sanitized);
 	if (err == RZ_ANALYSIS_CLASS_ERR_SUCCESS) {
-		rz_analysis_class_unset_flag(analysis, flagname_vtable(class_name_sanitized, vtable_id_sanitized));
+		char *fn = flagname_vtable(class_name_sanitized, vtable_id_sanitized);
+		rz_analysis_class_unset_flag(analysis, fn);
+		free(fn);
 	}
 	free(class_name_sanitized);
 	free(vtable_id_sanitized);
