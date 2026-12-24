@@ -97,6 +97,10 @@ effective_address :: proc "contextless" (registers: ^reg.Reg, value: ^Analysis_V
 // are different after the step.
 @(export)
 rz_debug_trace_ins_before :: proc "c" (debug: ^Debug) -> c.bool {
+	// Still there if the last step failed. It must not be recorded for this one.
+	rz_analysis_op_free(debug.cur_op)
+	debug.cur_op = nil
+
 	pc := rz_debug_reg_get_by_role(debug, ROLE_PC)
 	if debug.iob.read_at == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "dbg->iob.read_at missing\n")
@@ -115,8 +119,6 @@ rz_debug_trace_ins_before :: proc "c" (debug: ^Debug) -> c.bool {
 		)
 		return false
 	}
-	// Still there if the last step failed
-	rz_analysis_op_free(debug.cur_op)
 	op := rz_analysis_op_new()
 	debug.cur_op = op
 	if op == nil {
@@ -176,6 +178,7 @@ rz_debug_trace_ins_before :: proc "c" (debug: ^Debug) -> c.bool {
 record_memory :: proc "contextless" (debug: ^Debug, value: ^Analysis_Value) {
 	data: [MEMORY_WRITE_MAX]u8 = ---
 	written := data[:value.memref]
+	util.memset(raw_data(written), 0, c.size_t(len(written)))
 	if !debug.iob.read_at(debug.iob.io, value.base, raw_data(written), c.size_t(len(written))) {
 		util.rz_log(
 			"rz_debug_trace_ins_after",

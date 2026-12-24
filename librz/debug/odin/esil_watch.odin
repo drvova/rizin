@@ -48,7 +48,7 @@ DEVICE_REGISTER :: 'r'
 // The debugger of the callbacks.
 @(private = "file")
 current: ^Debug
-// Whether an instruction matched since rz_debug_esil_step() was called.
+// Whether the last instruction matched.
 @(private = "file")
 has_match: bool
 // The address of the last instruction.
@@ -301,6 +301,7 @@ step_with_esil :: proc "contextless" (debug: ^Debug, esil: ^Esil) -> bool {
 @(export)
 rz_debug_esil_stepi :: proc "c" (debug: ^Debug) -> c.int {
 	current = debug
+	has_match = false
 	if esil := rz_analysis_get_esil(debug.analysis); esil != nil {
 		return c.int(step_with_esil(debug, esil))
 	}
