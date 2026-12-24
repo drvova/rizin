@@ -7,13 +7,6 @@ package rz_bin
 import demangler "rz:demangler/odin"
 import util "rz:util/odin"
 
-// Procedures of files which are still in C.
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_file_golang_compiler :: proc(file: ^Bin_File) -> cstring ---
-	rz_bin_source_line_info_free :: proc(info: ^Bin_Source_Line_Info) ---
-}
-
 // Replaces the vector by the result of the callback. If there is none, the
 // vector is an empty one whose elements are freed by the given procedure.
 replace_vector :: proc "contextless" (

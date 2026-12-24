@@ -329,11 +329,24 @@ rz_bin_sources = [
   'dwarf/dwarf.c',
 ]
 
+if use_odin
+  subdir('odin')
+  # The plugins and the file formats are still in C.
+  c_sources = []
+  foreach source : rz_bin_sources
+    if source.startswith('p/') or source.startswith('format/')
+      c_sources += source
+    endif
+  endforeach
+  rz_bin_sources = [rz_bin_odin, 'bin_plugins.c'] + c_sources
+endif
+
 rz_bin_inc = [platform_inc, include_directories('format')]
 
 rz_bin = library('rz_bin', rz_bin_sources,
   include_directories: rz_bin_inc,
   c_args: ['-DRZ_API_BIN_ONLY=1'],
+  link_language: 'c',
   dependencies: [
     lz4_dep,
     libzstd_dep,

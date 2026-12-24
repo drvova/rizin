@@ -11,11 +11,6 @@ import "core:c/libc"
 import hash "rz:hash/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_file_hash_free :: proc(hash: ^Bin_File_Hash) ---
-}
-
 @(private = "file")
 has_prefix :: proc "contextless" (text, prefix: cstring) -> bool {
 	return libc.strncmp(text, prefix, len(prefix)) == 0

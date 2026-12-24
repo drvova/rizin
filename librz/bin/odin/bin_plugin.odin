@@ -8,14 +8,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-// Procedures of files which are still in C.
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_file_cur_plugin :: proc(file: ^Bin_File) -> ^Bin_Plugin ---
-	rz_bin_file_delete :: proc(bin: ^Bin, file: ^Bin_File) -> c.bool ---
-	rz_bin_file_get_trycatch :: proc(file: ^Bin_File) -> ^util.Pointer_Vector ---
-}
-
 // Mirrors RZ_SYS_BITS_* in rz_types.h.
 @(private = "file")
 BITS_32 :: 4
@@ -106,7 +98,6 @@ free_plugin_tables :: proc "contextless" (bin: ^Bin) {
 	util.ht_sp_free(bin.plugins)
 }
 
-@(export)
 rz_bin_get_binplugin_by_name :: proc "c" (bin: ^Bin, name: cstring) -> ^Bin_Plugin {
 	if !util.precondition(bin != nil && name != nil) {
 		return nil
@@ -122,7 +113,6 @@ rz_bin_plugin_get :: proc "c" (bin: ^Bin, name: cstring) -> ^Bin_Plugin {
 	return (^Bin_Plugin)(util.ht_sp_find(bin.plugins, name, nil))
 }
 
-@(export)
 rz_bin_get_xtrplugin_by_name :: proc "c" (bin: ^Bin, name: cstring) -> ^Bin_Xtr_Plugin {
 	if !util.precondition(bin != nil && name != nil) {
 		return nil
@@ -200,7 +190,6 @@ rz_bin_get_binplugin_by_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer) -> 
 }
 
 // Returns the first plugin for files with the name of bin.file.
-@(export)
 rz_bin_get_binplugin_by_filename :: proc "c" (bin: ^Bin) -> ^Bin_Plugin {
 	if !util.precondition(bin != nil) {
 		return nil

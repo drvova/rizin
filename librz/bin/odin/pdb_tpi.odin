@@ -9,9 +9,6 @@ import "core:c"
 import util "rz:util/odin"
 
 @(private = "file")
-BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
-
-@(private = "file")
 TPI_STREAM :: 2
 
 // Bytes from here on are padding, whose lower bits are the distance to the next

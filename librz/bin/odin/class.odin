@@ -10,12 +10,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-// Procedures of files which are still in C.
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_class_free :: proc(class: ^Bin_Class) ---
-}
-
 // Orders addresses with the unknown one, max(u64), in front of all others.
 @(private = "file")
 compare_address :: #force_inline proc "contextless" (a, b: u64) -> c.int {

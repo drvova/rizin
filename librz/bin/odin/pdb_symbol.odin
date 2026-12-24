@@ -8,9 +8,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file")
-BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
-
 // The first number in the symbols of a module, whose names end with a NUL.
 @(private = "file")
 SIGNATURE_C13 :: 4

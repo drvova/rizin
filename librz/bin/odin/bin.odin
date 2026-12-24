@@ -11,22 +11,6 @@ import hash "rz:hash/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-// Procedures of files which are still in C.
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_file_delete :: proc(bin: ^Bin, file: ^Bin_File) -> c.bool ---
-	rz_bin_file_find_by_arch_bits :: proc(bin: ^Bin, arch: cstring, bits: c.int, machine, filename: cstring) -> ^Bin_File ---
-	rz_bin_file_find_by_id :: proc(bin: ^Bin, id: u32) -> ^Bin_File ---
-	rz_bin_file_free :: proc(file: rawptr) ---
-	rz_bin_file_get_baddr :: proc(file: ^Bin_File) -> u64 ---
-	rz_bin_file_new_from_buffer :: proc(bin: ^Bin, filename: cstring, buffer: ^util.Buffer, options: ^Bin_Object_Load_Options, fd: c.int, plugin_name: cstring) -> ^Bin_File ---
-	rz_bin_file_set_obj :: proc(file: ^Bin_File, object: ^Bin_Object) -> c.bool ---
-	rz_bin_file_set_xtr_data_as_current_obj :: proc(bin: ^Bin, file: ^Bin_File, options: ^Bin_Object_Load_Options, data: ^Bin_Xtr_Data) -> c.bool ---
-	rz_bin_file_xtr_load_buffer :: proc(bin: ^Bin, xtr: ^Bin_Xtr_Plugin, filename: cstring, buffer: ^util.Buffer, options: ^Bin_Object_Load_Options, index, fd: c.int) -> ^Bin_File ---
-	rz_bin_set_cur_binfile :: proc(bin: ^Bin, file: ^Bin_File) -> c.bool ---
-	rz_bin_string_search_opt_init :: proc(options: ^Bin_String_Search_Options) ---
-}
-
 // Mirrors O_RDONLY.
 @(private = "file")
 OPEN_READ_ONLY :: 0

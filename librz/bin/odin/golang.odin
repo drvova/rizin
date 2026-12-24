@@ -29,12 +29,6 @@ import util "rz:util/odin"
 // See src/debug/buildinfo/buildinfo.go and
 // src/cmd/go/internal/modload/build.go in https://github.com/golang/go.
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_object_get_sections :: proc(object: ^Bin_Object) -> ^util.Pointer_Vector ---
-	rz_bin_object_v2p :: proc(object: ^Bin_Object, vaddr: u64) -> u64 ---
-}
-
 @(private = "file")
 HEADER_SIZE :: 32
 @(private = "file")
@@ -277,7 +271,6 @@ contains :: proc "contextless" (text, part: cstring) -> bool {
 
 // Returns the version of the Go compiler and the settings of the build, or nil
 // if the file is not made by it.
-@(export)
 rz_bin_file_golang_compiler :: proc "c" (file: ^Bin_File) -> cstring {
 	if !util.precondition(file != nil && file.o != nil) {
 		return nil

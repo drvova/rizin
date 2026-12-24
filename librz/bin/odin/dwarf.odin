@@ -33,14 +33,6 @@ dwarf_line :: proc "contextless" (dw: ^Dwarf) -> ^Dwarf_Line {
 	return dw.line if dw.line != nil else dw.parent.line if dw.parent != nil else nil
 }
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_bin_new :: proc() -> ^Bin ---
-	rz_bin_free :: proc(bin: ^Bin) ---
-	rz_bin_options_init :: proc(options: ^Bin_Options, fd: c.int, baseaddr, loadaddr: u64, patch_relocs: c.bool) ---
-	rz_bin_open :: proc(bin: ^Bin, filename: cstring, options: ^Bin_Options) -> ^Bin_File ---
-}
-
 // Offsets in struct obj_t of mach0.h, which are the same for 32 and 64 bits.
 // test_dwarf_layout checks them.
 @(private = "file")

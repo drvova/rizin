@@ -7,14 +7,6 @@ import "core:c"
 import search "rz:search/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_object_p2v :: proc(object: ^Bin_Object, paddr: u64) -> u64 ---
-	rz_bin_object_v2p :: proc(object: ^Bin_Object, vaddr: u64) -> u64 ---
-	rz_bin_object_get_info :: proc(object: ^Bin_Object) -> ^Bin_Info ---
-	rz_bin_string_free :: proc(string: rawptr) ---
-}
-
 // A part of the file to search. Mirrors RzInterval, so that a list of them is
 // also accepted by rz_search_on_buffer().
 @(private = "file")

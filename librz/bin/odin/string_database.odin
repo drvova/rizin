@@ -10,12 +10,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-// Procedures of files which are still in C.
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_file_strings :: proc(file: ^Bin_File, options: ^Bin_String_Search_Options) -> ^util.Pointer_Vector ---
-}
-
 // Takes the vector of ^Bin_String, which can be nil. If several strings have
 // the same address, the last one is found.
 @(export)

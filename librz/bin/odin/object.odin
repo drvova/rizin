@@ -9,15 +9,6 @@ import "core:c"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-// Procedures of files which are still in C.
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_file_set_obj :: proc(file: ^Bin_File, object: ^Bin_Object) -> c.bool ---
-	rz_bin_set_cur_binfile :: proc(bin: ^Bin, file: ^Bin_File) -> c.bool ---
-	rz_bin_source_line_info_free :: proc(info: ^Bin_Source_Line_Info) ---
-}
-
-@(export)
 rz_bin_object_free :: proc "c" (object: ^Bin_Object) {
 	if object == nil {
 		return
@@ -70,7 +61,6 @@ publish_object :: proc "contextless" (file: ^Bin_File, object: ^Bin_Object) {
 
 // Loads the object at the offset in the buffer of the file with the plugin and
 // makes both the current ones.
-@(export)
 rz_bin_object_new :: proc "c" (
 	file: ^Bin_File,
 	plugin: ^Bin_Plugin,

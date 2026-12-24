@@ -8,20 +8,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_bin_get_xtrplugin_by_name :: proc(bin: ^Bin, name: cstring) -> ^Bin_Xtr_Plugin ---
-	rz_bin_get_binplugin_by_name :: proc(bin: ^Bin, name: cstring) -> ^Bin_Plugin ---
-	rz_bin_get_binplugin_by_buffer :: proc(bin: ^Bin, buffer: ^util.Buffer) -> ^Bin_Plugin ---
-	rz_bin_get_binplugin_by_filename :: proc(bin: ^Bin) -> ^Bin_Plugin ---
-	rz_bin_object_new :: proc(file: ^Bin_File, plugin: ^Bin_Plugin, options: ^Bin_Object_Load_Options, offset, size: u64) -> ^Bin_Object ---
-	rz_bin_object_free :: proc(object: ^Bin_Object) ---
-	rz_bin_object_get_symbols :: proc(object: ^Bin_Object) -> ^util.Pointer_Vector ---
-	rz_bin_xtrdata_free :: proc(data: rawptr) ---
-	rz_bin_trycatch_free :: proc(trycatch: ^Bin_Trycatch) ---
-	rz_bin_language_to_string :: proc(language: Bin_Language) -> cstring ---
-}
-
 // The id of a file which is not in the storage.
 @(private = "file")
 NO_ID :: max(u32)
@@ -31,7 +17,6 @@ NO_ID :: max(u32)
 FALLBACK_PLUGIN :: "any"
 
 // The name can be nil. The file has no buffer and no object yet.
-@(export)
 rz_bin_file_new :: proc "c" (bin: ^Bin, name: cstring, size: u64, fd: c.int, xtr_name: cstring, _: c.bool) -> ^Bin_File {
 	id: u32
 	if !util.rz_id_pool_grab_id(bin.ids.pool, &id) {
@@ -55,7 +40,6 @@ rz_bin_file_new :: proc "c" (bin: ^Bin, name: cstring, size: u64, fd: c.int, xtr
 }
 
 // Frees a Bin_File. The references of its Bin to it are cleared.
-@(export)
 rz_bin_file_free :: proc "c" (element: rawptr) {
 	if element == nil {
 		return
@@ -209,7 +193,6 @@ rz_bin_file_set_xtr_data_as_current_obj :: proc "c" (
 }
 
 // Adds a file with the content of the buffer to bin and loads its object.
-@(export)
 rz_bin_file_new_from_buffer :: proc "c" (
 	bin: ^Bin,
 	name: cstring,
@@ -423,7 +406,6 @@ rz_bin_file_set_cur_by_name :: proc "c" (bin: ^Bin, name: cstring) -> c.bool {
 
 // Extracts the files of an archive like a fat Mach-O from the buffer, without
 // loading them. The file with this name is used if there is one.
-@(export)
 rz_bin_file_xtr_load_buffer :: proc "c" (
 	bin: ^Bin,
 	xtr: ^Bin_Xtr_Plugin,
@@ -476,7 +458,6 @@ rz_bin_file_xtr_load_buffer :: proc "c" (
 }
 
 // Takes ownership of the bytes if steal is set, otherwise they are copied.
-@(export)
 rz_bin_file_set_bytes :: proc "c" (file: ^Bin_File, bytes: [^]u8, size: u64, steal: c.bool) -> c.bool {
 	if !util.precondition(file != nil && bytes != nil) {
 		return false

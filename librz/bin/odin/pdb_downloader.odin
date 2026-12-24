@@ -20,13 +20,6 @@ MIN_GUID_LENGTH :: 33
 @(private = "file")
 HTTP_OK :: 200
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// From librz/bin/bin.c and librz/bin/bobj.c
-	rz_bin_cur_object :: proc(bin: ^Bin) -> ^Bin_Object ---
-	rz_bin_object_get_info :: proc(object: ^Bin_Object) -> ^Bin_Info ---
-}
-
 // Whether name, which can come from an untrusted file, is the name of one file
 // or directory.
 @(private = "file")
