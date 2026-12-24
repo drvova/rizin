@@ -191,10 +191,13 @@ static void copy_sym_name_with_namespace(char *class_name, char *read_name, RzBi
 	sym->name = rz_str_dup(read_name);
 }
 
+// Fields without an offset (UT64_MAX) come first
 static int sort_by_offset(const void *_a, const void *_b, void *user) {
-	RzBinClassField *a = (RzBinClassField *)_a;
-	RzBinClassField *b = (RzBinClassField *)_b;
-	return a->paddr - b->paddr;
+	const RzBinClassField *a = _a;
+	const RzBinClassField *b = _b;
+	const st64 offset_a = (st64)a->paddr;
+	const st64 offset_b = (st64)b->paddr;
+	return offset_a < offset_b ? -1 : offset_a > offset_b;
 }
 
 static bool read_sivarlist(struct MACH0_(SIVarList) * il, RzBuffer *buf, ut64 base, bool bigendian) {
@@ -299,14 +302,13 @@ static void get_ivar_list_t(mach0_ut p, RzBinFile *bf, RzBuffer *buf, RzBinClass
 				left = strlen(name) + 1;
 			} else {
 				int name_len = RZ_MIN(MAX_CLASS_NAME_LEN, left);
-				name = malloc(name_len + 1);
-				len = rz_buf_read_at(buf, r, (ut8 *)name, name_len);
+				name = calloc(1, name_len + 1);
+				len = name ? rz_buf_read_at(buf, r, (ut8 *)name, name_len) : 0;
 				if (len < 1) {
 					RZ_LOG_ERROR("Cannot read class name from buffer\n");
 					RZ_FREE(name);
 					goto error;
 				}
-				name[name_len] = 0;
 			}
 			// XXX the field name shouldnt contain the class name
 			field->name = rz_str_newf("%s::(ivar)%s", klass->name, name);
@@ -611,9 +613,8 @@ static void get_method_list_t(mach0_ut p, RzBinFile *bf, RzBuffer *buf, char *cl
 				left = strlen(name) + 1;
 			} else {
 				int name_len = RZ_MIN(MAX_CLASS_NAME_LEN, left);
-				name = malloc(name_len + 1);
-				len = rz_buf_read_at(buf, r, (ut8 *)name, name_len);
-				name[name_len] = 0;
+				name = calloc(1, name_len + 1);
+				len = name ? rz_buf_read_at(buf, r, (ut8 *)name, name_len) : 0;
 				if (len < 1) {
 					goto error;
 				}
@@ -745,7 +746,7 @@ static void get_protocol_list_t(mach0_ut p, RzBinFile *bf, RzBuffer *buf, RzBinC
 		if (r + sizeof(mach0_ut) > bf->size) {
 			return;
 		}
-		if (left < sizeof(ut32)) {
+		if (left < sizeof(mach0_ut)) {
 			if (rz_buf_read_at(buf, r, sptr, left) != left) {
 				return;
 			}
@@ -832,55 +833,59 @@ static void get_protocol_list_t(mach0_ut p, RzBinFile *bf, RzBuffer *buf, RzBinC
 			get_method_list_t(pc.classMethods, bf, buf, class_name, klass, true, oi);
 		}
 		RZ_FREE(class_name);
-		p += sizeof(ut32);
-		offset += sizeof(ut32);
+		p += sizeof(mach0_ut);
+		offset += sizeof(mach0_ut);
 	}
 }
 
-static const char *skipnum(const char *s) {
-	while (IS_DIGIT(*s)) {
-		s++;
+/**
+ * \brief Read an identifier of a mangled Swift name: its length in decimal, followed by its text
+ * \param cursor Start of the identifier, moved behind it on success
+ * \return length of the identifier, whose text ends at \p cursor, or 0 if there is none or if it is longer than the name
+ */
+static size_t read_swift_identifier(const char **cursor) {
+	const char *s = *cursor;
+	const size_t left = strlen(s);
+	size_t len = 0;
+	for (; IS_DIGIT(*s); s++) {
+		len = len * 10 + (*s - '0');
+		if (len > left) {
+			return 0;
+		}
 	}
-	return s;
+	if (!len || len > strlen(s)) {
+		return 0;
+	}
+	*cursor = s + len;
+	return len;
 }
 
 // TODO: split up between module + classname
 static char *demangle_classname(const char *s) {
-	int modlen, len;
-	const char *kstr;
-	char *ret, *klass, *module;
-	if (!strncmp(s, "_TtC", 4)) {
-		int off = 4;
-		while (s[off] && (s[off] < '0' || s[off] > '9')) {
-			off++;
-		}
-		len = atoi(s + off);
-		modlen = strlen(s + off);
-		if (!len || len >= modlen) {
-			return rz_str_dup(s);
-		}
-		module = rz_str_ndup(skipnum(s + off), len);
-		int skip = (skipnum(s + off) - s) + len;
-		if (s[skip] == 'P') {
-			skip++;
-			len = atoi(s + skip);
-			skip = (skipnum(s + skip) - s) + len;
-		}
-		kstr = s + skip;
-		len = atoi(kstr);
-		modlen = strlen(kstr);
-		if (!len || len >= modlen) {
-			free(module);
-			return rz_str_dup(s);
-		}
-		klass = rz_str_ndup(skipnum(kstr), len);
-		ret = rz_str_newf("%s.%s", module, klass);
-		free(module);
-		free(klass);
-	} else {
-		ret = rz_str_dup(s);
+	if (!rz_str_startswith(s, "_TtC")) {
+		return rz_str_dup(s);
 	}
-	return ret;
+	const char *cursor = s + strlen("_TtC");
+	while (*cursor && !IS_DIGIT(*cursor)) {
+		cursor++;
+	}
+	const size_t module_len = read_swift_identifier(&cursor);
+	if (!module_len) {
+		return rz_str_dup(s);
+	}
+	const char *module = cursor - module_len;
+	if (*cursor == 'P') {
+		// discriminator of a private declaration
+		cursor++;
+		if (!read_swift_identifier(&cursor)) {
+			return rz_str_dup(s);
+		}
+	}
+	const size_t class_len = read_swift_identifier(&cursor);
+	if (!class_len) {
+		return rz_str_dup(s);
+	}
+	return rz_str_newf("%.*s.%.*s", (int)module_len, module, (int)class_len, cursor - class_len);
 }
 
 static char *get_class_name(mach0_ut p, RzBinFile *bf, RzBuffer *buf) {
@@ -1150,7 +1155,9 @@ RZ_API void MACH0_(get_class_t)(mach0_ut p, RzBinFile *bf, RzBuffer *buf, RzBinC
 	c.data = rz_read_ble(&sc[i], bigendian, 8 * sizeof(mach0_ut));
 
 	klass->addr = c.isa;
-	if (relocs) {
+	if (klass->super) {
+		// this is the metaclass, the superclass is already known from the class
+	} else if (relocs) {
 		struct reloc_t reloc_at_class_addr;
 		reloc_at_class_addr.addr = p + sizeof(mach0_ut);
 		RzSkipListNode *found = rz_skiplist_find(relocs, &reloc_at_class_addr);
@@ -1187,7 +1194,6 @@ RZ_API RZ_OWN RzPVector /*<RzBinClass *>*/ *MACH0_(parse_classes)(RzBinFile *bf,
 	ut64 num_of_unnamed_class = 0;
 	RzBinClass *klass = NULL;
 	ut32 i = 0, size = 0;
-	RzList *sctns = NULL;
 	bool is_found = false;
 	mach0_ut p = 0;
 	ut32 left = 0;
@@ -1288,13 +1294,13 @@ RZ_API RZ_OWN RzPVector /*<RzBinClass *>*/ *MACH0_(parse_classes)(RzBinFile *bf,
 			num_of_unnamed_class++;
 		}
 		rz_pvector_push(ret, klass);
+		klass = NULL;
 	}
 	return ret;
 
 get_classes_error:
-	rz_list_free(sctns);
+	rz_bin_class_free(klass);
 	rz_pvector_free(ret);
-	// XXX DOUBLE FREE rz_bin_class_free (klass);
 	return NULL;
 }
 
