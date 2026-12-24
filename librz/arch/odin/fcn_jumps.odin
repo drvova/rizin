@@ -338,5 +338,22 @@ fcn_follow_return :: proc "contextless" (run: ^Fcn_Run) -> Fcn_Step {
 		fcn_add_task(run, op.jump)
 		return .Stop
 	}
-	return fcn_stop(run, .End) if op.cond == .Al else .Proceed
+	if op.cond != .Al {
+		return .Proceed
+	}
+	when BUILD_DEBUG {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Debug,
+			nil,
+			"RET 0x%08llx. overlap=%s %llu %llu\n",
+			run.op_addr,
+			cstring("true") if run.is_overlapped else cstring("false"),
+			run.block.size,
+			rz_analysis_function_linear_size(run.function),
+		)
+	}
+	return fcn_stop(run, .End)
 }

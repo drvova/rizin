@@ -433,7 +433,7 @@ create_block :: proc "contextless" (run: ^Fcn_Run) -> bool {
 		run.result = c.int(Analysis_Block_End_Cause.End)
 		return false
 	}
-	fcn_log_debug("Block exists already at 0x%llx.\n", run.start)
+	fcn_log_debug("run_basic_block_analysis fails at 0x%llx.\n", run.start)
 	run.result = c.int(Analysis_Block_End_Cause.Error)
 	return false
 }
