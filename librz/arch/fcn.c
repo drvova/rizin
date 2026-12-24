@@ -578,6 +578,43 @@ static RzAnalysisBlock *bbget(RzAnalysis *analysis, ut64 addr, bool jumpmid) {
 	return ret;
 }
 
+/**
+ * \brief Copy the pieces of composite storage, which every variable owns itself.
+ */
+static bool clone_var_storage(RZ_OUT RzAnalysisVarStorage *dst, const RzAnalysisVarStorage *src) {
+	*dst = *src;
+	if (src->type != RZ_ANALYSIS_VAR_STORAGE_COMPOSITE || !src->composite) {
+		return true;
+	}
+	rz_analysis_var_storage_init_composite(dst);
+	if (!dst->composite) {
+		return false;
+	}
+	RzAnalysisVarStoragePiece *piece;
+	rz_vector_foreach (src->composite, piece) {
+		RzAnalysisVarStoragePiece copy = *piece;
+		copy.storage = NULL;
+		if (piece->storage) {
+			copy.storage = RZ_NEW0(RzAnalysisVarStorage);
+			if (!copy.storage) {
+				goto err;
+			}
+			if (!clone_var_storage(copy.storage, piece->storage)) {
+				rz_analysis_var_storage_free(copy.storage);
+				goto err;
+			}
+		}
+		if (!rz_vector_push(dst->composite, &copy)) {
+			rz_analysis_var_storage_free(copy.storage);
+			goto err;
+		}
+	}
+	return true;
+err:
+	rz_analysis_var_storage_fini(dst);
+	return false;
+}
+
 typedef struct {
 	RzAnalysisFunction *fcn;
 	const st64 stack_diff;
@@ -612,8 +649,12 @@ static bool fcn_takeover_block_recursive_followthrough_cb(RzAnalysisBlock *block
 					stor.stack_off += other_fcn->bp_off - our_fcn->bp_off;
 				}
 				RzAnalysisVar *our_var = rz_analysis_function_get_var_at(our_fcn, &stor);
-				if (!our_var) {
-					our_var = rz_analysis_function_set_var(our_fcn, &stor, other_var->type, 0, other_var->name);
+				RzAnalysisVarStorage our_stor;
+				if (!our_var && clone_var_storage(&our_stor, &stor)) {
+					our_var = rz_analysis_function_set_var(our_fcn, &our_stor, other_var->type, 0, other_var->name);
+					if (!our_var) {
+						rz_analysis_var_storage_fini(&our_stor);
+					}
 				}
 				if (our_var) {
 					RzAnalysisVarAccess *acc = rz_analysis_var_get_access_at(other_var, addr);

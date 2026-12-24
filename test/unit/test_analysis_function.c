@@ -945,6 +945,49 @@ bool test_analysis_function_takeover_references(void) {
 	mu_end;
 }
 
+bool test_analysis_function_takeover_composite_var(void) {
+	const ut8 code[] = {
+		0xeb, 0x02, // 0x1000: jmp 0x1004
+		0x90, 0x90,
+		0x31, 0xc0, // 0x1004: xor eax, eax
+		0xc3 // 0x1006: ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0xcc), "fixture");
+	RzAnalysisFunction *outer = code_fixture_analyze(&f, "outer", 0x1000);
+	mu_assert_notnull(outer, "outer function");
+	RzAnalysisVarStorage storage;
+	rz_analysis_var_storage_init_composite(&storage);
+	for (int i = 0; i < 2; i++) {
+		RzAnalysisVarStoragePiece piece = { .offset_in_bits = i * 32, .size_in_bits = 32, .storage = RZ_NEW0(RzAnalysisVarStorage) };
+		if (i) {
+			rz_analysis_var_storage_init_stack(piece.storage, -0x10);
+		} else {
+			rz_analysis_var_storage_init_reg(piece.storage, "rbx");
+		}
+		rz_vector_push(storage.composite, &piece);
+	}
+	RzAnalysisVar *var = rz_analysis_function_set_var(outer, &storage, NULL, 8, "pieces");
+	mu_assert_notnull(var, "variable");
+	rz_analysis_var_set_access(var, "rbx", 0x1004, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, 0);
+
+	RzAnalysisFunction *tail = code_fixture_analyze(&f, "tail", 0x1004);
+	mu_assert_notnull(tail, "tail function");
+	mu_assert_null(rz_analysis_function_get_var_byname(outer, "pieces"), "variable without accesses is deleted");
+	var = rz_analysis_function_get_var_byname(tail, "pieces");
+	mu_assert_notnull(var, "variable is taken over");
+	mu_assert_eq(var->storage.type, RZ_ANALYSIS_VAR_STORAGE_COMPOSITE, "storage type");
+	mu_assert_eq(rz_vector_len(var->storage.composite), 2, "pieces");
+	RzAnalysisVarStoragePiece *piece = rz_vector_index_ptr(var->storage.composite, 0);
+	mu_assert_streq(piece->storage->reg, "rbx", "register");
+	piece = rz_vector_index_ptr(var->storage.composite, 1);
+	mu_assert_eq(piece->offset_in_bits, 32, "offset");
+	mu_assert_eq(piece->storage->stack_off, -0x10, "stack offset");
+	mu_assert_notnull(rz_analysis_var_get_access_at(var, 0x1004), "access");
+	rz_core_free(f.core);
+	mu_end;
+}
+
 bool test_analysis_jmptbl_entry_size(void) {
 	const ut8 code[] = { 0xc3 };
 	CodeFixture f;
@@ -1278,6 +1321,7 @@ int all_tests() {
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
 	mu_run_test(test_analysis_function_split_large_block);
 	mu_run_test(test_analysis_function_takeover_references);
+	mu_run_test(test_analysis_function_takeover_composite_var);
 	mu_run_test(test_analysis_jmptbl_entry_size);
 	mu_run_test(test_analysis_jmptbl_command);
 	mu_run_test(test_analysis_jmptbl_count_hint);
