@@ -12,13 +12,6 @@ import util "rz:util/odin"
 // The tables of the plugins mach0 and mach064. Their callbacks need a procedure
 // with the C calling convention for each class.
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	parse_classes :: proc(file: ^Bin_File, cache: rawptr) -> ^util.Pointer_Vector ---
-	parse_classes_64 :: proc(file: ^Bin_File, cache: rawptr) -> ^util.Pointer_Vector ---
-	rz_xnu_kernelcache_buf_is_kernelcache :: proc(buffer: ^util.Buffer) -> c.bool ---
-}
-
 @(private = "file")
 read_magic :: proc "contextless" (buffer: ^util.Buffer) -> (magic: Mach0_Magic) {
 	mach0_read_bytes(buffer, 0, ([^]u8)(&magic), size_of(magic))
@@ -303,8 +296,8 @@ rz_bin_plugin_mach0: Bin_Plugin = {
 	relocs                 = relocs_32,
 	create                 = create_32,
 	classes                = classes_32,
-	section_type_to_string = section_type_to_string,
-	section_flag_to_rzlist = section_flag_to_rzlist,
+	section_type_to_string = mach0_section_type_to_string,
+	section_flag_to_rzlist = mach0_section_flags_to_list,
 }
 
 @(export)
@@ -333,6 +326,6 @@ rz_bin_plugin_mach064: Bin_Plugin = {
 	relocs                 = relocs_64,
 	create                 = create_64,
 	classes                = classes_64,
-	section_type_to_string = section_type_to_string_64,
-	section_flag_to_rzlist = section_flag_to_rzlist_64,
+	section_type_to_string = mach0_section_type_to_string,
+	section_flag_to_rzlist = mach0_section_flags_to_list,
 }

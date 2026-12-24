@@ -1184,7 +1184,6 @@ Mach0_Export :: struct {
 
 // The name is owned by the callback.
 Mach0_Import_Callback :: proc "c" (name: cstring, ordinal: c.int, user: rawptr)
-Mach0_Fixup_Callback :: proc "c" (fixup: ^Mach0_Chained_Fixup, user: rawptr)
 Mach0_Table_Size_Callback :: proc "c" (table_size: u64, user: rawptr)
 Mach0_Bind_Callback :: proc "c" (
 	paddr, vaddr: u64,

@@ -9,13 +9,6 @@ import "core:c"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// Return an array to be released with free(), the last element has last set.
-	get_sections :: proc(object: ^Mach0_Object(u32)) -> [^]Mach0_Section ---
-	get_sections_64 :: proc(object: ^Mach0_Object(u64)) -> [^]Mach0_Section ---
-}
-
 // Helpers of the parsers for dyld caches, kernelcaches and their metadata.
 
 // Counterpart of UT64_MAX as an address that is not mapped.
@@ -77,11 +70,7 @@ cache_last_slash :: proc "contextless" (text: []u8) -> int {
 // Returns the sections of a Mach-O file, or nil on failure. The slice is not nil
 // if there is none, and has to be released by cache_free_sections().
 cache_sections :: proc "contextless" (object: ^Mach0_Object($W)) -> []Mach0_Section {
-	when W == u64 {
-		sections := get_sections_64(object)
-	} else {
-		sections := get_sections(object)
-	}
+	sections := mach0_get_sections(object)
 	if sections == nil {
 		return nil
 	}

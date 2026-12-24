@@ -11,12 +11,6 @@ import "base:intrinsics"
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	new_buf_64 :: proc(buffer: ^util.Buffer, options: ^Mach0_Options) -> ^Mach0_Object(u64) ---
-	mach0_free_64 :: proc(object: ^Mach0_Object(u64)) ---
-}
-
 // The slide is not known yet and has to be estimated.
 @(private = "file")
 UNKNOWN_SLIDE :: max(u64)
@@ -47,11 +41,11 @@ estimate_slide_of_image :: proc "contextless" (
 	options := Mach0_Options {
 		header_at = image.header_at,
 	}
-	object := new_buf_64(cache.buf, &options)
+	object := mach0_new(u64, cache.buf, &options)
 	if object == nil {
 		return 0, .Aborted
 	}
-	defer mach0_free_64(object)
+	defer mach0_release(object)
 	sections := cache_sections(object)
 	if sections == nil {
 		return 0, .Aborted

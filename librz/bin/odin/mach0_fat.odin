@@ -68,7 +68,6 @@ new_object :: #force_inline proc "contextless" () -> ^Mach0_Fat_Object {
 
 // Returns the slice with the index, nil if it is empty or not in the file.
 // count is optional and gets the number of slices.
-@(export)
 fatmach0_extract :: proc "c" (object: ^Mach0_Fat_Object, index: c.int, count: ^c.int) -> ^Mach0_Fat_Slice {
 	if object == nil || object.archs == nil || index < 0 || u32(index) >= object.nfat_arch {
 		return nil
@@ -107,7 +106,6 @@ fatmach0_extract :: proc "c" (object: ^Mach0_Fat_Object, index: c.int, count: ^c
 	return slice
 }
 
-@(export)
 fatmach0_free :: proc "c" (object: ^Mach0_Fat_Object) {
 	if object == nil {
 		return
@@ -118,7 +116,6 @@ fatmach0_free :: proc "c" (object: ^Mach0_Fat_Object) {
 }
 
 // The object borrows the path.
-@(export)
 fatmach0_new :: proc "c" (file: cstring) -> ^Mach0_Fat_Object {
 	if !util.precondition(file != nil) {
 		return nil
@@ -142,7 +139,6 @@ fatmach0_new :: proc "c" (file: cstring) -> ^Mach0_Fat_Object {
 	return parse_or_free(object)
 }
 
-@(export)
 fatmach0_from_buffer_new :: proc "c" (buffer: ^util.Buffer) -> ^Mach0_Fat_Object {
 	if !util.precondition(buffer != nil) {
 		return nil
@@ -153,20 +149,5 @@ fatmach0_from_buffer_new :: proc "c" (buffer: ^util.Buffer) -> ^Mach0_Fat_Object
 	}
 	object.b = util.rz_buf_ref(buffer)
 	object.size = util.rz_buf_size(object.b)
-	return parse_or_free(object)
-}
-
-// The object has a copy of the data.
-@(export)
-fatmach0_from_bytes_new :: proc "c" (data: [^]u8, size: u64) -> ^Mach0_Fat_Object {
-	if data == nil {
-		return nil
-	}
-	object := new_object()
-	if object == nil {
-		return nil
-	}
-	object.b = util.rz_buf_new_with_bytes(data, size)
-	object.size = size
 	return parse_or_free(object)
 }

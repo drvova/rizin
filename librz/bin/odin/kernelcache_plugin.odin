@@ -9,14 +9,6 @@ import "core:c/libc"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	new_buf_64 :: proc(buffer: ^util.Buffer, options: ^Mach0_Options) -> ^Mach0_Object(u64) ---
-	mach0_free_64 :: proc(object: ^Mach0_Object(u64)) ---
-	opts_set_default_64 :: proc(options: ^Mach0_Options) ---
-	get_baddr_64 :: proc(object: ^Mach0_Object(u64)) -> u64 ---
-}
-
 @(private = "file")
 cache_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Kernelcache {
 	return (^Kernelcache)(file.o.bin_obj) if file != nil && file.o != nil else nil
@@ -71,9 +63,8 @@ find_prelink_ranges :: proc "contextless" (object: ^Mach0_Object(u64)) -> (range
 // Fill a cache which has the buffer. The caller releases it on failure.
 @(private = "file")
 load :: proc "contextless" (cache: ^Kernelcache) -> bool {
-	options: Mach0_Options
-	opts_set_default_64(&options)
-	cache.mach0 = new_buf_64(cache.cache_buf, &options)
+	options := MACH0_DEFAULT_OPTIONS
+	cache.mach0 = mach0_new(u64, cache.cache_buf, &options)
 	if cache.mach0 == nil {
 		return false
 	}
@@ -105,7 +96,7 @@ free_cache :: proc "contextless" (cache: ^Kernelcache) {
 	}
 	kernelcache_free_kexts(cache.kexts)
 	if cache.mach0 != nil {
-		mach0_free_64(cache.mach0)
+		mach0_release(cache.mach0)
 	}
 	util.rz_buf_free(cache.patched_buf)
 	util.rz_buf_free(cache.cache_buf)
@@ -162,7 +153,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 @(private = "file")
 baddr :: proc "c" (file: ^Bin_File) -> u64 {
 	cache := cache_of(file)
-	return get_baddr_64(cache.mach0) if cache != nil else 8
+	return mach0_base_address(cache.mach0) if cache != nil else 8
 }
 
 @(private = "file")

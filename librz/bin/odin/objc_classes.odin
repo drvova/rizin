@@ -13,16 +13,6 @@ import util "rz:util/odin"
 // the type of a pointer, u32 or u64. Structures are named like in objc4, and
 // all of them consist of integers in the byte order of the file.
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_bin_plugin_mach0: Bin_Plugin
-	rz_bin_plugin_mach064: Bin_Plugin
-
-	// Returns the borrowed relocations in the order of their addresses, or nil.
-	get_relocs :: proc(object: ^Mach0_Object(u32)) -> ^util.Skip_List ---
-	get_relocs_64 :: proc(object: ^Mach0_Object(u64)) -> ^util.Skip_List ---
-}
-
 // Longer names are cut.
 @(private = "file")
 MAX_NAME_LENGTH :: 256
@@ -1035,11 +1025,7 @@ parse_all_classes :: proc "contextless" ($W: typeid, file: ^Bin_File, info: ^Obj
 	buffer := patched.buf if patched != nil && patched.buf != nil else file.buf
 	r: Reader(W)
 	init_reader(&r, file, buffer, nil, nil, info)
-	when W == u64 {
-		r.relocs = get_relocs_64(r.object)
-	} else {
-		r.relocs = get_relocs(r.object)
-	}
+	r.relocs = r.object.relocs
 	result := util.rz_pvector_new(util.Pointer_Free(rawptr(rz_bin_class_free)))
 	if result == nil {
 		return nil

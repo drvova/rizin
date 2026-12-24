@@ -65,13 +65,6 @@ when size_of(rawptr) == 8 {
 	#assert(size_of(Kernelcache) == 80)
 }
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	has_chained_fixups_64 :: proc(object: ^Mach0_Object(u64)) -> c.bool ---
-	// Write the decoded pointers of all chains into the buffer.
-	patch_chained_fixups_64 :: proc(object: ^Mach0_Object(u64), buffer: ^util.Buffer) -> c.bool ---
-}
-
 // The fields of a pointer which is encoded in a chain.
 @(private = "file")
 POINTER_IS_BIND :: 1 << 62
@@ -232,8 +225,8 @@ rz_xnu_kernelcache_new_patched_buf :: proc "c" (cache: ^Kernelcache) -> ^util.Bu
 	if output == nil {
 		return nil
 	}
-	if has_chained_fixups_64(cache.mach0) {
-		patch_chained_fixups_64(cache.mach0, output)
+	if mach0_has_chained_fixups(cache.mach0) {
+		mach0_patch_chained_fixups(cache.mach0, output)
 	} else if cache.rebase_info != nil {
 		rebase(cache, output)
 	}

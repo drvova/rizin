@@ -8,13 +8,6 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// The object has its own reference of the buffer.
-	new_buf_64 :: proc(buffer: ^util.Buffer, options: ^Mach0_Options) -> ^Mach0_Object(u64) ---
-	mach0_free_64 :: proc(object: ^Mach0_Object(u64)) ---
-}
-
 // A kernel extension.
 Kext :: struct {
 	range:      Kernelcache_Range,
@@ -40,7 +33,7 @@ free_kext :: proc "c" (kext: rawptr) {
 	}
 	kext := (^Kext)(kext)
 	if kext.mach0 != nil {
-		mach0_free_64(kext.mach0)
+		mach0_release(kext.mach0)
 	}
 	if kext.own_name {
 		util.free(rawptr(kext.name))
@@ -104,7 +97,7 @@ load_mach0 :: proc "contextless" (cache: ^Kernelcache, kext: ^Kext, is_shared: b
 	} else {
 		buffer = util.rz_buf_new_slice(buffer, kext.range.offset, util.rz_buf_size(buffer) - kext.range.offset)
 	}
-	kext.mach0 = new_buf_64(buffer, &options)
+	kext.mach0 = mach0_new(u64, buffer, &options)
 	if !is_shared {
 		util.rz_buf_free(buffer)
 	}

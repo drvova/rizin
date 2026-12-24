@@ -459,20 +459,6 @@ rz_bin_file_xtr_load_buffer :: proc "c" (
 	return file
 }
 
-// Takes ownership of the bytes if steal is set, otherwise they are copied.
-rz_bin_file_set_bytes :: proc "c" (file: ^Bin_File, bytes: [^]u8, size: u64, steal: c.bool) -> c.bool {
-	if !util.precondition(file != nil && bytes != nil) {
-		return false
-	}
-	util.rz_buf_free(file.buf)
-	if steal {
-		file.buf = util.rz_buf_new_with_pointers(bytes, size, true)
-	} else {
-		file.buf = util.rz_buf_new_with_bytes(bytes, size)
-	}
-	return file.buf != nil
-}
-
 @(export)
 rz_bin_file_cur_plugin :: proc "c" (file: ^Bin_File) -> ^Bin_Plugin {
 	return file.o.plugin if file != nil && file.o != nil else nil

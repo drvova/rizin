@@ -12,33 +12,6 @@ import util "rz:util/odin"
 // This file has the properties of a file, which are derived from the parsed
 // object.
 
-mach0_get_libraries :: proc "contextless" (object: ^Mach0_Object($W)) -> [^]Mach0_Library {
-	if object.nlibs == 0 {
-		return nil
-	}
-	libraries := ([^]Mach0_Library)(util.calloc(uint(object.nlibs) + 1, size_of(Mach0_Library)))
-	if libraries == nil {
-		return nil
-	}
-	for &name, i in object.libs[:object.nlibs] {
-		util.rz_str_ncpy(raw_data(libraries[i].name[:]), cstring(raw_data(name[:])), len(name))
-	}
-	libraries[object.nlibs].last = 1
-	return libraries
-}
-
-// Returns the entrypoint, nil if there is none.
-mach0_copy_entrypoint :: proc "contextless" (object: ^Mach0_Object($W)) -> ^Mach0_Address {
-	if !object.has_entrypoint {
-		return nil
-	}
-	entry := (^Mach0_Address)(util.calloc(1, size_of(Mach0_Address)))
-	if entry != nil {
-		entry^ = object.entrypoint
-	}
-	return entry
-}
-
 // The address of the segment with the header if the file is not relocatable,
 // otherwise 0.
 mach0_base_address :: proc "contextless" (object: ^Mach0_Object($W)) -> u64 {

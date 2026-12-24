@@ -806,16 +806,6 @@ mach0_parse_chained_pointers :: proc "contextless" (object: ^Mach0_Object($W), b
 	util.free(walk)
 }
 
-mach0_segment_has_chained_fixups :: proc "contextless" (object: ^Mach0_Object($W), index: uint) -> bool {
-	fixups := &object.chained_fixups
-	return(
-		index < uint(object.nsegs) &&
-		index < uint(fixups.starts_count) &&
-		fixups.starts != nil &&
-		fixups.starts[index] != nil \
-	)
-}
-
 // Writes the values of the pointers to the buffer. The binds are patched as
 // relocations.
 mach0_patch_chained_fixups :: proc "contextless" (object: ^Mach0_Object($W), output: ^util.Buffer) {

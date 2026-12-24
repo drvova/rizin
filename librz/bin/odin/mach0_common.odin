@@ -134,7 +134,6 @@ subtype_name :: proc "contextless" (subtypes: []Subtype, id: u32, unknown: cstri
 	return unknown
 }
 
-@(export)
 rz_mach0_platform_to_string :: proc "c" (platform: Mach0_Platform) -> cstring {
 	#partial switch platform {
 	case .Macos:
@@ -165,7 +164,6 @@ rz_mach0_platform_to_string :: proc "c" (platform: Mach0_Platform) -> cstring {
 	return "unknown"
 }
 
-@(export)
 rz_mach0_cputype_to_string :: proc "c" (cputype: Mach0_Cpu_Type) -> cstring {
 	#partial switch cputype {
 	case .Vax:
@@ -194,7 +192,6 @@ rz_mach0_cputype_to_string :: proc "c" (cputype: Mach0_Cpu_Type) -> cstring {
 	return "unknown"
 }
 
-@(export)
 rz_mach0_cpusubtype_tostring :: proc "c" (cputype: Mach0_Cpu_Type, cpusubtype: u32) -> cstring {
 	id := cpusubtype & SUBTYPE_ID
 	#partial switch cputype {
@@ -236,7 +233,6 @@ rz_mach0_cpusubtype_tostring :: proc "c" (cputype: Mach0_Cpu_Type, cpusubtype: u
 	return "Unknown cputype"
 }
 
-@(export)
 rz_mach0_build_version_tool_to_string :: proc "c" (tool: u32) -> cstring {
 	switch tool {
 	case 1:

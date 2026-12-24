@@ -243,7 +243,7 @@ mach0_get_segments :: proc "contextless" (
 	return (^util.Pointer_Vector)(util.rz_vector_clone(&object.sections_cache.v))
 }
 
-mach0_section_type_to_string :: proc "contextless" (type: u64) -> cstring {
+mach0_section_type_to_string :: proc "c" (type: u64) -> cstring {
 	if type <= u64(max(u8)) {
 		#partial switch Mach0_Section_Type(type) {
 		case .Regular:
@@ -295,7 +295,7 @@ attributes := [?]Attribute {
 }
 
 // The names in the list are constants.
-mach0_section_flags_to_list :: proc "contextless" (flags: u64) -> ^util.List {
+mach0_section_flags_to_list :: proc "c" (flags: u64) -> ^util.List {
 	list := util.rz_list_new()
 	for attribute in attributes {
 		if flags & attribute.flag != 0 {

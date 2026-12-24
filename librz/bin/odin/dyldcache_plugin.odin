@@ -7,15 +7,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	new_buf_64 :: proc(buffer: ^util.Buffer, options: ^Mach0_Options) -> ^Mach0_Object(u64) ---
-	mach0_free_64 :: proc(object: ^Mach0_Object(u64)) ---
-	opts_set_default_64 :: proc(options: ^Mach0_Options) ---
-	// Returns an array which belongs to the object, the last element has last set.
-	get_symbols_64 :: proc(object: ^Mach0_Object(u64)) -> [^]Mach0_Symbol ---
-}
-
 // The name of the virtual file with the decoded pointers.
 @(private = "file")
 REBASED_FILE_NAME :: "rebased"
@@ -39,11 +30,10 @@ open_image :: proc "contextless" (cache: ^Dyld_Cache, image: ^Dyld_Image) -> ^Ma
 	}
 	// The object has its own reference.
 	defer util.rz_buf_free(buffer)
-	options: Mach0_Options
-	opts_set_default_64(&options)
+	options := MACH0_DEFAULT_OPTIONS
 	options.header_at = image.header_at - image.hdr_offset
 	options.symbols_off = image.symbols_off
-	object := new_buf_64(buffer, &options)
+	object := mach0_new(u64, buffer, &options)
 	if object != nil {
 		object.user = cache
 		object.va2pa = va2pa
@@ -136,8 +126,8 @@ symbols_of_image :: proc "contextless" (
 	if object == nil {
 		return
 	}
-	defer mach0_free_64(object)
-	symbols := get_symbols_64(object)
+	defer mach0_release(object)
+	symbols := mach0_get_symbols(object)
 	if symbols == nil {
 		return
 	}
@@ -201,7 +191,7 @@ sections_of_image :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^D
 	if object == nil {
 		return
 	}
-	defer mach0_free_64(object)
+	defer mach0_release(object)
 	sections := cache_sections(object)
 	if sections == nil {
 		return
@@ -391,7 +381,7 @@ add_classes_of_image :: proc "contextless" (r: ^Class_Reader, image: ^Dyld_Image
 	if object == nil {
 		return false
 	}
-	defer mach0_free_64(object)
+	defer mach0_release(object)
 	sections := cache_sections(object)
 	if sections == nil {
 		return false
@@ -461,11 +451,11 @@ read_selector_base :: proc "contextless" (cache: ^Dyld_Cache, image: ^Dyld_Image
 	options := Mach0_Options {
 		header_at = image.header_at,
 	}
-	object := new_buf_64(cache.buf, &options)
+	object := mach0_new(u64, cache.buf, &options)
 	if object == nil {
 		return 0, false
 	}
-	defer mach0_free_64(object)
+	defer mach0_release(object)
 	sections := cache_sections(object)
 	if sections == nil {
 		return 0, false
