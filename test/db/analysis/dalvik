@@ -113,10 +113,10 @@ NAME=Resolve also exception paths found after gotos/returns
 FILE=apk://bins/dex/ade8bef0ac29fa363fc9afd958af0074478aef650adeb0318517b48bd996d5d5.apk
 CMDS=<<EOF
 aaa
-axg @ 0x800000021c
+axg @ sym.android.telephony.TelephonyManager.String_getDeviceId
 EOF
 EXPECT=<<EOF
-- 0x800000021c fcn 0x800000021c sym.android.telephony.TelephonyManager.String_getDeviceId
+- 0x8000000214 fcn 0x8000000214 sym.android.telephony.TelephonyManager.String_getDeviceId
   - 0x100018936 fcn 0x1000186b0 method.public.static.com.network.android.SmsReceiver.void_a_org.xmlpull.v1.XmlSerializer__java.io.StringWriter__android.content.Context
   - 0x1000186b0 fcn 0x1000186b0 method.public.static.com.network.android.SmsReceiver.void_a_org.xmlpull.v1.XmlSerializer__java.io.StringWriter__android.content.Context
     - 0x100025f78 fcn 0x100025f70 fcn.100025f70
