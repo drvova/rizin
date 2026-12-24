@@ -110,10 +110,10 @@ typedef struct zimage_marker_s {
 #define RISCV_ZIMAGE_MAGIC_OFFSET 0x30
 
 // clang-format off
-const ut8 marker_riscv_efi_compact[4] = { 0x4d, 0x5a, 0x81, 0xa0 };
-const ut8 marker_riscv_compact[6] = { 0x81, 0xa0, 0, 0, 0, 0 };
-const ut8 marker_riscv_non_compact[8] = { 0x6f, 0x00, 0x00, 0x04, 0, 0, 0, 0 };
-const ut8 marker_riscv_magic[12] = { 'R', 'I', 'S', 'C', 'V', 0, 0, 0, 'R', 'S', 'C', 5 };
+static const ut8 marker_riscv_efi_compact[4] = { 0x4d, 0x5a, 0x81, 0xa0 };
+static const ut8 marker_riscv_compact[6] = { 0x81, 0xa0, 0, 0, 0, 0 };
+static const ut8 marker_riscv_non_compact[8] = { 0x6f, 0x00, 0x00, 0x04, 0, 0, 0, 0 };
+static const ut8 marker_riscv_magic[12] = { 'R', 'I', 'S', 'C', 'V', 0, 0, 0, 'R', 'S', 'C', 5 };
 
 static const zimage_signature_t zimage_signature_riscv_efi_compact_5_9[] = {
 	{ marker_riscv_efi_compact, sizeof (marker_riscv_efi_compact), 0 },
@@ -204,13 +204,13 @@ static bool zimage_parse_riscv(zImage *image, RzBuffer *buf, ut64 off, bool big_
 #define ARM_ZIMAGE_MAGIC_TABLE_OFFSET 0x34
 
 // clang-format off
-const ut8 marker_arm32_mov_le[8] = { 0x00, 0x00, 0xa0, 0xe1, 0x00, 0x00, 0xa0, 0xe1 };
-const ut8 marker_arm32_magic_le[4] = { 0x18, 0x28, 0x6f, 0x01 };
-const ut8 marker_arm32_endianness_le[4] = { 1, 2, 3, 4 };
-const ut8 marker_arm32_mov_be[8] = { 0xe1, 0xa0, 0x00, 0x00, 0xe1, 0xa0, 0x00, 0x00 };
-const ut8 marker_arm32_magic_be[4] = { 0x01, 0x6f, 0x28, 0x18 };
-const ut8 marker_arm32_endianness_be[4] = { 4, 3, 2, 1 };
-const ut8 marker_arm32_magic_table[4] = { 0x45, 0x45, 0x45, 0x45 };
+static const ut8 marker_arm32_mov_le[8] = { 0x00, 0x00, 0xa0, 0xe1, 0x00, 0x00, 0xa0, 0xe1 };
+static const ut8 marker_arm32_magic_le[4] = { 0x18, 0x28, 0x6f, 0x01 };
+static const ut8 marker_arm32_endianness_le[4] = { 1, 2, 3, 4 };
+static const ut8 marker_arm32_mov_be[8] = { 0xe1, 0xa0, 0x00, 0x00, 0xe1, 0xa0, 0x00, 0x00 };
+static const ut8 marker_arm32_magic_be[4] = { 0x01, 0x6f, 0x28, 0x18 };
+static const ut8 marker_arm32_endianness_be[4] = { 4, 3, 2, 1 };
+static const ut8 marker_arm32_magic_table[4] = { 0x45, 0x45, 0x45, 0x45 };
 
 static const zimage_signature_t zimage_signature_arm32_le_4_14_plus[] = {
 	{ marker_arm32_mov_le, sizeof (marker_arm32_mov_le), 0 },
