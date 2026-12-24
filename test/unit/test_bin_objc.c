@@ -404,7 +404,9 @@ bool test_objc_relative_methods(void) {
 	macho_w32(&img.m, at, OFFSETS + 0x20 - at);
 	macho_w32(&img.m, at + 4, types - va(&img, at + 4));
 	macho_w32(&img.m, at + 8, CODE + 0x30 - (at + 8));
-	macho_w32(&img.m, at + 12, OFFSETS + 0x20 - (at + 12));
+	// the pointer is before the list
+	macho_wptr(&img.m, METHODS - 0x20, text(&img, "before"));
+	macho_w32(&img.m, at + 12, METHODS - 0x20 - (at + 12));
 	macho_w32(&img.m, at + 16, types - va(&img, at + 16));
 	// before the image
 	macho_w32(&img.m, at + 20, (ut32)-0x2000);
@@ -417,6 +419,7 @@ bool test_objc_relative_methods(void) {
 	mu_assert_streq(first->name, "small", "selector");
 	mu_assert_streq(first->rtype, "@", "type");
 	mu_assert_eq(first->vaddr, va(&img, CODE + 0x30), "implementation");
+	mu_assert_streq(second->name, "before", "negative offset of the selector");
 	mu_assert_eq(second->vaddr, va(&img, at + 20) - 0x2000, "negative offset");
 	parsed_fini(&p);
 	mu_end;

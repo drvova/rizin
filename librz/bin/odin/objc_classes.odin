@@ -950,7 +950,12 @@ add_classes_of_section :: proc "contextless" (
 ) -> bool {
 	unnamed_count: u64
 	for i := u64(0); i < section.size; i += size_of(W) {
-		if u32(section.size - i) < size_of(W) {
+		left := section.size - i
+		if kind == .Classes {
+			// Only the lower bits are checked for classes.
+			left &= u64(max(u32))
+		}
+		if left < size_of(W) {
 			log_error("Truncated classlist data\n" if kind == .Classes else "Truncated catlist data\n", "add_classes_of_section")
 			break
 		}

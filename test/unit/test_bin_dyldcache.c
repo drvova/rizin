@@ -274,6 +274,26 @@ bool test_dyldcache_images_and_accel(void) {
 	mu_end;
 }
 
+bool test_dyldcache_truncated_header(void) {
+	// the header of a sub-cache ends inside its first optional member
+	const ut32 at = FILE_SIZE - 0x9c;
+	ut8 *raw = malloc(FILE_SIZE);
+	init_cache(raw, DATA);
+	rz_write_le64(raw + 0x28, at);
+	memcpy(raw + at, "dyld_v1   arm64", 16);
+	rz_write_le32(raw + at + 0x10, 0x200);
+	rz_write_le32(raw + at + 0x98, 0x11223344);
+	RzDyldCache *cache = open_cache(raw, FILE_SIZE);
+	mu_assert_notnull(cache, "cache");
+	mu_assert_eq(cache->n_hdr, 2, "headers");
+	mu_assert_eq(cache->hdr[1].mappingOffset, 0x200 + at, "last header");
+	mu_assert_eq(cache->hdr[1].patchInfoAddr, 0, "a truncated member is not set");
+	mu_assert_eq(cache->hdr[1].patchInfoSize, 0, "missing member");
+	rz_dyldcache_free(cache);
+	free(raw);
+	mu_end;
+}
+
 bool test_dyldcache_local_symbols(void) {
 	ut8 *raw = malloc(FILE_SIZE);
 	init_cache(raw, DATA);
@@ -540,6 +560,7 @@ int all_tests() {
 	mu_run_test(test_dyldcache_rebase_before_data);
 	mu_run_test(test_dyldcache_slide_info_delta_mask);
 	mu_run_test(test_dyldcache_images_and_accel);
+	mu_run_test(test_dyldcache_truncated_header);
 	mu_run_test(test_dyldcache_local_symbols);
 	mu_run_test(test_dyldcache_filter);
 	mu_run_test(test_dyldcache_plugin);

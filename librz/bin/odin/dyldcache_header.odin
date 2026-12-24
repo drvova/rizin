@@ -37,12 +37,14 @@ Header_Reader :: struct {
 	end:    u64,
 }
 
-// Read the next member if the header has it.
+// Read the next member if the header has it. value is not changed if it is truncated.
 @(private = "file")
 take :: #force_inline proc "contextless" (r: ^Header_Reader, value: ^$T) -> bool {
-	if r.cursor + size_of(T) > r.end || !cache_read(r.buffer, r.cursor, value) {
+	data: T
+	if r.cursor + size_of(T) > r.end || !cache_read(r.buffer, r.cursor, &data) {
 		return false
 	}
+	value^ = data
 	r.cursor += size_of(T)
 	return true
 }
@@ -88,7 +90,11 @@ read_optional_members :: proc "contextless" (r: ^Header_Reader, header: ^Dyld_Ca
 	take(r, &header.swift_opts_size) or_return
 	take(r, &header.sub_cache_array_offset) or_return
 	take(r, &header.sub_cache_array_count) or_return
-	take(r, &header.symbol_file_uuid) or_return
+	// The start of a truncated one is kept.
+	if r.cursor + size_of(header.symbol_file_uuid) > r.end || !cache_read(r.buffer, r.cursor, &header.symbol_file_uuid) {
+		return false
+	}
+	r.cursor += size_of(header.symbol_file_uuid)
 	take(r, &header.rosetta_read_only_address) or_return
 	take(r, &header.rosetta_read_only_size) or_return
 	take(r, &header.rosetta_read_write_address) or_return
