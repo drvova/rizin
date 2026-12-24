@@ -127,7 +127,7 @@ rz_analysis_op :: proc "c" (
 	}
 	rz_analysis_op_init(op)
 	length := c.int(min(size, 2))
-	if analysis.cur != nil && analysis.cur.op != nil {
+	if size > 0 && analysis.cur != nil && analysis.cur.op != nil {
 		// The bits can depend on the address, because of ARM and Thumb. The core may
 		// select another plugin here.
 		if analysis.coreb.archbits != nil {
