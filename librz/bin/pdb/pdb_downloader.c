@@ -8,6 +8,63 @@
 #include <rz_socket.h>
 #include "pdb_downloader.h"
 
+/**
+ * Whether \p name, which can come from an untrusted file, is the name of one file or directory.
+ */
+static bool is_path_component(const char *name) {
+	return RZ_STR_ISNOTEMPTY(name) && !strpbrk(name, "/\\") && strcmp(name, ".") && strcmp(name, "..");
+}
+
+/**
+ * Encodes all bytes which are special somewhere in a URL or in the HTTP request.
+ */
+static char *encode_url_component(const char *name) {
+	RzStrBuf encoded;
+	rz_strbuf_init(&encoded);
+	for (const char *p = name; *p; p++) {
+		const ut8 c = *p;
+		if (IS_ALPHANUM(c) || strchr("-._~", c)) {
+			rz_strbuf_append_n(&encoded, p, 1);
+		} else {
+			rz_strbuf_appendf(&encoded, "%%%02X", c);
+		}
+	}
+	return rz_strbuf_drain_nofree(&encoded);
+}
+
+static char *http_get(const SPDBDownloaderOpt *opt, const char *file, int *len) {
+	char *name = encode_url_component(opt->dbg_file);
+	char *guid = encode_url_component(opt->guid);
+	char *encoded_file = encode_url_component(file);
+	char *url = rz_str_newf("%s/%s/%s/%s", opt->symbol_server, name, guid, encoded_file);
+	int code = 0;
+	*len = 0;
+	char *data = rz_socket_http_get(url, &code, len);
+	free(name);
+	free(guid);
+	free(encoded_file);
+	free(url);
+	if (code != 200 || !*len || RZ_STR_ISEMPTY(data)) {
+		free(data);
+		return NULL;
+	}
+	return data;
+}
+
+static bool write_file(const char *path, const char *data, size_t len) {
+	FILE *f = fopen(path, "wb");
+	if (!f) {
+		return false;
+	}
+	const bool written = fwrite(data, sizeof(char), len, f) == len;
+	if (fclose(f) || !written) {
+		// Otherwise the next download takes it for a complete one
+		rz_file_rm(path);
+		return false;
+	}
+	return true;
+}
+
 static bool download_and_write(SPDBDownloaderOpt *opt, const char *file) {
 	char *dir = rz_str_newf("%s%s%s%s%s",
 		opt->symbol_store_path, RZ_SYS_DIR,
@@ -18,18 +75,18 @@ static bool download_and_write(SPDBDownloaderOpt *opt, const char *file) {
 		return false;
 	}
 	char *path = rz_str_newf("%s%s%s", dir, RZ_SYS_DIR, opt->dbg_file);
+	free(dir);
 	if (rz_file_exists(path)) {
-		free(dir);
 		free(path);
 		return true;
 	}
-	char *url = rz_str_newf("%s/%s/%s/%s", opt->symbol_server, opt->dbg_file, opt->guid, file);
 #if __WINDOWS__
-	if (rz_str_startswith(url, "\\\\")) { // Network path
-		wchar_t *origin = rz_utf8_to_utf16(url);
+	if (rz_str_startswith(opt->symbol_server, "\\\\")) { // Network path
+		char *source = rz_str_newf("%s/%s/%s/%s", opt->symbol_server, opt->dbg_file, opt->guid, file);
+		wchar_t *origin = rz_utf8_to_utf16(source);
 		wchar_t *dest = rz_utf8_to_utf16(path);
 		BOOL ret = CopyFileW(origin, dest, FALSE);
-		free(dir);
+		free(source);
 		free(path);
 		free(origin);
 		free(dest);
@@ -37,23 +94,11 @@ static bool download_and_write(SPDBDownloaderOpt *opt, const char *file) {
 	}
 #endif
 	int len;
-	char *file_buf = rz_socket_http_get(url, NULL, &len);
-	free(url);
-	if (!len || RZ_STR_ISEMPTY(file_buf)) {
-		free(dir);
-		free(file_buf);
-		free(path);
-		return false;
-	}
-	FILE *f = fopen(path, "wb");
-	if (f) {
-		fwrite(file_buf, sizeof(char), (size_t)len, f);
-		fclose(f);
-	}
-	free(dir);
+	char *data = http_get(opt, file, &len);
+	const bool written = data && write_file(path, data, len);
+	free(data);
 	free(path);
-	free(file_buf);
-	return true;
+	return written;
 }
 
 static char *download(struct SPDBDownloader *pd) {
@@ -220,6 +265,13 @@ RZ_API int rz_bin_pdb_download(RZ_NONNULL RzBin *bin, RZ_NULLABLE PJ *pj, int is
  */
 RZ_API RZ_OWN char *rz_bin_symserver_download(RZ_NONNULL const SPDBDownloaderOpt *options) {
 	rz_return_val_if_fail(options, NULL);
+	if (RZ_STR_ISEMPTY(options->dbg_file) || !options->symbol_server) {
+		return NULL;
+	}
+	if (!is_path_component(options->dbg_file) || !is_path_component(options->guid)) {
+		RZ_LOG_ERROR("Refusing to download a file with an invalid name\n");
+		return NULL;
+	}
 	SPDBDownloader downloader;
 	SPDBDownloaderOpt opt = *options;
 	char *path = NULL;
