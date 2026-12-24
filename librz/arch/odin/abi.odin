@@ -11,8 +11,8 @@
 // has the constants and the inline functions of the same headers.
 package rz_arch
 
-import "core:c"
 import flag "rz:flag/odin"
+import util "rz:util/odin"
 
 when ODIN_OS != .Linux {
 	#panic("rz_arch is only ported for Linux")
@@ -102,7 +102,7 @@ Flag_Get_At :: proc "c" (flags: ^flag.Flag, addr: u64) -> ^flag.Flag_Item
 Flag_Set :: proc "c" (flags: ^flag.Flag, name: cstring, addr: u64, size: u32) -> ^flag.Flag_Item
 
 // Mirrors SdbForeachCallback.
-Sdb_Foreach :: proc "c" (user: rawptr, key, value: cstring) -> c.bool
+Sdb_Foreach :: util.SdbKv_Callback
 
 is_block_containing :: #force_inline proc "contextless" (block: ^Analysis_Block, addr: u64) -> bool {
 	return addr >= block.addr && addr < block.addr + block.size
