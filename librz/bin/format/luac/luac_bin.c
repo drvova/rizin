@@ -112,16 +112,6 @@ void luac_build_info_free(LuacBinInfo *bin_info) {
 	free(bin_info);
 }
 
-static void free_line_nums(RzBinSourceLineSample *ln) {
-	if (!ln) {
-		return;
-	}
-	if (ln->file) {
-		RZ_FREE(ln->file);
-	}
-	RZ_FREE(ln);
-}
-
 LuacBinInfo *luac_build_info(RZ_NONNULL LuaProto *proto) {
 	if (!proto) {
 		RZ_LOG_ERROR("Invalid luac file\n");
@@ -138,7 +128,7 @@ LuacBinInfo *luac_build_info(RZ_NONNULL LuaProto *proto) {
 	ret->entry_vec = rz_pvector_new((RzPVectorFree)free);
 	ret->symbol_list = rz_list_newf((RzListFree)rz_bin_symbol_free);
 	ret->section_vec = rz_pvector_new((RzPVectorFree)free_rz_section);
-	ret->line_nums_vec = rz_pvector_new((RzPVectorFree)free_line_nums);
+	ret->line_nums_vec = rz_pvector_new((RzPVectorFree)free);
 	ret->string_list = rz_list_newf((RzListFree)free_rz_string);
 
 	if (!(ret->protos_vec && ret->all_const_vec && ret->entry_vec && ret->symbol_list &&
@@ -215,7 +205,7 @@ void _luac_build_info(LuaProto *proto, LuacBinInfo *info) {
 		new_line_sample->address = line_info_entry->offset;
 		new_line_sample->column = 0;
 		new_line_sample->line = line_info_entry->info_data;
-		new_line_sample->file = rz_str_dup((const char *)proto->proto_name);
+		new_line_sample->file = (const char *)proto->proto_name;
 		rz_pvector_push(info->line_nums_vec, new_line_sample);
 	}
 

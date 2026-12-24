@@ -673,6 +673,45 @@ static bool test_luac_absolute_lines(void) {
 	mu_end;
 }
 
+/** The lines share the name, a copy for each would take the square of the file size */
+static bool test_luac_shared_source(void) {
+	RzBin *bin = new_bin();
+	const ut32 lines[] = { 1, 2, 3 };
+	for (ut8 minor = 1; minor <= 5; minor++) {
+		Writer w = start_lua(minor);
+		put_function_start(&w, "@m", 0);
+		put_code(&w, 3);
+		put_int(&w, 0);
+		if (minor > 2) {
+			put_int(&w, 0);
+		}
+		put_int(&w, 0);
+		if (minor == 2) {
+			put_int(&w, 0);
+		}
+		if (minor == 2 || minor == 5) {
+			put_string(&w, "@m");
+		}
+		put_lines(&w, lines, 3, 0);
+		put_int(&w, 0);
+		put_int(&w, 0);
+		RzBinFile *bf = open_data(bin, &w, w.len);
+		mu_assert_notnull(bf, "valid file");
+		const LuacBinInfo *info = bf->o->bin_obj;
+		mu_assert_eq(rz_pvector_len(info->line_nums_vec), 3, "lines");
+		void **it;
+		rz_pvector_foreach (info->line_nums_vec, it) {
+			const RzBinSourceLineSample *sample = *it;
+			mu_assert_streq(sample->file, "@m", "source");
+			mu_assert_ptreq(sample->file, info->proto->proto_name, "the name belongs to the function");
+		}
+		rz_bin_file_delete(bin, bf);
+		free(w.data);
+	}
+	free_bin(bin);
+	mu_end;
+}
+
 /** The number of a repeated string does not fit into 7 bits, integers are between the strings */
 static bool test_luac_repeated_strings(void) {
 	RzBin *bin = new_bin();
@@ -1165,6 +1204,7 @@ static int all_tests(void) {
 	mu_run_test(test_luac_stripped);
 	mu_run_test(test_luac_long_string);
 	mu_run_test(test_luac_absolute_lines);
+	mu_run_test(test_luac_shared_source);
 	mu_run_test(test_luac_repeated_strings);
 	mu_run_test(test_luac_repeated_strings_limit);
 	mu_run_test(test_luac_nesting);
