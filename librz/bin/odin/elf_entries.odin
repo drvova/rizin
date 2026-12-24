@@ -26,8 +26,7 @@ new_address :: proc "contextless" (object: ^Elf_Object($A, $P, $S), paddr, vaddr
 }
 
 // The address is the offset if this part of the file is not loaded.
-@(private = "file")
-new_address_of_offset :: proc "contextless" (object: ^Elf_Object($A, $P, $S), offset: u64) -> ^Bin_Addr {
+elf_new_address_of_offset :: proc "contextless" (object: ^Elf_Object($A, $P, $S), offset: u64) -> ^Bin_Addr {
 	address := elf_offset_to_address(object, offset)
 	return new_address(object, offset, address if address != max(u64) else offset)
 }
@@ -44,7 +43,7 @@ elf_new_special_address :: proc "contextless" (object: ^Elf_Object($A, $P, $S), 
 	case .Fini:
 		offset = elf_dynamic_function_offset(object, DT_FINI)
 	}
-	return new_address_of_offset(object, offset) if offset != max(u64) else nil
+	return elf_new_address_of_offset(object, offset) if offset != max(u64) else nil
 }
 
 @(private = "file")
@@ -233,7 +232,7 @@ add_program_entry :: proc "contextless" (object: ^Elf_Object($A, $P, $S), entrie
 	if offset == max(u64) {
 		return
 	}
-	entry := new_address_of_offset(object, offset)
+	entry := elf_new_address_of_offset(object, offset)
 	if entry == nil {
 		return
 	}
@@ -260,7 +259,7 @@ add_java_entry :: proc "contextless" (object: ^Elf_Object($A, $P, $S), entries: 
 		   !util.rz_str_endswith(symbol.name, "_init") {
 			continue
 		}
-		if entry := new_address_of_offset(object, symbol.paddr); entry != nil {
+		if entry := elf_new_address_of_offset(object, symbol.paddr); entry != nil {
 			entry.type = c.int(Bin_Entry_Type.Init)
 			if !append_pointer(entries, entry) {
 				util.free(entry)
@@ -282,10 +281,4 @@ elf_new_entries :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> ^util
 	add_array(object, entries, DT_INIT_ARRAY, DT_INIT_ARRAYSZ, .Init)
 	add_array(object, entries, DT_FINI_ARRAY, DT_FINI_ARRAYSZ, .Fini)
 	return entries
-}
-
-// Used for the segments of MDT files.
-@(export)
-elf_addr_new_from_paddr :: proc "c" (object: ^Elf32_Object, paddr: u64) -> ^Bin_Addr {
-	return new_address_of_offset(object, paddr)
 }

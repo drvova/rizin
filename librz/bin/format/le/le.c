@@ -35,6 +35,9 @@
 #include <rz_types.h>
 #include <sdbht.h>
 
+// [1] 3.2 only knows pages of 4 KiB. Offsets in a fixup and in an unpacked page have 12 bits.
+#define LE_MAX_PAGE_SIZE 0x10000
+
 #define CHECK(expr) \
 	if (!(expr)) { \
 		goto fail_cleanup; \
@@ -157,12 +160,9 @@ static ut32 le_obj_perm(LE_object *obj) {
 static ut64 le_vaddr_to_paddr(rz_bin_le_obj_t *bin, ut32 vaddr) {
 	LE_map *m;
 	rz_vector_foreach (bin->le_maps, m) {
-		if (m->vaddr <= vaddr && vaddr <= m->vaddr + m->vsize) {
-			if (vaddr > m->vaddr + m->size) {
-				return 0;
-			} else {
-				return m->paddr + (vaddr - m->vaddr);
-			}
+		const ut32 offset = vaddr - m->vaddr;
+		if (vaddr >= m->vaddr && offset < m->vsize) {
+			return offset < m->size ? m->paddr + offset : 0;
 		}
 	}
 	return 0;
@@ -205,10 +205,11 @@ static RZ_BORROW RzBinImport *le_add_bin_import(rz_bin_le_obj_t *bin, const LE_i
 		rz_bin_import_free(import);
 		return NULL;
 	}
-	const char *libname = "";
+	const char *libname = NULL;
 	if (le_imp->mod_ord - 1 < rz_pvector_len(bin->imp_mod_names)) {
 		libname = rz_pvector_at(bin->imp_mod_names, le_imp->mod_ord - 1);
 	}
+	libname = rz_str_get(libname); // the name of a module can be empty
 	if (le_imp->proc_name) {
 		CHECK(import->name = rz_str_newf("%s_%s", libname, le_imp->proc_name));
 	} else {
@@ -426,6 +427,8 @@ static ut32 le_reloc_size(LE_reloc *reloc) {
  *  - An MZ stub followed by an LE executbale (MZ-LE).
  *  - A DOS extender bound executable typical for DOS protected mode software (MZ-BW-MZ-LE).
  *
+ * Every header must be behind the previous one, so the search ends at the end of the file.
+ *
  * Header search is implemented after the code in [3]
  **/
 static bool le_get_header_offset(RzBuffer *b, ut64 *mz_off, ut64 *le_off) {
@@ -466,7 +469,11 @@ static bool le_get_header_offset(RzBuffer *b, ut64 *mz_off, ut64 *le_off) {
 				!rz_buf_read_le16_at(b, pos + 4, &page_count)) {
 				break;
 			}
-			pos += ((ut64)page_count - is_mz) * 512 + last_page_bytes;
+			const ut64 next = pos + ((ut64)page_count - is_mz) * 512 + last_page_bytes;
+			if (next <= pos) {
+				break; // there is nothing behind this header
+			}
+			pos = next;
 			continue;
 		}
 		break;
@@ -668,6 +675,11 @@ static RZ_OWN RzVector /*<LE_entry>*/ *le_load_entries(rz_bin_le_obj_t *bin) {
 		ut8 entry_type;
 		CHECK(rz_buf_read8_offset(bin->buf, &offset, &entry_type));
 		ut8 type = entry_type & ~E_PARAM_TYPING_PRESENT;
+		if (rz_vector_len(entries) + entry_count > UT16_MAX) {
+			RZ_LOG_WARN("LE: entry table is longer than the largest ordinal, skipping the "
+				    "remainder of the table.\n");
+			break;
+		}
 		rz_vector_reserve(entries, rz_vector_len(entries) + entry_count);
 
 		switch (type) {
@@ -701,9 +713,10 @@ static RZ_OWN RzVector /*<LE_entry>*/ *le_load_entries(rz_bin_le_obj_t *bin) {
 	LE_header *h = bin->header;
 	ut64 offset_beg[2] = { bin->le_off + h->restab, bin->mz_off + h->nrestab };
 	ut64 offset_end[2] = { bin->le_off + h->enttab, bin->mz_off + h->nrestab + h->cbnrestab };
+	const ut64 size = rz_buf_size(bin->buf); // reads behind it can succeed, for example in a sparse buffer
 	for (ut32 i = 0; i < 2; i++) {
 		ut64 off = offset_beg[i], end = offset_end[i];
-		while (off + 1 <= end) {
+		while (off + 1 <= end && off < size) {
 			if (!le_read_len_str_offset(bin->buf, &off, &name)) {
 				break;
 			}
@@ -738,6 +751,44 @@ static RZ_OWN RzVector /*<LE_entry>*/ *le_load_entries(rz_bin_le_obj_t *bin) {
 	return entries;
 }
 
+/**
+ * \brief Check whether the pages of the objects are in the page table.
+ *
+ * A page belongs to one object only. Objects can't have more pages than the table, otherwise a
+ * small file could describe a huge number of maps.
+ **/
+static bool le_check_object_pages(rz_bin_le_obj_t *bin) {
+	LE_header *h = bin->header;
+	if (h->pagesize > LE_MAX_PAGE_SIZE) {
+		RZ_LOG_ERROR("LE: unsupported page size 0x%x.\n", h->pagesize);
+		return false;
+	}
+	ut64 pages = 0;
+	for (ut32 oi = 0; oi < h->objcnt; oi++) {
+		LE_object *obj = &bin->objects[oi];
+		if (!obj->page_tbl_entries) {
+			continue;
+		}
+		const ut64 end = (ut64)(ut32)(obj->page_tbl_idx - 1) + obj->page_tbl_entries;
+		if (end > h->mpages) {
+			RZ_LOG_ERROR("LE: object #%u page table entry index %" PFMT64u " is out "
+				     "of range.\n",
+				oi + 1, end);
+			return false;
+		}
+		if ((ut64)obj->page_tbl_entries * h->pagesize > UT32_MAX) {
+			RZ_LOG_ERROR("LE: object #%u does not fit into 32 bits.\n", oi + 1);
+			return false;
+		}
+		pages += obj->page_tbl_entries;
+	}
+	if (pages > h->mpages) {
+		RZ_LOG_ERROR("LE: objects have more pages than the page table.\n");
+		return false;
+	}
+	return true;
+}
+
 // Loading page map, see [1] 3.5 Object Page Table
 static RZ_OWN LE_page *le_load_pages(rz_bin_le_obj_t *bin) {
 	LE_header *h = bin->header;
@@ -748,7 +799,8 @@ static RZ_OWN LE_page *le_load_pages(rz_bin_le_obj_t *bin) {
 		free(le_pages);
 		return NULL;
 	}
-	CHECK(le_pages = calloc(h->mpages, sizeof(LE_header)));
+	CHECK(le_check_object_pages(bin));
+	CHECK(le_pages = calloc(h->mpages, sizeof(LE_page)));
 
 	LE_page *page = le_pages;
 	for (ut32 page_i = 0; page_i < h->mpages; page_i++, page++) {
@@ -779,7 +831,7 @@ static RZ_OWN LE_page *le_load_pages(rz_bin_le_obj_t *bin) {
 			CHECK(rz_buf_read_le32_offset(bin->buf, &offset, &page_offset));
 			CHECK(rz_buf_read_le16_offset(bin->buf, &offset, &page_size));
 			CHECK(rz_buf_read_le16_offset(bin->buf, &offset, &page_flags));
-			ut32 off = page_offset << h->pageshift;
+			ut32 off = h->pageshift < 32 ? page_offset << h->pageshift : 0;
 			switch (page_flags) {
 			case PAGE_LEGAL:
 				page->paddr = bin->mz_off + h->datapage + off;
@@ -791,9 +843,9 @@ static RZ_OWN LE_page *le_load_pages(rz_bin_le_obj_t *bin) {
 			case PAGE_INVALID:
 			case PAGE_RANGE:
 			default:
-				page_flags = PAGE_ZEROED;
 				RZ_LOG_WARN("LE: unsupported LX page flags 0x%04x for page #%d.\n",
 					page_flags, page_i + 1);
+				page_flags = PAGE_ZEROED;
 			case PAGE_ZEROED:
 				break;
 			}
@@ -806,30 +858,19 @@ static RZ_OWN LE_page *le_load_pages(rz_bin_le_obj_t *bin) {
 	for (ut32 oi = 0; oi < h->objcnt; oi++) {
 		LE_object *obj = &bin->objects[oi];
 		ut32 voff = 0;
-		LE_page *page = &le_pages[obj->page_tbl_idx - 1];
-		for (ut32 i = 0; i < obj->page_tbl_entries; i++, page++) {
-			unsigned int pi = (obj->page_tbl_idx - 1) + i;
-			if (pi >= h->mpages) {
-				RZ_LOG_ERROR("LE: object #%u page table entry index %u is out "
-					     "of range.\n",
-					oi + 1, pi + 1);
-				goto fail_cleanup;
-			}
+		for (ut32 i = 0; i < obj->page_tbl_entries; i++) {
+			LE_page *page = &le_pages[obj->page_tbl_idx - 1 + i];
 			page->obj_num = oi + 1;
 			page->vaddr = obj->reloc_base_addr + voff;
 			page->vsize = h->pagesize;
 			voff += h->pagesize;
 		}
-		if (voff > obj->virtual_size) {
-			ut32 extra = voff - obj->virtual_size;
-			if (extra < h->pagesize) {
-				page->vsize -= extra;
-			} else {
-				RZ_LOG_WARN("LE: object #%u vsize is smaller than the sum of its "
-					    "pages 0x%x < 0x%x, object has been extended.\n",
-					oi + 1, obj->virtual_size, voff);
-				obj->virtual_size = voff;
-			}
+		// The last page is mapped completely, even if the object ends inside of it.
+		if (voff > obj->virtual_size && voff - obj->virtual_size >= h->pagesize) {
+			RZ_LOG_WARN("LE: object #%u vsize is smaller than the sum of its "
+				    "pages 0x%x < 0x%x, object has been extended.\n",
+				oi + 1, obj->virtual_size, voff);
+			obj->virtual_size = voff;
 		}
 	}
 
@@ -877,15 +918,15 @@ static void le_unpack_iterated(rz_bin_le_obj_t *bin, ut8 *out, ut32 out_size, LE
 		ut8 *pattern = out;
 		out += len;
 		out_size -= len;
-		for (ut32 i = 1; i < reps; i++) {
-			memcpy(out, pattern, RZ_MIN(out_size, len));
+		for (ut32 i = 1; i < reps && len; i++) {
 			if (out_size < len) {
-				break;
+				memcpy(out, pattern, out_size);
+				return;
 			}
+			memcpy(out, pattern, len);
 			out += len;
 			out_size -= len;
 		}
-		break;
 	}
 }
 
@@ -914,7 +955,7 @@ static void le_unpack_compressed(rz_bin_le_obj_t *bin, ut8 *out, ut32 out_size, 
 
 // appends N bytes at *(out - backstep) to *out, ranges can overlap!
 #define DUP(backstep, N) \
-	CHECK(out_size_total - out_size >= backstep); \
+	CHECK(out_size_total - out_size >= backstep && (N) <= out_size); \
 	for (ut32 i = (N); i; i--, out++, out_size--) { \
 		*out = *(out - backstep); \
 	}
@@ -993,6 +1034,9 @@ static bool le_add_map(RzVector /*<LE_map>*/ *le_maps, LE_map *map, LE_page *pag
 	bool merge_virtual = prev_ok && !map->is_physical;
 	bool merge_physical = prev_ok && map->is_physical && prev->paddr + prev->size == map->paddr;
 	if (merge_virtual || merge_physical) {
+		if (merge_virtual && map->size) {
+			prev->size = prev->vsize; // zero filled remainder of the page before this one
+		}
 		prev->size += map->size;
 		prev->vsize += map->vsize;
 	} else {
@@ -1023,12 +1067,6 @@ static RzVector /*<LE_map>*/ *le_create_maps(rz_bin_le_obj_t *bin) {
 		size_t len_before = rz_vector_len(le_maps);
 		ut32 beg = obj->page_tbl_idx - 1, end = beg + obj->page_tbl_entries;
 		for (ut32 pi = beg; pi != end; pi++) {
-			if (pi >= h->mpages) {
-				RZ_LOG_ERROR("LE: object #%u page table entry index %u is out "
-					     "of range.\n",
-					oi + 1, pi + 1);
-				goto fail_cleanup;
-			}
 			LE_page *page = &bin->le_pages[pi];
 			m.first_page_num = pi + 1;
 			if (page->type == PAGE_LEGAL) {
@@ -1109,7 +1147,9 @@ static RzVector /*<LE_map>*/ *le_create_maps(rz_bin_le_obj_t *bin) {
 		ut32 offset = 0;
 		for (ut32 pi = m->first_page_num - 1; pi < bin->header->mpages; pi++) {
 			LE_page *page = &bin->le_pages[pi];
-			if (page->le_map_num - 1 != m - (LE_map *)rz_vector_head(le_maps)) {
+			// The data of the first page can be in the physical map before this one.
+			if (pi != m->first_page_num - 1 &&
+				page->le_map_num - 1 != m - (LE_map *)rz_vector_head(le_maps)) {
 				break;
 			}
 			ut32 size = page->vsize;
@@ -1157,7 +1197,8 @@ static RZ_OWN RzPVector /*<char *>*/ *le_load_import_mod_names(rz_bin_le_obj_t *
 		return NULL;
 	}
 	ut64 off = bin->le_off + bin->header->impmod;
-	for (ut32 i = 0; i < bin->header->impmodcnt; i++) {
+	const ut64 size = rz_buf_size(bin->buf);
+	for (ut32 i = 0; i < bin->header->impmodcnt && off < size; i++) {
 		if (!le_read_len_str_offset(bin->buf, &off, &modname)) {
 			break;
 		}
@@ -1167,10 +1208,66 @@ static RZ_OWN RzPVector /*<char *>*/ *le_load_import_mod_names(rz_bin_le_obj_t *
 	return names;
 }
 
+/**
+ * \brief Provide a buffer for the zero filled end of an object, so that relocations can be patched there.
+ * \param map_index Index of the last map of the object
+ * \param end Address behind the last patched byte
+ *
+ * The bytes behind the data of a physical map belong to something else in the file. Such a map is
+ * split, and the maps after it move by one.
+ **/
+static bool le_extend_object(rz_bin_le_obj_t *bin, ut32 map_index, ut32 end) {
+	LE_map *m = rz_vector_index_ptr(bin->le_maps, map_index);
+	if (end <= m->vaddr || end - m->vaddr <= m->size) {
+		return true;
+	}
+	if (m->is_physical) {
+		LE_map rest = {
+			.vaddr = m->vaddr + m->size,
+			.vsize = m->vsize - m->size,
+			.obj_num = m->obj_num,
+			.first_page_num = m->first_page_num,
+			.is_obj_last = true,
+		};
+		rest.vfile_name = rz_str_newf("obj%d-virtual%u", m->obj_num, (ut32)rz_vector_len(bin->le_maps) + 1);
+		if (!rest.vfile_name || !rz_vector_insert(bin->le_maps, map_index + 1, &rest)) {
+			free(rest.vfile_name);
+			return false;
+		}
+		m = rz_vector_index_ptr(bin->le_maps, map_index);
+		m->vsize = m->size;
+		m->is_obj_last = false;
+		for (ut32 pi = 0; pi < bin->header->mpages; pi++) {
+			LE_page *page = &bin->le_pages[pi];
+			if (page->le_map_num > map_index + 1) {
+				page->le_map_num++;
+			}
+		}
+		m++;
+	}
+	const ut32 size = end - m->vaddr;
+	ut8 *data = RZ_NEWS0(ut8, size);
+	RzBuffer *buf = data ? rz_buf_new_with_pointers(data, size, false) : NULL;
+	if (!buf) {
+		free(data);
+		return false;
+	}
+	if (m->vfile_buf_data) {
+		memcpy(data, m->vfile_buf_data, m->size);
+	}
+	rz_buf_free(m->vfile_buf);
+	free(m->vfile_buf_data);
+	m->vfile_buf = buf;
+	m->vfile_buf_data = data;
+	m->size = size;
+	m->vsize = RZ_MAX(m->vsize, size);
+	return true;
+}
+
 static bool le_patch_relocs(rz_bin_le_obj_t *bin) {
 	// possibly resize vfiles
 	ut32 *max_vaddr = NULL;
-	LE_map **last_map = NULL;
+	ut32 *last_map = NULL;
 	if (false) {
 	fail_cleanup:
 		free(max_vaddr);
@@ -1178,11 +1275,12 @@ static bool le_patch_relocs(rz_bin_le_obj_t *bin) {
 		return false;
 	}
 
-	// mark last map for each object
-	CHECK(last_map = RZ_NEWS0(LE_map *, bin->header->objcnt));
+	// index of the last map for each object
+	CHECK(last_map = RZ_NEWS0(ut32, bin->header->objcnt));
 	LE_map *m;
+	ut32 map_index = 0;
 	rz_vector_foreach (bin->le_maps, m) {
-		last_map[m->obj_num - 1] = m;
+		last_map[m->obj_num - 1] = map_index++;
 	}
 
 	// search maximum vaddr patched by relocs for each object
@@ -1201,18 +1299,9 @@ static bool le_patch_relocs(rz_bin_le_obj_t *bin) {
 	}
 
 	// extending allocated parts of objects to allow patching virtual region
-	for (ut32 oi = 0; oi < bin->header->objcnt; oi++) {
-		m = last_map[oi];
-		if (max_vaddr[oi] > m->vaddr + m->size) {
-			ut32 sz = max_vaddr[oi] - m->vaddr;
-
-			// without tmp realloc failure would result in a leak
-			ut8 *tmp = realloc(m->vfile_buf_data, sz);
-			CHECK(m->vfile_buf_data = tmp);
-			rz_buf_free(m->vfile_buf);
-			CHECK(m->vfile_buf = rz_buf_new_with_pointers(tmp, sz, false));
-			m->size = sz;
-		}
+	// backwards, because this can move the maps of the objects behind it
+	for (ut32 oi = bin->header->objcnt; oi > 0; oi--) {
+		CHECK(le_extend_object(bin, last_map[oi - 1], max_vaddr[oi - 1]));
 	}
 
 	RZ_FREE(max_vaddr);
@@ -1308,7 +1397,12 @@ static bool le_append_fixup(rz_bin_le_obj_t *bin, LE_reloc *reloc, RzList /*<LE_
 	return false;
 }
 
-static bool le_load_fixup_record(rz_bin_le_obj_t *bin, RzList /*<LE_reloc *>*/ *relocs_out, ut32 page_i, ut64 *offset, ut64 offset_end) {
+/**
+ * \brief Append the fixups of a record.
+ * \param chain_links Number of links which the chains of the page can still have
+ **/
+static bool le_load_fixup_record(rz_bin_le_obj_t *bin, RzList /*<LE_reloc *>*/ *relocs_out, ut32 page_i,
+	ut64 *offset, ut64 offset_end, ut32 *chain_links) {
 	LE_header *h = bin->header;
 	ut64 start_offset = *offset;
 	if (false) {
@@ -1453,8 +1547,8 @@ static bool le_load_fixup_record(rz_bin_le_obj_t *bin, RzList /*<LE_reloc *>*/ *
 		bool is_chain = trg_flags & F_TARGET_CHAIN;
 		if (is_chain) {
 			ut64 start_paddr = cur_page->paddr + src_off;
-			for (ut32 cnt = 0; src_off != 0xFFF; cnt++) {
-				if (src_off < 0 || src_off + 4 > h->pagesize || cnt > h->pagesize) {
+			while (src_off != 0xFFF) {
+				if (src_off < 0 || src_off + 4 > h->pagesize || !*chain_links) {
 					RZ_LOG_WARN("LE: malformed or circular fixup chain at 0x%" PFMT64x ".\n",
 						start_paddr);
 					while (rz_list_tail(relocs_out) != prev_tail) {
@@ -1467,6 +1561,7 @@ static bool le_load_fixup_record(rz_bin_le_obj_t *bin, RzList /*<LE_reloc *>*/ *
 					ut32 fixupinfo;
 					ut8 buf[4];
 				} u = { .fixupinfo = 0 };
+				(*chain_links)--;
 				CHECK(page_read(bin, cur_page, cur_page->vaddr + src_off, u.buf, 4));
 				rel.target_vaddr = target_base_vaddr + (u.fixupinfo & 0xFFFFF);
 				rel.src_off = src_off;
@@ -1491,13 +1586,22 @@ static RZ_OWN RzList /*<LE_reloc *>*/ *le_load_relocs(rz_bin_le_obj_t *bin) {
 	if (!relocs) {
 		return NULL;
 	}
+	// Every record belongs to one page, so all of them together are not larger than the file.
+	ut64 left = rz_buf_size(bin->buf);
 	for (ut32 pi = 0; pi < bin->header->mpages; pi++) {
 		LE_page *page = &bin->le_pages[pi];
 		ut64 off = page->fixup_page_start, end = page->fixup_page_end;
+		ut32 chain_links = bin->header->pagesize / sizeof(ut32); // links can't overlap
 		while (off < end) {
-			if (!le_load_fixup_record(bin, relocs, pi, &off, end)) {
+			const ut64 start = off;
+			if (!le_load_fixup_record(bin, relocs, pi, &off, end, &chain_links)) {
 				break; // malformed page, continue reading from the next page
 			}
+			if (off - start > left) {
+				RZ_LOG_WARN("LE: pages share fixup records, skipping the remainder.\n");
+				return relocs;
+			}
+			left -= off - start;
 		}
 	}
 	return relocs;
@@ -1682,21 +1786,21 @@ RZ_OWN RzPVector /*<RzBinAddr *>*/ *rz_bin_le_get_entry_points(RzBinFile *bf) {
 	return entries;
 }
 
-static void str_copy(void *dst, void *src) {
-	char **_dst = (char **)dst;
-	char **_src = (char **)src;
-	*_dst = rz_str_dup(*_src);
-}
-
 RZ_OWN RzPVector /*<char *>*/ *rz_bin_le_get_libs(RzBinFile *bf) {
 	rz_bin_le_obj_t *bin = bf->o->bin_obj;
 	if (rz_pvector_empty(bin->imp_mod_names)) {
 		return NULL;
 	}
-	RzPVector *ret = rz_pvector_clonef(bin->imp_mod_names, str_copy);
-	if (ret) {
-		ret->v.free = bin->imp_mod_names->v.free;
-		ret->v.free_user = bin->imp_mod_names->v.free_user;
+	RzPVector *ret = rz_pvector_new(free);
+	if (!ret) {
+		return NULL;
+	}
+	void **it;
+	rz_pvector_foreach (bin->imp_mod_names, it) {
+		char *name = rz_str_dup(*it);
+		if (name) { // the name of a module can be empty
+			rz_pvector_push(ret, name);
+		}
 	}
 	return ret;
 }

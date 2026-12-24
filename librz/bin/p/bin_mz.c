@@ -6,9 +6,6 @@
 #include <rz_lib.h>
 #include "mz/mz.h"
 
-/* half-magic */
-#define HM(x) (int)((int)(x[0] << 8) | (int)(x[1]))
-
 static Sdb *mz_get_sdb(RzBinFile *bf) {
 	const struct rz_bin_mz_obj_t *bin;
 	if (bf && bf->o && bf->o->bin_obj) {
@@ -58,14 +55,15 @@ static bool checkEntrypointBuffer(RzBuffer *b) {
 		return false;
 	}
 
-	ut32 pa = ((tmp + cs) << 4) + ip;
+	/* The address in the image wraps at 1 MiB, also if the segment starts before the image. */
+	const ut64 la = (((ut64)cs << 4) + ip) & 0xfffff;
+	const ut64 pa = ((ut64)tmp << 4) + la;
 
 	/* A minimal MZ header is 0x1B bytes.  Header length is measured in
 	 * 16-byte paragraphs so the minimum header must occupy 2 paragraphs.
 	 * This means that the entrypoint should be at least 0x20 unless someone
 	 * cleverly fit a few instructions inside the header.
 	 */
-	pa &= 0xffff;
 	ut64 length = rz_buf_size(b);
 	if (pa >= 0x20 && pa + 1 < length) {
 		ut16 pe;

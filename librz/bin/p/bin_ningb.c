@@ -394,7 +394,7 @@ static ut32 gb_get_ram_banks(const gb_header_t *hdr) {
 static ut32 gb_get_rom_banks(const gb_header_t *hdr) {
 	switch (hdr->rom_size) {
 	case GB_ROM_32_K_BYTES:
-		return 0; /// (no ROM banking)
+		return 2; /// (2 banks, which are always mapped)
 	case GB_ROM_64_K_BYTES:
 		return 4; /// (4 banks)
 	case GB_ROM_128_K_BYTES:
@@ -496,7 +496,7 @@ static bool gb_header_parse(RzBuffer *buf, ut64 off, gb_header_t *hdr) {
 		rz_buf_read8_offset(buf, &off, &hdr->licensee_code) &&
 		rz_buf_read8_offset(buf, &off, &hdr->mask_rom_version_number) &&
 		rz_buf_read8_offset(buf, &off, &hdr->header_checksum) &&
-		rz_buf_read_le16_offset(buf, &off, &hdr->global_checksum);
+		rz_buf_read_be16_offset(buf, &off, &hdr->global_checksum);
 }
 
 static bool gb_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {

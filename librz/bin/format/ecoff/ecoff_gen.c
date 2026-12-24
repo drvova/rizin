@@ -32,7 +32,7 @@
 		if (ecoff_has_symbolic_header_##bits(ecoff)) { \
 			return NULL; \
 		} else { \
-			offset += ecoff->header.f_nsyms * COFF_SYMBOL_OLD_SIZE; \
+			offset += (st64)ecoff->header.f_nsyms * COFF_SYMBOL_OLD_SIZE; \
 		} \
 \
 		ut8 resolved[256] = { 0 }; \
@@ -151,7 +151,8 @@
 		case ECOFF_SYMBOLIC_HEADER_MAGIC_7009: \
 			return ecoff_init_symbolic_header_7009_##bits(b, offset, &symhdr->_7009, big_endian); \
 		default: \
-			return false; \
+			/* the caller checks if this is another kind of symbol table */ \
+			return true; \
 		} \
 	}
 
@@ -163,7 +164,7 @@
 			rz_buf_read_ble32_offset(b, offset, &bit_fields, big_endian); \
 		if (ok) { \
 			lsym->st = bit_fields & 0x3f; \
-			lsym->sc = (bit_fields >> 6) & 0x3f; \
+			lsym->sc = (bit_fields >> 6) & 0x1f; \
 			lsym->reserved = (bit_fields >> 11) & 1; \
 			lsym->index = (bit_fields >> 12) & 0xfffff; \
 		} \
@@ -219,12 +220,14 @@
 			offset_beg = ecoff_symhdr_cb_ss_offset_##bits(&ecoff->symhdr); \
 			offset_end = offset_beg + ecoff_symhdr_iss_max_##bits(&ecoff->symhdr); \
 		} \
-		offset_beg += ecoff_fde_iss_base_##bits(ecoff, fde) + lsym->iss; \
+		offset_beg += (st64)ecoff_fde_iss_base_##bits(ecoff, fde) + lsym->iss; \
+		if (offset_beg >= offset_end) { \
+			return false; \
+		} \
 		ut8 resolved[512] = { 0 }; \
-		size_t leftovers = offset_end - offset_beg; \
+		ut64 leftovers = offset_end - offset_beg; \
 		size_t max_size = RZ_MIN(leftovers, sizeof(resolved)); \
 		st64 len = rz_buf_read_at(b, offset_beg, resolved, max_size); \
-		resolved[sizeof(resolved) - 1] = 0; \
 		if (len < 1) { \
 			return false; \
 		} \
@@ -245,9 +248,11 @@
 			return true; \
 		} \
 		ut64 offset = ecoff_symhdr_cb_sym_offset_##bits(&ecoff->symhdr); \
+		/* some buffers can also be read after their end */ \
+		const ut64 size = rz_buf_size(b); \
 		for (st32 i = 0; i < count; ++i) { \
 			ECoff_LocalSymbol_##bits lsym = { 0 }; \
-			if (!ecoff_init_local_symbol_##bits(b, &offset, &lsym, ecoff->big_endian)) { \
+			if (offset >= size || !ecoff_init_local_symbol_##bits(b, &offset, &lsym, ecoff->big_endian)) { \
 				return false; \
 			} \
 			rz_vector_push(ecoff->local_symbols, &lsym); \
@@ -288,9 +293,11 @@
 			return true; \
 		} \
 		ut64 offset = ecoff_symhdr_cb_ext_offset_##bits(&ecoff->symhdr); \
+		/* some buffers can also be read after their end */ \
+		const ut64 size = rz_buf_size(b); \
 		for (st32 i = 0; i < count; ++i) { \
 			ECoff_ExternSymbol_##bits esym = { 0 }; \
-			if (!ecoff_init_external_symbol_##bits(b, &offset, &esym, ecoff->big_endian)) { \
+			if (offset >= size || !ecoff_init_external_symbol_##bits(b, &offset, &esym, ecoff->big_endian)) { \
 				return false; \
 			} \
 			rz_vector_push(ecoff->extern_symbols, &esym); \
@@ -386,9 +393,11 @@
 			return true; \
 		} \
 		ut64 offset = ecoff_symhdr_cb_fd_offset_##bits(&ecoff->symhdr); \
+		/* some buffers can also be read after their end */ \
+		const ut64 size = rz_buf_size(b); \
 		for (st32 i = 0; i < count; ++i) { \
 			ECoff_FileDescEntry_##bits fde = { 0 }; \
-			if (!ecoff_init_file_descriptor_entry_##bits(b, &offset, ecoff, &fde)) { \
+			if (offset >= size || !ecoff_init_file_descriptor_entry_##bits(b, &offset, ecoff, &fde)) { \
 				return false; \
 			} \
 			rz_vector_push(ecoff->file_descs, &fde); \
@@ -464,9 +473,11 @@
 			return true; \
 		} \
 		ut64 offset = ecoff_symhdr_cb_pd_offset_##bits(&ecoff->symhdr); \
+		/* some buffers can also be read after their end */ \
+		const ut64 size = rz_buf_size(b); \
 		for (st32 i = 0; i < count; ++i) { \
 			ECoff_ProcDescEntry_##bits pde = { 0 }; \
-			if (!ecoff_init_proc_descriptor_entry_##bits(b, &offset, ecoff, &pde, ecoff->big_endian)) { \
+			if (offset >= size || !ecoff_init_proc_descriptor_entry_##bits(b, &offset, ecoff, &pde, ecoff->big_endian)) { \
 				return false; \
 			} \
 			rz_vector_push(ecoff->proc_descs, &pde); \
@@ -486,14 +497,15 @@
 			if (csym < 1 || isym_base < 0 || iss_base < 0) { \
 				continue; \
 			} \
-			for (st32 i = 0; i < csym; ++i) { \
-				size_t lsym_idx = isym_base + i; \
-				if (lsym_idx >= rz_vector_len(ecoff->local_symbols)) { \
-					continue; \
-				} \
+			const ut64 lsym_end = RZ_MIN((ut64)isym_base + csym, rz_vector_len(ecoff->local_symbols)); \
+			for (ut64 lsym_idx = isym_base; lsym_idx < lsym_end; ++lsym_idx) { \
 				ECoff_LocalSymbol_##bits *lsym = rz_vector_index_ptr(ecoff->local_symbols, lsym_idx); \
+				if (lsym->resolved_name) { \
+					/* the symbols of a file do not overlap with the ones of another file */ \
+					break; \
+				} \
 				if (!ecoff_resolve_symbol_name_##bits(b, ecoff, fde, false, lsym)) { \
-					lsym->resolved_name = rz_str_newf("no_name_%" PFMTSZu, lsym_idx); \
+					lsym->resolved_name = rz_str_newf("no_name_%" PFMT64u, lsym_idx); \
 				} \
 			} \
 		} \
@@ -503,16 +515,55 @@
 #define ECOFF_GEN_FIND_PADDR_FROM_VADDR(bits) \
 	static bool ecoff_find_paddr_from_vaddr_##bits(const ECoff_##bits *ecoff, const ut64 vaddr, ut64 *paddr) { \
 		const ECoff_Section_##bits *esec; \
+		bool is_end = false; \
 		rz_vector_foreach (ecoff->sections, esec) { \
-			ut64 pstart = esec->s_scnptr; \
-			ut64 vend = esec->s_vaddr + esec->s_size; \
-			ut64 vstart = esec->s_vaddr; \
-			if (vaddr >= vstart && vaddr <= vend) { \
-				*paddr = pstart + (vaddr - vstart); \
+			const ut64 offset = vaddr - esec->s_vaddr; \
+			if (vaddr < esec->s_vaddr || offset > esec->s_size || (is_end && offset == esec->s_size)) { \
+				continue; \
+			} \
+			*paddr = (ut64)esec->s_scnptr + offset; \
+			if (offset < esec->s_size) { \
 				return true; \
 			} \
+			/* the end of a section is only used if no other section starts there */ \
+			is_end = true; \
 		} \
-		return false; \
+		return is_end; \
+	}
+
+/* index of the local symbol of each procedure descriptor, or -1 if it has none */
+#define ECOFF_GEN_PROC_SYMBOLS(bits) \
+	ECOFF_GEN_FDE_GET(bits, ipd_first, st32) \
+	ECOFF_GEN_FDE_GET(bits, cpd, st32) \
+	static inline st32 ecoff_pde_isym_##bits(const ECoff_##bits *ecoff, const ECoff_ProcDescEntry_##bits *pde) { \
+		return ecoff->symhdr.magic == ECOFF_SYMBOLIC_HEADER_MAGIC_1992 ? pde->_1992.isym : pde->_7009.isym; \
+	} \
+	static st64 *ecoff_proc_symbols_##bits(const ECoff_##bits *ecoff) { \
+		const size_t count = rz_vector_len(ecoff->proc_descs); \
+		st64 *symbols = RZ_NEWS(st64, RZ_MAX(count, 1)); \
+		if (!symbols) { \
+			return NULL; \
+		} \
+		memset(symbols, 0xff, sizeof(st64) * count); \
+		const ECoff_FileDescEntry_##bits *fde; \
+		rz_vector_foreach (ecoff->file_descs, fde) { \
+			const st32 ipd_first = ecoff_fde_ipd_first_##bits(ecoff, fde); \
+			const st32 cpd = ecoff_fde_cpd_##bits(ecoff, fde); \
+			const st32 isym_base = ecoff_fde_isym_base_##bits(ecoff, fde); \
+			const st32 csym = ecoff_fde_csym_##bits(ecoff, fde); \
+			if (ipd_first < 0 || cpd < 1 || isym_base < 0) { \
+				continue; \
+			} \
+			const ut64 end = RZ_MIN((ut64)ipd_first + cpd, count); \
+			for (ut64 i = ipd_first; i < end && symbols[i] < 0; ++i) { \
+				/* the index is relative to the first symbol of the file */ \
+				const st32 isym = ecoff_pde_isym_##bits(ecoff, rz_vector_index_ptr(ecoff->proc_descs, i)); \
+				if (isym >= 0 && isym < csym) { \
+					symbols[i] = (st64)isym_base + isym; \
+				} \
+			} \
+		} \
+		return symbols; \
 	}
 
 #define ECOFF_GEN_SECTION_TO_BIN_SECTION(bits) \
@@ -846,7 +897,7 @@
 		const char *st = ecoff_local_symbol_get_type(lsym->st); \
 		const char *sc = ecoff_local_symbol_get_storage_class(lsym->sc); \
 		return rz_structured_data_map_add_string(sym, "name", rz_str_get(lsym->resolved_name)) && \
-			rz_structured_data_map_add_unsigned(sym, "value", lsym->value, true) && \
+			rz_structured_data_map_add_unsigned(sym, "value", (ut##bits)lsym->value, true) && \
 			rz_structured_data_map_add_signed(sym, "iss", (st64)lsym->iss) && \
 			rz_structured_data_map_add_string(sym, "st", st) && \
 			rz_structured_data_map_add_string(sym, "sc", sc) && \
@@ -934,6 +985,7 @@
 	ECOFF_GEN_RESOLVE_SYMBOLS(bits) \
 	ECOFF_GEN_PARSE_EXTERNAL_SYMBOLS(bits) \
 	ECOFF_GEN_FIND_PADDR_FROM_VADDR(bits) \
+	ECOFF_GEN_PROC_SYMBOLS(bits) \
 	ECOFF_GEN_SECTION_TO_BIN_SECTION(bits) \
 	ECOFF_GEN_GET_SECTIONS(bits) \
 	ECOFF_GEN_SECTION_TO_STRUCTURE(bits) \

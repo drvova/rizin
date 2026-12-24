@@ -80,11 +80,9 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 		// the section VA (that would double-count). The file offset is the
 		// section's file pointer plus the symbol's offset within the section.
 		if ((bin->hdr.f_flags & COFF_FLAGS_TI_F_EXEC) != 0) {
-			const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
-			if (sc_hdr->s_flags & loadable) {
-				const ut32 scale = rz_coff_addr_scale(bin);
-				ptr->vaddr = (ut64)s->n_value * scale;
-				ptr->paddr = sc_hdr->s_scnptr + (ut64)(s->n_value - sc_hdr->s_vaddr) * scale;
+			if (sc_hdr->s_flags & COFF_SCN_LOADABLE) {
+				ptr->vaddr = (ut64)s->n_value * rz_coff_addr_scale(bin);
+				ptr->paddr = sc_hdr->s_scnptr + rz_coff_section_offset(bin, sc_hdr, s->n_value);
 			} else {
 				// Symbol belongs to a non-loadable section (DWARF/debug, build
 				// attributes, .pinit). Its n_value is not an address in the
@@ -95,14 +93,13 @@ static bool coff_fill_bin_symbol(RzBin *rbin, struct rz_bin_coff_obj *bin, size_
 				// instruction there and desyncs all following disassembly. Keep
 				// the symbol for reference but give it no loadable vaddr.
 				ptr->vaddr = UT64_MAX;
-				ptr->paddr = sc_hdr->s_scnptr + s->n_value;
+				ptr->paddr = (ut64)sc_hdr->s_scnptr + s->n_value;
 			}
 		} else {
-			const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
-			const ut32 scale = (sc_hdr->s_flags & loadable) ? rz_coff_addr_scale(bin) : 1;
-			ptr->paddr = sc_hdr->s_scnptr + (ut64)s->n_value * scale;
+			const ut64 offset = rz_coff_section_offset(bin, sc_hdr, s->n_value);
+			ptr->paddr = sc_hdr->s_scnptr + offset;
 			if (bin->scn_va) {
-				ptr->vaddr = bin->scn_va[s->n_scnum - 1] + (ut64)s->n_value * scale;
+				ptr->vaddr = bin->scn_va[s->n_scnum - 1] + offset;
 			}
 		}
 	}
@@ -293,9 +290,8 @@ static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
 	// map sections that are actually loaded into the target address space:
 	// those carrying code or initialized/uninitialized data.
 	const bool is_exec = (obj->hdr.f_flags & COFF_FLAGS_TI_F_EXEC) != 0;
-	const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
 	rz_vector_enumerate (obj->scn_hdrs, hdr, i) {
-		if (is_exec && !(hdr->s_flags & loadable)) {
+		if (is_exec && !(hdr->s_flags & COFF_SCN_LOADABLE)) {
 			continue;
 		}
 		RzBinMap *ptr = RZ_NEW0(RzBinMap);
@@ -305,9 +301,9 @@ static RzPVector /*<RzBinMap *>*/ *coff_maps(RzBinFile *bf) {
 		ptr->name = rz_coff_symbol_name(obj, (const ut8 *)hdr->s_name);
 		// Only loadable sections are counted in target address units; debug
 		// sections are byte streams even on a word-addressed target.
-		const ut32 scale = (hdr->s_flags & loadable) ? rz_coff_addr_scale(obj) : 1;
-		ptr->psize = (ut64)hdr->s_size * scale;
-		ptr->vsize = (ut64)hdr->s_size * scale;
+		ptr->vsize = (ut64)hdr->s_size * rz_coff_section_scale(obj, hdr);
+		// The offset is 0 if the section has no data in the file.
+		ptr->psize = hdr->s_scnptr ? ptr->vsize : 0;
 		ptr->paddr = hdr->s_scnptr;
 		if (obj->scn_va) {
 			ptr->vaddr = obj->scn_va[i];
@@ -361,8 +357,7 @@ static RzPVector /*<RzBinSection *>*/ *coff_sections(RzBinFile *bf) {
 		if (strstr(ptr->name, "data")) {
 			ptr->is_data = true;
 		}
-		const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
-		const ut32 scale = (scn_hdr->s_flags & loadable) ? rz_coff_addr_scale(obj) : 1;
+		const ut32 scale = rz_coff_section_scale(obj, scn_hdr);
 		ptr->size = (ut64)scn_hdr->s_size * scale;
 		ptr->vsize = (ut64)scn_hdr->s_size * scale;
 		ptr->paddr = scn_hdr->s_scnptr;

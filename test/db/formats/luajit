@@ -116,8 +116,8 @@ EXPECT=<<EOF
 0x00000226 0x41 0x00000226  0x41   0x0 -r-- fcn.0x1da.kgcobj            
 0x00000173  0x8 0x00000173   0x8   0x0 -r-- fcn.0xe7.kgcobj             
 0x000000c1  0x1 0x000000c1   0x1   0x0 -r-- fcn.0xa6.kgcobj             
-     paddr      vaddr len size section            type string                                   
-------------------------------------------------------------------------------------------------
+     paddr      vaddr len size section            type string              
+---------------------------------------------------------------------------
 0x00000006 0x00000006  12   12                    utf8 @big_2.1.lua
 0x00000698 0x00000698  10   10 fcn.0x5d7.kgcobj   utf8 DEBUG_MODE
 0x000006a3 0x000006a3  12   12 fcn.0x5d7.kgcobj   utf8 GAME_VERSION
@@ -164,12 +164,17 @@ EXPECT=<<EOF
 0x00000412 0x00000412   5    5 fcn.0x3aa.kgcobj   utf8 admin
 0x0000042f 0x0000042f   3    4 fcn.0x3aa.localvar utf8 val
 0x0000032a 0x0000032a   5    5 fcn.0x29e.kgcobj   utf8 pairs
-0x00000330 0x00000330   1    1 fcn.0x29e.kgcobj   utf8  blocks=
+0x00000330 0x00000330   0    0 fcn.0x29e.kgcobj   utf8  blocks=
 0x00000335 0x00000335   1    1 fcn.0x29e.kgcobj   utf8 c
 0x00000339 0x00000339   1    1 fcn.0x29e.kgcobj   utf8 a
 0x0000033d 0x0000033d   1    1                    utf8 b
 0x00000361 0x00000361   3    4 fcn.0x29e.localvar utf8 sum
-0x00000367 0x00000367   4    5 fcn.0x29e.localvar utf8 \U00000001\U00000003\U00000003\U00000002
+0x00000370 0x00000370   1    2 fcn.0x29e.localvar utf8 i
+0x00000374 0x00000374  10   11 fcn.0x29e.localvar utf8 test_table
+0x00000381 0x00000381  10   11 fcn.0x29e.localvar utf8 concat_str
+0x00000397 0x00000397   1    2 fcn.0x29e.localvar utf8 k
+0x0000039b 0x0000039b   1    2 fcn.0x29e.localvar utf8 v
+0x0000039f 0x0000039f   7    8 fcn.0x29e.localvar utf8 counter
 0x00000226 0x00000226  12   12 fcn.0x1da.kgcobj   utf8 Steel Shield
 0x00000233 0x00000233   6    6 fcn.0x1da.kgcobj   utf8 Elixir
 0x0000023a 0x0000023a   6    6 fcn.0x1da.kgcobj   utf8 Potion

@@ -43,7 +43,7 @@ static int art_header_load(ArtObj *ao, Sdb *db) {
 	}
 	char tmpbuf[32];
 	ARTHeader *art = &ao->art;
-	(void)rz_buf_fread_at(ao->buf, 0, (ut8 *)art, "IIiiiiiiiiiiii", 1);
+	(void)rz_buf_fread_at(ao->buf, 0, (ut8 *)art, "8c12i", 1);
 	sdb_set(db, "img.base", rz_strf(tmpbuf, "0x%x", art->image_base));
 	sdb_set(db, "img.size", rz_strf(tmpbuf, "0x%x", art->image_size));
 	sdb_set(db, "art.checksum", rz_strf(tmpbuf, "0x%x", art->checksum));
@@ -87,6 +87,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 static void destroy(RzBinFile *bf) {
 	ArtObj *obj = bf->o->bin_obj;
 	rz_buf_free(obj->buf);
+	sdb_free(obj->kv);
 	free(obj);
 }
 
@@ -154,7 +155,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	RzPVector *ret = NULL;
 	RzBinSection *ptr = NULL;
 
-	if (!(ret = rz_pvector_new(free))) {
+	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free))) {
 		return NULL;
 	}
 

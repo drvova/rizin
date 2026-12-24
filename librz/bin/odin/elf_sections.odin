@@ -350,8 +350,3 @@ elf_parisc64_entry_offset :: proc "contextless" (object: ^Elf_Object($A, $P, $S)
 	}
 	return section.offset + delta + 16
 }
-
-@(export)
-Elf32_rz_bin_elf_has_sections :: proc "c" (object: ^Elf32_Object) -> c.bool {
-	return util.precondition(object != nil) && object.sections != nil
-}

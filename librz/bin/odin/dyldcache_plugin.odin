@@ -47,7 +47,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: [17]u8
 	return(
 		util.rz_buf_size(buffer) >= MINIMUM_SIZE &&
-		cache_read_slice(buffer, 0, magic[:16]) &&
+		buffer_read_slice(buffer, 0, magic[:16]) &&
 		rz_dyldcache_check_magic(cstring(&magic[0])) \
 	)
 }
@@ -73,7 +73,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	if result == nil {
 		return nil
 	}
-	if entry := cache_new(Bin_Addr); entry != nil {
+	if entry := new_zeroed(Bin_Addr); entry != nil {
 		append_pointer(result, entry)
 	}
 	return result
@@ -85,7 +85,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 		return nil
 	}
 	cache := cache_of(file)
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -139,7 +139,7 @@ symbols_of_image :: proc "contextless" (
 		if util.strstr(symbol.name, "<redacted>") != nil {
 			continue
 		}
-		copied := cache_new(Bin_Symbol)
+		copied := new_zeroed(Bin_Symbol)
 		if copied == nil {
 			return
 		}
@@ -199,7 +199,7 @@ sections_of_image :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^D
 	defer cache_free_sections(sections)
 	for &section in sections {
 		name := cstring(&section.name[0])
-		copied := cache_new(Bin_Section)
+		copied := new_zeroed(Bin_Section)
 		if copied == nil {
 			return
 		}
@@ -250,7 +250,7 @@ virtual_files :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	}
 	cache := cache_of(file)
 	if rz_dyldcache_needs_rebasing(cache) {
-		if rebased := cache_new(Bin_Virtual_File); rebased != nil {
+		if rebased := new_zeroed(Bin_Virtual_File); rebased != nil {
 			rebased.buf = rz_dyldcache_new_rebasing_buf(cache)
 			rebased.buf_owned = true
 			rebased.name = util.rz_str_dup(REBASED_FILE_NAME)
@@ -272,7 +272,7 @@ maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	}
 	slide := rz_dyldcache_get_slide(cache)
 	for &mapping, i in dyld_maps(cache) {
-		copied := cache_new(Bin_Map)
+		copied := new_zeroed(Bin_Map)
 		if copied == nil {
 			util.rz_pvector_free(result)
 			return nil
@@ -356,7 +356,7 @@ add_classes_of_section :: proc "contextless" (r: ^Class_Reader, object: ^Mach0_O
 	}
 	// 0 is the header of the cache, and the result for addresses without a map.
 	offset := rz_dyldcache_va2pa(r.cache, section.addr, nil, nil)
-	if offset == 0 || !cache_in_buffer(util.rz_buf_size(r.buffer), offset, section.size) {
+	if offset == 0 || !is_range_in_buffer(util.rz_buf_size(r.buffer), offset, section.size) {
 		return true
 	}
 	data := ([^]u8)(util.malloc(c.size_t(section.size)))
@@ -364,11 +364,11 @@ add_classes_of_section :: proc "contextless" (r: ^Class_Reader, object: ^Mach0_O
 		return true
 	}
 	defer util.free(data)
-	if !cache_read_slice(r.buffer, offset, data[:section.size]) {
+	if !buffer_read_slice(r.buffer, offset, data[:section.size]) {
 		return true
 	}
 	for rest := data[:section.size]; len(rest) > 0; rest = rest[size_of(u64):] {
-		if len(rest) < size_of(u64) || !add_class(r, object, cache_load(rest, u64), !is_class_list) {
+		if len(rest) < size_of(u64) || !add_class(r, object, load_value(rest, u64), !is_class_list) {
 			return false
 		}
 	}
@@ -468,7 +468,7 @@ read_selector_base :: proc "contextless" (cache: ^Dyld_Cache, image: ^Dyld_Image
 		offset, _ := dyld_find_offset(dyld_maps(cache), section.addr - rz_dyldcache_get_slide(cache))
 		// The version, then the start and the end of the selectors.
 		header: [3]u64
-		if offset == 0 || section.size < MINIMUM_SIZE || !cache_read(cache.buf, offset, &header) {
+		if offset == 0 || section.size < MINIMUM_SIZE || !buffer_read(cache.buf, offset, &header) {
 			return 0, false
 		}
 		if header[0] != SECTION_VERSION || header[1] == header[2] {
@@ -491,7 +491,7 @@ rz_dyldcache_get_objc_opt_info :: proc "c" (file: ^Bin_File, cache: ^Dyld_Cache)
 		}
 		base := read_selector_base(cache, image) or_break
 		util.free(result)
-		result = cache_new(Objc_Cache_Info)
+		result = new_zeroed(Objc_Cache_Info)
 		if result == nil {
 			break
 		}

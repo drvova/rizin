@@ -84,7 +84,9 @@ read_runs :: proc "contextless" (
 		size += int(run.width * run.count)
 	}
 	stage: [STAGE_SIZE]u8 = ---
-	if size > STAGE_SIZE || util.rz_buf_read_at(source.buffer, offset^, raw_data(stage[:]), u64(size)) != i64(size) {
+	if size > STAGE_SIZE ||
+	   !buffer_reads_records(source.buffer) ||
+	   util.rz_buf_read_at(source.buffer, offset^, raw_data(stage[:]), u64(size)) != i64(size) {
 		return read_members(source, offset, destination, runs)
 	}
 	if source.big_endian {
@@ -132,7 +134,8 @@ mach0_read_elements :: proc "contextless" (
 	runs: ..Mach0_Run,
 ) -> bool {
 	size := u64(len(elements)) * size_of(T)
-	if util.rz_buf_read_at(source.buffer, offset, ([^]u8)(raw_data(elements)), size) != i64(size) {
+	if !buffer_reads_records(source.buffer) ||
+	   util.rz_buf_read_at(source.buffer, offset, ([^]u8)(raw_data(elements)), size) != i64(size) {
 		// The buffer can have the elements but return less than the requested size.
 		cursor := offset
 		for &element in elements {

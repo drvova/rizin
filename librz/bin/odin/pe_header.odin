@@ -114,7 +114,7 @@ store_header_formats :: proc "contextless" (bin: ^Pe_Object($A)) {
 
 pe_init_headers :: proc "contextless" (bin: ^Pe_Object($A)) -> bool {
 	bin.dos_header = (^Pe_Dos_Header)(util.calloc(1, size_of(Pe_Dos_Header)))
-	if bin.dos_header == nil || !pe_read(bin.b, 0, bin.dos_header) {
+	if bin.dos_header == nil || !buffer_read_record(bin.b, 0, bin.dos_header) {
 		pe_log(.Info, "read (dos header)\n")
 		return false
 	}
@@ -124,7 +124,7 @@ pe_init_headers :: proc "contextless" (bin: ^Pe_Object($A)) -> bool {
 	}
 	bin.nt_header_offset = u64(bin.dos_header.e_lfanew)
 	bin.nt_headers = (^Pe_Nt_Headers(A))(util.calloc(1, size_of(Pe_Nt_Headers(A))))
-	if bin.nt_headers == nil || !pe_read(bin.b, bin.nt_header_offset, bin.nt_headers) {
+	if bin.nt_headers == nil || !buffer_read_record(bin.b, bin.nt_header_offset, bin.nt_headers) {
 		pe_log(.Info, "read (nt header)\n")
 		return false
 	}

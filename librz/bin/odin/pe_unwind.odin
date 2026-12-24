@@ -63,7 +63,7 @@ select_section :: proc "contextless" (reader: ^Unwind_Reader, rva: u32) -> bool 
 
 @(private = "file")
 read_words :: proc "contextless" (reader: ^Unwind_Reader, offset: u64, words: ^$T/[$N]u32) -> bool {
-	pe_read(reader.bin.b, offset, words) or_return
+	buffer_read(reader.bin.b, offset, words) or_return
 	for &word in words {
 		word = pe_byte_order(word, reader.bin.big_endian != 0)
 	}

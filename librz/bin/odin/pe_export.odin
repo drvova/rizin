@@ -118,7 +118,7 @@ read_exports :: proc "contextless" (bin: ^Pe_Object($A), exports: [^]Pe_Export) 
 		rva := pe_byte_order(function, big_endian)
 		name: u32
 		if index := name_indices[i]; index != NO_NAME {
-			if !pe_read(bin.b, names + u64(index) * size_of(u32), &name) {
+			if !buffer_read(bin.b, names + u64(index) * size_of(u32), &name) {
 				return .Malformed
 			}
 		}

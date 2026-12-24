@@ -81,7 +81,7 @@ estimate_slide_of_image :: proc "contextless" (
 	}
 	pointers: [MAX_CLASSES]u64 = ---
 	classes := pointers[:size / size_of(u64)]
-	if !cache_read_slice(cache.buf, class_list.offset + image.hdr_offset, classes) {
+	if !buffer_read_slice(cache.buf, class_list.offset + image.hdr_offset, classes) {
 		return 0, .Not_Found
 	}
 	begin := data.addr & PAGE_MASK
@@ -132,7 +132,7 @@ read_table :: proc "contextless" (buffer: ^util.Buffer, offset: u64, count: u64,
 		return true
 	}
 	values^ = ([^]T)(util.malloc(c.size_t(count * size_of(T))))
-	return values^ != nil && cache_read_slice(buffer, offset, values^[:count])
+	return values^ != nil && buffer_read_slice(buffer, offset, values^[:count])
 }
 
 @(private = "file")
@@ -148,14 +148,14 @@ allocate_page :: proc "contextless" (info: ^Dyld_Rebase_Info, page_size: u32) ->
 // Whether a table is behind the start of the slide info, and inside of it.
 @(private = "file")
 is_table_in :: proc "contextless" (info_size: u64, offset: u32, size: u64) -> bool {
-	return offset != 0 && cache_in_buffer(info_size, u64(offset), size)
+	return offset != 0 && is_range_in_buffer(info_size, u64(offset), size)
 }
 
 @(private = "file")
 read_info_3 :: proc "contextless" (cache: ^Dyld_Cache, info: ^Dyld_Rebase_Info_3, offset, size, slide: u64) -> bool {
 	POINTER_MASK :: 0x7ffffffffffff
 	header: Dyld_Slide_Info_3
-	cache_read(cache.buf, offset, &header) or_return
+	buffer_read(cache.buf, offset, &header) or_return
 	starts_offset, overflow := intrinsics.overflow_add(offset, size_of(header))
 	if overflow || header.page_starts_count > max(u32) / size_of(u16) {
 		return false
@@ -178,7 +178,7 @@ read_info_2 :: proc "contextless" (cache: ^Dyld_Cache, info: ^Dyld_Rebase_Info_2
 	// Deltas are multiples of this. Only the bits above are stored.
 	DELTA_UNIT :: 4
 	header: Dyld_Slide_Info_2
-	cache_read(cache.buf, offset, &header) or_return
+	buffer_read(cache.buf, offset, &header) or_return
 	is_table_in(size, header.page_starts_offset, u64(header.page_starts_count) * size_of(u16)) or_return
 	is_table_in(size, header.page_extras_offset, u64(header.page_extras_count) * size_of(u16)) or_return
 	if header.delta_mask % DELTA_UNIT != 0 {
@@ -200,7 +200,7 @@ read_info_2 :: proc "contextless" (cache: ^Dyld_Cache, info: ^Dyld_Rebase_Info_2
 @(private = "file")
 read_info_1 :: proc "contextless" (cache: ^Dyld_Cache, info: ^Dyld_Rebase_Info_1, offset, size, slide: u64) -> bool {
 	header: Dyld_Slide_Info_1
-	cache_read(cache.buf, offset, &header) or_return
+	buffer_read(cache.buf, offset, &header) or_return
 	is_table_in(size, header.toc_offset, u64(header.toc_count) * size_of(u16)) or_return
 	entries_size := u64(header.entries_count) * u64(header.entries_size)
 	if header.entries_offset == 0 || u64(header.entries_offset) > size || u64(header.entries_offset) + entries_size > size {
@@ -211,7 +211,7 @@ read_info_1 :: proc "contextless" (cache: ^Dyld_Cache, info: ^Dyld_Rebase_Info_1
 		read_table(cache.buf, offset + u64(header.entries_offset), entries_size, &info.entries) or_return
 	} else if header.entries_count > 0 {
 		// Without any bit, there is nothing to rebase.
-		info.entries = cache_new_array(u8, 1)
+		info.entries = new_zeroed_array(u8, 1)
 	}
 	allocate_page(info, DYLD_SLIDE_V1_PAGE_SIZE) or_return
 	info.toc_count = header.toc_count
@@ -251,7 +251,7 @@ load_info :: proc "contextless" (
 	reader: proc "contextless" (^Dyld_Cache, ^T, u64, u64, u64) -> bool,
 	offset, size, start_of_data, slide: u64,
 ) -> ^Dyld_Rebase_Info {
-	info := cache_new(T)
+	info := new_zeroed(T)
 	if info == nil {
 		return nil
 	}
@@ -268,7 +268,7 @@ load_info :: proc "contextless" (
 @(private = "file")
 read_info :: proc "contextless" (cache: ^Dyld_Cache, offset, size, start_of_data, slide: u64) -> ^Dyld_Rebase_Info {
 	version: u32
-	if !cache_read(cache.buf, offset, &version) {
+	if !buffer_read(cache.buf, offset, &version) {
 		return nil
 	}
 	switch version {
@@ -289,14 +289,14 @@ read_info :: proc "contextless" (cache: ^Dyld_Cache, offset, size, start_of_data
 read_infos_of_header :: proc "contextless" (cache: ^Dyld_Cache, base: u64, count: u32, ranges: [^]Dyld_Rebase_Range) -> int {
 	maps_offset: u32
 	OFFSET_AT :: u64(offset_of(Dyld_Cache_Header, mapping_with_slide_offset))
-	if count == 0 || !cache_read(cache.buf, base + OFFSET_AT, &maps_offset) || maps_offset == 0 {
+	if count == 0 || !buffer_read(cache.buf, base + OFFSET_AT, &maps_offset) || maps_offset == 0 {
 		return 0
 	}
 	found := 0
 	slide := u64(UNKNOWN_SLIDE)
 	for i in 0 ..< count {
 		mapping: Dyld_Map_With_Slide
-		if !cache_read(cache.buf, base + u64(maps_offset) + u64(i) * size_of(mapping), &mapping) {
+		if !buffer_read(cache.buf, base + u64(maps_offset) + u64(i) * size_of(mapping), &mapping) {
 			break
 		}
 		if mapping.slide_info_offset == 0 || mapping.slide_info_size == 0 {
@@ -319,7 +319,7 @@ read_infos_of_maps :: proc "contextless" (cache: ^Dyld_Cache, infos: ^Dyld_Rebas
 	for i in 0 ..< cache.n_hdr {
 		COUNT_AT :: u64(offset_of(Dyld_Cache_Header, mapping_with_slide_count))
 		// Headers of older versions have something else there.
-		cache_read(cache.buf, cache.hdr_offset[i] + COUNT_AT, &counts[i]) or_return
+		buffer_read(cache.buf, cache.hdr_offset[i] + COUNT_AT, &counts[i]) or_return
 		overflow: bool
 		total, overflow = intrinsics.overflow_add(total, counts[i])
 		if overflow {
@@ -329,7 +329,7 @@ read_infos_of_maps :: proc "contextless" (cache: ^Dyld_Cache, infos: ^Dyld_Rebas
 	if total == 0 {
 		return false
 	}
-	ranges := cache_new_array(Dyld_Rebase_Range, u64(total))
+	ranges := new_zeroed_array(Dyld_Rebase_Range, u64(total))
 	if ranges == nil {
 		return false
 	}
@@ -353,7 +353,7 @@ read_legacy_info :: proc "contextless" (cache: ^Dyld_Cache, infos: ^Dyld_Rebase_
 	if cache.maps_count[0] <= 1 {
 		return false
 	}
-	ranges := cache_new_array(Dyld_Rebase_Range, 1)
+	ranges := new_zeroed_array(Dyld_Rebase_Range, 1)
 	if ranges == nil {
 		return false
 	}
@@ -372,7 +372,7 @@ read_legacy_info :: proc "contextless" (cache: ^Dyld_Cache, infos: ^Dyld_Rebase_
 // Returns the slide infos to be released with dyld_free_rebase_infos(), or nil
 // if there are none.
 dyld_read_rebase_infos :: proc "contextless" (cache: ^Dyld_Cache) -> ^Dyld_Rebase_Infos {
-	infos := cache_new(Dyld_Rebase_Infos)
+	infos := new_zeroed(Dyld_Rebase_Infos)
 	if infos == nil {
 		return nil
 	}

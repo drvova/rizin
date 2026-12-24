@@ -689,12 +689,14 @@ static RzStructuredData *dex_structure(RzBinFile *bf) {
 	}
 	rz_structured_data_map_add(dex_sd, "class_defs_detail", class_defs_detail);
 
-	RzStructuredData *relocs_detail = dex_relocs_structure(bf);
-	if (!relocs_detail) {
-		rz_structured_data_free(info);
-		return NULL;
+	if (dex->relocs_size) {
+		RzStructuredData *relocs_detail = dex_relocs_structure(bf);
+		if (!relocs_detail) {
+			rz_structured_data_free(info);
+			return NULL;
+		}
+		rz_structured_data_map_add(dex_sd, "relocs_detail", relocs_detail);
 	}
-	rz_structured_data_map_add(dex_sd, "relocs_detail", relocs_detail);
 
 	return info;
 }

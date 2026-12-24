@@ -294,7 +294,35 @@ ut8 rz_bin_omf_get_bits(RZ_NONNULL const void *target_obj);
 int omf_line_sample_cmp(const void *a, const void *b, void *user);
 bool rz_bin_format_omf_load_all_records(RZ_NONNULL rz_bin_omf_base_obj *base_obj, RZ_NONNULL const ut8 *buf, const size_t size);
 RZ_IPI bool omf_check_buffer(RzBuffer *b);
-RZ_IPI ut16 omf_get_idx_offset(RZ_NONNULL const void *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset);
+/**
+ * Readers for the fields of a record, which move the cursor \p offset behind the
+ * field. The length of a record is not trusted: what is behind \p buf_size is
+ * read as 0.
+ */
+static inline ut8 omf_read_le8(RZ_NONNULL const ut8 *buf, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
+	const size_t at = (*offset)++;
+	return at < buf_size ? buf[at] : 0;
+}
+
+/** Copy \p size bytes from \p offset on, those which are not in the record are 0 */
+static inline void omf_peek_bytes(RZ_NONNULL ut8 *dst, const size_t size, RZ_NONNULL const ut8 *buf, const size_t buf_size, size_t offset) {
+	for (size_t i = 0; i < size; i++) {
+		dst[i] = omf_read_le8(buf, buf_size, &offset);
+	}
+}
+
+static inline ut16 omf_read_le16(RZ_NONNULL const ut8 *buf, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
+	const ut16 low = omf_read_le8(buf, buf_size, offset);
+	return low | (ut16)(omf_read_le8(buf, buf_size, offset) << 8);
+}
+
+static inline ut32 omf_read_le32(RZ_NONNULL const ut8 *buf, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
+	const ut32 low = omf_read_le16(buf, buf_size, offset);
+	return low | ((ut32)omf_read_le16(buf, buf_size, offset) << 16);
+}
+
+RZ_IPI void omf_copy_name(RZ_NONNULL char *dst, RZ_NONNULL const ut8 *buf, const size_t buf_size, const size_t offset, const size_t n);
+RZ_IPI ut16 omf_get_idx_offset(RZ_NONNULL const ut8 *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset);
 RZ_API ut8 c166_memory_model_type(ut8 modinfo);
 RZ_API char *c166_get_memory_model(ut8 modinfo);
 void omf_linnums_free(void *it);

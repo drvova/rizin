@@ -444,15 +444,3 @@ elf_registers_text :: proc "contextless" (object: ^Elf_Object($A, $P, $S)) -> cs
 	elf_free_text(name)
 	return nil
 }
-
-// The next ones are used for the segments of MDT files.
-
-@(export)
-elf_symbols_obj :: proc "c" (object: ^Elf32_Object) -> ^util.Pointer_Vector {
-	return elf_new_symbols(object)
-}
-
-@(export)
-elf_sections_obj :: proc "c" (object: ^Elf32_Object, size: c.size_t) -> ^util.Pointer_Vector {
-	return elf_new_sections(object, u64(size)) if object != nil else nil
-}

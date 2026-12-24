@@ -5,6 +5,9 @@
 #include "mz.h"
 #include <rz_list.h>
 
+/** Count of the paragraphs where a segment can start. */
+#define MZ_SEGMENTS_MAX 0x10000
+
 static ut64 rz_bin_mz_va_to_la(const ut16 segment, const ut16 offset) {
 	return (segment << 4) + offset;
 }
@@ -38,15 +41,6 @@ RzBinAddr *rz_bin_mz_get_entrypoint(const struct rz_bin_mz_obj_t *bin) {
 	return entrypoint;
 }
 
-static int cmp_sections(const void *a, const void *b) {
-	const RzBinSection *s_a, *s_b;
-
-	s_a = a;
-	s_b = b;
-
-	return s_a->vaddr - s_b->vaddr;
-}
-
 static RzBinSection *rz_bin_mz_init_section(const struct rz_bin_mz_obj_t *bin,
 	ut64 laddr) {
 	RzBinSection *section;
@@ -59,81 +53,61 @@ static RzBinSection *rz_bin_mz_init_section(const struct rz_bin_mz_obj_t *bin,
 	return section;
 }
 
-RzPVector /*<RzBinSection *>*/ *rz_bin_mz_get_segments(const struct rz_bin_mz_obj_t *bin) {
-	RzPVector *seg_vec;
-	void **iter;
-	RzBinSection *section;
-	MZ_image_relocation_entry *relocs;
-	int i, num_relocs;
-	ut16 ss;
+/**
+ * \brief Count the segments that start at each paragraph.
+ *
+ * The first segment is always present, even if no relocation refers to it.
+ */
+static ut8 *count_segments(const struct rz_bin_mz_obj_t *bin) {
+	ut8 *counts = RZ_NEWS0(ut8, MZ_SEGMENTS_MAX);
+	if (!counts) {
+		return NULL;
+	}
+	counts[0] = 1;
 
+	const MZ_image_relocation_entry *relocs = bin->relocation_entries;
+	const size_t num_relocs = bin->dos_header->num_relocs;
+	for (size_t i = 0; i < num_relocs; i++) {
+		const ut64 laddr = rz_bin_mz_va_to_la(relocs[i].segment, relocs[i].offset);
+		if (laddr + sizeof(ut16) > bin->load_module_size) {
+			continue;
+		}
+		ut16 segment;
+		if (!rz_buf_read_le16_at(bin->b, rz_bin_mz_la_to_pa(bin, laddr), &segment) ||
+			rz_bin_mz_va_to_la(segment, 0) > bin->load_module_size) {
+			continue;
+		}
+		counts[segment] = 1;
+	}
+
+	/* The stack has its own segment if it's inside the load module. */
+	const ut16 ss = bin->dos_header->ss;
+	if (rz_bin_mz_va_to_la(ss, 0) < bin->load_module_size) {
+		counts[ss]++;
+	}
+	return counts;
+}
+
+RzPVector /*<RzBinSection *>*/ *rz_bin_mz_get_segments(const struct rz_bin_mz_obj_t *bin) {
 	if (!bin || !bin->dos_header) {
 		return NULL;
 	}
 
-	seg_vec = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
-	if (!seg_vec) {
-		return NULL;
-	}
-
-	/* Add address of first segment to make sure that it is present
-	 * even if there are no relocations or there isn't first segment in
-	 * the relocations. */
-	section = rz_bin_mz_init_section(bin, 0);
-	if (!section) {
+	RzBinSection *section;
+	void **iter;
+	ut8 *counts = count_segments(bin);
+	RzPVector *seg_vec = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	if (!counts || !seg_vec) {
 		goto err_out;
 	}
-	rz_pvector_push(seg_vec, section);
-	rz_pvector_sort(seg_vec, (RzPVectorComparator)cmp_sections, NULL);
-
-	relocs = bin->relocation_entries;
-	num_relocs = bin->dos_header->num_relocs;
-	for (i = 0; i < num_relocs; i++) {
-		RzBinSection c;
-		ut64 laddr, paddr, section_laddr;
-		ut16 curr_seg;
-
-		laddr = rz_bin_mz_va_to_la(relocs[i].segment, relocs[i].offset);
-		if ((laddr + 2) >= bin->load_module_size) {
-			continue;
+	for (size_t segment = 0; segment < MZ_SEGMENTS_MAX; segment++) {
+		for (ut8 i = 0; i < counts[segment]; i++) {
+			section = rz_bin_mz_init_section(bin, rz_bin_mz_va_to_la(segment, 0));
+			if (!section) {
+				goto err_out;
+			}
+			rz_pvector_push(seg_vec, section);
 		}
-
-		paddr = rz_bin_mz_la_to_pa(bin, laddr);
-		if (rz_buf_size(bin->b) < paddr + 2) {
-			continue;
-		}
-
-		if (!rz_buf_read_le16_at(bin->b, paddr, &curr_seg)) {
-			continue;
-		}
-
-		section_laddr = rz_bin_mz_va_to_la(curr_seg, 0);
-		if (section_laddr > bin->load_module_size) {
-			continue;
-		}
-
-		c.vaddr = section_laddr;
-		if (rz_pvector_find(seg_vec, &c, (RzPVectorComparator)cmp_sections, NULL)) {
-			continue;
-		}
-
-		section = rz_bin_mz_init_section(bin, section_laddr);
-		if (!section) {
-			goto err_out;
-		}
-		rz_pvector_push(seg_vec, section);
-		rz_pvector_sort(seg_vec, (RzPVectorComparator)cmp_sections, NULL);
-	}
-
-	/* Add address of stack segment if it's inside the load module. */
-	ss = bin->dos_header->ss;
-	if (rz_bin_mz_va_to_la(ss, 0) < bin->load_module_size) {
-		section = rz_bin_mz_init_section(bin, rz_bin_mz_va_to_la(ss, 0));
-		if (!section) {
-			goto err_out;
-		}
-		rz_pvector_push(seg_vec, section);
-		rz_pvector_sort(seg_vec, (RzPVectorComparator)cmp_sections, NULL);
 	}
 
 	/* Fixup sizes and addresses, set name, permissions and set add flag */
@@ -196,10 +170,12 @@ RzPVector /*<RzBinSection *>*/ *rz_bin_mz_get_segments(const struct rz_bin_mz_ob
 		rz_pvector_push(seg_vec, section);
 	}
 
+	free(counts);
 	return seg_vec;
 
 err_out:
 	RZ_LOG_ERROR("Failed to get segment list\n");
+	free(counts);
 	rz_pvector_free(seg_vec);
 
 	return NULL;
@@ -238,7 +214,7 @@ void *rz_bin_mz_free(struct rz_bin_mz_obj_t *bin) {
 	free((void *)bin->dos_extended_header);
 	free((void *)bin->relocation_entries);
 	rz_buf_free(bin->b);
-	bin->b = NULL;
+	sdb_free(bin->kv);
 	free(bin);
 	return NULL;
 }
@@ -267,6 +243,7 @@ static int rz_bin_mz_init_hdr(struct rz_bin_mz_obj_t *bin) {
 	if (!(mz = RZ_NEW0(MZ_image_dos_header))) {
 		return false;
 	}
+	bin->dos_header = mz;
 	if (!read_mz_header(mz, bin->b)) {
 		RZ_LOG_ERROR("Cannot read MZ_image_dos_header\n");
 		return false;
@@ -284,12 +261,14 @@ static int rz_bin_mz_init_hdr(struct rz_bin_mz_obj_t *bin) {
 			mz->bytes_in_last_block;
 	}
 
-	bin->dos_header = mz;
 	bin->dos_file_size = dos_file_size;
 	if (dos_file_size > bin->size) {
 		return false;
 	}
 	bin->load_module_size = dos_file_size - (mz->header_paragraphs << 4);
+	if (bin->load_module_size < 0) {
+		return false;
+	}
 	relocations_size = mz->num_relocs * sizeof(MZ_image_relocation_entry);
 	if ((mz->reloc_table_offset + relocations_size) > bin->size) {
 		return false;

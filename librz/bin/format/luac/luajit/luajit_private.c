@@ -72,43 +72,12 @@ void luajit_free_upval_info(LuaJITUpValue *up_val_entry) {
  *
  * \return Returns true if malformed ULEB128 else false.
  */
-RZ_IPI bool check_malformed_ULEB128(int val) {
+RZ_IPI bool check_malformed_ULEB128(st64 val) {
 	if (val == -1) {
 		RZ_LOG_ERROR("malformed ULEB128\n");
 		return true;
 	}
 	return false;
-}
-
-/**
- * \brief Parse string in the a buffer from given offset till fixed length.
- *
- * \param buf A pointer to RzBuffer instance.
- * \param offset Offset from where string is read.
- * \param type A raw value got from buffer for finding length (type - 5 = len)
- * \param dest A destination pointer to which the string is passed.
- *
- * \return End offset at which the string ends.
- */
-RZ_IPI ut64 luajit_parse_string(RzBuffer *buf, ut64 offset, ut32 type, char **dest) {
-	ut64 len = type - LUAJIT_TSTR;
-	rz_return_val_if_fail(dest, offset + len);
-	char *str = RZ_NEWS(char, len + 1);
-
-	if (!str) {
-		*dest = NULL;
-		return offset;
-	}
-
-	rz_buf_read_at(buf, offset, (ut8 *)str, len);
-	str[len] = '\0';
-
-	if (dest) {
-		*dest = str;
-	} else {
-		RZ_FREE(str);
-	}
-	return offset + len;
 }
 
 /**
@@ -254,20 +223,31 @@ fail:
 
 /* Load */
 
+RZ_IPI void luajit_build_info_free(LuaJITBinInfo *bin_info) {
+	if (!bin_info) {
+		return;
+	}
+	free(bin_info->file_name);
+	rz_pvector_free(bin_info->entry_vec);
+	rz_list_free(bin_info->strings);
+	rz_pvector_free(bin_info->sections);
+	rz_list_free(bin_info->symbol_list);
+	free(bin_info);
+}
+
 static LuaJITBinInfo *luajit_build_info_new() {
 	LuaJITBinInfo *ret = RZ_NEW0(LuaJITBinInfo);
+	if (!ret) {
+		return NULL;
+	}
 
 	ret->entry_vec = rz_pvector_new((RzPVectorFree)free);
 	ret->strings = rz_list_newf((RzListFree)rz_bin_string_free);
 	ret->symbol_list = rz_list_newf((RzListFree)rz_bin_symbol_free);
 	ret->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
 
-	if ((!ret->strings || !ret->entry_vec || !ret->sections || !ret->symbol_list)) {
-		rz_pvector_free(ret->entry_vec);
-		rz_pvector_free(ret->sections);
-		rz_list_free(ret->strings);
-		rz_list_free(ret->symbol_list);
-		free(ret);
+	if (!ret->strings || !ret->entry_vec || !ret->sections || !ret->symbol_list) {
+		luajit_build_info_free(ret);
 		return NULL;
 	}
 	return ret;
@@ -303,10 +283,10 @@ static int luajit_get_section_size(RzList /*<void *>*/ *l, LuaJITSection type) {
 		break;
 	}
 	case LUAJIT_STLOCALVAR: {
-		LuaJITLocalVar *localvar;
-		rz_list_foreach (l, iter, localvar) {
-			size += localvar->size;
-		}
+		// variables without a name can be between them
+		const LuaJITLocalVar *first = rz_list_first_val(l);
+		const LuaJITLocalVar *last = rz_list_last_val(l);
+		size = last->offset + last->size - first->offset;
 		break;
 	}
 	case LUAJIT_STUPVALINFO: {
@@ -388,7 +368,7 @@ static const char *get_tag_string(LuaJITValueType tag, bool is_const) {
 
 static void add_table_string(LuaJITBinInfo *bi, LuaJITValue *val) {
 	if (val->type > 5) {
-		luac_add_string(bi->strings, val->data, val->offset, bi->baddr + val->offset, rz_str_ansi_len(val->data), LUAJIT_CPU);
+		luac_add_string(bi->strings, val->data, val->offset, bi->baddr + val->offset, val->size, LUAJIT_CPU);
 	}
 }
 
@@ -400,7 +380,7 @@ static char *get_luajit_cmplx_symbol(LuaJITKgcObj *k, char *proto_loc) {
 }
 
 static char *get_kgc_symbol_type(LuaJITKGCTypes type) {
-	if (type == LUAJIT_KGCINT || type == LUAJIT_KGCFLT) {
+	if (type == LUAJIT_KGCINT || type == LUAJIT_KGCUINT) {
 		return "KGC_NUM";
 	} else if (type == LUAJIT_KGCCMPLX) {
 		return "KGC_CMPLX";
@@ -434,9 +414,9 @@ static void build_kgc_objects(LuaJITProto *proto, LuaJITBinInfo *info, char *pro
 				symbol_name = rz_str_newf("%s_kgcconst_%" PFMT64d, proto_loc, *(ut64 *)kgc_obj->data);
 			}
 			break;
-		case LUAJIT_KGCFLT:
+		case LUAJIT_KGCUINT:
 			if (kgc_obj->data) {
-				symbol_name = rz_str_newf("%s_kgcconst_%f", proto_loc, *(double *)kgc_obj->data);
+				symbol_name = rz_str_newf("%s_kgcconst_%" PFMT64u, proto_loc, *(ut64 *)kgc_obj->data);
 			}
 			break;
 		case LUAJIT_KGCCMPLX:
@@ -448,7 +428,7 @@ static void build_kgc_objects(LuaJITProto *proto, LuaJITBinInfo *info, char *pro
 					kgc_obj->data,
 					kgc_obj->offset,
 					info->baddr + kgc_obj->offset,
-					rz_str_ansi_len(kgc_obj->data),
+					(int)kgc_obj->type - LUAJIT_KGCSTR,
 					LUAJIT_CPU);
 			}
 			break;
@@ -647,93 +627,73 @@ static void luajit_build_info_cb(LuaJITProto *proto, LuaJITBinInfo *info) {
 	free(proto_loc);
 }
 
-static LuaJITBinInfo *luajit_build_info(LuaJITProto *proto, LuaJITBinInfo *ret) {
-	if (!proto) {
-		RZ_LOG_ERROR("Invalid luajit file\n");
-		return NULL;
-	}
-
-	if (!ret) {
-		return NULL;
-	}
-	if (ret->file_name) {
-		int len = rz_str_ansi_len(ret->file_name);
-		int vaddr = ret->baddr + ret->header_end - len;
+static void luajit_build_info(LuaJITProto *proto, LuaJITBinInfo *info) {
+	if (info->file_name) {
 		luac_add_string(
-			ret->strings,
-			ret->file_name,
-			ret->header_end - len,
-			vaddr,
-			rz_str_ansi_len(ret->file_name),
+			info->strings,
+			info->file_name,
+			info->file_name_offset,
+			info->baddr + info->file_name_offset,
+			strlen(info->file_name),
 			LUAJIT_CPU);
 	}
-	luajit_build_info_cb(proto, ret);
-	return ret;
+	luajit_build_info_cb(proto, info);
 }
 
 RZ_IPI bool luajit_load_buffer(RzBinFile *b, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
-	ut8 version;
-	RzBinInfo *bin_info = NULL;
-	LuaJITBinInfo *bin_info_obj = NULL;
-	LuaJITProto *proto_info = NULL;
+	ut8 version = 0;
+	rz_buf_read8_at(buf, LUAJIT_VERSION_OFFSET, &version);
+	if (version != 2) {
+		if (version == 1) {
+			RZ_LOG_ERROR("luaJIT 2.0 not supported\n");
+		} else {
+			RZ_LOG_ERROR("luaJIT version %u not supported\n", version);
+		}
+		RZ_LOG_ERROR("Invalid luajit file\n");
+		return false;
+	}
 
-	/* A list to keep nested protos */
-	RzList /*<LuaJITProto *>*/ *proto_list = rz_list_new();
-
-	rz_buf_read_at(buf, LUAJIT_VERSION_OFFSET, &version, sizeof(version));
-
-	bin_info_obj = luajit_build_info_new();
+	LuaJITBinInfo *bin_info_obj = luajit_build_info_new();
 	if (!bin_info_obj) {
-		rz_list_free(proto_list);
 		return false;
 	}
-
-	switch ((int)version) {
-	case 1:
-		RZ_LOG_ERROR("luaJIT 2.0 not supported\n");
-		break;
-	case 2:
-		bin_info = luajit_header_parser(b, bin_info_obj, 1);
-		proto_info = luajit_parse_proto(buf, proto_list, bin_info_obj->header_end, bin_info_obj->header_end, true);
-		break;
-	default:
-		RZ_LOG_ERROR("luaJIT 2.%c not supported\n", version);
-		break;
-	}
-	bin_info_obj->baddr = obj->opts.baseaddr;
 	bin_info_obj->cpu = LUAJIT_CPU;
-	bin_info_obj = luajit_build_info(proto_info, bin_info_obj);
-	if (bin_info_obj == NULL) {
-		luajit_proto_entry_free(proto_info);
+	bin_info_obj->baddr = obj->opts.baseaddr;
+	RzBinInfo *bin_info = luajit_header_parser(b, bin_info_obj, 1);
+	LuaJITProto *proto = bin_info
+		? luajit_parse_protos(buf, bin_info_obj->header_end, IS_FLAG(bin_info_obj->hdr_flags, LUAJIT_BCDUMP_F_STRIP))
+		: NULL;
+	if (!proto) {
+		RZ_LOG_ERROR("Invalid luajit file\n");
 		rz_bin_info_free(bin_info);
-		rz_list_free(proto_list);
+		luajit_build_info_free(bin_info_obj);
 		return false;
 	}
+	luajit_build_info(proto, bin_info_obj);
+	luajit_proto_entry_free(proto);
 	bin_info_obj->general_bin_info = bin_info;
-
 	obj->bin_obj = bin_info_obj;
-	rz_list_free(proto_list);
-	luajit_proto_entry_free(proto_info);
 	return true;
 }
 
 RZ_IPI RzPVector /*<RzBinString *>*/ *luajit_strings(RzBinFile *bf) {
 	LuaJITBinInfo *bin_info_obj = GET_INTERNAL_BIN_INFO_OBJ(LuaJITBinInfo, bf);
 	rz_return_val_if_fail(bin_info_obj && bin_info_obj->strings, NULL);
+	// the strings can be requested again, so the caller gets copies
 	RzPVector *pvec = rz_pvector_new((RzPVectorFree)rz_bin_string_free);
-	if (!pvec || !rz_pvector_reserve(pvec, rz_list_length(bin_info_obj->strings))) {
-		rz_pvector_free(pvec);
+	if (!pvec) {
 		return NULL;
 	}
 	RzListIter *iter;
-	RzBinString *str;
+	const RzBinString *str;
 	rz_list_foreach (bin_info_obj->strings, iter, str) {
-		rz_pvector_push(pvec, str);
+		RzBinString *copy = rz_mem_dup(str, sizeof(*str));
+		if (!copy) {
+			break;
+		}
+		copy->string = rz_str_dup(str->string);
+		rz_pvector_push(pvec, copy);
 	}
-	RzListFree free_cb = bin_info_obj->strings->free;
-	bin_info_obj->strings->free = NULL;
-	rz_list_purge(bin_info_obj->strings);
-	bin_info_obj->strings->free = free_cb;
 	return pvec;
 }
 

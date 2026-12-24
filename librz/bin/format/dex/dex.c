@@ -40,11 +40,17 @@ typedef struct dex_access_flags_readable_t {
 #define dex_fail_if_bad_ids(name, z, s, g) \
 	do { \
 		ut64 end = name##_offset; \
-		end += name##_size * (z); \
+		end += (ut64)name##_size * (z); \
 		if (end >= (s)) { \
 			goto g; \
 		} \
 	} while (0)
+
+// Valid files share some lists, but not more than this.
+#define DEX_MAX_COPIES_OF_FILE 16
+#define DEX_MAX_UTF8_PER_UTF16 3
+// The index of the type of a class has 16 bits.
+#define DEX_MAX_TYPES (UT16_MAX + 1)
 
 #define CLASS_ACCESS_FLAGS_SIZE 18
 static const DexAccessFlagsReadable access_flags_list[CLASS_ACCESS_FLAGS_SIZE] = {
@@ -68,6 +74,49 @@ static const DexAccessFlagsReadable access_flags_list[CLASS_ACCESS_FLAGS_SIZE] =
 	{ ACCESS_FLAG_DECLARED_SYNCHRONIZED /**/, "synchronized" },
 };
 
+/**
+ * \brief Take \p size from the number of bytes which all lists and strings may have
+ *
+ * Without a limit, all entries of the tables could refer to the same large list.
+ */
+static inline bool dex_take(ut64 *budget, ut64 size) {
+	if (size > *budget) {
+		return false;
+	}
+	*budget -= size;
+	return true;
+}
+
+/**
+ * \brief Read a list of 16 bit values, whose size is at \p offset
+ */
+static bool dex_read_type_list(RzBuffer *buf, ut64 offset, ut64 *budget, ut32 *count, ut16 **list) {
+	const ut64 size = rz_buf_size(buf);
+	ut32 n = 0;
+	if (!rz_buf_read_le32_at(buf, offset, &n)) {
+		return false;
+	}
+	offset += sizeof(n);
+	const ut64 list_size = (ut64)n * sizeof(ut16);
+	if (offset > size || list_size > size - offset || !dex_take(budget, list_size)) {
+		return false;
+	}
+	ut16 *values = RZ_NEWS0(ut16, RZ_MAX(n, 1));
+	if (!values) {
+		return false;
+	}
+	if (rz_buf_read_at(buf, offset, (ut8 *)values, list_size) != list_size) {
+		free(values);
+		return false;
+	}
+	for (ut32 i = 0; i < n; ++i) {
+		values[i] = rz_read_le16(&values[i]);
+	}
+	*count = n;
+	*list = values;
+	return true;
+}
+
 static void dex_string_free(DexString *string) {
 	if (!string) {
 		return;
@@ -76,34 +125,61 @@ static void dex_string_free(DexString *string) {
 	free(string);
 }
 
-static DexString *dex_string_new(RzBuffer *buf, ut64 offset, st64 *pread) {
-	ut64 size = 0;
-	char *data = NULL;
-	st64 read;
-	DexString *string = NULL;
-
-	read = rz_buf_uleb128(buf, &size);
-	if (UT64_ADD_OVFCHK(size, 1)) {
-		return NULL;
+/**
+ * \brief Read the data of a string at \p offset, which ends with a NUL byte
+ * \param n_units Number of UTF-16 code units, which have up to 3 bytes each
+ * \param size Set to the number of bytes
+ */
+static char *dex_string_data(RzBuffer *buf, ut64 offset, ut64 n_units, ut64 *budget, RZ_OUT ut64 *size) {
+	const ut64 available = rz_buf_size(buf) - offset;
+	if (offset > rz_buf_size(buf) || n_units > available) {
+		return n_units ? NULL : rz_str_dup("");
 	}
-
-	data = malloc(size + 1);
-	if (!data || rz_buf_read(buf, (ut8 *)data, size) != size) {
+	// most strings have one byte per unit, and are followed by the NUL byte
+	ut64 capacity = RZ_MIN(n_units + 1, available);
+	while (true) {
+		if (!dex_take(budget, capacity)) {
+			return NULL;
+		}
+		char *data = malloc(capacity + 1);
+		if (!data) {
+			return NULL;
+		}
+		const st64 n_read = rz_buf_read_at(buf, offset, (ut8 *)data, capacity);
+		if (n_read < 0 || (ut64)n_read < n_units) {
+			free(data);
+			return NULL;
+		}
+		data[n_read] = 0;
+		const ut64 found = strlen(data);
+		const ut64 maximum = RZ_MIN(n_units * DEX_MAX_UTF8_PER_UTF16, available);
+		if (found <= n_units || capacity >= maximum) {
+			*size = RZ_MIN(found, maximum);
+			data[*size] = 0;
+			return data;
+		}
 		free(data);
+		capacity = maximum;
+	}
+}
+
+static DexString *dex_string_new(RzBuffer *buf, ut64 base, ut64 offset, ut64 *budget) {
+	ut64 n_units = 0;
+	if (rz_buf_seek(buf, offset, RZ_BUF_SET) < 0) {
 		return NULL;
 	}
-	data[size] = 0;
-
-	string = RZ_NEW0(DexString);
+	// a size which cannot be read is 0
+	rz_buf_uleb128(buf, &n_units);
+	DexString *string = RZ_NEW0(DexString);
 	if (!string) {
-		free(data);
 		return NULL;
 	}
-
-	*pread = read;
-	string->size = size;
-	string->offset = offset;
-	string->data = data;
+	string->offset = base + offset;
+	string->data = dex_string_data(buf, rz_buf_tell(buf), n_units, budget, &string->size);
+	if (!string->data) {
+		free(string);
+		return NULL;
+	}
 	return string;
 }
 
@@ -115,7 +191,7 @@ static void dex_proto_id_free(DexProtoId *string) {
 	free(string);
 }
 
-static DexProtoId *dex_proto_id_new(RzBuffer *buf, ut64 offset) {
+static DexProtoId *dex_proto_id_new(RzBuffer *buf, ut64 offset, ut64 *budget) {
 	DexProtoId *proto_id = RZ_NEW0(DexProtoId);
 	if (!proto_id) {
 		return NULL;
@@ -127,20 +203,9 @@ static DexProtoId *dex_proto_id_new(RzBuffer *buf, ut64 offset) {
 	read_le32_or_fail(buf, proto_id->return_type_idx, dex_proto_id_new_fail);
 
 	read_le32_or_fail(buf, parameters_offset, dex_proto_id_new_fail);
-	if (parameters_offset > 0) {
-		ut32 count = 0;
-		read_le32_at_or_fail(buf, count, parameters_offset, dex_proto_id_new_fail);
-
-		proto_id->type_list_size = count;
-		proto_id->type_list = RZ_NEWS(ut16, count);
-		if (!proto_id->type_list) {
-			goto dex_proto_id_new_fail;
-		}
-
-		parameters_offset += sizeof(ut32);
-		for (ut32 i = 0; i < count; ++i, parameters_offset += sizeof(ut16)) {
-			read_le16_at_or_fail(buf, proto_id->type_list[i], parameters_offset, dex_proto_id_new_fail);
-		}
+	if (parameters_offset > 0 &&
+		!dex_read_type_list(buf, parameters_offset, budget, &proto_id->type_list_size, &proto_id->type_list)) {
+		goto dex_proto_id_new_fail;
 	}
 
 	return proto_id;
@@ -206,8 +271,11 @@ static DexEncodedField *dex_new_encoded_field(RzBuffer *buf, ut64 base, ut64 *di
 	ut64 diff_value = 0;
 
 	encoded_field->offset = rz_buf_tell(buf) + base;
-	rz_buf_uleb128(buf, &diff_value);
-	rz_buf_uleb128(buf, &encoded_field->access_flags);
+	if (rz_buf_uleb128(buf, &diff_value) < 0 ||
+		rz_buf_uleb128(buf, &encoded_field->access_flags) < 0) {
+		free(encoded_field);
+		return NULL;
+	}
 
 	if (first) {
 		encoded_field->field_idx = diff_value;
@@ -228,9 +296,11 @@ static DexEncodedMethod *dex_new_encoded_method(RzBuffer *buf, ut64 base, ut64 *
 	ut64 code_offset = 0;
 
 	encoded_method->offset = rz_buf_tell(buf) + base;
-	rz_buf_uleb128(buf, &diff_value);
-	rz_buf_uleb128(buf, &encoded_method->access_flags);
-	rz_buf_uleb128(buf, &code_offset);
+	if (rz_buf_uleb128(buf, &diff_value) < 0 ||
+		rz_buf_uleb128(buf, &encoded_method->access_flags) < 0 ||
+		rz_buf_uleb128(buf, &code_offset) < 0) {
+		goto dex_new_encoded_method_fail;
+	}
 
 	if (first) {
 		encoded_method->method_idx = diff_value;
@@ -265,7 +335,7 @@ dex_new_encoded_method_fail:
 	return NULL;
 }
 
-static DexClassDef *dex_class_def_new(RzBuffer *buf, ut64 offset, ut64 base, RzPVector /*<DexMethodId *>*/ *method_ids) {
+static DexClassDef *dex_class_def_new(RzBuffer *buf, ut64 offset, ut64 base, RzPVector /*<DexMethodId *>*/ *method_ids, ut64 *budget) {
 	DexClassDef *class_def = RZ_NEW0(DexClassDef);
 	if (!class_def) {
 		return NULL;
@@ -294,20 +364,9 @@ static DexClassDef *dex_class_def_new(RzBuffer *buf, ut64 offset, ut64 base, RzP
 	read_le32_or_fail(buf, class_def->static_values_offset, dex_class_def_new_fail);
 	class_def->offset = offset;
 
-	if (class_def->interfaces_offset > 0) {
-		if (rz_buf_seek(buf, class_def->interfaces_offset, RZ_BUF_SET) < 0) {
-			goto dex_class_def_new_fail;
-		}
-		read_le32_or_fail(buf, class_def->n_interfaces, dex_class_def_new_fail);
-		if (class_def->n_interfaces > 0) {
-			class_def->interfaces = RZ_NEWS0(ut16, class_def->n_interfaces);
-			if (!class_def->interfaces) {
-				goto dex_class_def_new_fail;
-			}
-			for (ut32 i = 0; i < class_def->n_interfaces; ++i) {
-				read_le16_or_fail(buf, class_def->interfaces[i], dex_class_def_new_fail);
-			}
-		}
+	if (class_def->interfaces_offset > 0 &&
+		!dex_read_type_list(buf, class_def->interfaces_offset, budget, &class_def->n_interfaces, &class_def->interfaces)) {
+		goto dex_class_def_new_fail;
 	}
 
 	if (!class_def->class_data_offset) {
@@ -322,6 +381,15 @@ static DexClassDef *dex_class_def_new(RzBuffer *buf, ut64 offset, ut64 base, RzP
 	rz_buf_uleb128(buf, &instance_fields_size);
 	rz_buf_uleb128(buf, &direct_methods_size);
 	rz_buf_uleb128(buf, &virtual_methods_size);
+
+	// each field has at least 2 bytes, each method at least 3 bytes
+	const ut64 available = rz_buf_size(buf);
+	if (static_fields_size > available || instance_fields_size > available ||
+		direct_methods_size > available || virtual_methods_size > available ||
+		!dex_take(budget, 2 * (static_fields_size + instance_fields_size)) ||
+		!dex_take(budget, 3 * (direct_methods_size + virtual_methods_size))) {
+		goto dex_class_def_new_fail;
+	}
 
 	for (ut64 i = 0; i < static_fields_size; ++i) {
 		DexEncodedField *encoded_field = dex_new_encoded_field(buf, base, &diff_value_prev, i < 1);
@@ -362,38 +430,52 @@ dex_class_def_new_fail:
 	return NULL;
 }
 
-static void dex_resolve_virtual_method_code(RzBinDex *dex, DexMethodId *to_resolve, ut32 superclass_idx) {
-	DexMethodId *method_id = NULL;
-	void **it;
-
-	rz_pvector_foreach (dex->method_ids, it) {
-		method_id = (DexMethodId *)*it;
-		if (method_id == to_resolve ||
-			method_id->class_idx != superclass_idx ||
-			method_id->proto_idx != to_resolve->proto_idx ||
-			method_id->name_idx != to_resolve->name_idx) {
-			continue;
-		}
-		to_resolve->code_offset = method_id->code_offset;
-		to_resolve->code_size = method_id->code_size;
-		return;
-	}
+static inline ut64 dex_method_key(ut32 class_idx, const DexMethodId *method_id) {
+	return (ut64)class_idx << 48 | (ut64)method_id->proto_idx << 32 | method_id->name_idx;
 }
 
-static void dex_resolve_all_virtual_methods(RzBinDex *dex) {
-	DexClassDef *class_def;
-	DexMethodId *method_id = NULL;
+/**
+ * \brief Methods which a class only inherits have the code of the method in its superclass
+ */
+static bool dex_resolve_all_virtual_methods(RzBinDex *dex) {
+	if (rz_pvector_empty(dex->class_defs) || rz_pvector_empty(dex->method_ids)) {
+		return true;
+	}
+	bool result = false;
 	void **it;
-	dex->relocs_size = 0;
+	HtUP /*<ut64, DexMethodId *>*/ *methods = ht_up_new(NULL, NULL);
+	const DexClassDef **classes = RZ_NEWS0(const DexClassDef *, DEX_MAX_TYPES);
+	if (!methods || !classes) {
+		goto beach;
+	}
+	rz_pvector_foreach (dex->class_defs, it) {
+		const DexClassDef *class_def = *it;
+		if (!classes[class_def->class_idx]) {
+			classes[class_def->class_idx] = class_def;
+		}
+	}
 	rz_pvector_foreach (dex->method_ids, it) {
-		method_id = (DexMethodId *)*it;
-		if (method_id->code_offset ||
-			method_id->class_idx >= rz_pvector_len(dex->class_defs)) {
+		DexMethodId *method_id = *it;
+		ht_up_insert(methods, dex_method_key(method_id->class_idx, method_id), method_id);
+	}
+	rz_pvector_foreach (dex->method_ids, it) {
+		DexMethodId *method_id = *it;
+		const DexClassDef *class_def = classes[method_id->class_idx];
+		if (method_id->code_offset || !class_def) {
 			continue;
 		}
-		class_def = rz_pvector_at(dex->class_defs, method_id->class_idx);
-		dex_resolve_virtual_method_code(dex, method_id, class_def->superclass_idx);
+		const DexMethodId *inherited = ht_up_find(methods, dex_method_key(class_def->superclass_idx, method_id), NULL);
+		if (inherited) {
+			method_id->code_offset = inherited->code_offset;
+			method_id->code_size = inherited->code_size;
+		}
 	}
+	result = true;
+
+beach:
+	ht_up_free(methods);
+	free(classes);
+	return result;
 }
 
 static bool dex_create_relocations(RzBinDex *dex) {
@@ -484,8 +566,8 @@ static bool dex_create_relocations(RzBinDex *dex) {
 
 static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 	ut64 offset = 0;
-	st64 read = 0;
 	st64 buffer_size = rz_buf_size(buf);
+	ut64 budget = (ut64)buffer_size * DEX_MAX_COPIES_OF_FILE;
 	if (buffer_size < 116) {
 		// 116 bytes is the smalled dex that can be built.
 		RZ_LOG_ERROR("dex bin: invalid buffer size (size < 116)\n");
@@ -532,23 +614,23 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 
 	read_le32_or_fail(buf, dex->class_defs_size, dex_parse_bad);
 	read_le32_or_fail(buf, dex->class_defs_offset, dex_parse_bad);
+	if (dex->class_defs_size > 0 &&
+		dex->class_defs_offset + (ut64)dex->class_defs_size * DEX_CLASS_DEF_SIZE > buffer_size) {
+		goto dex_parse_bad;
+	}
 
 	read_le32_or_fail(buf, dex->data_size, dex_parse_bad);
 	read_le32_or_fail(buf, dex->data_offset, dex_parse_bad);
 
 	/* Strings */
 	offset = dex->string_ids_offset;
-	if (!rz_pvector_reserve(dex->strings, dex->string_ids_size)) {
+	if (dex->string_ids_size > 0 && !rz_pvector_reserve(dex->strings, dex->string_ids_size)) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->string_ids_size; ++i, offset += sizeof(ut32)) {
 		ut32 string_offset = 0;
 		read_le32_at_or_fail(buf, string_offset, offset, dex_parse_bad);
-
-		if (rz_buf_seek(buf, string_offset, RZ_BUF_SET) < 0) {
-			goto dex_parse_bad;
-		}
-		DexString *string = dex_string_new(buf, base + string_offset, &read);
+		DexString *string = dex_string_new(buf, base, string_offset, &budget);
 		if (!string) {
 			goto dex_parse_bad;
 		}
@@ -569,14 +651,14 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 
 	/* Proto Ids */
 	offset = dex->proto_ids_offset;
-	if (!rz_pvector_reserve(dex->proto_ids, dex->proto_ids_size)) {
+	if (dex->proto_ids_size > 0 && !rz_pvector_reserve(dex->proto_ids, dex->proto_ids_size)) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->proto_ids_size; ++i, offset += DEX_PROTO_ID_SIZE) {
 		if (rz_buf_seek(buf, offset, RZ_BUF_SET) < 0) {
 			goto dex_parse_bad;
 		}
-		DexProtoId *proto_id = dex_proto_id_new(buf, base + offset);
+		DexProtoId *proto_id = dex_proto_id_new(buf, base + offset, &budget);
 		if (!proto_id) {
 			goto dex_parse_bad;
 		}
@@ -585,7 +667,7 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 
 	/* Field Ids */
 	offset = dex->field_ids_offset;
-	if (!rz_pvector_reserve(dex->field_ids, dex->field_ids_size)) {
+	if (dex->field_ids_size > 0 && !rz_pvector_reserve(dex->field_ids, dex->field_ids_size)) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->field_ids_size; ++i, offset += DEX_FIELD_ID_SIZE) {
@@ -601,7 +683,7 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 
 	/* Method Ids */
 	offset = dex->method_ids_offset;
-	if (!rz_pvector_reserve(dex->method_ids, dex->method_ids_size)) {
+	if (dex->method_ids_size > 0 && !rz_pvector_reserve(dex->method_ids, dex->method_ids_size)) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->method_ids_size; ++i, offset += DEX_METHOD_ID_SIZE) {
@@ -617,14 +699,14 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 
 	/* Class Defs */
 	offset = dex->class_defs_offset;
-	if (!rz_pvector_reserve(dex->class_defs, dex->class_defs_size)) {
+	if (dex->class_defs_size > 0 && !rz_pvector_reserve(dex->class_defs, dex->class_defs_size)) {
 		goto dex_parse_bad;
 	}
 	for (ut32 i = 0; i < dex->class_defs_size; ++i, offset += DEX_CLASS_DEF_SIZE) {
 		if (rz_buf_seek(buf, offset, RZ_BUF_SET) < 0) {
 			goto dex_parse_bad;
 		}
-		DexClassDef *class_def = dex_class_def_new(buf, base + offset, base, dex->method_ids);
+		DexClassDef *class_def = dex_class_def_new(buf, base + offset, base, dex->method_ids, &budget);
 		if (!class_def) {
 			goto dex_parse_bad;
 		}
@@ -632,7 +714,9 @@ static bool dex_parse(RzBinDex *dex, ut64 base, RzBuffer *buf) {
 	}
 
 	/* Resolve all virtual methods */
-	dex_resolve_all_virtual_methods(dex);
+	if (!dex_resolve_all_virtual_methods(dex)) {
+		goto dex_parse_bad;
+	}
 
 	/* generate relocation code buffer this buffer will contain a
 	 * sequence of 0e00, i.e 'return-void', which will be used to
@@ -1398,6 +1482,22 @@ RZ_API RZ_OWN RzPVector /*<RzBinSymbol *>*/ *rz_bin_dex_symbols(RZ_NONNULL RzBin
 }
 
 /**
+ * \brief Returns for each type whether the file has a definition of the class
+ */
+static bool *dex_defined_classes(RzBinDex *dex) {
+	bool *defined = RZ_NEWS0(bool, DEX_MAX_TYPES);
+	if (!defined) {
+		return NULL;
+	}
+	void **it;
+	rz_pvector_foreach (dex->class_defs, it) {
+		const DexClassDef *class_def = *it;
+		defined[class_def->class_idx] = true;
+	}
+	return defined;
+}
+
+/**
  * \brief Returns a RzPVector<RzBinImport*> containing the dex imports
  */
 RZ_API RZ_OWN RzPVector /*<RzBinImport *>*/ *rz_bin_dex_imports(RZ_NONNULL RzBinDex *dex) {
@@ -1405,45 +1505,28 @@ RZ_API RZ_OWN RzPVector /*<RzBinImport *>*/ *rz_bin_dex_imports(RZ_NONNULL RzBin
 
 	DexFieldId *field_id;
 	DexMethodId *method_id;
-	DexClassDef *class_def;
 	RzPVector *imports = NULL;
-	ut32 *class_ids = NULL;
 	void **vit;
 
-	ut32 n_classes = rz_pvector_len(dex->class_defs);
-	if (n_classes < 1) {
+	if (rz_pvector_empty(dex->class_defs)) {
 		return rz_pvector_new((RzPVectorFree)rz_bin_import_free);
 	}
 
-	class_ids = RZ_NEWS0(ut32, n_classes);
-	if (!class_ids) {
+	bool *defined = dex_defined_classes(dex);
+	if (!defined) {
 		return NULL;
-	}
-
-	ut32 j = 0;
-	rz_pvector_foreach (dex->class_defs, vit) {
-		class_def = (DexClassDef *)*vit;
-		class_ids[j] = class_def->class_idx;
-		j++;
 	}
 
 	imports = rz_pvector_new((RzPVectorFree)rz_bin_import_free);
 	if (!imports) {
-		free(class_ids);
+		free(defined);
 		return NULL;
 	}
 
 	ut32 ordinal = 0;
 	rz_pvector_foreach (dex->field_ids, vit) {
 		field_id = (DexFieldId *)*vit;
-		bool class_found = false;
-		for (ut32 i = 0; i < n_classes; ++i) {
-			if (field_id->class_idx == class_ids[i]) {
-				class_found = true;
-				break;
-			}
-		}
-		if (class_found) {
+		if (defined[field_id->class_idx]) {
 			continue;
 		}
 
@@ -1468,14 +1551,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinImport *>*/ *rz_bin_dex_imports(RZ_NONNULL RzBin
 
 	rz_pvector_foreach (dex->method_ids, vit) {
 		method_id = (DexMethodId *)*vit;
-		bool class_found = false;
-		for (ut32 i = 0; i < n_classes; ++i) {
-			if (method_id->class_idx == class_ids[i]) {
-				class_found = true;
-				break;
-			}
-		}
-		if (class_found) {
+		if (defined[method_id->class_idx]) {
 			continue;
 		}
 
@@ -1500,12 +1576,8 @@ RZ_API RZ_OWN RzPVector /*<RzBinImport *>*/ *rz_bin_dex_imports(RZ_NONNULL RzBin
 		ordinal++;
 	}
 
-	free(class_ids);
+	free(defined);
 	return imports;
-}
-
-static int compare_strings(const void *a, const void *b, void *user) {
-	return strcmp((const char *)a, (const char *)b);
 }
 
 /**
@@ -1515,44 +1587,30 @@ RZ_API RZ_OWN RzPVector /*<char *>*/ *rz_bin_dex_libraries(RZ_NONNULL RzBinDex *
 	rz_return_val_if_fail(dex, NULL);
 
 	DexMethodId *method_id;
-	DexClassDef *class_def;
 	RzPVector *libraries = NULL;
-	ut32 *class_ids = NULL;
 	void **vit;
 
-	ut32 n_classes = rz_pvector_len(dex->class_defs);
-	if (n_classes < 1) {
+	if (rz_pvector_empty(dex->class_defs)) {
 		return rz_pvector_new((RzPVectorFree)free);
 	}
 
-	class_ids = RZ_NEWS0(ut32, n_classes);
-	if (!class_ids) {
+	bool *defined = dex_defined_classes(dex);
+	if (!defined) {
 		return NULL;
 	}
 
-	ut32 j = 0;
-	rz_pvector_foreach (dex->class_defs, vit) {
-		class_def = (DexClassDef *)*vit;
-		class_ids[j] = class_def->class_idx;
-		j++;
-	}
-
 	libraries = rz_pvector_new((RzPVectorFree)free);
-	if (!libraries) {
-		free(class_ids);
+	RzSetS *known = rz_set_s_new(HT_STR_CONST);
+	if (!libraries || !known) {
+		rz_pvector_free(libraries);
+		rz_set_s_free(known);
+		free(defined);
 		return NULL;
 	}
 
 	rz_pvector_foreach (dex->method_ids, vit) {
 		method_id = (DexMethodId *)*vit;
-		bool class_found = false;
-		for (ut32 i = 0; i < n_classes; ++i) {
-			if (method_id->class_idx == class_ids[i]) {
-				class_found = true;
-				break;
-			}
-		}
-		if (class_found) {
+		if (defined[method_id->class_idx]) {
 			continue;
 		}
 
@@ -1570,7 +1628,7 @@ RZ_API RZ_OWN RzPVector /*<char *>*/ *rz_bin_dex_libraries(RZ_NONNULL RzBinDex *
 			object = p;
 		}
 
-		if (rz_pvector_find(libraries, object, compare_strings, NULL)) {
+		if (rz_set_s_contains(known, object)) {
 			free(object);
 			continue;
 		}
@@ -1579,9 +1637,11 @@ RZ_API RZ_OWN RzPVector /*<char *>*/ *rz_bin_dex_libraries(RZ_NONNULL RzBinDex *
 			free(object);
 			break;
 		}
+		rz_set_s_add(known, object);
 	}
+	rz_set_s_free(known);
 
-	free(class_ids);
+	free(defined);
 	return libraries;
 }
 
@@ -1591,7 +1651,7 @@ static bool dex_resolve_symbol_in_class_methods(RzBinDex *dex, DexClassDef *clas
 
 	rz_list_foreach (class_def->direct_methods, it, encoded_method) {
 		if (encoded_method->method_idx >= rz_pvector_len(dex->method_ids)) {
-			RZ_LOG_INFO("cannot find virtual method with index %" PFMT64u "\n", encoded_method->method_idx);
+			RZ_LOG_INFO("cannot find direct method with index %" PFMT64u "\n", encoded_method->method_idx);
 			continue;
 		}
 		DexMethodId *method_id = (DexMethodId *)rz_pvector_at(dex->method_ids, encoded_method->method_idx);
@@ -1624,7 +1684,7 @@ static bool dex_resolve_symbol_in_class_methods(RzBinDex *dex, DexClassDef *clas
 
 	rz_list_foreach (class_def->virtual_methods, it, encoded_method) {
 		if (encoded_method->method_idx >= rz_pvector_len(dex->method_ids)) {
-			RZ_LOG_INFO("cannot find direct method with index %" PFMT64u "\n", encoded_method->method_idx);
+			RZ_LOG_INFO("cannot find virtual method with index %" PFMT64u "\n", encoded_method->method_idx);
 			continue;
 		}
 		DexMethodId *method_id = (DexMethodId *)rz_pvector_at(dex->method_ids, encoded_method->method_idx);

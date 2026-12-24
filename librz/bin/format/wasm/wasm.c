@@ -23,18 +23,13 @@ static ut32 consume_r(RzBuffer *b, ut64 max, size_t *n_out, ConsumeFcn consume_f
 		return 0;
 	}
 	// 16 bytes are enough to store 128bits values
-	ut8 *buf = RZ_NEWS(ut8, 16);
-	if (!buf) {
-		return 0;
-	}
-	rz_buf_read(b, buf, 16);
-	if (!(n = consume_fcn(buf, buf + max + 1, &tmp))) {
-		free(buf);
+	ut8 buf[16];
+	const st64 len = rz_buf_read(b, buf, RZ_MIN(sizeof(buf), max - cur + 1));
+	if (len < 1 || !(n = consume_fcn(buf, buf + len, &tmp))) {
 		return 0;
 	}
 	rz_buf_seek(b, cur + n, RZ_BUF_SET);
 	*n_out = n;
-	free(buf);
 	return tmp;
 }
 
@@ -83,32 +78,67 @@ static size_t consume_str_r(RzBuffer *b, ut64 max, size_t sz, char *out) {
 		return 0;
 	}
 	if (sz > 0) {
-		rz_buf_read(b, (ut8 *)out, sz);
+		if (rz_buf_read(b, (ut8 *)out, sz) != sz) {
+			return 0;
+		}
 	} else {
 		*out = 0;
 	}
 	return sz;
 }
 
-static size_t consume_init_expr_r(RzBuffer *b, ut64 max, ut8 eoc, void *out) {
-	if (!b || max >= rz_buf_size(b) || rz_buf_tell(b) > max) {
-		return 0;
-	}
-	size_t res = 0;
+static size_t consume_leb128_r(RzBuffer *b, ut64 max) {
 	ut8 cur;
-	if (!rz_buf_read8(b, &cur)) {
-		return 0;
-	}
-	while (rz_buf_tell(b) <= max && cur != eoc) {
-		if (!rz_buf_read8(b, &cur)) {
-			return 0;
+	for (size_t n = 1; n <= 10 && rz_buf_tell(b) <= max && rz_buf_read8(b, &cur); n++) {
+		if (!(cur & 0x80)) {
+			return n;
 		}
-		res++;
 	}
-	if (cur != eoc) {
+	return 0;
+}
+
+/**
+ * \brief Skip a constant expression, see 3.4.12 and 5.4.9 of the core specification 2.0.
+ * \return Number of bytes including the end opcode, or 0 if there is none
+ *
+ * The immediates of the instructions can contain the end opcode.
+ */
+static size_t consume_init_expr_r(RzBuffer *b, ut64 max) {
+	if (!b || max >= rz_buf_size(b)) {
 		return 0;
 	}
-	return res + 1;
+	const ut64 start = rz_buf_tell(b);
+	ut8 opcode;
+	while (rz_buf_tell(b) <= max && rz_buf_read8(b, &opcode)) {
+		switch (opcode) {
+		case RZ_BIN_WASM_END_OF_CODE:
+			return rz_buf_tell(b) - start;
+		case 0x23: // global.get
+		case 0x41: // i32.const
+		case 0x42: // i64.const
+		case 0xd0: // ref.null
+		case 0xd2: // ref.func
+			if (!consume_leb128_r(b, max)) {
+				return 0;
+			}
+			break;
+		case 0x43: // f32.const
+			rz_buf_seek(b, 4, RZ_BUF_CUR);
+			break;
+		case 0x44: // f64.const
+			rz_buf_seek(b, 8, RZ_BUF_CUR);
+			break;
+		case 0xfd: // vector instructions, only v128.const is constant
+			if (!consume_leb128_r(b, max)) {
+				return 0;
+			}
+			rz_buf_seek(b, 16, RZ_BUF_CUR);
+			break;
+		default:
+			break;
+		}
+	}
+	return 0;
 }
 
 static size_t consume_locals_r(RzBuffer *b, ut64 max, RzBinWasmCodeEntry *out) {
@@ -117,6 +147,9 @@ static size_t consume_locals_r(RzBuffer *b, ut64 max, RzBinWasmCodeEntry *out) {
 		return 0;
 	}
 	ut32 count = out->local_count;
+	if (count > (max - cur + 1) / 2) {
+		return 0; // every entry has at least two bytes
+	}
 	if (count > 0) {
 		if (!(out->locals = RZ_NEWS0(RzBinWasmLocalEntry, count))) {
 			return 0;
@@ -182,7 +215,11 @@ static bool parse_string(RzBuffer *b, ut64 max, RZ_OUT char **str_out, ut32 *str
 		return false;
 	}
 
-	str = RZ_NEWS(char, len + 1);
+	if (rz_buf_tell(b) + len > max + 1) {
+		return false;
+	}
+
+	str = RZ_NEWS(char, (size_t)len + 1);
 	if (!str) {
 		return false;
 	}
@@ -259,26 +296,11 @@ static void bin_wasm_export_free(RzBinWasmExportEntry *we) {
 	free(we);
 }
 
-static bool bin_wasm_name_storage_free_cb(void *user, void *data, ut32 id) {
-	(void)user;
-	(void)id;
-	bin_wasm_name_free(data);
-	return true;
-}
-
-static void bin_wasm_id_storage_free(RzIDStorage *s) {
-	if (!s) {
-		return;
-	}
-	rz_id_storage_foreach(s, bin_wasm_name_storage_free_cb, NULL);
-	rz_id_storage_free(s);
-}
-
 static void bin_wasm_custom_name_local_free(RzBinWasmCustomNameLocalName *local) {
 	if (!local) {
 		return;
 	}
-	bin_wasm_id_storage_free(local->names);
+	ht_up_free(local->names);
 	free(local);
 }
 
@@ -297,7 +319,7 @@ static void bin_wasm_custom_name_free(RzBinWasmCustomNameEntry *nam) {
 		break;
 	case RZ_BIN_WASM_NAMETYPE_Function:
 		if (nam->func) {
-			bin_wasm_id_storage_free(nam->func->names);
+			ht_up_free(nam->func->names);
 			free(nam->func);
 		}
 		break;
@@ -385,15 +407,17 @@ static void *parse_type_entry(RzBuffer *b, ut64 max) {
 			goto beach;
 		}
 	}
-	if (!(consume_u1_r(b, max, &ptr->return_count))) {
+	if (!(consume_u32_r(b, max, &count)) || count > UT8_MAX) {
 		goto beach;
 	}
-	if (ptr->return_count > 1) {
-		goto beach;
-	}
-	if (ptr->return_count == 1) {
-		if (!(consume_s7_r(b, max, &ptr->return_type))) {
+	ptr->return_count = count;
+	for (j = 0; j < count; j++) {
+		st8 type;
+		if (!(consume_s7_r(b, max, &type))) {
 			goto beach;
+		}
+		if (!j) {
+			ptr->return_type = type;
 		}
 	}
 	return ptr;
@@ -516,7 +540,7 @@ static void *parse_data_entry(RzBuffer *b, ut64 max) {
 	if (!(consume_u32_r(b, max, &ptr->index))) {
 		goto beach;
 	}
-	if (!(ptr->offset.len = consume_init_expr_r(b, max, RZ_BIN_WASM_END_OF_CODE, NULL))) {
+	if (!(ptr->offset.len = consume_init_expr_r(b, max))) {
 		goto beach;
 	}
 	if (!(consume_u32_r(b, max, &ptr->size))) {
@@ -531,7 +555,8 @@ beach:
 	return NULL;
 }
 
-static bool parse_namemap(RzBuffer *b, ut64 max, RzIDStorage *map, ut32 *count) {
+/** \brief Read names by index. The first one is used if there are several names for an index. */
+static bool parse_namemap(RzBuffer *b, ut64 max, HtUP *map, ut32 *count) {
 	size_t i;
 	if (!(consume_u32_r(b, max, count))) {
 		return false;
@@ -548,10 +573,9 @@ static bool parse_namemap(RzBuffer *b, ut64 max, RzIDStorage *map, ut32 *count) 
 			return false;
 		}
 
-		if (!rz_id_storage_add(map, wn, &idx)) {
+		if (!ht_up_insert(map, idx, wn)) {
 			bin_wasm_name_free(wn);
-			return false;
-		};
+		}
 	}
 
 	return true;
@@ -572,6 +596,12 @@ static void *parse_custom_name_entry(RzBuffer *b, ut64 max) {
 		goto beach;
 	};
 
+	const ut64 end = rz_buf_tell(b) + ptr->size;
+	if (end > max + 1) {
+		goto beach;
+	}
+	max = end - 1;
+
 	switch (ptr->type) {
 	case RZ_BIN_WASM_NAMETYPE_Module: {
 		RzBinWasmName *wn = bin_wasm_name_new(b, max);
@@ -588,7 +618,7 @@ static void *parse_custom_name_entry(RzBuffer *b, ut64 max) {
 			goto beach;
 		}
 
-		ptr->func->names = rz_id_storage_new(0, UT32_MAX);
+		ptr->func->names = ht_up_new(NULL, (HtUPFreeValue)bin_wasm_name_free);
 
 		if (!ptr->func->names) {
 			goto beach;
@@ -624,7 +654,7 @@ static void *parse_custom_name_entry(RzBuffer *b, ut64 max) {
 				goto beach;
 			}
 
-			local_name->names = rz_id_storage_new(0, UT32_MAX);
+			local_name->names = ht_up_new(NULL, (HtUPFreeValue)bin_wasm_name_free);
 			if (!local_name->names) {
 				bin_wasm_custom_name_local_free(local_name);
 				goto beach;
@@ -641,8 +671,13 @@ static void *parse_custom_name_entry(RzBuffer *b, ut64 max) {
 			};
 		}
 		break;
+
+	default:
+		// names of something else, for example of globals and data segments
+		break;
 	}
 
+	rz_buf_seek(b, end, RZ_BUF_SET);
 	return ptr;
 beach:
 	bin_wasm_custom_name_free(ptr);
@@ -693,7 +728,7 @@ static void *parse_global_entry(RzBuffer *b, ut64 max) {
 	if (!(consume_u1_r(b, max, &ptr->mutability))) {
 		goto beach;
 	}
-	if (!(consume_init_expr_r(b, max, RZ_BIN_WASM_END_OF_CODE, NULL))) {
+	if (!(consume_init_expr_r(b, max))) {
 		goto beach;
 	}
 	return ptr;
@@ -711,7 +746,7 @@ static void *parse_element_entry(RzBuffer *b, ut64 max) {
 	if (!(consume_u32_r(b, max, &ptr->index))) {
 		goto beach;
 	}
-	if (!(consume_init_expr_r(b, max, RZ_BIN_WASM_END_OF_CODE, NULL))) {
+	if (!(consume_init_expr_r(b, max))) {
 		goto beach;
 	}
 	if (!(consume_u32_r(b, max, &ptr->num_elem))) {
@@ -969,7 +1004,8 @@ RzList /*<RzBinWasmSection *>*/ *rz_bin_wasm_get_sections(RzBinWasmObj *bin) {
 			break;
 		default:
 			RZ_LOG_ERROR("wasm: unkown section id: %d\n", ptr->id);
-			rz_buf_seek(b, ptr->size - 1, RZ_BUF_CUR);
+			rz_buf_seek(b, ptr->size, RZ_BUF_CUR);
+			bin_wasm_section_free(ptr);
 			continue;
 		}
 		if (ptr->id != RZ_BIN_WASM_SECTION_START && ptr->id != RZ_BIN_WASM_SECTION_CUSTOM) {
@@ -1024,12 +1060,22 @@ ut32 rz_bin_wasm_get_entrypoint(RzBinWasmObj *bin) {
 		rz_list_free(secs);
 		return 0;
 	}
-	// FIX: entrypoint can be also an import
 	if (!bin->g_codes) {
 		rz_list_free(secs);
 		return 0;
 	}
-	func = rz_list_get_n(bin->g_codes, start->index);
+	// The imported functions have the first indices. They have no address, if one is the entrypoint.
+	ut32 imported = 0;
+	RzListIter *iter;
+	RzBinWasmImportEntry *imp;
+	rz_list_foreach (bin->g_imports, iter, imp) {
+		if (imp->kind == RZ_BIN_WASM_EXTERNALKIND_Function) {
+			imported++;
+		}
+	}
+	if (start->index >= imported) {
+		func = rz_list_get_n(bin->g_codes, start->index - imported);
+	}
 	rz_list_free(secs);
 	return (ut32)(func ? func->code : 0);
 }
@@ -1258,7 +1304,15 @@ RzList /*<RzBinWasmCustomNameEntry *>*/ *rz_bin_wasm_get_custom_names(RzBinWasmO
 		return rz_list_new();
 	}
 	// support for multiple "name" sections against spec
-	if (!(cust = (RzBinWasmSection *)rz_list_first_val(customs)) || strncmp(cust->name, "name", 5)) {
+	RzListIter *iter;
+	RzBinWasmSection *sec;
+	rz_list_foreach (customs, iter, sec) {
+		if (!strcmp(sec->name, "name")) {
+			cust = sec;
+			break;
+		}
+	}
+	if (!cust) {
 		rz_list_free(customs);
 		return rz_list_new();
 	}
@@ -1278,7 +1332,7 @@ const char *rz_bin_wasm_get_function_name(RzBinWasmObj *bin, ut32 idx) {
 		if (nam->type == RZ_BIN_WASM_NAMETYPE_Function) {
 			RzBinWasmName *n = NULL;
 
-			if ((n = rz_id_storage_get(nam->func->names, idx))) {
+			if ((n = ht_up_find(nam->func->names, idx, NULL))) {
 				return (const char *)n->name;
 			}
 		}

@@ -296,7 +296,7 @@ read_segments :: proc "contextless" (p: ^Parser) -> bool {
 	if count == 0 {
 		return true
 	}
-	p.segments = cache_new_array(Coresym_Segment, u64(count))
+	p.segments = new_zeroed_array(Coresym_Segment, u64(count))
 	if p.segments == nil {
 		return false
 	}
@@ -307,7 +307,7 @@ read_segments :: proc "contextless" (p: ^Parser) -> bool {
 			// Something has to follow, at least the strings.
 			return false
 		}
-		entry := cache_load(p.data[at:], Segment_Entry)
+		entry := load_value(p.data[at:], Segment_Entry)
 		segment.name = util.rz_str_ndup(&entry.name[0], size_of(entry.name))
 		if segment.name == nil {
 			return false
@@ -336,7 +336,7 @@ read_sections :: proc "contextless" (p: ^Parser, $W: typeid, entry_size: u64) ->
 	if count == 0 {
 		return true
 	}
-	p.sections = cache_new_array(Coresym_Section, u64(count))
+	p.sections = new_zeroed_array(Coresym_Section, u64(count))
 	if p.sections == nil {
 		return false
 	}
@@ -345,7 +345,7 @@ read_sections :: proc "contextless" (p: ^Parser, $W: typeid, entry_size: u64) ->
 		if at + size_of(Section_Entry(W)) >= u64(len(p.data)) {
 			return false
 		}
-		entry := cache_load(p.data[at:], Section_Entry(W))
+		entry := load_value(p.data[at:], Section_Entry(W))
 		if i == 0 && entry.name == 0 {
 			p.is_relative_to_strings = true
 		}
@@ -383,13 +383,13 @@ read_symbols :: proc "contextless" (p: ^Parser) -> bool {
 	if count == 0 {
 		return true
 	}
-	p.symbols = cache_new_array(Coresym_Symbol, u64(count))
+	p.symbols = new_zeroed_array(Coresym_Symbol, u64(count))
 	if p.symbols == nil {
 		return false
 	}
 	for &symbol, i in p.symbols[:count] {
 		at := p.symbols_at + u64(i) * size_of(Symbol_Entry)
-		fill_symbol(p, &symbol, cache_load(p.data[at:], Symbol_Entry), at) or_return
+		fill_symbol(p, &symbol, load_value(p.data[at:], Symbol_Entry), at) or_return
 	}
 	return true
 }
@@ -400,13 +400,13 @@ read_lined_symbols :: proc "contextless" (p: ^Parser) -> bool {
 	if count == 0 {
 		return true
 	}
-	p.lined_symbols = cache_new_array(Coresym_Lined_Symbol, u64(count))
+	p.lined_symbols = new_zeroed_array(Coresym_Lined_Symbol, u64(count))
 	if p.lined_symbols == nil {
 		return false
 	}
 	for &symbol, i in p.lined_symbols[:count] {
 		at := p.lined_symbols_at + u64(i) * size_of(Lined_Symbol_Entry)
-		entry := cache_load(p.data[at:], Lined_Symbol_Entry)
+		entry := load_value(p.data[at:], Lined_Symbol_Entry)
 		fill_symbol(p, &symbol.sym, entry.symbol, at) or_return
 		symbol.flc = {new_name(p, at, entry.file), entry.line, entry.column}
 		if symbol.flc.file == nil {
@@ -422,13 +422,13 @@ read_line_info :: proc "contextless" (p: ^Parser) -> bool {
 	if count == 0 {
 		return true
 	}
-	p.line_info = cache_new_array(Coresym_Line_Info, u64(count))
+	p.line_info = new_zeroed_array(Coresym_Line_Info, u64(count))
 	if p.line_info == nil {
 		return false
 	}
 	for &line, i in p.line_info[:count] {
 		at := p.line_info_at + u64(i) * size_of(Line_Entry)
-		entry := cache_load(p.data[at:], Line_Entry)
+		entry := load_value(p.data[at:], Line_Entry)
 		line = {
 			paddr = entry.address,
 			size  = entry.size,
@@ -463,7 +463,7 @@ read_element :: proc "contextless" (p: ^Parser, bits: c.int, file_name: cstring)
 @(private = "file")
 read_header :: proc "contextless" (buffer: ^util.Buffer, offset: u64) -> ^Coresym_Element {
 	header: Coresym_Header
-	if !cache_read(buffer, offset, &header) {
+	if !buffer_read(buffer, offset, &header) {
 		return nil
 	}
 	if header.version != 1 {
@@ -490,11 +490,11 @@ read_header :: proc "contextless" (buffer: ^util.Buffer, offset: u64) -> ^Coresy
 		)
 		return nil
 	}
-	element := cache_new(Coresym_Element)
+	element := new_zeroed(Coresym_Element)
 	if element == nil {
 		return nil
 	}
-	element.hdr = cache_new(Coresym_Header)
+	element.hdr = new_zeroed(Coresym_Header)
 	if element.hdr == nil {
 		util.free(element)
 		return nil
@@ -526,7 +526,7 @@ rz_coresym_cache_element_new :: proc "c" (
 		element = element,
 		data    = data[:size],
 	}
-	if data == nil || !cache_read_slice(buffer, offset, p.data) || !read_element(&p, bits, file_name) {
+	if data == nil || !buffer_read_slice(buffer, offset, p.data) || !read_element(&p, bits, file_name) {
 		rz_coresym_cache_element_free(element)
 		return nil
 	}

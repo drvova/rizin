@@ -49,7 +49,7 @@ typedef enum {
 	kPEFGlueSymbol = 4,
 } PEFLoaderImportSymbolType;
 
-enum {
+typedef enum {
 	kPEFRelocBySectDWithSkip = 0x00, /* binary: 00xxxxx */
 	kPEFRelocBySectC = 0x20, /* binary: 0100000 */
 	kPEFRelocBySectD = 0x21, /* binary: 0100001 */
@@ -67,7 +67,7 @@ enum {
 	kPEFRelocLgByImport = 0x52, /* binary: 101001x */
 	kPEFRelocLgRepeat = 0x58, /* binary: 101100x */
 	kPEFRelocLgSetOrBySection = 0x5A, /* binary: 101101x */
-} Reloc_opcode_values;
+} PEFRelocOpcode;
 
 typedef struct {
 	ut8 magic1[4];

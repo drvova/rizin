@@ -54,7 +54,7 @@ static char *decode_access_flags(ut32 access_flags) {
 }
 
 static void dex_print_encoded_field(RzCons *cons, RzBinDex *dex, ut32 index, DexEncodedField *encoded_field) {
-	if (dex->field_ids_size < encoded_field->field_idx) {
+	if (encoded_field->field_idx >= dex->field_ids_size) {
 		rz_cons_printf(cons, "    #%-14u: unknown id %" PFMT64u "\n", index, encoded_field->field_idx);
 		return;
 	}
@@ -75,7 +75,7 @@ static void dex_print_encoded_field(RzCons *cons, RzBinDex *dex, ut32 index, Dex
 }
 
 static void dex_print_encoded_method(RzCons *cons, RzBinDex *dex, ut32 index, DexEncodedMethod *encoded_method) {
-	if (dex->method_ids_size < encoded_method->method_idx) {
+	if (encoded_method->method_idx >= dex->method_ids_size) {
 		rz_cons_printf(cons, "    #%-14u: unknown id %" PFMT64u "\n", index, encoded_method->method_idx);
 		return;
 	}

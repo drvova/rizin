@@ -39,77 +39,94 @@ static bool check_buffer(RzBuffer *b) {
 	return false;
 }
 
+static void vsf_free(struct rz_bin_vsf_obj *obj) {
+	if (!obj) {
+		return;
+	}
+	free(obj->maincpu);
+	sdb_free(obj->kv);
+	free(obj);
+}
+
+/// Read the registers of the CPU, or return NULL if they are not complete.
+static struct vsf_maincpu *read_maincpu(RzBuffer *b, ut64 offset) {
+	struct vsf_maincpu *result = RZ_NEW0(struct vsf_maincpu);
+	if (result && rz_buf_read_at(b, offset, (ut8 *)result, sizeof(*result)) != sizeof(*result)) {
+		RZ_FREE(result);
+	}
+	return result;
+}
+
 // XXX b vs bf->buf
 static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) {
 	ut64 offset = 0;
 	struct rz_bin_vsf_obj *res = NULL;
-	if (check_buffer(bf->buf)) {
-		int i = 0;
-		if (!(res = RZ_NEW0(struct rz_bin_vsf_obj))) {
+	if (!check_buffer(bf->buf)) {
+		return false;
+	}
+	int i = 0;
+	if (!(res = RZ_NEW0(struct rz_bin_vsf_obj))) {
+		return false;
+	}
+	offset = rz_offsetof(struct vsf_hdr, machine);
+	if (offset > bf->size) {
+		vsf_free(res);
+		return false;
+	}
+	char machine[20];
+	int l = rz_buf_read_at(bf->buf, offset, (ut8 *)machine, sizeof(machine));
+	if (l < 0) {
+		vsf_free(res);
+		return false;
+	}
+	for (; i < MACHINES_MAX; i++) {
+		if (offset + strlen(_machines[i].name) > bf->size) {
+			vsf_free(res);
 			return false;
 		}
-		offset = rz_offsetof(struct vsf_hdr, machine);
-		if (offset > bf->size) {
-			free(res);
+		if (!strncmp(machine, _machines[i].name, strlen(_machines[i].name))) {
+			res->machine_idx = i;
+			break;
+		}
+	}
+	if (i >= MACHINES_MAX) {
+		eprintf("Unsupported machine type\n");
+		vsf_free(res);
+		return false;
+	}
+	// read all VSF modules
+	offset = sizeof(struct vsf_hdr);
+	ut64 sz = rz_buf_size(bf->buf);
+	while (offset < sz) {
+		struct vsf_module module;
+		int read = rz_buf_fread_at(bf->buf, offset, (ut8 *)&module, "16ccci", 1);
+		if (read != sizeof(module)) {
+			eprintf("Truncated Header\n");
+			vsf_free(res);
 			return false;
 		}
-		char machine[20];
-		int l = rz_buf_read_at(bf->buf, offset, (ut8 *)machine, sizeof(machine));
-		if (l < 0) {
-			free(res);
-			return false;
-		}
-		for (; i < MACHINES_MAX; i++) {
-			if (offset + strlen(_machines[i].name) > bf->size) {
-				free(res);
-				return false;
-			}
-			if (!strncmp(machine, _machines[i].name, strlen(_machines[i].name))) {
-				res->machine_idx = i;
-				break;
-			}
-		}
-		if (i >= MACHINES_MAX) {
-			eprintf("Unsupported machine type\n");
-			free(res);
-			return false;
-		}
-		// read all VSF modules
-		offset = sizeof(struct vsf_hdr);
-		ut64 sz = rz_buf_size(bf->buf);
-		while (offset < sz) {
-			struct vsf_module module;
-			int read = rz_buf_fread_at(bf->buf, offset, (ut8 *)&module, "16ccci", 1);
-			if (read != sizeof(module)) {
-				eprintf("Truncated Header\n");
-				free(res);
-				return false;
-			}
 #define CMP_MODULE(x) memcmp(module.module_name, x, sizeof(x) - 1)
-			if (!CMP_MODULE(VICE_C64MEM) && !module.major) {
-				res->mem = offset + read;
-			} else if (!CMP_MODULE(VICE_C64ROM) && !module.major) {
-				res->rom = offset + read;
-			} else if (!CMP_MODULE(VICE_C128MEM) && !module.major) {
-				res->mem = offset + read;
-			} else if (!CMP_MODULE(VICE_C128ROM) && !module.major) {
-				res->rom = offset + read;
-			} else if (!CMP_MODULE(VICE_MAINCPU) && module.major == 1) {
-				res->maincpu = RZ_NEW(struct vsf_maincpu);
-				rz_buf_read_at(bf->buf, offset + read, (ut8 *)res->maincpu, sizeof(*res->maincpu));
-			}
+		if (!CMP_MODULE(VICE_C64MEM) && !module.major) {
+			res->mem = offset + read;
+		} else if (!CMP_MODULE(VICE_C64ROM) && !module.major) {
+			res->rom = offset + read;
+		} else if (!CMP_MODULE(VICE_C128MEM) && !module.major) {
+			res->mem = offset + read;
+		} else if (!CMP_MODULE(VICE_C128ROM) && !module.major) {
+			res->rom = offset + read;
+		} else if (!CMP_MODULE(VICE_MAINCPU) && module.major == 1) {
+			free(res->maincpu);
+			res->maincpu = read_maincpu(bf->buf, offset + read);
+		}
 #undef CMP_MODULE
-			offset += module.length;
-			if (module.length == 0) {
-				eprintf("Malformed VSF module with length 0\n");
-				break;
-			}
+		offset += module.length;
+		if (module.length == 0) {
+			eprintf("Malformed VSF module with length 0\n");
+			break;
 		}
 	}
-	if (res) {
-		res->kv = sdb_new0();
-		sdb_ns_set(sdb, "info", res->kv);
-	}
+	res->kv = sdb_new0();
+	sdb_ns_set(sdb, "info", res->kv);
 	obj->bin_obj = res;
 	return true;
 }
@@ -145,7 +162,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 
 	RzPVector *ret = NULL;
 	RzBinSection *ptr = NULL;
-	if (!(ret = rz_pvector_new(NULL))) {
+	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free))) {
 		return NULL;
 	}
 	const int m_idx = vsf_obj->machine_idx;
@@ -495,9 +512,7 @@ static RzPVector /*<RzBinSymbol *>*/ *symbols(RzBinFile *bf) {
 }
 
 static void destroy(RzBinFile *bf) {
-	struct rz_bin_vsf_obj *obj = (struct rz_bin_vsf_obj *)bf->o->bin_obj;
-	free(obj->maincpu);
-	free(obj);
+	vsf_free(bf->o->bin_obj);
 }
 
 static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
@@ -509,7 +524,7 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 
 	RzPVector *ret;
 	RzBinAddr *ptr = NULL;
-	if (!(ret = rz_pvector_new(NULL))) {
+	if (!(ret = rz_pvector_new(free))) {
 		return NULL;
 	}
 	int offset = _machines[m_idx].offset_mem;

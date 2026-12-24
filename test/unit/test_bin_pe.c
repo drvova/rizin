@@ -153,6 +153,29 @@ static bool test_headers(bool is64) {
 	mu_end;
 }
 
+/** A number of the headers is missing in a sparse buffer, there are bytes before and behind it. */
+static bool test_gap_in_headers(bool is64) {
+	const size_t gaps[] = {
+		0,
+		rz_offsetof(Pe32_image_dos_header, e_lfarlc),
+		NT_HEADERS + 4 + rz_offsetof(Pe32_image_file_header, TimeDateStamp),
+	};
+	RzBin *bin = rz_bin_new();
+	Image image = new_image(is64, FILE_SIZE);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(gaps); i++) {
+		const size_t next = gaps[i] ? gaps[i] + sizeof(ut32) : 0;
+		RzBuffer *buf = rz_buf_new_sparse(0);
+		mu_assert_eq(rz_buf_write_at(buf, 0, image.data, gaps[i]), gaps[i], "bytes before the gap");
+		mu_assert_eq(rz_buf_write_at(buf, next, image.data + next, FILE_SIZE - next), FILE_SIZE - next, "bytes behind the gap");
+		RzBinFile *bf = open_buffer(bin, buf, is64);
+		mu_assert_eq(bf != NULL, !gaps[i], "opened");
+		rz_buf_free(buf);
+	}
+	free(image.data);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 static bool test_canary(bool is64) {
 	RzBin *bin = rz_bin_new();
 	Image image = new_image(is64, FILE_SIZE);
@@ -1045,6 +1068,7 @@ static bool test_create(void) {
 static int all_tests(void) {
 	for (int is64 = 0; is64 < 2; is64++) {
 		mu_run_test(test_headers, is64);
+		mu_run_test(test_gap_in_headers, is64);
 		mu_run_test(test_canary, is64);
 		mu_run_test(test_section_at_end_of_address_space, is64);
 		mu_run_test(test_section_with_unreadable_name, is64);

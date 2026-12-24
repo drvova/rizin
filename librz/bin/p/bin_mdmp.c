@@ -225,14 +225,19 @@ static RzPVector /*<RzBinMap *>*/ *mdmp_maps(RzBinFile *bf) {
 	return ret;
 }
 
+/** \brief Move the elements of \p source to the end of \p sections. */
+static void join_sections(RzPVector /*<RzBinSection *>*/ *sections, RZ_OWN RZ_NULLABLE RzPVector /*<RzBinSection *>*/ *source) {
+	if (source) {
+		rz_pvector_join(sections, source);
+		rz_pvector_free(source);
+	}
+}
+
 static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 	MiniDmpModule *module;
 	MiniDmpObj *obj;
-	struct Pe32_rz_bin_mdmp_pe_bin *pe32_bin;
-	struct Pe64_rz_bin_mdmp_pe_bin *pe64_bin;
-	RzPVector *pe_secs;
 	RzPVector *ret;
-	RzListIter *it, *it0;
+	RzListIter *it;
 	RzBinSection *ptr;
 	ut8 str_buffer[512];
 	ut32 str_length = 0;
@@ -243,6 +248,11 @@ static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 		return NULL;
 	}
 
+	RzSetU *done = rz_set_u_new();
+	if (!done) {
+		return ret;
+	}
+
 	// XXX: Never add here as they are covered above
 	rz_list_foreach (obj->streams.modules, it, module) {
 		if (!rz_buf_read_le32_at(obj->b, module->module_name_rva, &str_length)) {
@@ -250,8 +260,8 @@ static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 			break;
 		}
 
-		size_t ptr_name_len = (str_length + 2) * 4;
-		if (ptr_name_len < 1 || ptr_name_len > (sizeof(str_buffer) + sizeof(str_length))) {
+		const ut64 ptr_name_len = ((ut64)str_length + 2) * 4;
+		if (str_length < sizeof(ut16) || ptr_name_len > (sizeof(str_buffer) + sizeof(str_length))) {
 			continue;
 		} else if ((module->module_name_rva + sizeof(str_length) + str_length) > rz_buf_size(obj->b)) {
 			break;
@@ -266,7 +276,7 @@ static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 		}
 
 		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
+			break;
 		}
 
 		ptr->name = (char *)rz_str_utf16_to_utf8(str_buffer, str_length, false);
@@ -283,33 +293,31 @@ static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 		ptr->perm = 0;
 
 		if (!rz_pvector_push(ret, ptr)) {
-			free(ptr);
+			rz_bin_section_free(ptr);
 			break;
 		}
 
-		/* Grab the pe sections */
-		rz_list_foreach (obj->pe32_bins, it0, pe32_bin) {
-			if (pe32_bin->vaddr == module->base_of_image && pe32_bin->bin) {
-				pe_secs = Pe32_rz_bin_mdmp_pe_get_sections(pe32_bin);
-				rz_pvector_join(ret, pe_secs);
-				rz_pvector_free(pe_secs);
-			}
+		/* Grab the pe sections, only once if the module is repeated */
+		if (rz_set_u_contains(done, module->base_of_image)) {
+			continue;
 		}
-		rz_list_foreach (obj->pe64_bins, it0, pe64_bin) {
-			if (pe64_bin->vaddr == module->base_of_image && pe64_bin->bin) {
-				pe_secs = Pe64_rz_bin_mdmp_pe_get_sections(pe64_bin);
-				rz_pvector_join(ret, pe_secs);
-				rz_pvector_free(pe_secs);
-			}
+		rz_set_u_add(done, module->base_of_image);
+		struct Pe32_rz_bin_mdmp_pe_bin *pe32_bin = ht_up_find(obj->pe32_by_address, module->base_of_image, NULL);
+		if (pe32_bin && pe32_bin->bin) {
+			join_sections(ret, Pe32_rz_bin_mdmp_pe_get_sections(pe32_bin));
+		}
+		struct Pe64_rz_bin_mdmp_pe_bin *pe64_bin = ht_up_find(obj->pe64_by_address, module->base_of_image, NULL);
+		if (pe64_bin && pe64_bin->bin) {
+			join_sections(ret, Pe64_rz_bin_mdmp_pe_get_sections(pe64_bin));
 		}
 	}
+	rz_set_u_free(done);
 	RZ_LOG_WARN("Parsing data sections for large dumps can take time, "
 		    "please be patient (if strings are not needed, try with -z)!\n");
 	return ret;
 }
 
 static RzPVector /*<RzBinMem *>*/ *mdmp_mem(RzBinFile *bf) {
-	MiniDmpLocDescr32 *location = NULL;
 	MiniDmpMemDescr32 *module;
 	MiniDmpMemDescr64 *module64;
 	MiniDmpMemInfo *mem_info;
@@ -333,7 +341,7 @@ static RzPVector /*<RzBinMem *>*/ *mdmp_mem(RzBinFile *bf) {
 			return ret;
 		}
 		ptr->addr = module->start_of_memory_range;
-		ptr->size = location ? location->data_size : 0;
+		ptr->size = module->memory.data_size;
 		ptr->perms = rz_bin_mdmp_get_perm(obj, ptr->addr);
 
 		/* [1] */
@@ -343,10 +351,9 @@ static RzPVector /*<RzBinMem *>*/ *mdmp_mem(RzBinFile *bf) {
 			type = mem_info->type;
 			a_protect = mem_info->allocation_protect;
 		}
-		location = &(module->memory);
 		ptr->name = rz_str_newf("paddr=0x%08" PFMT32x " state=0x%08" PFMT64x
 					" type=0x%08" PFMT64x " allocation_protect=0x%08" PFMT64x " Memory_Section",
-			location->rva, state, type, a_protect);
+			module->memory.rva, state, type, a_protect);
 
 		rz_pvector_push(ret, ptr);
 	}
@@ -430,8 +437,7 @@ static RzPVector /*<RzBinSymbol *>*/ *mdmp_symbols(RzBinFile *bf) {
 		rz_list_foreach (list, iter, sym) {
 			rz_pvector_push(ret, sym);
 		}
-		list->length = 0;
-		list->head = list->tail = NULL;
+		// The list does not own the symbols
 		rz_list_free(list);
 	}
 	rz_list_foreach (obj->pe64_bins, it, pe64_bin) {
@@ -439,8 +445,7 @@ static RzPVector /*<RzBinSymbol *>*/ *mdmp_symbols(RzBinFile *bf) {
 		rz_list_foreach (list, iter, sym) {
 			rz_pvector_push(ret, sym);
 		}
-		list->length = 0;
-		list->head = list->tail = NULL;
+		// The list does not own the symbols
 		rz_list_free(list);
 	}
 	return ret;

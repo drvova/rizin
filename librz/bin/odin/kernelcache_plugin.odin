@@ -109,7 +109,7 @@ free_cache :: proc "contextless" (cache: ^Kernelcache) {
 
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
-	cache := cache_new(Kernelcache)
+	cache := new_zeroed(Kernelcache)
 	if cache == nil {
 		return false
 	}
@@ -130,7 +130,7 @@ destroy :: proc "c" (file: ^Bin_File) {
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: Mach0_Magic
-	return cache_read(buffer, 0, &magic) && magic == .Mach_64 && rz_xnu_kernelcache_buf_is_kernelcache(buffer)
+	return buffer_read(buffer, 0, &magic) && magic == .Mach_64 && rz_xnu_kernelcache_buf_is_kernelcache(buffer)
 }
 
 @(private = "file")
@@ -166,7 +166,7 @@ virtual_files :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	if patched := cache_of(file).patched_buf; patched != nil {
-		if virtual_file := cache_new(Bin_Virtual_File); virtual_file != nil {
+		if virtual_file := new_zeroed(Bin_Virtual_File); virtual_file != nil {
 			virtual_file.buf = patched
 			virtual_file.name = util.rz_str_dup(MACH0_VFILE_NAME_PATCHED)
 			append_pointer(result, virtual_file)
@@ -195,7 +195,7 @@ maps :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 		return nil
 	}
 	for &segment, i in kernelcache_segments(cache.mach0) {
-		added := cache_new(Bin_Map)
+		added := new_zeroed(Bin_Map)
 		if added == nil {
 			break
 		}
@@ -220,7 +220,7 @@ add_sections :: proc "contextless" (result: ^util.Pointer_Vector, cache: ^Kernel
 	defer cache_free_sections(sections)
 	paddr := base + (kext.range.offset if kext != nil else 0)
 	for &section in sections {
-		added := cache_new(Bin_Section)
+		added := new_zeroed(Bin_Section)
 		if added == nil {
 			return
 		}
@@ -267,7 +267,7 @@ sections :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	}
 	add_sections(result, cache, file.o.boffset, nil)
 	for &segment, i in kernelcache_segments(cache.mach0) {
-		added := cache_new(Bin_Section)
+		added := new_zeroed(Bin_Section)
 		if added == nil {
 			break
 		}
@@ -300,7 +300,7 @@ symbols :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 
 @(private = "file")
 info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}

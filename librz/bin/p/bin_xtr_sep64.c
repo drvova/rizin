@@ -185,17 +185,7 @@ static int size(RzBin *bin) {
 	return 0;
 }
 
-static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
-	rz_return_val_if_fail(bin && bin->cur, NULL);
-
-	if (!bin->cur->xtr_obj) {
-		bin->cur->xtr_obj = sep64_xtr_ctx_new(b);
-	}
-	if (!bin->cur->xtr_obj) {
-		return NULL;
-	}
-	RSepXtr64Ctx *ctx = bin->cur->xtr_obj;
-
+static RzBinXtrData *extract_xtrdata(RSepXtr64Ctx *ctx, RzBuffer *b, int idx) {
 	RSepSlice64 *slice = sep64_xtr_ctx_get_slice(ctx, b, idx);
 	if (!slice) {
 		return NULL;
@@ -207,26 +197,47 @@ static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
 	return res;
 }
 
-static RzList /*<RzBinXtrData *>*/ *oneshotall_buffer(RzBin *bin, RzBuffer *b) {
-	RzBinXtrData *data = oneshot_buffer(bin, b, 0);
-	if (!data) {
+// bin->cur can be another file than the one of the buffer or NULL, so its object is not used
+static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
+	rz_return_val_if_fail(b, NULL);
+
+	RSepXtr64Ctx *ctx = sep64_xtr_ctx_new(b);
+	if (!ctx) {
 		return NULL;
 	}
-	int narch = data->file_count;
-	RzList *res = rz_list_newf(rz_bin_xtrdata_free);
+	RzBinXtrData *res = extract_xtrdata(ctx, b, idx);
+	sep64_xtr_ctx_free(ctx);
+	return res;
+}
+
+static RzList /*<RzBinXtrData *>*/ *oneshotall_buffer(RzBin *bin, RzBuffer *b) {
+	rz_return_val_if_fail(b, NULL);
+
+	RSepXtr64Ctx *ctx = sep64_xtr_ctx_new(b);
+	if (!ctx) {
+		return NULL;
+	}
+	RzList *res = NULL;
+	RzBinXtrData *data = extract_xtrdata(ctx, b, 0);
+	if (!data) {
+		goto beach;
+	}
+	res = rz_list_newf(rz_bin_xtrdata_free);
 	if (!res) {
 		rz_bin_xtrdata_free(data);
-		return NULL;
+		goto beach;
 	}
+	int narch = data->file_count;
 	rz_list_append(res, data);
-	int i;
-	for (i = 1; i < narch; i++) {
+	for (int i = 1; i < narch; i++) {
 		// a malformed slice does not hide the others
-		data = oneshot_buffer(bin, b, i);
+		data = extract_xtrdata(ctx, b, i);
 		if (data) {
 			rz_list_append(res, data);
 		}
 	}
+beach:
+	sep64_xtr_ctx_free(ctx);
 	return res;
 }
 

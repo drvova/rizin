@@ -46,7 +46,7 @@ element_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Coresym_Ele
 
 @(private = "file")
 read_metadata :: proc "contextless" (buffer: ^util.Buffer) -> (metadata: Metadata, ok: bool) {
-	if !cache_read(buffer, METADATA_OFFSET, &metadata.header) {
+	if !buffer_read(buffer, METADATA_OFFSET, &metadata.header) {
 		log_error("bin_sym: cannot read symbols_metadata_t.\n", "read_metadata")
 		return
 	}
@@ -68,7 +68,7 @@ read_metadata :: proc "contextless" (buffer: ^util.Buffer) -> (metadata: Metadat
 		u64(metadata.name_length + size_of(Metadata_Header))
 	// There are two magic numbers, but some files have 8 bytes less before them.
 	magic: u32
-	cache_read(buffer, metadata.end + 8, &magic) or_return
+	buffer_read(buffer, metadata.end + 8, &magic) or_return
 	if magic != ELEMENT_MAGIC {
 		metadata.end -= 8
 	}
@@ -78,7 +78,7 @@ read_metadata :: proc "contextless" (buffer: ^util.Buffer) -> (metadata: Metadat
 @(private = "file")
 has_element_magic :: proc "contextless" (buffer: ^util.Buffer, offset: u64) -> bool {
 	magic: u32
-	return cache_read(buffer, offset, &magic) && magic == ELEMENT_MAGIC
+	return buffer_read(buffer, offset, &magic) && magic == ELEMENT_MAGIC
 }
 
 // Load the element whose magic numbers are at an offset, or 8 bytes before it.
@@ -121,8 +121,8 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 	name: [^]u8
 	defer util.free(name)
 	if length := metadata.name_length; length != 0 {
-		name = cache_new_array(u8, u64(length) + 1)
-		if name == nil || !cache_read_slice(buffer, METADATA_OFFSET + size_of(Metadata_Header), name[:length]) {
+		name = new_zeroed_array(u8, u64(length) + 1)
+		if name == nil || !buffer_read_slice(buffer, METADATA_OFFSET + size_of(Metadata_Header), name[:length]) {
 			return false
 		}
 	}
@@ -133,7 +133,7 @@ load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buf
 @(private = "file")
 check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	magic: u32
-	return cache_read(buffer, 0, &magic) && magic == FILE_MAGIC
+	return buffer_read(buffer, 0, &magic) && magic == FILE_MAGIC
 }
 
 @(private = "file")
@@ -144,7 +144,7 @@ destroy :: proc "c" (file: ^Bin_File) {
 // The name must not be nil, only its first characters up to max_length are used.
 @(private = "file")
 new_section :: proc "contextless" (name: cstring, max_length: int) -> ^Bin_Section {
-	section := cache_new(Bin_Section)
+	section := new_zeroed(Bin_Section)
 	if section == nil {
 		return nil
 	}
@@ -204,7 +204,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 	if !ok {
 		return nil
 	}
-	result := cache_new(Bin_Info)
+	result := new_zeroed(Bin_Info)
 	if result == nil {
 		return nil
 	}
@@ -221,7 +221,7 @@ info :: proc "c" (file: ^Bin_File) -> ^Bin_Info {
 
 @(private = "file")
 add_symbol :: proc "contextless" (result: ^util.Pointer_Vector, element: ^Coresym_Element, source: ^Coresym_Symbol) -> bool {
-	symbol := cache_new(Bin_Symbol)
+	symbol := new_zeroed(Bin_Symbol)
 	if symbol == nil {
 		return false
 	}

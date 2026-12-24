@@ -117,14 +117,14 @@ static RzPVector /*<RzBinMap *>*/ *maps(RzBinFile *bf) {
 	}
 
 	RzBinMap *map = NULL;
-	if (sig0 && sig0 + 8 < bufsz) {
+	if (sig0 && (ut64)sig0 + 8 < bufsz) {
 		map = RZ_NEW0(RzBinMap);
 		if (!map) {
 			return ret;
 		}
 
 		ut32 sig0sz;
-		if (!rz_buf_read_le32_at(bf->buf, sig0 + 4, &sig0sz)) {
+		if (!rz_buf_read_le32_at(bf->buf, (ut64)sig0 + 4, &sig0sz)) {
 			rz_pvector_free(ret);
 			ret = NULL;
 			goto maps_err;
@@ -229,7 +229,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	ptr->perm = RZ_PERM_R;
 	rz_pvector_push(ret, ptr);
 
-	int bufsz = rz_buf_size(bf->buf);
+	ut64 bufsz = rz_buf_size(bf->buf);
 
 	ut32 mod0;
 	if (!rz_buf_read_le32_at(bf->buf, NRO_OFFSET_MODMEMOFF, &mod0)) {
@@ -237,12 +237,12 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 		return NULL;
 	}
 
-	if (mod0 && mod0 + 8 < bufsz) {
+	if (mod0 && (ut64)mod0 + 8 < bufsz) {
 		if (!(ptr = RZ_NEW0(RzBinSection))) {
 			return ret;
 		}
 		ut32 mod0sz;
-		if (!rz_buf_read_le32_at(bf->buf, mod0 + 4, &mod0sz)) {
+		if (!rz_buf_read_le32_at(bf->buf, (ut64)mod0 + 4, &mod0sz)) {
 			free(ptr);
 			rz_pvector_free(ret);
 			return NULL;
@@ -303,7 +303,7 @@ static RzBinInfo *info(RzBinFile *bf) {
 	if (!ret) {
 		return NULL;
 	}
-	ut8 magic[4];
+	ut8 magic[4] = { 0 };
 	rz_buf_read_at(bf->buf, NRO_OFF(magic), magic, sizeof(magic));
 	const char *ft = fileType(magic);
 	if (!ft) {

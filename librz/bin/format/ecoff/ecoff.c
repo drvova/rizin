@@ -193,11 +193,15 @@ static void ecoff_symbol_old_fini(void *element, void *x) {
 
 static bool ecoff_parse_old_symbols(RzBuffer *b, ECoff_32 *ecoff) {
 	ut64 offset = ecoff->header.f_symptr;
+	if (ecoff->header.f_nsyms < 0) {
+		return false;
+	}
 	const size_t count = ecoff->header.f_nsyms;
+	const ut64 size = rz_buf_size(b); // some buffers can also be read after their end
 	for (size_t i = 0; i < count; ++i) {
 		ut64 location = offset;
 		ECoff_Symbol_Old symbol = { 0 };
-		if (!ecoff_init_symbol_old(b, &offset, &symbol, ecoff->big_endian)) {
+		if (offset >= size || !ecoff_init_symbol_old(b, &offset, &symbol, ecoff->big_endian)) {
 			return false;
 		}
 		symbol.resolved_name = ecoff_resolve_name_32(b, ecoff, symbol.e_name);
@@ -205,6 +209,9 @@ static bool ecoff_parse_old_symbols(RzBuffer *b, ECoff_32 *ecoff) {
 			symbol.resolved_name = rz_str_newf("unknown_%" PFMT64x, location);
 		}
 		rz_vector_push(ecoff->symbols_old, &symbol);
+		// the auxiliary entries describe the symbol and have the same size
+		offset += (ut64)symbol.e_numaux * COFF_SYMBOL_OLD_SIZE;
+		i += symbol.e_numaux;
 	}
 
 	return true;
@@ -233,7 +240,10 @@ static bool ecoff_init_aouthdr_64(RzBuffer *buffer, ut64 *offset, ECoff_64 *ecof
 		RZ_LOG_ERROR("ecoff: f_opthdr in ecoff64 header is 0\n");
 		return false;
 	} else if (ecoff_is_alpha_magic(ecoff->header.f_magic)) {
-		return ecoff_init_aouthdr_alpha(buffer, offset, &ecoff->aouthdr.alpha, ecoff->big_endian);
+		ut64 start = *offset;
+		// the sections start after the size of the header
+		*offset += ecoff->header.f_opthdr;
+		return ecoff_init_aouthdr_alpha(buffer, &start, &ecoff->aouthdr.alpha, ecoff->big_endian);
 	}
 	RZ_LOG_ERROR("ecoff: unsupported aouthdr for ecoff64\n");
 	return false;
@@ -284,7 +294,7 @@ static bool ecoff_parse_ecoff_64(RzBuffer *buffer, ECoff_64 *ecoff, const bool b
 		RZ_LOG_ERROR("ecoff: failed to parse ecoff64 symbols\n");
 		return false;
 	} else if (!ecoff_parse_sections_64(buffer, &offset, ecoff)) {
-		RZ_LOG_ERROR("ecoff: failed to read ecoff32 section table\n");
+		RZ_LOG_ERROR("ecoff: failed to read ecoff64 section table\n");
 		return false;
 	}
 	return true;
@@ -320,7 +330,10 @@ static bool ecoff_init_aouthdr_32(RzBuffer *buffer, ut64 *offset, ECoff_32 *ecof
 		RZ_LOG_ERROR("ecoff: f_opthdr in ecoff32 header is 0\n");
 		return false;
 	} else if (ecoff_is_mips_magic(ecoff->header.f_magic)) {
-		return ecoff_init_aouthdr_mips(buffer, offset, &ecoff->aouthdr.mips, ecoff->big_endian);
+		ut64 start = *offset;
+		// the sections start after the size of the header
+		*offset += ecoff->header.f_opthdr;
+		return ecoff_init_aouthdr_mips(buffer, &start, &ecoff->aouthdr.mips, ecoff->big_endian);
 	}
 	RZ_LOG_ERROR("ecoff: unsupported aouthdr for ecoff32\n");
 	return false;
@@ -588,7 +601,7 @@ static RzBinAddr *ecoff_get_main_symbols_64(const ECoff_64 *ecoff) {
 	ut64 vaddr = 0;
 	const ECoff_LocalSymbol_64 *lsym = NULL;
 	rz_vector_foreach (ecoff->local_symbols, lsym) {
-		if (!ecoff_local_symbol_is_function(lsym->sc)) {
+		if (!ecoff_local_symbol_is_function(lsym->st)) {
 			continue;
 		} else if (lsym->resolved_name && RZ_STR_EQ(lsym->resolved_name, "main")) {
 			vaddr = lsym->value;
@@ -648,10 +661,10 @@ static RzBinAddr *ecoff_get_main_symbols_32(const ECoff_32 *ecoff) {
 	ut64 vaddr = 0;
 	const ECoff_LocalSymbol_32 *lsym = NULL;
 	rz_vector_foreach (ecoff->local_symbols, lsym) {
-		if (!ecoff_local_symbol_is_function(lsym->sc)) {
+		if (!ecoff_local_symbol_is_function(lsym->st)) {
 			continue;
 		} else if (lsym->resolved_name && RZ_STR_EQ(lsym->resolved_name, "main")) {
-			vaddr = lsym->value;
+			vaddr = (ut32)lsym->value;
 			break;
 		}
 	}
@@ -714,7 +727,8 @@ static bool ecoff_symbol_old_is_function(const ECoff_Symbol_Old *esym) {
 
 static bool ecoff_symbol_old_is_imported(const ECoff_Symbol_Old *esym) {
 	return esym->e_scnum == ECOFF_SYMBOL_SECT_NUM_UNDEF &&
-		esym->e_sclass == ECOFF_SYMBOL_OLD_SC_EFCN;
+		esym->e_sclass == ECOFF_SYMBOL_OLD_SC_EXT &&
+		!esym->e_value; // the size of a common symbol otherwise
 }
 
 static bool ecoff_symbol_old_has_vaddr(const ECoff_Symbol_Old *esym) {
@@ -746,7 +760,7 @@ static ut32 ecoff_symbol_old_type_to_size(const ECoff_Symbol_Old *esym) {
 static const char *ecoff_symbol_old_type_to_bin_symbol_type(const ECoff_Symbol_Old *esym) {
 	ut16 derived_type = (esym->e_type & ECOFF_SYMBOL_OLD_DERIVED_TYPE_MASK) >> 4;
 	switch (derived_type) {
-	default: return NULL;
+	default: return RZ_BIN_TYPE_NOTYPE_STR;
 	case ECOFF_SYMBOL_OLD_DERIVED_TYPE_PTR: return RZ_BIN_TYPE_OBJECT_STR;
 	case ECOFF_SYMBOL_OLD_DERIVED_TYPE_FCN: return RZ_BIN_TYPE_FUNC_STR;
 	case ECOFF_SYMBOL_OLD_DERIVED_TYPE_ARY: return RZ_BIN_TYPE_STATIC_STR;
@@ -964,8 +978,9 @@ static bool ecoff_get_symbols_64(const ECoff_64 *ecoff, RzPVector /*<RzBinSymbol
 	const ECoff_LocalSymbol_64 *lsym;
 	const ECoff_ProcDescEntry_64 *pde;
 	HtUP *local_syms = ht_up_new(NULL, NULL);
-	if (!local_syms) {
-		return false;
+	st64 *proc_symbols = ecoff_proc_symbols_64(ecoff);
+	if (!local_syms || !proc_symbols) {
+		goto fail;
 	}
 
 	rz_vector_foreach (ecoff->extern_symbols, esym) {
@@ -987,24 +1002,21 @@ static bool ecoff_get_symbols_64(const ECoff_64 *ecoff, RzPVector /*<RzBinSymbol
 		rz_pvector_push(syms, bsym);
 	}
 
-	rz_vector_foreach (ecoff->proc_descs, pde) {
+	rz_vector_enumerate (ecoff->proc_descs, pde, i) {
 		ut64 adr = 0;
-		st32 isym = 0;
 
 		if (ecoff->symhdr.magic == ECOFF_SYMBOLIC_HEADER_MAGIC_1992) {
 			adr = pde->_1992.adr;
-			isym = pde->_1992.isym;
 		} else {
 			adr = pde->_7009.adr;
-			isym = pde->_7009.isym;
 		}
 
-		if (adr == UT32_MAX) {
+		if (adr == UT64_MAX) {
 			continue;
 		}
 
 		bool found = false;
-		RzBinSymbol *bsym = ht_up_find(local_syms, (st64)isym, &found);
+		RzBinSymbol *bsym = ht_up_find(local_syms, proc_symbols[i], &found);
 		if (found) {
 			// resolve the symbol address using the procedure info
 			if (bsym->vaddr == UT64_MAX) {
@@ -1023,10 +1035,12 @@ static bool ecoff_get_symbols_64(const ECoff_64 *ecoff, RzPVector /*<RzBinSymbol
 		rz_pvector_push(syms, bsym);
 	}
 
+	free(proc_symbols);
 	ht_up_free(local_syms);
 	return true;
 
 fail:
+	free(proc_symbols);
 	ht_up_free(local_syms);
 	return false;
 }
@@ -1054,7 +1068,7 @@ static RzBinSymbol *ecoff_local_symbol_32_to_bin_symbol(const ECoff_32 *ecoff, c
 	bsym->paddr = UT64_MAX;
 	bsym->vaddr = UT64_MAX;
 	if (lsym->value && ecoff_local_symbol_value_is_address(lsym->st, lsym->sc)) {
-		bsym->vaddr = lsym->value;
+		bsym->vaddr = (ut32)lsym->value;
 		ecoff_find_paddr_from_vaddr_32(ecoff, bsym->vaddr, &bsym->paddr);
 	}
 	return bsym;
@@ -1086,8 +1100,9 @@ static bool ecoff_get_symbols_32(const ECoff_32 *ecoff, RzPVector /*<RzBinSymbol
 	const ECoff_LocalSymbol_32 *lsym;
 	const ECoff_ProcDescEntry_32 *pde;
 	HtUP *local_syms = ht_up_new(NULL, NULL);
-	if (!local_syms) {
-		return false;
+	st64 *proc_symbols = ecoff_proc_symbols_32(ecoff);
+	if (!local_syms || !proc_symbols) {
+		goto fail;
 	}
 
 	rz_vector_foreach (ecoff->extern_symbols, esym) {
@@ -1109,16 +1124,13 @@ static bool ecoff_get_symbols_32(const ECoff_32 *ecoff, RzPVector /*<RzBinSymbol
 		rz_pvector_push(syms, bsym);
 	}
 
-	rz_vector_foreach (ecoff->proc_descs, pde) {
+	rz_vector_enumerate (ecoff->proc_descs, pde, i) {
 		ut32 adr = 0;
-		st32 isym = 0;
 
 		if (ecoff->symhdr.magic == ECOFF_SYMBOLIC_HEADER_MAGIC_1992) {
 			adr = pde->_1992.adr;
-			isym = pde->_1992.isym;
 		} else {
 			adr = pde->_7009.adr;
-			isym = pde->_7009.isym;
 		}
 
 		if (adr == UT32_MAX) {
@@ -1126,7 +1138,7 @@ static bool ecoff_get_symbols_32(const ECoff_32 *ecoff, RzPVector /*<RzBinSymbol
 		}
 
 		bool found = false;
-		RzBinSymbol *bsym = ht_up_find(local_syms, (st64)isym, &found);
+		RzBinSymbol *bsym = ht_up_find(local_syms, proc_symbols[i], &found);
 		if (found) {
 			// resolve the symbol address using the procedure info
 			if (bsym->vaddr == UT64_MAX) {
@@ -1145,10 +1157,12 @@ static bool ecoff_get_symbols_32(const ECoff_32 *ecoff, RzPVector /*<RzBinSymbol
 		rz_pvector_push(syms, bsym);
 	}
 
+	free(proc_symbols);
 	ht_up_free(local_syms);
 	return true;
 
 fail:
+	free(proc_symbols);
 	ht_up_free(local_syms);
 	return false;
 }
@@ -1474,7 +1488,6 @@ static const char *ecoff_aouthdr_magic_to_string(const ut16 magic) {
 	case ECOFF_AOUTHDR_LIBMAGIC:
 		return "LIBMAGIC (" RZ_STR_DEF(ECOFF_AOUTHDR_LIBMAGIC) ")";
 	default:
-		rz_warn_if_reached();
 		return "unknown";
 	}
 }
@@ -1684,7 +1697,6 @@ static const char *ecoff_symbol_sclass(const ECoff_Symbol_Old *symbol) {
 	case ECOFF_SYMBOL_OLD_SC_HIDDEN:
 		return "C_HIDDEN";
 	default:
-		rz_warn_if_reached();
 		return "unknown";
 	}
 }
@@ -1702,8 +1714,8 @@ static bool ecoff_symbol_old_to_structure(const ECoff_32 *ecoff, const ECoff_Sym
 	} else if (symbol->e_scnum == ECOFF_SYMBOL_SECT_NUM_UNDEF) {
 		// Undefined external symbol
 		e_scnum = "N_UNDEF";
-	} else if (symbol->e_scnum > 0 && symbol->e_scnum < rz_vector_len(ecoff->sections)) {
-		const ECoff_Section_32 *esec = rz_vector_index_ptr(ecoff->sections, symbol->e_scnum);
+	} else if (symbol->e_scnum > 0 && symbol->e_scnum <= rz_vector_len(ecoff->sections)) {
+		const ECoff_Section_32 *esec = rz_vector_index_ptr(ecoff->sections, symbol->e_scnum - 1);
 		if (esec) {
 			e_scnum = esec->resolved_name;
 		}

@@ -181,14 +181,14 @@ typedef struct rz_bin_wasm_data_t {
 
 typedef struct rz_bin_wasm_custom_name_function_names_t {
 	ut32 count;
-	RzIDStorage *names;
+	HtUP /*<ut32, RzBinWasmName *>*/ *names;
 } RzBinWasmCustomNameFunctionNames;
 
 typedef struct rz_bin_wasm_custom_name_local_name_t {
 	ut32 index; // function index
 
 	ut32 names_count;
-	RzIDStorage *names; // local names
+	HtUP /*<ut32, RzBinWasmName *>*/ *names; // local names
 } RzBinWasmCustomNameLocalName;
 
 typedef struct rz_bin_wasm_custom_name_local_names_t {

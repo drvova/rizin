@@ -69,10 +69,8 @@ static inline void fill_metadata_info_from_hdr(RzBinXtrMetadata *meta, struct MA
 	meta->xtr_type = "fat";
 }
 
-// XXX deprecate
-static RzBinXtrData *extract(RzBin *bin, int idx) {
+static RzBinXtrData *extract_slice(struct fatmach0_obj_t *fb, int idx) {
 	int narch;
-	struct fatmach0_obj_t *fb = bin->cur->xtr_obj;
 	struct fatmach0_arch_t *arch = fatmach0_extract(fb, idx, &narch);
 	if (!arch) {
 		return NULL;
@@ -99,61 +97,47 @@ static RzBinXtrData *extract(RzBin *bin, int idx) {
 	return res;
 }
 
-static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
-	rz_return_val_if_fail(bin && bin->cur, NULL);
+// XXX deprecate
+static RzBinXtrData *extract(RzBin *bin, int idx) {
+	return extract_slice(bin->cur->xtr_obj, idx);
+}
 
-	if (!bin->cur->xtr_obj) {
-		bin->cur->xtr_obj = fatmach0_from_buffer_new(b);
-	}
-	int narch;
-	struct fatmach0_obj_t *fb = bin->cur->xtr_obj;
-	struct fatmach0_arch_t *arch = fatmach0_extract(fb, idx, &narch);
-	if (!arch) {
-		return NULL;
-	}
-	RzBinXtrMetadata *metadata = RZ_NEW0(RzBinXtrMetadata);
-	if (!metadata) {
-		rz_buf_free(arch->b);
-		free(arch);
-		return NULL;
-	}
-	bool big_endian;
-	struct MACH0_(mach_header) *hdr = MACH0_(get_hdr)(arch->b, &big_endian);
-	if (!hdr) {
-		free(metadata);
-		rz_buf_free(arch->b);
-		free(arch);
-		return NULL;
-	}
-	fill_metadata_info_from_hdr(metadata, hdr, big_endian);
-	RzBinXtrData *res = rz_bin_xtrdata_new(arch->b, arch->offset, arch->size, narch, metadata);
-	rz_buf_free(arch->b);
-	free(arch);
-	free(hdr);
+// bin->cur can be another file than the one of the buffer or NULL, so its object is not used
+static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
+	rz_return_val_if_fail(b, NULL);
+
+	struct fatmach0_obj_t *fb = fatmach0_from_buffer_new(b);
+	RzBinXtrData *res = extract_slice(fb, idx);
+	fatmach0_free(fb);
 	return res;
 }
 
 static RzList /*<RzBinXtrData *>*/ *oneshotall_buffer(RzBin *bin, RzBuffer *b) {
-	RzBinXtrData *data = oneshot_buffer(bin, b, 0);
-	if (data) {
-		// XXX - how do we validate a valid narch?
-		int narch = data->file_count;
-		RzList *res = rz_list_newf(rz_bin_xtrdata_free);
-		if (!res) {
-			rz_bin_xtrdata_free(data);
-			return NULL;
-		}
-		rz_list_append(res, data);
-		int i = 0;
-		for (i = 1; data && i < narch; i++) {
-			data = oneshot_buffer(bin, b, i);
-			if (data) {
-				rz_list_append(res, data);
-			}
-		}
-		return res;
+	rz_return_val_if_fail(b, NULL);
+
+	RzList *res = NULL;
+	struct fatmach0_obj_t *fb = fatmach0_from_buffer_new(b);
+	RzBinXtrData *data = extract_slice(fb, 0);
+	if (!data) {
+		goto beach;
 	}
-	return NULL;
+	res = rz_list_newf(rz_bin_xtrdata_free);
+	if (!res) {
+		rz_bin_xtrdata_free(data);
+		goto beach;
+	}
+	// XXX - how do we validate a valid narch?
+	int narch = data->file_count;
+	rz_list_append(res, data);
+	for (int i = 1; data && i < narch; i++) {
+		data = extract_slice(fb, i);
+		if (data) {
+			rz_list_append(res, data);
+		}
+	}
+beach:
+	fatmach0_free(fb);
+	return res;
 }
 
 RzBinXtrPlugin rz_bin_xtr_plugin_fatmach0 = {

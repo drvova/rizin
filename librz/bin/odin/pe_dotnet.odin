@@ -353,7 +353,7 @@ read_tables :: proc "contextless" (clr: ^Pe_Clr, buffer: ^util.Buffer, address: 
 	HEAP_SIZE_BLOB :: 0x04
 	header := clr.tilde
 	address := address
-	pe_read(buffer, address, header) or_return
+	buffer_read_record(buffer, address, header) or_return
 	address += size_of(Pe_Metadata_Tilde_Header)
 	layout := Layout {
 		string = 4 if header.heap_sizes & HEAP_SIZE_STRING != 0 else 2,
@@ -362,7 +362,7 @@ read_tables :: proc "contextless" (clr: ^Pe_Clr, buffer: ^util.Buffer, address: 
 	}
 	for bit in 0 ..< uint(TABLE_COUNT) {
 		if header.valid >> bit & 1 != 0 {
-			pe_read(buffer, address, &layout.rows[bit]) or_return
+			buffer_read(buffer, address, &layout.rows[bit]) or_return
 			address += size_of(u32)
 		}
 	}
@@ -408,7 +408,7 @@ new_stream :: proc "contextless" (
 		size:   u32,
 	}
 	// The name of the last stream needs as much space as the longest name.
-	if !pe_read(buffer, address, &header) ||
+	if !buffer_read_record(buffer, address, &header) ||
 	   util.rz_buf_size(buffer) < address + size_of(header) + STREAM_NAME_SIZE {
 		return nil, 0
 	}
@@ -498,7 +498,7 @@ new_metadata_header :: proc "contextless" (
 		reserved:       u32,
 		version_length: u32,
 	}
-	if !pe_read(buffer, address, &header) {
+	if !buffer_read_record(buffer, address, &header) {
 		return nil, 0
 	}
 	version_length := pe_byte_order(header.version_length, big_endian)
@@ -509,7 +509,7 @@ new_metadata_header :: proc "contextless" (
 	}
 	flags: [2]u16
 	flags_address := version_address + u64(version_length)
-	if !pe_read(buffer, flags_address, &flags) {
+	if !buffer_read(buffer, flags_address, &flags) {
 		return nil, 0
 	}
 	metadata = (^Pe_Metadata_Header)(util.calloc(1, size_of(Pe_Metadata_Header)))
@@ -591,7 +591,7 @@ read_metadata :: proc "contextless" (
 // has only what could be read.
 pe_new_clr :: proc "contextless" (buffer: ^util.Buffer, address: u64) -> ^Pe_Clr {
 	header: Pe_Clr_Header
-	if !pe_read(buffer, address, &header) || header.header_size != size_of(Pe_Clr_Header) {
+	if !buffer_read_record(buffer, address, &header) || header.header_size != size_of(Pe_Clr_Header) {
 		return nil
 	}
 	clr := (^Pe_Clr)(util.calloc(1, size_of(Pe_Clr)))
@@ -646,7 +646,7 @@ pe_skip_method_header :: proc "contextless" (buffer: ^util.Buffer, symbol: ^Bin_
 		token:     u32,
 	}
 	first: u8
-	pe_read(buffer, symbol.paddr, &first) or_return
+	buffer_read(buffer, symbol.paddr, &first) or_return
 	switch first & FORMAT_MASK {
 	case FORMAT_TINY:
 		symbol.paddr += size_of(first)

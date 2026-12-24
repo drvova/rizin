@@ -297,3 +297,59 @@ EXPECT=<<EOF
 0x00000050  0x0000600d 0x00000050                        .`..P...
 EOF
 RUN
+
+NAME=TI COFF v1: section headers have 40 bytes
+FILE=bins/tms320/coff1/03_branches_calls.o
+CMDS=<<EOF
+iS
+EOF
+EXPECT=<<EOF
+     paddr  size      vaddr vsize align perm name  type flags                     
+----------------------------------------------------------------------------------
+0x0000008e 0x110 0x00000000 0x110   0x0 -r-x .text      CNT_CODE,MEM_NO_READ
+0x00000000   0x0 0x00000110   0x0   0x0 -rw- .data      CNT_INIT_DATA,MEM_NO_READ
+0x00000000   0x6 0x00000120   0x6   0x0 -rw- .bss       CNT_UNIN_DATA,MEM_NO_READ
+EOF
+RUN
+
+NAME=TI COFF v2: relocations of C55x have 12 bytes
+FILE=bins/tms320/coff2/19_emulateme_nostd.obj
+CMDS=<<EOF
+ir
+EOF
+EXPECT=<<EOF
+     vaddr      paddr     target type    name   
+------------------------------------------------
+0x0000004b 0x00000145 0x00000130 UNKNOWN .const
+0x0000006e 0x00000168 0x000000f0 UNKNOWN .data
+0x00000094 0x0000018e 0x000000f0 UNKNOWN .data
+EOF
+RUN
+
+NAME=H8/500 relocations have 16 bytes and are big endian
+FILE=bins/coff/varfunc.h8500.coff
+CMDS=<<EOF
+ir
+EOF
+EXPECT=<<EOF
+     vaddr      paddr     target type    name    
+-------------------------------------------------
+0x00000001 0x000000b5 0x00000000 UNKNOWN .text
+0x00000085 0x00000139 0x00000000 UNKNOWN .text
+0x0000009b 0x0000014f 0x00000000 UNKNOWN .text
+0x000000a2 0x00000156 0x000000e0 UNKNOWN .rodata
+0x000000a7 0x0000015b 0x000000f8 UNKNOWN printf
+EOF
+RUN
+
+NAME=MIL-STD-1750A relocations are big endian
+FILE=bins/mil_std_1750/sample_coff.bin
+CMDS=<<EOF
+ir
+EOF
+EXPECT=<<EOF
+     vaddr      paddr type    name  
+------------------------------------
+0x0000001e 0x000000aa UNKNOWN .text
+EOF
+RUN

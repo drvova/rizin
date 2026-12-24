@@ -804,7 +804,7 @@ int bin_pe_dotnet_read_method_header(Pe_image_clr *clr, RzBuffer *b, RzBinSymbol
 		return -1;
 	}
 
-	ut8 buf[sizeof(Pe_image_clr_methodheader)];
+	ut8 buf[sizeof(Pe_image_clr_methodheader)] = { 0 };
 	if (!rz_buf_read8(b, buf)) {
 		return -1;
 	}

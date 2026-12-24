@@ -305,18 +305,18 @@ pe_init_rich_entries :: proc "contextless" (bin: ^Pe_Object($A)) {
 	}
 	offset := bin.nt_header_offset - size_of(u32)
 	value: u32
-	for offset != 0 && pe_read(bin.b, offset, &value) && value != RICH_SIGNATURE {
+	for offset != 0 && buffer_read(bin.b, offset, &value) && value != RICH_SIGNATURE {
 		offset -= size_of(u32)
 	}
 	mask: u32
-	if offset == 0 || !pe_read(bin.b, offset + size_of(u32), &mask) {
+	if offset == 0 || !buffer_read(bin.b, offset + size_of(u32), &mask) {
 		return
 	}
 	offset -= size_of(u32)
-	for offset > MIN_OFFSET && pe_read(bin.b, offset, &value) && value != DANS_SIGNATURE && value != mask {
+	for offset > MIN_OFFSET && buffer_read(bin.b, offset, &value) && value != DANS_SIGNATURE && value != mask {
 		times_used := value ~ mask
 		offset -= size_of(u32)
-		if !pe_read(bin.b, offset, &value) {
+		if !buffer_read(bin.b, offset, &value) {
 			return
 		}
 		offset -= size_of(u32)

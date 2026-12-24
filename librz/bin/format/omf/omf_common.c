@@ -4,18 +4,39 @@
 #include "omf/omf_common.h"
 #include "omf_specs.h"
 
-RZ_IPI ut16 omf_get_idx_offset(RZ_NONNULL const void *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
-	if (buf_size < 2) {
+/**
+ * \brief Copy a name of a record into an array of MAX_NAME_LEN bytes.
+ *
+ * The array always has a terminator, so the last character of a name with 255
+ * characters is cut off. Bytes behind \p buf_size are not copied.
+ */
+RZ_IPI void omf_copy_name(RZ_NONNULL char *dst, RZ_NONNULL const ut8 *buf, const size_t buf_size, const size_t offset, const size_t n) {
+	const size_t left = offset < buf_size ? buf_size - offset : 0;
+	const size_t len = RZ_MIN(RZ_MIN(n, left), MAX_NAME_LEN - 1);
+	memcpy(dst, buf + (left ? offset : 0), len);
+	dst[len] = '\0';
+}
+
+/**
+ * \brief Read an index, which has one or two bytes and is followed by at least one byte.
+ *
+ * Returns 0 and does not move the cursor if there are not enough bytes.
+ */
+RZ_IPI ut16 omf_get_idx_offset(RZ_NONNULL const ut8 *src, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
+	const size_t left = *offset < buf_size ? buf_size - *offset : 0;
+	if (left < 2) {
 		return 0;
 	}
-	const ut16 ret = rz_read_le8_offset(src, offset);
-	if (ret & 0x80) {
-		if (buf_size < 3) {
-			*offset -= 1;
-			return 0;
-		}
-		return (ut16)(ret & 0x7f) * 0x100 + rz_read_le8_offset(src, offset);
+	const ut8 first = src[*offset];
+	if (!(first & 0x80)) {
+		*offset += 1;
+		return first;
 	}
+	if (left < 3) {
+		return 0;
+	}
+	const ut16 ret = (ut16)((first & 0x7f) << 8) | src[*offset + 1];
+	*offset += 2;
 	return ret;
 }
 
@@ -82,15 +103,10 @@ bool rz_bin_checksum_omf_ok(RZ_NONNULL const ut8 *buf, const ut64 buf_size) {
 	if (!buf[size + 2]) {
 		return true;
 	}
-	size += 3;
-	for (; size; size--) {
-		if (buf_size < size) {
-			RZ_LOG_ERROR("Invalid record (too short)\n");
-			return false;
-		}
-		checksum += buf[size - 1];
+	for (size_t i = 0; i < (size_t)size + 3; i++) {
+		checksum += buf[i];
 	}
-	return !checksum ? true : false;
+	return !checksum;
 }
 
 RZ_IPI int omf_cmp_pes(const void *a, const void *b, RZ_UNUSED void *user) {
@@ -142,11 +158,12 @@ static OMF_record *rz_bin_format_omf_load_record_omf(RZ_NONNULL rz_bin_omf_base_
 		RZ_FREE(new);
 		return NULL;
 	}
-	if (!base_obj->load_omf_content(base_obj->target_obj, new, buf, global_ct, buf_size)) {
+	// the fields of a record must not reach into the next one
+	if (!base_obj->load_omf_content(base_obj->target_obj, new, buf, global_ct, (size_t)new->size + 3)) {
 		RZ_FREE(new);
 		return NULL;
 	}
-	new->checksum = buf[offset + new->size];
+	new->checksum = buf[offset + new->size - 1];
 	return new;
 }
 
@@ -203,8 +220,8 @@ RZ_IPI OMF_FILE_TARGET_TYPE check_omf_type(RZ_NONNULL RzBuffer *b) {
 	if (!length) {
 		return OMF_FILE_TARGET_NOT_OMF;
 	}
-	ut8 ch;
-	if (!rz_buf_read_at(b, 0, &ch, 1)) {
+	ut8 type;
+	if (!rz_buf_read_at(b, 0, &type, 1)) {
 		return ret_type;
 	}
 	ut16 rec_size;
@@ -213,15 +230,18 @@ RZ_IPI OMF_FILE_TARGET_TYPE check_omf_type(RZ_NONNULL RzBuffer *b) {
 	}
 
 	/* The historical OMF96 path handles TIS x86 THEADR/LHEADR records. */
-	if (ch == 0x80 || ch == 0x82) {
+	if (type == 0x80 || type == 0x82) {
 		ut8 str_size;
-		(void)rz_buf_read_at(b, 3, &str_size, 1);
+		if (rz_buf_read_at(b, 3, &str_size, 1) != 1) {
+			return ret_type;
+		}
 
 		if (str_size + 2 != rec_size || length < rec_size + 3) {
 			return ret_type;
 		}
 		// check that the string is ASCII
 		for (ut16 i = 4; i < str_size + 4; i++) {
+			ut8 ch;
 			if (!rz_buf_read_at(b, i, &ch, 1)) {
 				return ret_type;
 			}
@@ -232,7 +252,7 @@ RZ_IPI OMF_FILE_TARGET_TYPE check_omf_type(RZ_NONNULL RzBuffer *b) {
 		ret_type = OMF_FILE_TARGET_96;
 	}
 	/* Keil extended headers identify C166 or 8051 through the translator name. */
-	if (ch == 0x70 || ch == 0x72) {
+	if (type == 0x70 || type == 0x72) {
 		if (length < rec_size + 3) {
 			return OMF_FILE_TARGET_NOT_OMF;
 		}
@@ -325,13 +345,6 @@ bool load_omf_lnames(RzPVector /*<OMF_lnames *>*/ *lnames_vec, const OMF_record 
 
 	ut32 tmp_size = 0;
 	while (tmp_size < record->size - 1) {
-		const int next = buf[3 + tmp_size] + 1;
-		if (next < 1)
-			break;
-		tmp_size += next;
-	}
-	tmp_size = 0;
-	while (tmp_size < record->size - 1) {
 		// sometimes there is a name with a null size so we just skip it
 		const ut8 cb = buf[3 + tmp_size];
 		if (record->size + 3 < tmp_size + cb) {
@@ -347,8 +360,7 @@ bool load_omf_lnames(RzPVector /*<OMF_lnames *>*/ *lnames_vec, const OMF_record 
 			RZ_FREE(lname);
 			return false;
 		}
-		rz_mem_copy(lname->name, MAX_NAME_LEN,
-			buf + 3 + tmp_size + 1, cb);
+		omf_copy_name(lname->name, buf, buf_size, 3 + tmp_size + 1, cb);
 
 		lname->index = (ut16)rz_pvector_len(lnames_vec);
 		RZ_LOG_DEBUG("[%02d] lname->name: `%s`, (%d)\n", lname->index, lname->name, cb);

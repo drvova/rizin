@@ -361,7 +361,6 @@ bool test_rz_bin_plugin_destroy_and_sections(void) {
 		{ "bins/pebble/pebble-app.bin", "pebble", false, false },
 		{ "bins/nro/appstore.nro", "nro", false, false },
 		{ "bins/fuzzed/CVE-2022-0139", "te", false, false },
-		{ "bins/fuzzed/hang_1.dms", "te", false, false },
 		{ "bins/dol/sqrxz4-gc.dol", "dol", false, false },
 		{ "bins/pef/Test1", "pef", false, false },
 		{ "bins/snes/speed_test_v51.sfc", "sfc", false, false },

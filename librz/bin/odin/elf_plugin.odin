@@ -43,9 +43,8 @@ object_64 :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Elf64_Object
 	return (^Elf64_Object)(file.o.bin_obj)
 }
 
-// The class of the file, or ELFCLASSNONE if it is no ELF file. Also used for the segments of MDT files.
-@(export)
-elf_check_buffer_aux :: proc "c" (buffer: ^util.Buffer) -> c.int {
+// The class of the file, or ELFCLASSNONE if it is no ELF file.
+elf_class_of :: proc "contextless" (buffer: ^util.Buffer) -> c.int {
 	if !util.precondition(buffer != nil) {
 		return ELFCLASSNONE
 	}
@@ -92,7 +91,7 @@ destroy_32 :: proc "c" (file: ^Bin_File) {
 
 @(private = "file")
 check_buffer_32 :: proc "c" (buffer: ^util.Buffer) -> c.bool {
-	return elf_check_buffer_aux(buffer) == ELFCLASS32
+	return elf_class_of(buffer) == ELFCLASS32
 }
 
 @(private = "file")
@@ -204,7 +203,7 @@ destroy_64 :: proc "c" (file: ^Bin_File) {
 
 @(private = "file")
 check_buffer_64 :: proc "c" (buffer: ^util.Buffer) -> c.bool {
-	return elf_check_buffer_aux(buffer) == ELFCLASS64
+	return elf_class_of(buffer) == ELFCLASS64
 }
 
 @(private = "file")
@@ -297,12 +296,6 @@ get_file_type_64 :: proc "c" (file: ^Bin_File) -> Bin_File_Type {
 get_vaddr_64 :: proc "c" (file: ^Bin_File, baddr, paddr, vaddr: u64) -> u64 {
 	object := object_64(file)
 	return object.baddr - object.boffset + vaddr
-}
-
-// Used for the segments of MDT files.
-@(export)
-elf_structure :: proc "c" (object: ^Elf32_Object) -> ^util.Structured_Data {
-	return elf_header_structure(object) if util.precondition(object != nil) else nil
 }
 
 @(export)

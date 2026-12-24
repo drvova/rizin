@@ -8,6 +8,14 @@
 #include <rz_bin.h>
 #include "../format/p9/p9bin.h"
 
+typedef struct p9_sizes_t {
+	ut32 text;
+	ut32 data;
+	ut32 syms;
+	ut32 spsz;
+	ut32 pcsz;
+} P9Sizes;
+
 static bool check_buffer(RzBuffer *buf) {
 	return rz_bin_p9_get_arch(buf, NULL, NULL);
 }
@@ -43,113 +51,62 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 	return ret;
 }
 
+/**
+ * \brief Read the sizes of the parts of the file, which follow the header in this order.
+ * \return false if the header is truncated.
+ *
+ * All numbers of the header are big endian, no matter which CPU the file is for.
+ */
+static bool read_sizes(RzBuffer *b, P9Sizes *sizes) {
+	return rz_buf_read_be32_at(b, 4, &sizes->text) &&
+		rz_buf_read_be32_at(b, 8, &sizes->data) &&
+		rz_buf_read_be32_at(b, 16, &sizes->syms) &&
+		rz_buf_read_be32_at(b, 24, &sizes->spsz) &&
+		rz_buf_read_be32_at(b, 28, &sizes->pcsz);
+}
+
+static bool add_section(RzPVector /*<RzBinSection *>*/ *sections, const char *name, ut64 paddr, ut64 size, ut32 perm) {
+	RzBinSection *section = RZ_NEW0(RzBinSection);
+	if (!section) {
+		return false;
+	}
+	section->name = rz_str_dup(name);
+	section->size = size;
+	section->vsize = size + (size % 4096);
+	section->paddr = paddr;
+	section->vaddr = paddr;
+	section->perm = perm;
+	rz_pvector_push(sections, section);
+	return true;
+}
+
 static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
-	RzPVector *ret = NULL;
-	RzBinSection *ptr = NULL;
-	if (!bf->o->info) {
+	P9Sizes sizes;
+	if (!bf->o->info || !read_sizes(bf->buf, &sizes)) {
 		return NULL;
 	}
-
-	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free))) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	if (!ret) {
 		return NULL;
 	}
-	if (rz_buf_size(bf->buf) < 28) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-	// add text segment
-	ut32 textsize;
-	if (!rz_buf_read_le32_at(bf->buf, 4, &textsize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-
-	if (!(ptr = RZ_NEW0(RzBinSection))) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-	ptr->name = rz_str_dup("text");
-	ptr->size = textsize;
-	ptr->vsize = textsize + (textsize % 4096);
-	ptr->paddr = 8 * 4;
-	ptr->vaddr = ptr->paddr;
-	ptr->perm = RZ_PERM_RX; // r-x
-	rz_pvector_push(ret, ptr);
-	// add data segment
-	ut32 datasize;
-	if (!rz_buf_read_le32_at(bf->buf, 8, &datasize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-	if (datasize > 0) {
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
+	const struct {
+		const char *name;
+		ut32 size;
+		ut32 perm;
+	} parts[] = {
+		{ "text", sizes.text, RZ_PERM_RX },
+		{ "data", sizes.data, RZ_PERM_RW },
+		{ "syms", sizes.syms, RZ_PERM_R },
+		{ "spsz", sizes.spsz, RZ_PERM_R },
+		{ "pcsz", sizes.pcsz, RZ_PERM_R },
+	};
+	ut64 paddr = HDR_SIZE;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(parts); i++) {
+		// only the text is always there
+		if ((!i || parts[i].size) && !add_section(ret, parts[i].name, paddr, parts[i].size, parts[i].perm)) {
+			break;
 		}
-		ptr->name = rz_str_dup("data");
-		ptr->size = datasize;
-		ptr->vsize = datasize + (datasize % 4096);
-		ptr->paddr = textsize + (8 * 4);
-		ptr->vaddr = ptr->paddr;
-		ptr->perm = RZ_PERM_RW;
-		rz_pvector_push(ret, ptr);
-	}
-	// ignore bss or what
-	// add syms segment
-	ut32 symssize;
-	if (!rz_buf_read_le32_at(bf->buf, 16, &symssize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-
-	if (symssize) {
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
-		}
-		ptr->name = rz_str_dup("syms");
-		ptr->size = symssize;
-		ptr->vsize = symssize + (symssize % 4096);
-		ptr->paddr = datasize + textsize + (8 * 4);
-		ptr->vaddr = ptr->paddr;
-		ptr->perm = RZ_PERM_R; // r--
-		rz_pvector_push(ret, ptr);
-	}
-	// add spsz segment
-	ut32 spszsize;
-	if (!rz_buf_read_le32_at(bf->buf, 24, &spszsize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-	if (spszsize) {
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
-		}
-		ptr->name = rz_str_dup("spsz");
-		ptr->size = spszsize;
-		ptr->vsize = spszsize + (spszsize % 4096);
-		ptr->paddr = symssize + datasize + textsize + (8 * 4);
-		ptr->vaddr = ptr->paddr;
-		ptr->perm = RZ_PERM_R; // r--
-		rz_pvector_push(ret, ptr);
-	}
-
-	// add pcsz segment
-	ut32 pcszsize;
-	if (!rz_buf_read_le32_at(bf->buf, 24, &pcszsize)) {
-		rz_pvector_free(ret);
-		return NULL;
-	}
-
-	if (pcszsize) {
-		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			return ret;
-		}
-		ptr->name = rz_str_dup("pcsz");
-		ptr->size = pcszsize;
-		ptr->vsize = pcszsize + (pcszsize % 4096);
-		ptr->paddr = spszsize + symssize + datasize + textsize + (8 * 4);
-		ptr->vaddr = ptr->paddr;
-		ptr->perm = RZ_PERM_R; // r--
-		rz_pvector_push(ret, ptr);
+		paddr += parts[i].size;
 	}
 	return ret;
 }
@@ -202,39 +159,24 @@ static ut64 size(RzBinFile *bf) {
 	if (!bf->o->info) {
 		return 0;
 	}
-	// TODO: reuse section list
-	if (rz_buf_size(bf->buf) < 28) {
+	P9Sizes sizes;
+	if (!read_sizes(bf->buf, &sizes)) {
 		return 0;
 	}
+	return (ut64)HDR_SIZE + sizes.text + sizes.data + sizes.syms + sizes.spsz + sizes.pcsz;
+}
 
-	ut32 text;
-	if (!rz_buf_read_le32_at(bf->buf, 4, &text)) {
-		return 0;
-	}
-
-	ut32 data;
-	if (!rz_buf_read_le32_at(bf->buf, 8, &data)) {
-		return 0;
-	}
-
-	ut32 syms;
-	if (!rz_buf_read_le32_at(bf->buf, 16, &syms)) {
-		return 0;
-	}
-
-	ut32 spsz;
-	if (!rz_buf_read_le32_at(bf->buf, 24, &spsz)) {
-		return 0;
-	}
-
-	return text + data + syms + spsz + (6 * 4);
+static void append_be32(RzBuffer *buf, ut32 value) {
+	ut8 bytes[sizeof(value)];
+	rz_write_be32(bytes, value);
+	rz_buf_append_bytes(buf, bytes, sizeof(bytes));
 }
 
 /* inspired in http://www.phreedom.org/solar/code/tinype/tiny.97/tiny.asm */
 static RzBuffer *create(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
 	RzBuffer *buf = rz_buf_new_with_bytes(NULL, 0);
 #define B(x, y) rz_buf_append_bytes(buf, (const ut8 *)(x), y)
-#define D(x)    rz_buf_append_ut32(buf, x)
+#define D(x)    append_be32(buf, x)
 	D(I_MAGIC); // i386 only atm
 	D(codelen);
 	D(datalen);

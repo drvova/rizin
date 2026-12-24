@@ -33,8 +33,6 @@
 /* a vararg function either has hidden args. or a vararg table */
 #define isvararg(flag) (flag & (PF_VAHID | PF_VATAB))
 
-#define DEBUG_LINE_OFFSET(x) ((x > 0x80) ? (-((0xFF - x) + 1)) : x)
-
 /* Macro Functions */
 /* type casts (a macro highlights casts in the code) */
 #define luac_cast(t, exp) ((t)(exp))
@@ -77,17 +75,16 @@ typedef ut32 LUA_INSTRUCTION;
  * This is a well-known OpenWrt modification to Lua 5.1, as documented in Chinese-language firmware
  * reverse engineering resources discussing OpenWrt Lua bytecode differences from vanilla Lua
  */
-#define LUA_OPENWRT_INT32 9 ///< 4 bytes (2 - le, 2 - 00 00)
+#define LUA_OPENWRT_INT32 9 ///< 4 bytes, little endian
 
 /* Macros of tag */
-#define LUA_VNIL        makevariant(LUA_TNIL, 0) ///< 00
-#define LUA_VFALSE      makevariant(LUA_TBOOLEAN, 0) ///< 01
-#define LUA_VTRUE       makevariant(LUA_TBOOLEAN, 1) ///< 11
-#define LUA_VNUMINT     makevariant(LUA_TNUMBER, 0) ///< 03 - integer numbers
-#define LUA_VNUMFLT     makevariant(LUA_TNUMBER, 1) ///< 13 - float numbers
-#define LUA_VSHRSTR     makevariant(LUA_TSTRING, 0) ///< 04 - short strings
-#define LUA_VLNGSTR     makevariant(LUA_TSTRING, 1) ///< 14 - long strings
-#define LUA_VSTRING_IDX makevariant(LUA_TSTRING, 2) /* 24 - string constant index for save memory at duplicates */
+#define LUA_VNIL    makevariant(LUA_TNIL, 0) ///< 00
+#define LUA_VFALSE  makevariant(LUA_TBOOLEAN, 0) ///< 01
+#define LUA_VTRUE   makevariant(LUA_TBOOLEAN, 1) ///< 11
+#define LUA_VNUMINT makevariant(LUA_TNUMBER, 0) ///< 03 - integer numbers
+#define LUA_VNUMFLT makevariant(LUA_TNUMBER, 1) ///< 13 - float numbers
+#define LUA_VSHRSTR makevariant(LUA_TSTRING, 0) ///< 04 - short strings
+#define LUA_VLNGSTR makevariant(LUA_TSTRING, 1) ///< 14 - long strings
 
 /**
  *  \struct lua_proto_ex
@@ -97,7 +94,7 @@ typedef struct lua_proto_ex {
 	ut32 index; ///< index for map protos
 	ut64 offset; ///< proto offset in bytes
 	ut64 size; ///< current proto size
-	ut8 num_size; ///< numeric size for strings
+	ut8 num_size; ///< size of the size_t in front of strings
 
 	ut8 *proto_name; ///<  current proto name
 	int name_size; ///< size of proto name
@@ -105,7 +102,7 @@ typedef struct lua_proto_ex {
 	ut32 line_defined; ///< line number of function start
 	ut32 lastline_defined; ///< line number of function end
 
-	ut8 nups; ///< 5.0 version
+	ut8 nups; ///< number of upvalues, only 5.0 and 5.1
 	ut8 num_params; ///< number of parameters of this proto
 	ut8 is_vararg; ///< is variable arg?
 	ut8 max_stack_size; ///< max stack size
@@ -141,7 +138,7 @@ typedef struct lua_proto_ex {
 	ut64 local_var_size; ///< local var section size
 	RzPVector /*<LuaLocalVarEntry *>*/ *local_var_info_entries; ///< A list to store local var entries
 	// RzList /*<LuaLocalVarEntry *>*/ *local_var_info_entries; ///< A list to store local var entries
-	RzPVector /*<LuaDbgUpvalueEntry *>*/ *dbg_upvalue_entries; ///< A list to store upvalue names
+	RzPVector /*<LuaDbgUpvalueEntry *>*/ *dbg_upvalue_entries; ///< A list to store upvalue names which have no upvalue entry
 	// RzList /*<LuaDbgUpvalueEntry *>*/ *dbg_upvalue_entries; ///< A list to store upvalue names
 } LuaProtoHeavy;
 
@@ -205,7 +202,7 @@ typedef struct LuaProto LuaProtoEntry;
  * \brief Store line info attributes
  */
 typedef struct lua_lineinfo_entry {
-	ut8 info_data;
+	ut32 info_data; ///< line number
 	ut64 offset;
 } LuaLineinfoEntry;
 
@@ -298,20 +295,6 @@ void _luac_build_info(LuaProto *proto, LuacBinInfo *info);
 LuaProto *lua_parse_body(RzBuffer *buffer, LuaHeaderInfo *header, ut64 base_offset, ut64 data_size);
 RzBinInfo *lua_parse_bin_info(const RzBinFile *bf, const LuaHeaderInfo *header);
 size_t parse_header(const RzBinFile *bf, LuaHeaderInfo *header);
-
-#define lua_check_error_offset(offset) \
-	if ((offset) == 0) { \
-		return 0; \
-	}
-#define lua_check_error_offset_proto(offset, proto) \
-	if ((offset) == 0) { \
-		lua_free_proto_entry((proto)); \
-		return NULL; \
-	}
-#define lua_return_if_null(proto) \
-	if ((proto) == NULL) { \
-		return 0; \
-	}
 
 RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile);
 

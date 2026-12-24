@@ -62,60 +62,127 @@ static bool is_data_ti(const rz_bin_omf166_obj *obj, const ut16 ti_index) {
 	return found ? type->is_data : false;
 }
 
-static const char *name_of_ti(const rz_bin_omf166_obj *obj, const ut16 ti_index) {
-	if (ti_index == 0x00)
-		return "void";
-	bool found = false;
-	const OMF_type *type = ht_up_find(obj->ht_types, ti_index, &found);
-	if (!found)
-		return NULL;
+/**
+ * Longest chain of types which refer to each other. The indices of the type
+ * records are 0x80 to 0xff, a longer chain is a cycle.
+ */
+#define MAX_TYPE_CHAIN 0x80
 
+static const char *name_of_type(const OMF_type *type) {
 	switch (type->descr_type) {
-	case FINAL_TYPE: {
+	case FINAL_TYPE:
 		return type->label;
-	}
-	case COMPONENT_LIST_DESCRIPTOR: {
+	case COMPONENT_LIST_DESCRIPTOR:
 		return type->label ? type->label : "COMPONENT_LIST";
-	}
-	case POINTER_DESCRIPTOR: {
-		const char *x = name_of_ti(obj, type->descriptor.pointer.ti);
-		static char x2[MAX_NAME_LEN] = { 0 };
-		if (type->descriptor.pointer.attrib == 1)
-			rz_snprintf(x2, sizeof(buffer), "%s *", x); ///< "POINTER: 1 = Data pointer (PAGE:OFFSET)"
-		if (type->descriptor.pointer.attrib == 2)
-			rz_snprintf(x2, sizeof(buffer), "%s *", x); ///< "POINTER: 2 = Function pointer (SEG:OFFSET)"
-		if (type->descriptor.pointer.attrib == 4)
-			rz_snprintf(x2, sizeof(buffer), "%s *", x); ///< "POINTER: 4 = Huge pointer (linear 32-Bit)"
-		if (type->descriptor.pointer.attrib == 8)
-			rz_snprintf(x2, sizeof(buffer), "%s *", x); ///< "POINTER: 8 = Xhuge pointer (linear 32-Bit)"
-		return x2;
-	}
-	case ARRAY_DESCRIPTOR: {
+	case ARRAY_DESCRIPTOR:
 		return type->label ? type->label : "ARRAY";
-	}
-	case FUNCTION_DESCRIPTOR: {
+	case FUNCTION_DESCRIPTOR:
 		return type->descriptor.function.attrib ? "Near-Function" : "Far-Function";
-	}
-	case STRUCT_UNION_DESCRIPTOR: {
+	case STRUCT_UNION_DESCRIPTOR:
 		return type->descriptor.struct_union.tagname;
-	}
-	case BITFIELD_DESCRIPTOR: {
+	case BITFIELD_DESCRIPTOR:
 		return "BITFIELD";
-	}
-	default: {
-		rz_warn_if_reached();
-		return NULL;
-	}
+	default:
+		return "unknown";
 	}
 }
 
+/**
+ * \brief Label of an array whose elements have the type \p ti_index
+ */
+static char *array_label(const rz_bin_omf166_obj *obj, ut16 ti_index, const char *length) {
+	const char *name = "unknown";
+	size_t pointers = 0;
+	while (pointers < MAX_TYPE_CHAIN) {
+		if (ti_index == 0x00) {
+			name = "void";
+			break;
+		}
+		const OMF_type *type = ht_up_find(obj->ht_types, ti_index, NULL);
+		if (!type) {
+			break;
+		}
+		if (type->descr_type != POINTER_DESCRIPTOR) {
+			name = name_of_type(type);
+			break;
+		}
+		ti_index = type->descriptor.pointer.ti;
+		pointers++;
+	}
+
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_strbuf_append(&sb, name);
+	for (size_t i = 0; i < pointers; i++) {
+		rz_strbuf_append(&sb, " *");
+	}
+	rz_strbuf_appendf(&sb, " array[%s]", length);
+	return rz_strbuf_drain_nofree(&sb);
+}
+
+/**
+ * \brief The type index which a pointer or an array refers to, NULL for other types
+ */
+static ut16 *referred_type(OMF_type *type) {
+	switch (type->descr_type) {
+	case POINTER_DESCRIPTOR:
+		return &type->descriptor.pointer.ti;
+	case ARRAY_DESCRIPTOR:
+		return &type->descriptor.array.ti;
+	default:
+		return NULL;
+	}
+}
+
+/**
+ * \brief Cut each cycle of pointers and arrays, for example a pointer to itself
+ *
+ * Such a type is not valid, and those who resolve the types would not get to an end.
+ */
+static void break_type_cycles(const rz_bin_omf166_obj *obj) {
+	for (ut16 index = 0x80; index <= 0xff; index++) {
+		OMF_type *start = ht_up_find(obj->ht_types, index, NULL);
+		OMF_type *type = start;
+		for (size_t i = 0; type && i < MAX_TYPE_CHAIN; i++) {
+			ut16 *next = referred_type(type);
+			if (!next) {
+				break;
+			}
+			if (*next == index) {
+				RZ_LOG_WARN("The type 0x%02x refers to itself.\n", index);
+				*next = 0;
+				break;
+			}
+			type = ht_up_find(obj->ht_types, *next, NULL);
+		}
+	}
+}
+
+static void typnew_free(void *value) {
+	OMF_type *type = value;
+	if (!type) {
+		return;
+	}
+	if (type->descr_type == FINAL_TYPE) {
+		RZ_FREE(type->descriptor.final_types.label);
+	}
+	if (type->descr_type == FUNCTION_DESCRIPTOR && type->rz_type) {
+		rz_type_callable_free((RzCallable *)type->rz_type);
+	}
+	if (type->descr_type == COMPONENT_LIST_DESCRIPTOR) {
+		RZ_FREE(type->descriptor.components.comp);
+	}
+	RZ_FREE(type->label);
+	RZ_FREE(type);
+}
+
 static ut8 omf_read_string(RZ_NONNULL const ut8 *src, RZ_NONNULL RZ_INOUT size_t *offset, const size_t buf_size, RZ_NONNULL RZ_INOUT char *str) {
-	const ut8 n = rz_read_le8_offset(src, offset);
+	const ut8 n = omf_read_le8(src, buf_size, offset);
 	if (n + 1 + *offset > buf_size) {
 		RZ_LOG_WARN("File may be corrupted (Overflow detected). [ n: %d, bufsize: %" PFMTSZd " ]\n", n, buf_size)
 		return n;
 	}
-	rz_mem_copy(str, MAX_NAME_LEN, src + *offset, n);
+	omf_copy_name(str, src, buf_size, *offset, n);
 	return n;
 }
 
@@ -230,35 +297,6 @@ bool is_valid_omf166_type(ut8 type) {
 	return false;
 }
 
-bool rz_bin_checksum_omf166_ok(const ut8 *buf, size_t buf_size) {
-	ut8 checksum = 0;
-
-	if (buf_size < 3) {
-		RZ_LOG_ERROR("Invalid record (too short)\n");
-		return false;
-	}
-	ut16 size = rz_read_le16(buf + 1);
-	if (buf_size < size + 3) {
-		RZ_LOG_ERROR("Invalid record (too short)\n");
-		return false;
-	}
-	// Some compiler set checksum to 0
-	if (!buf[size + 2]) {
-		return true;
-	}
-	size += 3;
-	for (; size; size--) {
-		if (buf_size < size) {
-			RZ_LOG_ERROR("Invalid record (too short)\n");
-			return false;
-		}
-		checksum += buf[size - 1];
-	}
-	if (checksum)
-		RZ_LOG_ERROR("Invalid record checksum\n");
-	return !checksum ? true : false;
-}
-
 static int load_omf166_global_sym_record(const rz_bin_omf166_obj *obj, const OMF_record *record, const ut8 *buf, const size_t buf_size) {
 	OMF_symbol *sym = NULL;
 	size_t ct = 3;
@@ -268,7 +306,7 @@ static int load_omf166_global_sym_record(const rz_bin_omf166_obj *obj, const OMF
 		return false;
 	}
 	if (record->type == OMF166_DEBSYM) {
-		const ut8 frame_method = rz_read_le8_offset(buf, &ct) & 0x7; ///< 0b00000111
+		const ut8 frame_method = omf_read_le8(buf, buf_size, &ct) & 0x7; ///< 0b00000111
 		/**
 		 * Frame method 0: DATUM specifies an address base field
 		 * (GI,SI,Framenumber)
@@ -276,17 +314,17 @@ static int load_omf166_global_sym_record(const rz_bin_omf166_obj *obj, const OMF
 		 * All other frame methods are illegal in absolute object files.
 		 */
 		if (frame_method == 0x02) {
-			base = rz_read_le8_offset(buf, &ct);
+			base = omf_read_le8(buf, buf_size, &ct);
 		} else if (frame_method == 0x0) {
 			///< A DEBSYM record whose FRAMEINFO field is 0 is functionally
 			///< equivalent to a LOCSYM record.
-			base = rz_read_le32_offset(buf, &ct);
+			base = omf_read_le32(buf, buf_size, &ct);
 		} else {
 			RZ_LOG_ERROR("Invalid frame method: 0x%x\n", frame_method);
-			base = rz_read_le8_offset(buf, &ct);
+			base = omf_read_le8(buf, buf_size, &ct);
 		}
 	} else {
-		base = rz_read_le32_offset(buf, &ct);
+		base = omf_read_le32(buf, buf_size, &ct);
 	}
 
 	if (record->size <= ct) {
@@ -305,12 +343,12 @@ static int load_omf166_global_sym_record(const rz_bin_omf166_obj *obj, const OMF
 		sym->n = omf_read_string(buf, &ct, buf_size, sym->name);
 
 		ct += sym->n;
-		sym->offset = rz_read_le16_offset(buf, &ct);
-		sym->REP8 = rz_read_le8_offset(buf, &ct);
+		sym->offset = omf_read_le16(buf, buf_size, &ct);
+		sym->REP8 = omf_read_le8(buf, buf_size, &ct);
 		sym->V = sym->REP8 >> 7;
 		sym->REP = (sym->REP8 & 0x70) >> 4;
 		sym->bpos = sym->REP8 & 0x0F;
-		sym->ti = omf_get_idx_offset(buf, buf_size - ct, &ct);
+		sym->ti = omf_get_idx_offset(buf, buf_size, &ct);
 
 		sym->is_data = is_data_ti(obj, sym->ti);
 		const ut8 rep = (sym->REP8 & 0x70) >> 4;
@@ -346,7 +384,7 @@ static int load_omf_data(const rz_bin_omf166_obj *obj, const ut8 *buf, const siz
 		return false;
 	}
 
-	lep->seg_idx = omf_get_idx_offset(buf, buf_size - ct, &ct);
+	lep->seg_idx = omf_get_idx_offset(buf, buf_size, &ct);
 	if (lep->seg_idx & 0xff00) {
 		if ((!(record->type & 1) && record->size < 5) || (record->size < 7)) {
 			RZ_LOG_ERROR("Invalid Ledata record (bad size)\n");
@@ -354,7 +392,7 @@ static int load_omf_data(const rz_bin_omf166_obj *obj, const ut8 *buf, const siz
 			return false;
 		}
 	}
-	lep->offset = rz_read_le16_offset(buf, &ct);
+	lep->offset = omf_read_le16(buf, buf_size, &ct);
 	rz_pvector_push(obj->ledatas_vec, lep);
 	return true;
 }
@@ -365,22 +403,22 @@ static int load_omf_blkdef(const rz_bin_omf166_obj *obj, const ut8 *buf, const s
 	if (!block) {
 		return false;
 	}
-	block->GroupIndex = omf_get_idx_offset(buf, buf_size - ct, &ct); ///< ????
-	block->SectionIndex = omf_get_idx_offset(buf, buf_size - ct, &ct); ///< ????
+	block->GroupIndex = omf_get_idx_offset(buf, buf_size, &ct); ///< ????
+	block->SectionIndex = omf_get_idx_offset(buf, buf_size, &ct); ///< ????
 
 	if (!block->GroupIndex && !block->SectionIndex) {
-		block->FrameNumber = rz_read_le16_offset(buf, &ct);
+		block->FrameNumber = omf_read_le16(buf, buf_size, &ct);
 	}
 
 	block->n = omf_read_string(buf, &ct, buf_size, block->name);
 
 	ct += block->n;
-	block->BlockOffset16 = rz_read_le16_offset(buf, &ct);
-	block->BlockLength16 = rz_read_le16_offset(buf, &ct);
-	block->PInfoProcedure = (rz_read_le8_offset(buf, &ct) & 0x80);
+	block->BlockOffset16 = omf_read_le16(buf, buf_size, &ct);
+	block->BlockLength16 = omf_read_le16(buf, buf_size, &ct);
+	block->PInfoProcedure = (omf_read_le8(buf, buf_size, &ct) & 0x80);
 
 	ct += 2; ///< RESERVED16
-	block->TI = omf_get_idx_offset(buf, buf_size - ct, &ct);
+	block->TI = omf_get_idx_offset(buf, buf_size, &ct);
 
 	if (block->n > 0) {
 		rz_pvector_push(obj->blocks_vec, block);
@@ -401,13 +439,13 @@ static int load_comment_data(const rz_bin_omf166_obj *obj, const ut8 *buf, const
 	}
 
 	size_t ct = 3;
-	const ut8 ComTyp_b2 = rz_read_le8_offset(buf, &ct);
-	const ut8 ComTyp_b1 = rz_read_le8_offset(buf, &ct);
+	const ut8 ComTyp_b2 = omf_read_le8(buf, buf_size, &ct);
+	const ut8 ComTyp_b1 = omf_read_le8(buf, buf_size, &ct);
 	comment->nopurge = (ComTyp_b1 & 0x80) >> 7;
 	comment->is_filename = (ComTyp_b2 == 0x4b);
-	const size_t n = record->size + 3 - ct;
-	comment->n = n <= MAX_NAME_LEN ? (ut8)n : MAX_NAME_LEN;
-	rz_mem_copy(comment->text, MAX_NAME_LEN, buf + ct, comment->n); ///< TODO: may be omf_read_string
+	const size_t n = ct < buf_size ? buf_size - ct : 0;
+	comment->n = RZ_MIN(n, MAX_NAME_LEN);
+	omf_copy_name(comment->text, buf, buf_size, ct, comment->n); ///< TODO: may be omf_read_string
 	rz_pvector_push(obj->coments_vec, comment);
 	return true;
 }
@@ -442,12 +480,12 @@ static int load_deplst_data(const ut8 *buf, const OMF_record *record, const size
 
 		In case of iTyp 4, more than one pathname may be specified.
 		*/
-		const ut8 iTyp = rz_read_le8_offset(buf, &ct);
+		const ut8 iTyp = omf_read_le8(buf, buf_size, &ct);
 		ut8 Mark8 = 0;
 		ut32 Time32 = 0;
 		if (iTyp != ITYP_INVOCATION_LINE) {
-			Mark8 = rz_read_le8_offset(buf, &ct);
-			Time32 = rz_read_le32_offset(buf, &ct);
+			Mark8 = omf_read_le8(buf, buf_size, &ct);
+			Time32 = omf_read_le32(buf, buf_size, &ct);
 		}
 		char pathname[MAX_NAME_LEN] = RZ_EMPTY;
 		const ut8 n = omf_read_string(buf, &ct, buf_size, pathname);
@@ -465,12 +503,12 @@ static int load_deplst_data(const ut8 *buf, const OMF_record *record, const size
 static int load_linnum_data(const rz_bin_omf166_obj *obj, const ut8 *buf, const size_t buf_size, const OMF_record *record) {
 	size_t ct = 3;
 
-	const ut16 GroupIndex = omf_get_idx_offset(buf, buf_size - ct, &ct);
-	const ut16 SectionIndex = omf_get_idx_offset(buf, buf_size - ct, &ct);
+	const ut16 GroupIndex = omf_get_idx_offset(buf, buf_size, &ct);
+	const ut16 SectionIndex = omf_get_idx_offset(buf, buf_size, &ct);
 
 	ut16 FrameNumber = 0x00;
 	if (!GroupIndex && !SectionIndex) {
-		FrameNumber = rz_read_le16_offset(buf, &ct);
+		FrameNumber = omf_read_le16(buf, buf_size, &ct);
 	}
 
 	while (ct < record->size) {
@@ -478,8 +516,8 @@ static int load_linnum_data(const rz_bin_omf166_obj *obj, const ut8 *buf, const 
 		if (!linnum) {
 			return false;
 		}
-		linnum->LineNumber = rz_read_le16_offset(buf, &ct);
-		const ut16 offset = rz_read_le16_offset(buf, &ct);
+		linnum->LineNumber = omf_read_le16(buf, buf_size, &ct);
+		const ut16 offset = omf_read_le16(buf, buf_size, &ct);
 		linnum->address = ((ut64)FrameNumber << 16) | offset;
 		const OMF_coments *comment = rz_pvector_tail(obj->coments_vec);
 		if (comment) {
@@ -491,8 +529,13 @@ static int load_linnum_data(const rz_bin_omf166_obj *obj, const ut8 *buf, const 
 	return true;
 }
 
-static int load_omf_pedata(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_record *record, const ut64 global_ct) {
+static int load_omf_pedata(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_record *record, const ut64 global_ct, const size_t buf_size) {
 	if (!(obj && obj->pe_vec)) {
+		return false;
+	}
+
+	if (record->size < 5) {
+		RZ_LOG_ERROR("Invalid Pedata record (bad size)\n");
 		return false;
 	}
 
@@ -502,9 +545,9 @@ static int load_omf_pedata(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_rec
 	}
 
 	size_t ct = 3;
-	pe->SegmentNumber8 = rz_read_le8_offset(buf, &ct);
-	pe->offset = rz_read_le16_offset(buf, &ct);
-	pe->data_type = rz_read_le8_offset(buf, &ct);
+	pe->SegmentNumber8 = omf_read_le8(buf, buf_size, &ct);
+	pe->offset = omf_read_le16(buf, buf_size, &ct);
+	pe->data_type = omf_read_le8(buf, buf_size, &ct);
 	pe->isVector = (record->type == OMF166_VECTAB);
 
 	/**
@@ -551,13 +594,15 @@ static int load_omf_unk1(const rz_bin_omf166_obj *obj, const ut8 *buf, const siz
 
 static int load_omf_unk2(const ut8 *buf, const size_t buf_size, const OMF_record *record, const ut64 global_ct) {
 #if RZ_BUILD_DEBUG
+	ut8 bytes[4];
+	omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, 3);
 	char name[MAX_NAME_LEN] = RZ_EMPTY;
 	size_t offset = 7;
 	omf_read_string(buf, &offset, buf_size, name);
 	RZ_LOG_DEBUG("load_omf = UNKNOWN2  =  [%05d] [0x%08" PFMT64x "] 0x%02x (%10" PFMTSZu ")\t 0x%02x 0x%02x 0x%02x 0x%02x  `%s`\n",
 		record->size, global_ct,
 		record->type, buf_size,
-		buf[3], buf[4], buf[5], buf[6],
+		bytes[0], bytes[1], bytes[2], bytes[3],
 		name);
 #endif
 	return true;
@@ -565,16 +610,18 @@ static int load_omf_unk2(const ut8 *buf, const size_t buf_size, const OMF_record
 
 static int load_omf_unk3(const ut8 *buf, const size_t buf_size, const OMF_record *record, const ut64 global_ct) {
 #if RZ_BUILD_DEBUG
+	ut8 bytes[15];
+	omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, 0);
 	char name[MAX_NAME_LEN] = RZ_EMPTY;
 	size_t offset = 7;
 	omf_read_string(buf, &offset, buf_size, name);
 	RZ_LOG_DEBUG("load_omf = UNKNOWN3  =  [%05d] [0x%08" PFMT64x "] 0x%02x (%10" PFMTSZu ")\t `%s`\n",
 		record->size, global_ct, record->type, buf_size, name);
 	RZ_LOG_DEBUG("%02x %02x %02x \n%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-		buf[0], buf[1], buf[2],
-		buf[3], buf[4], buf[5], buf[6], buf[7],
-		buf[8], buf[9], buf[10], buf[11], buf[12],
-		buf[13], buf[14]);
+		bytes[0], bytes[1], bytes[2],
+		bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+		bytes[8], bytes[9], bytes[10], bytes[11], bytes[12],
+		bytes[13], bytes[14]);
 #endif
 	return true;
 }
@@ -583,51 +630,54 @@ static int load_omf_unk4(const ut8 *buf, const size_t buf_size, const OMF_record
 #if RZ_BUILD_DEBUG
 	RZ_LOG_DEBUG("load_omf = UNKNOWN4  =  [%05d] [0x%08" PFMT64x "] 0x%02x (%10" PFMTSZu ")\n", record->size, global_ct, record->type, buf_size);
 	size_t ct = 3;
-	const ut16 count = rz_read_le16_offset(buf, &ct);
+	const ut16 count = omf_read_le16(buf, buf_size, &ct);
 	if (count == 0 || count > UINT16_MAX) {
 		return false;
 	}
 
+	ut8 bytes[10];
+	omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, ct);
 	RZ_LOG_DEBUG("count: %2d [%02x %02x]\n%02x %02x\n",
-		count, buf[ct], buf[ct + 1], buf[ct + 2], buf[ct + 3]);
+		count, bytes[0], bytes[1], bytes[2], bytes[3]);
 	ct += 2;
 
-	for (ut16 i = 0; i < count; i++) {
-		const ut8 b1 = rz_read_le8_offset(buf, &ct);
-		const ut8 b2 = rz_read_le8_offset(buf, &ct);
-		const ut8 b3 = rz_read_le8_offset(buf, &ct);
-		const ut8 b4 = rz_read_le8_offset(buf, &ct);
-		const ut16 line = rz_read_le16_offset(buf, &ct);
+	for (ut16 i = 0; i < count && ct + 1 < buf_size; i++) {
+		const ut8 b1 = omf_read_le8(buf, buf_size, &ct);
+		const ut8 b2 = omf_read_le8(buf, buf_size, &ct);
+		const ut8 b3 = omf_read_le8(buf, buf_size, &ct);
+		const ut8 b4 = omf_read_le8(buf, buf_size, &ct);
+		const ut16 line = omf_read_le16(buf, buf_size, &ct);
+		omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, ct);
 
 		RZ_LOG_DEBUG("%02x %02x %02x %02x  [line: %5d]   %02x %02x %s (0x%02x) %02x %02x %02x %02x %02x %02x %02x\n",
 			b1, b2, b3, b4, line,
-			buf[ct], buf[ct + 1],
-			buf[ct + 2] ? "references" : "definition", buf[ct + 2],
-			buf[ct + 3], buf[ct + 4], buf[ct + 5],
-			buf[ct + 6], buf[ct + 7], buf[ct + 8], buf[ct + 9]);
+			bytes[0], bytes[1],
+			bytes[2] ? "references" : "definition", bytes[2],
+			bytes[3], bytes[4], bytes[5],
+			bytes[6], bytes[7], bytes[8], bytes[9]);
 		ct += 10;
 	}
 #endif
 	return true;
 }
 
-static int load_omf_secdef(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_record *record) {
+static int load_omf_secdef(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_record *record, const size_t buf_size) {
 	size_t ct = 3;
 	OMF_sections *section = RZ_NEW0(OMF_sections);
 	if (!section) {
 		return false;
 	}
 
-	const ut8 SecTyp = rz_read_le8_offset(buf, &ct); // ct = 3
+	const ut8 SecTyp = omf_read_le8(buf, buf_size, &ct); // ct = 3
 	section->Type = SecTyp >> 6; ///< 0:=BIT, 1:=DATA, 2:=CODE, 3:=CONST
 	section->X = (SecTyp & 0x20) >> 5; ///< is set if the section is of type ’xhuge’ (length 0 ... 16M).
 	section->H = (SecTyp & 0x10) >> 4; ///< is set if the section is of type ’huge’ (length 0 ... 64K).
 	section->bitpos = SecTyp & 0x0F;
-	section->SecAtr = rz_read_le8_offset(buf, &ct); // ct = 4
-	section->SegmentNumber8 = rz_read_le8_offset(buf, &ct); // ct = 5
+	section->SecAtr = omf_read_le8(buf, buf_size, &ct); // ct = 4
+	section->SegmentNumber8 = omf_read_le8(buf, buf_size, &ct); // ct = 5
 	ct++;
-	section->offset = rz_read_le16_offset(buf, &ct); // ct = 7
-	section->Seclen = record->type == OMF166_XSECDEF ? rz_read_le32_offset(buf, &ct) : rz_read_le16_offset(buf, &ct); // ct = 9
+	section->offset = omf_read_le16(buf, buf_size, &ct); // ct = 7
+	section->Seclen = record->type == OMF166_XSECDEF ? omf_read_le32(buf, buf_size, &ct) : omf_read_le16(buf, buf_size, &ct); // ct = 9
 	section->isXSec = (record->type == OMF166_XSECDEF);
 
 	/*
@@ -635,8 +685,8 @@ static int load_omf_secdef(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_rec
 		0xb0   0x0c 0x00     0x80     0x00      0xc0   0x00   0x8a 0x16   0x50 0x02     0x1b 0x02 0x01    0xf4
 		0xb0   0x0c 0x00     0x50     0x00      0xc0   0x00   0x4c 0x1e   0x6f 0x00     0x1c 0x04 0x01    0x3a
 	*/
-	section->index = rz_read_le8_offset(buf, &ct) - 1;
-	section->class_index = rz_read_le8_offset(buf, &ct) - 1;
+	section->index = omf_read_le8(buf, buf_size, &ct) - 1;
+	section->class_index = omf_read_le8(buf, buf_size, &ct) - 1;
 	rz_pvector_push(obj->sections_vec, section);
 	obj->SEC_INDEX++;
 	return true;
@@ -685,9 +735,11 @@ static int load_omf_secdef(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_rec
  * \param record Pointer to new record for filling data
  * \return True is success, false is something wrong
  */
-static int load_omf_modinf(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_record *record) {
+static int load_omf_modinf(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_record *record, RZ_UNUSED const size_t buf_size) {
 #if RZ_BUILD_DEBUG
-	RZ_LOG_DEBUG("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n", buf[0], buf[1], buf[2], buf[3], buf[4]);
+	ut8 bytes[5];
+	omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, 0);
+	RZ_LOG_DEBUG("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n", bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]);
 #endif
 	const ut16 ct = 3;
 	if (!(record->type & 1) && record->size != 2) {
@@ -726,7 +778,7 @@ static int load_omf_typnew(rz_bin_omf166_obj *obj, const ut8 *buf, const size_t 
 	}
 	size_t cct = 3;
 	newtype->index = obj->TI_INDEX;
-	newtype->descr_type = rz_read_le8_offset(buf, &cct);
+	newtype->descr_type = omf_read_le8(buf, buf_size, &cct);
 
 	switch (newtype->descr_type) {
 	case COMPONENT_LIST_DESCRIPTOR: {
@@ -736,8 +788,11 @@ static int load_omf_typnew(rz_bin_omf166_obj *obj, const ut8 *buf, const size_t 
 		 *  0x20 | NrOfComp16 | Components [*]  { TI16 | OFFS32 | REP8 | POS8 | n,’name’ }
 		 * \endcode
 		 */
-		const ut16 raw_count = rz_read_le16_offset(buf, &cct);
-		if (raw_count == 0 || raw_count > UINT16_MAX) {
+		const ut16 raw_count = omf_read_le16(buf, buf_size, &cct);
+		// TI16, OFFS32, REP8, POS8, the length of the name, and the checksum of the record
+		if (raw_count == 0 || cct + (size_t)raw_count * 9 + 1 > buf_size) {
+			RZ_LOG_ERROR("Invalid component list (bad size)\n");
+			RZ_FREE(newtype);
 			return false;
 		}
 		newtype->label = rz_str_dup("COMPONENT_LIST_DESCRIPTOR");
@@ -754,11 +809,11 @@ static int load_omf_typnew(rz_bin_omf166_obj *obj, const ut8 *buf, const size_t 
 		for (ut16 i = 0; i < newtype->descriptor.components.count; i++) {
 			OMF_component *component = newtype->descriptor.components.comp + i;
 			component->index = obj->TI_INDEX;
-			component->ti = rz_read_le16_offset(buf, &cct);
-			component->offset = rz_read_le16_offset(buf, &cct);
+			component->ti = omf_read_le16(buf, buf_size, &cct);
+			component->offset = omf_read_le16(buf, buf_size, &cct);
 			cct += 2; ///< RESERVED16
-			component->REP8 = rz_read_le8_offset(buf, &cct);
-			component->POS8 = rz_read_le8_offset(buf, &cct);
+			component->REP8 = omf_read_le8(buf, buf_size, &cct);
+			component->POS8 = omf_read_le8(buf, buf_size, &cct);
 			component->n = omf_read_string(buf, &cct, buf_size, component->name);
 			cct += component->n;
 		}
@@ -766,29 +821,27 @@ static int load_omf_typnew(rz_bin_omf166_obj *obj, const ut8 *buf, const size_t 
 	}
 	case POINTER_DESCRIPTOR: {
 		newtype->label = rz_str_dup("POINTER_DESCRIPTOR");
-		newtype->descriptor.pointer.size = rz_read_le8_offset(buf, &cct);
-		newtype->descriptor.pointer.attrib = rz_read_le8_offset(buf, &cct);
+		newtype->descriptor.pointer.size = omf_read_le8(buf, buf_size, &cct);
+		newtype->descriptor.pointer.attrib = omf_read_le8(buf, buf_size, &cct);
 		///< RESERVED16
 		cct += 2;
 		///< Specs bug (must be le16 by datasheet)
-		newtype->descriptor.pointer.ti = rz_read_le8_offset(buf, &cct);
+		newtype->descriptor.pointer.ti = omf_read_le8(buf, buf_size, &cct);
 		break;
 	}
 	case ARRAY_DESCRIPTOR: {
 		newtype->is_data = true;
 		///< 0x22 | DIMS8 | ATTRIB8 | TI16 | DIMSZ32 [*]
 		cct = 4;
-		newtype->descriptor.array.dims = rz_read_le8_offset(buf, &cct);
-		newtype->descriptor.array.attrib = rz_read_le8_offset(buf, &cct);
-		newtype->descriptor.array.ti = rz_read_le16_offset(buf, &cct);
-		newtype->descriptor.array.dimsz = rz_read_le32_offset(buf, &cct);
+		newtype->descriptor.array.dims = omf_read_le8(buf, buf_size, &cct);
+		newtype->descriptor.array.attrib = omf_read_le8(buf, buf_size, &cct);
+		newtype->descriptor.array.ti = omf_read_le16(buf, buf_size, &cct);
+		newtype->descriptor.array.dimsz = omf_read_le32(buf, buf_size, &cct);
 		char array_length[MAX_NAME_LEN] = RZ_EMPTY;
 		if (newtype->descriptor.array.dimsz != 0xFFFFFFFF) {
 			rz_strf(array_length, "%d", newtype->descriptor.array.dimsz);
 		}
-		newtype->label = rz_str_newf("%s array[%s]",
-			name_of_ti(obj, newtype->descriptor.array.ti),
-			array_length);
+		newtype->label = array_label(obj, newtype->descriptor.array.ti, array_length);
 		break;
 	}
 	case FUNCTION_DESCRIPTOR: {
@@ -797,18 +850,18 @@ static int load_omf_typnew(rz_bin_omf166_obj *obj, const ut8 *buf, const size_t 
 		///<  0x23   0x01       0x4a 0x00    0x4a 0x00 0x51
 		///<  0x23   0x01       0x44 0x00    0x4a 0x00 0x57
 		cct = 4;
-		newtype->descriptor.function.attrib = rz_read_le8_offset(buf, &cct);
-		newtype->descriptor.function.rtype_ti = rz_read_le16_offset(buf, &cct);
-		newtype->descriptor.function.parmlist_ti = rz_read_le16_offset(buf, &cct);
+		newtype->descriptor.function.attrib = omf_read_le8(buf, buf_size, &cct);
+		newtype->descriptor.function.rtype_ti = omf_read_le16(buf, buf_size, &cct);
+		newtype->descriptor.function.parmlist_ti = omf_read_le16(buf, buf_size, &cct);
 		newtype->label = rz_str_dup(newtype->descriptor.function.attrib ? "Near-Function" : "Far-Function");
 		break;
 	}
 	case STRUCT_UNION_DESCRIPTOR: {
 		///< 0x24 | ATTRIB8 | SIZE32 | MEMBER-TI16 | tagname
 		cct = 4;
-		newtype->descriptor.struct_union.is_struct = (rz_read_le8_offset(buf, &cct) == 1);
-		newtype->descriptor.struct_union.size = rz_read_le32_offset(buf, &cct);
-		newtype->descriptor.struct_union.member_ti = rz_read_le16_offset(buf, &cct);
+		newtype->descriptor.struct_union.is_struct = (omf_read_le8(buf, buf_size, &cct) == 1);
+		newtype->descriptor.struct_union.size = omf_read_le32(buf, buf_size, &cct);
+		newtype->descriptor.struct_union.member_ti = omf_read_le16(buf, buf_size, &cct);
 		newtype->descriptor.struct_union.n = omf_read_string(buf, &cct, buf_size, newtype->descriptor.struct_union.tagname);
 		newtype->label = rz_str_dup(newtype->descriptor.struct_union.tagname);
 		break;
@@ -824,7 +877,9 @@ static int load_omf_typnew(rz_bin_omf166_obj *obj, const ut8 *buf, const size_t 
 	}
 	}
 
-	ht_up_insert(obj->ht_types, obj->TI_INDEX, newtype);
+	if (!ht_up_insert(obj->ht_types, obj->TI_INDEX, newtype)) {
+		typnew_free(newtype);
+	}
 	obj->TI_INDEX++;
 	return true;
 }
@@ -858,7 +913,7 @@ bool rz_bin_format_omf166_load_content(RZ_NONNULL void *target_obj, OMF_record *
 	}
 	case OMF166_VECTAB:
 	case OMF166_PEDATA: {
-		return load_omf_pedata(obj, buf, record, global_ct);
+		return load_omf_pedata(obj, buf, record, global_ct, buf_size);
 	}
 	case OMF166_LHEADR:
 	case OMF166_THEADR: {
@@ -873,7 +928,7 @@ bool rz_bin_format_omf166_load_content(RZ_NONNULL void *target_obj, OMF_record *
 		return true;
 	}
 	case OMF166_MODINF: {
-		return load_omf_modinf(obj, buf, record);
+		return load_omf_modinf(obj, buf, record, buf_size);
 	}
 	case OMF166_MODEND: {
 		RZ_LOG_DEBUG("load_omf = MODEND  =  [%05d] [0x%08" PFMT64x "] 0x%02x (%" PFMTSZu ")\n",
@@ -917,7 +972,7 @@ bool rz_bin_format_omf166_load_content(RZ_NONNULL void *target_obj, OMF_record *
 
 	case OMF166_SECDEF:
 	case OMF166_XSECDEF: {
-		return load_omf_secdef(obj, buf, record);
+		return load_omf_secdef(obj, buf, record, buf_size);
 	}
 	case OMF166_UNKNOWN0: {
 		/**
@@ -968,24 +1023,6 @@ bool rz_bin_format_omf166_load_content(RZ_NONNULL void *target_obj, OMF_record *
 	}
 	}
 	return true;
-}
-
-static void typnew_free(void *value) {
-	OMF_type *type = value;
-	if (!type) {
-		return;
-	}
-	if (type->descr_type == FINAL_TYPE) {
-		RZ_FREE(type->descriptor.final_types.label);
-	}
-	if (type->descr_type == FUNCTION_DESCRIPTOR && type->rz_type) {
-		rz_type_callable_free((RzCallable *)type->rz_type);
-	}
-	if (type->descr_type == COMPONENT_LIST_DESCRIPTOR) {
-		RZ_FREE(type->descriptor.components.comp);
-	}
-	RZ_FREE(type->label);
-	RZ_FREE(type);
 }
 
 bool rz_bin_format_omf166_init_internal_storage(RZ_NONNULL void *target_obj) {
@@ -1092,6 +1129,7 @@ bool rz_bin_format_omf166_post_init(RZ_NONNULL const void *target_obj) {
 	if (linc > 0) {
 		rz_pvector_sort(obj->linnums_vec, omf_line_sample_cmp, NULL);
 	}
+	break_type_cycles(obj);
 
 	const size_t bc = rz_pvector_len(obj->blocks_vec);
 	if (!bc) {
@@ -1113,7 +1151,7 @@ bool rz_bin_format_omf166_post_init(RZ_NONNULL const void *target_obj) {
 			sym->base = block->FrameNumber << 16;
 			sym->n = block->n;
 
-			rz_str_ncpy(sym->name, block->name, block->n + 1); ///< TODO: check this for null terminated
+			rz_str_ncpy(sym->name, block->name, sizeof(sym->name));
 			sym->size = block->BlockLength16;
 			sym->seg_idx = block->FrameNumber;
 			sym->offset = offset & 0xFFFF;

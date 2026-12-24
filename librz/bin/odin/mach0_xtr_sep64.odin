@@ -277,7 +277,8 @@ copy_name :: proc "contextless" (name: ^[16]u8) -> cstring {
 }
 
 @(private = "file")
-extract_slice :: proc "contextless" (image: ^Image, buffer: ^util.Buffer, index: c.int) -> ^Bin_Xtr_Data {
+extract_slice :: proc "contextless" (object: rawptr, buffer: ^util.Buffer, index: c.int) -> ^Bin_Xtr_Data {
+	image := (^Image)(object)
 	header := &image.header
 	if index < 0 || u64(index) >= header.n_apps + FIRST_APP {
 		return nil
@@ -343,23 +344,32 @@ extract_slice :: proc "contextless" (image: ^Image, buffer: ^util.Buffer, index:
 	return extracted
 }
 
+// The current file can be another one than that of the buffer or nil, so its
+// object is not used.
 @(private = "file")
 extract_from_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer, index: c.int) -> ^Bin_Xtr_Data {
-	if !util.precondition(bin != nil && bin.cur != nil) {
+	if !util.precondition(buffer != nil) {
 		return nil
 	}
-	if bin.cur.xtr_obj == nil {
-		bin.cur.xtr_obj = image_new(buffer)
-	}
-	if bin.cur.xtr_obj == nil {
+	image := image_new(buffer)
+	if image == nil {
 		return nil
 	}
-	return extract_slice((^Image)(bin.cur.xtr_obj), buffer, index)
+	defer image_free(image)
+	return extract_slice(image, buffer, index)
 }
 
 @(private = "file")
 extract_all_from_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer) -> ^util.List {
-	return mach0_xtr_extract_all(bin, buffer, extract_from_buffer, true)
+	if !util.precondition(buffer != nil) {
+		return nil
+	}
+	image := image_new(buffer)
+	if image == nil {
+		return nil
+	}
+	defer image_free(image)
+	return mach0_xtr_extract_all(image, buffer, extract_slice, true)
 }
 
 @(export)

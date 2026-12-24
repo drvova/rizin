@@ -58,6 +58,7 @@ void rz_bflt_free(RzBfltObj *obj);
 RzBinAddr *rz_bflt_get_entry(RzBfltObj *bin);
 ut64 rz_bflt_get_text_base(RzBfltObj *bin);
 ut64 rz_bflt_get_data_base(RzBfltObj *bin);
+ut64 rz_bflt_get_data_size(RzBfltObj *bin);
 ut64 rz_bflt_get_data_vsize(RzBfltObj *bin);
 ut64 rz_bflt_paddr_to_vaddr(RzBfltObj *bin, ut32 paddr);
 

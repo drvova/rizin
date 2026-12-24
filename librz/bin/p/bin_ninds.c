@@ -38,7 +38,12 @@ static bool nds_read_overlay_table(RzBuffer *buf, RzPVector /*<NDSOverlayTblEntr
 	} else if (offset_begin < 1 || size < 1) {
 		return true;
 	}
-	ut64 offset_end = offset_begin + size;
+	ut64 offset_end = (ut64)offset_begin + size;
+	// Reads after the end of a sparse buffer succeed.
+	if (offset_end > rz_buf_size(buf)) {
+		rz_warn_if_reached();
+		return false;
+	}
 	for (ut64 offset = offset_begin; offset < offset_end;) {
 		NDSOverlayTblEntry *entry = RZ_NEW0(NDSOverlayTblEntry);
 		if (!entry || !nds_read_overlay_entry(buf, entry, &offset)) {
@@ -66,7 +71,11 @@ static bool nds_read_file_alloc_table(RzBuffer *buf, RzPVector /*<NDSFatEntry *>
 	} else if (header->fat_offset < 1 || header->fat_size < 1) {
 		return true;
 	}
-	ut64 offset_end = header->fat_offset + header->fat_size;
+	ut64 offset_end = (ut64)header->fat_offset + header->fat_size;
+	if (offset_end > rz_buf_size(buf)) {
+		rz_warn_if_reached();
+		return false;
+	}
 	for (ut64 offset = header->fat_offset; offset < offset_end;) {
 		NDSFatEntry *entry = RZ_NEW0(NDSFatEntry);
 		if (!entry || !nds_read_file_alloc_entry(buf, entry, &offset)) {
@@ -163,11 +172,13 @@ static void nds_rom_free(NDSRom *rom) {
 
 static bool nds_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) {
 	NDSRom *rom = RZ_NEW0(NDSRom);
+	if (!rom) {
+		return false;
+	}
 	rom->fat_table = rz_pvector_new((RzPVectorFree)free);
 	rom->arm9_overlays = rz_pvector_new((RzPVectorFree)free);
 	rom->arm7_overlays = rz_pvector_new((RzPVectorFree)free);
-	if (!rom ||
-		!nds_read_header(b, &rom->header) ||
+	if (!nds_read_header(b, &rom->header) ||
 		!nds_read_file_alloc_table(b, rom->fat_table, &rom->header) ||
 		!nds_read_overlay_table(b, rom->arm9_overlays, rom->header.arm9_overlay_offset, rom->header.arm9_overlay_size) ||
 		!nds_read_overlay_table(b, rom->arm7_overlays, rom->header.arm7_overlay_offset, rom->header.arm7_overlay_size)) {

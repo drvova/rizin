@@ -33,7 +33,7 @@ load_cache :: proc "contextless" (cache: ^Dyld_Cache) -> bool {
 // reference to the buffer.
 @(export)
 rz_dyldcache_new_buf :: proc "c" (buffer: ^util.Buffer) -> ^Dyld_Cache {
-	cache := cache_new(Dyld_Cache)
+	cache := new_zeroed(Dyld_Cache)
 	if cache == nil {
 		return nil
 	}

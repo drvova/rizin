@@ -11,8 +11,8 @@
 static bool check_buffer(RzBuffer *b) {
 	ut8 lict[156];
 	rz_return_val_if_fail(b, false);
-	rz_buf_read_at(b, 4, (ut8 *)lict, sizeof(lict));
-	return !memcmp(lict, lic_gba, 156);
+	return rz_buf_read_at(b, 4, lict, sizeof(lict)) == sizeof(lict) &&
+		!memcmp(lict, lic_gba, sizeof(lict));
 }
 
 static bool ningba_parse_header(RzBuffer *buf, gba_header_t *hdr) {

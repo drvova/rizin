@@ -29,7 +29,10 @@ int PE_(read_image_delay_import_directory)(RzBuffer *b, ut64 addr, PE_(image_del
 		return -1;
 	}
 	ut8 buf[sizeof(PE_(image_delay_import_directory))];
-	rz_buf_read(b, buf, sizeof(buf));
+	if (rz_buf_read(b, buf, sizeof(buf)) < 0) {
+		rz_buf_seek(b, o_addr, RZ_BUF_SET);
+		return -1;
+	}
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), Attributes, 32);
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), Name, 32);
 	PE_READ_STRUCT_FIELD(directory, PE_(image_delay_import_directory), ModulePlugin, 32);

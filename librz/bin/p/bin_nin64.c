@@ -33,6 +33,7 @@
 #define N64_CLOCK_RATE_LIBULTRA 0x03b9aca0
 
 #define N64_ROM_HEADER_SIZE 0x1000
+#define N64_ROM_FIELDS_SIZE 0x40 ///< The part of the header with the fields of N64Rom.
 
 #define N64_IPL3_ENTRYPOINT 0x40
 #define N64_ROM_ENTRYPOINT  N64_ROM_HEADER_SIZE
@@ -115,21 +116,37 @@ static bool n64_check_buffer(RzBuffer *b) {
 	return n64_has_magic(b, &big_endian);
 }
 
+/**
+ * \brief Reads the header at the start of the ROM.
+ *
+ * Little endian images have the bytes of every 32-bit word in reverse order, also
+ * those of the text and of the single bytes, so the words are swapped first.
+ */
 static bool n64_parse_rom_header(RzBuffer *buf, N64Rom *rom, bool big_endian) {
-	ut64 offset = 0;
-	return rz_buf_read_ble8_offset(buf, &offset, &rom->reserved0, big_endian) &&
-		rz_buf_read_ble8_offset(buf, &offset, &rom->rls_pgs, big_endian) &&
-		rz_buf_read_ble8_offset(buf, &offset, &rom->pulse_width, big_endian) &&
-		rz_buf_read_ble8_offset(buf, &offset, &rom->latency, big_endian) &&
-		rz_buf_read_ble32_offset(buf, &offset, &rom->clock_rate, big_endian) &&
-		rz_buf_read_ble32_offset(buf, &offset, &rom->boot_address, big_endian) &&
-		rz_buf_read_offset(buf, &offset, rom->libultra_version, sizeof(rom->libultra_version)) &&
-		rz_buf_read_ble64_offset(buf, &offset, &rom->check_code, big_endian) &&
-		rz_buf_read_offset(buf, &offset, rom->reserved1, sizeof(rom->reserved1)) &&
-		rz_buf_read_offset(buf, &offset, (ut8 *)rom->game_title, sizeof(rom->game_title)) &&
-		rz_buf_read_offset(buf, &offset, rom->reserved2, sizeof(rom->reserved2)) &&
-		rz_buf_read_offset(buf, &offset, rom->game_code, sizeof(rom->game_code)) &&
-		rz_buf_read_ble8_offset(buf, &offset, &rom->rom_version, big_endian);
+	ut8 raw[N64_ROM_FIELDS_SIZE];
+	if (rz_buf_read_at(buf, 0, raw, sizeof(raw)) != sizeof(raw)) {
+		return false;
+	}
+	if (!big_endian) {
+		for (size_t i = 0; i < sizeof(raw); i += sizeof(ut32)) {
+			rz_write_be32(raw + i, rz_read_le32(raw + i));
+		}
+	}
+
+	rom->reserved0 = raw[0x00];
+	rom->rls_pgs = raw[0x01];
+	rom->pulse_width = raw[0x02];
+	rom->latency = raw[0x03];
+	rom->clock_rate = rz_read_be32(raw + 0x04);
+	rom->boot_address = rz_read_be32(raw + 0x08);
+	memcpy(rom->libultra_version, raw + 0x0c, sizeof(rom->libultra_version));
+	rom->check_code = rz_read_be64(raw + 0x10);
+	memcpy(rom->reserved1, raw + 0x18, sizeof(rom->reserved1));
+	memcpy(rom->game_title, raw + 0x20, sizeof(rom->game_title));
+	memcpy(rom->reserved2, raw + 0x34, sizeof(rom->reserved2));
+	memcpy(rom->game_code, raw + 0x3b, sizeof(rom->game_code));
+	rom->rom_version = raw[0x3f];
+	return true;
 }
 
 static bool n64_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) {

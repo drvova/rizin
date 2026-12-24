@@ -3,6 +3,8 @@
 
 #include "class_attribute.h"
 
+static bool attribute_resolve(ConstPool **pool, ut32 poolsize, Attribute *attr, RzBuffer *buf, bool is_oak, bool in_code);
+
 static ut8 *make_string(RzBuffer *buf, st64 size) {
 	ut8 *buffer;
 	st64 buffer_size = rz_buf_size(buf);
@@ -11,7 +13,7 @@ static ut8 *make_string(RzBuffer *buf, st64 size) {
 	}
 
 	buffer = (ut8 *)malloc(size + 1);
-	if (!buffer || rz_buf_read(buf, buffer, size) < (size - 1)) {
+	if (!buffer || rz_buf_read(buf, buffer, size) != size) {
 		rz_warn_if_reached();
 		free(buffer);
 		return NULL;
@@ -138,7 +140,7 @@ bool java_attribute_set_code(ConstPool **pool, ut32 poolsize, Attribute *attr, R
 
 		for (ut32 i = 0; i < ac->attributes_count; ++i) {
 			Attribute *attr = java_attribute_new(buf, UT64_MAX);
-			if (attr && java_attribute_resolve(pool, poolsize, attr, buf, false)) {
+			if (attr && attribute_resolve(pool, poolsize, attr, buf, false, true)) {
 				ac->attributes[i] = attr;
 			} else {
 				java_attribute_free(attr);
@@ -447,6 +449,8 @@ java_attribute_set_module_bad:
 	}
 	free(am->uses_index);
 	free(am->exports);
+	free(am->opens);
+	free(am->provides);
 	free(am->requires);
 	free(am);
 	return false;
@@ -502,7 +506,10 @@ bool java_attribute_set_modulemainclass(Attribute *attr, RzBuffer *buf) {
 	return true;
 }
 
-bool java_attribute_resolve(ConstPool **pool, ut32 poolsize, Attribute *attr, RzBuffer *buf, bool is_oak) {
+/**
+ * \param in_code Whether the attribute belongs to a Code attribute, which has no other Code attribute
+ */
+static bool attribute_resolve(ConstPool **pool, ut32 poolsize, Attribute *attr, RzBuffer *buf, bool is_oak, bool in_code) {
 	char *name = resolve_const_pool_index(pool, poolsize, attr->attribute_name_index);
 	if (!name) {
 		return false;
@@ -511,7 +518,7 @@ bool java_attribute_resolve(ConstPool **pool, ut32 poolsize, Attribute *attr, Rz
 	bool result = false;
 	if (!strcmp(name, "ConstantValue")) {
 		result = java_attribute_set_constantvalue(attr, buf);
-	} else if (!strcmp(name, "Code")) {
+	} else if (!in_code && !strcmp(name, "Code")) {
 		result = java_attribute_set_code(pool, poolsize, attr, buf, is_oak);
 	} else if (!strcmp(name, "SourceFile")) {
 		result = java_attribute_set_sourcefile(attr, buf);
@@ -536,6 +543,10 @@ bool java_attribute_resolve(ConstPool **pool, ut32 poolsize, Attribute *attr, Rz
 	}
 	free(name);
 	return result;
+}
+
+bool java_attribute_resolve(ConstPool **pool, ut32 poolsize, Attribute *attr, RzBuffer *buf, bool is_oak) {
+	return attribute_resolve(pool, poolsize, attr, buf, is_oak, false);
 }
 
 Attribute *java_attribute_new(RzBuffer *buf, ut64 offset) {
@@ -577,6 +588,9 @@ void java_attribute_free(Attribute *attr) {
 	} else if (attr->type == ATTRIBUTE_TYPE_LOCALVARIABLETABLE) {
 		AttributeLocalVariableTable *alvt = (AttributeLocalVariableTable *)attr->info;
 		free(alvt->table);
+	} else if (attr->type == ATTRIBUTE_TYPE_LOCALVARIABLETYPETABLE) {
+		AttributeLocalVariableTypeTable *alvtt = (AttributeLocalVariableTypeTable *)attr->info;
+		free(alvtt->table);
 	} else if (attr->type == ATTRIBUTE_TYPE_MODULE) {
 		AttributeModule *am = (AttributeModule *)attr->info;
 		for (ut32 i = 0; i < am->exports_count; ++i) {
@@ -590,6 +604,8 @@ void java_attribute_free(Attribute *attr) {
 		}
 		free(am->uses_index);
 		free(am->exports);
+		free(am->opens);
+		free(am->provides);
 		free(am->requires);
 	} else if (attr->type == ATTRIBUTE_TYPE_MODULEPACKAGES) {
 		AttributeModulePackages *amp = (AttributeModulePackages *)attr->info;

@@ -286,7 +286,7 @@ read_from_pages :: proc "contextless" (ctx: ^Context, info: ^Dyld_Rebase_Info, o
 
 @(private = "file")
 buffer_init :: proc "c" (buffer: ^util.Buffer, user: rawptr) -> c.bool {
-	ctx := cache_new(Context)
+	ctx := new_zeroed(Context)
 	if ctx == nil {
 		return false
 	}
@@ -308,7 +308,7 @@ buffer_resize :: proc "c" (buffer: ^util.Buffer, size: u64) -> c.bool {
 
 // Hot: the parsers read every pointer on its own.
 @(private = "file")
-buffer_read :: proc "c" (buffer: ^util.Buffer, output: [^]u8, size: u64) -> i64 {
+read_rebased :: proc "c" (buffer: ^util.Buffer, output: [^]u8, size: u64) -> i64 {
 	ctx := (^Context)(buffer.priv)
 	info := find_info(ctx.cache.rebase_infos, ctx.offset, size)
 	if info != nil && info.page_size > 0 && size > 0 && read_from_page(ctx, info, output, size) {
@@ -351,7 +351,7 @@ buffer_get_whole :: proc "c" (buffer: ^util.Buffer, size: ^u64) -> [^]u8 {
 buffer_methods := util.Buffer_Methods {
 	init          = buffer_init,
 	fini          = buffer_finish,
-	read          = buffer_read,
+	read          = read_rebased,
 	write         = buffer_write,
 	get_size      = buffer_size,
 	resize        = buffer_resize,

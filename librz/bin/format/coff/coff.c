@@ -154,6 +154,21 @@ RZ_API ut32 rz_coff_addr_scale(RZ_NONNULL struct rz_bin_coff_obj *obj) {
 	}
 }
 
+/** \brief Bytes per unit of the size and of the offsets in the section \p hdr, see rz_coff_addr_scale() */
+RZ_IPI ut32 rz_coff_section_scale(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL const struct coff_scn_hdr *hdr) {
+	return (hdr->s_flags & COFF_SCN_LOADABLE) ? rz_coff_addr_scale(obj) : 1;
+}
+
+/**
+ * \brief Number of bytes from the start of the section \p hdr to \p address
+ *
+ * Symbols and relocations have addresses which include the one of their section,
+ * which is not always 0 in relocatable objects.
+ */
+RZ_IPI ut64 rz_coff_section_offset(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL const struct coff_scn_hdr *hdr, ut32 address) {
+	return (ut64)(ut32)(address - hdr->s_vaddr) * rz_coff_section_scale(obj, hdr);
+}
+
 RZ_API ut64 rz_coff_perms_from_section_flags(ut32 flags) {
 	ut32 r = 0;
 	if (flags & COFF_SCN_MEM_READ) {
@@ -189,7 +204,7 @@ RZ_API RZ_OWN char *rz_coff_symbol_name(RZ_NONNULL struct rz_bin_coff_obj *obj, 
 	if (zero) {
 		return rz_str_ndup((const char *)ptr, 8);
 	}
-	ut32 addr = obj->hdr.f_symptr + (obj->hdr.f_nsyms * COFF_SYMBOL_SIZE) + offset;
+	const ut64 addr = (ut64)obj->hdr.f_symptr + (ut64)obj->hdr.f_nsyms * COFF_SYMBOL_SIZE + offset;
 	if (addr > obj->size) {
 		return rz_str_dup("");
 	}
@@ -206,7 +221,7 @@ static bool coff_rebase_sym(struct rz_bin_coff_obj *obj, RzBinAddr *addr, struct
 		return false;
 	}
 	CoffScnHdr *scn_hdr = rz_vector_index_ptr(obj->scn_hdrs, sym->n_scnum - 1);
-	addr->paddr = scn_hdr->s_scnptr + sym->n_value;
+	addr->paddr = scn_hdr->s_scnptr + rz_coff_section_offset(obj, scn_hdr, sym->n_value);
 	return true;
 }
 
@@ -231,7 +246,7 @@ RZ_API RzBinAddr *rz_coff_get_entry(struct rz_bin_coff_obj *obj) {
 		return NULL;
 	}
 	/* Simplest case, the header provides the entrypoint address */
-	if (obj->hdr.f_opthdr) {
+	if (obj->hdr.f_opthdr >= sizeof(CoffOptHdr)) {
 		addr->paddr = obj->opt_hdr.entry;
 		return addr;
 	}
@@ -277,14 +292,22 @@ static bool bin_coff_init_opt_hdr(RzBuffer *b, struct rz_bin_coff_obj *obj, ut64
 		return true;
 	}
 
-	return rz_buf_read_ble16_offset(b, offset, &obj->opt_hdr.magic, obj->big_endian) &&
-		rz_buf_read_ble16_offset(b, offset, &obj->opt_hdr.vstamp, obj->big_endian) &&
-		rz_buf_read_ble32_offset(b, offset, &obj->opt_hdr.tsize, obj->big_endian) &&
-		rz_buf_read_ble32_offset(b, offset, &obj->opt_hdr.dsize, obj->big_endian) &&
-		rz_buf_read_ble32_offset(b, offset, &obj->opt_hdr.bsize, obj->big_endian) &&
-		rz_buf_read_ble32_offset(b, offset, &obj->opt_hdr.entry, obj->big_endian) &&
-		rz_buf_read_ble32_offset(b, offset, &obj->opt_hdr.text_start, obj->big_endian) &&
-		rz_buf_read_ble32_offset(b, offset, &obj->opt_hdr.data_start, obj->big_endian);
+	// The sections start after the size of the file header, which can be
+	// smaller or larger than the known fields.
+	ut64 at = *offset;
+	*offset += obj->hdr.f_opthdr;
+	if (obj->hdr.f_opthdr < sizeof(CoffOptHdr)) {
+		return true;
+	}
+
+	return rz_buf_read_ble16_offset(b, &at, &obj->opt_hdr.magic, obj->big_endian) &&
+		rz_buf_read_ble16_offset(b, &at, &obj->opt_hdr.vstamp, obj->big_endian) &&
+		rz_buf_read_ble32_offset(b, &at, &obj->opt_hdr.tsize, obj->big_endian) &&
+		rz_buf_read_ble32_offset(b, &at, &obj->opt_hdr.dsize, obj->big_endian) &&
+		rz_buf_read_ble32_offset(b, &at, &obj->opt_hdr.bsize, obj->big_endian) &&
+		rz_buf_read_ble32_offset(b, &at, &obj->opt_hdr.entry, obj->big_endian) &&
+		rz_buf_read_ble32_offset(b, &at, &obj->opt_hdr.text_start, obj->big_endian) &&
+		rz_buf_read_ble32_offset(b, &at, &obj->opt_hdr.data_start, obj->big_endian);
 }
 
 static bool coff_init_scn_hdr(RzBuffer *b, ut64 *offset, struct coff_scn_hdr *scn, bool big_endian) {
@@ -344,7 +367,7 @@ static bool bin_coff_init_scn_hdr(RzBuffer *b, struct rz_bin_coff_obj *obj, ut64
 		return false;
 	}
 
-	const bool ti_v2 = coff_is_ti_machine(obj);
+	const bool ti_v2 = obj->hdr.f_magic == COFF_FILE_MACHINE_TI_2;
 	for (size_t i = 0; i < obj->hdr.f_nscns; ++i) {
 		struct coff_scn_hdr scn = { 0 };
 		const bool ok = ti_v2
@@ -414,9 +437,7 @@ static bool bin_coff_init_scn_va(struct rz_bin_coff_obj *obj) {
 		obj->scn_va[i] = va;
 		// Advance by the mapped byte length so the synthetic bases cannot
 		// overlap once a word-counted section is scaled.
-		const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA | COFF_SCN_CNT_UNIN_DATA;
-		const ut32 scale = (scn_hdr->s_flags & loadable) ? rz_coff_addr_scale(obj) : 1;
-		va += scn_hdr->s_size ? (ut64)scn_hdr->s_size * scale : 16;
+		va += scn_hdr->s_size ? (ut64)scn_hdr->s_size * rz_coff_section_scale(obj, scn_hdr) : 16;
 		va = RZ_ROUND(va, 16ULL);
 	}
 	return true;
@@ -474,5 +495,6 @@ RZ_API void rz_bin_coff_free(struct rz_bin_coff_obj *obj) {
 	rz_vector_free(obj->scn_hdrs);
 	rz_vector_free(obj->symbols);
 	rz_buf_free(obj->buf_patched);
+	rz_buf_free(obj->b);
 	free(obj);
 }

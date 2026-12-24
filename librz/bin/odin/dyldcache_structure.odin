@@ -262,7 +262,7 @@ add_images :: proc "contextless" (output: ^util.Structured_Data, cache: ^Dyld_Ca
 		return true
 	}
 	defer util.free(infos)
-	if !cache_read_slice(cache.buf, offset, infos[:count]) {
+	if !buffer_read_slice(cache.buf, offset, infos[:count]) {
 		util.rz_log("add_images", #file, #line, .Error, nil, "dyldcache: failed to read size: %llu\n", c.ulonglong(size))
 		return true
 	}

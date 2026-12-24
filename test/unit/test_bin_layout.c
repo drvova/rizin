@@ -7,6 +7,7 @@
 
 #include <rz_bin.h>
 #include "librz/bin/i/private.h"
+#include "librz/bin/format/dmp/dmp64.h"
 #include "minunit.h"
 
 #if __linux__ && UINTPTR_MAX == UINT64_MAX
@@ -271,6 +272,55 @@ static bool test_debug_info_option_flags(void) {
 	mu_end;
 }
 
+/** \brief The object which the debugger reads and the records of kernel dumps, see dmp_abi.odin. */
+static bool test_dmp_layout(void) {
+	check_offset(dmp64_header, MajorVersion, 8);
+	check_offset(dmp64_header, DirectoryTableBase, 0x10);
+	check_offset(dmp64_header, MachineImageType, 0x30);
+	check_offset(dmp64_header, BugCheckCode, 0x38);
+	check_offset(dmp64_header, BugCheckParameter1, 0x40);
+	check_offset(dmp64_header, KdDebuggerDataBlock, 0x80);
+	check_offset(dmp64_header, PhysicalMemoryBlock, 0x88);
+	check_offset(dmp64_header, ContextRecord, 0x348);
+	check_offset(dmp64_header, Exception, 0xf00);
+	check_offset(dmp64_header, DumpType, 0xf98);
+	check_offset(dmp64_header, SystemUpTime, 0x1030);
+	check_offset(dmp64_header, SuiteMask, 0x1044);
+	check_size(dmp64_header, 0x2000);
+	check_offset(dmp64_p_memory_desc, NumberOfPages, 8);
+	check_offset(dmp64_p_memory_desc, Run, 16);
+	check_size(dmp_p_memory_run, 16);
+	check_offset(dmp_bmp_header, FirstPage, 32);
+	check_offset(dmp_bmp_header, Bitmap, 0x38);
+	check_offset(dmp64_triage, TopOfStack, 72);
+	check_offset(dmp64_triage, ArchitectureSpecific, 80);
+	check_offset(dmp64_triage, DataPageAddress, 96);
+	check_offset(dmp64_triage, DataBlocksCount, 124);
+	check_size(dmp64_triage, 128);
+	check_offset(dmp64_triage_datablock, offset, 8);
+	check_size(dmp64_triage_datablock, 16);
+	check_offset(dmp_driver_entry64, LdrEntry, 8);
+	check_offset(dmp_driver_entry64, LdrEntry.DllBase, 56);
+	check_offset(dmp_driver_entry64, LdrEntry.SizeOfImage, 72);
+	check_offset(dmp_driver_entry64, LdrEntry.TimeDateStamp, 136);
+	check_size(dmp_driver_entry64, 144);
+	check_offset(dmp_page_desc, size, 16);
+	check_size(dmp_page_desc, 24);
+	check_offset(dmp_driver_desc, base, 16);
+	check_size(dmp_driver_desc, 24);
+	check_offset(struct rz_bin_dmp64_obj_t, triage64_header, 16);
+	check_offset(struct rz_bin_dmp64_obj_t, bitmap, 32);
+	check_offset(struct rz_bin_dmp64_obj_t, dtb, 40);
+	check_offset(struct rz_bin_dmp64_obj_t, pages, 48);
+	check_offset(struct rz_bin_dmp64_obj_t, datablocks, 56);
+	check_offset(struct rz_bin_dmp64_obj_t, drivers, 64);
+	check_offset(struct rz_bin_dmp64_obj_t, b, 72);
+	check_offset(struct rz_bin_dmp64_obj_t, size, 80);
+	check_offset(struct rz_bin_dmp64_obj_t, kv, 88);
+	check_size(struct rz_bin_dmp64_obj_t, 96);
+	mu_end;
+}
+
 static bool test_bin_values(void) {
 	mu_assert_eq(RZ_EVENT_BIN_FILE_DEL, 14, "RZ_EVENT_BIN_FILE_DEL");
 	mu_assert_eq(RZ_EVENT_BIN_OBJECT_REPLACED, 15, "RZ_EVENT_BIN_OBJECT_REPLACED");
@@ -289,6 +339,7 @@ static bool test_bin_values(void) {
 static bool all_tests(void) {
 	mu_run_test(test_bin_layout);
 	mu_run_test(test_debug_info_option_flags);
+	mu_run_test(test_dmp_layout);
 	mu_run_test(test_bin_values);
 	return tests_passed != tests_run;
 }

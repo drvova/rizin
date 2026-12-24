@@ -13,12 +13,10 @@ import hash "rz:hash/odin"
 import util "rz:util/odin"
 
 // This file mirrors pe.h, pe_specs.h and dotnet.h in librz/bin/format/pe, whose
-// layouts test_pe_layout.c checks. The code for minidumps, which is C, accesses the
-// members of the object directly.
+// layouts test_pe_layout.c checks.
 //
 // C compiles its files twice, for PE32 and PE32+. Here types and procedures have
-// a parameter $A instead, the unsigned integer for an address: u32 or u64. The
-// exported procedures for both classes are in pe.odin.
+// a parameter $A instead, the unsigned integer for an address: u32 or u64.
 
 // The structures of the format are copied from the file without a conversion.
 #assert(ODIN_ENDIAN == .Little)

@@ -219,7 +219,7 @@ Parser_Memory :: struct {
 
 @(private = "file")
 new_value :: proc "contextless" ($T: typeid, type: Cf_Type) -> ^T {
-	value := cache_new(T)
+	value := new_zeroed(T)
 	if value != nil {
 		value.type = type
 	}
@@ -283,7 +283,7 @@ new_array :: proc "contextless" () -> ^Cf_Array {
 // Takes the ownership of the key and the value.
 @(private = "file")
 add_pair :: proc "contextless" (dict: ^Cf_Dict, key: cstring, value: ^Cf_Value) -> bool {
-	pair := cache_new(Cf_Pair)
+	pair := new_zeroed(Cf_Pair)
 	if pair == nil {
 		util.free(rawptr(key))
 		free_value(value)
@@ -298,7 +298,7 @@ add_pair :: proc "contextless" (dict: ^Cf_Dict, key: cstring, value: ^Cf_Value) 
 new_data :: proc "contextless" (text: cstring) -> ^Cf_Data {
 	length := util.strlen(text)
 	// Up to 3 bytes are written for the last, partial group.
-	bytes := cache_new_array(u8, u64(length / 4 * 3 + 3))
+	bytes := new_zeroed_array(u8, u64(length / 4 * 3 + 3))
 	if bytes == nil {
 		return nil
 	}

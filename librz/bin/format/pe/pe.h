@@ -262,7 +262,7 @@ ut64 PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size);
 int PE_(bin_pe_init_overlay)(RzBinPEObj *bin);
 
 // pe_rsrc.c
-RZ_API void PE_(bin_pe_parse_resource)(RzBinPEObj *bin);
+RZ_IPI void PE_(bin_pe_parse_resource)(RzBinPEObj *bin);
 void PE_(bin_pe_init_rich_info)(RzBinPEObj *bin);
 int PE_(bin_pe_init_resource)(RzBinPEObj *bin);
 

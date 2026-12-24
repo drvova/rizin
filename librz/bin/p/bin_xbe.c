@@ -122,19 +122,22 @@ static bool xbe_load_buffer(RzBinFile *bf, RzBinObject *o, RzBuffer *buf, Sdb *s
 	rz_vector_init(&obj->sections, sizeof(xbe_section), NULL, NULL);
 	rz_vector_init(&obj->libs, sizeof(xbe_lib), NULL, NULL);
 
+	// Reads behind the end of the buffer can succeed, for example if it is a sparse overlay
+	const ut64 size = rz_buf_size(buf);
+
 	/* read sections */
-	ut32 addr = obj->header.sechdr_addr - obj->header.base;
-	for (ut32 i = 0; i < obj->header.sections; i++) {
+	ut64 addr = (ut32)(obj->header.sechdr_addr - obj->header.base);
+	for (ut32 i = 0; i < obj->header.sections && addr < size; i++, addr += sizeof(xbe_section)) {
 		xbe_section sec = { 0 };
-		if (!read_xbe_section(&sec, buf, addr + i * sizeof(xbe_section))) {
+		if (!read_xbe_section(&sec, buf, addr)) {
 			break;
 		}
 		rz_vector_push(&obj->sections, &sec);
 	}
 
 	/* read libs */
-	for (ut32 i = 0; i < obj->header.lib_versions; i++) {
-		ut64 addr = obj->header.lib_versions_addr - obj->header.base + i * sizeof(xbe_lib);
+	addr = (ut32)(obj->header.lib_versions_addr - obj->header.base);
+	for (ut32 i = 0; i < obj->header.lib_versions && addr < size; i++, addr += sizeof(xbe_lib)) {
 		xbe_lib lib = { 0 };
 		if (!read_xbe_lib(&lib, buf, addr)) {
 			break;
@@ -224,6 +227,9 @@ static RzPVector /*<RzBinAddr *>*/ *xbe_sections(RzBinFile *bf) {
 			goto out_error;
 		}
 		RzBinSection *item = RZ_NEW0(RzBinSection);
+		if (!item) {
+			goto out_error;
+		}
 		ut32 name_addr = sect.name_addr - h->base;
 		tmp[0] = 0;
 		if (name_addr > bf->size || name_addr + sizeof(tmp) > bf->size) {
@@ -322,8 +328,9 @@ static RzPVector /*<RzBinSymbol *>*/ *xbe_symbols(RzBinFile *bf) {
 	if (!ret) {
 		return NULL;
 	}
-	int limit = h->sections;
-	if (limit * (sizeof(xbe_section)) >= bf->size - h->sechdr_addr) {
+	const ut32 limit = h->sections;
+	const ut32 sections_offset = h->sechdr_addr - h->base;
+	if (sections_offset + limit * sizeof(xbe_section) > bf->size) {
 		goto out_error;
 	}
 	xbe_section sect;
@@ -334,7 +341,7 @@ static RzPVector /*<RzBinSymbol *>*/ *xbe_symbols(RzBinFile *bf) {
 			!read_xbe_section(&sect, bf->buf, addr)) {
 			goto out_error;
 		}
-		if (kt_addr >= sect.vaddr && kt_addr < sect.vaddr + sect.vsize) {
+		if (kt_addr >= sect.vaddr && kt_addr - sect.vaddr < sect.vsize) {
 			found = true;
 		}
 	}

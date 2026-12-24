@@ -92,9 +92,9 @@ describe :: proc "contextless" (buffer: ^util.Buffer) -> ^Bin_Xtr_Metadata {
 }
 
 @(private = "file")
-extract :: proc "c" (bin: ^Bin, index: c.int) -> ^Bin_Xtr_Data {
+extract_slice :: proc "contextless" (object: rawptr, buffer: ^util.Buffer, index: c.int) -> ^Bin_Xtr_Data {
 	count: c.int
-	slice := fatmach0_extract((^Mach0_Fat_Object)(bin.cur.xtr_obj), index, &count)
+	slice := fatmach0_extract((^Mach0_Fat_Object)(object), index, &count)
 	if slice == nil {
 		return nil
 	}
@@ -108,30 +108,41 @@ extract :: proc "c" (bin: ^Bin, index: c.int) -> ^Bin_Xtr_Data {
 }
 
 @(private = "file")
+extract :: proc "c" (bin: ^Bin, index: c.int) -> ^Bin_Xtr_Data {
+	return extract_slice(bin.cur.xtr_obj, nil, index)
+}
+
+// The current file can be another one than that of the buffer or nil, so its
+// object is not used.
+@(private = "file")
 extract_from_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer, index: c.int) -> ^Bin_Xtr_Data {
-	if !util.precondition(bin != nil && bin.cur != nil) {
+	if !util.precondition(buffer != nil) {
 		return nil
 	}
-	if bin.cur.xtr_obj == nil {
-		bin.cur.xtr_obj = fatmach0_from_buffer_new(buffer)
-	}
-	return extract(bin, index)
+	object := fatmach0_from_buffer_new(buffer)
+	defer fatmach0_free(object)
+	return extract_slice(object, buffer, index)
 }
 
 @(private = "file")
 extract_all_from_buffer :: proc "c" (bin: ^Bin, buffer: ^util.Buffer) -> ^util.List {
-	return mach0_xtr_extract_all(bin, buffer, extract_from_buffer, false)
+	if !util.precondition(buffer != nil) {
+		return nil
+	}
+	object := fatmach0_from_buffer_new(buffer)
+	defer fatmach0_free(object)
+	return mach0_xtr_extract_all(object, buffer, extract_slice, false)
 }
 
 // Returns the data of the slices, nil if the first one is malformed. Another
 // malformed slice is skipped, or is the end if skip_malformed is not set.
 mach0_xtr_extract_all :: proc "contextless" (
-	bin: ^Bin,
+	object: rawptr,
 	buffer: ^util.Buffer,
-	extract_one: proc "c" (bin: ^Bin, buffer: ^util.Buffer, index: c.int) -> ^Bin_Xtr_Data,
+	extract_one: proc "contextless" (object: rawptr, buffer: ^util.Buffer, index: c.int) -> ^Bin_Xtr_Data,
 	skip_malformed: bool,
 ) -> ^util.List {
-	first := extract_one(bin, buffer, 0)
+	first := extract_one(object, buffer, 0)
 	if first == nil {
 		return nil
 	}
@@ -143,7 +154,7 @@ mach0_xtr_extract_all :: proc "contextless" (
 	util.rz_list_append(list, first)
 	count := first.file_count
 	for i in 1 ..< count {
-		data := extract_one(bin, buffer, i)
+		data := extract_one(object, buffer, i)
 		if data != nil {
 			util.rz_list_append(list, data)
 		} else if !skip_malformed {

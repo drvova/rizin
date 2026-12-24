@@ -69,7 +69,7 @@ RZ_IPI bool gns1_check_buffer(RzBuffer *b) {
 		return false;
 	}
 	// Validate segment does not overflow file bounds
-	if (first_entry.offset + first_entry.size > buf_size) {
+	if ((ut64)first_entry.offset + first_entry.size > buf_size) {
 		return false;
 	}
 
@@ -111,7 +111,7 @@ RZ_IPI bool gns1_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *
 		}
 
 		// Validate segment offset and size are within file bounds
-		if (entry.offset >= file_size || entry.offset + entry.size > file_size) {
+		if (entry.offset >= file_size || (ut64)entry.offset + entry.size > file_size) {
 			invalid_count++;
 			// Allow at most 3 invalid segments in total
 			if (invalid_count >= 3) {

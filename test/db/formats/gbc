@@ -129,7 +129,7 @@ gb:
     readable: "Japanese"
   mask_rom_version_number: 0x1
   header_checksum: 0x24
-  global_checksum: 0xa499
+  global_checksum: 0x99a4
 
 ---
  1 fd: 3 +0x00000000 0x00000000 * 0x00003fff r-x fmap.rom_bank00

@@ -24,9 +24,10 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *b, Sdb *sdb) 
 		return false;
 	}
 	struct rz_bin_te_obj_t *res = rz_bin_te_new_buf(b);
-	if (res) {
-		sdb_ns_set(sdb, "info", res->kv);
+	if (!res) {
+		return false;
 	}
+	sdb_ns_set(sdb, "info", res->kv);
 	obj->bin_obj = res;
 	return true;
 }
@@ -40,18 +41,12 @@ static ut64 baddr(RzBinFile *bf) {
 }
 
 static RzBinAddr *binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
-	RzBinAddr *ret = NULL;
 	switch (type) {
 	case RZ_BIN_SPECIAL_SYMBOL_MAIN:
-		if (!(ret = RZ_NEW(RzBinAddr))) {
-			return NULL;
-		}
-		ret->paddr = ret->vaddr = rz_bin_te_get_main_paddr(bf->o->bin_obj);
-		break;
+		return rz_bin_te_get_main(bf->o->bin_obj);
 	default:
-		break;
+		return NULL;
 	}
-	return ret;
 }
 
 static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
@@ -88,7 +83,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 		if (!(ptr = RZ_NEW0(RzBinSection))) {
 			break;
 		}
-		ptr->name = rz_str_dup((char *)sections[i].name);
+		ptr->name = rz_str_ndup((char *)sections[i].name, sizeof(sections[i].name));
 		ptr->size = sections[i].size;
 		ptr->vsize = sections[i].vsize;
 		ptr->paddr = sections[i].paddr;
@@ -132,7 +127,7 @@ static RzBinInfo *info(RzBinFile *bf) {
 	ret->subsystem = rz_bin_te_get_subsystem(bf->o->bin_obj);
 	ret->type = rz_str_dup("EXEC (Executable file)");
 	ret->bits = rz_bin_te_get_bits(bf->o->bin_obj);
-	ret->big_endian = true;
+	ret->big_endian = false;
 	ret->dbg_info = RZ_BIN_DBG_STRIPPED;
 	ret->has_va = true;
 

@@ -8,40 +8,19 @@
 // XXX: this is a random number, no idea how long it should be.
 #define COMMENTS_SIZE 32
 
+/**
+ * \brief Offset in the file of the range in the Memory64 list which starts at \p vaddr.
+ * \return The offset, or 0 if there is none or if the range is empty.
+ */
 ut64 rz_bin_mdmp_get_paddr(MiniDmpObj *obj, ut64 vaddr) {
 	/* FIXME: Will only resolve exact matches, probably no need to fix as
 	** this function will become redundant on the optimisation stage */
-	MiniDmpMemDescr64 *memory;
-	ut64 index, paddr = 0;
-	RzListIter *it;
-
-	/* Loop through the memories sections looking for a match */
-	index = obj->streams.memories64.base_rva;
-	rz_list_foreach (obj->streams.memories64.memories, it, memory) {
-		if (vaddr == memory->start_of_memory_range) {
-			paddr = index;
-			break;
-		}
-		index += memory->data_size;
-	}
-	return paddr;
+	return ht_uu_find(obj->memory64_paddrs, vaddr, NULL);
 }
 
-MiniDmpMemInfo *rz_bin_mdmp_get_mem_info(MiniDmpObj *obj, ut64 vaddr) {
-	MiniDmpMemInfo *mem_info;
-	RzListIter *it;
-
-	if (!obj) {
-		return NULL;
-	}
-
-	rz_list_foreach (obj->streams.memory_infos, it, mem_info) {
-		if (mem_info->allocation_base && vaddr == mem_info->base_address) {
-			return mem_info;
-		}
-	}
-
-	return NULL;
+/** \brief The first description of the memory at \p vaddr which is allocated, or NULL. */
+RZ_BORROW MiniDmpMemInfo *rz_bin_mdmp_get_mem_info(RZ_NULLABLE MiniDmpObj *obj, ut64 vaddr) {
+	return obj ? ht_up_find(obj->memory_info_by_address, vaddr, NULL) : NULL;
 }
 
 ut32 rz_bin_mdmp_get_perm(MiniDmpObj *obj, ut64 vaddr) {
@@ -122,12 +101,15 @@ void rz_bin_mdmp_free(MiniDmpObj *obj) {
 	rz_list_free(obj->pe32_bins);
 	rz_list_free(obj->pe64_bins);
 
-	rz_buf_free(obj->b);
-	free(obj->hdr);
-	obj->b = NULL;
-	free(obj);
+	ht_uu_free(obj->memory64_paddrs);
+	ht_up_free(obj->memory_info_by_address);
+	ht_up_free(obj->pe32_by_address);
+	ht_up_free(obj->pe64_by_address);
 
-	return;
+	rz_buf_free(obj->b);
+	sdb_free(obj->kv);
+	free(obj->hdr);
+	free(obj);
 }
 
 static void mdmp_obj_sdb_init(MiniDmpObj *obj) {
@@ -597,6 +579,21 @@ static bool mdmp_read_handle_operation_list(RzBuffer *b, ut64 *offset, MiniDmpHa
 		rz_buf_read_le32_offset(b, offset, &list->reserved);
 }
 
+/**
+ * \brief Whether there was a stream of this type before.
+ *
+ * Only the first stream of a type is used, as MiniDumpReadDumpStream() does.
+ */
+static bool is_repeated_stream(MiniDmpObj *obj, ut32 type) {
+	if (type >= sizeof(obj->streams.seen) * 8) {
+		return false;
+	}
+	const ut32 bit = 1U << type;
+	const bool seen = obj->streams.seen & bit;
+	obj->streams.seen |= bit;
+	return seen;
+}
+
 static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 	MiniDmpHandleOpList handle_operation_list = { 0 };
 	MiniDmpMemList32 memory_list = { 0 };
@@ -617,6 +614,10 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 	if ((ut64)entry->location.rva + entry->location.data_size > rz_buf_size(obj->b)) {
 		RZ_LOG_ERROR("Size Mismatch - Stream data is larger than file size!\n");
 		return false;
+	}
+
+	if (is_repeated_stream(obj, entry->stream_type)) {
+		return true;
 	}
 
 	switch (entry->stream_type) {
@@ -658,7 +659,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 				module_list.number_of_modules));
 
 		offset = entry->location.rva + sizeof(module_list);
-		for (i = 0; i < module_list.number_of_modules; i++) {
+		for (i = 0; i < module_list.number_of_modules && offset < obj->size; i++) {
 			MiniDmpModule *module = RZ_NEW(MiniDmpModule);
 			if (!module) {
 				break;
@@ -684,7 +685,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 				memory_list.number_of_memory_ranges));
 
 		offset = entry->location.rva + sizeof(MiniDmpModuleList);
-		for (i = 0; i < memory_list.number_of_memory_ranges; i++) {
+		for (i = 0; i < memory_list.number_of_memory_ranges && offset < obj->size; i++) {
 			MiniDmpMemDescr32 *desc = RZ_NEW(MiniDmpMemDescr32);
 			if (!desc ||
 				!mdmp_read_memory_descriptor32(obj->b, &offset, desc) ||
@@ -755,7 +756,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 				thread_ex_list.number_of_threads));
 
 		offset = entry->location.rva + sizeof(MiniDmpThreadExList);
-		for (i = 0; i < thread_ex_list.number_of_threads; i++) {
+		for (i = 0; i < thread_ex_list.number_of_threads && offset < obj->size; i++) {
 			MiniDmpThreadEx *thread = RZ_NEW(MiniDmpThreadEx);
 			if (!thread ||
 				!mdmp_read_thread_ex(obj->b, &offset, thread) ||
@@ -780,7 +781,8 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 
 		obj->streams.memories64.base_rva = memory64_list.base_rva;
 		offset = entry->location.rva + sizeof(MiniDmpMemList64);
-		for (i = 0; i < memory64_list.number_of_memory_ranges; i++) {
+		ut64 paddr = memory64_list.base_rva;
+		for (i = 0; i < memory64_list.number_of_memory_ranges && offset < obj->size; i++) {
 			MiniDmpMemDescr64 *desc = RZ_NEW(MiniDmpMemDescr64);
 			if (!desc ||
 				!mdmp_read_memory_descriptor64(obj->b, &offset, desc) ||
@@ -788,6 +790,10 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 				free(desc);
 				break;
 			}
+			if (desc->data_size) {
+				ht_uu_insert(obj->memory64_paddrs, desc->start_of_memory_range, paddr);
+			}
+			paddr += desc->data_size;
 		}
 		break;
 	case COMMENT_STREAM_A:
@@ -869,7 +875,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		sdb_set(obj->kv, "mdmp_unloaded_module_list.format", "d4d4d4 "
 								     "SizeOfHeader SizeOfEntry NumberOfEntries");
 
-		for (i = 0; i < unloaded_module_list.number_of_entries; i++) {
+		for (i = 0; i < unloaded_module_list.number_of_entries && offset < obj->size; i++) {
 			MiniDmpUnloadedModule *module = RZ_NEW(MiniDmpUnloadedModule);
 			if (!module ||
 				!mdmp_read_unloaded_module(obj->b, &offset, module) ||
@@ -917,13 +923,16 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 					"NumberOfEntries (mdmp_memory_info)MemoryInfo",
 				memory_info_list.number_of_entries));
 
-		for (i = 0; i < memory_info_list.number_of_entries; i++) {
+		for (i = 0; i < memory_info_list.number_of_entries && offset < obj->size; i++) {
 			MiniDmpMemInfo *info = RZ_NEW(MiniDmpMemInfo);
 			if (!info ||
 				!mdmp_read_memory_info(obj->b, &offset, info) ||
 				!rz_list_append(obj->streams.memory_infos, info)) {
 				free(info);
 				break;
+			}
+			if (info->allocation_base) {
+				ht_up_insert(obj->memory_info_by_address, info->base_address, info);
 			}
 		}
 		break;
@@ -942,7 +951,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		sdb_set(obj->kv, "mdmp_thread_info_list.format", "d4d4d4 "
 								 "SizeOfHeader SizeOfEntry NumberOfEntries");
 
-		for (i = 0; i < thread_info_list.number_of_entries; i++) {
+		for (i = 0; i < thread_info_list.number_of_entries && offset < obj->size; i++) {
 			MiniDmpThreadInfo *info = RZ_NEW(MiniDmpThreadInfo);
 			if (!info ||
 				!mdmp_read_thread_info(obj->b, &offset, info) ||
@@ -964,7 +973,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		sdb_set(obj->kv, "mdmp_handle_operation_list.format", "d4d4d4d4 "
 								      "SizeOfHeader SizeOfEntry NumberOfEntries Reserved");
 
-		for (i = 0; i < handle_operation_list.number_of_entries; i++) {
+		for (i = 0; i < handle_operation_list.number_of_entries && offset < obj->size; i++) {
 			AVRFHandleOp *op = RZ_NEW(AVRFHandleOp);
 			if (!op ||
 				!mdmp_read_avrf_handle_operation(obj->b, &offset, op) ||
@@ -990,7 +999,7 @@ static bool mdmp_init_directory_entry(MiniDmpObj *obj, MiniDmpDir *entry) {
 		sdb_set(obj->kv, "mdmp_token_info_list.format", "d4d4d4d4 "
 								"TokenListSize TokenListEntries ListHeaderSize ElementHeaderSize");
 
-		for (i = 0; i < token_info_list.number_of_entries; i++) {
+		for (i = 0; i < token_info_list.number_of_entries && offset < obj->size; i++) {
 			MiniDmpTokenInfo *info = RZ_NEW(MiniDmpTokenInfo);
 			if (!info ||
 				!mdmp_read_token_info(obj->b, &offset, info) ||
@@ -1039,7 +1048,7 @@ static bool rz_bin_mdmp_init_directory(MiniDmpObj *obj) {
 	}
 	/* Parse each entry in the directory */
 	for (ut32 i = 0; i < max_entries; i++) {
-		ut32 delta = i * sizeof(MiniDmpDir);
+		const ut64 delta = i * sizeof(MiniDmpDir);
 		MiniDmpDir entry = { 0 };
 		if (!mdmp_read_directory(obj, rvadir + delta, &entry)) {
 			return false;
@@ -1049,8 +1058,8 @@ static bool rz_bin_mdmp_init_directory(MiniDmpObj *obj) {
 	return true;
 }
 
+/** \brief Make the sections of an image refer to their place in memory. */
 static bool rz_bin_mdmp_patch_pe_headers(RzBuffer *pe_buf) {
-	int i;
 	Pe64_image_dos_header dos_hdr;
 	Pe64_image_nt_headers nt_hdr;
 
@@ -1062,15 +1071,31 @@ static bool rz_bin_mdmp_patch_pe_headers(RzBuffer *pe_buf) {
 	}
 
 	/* Patch RawData in headers */
-	ut64 sect_hdrs_off = dos_hdr.e_lfanew + 4 + sizeof(Pe64_image_file_header) + nt_hdr.file_header.SizeOfOptionalHeader;
-	Pe64_image_section_header section_hdr;
-	for (i = 0; i < nt_hdr.file_header.NumberOfSections; i++) {
-		Pe64_read_image_section_header(pe_buf, sect_hdrs_off + i * sizeof(section_hdr), &section_hdr);
-		section_hdr.PointerToRawData = section_hdr.VirtualAddress;
-		Pe64_write_image_section_header(pe_buf, sect_hdrs_off + i * sizeof(section_hdr), &section_hdr);
+	const ut64 sect_hdrs_off = dos_hdr.e_lfanew + 4ULL + sizeof(Pe64_image_file_header) + nt_hdr.file_header.SizeOfOptionalHeader;
+	const ut64 size = rz_buf_size(pe_buf);
+	if (sect_hdrs_off >= size) {
+		return false;
 	}
-
-	return true;
+	const ut64 count = RZ_MIN(nt_hdr.file_header.NumberOfSections, (size - sect_hdrs_off) / sizeof(Pe64_image_section_header));
+	if (!count) {
+		return true;
+	}
+	ut8 *headers = RZ_NEWS(ut8, count * sizeof(Pe64_image_section_header));
+	if (!headers) {
+		return false;
+	}
+	const ut64 headers_size = count * sizeof(Pe64_image_section_header);
+	bool ok = rz_buf_read_at(pe_buf, sect_hdrs_off, headers, headers_size) == headers_size;
+	if (ok) {
+		for (ut64 i = 0; i < count; i++) {
+			ut8 *header = headers + i * sizeof(Pe64_image_section_header);
+			memcpy(header + rz_offsetof(Pe64_image_section_header, PointerToRawData),
+				header + rz_offsetof(Pe64_image_section_header, VirtualAddress), sizeof(ut32));
+		}
+		ok = rz_buf_write_at(pe_buf, sect_hdrs_off, headers, headers_size) == headers_size;
+	}
+	free(headers);
+	return ok;
 }
 
 static int check_pe32_buf(RzBuffer *buf, ut64 length) {
@@ -1134,68 +1159,77 @@ static int check_pe64_buf(RzBuffer *buf, ut64 length) {
 	return ret;
 }
 
+/**
+ * \brief The part of the file with the image at \p paddr, with patched headers.
+ *
+ * The image is not copied, because modules can overlap.
+ */
+static RZ_OWN RzBuffer *new_pe_buffer(RzBuffer *image, ut64 size) {
+	RzBuffer *patched = rz_buf_new_sparse_overlay(image, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	if (!patched) {
+		return NULL;
+	}
+	rz_bin_mdmp_patch_pe_headers(patched);
+	// An overlay has no end when it is read
+	RzBuffer *result = rz_buf_new_slice(patched, 0, size);
+	rz_buf_free(patched);
+	return result;
+}
+
+static void rz_bin_mdmp_init_pe32_bin(MiniDmpObj *obj, const MiniDmpModule *module, ut64 paddr, RzBuffer *image, ut64 size) {
+	RzBuffer *buf = new_pe_buffer(image, size);
+	struct Pe32_rz_bin_mdmp_pe_bin *pe_bin = RZ_NEW0(struct Pe32_rz_bin_mdmp_pe_bin);
+	if (!buf || !pe_bin || !rz_list_append(obj->pe32_bins, pe_bin)) {
+		rz_buf_free(buf);
+		free(pe_bin);
+		return;
+	}
+	pe_bin->vaddr = module->base_of_image;
+	pe_bin->paddr = paddr;
+	pe_bin->bin = Pe32_rz_bin_pe_new_buf(buf, 0);
+	ht_up_insert(obj->pe32_by_address, pe_bin->vaddr, pe_bin);
+	rz_buf_free(buf);
+}
+
+static void rz_bin_mdmp_init_pe64_bin(MiniDmpObj *obj, const MiniDmpModule *module, ut64 paddr, RzBuffer *image, ut64 size) {
+	RzBuffer *buf = new_pe_buffer(image, size);
+	struct Pe64_rz_bin_mdmp_pe_bin *pe_bin = RZ_NEW0(struct Pe64_rz_bin_mdmp_pe_bin);
+	if (!buf || !pe_bin || !rz_list_append(obj->pe64_bins, pe_bin)) {
+		rz_buf_free(buf);
+		free(pe_bin);
+		return;
+	}
+	pe_bin->vaddr = module->base_of_image;
+	pe_bin->paddr = paddr;
+	pe_bin->bin = Pe64_rz_bin_pe_new_buf(buf, 0);
+	ht_up_insert(obj->pe64_by_address, pe_bin->vaddr, pe_bin);
+	rz_buf_free(buf);
+}
+
 static bool rz_bin_mdmp_init_pe_bins(MiniDmpObj *obj) {
-	bool dup;
-	ut64 paddr;
 	MiniDmpModule *module;
-	struct Pe32_rz_bin_mdmp_pe_bin *pe32_bin, *pe32_dup;
-	struct Pe64_rz_bin_mdmp_pe_bin *pe64_bin, *pe64_dup;
-	RzBuffer *buf;
-	RzListIter *it, *it_dup;
+	RzListIter *it;
+	const ut64 file_size = rz_buf_size(obj->b);
 
 	rz_list_foreach (obj->streams.modules, it, module) {
+		const ut64 paddr = rz_bin_mdmp_get_paddr(obj, module->base_of_image);
+		if (!paddr || paddr >= file_size) {
+			continue;
+		}
 		/* Duplicate modules can appear in the MDMP module list,
 		** filtering them out seems to be the correct behaviour */
-		if (!(paddr = rz_bin_mdmp_get_paddr(obj, module->base_of_image))) {
+		if (ht_up_find(obj->pe32_by_address, module->base_of_image, NULL) ||
+			ht_up_find(obj->pe64_by_address, module->base_of_image, NULL)) {
 			continue;
 		}
-		ut8 *b = RZ_NEWS(ut8, module->size_of_image);
-		if (!b) {
-			continue;
+		const ut64 size = RZ_MIN(module->size_of_image, file_size - paddr);
+		RzBuffer *image = rz_buf_new_slice(obj->b, paddr, size);
+		if (check_pe32_buf(image, size)) {
+			rz_bin_mdmp_init_pe32_bin(obj, module, paddr, image, size);
+		} else if (check_pe64_buf(image, size)) {
+			rz_bin_mdmp_init_pe64_bin(obj, module, paddr, image, size);
 		}
-		int r = rz_buf_read_at(obj->b, paddr, b, module->size_of_image);
-		buf = rz_buf_new_with_bytes(b, r);
-		dup = false;
-		if (check_pe32_buf(buf, module->size_of_image)) {
-			rz_list_foreach (obj->pe32_bins, it_dup, pe32_dup) {
-				if (pe32_dup->vaddr == module->base_of_image) {
-					dup = true;
-					continue;
-				}
-			}
-			if (dup) {
-				continue;
-			}
-			if (!(pe32_bin = RZ_NEW0(struct Pe32_rz_bin_mdmp_pe_bin))) {
-				continue;
-			}
-			rz_bin_mdmp_patch_pe_headers(buf);
-			pe32_bin->vaddr = module->base_of_image;
-			pe32_bin->paddr = paddr;
-			pe32_bin->bin = Pe32_rz_bin_pe_new_buf(buf, 0);
-
-			rz_list_append(obj->pe32_bins, pe32_bin);
-		} else if (check_pe64_buf(buf, module->size_of_image)) {
-			rz_list_foreach (obj->pe64_bins, it_dup, pe64_dup) {
-				if (pe64_dup->vaddr == module->base_of_image) {
-					dup = true;
-					continue;
-				}
-			}
-			if (dup) {
-				continue;
-			}
-			if (!(pe64_bin = RZ_NEW0(struct Pe64_rz_bin_mdmp_pe_bin))) {
-				continue;
-			}
-			rz_bin_mdmp_patch_pe_headers(buf);
-			pe64_bin->vaddr = module->base_of_image;
-			pe64_bin->paddr = paddr;
-			pe64_bin->bin = Pe64_rz_bin_pe_new_buf(buf, 0);
-
-			rz_list_append(obj->pe64_bins, pe64_bin);
-		}
-		rz_buf_free(buf);
+		rz_buf_free(image);
 	}
 	return true;
 }
@@ -1227,11 +1261,11 @@ MiniDmpObj *rz_bin_mdmp_new_buf(RzBuffer *buf) {
 		return NULL;
 	}
 	obj->kv = sdb_new0();
-	obj->size = (ut32)rz_buf_size(buf);
+	obj->size = rz_buf_size(buf);
 	if (!obj->kv ||
-		!(obj->streams.ex_threads = rz_list_new()) ||
+		!(obj->streams.ex_threads = rz_list_newf((RzListFree)free)) ||
 		!(obj->streams.memories = rz_list_newf((RzListFree)free)) ||
-		!(obj->streams.memories64.memories = rz_list_new()) ||
+		!(obj->streams.memories64.memories = rz_list_newf((RzListFree)free)) ||
 		!(obj->streams.memory_infos = rz_list_newf((RzListFree)free)) ||
 		!(obj->streams.modules = rz_list_newf((RzListFree)free)) ||
 		!(obj->streams.operations = rz_list_newf((RzListFree)free)) ||
@@ -1240,7 +1274,11 @@ MiniDmpObj *rz_bin_mdmp_new_buf(RzBuffer *buf) {
 		!(obj->streams.threads = rz_list_new()) ||
 		!(obj->streams.unloaded_modules = rz_list_newf((RzListFree)free)) ||
 		!(obj->pe32_bins = rz_list_newf((RzListFree)rz_bin_mdmp_free_pe32_bin)) ||
-		!(obj->pe64_bins = rz_list_newf((RzListFree)rz_bin_mdmp_free_pe64_bin))) {
+		!(obj->pe64_bins = rz_list_newf((RzListFree)rz_bin_mdmp_free_pe64_bin)) ||
+		!(obj->memory64_paddrs = ht_uu_new()) ||
+		!(obj->memory_info_by_address = ht_up_new(NULL, NULL)) ||
+		!(obj->pe32_by_address = ht_up_new(NULL, NULL)) ||
+		!(obj->pe64_by_address = ht_up_new(NULL, NULL))) {
 		rz_bin_mdmp_free(obj);
 		return NULL;
 	}

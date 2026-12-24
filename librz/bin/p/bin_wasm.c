@@ -17,11 +17,11 @@ static bool check_buffer(RzBuffer *rbuf) {
 	return rbuf && rz_buf_read_at(rbuf, 0, buf, 4) == 4 && !memcmp(buf, RZ_BIN_WASM_MAGIC_BYTES, 4);
 }
 
-static bool find_export(const ut32 *p, const RzBinWasmExportEntry *q, void *user) {
+static int find_export(const ut32 *p, const RzBinWasmExportEntry *q, void *user) {
 	if (q->kind != RZ_BIN_WASM_EXTERNALKIND_Function) {
-		return true;
+		return 1;
 	}
-	return q->index != (*p);
+	return q->index != *p;
 }
 
 static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
@@ -248,7 +248,7 @@ static RzPVector /*<RzBinImport *>*/ *imports(RzBinFile *bf) {
 		}
 		ptr->name = rz_str_dup(import->field_str);
 		ptr->classname = rz_str_dup(import->module_str);
-		ptr->ordinal = i;
+		ptr->ordinal = i++;
 		ptr->bind = "NONE";
 		switch (import->kind) {
 		case RZ_BIN_WASM_EXTERNALKIND_Function:

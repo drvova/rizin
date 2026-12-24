@@ -284,7 +284,7 @@ pe_init_resource_directory :: proc "contextless" (bin: ^Pe_Object($A)) {
 		util.free(directory)
 		return
 	}
-	if !pe_read(bin.b, u64(address), directory) {
+	if !buffer_read_record(bin.b, u64(address), directory) {
 		pe_log(.Info, "read (resource directory)\n")
 		util.free(directory)
 		return
@@ -410,14 +410,14 @@ append_directory :: proc "contextless" (bin: ^Pe_Object($A), directory: ^Directo
 			return
 		}
 		entry: Pe_Resource_Directory_Entry
-		if !pe_read(bin.b, offset, &entry) {
+		if !buffer_read_record(bin.b, offset, &entry) {
 			pe_log(.Error, "read resource entry\n")
 			return
 		}
 		has_name := entry.name & IS_OFFSET != 0
 		name_offset := base + u64(entry.name &~ IS_OFFSET)
 		name_length: u16
-		if has_name && !pe_read(bin.b, name_offset, &name_length) {
+		if has_name && !buffer_read(bin.b, name_offset, &name_length) {
 			return
 		}
 		if entry.offset_to_data & IS_OFFSET == 0 {
@@ -432,7 +432,7 @@ append_directory :: proc "contextless" (bin: ^Pe_Object($A), directory: ^Directo
 			id     = u16(entry.name),
 			depth  = directory.depth + 1,
 		}
-		if !pe_read(bin.b, base + child.offset, &child.header) {
+		if !buffer_read_record(bin.b, base + child.offset, &child.header) {
 			pe_log(.Error, "parsing resource directory\n")
 			continue
 		}
@@ -454,7 +454,7 @@ append_resources :: proc "contextless" (bin: ^Pe_Object($A), visited: ^util.HtUU
 			return
 		}
 		entry: Pe_Resource_Directory_Entry
-		if !pe_read(bin.b, offset, &entry) {
+		if !buffer_read_record(bin.b, offset, &entry) {
 			pe_log(.Error, "read resource directory entry\n")
 			return
 		}
@@ -466,7 +466,7 @@ append_resources :: proc "contextless" (bin: ^Pe_Object($A), visited: ^util.HtUU
 			type   = u16(entry.name),
 			depth  = 1,
 		}
-		if pe_read(bin.b, base + child.offset, &child.header) {
+		if buffer_read_record(bin.b, base + child.offset, &child.header) {
 			append_directory(bin, &child, visited)
 		} else {
 			pe_log(.Error, "parsing resource directory\n")
