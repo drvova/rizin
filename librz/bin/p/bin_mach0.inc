@@ -299,7 +299,7 @@ static RzPVector /*<RzBinSymbol *>*/ *mach0_symbols(RzBinFile *bf) {
 		return NULL;
 	}
 	if (!obj || !obj->bin_obj) {
-		free(ret);
+		rz_pvector_free(ret);
 		return NULL;
 	}
 	bool isStripped = false;
@@ -453,8 +453,8 @@ static void imports_foreach_cb(char *name, int ord, void *user) {
 
 static RzPVector /*<RzBinImport *>*/ *mach0_imports(RzBinFile *bf) {
 	RzBinObject *obj = bf ? bf->o : NULL;
-	struct MACH0_(obj_t) *bin = bf ? bf->o->bin_obj : NULL;
-	if (!obj || !bin || !obj->bin_obj) {
+	struct MACH0_(obj_t) *bin = obj ? obj->bin_obj : NULL;
+	if (!bin) {
 		return NULL;
 	}
 	bin->has_blocks_ext = false;

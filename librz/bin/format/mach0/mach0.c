@@ -3058,14 +3058,14 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinSection *>*/ *MACH0_(get_segments)(RZ_BORROW RZ_
 			// s->perm =prot2perm (bin->segs[j].initprot);
 			for (j = 0; j < bin->nsegs; j++) {
 				if (s->vaddr >= bin->segs[j].vmaddr &&
-					s->vaddr < (bin->segs[j].vmaddr + bin->segs[j].vmsize)) {
+					s->vaddr - bin->segs[j].vmaddr < bin->segs[j].vmsize) {
 					s->perm = prot2perm(bin->segs[j].initprot);
 					segment_index = j;
 					break;
 				}
 			}
 			char *section_name = rz_str_ndup(bin->sects[i].sectname, MACH0_NAME_SIZE);
-			char *segment_name = rz_str_newf("%zu.%s", i, bin->segs[segment_index].segname);
+			char *segment_name = rz_str_newf("%zu.%.16s", i, bin->segs[segment_index].segname);
 			s->name = rz_str_newf("%s.%s", segment_name, section_name);
 			s->is_data = __isDataSection(s);
 			if (strstr(section_name, "interpos") || strstr(section_name, "__mod_")) {
@@ -3212,7 +3212,7 @@ RZ_IPI RZ_OWN struct section_t *MACH0_(get_sections)(RZ_BORROW RZ_NONNULL const 
 		rz_strf(raw_segname, "%.16s", bin->sects[i].segname);
 		for (j = 0; j < bin->nsegs; j++) {
 			if (sections[i].addr >= bin->segs[j].vmaddr &&
-				sections[i].addr < (bin->segs[j].vmaddr + bin->segs[j].vmsize)) {
+				sections[i].addr - bin->segs[j].vmaddr < bin->segs[j].vmsize) {
 				sections[i].perm = prot2perm(bin->segs[j].initprot);
 				break;
 			}
@@ -3466,6 +3466,9 @@ RZ_IPI const struct symbol_t *MACH0_(get_symbols)(RZ_BORROW RZ_NONNULL struct MA
 			}
 			if (parse_import_stub(bin, &symbols[j], i)) {
 				symbols[j++].last = false;
+			} else {
+				// the element is used by the next symbol
+				symbols[j].is_imported = false;
 			}
 		}
 
@@ -3816,7 +3819,7 @@ RZ_IPI bool MACH0_(has_ptr_auth)(RZ_NONNULL const struct MACH0_(obj_t) * bin) {
 	}
 
 	// if we have arm64e then probably we have ARM PAC support
-	const ut32 subtype = (bin->hdr.cpusubtype & CPU_SUBTYPE_MASK);
+	const ut32 subtype = (bin->hdr.cpusubtype & ~CPU_SUBTYPE_MASK);
 	return bin->hdr.cputype == CPU_TYPE_ARM64 && subtype == CPU_SUBTYPE_ARM64E;
 }
 

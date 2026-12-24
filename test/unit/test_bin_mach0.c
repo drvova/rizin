@@ -4,7 +4,9 @@
 #include <rz_util.h>
 #include <rz_endian.h>
 #include <rz_bin.h>
+#include "../../librz/bin/format/mach0/mach064.h"
 #include "../../librz/bin/format/mach0/mach0_defines.h"
+#include "../../librz/bin/format/mach0/fatmach0.h"
 #include "../../librz/bin/format/mach0/dyldcache.h"
 #include "../../librz/bin/format/mach0/kernelcache.h"
 #include "minunit.h"
@@ -849,6 +851,436 @@ bool test_xnu_kernelcache_detection_bad_cmdsize(void) {
 	mu_end;
 }
 
+typedef struct {
+	RzBin *bin;
+	RzBinFile *bf;
+	RzBuffer *buf;
+} OpenedBin;
+
+// Opens the bytes as a file, relocs are patched like in rizin
+static bool open_raw(OpenedBin *o, const ut8 *raw, size_t size) {
+	o->bin = rz_bin_new();
+	o->buf = rz_buf_new_with_bytes(raw, size);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, 0, 0, 0, true);
+	opt.filename = "mach0";
+	o->bf = rz_bin_open_buf(o->bin, o->buf, &opt);
+	return o->bf && o->bf->o;
+}
+
+static void close_raw(OpenedBin *o) {
+	rz_bin_free(o->bin);
+	rz_buf_free(o->buf);
+}
+
+/**
+ * Writes a segment command with one section, returns the address after it.
+ * The names can use all 16 bytes, without a NUL byte after them.
+ */
+static ut8 *write_segment_64(ut8 *cmd, const char *segname, const char *sectname, ut64 vmaddr, ut64 vmsize, ut64 fileoff, ut32 prot) {
+	rz_write_le32(cmd + 0x00, LC_SEGMENT_64);
+	rz_write_le32(cmd + 0x04, 72 + 80);
+	memcpy(cmd + 0x08, segname, RZ_MIN(strlen(segname), 16));
+	rz_write_le64(cmd + 0x18, vmaddr);
+	rz_write_le64(cmd + 0x20, vmsize);
+	rz_write_le64(cmd + 0x28, fileoff);
+	rz_write_le64(cmd + 0x30, vmsize);
+	rz_write_le32(cmd + 0x38, prot); // maxprot
+	rz_write_le32(cmd + 0x3c, prot); // initprot
+	rz_write_le32(cmd + 0x40, 1); // nsects
+	ut8 *sect = cmd + 72;
+	memcpy(sect + 0x00, sectname, RZ_MIN(strlen(sectname), 16));
+	memcpy(sect + 0x10, segname, RZ_MIN(strlen(segname), 16));
+	rz_write_le64(sect + 0x20, vmaddr);
+	rz_write_le64(sect + 0x28, RZ_MIN(vmsize, 0x10));
+	rz_write_le32(sect + 0x30, fileoff);
+	return sect + 80;
+}
+
+static void write_header_64(ut8 *raw, ut32 cputype, ut32 cpusubtype, ut32 ncmds, ut32 sizeofcmds) {
+	rz_write_le32(raw + 0x00, MH_MAGIC_64);
+	rz_write_le32(raw + 0x04, cputype);
+	rz_write_le32(raw + 0x08, cpusubtype);
+	rz_write_le32(raw + 0x0c, MH_EXECUTE);
+	rz_write_le32(raw + 0x10, ncmds);
+	rz_write_le32(raw + 0x14, sizeofcmds);
+}
+
+static const RzBinSection *section_at_index(OpenedBin *o, size_t index) {
+	const RzPVector *sections = o->bf->o->sections;
+	return sections && index < rz_pvector_len(sections) ? rz_pvector_at(sections, index) : NULL;
+}
+
+bool test_mach0_section_names_without_nul(void) {
+	// the initial protection follows the name of the segment after vmaddr, which has no zero byte here
+	ut8 raw[0x400] = { 0 };
+	ut8 *end = write_segment_64(raw + 0x20, "__SEGMENT_16_CHR", "__section_16_chr", 0x1122334455667788ULL, 0x200, 0, 5);
+	write_header_64(raw, CPU_TYPE_X86_64, 3, 1, end - raw - 0x20);
+	OpenedBin o;
+	mu_assert_true(open_raw(&o, raw, sizeof(raw)), "open");
+	const RzBinSection *section = section_at_index(&o, 1);
+	mu_assert_notnull(section, "section");
+	mu_assert_streq(section->name, "0.__SEGMENT_16_CHR.__section_16_chr", "the name of the segment ends after 16 bytes");
+	close_raw(&o);
+	mu_end;
+}
+
+bool test_mach0_section_perm_at_end_of_address_space(void) {
+	ut8 raw[0x400] = { 0 };
+	ut8 *end = write_segment_64(raw + 0x20, "__TEXT", "__text", UT64_MAX - 0xfff, 0x1000, 0, 5);
+	write_header_64(raw, CPU_TYPE_X86_64, 3, 1, end - raw - 0x20);
+	OpenedBin o;
+	mu_assert_true(open_raw(&o, raw, sizeof(raw)), "open");
+	const RzBinSection *section = section_at_index(&o, 1);
+	mu_assert_notnull(section, "section");
+	mu_assert_eq(section->perm, RZ_PERM_RX, "permissions of the segment");
+	close_raw(&o);
+
+	// the 32 bit addresses wrap at 4 GiB
+	ut8 raw32[0x400] = { 0 };
+	rz_write_le32(raw32 + 0x00, MH_MAGIC);
+	rz_write_le32(raw32 + 0x04, CPU_TYPE_X86);
+	rz_write_le32(raw32 + 0x0c, MH_EXECUTE);
+	rz_write_le32(raw32 + 0x10, 1);
+	rz_write_le32(raw32 + 0x14, 56 + 68);
+	ut8 *cmd = raw32 + 28;
+	rz_write_le32(cmd + 0x00, LC_SEGMENT);
+	rz_write_le32(cmd + 0x04, 56 + 68);
+	memcpy(cmd + 0x08, "__TEXT", 6);
+	rz_write_le32(cmd + 0x18, 0xfffff000); // vmaddr
+	rz_write_le32(cmd + 0x1c, 0x1000); // vmsize
+	rz_write_le32(cmd + 0x24, 0x400); // filesize
+	rz_write_le32(cmd + 0x28, 5); // maxprot
+	rz_write_le32(cmd + 0x2c, 5); // initprot
+	rz_write_le32(cmd + 0x30, 1); // nsects
+	memcpy(cmd + 56, "__text", 6);
+	memcpy(cmd + 56 + 16, "__TEXT", 6);
+	rz_write_le32(cmd + 56 + 0x20, 0xfffff100); // addr
+	rz_write_le32(cmd + 56 + 0x24, 0x10); // size
+	mu_assert_true(open_raw(&o, raw32, sizeof(raw32)), "open 32 bits");
+	section = section_at_index(&o, 1);
+	mu_assert_notnull(section, "section 32 bits");
+	mu_assert_eq(section->perm, RZ_PERM_RX, "permissions of the segment, 32 bits");
+	close_raw(&o);
+	mu_end;
+}
+
+bool test_mach0_ptr_auth_of_arm64e(void) {
+	ut8 raw[0x400] = { 0 };
+	// arm64e binaries for the user space have the ABI version in the capability bits
+	const ut32 subtypes[] = { CPU_SUBTYPE_ARM64E, CPU_SUBTYPE_ARM64E | 0x80000000, 0 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(subtypes); i++) {
+		memset(raw, 0, sizeof(raw));
+		ut8 *end = write_segment_64(raw + 0x20, "__TEXT", "__text", 0x100000000ULL, 0x400, 0, 5);
+		write_header_64(raw, CPU_TYPE_ARM64, subtypes[i], 1, end - raw - 0x20);
+		OpenedBin o;
+		mu_assert_true(open_raw(&o, raw, sizeof(raw)), "open");
+		mu_assert_eq(o.bf->o->info->has_ptr_auth, i < 2, "pointer authentication");
+		close_raw(&o);
+	}
+	mu_end;
+}
+
+bool test_mach0_symbol_after_import_without_stub(void) {
+	// _data has no stub, so it is not in the symbols, _local is only in the symbol table
+	ut8 raw[0x400] = { 0 };
+	ut8 *cmd = write_segment_64(raw + 0x20, "__TEXT", "__text", 0x100000000ULL, 0x400, 0, 5);
+	rz_write_le32(cmd + 0x00, LC_SYMTAB);
+	rz_write_le32(cmd + 0x04, 24);
+	rz_write_le32(cmd + 0x08, 0x300); // symoff
+	rz_write_le32(cmd + 0x0c, 2); // nsyms
+	rz_write_le32(cmd + 0x10, 0x380); // stroff
+	rz_write_le32(cmd + 0x14, 0x20); // strsize
+	cmd += 24;
+	rz_write_le32(cmd + 0x00, LC_DYSYMTAB);
+	rz_write_le32(cmd + 0x04, 80);
+	rz_write_le32(cmd + 0x18, 1); // iundefsym
+	rz_write_le32(cmd + 0x1c, 1); // nundefsym
+	cmd += 80;
+	write_header_64(raw, CPU_TYPE_X86_64, 3, 3, cmd - raw - 0x20);
+	rz_write_le32(raw + 0x300, 1); // n_strx
+	raw[0x304] = N_SECT;
+	raw[0x305] = 1; // n_sect
+	rz_write_le64(raw + 0x308, 0x100000200ULL);
+	rz_write_le32(raw + 0x310, 8);
+	raw[0x314] = N_EXT;
+	memcpy(raw + 0x381, "_local\0_data", 12);
+
+	OpenedBin o;
+	mu_assert_true(open_raw(&o, raw, sizeof(raw)), "open");
+	mu_assert_eq(rz_pvector_len(o.bf->o->symbols), 1, "one symbol");
+	const RzBinSymbol *symbol = rz_pvector_at(o.bf->o->symbols, 0);
+	mu_assert_streq(symbol->name, "_local", "name");
+	mu_assert_false(symbol->is_imported, "defined in the file");
+	close_raw(&o);
+	mu_end;
+}
+
+/**
+ * Writes the chained fixups for \p nsegs segments, the last one has pages of
+ * \p page_size bytes with a chain from the beginning of each.
+ */
+static ut32 write_chained_fixups(ut8 *dst, ut32 nsegs, ut16 page_size, ut16 page_count) {
+	const ut32 starts = 28, segment = 40;
+	rz_write_le32(dst + 0x04, starts); // starts_offset
+	rz_write_le32(dst + 0x14, DYLD_CHAINED_IMPORT); // imports_format
+	rz_write_le32(dst + starts, nsegs);
+	rz_write_le32(dst + starts + nsegs * 4, segment); // offset of the last one
+	ut8 *info = dst + starts + segment;
+	const ut32 size = 22 + page_count * 2;
+	rz_write_le32(info + 0x00, size);
+	rz_write_le16(info + 0x04, page_size);
+	rz_write_le16(info + 0x06, DYLD_CHAINED_PTR_64_OFFSET);
+	rz_write_le16(info + 0x14, page_count);
+	return starts + segment + size;
+}
+
+bool test_mach0_chained_fixups_shared_chain(void) {
+	// each of the 512 pages of 1 byte starts a chain through the rest of the file: only the pointers count
+	const size_t size = 0x2000;
+	ut8 *raw = calloc(1, size);
+	mu_assert_notnull(raw, "alloc");
+	ut8 *cmd = write_segment_64(raw + 0x20, "__TEXT", "__text", 0x100000000ULL, size, 0, 5);
+	const ut32 fixups = 0x200;
+	const ut32 fixups_size = write_chained_fixups(raw + fixups, 1, 1, 512);
+	rz_write_le32(cmd + 0x00, LC_DYLD_CHAINED_FIXUPS);
+	rz_write_le32(cmd + 0x04, 16);
+	rz_write_le32(cmd + 0x08, fixups);
+	rz_write_le32(cmd + 0x0c, fixups_size);
+	write_header_64(raw, CPU_TYPE_ARM64, 0, 2, cmd + 16 - raw - 0x20);
+	// next is 2, the distance is 8 bytes
+	for (size_t at = 0x1000; at < size - 8; at += 8) {
+		rz_write_le64(raw + at, 2ULL << 51);
+	}
+	ut8 *info = raw + fixups + 28 + 40;
+	for (size_t i = 0; i < 512; i++) {
+		rz_write_le16(info + 22 + i * 2, 0x1000 + (i % 8) * 8 - i);
+	}
+	OpenedBin o;
+	mu_assert_true(open_raw(&o, raw, size), "open");
+	struct MACH0_(obj_t) *obj = o.bf->o->bin_obj;
+	mu_assert_eq(rz_vector_len(&obj->chained_fixups.fixups), (size - 0x1000) / 8, "each pointer is there once");
+	close_raw(&o);
+	free(raw);
+	mu_end;
+}
+
+bool test_mach0_chained_fixup_address(void) {
+	// the second segment is at 0x1000 in the file, but at 0x4000 from the base address
+	const size_t size = 0x2000;
+	ut8 *raw = calloc(1, size);
+	mu_assert_notnull(raw, "alloc");
+	ut8 *cmd = write_segment_64(raw + 0x20, "__TEXT", "__text", 0x100000000ULL, 0x1000, 0, 5);
+	cmd = write_segment_64(cmd, "__DATA", "__data", 0x100004000ULL, 0x1000, 0x1000, 3);
+	const ut32 fixups = 0x300;
+	const ut32 fixups_size = write_chained_fixups(raw + fixups, 2, 0x1000, 1);
+	rz_write_le32(cmd + 0x00, LC_DYLD_CHAINED_FIXUPS);
+	rz_write_le32(cmd + 0x04, 16);
+	rz_write_le32(cmd + 0x08, fixups);
+	rz_write_le32(cmd + 0x0c, fixups_size);
+	write_header_64(raw, CPU_TYPE_ARM64, 0, 3, cmd + 16 - raw - 0x20);
+	rz_write_le64(raw + 0x1000, 0x123);
+
+	OpenedBin o;
+	mu_assert_true(open_raw(&o, raw, size), "open");
+	RzBinRelocStorage *relocs = o.bf->o->relocs;
+	mu_assert_notnull(relocs, "relocs");
+	mu_assert_eq(relocs->relocs_count, 1, "one reloc");
+	mu_assert_eq(relocs->relocs[0]->paddr, 0x1000, "paddr");
+	mu_assert_eq(relocs->relocs[0]->vaddr, 0x100004000ULL, "address in the segment");
+	close_raw(&o);
+	free(raw);
+	mu_end;
+}
+
+bool test_mach0_callbacks_without_object(void) {
+	RzBin *bin = rz_bin_new();
+	const char *names[] = { "mach0", "mach064" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		const RzBinPlugin *plugin = rz_bin_plugin_get(bin, names[i]);
+		mu_assert_notnull(plugin, "plugin");
+		RzBinFile bf = { 0 };
+		mu_assert_null(plugin->symbols(NULL), "symbols of no file");
+		mu_assert_null(plugin->symbols(&bf), "symbols without object");
+		mu_assert_null(plugin->imports(NULL), "imports of no file");
+		mu_assert_null(plugin->imports(&bf), "imports without object");
+		mu_assert_null(plugin->relocs(&bf), "relocs without object");
+		mu_assert_null(plugin->libs(&bf), "libs without object");
+	}
+	rz_bin_free(bin);
+	mu_end;
+}
+
+bool test_mach0_create(void) {
+	const ut8 code[] = { 0x90, 0xc3 };
+	const ut8 data[] = "0123456789";
+	RzBin *bin = rz_bin_new();
+	RzBinArchOptions opt;
+	rz_bin_arch_options_init(&opt, "x86", 64);
+	mu_assert_null(rz_bin_create(bin, "mach0", code, sizeof(code), data, sizeof(data), &opt), "only 32 bits");
+
+	RzBuffer *buf = rz_bin_create(bin, "mach064", code, sizeof(code), data, sizeof(data), &opt);
+	mu_assert_notnull(buf, "create 64 bits");
+	ut64 size = 0;
+	// header, __PAGEZERO, __TEXT with a section and the command of the segment, then the size in the section
+	mu_assert_true(rz_buf_read_le64_at(buf, 32 + 72 + 152 + 72 + 0x28, &size), "read size");
+	mu_assert_eq(size, sizeof(data), "size of the data section");
+	rz_buf_free(buf);
+
+	rz_bin_arch_options_init(&opt, "x86", 32);
+	buf = rz_bin_create(bin, "mach0", code, sizeof(code), data, sizeof(data), &opt);
+	mu_assert_notnull(buf, "create 32 bits");
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	mu_end;
+}
+
+bool test_fatmach0_slice_without_header(void) {
+	// the slice is too small for a Mach-O header
+	ut8 raw[0x400] = { 0 };
+	rz_write_be32(raw + 0x00, FAT_MAGIC);
+	rz_write_be32(raw + 0x04, 1);
+	rz_write_be32(raw + 0x10, 0x300); // offset
+	rz_write_be32(raw + 0x14, 8); // size
+	rz_write_be32(raw + 0x300, MH_MAGIC);
+
+	RzBin *bin = rz_bin_new();
+	const RzBinXtrPlugin *plugin = rz_bin_xtrplugin_get(bin, "xtr.fatmach0");
+	mu_assert_notnull(plugin, "plugin");
+	RzBuffer *buf = rz_buf_new_with_bytes(raw, sizeof(raw));
+	const int references = buf->refctr;
+	RzBinFile bf = { 0 };
+	bin->cur = &bf;
+	mu_assert_null(plugin->extract_from_buffer(bin, buf, 0), "no header");
+	mu_assert_null(plugin->extract(bin, 0), "no header");
+	plugin->free_xtr(bf.xtr_obj);
+	mu_assert_eq(buf->refctr, references, "the slices do not keep the buffer");
+	bin->cur = NULL;
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	mu_end;
+}
+
+#define SEP64_HEADER 0x10f8
+#define SEP64_KERNEL 0x2000
+#define SEP64_INIT   0x2800
+#define SEP64_APP    0x3000
+#define SEP64_SIZE   0x3800
+
+// Writes a Mach-O file with a text segment at 0 and a data segment at 0x400
+static void write_sep64_binary(ut8 *raw) {
+	write_header_64(raw, CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E, 2, 2 * 72);
+	for (size_t i = 0; i < 2; i++) {
+		ut8 *cmd = raw + 0x20 + i * 72;
+		rz_write_le32(cmd + 0x00, LC_SEGMENT_64);
+		rz_write_le32(cmd + 0x04, 72);
+		memcpy(cmd + 0x08, i ? "__DATA" : "__TEXT", 6);
+		rz_write_le64(cmd + 0x28, i * 0x400); // fileoff
+		rz_write_le64(cmd + 0x30, 0x400); // filesize
+	}
+}
+
+static void init_sep64(ut8 *raw) {
+	memset(raw, 0, SEP64_SIZE);
+	rz_write_le32(raw + 0x04, 0x10003fe2);
+	rz_write_le32(raw + 0x08, 0xd518c002);
+	rz_write_le32(raw + 512 * 4, 0x14000000);
+	rz_write_le32(raw + 1023 * 4, 0x14000000);
+	rz_write_le32(raw + 1028 * 4, 0x326e6f69);
+	rz_write_le64(raw + 0x1014, SEP64_HEADER);
+	ut8 *hdr = raw + SEP64_HEADER;
+	rz_write_le64(hdr + 24, SEP64_KERNEL);
+	rz_write_le64(hdr + 56, SEP64_SIZE);
+	rz_write_le64(hdr + 88, SEP64_INIT);
+	memcpy(hdr + 144, "SEPOS           ", 16);
+	rz_write_le64(hdr + 192, 1); // n_apps
+	ut8 *app = hdr + 200;
+	rz_write_le64(app + 0, SEP64_APP);
+	rz_write_le64(app + 16, SEP64_APP + 0x400);
+	memcpy(app + 80, "application_name", 16);
+	write_sep64_binary(raw + SEP64_KERNEL);
+	write_sep64_binary(raw + SEP64_INIT);
+	write_sep64_binary(raw + SEP64_APP);
+}
+
+static RzList /*<RzBinXtrData *>*/ *extract_sep64(const ut8 *raw) {
+	RzBin *bin = rz_bin_new();
+	const RzBinXtrPlugin *plugin = rz_bin_xtrplugin_get(bin, "xtr.sep64");
+	if (!plugin) {
+		return NULL;
+	}
+	RzBuffer *buf = rz_buf_new_with_bytes(raw, SEP64_SIZE);
+	RzBinFile bf = { 0 };
+	bin->cur = &bf;
+	RzList *list = plugin->extractall_from_buffer(bin, buf);
+	plugin->free_xtr(bf.xtr_obj);
+	bin->cur = NULL;
+	rz_buf_free(buf);
+	rz_bin_free(bin);
+	return list;
+}
+
+bool test_sep64_slices(void) {
+	ut8 *raw = malloc(SEP64_SIZE);
+	mu_assert_notnull(raw, "alloc");
+	init_sep64(raw);
+	const char *names[] = { "boot", "kernel", "SEPOS", "application_name" };
+	const ut64 offsets[] = { 0, SEP64_KERNEL, SEP64_INIT, SEP64_APP };
+	const ut64 sizes[] = { SEP64_KERNEL, 0x800, 0x800, 0x800 };
+	RzList *list = extract_sep64(raw);
+	mu_assert_eq(rz_list_length(list), 4, "number of slices");
+	RzListIter *it;
+	RzBinXtrData *data;
+	size_t i = 0;
+	rz_list_foreach (list, it, data) {
+		mu_assert_streq(data->metadata->libname, names[i], "name");
+		mu_assert_eq(data->offset, offsets[i], "offset");
+		mu_assert_eq(data->size, sizes[i], "size");
+		mu_assert_eq(data->file_count, 4, "count");
+		i++;
+	}
+	rz_list_free(list);
+	free(raw);
+	mu_end;
+}
+
+bool test_sep64_malformed(void) {
+	ut8 *raw = malloc(SEP64_SIZE);
+	mu_assert_notnull(raw, "alloc");
+	ut8 *hdr = raw + SEP64_HEADER;
+	ut8 *app = hdr + 200;
+	ut8 *binary = raw + SEP64_APP;
+
+	// each of these makes only the slice of the application invalid
+	const struct {
+		const char *what;
+		ut8 *dst;
+		ut64 value;
+	} cases[] = {
+		{ "binary after the end", app, SEP64_SIZE + 1 },
+		{ "binary at the end", app, SEP64_SIZE - 0x10 },
+		{ "command of size 0", binary + 0x20, LC_SEGMENT_64 },
+		{ "command longer than the commands", binary + 0x20, LC_SEGMENT_64 | 0x1000ULL << 32 },
+		{ "more commands than there are", binary + 0x10, 0x10000 | 144ULL << 32 },
+		{ "size of the data", binary + 0x20 + 72 + 0x30, UT64_MAX - 0x3ff },
+		{ "end of the data", binary + 0x20 + 72 + 0x30, 0x100000 },
+		{ "offset of the data", binary + 0x20 + 72 + 0x28, UT64_MAX - 0x3ff },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		init_sep64(raw);
+		rz_write_le64(cases[i].dst, cases[i].value);
+		RzList *list = extract_sep64(raw);
+		mu_assert_eq(rz_list_length(list), 3, cases[i].what);
+		rz_list_free(list);
+	}
+
+	init_sep64(raw);
+	rz_write_le64(hdr + 192, 0x100000001ULL);
+	mu_assert_null(extract_sep64(raw), "more applications than the file has");
+	free(raw);
+	mu_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 #if !RZ_SYS_ENDIAN
@@ -876,6 +1308,17 @@ bool all_tests() {
 	mu_run_test(test_mach0_walk_exports_bounds_and_dag);
 	mu_run_test(test_mach0_relocs_far_apart);
 	mu_run_test(test_xnu_kernelcache_detection_bad_cmdsize);
+	mu_run_test(test_mach0_section_names_without_nul);
+	mu_run_test(test_mach0_section_perm_at_end_of_address_space);
+	mu_run_test(test_mach0_ptr_auth_of_arm64e);
+	mu_run_test(test_mach0_symbol_after_import_without_stub);
+	mu_run_test(test_mach0_chained_fixups_shared_chain);
+	mu_run_test(test_mach0_chained_fixup_address);
+	mu_run_test(test_mach0_callbacks_without_object);
+	mu_run_test(test_mach0_create);
+	mu_run_test(test_fatmach0_slice_without_header);
+	mu_run_test(test_sep64_slices);
+	mu_run_test(test_sep64_malformed);
 	return tests_passed != tests_run;
 }
 

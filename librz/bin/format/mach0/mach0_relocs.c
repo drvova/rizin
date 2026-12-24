@@ -172,7 +172,7 @@ static void fixups_as_relocs_cb(struct mach0_chained_fixup_t *fixup, void *user)
 		return;
 	}
 	reloc->offset = fixup->paddr;
-	reloc->addr = ctx->obj->baddr + fixup->paddr;
+	reloc->addr = MACH0_(paddr_to_vaddr)(ctx->obj, fixup->paddr);
 	reloc->addend = fixup->addend;
 	reloc->type = fixup->size == 4 ? RZ_BIN_RELOC_32 : RZ_BIN_RELOC_64;
 	reloc->ord = fixup->is_bind ? fixup->bind_ordinal : -1;

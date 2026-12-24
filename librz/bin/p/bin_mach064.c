@@ -262,7 +262,8 @@ static RzBuffer *mach064_create(RzBin *bin, const ut8 *code, int codelen, const 
 		/* append data */
 		W(p_datafsz, &filesize, 8);
 		W(p_datava, &datava, 8);
-		W(p_datasz, &datalen, 8);
+		ut64 dlen = datalen;
+		W(p_datasz, &dlen, 8);
 		p_tmp = datava - baddr;
 		W(p_datapa, &p_tmp, 8);
 		B(data, datalen);

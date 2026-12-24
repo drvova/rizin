@@ -87,8 +87,8 @@ static RzBinXtrData *extract(RzBin *bin, int idx) {
 	struct MACH0_(mach_header) *hdr = MACH0_(get_hdr)(arch->b, &big_endian);
 	if (!hdr) {
 		free(metadata);
+		rz_buf_free(arch->b);
 		free(arch);
-		free(hdr);
 		return NULL;
 	}
 	fill_metadata_info_from_hdr(metadata, hdr, big_endian);
@@ -113,6 +113,7 @@ static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
 	}
 	RzBinXtrMetadata *metadata = RZ_NEW0(RzBinXtrMetadata);
 	if (!metadata) {
+		rz_buf_free(arch->b);
 		free(arch);
 		return NULL;
 	}
@@ -120,6 +121,7 @@ static RzBinXtrData *oneshot_buffer(RzBin *bin, RzBuffer *b, int idx) {
 	struct MACH0_(mach_header) *hdr = MACH0_(get_hdr)(arch->b, &big_endian);
 	if (!hdr) {
 		free(metadata);
+		rz_buf_free(arch->b);
 		free(arch);
 		return NULL;
 	}
