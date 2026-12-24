@@ -591,7 +591,16 @@ static bool test_winkd(void) {
 
 	mu_assert_true(dbg->cur->detach(dbg, 0), "detach");
 	mu_assert_null(dbg->cur->pids(dbg, 0), "processes after detaching");
-	mu_assert_true(dbg->cur->attach(dbg, 0), "attach again");
+	// The ids of the packets start again, whatever the last one was
+	for (int i = 0; i < 2; i++) {
+		mu_assert_true(dbg->cur->attach(dbg, 0), "attach again");
+		ut8 byte;
+		for (int j = 0; j <= i; j++) {
+			mu_assert_true(dbg->iob.read_at(dbg->iob.io, KERNEL, &byte, 1), "read memory");
+		}
+		mu_assert_true(dbg->cur->detach(dbg, 0), "detach again");
+	}
+	mu_assert_true(dbg->cur->attach(dbg, 0), "attach for the last time");
 	rz_io_desc_close(desc);
 	if (!check_no_target(dbg)) {
 		return false;

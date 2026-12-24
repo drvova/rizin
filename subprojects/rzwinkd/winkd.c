@@ -287,7 +287,8 @@ int winkd_wait_packet(RZ_BORROW RZ_NONNULL KdCtx *ctx, const ut32 type, RZ_NULLA
 		}
 		RZ_LOG_DEBUG("=== Received Packet ===\n");
 		RZ_LOG_DEBUG("PACKET ID : 0x%x\n", pkt->id);
-		is_repeated_packet = ctx->last_received_id == pkt->id;
+		// A control packet has the id of another packet, or the initial one
+		is_repeated_packet = pkt->leader == KD_PACKET_DATA && ctx->last_received_id == pkt->id;
 		if (is_repeated_packet) {
 			RZ_LOG_DEBUG("Repeated packet, skipping\n");
 		} else if (pkt->leader == KD_PACKET_DATA) {
