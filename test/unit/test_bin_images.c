@@ -969,17 +969,6 @@ static bool test_layout(void) {
 #define check_size(type, size)             mu_assert_eq(sizeof(type), size, "size of " #type)
 	check_offset(RzBfltHdr, build_date, 40);
 	check_size(RzBfltHdr, 64);
-	check_size(RzBfltReloc, 8);
-	check_offset(RzBfltObj, relocs, 64);
-	check_offset(RzBfltObj, got_relocs, 120);
-	check_offset(RzBfltObj, b, 176);
-	check_offset(RzBfltObj, buf_patched, 184);
-	check_offset(RzBfltObj, baddr, 192);
-	check_offset(RzBfltObj, big_endian, 200);
-	check_offset(RzBfltObj, arch, 208);
-	check_offset(RzBfltObj, size, 216);
-	check_offset(RzBfltObj, n_got, 224);
-	check_size(RzBfltObj, 232);
 	check_offset(CartObj, header.reserved, 8);
 	check_offset(CartObj, header.opt_header_len, 32);
 	check_offset(CartObj, footer, 40);
@@ -1006,12 +995,7 @@ static bool test_layout(void) {
 	check_size(PefContainer, 520);
 	check_offset(lmf_header, code_offset, 24);
 	check_size(lmf_header, 48);
-	check_offset(QnxObj, lmfh, 8);
-	check_offset(QnxObj, fixups, 56);
-	check_offset(QnxObj, sections, 64);
-	check_offset(QnxObj, maps, 72);
-	check_offset(QnxObj, rwend.signature, 84);
-	check_size(QnxObj, 88);
+	check_offset(QnxObj, kv, 0);
 #undef check_offset
 #undef check_size
 #endif

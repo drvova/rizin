@@ -8,7 +8,6 @@ package rz_bin
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file")
 RZ_SDB :: #config(RZ_SDB, "share/rizin")
 
 // Bytes for the name of a library, without a NUL.
