@@ -611,6 +611,50 @@ static void replace_type(RzType **dst, RZ_OWN RzType *type) {
 	*dst = type;
 }
 
+/**
+ * \brief Whether the value of an attribute is a single number, and not a block of bytes or a
+ *        text, whose address must not be taken for a number
+ */
+static bool attr_is_scalar(const RzBinDwarfAttr *attr) {
+	switch (attr->value.kind) {
+	case RzBinDwarfAttr_Block:
+	case RzBinDwarfAttr_Exprloc:
+	case RzBinDwarfAttr_String:
+		return false;
+	default:
+		return true;
+	}
+}
+
+/**
+ * \brief Get the offset of the DIE to which an attribute refers, or UT64_MAX if it is no reference
+ */
+static ut64 attr_reference(const RzBinDwarfAttr *attr) {
+	return attr_is_scalar(attr) ? rz_bin_dwarf_attr_udata(attr) : UT64_MAX;
+}
+
+static ut64 attr_address(DwContext *ctx, const RzBinDwarfAttr *attr) {
+	return attr_is_scalar(attr)
+		? rz_bin_dwarf_attr_addr(attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base)
+		: 0;
+}
+
+/**
+ * \brief Whether the value of an attribute is known, and not the value of another DIE or of an
+ *        expression at runtime
+ */
+static bool attr_is_number(const RzBinDwarfAttr *attr) {
+	return attr_is_scalar(attr) &&
+		attr->value.kind != RzBinDwarfAttr_Reference && attr->value.kind != RzBinDwarfAttr_UnitRef;
+}
+
+/**
+ * \brief Get the number of an attribute, or 0 if it is only known at runtime
+ */
+static ut64 attr_number(const RzBinDwarfAttr *attr) {
+	return attr_is_number(attr) ? rz_bin_dwarf_attr_udata(attr) : 0;
+}
+
 static char *at_string_escaped(const RzBinDwarfAttr *attr, DwContext *ctx) {
 	if (!attr) {
 		return NULL;
@@ -656,7 +700,7 @@ static char *die_name(const RzBinDwarfDie *die, DwContext *ctx) {
 	if (!spec_at) {
 		return NULL;
 	}
-	RzBinDwarfDie *spec = ht_up_find(ctx->dw->info->die_by_offset, rz_bin_dwarf_attr_udata(spec_at), NULL);
+	RzBinDwarfDie *spec = ht_up_find(ctx->dw->info->die_by_offset, attr_reference(spec_at), NULL);
 	if (!spec) {
 		return NULL;
 	}
@@ -690,18 +734,36 @@ static RzBinDwarfDie *die_next_child(const RzBinDwarfCompUnit *unit, const RzBin
 }
 
 /**
+ * \brief Get the offset of a member in bytes
+ *
+ * DWARF 2 describes a constant offset with the expression DW_OP_plus_uconst.
+ */
+static ut64 attr_member_offset(const RzBinDwarfAttr *attr) {
+	if (attr->value.kind != RzBinDwarfAttr_Block) {
+		return attr_number(attr);
+	}
+	const RzBinDwarfBlock *block = rz_bin_dwarf_attr_block(attr);
+	if (block->length < 2 || block->data[0] != DW_OP_plus_uconst || block->data[block->length - 1] & 0x80) {
+		return 0;
+	}
+	ut64 offset = 0;
+	const ut8 *end = rz_uleb128(block->data + 1, block->length - 1, &offset, NULL);
+	return end == block->data + block->length ? offset : 0;
+}
+
+/**
  * \brief Get the DIE size in bits
  * \return ut64 size in bits or 0 if not found
  */
 static ut64 die_bits_size(const RzBinDwarfDie *die) {
 	RzBinDwarfAttr *attr = rz_bin_dwarf_die_get_attr(die, DW_AT_byte_size);
 	if (attr) {
-		return rz_bin_dwarf_attr_udata(attr) * CHAR_BIT;
+		return attr_number(attr) * CHAR_BIT;
 	}
 
 	attr = rz_bin_dwarf_die_get_attr(die, DW_AT_bit_size);
 	if (attr) {
-		return rz_bin_dwarf_attr_udata(attr);
+		return attr_number(attr);
 	}
 
 	return 0;
@@ -761,7 +823,7 @@ static RzBaseType *RzBaseType_from_die(DwContext *ctx, const RzBinDwarfDie *die)
 	rz_vector_foreach (&die->attrs, attr) {
 		switch (attr->at) {
 		case DW_AT_specification: {
-			RzBinDwarfDie *decl = ht_up_find(ctx->dw->info->die_by_offset, rz_bin_dwarf_attr_udata(attr), NULL);
+			RzBinDwarfDie *decl = ht_up_find(ctx->dw->info->die_by_offset, attr_reference(attr), NULL);
 			if (!decl) {
 				goto err;
 			}
@@ -772,13 +834,13 @@ static RzBaseType *RzBaseType_from_die(DwContext *ctx, const RzBinDwarfDie *die)
 			replace_string(&btype->name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_byte_size:
-			btype->size = rz_bin_dwarf_attr_udata(attr) * CHAR_BIT;
+			btype->size = attr_number(attr) * CHAR_BIT;
 			break;
 		case DW_AT_bit_size:
-			btype->size = rz_bin_dwarf_attr_udata(attr);
+			btype->size = attr_number(attr);
 			break;
 		case DW_AT_type:
-			replace_type(&btype->type, type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &btype->size));
+			replace_type(&btype->type, type_parse_from_offset(ctx, attr_reference(attr), &btype->size));
 			if (!btype->type) {
 				goto err;
 			}
@@ -848,9 +910,9 @@ static ut64 array_count_parse(DwContext *ctx, RzBinDwarfDie *die) {
 		rz_vector_foreach (&child_die->attrs, attr) {
 			switch (attr->at) {
 			case DW_AT_upper_bound:
-				return rz_bin_dwarf_attr_udata(attr) + 1;
+				return attr_is_number(attr) ? rz_bin_dwarf_attr_udata(attr) + 1 : 0;
 			case DW_AT_count:
-				return rz_bin_dwarf_attr_udata(attr);
+				return attr_number(attr);
 			default:
 				break;
 			}
@@ -880,7 +942,7 @@ static RzType *type_parse_from_die_internal(
 		}
 		return rz_type_identifier_of_base_type_str(ctx->analysis->typedb, "void");
 	}
-	return type_parse_from_offset_internal(ctx, rz_bin_dwarf_attr_udata(attr), size, visited);
+	return type_parse_from_offset_internal(ctx, attr_reference(attr), size, visited);
 }
 
 static void RzType_from_base_type(RzType *t, RzBaseType *b) {
@@ -1114,7 +1176,7 @@ static RzType *type_parse_from_abstract_origin(DwContext *ctx, ut64 offset, char
 			replace_string(&linkname, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_type:
-			replace_type(&type, type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &size));
+			replace_type(&type, type_parse_from_offset(ctx, attr_reference(attr), &size));
 		default:
 			break;
 		}
@@ -1154,7 +1216,7 @@ static RzTypeStructMember *struct_member_parse(
 		case DW_AT_type:
 			// The member type's own size is not the member size; the bitfield
 			// width, if any, is taken from DW_AT_bit_size below.
-			replace_type(&type, type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), NULL));
+			replace_type(&type, type_parse_from_offset(ctx, attr_reference(attr), NULL));
 			break;
 		case DW_AT_data_member_location:
 			/*
@@ -1164,7 +1226,7 @@ static RzTypeStructMember *struct_member_parse(
 				2.: value is a location description
 				https://www.dwarfstd.org/doc/DWARF4.pdf#page=39
 			*/
-			offset = rz_bin_dwarf_attr_udata(attr);
+			offset = attr_member_offset(attr);
 			break;
 		// A bitfield member carries DW_AT_bit_size, whose value is the width in
 		// bits and is recorded as the member size. DW_AT_byte_size is the storage
@@ -1172,7 +1234,7 @@ static RzTypeStructMember *struct_member_parse(
 		case DW_AT_byte_size:
 			break;
 		case DW_AT_bit_size:
-			size = rz_bin_dwarf_attr_udata(attr);
+			size = attr_number(attr);
 			break;
 		case DW_AT_accessibility: // private, public etc.
 		case DW_AT_mutable: // flag is it is mutable
@@ -1256,9 +1318,8 @@ static RzTypeEnumCase *enumerator_parse(DwContext *ctx, RzBinDwarfDie *die, RzTy
 	if (!val_attr) {
 		return NULL;
 	}
-	st64 val = rz_bin_dwarf_attr_sdata(val_attr);
-	// ?? can be block, sdata, data, string w/e
-	// TODO solve the encoding, I don't know in which union member is it store
+	// A value which is a block or a text has no number.
+	st64 val = attr_number(val_attr);
 
 	result->name = die_name(die, ctx);
 	if (!result->name) {
@@ -1324,7 +1385,7 @@ static void function_apply_specification(DwContext *ctx, const RzBinDwarfDie *di
 				break;
 			}
 			ut64 size = 0;
-			fn->ret_type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), &size);
+			fn->ret_type = type_parse_from_offset(ctx, attr_reference(attr), &size);
 			break;
 		}
 		default:
@@ -1475,7 +1536,7 @@ static bool function_var_parse(
 			replace_string(&v->link_name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_type: {
-			RzType *type = type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), NULL);
+			RzType *type = type_parse_from_offset(ctx, attr_reference(attr), NULL);
 			if (type) {
 				rz_type_free(v->type);
 				v->type = type;
@@ -1483,7 +1544,7 @@ static bool function_var_parse(
 		} break;
 		// abstract origin is supposed to have omitted information
 		case DW_AT_abstract_origin: {
-			RzType *type = type_parse_from_abstract_origin(ctx, rz_bin_dwarf_attr_udata(attr), &v->name);
+			RzType *type = type_parse_from_abstract_origin(ctx, attr_reference(attr), &v->name);
 			if (type) {
 				rz_type_free(v->type);
 				v->type = type;
@@ -1608,30 +1669,27 @@ static bool function_from_die(
 			replace_string(&fcn->link_name, at_string_escaped(attr, ctx));
 			break;
 		case DW_AT_low_pc:
-			fcn->low_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->low_pc = attr_address(ctx, attr);
 			break;
 		case DW_AT_high_pc:
-			fcn->high_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->high_pc = attr_address(ctx, attr);
 			break;
 		case DW_AT_entry_pc:
-			fcn->entry_pc = rz_bin_dwarf_attr_addr(
-				attr, ctx->dw, ctx->unit->hdr.encoding.address_size, ctx->unit->addr_base);
+			fcn->entry_pc = attr_address(ctx, attr);
 			break;
 		case DW_AT_specification: /* u64 to declaration DIE with more info */
 		{
-			RzBinDwarfDie *spec = ht_up_find(ctx->dw->info->die_by_offset, rz_bin_dwarf_attr_udata(attr), NULL);
+			RzBinDwarfDie *spec = ht_up_find(ctx->dw->info->die_by_offset, attr_reference(attr), NULL);
 			if (!spec) {
 				RZ_LOG_ERROR("DWARF cannot find specification DIE at 0x%" PFMT64x " f.offset=0x%" PFMT64x "\n",
-					rz_bin_dwarf_attr_udata(attr), die->offset);
+					attr_reference(attr), die->offset);
 				break;
 			}
 			function_apply_specification(ctx, spec, fcn);
 			break;
 		}
 		case DW_AT_type:
-			replace_type(&fcn->ret_type, type_parse_from_offset(ctx, rz_bin_dwarf_attr_udata(attr), NULL));
+			replace_type(&fcn->ret_type, type_parse_from_offset(ctx, attr_reference(attr), NULL));
 			break;
 		case DW_AT_virtuality:
 			fcn->is_method = true; /* method specific attr */
@@ -1646,7 +1704,7 @@ static bool function_from_die(
 			break;
 		case DW_AT_accessibility:
 			fcn->is_method = true;
-			fcn->access = (ut8)rz_bin_dwarf_attr_udata(attr);
+			fcn->access = (ut8)attr_number(attr);
 			break;
 		case DW_AT_external:
 			fcn->is_external = true;
@@ -1728,14 +1786,14 @@ static bool try_create_var_global(
 	attr = rz_bin_dwarf_die_get_attr(die, DW_AT_decl_file);
 	RzBinDwarfLine *dw_line = rz_bin_dwarf_line(ctx->dw);
 	RzBinDwarfLineUnit *lu = ctx->unit && dw_line ? rz_pvector_at(dw_line->units, ctx->unit->index) : NULL;
-	ut64 file_index = attr ? rz_bin_dwarf_attr_udata(attr) : UT64_MAX;
+	ut64 file_index = attr ? attr_number(attr) : UT64_MAX;
 	char *file = file_index != 0 && lu ? rz_bin_dwarf_file_path(ctx->dw, lu, file_index) : NULL;
 
 	attr = rz_bin_dwarf_die_get_attr(die, DW_AT_decl_line);
-	ut32 line = attr ? rz_bin_dwarf_attr_udata(attr) : UT32_MAX;
+	ut32 line = attr ? attr_number(attr) : UT32_MAX;
 
 	attr = rz_bin_dwarf_die_get_attr(die, DW_AT_decl_column);
-	ut32 column = attr ? rz_bin_dwarf_attr_udata(attr) : UT32_MAX;
+	ut32 column = attr ? attr_number(attr) : UT32_MAX;
 
 	result = rz_analysis_var_global_create_with_sourceline(
 		ctx->analysis, v->prefer_name, v->type, v->location->address,

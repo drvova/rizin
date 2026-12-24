@@ -274,6 +274,61 @@ static bool test_dwarf_array_count(void) {
 	mu_end;
 }
 
+// A number can also be an expression or the value of a variable, which is only known at
+// runtime. DWARF 2 describes the constant offset of a member with an expression.
+static bool test_dwarf_expression_numbers(void) {
+	begin_unit();
+	put_int();
+	DIE(2, DW_TAG_array_type, true, TYPE(INT));
+	DIE(0, DW_TAG_subrange_type, false, EXPR(DW_AT_upper_bound, "\x91\x10\x06"));
+	end();
+	DIE(3, DW_TAG_array_type, true, TYPE(INT));
+	DIE(0, DW_TAG_subrange_type, false, EXPR(DW_AT_count, "\x91\x10\x06"));
+	end();
+	DIE(4, DW_TAG_array_type, true, TYPE(INT));
+	DIE(0, DW_TAG_subrange_type, false, REF(DW_AT_upper_bound, INT));
+	end();
+	DIE(5, DW_TAG_structure_type, true, NAME("dynamic"), EXPR(DW_AT_byte_size, "\x91\x10\x06"));
+	DIE(0, DW_TAG_member, false, NAME("a"), TYPE(INT), EXPR(DW_AT_data_member_location, "\x23\x88\x01"));
+	DIE(0, DW_TAG_member, false, NAME("b"), TYPE(INT), EXPR(DW_AT_data_member_location, "\x91\x10\x06"));
+	DIE(0, DW_TAG_member, false, NAME("c"), TYPE(INT), EXPR(DW_AT_data_member_location, "\x23\x88"));
+	DIE(0, DW_TAG_member, false, NAME("d"), TYPE(INT), EXPR(DW_AT_bit_size, "\x91\x10\x06"));
+	end();
+	DIE(0, DW_TAG_structure_type, true, NAME("arrays"));
+	DIE(0, DW_TAG_member, false, NAME("a"), TYPE(2));
+	DIE(0, DW_TAG_member, false, NAME("b"), TYPE(3));
+	DIE(0, DW_TAG_member, false, NAME("c"), TYPE(4));
+	end();
+	DIE(0, DW_TAG_enumeration_type, true, NAME("texts"), NUM(DW_AT_byte_size, 4), TYPE(INT));
+	DIE(0, DW_TAG_enumerator, false, NAME("TEXT"), { DW_AT_const_value, DW_FORM_string, 0, "text" });
+	end();
+	DIE(6, DW_TAG_subprogram, false, NAME("f"), ADDR(DW_AT_low_pc, 0x1000), EXPR(DW_AT_high_pc, "\x91\x10\x06"));
+	end_unit();
+	process();
+	mu_assert_streq(type_at(2), "int [0]", "array with an expression as upper bound");
+	mu_assert_streq(type_at(3), "int [0]", "array with an expression as count");
+	mu_assert_streq(type_at(4), "int [0]", "array with a variable as upper bound");
+	const RzBaseType *type = base_type("dynamic");
+	mu_assert_notnull(type, "structure");
+	mu_assert_eq(type->size, 0, "unknown size");
+	const ut64 offsets[] = { 0x88, 0, 0, 0 };
+	mu_assert_eq(rz_vector_len(&type->struct_data.members), RZ_ARRAY_SIZE(offsets), "members");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(offsets); i++) {
+		const RzTypeStructMember *member = rz_vector_index_ptr(&type->struct_data.members, i);
+		mu_assert_eq(member->offset, offsets[i], "offset of the member");
+		mu_assert_eq(member->size, 0, "not a bit field");
+	}
+	type = base_type("texts");
+	mu_assert_notnull(type, "enumeration");
+	const RzTypeEnumCase *cas = rz_vector_index_ptr(&type->enum_data.cases, 0);
+	mu_assert_eq(cas->val, 0, "case without a number");
+	const RzAnalysisDwarfFunction *fn = ht_up_find(info()->function_by_offset, t.labels[6], NULL);
+	mu_assert_notnull(fn, "function");
+	mu_assert_eq(fn->high_pc, 0, "end without an address");
+	done();
+	mu_end;
+}
+
 static bool test_dwarf_variables(void) {
 	enum { VARS = 9 };
 	begin_unit();
@@ -532,6 +587,7 @@ static bool test_dwarf_same_name_without_type(void) {
 static int all_tests(void) {
 	mu_run_test(test_dwarf_types);
 	mu_run_test(test_dwarf_array_count);
+	mu_run_test(test_dwarf_expression_numbers);
 	mu_run_test(test_dwarf_variables);
 	mu_run_test(test_dwarf_composite_address);
 	mu_run_test(test_dwarf_register_without_name);
