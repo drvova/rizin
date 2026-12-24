@@ -385,7 +385,8 @@ static void *analysis_match_basic_blocks(SharedContext *shared) {
 			calc_similarity = calculate_similarity(buf_a, size_a, buf_b, size_b);
 			free(buf_b);
 
-			if (calc_similarity < RZ_ANALYSIS_SIMILARITY_THRESHOLD && calc_similarity <= max_similarity) {
+			// a block below the threshold is still a match if there is no better one
+			if (calc_similarity <= max_similarity) {
 				continue;
 			}
 			max_similarity = calc_similarity;

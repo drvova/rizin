@@ -34,6 +34,29 @@ static RzAnalysisFunction *add_function(RzAnalysis *analysis, const char *name, 
 	return fcn;
 }
 
+static bool test_match_basic_blocks_best(void) {
+	RzAnalysis *a = new_analysis();
+	RzAnalysis *b = new_analysis();
+	const ut64 blocks_a[] = { 0 };
+	const ut64 blocks_b[] = { 0x100, 0x600, 0xc00 };
+	RzAnalysisFunction *fcn_a = add_function(a, "a", 0, blocks_a, RZ_ARRAY_SIZE(blocks_a));
+	RzAnalysisFunction *fcn_b = add_function(b, "b", 0x100, blocks_b, RZ_ARRAY_SIZE(blocks_b));
+	RzAnalysisMatchOpt opt = { .analysis_a = a, .analysis_b = b };
+	RzAnalysisMatchResult *result = rz_analysis_match_basic_blocks(fcn_a, fcn_b, &opt);
+	mu_assert_notnull(result, "result");
+	mu_assert_eq(rz_list_length(result->matches), 1, "one pair");
+	const RzAnalysisMatchPair *pair = rz_list_first_val(result->matches);
+	mu_assert_eq(((RzAnalysisBlock *)pair->pair_a)->addr, 0, "block of a");
+	mu_assert_eq(((RzAnalysisBlock *)pair->pair_b)->addr, 0x100, "the most similar block, not the last similar one");
+	mu_assert_true(pair->similarity == 15.0 / 16.0, "similarity");
+	mu_assert_eq(rz_list_length(result->unmatch_a), 0, "nothing left in a");
+	mu_assert_eq(rz_list_length(result->unmatch_b), 2, "the others of b");
+	rz_analysis_match_result_free(result);
+	rz_analysis_free(a);
+	rz_analysis_free(b);
+	mu_end;
+}
+
 static bool keep_going(size_t n_left, size_t n_matches, void *user) {
 	return true;
 }
@@ -145,6 +168,7 @@ static bool test_match_functions(void) {
 }
 
 int all_tests() {
+	mu_run_test(test_match_basic_blocks_best);
 	mu_run_test(test_match_functions);
 	mu_run_test(test_match_one_function);
 	return tests_passed != tests_run;
