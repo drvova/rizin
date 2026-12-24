@@ -15,11 +15,11 @@ RZ_IPI bool Range_is_end(RzBinDwarfRange *self) {
 }
 
 RZ_IPI bool Range_is_base_address(RzBinDwarfRange *self, ut8 address_size) {
-	return self->begin == (~0ULL >> (64 - address_size * 8));
+	return self->begin == address_mask(address_size);
 }
 
 RZ_IPI void Range_add_base_address(RzBinDwarfRange *self, ut64 base_address, ut8 address_size) {
-	ut64 mask = address_size == 0 ? ~0ULL : (~0ULL >> (64 - address_size * 8));
+	const ut64 mask = address_mask(address_size);
 	self->begin = (base_address + self->begin) & mask;
 	self->end = (base_address + self->end) & mask;
 }
@@ -130,7 +130,7 @@ static bool convert_raw(
 	RzBinDwarfRawRngListEntry *raw,
 	RzBinDwarfRange **out) {
 	RzBinDwarfEncoding *encoding = &cu->hdr.encoding;
-	ut64 mask = encoding->address_size == 0 ? ~0ULL : (~0ULL >> (64 - encoding->address_size * 8));
+	const ut64 mask = address_mask(encoding->address_size);
 	ut64 tombstone = encoding->version <= 4 ? mask - 1
 						: mask;
 	RzBinDwarfRange *range = NULL;
@@ -238,6 +238,7 @@ static bool RngList_at(
 
 	RzBinDwarfRngList *rnglist = RZ_NEW0(RzBinDwarfRngList);
 	RET_FALSE_IF_FAIL(rnglist);
+	self->base_address = cu->low_pc;
 	rnglist->offset = R_tell(R);
 	rz_pvector_init(&rnglist->raw_entries, (RzPVectorFree)RawRngListEntry_free);
 	rz_pvector_init(&rnglist->entries, (RzPVectorFree)Range_free);

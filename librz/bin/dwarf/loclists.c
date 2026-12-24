@@ -104,6 +104,9 @@ static bool RawLocListEntry_parse(
 		case DW_LLE_GNU_view_pair:
 			RZ_LOG_ERROR("GNU_view_pair not implemented\n");
 			return false;
+		default:
+			RZ_LOG_DEBUG("Invalid location list encoding: %u\n", raw->encoding);
+			return false;
 		}
 		break;
 	}
@@ -118,8 +121,7 @@ static bool convert_raw(
 	RzBinDwarfRawLocListEntry *raw,
 	RZ_OUT RzBinDwarfLocListEntry **entry) {
 	RzBinDwarfEncoding *encoding = &cu->hdr.encoding;
-	ut64 mask = encoding->address_size == 0 ? ~0ULL
-						: (~0ULL >> (64 - encoding->address_size * 8));
+	const ut64 mask = address_mask(encoding->address_size);
 	ut64 tombstone = encoding->version <= 4 ? mask - 1
 						: mask;
 	RzBinDwarfRange range = { 0 };
@@ -158,7 +160,7 @@ static bool convert_raw(
 			ERR_IF_FAIL(rz_bin_dwarf_addr_get(
 				addr, &range.begin,
 				encoding->address_size, cu->addr_base, raw->startx_length.begin));
-			range.end = (raw->startx_length.length + raw->startx_length.begin) & mask;
+			range.end = (range.begin + raw->startx_length.length) & mask;
 			blk = &raw->startx_length.data;
 			break;
 		case DW_LLE_offset_pair:
@@ -388,11 +390,19 @@ RZ_IPI void Location_cpy(Location *dst, Location *src) {
 		memcpy(&dst->bytes, &src->bytes, sizeof(RzBinDwarfBlock));
 		break;
 	case RzBinDwarfLocationKind_EVALUATION_WAITING:
+		dst->eval_waiting.eval = RZ_NEW0(RzBinDwarfEvaluation);
+		dst->eval_waiting.result = RZ_NEW0(RzBinDwarfEvaluationResult);
+		if (!dst->eval_waiting.eval || !dst->eval_waiting.result) {
+			RZ_FREE(dst->eval_waiting.eval);
+			RZ_FREE(dst->eval_waiting.result);
+			dst->kind = RzBinDwarfLocationKind_EMPTY;
+			break;
+		}
 		rz_bin_dwarf_evaluation_cpy(dst->eval_waiting.eval, src->eval_waiting.eval);
 		RzBinDwarfEvaluationResult_cpy(dst->eval_waiting.result, src->eval_waiting.result);
 		break;
 	case RzBinDwarfLocationKind_COMPOSITE:
-		rz_vector_clone_intof(dst->composite, src->composite, (RzVectorItemCpyFunc)RzBinDwarfPiece_cpy);
+		dst->composite = rz_vector_clonef(src->composite, (RzVectorItemCpyFunc)RzBinDwarfPiece_cpy);
 		break;
 	case RzBinDwarfLocationKind_LOCLIST:
 		rz_warn_if_reached();
@@ -428,8 +438,9 @@ static bool cb_loclist_dump(void *u, ut64 k, const void *v) {
 		rz_strbuf_appendf(sb, "\t(0x%" PFMT64x ", 0x%" PFMT64x ")\t",
 			entry->range.begin, entry->range.end);
 		if (entry->expression) {
-			const RzBinDwarfEncoding *enc = ht_up_find(
-				ctx->dw->info->location_encoding, k, NULL);
+			const RzBinDwarfEncoding *enc = ctx->dw->info
+				? ht_up_find(ctx->dw->info->location_encoding, k, NULL)
+				: NULL;
 			if (!enc) {
 				continue;
 			}

@@ -54,6 +54,9 @@ RZ_IPI RzBinSection *rz_bin_dwarf_section_by_name(RzBinFile *binfile, const char
 		}
 		rz_pvector_foreach (o->sections, iter) {
 			section = *iter;
+			if (!section->name) {
+				continue;
+			}
 			for (const char **x = (const char **)alias->alias; RZ_STR_ISNOTEMPTY(*x); ++x) {
 				if (rz_str_endswith(section->name, *x)) {
 					result_section = section;
@@ -142,6 +145,7 @@ RZ_IPI RZ_OWN RzBinEndianReader *rz_bin_dwarf_section_reader(
 
 	if (!uncompressed || uncompressed_len == 0) {
 		RZ_LOG_ERROR("section [%s] uncompress failed\n", section->name);
+		free(uncompressed);
 		goto err;
 	}
 	free(sh_buf);
@@ -158,6 +162,7 @@ err:
 	return NULL;
 }
 
+/// The addends are copied, because a reader can outlive the file
 static inline void add_relocations(
 	RzBinFile *bf,
 	HtUP *relocations,
@@ -169,7 +174,14 @@ static inline void add_relocations(
 			continue;
 		}
 		ut64 offset = reloc->vaddr - section->vaddr;
-		ht_up_insert(relocations, offset, reloc);
+		ut64 *addend = RZ_NEW(ut64);
+		if (!addend) {
+			return;
+		}
+		*addend = reloc->addend;
+		if (!ht_up_insert(relocations, offset, addend)) {
+			free(addend);
+		}
 	}
 }
 
@@ -180,7 +192,7 @@ RZ_IPI RzBinEndianReader *RzBinEndianReader_from_file(RzBinFile *binfile, const 
 	RzBinEndianReader *R = rz_bin_dwarf_section_reader(binfile, section);
 	OK_OR(R, return NULL);
 
-	HtUP *relocations = ht_up_new(NULL, NULL);
+	HtUP *relocations = ht_up_new(NULL, free);
 	OK_OR(relocations, R_free(R); return NULL);
 	add_relocations(binfile, relocations, section);
 
@@ -193,10 +205,10 @@ RZ_IPI ut64 R_relocate(RzBinEndianReader *R, ut64 offset, ut64 value) {
 	if (!R->relocations) {
 		return value;
 	}
-	const RzBinReloc *reloc = ht_up_find(R->relocations, offset, NULL);
-	if (reloc) {
+	const ut64 *addend = ht_up_find(R->relocations, offset, NULL);
+	if (addend) {
 		RZ_LOG_DEBUG("Relocating 0x%" PFMT64x "\n", offset);
-		return reloc->addend;
+		return *addend;
 	}
 	return value;
 }

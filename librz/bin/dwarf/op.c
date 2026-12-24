@@ -4,6 +4,9 @@
 #include <rz_bin_dwarf.h>
 #include "dwarf_private.h"
 
+/// Limit of the operations of one evaluation, as branches can be backwards
+#define EVALUATION_MAX_ITERATIONS 0x10000
+
 static bool RzBinDwarfLocation_move(RzBinDwarfLocation *self, RzBinDwarfLocation *out) {
 	rz_return_val_if_fail(self && out, false);
 	rz_mem_copy(out, sizeof(RzBinDwarfLocation), self, sizeof(RzBinDwarfLocation));
@@ -104,7 +107,7 @@ RZ_IPI bool Operation_parse(Operation *self, RzBinEndianReader *R, const RzBinDw
 		self->kind = OPERATION_KIND_UNSIGNED_CONSTANT;
 		break;
 	case DW_OP_consts: {
-		ULE128_OR_RET_FALSE(self->signed_constant.value);
+		SLE128_OR_RET_FALSE(self->signed_constant.value);
 		self->kind = OPERATION_KIND_SIGNED_CONSTANT;
 		break;
 	}
@@ -133,6 +136,7 @@ RZ_IPI bool Operation_parse(Operation *self, RzBinEndianReader *R, const RzBinDw
 		self->kind = OPERATION_KIND_DEREF;
 		self->deref.base_type = 0;
 		self->deref.size = encoding->address_size;
+		self->deref.space = true;
 		break;
 	case DW_OP_abs:
 		self->kind = OPERATION_KIND_ABS;
@@ -180,9 +184,13 @@ RZ_IPI bool Operation_parse(Operation *self, RzBinEndianReader *R, const RzBinDw
 	case DW_OP_xor:
 		self->kind = OPERATION_KIND_XOR;
 		break;
-	case DW_OP_skip:
+	case DW_OP_skip: {
+		ut16 value;
+		U_OR_RET_FALSE(16, value);
 		self->kind = OPERATION_KIND_SKIP;
+		self->skip.target = (st16)value;
 		break;
+	}
 	case DW_OP_bra: {
 		ut16 value;
 		U_OR_RET_FALSE(16, value);
@@ -598,11 +606,12 @@ static RzBinDwarfValueType ValueType_from_name(const char *name, ut8 byte_size) 
 
 static RzBinDwarfValueType ValueType_from_die(
 	const RzBinDwarfEvaluation *eval, const RzBinDWARF *dw, UnitOffset offset) {
-	const RzBinDwarfDie *die = ht_up_find(dw->info->die_by_offset, eval->unit->offset + offset, NULL);
-	if (!die) {
+	const RzBinDwarfDie *die = dw->info
+		? ht_up_find(dw->info->die_by_offset, eval->unit->offset + offset, NULL)
+		: NULL;
+	if (!die || die->tag != DW_TAG_base_type) {
 		return RzBinDwarfValueType_GENERIC;
 	}
-	rz_return_val_if_fail(die->tag == DW_TAG_base_type, RzBinDwarfValueType_GENERIC);
 	RzBinDwarfAttr *attr;
 	RzBinDwarfValueType value_type = RzBinDwarfValueType_GENERIC;
 	ut8 byte_size = 0;
@@ -645,12 +654,6 @@ static RzBinDwarfValueType ValueType_from_die(
 	return value_type;
 }
 
-static ut64 addrmask_from_size(uint8_t size) {
-	return size == 0 ? 0xffffffffffffffffULL
-			 : (size == 8 ? 0xffffffffffffffffULL
-				      : (1ULL << (size * 8)) - 1);
-}
-
 static void RzBinDwarfExprStackItem_cpy(RzBinDwarfExprStackItem *dst, RzBinDwarfExprStackItem *src) {
 	rz_return_if_fail(dst && src);
 	memcpy(dst, src, sizeof(RzBinDwarfExprStackItem));
@@ -682,8 +685,8 @@ RZ_API RZ_OWN RzBinDwarfEvaluation *rz_bin_dwarf_evaluation_new(
 	RzBinDwarfEvaluation *self = RZ_NEW0(RzBinDwarfEvaluation);
 	RET_NULL_IF_FAIL(self);
 	const RzBinDwarfEncoding *encoding = &unit->hdr.encoding;
-	const ut64 addr_mask = addrmask_from_size(encoding->address_size);
-	self->addr_mask = addr_mask;
+	self->addr_mask = address_mask(encoding->address_size);
+	self->max_iterations = EVALUATION_MAX_ITERATIONS;
 	self->encoding = encoding;
 	R_clone(byte_code, &self->bytecode);
 	R_clone(byte_code, &self->pc);
@@ -774,7 +777,7 @@ RZ_IPI void RzBinDwarfEvaluationResult_cpy(RzBinDwarfEvaluationResult *dst, RzBi
 		Value result = { 0 }; \
 		bool status = Evaluation_pop(self, &a) && \
 			Evaluation_pop(self, &b) && \
-			fcn(&a, &b, self->addr_mask, &result) && \
+			fcn(&b, &a, self->addr_mask, &result) && \
 			Evaluation_push(self, &result); \
 		Value_fini(&a); \
 		Value_fini(&b); \
@@ -857,22 +860,26 @@ static bool Evaluation_evaluate_one_operation(
 	case OPERATION_KIND_SWAP: {
 		Value a = { 0 };
 		Value b = { 0 };
-		ERR_IF_FAIL(Evaluation_pop(self, &a) &&
-			Evaluation_pop(self, &b) &&
-			Evaluation_push(self, &a) &&
-			Evaluation_push(self, &b));
+		if (!(Evaluation_pop(self, &a) && Evaluation_pop(self, &b))) {
+			Value_fini(&a);
+			goto err;
+		}
+		ERR_IF_FAIL(Evaluation_push(self, &a) && Evaluation_push(self, &b));
 		break;
 	}
 	case OPERATION_KIND_ROT: {
 		Value a = { 0 };
 		Value b = { 0 };
 		Value c = { 0 };
-		ERR_IF_FAIL(Evaluation_pop(self, &a) &&
-			Evaluation_pop(self, &b) &&
-			Evaluation_pop(self, &c) &&
-			Evaluation_push(self, &a) &&
-			Evaluation_push(self, &b) &&
-			Evaluation_push(self, &c));
+		if (!(Evaluation_pop(self, &a) && Evaluation_pop(self, &b) && Evaluation_pop(self, &c))) {
+			Value_fini(&a);
+			Value_fini(&b);
+			goto err;
+		}
+		// The top becomes the third entry, the other two move up
+		ERR_IF_FAIL(Evaluation_push(self, &a) &&
+			Evaluation_push(self, &c) &&
+			Evaluation_push(self, &b));
 		break;
 	}
 
@@ -910,8 +917,7 @@ static bool Evaluation_evaluate_one_operation(
 		ut64 entry = 0;
 		bool status = Evaluation_pop(self, &src1) &&
 			Value_to_u64(&src1, self->addr_mask, &entry) &&
-			(entry != 0) &&
-			compute_pc(R, operation.bra.target);
+			(entry == 0 || compute_pc(R, operation.bra.target));
 		Value_fini(&src1);
 		ERR_IF_FAIL(status);
 		break;
@@ -987,7 +993,8 @@ static bool Evaluation_evaluate_one_operation(
 			break;
 		}
 		if (fb_attr->value.kind == RzBinDwarfAttr_Block) {
-			RzBinDwarfLocation *loc = rz_bin_dwarf_location_from_block(rz_bin_dwarf_attr_block(fb_attr), self->dw, self->unit, self->fn_die);
+			// Without the function, because the frame base must not depend on itself
+			RzBinDwarfLocation *loc = rz_bin_dwarf_location_from_block(rz_bin_dwarf_attr_block(fb_attr), self->dw, self->unit, NULL);
 			if (!loc) {
 				RzBinDWARFDumpOption opt = {
 					.loclist_indent = "",

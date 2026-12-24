@@ -80,7 +80,9 @@ static inline char *read_build_id(RzBinFile *binfile) {
 	st64 nhdr_sz = binfile->o->info->bits == 64 ? sizeof(Elf64_Nhdr) : sizeof(Elf32_Nhdr);
 	st64 begin = nhdr_sz + 4;
 	R_seek(R, begin, SEEK_SET);
-	build_id = rz_hex_bin2strdup(R_data(R), (int)R_remain(R));
+	if (R_remain(R) > 0) {
+		build_id = rz_hex_bin2strdup(R_data(R), (int)R_remain(R));
+	}
 
 	R_free(R);
 	return build_id;
