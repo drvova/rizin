@@ -130,7 +130,7 @@ entries :: proc "c" (file: ^Bin_File) -> ^util.Pointer_Vector {
 	for &segment in elf_segments_of(header) {
 		data := &segment.data
 		start := u64(data.p_paddr)
-		end := u64(data.p_paddr + data.p_memsz)
+		end := start + u64(data.p_memsz)
 		if start <= entry.paddr && entry.paddr < end {
 			entry.paddr -= start
 			entry.vaddr = u64(data.p_vaddr) + entry.paddr
