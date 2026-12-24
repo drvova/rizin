@@ -4,6 +4,16 @@
 #include <rz_bp.h>
 #include <rz_list.h>
 
+// Each address of a trace has one bit in RzBreakpointTrace.bits, which has bitlen bytes.
+
+static bool is_hit(const RzBreakpointTrace *trace, size_t offset) {
+	return trace->bits[offset / 8] & (1 << (offset % 8));
+}
+
+static void set_hit(RzBreakpointTrace *trace, size_t offset) {
+	trace->bits[offset / 8] |= 1 << (offset % 8);
+}
+
 RZ_API void rz_bp_traptrace_free(void *ptr) {
 	RzBreakpointTrace *trace = ptr;
 	free(trace->buffer);
@@ -35,34 +45,34 @@ RZ_API void rz_bp_traptrace_enable(RzBreakpoint *bp, int enable) {
 	}
 }
 
+/**
+ * \brief Forget which addresses were hit, or delete all traces if \p hard is set.
+ */
 RZ_API void rz_bp_traptrace_reset(RzBreakpoint *bp, int hard) {
+	if (hard) {
+		rz_list_purge(bp->traces);
+		return;
+	}
 	RzListIter *iter;
 	RzBreakpointTrace *trace;
 	rz_list_foreach (bp->traces, iter, trace) {
-		if (hard) {
-			rz_bp_traptrace_free(trace);
-		} else {
-			memset(trace->bits, 0x00, trace->bitlen);
-		}
-	}
-	if (hard) {
-		// XXX: traces not freed correctly (memleak)
-		bp->traces = rz_list_new();
-		bp->traces->free = rz_bp_traptrace_free;
+		memset(trace->bits, 0x00, trace->bitlen);
 	}
 }
 
 // FIX: efficiency
+/**
+ * \brief Get the first address that was hit in the traces at \p addr, not before \p addr.
+ * \return 0 if there is none
+ */
 RZ_API ut64 rz_bp_traptrace_next(RzBreakpoint *bp, ut64 addr) {
-	int i, delta;
 	RzListIter *iter;
 	RzBreakpointTrace *trace;
 	rz_list_foreach (bp->traces, iter, trace) {
 		if (addr >= trace->addr && addr <= trace->addr_end) {
-			delta = (int)(addr - trace->addr);
-			for (i = delta; i < trace->length; i++) {
-				if (RZ_BIT_CHK(trace->bits, i)) {
-					return addr + i;
+			for (int i = (int)(addr - trace->addr); i < trace->length; i++) {
+				if (is_hit(trace, i)) {
+					return trace->addr + i;
 				}
 			}
 		}
@@ -70,6 +80,25 @@ RZ_API ut64 rz_bp_traptrace_next(RzBreakpoint *bp, ut64 addr) {
 	return 0LL;
 }
 
+/**
+ * \brief Fill \p buf with the breakpoint instructions for the addresses beginning at \p addr.
+ */
+static bool fill_traps(RzBreakpoint *bp, ut64 addr, ut8 *buf, int len) {
+	int done = 0;
+	while (done < len) {
+		const size_t size = rz_bp_get_bytes(bp, addr + done, buf + done, len - done);
+		if (!size) {
+			return false;
+		}
+		done += RZ_MIN(size, len - done);
+	}
+	return true;
+}
+
+/**
+ * \brief Add a trace of the addresses from \p from up to \p to, which is not part of it.
+ * \return false if the original memory or the breakpoint instructions are not available
+ */
 RZ_API int rz_bp_traptrace_add(RzBreakpoint *bp, ut64 from, ut64 to) {
 	RzBreakpointTrace *trace;
 	ut8 *buf, *trap, *bits;
@@ -86,33 +115,16 @@ RZ_API int rz_bp_traptrace_add(RzBreakpoint *bp, ut64 from, ut64 to) {
 	if (len >= ST32_MAX) {
 		return false;
 	}
-	buf = (ut8 *)malloc((int)len);
-	if (!buf) {
-		return false;
+	bitlen = len / 8 + 1;
+	buf = calloc(1, len + 1);
+	trap = calloc(1, len + 4);
+	bits = calloc(1, bitlen);
+	trace = RZ_NEW0(RzBreakpointTrace);
+	if (!buf || !trap || !bits || !trace) {
+		goto error;
 	}
-	trap = (ut8 *)malloc((int)len + 4);
-	if (!trap) {
-		free(buf);
-		return false;
-	}
-	bitlen = (len >> 4) + 1;
-	bits = malloc(bitlen);
-	if (!bits) {
-		free(buf);
-		free(trap);
-		return false;
-	}
-	// TODO: check return value
-	bp->iob.read_at(bp->iob.io, from, buf, len);
-	memset(bits, 0x00, bitlen);
-	rz_bp_get_bytes(bp, from, trap, len);
-
-	trace = RZ_NEW(RzBreakpointTrace);
-	if (!trace) {
-		free(buf);
-		free(trap);
-		free(bits);
-		return false;
+	if (len && (!bp->iob.read_at(bp->iob.io, from, buf, len) || !fill_traps(bp, from, trap, len))) {
+		goto error;
 	}
 	trace->addr = from;
 	trace->addr_end = to;
@@ -120,15 +132,19 @@ RZ_API int rz_bp_traptrace_add(RzBreakpoint *bp, ut64 from, ut64 to) {
 	trace->traps = trap;
 	trace->buffer = buf;
 	trace->length = len;
+	trace->bitlen = bitlen;
 	if (!rz_list_append(bp->traces, trace)) {
-		free(buf);
-		free(trap);
-		free(trace);
-		return false;
+		goto error;
 	}
 	// read a memory, overwrite it as breakpointing area
 	// every time it is hitted, instruction is restored
 	return true;
+error:
+	free(buf);
+	free(trap);
+	free(bits);
+	free(trace);
+	return false;
 }
 
 RZ_API int rz_bp_traptrace_free_at(RzBreakpoint *bp, ut64 from) {
@@ -139,7 +155,6 @@ RZ_API int rz_bp_traptrace_free_at(RzBreakpoint *bp, ut64 from) {
 		if (from >= trace->addr && from <= trace->addr_end) {
 			bp->iob.write_at(bp->iob.io, trace->addr,
 				trace->buffer, trace->length);
-			rz_bp_traptrace_free(trace);
 			rz_list_delete(bp->traces, iter);
 			ret = true;
 		}
@@ -147,33 +162,38 @@ RZ_API int rz_bp_traptrace_free_at(RzBreakpoint *bp, ut64 from) {
 	return ret;
 }
 
+/**
+ * \brief Print all addresses that were hit.
+ */
 RZ_API void rz_bp_traptrace_list(RzBreakpoint *bp) {
-	int i;
 	RzListIter *iter;
 	RzBreakpointTrace *trace;
 	rz_list_foreach (bp->traces, iter, trace) {
-		for (i = 0; i < trace->bitlen; i++) {
-			if (RZ_BIT_CHK(trace->bits, i)) {
-				eprintf("  - 0x%08" PFMT64x "\n", trace->addr + (i << 4));
+		for (int i = 0; i < trace->length; i++) {
+			if (is_hit(trace, i)) {
+				eprintf("  - 0x%08" PFMT64x "\n", trace->addr + i);
 			}
 		}
 	}
 }
 
+/**
+ * \brief Record a hit of the instruction with \p len bytes at \p from.
+ * \return whether it is in a trace, so that the debugger should continue
+ */
 RZ_API int rz_bp_traptrace_at(RzBreakpoint *bp, ut64 from, int len) {
-	int delta;
 	RzListIter *iter;
 	RzBreakpointTrace *trace;
 	rz_list_foreach (bp->traces, iter, trace) {
 		// TODO: do we really need len?
-		if (from >= trace->addr && from + len <= trace->addr_end) {
-			delta = (int)(from - trace->addr);
-			if (RZ_BIT_CHK(trace->bits, delta)) {
+		if (from >= trace->addr && from <= trace->addr_end && (len < 1 || len <= trace->addr_end - from)) {
+			const size_t delta = from - trace->addr;
+			if (is_hit(trace, delta)) {
 				if (trace->traps[delta] == 0x00) {
 					return false; // already traced..debugger should stop
 				}
 			}
-			RZ_BIT_SET(trace->bits, delta);
+			set_hit(trace, delta);
 			return true;
 		}
 	}

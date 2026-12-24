@@ -4,7 +4,8 @@
 /* implementation */
 
 static int iscallret(RzDebug *dbg, ut64 addr) {
-	ut8 buf[32];
+	// The memory before the address may be not readable.
+	ut8 buf[32] = { 0 };
 	if (addr == 0LL || addr == UT64_MAX)
 		return 0;
 	/* check if region is executable */
@@ -22,6 +23,7 @@ static int iscallret(RzDebug *dbg, ut64 addr) {
 			return 1;
 		}
 		/* check for 7-byte CALL indirect (encoded by FF 14 25) */
+		memset(buf, 0, sizeof(buf));
 		(void)dbg->iob.read_at(dbg->iob.io, addr - 7, buf, 7);
 		if (!memcmp(buf, "\xff\x14\x25", 3)) {
 			return 1;
@@ -55,9 +57,9 @@ static int iscallret(RzDebug *dbg, ut64 addr) {
 			return 1;
 		}
 		rz_analysis_op_fini(&op);
-		/* delay slot */
+		/* no delay slot */
 		rz_analysis_op_init(&op);
-		(void)rz_analysis_op(dbg->analysis, &op, addr - 4, buf, 4, RZ_ANALYSIS_OP_MASK_BASIC);
+		(void)rz_analysis_op(dbg->analysis, &op, addr - 4, buf + 4, 4, RZ_ANALYSIS_OP_MASK_BASIC);
 		if (op.type == RZ_ANALYSIS_OP_TYPE_CALL || op.type == RZ_ANALYSIS_OP_TYPE_UCALL) {
 			rz_analysis_op_fini(&op);
 			return 1;
@@ -80,7 +82,10 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_fuzzy(RzDebug *dbg, ut64 at) {
 	RzList *list;
 
 	stacksize = 1024 * 512; // 512KB .. should get the size from the regions if possible
-	stack = malloc(stacksize);
+	stack = calloc(1, stacksize);
+	if (!stack) {
+		return NULL;
+	}
 	if (at == UT64_MAX) {
 		RzRegItem *ri;
 		RzReg *reg = dbg->reg;
@@ -100,7 +105,7 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_fuzzy(RzDebug *dbg, ut64 at) {
 	cursp = oldsp = sp;
 	(void)bio->read_at(bio->io, sp, stack, stacksize);
 	ptr = stack;
-	for (i = 0; i < dbg->btdepth; i++) {
+	for (i = 0; i < dbg->btdepth && ptr + sizeof(ut64) <= stack + stacksize; i++) {
 		p64 = (ut64 *)ptr;
 		p32 = (ut32 *)ptr;
 		p16 = (ut16 *)ptr;
@@ -111,6 +116,7 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_fuzzy(RzDebug *dbg, ut64 at) {
 		default:
 			eprintf("Invalid word size with asm.bits\n");
 			rz_list_free(list);
+			free(stack);
 			return NULL;
 		}
 		if (iscallret(dbg, addr)) {
@@ -126,5 +132,6 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_fuzzy(RzDebug *dbg, ut64 at) {
 		ptr += wordsize;
 		cursp += wordsize;
 	}
+	free(stack);
 	return list;
 }

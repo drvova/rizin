@@ -4,6 +4,8 @@
 #include <rz_util/rz_serialize.h>
 #include <rz_bp.h>
 
+RZ_IPI RZ_BORROW RzBreakpointItem *rz_bp_add_saved(RZ_BORROW RZ_NONNULL RzBreakpoint *bp, ut64 addr, int size, int hw, int perm);
+
 /**
  * \brief serialize and save the breakpoints in a sdb
  *
@@ -128,7 +130,7 @@ static bool bp_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
-		goto heaven;
+		goto beach;
 	}
 	RzBreakpointItem bp_item_temp = { 0 };
 	bp_item_temp.addr = strtoull(sdbkv_key(kv), NULL, 0);
@@ -221,7 +223,9 @@ static bool bp_load_cb(void *user, const SdbKv *kv) {
 				if (index >= RZ_BP_MAXPIDS) {
 					break;
 				}
-				bp_item_temp.pids[index] = (int)pid_child->num.s_value;
+				if (pid_child->type == RZ_JSON_INTEGER) {
+					bp_item_temp.pids[index] = (int)pid_child->num.s_value;
+				}
 				++index;
 			}
 			break;
@@ -245,12 +249,7 @@ static bool bp_load_cb(void *user, const SdbKv *kv) {
 			break;
 	})
 
-	RzBreakpointItem *bp_item = NULL;
-	if (bp_item_temp.hw) {
-		bp_item = rz_bp_add_hw(ctx->bp, bp_item_temp.addr, bp_item_temp.size, bp_item_temp.perm);
-	} else {
-		bp_item = rz_bp_add_sw(ctx->bp, bp_item_temp.addr, bp_item_temp.size, bp_item_temp.perm);
-	}
+	RzBreakpointItem *bp_item = rz_bp_add_saved(ctx->bp, bp_item_temp.addr, bp_item_temp.size, bp_item_temp.hw, bp_item_temp.perm);
 	if (!bp_item) {
 		goto beach;
 	}
@@ -286,7 +285,6 @@ static bool bp_load_cb(void *user, const SdbKv *kv) {
 
 beach:
 	rz_json_free(json);
-heaven:
 	free(json_str);
 	return ret;
 }

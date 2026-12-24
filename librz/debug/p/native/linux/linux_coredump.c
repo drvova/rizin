@@ -8,6 +8,7 @@
 #include <asm/ptrace.h>
 #include "linux_coredump.h"
 #include "linux_ptrace.h"
+#include "../procfs.h"
 
 /* For compatibility */
 #if __x86_64__ || __aarch64__ || (__riscv && __riscv_xlen == 64)
@@ -16,14 +17,14 @@ typedef Elf64_Ehdr elf_hdr_t;
 typedef Elf64_Phdr elf_phdr_t;
 typedef Elf64_Shdr elf_shdr_t;
 typedef Elf64_Nhdr elf_nhdr_t;
-typedef ut32 elf_offset_t;
+typedef ut64 elf_offset_t;
 #elif __i386__ || __arm__ || (__riscv && __riscv_xlen == 32)
 typedef Elf32_auxv_t elf_auxv_t;
 typedef Elf32_Ehdr elf_hdr_t;
 typedef Elf32_Phdr elf_phdr_t;
 typedef Elf32_Shdr elf_shdr_t;
 typedef Elf32_Nhdr elf_nhdr_t;
-typedef ut64 elf_offset_t;
+typedef ut32 elf_offset_t;
 #endif
 
 #define fmt_addr     "%08lx-%08lx"
@@ -33,7 +34,8 @@ typedef ut64 elf_offset_t;
 #define round_up(a)        ((((a) + (4) - (1)) / (4)) * (4))
 #define sizeof_round_up(b) round_up(sizeof(b))
 
-#define NO_STR_SZ 128
+/* More than the registers of any CPU need */
+#define XSTATE_MAX_SIZE 0x10000
 
 static map_file_t mapping_file = { 0, 0 };
 static note_info_t note_info[NT_LENGHT_T];
@@ -42,35 +44,28 @@ static bool is_a_kernel_mapping(const char *name) {
 	return !(name && strcmp(name, "[vdso]") && strcmp(name, "[vsyscall]") && strcmp(name, "[vvar]") && strcmp(name, "[heap]") && strcmp(name, "[vectors]") && strncmp(name, "[stack", strlen("[stack")));
 }
 
-static char *prpsinfo_get_psargs(char *buffer, int len) {
-	char paux[ELF_PRARGSZ];
-	int i, bytes_left;
-	char *p = rz_mem_dup(buffer, len);
-	if (!p) {
-		return NULL;
+/**
+ * \brief Get the arguments of a process as one string.
+ * \param psargs Is filled with the arguments, separated by spaces, and always terminated.
+ * \param size Size of \p psargs.
+ * \param cmdline Content of /proc/<pid>/cmdline. It has no NUL at the end if the process changed its title.
+ * \param len Length of \p cmdline.
+ */
+static void prpsinfo_get_psargs(RZ_OUT char *psargs, size_t size, const char *cmdline, size_t len) {
+	if (len && !cmdline[len - 1]) {
+		len--;
 	}
-	bytes_left = strlen(buffer);
-	buffer = strchr(buffer, '\0');
-	if (!buffer) {
-		free(p);
-		return NULL;
+	len = RZ_MIN(len, size - 1);
+	for (size_t i = 0; i < len; i++) {
+		psargs[i] = cmdline[i] ? cmdline[i] : ' ';
 	}
-
-	for (i = 0; i + bytes_left < len && i + bytes_left < ELF_PRARGSZ - 1; i++) {
-		if (!buffer[i]) {
-			buffer[i] = ' ';
-		}
-		paux[i] = buffer[i];
-	}
-	paux[i] = '\0';
-	strncat(p, paux, len - bytes_left - 1);
-	return p;
+	psargs[len] = '\0';
 }
 
 static prpsinfo_t *linux_get_prpsinfo(RzDebug *dbg, proc_per_process_t *proc_data) {
 	const char *prog_states = "RSDTZW"; /* fs/binfmt_elf.c from kernel */
 	const char *basename = NULL;
-	char *buffer, *pfname = NULL, *ppsargs = NULL, *file = NULL;
+	char *buffer, *file = NULL;
 	prpsinfo_t *p;
 	pid_t mypid;
 	size_t len;
@@ -88,29 +83,19 @@ static prpsinfo_t *linux_get_prpsinfo(RzDebug *dbg, proc_per_process_t *proc_dat
 	buffer = rz_file_slurp(file, &len);
 	if (!buffer) {
 		RZ_LOG_ERROR("buffer NULL\n");
-		goto error;
+		free(p);
+		return NULL;
 	}
-	buffer[len] = 0;
-	pfname = rz_str_dup(buffer);
-	if (!pfname) {
-		goto error;
-	}
-	basename = rz_file_basename(pfname);
+	basename = rz_file_basename(buffer);
 	strncpy(p->pr_fname, basename, sizeof(p->pr_fname) - 1);
 	p->pr_fname[sizeof(p->pr_fname) - 1] = 0;
-	ppsargs = prpsinfo_get_psargs(buffer, (int)len);
-	if (!ppsargs) {
-		goto error;
-	}
-
-	strncpy(p->pr_psargs, ppsargs, sizeof(p->pr_psargs) - 1);
-	p->pr_psargs[sizeof(p->pr_psargs) - 1] = 0;
+	prpsinfo_get_psargs(p->pr_psargs, sizeof(p->pr_psargs), buffer, len);
 	free(buffer);
-	free(ppsargs);
-	free(pfname);
 	p->pr_sname = proc_data->s_name;
 	p->pr_zomb = (p->pr_sname == 'Z') ? 1 : 0;
-	p->pr_state = strchr(prog_states, p->pr_sname) - prog_states;
+	/* A stopped process that is traced has the state 't', which old kernels report as 'T'. */
+	const char *state = strchr(prog_states, p->pr_sname == 't' ? 'T' : p->pr_sname);
+	p->pr_state = state && *state ? state - prog_states : 0;
 	p->pr_ppid = proc_data->ppid;
 	p->pr_pgrp = proc_data->pgrp;
 	p->pr_sid = proc_data->sid;
@@ -119,16 +104,33 @@ static prpsinfo_t *linux_get_prpsinfo(RzDebug *dbg, proc_per_process_t *proc_dat
 	p->pr_uid = proc_data->uid;
 	p->pr_gid = proc_data->gid;
 	return p;
-error:
-	free(p);
-	free(buffer);
-	free(pfname);
-	free(ppsargs);
-	return NULL;
+}
+
+/**
+ * \brief Skip the first fields of /proc/<pid>/stat.
+ * \return The fields after the name of the process, or NULL. The name is in parentheses and can contain any text.
+ */
+static const char *skip_process_name(const char *stat) {
+	const char *end = strrchr(stat, ')');
+	return end ? end + 1 : NULL;
+}
+
+/// Get a set of signals from /proc/<pid>/status.
+static bool get_signal_set(const char *status, const char *field, RZ_OUT ut64 *set) {
+	const char *value = procfs_status_field(status, field);
+	return value && sscanf(value, "%" PFMT64x, set) == 1;
+}
+
+static struct timeval ticks_to_time(ut64 ticks) {
+	const ut64 per_second = sysconf(_SC_CLK_TCK);
+	struct timeval time = {
+		.tv_sec = ticks / per_second,
+		.tv_usec = (ticks % per_second) * 1000000 / per_second,
+	};
+	return time;
 }
 
 static proc_per_thread_t *get_proc_thread_content(int pid, int tid) {
-	char *temp_p_sigpend, *temp_p_sighold, *p_sigpend, *p_sighold;
 	size_t size;
 	char tmpbuf[128];
 	const char *file = rz_strf(tmpbuf, "/proc/%d/task/%d/stat", pid, tid);
@@ -143,19 +145,12 @@ static proc_per_thread_t *get_proc_thread_content(int pid, int tid) {
 		free(buff);
 		return NULL;
 	}
-	{
-		char no_str[NO_STR_SZ + 1];
-		long unsigned int no_lui;
-		int no_num;
-		char no_char;
-		ut32 no_ui;
-		sscanf(buff, "%d %" RZ_STR_DEF(NO_STR_SZ) "s %c %d %d %d %d %d %u %lu %lu %lu %lu"
-							  "%" PFMT64x " %" PFMT64x " %ld %lu",
-			&no_num, no_str, &no_char, &no_num, &no_num, &no_num,
-			&no_num, &no_num, &no_ui, &no_lui, &no_lui, &no_lui,
-			&no_lui, &t->utime, &t->stime, &t->cutime, &t->cstime);
-		free(buff);
+	const char *fields = skip_process_name(buff);
+	if (fields) {
+		sscanf(fields, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %" PFMT64u " %" PFMT64u " %ld %ld",
+			&t->utime, &t->stime, &t->cutime, &t->cstime);
 	}
+	free(buff);
 
 	/* /proc/[pid]/status for uid, gid, sigpend and sighold */
 	file = rz_strf(tmpbuf, "/proc/%d/task/%d/status", pid, tid);
@@ -165,31 +160,11 @@ static proc_per_thread_t *get_proc_thread_content(int pid, int tid) {
 		return NULL;
 	}
 
-	temp_p_sigpend = strstr(buff, "SigPnd");
-	temp_p_sighold = strstr(buff, "SigBlk");
-	if (!temp_p_sigpend || !temp_p_sighold) {
+	if (!get_signal_set(buff, "SigPnd:", &t->sigpend) || !get_signal_set(buff, "SigBlk:", &t->sighold)) {
 		free(buff);
 		free(t);
 		return NULL;
 	}
-	while (!isdigit((ut8)*temp_p_sigpend++)) {
-		// empty body
-	}
-	p_sigpend = temp_p_sigpend - 1;
-	while (isdigit((ut8)*temp_p_sigpend++)) {
-		// empty body
-	}
-	p_sigpend[temp_p_sigpend - p_sigpend - 1] = '\0';
-	while (!isdigit((ut8)*temp_p_sighold++)) {
-		// empty body
-	}
-	p_sighold = temp_p_sighold - 1;
-	while (isdigit((ut8)*temp_p_sighold++)) {
-		// empty body
-	}
-	p_sighold[temp_p_sighold - p_sighold - 1] = '\0';
-	t->sigpend = atoi(p_sigpend);
-	t->sighold = atoi(p_sighold);
 	free(buff);
 	return t;
 }
@@ -213,14 +188,10 @@ static prstatus_t *linux_get_prstatus(RzDebug *dbg, int pid, int tid, proc_conte
 	p->pr_sid = proc_data->per_process->sid;
 	p->pr_sigpend = proc_data->per_thread->sigpend;
 	p->pr_sighold = proc_data->per_thread->sighold;
-	p->pr_utime.tv_sec = proc_data->per_thread->utime / 1000;
-	p->pr_utime.tv_usec = (proc_data->per_thread->utime % 1000) / 1000;
-	p->pr_stime.tv_sec = proc_data->per_thread->stime / 1000;
-	p->pr_stime.tv_usec = (proc_data->per_thread->stime % 1000) / 1000;
-	p->pr_cutime.tv_sec = proc_data->per_thread->cutime / 1000;
-	p->pr_cutime.tv_usec = (proc_data->per_thread->cutime % 1000) / 1000;
-	p->pr_cstime.tv_sec = proc_data->per_thread->cstime / 1000;
-	p->pr_cstime.tv_usec = (proc_data->per_thread->cstime % 1000) / 1000;
+	p->pr_utime = ticks_to_time(proc_data->per_thread->utime);
+	p->pr_stime = ticks_to_time(proc_data->per_thread->stime);
+	p->pr_cutime = ticks_to_time(proc_data->per_thread->cutime);
+	p->pr_cstime = ticks_to_time(proc_data->per_thread->cstime);
 
 #if __aarch64__
 	if (rz_debug_ptrace(dbg, PTRACE_GETREGSET, tid, (void *)NT_PRSTATUS, &regs) < 0) {
@@ -278,14 +249,8 @@ static siginfo_t *linux_get_siginfo(RzDebug *dbg, int pid) {
 	return siginfo;
 }
 
-static bool has_map_deleted_part(char *name) {
-	if (name) {
-		const char deleted_str[] = "(deleted)";
-		int len_name = strlen(name);
-		int len_suffx = strlen(deleted_str);
-		return !strncmp(name + len_name - len_suffx, deleted_str, len_suffx);
-	}
-	return false;
+static bool has_map_deleted_part(const char *name) {
+	return name && rz_str_endswith(name, "(deleted)");
 }
 
 static bool get_anonymous_value(char *keyw) {
@@ -385,7 +350,7 @@ static bool dump_this_map(char *buff_smaps, linux_map_entry_t *entry, ut8 filter
 			goto beach;
 		}
 
-		if (perms & !entry->shared) {
+		if (!entry->shared) {
 			if ((filter_flags & MAP_ANON_PRIV) && entry->anonymous) {
 				goto beach;
 			}
@@ -394,7 +359,7 @@ static bool dump_this_map(char *buff_smaps, linux_map_entry_t *entry, ut8 filter
 			}
 		}
 
-		if (perms & entry->shared) {
+		if (entry->shared) {
 			if (filter_flags & MAP_ANON_SHR) {
 				goto beach;
 			}
@@ -485,6 +450,7 @@ static void clean_maps(linux_map_entry_t *h) {
 	while (p) {
 		aux = p;
 		p = p->n;
+		free(aux->name);
 		free(aux);
 	}
 }
@@ -493,9 +459,12 @@ static linux_map_entry_t *linux_get_mapped_files(RzDebug *dbg, ut8 filter_flags)
 	linux_map_entry_t *me_head = NULL, *me_tail = NULL;
 	RzListIter *iter;
 	RzDebugMap *map;
-	bool is_anonymous = false, is_deleted = false, ret = 0;
+	bool is_anonymous = false, ret = 0;
 	char *file = NULL, *buff_maps = NULL, *buff_smaps = NULL;
 	size_t size_file = 0;
+
+	/* It still has the values of the last core dump. */
+	mapping_file.count = mapping_file.size = 0;
 
 	file = rz_str_newf("/proc/%d/smaps", dbg->pid);
 	buff_smaps = rz_file_slurp(file, &size_file);
@@ -520,6 +489,7 @@ static linux_map_entry_t *linux_get_mapped_files(RzDebug *dbg, ut8 filter_flags)
 		if (!pmentry) {
 			goto error;
 		}
+		bool is_deleted = false;
 		pmentry->start_addr = map->addr;
 		pmentry->end_addr = map->addr_end;
 		pmentry->offset = map->offset;
@@ -540,7 +510,8 @@ static linux_map_entry_t *linux_get_mapped_files(RzDebug *dbg, ut8 filter_flags)
 			}
 			pmentry->anonymous = is_anonymous;
 		}
-		if (pmentry->name && !pmentry->kernel_mapping && !is_deleted) {
+		/* Names like [vvar_vclock] and [anon:name] are not files. */
+		if (pmentry->name && *pmentry->name != '[' && !pmentry->kernel_mapping && !is_deleted) {
 			pmentry->file_backed = true;
 		}
 		pmentry->dumpeable = dump_this_map(buff_smaps, pmentry, filter_flags);
@@ -779,18 +750,18 @@ static bool dump_elf_map_content(RzDebug *dbg, RzBuffer *dest, linux_map_entry_t
 			continue;
 		}
 		size = p->end_addr - p->start_addr;
-		map_content = malloc(size);
+		map_content = calloc(1, size);
 		if (!map_content) {
 			return false;
 		}
 		ret = dbg->iob.read_at(dbg->iob.io, p->start_addr, map_content, size);
 		if (!ret) {
 			RZ_LOG_ERROR("Problems reading %" PFMTSZd " bytes at %" PFMT64x "\n", size, (ut64)p->start_addr);
-		} else {
-			ret = rz_buf_append_bytes(dest, (const ut8 *)map_content, size);
-			if (!ret) {
-				RZ_LOG_ERROR("rz_buf_append_bytes - failed\n");
-			}
+		}
+		/* Append it in any case, because the program headers have the offsets of the maps that follow. */
+		ret = rz_buf_append_bytes(dest, (const ut8 *)map_content, size);
+		if (!ret) {
+			RZ_LOG_ERROR("rz_buf_append_bytes - failed\n");
 		}
 		free(map_content);
 	}
@@ -800,8 +771,7 @@ static bool dump_elf_map_content(RzDebug *dbg, RzBuffer *dest, linux_map_entry_t
 
 static proc_per_process_t *get_proc_process_content(RzDebug *dbg) {
 	proc_per_process_t *p;
-	char *temp_p_uid, *temp_p_gid, *p_uid, *p_gid;
-	ut16 filter_flags, default_filter_flags = 0x33;
+	ut16 filter_flags = 0x33; /* the default of the kernel */
 	char *buff;
 	char tmpbuf[128];
 	const char *file = rz_strf(tmpbuf, "/proc/%d/stat", dbg->pid);
@@ -820,19 +790,12 @@ static proc_per_process_t *get_proc_process_content(RzDebug *dbg) {
 
 	/* /proc/[pid]/stat */
 	/* we only need few fields which are process-wide */
-	{
-		char no_str[NO_STR_SZ + 1];
-		long unsigned int no_lui;
-		long int no_li;
-		int no_num;
-		sscanf(buff, "%d %" RZ_STR_DEF(NO_STR_SZ) "s %c %d %d %d %d %d %u %lu %lu %lu %lu"
-							  "%lu %lu %ld %ld %ld %ld %ld",
-			&p->pid, no_str, &p->s_name, &p->ppid, &p->pgrp, &no_num,
-			&no_num, &p->sid, &p->flag, &no_lui, &no_lui, &no_lui,
-			&no_lui, &no_lui, &no_lui, &no_li, &no_li,
-			&no_li, &p->nice, &p->num_threads);
-		free(buff);
+	const char *fields = skip_process_name(buff);
+	if (fields) {
+		sscanf(fields, " %c %d %d %d %*d %*d %u %*u %*u %*u %*u %*u %*u %*d %*d %*d %ld %ld",
+			&p->s_name, &p->ppid, &p->pgrp, &p->sid, &p->flag, &p->nice, &p->num_threads);
 	}
+	free(buff);
 	if (!p->num_threads || p->num_threads < 1) {
 		free(p);
 		RZ_LOG_WARN("number of threads is < 1\n");
@@ -844,37 +807,10 @@ static proc_per_process_t *get_proc_process_content(RzDebug *dbg) {
 		free(p);
 		return NULL;
 	}
-	temp_p_uid = strstr(buff, "Uid:");
-	temp_p_gid = strstr(buff, "Gid:");
-	/* Uid */
-	if (temp_p_uid) {
-		while (!isdigit((ut8)*temp_p_uid++)) {
-			// empty body
-		}
-		p_uid = temp_p_uid - 1;
-		while (isdigit((ut8)*temp_p_uid++)) {
-			// empty body
-		}
-		p_uid[temp_p_uid - p_uid - 1] = '\0';
-	} else {
-		p_uid = NULL;
-	}
-	p->uid = p_uid ? atoi(p_uid) : 0;
-
-	/* Gid */
-	if (temp_p_gid) {
-		while (!isdigit((ut8)*temp_p_gid++)) {
-			// empty body
-		}
-		p_gid = temp_p_gid - 1;
-		while (isdigit((ut8)*temp_p_gid++)) {
-			// empty body
-		}
-		p_gid[temp_p_gid - p_gid - 1] = '\0';
-	} else {
-		p_gid = NULL;
-	}
-	p->gid = p_gid ? atoi(p_gid) : 0;
+	const char *id = procfs_status_field(buff, "Uid:");
+	p->uid = id ? atoi(id) : 0;
+	id = procfs_status_field(buff, "Gid:");
+	p->gid = id ? atoi(id) : 0;
 
 	free(buff);
 	/* Check the coredump_filter value if we have*/
@@ -882,18 +818,19 @@ static proc_per_process_t *get_proc_process_content(RzDebug *dbg) {
 	buff = rz_file_slurp(file, &size);
 	if (buff) {
 		sscanf(buff, "%hx", &filter_flags);
-		p->coredump_filter = filter_flags;
 		free(buff);
-	} else {
-		/* Old kernels do not have coredump_filter, so just take the default one */
-		p->coredump_filter = default_filter_flags;
 	}
+	/* Old kernels do not have coredump_filter, so just take the default one */
+	p->coredump_filter = filter_flags;
 	return p;
 }
 
 static void may_clean_all(elf_proc_note_t *elf_proc_note, proc_content_t *proc_data, elf_hdr_t *elf_hdr) {
 	RZ_FREE(elf_proc_note->prpsinfo);
-	RZ_FREE(elf_proc_note->auxv);
+	if (elf_proc_note->auxv) {
+		free(elf_proc_note->auxv->data);
+		RZ_FREE(elf_proc_note->auxv);
+	}
 	clean_maps(elf_proc_note->maps);
 	free(elf_proc_note);
 	RZ_FREE(proc_data->per_thread);
@@ -1047,60 +984,33 @@ void write_note_hdr(note_type_t type, ut8 **note_data) {
 	*note_data += size_note_hdr;
 }
 
-static int *get_unique_thread_id(RzDebug *dbg, int n_threads) {
-	RzListIter *it;
-	RzList *list;
-	RzDebugPid *th;
-	int *thread_id = NULL;
-	int i = 0;
-	bool found = false;
-
-	if (dbg->cur) {
-		list = dbg->cur->threads(dbg, dbg->pid);
-		if (!list) {
-			return NULL;
-		}
-		thread_id = calloc(sizeof(int), n_threads);
-		if (!thread_id) {
-			return NULL; /* free list */
-		}
+/**
+ * \brief Get the ids of the threads.
+ * \param n_threads Is set to the number of threads. There can be more than /proc/<pid>/stat said before.
+ *
+ * The callback of the plugin attaches to all threads. They stay under the control of the debugger.
+ */
+static RZ_OWN int *get_thread_ids(RzDebug *dbg, RZ_OUT int *n_threads) {
+	if (!dbg->cur) {
+		return NULL;
+	}
+	RzList *list = dbg->cur->threads(dbg, dbg->pid);
+	if (!list) {
+		return NULL;
+	}
+	int *thread_id = RZ_NEWS0(int, rz_list_length(list) + 1);
+	if (thread_id) {
+		RzListIter *it;
+		RzDebugPid *th;
+		*n_threads = 0;
 		rz_list_foreach (list, it, th) {
 			if (th->pid) {
-				int j;
-				for (j = 0; j < i && !found; j++) {
-					if (th->pid == thread_id[j]) {
-						found = true;
-						break;
-					}
-				}
-				if (!found) {
-					/* Adding to array and attaching to thread */
-					thread_id[i] = th->pid;
-					/* The main thread is already being traced */
-					if (th->pid != dbg->pid) {
-						if (rz_debug_ptrace(dbg, PTRACE_ATTACH, thread_id[i], 0, 0) < 0) {
-							perror("Could not attach to thread");
-						}
-					}
-					i++;
-				}
-				found = false;
+				thread_id[(*n_threads)++] = th->pid;
 			}
 		}
-		free(list);
 	}
+	rz_list_free(list);
 	return thread_id;
-}
-
-void detach_threads(RzDebug *dbg, int *thread_id, int n_threads) {
-	int i;
-	for (i = 0; i < n_threads; i++) {
-		if (dbg->pid != thread_id[i]) {
-			if (rz_debug_ptrace(dbg, PTRACE_DETACH, thread_id[i], 0, 0) < 0) {
-				perror("PTRACE_DETACH");
-			}
-		}
-	}
 }
 
 static ut8 *build_note_section(RzDebug *dbg, elf_proc_note_t *elf_proc_note, proc_content_t *proc_data, size_t *section_size) {
@@ -1123,7 +1033,7 @@ static ut8 *build_note_section(RzDebug *dbg, elf_proc_note_t *elf_proc_note, pro
 		return NULL;
 	}
 
-	thread_id = get_unique_thread_id(dbg, elf_proc_note->n_threads);
+	thread_id = get_thread_ids(dbg, &elf_proc_note->n_threads);
 	if (!thread_id) {
 		free(maps_data);
 		return NULL;
@@ -1280,7 +1190,7 @@ static ut8 *build_note_section(RzDebug *dbg, elf_proc_note_t *elf_proc_note, pro
 			write_note_hdr(type, &note_data);
 			memcpy(note_data, note_info[type].name, note_info[type].size_name);
 			note_data += note_info[type].size_name;
-			memcpy(note_data, elf_proc_note->thread_note->fp_regset, note_info[type].size);
+			memcpy(note_data, elf_proc_note->thread_note->siginfo, note_info[type].size);
 			note_data += note_info[type].size_roundedup;
 
 #if __arm__ || __aarch64__
@@ -1326,7 +1236,6 @@ static ut8 *build_note_section(RzDebug *dbg, elf_proc_note_t *elf_proc_note, pro
 	memcpy(note_data, maps_data, note_info[type].size);
 	note_data += note_info[type].size_roundedup;
 
-	detach_threads(dbg, thread_id, elf_proc_note->n_threads);
 	free(thread_id);
 	free(maps_data);
 	return pnote_data;
@@ -1343,6 +1252,7 @@ fail:
 #elif __arm__ || __aarch64__
 		free(elf_proc_note->thread_note->arm_vfp_data);
 #endif
+		free(elf_proc_note->thread_note);
 	}
 	free(pnote_data);
 	free(maps_data);
@@ -1351,33 +1261,25 @@ fail:
 }
 
 #if __i386__ || __x86_64__
+/**
+ * \brief Get the size of the extended state of a thread. It depends on the CPU and on the kernel.
+ * \return 0 if there is no such state.
+ */
 static int get_xsave_size(RzDebug *dbg, int pid) {
 #ifdef PTRACE_GETREGSET
-	struct iovec local;
-	unsigned long xstate_hdr[XSTATE_HDR_SIZE / sizeof(unsigned long)];
-	unsigned long xcr0;
-
-	/*We request with NT_X86_XSTATE. Maybe our PC does not have xsave flag. In that case errno would be -ENODEV.
-	We could also check this by cpuid instruction https://en.wikipedia.org/wiki/CPUID#EAX.3D1:_Processor_Info_and_Feature_Bits*/
-	local.iov_base = xstate_hdr;
-	local.iov_len = sizeof(xstate_hdr);
-	if (rz_debug_ptrace_get_x86_xstate(dbg, pid, &local) < 0) {
+	ut8 *xstate = malloc(XSTATE_MAX_SIZE);
+	if (!xstate) {
 		return 0;
 	}
-
-	xcr0 = xstate_hdr[XCR0_OFFSET / sizeof(unsigned long)];
-	switch (xcr0) {
-	case XSTATE_SSE_MASK:
-		return XSTATE_SSE_SIZE;
-	case XSTATE_AVX_MASK:
-		return XSTATE_AVX_SIZE;
-	case XSTATE_MPX_MASK:
-		return XSTATE_MPX_SIZE;
-	case XSTATE_AVX512_MASK:
-		return XSTATE_FULL_SIZE;
-	default:
-		return 0;
-	}
+	/* We request with NT_X86_XSTATE. Maybe our PC does not have xsave flag. In that case errno would be -ENODEV.
+	   The kernel sets the length to the size of the state. */
+	struct iovec local = {
+		.iov_base = xstate,
+		.iov_len = XSTATE_MAX_SIZE,
+	};
+	long ret = rz_debug_ptrace_get_x86_xstate(dbg, pid, &local);
+	free(xstate);
+	return ret < 0 ? 0 : local.iov_len;
 #else
 	return 0;
 #endif
@@ -1479,7 +1381,7 @@ bool linux_generate_corefile(RzDebug *dbg, RzBuffer *dest) {
 	bool error = false;
 	size_t note_section_size, maps_size = 0;
 	int n_segments;
-	ut32 hdr_size;
+	size_t hdr_size;
 	elf_offset_t offset = 0;
 
 	elf_proc_note = RZ_NEW0(elf_proc_note_t);
@@ -1533,18 +1435,19 @@ bool linux_generate_corefile(RzDebug *dbg, RzBuffer *dest) {
 		goto cleanup;
 	}
 
-	hdr_size = (proc_data->per_process->coredump_filter & MAP_ELF_HDR) ? elf_hdr->e_ehsize : 0;
-	if (hdr_size) {
-		if (elf_hdr->e_phnum == PN_XNUM) {
-			elf_offset_t offset_shdr;
-			/* Since extra section header must be placed at the end,
-				we need to compute the total size to known at which position should be written */
-			offset_shdr = hdr_size + (elf_hdr->e_phnum * elf_hdr->e_phentsize) + note_section_size + maps_size;
-			shdr_pxnum = get_extra_sectionhdr(elf_hdr, offset_shdr, n_segments);
+	/* The header is always there. MAP_ELF_HDR in the filter is about the first page of mapped ELF files. */
+	hdr_size = elf_hdr->e_ehsize + (size_t)(n_segments + 1) * elf_hdr->e_phentsize;
+	if (elf_hdr->e_phnum == PN_XNUM) {
+		/* Since extra section header must be placed at the end,
+			we need to compute the total size to known at which position should be written */
+		shdr_pxnum = get_extra_sectionhdr(elf_hdr, hdr_size + note_section_size + maps_size, n_segments);
+		if (!shdr_pxnum) {
+			error = true;
+			goto cleanup;
 		}
-		(void)dump_elf_header(dest, elf_hdr);
 	}
-	offset = hdr_size + (elf_hdr->e_phnum * elf_hdr->e_phentsize);
+	(void)dump_elf_header(dest, elf_hdr);
+	offset = hdr_size;
 
 	/* Write to file */
 	(void)dump_elf_pheaders(dest, elf_proc_note->maps, &offset, note_section_size);

@@ -15,6 +15,12 @@
 #include <rz_debug.h>
 #include <limits.h>
 
+#ifdef __GLIBC__
+#define HAVE_YMM 1
+#else
+#define HAVE_YMM 0
+#endif
+
 struct user_regs_struct_x86_64 {
 	ut64 r15;
 	ut64 r14;
@@ -175,7 +181,7 @@ bool linux_set_options(RzDebug *dbg, int pid);
 int linux_step(RzDebug *dbg);
 RzDebugReasonType linux_ptrace_event(RzDebug *dbg, int pid, int status, bool dowait);
 int linux_attach(RzDebug *dbg, int pid);
-bool linux_attach_new_process(RzDebug *dbg, int pid);
+RZ_API bool linux_attach_new_process(RzDebug *dbg, int pid);
 RzDebugInfo *linux_info(RzDebug *dbg, const char *arg);
 RzList /*<RzDebugPid *>*/ *linux_pid_list(int pid, RzList /*<RzDebugPid *>*/ *list);
 RzList /*<RzDebugPid *>*/ *linux_thread_list(RzDebug *dbg, int pid, RzList /*<RzDebugPid *>*/ *list);

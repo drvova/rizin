@@ -196,6 +196,7 @@ void winkd_kdctx_free(RZ_OWN KdCtx **ctx) {
 	rz_th_lock_free((*ctx)->dontmix);
 	winkd_ctx_fini(&(*ctx)->windctx);
 	free((*ctx)->kernel_module.name);
+	free((*ctx)->context_cache);
 	RZ_FREE(*ctx);
 }
 
@@ -255,6 +256,20 @@ static inline bool load_symbol_path_is_valid(kd_packet_t *pkt) {
 		(stc->load_symbols.pathsize < pkt->length - (rz_offsetof(kd_stc_64, load_symbols.unload) + sizeof(stc->load_symbols.unload)));
 }
 
+static bool state_change_is_complete(const kd_packet_t *pkt) {
+	const kd_stc_64 *stc = PKT_STC(pkt);
+	size_t size = rz_offsetof(kd_stc_64, exception);
+	if (pkt->length < size) {
+		return false;
+	}
+	if (stc->state == DbgKdExceptionStateChange) {
+		size += sizeof(stc->exception);
+	} else if (stc->state == DbgKdLoadSymbolsStateChange) {
+		size += sizeof(stc->load_symbols);
+	}
+	return pkt->length >= size;
+}
+
 int winkd_wait_packet(RZ_BORROW RZ_NONNULL KdCtx *ctx, const ut32 type, RZ_NULLABLE RZ_OUT kd_packet_t **p) {
 	kd_packet_t *pkt = NULL;
 	int ret;
@@ -272,7 +287,8 @@ int winkd_wait_packet(RZ_BORROW RZ_NONNULL KdCtx *ctx, const ut32 type, RZ_NULLA
 		}
 		RZ_LOG_DEBUG("=== Received Packet ===\n");
 		RZ_LOG_DEBUG("PACKET ID : 0x%x\n", pkt->id);
-		is_repeated_packet = ctx->last_received_id == pkt->id;
+		// A control packet has the id of another packet, or the initial one
+		is_repeated_packet = pkt->leader == KD_PACKET_DATA && ctx->last_received_id == pkt->id;
 		if (is_repeated_packet) {
 			RZ_LOG_DEBUG("Repeated packet, skipping\n");
 		} else if (pkt->leader == KD_PACKET_DATA) {
@@ -288,6 +304,11 @@ int winkd_wait_packet(RZ_BORROW RZ_NONNULL KdCtx *ctx, const ut32 type, RZ_NULLA
 		RZ_LOG_DEBUG("We were not waiting for this: %02x Expected: %02x\n", pkt->type, type);
 	}
 	if (pkt->leader == KD_PACKET_DATA && pkt->type == KD_PACKET_TYPE_STATE_CHANGE64) {
+		if (!state_change_is_complete(pkt)) {
+			RZ_LOG_DEBUG("Got too small of a packet: %u bytes\n", pkt->length);
+			free(pkt);
+			return KD_E_MALFORMED;
+		}
 		RZ_LOG_VERBOSE("Got STATE_CHANGE64 packet\n");
 		kd_stc_64 *stc = PKT_STC(pkt);
 		if (stc->state == DbgKdExceptionStateChange) {
@@ -1272,7 +1293,6 @@ int winkd_read_reg(RZ_BORROW RZ_NONNULL KdCtx *ctx, RZ_BORROW RZ_NONNULL RZ_OUT 
 	kd_req_t *rr = PKT_REQ(pkt);
 	const size_t context_rq_sz = pkt->length - sizeof(kd_req_t);
 	memcpy(buf, rr->data, RZ_MIN(size, context_rq_sz));
-	free(pkt);
 
 	if (context_rq_sz > ctx->context_cache_size || !ctx->context_cache) {
 		void *tmp = realloc(ctx->context_cache, context_rq_sz);
@@ -1281,12 +1301,14 @@ int winkd_read_reg(RZ_BORROW RZ_NONNULL KdCtx *ctx, RZ_BORROW RZ_NONNULL RZ_OUT 
 			ctx->context_cache = NULL;
 			ctx->context_cache_size = 0;
 			ctx->context_cache_valid = false;
+			free(pkt);
 			return 0;
 		}
 		ctx->context_cache = tmp;
 		ctx->context_cache_size = context_rq_sz;
 	}
 	memcpy(ctx->context_cache, rr->data, context_rq_sz);
+	free(pkt);
 	ctx->context_cache_valid = true;
 	ctx->context_cache_valid = context_rq_sz;
 	return context_rq_sz;

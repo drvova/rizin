@@ -52,6 +52,10 @@ RZ_API bool rz_debug_trace_ins_before(RzDebug *dbg) {
 	RzAnalysisValue *val;
 	ut8 buf_pc[32];
 
+	// Still there if the last step failed. It must not be recorded for this one.
+	rz_analysis_op_free(dbg->cur_op);
+	dbg->cur_op = NULL;
+
 	// Analyze current instruction
 	ut64 pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
 	if (!dbg->iob.read_at) {
@@ -187,7 +191,7 @@ RZ_API bool rz_debug_trace_ins_after(RZ_NONNULL RzDebug *dbg) {
  * something happened at the given pc that we need to trace
  */
 RZ_API int rz_debug_trace_pc(RzDebug *dbg, ut64 pc) {
-	ut8 buf[32];
+	ut8 buf[32] = { 0 };
 	RzAnalysisOp op = { 0 };
 	if (!dbg->iob.is_valid_offset(dbg->iob.io, pc, 0)) {
 		RZ_LOG_ERROR("trace_pc: cannot read memory at 0x%" PFMT64x "\n", pc);
@@ -298,8 +302,6 @@ RZ_API void rz_debug_trace_reset(RzDebug *dbg) {
 	rz_list_purge(t->traces);
 	ht_sp_free(t->ht);
 	t->ht = ht_sp_new(HT_STR_DUP, NULL, NULL);
-	t->traces = rz_list_new();
-	t->traces->free = free;
 }
 
 RZ_API RZ_OWN RzDbgListInfo *rz_debug_listinfo_new(RZ_NULLABLE const char *name, RzInterval pitv, RzInterval vitv, int perm, RZ_NULLABLE const char *extra) {

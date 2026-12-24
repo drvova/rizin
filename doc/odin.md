@@ -29,6 +29,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
 | `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
 | `rz_crypto` | [librz/crypto/odin](../librz/crypto/odin) | all; AES comes from nettle |
+| `rz_debug` | [librz/debug/odin](../librz/debug/odin) | all except the files below |
 | `rz_demangler` | [librz/demangler/odin](../librz/demangler/odin) | all |
 | `rz_diff` | [librz/diff/odin](../librz/diff/odin) | all |
 | `rz_egg` | [librz/egg/odin](../librz/egg/odin) | all |
@@ -47,7 +48,11 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | `rz_syscall` | [librz/syscall/odin](../librz/syscall/odin) | all |
 | `rz_type` | [librz/type/odin](../librz/type/odin) | all; tree-sitter and the grammar come from `subprojects` |
 
-No other library has been started. This is about 20% of the C code in `librz` and
+The program `rz-test` is ported as well, in
+[binrz/rz-test/odin](../binrz/rz-test/odin). The other programs in `binrz` only
+call `rz_main`.
+
+No other library has been started. This is about 22% of the C code in `librz` and
 `binrz`. The files `<library>_plugins.c` with the table of the configured plugins
 belong to the Odin build. `il_opcodes_long_double.c` has the only function of
 `rz_il` which takes a `long double`. These files of `rz_util` stay in C:
@@ -60,6 +65,14 @@ belong to the Odin build. `il_opcodes_long_double.c` has the only function of
 * Alternatives to `big.c`: `big-gmp.c`, `big-ssl.c`
 * Code for Windows: `w32-sys.c`
 * Code for tools of the build machine: `num/native_shim.c`, `sdb/src/main.c`
+
+These files of `rz_debug` stay in C:
+
+* The native debugger for other CPUs than x86-64 and other systems than Linux,
+  in `p/native`. Other CPUs use its C files together with the Odin version.
+* The register profiles `p/native/reg/linux-x64.h` and `linux-x64-32.h`, which
+  both versions use
+* Code for Windows: `p/debug_windbg.c`
 
 The C version of a ported module stays until `use_odin` can become the default
 on every supported platform. Until then, fix bugs in both versions.

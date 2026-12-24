@@ -4,7 +4,7 @@
 #ifndef __WINDOWS__
 static RzList /*<RzDebugFrame *>*/ *backtrace_x86_64(RzDebug *dbg, ut64 at) {
 	int i;
-	ut8 buf[8];
+	ut8 buf[8] = { 0 };
 	RzDebugFrame *frame;
 	ut64 ptr, ebp2;
 	ut64 _rip, _rsp, _rbp = 0;
@@ -40,6 +40,9 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_x86_64(RzDebug *dbg, ut64 at) {
 	}
 
 	for (i = 1; i < dbg->btdepth; i++) {
+		// The chain ends at memory that is not readable.
+		ebp2 = UT64_MAX;
+		ptr = 0;
 		// TODO: make those two reads in a shot
 		bio->read_at(bio->io, _rbp, (ut8 *)&ebp2, 8);
 		if (ebp2 == UT64_MAX)
@@ -60,9 +63,9 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_x86_64(RzDebug *dbg, ut64 at) {
 // XXX: Do this work correctly?
 static RzList /*<RzDebugFrame *>*/ *backtrace_x86_64_analysis(RzDebug *dbg, ut64 at) {
 	int i;
-	ut8 buf[8];
+	ut8 buf[8] = { 0 };
 	RzDebugFrame *frame;
-	ut64 ptr, ebp2 = UT64_MAX;
+	ut64 ptr, ebp2;
 	ut64 _rip, _rbp;
 	RzList *list;
 	RzReg *reg = dbg->reg;
@@ -93,6 +96,9 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_x86_64_analysis(RzDebug *dbg, ut64
 	}
 
 	for (i = 1; i < dbg->btdepth; i++) {
+		// The chain ends at memory that is not readable.
+		ebp2 = UT64_MAX;
+		ptr = 0;
 		// TODO: make those two reads in a shot
 		bio->read_at(bio->io, _rbp, (ut8 *)&ebp2, 8);
 		if (ebp2 == UT64_MAX)

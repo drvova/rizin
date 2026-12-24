@@ -231,10 +231,118 @@ static bool test_session_load_malformed(void) {
 	mu_end;
 }
 
+static bool test_session_load_wrong_type(void) {
+	RzDebugSession *s = rz_debug_session_new();
+	Sdb *db = sdb_new0();
+	sdb_set(sdb_ns(db, "registers", true), "0x0", "{\"cnum\":[1,2]}");
+	Sdb *memory_sdb = sdb_ns(db, "memory", true);
+	sdb_set(memory_sdb, "0x0", "{\"cnum\":[1,2]}");
+	sdb_set(memory_sdb, "0x10", "[1,{\"cnum\":2},{\"cnum\":3,\"data\":4}]");
+	// The same address again
+	sdb_set(memory_sdb, "16", "[{\"cnum\":3,\"data\":4}]");
+	Sdb *checkpoints_sdb = sdb_ns(db, "checkpoints", true);
+	sdb_set(checkpoints_sdb, "0x0", "[1,2]");
+	sdb_set(checkpoints_sdb, "0x1", "{\"registers\":["
+					"{\"arena\":1,\"bytes\":\"AQE=\",\"size\":2},"
+					"{\"arena\":1,\"bytes\":\"AgI=\",\"size\":2}]}");
+	rz_debug_session_deserialize(s, db);
+	mu_assert_eq(ht_up_size(s->registers), 0, "registers");
+	mu_assert_eq(ht_up_size(s->memory), 1, "memory");
+	RzVector *changes = ht_up_find(s->memory, 0x10, NULL);
+	mu_assert_notnull(changes, "address");
+	mu_assert_eq(rz_vector_len(changes), 1, "complete changes");
+	mu_assert_eq(s->checkpoints->len, 1, "checkpoints");
+	RzDebugCheckpoint *chkpt = rz_vector_index_ptr(s->checkpoints, 0);
+	mu_assert_eq(chkpt->arena[1]->bytes[0], 2, "the last arena of a type is used");
+	sdb_free(db);
+	rz_debug_session_free(s);
+	mu_end;
+}
+
+/// Adds a checkpoint without snapshots, the first arena has the byte \p cnum
+static void add_checkpoint(RzDebugSession *s, int cnum) {
+	RzDebugCheckpoint checkpoint = { .cnum = cnum };
+	for (size_t i = 0; i < RZ_REG_TYPE_LAST; i++) {
+		// Some architectures have no registers of a type
+		checkpoint.arena[i] = rz_reg_arena_new(i ? 0 : 1);
+	}
+	checkpoint.arena[0]->bytes[0] = cnum;
+	checkpoint.snaps = rz_list_newf((RzListFree)rz_debug_snap_free);
+	rz_vector_push(s->checkpoints, &checkpoint);
+}
+
+static bool test_session_load_checkpoints(void) {
+	const int count = 40;
+	RzDebugSession *s = rz_debug_session_new();
+	for (int i = 0; i < count; i++) {
+		add_checkpoint(s, i * 3);
+	}
+	Sdb *db = sdb_new0();
+	rz_debug_session_serialize(s, db);
+	RzDebugSession *loaded = rz_debug_session_new();
+	rz_debug_session_deserialize(loaded, db);
+	mu_assert_eq(loaded->checkpoints->len, count, "checkpoints");
+	for (int i = 0; i < count; i++) {
+		RzDebugCheckpoint *chkpt = rz_vector_index_ptr(loaded->checkpoints, i);
+		mu_assert_eq(chkpt->cnum, i * 3, "sorted, as the search for a checkpoint needs it");
+		mu_assert_eq(chkpt->arena[0]->bytes[0], i * 3, "registers");
+	}
+	// A loaded session can be saved again
+	Sdb *again = sdb_new0();
+	rz_debug_session_serialize(loaded, again);
+	mu_assert("same state", sdb_diff(db, again, diff_cb, NULL));
+	sdb_free(again);
+	sdb_free(db);
+	rz_debug_session_free(loaded);
+	rz_debug_session_free(s);
+	mu_end;
+}
+
+/// The memory of the debuggee
+static ut8 debuggee[4];
+
+static bool debuggee_write(RzIO *io, ut64 addr, const ut8 *buf, size_t len) {
+	if (addr >= sizeof(debuggee) || len > sizeof(debuggee) - addr) {
+		return false;
+	}
+	memcpy(debuggee + addr, buf, len);
+	return true;
+}
+
+static bool test_session_restore(void) {
+	RzDebug dbg = { .reg = rz_reg_new(), .session = rz_debug_session_new() };
+	dbg.iob.write_at = debuggee_write;
+	rz_reg_set_profile_string(dbg.reg, "gpr r0 .8 0 0\ngpr r1 .8 1 0\n");
+	RzRegItem *r1 = rz_reg_get(dbg.reg, "r1", RZ_REG_TYPE_GPR);
+	mu_assert_notnull(r1, "register");
+
+	// No checkpoint, as after an attempt to load a missing session
+	rz_reg_set_value(dbg.reg, r1, 0x55);
+	rz_debug_session_restore_reg_mem(&dbg, 0);
+	mu_assert_eq(rz_reg_get_value(dbg.reg, r1), 0x55, "registers without a checkpoint");
+
+	add_checkpoint(dbg.session, 0);
+	for (int i = 1; i < 4; i++) {
+		dbg.session->cnum = i;
+		rz_debug_session_add_reg_change(dbg.session, r1->arena, r1->offset, i);
+		rz_debug_session_add_mem_change(dbg.session, 2, 0x10 + i);
+	}
+	// The position to restore is the argument, not the current one
+	rz_debug_session_restore_reg_mem(&dbg, 2);
+	mu_assert_eq(rz_reg_get_value(dbg.reg, r1), 2, "register");
+	mu_assert_eq(debuggee[2], 0x12, "memory");
+	rz_debug_session_free(dbg.session);
+	rz_reg_free(dbg.reg);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_session_save);
 	mu_run_test(test_session_load);
 	mu_run_test(test_session_load_malformed);
+	mu_run_test(test_session_load_wrong_type);
+	mu_run_test(test_session_load_checkpoints);
+	mu_run_test(test_session_restore);
 	return tests_passed != tests_run;
 }
 

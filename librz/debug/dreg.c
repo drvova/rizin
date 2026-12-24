@@ -227,7 +227,7 @@ RZ_API ut64 rz_debug_num_callback(RzNum *userptr, const char *str, int *ok) {
  */
 RZ_API bool rz_debug_reg_profile_sync(RzDebug *dbg) {
 	rz_return_val_if_fail(dbg, false);
-	if (dbg->cur->reg_profile) {
+	if (dbg->cur && dbg->cur->reg_profile) {
 		char *p = dbg->cur->reg_profile(dbg);
 		if (p) {
 			rz_reg_set_profile_string(dbg->reg, p);

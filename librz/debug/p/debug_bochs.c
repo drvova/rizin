@@ -96,18 +96,30 @@
 #include <rz_util.h>
 
 #define BOCHS_STDIN_SIZE 256
+#define BOCHS_TIMEOUT_MS 5
+#define BOCHS_PROMPT     "<bochs:"
 
-static void debug_bochs_wait_till_prompt(RzSubprocess *bochs) {
-	RzStrBuf *sb = NULL;
-	while ((sb = rz_subprocess_stdout_readline(bochs, 5))) {
-		const char *line = rz_strbuf_get(sb);
-		if (strstr(line, "<bochs:")) {
-			break;
-		}
+/**
+ * Read one line, or a part of it after a timeout
+ *
+ * \return NULL if bochs has closed its output
+ */
+static RZ_BORROW RzStrBuf *debug_bochs_read_line(RzSubprocess *bochs) {
+	const ut64 start = rz_time_now_mono();
+	RzStrBuf *line = rz_subprocess_stdout_readline(bochs, BOCHS_TIMEOUT_MS);
+	// There is also no output after a timeout, but that takes longer
+	if (!line || (rz_strbuf_is_empty(line) && rz_time_now_mono() - start < BOCHS_TIMEOUT_MS * RZ_USEC_PER_MSEC)) {
+		return NULL;
 	}
+	return line;
 }
 
-static char *debug_bochs_send_command(RzSubprocess *bochs, bool wait_output, const char *format, ...) {
+/**
+ * Send a command and wait until bochs expects the next one
+ *
+ * \return All lines before the prompt, or NULL if bochs has ended
+ */
+static RZ_OWN char *debug_bochs_send_command(RzSubprocess *bochs, const char *format, ...) {
 	char command[BOCHS_STDIN_SIZE] = { 0 };
 	va_list args;
 
@@ -115,42 +127,105 @@ static char *debug_bochs_send_command(RzSubprocess *bochs, bool wait_output, con
 	vsnprintf(command, BOCHS_STDIN_SIZE, format, args);
 	va_end(args);
 
-	// send command
-	rz_subprocess_stdin_write(bochs, (ut8 *)command, strlen(command));
-
-	if (!wait_output) {
-		debug_bochs_wait_till_prompt(bochs);
+	if (rz_subprocess_stdin_write(bochs, (ut8 *)command, strlen(command)) < 0) {
 		return NULL;
 	}
-	// wait for output
 
 	RzStrBuf *output = rz_strbuf_new("");
 	if (!output) {
 		return NULL;
 	}
-
-	RzStrBuf *sb = NULL;
-	while ((sb = rz_subprocess_stdout_readline(bochs, 5))) {
-		const char *line = rz_strbuf_get(sb);
-		if (strstr(line, "<bochs:")) {
-			break;
+	size_t line_start = 0;
+	RzStrBuf *part = NULL;
+	while ((part = debug_bochs_read_line(bochs))) {
+		if (rz_strbuf_is_empty(part)) {
+			continue;
 		}
-		rz_strbuf_append_n(output, line, sb->len);
+		rz_strbuf_append_n(output, rz_strbuf_get(part), rz_strbuf_length(part));
+		// The prompt can arrive in several parts
+		if (strstr(rz_strbuf_get(output) + line_start, BOCHS_PROMPT)) {
+			rz_strbuf_slice(output, 0, line_start);
+			return rz_strbuf_drain(output);
+		}
+		const size_t length = rz_strbuf_length(output);
+		if (rz_strbuf_get(output)[length - 1] == '\n') {
+			line_start = length;
+		}
 	}
-
-	return rz_strbuf_drain(output);
+	rz_strbuf_free(output);
+	return NULL;
 }
 
-static bool bochs_is_io(RzDebug *dbg) {
-	if (!dbg->iob.io || !dbg->iob.io->desc) {
-		return false;
+/**
+ * Send a command whose output does not matter
+ *
+ * \return false if bochs has ended
+ */
+static bool debug_bochs_run_command(RzSubprocess *bochs, const char *command) {
+	char *output = debug_bochs_send_command(bochs, "%s\n", command);
+	free(output);
+	return output != NULL;
+}
+
+/**
+ * Get the next line of the output without its end
+ *
+ * \param text The remaining output, which is modified
+ * \return NULL after the last line
+ */
+static RZ_BORROW char *next_line(char **text) {
+	char *line = *text;
+	if (!*line) {
+		return NULL;
 	}
-	RzIODesc *d = dbg->iob.io->desc;
-	return d->plugin && d->plugin->name && !strcmp("bochs", d->plugin->name);
+	char *end = strchr(line, '\n');
+	if (end) {
+		*end = '\0';
+		*text = end + 1;
+	} else {
+		*text = line + strlen(line);
+	}
+	return line;
+}
+
+/**
+ * Parse a number like 0x1234 or 00000000_00001234
+ *
+ * \return false if there are no digits
+ */
+static bool parse_hex(const char *text, ut64 *value) {
+	while (*text == ' ') {
+		text++;
+	}
+	if (rz_str_startswith(text, "0x")) {
+		text += 2;
+	}
+	size_t digits = 0;
+	*value = 0;
+	for (; digits < 16; text++) {
+		if (*text == '_' && digits) {
+			continue;
+		}
+		if (!isxdigit((ut8)*text)) {
+			break;
+		}
+		*value = *value << 4 | rz_hex_digit_to_byte(*text);
+		digits++;
+	}
+	return digits > 0;
+}
+
+/// Get the process of the io plugin, or NULL if another one is used
+static RZ_BORROW RzSubprocess *bochs_get_process(RzDebug *dbg) {
+	RzIODesc *d = dbg->iob.io ? dbg->iob.io->desc : NULL;
+	if (!d || !d->plugin || !d->plugin->name || strcmp("bochs", d->plugin->name)) {
+		return NULL;
+	}
+	return d->data;
 }
 
 static int bochs_find_breakpoint_index(RzSubprocess *bochs, ut64 address) {
-	char *output = debug_bochs_send_command(bochs, true, "info break\n");
+	char *output = debug_bochs_send_command(bochs, "info break\n");
 	if (!output) {
 		RZ_LOG_ERROR("io: bochs: Failed to get breakpoints.\n");
 		return -1;
@@ -158,45 +233,27 @@ static int bochs_find_breakpoint_index(RzSubprocess *bochs, ut64 address) {
 
 	char hexaddr[128];
 	rz_strf(hexaddr, "0x%012" PFMT64x, address);
-	char *match = strstr(output, hexaddr);
-	if (!match) {
-		free(output);
-		return -1;
-	}
-
-	char *line = output;
-	char *end = NULL;
-	while (RZ_STR_ISNOTEMPTY(line)) {
-		if ((end = strchr(line, '\n'))) {
-			*end = 0;
-			end++;
+	int index = -1;
+	char *text = output;
+	char *line = NULL;
+	while (index < 0 && (line = next_line(&text))) {
+		if (strstr(line, hexaddr)) {
+			index = atoi(line);
 		}
-
-		if (match < end) {
-			break;
-		}
-		line = end;
 	}
-
-	ut64 index = rz_num_math(NULL, line);
 	free(output);
 	return index;
 }
 
 static int bochs_breakpoint(RzBreakpoint *bp, RzBreakpointItem *b, bool set) {
 	RzDebug *dbg = bp->user;
-	if (!dbg) {
-		return false;
-	}
-
-	RzIODesc *fd = dbg->iob.io->desc;
-	RzSubprocess *bochs = fd ? fd->data : NULL;
+	RzSubprocess *bochs = dbg && b ? bochs_get_process(dbg) : NULL;
 	if (!bochs) {
 		return false;
 	}
 
 	if (set) {
-		debug_bochs_send_command(bochs, false, "break 0x%" PFMT64x "\n", b->addr);
+		free(debug_bochs_send_command(bochs, "break 0x%" PFMT64x "\n", b->addr));
 		return bochs_find_breakpoint_index(bochs, b->addr) > -1;
 	}
 
@@ -204,12 +261,12 @@ static int bochs_breakpoint(RzBreakpoint *bp, RzBreakpointItem *b, bool set) {
 	if (index < 0) {
 		return false;
 	}
-	debug_bochs_send_command(bochs, false, "delete %d\n", index);
+	free(debug_bochs_send_command(bochs, "delete %d\n", index));
 	return true;
 }
 
 static bool bochs_sync_profile(RzSubprocess *bochs, RzReg *reg) {
-	ut8 regbuf[32] = { 0 };
+	ut64 number = 0;
 	/*
 		example of output:
 		CPU0:
@@ -232,7 +289,7 @@ static bool bochs_sync_profile(RzSubprocess *bochs, RzReg *reg) {
 		rip: 00000000_0000fff0
 		eflags 0x00000002: id vip vif ac vm rf nt IOPL=0 of df if tf sf zf af pf cf
 	*/
-	char *raw = debug_bochs_send_command(bochs, true, "regs\n");
+	char *raw = debug_bochs_send_command(bochs, "regs\n");
 	char *output = raw ? strstr(raw, "CPU0:") : NULL;
 	if (!output) {
 		free(raw);
@@ -242,43 +299,28 @@ static bool bochs_sync_profile(RzSubprocess *bochs, RzReg *reg) {
 
 	ut64 csip_reg = 0;
 
-	char *line = output + 5;
-	while (RZ_STR_ISNOTEMPTY(line)) {
-		if (line[3] == ':') {
-			char *underscore = strchr(line, '_');
-			if (underscore) {
-				*underscore = ' ';
+	char *text = output + 5;
+	char *line = NULL;
+	while ((line = next_line(&text))) {
+		if (strlen(line) > 4 && line[3] == ':') {
+			if (!parse_hex(line + 4, &number)) {
+				continue;
 			}
-			rz_hex_str2bin(line + 4, regbuf);
-			ut64 number = rz_read_be64(regbuf);
-
-			if (line[2] == ' ') {
-				line[2] = 0;
-			}
-			line[3] = 0;
+			line[line[2] == ' ' ? 2 : 3] = '\0';
 			if (!strcmp(line, "rip")) {
 				// it is always cs:ip, not a real rip
 				csip_reg = number & UT16_MAX;
+				continue;
+			}
+			RzRegItem *item = rz_reg_get(reg, line, -1);
+			if (item) {
+				rz_reg_set_value(reg, item, number);
 			} else {
-				RzRegItem *item = rz_reg_get(reg, line, -1);
-				if (item) {
-					rz_reg_set_value(reg, item, number);
-				} else {
-					RZ_LOG_ERROR("io: bochs: Failed to find register %s.\n", line);
-				}
+				RZ_LOG_ERROR("io: bochs: Failed to find register %s.\n", line);
 			}
-			line[3] = ':';
-			if (!line[2]) {
-				line[2] = ' ';
-			}
-		} else if (!strncmp(line, "eflags ", strlen("eflags "))) {
-			rz_hex_str2bin(line + 7, regbuf);
-			ut64 number = rz_read_be32(regbuf);
+		} else if (rz_str_startswith(line, "eflags ") && parse_hex(line + 7, &number)) {
 			RzRegItem *item = rz_reg_get(reg, "eflags", -1);
 			rz_reg_set_value(reg, item, number);
-		}
-		if ((line = strchr(line, '\n'))) {
-			line++;
 		}
 	}
 
@@ -303,33 +345,25 @@ static bool bochs_sync_profile(RzSubprocess *bochs, RzReg *reg) {
 		gdtr:base=0x0000000000000000, limit=0xffff
 		idtr:base=0x0000000000000000, limit=0xffff
 	*/
-	raw = debug_bochs_send_command(bochs, true, "sreg\n");
+	raw = debug_bochs_send_command(bochs, "sreg\n");
 	if (!raw) {
 		RZ_LOG_ERROR("io: bochs: Failed to get SEG registers.\n");
 		return false;
 	}
 
-	line = raw;
-	while (RZ_STR_ISNOTEMPTY(line)) {
-		if (line[2] == ':' && line[9] == ',') {
-
-			line[9] = 0; // comma
-			line[2] = 0; // colon
-			RzRegItem *item = rz_reg_get(reg, line, -1);
-			if (item) {
-				rz_hex_str2bin(line + 3, regbuf);
-				ut64 number = rz_read_be16(regbuf);
-				rz_reg_set_value(reg, item, number);
-				if (!strcmp(line, "cs")) {
-					// csip = (16 * CS) + IP;
-					csip_reg += (number << 4);
-				}
-			}
-			line[2] = ':';
-			line[9] = ',';
+	text = raw;
+	while ((line = next_line(&text))) {
+		if (strlen(line) <= 9 || line[2] != ':' || line[9] != ',' || !parse_hex(line + 3, &number)) {
+			continue;
 		}
-		if ((line = strchr(line, '\n'))) {
-			line++;
+		line[2] = '\0';
+		RzRegItem *item = rz_reg_get(reg, line, -1);
+		if (item) {
+			rz_reg_set_value(reg, item, number);
+			if (!strcmp(line, "cs")) {
+				// csip = (16 * CS) + IP;
+				csip_reg += (number << 4);
+			}
 		}
 	}
 	free(raw);
@@ -345,35 +379,21 @@ static bool bochs_sync_profile(RzSubprocess *bochs, RzReg *reg) {
 		DR6=0xffff0ff0: bt bs bd b3 b2 b1 b0
 		DR7=0x00000400: DR3=Code-Byte DR2=Code-Byte DR1=Code-Byte DR0=Code-Byte gd | ge le | g3 l3 g2 l2 g1 l1 g0 l0
 	*/
-	raw = debug_bochs_send_command(bochs, true, "dreg\n");
+	raw = debug_bochs_send_command(bochs, "dreg\n");
 	if (!raw) {
 		RZ_LOG_ERROR("io: bochs: Failed to get DRX registers.\n");
 		return false;
 	}
 
-	line = raw;
-	while (RZ_STR_ISNOTEMPTY(line)) {
-		if (line[0] == 'D' && line[1] == 'R' && line[3] == '=') {
-			char *colon = strchr(line, ':');
-			if (colon) {
-				*colon = 0;
-			}
-			line[0] = 'd';
-			line[1] = 'r';
-			line[3] = 0; // equal
-			RzRegItem *item = rz_reg_get(reg, line, -1);
-			if (item) {
-				rz_hex_str2bin(line + 3, regbuf);
-				ut64 number = rz_read_be16(regbuf);
-				rz_reg_set_value(reg, item, number);
-			}
-			line[3] = '=';
-			if (colon) {
-				*colon = ':';
-			}
+	text = raw;
+	while ((line = next_line(&text))) {
+		if (!rz_str_startswith(line, "DR") || strlen(line) <= 4 || line[3] != '=' || !parse_hex(line + 4, &number)) {
+			continue;
 		}
-		if ((line = strchr(line, '\n'))) {
-			line++;
+		const char name[] = { 'd', 'r', line[2], '\0' };
+		RzRegItem *item = rz_reg_get(reg, name, -1);
+		if (item) {
+			rz_reg_set_value(reg, item, number);
 		}
 	}
 
@@ -397,7 +417,11 @@ static bool bochs_sync_debugger(RzSubprocess *bochs, RzReg *reg) {
 		}
 
 		ut64 value = rz_reg_get_value(reg, item);
-		debug_bochs_send_command(bochs, false, "set %s = 0x%" PFMT64x "\n", name, value);
+		char *output = debug_bochs_send_command(bochs, "set %s = 0x%" PFMT64x "\n", name, value);
+		if (!output) {
+			return false;
+		}
+		free(output);
 	}
 
 	// ensure the output buffer is alywas empty
@@ -407,12 +431,7 @@ static bool bochs_sync_debugger(RzSubprocess *bochs, RzReg *reg) {
 
 static bool bochs_sync_registers(RzDebug *dbg, RzReg *reg, bool to_debugger) {
 	rz_return_val_if_fail(dbg && reg, false);
-	if (!bochs_is_io(dbg)) {
-		return false;
-	}
-
-	RzIODesc *fd = dbg->iob.io->desc;
-	RzSubprocess *bochs = fd ? fd->data : NULL;
+	RzSubprocess *bochs = bochs_get_process(dbg);
 	if (!bochs) {
 		return false;
 	}
@@ -438,12 +457,7 @@ static RzDebugMap *bochs_map_new(ut32 idx, ut64 from, ut64 to) {
 }
 
 static RzList /*<RzDebugMap *>*/ *bochs_map_get(RzDebug *dbg) {
-	if (!bochs_is_io(dbg)) {
-		return NULL;
-	}
-
-	RzIODesc *fd = dbg->iob.io->desc;
-	RzSubprocess *bochs = fd ? fd->data : NULL;
+	RzSubprocess *bochs = bochs_get_process(dbg);
 	if (!bochs) {
 		return NULL;
 	}
@@ -466,14 +480,14 @@ static RzList /*<RzDebugMap *>*/ *bochs_map_get(RzDebug *dbg) {
 		we only map the virtual memory.
 	*/
 
-	char *output = debug_bochs_send_command(bochs, true, "info tab\n");
+	char *output = debug_bochs_send_command(bochs, "info tab\n");
 	if (!output) {
 		RZ_LOG_ERROR("io: bochs: Failed to get pages.\n");
 		rz_list_free(list);
 		return NULL;
 	}
 
-	if (!rz_str_startswith(output, "paging off")) {
+	if (rz_str_startswith(output, "paging off")) {
 		free(output);
 		RzDebugMap *map = bochs_map_new(0, 0, UT32_MAX);
 		if (!map || !rz_list_append(list, map)) {
@@ -482,33 +496,25 @@ static RzList /*<RzDebugMap *>*/ *bochs_map_get(RzDebug *dbg) {
 		return list;
 	}
 
-	ut64 from, to;
+	ut64 from, last;
 	ut32 counter = 0;
-	char *line = output;
-	while (RZ_STR_ISNOTEMPTY(line)) {
-		if (line[0] == '0' && line[1] == 'x') {
-			from = to = 0;
-			char *dash = strchr(line, '-');
-			char *space = strchr(dash + 1, ' ');
-			if (dash) {
-				*dash = 0;
-				from = rz_num_math(NULL, line);
-			}
-			if (space) {
-				*space = 0;
-				to = rz_num_math(NULL, dash + 1);
-			}
-
-			RzDebugMap *map = bochs_map_new(counter, from, to);
-			if (!map || !rz_list_append(list, map)) {
-				rz_debug_map_free(map);
-				break;
-			}
-			counter++;
+	char *text = output;
+	char *line = NULL;
+	while ((line = next_line(&text))) {
+		if (!rz_str_startswith(line, "0x")) {
+			continue;
 		}
-		if ((line = strchr(line, '\n'))) {
-			line++;
+		const char *dash = strchr(line, '-');
+		if (!dash || !parse_hex(line, &from) || !parse_hex(dash + 1, &last) || last < from) {
+			continue;
 		}
+		// bochs shows the last address of the page
+		RzDebugMap *map = bochs_map_new(counter, from, last == UT64_MAX ? last : last + 1);
+		if (!map || !rz_list_append(list, map)) {
+			rz_debug_map_free(map);
+			break;
+		}
+		counter++;
 	}
 	free(output);
 
@@ -516,40 +522,25 @@ static RzList /*<RzDebugMap *>*/ *bochs_map_get(RzDebug *dbg) {
 }
 
 static bool bochs_step(RzDebug *dbg) {
-	if (!bochs_is_io(dbg)) {
-		rz_warn_if_reached();
-		return false;
-	}
-	RzIODesc *fd = dbg->iob.io->desc;
-	RzSubprocess *bochs = fd ? fd->data : NULL;
+	RzSubprocess *bochs = bochs_get_process(dbg);
 	if (!bochs) {
 		rz_warn_if_reached();
 		return false;
 	}
-
-	debug_bochs_send_command(bochs, false, "step\n");
-	return true;
+	return debug_bochs_run_command(bochs, "step");
 }
 
 static int bochs_continue(RzDebug *dbg, int pid, int tid, int sig) {
-	if (!bochs_is_io(dbg)) {
-		rz_warn_if_reached();
-		return false;
-	}
-
-	RzIODesc *fd = dbg->iob.io->desc;
-	RzSubprocess *bochs = fd ? fd->data : NULL;
+	RzSubprocess *bochs = bochs_get_process(dbg);
 	if (!bochs) {
 		rz_warn_if_reached();
 		return false;
 	}
-
-	debug_bochs_send_command(bochs, false, "continue\n");
-	return true;
+	return debug_bochs_run_command(bochs, "continue");
 }
 
 static RzDebugReasonType bochs_wait(RzDebug *dbg, int pid) {
-	if (!bochs_is_io(dbg)) {
+	if (!bochs_get_process(dbg)) {
 		return RZ_DEBUG_REASON_ERROR;
 	}
 
@@ -603,7 +594,7 @@ static char *bochs_reg_profile(RzDebug *dbg) {
 		"gpr	rcx	8	0x080	0	\n"
 		"gpr	ecx	4	0x080	0	\n"
 		"gpr	cx	2	0x080	0	\n"
-		"gpr	cl	1	0x078	0	\n"
+		"gpr	cl	1	0x080	0	\n"
 		"gpr	rdx	8	0x088	0	\n"
 		"gpr	edx	4	0x088	0	\n"
 		"gpr	dx	2	0x088	0	\n"

@@ -143,12 +143,18 @@ static void _set_initial_memory(RzDebug *dbg) {
 	}
 }
 
+typedef struct {
+	RzDebug *dbg;
+	ut32 cnum;
+} RestoreMemoryCtx;
+
 static bool _restore_memory_cb(void *user, const ut64 key, const void *value) {
 	size_t index;
-	RzDebug *dbg = user;
+	RestoreMemoryCtx *ctx = user;
+	RzDebug *dbg = ctx->dbg;
 	RzVector *vmem = (RzVector *)value;
 
-	rz_vector_upper_bound(vmem, dbg->session->cnum, index, CMP_CNUM_MEM);
+	rz_vector_upper_bound(vmem, ctx->cnum, index, CMP_CNUM_MEM);
 	if (index > 0 && index <= vmem->len) {
 		RzDebugChangeMem *mem = rz_vector_index_ptr(vmem, index - 1);
 		if (mem->cnum > dbg->session->cur_chkpt->cnum) {
@@ -160,7 +166,8 @@ static bool _restore_memory_cb(void *user, const ut64 key, const void *value) {
 
 static void _restore_memory(RzDebug *dbg, ut32 cnum) {
 	_set_initial_memory(dbg);
-	ht_up_foreach(dbg->session->memory, _restore_memory_cb, dbg);
+	RestoreMemoryCtx ctx = { dbg, cnum };
+	ht_up_foreach(dbg->session->memory, _restore_memory_cb, &ctx);
 }
 
 static RzDebugCheckpoint *_get_checkpoint_before(RzDebugSession *session, ut32 cnum) {
@@ -173,9 +180,17 @@ static RzDebugCheckpoint *_get_checkpoint_before(RzDebugSession *session, ut32 c
 	return checkpoint;
 }
 
+/**
+ * \brief Restore the registers and the memory at the position \p cnum of the session.
+ * This does nothing if there is no checkpoint before it.
+ */
 RZ_API void rz_debug_session_restore_reg_mem(RzDebug *dbg, ut32 cnum) {
 	// Set checkpoint for initial registers and memory
 	dbg->session->cur_chkpt = _get_checkpoint_before(dbg->session, cnum);
+	if (!dbg->session->cur_chkpt) {
+		RZ_LOG_ERROR("debug: no checkpoint before the position %u of the session\n", cnum);
+		return;
+	}
 
 	// Restore registers
 	_restore_registers(dbg, cnum);
@@ -329,7 +344,8 @@ static void serialize_checkpoints(Sdb *db, RzVector /*<RzDebugCheckpoint>*/ *che
 		pj_ka(j, "registers");
 		for (i = 0; i < RZ_REG_TYPE_LAST; i++) {
 			RzRegArena *arena = chkpt->arena[i];
-			if (arena->bytes) {
+			// A loaded checkpoint only has the arenas that were saved.
+			if (arena && arena->bytes) {
 				pj_o(j);
 				pj_kn(j, "arena", i);
 				char *ebytes = sdb_encode((const void *)arena->bytes, arena->size);
@@ -475,6 +491,7 @@ static bool deserialize_memory_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *reg_json = rz_json_parse(json_str);
 	if (!reg_json || reg_json->type != RZ_JSON_ARRAY) {
+		rz_json_free(reg_json);
 		free(json_str);
 		return true;
 	}
@@ -489,7 +506,13 @@ static bool deserialize_memory_cb(void *user, const SdbKv *kv) {
 		rz_json_free(reg_json);
 		return false;
 	}
-	ht_up_insert(memory, addr, vmem);
+	if (!ht_up_insert(memory, addr, vmem)) {
+		// The first one is kept
+		rz_vector_free(vmem);
+		rz_json_free(reg_json);
+		free(json_str);
+		return true;
+	}
 
 	// Extract <RzDebugChangeMem>'s into the new vector
 	for (child = reg_json->children.first; child; child = child->next) {
@@ -525,6 +548,7 @@ static bool deserialize_registers_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *reg_json = rz_json_parse(json_str);
 	if (!reg_json || reg_json->type != RZ_JSON_ARRAY) {
+		rz_json_free(reg_json);
 		free(json_str);
 		return true;
 	}
@@ -538,7 +562,13 @@ static bool deserialize_registers_cb(void *user, const SdbKv *kv) {
 		free(json_str);
 		return true;
 	}
-	ht_up_insert(registers, sdb_atoi(sdbkv_key(kv)), vreg);
+	if (!ht_up_insert(registers, sdb_atoi(sdbkv_key(kv)), vreg)) {
+		// The first one is kept
+		rz_vector_free(vreg);
+		rz_json_free(reg_json);
+		free(json_str);
+		return true;
+	}
 
 	// Extract <RzDebugChangeReg>'s into the new vector
 	for (child = reg_json->children.first; child; child = child->next) {
@@ -574,6 +604,7 @@ static bool deserialize_checkpoints_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *chkpt_json = rz_json_parse(json_str);
 	if (!chkpt_json || chkpt_json->type != RZ_JSON_OBJECT) {
+		rz_json_free(chkpt_json);
 		free(json_str);
 		return true;
 	}
@@ -620,6 +651,7 @@ static bool deserialize_checkpoints_cb(void *user, const SdbKv *kv) {
 
 		const size_t max_copy = RZ_MIN(a->size, declen);
 		memcpy(a->bytes, bytes, max_copy);
+		rz_reg_arena_free(checkpoint.arena[arena]);
 		checkpoint.arena[arena] = a;
 		free(bytes);
 	}
@@ -681,8 +713,17 @@ end:
 	return true;
 }
 
+static int compare_checkpoints(const void *a, const void *b, void *user) {
+	// Unsigned like the position which _get_checkpoint_before() looks for
+	const ut32 x = ((const RzDebugCheckpoint *)a)->cnum;
+	const ut32 y = ((const RzDebugCheckpoint *)b)->cnum;
+	return x < y ? -1 : x > y;
+}
+
 static void deserialize_checkpoints(Sdb *db, RzVector /*<RzDebugCheckpoint>*/ *checkpoints) {
 	sdb_foreach(db, deserialize_checkpoints_cb, checkpoints);
+	// The database has no order, but _get_checkpoint_before() needs one.
+	rz_vector_sort(checkpoints, compare_checkpoints, false, NULL);
 }
 
 static bool session_sdb_load_ns(Sdb *db, const char *nspath, const char *filename) {

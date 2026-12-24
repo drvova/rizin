@@ -63,7 +63,7 @@ RZ_API RzDebugMap *rz_debug_map_get(RzDebug *dbg, ut64 addr) {
 	RzDebugMap *map, *ret = NULL;
 	RzListIter *iter;
 	rz_list_foreach (dbg->maps, iter, map) {
-		if (addr >= map->addr && addr <= map->addr_end) {
+		if (addr >= map->addr && addr < map->addr_end) {
 			ret = map;
 			break;
 		}

@@ -54,7 +54,8 @@ static int exprmatch(RzDebug *dbg, ut64 addr, const char *expr) {
 			ret = 1;
 		}
 	}
-	has_match = ret;
+	// Only add a match, another access of the same instruction may have one already.
+	has_match |= ret;
 	free(e);
 	return ret;
 }
@@ -157,7 +158,7 @@ static int exprmatchreg(RzDebug *dbg, const char *regname, const char *expr) {
 			if (CURVAL <= rz_num_math(dbg->num, p))
 				ret = 1;
 		} else if (exprtoken(dbg, s, "==", &p)) {
-			if (CURVAL <= rz_num_math(dbg->num, p))
+			if (CURVAL == rz_num_math(dbg->num, p))
 				ret = 1;
 		} else if (exprtoken(dbg, s, "<", &p)) {
 			if (CURVAL < rz_num_math(dbg->num, p))
@@ -202,20 +203,10 @@ static int esilbreak_reg_write(RzAnalysisEsil *esil, const char *regname, ut64 *
 	return 1; // fallback
 }
 
-RZ_API int rz_debug_esil_stepi(RzDebug *d) {
+static int step_with_esil(RzAnalysisEsil *esil) {
 	RzAnalysisOp op = { 0 };
-	RzAnalysisEsil *esil = rz_analysis_get_esil(d->analysis);
-	ut8 obuf[64];
+	ut8 obuf[64] = { 0 };
 	int ret = 1;
-	dbg = d;
-	if (!esil) {
-		const RzEsilConfig *config = rz_analysis_get_esil_config(d->analysis);
-		esil = rz_analysis_esil_new(config);
-		// TODO setup something?
-		if (!esil) {
-			return 0;
-		}
-	}
 
 	rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
 	opc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
@@ -246,8 +237,11 @@ RZ_API int rz_debug_esil_stepi(RzDebug *d) {
 			ret = 0;
 		} else {
 			rz_analysis_esil_set_pc(esil, opc);
-			eprintf("0x%08" PFMT64x "  %s\n", opc, RZ_STRBUF_SAFEGET(&op.esil));
-			(void)rz_analysis_esil_parse(esil, RZ_STRBUF_SAFEGET(&op.esil));
+			const char *expr = RZ_STRBUF_SAFEGET(&op.esil);
+			eprintf("0x%08" PFMT64x "  %s\n", opc, expr);
+			if (RZ_STR_ISNOTEMPTY(expr)) {
+				(void)rz_analysis_esil_parse(esil, expr);
+			}
 			// rz_analysis_esil_dumpstack (esil);
 			rz_analysis_esil_stack_free(esil);
 			ret = 1;
@@ -264,6 +258,27 @@ RZ_API int rz_debug_esil_stepi(RzDebug *d) {
 			//	npc = rz_debug_reg_get (dbg, dbg->reg->name[RZ_REG_NAME_PC]);
 		}
 	}
+	return ret;
+}
+
+/**
+ * \brief Evaluate the current instruction with ESIL to find accesses with a watchpoint, and step over it.
+ * \return false if the step failed or if there is a watchpoint for the execution of the instruction
+ */
+RZ_API int rz_debug_esil_stepi(RzDebug *d) {
+	dbg = d;
+	has_match = 0;
+	RzAnalysisEsil *esil = rz_analysis_get_esil(d->analysis);
+	if (esil) {
+		return step_with_esil(esil);
+	}
+	esil = rz_analysis_esil_new(rz_analysis_get_esil_config(d->analysis));
+	if (!esil) {
+		return 0;
+	}
+	rz_analysis_esil_setup(esil, d->analysis, NULL);
+	int ret = step_with_esil(esil);
+	rz_analysis_esil_free(esil);
 	return ret;
 }
 

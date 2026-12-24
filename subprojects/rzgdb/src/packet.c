@@ -177,6 +177,10 @@ int read_packet(libgdbr_t *g, bool vcont) {
 		int sz = rz_socket_read(g->sock, (void *)g->read_buff, g->read_max - 1);
 		if (sz <= 0) {
 			eprintf("%s: read failed\n", __func__);
+			if (!sz) {
+				// The server has ended, so it is not connected for callers that wait for it
+				rz_socket_close(g->sock);
+			}
 			return -1;
 		}
 		ret = unpack(g, &ctx, sz);

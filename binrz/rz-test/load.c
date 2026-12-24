@@ -72,9 +72,8 @@ static char *read_string_val(char **nextline, const char *val, ut64 *linenum) {
 			return NULL;
 		}
 		RzStrBuf *buf = rz_strbuf_new("");
-		char *line = *nextline;
 		size_t linesz = 0;
-		do {
+		for (char *line = *nextline; line; line = *nextline) {
 			*nextline = readline(line, &linesz);
 			(*linenum)++;
 			char *end = strstr(line, endtoken);
@@ -93,7 +92,7 @@ static char *read_string_val(char **nextline, const char *val, ut64 *linenum) {
 			} else {
 				rz_strbuf_append(buf, "\n");
 			}
-		} while ((line = *nextline));
+		}
 		eprintf("Error: Missing closing end token %s\n", endtoken);
 		rz_strbuf_free(buf);
 		return NULL;
@@ -232,6 +231,7 @@ RZ_API RzPVector /*<RzCmdTest *>*/ *rz_test_load_cmd_test_file(const char *file)
 			eprintf(LINEFMT "Warning: Duplicate key \"%s\"\n", file, linenum, key); \
 		} \
 		test->field.set = true; \
+		test->field.line = linenum; \
 		/* Strip comment */ \
 		char *cmt = strchr(val, '#'); \
 		if (cmt) { \
@@ -259,6 +259,7 @@ RZ_API RzPVector /*<RzCmdTest *>*/ *rz_test_load_cmd_test_file(const char *file)
 			eprintf(LINEFMT "Warning: Duplicate key \"%s\"\n", file, linenum, key); \
 		} \
 		test->field.set = true; \
+		test->field.line = linenum; \
 		/* Strip comment */ \
 		char *cmt = strchr(val, '#'); \
 		if (cmt) { \
@@ -296,6 +297,9 @@ beach:
 fail:
 	rz_test_cmd_test_free(test);
 	test = NULL;
+	while (!rz_pvector_empty(ret)) {
+		rz_test_cmd_test_free(rz_pvector_pop(ret));
+	}
 	rz_pvector_free(ret);
 	ret = NULL;
 	goto beach;
@@ -372,6 +376,7 @@ RZ_API RzPVector /*<RzAsmTest *>*/ *rz_test_load_asm_test_file(RzStrConstPool *s
 
 	RzPVector *ret = rz_pvector_new(NULL);
 	if (!ret) {
+		free(contents);
 		return NULL;
 	}
 
@@ -442,6 +447,8 @@ RZ_API RzPVector /*<RzAsmTest *>*/ *rz_test_load_asm_test_file(RzStrConstPool *s
 		if (latecmt) {
 			*latecmt = '\0';
 		}
+		// spaces before the comment must not be taken for an empty offset or IL
+		rz_str_trim_tail(hex);
 
 		// offset (optional)
 		char *offset = strchr(hex, ' ');
@@ -494,6 +501,7 @@ RZ_API RzPVector /*<RzAsmTest *>*/ *rz_test_load_asm_test_file(RzStrConstPool *s
 		if (endptr && *endptr) {
 			eprintf(LINEFMT "Error: Invalid offset string: \"%s\"\n", file, linenum, offset);
 			free(bytes);
+			free(test);
 			goto fail;
 		}
 		test->disasm = strdup(disasm);
@@ -507,6 +515,9 @@ beach:
 	free(contents);
 	return ret;
 fail:
+	while (!rz_pvector_empty(ret)) {
+		rz_test_asm_test_free(rz_pvector_pop(ret));
+	}
 	rz_pvector_free(ret);
 	ret = NULL;
 	goto beach;

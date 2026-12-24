@@ -1,0 +1,20 @@
+rz_test_odin = custom_target('rz_test_odin',
+  input: files(
+    'interact.odin',
+    'load.odin',
+    'main.odin',
+    'report.odin',
+    'run.odin',
+    'rz_test.odin',
+  ),
+  output: 'rz_test_odin.o',
+  command: [
+    odin_exe, 'build', meson.current_source_dir(),
+    odin_args,
+    odin_import_args,
+    odin_config,
+    '-define:ASAN=@0@'.format(get_option('c_args').contains('-DASAN=1').to_string()),
+    '-out:@OUTPUT@',
+  ],
+  depends: [rz_util_odin_bindings, rz_diff_odin_bindings],
+)

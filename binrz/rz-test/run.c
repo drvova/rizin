@@ -356,6 +356,15 @@ RZ_API bool rz_test_cmp_cmd_output(const char *output, const char *expect, const
 	if (regexp) {
 		RzStrBuf *match_str = rz_test_regex_full_match_str(regexp, output);
 		bool equal = false;
+		if (!rz_strbuf_length(match_str)) {
+			// An invalid regex has no matches either, and must not pass a test which expects none.
+			RzRegex *re = rz_regex_new(regexp, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT, NULL);
+			if (!re) {
+				rz_strbuf_free(match_str);
+				return false;
+			}
+			rz_regex_free(re);
+		}
 		size_t expect_len = strlen(expect);
 		if (expect_len && expect[expect_len - 1] == '\n') {
 			// Ignore newline in expect
@@ -379,18 +388,25 @@ RZ_API bool rz_test_cmp_cmd_output(const char *output, const char *expect, const
 	return !strcmp(expect, output);
 }
 
+/**
+ * \brief Checks if the output has a NUL byte, which hides the rest of it from string functions.
+ */
+RZ_API bool rz_test_has_nul(RZ_NONNULL const ut8 *output, int len) {
+	return len > 0 && memchr(output, '\0', len) != NULL;
+}
+
 RZ_API bool rz_test_check_cmd_test(RzSubprocessOutput *out, RzCmdTest *test) {
 	if (!out || out->ret != test->exit_status.value || !out->out || !out->err || out->timeout) {
 		return false;
 	}
 	const char *expect_out = test->expect.value;
 	const char *regexp_out = test->regexp_out.value;
-	if (expect_out && !rz_test_cmp_cmd_output((char *)out->out, expect_out, regexp_out)) {
+	if (expect_out && (rz_test_has_nul(out->out, out->out_len) || !rz_test_cmp_cmd_output((char *)out->out, expect_out, regexp_out))) {
 		return false;
 	}
 	const char *expect_err = test->expect_err.value;
 	const char *regexp_err = test->regexp_err.value;
-	if (expect_err && !rz_test_cmp_cmd_output((char *)out->err, expect_err, regexp_err)) {
+	if (expect_err && (rz_test_has_nul(out->err, out->err_len) || !rz_test_cmp_cmd_output((char *)out->err, expect_err, regexp_err))) {
 		return false;
 	}
 	return true;
@@ -451,19 +467,37 @@ RZ_API bool rz_test_check_json_test(RzSubprocessOutput *out, RzJsonTest *test) {
 	if (!out || out->ret != 0 || !out->out || !out->err || out->timeout) {
 		return false;
 	}
-	if (out->out_len > 0 && memchr(out->out, '\0', out->out_len) != NULL) {
+	if (rz_test_has_nul(out->out, out->out_len)) {
 		return false;
 	}
 	return rz_json_validate_stream((const char *)out->out);
 }
 
+/**
+ * \brief Get the stdout of \p proc, or NULL if it has a NUL byte, which would hide the rest of it.
+ */
+static RZ_OWN char *get_text_output(RZ_NONNULL RzSubprocess *proc) {
+	int len = 0;
+	ut8 *out = rz_subprocess_out(proc, &len);
+	if (out && rz_test_has_nul(out, len)) {
+		free(out);
+		return NULL;
+	}
+	return (char *)crlf2lf(out);
+}
+
+/**
+ * \brief Runs rz-asm for each of the modes of \p test.
+ *
+ * \return NULL if rz-asm could not be started.
+ */
 RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest *test) {
 	RzAsmTestOutput *out = RZ_NEW0(RzAsmTestOutput);
 	if (!out) {
 		return NULL;
 	}
 	out->as_ret = out->disas_ret = out->il_ret = INT_MAX;
-	char *rz_asm_exe = rz_file_path("rz-asm");
+	char *rz_asm_exe = rz_test_find_executable("rz-asm", config->bin_path);
 
 	RzPVector args;
 	rz_pvector_init(&args, NULL);
@@ -499,6 +533,9 @@ RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest 
 	if (test->mode & RZ_ASM_TEST_MODE_ASSEMBLE) {
 		rz_pvector_push(&args, test->disasm);
 		RzSubprocess *proc = rz_subprocess_start(rz_asm_exe, args.v.a, rz_pvector_len(&args), NULL, NULL, 0);
+		if (!proc) {
+			goto run_failed;
+		}
 		if (rz_subprocess_wait(proc, config->timeout_ms) == RZ_SUBPROCESS_TIMEDOUT) {
 			rz_subprocess_kill(proc);
 			out->as_timeout = true;
@@ -511,9 +548,10 @@ RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest 
 		if (out->as_ret != 0) {
 			goto rip;
 		}
-		char *hex = (char *)crlf2lf(rz_subprocess_out(proc, NULL));
-		size_t hexlen = strlen(hex);
+		char *hex = get_text_output(proc);
+		size_t hexlen = hex ? strlen(hex) : 0;
 		if (!hexlen) {
+			free(hex);
 			goto rip;
 		}
 		ut8 *bytes = malloc(hexlen);
@@ -537,6 +575,10 @@ RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest 
 		rz_pvector_push(&args, "-d");
 		rz_pvector_push(&args, hex);
 		RzSubprocess *proc = rz_subprocess_start(rz_asm_exe, args.v.a, rz_pvector_len(&args), NULL, NULL, 0);
+		if (!proc) {
+			free(hex);
+			goto run_failed;
+		}
 		if (rz_subprocess_wait(proc, config->timeout_ms) == RZ_SUBPROCESS_TIMEDOUT) {
 			rz_subprocess_kill(proc);
 			out->disas_timeout = true;
@@ -549,7 +591,10 @@ RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest 
 		if (out->disas_ret != 0) {
 			goto ship;
 		}
-		char *disasm = (char *)crlf2lf(rz_subprocess_out(proc, NULL));
+		char *disasm = get_text_output(proc);
+		if (!disasm) {
+			goto ship;
+		}
 		rz_str_trim(disasm);
 		rz_str_replace_char(disasm, '\n', ';');
 		out->disasm = disasm;
@@ -567,13 +612,19 @@ RZ_API RzAsmTestOutput *rz_test_run_asm_test(RzTestRunConfig *config, RzAsmTest 
 		rz_pvector_push(&args, "-I");
 		rz_pvector_push(&args, hex);
 		RzSubprocess *proc = rz_subprocess_start(rz_asm_exe, args.v.a, rz_pvector_len(&args), NULL, NULL, 0);
+		if (!proc) {
+			free(hex);
+			goto run_failed;
+		}
 		if (rz_subprocess_wait(proc, config->timeout_ms) == RZ_SUBPROCESS_TIMEDOUT) {
 			rz_subprocess_kill(proc);
 			out->il_timeout = true;
 		} else {
-			char *il = (char *)crlf2lf(rz_subprocess_out(proc, NULL));
-			rz_str_trim(il);
-			rz_str_replace_char(il, '\n', ';');
+			char *il = get_text_output(proc);
+			if (il) {
+				rz_str_trim(il);
+				rz_str_replace_char(il, '\n', ';');
+			}
 			char *il_err = (char *)crlf2lf(rz_subprocess_err(proc, NULL));
 			rz_str_trim(il_err);
 			out->il = il;
@@ -591,6 +642,11 @@ beach:
 	free(rz_asm_exe);
 	rz_pvector_clear(&args);
 	return out;
+
+run_failed:
+	rz_test_asm_test_output_free(out);
+	out = NULL;
+	goto beach;
 }
 
 RZ_API bool rz_test_check_asm_test(RzAsmTestOutput *out, RzAsmTest *test) {

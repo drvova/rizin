@@ -23,8 +23,8 @@ typedef struct {
 #define PROC_PERM_SZ        5
 
 typedef struct rz_debug_gdb_ctx_t {
-	RzIOGdb **origrziogdb;
-	libgdbr_t *desc;
+	int fd; ///< File of the connection
+	libgdbr_t *desc; ///< Belongs to the file, only use it through get_connection()
 	ut8 *reg_buf;
 	int buf_size;
 	int support_sw_bp;
@@ -44,40 +44,59 @@ static bool rz_debug_gdb_init(RzDebug *dbg, void **user) {
 
 static void rz_debug_gdb_fini(RzDebug *dbg, void *user) {
 	RzDebugGdbCtx *ctx = user;
+	if (!ctx) {
+		return;
+	}
+	free(ctx->reg_buf);
 	free(ctx);
 }
 
 static int rz_debug_gdb_attach(RzDebug *dbg, int pid);
-static void check_connection(RzDebug *dbg) {
+
+static RzIOGdb *get_file_data(RzIODesc *d) {
+	return d && d->plugin && d->plugin->name && !strcmp("gdb", d->plugin->name) ? d->data : NULL;
+}
+
+/// Get the connection, or NULL if there is none or if its file was closed
+static libgdbr_t *get_connection(RzDebug *dbg) {
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	if (!ctx->desc) {
+	if (ctx->desc) {
+		RzIOGdb *g = get_file_data(dbg->iob.desc_get(dbg->iob.io, ctx->fd));
+		if (!g || &g->desc != ctx->desc) {
+			ctx->desc = NULL;
+		}
+	}
+	return ctx->desc;
+}
+
+/// Like get_connection(), but attach to the current file if there is none
+static libgdbr_t *check_connection(RzDebug *dbg) {
+	if (!get_connection(dbg)) {
 		rz_debug_gdb_attach(dbg, -1);
 	}
+	return get_connection(dbg);
 }
 
 static bool rz_debug_gdb_step(RzDebug *dbg) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	check_connection(dbg);
-	if (!ctx->desc) {
-		return RZ_DEBUG_REASON_UNKNOWN;
+	libgdbr_t *desc = check_connection(dbg);
+	if (!desc) {
+		return false;
 	}
-	gdbr_step(ctx->desc, dbg->tid);
+	gdbr_step(desc, dbg->tid);
 	return true;
 }
 
 static RzList /*<RzDebugPid *>*/ *rz_debug_gdb_threads(RzDebug *dbg, int pid) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
 	RzList *list;
-	if ((list = gdbr_threads_list(ctx->desc, pid))) {
+	if ((list = gdbr_threads_list(get_connection(dbg), pid))) {
 		list->free = (RzListFree)&rz_debug_pid_free;
 	}
 	return list;
 }
 
 static RzList /*<RzDebugPid *>*/ *rz_debug_gdb_pids(RzDebug *dbg, int pid) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
 	RzList *list;
-	if ((list = gdbr_pids_list(ctx->desc, pid))) {
+	if ((list = gdbr_pids_list(get_connection(dbg), pid))) {
 		list->free = (RzListFree)&rz_debug_pid_free;
 	}
 	return list;
@@ -87,23 +106,22 @@ static int rz_debug_gdb_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) {
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
 	int copy_size;
 	int buflen = 0;
-	check_connection(dbg);
-	if (!ctx->desc) {
-		return RZ_DEBUG_REASON_UNKNOWN;
+	libgdbr_t *desc = check_connection(dbg);
+	if (!desc) {
+		return -1;
 	}
-	gdbr_read_registers(ctx->desc);
-	if (!ctx->desc || !ctx->desc->data) {
+	gdbr_read_registers(desc);
+	if (!desc->data) {
 		return -1;
 	}
 	// read the len of the current area
 	free(rz_reg_get_bytes(dbg->reg, type, &buflen));
-	if (size < ctx->desc->data_len) {
+	if (size < desc->data_len) {
 		eprintf("rz_debug_gdb_reg_read: small buffer %d vs %d\n",
-			(int)size, (int)ctx->desc->data_len);
-		//	return -1;
+			(int)size, (int)desc->data_len);
 	}
-	copy_size = RZ_MIN(ctx->desc->data_len, size);
-	buflen = RZ_MAX(ctx->desc->data_len, buflen);
+	copy_size = RZ_MIN(desc->data_len, size);
+	buflen = RZ_MAX(desc->data_len, buflen);
 	if (ctx->reg_buf) {
 		// if (buf_size < copy_size) { //desc->data_len) {
 		if (buflen > ctx->buf_size) { // copy_size) {
@@ -122,24 +140,55 @@ static int rz_debug_gdb_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) {
 		ctx->buf_size = buflen;
 	}
 	memset((void *)(volatile void *)buf, 0, size);
-	memcpy((void *)(volatile void *)buf, ctx->desc->data, RZ_MIN(copy_size, size));
+	memcpy((void *)(volatile void *)buf, desc->data, copy_size);
 	memset((void *)(volatile void *)ctx->reg_buf, 0, buflen);
-	memcpy((void *)(volatile void *)ctx->reg_buf, ctx->desc->data, copy_size);
-	return ctx->desc->data_len;
+	memcpy((void *)(volatile void *)ctx->reg_buf, desc->data, copy_size);
+	return copy_size;
+}
+
+#define FILE_BLOCK_SIZE 16384
+#define FILE_MAX_SIZE   (64 * 1024 * 1024)
+
+/**
+ * Read the opened remote file until its end
+ *
+ * The files in /proc have no size, so there is no way to ask for it first.
+ */
+static RZ_OWN char *read_remote_file(libgdbr_t *desc) {
+	char *text = NULL;
+	size_t length = 0;
+	int ret = 0;
+	do {
+		char *tmp = realloc(text, length + FILE_BLOCK_SIZE + 1);
+		if (!tmp) {
+			break;
+		}
+		text = tmp;
+		ret = gdbr_pread_file(desc, (ut8 *)text + length, FILE_BLOCK_SIZE, length);
+		if (ret <= 0) {
+			break;
+		}
+		length += ret;
+	} while (ret == FILE_BLOCK_SIZE && length < FILE_MAX_SIZE);
+	if (!length) {
+		free(text);
+		return NULL;
+	}
+	text[length] = '\0';
+	return text;
 }
 
 static RzList /*<RzDebugMap *>*/ *rz_debug_gdb_map_get(RzDebug *dbg) { // TODO
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	check_connection(dbg);
-	if (!ctx->desc || ctx->desc->pid <= 0) {
+	libgdbr_t *desc = check_connection(dbg);
+	if (!desc || desc->pid <= 0) {
 		return NULL;
 	}
 	RzList *retlist = NULL;
-	if (ctx->desc->get_baddr) {
-		ctx->desc->get_baddr = false;
+	if (desc->get_baddr) {
+		desc->get_baddr = false;
 		ut64 baddr;
-		if ((baddr = gdbr_get_baddr(ctx->desc)) != UINT64_MAX) {
-			if (!(retlist = rz_list_new())) {
+		if ((baddr = gdbr_get_baddr(desc)) != UINT64_MAX) {
+			if (!(retlist = rz_debug_map_list_new())) {
 				return NULL;
 			}
 			RzDebugMap *map;
@@ -154,14 +203,10 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_gdb_map_get(RzDebug *dbg) { // TODO
 
 	// Get file from GDB
 	char path[128];
-	ut8 *buf;
+	char *buf;
 	int ret;
-	// TODO don't hardcode buffer size, get from remote target
-	// (I think gdb doesn't do that, it just keeps reading till EOF)
-	// fstat info can get file size, but it doesn't work for /proc/pid/maps
-	ut64 buflen = 16384;
 	// If /proc/%d/maps is not valid for gdbserver, we return NULL, as of now
-	snprintf(path, sizeof(path) - 1, "/proc/%d/maps", ctx->desc->pid);
+	snprintf(path, sizeof(path) - 1, "/proc/%d/maps", desc->pid);
 
 #ifdef _MSC_VER
 #define GDB_FILE_OPEN_MODE (_S_IREAD | _S_IWRITE)
@@ -169,19 +214,13 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_gdb_map_get(RzDebug *dbg) { // TODO
 #define GDB_FILE_OPEN_MODE (S_IRUSR | S_IWUSR | S_IXUSR)
 #endif
 
-	if (gdbr_open_file(ctx->desc, path, O_RDONLY, GDB_FILE_OPEN_MODE) < 0) {
+	if (gdbr_open_file(desc, path, O_RDONLY, GDB_FILE_OPEN_MODE) < 0) {
 		return NULL;
 	}
-	if (!(buf = malloc(buflen))) {
-		gdbr_close_file(ctx->desc);
+	if (!(buf = read_remote_file(desc))) {
+		gdbr_close_file(desc);
 		return NULL;
 	}
-	if ((ret = gdbr_read_file(ctx->desc, buf, buflen - 1)) <= 0) {
-		gdbr_close_file(ctx->desc);
-		free(buf);
-		return NULL;
-	}
-	buf[ret] = '\0';
 
 	// Get map list
 	int unk = 0, perm, i;
@@ -191,13 +230,13 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_gdb_map_get(RzDebug *dbg) { // TODO
 	RzDebugMap *map = NULL;
 	region1[0] = region2[0] = '0';
 	region1[1] = region2[1] = 'x';
-	if (!(ptr = strtok((char *)buf, "\n"))) {
-		gdbr_close_file(ctx->desc);
+	if (!(ptr = strtok(buf, "\n"))) {
+		gdbr_close_file(desc);
 		free(buf);
 		return NULL;
 	}
 	if (!(retlist = rz_debug_map_list_new())) {
-		gdbr_close_file(ctx->desc);
+		gdbr_close_file(desc);
 		free(buf);
 		return NULL;
 	}
@@ -218,7 +257,7 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_gdb_map_get(RzDebug *dbg) { // TODO
 		} else if (ret != 4) {
 			eprintf("%s: Unable to parse \"%s\"\nContent:\n%s\n",
 				__func__, path, buf);
-			gdbr_close_file(ctx->desc);
+			gdbr_close_file(desc);
 			free(buf);
 			rz_list_free(retlist);
 			return NULL;
@@ -258,7 +297,7 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_gdb_map_get(RzDebug *dbg) { // TODO
 		rz_list_append(retlist, map);
 		ptr = strtok(NULL, "\n");
 	}
-	gdbr_close_file(ctx->desc);
+	gdbr_close_file(desc);
 	free(buf);
 	return retlist;
 }
@@ -303,13 +342,13 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_gdb_modules_get(RzDebug *dbg) {
 
 static int rz_debug_gdb_reg_write(RzDebug *dbg, int type, const ut8 *buf, int size) {
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	check_connection(dbg);
-	if (!ctx->desc) {
-		return RZ_DEBUG_REASON_UNKNOWN;
+	libgdbr_t *desc = check_connection(dbg);
+	if (!desc) {
+		return false;
 	}
 	if (!ctx->reg_buf) {
 		// we cannot write registers before we once read them
-		return -1;
+		return false;
 	}
 	int buflen = 0;
 	RzReg *rreg = rz_analysis_get_reg(dbg->analysis);
@@ -328,10 +367,11 @@ static int rz_debug_gdb_reg_write(RzDebug *dbg, int type, const ut8 *buf, int si
 	if (ctx->buf_size < buflen) {
 		ut8 *new_buf = realloc(ctx->reg_buf, buflen * sizeof(ut8));
 		if (!new_buf) {
-			return -1;
+			return false;
 		}
 		ctx->reg_buf = new_buf;
 		memset(new_buf + ctx->buf_size, 0, buflen - ctx->buf_size);
+		ctx->buf_size = buflen;
 	}
 
 	RzRegItem *current = NULL;
@@ -343,51 +383,49 @@ static int rz_debug_gdb_reg_write(RzDebug *dbg, int type, const ut8 *buf, int si
 		if (!current) {
 			break;
 		}
-		gdbr_write_reg(ctx->desc, current->name, (char *)arena->bytes + (current->offset / 8), current->size / 8);
+		gdbr_write_reg(desc, current->name, (char *)arena->bytes + (current->offset / 8), current->size / 8);
 	}
 	return true;
 }
 
 static int rz_debug_gdb_continue(RzDebug *dbg, int pid, int tid, int sig) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	check_connection(dbg);
-	if (!ctx->desc) {
-		return RZ_DEBUG_REASON_UNKNOWN;
+	libgdbr_t *desc = check_connection(dbg);
+	if (!desc) {
+		return false;
 	}
-	gdbr_continue(ctx->desc, pid, -1, sig); // Continue all threads
-	if (ctx->desc->stop_reason.is_valid && ctx->desc->stop_reason.thread.present) {
+	gdbr_continue(desc, pid, -1, sig); // Continue all threads
+	if (desc->stop_reason.is_valid && desc->stop_reason.thread.present) {
 		// if (desc->tid != desc->stop_reason.thread.tid) {
 		//	eprintf ("thread id (%d) in reason differs from current thread id (%d)\n", dbg->pid, dbg->tid);
 		// }
-		ctx->desc->tid = ctx->desc->stop_reason.thread.tid;
+		desc->tid = desc->stop_reason.thread.tid;
 	}
-	return ctx->desc->tid;
+	return desc->tid;
 }
 
 static RzDebugReasonType rz_debug_gdb_wait(RzDebug *dbg, int pid) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	check_connection(dbg);
-	if (!ctx->desc) {
+	libgdbr_t *desc = check_connection(dbg);
+	if (!desc) {
 		return RZ_DEBUG_REASON_UNKNOWN;
 	}
-	if (!ctx->desc->stop_reason.is_valid) {
-		if (gdbr_stop_reason(ctx->desc) < 0) {
+	if (!desc->stop_reason.is_valid) {
+		if (gdbr_stop_reason(desc) < 0) {
 			dbg->reason.type = RZ_DEBUG_REASON_UNKNOWN;
 			return RZ_DEBUG_REASON_UNKNOWN;
 		}
 	}
-	if (ctx->desc->stop_reason.thread.present) {
-		dbg->reason.tid = ctx->desc->stop_reason.thread.tid;
-		dbg->pid = ctx->desc->stop_reason.thread.pid;
-		dbg->tid = ctx->desc->stop_reason.thread.tid;
-		if (dbg->pid != ctx->desc->pid || dbg->tid != ctx->desc->tid) {
+	if (desc->stop_reason.thread.present) {
+		dbg->reason.tid = desc->stop_reason.thread.tid;
+		dbg->pid = desc->stop_reason.thread.pid;
+		dbg->tid = desc->stop_reason.thread.tid;
+		if (dbg->pid != desc->pid || dbg->tid != desc->tid) {
 			// eprintf ("= attach %d %d\n", dbg->pid, dbg->tid);
-			gdbr_select(ctx->desc, dbg->pid, dbg->tid);
+			gdbr_select(desc, dbg->pid, dbg->tid);
 		}
 	}
-	dbg->reason.signum = ctx->desc->stop_reason.signum;
-	dbg->reason.type = ctx->desc->stop_reason.reason;
-	return ctx->desc->stop_reason.reason;
+	dbg->reason.signum = desc->stop_reason.signum;
+	dbg->reason.type = desc->stop_reason.reason;
+	return desc->stop_reason.reason;
 }
 
 static int rz_debug_gdb_attach(RzDebug *dbg, int pid) {
@@ -397,13 +435,13 @@ static int rz_debug_gdb_attach(RzDebug *dbg, int pid) {
 	// eprintf ("XWJSTEP TOFALSE\n");
 	if (!(d && d->plugin && d->plugin->name && d->data)) {
 		return false;
-	} else if (strcmp("gdb", d->plugin->name)) {
+	}
+	RzIOGdb *g = get_file_data(d);
+	if (!g) {
 		eprintf("ERROR: Underlying IO descriptor is not a GDB one..\n");
 		return false;
 	}
-
-	RzIOGdb *g = d->data;
-	ctx->origrziogdb = (RzIOGdb **)&d->data; // TODO bit of a hack, please improve
+	ctx->fd = d->fd;
 	ctx->support_sw_bp = UNKNOWN;
 	ctx->support_hw_bp = UNKNOWN;
 	ctx->desc = &g->desc;
@@ -415,12 +453,16 @@ static int rz_debug_gdb_attach(RzDebug *dbg, int pid) {
 
 static int rz_debug_gdb_detach(RzDebug *dbg, int pid) {
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
+	libgdbr_t *desc = get_connection(dbg);
 	int ret = 0;
-
-	if (pid <= 0 || !ctx->desc->stub_features.multiprocess) {
-		gdbr_detach(ctx->desc);
+	if (!desc) {
+		return -1;
 	}
-	ret = gdbr_detach_pid(ctx->desc, pid);
+
+	if (pid <= 0 || !desc->stub_features.multiprocess) {
+		gdbr_detach(desc);
+	}
+	ret = gdbr_detach_pid(desc, pid);
 
 	if (dbg->pid == pid) {
 		ctx->desc = NULL;
@@ -429,36 +471,35 @@ static int rz_debug_gdb_detach(RzDebug *dbg, int pid) {
 }
 
 static const char *rz_debug_gdb_reg_profile(RzDebug *dbg) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	check_connection(dbg);
+	libgdbr_t *desc = check_connection(dbg);
 	int arch = rz_sys_arch_id(dbg->arch);
 	int bits = rz_analysis_get_bits(dbg->analysis);
 	// XXX This happens when rizin set dbg.backend before opening io_gdb
-	if (!ctx->desc) {
+	if (!desc) {
 		return gdbr_get_reg_profile(arch, bits);
 	}
-	if (!ctx->desc->target.valid) {
-		gdbr_set_architecture(ctx->desc, arch, bits);
+	if (!desc->target.valid) {
+		gdbr_set_architecture(desc, arch, bits);
 	}
-	if (ctx->desc->target.regprofile) {
-		return rz_str_dup(ctx->desc->target.regprofile);
+	if (desc->target.regprofile) {
+		return rz_str_dup(desc->target.regprofile);
 	}
 	return NULL;
 }
 
 static int rz_debug_gdb_set_reg_profile(RzDebug *dbg, const char *str) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	if (ctx->desc && str) {
-		return gdbr_set_reg_profile(ctx->desc, str);
+	libgdbr_t *desc = get_connection(dbg);
+	if (desc && str) {
+		return gdbr_set_reg_profile(desc, str) >= 0;
 	}
 	return false;
 }
 
 static int rz_debug_gdb_breakpoint(RzBreakpoint *bp, RzBreakpointItem *b, bool set) {
 	RzDebug *dbg = bp->user;
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
+	libgdbr_t *desc = get_connection(dbg);
 	int ret = 0, bpsize;
-	if (!b) {
+	if (!b || !desc) {
 		return false;
 	}
 	bpsize = b->size;
@@ -466,34 +507,34 @@ static int rz_debug_gdb_breakpoint(RzBreakpoint *bp, RzBreakpointItem *b, bool s
 	switch (b->perm) {
 	case RZ_PERM_X: {
 		if (set) {
-			ret = b->hw ? gdbr_set_hwbp(ctx->desc, b->addr, "", bpsize) : gdbr_set_bp(ctx->desc, b->addr, "", bpsize);
+			ret = b->hw ? gdbr_set_hwbp(desc, b->addr, "", bpsize) : gdbr_set_bp(desc, b->addr, "", bpsize);
 		} else {
-			ret = b->hw ? gdbr_remove_hwbp(ctx->desc, b->addr, bpsize) : gdbr_remove_bp(ctx->desc, b->addr, bpsize);
+			ret = b->hw ? gdbr_remove_hwbp(desc, b->addr, bpsize) : gdbr_remove_bp(desc, b->addr, bpsize);
 		}
 		break;
 	}
 	// TODO handle size (area of watch in upper layer and then bpsize. For the moment watches are set on exact on byte
 	case RZ_PERM_W: {
 		if (set) {
-			gdbr_set_hww(ctx->desc, b->addr, "", 1);
+			ret = gdbr_set_hww(desc, b->addr, "", 1);
 		} else {
-			gdbr_remove_hww(ctx->desc, b->addr, 1);
+			ret = gdbr_remove_hww(desc, b->addr, 1);
 		}
 		break;
 	}
 	case RZ_PERM_R: {
 		if (set) {
-			gdbr_set_hwr(ctx->desc, b->addr, "", 1);
+			ret = gdbr_set_hwr(desc, b->addr, "", 1);
 		} else {
-			gdbr_remove_hwr(ctx->desc, b->addr, 1);
+			ret = gdbr_remove_hwr(desc, b->addr, 1);
 		}
 		break;
 	}
 	case RZ_PERM_ACCESS: {
 		if (set) {
-			gdbr_set_hwa(ctx->desc, b->addr, "", 1);
+			ret = gdbr_set_hwa(desc, b->addr, "", 1);
 		} else {
-			gdbr_remove_hwa(ctx->desc, b->addr, 1);
+			ret = gdbr_remove_hwa(desc, b->addr, 1);
 		}
 		break;
 	}
@@ -502,10 +543,9 @@ static int rz_debug_gdb_breakpoint(RzBreakpoint *bp, RzBreakpointItem *b, bool s
 }
 
 static bool rz_debug_gdb_kill(RzDebug *dbg, int pid, int tid, int sig) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
 	// TODO kill based on pid and signal
 	if (sig != 0) {
-		if (gdbr_kill(ctx->desc) < 0) {
+		if (gdbr_kill(get_connection(dbg)) < 0) {
 			return false;
 		}
 	}
@@ -513,17 +553,12 @@ static bool rz_debug_gdb_kill(RzDebug *dbg, int pid, int tid, int sig) {
 }
 
 static int rz_debug_gdb_select(RzDebug *dbg, int pid, int tid) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
-	if (!ctx->desc || !*ctx->origrziogdb) {
-		ctx->desc = NULL; // TODO hacky fix, please improve. I would suggest using a **desc instead of a *desc, so it is automatically updated
-		return false;
-	}
-
-	return gdbr_select(ctx->desc, pid, tid) >= 0;
+	libgdbr_t *desc = get_connection(dbg);
+	return desc && gdbr_select(desc, pid, tid) >= 0;
 }
 
 static RzDebugInfo *rz_debug_gdb_info(RzDebug *dbg, const char *arg) {
-	RzDebugGdbCtx *ctx = dbg->plugin_data;
+	libgdbr_t *desc = get_connection(dbg);
 	RzDebugInfo *rdi;
 	if (!(rdi = RZ_NEW0(RzDebugInfo))) {
 		return NULL;
@@ -547,13 +582,13 @@ static RzDebugInfo *rz_debug_gdb_info(RzDebug *dbg, const char *arg) {
 	}
 	rdi->pid = dbg->pid;
 	rdi->tid = dbg->tid;
-	rdi->exe = gdbr_exec_file_read(ctx->desc, dbg->pid);
+	rdi->exe = gdbr_exec_file_read(desc, dbg->pid);
 	rdi->status = found ? th->status : RZ_DBG_PROC_STOP;
 	rdi->uid = found ? th->uid : -1;
 	rdi->gid = found ? th->gid : -1;
-	if (gdbr_stop_reason(ctx->desc) >= 0) {
-		eprintf("signal: %d\n", ctx->desc->stop_reason.signum);
-		rdi->signum = ctx->desc->stop_reason.signum;
+	if (desc && gdbr_stop_reason(desc) >= 0) {
+		eprintf("signal: %d\n", desc->stop_reason.signum);
+		rdi->signum = desc->stop_reason.signum;
 	}
 	if (list_alloc) {
 		rz_list_free(th_list);

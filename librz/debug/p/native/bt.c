@@ -61,6 +61,20 @@ static void *backtrace_proxy(void *user) {
 }
 #endif
 
+/// The copy owns its frames, like the lists of the other algorithms.
+static RZ_OWN RzList /*<RzDebugFrame *>*/ *copy_frames(RZ_NULLABLE const RzList /*<RzDebugFrame *>*/ *frames) {
+	RzList *copy = frames ? rz_list_newf(free) : NULL;
+	if (!copy) {
+		return NULL;
+	}
+	RzListIter *iter;
+	RzDebugFrame *frame;
+	rz_list_foreach (frames, iter, frame) {
+		rz_list_append(copy, rz_mem_dup(frame, sizeof(*frame)));
+	}
+	return copy;
+}
+
 static RzList /*<RzDebugFrame *>*/ *rz_debug_native_frames(RzDebug *dbg, ut64 at) {
 	RzDebugFrameCallback cb = NULL;
 	if (dbg->btalgo) {
@@ -93,7 +107,7 @@ static RzList /*<RzDebugFrame *>*/ *rz_debug_native_frames(RzDebug *dbg, ut64 at
 
 	RzList *list;
 	if (dbg->btalgo && !strcmp(dbg->btalgo, "trace")) {
-		list = rz_list_clone(dbg->call_frames);
+		list = copy_frames(dbg->call_frames);
 	} else {
 #if HAVE_PTRACE
 		struct frames_proxy_args args = { cb, dbg, at };

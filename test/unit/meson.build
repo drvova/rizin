@@ -73,7 +73,14 @@ if get_option('enable_tests')
     'crypto_ciphers',
     'debruijn',
     'debug',
+    'debug_breakpoints',
+    'debug_layout',
+    'debug_native',
+    'debug_plugins',
+    'debug_plugins_layout',
     'debug_session',
+    'debug_trace',
+    'debug_windows',
     'demangler',
     'diff',
     'ebcdic',
@@ -196,11 +203,14 @@ if get_option('enable_tests')
     tests += ['analysis_op', 'analysis_m68k']
   endif
   if get_option('use_gpl')
-    tests += 'io_qnx_layout'
+    tests += ['debug_qnx_layout', 'io_qnx_layout']
   endif
 
   # Libraries which only some tests need
   test_deps = {
+    'debug_plugins_layout': [dependency('rzgdb'), dependency('rzwinkd')],
+    'debug_qnx_layout': get_option('use_gpl') ? [dependency('rzqnx')] : [],
+    'debug_windows': [dependency('rzwinkd')],
     'hash_layout': [blake2_dep, blake3_dep],
     'io_debug_layout': [dependency('rzgdb'), dependency('rzwinkd')],
     'io_files_layout': [dependency('rzar'), libzip_dep],
