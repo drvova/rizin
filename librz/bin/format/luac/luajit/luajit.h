@@ -58,7 +58,7 @@ typedef enum {
 	LUAJIT_KGCCHILD, ///< Previous parsed proto was child proto of the current proto
 	LUAJIT_KGCTABLE, ///< Type is Table
 	LUAJIT_KGCINT, ///< Type is Integer value
-	LUAJIT_KGCFLT, ///< Type is Float value
+	LUAJIT_KGCUINT, ///< Type is unsigned Integer value
 	LUAJIT_KGCCMPLX, ///< Type is Complex number
 	LUAJIT_KGCSTR ///< Type is String
 } LuaJITKGCTypes;
@@ -70,7 +70,8 @@ typedef enum {
 typedef struct LuaJIT_binInfo {
 	int cpu;
 	ut64 hdr_flags; ///< bitmasked header flag
-	char *file_name; ///< Source
+	char *file_name; ///< Source, NULL if the file is stripped
+	ut64 file_name_offset; ///< Offset of the source name
 	ut64 header_end; ///< End offset of the header
 	ut64 baddr; ///< address wher the linker maps the binary in memory
 	RzPVector /*<RzBinSection *>*/ *sections; ///< list of sections
@@ -107,6 +108,7 @@ typedef struct LuaJIT_Proto {
 
 	/* Protos body */
 	RzList /*<LuaJITProto *>*/ *proto_entries; ///< Nested protos
+	int depth; ///< Levels of nested protos below this one
 
 	int num_istr_cnt; ///< Number of bytecode instructions
 	ut64 instr_offset; ///< Instructions start offset.
@@ -150,7 +152,7 @@ typedef struct luajit_table {
  * \brief Stores the kgc objects data in proto
  */
 typedef struct luajit_kgc_obj {
-	LuaJITKGCTypes type; ///< Type of the data (e.g: LUAJIT_KGCFLT, LUAJIT_KGCSTR)
+	LuaJITKGCTypes type; ///< Type of the data (e.g: LUAJIT_KGCINT, LUAJIT_KGCSTR)
 	ut64 offset; ///< offset of the KGC object start
 	void *data; ///< Can be a string or number
 	int size; //< Size of kgc_object.
@@ -209,19 +211,18 @@ typedef struct luajit_constant_entry {
 } LuaJITConstEntry;
 
 /* Plugin */
-RZ_IPI LuaJITProto *luajit_parse_proto(RzBuffer *buff, RzList /*<LuaJITProto *>*/ *proto_list, ut64 base_offset, ut64 byte_rd, bool last_proto);
-RZ_IPI RzBinInfo *luajit_header_parser(RzBinFile *bf, LuaJITBinInfo *bin_info, int min);
+RZ_IPI RZ_OWN LuaJITProto *luajit_parse_protos(RzBuffer *buf, ut64 offset, bool stripped);
+RZ_IPI RZ_OWN RzBinInfo *luajit_header_parser(RzBinFile *bf, LuaJITBinInfo *bin_info, int min);
 RZ_IPI bool luajit_load_buffer(RzBinFile *b, RzBinObject *obj, RzBuffer *buf, Sdb *sdb);
+RZ_IPI void luajit_build_info_free(LuaJITBinInfo *bin_info);
 RZ_IPI RzPVector /*<RzBinString *>*/ *luajit_strings(RzBinFile *bf);
 RZ_IPI RzPVector /*<RzBinSection *>*/ *luajit_sections(RzBinFile *bf);
 RZ_IPI RzPVector /*<RzBinSymbol *>*/ *luajit_symbols(RzBinFile *bf);
 RZ_IPI RzPVector /*<RzBinAddr *>*/ *luajit_entries(RzBinFile *bf);
 RZ_IPI RzBinInfo *luajit_info(RzBinFile *bf);
-RZ_IPI void luajit_destroy(RzBinFile *bf);
 
 /* Common */
-RZ_IPI bool check_malformed_ULEB128(int val);
-RZ_IPI ut64 luajit_parse_string(RzBuffer *buf, ut64 offset, ut32 type, char **dest);
+RZ_IPI bool check_malformed_ULEB128(st64 val);
 
 RZ_IPI RZ_OWN LuaJITKgcObj *luajit_kgc_obj_new();
 RZ_IPI RZ_OWN LuaJITValue *luajit_new_val();
@@ -235,10 +236,5 @@ RZ_IPI void luajit_proto_entry_free(LuaJITProto *proto);
 RZ_IPI void luajit_kgc_obj_free(LuaJITKgcObj *kgc_obj);
 RZ_IPI void luajit_value_free(LuaJITValue *value);
 RZ_IPI void luajit_table_free(LuaJITTable *table);
-
-#define luajit_return_if_null(p, ret) \
-	if ((p) == NULL) { \
-		return ret; \
-	}
 
 #endif

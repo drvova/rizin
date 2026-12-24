@@ -25,7 +25,7 @@ static int get_cpu_type(RzBuffer *buff) {
 static int luac_cmp_sections(const void *a, const void *b) {
 	const RzBinSection *s_a = a;
 	const RzBinSection *s_b = b;
-	return s_a->paddr - s_b->paddr;
+	return RZ_NUM_CMP(s_a->paddr, s_b->paddr);
 }
 
 static bool luac_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
@@ -49,13 +49,13 @@ static bool luac_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb
 	}
 
 	LuacBinInfo *bin_info_obj = luac_build_info(proto);
-	bin_info_obj->cpu = LUAC_CPU;
 	if (!bin_info_obj) {
 		lua_free_proto_entry(proto);
-		RZ_FREE(header->src_file_name);
-		free(bin_info_obj);
+		free(header->src_file_name);
+		free(header);
 		return false;
 	}
+	bin_info_obj->cpu = LUAC_CPU;
 	bin_info_obj->header = header;
 	bin_info_obj->proto = proto;
 
@@ -175,19 +175,6 @@ static RzPVector /*<RzBinString *>*/ *luac_strings(RzBinFile *bf) {
 	return rz_bin_file_strings(bf, &opt);
 }
 
-static void luajit_build_info_free(LuaJITBinInfo *bin_info) {
-	if (!bin_info) {
-		return;
-	}
-	RZ_FREE(bin_info->file_name);
-
-	rz_pvector_free(bin_info->entry_vec);
-	rz_list_free(bin_info->strings);
-	rz_pvector_free(bin_info->sections);
-	rz_list_free(bin_info->symbol_list);
-	free(bin_info);
-}
-
 static void luac_get_structured_data_protos(RzStructuredData *parent, LuaProto *proto, st32 minor) {
 	const ut8 instruction_size = minor == 0 ? 8 : 4;
 	const size_t var_info_entries_len = rz_pvector_len(proto->local_var_info_entries);
@@ -240,7 +227,7 @@ static void luac_get_structured_data_protos(RzStructuredData *parent, LuaProto *
 			} else if ((val->tag & 0x0F) == LUA_TNIL) {
 				rz_structured_data_array_add_string(constants, "NIL");
 			} else if (val->tag == LUA_OPENWRT_INT32) {
-				rz_structured_data_array_add_unsigned(constants, *(ut16 *)val->data, false);
+				rz_structured_data_array_add_signed(constants, *(st32 *)val->data);
 			}
 		}
 	}

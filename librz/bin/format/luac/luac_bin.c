@@ -96,8 +96,10 @@ void luac_build_info_free(LuacBinInfo *bin_info) {
 	if (!bin_info) {
 		return;
 	}
-	free(bin_info->header->src_file_name);
-	free(bin_info->header);
+	if (bin_info->header) {
+		free(bin_info->header->src_file_name);
+		free(bin_info->header);
+	}
 	lua_free_proto_entry(bin_info->proto);
 	bin_info->proto = NULL;
 	rz_pvector_free(bin_info->protos_vec);
@@ -127,7 +129,9 @@ LuacBinInfo *luac_build_info(RZ_NONNULL LuaProto *proto) {
 	}
 
 	LuacBinInfo *ret = RZ_NEW0(LuacBinInfo);
-	rz_return_val_if_fail(ret, NULL);
+	if (!ret) {
+		return NULL;
+	}
 
 	ret->protos_vec = rz_pvector_new((RzPVectorFree)NULL);
 	ret->all_const_vec = rz_pvector_new((RzPVectorFree)NULL);
@@ -137,35 +141,13 @@ LuacBinInfo *luac_build_info(RZ_NONNULL LuaProto *proto) {
 	ret->line_nums_vec = rz_pvector_new((RzPVectorFree)free_line_nums);
 	ret->string_list = rz_list_newf((RzListFree)free_rz_string);
 
-	if (!(ret->entry_vec && ret->symbol_list && ret->section_vec && ret->string_list)) {
-		rz_pvector_free(ret->entry_vec);
-		rz_list_free(ret->symbol_list);
-		rz_pvector_free(ret->section_vec);
-		rz_pvector_free(ret->line_nums_vec);
-		rz_list_free(ret->string_list);
+	if (!(ret->protos_vec && ret->all_const_vec && ret->entry_vec && ret->symbol_list &&
+		    ret->section_vec && ret->line_nums_vec && ret->string_list)) {
+		luac_build_info_free(ret);
+		return NULL;
 	}
 
 	_luac_build_info(proto, ret);
-
-	LuaConstEntry *const_entry = NULL;
-	void **it;
-	rz_pvector_foreach (ret->all_const_vec, it) {
-		const_entry = *it;
-		if (const_entry->tag == LUA_VSTRING_IDX) {
-			const LuaConstEntry *tmp_const = rz_pvector_at(ret->all_const_vec, *(ut8 *)const_entry->data);
-			rz_warn_if_fail(tmp_const);
-			RZ_FREE(const_entry->data);
-			const int new_len = tmp_const->data_len + 1;
-			const_entry->data = RZ_NEWS(ut8, new_len);
-			rz_mem_copy(const_entry->data, new_len, tmp_const->data, new_len);
-			const_entry->data_len = tmp_const->data_len;
-			const_entry->tag = tmp_const->tag;
-			const_entry->offset = tmp_const->offset;
-			const_entry->prev_offset = tmp_const->prev_offset;
-			const_entry->voffset = tmp_const->voffset;
-			const_entry->string_start = tmp_const->string_start;
-		}
-	}
 
 	// add entry of main
 	ut64 main_entry_offset = 0x0 + PROTO_VBASE;
@@ -173,6 +155,10 @@ LuacBinInfo *luac_build_info(RZ_NONNULL LuaProto *proto) {
 
 	size_t paddr = proto->code_offset + proto->code_skipped;
 	RzBinSymbol *msym = rz_bin_symbol_new("entry0", paddr, main_entry_offset);
+	if (!msym) {
+		luac_build_info_free(ret);
+		return NULL;
+	}
 	msym->type = RZ_BIN_TYPE_FUNC_STR;
 	msym->bind = RZ_BIN_BIND_GLOBAL_STR;
 	msym->size = proto->code_size; // section->size;
@@ -183,9 +169,7 @@ LuacBinInfo *luac_build_info(RZ_NONNULL LuaProto *proto) {
 
 void _luac_build_info(LuaProto *proto, LuacBinInfo *info) {
 	/* process proto header info */
-	char *symbol_name = NULL;
 	char *proto_name = NULL;
-	char **upvalue_names = NULL;
 	RzListIter *iter;
 
 	ut64 current_offset = 0;
@@ -203,11 +187,13 @@ void _luac_build_info(LuaProto *proto, LuacBinInfo *info) {
 
 	char *name = proto->line_defined == 0 ? rz_str_dup("entry0") : rz_str_newf("proto%d", proto->index);
 	RzBinSymbol *proto_sym = rz_bin_symbol_new(name, current_offset, proto_vaddr);
-	proto_sym->bind = RZ_BIN_BIND_GLOBAL_STR;
-	proto_sym->type = RZ_BIN_TYPE_FUNC_STR;
-	proto_sym->bits = 32;
-	proto_sym->size = current_size;
-	rz_list_append(info->symbol_list, proto_sym);
+	if (proto_sym) {
+		proto_sym->bind = RZ_BIN_BIND_GLOBAL_STR;
+		proto_sym->type = RZ_BIN_TYPE_FUNC_STR;
+		proto_sym->bits = 32;
+		proto_sym->size = current_size;
+		rz_list_append(info->symbol_list, proto_sym);
+	}
 	RZ_FREE(name);
 	RZ_FREE(section_name);
 
@@ -258,7 +244,6 @@ void _luac_build_info(LuaProto *proto, LuacBinInfo *info) {
 		rz_pvector_push(info->all_const_vec, const_entry);
 	}
 
-	(void)symbol_name;
 	rz_pvector_push(info->protos_vec, proto);
 
 	// 1.6 parse sub proto
@@ -266,7 +251,4 @@ void _luac_build_info(LuaProto *proto, LuacBinInfo *info) {
 	rz_list_foreach (proto->proto_entries, iter, sub_proto) {
 		_luac_build_info(sub_proto, info);
 	}
-
-	free(upvalue_names);
-	free(proto_name);
 }
