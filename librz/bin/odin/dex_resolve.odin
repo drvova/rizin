@@ -194,7 +194,14 @@ rz_bin_dex_resolve_method_offset_by_idx :: proc "c" (dex: ^Bin_Dex, method_idx: 
 
 @(export)
 rz_bin_dex_resolve_type_id_by_idx :: proc "c" (dex: ^Bin_Dex, type_idx: u32) -> cstring {
-	return util.rz_str_dup(dex_borrow_type(dex, type_idx)) if util.precondition(dex != nil) else nil
+	if !util.precondition(dex != nil) {
+		return nil
+	}
+	if type_idx >= dex.type_ids_size {
+		log_index("cannot find type_id with index %u\n", type_idx, "rz_bin_dex_resolve_type_id_by_idx")
+		return nil
+	}
+	return rz_bin_dex_resolve_string_by_idx(dex, dex.types[type_idx])
 }
 
 @(export)
