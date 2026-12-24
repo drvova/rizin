@@ -17,6 +17,8 @@
 /// Limit of the memory for copies of elements which IDREF refers to. Nested references grow exponentially.
 #define MAX_CLONED_SIZE  0x10000000
 #define CLONED_NODE_SIZE 64
+/// Limit of the depth of these copies, which are handled recursively. A chain of references can nest them very deeply.
+#define MAX_CLONED_DEPTH 1024
 
 typedef enum {
 	RZ_CF_STATE_ROOT,
@@ -91,7 +93,7 @@ static RzCFValueBool *rz_cf_value_bool_new(bool value);
 static void rz_cf_value_bool_free(RzCFValueBool *bool_value);
 static void rz_cf_value_bool_print(RzCFValueBool *bool_value);
 
-static RzCFValue *rz_cf_value_clone(RzCFParser *parser, RzCFValue *value);
+static RzCFValue *rz_cf_value_clone(RzCFParser *parser, RzCFValue *value, ut32 depth);
 static void rz_cf_value_free(RzCFValue *value);
 
 static RzCFParseState *parser_push(RzCFParser *parser, RzCFParsePhase phase) {
@@ -172,7 +174,7 @@ static RzCFValue *parser_resolve_idref(RzCFParser *parser, RzCFParseState *state
 		RZ_LOG_ERROR("Element with IDREF already has content\n");
 		return NULL;
 	}
-	return rz_cf_value_clone(parser, value);
+	return rz_cf_value_clone(parser, value, 0);
 }
 
 static RzCFValue *parser_scalar_value(RzCFParser *parser, RzCFValueType type) {
@@ -764,11 +766,11 @@ static void rz_cf_value_bool_print(RzCFValueBool *bool_value) {
 	}
 }
 
-static bool clone_pairs(RzCFParser *parser, RzCFValueDict *copy, RzCFValueDict *dict) {
+static bool clone_pairs(RzCFParser *parser, RzCFValueDict *copy, RzCFValueDict *dict, ut32 depth) {
 	RzListIter *iter;
 	RzCFKeyValue *item;
 	rz_list_foreach (dict->pairs, iter, item) {
-		RzCFValue *value = rz_cf_value_clone(parser, item->value);
+		RzCFValue *value = rz_cf_value_clone(parser, item->value, depth + 1);
 		if (!value) {
 			return false;
 		}
@@ -784,11 +786,11 @@ static bool clone_pairs(RzCFParser *parser, RzCFValueDict *copy, RzCFValueDict *
 	return true;
 }
 
-static bool clone_items(RzCFParser *parser, RzCFValueArray *copy, RzCFValueArray *array) {
+static bool clone_items(RzCFParser *parser, RzCFValueArray *copy, RzCFValueArray *array, ut32 depth) {
 	RzListIter *iter;
 	RzCFValue *item;
 	rz_list_foreach (array->values, iter, item) {
-		RzCFValue *value = rz_cf_value_clone(parser, item);
+		RzCFValue *value = rz_cf_value_clone(parser, item, depth + 1);
 		if (!value) {
 			return false;
 		}
@@ -798,9 +800,14 @@ static bool clone_items(RzCFParser *parser, RzCFValueArray *copy, RzCFValueArray
 }
 
 /**
- * \return a copy of \p value, or NULL if the copies of the whole text need too much memory
+ * \param depth Number of the copied dicts and arrays which contain \p value
+ * \return a copy of \p value, or NULL if it is nested too deeply or the copies of the whole text need too much memory
  */
-static RzCFValue *rz_cf_value_clone(RzCFParser *parser, RzCFValue *value) {
+static RzCFValue *rz_cf_value_clone(RzCFParser *parser, RzCFValue *value, ut32 depth) {
+	if (depth > MAX_CLONED_DEPTH) {
+		RZ_LOG_ERROR("The elements with an IDREF are nested too deeply\n");
+		return NULL;
+	}
 	ut64 size = CLONED_NODE_SIZE;
 	if (value->type == RZ_CF_STRING) {
 		size += strlen(((RzCFValueString *)value)->value);
@@ -816,7 +823,7 @@ static RzCFValue *rz_cf_value_clone(RzCFParser *parser, RzCFValue *value) {
 	switch (value->type) {
 	case RZ_CF_DICT: {
 		RzCFValueDict *dict = rz_cf_value_dict_new();
-		if (dict && !clone_pairs(parser, dict, (RzCFValueDict *)value)) {
+		if (dict && !clone_pairs(parser, dict, (RzCFValueDict *)value, depth)) {
 			rz_cf_value_dict_free(dict);
 			return NULL;
 		}
@@ -824,7 +831,7 @@ static RzCFValue *rz_cf_value_clone(RzCFParser *parser, RzCFValue *value) {
 	}
 	case RZ_CF_ARRAY: {
 		RzCFValueArray *array = rz_cf_value_array_new();
-		if (array && !clone_items(parser, array, (RzCFValueArray *)value)) {
+		if (array && !clone_items(parser, array, (RzCFValueArray *)value, depth)) {
 			rz_cf_value_array_free(array);
 			return NULL;
 		}

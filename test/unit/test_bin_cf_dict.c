@@ -231,6 +231,39 @@ bool test_cf_dict_idref_expansion(void) {
 	mu_end;
 }
 
+// Each of `n_links` dicts has a reference to the previous one behind `depth` nested dicts
+static char *nested_references(int n_links, int depth) {
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_strbuf_append(&sb, "<dict><key>a</key><true ID=\"0\"/>");
+	for (int i = 1; i <= n_links; i++) {
+		rz_strbuf_appendf(&sb, "<key>a</key><dict ID=\"%d\">", i);
+		for (int j = 0; j < depth; j++) {
+			rz_strbuf_append(&sb, "<key>a</key><dict>");
+		}
+		rz_strbuf_appendf(&sb, "<key>a</key><%s IDREF=\"%d\"/>", i > 1 ? "dict" : "true", i - 1);
+		for (int j = 0; j <= depth; j++) {
+			rz_strbuf_append(&sb, "</dict>");
+		}
+	}
+	rz_strbuf_append(&sb, "</dict>");
+	return rz_strbuf_drain_nofree(&sb);
+}
+
+bool test_cf_dict_idref_depth(void) {
+	// 80000 nested dicts, whose recursive release needs more than 8 MiB of the stack
+	char *xml = nested_references(100, 800);
+	assert_rejected(xml, RZ_CF_OPTION_SUPPORT_IDREF, "too many nested elements");
+	free(xml);
+
+	xml = nested_references(10, 50);
+	char *text = parse_to_text(xml, RZ_CF_OPTION_SUPPORT_IDREF);
+	mu_assert_notnull(text, "nested references");
+	free(text);
+	free(xml);
+	mu_end;
+}
+
 bool test_cf_dict_layout(void) {
 	mu_assert_eq(sizeof(RzCFValue), 4, "RzCFValue");
 	mu_assert_eq(sizeof(RzCFKeyValue), 2 * sizeof(void *), "RzCFKeyValue");
@@ -255,6 +288,7 @@ int all_tests() {
 	mu_run_test(test_cf_dict_unknown_elements);
 	mu_run_test(test_cf_dict_idref);
 	mu_run_test(test_cf_dict_idref_expansion);
+	mu_run_test(test_cf_dict_idref_depth);
 	mu_run_test(test_cf_dict_layout);
 	return tests_passed != tests_run;
 }
