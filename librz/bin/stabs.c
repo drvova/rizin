@@ -266,6 +266,8 @@ RZ_API RZ_OWN RzBinSourceLineInfo *rz_bin_stabs_source_line_info(RZ_NONNULL cons
 
 /// Upper bound on the type-descriptor recursion, to reject pathologically
 /// nested types from a crafted binary without overflowing the stack.
+/// It includes referenced types: every record could nest the type of the
+/// previous one otherwise, and each of them has a copy of all nested types.
 #define STABS_MAX_TYPE_DEPTH 64
 
 typedef struct {
@@ -287,6 +289,22 @@ static RzType *stabs_ident(const char *name, RzTypeIdentifierKind kind) {
 	t->identifier.name = rz_str_dup(name);
 	t->identifier.is_const = false;
 	return t;
+}
+
+/// Number of nested types which a type refers to, including itself.
+static ut32 stabs_type_depth(const RzType *t) {
+	ut32 depth = 0;
+	while (t) {
+		depth++;
+		if (t->kind == RZ_TYPE_KIND_POINTER) {
+			t = t->pointer.type;
+		} else if (t->kind == RZ_TYPE_KIND_ARRAY) {
+			t = t->array.type;
+		} else {
+			break;
+		}
+	}
+	return depth;
 }
 
 /// Parse a type number "(file,num)" or a bare "num", advancing \p pp.
@@ -365,7 +383,8 @@ static void stabs_parse_range(const char **pp, ut64 *size_bits, bool *is_signed,
 		*size_bits = 32;
 		return;
 	}
-	ut64 hival = hi_neg ? 0 : (ut64)strtoull(hi, NULL, 10);
+	// a leading 0 marks an octal number
+	ut64 hival = hi_neg ? 0 : (ut64)strtoull(hi, NULL, hi[0] == '0' ? 8 : 10);
 	ut64 bytes;
 	if (lo_neg) {
 		bytes = hival <= 0x7fULL ? 1 : hival <= 0x7fffULL ? 2
@@ -632,7 +651,7 @@ static RzType *stabs_type_def(StabsTypeParser *tp, const char **pp, ut64 key, co
 			if (t) {
 				t->kind = RZ_TYPE_KIND_ARRAY;
 				t->array.type = elem;
-				t->array.count = (hi >= lo) ? (ut64)(hi - lo + 1) : 0;
+				t->array.count = (hi >= lo) ? (ut64)hi - (ut64)lo + 1 : 0;
 			} else {
 				rz_type_free(elem);
 			}
@@ -696,7 +715,10 @@ static RzType *stabs_type_parse(StabsTypeParser *tp, const char **pp) {
 			t = stabs_type_def(tp, &p, key, NULL);
 		} else {
 			RzType *canon = ht_up_find(tp->types, key, NULL);
-			t = canon ? rz_type_clone(canon) : stabs_ident("void", RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED);
+			// the depth of a definition starts at 1, so this one ends at depth - 1
+			t = canon && tp->depth - 1 + stabs_type_depth(canon) <= STABS_MAX_TYPE_DEPTH
+				? rz_type_clone(canon)
+				: stabs_ident("void", RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED);
 		}
 	} else {
 		// no type number: a descriptor follows directly

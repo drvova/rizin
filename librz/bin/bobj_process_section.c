@@ -8,7 +8,7 @@ static void process_handle_section(RzBinSection *section, RzBinObject *o, HtSP *
 	// rebase physical address
 	section->paddr += o->opts.loadaddr;
 
-	if (!filter_db) {
+	if (!filter_db || !section->name) {
 		// we do not have to filter the names.
 		return;
 	}

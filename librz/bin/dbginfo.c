@@ -85,6 +85,44 @@ static int line_sample_cmp(const void *a, const void *b, void *user) {
 	return strcmp(sa->file, sb->file);
 }
 
+/**
+ * \brief Order the samples and drop closing ones at the address of another sample.
+ * \param samples Samples to order.
+ * \param count Number of samples, at least 1.
+ * \param out Memory for \p count samples.
+ * \return Number of samples in \p out. 0 if there is no memory.
+ */
+static size_t line_samples_pack(const RzBinSourceLineSample *samples, size_t count, RZ_OUT RzBinSourceLineSample *out) {
+	bool sorted = true;
+	for (size_t i = 1; i < count && sorted; i++) {
+		sorted = line_sample_cmp(&samples[i - 1], &samples[i], NULL) <= 0;
+	}
+	// references into the flat array, which avoid moving the samples while sorting
+	RzPVector /*<const RzBinSourceLineSample *>*/ sorter;
+	rz_pvector_init(&sorter, NULL);
+	if (!sorted) {
+		if (!rz_pvector_reserve(&sorter, count)) {
+			return 0;
+		}
+		for (size_t i = 0; i < count; i++) {
+			rz_pvector_push(&sorter, (void *)&samples[i]);
+		}
+		rz_pvector_sort(&sorter, line_sample_cmp, NULL);
+	}
+
+	size_t out_count = 0;
+	for (size_t i = 0; i < count; i++) {
+		const RzBinSourceLineSample *sample = sorted ? &samples[i] : rz_pvector_at(&sorter, i);
+		if (out_count && out[out_count - 1].address == sample->address && rz_bin_source_line_sample_is_closing(sample)) {
+			// closing sample but there are others that are not closing so this is dropped
+			continue;
+		}
+		out[out_count++] = *sample;
+	}
+	rz_pvector_fini(&sorter);
+	return out_count;
+}
+
 RZ_API RzBinSourceLineInfo *rz_bin_source_line_info_builder_build_and_fini(RzBinSourceLineInfoBuilder *builder) {
 	RzBinSourceLineInfo *r = RZ_NEW0(RzBinSourceLineInfo);
 	if (!r) {
@@ -97,32 +135,13 @@ RZ_API RzBinSourceLineInfo *rz_bin_source_line_info_builder_build_and_fini(RzBin
 			goto err_r;
 		}
 
-		// samples should be built in flat RzVector to avoid excessive small mallocs,
-		// for sorting we use a pvector with references into our flat vectors (after flushing them).
-
-		RzPVector sorter;
-		rz_pvector_init(&sorter, NULL);
 		RzBinSourceLineSample *initial_samples = rz_vector_take_array(&builder->samples);
-		rz_pvector_reserve(&sorter, initial_samples_count);
-		for (size_t i = 0; i < initial_samples_count; i++) {
-			rz_pvector_push(&sorter, &initial_samples[i]);
-		}
-		rz_pvector_sort(&sorter, line_sample_cmp, NULL);
-
-		r->samples_count = 0;
-		for (size_t i = 0; i < initial_samples_count; i++) {
-			RzBinSourceLineSample *new_sample = rz_pvector_at(&sorter, i);
-			if (r->samples_count) {
-				RzBinSourceLineSample *prev = &r->samples[r->samples_count - 1];
-				if (prev->address == new_sample->address && rz_bin_source_line_sample_is_closing(new_sample)) {
-					// closing sample but there are others that are not closing so this is dropped
-					continue;
-				}
-			}
-			r->samples[r->samples_count++] = *new_sample;
-		}
+		r->samples_count = line_samples_pack(initial_samples, initial_samples_count, r->samples);
 		free(initial_samples); // all inner strings are moved already
-		rz_pvector_fini(&sorter);
+		if (!r->samples_count) {
+			free(r->samples);
+			goto err_r;
+		}
 	}
 	r->filename_pool = builder->filename_pool;
 	// don't call regular fini on the builder because we moved its string pool!
@@ -146,30 +165,42 @@ RZ_API void rz_bin_source_line_info_free(RzBinSourceLineInfo *sli) {
 
 /**
  * \brief Merge two RzBinSourceLineInfo, save to \p dst
+ *
+ * The samples of \p dst are sorted by address afterwards, and closing samples
+ * are dropped if there is any other one at their address.
+ *
  * \param dst the RzBinSourceLineInfo destination
  * \param src the RzBinSourceLineInfo source
- * \return true if success else false
+ * \return true if success else false, which leaves \p dst unchanged
  */
 RZ_API bool rz_bin_source_line_info_merge(RZ_BORROW RZ_NONNULL RzBinSourceLineInfo *dst, RZ_BORROW RZ_NONNULL RzBinSourceLineInfo *src) {
 	rz_return_val_if_fail(dst && src, false);
-	size_t new_samples_count = dst->samples_count + src->samples_count;
-	if (!new_samples_count) {
+	if (!src->samples_count) {
 		return true;
 	}
-	RzBinSourceLineSample *tmp = realloc(dst->samples, sizeof(RzBinSourceLineSample) * new_samples_count);
-	if (!tmp) {
+	const size_t count = dst->samples_count + src->samples_count;
+	RzBinSourceLineSample *all = RZ_NEWS(RzBinSourceLineSample, count);
+	RzBinSourceLineSample *merged = RZ_NEWS(RzBinSourceLineSample, count);
+	size_t merged_count = 0;
+	if (all && merged) {
+		if (dst->samples_count) {
+			memcpy(all, dst->samples, sizeof(RzBinSourceLineSample) * dst->samples_count);
+		}
+		for (size_t i = 0; i < src->samples_count; i++) {
+			RzBinSourceLineSample *sample = &all[dst->samples_count + i];
+			*sample = src->samples[i];
+			sample->file = sample->file ? rz_str_constpool_get(&dst->filename_pool, sample->file) : NULL;
+		}
+		merged_count = line_samples_pack(all, count, merged);
+	}
+	free(all);
+	if (!merged_count) {
+		free(merged);
 		return false;
 	}
-	dst->samples = tmp;
-	for (int i = 0; i < src->samples_count; ++i) {
-		RzBinSourceLineSample *sample_src = src->samples + i;
-		RzBinSourceLineSample *sample_dst = dst->samples + dst->samples_count + i;
-		if (!rz_mem_copy(sample_dst, sizeof(RzBinSourceLineSample), sample_src, sizeof(RzBinSourceLineSample))) {
-			return false;
-		}
-		sample_dst->file = sample_src->file ? rz_str_constpool_get(&dst->filename_pool, sample_src->file) : NULL;
-	}
-	dst->samples_count += src->samples_count;
+	free(dst->samples);
+	dst->samples = merged;
+	dst->samples_count = merged_count;
 	return true;
 }
 
@@ -246,77 +277,58 @@ RZ_API bool rz_bin_source_line_addr2line(
 	return true;
 }
 
-static char *str_trim_left_right(char *l, char *r) {
-	l = (char *)rz_str_trim_head_ro(l);
-	for (; r > l && isspace(*r); --r) {
-		*r = '\0';
+/// Skip whitespace in front of the line and replace the one between its text and \p end with NUL.
+static char *trim_line(char *line, char *end) {
+	line = (char *)rz_str_trim_head_ro(line);
+	while (end > line && isspace((ut8)end[-1])) {
+		*--end = '\0';
 	}
-	return l;
+	return line;
 }
 
 static void cache_lines(RzBinSourceLineCacheItem *x) {
-	if (!x->file_content) {
-		return;
-	}
-
 	char *p = x->file_content;
-	char *q = NULL;
-	do {
-		q = strchr(p, '\n');
-		if (!q) {
-			break;
-		}
-		*q = '\0';
-		p = str_trim_left_right(p, q);
-		rz_pvector_push(x->line_by_ln, p);
-		p = q + 1;
-	} while ((p && p - x->file_content < x->file_size));
+	char *end = p + x->file_size;
+	while (p < end) {
+		// the last line can end without a newline
+		char *newline = memchr(p, '\n', end - p);
+		char *line_end = newline ? newline : end;
+		*line_end = '\0';
+		rz_pvector_push(x->line_by_ln, trim_line(p, line_end));
+		p = line_end + 1;
+	}
 }
 
-static const char *read_line(const char *file, int line, RzBinSourceLineCache *cache) {
-	rz_return_val_if_fail(file && line >= 1, NULL);
-	if (!(cache && cache->items)) {
-		return rz_file_slurp_line(file, line, 0);
-	}
+/// \return The line, which is owned by the cache and only borrowed. NULL if the file does not have it.
+static const char *cached_line(const char *file, ut32 line, RzBinSourceLineCache *cache) {
 	bool found = false;
-	char *content = NULL;
-	size_t sz = 0;
 	RzBinSourceLineCacheItem *item = ht_sp_find(cache->items, file, &found);
-	if (found) {
-		if (!(item && item->file_content)) {
-			return NULL;
+	if (!found) {
+		size_t size = 0;
+		char *content = rz_file_slurp(file, &size);
+		item = content ? RZ_NEW0(RzBinSourceLineCacheItem) : NULL;
+		RzPVector *lines = item ? rz_pvector_new(NULL) : NULL;
+		if (lines) {
+			item->file_content = content;
+			item->file_size = size;
+			item->line_by_ln = lines;
+			cache_lines(item);
 		} else {
-			return rz_pvector_at(item->line_by_ln, line - 1);
+			RZ_FREE(item);
+			free(content);
 		}
-	} else {
-		content = rz_file_slurp(file, &sz);
-		if (!content) {
-			ht_sp_insert(cache->items, file, NULL);
-			return NULL;
-		}
-		item = RZ_NEW0(RzBinSourceLineCacheItem);
-		if (!item) {
-			goto err;
-		}
-		item->file_content = content;
-		item->file_size = sz;
-		item->line_by_ln = rz_pvector_new(NULL);
-		if (!item->line_by_ln) {
-			goto err;
-		}
-		ht_sp_update(cache->items, file, item);
+		// also remember files that can't be read
+		ht_sp_insert(cache->items, file, item);
+	}
+	return item && item->line_by_ln ? rz_pvector_at(item->line_by_ln, line - 1) : NULL;
+}
 
-		rz_pvector_reserve(item->line_by_ln, line);
-		cache_lines(item);
-		return rz_pvector_at(item->line_by_ln, line - 1);
+/// \return A copy of the line. NULL if the file does not have it.
+static RZ_OWN char *read_line(const char *file, ut32 line, RzBinSourceLineCache *cache) {
+	if (cache->items) {
+		return rz_str_dup(cached_line(file, line, cache));
 	}
-err:
-	if (item) {
-		rz_pvector_free(item->line_by_ln);
-	}
-	free(content);
-	free(item);
-	return NULL;
+	return line <= ST32_MAX ? rz_file_slurp_line(file, (int)line, 0) : NULL;
 }
 
 RZ_API RZ_OWN char *rz_bin_source_line_addr2text(
@@ -344,11 +356,10 @@ RZ_API RZ_OWN char *rz_bin_source_line_addr2text(
 		return rz_strbuf_drain_nofree(&sb);
 	}
 
-	const char *out = read_line(s->file, s->line, &opt.cache);
-	if (!out) {
-		return rz_strbuf_drain_nofree(&sb);
+	char *out = read_line(s->file, s->line, &opt.cache);
+	if (out) {
+		rz_strbuf_appendf(&sb, " %s", out);
+		free(out);
 	}
-
-	rz_strbuf_appendf(&sb, " %s", out);
 	return rz_strbuf_drain_nofree(&sb);
 }

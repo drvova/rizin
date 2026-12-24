@@ -5,6 +5,7 @@ package rz_debug
 
 import "core:c"
 import "core:c/libc"
+import binary "rz:bin/odin"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
@@ -18,7 +19,7 @@ sync_from_binary :: proc "contextless" (debug: ^Debug) -> bool {
 		return false
 	}
 	core := (^Core)(debug.corebind.core)
-	file := rz_bin_cur(core.bin)
+	file := binary.rz_bin_cur(core.bin)
 	if file == nil || file.o == nil || file.o.regstate == nil {
 		return false
 	}

@@ -10,6 +10,7 @@
 package rz_debug
 
 import "core:c"
+import binary "rz:bin/odin"
 import cons "rz:cons/odin"
 import egg "rz:egg/odin"
 import hash "rz:hash/odin"
@@ -600,7 +601,7 @@ Core :: struct {
 	_:        [2]rawptr,
 	analysis: ^Analysis,
 	_:        rawptr,
-	bin:      ^Bin,
+	bin:      ^binary.Bin,
 	_:        rawptr,
 	io:       ^io.Io,
 	_:        [2]rawptr,
@@ -854,130 +855,6 @@ Esil :: struct {
 	config:                       ^Esil_Config,
 }
 
-// Mirrors RzBinObjectLoadOptions.
-Bin_Object_Load_Options :: struct {
-	force_elf_to_use_baddr: c.bool,
-	baseaddr:               u64,
-	loadaddr:               u64,
-	patch_relocs:           c.bool,
-	big_endian:             c.bool,
-	elf_load_sections:      c.bool,
-	elf_checks_sections:    c.bool,
-	elf_checks_segments:    c.bool,
-}
-
-// Mirrors RzBinOptions.
-Bin_Options :: struct {
-	pluginname: cstring,
-	obj_opts:   Bin_Object_Load_Options,
-	sz:         u64,
-	xtr_idx:    c.int,
-	fd:         c.int,
-	filename:   cstring,
-}
-
-// The start of RzBinInfo. Always use it through a pointer.
-Bin_Info :: struct {
-	file:            cstring,
-	type:            cstring,
-	bclass:          cstring,
-	rclass:          cstring,
-	arch:            cstring,
-	cpu:             cstring,
-	machine:         cstring,
-	head_flag:       cstring,
-	features:        cstring,
-	os:              cstring,
-	subsystem:       cstring,
-	rpath:           cstring,
-	guid:            cstring,
-	debug_file_name: cstring,
-	lang:            cstring,
-	default_cc:      cstring,
-	file_hashes:     ^util.Pointer_Vector,
-	bits:            c.int,
-}
-
-// Mirrors RzBinObject.
-Bin_Object :: struct {
-	opts:            Bin_Object_Load_Options,
-	baddr_shift:     i64,
-	boffset:         u64,
-	size:            u64,
-	obj_size:        u64,
-	vfiles:          ^util.Pointer_Vector,
-	maps:            ^util.Pointer_Vector,
-	// Elements are ^Bin_Section.
-	sections:        ^util.Pointer_Vector,
-	_:               [17]rawptr,
-	// The registers as hexadecimal digits, can be nil.
-	regstate:        cstring,
-	info:            ^Bin_Info,
-	structured_data: rawptr,
-	binsym:          [4]rawptr,
-	plugin:          rawptr,
-	lang:            c.uint,
-	kv:              ^util.Sdb,
-	// Belongs to the plugin.
-	bin_obj:         rawptr,
-}
-
-// The start of RzBinSection. Always use it through a pointer.
-Bin_Section :: struct {
-	name:  cstring,
-	size:  u64,
-	vsize: u64,
-	vaddr: u64,
-	paddr: u64,
-	perm:  u32,
-}
-
-// The start of RzBinFile. Always use it through a pointer.
-Bin_File :: struct {
-	file:   cstring,
-	fd:     c.int,
-	size:   c.int,
-	id:     u32,
-	buf:    ^util.Buffer,
-	offset: u64,
-	// Can be nil.
-	o:      ^Bin_Object,
-}
-
-// Mirrors RzBin up to filter_rules. Always use it through a pointer.
-Bin :: struct {
-	file:           cstring,
-	cur:            ^Bin_File,
-	narch:          c.int,
-	user:           rawptr,
-	event:          ^util.Event,
-	maxstrbuf:      u64,
-	rawstr:         c.int,
-	sdb:            ^util.Sdb,
-	ids:            ^util.ID_Storage,
-	plugins:        ^util.HtSP,
-	binxtrs:        ^util.HtSP,
-	binfiles:       ^util.List,
-	cb_printf_user: rawptr,
-	cb_printf:      util.Printf_Callback,
-	loadany:        c.int,
-	iob:            io.Io_Bind,
-	consb:          util.Cons_Bind,
-	force:          cstring,
-	is_debugger:    c.int,
-	want_dbginfo:   c.bool,
-	filter:         c.int,
-	strfilter:      i8,
-	strpurge:       cstring,
-	srcdir:         cstring,
-	prefix:         cstring,
-	// BIN_REQ_*
-	filter_rules:   u64,
-}
-
-// Mirrors RZ_BIN_REQ_INFO.
-BIN_REQ_INFO :: 0x10
-
 // The configured plugins in debug_plugins.c, declared as the first element.
 @(default_calling_convention = "c")
 foreign {
@@ -1017,11 +894,6 @@ foreign {
 	rz_analysis_esil_parse :: proc(esil: ^Esil, expression: cstring) -> c.bool ---
 	rz_analysis_esil_stack_free :: proc(esil: ^Esil) ---
 	rz_analysis_esil_trace_op :: proc(esil: ^Esil, pc: u64, expression: cstring) ---
-
-	rz_bin_new :: proc() -> ^Bin ---
-	rz_bin_free :: proc(bin: ^Bin) ---
-	rz_bin_cur :: proc(bin: ^Bin) -> ^Bin_File ---
-	rz_bin_open :: proc(bin: ^Bin, path: cstring, options: ^Bin_Options) -> ^Bin_File ---
 }
 
 // test_debug_layout.c checks the C side.
@@ -1156,26 +1028,6 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Esil, cmd) == 344)
 	#assert(offset_of(Esil, config) == 376)
 	#assert(size_of(Esil) == 384)
-	#assert(offset_of(Bin_Object_Load_Options, elf_load_sections) == 26)
-	#assert(offset_of(Bin_Object_Load_Options, elf_checks_segments) == 28)
-	#assert(size_of(Bin_Object_Load_Options) == 32)
-	#assert(offset_of(Bin_Options, filename) == 56)
-	#assert(size_of(Bin_Options) == 64)
-	#assert(offset_of(Bin_Info, cpu) == 40)
-	#assert(offset_of(Bin_Info, rpath) == 88)
-	#assert(offset_of(Bin_Info, bits) == 136)
-	#assert(offset_of(Bin_Object, vfiles) == 64)
-	#assert(offset_of(Bin_Object, binsym) == 248)
-	#assert(offset_of(Bin_Object, bin_obj) == 304)
-	#assert(size_of(Bin_Object) == 312)
-	#assert(offset_of(Bin_Section, perm) == 40)
-	#assert(offset_of(Bin_File, offset) == 32)
-	#assert(offset_of(Bin_File, o) == 40)
-	#assert(offset_of(Bin, maxstrbuf) == 40)
-	#assert(offset_of(Bin, binfiles) == 88)
-	#assert(offset_of(Bin, force) == 456 - WITHOUT_PTRACE)
-	#assert(offset_of(Bin, srcdir) == 488 - WITHOUT_PTRACE)
-	#assert(offset_of(Bin, filter_rules) == 504 - WITHOUT_PTRACE)
 }
 
 @(export)

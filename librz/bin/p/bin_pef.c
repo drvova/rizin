@@ -493,7 +493,7 @@ static void pef_destroy(RzBinFile *bf) {
 	bf->o->bin_obj = NULL;
 }
 
-RZ_API RzBinPlugin rz_bin_plugin_pef = {
+RzBinPlugin rz_bin_plugin_pef = {
 	.name = "pef",
 	.desc = "Preferred Executable Format",
 	.license = "LGPL3",

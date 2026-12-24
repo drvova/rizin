@@ -24,7 +24,8 @@ RZ_IPI void rz_bin_process_rust(RzBinObject *o, char *demangled, ut64 paddr, ut6
 		str = ptr + 2;
 	}
 
-	if (!name || RZ_STR_ISEMPTY(name + 2)) {
+	if (!name || name == demangled || RZ_STR_ISEMPTY(name + 2)) {
+		// not in any class
 		return;
 	}
 
@@ -79,7 +80,7 @@ RZ_IPI void rz_bin_process_cxx(RzBinObject *o, char *demangled, ut64 paddr, ut64
 
 	// find where to split symbol.
 	char *name = find_cxx_name(demangled, limit);
-	if (!name || RZ_STR_ISEMPTY(name + 2)) {
+	if (!name || name == demangled || RZ_STR_ISEMPTY(name + 2)) {
 		// eprintf("bad '%s' '%s'\n", demangled, name);
 		return;
 	}
@@ -117,7 +118,11 @@ static void bin_process_metaclass(RzBinObject *o, RzBinSymbol *symbol) {
 	if (!classname || no_classname) { // only for "type metadata for class"
 		return;
 	}
-	rz_bin_object_add_field(o, classname + strlen("type metadata for "), symbol->dname, symbol->paddr, symbol->vaddr);
+	classname += strlen("type metadata for ");
+	if (RZ_STR_ISEMPTY(classname)) {
+		return;
+	}
+	rz_bin_object_add_field(o, classname, symbol->dname, symbol->paddr, symbol->vaddr);
 }
 
 // This function is used to process Swift methods.
@@ -128,19 +133,18 @@ static void bin_process_swift_class_method(RzBinObject *o, RzBinSymbol *symbol) 
 	if (!dot) {
 		return;
 	}
+	char *methodname = find_swift_methodname(symbol->dname);
+	if (!methodname) {
+		return;
+	}
 	char *classname = rz_str_ndup(symbol->dname, dot - symbol->dname);
 	// classname should not have any spaces or ( or )
-	if (strchr(classname, ' ') || strchr(classname, '(') || strchr(classname, ')')) {
+	if (!classname || strpbrk(classname, " ()")) {
 		free(classname);
 		return;
 	}
+	free(symbol->classname);
 	symbol->classname = classname;
-	char *methodname = find_swift_methodname(symbol->dname);
-
-	if (!methodname) {
-		free(classname);
-		return;
-	}
 
 	rz_bin_object_add_class(o, classname, NULL, UT64_MAX);
 	rz_bin_object_add_method(o, classname, methodname, symbol->paddr, symbol->vaddr);
@@ -320,7 +324,7 @@ RZ_API void rz_bin_demangle_with_flags(RZ_NONNULL RzBin *bin, RzDemanglerFlag fl
 	rz_return_if_fail(bin && bin->binfiles);
 
 	RzDemanglerFlag f = rz_demangler_get_flags(bin->demangler);
-	if ((f & flags) == flags) {
+	if (f == flags) {
 		return;
 	}
 	rz_demangler_set_flags(bin->demangler, flags);

@@ -132,13 +132,13 @@ static bool FileEntry_parse_v5(DWLineContext *ctx, RzBinDwarfFileEntry *entry) {
 		case DW_LNCT_size:
 			entry->size = rz_bin_dwarf_attr_udata(&attr);
 			break;
-		case DW_LNCT_MD5: {
-			rz_warn_if_fail(attr.form == DW_FORM_data16);
-			const ut128 data = attr.value.u128;
-			memcpy(entry->md5, &data, 16);
+		case DW_LNCT_MD5:
+			if (attr.form == DW_FORM_data16) {
+				// The digest is not a number, its bytes have the same order in every file
+				memcpy(entry->md5, R_data(R) - sizeof(entry->md5), sizeof(entry->md5));
+			}
 			break;
-		}
-		default: rz_warn_if_reached(); break;
+		default: break; // defined by a vendor
 		}
 	}
 
@@ -178,7 +178,9 @@ static bool LineHdr_parse_v5(DWLineContext *ctx) {
 	ULE128_OR_RET_FALSE(count);
 	for (ut64 i = 0; i < count; ++i) {
 		RzBinDwarfFileEntry entry = { 0 };
-		if (!FileEntry_parse_v5(ctx, &entry)) {
+		const ut64 offset = R_tell(R);
+		if (!FileEntry_parse_v5(ctx, &entry) || R_tell(R) == offset) {
+			// the size of the section does not limit the number of entries without data
 			break;
 		}
 		rz_vector_push(&hdr->file_names, &entry);
@@ -577,6 +579,7 @@ static bool LineOp_run(
 			break;
 		case DW_LNE_define_file:
 			rz_vector_push(&ctx->hdr->file_names, &op->args.define_file);
+			rz_pvector_push(ctx->file_path_cache, NULL);
 			break;
 		case DW_LNE_set_discriminator:
 			ctx->regs->discriminator = op->args.set_discriminator;
@@ -619,9 +622,11 @@ static bool LineOp_all(
 	DWLineContext *ctx,
 	RzVector /*<RzBinDwarfLineOp>*/ *ops) {
 	RzBinEndianReader *R = ctx->line->R;
+	const ut64 begin = ctx->hdr->offset + (ctx->hdr->encoding.is_64bit ? 12 : 4);
+	const ut64 end = begin + RZ_MIN(ctx->hdr->unit_length, R_size(R) - begin);
 	while (true) {
 		ut64 offset = R_tell(R);
-		if (offset > ctx->hdr->offset + ctx->hdr->unit_length + 1) {
+		if (offset >= end) {
 			break;
 		}
 		RzBinDwarfLineOp op = { 0 };
@@ -629,6 +634,9 @@ static bool LineOp_all(
 			break;
 		}
 		rz_vector_push(ops, &op);
+	}
+	if (R_tell(R) < end) {
+		R_seek(R, (st64)end, SEEK_SET);
 	}
 	return true;
 }

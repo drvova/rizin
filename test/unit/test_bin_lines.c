@@ -418,12 +418,146 @@ bool test_source_line_info_query() {
 	mu_end;
 }
 
+/// Create a file with the given contents, whose name has to be freed after it is removed.
+static char *temporary_file(const char *contents, size_t size) {
+	char *path = NULL;
+	int fd = rz_file_mkstemp("bin_lines", &path);
+	if (fd == -1) {
+		return NULL;
+	}
+	bool ok = write(fd, contents, size) == size;
+	close(fd);
+	if (!ok) {
+		rz_file_rm(path);
+		RZ_FREE(path);
+	}
+	return path;
+}
+
+static void cache_item_free(RzBinSourceLineCacheItem *item) {
+	if (!item) {
+		return;
+	}
+	free(item->file_content);
+	rz_pvector_free(item->line_by_ln);
+	free(item);
+}
+
+static RzBinSourceLineInfo *line_info(const RzBinSourceLineSample *samples, size_t count) {
+	RzBinSourceLineInfoBuilder bob;
+	rz_bin_source_line_info_builder_init(&bob);
+	for (size_t i = 0; i < count; i++) {
+		rz_bin_source_line_info_builder_push_sample(&bob, samples[i].address, samples[i].line, samples[i].column, samples[i].file);
+	}
+	return rz_bin_source_line_info_builder_build_and_fini(&bob);
+}
+
+bool test_source_line_info_merge(void) {
+	static const RzBinSourceLineSample high[] = {
+		{ 0x2000, 1, 0, "high.c" },
+		{ 0x2010, 2, 0, "high.c" },
+		{ 0x2020, 0, 0, NULL }
+	};
+	static const RzBinSourceLineSample low[] = {
+		{ 0x1000, 10, 0, "low.c" },
+		{ 0x1010, 11, 3, NULL },
+		{ 0x2000, 0, 0, NULL },
+		{ 0x2020, 12, 0, "low.c" },
+		{ 0x2030, 0, 0, NULL }
+	};
+	static const RzBinSourceLineSample expected[] = {
+		{ 0x1000, 10, 0, "low.c" },
+		{ 0x1010, 11, 3, NULL },
+		{ 0x2000, 1, 0, "high.c" },
+		{ 0x2010, 2, 0, "high.c" },
+		{ 0x2020, 12, 0, "low.c" },
+		{ 0x2030, 0, 0, NULL }
+	};
+	RzBinSourceLineInfo *dst = line_info(high, RZ_ARRAY_SIZE(high));
+	RzBinSourceLineInfo *src = line_info(low, RZ_ARRAY_SIZE(low));
+	mu_assert_true(rz_bin_source_line_info_merge(dst, src), "merge");
+	// dst must not refer to the names of src
+	rz_bin_source_line_info_free(src);
+
+	// the samples of both must be sorted, because they are found with a binary search
+	mu_assert_eq(dst->samples_count, RZ_ARRAY_SIZE(expected), "samples count");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(expected); i++) {
+		mu_assert_eq(dst->samples[i].address, expected[i].address, "address");
+		mu_assert_eq(dst->samples[i].line, expected[i].line, "line");
+		mu_assert_eq(dst->samples[i].column, expected[i].column, "column");
+		mu_assert_nullable_streq(dst->samples[i].file, expected[i].file, "file");
+	}
+	const RzBinSourceLineSample *s = rz_bin_source_line_info_get_first_at(dst, 0x1000);
+	mu_assert_notnull(s, "sample of src");
+	mu_assert_eq(s->line, 10, "line of src");
+
+	// an empty source changes nothing
+	src = line_info(NULL, 0);
+	mu_assert_true(rz_bin_source_line_info_merge(dst, src), "merge nothing");
+	mu_assert_eq(dst->samples_count, RZ_ARRAY_SIZE(expected), "samples count");
+	mu_assert_true(rz_bin_source_line_info_merge(src, dst), "merge into empty");
+	mu_assert_eq(src->samples_count, RZ_ARRAY_SIZE(expected), "samples count");
+	rz_bin_source_line_info_free(src);
+	rz_bin_source_line_info_free(dst);
+	mu_end;
+}
+
+bool test_source_line_addr2text(void) {
+	static const char contents[] = "first\r\n\t second  \n\nnul\0byte\nlast";
+	char *path = temporary_file(contents, sizeof(contents) - 1);
+	mu_assert_notnull(path, "temporary file");
+	const RzBinSourceLineSample samples[] = {
+		{ 0x10, 1, 0, path },
+		{ 0x20, 2, 0, path },
+		{ 0x30, 3, 0, path },
+		{ 0x40, 4, 0, path },
+		{ 0x50, 5, 0, path },
+		{ 0x60, 6, 0, path },
+		{ 0x70, 0x7fffffff, 0, path },
+		{ 0x80, 0x80000000, 0, path },
+		{ 0x90, 0, 1, path }
+	};
+	RzBinSourceLineInfo *li = line_info(samples, RZ_ARRAY_SIZE(samples));
+
+	RzDebugInfoOption opt = { .file = true, .abspath = true };
+	// without a cache, the line of the file belongs to the function
+	char uncached[1024];
+	rz_strf(uncached, "%s:2 \t second  ", path);
+	mu_assert_streq_free(rz_bin_source_line_addr2text(li, 0x20, opt), uncached, "not cached");
+	rz_strf(uncached, "%s:2147483648", path);
+	mu_assert_streq_free(rz_bin_source_line_addr2text(li, 0x80, opt), uncached, "line is no int");
+
+	opt.cache.items = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)cache_item_free);
+	static const char *const expected[] = {
+		":2147483647", ":1 first", ":2 second", ":3 ", ":4 nul", ":5 last", ":6", ":2147483647", ":2147483648", ""
+	};
+	static const ut64 addresses[] = { 0x70, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(expected); i++) {
+		char text[1024];
+		rz_strf(text, "%s%s", path, expected[i]);
+		mu_assert_streq_free(rz_bin_source_line_addr2text(li, addresses[i], opt), text, "cached");
+	}
+	RzBinSourceLineCacheItem *item = ht_sp_find(opt.cache.items, path, NULL);
+	mu_assert_notnull(item, "cache item");
+	mu_assert_eq(rz_pvector_len(item->line_by_ln), 5, "lines of the file");
+	// line numbers of a file can be anything, so they are no size
+	mu_assert_true(item->line_by_ln->v.capacity < 0x1000, "capacity depends on the file");
+
+	ht_sp_free(opt.cache.items);
+	rz_bin_source_line_info_free(li);
+	rz_file_rm(path);
+	free(path);
+	mu_end;
+}
+
 bool all_tests() {
 	srand(time(0));
 	mu_run_test(test_source_line_info_builder_empty);
 	mu_run_test(test_source_line_info_builder);
 	mu_run_test(test_source_line_info_builder_fuzz);
 	mu_run_test(test_source_line_info_query);
+	mu_run_test(test_source_line_info_merge);
+	mu_run_test(test_source_line_addr2text);
 	return tests_passed != tests_run;
 }
 

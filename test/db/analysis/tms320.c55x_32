@@ -449,9 +449,9 @@ cpu      c55x
 16
 int main(int argc @ ar4);
 arg int argc @ ar4
-7
-global nstd_uint8_t * uart_address @ 0x800000
-global nstd_uint8_t [17] seckrit @ 0x4800000
+4
+global nstd_uint8_t * uart_address @ 0x8000
+global nstd_uint8_t [17] seckrit @ 0x8004
 8
 num-bbs: 8
 stackframe: 11
@@ -477,7 +477,7 @@ cpu      c55x
 16
 int main(int argc @ ar4);
 arg int argc @ ar4
-7
+4
 stackframe: 9
 args: 1
 EOF
@@ -499,7 +499,7 @@ cpu      c55x
 16
 int main(int argc @ ar4);
 arg int argc @ ar4
-7
+4
 args: 1
 EOF
 RUN

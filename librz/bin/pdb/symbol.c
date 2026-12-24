@@ -224,7 +224,7 @@ RZ_IPI bool PDBSymbolIter_collect(PDBSymbolIter *iter, RzPVector /*<PDBSymbol *>
 		PDBSymbol *symbol = RZ_NEW0(PDBSymbol);
 		if (!symbol) {
 			rz_pvector_free(symbols);
-			psymbols = NULL;
+			*psymbols = NULL;
 			return false;
 		}
 		if (!PDBSymbolIter_next(iter, symbol)) {

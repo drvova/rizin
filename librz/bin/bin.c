@@ -243,17 +243,22 @@ RZ_API RzBinFile *rz_bin_reload(RzBin *bin, RzBinFile *bf, ut64 baseaddr) {
 	bool elf_load_sections = bf->o ? bf->o->opts.elf_load_sections : false;
 	bool elf_checks_sections = bf->o ? bf->o->opts.elf_checks_sections : false;
 	bool elf_checks_segments = bf->o ? bf->o->opts.elf_checks_segments : false;
+	bool force_elf_to_use_baddr = bf->o ? bf->o->opts.force_elf_to_use_baddr : false;
 
 	RzBinOptions opt;
 	rz_bin_options_init(&opt, bf->fd, baseaddr, bf->loadaddr, patch_relocs);
 	opt.obj_opts.elf_load_sections = elf_load_sections;
 	opt.obj_opts.elf_checks_sections = elf_checks_sections;
 	opt.obj_opts.elf_checks_segments = elf_checks_segments;
+	opt.obj_opts.force_elf_to_use_baddr = force_elf_to_use_baddr;
 	opt.obj_opts.big_endian = big_endian;
 	opt.filename = bf->file;
 	rz_buf_seek(bf->buf, 0, RZ_BUF_SET);
 	RzBinFile *nbf = rz_bin_open_buf(bin, bf->buf, &opt);
-	rz_bin_file_delete(bin, bf);
+	// An extract plugin reuses the file with the same name.
+	if (nbf != bf) {
+		rz_bin_file_delete(bin, bf);
+	}
 	return nbf;
 }
 
@@ -499,6 +504,7 @@ RZ_API bool rz_bin_xtr_plugin_add(RzBin *bin, RZ_NONNULL RzBinXtrPlugin *plugin)
 
 	if (!ht_sp_insert(bin->binxtrs, plugin->name, plugin)) {
 		RZ_LOG_WARN("Plugin '%s' was already added.\n", plugin->name);
+		return true;
 	}
 	if (plugin->init) {
 		plugin->init(bin->user);
@@ -510,8 +516,15 @@ static bool plugin_fini(RzBin *bin, RzBinXtrPlugin *p) {
 	return !p->fini || p->fini(bin->user);
 }
 
+/**
+ * \brief Close all files opened by an extract plugin, call its fini callback once and remove it.
+ * \return false if the plugin was not added to \p bin or if its fini callback failed
+ */
 RZ_API bool rz_bin_xtr_plugin_del(RzBin *bin, RZ_NONNULL RzBinXtrPlugin *plugin) {
 	rz_return_val_if_fail(bin && plugin, false);
+	if (rz_bin_get_xtrplugin_by_name(bin, plugin->name) != plugin) {
+		return false;
+	}
 
 	RzListIter *it, *tmp;
 	RzBinFile *bf;
@@ -519,12 +532,9 @@ RZ_API bool rz_bin_xtr_plugin_del(RzBin *bin, RZ_NONNULL RzBinXtrPlugin *plugin)
 	rz_list_foreach_safe (bin->binfiles, it, tmp, bf) {
 		if (bf->curxtr == plugin) {
 			rz_bin_file_delete(bin, bf);
-			if (!plugin_fini(bin, plugin)) {
-				return false;
-			}
 		}
 	}
-	return ht_sp_delete(bin->binxtrs, plugin->name);
+	return plugin_fini(bin, plugin) && ht_sp_delete(bin->binxtrs, plugin->name);
 }
 
 RZ_API void rz_bin_free(RZ_NULLABLE RzBin *bin) {
@@ -663,6 +673,15 @@ RZ_API void rz_bin_set_baddr(RzBin *bin, ut64 baddr) {
 }
 
 /**
+ * \brief Check for an address in a range, which can end at the end of the address space.
+ *
+ * Nothing is in a range which starts at UT64_MAX, because this is the value of an unknown address.
+ */
+static inline bool range_contains(ut64 from, ut64 size, ut64 addr) {
+	return from != UT64_MAX && addr >= from && addr - from < size;
+}
+
+/**
  * \brief Find the binary section at offset \p off.
  *
  * \param o Reference to the \p RzBinObject instance
@@ -675,7 +694,7 @@ RZ_API RZ_BORROW RzBinSection *rz_bin_get_section_at(RZ_NONNULL RzBinObject *o, 
 
 	RzBinSection *section;
 	void **iter;
-	ut64 from, to;
+	ut64 from, size;
 
 	rz_pvector_foreach (o->sections, iter) {
 		section = *iter;
@@ -683,8 +702,8 @@ RZ_API RZ_BORROW RzBinSection *rz_bin_get_section_at(RZ_NONNULL RzBinObject *o, 
 			continue;
 		}
 		from = va ? rz_bin_object_addr_with_base(o, section->vaddr) : section->paddr;
-		to = from + (va ? section->vsize : section->size);
-		if (off >= from && off < to) {
+		size = va ? section->vsize : section->size;
+		if (range_contains(from, size, off)) {
 			return section;
 		}
 	}
@@ -704,7 +723,7 @@ RZ_API RZ_BORROW RzBinSection *rz_bin_get_segment_at(RZ_NONNULL RzBinObject *o, 
 
 	RzBinSection *section;
 	void **iter;
-	ut64 from, to;
+	ut64 from, size;
 
 	rz_pvector_foreach (o->sections, iter) {
 		section = *iter;
@@ -712,8 +731,8 @@ RZ_API RZ_BORROW RzBinSection *rz_bin_get_segment_at(RZ_NONNULL RzBinObject *o, 
 			continue;
 		}
 		from = va ? rz_bin_object_addr_with_base(o, section->vaddr) : section->paddr;
-		to = from + (va ? section->vsize : section->size);
-		if (off >= from && off < to) {
+		size = va ? section->vsize : section->size;
+		if (range_contains(from, size, off)) {
 			return section;
 		}
 	}
@@ -737,13 +756,13 @@ RZ_API RZ_BORROW RzBinMap *rz_bin_object_get_map_at(RZ_NONNULL RzBinObject *o, u
 
 	RzBinMap *map;
 	void **iter;
-	ut64 from, to;
+	ut64 from, size;
 
 	rz_pvector_foreach_prev(o->maps, iter) {
 		map = *iter;
 		from = va ? rz_bin_object_addr_with_base(o, map->vaddr) : map->paddr;
-		to = from + (va ? map->vsize : map->psize);
-		if (off >= from && off < to) {
+		size = va ? map->vsize : map->psize;
+		if (range_contains(from, size, off)) {
 			return map;
 		}
 	}
@@ -795,7 +814,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinMap *>*/ *rz_bin_object_get_maps_at(RzBinObject 
 
 	RzBinMap *map;
 	void **iter;
-	ut64 from, to;
+	ut64 from, size;
 
 	RzPVector *res = rz_pvector_new(NULL);
 	if (!res) {
@@ -805,8 +824,8 @@ RZ_API RZ_OWN RzPVector /*<RzBinMap *>*/ *rz_bin_object_get_maps_at(RzBinObject 
 	rz_pvector_foreach (o->maps, iter) {
 		map = *iter;
 		from = va ? rz_bin_object_addr_with_base(o, map->vaddr) : map->paddr;
-		to = from + (va ? map->vsize : map->psize);
-		if (off >= from && off < to) {
+		size = va ? map->vsize : map->psize;
+		if (range_contains(from, size, off)) {
 			rz_pvector_push(res, map);
 		}
 	}
@@ -938,13 +957,13 @@ RZ_API bool rz_bin_use_arch(RzBin *bin, const char *arch, int bits, RZ_NULLABLE 
 RZ_API bool rz_bin_select(RzBin *bin, RZ_NONNULL const char *arch, int bits, RZ_NULLABLE const char *machine, RZ_NULLABLE const char *filename) {
 	rz_return_val_if_fail(bin && arch, false);
 
-	RzBinObject *obj = NULL;
 	RzBinFile *binfile = rz_bin_file_find_by_arch_bits(bin, arch, bits, machine, filename);
-	if (binfile) {
-		obj = rz_bin_object_find_by_arch_bits(binfile, arch, bits, machine, filename);
+	if (!binfile) {
+		return false;
 	}
+	RzBinObject *obj = rz_bin_object_find_by_arch_bits(binfile, arch, bits, machine, filename);
 	if (!rz_bin_file_set_obj(binfile, obj)) {
-		return NULL;
+		return false;
 	}
 	return rz_bin_set_cur_binfile(bin, binfile);
 }
@@ -1469,7 +1488,8 @@ RZ_API RzBinFile *rz_bin_file_at(RzBin *bin, ut64 at) {
 		if (map) {
 			return bf;
 		}
-		if (at >= bf->o->opts.baseaddr && at < (bf->o->opts.baseaddr + bf->size)) {
+		// The size of a file with more than 2 GiB can be negative.
+		if (range_contains(bf->o->opts.baseaddr, RZ_MAX(bf->size, 0), at)) {
 			return bf;
 		}
 	}
@@ -1512,7 +1532,7 @@ RZ_API const RzBinPlugin *rz_bin_plugin_get(RZ_NONNULL RzBin *bin, RZ_NONNULL co
 RZ_API const RzBinXtrPlugin *rz_bin_xtrplugin_get(RZ_NONNULL RzBin *bin, RZ_NONNULL const char *name) {
 	rz_return_val_if_fail(bin && name, NULL);
 	bool found = false;
-	RzBinXtrPlugin *bp = ht_sp_find(bin->plugins, name, &found);
+	RzBinXtrPlugin *bp = ht_sp_find(bin->binxtrs, name, &found);
 	if (found) {
 		return bp;
 	}

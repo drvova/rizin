@@ -77,7 +77,7 @@ static void set_property(TpiCVProperty *p, ut32 const value) {
 	p->ctor = GET_BF(value, 1, 1);
 	p->ovlops = GET_BF(value, 2, 1);
 	p->isnested = GET_BF(value, 3, 1);
-	p->packed = GET_BF(value, 4, 1);
+	p->cnested = GET_BF(value, 4, 1);
 	p->opassign = GET_BF(value, 5, 1);
 	p->opcast = GET_BF(value, 6, 1);
 	p->fwdref = GET_BF(value, 7, 1);
@@ -120,9 +120,9 @@ RZ_IPI bool TpiCVFldattr_is_intro_virtual(TpiCVFldattr *x) {
 
 static void set_func_attribute(TpiCVFuncattr *f, ut16 value) {
 	f->calling_convention = value & 0xff;
-	f->cxxreturnudt = GET_BF(value, 0, 1);
-	f->ctor = GET_BF(value, 1, 1);
-	f->ctorvbase = GET_BF(value, 2, 1);
+	f->cxxreturnudt = GET_BF(value, 8, 1);
+	f->ctor = GET_BF(value, 9, 1);
+	f->ctorvbase = GET_BF(value, 10, 1);
 }
 GEN_PARSER(TpiCVFuncattr, set_func_attribute, ut16, rz_buf_read_le16);
 
@@ -585,7 +585,7 @@ RZ_API RZ_BORROW RzPVector /*<RzPdbTpiType *>*/ *rz_bin_pdb_get_type_members(
 	err:
 		return NULL;
 	}
-	map_err(fieldlist && fieldlist->data);
+	map_err(fieldlist && fieldlist->kind == TpiKind_FILEDLIST && fieldlist->data);
 	return ((Tpi_LF_FieldList *)fieldlist->data)->substructs;
 }
 
@@ -1015,6 +1015,9 @@ static Tpi_LF_FieldList *fieldlist_parse(RzBuffer *b) {
 	fieldlist->substructs = rz_pvector_new(tpi_type_free);
 	map_err(fieldlist->substructs);
 	while (!buf_empty(b)) {
+		ut16 leaf = 0;
+		// A list has no list as a member, which would be parsed recursively
+		map_err(rz_buf_read_le16_at(b, rz_buf_tell(b), &leaf) && leaf != LF_FIELDLIST);
 		RzPdbTpiType *t = RzPdbTpiType_from_buf(b, 0, 0);
 		map_err(t);
 		buf_read_padding(b);
@@ -1187,6 +1190,7 @@ static Tpi_LF_Arglist *arglist_parse(RzBuffer *b) {
 	if (arglist->count == 0) {
 		return arglist;
 	}
+	map_err(arglist->count <= (rz_buf_size(b) - rz_buf_tell(b)) / sizeof(ut32));
 	arglist->arg_type = (ut32 *)malloc(sizeof(ut32) * arglist->count);
 	map_err(arglist->arg_type);
 	for (ut32 i = 0; i < arglist->count; i++) {
@@ -1351,10 +1355,7 @@ static Tpi_LF_Vftable *vftable_parse(RzBuffer *b, ut16 leaf) {
 	rz_pvector_init(&vft->method_names, free);
 	while (!buf_empty(b) && rz_buf_peek(b) < LF_PAD0) {
 		char *name = NULL;
-		const ut64 nlen = buf_read_string(b, leaf, &name);
-		if (nlen <= 0) {
-			continue;
-		}
+		map_err(buf_read_string(b, leaf, &name));
 		map_err(rz_pvector_push(&vft->method_names, name));
 	}
 	return vft;

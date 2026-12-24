@@ -75,16 +75,15 @@ static bool RzBinDwarfAbbrevs_parse(RzBinDwarfAbbrev *abbrevs) {
 	RzBinEndianReader *R = abbrevs->R;
 	RET_FALSE_IF_FAIL(RzBinDwarfAbbrevs_init(abbrevs));
 	RzBinDwarfAbbrevTable *tbl = RzBinDwarfAbbrevTable_new(R_tell(R));
+	RzBinDwarfAbbrevDecl decl = { 0 };
 	while (true) {
 		ut64 offset = R_tell(R);
 		if (!tbl) {
 			tbl = RzBinDwarfAbbrevTable_new(offset);
 		}
 
-		RzBinDwarfAbbrevDecl decl = {
-			.offset = offset,
-			0,
-		};
+		memset(&decl, 0, sizeof(decl));
+		decl.offset = offset;
 
 		ULE128_OR_GOTO(decl.code, ok);
 		if (decl.code == 0) {
@@ -143,6 +142,7 @@ ok:
 	ht_up_update(abbrevs->by_offset, tbl->offset, tbl);
 	return abbrevs;
 err:
+	RzBinDwarfAbbrevDecl_fini(&decl);
 	RzBinDwarfAbbrevTable_free(tbl);
 	return false;
 }
@@ -192,12 +192,12 @@ RZ_API size_t rz_bin_dwarf_abbrev_count(RZ_BORROW RZ_NONNULL const RzBinDwarfAbb
  * \brief Get the abbrev's decl by index
  *
  * \param da RzBinDwarfAbbrevs object
- * \param idx Index
+ * \param idx Index, the first one is 1. It is the code of the decl if the table has consecutive codes.
  * \return Abbrev decl or NULL if not found
  */
 RZ_API RZ_BORROW RzBinDwarfAbbrevDecl *rz_bin_dwarf_abbrev_get(RZ_BORROW RZ_NONNULL const RzBinDwarfAbbrevTable *tbl, size_t idx) {
 	rz_return_val_if_fail(tbl, NULL);
-	if (idx > rz_vector_len(&tbl->abbrevs)) {
+	if (!idx || idx > rz_vector_len(&tbl->abbrevs)) {
 		return NULL;
 	}
 	return rz_vector_index_ptr(&tbl->abbrevs, idx - 1);

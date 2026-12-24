@@ -17,6 +17,9 @@ static bool parse_image_header(PeImageSectionHeader *hdr, RzBuffer *buf) {
 		rz_buf_read_le32(buf, &hdr->charactestics);
 }
 
+/**
+ * Parses the section headers and replaces those of a stream that was parsed before.
+ */
 RZ_IPI bool pe_stream_parse(RzPdb *pdb, RzPdbMsfStream *stream) {
 	rz_return_val_if_fail(pdb && stream, false);
 	if (!pdb->s_pe) {
@@ -28,8 +31,10 @@ RZ_IPI bool pe_stream_parse(RzPdb *pdb, RzPdbMsfStream *stream) {
 		RZ_LOG_ERROR("Error allocating memory.\n");
 		return false;
 	}
+	rz_list_free(s->sections_hdrs);
+	s->sections_hdrs = rz_list_newf(free);
 	if (!s->sections_hdrs) {
-		s->sections_hdrs = rz_list_newf(free);
+		return false;
 	}
 	ut32 size = rz_buf_size(buf);
 	ut32 read_len = 0;

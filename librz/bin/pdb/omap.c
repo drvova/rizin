@@ -5,6 +5,11 @@
 
 #include "pdb.h"
 
+#define CMP_ADDRESS(x, y) ((x) > (y) ? 1 : ((x) < (y) ? -1 : 0))
+
+/**
+ * Parses the entries of an OMAP stream and replaces those of a stream that was parsed before.
+ */
 RZ_IPI bool omap_stream_parse(RzPdb *pdb, RzPdbMsfStream *stream) {
 	rz_return_val_if_fail(pdb && stream, false);
 	if (!pdb->s_omap) {
@@ -16,8 +21,11 @@ RZ_IPI bool omap_stream_parse(RzPdb *pdb, RzPdbMsfStream *stream) {
 		RZ_LOG_ERROR("Error allocating memory.\n");
 		return false;
 	}
+	rz_list_free(s->entries);
+	RZ_FREE(s->froms);
+	s->entries = rz_list_newf(free);
 	if (!s->entries) {
-		s->entries = rz_list_newf(free);
+		return false;
 	}
 	ut32 size = rz_buf_size(buf);
 	ut32 read_len = 0;
@@ -50,63 +58,54 @@ RZ_IPI void omap_stream_free(RzPdbOmapStream *stream) {
 	free(stream);
 }
 
-static int cmp_ut64(const void *pa, const void *pb) {
-	ut64 a = *(ut64 *)pb;
-	ut64 b = *(ut64 *)pa;
-	if (a < b) {
-		return -1;
+/**
+ * Copies the addresses of all entries: first the source, then the target of each one.
+ */
+static ut64 *copy_addresses(const RzPdbOmapStream *stream, ut32 count) {
+	ut64 *addresses = RZ_NEWS(ut64, (size_t)count * 2);
+	if (!addresses) {
+		return NULL;
 	}
-	if (a > b) {
-		return 1;
+	RzListIter *it;
+	OmapEntry *entry;
+	ut32 i = 0;
+	rz_list_foreach (stream->entries, it, entry) {
+		addresses[i] = entry->from;
+		addresses[count + i] = entry->to;
+		i++;
 	}
-	return 0;
+	return addresses;
 }
 
 /**
- * \brief return remapped symbol address
+ * \brief Remap an address of the original image to the final one
  *
- * \param omap_stream RzPdbOmapStream
+ * \param stream Entries which are sorted by the source address
  * \param address Where to remap
- * \return int
+ * \return The new address, 0 if the code at the address was removed and UT64_MAX if there is no entry
  */
-static ut64 pdb_omap_remap(RZ_NONNULL RzPdbOmapStream *omap_stream, ut64 address) {
-	OmapEntry *omap_entry = 0;
-	RzListIter *it = 0;
-	int i = 0;
-
-	if (!omap_stream) {
-		return address;
+static ut64 pdb_omap_remap(RZ_NONNULL RzPdbOmapStream *stream, ut64 address) {
+	const ut32 count = rz_list_length(stream->entries);
+	if (!count) {
+		return UT64_MAX;
 	}
-
-	ut32 len = rz_list_length(omap_stream->entries);
-
-	if (omap_stream->froms == 0) {
-		omap_stream->froms = (ut64 *)malloc(sizeof(ut64) * len);
-		if (!omap_stream->froms) {
-			return -1;
-		}
-		it = rz_list_iterator(omap_stream->entries);
-		while (it) {
-			omap_entry = (OmapEntry *)rz_list_val(it);
-			omap_stream->froms[i] = omap_entry->from;
-			i++;
-			it = rz_list_next(it);
+	if (!stream->froms) {
+		stream->froms = copy_addresses(stream, count);
+		if (!stream->froms) {
+			return UT64_MAX;
 		}
 	}
 
-	const ut64 *p = bsearch(&address, omap_stream->froms, len, sizeof(ut64), cmp_ut64);
-	if (!p) {
-		return -1;
+	// An entry is valid up to the next one, so find the last one that is not above the address
+	const ut64 *froms = stream->froms;
+	size_t i;
+	rz_array_upper_bound(froms, count, address, i, CMP_ADDRESS);
+	if (!i) {
+		return UT64_MAX;
 	}
-
-	omap_entry = (OmapEntry *)rz_list_get_n(omap_stream->entries, *p);
-	if (!omap_entry) {
-		return -1;
-	}
-	if (omap_entry->to == 0) {
-		return omap_entry->to;
-	}
-	return omap_entry->to + (address - omap_entry->from);
+	i--;
+	const ut64 to = froms[count + i];
+	return to ? to + (address - froms[i]) : 0;
 }
 
 /**

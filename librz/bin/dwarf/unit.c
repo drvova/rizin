@@ -6,9 +6,17 @@
 #include <rz_bin_dwarf.h>
 #include "dwarf_private.h"
 
+/// A location list, and the index of the unit that uses it
+typedef struct {
+	ut64 offset;
+	ut64 unit_index;
+} LocationUse;
+
 typedef struct {
 	RzBinDwarfInfo *info;
 	RzBinDWARF *dw;
+	RzVector /*<LocationUse>*/ location_uses;
+	HtUP /*<ut64, HtUP *>*/ *codes_by_table; ///< Only has the tables without consecutive codes
 } DebugInfoContext;
 
 static void Die_fini(RzBinDwarfDie *die) {
@@ -81,7 +89,7 @@ static bool CU_attrs_parse(
 	DebugInfoContext *ctx,
 	RzBinDwarfDie *die,
 	RzBinDwarfCompUnit *cu,
-	RzBinDwarfAbbrevDecl *abbrev_decl) {
+	const RzBinDwarfAbbrevDecl *abbrev_decl) {
 
 	RZ_LOG_DEBUG("0x%" PFMT64x ":\t%s%s [%" PFMT64d "] %s\n",
 		die->offset, rz_str_indent(die->depth), rz_bin_dwarf_tag(die->tag),
@@ -112,9 +120,11 @@ static bool CU_attrs_parse(
 				attr.value.kind == RzBinDwarfAttr_Reference ||
 				attr.value.kind == RzBinDwarfAttr_UConstant ||
 				attr.value.kind == RzBinDwarfAttr_SecOffset) {
-				ut64 offset = rz_bin_dwarf_attr_udata(&attr);
-				ht_up_insert(ctx->info->location_encoding,
-					offset, &cu->hdr.encoding);
+				LocationUse use = {
+					.offset = rz_bin_dwarf_attr_udata(&attr),
+					.unit_index = cu->index,
+				};
+				rz_vector_push(&ctx->location_uses, &use);
 			}
 		}
 		default:
@@ -164,6 +174,34 @@ static inline ut64 CU_next(RzBinDwarfCompUnit *unit) {
 	return unit->offset + unit->hdr.length + (unit->hdr.encoding.is_64bit ? 12 : 4);
 }
 
+/// All declarations of the table by their code, the first one with a code wins
+static HtUP /*<ut64, RzBinDwarfAbbrevDecl *>*/ *codes_of_table(DebugInfoContext *ctx, const RzBinDwarfAbbrevTable *tbl) {
+	HtUP *codes = ht_up_find(ctx->codes_by_table, tbl->offset, NULL);
+	if (codes) {
+		return codes;
+	}
+	codes = ht_up_new(NULL, NULL);
+	if (!codes) {
+		return NULL;
+	}
+	RzBinDwarfAbbrevDecl *decl;
+	rz_vector_foreach (&tbl->abbrevs, decl) {
+		ht_up_insert(codes, decl->code, decl);
+	}
+	ht_up_insert(ctx->codes_by_table, tbl->offset, codes);
+	return codes;
+}
+
+static const RzBinDwarfAbbrevDecl *abbrev_by_code(DebugInfoContext *ctx, const RzBinDwarfAbbrevTable *tbl, ut64 code) {
+	// Compilers number the declarations consecutively
+	const RzBinDwarfAbbrevDecl *decl = rz_bin_dwarf_abbrev_get(tbl, code);
+	if (decl && decl->code == code) {
+		return decl;
+	}
+	HtUP *codes = codes_of_table(ctx, tbl);
+	return codes ? ht_up_find(codes, code, NULL) : NULL;
+}
+
 /**
  * \brief Reads throught comp_unit buffer and parses all its DIEntries*
  */
@@ -205,7 +243,7 @@ static bool CU_dies_parse(
 			}
 		}
 
-		RzBinDwarfAbbrevDecl *abbrev_decl = rz_bin_dwarf_abbrev_get(tbl, die.abbrev_code);
+		const RzBinDwarfAbbrevDecl *abbrev_decl = abbrev_by_code(ctx, tbl, die.abbrev_code);
 		if (!abbrev_decl) {
 			break;
 		}
@@ -215,14 +253,12 @@ static bool CU_dies_parse(
 			rz_vector_init(&die.attrs, sizeof(RzBinDwarfAttr), NULL, NULL);
 			rz_vector_reserve(&die.attrs, attr_count);
 		}
-		if (abbrev_decl->code != 0) {
-			die.tag = abbrev_decl->tag;
-			die.has_children = abbrev_decl->has_children;
-			if (die.has_children) {
-				depth++;
-			}
-			GOTO_IF_FAIL(CU_attrs_parse(ctx, &die, unit, abbrev_decl), err);
+		die.tag = abbrev_decl->tag;
+		die.has_children = abbrev_decl->has_children;
+		if (die.has_children) {
+			depth++;
 		}
+		GOTO_IF_FAIL(CU_attrs_parse(ctx, &die, unit, abbrev_decl), err);
 		rz_vector_push(&unit->dies, &die);
 	}
 	return true;
@@ -291,6 +327,8 @@ static bool CU_parse_all(DebugInfoContext *ctx) {
 
 		RzBinDwarfCompUnit unit = {
 			.offset = offset,
+			.stmt_list = UT64_MAX,
+			.index = index,
 		};
 		if (CU_init(&unit) < 0) {
 			goto cleanup;
@@ -312,8 +350,12 @@ static bool CU_parse_all(DebugInfoContext *ctx) {
 			unit.offset, unit.hdr.length, unit.hdr.abbrev_offset);
 		CU_dies_parse(ctx, &unit, tbl);
 		ctx->info->die_count += rz_vector_len(&unit.dies);
-		unit.index = index++;
+		index++;
 		rz_vector_push(&ctx->info->units, &unit);
+		if (R_tell(buffer) < CU_next(&unit)) {
+			// there can be padding after the entries
+			R_seek(buffer, (st64)CU_next(&unit), SEEK_SET);
+		}
 	}
 	return true;
 cleanup:
@@ -379,7 +421,20 @@ RZ_API RZ_OWN RzBinDwarfInfo *rz_bin_dwarf_info_from_buf(
 		.info = info,
 		.dw = dw,
 	};
-	ERR_IF_FAIL(CU_parse_all(&ctx));
+	rz_vector_init(&ctx.location_uses, sizeof(LocationUse), NULL, NULL);
+	ctx.codes_by_table = ht_up_new(NULL, (HtUPFreeValue)ht_up_free);
+	const bool parsed = ctx.codes_by_table && CU_parse_all(&ctx);
+	ht_up_free(ctx.codes_by_table);
+	if (parsed) {
+		// The units have their final address now
+		LocationUse *use;
+		rz_vector_foreach (&ctx.location_uses, use) {
+			RzBinDwarfCompUnit *user = rz_vector_index_ptr(&info->units, use->unit_index);
+			ht_up_insert(info->location_encoding, use->offset, &user->hdr.encoding);
+		}
+	}
+	rz_vector_fini(&ctx.location_uses);
+	ERR_IF_FAIL(parsed);
 
 	info->die_by_offset = ht_up_new_size(info->die_count, NULL, NULL);
 	ERR_IF_FAIL(info->die_by_offset);

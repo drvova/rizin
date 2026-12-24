@@ -96,7 +96,7 @@ static int get_char_ratio(char ch, const char *str) {
 			ch_count++;
 		}
 	}
-	return i ? ch_count * 100 / i : 0;
+	return i ? (int)((st64)ch_count * 100 / i) : 0;
 }
 
 static bool bin_strfilter(RzBin *bin, const char *str) {
@@ -173,7 +173,8 @@ static bool bin_strfilter(RzBin *bin, const char *str) {
 		for (i = 0; str[i]; i++) {
 			char ch = str[i];
 			if (IS_DIGIT(ch)) {
-				segmentsum = segmentsum * 10 + (ch - '0');
+				// Every larger value is invalid as well.
+				segmentsum = RZ_MIN(segmentsum * 10 + (ch - '0'), 256);
 				if (segment == 3) {
 					return true;
 				}
@@ -202,7 +203,7 @@ static bool bin_strfilter(RzBin *bin, const char *str) {
 		break;
 	case '8': // utf8
 		for (i = 0; str[i]; i++) {
-			char ch = str[i];
+			signed char ch = str[i];
 			if (ch < 0) {
 				return true;
 			}

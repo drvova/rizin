@@ -56,8 +56,12 @@ static inline bool buf_read_u8_pascal_string(RzBuffer *b, char **result) {
 	if (!rz_buf_read8(b, &length)) {
 		return false;
 	}
-	const size_t size = 1 + (size_t)length;
-	*result = rz_buf_get_nstring(b, rz_buf_tell(b), size, false);
+	const ut64 begin = rz_buf_tell(b);
+	if (rz_buf_size(b) - begin < length) {
+		return false;
+	}
+	*result = rz_buf_get_nstring(b, begin, length, false);
+	rz_buf_seek(b, length, RZ_BUF_CUR);
 	return *result != NULL;
 }
 
