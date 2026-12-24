@@ -242,6 +242,30 @@ static bool test_omf166_short_records(void) {
 	mu_end;
 }
 
+static void put_short_debug_records(void) {
+	static const ut8 types[] = { 0x61, 0x62, 0x63, 0x64 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(types); i++) {
+		begin(types[i]);
+		// 0x64: more elements than the record has
+		put16(0xffff);
+		end();
+	}
+}
+
+// Only builds with RZ_BUILD_DEBUG read these records, to log them.
+static bool test_omf_short_debug_records(void) {
+	RECORD(0x70, KEIL166);
+	put_short_debug_records();
+	RECORD(0xe7, "");
+	mu_assert_notnull(open_omf(), "OMF166 with short debug records");
+	close_file();
+	RECORD(0x70, KEIL51);
+	put_short_debug_records();
+	mu_assert_notnull(open_omf(), "OMF51 with short debug records");
+	close_file();
+	mu_end;
+}
+
 static bool test_omf166_components(void) {
 	RECORD(0x70, KEIL166);
 	RECORD(0xf0, "\x20\x02\x00"
@@ -839,6 +863,7 @@ int all_tests(void) {
 	mu_run_test(test_omf_large_records);
 	mu_run_test(test_omf166_names);
 	mu_run_test(test_omf166_short_records);
+	mu_run_test(test_omf_short_debug_records);
 	mu_run_test(test_omf166_components);
 	mu_run_test(test_omf166_type_cycles);
 	mu_run_test(test_omf166_many_types);

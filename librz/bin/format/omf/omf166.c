@@ -594,13 +594,15 @@ static int load_omf_unk1(const rz_bin_omf166_obj *obj, const ut8 *buf, const siz
 
 static int load_omf_unk2(const ut8 *buf, const size_t buf_size, const OMF_record *record, const ut64 global_ct) {
 #if RZ_BUILD_DEBUG
+	ut8 bytes[4];
+	omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, 3);
 	char name[MAX_NAME_LEN] = RZ_EMPTY;
 	size_t offset = 7;
 	omf_read_string(buf, &offset, buf_size, name);
 	RZ_LOG_DEBUG("load_omf = UNKNOWN2  =  [%05d] [0x%08" PFMT64x "] 0x%02x (%10" PFMTSZu ")\t 0x%02x 0x%02x 0x%02x 0x%02x  `%s`\n",
 		record->size, global_ct,
 		record->type, buf_size,
-		buf[3], buf[4], buf[5], buf[6],
+		bytes[0], bytes[1], bytes[2], bytes[3],
 		name);
 #endif
 	return true;
@@ -608,16 +610,18 @@ static int load_omf_unk2(const ut8 *buf, const size_t buf_size, const OMF_record
 
 static int load_omf_unk3(const ut8 *buf, const size_t buf_size, const OMF_record *record, const ut64 global_ct) {
 #if RZ_BUILD_DEBUG
+	ut8 bytes[15];
+	omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, 0);
 	char name[MAX_NAME_LEN] = RZ_EMPTY;
 	size_t offset = 7;
 	omf_read_string(buf, &offset, buf_size, name);
 	RZ_LOG_DEBUG("load_omf = UNKNOWN3  =  [%05d] [0x%08" PFMT64x "] 0x%02x (%10" PFMTSZu ")\t `%s`\n",
 		record->size, global_ct, record->type, buf_size, name);
 	RZ_LOG_DEBUG("%02x %02x %02x \n%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-		buf[0], buf[1], buf[2],
-		buf[3], buf[4], buf[5], buf[6], buf[7],
-		buf[8], buf[9], buf[10], buf[11], buf[12],
-		buf[13], buf[14]);
+		bytes[0], bytes[1], bytes[2],
+		bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+		bytes[8], bytes[9], bytes[10], bytes[11], bytes[12],
+		bytes[13], bytes[14]);
 #endif
 	return true;
 }
@@ -631,23 +635,26 @@ static int load_omf_unk4(const ut8 *buf, const size_t buf_size, const OMF_record
 		return false;
 	}
 
+	ut8 bytes[10];
+	omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, ct);
 	RZ_LOG_DEBUG("count: %2d [%02x %02x]\n%02x %02x\n",
-		count, buf[ct], buf[ct + 1], buf[ct + 2], buf[ct + 3]);
+		count, bytes[0], bytes[1], bytes[2], bytes[3]);
 	ct += 2;
 
-	for (ut16 i = 0; i < count; i++) {
+	for (ut16 i = 0; i < count && ct + 1 < buf_size; i++) {
 		const ut8 b1 = omf_read_le8(buf, buf_size, &ct);
 		const ut8 b2 = omf_read_le8(buf, buf_size, &ct);
 		const ut8 b3 = omf_read_le8(buf, buf_size, &ct);
 		const ut8 b4 = omf_read_le8(buf, buf_size, &ct);
 		const ut16 line = omf_read_le16(buf, buf_size, &ct);
+		omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, ct);
 
 		RZ_LOG_DEBUG("%02x %02x %02x %02x  [line: %5d]   %02x %02x %s (0x%02x) %02x %02x %02x %02x %02x %02x %02x\n",
 			b1, b2, b3, b4, line,
-			buf[ct], buf[ct + 1],
-			buf[ct + 2] ? "references" : "definition", buf[ct + 2],
-			buf[ct + 3], buf[ct + 4], buf[ct + 5],
-			buf[ct + 6], buf[ct + 7], buf[ct + 8], buf[ct + 9]);
+			bytes[0], bytes[1],
+			bytes[2] ? "references" : "definition", bytes[2],
+			bytes[3], bytes[4], bytes[5],
+			bytes[6], bytes[7], bytes[8], bytes[9]);
 		ct += 10;
 	}
 #endif
@@ -728,9 +735,11 @@ static int load_omf_secdef(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_rec
  * \param record Pointer to new record for filling data
  * \return True is success, false is something wrong
  */
-static int load_omf_modinf(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_record *record) {
+static int load_omf_modinf(rz_bin_omf166_obj *obj, const ut8 *buf, const OMF_record *record, RZ_UNUSED const size_t buf_size) {
 #if RZ_BUILD_DEBUG
-	RZ_LOG_DEBUG("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n", buf[0], buf[1], buf[2], buf[3], buf[4]);
+	ut8 bytes[5];
+	omf_peek_bytes(bytes, sizeof(bytes), buf, buf_size, 0);
+	RZ_LOG_DEBUG("0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n", bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]);
 #endif
 	const ut16 ct = 3;
 	if (!(record->type & 1) && record->size != 2) {
@@ -919,7 +928,7 @@ bool rz_bin_format_omf166_load_content(RZ_NONNULL void *target_obj, OMF_record *
 		return true;
 	}
 	case OMF166_MODINF: {
-		return load_omf_modinf(obj, buf, record);
+		return load_omf_modinf(obj, buf, record, buf_size);
 	}
 	case OMF166_MODEND: {
 		RZ_LOG_DEBUG("load_omf = MODEND  =  [%05d] [0x%08" PFMT64x "] 0x%02x (%" PFMTSZu ")\n",

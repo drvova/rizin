@@ -304,6 +304,13 @@ static inline ut8 omf_read_le8(RZ_NONNULL const ut8 *buf, const size_t buf_size,
 	return at < buf_size ? buf[at] : 0;
 }
 
+/** Copy \p size bytes from \p offset on, those which are not in the record are 0 */
+static inline void omf_peek_bytes(RZ_NONNULL ut8 *dst, const size_t size, RZ_NONNULL const ut8 *buf, const size_t buf_size, size_t offset) {
+	for (size_t i = 0; i < size; i++) {
+		dst[i] = omf_read_le8(buf, buf_size, &offset);
+	}
+}
+
 static inline ut16 omf_read_le16(RZ_NONNULL const ut8 *buf, const size_t buf_size, RZ_NONNULL RZ_INOUT size_t *offset) {
 	const ut16 low = omf_read_le8(buf, buf_size, offset);
 	return low | (ut16)(omf_read_le8(buf, buf_size, offset) << 8);
