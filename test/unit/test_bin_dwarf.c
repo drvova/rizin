@@ -5,6 +5,7 @@
 #include <rz_bin_dwarf.h>
 #include <rz_util.h>
 #include "minunit.h"
+#include "../../librz/bin/format/mach0/mach0.h"
 
 /// Content of a section
 typedef struct {
@@ -214,6 +215,9 @@ bool test_dwarf_layout(void) {
 	mu_assert_eq(offsetof(RzBinDwarfLocation, bytes), 24, "location.bytes");
 	mu_assert_eq(sizeof(RzBinDWARFDumpOption), 80, "dump option");
 	mu_assert_eq(offsetof(RzBinDWARFDumpOption, value_detail), 73, "dump option.value_detail");
+	// Read by the Odin version
+	mu_assert_eq(offsetof(struct obj_t, kv), 888, "mach0.kv");
+	mu_assert_eq(offsetof(struct obj_t, uuidn), 912, "mach0.uuidn");
 	mu_end;
 }
 
@@ -225,6 +229,7 @@ bool test_dwarf_enum(void) {
 	mu_assert_streq(rz_bin_dwarf_attr(DW_AT_loclists_base), "DW_AT_loclists_base", "attribute");
 	mu_assert_streq(rz_bin_dwarf_attr(DW_AT_APPLE_origin), "DW_AT_APPLE_origin", "sparse attribute");
 	mu_assert_null(rz_bin_dwarf_attr(0x1fff), "unknown attribute");
+	mu_assert_streq(rz_bin_dwarf_attr(DW_AT_data_bit_offset), "DW_AT_data_bit_offset", "bit offset");
 	mu_assert_streq(rz_bin_dwarf_form(DW_FORM_addrx4), "DW_FORM_addrx4", "form");
 	mu_assert_streq(rz_bin_dwarf_form(DW_FORM_GNU_strp_alt), "DW_FORM_GNU_strp_alt", "sparse form");
 	mu_assert_null(rz_bin_dwarf_form(0x1000), "unknown form");
