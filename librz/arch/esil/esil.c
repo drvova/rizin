@@ -1132,8 +1132,14 @@ static bool esil_asreq(RzAnalysisEsil *esil) {
 	char *param = rz_analysis_esil_pop(esil);
 	if (op && rz_analysis_esil_get_parm_size(esil, op, &op_num, &regsize)) {
 		if (param && rz_analysis_esil_get_parm(esil, param, &param_num)) {
-			const ut32 bits = known_bits(regsize);
-			ut64 res = shift_right_arithmetic(op_num, param_num % bits, bits);
+			ut32 bits = known_bits(regsize);
+			param_num %= bits;
+			if (bits == 32) {
+				// Hooks and the flags see the result with its sign extended
+				op_num = (st64)(st32)op_num;
+				bits = 64;
+			}
+			ut64 res = shift_right_arithmetic(op_num, param_num, bits);
 			esil->cur = res;
 			esil->lastsz = esil_internal_sizeof_reg(esil, op);
 			rz_analysis_esil_reg_write(esil, op, res);
@@ -1166,7 +1172,7 @@ static bool esil_asr(RzAnalysisEsil *esil) {
 				// The operands of small architectures are often wider than their registers
 				bits = 64;
 			}
-			rz_analysis_esil_pushnum(esil, shift_right_arithmetic(op_num, param_num % bits, bits));
+			rz_analysis_esil_pushnum(esil, shift_right_arithmetic(op_num, RZ_MIN(param_num, bits - 1), bits));
 			ret = true;
 		} else {
 			ESIL_LOG("esil_asr: empty stack\n");

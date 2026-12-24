@@ -162,6 +162,15 @@ static bool test_esil_arithmetic_shift(void) {
 	mu_assert_eq(esil_shift(&t, "4,r8,>>>>,r8,=", "r8", 0x80), 0xf8, "8 bits");
 	mu_assert_eq(esil_shift(&t, "8,r24,>>>>,r24,=", "r24", 0x800000), 0xff8000, "24 bits");
 
+	/* A shift by all bits or more leaves only the sign. */
+	mu_assert_eq(esil_shift(&t, "20,r16,>>>>,r16,=", "r16", 0x7fff), 0, "positive value, 16 bits by 20");
+	mu_assert_eq(esil_shift(&t, "20,r16,>>>>,r16,=", "r16", 0x8000), 0xffff, "negative value, 16 bits by 20");
+	mu_assert_eq(esil_shift(&t, "8,r8,>>>>,r8,=", "r8", 0x7f), 0, "positive value, 8 bits by 8");
+
+	/* The value for the flags has 64 bits. */
+	rz_reg_setv(t.reg, "r32", 0x80000000);
+	mu_assert_eq(esil_eval(&t, "4,r32,>>>>=,63,$s"), 1, "sign of 32 bits");
+
 	/* A number has no size on an architecture with less than 32 bits. */
 	rz_analysis_set_bits(t.analysis, 8);
 	mu_assert_eq(esil_eval(&t, "1,0x1280,>>>>"), 0x940, "number");
@@ -423,6 +432,22 @@ static bool test_analysis_il_wide_instruction(void) {
 	mu_end;
 }
 
+static bool test_analysis_il_set_float(void) {
+	EsilTest t;
+	esil_test_init(&t, &esil_plugin);
+	mu_assert_false(rz_analysis_il_vm_set_float(t.analysis, "f", 1.5), "no VM");
+	mu_assert_true(rz_analysis_il_vm_setup(t.analysis), "VM");
+	RzILVM *vm = rz_analysis_get_il_vm(t.analysis)->vm;
+	rz_il_vm_create_global_var(vm, "f", rz_il_sort_pure_float(RZ_FLOAT_IEEE754_BIN_64));
+	mu_assert_false(rz_analysis_il_vm_set_float(t.analysis, "r64", 1.5), "not a float");
+	mu_assert_true(rz_analysis_il_vm_set_float(t.analysis, "f", 1.5), "float");
+	RzILVal *value = rz_il_vm_get_var_value(vm, RZ_IL_VAR_KIND_GLOBAL, "f");
+	mu_assert_eq(rz_bv_to_ut64(value->data.f->s), 0x3ff8000000000000, "bits of 1.5");
+	rz_analysis_il_vm_cleanup(t.analysis);
+	esil_test_fini(&t);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_esil_sign_extension);
 	mu_run_test(test_esil_carry_of_first_bit);
@@ -441,6 +466,7 @@ static int all_tests(void) {
 	mu_run_test(test_esil_trace_restore);
 	mu_run_test(test_esil_trace_without_pc);
 	mu_run_test(test_analysis_il_wide_instruction);
+	mu_run_test(test_analysis_il_set_float);
 	return tests_passed != tests_run;
 }
 
