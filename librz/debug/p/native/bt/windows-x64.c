@@ -14,6 +14,11 @@ typedef struct windows_x64_unwind_code_t {
 	ut64 offset;
 } Win64UnwindCode;
 
+/// More unwind information than this for one function can only be a cycle
+#define MAX_CHAINED_UNWIND_INFO 32
+/// A longer stack can only be a cycle
+#define MAX_WINDOWS_FRAMES 65536
+
 typedef struct windows_x64_unwind_info_t {
 	ut8 Version; // : 3;
 	ut8 Flags; // : 5;
@@ -47,7 +52,7 @@ enum {
 static Win64UnwindCode *windows_x64_unwind_code_new(RzDebug *dbg, ut64 at, ut32 count) {
 	ut8 code[sizeof(ut16)] = { 0 };
 
-	Win64UnwindCode *uc = RZ_NEWS0(Win64UnwindCode, count);
+	Win64UnwindCode *uc = RZ_NEWS0(Win64UnwindCode, RZ_MAX(count, 1));
 	if (!uc) {
 		return NULL;
 	}
@@ -215,20 +220,27 @@ static int is_pc_inside_module(const void *value, const void *list_data, void *u
 #define CMP(x, y)                   (st64)((st64)x - ((PE64_RUNTIME_FUNCTION *)y)->EndAddress)
 #define READ_AT(address, buf, size) dbg->iob.read_at(dbg->iob.io, address, buf, size)
 
-static bool init_module_runtime_functions(RzDebug *dbg, RzVector /*<PE64_RUNTIME_FUNCTION>*/ *functions, ut64 module_base) {
+static bool init_module_runtime_functions(RzDebug *dbg, RzVector /*<PE64_RUNTIME_FUNCTION>*/ *functions, const RzDebugMap *module) {
+	const ut64 module_base = module->addr;
 	ut8 buf[sizeof(ut32)] = { 0 };
 
 	const ut64 lfanew_offset = module_base + rz_offsetof(Pe64_image_dos_header, e_lfanew);
-	READ_AT(lfanew_offset, buf, sizeof(buf));
+	if (!READ_AT(lfanew_offset, buf, sizeof(buf))) {
+		return false;
+	}
 	const ut64 pe_offset = module_base + rz_read_le32(buf);
 
 	const ut64 exception_entry_offset = pe_offset + rz_offsetof(Pe64_image_nt_headers, optional_header.DataDirectory[PE_IMAGE_DIRECTORY_ENTRY_EXCEPTION]);
-	READ_AT(exception_entry_offset, buf, sizeof(buf));
+	if (!READ_AT(exception_entry_offset, buf, sizeof(buf))) {
+		return false;
+	}
 	const ut64 exception_table_va = module_base + rz_read_le32(buf);
 
-	READ_AT(exception_entry_offset + 4, buf, sizeof(buf));
+	if (!READ_AT(exception_entry_offset + 4, buf, sizeof(buf))) {
+		return false;
+	}
 	const ut32 exception_table_size = rz_read_le32(buf);
-	if (!exception_table_size || exception_table_size == UT32_MAX) {
+	if (!exception_table_size || exception_table_size > module->addr_end - module_base) {
 		return false;
 	}
 
@@ -251,7 +263,7 @@ static bool init_module_runtime_functions(RzDebug *dbg, RzVector /*<PE64_RUNTIME
 		return false;
 	}
 
-	for (ut64 offset = 0; offset < exception_table_size; offset += sizeof(PE64_RUNTIME_FUNCTION)) {
+	for (ut64 offset = 0; offset + sizeof(PE64_RUNTIME_FUNCTION) <= exception_table_size; offset += sizeof(PE64_RUNTIME_FUNCTION)) {
 		PE64_RUNTIME_FUNCTION rfcn;
 		rfcn.BeginAddress = rz_read_le32(section + offset + rz_offsetof(PE64_RUNTIME_FUNCTION, BeginAddress));
 		rfcn.EndAddress = rz_read_le32(section + offset + rz_offsetof(PE64_RUNTIME_FUNCTION, EndAddress));
@@ -275,6 +287,10 @@ static ut64 read_register_from_memory(RzDebug *dbg, ut64 at) {
 
 static ut32 read_unwind_code_slot_32(RzDebug *dbg, const Win64UnwindInfo *info, int *index) {
 	ut8 tmp[sizeof(ut32)] = { 0 };
+	if (*index + 2 > info->CountOfCodes) {
+		*index = info->CountOfCodes;
+		return 0;
+	}
 	ut64 offset = info->code[*index].offset;
 	if (!dbg->iob.read_at(dbg->iob.io, offset, tmp, sizeof(tmp))) {
 		return 0;
@@ -286,6 +302,9 @@ static ut32 read_unwind_code_slot_32(RzDebug *dbg, const Win64UnwindInfo *info, 
 
 static ut16 read_unwind_code_slot_16(RzDebug *dbg, const Win64UnwindInfo *info, int *index) {
 	ut8 tmp[sizeof(ut16)] = { 0 };
+	if (*index >= info->CountOfCodes) {
+		return 0;
+	}
 	ut64 offset = info->code[*index].offset;
 	if (!dbg->iob.read_at(dbg->iob.io, offset, tmp, sizeof(tmp))) {
 		return 0;
@@ -318,7 +337,7 @@ static ut64 get_frame_base(const Win64UnwindInfo *info, const struct context_typ
 	}
 
 	// Check if we already set the frame register
-	if (rip_offset_to_function >= code[i].CodeOffset) {
+	if (i < info->CountOfCodes && rip_offset_to_function >= code[i].CodeOffset) {
 		ut64 value = get_amd64_register(context, info->FrameRegister);
 		return value - info->FrameOffset * 16;
 	}
@@ -334,7 +353,7 @@ unwind_function(
 	const ut64 module_address,
 	const ut64 function_address) {
 
-	bool is_chained = false;
+	int chained = 0;
 	ut64 machine_frame_start = 0;
 	bool is_machine_frame = false;
 
@@ -348,16 +367,16 @@ unwind_function(
 			return false;
 		}
 
-		// Get address that is used as the base for stack accesses
-		ut64 frame_base = get_frame_base(info, context, function_address);
-
 		if (info->Version != 1 && info->Version != 2) {
 			// Version 1 found in user-space, version 2 in kernel
 			RZ_LOG_ERROR("Unwind info version (%" PFMT32d ") for function 0x%" PFMT64x " is not recognized\n",
 				(ut32)info->Version, function_address);
-			free(info);
+			windows_x64_unwind_info_free(info);
 			return false;
 		}
+
+		// Get address that is used as the base for stack accesses
+		ut64 frame_base = get_frame_base(info, context, function_address);
 
 		int i = 0;
 		while (i < info->CountOfCodes) {
@@ -365,7 +384,7 @@ unwind_function(
 			i++;
 			// Check if we are already past the prolog instruction
 			// If we are processing a chained scope, always process all of them
-			if (!is_chained && context->rip < function_address + code->CodeOffset) {
+			if (!chained && context->rip < function_address + code->CodeOffset) {
 				// Skip, as it wasn't executed yet
 				switch (code->UnwindOp) {
 				case UWOP_ALLOC_LARGE:
@@ -389,7 +408,7 @@ unwind_function(
 				}
 				continue;
 			}
-			ut16 offset;
+			ut32 offset;
 			switch (code->UnwindOp) {
 			case UWOP_PUSH_NONVOL: /* info == register number */
 				set_amd64_register(context, code->OpInfo, read_register_from_memory(dbg, context->rsp));
@@ -439,21 +458,20 @@ unwind_function(
 		if (!(info->Flags & PE64_UNW_FLAG_CHAININFO)) {
 			break;
 		}
-		if (i % 2) {
-			i++;
-		}
 
-		// Read chained RUNTIME_FUNCTION
-		const ut64 chained_fcn_address = unwind_info_address + rz_offsetof(PE64_UNWIND_INFO, UnwindCode[i]);
+		// Read chained RUNTIME_FUNCTION, that is after an even number of codes
+		const int count = RZ_ROUND(info->CountOfCodes, 2);
+		const ut64 chained_fcn_address = unwind_info_address + rz_offsetof(PE64_UNWIND_INFO, UnwindCode) + count * sizeof(PE64_UNWIND_CODE);
 		ut8 buf[sizeof(PE64_RUNTIME_FUNCTION)];
-		READ_AT(chained_fcn_address, buf, sizeof(buf));
+		if (++chained > MAX_CHAINED_UNWIND_INFO || !READ_AT(chained_fcn_address, buf, sizeof(buf))) {
+			windows_x64_unwind_info_free(info);
+			return false;
+		}
 
 		// Get unwind info from the chained RUNTIME_FUNCTION
 		unwind_info_address = module_address + rz_read_at_le32(buf, rz_offsetof(PE64_RUNTIME_FUNCTION, UnwindInfoAddress));
 
 		RZ_FREE_CUSTOM(info, windows_x64_unwind_info_free);
-		// Make sure we process all the chained unwind ops
-		is_chained = true;
 	} while (1);
 
 	if (is_machine_frame) {
@@ -527,7 +545,7 @@ static bool backtrace_windows_x64(RZ_IN RzDebug *dbg, RZ_INOUT RzList /*<RzDebug
 	RzVector functions;
 	rz_vector_init(&functions, 0, NULL, NULL);
 	bool ret = true;
-	while (true) {
+	while (rz_list_length(frames) < MAX_WINDOWS_FRAMES) {
 		RzDebugFrame *frame = RZ_NEW0(RzDebugFrame);
 		if (!frame) {
 			break;
@@ -549,7 +567,7 @@ static bool backtrace_windows_x64(RZ_IN RzDebug *dbg, RZ_INOUT RzList /*<RzDebug
 		}
 		if (module != last_module) {
 			// Read runtime function entries for module
-			if (!init_module_runtime_functions(dbg, &functions, module->addr)) {
+			if (!init_module_runtime_functions(dbg, &functions, module)) {
 				ret = false;
 				break;
 			}

@@ -79,8 +79,12 @@ bool winkd_download_module_and_pdb(WindModule *module, const char *symserver, co
 	if (pdbpath) {
 		*pdbpath = NULL;
 	}
+	if (!module->name) {
+		return false;
+	}
 	char *sum = rz_str_newf("%08" PFMT32x "%" PFMT32x, module->timestamp, module->size);
-	const char *file = rz_str_rchr(module->name, NULL, '\\') + 1;
+	const char *separator = rz_str_rchr(module->name, NULL, '\\');
+	const char *file = separator ? separator + 1 : module->name;
 	RZ_LOG_INFO("Downloading module and pdb for '%s'\n", file);
 	SPDBDownloaderOpt opts = {
 		.dbg_file = file, .extract = true, .guid = sum, .symbol_server = symserver, .symbol_store_path = symstore
@@ -90,28 +94,22 @@ bool winkd_download_module_and_pdb(WindModule *module, const char *symserver, co
 	if (!executable) {
 		return false;
 	}
+	bool success = false;
 	char *res = download_pdb(executable, symserver, symstore);
-	if (exepath) {
-		*exepath = executable;
-	} else {
-		free(executable);
-	}
-	RzJson *json = rz_json_parse(res);
-	if (!json) {
-		return false;
-	}
-	const RzJson *pdb = rz_json_get(json, "pdb");
-	if (!pdb) {
-		return false;
-	}
-	const RzJson *ppath = rz_json_get(pdb, "path");
-	if (!ppath) {
-		return false;
-	}
-	if (pdbpath) {
-		*pdbpath = rz_str_dup(ppath->str_value);
+	RzJson *json = res ? rz_json_parse(res) : NULL;
+	const RzJson *pdb = json ? rz_json_get(json, "pdb") : NULL;
+	const RzJson *ppath = pdb ? rz_json_get(pdb, "path") : NULL;
+	if (ppath) {
+		success = true;
+		if (exepath) {
+			RZ_PTR_MOVE(*exepath, executable);
+		}
+		if (pdbpath && ppath->type == RZ_JSON_STRING && RZ_STR_ISNOTEMPTY(ppath->str_value)) {
+			*pdbpath = rz_str_dup(ppath->str_value);
+		}
 	}
 	rz_json_free(json);
 	free(res);
-	return true;
+	free(executable);
+	return success;
 }

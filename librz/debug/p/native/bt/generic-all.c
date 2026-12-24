@@ -3,6 +3,9 @@
 
 #include <rz_debug.h>
 
+/// A longer stack can only be a cycle
+#define MAX_GENERIC_FRAMES 65536
+
 static ut64 read_ptr(RzDebug *dbg, ut64 at) {
 	ut8 buf[8] = { 0 };
 	if (!dbg->iob.read_at(dbg->iob.io, at, buf, dbg->bits)) {
@@ -59,7 +62,7 @@ static RzList /*<RzDebugFrame *>*/ *backtrace_generic(RZ_BORROW RZ_NONNULL RzDeb
 			sp += pointer_size;
 		}
 		rz_list_push(ret, frame);
-	} while (sp && pc && pc != UT64_MAX);
+	} while (sp && pc && pc != UT64_MAX && rz_list_length(ret) < MAX_GENERIC_FRAMES);
 
 	return ret;
 }

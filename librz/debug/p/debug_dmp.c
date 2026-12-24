@@ -12,6 +12,85 @@
 #include "native/bt/windows-x64.c"
 #include "native/bt/generic-all.c"
 
+#define MAX_PROCESSORS 2048 ///< The limit of Windows
+
+typedef struct {
+	int fd; ///< File of the dump
+	DmpCtx *dump; ///< Belongs to the file, only use it through get_dump()
+	ut32 bf_id; ///< RzBinFile of the dump
+} RzDebugDmpCtx;
+
+static DmpCtx *get_file_data(RzIODesc *desc) {
+	return desc && desc->plugin && desc->plugin->name && !strcmp(desc->plugin->name, "dmp") ? desc->data : NULL;
+}
+
+/// Get the dump, or NULL if its file was closed
+static DmpCtx *get_dump(RzDebug *dbg) {
+	RzDebugDmpCtx *ctx = dbg->plugin_data;
+	if (!ctx || !ctx->dump) {
+		return NULL;
+	}
+	if (get_file_data(dbg->iob.desc_get(dbg->iob.io, ctx->fd)) != ctx->dump) {
+		ctx->dump = NULL;
+	}
+	return ctx->dump;
+}
+
+static bool map_triage_target(RzDebug *dbg, RzIODesc *desc, DmpCtx *ctx, const dmp64_triage *triage) {
+	RzCore *core = dbg->corebind.core;
+	const ut64 size = rz_io_desc_size(ctx->backend);
+	if (triage->ProcessOffset > triage->ThreadOffset || triage->ThreadOffset >= triage->CallStackOffset ||
+		triage->CallStackOffset > size) {
+		RZ_LOG_ERROR("Invalid offsets of the process, the thread and the stack in the dump\n");
+		return false;
+	}
+	// Map Call stack into address space
+	rz_io_map_new(core->io, desc->fd, RZ_PERM_R, triage->CallStackOffset, triage->TopOfStack, triage->SizeOfCallStack);
+
+	// Map ETHREAD into address space
+	const ut64 address = 0x1000;
+	RzIOMap *map = rz_io_map_new(core->io, desc->fd, RZ_PERM_R, triage->ThreadOffset, address, triage->CallStackOffset - triage->ThreadOffset);
+	if (!map) {
+		return false;
+	}
+	free(map->name);
+	map->name = rz_str_dup("kernel.target.ethread");
+	WindThread *target_thread = winkd_get_thread_at(&ctx->windctx, address);
+	if (!target_thread) {
+		return false;
+	}
+
+	ctx->windctx.target_thread.ethread = address;
+	const ut64 current_thread_offset = ctx->windctx.is_64bit ? 8 : 4;
+	ut64 *kprcb;
+	rz_vector_foreach (&ctx->KiProcessorBlock, kprcb) {
+		const ut64 current_thread = winkd_read_ptr_at(&ctx->windctx, ctx->windctx.read_at_kernel_virtual, *kprcb + current_thread_offset);
+		WindThread *thread = winkd_get_thread_at(&ctx->windctx, current_thread);
+		if (!thread || thread->uniqueid != target_thread->uniqueid) {
+			free(thread);
+			continue;
+		}
+		// Map EPROCESS into address space
+		const ut64 current_process = winkd_read_ptr_at(&ctx->windctx, ctx->windctx.read_at_kernel_virtual, thread->ethread + ctx->kthread_process_offset);
+		RzIOMap *process_map = rz_io_map_new(core->io, desc->fd, RZ_PERM_R, triage->ProcessOffset, current_process, triage->ThreadOffset - triage->ProcessOffset);
+		if (process_map) {
+			free(process_map->name);
+			process_map->name = rz_str_dup("kernel.target.eprocess");
+		}
+		WindProc *process = winkd_get_process_at(&ctx->windctx, current_process);
+		if (process) {
+			ctx->windctx.target = *process;
+			free(process);
+		}
+		ctx->windctx.target_thread = *thread;
+		free(thread);
+		break;
+	}
+	rz_io_map_remap(core->io, map->id, ctx->windctx.target_thread.ethread);
+	free(target_thread);
+	return true;
+}
+
 static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 	RzCore *core = dbg->corebind.core;
 	RzTypeDB *typedb = rz_analysis_get_type_db(dbg->analysis);
@@ -19,40 +98,50 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 	if (!desc) {
 		return false;
 	}
-	if (strcmp(desc->plugin->name, "dmp")) {
+	DmpCtx *ctx = get_file_data(desc);
+	if (!ctx) {
 		RZ_LOG_ERROR("Open a file with dmp:// to use the 'dmp' debug plugin\n");
 		return false;
 	}
-	RzBinInfo *info = core->bin->cur->o->info;
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	RzBinInfo *info = bf && bf->o ? bf->o->info : NULL;
 	if (!info || !info->rclass || strcmp(info->rclass, "dmp64")) {
 		RZ_LOG_ERROR("Open a Windows kernel dump file with dmp:// to use the 'dmp' debug plugin\n");
 		return false;
 	}
 
-	dbg->plugin_data = core->io->desc->data;
-	DmpCtx *ctx = dbg->plugin_data;
-	ctx->bf = core->bin->cur;
+	RzDebugDmpCtx *debug = RZ_NEW0(RzDebugDmpCtx);
+	if (!debug) {
+		return false;
+	}
+	debug->fd = desc->fd;
+	debug->dump = ctx;
+	debug->bf_id = bf->id;
+	*user = debug;
 
-	ctx->context = malloc((strlen(core->bin->cur->o->regstate) / 2) + 1);
+	// Drop what an earlier use of the plugin left in the file
+	RZ_FREE(ctx->context);
+	RZ_FREE(ctx->windctx.profile);
+	rz_vector_clear(&ctx->KiProcessorBlock);
+	ctx->bf = bf;
+	if (!bf->o->regstate) {
+		return false;
+	}
+	ctx->context = malloc((strlen(bf->o->regstate) / 2) + 1);
 	if (!ctx->context) {
 		return false;
 	}
-	int size = rz_hex_str2bin(core->bin->cur->o->regstate, ctx->context);
+	int size = rz_hex_str2bin(bf->o->regstate, ctx->context);
 	size *= size < 0 ? -1 : 1;
 	ctx->context_sz = size;
 
 	ut32 MachineImageType = 0; // Windows Architecture (IMAGE_FILE_MACHINE)
 	ut32 MinorVersion = 0; // Windows Version
 	ut32 ServicePackBuild = 0;
-	ut32 ProcessOffset = 0;
-	ut32 ThreadOffset = 0;
-	ut32 CallStackOffset = 0;
-	ut32 SizeOfCallStack = 0;
-	ut64 TopOfStack = 0;
 	ut32 NumberProcessors = 0;
 	ctx->target = TARGET_BACKEND;
 
-	struct rz_bin_dmp64_obj_t *obj = (struct rz_bin_dmp64_obj_t *)core->bin->cur->o->bin_obj;
+	struct rz_bin_dmp64_obj_t *obj = (struct rz_bin_dmp64_obj_t *)bf->o->bin_obj;
 
 	ctx->kernelDirectoryTable = obj->header->DirectoryTableBase;
 	ctx->windctx.PsActiveProcessHead = obj->header->PsActiveProcessHead;
@@ -65,11 +154,6 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 
 	if (obj->triage64_header) {
 		ServicePackBuild = obj->triage64_header->ServicePackBuild;
-		ProcessOffset = obj->triage64_header->ProcessOffset;
-		ThreadOffset = obj->triage64_header->ThreadOffset;
-		CallStackOffset = obj->triage64_header->CallStackOffset;
-		SizeOfCallStack = obj->triage64_header->SizeOfCallStack;
-		TopOfStack = obj->triage64_header->TopOfStack;
 	}
 
 	dbg->corebind.cfgSetI(dbg->corebind.core, "io.va", 0);
@@ -118,10 +202,9 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 	WindModule mod = { 0 };
 	RzList *modules = NULL;
 	if (ctx->type == DMP_DUMPTYPE_TRIAGE) {
-		struct rz_bin_dmp64_obj_t *obj = core->bin->cur->o->bin_obj;
 		dmp_driver_desc *driver;
 		rz_list_foreach (obj->drivers, it, driver) {
-			if (rz_str_endswith(driver->file, "\\ntoskrnl.exe")) {
+			if (driver->file && rz_str_endswith(driver->file, "\\ntoskrnl.exe")) {
 				mod.name = driver->file;
 				mod.addr = driver->base;
 				mod.size = driver->size;
@@ -135,7 +218,7 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 		modules = winkd_list_modules(&ctx->windctx);
 		WindModule *m;
 		rz_list_foreach (modules, it, m) {
-			if (rz_str_endswith(m->name, "\\ntoskrnl.exe")) {
+			if (m->name && rz_str_endswith(m->name, "\\ntoskrnl.exe")) {
 				mod = *m;
 				break;
 			}
@@ -144,14 +227,13 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 	}
 	char *kernel_pdb = NULL;
 	if (mod.name) {
-		core->bin->cur->o->opts.baseaddr = mod.addr;
+		bf->o->opts.baseaddr = mod.addr;
 		const char *server = dbg->corebind.config_get_string(dbg->corebind.core, "pdb.server");
 		const char *symstore = dbg->corebind.config_get_string(dbg->corebind.core, "pdb.symstore");
-		char *pdbpath, *exepath;
-		if (winkd_download_module_and_pdb(&mod, server, symstore, &exepath, &pdbpath)) {
+		char *pdbpath;
+		if (winkd_download_module_and_pdb(&mod, server, symstore, NULL, &pdbpath) && pdbpath) {
 			// TODO: Convert to API call
 			dbg->corebind.cmdf(dbg->corebind.core, "idp \"%s\"", pdbpath);
-			free(exepath);
 			kernel_pdb = rz_str_dup(rz_file_basename(pdbpath));
 			free(pdbpath);
 			if (!ctx->windctx.profile) {
@@ -181,7 +263,7 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 	}
 	char *kpb_flag_name;
 	if (kernel_pdb) {
-		rz_str_replace(kernel_pdb, ".pdb", "", 0);
+		kernel_pdb = rz_str_replace(kernel_pdb, ".pdb", "", 0);
 		kpb_flag_name = rz_str_newf("pdb.%s.KiProcessorBlock", kernel_pdb);
 		free(kernel_pdb);
 	} else {
@@ -189,52 +271,28 @@ static bool rz_debug_dmp_init(RzDebug *dbg, void **user) {
 	}
 	const ut64 KiProcessorBlock = dbg->corebind.numGet(dbg->corebind.core, kpb_flag_name);
 	free(kpb_flag_name);
-	ut64 i;
-	for (i = 0; i < NumberProcessors; i++) {
+	if (NumberProcessors > MAX_PROCESSORS) {
+		RZ_LOG_WARN("Invalid number of processors %" PFMT32u " in the dump\n", NumberProcessors);
+		NumberProcessors = MAX_PROCESSORS;
+	}
+	for (ut64 i = 0; i < NumberProcessors; i++) {
 		ut64 address = KiProcessorBlock + i * (ctx->windctx.is_64bit ? 8 : 4);
 		ut64 kprcb = winkd_read_ptr_at(&ctx->windctx, ctx->windctx.read_at_kernel_virtual, address);
 		rz_vector_push(&ctx->KiProcessorBlock, &kprcb);
 	}
 
-	if (ctx->type == DMP_DUMPTYPE_TRIAGE) {
-		// Map Call stack into address space
-		map = rz_io_map_new(core->io, desc->fd, RZ_PERM_R, CallStackOffset, TopOfStack, SizeOfCallStack);
+	return ctx->type != DMP_DUMPTYPE_TRIAGE || map_triage_target(dbg, desc, ctx, obj->triage64_header);
+}
 
-		// Map ETHREAD into address space
-		const ut64 address = 0x1000;
-		map = rz_io_map_new(core->io, desc->fd, RZ_PERM_R, ThreadOffset, address, CallStackOffset - ThreadOffset);
-		map->name = rz_str_dup("kernel.target.ethread");
-		WindThread *target_thread = winkd_get_thread_at(&ctx->windctx, address);
-
-		ctx->windctx.target_thread.ethread = address;
-		const ut64 current_thread_offset = ctx->windctx.is_64bit ? 8 : 4;
-		ut64 *kprcb;
-		rz_vector_foreach (&ctx->KiProcessorBlock, kprcb) {
-			const ut64 current_thread = winkd_read_ptr_at(&ctx->windctx, ctx->windctx.read_at_kernel_virtual, *kprcb + current_thread_offset);
-			WindThread *thread = winkd_get_thread_at(&ctx->windctx, current_thread);
-			if (thread && thread->uniqueid == target_thread->uniqueid) {
-				// Map EPROCESS into address space
-				const ut64 current_process = winkd_read_ptr_at(&ctx->windctx, ctx->windctx.read_at_kernel_virtual, thread->ethread + ctx->kthread_process_offset);
-				RzIOMap *map = rz_io_map_new(core->io, desc->fd, RZ_PERM_R, ProcessOffset, current_process, ThreadOffset - ProcessOffset);
-				map->name = rz_str_dup("kernel.target.eprocess");
-				WindProc *process = winkd_get_process_at(&ctx->windctx, current_process);
-				ctx->windctx.target = *process;
-				ctx->windctx.target_thread = *thread;
-				free(process);
-				free(thread);
-				break;
-			}
-			free(thread);
-		}
-		rz_io_map_remap(core->io, map->id, ctx->windctx.target_thread.ethread);
-		free(target_thread);
-	}
-
-	return true;
+static void rz_debug_dmp_fini(RzDebug *dbg, void *user) {
+	free(user);
 }
 
 static int rz_debug_dmp_attach(RzDebug *dbg, int pid) {
-	DmpCtx *ctx = dbg->plugin_data;
+	DmpCtx *ctx = get_dump(dbg);
+	if (!ctx) {
+		return false;
+	}
 	if (ctx->type == DMP_DUMPTYPE_TRIAGE) {
 		dbg->pid = ctx->windctx.target.uniqueid;
 		dbg->tid = ctx->windctx.target_thread.uniqueid;
@@ -268,7 +326,10 @@ static int rz_debug_dmp_attach(RzDebug *dbg, int pid) {
 }
 
 static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_pids(RzDebug *dbg, int pid) {
-	DmpCtx *ctx = dbg->plugin_data;
+	DmpCtx *ctx = get_dump(dbg);
+	if (!ctx) {
+		return NULL;
+	}
 	RzList *ret = rz_list_newf((RzListFree)rz_debug_pid_free);
 	if (!ret) {
 		return NULL;
@@ -313,7 +374,10 @@ static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_pids(RzDebug *dbg, int pid) {
 }
 
 static int rz_debug_dmp_select(RzDebug *dbg, int pid, int tid) {
-	DmpCtx *ctx = dbg->plugin_data;
+	DmpCtx *ctx = get_dump(dbg);
+	if (!ctx) {
+		return false;
+	}
 	if (ctx->type == DMP_DUMPTYPE_TRIAGE) {
 		if (pid != ctx->windctx.target.uniqueid || tid != ctx->windctx.target_thread.uniqueid) {
 			RZ_LOG_ERROR("Cannot select other targets on a triage dump\n");
@@ -646,7 +710,10 @@ static bool debug_dmp_sync_registers(RzDebug *dbg, RzReg *reg, bool to_debugger)
 		return false;
 	}
 
-	DmpCtx *dmp = dbg->plugin_data;
+	DmpCtx *dmp = get_dump(dbg);
+	if (!dmp) {
+		return false;
+	}
 	WindCtx *ctx = &dmp->windctx;
 	if (!is_kernel_address_present(ctx, ctx->target_thread.ethread)) {
 		return false;
@@ -667,7 +734,8 @@ static bool debug_dmp_sync_registers(RzDebug *dbg, RzReg *reg, bool to_debugger)
 		}
 
 		const size_t size = debug_dmp_get_current_context_size(ctx);
-		ut8 *buffer = malloc(size);
+		// What is missing in the dump is zero
+		ut8 *buffer = calloc(1, size);
 		if (!buffer) {
 			RZ_LOG_ERROR("debug: dmp: Failed to allocate buffer for setting rizin registers\n");
 			return false;
@@ -684,6 +752,9 @@ static bool debug_dmp_sync_registers(RzDebug *dbg, RzReg *reg, bool to_debugger)
 	}
 
 	if (dmp->type == DMP_DUMPTYPE_TRIAGE || !ctx->target_thread.uniqueid) {
+		if (dmp->context_sz < debug_dmp_get_current_context_size(ctx)) {
+			return false;
+		}
 		debug_dmp_set_current_context(ctx, reg, dmp->context);
 		return true;
 	}
@@ -716,7 +787,7 @@ static bool debug_dmp_sync_registers(RzDebug *dbg, RzReg *reg, bool to_debugger)
 }
 
 static char *rz_debug_dmp_reg_profile(RzDebug *dbg) {
-	DmpCtx *ctx = dbg->plugin_data;
+	DmpCtx *ctx = get_dump(dbg);
 	if (!ctx) {
 #include "native/reg/windows-x64.h"
 	}
@@ -734,7 +805,10 @@ static char *rz_debug_dmp_reg_profile(RzDebug *dbg) {
 }
 
 static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_threads(RzDebug *dbg, int pid) {
-	DmpCtx *ctx = dbg->plugin_data;
+	DmpCtx *ctx = get_dump(dbg);
+	if (!ctx) {
+		return NULL;
+	}
 	RzList *ret = rz_list_newf(free);
 	if (!ret) {
 		return NULL;
@@ -758,15 +832,26 @@ static RzList /*<RzDebugPid *>*/ *rz_debug_dmp_threads(RzDebug *dbg, int pid) {
 	return ret;
 }
 
-static RzList /*<WindModule *>*/ *dmp_get_modules(DmpCtx *ctx) {
+static RzBinFile *get_dump_file(RzDebug *dbg) {
+	RzCore *core = dbg->corebind.core;
+	RzDebugDmpCtx *ctx = dbg->plugin_data;
+	RzBinFile *bf = rz_bin_file_find_by_id(core->bin, ctx->bf_id);
+	return bf && bf->o ? bf : NULL;
+}
+
+static RzList /*<WindModule *>*/ *dmp_get_modules(RzDebug *dbg, DmpCtx *ctx) {
 	if (ctx->type != DMP_DUMPTYPE_TRIAGE) {
 		return winkd_list_modules(&ctx->windctx);
+	}
+	RzBinFile *bf = get_dump_file(dbg);
+	if (!bf) {
+		return NULL;
 	}
 	RzList *ret = rz_list_newf(winkd_windmodule_free);
 	if (!ret) {
 		return NULL;
 	}
-	struct rz_bin_dmp64_obj_t *obj = (struct rz_bin_dmp64_obj_t *)((RzBinFile *)ctx->bf)->o->bin_obj;
+	struct rz_bin_dmp64_obj_t *obj = bf->o->bin_obj;
 	RzListIter *it;
 	dmp_driver_desc *driver;
 	rz_list_foreach (obj->drivers, it, driver) {
@@ -785,12 +870,15 @@ static RzList /*<WindModule *>*/ *dmp_get_modules(DmpCtx *ctx) {
 }
 
 static RzList /*<RzDebugMap *>*/ *rz_debug_dmp_modules(RzDebug *dbg) {
-	DmpCtx *ctx = dbg->plugin_data;
+	DmpCtx *ctx = get_dump(dbg);
+	if (!ctx) {
+		return NULL;
+	}
 	RzList *ret = rz_list_newf((RzListFree)rz_debug_map_free);
 	if (!ret) {
 		return NULL;
 	}
-	RzList *modules = dmp_get_modules(ctx);
+	RzList *modules = dmp_get_modules(dbg, ctx);
 	RzListIter *it;
 	WindModule *m;
 	rz_list_foreach (modules, it, m) {
@@ -801,7 +889,7 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_dmp_modules(RzDebug *dbg) {
 			return NULL;
 		}
 		RZ_PTR_MOVE(mod->file, m->name);
-		mod->name = rz_str_dup(rz_file_dos_basename(mod->file));
+		mod->name = mod->file ? rz_str_dup(rz_file_dos_basename(mod->file)) : NULL;
 		mod->size = m->size;
 		mod->addr = m->addr;
 		mod->addr_end = m->addr + m->size;
@@ -812,7 +900,10 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_dmp_modules(RzDebug *dbg) {
 }
 
 static RzList /*<RzDebugMap *>*/ *rz_debug_dmp_maps(RzDebug *dbg) {
-	DmpCtx *ctx = dbg->plugin_data;
+	DmpCtx *ctx = get_dump(dbg);
+	if (!ctx) {
+		return NULL;
+	}
 	RzList *maps = winkd_list_maps(&ctx->windctx);
 	RzListIter *it;
 	WindMap *m;
@@ -856,7 +947,10 @@ typedef RzList *(*RzDebugFrameCallback)(RzDebug *dbg, ut64 at);
 
 RzList /*<RzDebugFrame *>*/ *rz_debug_dmp_frames(RzDebug *dbg, ut64 at) {
 	RzCore *core = dbg->corebind.core;
-	DmpCtx *ctx = dbg->plugin_data;
+	DmpCtx *ctx = get_dump(dbg);
+	if (!ctx) {
+		return NULL;
+	}
 	RzList *ret = NULL;
 	if (!ctx->windctx.is_arm && ctx->windctx.is_64bit) {
 		RzList *modules = NULL;
@@ -870,7 +964,7 @@ RzList /*<RzDebugFrame *>*/ *rz_debug_dmp_frames(RzDebug *dbg, ut64 at) {
 			}
 			last_rsp = context.rsp;
 			if (!modules) {
-				modules = dmp_get_modules(ctx);
+				modules = dmp_get_modules(dbg, ctx);
 			}
 			RzListIter *it = rz_list_find(modules, &context, (RzListComparator)is_pc_inside_windmodule, NULL);
 			if (!it) {
@@ -890,8 +984,10 @@ RzList /*<RzDebugFrame *>*/ *rz_debug_dmp_frames(RzDebug *dbg, ut64 at) {
 				break;
 			}
 			dbg->corebind.applyBinInfo(core, file, RZ_CORE_BIN_ACC_MAPS | RZ_CORE_BIN_ACC_SYMBOLS);
-			dbg->corebind.cmdf(dbg->corebind.core, "idp %s", pdbpath);
-			dbg->corebind.cmdf(dbg->corebind.core, "ompb %d", ((RzBinFile *)ctx->bf)->id);
+			if (pdbpath) {
+				dbg->corebind.cmdf(dbg->corebind.core, "idp %s", pdbpath);
+			}
+			dbg->corebind.cmdf(dbg->corebind.core, "ompb %d", ((RzDebugDmpCtx *)dbg->plugin_data)->bf_id);
 			free(exepath);
 			free(pdbpath);
 		}
@@ -908,6 +1004,7 @@ RzDebugPlugin rz_debug_plugin_dmp = {
 	.arch = "x86,arm",
 	.bits = RZ_SYS_BITS_32 | RZ_SYS_BITS_64,
 	.init = &rz_debug_dmp_init,
+	.fini = &rz_debug_dmp_fini,
 	.attach = &rz_debug_dmp_attach,
 	.pids = &rz_debug_dmp_pids,
 	.select = &rz_debug_dmp_select,
