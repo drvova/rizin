@@ -145,9 +145,12 @@ count_bytes :: proc "contextless" (buffer: ^util.Buffer) -> (counts: [256]u64) {
 		return
 	}
 	block: [4096]u8 = ---
+	// Other buffers can have a gap, which is only visible if a read ends in it.
+	is_contiguous := buffer.type == .Bytes || buffer.type == .Mmap || buffer.type == .Io_Fd
+	step: u64 = len(block) if is_contiguous else 1
 	size := util.rz_buf_size(buffer)
 	for offset: u64 = 0; offset < size; {
-		length := util.rz_buf_read_at(buffer, offset, &block[0], min(size - offset, len(block)))
+		length := util.rz_buf_read_at(buffer, offset, &block[0], min(size - offset, step))
 		if length <= 0 {
 			break
 		}

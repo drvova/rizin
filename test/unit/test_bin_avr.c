@@ -195,11 +195,34 @@ static bool test_brainfuck(void) {
 	mu_end;
 }
 
+/** The instructions are only counted up to the first byte which can not be read */
+static bool test_brainfuck_gap(void) {
+	ut8 part[20];
+	memset(part, '+', sizeof(part));
+	RzBin *bin = new_bin();
+	RzBuffer *buf = rz_buf_new_sparse(0xff);
+	rz_buf_write_at(buf, 0, part, sizeof(part));
+	rz_buf_write_at(buf, 40, part, sizeof(part));
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	opt.pluginname = "bf";
+	opt.filename = "test";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	rz_buf_free(buf);
+	mu_assert_notnull(bf, "program");
+	char *json = rz_structured_data_to_json(bf->o->structured_data);
+	mu_assert_notnull(strstr(json, "\"total_instructions\":20,"), "total");
+	free(json);
+	free_bin(bin);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_avr_2_bytes);
 	mu_run_test(test_avr_4_bytes);
 	mu_run_test(test_avr_unknown_board);
 	mu_run_test(test_brainfuck);
+	mu_run_test(test_brainfuck_gap);
 	return tests_passed != tests_run;
 }
 

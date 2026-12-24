@@ -14,6 +14,9 @@ MAX_DEPTH :: 2000
 // Bytes for all names of the functions, which contain the names of their parents.
 @(private = "file")
 NAMES_BUDGET :: 64 << 20
+// Elements of the lists of all functions, or the size of the file if it is bigger.
+@(private = "file")
+LISTS_BUDGET :: 1 << 20
 
 // Kinds of the variables of a function since Python 3.11.
 @(private = "file")
@@ -62,6 +65,7 @@ Reader :: struct {
 	none:         ^Pyc_Object,
 	empty_tuple:  ^Pyc_Object,
 	names_budget: u64,
+	lists_budget: u64,
 }
 
 @(private = "file")
@@ -342,6 +346,18 @@ read_ref :: proc "contextless" (r: ^Reader) -> ^Pyc_Object {
 	return refs[index]
 }
 
+// Count the elements of a list which is read for a function. Many functions can
+// refer to the same list, only such files reach the limit.
+@(private = "file")
+take_list :: proc "contextless" (r: ^Reader, list: ^util.List) -> bool {
+	if u64(list.length) > r.lists_budget {
+		log_error("Lists of the code objects are too long\n", "take_list")
+		return false
+	}
+	r.lists_budget -= u64(list.length)
+	return true
+}
+
 // Split the names of all variables of a function by their kind.
 @(private = "file")
 split_variables :: proc "contextless" (r: ^Reader, code: ^Pyc_Code_Object) -> bool {
@@ -350,6 +366,7 @@ split_variables :: proc "contextless" (r: ^Reader, code: ^Pyc_Code_Object) -> bo
 	if names == nil || !pyc_is_list(names.type) || kinds == nil || kinds.type != .String {
 		return false
 	}
+	take_list(r, (^util.List)(names.data)) or_return
 	varnames := util.rz_list_new()
 	freevars := util.rz_list_new()
 	cellvars := util.rz_list_new()
@@ -379,13 +396,18 @@ split_variables :: proc "contextless" (r: ^Reader, code: ^Pyc_Code_Object) -> bo
 }
 
 // Return the object if it is a list of names, an empty one otherwise. Users of the
-// code objects read the lists without looking at the types.
+// code objects read the lists without looking at the types. The result is nil if the
+// lists of all code objects are too long.
 @(private = "file")
 checked_names :: proc "contextless" (r: ^Reader, object: ^Pyc_Object) -> ^Pyc_Object {
 	if object == nil || !pyc_is_list(object.type) {
 		return r.empty_tuple
 	}
-	for node := (^util.List)(object.data).head; node != nil; node = node.next {
+	names := (^util.List)(object.data)
+	if !take_list(r, names) {
+		return nil
+	}
+	for node := names.head; node != nil; node = node.next {
 		if !pyc_is_string((^Pyc_Object)(node.val).type) {
 			return r.empty_tuple
 		}
@@ -479,7 +501,14 @@ read_code :: proc "contextless" (r: ^Reader, type: Pyc_Type) -> ^Pyc_Object {
 	code.cellvars = checked_names(r, code.cellvars)
 	code.filename = checked_name(r, code.filename)
 	code.name = checked_name(r, code.name)
-	return object if code.filename != nil && code.name != nil else nil
+	is_complete :=
+		code.names != nil &&
+		code.varnames != nil &&
+		code.freevars != nil &&
+		code.cellvars != nil &&
+		code.filename != nil &&
+		code.name != nil
+	return object if is_complete else nil
 }
 
 @(private = "file")
@@ -663,6 +692,7 @@ new_reader :: proc "contextless" (pyc: ^Pyc_Context, buffer: ^util.Buffer) -> (r
 		size         = util.rz_buf_size(buffer),
 		layout       = layout_of(release, magic),
 		names_budget = NAMES_BUDGET,
+		lists_budget = max(util.rz_buf_size(buffer), LISTS_BUDGET),
 	}
 	return reader, true
 }
@@ -746,7 +776,11 @@ list_code :: proc "contextless" (r: ^Reader, object: ^Pyc_Object, codes: ^util.L
 	size := u64(max(code.end_offset - code.start_offset, 0))
 	add_section(r.pyc, name, u64(code.start_offset), size)
 	add_symbol(r.pyc, name, u64(code.start_offset), size)
-	for node := (^util.List)(code.consts.data).head; node != nil; node = node.next {
+	constants := (^util.List)(code.consts.data)
+	if !take_list(r, constants) {
+		return true
+	}
+	for node := constants.head; node != nil; node = node.next {
 		list_code(r, (^Pyc_Object)(node.val), codes, name)
 	}
 	return true

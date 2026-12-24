@@ -74,14 +74,6 @@ bin_copy_strings :: proc "contextless" (strings: ^util.Pointer_Vector) -> ^util.
 	return copies
 }
 
-@(private = "file")
-free_line_sample :: proc "c" (pointer: rawptr) {
-	if pointer != nil {
-		util.free(rawptr((^Bin_Source_Line_Sample)(pointer).file))
-		util.free(pointer)
-	}
-}
-
 luac_free_info :: proc "contextless" (info: ^Luac_Bin_Info) {
 	if info == nil {
 		return
@@ -109,7 +101,7 @@ new_info :: proc "contextless" () -> ^Luac_Bin_Info {
 	info.entry_vec = util.rz_pvector_new(util.free)
 	info.symbol_list = util.rz_list_newf(util.List_Free(rawptr(rz_bin_symbol_free)))
 	info.section_vec = util.rz_pvector_new(util.Pointer_Free(rawptr(rz_bin_section_free)))
-	info.line_nums_vec = util.rz_pvector_new(free_line_sample)
+	info.line_nums_vec = util.rz_pvector_new(util.free)
 	info.string_list = util.rz_list_newf(rz_bin_string_free)
 	if info.protos_vec == nil ||
 	   info.all_const_vec == nil ||
@@ -150,9 +142,9 @@ add_lines :: proc "contextless" (info: ^Luac_Bin_Info, proto: ^Lua_Proto) {
 		}
 		sample.address = line.offset
 		sample.line = line.info_data
-		sample.file = util.rz_str_dup(proto.proto_name)
+		sample.file = proto.proto_name
 		if !append_pointer(info.line_nums_vec, sample) {
-			free_line_sample(sample)
+			util.free(sample)
 			return
 		}
 	}
