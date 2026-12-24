@@ -302,12 +302,32 @@ register_class :: proc "contextless" (object: ^Bin_Object, class: ^Bin_Class) {
 	}
 }
 
+// Counterpart of rz_warn_if_fail().
+@(private = "file")
+warn_unless :: proc "contextless" (ok: bool, expression := #caller_expression(ok), location := #caller_location) {
+	if ok {
+		return
+	}
+	util.rz_assert_log(
+		.Warn,
+		"(%.*s:%d):%.*s: runtime check failed: (%.*s)\n",
+		c.int(len(location.file_path)),
+		raw_data(location.file_path),
+		c.int(location.line),
+		c.int(len(location.procedure)),
+		raw_data(location.procedure),
+		c.int(len(expression)),
+		raw_data(expression),
+	)
+}
+
 load_classes :: proc "contextless" (file: ^Bin_File, object: ^Bin_Object) {
 	get_classes := object.plugin.classes
 	if file.rbin.filter_rules & (BIN_REQ_CLASSES | BIN_REQ_CLASSES_SOURCES) == 0 {
 		get_classes = nil
 	}
 	replace_vector(&object.classes, get_classes, file, util.Pointer_Free(rawptr(rz_bin_class_free)))
+	warn_unless(object.classes.v.free_user != nil)
 
 	util.ht_sp_free(object.name_to_class_object)
 	util.ht_sp_free(object.glue_to_class_method)

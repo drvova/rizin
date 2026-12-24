@@ -89,6 +89,26 @@ rz_bin_object_get_maps_at :: proc "c" (object: ^Bin_Object, address: u64, virtua
 	return found
 }
 
+// Returns the first file which has the address.
+@(export)
+rz_bin_file_at :: proc "c" (bin: ^Bin, address: u64) -> ^Bin_File {
+	node := bin.binfiles.head if bin.binfiles != nil else nil
+	for value in next_value(&node) {
+		file := (^Bin_File)(value)
+		if file.o == nil {
+			continue
+		}
+		if rz_bin_object_get_map_at(file.o, address, true) != nil {
+			return file
+		}
+		// The size of a file with more than 2 GiB can be negative.
+		if range_contains(file.o.opts.baseaddr, u64(max(file.size, 0)), address) {
+			return file
+		}
+	}
+	return nil
+}
+
 @(private = "file")
 address_in_memory :: #force_inline proc "contextless" (mapping: ^Bin_Map, paddr: u64) -> u64 {
 	offset := paddr - mapping.paddr
@@ -127,13 +147,14 @@ rz_bin_object_p2v_all :: proc "c" (object: ^Bin_Object, paddr: u64) -> ^util.Vec
 	return addresses
 }
 
-// Returns the offset in the file of a virtual address, or max(u64).
+// Returns the offset in the file, or max(u64), of a virtual address which is not
+// moved, like those of the maps and the result of rz_bin_object_p2v().
 @(export)
 rz_bin_object_v2p :: proc "c" (object: ^Bin_Object, vaddr: u64) -> u64 {
 	if !util.precondition(object != nil) {
 		return max(u64)
 	}
-	mapping := rz_bin_object_get_map_at(object, vaddr, true)
+	mapping := rz_bin_object_get_map_at(object, rz_bin_object_addr_with_base(object, vaddr), true)
 	if mapping == nil {
 		return max(u64)
 	}

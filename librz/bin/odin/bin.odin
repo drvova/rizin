@@ -142,6 +142,7 @@ rz_bin_reload :: proc "c" (bin: ^Bin, file: ^Bin_File, baseaddr: u64) -> ^Bin_Fi
 		options.obj_opts.elf_checks_sections = previous.elf_checks_sections
 		options.obj_opts.elf_checks_segments = previous.elf_checks_segments
 		options.obj_opts.big_endian = previous.big_endian
+		options.obj_opts.force_elf_to_use_baddr = previous.force_elf_to_use_baddr
 	}
 	options.filename = file.file
 	util.rz_buf_seek(file.buf, 0, util.BUFFER_SEEK_SET)
@@ -411,26 +412,6 @@ rz_bin_cur_object :: proc "c" (bin: ^Bin) -> ^Bin_Object {
 @(export)
 rz_bin_load_filter :: proc "c" (bin: ^Bin, rules: u64) {
 	bin.filter_rules = rules
-}
-
-// Returns the first file which has the address.
-@(export)
-rz_bin_file_at :: proc "c" (bin: ^Bin, address: u64) -> ^Bin_File {
-	node := bin.binfiles.head if bin.binfiles != nil else nil
-	for value in next_value(&node) {
-		file := (^Bin_File)(value)
-		if file.o == nil {
-			continue
-		}
-		if rz_bin_object_get_map_at(file.o, address, true) != nil {
-			return file
-		}
-		start := file.o.opts.baseaddr
-		if address >= start && address < start + u64(file.size) {
-			return file
-		}
-	}
-	return nil
 }
 
 // Demangles the names again if the flags change.
