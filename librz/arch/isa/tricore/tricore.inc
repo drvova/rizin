@@ -78,31 +78,11 @@ static inline const char *tricore_op_as_reg(RzAsmTriCoreContext *ctx, int idx) {
 
 static inline st32 tricore_op_as_imm(RzAsmTriCoreContext *ctx, int idx) {
 	const cs_tricore_op *op = tricore_op_get(ctx->insn, idx);
-	if (op->type != TRICORE_OP_IMM) {
+	if (!op || op->type != TRICORE_OP_IMM) {
 		RZ_LOG_WARN("Failed to get operand%d [%d]: \"%s %s\" [imm]\n",
 			idx, tricore_op_count(ctx->insn), ctx->insn->mnemonic, ctx->insn->op_str);
 		rz_warn_if_reached();
 		return 0;
 	}
 	return op->imm;
-}
-
-typedef struct {
-	const char *reg;
-	ut32 disp;
-} TriCoreMem;
-
-static inline TriCoreMem tricore_op_as_mem(RzAsmTriCoreContext *ctx, int idx) {
-	const cs_tricore_op *op = tricore_op_get(ctx->insn, idx);
-	TriCoreMem m = { 0 };
-	if (op->type != TRICORE_OP_MEM) {
-		RZ_LOG_WARN("Failed to get operand%d [%d]: \"%s %s\" [mem]\n",
-			idx, tricore_op_count(ctx->insn), ctx->insn->mnemonic, ctx->insn->op_str);
-		rz_warn_if_reached();
-		return m;
-	}
-
-	m.reg = cs_reg_name(ctx->h, op->mem.base);
-	m.disp = op->mem.disp;
-	return m;
 }
