@@ -164,3 +164,18 @@ EXPECT=<<EOF
 e112
 EOF
 RUN
+
+NAME=SuperH assemble registers which are no operands
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+pa mov pc, r1
+pa mov fr0, r1
+pa mov xf3, r2
+pa mov r3, r1
+EOF
+EXPECT=<<EOF
+6133
+EOF
+RUN
