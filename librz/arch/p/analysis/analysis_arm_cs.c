@@ -2758,7 +2758,7 @@ static ut8 *analysis_mask(RzAnalysis *analysis, int size, const ut8 *data, ut64 
 			if (hint->bits != 0) {
 				analysis->bits = hint->bits;
 			}
-			free(hint);
+			rz_analysis_hint_free(hint);
 		}
 		rz_analysis_op_fini(op);
 		rz_analysis_op_init(op);

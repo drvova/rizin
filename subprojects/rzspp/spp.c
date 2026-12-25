@@ -73,13 +73,16 @@ static char *spp_run_str(char *buf, int *rv) {
 void lbuf_strcat(SppBuf *dst, char *src) {
 	int len = strlen (src);
 	char *nbuf;
-	if (!dst->lbuf || (len + dst->lbuf_n) > dst->lbuf_s) {
-		nbuf = realloc (dst->lbuf, dst->lbuf_s << 1);
+	int size = dst->lbuf_n + len + 1;
+	if (!dst->lbuf || size > dst->lbuf_s) {
+		size *= 2;
+		nbuf = realloc (dst->lbuf, size);
 		if (!nbuf) {
 			fprintf (stderr, "Out of memory.\n");
 			return;
 		}
 		dst->lbuf = nbuf;
+		dst->lbuf_s = size;
 	}
 	memcpy (dst->lbuf + dst->lbuf_n, src, len + 1);
 	dst->lbuf_n += len;

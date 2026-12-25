@@ -140,6 +140,29 @@ bool test_rz_asm_spp_directive_at_end(void) {
 	mu_end;
 }
 
+bool test_rz_asm_spp_unterminated_tag(void) {
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	for (int i = 0; i < 1000; i++) {
+		rz_strbuf_append(&sb, "<{ text of a tag without its end\n");
+	}
+	free(assemble(rz_strbuf_get(&sb), true));
+	rz_strbuf_fini(&sb);
+	mu_end;
+}
+
+bool test_rz_asm_unusual_bits(void) {
+	// 1604 has the bit of a supported size
+	RzAsm *a = asm_x86_new();
+	rz_asm_set_bits(a, 1604);
+	RzAsmOp op = { 0 };
+	rz_asm_disassemble(a, &op, (const ut8 *)"\x50\x90\x90\x90", 4);
+	mu_assert_streq(rz_asm_op_get_asm(&op), "invalid", "no instruction");
+	rz_asm_op_fini(&op);
+	rz_asm_free(a);
+	mu_end;
+}
+
 bool test_rz_asm_massemble_source(void) {
 	RzAsm *a = asm_x86_new();
 	RzAsmCode *acode = rz_asm_massemble(a, "mov eax, 33;nop");
@@ -294,6 +317,8 @@ int all_tests() {
 	mu_run_test(test_rz_asm_lines);
 	mu_run_test(test_rz_asm_syscall);
 	mu_run_test(test_rz_asm_spp_directive_at_end);
+	mu_run_test(test_rz_asm_spp_unterminated_tag);
+	mu_run_test(test_rz_asm_unusual_bits);
 	mu_run_test(test_rz_asm_massemble_source);
 	mu_run_test(test_rz_asm_massemble_without_plugin);
 	mu_run_test(test_rz_asm_from_string);
