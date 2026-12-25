@@ -82,7 +82,8 @@ static const I8051OpInst i8051_inst_tbl[256] = {
 typedef enum {
 	I8051_ADDRESSING_REGISTER = 0,
 	I8051_ADDRESSING_DIRECT,
-	I8051_ADDRESSING_INDIRECT,
+	I8051_ADDRESSING_INDIRECT, ///< internal RAM, by a register
+	I8051_ADDRESSING_EXTERNAL, ///< external RAM, by a register
 	I8051_ADDRESSING_IMMEDIATE,
 	I8051_ADDRESSING_IMMEDIATE16,
 	I8051_ADDRESSING_RELATIVE,
@@ -90,6 +91,7 @@ typedef enum {
 	I8051_ADDRESSING_LONG,
 	I8051_ADDRESSING_INDEXED,
 	I8051_ADDRESSING_BIT,
+	I8051_ADDRESSING_BIT_INVERTED,
 } I8051AddressingMode;
 
 typedef enum {
@@ -145,8 +147,9 @@ enum I8051_PSW_MASKS {
 };
 
 typedef struct {
-	RzIODesc *desc;
+	int fd; ///< of the memory which the plugin opened, or -1. The user can close it, or its number can be used again.
 	ut32 addr;
+	const char *uri;
 	const char *name;
 } i8051_map_entry;
 

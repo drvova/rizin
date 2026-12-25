@@ -69,6 +69,9 @@ static char *_replace_register(char *disasm, ut8 arg, ut8 val) {
 }
 
 char *rz_8051_disas(ut64 pc, const ut8 *buf, int len, int *olen) {
+	if (len < 1) {
+		return NULL;
+	}
 	int i = 0;
 	while (_8051_ops[i].string && _8051_ops[i].op != (buf[0] & ~_8051_ops[i].mask)) {
 		i++;

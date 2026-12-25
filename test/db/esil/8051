@@ -862,7 +862,7 @@ ar pc; ar psw; ar a
 EOF
 EXPECT=<<EOF
 pc = 0x0002
-psw = 0x80
+psw = 0x84
 a = 0x00
 EOF
 RUN
@@ -981,7 +981,7 @@ ar pc; ar psw; ar a
 EOF
 EXPECT=<<EOF
 pc = 0x0002
-psw = 0x81
+psw = 0x85
 a = 0x01
 EOF
 RUN
@@ -1108,7 +1108,7 @@ ar pc; ar psw; ar a
 EOF
 EXPECT=<<EOF
 pc = 0x0005
-psw = 0xc0
+psw = 0xc4
 a = 0xcc
 pc = 0x0009
 psw = 0x00
@@ -1135,7 +1135,7 @@ ar pc; ar psw; ar a
 EOF
 EXPECT=<<EOF
 pc = 0x0005
-psw = 0xc0
+psw = 0xc4
 a = 0xcc
 pc = 0x0009
 psw = 0x00
@@ -1164,7 +1164,7 @@ ar pc; ar psw; ar a
 EOF
 EXPECT=<<EOF
 pc = 0x0006
-psw = 0xc0
+psw = 0xc4
 a = 0xcc
 pc = 0x000a
 psw = 0x00
@@ -1192,7 +1192,7 @@ ar pc; ar psw; ar a
 EOF
 EXPECT=<<EOF
 pc = 0x0006
-psw = 0xc0
+psw = 0xc4
 a = 0xcc
 pc = 0x000b
 psw = 0x00
@@ -1235,7 +1235,7 @@ ar pc; ar psw; ar a
 EOF
 EXPECT=<<EOF
 pc = 0x0005
-psw = 0xc1
+psw = 0xc5
 a = 0x98
 EOF
 RUN
@@ -2321,7 +2321,7 @@ e asm.bits=8
 e cfg.bigendian=false
 aei
 wx 83
-wx 10 @ 0xf0
+wx 10 @ 0xf1
 ar a=0xf0
 aes
 ar pc; ar psw; ar a
@@ -2459,5 +2459,109 @@ pc = 0x0001
 psw = 0x01
 a = 0x54
 36
+EOF
+RUN
+
+NAME=op: addc a, imm (operand 0xff and carry)
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=8051
+e asm.bits=8
+e cfg.bigendian=false
+aei
+wx 34ff
+ar a=0x01
+ar c=1
+aes
+ar pc; ar psw; ar a
+EOF
+EXPECT=<<EOF
+pc = 0x0002
+psw = 0xc1
+a = 0x01
+EOF
+RUN
+
+NAME=op: subb a, imm (operand 0xff and carry)
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=8051
+e asm.bits=8
+e cfg.bigendian=false
+aei
+wx 94ff
+ar a=0x01
+ar c=1
+aes
+ar pc; ar psw; ar a
+EOF
+EXPECT=<<EOF
+pc = 0x0002
+psw = 0xc1
+a = 0x01
+EOF
+RUN
+
+NAME=op: subb a, imm (aux carry)
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=8051
+e asm.bits=8
+e cfg.bigendian=false
+aei
+wx 9408
+ar a=0x10
+aes
+ar pc; ar psw; ar a
+EOF
+EXPECT=<<EOF
+pc = 0x0002
+psw = 0x41
+a = 0x08
+EOF
+RUN
+
+NAME=op: movc a, @a+dptr (address wraps)
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=8051
+e asm.bits=8
+e cfg.bigendian=false
+aei
+wx 93
+wx 10 @ 0x20
+ar dptr=0xfff0
+ar a=0x30
+aes
+ar pc; ar psw; ar a
+EOF
+EXPECT=<<EOF
+pc = 0x0001
+psw = 0x01
+a = 0x10
+EOF
+RUN
+
+NAME=op: div ab (by zero)
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=8051
+e asm.bits=8
+e cfg.bigendian=false
+aei
+wx 8404
+ar a=0x10
+ar b=0
+ar c=1
+aes
+ar pc; ar ov; ar c
+aes
+ar pc
+EOF
+EXPECT=<<EOF
+pc = 0x0001
+ov = 0x1
+c = 0x0
+pc = 0x0002
 EOF
 RUN

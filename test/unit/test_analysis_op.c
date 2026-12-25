@@ -3,6 +3,7 @@
 
 #include <rz_analysis.h>
 #include <rz_core.h>
+#include "asm_private.h"
 #include "minunit.h"
 #include "test_config.h"
 
@@ -868,6 +869,21 @@ static bool test_dalvik_long_names(void) {
 	mu_end;
 }
 
+static bool test_8051_disassemble_empty(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "8051"), "select 8051");
+	RzAsmOp op;
+	rz_asm_op_init(&op);
+	// The byte is not a part of the input.
+	const ut8 nop = 0x00;
+	mu_assert_eq(a->cur->disassemble(a, &op, &nop, 0), 0, "size without input");
+	mu_assert_streq(rz_strbuf_get(&op.buf_asm), "", "text without input");
+	rz_asm_op_fini(&op);
+	rz_asm_free(a);
+	mu_end;
+}
+
 static bool test_8051_short_buffer_bounds(void) {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	mu_assert_notnull(analysis, "analysis");
@@ -1190,6 +1206,7 @@ int all_tests() {
 	mu_run_test(test_dalvik_switch_blocks);
 	mu_run_test(test_dalvik_short_buffer_bounds);
 	mu_run_test(test_dalvik_long_names);
+	mu_run_test(test_8051_disassemble_empty);
 	mu_run_test(test_8051_short_buffer_bounds);
 	mu_run_test(test_rz_analysis_op_val);
 	mu_run_test(test_alpha_branch_values);
