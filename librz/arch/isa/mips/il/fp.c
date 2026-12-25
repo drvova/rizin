@@ -5,6 +5,96 @@
  * RzIL implementation of MIPS floating point math/load/store/branch
  **/
 
+/* The registers of the FPU have the same size as the GPR. */
+#define FPRLEN gprlen
+
+typedef enum {
+	MIPS_FMT_S, ///< single
+	MIPS_FMT_D, ///< double
+	MIPS_FMT_PS, ///< paired single
+} MIPSFloatFormat;
+
+/**
+ * When the registers have only 32 bits, then a double is in a pair of registers,
+ * where the even one has the low half.
+ *
+ * \return Name of the other register of the pair or NULL if there is no pair.
+ **/
+static const char *mips_fpr_pair(const csh *handle, const cs_insn *insn, ut32 idx) {
+	static const char *odd[] = {
+		"f1", "f3", "f5", "f7", "f9", "f11", "f13", "f15",
+		"f17", "f19", "f21", "f23", "f25", "f27", "f29", "f31"
+	};
+	const char *name = REG(idx);
+	const int number = name && *name == 'f' ? atoi(name + 1) : 1;
+	if ((number & 1) || number < 0 || number > 30) {
+		return NULL;
+	}
+	return odd[number / 2];
+}
+
+/// A double does not fit when the FPU has 64-bit registers and the profile only 32-bit ones.
+static bool mips_fpr_has_double(const csh *handle, const cs_insn *insn, const ut32 gprlen, ut32 n_operands) {
+	if (FPRLEN > 32) {
+		return true;
+	}
+	for (ut32 i = 0; i < n_operands; i++) {
+		if (!mips_fpr_pair(handle, insn, i)) {
+			return false;
+		}
+	}
+	return !cs_insn_group(*handle, insn, MIPS_FEATURE_ISFP64BIT);
+}
+
+static RzILOpPure *mips_get_double(const csh *handle, const cs_insn *insn, const ut32 gprlen, ut32 idx) {
+	return FPRLEN > 32 ? VARG_REG(idx) : APPEND(VARG(mips_fpr_pair(handle, insn, idx)), VARG_REG(idx));
+}
+
+/// Move between registers of the FPU.
+static RzILOpEffect *mips_fpr_move(const csh *handle, const cs_insn *insn, const ut32 gprlen, MIPSFloatFormat fmt) {
+	if (fmt == MIPS_FMT_S || FPRLEN > 32) {
+		return SETG(REG(0), VARG_REG(1));
+	}
+	return SEQ2(SETG(REG(0), VARG_REG(1)),
+		SETG(mips_fpr_pair(handle, insn, 0), VARG(mips_fpr_pair(handle, insn, 1))));
+}
+
+typedef RzILOpFloat *(*MIPSFloatOp)(RzFloatRMode mode, RzILOpFloat *x, RzILOpFloat *y);
+
+static RzILOpPure *mips_single_op(MIPSFloatOp op, RZ_OWN RzILOpPure *x, RZ_OWN RzILOpPure *y) {
+	// TODO: rounding mode is defined in FCSR register
+	return F2BV(op(RZ_FLOAT_RMODE_RNE, BV2F(RZ_FLOAT_IEEE754_BIN_32, x), BV2F(RZ_FLOAT_IEEE754_BIN_32, y)));
+}
+
+/// fd = fs op ft
+static RzILOpEffect *mips_il_float_op(const csh *handle, const cs_insn *insn, const ut32 gprlen, MIPSFloatFormat fmt, MIPSFloatOp op) {
+	const char *fd = REG(0);
+	if (fmt == MIPS_FMT_S) {
+		if (FPRLEN == 32) {
+			return SETG(fd, mips_single_op(op, VARG_REG(1), VARG_REG(2)));
+		}
+		return SETG(fd, UNSIGNED(FPRLEN, mips_single_op(op, TRUNC32(VARG_REG(1)), TRUNC32(VARG_REG(2)))));
+	} else if (fmt == MIPS_FMT_PS) {
+		MIPS_REQUIRE(FPRLEN > 32);
+		RzILOpPure *low = mips_single_op(op, TRUNC32(VARG_REG(1)), TRUNC32(VARG_REG(2)));
+		RzILOpPure *high = mips_single_op(op,
+			TRUNC32(SHIFTR0(VARG_REG(1), U8(32))),
+			TRUNC32(SHIFTR0(VARG_REG(2), U8(32))));
+		return SETG(fd, APPEND(high, low));
+	}
+
+	MIPS_REQUIRE(mips_fpr_has_double(handle, insn, gprlen, 3));
+	RzILOpFloat *fs = BV2F(RZ_FLOAT_IEEE754_BIN_64, mips_get_double(handle, insn, gprlen, 1));
+	RzILOpFloat *ft = BV2F(RZ_FLOAT_IEEE754_BIN_64, mips_get_double(handle, insn, gprlen, 2));
+	RzILOpPure *result = F2BV(op(RZ_FLOAT_RMODE_RNE, fs, ft));
+	if (FPRLEN > 32) {
+		return SETG(fd, result);
+	}
+	return SEQ3(SETL("temp", result),
+		SETG(fd, TRUNC32(VARL("temp"))),
+		SETG(mips_fpr_pair(handle, insn, 0), TRUNC32(SHIFTR0(VARL("temp"), U8(32)))));
+}
+
 static RzILOpEffect *mips_il_abs_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
 	// Floating Point Absolute Value
 	NOT_IMPLEMENTED;
@@ -95,13 +185,9 @@ static RzILOpEffect *mips_il_cvt_w_fmt(const csh *handle, const cs_insn *insn, c
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *mips_il_div_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
+static RzILOpEffect *mips_il_div_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen, MIPSFloatFormat fmt) {
 	// Floating Point Divide
-	const char *rd = REG(0);
-	RzILOpPure *rs = MIPS_REG(1);
-	RzILOpPure *rt = MIPS_REG(2);
-	// TODO: rounding mode is defined in FCSR register
-	return SETG(rd, FDIV(RZ_FLOAT_RMODE_RNE, rs, rt));
+	return mips_il_float_op(handle, insn, gprlen, fmt, rz_il_op_new_fdiv);
 }
 
 static RzILOpEffect *mips_il_floor_l_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
@@ -179,10 +265,10 @@ static RzILOpEffect *mips_il_mfhc1(const csh *handle, const cs_insn *insn, const
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *mips_il_mov_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
+static RzILOpEffect *mips_il_mov_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen, MIPSFloatFormat fmt) {
 	// Floating Point Move
-	// TODO: handle double
-	return SETG(REG(0), MIPS_REG(1));
+	MIPS_REQUIRE(fmt == MIPS_FMT_S || mips_fpr_has_double(handle, insn, gprlen, 2));
+	return mips_fpr_move(handle, insn, gprlen, fmt);
 }
 
 static RzILOpEffect *mips_il_movf(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
@@ -195,13 +281,11 @@ static RzILOpEffect *mips_il_movf_fmt(const csh *handle, const cs_insn *insn, co
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *mips_il_movn_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
+static RzILOpEffect *mips_il_movn_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen, MIPSFloatFormat fmt) {
 	// Floating Point Move Conditional on Not Zero
-	// TODO: handle double
-	const char *rd = REG(0);
-	RzILOpPure *rs = MIPS_REG(1);
+	MIPS_REQUIRE(fmt == MIPS_FMT_S || mips_fpr_has_double(handle, insn, gprlen, 2));
 	RzILOpPure *rt = MIPS_REG(2);
-	return BRANCH(IS_ZERO(rt), NOP(), SETG(rd, rs));
+	return BRANCH(IS_ZERO(rt), NOP(), mips_fpr_move(handle, insn, gprlen, fmt));
 }
 
 static RzILOpEffect *mips_il_movt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
@@ -214,13 +298,11 @@ static RzILOpEffect *mips_il_movt_fmt(const csh *handle, const cs_insn *insn, co
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *mips_il_movz_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
+static RzILOpEffect *mips_il_movz_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen, MIPSFloatFormat fmt) {
 	// Floating Point Move Conditional on Zero
-	// TODO: handle double
-	const char *rd = REG(0);
-	RzILOpPure *rs = MIPS_REG(1);
+	MIPS_REQUIRE(fmt == MIPS_FMT_S || mips_fpr_has_double(handle, insn, gprlen, 2));
 	RzILOpPure *rt = MIPS_REG(2);
-	return BRANCH(IS_ZERO(rt), SETG(rd, rs), NOP());
+	return BRANCH(IS_ZERO(rt), mips_fpr_move(handle, insn, gprlen, fmt), NOP());
 }
 
 static RzILOpEffect *mips_il_msub_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
@@ -243,14 +325,9 @@ static RzILOpEffect *mips_il_mthc1(const csh *handle, const cs_insn *insn, const
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *mips_il_mul_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
+static RzILOpEffect *mips_il_mul_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen, MIPSFloatFormat fmt) {
 	// Floating Point Multiply
-	// TODO: handle double
-	const char *rd = REG(0);
-	RzILOpPure *rs = MIPS_REG(1);
-	RzILOpPure *rt = MIPS_REG(2);
-
-	return SETG(rd, MUL(rs, rt));
+	return mips_il_float_op(handle, insn, gprlen, fmt, rz_il_op_new_fmul);
 }
 
 static RzILOpEffect *mips_il_neg_fmt(const csh *handle, const cs_insn *insn, const ut32 gprlen) {
