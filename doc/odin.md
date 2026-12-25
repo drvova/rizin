@@ -26,7 +26,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
-| `rz_arch` | [librz/arch/odin](../librz/arch/odin) | all which do not belong to one architecture, and 43 architectures, see below |
+| `rz_arch` | [librz/arch/odin](../librz/arch/odin) | all which do not belong to one architecture, and 57 architectures, see below |
 | `rz_bin` | [librz/bin/odin](../librz/bin/odin) | all; `libmspack`, `lz4`, `yxml` and `zstd` come from `subprojects` |
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
 | `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
