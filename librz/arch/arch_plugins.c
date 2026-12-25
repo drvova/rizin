@@ -34,6 +34,7 @@ ODIN_PLUGIN(malbolge)
 ODIN_PLUGIN(mcore)
 ODIN_PLUGIN(null)
 ODIN_PLUGIN(propeller)
+ODIN_PLUGIN(snes)
 ODIN_PLUGIN(spc700)
 #pragma GCC visibility pop
 
