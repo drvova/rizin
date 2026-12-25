@@ -454,7 +454,7 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 			op.jump = target
 			op.type = OP_TYPE_CJMP if bit(i.operands, 7) else OP_TYPE_JMP
 		} else {
-			op.type = OP_TYPE_UJMP
+			op.type = OP_TYPE_UCJMP if bit(i.operands, 7) else OP_TYPE_UJMP
 		}
 	case .Call:
 		op.fail = address + u64(i.size)
