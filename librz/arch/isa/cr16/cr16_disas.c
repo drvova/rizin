@@ -706,6 +706,9 @@ static int cr16_decode_jmp(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 
 	switch (c >> 9) {
 	case CR16_JUMP:
+		if (!(c & 1)) {
+			return -1;
+		}
 		if (((c >> 5) & 0xf) == 0xE) {
 			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "jump");
 		} else if (cond) {
