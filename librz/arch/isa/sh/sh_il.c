@@ -41,12 +41,12 @@
 
 /* Utilities */
 
-static bool sh_valid_gpr(ut16 reg) {
-	return reg < SH_GPR_COUNT;
-}
-
 static bool sh_banked_reg(ut16 reg) {
 	return reg < SH_BANKED_REG_COUNT;
+}
+
+static bool sh_other_bank_reg(ut16 reg) {
+	return reg >= SH_REG_IND_R0B && reg <= SH_REG_IND_R7B;
 }
 
 /**
@@ -56,7 +56,7 @@ static const char *sh_global_registers[] = {
 	"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", ///< bank 0 registers (user mode)
 	"r0b", "r1b", "r2b", "r3b", "r4b", "r5b", "r6b", "r7b", ///< bank 1 registers (privileged mode)
 	"r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "sr",
-	SH_SR_T, SH_SR_S, SH_SR_I, SH_SR_I, SH_SR_Q, SH_SR_M, SH_SR_F, SH_SR_B, SH_SR_R, SH_SR_D, ///< status register bits
+	SH_SR_T, SH_SR_S, SH_SR_I, SH_SR_Q, SH_SR_M, SH_SR_F, SH_SR_B, SH_SR_R, SH_SR_D, ///< status register bits
 	"gbr", "ssr", "spc", "sgr", "dbr", "vbr", "mach", "macl", "pr"
 };
 
@@ -183,8 +183,8 @@ static RzILOpEffect *sh_il_set_status_reg(RZ_OWN RzILOpPure *val) {
 }
 
 /**
- * \brief Set the value of the local variable "_priv"
- * This exists so that the privilege mode IL doesn't have to be duplicated everywhere,
+ * \brief Set the value of the local variable "_priv" to whether R0 to R7 are the registers of bank 1
+ * This exists so that this IL doesn't have to be duplicated everywhere,
  * instead one can directly use the local variable
  *
  * \return RzILOpEffect*
@@ -194,13 +194,13 @@ static RzILOpEffect *sh_il_initialize_privilege() {
 }
 
 /**
- * \brief Get the privilege mode
+ * \brief Check whether R0 to R7 are the registers of bank 1 (SR.MD = 1 and SR.RB = 1)
  * Do NOT call this before initializing privilege through `sh_il_initialize_privilege`
  * Otherwise, the local variable would not have been initialized
  * For all the liftings, this is taken care of in `rz_sh_il_opcode`
  *
  * \param ctx SHILContext instance used to store the whether privilege was checked or not
- * \return RzILOpPure* (RzILOpBool*) IL_TRUE if in privilege mode ; IL_FALSE otherwise
+ * \return RzILOpPure* (RzILOpBool*) IL_TRUE if bank 1 is selected ; IL_FALSE otherwise
  */
 static RzILOpPure *sh_il_get_privilege_ctx(SHILContext *ctx) {
 	if (ctx) {
@@ -212,18 +212,30 @@ static RzILOpPure *sh_il_get_privilege_ctx(SHILContext *ctx) {
 #define sh_il_get_privilege() sh_il_get_privilege_ctx(ctx)
 
 /**
+ * \brief Execute \p eff only in privileged mode (SR.MD = 1), the selected register bank (SR.RB) doesn't matter
+ */
+static RzILOpEffect *sh_il_privileged(RZ_OWN RzILOpEffect *eff) {
+	return BRANCH(VARG(SH_SR_D), eff, EMPTY());
+}
+
+/**
  * \brief Get register corresponding to \p reg index
  * This function is smart enough to give the correct register in case of banked registers or status register
+ * Rn_BANK is the register of the bank which R0 to R7 don't refer to
  *
  * \param reg
  * \param ctx SHILContext instance
  * \return RzILOpPure*
  */
 static RzILOpPure *sh_il_get_reg_ctx(ut16 reg, SHILContext *ctx) {
-	if (!sh_banked_reg(reg) || !ctx->use_banked) {
-		if (reg == SH_REG_IND_SR) {
-			return sh_il_get_status_reg();
-		}
+	if (reg == SH_REG_IND_SR) {
+		return sh_il_get_status_reg();
+	}
+	if (sh_other_bank_reg(reg)) {
+		reg -= SH_REG_IND_R0B;
+		return ITE(sh_il_get_privilege(), VARG(sh_get_banked_reg(reg, 0)), VARG(sh_get_banked_reg(reg, 1)));
+	}
+	if (!sh_banked_reg(reg)) {
 		return VARG(sh_registers[reg]);
 	}
 
@@ -243,10 +255,14 @@ static RzILOpPure *sh_il_get_reg_ctx(ut16 reg, SHILContext *ctx) {
  * \return RzILOpEffect*
  */
 static RzILOpEffect *sh_il_set_reg_ctx(ut16 reg, RZ_OWN RzILOpPure *val, SHILContext *ctx) {
-	if (!sh_banked_reg(reg) || !ctx->use_banked) {
-		if (reg == SH_REG_IND_SR) {
-			return sh_il_set_status_reg(val);
-		}
+	if (reg == SH_REG_IND_SR) {
+		return sh_il_set_status_reg(val);
+	}
+	if (sh_other_bank_reg(reg)) {
+		reg -= SH_REG_IND_R0B;
+		return SEQ2(SETL("_regv", val), BRANCH(sh_il_get_privilege(), SETG(sh_get_banked_reg(reg, 0), VARL("_regv")), SETG(sh_get_banked_reg(reg, 1), VARL("_regv"))));
+	}
+	if (!sh_banked_reg(reg)) {
 		return SETG(sh_registers[reg], val);
 	}
 
@@ -274,7 +290,7 @@ typedef struct sh_param_helper_t {
  * \return st16
  */
 st16 convert_to_st12(ut16 num) {
-	return (num << 4) >> 4;
+	return (st16)(num << 4) >> 4;
 }
 
 /**
@@ -628,7 +644,27 @@ static RzILOpEffect *sh_il_invalid(const SHOp *op, ut64 pc, RzAnalysis *analysis
  */
 static RzILOpEffect *sh_il_mov(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
 	SHParamHelper shp = sh_il_get_param(op->param[0], op->scaling);
+	if (op->param[0].param[0] == op->param[1].param[0]) {
+		if (op->param[0].mode == SH_REG_INDIRECT_I) {
+			// the loaded value replaces the incremented address
+			rz_il_op_effect_free(shp.post);
+			shp.post = NULL;
+		} else if (op->param[1].mode == SH_REG_INDIRECT_D) {
+			// the value before the decrement is stored
+			RzILOpEffect *src = SETL("src", shp.pure);
+			return SEQ2(src, sh_il_set_pure_param(1, VARL("src")));
+		}
+	}
 	return sh_apply_effects(sh_il_set_pure_param(1, shp.pure), shp.pre, shp.post);
+}
+
+/**
+ * MOVA  @(disp, PC), R0
+ * (disp * 4) + (PC & 0xfffffffc) + 4 -> R0
+ * 11000111dddddddd
+ */
+static RzILOpEffect *sh_il_mova(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
+	return sh_il_set_pure_param(1, sh_il_get_effective_addr_param(0));
 }
 
 /**
@@ -832,13 +868,14 @@ static RzILOpEffect *sh_il_div1(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
 	op2 = SETL("op2", LOGOR(SHIFTL0(VARL("op2"), SH_U_REG(1)), sh_il_bool_to_bv(VARL("t"))));
 	ret = SEQ3(ret, q, op2);
 
-	RzILOpEffect *true_eff = SETL("op2", SUB(VARL("op2"), VARL("op1")));
-	RzILOpEffect *false_eff = SETL("op2", ADD(VARL("op2"), VARL("op1")));
+	// The carry or borrow is the bit 32 of the result
+	RzILOpEffect *true_eff = SEQ2(SETL("carry", ULT(VARL("op2"), VARL("op1"))), SETL("op2", SUB(VARL("op2"), VARL("op1"))));
+	RzILOpEffect *false_eff = SEQ2(SETL("op2", ADD(VARL("op2"), VARL("op1"))), SETL("carry", ULT(VARL("op2"), VARL("op1"))));
 	RzILOpEffect *cond = BRANCH(EQ(sh_il_bool_to_bv(VARL("old_q")), sh_il_bool_to_bv(VARL("m"))), true_eff, false_eff);
 	ret = SEQ2(ret, cond);
 
-	// q = q ^ m ^ msb(op2)
-	q = SETL("q", XOR(XOR(VARL("q"), VARL("m")), MSB(VARL("op2"))));
+	// q = q ^ m ^ carry
+	q = SETL("q", XOR(XOR(VARL("q"), VARL("m")), VARL("carry")));
 	t = SETL("t", NON_ZERO(SUB(SH_U_REG(1), LOGXOR(sh_il_bool_to_bv(VARL("q")), sh_il_bool_to_bv(VARL("m"))))));
 	ret = SEQ3(ret, q, t);
 
@@ -934,55 +971,61 @@ static RzILOpEffect *sh_il_extu(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
 }
 
 /**
+ * \brief Set the MAC register (MACH:MACL) to the local variable \p var of 64 bits
+ */
+static RzILOpEffect *sh_il_set_mac(const char *var) {
+	RzILOpPure *lower_bits = UNSIGNED(SH_REG_SIZE, VARL(var));
+	RzILOpPure *higher_bits = UNSIGNED(SH_REG_SIZE, SHIFTR0(VARL(var), SH_U_REG(SH_REG_SIZE)));
+	return SEQ2(SETG("macl", lower_bits), SETG("mach", higher_bits));
+}
+
+/**
+ * \brief Saturate the local variable "add", which is the sum of "mac" and "mul", to 48 bits
+ */
+static RzILOpEffect *sh_il_saturate48() {
+	const ut64 max = 0x00007fffffffffffull;
+	const ut64 min = 0xffff800000000000ull;
+	RzILOpEffect *overflow = SETL("add", ITE(MSB(VARL("mac")), U64(min), U64(max)));
+	RzILOpEffect *clamp = BRANCH(SGT(VARL("add"), U64(max)), SETL("add", U64(max)),
+		BRANCH(SLT(VARL("add"), U64(min)), SETL("add", U64(min)), EMPTY()));
+	return BRANCH(sh_il_is_add_overflow(VARL("add"), VARL("mac"), VARL("mul")), overflow, clamp);
+}
+
+/**
  * MAC.L  @Rm+, @Rn+
  * Rn * Rm + MAC -> MAC (Signed) (32 * 32 + 64 -> 64 bits)
  * Rn + 4 -> Rn ; Rm + 4 -> Rm
  * 0000nnnnmmmm1111
  *
- * When S bit is enabled, the MAC addition is a saturation operation of 48 bits
- * So only the lower 48 bits of result and MAC are considered
+ * When S bit is enabled, the result is saturated to a signed number of 48 bits
  *
  * MAC.W  @Rm+, @Rn+
  * Rn * Rm + MAC -> MAC (Signed) (16 * 16 + 64 -> 64 bits)
  * Rn + 2 -> Rn ; Rm + 2 -> Rm
- * 0000nnnnmmmm1111
+ * 0100nnnnmmmm1111
  *
- * When S bit is enabled, the MAC addition is a saturation operation of 32 bits
- * So only the lower 32 bits of result and MAC are considered (which is basically MACL register)
+ * When S bit is enabled, the product is added to MACL only and the result is saturated
+ * to a signed number of 32 bits. MACH is set to 1 if this changed the result, it is kept otherwise.
  */
 static RzILOpEffect *sh_il_mac(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	SHParamHelper shp_rm = sh_il_get_param(op->param[0], op->scaling);
+	// @Rn is read before @Rm, two consecutive values are read if they are the same register
 	SHParamHelper shp_rn = sh_il_get_param(op->param[1], op->scaling);
-	RzILOpEffect *eff = NULL;
+	SHParamHelper shp_rm = sh_il_get_param(op->param[0], op->scaling);
+	RzILOpEffect *eff = SEQ4(SETL("rn", shp_rn.pure), shp_rn.post, SETL("rm", shp_rm.pure), shp_rm.post);
+
+	RzILOpEffect *mul = SETL("mul", MUL(SIGNED(2 * SH_REG_SIZE, VARL("rm")), SIGNED(2 * SH_REG_SIZE, VARL("rn"))));
+	RzILOpEffect *mac = SETL("mac", LOGOR(SHIFTL0((UNSIGNED(2 * SH_REG_SIZE, VARG("mach"))), SH_U_REG(SH_REG_SIZE)), UNSIGNED(2 * SH_REG_SIZE, VARG("macl"))));
+	RzILOpEffect *add = SETL("add", ADD(VARL("mul"), VARL("mac")));
 
 	if (op->scaling == SH_SCALING_L) {
-		RzILOpEffect *mac = SETL("mac", LOGOR(SHIFTL0((UNSIGNED(2 * SH_REG_SIZE, VARG("mach"))), SH_U_REG(SH_REG_SIZE)), UNSIGNED(2 * SH_REG_SIZE, VARG("macl"))));
-		RzILOpEffect *rm = SETL("rm", shp_rm.pure);
-		RzILOpEffect *rn = SETL("rn", shp_rn.pure);
-		eff = SEQ2(rm, rn);
-
-		RzILOpEffect *mul = SETL("mul", MUL(SIGNED(2 * SH_REG_SIZE, VARL("rm")), SIGNED(2 * SH_REG_SIZE, VARL("rn"))));
-		RzILOpEffect *add = SETL("add", ADD(VARL("mul"), VARL("mac")));
-		RzILOpPure *lower_bits = UNSIGNED(SH_REG_SIZE, LOGAND(VARL("add"), UN(2 * SH_REG_SIZE, 0xffffffff)));
-		RzILOpEffect *higher_bits = SETL("high", UNSIGNED(SH_REG_SIZE, SHIFTR0(VARL("add"), SH_U_REG(SH_REG_SIZE))));
-
-		eff = SEQ7(eff, mac, mul, add, SETG("macl", lower_bits), higher_bits, BRANCH(VARG(SH_SR_S), SETG("mach", LOGAND(VARL("high"), SH_U_REG(0xffff))), SETG("mach", VARL("high"))));
-	} else if (op->scaling == SH_SCALING_W) {
-		RzILOpEffect *mac = SETL("mac", LOGOR(SHIFTL0((UNSIGNED(2 * SH_REG_SIZE, VARG("mach"))), SH_U_REG(SH_REG_SIZE)), UNSIGNED(2 * SH_REG_SIZE, VARG("macl"))));
-		RzILOpEffect *rm = SETL("rm", shp_rm.pure);
-		RzILOpEffect *rn = SETL("rn", shp_rn.pure);
-		eff = SEQ2(rm, rn);
-
-		RzILOpEffect *mul = SETL("mul", UNSIGNED(2 * SH_REG_SIZE, MUL(SIGNED(SH_REG_SIZE, VARL("rm")), SIGNED(SH_REG_SIZE, VARL("rn")))));
-		RzILOpEffect *add = SETL("add", ADD(VARL("mul"), VARL("mac")));
-		RzILOpEffect *lower_bits = SETL("low", UNSIGNED(SH_REG_SIZE, LOGAND(VARL("add"), UN(2 * SH_REG_SIZE, 0xffffffff))));
-		RzILOpPure *higher_bits = UNSIGNED(SH_REG_SIZE, SHIFTR0(VARL("add"), SH_U_REG(SH_REG_SIZE)));
-
-		eff = SEQ6(eff, mac, mul, add, lower_bits, BRANCH(VARG(SH_SR_S), SETG("macl", VARL("low")), SEQ2(SETG("macl", VARL("low")), SETG("mach", higher_bits))));
+		return SEQ6(eff, mul, mac, add, BRANCH(VARG(SH_SR_S), sh_il_saturate48(), EMPTY()), sh_il_set_mac("add"));
 	}
 
-	eff = SEQ3(eff, shp_rn.post, shp_rm.post);
-	return eff;
+	RzILOpEffect *low = SETL("low", ADD(VARL("mul"), SIGNED(2 * SH_REG_SIZE, VARG("macl"))));
+	RzILOpEffect *max = SEQ2(SETG("macl", SH_U_REG(0x7fffffff)), SETG("mach", SH_U_REG(1)));
+	RzILOpEffect *min = SEQ2(SETG("macl", SH_U_REG(0x80000000)), SETG("mach", SH_U_REG(1)));
+	RzILOpEffect *saturated = SEQ2(low, BRANCH(SGT(VARL("low"), S64(INT32_MAX)), max, BRANCH(SLT(VARL("low"), S64(INT32_MIN)), min, SETG("macl", UNSIGNED(SH_REG_SIZE, VARL("low"))))));
+	return SEQ3(eff, mul, BRANCH(VARG(SH_SR_S), saturated, SEQ3(mac, add, sh_il_set_mac("add"))));
 }
 
 /**
@@ -1036,7 +1079,8 @@ static RzILOpEffect *sh_il_neg(const SHOp *op, ut64 pc, RzAnalysis *analysis, SH
 static RzILOpEffect *sh_il_negc(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
 	RzILOpPure *sub = SUB(SH_U_REG(0), sh_il_get_pure_param(0));
 	RzILOpEffect *subvar = SETL("sub", SUB(sub, sh_il_get_status_reg_bit(SH_SR_T)));
-	return SEQ3(subvar, sh_il_set_pure_param(1, VARL("sub")), SETG(SH_SR_T, sh_il_is_sub_borrow(VARL("sub"), SH_U_REG(0), sh_il_get_pure_param(0))));
+	RzILOpEffect *tbit = SETG(SH_SR_T, sh_il_is_sub_borrow(VARL("sub"), SH_U_REG(0), sh_il_get_pure_param(0)));
+	return SEQ3(subvar, tbit, sh_il_set_pure_param(1, VARL("sub")));
 }
 
 /**
@@ -1059,8 +1103,8 @@ static RzILOpEffect *sh_il_subc(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
 	RzILOpEffect *local_dif = SETL("dif", dif);
 
 	RzILOpEffect *ret = sh_il_set_pure_param(1, VARL("dif"));
-	RzILOpEffect *tbit = SETG(SH_SR_T, sh_il_is_sub_borrow(VARL("dif"), sh_il_get_pure_param(0), sh_il_get_pure_param(1)));
-	return SEQ3(local_dif, ret, tbit);
+	RzILOpEffect *tbit = SETG(SH_SR_T, sh_il_is_sub_borrow(VARL("dif"), sh_il_get_pure_param(1), sh_il_get_pure_param(0)));
+	return SEQ3(local_dif, tbit, ret);
 }
 
 /**
@@ -1073,8 +1117,8 @@ static RzILOpEffect *sh_il_subv(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
 	RzILOpEffect *local_dif = SETL("dif", dif);
 
 	RzILOpEffect *ret = sh_il_set_pure_param(1, VARL("dif"));
-	RzILOpEffect *tbit = SETG(SH_SR_T, sh_il_is_sub_underflow(VARL("dif"), sh_il_get_pure_param(0), sh_il_get_pure_param(1)));
-	return SEQ3(local_dif, ret, tbit);
+	RzILOpEffect *tbit = SETG(SH_SR_T, sh_il_is_sub_underflow(VARL("dif"), sh_il_get_pure_param(1), sh_il_get_pure_param(0)));
+	return SEQ3(local_dif, tbit, ret);
 }
 
 /**
@@ -1219,17 +1263,23 @@ static RzILOpEffect *sh_il_rotcr(const SHOp *op, ut64 pc, RzAnalysis *analysis, 
 }
 
 /**
+ * \brief Get the amount to shift to the right (1 to 32) for the negative \p val of SHAD and SHLD
+ */
+static RzILOpPure *sh_il_right_shift_amount(RZ_OWN RzILOpPure *val) {
+	return NEG(LOGOR(val, SH_U_REG(0xffffffe0)));
+}
+
+/**
  * SHAD  Rm, Rn
- * If Rn >= 0, Rn << Rm -> Rn
- * If Rn < 0, Rn >> Rm -> [MSB -> Rn]
- * MSB -> Rn
+ * If Rm >= 0, Rn << (Rm & 0x1f) -> Rn
+ * If Rm < 0, Rn >> (32 - (Rm & 0x1f)) -> [MSB -> Rn]
  * 0100nnnnmmmm1100
  */
 static RzILOpEffect *sh_il_shad(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
 	RzILOpEffect *shift_amount = SETL("shift_", UNSIGNED(5, sh_il_get_pure_param(0)));
 
 	RzILOpPure *shl = SHIFTL0(sh_il_get_pure_param(1), VARL("shift_"));
-	RzILOpPure *shr = SHIFTRA(sh_il_get_pure_param(1), NEG(VARL("shift_")));
+	RzILOpPure *shr = SHIFTRA(sh_il_get_pure_param(1), sh_il_right_shift_amount(sh_il_get_pure_param(0)));
 
 	return SEQ2(shift_amount, BRANCH(SGE(sh_il_get_pure_param(0), SN(32, 0)), sh_il_set_pure_param(1, shl), sh_il_set_pure_param(1, shr)));
 }
@@ -1258,16 +1308,15 @@ static RzILOpEffect *sh_il_shar(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
 
 /**
  * SHLD  Rm, Rn
- * If Rn >= 0, Rn << Rm -> Rn
- * If Rn < 0, Rn >> Rm -> [0 -> Rn]
- * MSB -> Rn
+ * If Rm >= 0, Rn << (Rm & 0x1f) -> Rn
+ * If Rm < 0, Rn >> (32 - (Rm & 0x1f)) -> [0 -> Rn]
  * 0100nnnnmmmm1101
  */
 static RzILOpEffect *sh_il_shld(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
 	RzILOpEffect *shift_amount = SETL("shift_", UNSIGNED(5, sh_il_get_pure_param(0)));
 
 	RzILOpPure *shl = SHIFTL0(sh_il_get_pure_param(1), VARL("shift_"));
-	RzILOpPure *shr = SHIFTR0(sh_il_get_pure_param(1), NEG(VARL("shift_")));
+	RzILOpPure *shr = SHIFTR0(sh_il_get_pure_param(1), sh_il_right_shift_amount(sh_il_get_pure_param(0)));
 
 	return SEQ2(shift_amount, BRANCH(SGE(sh_il_get_pure_param(0), SN(32, 0)), sh_il_set_pure_param(1, shl), sh_il_set_pure_param(1, shr)));
 }
@@ -1501,33 +1550,9 @@ static RzILOpEffect *sh_il_clrt(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
  * PRIVILEGED (Only GBR is not privileged)
  */
 static RzILOpEffect *sh_il_ldc(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	/* We won't be using banked registers for these instructions (except for unprivileged GBR) */
-	// TODO: Check what the correct implementation is
-	ctx->use_banked = false;
-	if (op->param[1].param[0] == SH_REG_IND_GBR) {
-		ctx->use_banked = true;
-	}
-
-	RzILOpEffect *eff = NULL;
-	if (op->scaling == SH_SCALING_INVALID) {
-		if (sh_valid_gpr(op->param[1].param[0])) {
-			eff = SETG(sh_get_banked_reg(op->param[1].param[0], 1), sh_il_get_pure_param(0));
-		} else {
-			eff = sh_il_set_pure_param(1, sh_il_get_pure_param(0));
-		}
-	} else if (op->scaling == SH_SCALING_L) {
-		SHParamHelper rm = sh_il_get_param(op->param[0], op->scaling);
-		if (sh_valid_gpr(op->param[1].param[0])) {
-			eff = SEQ2(SETG(sh_get_banked_reg(op->param[1].param[0], 1), rm.pure), rm.post);
-		} else {
-			eff = SEQ2(sh_il_set_pure_param(1, rm.pure), rm.post);
-		}
-	}
-
-	if (op->param[1].param[0] != SH_REG_IND_GBR) {
-		eff = BRANCH(sh_il_get_privilege(), eff, EMPTY());
-	}
-	return eff;
+	SHParamHelper rm = sh_il_get_param(op->param[0], op->scaling);
+	RzILOpEffect *eff = sh_apply_effects(sh_il_set_pure_param(1, rm.pure), rm.pre, rm.post);
+	return op->param[1].param[0] == SH_REG_IND_GBR ? eff : sh_il_privileged(eff);
 }
 
 /**
@@ -1575,7 +1600,7 @@ static RzILOpEffect *sh_il_nop(const SHOp *op, ut64 pc, RzAnalysis *analysis, SH
  * TODO: Implement delayed branch
  */
 static RzILOpEffect *sh_il_rte(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	return BRANCH(sh_il_get_privilege(), SEQ2(sh_il_set_status_reg(VARG("ssr")), JMP(VARG("spc"))), EMPTY());
+	return sh_il_privileged(SEQ2(sh_il_set_status_reg(VARG("ssr")), JMP(VARG("spc"))));
 }
 
 /**
@@ -1603,7 +1628,7 @@ static RzILOpEffect *sh_il_sett(const SHOp *op, ut64 pc, RzAnalysis *analysis, S
  * PRIVILEGED
  */
 static RzILOpEffect *sh_il_sleep(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	return BRANCH(sh_il_get_privilege(), NOP(), EMPTY());
+	return sh_il_privileged(NOP());
 }
 
 /**
@@ -1618,23 +1643,8 @@ static RzILOpEffect *sh_il_sleep(const SHOp *op, ut64 pc, RzAnalysis *analysis, 
  * PRIVILEGED (Only GBR is not privileged)
  */
 static RzILOpEffect *sh_il_stc(const SHOp *op, ut64 pc, RzAnalysis *analysis, SHILContext *ctx) {
-	/* We won't be using banked registers for these instructions (except for unprivileged GBR) */
-	// TODO: Check what the correct implementation is
-	ctx->use_banked = false;
-	if (op->param[0].param[0] == SH_REG_IND_GBR) {
-		ctx->use_banked = true;
-	}
-
-	RzILOpEffect *eff = NULL;
-	if (sh_valid_gpr(op->param[0].param[0])) { // REG = Rn_BANK
-		eff = sh_il_set_pure_param(1, VARG(sh_get_banked_reg(op->param[0].param[0], 1)));
-	} else {
-		eff = sh_il_set_pure_param(1, sh_il_get_pure_param(0));
-	}
-	if (op->param[0].param[0] != SH_REG_IND_GBR) {
-		eff = BRANCH(sh_il_get_privilege(), eff, EMPTY());
-	}
-	return eff;
+	RzILOpEffect *eff = sh_il_set_pure_param(1, sh_il_get_pure_param(0));
+	return op->param[0].param[0] == SH_REG_IND_GBR ? eff : sh_il_privileged(eff);
 }
 
 /**
@@ -1669,6 +1679,7 @@ typedef RzILOpEffect *(*sh_il_op)(const SHOp *op, ut64 pc, RzAnalysis *analysis,
 static const sh_il_op sh_ops[SH_OP_SIZE] = {
 	[SH_OP_INVALID] = sh_il_invalid,
 	[SH_OP_MOV] = sh_il_mov,
+	[SH_OP_MOVA] = sh_il_mova,
 	[SH_OP_MOVT] = sh_il_movt,
 	[SH_OP_SWAP] = sh_il_swap,
 	[SH_OP_XTRCT] = sh_il_xtrct,

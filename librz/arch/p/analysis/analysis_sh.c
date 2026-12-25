@@ -22,8 +22,9 @@
  */
 
 #define BIT_32(x)  x ",0x80000000,&"
-#define S16_EXT(x) x ",DUP,0x8000,&,?{,0xFFFFFFFFFFFF0000,|,}"
-#define S32_EXT(x) x ",DUP,0x80000000,&,?{,0xFFFFFFFF00000000,|,}"
+#define S16_EXT(x) "16," x ",~"
+#define S32_EXT(x) "32," x ",~"
+#define SR_MASK    "0x700083F3" // the defined bits of SR
 #define IS_T       "sr,0x1,&,"
 #define SET_T      "0x1,sr,|="
 #define CLR_T      "0xFFFFFFFE,sr,&="
@@ -266,6 +267,24 @@ static RzAnalysisValue *analysis_regrel_jump(RzAnalysis *analysis, RzAnalysisOp 
 	return ret;
 }
 
+/* mov.x <REG_M>,@-<REG_N> stores the value which Rm has before the decrement, also if it is Rn */
+static void esil_store_predec(RzAnalysisOp *op, ut16 code, int size) {
+	const int n = GET_TARGET_REG(code);
+	const int m = GET_SOURCE_REG(code);
+	if (n == m) {
+		rz_strbuf_setf(&op->esil, "r%d,NUM,%d,r%d,-=,r%d,=[%d]", m, size, n, n, size);
+	} else {
+		rz_strbuf_setf(&op->esil, "%d,r%d,-=,r%d,r%d,=[%d]", size, n, m, n, size);
+	}
+}
+
+/* mov.x @<REG_M>+,<REG_N> keeps the loaded value if Rm is Rn */
+static void esil_postinc(RzAnalysisOp *op, ut16 code, int size) {
+	if (GET_TARGET_REG(code) != GET_SOURCE_REG(code)) {
+		rz_strbuf_appendf(&op->esil, ",%d,r%d,+=", size, GET_SOURCE_REG(code));
+	}
+}
+
 /* 16 decoder routines, based on 1st nibble value */
 static int first_nibble_is_0(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) { // STOP
 	if (IS_BSRF(code)) {
@@ -289,39 +308,37 @@ static int first_nibble_is_0(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
 		op->delay = 1;
 		op->eob = true;
-		// rz_strbuf_setf (&op->esil, "1,SETD,r15,[4],4,+,pc,=,r15,4,+,[4],0xFFF0FFF,&,sr,=,8,r15,+=");
-		// not sure if should be added 4 to pc
-		rz_strbuf_setf(&op->esil, "1,SETD,r15,[4],pc,=,r15,4,+,[4],0xFFF0FFF,&,sr,=,8,r15,+=");
+		rz_strbuf_setf(&op->esil, "1,SETD,ssr," SR_MASK ",&,sr,=,spc,pc,=");
 	} else if (IS_MOVB_REG_TO_R0REL(code)) { // 0000nnnnmmmm0100 mov.b <REG_M>,@(R0,<REG_N>)
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 		op->dst = analysis_fill_r0_reg_ref(analysis, GET_TARGET_REG(code), BYTE_SIZE);
-		rz_strbuf_setf(&op->esil, "r%d,0xFF,&,r0,r%d,+,=[1]", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,0xFF,&,r0,r%d,+,0xFFFFFFFF,&,=[1]", GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_MOVW_REG_TO_R0REL(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 		op->dst = analysis_fill_r0_reg_ref(analysis, GET_TARGET_REG(code), WORD_SIZE);
-		rz_strbuf_setf(&op->esil, "r%d,0xFFFF,&,r0,r%d,+,=[2]", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,0xFFFF,&,r0,r%d,+,0xFFFFFFFF,&,=[2]", GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_MOVL_REG_TO_R0REL(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 		op->dst = analysis_fill_r0_reg_ref(analysis, GET_TARGET_REG(code), LONG_SIZE);
-		rz_strbuf_setf(&op->esil, "r%d,r0,r%d,+,=[4]", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,r0,r%d,+,0xFFFFFFFF,&,=[4]", GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_MOVB_R0REL_TO_REG(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->src[0] = analysis_fill_r0_reg_ref(analysis, GET_SOURCE_REG(code), BYTE_SIZE);
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "r0,r%d,+,[1],r%d,=,0x000000FF,r%d,&=,r%d,0x80,&,?{,0xFFFFFF00,r%d,|=,}", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r0,r%d,+,0xFFFFFFFF,&,[1],r%d,=,0x000000FF,r%d,&=,r%d,0x80,&,?{,0xFFFFFF00,r%d,|=,}", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
 	} else if (IS_MOVW_R0REL_TO_REG(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->src[0] = analysis_fill_r0_reg_ref(analysis, GET_SOURCE_REG(code), WORD_SIZE);
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "r0,r%d,+,[2],r%d,=,0x0000FFFF,r%d,&=,r%d,0x8000,&,?{,0xFFFF0000,r%d,|=,}", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r0,r%d,+,0xFFFFFFFF,&,[2],r%d,=,0x0000FFFF,r%d,&=,r%d,0x8000,&,?{,0xFFFF0000,r%d,|=,}", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
 	} else if (IS_MOVL_R0REL_TO_REG(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->src[0] = analysis_fill_r0_reg_ref(analysis, GET_SOURCE_REG(code), LONG_SIZE);
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "r0,r%d,+,[4],r%d,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r0,r%d,+,0xFFFFFFFF,&,[4],r%d,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_NOP(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 		rz_strbuf_setf(&op->esil, " ");
@@ -385,30 +402,18 @@ static int first_nibble_is_0(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		rz_strbuf_setf(&op->esil, "pr,r%d,=", GET_TARGET_REG(code));
 	} else if (IS_MACL(code)) {
 		rz_strbuf_setf(&op->esil,
-			"mach,0x80000000,&,!," // mach_old sign (0)
-			S32_EXT("r%d,[4]") "," //@Rn sign extended
-			S32_EXT("r%d,[4]") "," //@Rm sign extended
-					   "*," //(1)
-					   "macl,32,mach,<<,|," // macl | (mach << 32)
-					   "+," // MAC+@Rm*@Rn
-					   "32," S32_EXT("r%d,[4]") "," //@Rn sign extended
-			S32_EXT("r%d,[4]") "," //@Rm sign extended
+			S32_EXT("r%d,[4]") ",4,r%d,+=," // @Rn+ sign extended
+			S32_EXT("r%d,[4]") ",4,r%d,+=," // @Rm+ sign extended
 					   "*,"
-					   "4,r%d,+=," // Rn+=4
-					   "4,r%d,+=," // Rm+=4
-					   "0xffffffff00000000,&,>>,mach,=," // MACH > mach
-					   "0xffffffff,&,macl,=,"
-					   "0x2,sr,&,!,?{,BREAK,}," // if S==0 BREAK
-					   "0x00007fff,mach,>,"
-					   "0x80000000,mach,&,!,&,"
-					   "?{,0x00007fff,mach,=,0xffffffff,macl,=,}," // if (mach>0x00007fff&&mach>0) mac=0x00007fffffffffff
-					   "0xffff8000,mach,<,"
-					   "0x80000000,mach,&,!,!,&,"
-					   "?{,0xffff8000,mach,=,0x0,macl,=,}," // if (mach>0xffff8000&&mach<0) mac=0xffff800000000000
-			,
-			GET_TARGET_REG(code), GET_SOURCE_REG(code),
-			GET_TARGET_REG(code), GET_SOURCE_REG(code),
-			GET_TARGET_REG(code), GET_SOURCE_REG(code));
+					   "DUP,0xffffffff,&,macl,+,DUP,macl,=," // the low half, with the carry in the bit 32
+					   "32,SWAP,>>,SWAP,32,SWAP,>>,32,SWAP,~,+," // the high half of the product and the carry
+			S32_EXT("mach") ",+,"
+					"DUP,mach,=,"
+					"sr,0x2,&,?{," // if S==1, saturate to 48 bits
+					"DUP,0x7fff,<,?{,0x7fff,mach,=,0xffffffff,macl,=,},"
+					"DUP,0xffffffffffff8000,>,?{,0xffff8000,mach,=,0,macl,=,},"
+					"},POP",
+			GET_TARGET_REG(code), GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_SOURCE_REG(code));
 		op->type = RZ_ANALYSIS_OP_TYPE_MUL;
 	}
 	return op->size;
@@ -419,7 +424,7 @@ static int movl_reg_rdisp(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) {
 	op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 	op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 	op->dst = analysis_fill_reg_disp_mem(analysis, GET_TARGET_REG(code), code & 0x0F, LONG_SIZE);
-	rz_strbuf_setf(&op->esil, "r%d,r%d,0x%x,+,=[4]", GET_SOURCE_REG(code), GET_TARGET_REG(code), (code & 0xF) << 2);
+	rz_strbuf_setf(&op->esil, "r%d,r%d,0x%x,+,0xFFFFFFFF,&,=[4]", GET_SOURCE_REG(code), GET_TARGET_REG(code), (code & 0xF) << 2);
 	return op->size;
 }
 
@@ -456,13 +461,13 @@ static int first_nibble_is_2(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		rz_strbuf_setf(&op->esil, "r%d,r%d,|=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_PUSHB(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
-		rz_strbuf_setf(&op->esil, "1,r%d,-=,r%d,r%d,=[1]", GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		esil_store_predec(op, code, BYTE_SIZE);
 	} else if (IS_PUSHW(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
-		rz_strbuf_setf(&op->esil, "2,r%d,-=,r%d,r%d,=[2]", GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		esil_store_predec(op, code, WORD_SIZE);
 	} else if (IS_PUSHL(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
-		rz_strbuf_setf(&op->esil, "4,r%d,-=,r%d,r%d,=[4]", GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		esil_store_predec(op, code, LONG_SIZE);
 	} else if (IS_TSTRR(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ACMP;
 		rz_strbuf_setf(&op->esil, "1,sr,|=,r%d,r%d,&,?{,0xFFFFFFFE,sr,&=,}", GET_SOURCE_REG(code), GET_TARGET_REG(code));
@@ -506,7 +511,7 @@ static int first_nibble_is_3(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "sr,0x1,&,0xFFFFFFFE,sr,&=,r%d,+=,31,$c,sr,|,sr,:=,r%d,r%d,+=,31,$c,sr,|,sr,:=", GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&,32,sr,0x1,&,r%d,+,r%d,+,DUP,r%d,=,>>,|,sr,=", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
 	} else if (IS_ADDV(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
@@ -521,12 +526,12 @@ static int first_nibble_is_3(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "sr,1,&," CLR_T ",r%d,-=,31,$b,sr,|,sr,:=,r%d,r%d,-=,31,$b,sr,|,sr,:=", GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&,63,sr,0x1,&,r%d,+,r%d,-,DUP,r%d,=,>>,|,sr,=", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
 	} else if (IS_SUBV(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, CLR_T ",r%d,r%d,-=,31,$o,sr,|,sr,:=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&,31,r%d,r%d,^,r%d,r%d,-,r%d,^,&,>>,0x1,&,|,sr,=,r%d,r%d,-=", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_CMPEQ(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
@@ -557,29 +562,13 @@ static int first_nibble_is_3(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
 		op->src[1] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 		rz_strbuf_setf(&op->esil,
-			"1,sr,>>,sr,^,0x80,&," // old_Q^M
-			"0xFFFFFF7F,sr,&=,"
-			"1,r%d,DUP,0x80000000,&,?{,0x80,sr,|=,},<<,sr,0x1,&,|,r%d,=," // shift Q<-Rn<-T
-			"DUP,!,!,?{,"
-			"r%d,NUM," // Rn_old (before subtract)
-			"r%d,r%d,+=,"
-			"r%d,<,}{," // tmp0
-			"r%d,NUM," // Rn_old (before subtract)
-			"r%d,r%d,-=,"
-			"r%d,>,}," // tmp0
-			"sr,0x80,&,!,!,^," // Q^tmp0
-			"sr,0x100,&,?{,!,}," // if (M) !(Q^tmp0)
-			"0xFFFFFF7F,sr,&=," // Q==0
-			"?{,0x80,sr,|=,}," // Q=!(Q^tmp0)or(Q^tmp0)
-			CLR_T ","
-			"1,sr,>>,sr,^,0x80,&,!,sr,|=", // sr=!Q^M
-			GET_TARGET_REG(code), GET_TARGET_REG(code),
-			GET_TARGET_REG(code),
-			GET_SOURCE_REG(code), GET_TARGET_REG(code),
-			GET_TARGET_REG(code),
-			GET_TARGET_REG(code),
-			GET_SOURCE_REG(code), GET_TARGET_REG(code),
-			GET_TARGET_REG(code));
+			"sr,0x1,&,2,r%d,*,+," // Rn<<1|T, the bit 32 is the old sign of Rn
+			"1,sr,>>,sr,^,0x100,&,?{,r%d,+,}{,r%d,SWAP,-,}," // Q!=M ? +Rm : -Rm
+			"DUP,r%d,=,"
+			"32,SWAP,>>,0x1,&," // Q^M after the instruction
+			CLR_T ",DUP,!,sr,|=,"
+			"8,SWAP,<<,1,sr,>>,^,0x100,&,0xFFFFFEFF,sr,&=,sr,|=",
+			GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_DMULU(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_MUL;
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
@@ -660,7 +649,7 @@ static int first_nibble_is_4(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&=,0,r%d,>=,?{,0x1,sr,|=,}", GET_TARGET_REG(code));
 	} else if (IS_LDCLSR(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
-		rz_strbuf_setf(&op->esil, "r%d,[4],0x0FFF0FFF,&,sr,=,4,r%d,+=", GET_TARGET_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,[4]," SR_MASK ",&,sr,=,4,r%d,+=", GET_TARGET_REG(code), GET_TARGET_REG(code));
 	} else if (IS_LDCLSRGBR(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		rz_strbuf_setf(&op->esil, "r%d,[4],gbr,=,4,r%d,+=", GET_TARGET_REG(code), GET_TARGET_REG(code));
@@ -678,7 +667,7 @@ static int first_nibble_is_4(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		rz_strbuf_setf(&op->esil, "r%d,[4],pr,=,4,r%d,+=", GET_TARGET_REG(code), GET_TARGET_REG(code));
 	} else if (IS_LDCSR(code)) {
-		rz_strbuf_setf(&op->esil, "r%d,0x0FFF0FFF,&,sr,=", GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d," SR_MASK ",&,sr,=", GET_TARGET_REG(code));
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 	} else if (IS_LDCGBR(code)) {
 		rz_strbuf_setf(&op->esil, "r%d,gbr,=", GET_TARGET_REG(code));
@@ -726,43 +715,24 @@ static int first_nibble_is_4(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
 		rz_strbuf_setf(&op->esil, "4,r%d,-=,pr,r%d,=[4]", GET_TARGET_REG(code), GET_TARGET_REG(code));
 	} else if (IS_TASB(code)) {
-		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&=,r%d,[1],!,?{,0x80,r%d,=[1],1,sr,|=,}", GET_TARGET_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&=,r%d,[1],DUP,!,sr,|=,0x80,|,r%d,=[1]", GET_TARGET_REG(code), GET_TARGET_REG(code));
 		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 	} else if (IS_DT(code)) {
 		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&=,1,r%d,-=,$z,sr,|,sr,:=", GET_TARGET_REG(code));
 		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 	} else if (IS_MACW(code)) {
 		rz_strbuf_setf(&op->esil,
-			"0x2,sr,&,!,?{," // if S==0
-			S16_EXT("r%d,[2]") "," //@Rn sign extended
-			S16_EXT("r%d,[2]") "," //@Rm sign extended
+			S16_EXT("r%d,[2]") ",2,r%d,+=," // @Rn+ sign extended
+			S16_EXT("r%d,[2]") ",2,r%d,+=," // @Rm+ sign extended
 					   "*,"
-					   "macl,32,mach,<<,|," // macl | (mach << 32)
-					   "+," // MAC+@Rm*@Rn
-					   "32," S16_EXT("r%d,[2]") "," //@Rn sign extended
-			S16_EXT("r%d,[2]") "," //@Rm sign extended
-					   "*,"
-					   "0xffffffff00000000,&,>>,mach,=," // MACH > mach
-					   "0xffffffff,&,macl,=,"
-					   "}{," // if S==1
-			S16_EXT("r%d,[2]") "," //@Rn sign extended
-			S16_EXT("r%d,[2]") "," //@Rm sign extended
-					   "*"
-					   "macl,+=," // macl+(@Rm+@Rm)
-					   "31,$o,?{," // if overflow
-					   "macl,0x80000000,&,?{,"
-					   "0x7fffffff,macl,=,"
-					   "}{,"
-					   "0x80000000,macl,=,"
-					   "},"
-					   "},"
-					   "},"
-					   "2,r%d,+=," // Rn+=2
-					   "2,r%d,+=,", // Rm+=2
-			GET_TARGET_REG(code), GET_SOURCE_REG(code),
-			GET_TARGET_REG(code), GET_SOURCE_REG(code),
-			GET_TARGET_REG(code), GET_SOURCE_REG(code),
-			GET_TARGET_REG(code), GET_SOURCE_REG(code));
+					   "sr,0x2,&,?{," // if S==1, saturate the sum of MACL and the product to 32 bits
+			S32_EXT("macl") ",+,DUP,macl,=,"
+					"DUP,0x7fffffff,<,?{,1,mach,=,0x7fffffff,macl,=,},"
+					"0xffffffff80000000,>,?{,1,mach,=,0x80000000,macl,=,},"
+					"}{,"
+					"32,mach,<<,macl,|,+,DUP,macl,=,32,SWAP,>>,mach,=,"
+					"}",
+			GET_TARGET_REG(code), GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_SOURCE_REG(code));
 		op->type = RZ_ANALYSIS_OP_TYPE_MUL;
 	}
 	return op->size;
@@ -773,7 +743,7 @@ static int movl_rdisp_reg(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) {
 	op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 	op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
 	op->src[0] = analysis_fill_reg_disp_mem(analysis, GET_SOURCE_REG(code), code & 0x0F, LONG_SIZE);
-	rz_strbuf_setf(&op->esil, "r%d,0x%x,+,[4],r%d,=", GET_SOURCE_REG(code), (code & 0xF) * 4, GET_TARGET_REG(code));
+	rz_strbuf_setf(&op->esil, "r%d,0x%x,+,0xFFFFFFFF,&,[4],r%d,=", GET_SOURCE_REG(code), (code & 0xF) * 4, GET_TARGET_REG(code));
 	return op->size;
 }
 
@@ -787,12 +757,12 @@ static int first_nibble_is_6(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->src[0] = analysis_fill_reg_ref(analysis, GET_SOURCE_REG(code), BYTE_SIZE);
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "0x000000FF,r%d,&=,r%d,[1],DUP,0x80,&,?{,0xFFFFFF00,|=,},r%d,=", GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,[1],DUP,0x80,&,?{,0xFFFFFF00,|,},r%d,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_MOVW_REGREF_TO_REG(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->src[0] = analysis_fill_reg_ref(analysis, GET_SOURCE_REG(code), WORD_SIZE);
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "0x0000FFFF,r%d,&=,r%d,[2],DUP,0x8000,&,?{,0xFFFF0000,|=,},r%d,=", GET_TARGET_REG(code), GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,[2],DUP,0x8000,&,?{,0xFFFF0000,|,},r%d,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
 	} else if (IS_MOVL_REGREF_TO_REG(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->src[0] = analysis_fill_reg_ref(analysis, GET_SOURCE_REG(code), LONG_SIZE);
@@ -823,15 +793,18 @@ static int first_nibble_is_6(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 	} else if (IS_MOVB_POP(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "r%d,[1],DUP,0x80,&,?{,0xFFFFFF00,|,},r%d,=,1,r%d,+=", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_SOURCE_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,[1],DUP,0x80,&,?{,0xFFFFFF00,|,},r%d,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		esil_postinc(op, code, BYTE_SIZE);
 	} else if (IS_MOVW_POP(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "r%d,[2],DUP,0x8000,&,?{,0xFFFF0000,|,},r%d,=,2,r%d,+=", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_SOURCE_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,[2],DUP,0x8000,&,?{,0xFFFF0000,|,},r%d,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		esil_postinc(op, code, WORD_SIZE);
 	} else if (IS_MOVL_POP(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-		rz_strbuf_setf(&op->esil, "r%d,[4],r%d,=,4,r%d,+=", GET_SOURCE_REG(code), GET_TARGET_REG(code), GET_SOURCE_REG(code));
+		rz_strbuf_setf(&op->esil, "r%d,[4],r%d,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		esil_postinc(op, code, LONG_SIZE);
 	} else if (IS_NEG(code)) {
 		// todo: neg and negc details
 		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
@@ -840,7 +813,7 @@ static int first_nibble_is_6(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
 	} else if (IS_NEGC(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
-		rz_strbuf_setf(&op->esil, "1,sr,&,0xFFFFFFFE,sr,&=,r%d,+,0,-,31,$b,sr,|,sr,=,r%d,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
+		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&,63,sr,0x1,&,r%d,+,0,-,DUP,r%d,=,>>,|,sr,=", GET_SOURCE_REG(code), GET_TARGET_REG(code));
 		op->src[0] = analysis_fill_ai_rg(analysis, GET_SOURCE_REG(code));
 		op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
 	} else if (IS_NOT(code)) {
@@ -891,13 +864,13 @@ static int first_nibble_is_8(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->dst = analysis_fill_ai_rg(analysis, 0);
 		op->src[0] = analysis_fill_reg_disp_mem(analysis, GET_SOURCE_REG(code), code & 0x0F, BYTE_SIZE);
-		rz_strbuf_setf(&op->esil, "r%d,0x%x,+,[1],DUP,0x80,&,?{,0xFFFFFF00,|,},r0,=", GET_SOURCE_REG(code), code & 0xF);
+		rz_strbuf_setf(&op->esil, "r%d,0x%x,+,0xFFFFFFFF,&,[1],DUP,0x80,&,?{,0xFFFFFF00,|,},r0,=", GET_SOURCE_REG(code), code & 0xF);
 	} else if (IS_MOVW_REGDISP_R0(code)) {
 		// 10000101mmmmi4*2 mov.w @(<disp>,<REG_M>),R0
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->dst = analysis_fill_ai_rg(analysis, 0);
 		op->src[0] = analysis_fill_reg_disp_mem(analysis, GET_SOURCE_REG(code), code & 0x0F, WORD_SIZE);
-		rz_strbuf_setf(&op->esil, "r%d,0x%x,+,[2],DUP,0x8000,&,?{,0xFFFF0000,|,},r0,=", GET_SOURCE_REG(code), (code & 0xF) * 2);
+		rz_strbuf_setf(&op->esil, "r%d,0x%x,+,0xFFFFFFFF,&,[2],DUP,0x8000,&,?{,0xFFFF0000,|,},r0,=", GET_SOURCE_REG(code), (code & 0xF) * 2);
 	} else if (IS_CMPIMM(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
 		rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&=,0x%x,DUP,0x80,&,?{,0xFFFFFF00,|,},r0,==,$z,sr,|,sr,:=", code & 0xFF);
@@ -906,13 +879,13 @@ static int first_nibble_is_8(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->src[0] = analysis_fill_ai_rg(analysis, 0);
 		op->dst = analysis_fill_reg_disp_mem(analysis, GET_SOURCE_REG(code), code & 0x0F, BYTE_SIZE);
-		rz_strbuf_setf(&op->esil, "r0,0xFF,&,0x%x,r%d,+,=[1]", code & 0xF, GET_SOURCE_REG(code));
+		rz_strbuf_setf(&op->esil, "r0,0xFF,&,0x%x,r%d,+,0xFFFFFFFF,&,=[1]", code & 0xF, GET_SOURCE_REG(code));
 	} else if (IS_MOVW_R0_REGDISP(code)) {
 		// 10000001mmmmi4*2 mov.w R0,@(<disp>,<REG_M>))
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->src[0] = analysis_fill_ai_rg(analysis, 0);
 		op->dst = analysis_fill_reg_disp_mem(analysis, GET_SOURCE_REG(code), code & 0x0F, WORD_SIZE);
-		rz_strbuf_setf(&op->esil, "r0,0xFFFF,&,0x%x,r%d,+,=[2]", (code & 0xF) * 2, GET_SOURCE_REG(code));
+		rz_strbuf_setf(&op->esil, "r0,0xFFFF,&,0x%x,r%d,+,0xFFFFFFFF,&,=[2]", (code & 0xF) * 2, GET_SOURCE_REG(code));
 	}
 	return op->size;
 }
@@ -921,10 +894,8 @@ static int first_nibble_is_8(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 static int movw_pcdisp_reg(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) {
 	op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 	op->dst = analysis_fill_ai_rg(analysis, GET_TARGET_REG(code));
-	op->src[0] = rz_analysis_value_new();
-	op->src[0]->base = (code & 0xFF) * 2 + op->addr + 4;
-	op->src[0]->memref = 1;
-	rz_strbuf_setf(&op->esil, "0x%" PFMT64x ",[2],r%d,=,r%d,0x8000,&,?{,0xFFFF0000,r%d,|=,}", op->src[0]->base, GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
+	op->src[0] = analysis_pcrel_disp_mov(analysis, op, code & 0xFF, WORD_SIZE);
+	rz_strbuf_setf(&op->esil, "0x%" PFMT64x ",[2],r%d,=,r%d,0x8000,&,?{,0xFFFF0000,r%d,|=,}", op->src[0]->base + op->src[0]->delta, GET_TARGET_REG(code), GET_TARGET_REG(code), GET_TARGET_REG(code));
 	return op->size;
 }
 
@@ -953,13 +924,14 @@ static int first_nibble_is_c(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 	if (IS_TRAP(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
 		op->val = (ut8)(code & 0xFF);
-		rz_strbuf_setf(&op->esil, "4,r15,-=,sr,r15,=[4],4,r15,-=,2,pc,-,r15,=[4],2,0x%x,<<,4,+,vbr,+,pc,=", code & 0xFF);
+		rz_strbuf_setf(&op->esil, "sr,ssr,=,pc,spc,=,%s0x70000000,sr,|=,0x100,vbr,+,pc,=",
+			sh_cpu_by_name(rz_analysis_get_cpu(analysis)) == SH_CPU_SH3 ? "" : "r15,sgr,=,"); // SH-3 has no SGR
 	} else if (IS_MOVA_PCREL_R0(code)) {
 		// 11000111i8p4.... mova @(<disp>,PC),R0
 		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
-		op->src[0] = analysis_pcrel_disp_mov(analysis, op, code & 0xFF, LONG_SIZE); // this is wrong !
+		op->src[0] = analysis_pcrel_disp_mov(analysis, op, code & 0xFF, LONG_SIZE); // the address, nothing is loaded
 		op->dst = analysis_fill_ai_rg(analysis, 0); // Always R0
-		rz_strbuf_setf(&op->esil, "0x%x,pc,+,r0,=", (code & 0xFF) * 4);
+		rz_strbuf_setf(&op->esil, "0x%" PFMT64x ",r0,=", op->src[0]->base + op->src[0]->delta);
 	} else if (IS_BINLOGIC_IMM_R0(code)) { // 110010__i8 (binop) #imm, R0
 		op->src[0] = analysis_fill_im(analysis, code & 0xFF);
 		op->src[1] = analysis_fill_ai_rg(analysis, 0); // Always R0
@@ -989,46 +961,46 @@ static int first_nibble_is_c(RzAnalysis *analysis, RzAnalysisOp *op, ut16 code) 
 		case 0xCC00: // tst
 			// TODO : get correct op->dst ! (T flag)
 			op->type = RZ_ANALYSIS_OP_TYPE_ACMP;
-			rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&=,r0,gbr,+,[1],0x%x,&,!,?{,1,sr,|=,}", code & 0xFF);
+			rz_strbuf_setf(&op->esil, "0xFFFFFFFE,sr,&=,r0,gbr,+,0xFFFFFFFF,&,[1],0x%x,&,!,?{,1,sr,|=,}", code & 0xFF);
 			break;
 		case 0xCD00: // and
 			op->type = RZ_ANALYSIS_OP_TYPE_AND;
-			rz_strbuf_setf(&op->esil, "r0,gbr,+,[1],0x%x,&,r0,gbr,+,=[1]", code & 0xFF);
+			rz_strbuf_setf(&op->esil, "r0,gbr,+,0xFFFFFFFF,&,[1],0x%x,&,r0,gbr,+,0xFFFFFFFF,&,=[1]", code & 0xFF);
 			break;
 		case 0xCE00: // xor
 			op->type = RZ_ANALYSIS_OP_TYPE_XOR;
-			rz_strbuf_setf(&op->esil, "r0,gbr,+,[1],0x%x,^,r0,gbr,+,=[1]", code & 0xFF);
+			rz_strbuf_setf(&op->esil, "r0,gbr,+,0xFFFFFFFF,&,[1],0x%x,^,r0,gbr,+,0xFFFFFFFF,&,=[1]", code & 0xFF);
 			break;
 		case 0xCF00: // or
 			op->type = RZ_ANALYSIS_OP_TYPE_OR;
-			rz_strbuf_setf(&op->esil, "r0,gbr,+,[1],0x%x,|,r0,gbr,+,=[1]", code & 0xFF);
+			rz_strbuf_setf(&op->esil, "r0,gbr,+,0xFFFFFFFF,&,[1],0x%x,|,r0,gbr,+,0xFFFFFFFF,&,=[1]", code & 0xFF);
 			break;
 		}
 		// TODO : implement @(R0,gbr) dest and src[1]
 	} else if (IS_MOVB_R0_GBRREF(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->src[0] = analysis_fill_ai_rg(analysis, 0);
-		rz_strbuf_setf(&op->esil, "r0,gbr,0x%x,+,=[1]", code & 0xFF);
+		rz_strbuf_setf(&op->esil, "r0,gbr,0x%x,+,0xFFFFFFFF,&,=[1]", code & 0xFF);
 	} else if (IS_MOVW_R0_GBRREF(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->src[0] = analysis_fill_ai_rg(analysis, 0);
-		rz_strbuf_setf(&op->esil, "r0,gbr,0x%x,+,=[2]", (code & 0xFF) * 2);
+		rz_strbuf_setf(&op->esil, "r0,gbr,0x%x,+,0xFFFFFFFF,&,=[2]", (code & 0xFF) * 2);
 	} else if (IS_MOVL_R0_GBRREF(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->src[0] = analysis_fill_ai_rg(analysis, 0);
-		rz_strbuf_setf(&op->esil, "r0,gbr,0x%x,+,=[4]", (code & 0xFF) * 4);
+		rz_strbuf_setf(&op->esil, "r0,gbr,0x%x,+,0xFFFFFFFF,&,=[4]", (code & 0xFF) * 4);
 	} else if (IS_MOVB_GBRREF_R0(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->dst = analysis_fill_ai_rg(analysis, 0);
-		rz_strbuf_setf(&op->esil, "gbr,0x%x,+,[1],DUP,0x80,&,?{,0xFFFFFF00,|,},r0,=", (code & 0xFF));
+		rz_strbuf_setf(&op->esil, "gbr,0x%x,+,0xFFFFFFFF,&,[1],DUP,0x80,&,?{,0xFFFFFF00,|,},r0,=", (code & 0xFF));
 	} else if (IS_MOVW_GBRREF_R0(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->dst = analysis_fill_ai_rg(analysis, 0);
-		rz_strbuf_setf(&op->esil, "gbr,0x%x,+,[2],DUP,0x8000,&,?{,0xFFFF0000,|,},r0,=", (code & 0xFF) * 2);
+		rz_strbuf_setf(&op->esil, "gbr,0x%x,+,0xFFFFFFFF,&,[2],DUP,0x8000,&,?{,0xFFFF0000,|,},r0,=", (code & 0xFF) * 2);
 	} else if (IS_MOVL_GBRREF_R0(code)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->dst = analysis_fill_ai_rg(analysis, 0);
-		rz_strbuf_setf(&op->esil, "gbr,0x%x,+,[4],r0,=", (code & 0xFF) * 4);
+		rz_strbuf_setf(&op->esil, "gbr,0x%x,+,0xFFFFFFFF,&,[4],r0,=", (code & 0xFF) * 4);
 	}
 
 	return op->size;
@@ -1105,7 +1077,6 @@ static int sh_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *d
 	SHOp *ilop = sh_disassembler(opcode, cpu);
 	if (ilop) {
 		SHILContext *ctx = RZ_NEW0(SHILContext);
-		ctx->use_banked = true;
 		rz_sh_il_opcode(analysis, op, addr, ilop, ctx);
 		RZ_FREE(ctx);
 	} else if (cpu != SH_CPU_SH4) {

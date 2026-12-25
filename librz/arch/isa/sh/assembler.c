@@ -27,7 +27,7 @@ static char *sh_op_space_params(const char *buffer) {
 	char *spaced = rz_str_dup(buffer);
 	bool inside_paren = false;
 
-	for (ut8 i = 0; spaced[i] != '\0'; i++) {
+	for (size_t i = 0; spaced[i] != '\0'; i++) {
 		switch (spaced[i]) {
 		// there won't be nested parens so the logic is trivial
 		case '(':
@@ -267,8 +267,9 @@ static SHAddrHelper sh_op_get_addr_mode(const char *param) {
 			But, such ambiguous instructions have different opcodes only for non-gpr registers
 			(like sr, gbr, vbr, ssr, spc, dbr), hence we will only set ret.reg if the index is really non-gpr.
 			We will also store if we found a banked register, since we can that way find the correct instruction
-			which corresponds to banked register as a param */
-			if ((i > SH_REG_IND_PC && i < SH_REG_IND_FR0) || i >= SH_REG_IND_R0B) {
+			which corresponds to banked register as a param.
+			No instruction has one of the others (pc, fr0, xf0...) as its param */
+			if (i >= SH_REG_IND_PC) {
 				ret.reg = i;
 			}
 			return ret;
@@ -302,8 +303,8 @@ static SHAddrHelper sh_op_get_addr_mode(const char *param) {
 			}
 			break;
 		default:
-			// unreachable
-			rz_warn_if_reached();
+			ret.mode = SH_ADDR_INVALID;
+			break;
 		}
 		break;
 	default:
