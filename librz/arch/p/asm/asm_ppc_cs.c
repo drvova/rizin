@@ -53,7 +53,7 @@ static int ppc_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len)
 	int n, ret;
 	ut64 off = a->pc;
 	cs_mode mode = 0;
-	cs_insn *insn;
+	cs_insn *insn = NULL;
 	if (a->cpu && strncmp(a->cpu, "vle", 3) == 0) {
 		// vle is big-endian only
 		if (!a->big_endian) {

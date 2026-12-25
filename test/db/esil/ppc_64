@@ -1,0 +1,161 @@
+NAME=ESIL of loads and stores ppc-64
+FILE==
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=64
+e cfg.bigendian=true
+wx 7c81192e
+s 0
+aei
+aeim
+ar pc=0
+ar r1=0x100
+ar r3=0x20
+ar r4=0xffff8081
+aes
+ar r1
+wx 7c6118ee
+s 0
+aei
+aeim
+ar pc=0
+ar r1=0x100
+ar r3=0x20
+aes
+ar r1
+ar r3
+wx a8810022
+s 0
+aei
+aeim
+ar pc=0
+ar r1=0x100
+aes
+ar r1
+ar r4
+wx 80810000
+s 0
+aei
+aeim
+ar pc=0
+ar r1=0x120
+aes
+ar r1
+ar r4
+EOF
+EXPECT=<<EOF
+r1 = 0x0000000000000100
+r1 = 0x0000000000000120
+r3 = 0x00000000000000ff
+r1 = 0x0000000000000100
+r4 = 0xffffffffffff8081
+r1 = 0x0000000000000120
+r4 = 0x00000000ffff8081
+EOF
+RUN
+
+NAME=ESIL of operations on words ppc-64
+FILE==
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=64
+e cfg.bigendian=true
+wx 5483083e
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0xffffffff80000000
+aes
+ar r3
+wx 7c6429d6
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0xfffffffe
+ar r5=2
+aes
+ar r3
+wx 7c642bd6
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0xfffffffe
+ar r5=2
+aes
+ar r3
+wx 7c8328f8
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0xf0
+ar r5=0x0f
+aes
+ar r3
+wx 7c832bb8
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0xf0
+ar r5=0xff
+aes
+ar r3
+wx 7c832830
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0xffffffff80000001
+ar r5=0x21
+aes
+ar r3
+wx 7c830774
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0x7f
+aes
+ar r3
+wx 7c830734
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0xff80
+aes
+ar r3
+wx 3c608000
+s 0
+aei
+aeim
+ar pc=0
+aes
+ar r3
+wx 7c832bf8
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0x1122334455667788
+ar r5=0x11aa33bb55cc77dd
+aes
+ar r3
+EOF
+EXPECT=<<EOF
+r3 = 0x0000000000000001
+r3 = 0xfffffffffffffffc
+r3 = 0xffffffffffffffff
+r3 = 0xffffffffffffff00
+r3 = 0xffffffffffffff0f
+r3 = 0x0000000000000000
+r3 = 0x000000000000007f
+r3 = 0xffffffffffffff80
+r3 = 0xffffffff80000000
+r3 = 0xff00ff00ff00ff00
+EOF
+RUN

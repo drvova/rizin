@@ -42,3 +42,140 @@ bc 0x10, lt, 0xfffffff0
 0x00000000 1,ctr,-=,$z,!,?{,0xfffffff0,pc,=,},
 EOF
 RUN
+
+NAME=ESIL of compares and conditional branches ppc-32
+FILE==
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=32
+e cfg.bigendian=true
+wx 2c030001
+s 0
+aei
+aeim
+ar pc=0
+ar r3=0xffffffff
+aes
+ar cr0
+wx 28030001
+s 0
+aei
+aeim
+ar pc=0
+ar r3=0xffffffff
+aes
+ar cr0
+wx 41820010
+s 0
+aei
+aeim
+ar pc=0
+ar cr0=0
+aes
+ar pc
+wx 41820010
+s 0
+aei
+aeim
+ar pc=0
+ar cr0=1
+aes
+ar pc
+wx 40020010
+s 0
+aei
+aeim
+ar pc=0
+ar cr0=1
+ar ctr=2
+aes
+ar pc
+ar all~^ctr[0-2]:0
+wx 40020010
+s 0
+aei
+aeim
+ar pc=0
+ar cr0=0
+ar ctr=2
+aes
+ar pc
+ar all~^ctr[0-2]:0
+wx 4e800021
+s 0
+aei
+aeim
+ar pc=0
+ar lr=0x100
+aes
+ar pc
+ar lr
+wx 41820012
+s 0
+aei
+aeim
+ar pc=0
+ar cr0=0
+aes
+ar pc
+EOF
+EXPECT=<<EOF
+cr0 = 0x2
+cr0 = 0x0
+pc = 0x0000000000000004
+pc = 0x0000000000000010
+pc = 0x0000000000000004
+ctr 0x00000001
+pc = 0x0000000000000010
+ctr 0x00000001
+pc = 0x0000000000000100
+lr = 0x00000004
+pc = 0x0000000000000004
+EOF
+RUN
+
+NAME=ESIL of the carry ppc-32
+FILE==
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=32
+e cfg.bigendian=true
+wx 30640001
+s 0
+aei
+aeim
+ar pc=0
+ar r4=0xffffffff
+aes
+ar r3
+ar ca
+wx 7c642914
+s 0
+aei
+aeim
+ar pc=0
+ar r4=1
+ar r5=2
+ar ca=1
+aes
+ar r3
+ar ca
+wx 20640005
+s 0
+aei
+aeim
+ar pc=0
+ar r4=5
+aes
+ar r3
+ar ca
+EOF
+EXPECT=<<EOF
+r3 = 0x00000000
+ca = 0x1
+r3 = 0x00000004
+ca = 0x0
+r3 = 0x00000000
+ca = 0x1
+EOF
+RUN

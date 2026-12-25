@@ -980,3 +980,70 @@ EXPECT=<<EOF
 0x00000034: bctrl;
 EOF
 RUN
+
+NAME=Branches to absolute addresses and through registers ppc
+FILE==
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=32
+e cfg.bigendian=true
+wx 4182000a
+ao~^type
+ao~^jump
+ao~^fail
+wx 4182000b
+ao~^type
+ao~^jump
+ao~^fail
+wx 41820421
+ao~^type
+ao~^jump
+ao~^fail
+wx 4d820420
+ao~^type
+ao~^jump
+ao~^fail
+wx 42800010
+ao~^type
+ao~^jump
+ao~^fail
+EOF
+EXPECT=<<EOF
+type: cjmp
+jump: 0x00000008
+fail: 0x00000004
+type: ccall
+jump: 0x00000008
+fail: 0x00000004
+type: ccall
+jump: 0x00000420
+fail: 0x00000004
+type: ucjmp
+fail: 0x00000004
+type: jmp
+jump: 0x00000010
+EOF
+RUN
+
+NAME=Stack pointer and special registers ppc
+FILE==
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=32
+e cfg.bigendian=true
+wx 9544fff0
+ao~stack
+wx 9421fff0
+ao~stack
+wx 7c7a02a6
+ao~^esil
+wx 7c7b03a6
+ao~^esil
+EOF
+EXPECT=<<EOF
+stackop: inc
+stackptr: 16
+esil: srr0,r3,=
+esil: r3,srr1,=
+EOF
+RUN
