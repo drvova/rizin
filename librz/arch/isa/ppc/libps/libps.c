@@ -10,14 +10,13 @@ ps_operand_t ps_operands_array[] = {
 	{ 5, 6 }, // FC
 	{ 5, 21 }, // FD/FS
 	{ 3, 23 }, // crfD,
-	{ 1, 16 }, // WB,
+	{ 1, 15 }, // WB,
 	{ 3, 12 }, // IB,
 	{ 1, 10 }, // WC,
 	{ 3, 7 }, // IC,
 	{ 5, 16 }, // RA
 	{ 5, 11 }, // RB
-	{ 5, 16 }, // DRA,
-	{ 5, 11 }, // DRB,
+	{ 12, 0 }, // D,
 };
 
 ps_opcode_t ps_opcodes_array[] = {
@@ -26,10 +25,10 @@ ps_opcode_t ps_opcodes_array[] = {
 	{ psq_lux, "psq_lux", OPM(4, 38), OPM_MASK, { OP_FD, OP_RA, OP_RB, OP_WC, OP_IC }, "Paired Single Quantized Load with update Indexed" },
 	{ psq_stux, "psq_stux", OPM(4, 39), OPM_MASK, { OP_FS, OP_RA, OP_RB, OP_WC, OP_IC }, "Paired Single Quantized Store with update Indexed" },
 
-	{ psq_l, "psq_l", OP(56), OP_MASK, { OP_FD, OP_DRA, OP_WB, OP_IB }, "Paired Single Quantized Load" },
-	{ psq_lu, "psq_lu", OP(57), OP_MASK, { OP_FD, OP_DRA, OP_WB, OP_IB }, "Paired Single Quantized Load with Update" },
-	{ psq_st, "psq_st", OP(60), OP_MASK, { OP_FS, OP_DRA, OP_WB, OP_IB }, "Paired Single Quantized Store" },
-	{ psq_stu, "psq_stu", OP(61), OP_MASK, { OP_FS, OP_DRA, OP_WB, OP_IB }, "Paired Single Quantized Store with update" },
+	{ psq_l, "psq_l", OP(56), OP_MASK, { OP_FD, OP_D, OP_RA, OP_WB, OP_IB }, "Paired Single Quantized Load" },
+	{ psq_lu, "psq_lu", OP(57), OP_MASK, { OP_FD, OP_D, OP_RA, OP_WB, OP_IB }, "Paired Single Quantized Load with Update" },
+	{ psq_st, "psq_st", OP(60), OP_MASK, { OP_FS, OP_D, OP_RA, OP_WB, OP_IB }, "Paired Single Quantized Store" },
+	{ psq_stu, "psq_stu", OP(61), OP_MASK, { OP_FS, OP_D, OP_RA, OP_WB, OP_IB }, "Paired Single Quantized Store with update" },
 
 	{ ps_div, "ps_div", OPSC(4, 18, 0), OPS_MASK, { OP_FD, OP_FA, OP_FB }, "Paired Single Divide" },
 	{ ps_div_dot, "ps_div.", OPSC(4, 18, 1), OPS_MASK_DOT, { OP_FD, OP_FA, OP_FB }, "Paired Single Divide" },
@@ -112,7 +111,6 @@ bool libps_decode(ut32 data, ppcps_t *ps) {
 					ps_operand_t *ps_operand = &ps_operands_array[instruction->operands[j]];
 
 					int bits = (data >> ps_operand->shift) & ((1 << ps_operand->bits) - 1);
-					// int ext_bits = (bits << (32 - ps_operand->bits)) >> (32 - ps_operand->bits);
 
 					switch (instruction->operands[j]) {
 					case OP_FA:
@@ -126,7 +124,7 @@ bool libps_decode(ut32 data, ppcps_t *ps) {
 
 					case OP_RA:
 					case OP_RB: {
-						field->type = TYPE_REG;
+						field->type = TYPE_GPR;
 						field->value = bits;
 						break;
 					}
@@ -145,17 +143,11 @@ bool libps_decode(ut32 data, ppcps_t *ps) {
 						break;
 					}
 
-					case OP_DRA: {
-						ut16 imm = (ut16)(data & 0x7FF);
-						ut16 sign = (ut16)(data & 0x800);
-						st16 displacement = 0;
-						if (sign == 0) {
-							displacement = imm;
-						} else {
-							displacement = -1 * imm;
-						}
+					case OP_D: {
+						// The displacement is signed, the operand after it is the base register.
+						const int sign = 1 << (ps_operand->bits - 1);
 						field->type = TYPE_MEM;
-						field->value = bits + displacement;
+						field->value = (bits ^ sign) - sign;
 						break;
 					}
 
@@ -181,6 +173,8 @@ void libps_snprint(char *str, int size, ut64 addr, ppcps_t *instr) {
 	for (i = 0; add > 0 && i < instr->n && add < bufsize; i++) {
 		if (instr->operands[i].type == TYPE_REG) {
 			add += snprintf(str + add, bufsize - add, " fr%u", instr->operands[i].value);
+		} else if (instr->operands[i].type == TYPE_GPR) {
+			add += snprintf(str + add, bufsize - add, " r%u", instr->operands[i].value);
 		} else if (instr->operands[i].type == TYPE_IMM) {
 			add += snprintf(str + add, bufsize - add, " 0x%x", instr->operands[i].value);
 		} else if (instr->operands[i].type == TYPE_MEM) {
