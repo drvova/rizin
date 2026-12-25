@@ -238,13 +238,12 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 	if .Branch not_in instruction.properties {
 		return 2
 	}
-	target := i32(u32(address)) + i32(i8(word >> 8))
+	op.jump = address + u64(i8(word >> 8))
 	if op.type == OP_TYPE_JMP {
-		target += 4
+		op.jump += 4
 	} else {
 		op.fail = address + 2
 	}
-	op.jump = u64(target)
 	if op.jump & 1 != 0 {
 		op.jump += 3
 	}

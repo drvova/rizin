@@ -90,9 +90,6 @@ Instruction :: struct {
 	format:   Format,
 }
 
-@(private = "file")
-OPCODE_CALLI :: 0xc8
-
 // The first local register, which contains the return address.
 @(private = "file")
 REGISTER_LR0 :: 128
@@ -118,11 +115,11 @@ instructions := #partial [256]Instruction {
 	0x0c ..= 0x0d = {"inbyte", OP_TYPE_NULL, .Ra_Rb_Rci},
 	0x0e ..= 0x0f = {"storel", OP_TYPE_STORE, .Load_Store},
 	0x10 ..= 0x11 = {"adds", OP_TYPE_ADD, .Ra_Rb_Rci},
-	0x12 ..= 0x13 = {"addu", OP_TYPE_ADD, .Imm_Rb_Rci},
+	0x12 ..= 0x13 = {"addu", OP_TYPE_ADD, .Ra_Rb_Rci},
 	0x14 ..= 0x15 = {"add", OP_TYPE_ADD, .Ra_Rb_Rci},
 	0x16 ..= 0x17 = {"load", OP_TYPE_LOAD, .Load_Store},
 	0x18 ..= 0x19 = {"addcs", OP_TYPE_ADD, .Ra_Rb_Rci},
-	0x1a ..= 0x1b = {"addcu", OP_TYPE_ADD, .Imm_Rb_Rci},
+	0x1a ..= 0x1b = {"addcu", OP_TYPE_ADD, .Ra_Rb_Rci},
 	0x1c ..= 0x1d = {"addc", OP_TYPE_ADD, .Ra_Rb_Rci},
 	0x1e ..= 0x1f = {"store", OP_TYPE_STORE, .Load_Store},
 	0x20 ..= 0x21 = {"subs", OP_TYPE_SUB, .Ra_Rb_Rci},
@@ -149,13 +146,13 @@ instructions := #partial [256]Instruction {
 	0x4a ..= 0x4b = {"cpgtu", OP_TYPE_CMP, .Ra_Rb_Rci},
 	0x4c ..= 0x4d = {"cpge", OP_TYPE_CMP, .Ra_Rb_Rci},
 	0x4e ..= 0x4f = {"cpgeu", OP_TYPE_CMP, .Ra_Rb_Rci},
-	0x50 ..= 0x51 = {"aslt", OP_TYPE_CMP, .Ra_Rb_Rci},
+	0x50 ..= 0x51 = {"aslt", OP_TYPE_CMP, .Imm_Rb_Rci},
 	0x52 ..= 0x53 = {"asltu", OP_TYPE_CMP, .Imm_Rb_Rci},
-	0x54 ..= 0x55 = {"asle", OP_TYPE_CMP, .Ra_Rb_Rci},
+	0x54 ..= 0x55 = {"asle", OP_TYPE_CMP, .Imm_Rb_Rci},
 	0x56 ..= 0x57 = {"asleu", OP_TYPE_CMP, .Imm_Rb_Rci},
-	0x58 ..= 0x59 = {"asgt", OP_TYPE_CMP, .Ra_Rb_Rci},
+	0x58 ..= 0x59 = {"asgt", OP_TYPE_CMP, .Imm_Rb_Rci},
 	0x5a ..= 0x5b = {"asgtu", OP_TYPE_CMP, .Imm_Rb_Rci},
-	0x5c ..= 0x5d = {"asge", OP_TYPE_CMP, .Ra_Rb_Rci},
+	0x5c ..= 0x5d = {"asge", OP_TYPE_CMP, .Imm_Rb_Rci},
 	0x5e ..= 0x5f = {"asgeu", OP_TYPE_CMP, .Imm_Rb_Rci},
 	0x60 ..= 0x61 = {"cpeq", OP_TYPE_CMP, .Ra_Rb_Rci},
 	0x62 ..= 0x63 = {"cpneq", OP_TYPE_CMP, .Ra_Rb_Rci},
@@ -165,8 +162,8 @@ instructions := #partial [256]Instruction {
 	0x6a ..= 0x6b = {"div", OP_TYPE_DIV, .Ra_Rb_Rci},
 	0x6c ..= 0x6d = {"divl", OP_TYPE_DIV, .Ra_Rb_Rci},
 	0x6e ..= 0x6f = {"divrem", OP_TYPE_DIV, .Ra_Rb_Rci},
-	0x70 ..= 0x71 = {"aseq", OP_TYPE_CMP, .Ra_Rb_Rci},
-	0x72 ..= 0x73 = {"asneq", OP_TYPE_CMP, .Ra_Rb_Rci},
+	0x70 ..= 0x71 = {"aseq", OP_TYPE_CMP, .Imm_Rb_Rci},
+	0x72 ..= 0x73 = {"asneq", OP_TYPE_CMP, .Imm_Rb_Rci},
 	0x74 ..= 0x75 = {"mulu", OP_TYPE_MUL, .Ra_Rb_Rci},
 	0x78 ..= 0x79 = {"inhw", OP_TYPE_NULL, .Ra_Rb_Rci},
 	0x7a ..= 0x7b = {"extract", OP_TYPE_NULL, .Ra_Rb_Rci},
@@ -437,8 +434,14 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 			op.jump = jump_target(instruction, data, address)
 			op.fail = address + 4
 			op.delay = 1
+		case OP_TYPE_RJMP:
+			if data[3] == REGISTER_LR0 {
+				op.type = OP_TYPE_RET
+				op.eob = true
+				op.delay = 1
+			}
 		case OP_TYPE_ICALL:
-			if data[0] == OPCODE_CALLI && data[2] == REGISTER_LR0 {
+			if data[2] == REGISTER_LR0 {
 				op.type = OP_TYPE_RET
 				op.eob = true
 			}

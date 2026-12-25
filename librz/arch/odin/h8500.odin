@@ -381,7 +381,7 @@ parse_operand :: proc "contextless" (source: Source, data: []u8) -> Operand {
 		case -2:
 			text = "#-2"
 		}
-		return {kind = .Immediate, value = abs(i32(source.value)), text = text}
+		return {kind = .Immediate, value = i32(source.value), text = text}
 	case .Relative:
 		return {kind = .Relative, value = read_signed(data, at, width)}
 	case .Register_List:
@@ -606,14 +606,15 @@ analyze_effect :: proc "contextless" (op: ^Analysis_Op, instruction: ^Instructio
 		analyze_jump(op, operands[0], OP_TYPE_IRCALL, OP_TYPE_UCALL)
 	case .Link:
 		op.stackop = .Inc
-		op.stackptr = i64(operands[1].value)
+		// Pushes fp and adds the signed immediate to the stack pointer
+		size := operands[1]
+		op.stackptr = 2 - (i64(i8(size.value)) if size.width == 8 else i64(i16(size.value)))
 	case .Unlink:
-		op.stackop = .Inc
-		op.stackptr = 2
+		op.stackop = .Reset
 	case .Return_Far:
 		// The return address and the code page are 4 bytes
 		op.stackop = .Inc
-		op.stackptr = i64(operands[0].value) + 4
+		op.stackptr = -(i64(operands[0].value) + 4)
 	case .Move:
 		if is_in_frame(instruction.ea) || is_in_frame(operands[0]) {
 			op.type = OP_TYPE_POP
@@ -624,7 +625,7 @@ analyze_effect :: proc "contextless" (op: ^Analysis_Op, instruction: ^Instructio
 }
 
 @(private = "file")
-new_value :: proc "contextless" (analysis: ^Analysis, operand: Operand) -> ^Analysis_Value {
+new_value :: proc "contextless" (analysis: ^Analysis, operand: Operand, next: u64) -> ^Analysis_Value {
 	value := rz_analysis_value_new()
 	if value == nil {
 		return nil
@@ -640,11 +641,11 @@ new_value :: proc "contextless" (analysis: ^Analysis, operand: Operand) -> ^Anal
 		return value
 	case .Absolute:
 		value.type = .Mem
-		value.absolute = operand.value
+		value.base = u64(operand.value)
 		return value
 	case .Relative:
 		value.type = .Mem
-		value.base = u64(operand.value)
+		value.base = next
 		value.delta = i64(operand.value)
 		return value
 	case .Displacement:
@@ -666,7 +667,7 @@ analyze_values :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, ins
 		if operand.kind == .None {
 			continue
 		}
-		value := new_value(analysis, operand)
+		value := new_value(analysis, operand, op.addr + u64(instruction.size))
 		if value == nil {
 			return
 		}
