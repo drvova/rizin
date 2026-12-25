@@ -35,8 +35,47 @@ static RzILOpPure *x_ARindex(ut8 i) {
 	return MUL(U32(4), LOGOR(U32(i & 0x3), SHIFTL0(ADD(VARG("windowbase"), U32((i & 0xc) >> 2)), U32(2))));
 }
 
+static const char *xBR[] = {
+	"b0",
+	"b1",
+	"b2",
+	"b3",
+	"b4",
+	"b5",
+	"b6",
+	"b7",
+	"b8",
+	"b9",
+	"b10",
+	"b11",
+	"b12",
+	"b13",
+	"b14",
+	"b15",
+};
+
 /**
- * We need to hook VARG and SETG to replace a0-a15 with the actual address according to windowbase and windowstart.
+ * \brief The special register br: b0 is its lowest bit
+ */
+static RzILOpPure *x_br_get(void) {
+	RzILOpPure *br = BOOL_TO_BV(VARG(xBR[0]), 32);
+	for (size_t i = 1; i < RZ_ARRAY_SIZE(xBR); ++i) {
+		br = LOGOR(br, SHIFTL0(BOOL_TO_BV(VARG(xBR[i]), 32), U32(i)));
+	}
+	return br;
+}
+
+static RzILOpEffect *x_br_set(RzILOpPure *x) {
+	RzILOpEffect *eff = SETG(xBR[RZ_ARRAY_SIZE(xBR) - 1], NON_ZERO(LOGAND(VARL("br"), U32(1U << (RZ_ARRAY_SIZE(xBR) - 1)))));
+	for (size_t i = RZ_ARRAY_SIZE(xBR) - 1; i-- > 0;) {
+		eff = SEQ2(SETG(xBR[i], NON_ZERO(LOGAND(VARL("br"), U32(1U << i)))), eff);
+	}
+	return SEQ2(SETL("br", x), eff);
+}
+
+/**
+ * We need to hook VARG and SETG to replace a0-a15 with the actual address according to windowbase and windowstart,
+ * and br with b0-b15.
  */
 static RzILOpPure *x_varg(const char *name) {
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(xAR); ++i) {
@@ -44,7 +83,7 @@ static RzILOpPure *x_varg(const char *name) {
 			return rz_il_op_new_loadw(1, x_ARindex(i), 32);
 		}
 	}
-	return VARG(name);
+	return RZ_STR_EQ(name, "br") ? x_br_get() : VARG(name);
 }
 
 static RzILOpEffect *x_setg(const char *name, RzILOpPure *x) {
@@ -53,7 +92,7 @@ static RzILOpEffect *x_setg(const char *name, RzILOpPure *x) {
 			return rz_il_op_new_storew(1, x_ARindex(i), x);
 		}
 	}
-	return SETG(name, x);
+	return RZ_STR_EQ(name, "br") ? x_br_set(x) : SETG(name, x);
 }
 
 #undef VARG
@@ -66,6 +105,7 @@ static RzILOpEffect *x_setg(const char *name, RzILOpPure *x) {
 #define nextPC (ctx->insn->address + ctx->insn->size)
 
 #define IREG(I)     VARG(REGN(I))
+#define FREG(I)     FLOATV32(UNSIGNED(32, IREG(I)))
 #define IREGi(I, i) VARG(cs_reg_name(ctx->handle, (REGI(I) + i)))
 #define IMEM(I)     ADD(VARG(REGNAME(MEM((I))->base)), S32(MEM((I))->disp))
 #define IEPC(I)     VARG(epc_tbl[I])
@@ -90,25 +130,23 @@ enum {
 	PS_WOE, /// Window overflow enable
 };
 
+#define FCR_RM_MASK 0x3
+
+/// Rounding modes of FCR.RM
 enum {
-	FCR_RM,
-	FCR_EV,
-	FCR_EZ,
-	FCR_EO,
-	FCR_EU,
-	FCR_EI,
-	FCR_MBZ,
-	FCR_IGNORE,
+	FCR_RM_NEAREST,
+	FCR_RM_ZERO,
+	FCR_RM_UP,
+	FCR_RM_DOWN,
 };
 
+/// Status flags of FSR
 enum {
-	FSR_I = 1,
-	FSR_U = 1 << 1,
-	FSR_O = 1 << 2,
-	FSR_Z = 1 << 3,
-	FSR_V = 1 << 4,
-	FSR_MBZ = 1 << 5,
-	FSR_IGNORE = 1 << 6,
+	FSR_I = 1 << 7,
+	FSR_U = 1 << 8,
+	FSR_O = 1 << 9,
+	FSR_Z = 1 << 10,
+	FSR_V = 1 << 11,
 };
 
 typedef struct {
@@ -132,20 +170,6 @@ static const RegFieldTbl ps_field_tbl = {
 		{ PS_OWB, 8, 4 },
 		{ PS_CALLINC, 16, 2 },
 		{ PS_WOE, 18, 1 },
-	},
-	.size = 7,
-	.width = 32,
-};
-
-static const RegFieldTbl fsr_field_tbl = {
-	.tbl = {
-		{ FSR_IGNORE, 0, 7 },
-		{ FSR_I, 7, 1 },
-		{ FSR_U, 8, 1 },
-		{ FSR_O, 9, 1 },
-		{ FSR_Z, 10, 1 },
-		{ FSR_V, 11, 1 },
-		{ FSR_MBZ, 12, 20 },
 	},
 	.size = 7,
 	.width = 32,
@@ -181,87 +205,42 @@ static RzILOpPure *reg_field_get(const RegFieldTbl *tbl, ut32 field, RzILOpPure 
 #define PS_field_get(F)    reg_field_get(&ps_field_tbl, (F), VARG("ps"))
 #define PS_EXCM_CLEAR      PS_field_set(PS_EXCM, U32(0))
 
-#define FCR_field_set(F, V) SETG("fcr", reg_field_set(&fcr_field_tbl, (F), VARG("fcr"), (V)))
-#define FCR_field_get(F)    reg_field_get(&fcr_field_tbl, (F), VARG("fcr"))
+/**
+ * \brief The rounding mode which FCR.RM selects
+ */
+static RzILOpPure *fcr_rmode(void) {
+	return LET("rm", LOGAND(VARG("fcr"), U32(FCR_RM_MASK)),
+		ITE(EQ(VARLP("rm"), U32(FCR_RM_NEAREST)), U32(RZ_FLOAT_RMODE_RNE),
+			ITE(EQ(VARLP("rm"), U32(FCR_RM_ZERO)), U32(RZ_FLOAT_RMODE_RTZ),
+				ITE(EQ(VARLP("rm"), U32(FCR_RM_UP)), U32(RZ_FLOAT_RMODE_RTP),
+					U32(RZ_FLOAT_RMODE_RTN)))));
+}
 
-#define FSR_field_set(F, V) SETG("fsr", reg_field_set(&fsr_field_tbl, (F), VARG("fsr"), (V)))
-#define FSR_field_get(F)    reg_field_get(&fsr_field_tbl, (F), VARG("fsr"))
-
-static RzAnalysisLiftedILOp f_cons_(RzILOpEffect *x, RzILOpEffect *y) {
-	if (!(x && x->code == RZ_IL_OP_SEQ)) {
-		goto err;
-	}
-	RzILOpEffect *last = x;
-	while (last->op.seq.y && last->op.seq.y->code == RZ_IL_OP_SEQ) {
-		last = last->op.seq.y;
-	}
-	if (last->op.seq.y) {
-		RzILOpEffect *seq = RZ_NEW0(RzILOpEffect);
-		if (!seq) {
-			goto err;
+/**
+ * \brief Adds the exceptions of the local variable \p name, a float, to the sticky status flags of FSR
+ * \param flags The flags FSR_* which the instruction can set
+ */
+static RzILOpEffect *fsr_update(ut32 flags, const char *name) {
+	static const struct {
+		ut32 flag;
+		RzFloatException exception;
+	} tbl[] = {
+		{ FSR_V, RZ_FLOAT_E_INVALID_OP },
+		{ FSR_O, RZ_FLOAT_E_OVERFLOW },
+		{ FSR_U, RZ_FLOAT_E_UNDERFLOW },
+		{ FSR_I, RZ_FLOAT_E_INEXACT },
+	};
+	RzILOpPure *fsr = VARG("fsr");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tbl); ++i) {
+		if (flags & tbl[i].flag) {
+			fsr = LOGOR(fsr, ITE(FEXCEPT(tbl[i].exception, VARL(name)), U32(tbl[i].flag), U32(0)));
 		}
-		seq->code = RZ_IL_OP_SEQ;
-		seq->op.seq.x = last->op.seq.y;
-		seq->op.seq.y = y;
-		last->op.seq.y = seq;
-	} else {
-		last->op.seq.y = y;
 	}
-	return x;
-err:
-	rz_warn_if_reached();
-	rz_il_op_effect_free(x);
-	rz_il_op_effect_free(y);
-	return NULL;
+	return SETG("fsr", fsr);
 }
 
-static RzILOpEffect *FSR_set(ut16 fs, RzILOpPure *v) {
-	RzILOpEffect *eff = SEQ2(
-		SETL("fsr_v", v),
-		NOP());
-	if (fs & FSR_V) {
-		eff = f_cons_(eff, FSR_field_set(FSR_V, B2U32(FEXCEPT(RZ_FLOAT_E_INVALID_OP, VARL("fsr_v")))));
-	}
-	if (fs & FSR_I) {
-		eff = f_cons_(eff, FSR_field_set(FSR_I, B2U32(FEXCEPT(RZ_FLOAT_E_INEXACT, VARL("fsr_v")))));
-	}
-	if (fs & FSR_O) {
-		eff = f_cons_(eff, FSR_field_set(FSR_O, B2U32(FEXCEPT(RZ_FLOAT_E_OVERFLOW, VARL("fsr_v")))));
-	}
-	if (fs & FSR_U) {
-		eff = f_cons_(eff, FSR_field_set(FSR_U, B2U32(FEXCEPT(RZ_FLOAT_E_UNDERFLOW, VARL("fsr_v")))));
-	}
-	if (fs & FSR_Z) {
-		eff = f_cons_(eff, FSR_field_set(FSR_Z, B2U32(FEXCEPT(RZ_FLOAT_E_DIV_ZERO, VARL("fsr_v")))));
-	}
-	rz_warn_if_fail(eff);
-	return eff;
-}
-
-static RzILOpEffect *ARi_set(RzILOpPure *i, RzILOpPure *v) {
-	RzILOpEffect *eff03 =
-		BRANCH(EQ(DUP(i), U32(3)), SETG("a3", DUP(v)),
-			BRANCH(EQ(DUP(i), U32(2)), SETG("a2", DUP(v)),
-				BRANCH(EQ(DUP(i), U32(1)), SETG("a1", DUP(v)),
-					BRANCH(EQ(DUP(i), U32(0)), SETG("a0", DUP(v)),
-						NOP() // Error: Invalid register index
-						))));
-	RzILOpEffect *eff07 = BRANCH(EQ(DUP(i), U32(7)), SETG("a7", DUP(v)),
-		BRANCH(EQ(DUP(i), U32(6)), SETG("a6", DUP(v)),
-			BRANCH(EQ(DUP(i), U32(5)), SETG("a5", DUP(v)),
-				BRANCH(EQ(DUP(i), U32(4)), SETG("a4", DUP(v)), eff03))));
-	RzILOpEffect *eff011 = BRANCH(EQ(DUP(i), U32(11)), SETG("a11", DUP(v)),
-		BRANCH(EQ(DUP(i), U32(10)), SETG("a10", DUP(v)),
-			BRANCH(EQ(DUP(i), U32(9)), SETG("a9", DUP(v)),
-				BRANCH(EQ(DUP(i), U32(8)), SETG("a8", DUP(v)), eff07))));
-	return BRANCH(ULT(i, U32(16)),
-		BRANCH(EQ(DUP(i), U32(15)), SETG("a15", v),
-			BRANCH(EQ(DUP(i), U32(14)), SETG("a14", DUP(v)),
-				BRANCH(EQ(DUP(i), U32(13)), SETG("a13", DUP(v)),
-					BRANCH(EQ(DUP(i), U32(12)), SETG("a12", DUP(v)),
-						eff011)))),
-		NOP() // Error: Register index out of range
-	);
+static RzILOpEffect *freg_set(const char *name, RzILOpFloat *f) {
+	return SETG(name, UNSIGNED(64, F2BV(f)));
 }
 
 static RzAnalysisLiftedILOp op_abs(XtensaContext *ctx) {
@@ -269,7 +248,7 @@ static RzAnalysisLiftedILOp op_abs(XtensaContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp op_abs_s(XtensaContext *ctx) {
-	return SETG(REGN(0), UNSIGNED(64, F2BV(FABS(FLOATV32(IREG(1))))));
+	return freg_set(REGN(0), FABS(FREG(1)));
 }
 
 static RzAnalysisLiftedILOp op_add(XtensaContext *ctx) {
@@ -280,11 +259,18 @@ static RzAnalysisLiftedILOp op_addi(XtensaContext *ctx) {
 	return SETG(REGN(0), ADD(IREG(1), S32(IMM(2))));
 }
 
-static RzAnalysisLiftedILOp op_add_s(XtensaContext *ctx) {
+typedef RzILOpFloat *(*fn_float_op2_dyn)(RzILOpBitVector *rmode, RzILOpFloat *x, RzILOpFloat *y);
+
+static RzAnalysisLiftedILOp f_float_op2(XtensaContext *ctx, fn_float_op2_dyn f, ut32 flags) {
 	return SEQ3(
-		SETL("fres", FADD(RZ_FLOAT_RMODE_RNA, FLOATV32(IREG(1)), FLOATV32(IREG(2)))),
-		SETG(REGN(0), UNSIGNED(64, F2BV(VARL("fres")))),
-		FSR_set(FSR_V | FSR_O | FSR_I, VARL("fres")));
+		SETL("fres", f(fcr_rmode(), FREG(1), FREG(2))),
+		freg_set(REGN(0), VARL("fres")),
+		fsr_update(flags, "fres"));
+}
+
+// statusflags: VOI
+static RzAnalysisLiftedILOp op_add_s(XtensaContext *ctx) {
+	return f_float_op2(ctx, rz_il_op_new_fadd_dyn_rmode, FSR_V | FSR_O | FSR_I);
 }
 
 static RzILOpPure *apply2_range2(RzILOpPure *self, fn_op2 fn, RzILOpPure *x, RzILOpPure *y,
@@ -325,38 +311,36 @@ static RzAnalysisLiftedILOp op_addx8(XtensaContext *ctx) {
 	return SETG(REGN(0), ADD(SHIFTL0(IREG(1), U32(3)), IREG(2)));
 }
 
-#if RZ_CHECKS_LEVEL != 0
-static uint8_t RRR_s(XtensaContext *ctx) {
-	return ctx->insn->bytes[1] & 0xf;
-}
-#endif
-
-static RzAnalysisLiftedILOp op_binary4(XtensaContext *ctx, fn_op2 f) {
-	rz_return_val_if_fail(FORMAT == XTENSA_INSN_FORM_RRR && RRR_s(ctx) % 4 == 0, NULL);
-	return SETG(REGN(0), f(f(f(IREGi(1, 0), IREGi(1, 1)), IREGi(1, 2)), IREGi(1, 3)));
-}
-
-static RzAnalysisLiftedILOp op_binary8(XtensaContext *ctx, fn_op2 f) {
-	rz_return_val_if_fail(FORMAT == XTENSA_INSN_FORM_RRR && RRR_s(ctx) % 8 == 0, NULL);
-	RzILOpPure *res03 = f(f(f(IREGi(1, 0), IREGi(1, 1)), IREGi(1, 2)), IREGi(1, 3));
-	RzILOpPure *res47 = f(f(f(IREGi(1, 4), IREGi(1, 5)), IREGi(1, 6)), IREGi(1, 7));
-	return SETG(REGN(0), f(res03, res47));
+/**
+ * \brief Combines \p count (4 or 8) boolean registers, the number of the first must be a multiple of \p count
+ */
+static RzAnalysisLiftedILOp f_bool_reduce(XtensaContext *ctx, fn_op2 f, unsigned count) {
+	// The field s has the same position in both byte orders
+	if ((ctx->insn->bytes[1] & 0xf) % count) {
+		return NULL;
+	}
+	RzILOpPure *res = NULL;
+	for (unsigned i = 0; i < count; i += 4) {
+		RzILOpPure *res4 = f(f(f(IREGi(1, i), IREGi(1, i + 1)), IREGi(1, i + 2)), IREGi(1, i + 3));
+		res = res ? f(res, res4) : res4;
+	}
+	return SETG(REGN(0), res);
 }
 
 static RzAnalysisLiftedILOp op_all4(XtensaContext *ctx) {
-	return op_binary4(ctx, rz_il_op_new_bool_and);
+	return f_bool_reduce(ctx, rz_il_op_new_bool_and, 4);
 }
 
 static RzAnalysisLiftedILOp op_all8(XtensaContext *ctx) {
-	return op_binary8(ctx, rz_il_op_new_bool_and);
+	return f_bool_reduce(ctx, rz_il_op_new_bool_and, 8);
 }
 
 static RzAnalysisLiftedILOp op_any4(XtensaContext *ctx) {
-	return op_binary4(ctx, rz_il_op_new_bool_or);
+	return f_bool_reduce(ctx, rz_il_op_new_bool_or, 4);
 }
 
 static RzAnalysisLiftedILOp op_any8(XtensaContext *ctx) {
-	return op_binary8(ctx, rz_il_op_new_bool_or);
+	return f_bool_reduce(ctx, rz_il_op_new_bool_or, 8);
 }
 
 static RzAnalysisLiftedILOp op_and(XtensaContext *ctx) {
@@ -486,14 +470,14 @@ static RzAnalysisLiftedILOp op_bnez(XtensaContext *ctx) {
 
 static RzAnalysisLiftedILOp op_bf(XtensaContext *ctx) {
 	return BRANCH(
-		IREG(0),
+		INV(IREG(0)),
 		JMP(U32(PC + IMM(1))),
 		NOP());
 }
 
 static RzAnalysisLiftedILOp op_bt(XtensaContext *ctx) {
 	return BRANCH(
-		INV(IREG(0)),
+		IREG(0),
 		JMP(U32(PC + IMM(1))),
 		NOP());
 }
@@ -569,6 +553,22 @@ static RzAnalysisLiftedILOp op_bltz(XtensaContext *ctx) {
 }
 
 /**
+ * \brief Whether the bit of WindowStart for the window at WindowBase + \p offset is set
+ */
+static RzILOpBool *window_is_started(int offset) {
+	return NON_ZERO(EXTRACT32(VARG("windowstart"), ADD(VARG("windowbase"), S32(offset)), U32(1)));
+}
+
+/**
+ * \brief Whether PS.WOE = 0 or PS.EXCM = 1
+ */
+static RzILOpBool *window_is_disabled(void) {
+	return OR(IS_ZERO(PS_field_get(PS_WOE)), NON_ZERO(PS_field_get(PS_EXCM)));
+}
+
+/**
+ * \brief Does \p body unless it needs the registers of a window that is in use
+ * \param increment Upper two bits of the number of the highest register, the only one which is checked
  *
  * procedure WindowCheck (wr, ws, wt)
  *   n ← if (wr ≠ 2'b00 or ws ≠ 2'b00 or wt ≠ 2'b00)
@@ -590,30 +590,26 @@ static RzAnalysisLiftedILOp op_bltz(XtensaContext *ctx) {
  *   endif
  * endprocedure WindowCheck
  */
-static RzILOpEffect *WindowCheck(XtensaContext *ctx, RzILOpPure *wr, RzILOpPure *ws, RzILOpPure *wt) {
+static RzILOpEffect *WindowCheck(XtensaContext *ctx, RzILOpPure *increment, RzILOpEffect *body) {
+	RzILOpPure *n = ITE(AND(NON_ZERO(VARL("inc")), window_is_started(1)), U32(1),
+		ITE(AND(NON_ZERO(LOGAND(VARL("inc"), U32(2))), window_is_started(2)), U32(2),
+			ITE(AND(EQ(VARL("inc"), U32(3)), window_is_started(3)), U32(3),
+				U32(0))));
+	// windowbase has its new value when the vector is chosen
+	RzILOpEffect *overflow = SEQ5(
+		PS_field_set(PS_OWB, VARG("windowbase")),
+		PS_field_set(PS_EXCM, U32(1)),
+		SETG("epc1", U32(PC)),
+		SETG("windowbase", ADD(VARG("windowbase"), VARL("n"))),
+		JMP(ITE(window_is_started(1), VARG("windowoverflow4"),
+			ITE(window_is_started(2), VARG("windowoverflow8"),
+				VARG("windowoverflow12")))));
 	return SEQ3(
-		SETL("cwoe", ITE(NON_ZERO(PS_field_get(PS_EXCM)), U32(0), PS_field_get(PS_WOE))),
-		SETL("n",
-			ITE(AND(OR(NON_ZERO(wr), OR(NON_ZERO(ws), NON_ZERO(wt))),
-				    NON_ZERO(EXTRACT32(VARG("windowstart"), ADD(VARG("windowbase"), U32(1)), U32(1)))),
-				U32(1),
-				ITE(AND(OR(NON_ZERO(DUP(wr)), OR(NON_ZERO(DUP(ws)), NON_ZERO(DUP(wt)))),
-					    NON_ZERO(EXTRACT32(VARG("windowstart"), ADD(VARG("windowbase"), U32(2)), U32(1)))),
-					U32(2),
-					ITE(AND(OR(EQ(DUP(wr), U32(3)), OR(EQ(DUP(ws), U32(3)), EQ(DUP(wt), U32(3)))),
-						    NON_ZERO(EXTRACT32(VARG("windowstart"), ADD(VARG("windowbase"), U32(3)), U32(1)))),
-						U32(3),
-						U32(0))))),
-		BRANCH(
-			AND(EQ(VARL("cwoe"), U32(1)), NE(VARL("n"), U32(0))),
-			SEQ6(
-				PS_field_set(PS_OWB, VARG("windowbase")),
-				SETL("m", ADD(VARG("windowbase"), VARL("n"))),
-				PS_field_set(PS_EXCM, U32(1)),
-				SETG("epc1", U32(PC)),
-				SETG("windowbase", VARL("m")),
-				SETL("nextPC", ITE(EQ(VARG("windowstart"), U32(0)), U32(1), ITE(EQ(VARG("windowstart"), U32(1)), U32(2), U32(3))))),
-			NOP()));
+		SETL("inc", increment),
+		SETL("n", n),
+		BRANCH(AND(NON_ZERO(VARL("n")), INV(window_is_disabled())),
+			overflow,
+			body));
 }
 
 static RzAnalysisLiftedILOp op_break(XtensaContext *ctx) {
@@ -626,28 +622,30 @@ static RzAnalysisLiftedILOp op_call0(XtensaContext *ctx) {
 		JMP(U32((PC + IMM(0)) & ~0x3)));
 }
 
+/**
+ * \brief Calls \p target, which rotates the window by \p n * 4 registers
+ *
+ * The upper two bits of the return address are \p n.
+ */
+static RzAnalysisLiftedILOp f_call_window(XtensaContext *ctx, ut32 n, RzILOpPure *target) {
+	return WindowCheck(ctx, U32(n),
+		SEQ4(
+			SETL("next", target),
+			PS_field_set(PS_CALLINC, U32(n)),
+			SETG(xAR[n * 4], U32(n << 30 | (nextPC & 0x3fffffff))),
+			JMP(VARL("next"))));
+}
+
 static RzAnalysisLiftedILOp op_call4(XtensaContext *ctx) {
-	return SEQ4(
-		WindowCheck(ctx, U32(0), U32(0), U32(1)),
-		PS_field_set(PS_CALLINC, U32(1)),
-		SETG("a4", U32(0x40000000 | (nextPC & 0x3fffffff))),
-		JMP(U32((PC + IMM(0)) & ~0x3)));
+	return f_call_window(ctx, 1, U32((PC + IMM(0)) & ~0x3));
 }
 
 static RzAnalysisLiftedILOp op_call8(XtensaContext *ctx) {
-	return SEQ4(
-		WindowCheck(ctx, U32(0), U32(0), U32(2)),
-		PS_field_set(PS_CALLINC, U32(2)),
-		SETG("a8", U32(0x80000000 | (nextPC & 0x3fffffff))),
-		JMP(U32((PC + IMM(0)) & ~0x3)));
+	return f_call_window(ctx, 2, U32((PC + IMM(0)) & ~0x3));
 }
 
 static RzAnalysisLiftedILOp op_call12(XtensaContext *ctx) {
-	return SEQ4(
-		WindowCheck(ctx, U32(0), U32(0), U32(3)),
-		PS_field_set(PS_CALLINC, U32(3)),
-		SETG("a12", U32(0xc0000000 | (nextPC & 0x3fffffff))),
-		JMP(U32((PC + IMM(0)) & ~0x3)));
+	return f_call_window(ctx, 3, U32((PC + IMM(0)) & ~0x3));
 }
 
 static RzAnalysisLiftedILOp op_callx0(XtensaContext *ctx) {
@@ -658,46 +656,51 @@ static RzAnalysisLiftedILOp op_callx0(XtensaContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp op_callx4(XtensaContext *ctx) {
-	return SEQ5(
-		WindowCheck(ctx, U32(0), U32(0), U32(1)),
-		PS_field_set(PS_CALLINC, U32(1)),
-		SETL("next", IREG(0)),
-		SETG("a4", U32(0x1 << 29 | (nextPC & 0x3fffffff))),
-		JMP(VARL("next")));
+	return f_call_window(ctx, 1, IREG(0));
 }
 
 static RzAnalysisLiftedILOp op_callx8(XtensaContext *ctx) {
-	return SEQ5(
-		WindowCheck(ctx, U32(0), U32(0), U32(2)),
-		PS_field_set(PS_CALLINC, U32(2)),
-		SETL("next", IREG(0)),
-		SETG("a8", U32(0x2 << 29 | (nextPC & 0x3fffffff))),
-		JMP(VARL("next")));
+	return f_call_window(ctx, 2, IREG(0));
 }
 
 static RzAnalysisLiftedILOp op_callx12(XtensaContext *ctx) {
-	return SEQ5(
-		WindowCheck(ctx, U32(0), U32(0), U32(3)),
-		PS_field_set(PS_CALLINC, U32(3)),
-		SETL("next", IREG(0)),
-		SETG("a12", U32(0x3 << 29 | (nextPC & 0x3fffffff))),
-		JMP(VARL("next")));
+	return f_call_window(ctx, 3, IREG(0));
+}
+
+/**
+ * \brief Converts the register FR[s] * 2^t to an integer, with the saturation of the conversion instructions
+ * \param is_unsigned The range is that of ut32 for positive values, but still that of st32 for negative ones
+ */
+static RzAnalysisLiftedILOp f_float_to_int(XtensaContext *ctx, RzFloatRMode rmode, bool is_unsigned) {
+	const float limit = is_unsigned ? 0x1p32f : 0x1p31f;
+	const ut32 max = is_unsigned ? UT32_MAX : ST32_MAX;
+	// statusflags: VI
+	return SEQ6(
+		SETL("fs", FMUL(RZ_FLOAT_RMODE_RNE, FREG(1), F32((float)(1 << IMM(2))))),
+		SETL("fres", FROUND(rmode, VARL("fs"))),
+		SETL("high", OR(IS_FNAN(VARL("fs")), FGE(VARL("fres"), F32(limit)))),
+		SETL("low", AND(INV(VARL("high")), FLT(VARL("fres"), F32(-0x1p31f)))),
+		SETG(REGN(0),
+			ITE(VARL("high"), U32(max),
+				ITE(VARL("low"), U32(ST32_MIN), F2SINT(32, rmode, VARL("fs"))))),
+		SETG("fsr",
+			LOGOR(VARG("fsr"),
+				ITE(OR(VARL("high"), VARL("low")), U32(FSR_V),
+					ITE(FEQ(VARL("fs"), VARL("fres")), U32(0), U32(FSR_I))))));
 }
 
 static RzAnalysisLiftedILOp op_ceil_s(XtensaContext *ctx) {
-	return SEQ3(
-		SETL("fres", FMUL(RZ_FLOAT_RMODE_RNA, FLOATV32(IREG(1)), F32(powf(2, IMM(2))))),
-		SETG(REGN(0), F2INT(32, RZ_FLOAT_RMODE_RNA, VARL("fres"))),
-		FSR_set(FSR_V | FSR_I, VARL("fres")));
+	return f_float_to_int(ctx, RZ_FLOAT_RMODE_RTP, false);
 }
 
 static RzAnalysisLiftedILOp op_clamps(XtensaContext *ctx) {
-	unsigned t = IMM(2);
-	return SEQ4(
-		SETL("low", F32(pow(-2, t))),
-		SETL("high", F32(pow(2, t) - 1)),
-		SETL("x", FLOATV32(IREG(1))),
-		SETG(REGN(0), F2BV(ITE(FGT(VARL("x"), VARL("high")), VARL("high"), ITE(FLT(VARL("x"), VARL("low")), VARL("low"), VARL("x"))))));
+	st32 high = (1 << IMM(2)) - 1;
+	st32 low = -high - 1;
+	return SEQ2(
+		SETL("x", IREG(1)),
+		SETG(REGN(0),
+			ITE(SGT(VARL("x"), S32(high)), S32(high),
+				ITE(SLT(VARL("x"), S32(low)), S32(low), VARL("x")))));
 }
 
 static const double const_s_tbl[16] = {
@@ -713,9 +716,25 @@ static RzAnalysisLiftedILOp op_const_s(XtensaContext *ctx) {
 }
 
 /**
- * /see p114 https://www.cadence.com/content/dam/cadence-www/global/en_US/documents/tools/silicon-solutions/compute-ip/isa-summary.pdf
- * /brief All single-precision and double-precision divide and reciprocal sequences start with the
- * following table lookup approximation:
+ * \brief Sets the local variables of the instructions that begin a divide or square root sequence
+ *
+ * "fs" gets the bits of the register, normalized if it is denormal. The scale 2^24 is a power of 4, so it
+ * does not change the result of narrowing the exponent range to 1.0 <= |x| < 4.0.
+ * "odd" gets the lowest bit of the biased exponent: 1 if the narrowed value is below 2.0.
+ */
+static RzILOpEffect *f_narrow_exponent(XtensaContext *ctx) {
+	return SEQ3(
+		SETL("fs", UNSIGNED(32, IREG(1))),
+		BRANCH(IS_ZERO(EXTRACT32(VARL("fs"), U32(23), U32(8))),
+			SETL("fs", F2BV(FMUL(RZ_FLOAT_RMODE_RNE, FLOATV32(VARL("fs")), F32(0x1p24f)))),
+			NOP()),
+		SETL("odd", EXTRACT32(VARL("fs"), U32(23), U32(1))));
+}
+
+/**
+ * \see p114 https://www.cadence.com/content/dam/cadence-www/global/en_US/documents/tools/silicon-solutions/compute-ip/isa-summary.pdf
+ * \brief All single-precision and double-precision divide and reciprocal sequences start with a
+ * table lookup approximation:
  *
  * The row in the table is determined by the first three mantissa bits after the hidden bit in the
  * divisor. If the divisor is a denormal, then it is normalized and the row in the table is
@@ -725,31 +744,35 @@ static RzAnalysisLiftedILOp op_const_s(XtensaContext *ctx) {
  * approximation, including the hidden bit. This process results in a worst case relative error of
  * 2**-7.485. The values in the table cover the range for a single exponent starting at just over a
  * power of two and going up to just under the next power of two.
+ *
+ * The entry i of the table is 2^16 / (2 * i + 257), rounded to the nearest, except for the last one, which is 129.
  */
-// static const ut8 divide_seq[] = {
-//	255, 253, 251, 249, 247, 245, 244, 242, 240, 238, 237, 235, 233, 232, 230, 228,
-//	227, 225, 224, 222, 221, 219, 218, 216, 215, 213, 212, 211, 209, 208, 207, 205,
-//	204, 203, 202, 200, 199, 198, 197, 196, 194, 193, 192, 191, 190, 189, 188, 187,
-//	186, 185, 184, 183, 182, 181, 180, 179, 178, 177, 176, 175, 174, 173, 172, 171,
-//	170, 169, 168, 168, 167, 166, 165, 164, 163, 163, 162, 161, 160, 159, 159, 158,
-//	157, 156, 156, 155, 154, 153, 153, 152, 151, 151, 150, 149, 149, 148, 147, 147,
-//	146, 145, 145, 144, 143, 143, 142, 142, 141, 140, 140, 139, 139, 138, 137, 137,
-//	136, 136, 135, 135, 134, 133, 133, 132, 132, 131, 131, 130, 130, 129, 129, 129
-// };
-// FIXME: maybe wrong
 static RzAnalysisLiftedILOp op_div0_s(XtensaContext *ctx) {
-	return SETG(REGN(0), UNSIGNED(64, F2BV(FDIV(RZ_FLOAT_RMODE_RNA, FLOATV32(IREG(0)), FLOATV32(IREG(1))))));
+	return SEQ5(
+		f_narrow_exponent(ctx),
+		SETL("i", EXTRACT32(VARL("fs"), U32(16), U32(7))),
+		SETL("q", DIV(ADD(VARL("i"), U32(0x10000 + 128)), ADD(SHIFTL0(VARL("i"), U32(1)), U32(257)))),
+		SETL("q", ITE(EQ(VARL("i"), U32(127)), U32(129), VARL("q"))),
+		SETG(REGN(0),
+			UNSIGNED(64,
+				LOGOR(LOGAND(VARL("fs"), U32(1U << 31)),
+					LOGOR(SHIFTL0(ADD(VARL("odd"), U32(125)), U32(23)),
+						SHIFTL0(LOGAND(VARL("q"), U32(0x7f)), U32(16)))))));
+}
+
+/**
+ * \brief FR[r] + FR[s] * FR[t] without an intermediate rounding
+ */
+static RzILOpFloat *f_fused_madd(XtensaContext *ctx, RzILOpPure *rmode, bool negate) {
+	return FMAD_DYN_RMODE(rmode, negate ? FNEG(FREG(1)) : FREG(1), FREG(2), FREG(0));
 }
 
 // statusflags: OUI
 static RzAnalysisLiftedILOp op_divn_s(XtensaContext *ctx) {
-	return SEQ6(
-		SETL("fr", FLOATV32(IREG(0))),
-		SETL("fs", FLOATV32(IREG(1))),
-		SETL("ft", FLOATV32(IREG(2))),
-		SETL("fres", FADD(RZ_FLOAT_RMODE_RNA, VARL("fr"), FMUL(RZ_FLOAT_RMODE_RNA, VARL("fs"), FNEG(VARL("ft"))))),
-		SETG(REGN(0), UNSIGNED(64, F2BV(VARL("fres")))),
-		FSR_set(FSR_O | FSR_U | FSR_I, VARL("fres")));
+	return SEQ3(
+		SETL("fres", f_fused_madd(ctx, fcr_rmode(), false)),
+		freg_set(REGN(0), VARL("fres")),
+		fsr_update(FSR_O | FSR_U | FSR_I, "fres"));
 }
 
 static RzAnalysisLiftedILOp op_dsync(XtensaContext *ctx) {
@@ -757,13 +780,23 @@ static RzAnalysisLiftedILOp op_dsync(XtensaContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp op_entry(XtensaContext *ctx) {
-	return SEQ2(
-		WindowCheck(ctx, U32(0), PS_field_get(PS_CALLINC), U32(0)),
-		BRANCH(OR(UGT(IREG(0), U32(3)), OR(IS_ZERO(PS_field_get(PS_WOE)), EQ(PS_field_get(PS_EXCM), U32(1)))),
-			NOP(),
-			SEQ3(ARi_set(PS_field_get(PS_CALLINC), SUB(IREG(0), U32(IMM(1)))),
-				SETG("windowbase", ADD(VARG("windowbase"), PS_field_get(PS_CALLINC))),
-				SETG("windowstart", U32(1)))));
+	RzILOpEffect *body = NOP();
+	for (size_t i = 0; i < 4; ++i) {
+		// The operation is undefined for registers after a3
+		if (RZ_STR_EQ(REGN(0), xAR[i])) {
+			rz_il_op_effect_free(body);
+			body = BRANCH(window_is_disabled(),
+				NOP(),
+				SEQ4(
+					SETL("sp", SUB(IREG(0), U32(IMM(1)))),
+					SETG("windowbase", ADD(VARG("windowbase"), PS_field_get(PS_CALLINC))),
+					SETG(REGN(0), VARL("sp")),
+					SETG("windowstart",
+						LOGOR(VARG("windowstart"), SHIFTL0(U32(1), VARG("windowbase"))))));
+			break;
+		}
+	}
+	return WindowCheck(ctx, PS_field_get(PS_CALLINC), body);
 }
 
 static RzAnalysisLiftedILOp op_esync(XtensaContext *ctx) {
@@ -775,31 +808,32 @@ static RzAnalysisLiftedILOp op_excw(XtensaContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp op_extui(XtensaContext *ctx) {
-	rz_return_val_if_fail(IMM(3) <= 0xf, NULL);
-	ut32 mask = (1 << (IMM(3) + 1)) - 1;
-	ut32 sa = IMM(2);
-	return SETG(REGN(0),
-		LET("at", IREG(1),
-			LOGAND(U32(mask), LET("at1", DEPOSIT32(VARLP("at"), U32(31), U32(1), U32(0)), SHIFTR0(VARLP("at1"), U32(sa))))));
+	// The last operand is the number of bits, 1 to 16
+	ut32 mask = (1U << IMM(3)) - 1;
+	return SETG(REGN(0), LOGAND(SHIFTR0(IREG(1), U32(IMM(2))), U32(mask)));
 }
 
 static RzAnalysisLiftedILOp op_extw(XtensaContext *ctx) {
 	return NOP();
 }
 
-// statusflags: I
-static RzAnalysisLiftedILOp op_float_s(XtensaContext *ctx) {
-	return SEQ3(SETL("fres", INT2F(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNA, DIV(IREG(1), U32(pow(2, -IMM(2)))))),
-		SETG(REGN(0), UNSIGNED(64, F2BV(VARL("fres")))),
-		FSR_set(FSR_I, VARL("fres")));
+/**
+ * \brief Converts an integer to a float and divides it by 2^t, which is exact
+ */
+static RzAnalysisLiftedILOp f_int_to_float(XtensaContext *ctx, RzILOpFloat *f) {
+	return SEQ3(
+		SETL("fres", f),
+		freg_set(REGN(0), FMUL(RZ_FLOAT_RMODE_RNE, VARL("fres"), F32(1.0f / (1 << IMM(2))))),
+		fsr_update(FSR_I, "fres"));
 }
 
-// statusflags: VI
+// statusflags: I
+static RzAnalysisLiftedILOp op_float_s(XtensaContext *ctx) {
+	return f_int_to_float(ctx, SINT2F_DYN_RMODE(RZ_FLOAT_IEEE754_BIN_32, fcr_rmode(), IREG(1)));
+}
+
 static RzAnalysisLiftedILOp op_floor_s(XtensaContext *ctx) {
-	return SEQ3(
-		SETL("fres", FMUL(RZ_FLOAT_RMODE_RNA, FLOATV32(IREG(1)), F32(pow(2, IMM(2))))),
-		SETG(REGN(0), F2SINT(32, RZ_FLOAT_RMODE_RNA, VARL("fres"))),
-		FSR_set(FSR_V | FSR_I, VARL("fres")));
+	return f_float_to_int(ctx, RZ_FLOAT_RMODE_RTN, false);
 }
 
 static RzAnalysisLiftedILOp op_isync(XtensaContext *ctx) {
@@ -910,24 +944,23 @@ static RzAnalysisLiftedILOp op_lsxp(XtensaContext *ctx) {
 
 // statusflags: VOUI
 static RzAnalysisLiftedILOp op_madd_s(XtensaContext *ctx) {
-	return SEQ6(
-		SETL("fr", FLOATV32(IREG(0))),
-		SETL("fs", FLOATV32(IREG(1))),
-		SETL("ft", FLOATV32(IREG(2))),
-		SETL("fres", FADD(RZ_FLOAT_RMODE_RNA, VARL("fr"), FMUL(RZ_FLOAT_RMODE_RNA, VARL("fs"), VARL("ft")))),
-		FSR_set(FSR_V | FSR_O | FSR_U | FSR_I, VARL("fres")),
-		SETG(REGN(0), UNSIGNED(64, F2BV(VARL("fres")))));
+	return SEQ3(
+		SETL("fres", f_fused_madd(ctx, fcr_rmode(), false)),
+		freg_set(REGN(0), VARL("fres")),
+		fsr_update(FSR_V | FSR_O | FSR_U | FSR_I, "fres"));
+}
+
+/// Always rounds to the nearest and sets no flags
+static RzAnalysisLiftedILOp op_maddn_s(XtensaContext *ctx) {
+	return freg_set(REGN(0), f_fused_madd(ctx, U32(RZ_FLOAT_RMODE_RNE), false));
 }
 
 // statusflags: VOUI
 static RzAnalysisLiftedILOp op_msub_s(XtensaContext *ctx) {
-	return SEQ6(
-		SETL("fr", FLOATV32(IREG(0))),
-		SETL("fs", FLOATV32(IREG(1))),
-		SETL("ft", FLOATV32(IREG(2))),
-		SETL("fres", FSUB(RZ_FLOAT_RMODE_RNA, VARL("fr"), FMUL(RZ_FLOAT_RMODE_RNA, VARL("fs"), VARL("ft")))),
-		FSR_set(FSR_V | FSR_O | FSR_U | FSR_I, VARL("fres")),
-		SETG(REGN(0), UNSIGNED(64, F2BV(VARL("fres")))));
+	return SEQ3(
+		SETL("fres", f_fused_madd(ctx, fcr_rmode(), true)),
+		freg_set(REGN(0), VARL("fres")),
+		fsr_update(FSR_V | FSR_O | FSR_U | FSR_I, "fres"));
 }
 
 static RzAnalysisLiftedILOp op_max(XtensaContext *ctx) {
@@ -983,10 +1016,9 @@ endif
 */
 static RzAnalysisLiftedILOp op_movsp(XtensaContext *ctx) {
 	return BRANCH(
-		EQ(EXTRACT32(VARG("windowstart"), SUB(VARG("windowbase"), U32(1)), U32(3)),
-			U32(0x03)),
-		NOP(),
-		SETG(REGN(0), IREG(1)));
+		OR(window_is_started(-1), OR(window_is_started(-2), window_is_started(-3))),
+		SETG(REGN(0), IREG(1)),
+		NOP());
 }
 
 static RzAnalysisLiftedILOp op_movt(XtensaContext *ctx) {
@@ -1031,68 +1063,67 @@ static RzAnalysisLiftedILOp op_movltz(XtensaContext *ctx) {
 #define HI8(x)  EXTRACT32(x, U32(8), U32(8))
 #define LO16(x) EXTRACT32(x, U32(0), U32(16))
 #define HI16(x) EXTRACT32(x, U32(16), U32(16))
-#define LO32(x) EXTRACT64(x, U32(0), U32(32))
-#define HI32(x) EXTRACT64(x, U32(32), U32(32))
 
+/**
+ * \brief The halves of the operands of a MAC16 instruction
+ *
+ * Bit 0 is set for the high half of the first operand, bit 1 for that of the second.
+ */
 static ut8 RRR_half(XtensaContext *ctx) {
 	rz_warn_if_fail(FORMAT == XTENSA_INSN_FORM_RRR);
 	return ctx->insn->bytes[2] & 0x3;
 }
 
+/**
+ * \brief The product of a MAC16 instruction, which has 64 bits
+ * \param a, b Numbers of the operands
+ */
+static RzILOpPure *mac16_product(XtensaContext *ctx, unsigned a, unsigned b, bool is_unsigned) {
+	ut8 half = RRR_half(ctx);
+	RzILOpPure *x = UNSIGNED(16, half & 0x1 ? HI16(IREG(a)) : IREG(a));
+	RzILOpPure *y = UNSIGNED(16, half & 0x2 ? HI16(IREG(b)) : IREG(b));
+	return is_unsigned ? MUL(V64(x), V64(y)) : MUL(SIGNED(64, x), SIGNED(64, y));
+}
+
+/**
+ * \brief Sets the accumulator, which has 40 bits
+ *
+ * acchi has the upper 8 bits, and like RSR.ACCHI their sign in the others.
+ */
 static RzAnalysisLiftedILOp ACC_set(RzILOpPure *v) {
 	return SEQ3(
 		SETL("acc", v),
-		SETG("acclo", UNSIGNED(32, LO32(VARL("acc")))),
-		SETG("acchi", UNSIGNED(32, HI32(VARL("acc")))));
+		SETG("acclo", UNSIGNED(32, VARL("acc"))),
+		SETG("acchi", SIGNED(32, UNSIGNED(8, SHIFTR0(VARL("acc"), U32(32))))));
 }
 
-static RzILOpPure *ACC_val() {
+static RzILOpPure *ACC_val(void) {
 	return APPEND(VARG("acchi"), VARG("acclo"));
 }
 
 static RzAnalysisLiftedILOp op_mul_aa(XtensaContext *ctx) {
-	ut8 half = RRR_half(ctx);
-	return SEQ3(
-		SETG("m1", half & 0x1 ? HI16(IREG(0)) : LO16(IREG(0))),
-		SETG("m2", half & 0x2 ? HI16(IREG(1)) : LO16(IREG(1))),
-		ACC_set(LET("sm1", SEXTRACT64(VARG("m1"), U32(0), U32(16)),
-			LET("sm2", SEXTRACT64(VARG("m2"), U32(0), U32(16)),
-				MUL(VARLP("sm1"), VARLP("sm2"))))));
-}
-
-static RzAnalysisLiftedILOp f_mula__(XtensaContext *ctx, RzILOpPure *r0, RzILOpPure *r1) {
-	ut8 half = RRR_half(ctx);
-	return SEQ4(
-		SETG("m1", half & 0x1 ? HI16(r0) : LO16(r0)),
-		SETG("m2", half & 0x2 ? HI16(r1) : LO16(r1)),
-		SETL("acc", ACC_val()),
-		ACC_set(LET("sm1", SEXTRACT64(VARG("m1"), U32(0), U32(16)),
-			LET("sm2", SEXTRACT64(VARG("m2"), U32(0), U32(16)),
-				ADD(VARL("acc"), MUL(VARLP("sm1"), VARLP("sm2")))))));
+	return ACC_set(mac16_product(ctx, 0, 1, false));
 }
 
 static RzAnalysisLiftedILOp op_mula_aa(XtensaContext *ctx) {
-	return f_mula__(ctx, IREG(0), IREG(1));
+	return ACC_set(ADD(ACC_val(), mac16_product(ctx, 0, 1, false)));
 }
 
 static RzAnalysisLiftedILOp op_mula_da_lddec(XtensaContext *ctx) {
-	return SEQ2(f_mula__(ctx, IREG(2), IREG(3)),
+	return SEQ2(
+		ACC_set(ADD(ACC_val(), mac16_product(ctx, 2, 3, false))),
 		op_lddec(ctx));
 }
 
 static RzAnalysisLiftedILOp op_mula_da_ldinc(XtensaContext *ctx) {
-	return SEQ2(f_mula__(ctx, IREG(2), IREG(3)),
+	return SEQ2(
+		ACC_set(ADD(ACC_val(), mac16_product(ctx, 2, 3, false))),
 		op_ldinc(ctx));
 }
 
 // statusflags: VOUI
 static RzAnalysisLiftedILOp op_mul_s(XtensaContext *ctx) {
-	return SEQ5(
-		SETL("frs", FLOATV32(IREG(1))),
-		SETL("frt", FLOATV32(IREG(2))),
-		SETL("fres", FMUL(RZ_FLOAT_RMODE_RNA, VARL("frs"), VARL("frt"))),
-		FSR_set(FSR_V | FSR_O | FSR_U | FSR_I, VARL("fres")),
-		SETG(REGN(0), UNSIGNED(64, F2BV(VARL("fres")))));
+	return f_float_op2(ctx, rz_il_op_new_fmul_dyn_rmode, FSR_V | FSR_O | FSR_U | FSR_I);
 }
 
 static RzAnalysisLiftedILOp op_mul16s(XtensaContext *ctx) {
@@ -1116,25 +1147,14 @@ static RzAnalysisLiftedILOp op_mull(XtensaContext *ctx) {
 		SETG(REGN(0), UNSIGNED(32, MUL(VARL("ars"), VARL("art")))));
 }
 
-static RzAnalysisLiftedILOp f_muls__(XtensaContext *ctx, RzILOpPure *r0, RzILOpPure *r1) {
-	ut8 half = RRR_half(ctx);
-	return SEQ4(
-		SETG("m1", half & 0x1 ? HI16(r0) : LO16(r0)),
-		SETG("m2", half & 0x2 ? HI16(r1) : LO16(r1)),
-		SETL("acc", ACC_val()),
-		ACC_set(LET("sm1", SEXTRACT64(VARG("m1"), U32(0), U32(16)),
-			LET("sm2", SEXTRACT64(VARG("m2"), U32(0), U32(16)),
-				SUB(VARL("acc"), MUL(VARLP("sm1"), VARLP("sm2")))))));
-}
-
 static RzAnalysisLiftedILOp op_muls_aa(XtensaContext *ctx) {
-	return f_muls__(ctx, IREG(0), IREG(1));
+	return ACC_set(SUB(ACC_val(), mac16_product(ctx, 0, 1, false)));
 }
 
 static RzAnalysisLiftedILOp op_mulsh(XtensaContext *ctx) {
 	return SEQ4(
-		SETL("ars", SEXTRACT64(IREG(1), U32(0), U32(32))),
-		SETL("art", SEXTRACT64(IREG(2), U32(0), U32(32))),
+		SETL("ars", SIGNED(64, IREG(1))),
+		SETL("art", SIGNED(64, IREG(2))),
 		SETL("tp", MUL(VARL("ars"), VARL("art"))),
 		SETG(REGN(0), UNSIGNED(32, SHIFTR0(VARL("tp"), U32(32)))));
 }
@@ -1152,100 +1172,95 @@ static RzAnalysisLiftedILOp op_neg(XtensaContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp op_neg_s(XtensaContext *ctx) {
-	return SETG(REGN(0), UNSIGNED(64, F2BV(FNEG(FLOATV32(IREG(1))))));
+	return freg_set(REGN(0), FNEG(FREG(1)));
 }
 
-#define BV2BOOL(N, BV) (ITE(EQ(BV, UN(N, 0)), IL_FALSE, IL_TRUE))
-
 static RzAnalysisLiftedILOp op_nexp01_s(XtensaContext *ctx) {
-	return SEQ5(
-		SETL("rs", IREG(1)),
-		SETL("frs", FLOATV32(VARL("rs"))),
-		SETL("frs64", FCONVERT(RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNA, VARL("frs"))),
-		SETL("rs31", SHIFTL0(BOOL_TO_BV(INV(BV2BOOL(64, EXTRACT64(VARL("rs"), U32(31), U32(1)))), 64), U32(31))),
+	return SEQ3(
+		f_narrow_exponent(ctx),
+		SETL("rs31", LOGXOR(LOGAND(VARL("fs"), U32(1U << 31)), U32(1U << 31))),
 		SETG(REGN(0),
-			ITE(EQ(EXTRACT64(VARL("rs"), U32(23), U32(8)), U64(0xff)),
-				LOGOR(EXTRACT64(VARL("rs"), U32(0), U32(23)),
-					LOGOR(U64(0x7f << 23),
-						VARL("rs31"))),
-				ITE(EQ(EXTRACT64(VARL("rs"), U32(0), U32(31)), U64(0)),
-					LOGOR(U64(1 << 30), VARL("rs31")),
-					// FIXME: LOG2?
-					LET("N", FDIV(RZ_FLOAT_RMODE_RNA, FABS(VARL("frs64")), F64(2.)),
-						F2BV(FNEG(FDIV(RZ_FLOAT_RMODE_RNA, VARL("frs64"), FPOW(RZ_FLOAT_RMODE_RNA, F64(4.), VARLP("N"))))))))));
+			UNSIGNED(64,
+				LOGOR(VARL("rs31"),
+					LOGOR(SHIFTL0(SUB(U32(128), VARL("odd")), U32(23)),
+						EXTRACT32(VARL("fs"), U32(0), U32(23)))))));
 }
 
 static RzAnalysisLiftedILOp op_nop(XtensaContext *ctx) {
 	return NOP();
 }
 
-static RzAnalysisLiftedILOp op_nsa(XtensaContext *ctx) {
-	RzILOpPure *res01 =
+/**
+ * \brief The number of leading zeros of the local variable "ars"
+ */
+static RzILOpPure *f_leading_zeros(void) {
+	RzILOpPure *bits =
 		LET("t1", ITE(VARLP("b2"), LO4(VARLP("t2")), HI4(VARLP("t2"))),
-			LET("b1", EQ(VARL("sign"), EXTRACT32(VARLP("t1"), U32(2), U32(2))),
-				LET("b0", ITE(VARLP("b1"), EQ(EXTRACT32(VARLP("t1"), U32(0), U32(1)), VARL("sign")), EQ(EXTRACT32(VARLP("t1"), U32(3), U32(1)), VARL("sign"))),
-					SUB(LOGOR(
-						    SHIFTL0(BOOL_TO_BV(VARLP("b4"), 32), U32(4)),
-						    LOGOR(SHIFTL0(BOOL_TO_BV(VARLP("b3"), 32), U32(3)),
-							    LOGOR(SHIFTL0(BOOL_TO_BV(VARLP("b2"), 32), U32(2)),
-								    LOGOR(SHIFTL0(BOOL_TO_BV(VARLP("b1"), 32), U32(1)),
-									    BOOL_TO_BV(VARLP("b0"), 32))))),
-						U32(1)))));
-	RzILOpPure *res03 =
-		ITE(EQ(VARL("sign"), EXTRACT32(VARL("ars"), U32(0), U32(31))), U32(31),
-			LET("b4", EQ(VARL("sign"), EXTRACT32(VARL("ars"), U32(16), U32(15))),
-				LET("t3", ITE(VARLP("b4"), LO16(VARL("ars")), HI16(VARL("ars"))),
-					LET("b3", EQ(VARL("sign"), EXTRACT32(VARLP("t3"), U32(8), U32(8))),
-						LET("t2", ITE(VARLP("b3"), LO8(VARLP("t3")), HI8(VARLP("t3"))),
-							LET("b2", EQ(VARL("sign"), EXTRACT32(VARLP("t2"), U32(4), U32(4))), res01))))));
-	return SEQ3(
-		SETL("ars", IREG(1)),
-		SETL("sign", EXTRACT32(VARL("ars"), U32(31), U32(1))),
-		SETG(REGN(0), res03));
+			LET("b1", IS_ZERO(EXTRACT32(VARLP("t1"), U32(2), U32(2))),
+				LET("b0", IS_ZERO(ITE(VARLP("b1"), EXTRACT32(VARLP("t1"), U32(1), U32(1)), EXTRACT32(VARLP("t1"), U32(3), U32(1)))),
+					LOGOR(SHIFTL0(B2U32(VARLP("b4")), U32(4)),
+						LOGOR(SHIFTL0(B2U32(VARLP("b3")), U32(3)),
+							LOGOR(SHIFTL0(B2U32(VARLP("b2")), U32(2)),
+								LOGOR(SHIFTL0(B2U32(VARLP("b1")), U32(1)),
+									B2U32(VARLP("b0")))))))));
+	return ITE(IS_ZERO(VARL("ars")), U32(32),
+		LET("b4", IS_ZERO(HI16(VARL("ars"))),
+			LET("t3", ITE(VARLP("b4"), LO16(VARL("ars")), HI16(VARL("ars"))),
+				LET("b3", IS_ZERO(HI8(VARLP("t3"))),
+					LET("t2", ITE(VARLP("b3"), LO8(VARLP("t3")), HI8(VARLP("t3"))),
+						LET("b2", IS_ZERO(HI4(VARLP("t2"))),
+							bits))))));
+}
+
+static RzAnalysisLiftedILOp op_nsa(XtensaContext *ctx) {
+	// The bits which are equal to the sign become leading zeros, and the sign itself is one of them
+	return SEQ2(
+		SETL("ars", LOGXOR(IREG(1), SHIFTRA(IREG(1), U32(31)))),
+		SETG(REGN(0), SUB(f_leading_zeros(), U32(1))));
 }
 
 static RzAnalysisLiftedILOp op_nsau(XtensaContext *ctx) {
-	RzILOpPure *res01 =
-		LET("t1", ITE(VARLP("b2"), LO4(VARLP("t2")), HI4(VARLP("t2"))),
-			LET("b1", EQ(VARL("sign"), EXTRACT32(VARLP("t1"), U32(2), U32(2))),
-				LET("b0", ITE(VARLP("b1"), EQ(EXTRACT32(VARLP("t1"), U32(0), U32(1)), VARL("sign")), EQ(EXTRACT32(VARLP("t1"), U32(3), U32(1)), VARL("sign"))),
-					LOGOR(SHIFTL0(BOOL_TO_BV(VARLP("b4"), 32), U32(4)),
-						LOGOR(SHIFTL0(BOOL_TO_BV(VARLP("b3"), 32), U32(3)),
-							LOGOR(SHIFTL0(BOOL_TO_BV(VARLP("b2"), 32), U32(2)),
-								LOGOR(SHIFTL0(BOOL_TO_BV(VARLP("b1"), 32), U32(1)),
-									BOOL_TO_BV(VARLP("b0"), 32))))))));
-	RzILOpPure *res03 = ITE(EQ(VARL("sign"), VARL("ars")), U32(32),
-		LET("b4", EQ(VARL("sign"), EXTRACT32(VARL("ars"), U32(16), U32(16))),
-			LET("t3", ITE(VARLP("b4"), LO16(VARL("ars")), HI16(VARL("ars"))),
-				LET("b3", EQ(VARL("sign"), EXTRACT32(VARLP("t3"), U32(8), U32(8))),
-					LET("t2", ITE(VARLP("b3"), LO8(VARLP("t3")), HI8(VARLP("t3"))),
-						LET("b2", EQ(VARL("sign"), EXTRACT32(VARLP("t2"), U32(4), U32(4))),
-							res01))))));
-	return SEQ3(
+	return SEQ2(
 		SETL("ars", IREG(1)),
-		SETL("sign", U32(0)),
-		SETG(REGN(0), res03));
+		SETG(REGN(0), f_leading_zeros()));
 }
 
-static RzAnalysisLiftedILOp f_bool_op2(XtensaContext *ctx, fn_op2 f) {
-	return SEQ2(
-		SETG(REGN(0), f(FLOATV32(IREG(1)), FLOATV32(IREG(2)))),
-		FSR_field_set(FSR_V, B2U32(OR(IS_FNAN(FLOATV32(IREG(1))), IS_FNAN(FLOATV32(IREG(2)))))));
+/// Whether the local variable \p name, a float, is a signaling NaN
+static RzILOpBool *is_snan(const char *name) {
+	return AND(IS_FNAN(VARL(name)), IS_ZERO(LOGAND(F2BV(VARL(name)), U32(1 << 22))));
+}
+
+/**
+ * \param f The result for other operands, false if NULL
+ * \param unordered The result if one of the operands is a NaN
+ * \param quiet Whether only signaling NaNs are invalid
+ */
+static RzAnalysisLiftedILOp f_float_compare(XtensaContext *ctx, fn_op2 f, bool unordered, bool quiet) {
+	return SEQ5(
+		SETL("fs", FREG(1)),
+		SETL("ft", FREG(2)),
+		SETL("un", OR(IS_FNAN(VARL("fs")), IS_FNAN(VARL("ft")))),
+		SETG(REGN(0),
+			ITE(VARL("un"), unordered ? IL_TRUE : IL_FALSE,
+				f ? f(VARL("fs"), VARL("ft")) : IL_FALSE)),
+		SETG("fsr",
+			LOGOR(VARG("fsr"),
+				ITE(quiet ? OR(is_snan("fs"), is_snan("ft")) : VARL("un"), U32(FSR_V), U32(0)))));
 }
 
 // statusflags: V
 static RzAnalysisLiftedILOp op_oeq_s(XtensaContext *ctx) {
-	return f_bool_op2(ctx, rz_il_op_new_feq);
+	return f_float_compare(ctx, rz_il_op_new_feq, false, true);
 }
 
 // statusflags: V
 static RzAnalysisLiftedILOp op_ole_s(XtensaContext *ctx) {
-	return f_bool_op2(ctx, rz_il_op_new_fle);
+	return f_float_compare(ctx, rz_il_op_new_fle, false, false);
 }
 
 // statusflags: V
 static RzAnalysisLiftedILOp op_olt_s(XtensaContext *ctx) {
-	return f_bool_op2(ctx, rz_il_op_new_flt);
+	return f_float_compare(ctx, rz_il_op_new_flt, false, false);
 }
 
 static RzAnalysisLiftedILOp op_or(XtensaContext *ctx) {
@@ -1273,8 +1288,12 @@ static RzAnalysisLiftedILOp op_recip0_s(XtensaContext *ctx) {
 	return NOP();
 }
 
+/// The remainder has the sign of the dividend
 static RzAnalysisLiftedILOp op_rems(XtensaContext *ctx) {
-	return SETG(REGN(0), SMOD(IREG(1), IREG(2)));
+	return SEQ3(
+		SETL("ars", IREG(1)),
+		SETL("art", IREG(2)),
+		SETG(REGN(0), SUB(VARL("ars"), MUL(SDIV(VARL("ars"), VARL("art")), VARL("art")))));
 }
 
 static RzAnalysisLiftedILOp op_remu(XtensaContext *ctx) {
@@ -1313,41 +1332,35 @@ else
     endif
 */
 static RzAnalysisLiftedILOp op_retw(XtensaContext *ctx) {
+	RzILOpBool *undefined = OR(IS_ZERO(VARL("n")),
+		OR(AND(NON_ZERO(VARL("m")), NE(VARL("m"), VARL("n"))), window_is_disabled()));
+	RzILOpEffect *underflow = SEQ4(
+		PS_field_set(PS_EXCM, U32(1)),
+		SETG("epc1", U32(PC)),
+		PS_field_set(PS_OWB, VARL("owb")),
+		SETL("nextPC",
+			ITE(EQ(VARL("n"), U32(1)), VARG("windowunderflow4"),
+				ITE(EQ(VARL("n"), U32(2)), VARG("windowunderflow8"),
+					VARG("windowunderflow12")))));
+	// windowbase has its new value when the window of the caller is checked
+	RzILOpEffect *ret = SEQ4(
+		SETG("windowbase", SUB(VARG("windowbase"), VARL("n"))),
+		BRANCH(window_is_started(0),
+			SETG("windowstart", LOGAND(VARG("windowstart"), LOGNOT(SHIFTL0(U32(1), VARL("owb"))))),
+			underflow),
+		PS_field_set(PS_CALLINC, VARL("n")),
+		JMP(VARL("nextPC")));
 	return SEQ5(
 		SETL("n", EXTRACT32(VARG("a0"), U32(30), U32(2))),
 		SETL("nextPC", LOGOR(U32(PC & (0x3U << 30)), LOGAND(VARG("a0"), U32(0x3fffffff)))),
 		SETL("owb", VARG("windowbase")),
 		SETL("m",
-			ITE(EQ(
-				    EXTRACT32(VARG("windowstart"), SUB(VARG("windowbase"), U32(1)), U32(1)),
-				    U32(1)),
-				U32(1),
-				ITE(EQ(EXTRACT32(VARG("windowstart"), SUB(VARG("windowbase"), U32(2)), U32(1)),
-					    U32(1)),
-					U32(2),
-					ITE(EQ(EXTRACT32(VARG("windowstart"), SUB(VARG("windowbase"), U32(3)), U32(1)),
-						    U32(1)),
-						U32(3),
+			ITE(window_is_started(-1), U32(1),
+				ITE(window_is_started(-2), U32(2),
+					ITE(window_is_started(-3), U32(3),
 						U32(0))))),
-		BRANCH(OR(AND(NE(VARL("m"), U32(0)), NE(VARL("m"), VARL("n"))),
-			       OR(EQ(PS_field_get(PS_WOE), U32(0)),
-				       EQ(PS_field_get(PS_EXCM), U32(1)))),
-			// Undefined operation, may raise illegal instruction exception
-			NOP(),
-			SEQ4(
-				BRANCH(NE(SUB(VARG("windowstart"), LOGOR(U32(2), VARL("n"))), U32(0)),
-					SETG("windowstart", U32(0)),
-					SEQ4(
-						PS_field_set(PS_EXCM, U32(1)),
-						SETG("epc1", U32(PC)),
-						PS_field_set(PS_OWB, VARL("owb")),
-						SETL("nextPC",
-							ITE(EQ(VARL("n"), U32(1)), VARG("windowunderflow4"),
-								ITE(EQ(VARL("n"), U32(2)), VARG("windowunderflow8"),
-									VARG("windowunderflow12")))))),
-				SETG("windowbase", SUB(VARG("windowbase"), LOGOR(U32(2), VARL("n")))),
-				PS_field_set(PS_CALLINC, VARL("n")),
-				JMP(VARL("nextPC")))));
+		// Undefined operation, may raise illegal instruction exception
+		BRANCH(undefined, NOP(), ret));
 }
 
 static RzAnalysisLiftedILOp op_rfde(XtensaContext *ctx) {
@@ -1401,17 +1414,16 @@ static RzAnalysisLiftedILOp op_rfwu(XtensaContext *ctx) {
  * ROTW is a privileged instruction.
  */
 static RzAnalysisLiftedILOp op_rotw(XtensaContext *ctx) {
-	// WindowBase ¬ WindowBase + imm4
-	return SEQ2(
-		SETL("wb", ADD(VARG("windowbase"), U32(IMM(0)))),
-		SETG("windowbase", VARL("wb")));
+	// WindowBase ¬ WindowBase + imm4, which is signed
+	st32 imm4 = IMM(0) & 0x7;
+	if (IMM(0) & 0x8) {
+		imm4 -= 0x8;
+	}
+	return SETG("windowbase", ADD(VARG("windowbase"), S32(imm4)));
 }
 
-// statusflags: VI
 static RzAnalysisLiftedILOp op_round_s(XtensaContext *ctx) {
-	return SEQ3(SETL("fres", FROUND(RZ_FLOAT_RMODE_RNA, FMUL(RZ_FLOAT_RMODE_RNA, FLOATV32(IREG(1)), F32(pow(2, IMM(2)))))),
-		SETG(REGN(0), F2BV(VARL("fres"))),
-		FSR_set(FSR_V | FSR_V, VARL("fres")));
+	return f_float_to_int(ctx, RZ_FLOAT_RMODE_RNE, false);
 }
 
 static RzAnalysisLiftedILOp op_rsil(XtensaContext *ctx) {
@@ -1512,16 +1524,21 @@ static RzAnalysisLiftedILOp op_s8i(XtensaContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp op_sext(XtensaContext *ctx) {
-	return SETG(REGN(0), SEXTRACT32(IREG(1), U32(0), U32(IMM(2))));
+	// The last operand is the position of the sign bit
+	return SETG(REGN(0), SEXTRACT32(IREG(1), U32(0), U32(IMM(2) + 1)));
 }
 
 static RzAnalysisLiftedILOp op_simcall(XtensaContext *ctx) {
 	return NOP();
 }
 
+/// SAR has 6 bits, 32 is a valid shift amount
+#define SAR_val EXTRACT32(VARG("sar"), U32(0), U32(6))
+
 static RzAnalysisLiftedILOp op_sll(XtensaContext *ctx) {
+	// SAR is 32 minus the number of bits
 	return SEQ2(
-		SETL("sa", EXTRACT32(VARG("sar"), U32(0), U32(5))),
+		SETL("sa", SUB(U32(32), SAR_val)),
 		SETG(REGN(0), SHIFTL0(IREG(1), VARL("sa"))));
 }
 
@@ -1538,7 +1555,7 @@ static RzAnalysisLiftedILOp op_sqrt0_s(XtensaContext *ctx) {
 
 static RzAnalysisLiftedILOp op_sra(XtensaContext *ctx) {
 	return SEQ2(
-		SETL("sa", EXTRACT32(VARG("sar"), U32(0), U32(5))),
+		SETL("sa", SAR_val),
 		SETG(REGN(0), SHIFTRA(IREG(1), VARL("sa"))));
 }
 
@@ -1550,13 +1567,13 @@ static RzAnalysisLiftedILOp op_srai(XtensaContext *ctx) {
 
 static RzAnalysisLiftedILOp op_src(XtensaContext *ctx) {
 	return SEQ2(
-		SETL("sa", EXTRACT32(VARG("sar"), U32(0), U32(5))),
+		SETL("sa", SAR_val),
 		SETG(REGN(0), UNSIGNED(32, SHIFTR0(APPEND(IREG(1), IREG(2)), VARL("sa")))));
 }
 
 static RzAnalysisLiftedILOp op_srl(XtensaContext *ctx) {
 	return SEQ2(
-		SETL("sa", EXTRACT32(VARG("sar"), U32(0), U32(5))),
+		SETL("sa", SAR_val),
 		SETG(REGN(0), SHIFTR0(IREG(1), VARL("sa"))));
 }
 
@@ -1583,8 +1600,8 @@ static RzAnalysisLiftedILOp op_ssi(XtensaContext *ctx) {
 static RzAnalysisLiftedILOp op_ssip(XtensaContext *ctx) {
 	return SEQ3(
 		SETL("vAddr", IREG(1)),
-		STOREW(VARL("vAddr"), IREG(0)),
-		SETG(REGN(1), U32(IMM(2))));
+		STOREW(VARL("vAddr"), V32(IREG(0))),
+		SETG(REGN(1), ADD(VARL("vAddr"), U32(IMM(2)))));
 }
 
 static RzAnalysisLiftedILOp op_ssl(XtensaContext *ctx) {
@@ -1630,64 +1647,48 @@ static RzAnalysisLiftedILOp op_subx8(XtensaContext *ctx) {
 
 // statusflags: VOI
 static RzAnalysisLiftedILOp op_sub_s(XtensaContext *ctx) {
-	return SEQ3(SETL("fres", FSUB(RZ_FLOAT_RMODE_RNA, FLOATV32(IREG(1)), FLOATV32(IREG(2)))),
-		SETG(REGN(0), UNSIGNED(64, F2BV(VARL("fres")))),
-		FSR_set(FSR_V | FSR_O | FSR_I, VARL("fres")));
+	return f_float_op2(ctx, rz_il_op_new_fsub_dyn_rmode, FSR_V | FSR_O | FSR_I);
 }
 
 static RzAnalysisLiftedILOp op_syscall(XtensaContext *ctx) {
 	return NOP();
 }
 
-// statusflags: VI
 static RzAnalysisLiftedILOp op_trunc_s(XtensaContext *ctx) {
-	return SEQ3(SETL("fres", FMUL(RZ_FLOAT_RMODE_RNA, FLOATV32(IREG(1)), F32(pow(2, IMM(2))))),
-		SETG(REGN(0), F2SINT(32, RZ_FLOAT_RMODE_RNA, VARL("fres"))),
-		FSR_set(FSR_V | FSR_I, VARL("fres")));
+	return f_float_to_int(ctx, RZ_FLOAT_RMODE_RTZ, false);
 }
 
 // statusflags: V
 static RzAnalysisLiftedILOp op_ueq_s(XtensaContext *ctx) {
-	return f_bool_op2(ctx, rz_il_op_new_feq);
+	return f_float_compare(ctx, rz_il_op_new_feq, true, true);
 }
 
 // statusflags: I
 static RzAnalysisLiftedILOp op_ufloat_s(XtensaContext *ctx) {
-	return SEQ3(
-		SETL("fs", FMUL(RZ_FLOAT_RMODE_RNA, INT2F(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNA, IREG(1)), F32(pow(2, -IMM(IMM(2)))))),
-		SETG(REGN(0), UNSIGNED(64, F2BV(VARL("fs")))),
-		FSR_set(FSR_I, VARL("fs")));
+	return f_int_to_float(ctx, INT2F_DYN_RMODE(RZ_FLOAT_IEEE754_BIN_32, fcr_rmode(), IREG(1)));
 }
 
 // statusflags: V
 static RzAnalysisLiftedILOp op_ule_s(XtensaContext *ctx) {
-	return f_bool_op2(ctx, rz_il_op_new_fle);
+	return f_float_compare(ctx, rz_il_op_new_fle, true, true);
 }
 
 // statusflags: V
 static RzAnalysisLiftedILOp op_ult_s(XtensaContext *ctx) {
-	return f_bool_op2(ctx, rz_il_op_new_flt);
+	return f_float_compare(ctx, rz_il_op_new_flt, true, true);
 }
 
 static RzAnalysisLiftedILOp op_umul_aa(XtensaContext *ctx) {
-	ut8 half = RRR_half(ctx);
-	return SEQ3(
-		SETG("m1", half & 0x1 ? HI16(IREG(0)) : LO16(IREG(0))),
-		SETG("m2", half & 0x2 ? HI16(IREG(1)) : LO16(IREG(1))),
-		ACC_set(MUL(V64(VARG("m1")), V64(VARG("m2")))));
+	return ACC_set(mac16_product(ctx, 0, 1, true));
 }
 
 // statusflags: V
 static RzAnalysisLiftedILOp op_un_s(XtensaContext *ctx) {
-	return SEQ2(SETG(REGN(0), OR(IS_FNAN(FLOATV32(IREG(1))), IS_FNAN(FLOATV32(IREG(2))))),
-		FSR_field_set(FSR_V, B2U32(OR(IS_FNAN(FLOATV32(IREG(1))), IS_FNAN(FLOATV32(IREG(2)))))));
+	return f_float_compare(ctx, NULL, true, true);
 }
 
-// statusflags: VI
 static RzAnalysisLiftedILOp op_utrunc_s(XtensaContext *ctx) {
-	return SEQ3(SETL("fres", FMUL(RZ_FLOAT_RMODE_RNA, FLOATV32(IREG(1)), F32(pow(2, IMM(2))))),
-		SETG(REGN(0), F2INT(32, RZ_FLOAT_RMODE_RNA, VARL("fres"))),
-		FSR_set(FSR_V | FSR_I, VARL("fres")));
+	return f_float_to_int(ctx, RZ_FLOAT_RMODE_RTZ, true);
 }
 
 // TODO: interrupt
@@ -1714,7 +1715,11 @@ static RzAnalysisLiftedILOp op_witlb(XtensaContext *ctx) {
 }
 
 static RzAnalysisLiftedILOp op_wsr(XtensaContext *ctx) {
-	return SETG(REGN(0), IREG(1));
+	if (ctx->insn->detail->xtensa.op_count < 2) {
+		// Capstone has no operands for intset
+		return NULL;
+	}
+	return SETG(REGN(1), IREG(0));
 }
 
 #define WUR_IMPL(S) \
@@ -1870,7 +1875,7 @@ static const fn_analyze_op_il fn_tbl[] = {
 	[XTENSA_INS_LSX] = op_lsx,
 	[XTENSA_INS_LSXP] = op_lsxp,
 	[XTENSA_INS_MADD_S] = op_madd_s,
-	[XTENSA_INS_MADDN_S] = op_madd_s,
+	[XTENSA_INS_MADDN_S] = op_maddn_s,
 	[XTENSA_INS_MAX] = op_max,
 	[XTENSA_INS_MAXU] = op_maxu,
 	[XTENSA_INS_MEMW] = op_memw,
@@ -1879,6 +1884,7 @@ static const fn_analyze_op_il fn_tbl[] = {
 	[XTENSA_INS_MKDADJ_S] = op_mkdadj_s,
 	[XTENSA_INS_MKSADJ_S] = op_mksadj_s,
 	[XTENSA_INS_MOV_N] = op_mov,
+	[XTENSA_INS_MOV_S] = op_mov,
 	[XTENSA_INS_MOVEQZ] = op_moveqz,
 	[XTENSA_INS_MOVEQZ_S] = op_moveqz,
 	[XTENSA_INS_MOVF] = op_movf,
@@ -1903,6 +1909,10 @@ static const fn_analyze_op_il fn_tbl[] = {
 	[XTENSA_INS_MUL_AD_LH] = op_mul_aa,
 	[XTENSA_INS_MUL_AD_HL] = op_mul_aa,
 	[XTENSA_INS_MUL_AD_HH] = op_mul_aa,
+	[XTENSA_INS_MUL_DA_LL] = op_mul_aa,
+	[XTENSA_INS_MUL_DA_LH] = op_mul_aa,
+	[XTENSA_INS_MUL_DA_HL] = op_mul_aa,
+	[XTENSA_INS_MUL_DA_HH] = op_mul_aa,
 	[XTENSA_INS_MUL_DD_LL] = op_mul_aa,
 	[XTENSA_INS_MUL_DD_LH] = op_mul_aa,
 	[XTENSA_INS_MUL_DD_HL] = op_mul_aa,

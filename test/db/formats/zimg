@@ -194,7 +194,7 @@ laddr    0x00000000
 lang     C
 machine  RISC-V
 maxopsz  6
-minopsz  4
+minopsz  2
 os       linux
 cc       N/A
 pcalign  2

@@ -594,7 +594,7 @@ static bool test_m68k_coldfire_values(void) {
 		rz_analysis_op_fini(&op);
 	}
 	mu_assert_true(m68k_decode(core, &op, "40e746fc24d2"), "STRLDSR");
-	mu_assert_eq(op.stackptr, -4, "STRLDSR stack delta");
+	mu_assert_eq(op.stackptr, 4, "STRLDSR stack delta");
 	mu_assert_notnull(op.src[0], "STRLDSR immediate");
 	mu_assert_eq(op.src[0]->imm, 0x24d2, "STRLDSR new SR");
 	mu_assert_true(m68k_value_reg(op.src[1], "sr", RZ_ANALYSIS_ACC_R), "STRLDSR reads old SR");

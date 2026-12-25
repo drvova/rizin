@@ -15,3 +15,4 @@ adE "movf s3, t0, fcc5" 01149801 0x4
 adE "movt s3, t0, fcc0" 01019801 0x4
 adE "movt s3, t0, fcc3" 010d9801 0x4
 adE "movt s3, t0, fcc5" 01159801 0x4
+adE "movt s3, t0, fcc7" 011d9801 0x4

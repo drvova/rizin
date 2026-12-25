@@ -15,9 +15,7 @@ static int riscv_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 
 	int ret = -1;
 	cs_insn *insn;
-	cs_mode mode = (a->bits == 64) ? CS_MODE_RISCV64 : CS_MODE_RISCV32;
-	mode |= mode_from_arch_string(a->cpu);
-	mode |= resolve_features_from_list(a->features);
+	cs_mode mode = riscv_mode(a->bits, mode_from_arch_string(a->cpu) | resolve_features_from_list(a->features));
 	op->size = 4;
 	if (ctx->omode != mode) {
 		cs_close(&ctx->handle);

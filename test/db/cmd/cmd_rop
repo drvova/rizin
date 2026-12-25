@@ -4275,8 +4275,8 @@ CMDS=<<EOF
 /Rg~Gadget~?
 EOF
 EXPECT=<<EOF
-1951
-1951
+1959
+1959
 EOF
 RUN
 NAME=gadget search help examples

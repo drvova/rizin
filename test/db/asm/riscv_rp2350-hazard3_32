@@ -1,0 +1,5 @@
+# RV32IMAC, the encodings of c.fsdsp belong to Zcmp
+d "cm.push {ra, s0-s5}, -0x20" a2b8
+d "cm.popret {ra, s0-s5}, 0x20" a2be
+d "sh1add a0, a1, a2" 33a5c520
+d "invalid" 0021

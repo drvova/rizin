@@ -133,11 +133,9 @@ static void esil_store_imm(XtensaContext *ctx, RzAnalysisOp *op) { // example: s
 	//          =[x] // write data
 
 	ut8 data_size =
-		opcode == XTENSA_INS_S32I ? 4 // s32cli
-		//		: opcode == 36  ? 4 // s32i.n
-		//		: opcode == 100 ? 4 // s32i
-		: opcode == XTENSA_INS_S16I ? 2 // s16i
-					    : 1; // opcode == 101 ? 1 : 1; // s8i
+		opcode == XTENSA_INS_S32I || opcode == XTENSA_INS_S32I_N ? 4 // s32i, s32i.n
+		: opcode == XTENSA_INS_S16I                              ? 2 // s16i
+									 : 1; // opcode == 101 ? 1 : 1; // s8i
 
 	rz_strbuf_appendf(
 		&op->esil,
@@ -154,6 +152,24 @@ static void esil_store_imm(XtensaContext *ctx, RzAnalysisOp *op) { // example: s
 		MEM(1)->disp,
 		// size
 		data_size);
+}
+
+/**
+ * \brief s32c1i stores only if the memory contains scompare1; the register gets the old value in any case
+ */
+static void esil_compare_and_swap(XtensaContext *ctx, RzAnalysisOp *op) {
+	const char *base = cs_reg_name(ctx->handle, MEM(1)->base);
+	rz_strbuf_appendf(
+		&op->esil,
+		"0x%x" CM "%s" CM "+" CM "[4]" CM
+		"DUP" CM "scompare1" CM "==,$z" CM
+		"?{" CM
+		"%s" CM "0x%x" CM "%s" CM "+" CM "=[4]" CM
+		"}" CM
+		"%s" CM "=",
+		MEM(1)->disp, base,
+		REGN(0), MEM(1)->disp, base,
+		REGN(0));
 }
 
 static void esil_move_imm(XtensaContext *ctx, RzAnalysisOp *op) {
@@ -243,6 +259,7 @@ static ut8 add_sub_shift(XtensaContext *ctx) {
 
 static bool add_sub_is_add(XtensaContext *ctx) {
 	return opcode == XTENSA_INS_ADD ||
+		opcode == XTENSA_INS_ADD_N ||
 		opcode == XTENSA_INS_ADDX2 ||
 		opcode == XTENSA_INS_ADDX4 ||
 		opcode == XTENSA_INS_ADDX8;
@@ -266,9 +283,11 @@ static void esil_add_sub(XtensaContext *ctx, RzAnalysisOp *op) {
 }
 
 static void esil_branch_compare_imm(XtensaContext *ctx, RzAnalysisOp *op) {
+	// Comparisons with a register have its size and are signed.
+	// The unsigned ones use the sum, which is a number with 64 bits.
 	const char *compare_op = "";
+	bool is_unsigned = false;
 
-	// TODO: unsigned comparisons
 	switch (opcode) {
 	case XTENSA_INS_BEQI: /* beqi */
 		compare_op = "==,$z";
@@ -277,18 +296,22 @@ static void esil_branch_compare_imm(XtensaContext *ctx, RzAnalysisOp *op) {
 		compare_op = "==,$z,!";
 		break;
 	case XTENSA_INS_BGEUI: /* bgeui */
+		is_unsigned = true;
+		// fallthrough
 	case XTENSA_INS_BGEI: /* bgei */
 		compare_op = ">=";
 		break;
 	case XTENSA_INS_BLTUI: /* bltui */
+		is_unsigned = true;
+		// fallthrough
 	case XTENSA_INS_BLTI: /* blti */
 		compare_op = "<";
 		break;
 	}
 
 	// example: beqi a4, 4, offset
-	//            a4, // push data reg
 	//            0x4, // push imm operand
+	//            a4, // push data reg
 	//            ==,
 	//            ?{,
 	//              offset,
@@ -298,14 +321,14 @@ static void esil_branch_compare_imm(XtensaContext *ctx, RzAnalysisOp *op) {
 
 	rz_strbuf_appendf(
 		&op->esil,
-		"%s" CM,
-		// data reg
-		REGN(0));
-
-	esil_push_signed_imm(&op->esil, IMM(1));
-
-	rz_strbuf_appendf(&op->esil, "%s" CM, compare_op);
-	rz_strbuf_appendf(&op->esil, "?{" CM);
+		"0x%x" CM
+		"%s%s" CM
+		"%s" CM
+		"?{" CM,
+		IMM(1),
+		REGN(0),
+		is_unsigned ? ",0,+" : "",
+		compare_op);
 
 	// ISA defines branch target as offset + 4,
 	// but at the time of ESIL evaluation
@@ -317,6 +340,8 @@ static void esil_branch_compare_imm(XtensaContext *ctx, RzAnalysisOp *op) {
 
 static void esil_branch_compare(XtensaContext *ctx, RzAnalysisOp *op) {
 	const char *compare_op = "";
+	// Converts an operand to a number with 64 bits: the signed comparison of these is that of unsigned registers
+	const char *widen = "";
 	switch (opcode) {
 	case XTENSA_INS_BEQ: /* beq */
 		compare_op = "==,$z";
@@ -324,12 +349,16 @@ static void esil_branch_compare(XtensaContext *ctx, RzAnalysisOp *op) {
 	case XTENSA_INS_BNE: /* bne */
 		compare_op = "==,$z,!";
 		break;
-	case XTENSA_INS_BGE: /* bge */
 	case XTENSA_INS_BGEU: /* bgeu */
+		widen = ",0,+";
+		// fallthrough
+	case XTENSA_INS_BGE: /* bge */
 		compare_op = ">=";
 		break;
-	case XTENSA_INS_BLT: /* blt */
 	case XTENSA_INS_BLTU: /* bltu */
+		widen = ",0,+";
+		// fallthrough
+	case XTENSA_INS_BLT: /* blt */
 		compare_op = "<";
 		break;
 	}
@@ -345,12 +374,14 @@ static void esil_branch_compare(XtensaContext *ctx, RzAnalysisOp *op) {
 
 	rz_strbuf_appendf(
 		&op->esil,
-		"%s" CM
-		"%s" CM
+		"%s%s" CM
+		"%s%s" CM
 		"%s" CM
 		"?{" CM,
 		REGN(1),
+		widen,
 		REGN(0),
+		widen,
 		compare_op);
 
 	esil_push_signed_imm(&op->esil, IMM(2) - INSN_SIZE);
@@ -404,7 +435,7 @@ static void esil_branch_compare_single(XtensaContext *ctx, RzAnalysisOp *op) {
 
 static void esil_branch_check_mask(XtensaContext *ctx, RzAnalysisOp *op) {
 	const char *compare_op = "";
-	char compare_val[4] = "0";
+	const char *compare_val = "0";
 
 	switch (opcode) {
 	case XTENSA_INS_BNALL: /* bnall */
@@ -420,11 +451,7 @@ static void esil_branch_check_mask(XtensaContext *ctx, RzAnalysisOp *op) {
 	switch (opcode) {
 	case XTENSA_INS_BNALL: /* bnall */
 	case XTENSA_INS_BALL: /* ball */
-		snprintf(
-			compare_val,
-			sizeof(compare_val),
-			"%s",
-			REGN(1));
+		compare_val = REGN(1);
 		break;
 	}
 
@@ -450,7 +477,7 @@ static void esil_branch_check_mask(XtensaContext *ctx, RzAnalysisOp *op) {
 		"?{" CM,
 		REGN(0),
 		REGN(1),
-		REGN(1),
+		compare_val,
 		compare_op);
 
 	esil_push_signed_imm(&op->esil, IMM(2) - INSN_SIZE);
@@ -489,11 +516,7 @@ static void esil_bitwise_op(XtensaContext *ctx, RzAnalysisOp *op) {
 }
 
 static void esil_branch_check_bit_imm(XtensaContext *ctx, RzAnalysisOp *op) {
-	ut8 bit_clear;
-	const char *cmp_op;
-
-	bit_clear = opcode == XTENSA_INS_BBSI;
-	cmp_op = bit_clear ? "==,$z" : "==,$z,!";
+	const char *cmp_op = opcode == XTENSA_INS_BBCI ? "==,$z" : "==,$z,!";
 
 	// example: bbsi a4, 2, offset
 	//          a4,
@@ -516,7 +539,7 @@ static void esil_branch_check_bit_imm(XtensaContext *ctx, RzAnalysisOp *op) {
 		"%s" CM
 		"?{" CM,
 		REGN(0),
-		IMM(1),
+		1U << IMM(1),
 		cmp_op);
 
 	esil_push_signed_imm(&op->esil, IMM(2) - INSN_SIZE);
@@ -529,15 +552,12 @@ static void esil_branch_check_bit_imm(XtensaContext *ctx, RzAnalysisOp *op) {
 }
 
 static void esil_branch_check_bit(XtensaContext *ctx, RzAnalysisOp *op) {
-	ut8 bit_clear;
-	const char *cmp_op;
-
-	// bbc
-	bit_clear = opcode == XTENSA_INS_BBC;
-	cmp_op = bit_clear ? "==,$z" : "==,$z,!";
+	const char *cmp_op = opcode == XTENSA_INS_BBC ? "==,$z" : "==,$z,!";
 
 	// example: bbc a4, a2, offset
+	//          31, // the lower 5 bits are the number of the bit
 	//          a2,
+	//          &,
 	//          1,
 	//          <<,
 	//          a4,
@@ -552,7 +572,9 @@ static void esil_branch_check_bit(XtensaContext *ctx, RzAnalysisOp *op) {
 
 	rz_strbuf_appendf(
 		&op->esil,
+		"31" CM
 		"%s" CM
+		"&" CM
 		"1" CM
 		"<<" CM
 		"%s" CM
@@ -574,44 +596,23 @@ static void esil_branch_check_bit(XtensaContext *ctx, RzAnalysisOp *op) {
 }
 
 static void esil_abs_neg(XtensaContext *ctx, RzAnalysisOp *op) {
-	ut8 neg;
-	neg = opcode == XTENSA_INS_NEG;
+	const char *dst = REGN(0);
+	const char *src = REGN(1);
 
-	if (!neg) {
-		rz_strbuf_appendf(
-			&op->esil,
-			"0" CM
-			"%s" CM
-			"<" CM
-			"?{" CM
-			"0" CM
-			"%s" CM
-			"-" CM
-			"}" CM
-			"0" CM
-			"%s" CM
-			">=" CM
-			"?{" CM
-			"%s" CM
-			"}" CM,
-			REGN(0),
-			REGN(0),
-			REGN(0),
-			REGN(0));
-	} else {
-		rz_strbuf_appendf(
-			&op->esil,
-			"0" CM
-			"%s" CM
-			"-" CM,
-			REGN(0));
+	if (opcode == XTENSA_INS_NEG) {
+		rz_strbuf_appendf(&op->esil, "%s" CM "0" CM "-" CM "%s" CM "=", src, dst);
+		return;
 	}
-
 	rz_strbuf_appendf(
 		&op->esil,
+		"0" CM "%s" CM "<" CM
+		"?{" CM
+		"%s" CM "0" CM "-" CM
+		"}{" CM
 		"%s" CM
-		"=" CM,
-		REGN(1));
+		"}" CM
+		"%s" CM "=",
+		src, src, src, dst);
 }
 
 static void esil_call(XtensaContext *ctx, RzAnalysisOp *op) {
@@ -621,6 +622,9 @@ static void esil_call(XtensaContext *ctx, RzAnalysisOp *op) {
 			"pc" CM
 			"a0" CM
 			"=" CM);
+		// The target is a multiple of 4
+		rz_strbuf_appendf(&op->esil, "0x%x" CM "pc" CM "=", (ut32)(ctx->insn->address + IMM(0)) & ~0x3);
+		return;
 	}
 
 	esil_push_signed_imm(&op->esil, IMM(0) - INSN_SIZE);
@@ -647,12 +651,18 @@ static void esil_callx(XtensaContext *ctx, RzAnalysisOp *op) {
 }
 
 static void esil_set_shift_amount(XtensaContext *ctx, RzAnalysisOp *op) {
+	// sar is the number of bits by which a right shift moves the 64 bits of a register pair,
+	// so a left shift by n is one to the right by 32 - n
 	rz_strbuf_appendf(
 		&op->esil,
+		"31" CM
 		"%s" CM
+		"&" CM
+		"%s"
 		"sar" CM
 		"=",
-		REGN(0));
+		REGN(0),
+		opcode == XTENSA_INS_SSL ? "32,-," : "");
 }
 
 static void esil_set_shift_amount_imm(XtensaContext *ctx, RzAnalysisOp *op) {
@@ -688,23 +698,19 @@ static void esil_shift_logic_imm(XtensaContext *ctx, RzAnalysisOp *op) {
 }
 
 static void esil_shift_logic_sar(XtensaContext *ctx, RzAnalysisOp *op) {
-	const char *shift_op = "";
-	// srl
-	if (opcode == XTENSA_INS_SRL) {
-		shift_op = ">>";
-	} else {
-		shift_op = "<<";
-	}
-
+	// sll uses the register as the upper half of the 64 bits which are shifted to the right
 	rz_strbuf_appendf(
 		&op->esil,
 		"sar" CM
+		"%s"
 		"%s" CM
-		"%s" CM
+		"%s"
+		">>" CM
 		"%s" CM
 		"=",
+		opcode == XTENSA_INS_SLL ? "32," : "",
 		REGN(1),
-		shift_op,
+		opcode == XTENSA_INS_SLL ? "<<," : "",
 		REGN(0));
 }
 
@@ -748,9 +754,9 @@ void xtensa_analyze_op_esil(XtensaContext *ctx, RzAnalysisOp *op) {
 	case XTENSA_INS_NOP: /* nop.n */
 		rz_strbuf_setf(&op->esil, "%s", "");
 		break;
-		// TODO: s32cli (s32c1i) is conditional (CAS)
-		// should it be handled here?
 	case XTENSA_INS_S32C1I:
+		esil_compare_and_swap(ctx, op);
+		break;
 	case XTENSA_INS_S32I_N:
 	case XTENSA_INS_S32I: /* s32i */
 	case XTENSA_INS_S16I: /* s16i */

@@ -71,6 +71,16 @@
 #define CAST_SA(val) SIGNED(SPARC_ARCH_BITS, val)
 
 /**
+ * \brief The value \p val of an integer register or a memory address as 64 bit value.
+ */
+#define REG2U64(val) (IN_64BIT_MODE ? (val) : UNSIGNED(64, val))
+
+/**
+ * \brief Cast the 64 bit value \p val to the width of an integer register.
+ */
+#define U642REG(val) (IN_64BIT_MODE ? (val) : UNSIGNED(32, val))
+
+/**
  * \brief Tests bit i in Pure value val.
  * Returns IL_TRUE if bit i is set. IL_FALSE otherwise.
  * If the width of val is smaller than i, it will return IL_FALSE.
@@ -87,11 +97,12 @@
  * \brief The rounding mode for float operations.
  * It actually is selected by the RD flag in the FSR register.
  * But dynamic rounding mode selection is not implemented yet.
- * So just choose one and accept the inaccuracies for now.
+ * So use the one which is active after a reset (round to nearest, ties to even)
+ * and accept the inaccuracies for now.
  *
  * Tracking issue: https://github.com/rizinorg/rizin/issues/1461
  */
-#define SPARC_RMODE() RZ_FLOAT_RMODE_RNA
+#define SPARC_RMODE() RZ_FLOAT_RMODE_RNE
 
 #define ICC_C() LSB(VARG("ccr"))
 #define ICC_V() LSB(SHIFTR0(VARG("ccr"), U8(1)))
@@ -110,27 +121,25 @@
 #define ICC() VARG("ccr")
 #define XCC() SHIFTR0(VARG("ccr"), U8(4))
 
-#define SET_FCC(n, v) SEQ2(SETL("sh", U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), SETG("fsr", LOGOR(LOGAND(VARG("fsr"), LOGNOT(SHIFTL0(UA(3), VARL("sh")))), SHIFTL0(v, VARL("sh")))))
+#define SET_FCC(n, v) SEQ2(SETL("sh", U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), SETG("fsr", LOGOR(LOGAND(VARG("fsr"), LOGNOT(SHIFTL0(U64(3), VARL("sh")))), SHIFTL0(v, VARL("sh")))))
 
-#define SET_FCC_EQ(n) SET_FCC(n, UA(0))
-#define SET_FCC_LT(n) SET_FCC(n, UA(1))
-#define SET_FCC_GT(n) SET_FCC(n, UA(2))
-#define SET_FCC_UN(n) SET_FCC(n, UA(3))
-
-#define GET_FCC_EQ(n) EQ(UA(0), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), UA(3)))
-#define GET_FCC_LT(n) EQ(UA(1), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), UA(3)))
-#define GET_FCC_GT(n) EQ(UA(2), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), UA(3)))
-#define GET_FCC_UN(n) EQ(UA(3), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), UA(3)))
+#define GET_FCC_EQ(n) EQ(U64(0), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), U64(3)))
+#define GET_FCC_LT(n) EQ(U64(1), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), U64(3)))
+#define GET_FCC_GT(n) EQ(U64(2), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), U64(3)))
+#define GET_FCC_UN(n) EQ(U64(3), LOGAND(SHIFTR0(VARG("fsr"), U8((n == 0 ? 10 : ((2 * (n - 1)) + 32)))), U64(3)))
 
 #define SSETG(gname, gval) rz_sparc_set_g(gname, gval)
+
+/**
+ * \brief True if Capstone returned at least \p n operands.
+ * It leaves out memory operands which are based on %g0 and the operand %fsr.
+ */
+#define HAS_OPS(n) (insn->detail->sparc.op_count >= (n))
 
 typedef enum {
 	RZ_SPARC_CCR_OP_ADD,
 	RZ_SPARC_CCR_OP_SUB,
-	RZ_SPARC_CCR_OP_SDIV,
-	RZ_SPARC_CCR_OP_UDIV,
-	RZ_SPARC_CCR_OP_UMUL,
-	RZ_SPARC_CCR_OP_SMUL,
+	RZ_SPARC_CCR_OP_MUL,
 	RZ_SPARC_CCR_OP_AND,
 	RZ_SPARC_CCR_OP_OR,
 	RZ_SPARC_CCR_OP_XOR,
@@ -141,10 +150,9 @@ typedef struct {
 	RzILOpEffect *perform_jmp; ///< The RzIL Effect to performing the jump to EA.
 	RzILOpPure *cond; ///< The branch condition. NULL if branch has none.
 	bool annulled_bit; ///< The annulled bit.
-} RzSparcDelatedBranchOp;
+} RzSparcDelayedBranchOp;
 
 typedef struct {
-	RzRegItem *reg;
 	csh handle;
 	int omode;
 	/**
@@ -157,7 +165,7 @@ typedef struct {
 	 * ```
 	 * The delayed branch effect is stored under the key 0x804.
 	 */
-	HtUP /*<RzSparcDelatedBranchOp>*/ *delayed_branch;
+	HtUP /*<RzSparcDelayedBranchOp>*/ *delayed_branch;
 } RzAnalysisValueSPARC;
 
 typedef enum {
@@ -220,8 +228,22 @@ static inline bool is_float_reg(sparc_reg reg) {
 		RZ_BETWEEN(SPARC_REG_D0, reg, SPARC_REG_D31) ||
 		RZ_BETWEEN(SPARC_REG_Q0, reg, SPARC_REG_Q15);
 }
+
+static inline bool is_coprocessor_reg(sparc_reg reg) {
+	return RZ_BETWEEN(SPARC_REG_C0, reg, SPARC_REG_C31) ||
+		RZ_BETWEEN(SPARC_REG_C0_C1, reg, SPARC_REG_C30_C31);
+}
+
+/**
+ * \brief True for the state registers of V8 which V9 replaced by several others.
+ * Capstone also decodes the instructions which access them for V9.
+ */
+static inline bool is_v8_state_reg(sparc_reg reg) {
+	return reg == SPARC_REG_PSR || reg == SPARC_REG_WIM || reg == SPARC_REG_TBR;
+}
 #endif
 
+RZ_IPI void rz_sparc_delayed_branch_op_free(RZ_NULLABLE RZ_OWN RzSparcDelayedBranchOp *op);
 RZ_IPI RzAnalysisILConfig *rz_sparc_cs_64_il_config(bool big_endian);
 RZ_IPI RzAnalysisILConfig *rz_sparc_cs_32_il_config(bool big_endian);
 RZ_IPI RzILOpEffect *rz_sparc_cs_get_il_op(const csh handle, const cs_insn *insn, const cs_mode mode, RZ_NULLABLE RzAnalysisValueSPARC *state);
@@ -229,11 +251,12 @@ RZ_IPI RzILOpPure *rz_sparc_cs_get_operand(RZ_BORROW csh handle, const cs_insn *
 RZ_IPI RzILOpEffect *rz_sparc_set_ccr_flags(RzILOpBool *icc_c, RzILOpBool *icc_v, RzILOpBool *icc_z, RzILOpBool *icc_n, RzILOpBool *xcc_c, RzILOpBool *xcc_v, RzILOpBool *xcc_z, RzILOpBool *xcc_n);
 RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILOpPure *arg1, RZ_NULLABLE RzILOpBool *carry_bit, RzSparcCCRBits *bits);
 RZ_IPI const char *rz_sparc_get_next_reg_name(const csh handle, sparc_reg base_reg, size_t offset);
+RZ_IPI RzILOpBitVector *rz_sparc_freg_to_bv(const csh handle, sparc_reg base_reg, size_t width);
 RZ_IPI RzILOpPure *rz_sparc_freg_to_fpure(const csh handle, sparc_reg base_reg, size_t width);
 RZ_IPI RzILOpEffect *rz_sparc_fpure_to_freg(const csh handle, cs_mode mode, sparc_reg dst_reg, RzILOpFloat *src, size_t width);
 RZ_IPI RzILOpEffect *rz_sparc_bv_to_consec_regs(const csh handle, cs_mode mode, sparc_reg dst_reg, RzILOpBitVector *bv, size_t width);
 RZ_IPI RzILOpEffect *rz_sparc_set_g(const char *gname, RzILOpPure *gval);
-RZ_IPI RZ_OWN RzILOpBool *add_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res);
-RZ_IPI RZ_OWN RzILOpBool *sub_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res);
+RZ_IPI RZ_OWN RzILOpBool *rz_sparc_add_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res);
+RZ_IPI RZ_OWN RzILOpBool *rz_sparc_sub_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res);
 
 #endif // SPARC_IL_H

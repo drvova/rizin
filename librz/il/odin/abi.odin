@@ -312,7 +312,7 @@ Pure :: struct {
 		},
 		fexcept:       struct {
 			// The numeric value of the constant, not a flag
-			exception: util.Float_Exception,
+			exception: util.Float_Exceptions,
 			x:         ^Pure,
 		},
 		// Fround, Fsqrt, Frsqrt

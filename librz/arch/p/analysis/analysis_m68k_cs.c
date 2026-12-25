@@ -1718,7 +1718,11 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 	case M68K_INS_LINK:
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -(st16)IMM(1);
+		// The frame pointer is pushed before the displacement is added
+		op->stackptr = 4;
+		if (m68k->op_count > 1) {
+			op->stackptr -= rz_m68k_detail_op_bits(m68k, 16) == 16 ? (st16)IMM(1) : (st32)IMM(1);
+		}
 		break;
 	case M68K_INS_LSR:
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR;
@@ -1775,7 +1779,7 @@ static int m68k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 		break;
 	case M68K_INS_STRLDSR:
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -4;
+		op->stackptr = 4;
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		break;
 	case M68K_INS_WDDATA:

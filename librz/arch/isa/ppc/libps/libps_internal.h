@@ -10,6 +10,7 @@
 #define TYPE_IMM  2
 #define TYPE_MEM  3
 #define TYPE_CR   4
+#define TYPE_GPR  5
 
 #define OP(x)   ((((ut32)(x)) & 0x3f) << 26)
 #define OP_MASK OP(0x3f)
@@ -42,8 +43,7 @@ typedef enum {
 	OP_IC,
 	OP_RA,
 	OP_RB,
-	OP_DRA,
-	OP_DRB,
+	OP_D,
 } ps_operand_id_t;
 
 typedef enum {

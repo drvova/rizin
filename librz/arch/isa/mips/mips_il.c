@@ -23,7 +23,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_ABS:
 		return NULL;
 	case MIPS_INS_ALIGN:
-		return mips_il_align(handle, insn, gprlen);
+		return mips_il_align(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_BEQL:
 		return mips_il_beq(handle, insn, gprlen); // beq Likely
 	case MIPS_INS_BGE:
@@ -81,11 +81,11 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_DROR:
 		return NULL;
 	case MIPS_INS_DDIV:
-		return mips_il_div(handle, insn, gprlen); // removed from r6
+		return mips_il_div(handle, insn, gprlen, MIPS_DWORD_SIZE); // removed from r6
 	case MIPS_INS_DREM:
 		return NULL;
 	case MIPS_INS_DDIVU:
-		return mips_il_divu(handle, insn, gprlen); // removed from r6
+		return mips_il_divu(handle, insn, gprlen, MIPS_DWORD_SIZE); // removed from r6
 	case MIPS_INS_DREMU:
 		return NULL;
 	case MIPS_INS_JAL:
@@ -147,11 +147,11 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_NOR:
 		return mips_il_nor(handle, insn, gprlen);
 	case MIPS_INS_ADDIU:
-		return mips_il_addiu(handle, insn, gprlen);
+		return mips_il_addiu(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_ANDI:
 		return mips_il_andi(handle, insn, gprlen);
 	case MIPS_INS_SUBU:
-		return mips_il_subu(handle, insn, gprlen);
+		return mips_il_sub(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_TRUNC_W_D:
 		return mips_il_trunc_w_fmt(handle, insn, gprlen);
 	case MIPS_INS_TRUNC_W_S:
@@ -165,7 +165,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_SD:
 		return mips_il_sd(handle, insn, gprlen);
 	case MIPS_INS_DIV:
-		return mips_il_div(handle, insn, gprlen);
+		return mips_il_div(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_SEQ:
 		return NULL;
 	case MIPS_INS_SGE:
@@ -195,7 +195,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_SAAD:
 		return NULL;
 	case MIPS_INS_DIVU:
-		return mips_il_divu(handle, insn, gprlen);
+		return mips_il_divu(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_REMU:
 		return NULL;
 	case MIPS_INS_ULH:
@@ -215,7 +215,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_ABSQ_S_W:
 		return NULL;
 	case MIPS_INS_ADD:
-		return mips_il_add(handle, insn, gprlen);
+		return mips_il_add(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_ADDIUPC:
 		return mips_il_addiupc(handle, insn, gprlen);
 	case MIPS_INS_ADDIUR1SP:
@@ -275,7 +275,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_ADDUH_R_QB:
 		return NULL;
 	case MIPS_INS_ADDU:
-		return mips_il_addu(handle, insn, gprlen);
+		return mips_il_addu(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_ADDU_PH:
 		return NULL;
 	case MIPS_INS_ADDU_QB:
@@ -311,7 +311,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_ADD_A_W:
 		return NULL;
 	case MIPS_INS_ADDI:
-		return mips_il_addi(handle, insn, gprlen);
+		return mips_il_addi(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_ALUIPC:
 		return mips_il_aluipc(handle, insn, gprlen);
 	case MIPS_INS_AND:
@@ -383,9 +383,9 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_BADDU:
 		return NULL;
 	case MIPS_INS_BAL:
-		/* fall-thru */
+		return mips_il_bal(handle, insn, gprlen, MIPS_DELAY_SLOT);
 	case MIPS_INS_BALC:
-		return mips_il_bal(handle, insn, gprlen);
+		return mips_il_bal(handle, insn, gprlen, MIPS_NO_DELAY_SLOT);
 	case MIPS_INS_BALIGN:
 		return NULL;
 	case MIPS_INS_BALRSC:
@@ -459,21 +459,21 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_BEQZC16:
 		return NULL;
 	case MIPS_INS_BGEC:
-		return mips_il_bgec(handle, insn, gprlen);
+		return mips_il_bgec(handle, insn, gprlen, true);
 	case MIPS_INS_BGEIC:
 		return NULL;
 	case MIPS_INS_BGEIUC:
 		return NULL;
 	case MIPS_INS_BGEUC:
-		return mips_il_bgec(handle, insn, gprlen); // unsigned
+		return mips_il_bgec(handle, insn, gprlen, false); // unsigned
 	case MIPS_INS_BGEZ:
 		return mips_il_bgez(handle, insn, gprlen);
 	case MIPS_INS_BGEZAL:
-		return mips_il_bgezal(handle, insn, gprlen);
+		return mips_il_bgezal(handle, insn, gprlen, MIPS_DELAY_SLOT);
 	case MIPS_INS_BGEZALC:
-		return mips_il_bgezal(handle, insn, gprlen); // bgezal Compact
+		return mips_il_bgezal(handle, insn, gprlen, MIPS_NO_DELAY_SLOT); // bgezal Compact
 	case MIPS_INS_BGEZALL:
-		return mips_il_bgezal(handle, insn, gprlen); // bgezal Likely
+		return mips_il_bgezal(handle, insn, gprlen, MIPS_DELAY_SLOT); // bgezal Likely
 	case MIPS_INS_BGEZALS:
 		return NULL;
 	case MIPS_INS_BGEZC:
@@ -535,21 +535,21 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_BLEZL:
 		return mips_il_blez(handle, insn, gprlen); // blez Likely
 	case MIPS_INS_BLTC:
-		return mips_il_bltc(handle, insn, gprlen);
+		return mips_il_bltc(handle, insn, gprlen, true);
 	case MIPS_INS_BLTIC:
 		return NULL;
 	case MIPS_INS_BLTIUC:
 		return NULL;
 	case MIPS_INS_BLTUC:
-		return mips_il_bltc(handle, insn, gprlen); // unsigned
+		return mips_il_bltc(handle, insn, gprlen, false); // unsigned
 	case MIPS_INS_BLTZ:
 		return mips_il_bltz(handle, insn, gprlen);
 	case MIPS_INS_BLTZAL:
-		return mips_il_bltzal(handle, insn, gprlen);
+		return mips_il_bltzal(handle, insn, gprlen, MIPS_DELAY_SLOT);
 	case MIPS_INS_BLTZALC:
-		return mips_il_bltzal(handle, insn, gprlen); // bltzal Compact
+		return mips_il_bltzal(handle, insn, gprlen, MIPS_NO_DELAY_SLOT); // bltzal Compact
 	case MIPS_INS_BLTZALL:
-		return mips_il_bltzal(handle, insn, gprlen); // bltzal Likely
+		return mips_il_bltzal(handle, insn, gprlen, MIPS_DELAY_SLOT); // bltzal Likely
 	case MIPS_INS_BLTZALS:
 		return NULL;
 	case MIPS_INS_BLTZC:
@@ -989,17 +989,17 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_CMPI:
 		return NULL;
 	case MIPS_INS_DADD:
-		return mips_il_add(handle, insn, gprlen); // Long word add signed
+		return mips_il_add(handle, insn, gprlen, gprlen); // Long word add signed
 	case MIPS_INS_DADDI:
-		return mips_il_addi(handle, insn, gprlen); // Long word add immediate signed
+		return mips_il_addi(handle, insn, gprlen, gprlen); // Long word add immediate signed
 	case MIPS_INS_DADDIU:
-		return mips_il_addiu(handle, insn, gprlen); // Long word add immediate unsigned
+		return mips_il_addiu(handle, insn, gprlen, gprlen); // Long word add immediate unsigned
 	case MIPS_INS_DADDU:
-		return mips_il_addu(handle, insn, gprlen); // Long word add unsigned
+		return mips_il_addu(handle, insn, gprlen, gprlen); // Long word add unsigned
 	case MIPS_INS_DAHI:
 		return mips_il_dahi(handle, insn, gprlen);
 	case MIPS_INS_DALIGN:
-		return mips_il_dalign(handle, insn, gprlen);
+		return mips_il_align(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DATI:
 		return mips_il_dati(handle, insn, gprlen);
 	case MIPS_INS_DAUI:
@@ -1013,19 +1013,19 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_DERET:
 		return mips_il_deret(handle, insn, gprlen);
 	case MIPS_INS_DEXT:
-		return mips_il_ext(handle, insn, gprlen);
+		return mips_il_ext(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DEXTM:
-		return mips_il_ext(handle, insn, gprlen);
+		return mips_il_ext(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DEXTU:
-		return mips_il_ext(handle, insn, gprlen);
+		return mips_il_ext(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DI:
 		return NOP(); // Disable Interrupts
 	case MIPS_INS_DINS:
-		return mips_il_ins(handle, insn, gprlen);
+		return mips_il_ins(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DINSM:
-		return mips_il_ins(handle, insn, gprlen);
+		return mips_il_ins(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DINSU:
-		return mips_il_ins(handle, insn, gprlen);
+		return mips_il_ins(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DIV_S_B:
 		return NULL;
 	case MIPS_INS_DIV_S_D:
@@ -1043,7 +1043,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_DIV_U_W:
 		return NULL;
 	case MIPS_INS_DLSA:
-		return mips_il_lsa(handle, insn, gprlen);
+		return mips_il_lsa(handle, insn, gprlen, gprlen);
 	case MIPS_INS_DMFC0:
 		return mips_il_mfc0(handle, insn, gprlen);
 	case MIPS_INS_DMFC1:
@@ -1053,9 +1053,9 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_DMFGC0:
 		return NULL;
 	case MIPS_INS_DMOD:
-		return mips_il_mod(handle, insn, gprlen);
+		return mips_il_mod(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DMODU:
-		return mips_il_modu(handle, insn, gprlen);
+		return mips_il_modu(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DMT:
 		return NULL;
 	case MIPS_INS_DMTC0:
@@ -1147,37 +1147,37 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_DPS_W_PH:
 		return NULL;
 	case MIPS_INS_DROTR:
-		return mips_il_rotr(handle, insn, gprlen);
+		return mips_il_rotr(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DROTR32:
 		return mips_il_drotr32(handle, insn, gprlen);
 	case MIPS_INS_DROTRV:
-		return mips_il_rotrv(handle, insn, gprlen);
+		return mips_il_rotrv(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DSBH:
 		return mips_il_dsbh(handle, insn, gprlen);
 	case MIPS_INS_DSHD:
 		return mips_il_dshd(handle, insn, gprlen);
 	case MIPS_INS_DSLL:
-		return mips_il_sll(handle, insn, gprlen);
+		return mips_il_sll(handle, insn, gprlen, gprlen);
 	case MIPS_INS_DSLL32:
 		return mips_il_dsll32(handle, insn, gprlen);
 	case MIPS_INS_DSLLV:
-		return mips_il_sllv(handle, insn, gprlen);
+		return mips_il_sllv(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DSRA:
-		return mips_il_sra(handle, insn, gprlen);
+		return mips_il_sra(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DSRA32:
 		return mips_il_dsra32(handle, insn, gprlen);
 	case MIPS_INS_DSRAV:
-		return mips_il_srav(handle, insn, gprlen);
+		return mips_il_srav(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DSRL:
-		return mips_il_srl(handle, insn, gprlen);
+		return mips_il_srl(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DSRL32:
 		return mips_il_dsrl32(handle, insn, gprlen);
 	case MIPS_INS_DSRLV:
-		return mips_il_srlv(handle, insn, gprlen);
+		return mips_il_srlv(handle, insn, gprlen, MIPS_DWORD_SIZE);
 	case MIPS_INS_DSUB:
-		return mips_il_sub(handle, insn, gprlen);
+		return mips_il_sub(handle, insn, gprlen, gprlen);
 	case MIPS_INS_DSUBU:
-		return mips_il_subu(handle, insn, gprlen);
+		return mips_il_sub(handle, insn, gprlen, gprlen);
 	case MIPS_INS_DVP:
 		return NOP(); // Disable Virtual Processor
 	case MIPS_INS_DVPE:
@@ -1197,7 +1197,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_EVPE:
 		return NOP(); // Enable Virtual Processor Execution
 	case MIPS_INS_EXT:
-		return mips_il_ext(handle, insn, gprlen);
+		return mips_il_ext(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_EXTP:
 		return NULL;
 	case MIPS_INS_EXTPDP:
@@ -1293,9 +1293,9 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_FDIV_D:
 		return NULL;
 	case MIPS_INS_DIV_D:
-		return mips_il_div_fmt(handle, insn, gprlen);
+		return mips_il_div_fmt(handle, insn, gprlen, MIPS_FMT_D);
 	case MIPS_INS_DIV_S:
-		return mips_il_div_fmt(handle, insn, gprlen);
+		return mips_il_div_fmt(handle, insn, gprlen, MIPS_FMT_S);
 	case MIPS_INS_FDIV_W:
 		return NULL;
 	case MIPS_INS_FEXDO_H:
@@ -1371,9 +1371,9 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_FMIN_W:
 		return NULL;
 	case MIPS_INS_MOV_D:
-		return mips_il_mov_fmt(handle, insn, gprlen);
+		return mips_il_mov_fmt(handle, insn, gprlen, MIPS_FMT_D);
 	case MIPS_INS_MOV_S:
-		return mips_il_mov_fmt(handle, insn, gprlen);
+		return mips_il_mov_fmt(handle, insn, gprlen, MIPS_FMT_S);
 	case MIPS_INS_FMSUB_D:
 		return NULL;
 	case MIPS_INS_FMSUB_W:
@@ -1381,11 +1381,11 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_FMUL_D:
 		return NULL;
 	case MIPS_INS_MUL_D:
-		return mips_il_mul_fmt(handle, insn, gprlen);
+		return mips_il_mul_fmt(handle, insn, gprlen, MIPS_FMT_D);
 	case MIPS_INS_MUL_PS:
-		return mips_il_mul_fmt(handle, insn, gprlen);
+		return mips_il_mul_fmt(handle, insn, gprlen, MIPS_FMT_PS);
 	case MIPS_INS_MUL_S:
-		return mips_il_mul_fmt(handle, insn, gprlen);
+		return mips_il_mul_fmt(handle, insn, gprlen, MIPS_FMT_S);
 	case MIPS_INS_FMUL_W:
 		return NULL;
 	case MIPS_INS_NEG_D:
@@ -1551,7 +1551,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_ILVR_W:
 		return NULL;
 	case MIPS_INS_INS:
-		return mips_il_ins(handle, insn, gprlen);
+		return mips_il_ins(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_INSERT_B:
 		return NULL;
 	case MIPS_INS_INSERT_D:
@@ -1683,7 +1683,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_LLWP:
 		return NULL;
 	case MIPS_INS_LSA:
-		return mips_il_lsa(handle, insn, gprlen);
+		return mips_il_lsa(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_LUI:
 		return mips_il_lui(handle, insn, gprlen);
 	case MIPS_INS_LUXC1:
@@ -1885,11 +1885,11 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_MIN_U_W:
 		return NULL;
 	case MIPS_INS_MOD:
-		return mips_il_mod(handle, insn, gprlen);
+		return mips_il_mod(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_MODSUB:
 		return NULL;
 	case MIPS_INS_MODU:
-		return mips_il_modu(handle, insn, gprlen);
+		return mips_il_modu(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_MOD_S_B:
 		return NULL;
 	case MIPS_INS_MOD_S_D:
@@ -1923,11 +1923,11 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_MOVF_S:
 		return mips_il_movf_fmt(handle, insn, gprlen);
 	case MIPS_INS_MOVN_D:
-		return mips_il_movn_fmt(handle, insn, gprlen);
+		return mips_il_movn_fmt(handle, insn, gprlen, MIPS_FMT_D);
 	case MIPS_INS_MOVN:
 		return mips_il_movn(handle, insn, gprlen);
 	case MIPS_INS_MOVN_S:
-		return mips_il_movn_fmt(handle, insn, gprlen);
+		return mips_il_movn_fmt(handle, insn, gprlen, MIPS_FMT_S);
 	case MIPS_INS_MOVT_D:
 		return mips_il_movt_fmt(handle, insn, gprlen);
 	case MIPS_INS_MOVT:
@@ -1935,11 +1935,11 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_MOVT_S:
 		return mips_il_movt_fmt(handle, insn, gprlen);
 	case MIPS_INS_MOVZ_D:
-		return mips_il_movz_fmt(handle, insn, gprlen);
+		return mips_il_movz_fmt(handle, insn, gprlen, MIPS_FMT_D);
 	case MIPS_INS_MOVZ:
 		return mips_il_movz(handle, insn, gprlen);
 	case MIPS_INS_MOVZ_S:
-		return mips_il_movz_fmt(handle, insn, gprlen);
+		return mips_il_movz_fmt(handle, insn, gprlen, MIPS_FMT_S);
 	case MIPS_INS_MSUB:
 		return mips_il_msub(handle, insn, gprlen);
 	case MIPS_INS_MSUBF_D:
@@ -2099,7 +2099,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_OR16:
 		return mips_il_or(handle, insn, gprlen);
 	case MIPS_INS_ORI_B:
-		return mips_il_ori(handle, insn, gprlen);
+		return NULL; // MSA
 	case MIPS_INS_ORI:
 		return mips_il_ori(handle, insn, gprlen);
 	case MIPS_INS_OR_V:
@@ -2217,9 +2217,9 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_RINT_S:
 		return mips_il_rint_fmt(handle, insn, gprlen);
 	case MIPS_INS_ROTR:
-		return mips_il_rotr(handle, insn, gprlen);
+		return mips_il_rotr(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_ROTRV:
-		return mips_il_rotrv(handle, insn, gprlen);
+		return mips_il_rotrv(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_ROTX:
 		return NULL;
 	case MIPS_INS_ROUND_L_D:
@@ -2389,7 +2389,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_SLD_W:
 		return NULL;
 	case MIPS_INS_SLL:
-		return mips_il_sll(handle, insn, gprlen);
+		return mips_il_sll(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_SLL16:
 		return NULL;
 	case MIPS_INS_SLLI_B:
@@ -2401,7 +2401,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_SLLI_W:
 		return NULL;
 	case MIPS_INS_SLLV:
-		return mips_il_sllv(handle, insn, gprlen);
+		return mips_il_sllv(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_SLL_B:
 		return NULL;
 	case MIPS_INS_SLL_D:
@@ -2435,7 +2435,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_SPLAT_W:
 		return NULL;
 	case MIPS_INS_SRA:
-		return mips_il_sra(handle, insn, gprlen);
+		return mips_il_sra(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_SRAI_B:
 		return NULL;
 	case MIPS_INS_SRAI_D:
@@ -2461,7 +2461,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_SRAR_W:
 		return NULL;
 	case MIPS_INS_SRAV:
-		return mips_il_srav(handle, insn, gprlen);
+		return mips_il_srav(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_SRA_B:
 		return NULL;
 	case MIPS_INS_SRA_D:
@@ -2471,7 +2471,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_SRA_W:
 		return NULL;
 	case MIPS_INS_SRL:
-		return mips_il_srl(handle, insn, gprlen);
+		return mips_il_srl(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_SRL16:
 		return NULL;
 	case MIPS_INS_SRLI_B:
@@ -2499,7 +2499,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_SRLR_W:
 		return NULL;
 	case MIPS_INS_SRLV:
-		return mips_il_srlv(handle, insn, gprlen);
+		return mips_il_srlv(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_SRL_B:
 		return NULL;
 	case MIPS_INS_SRL_D:
@@ -2519,7 +2519,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_ST_W:
 		return NULL;
 	case MIPS_INS_SUB:
-		return mips_il_sub(handle, insn, gprlen);
+		return mips_il_sub(handle, insn, gprlen, MIPS_WORD_SIZE);
 	case MIPS_INS_SUBQH_PH:
 		return NULL;
 	case MIPS_INS_SUBQH_R_PH:
@@ -2731,7 +2731,7 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	case MIPS_INS_XOR16:
 		return mips_il_xor(handle, insn, gprlen);
 	case MIPS_INS_XORI_B:
-		return mips_il_xori(handle, insn, gprlen);
+		return NULL; // MSA
 	case MIPS_INS_XORI:
 		return mips_il_xori(handle, insn, gprlen);
 	case MIPS_INS_XOR_V:
@@ -2742,16 +2742,6 @@ RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_i
 	}
 }
 
-RZ_IPI RzAnalysisILConfig *mips_il_config(RzAnalysis *analysis) {
-	// TODO: when RzArch is written this needs to be changed by ptr64..
-	RzAnalysisILConfig *r = NULL;
-	if (analysis->bits == 64) {
-		r = rz_analysis_il_config_new(64, analysis->big_endian, 64);
-	} else {
-		r = rz_analysis_il_config_new(32, analysis->big_endian, 32);
-	}
-	return r;
-}
 #include <rz_il/rz_il_opbuilder_end.h>
 
 #else // CS_NEXT_VERSION < 6
@@ -2759,10 +2749,6 @@ RZ_IPI RzAnalysisILConfig *mips_il_config(RzAnalysis *analysis) {
 // we cannot support it for RzIL.
 
 RZ_IPI RzILOpEffect *mips_il(RZ_NONNULL const csh *handle, RZ_NONNULL const cs_insn *insn, const ut32 gprlen) {
-	return NULL;
-}
-
-RZ_IPI RzAnalysisILConfig *mips_il_config(RzAnalysis *analysis) {
 	return NULL;
 }
 #endif // CS_NEXT_VERSION

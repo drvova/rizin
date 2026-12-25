@@ -26,6 +26,12 @@ Analysis_Context :: struct {
 	added:    u64,
 }
 
+// Why java_decode() returned nothing
+@(private = "file")
+failure_reason :: proc "contextless" (data: [^]u8, length: c.int) -> cstring {
+	return "bad or invalid data" if data == nil || length < 1 else "jvm fetch failed"
+}
+
 @(private = "file")
 report_cut_case :: proc "contextless" () {
 	util.rz_log(
@@ -65,7 +71,7 @@ disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.
 	op.size = min(length, 1)
 	instruction, ok := java_decode(data, length, a.pc, java_method_start(&a.binb, a.pc))
 	if !ok {
-		util.rz_log(#procedure, #file, #line, .Error, nil, "[!] java_disassemble: jvm fetch failed.\n")
+		util.rz_log(#procedure, #file, #line, .Error, nil, "[!] java_disassemble: %s.\n", failure_reason(data, length))
 		return -1
 	}
 	op.size = instruction.size
@@ -140,7 +146,7 @@ analyze :: proc "c" (
 	op.size = min(length, 1)
 	instruction, ok := java_decode(data, length, address, java_method_start(&analysis.binb, address))
 	if !ok {
-		util.rz_log(#procedure, #file, #line, .Error, nil, "[!] java_analysis: jvm fetch failed.\n")
+		util.rz_log(#procedure, #file, #line, .Error, nil, "[!] java_analysis: %s.\n", failure_reason(data, length))
 		return -1
 	}
 	op.size = instruction.size

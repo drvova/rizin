@@ -668,8 +668,10 @@ rz_il_op_new_forder :: proc "c" (x, y: ^Pure) -> ^Pure {
 	return binary(.Forder, x, y)
 }
 
+// Whether the computation of x raised the exception. RzFloatException is the flag of
+// one exception, which is a set with one element here.
 @(export)
-rz_il_op_new_fexcept :: proc "c" (exception: util.Float_Exception, x: ^Pure) -> ^Pure {
+rz_il_op_new_fexcept :: proc "c" (exception: util.Float_Exceptions, x: ^Pure) -> ^Pure {
 	if !util.precondition(x != nil) {
 		return nil
 	}

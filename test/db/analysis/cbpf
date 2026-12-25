@@ -545,7 +545,7 @@ opex:
   operands:
     - type: "off"
       value: 0xd52cc837
-jump: 0xa96641c0
+jump: 0x6a96641c0
 family: cpu
 ---------------
 address: 0x0

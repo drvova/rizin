@@ -26,7 +26,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
-| `rz_arch` | [librz/arch/odin](../librz/arch/odin) | all which do not belong to one architecture, and 42 architectures, see below |
+| `rz_arch` | [librz/arch/odin](../librz/arch/odin) | all which do not belong to one architecture, and 57 architectures, see below |
 | `rz_bin` | [librz/bin/odin](../librz/bin/odin) | all; `libmspack`, `lz4`, `yxml` and `zstd` come from `subprojects` |
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
 | `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
@@ -169,5 +169,9 @@ them only with a layout that is identical to the C structure, checked with
 The order of iteration of a hash table is visible in the output of commands, so
 the hash functions and the probe sequence must be identical as well.
 
-Third-party code under `subprojects/`, such as Capstone, stays in C and is
-called through foreign imports.
+Third-party code under `subprojects/` stays in C and is called through foreign
+imports. Import Capstone as `rz:arch/odin/capstone`. `sys/odin_c_bindings.py`
+generates this package from the headers which the build uses, because the layout
+and the numbers depend on the version. `use_odin` needs the features of
+`-Duse_capstone_version=next`, which is the default. `capstone.odin` in `rz_arch`
+has what the plugins share.

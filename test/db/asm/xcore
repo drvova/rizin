@@ -1,0 +1,153 @@
+d "lmul r11, r7, r3, r2, r11, r1" bef8fd01
+d "ladd r2, r5, r7, r0, r2" 1cf9da06
+d "ldivu r11, r9, r9, r7, r3" 7ff9a507
+d "lsub r8, r6, r1, r9, r6" e5fce20e
+d "crc8 r7, r0, r1, r2" 06f8e707
+d "maccs r8, r4, r9, r10" 86fee40f
+d "maccu r6, r4, r8, r0" e0f9f407
+d "add r0, r0, r0" 0010
+d "and r0, r0, r0" 0038
+d "ashr r7, r1, r6" b6faec17
+d "crc32 r0, r7, r5" 0dfbecaf
+d "divs r11, r0, r11" 33fdec47
+d "divu r1, r6, r2" daf8ec4f
+d "eq r0, r0, r0" 0030
+d "lss r0, r0, r0" 00c0
+d "lsu r0, r0, r0" 00c8
+d "mul r8, r3, r8" 0cfdec3f
+d "or r0, r0, r0" 0040
+d "shl r0, r0, r0" 0020
+d "shr r0, r0, r0" 0028
+d "sub r0, r0, r0" 0018
+d "add r0, r0, 0" 0090
+d "ashr r1, r6, 0x18" 5afdec97
+d "eq r0, r0, 0" 00b0
+d "shl r0, r0, 0x20" 00a0
+d "shr r0, r0, 0x20" 00a8
+d "sub r0, r0, 0" 0098
+d "andnot r0, r0" c02e
+d "get r11, ed" fe0f
+d "init t[r0]:pc, r0" c006
+d "mkmsk r0, r0" c0a6
+d "neg r0, r0" c096
+d "not r0, r0" c08e
+d "set kep, r11" ff07
+d "set t[r0]:r0, r0" 00b8
+d "sext r0, r0" c036
+d "tsetmr r0, r0" d01e
+d "zext r0, r0" c046
+d "ldw ssr, sp[2]" ee0f
+d "stw ssr, sp[2]" ef0f
+d "bf r0, 0" 0078
+d "bf r7, 0x2ea" 0bf0ea79
+d "bt r0, 0" 0070
+d "bt r2, -0x1d7" 07f09774
+d "getr r0, 0" c086
+d "inpw r4, res[r2], 0x18" cafcee97
+d "ldc r0, 0" 0068
+d "ldc r10, 0xe82" 3af0826a
+d "mkmsk r0, 0x20" d0a6
+d "outpw res[r8], r0, 0x20" 80f9ed97
+d "sext r0, 0x20" d036
+d "zext r0, 0x20" d046
+d "bau r0" f027
+d "bl -0x16b8b" 5af08bd7
+d "bl 0" 00d0
+d "bla r0" e027
+d "blat 0" 4073
+d "blat 0x6314" 8cf15473
+d "bru r0" e02f
+d "bu 0" 0073
+d "bu 0x272d" 9cf02d73
+d "chkct res[r0], 0x20" d0ce
+d "chkct res[r0], r0" c0ce
+d "clrsr 0" 007b
+d "clrsr 0x94ea" 53f22a7b
+d "dgetreg r0" e03f
+d "ecallf r0" e04f
+d "ecallt r0" f04f
+d "eef r0, res[r0]" d02e
+d "eet r0, res[r0]" d026
+d "endin r0, res[r0]" d096
+d "entsp 0" 4077
+d "entsp 0x4f98" 3ef15877
+d "extdp 0" 8073
+d "extdp 0xec88" b2f38873
+d "extsp 0" 8077
+d "extsp 0xf559" d5f39977
+d "get r1, ps[r7]" 97ffec17
+d "getsr r11, 0" 007f
+d "getsr r11, 0xd2d5" 4bf3157f
+d "getst r0, res[r0]" d006
+d "getts r0, res[r0]" c03e
+d "in r0, res[r0]" c0b6
+d "inct r0, res[r0]" d086
+d "inshr r0, res[r0]" d0b6
+d "int r0, res[r0]" d08e
+d "kcall 0" c073
+d "kcall 0x91ff" 47f2ff73
+d "kcall r0" e047
+d "kentsp 0" 807b
+d "kentsp 0xf80c" e0f38c7b
+d "krestsp 0" c07b
+d "krestsp 0x445f" 11f1df7b
+d "ld16s r0, r0[r0]" 0080
+d "ld8u r0, r0[r0]" 0088
+d "lda16 r3, r1[r8]" b4fcec2f
+d "ldap r11, 0" 00d8
+d "ldap r11, 0x4bf0" 12f0f0db
+d "ldaw r0, dp[0]" 0060
+d "ldaw r5, dp[0xae4]" 2bf06461
+d "ldw r0, r0[0]" 0008
+d "ldw r3, cp[0x1429]" 50f0e96c
+d "ldw spc, sp[1]" ec0f
+d "out res[r0], r0" c0ae
+d "outct res[r0], 0" d04e
+d "outct res[r0], r0" c04e
+d "outshr res[r0], r0" d0ae
+d "outt res[r0], r0" d00e
+d "peek r0, res[r0]" c0be
+d "retsp 0" c077
+d "retsp 0x4864" 21f1e477
+d "set sp, r0" f02f
+d "setc res[r0], 0" 00e8
+d "setc res[r9], 0x15c3" 57f043ea
+d "setclk res[r9], r8" b1ffec0f
+d "setd res[r0], r0" d016
+d "setpsc res[r0], r0" c0c6
+d "setpt res[r0], r0" d03e
+d "setrdy res[r3], r6" 0bffec2f
+d "setsr 0" 407b
+d "setsr 0xfe0a" f8f34a7b
+d "stw r0, r0[0]" 0000
+d "stw r6, dp[0x954]" 25f09451
+d "stw spc, sp[1]" ed0f
+d "testct r0, res[r0]" d0be
+d "testwct r0, res[r0]" d0c6
+d "waitef r0" f00f
+d "waitet r0" e00f
+d "bla cp[0]" 00e0
+d "bla cp[0x1df4e]" 77f04ee3
+d "clre" ed07
+d "clrpt res[r0]" e087
+d "dcall" fc07
+d "dentsp" ec17
+d "drestsp" ed17
+d "dret" fe07
+d "edu res[r0]" e007
+d "eeu res[r0]" f007
+d "freer res[r0]" e017
+d "freet" ef07
+d "kret" fd07
+d "ldaw r11, cp[0]" 407f
+d "ldaw r11, cp[0x8e74]" 39f2747f
+d "ldw r11, cp[0]" 00e4
+d "ldw r11, cp[0x1170d]" 45f00de7
+d "mjoin res[r0]" f017
+d "msync res[r0]" f01f
+d "setev res[r0], r11" f03f
+d "setv res[r0], r11" f047
+d "ssync" ee07
+d "start t[r0]" e01f
+d "syncr res[r0]" f087
+d "waiteu" ec07

@@ -75,3 +75,95 @@ jump: 0xfffffffc
 fail: 0x100000004
 EOF
 RUN
+
+NAME=Alpha jumps to the address in a register
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=alpha
+e asm.bits=64
+e cfg.bigendian=false
+s 0x100
+wx 1d00b969
+pi 1
+ao~^type:,jump,fail,stack
+wx 40401a69
+pi 1
+ao~^type:,jump,fail,stack
+wx 11808568
+pi 1
+ao~^type:,jump,fail,stack
+EOF
+EXPECT=<<EOF
+jmp $13,($25),0x1d
+type: rjmp
+jsr $8,($26),0x40
+type: rcall
+fail: 0x00000104
+ret $4,($5),0x11
+type: ret
+EOF
+RUN
+
+NAME=Alpha floating-point branches and stores
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=alpha
+e asm.bits=64
+e cfg.bigendian=false
+s 0x100
+wx 0a002fca
+pi 1
+ao~^type:,jump,fail
+wx 13004cd4
+pi 1
+ao~^type:,jump,fail
+wx 4a0024ce
+pi 1
+ao~^type:,jump,fail
+wx 4d00eac5
+pi 1
+ao~^type:,jump,fail
+wx 5e0085da
+pi 1
+ao~^type:,jump,fail
+wx 7200aadd
+pi 1
+ao~^type:,jump,fail
+wx 02005298
+pi 1
+ao~^type:,jump,fail
+wx 2900a89d
+pi 1
+ao~^type:,jump,fail
+EOF
+EXPECT=<<EOF
+fblt $f25,0x3c012c
+type: cjmp
+jump: 0x003c012c
+fail: 0x00000104
+fbne $f10,0x300150
+type: cjmp
+jump: 0x00300150
+fail: 0x00000104
+fble $f25,0x10022c
+type: cjmp
+jump: 0x0010022c
+fail: 0x00000104
+fbeq $f23,0x280238
+type: cjmp
+jump: 0x00280238
+fail: 0x00000104
+fbge $f28,0x14027c
+type: cjmp
+jump: 0x0014027c
+fail: 0x00000104
+fbgt $f21,0x2802cc
+type: cjmp
+jump: 0x002802cc
+fail: 0x00000104
+sts $f10,2($18)
+type: store
+stt $f21,0x29($8)
+type: store
+EOF
+RUN

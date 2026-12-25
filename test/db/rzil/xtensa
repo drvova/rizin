@@ -12,7 +12,7 @@ ps @ obj.seckrit
 EOF
 EXPECT=<<EOF
             ; UNKNOWN XREF from section..text @ +0x8
-            ; DATA XREF from entry0 @ 0x4000d1
+            ; CODE XREFS from entry0 @ 0x4000d1, 0x4000d4
 / int main(int argc @ a2, char **argv @ a3, char **envp);
 |           ; arg int32_t arg6 @ a7
 |           0x00400220      entry a1, 0x40
@@ -41,5 +41,447 @@ aoi 1 @ 6
 EOF
 EXPECT=<<EOF
 0x6 (seq (set ps (var eps2)) (jmp (var epc2)))
+EOF
+RUN
+
+NAME=xtensa rems, mulsh, extui, clamps, sext, sll, nsa
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 22aff932a0033042f23052b220645472a91010873310972300134000a2a1b0e74040d11350d21360d31380d41390d513a0d613b0d713
+pi 11
+aezi
+aezs 18
+aezv excsave1
+aezv excsave2
+aezv excsave3
+aezv excsave4
+aezv excsave5
+aezv excsave6
+aezv excsave7
+EOF
+EXPECT=<<EOF
+movi a2, -7
+movi a3, 3
+rems a4, a2, a3
+mulsh a5, a2, a3
+extui a6, a2, 4, 6
+movi a7, -0x6f0
+clamps a8, a7, 8
+sext a9, a7, 8
+ssl a3
+sll a10, a2
+nsa a11, a7
+ excsave1: 0xffffffff
+ excsave2: 0xffffffff
+ excsave3: 0x0000003f
+ excsave4: 0xffffff00
+ excsave5: 0xffffff10
+ excsave6: 0xffffffc8
+ excsave7: 0x00000014
+EOF
+RUN
+
+NAME=xtensa floating-point arithmetic
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 20310a20411a20512a20614a20817a20715a
+pi 6
+aezi
+aezv f1 0x3fc00000
+aezv f2 0x40100000
+aezv f6 0x3f800000
+aezv f7 0x3f800000
+aezv f8 0x3f800000
+aezs 6
+aezv f3
+aezv f4
+aezv f5
+aezv f6
+aezv f7
+aezv f8
+aezv fsr
+EOF
+EXPECT=<<EOF
+add.s f3, f1, f2
+sub.s f4, f1, f2
+mul.s f5, f1, f2
+madd.s f6, f1, f2
+divn.s f8, f1, f2
+msub.s f7, f1, f2
+f1 = 0x3fc00000
+f2 = 0x40100000
+f6 = 0x3f800000
+f7 = 0x3f800000
+f8 = 0x3f800000
+ f3: 0x0000000040700000
+ f4: 0x00000000bf400000
+ f5: 0x0000000040580000
+ f6: 0x00000000408c0000
+ f7: 0x00000000c0180000
+ f8: 0x00000000408c0000
+ fsr: 0x00000000
+EOF
+RUN
+
+NAME=xtensa floating-point rounding mode and status flags
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 20310a20310a
+aezi
+aezv f1 0x3f800000
+aezv f2 0x33000001
+aezs
+aezv f3
+aezv fsr
+aezv fcr 2
+aezs
+aezv f3
+EOF
+EXPECT=<<EOF
+f1 = 0x3f800000
+f2 = 0x33000001
+ f3: 0x000000003f800000
+ fsr: 0x00000080
+fcr = 0x2
+ f3: 0x000000003f800001
+EOF
+RUN
+
+NAME=xtensa conversions between float and integer
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 10218a10319a0042aa0052ba0063ea00749a1055ca0065da20d11330d21340d31350d41360d51370d613
+pi 8
+aezi
+aezv f1 0x3fa00000
+aezv f2 0xc0200000
+aezv f3 0x4f800000
+aezv f4 0x7fc00000
+aezs 14
+aezv excsave1
+aezv excsave2
+aezv excsave3
+aezv excsave4
+aezv excsave5
+aezv excsave6
+aezv f5
+aezv f6
+aezv fsr
+EOF
+EXPECT=<<EOF
+round.s a2, f1, 1
+trunc.s a3, f1, 1
+floor.s a4, f2, 0
+ceil.s a5, f2, 0
+utrunc.s a6, f3, 0
+trunc.s a7, f4, 0
+float.s f5, a5, 1
+ufloat.s f6, a5, 0
+f1 = 0x3fa00000
+f2 = 0xc0200000
+f3 = 0x4f800000
+f4 = 0x7fc00000
+ excsave1: 0x00000002
+ excsave2: 0x00000002
+ excsave3: 0xfffffffd
+ excsave4: 0xfffffffe
+ excsave5: 0xffffffff
+ excsave6: 0x7fffffff
+ f5: 0x00000000bf800000
+ f6: 0x000000004f800000
+ fsr: 0x00000880
+EOF
+RUN
+
+NAME=xtensa comparisons with a NaN
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 20111b20212b20313b20414b20515b20616b20717b
+pi 7
+aezi
+aezv f1 0x7fc00000
+aezv f2 0x3f800000
+aezs 3
+aezv fsr
+aezs 4
+aezv fsr
+aezv b1
+aezv b2
+aezv b3
+aezv b4
+aezv b5
+aezv b6
+aezv b7
+EOF
+EXPECT=<<EOF
+un.s b1, f1, f2
+oeq.s b2, f1, f2
+ueq.s b3, f1, f2
+olt.s b4, f1, f2
+ult.s b5, f1, f2
+ole.s b6, f1, f2
+ule.s b7, f1, f2
+f1 = 0x7fc00000
+f2 = 0x3f800000
+ fsr: 0x00000000
+ fsr: 0x00000800
+ b1: true
+ b2: false
+ b3: true
+ b4: false
+ b5: true
+ b6: false
+ b7: true
+EOF
+RUN
+
+NAME=xtensa seeds for division
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 7012fa7034fa7056fab078fab09afa
+pi 5
+aezi
+aezv f2 0x40400000
+aezv f4 0xbfc00000
+aezv f6 0x00400000
+aezv f8 0x41a00000
+aezv f10 0
+aezs 5
+aezv f1
+aezv f3
+aezv f5
+aezv f7
+aezv f9
+EOF
+EXPECT=<<EOF
+div0.s f1, f2
+div0.s f3, f4
+div0.s f5, f6
+nexp01.s f7, f8
+nexp01.s f9, f10
+f2 = 0x40400000
+f4 = 0xbfc00000
+f6 = 0x400000
+f8 = 0x41a00000
+f10 = 0x0
+ f1: 0x000000003eaa0000
+ f3: 0x00000000bf2a0000
+ f5: 0x000000003eff0000
+ f7: 0x00000000bfa00000
+ f9: 0x00000000c0000000
+EOF
+RUN
+
+NAME=xtensa MAC16
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 22affe32a7ff34027434027034027834027c
+pi 6
+aezi
+aezv m1 0x1234
+aezs 3
+aezv acchi
+aezv acclo
+aezs
+aezv acchi
+aezv acclo
+aezs
+aezv acchi
+aezv acclo
+aezs
+aezv acchi
+aezv acclo
+aezv m1
+EOF
+EXPECT=<<EOF
+movi a2, -2
+movi a3, 0x7ff
+mul.aa.ll a2, a3
+umul.aa.ll a2, a3
+mula.aa.ll a2, a3
+muls.aa.ll a2, a3
+m1 = 0x1234
+ acchi: 0xffffffff
+ acclo: 0xfffff002
+ acchi: 0x00000000
+ acclo: 0x07fef002
+ acchi: 0x00000000
+ acclo: 0x07fee004
+ acchi: 0x00000000
+ acclo: 0x07fef002
+ m1: 0x00001234
+EOF
+RUN
+
+NAME=xtensa branches on boolean registers and wsr
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 12a05510041376020476120400000000007611047601040000000000100313
+pi 4
+pi 2 @ 0x11
+pi 1 @ 0x1c
+aezi
+aezs 2
+aezv b0
+aezv b1
+aezv b2
+aezv b3
+aezv b4
+aezv b5
+aezv b6
+aezv b7
+aezs
+aezv PC
+aezs
+aezv PC
+aezs
+aezv PC
+aezs
+aezv PC
+aezs
+aezv sar
+EOF
+EXPECT=<<EOF
+movi a1, 0x55
+wsr a1, br
+bf b2, . +8
+bt b2, . +8
+bt b1, . +8
+bf b1, . +8
+wsr a1, sar
+ b0: true
+ b1: false
+ b2: true
+ b3: false
+ b4: true
+ b5: false
+ b6: true
+ b7: false
+ PC: 0x00000009
+ PC: 0x00000011
+ PC: 0x00000014
+ PC: 0x0000001c
+ sar: 0x00000055
+EOF
+RUN
+
+NAME=xtensa windowed call, entry and return
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 250100
+wx 3641001df0 @ 0x14
+pi 1
+pi 2 @ 0x14
+aezi
+aezv windowstart 1
+aezs
+aezv windowbase
+aezv windowstart
+aezv PC
+aezv ps
+aezs
+aezv windowbase
+aezv windowstart
+aezv PC
+aezv ps
+aezs
+aezv windowbase
+aezv windowstart
+aezv PC
+aezv ps
+EOF
+EXPECT=<<EOF
+call8 . +0x14
+entry a1, 0x20
+retw.n
+windowstart = 0x1
+ windowbase: 0x00000000
+ windowstart: 0x00000001
+ PC: 0x00000014
+ ps: 0x00060000
+ windowbase: 0x00000002
+ windowstart: 0x00000005
+ PC: 0x00000017
+ ps: 0x00060000
+ windowbase: 0x00000000
+ windowstart: 0x00000001
+ PC: 0x00000003
+ ps: 0x00060000
+EOF
+RUN
+
+NAME=xtensa window overflow
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 250100
+aezi
+aezv windowstart 7
+aezv windowoverflow4 0x100
+aezs
+aezv windowbase
+aezv windowstart
+aezv PC
+aezv ps
+aezv epc1
+EOF
+EXPECT=<<EOF
+windowstart = 0x7
+windowoverflow4 = 0x100
+ windowbase: 0x00000001
+ windowstart: 0x00000007
+ PC: 0x00000100
+ ps: 0x00040010
+ epc1: 0x00000000
+EOF
+RUN
+
+NAME=xtensa window underflow
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 250100
+wx 3641001df0 @ 0x14
+aezi
+aezv windowstart 1
+aezv windowunderflow8 0x200
+aezs 2
+aezv windowstart 4
+aezs
+aezv windowbase
+aezv windowstart
+aezv PC
+aezv ps
+aezv epc1
+EOF
+EXPECT=<<EOF
+windowstart = 0x1
+windowunderflow8 = 0x200
+windowstart = 0x4
+ windowbase: 0x00000000
+ windowstart: 0x00000004
+ PC: 0x00000200
+ ps: 0x00060210
+ epc1: 0x00000017
 EOF
 RUN

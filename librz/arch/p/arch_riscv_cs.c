@@ -13,11 +13,14 @@
 #define ARCH_RISCV_CPUS     "rv32,rv64,rocket-rv32,rocket-rv64,sifive-e20,sifive-e21,sifive-e24,sifive-e31,sifive-e34,sifive-e76,sifive-s21,sifive-s51,sifive-s54,sifive-s76,sifive-u54,sifive-u74,sifive-x280,sifive-p450,sifive-p670,syntacore-scr1-base,syntacore-scr1-max,veyron-v1,xiangshan-nanhu,spacemit-x60"
 #define ARCH_RISCV_FEATURES "f,d,v,zfinx,zdinx,zhinx,zhinxmin,c,zcmp,zcmt,zce,zicfiss,a,zba,zbb,zbc,zbkb,zbkc,zbkx,zbs,corev,thead,sifive,bitmanip"
 
-#define RV32_AC    (CS_MODE_RISCV32 | CS_MODE_RISCV_A | CS_MODE_RISCV_FD | CS_MODE_RISCV_C)
+#define RV32_AC    (CS_MODE_RISCV32 | CS_MODE_RISCV_A | CS_MODE_RISCV_C)
 #define RV32_AFDC  (CS_MODE_RISCV32 | CS_MODE_RISCV_A | CS_MODE_RISCV_FD | CS_MODE_RISCV_C)
-#define RV64_AC    (CS_MODE_RISCV64 | CS_MODE_RISCV_A | CS_MODE_RISCV_FD | CS_MODE_RISCV_C)
+#define RV64_AC    (CS_MODE_RISCV64 | CS_MODE_RISCV_A | CS_MODE_RISCV_C)
 #define RV64_AFDC  (CS_MODE_RISCV64 | CS_MODE_RISCV_A | CS_MODE_RISCV_FD | CS_MODE_RISCV_C)
 #define RV64_AFDCV (CS_MODE_RISCV64 | CS_MODE_RISCV_A | CS_MODE_RISCV_FD | CS_MODE_RISCV_C | CS_MODE_RISCV_V)
+
+// cs_open() rejects CS_MODE_RISCV_BITMANIP, so all bit manipulation extensions are enabled one by one
+#define RISCV_BITMANIP (CS_MODE_RISCV_ZBA | CS_MODE_RISCV_ZBB | CS_MODE_RISCV_ZBC | CS_MODE_RISCV_ZBS)
 
 typedef struct riscv_match_s {
 	const char *keyword;
@@ -28,12 +31,14 @@ static const riscv_match_t riscv_cpus[] = {
 	// clang-format off
 	{ "rv32", CS_MODE_RISCV32 },
 	{ "rv64", CS_MODE_RISCV64 },
+	{ "rocket-rv32", CS_MODE_RISCV32 },
+	{ "rocket-rv64", CS_MODE_RISCV64 },
 	{ "rv32e", (CS_MODE_RISCV32 | CS_MODE_RISCV_E) },
 	{ "mips-p8700", (RV64_AFDC | CS_MODE_RISCV_ZBA | CS_MODE_RISCV_ZBB) },
 	{ "sifive-e20", (CS_MODE_RISCV32 | CS_MODE_RISCV_C) },
-	{ "sifive-e21", (RV64_AC) },
+	{ "sifive-e21", (RV32_AC) },
 	{ "sifive-e24", (RV32_AFDC) },
-	{ "sifive-e31", (RV64_AC) },
+	{ "sifive-e31", (RV32_AC) },
 	{ "sifive-e34", (RV32_AFDC) },
 	{ "sifive-e76", (RV32_AFDC) },
 	{ "sifive-s21", (RV64_AC) },
@@ -48,7 +53,7 @@ static const riscv_match_t riscv_cpus[] = {
 	{ "sifive-p470", (RV64_AFDCV) },
 	{ "sifive-p550", (RV64_AFDC | CS_MODE_RISCV_ZBA | CS_MODE_RISCV_ZBB) },
 	{ "sifive-p670", (RV64_AFDCV) },
-	{ "sifive-p870", (RV64_AFDCV | CS_MODE_RISCV_BITMANIP) },
+	{ "sifive-p870", (RV64_AFDCV | RISCV_BITMANIP) },
 	{ "syntacore-scr1-base", (CS_MODE_RISCV32 | CS_MODE_RISCV_C) },
 	{ "syntacore-scr1-max", (CS_MODE_RISCV32 | CS_MODE_RISCV_C) },
 	{ "syntacore-scr3-rv32", (CS_MODE_RISCV32 | CS_MODE_RISCV_C) },
@@ -105,7 +110,7 @@ static const riscv_match_t riscv_features[] = {
 	{ "corev"   , (CS_MODE_RISCV_COREV) },
 	{ "thead"   , (CS_MODE_RISCV_THEAD) },
 	{ "sifive"  , (CS_MODE_RISCV_SIFIVE) },
-	{ "bitmanip", (CS_MODE_RISCV_BITMANIP) },
+	{ "bitmanip", (RISCV_BITMANIP) },
 	// clang-format on
 };
 
@@ -366,6 +371,7 @@ static size_t resolve_features_from_list(const char *features) {
 			}
 		}
 	}
+	rz_list_free(tokens);
 	return modes;
 }
 
@@ -380,6 +386,15 @@ static size_t mode_from_arch_string(const char *cpu) {
 
 	size_t curr = expect_architecture_string_header(cpu);
 	return expect_extensions(cpu, curr);
+}
+
+/**
+ * The mode for the base ISA of \p bits with the extensions \p extensions.
+ * The register size of a CPU is ignored: the register profile and the IL have the one of \p bits.
+ */
+static cs_mode riscv_mode(int bits, size_t extensions) {
+	cs_mode base = bits == 64 ? CS_MODE_RISCV64 : CS_MODE_RISCV32;
+	return base | (extensions & ~(size_t)(CS_MODE_RISCV32 | CS_MODE_RISCV64));
 }
 
 #include "analysis/analysis_riscv_cs.c"

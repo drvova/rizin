@@ -307,9 +307,9 @@ d "divw a0, a1, a2" 3bc5c502 0x0 (set a0 (cast 64 (msb (ite (is_zero (cast 32 fa
 # ----------------------------- DIVUW -----------------------------
 d "divuw a0, a1, a2" 3bd5c502 0x0 (set a0 (cast 64 (msb (ite (is_zero (cast 32 false (var a2))) (bv 32 0xffffffff) (div (cast 32 false (var a1)) (cast 32 false (var a2))))) (ite (is_zero (cast 32 false (var a2))) (bv 32 0xffffffff) (div (cast 32 false (var a1)) (cast 32 false (var a2))))))
 # ----------------------------- REM -----------------------------
-d "rem t6, a4, a7" b36f1703 0x0 (set t6 (smod (var a4) (var a7)))
-d "rem a5, a0, a4" b367e502 0x0 (set a5 (smod (var a0) (var a4)))
-d "rem a5, t0, a5" b3e7f202 0x0 (set a5 (smod (var t0) (var a5)))
+d "rem t6, a4, a7" b36f1703 0x0 (set t6 (- (var a4) (* (sdiv (var a4) (var a7)) (var a7))))
+d "rem a5, a0, a4" b367e502 0x0 (set a5 (- (var a0) (* (sdiv (var a0) (var a4)) (var a4))))
+d "rem a5, t0, a5" b3e7f202 0x0 (set a5 (- (var t0) (* (sdiv (var t0) (var a5)) (var a5))))
 # ----------------------------- REMU -----------------------------
 d "remu a3, s1, a3" b3f6d402 0x0 (set a3 (mod (var s1) (var a3)))
 d "remu a6, a6, s4" 33784803 0x0 (set a6 (mod (var a6) (var s4)))
@@ -354,3 +354,4 @@ d "and a5, a5, a4" f98f 0x0 (set a5 (& (var a5) (var a4)))
 d "xor a0, a0, a1" 2d8d 0x0 (set a0 (^ (var a0) (var a1)))
 d "xor a2, a2, a3" 358e 0x0 (set a2 (^ (var a2) (var a3)))
 d "xor a5, a5, a4" b98f 0x0 (set a5 (^ (var a5) (var a4)))
+d "remw a1, a2, a3" bb65d602 0x0 (set a1 (cast 64 (msb (- (cast 32 false (var a2)) (* (sdiv (cast 32 false (var a2)) (cast 32 false (var a3))) (cast 32 false (var a3))))) (- (cast 32 false (var a2)) (* (sdiv (cast 32 false (var a2)) (cast 32 false (var a3))) (cast 32 false (var a3))))))

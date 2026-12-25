@@ -28,6 +28,7 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 	RzILOpPure *disp;
 	RzILOpPure *ea;
 	RzILOpPure *into_rt;
+	RzILOpEffect *early_update = NULL;
 
 	if (mem_acc_size < 0) {
 		NOT_IMPLEMENTED;
@@ -97,6 +98,12 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 			disp = EXTEND(PPC_ARCH_BITS, imm);
 		}
 		ea = base ? ADD(base, disp) : disp;
+		if (update_ra && ppc_is_x_form(id) && RZ_STR_EQ(rT, rB)) {
+			// The load overwrites the index, so RA is set first and holds the address.
+			early_update = SETG(rA, ea);
+			ea = VARG(rA);
+			update_ra = false;
+		}
 		RzILOpPure *loadw = LOADW(mem_acc_size, VARLP("ea"));
 		if (ppc_is_algebraic(id)) {
 			into_rt = EXTEND(PPC_ARCH_BITS, VARLP("loadw"));
@@ -121,7 +128,8 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 		ea = base ? ADD(base, disp) : disp;
 
 #define LB(i) LOADW(8, ADD(VARLP("ea"), UA(i)))
-		if (IN_BE_MODE) {
+		// The order of the bytes is the opposite of the one of the current mode.
+		if (!IN_BE_MODE) {
 			if (id == PPC_INS_LHBRX) {
 				into_rt = LET("ea", ea, APPEND(LB(0), LB(1)));
 			} else if (id == PPC_INS_LWBRX) {
@@ -175,6 +183,9 @@ static RzILOpEffect *load_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, cons
 
 	rz_return_val_if_fail(into_rt, NULL);
 	RzILOpEffect *res = SETG(rT, into_rt);
+	if (early_update) {
+		return SEQ2(early_update, res);
+	}
 	RzILOpEffect *update = update_ra ? SETG(rA, DUP(ea)) : EMPTY();
 	return SEQ2(res, update);
 }
@@ -373,10 +384,16 @@ static RzILOpEffect *add_sub_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, b
 	switch (id) {
 	default:
 		NOT_IMPLEMENTED;
+	case PPC_INS_SUBFC:
+		// The carry is the one of ~RA + RB + 1, so the 1 must not be added to ~RA before.
+		a = LOGNOT(VARG(rA));
+		b = VARG(rB);
+		c = UA(1);
+		res = ADD(VARL("a"), ADD(VARL("b"), VARL("c")));
+		break;
 	case PPC_INS_ADD:
 	case PPC_INS_ADDC:
 	case PPC_INS_SUBF:
-	case PPC_INS_SUBFC:
 		a = add ? VARG(rA) : ADD(LOGNOT(VARG(rA)), UA(1));
 		b = VARG(rB);
 		res = ADD(VARL("a"), VARL("b"));
@@ -563,7 +580,11 @@ static RzILOpEffect *compare_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 		break;
 	case PPC_INS_CMPDI:
 	case PPC_INS_CMPLDI:
-		right = (id == PPC_INS_CMPDI) ? EXTEND(64, S16(imm)) : APPEND(U48(0), U16(imm));
+		if (id == PPC_INS_CMPDI) {
+			right = EXTEND(PPC_ARCH_BITS, S16(imm));
+		} else {
+			right = IN_64BIT_MODE ? APPEND(U48(0), U16(imm)) : APPEND(U16(0), U16(imm));
+		}
 		break;
 	}
 	RzILOpEffect *ret = ppc_cmp_set_cr(left, right, signed_cmp, crX, mode);
@@ -721,7 +742,16 @@ static RzILOpEffect *bitwise_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 		}
 		RzILOpPure *cond = AND(ULT(VARL("n"), UA(PPC_ARCH_BITS)), INV(BIT_IS_SET(VARG(rS), PPC_ARCH_BITS, VARL("n"))));
 		RzILOpEffect *cloop = REPEAT(cond, SETL("n", ADD(VARL("n"), UA(1))));
-		return SEQ4(set_m, n, cloop, SETG(rA, SUB(VARL("n"), VARL("m"))));
+		RzILOpEffect *set_rA = SETG(rA, SUB(VARL("n"), VARL("m")));
+		if (cr0) {
+			RzILOpPure *count = VARG(rA);
+			RzILOpPure *zero = UA(0);
+			RzILOpEffect *set_cr0 = ppc_cmp_set_cr(count, zero, true, "cr0", mode);
+			rz_il_op_pure_free(count);
+			rz_il_op_pure_free(zero);
+			return SEQ5(set_m, n, cloop, set_rA, set_cr0);
+		}
+		return SEQ4(set_m, n, cloop, set_rA);
 	}
 	// Population count
 	case PPC_INS_POPCNTD:
@@ -736,6 +766,29 @@ static RzILOpEffect *bitwise_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 	RzILOpEffect *set = SETG(rA, old_res);
 	rz_il_op_pure_free(zero);
 	return SEQ3(SETL("res", res), set, update_cr0);
+}
+
+/**
+ * \brief Returns true if the branch instruction jumps to the address in LR and writes LR.
+ */
+static bool ppc_calls_lr(ut32 insn_id) {
+	switch (insn_id) {
+	case PPC_INS_BLRL:
+	case PPC_INS_BCLRL:
+#if CS_API_MAJOR == 5 && CS_NEXT_VERSION < 6
+	case PPC_INS_BEQLRL:
+	case PPC_INS_BLELRL:
+	case PPC_INS_BLTLRL:
+	case PPC_INS_BGELRL:
+#endif
+#if CS_NEXT_VERSION < 6
+	case PPC_INS_BDZLRL:
+	case PPC_INS_BDNZLRL:
+#endif
+		return true;
+	default:
+		return false;
+	}
 }
 
 static RzILOpEffect *branch_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, const cs_mode mode) {
@@ -773,6 +826,10 @@ static RzILOpEffect *branch_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, co
 #endif
 	decr_ctr = ppc_decrements_ctr(insn, mode) ? SETG("ctr", SUB(VARG("ctr"), UA(1))) : EMPTY();
 
+	if (ppc_calls_lr(insn->id)) {
+		// The target is the old value of LR, so it is read before LR is written.
+		return SEQ5(set_cia, decr_ctr, set_nia, set_lr, JMP(VARL("NIA")));
+	}
 	return SEQ5(set_cia, decr_ctr, set_lr, set_nia, JMP(VARL("NIA")));
 }
 
@@ -859,7 +916,11 @@ static RzILOpEffect *div_mul_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 		prod = SHIFTR0(prod, U8(64));
 	}
 
-	RzILOpEffect *cr0 = set_cr0 ? ppc_cmp_set_cr(VARG(rT), UA(0), true, "cr0", mode) : EMPTY();
+	RzILOpPure *result = VARG(rT);
+	RzILOpPure *zero = UA(0);
+	RzILOpEffect *cr0 = set_cr0 ? ppc_cmp_set_cr(result, zero, true, "cr0", mode) : EMPTY();
+	rz_il_op_pure_free(result);
+	rz_il_op_pure_free(zero);
 	return SEQ2(SETG(rT, CAST(PPC_ARCH_BITS, IL_FALSE, prod)), cr0);
 }
 
@@ -919,17 +980,28 @@ static RzILOpEffect *move_from_to_spr_op(RZ_BORROW csh handle, RZ_BORROW cs_insn
 
 	// Note: We do not update CR after the OCRF operations.
 	case PPC_INS_MTOCRF:
-	case PPC_INS_MFOCRF:
+	case PPC_INS_MFOCRF: {
 #if CS_NEXT_VERSION >= 6
+		ut32 field = INSOP(id == PPC_INS_MTOCRF ? 0 : 1).reg - PPC_REG_CR0;
+		if (field >= CR_FIELDS) {
+			NOT_IMPLEMENTED;
+		}
 		rS = cs_reg_name(handle, INSOP(1).reg);
 		rT = cs_reg_name(handle, INSOP(0).reg);
 		spr_name = rT;
-		size = 4;
-		set_val = SETL("val", VARG(rS));
+		size = CR_FIELD_BITS;
+		// The field keeps its position within CR in the general purpose register.
+		ut32 shift = (CR_FIELDS - 1 - field) * CR_FIELD_BITS;
+		if (id == PPC_INS_MTOCRF) {
+			set_val = SETL("val", SHIFTR0(VARG(rS), U8(shift)));
+		} else {
+			set_val = SETL("val", SHIFTL0(EXTZ(VARG(rS)), U8(shift)));
+		}
 #else
 		NOT_IMPLEMENTED;
 #endif
 		break;
+	}
 	// IBM POWER specific Segment Register
 	case PPC_INS_MTSRIN:
 	case PPC_INS_MFSRIN:
@@ -1176,6 +1248,8 @@ static RzILOpEffect *shift_and_rotate(RZ_BORROW csh handle, RZ_BORROW cs_insn *i
 		id = PPC_INS_SLWI;
 	} else if (insn->alias_id == PPC_INS_ALIAS_SRWI) {
 		id = PPC_INS_SRWI;
+		// The operands are the ones of the rlwinm, which rotates to the left.
+		sH = (32 - sH) & 0x1f;
 	} else if (insn->alias_id == PPC_INS_ALIAS_SLDI) {
 		id = PPC_INS_SLDI;
 	}
@@ -1266,7 +1340,7 @@ static RzILOpEffect *shift_and_rotate(RZ_BORROW csh handle, RZ_BORROW cs_insn *i
 			} else if (id == PPC_INS_RLDIMI) {
 				e = (63 - sH) & 0x3f;
 			} else {
-				e = sH;
+				e = (63 - sH) & 0x3f;
 			}
 		}
 #else
@@ -1284,7 +1358,7 @@ static RzILOpEffect *shift_and_rotate(RZ_BORROW csh handle, RZ_BORROW cs_insn *i
 			} else if (id == PPC_INS_RLDIMI) {
 				e = (63 - sH) & 0x3f;
 			} else {
-				e = sH;
+				e = (63 - sH) & 0x3f;
 			}
 		}
 #endif
@@ -1307,11 +1381,11 @@ static RzILOpEffect *shift_and_rotate(RZ_BORROW csh handle, RZ_BORROW cs_insn *i
 	case PPC_INS_SLWI:
 	case PPC_INS_SRWI:
 		if (id == PPC_INS_SLD || id == PPC_INS_SRD) {
-			n = VARG(rB);
+			// All bits are shifted out from 64 on.
+			n = LOGAND(UA(0x7f), VARG(rB));
 		} else {
-			n = UA(sH);
+			n = LOGAND(UA(0x3f), UA(sH));
 		}
-		n = LOGAND(UA(0x3f), n);
 		if (id == PPC_INS_SRD) {
 			into_rA = SHIFTR0(VARG(rS), n);
 		} else if (id == PPC_INS_SRWI) {
@@ -1326,7 +1400,7 @@ static RzILOpEffect *shift_and_rotate(RZ_BORROW csh handle, RZ_BORROW cs_insn *i
 	case PPC_INS_SRAD:
 	case PPC_INS_SRADI:
 		if (id == PPC_INS_SRAD) {
-			n = CAST(6, IL_FALSE, LOGAND(VARG(rB), UA(0x3f)));
+			n = CAST(7, IL_FALSE, LOGAND(VARG(rB), UA(0x7f)));
 		} else {
 			n = U8(sH);
 		}
@@ -1340,7 +1414,9 @@ static RzILOpEffect *shift_and_rotate(RZ_BORROW csh handle, RZ_BORROW cs_insn *i
 		break;
 	case PPC_INS_SLW:
 	case PPC_INS_SRW:
-		into_rA = (id == PPC_INS_SLW) ? SHIFTL0(UNSIGNED(32, VARG(rS)), VARG(rB)) : SHIFTR0(UNSIGNED(32, VARG(rS)), VARG(rB));
+		// All bits are shifted out from 32 on.
+		n = LOGAND(UA(0x3f), VARG(rB));
+		into_rA = (id == PPC_INS_SLW) ? SHIFTL0(UNSIGNED(32, VARG(rS)), n) : SHIFTR0(UNSIGNED(32, VARG(rS)), n);
 		if (IN_64BIT_MODE) {
 			into_rA = APPEND(U32(0), into_rA);
 		}
@@ -1374,7 +1450,8 @@ static RzILOpEffect *shift_and_rotate(RZ_BORROW csh handle, RZ_BORROW cs_insn *i
 		insn->alias_id == PPC_INS_ALIAS_CLRLDI_ ||
 		insn->alias_id == PPC_INS_ALIAS_CLRLWI_) {
 		r = VARG(rS);
-		b = (insn->alias_id == PPC_INS_ALIAS_CLRLWI) ? INSOP(3).imm + 32 : INSOP(3).imm;
+		bool is_word = insn->alias_id == PPC_INS_ALIAS_CLRLWI || insn->alias_id == PPC_INS_ALIAS_CLRLWI_;
+		b = is_word ? INSOP(3).imm + 32 : INSOP(3).imm;
 		e = 63;
 		all_bits_set = (((b - 1) & 0x3f) == e);
 		set_mask = all_bits_set ? NULL : SET_MASK(U8(b), U8(e));

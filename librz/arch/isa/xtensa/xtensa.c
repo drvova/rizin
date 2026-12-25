@@ -22,6 +22,9 @@ bool xtensa_fini(void *user) {
 	return true;
 }
 
+/**
+ * \brief Opens Capstone for \p cpu (esp32 if it is unknown), unless the handle of \p ctx already has this mode
+ */
 bool xtensa_open(XtensaContext *ctx, const char *cpu, bool big_endian) {
 	if (!ctx) {
 		return false;
@@ -40,6 +43,11 @@ bool xtensa_open(XtensaContext *ctx, const char *cpu, bool big_endian) {
 	if (mode == ctx->mode) {
 		return true;
 	}
+	if (ctx->handle) {
+		cs_close(&ctx->handle);
+	}
+	// The modes of the CPUs are not 0, so this is no valid mode: the next call tries again if opening fails
+	ctx->mode = 0;
 	if (cs_open(CS_ARCH_XTENSA, mode, &ctx->handle) != CS_ERR_OK) {
 		return false;
 	}

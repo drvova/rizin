@@ -302,26 +302,26 @@ EXPECT=<<EOF
             0x80000012      0000           nop                         ; nop operation
             0x80000014      85f12000       ld.w  d1, #0xf0000020       ; load word
         ,=< 0x80000018      6f010400       jz.t  d1, 0, 0x80000020     ; jump if zero bit
-       ,==< 0x8000001c      5d006800       jl    0x800000ec            ; jump and link
-       |`-> 0x80000020      910000ad       movh.a sp, #0xd000          ; move high to address
-       |    0x80000024      d9aa6000       lea   sp, [sp]#0x420        ; load effective address
-       |    0x80000028      7b00000d       movh  d0, #0xd000           ; move high
-       |    0x8000002c      1b008200       addi  d0, d0, #0x820        ; add immediate
-       |    0x80000030      cd80e20f       mtcr  #-0x1d8, d0           ; move to core register
-       |    0x80000034      0d00c004       isync                       ; synchronize instructions
-       |    0x80000038      7b000008       movh  d0, #0x8000           ; move high
-       |    0x8000003c      1b003000       addi  d0, d0, #0x300        ; add immediate
-       |    0x80000040      cd40e20f       mtcr  #-0x1dc, d0           ; move to core register
-       |    0x80000044      0d00c004       isync                       ; synchronize instructions
-       |    0x80000048      4d40e00f       mfcr  d0, #0xfe04           ; move from core register
-       |    0x8000004c      8ff04701       or    d0, d0, #0x7f         ; bitwise or
-       |    0x80000050      8f00c801       andn  d0, d0, #0x80
-       |    0x80000054      cd40e00f       mtcr  #-0x1fc, d0           ; move to core register
-       |    0x80000058      0d00c004       isync                       ; synchronize instructions
-       |    0x8000005c      4d40e00f       mfcr  d0, #0xfe04           ; move from core register
-       |    0x80000060      8f005001       or    d0, d0, #0x100        ; bitwise or
-       |    0x80000064      cd40e00f       mtcr  #-0x1fc, d0           ; move to core register
-       |    0x80000068      0d00c004       isync                       ; synchronize instructions
+        |   0x8000001c      5d006800       jl    0x800000ec            ; jump and link
+        `-> 0x80000020      910000ad       movh.a sp, #0xd000          ; move high to address
+            0x80000024      d9aa6000       lea   sp, [sp]#0x420        ; load effective address
+            0x80000028      7b00000d       movh  d0, #0xd000           ; move high
+            0x8000002c      1b008200       addi  d0, d0, #0x820        ; add immediate
+            0x80000030      cd80e20f       mtcr  #-0x1d8, d0           ; move to core register
+            0x80000034      0d00c004       isync                       ; synchronize instructions
+            0x80000038      7b000008       movh  d0, #0x8000           ; move high
+            0x8000003c      1b003000       addi  d0, d0, #0x300        ; add immediate
+            0x80000040      cd40e20f       mtcr  #-0x1dc, d0           ; move to core register
+            0x80000044      0d00c004       isync                       ; synchronize instructions
+            0x80000048      4d40e00f       mfcr  d0, #0xfe04           ; move from core register
+            0x8000004c      8ff04701       or    d0, d0, #0x7f         ; bitwise or
+            0x80000050      8f00c801       andn  d0, d0, #0x80
+            0x80000054      cd40e00f       mtcr  #-0x1fc, d0           ; move to core register
+            0x80000058      0d00c004       isync                       ; synchronize instructions
+            0x8000005c      4d40e00f       mfcr  d0, #0xfe04           ; move from core register
+            0x80000060      8f005001       or    d0, d0, #0x100        ; bitwise or
+            0x80000064      cd40e00f       mtcr  #-0x1fc, d0           ; move to core register
+            0x80000068      0d00c004       isync                       ; synchronize instructions
 EOF
 RUN
 
@@ -365,7 +365,7 @@ EXPECT=<<EOF
 0x80080020    1 10           entry0
 0x8008245a    1 6            fcn.8008245a
 0x80082564    1 12           fcn.80082564
-0x80082d14    1 206          fcn.80082d14
+0x80082d14    3 206          fcn.80082d14
 0x80082de2    1 84           fcn.80082de2
 0x800830d8   42 3622         fcn.800830d8
 0x80083efe    1 430          fcn.80083efe
@@ -375,7 +375,7 @@ EXPECT=<<EOF
 0x800844d6    1 104          fcn.800844d6
 0x8008453e    7 300          fcn.8008453e
 0x8008466a    1 64           fcn.8008466a
-0x800846aa   10 188          fcn.800846aa
+0x800846aa   12 188          fcn.800846aa
 0x80084766    6 104          fcn.80084766
 0x800847ce    1 50           fcn.800847ce
 0x80084800    1 40           fcn.80084800
@@ -385,7 +385,7 @@ EXPECT=<<EOF
 0x800848c2   23 974          fcn.800848c2
 0x80084c90    7 120          fcn.80084c90
 0x80084d08    4 78           fcn.80084d08
-0x80084d56    1 60           fcn.80084d56
+0x80084d56    3 60           fcn.80084d56
 0x80084d92    8 216          fcn.80084d92
 0x80084e6a    1 46           fcn.80084e6a
 0x800854bc    5 162          fcn.800854bc
@@ -401,7 +401,7 @@ EXPECT=<<EOF
 0x80086210    4 226          fcn.80086210
 0x800862f2    1 158          fcn.800862f2
 0x80086390    8 346          fcn.80086390
-0x800864ea    8 174          fcn.800864ea
+0x800864ea   10 174          fcn.800864ea
 0x80086598    8 216          fcn.80086598
 0x80086670   11 368          fcn.80086670
 0x800867e0    8 216          fcn.800867e0
@@ -431,11 +431,11 @@ EXPECT=<<EOF
 0x800888de   25 422          fcn.800888de
 0x8008957e   10 1544 -> 126  fcn.8008957e
 0x800895ae    2 1526 -> 80   fcn.800895ae
-0x800895e0   32 412          fcn.800895e0
+0x800895e0   34 412          fcn.800895e0
 0x8008977c    1 56           fcn.8008977c
 0x800897b4    1 64           fcn.800897b4
 0x800897f4   26 420          fcn.800897f4
-0x80089998   19 280          fcn.80089998
+0x80089998   21 280          fcn.80089998
 0x80089ab0    4 64           fcn.80089ab0
 0x80089af0    8 72           fcn.80089af0
 0x80089ba4   21 1078 -> 280  fcn.80089ba4
@@ -461,7 +461,7 @@ EXPECT=<<EOF
 0x8008a572   10 106          fcn.8008a572
 0x8008a60a   14 124          fcn.8008a60a
 0x8008a686    4 56           fcn.8008a686
-0x8008a6be    6 78           fcn.8008a6be
+0x8008a6be    7 78           fcn.8008a6be
 0x8008a70c    2 24   -> 18   fcn.8008a70c
 0x8008a724    1 6            fcn.8008a724
 0x8008a72c    5 16           fcn.8008a72c
@@ -742,9 +742,9 @@ EXPECT=<<EOF
 0x8000116e    3 56           fcn.8000116e
 0x800011a6    4 44           fcn.800011a6
 0x800011d2    1 12           loc.800011d2
-0x800011de   39 288          fcn.800011de
-0x800012fe    1 46           fcn.800012fe
-0x8000132c    1 68           fcn.8000132c
+0x800011de   49 288          fcn.800011de
+0x800012fe    3 46           fcn.800012fe
+0x8000132c    3 68           fcn.8000132c
 0x8030010c    1 16           fcn.8030010c
             ; CODE XREF from fcn.80000020 @ 0x8000005c
             ;-- section..text.Bsp.waitTime:
@@ -990,7 +990,7 @@ name: sym.fn1
 size: 130
 is-pure: true
 realsz: 130
-stackframe: 0
+stackframe: 24
 call-convention: reg
 cyclomatic-cost: 0
 cyclomatic-complexity: 3
@@ -1013,5 +1013,84 @@ arg size_t nbytes @ a0
 arg int32_t arg5 @ a4
 arg int32_t arg6 @ a5
 arg int32_t arg7 @ a6
+EOF
+RUN
+
+NAME=tricore jumps, calls and stack changes
+FILE==
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+s 0x100
+wx fc4d
+ao~^type,jump,fail,cond
+wx fd800580
+ao~^type,jump,fail
+wx 5d000001
+ao~^type,jump
+wx dd000001
+ao~^type,jump
+wx 2d0a2000
+ao~^type
+echo --- stack
+wx 2068
+ao~^type,stackop,stackptr
+wx b0ca
+ao~^type,stackop,stackptr
+wx 6100 0001
+ao~^type,stackop,stackptr
+wx 0070
+ao~^type,stackop,stackptr
+wx 99aa0400
+ao~^type,stackop
+wx b5af0400
+ao~^type,stackop
+EOF
+EXPECT=<<EOF
+type: cjmp
+jump: 0x000000fa
+fail: 0x00000102
+cond: ne
+type: jmp
+jump: 0x0000010a
+type: call
+jump: 0x00000300
+type: call
+jump: 0x00000200
+type: ircall
+--- stack
+type: sub
+stackop: inc
+stackptr: 104
+type: add
+stackop: inc
+stackptr: 4
+type: call
+stackop: inc
+stackptr: 4
+type: ret
+stackop: inc
+stackptr: -4
+type: load
+stackop: get
+type: store
+stackop: set
+EOF
+RUN
+
+NAME=tricore tokens of context instructions and half word operands
+FILE==
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+e scr.color=1
+wx 490a8009
+pi 1
+wx 832c6863
+pi 1
+EOF
+EXPECT=<<EOF
+[37mstlcx[0m[37m [0m[90m[[0m[36ma0[0m[90m][0m[37m#[0m[33m0[0m
+[37mmadd.h[0m[37m [0m[36me6[0m[37m,[0m[37m [0m[36me2[0m[37m,[0m[37m [0m[36md12[0m[37m,[0m[37m [0m[36md2ll[0m[37m,[0m[37m [0m[37m#[0m[33m0[0m
 EOF
 RUN

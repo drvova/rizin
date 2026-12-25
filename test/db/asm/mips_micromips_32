@@ -1,0 +1,2 @@
+dE "not t9, t2" 000acad0 0x80000000 (set t9 (~ (var t2)))
+dE "jalr t1" 45c9 0x80000000 (seq (set ra (bv 64 0x80000006)) (jmp (var t1)))

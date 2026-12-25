@@ -327,6 +327,7 @@ static inline RzTypeCond insn2cond(unsigned int insn) {
 	case TRICORE_INS_JNZ_A:
 	case TRICORE_INS_JNZ_T:
 	case TRICORE_INS_JNZ:
+	case TRICORE_INS_LOOP:
 		// Jump if Not Equal to Zero
 		return RZ_TYPE_COND_NE;
 	case TRICORE_INS_JZ_A:
@@ -445,6 +446,26 @@ static inline bool is_inst_packed(unsigned int insn) {
 	}
 }
 
+/**
+ * \brief Name of a register in the register profile, Capstone has another one for the stack pointer
+ */
+static const char *tricore_profile_name(csh handle, unsigned int reg) {
+	return reg == TRICORE_REG_SP ? "a10" : cs_reg_name(handle, reg);
+}
+
+/**
+ * \brief Register with the target of an indirect jump or call
+ */
+static const char *jump_register(RzAsmTriCoreContext *ctx) {
+	const cs_tricore_op *op = tricore_op_get(ctx->insn, 0);
+	return op && op->type == TRICORE_OP_REG ? tricore_profile_name(ctx->h, op->reg) : NULL;
+}
+
+static bool is_stack_operand(const cs_tricore_op *op) {
+	return (op->type == TRICORE_OP_REG && op->reg == TRICORE_REG_SP) ||
+		(op->type == TRICORE_OP_MEM && op->mem.base == TRICORE_REG_SP);
+}
+
 static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 	if (is_inst_privileged(ctx->insn->id)) {
 		op->family = RZ_ANALYSIS_OP_FAMILY_PRIV;
@@ -458,27 +479,24 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 		break;
 	}
 	case TRICORE_INS_FCALLI: {
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
 		op->type = RZ_ANALYSIS_OP_TYPE_IRCALL;
-		op->reg = tricore_op_as_reg(ctx, 0);
+		op->reg = jump_register(ctx);
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -4;
+		op->stackptr = 4;
 		break;
 	}
 	case TRICORE_INS_FCALLA:
 	case TRICORE_INS_FCALL: {
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		op->jump = (ut32)tricore_op_as_imm(ctx, 0);
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -4;
+		op->stackptr = 4;
 		break;
 	}
 	case TRICORE_INS_FRET: {
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = 4;
+		op->stackptr = -4;
 		break;
 	}
 	case TRICORE_INS_FTOHP:
@@ -578,7 +596,7 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 				const cs_tricore_op *op0 = tricore_op_get(ctx->insn, 0);
 				if (op0->type == TRICORE_OP_REG && op0->reg == TRICORE_REG_SP) {
 					op->stackop = RZ_ANALYSIS_STACK_INC;
-					op->stackptr = op1->imm;
+					op->stackptr = -op1->imm;
 				}
 			}
 		}
@@ -644,7 +662,7 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 	}
 	case TRICORE_INS_CALLI: {
 		op->type = RZ_ANALYSIS_OP_TYPE_IRCALL;
-		op->reg = tricore_op_as_reg(ctx, 0);
+		op->reg = jump_register(ctx);
 		op->stackop = RZ_ANALYSIS_STACK_GET;
 		break;
 	}
@@ -716,17 +734,26 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 		break;
 	}
 	case TRICORE_INS_JLA:
-	case TRICORE_INS_JL:
+	case TRICORE_INS_JL: {
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+		op->jump = (ut32)tricore_op_as_imm(ctx, 0);
+		break;
+	}
+	case TRICORE_INS_LOOPU:
 	case TRICORE_INS_JA:
 	case TRICORE_INS_J: {
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 		op->jump = (ut32)tricore_op_as_imm(ctx, 0);
 		break;
 	}
-	case TRICORE_INS_JI:
 	case TRICORE_INS_JLI: {
+		op->type = RZ_ANALYSIS_OP_TYPE_IRCALL;
+		op->reg = jump_register(ctx);
+		break;
+	}
+	case TRICORE_INS_JI: {
 		op->type = RZ_ANALYSIS_OP_TYPE_IRJMP;
-		op->reg = tricore_op_as_reg(ctx, 0);
+		op->reg = jump_register(ctx);
 		break;
 	}
 
@@ -755,7 +782,8 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 	case TRICORE_INS_JLTZ:
 	case TRICORE_INS_JNZ:
 	case TRICORE_INS_JZ_A:
-	case TRICORE_INS_JZ: {
+	case TRICORE_INS_JZ:
+	case TRICORE_INS_LOOP: {
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->jump = (ut32)tricore_op_as_imm(ctx, tricore_op_count(ctx->insn) - 1);
 		op->fail = ctx->insn->address + ctx->insn->size;
@@ -782,7 +810,7 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		if (ctx->insn->detail->tricore.op_count >= 2) {
 			const cs_tricore_op *op1 = tricore_op_get(ctx->insn, 1);
-			if (op1->type == TRICORE_OP_REG && op1->reg == TRICORE_REG_SP) {
+			if (is_stack_operand(op1)) {
 				op->stackop = RZ_ANALYSIS_STACK_GET;
 			}
 		}
@@ -791,11 +819,6 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 	case TRICORE_INS_LEA:
 	case TRICORE_INS_LHA: {
 		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
-		break;
-	}
-	case TRICORE_INS_LOOPU:
-	case TRICORE_INS_LOOP: {
-		op->type = RZ_ANALYSIS_OP_TYPE_REP;
 		break;
 	}
 	case TRICORE_INS_LT_B:
@@ -884,7 +907,7 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		cs_tricore_op *dst = tricore_op_get(ctx->insn, 0);
 		if (dst->type == TRICORE_OP_REG) {
-			op->reg = cs_reg_name(ctx->h, dst->reg);
+			op->reg = tricore_profile_name(ctx->h, dst->reg);
 		}
 		if (tricore_op_count(ctx->insn) == 2) {
 			cs_tricore_op *src = tricore_op_get(ctx->insn, 1);
@@ -957,7 +980,7 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 				op->val = op1->imm;
 				if (op0->type == TRICORE_OP_REG && op0->reg == TRICORE_REG_SP) {
 					op->stackop = RZ_ANALYSIS_STACK_INC;
-					op->stackptr = -op1->imm;
+					op->stackptr = op1->imm;
 				}
 			}
 		}
@@ -1070,7 +1093,8 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL;
 		break;
 	}
-	case TRICORE_INS_STLCX: {
+	case TRICORE_INS_STLCX:
+	case TRICORE_INS_STUCX: {
 		const cs_tricore_op *op0 = tricore_op_get(ctx->insn, 0);
 		op->ptr = op0->type == TRICORE_OP_IMM
 			? op0->imm
@@ -1096,7 +1120,7 @@ static void tricore_op_set_type(RzAsmTriCoreContext *ctx, RzAnalysisOp *op) {
 		case TRICORE_OP_INVALID:
 		case TRICORE_OP_REG: {
 			op->ptr = 0L;
-			if (op0->reg == TRICORE_REG_SP) {
+			if (is_stack_operand(op0)) {
 				op->stackop = RZ_ANALYSIS_STACK_SET;
 			}
 			break;
@@ -1159,37 +1183,40 @@ static inline void tricore_fillval(RzReg *rz_reg, csh handle, RzAnalysisValue *a
 		break;
 	case TRICORE_OP_REG:
 		av->type = RZ_ANALYSIS_VAL_REG;
-		av->reg = rz_reg_get(rz_reg, cs_reg_name(handle, top->reg), RZ_REG_TYPE_ANY);
+		av->reg = rz_reg_get(rz_reg, tricore_profile_name(handle, top->reg), RZ_REG_TYPE_ANY);
 		break;
 	case TRICORE_OP_MEM:
 		av->type = RZ_ANALYSIS_VAL_MEM;
-		av->reg = rz_reg_get(rz_reg, cs_reg_name(handle, top->mem.base), RZ_REG_TYPE_ANY);
+		av->reg = rz_reg_get(rz_reg, tricore_profile_name(handle, top->mem.base), RZ_REG_TYPE_ANY);
 		av->delta = top->mem.disp;
 		break;
 	}
 }
 
+/**
+ * \brief New value for an operand, NULL if there is no memory
+ */
+static RZ_OWN RzAnalysisValue *tricore_value(RzReg *rz_reg, csh handle, cs_tricore_op *top) {
+	RzAnalysisValue *av = rz_analysis_value_new();
+	if (av) {
+		tricore_fillval(rz_reg, handle, av, top);
+		av->access |= top->access & CS_AC_READ ? RZ_ANALYSIS_ACC_R : 0;
+		av->access |= top->access & CS_AC_WRITE ? RZ_ANALYSIS_ACC_W : 0;
+	}
+	return av;
+}
+
 static void tricore_fillvals(RzAsmTriCoreContext *ctx, RzAnalysis *a, RzAnalysisOp *op) {
-	uint8_t srci = 0;
+	size_t srci = 0;
 	cs_tricore *tc = &ctx->insn->detail->tricore;
-	for (uint8_t i = 0; i < tc->op_count; ++i) {
+	for (size_t i = 0; i < tc->op_count; ++i) {
 		cs_tricore_op *top = &tc->operands[i];
-		RzAnalysisValue *av = rz_analysis_value_new();
-		tricore_fillval(a->reg, ctx->h, av, top);
-		if (top->access & CS_AC_READ) {
-			av->access |= RZ_ANALYSIS_ACC_R;
-			op->src[srci++] = av;
+		if (top->access & CS_AC_READ && srci < RZ_ARRAY_SIZE(op->src)) {
+			op->src[srci] = tricore_value(a->reg, ctx->h, top);
+			srci++;
 		}
-		if (top->access & CS_AC_WRITE) {
-			av->access |= RZ_ANALYSIS_ACC_W;
-			if (op->dst) {
-				rz_warn_if_reached();
-				continue;
-			}
-			if (top->access & CS_AC_READ) {
-				av = rz_mem_dup(av, sizeof(RzAnalysisValue));
-			}
-			op->dst = av;
+		if (top->access & CS_AC_WRITE && !op->dst) {
+			op->dst = tricore_value(a->reg, ctx->h, top);
 		}
 	}
 }

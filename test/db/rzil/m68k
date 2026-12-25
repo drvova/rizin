@@ -1044,7 +1044,7 @@ d1 = 0x40000000
 acc0 = 0x0
 accext01 = 0x0
 macsr = 0x20
-acc0 = 0x10000000
+acc0 = 0x20000000
 accext01 = 0x00000000
 macsr = 0x00000020
 EOF
@@ -1073,9 +1073,192 @@ d2 = 0x4000
 acc0 = 0x0
 accext01 = 0x0
 macsr = 0x20
-acc0 = 0x10000000
+acc0 = 0x20000000
 accext01 = 0x00000000
 macsr = 0x00000020
+EOF
+RUN
+
+NAME=m68k aez non-EMAC MAC aligns the fractional product
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=coldfire
+wx a0010800 @ 0
+aezi
+aezv d0 0x40000000
+aezv d1 0x40000000
+aezv acc0 0
+aezv macsr 0x20
+aezs
+ar acc0
+ar macsr
+EOF
+EXPECT=<<EOF
+d0 = 0x40000000
+d1 = 0x40000000
+acc0 = 0x0
+macsr = 0x20
+acc0 = 0x20000000
+macsr = 0x00000020
+EOF
+RUN
+
+NAME=m68k aez EMAC fractional -1 * -1 is +1
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=cfv4e
+wx a0010800 @ 0
+aezi
+aezv d0 0x80000000
+aezv d1 0x80000000
+aezv acc0 0
+aezv accext01 0
+aezv macsr 0x20
+aezs
+ar acc0
+ar accext01
+ar macsr
+EOF
+EXPECT=<<EOF
+d0 = 0x80000000
+d1 = 0x80000000
+acc0 = 0x0
+accext01 = 0x0
+macsr = 0x20
+acc0 = 0x80000000
+accext01 = 0x00000000
+macsr = 0x00000021
+EOF
+RUN
+
+NAME=m68k aez non-EMAC MAC saturates on overflow
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=coldfire
+wx a0010800 @ 0
+aezi
+aezv d0 1
+aezv d1 1
+aezv acc0 0x7fffffff
+aezv macsr 0x80
+aezs
+ar acc0
+ar macsr
+EOF
+EXPECT=<<EOF
+d0 = 0x1
+d1 = 0x1
+acc0 = 0x7fffffff
+macsr = 0x80
+acc0 = 0x7fffffff
+macsr = 0x00000082
+EOF
+RUN
+
+NAME=m68k aez non-EMAC MAC keeps a saturated accumulator
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=coldfire
+wx a0010900 @ 0
+aezi
+aezv d0 1
+aezv d1 1
+aezv acc0 0x7fffffff
+aezv macsr 0x82
+aezs
+ar acc0
+ar macsr
+EOF
+EXPECT=<<EOF
+d0 = 0x1
+d1 = 0x1
+acc0 = 0x7fffffff
+macsr = 0x82
+acc0 = 0x7fffffff
+macsr = 0x00000082
+EOF
+RUN
+
+NAME=m68k aez EMAC saturates on accumulator overflow
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=cfv4e
+wx a0010000 @ 0
+aezi
+aezv d0 1
+aezv d1 1
+aezv acc0 0xffffffff
+aezv accext01 0x7fff
+aezv macsr 0x80
+aezs
+ar acc0
+ar accext01
+ar macsr
+EOF
+EXPECT=<<EOF
+d0 = 0x1
+d1 = 0x1
+acc0 = 0xffffffff
+accext01 = 0x7fff
+macsr = 0x80
+acc0 = 0x7fffffff
+accext01 = 0x00000000
+macsr = 0x00000182
+EOF
+RUN
+
+NAME=m68k aez EMAC keeps a saturated accumulator
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=cfv4e
+wx a0010800 @ 0
+aezi
+aezv d0 1
+aezv d1 1
+aezv acc0 0x7fffffff
+aezv accext01 0
+aezv macsr 0x180
+aezs
+ar acc0
+ar accext01
+ar macsr
+EOF
+EXPECT=<<EOF
+d0 = 0x1
+d1 = 0x1
+acc0 = 0x7fffffff
+accext01 = 0x0
+macsr = 0x180
+acc0 = 0x7fffffff
+accext01 = 0x00000000
+macsr = 0x00000182
+EOF
+RUN
+
+NAME=m68k aez ColdFire ASL clears V
+FILE=malloc://128
+ARGS=-a m68k -b 32 -E big
+CMDS=<<EOF
+e asm.cpu=cfv4e
+wx e380 @ 0
+aezi
+aezv d0 0x40000000
+aezv sr 2
+aezs
+ar d0
+ar sr
+EOF
+EXPECT=<<EOF
+d0 = 0x40000000
+sr = 0x2
+d0 = 0x80000000
+sr = 0x0008
 EOF
 RUN
 

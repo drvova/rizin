@@ -94,7 +94,6 @@ fortify_source true
 |           0x00007538      pcalau12i ra, -3
 |           0x0000753c      addi.d t0, zero, aav.0x00000340
 |           0x00007540      lu32i.d t0, 0
-|           ; DATA XREF from fcn.00016abc @ 0x16abc
 |           0x00007544      lu52i.d t0, t0, 0
 |           0x00007548      add.d ra, ra, t0
 |           0x0000754c      jirl  ra, ra, 0
@@ -117,8 +116,10 @@ fortify_source true
 |           0x00010210      st.d  s0, sp, 0x20
 |           0x00010214      st.d  s1, sp, 0x18
 |           0x00010218      st.d  s2, sp, 0x10
-|           0x0001021c      pcalau12i s1, 0x24
-|           0x00010220      pcalau12i s0, 0x24
+|           0x0001021c      pcalau12i s1, 0x24                         ; 0x34000
+|                                                                      ; sym..data
+|           0x00010220      pcalau12i s0, 0x24                         ; 0x34000
+|                                                                      ; sym..data
 |           0x00010224      st.d  a4, sp, 0x50
 |           0x00010228      st.d  a5, sp, 0x58
 |           0x0001022c      st.d  a6, sp, 0x60
@@ -131,7 +132,8 @@ fortify_source true
 |           0x00010248      ldptr.d t1, s1, 0
 |           0x0001024c      move  s2, a0
 |           0x00010250      ldptr.d a0, s0, 0
-|           0x00010254      pcalau12i t0, 0x24
+|           0x00010254      pcalau12i t0, 0x24                         ; 0x34000
+|                                                                      ; sym..data
 |           0x00010258      pcaddi a3, str.Ncat                        ; 0x23048 ; "Ncat"
 |           0x0001025c      pcaddi a2, str.s:                          ; 0x251c8 ; "%s: "
 |           0x00010260      addi.w a1, zero, 1
@@ -139,7 +141,8 @@ fortify_source true
 |           0x00010268      st.d  t1, sp, 8
 |           0x0001026c      jirl  ra, t0, 0
 |           0x00010270      ldptr.d a0, s0, 0
-|           0x00010274      pcalau12i t0, 0x24
+|           0x00010274      pcalau12i t0, 0x24                         ; 0x34000
+|                                                                      ; sym..data
 |           0x00010278      addi.d a3, sp, 0x38
 |           0x0001027c      move  a2, s2
 |           0x00010280      addi.w a1, zero, 1
@@ -147,7 +150,8 @@ fortify_source true
 |           0x00010288      stptr.d a3, sp, 0
 |           0x0001028c      jirl  ra, t0, 0
 |           0x00010290      ldptr.d a0, s0, 0
-|           0x00010294      pcalau12i t0, 0x24
+|           0x00010294      pcalau12i t0, 0x24                         ; 0x34000
+|                                                                      ; sym..data
 |           0x00010298      ld.d  t0, t0, -0x180
 |           0x0001029c      jirl  ra, t0, 0
 |           0x000102a0      ld.d  t1, sp, 8
@@ -159,7 +163,8 @@ fortify_source true
 |       |   0x000102b8      ld.d  s2, sp, 0x10
 |       |   0x000102bc      addi.d sp, sp, 0x70
 |       |   0x000102c0      ret
-|       `-> 0x000102c4      pcalau12i t0, 0x24
+|       `-> 0x000102c4      pcalau12i t0, 0x24                         ; 0x34000
+|                                                                      ; sym..data
 |           0x000102c8      ld.d  t0, t0, -0x4a8
 \           0x000102cc      jirl  ra, t0, 0
 address: 0x7538
@@ -170,7 +175,7 @@ mask: ffffffff
 prefix: 0
 id: 397
 bytes: a1ffff1b
-val: 0xffffffffffff5ac8
+val: 0x00004000
 refptr: 0
 size: 4
 sign: false
@@ -183,5 +188,107 @@ opex:
     - type: "imm"
       value: -3
 family: cpu
+EOF
+RUN
+
+NAME=loongarch b has no delay slot
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=loongarch
+e asm.bits=64
+wx 000c005000004003000040032000004c
+af
+afb
+EOF
+EXPECT=<<EOF
+0x00000000 0x00000004 00:0000 4 j 0x0000000c
+0x0000000c 0x00000010 00:0000 4
+EOF
+RUN
+
+NAME=loongarch jr is a jump and jirl with a link register is a call
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=loongarch
+e asm.bits=64
+wx 8001004c800d004c8101004c2000004c
+ao 4~^type
+af
+afb
+EOF
+EXPECT=<<EOF
+type: rjmp
+type: rjmp
+type: rcall
+type: ret
+0x00000000 0x00000004 00:0000 4
+EOF
+RUN
+
+NAME=loongarch pcalau12i clears the low 12 bits of the sum
+FILE=malloc://0x13000
+CMDS=<<EOF
+e asm.arch=loongarch
+e asm.bits=64
+s 0x12340
+wx 2400001a4400001ae4ffff1b
+ao 3~val:
+EOF
+EXPECT=<<EOF
+val: 0x00013000
+val: 0x00014000
+val: 0x00011000
+EOF
+RUN
+
+NAME=loongarch stores
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=loongarch
+e asm.bits=64
+wx 6463c729 6463c728
+ao~^type
+ao @ 4~^type
+EOF
+EXPECT=<<EOF
+type: store
+type: load
+EOF
+RUN
+
+NAME=loongarch change of the bits
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=loongarch
+e asm.bits=64
+wx 6463c728
+pi 1
+e asm.bits=32
+pi 1
+e asm.bits=64
+pi 1
+EOF
+EXPECT=<<EOF
+ld.d a0, s4, 0x1d8
+invalid
+ld.d a0, s4, 0x1d8
+EOF
+RUN
+
+NAME=loongarch prelude
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=loongarch
+e asm.bits=64
+wx 6340ff02 @ 0x20
+wx 6380ff02 @ 0x40
+wx 6340c002 @ 0x60
+wx 64c0ff02 @ 0x80
+aap
+afl
+EOF
+EXPECT=<<EOF
+0x00000020    1 8            fcn.00000020
+0x00000040    1 8            fcn.00000040
 EOF
 RUN

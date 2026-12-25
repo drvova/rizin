@@ -806,3 +806,63 @@ EXPECT=<<EOF
 0x00012008    1 12           fcn.00012008
 EOF
 RUN
+
+NAME=hppa: 32-bit addresses made of negative immediates
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=hppa
+e asm.bits=32
+e cfg.bigendian=true
+s 0x100
+wx e001ffff
+pi 1
+ao~^type:,jump,val:,ptr
+wx 20200801
+pi 1
+ao~^type:,jump,val:,ptr
+wx 4800ffd9
+pi 1
+ao~^type:,jump,val:,ptr
+EOF
+EXPECT=<<EOF
+be,n -0x3c004(sr7,r0)
+type: jmp
+jump: 0xfffc3ffc
+ldil -0x40000000, r1
+val: 0xc0000000
+type: mov
+ldw -0x14(sr3,r0), r0
+ptr: 0xffffffec
+type: load
+EOF
+RUN
+
+NAME=hppa: 64-bit addresses made of negative immediates
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=hppa
+e asm.bits=64
+e cfg.bigendian=true
+s 0x100
+wx e001ffff
+pi 1
+ao~^type:,jump,val:,ptr
+wx 20200801
+pi 1
+ao~^type:,jump,val:,ptr
+wx 4800ffd9
+pi 1
+ao~^type:,jump,val:,ptr
+EOF
+EXPECT=<<EOF
+be,n -0x3c004(sr7,r0)
+type: jmp
+jump: 0xfffffffffffc3ffc
+ldil -0x40000000, r1
+val: 0xffffffffc0000000
+type: mov
+ldw -0x14(sr3,r0), r0
+ptr: 0xffffffffffffffec
+type: load
+EOF
+RUN

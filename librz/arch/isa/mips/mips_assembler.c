@@ -61,6 +61,8 @@ const MipsReg mips_fcc_registers[] = {
 	{ "fcc3", 3 }, { "3", 3 },
 	{ "fcc4", 4 }, { "4", 4 },
 	{ "fcc5", 5 }, { "5", 5 },
+	{ "fcc6", 6 }, { "6", 6 },
+	{ "fcc7", 7 }, { "7", 7 },
 };
 // clang-format on
 
@@ -69,8 +71,9 @@ static bool mips_op_unsigned(const char *str_imm, ut32 *uimm, ut32 limit) {
 		return false;
 	}
 
-	ut32 number = strtoull(str_imm, NULL, 0);
-	if (number > limit) {
+	char *end = NULL;
+	const ut64 number = strtoull(str_imm, &end, 0);
+	if (*end || number > limit) {
 		return false;
 	}
 
@@ -78,17 +81,36 @@ static bool mips_op_unsigned(const char *str_imm, ut32 *uimm, ut32 limit) {
 	return true;
 }
 
-static bool mips_op_signed(const char *str_imm, st32 *simm, st32 min, st32 max) {
+/// Parses a number and stores its lowest 16 bits.
+static bool mips_op_imm16(const char *str_imm, ut32 *imm, st32 min, st32 max) {
 	if (RZ_STR_ISEMPTY(str_imm)) {
 		return false;
 	}
 
-	st32 number = strtoll(str_imm, NULL, 0);
-	if (number > max || number < min) {
+	char *end = NULL;
+	const st64 number = strtoll(str_imm, &end, 0);
+	if (*end || number > max || number < min) {
 		return false;
 	}
 
-	*simm = number;
+	*imm = number & 0xffffu;
+	return true;
+}
+
+/// Parses the target of a branch and stores its distance to the delay slot in instructions.
+static bool mips_op_branch(const char *str_target, ut64 pc, ut32 *imm) {
+	if (RZ_STR_ISEMPTY(str_target)) {
+		return false;
+	}
+
+	char *end = NULL;
+	const ut64 target = strtoull(str_target, &end, 0);
+	const st64 offset = target - (pc + 4);
+	if (*end || offset & 3 || offset < ST16_MIN * 4 || offset > ST16_MAX * 4) {
+		return false;
+	}
+
+	*imm = (offset >> 2) & 0xffffu;
 	return true;
 }
 
@@ -132,29 +154,7 @@ static bool mips_op_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk(ut64 pc, ut8 *buffer, const
 	return true;
 }
 
-/* add, sub, addu, subu, mul, and, or, xor, slt, sltu, movn, movz */
-static bool mips_op_kkkkkksssssffffftttttkkkkkkkkkkk(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
-	ut32 assembled = opcode;
-	ut32 rs = 0, rt = 0, rf = 0;
-
-	const char *reg_s = rz_list_get_n(tokens, 1);
-	const char *reg_t = rz_list_get_n(tokens, 2);
-	const char *reg_f = rz_list_get_n(tokens, 3);
-	if (!mips_op_gpr(reg_s, &rs) ||
-		!mips_op_gpr(reg_t, &rt) ||
-		!mips_op_gpr(reg_f, &rf)) {
-		return false;
-	}
-
-	assembled |= (rs << 21);
-	assembled |= (rf << 16);
-	assembled |= (rt << 11);
-
-	rz_write_ble32(buffer, assembled, be);
-	return true;
-}
-
-/* nor */
+/* add, sub, addu, subu, mul, and, or, xor, nor, slt, sltu, movn, movz */
 static bool mips_op_kkkkkkffffftttttssssskkkkkkkkkkk(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
 	ut32 assembled = opcode;
 	ut32 rs = 0, rt = 0, rf = 0;
@@ -177,29 +177,31 @@ static bool mips_op_kkkkkkffffftttttssssskkkkkkkkkkk(ut64 pc, ut8 *buffer, const
 }
 
 /* div, divu */
-static bool mips_op_kkkkkkfffffssssstttttkkkkkkkkkkk(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
+static bool mips_op_kkkkkkssssstttttkkkkkkkkkkkkkkkk(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
+	// DIV rs, rt
+	// DIV zero, rs, rt
 	ut32 assembled = opcode;
-	ut32 rs = 0, rt = 0, rf = 0;
+	ut32 rs = 0, rt = 0, rd = 0;
+	const int first = rz_list_length(tokens) > 3 ? 2 : 1;
 
-	const char *reg_s = rz_list_get_n(tokens, 1);
-	const char *reg_f = rz_list_get_n(tokens, 2);
-	const char *reg_t = rz_list_get_n(tokens, 3);
+	const char *reg_s = rz_list_get_n(tokens, first);
+	const char *reg_t = rz_list_get_n(tokens, first + 1);
 	if (!mips_op_gpr(reg_s, &rs) ||
-		!mips_op_gpr(reg_t, &rt) ||
-		!mips_op_gpr(reg_f, &rf)) {
+		!mips_op_gpr(reg_t, &rt)) {
+		return false;
+	} else if (first > 1 && (!mips_op_gpr(rz_list_get_n(tokens, 1), &rd) || rd)) {
+		// the result is always written to hi and lo
 		return false;
 	}
 
-	assembled |= (rt << 21);
-	assembled |= (rf << 16);
-	assembled |= (rs << 11);
+	assembled |= (rs << 21);
+	assembled |= (rt << 16);
 
 	rz_write_ble32(buffer, assembled, be);
 	return true;
 }
 
-/* addi, addiu, andi, ori, xori, slti, sltiu */
-static bool mips_op_kkkkkksssssffffftttttttttttttttt(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
+static bool mips_encode_imm16(ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be, st32 min, st32 max) {
 	ut32 assembled = opcode;
 	ut32 rs = 0, rf = 0, imm = 0;
 
@@ -208,11 +210,10 @@ static bool mips_op_kkkkkksssssffffftttttttttttttttt(ut64 pc, ut8 *buffer, const
 	const char *imm_n = rz_list_get_n(tokens, 3);
 	if (!mips_op_gpr(reg_s, &rs) ||
 		!mips_op_gpr(reg_f, &rf) ||
-		!mips_op_signed(imm_n, (st32 *)&imm, ST16_MIN, ST16_MAX)) {
+		!mips_op_imm16(imm_n, &imm, min, max)) {
 		return false;
 	}
 
-	imm &= 0xffffu;
 	assembled |= (rs << 16);
 	assembled |= (rf << 21);
 	assembled |= imm;
@@ -221,26 +222,17 @@ static bool mips_op_kkkkkksssssffffftttttttttttttttt(ut64 pc, ut8 *buffer, const
 	return true;
 }
 
-/* mult, multu, madd, maddu, msub, msubu */
-static bool mips_op_kkkkkkfffffssssskkkkkkkkkkkkkkkk(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
-	ut32 assembled = opcode;
-	ut32 rs = 0, rf = 0;
-
-	const char *reg_s = rz_list_get_n(tokens, 1);
-	const char *reg_f = rz_list_get_n(tokens, 2);
-	if (!mips_op_gpr(reg_s, &rs) ||
-		!mips_op_gpr(reg_f, &rf)) {
-		return false;
-	}
-
-	assembled |= (rs << 16);
-	assembled |= (rf << 21);
-
-	rz_write_ble32(buffer, assembled, be);
-	return true;
+/* addi, addiu, slti, sltiu */
+static bool mips_op_kkkkkksssssffffftttttttttttttttt(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
+	return mips_encode_imm16(buffer, opcode, tokens, be, ST16_MIN, ST16_MAX);
 }
 
-/* teq, tne, tge, tgeu, tlt, tltu */
+/* andi, ori, xori */
+static bool mips_op_kkkkkksssssfffffuuuuuuuuuuuuuuuu(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
+	return mips_encode_imm16(buffer, opcode, tokens, be, ST16_MIN, UT16_MAX);
+}
+
+/* mult, multu, madd, maddu, msub, msubu, teq, tne, tge, tgeu, tlt, tltu */
 static bool mips_op_kkkkkksssssfffffkkkkkkkkkkkkkkkk(ut64 pc, ut8 *buffer, const ut32 opcode, RzList /*<char *>*/ *tokens, bool be) {
 	ut32 assembled = opcode;
 	ut32 rs = 0, rf = 0;
@@ -327,9 +319,9 @@ static bool mips_op_kkkkkkssssstttttdddddkkkkkkkkkkk(ut64 pc, ut8 *buffer, const
 		return false;
 	}
 
-	assembled |= (rd << 21);
+	assembled |= (rs << 21);
 	assembled |= (rt << 16);
-	assembled |= (rs << 11);
+	assembled |= (rd << 11);
 
 	rz_write_ble32(buffer, assembled, be);
 	return true;
@@ -345,12 +337,11 @@ static bool mips_op_kkkkkktttttfffffssssssssssssssss(ut64 pc, ut8 *buffer, const
 	const char *reg_b = rz_list_get_n(tokens, 3);
 
 	if (!mips_op_gpr(reg_t, &rt) ||
-		!mips_op_signed(reg_o, (st32 *)&offset, ST16_MIN, ST16_MAX) ||
+		!mips_op_imm16(reg_o, &offset, ST16_MIN, ST16_MAX) ||
 		!mips_op_gpr(reg_b, &base)) {
 		return false;
 	}
 
-	offset &= 0xffffu;
 	assembled |= (base << 21);
 	assembled |= (rt << 16);
 	assembled |= offset;
@@ -367,11 +358,10 @@ static bool mips_op_kkkkkkkkkkkfffffssssssssssssssss(ut64 pc, ut8 *buffer, const
 	const char *reg_s = rz_list_get_n(tokens, 1);
 	const char *imm_n = rz_list_get_n(tokens, 2);
 	if (!mips_op_gpr(reg_s, &rs) ||
-		!mips_op_signed(imm_n, (st32 *)&imm, ST16_MIN, ST16_MAX)) {
+		!mips_op_imm16(imm_n, &imm, ST16_MIN, UT16_MAX)) {
 		return false;
 	}
 
-	imm &= 0xffffu;
 	assembled |= (rs << 16);
 	assembled |= imm;
 
@@ -389,13 +379,9 @@ static bool mips_op_kkkkkkfffffssssstttttttttttttttt(ut64 pc, ut8 *buffer, const
 	const char *imm_n = rz_list_get_n(tokens, 3);
 	if (!mips_op_gpr(reg_s, &rs) ||
 		!mips_op_gpr(reg_t, &rt) ||
-		!mips_op_signed(imm_n, (st32 *)&imm, (((ut32)ST16_MIN) << 2), (ST16_MAX << 2))) {
+		!mips_op_branch(imm_n, pc, &imm)) {
 		return false;
 	}
-
-	imm -= (4 + pc);
-	imm >>= 2;
-	imm &= 0xffffu;
 
 	assembled |= (rs << 21);
 	assembled |= (rt << 16);
@@ -413,13 +399,9 @@ static bool mips_op_kkkkkkfffffkkkkkssssssssssssssss(ut64 pc, ut8 *buffer, const
 	const char *reg_s = rz_list_get_n(tokens, 1);
 	const char *imm_n = rz_list_get_n(tokens, 2);
 	if (!mips_op_gpr(reg_s, &rs) ||
-		!mips_op_signed(imm_n, (st32 *)&imm, (((ut32)ST16_MIN) << 2), (ST16_MAX << 2))) {
+		!mips_op_branch(imm_n, pc, &imm)) {
 		return false;
 	}
-
-	imm -= (4 + pc);
-	imm >>= 2;
-	imm &= 0xffffu;
 
 	assembled |= (rs << 21);
 	assembled |= imm;
@@ -436,11 +418,10 @@ static bool mips_op_kkkkkkssssskkkkkiiiiiiiiiiiiiiii(ut64 pc, ut8 *buffer, const
 	const char *reg_s = rz_list_get_n(tokens, 1);
 	const char *imm_n = rz_list_get_n(tokens, 2);
 	if (!mips_op_gpr(reg_s, &rs) ||
-		!mips_op_signed(imm_n, (st32 *)&imm, ST16_MIN, ST16_MAX)) {
+		!mips_op_imm16(imm_n, &imm, ST16_MIN, ST16_MAX)) {
 		return false;
 	}
 
-	imm &= 0xffffu;
 	assembled |= (rs << 21);
 	assembled |= imm;
 
@@ -521,8 +502,8 @@ static bool mips_op_kkkkkkuuuuuuuuuuffffffffffkkkkkk(ut64 pc, ut8 *buffer, const
 
 	const char *imm_u = rz_list_get_n(tokens, 1);
 	const char *imm_f = rz_list_get_n(tokens, 2);
-	if (!mips_op_unsigned(imm_u, &uimm, 0x7ffu) ||
-		!mips_op_unsigned(imm_f, &fimm, 0x7ffu)) {
+	if (!mips_op_unsigned(imm_u, &uimm, 0x3ffu) ||
+		!mips_op_unsigned(imm_f, &fimm, 0x3ffu)) {
 		return false;
 	}
 
@@ -538,7 +519,14 @@ static bool mips_op_kkkkkkffffffffffffffffffffffffff(ut64 pc, ut8 *buffer, const
 	ut32 assembled = opcode;
 	ut32 imm32 = 0;
 	const char *imm_n = rz_list_get_n(tokens, 1);
-	if (!mips_op_signed(imm_n, (st32 *)&imm32, (st32)0xf0000000, 0x0fffffff)) {
+	if (RZ_STR_ISEMPTY(imm_n)) {
+		return false;
+	}
+
+	char *end = NULL;
+	imm32 = strtoull(imm_n, &end, 0);
+	// the upper 4 bits are those of the delay slot
+	if (*end || imm32 & 3 || (imm32 ^ (ut32)(pc + 4)) >> 28) {
 		return false;
 	}
 
@@ -555,32 +543,32 @@ const MipsOp mips_opcodes[] = {
 	{ mips_op_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk, 0x00000000, "nop" },       /// nop
 	{ mips_op_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk, 0x42000018, "eret" },      /// eret
 	{ mips_op_kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk, 0x0000000c, "syscall" },   /// syscall
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x00000020, "add" },       /// add $t1, $t2, $t3
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x00000022, "sub" },       /// sub $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x00000020, "add" },       /// add $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x00000022, "sub" },       /// sub $t1, $t2, $t3
 	{ mips_op_kkkkkksssssffffftttttttttttttttt, 0x20000000, "addi" },      /// addi $t1, $t2, -100
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x00000021, "addu" },      /// addu $t1, $t2, $t3
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x00000023, "subu" },      /// subu $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x00000021, "addu" },      /// addu $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x00000023, "subu" },      /// subu $t1, $t2, $t3
 	{ mips_op_kkkkkksssssffffftttttttttttttttt, 0x24000000, "addiu" },     /// addiu $t1, $t2, -100
-	{ mips_op_kkkkkkfffffssssskkkkkkkkkkkkkkkk, 0x00000018, "mult" },      /// mult $t1, $t2
-	{ mips_op_kkkkkkfffffssssskkkkkkkkkkkkkkkk, 0x00000019, "multu" },     /// multu $t1, $t2
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x70000002, "mul" },       /// mul $t1, $t2, $t3
-	{ mips_op_kkkkkkfffffssssskkkkkkkkkkkkkkkk, 0x70000000, "madd" },      /// madd $t1, $t2
-	{ mips_op_kkkkkkfffffssssskkkkkkkkkkkkkkkk, 0x70000001, "maddu" },     /// maddu $t1, $t2
-	{ mips_op_kkkkkkfffffssssskkkkkkkkkkkkkkkk, 0x70000004, "msub" },      /// msub $t1, $t2
-	{ mips_op_kkkkkkfffffssssskkkkkkkkkkkkkkkk, 0x70000005, "msubu" },     /// msubu $t1, $t2
-	{ mips_op_kkkkkkfffffssssstttttkkkkkkkkkkk, 0x0000001a, "div" },       /// div $t1, $t2
-	{ mips_op_kkkkkkfffffssssstttttkkkkkkkkkkk, 0x0000001b, "divu" },      /// divu $t1, $t2
+	{ mips_op_kkkkkksssssfffffkkkkkkkkkkkkkkkk, 0x00000018, "mult" },      /// mult $t1, $t2
+	{ mips_op_kkkkkksssssfffffkkkkkkkkkkkkkkkk, 0x00000019, "multu" },     /// multu $t1, $t2
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x70000002, "mul" },       /// mul $t1, $t2, $t3
+	{ mips_op_kkkkkksssssfffffkkkkkkkkkkkkkkkk, 0x70000000, "madd" },      /// madd $t1, $t2
+	{ mips_op_kkkkkksssssfffffkkkkkkkkkkkkkkkk, 0x70000001, "maddu" },     /// maddu $t1, $t2
+	{ mips_op_kkkkkksssssfffffkkkkkkkkkkkkkkkk, 0x70000004, "msub" },      /// msub $t1, $t2
+	{ mips_op_kkkkkksssssfffffkkkkkkkkkkkkkkkk, 0x70000005, "msubu" },     /// msubu $t1, $t2
+	{ mips_op_kkkkkkssssstttttkkkkkkkkkkkkkkkk, 0x0000001a, "div" },       /// div $t1, $t2
+	{ mips_op_kkkkkkssssstttttkkkkkkkkkkkkkkkk, 0x0000001b, "divu" },      /// divu $t1, $t2
 	{ mips_op_kkkkkkkkkkkkkkkkfffffkkkkkkkkkkk, 0x00000010, "mfhi" },      /// mfhi $t1
 	{ mips_op_kkkkkkkkkkkkkkkkfffffkkkkkkkkkkk, 0x00000012, "mflo" },      /// mflo $t1
 	{ mips_op_kkkkkkfffffkkkkkkkkkkkkkkkkkkkkk, 0x00000011, "mthi" },      /// mthi $t1
 	{ mips_op_kkkkkkfffffkkkkkkkkkkkkkkkkkkkkk, 0x00000013, "mtlo" },      /// mtlo $t1
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x00000024, "and" },       /// and $t1, $t2, $t3
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x00000025, "or" },        /// or $t1, $t2, $t3
-	{ mips_op_kkkkkksssssffffftttttttttttttttt, 0x30000000, "andi" },      /// andi $t1, $t2,100
-	{ mips_op_kkkkkksssssffffftttttttttttttttt, 0x34000000, "ori" },       /// ori $t1, $t2,100
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x00000024, "and" },       /// and $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x00000025, "or" },        /// or $t1, $t2, $t3
+	{ mips_op_kkkkkksssssfffffuuuuuuuuuuuuuuuu, 0x30000000, "andi" },      /// andi $t1, $t2,100
+	{ mips_op_kkkkkksssssfffffuuuuuuuuuuuuuuuu, 0x34000000, "ori" },       /// ori $t1, $t2,100
 	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x00000027, "nor" },       /// nor $t1, $t2, $t3
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x00000026, "xor" },       /// xor $t1, $t2, $t3
-	{ mips_op_kkkkkksssssffffftttttttttttttttt, 0x38000000, "xori" },      /// xori $t1, $t2,100
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x00000026, "xor" },       /// xor $t1, $t2, $t3
+	{ mips_op_kkkkkksssssfffffuuuuuuuuuuuuuuuu, 0x38000000, "xori" },      /// xori $t1, $t2,100
 	{ mips_op_kkkkkkkkkkktttttdddddssssskkkkkk, 0x00000000, "sll" },       /// sll $t1, $t2,10
 	{ mips_op_kkkkkkssssstttttdddddkkkkkkkkkkk, 0x00000004, "sllv" },      /// sllv $t1, $t2, $t3
 	{ mips_op_kkkkkkkkkkktttttdddddssssskkkkkk, 0x00000002, "srl" },       /// srl $t1, $t2,10
@@ -602,12 +590,12 @@ const MipsOp mips_opcodes[] = {
 	{ mips_op_kkkkkkfffffkkkkkssssssssssssssss, 0x18000000, "blez" },      /// blez $t1, label
 	{ mips_op_kkkkkkfffffkkkkkssssssssssssssss, 0x04000000, "bltz" },      /// bltz $t1, label
 	{ mips_op_kkkkkkfffffkkkkkssssssssssssssss, 0x04100000, "bltzal" },    /// bltzal $t1, label
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x0000002a, "slt" },       /// slt $t1, $t2, $t3
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x0000002b, "sltu" },      /// sltu $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x0000002a, "slt" },       /// slt $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x0000002b, "sltu" },      /// sltu $t1, $t2, $t3
 	{ mips_op_kkkkkksssssffffftttttttttttttttt, 0x28000000, "slti" },      /// slti $t1, $t2, -100
 	{ mips_op_kkkkkksssssffffftttttttttttttttt, 0x2c000000, "sltiu" },     /// sltiu $t1, $t2, -100
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x0000000b, "movn" },      /// movn $t1, $t2, $t3
-	{ mips_op_kkkkkksssssffffftttttkkkkkkkkkkk, 0x0000000a, "movz" },      /// movz $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x0000000b, "movn" },      /// movn $t1, $t2, $t3
+	{ mips_op_kkkkkkffffftttttssssskkkkkkkkkkk, 0x0000000a, "movz" },      /// movz $t1, $t2, $t3
 	{ mips_op_kkkkkkssssstttkkfffffkkkkkkkkkkk, 0x00000001, "movf" },      /// movf $t1, $t2, 1 | movf $t1, $t2
 	{ mips_op_kkkkkkssssstttkkfffffkkkkkkkkkkk, 0x00010001, "movt" },      /// movt $t1, $t2, 1 | movt $t1, $t2
 	{ mips_op_kkkkkkuuuuuuuuuuffffffffffkkkkkk, 0x0000000d, "break" },     /// break 0, 100 | break
@@ -645,11 +633,11 @@ RZ_IPI int mips_assemble_opcode(const char *line, ut64 pc, RzStrBuf *out, bool b
 		return false;
 	}
 
-	if (!strchr(line, ' ')) {
+	if (!strpbrk(line, " \t,")) {
 		const char *lines[1] = { line };
 		tokens = rz_list_new_from_array((const void **)lines, 1);
 	} else {
-		tokens = rz_str_split_duplist_n_regex(line, ",?\\s+|\\(|\\)", 0, true);
+		tokens = rz_str_split_duplist_n_regex(line, "\\s*,\\s*|\\s+|\\(|\\)", 0, true);
 	}
 
 	if (rz_list_length(tokens) < 1) {

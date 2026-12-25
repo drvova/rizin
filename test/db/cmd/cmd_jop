@@ -911,25 +911,35 @@ EOF
 EXPECT=<<EOF
 Gadget 0x400230
 Stack change: 0x0
-Changed registers: zero lo 
+Changed registers: lo hi 
 Register dependencies:
 Var Read: lo
 Var Read: hi
 
 Gadget 0x400234
 Stack change: 0x0
-Changed registers: zero lo 
+Changed registers: lo hi 
 Register dependencies:
+Var Read: lo
 Var Read: hi
 
 Gadget 0x400238
 Stack change: 0x0
-Changed registers: lo 
+Changed registers: lo hi 
 Register dependencies:
+Var Read: lo
+Var Read: hi
 
 Gadget 0x40023c
 Stack change: 0x0
-Changed registers: 
+Changed registers: hi lo 
+Register dependencies:
+Var Read: lo
+Var Read: hi
+
+Gadget 0x400308
+Stack change: 0x0
+Changed registers: hi lo 
 Register dependencies:
 
 Gadget 0x400378
@@ -1688,7 +1698,7 @@ EXPECT=<<EOF
 Gadget 0x400230 (size 20 bytes)
 ------------------------------------------------------------------------------------------------------
   0x00400230  12000000         mflo zero             | Stack change: 0x0
-  0x00400234  10000000         mfhi zero             | Modified regs: zero lo
+  0x00400234  10000000         mfhi zero             | Modified regs: lo hi
   0x00400238  13000000         mtlo zero             | Dependencies:  lo hi
   0x0040023c  08000000         jr zero               | 
   0x00400240  01000070         maddu ac0, zero, zero | 
@@ -1696,20 +1706,25 @@ Gadget 0x400230 (size 20 bytes)
 Gadget 0x400234 (size 16 bytes)
 ------------------------------------------------------------------------------------------------------
   0x00400234  10000000         mfhi zero             | Stack change: 0x0
-  0x00400238  13000000         mtlo zero             | Modified regs: zero lo
-  0x0040023c  08000000         jr zero               | Dependencies:  hi
+  0x00400238  13000000         mtlo zero             | Modified regs: lo hi
+  0x0040023c  08000000         jr zero               | Dependencies:  lo hi
   0x00400240  01000070         maddu ac0, zero, zero | 
 
 Gadget 0x400238 (size 12 bytes)
 ------------------------------------------------------------------------------------------------------
   0x00400238  13000000         mtlo zero             | Stack change: 0x0
-  0x0040023c  08000000         jr zero               | Modified regs: lo
-  0x00400240  01000070         maddu ac0, zero, zero | Dependencies:  
+  0x0040023c  08000000         jr zero               | Modified regs: lo hi
+  0x00400240  01000070         maddu ac0, zero, zero | Dependencies:  lo hi
 
 Gadget 0x40023c (size 8 bytes)
 ------------------------------------------------------------------------------------------------------
   0x0040023c  08000000         jr zero               | Stack change: 0x0
-  0x00400240  01000070         maddu ac0, zero, zero | Modified regs: 
+  0x00400240  01000070         maddu ac0, zero, zero | Modified regs: hi lo
+
+Gadget 0x400308 (size 8 bytes)
+------------------------------------------------------------------------------------------------------
+  0x00400308  09000000         jr zero         | Stack change: 0x0
+  0x0040030c  18000000         mult zero, zero | Modified regs: hi lo
 
 Gadget 0x400378 (size 8 bytes)
 ------------------------------------------------------------------------------------------------------

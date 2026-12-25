@@ -403,9 +403,25 @@ static void hppa_fillvals(const RzAsmHPPAContext *ctx, const RzReg *reg, RzAnaly
 		}
 		hppa_fillval(reg, ctx, av, hop, offset);
 		// the access of a memory operand is the one of its base register,
-		// immediates may lack one
-		bool read = hop->type == HPPA_OP_MEM ? !store : (hop->access & CS_AC_READ) || hop->type == HPPA_OP_IMM || hop->type == HPPA_OP_DISP;
-		bool write = hop->type == HPPA_OP_MEM ? store : hop->access & CS_AC_WRITE;
+		// Capstone leaves the one of immediates and targets uninitialized
+		bool read = false, write = false;
+		switch (hop->type) {
+		case HPPA_OP_MEM:
+			read = !store;
+			write = store;
+			break;
+		case HPPA_OP_IMM:
+		case HPPA_OP_DISP:
+			read = true;
+			break;
+		case HPPA_OP_REG:
+		case HPPA_OP_IDX_REG:
+			read = hop->access & CS_AC_READ;
+			write = hop->access & CS_AC_WRITE;
+			break;
+		default:
+			break;
+		}
 		bool owned = false;
 		if (read && srci < RZ_ARRAY_SIZE(op->src)) {
 			av->access |= RZ_ANALYSIS_ACC_R;
@@ -1155,6 +1171,26 @@ static void hppa_op_set_type(const RzAsmHPPAContext *ctx, RzAnalysisOp *op, ut32
 	}
 }
 
+/// Addresses of 32-bit code made of immediates, which are sign-extended to 64 bits
+static void hppa_truncate_addresses(RzAnalysisOp *op, const cs_insn *insn) {
+	switch (insn->id) {
+	case HPPA_INS_BE:
+	case HPPA_INS_BLE:
+		if (op->jump != UT64_MAX) {
+			op->jump &= UT32_MAX;
+		}
+		break;
+	case HPPA_INS_LDIL:
+		op->val &= UT32_MAX;
+		break;
+	default:
+		if (op->ptr != UT64_MAX) {
+			op->ptr &= UT32_MAX;
+		}
+		break;
+	}
+}
+
 static int
 hppa_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
 	if (!(a && op && data && len > 0)) {
@@ -1186,6 +1222,9 @@ hppa_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, Rz
 	op->id = (int)ctx->insn->id;
 	op->addr = ctx->insn->address;
 	hppa_op_set_type(ctx, op, rz_read_ble32(data, a->big_endian));
+	if (a->bits == 32) {
+		hppa_truncate_addresses(op, ctx->insn);
+	}
 	if (mask & RZ_ANALYSIS_OP_MASK_OPEX) {
 		op->opex = hppa_opex(ctx->h, ctx->insn);
 	}

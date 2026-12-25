@@ -17,6 +17,9 @@
 #define PPC_DWORD 64
 #define PPC_QWORD 128
 
+#define CR_FIELDS     8 ///< Number of the fields of CR, cr0 has the most significant bits.
+#define CR_FIELD_BITS 4
+
 /**
  * \brief This value varies from implementation to implementation.
  * Should be replaced with a plugin specific config option.

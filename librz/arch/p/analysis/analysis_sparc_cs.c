@@ -56,59 +56,89 @@ static RzStructuredData *sparc_opex(csh handle, cs_insn *insn) {
 	return root;
 }
 
-static int parse_reg_name(RzRegItem *reg, csh handle, cs_insn *insn, int reg_num) {
-	if (!reg) {
-		return -1;
-	}
-	switch (INSOP(reg_num).type) {
-	case SPARC_OP_REG:
-		reg->name = (char *)cs_reg_name(handle, INSOP(reg_num).reg);
-		break;
-	case SPARC_OP_MEM:
-		if (INSOP(reg_num).mem.base != SPARC_REG_INVALID) {
-			reg->name = (char *)cs_reg_name(handle, INSOP(reg_num).mem.base);
-			break;
-		}
-	default:
-		break;
-	}
-	return 0;
-}
-
 static bool sparc_init(void **user) {
 	RzAnalysisValueSPARC *sparc = RZ_NEW0(RzAnalysisValueSPARC);
 	rz_return_val_if_fail(sparc, false);
-	sparc->handle = 0;
-	sparc->delayed_branch = ht_up_new(NULL, NULL);
+	sparc->delayed_branch = ht_up_new(NULL, (HtUPFreeValue)rz_sparc_delayed_branch_op_free);
+	if (!sparc->delayed_branch) {
+		free(sparc);
+		return false;
+	}
 	*user = sparc;
 	return true;
 }
 
+static RzAnalysisValue *mem_value(RzAnalysis *a, csh handle, const cs_sparc_op *mem) {
+	RzAnalysisValue *val = rz_analysis_value_new();
+	if (!val) {
+		return NULL;
+	}
+	val->type = RZ_ANALYSIS_VAL_MEM;
+	if (mem->mem.base != SPARC_REG_INVALID) {
+		val->reg = rz_reg_get(a->reg, cs_reg_name(handle, mem->mem.base), RZ_REG_TYPE_ANY);
+	}
+	val->delta = mem->mem.disp;
+	return val;
+}
+
 static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, csh handle, cs_insn *insn) {
-	RzAnalysisValueSPARC *sparc = (RzAnalysisValueSPARC *)a->plugin_data;
 	switch (op->type & RZ_ANALYSIS_OP_TYPE_MASK) {
 	case RZ_ANALYSIS_OP_TYPE_LOAD:
-		if (INSOP(0).type == SPARC_OP_MEM) {
-			ZERO_FILL(sparc->reg);
-			op->src[0] = rz_analysis_value_new();
-			op->src[0]->type = RZ_ANALYSIS_VAL_MEM;
-			op->src[0]->reg = sparc->reg;
-			parse_reg_name(op->src[0]->reg, handle, insn, 0);
-			op->src[0]->delta = INSOP(0).mem.disp;
+		if (HAS_OPS(1) && INSOP(0).type == SPARC_OP_MEM) {
+			op->src[0] = mem_value(a, handle, &INSOP(0));
 		}
 		break;
 	case RZ_ANALYSIS_OP_TYPE_STORE:
-		if (INSOP(1).type == SPARC_OP_MEM) {
-			ZERO_FILL(sparc->reg);
-			op->dst = rz_analysis_value_new();
-			op->dst->type = RZ_ANALYSIS_VAL_MEM;
-			op->dst->reg = sparc->reg;
-			parse_reg_name(op->dst->reg, handle, insn, 1);
-			op->dst->delta = INSOP(1).mem.disp;
+		if (HAS_OPS(2) && INSOP(1).type == SPARC_OP_MEM) {
+			op->dst = mem_value(a, handle, &INSOP(1));
 		}
 		break;
 	}
 }
+
+#if CS_API_MAJOR >= 6
+/**
+ * \brief Combines the delayed branch with \p slot_op, the effect of the instruction in its
+ * delay slot. Takes the ownership of the members of \p branch.
+ */
+static RzILOpEffect *append_delayed_branch(RzSparcDelayedBranchOp *branch, RzILOpEffect *slot_op) {
+	if (slot_op->code == RZ_IL_OP_NOP) {
+		// Unconditional jumps have often a nop instruction in the delayed slot.
+		// But we should not execute it. Because it will set the PC temporarily (before the JUMP is executed)
+		// to the instruction *after* the delayed slot.
+		// This is semantically not correct and can lead to bugs if the IL op is used
+		// in analysis.
+		// So replace it with an EMPTY effect.
+		// NOTE: The jump of an unconditional branch is still executed on the
+		// PC of the delayed slot! This is semantically also not correct,
+		// because the delayed slot instruction should never be executed for unconditional jumps.
+		// But we need to wait for RzArch implementation and support for instruction packets
+		// to do this properly. So I safe the time spent on a work around.
+		rz_il_op_effect_free(slot_op);
+		slot_op = rz_il_op_new_empty();
+	}
+	RzILOpEffect *set_ea = branch->set_ea;
+	RzILOpEffect *jmp = branch->perform_jmp;
+	RzILOpPure *cond = branch->cond;
+	branch->set_ea = NULL;
+	branch->perform_jmp = NULL;
+	branch->cond = NULL;
+	if (!cond) {
+		return rz_il_op_new_seq(set_ea, rz_il_op_new_seq(slot_op, jmp));
+	}
+	// The branch is conditional and optionally annuls the delay slot if not taken (skips slot_op).
+	if (branch->annulled_bit) {
+		return rz_il_op_new_branch(cond,
+			rz_il_op_new_seq(set_ea, rz_il_op_new_seq(slot_op, jmp)),
+			rz_il_op_new_nop());
+	}
+	// The instruction in the delay slot can change the registers of the condition.
+	return rz_il_op_new_seq(
+		rz_il_op_new_seq(set_ea, rz_il_op_new_set("cond", true, cond)),
+		rz_il_op_new_seq(slot_op,
+			rz_il_op_new_branch(rz_il_op_new_var("cond", RZ_IL_VAR_KIND_LOCAL), jmp, rz_il_op_new_nop())));
+}
+#endif
 
 static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	RzAnalysisValueSPARC *sparc = (RzAnalysisValueSPARC *)a->plugin_data;
@@ -132,6 +162,13 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		cs_close(&sparc->handle);
 		sparc->handle = 0;
 		sparc->omode = mode;
+		// The effects of the pending branches have the address width of the old mode.
+		HtUP *delayed_branch = ht_up_new(NULL, (HtUPFreeValue)rz_sparc_delayed_branch_op_free);
+		if (!delayed_branch) {
+			return -1;
+		}
+		ht_up_free(sparc->delayed_branch);
+		sparc->delayed_branch = delayed_branch;
 	}
 	if (sparc->handle == 0) {
 		ret = cs_open(CS_ARCH_SPARC, mode, &sparc->handle);
@@ -152,51 +189,12 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	}
 #if CS_API_MAJOR >= 6
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-		bool has_delayed_branch = false;
-		RzSparcDelatedBranchOp *delayed_branch = ht_up_find(sparc->delayed_branch, addr, &has_delayed_branch);
-
+		RzSparcDelayedBranchOp *delayed_branch = ht_up_find(sparc->delayed_branch, addr, NULL);
 		op->il_op = rz_sparc_cs_get_il_op(sparc->handle, insn, mode, sparc);
-		if (has_delayed_branch) {
-			if (op->il_op && op->il_op->code == RZ_IL_OP_NOP) {
-				// Unconditional jumps have often a nop instruction in the delayed slot.
-				// But we should not execute it. Because it will set the PC temporarily (before the JUMP is executed)
-				// to the instruction *after* the delayed slot.
-				// This is semantically not correct and can lead to bugs if the IL op is used
-				// in analysis.
-				// So replace it with an EMPTY effect.
-				// NOTE: The jump of an unconditional branch is still executed on the
-				// PC of the delayed slot! This is semantically also not correct,
-				// because the delayed slot instruction should never be executed for unconditional jumps.
-				// But we need to wait for RzArch implementation and support for instruction packets
-				// to do this properly. So I safe the time spent on a work around.
-				rz_il_op_effect_free(op->il_op);
-				op->il_op = rz_il_op_new_empty();
+		if (delayed_branch) {
+			if (op->il_op) {
+				op->il_op = append_delayed_branch(delayed_branch, op->il_op);
 			}
-			if (op->il_op && delayed_branch->cond) {
-				// The branch is conditional and optionally annuls the delay slot if not taken (skips op->il_op).
-				// clang-format off
-				if (delayed_branch->annulled_bit) {
-					op->il_op = rz_il_op_new_branch(delayed_branch->cond,
-						rz_il_op_new_seq(
-							delayed_branch->set_ea, rz_il_op_new_seq(
-							op->il_op,
-							delayed_branch->perform_jmp)),
-						rz_il_op_new_nop());
-				} else {
-					op->il_op = rz_il_op_new_seq(
-						delayed_branch->set_ea, rz_il_op_new_seq(
-						op->il_op,
-						rz_il_op_new_branch(delayed_branch->cond,
-							delayed_branch->perform_jmp,
-							rz_il_op_new_nop())));
-				}
-				// clang-format on
-			} else if (op->il_op) {
-				op->il_op = rz_il_op_new_seq(delayed_branch->set_ea, rz_il_op_new_seq(op->il_op, delayed_branch->perform_jmp));
-			}
-			// Just free the RzSparcDelatedBranchOp struct.
-			// The effects are freed by the SEQ handler.
-			free(delayed_branch);
 			ht_up_delete(sparc->delayed_branch, addr);
 		}
 	}
@@ -221,6 +219,9 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 		break;
 	case SPARC_INS_CALL:
+		if (!HAS_OPS(1)) {
+			break;
+		}
 		switch (INSOP(0).type) {
 		case SPARC_OP_MEM:
 			// TODO
@@ -294,7 +295,6 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case SPARC_INS_STQA:
 	case SPARC_INS_STXA:
 #endif
-	case SPARC_INS_STBAR:
 	case SPARC_INS_STB:
 	case SPARC_INS_STD:
 	case SPARC_INS_ST:
@@ -309,9 +309,23 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case SPARC_INS_OR:
 		op->type = RZ_ANALYSIS_OP_TYPE_OR;
 		break;
+#if CS_API_MAJOR >= 6
+	case SPARC_INS_BR: {
+		op->delay = 1;
+		op->fail = addr + 8;
+		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		if (HAS_OPS(2) && INSOP(1).type == SPARC_OP_IMM) {
+			op->jump = INSOP(1).imm;
+		}
+		break;
+	}
+	case SPARC_INS_CB:
+#endif
 	case SPARC_INS_B:
-	case SPARC_INS_BMASK:
 	case SPARC_INS_FB: {
+		if (!HAS_OPS(1)) {
+			break;
+		}
 		// See Table 6-5 in OSA 2015 - Revision: Draft D1.0.0:
 		bool annul_bit = INSHINT() & SPARC_HINT_A;
 		op->delay = !(INSCC_NORM() == SPARC_CC_ICC_A && annul_bit);
@@ -539,7 +553,6 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"fpu	f29					.32 364 0\n"
 			"fpu	f30					.32 368 0\n"
 			"fpu	f31					.32 372 0\n"
-			"gpr	fsr					.32	376	0\n"
 			"ctr	asr0				.32 380 0\n"
 			"ctr	asr1				.32 384 0\n"
 			"ctr	asr2				.32 388 0\n"
@@ -572,7 +585,26 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"ctr	asr29				.32 496 0\n"
 			"ctr	asr30				.32 500 0\n"
 			"ctr	asr31				.32 504 0\n"
-			"ctr	fprs				.3 508 0\n";
+			"ctr	fprs				.3 508 0\n"
+			// V9 CPUs can also execute 32bit code. But their FPU doesn't change.
+			"gpr	fsr					.64 512 0\n"
+			"ctr	gsr					.64 520 0\n"
+			"fpu	f32					.64 528 0\n"
+			"fpu	f34					.64 536 0\n"
+			"fpu	f36					.64 544 0\n"
+			"fpu	f38					.64 552 0\n"
+			"fpu	f40					.64 560 0\n"
+			"fpu	f42					.64 568 0\n"
+			"fpu	f44					.64 576 0\n"
+			"fpu	f46					.64 584 0\n"
+			"fpu	f48					.64 592 0\n"
+			"fpu	f50					.64 600 0\n"
+			"fpu	f52					.64 608 0\n"
+			"fpu	f54					.64 616 0\n"
+			"fpu	f56					.64 624 0\n"
+			"fpu	f58					.64 632 0\n"
+			"fpu	f60					.64 640 0\n"
+			"fpu	f62					.64 648 0\n";
 	} else if (analysis->bits == 64) {
 		// Sparc V9 and later liek from Oracle
 		p =
@@ -767,18 +799,7 @@ static bool sparc_fini(void *user) {
 	if (!sparc) {
 		return true;
 	}
-	RzIterator iter = { 0 };
-	if (!ht_up_as_iter(sparc->delayed_branch, &iter)) {
-		return false;
-	}
-	RzSparcDelatedBranchOp **eff;
-	rz_iterator_foreach(&iter, eff) {
-		rz_il_op_effect_free((*eff)->perform_jmp);
-		rz_il_op_effect_free((*eff)->set_ea);
-		free(*eff);
-	}
 	ht_up_free(sparc->delayed_branch);
-	rz_iterator_fini(&iter);
 	if (sparc->handle != 0) {
 		cs_close(&sparc->handle);
 	}

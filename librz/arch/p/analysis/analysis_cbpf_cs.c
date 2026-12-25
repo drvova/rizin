@@ -233,7 +233,10 @@ static int cbpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut
 		break;
 	case BPF_INS_JA:
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = addr + (insn->detail->bpf.operands[0].off + 1) * 8;
+		if (insn->detail->bpf.op_count >= 1) {
+			// the offset is an unsigned 32-bit count of instructions
+			op->jump = addr + ((ut64)insn->detail->bpf.operands[0].off + 1) * 8;
+		}
 		break;
 	case BPF_INS_JEQ:
 		/* fall-thru */

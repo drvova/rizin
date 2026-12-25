@@ -104,21 +104,7 @@ features noreorder cpic o32 n32
 |           0x004000ea      jalr  t9                                   ; 0x400221
 |           0x004000ec      addiu a0, zero, 5
 |           0x004000f0      lw    ra, (arg_24h)
-|           0x004000f2      jraddiusp 0x28
-|           ;-- deregister_tm_clones:
-|           0x004000f4      lui   a0, 0x41
-|           0x004000f8      lui   v0, 0x41
-|           0x004000fc      addiu a0, a0, 0x300
-|           0x00400100      addiu v0, v0, 0x303
-|           0x00400104      subu16 v0, v0, a0
-|           0x00400106      sltiu v0, v0, 7
-|       ,=< 0x0040010a      bnez16 v0, 0x400118
-|       |   0x0040010c      lui   t9, 0
-|       |   0x00400110      addiu t9, t9, 0
-|      ,==< 0x00400114      beqzc t9, loc..L6
-|      |`-> 0x00400118      jrc   t9
-|      |    ;-- .L6:
-|      `--> 0x0040011a      jrc   ra
+\           0x004000f2      jraddiusp 0x28
 EOF
 RUN
 
@@ -147,67 +133,66 @@ features o32 n32
 |           0x004003e2      move  a0, sp
 |           0x004003e4      li    at, -0x10
 |           0x004003e8      and   sp, sp, at
-|           0x004003ec      jalrc ra, t0
-/ int main(int argc, char **argv, char **envp);
-|     :::   ; arg int32_t arg_8h @ stack + 0x8
-|     :::   ; arg int32_t arg_ch @ stack + 0xc
-|     :::   ; arg int32_t arg_1ch @ stack + 0x1c
-|     :::   0x00400536      save  0x30, fp, ra, gp
-|     :::   0x0040053a      addiu fp, sp, -0xfd0
-|     :::   0x0040053e      lapc.h gp, loc._gp
-|     :::   0x00400542      sw    a0, (arg_ch)
-|     :::   0x00400544      sw    a1, (arg_8h)
-|     :::   0x00400546      lw    a3, (arg_ch)
-|     ::`=< 0x00400548      beqic a3, loc.__reloc_align___1, loc..L9
-|     ::    0x0040054c      lw    a3, (arg_8h)
-|     ::    0x0040054e      lw    a3, 0(a3)
-|     ::    0x00400550      move  a1, a3
-|     ::    0x00400552      lapc.h a0, loc..LC0
-|     ::    0x00400556      lw    a3, 0x28(gp)                         ; reloc.printf
-|     ::                                                               ; [0x420044:4]=0x4003ba
-|     ::    0x0040055a      jalrc ra, a3
-|     ::    0x0040055c      li    a3, 1
-|     ::,=< 0x0040055e      bc    loc..L10
-|     ::|   ;-- .L9:
-|     ::|   0x00400560      lw    a3, (arg_8h)
-|     ::|   0x00400562      lw    a3, 4(a3)
-|     ::|   0x00400564      sw    a3, (arg_1ch)
-|     ::|   0x00400566      lw    a0, (arg_1ch)
-|     ::|   0x00400568      lw    a3, 0x24(gp)                         ; reloc.strlen
-|     ::|                                                              ; [0x420040:4]=0x4003b4 section..nanoMIPS.stubs
-|     ::|   0x0040056c      jalrc ra, a3
-|     ::|   0x0040056e      move  a3, a0
-|     :`==< 0x00400570      beqic a3, 0x10, 0x400582
-|     : |   0x00400574      lapc.h a0, loc..LC1
-|     : |   0x00400578      lw    a3, 0x2c(gp)                         ; reloc.puts
-|     : |                                                              ; [0x420048:4]=0x4003c0
-|     : |   0x0040057c      jalrc ra, a3
-|     : |   0x0040057e      li    a3, 1
-|     :,==< 0x00400580      bc    loc..L10
-|     :||   ;-- .L11:
-|     :||   0x00400582      lw    a0, (arg_1ch)
-|     `===< 0x00400584      balc[16] sym.decrypt
-|      ||   0x00400586      move  a3, a0
-|     ,===< 0x00400588      bnezc a3, loc..L12
+\           0x004003ec      jalrc ra, t0
+/ int main(int argc @ a0, char **argv @ a1, char **envp @ a2);
+|           ; arg int32_t arg4 @ a3
+|           ; arg int32_t arg_8h @ stack + 0x8
+|           ; arg int32_t arg_ch @ stack + 0xc
+|           ; arg int32_t arg_1ch @ stack + 0x1c
+|           0x00400536      save  0x30, fp, ra, gp
+|           0x0040053a      addiu fp, sp, -0xfd0
+|           0x0040053e      lapc.h gp, loc._gp
+|           0x00400542      sw    a0, (arg_ch)
+|           0x00400544      sw    a1, (arg_8h)
+|           0x00400546      lw    a3, (arg_ch)
+|       ,=< 0x00400548      beqic a3, 2, loc..L9
+|       |   0x0040054c      lw    a3, (arg_8h)
+|       |   0x0040054e      lw    a3, 0(a3)
+|       |   0x00400550      move  a1, a3                               ; arg4
+|       |   0x00400552      lapc.h a0, loc..LC0
+|       |   0x00400556      lw    a3, 0x28(gp)                         ; reloc.printf
+|       |                                                              ; [0x420044:4]=0x4003ba fcn.004003ba
+|       |   0x0040055a      jalrc ra, a3
+|       |   0x0040055c      li    a3, 1
+|      ,==< 0x0040055e      bc    loc..L10
+|      ||   ;-- .L9:
+|      |`-> 0x00400560      lw    a3, (arg_8h)
+|      |    0x00400562      lw    a3, 4(a3)                            ; arg4
+|      |    0x00400564      sw    a3, (arg_1ch)
+|      |    0x00400566      lw    a0, (arg_1ch)
+|      |    0x00400568      lw    a3, 0x24(gp)                         ; reloc.strlen
+|      |                                                               ; [0x420040:4]=0x4003b4 fcn.004003b4
+|      |    0x0040056c      jalrc ra, a3
+|      |    0x0040056e      move  a3, a0                               ; argc
+|      |,=< 0x00400570      beqic a3, 0x10, loc..L11
+|      ||   0x00400574      lapc.h a0, loc..LC1
+|      ||   0x00400578      lw    a3, 0x2c(gp)                         ; reloc.puts
+|      ||                                                              ; [0x420048:4]=0x4003c0 fcn.004003c0
+|      ||   0x0040057c      jalrc ra, a3
+|      ||   0x0040057e      li    a3, 1
+|     ,===< 0x00400580      bc    loc..L10
+|     |||   ;-- .L11:
+|     ||`-> 0x00400582      lw    a0, (arg_1ch)                        ; int32_t arg2
+|     ||    0x00400584      balc[16] sym.decrypt
+|     ||    0x00400586      move  a3, a0
+|     ||,=< 0x00400588      bnezc a3, loc..L12
 |     |||   0x0040058a      lapc.h a0, loc..LC2
 |     |||   0x0040058e      lw    a3, 0x2c(gp)                         ; reloc.puts
-|     |||                                                              ; [0x420048:4]=0x4003c0
+|     |||                                                              ; [0x420048:4]=0x4003c0 fcn.004003c0
 |     |||   0x00400592      jalrc ra, a3
 |     |||   0x00400594      li    a3, 1
 |    ,====< 0x00400596      bc    loc..L10
 |    ||||   ;-- .L12:
-|    |`---> 0x00400598      lapc.h a1, obj.seckrit
-|    | ||   0x0040059c      lapc.h a0, loc..LC3
-|    | ||   0x004005a0      lw    a3, 0x28(gp)                         ; reloc.printf
-|    | ||                                                              ; [0x420044:4]=0x4003ba
-|    | ||   0x004005a4      jalrc ra, a3
-|    | ||   0x004005a6      move  a3, zero
-|    | ||   ;-- .L10:
-|    `-``-> 0x004005a8      move  a0, a3
-|           0x004005aa      restore.jrc 0x30, fp, ra, gp
-|           ;-- (0x004005b0) section..fini:
-|           ;-- (0x004005b0) _fini:
-\           0x004005ae  ~   sigrie 0x83e2
+|    |||`-> 0x00400598      lapc.h a1, obj.seckrit
+|    |||    0x0040059c      lapc.h a0, loc..LC3
+|    |||    0x004005a0      lw    a3, 0x28(gp)                         ; reloc.printf
+|    |||                                                               ; [0x420044:4]=0x4003ba fcn.004003ba
+|    |||    0x004005a4      jalrc ra, a3
+|    |||    0x004005a6      move  a3, zero
+|    |||    ; CODE XREFS from main @ 0x40055e, 0x400580, 0x400596
+|    |||    ;-- .L10:
+|    ```--> 0x004005a8      move  a0, a3
+\           0x004005aa      restore.jrc 0x30, fp, ra, gp
 EOF
 RUN
 
@@ -231,7 +216,7 @@ aae
 aflc
 EOF
 EXPECT=<<EOF
-433
+436
 EOF
 RUN
 
@@ -263,7 +248,6 @@ axt @ str.busybox
 EOF
 EXPECT=<<EOF
             0x00406228      fcc38424       addiu a0, a0, -0x3c04       ; 0x44c3fc ; "busybox" ; str.busybox
-(nofunc); str.busybox 0x405fec [DATA] addiu a1, a1, -str.busybox
 (nofunc); str.busybox 0x406228 [DATA] addiu a0, a0, -str.busybox
 EOF
 RUN
@@ -411,7 +395,7 @@ size: 4
 sign: false
 type: call
 cycles: 0
-esil: 0,1,8,<<<,1,&,==,$z,?{,pc,4,+,ra,=,,pc,=,}
+esil: pc,4,+,ra,=,8,pc,=
 rzil: (seq (set ra (bv 64 0x8)) (jmp (bv 64 0x8)))
 opex:
   operands:
@@ -930,8 +914,8 @@ afvR
    arg_20h
    arg_24h  0x7e8
    arg_10h  0x7e4
-    var_8h  0x7fc
     var_4h  0x7f8
+    var_8h  0x7fc
    var_20h
 afvW
    arg_18h  0x7b8
@@ -939,8 +923,8 @@ afvW
    arg_20h  0x7c8
    arg_24h  0x7d0
    arg_10h
-    var_8h  0x7a8
     var_4h  0x7a4
+    var_8h  0x7a8
    var_20h  0x7b0
 EOF
 RUN
@@ -955,7 +939,6 @@ EXPECT=<<EOF
             ; DATA XREF from entry0 @ 0x402088
 / int main(int argc @ a0, char **argv @ a1, char **envp @ a2);
 |           ; var int32_t var_40h @ stack - 0x40
-|           ; var int32_t var_38h @ stack - 0x38
 |           ; var int32_t var_30h @ stack - 0x30
 |           ; var int32_t var_2ch @ stack - 0x2c
 |           ; var int32_t var_28h @ stack - 0x28
@@ -994,7 +977,18 @@ EXPECT=<<EOF
 |           0x004025b0      addiu a0, v0, 1                            ; sym._DYNAMIC_LINKING
 |           0x004025b4      lw    gp, (var_40h)
 |       ,=< 0x004025b8      bnez  v1, 0x402708
-..
+|       |   0x004025bc      movn  s6, a0, v0
+|       |   0x004025c0      lui   s3, 0x42
+|       |   0x004025c4      lui   s4, 0x42
+|       |   0x004025c8      lui   s5, 0x42
+|       |   0x004025cc      lui   s7, 0x42
+|       |   0x004025d0      lui   fp, 0x42
+|       |   0x004025d4      addiu s3, s3, -0x10bc
+|       |   0x004025d8      addiu s4, s4, -0x1078
+|       |   0x004025dc      addiu s5, s5, -0x1074
+|       |   0x004025e0      addiu s7, s7, -0x1070
+|       |   0x004025e4      addiu fp, fp, -0x106c
+|       |   0x004025e8      lui   s2, 0x42
 |      .--> 0x004025ec      sw    s0, (var_30h)
 |      :|   0x004025f0      addiu s0, s0, 4
 |      :|   0x004025f4      lw    v1, 0(s0)
@@ -1015,7 +1009,61 @@ EXPECT=<<EOF
 |    ||:|   0x0040262c      move  a1, s3
 |    ||:|   0x00402630      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |    ||:|   0x00402634      xori  v0, v0, 0x2d
-..
+|    ||:|   0x00402638      movn  a2, v1, v0
+|    ||:|   0x0040263c      move  a0, a2
+|    ||:|   0x00402640      jalr  t9                                   ; sym.matches
+|    ||:|                                                              ; 0x41b2b4 ; "<\U0000001c"
+|    ||:|   0x00402644      sw    a2, (var_2ch)
+|    ||:|   0x00402648      lw    gp, (var_40h)
+|    ||:|   0x0040264c      lw    a2, (var_2ch)
+|   ,=====< 0x00402650      bnez  v0, 0x402768
+|   |||:|   0x00402654      move  a0, a2
+|   |||:|   0x00402658      addiu s1, s1, -1
+|   |||:|   0x0040265c      addiu v0, zero, 1
+|  ,======< 0x00402660      beq   s1, v0, 0x402a2c
+|  ||||:|   0x00402664      addiu s0, s0, 4
+|  ||||:|   0x00402668      lui   a1, 0x42
+|  ||||:|   0x0040266c      lw    v0, 0(s0)
+|  ||||:|   0x00402670      addiu a1, a1, -0x10b4
+|  ||||:|   0x00402674      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+|  ||||:|   0x00402678      sw    v0, (var_30h)
+|  ||||:|   0x0040267c      jalr  t9                                   ; sym.imp.strcmp
+|  ||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+|  ||||:|   0x00402680      move  a0, v0
+|  ||||:|   0x00402684      lw    gp, (var_40h)
+| ,=======< 0x00402688      beqz  v0, 0x402804
+| |||||:|   0x0040268c      addiu v1, zero, 2
+| |||||:|   0x00402690      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| |||||:|   0x00402694      lui   a1, 0x42
+| |||||:|   0x00402698      lw    a0, (var_30h)
+| |||||:|   0x0040269c      jalr  t9                                   ; sym.imp.strcmp
+| |||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| |||||:|   0x004026a0      addiu a1, a1, -0x10ac
+| |||||:|   0x004026a4      lw    gp, (var_40h)
+| |||||:|   0x004026a8      beqz  v0, 0x402810
+| |||||:|   0x004026ac      addiu v1, zero, 0xa
+| |||||:|   0x004026b0      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| |||||:|   0x004026b4      lui   a1, 0x42
+| |||||:|   0x004026b8      lw    a0, (var_30h)
+| |||||:|   0x004026bc      jalr  t9                                   ; sym.imp.strcmp
+| |||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| |||||:|   0x004026c0      addiu a1, a1, -0x10a4
+| |||||:|   0x004026c4      lw    gp, (var_40h)
+| |||||:|   0x004026c8      beqz  v0, 0x402840
+| |||||:|   0x004026cc      addiu v1, zero, 0xc
+| |||||:|   0x004026d0      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| |||||:|   0x004026d4      lui   a1, 0x42
+| |||||:|   0x004026d8      lw    a0, (var_30h)
+| |||||:|   0x004026dc      jalr  t9                                   ; sym.imp.strcmp
+| |||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| |||||:|   0x004026e0      addiu a1, a1, 0x315c
+| |||||:|   0x004026e4      lw    gp, (var_40h)
+| |||||:|   0x004026e8      bnez  v0, 0x4028f0
+| |||||:|   0x004026ec      addiu v1, zero, 0x11
+| |||||:|   0x004026f0      lui   v0, 0x43
+| |||||:|   0x004026f4      sw    v1, 0x5460(v0)
+| |||||:|   ; XREFS: CODE 0x004027fc  CODE 0x00402808  CODE 0x00402814
+| |||||:|   ; XREFS: CODE 0x00402844  CODE 0x004029ac  CODE 0x00402a18
 | |||||:|   ; XREFS: CODE 0x00402a64  CODE 0x00402a9c  CODE 0x00402ae0
 | |||||:|   ; XREFS: CODE 0x00402b40  CODE 0x00402ba8  CODE 0x00402c0c
 | |||||:|   0x004026f8      addiu s1, s1, -1
@@ -1034,7 +1082,7 @@ EXPECT=<<EOF
 | |||||:|   0x00402724      lui   v0, 0x43
 | |||||:|   0x00402728      beqz  a0, 0x402868
 | |||||:|   0x0040272c      sw    v1, 0x5478(v0)
-| |||||:|   0x00402730      jal   fcn.00402338
+| |||||:|   0x00402730      jal   0x402338
 | |||||:|   0x00402734      nop
 | |||||:|   ; CODE XREF from main @ 0x4029c0
 | |||||:|   0x00402738      lw    ra, (var_4h)
@@ -1049,7 +1097,68 @@ EXPECT=<<EOF
 | |||||:|   0x0040275c      lw    s0, (var_28h)
 | |||||:|   0x00402760      jr    ra
 | |||||:|   0x00402764      addiu sp, sp, 0x50
-..
+| ||`-----> 0x00402768      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| || ||:|   0x0040276c      sw    a2, (var_2ch)
+| || ||:|   0x00402770      jalr  t9                                   ; sym.imp.strcmp
+| || ||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| || ||:|   0x00402774      move  a1, s4
+| || ||:|   0x00402778      lw    gp, (var_40h)
+| || ||:|   0x0040277c      lw    a2, (var_2ch)
+| ||,=====< 0x00402780      beqz  v0, 0x402804
+| |||||:|   0x00402784      addiu v1, zero, 2
+| |||||:|   0x00402788      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| |||||:|   0x0040278c      move  a0, a2
+| |||||:|   0x00402790      sw    a2, (var_2ch)
+| |||||:|   0x00402794      jalr  t9                                   ; sym.imp.strcmp
+| |||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| |||||:|   0x00402798      move  a1, s5
+| |||||:|   0x0040279c      lw    gp, (var_40h)
+| |||||:|   0x004027a0      lw    a2, (var_2ch)
+| |||||:|   0x004027a4      beqz  v0, 0x402810
+| |||||:|   0x004027a8      addiu v1, zero, 0xa
+| |||||:|   0x004027ac      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| |||||:|   0x004027b0      move  a0, a2
+| |||||:|   0x004027b4      sw    a2, (var_2ch)
+| |||||:|   0x004027b8      jalr  t9                                   ; sym.imp.strcmp
+| |||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| |||||:|   0x004027bc      move  a1, s7
+| |||||:|   0x004027c0      lw    gp, (var_40h)
+| |||||:|   0x004027c4      lw    a2, (var_2ch)
+| |||||:|   0x004027c8      beqz  v0, 0x4026f0
+| |||||:|   0x004027cc      addiu v1, zero, 0x11
+| |||||:|   0x004027d0      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| |||||:|   0x004027d4      move  a0, a2
+| |||||:|   0x004027d8      sw    a2, (var_2ch)
+| |||||:|   0x004027dc      jalr  t9                                   ; sym.imp.strcmp
+| |||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| |||||:|   0x004027e0      move  a1, fp
+| |||||:|   0x004027e4      lw    gp, (var_40h)
+| |||||:|   0x004027e8      lw    a2, (var_2ch)
+| |||||:|   0x004027ec      bnez  v0, 0x40281c
+| |||||:|   0x004027f0      move  a0, a2
+| |||||:|   0x004027f4      addiu v1, zero, 4
+| |||||:|   0x004027f8      lui   v0, 0x43
+| |||||:|   0x004027fc      b     0x4026f8
+| |||||:|   0x00402800      sw    v1, 0x5460(v0)
+| `-`-----> 0x00402804      lui   v0, 0x43
+|  | ||:|   0x00402808      b     0x4026f8
+|  | ||:|   0x0040280c      sw    v1, 0x5460(v0)
+|  | ||:|   0x00402810      lui   v0, 0x43
+|  | ||:|   0x00402814      b     0x4026f8
+|  | ||:|   0x00402818      sw    v1, 0x5460(v0)
+|  | ||:|   0x0040281c      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+|  | ||:|   0x00402820      lui   a1, 0x42
+|  | ||:|   0x00402824      sw    a2, (var_2ch)
+|  | ||:|   0x00402828      jalr  t9                                   ; sym.imp.strcmp
+|  | ||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+|  | ||:|   0x0040282c      addiu a1, a1, -0x1068
+|  | ||:|   0x00402830      lw    gp, (var_40h)
+|  | ||:|   0x00402834      lw    a2, (var_2ch)
+|  |,=====< 0x00402838      bnez  v0, 0x402978
+|  ||||:|   0x0040283c      addiu v1, zero, 0xc
+|  ||||:|   0x00402840      lui   v0, 0x43
+|  ||||:|   0x00402844      b     0x4026f8
+|  ||||:|   0x00402848      sw    v1, 0x5460(v0)
 | .-------> 0x0040284c      lui   v0, 0x43
 | :||||:`-> 0x00402850      lui   v1, 0x42
 | :||||:    0x00402854      lw    a0, 0x547c(v0)
@@ -1079,7 +1188,7 @@ EXPECT=<<EOF
 | :||||:|   0x004028ac      nop
 | :||||:|   0x004028b0      lw    a0, 4(s0)
 | :||||:|   0x004028b4      addiu a1, s1, -1
-| :||||:|   0x004028b8      jal   fcn.00402210
+| :||||:|   0x004028b8      jal   0x402210
 | :||||:|   0x004028bc      addiu a2, s0, 4
 | :||||:|   0x004028c0      lw    ra, (var_4h)
 | :||||:|   0x004028c4      lw    fp, (var_8h)
@@ -1093,7 +1202,30 @@ EXPECT=<<EOF
 | :||||:|   0x004028e4      lw    s0, (var_28h)
 | :||||:|   0x004028e8      jr    ra
 | :||||:|   0x004028ec      addiu sp, sp, 0x50
-..
+| :||||:|   0x004028f0      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| :||||:|   0x004028f4      lui   a1, 0x42
+| :||||:|   0x004028f8      lw    a0, (var_30h)
+| :||||:|   0x004028fc      jalr  t9                                   ; sym.imp.strcmp
+| :||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| :||||:|   0x00402900      addiu a1, a1, -0x109c
+| :||||:|   0x00402904      lw    gp, (var_40h)
+| :||||:|   0x00402908      beqz  v0, 0x4027f8
+| :||||:|   0x0040290c      addiu v1, zero, 4
+| :||||:|   0x00402910      lw    t9, -sym.imp.strcmp(gp)              ; [0x435200:4]=0x41eb40 sym.imp.strcmp
+| :||||:|   0x00402914      lui   a1, 0x42
+| :||||:|   0x00402918      lw    a0, (var_30h)
+| :||||:|   0x0040291c      jalr  t9                                   ; sym.imp.strcmp
+| :||||:|                                                              ; 0x41eb40 ; int strcmp(const char *s1, const char *s2)
+| :||||:|   0x00402920      addiu a1, a1, -0x1098
+| :||||:|   0x00402924      lw    gp, (var_40h)
+| :||||:|   0x00402928      beqz  v0, 0x402a2c
+| :||||:|   0x0040292c      nop
+| :||||:|   0x00402930      lui   a1, 0x42
+| :||||:|   0x00402934      lw    a0, (var_30h)
+| :||||:|   0x00402938      lw    t9, -sym.invarg(gp)                  ; [0x4351b8:4]=0x41b054 sym.invarg
+| :||||:|   0x0040293c      jalr  t9                                   ; sym.invarg
+| :||||:|                                                              ; 0x41b054 ; "<\U0000001c"
+| :||||:|   0x00402940      addiu a1, a1, -0x1090
 | :|||`---> 0x00402944      lui   v0, 0x43
 | :||| :|   0x00402948      lw    v0, 0x5470(v0)
 | :||| :|   0x0040294c      bnez  v0, 0x40284c
@@ -1107,18 +1239,56 @@ EXPECT=<<EOF
 |  ||   |   0x0040296c      lui   v0, 0x43
 |  ||   |   0x00402970      b     0x40271c
 |  ||   |   0x00402974      lui   v1, 0x42
-..
+|  |`-----> 0x00402978      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
+|  |    |   0x0040297c      lui   a1, 0x42
+|  |    |   0x00402980      move  a0, a2
+|  |    |   0x00402984      sw    a2, (var_2ch)
+|  |    |   0x00402988      jalr  t9                                   ; sym.matches
+|  |    |                                                              ; 0x41b2b4 ; "<\U0000001c"
+|  |    |   0x0040298c      addiu a1, a1, -0x1064
+|  |    |   0x00402990      lw    gp, (var_40h)
+|  |    |   0x00402994      lw    a2, (var_2ch)
+|  |   ,==< 0x00402998      bnez  v0, 0x4029c8
+|  |   ||   0x0040299c      move  a0, a2
+|  |   ||   0x004029a0      lui   v1, 0x43
+|  |  .---> 0x004029a4      lw    v0, 0x5464(v1)
+|  |  :||   0x004029a8      addiu v0, v0, 1
+|  |  :||   0x004029ac      b     0x4026f8
+|  |  :||   0x004029b0      sw    v0, 0x5464(v1)
 |  |  :||   0x004029b4      move  a1, s1
-|  |  :||   0x004029b8      jal   fcn.00402210
+|  |  :||   0x004029b8      jal   0x402210
 |  |  :||   0x004029bc      move  a2, s0
 |  |  :||   0x004029c0      b     0x402738
 |  |  :||   0x004029c4      nop
-..
+|  |  :`--> 0x004029c8      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
+|  |  : |   0x004029cc      lui   a1, 0x42
+|  |  : |   0x004029d0      jalr  t9                                   ; sym.matches
+|  |  : |                                                              ; 0x41b2b4 ; "<\U0000001c"
+|  |  : |   0x004029d4      addiu a1, a1, -0x105c
+|  |  : |   0x004029d8      lw    gp, (var_40h)
+|  |  : |   0x004029dc      lw    a2, (var_2ch)
+|  |  `===< 0x004029e0      beqz  v0, 0x4029a4
+|  |    |   0x004029e4      lui   v1, 0x43
+|  |    |   0x004029e8      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
+|  |    |   0x004029ec      lui   a1, 0x42
+|  |    |   0x004029f0      move  a0, a2
+|  |    |   0x004029f4      sw    a2, (var_2ch)
+|  |    |   0x004029f8      jalr  t9                                   ; sym.matches
+|  |    |                                                              ; 0x41b2b4 ; "<\U0000001c"
+|  |    |   0x004029fc      addiu a1, a1, -0x1050
+|  |    |   0x00402a00      lw    gp, (var_40h)
+|  |    |   0x00402a04      lw    a2, (var_2ch)
+|  |   ,==< 0x00402a08      bnez  v0, 0x402a34
+|  |   ||   0x00402a0c      lui   v0, 0x43
+|  |   ||   0x00402a10      lw    v1, 0x5468(v0)
+|  |   ||   0x00402a14      addiu v1, v1, 1
+|  |   ||   0x00402a18      b     0x4026f8
+|  |   ||   0x00402a1c      sw    v1, 0x5468(v0)
 |  |   ||   0x00402a20      lw    t9, -sym.rtnl_close(gp)              ; [0x4352c8:4]=0x41a9b8 sym.rtnl_close
 |  |   ||   0x00402a24      jalr  t9                                   ; sym.rtnl_close
 |  |   ||                                                              ; 0x41a9b8 ; "<\U0000001c"
 |  |   ||   0x00402a28      addiu a0, s2, 0x3c60
-|  `...---> 0x00402a2c      jal   fcn.004022e4
+|  `...---> 0x00402a2c      jal   0x4022e4
 |   :::||   0x00402a30      nop
 |   :::`--> 0x00402a34      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |   ::: |   0x00402a38      lui   a1, 0x42
@@ -1153,10 +1323,10 @@ EXPECT=<<EOF
 |   :::|`-> 0x00402aa4      lw    t9, -sym.imp.exit(gp)                ; [0x4351a4:4]=0x41ebb0 sym.imp.exit
 |   :::|    0x00402aa8      jalr  t9                                   ; sym.imp.exit
 |   :::|                                                               ; 0x41ebb0 ; void exit(int status)
-..
+|   :::|    0x00402aac      addiu a0, zero, 1
 |   :::`--> 0x00402ab0      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |   :::     0x00402ab4      lui   a1, 0x42
-|   :::     0x00402ab8      move  a0, a2
+|   :::     0x00402ab8      move  a0, a2                               ; envp
 |   :::     0x00402abc      sw    a2, (var_2ch)
 |   :::     0x00402ac0      jalr  t9                                   ; sym.matches
 |   :::                                                                ; 0x41b2b4 ; "<\U0000001c"
@@ -1171,7 +1341,7 @@ EXPECT=<<EOF
 |   ::: |   0x00402ae4      sw    v1, 0x5474(v0)
 |   ::: `-> 0x00402ae8      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |   :::     0x00402aec      lui   a1, 0x42
-|   :::     0x00402af0      move  a0, a2
+|   :::     0x00402af0      move  a0, a2                               ; envp
 |   :::     0x00402af4      sw    a2, (var_2ch)
 |   :::     0x00402af8      jalr  t9                                   ; sym.matches
 |   :::                                                                ; 0x41b2b4 ; "<\U0000001c"
@@ -1182,7 +1352,7 @@ EXPECT=<<EOF
 |   ::: |   0x00402b0c      lui   a0, 0x42
 |   ::: |   0x00402b10      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |   ::: |   0x00402b14      lui   a1, 0x42
-|   ::: |   0x00402b18      move  a0, a2
+|   ::: |   0x00402b18      move  a0, a2                               ; envp
 |   ::: |   0x00402b1c      sw    a2, (var_2ch)
 |   ::: |   0x00402b20      jalr  t9                                   ; sym.matches
 |   ::: |                                                              ; 0x41b2b4 ; "<\U0000001c"
@@ -1208,7 +1378,7 @@ EXPECT=<<EOF
 |   :::|    0x00402b68      move  a0, zero
 |   :::`--> 0x00402b6c      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |   :::     0x00402b70      lui   a1, 0x42
-|   :::     0x00402b74      move  a0, a2
+|   :::     0x00402b74      move  a0, a2                               ; envp
 |   :::     0x00402b78      sw    a2, (var_2ch)
 |   :::     0x00402b7c      jalr  t9                                   ; sym.matches
 |   :::                                                                ; 0x41b2b4 ; "<\U0000001c"
@@ -1223,10 +1393,10 @@ EXPECT=<<EOF
 |    :: |   0x00402ba0      lui   v0, 0x43
 |    :: |   0x00402ba4      lw    v1, 0(s0)
 |    :: |   0x00402ba8      b     0x4026f8
-..
+|    :: |   0x00402bac      sw    v1, 0x547c(v0)
 |    :: `-> 0x00402bb0      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |    ::     0x00402bb4      lui   a1, 0x42
-|    ::     0x00402bb8      move  a0, a2
+|    ::     0x00402bb8      move  a0, a2                               ; envp
 |    ::     0x00402bbc      sw    a2, (var_2ch)
 |    ::     0x00402bc0      jalr  t9                                   ; sym.matches
 |    ::                                                                ; 0x41b2b4 ; "<\U0000001c"
@@ -1247,13 +1417,13 @@ EXPECT=<<EOF
 |     : |   0x00402bf8      lw    gp, (var_40h)
 |     :,==< 0x00402bfc      bnez  v0, 0x402c68
 |     :||   0x00402c00      nop
-|     :||   0x00402c04      lw    v1, (var_38h)
+|     :||   0x00402c04      lw    v1, 0x18(sp)
 |     :||   0x00402c08      lw    v0, -obj.rcvbuf(gp)                  ; [0x4351fc:4]=0x433ca0 obj.rcvbuf
 |     :||   0x00402c0c      b     0x4026f8
 |     :||   0x00402c10      sw    v1, 0(v0)
 |     :|`-> 0x00402c14      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |     :|    0x00402c18      lui   a1, 0x42
-|     :|    0x00402c1c      move  a0, a2
+|     :|    0x00402c1c      move  a0, a2                               ; envp
 |     :|    0x00402c20      sw    a2, (var_2ch)
 |     :|    0x00402c24      jalr  t9                                   ; sym.matches
 |     :|                                                               ; 0x41b2b4 ; "<\U0000001c"
@@ -1281,7 +1451,8 @@ EXPECT=<<EOF
 |       :   0x00402c70      lw    a2, 0(s0)
 |       :   0x00402c74      lw    a0, 0(v0)
 |       :   0x00402c78      lw    t9, -sym.imp.fprintf(gp)             ; [0x4352dc:4]=0x41e940 sym.imp.fprintf
-\       `=< 0x00402c7c      b     0x402c50
+|       `=< 0x00402c7c      b     0x402c50
+\           0x00402c80      addiu a1, a1, -0xfe0
 EOF
 RUN
 
@@ -1341,7 +1512,7 @@ size: 4
 sign: true
 type: add
 cycles: 0
-esil: 30,0x80000000,t2,a0,^,&,>>,31,0x80000000,t2,a0,+,&,>>,|,1,==,$z,?{,$$,1,TRAP,}{,t2,a0,+,a0,=,}
+esil: 0x80000000,t2,a0,+,t2,^,t2,a0,+,a0,^,&,&,?{,$$,1,TRAP,}{,t2,a0,+,a0,=,}
 rzil: (set a0 (cast 32 (msb (+ (var t2) (var a0))) (+ (var t2) (var a0))))
 opex:
   operands:
@@ -1776,7 +1947,7 @@ nth vaddr bind type lib name
 |      |:   0x00002a40      move  sp, fp
 |      |:   0x00002a44      lw    fp, (var_4h)
 |      |:   0x00002a48      jr    t9
-..
+|      |:   0x00002a4c      addiu sp, sp, 8
 |      `--> 0x00002a50      move  sp, fp
 |       :   0x00002a54      lw    t9, -0x7fe4(gp)                      ; [0x1701c:4]=0
 |       :   0x00002a58      lw    fp, (var_4h)
@@ -1785,9 +1956,10 @@ nth vaddr bind type lib name
 \           0x00002a64      addiu sp, sp, 8
 ---
             ; CALL XREF from sym._dl_malloc @ 0x2a60
-/ fcn.000028dc(int32_t arg_10h @ stack + 0x10);
+/ fcn.000028dc();
 |           ; var int32_t var_50h @ stack - 0x50
 |           ; var int32_t var_4ch @ stack - 0x4c
+|           ; var int32_t var_20h @ stack - 0x20
 |           ; var int32_t var_18h @ stack - 0x18
 |           ; var int32_t var_14h @ stack - 0x14
 |           ; var int32_t var_10h @ stack - 0x10
@@ -1815,7 +1987,7 @@ nth vaddr bind type lib name
 |           0x00002924      move  fp, sp
 |           0x00002928      sw    ra, (var_4h)
 |           0x0000292c      sw    s0, (var_18h)
-|           0x00002930      sw    gp, 0x10(sp)
+|           0x00002930      sw    gp, (var_20h)
 |       ,=< 0x00002934      beqz  v1, 0x29e0
 |       |   0x00002938      sltu  v1, s1, v0
 |      ,==< 0x0000293c      beqz  v1, 0x2950
@@ -1852,7 +2024,7 @@ nth vaddr bind type lib name
 |      ||   0x000029b8      addiu a0, zero, 2
 |      ||   0x000029bc      bal   sym._dl_dprintf
 |      ||   0x000029c0      addiu a1, a1, 0x692c                       ; "%s: mmap of a spare page failed!\n"
-|      ||   0x000029c4      lw    gp, (arg_10h)
+|      ||   0x000029c4      lw    gp, 0x10(fp)
 |      ||   0x000029c8      addiu a0, zero, 0x14
 |      ||   0x000029cc      addiu v0, zero, 0xfa1
 |      ||   0x000029d0      syscall
@@ -1896,5 +2068,180 @@ axt @ 0x41fc6c
 EOF
 EXPECT=<<EOF
 sym.ll_init_map 0x418954 [DATA] addiu a0, a0, -str.Cannot_send_dump_request
+EOF
+RUN
+
+NAME=mips stack pointer and pseudo
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips32r2
+e asm.bits=32
+e cfg.bigendian=true
+wx 03a5e82127bdffe027a5fff8000218230491000a00c510070320f80903e00008 @ 0x100
+ao~pseudo,^type,^jump:,^fail:,^delay:,stackptr @ 0x100
+ao~pseudo,^type,^jump:,^fail:,^delay:,stackptr @ 0x104
+ao~pseudo,^type,^jump:,^fail:,^delay:,stackptr @ 0x108
+ao~pseudo,^type,^jump:,^fail:,^delay:,stackptr @ 0x10c
+ao~pseudo,^type,^jump:,^fail:,^delay:,stackptr @ 0x110
+ao~pseudo,^type,^jump:,^fail:,^delay:,stackptr @ 0x114
+ao~pseudo,^type,^jump:,^fail:,^delay:,stackptr @ 0x118
+ao~pseudo,^type,^jump:,^fail:,^delay:,stackptr @ 0x11c
+EOF
+EXPECT=<<EOF
+pseudo: sp = sp + a1
+pseudo: sp = sp - 0x20
+stackptr: 32
+pseudo: a1 = sp - 8
+pseudo: v1 = -v0
+pseudo: if (a0 >= 0) call 0x13c
+pseudo: v0 = (signed) a1 >> a2
+pseudo: call t9
+pseudo: return
+EOF
+RUN
+
+NAME=mips call through a GOT page and offset
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips32r2
+e asm.bits=32
+e cfg.bigendian=true
+wx 8f998010 @ 0x100
+wx 27390030 @ 0x104
+wx 0320f809 @ 0x108
+wx 00000000 @ 0x10c
+wx 03e00008 @ 0x110
+wx 00000000 @ 0x114
+wx 00000200 @ 0x20
+wx 03e0000800000000 @ 0x230
+e analysis.gp=0x8010
+af @ 0x100
+pdf @ 0x100
+EOF
+EXPECT=<<EOF
+/ fcn.00000100();
+|           0x00000100      lw    t9, -0x7ff0(gp)                      ; [0x20:4]=0x200
+|           0x00000104      addiu t9, t9, 0x30
+|           0x00000108      jalr  t9                                   ; 0x230
+|           0x0000010c      nop
+|           0x00000110      jr    ra
+\           0x00000114      nop
+EOF
+RUN
+
+NAME=micromips little endian prelude
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=micromips
+e asm.bits=32
+e cfg.bigendian=false
+wx bc4102009c331f823c0350e1 @ 0x100
+aap
+afl
+EOF
+EXPECT=<<EOF
+0x00000100    1 768          fcn.00000100
+EOF
+RUN
+
+NAME=nanomips big endian prelude
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=nanomips
+e asm.bits=32
+e cfg.bigendian=true
+wx 1c4283dd8020 @ 0x100
+aap
+afl
+EOF
+EXPECT=<<EOF
+0x00000100    1 770          fcn.00000100
+EOF
+RUN
+
+NAME=nanomips has eight argument registers
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=nanomips
+e asm.bits=32
+e cfg.bigendian=false
+ar a0
+ar a4
+ar a7
+EOF
+EXPECT=<<EOF
+a0 = 0x00000000
+a4 = 0x00000000
+a7 = 0x00000000
+EOF
+RUN
+
+NAME=mips cpu with additional features
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips32r2+dsp
+e asm.bits=32
+e cfg.bigendian=true
+wx 7c851110 @ 0x100
+wx 7ca20840 @ 0x104
+pi 2 @ 0x100
+EOF
+EXPECT=<<EOF
+addu_s.qb v0, a0, a1
+ext v0, a1, 1, 2
+EOF
+RUN
+
+NAME=mips load before a branch with delay slot
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips32r2
+e asm.bits=32
+e cfg.bigendian=true
+wx 27bdffe0afbf001c240200018fbf001c03e0000827bd0020 @ 0x100
+wx 8c82000010400003240300012403000203e000080000102103e0000800601021 @ 0x200
+af @ 0x100
+pdf @ 0x100
+af @ 0x200
+afb @ 0x200
+EOF
+EXPECT=<<EOF
+/ fcn.00000100();
+|           ; var int32_t var_4h @ stack - 0x4
+|           0x00000100      addiu sp, sp, -0x20
+|           0x00000104      sw    ra, (var_4h)
+|           0x00000108      addiu v0, zero, 1
+|           0x0000010c      lw    ra, (var_4h)
+|           0x00000110      jr    ra
+\           0x00000114      addiu sp, sp, 0x20
+0x00000200 0x0000020c 00:0000 12 j 0x00000214 f 0x00000208
+0x00000208 0x00000214 00:0000 12 j 0x00000214
+0x00000214 0x00000220 00:0000 12
+EOF
+RUN
+
+NAME=mips32 has the instructions of mips3 and mips32
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips32
+e asm.bits=32
+e cfg.bigendian=true
+wx 70a610020082b00b7082102068a200000085102d @ 0x100
+pi 5 @ 0x100
+EOF
+EXPECT=<<EOF
+mul v0, a1, a2
+movn s6, a0, v0
+clz v0, a0
+ldl v0, 0(a1)
+daddu v0, a0, a1
 EOF
 RUN

@@ -8,6 +8,16 @@
 #include "rz_il/rz_il_opbuilder_begin.h"
 #include "rz_util/rz_assert.h"
 
+RZ_IPI void rz_sparc_delayed_branch_op_free(RZ_NULLABLE RZ_OWN RzSparcDelayedBranchOp *op) {
+	if (!op) {
+		return;
+	}
+	rz_il_op_pure_free(op->cond);
+	rz_il_op_effect_free(op->perform_jmp);
+	rz_il_op_effect_free(op->set_ea);
+	free(op);
+}
+
 #if CS_API_MAJOR >= 6
 /**
  * \brief All registers we bind to the RzIL VM.
@@ -35,6 +45,7 @@ static const char *il_regs64[] = {
 /**
  * \brief All registers we bind to the RzIL VM.
  * They are the same as for the 32bit reg profile, but without npc and pc.
+ * It has the registers f32 to f62 and gsr for V9 CPUs which run 32bit code.
  */
 static const char *il_regs32[] = {
 	"psr", "y", "tbr", "wim", "asr", "fsr",
@@ -47,7 +58,9 @@ static const char *il_regs32[] = {
 	"f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10",
 	"f11", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19",
 	"f20", "f21", "f22", "f23", "f24", "f25", "f26", "f27", "f28",
-	"f29", "f30", "f31", "fprs", "asr0", "asr1", "asr2", "asr3", "asr4", "asr5",
+	"f29", "f30", "f31", "f32", "f34", "f36", "f38", "f40", "f42",
+	"f44", "f46", "f48", "f50", "f52", "f54", "f56", "f58", "f60",
+	"f62", "gsr", "fprs", "asr0", "asr1", "asr2", "asr3", "asr4", "asr5",
 	"asr6", "asr7", "asr8", "asr9", "asr10", "asr11", "asr12", "asr13", "asr14",
 	"asr15", "asr16", "asr17", "asr18", "asr19", "asr20", "asr21", "asr22", "asr23",
 	"asr24", "asr25", "asr26", "asr27", "asr28", "asr29", "asr30", "asr31", NULL
@@ -112,8 +125,9 @@ RZ_IPI RzAnalysisILConfig *rz_sparc_cs_64_il_config(bool big_endian) {
 	}
 	RzAnalysisILInitStateVar var = {
 		.name = "cwp",
-		// Most CPUs have 8 windows.
-		.val = rz_il_value_new_bitv(rz_bv_new_from_ut64(64, SPARC_NWINDOWS))
+		// Has to be less than the number of windows, so that the first RESTORE
+		// finds what the first SAVE stored.
+		.val = rz_il_value_new_bitv(rz_bv_new_from_ut64(64, 0))
 	};
 	rz_vector_push(&cfg->init_state->vars, &var);
 
@@ -139,8 +153,9 @@ RZ_IPI RzAnalysisILConfig *rz_sparc_cs_32_il_config(bool big_endian) {
 	}
 	RzAnalysisILInitStateVar var = {
 		.name = "cwp",
-		// Most CPUs have 8 windows.
-		.val = rz_il_value_new_bitv(rz_bv_new_from_ut64(32, SPARC_NWINDOWS))
+		// Has to be less than the number of windows, so that the first RESTORE
+		// finds what the first SAVE stored.
+		.val = rz_il_value_new_bitv(rz_bv_new_from_ut64(32, 0))
 	};
 	rz_vector_push(&cfg->init_state->vars, &var);
 
@@ -188,7 +203,7 @@ RZ_IPI const char *rz_sparc_get_next_reg_name(const csh handle, sparc_reg base_r
 		rz_warn_if_reached();
 		return NULL;
 	}
-	if (reg_num > RZ_ARRAY_SIZE(float_regs)) {
+	if (reg_num >= RZ_ARRAY_SIZE(float_regs)) {
 		rz_warn_if_reached();
 		return NULL;
 	}
@@ -209,15 +224,6 @@ RZ_IPI const char *rz_sparc_get_next_reg_name(const csh handle, sparc_reg base_r
 RZ_IPI RzILOpEffect *rz_sparc_bv_to_consec_regs(const csh handle, cs_mode mode, sparc_reg dst_reg, RzILOpBitVector *bv, size_t width) {
 	RzILOpEffect *set_seq = NULL;
 
-	if (width == SPARC_HALF_WORD) {
-		const char *freg = rz_sparc_get_next_reg_name(handle, dst_reg, 0);
-		if (!freg) {
-			rz_warn_if_reached();
-			return NULL;
-		}
-		set_seq = SSETG(freg, UNSIGNED(32, bv));
-		return set_seq;
-	}
 	bool is_v8_freg_dst = is_v8_reg(dst_reg);
 	size_t decrement = is_v8_freg_dst ? 1 : 2;
 	// Low significant bits are in the high regs.
@@ -254,22 +260,28 @@ RZ_IPI RzILOpEffect *rz_sparc_fpure_to_freg(const csh handle, cs_mode mode, spar
 	return rz_sparc_bv_to_consec_regs(handle, mode, dst_reg, bv, width);
 }
 
-RZ_IPI RzILOpPure *rz_sparc_freg_to_fpure(const csh handle, sparc_reg base_reg, size_t width) {
-	if (width == SPARC_HALF_WORD) {
-		const char *freg = rz_sparc_get_next_reg_name(handle, base_reg, 0);
-		if (!freg) {
-			return NULL;
-		}
-		return FLOATV16(VARG(freg));
-	}
+/**
+ * \brief Returns \p width bits of the consecutive float registers starting at \p base_reg
+ * as one bit vector.
+ */
+RZ_IPI RzILOpBitVector *rz_sparc_freg_to_bv(const csh handle, sparc_reg base_reg, size_t width) {
 	bool is_lower_float = is_float_lower(base_reg);
 	RzILOpBitVector *bv = NULL;
 	for (size_t i = 0; i < width / SPARC_WORD; i += is_lower_float ? 1 : 2) {
 		const char *freg = rz_sparc_get_next_reg_name(handle, base_reg, i);
 		if (!freg) {
+			rz_il_op_pure_free(bv);
 			return NULL;
 		}
 		bv = !bv ? VARG(freg) : APPEND(bv, VARG(freg));
+	}
+	return bv;
+}
+
+RZ_IPI RzILOpPure *rz_sparc_freg_to_fpure(const csh handle, sparc_reg base_reg, size_t width) {
+	RzILOpBitVector *bv = rz_sparc_freg_to_bv(handle, base_reg, width);
+	if (!bv) {
+		return NULL;
 	}
 	switch (width) {
 	default:
@@ -292,7 +304,8 @@ static RzILOpPure *get_reg_as_varg(RZ_BORROW csh handle, sparc_reg reg) {
 		RZ_LOG_ERROR("Getting register name failed.\n");
 		return NULL;
 	}
-	return VARG(reg_name);
+	// See rz_sparc_set_g().
+	return VARG(reg == SPARC_REG_ASR19 ? "gsr" : reg_name);
 }
 
 /**
@@ -419,11 +432,11 @@ RZ_IPI RzILOpEffect *rz_sparc_set_ccr_flags(RzILOpBool *icc_c, RzILOpBool *icc_v
 	return seq;
 }
 
-RZ_IPI RZ_OWN RzILOpBool *add_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res) {
+RZ_IPI RZ_OWN RzILOpBool *rz_sparc_add_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res) {
 	return AND(INV(XOR(MSB(a), MSB(b))), XOR(MSB(DUP(a)), MSB(res)));
 }
 
-RZ_IPI RZ_OWN RzILOpBool *sub_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res) {
+RZ_IPI RZ_OWN RzILOpBool *rz_sparc_sub_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpBitVector *b, RZ_OWN RzILOpBitVector *res) {
 	return AND(XOR(MSB(a), MSB(b)), XOR(MSB(DUP(a)), MSB(res)));
 }
 
@@ -442,7 +455,7 @@ RZ_IPI RZ_OWN RzILOpBool *sub_overflow(RZ_OWN RzILOpBitVector *a, RZ_OWN RzILOpB
 RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILOpPure *arg1, RZ_NULLABLE RzILOpBool *carry_bit, RzSparcCCRBits *bits) {
 	rz_return_val_if_fail(arg0 && arg1, NULL);
 	RzILOpEffect *set_args = NULL;
-	if (op == RZ_SPARC_CCR_OP_SDIV || op == RZ_SPARC_CCR_OP_SMUL) {
+	if (op == RZ_SPARC_CCR_OP_MUL) {
 		set_args = SEQ2(SETL("arg0", SIGNED(128, arg0)), SETL("arg1", SIGNED(128, arg1)));
 	} else {
 		set_args = SEQ2(SETL("arg0", UNSIGNED(128, arg0)), SETL("arg1", UNSIGNED(128, arg1)));
@@ -474,8 +487,7 @@ RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILO
 		ov32 = EMPTY();
 		ov64 = EMPTY();
 		break;
-	case RZ_SPARC_CCR_OP_UMUL:
-	case RZ_SPARC_CCR_OP_SMUL:
+	case RZ_SPARC_CCR_OP_MUL:
 		il_op = rz_il_op_new_mul;
 		ov32 = EMPTY();
 		ov64 = EMPTY();
@@ -484,25 +496,15 @@ RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILO
 		il_op = rz_il_op_new_add;
 		carry32 = SETL("carry32", XOR(XOR(BIT(32, VARL("arg0")), BIT(32, VARL("arg1"))), BIT(32, VARL("res128"))));
 		carry64 = SETL("carry64", BIT(64, VARL("res128"))),
-		ov32 = SETL("overflow32", add_overflow(UNSIGNED(32, VARL("arg0")), UNSIGNED(32, VARL("arg1")), UNSIGNED(32, VARL("res128"))));
-		ov64 = SETL("overflow64", add_overflow(UNSIGNED(64, VARL("arg0")), UNSIGNED(64, VARL("arg1")), UNSIGNED(64, VARL("res128"))));
+		ov32 = SETL("overflow32", rz_sparc_add_overflow(UNSIGNED(32, VARL("arg0")), UNSIGNED(32, VARL("arg1")), UNSIGNED(32, VARL("res128"))));
+		ov64 = SETL("overflow64", rz_sparc_add_overflow(UNSIGNED(64, VARL("arg0")), UNSIGNED(64, VARL("arg1")), UNSIGNED(64, VARL("res128"))));
 		break;
 	case RZ_SPARC_CCR_OP_SUB:
 		il_op = rz_il_op_new_sub;
 		carry32 = SETL("carry32", OR(ULT(UNSIGNED(32, VARL("arg0")), UNSIGNED(32, VARL("arg1"))), carry_bit ? ULT(UNSIGNED(32, VARL("res128_mid")), UNSIGNED(32, VARL("carry_bit"))) : IL_FALSE)),
 		carry64 = SETL("carry64", OR(ULT(UNSIGNED(64, VARL("arg0")), UNSIGNED(64, VARL("arg1"))), carry_bit ? ULT(UNSIGNED(64, VARL("res128_mid")), UNSIGNED(64, VARL("carry_bit"))) : IL_FALSE)),
-		ov32 = SETL("overflow32", sub_overflow(UNSIGNED(32, VARL("arg0")), UNSIGNED(32, VARL("arg1")), UNSIGNED(32, VARL("res128"))));
-		ov64 = SETL("overflow64", sub_overflow(UNSIGNED(64, VARL("arg0")), UNSIGNED(64, VARL("arg1")), UNSIGNED(64, VARL("res128"))));
-		break;
-	case RZ_SPARC_CCR_OP_UDIV:
-		il_op = rz_il_op_new_div;
-		ov32 = SETL("overflow32", UGE(VARL("res128"), UN(128, 0x100000000ull)));
-		ov64 = EMPTY();
-		break;
-	case RZ_SPARC_CCR_OP_SDIV:
-		il_op = rz_il_op_new_sdiv;
-		ov32 = SETL("overflow32", OR(SGE(VARL("res128"), SN(128, 0x80000000)), SLE(VARL("res128"), SN(128, -0x7fffffff))));
-		ov64 = EMPTY();
+		ov32 = SETL("overflow32", rz_sparc_sub_overflow(UNSIGNED(32, VARL("arg0")), UNSIGNED(32, VARL("arg1")), UNSIGNED(32, VARL("res128"))));
+		ov64 = SETL("overflow64", rz_sparc_sub_overflow(UNSIGNED(64, VARL("arg0")), UNSIGNED(64, VARL("arg1")), UNSIGNED(64, VARL("res128"))));
 		break;
 	}
 	RzILOpEffect *res128 = NULL;
@@ -556,6 +558,7 @@ RZ_IPI RzILOpEffect *rz_sparc_2args_ccr(RzSparcCCROp op, RzILOpPure *arg0, RzILO
  * \return EMPTY() if gname == "g0", otherwise SETG(gname, gval).
  */
 RZ_IPI RzILOpEffect *rz_sparc_set_g(const char *gname, RzILOpPure *gval) {
+	rz_return_val_if_fail(gname && gval, NULL);
 	if (RZ_STR_EQ(gname, "g0")) {
 		rz_il_op_pure_free(gval);
 		return EMPTY();

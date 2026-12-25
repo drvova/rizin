@@ -75,3 +75,21 @@ sbey #4369
 orx #4369
 EOF
 RUN
+
+NAME=m680x: registers do not share their memory
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=m680x
+ar pc=0x1111
+ar sp=0x2222
+ar a0=0x3333
+ar a1=0x4444
+ar
+EOF
+EXPECT=<<EOF
+pc = 0x1111
+sp = 0x2222
+a0 = 0x3333
+a1 = 0x4444
+EOF
+RUN

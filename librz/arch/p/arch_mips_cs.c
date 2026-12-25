@@ -116,7 +116,7 @@ static bool cs_mode_from_cpu(const char *cpu, int bits, bool big_endian, cs_mode
 	}
 
 #else // CS_NEXT_VERSION >= 6
-	ut32 _add_gpr_size = bits > 0 ? bits : 32;
+	ut32 _add_gpr_size = RZ_MAX(bits, 32); // also the 16-bit instruction sets have 32-bit registers
 	bool force_gpr32 = has_special_cpu_flag(cpu, "+gpr32");
 	bool force_gpr64 = has_special_cpu_flag(cpu, "+gpr64");
 
@@ -137,7 +137,7 @@ static bool cs_mode_from_cpu(const char *cpu, int bits, bool big_endian, cs_mode
 		} \
 		const size_t cpu_name_len = strlen(cpu_name); \
 		const char *p = strstr(cpu, cpu_name); \
-		if (p && (p[cpu_name_len] == '\0' || p[cpu_name_len] == ' ')) { \
+		if (p && (p[cpu_name_len] == '\0' || p[cpu_name_len] == ' ' || p[cpu_name_len] == '+')) { \
 			_add_mode |= mode_flag; \
 			_add_gpr_size = RZ_MAX(gprlen, _add_gpr_size); \
 		} \
@@ -159,7 +159,7 @@ static bool cs_mode_from_cpu(const char *cpu, int bits, bool big_endian, cs_mode
 		return_or_add_on_cpu("mips1", CS_MODE_MIPS1, 32);
 		return_or_add_on_cpu("mips2", CS_MODE_MIPS2, 32);
 		return_or_add_on_cpu("mips16", CS_MODE_MIPS16, 32);
-		return_or_add_on_cpu("mips32", CS_MODE_MIPS3, 32); // we always map the generic mips32 as mips3 32bits
+		return_or_add_on_cpu("mips32", CS_MODE_MIPS32 | CS_MODE_MIPS3, 32); // the generic mips32 has also the instructions of mips3
 		return_or_add_on_cpu("mips32r2", CS_MODE_MIPS32R2, 32);
 		return_or_add_on_cpu("mips32r3", CS_MODE_MIPS32R3, 32);
 		return_or_add_on_cpu("mips32r5", CS_MODE_MIPS32R5, 32);
@@ -168,7 +168,7 @@ static bool cs_mode_from_cpu(const char *cpu, int bits, bool big_endian, cs_mode
 		return_or_add_on_cpu("mips4", CS_MODE_MIPS4, 64); // implements mips64
 		return_or_add_on_cpu("mips5", CS_MODE_MIPS5, 64); // implements mips64
 		return_or_add_on_cpu("mips64", CS_MODE_MIPS64, 64);
-		return_or_add_on_cpu("mips64r2", CS_MODE_MIPS64, 64); // fallback to mips64
+		return_or_add_on_cpu("mips64r2", CS_MODE_MIPS64R2, 64);
 		return_or_add_on_cpu("mips64r3", CS_MODE_MIPS64R3, 64);
 		return_or_add_on_cpu("mips64r5", CS_MODE_MIPS64R5, 64);
 		return_or_add_on_cpu("mips64r6", CS_MODE_MIPS64R6, 64);
@@ -180,7 +180,7 @@ static bool cs_mode_from_cpu(const char *cpu, int bits, bool big_endian, cs_mode
 #undef return_or_add_on_cpu
 
 		if (_add_mode) {
-			*mode = _add_mode;
+			*mode = _mode | _add_mode;
 			goto success;
 		}
 

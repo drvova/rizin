@@ -102,7 +102,7 @@ CMDS=<<EOF
 e asm.arch=xtensa
 e asm.bits=32
 e cfg.bigendian=false
-wx 22a002e6320526320200000086fdff
+wx 22a002e6220526320200000086fdff
 aes
 aes
 ar~^pc
@@ -261,5 +261,190 @@ ar~a11
 EOF
 EXPECT=<<EOF
 a11 = 0xfffffffd
+EOF
+RUN
+
+NAME=neg, abs, add.n
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 22aff92030602041603051603a64
+aecu 14
+ar~a3,a4,a5,a6
+EOF
+EXPECT=<<EOF
+a3 = 0x00000007
+a4 = 0x00000007
+a5 = 0x00000007
+a6 = 0x0000000e
+EOF
+RUN
+
+NAME=ssl, sll, ssr, srl
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 22a02432a07f0012400043a1000240305091
+aes 4
+ar~^a4
+aes 2
+ar~^a5
+EOF
+EXPECT=<<EOF
+a4 = 0x000007f0
+a5 = 0x00000007
+EOF
+RUN
+
+NAME=s32c1i, s32i.n
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 22a04032a05a42a06b390242e20042e200
+wv4 0xffffffff @ 0x40
+aeip
+aes 4
+pxw 4 @ 0x40
+ar scompare1=0x77
+aes
+pxw 4 @ 0x40
+ar~a4
+ar scompare1=0x5a
+ar a4=0x6b
+aes
+pxw 4 @ 0x40
+ar~a4
+EOF
+EXPECT=<<EOF
+0x00000040  0x0000005a                                   Z...
+0x00000040  0x0000005a                                   Z...
+a4 = 0x0000005a
+0x00000040  0x0000006b                                   k...
+a4 = 0x0000005a
+EOF
+RUN
+
+NAME=conditional branches with negative and unsigned values
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+wx 37b20237320237a202372202e60202a60202660202260202f62202b6220217620217e20237520237d20237820237020237420237c202
+pi 18
+ar a2=0xfffffffd
+ar a3=0x21
+ar pc=0x0
+aes
+ar~^pc
+ar pc=0x3
+aes
+ar~^pc
+ar pc=0x6
+aes
+ar~^pc
+ar pc=0x9
+aes
+ar~^pc
+ar pc=0xc
+aes
+ar~^pc
+ar pc=0xf
+aes
+ar~^pc
+ar pc=0x12
+aes
+ar~^pc
+ar pc=0x15
+aes
+ar~^pc
+ar pc=0x18
+aes
+ar~^pc
+ar pc=0x1b
+aes
+ar~^pc
+ar pc=0x1e
+aes
+ar~^pc
+ar pc=0x21
+aes
+ar~^pc
+ar pc=0x24
+aes
+ar~^pc
+ar pc=0x27
+aes
+ar~^pc
+ar pc=0x2a
+aes
+ar~^pc
+ar pc=0x2d
+aes
+ar~^pc
+ar pc=0x30
+aes
+ar~^pc
+ar pc=0x33
+aes
+ar~^pc
+EOF
+EXPECT=<<EOF
+bgeu a2, a3, . +6
+bltu a2, a3, . +6
+bge a2, a3, . +6
+blt a2, a3, . +6
+bgei a2, -1, . +6
+blti a2, -1, . +6
+bnei a2, -1, . +6
+beqi a2, -1, . +6
+bgeui a2, 2, . +6
+bltui a2, 2, . +6
+bbci a2, 1, . +6
+bbsi a2, 1, . +6
+bbc a2, a3, . +6
+bbs a2, a3, . +6
+bany a2, a3, . +6
+bnone a2, a3, . +6
+ball a2, a3, . +6
+bnall a2, a3, . +6
+pc = 0x00000006
+pc = 0x00000006
+pc = 0x00000009
+pc = 0x0000000f
+pc = 0x0000000f
+pc = 0x00000015
+pc = 0x00000018
+pc = 0x00000018
+pc = 0x0000001e
+pc = 0x0000001e
+pc = 0x00000024
+pc = 0x00000024
+pc = 0x0000002a
+pc = 0x0000002a
+pc = 0x00000030
+pc = 0x00000030
+pc = 0x00000036
+pc = 0x00000036
+EOF
+RUN
+
+NAME=call0 aligns the target
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=xtensa
+e asm.bits=32
+s 2
+wx c50000
+aeip
+aes
+ar~^a0
+ar~^pc
+EOF
+EXPECT=<<EOF
+a0 = 0x00000005
+pc = 0x00000010
 EOF
 RUN

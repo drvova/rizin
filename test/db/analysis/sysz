@@ -91,3 +91,182 @@ acr15 = 0x00000000
 orig_r2 = 0x0000000000000000
 EOF
 RUN
+
+NAME=sysz: relative branches and calls
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=sysz
+e asm.bits=64
+e cfg.bigendian=true
+s 0x100
+wx a7f40010
+pi 1
+ao~^type:,jump,fail
+wx a7f4fff0
+pi 1
+ao~^type:,jump,fail
+wx a7840010
+pi 1
+ao~^type:,jump,fail
+wx c0f400000010
+pi 1
+ao~^type:,jump,fail
+wx c08400000010
+pi 1
+ao~^type:,jump,fail
+wx c01400000010
+pi 1
+ao~^type:,jump,fail
+wx c0e500000010
+pi 1
+ao~^type:,jump,fail
+wx a7e50010
+pi 1
+ao~^type:,jump,fail
+wx a7160010
+pi 1
+ao~^type:,jump,fail
+wx a7170010
+pi 1
+ao~^type:,jump,fail
+wx a7040010
+pi 1
+ao~^type:,jump,fail
+wx c00400000010
+pi 1
+ao~^type:,jump,fail
+EOF
+EXPECT=<<EOF
+j 0x120
+type: jmp
+jump: 0x00000120
+j 0xe0
+type: jmp
+jump: 0x000000e0
+je 0x120
+type: cjmp
+jump: 0x00000120
+fail: 0x00000104
+jg 0x120
+type: jmp
+jump: 0x00000120
+jge 0x120
+type: cjmp
+jump: 0x00000120
+fail: 0x00000106
+jgo 0x120
+type: cjmp
+jump: 0x00000120
+fail: 0x00000106
+brasl %r14, 0x120
+type: call
+jump: 0x00000120
+fail: 0x00000106
+bras %r14, 0x120
+type: call
+jump: 0x00000120
+fail: 0x00000104
+brct %r1, 0x120
+type: cjmp
+jump: 0x00000120
+fail: 0x00000104
+brctg %r1, 0x120
+type: cjmp
+jump: 0x00000120
+fail: 0x00000104
+brc 0, 0x120
+type: nop
+brcl 0, 0x120
+type: nop
+EOF
+RUN
+
+NAME=sysz: branches to the address in a register
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=sysz
+e asm.bits=64
+e cfg.bigendian=true
+s 0x100
+wx 0de1
+pi 1
+ao~^type:,jump,fail
+wx 0de0
+pi 1
+ao~^type:,jump,fail
+wx 07fe
+pi 1
+ao~^type:,jump,fail
+wx 07f0
+pi 1
+ao~^type:,jump,fail
+wx 078e
+pi 1
+ao~^type:,jump,fail
+wx 0780
+pi 1
+ao~^type:,jump,fail
+EOF
+EXPECT=<<EOF
+basr %r14, %r1
+type: rcall
+fail: 0x00000102
+basr %r14, 0
+type: lea
+br %r14
+type: rjmp
+br 0
+type: nop
+ber %r14
+type: ucjmp
+fail: 0x00000102
+ber 0
+type: nop
+EOF
+RUN
+
+NAME=sysz 32-bit regs
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=sysz
+e asm.bits=32
+ar
+EOF
+EXPECT=<<EOF
+pswm = 0x00000000
+pswa = 0x00000000
+r0 = 0x00000000
+r1 = 0x00000000
+r2 = 0x00000000
+r3 = 0x00000000
+r4 = 0x00000000
+r5 = 0x00000000
+r6 = 0x00000000
+r7 = 0x00000000
+r8 = 0x00000000
+r9 = 0x00000000
+r10 = 0x00000000
+r11 = 0x00000000
+r12 = 0x00000000
+r13 = 0x00000000
+r14 = 0x00000000
+r15 = 0x00000000
+acr0 = 0x00000000
+acr1 = 0x00000000
+acr2 = 0x00000000
+acr3 = 0x00000000
+acr4 = 0x00000000
+acr5 = 0x00000000
+acr6 = 0x00000000
+acr7 = 0x00000000
+acr8 = 0x00000000
+acr9 = 0x00000000
+acr10 = 0x00000000
+acr11 = 0x00000000
+acr12 = 0x00000000
+acr13 = 0x00000000
+acr14 = 0x00000000
+acr15 = 0x00000000
+orig_r2 = 0x00000000
+EOF
+RUN

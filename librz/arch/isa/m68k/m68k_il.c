@@ -1714,8 +1714,15 @@ static RzILOpBool *mac_local_out_of_range(const char *local, ut32 bits) {
 }
 
 static RzILOpEffect *mac_bind_product(cs_mode mode, const cs_m68k_op *shift) {
-	const ut32 product_bits = rz_m68k_mode_has_emac(mode) ? 40 : 32;
-	const ut32 fractional_shift = 64 - product_bits;
+	const bool emac = rz_m68k_mode_has_emac(mode);
+	const bool shift_left = shift && shift->flags & M68K_OP_FLAG_SHIFT_LEFT;
+	const ut32 product_bits = emac ? 40 : 32;
+	/* The EMAC extends the 40-bit product to 48 bits before it is scaled, and
+	 * (-1) * (-1) is +1 there. One additional bit holds both results. */
+	const ut32 result_bits = emac ? product_bits + 1 : product_bits;
+	/* The product of two 1.31 fractions has two sign bits. The accumulator is
+	 * aligned with the product after it is shifted left by one. */
+	const ut32 fractional_shift = 63 - product_bits;
 	const ut64 remainder_mask = (1ULL << fractional_shift) - 1;
 	const ut64 halfway = 1ULL << (fractional_shift - 1);
 
@@ -1724,8 +1731,13 @@ static RzILOpEffect *mac_bind_product(cs_mode mode, const cs_m68k_op *shift) {
 			MUL(SIGNED(80, VARL("src0")), SIGNED(80, VARL("src1"))),
 			MUL(UNSIGNED(80, VARL("src0")), UNSIGNED(80, VARL("src1")))));
 	RzILOpPure *scaled = VARL("prod_wide");
+	if (emac) {
+		scaled = ITE(macsr_signed(),
+			SIGNED(80, UNSIGNED(product_bits, scaled)),
+			UNSIGNED(80, UNSIGNED(product_bits, DUP(scaled))));
+	}
 	if (shift) {
-		if (shift->flags & M68K_OP_FLAG_SHIFT_LEFT) {
+		if (shift_left) {
 			scaled = SHIFTL0(scaled, U8(1));
 		} else {
 			scaled = ITE(mac_mode_signed(), SHIFTRA(DUP(scaled), U8(1)), SHIFTR0(scaled, U8(1)));
@@ -1743,15 +1755,18 @@ static RzILOpEffect *mac_bind_product(cs_mode mode, const cs_m68k_op *shift) {
 			UGT(DUP(remainder), UN(80, halfway)),
 			AND(EQ(remainder, UN(80, halfway)), NON_ZERO(LOGAND(DUP(fractional_truncated), UN(80, 1))))));
 	RzILOpPure *fractional_product = SIGNED(64,
-		UNSIGNED(product_bits,
+		UNSIGNED(result_bits,
 			ADD(fractional_truncated, ITE(round_fractional, UN(80, 1), UN(80, 0)))));
-	RzILOpPure *integer_product_bits = UNSIGNED(product_bits, VARL("prod_scaled"));
+	RzILOpPure *integer_product_bits = UNSIGNED(result_bits, VARL("prod_scaled"));
 	RzILOpPure *integer_product = ITE(macsr_signed(),
 		SIGNED(64, DUP(integer_product_bits)),
 		UNSIGNED(64, integer_product_bits));
+	/* The unscaled product has to fit. Only the 32-bit MAC also checks the bit
+	 * which is lost by a left shift. */
+	const char *checked = !emac && shift_left ? "prod_scaled" : "prod_wide";
 	return SEQ3(seq,
 		SETL("prod", ITE(macsr_flag(M68K_MACSR_FI), fractional_product, integer_product)),
-		SETL("prod_overflow", ITE(macsr_flag(M68K_MACSR_FI), U32(0), ITE(mac_local_out_of_range("prod_scaled", product_bits), U32(1), U32(0)))));
+		SETL("prod_overflow", ITE(macsr_flag(M68K_MACSR_FI), U32(0), ITE(mac_local_out_of_range(checked, product_bits), U32(1), U32(0)))));
 }
 
 static RzILOpEffect *mac_bind_acc(M68KILCtx *ctx, m68k_reg acc_reg, int acc_index) {
@@ -1795,11 +1810,47 @@ static RzILOpPure *mac_accumulate_result(bool subtract) {
 	return ITE(mac_mode_signed(), signed_result, unsigned_result);
 }
 
-static RzILOpEffect *mac_bind_result(cs_mode mode) {
+static RzILOpBool *mac_operation_overflow(cs_mode mode) {
+	return OR(NON_ZERO(VARL("prod_overflow")),
+		mac_local_out_of_range("res_wide", rz_m68k_mode_has_emac(mode) ? 48 : 32));
+}
+
+static RzILOpBool *mac_extension_overflow(void) {
+	return ITE(macsr_flag(M68K_MACSR_FI),
+		mac_local_out_of_range("res_value", 40),
+		mac_local_out_of_range("res_value", 32));
+}
+
+/* An accumulator has overflowed before, so saturation mode does not change it
+ * until its overflow flag is cleared (CFPRM, MACSR[OMC]). */
+static RzILOpBool *mac_is_saturated(cs_mode mode, int acc_index) {
+	ut32 bit = rz_m68k_mode_has_emac(mode) ? M68K_MACSR_PAV0 + acc_index : M68K_MACSR_V;
+	return AND(macsr_flag(M68K_MACSR_OMC), macsr_flag(bit));
+}
+
+static RzILOpPure *mac_saturation_value(cs_mode mode, bool subtract) {
+	const bool emac = rz_m68k_mode_has_emac(mode);
+	const ut32 bits = emac ? 48 : 32;
+	/* A product which does not fit has the sign of the unreduced product, the
+	 * operation decides if it moves the accumulator up or down. */
+	RzILOpBool *product_down = subtract ? INV(MSB(VARL("prod_wide"))) : MSB(VARL("prod_wide"));
+	RzILOpBool *down = ITE(NON_ZERO(VARL("prod_overflow")), product_down, MSB(VARL("res_wide")));
+	RzILOpPure *signed_value = ITE(DUP(down), UN(bits, emac ? 0xffff80000000ull : 0x80000000ull), UN(bits, 0x7fffffff));
+	RzILOpPure *fractional_value = ITE(down, UN(bits, emac ? 0xff8000000000ull : 0x80000000ull), UN(bits, emac ? 0x007fffffff00ull : 0x7fffffffull));
+	RzILOpPure *unsigned_value = UN(bits, subtract ? 0 : (emac ? 0xffffffffffffull : 0xffffffffull));
+	return ITE(macsr_flag(M68K_MACSR_FI), fractional_value, ITE(macsr_signed(), signed_value, unsigned_value));
+}
+
+static RzILOpEffect *mac_bind_result(cs_mode mode, int acc_index, bool subtract) {
+	const ut32 bits = rz_m68k_mode_has_emac(mode) ? 48 : 32;
+	RzILOpPure *limited = ITE(AND(macsr_flag(M68K_MACSR_OMC), NON_ZERO(VARL("overflow"))),
+		mac_saturation_value(mode, subtract), UNSIGNED(bits, VARL("res_wide")));
+	RzILOpEffect *bind_full = SEQ3(
+		SETL("overflow", BOOL_TO_BV(mac_operation_overflow(mode), 32)),
+		SETL("res_full", ITE(mac_is_saturated(mode, acc_index), VARL("acc_full"), limited)),
+		SETL("res_value", ITE(mac_mode_signed(), SIGNED(80, VARL("res_full")), UNSIGNED(80, VARL("res_full")))));
 	if (!rz_m68k_mode_has_emac(mode)) {
-		return SEQ2(
-			SETL("res_full", UNSIGNED(32, VARL("res_wide"))),
-			SETL("res", VARL("res_full")));
+		return SEQ2(bind_full, SETL("res", VARL("res_full")));
 	}
 	RzILOpPure *fractional_ext = LOGOR(
 		SHIFTL0(UNSIGNED(16, SHIFTR0(VARL("res_full"), U8(40))), U8(8)),
@@ -1808,7 +1859,7 @@ static RzILOpEffect *mac_bind_result(cs_mode mode) {
 	RzILOpPure *fractional_acc = UNSIGNED(32, SHIFTR0(VARL("res_full"), U8(8)));
 	RzILOpPure *integer_acc = UNSIGNED(32, VARL("res_full"));
 	return SEQ3(
-		SETL("res_full", UNSIGNED(48, VARL("res_wide"))),
+		bind_full,
 		SETL("res", ITE(macsr_flag(M68K_MACSR_FI), fractional_acc, integer_acc)),
 		SETL("ext16", ITE(macsr_flag(M68K_MACSR_FI), fractional_ext, integer_ext)));
 }
@@ -1830,24 +1881,6 @@ static RzILOpEffect *mac_write_result(M68KILCtx *ctx, m68k_reg acc_reg, int acc_
 	return SEQ2(write_acc, write_ext);
 }
 
-static RzILOpBool *mac_result_out_of_range(ut32 bits) {
-	return mac_local_out_of_range("res_wide", bits);
-}
-
-static RzILOpBool *mac_accumulation_overflow(cs_mode mode) {
-	return mac_result_out_of_range(rz_m68k_mode_has_emac(mode) ? 48 : 32);
-}
-
-static RzILOpBool *mac_operation_overflow(cs_mode mode) {
-	return OR(NON_ZERO(VARL("prod_overflow")), mac_accumulation_overflow(mode));
-}
-
-static RzILOpBool *mac_extension_overflow(void) {
-	return ITE(macsr_flag(M68K_MACSR_FI),
-		mac_result_out_of_range(40),
-		mac_result_out_of_range(32));
-}
-
 static RzILOpEffect *mac_update_macsr(cs_mode mode, int acc_index) {
 	const bool emac = rz_m68k_mode_has_emac(mode);
 	/* CFPRM 5-2/5-13: original MAC V is sticky, unlike EMAC V. */
@@ -1855,7 +1888,7 @@ static RzILOpEffect *mac_update_macsr(cs_mode mode, int acc_index) {
 	if (emac) {
 		clear |= (1u << M68K_MACSR_V) | (1u << M68K_MACSR_EV);
 	}
-	RzILOpBool *overflow = mac_operation_overflow(mode);
+	RzILOpBool *overflow = NON_ZERO(VARL("overflow"));
 	RzILOpPure *flags = LOGAND(VARG("macsr"), U32(~clear));
 	flags = LOGOR(flags, ITE(MSB(VARL("res_full")), U32(1u << M68K_MACSR_N), U32(0)));
 	flags = LOGOR(flags, ITE(IS_ZERO(VARL("res_full")), U32(1u << M68K_MACSR_Z), U32(0)));
@@ -1992,7 +2025,7 @@ static RzILOpEffect *lift_mac_msac(M68KILCtx *ctx, bool subtract) {
 		bind_acc,
 		mac_bind_product(ctx->mode, shift),
 		SETL("res_wide", mac_accumulate_result(subtract)),
-		mac_bind_result(ctx->mode));
+		mac_bind_result(ctx->mode, acc_index, subtract));
 	RzILOpEffect *write_result = mac_write_result(ctx, acc_op->reg, acc_index);
 	if (!write_result) {
 		rz_il_op_effect_free(seq);
@@ -2021,14 +2054,14 @@ static RzILOpEffect *mac_dual_acc_write(M68KILCtx *ctx, RzILOpEffect *seq, const
 		seq,
 		bind_acc,
 		SETL("res_wide", mac_accumulate_result(subtract)),
-		mac_bind_result(ctx->mode));
+		mac_bind_result(ctx->mode, acc_index, subtract));
 	RzILOpEffect *write_result = mac_write_result(ctx, acc_op->reg, acc_index);
 	if (!write_result) {
 		rz_il_op_effect_free(seq);
 		return NULL;
 	}
 	return SEQ4(seq, write_result,
-		SETL(overflow_local, ITE(mac_operation_overflow(ctx->mode), U32(1), U32(0))),
+		SETL(overflow_local, VARL("overflow")),
 		SETL(extension_overflow_local, ITE(mac_extension_overflow(), U32(1), U32(0))));
 }
 
@@ -3900,7 +3933,8 @@ static RzILOpEffect *lift_shift(M68KILCtx *ctx, bool left, bool arithmetic) {
 	RzILOpBool *carry = AND(NON_ZERO(VARL("count8")), (RzILOpBool *)DUP(shifted_out));
 	RzILOpBool *extend = OR(AND(IS_ZERO(VARL("count8")), m68k_ccr_bit(M68K_CCR_X)), AND(NON_ZERO(VARL("count8")), shifted_out));
 	RzILOpBool *overflow = IL_FALSE;
-	if (left && arithmetic) {
+	/* Unlike the 68K family, ColdFire always clears V (CFPRM, ASL). */
+	if (left && arithmetic && !rz_m68k_mode_is_coldfire(ctx->mode)) {
 		for (ut32 i = 1; i <= bits; i++) {
 			RzILOpBool *shift_reached = UGE(VARL("count8"), U8(i));
 			RzILOpBool *new_sign = i < bits

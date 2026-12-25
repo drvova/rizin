@@ -1235,6 +1235,69 @@ bool test_gb_cb_memory_operand() {
 	mu_end;
 }
 
+// Capstone does not set the access of immediates and branch targets.
+static bool test_hppa_immediates_are_not_written(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	if (!rz_analysis_use(analysis, "hppa")) {
+		rz_analysis_free(analysis);
+		mu_ignore;
+	}
+	rz_analysis_set_bits(analysis, 32);
+	rz_analysis_set_big_endian(analysis, true);
+	static const ut8 cases[][4] = {
+		{ 0x87, 0xaf, 0x34, 0x7d }, // comibt,= -9, ret1, target
+		{ 0x86, 0x4e, 0xc1, 0x68 }, // comibt,sv 7, r18, target
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzAnalysisOp op;
+		mu_assert_eq(rz_analysis_op(analysis, &op, 0x1000, cases[i], sizeof(cases[i]), RZ_ANALYSIS_OP_MASK_VAL), sizeof(cases[i]), "size");
+		mu_assert_notnull(op.src[0], "immediate");
+		mu_assert_eq(op.src[0]->type, RZ_ANALYSIS_VAL_IMM, "immediate");
+		mu_assert_eq(op.src[0]->access, RZ_ANALYSIS_ACC_R, "immediate is only read");
+		mu_assert_notnull(op.src[1], "register");
+		mu_assert_eq(op.src[1]->type, RZ_ANALYSIS_VAL_REG, "register");
+		mu_assert_null(op.src[2], "the target is no value which is read");
+		mu_assert_null(op.dst, "nothing is written");
+		rz_analysis_op_fini(&op);
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_bpf_mnemonic_without_operands(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	if (!rz_analysis_use(analysis, "bpf")) {
+		rz_analysis_free(analysis);
+		mu_ignore;
+	}
+	RzAnalysisOp op;
+	rz_analysis_op(analysis, &op, 0, (const ut8 *)"\x95\x00\x00\x00\x00\x00\x00\x00", 8, RZ_ANALYSIS_OP_MASK_DISASM);
+	mu_assert_streq(op.mnemonic, "exit", "no space at the end");
+	rz_analysis_op_fini(&op);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool test_m680x_cut_off_branch(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	if (!rz_analysis_use(analysis, "m680x")) {
+		rz_analysis_free(analysis);
+		mu_ignore;
+	}
+	RzAnalysisOp op;
+	rz_analysis_op(analysis, &op, 0x1000, (const ut8 *)"\x2c\x10", 2, RZ_ANALYSIS_OP_MASK_BASIC);
+	mu_assert_eq(op.jump, 0x1012, "target of bge");
+	rz_analysis_op_fini(&op);
+	rz_analysis_op(analysis, &op, 0x1000, (const ut8 *)"\x2c", 1, RZ_ANALYSIS_OP_MASK_BASIC);
+	mu_assert_eq(op.jump, UT64_MAX, "no target without its offset");
+	rz_analysis_op_fini(&op);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_op_hexstr_len);
 	mu_run_test(test_analysis_op_mem_access_width);
@@ -1256,6 +1319,9 @@ int all_tests() {
 	mu_run_test(test_8051_short_buffer_bounds);
 	mu_run_test(test_rz_analysis_op_val);
 	mu_run_test(test_alpha_branch_values);
+	mu_run_test(test_hppa_immediates_are_not_written);
+	mu_run_test(test_bpf_mnemonic_without_operands);
+	mu_run_test(test_m680x_cut_off_branch);
 	mu_run_test(test_rz_core_analysis_bytes);
 	mu_run_test(test_rz_core_analysis_bytes_respect_buffer_len);
 	mu_run_test(test_rz_core_analysis_bytes_short_tail);
