@@ -1,4 +1,4 @@
-dB "+execute-inline {v1, v0}, method+3" EE2003000100
+d "+execute-inline {v1, v0}, method+3" EE2003000100
 d "+iget-object-quick v1, v3, [obj+000c]" F4310C00
 d "+iget-quick v1, v2, [obj+0010]" F2211000
 d "+iget-wide-quick v4, v6, [obj+0130]" F3643001
@@ -249,3 +249,12 @@ d "xor-int/lit16 v1, v0, 0x4d2" D701D204
 d "xor-int/lit8 v0, v2, 0x3" DF000203
 d "xor-long v6, v0, v2" A2060002
 d "xor-long/2addr v0, v2" C220
+d "+execute-inline/range {v3..v4}, method+3" EF0203000300
+d "+invoke-virtual-quick {v0, v1, v2, v3, v4}, [0010]" F85410001032
+d "+sget-volatile v18, field+1" E5120100
+d "const-string/jumbo v1, string+16909060" 1B0104030201
+d "packed-switch-payload 0, -1" 00010000FFFFFFFF
+d "sparse-switch-payload 0" 00020000
+d "fill-array-data-payload 1, 0" 0003010000000000
+d "goto/32 0x80000000" 2A0000000040
+d "goto/32 0xffffffff00000000" 2A0000000080

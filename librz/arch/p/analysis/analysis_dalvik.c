@@ -126,10 +126,47 @@ error:
 	return NULL;
 }
 
+/**
+ * \brief Set the type of the binary operations 0x90 to 0xe2
+ *
+ * There are 11 operations for int and long and the first 5 of them for float and double. These 32 opcodes are followed
+ * by the same ones with the suffix `/2addr` and by the ones with a constant, where `rsub` takes the place of `sub`.
+ */
+static void analyze_arithmetic(RzAnalysisOp *op, ut8 opcode) {
+	static const ut32 types[] = {
+		RZ_ANALYSIS_OP_TYPE_ADD,
+		RZ_ANALYSIS_OP_TYPE_SUB,
+		RZ_ANALYSIS_OP_TYPE_MUL,
+		RZ_ANALYSIS_OP_TYPE_DIV,
+		RZ_ANALYSIS_OP_TYPE_MOD,
+		RZ_ANALYSIS_OP_TYPE_AND,
+		RZ_ANALYSIS_OP_TYPE_OR,
+		RZ_ANALYSIS_OP_TYPE_XOR,
+		RZ_ANALYSIS_OP_TYPE_SHL,
+		RZ_ANALYSIS_OP_TYPE_SHR,
+		RZ_ANALYSIS_OP_TYPE_SHR,
+	};
+	ut8 index;
+	if (opcode >= 0xd8) { // int/lit8
+		index = opcode - 0xd8;
+	} else if (opcode >= 0xd0) { // int/lit16
+		index = opcode - 0xd0;
+	} else {
+		index = (opcode - 0x90) % 32;
+		if (index >= 22) { // float and double
+			op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
+			index = (index - 22) % 5;
+		} else { // int and long
+			index %= 11;
+		}
+	}
+	op->type = types[index];
+}
+
 static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
-	int sz = dalvik_opcodes[data[0]].len;
-	if (!op || sz > len) {
-		if (op && (mask & RZ_ANALYSIS_OP_MASK_DISASM)) {
+	int sz = len > 0 ? dalvik_opcodes[data[0]].len : 1;
+	if (sz > len) {
+		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 			op->mnemonic = rz_str_dup("invalid");
 		}
 		return -1;
@@ -139,27 +176,27 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	op->id = data[0];
 
 	switch (data[0]) {
-	case 0xca: // rem-float:
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
-		// fallthrough
-	case 0x1b: // const-string/jumbo
-	case 0x14: // const
-	case 0x15: // const
-	case 0x16: // const
-	case 0x17: // const
-	case 0x42: // const
 	case 0x12: // const/4
-	{
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		ut32 vA = (data[1] & 0xf0) >> 4;
-		ut32 vC = (len >= 6) ? rz_read_le32(data + 2) : 0x22;
-		// op->stackop = RZ_ANALYSIS_STACK_SET;
-		// op->ptr = vC; // why
-		ut64 val = vC ? vC : vA;
-		op->val = val;
-		//		op->reg = vB;
+		op->val = data[1] >> 4;
 		op->nopcode = 2;
-	} break;
+		break;
+	case 0x14: // const
+	case 0x17: // const-wide/32
+		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		op->val = rz_read_at_le32(data, 2);
+		op->nopcode = 2;
+		break;
+	case 0x15: // const/high16
+		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		op->val = (ut32)rz_read_at_le16(data, 2) << 16;
+		op->nopcode = 2;
+		break;
+	case 0x16: // const-wide/16
+		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		op->val = rz_read_at_le16(data, 2);
+		op->nopcode = 2;
+		break;
 	case 0x01: // move
 	case 0x07: // move-object
 	case 0x04: // mov-wide
@@ -201,6 +238,12 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		op->datatype = RZ_ANALYSIS_DATATYPE_STRING;
 		op->ptr = RZ_ANALYSIS_GET_OFFSET(analysis, 's', rz_read_at_le16(data, 2));
 		break;
+	case 0x1b: // const-string/jumbo
+		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		op->datatype = RZ_ANALYSIS_DATATYPE_STRING;
+		op->ptr = RZ_ANALYSIS_GET_OFFSET(analysis, 's', rz_read_at_le32(data, 2));
+		op->nopcode = 2;
+		break;
 	case 0x1c: // const-class
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		op->datatype = RZ_ANALYSIS_DATATYPE_CLASS;
@@ -212,12 +255,12 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	case 0x8b: // double-to-long
 	case 0x88: // float-to-long
 	case 0x86: // long-to-double
+	case 0x82: // int-to-float
+	case 0x83: // int-to-double
+	case 0x85: // long-to-float
 		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
 		// fallthrough
 	case 0x81: // int-to-long
-	case 0x82: // int-to-float
-	case 0x85: // long-to-float
-	case 0x83: // int-to-double
 	case 0x8d: // int-to-byte
 	case 0x8e: // int-to-char
 		op->type = RZ_ANALYSIS_OP_TYPE_CAST;
@@ -251,20 +294,16 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	case 0xea: // sget-wide-volatile
 	case 0xf4: // iget-byte
 	case 0x66: // sget-short
-	case 0xfd: // sget-object
 	case 0x55: // iget-bool
 	case 0x60: // sget
 	case 0x61: //
 	case 0x64: // sget-byte
 	case 0x65: // sget-char
 	case 0xe3: // iget-volatile
-	case 0xe4: //
-	case 0xe5: // sget
-	case 0xe6: // sget
+	case 0xe5: // sget-volatile
 	case 0xe7: // iget-object-volatile
 	case 0xe8: // iget-bool
 	case 0xf3: // iget-bool
-	case 0xf8: // iget-bool
 	case 0xf2: // iget-quick
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		break;
@@ -276,115 +315,48 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		break;
 	case 0x62: // sget-object
-	{
 		op->datatype = RZ_ANALYSIS_DATATYPE_OBJECT;
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
-		ut32 vC = len > 3 ? (data[3] << 8) | data[2] : 0;
-		op->ptr = analysis->binb.get_offset(analysis->binb.bin, 'f', vC);
-	} break;
-	case 0x6b: // sput-byte
-	case 0x6d: // sput-short
-	case 0xeb: // sput-wide-volatile
+		op->ptr = RZ_ANALYSIS_GET_OFFSET(analysis, 'f', rz_read_at_le16(data, 2));
+		break;
 	case 0x4b: // aput
 	case 0x4c: // aput-wide
 	case 0x4d: // aput-object
-	case 0x4e: // aput-bool
-	case 0x4f: //
-	case 0x5e: // iput-char
-	case 0xfc: // iput-object-volatile
-	case 0xf5: // iput-quick
-	case 0x5c: // iput-bool
-	case 0x69: // sput-object
-	case 0x5f: // iput-wide
-	case 0xe9: // iput-wide-volatile
-	case 0xf6: // iput-wide
-	case 0xf7: // iput-wide
-	case 0x67: // iput-wide
-	case 0x59: // iput-wide
-	case 0x5a: // iput-wide
-	case 0x5b: // iput-wide
-	case 0x5d: // iput-wide
-	case 0x50: //
+	case 0x4e: // aput-boolean
+	case 0x4f: // aput-byte
+	case 0x50: // aput-char
 	case 0x51: // aput-short
-	case 0x68: // sput-wide
-	case 0x6a: // sput-boolean
-	case 0x6c: // sput-wide
-	case 0xfe: { // sput
+	case 0xf5: // iput-quick
+	case 0xf6: // iput-wide-quick
+	case 0xf7: // iput-object-quick
+		// the operands are registers or the offset in the object, not the index of a field
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-		ut32 vC = len > 3 ? (data[3] << 8) | data[2] : 0;
-		op->ptr = analysis->binb.get_offset(analysis->binb.bin, 'f', vC);
 		break;
-	}
-	case 0xad: // mul-double
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
-		op->type = RZ_ANALYSIS_OP_TYPE_MUL;
-		break;
-	case 0x9d:
-	case 0xc8: // mul-float
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
-		/* fall through */
-	case 0xcd:
-	case 0xd2: // mul-int/lit16
-	case 0x92:
-	case 0xb2:
-		op->type = RZ_ANALYSIS_OP_TYPE_MUL;
+	case 0x59: // iput
+	case 0x5a: // iput-wide
+	case 0x5b: // iput-object
+	case 0x5c: // iput-boolean
+	case 0x5d: // iput-byte
+	case 0x5e: // iput-char
+	case 0x5f: // iput-short
+	case 0x67: // sput
+	case 0x68: // sput-wide
+	case 0x69: // sput-object
+	case 0x6a: // sput-boolean
+	case 0x6b: // sput-byte
+	case 0x6c: // sput-char
+	case 0x6d: // sput-short
+	case 0xe4: // iput-volatile
+	case 0xe6: // sput-volatile
+	case 0xe9: // iput-wide-volatile
+	case 0xeb: // sput-wide-volatile
+	case 0xfe: // sput-object-volatile
+		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
+		op->ptr = RZ_ANALYSIS_GET_OFFSET(analysis, 'f', rz_read_at_le16(data, 2));
 		break;
 	case 0x7c: // not-int
 	case 0x7e: // not-long
 		op->type = RZ_ANALYSIS_OP_TYPE_NOT;
-		break;
-	case 0xa4: // shr-long
-	case 0xba: // ushr-int/2addr
-	case 0xe2: // ushr-int
-	case 0xa5: // ushr-long
-	case 0x9a: // ushr-long
-	case 0xc5: // ushr-long/2addr
-	case 0xc4: // shr-long/2addr
-	case 0xe1: // shr-int/lit8
-	case 0x99: // shr-int
-		op->type = RZ_ANALYSIS_OP_TYPE_SHR;
-		break;
-	case 0xaa: // rem-float
-	case 0xcf: // rem-double
-	case 0xaf: // rem-double
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
-		// fallthrough
-	case 0xb4: // rem-int/2addr
-	case 0xdc: // rem-int/lit8
-	case 0xd4: // rem-int
-	case 0xbf: // rem-long/2addr
-	case 0x9f: // rem-long
-	case 0x94: // rem-int
-		op->type = RZ_ANALYSIS_OP_TYPE_MOD; // mod = rem
-		break;
-	case 0xd7:
-	case 0xd9:
-	case 0xda:
-	case 0xde:
-
-	case 0x95: // and-int
-	case 0x96: // or-int
-		op->type = RZ_ANALYSIS_OP_TYPE_OR;
-		break;
-	case 0xc2: // xor-long
-	case 0x97: // xor-int
-	case 0xdf: // xor-int/lit16
-	case 0xa2: // xor-long
-		op->type = RZ_ANALYSIS_OP_TYPE_XOR;
-		break;
-	case 0xc9: // div-float
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
-		// fallthrough
-	case 0x93: // div-int
-	case 0xd3: // div-int/lit16
-	case 0xdb: // div-int/lit8
-	case 0xce: // div-double
-	case 0x9e: // div-double
-	case 0xbe: // div-double
-	case 0xae: // div-double
-	case 0xa9: // div-float
-	case 0xb3: // div-int/2addr
-		op->type = RZ_ANALYSIS_OP_TYPE_DIV;
 		break;
 	case 0x0e: // return-void
 	case 0x0f: // return
@@ -395,25 +367,17 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		op->eob = true;
 		break;
 	case 0x28: // goto
-		if (len > 1) {
-			st32 rel = (signed char)data[1];
-			op->jump = addr + (rel * 2);
-			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		}
-		break;
-	case 0x29: // goto/16
-		if (len > 3) {
-			st32 rel = (short)(data[3] << 8 | data[2]);
-			op->jump = addr + (rel * 2);
-			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		}
-		break;
-	case 0x2a: { // goto/32
-		st32 rel = (st32)rz_read_at_le32(data, 2);
-		op->jump = addr + (rel * 2);
+		op->jump = addr + (st64)(st8)data[1] * 2;
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 		break;
-	}
+	case 0x29: // goto/16
+		op->jump = addr + (st64)(st16)rz_read_at_le16(data, 2) * 2;
+		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		break;
+	case 0x2a: // goto/32
+		op->jump = addr + (st64)(st32)rz_read_at_le32(data, 2) * 2;
+		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		break;
 	case 0x2b: // packed-switch
 	case 0x2c: { // sparse-switch
 		// DEX offsets are signed counts of 16-bit code units.
@@ -427,7 +391,11 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 			: parse_sparse_switch_payload(analysis, addr, payload_addr, op->fail);
 		break;
 	}
-	case 0x3e: // glitch 0 width instruction .. invalid instruction
+	case 0x3e: // unused opcodes
+	case 0x3f:
+	case 0x40:
+	case 0x41:
+	case 0x42:
 	case 0x43:
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		op->size = 1;
@@ -435,7 +403,6 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		break;
 	case 0x2d: // cmpl-float
 	case 0x2e: // cmpg-float
-	case 0x3f: // cmpg-float // ???? wrong disasm imho 2e0f12003f0f
 	case 0x2f: // cmpl-double
 	case 0x30: // cmlg-double
 	case 0x31: // cmp-long
@@ -448,13 +415,6 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	case 0x35: // if-ge
 	case 0x36: // if-gt
 	case 0x37: // if-le
-		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		if (len > 3) {
-			st32 rel = (st16)rz_read_at_le16(data, 2);
-			op->jump = addr + (rel * 2);
-			op->fail = addr + sz;
-		}
-		break;
 	case 0x38: // if-eqz
 	case 0x39: // if-nez
 	case 0x3a: // if-ltz
@@ -462,11 +422,8 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	case 0x3c: // if-gtz
 	case 0x3d: // if-lez
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		if (len > 3) {
-			st32 rel = (st16)rz_read_at_le16(data, 2);
-			op->jump = addr + (rel * 2);
-			op->fail = addr + sz;
-		}
+		op->jump = addr + (st64)(st16)rz_read_at_le16(data, 2) * 2;
+		op->fail = addr + sz;
 		break;
 	case 0xec: // breakpoint
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
@@ -483,48 +440,35 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		break;
 	case 0x73: // invalid
 		break;
+	case 0x6e: // invoke-virtual
 	case 0x6f: // invoke-super
 	case 0x70: // invoke-direct
 	case 0x71: // invoke-static
 	case 0x72: // invoke-interface
-	case 0x77: //
-	case 0xb9: // invokeinterface
-	case 0xb7: // invokespecial
-	case 0xb6: // invokevirtual
-	case 0x6e: // invoke-virtual
-		if (len > 3) {
-			ut32 vB = (data[3] << 8) | data[2];
-			ut64 dst = analysis->binb.get_offset(analysis->binb.bin, 'm', vB);
-			if (dst == UT64_MAX) {
-				op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
-			} else {
-				op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-				op->jump = dst;
-			}
-			op->fail = addr + sz;
-		}
-		break;
-	case 0x78: // invokeinterface/range
-	case 0xf0: // invoke-object-init-range
-	case 0xf9: // invoke-virtual-quick/range
-	case 0xfb: // invoke-super-quick/range
 	case 0x74: // invoke-virtual/range
 	case 0x75: // invoke-super/range
 	case 0x76: // invoke-direct/range
-	case 0xfa: // invoke-super-quick // invoke-polymorphic
-		if (len > 3) {
-			ut32 vB = (data[3] << 8) | data[2];
-			ut64 dst = analysis->binb.get_offset(analysis->binb.bin, 'm', vB);
-			op->fail = addr + sz;
-			if (dst == UT64_MAX) {
-				op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
-			} else {
-				op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-				op->jump = dst;
-			}
-		} else {
-			rz_warn_if_reached();
+	case 0x77: // invoke-static/range
+	case 0x78: // invoke-interface/range
+	case 0xf0: // invoke-object-init-range
+	case 0xfa: // invoke-polymorphic
+	case 0xfb: { // invoke-polymorphic/range
+		ut64 dst = RZ_ANALYSIS_GET_OFFSET(analysis, 'm', rz_read_at_le16(data, 2));
+		op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
+		if (dst != UT64_MAX) {
+			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+			op->jump = dst;
 		}
+		op->fail = addr + sz;
+		break;
+	}
+	case 0xf8: // invoke-virtual-quick
+	case 0xf9: // invoke-virtual-quick/range
+	case 0xfc: // invoke-custom
+	case 0xfd: // invoke-custom/range
+		// the operand is an index in the vtable or a call site, not a method
+		op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
+		op->fail = addr + sz;
 		break;
 	case 0x27: // throw
 	{
@@ -543,44 +487,18 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		op->ptr = RZ_ANALYSIS_GET_OFFSET(analysis, 't', rz_read_at_le16(data, 2));
 		break;
 	case 0x23: // new-array
+	case 0x26: // fill-array-data
 		op->type = RZ_ANALYSIS_OP_TYPE_NEW;
 		// 0x1c, 0x1f, 0x22
 		break;
 	case 0x24: // filled-new-array
-	case 0x25: // filled-new-array-range
-	case 0x26: // filled-new-array-data
+	case 0x25: // filled-new-array/range
 		op->type = RZ_ANALYSIS_OP_TYPE_NEW;
-		// 0x1c, 0x1f, 0x22
-		// int vA = (int) data[1];
 		// resolve class name for vB
 		op->ptr = RZ_ANALYSIS_GET_OFFSET(analysis, 't', rz_read_at_le16(data, 2));
 		break;
 	case 0x00: // nop
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-		break;
-	case 0x90: // add-int
-	case 0x9b: // add-long
-	case 0xa6: // add-float
-	case 0xac: // add-double
-	case 0xb0: // add-int/2addr
-	case 0xbb: // add-long/2addr
-	case 0xc6: // add-float/2addr
-	case 0xcb: // add-double/2addr
-	case 0xd0: // add-int/lit16
-	case 0xd8: // add-int/lit8
-		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-		break;
-	case 0xa7: // sub-float
-	case 0xcc: // sub-double
-		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
-		/* fall through */
-	case 0xc7:
-	case 0xbc:
-	case 0x91:
-	case 0xb1: // sub-int/2addr
-	case 0xd1: // sub-int/2addr
-	case 0x9c: // sub-long
-		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
 		break;
 	case 0x7b: // neg-int
 	case 0x7d: // neg-long
@@ -588,24 +506,10 @@ static int dalvik_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 	case 0x80: // neg-double
 		op->type = RZ_ANALYSIS_OP_TYPE_NOT;
 		break;
-	case 0xa0: // and-long
-	case 0xc0: // and-long
-	case 0xdd: // and-long
-	case 0xd5: // and-long
-	case 0xb5: // and-int
-		op->type = RZ_ANALYSIS_OP_TYPE_AND;
-		break;
-	case 0xd6: // orint/lit16
-	case 0xc1: // or-long/2addr
-	case 0xa1: // or-long
-		op->type = RZ_ANALYSIS_OP_TYPE_OR;
-		break;
-	case 0xe0: // lshl
-	case 0xc3: // lshl
-	case 0xa3: // shl-long
-	case 0x98: // shl-long
-	case 0xb8: // shl-int/2addr
-		op->type = RZ_ANALYSIS_OP_TYPE_SHL;
+	default:
+		if (data[0] >= 0x90 && data[0] <= 0xe2) {
+			analyze_arithmetic(op, data[0]);
+		}
 		break;
 	}
 
@@ -646,28 +550,28 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	v13	.32	52	0\n"
 		"gpr	v14	.32	56	0\n"
 		"gpr	v15	.32	60	0\n"
-		"gpr	v16	.32	40	0\n"
-		"gpr	v17	.32	44	0\n"
-		"gpr	v18	.32	48	0\n"
-		"gpr	v19	.32	52	0\n"
-		"gpr	v20	.32	56	0\n"
-		"gpr	v21	.32	60	0\n"
-		"gpr	v22	.32	64	0\n"
-		"gpr	v23	.32	68	0\n"
-		"gpr	v24	.32	72	0\n"
-		"gpr	v25	.32	76	0\n"
-		"gpr	v26	.32	80	0\n"
-		"gpr	v27	.32	84	0\n"
-		"gpr	v28	.32	88	0\n"
-		"gpr	v29	.32	92	0\n"
-		"gpr	v30	.32	96	0\n"
-		"gpr	v31	.32	100	0\n"
-		"gpr	v32	.32	104	0\n"
-		"gpr	v33	.32	108	0\n"
-		"gpr	v34	.32	112	0\n"
-		"gpr	ip	.32	116	0\n"
-		"gpr	sp	.32	120	0\n"
-		"gpr	bp	.32	124	0\n";
+		"gpr	v16	.32	64	0\n"
+		"gpr	v17	.32	68	0\n"
+		"gpr	v18	.32	72	0\n"
+		"gpr	v19	.32	76	0\n"
+		"gpr	v20	.32	80	0\n"
+		"gpr	v21	.32	84	0\n"
+		"gpr	v22	.32	88	0\n"
+		"gpr	v23	.32	92	0\n"
+		"gpr	v24	.32	96	0\n"
+		"gpr	v25	.32	100	0\n"
+		"gpr	v26	.32	104	0\n"
+		"gpr	v27	.32	108	0\n"
+		"gpr	v28	.32	112	0\n"
+		"gpr	v29	.32	116	0\n"
+		"gpr	v30	.32	120	0\n"
+		"gpr	v31	.32	124	0\n"
+		"gpr	v32	.32	128	0\n"
+		"gpr	v33	.32	132	0\n"
+		"gpr	v34	.32	136	0\n"
+		"gpr	ip	.32	140	0\n"
+		"gpr	sp	.32	144	0\n"
+		"gpr	bp	.32	148	0\n";
 	return rz_str_dup(p);
 }
 
