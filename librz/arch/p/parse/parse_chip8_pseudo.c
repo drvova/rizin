@@ -7,26 +7,16 @@
 #include <rz_analysis.h>
 #include <rz_parse.h>
 
+// The mnemonic and up to three operands
 #define MAXARGS 4
-#define BUFSIZE 64
 
-static void concat(char *buf, size_t len, char **args) {
-	char *arg;
-	char *dest = buf;
-	int arg_len;
-
-	while ((arg = *args++)) {
-		if (snprintf(dest, len, "%s", arg) >= len) {
-			break;
-		}
-		arg_len = strlen(arg);
-		dest += arg_len;
-		len -= arg_len;
+static void concat(RzStrBuf *sb, char **args) {
+	for (char **arg = args; *arg; arg++) {
+		rz_strbuf_append(sb, *arg);
 	}
 }
 
-static int replace(int argc, char *argv[], char *newstr, size_t len) {
-	int i;
+static bool replace(char *argv[], RzStrBuf *sb) {
 	struct {
 		char *op;
 		char **res;
@@ -57,9 +47,17 @@ static int replace(int argc, char *argv[], char *newstr, size_t len) {
 		{ NULL }
 	};
 
-	for (i = 0; ops[i].op; i++) {
-		if (!strcmp(ops[i].op, argv[0]) && newstr) {
-			concat(newstr, len, ops[i].res);
+	if (!argv[0]) {
+		return false;
+	}
+	if (!strcmp(argv[0], "jp") && argv[2]) {
+		// the only jump with two operands adds v0 to the address
+		concat(sb, (char *[]){ "goto ", argv[1], " + ", argv[2], NULL });
+		return true;
+	}
+	for (size_t i = 0; ops[i].op; i++) {
+		if (!strcmp(ops[i].op, argv[0])) {
+			concat(sb, ops[i].res);
 			return true;
 		}
 	}
@@ -67,43 +65,36 @@ static int replace(int argc, char *argv[], char *newstr, size_t len) {
 	return false;
 }
 
-static int tokenize(const char *in, char *out[]) {
-	int len = strlen(in), count = 0, i = 0, tokenlen = 0, seplen = 0;
-	char *token, *buf = (char *)in;
-	const char *tokcharset = ", \t\n";
-
-	while (i < len) {
-		tokenlen = strcspn(buf, tokcharset);
-		token = calloc(tokenlen + 1, sizeof(char));
-		memcpy(token, buf, tokenlen);
-		out[count] = token;
-		i += tokenlen;
-		buf += tokenlen;
-		count++;
-
-		seplen = strspn(buf, tokcharset);
-		i += seplen;
-		buf += seplen;
+/**
+ * \brief Split \p in at commas and spaces into at most MAXARGS strings, which the caller frees.
+ * \return false if there are more of them, which no instruction has, or if out of memory
+ */
+static bool tokenize(const char *in, char *out[MAXARGS]) {
+	const char *separators = ", \t\n";
+	for (size_t count = 0; *in; count++) {
+		if (count >= MAXARGS) {
+			return false;
+		}
+		size_t len = strcspn(in, separators);
+		out[count] = rz_str_ndup(in, len);
+		if (!out[count]) {
+			return false;
+		}
+		in += len;
+		in += strspn(in, separators);
 	}
-
-	return count;
+	return true;
 }
 
 static bool parse(RzParse *p, const char *data, RzStrBuf *sb) {
-	int i;
-	char str[1024] = { 0 };
-	char *argv[MAXARGS] = { NULL, NULL, NULL, NULL };
-	int argc = tokenize(data, argv);
-
-	if (!replace(argc, argv, str, BUFSIZE)) {
-		strcpy(str, data);
+	char *argv[MAXARGS] = { NULL };
+	rz_strbuf_set(sb, "");
+	if (!tokenize(data, argv) || !replace(argv, sb)) {
+		rz_strbuf_set(sb, data);
 	}
-
-	for (i = 0; i < MAXARGS; i++) {
+	for (size_t i = 0; i < MAXARGS; i++) {
 		free(argv[i]);
 	}
-	rz_strbuf_set(sb, str);
-
 	return true;
 }
 

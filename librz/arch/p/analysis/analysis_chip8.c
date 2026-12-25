@@ -8,15 +8,16 @@
 #include <rz_analysis.h>
 
 static int chip8_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
-	ut16 opcode = rz_read_be16(data);
-	//	uint8_t x = (opcode >> 8) & 0x0F;
-	//	uint8_t y = (opcode >> 4) & 0x0F;
-	uint8_t nibble = opcode & 0x0F;
-	uint16_t nnn = opcode & 0x0FFF;
-	uint8_t kk = opcode & 0xFF;
 	op->size = 2;
 	op->addr = addr;
 	op->type = RZ_ANALYSIS_OP_TYPE_UNK;
+	if (len < 2) {
+		return op->size;
+	}
+	ut16 opcode = rz_read_be16(data);
+	uint8_t nibble = opcode & 0x0F;
+	uint16_t nnn = opcode & 0x0FFF;
+	uint8_t kk = opcode & 0xFF;
 	switch (opcode & 0xF000) {
 	case 0x0000:
 		if (opcode == 0x00EE) {
