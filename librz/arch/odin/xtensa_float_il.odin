@@ -92,8 +92,7 @@ update_flags :: proc "contextless" (flags: Status_Flags) -> ^il.Effect {
 	status := il_varg("fsr")
 	for entry in FLAG_EXCEPTIONS {
 		if entry.flag in flags {
-			// The operation has the bit of the exception instead of its position.
-			is_raised := il_fexcept(transmute(util.Float_Exception)entry.exception, il_varl("fres"))
+			is_raised := il_fexcept(entry.exception, il_varl("fres"))
 			status = il_logor(status, il_ite(is_raised, flag_value(entry.flag), il_u32(0)))
 		}
 	}

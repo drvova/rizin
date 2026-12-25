@@ -57,9 +57,8 @@ rz_il_float_stringify_rmode :: proc "c" (mode: util.Float_Rounding_Mode) -> cstr
 }
 
 @(export)
-rz_il_float_stringify_exception :: proc "c" (exception: util.Float_Exception) -> cstring {
-	// The C type has the bit of the exception instead of its position.
-	switch transmute(util.Float_Exceptions)exception {
+rz_il_float_stringify_exception :: proc "c" (exception: util.Float_Exceptions) -> cstring {
+	switch exception {
 	case {.Division_By_Zero}:
 		return "e_div_zero"
 	case {.Inexact}:

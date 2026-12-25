@@ -452,8 +452,7 @@ handle_fexcept :: proc "c" (vm: ^Vm, op: ^Pure, type: ^Pure_Type) -> rawptr {
 		return nil
 	}
 	exception: Exceptions
-	// The operand has the value of the C constant, which is a flag.
-	flag := transmute(util.Float_Exceptions)op.op.fexcept.exception
+	flag := op.op.fexcept.exception
 	switch flag {
 	case {.Division_By_Zero}:
 		exception = {.Fp_Div_Zero}

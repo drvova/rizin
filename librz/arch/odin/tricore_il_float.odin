@@ -166,7 +166,7 @@ without_denormal :: proc "contextless" (x: ^il.Pure) -> ^il.Pure {
 @(private = "file")
 had_exception :: proc "contextless" (exception: util.Float_Exception, name: cstring) -> ^il.Pure {
 	// The operation takes the bit of the exception and not its index.
-	return il_fexcept(transmute(util.Float_Exception)util.Float_Exceptions{exception}, il_varl(name))
+	return il_fexcept({exception}, il_varl(name))
 }
 
 // Sets the exception flags. Those in the PSW are only ever set, except the one for

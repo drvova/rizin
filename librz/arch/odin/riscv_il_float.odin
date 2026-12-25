@@ -169,9 +169,7 @@ raise_invalid_operation :: proc "contextless" (condition: ^il.Pure) -> ^il.Effec
 // Adds the exceptions of the computation of _r to the flags.
 @(private = "file")
 update_flags :: proc "contextless" () -> ^il.Effect {
-	add :: #force_inline proc "contextless" (flags: ^il.Pure, flag: u64, exceptions: util.Float_Exceptions) -> ^il.Pure {
-		// RzFloatException has the values of the set, although the binding takes an element
-		exception := transmute(util.Float_Exception)exceptions
+	add :: #force_inline proc "contextless" (flags: ^il.Pure, flag: u64, exception: util.Float_Exceptions) -> ^il.Pure {
 		return il_logor(flags, raise_flag(flag, il_fexcept(exception, il_varl("_r"))))
 	}
 	flags := il_varg("fcsr")
