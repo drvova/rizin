@@ -51,32 +51,43 @@ read_integer :: proc "contextless" (text: cstring) -> (number: i64, rest: cstrin
 	return number, cstring(end)
 }
 
-// The number is not checked against the range, which is only for the message.
+// The number is not checked against the range.
 @(private = "file")
-parse_number :: proc "contextless" (
-	text, input: cstring,
-	low, high: c.int,
-) -> (
-	number: i64,
-	rest: cstring,
-	ok: bool,
-) {
+report_invalid_number :: proc "contextless" (input: cstring, low, high: c.int) {
+	util.rz_log(
+		#procedure,
+		#file,
+		#line,
+		.Error,
+		nil,
+		"[!] java_assembler: '%s' is not a valid number between %d and %d (inclusive).\n",
+		input,
+		low,
+		high,
+	)
+}
+
+@(private = "file")
+parse_number :: proc "contextless" (text, input: cstring, low, high: c.int) -> (number: i64, ok: bool) {
 	if !util.rz_is_valid_input_num_value(nil, text) {
-		util.rz_log(
-			#procedure,
-			#file,
-			#line,
-			.Error,
-			nil,
-			"[!] java_assembler: '%s' is not a valid number between %d and %d (inclusive).\n",
-			input,
-			low,
-			high,
-		)
+		report_invalid_number(input, low, high)
 		return
 	}
+	number, _ = read_integer(text)
+	return number, true
+}
+
+// Parses the first of two numbers, which rz_is_valid_input_num_value() would
+// take for one expression.
+@(private = "file")
+parse_first_number :: proc "contextless" (text: cstring, high: c.int) -> (number: i64, next: cstring, ok: bool) {
+	rest: cstring
 	number, rest = read_integer(text)
-	return number, rest, true
+	if rawptr(rest) == rawptr(text) {
+		report_invalid_number(text, 0, high)
+		return
+	}
+	return number, util.rz_str_trim_head_ro(rest), true
 }
 
 @(private = "file")
@@ -128,41 +139,41 @@ encode_operands :: proc "contextless" (
 	switch operands {
 	case .None, .Switch:
 	case .Signed_8, .Unsigned_8:
-		number, _ := parse_number(text, text, c.int(min(i8)), c.int(max(i8))) or_return
+		number := parse_number(text, text, c.int(min(i8)), c.int(max(i8))) or_return
 		output[1] = u8(number)
 		size = 2
-	case .Unsigned_8x2:
-		first, rest := parse_number(text, text, 0, c.int(max(u8))) or_return
-		second, _ := parse_number(util.rz_str_trim_head_ro(rest), text, 0, c.int(max(u8))) or_return
+	case .Unsigned_8_Signed_8:
+		first, next := parse_first_number(text, c.int(max(u8))) or_return
+		second := parse_number(next, text, 0, c.int(max(u8))) or_return
 		output[1], output[2] = u8(first), u8(second)
 		size = 3
 	case .Signed_16:
-		number, _ := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
+		number := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
 		put(output[1:], u16be(number))
 		size = 3
 	case .Pool_8:
 		input := skip_pool_prefix(text)
-		number, _ := parse_number(input, input, 0, c.int(max(u8))) or_return
+		number := parse_number(input, input, 0, c.int(max(u8))) or_return
 		output[1] = u8(number)
 		size = 2
 	case .Pool_16:
 		input := skip_pool_prefix(text)
-		number, _ := parse_number(input, input, 0, c.int(max(u16))) or_return
+		number := parse_number(input, input, 0, c.int(max(u16))) or_return
 		put(output[1:], u16be(number))
 		size = 3
-	case .Pool_16_And_8:
+	case .Pool_16_And_8, .Invoke:
 		input := skip_pool_prefix(text)
-		first, rest := parse_number(input, input, 0, c.int(max(u16))) or_return
-		second, _ := parse_number(util.rz_str_trim_head_ro(rest), input, 0, c.int(max(u8))) or_return
+		first, next := parse_first_number(input, c.int(max(u16))) or_return
+		second := parse_number(next, input, 0, c.int(max(u8))) or_return
 		put(output[1:], u16be(first))
 		output[3] = u8(second)
-		size = 4
+		size = 5 if operands == .Invoke else 4
 	case .Address_16:
-		number, _ := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
+		number := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
 		put(output[1:], u16be(u64(number) - pc))
 		size = 3
 	case .Address_32:
-		number, _ := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
+		number := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
 		put(output[1:], u32be(u64(number) - pc))
 		size = 5
 	case .Array_Type:

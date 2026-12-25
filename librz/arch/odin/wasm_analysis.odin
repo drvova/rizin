@@ -27,8 +27,10 @@ Control :: enum u8 {
 // the address space. Their opcode is the name of the block, jump its address.
 @(private = "file")
 Context :: struct {
-	scope_hint: u64,
-	last:       u64,
+	scope_hint:      u64,
+	last:            u64,
+	// The last end was the one of a function
+	is_function_end: bool,
 }
 
 @(private = "file")
@@ -117,20 +119,17 @@ open_scope :: proc "contextless" (analysis: ^Analysis, ctx: ^Context, address: u
 }
 
 @(private = "file")
-close_scope :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, ctx: ^Context, address: u64) {
-	op.type = OP_TYPE_NOP
+close_scope :: proc "contextless" (analysis: ^Analysis, ctx: ^Context, address: u64) -> (is_function_end: bool) {
 	inside := ctx.scope_hint < max(u64)
 	hint := rz_analysis_hint_get(analysis, ctx.scope_hint if inside else address)
 	defer rz_analysis_hint_free(hint)
 	if hint == nil {
 		// All functions end with an end.
-		op.eob = true
-		op.type = OP_TYPE_RET
 		ctx.scope_hint = max(u64)
-		return
+		return true
 	}
 	if !inside {
-		return
+		return false
 	}
 	switch string(hint.opcode) {
 	case "block":
@@ -144,6 +143,7 @@ close_scope :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, ctx: ^
 	rz_analysis_hint_set_jump(analysis, ctx.scope_hint, max(u64))
 	rz_analysis_hint_del(analysis, ctx.scope_hint, 1)
 	ctx.scope_hint += 1
+	return false
 }
 
 @(private = "file")
@@ -192,11 +192,14 @@ analyze_core :: proc "contextless" (
 ) {
 	next := address + u64(op.size)
 	control := Control(opcode)
+	// An instruction can be analyzed several times in a row, but opens or closes
+	// a block only once.
+	is_repeated := ctx.last == address
 	#partial switch control {
 	case .Block, .Loop, .If, .Else:
 		hint := rz_analysis_hint_get(analysis, address)
 		defer rz_analysis_hint_free(hint)
-		if hint == nil && control != .Else {
+		if hint == nil && control != .Else && !is_repeated {
 			open_scope(analysis, ctx, address, wasm_core[opcode].name)
 		}
 		if control == .Block || control == .Loop {
@@ -226,7 +229,11 @@ analyze_core :: proc "contextless" (
 			}
 		}
 	case .End:
-		close_scope(analysis, op, ctx, address)
+		if !is_repeated {
+			ctx.is_function_end = close_scope(analysis, ctx, address)
+		}
+		op.eob = ctx.is_function_end
+		op.type = OP_TYPE_RET if ctx.is_function_end else OP_TYPE_NOP
 	case .Call:
 		index: u32
 		util.read_u32_leb128(operands, end, &index)
@@ -267,14 +274,9 @@ analyze :: proc "c" (
 		op.type = OP_TYPE_ILL
 		return -instruction.needed if instruction.needed != 0 && mask & OP_MASK_INPUT_SIZE != 0 else -1
 	}
-	is_core := instruction.kind == .Core
-	if ctx.last == address && !(is_core && Control(instruction.opcode) == .End) {
-		op.type = OP_TYPE_UNK
-	} else {
-		op.type = instruction.definition.type
-		if is_core {
-			analyze_core(analysis, op, ctx, instruction.opcode, address, data[1:], data[length:])
-		}
+	op.type = instruction.definition.type
+	if instruction.kind == .Core {
+		analyze_core(analysis, op, ctx, instruction.opcode, address, data[1:], data[length:])
 	}
 	ctx.last = address
 	return op.size
@@ -311,7 +313,7 @@ init :: proc "c" (user: ^rawptr) -> c.bool {
 	if ctx == nil {
 		return false
 	}
-	ctx^ = {max(u64), max(u64)}
+	ctx^ = {max(u64), max(u64), false}
 	user^ = ctx
 	return true
 }

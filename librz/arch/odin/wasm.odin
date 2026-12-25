@@ -145,11 +145,10 @@ decode_operands :: proc "contextless" (
 	return 0, true
 }
 
-// The real types are negative numbers and match no case. test/db/asm/wasm expects
-// "(result ?)" for the empty type.
+// The value types are negative numbers, others are the index of a function type.
 @(private = "file")
 block_result :: proc "contextless" (type: i64) -> cstring {
-	switch 0x80 - type {
+	switch -type {
 	case 1:
 		return " (result i32)"
 	case 2:
@@ -313,6 +312,9 @@ assemble :: proc "c" (a: ^Asm, op: ^Asm_Op, text: cstring) -> c.int {
 
 @(private = "file")
 function_name :: proc "contextless" (analysis: ^Analysis, index: u32) -> cstring {
+	if analysis == nil || analysis.coreb.cmdstrf == nil {
+		return nil
+	}
 	core := &analysis.coreb
 	core.consPush(core.core)
 	name := core.cmdstrf(core.core, "is~FUNC[6:%u]", index)

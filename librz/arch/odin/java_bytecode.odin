@@ -14,11 +14,13 @@ Java_Operands :: enum u8 {
 	None,
 	Signed_8,
 	Unsigned_8,
-	Unsigned_8x2,
+	Unsigned_8_Signed_8,
 	Signed_16,
 	Pool_8,
 	Pool_16,
 	Pool_16_And_8,
+	// The same with a last byte that is always 0
+	Invoke,
 	// Offsets from the address of the instruction
 	Address_16,
 	Address_32,
@@ -174,7 +176,7 @@ java_definitions: [256]Java_Definition = {
 	0x81 = {"lor", .None, OP_TYPE_OR},
 	0x82 = {"ixor", .None, OP_TYPE_XOR},
 	0x83 = {"lxor", .None, OP_TYPE_XOR},
-	0x84 = {"iinc", .Unsigned_8x2, OP_TYPE_ADD},
+	0x84 = {"iinc", .Unsigned_8_Signed_8, OP_TYPE_ADD},
 	0x85 = {"i2l", .None, OP_TYPE_CAST},
 	0x86 = {"i2f", .None, OP_TYPE_CAST},
 	0x87 = {"i2d", .None, OP_TYPE_CAST},
@@ -227,8 +229,8 @@ java_definitions: [256]Java_Definition = {
 	0xb6 = {"invokevirtual", .Pool_16, OP_TYPE_UCALL},
 	0xb7 = {"invokespecial", .Pool_16, OP_TYPE_UCALL},
 	0xb8 = {"invokestatic", .Pool_16, OP_TYPE_UCALL},
-	0xb9 = {"invokeinterface", .Pool_16_And_8, OP_TYPE_UCALL},
-	0xba = {"invokedynamic", .Pool_16_And_8, OP_TYPE_UCALL},
+	0xb9 = {"invokeinterface", .Invoke, OP_TYPE_UCALL},
+	0xba = {"invokedynamic", .Invoke, OP_TYPE_UCALL},
 	0xbb = {"new", .Pool_16, OP_TYPE_NEW},
 	0xbc = {"newarray", .Array_Type, OP_TYPE_NEW},
 	0xbd = {"anewarray", .Pool_16, OP_TYPE_NEW},
@@ -254,10 +256,6 @@ illegal: Java_Definition = {"illegal", .None, OP_TYPE_ILL}
 
 @(private = "file")
 TABLESWITCH :: 0xaa
-@(private = "file")
-INVOKEINTERFACE :: 0xb9
-@(private = "file")
-INVOKEDYNAMIC :: 0xba
 
 // The cases which follow a tableswitch or lookupswitch, one item of the
 // disassembly each.
@@ -345,11 +343,11 @@ java_decode :: proc "contextless" (
 		size = 1
 	case .Signed_8, .Unsigned_8, .Pool_8, .Array_Type:
 		size = 2
-	case .Unsigned_8x2, .Signed_16, .Pool_16, .Address_16:
+	case .Unsigned_8_Signed_8, .Signed_16, .Pool_16, .Address_16:
 		size = 3
 	case .Pool_16_And_8:
 		size = 4
-	case .Address_32:
+	case .Invoke, .Address_32:
 		size = 5
 	case .Switch:
 		ok = decode_switch(&instruction, data, length, method)
@@ -366,18 +364,14 @@ java_decode :: proc "contextless" (
 		operands[0] = load(data, 1, i8)
 	case .Unsigned_8, .Pool_8, .Array_Type:
 		operands[0] = load(data, 1, u8)
-	case .Unsigned_8x2:
-		operands^ = {load(data, 1, u8), load(data, 2, u8)}
+	case .Unsigned_8_Signed_8:
+		operands^ = {load(data, 1, u8), load(data, 2, i8)}
 	case .Signed_16, .Address_16:
 		operands[0] = load(data, 1, i16be)
 	case .Pool_16:
 		operands[0] = load(data, 1, u16be)
-	case .Pool_16_And_8:
+	case .Pool_16_And_8, .Invoke:
 		operands^ = {load(data, 1, u16be), load(data, 3, u8)}
-		if data[0] == INVOKEINTERFACE || data[0] == INVOKEDYNAMIC {
-			// They end with a byte that is always 0.
-			instruction.size = 5
-		}
 	case .Address_32:
 		operands[0] = load(data, 1, i32be)
 	}
@@ -396,11 +390,11 @@ java_print :: proc "contextless" (instruction: ^Java_Instruction, text: ^util.St
 		util.rz_strbuf_set(text, name)
 	case .Signed_8, .Unsigned_8, .Signed_16:
 		util.rz_strbuf_setf(text, "%s %d", name, operands[0])
-	case .Unsigned_8x2:
+	case .Unsigned_8_Signed_8:
 		util.rz_strbuf_setf(text, "%s %d %d", name, operands[0], operands[1])
 	case .Pool_8, .Pool_16:
 		util.rz_strbuf_setf(text, "%s " + JAVA_POOL_PREFIX + "%d", name, operands[0])
-	case .Pool_16_And_8:
+	case .Pool_16_And_8, .Invoke:
 		util.rz_strbuf_setf(text, "%s " + JAVA_POOL_PREFIX + "%d %d", name, operands[0], operands[1])
 	case .Address_16, .Address_32:
 		util.rz_strbuf_setf(text, "%s 0x%llx", name, c.ulonglong(java_target(instruction)))
