@@ -56,6 +56,22 @@ static bool test_wasm_truncated(void) {
 	mu_end;
 }
 
+static bool test_wasm_assemble(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "wasm"), "wasm");
+	RzAsmOp op;
+	rz_asm_op_init(&op);
+	mu_assert_eq(rz_asm_assemble(a, &op, "i32.add"), 1, "size");
+	size_t length = 0;
+	const ut8 *bytes = rz_strbuf_getbin(&op.buf, &length);
+	mu_assert_eq(length, 1, "length of the bytes");
+	mu_assert_eq(bytes[0], 0x6a, "opcode");
+	rz_asm_op_fini(&op);
+	rz_asm_free(a);
+	mu_end;
+}
+
 static bool test_wasm_without_core(void) {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	mu_assert_notnull(analysis, "analysis");
@@ -118,6 +134,7 @@ static bool test_wasm_targets(void) {
 
 static bool all_tests(void) {
 	mu_run_test(test_wasm_truncated);
+	mu_run_test(test_wasm_assemble);
 	mu_run_test(test_wasm_without_core);
 	mu_run_test(test_wasm_targets);
 	return tests_passed != tests_run;

@@ -21,8 +21,11 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 }
 
 static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
-	ut8 *opbuf = (ut8 *)rz_strbuf_get(&op->buf);
-	op->size = wasm_asm(buf, opbuf, 32); // XXX hardcoded opsize
+	ut8 bytes[2];
+	op->size = wasm_asm(buf, bytes, sizeof(bytes));
+	if (op->size > 0) {
+		rz_strbuf_setbin(&op->buf, bytes, op->size);
+	}
 	return op->size;
 }
 
