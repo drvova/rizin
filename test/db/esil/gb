@@ -1,0 +1,269 @@
+NAME=gb esil rla clears Z
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x8080
+wx 17
+aes; ar a; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+a = 0x00
+Z = 0x0
+N = 0x0
+H = 0x0
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil rl b
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0010; ar b=0xff
+wx cb10
+aes; ar b; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+b = 0xff
+Z = 0x0
+N = 0x0
+H = 0x0
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil rl [hl]
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0010; ar hl=0x100
+wx 80 @ 0x100
+wx cb16
+aes; p8 1 @ 0x100; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+01
+Z = 0x0
+N = 0x0
+H = 0x0
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil rr b sets Z
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0000; ar b=1
+wx cb18
+aes; ar b; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+b = 0x00
+Z = 0x1
+N = 0x0
+H = 0x0
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil sla b
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0070; ar b=0x80
+wx cb20
+aes; ar b; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+b = 0x00
+Z = 0x1
+N = 0x0
+H = 0x0
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil swap b clears the flags
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0070; ar b=0x12
+wx cb30
+aes; ar b; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+b = 0x21
+Z = 0x0
+N = 0x0
+H = 0x0
+C = 0x0
+EOF
+RUN
+
+NAME=gb esil scf and ccf clear N and H
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0060
+wx 373f
+aes; ar Z; ar N; ar H; ar C
+ar af=0x0070
+aes; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+Z = 0x0
+N = 0x0
+H = 0x0
+C = 0x1
+Z = 0x0
+N = 0x0
+H = 0x0
+C = 0x0
+EOF
+RUN
+
+NAME=gb esil add hl, bc
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x00c0; ar hl=0xffff; ar bc=1
+wx 09
+aes; ar hl; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+hl = 0x0000
+Z = 0x1
+N = 0x0
+H = 0x1
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil add sp, -1
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x00c0; ar sp=0x1001
+wx e8ff
+aes; ar sp; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+sp = 0x1000
+Z = 0x0
+N = 0x0
+H = 0x1
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil ld hl, sp - 1
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x00c0; ar sp=0x1000
+wx f8ff
+aes; ar hl; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+hl = 0x0fff
+Z = 0x0
+N = 0x0
+H = 0x0
+C = 0x0
+EOF
+RUN
+
+NAME=gb esil adc b with carry
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0010; ar b=0xff
+wx 88
+aes; ar a; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+a = 0x00
+Z = 0x1
+N = 0x0
+H = 0x1
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil sbc b with carry
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0010; ar b=0xff
+wx 98
+aes; ar a; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+a = 0x00
+Z = 0x1
+N = 0x1
+H = 0x1
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil sbc 0x0f with carry
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x0010
+wx de0f
+aes; ar a; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+a = 0xf0
+Z = 0x0
+N = 0x1
+H = 0x1
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil daa
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar af=0x9a00
+wx 27
+aes; ar a; ar Z; ar N; ar H; ar C
+EOF
+EXPECT=<<EOF
+a = 0x00
+Z = 0x1
+N = 0x0
+H = 0x0
+C = 0x1
+EOF
+RUN
+
+NAME=gb esil pop af
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+ar sp=0x100
+wx 1f12 @ 0x100
+wx f1
+aes; ar af
+EOF
+EXPECT=<<EOF
+af = 0x1210
+EOF
+RUN
+
+NAME=gb esil jp to RAM
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=gb; aei
+wx c30080
+aes; ar pc
+EOF
+EXPECT=<<EOF
+pc = 0x8000
+EOF
+RUN

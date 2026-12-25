@@ -42,6 +42,10 @@ static gb_reg regs_16_alt[] = {
 	GB_REG_AF
 };
 
+// Adds or subtracts the operand on the stack and then the carry: each step can set the flags.
+#define ESIL_ADC "a,+=,C,NUM,7,$c,C,:=,3,$c,H,:=,a,+=,7,$c,C,|,C,:=,3,$c,H,|,H,:=,a,a,=,$z,Z,:=,0,N,:="
+#define ESIL_SBC "a,-=,C,NUM,8,$b,C,:=,4,$b,H,:=,a,-=,8,$b,C,|,C,:=,4,$b,H,|,H,:=,a,a,=,$z,Z,:=,1,N,:="
+
 static ut8 gb_op_calljump(RzAnalysis *a, RzAnalysisOp *op, const ut8 *data, ut64 addr) {
 	if (GB_IS_RAM_DST(data[1], data[2])) {
 		op->jump = GB_SOFTCAST(data[1], data[2]);
@@ -267,7 +271,7 @@ static inline void gb_analysis_add_hl(RzAnalysisOpMask mask, RzReg *reg, RzAnaly
 	const char *reg_name = gb_reg_name(regid);
 	op->src[0]->reg = rz_reg_get(reg, reg_name, RZ_REG_TYPE_GPR);
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		rz_strbuf_setf(&op->esil, "%s,hl,+=,0,N,:=", reg_name); // hl+=<reg>,N=0
+		rz_strbuf_setf(&op->esil, "%s,hl,+=,11,$c,H,:=,15,$c,C,:=,0,N,:=", reg_name);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_add_hl(regid);
@@ -280,12 +284,8 @@ static inline void gb_analysis_add_sp(RzAnalysisOpMask mask, RzReg *reg, RzAnaly
 	op->dst->reg = rz_reg_get(reg, "sp", RZ_REG_TYPE_GPR);
 	op->src[0]->imm = (st8)data;
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		if (data < 128) {
-			rz_strbuf_setf(&op->esil, "0x%02x,sp,+=", data);
-		} else {
-			rz_strbuf_setf(&op->esil, "0x%02x,sp,-=", 0 - (st8)data);
-		}
-		rz_strbuf_append(&op->esil, ",0,Z,=,0,N,:=");
+		// H and C are the carries of the low byte, whatever the sign is
+		rz_strbuf_setf(&op->esil, "0x%04x,sp,+=,3,$c,H,:=,7,$c,C,:=,0,Z,:=,0,N,:=", (ut16)(st8)data);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_add_sp(data);
@@ -342,12 +342,7 @@ static inline void gb_analysis_mov_hl_sp(RzAnalysisOpMask mask, RzReg *reg, RzAn
 	op->src[0]->reg = rz_reg_get(reg, gb_reg_name(GB_REG_SP), RZ_REG_TYPE_GPR);
 	op->src[1]->imm = (st8)data;
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		if (data < 128) {
-			rz_strbuf_setf(&op->esil, "0x%02x,sp,+,hl,=", data);
-		} else {
-			rz_strbuf_setf(&op->esil, "0x%02x,sp,-,hl,=", 0 - (st8)data);
-		}
-		rz_strbuf_append(&op->esil, ",0,Z,=,0,N,:=");
+		rz_strbuf_setf(&op->esil, "sp,hl,=,0x%04x,hl,+=,3,$c,H,:=,7,$c,C,:=,0,Z,:=,0,N,:=", (ut16)(st8)data);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_mov_hl_sp(data);
@@ -395,7 +390,7 @@ static inline void gb_analysis_mov_scf(RzAnalysisOpMask mask, RzReg *reg, RzAnal
 	op->dst->reg = rz_reg_get(reg, regs_1[3], RZ_REG_TYPE_GPR);
 	op->src[0]->imm = 1;
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		rz_strbuf_set(&op->esil, "1,C,:=");
+		rz_strbuf_set(&op->esil, "1,C,:=,0,N,:=,0,H,:=");
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_scf();
@@ -404,7 +399,7 @@ static inline void gb_analysis_mov_scf(RzAnalysisOpMask mask, RzReg *reg, RzAnal
 
 static inline void gb_analysis_daa(RzAnalysisOpMask mask, RzAnalysisOp *op) {
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		rz_strbuf_set(&op->esil, "a,daa,a,=,$z,Z,:=,3,$c,H,:=,7,$c,C,:=");
+		rz_strbuf_set(&op->esil, "a,daa,a,=,$z,Z,:=,0,H,:=");
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_daa();
@@ -430,7 +425,7 @@ static inline void gb_analysis_xor_ccf(RzAnalysisOpMask mask, RzReg *reg, RzAnal
 	op->dst->reg = rz_reg_get(reg, regs_1[3], RZ_REG_TYPE_GPR);
 	op->src[0]->imm = 1;
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		rz_strbuf_set(&op->esil, "C,!=");
+		rz_strbuf_set(&op->esil, "C,!=,0,N,:=,0,H,:=");
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_ccf();
@@ -472,7 +467,10 @@ static inline void gb_analysis_pp(RzAnalysisOpMask mask, RzReg *reg, RzAnalysisO
 		// pop
 		op->dst = val;
 		if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-			rz_strbuf_setf(&op->esil, "sp,[2],%s,=,2,sp,+=", reg_name);
+			// the lower half of f does not exist
+			const char *mask_f = regid == GB_REG_AF ? "0xfff0," : "";
+			const char *and_f = regid == GB_REG_AF ? "&," : "";
+			rz_strbuf_setf(&op->esil, "%ssp,[2],%s%s,=,2,sp,+=", mask_f, and_f, reg_name);
 		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = gb_il_pop(regid, op->addr);
@@ -498,10 +496,12 @@ static inline void gb_analysis_and_res(RzAnalysisOpMask mask, RzAnalysis *analys
 	gb_reg regid = regs_8[data & 7];
 	const char *reg_name = gb_reg_name(regid);
 	op->dst->reg = rz_reg_get(analysis->reg, reg_name, RZ_REG_TYPE_GPR);
-	if (op->dst->memref) {
-		rz_strbuf_setf(&op->esil, "0x%02" PFMT64x ",%s,[1],&,%s,=[1]", op->src[0]->imm, reg_name, reg_name);
-	} else {
-		rz_strbuf_setf(&op->esil, "0x%02" PFMT64x ",%s,&=", op->src[0]->imm, reg_name);
+	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
+		if (op->dst->memref) {
+			rz_strbuf_setf(&op->esil, "0x%02" PFMT64x ",%s,[1],&,%s,=[1]", op->src[0]->imm, reg_name, reg_name);
+		} else {
+			rz_strbuf_setf(&op->esil, "0x%02" PFMT64x ",%s,&=", op->src[0]->imm, reg_name);
+		}
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_res(regid, bit, op->addr);
@@ -618,7 +618,7 @@ static void gb_analysis_xoaasc(RzAnalysisOpMask mask, RzReg *reg, RzAnalysisOp *
 				op->src[1] = rz_analysis_value_new();
 				op->src[1]->reg = rz_reg_get(reg, "C", RZ_REG_TYPE_GPR);
 				if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-					rz_strbuf_setf(&op->esil, "C,%s,[1],+,a,+=,$z,Z,:=,3,$c,H,:=,7,$c,C,:=,0,N,:=", reg_name);
+					rz_strbuf_setf(&op->esil, "%s,[1]," ESIL_ADC, reg_name);
 				}
 			} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 				rz_strbuf_setf(&op->esil, "%s,[1],a,+=,$z,Z,:=,3,$c,H,:=,7,$c,C,:=,0,N,:=", reg_name);
@@ -631,7 +631,7 @@ static void gb_analysis_xoaasc(RzAnalysisOpMask mask, RzReg *reg, RzAnalysisOp *
 				op->src[1] = rz_analysis_value_new();
 				op->src[1]->reg = rz_reg_get(reg, "C", RZ_REG_TYPE_GPR);
 				if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-					rz_strbuf_setf(&op->esil, "C,%s,+,a,+=,$z,Z,:=,3,$c,H,:=,7,$c,C,:=,0,N,:=", reg_name);
+					rz_strbuf_setf(&op->esil, "%s," ESIL_ADC, reg_name);
 				}
 			} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 				rz_strbuf_setf(&op->esil, "%s,a,+=,$z,Z,:=,3,$c,H,:=,7,$c,C,:=,0,N,:=", reg_name);
@@ -649,7 +649,7 @@ static void gb_analysis_xoaasc(RzAnalysisOpMask mask, RzReg *reg, RzAnalysisOp *
 				op->src[1] = rz_analysis_value_new();
 				op->src[1]->reg = rz_reg_get(reg, "C", RZ_REG_TYPE_GPR);
 				if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-					rz_strbuf_setf(&op->esil, "C,%s,[1],+,a,-=,$z,Z,:=,4,$b,H,:=,8,$b,C,:=,1,N,:=", reg_name);
+					rz_strbuf_setf(&op->esil, "%s,[1]," ESIL_SBC, reg_name);
 				}
 			} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 				rz_strbuf_setf(&op->esil, "%s,[1],a,-=,$z,Z,:=,4,$b,H,:=,8,$b,C,:=,1,N,:=", reg_name);
@@ -663,7 +663,7 @@ static void gb_analysis_xoaasc(RzAnalysisOpMask mask, RzReg *reg, RzAnalysisOp *
 				op->src[1] = rz_analysis_value_new();
 				op->src[1]->reg = rz_reg_get(reg, "C", RZ_REG_TYPE_GPR);
 				if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-					rz_strbuf_setf(&op->esil, "C,%s,+,a,-=,$z,Z,:=,4,$b,H,:=,8,$b,C,:=,1,N,:=", reg_name);
+					rz_strbuf_setf(&op->esil, "%s," ESIL_SBC, reg_name);
 				}
 			} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 				rz_strbuf_setf(&op->esil, "%s,a,-=,$z,Z,:=,4,$b,H,:=,8,$b,C,:=,1,N,:=", reg_name);
@@ -737,7 +737,7 @@ static void gb_analysis_xoaasc_imm(RzAnalysisOpMask mask, RzReg *reg, RzAnalysis
 			op->src[1] = rz_analysis_value_new();
 			op->src[1]->reg = rz_reg_get(reg, "C", RZ_REG_TYPE_GPR);
 			if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-				rz_strbuf_append(&op->esil, "a,+=,C,NUM,7,$c,C,:=,3,$c,H,:=,a,+=,7,$c,C,|,C,:=,3,$c,H,|=,a,a,=,$z,Z,:=,0,N,:=");
+				rz_strbuf_append(&op->esil, ESIL_ADC);
 			}
 		} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 			rz_strbuf_append(&op->esil, "a,+=,3,$c,H,:=,7,$c,C,:=,0,N,:=,a,a,=,$z,Z,:=");
@@ -756,7 +756,7 @@ static void gb_analysis_xoaasc_imm(RzAnalysisOpMask mask, RzReg *reg, RzAnalysis
 			op->src[1] = rz_analysis_value_new();
 			op->src[1]->reg = rz_reg_get(reg, "C", RZ_REG_TYPE_GPR);
 			if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-				rz_strbuf_append(&op->esil, "a,-=,C,NUM,8,$b,C,:=,4,$b,H,:=,a,-=,8,$b,C,|,C,=,4,$b,H,|,H,=,a,a,=,$z,Z,:=,1,N,:=");
+				rz_strbuf_append(&op->esil, ESIL_SBC);
 			}
 		} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 			rz_strbuf_append(&op->esil, "a,-=,4,$b,H,:=,8,$b,C,:=,1,N,:=,a,a,=,$z,Z,:=");
@@ -971,9 +971,9 @@ static inline void gb_analysis_cb_swap(RzAnalysisOpMask mask, RzReg *reg, RzAnal
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 		if ((data & 7) == 6) {
 			op->dst->memref = 1;
-			rz_strbuf_setf(&op->esil, "4,%s,[1],>>,4,%s,[1],<<,|,%s,=[1],$z,Z,:=", reg_name, reg_name, reg_name);
+			rz_strbuf_setf(&op->esil, "4,%s,[1],>>,4,%s,[1],<<,|,%s,=[1],$z,Z,:=,0,N,:=,0,H,:=,0,C,:=", reg_name, reg_name, reg_name);
 		} else {
-			rz_strbuf_setf(&op->esil, "4,%s,>>,4,%s,<<,|,%s,=,$z,Z,:=", reg_name, reg_name, reg_name);
+			rz_strbuf_setf(&op->esil, "4,%s,>>,4,%s,<<,|,%s,=,$z,Z,:=,0,N,:=,0,H,:=,0,C,:=", reg_name, reg_name, reg_name);
 		}
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
@@ -994,7 +994,7 @@ static inline void gb_analysis_cb_rlc(RzAnalysisOpMask mask, RzReg *reg, RzAnaly
 			rz_strbuf_setf(&op->esil, "7,%s,[1],>>,1,&,C,:=,1,%s,[1],<<,C,|,%s,=[1],$z,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name);
 		}
 	} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		rz_strbuf_setf(&op->esil, "1,%s,<<=,7,$c,C,:=,C,%s,|=,$z,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name);
+		rz_strbuf_setf(&op->esil, "1,%s,<<=,7,$c,C,:=,C,%s,|=,%s,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name, is_rlca ? "0" : "$z");
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		if (is_rlca) {
@@ -1005,6 +1005,7 @@ static inline void gb_analysis_cb_rlc(RzAnalysisOpMask mask, RzReg *reg, RzAnaly
 	}
 }
 
+// H holds the new carry until the old one is not needed any more
 static inline void gb_analysis_cb_rl(RzAnalysisOpMask mask, RzReg *reg, RzAnalysisOp *op, const ut8 data, bool is_rla) {
 	op->dst = rz_analysis_value_new();
 	op->src[0] = rz_analysis_value_new();
@@ -1015,10 +1016,10 @@ static inline void gb_analysis_cb_rl(RzAnalysisOpMask mask, RzReg *reg, RzAnalys
 	if (regid == GB_REG_HL) {
 		op->dst->memref = 1;
 		if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-			rz_strbuf_setf(&op->esil, "1,%s,<<,C,|,%s,=[1],7,$c,C,:=,$z,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name);
+			rz_strbuf_setf(&op->esil, "7,%s,[1],>>,H,:=,1,%s,[1],<<,C,|,%s,=[1],$z,Z,:=,H,C,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name);
 		}
 	} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		rz_strbuf_setf(&op->esil, "1,%s,<<,C,|,%s,=,7,$c,C,:=,$z,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name);
+		rz_strbuf_setf(&op->esil, "7,%s,>>,H,:=,1,%s,<<,C,|,%s,=,%s,Z,:=,H,C,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name, is_rla ? "0" : "$z");
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_rot(regid, false, !is_rla, op->addr);
@@ -1038,7 +1039,7 @@ static inline void gb_analysis_cb_rrc(RzAnalysisOpMask mask, RzReg *reg, RzAnaly
 			rz_strbuf_setf(&op->esil, "1,%s,[1],&,C,:=,1,%s,[1],>>,7,C,<<,|,%s,=[1],$z,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name);
 		}
 	} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		rz_strbuf_setf(&op->esil, "1,%s,&,C,:=,1,%s,>>,7,C,<<,|,%s,=,$z,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name);
+		rz_strbuf_setf(&op->esil, "1,%s,&,C,:=,1,%s,>>,7,C,<<,|,%s,=,%s,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name, is_rrca ? "0" : "$z");
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		if (is_rrca) {
@@ -1059,10 +1060,10 @@ static inline void gb_analysis_cb_rr(RzAnalysisOpMask mask, RzReg *reg, RzAnalys
 	if ((data & 7) == 6) {
 		op->dst->memref = 1;
 		if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-			rz_strbuf_setf(&op->esil, "1,%s,[1],&,H,:=,1,%s,[1],>>,7,C,<<,|,%s,=[1],H,C,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name);
+			rz_strbuf_setf(&op->esil, "1,%s,[1],&,H,:=,1,%s,[1],>>,7,C,<<,|,%s,=[1],$z,Z,:=,H,C,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name);
 		}
-	} else {
-		rz_strbuf_setf(&op->esil, "1,%s,&,H,:=,1,%s,>>,7,C,<<,|,%s,=,H,C,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name); // HACK
+	} else if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
+		rz_strbuf_setf(&op->esil, "1,%s,&,H,:=,1,%s,>>,7,C,<<,|,%s,=,%s,Z,:=,H,C,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name, is_rra ? "0" : "$z");
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_rot(regid, true, !is_rra, op->addr);
@@ -1082,7 +1083,7 @@ static inline void gb_analysis_cb_sla(RzAnalysisOpMask mask, RzReg *reg, RzAnaly
 		if (op->dst->memref) {
 			rz_strbuf_setf(&op->esil, "1,%s,[1],<<,%s,=[1],7,$c,C,:=,%s,[1],%s,=[1],$z,Z,:=,0,H,:=,0,N,:=", reg_name, reg_name, reg_name, reg_name);
 		} else {
-			rz_strbuf_setf(&op->esil, "1,%s,<<=,7,$c,C,:=,%s,%s,=,$z,Z,:=,0,H,:=0,N,:=", reg_name, reg_name, reg_name); // %s,%s,= is a HACK for $z
+			rz_strbuf_setf(&op->esil, "1,%s,<<=,7,$c,C,:=,$z,Z,:=,0,H,:=,0,N,:=", reg_name);
 		}
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
@@ -1136,10 +1137,11 @@ static bool gb_custom_daa(RzAnalysisEsil *esil) {
 	}
 	char *v = rz_analysis_esil_pop(esil);
 	ut64 n;
-	if (!v || !rz_analysis_esil_get_parm(esil, v, &n)) {
+	const bool valid = v && rz_analysis_esil_get_parm(esil, v, &n);
+	free(v);
+	if (!valid) {
 		return false;
 	}
-	RZ_FREE(v);
 	ut8 val = (ut8)n;
 	rz_analysis_esil_reg_read(esil, "H", &n, NULL);
 	const ut8 H = (ut8)n;
@@ -1156,6 +1158,7 @@ static bool gb_custom_daa(RzAnalysisEsil *esil) {
 	} else {
 		if (C || (val > 0x99)) {
 			val = (val + 0x60) & 0xff;
+			rz_analysis_esil_reg_write(esil, "C", 1);
 		}
 		if (H || ((val & 0x0f) > 0x09)) {
 			val += 0x06;
@@ -1165,7 +1168,7 @@ static bool gb_custom_daa(RzAnalysisEsil *esil) {
 }
 
 static int gb_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
-	int ilen = gbOpLength(gb_op[data[0]].type);
+	int ilen = len < 1 ? 1 : gbOpLength(gb_op[data[0]].type);
 	if (ilen > len) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		op->size = 0;
@@ -1640,11 +1643,15 @@ static int gb_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 	case 0xc3:
 		if (gb_op_calljump(analysis, op, data, addr)) {
 			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-			gb_analysis_esil_jmp(op);
 		} else {
 			op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
 		}
-		op->il_op = gb_il_jmp(op->jump);
+		if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
+			gb_analysis_esil_jmp(op);
+		}
+		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+			op->il_op = gb_il_jmp(op->jump);
+		}
 		op->eob = true;
 		op->cycles = 16;
 		op->fail = addr + ilen;
@@ -2013,9 +2020,11 @@ static bool gb_esil_init(void *pesil) {
 	rz_analysis_esil_set_op(esil, "daa", gb_custom_daa, 1, 1, RZ_ANALYSIS_ESIL_OP_TYPE_MATH | RZ_ANALYSIS_ESIL_OP_TYPE_CUSTOM);
 	if (user) {
 		if (analysis) {
-			analysis->iob.read_at(analysis->iob.io, 0x147, &user->mbc_id, 1);
-			analysis->iob.read_at(analysis->iob.io, 0x148, &user->romsz_id, 1);
-			analysis->iob.read_at(analysis->iob.io, 0x149, &user->ramsz_id, 1);
+			if (analysis->iob.read_at) {
+				analysis->iob.read_at(analysis->iob.io, 0x147, &user->mbc_id, 1);
+				analysis->iob.read_at(analysis->iob.io, 0x148, &user->romsz_id, 1);
+				analysis->iob.read_at(analysis->iob.io, 0x149, &user->ramsz_id, 1);
+			}
 			if (analysis->reg) { // initial values
 				rz_reg_set_value(analysis->reg, rz_reg_get(analysis->reg, "mpc", -1), 0x100);
 				rz_reg_set_value(analysis->reg, rz_reg_get(analysis->reg, "sp", -1), 0xfffe);

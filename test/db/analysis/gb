@@ -15,3 +15,22 @@ mbcram = 0x0000
 ime = 0x0
 EOF
 RUN
+
+NAME=gb assembler refuses operands which it does not know
+FILE==
+ARGS=-a gb
+CMDS=<<EOF
+pa ld a, 0x12
+pa ld a, [0x1234]
+pa ld sp, hl
+pa ld hl, sp + 0x05
+pa add a, b
+pa add b
+pa sub bc
+pa bit x, b
+EOF
+EXPECT=<<EOF
+3e12
+80
+EOF
+RUN
