@@ -126,9 +126,8 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		return wop.needed && (mask & RZ_ANALYSIS_OP_MASK_INPUT_SIZE) ? -wop.needed : -1;
 	}
 
-	if (ctx->addr_old == addr && (wop.type != WASM_TYPE_OP_CORE || wop.op.core != WASM_OP_END)) {
-		goto analysis_end;
-	}
+	// An instruction can be analyzed several times in a row, but opens or closes a block only once.
+	const bool is_repeated = ctx->addr_old == addr;
 
 	switch (wop.type) {
 	case WASM_TYPE_OP_CORE:
@@ -136,7 +135,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		/* Calls here are using index instead of address */
 		case WASM_OP_LOOP:
 			op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-			if (!(hint = rz_analysis_hint_get(analysis, addr))) {
+			if (!(hint = rz_analysis_hint_get(analysis, addr)) && !is_repeated) {
 				ctx->scope_hint--;
 				rz_analysis_hint_set_opcode(analysis, ctx->scope_hint, "loop");
 				rz_analysis_hint_set_jump(analysis, ctx->scope_hint, addr);
@@ -144,7 +143,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			break;
 		case WASM_OP_BLOCK:
 			op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-			if (!(hint = rz_analysis_hint_get(analysis, addr))) {
+			if (!(hint = rz_analysis_hint_get(analysis, addr)) && !is_repeated) {
 				ctx->scope_hint--;
 				rz_analysis_hint_set_opcode(analysis, ctx->scope_hint, "block");
 				rz_analysis_hint_set_jump(analysis, ctx->scope_hint, addr);
@@ -152,9 +151,11 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			break;
 		case WASM_OP_IF:
 			if (!(hint = rz_analysis_hint_get(analysis, addr))) {
-				ctx->scope_hint--;
-				rz_analysis_hint_set_opcode(analysis, ctx->scope_hint, "if");
-				rz_analysis_hint_set_jump(analysis, ctx->scope_hint, addr);
+				if (!is_repeated) {
+					ctx->scope_hint--;
+					rz_analysis_hint_set_opcode(analysis, ctx->scope_hint, "if");
+					rz_analysis_hint_set_jump(analysis, ctx->scope_hint, addr);
+				}
 				if (advance_till_scope_end(analysis, op, addr + op->size, RZ_ANALYSIS_OP_TYPE_CJMP, 0, true)) {
 					op->fail = addr + op->size;
 				}
@@ -233,6 +234,13 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		} break;
 		case WASM_OP_END: {
 			op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+			if (is_repeated) {
+				if (ctx->is_function_end) {
+					op->eob = true;
+					op->type = RZ_ANALYSIS_OP_TYPE_RET;
+				}
+				break;
+			}
 			if (ctx->scope_hint < UT64_MAX) {
 				hint = rz_analysis_hint_get(analysis, ctx->scope_hint);
 				if (hint && hint->opcode && !strncmp("loop", hint->opcode, 4)) {
@@ -261,6 +269,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 					op->type = RZ_ANALYSIS_OP_TYPE_RET;
 				}
 			}
+			ctx->is_function_end = op->eob;
 		} break;
 		case WASM_OP_I32REMS:
 		case WASM_OP_I32REMU:
@@ -453,7 +462,6 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		break;
 	}
 
-analysis_end:
 	ctx->addr_old = addr;
 	free(wop.txt);
 	rz_analysis_hint_free(hint);

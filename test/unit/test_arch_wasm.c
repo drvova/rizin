@@ -4,6 +4,7 @@
 #include <rz_analysis.h>
 #include <rz_asm.h>
 #include <rz_io.h>
+#include <rz_parse.h>
 #include "analysis_private.h"
 #include "minunit.h"
 
@@ -90,6 +91,15 @@ static bool test_wasm_without_core(void) {
 	mu_assert_eq(rz_analysis_op(analysis, &op, 0x10, branch, sizeof(branch), RZ_ANALYSIS_OP_MASK_BASIC), 2, "size of br_if");
 	mu_assert_eq(op.jump, UT64_MAX, "the end of the block is unknown without IO");
 	rz_analysis_op_fini(&op);
+
+	RzParse *parse = rz_parse_new();
+	mu_assert_notnull(parse, "parse");
+	mu_assert_true(rz_parse_use(parse, "wasm.pseudo"), "wasm.pseudo");
+	parse->analb.analysis = analysis;
+	char data[] = "call 1";
+	char text[32] = { 0 };
+	mu_assert_false(parse->cur->subvar(parse, NULL, NULL, data, text, sizeof(text)), "the name is unknown without core");
+	rz_parse_free(parse);
 	rz_analysis_free(analysis);
 	mu_end;
 }

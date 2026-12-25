@@ -632,7 +632,8 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			if (!(n > 0 && n < buf_len)) {
 				goto err;
 			}
-			switch (0x80U - (ut32)val) {
+			// The value types are negative numbers, others are the index of a function type.
+			switch (-(st64)val) {
 			case RZ_BIN_WASM_VALUETYPE_EMPTY:
 				rz_strbuf_set(sb, opdef->txt);
 				break;

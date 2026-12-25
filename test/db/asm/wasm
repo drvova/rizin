@@ -1,8 +1,11 @@
 d "trap" 00
 d "nop" 01
-d "block (result ?)" 0240
-d "loop (result ?)" 0340
-d "if (result ?)" 0440
+d "block" 0240
+d "block (result i32)" 027f
+d "loop" 0340
+d "loop (result i32)" 037f
+d "if" 0440
+d "if (result i32)" 047f
 d "else" 05
 d "end" 0b
 d "br 0" 0c00
@@ -155,3 +158,9 @@ d "i32.atomic.rmw16_u.cmpxchg 0 4" fe4b0004
 d "i64.atomic.rmw8_u.cmpxchg 0 4" fe4c0004
 d "i64.atomic.rmw16_u.cmpxchg 0 4" fe4d0004
 d "i64.atomic.rmw32_u.cmpxchg 0 4" fe4e0004
+d "block (result i64)" 027e
+d "block (result f32)" 027d
+d "block (result f64)" 027c
+d "block (result v128)" 027b
+d "block (result ?)" 0205
+d "block (result ?)" 0201

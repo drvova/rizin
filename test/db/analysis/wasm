@@ -70,6 +70,7 @@ ao 1 @ 0xa3~fail
 EOF
 EXPECT=<<EOF
 type: ucall
+fail: 0x000000a6
 EOF
 RUN
 
@@ -106,5 +107,35 @@ type: cjmp
 type: nop
  0x00000004 => jump=0x00000000
  0x00000006 => jump=0xffffffffffffffff
+EOF
+RUN
+
+NAME=wasm repeated analysis of the same address
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=wasm
+wx 6a04400102400b0b0b
+ao 1 @ 0~type
+ao 1 @ 0~type
+ao 1 @ 1~type
+ao 1 @ 1~type
+ao 1 @ 1~jump
+ao 1 @ 4~type
+ao 1 @ 4~type
+ao 1 @ 6~type
+ao 1 @ 7~type
+ao 1 @ 8~type
+EOF
+EXPECT=<<EOF
+type: add
+type: add
+type: cjmp
+type: cjmp
+jump: 0x00000007
+type: nop
+type: nop
+type: nop
+type: nop
+type: ret
 EOF
 RUN

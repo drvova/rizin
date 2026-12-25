@@ -11,6 +11,9 @@
 #include <rz_parse.h>
 
 static char *get_fcn_name(RzAnalysis *analysis, ut32 fcn_id) {
+	if (!analysis || !analysis->coreb.cmdstrf) {
+		return NULL;
+	}
 	analysis->coreb.consPush(analysis->coreb.core);
 	char *s = analysis->coreb.cmdstrf(analysis->coreb.core, "is~FUNC[6:%u]", fcn_id);
 	analysis->coreb.consPop(analysis->coreb.core);

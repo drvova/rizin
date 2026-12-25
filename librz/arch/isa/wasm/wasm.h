@@ -503,7 +503,8 @@ typedef struct {
 
 typedef struct wasm_context_t {
 	ut64 scope_hint;
-	ut64 addr_old;
+	ut64 addr_old; ///< address of the last instruction
+	bool is_function_end; ///< the last end was the one of a function
 } WasmContext;
 
 RZ_IPI bool wasm_init(void **user); ///< initialize a context of type WasmContext
