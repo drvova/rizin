@@ -4,6 +4,8 @@
 #include "c166/c166_il.h"
 #include "c166_common.h"
 
+#define C166_ADDR_PSW 0xFF10U
+
 #include <rz_il/rz_il_opbuilder_begin.h>
 
 /**
@@ -16,22 +18,146 @@ static const char *c166_global_registers[] = {
 	"SP", "CP", "STKOV", "STKUN", "MDH", "MDL", "MDC",
 	"CPUCON1", "CPUCON2", "CPUCON3", "CPUCON4",
 	"CSP", "SGTDIS",
+	"PSW", ///< Overlaps the flags in the register profile, so it must be written before them
 	"e", "z", "v", "c", "n", "usr0", "usr1",
 	"PLLCON", "FOCON",
 	"SYSCON",
 	"SYSCON1", "SYSCON3",
 	"BUSCON0", "BUSCON1", "BUSCON2", "BUSCON3", "BUSCON4",
 	"XADRS5",
-	"PSW", "P8",
+	"P8",
 	NULL
 };
 
-static inline const char *resolve_mmio(RzAnalysis *analysis, ut16 address) {
-	RzPlatformProfile *profile = analysis->arch_target ? analysis->arch_target->profile : NULL;
-	if (!profile) {
-		return NULL;
+typedef struct {
+	ut16 addr;
+	const char *name;
+	ut8 bits;
+} C166SfrVar;
+
+/**
+ * Special function registers which are global IL variables, all others are memory
+ */
+static const C166SfrVar c166_sfr_vars[] = {
+	{ REG_DPP0, "DPP0", 10 },
+	{ REG_DPP1, "DPP1", 10 },
+	{ REG_DPP2, "DPP2", 10 },
+	{ REG_DPP3, "DPP3", 10 },
+	{ REG_CSP, "CSP", 8 },
+	{ REG_MDH, "MDH", 16 },
+	{ REG_MDL, "MDL", 16 },
+	{ REG_CP, "CP", 16 },
+	{ REG_SP, "SP", 16 },
+	{ REG_STKOV, "STKOV", 16 },
+	{ REG_STKUN, "STKUN", 16 },
+	{ REG_CPUCON1, "CPUCON1", 16 },
+	{ REG_CPUCON2, "CPUCON2", 16 },
+	{ 0xfe1c, "CPUCON3", 16 },
+	{ 0xfe1e, "CPUCON4", 16 },
+	{ 0xff0c, "BUSCON0", 16 },
+	{ 0xff0e, "MDC", 16 },
+	{ C166_ADDR_PSW, "PSW", 16 },
+	{ 0xff12, "SYSCON", 16 },
+	{ 0xff14, "BUSCON1", 16 },
+	{ 0xff16, "BUSCON2", 16 },
+	{ 0xff18, "BUSCON3", 16 },
+	{ 0xff1a, "BUSCON4", 16 },
+	{ 0xffaa, "FOCON", 16 },
+	{ 0xffd4, "P8", 16 },
+	{ 0xf01c, "XADRS5", 16 },
+	{ 0xf1d0, "PLLCON", 16 },
+	{ 0xf1d4, "SYSCON3", 16 },
+	{ 0xf1dc, "SYSCON1", 16 },
+};
+
+/**
+ * Flags in the PSW. The other bits are only in the variable "PSW".
+ */
+static const struct {
+	const char *name;
+	ut8 bit;
+} c166_psw_flags[] = {
+	{ "n", 0 },
+	{ "c", 1 },
+	{ "v", 2 },
+	{ "z", 3 },
+	{ "e", 4 },
+	{ "usr0", 6 },
+	{ "usr1", 7 },
+};
+
+#define PSW_FLAGS_MASK 0xDF
+#define SGTDIS_BIT     3 ///< Bit of CPUCON1
+
+static const C166SfrVar *find_sfr_var(const ut16 addr) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(c166_sfr_vars); i++) {
+		if (c166_sfr_vars[i].addr == addr) {
+			return &c166_sfr_vars[i];
+		}
 	}
-	return rz_platform_profile_resolve_mmio(profile, address);
+	return NULL;
+}
+
+/**
+ * \brief Read the special function register at \p addr as 16 bits.
+ */
+static RzILOpBitVector *read_sfr(const ut16 addr) {
+	const C166SfrVar *var = find_sfr_var(addr);
+	if (!var) {
+		return LOADW(16, U32(addr));
+	}
+	if (addr == C166_ADDR_PSW) {
+		RzILOpBitVector *psw = LOGAND(VARG("PSW"), U16((ut16)~PSW_FLAGS_MASK));
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(c166_psw_flags); i++) {
+			psw = LOGOR(psw, ITE(VARG(c166_psw_flags[i].name), U16(1 << c166_psw_flags[i].bit), U16(0)));
+		}
+		return psw;
+	}
+	return var->bits == 16 ? VARG(var->name) : UNSIGNED(16, VARG(var->name));
+}
+
+static RzILOpEffect *write_psw(RZ_OWN RzILOpBitVector *val) {
+	RzILOpEffect *eff = SEQ2(SETL("psw", val), SETG("PSW", VARL("psw")));
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(c166_psw_flags); i++) {
+		eff = SEQ2(eff, SETG(c166_psw_flags[i].name, NON_ZERO(LOGAND(VARL("psw"), U16(1 << c166_psw_flags[i].bit)))));
+	}
+	return eff;
+}
+
+/**
+ * \brief Write 16 bits to the special function register at \p addr.
+ */
+static RzILOpEffect *write_sfr(const ut16 addr, RZ_OWN RzILOpBitVector *val) {
+	const C166SfrVar *var = find_sfr_var(addr);
+	if (!var) {
+		return STOREW(U32(addr), val);
+	}
+	switch (addr) {
+	case C166_ADDR_PSW:
+		return write_psw(val);
+	case REG_CSP:
+		// Only branches change the segment
+		rz_il_op_pure_free(val);
+		return EMPTY();
+	case REG_CPUCON1:
+		return SEQ2(
+			SETG("CPUCON1", val),
+			SETG("SGTDIS", NON_ZERO(LOGAND(VARG("CPUCON1"), U16(1 << SGTDIS_BIT)))));
+	default:
+		return SETG(var->name, var->bits == 16 ? val : UNSIGNED(var->bits, val));
+	}
+}
+
+/**
+ * \brief Write \p val to a special function register after the flags of the instruction are set.
+ * The flags are not changed if the destination is the PSW, which contains them.
+ */
+static RzILOpEffect *write_sfr_after_flags(const ut16 addr, RZ_OWN RzILOpEffect *flags, RZ_OWN RzILOpBitVector *val) {
+	if (addr == C166_ADDR_PSW) {
+		rz_il_op_effect_free(flags);
+		return write_psw(val);
+	}
+	return SEQ2(flags, write_sfr(addr, val));
 }
 
 const char *c166_instr_name(ut8 instr);
@@ -59,42 +185,148 @@ static RzILOpEffect *WRITE_RL(const char *dst, RzILOpBitVector *v) {
 		SETG(dst, LOGOR(VARL("rh"), VARL("val"))));
 }
 
+static RzILOpBitVector *read_rb(const ut8 rb) {
+	const char *rw = c166_get_word_reg_name(rb);
+	return c166_get_byte_offset(rb) ? READ_RH8(VARG(rw)) : READ_RL8(VARG(rw));
+}
+
+/**
+ * \brief Write the low 8 bits of \p v to the lower or upper half of a word register. The upper 8 bits of \p v must be zero.
+ */
 static RzILOpEffect *WRITE_RB(const char *dst, const bool hi_low, RzILOpBitVector *v) {
-	return hi_low ? SEQ4(
-				SETL("r", VARG(dst)),
-				SETL("rh", LOGAND(VARL("r"), U16(0x00FF))),
-				SETL("val", SHIFTL0(READ_RL(v), U16(8))),
-				SETG(dst, LOGOR(VARL("rh"), VARL("val"))))
+	return hi_low ? SEQ3(
+				SETL("rw", VARG(dst)),
+				SETL("rl", LOGAND(VARL("rw"), U16(0x00FF))),
+				SETG(dst, LOGOR(VARL("rl"), SHIFTL0(v, U16(8)))))
 		      : SEQ3(
 				SETL("rw", VARG(dst)),
 				SETL("rh", LOGAND(VARL("rw"), U16(0xFF00))),
 				SETG(dst, LOGOR(VARL("rh"), v)));
 }
 
-static char *get_dpp(const ut16 addr) {
-	switch (addr) {
-	case REG_DPP0:
-		return "DPP0";
-	case REG_DPP1:
-		return "DPP1";
-	case REG_DPP2:
-		return "DPP2";
-	case REG_DPP3:
-		return "DPP3";
+/**
+ * \brief Write the 8 bits \p v to the byte register \p rb.
+ */
+static RzILOpEffect *write_rb(const ut8 rb, RZ_OWN RzILOpBitVector *v) {
+	return WRITE_RB(c166_get_word_reg_name(rb), c166_get_byte_offset(rb), UNSIGNED(16, v));
+}
+
+static RzILOpBitVector *page_base(RZ_OWN RzILOpBitVector *page) {
+	return SHIFTL0(LOGAND(page, U32(0x3FF)), U32(14));
+}
+
+static RzILOpBitVector *segment_base(RZ_OWN RzILOpBitVector *seg) {
+	return SHIFTL0(LOGAND(seg, U32(0xFF)), U32(16));
+}
+
+/**
+ * \brief Physical address of the long address \p mem, regarding an active EXTP(R) or EXTS(R) sequence.
+ */
+static RzILOpBitVector *mem_addr(const C166State *state, const ut16 mem) {
+	const ut32 page_offset = mem & 0x3FFF;
+	switch (state->ext.mode) {
+	case C166_EXT_MODE_SEG:
+		return U32((ut32)state->ext.value << 16 | mem);
+	case C166_EXT_MODE_SEG_REG:
+		return LOGOR(segment_base(UNSIGNED(32, VARG(c166_rw[state->ext.value]))), U32(mem));
+	case C166_EXT_MODE_PAGE:
+		return ADD(page_base(U32(state->ext.value)), U32(page_offset));
+	case C166_EXT_MODE_PAGE_REG:
+		return ADD(page_base(UNSIGNED(32, VARG(c166_rw[state->ext.value]))), U32(page_offset));
 	default:
-		return NULL;
+		return ADD(page_base(UNSIGNED(32, VARG(find_sfr_var(SFR_ADDR(mem >> 14))->name))), U32(page_offset));
 	}
 }
 
-static RzILOpBitVector *calc_DPP_mem(const C166State *state, const ut16 DPP_addr, const ut16 mem) {
-	RzILOpBitVector *page;
-	if (state && state->ext.mode == C166_EXT_MODE_PAGE) {
-		page = U32(state->ext.value & 0x3FF);
-	} else {
-		const char *DPP_src = get_dpp(DPP_addr);
-		page = UNSIGNED(32, VARG(DPP_src));
+/**
+ * \brief Set the local variable "offset" to the 16 bit indirect address \p offset and "addr" to its physical address.
+ */
+static RzILOpEffect *set_indirect_addr(const C166State *state, RZ_OWN RzILOpBitVector *offset) {
+	RzILOpBitVector *base = NULL;
+	switch (state->ext.mode) {
+	case C166_EXT_MODE_SEG:
+		base = segment_base(U32(state->ext.value));
+		break;
+	case C166_EXT_MODE_SEG_REG:
+		base = segment_base(UNSIGNED(32, VARG(c166_rw[state->ext.value])));
+		break;
+	case C166_EXT_MODE_PAGE:
+		base = page_base(U32(state->ext.value));
+		break;
+	case C166_EXT_MODE_PAGE_REG:
+		base = page_base(UNSIGNED(32, VARG(c166_rw[state->ext.value])));
+		break;
+	default:
+		// The upper 2 bits select the DPP register
+		return SEQ3(
+			SETL("offset", offset),
+			SETL("page",
+				ITE(MSB(VARL("offset")),
+					ITE(NON_ZERO(LOGAND(VARL("offset"), U16(0x4000))), VARG("DPP3"), VARG("DPP2")),
+					ITE(NON_ZERO(LOGAND(VARL("offset"), U16(0x4000))), VARG("DPP1"), VARG("DPP0")))),
+			SETL("addr", LOGOR(page_base(UNSIGNED(32, VARL("page"))), UNSIGNED(32, LOGAND(VARL("offset"), U16(0x3FFF))))));
 	}
-	return ADD(SHIFTL0(LOGAND(page, U32(0x3FF)), U32(14)), U32(mem & 0x3FFF));
+	const bool page = state->ext.mode == C166_EXT_MODE_PAGE || state->ext.mode == C166_EXT_MODE_PAGE_REG;
+	RzILOpBitVector *low = page ? LOGAND(VARL("offset"), U16(0x3FFF)) : VARL("offset");
+	return SEQ2(
+		SETL("offset", offset),
+		SETL("addr", LOGOR(base, UNSIGNED(32, low))));
+}
+
+/**
+ * \brief Set the local variable "op2" to the memory operand `[Rwi]` or `[Rwi+]`.
+ */
+static RzILOpEffect *load_op2_orwi(const C166State *state, const ut8 reg, const ut32 bits) {
+	return SEQ2(
+		set_indirect_addr(state, VARG(c166_rw[reg & 0x3])),
+		SETL("op2", LOADW(bits, VARL("addr"))));
+}
+
+/**
+ * \brief Append the increment of the pointer to \p eff if \p reg is the operand `[Rwi+]`.
+ */
+static RzILOpEffect *post_increment_orwi(RZ_OWN RzILOpEffect *eff, const ut8 reg, const ut32 bits) {
+	if (!bitmask(reg, 0xC)) {
+		return eff;
+	}
+	return SEQ2(eff, SETG(c166_rw[reg & 0x3], ADD(VARL("offset"), U16(bits / 8))));
+}
+
+/**
+ * \brief Flags E, Z and N of an instruction which only moves the word \p val.
+ */
+#define FLAGS_MOV(val) SEQ3(SET_E(val), SET_Z(val), SET_N(val))
+
+#define FLAGS_MOVB(val) SEQ3(SET_E8(val), SET_Z(val), SET_N8(val))
+
+#define FLAGS_LOGIC(op2, res) SEQ5(SET_E(op2), SET_Z(res), C_FALSE, V_FALSE, SET_N(res))
+
+/**
+ * \brief Compare the local variables \p op1 and \p op2 of 16 bits.
+ */
+static RzILOpEffect *compare_words(const char *op1, const char *op2) {
+	return SEQ6(
+		SETL("res", SUB(VARL(op1), VARL(op2))),
+		SET_E(VARL(op2)),
+		SETG("z", EQ(VARL(op1), VARL(op2))),
+		SET_V_SUB_16(VARL(op1), VARL(op2), VARL("res")),
+		SETG("c", ULT(VARL(op1), VARL(op2))),
+		SET_N(VARL("res")));
+}
+
+/**
+ * \brief Compare two bytes.
+ */
+static RzILOpEffect *compare_bytes(RZ_OWN RzILOpBitVector *op1, RZ_OWN RzILOpBitVector *op2) {
+	return SEQ8(
+		SETL("op1", op1),
+		SETL("op2", op2),
+		SETL("res", SUB(VARL("op1"), VARL("op2"))),
+		SET_E8(VARL("op2")),
+		SETG("z", EQ(VARL("op1"), VARL("op2"))),
+		SETG("c", ULT(VARL("op1"), VARL("op2"))),
+		SET_V_SUB_8(VARL("op1"), VARL("op2"), VARL("res")),
+		SET_N8(VARL("res")));
 }
 
 static RzILOpBool *check_condition(const ut8 condition) {
@@ -177,6 +409,20 @@ static RzILOpBool *check_condition(const ut8 condition) {
 	return cond;
 }
 
+static ut16 reg_addr(const C166State *state, const ut8 reg) {
+	return state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
+}
+
+/**
+ * \brief Address of the operand `bitoff`, which must not be a GPR.
+ */
+static ut16 bitoff_addr(const C166State *state, const ut8 bitoff) {
+	if (IS_RAM(bitoff)) {
+		return RAM_B_ADDR(bitoff);
+	}
+	return state->ext.esfr ? ESFR_B_ADDR(bitoff) : SFR_B_ADDR(bitoff);
+}
+
 static RzILOpEffect *c166_il_add_rwn_rwm(const ut8 *buf) {
 	const ut8 m = L_NIB(buf[1]);
 	const ut8 n = H_NIB(buf[1]);
@@ -197,7 +443,6 @@ static RzILOpEffect *c166_il_add_rwn_rwm(const ut8 *buf) {
 static RzILOpEffect *c166_il_clr_set_bitoff(const RzAnalysis *analysis, const ut8 *buf, const bool set) {
 	const ut8 bit = H_NIB(buf[0]);
 	const ut8 bitoff = buf[1];
-	ut64 addr = 0;
 
 	if (IS_GPR(bitoff)) {
 		const char *dst = c166_rw[L_NIB(bitoff)];
@@ -214,43 +459,41 @@ static RzILOpEffect *c166_il_clr_set_bitoff(const RzAnalysis *analysis, const ut
 				SETG("n", VARL("bit"))));
 	}
 
-	if (IS_RAM(bitoff)) {
-		addr = RAM_B_ADDR(bitoff);
-	}
-
-	if (IS_bSFR(bitoff)) {
-		CHECK_STATE;
-		addr = state->ext.esfr ? ESFR_B_ADDR(bitoff) : SFR_B_ADDR(bitoff);
-	}
-
+	CHECK_STATE;
 	RzILOpBitVector *res = set ? SET_BIT16(VARL("src"), bit) : CLR_BIT16(VARL("src"), bit);
+	RzILOpEffect *flags = SEQ5(
+		E_FALSE,
+		SETG("z", INV(VARL("bit"))),
+		V_FALSE,
+		C_FALSE,
+		SETG("n", VARL("bit")));
+	const ut16 addr = bitoff_addr(state, bitoff);
+	if (addr == C166_ADDR_PSW) {
+		return SEQ3(
+			SETL("src", read_sfr(addr)),
+			SETL("bit", NON_ZERO(GET_BIT16(VARL("src"), bit))),
+			write_sfr_after_flags(addr, flags, res));
+	}
 	return SEQ4(
-		SETL("src", LOADW(16, U32(addr))),
+		SETL("src", read_sfr(addr)),
 		SETL("bit", NON_ZERO(GET_BIT16(VARL("src"), bit))),
-		STOREW(U32(addr), res),
-		SEQ5(
-			E_FALSE,
-			SETG("z", INV(VARL("bit"))),
-			V_FALSE,
-			C_FALSE,
-			SETG("n", VARL("bit"))));
+		write_sfr(addr, res),
+		flags);
 }
 
 static RzILOpEffect *c166_il_xorb_rbn_rbm(const ut8 *buf) {
 	const ut8 n = H_NIB(buf[1]);
 	const ut8 m = L_NIB(buf[1]);
-	const char *src = c166_get_word_reg_name(m);
-	const char *dst = c166_get_word_reg_name(n);
-	return SEQ5(SETL("op1", READ_RL8(VARG(src))),
-		SETL("op2", READ_RL8(VARG(dst))),
-		SETL("op2", LOGXOR(VARL("op1"), VARL("op2"))),
-		WRITE_RL(dst, UNSIGNED(16, VARL("op2"))),
+	return SEQ5(SETL("op1", read_rb(n)),
+		SETL("op2", read_rb(m)),
+		SETL("res", LOGXOR(VARL("op1"), VARL("op2"))),
+		write_rb(n, VARL("res")),
 		SEQ5(
 			SET_E8(VARL("op2")),
-			SET_Z(VARL("op2")),
+			SET_Z(VARL("res")),
 			V_FALSE,
 			C_FALSE,
-			SET_N8(VARL("op2"))));
+			SET_N8(VARL("res"))));
 }
 
 static RzILOpEffect *c166_il_xor_reg_mem(void) {
@@ -265,153 +508,62 @@ static RzILOpEffect *c166_il_div_rwn(void) {
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *c166_il_cmpb_rbn_rbm(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
-	const ut8 n = H_NIB(buf[1]);
-	const ut8 m = L_NIB(buf[1]);
-	const char *op1 = c166_get_word_reg_name(n);
-	const char *op2 = c166_get_word_reg_name(m);
-	const ut8 op1_reg_offset = c166_get_byte_offset(n);
-	const ut8 op2_reg_offset = c166_get_byte_offset(m);
-	return SEQ8(
-		SETL("op1", ITE(IS_ZERO(U8(op1_reg_offset)), READ_RL8(VARG(op1)), READ_RH8(VARG(op1)))),
-		SETL("op2", ITE(IS_ZERO(U8(op2_reg_offset)), READ_RL8(VARG(op2)), READ_RH8(VARG(op2)))),
-		SETL("res",
-			ITE(
-				ULT(VARL("op1"), VARL("op2")),
-				SUB(UNSIGNED(16, VARL("op1")), UNSIGNED(16, VARL("op2"))),
-				UNSIGNED(16, SUB(VARL("op1"), VARL("op2"))))),
-		SET_E8(VARL("op2")),
-		SETG("z", EQ(VARL("op1"), VARL("op2"))),
-		SETG("c", ULT(VARL("op1"), VARL("op2"))),
-		SETG("v", EQ(VARL("res"), U16(0xFF))),
-		SET_N8(VARL("res")));
+static RzILOpEffect *c166_il_cmpb_rbn_rbm(const ut8 *buf) {
+	return compare_bytes(read_rb(H_NIB(buf[1])), read_rb(L_NIB(buf[1])));
 }
 
-static RzILOpEffect *c166_il_cmpb_reg_data8(const ut8 *buf) {
-	const ut8 n = L_NIB(buf[1]);
-	const ut16 data = rz_read_at_le16(buf, 2);
-	const char *op1 = c166_get_word_reg_name(n);
-	const ut8 op1_reg_offset = c166_get_byte_offset(n);
-	if (IS_GPR(n)) {
-		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
-		NOT_IMPLEMENTED;
-	}
-
-	return SEQ8(
-		SETL("op1", ITE(IS_ZERO(U8(op1_reg_offset)), READ_RL8(VARG(op1)), READ_RH8(VARG(op1)))),
-		SETL("op2", U8(data & 0xFF)),
-		SETL("res",
-			ITE(
-				ULT(VARL("op1"), VARL("op2")),
-				SUB(UNSIGNED(16, VARL("op1")), UNSIGNED(16, VARL("op2"))),
-				UNSIGNED(16, SUB(VARL("op1"), VARL("op2"))))),
-		SET_E8(VARL("op2")),
-		SETG("z", EQ(VARL("op1"), VARL("op2"))),
-		SETG("c", ULT(VARL("op1"), VARL("op2"))),
-		SETG("v", EQ(VARL("res"), U16(0xFF))),
-		SET_N8(VARL("res")));
+static RzILOpEffect *c166_il_cmpb_reg_data8(const RzAnalysis *analysis, const ut8 *buf) {
+	CHECK_STATE;
+	const ut8 reg = buf[1];
+	// Short ‘reg’ addresses from F0 to FF always specify GPRs.
+	return compare_bytes(IS_GPR(reg) ? read_rb(L_NIB(reg)) : UNSIGNED(8, read_sfr(reg_addr(state, reg))), U8(buf[2]));
 }
 
 static RzILOpEffect *c166_il_cmp_rwn_x(void) {
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *c166_il_cmp_reg_mem(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static RzILOpEffect *c166_il_cmp_reg_mem(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
 	const ut8 reg = buf[1];
 	const ut16 mem = rz_read_at_le16(buf, 2);
-
-	const st32 i = (mem >> 14) & 0x3;
-	const ut16 DPP_addr = SFR_ADDR(i);
-
-	if (IS_GPR(reg)) {
+	return SEQ4(
 		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
-		const char *dst = c166_rw[L_NIB(reg)];
-		return SEQ5(SETL("op1_val", VARG(dst)),
-			SETL("dpp_val", calc_DPP_mem(state, DPP_addr, mem)),
-			SETL("op2_val", LOADW(16, UNSIGNED(32, VARL("dpp_val")))),
-			SETL("res",
-				ITE(
-					ULT(VARL("op1_val"), VARL("op2_val")),
-					SUB(UNSIGNED(16, VARL("op1_val")), UNSIGNED(16, VARL("op2_val"))),
-					UNSIGNED(16, SUB(VARL("op1_val"), VARL("op2_val"))))),
-			SEQ5(
-				SET_E(VARL("op2_val")),
-				SETG("z", EQ(VARL("op1_val"), VARL("op2_val"))),
-				SETG("v", EQ(VARL("res"), U16(0xFFFF))),
-				SETG("c", ULT(VARL("op1_val"), VARL("op2_val"))),
-				SET_N(VARL("res"))));
-	}
-	const ut16 addr = state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
-	return SEQ5(
-		SETL("op1_val", LOADW(16, U32(addr))),
-		SETL("dpp_val", calc_DPP_mem(state, DPP_addr, mem)),
+		SETL("op1_val", IS_GPR(reg) ? VARG(c166_rw[L_NIB(reg)]) : read_sfr(reg_addr(state, reg))),
+		SETL("dpp_val", mem_addr(state, mem)),
 		SETL("op2_val", LOADW(16, UNSIGNED(32, VARL("dpp_val")))),
-		SETL("res",
-			ITE(
-				ULT(VARL("op1_val"), VARL("op2_val")),
-				SUB(UNSIGNED(16, VARL("op1_val")), UNSIGNED(16, VARL("op2_val"))),
-				UNSIGNED(16, SUB(VARL("op1_val"), VARL("op2_val"))))),
-		SEQ5(
-			SET_E(VARL("op2_val")),
-			SETG("z", EQ(VARL("op1_val"), VARL("op2_val"))),
-			SETG("v", EQ(VARL("res"), U16(0xFFFF))),
-			SETG("c", ULT(VARL("op1_val"), VARL("op2_val"))),
-			SET_N(VARL("res"))));
+		compare_words("op1_val", "op2_val"));
 }
 
-static RzILOpEffect *c166_il_cmpb_rbn_x(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
-	const ut8 reg = buf[1];
-	const ut8 op1 = L_NIB(reg);
-	const char *rb = c166_rb[H_NIB(reg)];
-	const char *rw = c166_rw[op1 & 0x3];
-	(void)rb;
-	(void)rw;
-	if (bitmask(op1, 0xC)) {
-		///< [Rb+]
+static RzILOpEffect *c166_il_cmpb_rbn_x(const ut8 *buf) {
+	const ut8 op2 = L_NIB(buf[1]);
+	if (bitmask(op2, 0xC)) {
+		///< [Rw+]
 		NOT_IMPLEMENTED;
-	} else if (bitmask(op1, 0x8)) {
-		///< [Rb]
+	} else if (bitmask(op2, 0x8)) {
+		///< [Rw]
 		NOT_IMPLEMENTED;
-	} else {
-		///< #data3
-		const char *dst = c166_get_word_reg_name(H_NIB(reg));
-		return SEQ8(
-			SETL("op1", READ_RL8(VARG(dst))),
-			SETL("op2", U8(op1 & 0x7)),
-			SETL("res",
-				ITE(
-					ULT(VARL("op1"), VARL("op2")),
-					SUB(UNSIGNED(16, VARL("op1")), UNSIGNED(16, VARL("op2"))),
-					UNSIGNED(16, SUB(VARL("op1"), VARL("op2"))))),
-			SET_E8(VARL("op2")),
-			SETG("z", EQ(VARL("op1"), VARL("op2"))),
-			SETG("c", ULT(VARL("op1"), VARL("op2"))),
-			SETG("v", EQ(VARL("res"), U16(0xFF))),
-			SET_N(UNSIGNED(8, VARL("res"))));
 	}
+	///< #data3
+	return compare_bytes(read_rb(H_NIB(buf[1])), U8(op2));
 }
 
-static RzILOpEffect *c166_il_mov_rwn_orwm(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static bool is_ext_reg_mode(const C166State *state) {
+	return state->ext.mode == C166_EXT_MODE_SEG_REG || state->ext.mode == C166_EXT_MODE_PAGE_REG;
+}
+
+static RzILOpEffect *c166_il_mov_rwn_orwm(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
-	const ut8 reg = buf[1];
-	const char *src = c166_global_registers[L_NIB(reg)];
-	const char *dst = c166_global_registers[H_NIB(reg)];
-
-	if (state->ext.esfr && state->ext.mode == C166_EXT_MODE_REG) {
-		const char *ext_reg_name = c166_global_registers[state->ext.value];
-		return SEQ7(SETL("seg", UNSIGNED(32, VARG(ext_reg_name))),
-			SETL("seg", SHIFTL0(VARL("seg"), U16(16))),
-			SETL("src_op", VARG(src)),
-			SETL("addr", LOGOR(VARL("seg"), UNSIGNED(32, VARL("src_op")))),
-			SETL("load", LOADW(16, VARL("addr"))),
-			SETG(dst, VARL("load")),
-			SEQ3(
-				SET_E(VARL("load")),
-				SET_Z(VARL("load")),
-				SET_N(VARL("load"))));
+	const char *src = c166_rw[L_NIB(buf[1])];
+	const char *dst = c166_rw[H_NIB(buf[1])];
+	if (!is_ext_reg_mode(state)) {
+		NOT_IMPLEMENTED;
 	}
-	NOT_IMPLEMENTED;
+	return SEQ4(
+		set_indirect_addr(state, VARG(src)),
+		SETL("load", LOADW(16, VARL("addr"))),
+		SETG(dst, VARL("load")),
+		FLAGS_MOV(VARL("load")));
 }
 
 /**
@@ -463,8 +615,8 @@ static RzILOpEffect *c166_il_bfldhl_bitoff_x(RzAnalysis *analysis, const ut8 *bu
 			SETG(reg_name, VARL("res")),
 			flags);
 	}
+	const ut16 addr = bitoff_addr(state, bitoff);
 	if (IS_RAM(bitoff)) {
-		const ut16 addr = RAM_B_ADDR(bitoff);
 		return SEQ6(
 			SETL("addr", UNSIGNED(32, U16(addr))),
 			SETL("old", LOADW(16, VARL("addr"))),
@@ -473,122 +625,49 @@ static RzILOpEffect *c166_il_bfldhl_bitoff_x(RzAnalysis *analysis, const ut8 *bu
 			STOREW(VARL("addr"), VARL("res")),
 			flags);
 	}
-	if (IS_bSFR(bitoff)) {
-		const ut16 addr = state->ext.esfr ? ESFR_B_ADDR(bitoff) : SFR_B_ADDR(bitoff);
-		const char *resolved = resolve_mmio(analysis, addr);
-		if (!resolved) {
-			rz_il_op_effect_free(flags);
-			NOT_IMPLEMENTED;
-		}
-
-		return SEQ5(
-			SETL("old", VARG(resolved)),
-			SETL("masked_old", LOGAND(VARL("old"), LOGNOT(U16(mask)))),
-			SETL("res", LOGOR(VARL("masked_old"), U16(data))),
-			SETG(resolved, VARL("res")),
-			flags);
+	if (!find_sfr_var(addr)) {
+		rz_il_op_effect_free(flags);
+		NOT_IMPLEMENTED;
 	}
-	rz_il_op_effect_free(flags);
-	NOT_IMPLEMENTED;
+	RzILOpEffect *res = SEQ3(
+		SETL("old", read_sfr(addr)),
+		SETL("masked_old", LOGAND(VARL("old"), LOGNOT(U16(mask)))),
+		SETL("res", LOGOR(VARL("masked_old"), U16(data))));
+	if (addr == C166_ADDR_PSW) {
+		return SEQ2(res, write_sfr_after_flags(addr, flags, VARL("res")));
+	}
+	return SEQ3(res, write_sfr(addr, VARL("res")), flags);
 }
 
-static RzILOpEffect *c166_il_movb_rbn_oRwm(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static RzILOpEffect *c166_il_movb_rbn_oRwm(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
-	const ut8 n = H_NIB(buf[1]);
-	const ut8 m = L_NIB(buf[1]);
-	if (state->ext.esfr && state->ext.mode == C166_EXT_MODE_REG) {
-		const char *ext_reg_name = c166_global_registers[state->ext.value];
-		const char *src = c166_rw[m];
-		const char *dst = c166_get_word_reg_name(n);
-		const ut8 reg_offset = c166_get_byte_offset(n);
-		return SEQ7(SETL("seg", UNSIGNED(32, VARG(ext_reg_name))),
-			SETL("seg", SHIFTL0(VARL("seg"), U16(16))),
-			SETL("src_op", VARG(src)),
-			SETL("addr", LOGOR(VARL("seg"), UNSIGNED(32, VARL("src_op")))),
-			SETL("load", LOADW(8, VARL("addr"))),
-			WRITE_RB(dst, reg_offset, UNSIGNED(16, VARL("load"))),
-			SEQ3(
-				SET_E8(VARL("load")),
-				SET_Z(VARL("load")),
-				SET_N8(VARL("load"))));
+	if (!is_ext_reg_mode(state)) {
+		NOT_IMPLEMENTED;
 	}
-	NOT_IMPLEMENTED;
+	return SEQ4(
+		set_indirect_addr(state, VARG(c166_rw[L_NIB(buf[1])])),
+		SETL("load", LOADW(8, VARL("addr"))),
+		write_rb(H_NIB(buf[1]), VARL("load")),
+		FLAGS_MOVB(VARL("load")));
 }
 
 static RzILOpEffect *c166_il_movb_rbn_orwm_data16(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
-	const ut16 mem = rz_read_at_le16(buf, 2);
-	const ut8 n = H_NIB(buf[1]);
-	const ut8 m = L_NIB(buf[1]);
-	const char *dst = c166_get_word_reg_name(n);
-	RzILOpBitVector *base = UNSIGNED(32, VARG(c166_rw[m]));
-
-	const ut8 reg_offset = c166_get_byte_offset(n);
-
-	RzILOpEffect *flags = SEQ3(
-		SET_E8(VARL("load")),
-		SET_Z(VARL("load")),
-		SET_N8(VARL("load")));
-
-	if (state->ext.mode == C166_EXT_MODE_PAGE) {
-		return SEQ5(
-			SETL("addr", calc_DPP_mem(state, SFR_ADDR(((mem >> 14) & 0x3)), mem)),
-			SETL("addr", ADD(VARL("addr"), base)),
-			SETL("load", LOADW(8, UNSIGNED(32, VARL("addr")))),
-			WRITE_RB(dst, reg_offset, UNSIGNED(16, VARL("load"))),
-			flags);
-	}
-	if (state->ext.mode == C166_EXT_MODE_SEG) {
-		return SEQ5(
-			SETL("offset", LOGAND(ADD(base, U32(mem)), U32(0xFFFF))),
-			SETL("addr", LOGOR(SHIFTL0(U32(state->ext.value & 0xFF), U32(16)), VARL("offset"))),
-			SETL("load", LOADW(8, UNSIGNED(32, VARL("addr")))),
-			WRITE_RB(dst, reg_offset, UNSIGNED(16, VARL("load"))),
-			flags);
-	}
-	if (state->ext.esfr && state->ext.mode == C166_EXT_MODE_REG) {
-		const char *seg_reg = c166_global_registers[state->ext.value];
-		return SEQ6(
-			SETL("offset", LOGAND(ADD(base, U32(mem)), U32(0xFFFF))),
-			SETL("seg", LOGAND(UNSIGNED(32, VARG(seg_reg)), U32(0xFF))),
-			SETL("addr", LOGOR(SHIFTL0(VARL("seg"), U32(16)), VARL("offset"))),
-			SETL("load", LOADW(8, UNSIGNED(32, VARL("addr")))),
-			WRITE_RB(dst, reg_offset, UNSIGNED(16, VARL("load"))),
-			flags);
-	}
+	const ut16 data16 = rz_read_at_le16(buf, 2);
 	return SEQ4(
-		SETL("addr", ADD(base, U32(mem))),
-		SETL("load", LOADW(8, UNSIGNED(32, VARL("addr")))),
-		WRITE_RB(dst, reg_offset, UNSIGNED(16, VARL("load"))),
-		flags);
+		set_indirect_addr(state, ADD(VARG(c166_rw[L_NIB(buf[1])]), U16(data16))),
+		SETL("load", LOADW(8, VARL("addr"))),
+		write_rb(H_NIB(buf[1]), VARL("load")),
+		FLAGS_MOVB(VARL("load")));
 }
 
 static RzILOpEffect *c166_il_jnb_bitaddr_rel(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
-	const ut8 qq = buf[1];
-	const ut8 rr = buf[2];
-	const ut8 op3 = buf[3];
-	const ut8 q = H_NIB(op3);
-	const char *reg = NULL;
-	const ut32 addr = (ut32)op->addr + C166_BYTESIZE_4 + (2 * (st8)rr);
-	RzILOpBitVector *_iar = NULL;
-
 	CHECK_STATE;
-
-	RzILOpBitVector *mask = U16(1 << q);
-
-	if (IS_GPR(qq)) {
-		reg = c166_rw[L_NIB(qq)];
-		_iar = LOGAND(VARG(reg), mask);
-	}
-	if (IS_bSFR(qq)) {
-		const ut16 bitaddr = state->ext.esfr ? ESFR_B_ADDR(qq) : SFR_B_ADDR(qq);
-		_iar = LOGAND(LOADW(16, U32(bitaddr)), mask);
-	}
-	if (IS_RAM(qq)) {
-		_iar = LOGAND(LOADW(16, U32(RAM_B_ADDR(qq))), mask);
-	}
-	_iar = SHIFTR0(_iar, U16(q));
-	return BRANCH(IS_ZERO(_iar), JMP(U32(addr)), NOP());
+	const ut8 bitoff = buf[1];
+	const ut8 q = H_NIB(buf[3]);
+	const ut32 target = (ut32)op->addr + C166_BYTESIZE_4 + (2 * (st8)buf[2]);
+	RzILOpBitVector *word = IS_GPR(bitoff) ? VARG(c166_rw[L_NIB(bitoff)]) : read_sfr(bitoff_addr(state, bitoff));
+	return BRANCH(IS_ZERO(GET_BIT16(word, q)), JMP(U32(target)), NOP());
 }
 
 static RzILOpEffect *c166_il_and_rwn_x(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
@@ -597,36 +676,13 @@ static RzILOpEffect *c166_il_and_rwn_x(const RzAnalysis *analysis, const ut8 *bu
 	const ut8 n = H_NIB(buf[1]);
 	const char *dst = c166_global_registers[n];
 
-	if (bitmask(reg, 0xC)) { ///< 0b1100  (Rwn, [Rwi+])
-		const ut8 ii = reg & 0x3;
-		const char *src = c166_global_registers[ii];
-		return SEQ7(SETL("op1", VARG(dst)),
-			SETL("addr", UNSIGNED(32, VARG(src))),
-			SETL("op2", LOADW(16, VARL("addr"))),
+	if (bitmask(reg, 0x8)) { ///< (Rwn, [Rwi]) and (Rwn, [Rwi+])
+		CHECK_STATE;
+		return SEQ5(SETL("op1", VARG(dst)),
+			load_op2_orwi(state, reg, 16),
 			SETL("res", LOGAND(VARL("op1"), VARL("op2"))),
-			SETG(dst, VARL("res")),
-			SETG(src, ADD(UNSIGNED(16, VARL("addr")), U16(2))),
-			SEQ5(
-				SET_E(VARL("op2")),
-				SET_Z(VARL("res")),
-				C_FALSE,
-				V_FALSE,
-				SET_N(VARL("res"))));
-	}
-	if (bitmask(reg, 0x8)) { ///< 0b1000  (Rwn, [Rwi])
-		const ut8 ii = reg & 0x3;
-		const char *src = c166_global_registers[ii];
-		return SEQ6(SETL("op1", VARG(dst)),
-			SETL("addr", UNSIGNED(32, VARG(src))),
-			SETL("op2", LOADW(16, VARL("addr"))),
-			SETL("res", LOGAND(VARL("op1"), VARL("op2"))),
-			SETG(dst, VARL("res")),
-			SEQ5(
-				SET_E(VARL("op2")),
-				SET_Z(VARL("res")),
-				C_FALSE,
-				V_FALSE,
-				SET_N(VARL("res"))));
+			post_increment_orwi(SETG(dst, VARL("res")), reg, 16),
+			FLAGS_LOGIC(VARL("op2"), VARL("res")));
 	}
 	///< 0b0111  (Rwn, #data3)
 	return SEQ4(
@@ -688,20 +744,16 @@ static RzILOpEffect *c166_il_jb_bitaddr_rel(const RzAnalysis *analysis, const ut
 	return BRANCH(cond, JMP(U32(addr)), NOP());
 }
 
-static RzILOpEffect *c166_il_or_reg_data16(const RzAnalysis *analysis, const ut8 *buf) {
+static RzILOpEffect *c166_il_or_reg_data16(const ut8 *buf) {
 	const ut8 reg = buf[1];
 	const ut16 data = rz_read_at_le16(buf, 2);
-	CHECK_STATE;
 	if (IS_GPR(reg)) {
 		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
 		const char *op1 = c166_rw[L_NIB(reg)];
 		return SEQ3(
 			SETL("res", LOGOR(VARG(op1), U16(data))),
 			SETG(op1, VARL("res")),
-			SEQ3(
-				SET_E(U16(data)),
-				SET_Z(VARL("res")),
-				SET_N(VARL("res"))));
+			FLAGS_LOGIC(U16(data), VARL("res")));
 	}
 	NOT_IMPLEMENTED;
 }
@@ -722,83 +774,48 @@ static RzILOpEffect *c166_il_cmp_rwn_rwm(void) {
 	NOT_IMPLEMENTED;
 }
 
+/**
+ * \brief Set the local variable "res" to the sum of "op1", "op2" and the carry flag, and set the flags.
+ */
+static RzILOpEffect *add_with_carry(void) {
+	return SEQ7(
+		SETL("sum", ADD(ADD(UNSIGNED(32, VARL("op1")), UNSIGNED(32, VARL("op2"))), BOOL_TO_BV(VARG("c"), 32))),
+		SETL("res", UNSIGNED(16, VARL("sum"))),
+		SET_E(VARL("op2")),
+		SET_Z_CARRY(VARL("res"), VARG("z")),
+		SET_V_ADD_16(VARL("op1"), VARL("op2"), VARL("res")),
+		SETG("c", UGT(VARL("sum"), U32(0xFFFF))),
+		SET_N(VARL("res")));
+}
+
 static RzILOpEffect *c166_il_addc_rwn_x(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
 	const ut8 reg = L_NIB(buf[1]);
 	const char *dst = c166_global_registers[H_NIB(buf[1])];
-	if (bitmask(reg, 0xC)) { ///< 0b1100  (Rwn, [Rwi+])
-		const ut8 ii = reg & 0x3;
-		const char *src = c166_global_registers[ii];
-		return SEQ9(SETL("op1", VARG(dst)),
-			SETL("carry_in", VARG("c")),
-			SETL("addr", UNSIGNED(32, VARG(src))),
-			SETL("op2", LOADW(16, VARL("addr"))),
-			SETL("op2_c", ADD(VARL("op2"), BOOL_TO_BV(VARL("carry_in"), 16))),
-			SETL("res", ADD(VARL("op1"), VARL("op2_c"))),
-			SETG(dst, VARL("res")),
-			SETG(src, ADD(UNSIGNED(16, VARL("addr")), U16(2))),
-			SEQ5(
-				SET_E(VARL("op2")),
-				SET_Z_CARRY(VARL("res"), VARG("z")),
-				SET_V_ADD_16(VARL("op1"), VARL("op2_c"), VARL("res")),
-				SET_C_ADD_16(VARL("op1"), VARL("op2_c")),
-				SET_N(VARL("res"))));
-	}
-	if (bitmask(reg, 0x8)) { ///< 0b1000  (Rwn, [Rwi])
-		const ut8 ii = reg & 0x3;
-		const char *src = c166_global_registers[ii];
-		return SEQ8(SETL("op1", VARG(dst)),
-			SETL("carry_in", VARG("c")),
-			SETL("addr", UNSIGNED(32, VARG(src))),
-			SETL("op2", LOADW(16, VARL("addr"))),
-			SETL("op2_c", ADD(VARL("op2"), BOOL_TO_BV(VARL("carry_in"), 16))),
-			SETL("res", ADD(VARL("op1"), VARL("op2_c"))),
-			SETG(dst, VARL("res")),
-			SEQ5(
-				SET_E(VARL("op2")),
-				SET_Z_CARRY(VARL("res"), VARG("z")),
-				SET_V_ADD_16(VARL("op1"), VARL("op2_c"), VARL("res")),
-				SET_C_ADD_16(VARL("op1"), VARL("op2_c")),
-				SET_N(VARL("res"))));
+	if (bitmask(reg, 0x8)) { ///< (Rwn, [Rwi]) and (Rwn, [Rwi+])
+		CHECK_STATE;
+		return SEQ4(
+			SETL("op1", VARG(dst)),
+			load_op2_orwi(state, reg, 16),
+			add_with_carry(),
+			post_increment_orwi(SETG(dst, VARL("res")), reg, 16));
 	}
 
-	return SEQ6(
+	return SEQ4(
 		SETL("op1", VARG(dst)),
-		SETL("carry_in", VARG("c")),
-		SETL("op2_c", ADD(U16(reg & 0x7), BOOL_TO_BV(VARL("carry_in"), 16))),
-		SETL("res", ADD(VARL("op1"), VARL("op2_c"))),
-		SETG(dst, VARL("res")),
-		SEQ5(
-			SET_E(U16(reg & 0x7)),
-			SET_Z_CARRY(VARL("res"), VARG("z")),
-			SET_V_ADD_16(VARL("op1"), VARL("op2_c"), VARL("res")),
-			SET_C_ADD_16(VARL("op1"), VARL("op2_c")),
-			SET_N(VARL("res"))));
+		SETL("op2", U16(reg & 0x7)),
+		add_with_carry(),
+		SETG(dst, VARL("res")));
 }
 
-static RzILOpEffect *c166_il_sub_rwn_x(const ut8 *buf) {
+static RzILOpEffect *c166_il_sub_rwn_x(const RzAnalysis *analysis, const ut8 *buf) {
 	const ut8 reg = L_NIB(buf[1]);
 	const char *src = c166_global_registers[H_NIB(buf[1])];
-	const char *op2 = c166_global_registers[reg & 0x3];
-	if (bitmask(reg, 0xC)) { ///< n:11ii - SUB Rwn, [Rwi+]
-		return SEQ7(SETL("op1", VARG(src)),
-			SETL("addr", UNSIGNED(32, VARG(op2))),
-			SETL("op2", LOADW(16, VARL("addr"))),
+	if (bitmask(reg, 0x8)) { ///< (Rwn, [Rwi]) and (Rwn, [Rwi+])
+		CHECK_STATE;
+		return SEQ5(SETL("op1", VARG(src)),
+			load_op2_orwi(state, reg, 16),
 			SETL("res", SUB(VARL("op1"), VARL("op2"))),
-			SETG(src, VARL("res")),
-			SETG(op2, ADD(UNSIGNED(16, VARL("addr")), U16(2))),
-			SEQ5(
-				SET_E(VARL("op2")),
-				SET_Z(VARL("res")),
-				SETG("c", ULT(VARL("op1"), VARL("op2"))),
-				SET_V_SUB_16(VARL("op1"), VARL("op2"), VARL("res")),
-				SET_N(VARL("res"))));
-	}
-	if (bitmask(reg, 0x8)) { ///< n:10ii - SUB Rwn, [Rwi]
-		return SEQ6(SETL("op1", VARG(src)),
-			SETL("addr", UNSIGNED(32, VARG(op2))),
-			SETL("op2", LOADW(16, VARL("addr"))),
-			SETL("res", SUB(VARL("op1"), VARL("op2"))),
-			SETG(src, VARL("res")),
+			post_increment_orwi(SETG(src, VARL("res")), reg, 16),
 			SEQ5(
 				SET_E(VARL("op2")),
 				SET_Z(VARL("res")),
@@ -821,38 +838,11 @@ static RzILOpEffect *c166_il_sub_rwn_x(const ut8 *buf) {
 
 static RzILOpEffect *c166_il_movb_orwm_rbn(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
-	const ut8 n = H_NIB(buf[1]);
-	const ut8 m = L_NIB(buf[1]);
-	const char *src = c166_get_word_reg_name(n);
-	const ut8 reg_offset = c166_get_byte_offset(n);
-	if (state->ext.esfr && state->ext.mode == C166_EXT_MODE_REG) {
-		const char *dst = c166_rw[m];
-		return SEQ6(SETL("addr", UNSIGNED(32, VARG(dst))),
-			SETL("val", VARG(src)),
-			SETL("reg_offset", U8(reg_offset)),
-			SETL("val",
-				ITE(NON_ZERO(VARL("reg_offset")),
-					SHIFTR0(VARL("val"), VARL("reg_offset")),
-					VARL("val"))),
-			STORE(VARL("addr"), UNSIGNED(8, VARL("val"))),
-			SEQ3(
-				SET_E8(UNSIGNED(8, VARL("val"))),
-				SET_Z(UNSIGNED(8, VARL("val"))),
-				SET_N8(VARL("val"))));
-	}
-	const char *dst = c166_global_registers[m];
-	return SEQ6(SETL("addr", UNSIGNED(32, VARG(dst))),
-		SETL("val", VARG(src)),
-		SETL("reg_offset", U8(reg_offset)),
-		SETL("val",
-			ITE(NON_ZERO(VARL("reg_offset")),
-				LOGAND(VARL("val"), U16(0xFF)),
-				VARL("val"))),
-		STORE(VARL("addr"), UNSIGNED(8, VARL("val"))),
-		SEQ3(
-			SET_E8(UNSIGNED(8, VARL("val"))),
-			SET_Z(UNSIGNED(8, VARL("val"))),
-			SET_N8(VARL("val"))));
+	return SEQ4(
+		SETL("val", read_rb(H_NIB(buf[1]))),
+		set_indirect_addr(state, VARG(c166_rw[L_NIB(buf[1])])),
+		STORE(VARL("addr"), VARL("val")),
+		FLAGS_MOVB(VARL("val")));
 }
 
 static RzILOpEffect *c166_il_movbz_rwn_rbm(const ut8 *buf) {
@@ -932,30 +922,12 @@ static RzILOpEffect *c166_il_add_rwn_x(const RzAnalysis *analysis, const ut8 *bu
 	const ut8 n = H_NIB(buf[1]);
 	const char *dst = c166_global_registers[n];
 
-	if (bitmask(reg, 0xC)) { ///< 0b1100  (Rwn, [Rwi+])
-		const ut8 ii = reg & 0x3;
-		const char *src = c166_global_registers[ii];
-		return SEQ7(SETL("op1", VARG(dst)),
-			SETL("addr", UNSIGNED(32, VARG(src))),
-			SETL("op2", LOADW(16, VARL("addr"))),
+	if (bitmask(reg, 0x8)) { ///< (Rwn, [Rwi]) and (Rwn, [Rwi+])
+		CHECK_STATE;
+		return SEQ5(SETL("op1", VARG(dst)),
+			load_op2_orwi(state, reg, 16),
 			SETL("res", ADD(VARL("op1"), VARL("op2"))),
-			SETG(dst, VARL("res")),
-			SETG(src, ADD(UNSIGNED(16, VARL("addr")), U16(2))),
-			SEQ5(
-				SET_E(VARL("op2")),
-				SET_Z(VARL("res")),
-				SET_C_ADD_16(VARL("op1"), VARL("op2")),
-				SET_V_ADD_16(VARL("op1"), VARL("op2"), VARL("res")),
-				SET_N(VARL("res"))));
-	}
-	if (bitmask(reg, 0x8)) { ///< 0b1000  (Rwn, [Rwi])
-		const ut8 ii = reg & 0x3;
-		const char *src = c166_global_registers[ii];
-		return SEQ6(SETL("op1", VARG(dst)),
-			SETL("addr", UNSIGNED(32, VARG(src))),
-			SETL("op2", LOADW(16, VARL("addr"))),
-			SETL("res", ADD(VARL("op1"), VARL("op2"))),
-			SETG(dst, VARL("res")),
+			post_increment_orwi(SETG(dst, VARL("res")), reg, 16),
 			SEQ5(
 				SET_E(VARL("op2")),
 				SET_Z(VARL("res")),
@@ -976,34 +948,15 @@ static RzILOpEffect *c166_il_add_rwn_x(const RzAnalysis *analysis, const ut8 *bu
 			SET_N(VARL("res"))));
 }
 
-static RzILOpEffect *c166_il_addb_rbn_x(const ut8 *buf) {
+static RzILOpEffect *c166_il_addb_rbn_x(const RzAnalysis *analysis, const ut8 *buf) {
 	const ut8 reg = L_NIB(buf[1]);
 	const ut8 n = H_NIB(buf[1]);
-	const char *dst = c166_get_word_reg_name(n);
-	if (bitmask(reg, 0xC)) { ///< 0b1100  (Rbn, [Rwi+])
-		const ut8 ii = reg & 0x3;
-		const char *src = c166_global_registers[ii];
-		return SEQ7(SETL("op1", VARG(dst)),
-			SETL("addr", UNSIGNED(32, VARG(src))),
-			SETL("op2", LOADW(16, VARL("addr"))),
+	if (bitmask(reg, 0x8)) { ///< (Rbn, [Rwi]) and (Rbn, [Rwi+])
+		CHECK_STATE;
+		return SEQ5(SETL("op1", read_rb(n)),
+			load_op2_orwi(state, reg, 8),
 			SETL("res", ADD(VARL("op1"), VARL("op2"))),
-			WRITE_RL(dst, VARL("res")),
-			SETG(src, ADD(UNSIGNED(16, VARL("addr")), U16(2))),
-			SEQ5(
-				SET_E8(VARL("op2")),
-				SET_Z(VARL("res")),
-				SET_C_ADD_8(VARL("op1"), VARL("op2")),
-				SET_V_ADD_8(VARL("op1"), VARL("op2"), VARL("res")),
-				SET_N8(VARL("res"))));
-	}
-	if (bitmask(reg, 0x8)) { ///< 0b1000  (Rbn, [Rwi])
-		const ut8 ii = reg & 0x3;
-		const char *src = c166_global_registers[ii];
-		return SEQ6(SETL("op1", VARG(dst)),
-			SETL("addr", UNSIGNED(32, VARG(src))),
-			SETL("op2", LOADW(16, VARL("addr"))),
-			SETL("res", ADD(VARL("op1"), VARL("op2"))),
-			WRITE_RL(dst, VARL("res")),
+			post_increment_orwi(write_rb(n, VARL("res")), reg, 8),
 			SEQ5(
 				SET_E8(VARL("op2")),
 				SET_Z(VARL("res")),
@@ -1014,9 +967,9 @@ static RzILOpEffect *c166_il_addb_rbn_x(const ut8 *buf) {
 
 	///< 0b0111  (Rbn, #data3)
 	return SEQ4(
-		SETL("op1", READ_RL8(VARG(dst))),
+		SETL("op1", read_rb(n)),
 		SETL("res", ADD(VARL("op1"), U8(reg & 0x7))),
-		WRITE_RB(dst, false, UNSIGNED(16, VARL("res"))),
+		write_rb(n, VARL("res")),
 		SEQ5(
 			SET_E8(U8(reg & 0x7)),
 			SET_Z(VARL("res")),
@@ -1042,33 +995,27 @@ static RzILOpEffect *c166_il_add_reg_data16(const RzAnalysis *analysis, const ut
 			SET_V_ADD_16(VARL("op1"), VARL("op2"), VARL("res")),
 			SET_N(VARL("res")));
 	}
-	CHECK_STATE;
-	const ut16 addr = state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
-	(void)addr;
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *c166_il_addc_reg_data16(const ut8 *buf) {
+static RzILOpEffect *c166_il_addc_reg_data16(const RzAnalysis *analysis, const ut8 *buf) {
+	CHECK_STATE;
 	const ut8 reg = buf[1];
-	const ut16 data = rz_read_at_le16(buf, 2);
-	const char *dst = c166_global_registers[L_NIB(reg)];
-	if (IS_GPR(reg)) {
-		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
-		NOT_IMPLEMENTED;
-	}
-	return SEQ7(
-		SETL("op1", VARG(dst)),
-		SETL("op2", U16(data)),
-		SETL("carry_in", BOOL_TO_BV(VARG("c"), 32)),
-		SETL("sum", ADD(ADD(UNSIGNED(32, VARL("op1")), UNSIGNED(32, VARL("op2"))), VARL("carry_in"))),
-		SETL("res", UNSIGNED(16, VARL("sum"))),
-		SETG(dst, VARL("res")),
-		SEQ5(
-			SET_E(VARL("op2")),
-			SET_Z_CARRY(VARL("res"), VARG("z")),
-			SET_V_ADD_16(VARL("op1"), VARL("op2"), VARL("res")),
-			SET_C_ADD_16(ADD(VARL("op1"), VARL("carry_in")), VARL("op2")),
-			SET_N(VARL("res"))));
+	const ut16 addr = reg_addr(state, reg);
+	// Short ‘reg’ addresses from F0 to FF always specify GPRs.
+	const char *gpr = IS_GPR(reg) ? c166_rw[L_NIB(reg)] : NULL;
+	return SEQ4(
+		SETL("op1", gpr ? VARG(gpr) : read_sfr(addr)),
+		SETL("op2", U16(rz_read_at_le16(buf, 2))),
+		add_with_carry(),
+		gpr ? SETG(gpr, VARL("res")) : write_sfr(addr, VARL("res")));
+}
+
+/**
+ * \brief Address of the 16 bit \p ip in the segment of the instruction \p op.
+ */
+static RzILOpBitVector *near_target(const RzAnalysisOp *op, RZ_OWN RzILOpBitVector *ip) {
+	return LOGOR(U32((ut32)op->addr & 0xFF0000), UNSIGNED(32, ip));
 }
 
 /*
@@ -1098,33 +1045,20 @@ static RzILOpEffect *c166_il_rets(void) {
  *	(op1) ← (tmp)
  *
  */
-static RzILOpEffect *c166_il_retp(RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static RzILOpEffect *c166_il_retp(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
 	const ut8 reg = buf[1];
 	if (IS_GPR(reg)) {
 		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
 		NOT_IMPLEMENTED;
 	}
 	CHECK_STATE;
-	const ut16 op1 = state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
-
-	const char *resolved = resolve_mmio(analysis, op1);
-	if (!resolved) {
-		return SEQ7(SETL("SP", VARG("SP")),
-			SETL("ip", SP_GET_VAL16),
-			SETL("SP", SP_INC),
-			STOREW(U32(op1), SP_GET_VAL16),
-			SETL("SP", SP_INC),
-			SETG("SP", VARL("SP")),
-			JMP(UNSIGNED(32, VARL("ip"))));
-	}
-
 	return SEQ7(SETL("SP", VARG("SP")),
 		SETL("ip", SP_GET_VAL16),
 		SETL("SP", SP_INC),
-		SETG(resolved, SP_GET_VAL16),
-		SETL("SP", SP_INC),
-		SETG("SP", VARL("SP")),
-		JMP(UNSIGNED(32, VARL("ip"))));
+		SETL("tmp", SP_GET_VAL16),
+		SETG("SP", SP_INC),
+		write_sfr_after_flags(reg_addr(state, reg), FLAGS_MOV(VARL("tmp")), VARL("tmp")),
+		JMP(near_target(op, VARL("ip"))));
 }
 
 /*
@@ -1147,7 +1081,7 @@ static RzILOpEffect *c166_il_reti(void) {
 				SETG("CSP", SP_GET_VAL8),
 				SETL("SP", SP_INC)),
 			NOP()),
-		SETG("PSW", SP_GET_VAL16),
+		write_psw(SP_GET_VAL16),
 		SETL("SP", SP_INC),
 		SETG("SP", VARL("SP")),
 		JMP(SEGMENTED_ADDR(VARG("CSP"), VARL("addr"))));
@@ -1158,11 +1092,11 @@ static RzILOpEffect *c166_il_reti(void) {
  *	(SP) ← (SP) + 2
  *
  */
-static RzILOpEffect *c166_il_ret(void) {
+static RzILOpEffect *c166_il_ret(const RzAnalysisOp *op) {
 	return SEQ4(SETL("SP", VARG("SP")),
 		SETL("ip", SP_GET_VAL16),
 		SETG("SP", SP_INC),
-		JMP(UNSIGNED(32, VARL("ip"))));
+		JMP(near_target(op, VARL("ip"))));
 }
 
 static RzILOpEffect *c166_il_or_rwn_rwm(const ut8 *buf) {
@@ -1183,186 +1117,119 @@ static RzILOpEffect *c166_il_or_rwn_rwm(const ut8 *buf) {
 			SET_N(VARL("res"))));
 }
 
-static RzILOpEffect *c166_il_push_reg(RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
-	const ut8 reg = buf[1];
-	if (IS_GPR(reg)) {
-		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
-		return SEQ6(
-			SETL("reg_val", VARG(c166_rw[L_NIB(reg)])),
-			SETL("SP", VARG("SP")),
-			SETL("SP", SP_DEC),
-			SETG("SP", VARL("SP")),
-			SETL("addr", UNSIGNED(32, VARL("SP"))),
-			STOREW(VARL("addr"), VARL("reg_val")));
-	}
+static RzILOpEffect *c166_il_push_reg(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
-	const ut16 addr = state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
-
-	const char *resolved = resolve_mmio(analysis, addr);
-	if (!resolved) {
+	const ut8 reg = buf[1];
+	const ut16 addr = reg_addr(state, reg);
+	if (!IS_GPR(reg) && !find_sfr_var(addr)) {
 		NOT_IMPLEMENTED;
 	}
-	return SEQ6(
-		SETL("reg_val", VARG(resolved)),
+	return SEQ7(
+		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
+		SETL("reg_val", IS_GPR(reg) ? VARG(c166_rw[L_NIB(reg)]) : read_sfr(addr)),
 		SETL("SP", VARG("SP")),
 		SETL("SP", SP_DEC),
 		SETG("SP", VARL("SP")),
 		SETL("addr", UNSIGNED(32, VARL("SP"))),
-		STOREW(VARL("addr"), VARL("reg_val")));
+		STOREW(VARL("addr"), VARL("reg_val")),
+		FLAGS_MOV(VARL("reg_val")));
 }
 
-static RzILOpEffect *c166_il_pop_reg(RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static RzILOpEffect *c166_il_pop_reg(const RzAnalysis *analysis, const ut8 *buf) {
+	CHECK_STATE;
 	const ut8 reg = buf[1];
+	const ut16 addr = reg_addr(state, reg);
+	RzILOpEffect *flags = FLAGS_MOV(VARL("tmp"));
+	RzILOpEffect *write;
 	if (IS_GPR(reg)) {
 		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
-		return SEQ4(SETL("SP", VARG("SP")),
-			SETL("tmp", SP_GET_VAL16),
-			SETG("SP", SP_INC),
-			SETG(c166_rw[L_NIB(reg)], VARL("tmp")));
-	}
-	CHECK_STATE;
-	const ut16 addr = state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
-
-	const char *resolved = resolve_mmio(analysis, addr);
-	if (!resolved) {
+		write = SEQ2(SETG(c166_rw[L_NIB(reg)], VARL("tmp")), flags);
+	} else if (find_sfr_var(addr)) {
+		write = write_sfr_after_flags(addr, flags, VARL("tmp"));
+	} else {
+		rz_il_op_effect_free(flags);
 		NOT_IMPLEMENTED;
 	}
 	return SEQ4(SETL("SP", VARG("SP")),
 		SETL("tmp", SP_GET_VAL16),
 		SETG("SP", SP_INC),
-		SETG(resolved, VARL("tmp")));
+		write);
 }
 
 static RzILOpEffect *c166_il_mov_orwm_rwn(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
-	const ut8 n = H_NIB(buf[1]);
-	const ut8 m = L_NIB(buf[1]);
-	const char *src = c166_global_registers[n];
-	if (state->ext.esfr && state->ext.mode == C166_EXT_MODE_REG) {
-		const char *dst = c166_rw[m];
-		return SEQ4(
-			SETL("addr", UNSIGNED(32, VARG(dst))),
-			SETL("val", VARG(src)),
-			STOREW(VARL("addr"), VARL("val")),
-			SEQ3(
-				SET_E(VARL("val")),
-				SET_Z(VARL("val")),
-				SET_N(VARL("val"))));
-	}
-	const char *dst = c166_global_registers[m];
-	return SEQ4(SETL("addr", UNSIGNED(32, VARG(dst))),
-		SETL("val", VARG(src)),
+	return SEQ4(
+		SETL("val", VARG(c166_rw[H_NIB(buf[1])])),
+		set_indirect_addr(state, VARG(c166_rw[L_NIB(buf[1])])),
 		STOREW(VARL("addr"), VARL("val")),
-		SEQ3(
-			SET_E(VARL("val")),
-			SET_Z(VARL("val")),
-			SET_N(VARL("val"))));
+		FLAGS_MOV(VARL("val")));
 }
 
 static RzILOpEffect *c166_il_movb_rbn_rbm(void) {
 	NOT_IMPLEMENTED;
 }
 
-static RzILOpEffect *c166_il_mov_mem_reg(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static RzILOpEffect *c166_il_mov_mem_reg(const RzAnalysis *analysis, const ut8 *buf) {
+	CHECK_STATE;
 	const ut8 reg = buf[1];
 	const ut16 mem = rz_read_at_le16(buf, 2);
-
-	if (IS_GPR(L_NIB(reg))) {
-		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
-		NOT_IMPLEMENTED;
-	}
-	CHECK_STATE;
 	if (state->ext.mode == C166_EXT_MODE_SEG) {
 		NOT_IMPLEMENTED;
 	}
-	const char *src = c166_global_registers[L_NIB(reg)];
-	const ut16 DPP_addr = SFR_ADDR(((mem >> 14) & 0x3));
 	return SEQ5(
-		SETL("src", VARG(src)),
+		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
+		SETL("src", IS_GPR(reg) ? VARG(c166_rw[L_NIB(reg)]) : read_sfr(reg_addr(state, reg))),
 		SET_E(VARL("src")),
 		SET_Z(VARL("src")),
 		SET_N(VARL("src")),
-		STOREW(calc_DPP_mem(state, DPP_addr, mem), VARL("src")));
+		STOREW(mem_addr(state, mem), VARL("src")));
 }
 
-static RzILOpEffect *c166_il_movb_reg_mem(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static RzILOpEffect *c166_il_movb_reg_mem(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
 	const ut8 reg = buf[1];
 	const ut16 mem = rz_read_at_le16(buf, 2);
-
-	const st32 i = (mem >> 14) & 0x3;
-	const ut16 DPP_addr = SFR_ADDR(i);
-
-	if (IS_GPR(reg)) {
-		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
-		const char *dst = c166_get_word_reg_name(L_NIB(reg));
-		const bool hi_low = L_NIB(reg) & 1;
-
-		return SEQ4(SETL("dpp_val", calc_DPP_mem(state, DPP_addr, mem)),
-			SETL("val", LOADW(8, UNSIGNED(32, VARL("dpp_val")))),
-			WRITE_RB(dst, hi_low, UNSIGNED(16, VARL("val"))),
-			SEQ3(
-				SET_E8(VARL("val")),
-				SET_Z(VARL("val")),
-				SET_N8(VARL("val"))));
+	if (!IS_GPR(reg)) {
+		NOT_IMPLEMENTED;
 	}
-	const ut16 reg_addr = state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
-	(void)reg_addr;
-	NOT_IMPLEMENTED;
+	// Short ‘reg’ addresses from F0 to FF always specify GPRs.
+	return SEQ4(SETL("dpp_val", mem_addr(state, mem)),
+		SETL("val", LOADW(8, UNSIGNED(32, VARL("dpp_val")))),
+		write_rb(L_NIB(reg), VARL("val")),
+		FLAGS_MOVB(VARL("val")));
 }
 
-static RzILOpEffect *c166_il_add_reg_mem(const RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static RzILOpEffect *c166_il_add_reg_mem(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
 	const ut8 reg = buf[1];
 	const ut16 mem = rz_read_at_le16(buf, 2);
-
-	const st32 i = (mem >> 14) & 0x3;
-	const ut16 DPP_addr = SFR_ADDR(i);
-	if (IS_GPR(reg)) {
-		// Short ‘reg’ addresses from F0 to FF always specify GPRs.
-		const char *dst = c166_rw[L_NIB(reg)];
-		return SEQ6(
-			SETL("addr", calc_DPP_mem(state, DPP_addr, mem)),
-			SETL("op2", LOADW(16, VARL("addr"))),
-			SETL("op1", VARG(dst)),
-			SETL("res", ADD(VARL("op1"), VARL("op2"))),
-			SETG(dst, VARL("res")),
-			SEQ5(
-				SET_E(VARL("op2")),
-				SET_Z(VARL("res")),
-				SET_V_ADD_16(VARL("op1"), VARL("op2"), VARL("res")),
-				SET_C_ADD_16(VARL("op1"), VARL("op2")),
-				SET_N(VARL("res"))));
+	if (!IS_GPR(reg)) {
+		NOT_IMPLEMENTED;
 	}
-	const ut16 reg_addr = state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
-	(void)reg_addr;
-	NOT_IMPLEMENTED;
+	// Short ‘reg’ addresses from F0 to FF always specify GPRs.
+	const char *dst = c166_rw[L_NIB(reg)];
+	return SEQ6(
+		SETL("addr", mem_addr(state, mem)),
+		SETL("op2", LOADW(16, VARL("addr"))),
+		SETL("op1", VARG(dst)),
+		SETL("res", ADD(VARL("op1"), VARL("op2"))),
+		SETG(dst, VARL("res")),
+		SEQ5(
+			SET_E(VARL("op2")),
+			SET_Z(VARL("res")),
+			SET_V_ADD_16(VARL("op1"), VARL("op2"), VARL("res")),
+			SET_C_ADD_16(VARL("op1"), VARL("op2")),
+			SET_N(VARL("res"))));
 }
 
 static RzILOpEffect *c166_il_movb_orwm_data16_rbn(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
-	const ut16 mem = rz_read_at_le16(buf, 2);
-	const ut8 n = H_NIB(buf[1]);
-	const ut8 m = L_NIB(buf[1]);
-	const char *src_reg = c166_get_word_reg_name(n);
-
-	if (state->ext.mode == C166_EXT_MODE_PAGE) {
-		return SEQ7(
-			SETL("val", UNSIGNED(8, READ_RL(VARG(src_reg)))),
-			SETL("addr", calc_DPP_mem(state, SFR_ADDR(((mem >> 14) & 0x3)), mem)),
-			SETL("addr", ADD(VARL("addr"), UNSIGNED(32, VARG(c166_rw[m])))),
-			STORE(VARL("addr"), VARL("val")),
-			SET_E8(VARL("val")),
-			SET_Z(VARL("val")),
-			SET_N8(VARL("val")));
-	}
-	return SEQ6(
-		SETL("val", UNSIGNED(8, READ_RL(VARG(src_reg)))),
-		SETL("addr", ADD(UNSIGNED(32, VARG(c166_rw[m])), UNSIGNED(32, U16(mem)))),
+	const ut16 data16 = rz_read_at_le16(buf, 2);
+	return SEQ4(
+		SETL("val", read_rb(H_NIB(buf[1]))),
+		set_indirect_addr(state, ADD(VARG(c166_rw[L_NIB(buf[1])]), U16(data16))),
 		STORE(VARL("addr"), VARL("val")),
-		SET_E8(VARL("val")),
-		SET_Z(VARL("val")),
-		SET_N8(VARL("val")));
+		FLAGS_MOVB(VARL("val")));
 }
 
 static RzILOpEffect *c166_il_mov_rwn_rwm(const ut8 *buf) {
@@ -1379,35 +1246,14 @@ static RzILOpEffect *c166_il_mov_rwn_rwm(const ut8 *buf) {
 
 static RzILOpEffect *c166_il_mov_rwn_orwmp(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
-	const ut8 reg = buf[1];
-	const char *src = c166_global_registers[L_NIB(reg)];
-	const char *dst = c166_global_registers[H_NIB(reg)];
-	if (state->ext.esfr && state->ext.mode == C166_EXT_MODE_REG) {
-		const char *ext_reg_name = c166_global_registers[state->ext.value];
-		return SEQ8(SETL("seg", UNSIGNED(32, VARG(ext_reg_name))),
-			SETL("seg", SHIFTL0(VARL("seg"), U16(16))),
-			SETL("src_op", VARG(src)),
-			SETL("addr", LOGOR(VARL("seg"), UNSIGNED(32, VARL("src_op")))),
-			SETL("load", LOADW(16, VARL("addr"))),
-			SETG(dst, UNSIGNED(16, VARL("load"))),
-			SETG(src, ADD(VARL("src_op"), U16(2))),
-			SEQ3(
-				SET_E(VARL("load")),
-				SET_Z(VARL("load")),
-				SET_N(VARL("load"))));
-	}
-
-	return SEQ7(
-		SETL("val", VARG(c166_global_registers[L_NIB(reg)])),
-		SETL("addr", UNSIGNED(32, VARG(src))),
-		SETL("src_op", LOADW(16, VARL("addr"))),
-		SETG(dst, UNSIGNED(16, VARL("src_op"))),
-		SETL("add", ADD(VARL("val"), U16(2))),
-		SETG(src, VARL("add")),
-		SEQ3(
-			SET_E(VARL("src_op")),
-			SET_Z(VARL("src_op")),
-			SET_N(VARL("src_op"))));
+	const char *src = c166_rw[L_NIB(buf[1])];
+	const char *dst = c166_rw[H_NIB(buf[1])];
+	return SEQ5(
+		set_indirect_addr(state, VARG(src)),
+		SETL("load", LOADW(16, VARL("addr"))),
+		SETG(dst, VARL("load")),
+		SETG(src, ADD(VARL("offset"), U16(2))),
+		FLAGS_MOV(VARL("load")));
 }
 
 static RzILOpEffect *c166_il_mov_rwn_data4(const ut8 *buf) {
@@ -1421,77 +1267,32 @@ static RzILOpEffect *c166_il_mov_rwn_data4(const ut8 *buf) {
 			SET_N(VARL("val"))));
 }
 
-static RzILOpEffect *c166_il_mov_reg_data16(RzAnalysis *analysis, const ut8 *buf, const RzAnalysisOp *op) {
+static RzILOpEffect *c166_il_mov_reg_data16(const RzAnalysis *analysis, const ut8 *buf) {
+	CHECK_STATE;
 	const ut16 data = rz_read_at_le16(buf, 2);
 	const ut8 reg = buf[1];
-	CHECK_STATE;
-	RzILOpEffect *flags = SEQ3(
-		SET_E(U16(data)),
-		SET_Z(U16(data)),
-		SET_N(U16(data)));
-
+	RzILOpEffect *flags = FLAGS_MOV(U16(data));
 	if (IS_GPR(reg)) {
-		return SEQ2(SETG(c166_global_registers[L_NIB(reg)], U16(data)), flags);
+		return SEQ2(SETG(c166_rw[L_NIB(reg)], U16(data)), flags);
 	}
-	const ut16 addr = state->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
-	switch (addr) {
-	case 0xfe14: ///< "STKOV"
-		return SEQ2(SETG("r2", U16(data)), flags);
-	case 0xfe16: ///< "STKUN"
-		return SEQ2(SETG("r3", U16(data)), flags);
-	case 0xfe10: ///< "CP"
-		return SEQ2(SETG("r0", U16(data)), flags);
-	case 0xfe00: ///< "DPP0"
-		return SEQ2(SETG("DPP0", UN(10, data)), flags);
-	case 0xfe02: ///< "DPP1"
-		return SEQ2(SETG("DPP1", UN(10, data)), flags);
-	case 0xfe04: ///< "DPP2"
-		return SEQ2(SETG("DPP2", UN(10, data)), flags);
-	case 0xfe06: ///< "DPP3"
-		return SEQ2(SETG("DPP3", UN(10, data)), flags);
-	case 0xff10: ///< "PSW"
-		rz_il_op_effect_free(flags);
-		return SETG("PSW", UN(16, data));
-	case 0xfe18: ///< "CPUCON1"
-		return SEQ2(SETG("r4", U16(data)), flags);
-	case 0xfe1a: ///< "CPUCON2"
-		return SEQ2(SETG("r5", U16(data)), flags);
-	case 0xfe1c: ///< "CPUCON3"
-		return SEQ2(SETG("r6", U16(data)), flags);
-	case 0xfe1e: ///< "CPUCON4"
-		return SEQ2(SETG("r7", U16(data)), flags);
-	default:
-		break;
+	const ut16 addr = reg_addr(state, reg);
+	if (addr == C166_ADDR_PSW) {
+		return write_sfr_after_flags(addr, flags, U16(data));
 	}
-
-	const char *resolved = resolve_mmio(analysis, addr);
-	if (resolved) {
-		RZ_LOG_DEBUG("RESOLVED: `%s`\n", resolved);
-		return SEQ2(SETG(resolved, U16(data)), flags);
-	}
-	RZ_LOG_DEBUG("[0x%06" PFMT64x "] [%d] `%s`, 0x%04x\n",
-		op->addr,
-		L_NIB(reg),
-		c166_global_registers[L_NIB(reg)],
-		data);
-	// Fallback for unbound SFR
-	return SEQ2(STOREW(U32(addr), U16(data)), flags);
+	return SEQ2(write_sfr(addr, U16(data)), flags);
 }
 
 static RzILOpEffect *c166_il_movb_rbn_data4(const RzAnalysis *analysis, const ut8 *buf) {
 	CHECK_STATE;
 	const ut8 data4 = H_NIB(buf[1]);
 	const ut8 n = L_NIB(buf[1]);
-	if (state->ext.esfr && state->ext.mode == C166_EXT_MODE_REG) {
+	if (is_ext_reg_mode(state)) {
 		NOT_IMPLEMENTED;
 	}
 	const char *dst = c166_get_word_reg_name(n);
 	return SEQ3(SETL("val", U16(data4)),
-		WRITE_RL(dst, VARL("val")),
-		SEQ3(
-			SET_E(VARL("val")),
-			SET_Z(VARL("val")),
-			SET_N(VARL("val"))));
+		c166_get_byte_offset(n) ? WRITE_RB(dst, true, VARL("val")) : WRITE_RL(dst, VARL("val")),
+		FLAGS_MOV(VARL("val")));
 }
 
 static RzILOpEffect *c166_il_mov_rwn_orwm_data16(void) {
@@ -1691,7 +1492,7 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_add_rwn_x(analysis, buf, op);
 		break;
 	case C166_ADDB_Rbn_x:
-		op->il_op = c166_il_addb_rbn_x(buf);
+		op->il_op = c166_il_addb_rbn_x(analysis, buf);
 		break;
 	case C166_BFLDL_bitoff_x:
 		op->il_op = c166_il_bfldhl_bitoff_x(analysis, buf, false);
@@ -1754,16 +1555,16 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_addc_rwn_x(analysis, buf, op);
 		break;
 	case C166_ADDC_reg_data16:
-		op->il_op = c166_il_addc_reg_data16(buf);
+		op->il_op = c166_il_addc_reg_data16(analysis, buf);
 		break;
 	case C166_ADD_reg_mem:
-		op->il_op = c166_il_add_reg_mem(analysis, buf, op);
+		op->il_op = c166_il_add_reg_mem(analysis, buf);
 		break;
 	case C166_BFLDH_bitoff_x:
 		op->il_op = c166_il_bfldhl_bitoff_x(analysis, buf, true);
 		break;
 	case C166_SUB_Rwn_x:
-		op->il_op = c166_il_sub_rwn_x(buf);
+		op->il_op = c166_il_sub_rwn_x(analysis, buf);
 		break;
 	case C166_BMOVN_bitaddr_bitaddr:
 		op->il_op = c166_il_bmovn_bitaddr_bitaddr();
@@ -1772,19 +1573,19 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_cmp_rwn_rwm();
 		break;
 	case C166_CMPB_Rbn_Rbm:
-		op->il_op = c166_il_cmpb_rbn_rbm(analysis, buf, op);
+		op->il_op = c166_il_cmpb_rbn_rbm(buf);
 		break;
 	case C166_CMPB_reg_data8:
-		op->il_op = c166_il_cmpb_reg_data8(buf);
+		op->il_op = c166_il_cmpb_reg_data8(analysis, buf);
 		break;
 	case C166_CMP_Rwn_x:
 		op->il_op = c166_il_cmp_rwn_x();
 		break;
 	case C166_CMP_reg_mem:
-		op->il_op = c166_il_cmp_reg_mem(analysis, buf, op);
+		op->il_op = c166_il_cmp_reg_mem(analysis, buf);
 		break;
 	case C166_CMPB_Rbn_x:
-		op->il_op = c166_il_cmpb_rbn_x(analysis, buf, op);
+		op->il_op = c166_il_cmpb_rbn_x(buf);
 		break;
 	case C166_DIV_Rwn:
 		op->il_op = c166_il_div_rwn();
@@ -1814,7 +1615,7 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_or_rwn_rwm(buf);
 		break;
 	case C166_OR_reg_data16:
-		op->il_op = c166_il_or_reg_data16(analysis, buf);
+		op->il_op = c166_il_or_reg_data16(buf);
 		break;
 	case C166_OR_Rwn_x:
 		op->il_op = c166_il_or_rwn_x();
@@ -1838,10 +1639,10 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_jnb_bitaddr_rel(analysis, buf, op);
 		break;
 	case C166_MOV_Rwn_oRwm:
-		op->il_op = c166_il_mov_rwn_orwm(analysis, buf, op);
+		op->il_op = c166_il_mov_rwn_orwm(analysis, buf);
 		break;
 	case C166_MOVB_Rbn_oRwm:
-		op->il_op = c166_il_movb_rbn_oRwm(analysis, buf, op);
+		op->il_op = c166_il_movb_rbn_oRwm(analysis, buf);
 		break;
 	case C166_JBC_bitaddr_rel:
 		op->il_op = c166_il_jbc_bitaddr_rel(analysis, buf, op);
@@ -1885,10 +1686,10 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_movb_orwm_data16_rbn(analysis, buf);
 		break;
 	case C166_MOV_reg_data16:
-		op->il_op = c166_il_mov_reg_data16(analysis, buf, op);
+		op->il_op = c166_il_mov_reg_data16(analysis, buf);
 		break;
 	case C166_RET:
-		op->il_op = c166_il_ret();
+		op->il_op = c166_il_ret(op);
 		break;
 	case C166_RETS:
 		op->il_op = c166_il_rets();
@@ -1900,7 +1701,7 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_reti();
 		break;
 	case C166_PUSH_reg:
-		op->il_op = c166_il_push_reg(analysis, buf, op);
+		op->il_op = c166_il_push_reg(analysis, buf);
 		break;
 	case C166_MOV_Rwn_Rwm:
 		op->il_op = c166_il_mov_rwn_rwm(buf);
@@ -1912,10 +1713,10 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_movb_rbn_orwm_data16(analysis, buf);
 		break;
 	case C166_MOV_mem_reg:
-		op->il_op = c166_il_mov_mem_reg(analysis, buf, op);
+		op->il_op = c166_il_mov_mem_reg(analysis, buf);
 		break;
 	case C166_MOVB_reg_mem:
-		op->il_op = c166_il_movb_reg_mem(analysis, buf, op);
+		op->il_op = c166_il_movb_reg_mem(analysis, buf);
 		break;
 	case C166_JMPS_seg_caddr:
 		op->il_op = c166_il_jmps_seg_caddr(buf);
@@ -1937,7 +1738,7 @@ RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 
 		op->il_op = c166_il_lifted_nop();
 		break;
 	case C166_POP_reg:
-		op->il_op = c166_il_pop_reg(analysis, buf, op);
+		op->il_op = c166_il_pop_reg(analysis, buf);
 		break;
 	case C166_NOP:
 		op->il_op = NOP();

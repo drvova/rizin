@@ -57,8 +57,11 @@ const char *conds(ut8 cc) {
 	return conds_names[cc << 1];
 }
 
-const char *conds_extended(ut8 cc) {
-	return conds_names[cc];
+/**
+ * \brief Name of the 5 bit condition code of JMPA and CALLA, NULL if the code is reserved.
+ */
+RZ_NULLABLE const char *conds_extended(ut8 cc) {
+	return cc < RZ_ARRAY_SIZE(conds_names) ? conds_names[cc] : NULL;
 }
 
 const char *const c166_extx_names[] = {
@@ -97,6 +100,17 @@ bool check_unused_opcode(const ut8 opcode) {
 		break;
 	}
 	return false;
+}
+
+/**
+ * \brief Number of bytes of the instruction which starts with \p opcode.
+ */
+ut8 c166_opcode_size(const ut8 opcode) {
+	if (opcode == C166_STALLAM_44 || opcode == C166_STALLEW_45 || check_unused_opcode(opcode)) {
+		return C166_BYTESIZE_2;
+	}
+	const ut8 format = L_NIB(opcode);
+	return format == 0xA || (format >= 0x2 && format <= 0x7) ? C166_BYTESIZE_4 : C166_BYTESIZE_2;
 }
 
 ut16 c166_CoREG(const ut8 bits) {
