@@ -44,3 +44,24 @@ jump: 0x1122334455667788
 fail: 0x0000001a
 EOF
 RUN
+
+NAME=ebc conditional jump to a register
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=ebc
+e asm.bits=64
+wx 018104000400
+ao~type,jump,fail
+af
+afi~size
+wx 010104000400
+ao~type,jump,fail
+EOF
+EXPECT=<<EOF
+type: ucjmp
+fail: 0x00000002
+size: 4
+type: ujmp
+fail: 0x00000002
+EOF
+RUN

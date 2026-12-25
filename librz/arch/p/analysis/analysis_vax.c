@@ -273,12 +273,14 @@ static void vax_set_type(RzAnalysis *a, RzAnalysisOp *op, const VaxInst *inst, u
 	case VAX_OP_ACBL:
 	case VAX_OP_ACBF:
 	case VAX_OP_ACBD:
+	case VAX_OP_ACBG:
+	case VAX_OP_ACBH:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		if (inst->n_ops > 0) {
 			op->jump = inst->ops[inst->n_ops - 1].target;
 		}
 		op->fail = addr + sz;
-		if (oc == VAX_OP_ACBF || oc == VAX_OP_ACBD) {
+		if (oc == VAX_OP_ACBF || oc == VAX_OP_ACBD || oc >= 0xfd00) {
 			op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
 		}
 		return;

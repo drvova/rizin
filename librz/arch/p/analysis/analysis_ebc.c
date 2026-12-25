@@ -46,7 +46,7 @@ static bool ebc_immediate_target(ut64 addr, const ut8 *buf, int size, RZ_OUT ut6
 static void ebc_analysis_jmp(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 	op->fail = addr + op->size;
 	if (!ebc_immediate_target(addr, buf, op->size, &op->jump)) {
-		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
+		op->type = TEST_BIT(buf[1], 7) ? RZ_ANALYSIS_OP_TYPE_UCJMP : RZ_ANALYSIS_OP_TYPE_UJMP;
 	} else if (TEST_BIT(buf[1], 7)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 	} else {

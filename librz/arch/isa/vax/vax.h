@@ -108,6 +108,8 @@ typedef enum {
 	VAX_OP_CALLG = 0xfa,
 	VAX_OP_CALLS = 0xfb,
 	VAX_OP_XFC = 0xfc,
+	VAX_OP_ACBG = 0xfd4f,
+	VAX_OP_ACBH = 0xfd6f,
 } VaxOpcode;
 
 /** Operand access class as defined by the instruction template. */

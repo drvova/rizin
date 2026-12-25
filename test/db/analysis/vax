@@ -469,3 +469,31 @@ type: ucall
 type: ucall
 EOF
 RUN
+
+NAME=vax loops with G_ and H_floating counters
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=vax
+e asm.bits=32
+wx 4f0102510500
+ao~^type,jump:,fail:,family:
+wx fd4f0102510500
+ao~^type,jump:,fail:,family:
+wx fd6f0102510500
+ao~^type,jump:,fail:,family:
+EOF
+EXPECT=<<EOF
+type: cjmp
+jump: 0x0000000b
+fail: 0x00000006
+family: fpu
+type: cjmp
+jump: 0x0000000c
+fail: 0x00000007
+family: fpu
+type: cjmp
+jump: 0x0000000c
+fail: 0x00000007
+family: fpu
+EOF
+RUN
