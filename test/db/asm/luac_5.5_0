@@ -53,3 +53,15 @@ ad "getfield r2 r0 0" 0e010000
 ad "sub r2 r2 r1" 23010201
 ad "mmbin r2 r1 7" 2e010107
 ad "setfield r0 0 r2" 12000002
+
+ad "mod r0 r1 r2" 25000102
+ad "bxor r0 r1 r2" 2b000102
+ad "eqi r0 0 1" 3d807f00
+ad "gei r3 -5 1" c1817a00
+a "loadi r1 0000000000000005" 81000280
+a "move r0 r1 2 3 4 5 6" 00000100
+ad "getvarg r0 r1 r2" 51000102
+ad "errnnil r1 1" d2800000
+ad "newtable r3 4 1000" 930104fa
+ad "newtable r3 4 3 k" 9381c400
+ad "setlist r3 3 1000 k" ce8103fa

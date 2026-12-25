@@ -30,7 +30,6 @@ bool get_asm_string51(LuaOpCode51 opcode1, const ut32 instruction, RzStrBuf *buf
 	case OP_VARARG: /*    A B     R(A), R(A+1), ..., R(A+B-2) = vararg            */
 	case OP_GETUPVAL: /*  A B     R(A) := UpValue[B]                              */
 	case OP_SETUPVAL: /*  A B     UpValue[B] := R(A)                              */
-	case OP_TEST: /*      A C     if not (R(A) <=> C) then pc++                   */
 		rz_strf(tmp_asm_string, "%s r%" PFMT32d " %" PFMT32d, opnames[opcode], a, b);
 		break;
 	case OP_SETGLOBAL: /*    A Bx      Gbl[Kst(Bx)] := R(A)                          */
@@ -40,6 +39,9 @@ bool get_asm_string51(LuaOpCode51 opcode1, const ut32 instruction, RzStrBuf *buf
 		break;
 	case OP_CLOSURE: /*   A Bx    R(A) := closure(KPROTO[Bx])                     */
 		rz_strf(tmp_asm_string, "%s r%" PFMT32d " %" PFMT32d, opnames[opcode], a, bx);
+		break;
+	case OP_CLOSE: /*     A       close all variables in the stack up to (>=) R(A) */
+		rz_strf(tmp_asm_string, "%s r%" PFMT32d, opnames[opcode], a);
 		break;
 	case OP_TESTSET: /*   A B C   if (R(B) <=> C) then R(A) := R(B) else pc++     */
 		rz_strf(tmp_asm_string, "%s r%" PFMT32d " r%" PFMT32d " %s", opnames[opcode], a, b, ISRKCi);
@@ -82,7 +84,8 @@ bool get_asm_string51(LuaOpCode51 opcode1, const ut32 instruction, RzStrBuf *buf
 	case OP_FORPREP: /*   A sBx   R(A)-=R(A+2); pc+=sBx                           */
 		rz_strf(tmp_asm_string, "%s r%" PFMT32d " %" PFMT32d, opnames[opcode], a, sbx);
 		break;
-	case OP_TFORLOOP:
+	case OP_TEST: /*      A C     if not (R(A) <=> C) then pc++                   */
+	case OP_TFORLOOP: /*  A C     R(A+3), ... ,R(A+2+C) := R(A)(R(A+1), R(A+2));  */
 		rz_strf(tmp_asm_string, "%s r%" PFMT32d " %" PFMT32d, opnames[opcode], a, c);
 		break;
 	default:

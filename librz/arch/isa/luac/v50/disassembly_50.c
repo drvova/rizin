@@ -47,7 +47,7 @@ bool get_asm_string50(const LuaOpCode50 opcode, const ut32 instruction, RzStrBuf
 	case OP_GETGLOBAL: /* A Bx    R(A) := Gbl[Kst(Bx)]                            */
 	case OP_LOADK: /*     A Bx    R(A) := Kst(Bx)                                 */
 		rz_strf(tmp_asm_string, "%s r%" PFMT32d " %" PFMT32d,
-			opnames[opcode], a, ISK(b) ? (MYK(INDEXK(bx))) : bx);
+			opnames[opcode], a, bx);
 		break;
 	case OP_SETLIST: /*   A Bx    R(A)[Bx-Bx%FPF+i] := R(A+i), 1 <= i <= Bx%FPF+1 */
 	case OP_SETLISTO: /*  A Bx                                                    */

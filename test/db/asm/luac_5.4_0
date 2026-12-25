@@ -56,3 +56,10 @@ ad "sub r2 r2 r1" 23010201
 ad "mmbin r2 r1 7" 2e010107
 ad "setfield r0 0 r2" 12000002
 ad "mmbin r3 r2 8" ae010208 # call metamethod __mul(r3, r2)
+
+ad "mod r0 r1 r2" 25000102
+ad "bxor r0 r1 r2" 2b000102
+ad "eqi r0 0 1" 3d807f00
+ad "gei r3 -5 1" c1817a00
+a "loadi r1 0000000000000005" 81000280
+a "move r0 r1 2 3 4 5 6" 00000100

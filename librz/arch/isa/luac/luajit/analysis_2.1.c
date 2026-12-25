@@ -204,6 +204,10 @@ int luajit_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const 
 		op->eob = true;
 		op->jump = addr + 4 + (jump_offset * 4);
 		break;
+	// Loop bodies
+	case LUAJIT_OP_LOOP:
+	case LUAJIT_OP_ILOOP:
+	case LUAJIT_OP_JLOOP:
 	// Function headers
 	case LUAJIT_OP_FUNCF:
 	case LUAJIT_OP_IFUNCF:

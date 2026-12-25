@@ -6,13 +6,14 @@
 
 static LuaInstruction encode_instruction(const ut8 opcode, const char *arg_start, ut16 flag) {
 	LuaInstruction instruction = 0;
-	int args[LUA_MAX_ARGS4];
-	int cur_cnt = 0;
+	int args[LUA_MAX_ARGS4] = { 0 };
+	size_t cur_cnt = 0;
 
 	if (!arg_start) {
 		return LUA_INVALID_INSTRUCTION;
 	}
-	if (!load_args_asm(arg_start, args)) {
+	const size_t count = load_args_asm(arg_start, args, LUA_MAX_ARGS4);
+	if (count == 0) {
 		return LUA_INVALID_INSTRUCTION;
 	}
 	size_t len = strlen(arg_start);
@@ -49,7 +50,11 @@ static LuaInstruction encode_instruction(const ut8 opcode, const char *arg_start
 	if (has_param_flag(flag, PARAM_sJ)) {
 		SETARG_sJ(instruction, args[cur_cnt++]);
 	}
-	return instruction;
+	// k as a number, which is not required
+	if ((flag & PARAM_k) && args[cur_cnt]) {
+		SETARG_k(instruction, 1);
+	}
+	return cur_cnt > count ? LUA_INVALID_INSTRUCTION : instruction;
 }
 
 ut32 get_instruction54(const ut8 opcode, const char *arg_start) {
@@ -64,11 +69,13 @@ ut32 get_instruction54(const ut8 opcode, const char *arg_start) {
 	case OP_ADD:
 	case OP_SUB:
 	case OP_MUL:
+	case OP_MOD:
 	case OP_POW:
 	case OP_DIV:
 	case OP_IDIV:
 	case OP_BAND:
 	case OP_BOR:
+	case OP_BXOR:
 	case OP_SHL:
 	case OP_SHR:
 	case OP_ADDK:
@@ -129,7 +136,7 @@ ut32 get_instruction54(const ut8 opcode, const char *arg_start) {
 	case OP_LEI:
 	case OP_GTI:
 	case OP_GEI:
-		instruction = encode_instruction(opcode, arg_start, PARAM_A | PARAM_sB);
+		instruction = encode_instruction(opcode, arg_start, PARAM_A | PARAM_sB | PARAM_k);
 		break;
 	// AC
 	case OP_TFORCALL:

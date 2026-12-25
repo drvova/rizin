@@ -48,6 +48,8 @@
 #define PARAM_sC  128
 #define PARAM_sB  256
 #define PARAM_k   512
+#define PARAM_vB  1024
+#define PARAM_vC  2048
 
 #define SIZE_A 8
 #define POS_OP 0
@@ -98,6 +100,11 @@
 #define SIZE_vB 6
 #define POS_vB  (POS_k4 + 1)
 #define POS_vC  (POS_vB + SIZE_vB)
+
+#define GETARG_vB(i)    getarg(i, POS_vB, SIZE_vB)
+#define GETARG_vC(i)    getarg(i, POS_vC, SIZE_vC)
+#define SETARG_vB(i, v) setarg(i, v, POS_vB, SIZE_vB)
+#define SETARG_vC(i, v) setarg(i, v, POS_vC, SIZE_vC)
 
 /* type casts (a macro highlights casts in the code) */
 #define cast(t, exp) ((t)(exp))
@@ -515,6 +522,7 @@ typedef ut32 LUA_INT;
 typedef struct analysis_luac_context_t {
 	ut32 prev_inst; ///< Previous instruction
 	ut32 next_inst; ///< Next instruction
+	bool has_next; ///< Whether next_inst was given
 	LuaInstruction instruction;
 	ut64 addr;
 	RzAnalysisOpMask mask;
@@ -623,7 +631,7 @@ RZ_IPI ut8 get_lua50_opcode_by_name(const char *name, int len);
 RZ_IPI ut64 get_k_vaddr(RzAnalysis *analysis, ut64 addr, int k_idx);
 RZ_IPI ut64 get_const_address(const RzAnalysis *analysis, ut64 addr, ut32 index);
 RZ_IPI ut64 get_upvalue_address(const RzAnalysis *analysis, ut64 addr, ut32 index);
-RZ_IPI bool load_args_asm(const char *arg_start, int *args);
+RZ_IPI size_t load_args_asm(const char *arg_start, int *args, size_t max_args);
 
 RZ_IPI RzAnalysisValue *new_reg_item(RzAnalysis *analysis, ut8 index);
 RZ_IPI RzAnalysisValue *new_imm_item(st64 value);

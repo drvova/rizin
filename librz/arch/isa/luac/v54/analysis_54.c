@@ -31,10 +31,17 @@ int lua54_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 	if (analysis_op_4_5(analysis, op, ctx, opcode, 4)) {
 		return op->size;
 	}
-	if (opcode == OP_VARARGPREP) {
+	if (opcode == OP_EXTRAARG) {
+		/*Ax	extra (larger) argument for previous opcode	*/
+		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+		op->val = GETARG_Ax4(instruction);
+		rz_strf(comment, "extension for previous opcode");
+	} else if (opcode == OP_VARARGPREP) {
 		/*A       (adjust vararg parameters)                      */
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 		rz_strf(comment, "prepare varargs, %d fixed args", a);
+	}
+	if (strlen(comment) > 0) {
 		rz_meta_set(analysis, RZ_META_TYPE_COMMENT, addr, 4, comment);
 	}
 	return op->size;

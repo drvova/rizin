@@ -52,7 +52,8 @@ int rz_lua_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const 
 	ctx->mask = mask;
 	ctx->addr = addr;
 	ctx->instruction = instruction;
-	ctx->next_inst = len >= 32 ? *(ut32 *)(data + 4) : 0;
+	ctx->has_next = len >= 8;
+	ctx->next_inst = ctx->has_next ? lua_build_instruction(data + 4) : 0;
 
 	int ret = 0;
 

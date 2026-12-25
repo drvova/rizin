@@ -147,26 +147,27 @@ int lua52_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 		break;
 	case OP_LOADKX: /*    A       R(A) := Kst(extra arg)                          */
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a);
+		if (!ctx->has_next) {
+			break;
+		}
 		///< read EXTRAARG
-		const ut32 next_inst = ctx->next_inst;
-		const int ax_prev = GETARG_Ax4(next_inst);
-		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
+		const int ax_next = GETARG_Ax2(ctx->next_inst);
 		op->size = 8; ///< 2 instructions (4+4 bytes)
-		op->ptr = (st64)CONST_VADDRESS(addr, ax_prev);
-		rz_strf(comment, "r%d = constants[%d]", a, ax_prev);
+		op->ptr = (st64)CONST_VADDRESS(addr, ax_next);
+		rz_strf(comment, "r%d = constants[%d]", a, ax_next);
 		break;
 	case OP_GETTABUP: /*  A B C   R(A) := UpValue[B][RK(C)]                       */
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		break;
 	case OP_SETTABUP: /*	A B C	UpValue[A][K[B]:string] := RK(C)		*/ {
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_STORE, a);
-		op->ptr = (st64)CONST_VADDRESS(addr, b);
+		op->ptr = (st64)CONST_VADDRESS(addr, INDEXK(b));
 		RKC_REG_OR_IMM(c, 0);
 		rz_strf(comment, "%s['%s'] = %s", SCOPE(a), Kst(b), ISRKCk);
 		break;
 	}
 	case OP_SELF: /*      A B C   R(A+1) := R(B); R(A) := R(B)[RK(C)]             */
-		op->val = get_const_address(analysis, addr, c);
+		op->val = ISK(c) ? get_const_address(analysis, addr, INDEXK(c)) : UT64_MAX;
 		RKC_REG_OR_IMM(c, 1);
 		rz_strf(comment, "r%d=r%d (self), r%d=r%d[%s] self.%s()", a + 1, b, a, b, ISRKCk, ISRKCk);
 		TYPE_DST_SRC0_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a, b);

@@ -24,7 +24,7 @@
 
 #define PROTO_INDEX(addr)         (((addr & ~0xFFF) - PROTO_VBASE) >> 12)
 #define VADDRESS_PROTO_BASE(addr) (addr & ~0xFFF)
-#define CONST_VADDRESS(addr, b)   (VADDRESS_PROTO_BASE(addr) + CONST_OFFSET + ((b + 1) * 32))
+#define CONST_VADDRESS(addr, b)   (VADDRESS_PROTO_BASE(addr) + CONST_OFFSET + (((ut64)(b) + 1) * 32))
 
 #define PF_VAHID 1 /* function has hidden vararg arguments */
 #define PF_VATAB 2 /* function has vararg table */

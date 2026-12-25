@@ -15,7 +15,7 @@ EXPECT=<<EOF
 0x000000b1    2 16           entry8
 0x000000f3    5 128          entry7
 0x000001e6    1 64           entry6
-0x000002aa    9 108  -> 100  entry5
+0x000002aa   12 128          entry5
 0x000003b6   13 92   -> 80   entry4
 0x00000441    1 12           entry3
 0x00000468    4 52           entry2
@@ -101,6 +101,8 @@ EXPECT=<<EOF
                                entry7+64 0x133 ->      CODE -> 0x13f entry7+76
                                entry7+72 0x13b ->      CODE -> 0x143 entry7+80
                                entry5+88 0x302 ->      CODE -> 0x312 entry5+104
+                              entry5+100 0x30e ->      CODE -> 0x2fa entry5+80
+                              entry5+120 0x322 ->      CODE -> 0x312 entry5+104
                                 entry4+8 0x3be ->      CODE -> 0x3ce entry4+24
                                entry4+32 0x3d6 ->      CODE -> 0x3e6 entry4+48
                                entry4+52 0x3ea ->      CODE -> 0x3fa entry4+68
@@ -261,5 +263,22 @@ r0 = 0x00000042
    r246 0x00000000         r247 0x00000000         r248 0x00000000         r249 0x00000000
    r250 0x00000000         r251 0x00000000         r252 0x00000000         r253 0x00000000
    r254 0x00000000         r255 0x00000000      
+EOF
+RUN
+
+NAME=LUAJIT: loop bodies are valid instructions
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=luac
+e asm.cpu=luajit
+wx 550001805600018057000180
+aoj 1 @ 0~{[0].type}
+aoj 1 @ 4~{[0].type}
+aoj 1 @ 8~{[0].type}
+EOF
+EXPECT=<<EOF
+nop
+nop
+nop
 EOF
 RUN

@@ -152,6 +152,9 @@ ut8 get_lua51_opcode_by_name(const char *name, int limit) {
 }
 
 ut8 get_lua51_shuffled_opcode_by_index(const int opcode, const int version) {
+	if (opcode < 0 || opcode > OP_VARARG) {
+		return OP_VARARG + 1; // invalid
+	}
 	return OP_SHUFFLE_ARRAY[version][opcode];
 }
 

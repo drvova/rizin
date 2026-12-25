@@ -474,7 +474,7 @@ EXPECT=<<EOF
 |                                                                      ; 0x2000 ; proto2 ; 2 in 1 out
 |       ,=< 0x00000030      a2000000       test  r2 0
 |      ,==< 0x00000034      1e000180       jmp   0 5                   ; jump to 0x4c
-|      |`-> 0x00000038      86c04100       gettabup r2 0 -8            ; 0x2900 ; r2 = _ENV['print']
+|      |`-> 0x00000038      86c04100       gettabup r2 0 -8            ; 0x900 ; 0 ; r2 = _ENV['print']
 |      |    0x0000003c      c1000200       loadk r3 -9                 ; r3 = New balance:
 |      |    0x00000040      0741c200       gettable r4 r1 -10          ; r4 = r1[balance]
 |      |    0x00000044      dd008101       concat r3 r3 r4
@@ -493,7 +493,7 @@ EXPECT=<<EOF
 |           0x0000100c      ec000000       closure r3 0                ; instantiate proto 1 `proto2` at 0x2000
 |           0x00001010      8ac00081       settable r2 -3 r3           ; r2[calculate_interest] = r3
 |           0x00001014      8a808081       settable r2 -4 r2           ; r2[__index] = r2
-|           0x00001018      c6004100       gettabup r3 0 -5            ; 0x38a0 ; r3 = _ENV['setmetatable']
+|           0x00001018      c6004100       gettabup r3 0 -5            ; 0x18a0 ; r3 = _ENV['setmetatable']
 |           0x0000101c      0b410000       newtable r4 0 1
 |           0x00001020      0a418082       settable r4 -6 r1           ; r4[balance] = r1
 |           0x00001024      40010001       move  r5 r2                 ; r5 = r2
@@ -552,7 +552,7 @@ EXPECT=<<EOF
 |           0x00004000      4b000000       newtable r1 0 0             ; [14] -r-x section size 52 named fcn.00004000.code
 |           0x00004004      ad000000       vararg r2 0
 |           0x00004008      6b400000       setlist r1 0 1
-|           0x0000400c      86004000       gettabup r2 0 -1            ; 0x6820 ; r2 = _ENV['ipairs']
+|           0x0000400c      86004000       gettabup r2 0 -1            ; 0x4820 ; r2 = _ENV['ipairs']
 |           0x00004010      c0008000       move  r3 r1                 ; r3 = r1
 |           0x00004014      a4000101       call  r2 2 4                ; sym.proto4
 |                                                                      ; 0x4000 ; "K" ; 1 in 3 out
@@ -616,7 +616,7 @@ EXPECT=<<EOF
 |           ; var int Account @ r3
 |           ; var int self @ r4
 |           0x00001000      80000000       move  r1 r0                 ; r1 = r0
-|           0x00001004      13010200       newtable r2 2 0             ; r2 = {}; array: 2, hash: 0
+|           0x00001004      13010200       newtable r2 2 0             ; r2 = {}; array: 0, hash: 2
 |           0x00001008      52000000       extraarg 0                  ; extension for previous opcode
 |           0x0000100c      12810001       setfield r2 0 1k            ; table r2['owner'] = 1
 |           0x00001010      cf010000       closure r3 0                ; sym.proto2
@@ -624,7 +624,7 @@ EXPECT=<<EOF
 |           0x00001014      12010203       setfield r2 2 r3            ; table r2['calculate_interest'] = r3
 |           0x00001018      12010302       setfield r2 3 r2            ; table r2['__index'] = r2
 |           0x0000101c      8b010004       gettabup r3 0 4             ; 0x18a0 ; r3 = _ENV['setmetatable']
-|           0x00001020      13020100       newtable r4 1 0             ; r4 = {}; array: 1, hash: 0
+|           0x00001020      13020100       newtable r4 1 0             ; r4 = {}; array: 0, hash: 1
 |           0x00001024      52000000       extraarg 0                  ; extension for previous opcode
 |           0x00001028      12020501       setfield r4 5 r1            ; table r4['balance'] = r1
 |           0x0000102c      80020200       move  r5 r2                 ; r5 = r2
@@ -918,7 +918,7 @@ EXPECT=<<EOF
 |           ; var int Account @ r3
 |           ; var int self @ r4
 |           0x00001000      r1 := r0                                   ; r1 = r0
-|           0x00001004      r2 := {} (size = 2,0)                      ; r2 = {}; array: 2, hash: 0
+|           0x00001004      r2 := {} (size = 2,0)                      ; r2 = {}; array: 0, hash: 2
 |           0x00001008      extra (larger) argument for previous opcode (0) ; extension for previous opcode
 |           0x0000100c      r2[K[0]:shortstring] := RK(1k)             ; table r2['owner'] = 1
 |           0x00001010      r3 := closure(0)                           ; sym.proto2
@@ -926,7 +926,7 @@ EXPECT=<<EOF
 |           0x00001014      r2[K[2]:shortstring] := RK(r3)             ; table r2['calculate_interest'] = r3
 |           0x00001018      r2[K[3]:shortstring] := RK(r2)             ; table r2['__index'] = r2
 |           0x0000101c      r3 := UpValue[0][K[4]:shortstring]         ; 0x18a0 ; r3 = _ENV['setmetatable']
-|           0x00001020      r4 := {} (size = 1,0)                      ; r4 = {}; array: 1, hash: 0
+|           0x00001020      r4 := {} (size = 1,0)                      ; r4 = {}; array: 0, hash: 1
 |           0x00001024      extra (larger) argument for previous opcode (0) ; extension for previous opcode
 |           0x00001028      r4[K[5]:shortstring] := RK(r1)             ; table r4['balance'] = r1
 |           0x0000102c      r5 := r2                                   ; r5 = r2
@@ -1056,7 +1056,7 @@ EXPECT=<<EOF
 |           ; var int Account @ r3
 |           ; var int self @ r4
 |           0x00001000      r1 := r0                                   ; @sample0.lua:3 ; r1 = r0
-|           0x00001004      r2 := {} (size = 2,0)                      ; @sample0.lua:6 ; r2 = {}; array: 2, hash: 0
+|           0x00001004      r2 := {} (size = 2,0)                      ; @sample0.lua:6 ; r2 = {}; array: 0, hash: 2
 |           0x00001008      extra (larger) argument for previous opcode (0)
 |           0x0000100c      r2[K[0]:shortstring] := RK(1k)             ; @sample0.lua:7 ; table r2['owner'] = 1
 |           0x00001010      r3 := closure(0)                           ; @sample0.lua:15 ; sym.proto2
@@ -1064,7 +1064,7 @@ EXPECT=<<EOF
 |           0x00001014      r2[K[2]:shortstring] := RK(r3)             ; table r2['calculate_interest'] = r3
 |           0x00001018      r2[K[3]:shortstring] := RK(r2)             ; @sample0.lua:18 ; table r2['__index'] = r2
 |           0x0000101c      r3 := UpValue[0][K[4]:shortstring]         ; @sample0.lua:21 ; 0x18a0 ; r3 = _ENV['setmetatable']
-|           0x00001020      r4 := {} (size = 1,0)                      ; r4 = {}; array: 1, hash: 0
+|           0x00001020      r4 := {} (size = 1,0)                      ; r4 = {}; array: 0, hash: 1
 |           0x00001024      extra (larger) argument for previous opcode (0)
 |           0x00001028      r4[K[5]:shortstring] := RK(r1)             ; table r4['balance'] = r1
 |           0x0000102c      r5 := r2                                   ; r5 = r2
@@ -1175,5 +1175,151 @@ afl~entry0
 EOF
 EXPECT=<<EOF
 0x00000000    1 0            entry0
+EOF
+RUN
+
+NAME=LUAC: false as a constant of 5.1
+FILE=bins/luac/constants51.luac
+CMDS=<<EOF
+aa
+pd 5 @ 0x10
+EOF
+EXPECT=<<EOF
+|           0x00000010      settable r3 -1 -2                          ; r3[true] = is_true
+|           0x00000014      settable r3 -3 -4                          ; r3[false] = is_false
+|           0x00000018      settable r3 -5 -1                          ; r3[field1] = true
+|           0x0000001c      settable r3 -6 -3                          ; r3[field2] = false
+|           0x00000020      settable r3 -7 -8                          ; r3[field3] =
+EOF
+RUN
+
+NAME=LUAC: false as a constant of 5.3
+FILE=bins/luac/constants53.luac
+CMDS=<<EOF
+aa
+pd 5 @ 0x10
+EOF
+EXPECT=<<EOF
+|           0x00000010      settable r3 -1 -2                          ; r3[true] = is_true
+|           0x00000014      settable r3 -3 -4                          ; r3[false] = is_false
+|           0x00000018      settable r3 -5 -1                          ; r3[field1] = true
+|           0x0000001c      settable r3 -6 -3                          ; r3[field2] = false
+|           0x00000020      settable r3 -7 -8                          ; r3[field3] =
+EOF
+RUN
+
+NAME=LUAC: file without Lua code after a compiled Lua file
+FILE=bins/luac/class54.luac
+CMDS=<<EOF
+aa
+o bins/elf/ls
+e asm.arch=luac
+e asm.cpu=5.4
+e asm.bits=32
+pi 1 @ entry0~?
+EOF
+EXPECT=<<EOF
+1
+EOF
+RUN
+
+NAME=LUAC: address of the name of a method
+FILE=bins/luac/class51.luac
+CMDS=<<EOF
+aa
+aoj 1 @ 0x30~{[0].disasm}
+aoj 1 @ 0x30~{[0].val}
+EOF
+EXPECT=<<EOF
+self r0 r0 -3
+2084
+EOF
+RUN
+
+NAME=LUAC: conditions and operators of 5.4
+FILE=bins/luac/class54.luac
+CMDS=<<EOF
+aa
+e io.cache=true
+wx 3c0001009f0001022100818030000206 @ 0
+pd 4 @ 0
+aoj 1 @ 0~{[0].cond}
+aoj 1 @ 4~{[0].type}
+EOF
+EXPECT=<<EOF
+            ;-- section.fcn.00000000.code:
+/ entry0();
+|       ,=< 0x00000000      eqk   r0 r1                                ; @class.lua:1 ; prepare varargs, 0 fixed args
+|       |   0x00000004      bxork r1 r1 2                              ; r1 = r1 ~ K[2]:number
+|       `-> 0x00000008      shli  r0 r129 1                            ; r0 := (sC=1) << r129
+|           0x0000000c      mmbink r0 2 6                              ; add
+|                                                                      ; 0x15018 ; call metamethod __add(r0, K[2])
+eq
+xor
+EOF
+RUN
+
+NAME=LUAC: conditions and operators of 5.5
+FILE=bins/luac/class55.luac
+CMDS=<<EOF
+aa
+e io.cache=true
+wx 2000818021008180520002001300c100138002050d000000 @ 0
+wx d4000000 @ 0x14
+pd 6 @ 0
+aoj 1 @ 8~{[0].type}
+EOF
+EXPECT=<<EOF
+            ;-- section.fcn.00000000.code:
+/ entry0();
+|           0x00000000      shli  r0 r129 1                            ; @class.lua:1 ; r0 := (sC=1) << r129
+|           0x00000004      shri  r0 r129 1                            ; r0 := r129 >> (sC=1)
+|           0x00000008      errnnil r0 4
+|           0x0000000c      newtable r0 1 3                            ; r0 = {}; array: 3, hash: 1
+|           0x00000010      newtable r0 2 20 k                         ; @class.lua:2 ; r0 = {}; array: 1044, hash: 2 (extra)
+|           0x00000014      extraarg 1                                 ; r1 = _ENV['Account']
+nop
+EOF
+RUN
+
+NAME=LUAC: loadkx takes the constant of the next instruction
+FILE=bins/luac/class52.luac
+CMDS=<<EOF
+aa
+e io.cache=true
+wx 02000000e7000000 @ 0
+pd 2 @ 0
+aoj 1 @ 0~{[0].ptr}
+EOF
+EXPECT=<<EOF
+            ;-- section.fcn.00000000.code:
+/ entry0();
+|           0x00000000      loadkx 0                                   ; 0x880 ; 0 ; r0 = constants[3]
+|           0x00000004      extraarg -4                                ; _ENV['Account'] = r0
+2176
+EOF
+RUN
+
+NAME=LUAC: assemble with missing or too large operands
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=luac
+e asm.bits=32
+e asm.cpu=5.0
+pa move r0
+pa move r0 r1
+e asm.cpu=5.1
+pa move r0
+pa unknown r0 1
+pa move r0 r1
+e asm.cpu=5.4
+pa move r0
+pa loadk r1 12345678901234567890
+pa move r0 r1
+EOF
+EXPECT=<<EOF
+00800000
+00008000
+00000100
 EOF
 RUN

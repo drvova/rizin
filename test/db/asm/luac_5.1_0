@@ -31,3 +31,12 @@ ad "return r2 2" 9e000001
 #ad "return 0 1" 10000000 # ?? Not wrong in official
 
 ad "tforloop r3 2" e1800000
+
+# operands of test, close and unknown opcodes
+ad "test r0 1" 1a400000
+ad "close r1" 63000000
+ad "gettable r2 r0 -1" 86004000
+ad "gettable r2 r0 r250" 86803e00
+ad "tailcall r1 2 0" 5d000001
+d "invalid" 26000000
+d "invalid" 3f000000
