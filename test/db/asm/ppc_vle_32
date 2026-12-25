@@ -1,0 +1,50 @@
+dE "se_bge 0x1008" e004 0x1000
+dE "se_ble 0x1008" e104 0x1000
+dE "se_bne 0x1008" e204 0x1000
+dE "se_bns 0x1008" e304 0x1000
+dE "se_blt 0x1008" e404 0x1000
+dE "se_bgt 0x1008" e504 0x1000
+dE "se_beq 0x1008" e604 0x1000
+dE "se_bso 0x1008" e704 0x1000
+dE "se_beq 0xffc" e6fe 0x1000
+dE "e_bge cr0 0x1010" 7a000010 0x1000
+dE "e_ble cr0 0x1010" 7a010010 0x1000
+dE "e_bne cr0 0x1010" 7a020010 0x1000
+dE "e_bns cr0 0x1010" 7a030010 0x1000
+dE "e_blt cr0 0x1010" 7a100010 0x1000
+dE "e_bgt cr0 0x1010" 7a110010 0x1000
+dE "e_beq cr0 0x1010" 7a120010 0x1000
+dE "e_bso cr0 0x1010" 7a130010 0x1000
+dE "e_bgel cr0 0x1010" 7a000011 0x1000
+dE "e_blel cr0 0x1010" 7a010011 0x1000
+dE "e_bnel cr0 0x1010" 7a020011 0x1000
+dE "e_bnsl cr0 0x1010" 7a030011 0x1000
+dE "e_bltl cr0 0x1010" 7a100011 0x1000
+dE "e_bgtl cr0 0x1010" 7a110011 0x1000
+dE "e_beql cr0 0x1010" 7a120011 0x1000
+dE "e_bsol cr0 0x1010" 7a130011 0x1000
+dE "e_bdnz 0x1010" 7a200010 0x1000
+dE "e_bdzl 0x1010" 7a300011 0x1000
+dE "e_b 0xff0" 79fffff0 0x1000
+dE "se_slw r4 r3" 4234 0x1000
+dE "se_sraw r4 r3" 4134 0x1000
+dE "se_srw r4 r3" 4034 0x1000
+dE "se_mtar r12 r3" 0234 0x1000
+dE "se_mfar r4 r11" 0334 0x1000
+dE "se_bclri r4 0x3" 6034 0x1000
+dE "se_lhz r3 0x0(r4)" a034 0x1000
+dE "e_ori r3 r4 0x5" 1883d005 0x1000
+dE "e_ori. r3 r4 0x5" 1883d805 0x1000
+dE "e_cmph cr1 r2 r5" 7c82281c 0x1000
+dE "e_ldmvgprw 0x8(r3)" 18031008 0x1000
+dE "e_ldmvsprw 0x8(r3)" 18231008 0x1000
+dE "e_ldmvsrrw 0x8(r3)" 18831008 0x1000
+dE "e_ldmvcsrrw 0x8(r3)" 18a31008 0x1000
+dE "e_ldmvdsrrw 0x8(r3)" 18c31008 0x1000
+dE "e_lmvmcsrrw 0x8(r3)" 18e31008 0x1000
+dE "e_stmvgprw 0x8(r3)" 18031108 0x1000
+dE "e_stmvsprw 0x8(r3)" 18231108 0x1000
+dE "e_stmvsrrw 0x8(r3)" 18831108 0x1000
+dE "e_stmvcsrrw 0x8(r3)" 18a31108 0x1000
+dE "e_stmvdsrrw 0x8(r3)" 18c31108 0x1000
+dE "e_stmvmcsrrw 0x8(r3)" 18e31108 0x1000
