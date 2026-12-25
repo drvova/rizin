@@ -48,34 +48,30 @@ int rz_lua_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const 
 	op->addr = addr;
 	const LuaInstruction instruction = lua_build_instruction(data);
 
-	AnalysisLuacContext *ctx = (AnalysisLuacContext *)analysis->plugin_data;
-	ctx->mask = mask;
-	ctx->addr = addr;
-	ctx->instruction = instruction;
-	ctx->has_next = len >= 8;
-	ctx->next_inst = ctx->has_next ? lua_build_instruction(data + 4) : 0;
-
-	int ret = 0;
+	const bool has_next = len >= 8;
+	AnalysisLuacContext ctx = {
+		.addr = addr,
+		.instruction = instruction,
+		.has_next = has_next,
+		.next_inst = has_next ? lua_build_instruction(data + 4) : 0,
+	};
 
 	if (rz_analysis_is_cpu(analysis, "5.0")) {
-		ret = lua50_analysis_op(analysis, op, ctx, data, len);
+		return lua50_analysis_op(analysis, op, &ctx, data, len);
 	} else if (rz_analysis_is_cpu(analysis, "5.1") || rz_analysis_is_cpu(analysis, "openwrt-5.1") || rz_analysis_is_cpu(analysis, "tp-link-5.1")) {
-		ret = lua51_analysis_op(analysis, op, ctx, data, len);
+		return lua51_analysis_op(analysis, op, &ctx, data, len);
 	} else if (rz_analysis_is_cpu(analysis, "5.2")) {
-		ret = lua52_analysis_op(analysis, op, ctx, data, len);
+		return lua52_analysis_op(analysis, op, &ctx, data, len);
 	} else if (rz_analysis_is_cpu(analysis, "5.3")) {
-		ret = lua53_analysis_op(analysis, op, ctx, data, len);
+		return lua53_analysis_op(analysis, op, &ctx, data, len);
 	} else if (rz_analysis_is_cpu(analysis, "5.4")) {
-		ret = lua54_analysis_op(analysis, op, ctx, data, len);
+		return lua54_analysis_op(analysis, op, &ctx, data, len);
 	} else if (rz_analysis_is_cpu(analysis, "5.5")) {
-		ret = lua55_analysis_op(analysis, op, ctx, data, len);
+		return lua55_analysis_op(analysis, op, &ctx, data, len);
 	} else {
 		RZ_LOG_ERROR("Cannot find a suitable lua version to handle lua analysis.\n");
 		return 0;
 	}
-
-	ctx->prev_inst = instruction;
-	return ret;
 }
 
 #define R_REG_COUNT 256
@@ -119,22 +115,6 @@ static int archinfo(RzAnalysis *a, RzAnalysisInfoType query) {
 	}
 }
 
-static bool init(void **user) {
-	AnalysisLuacContext *ctx = RZ_NEW0(AnalysisLuacContext);
-	if (!ctx) {
-		return false;
-	}
-	*user = ctx;
-	return true;
-}
-
-static bool fini(void *user) {
-	rz_return_val_if_fail(user, false);
-	AnalysisLuacContext *ctx = (AnalysisLuacContext *)user;
-	free(ctx);
-	return true;
-}
-
 RzAnalysisPlugin rz_analysis_plugin_luac = {
 	.name = "luac",
 	.desc = "Lua bytecode analysis plugin",
@@ -144,8 +124,6 @@ RzAnalysisPlugin rz_analysis_plugin_luac = {
 	.get_reg_profile = &get_reg_profile,
 	.op = &rz_lua_analysis_op,
 	.archinfo = archinfo,
-	.init = &init,
-	.fini = &fini,
 };
 
 #ifndef RZ_PLUGIN_INCORE

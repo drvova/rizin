@@ -18,7 +18,6 @@ int lua55_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 		op->nopcode = 1;
 		op->cycles = 1;
 		op->eob = true;
-		ctx->prev_inst = instruction;
 		return op->size;
 	}
 	const int a = GETARG_A4(instruction);
@@ -52,7 +51,5 @@ int lua55_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 	if (strlen(comment) > 0) {
 		rz_meta_set(analysis, RZ_META_TYPE_COMMENT, addr, 4, comment);
 	}
-
-	ctx->prev_inst = instruction;
 	return op->size;
 }

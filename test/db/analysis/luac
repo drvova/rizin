@@ -1323,3 +1323,19 @@ EXPECT=<<EOF
 00000100
 EOF
 RUN
+
+NAME=LUAC: constants with a large index
+FILE=bins/luac/class54.luac
+CMDS=<<EOF
+aa
+e io.cache=true
+wx 0300800003000000 @ 0
+pd 2 @ 0
+EOF
+EXPECT=<<EOF
+            ;-- section.fcn.00000000.code:
+/ entry0();
+|           0x00000000      loadk r0 256                               ; @class.lua:1 ; r0 =
+|           0x00000004      loadk r0 0                                 ; r0 = Account
+EOF
+RUN

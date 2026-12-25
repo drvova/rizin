@@ -20,7 +20,6 @@ int lua53_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 		op->cycles = 1;
 		op->size = 4;
 		op->eob = true;
-		ctx->prev_inst = instruction;
 		return op->size;
 	}
 	const int a = GETARG_A1(instruction);
@@ -166,7 +165,7 @@ int lua53_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_STORE, a);
 		op->ptr = (st64)CONST_VADDRESS(addr, INDEXK(b));
 		RKC_REG_OR_IMM(c, 0);
-		rz_strf(comment, "%s['%s'] = %s", SCOPE(a), Kst(b), ISRKCk);
+		rz_strf(comment, "%s['%s'] = %s", SCOPE(a), Kst(INDEXK(b)), ISRKCk);
 		break;
 	}
 	case OP_SELF: /*      A B C   R(A+1) := R(B); R(A) := R(B)[RK(C)]             */

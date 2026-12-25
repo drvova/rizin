@@ -19,7 +19,6 @@ int lua51_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 		op->cycles = 1;
 		op->size = 4;
 		op->eob = true;
-		ctx->prev_inst = instruction;
 		return op->size;
 	}
 

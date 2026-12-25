@@ -376,7 +376,7 @@ RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *buff
 
 #define ISRKix(x) ISK(x) ? FMT((char[128]){ 0 }, "%" PFMT32d, (MYK(INDEXK(x)))) : FMT((char[128]){ 0 }, "r%" PFMT32d, x)
 #define ISRKx(x)  ISK(x) ? Kst(INDEXK(x)) : FMT((char[128]){ 0 }, "r%" PFMT32d, x)
-#define Kst(x)    get_k(analysis, addr, INDEXK(x), (char[LUA_CONST_TEXT_SIZE]){ 0 }, LUA_CONST_TEXT_SIZE)
+#define Kst(x)    get_k(analysis, addr, x, (char[LUA_CONST_TEXT_SIZE]){ 0 }, LUA_CONST_TEXT_SIZE)
 
 #define ISRKBi ISRKix(b)
 #define ISRKCi ISRKix(c)
@@ -520,12 +520,10 @@ typedef ut64 LUA_INTEGER;
 typedef ut32 LUA_INT;
 
 typedef struct analysis_luac_context_t {
-	ut32 prev_inst; ///< Previous instruction
 	ut32 next_inst; ///< Next instruction
 	bool has_next; ///< Whether next_inst was given
 	LuaInstruction instruction;
 	ut64 addr;
-	RzAnalysisOpMask mask;
 } AnalysisLuacContext;
 
 /* opcode names */
