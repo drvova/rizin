@@ -491,7 +491,7 @@ lift_move :: proc "contextless" (x: ^Xtensa_Instruction) -> ^il.Effect {
 		return il_branch(condition, xtensa_write(x, 0, xtensa_read(x, 1)), il_nop())
 	}
 	switch x.id {
-	case cs.XTENSA_INS_MOV_N:
+	case cs.XTENSA_INS_MOV_N, cs.XTENSA_INS_MOV_S:
 		return xtensa_write(x, 0, xtensa_read(x, 1))
 	case cs.XTENSA_INS_MOVI, cs.XTENSA_INS_MOVI_N, cs.XTENSA_INS__MOVI:
 		return xtensa_write(x, 0, xtensa_constant(x, 1))
@@ -624,6 +624,10 @@ lift_multiply_accumulate :: proc "contextless" (x: ^Xtensa_Instruction) -> ^il.E
 	     cs.XTENSA_INS_MUL_AD_LH,
 	     cs.XTENSA_INS_MUL_AD_HL,
 	     cs.XTENSA_INS_MUL_AD_HH,
+	     cs.XTENSA_INS_MUL_DA_LL,
+	     cs.XTENSA_INS_MUL_DA_LH,
+	     cs.XTENSA_INS_MUL_DA_HL,
+	     cs.XTENSA_INS_MUL_DA_HH,
 	     cs.XTENSA_INS_MUL_DD_LL,
 	     cs.XTENSA_INS_MUL_DD_LH,
 	     cs.XTENSA_INS_MUL_DD_HL,
