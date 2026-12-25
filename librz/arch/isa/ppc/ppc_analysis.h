@@ -15,10 +15,12 @@
 #define PPC_READ_BI_FIELD (((rz_read_ble32(insn->bytes, PPC_IN_BE_MODE)) & 0x001f0000) >> 16)
 // Option bits of the BO field of a branch instruction. See PowerISA v3.1B,
 // Book I, Section 2.4.1 "Branch Conditional" for the meaning of each bit.
-#define PPC_BO_IGNORE_CR  0x10 // BO[0]: 1 = do not test the CR bit selected by BI
-#define PPC_BO_IGNORE_CTR 0x04 // BO[2]: 1 = do not decrement and test CTR
-#define IN_BE_MODE        (mode & CS_MODE_BIG_ENDIAN)
-#define IN_64BIT_MODE     (mode & CS_MODE_64)
-#define PPC_ARCH_BITS     (IN_64BIT_MODE ? 64 : 32)
+#define PPC_BO_IGNORE_CR   0x10 // BO[0]: 1 = do not test the CR bit selected by BI
+#define PPC_BO_CR_IS_SET   0x08 // BO[1]: 1 = branch if the CR bit is set, 0 = if it is not set
+#define PPC_BO_IGNORE_CTR  0x04 // BO[2]: 1 = do not decrement and test CTR
+#define PPC_BO_CTR_IS_ZERO 0x02 // BO[3]: 1 = branch if CTR is zero, 0 = if it is not zero
+#define IN_BE_MODE         (mode & CS_MODE_BIG_ENDIAN)
+#define IN_64BIT_MODE      (mode & CS_MODE_64)
+#define PPC_ARCH_BITS      (IN_64BIT_MODE ? 64 : 32)
 
 #endif /* PPC_ANALYSIS_H */

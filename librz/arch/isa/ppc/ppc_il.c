@@ -518,6 +518,8 @@ RZ_IPI bool ppc_decrements_ctr(RZ_BORROW cs_insn *insn, const cs_mode mode) {
 
 #include <rz_il/rz_il_opbuilder_begin.h>
 
+#define IL_BOOL(condition) ((condition) ? IL_TRUE : IL_FALSE)
+
 /**
  * \brief Returns the value of the a bit at position \p pos in CR.
  *
@@ -674,10 +676,6 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_ins
 #if CS_NEXT_VERSION >= 6
 	ut8 bi = PPC_DETAIL(insn).bc.bi;
 	ut8 bo = PPC_DETAIL(insn).bc.bo;
-	RzILOpBool *decr_ctr = cs_ppc_bc_decr_ctr(bo) ? IL_TRUE : IL_FALSE;
-	RzILOpBool *test_cr_bit = cs_ppc_bc_cr_is_tested(bo) ? IL_TRUE : IL_FALSE;
-	RzILOpBool *check_ctr_is_zero = cs_ppc_bc_tests_ctr_is_zero(bo) ? IL_TRUE : IL_FALSE;
-	RzILOpBool *check_cr_bit_is_one = cs_ppc_bc_cr_bit_is_one(bo) ? IL_TRUE : IL_FALSE;
 #else
 	ut8 bo = PPC_READ_BO_FIELD;
 	ut8 bi = PPC_READ_BI_FIELD;
@@ -738,8 +736,8 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_ins
 	case PPC_INS_BCLR:
 	case PPC_INS_BCLRL:
 #if CS_NEXT_VERSION >= 6
-		ctr_cond_fullfilled = ITE(decr_ctr, XOR(NON_ZERO(VARG("ctr")), check_ctr_is_zero), IL_TRUE);
-		cr_cond_fullfilled = ITE(test_cr_bit, XOR(get_cr_bit(bi + 32), INV(check_cr_bit_is_one)), IL_TRUE);
+		ctr_cond_fullfilled = ITE(IL_BOOL(cs_ppc_bc_decr_ctr(bo)), XOR(NON_ZERO(VARG("ctr")), IL_BOOL(cs_ppc_bc_tests_ctr_is_zero(bo))), IL_TRUE);
+		cr_cond_fullfilled = ITE(IL_BOOL(cs_ppc_bc_cr_is_tested(bo)), XOR(get_cr_bit(bi + 32), INV(IL_BOOL(cs_ppc_bc_cr_bit_is_one(bo)))), IL_TRUE);
 		return AND(ctr_cond_fullfilled, cr_cond_fullfilled);
 #else
 		// BO_2 == 0: Decrement CTR
@@ -794,8 +792,7 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_ins
 	case PPC_INS_BGECTRL:
 #endif
 #if CS_NEXT_VERSION >= 6
-		cr_cond_fullfilled = AND(test_cr_bit, XOR(get_cr_bit(bi + 32), INV(check_cr_bit_is_one)));
-		return cr_cond_fullfilled;
+		return AND(IL_BOOL(cs_ppc_bc_cr_is_tested(bo)), XOR(get_cr_bit(bi + 32), INV(IL_BOOL(cs_ppc_bc_cr_bit_is_one(bo)))));
 #else
 		bo_0 = NON_ZERO(LOGAND(UN(5, 0b10000), VARLP("bo")));
 		bo_1 = NON_ZERO(LOGAND(UN(5, 0b01000), VARLP("bo")));
@@ -900,9 +897,9 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_ta(RZ_BORROW cs_insn *insn, const cs_mo
 	// Banch to absolute address
 	case PPC_INS_BA:
 	case PPC_INS_BLA:
+#if CS_NEXT_VERSION < 6
 	case PPC_INS_BCA:
 	case PPC_INS_BCLA:
-#if CS_NEXT_VERSION < 6
 	case PPC_INS_BDNZTA:
 	case PPC_INS_BDNZTLA:
 	case PPC_INS_BDNZFA:
@@ -976,6 +973,9 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_ta(RZ_BORROW cs_insn *insn, const cs_mo
 	case PPC_INS_BC:
 	case PPC_INS_BCL:
 #if CS_NEXT_VERSION >= 6
+	case PPC_INS_BCA:
+	case PPC_INS_BCLA:
+		// The operands are BO, BI and the target.
 		return UA(INSOP(2).imm);
 #else
 	case PPC_INS_BDZ:
