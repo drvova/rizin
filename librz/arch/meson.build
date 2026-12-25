@@ -542,6 +542,23 @@ arch_base_sources = arch_common_sources + arch_esil_sources + arch_il_sources
 if use_odin
   subdir('odin')
   arch_base_sources = [rz_arch_odin, 'arch_plugins.c', 'il/analysis_il_long_double.c']
+
+  # Leave out the C files of the architectures that are written in Odin.
+  arch_c_sources = []
+  foreach source : arch_isa_sources + arch_plugin_sources
+    ported = false
+    foreach arch : arch_odin_plugins
+      if source == 'p/arch_@0@.c'.format(arch) or source.startswith('isa/@0@/'.format(arch))
+        ported = true
+        break
+      endif
+    endforeach
+    if not ported
+      arch_c_sources += source
+    endif
+  endforeach
+  arch_isa_sources = arch_c_sources
+  arch_plugin_sources = []
 endif
 
 rz_arch_sources = arch_isa_sources + arch_plugin_sources + arch_base_sources
