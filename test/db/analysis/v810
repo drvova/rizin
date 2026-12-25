@@ -240,3 +240,119 @@ r2 = 0x00000006
 r30 = 0x00000000
 EOF
 RUN
+
+NAME=v810 IL of mul and div to r30, addresses and sticky flags
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=v810
+# div r1, r30; mul r1, r30; ld.h 1[r1], r2; mulf.s r1, r2; divf.s r3, r2; cvt.ws r4, r5
+wx c127c12341c4010041f8001843f8001ca4f80008
+wx 80807fff @ 0x100
+aezi
+aezv r1 2
+aezv r30 101
+aezs
+aezv r30
+aezs
+aezv r30
+aezv r1 0x100
+aezs
+aezv r2
+aezv r1 0x7f800000
+aezv r2 0x3f800000
+aezs
+aezv PSW
+aezv r2 0x3f800000
+aezv r3 0
+aezs
+aezv PSW
+aezv r4 0xffffffff
+aezs
+aezv r5
+aezv PSW
+EOF
+EXPECT=<<EOF
+r1 = 0x2
+r30 = 0x65
+ r30: 0x00000032
+ r30: 0x00000064
+r1 = 0x100
+ r2: 0xffff8080
+r1 = 0x7f800000
+r2 = 0x3f800000
+ PSW: 0x00000200
+r2 = 0x3f800000
+r3 = 0x0
+ PSW: 0x00000280
+r4 = 0xffffffff
+ r5: 0xbf800000
+ PSW: 0x0000028a
+EOF
+RUN
+
+NAME=v810 ESIL of mul and div to r30, flags, shifts and addresses
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=v810
+# div r1, r30; mulu r1, r30; cmp r1, r2; addi 1, r1, r2; shl r1, r2; sar r1, r2; shl 4, r2; st.w r1, 3[r3]; jmp [r1]
+wx c127c12b410c41a401004110411c445023dc03000118
+aei
+aeim
+aeip
+ar r1=2
+ar r30=101
+aes
+ar r30
+ar r1=0x10000
+ar r30=0x10003
+aes
+ar r30
+ar ov
+ar r1=2
+ar r2=1
+aes
+ar cy
+ar ov
+ar r1=0x7fffffff
+aes
+ar r2
+ar cy
+ar ov
+ar r1=33
+ar r2=0x80000001
+aes
+ar r2
+ar cy
+ar r2=0x80000003
+aes
+ar r2
+ar cy
+ar r2=0x10000001
+aes
+ar r2
+ar cy
+ar r3=0x100
+aes
+pv4 @ 0x100
+aes
+ar pc
+EOF
+EXPECT=<<EOF
+r30 = 0x00000032
+r30 = 0x00030000
+ov = 0x1
+cy = 0x1
+ov = 0x0
+r2 = 0x80000000
+cy = 0x0
+ov = 0x1
+r2 = 0x00000002
+cy = 0x1
+r2 = 0xc0000001
+cy = 0x1
+r2 = 0x00000010
+cy = 0x1
+0x00000021
+pc = 0x00000020
+EOF
+RUN

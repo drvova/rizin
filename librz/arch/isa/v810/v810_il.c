@@ -130,7 +130,7 @@ static inline int32_t sext32(uint32_t X, unsigned B) {
 #define I5      REG1((ctx->w1))
 #define I9      (ctx->w1 & 0x1fe)
 #define I16     (ctx->w2)
-#define I26     (ctx->w2 | ((ctx->w1 & 0x3ff) << 16))
+#define I26     ((ctx->w2 & 0xfffe) | ((ctx->w1 & 0x3ff) << 16))
 #define CCOND   (((ctx->w1) >> 9) & 0xF)
 #define SUBOPC  (((ctx->w2) >> 10) & 0x3F)
 
@@ -304,8 +304,13 @@ static RzILOpPure *source(const V810AnalysisContext *ctx) {
 	}
 }
 
+static RzILOpPure *is_reserved(RzILOpFloat *x) {
+	return LET("_x", x, OR(IS_FNAN(VARLP("_x")), IS_FINF(VARLP("_x"))));
+}
+
 // Set the flags of the instruction. This has to happen before the operands are
-// overwritten, and after the local variable "result" was set.
+// overwritten, and after the local variable "result" was set. FRO and FZD stay
+// set until the program clears them.
 static RzAnalysisLiftedILOp flags_update(const V810AnalysisContext *ctx) {
 	switch (COPCODE) {
 	case V810_NOT:
@@ -380,28 +385,33 @@ static RzAnalysisLiftedILOp flags_update(const V810AnalysisContext *ctx) {
 	case V810_EXT: {
 		switch (SUBOPC) {
 		// TODO: FIV, FUD, FOV, FPR and denormal operands for FRO
+		case V810_EXT_CVT_WS: return SETGbs("PSW", 4,
+			"CY", FLT(VARL("result"), F32(0)),
+			"OV", IL_FALSE,
+			"S", FLT(VARL("result"), F32(0)),
+			"Z", IS_FZERO(VARL("result")));
 		case V810_EXT_CMPF_S:
-		case V810_EXT_CVT_WS:
 		case V810_EXT_ADDF_S:
 		case V810_EXT_SUBF_S:
 		case V810_EXT_MULF_S: return SETGbs("PSW", 5,
-			"CY", INV(IS_FPOS(VARL("result"))),
+			"CY", FLT(VARL("result"), F32(0)),
 			"OV", IL_FALSE,
 			"S", FLT(VARL("result"), F32(0)),
 			"Z", IS_FZERO(VARL("result")),
-			"FRO", OR(IS_FNAN(VARL("result")), IS_FINF(VARL("result"))));
+			"FRO", OR(VARGb("PSW", "FRO"), OR(is_reserved(R1F), is_reserved(R2F))));
 		case V810_EXT_DIVF_S: return SETGbs("PSW", 6,
-			"CY", INV(IS_FPOS(VARL("result"))),
+			"CY", FLT(VARL("result"), F32(0)),
 			"OV", IL_FALSE,
 			"S", FLT(VARL("result"), F32(0)),
 			"Z", IS_FZERO(VARL("result")),
-			"FRO", OR(IS_FNAN(VARL("result")), IS_FINF(VARL("result"))),
-			"FZD", IS_FZERO(R1F));
+			"FRO", OR(VARGb("PSW", "FRO"), OR(is_reserved(R1F), is_reserved(R2F))),
+			"FZD", OR(VARGb("PSW", "FZD"), AND(IS_FZERO(R1F), INV(OR(IS_FZERO(R2F), is_reserved(R2F))))));
 		case V810_EXT_CVT_SW:
-		case V810_EXT_TRNC_SW: return SETGbs("PSW", 3,
+		case V810_EXT_TRNC_SW: return SETGbs("PSW", 4,
 			"OV", IL_FALSE,
 			"S", MSB(VARL("result")),
-			"Z", IS_ZERO(VARL("result")));
+			"Z", IS_ZERO(VARL("result")),
+			"FRO", OR(VARGb("PSW", "FRO"), is_reserved(R1F)));
 		default:
 			return NOP();
 		}
@@ -441,26 +451,34 @@ static RzAnalysisLiftedILOp lift_div(const V810AnalysisContext *ctx, RzILOpPure 
 		// SMOD() has the sign of the divisor, but this one the sign of the dividend
 		SETL("_remainder", SUB(R2V, MUL(VARL("result"), R1V))),
 		flags_update(ctx),
-		SETG(R2, VARL("result")),
-		SETG(GR[30], VARL("_remainder")));
+		// If R2 is r30, it holds the quotient
+		SETG(GR[30], VARL("_remainder")),
+		SETG(R2, VARL("result")));
 }
 
 static RzAnalysisLiftedILOp lift_mul(const V810AnalysisContext *ctx, RzILOpPure *product) {
 	return SEQ4(
 		SETL("result", product),
 		flags_update(ctx),
-		SETG(R2, UNSIGNED(32, VARL("result"))),
-		SETG(GR[30], UNSIGNED(32, shr0(VARL("result"), U32(32)))));
+		// If R2 is r30, it holds the lower half
+		SETG(GR[30], UNSIGNED(32, shr0(VARL("result"), U32(32)))),
+		SETG(R2, UNSIGNED(32, VARL("result"))));
 }
 
-static RzAnalysisLiftedILOp lift_in(const V810AnalysisContext *ctx, RzILOpPure *addr, unsigned B) {
+// The lowest bits are ignored, so that a value of B bits is aligned.
+static RzILOpPure *operand_address(const V810AnalysisContext *ctx, unsigned B) {
+	RzILOpPure *addr = ADD(R1V, SEXT16);
+	return B == 8 ? addr : LOGAND(addr, U32(~(B / 8 - 1)));
+}
+
+static RzAnalysisLiftedILOp lift_in(const V810AnalysisContext *ctx, unsigned B) {
 	RzILOpPure *y = LOADW(B, VARL("_adr"));
 	return SEQ2(
-		SETL("_adr", addr),
+		SETL("_adr", operand_address(ctx, B)),
 		SETG(R2, B == 32 ? y : UNSIGNED(32, y)));
 }
 
-static RzAnalysisLiftedILOp lift_ld(const V810AnalysisContext *ctx, RzILOpPure *addr, unsigned B) {
+static RzAnalysisLiftedILOp lift_ld(const V810AnalysisContext *ctx, unsigned B) {
 	RzILOpPure *y = LOADW(B, VARL("_adr"));
 	if (B == 8 || B == 16) {
 		y = LET("_v", UNSIGNED(32, y), SEXTRACT32(VARLP("_v"), U32(0), U32(B)));
@@ -468,11 +486,11 @@ static RzAnalysisLiftedILOp lift_ld(const V810AnalysisContext *ctx, RzILOpPure *
 		rz_warn_if_fail(B == 32);
 	}
 	return SEQ2(
-		SETL("_adr", addr),
+		SETL("_adr", operand_address(ctx, B)),
 		SETG(R2, y));
 }
 
-static RzAnalysisLiftedILOp lift_st(const V810AnalysisContext *ctx, RzILOpPure *addr, unsigned B) {
+static RzAnalysisLiftedILOp lift_st(const V810AnalysisContext *ctx, unsigned B) {
 	RzILOpPure *y = R2V;
 	if (B == 8 || B == 16) {
 		y = UNSIGNED(B, y);
@@ -480,7 +498,7 @@ static RzAnalysisLiftedILOp lift_st(const V810AnalysisContext *ctx, RzILOpPure *
 		rz_warn_if_fail(B == 32);
 	}
 	return SEQ2(
-		SETL("_adr", addr),
+		SETL("_adr", operand_address(ctx, B)),
 		STOREW(VARL("_adr"), y));
 }
 
@@ -506,7 +524,7 @@ static RzAnalysisLiftedILOp lift_jr(const V810AnalysisContext *ctx) {
 
 static RzAnalysisLiftedILOp lift_caxi(const V810AnalysisContext *ctx) {
 	return SEQ5(
-		SETL("_adr", ADD(R1V, SEXT16)),
+		SETL("_adr", operand_address(ctx, 32)),
 		SETL("_tmp", LOADW(32, VARL("_adr"))),
 		SETL("result", SUB(R2V, VARL("_tmp"))),
 		flags_update(ctx),
@@ -580,19 +598,19 @@ RzAnalysisLiftedILOp v810_il_op(const V810AnalysisContext *ctx) {
 	case V810_SHL_IMM5: return lift_op(ctx, shl0(R2V, source(ctx)));
 	case V810_SETF: return SETG(R2, BOOL_TO_BV(condition(I5 & 0xf), 32));
 
-	case V810_LDB: return lift_ld(ctx, ADD(R1V, SEXT16), 8);
-	case V810_LDH: return lift_ld(ctx, ADD(R1V, SEXT16), 16);
-	case V810_LDW: return lift_ld(ctx, ADD(R1V, SEXT16), 32);
-	case V810_INB: return lift_in(ctx, ADD(R1V, SEXT16), 8);
-	case V810_INH: return lift_in(ctx, ADD(R1V, SEXT16), 16);
-	case V810_INW: return lift_in(ctx, ADD(R1V, SEXT16), 32);
+	case V810_LDB: return lift_ld(ctx, 8);
+	case V810_LDH: return lift_ld(ctx, 16);
+	case V810_LDW: return lift_ld(ctx, 32);
+	case V810_INB: return lift_in(ctx, 8);
+	case V810_INH: return lift_in(ctx, 16);
+	case V810_INW: return lift_in(ctx, 32);
 
 	case V810_OUTB:
-	case V810_STB: return lift_st(ctx, ADD(R1V, SEXT16), 8);
+	case V810_STB: return lift_st(ctx, 8);
 	case V810_OUTH:
-	case V810_STH: return lift_st(ctx, ADD(R1V, SEXT16), 16);
+	case V810_STH: return lift_st(ctx, 16);
 	case V810_OUTW:
-	case V810_STW: return lift_st(ctx, ADD(R1V, SEXT16), 32);
+	case V810_STW: return lift_st(ctx, 32);
 
 	case V810_HALT:
 	case V810_TRAP: return NOP();
