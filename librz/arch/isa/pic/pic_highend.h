@@ -130,7 +130,7 @@ typedef struct {
 	ut8 size;
 	PicHighendArgsKind args_kind;
 	struct {
-		ut32 k : 20;
+		ut32 k : 21;
 		ut16 n : 11;
 		ut16 d;
 		ut16 s;
@@ -142,9 +142,7 @@ typedef struct {
 
 const char *pic_highend_regname(size_t index);
 const char *pic_highend_regname_extra(size_t index);
-ut8 pic_highend_status(const char *name);
-ut8 pic_highend_rcon(const char *name);
-ut8 pic_highend_intcon(const char *name);
+ut64 pic_highend_branch_target(RZ_NONNULL const PicHighendOp *op);
 bool pic_highend_disasm_op(PicHighendOp *op, ut64 addr, const ut8 *buff, ut64 len);
 int pic_highend_disassemble(RzAsmOp *asm_op, ut64 addr, const ut8 *b, int l);
 

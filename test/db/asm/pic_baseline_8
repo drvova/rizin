@@ -31,3 +31,12 @@ d "retlw 0x2a" 2a08
 d "sleep" 0300
 d "tris 0x7" 0700
 d "xorlw 0x71" 710f
+d "movwf 0x9" 2900 0x000000 (store 0 (bv 16 0x9) (var wreg))
+d "movwf 0x1f" 3f00 0x000000 (store 0 (+ (bv 16 0x1f) (cast 16 false (| (& (load 0 (bv 16 0x4)) (bv 8 0x60)) (<< (var _bank) (bv 8 0x5) false)))) (var wreg))
+d "movwf 0x1" 2100 0x000000 (store 0 (bv 16 0x1) (var wreg))
+d "movf 0x0, w" 0002 0x000000 (seq (set _res (load 0 (cast 16 false (ite (! (is_zero (& (load 0 (bv 16 0x4)) (bv 8 0x10)))) (& (load 0 (bv 16 0x4)) (bv 8 0x7f)) (& (load 0 (bv 16 0x4)) (bv 8 0xf)))))) (set wreg (var _res)) (store 0 (bv 16 0x3) (| (& (load 0 (bv 16 0x3)) (bv 8 0xfb)) (ite (is_zero (var _res)) (bv 8 0x4) (bv 8 0x0)))))
+d "subwf 0xa, f" aa00 0x000000 (seq (set _a (load 0 (bv 16 0xa))) (set _b (~ (var wreg))) (set _sum (+ (+ (cast 16 false (var _a)) (cast 16 false (var _b))) (bv 16 0x1))) (set _res (cast 8 false (var _sum))) (set _c (! (is_zero (& (var _sum) (bv 16 0x100))))) (set _dc (! (is_zero (& (^ (^ (var _a) (var _b)) (var _res)) (bv 8 0x10))))) (set _ov (msb (& (^ (var _a) (var _res)) (^ (var _b) (var _res))))) (store 0 (bv 16 0xa) (var _res)) (store 0 (bv 16 0x3) (| (| (| (& (load 0 (bv 16 0x3)) (bv 8 0xf8)) (ite (var _c) (bv 8 0x1) (bv 8 0x0))) (ite (var _dc) (bv 8 0x2) (bv 8 0x0))) (ite (is_zero (var _res)) (bv 8 0x4) (bv 8 0x0)))))
+d "goto 0x2aa" 550b 0x000000 (jmp (<< (| (<< (cast 16 false (& (load 0 (bv 16 0x3)) (bv 8 0x60))) (bv 8 0x4) false) (bv 16 0x155)) (bv 8 0x1) false))
+d "call 0xaa" 5509 0x000000 (seq (store 0 (bv 16 0xfef) (bv 8 0x0)) (store 0 (bv 16 0xfee) (bv 8 0x2)) (jmp (<< (| (<< (cast 16 false (& (load 0 (bv 16 0x3)) (bv 8 0x60))) (bv 8 0x4) false) (bv 16 0x55)) (bv 8 0x1) false)))
+d "retlw 0x55" 5508 0x000000 (seq (set wreg (bv 8 0x55)) (jmp (append (load 0 (bv 16 0xfef)) (load 0 (bv 16 0xfee)))))
+d "option" 0200 0x000000 nop

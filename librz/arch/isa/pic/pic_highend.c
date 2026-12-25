@@ -376,8 +376,9 @@ const char *pic_highend_regname(size_t index) {
 	return NULL;
 }
 
+/** \brief Name of the register at an address of 12 bits, NULL if it has none. */
 const char *pic_highend_regname_extra(size_t index) {
-	if (index <= 0xff) {
+	if (index < 0x80) {
 		return pic_highend_regname(index);
 	}
 	if (index >= 0xf80 && index <= 0xfff) {
@@ -386,61 +387,11 @@ const char *pic_highend_regname_extra(size_t index) {
 	return NULL;
 }
 
-#define STATUS_BIT_IMPL(DECL, X) \
-	ut8 pic_highend_##X(const char *name) { \
-		for (int i = 0; i < RZ_ARRAY_SIZE(DECL); ++i) { \
-			if (RZ_STR_EQ(name, DECL[i])) { \
-				return i; \
-			} \
-		} \
-		return 0xff; \
-	}
-
-static const char *status_bits[] = {
-	"c",
-	"dc",
-	"z",
-	"ov",
-	"n"
-};
-
-static const char *rcon_bits[] = {
-	"bor",
-	"por",
-	"pd",
-	"to",
-	"ri",
-	NULL,
-	"lwrt",
-	"ipen",
-};
-
-static const char *intcon_bits[] = {
-	"brif",
-	"int0if",
-	"tmr0if",
-	"brie",
-	"int0ie",
-	"tmr0ie",
-	"peie",
-	"gie",
-};
-
-STATUS_BIT_IMPL(status_bits, status);
-STATUS_BIT_IMPL(rcon_bits, rcon);
-ut8 pic_highend_intcon(const char *name) {
-	for (int i = 0; i < RZ_ARRAY_SIZE(intcon_bits); ++i) {
-		if (RZ_STR_EQ(name, intcon_bits[i])) {
-			return i;
-		}
-	}
-	if (RZ_STR_EQ(name, "gieh")) {
-		return 7;
-	}
-	if (RZ_STR_EQ(name, "giel")) {
-		return 6;
-	}
-	return 0xff;
+/** \brief Target of a relative branch, whose offset is signed and counts words after the instruction. */
+ut64 pic_highend_branch_target(RZ_NONNULL const PicHighendOp *op) {
+	rz_return_val_if_fail(op, UT64_MAX);
+	st16 offset = op->args_kind == N8_T ? SEXT(16, op->n, 8) : SEXT(16, op->n, 11);
+	return op->addr + 2 + 2 * (st64)offset;
 }
 
 static const PicHighendOpDesc *pic_highend_get_op_desc(ut16 word) {
@@ -533,6 +484,9 @@ bool pic_highend_disasm_op(PicHighendOp *op, ut64 addr, const ut8 *buff, ut64 le
 	case FK_T: {
 		check_dword_inst;
 		op->f = (dword >> 4) & 0x3;
+		if (op->f >= RZ_ARRAY_SIZE(fsr)) {
+			return false;
+		}
 		op->k = (dword & 0xf) << 8 | ((dword >> 16) & 0xff);
 		break;
 	}

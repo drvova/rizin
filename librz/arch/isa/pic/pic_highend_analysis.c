@@ -6,29 +6,25 @@
 #include "pic_highend.h"
 #include "pic_highend_esil.inc"
 
-typedef struct {
-	enum {
-		ILOpEff_None,
-		ILOpEff_PostDec,
-		ILOpEff_PostInc,
-		ILOpEff_PreInc,
-	} tag;
-	char fsr[8];
-} ILOpEff;
-
-typedef struct {
-	const PicHighendOp *op;
-	const HtSU *mm;
-	RzVector /*<ILOpEff>*/ effs;
-} PicHighendILContext;
-
 #include "pic_highend_il.inc"
 
 static void pic_highend_cond_branch(RzAnalysisOp *aop, PicHighendOp *op) {
 	aop->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-	aop->jump = op->addr + 2 + 2 * op->n;
+	aop->jump = pic_highend_branch_target(op);
 	aop->fail = op->addr + aop->size;
 	aop->cycles = 2;
+}
+
+/** \brief Set the targets of an instruction which can skip the next one, which has two or four bytes. */
+static void pic_highend_skip(RzAnalysisOp *aop, const PicHighendOp *op, const ut8 *buf, int len) {
+	PicHighendOp next = { 0 };
+	if (len <= op->size || !pic_highend_disasm_op(&next, op->addr + op->size, buf + op->size, len - op->size)) {
+		next.size = 2;
+	}
+	aop->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+	aop->fail = op->addr + op->size;
+	aop->jump = aop->fail + next.size;
+	aop->cycles = 1;
 }
 
 int pic_highend_op(
@@ -49,13 +45,13 @@ int pic_highend_op(
 		break;
 	case PIC_HIGHEND_OPCODE_RCALL:
 		aop->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		aop->jump = addr + 2 * (1 + op.n);
+		aop->jump = pic_highend_branch_target(&op);
 		aop->cycles = 2;
 		break;
 	case PIC_HIGHEND_OPCODE_BRA: // bra
 		aop->type = RZ_ANALYSIS_OP_TYPE_JMP;
 		aop->cycles = 2;
-		aop->jump = addr + 2 + 2 * op.n;
+		aop->jump = pic_highend_branch_target(&op);
 		break;
 	case PIC_HIGHEND_OPCODE_MOVFF: // movff
 		aop->type = RZ_ANALYSIS_OP_TYPE_MOV;
@@ -63,8 +59,15 @@ int pic_highend_op(
 		break;
 	case PIC_HIGHEND_OPCODE_BTFSC: // btfsc
 	case PIC_HIGHEND_OPCODE_BTFSS: // btfss
-		aop->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		aop->cycles = 1;
+	case PIC_HIGHEND_OPCODE_TSTFSZ: // tstfsz
+	case PIC_HIGHEND_OPCODE_CPFSGT: // cpfsgt
+	case PIC_HIGHEND_OPCODE_CPFSEQ: // cpfseq
+	case PIC_HIGHEND_OPCODE_CPFSLT: // cpfslt
+	case PIC_HIGHEND_OPCODE_DECFSZ: // decfsz
+	case PIC_HIGHEND_OPCODE_DCFSNZ: // dcfsnz
+	case PIC_HIGHEND_OPCODE_INCFSZ: // incfsz
+	case PIC_HIGHEND_OPCODE_INFSNZ: // infsnz
+		pic_highend_skip(aop, &op, buf, len);
 		break;
 	case PIC_HIGHEND_OPCODE_BCF: // bcf
 	case PIC_HIGHEND_OPCODE_BSF: // bsf
@@ -136,8 +139,6 @@ int pic_highend_op(
 	case PIC_HIGHEND_OPCODE_SUBWF: // subwf
 	case PIC_HIGHEND_OPCODE_SUBFWB: // subwfb
 	case PIC_HIGHEND_OPCODE_SUBWFB: // subfwb
-	case PIC_HIGHEND_OPCODE_DCFSNZ: // dcfsnz
-	case PIC_HIGHEND_OPCODE_DECFSZ: // decfsz
 	case PIC_HIGHEND_OPCODE_DECF: // decf
 		aop->type = RZ_ANALYSIS_OP_TYPE_SUB;
 		aop->cycles = 1;
@@ -146,8 +147,6 @@ int pic_highend_op(
 		aop->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		aop->cycles = 1;
 		break;
-	case PIC_HIGHEND_OPCODE_INFSNZ: // infsnz
-	case PIC_HIGHEND_OPCODE_INCFSZ: // incfsz
 	case PIC_HIGHEND_OPCODE_INCF: // incf
 	case PIC_HIGHEND_OPCODE_ADDWFC: // addwfc
 		aop->type = RZ_ANALYSIS_OP_TYPE_ADD;
@@ -197,16 +196,6 @@ int pic_highend_op(
 		aop->type = RZ_ANALYSIS_OP_TYPE_UNK;
 		aop->cycles = 1;
 		break;
-	case PIC_HIGHEND_OPCODE_TSTFSZ: // tstfsz
-		aop->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		aop->cycles = 1;
-		break;
-	case PIC_HIGHEND_OPCODE_CPFSGT: // cpfsgt
-	case PIC_HIGHEND_OPCODE_CPFSEQ: // cpfseq
-	case PIC_HIGHEND_OPCODE_CPFSLT: // cpfslt
-		aop->type = RZ_ANALYSIS_OP_TYPE_CMP;
-		aop->cycles = 1;
-		break;
 	case PIC_HIGHEND_OPCODE_MULWF: // mulwf
 		aop->type = RZ_ANALYSIS_OP_TYPE_MUL;
 		aop->cycles = 1;
@@ -217,7 +206,7 @@ int pic_highend_op(
 		break;
 	case PIC_HIGHEND_OPCODE_RESET: // reset
 	case PIC_HIGHEND_OPCODE_DAW: // daw
-				     //	case CLWDT // clwdt
+	case PIC_HIGHEND_OPCODE_CLRWDT: // clrwdt
 	case PIC_HIGHEND_OPCODE_SLEEP: // sleep
 		aop->type = RZ_ANALYSIS_OP_TYPE_UNK;
 		aop->cycles = 1;
@@ -232,14 +221,14 @@ int pic_highend_op(
 	case PIC_HIGHEND_OPCODE_TBLWTMsi: // tblwt
 	case PIC_HIGHEND_OPCODE_TBLWTis: // tblwt
 	case PIC_HIGHEND_OPCODE_TBLWTMsd: // tblwt
-		aop->type = RZ_ANALYSIS_OP_TYPE_LOAD;
+		aop->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		aop->cycles = 2;
 		break;
 	case PIC_HIGHEND_OPCODE_TBLRDis: // tblrd
 	case PIC_HIGHEND_OPCODE_TBLRDs: // tblrd
 	case PIC_HIGHEND_OPCODE_TBLRDsi: // tblrd
 	case PIC_HIGHEND_OPCODE_TBLRDsd: // tblrd
-		aop->type = RZ_ANALYSIS_OP_TYPE_STORE;
+		aop->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		aop->cycles = 2;
 		break;
 	case PIC_HIGHEND_OPCODE_POP: // pop
@@ -259,17 +248,11 @@ int pic_highend_op(
 	}
 
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		pic_highend_esil(aop, &op, addr, buf);
+		pic_highend_esil(aop, &op);
 	}
 
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-		PicHighendILContext ctx = {
-			.op = &op,
-			.mm = ((PicContext *)analysis->plugin_data)->pic_highend_mm,
-		};
-		rz_vector_init(&ctx.effs, sizeof(ILOpEff), NULL, NULL);
-		aop->il_op = pic_highend_il_op_finally(&ctx);
-		rz_vector_fini(&ctx.effs);
+		aop->il_op = pic_highend_lift(&op);
 	}
 
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
@@ -312,7 +295,7 @@ char *pic_highend_get_reg_profile(RzAnalysis *esil) {
 		"gpr	fsr1h	.8	12	0\n"
 		"gpr	indf2	.16	13	0\n"
 		"gpr	fsr2	.12	13	0\n"
-		"gpr	frs2l	.8	13	0\n"
+		"gpr	fsr2l	.8	13	0\n"
 		"gpr	fsr2h	.8	14	0\n"
 		"gpr	tblptr	.22	15	0\n"
 		"gpr	tblptrl	.8	15	0\n"
@@ -327,7 +310,7 @@ char *pic_highend_get_reg_profile(RzAnalysis *esil) {
 		"gpr	porta	.7	29	0\n"
 		"gpr	trisa	.8	30	0\n"
 		"gpr	portb	.8	33	0\n"
-		"gpr	tisb	.8	34	0\n"
+		"gpr	trisb	.8	34	0\n"
 		"gpr	latb	.8	35	0\n"
 		"gpr	portc	.8	36	0\n"
 		"gpr	trisc	.8	37	0\n"
@@ -396,7 +379,7 @@ char *pic_highend_get_reg_profile(RzAnalysis *esil) {
 		"gpr	adcon0	.8	95	0\n"
 		"#stkprt max is 0b11111\n"
 		"gpr	stkptr	.8	96	0\n"
-		"gpr	tblat	.8	14	0\n"
+		"gpr	tablat	.8	97	0\n"
 		"gpr	_sram	.8	98	0\n"
 		"gpr	_stack	.8	99	0\n"
 		"gpr	_skip	.8	100	0\n"

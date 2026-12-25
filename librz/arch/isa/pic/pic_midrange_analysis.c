@@ -7,9 +7,7 @@
 #include "pic_midrange.h"
 #include "pic_midrange_il.inc"
 
-typedef void (*pic_midrange_inst_handler_t)(RzAnalysis *analysis, RzAnalysisOp *op,
-	ut64 addr,
-	PicMidrangeOpArgsVal *args);
+typedef void (*pic_midrange_inst_handler_t)(RzAnalysisOp *op, const PicMidrangeOp *x, RzStrBuf *sb);
 
 typedef struct {
 	PicMidrangeOpcode opcode;
@@ -18,9 +16,7 @@ typedef struct {
 } PicMidrangeOpAnalysisInfo;
 
 #define INST_HANDLER(OPCODE_NAME) \
-	static void _inst__##OPCODE_NAME(RzAnalysis *analysis, RzAnalysisOp *op, \
-		ut64 addr, \
-		PicMidrangeOpArgsVal *args)
+	static void _inst__##OPCODE_NAME(RzAnalysisOp *op, const PicMidrangeOp *x, RzStrBuf *sb)
 #define INST_DECL(NAME) \
 	[PIC_MIDRANGE_OPCODE_##NAME] = { \
 		PIC_MIDRANGE_OPCODE_##NAME, _inst__##NAME, IL_LIFTER(NAME) \
@@ -122,7 +118,7 @@ static void analysis_pic_midrange_setup(RzAnalysis *analysis, bool force) {
 			cpu_memory_map(&analysis->iob, ctx->mem_sram,
 				PIC_MIDRANGE_ESIL_SRAM_START, 0x1000);
 		ctx->mem_stack =
-			cpu_memory_map(&analysis->iob, ctx->mem_sram,
+			cpu_memory_map(&analysis->iob, ctx->mem_stack,
 				PIC_MIDRANGE_ESIL_CSTACK_TOP, 0x20);
 
 		pic_midrange_reg_write(analysis->reg, "_sram",
@@ -146,7 +142,6 @@ int pic_midrange_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op,
 		return -1;
 	}
 
-	memset(op, 0, sizeof(RzAnalysisOp));
 	op->size = pic_op->size;
 	op->cycles = 1;
 	op->type = RZ_ANALYSIS_OP_TYPE_UNK;
@@ -154,15 +149,13 @@ int pic_midrange_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op,
 	if (info->handler) {
 		analysis_pic_midrange_setup(analysis, false);
 		// fills basic info and esil
-		info->handler(analysis, op, pic_op->addr, &pic_op->args);
+		info->handler(op, pic_op, &op->esil);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL && info->il_handler) {
 		PicMidrangeILContext il_ctx = {
-			.analysis = analysis,
-			.op = op,
-			.x = pic_op,
+			.x = pic_op
 		};
-		op->il_op = info->il_handler(&il_ctx, pic_op->opcode);
+		op->il_op = info->il_handler(&il_ctx);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 		op->mnemonic = rz_str_newf("%s%s%s",

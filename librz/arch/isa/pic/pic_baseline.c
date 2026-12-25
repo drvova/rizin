@@ -336,6 +336,7 @@ bool pic_baseline_decode_op(RZ_OUT RZ_NONNULL PicMidrangeOp *op, ut64 addr, RZ_N
 
 	op->opcode = opcode_lift_to_midrange(opcode);
 	op->size = 2;
+	op->baseline = true;
 	op->addr = addr;
 	op->mnemonic = op_info->mnemonic;
 

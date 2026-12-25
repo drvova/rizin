@@ -2,65 +2,37 @@
 // SPDX-FileCopyrightText: 2024 Billow <billow.fun@gmail.com>
 // SPDX-License-Identifier: LGPL-3.0-only
 
-static inline RzILOpPure *pure_slice(RzILOpPure *x, ut8 l, ut8 r) {
-	rz_return_val_if_fail(l < r, NULL);
-	return UNSIGNED(r - l, SHIFTR0(x, U16(l)));
+/** \brief Bit \p n of the 8-bit value \p x. */
+static inline RzILOpBool *pic_il_bit(RZ_OWN RzILOpPure *x, ut32 n) {
+	return NON_ZERO(LOGAND(x, U8(1 << n)));
 }
 
-#define BITN(x, n) IS_ZERO(UNSIGNED(1, SHIFTR0(x, U32(n))))
-
-// overflow is not used in status register but just keeping this for future "maybe" use
-/** \brief Computes signed overflow flag from operand MSBs and result MSB. */
-static inline RZ_UNUSED RzILOpBool *pic_il_check_overflow(RzILOpPure *x, RzILOpPure *y, RzILOpPure *res) {
-	return AND(XOR(MSB(x), MSB(res)), XOR(MSB(y), MSB(DUP(res))));
+/**
+ * \brief Add two 8-bit values and a carry.
+ * \param carry 16-bit value 0 or 1
+ *
+ * Sets the local variable `_res` to the result and `_c`, `_dc` and `_ov` to the
+ * carry, the carry out of bit 3 and the signed overflow. A subtraction is the
+ * addition of the complement and a carry of 1, so that the carries are inverted
+ * borrows, as in the status register.
+ */
+static RzILOpEffect *pic_il_add(RZ_OWN RzILOpPure *a, RZ_OWN RzILOpPure *b, RZ_OWN RzILOpPure *carry) {
+	return SEQ7(
+		SETL("_a", a),
+		SETL("_b", b),
+		SETL("_sum", ADD(ADD(UNSIGNED(16, VARL("_a")), UNSIGNED(16, VARL("_b"))), carry)),
+		SETL("_res", UNSIGNED(8, VARL("_sum"))),
+		SETL("_c", NON_ZERO(LOGAND(VARL("_sum"), U16(0x100)))),
+		SETL("_dc", pic_il_bit(LOGXOR(LOGXOR(VARL("_a"), VARL("_b")), VARL("_res")), 4)),
+		SETL("_ov", MSB(LOGAND(LOGXOR(VARL("_a"), VARL("_res")), LOGXOR(VARL("_b"), VARL("_res"))))));
 }
 
-/** \brief Computes carry-out flag for 8-bit addition. */
-static inline RZ_UNUSED RzILOpBool *pic_il_check_carry(RzILOpPure *x, RzILOpPure *y, RzILOpPure *res) {
-	return OR(AND(MSB(x), MSB(y)), AND(OR(MSB(DUP(x)), MSB(DUP(y))), INV(MSB(res))));
+/** \brief \p condition as the value of bit \p n in an 8-bit value. */
+static inline RzILOpPure *pic_il_flag(RZ_OWN RzILOpBool *condition, ut32 n) {
+	return ITE(condition, U8(1 << n), U8(0));
 }
 
-/** \brief Computes borrow (inverted carry) flag for 8-bit subtraction. */
-static inline RZ_UNUSED RzILOpBool *pic_il_check_borrow(RzILOpPure *x, RzILOpPure *y, RzILOpPure *res) {
-	return OR(
-		OR(AND(INV(MSB(x)), MSB(y)), AND(INV(MSB(DUP(x))), MSB(res))),
-		AND(MSB(DUP(x)), AND(MSB(DUP(y)), MSB(DUP(res)))));
+/** \brief Set or clear bit \p n of an 8-bit value. */
+static inline RzILOpPure *pic_il_bit_set(RZ_OWN RzILOpPure *x, ut32 n, bool set) {
+	return set ? LOGOR(x, U8(1 << n)) : LOGAND(x, U8((ut8) ~(1 << n)));
 }
-
-/** \brief Computes digit carry-out flag (bit 3) for 8-bit addition. */
-static inline RZ_UNUSED RzILOpBool *pic_il_check_digit_carry(RzILOpPure *x, RzILOpPure *y, RzILOpPure *res) {
-	return OR(
-		AND(BITN(x, 3), BITN(y, 3)),
-		AND(OR(BITN(DUP(x), 3), BITN(DUP(y), 3)), INV(BITN(res, 3))));
-}
-
-/** \brief Computes digit borrow (bit 3) flag for 8-bit subtraction. */
-static inline RZ_UNUSED RzILOpBool *pic_il_check_digit_borrow(RzILOpPure *x, RzILOpPure *y, RzILOpPure *res) {
-	return OR(
-		OR(AND(INV(BITN(x, 3)), BITN(y, 3)), AND(INV(BITN(DUP(x), 3)), BITN(res, 3))),
-		AND(BITN(DUP(x), 3), AND(BITN(DUP(y), 3), BITN(DUP(res), 3))));
-}
-
-#define CHECK_OVERFLOW(x, y, res)     pic_il_check_overflow(x, y, res)
-#define CHECK_CARRY(x, y, res)        pic_il_check_carry(x, y, res)
-#define CHECK_BORROW(x, y, res)       pic_il_check_borrow(x, y, res)
-#define CHECK_DIGIT_CARRY(x, y, res)  pic_il_check_digit_carry(x, y, res)
-#define CHECK_DIGIT_BORROW(x, y, res) pic_il_check_digit_borrow(x, y, res)
-
-static inline RzILOpPure *bit_set(RzILOpPure *v, ut32 b, bool x) {
-	if (x) {
-		return LOGOR(v, U8(1 << b));
-	}
-	return LOGAND(v, U8(~(1 << b)));
-}
-
-static inline RzILOpPure *bit_set1(RzILOpPure *v, ut32 b, RzILOpBool *x) {
-	return ITE(x, LOGOR(v, U8(1 << b)), LOGAND(DUP(v), U8(~(1 << b))));
-}
-
-static inline RzILOpPure *bit_get(RzILOpPure *v, ut32 b) {
-	return NON_ZERO(LOGAND(v, U8(1 << b)));
-}
-
-#define regbit_set(reg, b, x)  SETG(reg, bit_set(VARG(reg), b, x))
-#define regbit_set1(reg, b, x) SETG(reg, bit_set1(VARG(reg), b, x))

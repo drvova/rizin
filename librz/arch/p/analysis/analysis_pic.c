@@ -15,25 +15,13 @@ static bool pic_init(void **user) {
 		return false;
 	}
 	ctx->init_done = false;
-	ctx->pic_highend_mm = ht_su_new(HT_STR_CONST);
-	for (int i = 0; i < 0x80; ++i) {
-		const char *regname = pic_highend_regname(i);
-		ht_su_insert(ctx->pic_highend_mm, regname, i);
-	}
-	for (int i = 0x80; i < 0x100; ++i) {
-		const char *regname = pic_highend_regname(i);
-		ht_su_insert(ctx->pic_highend_mm, regname, i + 0xf00);
-	}
 	*user = ctx;
 	return true;
 }
 
 static bool pic_fini(void *user) {
 	PicContext *ctx = (PicContext *)user;
-	if (ctx) {
-		ht_su_free(ctx->pic_highend_mm);
-		RZ_FREE(ctx);
-	}
+	free(ctx);
 	return true;
 }
 

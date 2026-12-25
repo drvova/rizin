@@ -26,21 +26,22 @@ om- 3 # maintext
 om- 6 # stringtext1
 om- 8 # idataBANK0
 aaa
-wx 00 @ 0xa
 wx 51534d775814515f456c177f6e787f1c0000 @ seckrit # 0x20
 wz "AnyColourYouLike" @ obj.main_key # key 0x7c
 wx 7c @ obj.decrypt_key
 wx 00 @ obj.decrypt_key+1
-wx bd @ 0x801
-# goto 0x80d
-wx 0830 @ 0x82d
-wx 8a00 @ 0x82f
-wx 0d28 @ 0x831
+# the ELF file maps the code at word addresses, the instructions need even byte addresses
+yt 0x76 0x1000 @ sym._decrypt
+# goto 0x1004
+wx 0228 @ 0x1048
+# goto 0x1054
+wx 2a28 @ 0x1074
+wx 08 @ 0xa
 wx 00 @ 0x9
 wx 00 @ 0x3
-s sym._decrypt
+s 0x1000
 aezi
-aezsu 0x0000082b
+aezsu 0x1072
 psb @ seckrit
 EOF
 EXPECT=<<EOF
