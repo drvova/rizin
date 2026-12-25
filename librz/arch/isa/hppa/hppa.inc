@@ -63,7 +63,7 @@ static inline const cs_hppa_op *hppa_op_get(const cs_insn *insn, int idx) {
 
 static inline const char *hppa_op_as_reg(const RzAsmHPPAContext *ctx, int idx) {
 	const cs_hppa_op *op = hppa_op_get(ctx->insn, idx);
-	if (op->type != HPPA_OP_REG) {
+	if (!op || op->type != HPPA_OP_REG) {
 		RZ_LOG_WARN("Failed to get operand%d [%d]: \"%s %s\" [reg]\n",
 			idx, hppa_op_count(ctx->insn), ctx->insn->mnemonic, ctx->insn->op_str);
 		rz_warn_if_reached();
@@ -74,7 +74,7 @@ static inline const char *hppa_op_as_reg(const RzAsmHPPAContext *ctx, int idx) {
 
 static inline const char *hppa_op_as_mem(const RzAsmHPPAContext *ctx, int idx) {
 	const cs_hppa_op *op = hppa_op_get(ctx->insn, idx);
-	if (op->type != HPPA_OP_MEM) {
+	if (!op || op->type != HPPA_OP_MEM) {
 		RZ_LOG_WARN("Failed to get operand%d [%d]: \"%s %s\" [reg]\n",
 			idx, hppa_op_count(ctx->insn), ctx->insn->mnemonic, ctx->insn->op_str);
 		rz_warn_if_reached();
@@ -85,7 +85,7 @@ static inline const char *hppa_op_as_mem(const RzAsmHPPAContext *ctx, int idx) {
 
 static inline st64 hppa_op_as_imm(const RzAsmHPPAContext *ctx, int idx) {
 	const cs_hppa_op *op = hppa_op_get(ctx->insn, idx);
-	if (op->type != HPPA_OP_IMM) {
+	if (!op || op->type != HPPA_OP_IMM) {
 		RZ_LOG_WARN("Failed to get operand%d [%d]: \"%s %s\" [imm]\n",
 			idx, hppa_op_count(ctx->insn), ctx->insn->mnemonic, ctx->insn->op_str);
 		rz_warn_if_reached();
@@ -96,7 +96,7 @@ static inline st64 hppa_op_as_imm(const RzAsmHPPAContext *ctx, int idx) {
 
 static inline st64 hppa_op_as_disp(const RzAsmHPPAContext *ctx, int idx) {
 	const cs_hppa_op *op = hppa_op_get(ctx->insn, idx);
-	if (op->type != HPPA_OP_DISP) {
+	if (!op || op->type != HPPA_OP_DISP) {
 		RZ_LOG_WARN("Failed to get operand%d [%d]: \"%s %s\" [imm]\n",
 			idx, hppa_op_count(ctx->insn), ctx->insn->mnemonic, ctx->insn->op_str);
 		rz_warn_if_reached();
@@ -107,7 +107,7 @@ static inline st64 hppa_op_as_disp(const RzAsmHPPAContext *ctx, int idx) {
 
 static inline st64 hppa_op_as_target(const RzAsmHPPAContext *ctx, int idx) {
 	const cs_hppa_op *op = hppa_op_get(ctx->insn, idx);
-	if (op->type != HPPA_OP_TARGET) {
+	if (!op || op->type != HPPA_OP_TARGET) {
 		RZ_LOG_WARN("Failed to get operand%d [%d]: \"%s %s\" [imm]\n",
 			idx, hppa_op_count(ctx->insn), ctx->insn->mnemonic, ctx->insn->op_str);
 		rz_warn_if_reached();
