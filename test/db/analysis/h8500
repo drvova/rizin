@@ -214,7 +214,7 @@ name: sym.varfunc
 size: 123
 is-pure: true
 realsz: 123
-stackframe: 250
+stackframe: 10
 cyclomatic-cost: 0
 cyclomatic-complexity: 3
 loops: 0
@@ -400,5 +400,37 @@ jump: 0x00000116
 fail: 0x00000106
 jump: 0x00000129
 fail: 0x00000109
+EOF
+RUN
+
+NAME=h8500 effects on the stack pointer
+FILE==
+CMDS=<<EOF
+e asm.arch=h8500
+wx 17f81fff000f11191108
+ao 4~^stack
+EOF
+EXPECT=<<EOF
+stackop: inc
+stackptr: 10
+stackop: inc
+stackptr: 258
+stackop: reset
+stackop: inc
+stackptr: -4
+EOF
+RUN
+
+NAME=h8500 operand values
+FILE==
+CMDS=<<EOF
+e asm.arch=h8500
+wx 6112a00c
+e asm.decode=true
+pi 2
+EOF
+EXPECT=<<EOF
+r1 = 0x12
+-1 += ?
 EOF
 RUN

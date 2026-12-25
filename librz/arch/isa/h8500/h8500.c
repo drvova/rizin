@@ -66,8 +66,8 @@ static const H8500OpcodeDescribe h8500_opcodes[] = {
 	{ ADD_Q, "add:q.<Sz>", "<EA>" SEP "Rn", 1, { HR(0x04), END }, { EA, AddrREG } },
 	{ ADD_Q, "add:q.<Sz>", "#1" SEP "<EA>", 1, { B(0x08), END }, { ARG_PACK_DATA(1) | AddrIMM, EA }, EA_BanIMM },
 	{ ADD_Q, "add:q.<Sz>", "#2" SEP "<EA>", 1, { B(0x09), END }, { ARG_PACK_DATA(2) | AddrIMM, EA }, EA_BanIMM },
-	{ ADD_Q, "add:q.<Sz>", "#-1" SEP "<EA>", 1, { B(0x0C), END }, { ARG_PACK_DATA(1) | AddrIMM, EA }, EA_BanIMM },
-	{ ADD_Q, "add:q.<Sz>", "#-2" SEP "<EA>", 1, { B(0x0D), END }, { ARG_PACK_DATA(2) | AddrIMM, EA }, EA_BanIMM },
+	{ ADD_Q, "add:q.<Sz>", "#-1" SEP "<EA>", 1, { B(0x0C), END }, { ARG_PACK_DATA(0xff) | AddrIMM, EA }, EA_BanIMM },
+	{ ADD_Q, "add:q.<Sz>", "#-2" SEP "<EA>", 1, { B(0x0D), END }, { ARG_PACK_DATA(0xfe) | AddrIMM, EA }, EA_BanIMM },
 	{ ADDS, "adds.<Sz>", "<EA>" SEP "Rn", 1, { HR(0x05), END }, { EA, AddrREG } },
 	{ ADDX, "addx.<Sz>", "<EA>" SEP "Rn", 1, { HR(0x14), END }, { EA, AddrREG } },
 	{ AND, "and.<Sz>", "<EA>" SEP "Rn", 1, { HR(0x0A), END }, { EA, AddrREG } },
@@ -614,7 +614,7 @@ static bool h8500_opcode_parse(const ut8 *buf, size_t offset, int len, H8500Inst
 							op->flags = ARG_FLAGS(arg);
 							switch (ARG_MODE(arg)) {
 							case AddrIMM:
-								op->imm = ARG_DATA(arg);
+								op->imm = (st32)(st8)ARG_DATA(arg);
 								break;
 							case AddrRIPostInc:
 							case AddrRIPreDec:
