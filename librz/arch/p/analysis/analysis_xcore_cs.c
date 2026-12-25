@@ -9,17 +9,16 @@
 static char *xcore_get_reg_profile(RzAnalysis *analysis) {
 	const char *p =
 		"=PC	pc\n"
-		"=SP	dp\n"
-		"=BP	sp\n"
+		"=SP	sp\n"
+		"=BP	r10\n"
+		"=LR	lr\n"
 		"=SR	sr\n"
 		"=SN	r0\n"
-		"=A0	r4\n"
-		"=A1	r5\n"
-		"=A2	r6\n"
-		"=A3	r7\n"
-		"=A4	r8\n"
-		"=A5	r9\n"
-		"=A6	r10\n"
+		"=R0	r0\n"
+		"=A0	r0\n"
+		"=A1	r1\n"
+		"=A2	r2\n"
+		"=A3	r3\n"
 		"gpr	r0   .32 0 0\n"
 		"gpr	r1   .32 4 0\n"
 		"gpr	r2   .32 8 0\n"
@@ -108,8 +107,9 @@ static st64 xcore_immediate(const cs_insn *insn) {
 }
 
 /// Relative addresses count units of 16 bits from the next instruction, also in the long encodings.
+/// The address space has 32 bits.
 static ut64 xcore_target(const cs_insn *insn) {
-	return insn->address + insn->size + (ut64)xcore_immediate(insn) * 2;
+	return (ut32)(insn->address + insn->size + (ut64)xcore_immediate(insn) * 2);
 }
 
 typedef struct {
