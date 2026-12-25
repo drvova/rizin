@@ -13,7 +13,7 @@ static int label_off(xap_directive_t *d) {
 	int lame = off & 0x80;
 
 	if (!d->d_prefix) {
-		off = (char)(off & 0xff);
+		off = (st8)(off & 0xff);
 	} else if (d->d_prefix == 1) {
 		off = (short)(off & 0xffff);
 		if (lame) {
@@ -42,6 +42,9 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 
 	if (!analysis || !op) {
 		return 2;
+	}
+	if (len < 2) {
+		return -1;
 	}
 
 	rz_strbuf_init(&sb);
