@@ -69,7 +69,7 @@ static int analysis_rx_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 	case RX_OP_RTS:
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = 4;
+		op->stackptr = -4;
 		break;
 	case RX_OP_RTSD:
 		// use register to deallocate stack frames
@@ -104,28 +104,28 @@ static int analysis_rx_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 		op->type = RZ_ANALYSIS_OP_TYPE_IRCALL;
 		break;
 
-	// stack related operations
+	// stack related operations, stackptr is positive if the stack grows
 	case RX_OP_PUSH:
 	case RX_OP_PUSHC:
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
-		op->stackop = RZ_ANALYSIS_STACK_DEC;
+		op->stackop = RZ_ANALYSIS_STACK_INC;
 		op->stackptr = 4;
 		break;
 	case RX_OP_PUSHM:
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
-		op->stackop = RZ_ANALYSIS_STACK_DEC;
-		op->stackptr = 4 * (inst.v1.v.reg.reg - inst.v0.v.reg.reg + 1);
+		op->stackop = RZ_ANALYSIS_STACK_INC;
+		op->stackptr = 4 * ((int)inst.v1.v.reg.reg - (int)inst.v0.v.reg.reg + 1);
 		break;
 	case RX_OP_POP:
 	case RX_OP_POPC:
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = 4;
+		op->stackptr = -4;
 		break;
 	case RX_OP_POPM:
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = 4 * (inst.v1.v.reg.reg - inst.v0.v.reg.reg + 1);
+		op->stackptr = -4 * ((int)inst.v1.v.reg.reg - (int)inst.v0.v.reg.reg + 1);
 		break;
 
 	// normal instruction
@@ -144,7 +144,7 @@ static int analysis_rx_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 				if (op1->kind == RX_OPERAND_REG && op1->v.reg.reg == RX_REG_R0) {
 					// modify SP
 					op->stackop = RZ_ANALYSIS_STACK_INC;
-					op->stackptr = op0->v.imm.imm;
+					op->stackptr = -(st64)op0->v.imm.imm;
 				}
 			}
 		}
@@ -158,7 +158,7 @@ static int analysis_rx_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 				const RxOperand *op1 = rx_operand_get(&inst, 1);
 				if (op1->kind == RX_OPERAND_REG && op1->v.reg.reg == RX_REG_R0) {
 					// modify SP
-					op->stackop = RZ_ANALYSIS_STACK_DEC;
+					op->stackop = RZ_ANALYSIS_STACK_INC;
 					op->stackptr = op0->v.imm.imm;
 				}
 			}

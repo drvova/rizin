@@ -487,16 +487,28 @@ fail: 0x00000101
 EOF
 RUN
 
-NAME=RX registers popped from the stack
+NAME=RX stack effects
 FILE==
 ARGS=-a rx -b 32
 CMDS=<<EOF
-wx 6f7a7ee8
-ao 2~stackptr
+wx 6e7a7ea860406f7a7eb8624002
+ao 7~^stack
 EOF
 EXPECT=<<EOF
+stackop: inc
 stackptr: 16
+stackop: inc
 stackptr: 4
+stackop: inc
+stackptr: 4
+stackop: inc
+stackptr: -16
+stackop: inc
+stackptr: -4
+stackop: inc
+stackptr: -4
+stackop: inc
+stackptr: -4
 EOF
 RUN
 
