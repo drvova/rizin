@@ -1016,11 +1016,6 @@ CMDS=<<EOF
 /Cl ">=8"
 EOF
 EXPECT=<<EOF
-Gadget 0x400308
-Stack change: 0x0
-Changed registers: ra hi lo 
-Register dependencies:
-
 Gadget 0x4007c4
 Stack change: 0x0
 Changed registers: at t9 ra 
@@ -1344,11 +1339,6 @@ CMDS=<<EOF
 /Cgl
 EOF
 EXPECT=<<EOF
-Gadget 0x400308 (size 8 bytes)
-------------------------------------------------------------------------------------------------------
-  0x00400308  09000000         jr zero         | Stack change: 0x0
-  0x0040030c  18000000         mult zero, zero | Modified regs: ra hi lo
-
 Gadget 0x4007c4 (size 20 bytes)
 ------------------------------------------------------------------------------------------------------
   0x004007c4  25082000         move at, at        | Stack change: 0x0
