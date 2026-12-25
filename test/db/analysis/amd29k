@@ -393,12 +393,27 @@ jmp 0x10
 jmpt v0 0x10
 srl tav tav 0x2
 sra tav tav 0x2
-aseq rsp gr2 0x3
+aseq 0x1 gr2 0x3
 jump: 0x000000f8
 jump: 0x00000010
 jump: 0x00000010
 fail: 0x0000010c
 type: shr
 type: sar
+EOF
+RUN
+
+NAME=amd29k return
+FILE==
+CMDS=<<EOF
+e asm.arch=amd29k
+wx c0000080c000007a
+ao 1~^type,delay
+ao 1 @ 4~^type,delay
+EOF
+EXPECT=<<EOF
+type: ret
+delay: 1
+type: rjmp
 EOF
 RUN
