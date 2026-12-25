@@ -1390,6 +1390,25 @@ esil: r16,_io,39,+,=[1]
 EOF
 RUN
 
+NAME=an XMEGA without a model of its own has its I/O space at 0
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+e asm.cpu=ATxmega64a4u
+wa "sbi 0x05, 3;in r16, 0x05;out 0x07, r16"
+ao 3~^esil
+e asm.cpu=ATmega8
+ao 1~^esil
+EOF
+EXPECT=<<EOF
+esil: 3,1,<<,_io,5,+,[1],|,_io,5,+,=[1]
+esil: _io,5,+,[1],r16,=
+esil: r16,_io,7,+,=[1]
+esil: 3,1,<<,_io,37,+,[1],|,_io,37,+,=[1]
+EOF
+RUN
+
 NAME=lac, las and lat return the old memory value
 FILE=malloc://512
 CMDS=<<EOF

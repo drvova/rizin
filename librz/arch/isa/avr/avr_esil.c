@@ -243,7 +243,7 @@ static CPU_CONST *const_by_value(CPU_MODEL *cpu, int type, ut32 v) {
 	return NULL;
 }
 
-static RzStrBuf *__generic_io_dest(ut8 port, int write, CPU_MODEL *cpu) {
+static RzStrBuf *__generic_io_dest(RzAnalysis *analysis, ut8 port, int write, CPU_MODEL *cpu) {
 	RzStrBuf *r = rz_strbuf_new("");
 	CPU_CONST *c = const_by_value(cpu, CPU_CONST_REG, port);
 	if (c != NULL) {
@@ -252,7 +252,7 @@ static RzStrBuf *__generic_io_dest(ut8 port, int write, CPU_MODEL *cpu) {
 			rz_strbuf_append(r, ",=");
 		}
 	} else {
-		rz_strbuf_setf(r, "_io,%u,+,%s[1]", avr_io_address(cpu->model, port), write ? "=" : "");
+		rz_strbuf_setf(r, "_io,%u,+,%s[1]", avr_io_address(rz_analysis_get_cpu(analysis), port), write ? "=" : "");
 	}
 
 	return r;
@@ -518,12 +518,12 @@ INST_HANDLER(cbi) { // CBI A, b
 	RzStrBuf *io_port;
 
 	// read port a and clear bit b
-	io_port = __generic_io_dest(a, 0, cpu);
+	io_port = __generic_io_dest(analysis, a, 0, cpu);
 	ESIL_A("0xff,%d,1,<<,^,%s,&,", b, rz_strbuf_get(io_port));
 	rz_strbuf_free(io_port);
 
 	// write result to port a
-	io_port = __generic_io_dest(a, 1, cpu);
+	io_port = __generic_io_dest(analysis, a, 1, cpu);
 	ESIL_A("%s,", rz_strbuf_get(io_port));
 	rz_strbuf_free(io_port);
 }
@@ -690,7 +690,7 @@ INST_HANDLER(in) { // IN Rd, A
 	}
 	int r = ((buf[0] >> 4) & 0x0f) | ((buf[1] & 0x01) << 4);
 	int a = (buf[0] & 0x0f) | ((buf[1] & 0x6) << 3);
-	RzStrBuf *io_src = __generic_io_dest(a, 0, cpu);
+	RzStrBuf *io_src = __generic_io_dest(analysis, a, 0, cpu);
 	ESIL_A("%s,r%d,=,", rz_strbuf_get(io_src), r);
 	rz_strbuf_free(io_src);
 }
@@ -985,7 +985,7 @@ INST_HANDLER(out) { // OUT A, Rr
 	}
 	int r = ((buf[0] >> 4) & 0x0f) | ((buf[1] & 0x01) << 4);
 	int a = (buf[0] & 0x0f) | ((buf[1] & 0x6) << 3);
-	RzStrBuf *io_dst = __generic_io_dest(a, 1, cpu);
+	RzStrBuf *io_dst = __generic_io_dest(analysis, a, 1, cpu);
 	ESIL_A("r%d,%s,", r, rz_strbuf_get(io_dst));
 	rz_strbuf_free(io_dst);
 }
@@ -1096,12 +1096,12 @@ INST_HANDLER(sbi) { // SBI A, b
 	RzStrBuf *io_port;
 
 	// read port a and set bit b
-	io_port = __generic_io_dest(a, 0, cpu);
+	io_port = __generic_io_dest(analysis, a, 0, cpu);
 	ESIL_A("%d,1,<<,%s,|,", b, rz_strbuf_get(io_port));
 	rz_strbuf_free(io_port);
 
 	// write result to port a
-	io_port = __generic_io_dest(a, 1, cpu);
+	io_port = __generic_io_dest(analysis, a, 1, cpu);
 	ESIL_A("%s,", rz_strbuf_get(io_port));
 	rz_strbuf_free(io_port);
 }
@@ -1116,7 +1116,7 @@ INST_HANDLER(sbix) { // SBIC A, b
 	RzStrBuf *io_port;
 
 	// read port a and clear bit b
-	io_port = __generic_io_dest(a, 0, cpu);
+	io_port = __generic_io_dest(analysis, a, 0, cpu);
 	ESIL_A("%d,1,<<,%s,&,", b, rz_strbuf_get(io_port)); // IO(A,b)
 	ESIL_A(!(buf[1] & 2)
 			? "!," // SBIC => branch if 0
