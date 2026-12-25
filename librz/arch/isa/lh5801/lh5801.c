@@ -865,6 +865,10 @@ void lh5801_print_insn(char *out, int size, const struct lh5801_insn *insn) {
 				insn->imm[0], insn->imm[1]);
 		}
 		break;
+	case LH5801_IFMT_IMM2 | LH5801_IFMT_SREG:
+		snprintf(out, size, "%s %s, %02x%02xh", mnem,
+			print_reg(regbuf, insn), insn->imm[0], insn->imm[1]);
+		break;
 	case LH5801_IFMT_IMM3:
 		if (desc.format & LH5801_IFMT_FD_MOD) {
 			snprintf(out, size, "%s %s(%02x%02xh), %02xh", mnem,

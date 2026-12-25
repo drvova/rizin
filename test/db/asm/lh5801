@@ -162,6 +162,6 @@ dB "drl #(x)" fdd7
 dB "drl (x)" d7
 dB "drr #(x)" fdd3
 dB "drr (x)" d3
-dB "ldi s, 1234h" aa1234
+d "ldi s, 1234h" aa1234
 dB "rol" d8
 dB "vmj 12h" cd12
