@@ -7,7 +7,7 @@
  *
  * File Contents:
  * ## Section 1. Token parsers
- * ## Section 2: some weird datastructure
+ * ## Section 2: the type of the mnemonic table
  * ## Section 3: token classifiers
  * ## Section 4: Generic instruction emitters
  * ## Section 5: Specific instruction parsing
@@ -24,20 +24,9 @@
  * If you know a r2lib function that does the job it should be used instead.
  *
  *
- * 2. Some weird datastructure
+ * 2. The type of the mnemonic table
  *
- * Started out for matching strings whitespace-independently, and uses c99s
- * (struct literal){} notation and is zero-terminated.
- * I wrote this thing in the late hours of r2con2019 while jetlagged.
- *
- * Currently the last place it's used in is mnemonic matching, since I hacked
- * in a nr-of-arguments field into the table. Whitespace-independence is
- * currently a bug since it'll accept "n o p" as "nop"... also functions need
- * to be renamed.
- *
- * One pitfall is that the match is lazy (non-greedy?) in other words, "reti"
- * is matched by "ret", but not the other way around, so the most-specific match
- * must come first in the list.
+ * A mnemonic with its number of arguments and the function which parses them.
  *
  *
  * 3. token classifiers
@@ -69,8 +58,7 @@
  *
  * 6. mnemonic token dispatcher
  *
- * The weird datastructure returns! with macros! it's basically just a jump
- * table with one bit of validation.
+ * It's basically just a jump table with one bit of validation.
  *
  *
  * 7. Radare2 glue and mnemonic tokenization
@@ -253,15 +241,15 @@ static int str_iwhitecasecmp(char const *a, char const *b) {
 		if (!*a || !*b) {
 			break;
 		}
-		if (isspace(*a)) {
+		if (isspace((ut8)*a)) {
 			a += 1;
 			continue;
 		}
-		if (isspace(*b)) {
+		if (isspace((ut8)*b)) {
 			b += 1;
 			continue;
 		}
-		if (tolower(*a) == tolower(*b)) {
+		if (tolower((ut8)*a) == tolower((ut8)*b)) {
 			a += 1;
 			b += 1;
 			continue;
@@ -272,55 +260,16 @@ static int str_iwhitecasecmp(char const *a, char const *b) {
 }
 
 /******************************************************************************
- * ## Section 2: some weird datastructure
+ * ## Section 2: the type of the mnemonic table
 		 ------------------------*/
 
 typedef bool (*parse_mnem_args)(char const *const *, ut16, ut8 **);
 
 typedef struct {
-	char const *const pattern;
-	parse_mnem_args res;
+	char const *name;
+	parse_mnem_args parse;
 	int args;
-} ftable[];
-
-static bool pattern_match(char const *str, char const *pattern) {
-	int si = 0;
-	int ti = 0;
-	if (!pattern) {
-		return true;
-	}
-
-	while (pattern[ti] != '\0') {
-		while (isspace(str[si]) && !isspace(pattern[ti])) {
-			si += 1;
-		}
-		if (isspace(pattern[ti])) {
-			ti += 1;
-			continue;
-		}
-		if (tolower(pattern[ti]) == tolower(str[si])) {
-			si += 1;
-			ti += 1;
-		} else {
-			return false;
-		}
-	}
-	return true;
-}
-
-static parse_mnem_args match_prefix_f(int *args, char const *str, ftable const tbl) {
-	int row = 0;
-	while (tbl[row].pattern) {
-		if (pattern_match(str, tbl[row].pattern)) {
-			*args = tbl[row].args;
-			return tbl[row].res;
-		} else {
-			row += 1;
-		}
-	}
-	*args = tbl[row].args;
-	return tbl[row].res;
-}
+} mnemonic_t;
 
 /******************************************************************************
  * ## Section 3: token classifiers
@@ -336,11 +285,11 @@ static bool is_indirect_reg(char const *str) {
 	}
 
 	if (str[0] == '@') {
-		return rz_str_ansi_nlen(str, 4) == 3 && tolower(str[1]) == 'r' && (str[2] == '0' || str[2] == '1');
+		return rz_str_ansi_nlen(str, 4) == 3 && tolower((ut8)str[1]) == 'r' && (str[2] == '0' || str[2] == '1');
 	}
 
 	if (str[0] == '[') {
-		return rz_str_ansi_nlen(str, 5) == 4 && tolower(str[1]) == 'r' && (str[2] == '0' || str[2] == '1') && str[3] == ']';
+		return rz_str_ansi_nlen(str, 5) == 4 && tolower((ut8)str[1]) == 'r' && (str[2] == '0' || str[2] == '1') && str[3] == ']';
 	}
 
 	return false;
@@ -350,7 +299,7 @@ static bool is_indirect_reg(char const *str) {
  * returns true if the given string denotes an 'r'-register
  */
 static bool is_reg(char const *str) {
-	return str && tolower(str[0]) == 'r' && rz_str_ansi_nlen(str, 3) == 2 && '0' <= str[1] && str[1] <= '7';
+	return str && tolower((ut8)str[0]) == 'r' && rz_str_ansi_nlen(str, 3) == 2 && '0' <= str[1] && str[1] <= '7';
 }
 
 /**
@@ -377,6 +326,14 @@ static bool to_address(char const *addr_str, ut16 *addr_out) {
 	// rz_asm resolves symbols, so does this really only need to parse hex?
 	// maybe TODO: check address bounds?
 	return parse_hexadecimal(addr_str, addr_out);
+}
+
+/**
+ * parses the target of ACALL and AJMP, which has to be in the same 2K page as
+ * the next instruction.
+ */
+static bool address_in_page(char const *addr_str, ut16 pc, ut16 *addr_out) {
+	return to_address(addr_str, addr_out) && !((*addr_out ^ (pc + 2)) & 0xf800);
 }
 
 /**
@@ -521,7 +478,7 @@ static bool single_a_arg_instr(ut8 const firstbyte, char const *arg, ut8 **out) 
 
 static bool mnem_acall(char const *const *arg, ut16 pc, ut8 **out) {
 	ut16 address;
-	if (!to_address(arg[0], &address)) {
+	if (!address_in_page(arg[0], pc, &address)) {
 		return false;
 	}
 	(*out)[0] = ((address & 0x0700) >> 3) | 0x11;
@@ -534,19 +491,16 @@ static bool mnem_add(char const *const *arg, ut16 pc, ut8 **out) {
 	if (rz_str_casecmp(arg[0], "a")) {
 		return false;
 	}
-	switch (arg[1][0]) {
-	case '@':
-	case '[':
+	if (is_indirect_reg(arg[1])) {
 		return singlearg_register(0x26, arg[1], out);
-		break;
-	case '#':
+	}
+	if (arg[1][0] == '#') {
 		return singlearg_immediate(0x24, arg[1], out);
 	}
 	if (is_reg(arg[1])) {
 		return singlearg_register(0x28, arg[1], out);
-	} else {
-		return singlearg_direct(0x25, arg[1], out);
 	}
+	return singlearg_direct(0x25, arg[1], out);
 }
 
 static bool mnem_addc(char const *const *arg, ut16 pc, ut8 **out) {
@@ -567,7 +521,7 @@ static bool mnem_addc(char const *const *arg, ut16 pc, ut8 **out) {
 
 static bool mnem_ajmp(char const *const *arg, ut16 pc, ut8 **out) {
 	ut16 address;
-	if (!to_address(arg[0], &address)) {
+	if (!address_in_page(arg[0], pc, &address)) {
 		return false;
 	}
 	(*out)[0] = ((address & 0x0700) >> 3) | 0x01;
@@ -577,13 +531,13 @@ static bool mnem_ajmp(char const *const *arg, ut16 pc, ut8 **out) {
 }
 
 static bool mnem_anl(char const *const *arg, ut16 pc, ut8 **out) {
-	if (!strcmp(arg[0], "c")) {
+	if (!rz_str_casecmp(arg[0], "c")) {
 		if (arg[1][0] == '/') {
 			return singlearg_bit(0xb0, arg[1] + 1, out);
 		}
 		return singlearg_bit(0x82, arg[1], out);
 	}
-	if (!strcmp(arg[0], "a")) {
+	if (!rz_str_casecmp(arg[0], "a")) {
 		if (is_indirect_reg(arg[1])) {
 			return singlearg_register(0x56, arg[1], out);
 		}
@@ -643,10 +597,10 @@ static bool mnem_cjne(char const *const *arg, ut16 pc, ut8 **out) {
 	}
 	if (is_reg(arg[0])) {
 		ut16 imm;
-		if (!resolve_immediate(arg[1] + 1, &imm)) {
+		if (arg[1][0] != '#' || !resolve_immediate(arg[1] + 1, &imm)) {
 			return false;
 		}
-		(*out)[0] = 0xbf | register_number(arg[0]);
+		(*out)[0] = 0xb8 | register_number(arg[0]);
 		(*out)[1] = imm & 0x00FF;
 		// out[2] set earlier
 		*out += 3;
@@ -654,7 +608,7 @@ static bool mnem_cjne(char const *const *arg, ut16 pc, ut8 **out) {
 	}
 	if (is_indirect_reg(arg[0])) {
 		ut16 imm;
-		if (!resolve_immediate(arg[1] + 1, &imm)) {
+		if (arg[1][0] != '#' || !resolve_immediate(arg[1] + 1, &imm)) {
 			return false;
 		}
 		(*out)[0] = 0xb6 | register_number(arg[0]);
@@ -715,23 +669,20 @@ static bool mnem_djnz(char const *const *arg, ut16 pc, ut8 **out) {
 	if (!to_address(arg[1], &jmp_address)) {
 		return false;
 	}
-	if (!relative_address(pc, jmp_address, (*out) + 2)) {
-		return false;
-	}
-
 	if (is_reg(arg[0])) {
+		if (!relative_address(pc, jmp_address, (*out) + 1)) {
+			return false;
+		}
 		(*out)[0] = 0xd8 | register_number(arg[0]);
-		(*out)[1] = (*out)[2];
 		*out += 2;
 		return true;
 	}
 	ut8 dec_address;
-	if (!address_direct(arg[0], &dec_address)) {
+	if (!address_direct(arg[0], &dec_address) || !relative_address(pc + 1, jmp_address, (*out) + 2)) {
 		return false;
 	}
 	(*out)[0] = 0xd5;
 	(*out)[1] = dec_address;
-	(*out)[2] -= 1;
 	*out += 3;
 	return true;
 }
@@ -840,14 +791,13 @@ static bool mnem_ljmp(char const *const *arg, ut16 pc, ut8 **out) {
 	return true;
 }
 
-static bool mnem_mov_c(char const *const *arg, ut16 pc, ut8 **out) {
-	return singlearg_bit(0xa2, arg[1], out);
-}
-
 static bool mnem_mov(char const *const *arg, ut16 pc, ut8 **out) {
+	if (!rz_str_casecmp(arg[0], "c")) {
+		return singlearg_bit(0xa2, arg[1], out);
+	}
 	if (!rz_str_casecmp(arg[0], "dptr")) {
 		ut16 imm;
-		if (!resolve_immediate(arg[1] + 1, &imm)) {
+		if (arg[1][0] != '#' || !resolve_immediate(arg[1] + 1, &imm)) {
 			return false;
 		}
 		(*out)[0] = 0x90;
@@ -992,6 +942,9 @@ static bool mnem_orl(char const *const *arg, ut16 pc, ut8 **out) {
 	}
 
 	if (arg[1][0] != '#') {
+		if (rz_str_casecmp(arg[1], "a")) {
+			return false;
+		}
 		return singlearg_direct(0x42, arg[0], out);
 	}
 
@@ -1058,24 +1011,8 @@ static bool mnem_jmp(char const *const *arg, ut16 pc, ut8 **out) {
 		return single_byte_instr(0x73, out);
 	}
 
-	ut16 address;
-	if (!to_address(arg[0], &address)) {
-		return false;
-	}
-	ut16 reladdr;
-	if (pc < address) {
-		reladdr = address - pc;
-	} else {
-		reladdr = pc - address;
-	}
-
-	if (reladdr < 0x100) {
-		return mnem_sjmp(arg, pc, out);
-	} else if (reladdr < 0x08FF) {
-		return mnem_ajmp(arg, pc, out);
-	} else {
-		return mnem_ljmp(arg, pc, out);
-	}
+	// the shortest one which reaches the address
+	return mnem_sjmp(arg, pc, out) || mnem_ajmp(arg, pc, out) || mnem_ljmp(arg, pc, out);
 }
 
 static bool mnem_subb(char const *const *arg, ut16 pc, ut8 **out) {
@@ -1159,21 +1096,63 @@ static bool mnem_xchd(char const *const *arg, ut16 pc, ut8 **out) {
  * ## Section 6: mnemonic token dispatcher
 		 -------------------------*/
 
-static parse_mnem_args mnemonic(char const *user_asm, int *nargs) {
-	return match_prefix_f(nargs, user_asm, (ftable){
-#define mnem(n, mn)      { #mn " ", &mnem_##mn, n },
-#define zeroarg_mnem(mn) { #mn, &mnem_##mn, 0 },
-						       mnem(1, acall) mnem(2, addc) mnem(2, add) mnem(1, ajmp) mnem(2, anl) mnem(3, cjne) mnem(1, clr) mnem(1, cpl) mnem(1, da) mnem(1, dec) mnem(1, div) mnem(2, djnz) mnem(1, inc) mnem(2, jbc) mnem(2, jb) mnem(1, jc) mnem(1, jmp) mnem(2, jnb) mnem(1, jnc) mnem(1, jz) mnem(1, jnz) mnem(1, lcall) mnem(1, ljmp)
-						       /* so uh, the whitespace-independent matching sees movc and mov c as the same
-							* thing...
-							* My first thought was to add an exception for mov c, but later I saw that it'd
-							* be better to match the space after each instruction, but the exception is
-							* still here
-							*/
-						       { "mov c,", &mnem_mov_c, 2 },
-						       mnem(2, movc) mnem(2, movx) mnem(2, mov) mnem(1, mul) mnem(2, orl) mnem(1, pop) mnem(1, push) mnem(2, xchd) mnem(2, xch) mnem(2, xrl) mnem(1, rlc) mnem(1, rl) mnem(1, rrc) mnem(1, rr) mnem(1, setb) mnem(1, sjmp) mnem(2, subb) mnem(1, swap) zeroarg_mnem(nop) zeroarg_mnem(reti) zeroarg_mnem(ret)
-#undef mnem
-							       { 0 } });
+static const mnemonic_t mnemonics[] = {
+	{ "acall", &mnem_acall, 1 },
+	{ "add", &mnem_add, 2 },
+	{ "addc", &mnem_addc, 2 },
+	{ "ajmp", &mnem_ajmp, 1 },
+	{ "anl", &mnem_anl, 2 },
+	{ "cjne", &mnem_cjne, 3 },
+	{ "clr", &mnem_clr, 1 },
+	{ "cpl", &mnem_cpl, 1 },
+	{ "da", &mnem_da, 1 },
+	{ "dec", &mnem_dec, 1 },
+	{ "div", &mnem_div, 1 },
+	{ "djnz", &mnem_djnz, 2 },
+	{ "inc", &mnem_inc, 1 },
+	{ "jb", &mnem_jb, 2 },
+	{ "jbc", &mnem_jbc, 2 },
+	{ "jc", &mnem_jc, 1 },
+	{ "jmp", &mnem_jmp, 1 },
+	{ "jnb", &mnem_jnb, 2 },
+	{ "jnc", &mnem_jnc, 1 },
+	{ "jnz", &mnem_jnz, 1 },
+	{ "jz", &mnem_jz, 1 },
+	{ "lcall", &mnem_lcall, 1 },
+	{ "ljmp", &mnem_ljmp, 1 },
+	{ "mov", &mnem_mov, 2 },
+	{ "movc", &mnem_movc, 2 },
+	{ "movx", &mnem_movx, 2 },
+	{ "mul", &mnem_mul, 1 },
+	{ "nop", &mnem_nop, 0 },
+	{ "orl", &mnem_orl, 2 },
+	{ "pop", &mnem_pop, 1 },
+	{ "push", &mnem_push, 1 },
+	{ "ret", &mnem_ret, 0 },
+	{ "reti", &mnem_reti, 0 },
+	{ "rl", &mnem_rl, 1 },
+	{ "rlc", &mnem_rlc, 1 },
+	{ "rr", &mnem_rr, 1 },
+	{ "rrc", &mnem_rrc, 1 },
+	{ "setb", &mnem_setb, 1 },
+	{ "sjmp", &mnem_sjmp, 1 },
+	{ "subb", &mnem_subb, 2 },
+	{ "swap", &mnem_swap, 1 },
+	{ "xch", &mnem_xch, 2 },
+	{ "xchd", &mnem_xchd, 2 },
+	{ "xrl", &mnem_xrl, 2 },
+};
+
+/**
+ * finds the mnemonic which has exactly the given length, returns NULL if there is none
+ */
+static const mnemonic_t *find_mnemonic(char const *name, size_t length) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(mnemonics); i++) {
+		if (strlen(mnemonics[i].name) == length && !rz_str_ncasecmp(mnemonics[i].name, name, length)) {
+			return &mnemonics[i];
+		}
+	}
+	return NULL;
 }
 
 /******************************************************************************
@@ -1192,6 +1171,7 @@ RZ_IPI int assemble_8051(RzAsmOp *op, ut64 pc, char const *user_asm) {
 	while (!terminates_asm_line(*arguments) && (('a' <= *arguments && *arguments <= 'z') || ('A' <= *arguments && *arguments <= 'Z'))) {
 		arguments += 1;
 	}
+	const mnemonic_t *mnem = find_mnemonic(user_asm, arguments - user_asm);
 	while (!terminates_asm_line(*arguments) && (*arguments == ' ' || *arguments == '\t')) {
 		arguments += 1;
 	}
@@ -1200,9 +1180,7 @@ RZ_IPI int assemble_8051(RzAsmOp *op, ut64 pc, char const *user_asm) {
 	char const *carg[3] = { arg[0], arg[1], arg[2] }; /* aliasing pointers...
 		I need to pass char const *s, but I can't free char const *s
 		not without compiler warnings, at least */
-	int wants_arguments;
-	parse_mnem_args mnem = mnemonic(user_asm, &wants_arguments);
-	if (!mnem || nr_of_arguments != wants_arguments) {
+	if (!mnem || nr_of_arguments != mnem->args) {
 		free(arg[2]);
 		arg[2] = 0;
 		carg[2] = 0;
@@ -1216,7 +1194,7 @@ RZ_IPI int assemble_8051(RzAsmOp *op, ut64 pc, char const *user_asm) {
 	}
 	ut8 instr[4] = { 0 };
 	ut8 *binp = instr;
-	if (!mnem(carg, pc, &binp)) {
+	if (!mnem->parse(carg, pc, &binp)) {
 		free(arg[0]);
 		arg[0] = 0;
 		carg[2] = 0;
