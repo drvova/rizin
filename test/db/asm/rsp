@@ -1,2 +1,116 @@
 dE "srv $v0[0], 0x0010(zero)" e8002801
 dE "suv $v0[0], 0x0008(zero)" e8003801
+dE "sll a2, a1, 5" 00853140
+dE "srl a2, a1, 5" 00853142
+dE "sra a2, a1, 5" 00853143
+dE "sllv a2, a1, a0" 00853144
+dE "srlv a2, a1, a0" 00853146
+dE "srav a2, a1, a0" 00853147
+dE "jr a0" 00853148
+dE "break" 0085314d
+dE "add a2, a0, a1" 00853160
+dE "addu a2, a0, a1" 00853161
+dE "sub a2, a0, a1" 00853162
+dE "subu a2, a0, a1" 00853163
+dE "and a2, a0, a1" 00853164
+dE "or a2, a0, a1" 00853165
+dE "xor a2, a0, a1" 00853166
+dE "nor a2, a0, a1" 00853167
+dE "slt a2, a0, a1" 0085316a
+dE "sltu a2, a0, a1" 0085316b
+dE "bltz a1, 0x00001014" 04a00004
+dE "bgez a1, 0x00001014" 04a10004
+dE "bltzal a1, 0x00001014" 04b00004
+dE "bgezal a1, 0x00001014" 04b10004
+dE "mfc0 t0, SP_SEMAPHORE" 40083800
+dE "mtc0 t0, SP_SEMAPHORE" 40883800
+dE "mfc2 t0, $v1[5]" 48080a80
+dE "cfc2 t0, $vcc" 48480a80
+dE "mtc2 t0, $v1[5]" 48880a80
+dE "ctc2 t0, $vcc" 48c80a80
+dE "vmulf $v5, $v8, $v3[1]" 4b234140
+dE "vmulu $v5, $v8, $v3[1]" 4b234141
+dE "vmudl $v5, $v8, $v3[1]" 4b234144
+dE "vmudm $v5, $v8, $v3[1]" 4b234145
+dE "vmudn $v5, $v8, $v3[1]" 4b234146
+dE "vmudh $v5, $v8, $v3[1]" 4b234147
+dE "vmacf $v5, $v8, $v3[1]" 4b234148
+dE "vmacu $v5, $v8, $v3[1]" 4b234149
+dE "vmadl $v5, $v8, $v3[1]" 4b23414c
+dE "vmadm $v5, $v8, $v3[1]" 4b23414d
+dE "vmadn $v5, $v8, $v3[1]" 4b23414e
+dE "vmadh $v5, $v8, $v3[1]" 4b23414f
+dE "vadd $v5, $v8, $v3[1]" 4b234150
+dE "vsub $v5, $v8, $v3[1]" 4b234151
+dE "vabs $v5, $v8, $v3[1]" 4b234153
+dE "vaddc $v5, $v8, $v3[1]" 4b234154
+dE "vsubc $v5, $v8, $v3[1]" 4b234155
+dE "vsar $v5, $v8, ACC_M" 4b23415d
+dE "vlt $v5, $v8, $v3[1]" 4b234160
+dE "veq $v5, $v8, $v3[1]" 4b234161
+dE "vne $v5, $v8, $v3[1]" 4b234162
+dE "vge $v5, $v8, $v3[1]" 4b234163
+dE "vcl $v5, $v8, $v3[1]" 4b234164
+dE "vch $v5, $v8, $v3[1]" 4b234165
+dE "vcr $v5, $v8, $v3[1]" 4b234166
+dE "vmrg $v5, $v8, $v3[1]" 4b234167
+dE "vand $v5, $v8, $v3[1]" 4b234168
+dE "vnand $v5, $v8, $v3[1]" 4b234169
+dE "vor $v5, $v8, $v3[1]" 4b23416a
+dE "vnor $v5, $v8, $v3[1]" 4b23416b
+dE "vxor $v5, $v8, $v3[1]" 4b23416c
+dE "vnxor $v5, $v8, $v3[1]" 4b23416d
+dE "vrcp $v5[0], $v3[1]" 4b234170
+dE "vrcpl $v5[0], $v3[1]" 4b234171
+dE "vrcph $v5[0], $v3[1]" 4b234172
+dE "vmov $v5[0], $v3[1]" 4b234173
+dE "vrsq $v5[0], $v3[1]" 4b234174
+dE "vrsql $v5[0], $v3[1]" 4b234175
+dE "vrsqh $v5[0], $v3[1]" 4b234176
+dE "vnop" 4b234177
+dE "lbv $v3[5], 0x0002(a1)" c8a30282
+dE "lsv $v3[5], 0x0004(a1)" c8a30a82
+dE "llv $v3[5], 0x0008(a1)" c8a31282
+dE "ldv $v3[5], 0x0010(a1)" c8a31a82
+dE "lqv $v3[5], 0x0020(a1)" c8a32282
+dE "lrv $v3[5], 0x0020(a1)" c8a32a82
+dE "lpv $v3[5], 0x0010(a1)" c8a33282
+dE "luv $v3[5], 0x0010(a1)" c8a33a82
+dE "lhv $v3[5], 0x0020(a1)" c8a34282
+dE "lfv $v3[5], 0x0020(a1)" c8a34a82
+dE "ltv $v3[5], 0x0020(a1)" c8a35a82
+dE "sbv $v3[7], -0x0002(a1)" e8a303fe
+dE "ssv $v3[7], -0x0004(a1)" e8a30bfe
+dE "slv $v3[7], -0x0008(a1)" e8a313fe
+dE "sdv $v3[7], -0x0010(a1)" e8a31bfe
+dE "sqv $v3[7], -0x0020(a1)" e8a323fe
+dE "spv $v3[7], -0x0010(a1)" e8a333fe
+dE "shv $v3[7], -0x0020(a1)" e8a343fe
+dE "sfv $v3[7], -0x0020(a1)" e8a34bfe
+dE "swv $v3[7], -0x0020(a1)" e8a353fe
+dE "stv $v3[7], -0x0020(a1)" e8a35bfe
+dE "j 0x00001fe0" 08a4fff8
+dE "jal 0x00001fe0" 0ca4fff8
+dE "beq a1, a0, 0x00001fe4" 10a4fff8
+dE "bne a1, a0, 0x00001fe4" 14a4fff8
+dE "blez a1, a0, 0x00001fe4" 18a4fff8
+dE "bgtz a1, a0, 0x00001fe4" 1ca4fff8
+dE "addi a0, a1, -0x0008" 20a4fff8
+dE "addiu a0, a1, -0x0008" 24a4fff8
+dE "slti a0, a1, -0x0008" 28a4fff8
+dE "sltiu a0, a1, -0x0008" 2ca4fff8
+dE "andi a0, a1, 0xfff8" 30a4fff8
+dE "ori a0, a1, 0xfff8" 34a4fff8
+dE "xori a0, a1, 0xfff8" 38a4fff8
+dE "lui a0, 0xfff8" 3ca4fff8
+dE "lb a0, -0x0008(a1)" 80a4fff8
+dE "lh a0, -0x0008(a1)" 84a4fff8
+dE "lw a0, -0x0008(a1)" 8ca4fff8
+dE "lbu a0, -0x0008(a1)" 90a4fff8
+dE "lhu a0, -0x0008(a1)" 94a4fff8
+dE "sb a0, -0x0008(a1)" a0a4fff8
+dE "sh a0, -0x0008(a1)" a4a4fff8
+dE "sw a0, -0x0008(a1)" aca4fff8
+dE "nop" 00000000
+dE "invalid" 0000003f
+dE "invalid" 4a000012
