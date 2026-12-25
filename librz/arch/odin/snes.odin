@@ -382,19 +382,20 @@ update_flags :: proc "contextless" (flags: ^Flags, data: [^]u8) {
 	}
 }
 
-// Sets the text of the instruction. Returns its size, or 0 if it is cut off.
-// Also used by the disassembler of the 6502.
-@(export)
-snesDisass :: proc "c" (m_flag, x_flag: c.int, address: u64, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.int {
+@(private = "file")
+disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.int {
+	op.size = 0
 	if length < 1 {
 		return 0
 	}
+	flags := (^Flags)(a.plugin_data)
 	opcode := data[0]
 	instruction := &instructions[opcode]
-	size := instruction_size(instruction.operands, {m = m_flag != 0, x = x_flag != 0})
+	size := instruction_size(instruction.operands, flags^)
 	if length < size {
 		return 0
 	}
+	address := a.pc
 	text := &op.buf_asm
 	switch instruction.operands {
 	case .None:
@@ -424,17 +425,9 @@ snesDisass :: proc "c" (m_flag, x_flag: c.int, address: u64, op: ^Asm_Op, data: 
 			util.rz_strbuf_setf(text, "%s #0x%04x", instruction.format, u32(value))
 		}
 	}
+	op.size = size
+	update_flags(flags, data)
 	return size
-}
-
-@(private = "file")
-disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.int {
-	flags := (^Flags)(a.plugin_data)
-	op.size = snesDisass(c.int(flags.m), c.int(flags.x), a.pc, op, data, length)
-	if op.size > 0 {
-		update_flags(flags, data)
-	}
-	return op.size
 }
 
 @(private = "file")
