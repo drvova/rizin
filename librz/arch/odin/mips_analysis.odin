@@ -275,7 +275,7 @@ analyze_load :: proc "contextless" (a: ^Analyzer, size: c.int) {
 	case cs.MIPS_OP_IMM:
 		a.op.ptr = source.imm
 	case cs.MIPS_OP_MEM:
-		if !is_gp(source.mem.base) {
+		if !is_gp(source.mem.base) || mips_is_indexed_memory(a) {
 			return
 		}
 		a.op.ptr = i64(a.analysis.gp) + i64(source.mem.disp)
@@ -746,7 +746,7 @@ new_memory :: proc "contextless" (a: ^Analyzer) -> ^Analysis_Value {
 	if value != nil {
 		value.type = .Mem
 		value.reg = &a.state.base
-		value.delta = i64(memory.disp)
+		value.delta = 0 if mips_is_indexed_memory(a) else i64(memory.disp)
 	}
 	return value
 }

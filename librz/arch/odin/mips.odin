@@ -391,6 +391,15 @@ mips_has_group :: #force_inline proc "contextless" (instruction: ^Mips_Instructi
 	return cs.cs_insn_group(instruction.handle, instruction.raw, group)
 }
 
+// Tells whether the operand 1 is a memory operand, whose displacement is the id of an index register (nanoMIPS).
+mips_is_indexed_memory :: proc "contextless" (instruction: ^Mips_Instruction) -> bool {
+	switch instruction.id {
+	case cs.MIPS_INS_LBUX, cs.MIPS_INS_LHX, cs.MIPS_INS_LWX:
+		return mips_operand(instruction, 1).type == cs.MIPS_OP_MEM
+	}
+	return false
+}
+
 // microMIPS replaced the 16-bit JALR with the compact JALRC in the release 6.
 mips_is_compact_jalr :: proc "contextless" (instruction: ^Mips_Instruction) -> bool {
 	return instruction.size == 2 && mips_has_group(instruction, cs.MIPS_FEATURE_HASMIPS32R6)

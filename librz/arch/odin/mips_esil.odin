@@ -68,6 +68,11 @@ format_operands :: proc "contextless" (w: ^Writer) {
 		}
 	}
 	switch {
+	case mips_is_indexed_memory(w):
+		memory := &mips_operand(w, 1).mem
+		index := cs.cs_reg_name(w.handle, cs.mips_reg(memory.disp))
+		w.location = cstring(raw_data(w.location_text[:]))
+		util.snprintf(raw_data(w.location_text[:]), size_of(w.location_text), "%s,%s,+", index, printable(cs.cs_reg_name(w.handle, memory.base)))
 	case mips_operand(w, 1).type == cs.MIPS_OP_MEM:
 		w.location = operand(w, 1)
 	case mips_is_register(w, 1) && mips_is_register(w, 2):
@@ -282,8 +287,7 @@ jump :: proc "contextless" (w: ^Writer, target: int) {
 }
 
 @(private = "file")
-jump_register_and_link :: proc "contextless" (w: ^Writer, has_delay_slot: bool) {
-	link: cstring = "pc,4,+," if has_delay_slot else "pc,"
+jump_register_and_link :: proc "contextless" (w: ^Writer, link: cstring) {
 	switch {
 	case len(w.operands) < 2:
 		write(w, link, "ra,=,")
@@ -327,8 +331,8 @@ branch_if_equal :: proc "contextless" (w: ^Writer, flag: cstring) {
 }
 
 @(private = "file")
-move_if :: proc "contextless" (w: ^Writer, expected: cstring) {
-	write(w, expected, ",", operand(w, 2), ",==,$z,?{,", operand(w, 1), ",", register(w, 0), ",=,}")
+move_if_zero :: proc "contextless" (w: ^Writer) {
+	write(w, "0,", operand(w, 2), ",==,$z,?{,", operand(w, 1), ",", register(w, 0), ",=,}")
 }
 
 @(private = "file")
@@ -434,9 +438,9 @@ write_instruction :: proc "contextless" (w: ^Writer, op: ^Analysis_Op) -> bool {
 		return load(w, "2")
 	case cs.MIPS_INS_LL, cs.MIPS_INS_LW, cs.MIPS_INS_LWX:
 		return load_signed(w, "4", "32") if w.gpr_size > 32 else load(w, "4")
-	case cs.MIPS_INS_LWC1, cs.MIPS_INS_LWC2, cs.MIPS_INS_LWU, cs.MIPS_INS_LWXC1:
+	case cs.MIPS_INS_LWC1, cs.MIPS_INS_LWU, cs.MIPS_INS_LWXC1:
 		return load(w, "4")
-	case cs.MIPS_INS_LD, cs.MIPS_INS_LDC1, cs.MIPS_INS_LDC2, cs.MIPS_INS_LDXC1, cs.MIPS_INS_LLD:
+	case cs.MIPS_INS_LD, cs.MIPS_INS_LDC1, cs.MIPS_INS_LDXC1, cs.MIPS_INS_LLD:
 		return load(w, "8")
 	case cs.MIPS_INS_LWL:
 		return load_unaligned(w, &unaligned_word, true)
@@ -463,7 +467,7 @@ write_instruction :: proc "contextless" (w: ^Writer, op: ^Analysis_Op) -> bool {
 	case cs.MIPS_INS_BAL, cs.MIPS_INS_JAL:
 		write(w, LINK_AFTER_DELAY_SLOT)
 		jump(w, 0)
-	case cs.MIPS_INS_JALR, cs.MIPS_INS_JALRS:
+	case cs.MIPS_INS_JALR:
 		switch {
 		case mips_is_compact_jalr(w):
 			write(w, LINK)
@@ -471,10 +475,13 @@ write_instruction :: proc "contextless" (w: ^Writer, op: ^Analysis_Op) -> bool {
 		case w.is_alias && w.alias_id == cs.MIPS_INS_ALIAS_JR:
 			jump(w, 0)
 		case:
-			jump_register_and_link(w, true)
+			jump_register_and_link(w, "pc,4,+,")
 		}
 	case cs.MIPS_INS_JALRC:
-		jump_register_and_link(w, false)
+		jump_register_and_link(w, "pc,")
+	case cs.MIPS_INS_JALRS:
+		// the delay slot has 16 bits
+		jump_register_and_link(w, "pc,2,+,")
 	case cs.MIPS_INS_JRADDIUSP:
 		write(w, operand(w, 0), ",sp,+=,ra,pc,=")
 	case cs.MIPS_INS_JR, cs.MIPS_INS_JRC, cs.MIPS_INS_J, cs.MIPS_INS_B:
@@ -489,13 +496,7 @@ write_instruction :: proc "contextless" (w: ^Writer, op: ^Analysis_Op) -> bool {
 		}
 	case cs.MIPS_INS_BNE, cs.MIPS_INS_BNEL:
 		branch_if_equal(w, "$z,!")
-	case cs.MIPS_INS_BZ_B,
-	     cs.MIPS_INS_BZ_D,
-	     cs.MIPS_INS_BZ_H,
-	     cs.MIPS_INS_BZ_V,
-	     cs.MIPS_INS_BZ_W,
-	     cs.MIPS_INS_BEQZ,
-	     cs.MIPS_INS_BEQZC:
+	case cs.MIPS_INS_BEQZ, cs.MIPS_INS_BEQZC:
 		branch(w, 1, operand(w, 0), ",0,==,$z")
 	case cs.MIPS_INS_BNEZ:
 		branch(w, 1, operand(w, 0), ",0,==,$z,!")
@@ -539,15 +540,11 @@ write_instruction :: proc "contextless" (w: ^Writer, op: ^Analysis_Op) -> bool {
 		if !skips_zero(w) {
 			write(w, operand(w, 1), ",", register(w, 0), ",=")
 		}
-	case cs.MIPS_INS_MOVZ, cs.MIPS_INS_MOVF:
+	case cs.MIPS_INS_MOVZ:
 		if !skips_zero(w) {
-			move_if(w, "0")
+			move_if_zero(w)
 		}
-	case cs.MIPS_INS_MOVT:
-		if !skips_zero(w) {
-			move_if(w, "1")
-		}
-	case cs.MIPS_INS_LI, cs.MIPS_INS_LDI_B, cs.MIPS_INS_LDI_D, cs.MIPS_INS_LDI_H, cs.MIPS_INS_LDI_W:
+	case cs.MIPS_INS_LI:
 		util.rz_strbuf_appendf(w.output, "0x%llx,%s,=", mips_immediate(w, 1), operand(w, 0))
 	case cs.MIPS_INS_LUI:
 		if !skips_zero(w) {
@@ -591,11 +588,15 @@ write_instruction :: proc "contextless" (w: ^Writer, op: ^Analysis_Op) -> bool {
 		if !skips_zero(w) {
 			subtract(w, false)
 		}
-	case cs.MIPS_INS_FSUB_D, cs.MIPS_INS_FSUB_W:
-		if !skips_zero(w) {
-			set(w, operand(w, 2), ",", operand(w, 1), ",-")
+	case cs.MIPS_INS_NEG_D:
+		if w.gpr_size < 64 {
+			// the value is in a pair of registers
+			return false
 		}
-	case cs.MIPS_INS_NEG_D, cs.MIPS_INS_NEG_S, cs.MIPS_INS_NEG:
+		set(w, "0x8000000000000000,", operand(w, 1), ",^")
+	case cs.MIPS_INS_NEG_S:
+		set(w, "0x80000000,", operand(w, 1), ",^")
+	case cs.MIPS_INS_NEG:
 		write(w, operand(w, 1), ",0,-,", operand(w, 0), ",=,")
 	case cs.MIPS_INS_MUL:
 		if !skips_zero(w) {
@@ -675,17 +676,7 @@ write_instruction :: proc "contextless" (w: ^Writer, op: ^Analysis_Op) -> bool {
 		if !skips_zero(w) {
 			set_word(w, "31,", operand(w, 2), ",&,0xffffffff,", operand(w, 1), ",&,>>")
 		}
-	case cs.MIPS_INS_SRA,
-	     cs.MIPS_INS_SHRA_PH,
-	     cs.MIPS_INS_SHRA_QB,
-	     cs.MIPS_INS_SHRA_R_PH,
-	     cs.MIPS_INS_SHRA_R_QB,
-	     cs.MIPS_INS_SHRA_R_W,
-	     cs.MIPS_INS_SHRAV_PH,
-	     cs.MIPS_INS_SHRAV_QB,
-	     cs.MIPS_INS_SHRAV_R_PH,
-	     cs.MIPS_INS_SHRAV_R_QB,
-	     cs.MIPS_INS_SHRAV_R_W:
+	case cs.MIPS_INS_SRA:
 		if !skips_zero(w) {
 			shift_right_arithmetic(w)
 		}
@@ -693,24 +684,14 @@ write_instruction :: proc "contextless" (w: ^Writer, op: ^Analysis_Op) -> bool {
 		if !skips_zero(w) {
 			set(w, operand(w, 2), ",", operand(w, 1), ",>>>>")
 		}
-	case cs.MIPS_INS_SHRL_PH, cs.MIPS_INS_SHRL_QB, cs.MIPS_INS_SHRLV_PH, cs.MIPS_INS_SHRLV_QB:
-		set(w, operand(w, 2), ",", operand(w, 1), ",>>")
 
 	// Comparisons
 	case cs.MIPS_INS_SLT, cs.MIPS_INS_SLTI:
 		set_if_less(w)
 	case cs.MIPS_INS_SLTU, cs.MIPS_INS_SLTIU:
 		set_if_less_unsigned(w)
-	case cs.MIPS_INS_CMPU_LE_QB, cs.MIPS_INS_CMPGU_LE_QB, cs.MIPS_INS_CMPGDU_LE_QB:
-		write(w, operand(w, 1), ",", operand(w, 0), ",<=")
-	case cs.MIPS_INS_CMPU_LT_QB, cs.MIPS_INS_CMPGU_LT_QB, cs.MIPS_INS_CMPGDU_LT_QB:
-		write(w, operand(w, 1), ",", operand(w, 0), ",<")
-	case cs.MIPS_INS_CMP,
-	     cs.MIPS_INS_CMPU_EQ_QB,
-	     cs.MIPS_INS_CMPGU_EQ_QB,
-	     cs.MIPS_INS_CMPGDU_EQ_QB,
-	     cs.MIPS_INS_CMPI:
-		write(w, operand(w, 1), ",", operand(w, 0), ",==")
+	case cs.MIPS_INS_CMP, cs.MIPS_INS_CMPI:
+		write(w, operand(w, 1), ",", operand(w, 0), ",^,t,=")
 	case:
 		return false
 	}
