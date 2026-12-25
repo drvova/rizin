@@ -1383,8 +1383,7 @@ static void anop32(RzAnalysis *a, csh handle, RzAnalysisOp *op, cs_insn *insn, b
 		op->family = RZ_ANALYSIS_OP_FAMILY_MMX;
 	} else if (cs_insn_group(handle, insn, ARM_FEATURE_HASFPARMV8)) {
 		op->family = RZ_ANALYSIS_OP_FAMILY_FPU;
-	} else if (cs_insn_group(handle, insn, ARM_FEATURE_HASDSP) &&
-		cs_insn_group(handle, insn, ARM_FEATURE_HASDSP)) {
+	} else if (cs_insn_group(handle, insn, ARM_FEATURE_HASDSP)) {
 		op->family = RZ_ANALYSIS_OP_FAMILY_MMX;
 	} else {
 		op->family = RZ_ANALYSIS_OP_FAMILY_CPU;
@@ -1405,8 +1404,12 @@ static void anop32(RzAnalysis *a, csh handle, RzAnalysisOp *op, cs_insn *insn, b
 	}
 #endif
 
-	if (insn->id != ARM_INS_IT) {
-		rz_arm_it_update_nonblock(&ctx->it, insn);
+	if (thumb) {
+		if (rz_arm_it_is_block(insn)) {
+			rz_arm_it_update_block(&ctx->it, insn);
+		} else {
+			rz_arm_it_update_nonblock(&ctx->it, insn);
+		}
 	}
 
 	switch (insn->id) {
@@ -1444,7 +1447,6 @@ jmp $$ + 4 + ( [delta] * 2 )
 		}
 		break;
 	case ARM_INS_IT:
-		rz_arm_it_update_block(&ctx->it, insn);
 		op->cycles = 2;
 		break;
 	case ARM_INS_BKPT:
@@ -1909,11 +1911,16 @@ jmp $$ + 4 + ( [delta] * 2 )
 		break;
 	}
 	if (thumb && rz_arm_it_apply_cond(&ctx->it, insn)) {
-		op->mnemonic = rz_str_newf("%s%s%s%s",
-			rz_analysis_optype_to_string(op->type),
-			ARMCondCodeToString(insn->detail->arm.cc),
-			insn->op_str[0] ? " " : "",
-			insn->op_str);
+#if CS_NEXT_VERSION < 6
+		if (op->mnemonic) {
+			free(op->mnemonic);
+			op->mnemonic = rz_str_newf("%s%s%s%s",
+				cs_insn_name(handle, insn->id),
+				ARMCondCodeToString(insn->detail->arm.cc),
+				insn->op_str[0] ? " " : "",
+				insn->op_str);
+		}
+#endif
 		op->cond = cond_cs2rz_32(insn->detail->arm.cc);
 	}
 }
@@ -2254,6 +2261,9 @@ static int analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *bu
 	}
 #endif
 
+	if (a->bits == 16) {
+		rz_arm_it_prepare(&ctx->it, ctx->handle, mode, addr);
+	}
 	n = cs_disasm(ctx->handle, (ut8 *)buf, RZ_MIN(4, len), addr, 1, &insn);
 	if (n < 1) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;

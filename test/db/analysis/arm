@@ -1227,6 +1227,44 @@ mnemonic: mov
 EOF
 RUN
 
+NAME=arm thumb it conditions only apply inside of the block
+FILE=malloc://0x1000
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e cfg.bigendian=false
+wx 18bf
+wx 0846 @ 0x100
+ao @ 0~esil
+ao @ 0x100~esil,mnemonic
+echo -- A block is replaced
+wx 14bf08460846
+pi 2~movne
+ao @ 2~esil,mnemonic
+ao @ 4~esil,mnemonic
+wx 08bf
+ao @ 0~mnemonic
+ao @ 2~esil,mnemonic
+ao @ 4~esil,mnemonic
+EOF
+EXPECT=<<EOF
+esil: zf,!,?{,2,$$,+,pc,=,}
+mnemonic: mov
+esil: r1,r0,=
+-- A block is replaced
+movne r0, r1
+mnemonic: movne
+esil: zf,!,?{,r1,r0,=,}
+mnemonic: moveq
+esil: zf,?{,r1,r0,=,}
+mnemonic: it
+mnemonic: moveq
+esil: zf,?{,r1,r0,=,}
+mnemonic: mov
+esil: r1,r0,=
+EOF
+RUN
+
 NAME=arm32 function is NOT cut off when setting lr with add before bx
 FILE==
 CMDS=<<EOF

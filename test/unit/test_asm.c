@@ -258,7 +258,7 @@ bool test_rz_asm_ownership(void) {
 // converted in both directions.
 bool test_rz_asm_mnemonics(void) {
 	static const char *with_mnemonics[] = {
-		"bpf", "cbpf", "m680x", "m68k", "mips", "ppc", "riscv", "sparc", "sysz", "x86", "xcore"
+		"arm", "bpf", "cbpf", "m680x", "m68k", "mips", "ppc", "riscv", "sparc", "sysz", "x86", "xcore"
 	};
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(with_mnemonics); i++) {
 		const char *arch = with_mnemonics[i];

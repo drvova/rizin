@@ -1209,3 +1209,5 @@ a "eor r1, r2, lsl 3" 81eac201
 a "eors r1, r2, r3, lsl 3" 92eac301
 a "add.w r6, pc, 0xc" 0ff20c06
 a "sub.w r3, pc, 0x7c" aff27c03
+d "it eq;vsubeq.f32 s0, s0, s0;vsub.f32 s0, s0, s0" 08bf30ee400a30ee400a
+d "itet ne;addsne.w r0, r0, r1;cmpeq r0, r1;addne r0, r0, r1" 16bf10eb010088424018
