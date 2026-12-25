@@ -94,6 +94,10 @@ static bool has_same_operands(ut16 instr, ut16 op1, ut16 op2) {
 	if (get_src(instr) != get_dst(instr) || get_as(instr) != get_ad(instr)) {
 		return false;
 	}
+	if (get_src(instr) == MSP430_R3) {
+		/* a constant, and not the register */
+		return false;
+	}
 	if (get_as(instr) == 0) {
 		return true;
 	}
