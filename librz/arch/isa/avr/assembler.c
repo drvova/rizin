@@ -4,6 +4,7 @@
 #include "assembler.h"
 #include "address.h"
 #include "common.h"
+#include <ctype.h>
 #include <errno.h>
 
 #define MAX_TOKENS                      6
@@ -31,92 +32,108 @@
 		} \
 	} while (0)
 
-#define parse_register_or_error_limit(rn, rs, min, max) \
-	do { \
-		cchar *tmp = (rs); \
-		if (*tmp == 'r') { \
-			tmp++; \
-		} \
-		if (RZ_STR_ISEMPTY(tmp)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: invalid register '%s'.\n", (rs)); \
-			return AVR_INVALID_SIZE; \
-		} \
-		(rn) = strtoll(tmp, NULL, 0); \
-		if ((rn) < (min) || (rn) > (max)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: expected register %u <= reg <= 31 (parsed %u).\n", (min), (rn)); \
-			return AVR_INVALID_SIZE; \
-		} \
-	} while (0)
+/**
+ * Parses the number at the begin of text, which has to start with a digit.
+ * The rest of the text is stored in end.
+ */
+static bool parse_number(cchar *text, int base, cchar **end, ut64 *value) {
+	if (!isxdigit((ut8)*text)) {
+		return false;
+	}
+	char *rest;
+	errno = 0;
+	*value = strtoull(text, &rest, base);
+	*end = rest;
+	return rest != text && errno != ERANGE;
+}
 
-#define parse_register_or_error(rn, rs) \
-	do { \
-		cchar *tmp = (rs); \
-		if (*tmp == 'r') { \
-			tmp++; \
-		} \
-		if (RZ_STR_ISEMPTY(tmp)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: invalid register '%s'.\n", (rs)); \
-			return AVR_INVALID_SIZE; \
-		} \
-		(rn) = strtoll(tmp, NULL, 0); \
-		if ((rn) > 31) { \
-			RZ_LOG_ERROR("[!] avr_assembler: expected register 0 <= reg <= 31 (parsed %u).\n", (rn)); \
-			return AVR_INVALID_SIZE; \
-		} \
-	} while (0)
+static bool parse_register_number(cchar **text, cchar *token, ut32 min, ut32 max, ut16 *reg) {
+	ut64 value;
+	if (**text == 'r') {
+		(*text)++;
+	}
+	if (!parse_number(*text, 0, text, &value) || (**text && **text != ':')) {
+		RZ_LOG_ERROR("[!] avr_assembler: invalid register '%s'.\n", token);
+		return false;
+	}
+	if (value < min || value > max) {
+		RZ_LOG_ERROR("[!] avr_assembler: expected register %u <= reg <= %u (parsed %" PFMT64u ").\n", min, max, value);
+		return false;
+	}
+	*reg = value;
+	return true;
+}
+
+static bool parse_register(cchar *token, ut32 min, ut32 max, ut16 *reg) {
+	cchar *text = token;
+	if (!parse_register_number(&text, token, min, max, reg)) {
+		return false;
+	}
+	if (*text) {
+		RZ_LOG_ERROR("[!] avr_assembler: invalid register '%s'.\n", token);
+		return false;
+	}
+	return true;
+}
 
 /// Parse things like "r25:r24" or just "r24". Result would be 24 in both cases.
+static bool parse_register_pair(cchar *token, ut16 *reg) {
+	cchar *text = token;
+	if (!parse_register_number(&text, token, 0, 31, reg)) {
+		return false;
+	}
+	if (*text == ':') {
+		ut16 high = *reg;
+		if (!parse_register(text + 1, 0, 31, reg)) {
+			return false;
+		}
+		if (high != *reg + 1) {
+			RZ_LOG_ERROR("[!] avr_assembler: register pair r%u:r%u invalid: %u != %u + 1.\n", high, *reg, high, *reg);
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool parse_unsigned(cchar *token, ut32 limit, ut32 *number) {
+	bool dollar = *token == '$';
+	cchar *text = token + dollar;
+	ut64 value;
+	if (!parse_number(text, dollar ? 16 : 0, &text, &value) || *text) {
+		RZ_LOG_ERROR("[!] avr_assembler: invalid unsigned number '%s'.\n", token);
+		return false;
+	}
+	if (value > limit) {
+		RZ_LOG_ERROR("[!] avr_assembler: unsigned number '%s' >= %u.\n", token, limit);
+		return false;
+	}
+	*number = value;
+	return true;
+}
+
+#define parse_register_or_error_limit(rn, rs, min, max) \
+	do { \
+		if (!parse_register((rs), (min), (max), &(rn))) { \
+			return AVR_INVALID_SIZE; \
+		} \
+	} while (0)
+
+#define parse_register_or_error(rn, rs) parse_register_or_error_limit(rn, rs, 0, 31)
+
 #define parse_register_pair_or_error(rn, rs) \
 	do { \
-		cchar *tmp = (rs); \
-		if (*tmp == 'r') { \
-			tmp++; \
-		} \
-		if (RZ_STR_ISEMPTY(tmp)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: invalid register '%s'.\n", (rs)); \
+		if (!parse_register_pair((rs), &(rn))) { \
 			return AVR_INVALID_SIZE; \
-		} \
-		(rn) = strtoll(tmp, (char **)&tmp, 0); \
-		if ((rn) > 31) { \
-			RZ_LOG_ERROR("[!] avr_assembler: expected register 0 <= reg <= 31 (parsed %u).\n", (rn)); \
-			return AVR_INVALID_SIZE; \
-		} \
-		if (*tmp == ':') { \
-			tmp++; \
-			ut16 high = (rn); \
-			if (*tmp == 'r') { \
-				tmp++; \
-			} \
-			(rn) = strtoll(tmp, NULL, 0); \
-			if ((rn) > 31) { \
-				RZ_LOG_ERROR("[!] avr_assembler: expected register 0 <= reg <= 31 (parsed %u).\n", (rn)); \
-				return AVR_INVALID_SIZE; \
-			} \
-			if (high != (rn) + 1) { \
-				RZ_LOG_ERROR("[!] avr_assembler: register pair r%u:r%u invalid: %u != %u + 1.\n", \
-					(unsigned int)high, (unsigned int)(rn), (unsigned int)high, (unsigned int)(rn)); \
-				return AVR_INVALID_SIZE; \
-			} \
 		} \
 	} while (0)
 
 #define parse_unsigned_or_error(rn, rs, limit) \
 	do { \
-		cchar *tmp = (rs); \
-		ut32 base = 0; \
-		if (tmp[0] == '$') { \
-			tmp++; \
-			base = 16; \
-		} \
-		if (RZ_STR_ISEMPTY(tmp)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: invalid unsigned number '%s'.\n", (rs)); \
+		ut32 number; \
+		if (!parse_unsigned((rs), (limit), &number)) { \
 			return AVR_INVALID_SIZE; \
 		} \
-		(rn) = strtoull(tmp, NULL, base); \
-		if ((rn) > (limit)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: unsigned number '%s' >= %u.\n", (rs), limit); \
-			return AVR_INVALID_SIZE; \
-		} \
+		(rn) = number; \
 	} while (0)
 
 typedef struct {
@@ -157,24 +174,6 @@ static bool relative_operand(const AVRAddress *address, const char *operand, uns
 	*field = encoded;
 	return true;
 }
-
-#define parse_signed_or_error(rn, rs, min, max) \
-	do { \
-		cchar *tmp = (rs); \
-		if (RZ_STR_ISEMPTY(tmp)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: invalid unsigned number '%s'.\n", (rs)); \
-			return AVR_INVALID_SIZE; \
-		} \
-		(rn) = atoi(tmp); \
-		if ((rn) < (min)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: signed number '%s' < %u.\n", (rs), min); \
-			return AVR_INVALID_SIZE; \
-		} \
-		if ((rn) > (max)) { \
-			RZ_LOG_ERROR("[!] avr_assembler: signed number '%s' > %u.\n", (rs), max); \
-			return AVR_INVALID_SIZE; \
-		} \
-	} while (0)
 
 #define auto_write16(buf, val, be) \
 	do { \
@@ -648,7 +647,7 @@ static ut32 avr_rrrrrcbbb(ut16 cbins, cchar **tokens, ut32 ntokens, ut8 *data, c
 	/* <opcode> Rr, b | 0 <= d <= 31, 0 <= b <= 7 */
 	ut16 Rr, b;
 	parse_register_or_error(Rr, tokens[1]);
-	parse_unsigned_or_error(b, tokens[2], 63);
+	parse_unsigned_or_error(b, tokens[2], 7);
 
 	cbins |= (b & 0x0007);
 	cbins |= ((Rr << 4) & 0x01F0);
@@ -690,9 +689,9 @@ static ut32 avr_spm(ut16 cbins, cchar **tokens, ut32 ntokens, ut8 *data, const A
 }
 
 static ut32 avr_st(ut16 cbins, cchar **tokens, ut32 ntokens, ut8 *data, const AVRAddress *address, bool be) {
-	/* st M, Rr | 0 <= r <= 31 | M = {X,Y,Z,-X,-Y,-Z} */
+	/* st M, Rr | 0 <= r <= 31 | M = {X,Y,Z,X+,Y+,Z+,X+1,Y+1,Z+1,-X,-Y,-Z} */
 	ut16 Rr;
-	parse_register_or_error(Rr, tokens[2]);
+	parse_register_or_error(Rr, tokens[ntokens - 1]);
 
 	if (ntokens == 3) {
 		if (!strcmp(tokens[1], "x")) {
@@ -722,7 +721,7 @@ static ut32 avr_st(ut16 cbins, cchar **tokens, ut32 ntokens, ut8 *data, const AV
 		} else {
 			throw_error("expected 'X' or 'Y' or 'Z' or '-X' or '-Y' or '-Z', but got '%s'\n", tokens[1]);
 		}
-	} else if (ntokens == 5 && !strcmp(tokens[2], "+") && !strcmp(tokens[3], "1")) {
+	} else if (!strcmp(tokens[2], "+") && (ntokens == 4 || !strcmp(tokens[3], "1"))) {
 		if (!strcmp(tokens[1], "x")) {
 			/* st X+1, Rr */
 			/* 1001001rrrrr1101 */
@@ -736,10 +735,10 @@ static ut32 avr_st(ut16 cbins, cchar **tokens, ut32 ntokens, ut8 *data, const AV
 			/* 1001001rrrrr0001 */
 			cbins = 0x9201;
 		} else {
-			throw_error("expected 'X+' or 'Y+' or 'Z+', but got '%s+'\n", tokens[2]);
+			throw_error("expected 'X+' or 'Y+' or 'Z+', but got '%s+'\n", tokens[1]);
 		}
 	} else {
-		throw_error("expected st M, Rr | 0 <= r <= 31 | M = {X,Y,Z,-X,-Y,-Z}\n");
+		throw_error("expected st M, Rr | 0 <= r <= 31 | M = {X,Y,Z,X+,Y+,Z+,-X,-Y,-Z}\n");
 	}
 
 	cbins |= ((Rr << 4) & 0x01F0);
@@ -757,15 +756,15 @@ static ut32 avr_std(ut16 cbins, cchar **tokens, ut32 ntokens, ut8 *data, const A
 		if (!strcmp(tokens[1], "x")) {
 			/* std X+, Rr */
 			/* 1001001rrrrr1101 */
-			cbins = 0x900D;
+			cbins = 0x920D;
 		} else if (!strcmp(tokens[1], "y")) {
 			/* std Y+, Rr */
 			/* 1001001rrrrr1001 */
-			cbins = 0x9009;
+			cbins = 0x9209;
 		} else if (!strcmp(tokens[1], "z")) {
 			/* std Z+, Rr */
 			/* 1001001rrrrr0001 */
-			cbins = 0x9001;
+			cbins = 0x9201;
 		} else {
 			throw_error("expected 'X+' or 'Y+' or 'Z+', but got '%s+'\n", tokens[1]);
 		}
@@ -1048,8 +1047,6 @@ static char **tokens_new(cchar *input, st32 input_size, ut32 *ntokens) {
 		tokens[count] = copy;
 		start = rz_str_trim_head_ro(end);
 	}
-
-	rz_warn_if_fail(count < MAX_TOKENS);
 
 	*ntokens = count;
 	free(cinput);
