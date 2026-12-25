@@ -493,6 +493,14 @@ RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *buff
 		op->src[n]->memref = 1; \
 	}
 
+/* C of 5.4 and 5.5 is the index of a constant if k is set */
+#define RK4_VALUE(n) \
+	if (!k) { \
+		op->src[n] = new_reg_item(analysis, c); \
+	} else if ((op->src[n] = new_imm_item((st64)CONST_VADDRESS(addr, c)))) { \
+		op->src[n]->memref = 1; \
+	}
+
 #define ARITHMETIC_OP_0_3(t, fmt) \
 	{ \
 		op->type = t; \

@@ -1249,7 +1249,7 @@ EOF
 EXPECT=<<EOF
             ;-- section.fcn.00000000.code:
 / entry0();
-|       ,=< 0x00000000      eqk   r0 r1                                ; @class.lua:1 ; prepare varargs, 0 fixed args
+|       ,=< 0x00000000      eqk   r0 1                                 ; @class.lua:1 ; prepare varargs, 0 fixed args
 |       |   0x00000004      bxork r1 r1 2                              ; r1 = r1 ~ K[2]:number
 |       `-> 0x00000008      shli  r0 r129 1                            ; r0 := (sC=1) << r129
 |           0x0000000c      mmbink r0 2 6                              ; add
@@ -1337,5 +1337,43 @@ EXPECT=<<EOF
 / entry0();
 |           0x00000000      loadk r0 256                               ; @class.lua:1 ; r0 =
 |           0x00000004      loadk r0 0                                 ; r0 = Account
+EOF
+RUN
+
+NAME=LUAC: negative integer and missing string as constants
+FILE=hex://1b4c7561530019930d0a1a0a04080408087856000000000000000000000028774001000000000000000000000102040000000100000041400000018000002600800003000000040013fbffffffffffffff0403686901000000010000000000000000000000000000000000
+CMDS=<<EOF
+aa
+pd 3 @ 0
+EOF
+EXPECT=<<EOF
+            ;-- unk:
+            ;-- section.fcn.00000000.code:
+/ entry0();
+|           0x00000000      loadk r0 -1                                ; r0 =
+|           0x00000004      loadk r1 -2                                ; r1 = -5
+\           0x00000008      loadk r0 -3                                ; r0 = hi
+EOF
+RUN
+
+NAME=LUAC: constant operands of 5.4
+FILE=bins/luac/class54.luac
+CMDS=<<EOF
+aa
+e io.cache=true
+wx 9180020192800201110102013c800100 @ 0
+aoj 1 @ 0~{[0].type}
+aoj 1 @ 4~{[0].type}
+e asm.pseudo=true
+pi 1 @ 12
+wx 1e0102039f010203 @ 0
+pi 2 @ 0
+EOF
+EXPECT=<<EOF
+store
+store
+if ((r0 == K[1]) ~= k) then pc++
+r2 := r2 | K[3]:integer
+r3 := r2 ~ K[3]:integer
 EOF
 RUN
