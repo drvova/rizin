@@ -33,6 +33,7 @@ if get_option('enable_tests')
     'annotated_code',
     'arch_layout',
     'arch_rsp',
+    'arch_sh',
     'arch_truncated',
     'arch_wasm',
     'asm',
