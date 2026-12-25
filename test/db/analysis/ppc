@@ -1086,3 +1086,52 @@ if (ctr != 0 && !lt) goto 0xfffffffffffffff0
 if (!eq) goto 0x10
 EOF
 RUN
+
+NAME=Branches of the VLE decoder ppc
+FILE==
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=32
+e cfg.bigendian=true
+e asm.cpu=vle
+wx e6fe @ 0x100
+ao @ 0x100~^type
+ao @ 0x100~^jump
+ao @ 0x100~^fail
+ao @ 0x100~^cond
+wx 79fffff0 @ 0x100
+ao @ 0x100~^type
+ao @ 0x100~^jump
+ao @ 0x100~^fail
+ao @ 0x100~^cond
+wx 7a20fff0 @ 0x100
+ao @ 0x100~^type
+ao @ 0x100~^jump
+ao @ 0x100~^fail
+ao @ 0x100~^cond
+wx 7a30fff1 @ 0x100
+ao @ 0x100~^type
+ao @ 0x100~^jump
+ao @ 0x100~^fail
+ao @ 0x100~^cond
+wx 6034 @ 0x100
+ao @ 0x100~^type
+EOF
+EXPECT=<<EOF
+type: cjmp
+jump: 0x000000fc
+fail: 0x00000102
+cond: eq
+type: jmp
+jump: 0x000000f0
+type: cjmp
+jump: 0x000000f0
+fail: 0x00000104
+cond: al
+type: ccall
+jump: 0x000000f0
+fail: 0x00000104
+cond: al
+type: and
+EOF
+RUN
