@@ -52,6 +52,7 @@ ODIN_PLUGIN(snes)
 ODIN_PLUGIN(spc700)
 ODIN_PLUGIN(v810)
 ODIN_PLUGIN(vax)
+ODIN_PLUGIN_WITH_PARSER(wasm)
 ODIN_PLUGIN(xap)
 #pragma GCC visibility pop
 
