@@ -6,11 +6,6 @@ package rz_arch
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_var_global_get_byaddr_in :: proc "c" (analysis: ^Analysis, addr: u64) -> ^Analysis_Var_Global ---
-}
-
 @(private = "file")
 MAX_DEPTH :: 8
 

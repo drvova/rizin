@@ -13,16 +13,6 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_is_cpu :: proc(analysis: ^Analysis, cpu: cstring) -> c.bool ---
-	rz_analysis_get_function_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Function ---
-	rz_analysis_function_rename :: proc(function: ^Analysis_Function, name: cstring) -> c.bool ---
-	rz_analysis_function_add_var :: proc(function: ^Analysis_Function, variable: ^Analysis_Var) -> ^Analysis_Var ---
-	rz_analysis_var_init :: proc(variable: ^Analysis_Var) ---
-	rz_analysis_var_storage_init_composite :: proc(storage: ^Analysis_Var_Storage) ---
-}
-
 // Values of RzRegisterId in rz_reg.h.
 @(private = "file")
 REG_NAME_SP :: 1

@@ -11,12 +11,6 @@ package rz_arch
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_class_create :: proc(analysis: ^Analysis, name: cstring) -> Analysis_Class_Err ---
-	rz_analysis_class_exists :: proc(analysis: ^Analysis, name: cstring) -> c.bool ---
-}
-
 @(private = "file")
 Base :: struct {
 	type:   ^Type,

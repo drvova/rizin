@@ -13,11 +13,6 @@ package rz_arch
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_block_get_op_offset :: proc(block: ^Analysis_Block, index: c.size_t) -> u16 ---
-}
-
 @(private = "file")
 free_table :: proc "c" (table: rawptr) {
 	util.ht_up_free((^util.HtUP)(table))

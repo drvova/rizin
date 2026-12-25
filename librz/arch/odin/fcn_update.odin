@@ -10,18 +10,6 @@ package rz_arch
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, size: u64, mask: c.uint) -> c.int ---
-	rz_analysis_archinfo :: proc(analysis: ^Analysis, query: Analysis_Info_Type) -> c.int ---
-	rz_analysis_extract_vars :: proc(analysis: ^Analysis, fcn: ^Analysis_Function, op: ^Analysis_Op, sp: Stack_Addr) ---
-	rz_analysis_function_get_vars_used_at :: proc(fcn: ^Analysis_Function, addr: u64) -> ^util.Pointer_Vector ---
-	rz_analysis_function_delete_unused_vars :: proc(fcn: ^Analysis_Function) ---
-	rz_analysis_var_remove_access_at :: proc(var: ^Analysis_Var, addr: u64) ---
-}
-
 // Functions with removed blocks.
 @(private = "file")
 Update :: struct {

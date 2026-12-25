@@ -13,13 +13,6 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_get_functions_in :: proc(analysis: ^Analysis, addr: u64) -> ^util.List ---
-	rz_analysis_fcn_bbget_in :: proc(analysis: ^Analysis, fcn: ^Analysis_Function, addr: u64) -> ^Analysis_Block ---
-	rz_analysis_block_get_sp_at :: proc(block: ^Analysis_Block, addr: u64) -> Stack_Addr ---
-}
-
 // Mirrors RZ_REG_NAME_SP and RZ_REG_NAME_BP.
 @(private = "file")
 REG_ROLE_SP :: 1

@@ -7,16 +7,8 @@
 // stack, but only if the function does not use the register for something else.
 package rz_arch
 
-import "core:c"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_var_remove_access_at :: proc(var: ^Analysis_Var, addr: u64) ---
-	rz_analysis_function_delete_var :: proc(fcn: ^Analysis_Function, var: ^Analysis_Var) ---
-}
 
 // Mirrors RZ_REG_NAME_SP and RZ_REG_NAME_BP.
 FCN_SP_ROLE :: 1

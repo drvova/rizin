@@ -13,13 +13,6 @@ import "core:sys/posix"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_add_import :: proc(analysis: ^Analysis, name: cstring) ---
-	rz_analysis_block_unref :: proc(block: ^Analysis_Block) ---
-	rz_analysis_purge :: proc(analysis: ^Analysis) ---
-}
-
 // A parsed value of an sdb. The strings of the json point into the text.
 Serialize_Document :: struct {
 	text: [^]u8,

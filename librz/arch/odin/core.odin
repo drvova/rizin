@@ -5,12 +5,13 @@ package rz_arch
 
 import binary "rz:bin/odin"
 import config "rz:config/odin"
+import cons "rz:cons/odin"
 import flag "rz:flag/odin"
 import util "rz:util/odin"
 
-// The members of RzCore which the import of debug information uses. rz_core is still
-// in C, test_core_debug_formats checks its side of the layout.
-Debug_Core :: struct #raw_union {
+// The members of RzCore which this package uses. rz_core is still in C, test_arch_layout
+// checks its side of the layout.
+Core :: struct #raw_union {
 	rasm:     ^Asm,
 	using _:  struct {
 		_:        [16]u8,
@@ -23,6 +24,14 @@ Debug_Core :: struct #raw_union {
 	using _:  struct {
 		_:      [72]u8,
 		config: ^config.Config,
+	},
+	using _:  struct {
+		_:    [144]u8,
+		cons: ^cons.Cons,
+	},
+	using _:  struct {
+		_:   [168]u8,
+		num: ^util.Num,
 	},
 	using _:  struct {
 		_:     [1296]u8,

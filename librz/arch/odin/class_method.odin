@@ -13,11 +13,6 @@ import util "rz:util/odin"
 @(private = "file")
 ESCAPED_COMMA :: "#_#"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_get_function_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Function ---
-}
-
 @(private = "file")
 flag_name :: proc "contextless" (class_name, method_name: cstring) -> cstring {
 	if util.rz_str_startswith(method_name, "method.") {

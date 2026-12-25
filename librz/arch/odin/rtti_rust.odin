@@ -20,15 +20,6 @@ import binary "rz:bin/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_class_create :: proc(analysis: ^Analysis, name: cstring) -> Analysis_Class_Err ---
-	rz_analysis_class_exists :: proc(analysis: ^Analysis, name: cstring) -> c.bool ---
-	rz_analysis_class_method_get :: proc(analysis: ^Analysis, class_name, name: cstring, method: ^Analysis_Method) -> Analysis_Class_Err ---
-	rz_analysis_class_method_set :: proc(analysis: ^Analysis, class_name: cstring, method: ^Analysis_Method) -> Analysis_Class_Err ---
-	rz_analysis_class_method_fini :: proc(method: ^Analysis_Method) ---
-}
-
 @(private = "file")
 HEADER_SLOTS :: 3
 

@@ -4,14 +4,7 @@
 
 package rz_arch
 
-import "core:c"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_find_most_relevant_block_in :: proc "c" (analysis: ^Analysis, addr: u64) -> ^Analysis_Block ---
-	rz_analysis_get_fcn_in :: proc "c" (analysis: ^Analysis, addr: u64, type: c.int) -> ^Analysis_Function ---
-}
 
 // Longer descriptions are cut.
 @(private = "file")

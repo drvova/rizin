@@ -10,13 +10,6 @@ import "core:c"
 import il "rz:il/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_hint_get :: proc "c" (analysis: ^Analysis, addr: u64) -> ^Analysis_Hint ---
-	rz_analysis_hint_free :: proc "c" (hint: ^Analysis_Hint) ---
-	rz_analysis_get_fcn_in :: proc "c" (analysis: ^Analysis, addr: u64, type: c.int) -> ^Analysis_Function ---
-}
-
 @(export)
 rz_analysis_op_new :: proc "c" () -> ^Analysis_Op {
 	op := (^Analysis_Op)(util.malloc(size_of(Analysis_Op)))

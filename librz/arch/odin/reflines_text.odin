@@ -7,41 +7,7 @@ package rz_arch
 
 import "base:intrinsics"
 import "core:c"
-import cons "rz:cons/odin"
 import util "rz:util/odin"
-
-// Mirrors the first members of RzCore.
-@(private = "file")
-Core_Head :: struct {
-	rasm:             ^Asm,
-	ptr_alignment_i:  u8,
-	analysis:         ^Analysis,
-	ptr_alignment_ii: u8,
-	bin:              rawptr,
-	ptr_alignment_iii: u8,
-	io:               rawptr,
-	plugins:          ^util.HtSP,
-	plugin_contexts:  ^util.HtSP,
-	config:           rawptr,
-	plugin_configs:   ^util.HtSP,
-	offset:           u64,
-	prompt_offset:    u64,
-	block_size:       u32,
-	block_size_max:   u32,
-	block:            [^]u8,
-	yank_buffer:      ^util.Buffer,
-	yank_addr:        u64,
-	is_temporary:     c.bool,
-	is_visual:        c.bool,
-	interrupted:      c.int,
-	cons:             ^cons.Cons,
-}
-
-// test_arch_layout.c checks the C side.
-when size_of(rawptr) == 8 {
-	#assert(offset_of(Core_Head, analysis) == 16)
-	#assert(offset_of(Core_Head, cons) == 144)
-}
 
 // Padding which fits the lines to the width is cut to this length.
 @(private = "file")
@@ -127,7 +93,7 @@ put_gap :: proc "contextless" (row: ^Row, level, previous_level: c.int) {
 // nil if the user interrupts it or there is no memory.
 @(private = "file")
 find_lines :: proc "contextless" (
-	core: ^Core_Head,
+	core: ^Core,
 	addr: u64,
 	max_level: c.int,
 	is_after: bool,
@@ -159,7 +125,7 @@ Arrow :: enum {
 // Draw the lines from left to right. Returns false if the user interrupts it.
 @(private = "file")
 draw_lines :: proc "contextless" (
-	core: ^Core_Head,
+	core: ^Core,
 	row: ^Row,
 	lines: ^util.List,
 	addr: u64,
@@ -246,7 +212,7 @@ fit_width :: proc "contextless" (text, colors: ^[^]u8, width: c.int) {
 // user interrupts it. The caller releases the result with rz_analysis_reflines_str_free().
 @(export)
 rz_analysis_reflines_str :: proc "c" (core_pointer: rawptr, addr: u64, options: c.int) -> ^Analysis_Ref_Str {
-	core := (^Core_Head)(core_pointer)
+	core := (^Core)(core_pointer)
 	analysis := core.analysis
 	if !util.precondition(core.cons != nil && analysis != nil && analysis.reflines != nil) {
 		return nil

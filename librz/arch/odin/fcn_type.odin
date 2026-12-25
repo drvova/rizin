@@ -13,21 +13,6 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_var_is_arg :: proc(var: ^Analysis_Var) -> c.bool ---
-	rz_analysis_var_get_argnum :: proc(var: ^Analysis_Var) -> c.int ---
-	rz_analysis_var_storage_dump_pj :: proc(j: ^util.Pj, var: ^Analysis_Var, storage: ^Analysis_Var_Storage) ---
-	rz_analysis_function_set_var :: proc(fcn: ^Analysis_Function, storage: ^Analysis_Var_Storage, type: ^types.Type, size: c.int, name: cstring) -> ^Analysis_Var ---
-	rz_analysis_function_delete_arg_vars :: proc(fcn: ^Analysis_Function) ---
-	rz_analysis_noreturn_at_addr :: proc(analysis: ^Analysis, addr: u64) -> c.bool ---
-	rz_analysis_cc_exist :: proc(analysis: ^Analysis, convention: cstring) -> c.bool ---
-	rz_analysis_cc_arg :: proc(analysis: ^Analysis, convention: cstring, n: c.int) -> cstring ---
-	rz_analysis_cc_shadow_store :: proc(analysis: ^Analysis, convention: cstring) -> Stack_Addr ---
-	rz_analysis_fcn_sig_arg_var :: proc(fcn: ^Analysis_Function, name: cstring, type: ^types.Type) -> ^Analysis_Var ---
-	rz_analysis_fcn_callable_with_location :: proc(analysis: ^Analysis, fcn: ^Analysis_Function, callable: ^types.Callable, shown: ^util.Pointer_Vector) -> cstring ---
-}
-
 // Stores the variable at the index, with nil at all new positions before it.
 @(private = "file")
 place_arg :: proc "contextless" (args: ^util.Pointer_Vector, index: c.size_t, var: ^Analysis_Var) -> bool {

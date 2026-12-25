@@ -12,13 +12,6 @@ import "core:c"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, size: u64, mask: c.uint) -> c.int ---
-}
-
 // How far a jump can be from the instruction which loads the address of its table.
 @(private = "file")
 LEA_SEARCH_SIZE :: 64

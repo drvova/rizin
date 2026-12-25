@@ -26,6 +26,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
+| `rz_arch` | [librz/arch/odin](../librz/arch/odin) | all which do not belong to one architecture, see below |
 | `rz_bin` | [librz/bin/odin](../librz/bin/odin) | all; `libmspack`, `lz4`, `yxml` and `zstd` come from `subprojects` |
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
 | `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
@@ -53,7 +54,7 @@ The program `rz-test` is ported as well, in
 [binrz/rz-test/odin](../binrz/rz-test/odin). The other programs in `binrz` only
 call `rz_main`.
 
-No other library has been started. This is about 34% of the C code in `librz` and
+No other library has been started. This is about 38% of the C code in `librz` and
 `binrz`. The files `<library>_plugins.c` with the table of the configured plugins
 belong to the Odin build. `il_opcodes_long_double.c` has the only function of
 `rz_il` which takes a `long double`. These files of `rz_util` stay in C:
@@ -66,6 +67,12 @@ belong to the Odin build. `il_opcodes_long_double.c` has the only function of
 * Alternatives to `big.c`: `big-gmp.c`, `big-ssl.c`
 * Code for Windows: `w32-sys.c`
 * Code for tools of the build machine: `num/native_shim.c`, `sdb/src/main.c`
+
+These files of `rz_arch` stay in C for now:
+
+* The architectures: the plugins in `p` and `p_gnu`, and `isa` and `isa_gnu`
+  except `isa/hppa/hppa_registers.c` and `isa/hppa/hppa_switch.c`
+* The only function which takes a `long double`: `il/analysis_il_long_double.c`
 
 These files of `rz_debug` stay in C:
 

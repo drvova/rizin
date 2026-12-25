@@ -10,14 +10,6 @@ import "core:c"
 import hash "rz:hash/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_cond_free :: proc(condition: ^Analysis_Cond) ---
-	rz_analysis_switch_op_new :: proc(addr, min_val, max_val, def_val: u64) -> ^Analysis_Switch_Op ---
-	rz_analysis_switch_op_free :: proc(switch_op: ^Analysis_Switch_Op) ---
-	rz_analysis_switch_op_add_case :: proc(switch_op: ^Analysis_Switch_Op, addr, value, jump: u64) -> ^Analysis_Case_Op ---
-}
-
 @(private = "file")
 INITIAL_OP_POS_SIZE :: 3
 
@@ -95,7 +87,6 @@ block_new :: proc "contextless" (analysis: ^Analysis, addr, size: u64) -> ^Analy
 }
 
 // Frees a block of the tree of an analysis which is freed itself.
-@(export)
 __block_free_rb :: proc "c" (node: ^util.RB_Node, user: rawptr) {
 	block := of_node(node)
 	if block == nil {

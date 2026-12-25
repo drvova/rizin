@@ -7,17 +7,8 @@
 // fcn_analysis.odin.
 package rz_arch
 
-import "core:c"
 import binary "rz:bin/odin"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_xrefs_set :: proc(analysis: ^Analysis, from, to: u64, type: Xref_Type) -> c.bool ---
-	rz_analysis_noreturn_at :: proc(analysis: ^Analysis, addr: u64) -> c.bool ---
-	rz_analysis_is_prelude :: proc(analysis: ^Analysis, data: [^]u8, size: c.size_t) -> c.bool ---
-	rz_analysis_switch_op_free :: proc(switch_op: ^Analysis_Switch_Op) ---
-}
 
 @(private = "file")
 PRELUDE_SIZE :: 64

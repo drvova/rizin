@@ -12,20 +12,6 @@ import "core:c"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_hint_set_immbase :: proc(analysis: ^Analysis, addr: u64, base: c.int) ---
-	rz_analysis_hint_get :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Hint ---
-	rz_analysis_hint_free :: proc(hint: ^Analysis_Hint) ---
-	rz_analysis_xrefs_set :: proc(analysis: ^Analysis, from, to: u64, type: Xref_Type) -> c.bool ---
-	rz_analysis_is_beyond_limits :: proc(analysis: ^Analysis, addr: u64) -> c.bool ---
-	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, size: u64, mask: c.uint) -> c.int ---
-	rz_meta_set_data_at :: proc(analysis: ^Analysis, addr, word_size: u64) ---
-	rz_meta_set_string :: proc(analysis: ^Analysis, type: Analysis_Meta_Type, addr: u64, text: cstring) -> c.bool ---
-}
-
 // A comparison with a larger value does not check the index of a table.
 @(private = "file")
 MAX_COMPARED_VALUE :: 0x200

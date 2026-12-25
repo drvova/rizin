@@ -12,15 +12,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_xrefs_get_to :: proc(analysis: ^Analysis, addr: u64) -> ^util.List ---
-	rz_analysis_get_fcn_in :: proc(analysis: ^Analysis, addr: u64, type: c.int) -> ^Analysis_Function ---
-	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, length: u64, mask: c.int) -> c.int ---
-}
-
 // Mirrors RZ_OUTPUT_MODE_JSON in rz_cmd.h.
 VTABLE_MODE_JSON :: 1 << 1
 

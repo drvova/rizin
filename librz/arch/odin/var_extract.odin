@@ -12,14 +12,6 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_guessed_mem_access_width :: proc(analysis: ^Analysis) -> u32 ---
-	rz_analysis_get_function_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Function ---
-	rz_analysis_function_name_guess :: proc(typedb: ^types.Type_DB, name: cstring) -> cstring ---
-	rz_meta_set_string :: proc(analysis: ^Analysis, type: Analysis_Meta_Type, addr: u64, text: cstring) -> c.bool ---
-}
-
 // Mirrors RZ_REG_NAME_SP and RZ_REG_NAME_BP.
 @(private = "file")
 REG_ROLE_SP :: 1

@@ -10,14 +10,6 @@ import binary "rz:bin/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_var_global_get_byaddr_in :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Var_Global ---
-	rz_analysis_var_global_get_byname :: proc(analysis: ^Analysis, name: cstring) -> ^Analysis_Var_Global ---
-	// Takes ownership of the type.
-	rz_analysis_var_global_create_with_sourceline :: proc(analysis: ^Analysis, name: cstring, type: ^types.Type, addr: u64, file: cstring, line, column: u32) -> c.bool ---
-}
-
 // The preferred name of a function or variable, borrowed from the others. The linkage
 // name is more informative in languages like C++, but not in Rust and Ada.
 @(private = "file")

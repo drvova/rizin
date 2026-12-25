@@ -89,14 +89,12 @@ free_bits_hint :: proc "c" (node: ^util.RB_Node, _: rawptr) {
 }
 
 // Also used by analysis.c
-@(export)
 rz_analysis_hint_storage_init :: proc "c" (analysis: ^Analysis) {
 	analysis.addr_hints = util.ht_up_new(nil, free_records)
 	analysis.arch_hints = nil
 	analysis.bits_hints = nil
 }
 
-@(export)
 rz_analysis_hint_storage_fini :: proc "c" (analysis: ^Analysis) {
 	util.ht_up_free(analysis.addr_hints)
 	util.rz_rbtree_free(analysis.arch_hints, free_arch_hint, nil)

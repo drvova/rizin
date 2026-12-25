@@ -11,13 +11,6 @@ import "core:c/libc"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_get_function_at :: proc "c" (analysis: ^Analysis, addr: u64) -> ^Analysis_Function ---
-	rz_analysis_get_fcn_in :: proc "c" (analysis: ^Analysis, addr: u64, type: c.int) -> ^Analysis_Function ---
-	rz_analysis_function_name_guess :: proc "c" (typedb: ^types.Type_DB, name: cstring) -> cstring ---
-}
-
 @(private = "file")
 PREFIX_LENGTH :: len("func.")
 

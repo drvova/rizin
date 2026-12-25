@@ -9,13 +9,6 @@ import "core:c"
 import binary "rz:bin/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_class_get_all :: proc(analysis: ^Analysis, sorted: c.bool) -> ^util.Pointer_Vector ---
-	rz_analysis_class_method_get_all :: proc(analysis: ^Analysis, class_name: cstring) -> ^util.Vector ---
-	rz_analysis_class_method_set :: proc(analysis: ^Analysis, class_name: cstring, method: ^Analysis_Method) -> Analysis_Class_Err ---
-}
-
 @(private = "file")
 is_metadata :: proc "contextless" (field: ^binary.Bin_Class_Field) -> bool {
 	return field != nil && field.name != nil && util.strstr(field.name, "type metadata for ") != nil

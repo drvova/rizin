@@ -10,13 +10,6 @@ import "core:c"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_var_free :: proc(var: ^Analysis_Var) ---
-	rz_analysis_cc_default :: proc(analysis: ^Analysis) -> cstring ---
-	rz_analysis_noreturn_at_addr :: proc(analysis: ^Analysis, addr: u64) -> c.bool ---
-}
-
 // The blocks of the function.
 fcn_blocks :: #force_inline proc "contextless" (function: ^Analysis_Function) -> []rawptr {
 	return util.pointers(function.bbs) if function.bbs != nil else nil

@@ -6,17 +6,8 @@
 // the callers of the code which refers to it.
 package rz_arch
 
-import "core:c"
 import binary "rz:bin/odin"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_xrefs_get_to :: proc(analysis: ^Analysis, addr: u64) -> ^util.List ---
-	rz_analysis_get_fcn_in :: proc(analysis: ^Analysis, addr: u64, type: c.int) -> ^Analysis_Function ---
-	rz_analysis_class_get_all :: proc(analysis: ^Analysis, sorted: c.bool) -> ^util.Pointer_Vector ---
-	rz_analysis_class_method_get_all :: proc(analysis: ^Analysis, class_name: cstring) -> ^util.Vector ---
-}
 
 // Callers which are further away most likely use the class only.
 @(private = "file")

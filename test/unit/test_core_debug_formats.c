@@ -492,21 +492,7 @@ static bool test_luac_position(void) {
 	mu_end;
 }
 
-/// debug_core.odin reads these members
-static bool test_debug_formats_core_layout(void) {
-#if UINTPTR_MAX == UINT64_MAX
-	mu_assert_eq(offsetof(RzCore, rasm), 0, "RzCore.rasm");
-	mu_assert_eq(offsetof(RzCore, analysis), 16, "RzCore.analysis");
-	mu_assert_eq(offsetof(RzCore, bin), 32, "RzCore.bin");
-	mu_assert_eq(offsetof(RzCore, config), 72, "RzCore.config");
-	mu_assert_eq(offsetof(RzCore, flags), 1296, "RzCore.flags");
-	mu_assert_eq(offsetof(RzCore, sys_path), 1872, "RzCore.sys_path");
-#endif
-	mu_end;
-}
-
 static int all_tests(void) {
-	mu_run_test(test_debug_formats_core_layout);
 	mu_run_test(test_omf166_types);
 	mu_run_test(test_omf166_functions);
 	mu_run_test(test_omf166_blocks);

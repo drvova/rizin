@@ -6,15 +6,6 @@ package rz_arch
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_block_unref :: proc(block: ^Analysis_Block) ---
-	rz_analysis_create_block :: proc(analysis: ^Analysis, addr, size: u64) -> ^Analysis_Block ---
-	rz_analysis_switch_op_add_case :: proc(op: ^Analysis_Switch_Op, addr, value, jump: u64) -> ^Analysis_Case_Op ---
-	rz_analysis_switch_op_free :: proc(op: ^Analysis_Switch_Op) ---
-	rz_analysis_switch_op_new :: proc(addr, min_val, max_val, def_val: u64) -> ^Analysis_Switch_Op ---
-}
-
 @(export)
 rz_serialize_analysis_case_op_save :: proc "c" (j: ^util.Pj, op: ^Analysis_Case_Op) {
 	util.pj_o(j)

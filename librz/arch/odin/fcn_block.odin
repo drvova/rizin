@@ -8,25 +8,7 @@
 package rz_arch
 
 import "core:c"
-import types "rz:type/odin"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, size: u64, mask: c.uint) -> c.int ---
-	rz_analysis_function_get_vars_used_at :: proc(fcn: ^Analysis_Function, addr: u64) -> ^util.Pointer_Vector ---
-	rz_analysis_function_get_var_at :: proc(fcn: ^Analysis_Function, storage: ^Analysis_Var_Storage) -> ^Analysis_Var ---
-	rz_analysis_function_set_var :: proc(fcn: ^Analysis_Function, storage: ^Analysis_Var_Storage, type: ^types.Type, size: c.int, name: cstring) -> ^Analysis_Var ---
-	rz_analysis_function_delete_var :: proc(fcn: ^Analysis_Function, var: ^Analysis_Var) ---
-	rz_analysis_var_get_access_at :: proc(var: ^Analysis_Var, addr: u64) -> ^Analysis_Var_Access ---
-	rz_analysis_var_set_access :: proc(var: ^Analysis_Var, reg: cstring, addr: u64, type: c.int, reg_addend: i64) ---
-	rz_analysis_var_remove_access_at :: proc(var: ^Analysis_Var, addr: u64) ---
-	rz_analysis_var_storage_init_composite :: proc(storage: ^Analysis_Var_Storage) ---
-	rz_analysis_var_storage_fini :: proc(storage: ^Analysis_Var_Storage) ---
-	rz_analysis_var_storage_free :: proc(storage: ^Analysis_Var_Storage) ---
-}
 
 @(private = "file")
 Block_Search :: struct {

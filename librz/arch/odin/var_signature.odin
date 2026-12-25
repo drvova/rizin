@@ -10,12 +10,6 @@ import "core:c"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_function_name_guess :: proc(typedb: ^types.Type_DB, name: cstring) -> cstring ---
-	rz_analysis_function_is_autonamed :: proc(name: cstring) -> c.bool ---
-}
-
 // Variables from DWARF are sorted by their DIE and the other ones by their storage,
 // with the order of the calling convention for registers. Arguments are not
 // separated from local variables.
@@ -85,7 +79,6 @@ rz_analysis_fcn_vars_cache_fini :: proc "c" (cache: ^Analysis_Fcn_Vars_Cache) {
 
 // Returns the argument of fcn that a signature shows with this name and type, or
 // nil. A variable of another type is not the argument that the signature describes.
-@(export)
 rz_analysis_fcn_sig_arg_var :: proc "c" (
 	fcn: ^Analysis_Function,
 	name: cstring,
@@ -134,7 +127,6 @@ append_location :: proc "contextless" (
 
 // Returns the declaration of callable, with the locations of the arguments of fcn
 // which it describes. These are added to shown.
-@(export)
 rz_analysis_fcn_callable_with_location :: proc "c" (
 	analysis: ^Analysis,
 	fcn: ^Analysis_Function,

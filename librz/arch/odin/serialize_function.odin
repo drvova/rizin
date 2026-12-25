@@ -6,16 +6,6 @@ package rz_arch
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_add_function :: proc(analysis: ^Analysis, function: ^Analysis_Function) -> c.bool ---
-	rz_analysis_function_add_block :: proc(function: ^Analysis_Function, block: ^Analysis_Block) ---
-	rz_analysis_function_free :: proc(function: rawptr) ---
-	rz_analysis_function_new :: proc(analysis: ^Analysis) -> ^Analysis_Function ---
-	rz_analysis_function_set_label :: proc(function: ^Analysis_Function, name: cstring, addr: u64) -> c.bool ---
-	rz_analysis_get_block_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Block ---
-}
-
 @(private = "file")
 save_label :: proc "c" (j: rawptr, addr: u64, name: rawptr) -> c.bool {
 	util.pj_kn((^util.Pj)(j), cstring(name), addr)

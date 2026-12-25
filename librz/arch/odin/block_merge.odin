@@ -9,11 +9,6 @@ package rz_arch
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_switch_op_free :: proc(switch_op: ^Analysis_Switch_Op) ---
-}
-
 // Moves the instructions behind the end of the first block to the second one, which
 // was split from it. They stay unknown there if the split is within an instruction.
 @(private = "file")

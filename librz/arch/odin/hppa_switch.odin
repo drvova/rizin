@@ -351,7 +351,6 @@ match_dispatch :: proc "contextless" (analysis: ^Analysis, addr: u64, bv: u32) -
 // Recover the cases of the switch which jumps with the instruction bv at addr. The
 // compare of the index limits the table. For PIC without one, the first case after
 // the table ends it. Returns nil if there is no valid table.
-@(export)
 rz_analysis_hppa_switch :: proc "c" (analysis: ^Analysis, addr: u64, bv: u32) -> ^Analysis_Switch_Op {
 	dispatch, ok := match_dispatch(analysis, addr, bv)
 	if !ok {

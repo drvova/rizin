@@ -8,39 +8,6 @@ import "core:c/libc"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_function_add_var :: proc(function: ^Analysis_Function, var: ^Analysis_Var) -> ^Analysis_Var ---
-	rz_analysis_function_set_var :: proc(function: ^Analysis_Function, storage: ^Analysis_Var_Storage, type: ^types.Type, size: c.int, name: cstring) -> ^Analysis_Var ---
-	rz_analysis_var_add_constraint :: proc(var: ^Analysis_Var, constraint: ^types.Constraint) ---
-	rz_analysis_var_new :: proc() -> ^Analysis_Var ---
-	rz_analysis_var_set_access :: proc(var: ^Analysis_Var, reg: cstring, access_addr: u64, access_type: c.int, reg_addend: i64) ---
-
-	rz_analysis_var_storage_dump_pj :: proc(j: ^util.Pj, var: ^Analysis_Var, storage: ^Analysis_Var_Storage) ---
-	rz_analysis_var_storage_fini :: proc(storage: ^Analysis_Var_Storage) ---
-	rz_analysis_var_storage_free :: proc(storage: ^Analysis_Var_Storage) ---
-	rz_analysis_var_storage_init_composite :: proc(storage: ^Analysis_Var_Storage) ---
-	rz_analysis_var_storage_piece_fini :: proc(piece: ^Analysis_Var_Storage_Piece) ---
-	rz_analysis_var_storage_poolify :: proc(analysis: ^Analysis, storage: ^Analysis_Var_Storage) ---
-	rz_analysis_var_storage_type_from_string :: proc(name: cstring, type: ^Analysis_Var_Storage_Type) -> c.bool ---
-
-	rz_analysis_var_global_add :: proc(analysis: ^Analysis, var: ^Analysis_Var_Global) -> c.bool ---
-	rz_analysis_var_global_add_constraint :: proc(var: ^Analysis_Var_Global, constraint: ^types.Constraint) ---
-	rz_analysis_var_global_free :: proc(var: ^Analysis_Var_Global) ---
-	rz_analysis_var_global_get_byaddr_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Var_Global ---
-	rz_analysis_var_global_get_byaddr_in :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Var_Global ---
-	rz_analysis_var_global_get_byname :: proc(analysis: ^Analysis, name: cstring) -> ^Analysis_Var_Global ---
-	rz_analysis_var_global_new :: proc(name: cstring, addr: u64) -> ^Analysis_Var_Global ---
-	rz_analysis_var_global_set_type :: proc(var: ^Analysis_Var_Global, type: ^types.Type) ---
-}
-
-// The part of RzCore up to num. Always use it through a pointer.
-@(private = "file")
-Core :: struct {
-	_:   [21]u64,
-	num: ^util.Num,
-}
-
 @(private = "file", rodata)
 kind_names := [3]cstring{"invalid", "formal_parameter", "variable"}
 

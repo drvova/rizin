@@ -10,16 +10,6 @@ package rz_arch
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, size: u64, mask: c.uint) -> c.int ---
-	rz_analysis_is_prelude :: proc(analysis: ^Analysis, data: [^]u8, size: c.size_t) -> c.bool ---
-	rz_analysis_function_get_xrefs_from :: proc(function: ^Analysis_Function) -> ^util.List ---
-	rz_analysis_xrefs_deln :: proc(analysis: ^Analysis, from, to: u64, type: Xref_Type) -> c.bool ---
-}
-
 @(export)
 rz_analysis_fcntype_tostring :: proc "c" (type: c.int) -> cstring {
 	switch type {

@@ -10,11 +10,6 @@ import flag "rz:flag/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_xrefs_get_to :: proc(analysis: ^Analysis, addr: u64) -> ^util.List ---
-}
-
 #assert(offset_of(Analysis_Var_Global, rb) == 0)
 
 @(private = "file")

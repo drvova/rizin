@@ -10,14 +10,6 @@ package rz_arch
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, size: u64, mask: c.uint) -> c.int ---
-	rz_analysis_op_apply_sp_effect_tracked :: proc(analysis: ^Analysis, op: ^Analysis_Op, sp: Stack_Addr, track: ^Analysis_Sp_Track) -> Stack_Addr ---
-}
-
 // HOT: called for all instructions of a block in many loops.
 @(export)
 rz_analysis_block_get_op_offset :: proc "c" (block: ^Analysis_Block, index: c.size_t) -> u16 {

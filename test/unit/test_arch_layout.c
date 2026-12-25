@@ -308,8 +308,14 @@ static bool test_arch_layout(void) {
 	check_size(RzPlatformItem, 16);
 	check_offset(RzPlatformTargetIndex, path, 8);
 	check_size(RzPlatformTargetIndex, 16);
+	check_offset(RzCore, rasm, 0);
 	check_offset(RzCore, analysis, 16);
+	check_offset(RzCore, bin, 32);
+	check_offset(RzCore, config, 72);
 	check_offset(RzCore, cons, 144);
+	check_offset(RzCore, num, 168);
+	check_offset(RzCore, flags, 1296);
+	check_offset(RzCore, sys_path, 1872);
 	mu_end;
 }
 

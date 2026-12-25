@@ -13,12 +13,6 @@ import il "rz:il/odin"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, length: u64, mask: c.uint) -> c.int ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-}
-
 // The number of bytes which are read for an instruction.
 @(private = "file")
 IL_MAX_INSTRUCTION_SIZE :: 32

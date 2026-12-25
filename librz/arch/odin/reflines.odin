@@ -10,11 +10,6 @@ import "core:c/libc"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_meta_get_all_at :: proc "c" (analysis: ^Analysis, addr: u64) -> ^util.Pointer_Vector ---
-}
-
 // The level of a line which does not have a column yet.
 @(private = "file")
 NO_LEVEL :: -1

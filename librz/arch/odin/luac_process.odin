@@ -14,13 +14,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign {
-	rz_analysis_get_function_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Function ---
-	rz_analysis_create_function :: proc(analysis: ^Analysis, name: cstring, addr: u64, type: c.int) -> ^Analysis_Function ---
-	rz_analysis_function_set_var :: proc(function: ^Analysis_Function, storage: ^Analysis_Var_Storage, type: ^types.Type, size: c.int, name: cstring) -> ^Analysis_Var ---
-	rz_analysis_var_set_access :: proc(variable: ^Analysis_Var, register: cstring, access_addr: u64, access_type: c.int, addend: i64) ---
-	rz_analysis_guessed_mem_access_width :: proc(analysis: ^Analysis) -> u32 ---
-	rz_asm_get_bits :: proc(a: ^Asm) -> c.int ---
-	rz_meta_set :: proc(analysis: ^Analysis, type: Analysis_Meta_Type, addr, size: u64, text: cstring) -> c.bool ---
 	// In isa/luac/lua_arch.c.
 	get_metamethod_name :: proc(minor: u8, index: u32) -> cstring ---
 }
@@ -93,7 +86,7 @@ luac_find_function :: proc "contextless" (analysis: ^Analysis, proto: ^binary.Lu
 // Adds a local variable. The number is its position among the variables of the function.
 @(private = "file")
 luac_add_variable :: proc "contextless" (
-	core: ^Debug_Core,
+	core: ^Core,
 	function: ^Analysis_Function,
 	proto: ^binary.Lua_Proto,
 	variable: ^binary.Lua_Local_Var_Entry,
@@ -179,7 +172,7 @@ luac_apply_lines :: proc "contextless" (object: ^binary.Bin_Object, source: ^uti
 }
 
 @(export)
-rz_core_bin_apply_luac_debug :: proc "c" (core: ^Debug_Core, file: ^binary.Bin_File) -> c.bool {
+rz_core_bin_apply_luac_debug :: proc "c" (core: ^Core, file: ^binary.Bin_File) -> c.bool {
 	if !util.precondition(core != nil && file != nil) {
 		return false
 	}

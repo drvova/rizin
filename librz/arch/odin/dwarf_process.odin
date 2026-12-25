@@ -12,11 +12,6 @@ import binary "rz:bin/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_get_cpu :: proc(analysis: ^Analysis) -> cstring ---
-}
-
 // Deepest nesting of types and entries which is followed, damaged files can have
 // any depth.
 DWARF_MAX_DEPTH :: 256

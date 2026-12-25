@@ -11,18 +11,6 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_get_function_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Function ---
-	rz_analysis_create_function :: proc(analysis: ^Analysis, name: cstring, addr: u64, type: c.int) -> ^Analysis_Function ---
-	// Returns an owned reference, or nil if there is a block at the address.
-	rz_analysis_create_block :: proc(analysis: ^Analysis, addr, size: u64) -> ^Analysis_Block ---
-	rz_analysis_get_block_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Block ---
-	rz_analysis_block_unref :: proc(block: ^Analysis_Block) ---
-	rz_analysis_function_add_block :: proc(function: ^Analysis_Function, block: ^Analysis_Block) ---
-	rz_meta_set :: proc(analysis: ^Analysis, type: Analysis_Meta_Type, addr, size: u64, text: cstring) -> c.bool ---
-}
-
 @(private = "file")
 OMF166_STACK_POINTER :: 0xfc00
 @(private = "file")
@@ -412,7 +400,7 @@ Omf_Dialect :: enum {
 }
 
 @(export)
-rz_core_bin_apply_omf_debug :: proc "c" (core: ^Debug_Core, file: ^binary.Bin_File) -> c.bool {
+rz_core_bin_apply_omf_debug :: proc "c" (core: ^Core, file: ^binary.Bin_File) -> c.bool {
 	if core == nil || file == nil {
 		return false
 	}

@@ -13,32 +13,6 @@ import syscall "rz:syscall/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_hint_storage_init :: proc "c" (analysis: ^Analysis) ---
-	rz_analysis_hint_storage_fini :: proc "c" (analysis: ^Analysis) ---
-	rz_analysis_hint_clear :: proc "c" (analysis: ^Analysis) ---
-	rz_analysis_hint_get :: proc "c" (analysis: ^Analysis, addr: u64) -> ^Analysis_Hint ---
-	rz_analysis_xrefs_init :: proc "c" (analysis: ^Analysis) -> c.bool ---
-	rz_analysis_function_free :: proc "c" (fcn: rawptr) ---
-	rz_analysis_get_fcn_in :: proc "c" (analysis: ^Analysis, addr: u64, type: c.int) -> ^Analysis_Function ---
-	rz_analysis_var_global_free :: proc "c" (variable: rawptr) ---
-	rz_analysis_debug_info_new :: proc "c" () -> ^Analysis_Debug_Info ---
-	rz_analysis_debug_info_free :: proc "c" (debug_info: ^Analysis_Debug_Info) ---
-	rz_analysis_il_vm_setup :: proc "c" (analysis: ^Analysis) -> c.bool ---
-	rz_analysis_il_vm_cleanup :: proc "c" (analysis: ^Analysis) ---
-	rz_analysis_esil_free :: proc "c" (esil: ^Esil) ---
-	rz_esil_config_init :: proc "c" (config: ^Esil_Config) ---
-	rz_esil_config_fini :: proc "c" (config: ^Esil_Config) ---
-	rz_platform_target_new :: proc "c" () -> ^Platform_Target ---
-	rz_platform_target_free :: proc "c" (target: ^Platform_Target) ---
-	rz_platform_target_index_new :: proc "c" () -> ^Platform_Target_Index ---
-	rz_platform_target_index_free :: proc "c" (target: ^Platform_Target_Index) ---
-	rz_meta_space_unset_for :: proc "c" (analysis: ^Analysis, space: ^util.Space) ---
-	rz_meta_space_count_for :: proc "c" (analysis: ^Analysis, space: ^util.Space) -> c.int ---
-	__block_free_rb :: proc "c" (node: ^util.RB_Node, user: rawptr) ---
-}
-
 @(private = "file")
 SDB_TYPES :: RZ_SDB + "/types"
 
@@ -145,7 +119,7 @@ rz_analysis_new :: proc "c" (sdb_types_path: cstring) -> ^Analysis {
 			}
 		}
 	}
-	analysis.ht_global_var = util.ht_sp_new(.Duplicate, nil, rz_analysis_var_global_free)
+	analysis.ht_global_var = util.ht_sp_new(.Duplicate, nil, auto_cast rz_analysis_var_global_free)
 	analysis.hash = hash.rz_hash_new()
 	analysis.debug_info = rz_analysis_debug_info_new()
 	analysis.cmpval = max(u64)

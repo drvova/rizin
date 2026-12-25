@@ -13,15 +13,6 @@ import binary "rz:bin/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_get_function_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Function ---
-	rz_analysis_class_create :: proc(analysis: ^Analysis, name: cstring) -> Analysis_Class_Err ---
-	rz_analysis_class_method_exists_by_addr :: proc(analysis: ^Analysis, class_name: cstring, addr: u64) -> c.bool ---
-	rz_analysis_class_method_set :: proc(analysis: ^Analysis, class_name: cstring, method: ^Analysis_Method) -> Analysis_Class_Err ---
-	rz_analysis_class_method_fini :: proc(method: ^Analysis_Method) ---
-}
-
 // The class uses the COM ABI.
 @(private = "file")
 CLASS_FLAG_COM :: 0x001

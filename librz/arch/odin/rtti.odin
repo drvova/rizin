@@ -13,19 +13,6 @@ import binary "rz:bin/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_get_function_at :: proc(analysis: ^Analysis, addr: u64) -> ^Analysis_Function ---
-	rz_analysis_class_method_exists_by_addr :: proc(analysis: ^Analysis, class_name: cstring, addr: u64) -> c.bool ---
-	rz_analysis_class_method_get_by_addr :: proc(analysis: ^Analysis, class_name: cstring, addr: u64, method: ^Analysis_Method) -> Analysis_Class_Err ---
-	rz_analysis_class_method_set :: proc(analysis: ^Analysis, class_name: cstring, method: ^Analysis_Method) -> Analysis_Class_Err ---
-	rz_analysis_class_method_fini :: proc(method: ^Analysis_Method) ---
-	rz_analysis_class_base_set :: proc(analysis: ^Analysis, class_name: cstring, base: ^Analysis_Base_Class) -> Analysis_Class_Err ---
-	rz_analysis_class_base_fini :: proc(base: ^Analysis_Base_Class) ---
-	rz_analysis_class_vtable_set :: proc(analysis: ^Analysis, class_name: cstring, vtable: ^Class_Vtable) -> Analysis_Class_Err ---
-	rz_analysis_class_vtable_fini :: proc(vtable: ^Class_Vtable) ---
-}
-
 // Appends the JSON to the output and frees it.
 rtti_print_json :: proc "contextless" (console: ^cons.Cons, j: ^util.Pj) {
 	cons.rz_cons_strcat(console, cstring(util.pj_string(j)))

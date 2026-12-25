@@ -17,11 +17,6 @@ import "core:c"
 import binary "rz:bin/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_analysis_rtti_recover_all :: proc(analysis: ^Analysis) ---
-}
-
 // Mirrors RzAnalysisClassAttrType, which is a part of the events.
 Class_Attr_Type :: enum c.int {
 	Method,

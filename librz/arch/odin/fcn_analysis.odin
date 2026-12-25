@@ -15,24 +15,6 @@ import binary "rz:bin/odin"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_op_init :: proc(op: ^Analysis_Op) ---
-	rz_analysis_op_fini :: proc(op: ^Analysis_Op) -> c.bool ---
-	rz_analysis_op :: proc(analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]u8, size: u64, mask: c.uint) -> c.int ---
-	rz_analysis_op_apply_sp_effect_tracked :: proc(analysis: ^Analysis, op: ^Analysis_Op, sp: Stack_Addr, track: ^Analysis_Sp_Track) -> Stack_Addr ---
-	rz_analysis_extract_vars :: proc(analysis: ^Analysis, fcn: ^Analysis_Function, op: ^Analysis_Op, sp: Stack_Addr) ---
-	rz_analysis_xrefs_set :: proc(analysis: ^Analysis, from, to: u64, type: Xref_Type) -> c.bool ---
-	rz_analysis_cond_free :: proc(condition: ^Analysis_Cond) ---
-	rz_analysis_cond_new_from_op :: proc(op: ^Analysis_Op) -> ^Analysis_Cond ---
-	rz_analysis_hint_set_bits :: proc(analysis: ^Analysis, addr: u64, bits: c.int) ---
-	rz_analysis_has_valid_limits :: proc(analysis: ^Analysis) -> c.bool ---
-	rz_analysis_hppa_switch :: proc(analysis: ^Analysis, addr: u64, bv: u32) -> ^Analysis_Switch_Op ---
-	rz_meta_set :: proc(analysis: ^Analysis, type: Analysis_Meta_Type, addr, size: u64, text: cstring) -> c.bool ---
-	rz_meta_get_in :: proc(analysis: ^Analysis, addr: u64, type: Analysis_Meta_Type) -> ^util.Interval_Node ---
-	rz_meta_get_all_in :: proc(analysis: ^Analysis, addr: u64, type: Analysis_Meta_Type) -> ^util.Pointer_Vector ---
-}
-
 // Adds a task to analyze the code at the address, with the value of the stack
 // pointer there. Without a block, the analysis creates one. An address which has a
 // task already does not get another one.

@@ -538,7 +538,13 @@ rz_arch_inc = [
   include_directories(arch_isa_includes + arch_common_includes)
 ]
 
-rz_arch_sources = arch_isa_sources + arch_il_sources + arch_esil_sources + arch_plugin_sources + arch_common_sources
+arch_base_sources = arch_common_sources + arch_esil_sources + arch_il_sources
+if use_odin
+  subdir('odin')
+  arch_base_sources = [rz_arch_odin, 'arch_plugins.c', 'il/analysis_il_long_double.c']
+endif
+
+rz_arch_sources = arch_isa_sources + arch_plugin_sources + arch_base_sources
 
 rz_arch = library('rz_arch', rz_arch_sources,
   include_directories: rz_arch_inc,

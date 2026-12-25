@@ -11,11 +11,6 @@ import "core:c/libc"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	rz_analysis_get_type_db :: proc(analysis: ^Analysis) -> ^types.Type_DB ---
-}
-
 @(private = "file")
 MIN_MATCH_LENGTH :: 4
 
