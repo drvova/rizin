@@ -275,6 +275,9 @@ riscv_operands_are :: proc "contextless" (operands: []cs.cs_riscv_op, operand_ty
 @(private = "file")
 is_in_group :: proc "contextless" (instruction: ^cs.cs_insn, group: u8) -> bool {
 	details := instruction.detail
+	if details == nil {
+		return false
+	}
 	for member in details.groups[:details.groups_count] {
 		if member == group {
 			return true
@@ -294,6 +297,12 @@ wrap_address :: proc "contextless" (analysis: ^Analysis, address: u64) -> u64 {
 	return address if analysis.bits == 64 else u64(u32(address))
 }
 
+// The address in an operand, or the largest signed one if there is none.
+@(private = "file")
+immediate_target :: proc "contextless" (operands: []cs.cs_riscv_op, index: int) -> u64 {
+	return u64(operands[index].imm) if has_operand(operands, index, cs.RISCV_OP_IMM) else u64(max(i64))
+}
+
 // Sets the type and the targets of the instructions whose type depends on their
 // operands, and the targets of all jumps.
 @(private = "file")
@@ -306,11 +315,11 @@ set_flow :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, instructi
 		op.type = OP_TYPE_RET if is_in_group(instruction, cs.RISCV_GRP_RET) else OP_TYPE_RJMP
 		op.fail = max(u64)
 	case cs.RISCV_INS_C_J, cs.RISCV_INS_C_JAL:
-		op.jump = wrap_address(analysis, u64(operands[1].imm))
+		op.jump = wrap_address(analysis, immediate_target(operands, 1))
 		op.fail = max(u64)
 	case cs.RISCV_INS_JAL:
 		op.type = OP_TYPE_CALL if is_in_group(instruction, cs.RISCV_GRP_CALL) else OP_TYPE_JMP
-		op.jump = wrap_address(analysis, u64(operands[1].imm))
+		op.jump = wrap_address(analysis, immediate_target(operands, 1))
 		op.fail = max(u64)
 	case cs.RISCV_INS_JALR:
 		if is_in_group(instruction, cs.RISCV_GRP_RET) {
@@ -319,12 +328,12 @@ set_flow :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, instructi
 		}
 		is_call := is_in_group(instruction, cs.RISCV_GRP_CALL)
 		op.fail = max(u64)
-		if operands[1].reg != cs.RISCV_REG_X0 {
+		if !has_operand(operands, 1, cs.RISCV_OP_REG) || operands[1].reg != cs.RISCV_REG_X0 {
 			op.type = OP_TYPE_RCALL if is_call else OP_TYPE_RJMP
 			return
 		}
 		op.type = OP_TYPE_CALL if is_call else OP_TYPE_JMP
-		op.jump = wrap_address(analysis, u64(operands[2].imm) &~ 1)
+		op.jump = wrap_address(analysis, immediate_target(operands, 2) &~ 1)
 	case cs.RISCV_INS_BEQ,
 	     cs.RISCV_INS_BNE,
 	     cs.RISCV_INS_BLT,
@@ -333,7 +342,7 @@ set_flow :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, instructi
 	     cs.RISCV_INS_BGEU,
 	     cs.RISCV_INS_C_BEQZ,
 	     cs.RISCV_INS_C_BNEZ:
-		op.jump = wrap_address(analysis, u64(operands[2].imm))
+		op.jump = wrap_address(analysis, immediate_target(operands, 2))
 		op.fail = wrap_address(analysis, op.addr + u64(op.size))
 	}
 }
@@ -341,8 +350,7 @@ set_flow :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, instructi
 // Sets the immediate which can be the address of a string or a character.
 @(private = "file")
 set_value :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, instruction: ^cs.cs_insn) {
-	if instruction.detail == nil ||
-	   is_in_group(instruction, cs.RISCV_GRP_JUMP) ||
+	if is_in_group(instruction, cs.RISCV_GRP_JUMP) ||
 	   is_in_group(instruction, cs.RISCV_GRP_CALL) ||
 	   is_in_group(instruction, cs.RISCV_GRP_BRANCH_RELATIVE) {
 		return
