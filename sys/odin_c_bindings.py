@@ -53,11 +53,23 @@ BASIC = {
     "double": "f64",
     "size_t": "uint",
     "ssize_t": "int",
+    "ptrdiff_t": "int",
+    "intptr_t": "int",
     "uintptr_t": "uintptr",
     "va_list": "^rawptr",
     **{f"{sign}int{bits}_t": f"{sign or 'i'}{bits}" for sign in ("", "u") for bits in (8, 16, 32, 64)},
 }
 BASIC_WORDS = {word for name in BASIC for word in name.split()}
+
+
+class UnsignedLong(ast.NodeTransformer):
+    """Replace unary pluses by the conversion to `unsigned long`."""
+
+    def visit_UnaryOp(self, node):
+        self.generic_visit(node)
+        if not isinstance(node.op, ast.UAdd):
+            return node
+        return ast.BinOp(node.operand, ast.BitAnd(), ast.Constant((1 << 64) - 1))
 
 
 class Translator:
@@ -67,6 +79,7 @@ class Translator:
         self.functions = {}
         self.tokens = []
         self.position = 0
+        self.is_packed = False
 
     def fail(self, message):
         near = " ".join(self.tokens[max(self.position - 8, 0) : self.position + 8])
@@ -109,7 +122,8 @@ class Translator:
     def evaluate(self, tokens):
         """The value of an integer constant expression, None if it is something else."""
         code = []
-        for token in tokens:
+        # A cast becomes a unary plus, which has the same precedence and is not used otherwise.
+        for token in TOKEN.findall(" ".join(tokens).replace("( unsigned long )", "+")):
             if re.match(r"\d", token):
                 digits = re.sub(r"[uUlL]+$", "", token)
                 if not re.fullmatch(r"0[xX][\da-fA-F]+|\d+", digits):
@@ -120,7 +134,7 @@ class Translator:
                 code.append(str(ord(token[1])))
             elif token in self.constants:
                 code.append(f"({self.constants[token]})")
-            elif token in ("(", ")", "+", "-", "*", "/", "%", "|", "&", "^", "~", "<<", ">>"):
+            elif token in ("(", ")", "+", "-", "*", "/", "%", "|", "&", "^", "~", "<<", ">>", "<", ">"):
                 code.append("//" if token == "/" else token)
             else:
                 return None
@@ -130,7 +144,8 @@ class Translator:
             return None
         if any(isinstance(node, (ast.Call, ast.Tuple)) for node in ast.walk(tree)):
             return None
-        return eval(compile(tree, "constant", "eval"), {"__builtins__": {}}) if code else None
+        tree = ast.fix_missing_locations(UnsignedLong().visit(tree))
+        return int(eval(compile(tree, "constant", "eval"), {"__builtins__": {}})) if code else None
 
     def expression(self, *ends):
         start = self.position
@@ -159,7 +174,7 @@ class Translator:
         return "i32" if low < 0 else "u32"
 
     def record(self, kind, indent):
-        lines = ["struct {" if kind == "struct" else "struct #raw_union {"]
+        lines = [f"struct {'#raw_union ' * (kind == 'union')}{'#packed ' * self.is_packed}{{"]
         tab = "\t" * (indent + 1)
         while not self.accept("}"):
             base = self.base_type(indent + 1)
@@ -260,6 +275,13 @@ class Translator:
     def declaration(self):
         if self.accept(";"):
             return
+        if self.accept("_Pragma_pack"):
+            self.is_packed = self.next() == "push"
+            return
+        if self.accept("_Static_assert"):
+            self.expect("(")
+            self.skip_group("(", ")")
+            return
         is_typedef = self.accept("typedef")
         if self.peek() in ("static", "inline", "__inline", "__inline__"):
             while self.peek() not in ("{", ";"):
@@ -323,6 +345,11 @@ def preprocess(compiler, header, prefixes):
             macros[macro[1]] = TOKEN.findall(macro[2] or "")
         elif re.match(r"#undef (\w+)", line):
             macros.pop(line.split()[1], None)
+        elif line.startswith("#pragma pack"):
+            pack = re.fullmatch(r"#pragma pack\((?:(push), ?1|(pop))\)", line)
+            if not pack:
+                sys.exit(f"odin_c_bindings: `{line}` is not supported")
+            code.append(f"_Pragma_pack {pack[1] or pack[2]}")
         elif not line.startswith("#"):
             code.append(line)
     return "\n".join(code), macros, files

@@ -377,6 +377,7 @@ rz_arch_odin_files = [
 ]
 
 subdir('capstone')
+subdir('zydis')
 
 rz_arch_odin = custom_target('rz_arch_odin',
   input: files(rz_arch_odin_files),
@@ -405,6 +406,7 @@ rz_arch_odin = custom_target('rz_arch_odin',
     rz_syscall_odin_bindings,
     rz_type_odin_bindings,
     rz_util_odin_bindings,
+    zydis_odin_bindings,
   ],
 )
 
