@@ -31,16 +31,11 @@ const char *format_CALL_FUNCTION_EX_36(ut32 oparg) {
 static const char *MAKE_FUNCTION_FLAGS[] = { "default", "keyword-only", "annotation", "closure" };
 
 const char *format_MAKE_FUNCTION_arg_36(ut32 oparg) {
-	size_t i;
-	char *ret = rz_str_dup(" ");
-	for (i = 0; i < sizeof(MAKE_FUNCTION_FLAGS) / sizeof(char *); ++i) {
-		if (oparg & 0x1) {
-			rz_str_appendf(ret, ", %s", MAKE_FUNCTION_FLAGS[i]);
-		} else {
-			free(ret);
-			ret = rz_str_dup(MAKE_FUNCTION_FLAGS[i]);
+	char *ret = NULL;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(MAKE_FUNCTION_FLAGS); ++i) {
+		if (oparg & (1 << i)) {
+			ret = rz_str_appendf(ret, "%s%s", ret ? ", " : "", MAKE_FUNCTION_FLAGS[i]);
 		}
-		oparg >>= 1;
 	}
 	return ret;
 }
@@ -57,11 +52,6 @@ const char *format_value_flags_36(ut32 oparg) {
 	case 3:
 		ret = "!a";
 		break;
-	}
-	if ((oparg & 0x4) == 0x4) {
-		// pop fmt_spec from the stack and use it, else use an
-		// empty fmt_spec.
-		ret = "";
 	}
 	return rz_str_dup(ret);
 }

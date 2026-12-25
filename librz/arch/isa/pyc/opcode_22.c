@@ -12,7 +12,7 @@ pyc_opcodes *opcode_22(void) {
 	ret->version_sig = (opcode_func)opcode_22;
 
 	// 2.2 Bytecodes not in 2.3
-	def_op(.op_obj = ret->opcodes, .op_name = "FOR_LOOP", .op_code = 114);
+	jrel_op(.op_obj = ret->opcodes, .op_name = "FOR_LOOP", .op_code = 114, .conditional = true);
 	def_op(.op_obj = ret->opcodes, .op_name = "SET_LINENO", .op_code = 127, .pop = 0, .push = 0);
 
 	rz_list_purge(ret->opcode_arg_fmt);

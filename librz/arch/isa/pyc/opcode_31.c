@@ -21,6 +21,7 @@ pyc_opcodes *opcode_31(void) {
 	def_op(.op_obj = ret->opcodes, .op_name = "DUP_TOPX", .op_code = 99);
 
 	// This op is in 3.2 but its opcode is a 144 instead
+	rm_op(.op_obj = ret->opcodes, .op_name = "EXTENDED_ARG", .op_code = 144);
 	def_op(.op_obj = ret->opcodes, .op_name = "EXTENDED_ARG", .op_code = 143);
 
 	rz_list_purge(ret->opcode_arg_fmt);

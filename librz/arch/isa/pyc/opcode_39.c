@@ -18,12 +18,21 @@ pyc_opcodes *opcode_39(void) {
 	rm_op(.op_obj = ret->opcodes, .op_name = "END_FINALLY", .op_code = 88);
 	rm_op(.op_obj = ret->opcodes, .op_name = "CALL_FINALLY", .op_code = 162);
 	rm_op(.op_obj = ret->opcodes, .op_name = "POP_FINALLY", .op_code = 163);
+	rm_op(.op_obj = ret->opcodes, .op_name = "BUILD_LIST_UNPACK", .op_code = 149);
+	rm_op(.op_obj = ret->opcodes, .op_name = "BUILD_MAP_UNPACK", .op_code = 150);
+	rm_op(.op_obj = ret->opcodes, .op_name = "BUILD_MAP_UNPACK_WITH_CALL", .op_code = 151);
+	rm_op(.op_obj = ret->opcodes, .op_name = "BUILD_TUPLE_UNPACK", .op_code = 152);
+	rm_op(.op_obj = ret->opcodes, .op_name = "BUILD_SET_UNPACK", .op_code = 153);
+	rm_op(.op_obj = ret->opcodes, .op_name = "BUILD_TUPLE_UNPACK_WITH_CALL", .op_code = 158);
 
 	// These are new since Python 3.9
 	//          OP NAME              OPCODE  POP PUSH
 	def_op(.op_obj = ret->opcodes, .op_name = "RERAISE", .op_code = 48, .pop = 0, .push = 0);
 	def_op(.op_obj = ret->opcodes, .op_name = "WITH_EXCEPT_START", .op_code = 49, .pop = 3, .push = 0);
 	def_op(.op_obj = ret->opcodes, .op_name = "LOAD_ASSERTION_ERROR", .op_code = 74, .pop = 0, .push = 1);
+
+	def_op(.op_obj = ret->opcodes, .op_name = "LIST_TO_TUPLE", .op_code = 82, .pop = 1, .push = 1);
+	jabs_op(.op_obj = ret->opcodes, .op_name = "JUMP_IF_NOT_EXC_MATCH", .op_code = 121, .pop = 2, .push = 0, .conditional = true);
 
 	def_op(.op_obj = ret->opcodes, .op_name = "DICT_UPDATE", .op_code = 165, .pop = 1, .push = 0);
 	def_op(.op_obj = ret->opcodes, .op_name = "DICT_MERGE", .op_code = 164, .pop = 1, .push = 0);

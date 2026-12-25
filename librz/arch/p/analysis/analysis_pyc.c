@@ -43,7 +43,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 
 static RzList /*<RzList<void *> *>*/ *get_pyc_code_obj(RzAnalysis *analysis) {
 	RzBin *b = analysis->binb.bin;
-	RzBinPlugin *plugin = b->cur && b->cur->o ? b->cur->o->plugin : NULL;
+	RzBinPlugin *plugin = b && b->cur && b->cur->o ? b->cur->o->plugin : NULL;
 	bool is_pyc = (plugin && strcmp(plugin->name, "pyc") == 0);
 	if (!is_pyc) {
 		return NULL;
@@ -53,7 +53,8 @@ static RzList /*<RzList<void *> *>*/ *get_pyc_code_obj(RzAnalysis *analysis) {
 
 static int pyc_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
 	pyc_context_t *ctx = (pyc_context_t *)a->plugin_data;
-	RzList *cobjs = rz_list_get_n(get_pyc_code_obj(a), 0);
+	RzList *shared = get_pyc_code_obj(a);
+	RzList *cobjs = shared ? rz_list_get_n(shared, 0) : NULL;
 	RzListIter *iter = NULL;
 	pyc_code_object *func = NULL, *t = NULL;
 	rz_list_foreach (cobjs, iter, t) {
@@ -62,12 +63,12 @@ static int pyc_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, i
 			break;
 		}
 	}
-	if (!func) {
+	if (!func || len < 1) {
 		return -1;
 	}
 
 	ut64 func_base = func->start_offset;
-	ut32 extended_arg = 0, oparg = 0;
+	ut32 oparg = 0;
 	ut8 op_code = data[0];
 	op->addr = addr;
 	op->sign = true;
@@ -80,8 +81,8 @@ static int pyc_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, i
 			RZ_LOG_ERROR("analysis: pyc: unsupported pyc opcode cpu/version (analysis.cpu=%s).\n", cpu);
 			return -1;
 		}
-		ctx->cache->bits = a->bits;
 	}
+	ctx->cache->bits = a->bits;
 
 	bool is_python36 = a->bits == 8;
 	pyc_opcode_object *op_obj = &ctx->cache->opcodes[op_code];
@@ -99,9 +100,9 @@ static int pyc_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, i
 
 	if (op_code >= ctx->cache->have_argument) {
 		if (!is_python36) {
-			oparg = data[1] + data[2] * 256 + extended_arg;
+			oparg = data[1] + data[2] * 256;
 		} else {
-			oparg = data[1] + extended_arg;
+			oparg = data[1];
 		}
 	}
 
@@ -117,7 +118,7 @@ static int pyc_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, i
 	}
 	if (op_obj->type & HASJREL) {
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = addr + ((is_python36) ? 2 : 3) + JMP_OFFSET(ctx->cache, oparg);
+		op->jump = addr + ((is_python36) ? 2 : 3) + op_obj->caches * 2 + JMP_OFFSET(ctx->cache, oparg);
 		op->fail = addr + ((is_python36) ? 2 : 3);
 
 		if (op_obj->type & HASCONDITION) {

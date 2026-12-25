@@ -92,23 +92,23 @@ pyc_opcodes *opcode_314(void) {
 	def_op(.op_obj = ret->opcodes, .op_name = "LIST_APPEND", .op_code = 78, .pop = -1, .push = -1); // Both the pop and push depend on the oparg
 	def_op(.op_obj = ret->opcodes, .op_name = "LIST_EXTEND", .op_code = 79, .pop = -1, .push = -1); // Both the pop and push depend on the oparg
 	name_op(.op_obj = ret->opcodes, .op_name = "LOAD_ATTR", .op_code = 80, .pop = 1, .push = -1); // push depends on oparg
-	const_op(.op_obj = ret->opcodes, .op_name = "LOAD_COMMON_CONSTANT", .op_code = 81);
+	def_op(.op_obj = ret->opcodes, .op_name = "LOAD_COMMON_CONSTANT", .op_code = 81);
 	const_op(.op_obj = ret->opcodes, .op_name = "LOAD_CONST", .op_code = 82);
 	free_op(.op_obj = ret->opcodes, .op_name = "LOAD_DEREF", .op_code = 83, .pop = 0, .push = 1);
 	local_op(.op_obj = ret->opcodes, .op_name = "LOAD_FAST", .op_code = 84, .pop = 0, .push = 1);
 	local_op(.op_obj = ret->opcodes, .op_name = "LOAD_FAST_AND_CLEAR", .op_code = 85, .pop = 0, .push = 1); // since it indexes into the localsplus array
 	local_op(.op_obj = ret->opcodes, .op_name = "LOAD_FAST_BORROW", .op_code = 86, .pop = 0, .push = 1);
-	local_op(.op_obj = ret->opcodes, .op_name = "LOAD_FAST_BORROW_LOAD_FAST_BORROW", .op_code = 87, .pop = 0, .push = 2);
+	local_pair_op(.op_obj = ret->opcodes, .op_name = "LOAD_FAST_BORROW_LOAD_FAST_BORROW", .op_code = 87, .pop = 0, .push = 2);
 	local_op(.op_obj = ret->opcodes, .op_name = "LOAD_FAST_CHECK", .op_code = 88, .pop = 0, .push = 1); // oparg refers to an index in localsplus array
-	local_op(.op_obj = ret->opcodes, .op_name = "LOAD_FAST_LOAD_FAST", .op_code = 89, .pop = 0, .push = 2); // ""
-	local_op(.op_obj = ret->opcodes, .op_name = "LOAD_FROM_DICT_OR_DEREF", .op_code = 90, .pop = 1, .push = 1); // ""
+	local_pair_op(.op_obj = ret->opcodes, .op_name = "LOAD_FAST_LOAD_FAST", .op_code = 89, .pop = 0, .push = 2); // ""
+	free_op(.op_obj = ret->opcodes, .op_name = "LOAD_FROM_DICT_OR_DEREF", .op_code = 90, .pop = 1, .push = 1); // ""
 	name_op(.op_obj = ret->opcodes, .op_name = "LOAD_FROM_DICT_OR_GLOBALS", .op_code = 91, .pop = 1, .push = 1); // oparg refers to index in FRAME_CO_NAMES
 	name_op(.op_obj = ret->opcodes, .op_name = "LOAD_GLOBAL", .op_code = 92, .pop = 0, .push = -1);
 	name_op(.op_obj = ret->opcodes, .op_name = "LOAD_NAME", .op_code = 93, .pop = 0, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "LOAD_SMALL_INT", .op_code = 94, .pop = 0, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "LOAD_SPECIAL", .op_code = 95, .pop = 1, .push = 2);
-	def_op(.op_obj = ret->opcodes, .op_name = "LOAD_SUPER_ATTR", .op_code = 96, .pop = 3, .push = -1);
-	local_op(.op_obj = ret->opcodes, .op_name = "MAKE_CELL", .op_code = 97, .pop = 0, .push = 0); // since it indexes into the localsplus array
+	name_op(.op_obj = ret->opcodes, .op_name = "LOAD_SUPER_ATTR", .op_code = 96, .pop = 3, .push = -1);
+	free_op(.op_obj = ret->opcodes, .op_name = "MAKE_CELL", .op_code = 97, .pop = 0, .push = 0); // since it indexes into the localsplus array
 	def_op(.op_obj = ret->opcodes, .op_name = "MAP_ADD", .op_code = 98, .pop = -1, .push = -1); // Both the pop and push depend on the oparg
 	def_op(.op_obj = ret->opcodes, .op_name = "MATCH_CLASS", .op_code = 99, .pop = 3, .push = 1);
 	jrel_op(.op_obj = ret->opcodes, .op_name = "POP_JUMP_IF_FALSE", .op_code = 100, .pop = 1, .push = 0, .conditional = true); // calls JUMPBY
@@ -117,15 +117,15 @@ pyc_opcodes *opcode_314(void) {
 	jrel_op(.op_obj = ret->opcodes, .op_name = "POP_JUMP_IF_TRUE", .op_code = 103, .pop = 1, .push = 0, .conditional = true); //
 	def_op00(.op_obj = ret->opcodes, .op_name = "RAISE_VARARGS", .op_code = 104, .pop = 9, .push = 0, .fallthrough = false); // contains a goto
 	def_op00(.op_obj = ret->opcodes, .op_name = "RERAISE", .op_code = 105, .pop = -1, .push = 9, .fallthrough = false); // ""
-	def_op(.op_obj = ret->opcodes, .op_name = "SEND", .op_code = 106, .pop = 2, .push = 2);
+	jrel_op(.op_obj = ret->opcodes, .op_name = "SEND", .op_code = 106, .pop = 2, .push = 2, .conditional = true);
 	def_op(.op_obj = ret->opcodes, .op_name = "SET_ADD", .op_code = 107, .pop = -1, .push = -1);
 	def_op(.op_obj = ret->opcodes, .op_name = "SET_FUNCTION_ATTRIBUTE", .op_code = 108, .pop = 2, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "SET_UPDATE", .op_code = 109, .pop = -1, .push = -1);
 	store_op00(.op_obj = ret->opcodes, .op_name = "STORE_ATTR", .op_code = 110, .pop = 2, .push = 0, .func = NAME_OP);
 	store_op00(.op_obj = ret->opcodes, .op_name = "STORE_DEREF", .op_code = 111, .pop = 1, .push = 0, .func = FREE_OP);
 	store_op00(.op_obj = ret->opcodes, .op_name = "STORE_FAST", .op_code = 112, .pop = 1, .push = 0, .func = LOCAL_OP);
-	store_op00(.op_obj = ret->opcodes, .op_name = "STORE_FAST_LOAD_FAST", .op_code = 113, .pop = 1, .push = 1, .func = LOCAL_OP);
-	store_op00(.op_obj = ret->opcodes, .op_name = "STORE_FAST_STORE_FAST", .op_code = 114, .pop = 2, .push = 0, .func = LOCAL_OP);
+	local_pair_op(.op_obj = ret->opcodes, .op_name = "STORE_FAST_LOAD_FAST", .op_code = 113, .pop = 1, .push = 1);
+	local_pair_op(.op_obj = ret->opcodes, .op_name = "STORE_FAST_STORE_FAST", .op_code = 114, .pop = 2, .push = 0);
 	store_op00(.op_obj = ret->opcodes, .op_name = "STORE_GLOBAL", .op_code = 115, .pop = 1, .push = 0, .func = NAME_OP);
 	store_op00(.op_obj = ret->opcodes, .op_name = "STORE_NAME", .op_code = 116, .pop = 1, .push = 0, .func = NAME_OP);
 	def_op(.op_obj = ret->opcodes, .op_name = "SWAP", .op_code = 117, .pop = -1, .push = -1);
@@ -221,14 +221,14 @@ pyc_opcodes *opcode_314(void) {
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_END_FOR", .op_code = 234, .pop = 2, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_ITER", .op_code = 235, .pop = 1, .push = 0);
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_END_SEND", .op_code = 236, .pop = 2, .push = 1);
-	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_FOR_ITER", .op_code = 237, .pop = 1, .push = 2);
+	jrel_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_FOR_ITER", .op_code = 237, .pop = 1, .push = 2, .conditional = true);
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_INSTRUCTION", .op_code = 238, .pop = 0, .push = 0);
 	jrel_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_JUMP_FORWARD", .op_code = 239, .pop = 0, .push = 0);
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_NOT_TAKEN", .op_code = 240, .pop = 0, .push = 0);
-	jabs_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_JUMP_IF_TRUE", .op_code = 241, .pop = 1, .push = 0); // jabs_op as it calls INSTRUMENTED_JUMP
-	jabs_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_JUMP_IF_FALSE", .op_code = 242, .pop = 1, .push = 0);
-	jabs_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_JUMP_IF_NONE", .op_code = 243, .pop = 1, .push = 0);
-	jabs_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_JUMP_IF_NOT_NONE", .op_code = 244, .pop = 1, .push = 0);
+	jrel_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_JUMP_IF_TRUE", .op_code = 241, .pop = 1, .push = 0, .conditional = true);
+	jrel_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_JUMP_IF_FALSE", .op_code = 242, .pop = 1, .push = 0, .conditional = true);
+	jrel_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_JUMP_IF_NONE", .op_code = 243, .pop = 1, .push = 0, .conditional = true);
+	jrel_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_POP_JUMP_IF_NOT_NONE", .op_code = 244, .pop = 1, .push = 0, .conditional = true);
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_RESUME", .op_code = 245, .pop = 0, .push = 0);
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_RETURN_VALUE", .op_code = 246, .pop = 1, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_YIELD_VALUE", .op_code = 247, .pop = 1, .push = 1);
@@ -245,7 +245,27 @@ pyc_opcodes *opcode_314(void) {
 	ret->have_argument = 0;
 	ret->jump_use_instruction_offset = true;
 
+	// flags in the lowest bits of the index of a name
+	set_arg_shift(ret, 80, 1); // LOAD_ATTR
+	set_arg_shift(ret, 92, 1); // LOAD_GLOBAL
+	set_arg_shift(ret, 96, 2); // LOAD_SUPER_ATTR
+	// relative jumps with a CACHE behind them
+	set_caches(ret, 70, 1); // FOR_ITER
+	set_caches(ret, 75, 1); // JUMP_BACKWARD
+	set_caches(ret, 100, 1); // POP_JUMP_IF_FALSE
+	set_caches(ret, 101, 1); // POP_JUMP_IF_NONE
+	set_caches(ret, 102, 1); // POP_JUMP_IF_NOT_NONE
+	set_caches(ret, 103, 1); // POP_JUMP_IF_TRUE
+	set_caches(ret, 106, 1); // SEND
+	set_caches(ret, 237, 1); // INSTRUMENTED_FOR_ITER
+	set_caches(ret, 241, 1); // INSTRUMENTED_POP_JUMP_IF_TRUE
+	set_caches(ret, 242, 1); // INSTRUMENTED_POP_JUMP_IF_FALSE
+	set_caches(ret, 243, 1); // INSTRUMENTED_POP_JUMP_IF_NONE
+	set_caches(ret, 244, 1); // INSTRUMENTED_POP_JUMP_IF_NOT_NONE
+	set_caches(ret, 253, 1); // INSTRUMENTED_JUMP_BACKWARD
+
 	rz_list_purge(ret->opcode_arg_fmt);
 	add_arg_fmt(ret, "COMPARE_OP", format_COMPARE_OP_313);
+	add_arg_fmt(ret, "EXTENDED_ARG", format_extended_arg_36);
 	return ret;
 }
