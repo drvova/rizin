@@ -16,7 +16,7 @@ d "invalid" 17aa5555
 d "l.movhi r21, 0x5555" 1aa05555
 d "l.macrc r21" 1aa10000
 d "l.sys 0xaaaa" 2000aaaa
-d "invalid" 2100aaaa
+d "l.trap 0xaaaa" 2100aaaa
 d "l.msync" 22000000
 d "l.psync" 22800000
 d "l.csync" 23000000

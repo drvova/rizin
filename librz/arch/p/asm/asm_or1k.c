@@ -40,8 +40,8 @@ static int insn_to_str(const RzAsm *a, char **line, insn_t *descr, insn_extra_t 
 		break;
 	case INSN_N:
 		*line = rz_str_newf(type_descr->format, name,
-			(sign_extend(o.n, get_operand_mask(type_descr, INSN_OPER_N)) << 2) +
-				a->pc);
+			(ut32)((sign_extend(o.n, get_operand_mask(type_descr, INSN_OPER_N)) << 2) +
+				a->pc));
 		break;
 	case INSN_K:
 		*line = rz_str_newf(type_descr->format, name, o.k);
