@@ -191,3 +191,52 @@ r5 = 0x0
  r5: 0x0000000f
 EOF
 RUN
+
+NAME=v810 flags are bits of PSW
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=v810
+ar PSW=0x800a
+ar np
+ar cy
+ar ov
+ar s
+ar z
+ar ov=1
+ar PSW
+EOF
+EXPECT=<<EOF
+np = 0x1
+cy = 0x1
+ov = 0x0
+s = 0x1
+z = 0x0
+PSW = 0x0000800e
+EOF
+RUN
+
+NAME=v810 ESIL of signed mul and div
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=v810
+# div, mul
+wx 41244120
+aei
+aeim
+aeip
+ar r1=0xfffffffe
+ar r2=7
+aes
+ar r2
+ar r30
+aes
+ar r2
+ar r30
+EOF
+EXPECT=<<EOF
+r2 = 0xfffffffd
+r30 = 0x00000001
+r2 = 0x00000006
+r30 = 0x00000000
+EOF
+RUN

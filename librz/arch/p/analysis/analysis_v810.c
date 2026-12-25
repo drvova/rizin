@@ -76,6 +76,12 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		clear_flags(out, V810_FLAG_OV);
 		break;
 	case V810_DIV:
+		reg1 = REG1(word1);
+		reg2 = REG2(word1);
+		rz_strbuf_appendf(out, "32,r%u,~,32,r%u,~,~%%,32,r%u,~,32,r%u,~,~/,r%u,=,r30,:=",
+			reg1, reg2, reg1, reg2, reg2);
+		update_flags(out, V810_FLAG_OV | V810_FLAG_S | V810_FLAG_Z);
+		break;
 	case V810_DIVU:
 		// The remainder is computed first, because the quotient replaces the dividend.
 		rz_strbuf_appendf(out, "r%u,r%u,%%,r%u,r%u,/=,r30,:=",
@@ -100,6 +106,11 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		clear_flags(out, V810_FLAG_OV);
 		break;
 	case V810_MUL:
+		rz_strbuf_appendf(out, "32,32,r%u,~,32,r%u,~,*,>>,r%u,r%u,*=,r30,:=",
+			REG1(word1), REG2(word1),
+			REG1(word1), REG2(word1));
+		update_flags(out, V810_FLAG_OV | V810_FLAG_S | V810_FLAG_Z);
+		break;
 	case V810_MULU:
 		rz_strbuf_appendf(out, "32,r%u,r%u,*,>>,r%u,r%u,*=,r30,:=",
 			REG1(word1), REG2(word1),
@@ -548,14 +559,14 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	Reserved_30	.32	252	0\n"
 		"gpr	Reserved_31	.32	256	0\n"
 
-		"gpr	np  .1 152.16 0\n"
-		"gpr	ep  .1 152.17 0\n"
-		"gpr	ae  .1 152.18 0\n"
-		"gpr	id  .1 152.19 0\n"
-		"flg	cy  .1 152.28 0\n"
-		"flg	ov  .1 152.29 0\n"
-		"flg	s   .1 152.30 0\n"
-		"flg	z   .1 152.31 0\n";
+		"gpr	np  .1 152.15 0\n"
+		"gpr	ep  .1 152.14 0\n"
+		"gpr	ae  .1 152.13 0\n"
+		"gpr	id  .1 152.12 0\n"
+		"flg	cy  .1 152.3 0\n"
+		"flg	ov  .1 152.2 0\n"
+		"flg	s   .1 152.1 0\n"
+		"flg	z   .1 152.0 0\n";
 
 	return rz_str_dup(p);
 }
