@@ -211,15 +211,28 @@ shifted_out :: proc "contextless" (instruction: ^V810_Instruction, distance: ^il
 	return il_and(il_non_zero(source(instruction)), il_lsb(il_shiftr0(value2(instruction), distance)))
 }
 
+// Infinities and not-numbers are no valid operands.
+@(private = "file")
+is_reserved :: proc "contextless" (value: ^il.Pure) -> ^il.Pure {
+	return il_let("_x", value, il_or(il_is_fnan(il_varlp("_x")), il_is_finf(il_varlp("_x"))))
+}
+
+// FRO and FZD stay set until the program clears them.
 @(private = "file")
 update_float_flags :: proc "contextless" (instruction: ^V810_Instruction) -> ^il.Effect {
-	carry := Flag_Value{.Carry, il_inv(il_is_fpos(result()))}
+	carry := Flag_Value{.Carry, il_flt(result(), il_f32(0))}
 	overflow := Flag_Value{.Overflow, il_false()}
 	sign := Flag_Value{.Sign, il_flt(result(), il_f32(0))}
 	zero := Flag_Value{.Zero, il_is_fzero(result())}
-	reserved := Flag_Value{.Reserved_Number, il_or(il_is_fnan(result()), il_is_finf(result()))}
+	if instruction.extension == .Word_To_Float {
+		return set_flags(carry, overflow, sign, zero)
+	}
+	has_reserved := il_or(is_reserved(float1(instruction)), is_reserved(float2(instruction)))
+	reserved := Flag_Value{.Reserved_Number, il_or(flag_is_set(.Reserved_Number), has_reserved)}
 	if instruction.extension == .Divf {
-		return set_flags(carry, overflow, sign, zero, reserved, {.Zero_Division, il_is_fzero(float1(instruction))})
+		is_number := il_inv(il_or(il_is_fzero(float2(instruction)), is_reserved(float2(instruction))))
+		is_division_by_zero := il_and(il_is_fzero(float1(instruction)), is_number)
+		return set_flags(carry, overflow, sign, zero, reserved, {.Zero_Division, il_or(flag_is_set(.Zero_Division), is_division_by_zero)})
 	}
 	return set_flags(carry, overflow, sign, zero, reserved)
 }
@@ -282,6 +295,13 @@ update_flags :: proc "contextless" (instruction: ^V810_Instruction) -> ^il.Effec
 			{.Sign, il_msb(result())},
 			{.Zero, il_is_zero(result())},
 		)
+	case .Extended:
+		return set_flags(
+			{.Overflow, il_false()},
+			{.Sign, il_msb(result())},
+			{.Zero, il_is_zero(result())},
+			{.Reserved_Number, il_or(flag_is_set(.Reserved_Number), is_reserved(float1(instruction)))},
+		)
 	}
 	return set_flags({.Overflow, il_false()}, {.Sign, il_msb(result())}, {.Zero, il_is_zero(result())})
 }
@@ -303,8 +323,9 @@ lift_division :: proc "contextless" (instruction: ^V810_Instruction, quotient: ^
 		// il_smod() has the sign of the divisor, but this one the sign of the dividend
 		il_setl("_remainder", il_sub(value2(instruction), il_mul(result(), value1(instruction)))),
 		update_flags(instruction),
-		set2(instruction, result()),
+		// If the register is r30, it holds the quotient
 		il_setg(general(SECOND_RESULT), il_varl("_remainder")),
+		set2(instruction, result()),
 	)
 }
 
@@ -313,14 +334,21 @@ lift_multiplication :: proc "contextless" (instruction: ^V810_Instruction, produ
 	return il_seq(
 		il_setl("result", product),
 		update_flags(instruction),
-		set2(instruction, il_unsigned(32, result())),
+		// If the register is r30, it holds the lower half
 		il_setg(general(SECOND_RESULT), il_unsigned(32, il_shiftr0(result(), il_u32(32)))),
+		set2(instruction, il_unsigned(32, result())),
 	)
 }
 
+// Set the address of a value with the given number of bits. It is aligned,
+// because the lowest bits are ignored.
 @(private = "file")
-operand_address :: proc "contextless" (instruction: ^V810_Instruction) -> ^il.Effect {
-	return il_setl("_adr", il_add(value1(instruction), signed_half(instruction)))
+set_address :: proc "contextless" (instruction: ^V810_Instruction, bits: u32) -> ^il.Effect {
+	address := il_add(value1(instruction), signed_half(instruction))
+	if bits > 8 {
+		address = il_logand(address, il_u32(u64(~(bits / 8 - 1))))
+	}
+	return il_setl("_adr", address)
 }
 
 @(private = "file")
@@ -332,7 +360,7 @@ lift_load :: proc "contextless" (instruction: ^V810_Instruction, bits: u32, is_s
 			value = il_let("_v", value, il_sextract32(il_varlp("_v"), il_u32(0), il_u32(u64(bits))))
 		}
 	}
-	return il_seq(operand_address(instruction), set2(instruction, value))
+	return il_seq(set_address(instruction, bits), set2(instruction, value))
 }
 
 @(private = "file")
@@ -341,7 +369,7 @@ lift_store :: proc "contextless" (instruction: ^V810_Instruction, bits: u32) -> 
 	if bits < 32 {
 		value = il_unsigned(bits, value)
 	}
-	return il_seq(operand_address(instruction), il_storew(il_varl("_adr"), value))
+	return il_seq(set_address(instruction, bits), il_storew(il_varl("_adr"), value))
 }
 
 @(private = "file")
@@ -357,7 +385,7 @@ lift_return :: proc "contextless" () -> ^il.Effect {
 @(private = "file")
 lift_exchange :: proc "contextless" (instruction: ^V810_Instruction) -> ^il.Effect {
 	return il_seq(
-		operand_address(instruction),
+		set_address(instruction, 32),
 		il_setl("_tmp", il_loadw(32, il_varl("_adr"))),
 		il_setl("result", il_sub(value2(instruction), il_varl("_tmp"))),
 		update_flags(instruction),

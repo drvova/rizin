@@ -67,6 +67,36 @@ append_flags :: proc "contextless" (out: ^util.String_Buffer, updated: Flags, cl
 	}
 }
 
+// $c and $o are only right for an addition.
+@(private = "file")
+append_subtraction_flags :: proc "contextless" (out: ^util.String_Buffer) {
+	util.rz_strbuf_append(out, ",32,$b,cy,:=,32,$b,31,$b,^,ov,:=")
+	append_flags(out, {.Sign, .Zero})
+}
+
+// Shift the second register. CY is set to the last bit which is shifted out
+// before the register changes.
+@(private = "file")
+append_shift :: proc "contextless" (out: ^util.String_Buffer, instruction: ^V810_Instruction, operation: cstring) {
+	reg1, reg2 := c.int(instruction.reg1), c.int(instruction.reg2)
+	distance, position: cstring = "31,r%d,&", "1,31,r%d,&,-"
+	#partial switch instruction.opcode {
+	case .Shl:
+		position = "31,r%d,&,32,-"
+	case .Shl_Immediate:
+		distance, position = "%d", "%d,32,-"
+	case .Shr_Immediate, .Sar_Immediate:
+		distance, position = "%d", "1,%d,-"
+	}
+	util.rz_strbuf_appendf(out, distance, reg1)
+	util.rz_strbuf_append(out, ",?{,1,")
+	util.rz_strbuf_appendf(out, position, reg1)
+	util.rz_strbuf_appendf(out, ",r%d,>>,&,}{,0,},cy,:=,", reg2)
+	util.rz_strbuf_appendf(out, distance, reg1)
+	util.rz_strbuf_appendf(out, ",r%d,%s", reg2, operation)
+	append_flags(out, {.Sign, .Zero}, {.Overflow})
+}
+
 // Append nothing for the instructions without an ESIL.
 v810_append_esil :: proc "contextless" (out: ^util.String_Buffer, instruction: ^V810_Instruction) {
 	reg1, reg2 := c.int(instruction.reg1), c.int(instruction.reg2)
@@ -85,15 +115,16 @@ v810_append_esil :: proc "contextless" (out: ^util.String_Buffer, instruction: ^
 	case .Not:
 		util.rz_strbuf_appendf(out, "r%d,0xffffffff,^,r%d,=", reg1, reg2)
 		append_flags(out, {.Sign, .Zero}, {.Overflow})
+	// The second result goes to r30 first: if reg2 is r30, it holds the first one
 	case .Div:
-		util.rz_strbuf_appendf(out, "32,r%d,~,32,r%d,~,~%%,32,r%d,~,32,r%d,~,~/,r%d,=,r30,:=", reg1, reg2, reg1, reg2, reg2)
-		append_flags(out, {.Overflow, .Sign, .Zero})
+		util.rz_strbuf_appendf(out, "r%d,0xffffffff,^,r%d,0x80000000,^,|,!,ov,:=,", reg1, reg2)
+		util.rz_strbuf_appendf(out, "32,r%d,~,32,r%d,~,~/,32,r%d,~,32,r%d,~,~%%,r30,:=,r%d,=", reg1, reg2, reg1, reg2, reg2)
+		append_flags(out, {.Sign, .Zero})
 	case .Divu:
-		// The remainder is computed first, because the quotient replaces the dividend
-		util.rz_strbuf_appendf(out, "r%d,r%d,%%,r%d,r%d,/=,r30,:=", reg1, reg2, reg1, reg2)
-		append_flags(out, {.Overflow, .Sign, .Zero})
+		util.rz_strbuf_appendf(out, "r%d,r%d,/,r%d,r%d,%%,r30,:=,r%d,=", reg1, reg2, reg1, reg2, reg2)
+		append_flags(out, {.Sign, .Zero}, {.Overflow})
 	case .Jmp:
-		util.rz_strbuf_appendf(out, "r%d,pc,=", reg1)
+		util.rz_strbuf_appendf(out, "0xfffffffe,r%d,&,pc,=", reg1)
 	case .Or:
 		util.rz_strbuf_appendf(out, "r%d,r%d,|=", reg1, reg2)
 		append_flags(out, {.Sign, .Zero}, {.Overflow})
@@ -101,11 +132,12 @@ v810_append_esil :: proc "contextless" (out: ^util.String_Buffer, instruction: ^
 		util.rz_strbuf_appendf(out, "%d,r%d,|,r%d,=", half, reg1, reg2)
 		append_flags(out, {.Sign, .Zero}, {.Overflow})
 	case .Mul:
-		util.rz_strbuf_appendf(out, "32,32,r%d,~,32,r%d,~,*,>>,r%d,r%d,*=,r30,:=", reg1, reg2, reg1, reg2)
-		append_flags(out, {.Overflow, .Sign, .Zero})
+		util.rz_strbuf_appendf(out, "32,r%d,~,32,r%d,~,*,DUP,DUP,32,SWAP,~,^,!,!,ov,:=,", reg1, reg2)
+		util.rz_strbuf_appendf(out, "DUP,32,SWAP,>>,r30,:=,r%d,=", reg2)
+		append_flags(out, {.Sign, .Zero})
 	case .Mulu:
-		util.rz_strbuf_appendf(out, "32,r%d,r%d,*,>>,r%d,r%d,*=,r30,:=", reg1, reg2, reg1, reg2)
-		append_flags(out, {.Overflow, .Sign, .Zero})
+		util.rz_strbuf_appendf(out, "r%d,r%d,*,DUP,32,SWAP,>>,DUP,!,!,ov,:=,r30,:=,r%d,=", reg1, reg2, reg2)
+		append_flags(out, {.Sign, .Zero})
 	case .Xor:
 		util.rz_strbuf_appendf(out, "r%d,r%d,^=", reg1, reg2)
 		append_flags(out, {.Sign, .Zero}, {.Overflow})
@@ -120,40 +152,28 @@ v810_append_esil :: proc "contextless" (out: ^util.String_Buffer, instruction: ^
 		append_flags(out, {.Zero}, {.Overflow, .Sign})
 	case .Cmp:
 		util.rz_strbuf_appendf(out, "r%d,r%d,==", reg1, reg2)
-		append_flags(out, ARITHMETIC)
+		append_subtraction_flags(out)
 	case .Cmp_Immediate:
 		util.rz_strbuf_appendf(out, "%d,r%d,==", number, reg2)
-		append_flags(out, ARITHMETIC)
+		append_subtraction_flags(out)
 	case .Sub:
 		util.rz_strbuf_appendf(out, "r%d,r%d,-=", reg1, reg2)
-		append_flags(out, ARITHMETIC)
+		append_subtraction_flags(out)
 	case .Add:
 		util.rz_strbuf_appendf(out, "r%d,r%d,+=", reg1, reg2)
 		append_flags(out, ARITHMETIC)
 	case .Addi:
-		util.rz_strbuf_appendf(out, "%d,r%d,+,r%d,=", offset, reg1, reg2)
+		util.rz_strbuf_appendf(out, "r%d,r%d,=,%d,r%d,+=", reg1, reg2, offset, reg2)
 		append_flags(out, ARITHMETIC)
 	case .Add_Immediate:
 		util.rz_strbuf_appendf(out, "%d,r%d,+=", number, reg2)
 		append_flags(out, ARITHMETIC)
-	case .Shr:
-		util.rz_strbuf_appendf(out, "r%d,r%d,>>=", reg1, reg2)
-		append_flags(out, {.Carry, .Sign, .Zero}, {.Overflow})
-	case .Shr_Immediate:
-		util.rz_strbuf_appendf(out, "%d,r%d,>>=", reg1, reg2)
-		append_flags(out, {.Carry, .Sign, .Zero}, {.Overflow})
-	case .Sar:
-		util.rz_strbuf_appendf(out, "31,r%d,>>,?{,r%d,32,-,r%d,1,<<,--,<<,}{,0,},r%d,r%d,>>,|,r%d,=", reg2, reg1, reg1, reg1, reg2, reg2)
-		append_flags(out, {.Carry, .Sign, .Zero}, {.Overflow})
-	case .Sar_Immediate:
-		util.rz_strbuf_appendf(out, "31,r%d,>>,?{,%d,32,-,%d,1,<<,--,<<,}{,0,},%d,r%d,>>,|,r%d,=", reg2, reg1, reg1, reg1, reg2, reg2)
-		append_flags(out, {.Carry, .Sign, .Zero}, {.Overflow})
-	case .Shl:
-		util.rz_strbuf_appendf(out, "r%d,r%d,<<=", reg1, reg2)
-		append_flags(out, {.Carry, .Sign, .Zero}, {.Overflow})
-	case .Shl_Immediate:
-		util.rz_strbuf_appendf(out, "%d,r%d,<<=", reg1, reg2)
-		append_flags(out, {.Carry, .Sign, .Zero}, {.Overflow})
+	case .Shr, .Shr_Immediate:
+		append_shift(out, instruction, ">>=")
+	case .Sar, .Sar_Immediate:
+		append_shift(out, instruction, ">>>>=")
+	case .Shl, .Shl_Immediate:
+		append_shift(out, instruction, "<<=")
 	case .Load_Byte:
 		util.rz_strbuf_appendf(out, "r%d,%d,+,[1],DUP,0x80,&,?{,0xffffff00,|,},r%d,=", reg1, offset, reg2)
 	case .Load_Half:
@@ -165,7 +185,7 @@ v810_append_esil :: proc "contextless" (out: ^util.String_Buffer, instruction: ^
 	case .Store_Half:
 		util.rz_strbuf_appendf(out, "r%d,r%d,%d,+,0xfffffffe,&,=[2]", reg2, reg1, offset)
 	case .Store_Word:
-		util.rz_strbuf_appendf(out, "r%d,r%d,%d,+,=[4]", reg2, reg1, offset)
+		util.rz_strbuf_appendf(out, "r%d,r%d,%d,+,0xfffffffc,&,=[4]", reg2, reg1, offset)
 	case .Trap:
 		util.rz_strbuf_appendf(out, "%d,TRAP", reg1)
 	case .Jal:

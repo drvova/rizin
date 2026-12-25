@@ -280,7 +280,7 @@ v810_decode :: proc "contextless" (data: []u8) -> (instruction: V810_Instruction
 		instruction.extension = V810_Extension(extension)
 		return instruction, EXTENSION_NAMES[instruction.extension] != nil
 	case .Jr, .Jal:
-		instruction.displacement = v810_sign_extend(u32(word & 0x3ff) << 16 | u32(instruction.half), 26)
+		instruction.displacement = v810_sign_extend(u32(word & 0x3ff) << 16 | u32(instruction.half & 0xfffe), 26)
 	}
 	return instruction, OPCODE_NAMES[instruction.opcode] != nil
 }
