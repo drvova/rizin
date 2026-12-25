@@ -741,13 +741,8 @@ m68k_write_operand_before_store :: proc "contextless" (
 	}
 }
 
-// Write value to op, including EA predecrement/postincrement.
-//
-// \param ctx Lift context
-// \param op Destination operand
-// \param bits Access width
-// \param value Value to store; consumed on all paths
-// \return `pre ; store ; post`. EA side effects are part of the returned effect.
+// Writes the value to the operand: `pre ; store ; post`, with the predecrement
+// and postincrement of the address. The value is consumed on all paths.
 //
 // Do not sequence a SETL that the store reads *before* this effect: `pre` runs
 // first and must not be assumed to commute with caller locals. Bind such a
@@ -761,9 +756,7 @@ m68k_write_operand :: proc "contextless" (
 	return m68k_write_operand_before_store(ctx, op, bits, nil, value)
 }
 
-// Bind value to name after EA pre-effects, then store that local.
-//
-// \return `pre ; SETL(name, value) ; store(VARL(name)) ; post`
+// Sets the local and stores it: `pre ; name = value ; store(name) ; post`.
 m68k_write_operand_local :: proc "contextless" (
 	ctx: ^M68k_Lifter,
 	op: ^cs.cs_m68k_op,

@@ -743,7 +743,6 @@ m68k_fpu_operand_to_float_local :: proc "contextless" (
 			break
 		}
 		fallthrough
-	// fall through
 	case:
 		if op.type == cs.M68K_OP_MEM && op.address_mode == cs.M68K_AM_NONE {
 			return false
@@ -972,10 +971,9 @@ m68k_lift_fpu_move_data :: proc "contextless" (ctx: ^M68k_Lifter, insn_id: u32) 
 	}
 	src_data_fpu := m68k_op_is_fpu_reg(src) ||
 		src.type == cs.M68K_OP_FP_SINGLE ||
-		src.type == cs.M68K_OP_FP_DOUBLE
-
-	src_data_fpu = src_data_fpu || src.type == cs.M68K_OP_FP_EXTENDED || src.type == cs.M68K_OP_FP_PACKED
-
+		src.type == cs.M68K_OP_FP_DOUBLE ||
+		src.type == cs.M68K_OP_FP_EXTENDED ||
+		src.type == cs.M68K_OP_FP_PACKED
 	dst_data_fpu := m68k_op_is_fpu_reg(dst)
 	if !src_data_fpu && !dst_data_fpu && ctx.detail.op_size.type != cs.M68K_SIZE_TYPE_FPU {
 		return nil
@@ -1075,7 +1073,7 @@ m68k_lift_fpu_move_data :: proc "contextless" (ctx: ^M68k_Lifter, insn_id: u32) 
 							il_unsigned(64, m68k_fpu_quiet_fp80_nan_bits(il_varl("src_bits"))),
 							il_u64(0x7fffffffffffffff),
 						),
-						il_u8(u64(63 - i32(fraction_bits))),
+						il_u8(u64(63 - fraction_bits)),
 					),
 				),
 			),
@@ -1214,7 +1212,6 @@ m68k_lift_fpu_unary_data :: proc "contextless" (ctx: ^M68k_Lifter, insn_id: u32)
 	case cs.M68K_INS_FABS, cs.M68K_INS_FNEG:
 		seq = il_seq(seq, il_setl("precision", m68k_fpu_fpcr_precision(ctx)))
 		fallthrough
-	// fall through
 	case cs.M68K_INS_FSQRT:
 		result = m68k_fpu_result_with_fpcr_precision(result)
 	case cs.M68K_INS_FSABS, cs.M68K_INS_FSNEG, cs.M68K_INS_FSSQRT:

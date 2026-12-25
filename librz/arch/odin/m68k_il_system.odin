@@ -228,8 +228,7 @@ m68k_mmu_operation :: proc "contextless" (insn_id: u32) -> M68k_Mmu_Operation {
 	}
 }
 
-// Transfer direction encoded by an MMU instruction.
-// \return 0 for a read, 1 for a write, or -1 when the instruction has no direction.
+// The direction of an MMU instruction: 0 for a read, 1 for a write, -1 for none
 @(private = "file")
 m68k_mmu_read_write_access :: proc "contextless" (insn_id: u32) -> i32 {
 	switch insn_id {

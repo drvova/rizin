@@ -172,7 +172,6 @@ m68k_lift_coprocessor_load_transfer :: proc "contextless" (ctx: ^M68k_Lifter, bi
 		ea := m68k_effective_addr(ctx, src, bits)
 		if ea.addr == nil {
 			m68k_ea_fini(&ea)
-			il.rz_il_op_effect_free(seq)
 			return nil
 		}
 		seq = m68k_effect_pre_post(
@@ -196,8 +195,7 @@ m68k_lift_coprocessor_load_transfer :: proc "contextless" (ctx: ^M68k_Lifter, bi
 
 @(private = "file")
 m68k_coprocessor_metadata_only_transfer :: proc "contextless" (ctx: ^M68k_Lifter, bits: u32) -> ^il.Effect {
-	seq: ^il.Effect
-	seq = m68k_append_coprocessor_transfer_metadata(ctx, seq, bits)
+	seq := m68k_append_coprocessor_transfer_metadata(ctx, nil, bits)
 	return m68k_then(seq, m68k_label("m68k_coprocessor"))
 }
 
