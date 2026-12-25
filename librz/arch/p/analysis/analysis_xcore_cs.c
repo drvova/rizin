@@ -6,8 +6,6 @@
 #include <capstone/capstone.h>
 #include <capstone/xcore.h>
 
-#define INSOP(n) insn->detail->xcore.operands[n]
-
 static char *xcore_get_reg_profile(RzAnalysis *analysis) {
 	const char *p =
 		"=PC	pc\n"
@@ -99,6 +97,21 @@ static RzStructuredData *xcore_opex(csh handle, cs_insn *insn) {
 	return root;
 }
 
+/// The immediate of the last operand, 0 if it is something else
+static st64 xcore_immediate(const cs_insn *insn) {
+	if (!insn->detail || !insn->detail->xcore.op_count) {
+		return 0;
+	}
+	const cs_xcore *x = &insn->detail->xcore;
+	const cs_xcore_op *op = &x->operands[x->op_count - 1];
+	return op->type == XCORE_OP_IMM ? op->imm : 0;
+}
+
+/// Relative addresses count units of 16 bits from the next instruction, also in the long encodings.
+static ut64 xcore_target(const cs_insn *insn) {
+	return insn->address + insn->size + (ut64)xcore_immediate(insn) * 2;
+}
+
 typedef struct {
 	csh handle;
 	int omode;
@@ -155,7 +168,6 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	switch (insn->id) {
 	case XCORE_INS_BAU: /* Branch absolute unconditional register */
 		op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
-		op->fail = addr + op->size;
 		break;
 	case XCORE_INS_BLA: /* Branch and link absolute via register */
 		op->type = RZ_ANALYSIS_OP_TYPE_RCALL;
@@ -167,19 +179,19 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		break;
 	case XCORE_INS_BL:
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		op->jump = addr + (st64)(INSOP(0).imm * op->size);
+		op->jump = xcore_target(insn);
 		op->fail = addr + op->size;
 		break;
 	case XCORE_INS_BF:
 		/* fall-thru */
 	case XCORE_INS_BT:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = addr + (st64)(INSOP(1).imm * op->size);
+		op->jump = xcore_target(insn);
 		op->fail = addr + op->size;
 		break;
 	case XCORE_INS_BU:
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = addr + (st64)(INSOP(0).imm * op->size);
+		op->jump = xcore_target(insn);
 		break;
 	case XCORE_INS_BRU:
 		op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
@@ -230,11 +242,11 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		break;
 	case XCORE_INS_LDAP:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		op->ptr = op->val = addr + (st64)(INSOP(0).imm * op->size);
+		op->ptr = op->val = xcore_target(insn);
 		break;
 	case XCORE_INS_LDC:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		op->val = (st64)INSOP(0).imm;
+		op->val = xcore_immediate(insn);
 		break;
 	case XCORE_INS_RETSP:
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
