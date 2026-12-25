@@ -52,6 +52,19 @@ product :: proc "contextless" (
 	return il_shiftl0(x, il_u8(u64(n)))
 }
 
+// Half of the least significant bit of a rounded result.
+@(private = "file")
+ROUND_HALF :: 0x8000
+
+// Rounds the product of two half-words. A saturated one is not rounded, it would
+// leave the range.
+@(private = "file")
+rounded_product :: proc "contextless" (wide: u32, x: ^il.Pure) -> ^il.Pure {
+	is_saturated := il_eq(il_varlp("rounded"), il_un(wide, 0x7fffffff))
+	rounded := il_add(il_varlp("rounded"), il_un(wide, ROUND_HALF))
+	return il_let("rounded", x, il_ite(is_saturated, il_varlp("rounded"), rounded))
+}
+
 @(private = "file")
 signed_sum :: proc "contextless" (x: ^il.Pure, subtract: bool, y: ^il.Pure) -> ^il.Pure {
 	return il_sub(x, y) if subtract else il_add(x, y)
@@ -139,10 +152,6 @@ FRACTION_FORMS := [?]Fraction_Form {
 	{0x1d, .Low, .Low, 16, 0, false},
 }
 
-// Half of the least significant bit of a rounded result.
-@(private = "file")
-ROUND_HALF :: 0x8000
-
 @(private = "file")
 second_opcode :: proc "contextless" (l: ^Tricore_Lifter) -> u32 {
 	return tricore_word_bits(l, 18, 6)
@@ -195,8 +204,9 @@ lift_fractions :: proc "contextless" (l: ^Tricore_Lifter, accumulator: Accumulat
 	if !form.round {
 		return il_seq(tricore_set_lane(0, x), tricore_finish_lanes(l, &lanes))
 	}
+	x = il_add(x, il_un(lanes.wide, ROUND_HALF)) if accumulates else rounded_product(lanes.wide, x)
 	return il_seq(
-		tricore_set_lane(0, il_add(x, il_un(lanes.wide, ROUND_HALF))),
+		tricore_set_lane(0, x),
 		tricore_set_lanes_status(&lanes, nil),
 		tricore_write(l, 0, il_logand(tricore_join_lanes(&lanes), il_u32(0xffff0000))),
 	)
@@ -288,7 +298,7 @@ lift_half_words :: proc "contextless" (l: ^Tricore_Lifter, accumulates: bool, su
 			x = signed_sum(old, subtract[i], x)
 		}
 		if lanes.round {
-			x = il_add(x, il_un(wide, ROUND_HALF))
+			x = il_add(x, il_un(wide, ROUND_HALF)) if accumulates else rounded_product(wide, x)
 		}
 		effect = tricore_then(effect, tricore_set_lane(i, x))
 	}
