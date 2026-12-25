@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include "avr_il.h"
+#include "address.h"
 #include <rz_il/rz_il_opbuilder_begin.h>
 
 /** \file avr_il.c
@@ -14,15 +15,14 @@
 
 #define AVR_REG_SIZE  8
 #define AVR_SREG_SIZE 8
-#define AVR_MMIO_SIZE 8
 #define AVR_SP_SIZE   16
 #define AVR_IND_SIZE  16
 #define AVR_ADDR_SIZE 32 // should be 22 bits max, but we can ignore this
 
 #define AVR_SREG    "sreg"
 #define AVR_SP      "sp"
-#define AVR_SPH     "spl"
-#define AVR_SPL     "sph"
+#define AVR_SPH     "sph"
+#define AVR_SPL     "spl"
 #define AVR_RAMPX   "rampx"
 #define AVR_RAMPY   "rampy"
 #define AVR_RAMPZ   "rampz"
@@ -178,14 +178,9 @@ static inline RzILOpEffect *avr_il_assign_reg(const char *dst, const char *src) 
 	return SETG(dst, _var);
 }
 
-static inline RzILOpEffect *avr_il_store_pure(ut64 addr, RzILOpPure *var) {
-	RzILOpBitVector *_loc = UN(AVR_ADDR_SIZE, addr);
-	return STOREW(_loc, var);
-}
-
 static inline RzILOpEffect *avr_il_store_reg(ut64 addr, const char *reg) {
 	RzILOpPure *_var = VARG(reg);
-	return avr_il_store_pure(addr, _var);
+	return STOREW(UN(AVR_ADDR_SIZE, addr), _var);
 }
 
 static inline RzILOpEffect *avr_il_load_reg(ut64 addr, const char *reg, ut16 size) {
@@ -194,12 +189,11 @@ static inline RzILOpEffect *avr_il_load_reg(ut64 addr, const char *reg, ut16 siz
 	return SETG(reg, _val);
 }
 
-static inline RzILOpEffect *avr_il_set16_from_reg(const char *dst, const char *src, ut16 mask, ut16 sh) {
+static inline RzILOpEffect *avr_il_set16_from_byte(const char *dst, RzILOpPure *byte, ut16 mask, ut16 sh) {
 	RzILOpPure *_dst = VARG(dst);
 	RzILOpBitVector *_mask = UN(16, mask);
 	RzILOpBitVector *_and = LOGAND(_dst, _mask);
-	RzILOpPure *_src = VARG(src);
-	RzILOpBitVector *_extz = UNSIGNED(16, _src);
+	RzILOpBitVector *_extz = UNSIGNED(16, byte);
 	if (sh) {
 		RzILOpBitVector *_sh = AVR_SH(sh);
 		_extz = SHIFTL0(_extz, _sh);
@@ -208,11 +202,9 @@ static inline RzILOpEffect *avr_il_set16_from_reg(const char *dst, const char *s
 	return SETG(dst, _or);
 }
 
-static inline RzILOpEffect *avr_il_set_sreg_bit_from_reg(const char *src, ut8 bit_val, const char *bit_reg) {
-	RzILOpPure *reg = VARG(src);
-	RzILOpBitVector *bit = UN(AVR_REG_SIZE, bit_val);
-	RzILOpBitVector *and = LOGAND(reg, bit);
-	return SETG(bit_reg, and);
+static inline RzILOpEffect *avr_il_set_sreg_bit_from_local(const char *local, ut8 bit_val, const char *bit_reg) {
+	RzILOpBitVector *bit = LOGAND(VARL(local), UN(AVR_REG_SIZE, bit_val));
+	return SETG(bit_reg, NON_ZERO(bit));
 }
 
 static inline RzILOpBitVector *avr_il_sreg_bit_as_imm(const char *sreg_bit, ut8 bit) {
@@ -222,12 +214,79 @@ static inline RzILOpBitVector *avr_il_sreg_bit_as_imm(const char *sreg_bit, ut8 
 	return rz_il_op_new_ite(_bit, _true, _false);
 }
 
-static inline const char *resolve_mmio(RzAnalysis *analysis, ut16 address) {
+/**
+ * Returns the name of the register behind an I/O address, or NULL when it is a plain
+ * peripheral register, which lives in the data space.
+ */
+static const char *avr_il_io_register(RzAnalysis *analysis, ut16 A) {
+	static const char *registers[] = {
+		AVR_SREG, AVR_SPL, AVR_SPH, AVR_RAMPX, AVR_RAMPY, AVR_RAMPZ, AVR_RAMPD, AVR_EIND, AVR_SPMCSR
+	};
 	RzPlatformProfile *profile = analysis->arch_target ? analysis->arch_target->profile : NULL;
-	if (!profile) {
+	const char *mmio = profile ? rz_platform_profile_resolve_mmio(profile, A) : NULL;
+	if (!mmio) {
 		return NULL;
 	}
-	return rz_platform_profile_resolve_mmio(profile, address);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(registers); i++) {
+		if (!rz_str_casecmp(mmio, registers[i])) {
+			return registers[i];
+		}
+	}
+	return NULL;
+}
+
+static RzILOpPure *avr_il_io_read(RzAnalysis *analysis, ut16 A) {
+	const char *reg = avr_il_io_register(analysis, A);
+	if (!reg) {
+		return LOADW(AVR_REG_SIZE, AVR_PC(avr_io_address(rz_analysis_get_cpu(analysis), A)));
+	} else if (!strcmp(reg, AVR_SPL)) {
+		return UNSIGNED(AVR_REG_SIZE, VARG(AVR_SP));
+	} else if (!strcmp(reg, AVR_SPH)) {
+		return UNSIGNED(AVR_REG_SIZE, SHIFTR0(VARG(AVR_SP), AVR_SH(AVR_REG_SIZE)));
+	} else if (!strcmp(reg, AVR_SREG)) {
+		RzILOpBitVector *x, *I, *T, *H, *S, *V, *N, *Z, *C;
+		I = avr_il_sreg_bit_as_imm(AVR_SREG_I, AVR_SREG_I_BIT);
+		T = avr_il_sreg_bit_as_imm(AVR_SREG_T, AVR_SREG_T_BIT);
+		H = avr_il_sreg_bit_as_imm(AVR_SREG_H, AVR_SREG_H_BIT);
+		S = avr_il_sreg_bit_as_imm(AVR_SREG_S, AVR_SREG_S_BIT);
+		V = avr_il_sreg_bit_as_imm(AVR_SREG_V, AVR_SREG_V_BIT);
+		N = avr_il_sreg_bit_as_imm(AVR_SREG_N, AVR_SREG_N_BIT);
+		Z = avr_il_sreg_bit_as_imm(AVR_SREG_Z, AVR_SREG_Z_BIT);
+		C = avr_il_sreg_bit_as_imm(AVR_SREG_C, AVR_SREG_C_BIT);
+		x = LOGOR(I, T);
+		x = LOGOR(x, H);
+		x = LOGOR(x, S);
+		x = LOGOR(x, V);
+		x = LOGOR(x, N);
+		x = LOGOR(x, Z);
+		return LOGOR(x, C);
+	}
+	return VARG(reg);
+}
+
+static RzILOpEffect *avr_il_io_write(RzAnalysis *analysis, ut16 A, RzILOpPure *value) {
+	const char *reg = avr_il_io_register(analysis, A);
+	if (!reg) {
+		return STOREW(AVR_PC(avr_io_address(rz_analysis_get_cpu(analysis), A)), value);
+	} else if (!strcmp(reg, AVR_SPL)) {
+		// zeros low 8 bits and OR new value
+		return avr_il_set16_from_byte(AVR_SP, value, 0xFF00, 0);
+	} else if (!strcmp(reg, AVR_SPH)) {
+		// zeros high 8 bits and OR new value
+		return avr_il_set16_from_byte(AVR_SP, value, 0x00FF, 8);
+	} else if (!strcmp(reg, AVR_SREG)) {
+		RzILOpEffect *let = SETL(AVR_LET_RES, value);
+		RzILOpEffect *I = avr_il_set_sreg_bit_from_local(AVR_LET_RES, AVR_SREG_I_BIT, AVR_SREG_I);
+		RzILOpEffect *T = avr_il_set_sreg_bit_from_local(AVR_LET_RES, AVR_SREG_T_BIT, AVR_SREG_T);
+		RzILOpEffect *H = avr_il_set_sreg_bit_from_local(AVR_LET_RES, AVR_SREG_H_BIT, AVR_SREG_H);
+		RzILOpEffect *S = avr_il_set_sreg_bit_from_local(AVR_LET_RES, AVR_SREG_S_BIT, AVR_SREG_S);
+		RzILOpEffect *V = avr_il_set_sreg_bit_from_local(AVR_LET_RES, AVR_SREG_V_BIT, AVR_SREG_V);
+		RzILOpEffect *N = avr_il_set_sreg_bit_from_local(AVR_LET_RES, AVR_SREG_N_BIT, AVR_SREG_N);
+		RzILOpEffect *Z = avr_il_set_sreg_bit_from_local(AVR_LET_RES, AVR_SREG_Z_BIT, AVR_SREG_Z);
+		RzILOpEffect *C = avr_il_set_sreg_bit_from_local(AVR_LET_RES, AVR_SREG_C_BIT, AVR_SREG_C);
+		return SEQ9(let, I, T, H, S, V, N, Z, C);
+	}
+	return SETG(reg, value);
 }
 
 static RzILOpEffect *avr_il_check_zero_flag_local(const char *local, bool and_zero) {
@@ -540,27 +599,6 @@ static RzILOpEffect *avr_il_check_nc_overflow_flag() {
 	return SETG(AVR_SREG_V, _xor);
 }
 
-static RzILOpPure *avr_subtract_if(ut32 bitsize, ut64 limit, RzILOpPure *minuend, ut64 subtrahend, bool invert) {
-	RzILOpPure *x, *y, *cmp;
-
-	// cmp = minuend > limit
-	x = UN(bitsize, limit);
-	y = DUP(minuend);
-	cmp = UGT(y, x);
-
-	x = DUP(minuend);
-	y = UN(bitsize, subtrahend);
-	if (invert) {
-		// x = subtrahend - minuend
-		x = SUB(y, x);
-	} else {
-		// x = minuend - subtrahend
-		x = SUB(x, y);
-	}
-
-	return ITE(cmp, x, minuend);
-}
-
 /* ops */
 
 static RzILOpEffect *avr_il_unk(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -705,7 +743,7 @@ static RzILOpEffect *avr_il_adiw(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis
 	// S: N ^ V, For signed tests.
 	S = avr_il_check_signess_flag();
 
-	return SEQ7(let, adiw, Z, V, N, C, S);
+	return SEQ7(let, Z, V, N, C, S, adiw);
 }
 
 static RzILOpEffect *avr_il_and(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -800,7 +838,7 @@ static RzILOpEffect *avr_il_asr(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	// V: N ^ C, For N and C after the shift
 	V = avr_il_check_nc_overflow_flag();
 
-	return SEQ6(C, asr, N, Z, S, V);
+	return SEQ6(C, asr, N, Z, V, S);
 }
 
 static RzILOpEffect *avr_il_bld(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -845,11 +883,8 @@ static RzILOpEffect *avr_il_breq(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis
 }
 
 static RzILOpEffect *avr_il_brge(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
-	// branch if N ^ V = 0
-
-	RzILOpBool *N = VARG(AVR_SREG_N);
-	RzILOpBool *V = VARG(AVR_SREG_V);
-	RzILOpPure *when = XOR(N, V);
+	// branch if S = 0
+	RzILOpBool *when = VARG(AVR_SREG_S);
 	return avr_il_branch_when(aop, pc, aop->target, when, false);
 }
 
@@ -878,11 +913,8 @@ static RzILOpEffect *avr_il_brie(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis
 }
 
 static RzILOpEffect *avr_il_brlt(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
-	// branch if N ^ V = 1
-
-	RzILOpBool *N = VARG(AVR_SREG_N);
-	RzILOpBool *V = VARG(AVR_SREG_V);
-	RzILOpPure *when = XOR(N, V);
+	// branch if S = 1
+	RzILOpBool *when = VARG(AVR_SREG_S);
 	return avr_il_branch_when(aop, pc, aop->target, when, true);
 }
 
@@ -974,17 +1006,8 @@ static RzILOpEffect *avr_il_cbi(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	ut16 A = aop->param[0];
 	ut16 b = aop->param[1];
 
-	RzILOpPure *clearb, *target, *result;
-	const char *reg = resolve_mmio(analysis, A);
-	if (!reg && A < 32) {
-		// profiles that does not map registers between 0 and 31 have MMIO regs at this range
-		reg = avr_registers[A];
-	}
-
-	clearb = AVR_IMM(~(1u << b));
-	target = VARG(reg);
-	result = LOGAND(clearb, target);
-	return SETG(reg, result);
+	RzILOpPure *result = LOGAND(AVR_IMM(~(1u << b)), avr_il_io_read(analysis, A));
+	return avr_il_io_write(analysis, A, result);
 }
 
 static RzILOpEffect *avr_il_clc(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -1406,9 +1429,7 @@ static RzILOpEffect *avr_il_eor(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	return SEQ5(eor, V, N, Z, S);
 }
 
-static RzILOpEffect *avr_il_fmul(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
-	RzILOpPure *x, *y;
-	RzILOpEffect *ind, *res, *mul, *Z, *C;
+static RzILOpEffect *avr_il_fractional_multiply(RzILOpPure *x, RzILOpPure *y) {
 	// Rd and Rr are floating points that are in 1.7 format that
 	// has values between [0, 2) and results in 1.15 format in R1:R0
 	// bits 7      0
@@ -1422,184 +1443,56 @@ static RzILOpEffect *avr_il_fmul(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis
 	//      |`-------- 2^-1 = 0.5
 	//      `--------- 2^0  = 1
 	//      01001100 = 0.5 + 0.0625 + 0.03125 = 0.59375
-	// R1:R0 = ((unsigned)Rd * (unsigned)Rr)
+	// R1:R0 = (Rd * Rr) << 1
 	// changes Z|C
+	RzILOpEffect *res, *ind, *mul, *Z, *C;
+
+	// RES = Rd * Rr
+	res = SETL(AVR_LET_RES, MUL(x, y));
+
+	// IND = RES << 1
+	ind = SETL(AVR_LET_IND, SHIFTL0(VARL(AVR_LET_RES), AVR_SH(1)));
+
+	// R1:R0 = IND
+	mul = avr_il_update_indirect_address_reg(AVR_LET_IND, 1, 0, 0, false);
+
+	// set Z to 1 if !(IND)
+	Z = avr_il_check_zero_flag_local(AVR_LET_IND, false);
+
+	// C = Res16, the most significant bit before the shift
+	C = SETG(AVR_SREG_C, MSB(VARL(AVR_LET_RES)));
+
+	return SEQ5(res, ind, mul, Z, C);
+}
+
+static RzILOpEffect *avr_il_fmul(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
+	// R1:R0 = ((unsigned)Rd * (unsigned)Rr) << 1
 	ut16 Rd = aop->param[0];
 	ut16 Rr = aop->param[1];
 	avr_return_val_if_invalid_gpr(Rd, NULL);
 	avr_return_val_if_invalid_gpr(Rr, NULL);
 
-	// IND = Rd * Rr
-	x = AVR_REG(Rd);
-	x = UNSIGNED(AVR_IND_SIZE, x);
-	y = AVR_REG(Rr);
-	y = UNSIGNED(AVR_IND_SIZE, y);
-	x = MUL(x, y);
-	ind = SETL(AVR_LET_IND, x);
-
-	// RES = ((IND > 0x7FFF) ? (IND - 0x8000) : IND) << 1
-	x = VARL(AVR_LET_IND);
-	x = avr_subtract_if(16, 0x7FFF, x, 0x8000, false);
-	y = AVR_ONE();
-	x = SHIFTL0(x, y);
-	res = SETL(AVR_LET_RES, x);
-
-	// R1:R0 = RES
-	mul = avr_il_update_indirect_address_reg(AVR_LET_RES, 1, 0, 0, false);
-
-	// set Z to 1 if !(RES)
-	x = VARL(AVR_LET_RES);
-	x = IS_ZERO(x);
-	Z = SETG(AVR_SREG_Z, x);
-
-	// C = Res16
-	x = VARL(AVR_LET_RES);
-	x = MSB(x); // most significant bit
-	C = SETG(AVR_SREG_C, x);
-
-	return SEQ5(ind, res, mul, Z, C);
+	return avr_il_fractional_multiply(UNSIGNED(AVR_IND_SIZE, AVR_REG(Rd)), UNSIGNED(AVR_IND_SIZE, AVR_REG(Rr)));
 }
 
 static RzILOpEffect *avr_il_fmuls(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
-	RzILOpPure *x, *y, *z;
-	RzILOpEffect *ind, *res, *high, *low, *Z, *C;
-	// Rd and Rr are floating points that are in 1.7 format
-	// R1:R0 = ((signed)Rd * (signed)Rr)
-	// changes Z|C
+	// R1:R0 = ((signed)Rd * (signed)Rr) << 1
 	ut16 Rd = aop->param[0];
 	ut16 Rr = aop->param[1];
 	avr_return_val_if_invalid_gpr(Rd, NULL);
 	avr_return_val_if_invalid_gpr(Rr, NULL);
 
-	// IND = (Rd > 0x7F ? 0 - Rd : Rd) * (Rr > 0x7F ? 0 - Rr : Rr)
-	x = AVR_REG(Rd);
-	x = avr_subtract_if(AVR_REG_SIZE, 0x7F, x, 0, true);
-	x = UNSIGNED(AVR_IND_SIZE, x);
-
-	y = AVR_REG(Rr);
-	y = avr_subtract_if(AVR_REG_SIZE, 0x7F, y, 0, true);
-	y = UNSIGNED(AVR_IND_SIZE, y);
-
-	x = MUL(x, y);
-	ind = SETL(AVR_LET_IND, x);
-
-	// checking if one of the original values are negative
-	x = AVR_REG(Rd);
-	x = MSB(x);
-	y = AVR_REG(Rr);
-	y = MSB(y);
-	z = XOR(x, y);
-
-	// RES = ((IND > 0x3FFF) ? (IND - 0x4000) : IND) << 1
-	x = VARL(AVR_LET_IND);
-	x = avr_subtract_if(16, 0x3FFF, x, 0x4000, false);
-	y = AVR_ONE();
-	x = SHIFTL0(x, y);
-	res = SETL(AVR_LET_RES, x);
-
-	// R1 = (ut8)((z ? (0 - RES) : RES) >> 8)
-	x = AVR_IMM16(0);
-	y = VARL(AVR_LET_RES);
-	x = SUB(x, y);
-	y = VARL(AVR_LET_RES);
-	x = ITE(z, x, y);
-	y = AVR_SH(AVR_REG_SIZE);
-	x = SHIFTR0(x, y);
-	x = UNSIGNED(AVR_REG_SIZE, x);
-	high = SETG("r1", x);
-
-	// R0 = (ut8)(z ? (0 - RES) : RES)
-	x = AVR_IMM16(0);
-	y = VARL(AVR_LET_RES);
-	x = SUB(x, y);
-	y = VARL(AVR_LET_RES);
-	z = DUP(z);
-	x = ITE(z, x, y);
-	x = UNSIGNED(AVR_REG_SIZE, x);
-	low = SETG("r0", x);
-
-	// set Z to 1 if !(r0:r1)
-	x = VARG("r0");
-	x = IS_ZERO(x);
-	y = VARG("r1");
-	y = IS_ZERO(y);
-	x = AND(x, y);
-	Z = SETG(AVR_SREG_Z, x);
-
-	// C = Res16 = r1
-	x = VARG("r1");
-	x = MSB(x); // most significant bit
-	C = SETG(AVR_SREG_C, x);
-
-	return SEQ6(ind, res, high, low, Z, C);
+	return avr_il_fractional_multiply(SIGNED(AVR_IND_SIZE, AVR_REG(Rd)), SIGNED(AVR_IND_SIZE, AVR_REG(Rr)));
 }
 
 static RzILOpEffect *avr_il_fmulsu(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
-	RzILOpPure *x, *y, *z;
-	RzILOpEffect *ind, *res, *high, *low, *Z, *C;
-	// Rd and Rr are floating points that are in 1.7 format
-	// R1:R0 = ((signed)Rd * (unsigned)Rr)
-	// changes Z|C
+	// R1:R0 = ((signed)Rd * (unsigned)Rr) << 1
 	ut16 Rd = aop->param[0];
 	ut16 Rr = aop->param[1];
 	avr_return_val_if_invalid_gpr(Rd, NULL);
 	avr_return_val_if_invalid_gpr(Rr, NULL);
 
-	// IND = (Rd > 0x7F ? Rd - 0x80 : Rd) * Rr
-	x = AVR_REG(Rd);
-	x = UNSIGNED(AVR_IND_SIZE, x);
-	x = avr_subtract_if(AVR_IND_SIZE, 0x7F, x, 0x80, false);
-	y = AVR_REG(Rr);
-	y = UNSIGNED(AVR_IND_SIZE, y);
-	x = MUL(x, y);
-	ind = SETL(AVR_LET_IND, x);
-
-	// checking if Rd is negative
-	x = AVR_REG(Rd);
-	z = MSB(x);
-
-	// RES = ((IND > 0x3FFF) ? (IND - 0x4000) : IND) << 1
-	x = VARL(AVR_LET_IND);
-	x = avr_subtract_if(16, 0x3FFF, x, 0x4000, false);
-	y = AVR_ONE();
-	x = SHIFTL0(x, y);
-	res = SETL(AVR_LET_RES, x);
-
-	// R1 = (ut8)((z ? (0 - RES) : RES) >> 8)
-	x = AVR_IMM16(0);
-	y = VARL(AVR_LET_RES);
-	x = SUB(x, y);
-	y = VARL(AVR_LET_RES);
-	x = ITE(z, x, y);
-	y = AVR_SH(AVR_REG_SIZE);
-	x = SHIFTR0(x, y);
-	x = UNSIGNED(AVR_REG_SIZE, x);
-	high = SETG("r1", x);
-
-	// R0 = (ut8)(z ? (0 - RES) : RES)
-	x = AVR_IMM16(0);
-	y = VARL(AVR_LET_RES);
-	x = SUB(x, y);
-	y = VARL(AVR_LET_RES);
-	z = DUP(z);
-	x = ITE(z, x, y);
-	x = UNSIGNED(AVR_REG_SIZE, x);
-	low = SETG("r0", x);
-
-	// set Z to 1 if !(r0:r1)
-	x = VARG("r0");
-	x = IS_ZERO(x);
-	y = VARG("r1");
-	y = IS_ZERO(y);
-	x = AND(x, y);
-	Z = SETG(AVR_SREG_Z, x);
-
-	// C = Res16 = r1
-	x = VARG("r1");
-	x = MSB(x); // most significant bit
-	C = SETG(AVR_SREG_C, x);
-
-	return SEQ6(ind, res, high, low, Z, C);
+	return avr_il_fractional_multiply(SIGNED(AVR_IND_SIZE, AVR_REG(Rd)), UNSIGNED(AVR_IND_SIZE, AVR_REG(Rr)));
 }
 
 static RzILOpEffect *avr_il_icall(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -1645,47 +1538,7 @@ static RzILOpEffect *avr_il_in(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *
 	ut16 A = aop->param[1];
 	avr_return_val_if_invalid_gpr(Rd, NULL);
 
-	const char *reg = resolve_mmio(analysis, A);
-	if (!reg && A < 32) {
-		// profiles that does not map registers between 0 and 31 have MMIO regs at this range
-		return avr_il_assign_reg(avr_registers[Rd], avr_registers[A]);
-	} else if (!reg) {
-		// memory read
-		return avr_il_load_reg(A, avr_registers[Rd], AVR_REG_SIZE);
-	} else if (!rz_str_ncasecmp(reg, AVR_SPL, strlen(AVR_SPL))) {
-		// zeros low 8 bits and OR new value
-		RzILOpPure *x = VARG(AVR_SP);
-		x = UNSIGNED(AVR_REG_SIZE, x);
-		return AVR_REG_SET(Rd, x);
-	} else if (!rz_str_ncasecmp(reg, AVR_SPH, strlen(AVR_SPH))) {
-		// zeros high 8 bits and OR new value
-		RzILOpPure *x = VARG(AVR_SP);
-		RzILOpPure *y = AVR_SH(AVR_REG_SIZE);
-		x = SHIFTR0(x, y);
-		x = UNSIGNED(AVR_REG_SIZE, x);
-		return AVR_REG_SET(Rd, x);
-	} else if (!rz_str_ncasecmp(reg, AVR_SREG, strlen(AVR_SREG))) {
-		// this could be optimized to just be Rd = SREG
-		RzILOpBitVector *x, *I, *T, *H, *S, *V, *N, *Z, *C;
-		I = avr_il_sreg_bit_as_imm(AVR_SREG_I, AVR_SREG_I_BIT);
-		T = avr_il_sreg_bit_as_imm(AVR_SREG_T, AVR_SREG_T_BIT);
-		H = avr_il_sreg_bit_as_imm(AVR_SREG_H, AVR_SREG_H_BIT);
-		S = avr_il_sreg_bit_as_imm(AVR_SREG_S, AVR_SREG_S_BIT);
-		V = avr_il_sreg_bit_as_imm(AVR_SREG_V, AVR_SREG_V_BIT);
-		N = avr_il_sreg_bit_as_imm(AVR_SREG_N, AVR_SREG_N_BIT);
-		Z = avr_il_sreg_bit_as_imm(AVR_SREG_Z, AVR_SREG_Z_BIT);
-		C = avr_il_sreg_bit_as_imm(AVR_SREG_C, AVR_SREG_C_BIT);
-		x = LOGOR(I, T);
-		x = LOGOR(x, H);
-		x = LOGOR(x, S);
-		x = LOGOR(x, V);
-		x = LOGOR(x, N);
-		x = LOGOR(x, Z);
-		x = LOGOR(x, C);
-		return AVR_REG_SET(Rd, x);
-	}
-	// assign the register value.
-	return avr_il_assign_reg(avr_registers[Rd], reg);
+	return AVR_REG_SET(Rd, avr_il_io_read(analysis, A));
 }
 
 static RzILOpEffect *avr_il_inc(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -1732,59 +1585,41 @@ static RzILOpEffect *avr_il_jmp(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 }
 
 static RzILOpEffect *avr_il_lac(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
-	// it's swap like op but clears the bits
-	// *(Z) = 0xFF – Rd and Rd = *(Z)
-	st32 Rd = aop->param[0];
+	// Clears the bits of the memory value that are set in Rd
+	// *(Z) = (0xFF - Rd) & *(Z) and Rd = *(Z)
+	ut16 Rd = aop->param[0];
 	avr_return_val_if_invalid_gpr(Rd, NULL);
-	RzILOpPure *x, *y;
 	RzILOpEffect *local, *load, *store;
 
-	// RES = 0xFF – Rd
-	x = AVR_IMM(0xFF);
-	y = AVR_REG(Rd);
-	x = SUB(x, y);
-	local = SETL(AVR_LET_RES, x);
+	// RES = *(Z)
+	local = SETL(AVR_LET_RES, LOADW(AVR_REG_SIZE, AVR_ADDR(AVR_Z())));
 
-	// Rd = *(Z)
-	x = AVR_Z();
-	x = UNSIGNED(AVR_ADDR_SIZE, x);
-	x = LOADW(AVR_REG_SIZE, x);
-	load = AVR_REG_SET(Rd, x);
+	// *(Z) = (0xFF - Rd) & RES
+	store = STOREW(AVR_ADDR(AVR_Z()), LOGAND(LOGNOT(AVR_REG(Rd)), VARL(AVR_LET_RES)));
 
-	// *(Z) = RES
-	x = AVR_Z();
-	x = UNSIGNED(AVR_ADDR_SIZE, x);
-	y = VARL(AVR_LET_RES);
-	store = STOREW(x, y);
+	// Rd = RES, after the store since Rd can be part of Z
+	load = AVR_REG_SET(Rd, VARL(AVR_LET_RES));
 
-	return SEQ3(local, load, store);
+	return SEQ3(local, store, load);
 }
 
 static RzILOpEffect *avr_il_las(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
-	// it's swap like op
-	// *(Z) = Rd and Rd = *(Z)
-	st32 Rd = aop->param[0];
+	// Sets the bits of the memory value that are set in Rd
+	// *(Z) = Rd | *(Z) and Rd = *(Z)
+	ut16 Rd = aop->param[0];
 	avr_return_val_if_invalid_gpr(Rd, NULL);
-	RzILOpPure *x, *y;
 	RzILOpEffect *local, *load, *store;
 
-	// RES = 0xFF – Rd
-	x = AVR_REG(Rd);
-	local = SETL(AVR_LET_RES, x);
+	// RES = *(Z)
+	local = SETL(AVR_LET_RES, LOADW(AVR_REG_SIZE, AVR_ADDR(AVR_Z())));
 
-	// Rd = *(Z)
-	x = AVR_Z();
-	x = UNSIGNED(AVR_ADDR_SIZE, x);
-	x = LOADW(AVR_REG_SIZE, x);
-	load = AVR_REG_SET(Rd, x);
+	// *(Z) = Rd | RES
+	store = STOREW(AVR_ADDR(AVR_Z()), LOGOR(AVR_REG(Rd), VARL(AVR_LET_RES)));
 
-	// *(Z) = RES
-	x = AVR_Z();
-	x = UNSIGNED(AVR_ADDR_SIZE, x);
-	y = VARL(AVR_LET_RES);
-	store = STOREW(x, y);
+	// Rd = RES, after the store since Rd can be part of Z
+	load = AVR_REG_SET(Rd, VARL(AVR_LET_RES));
 
-	return SEQ3(local, load, store);
+	return SEQ3(local, store, load);
 }
 
 static RzILOpEffect *avr_il_lat(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -1818,13 +1653,13 @@ static RzILOpEffect *avr_il_lat(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 
 static RzILOpEffect *avr_il_ld(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
 	RzILOpPure *src;
-	RzILOpEffect *ld, *post_op, *let;
+	RzILOpEffect *ld, *update, *let;
 	// Rd = *((ut8*)X) where X = (r27 << 8) | r26;
 	// Rd = *((ut8*)Y) where Y = (r29 << 8) | r28;
 	// Rd = *((ut8*)Z) where Z = (r31 << 8) | r30;
 	// When Z+ , Z is incremented by 1 after the execution (applies also to X and Y).
-	// When -X , X is decremented by 1 after the execution (applies also to Z and Y).
-	// When Y+q, Y is incremented by q after the execution (applies also to X and Z).
+	// When -X , X is decremented by 1 before the execution (applies also to Z and Y).
+	// When Y+q, the address is Y + q and Y is unchanged (applies also to Z).
 
 	// undefined behaviour per ISA below
 	// ld r26, X+
@@ -1852,31 +1687,34 @@ static RzILOpEffect *avr_il_ld(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *
 		break;
 	}
 
+	if (aop->mnemonic == AVR_OP_LDD) {
+		src = ADD(src, UN(AVR_IND_SIZE, q));
+	}
 	src = AVR_ADDR(src);
 	src = LOADW(AVR_REG_SIZE, src);
 	ld = AVR_REG_SET(Rd, src);
 
-	if (Op != '+' && Op != '-') {
+	if (aop->mnemonic == AVR_OP_LDD || (Op != '+' && Op != '-')) {
 		return ld;
 	}
 
 	switch (Rr) {
 	case 'X':
 		src = AVR_X();
-		post_op = AVR_SET_X(AVR_LET_IND, q, Op == '+');
+		update = AVR_SET_X(AVR_LET_IND, q, Op == '+');
 		break;
 	case 'Y':
 		src = AVR_Y();
-		post_op = AVR_SET_Y(AVR_LET_IND, q, Op == '+');
+		update = AVR_SET_Y(AVR_LET_IND, q, Op == '+');
 		break;
 	default: // 'Z'
 		src = AVR_Z();
-		post_op = AVR_SET_Z(AVR_LET_IND, q, Op == '+');
+		update = AVR_SET_Z(AVR_LET_IND, q, Op == '+');
 		break;
 	}
 
 	let = SETL(AVR_LET_IND, src);
-	return SEQ3(ld, let, post_op);
+	return Op == '-' ? SEQ3(let, update, ld) : SEQ3(ld, let, update);
 }
 
 static RzILOpEffect *avr_il_ldi(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -1963,7 +1801,7 @@ static RzILOpEffect *avr_il_lsl(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	// V: N ^ C, For N and C after the shift
 	V = avr_il_check_nc_overflow_flag();
 
-	return SEQ7(H, C, lsl, N, Z, S, V);
+	return SEQ7(H, C, lsl, N, Z, V, S);
 }
 
 static RzILOpEffect *avr_il_lsr(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -1998,7 +1836,7 @@ static RzILOpEffect *avr_il_lsr(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	// V: N ^ C, For N and C after the shift
 	V = avr_il_check_nc_overflow_flag();
 
-	return SEQ6(C, N, lsr, Z, S, V);
+	return SEQ6(C, N, lsr, Z, V, S);
 }
 
 static RzILOpEffect *avr_il_mov(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2259,33 +2097,7 @@ static RzILOpEffect *avr_il_out(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	ut16 Rr = aop->param[1];
 	avr_return_val_if_invalid_gpr(Rr, NULL);
 
-	const char *reg = resolve_mmio(analysis, A);
-	if (!reg && A < 32) {
-		// profiles that does not map registers between 0 and 31 have MMIO regs at this range
-		return avr_il_assign_reg(avr_registers[A], avr_registers[Rr]);
-	} else if (!reg) {
-		// memory write
-		return avr_il_store_reg(A, avr_registers[Rr]);
-	} else if (!rz_str_ncasecmp(reg, AVR_SPL, strlen(AVR_SPL))) {
-		// zeros low 8 bits and OR new value
-		return avr_il_set16_from_reg(AVR_SP, avr_registers[Rr], 0xFF00, 0);
-	} else if (!rz_str_ncasecmp(reg, AVR_SPH, strlen(AVR_SPH))) {
-		// zeros high 8 bits and OR new value
-		return avr_il_set16_from_reg(AVR_SP, avr_registers[Rr], 0x00FF, 8);
-	} else if (!rz_str_ncasecmp(reg, AVR_SREG, strlen(AVR_SREG))) {
-		RzILOpEffect *I = avr_il_set_sreg_bit_from_reg(avr_registers[Rr], AVR_SREG_I_BIT, AVR_SREG_I);
-		RzILOpEffect *T = avr_il_set_sreg_bit_from_reg(avr_registers[Rr], AVR_SREG_T_BIT, AVR_SREG_T);
-		RzILOpEffect *H = avr_il_set_sreg_bit_from_reg(avr_registers[Rr], AVR_SREG_H_BIT, AVR_SREG_H);
-		RzILOpEffect *S = avr_il_set_sreg_bit_from_reg(avr_registers[Rr], AVR_SREG_S_BIT, AVR_SREG_S);
-		RzILOpEffect *V = avr_il_set_sreg_bit_from_reg(avr_registers[Rr], AVR_SREG_V_BIT, AVR_SREG_V);
-		RzILOpEffect *N = avr_il_set_sreg_bit_from_reg(avr_registers[Rr], AVR_SREG_N_BIT, AVR_SREG_N);
-		RzILOpEffect *Z = avr_il_set_sreg_bit_from_reg(avr_registers[Rr], AVR_SREG_Z_BIT, AVR_SREG_Z);
-		RzILOpEffect *C = avr_il_set_sreg_bit_from_reg(avr_registers[Rr], AVR_SREG_C_BIT, AVR_SREG_C);
-		RzILOpEffect *SREG = avr_il_assign_reg(reg, avr_registers[Rr]);
-		return SEQ9(I, T, H, S, V, N, Z, C, SREG);
-	}
-	// assign the register value.
-	return avr_il_assign_reg(reg, avr_registers[Rr]);
+	return avr_il_io_write(analysis, A, AVR_REG(Rr));
 }
 
 static RzILOpEffect *avr_il_pop(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2378,6 +2190,11 @@ static RzILOpEffect *avr_il_ret(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	return SEQ2(inc, jmp);
 }
 
+static RzILOpEffect *avr_il_reti(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
+	// same as ret, but enables the interrupts
+	return SEQ2(AVR_SREG_I_SET(true), avr_il_ret(aop, next_op, pc, analysis));
+}
+
 static RzILOpEffect *avr_il_rjmp(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
 	return avr_il_jump_relative(aop, analysis, aop->target);
 }
@@ -2426,7 +2243,7 @@ static RzILOpEffect *avr_il_rol(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	// V: N ^ C, For N and C after the shift
 	V = avr_il_check_nc_overflow_flag();
 
-	return SEQ8(let, H, C, rol, N, Z, S, V);
+	return SEQ8(let, H, C, rol, N, Z, V, S);
 }
 
 static RzILOpEffect *avr_il_ror(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2466,7 +2283,7 @@ static RzILOpEffect *avr_il_ror(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	// V: N ^ C, For N and C after the shift
 	V = avr_il_check_nc_overflow_flag();
 
-	return SEQ7(let, C, ror, N, Z, S, V);
+	return SEQ7(let, C, ror, N, Z, V, S);
 }
 
 static RzILOpEffect *avr_il_sbc(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2581,17 +2398,8 @@ static RzILOpEffect *avr_il_sbi(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	ut16 A = aop->param[0];
 	ut16 b = aop->param[1];
 
-	RzILOpPure *setb, *target, *result;
-	const char *reg = resolve_mmio(analysis, A);
-	if (!reg && A < 32) {
-		// profiles that does not map registers between 0 and 31 have MMIO regs at this range
-		reg = avr_registers[A];
-	}
-
-	setb = AVR_IMM(1u << b);
-	target = VARG(reg);
-	result = LOGOR(setb, target);
-	return SETG(reg, result);
+	RzILOpPure *result = LOGOR(AVR_IMM(1u << b), avr_il_io_read(analysis, A));
+	return avr_il_io_write(analysis, A, result);
 }
 
 static RzILOpEffect *avr_il_sbic(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2599,18 +2407,8 @@ static RzILOpEffect *avr_il_sbic(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis
 	ut16 A = aop->param[0];
 	ut16 b = aop->param[1];
 
-	RzILOpPure *mask, *target, *result;
-	const char *reg = resolve_mmio(analysis, A);
-	if (!reg && A < 32) {
-		// profiles that does not map registers between 0 and 31 have MMIO regs at this range
-		reg = avr_registers[A];
-	}
-
-	mask = AVR_IMM(1u << b);
-	target = VARG(reg);
-	result = LOGAND(mask, target);
-	result = IS_ZERO(result);
-	return avr_il_branch_when(aop, pc, next_op->next_pc, result, true);
+	RzILOpBool *when = IS_ZERO(LOGAND(AVR_IMM(1u << b), avr_il_io_read(analysis, A)));
+	return avr_il_branch_when(aop, pc, next_op->next_pc, when, true);
 }
 
 static RzILOpEffect *avr_il_sbis(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2618,18 +2416,8 @@ static RzILOpEffect *avr_il_sbis(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis
 	ut16 A = aop->param[0];
 	ut16 b = aop->param[1];
 
-	RzILOpPure *mask, *target, *result;
-	const char *reg = resolve_mmio(analysis, A);
-	if (!reg && A < 32) {
-		// profiles that does not map registers between 0 and 31 have MMIO regs at this range
-		reg = avr_registers[A];
-	}
-
-	mask = AVR_IMM(1u << b);
-	target = VARG(reg);
-	result = LOGAND(mask, target);
-	result = IS_ZERO(result);
-	return avr_il_branch_when(aop, pc, next_op->next_pc, result, false);
+	RzILOpBool *when = IS_ZERO(LOGAND(AVR_IMM(1u << b), avr_il_io_read(analysis, A)));
+	return avr_il_branch_when(aop, pc, next_op->next_pc, when, false);
 }
 
 static RzILOpEffect *avr_il_sbiw(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2672,7 +2460,7 @@ static RzILOpEffect *avr_il_sbiw(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis
 	// S: N ^ V, For signed tests.
 	S = avr_il_check_signess_flag();
 
-	return SEQ7(let, sbiw, Z, V, N, C, S);
+	return SEQ7(let, Z, V, N, C, S, sbiw);
 }
 
 static RzILOpEffect *avr_il_sbrc(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2756,13 +2544,13 @@ static RzILOpEffect *avr_il_sez(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 static RzILOpEffect *avr_il_st(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
 	RzILOpBitVector *addr;
 	RzILOpPure *src;
-	RzILOpEffect *st, *post_op, *let;
+	RzILOpEffect *st, *update, *let;
 	// *((ut8*)X) = Rd where X = (r27 << 8) | r26;
 	// *((ut8*)Y) = Rd where Y = (r29 << 8) | r28;
 	// *((ut8*)Z) = Rd where Z = (r31 << 8) | r30;
 	// When Z+ , Z is incremented by 1 after the execution (applies also to X and Y).
-	// When -X , X is decremented by 1 after the execution (applies also to Z and Y).
-	// When Y+q, Y is incremented by q after the execution (applies also to X and Z).
+	// When -X , X is decremented by 1 before the execution (applies also to Z and Y).
+	// When Y+q, the address is Y + q and Y is unchanged (applies also to Z).
 
 	// undefined behaviour per ISA below
 	// st X+, r26 ; st X+, r27 ; st -X, r26 ; st -X, r27
@@ -2789,31 +2577,34 @@ static RzILOpEffect *avr_il_st(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *
 		break;
 	}
 
+	if (aop->mnemonic == AVR_OP_STD) {
+		addr = ADD(addr, UN(AVR_IND_SIZE, q));
+	}
 	addr = AVR_ADDR(addr);
 	src = AVR_REG(Rd);
 	st = STOREW(addr, src);
 
-	if (Op != '+' && Op != '-') {
+	if (aop->mnemonic == AVR_OP_STD || (Op != '+' && Op != '-')) {
 		return st;
 	}
 
 	switch (Rr) {
 	case 'X':
 		addr = AVR_X();
-		post_op = AVR_SET_X(AVR_LET_IND, q, Op == '+');
+		update = AVR_SET_X(AVR_LET_IND, q, Op == '+');
 		break;
 	case 'Y':
 		addr = AVR_Y();
-		post_op = AVR_SET_Y(AVR_LET_IND, q, Op == '+');
+		update = AVR_SET_Y(AVR_LET_IND, q, Op == '+');
 		break;
 	default: // 'Z'
 		addr = AVR_Z();
-		post_op = AVR_SET_Z(AVR_LET_IND, q, Op == '+');
+		update = AVR_SET_Z(AVR_LET_IND, q, Op == '+');
 		break;
 	}
 
 	let = SETL(AVR_LET_IND, addr);
-	return SEQ3(st, let, post_op);
+	return Op == '-' ? SEQ3(let, update, st) : SEQ3(st, let, update);
 }
 
 static RzILOpEffect *avr_il_sts(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis) {
@@ -2962,26 +2753,18 @@ static RzILOpEffect *avr_il_xch(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis 
 	// *(Z) = Rd and Rd = *(Z)
 	ut16 Rd = aop->param[0];
 	avr_return_val_if_invalid_gpr(Rd, NULL);
-	RzILOpPure *x, *y;
-	RzILOpEffect *let, *set, *store;
+	RzILOpEffect *local, *load, *store;
 
-	// copy Rd
-	x = AVR_REG(Rd);
-	let = SETL(AVR_LET_RES, x);
+	// RES = *(Z)
+	local = SETL(AVR_LET_RES, LOADW(AVR_REG_SIZE, AVR_ADDR(AVR_Z())));
 
-	// Rd = *(Z)
-	x = AVR_Z();
-	x = UNSIGNED(AVR_ADDR_SIZE, x);
-	x = LOADW(AVR_REG_SIZE, x);
-	set = AVR_REG_SET(Rd, x);
+	// *(Z) = Rd
+	store = STOREW(AVR_ADDR(AVR_Z()), AVR_REG(Rd));
 
-	// *(Z) = RES
-	x = AVR_Z();
-	x = UNSIGNED(AVR_ADDR_SIZE, x);
-	y = VARL(AVR_LET_RES);
-	store = STOREW(x, y);
+	// Rd = RES, after the store since Rd can be part of Z
+	load = AVR_REG_SET(Rd, VARL(AVR_LET_RES));
 
-	return SEQ3(let, set, store);
+	return SEQ3(local, store, load);
 }
 
 typedef RzILOpEffect *(*avr_il_op)(AVROp *aop, AVROp *next_op, ut64 pc, RzAnalysis *analysis);
@@ -3069,7 +2852,7 @@ static avr_il_op avr_ops[AVR_OP_SIZE] = {
 	avr_il_push,
 	avr_il_rcall,
 	avr_il_ret,
-	avr_il_ret, /* AVR_OP_RETI - works same way as ret */
+	avr_il_reti,
 	avr_il_rjmp,
 	avr_il_rol,
 	avr_il_ror,
