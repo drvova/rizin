@@ -727,16 +727,11 @@ static RzILOpEffect *arithmetic_float_op_3(const csh handle, const cs_insn *insn
 	case SPARC_INS_FADDS:
 	case SPARC_INS_FADDD:
 	case SPARC_INS_FADDQ:
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FADD(SPARC_RMODE(), src0, src1), width);
 	case SPARC_INS_FNADDD:
-	case SPARC_INS_FNADDS: {
-		RzILOpPure *res = FADD(SPARC_RMODE(), src0, src1);
-		if (insn->id == SPARC_INS_FNADDD || insn->id == SPARC_INS_FNADDS) {
-			// Exceptions and overflows are ignored as long as FSR.cexc and FSR.aexc
-			// are not modeled yet.
-			res = FNEG(res);
-		}
-		return rz_sparc_fpure_to_freg(handle, mode, dst, res, width);
-	}
+	case SPARC_INS_FNADDS:
+		// The sum is negated before it is rounded, so x + -x gives +0.0.
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FSUB(SPARC_RMODE(), FNEG(src0), src1), width);
 	case SPARC_INS_FHADDS:
 	case SPARC_INS_FHADDD:
 	case SPARC_INS_FNHADDS:
@@ -746,14 +741,14 @@ static RzILOpEffect *arithmetic_float_op_3(const csh handle, const cs_insn *insn
 		// The sum can't overflow and is rounded only once. So calculate in the next wider format.
 		RzFloatFormat fmt = width == SPARC_WORD ? RZ_FLOAT_IEEE754_BIN_32 : RZ_FLOAT_IEEE754_BIN_64;
 		RzFloatFormat wide = width == SPARC_WORD ? RZ_FLOAT_IEEE754_BIN_64 : RZ_FLOAT_IEEE754_BIN_128;
-		bool is_sub = insn->id == SPARC_INS_FHSUBS || insn->id == SPARC_INS_FHSUBD;
+		bool is_neg = insn->id == SPARC_INS_FNHADDS || insn->id == SPARC_INS_FNHADDD;
+		bool is_sub = is_neg || insn->id == SPARC_INS_FHSUBS || insn->id == SPARC_INS_FHSUBD;
 		src0 = FCONVERT(wide, SPARC_RMODE(), src0);
 		src1 = FCONVERT(wide, SPARC_RMODE(), src1);
+		// The sum is negated before it is rounded, so x + -x gives +0.0.
+		src0 = is_neg ? FNEG(src0) : src0;
 		RzILOpPure *sum = is_sub ? FSUB(SPARC_RMODE(), src0, src1) : FADD(SPARC_RMODE(), src0, src1);
 		RzILOpPure *res = FCONVERT(fmt, SPARC_RMODE(), FDIV(SPARC_RMODE(), sum, INT2F(wide, SPARC_RMODE(), U64(2))));
-		if (insn->id == SPARC_INS_FNHADDS || insn->id == SPARC_INS_FNHADDD) {
-			res = FNEG(res);
-		}
 		return rz_sparc_fpure_to_freg(handle, mode, dst, res, width);
 	}
 	case SPARC_INS_FDIVS:

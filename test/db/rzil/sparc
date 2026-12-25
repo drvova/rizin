@@ -1086,3 +1086,28 @@ f4 = 0x03040506
 f5 = 0x0708090a
 EOF
 RUN
+
+NAME=Negated sum of opposite floats - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 91a00a2491a00e24
+aezi
+ar f0=0x3f800000
+ar f4=0xbf800000
+ar f8=0x55
+aezs
+ar f8
+ar f8=0x55
+aezs
+ar f8
+EOF
+EXPECT=<<EOF
+f8 = 0x00000000
+f8 = 0x00000000
+EOF
+RUN
