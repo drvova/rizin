@@ -43,6 +43,7 @@ ODIN_PLUGIN(propeller)
 ODIN_PLUGIN(rsp)
 ODIN_PLUGIN(snes)
 ODIN_PLUGIN(spc700)
+ODIN_PLUGIN(vax)
 ODIN_PLUGIN(xap)
 #pragma GCC visibility pop
 
