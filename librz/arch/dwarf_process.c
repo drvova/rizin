@@ -687,32 +687,43 @@ static char *anonymous_type_name(RzBaseTypeKind k, ut64 offset) {
 	return anonymous_name(rz_type_base_type_kind_as_string(k), offset);
 }
 
+static RzBinDwarfCompUnit *die_unit(const RzBinDwarfDie *die, const RzBinDWARF *dw) {
+	return ht_up_find(dw->info->unit_by_offset, die->unit_offset, NULL);
+}
+
 /**
- * \brief Get the DIE name or create unique one from its offset
- * \return char* DIEs name or NULL if error
+ * \brief Make the unit of \p die the current one
+ *
+ * A reference can lead to another unit, which has its own tables of strings and addresses.
+ * \return the previous unit, which the caller sets again when it is done with the DIE
+ */
+static RzBinDwarfCompUnit *enter_unit(DwContext *ctx, const RzBinDwarfDie *die) {
+	RzBinDwarfCompUnit *outer = ctx->unit;
+	if (die->unit_offset != outer->offset) {
+		RzBinDwarfCompUnit *unit = die_unit(die, ctx->dw);
+		ctx->unit = unit ? unit : outer;
+	}
+	return outer;
+}
+
+/**
+ * \brief Get the name of the DIE or of its declaration
+ * \return char* DIEs name or NULL if it has none
  */
 static char *die_name(const RzBinDwarfDie *die, DwContext *ctx) {
 	RzBinDwarfAttr *name_at = rz_bin_dwarf_die_get_attr(die, DW_AT_name);
-	if (name_at) {
-		return at_string_escaped(name_at, ctx);
+	if (!name_at) {
+		RzBinDwarfAttr *spec_at = rz_bin_dwarf_die_get_attr(die, DW_AT_specification);
+		die = spec_at ? ht_up_find(ctx->dw->info->die_by_offset, attr_reference(spec_at), NULL) : NULL;
+		name_at = die ? rz_bin_dwarf_die_get_attr(die, DW_AT_name) : NULL;
 	}
-	RzBinDwarfAttr *spec_at = rz_bin_dwarf_die_get_attr(die, DW_AT_specification);
-	if (!spec_at) {
-		return NULL;
-	}
-	RzBinDwarfDie *spec = ht_up_find(ctx->dw->info->die_by_offset, attr_reference(spec_at), NULL);
-	if (!spec) {
-		return NULL;
-	}
-	name_at = rz_bin_dwarf_die_get_attr(spec, DW_AT_name);
 	if (!name_at) {
 		return NULL;
 	}
-	return at_string_escaped(name_at, ctx);
-}
-
-static const RzBinDwarfCompUnit *die_unit(const RzBinDwarfDie *die, const RzBinDWARF *dw) {
-	return ht_up_find(dw->info->unit_by_offset, die->unit_offset, NULL);
+	RzBinDwarfCompUnit *outer = enter_unit(ctx, die);
+	char *name = at_string_escaped(name_at, ctx);
+	ctx->unit = outer;
+	return name;
 }
 
 /**
@@ -995,6 +1006,7 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 	}
 	rz_set_u_add(visited, offset);
 	ctx->depth++;
+	RzBinDwarfCompUnit *outer = enter_unit(ctx, die);
 
 	// get size of first type DIE that has size
 	if (size && *size == 0) {
@@ -1131,6 +1143,7 @@ static RZ_OWN RzType *type_parse_from_offset_internal(
 	}
 
 end:
+	ctx->unit = outer;
 	ctx->depth--;
 	rz_set_u_delete(visited, offset);
 	return type;
@@ -1165,6 +1178,7 @@ static RzType *type_parse_from_abstract_origin(DwContext *ctx, ut64 offset, char
 	char *name = NULL;
 	char *linkname = NULL;
 	RzType *type = NULL;
+	RzBinDwarfCompUnit *outer = enter_unit(ctx, die);
 	const RzBinDwarfAttr *attr;
 	rz_vector_foreach (&die->attrs, attr) {
 		switch (attr->at) {
@@ -1189,6 +1203,7 @@ static RzType *type_parse_from_abstract_origin(DwContext *ctx, ut64 offset, char
 		replace_string(name_out, rz_str_dup(prefer_name));
 	}
 beach:
+	ctx->unit = outer;
 	free(name);
 	free(linkname);
 	return type;
@@ -1364,6 +1379,7 @@ static bool enum_children_parse(
 }
 
 static void function_apply_specification(DwContext *ctx, const RzBinDwarfDie *die, RzAnalysisDwarfFunction *fn) {
+	RzBinDwarfCompUnit *outer = enter_unit(ctx, die);
 	RzBinDwarfAttr *attr = NULL;
 	rz_vector_foreach (&die->attrs, attr) {
 		switch (attr->at) {
@@ -1392,6 +1408,7 @@ static void function_apply_specification(DwContext *ctx, const RzBinDwarfDie *di
 			break;
 		}
 	}
+	ctx->unit = outer;
 }
 
 static void RzBinDwarfBlock_log(DwContext *ctx, const RzBinDwarfBlock *block, ut64 offset, const RzBinDwarfRange *range) {

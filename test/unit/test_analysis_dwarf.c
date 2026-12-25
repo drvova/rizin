@@ -27,6 +27,7 @@ typedef struct {
 
 #define NAME(name)      { DW_AT_name, DW_FORM_string, 0, name }
 #define LINK_NAME(name) { DW_AT_linkage_name, DW_FORM_string, 0, name }
+#define STRX(at, index) { at, DW_FORM_strx, index, NULL }
 #define REF(at, label)  { at, DW_FORM_ref_addr, label, NULL }
 #define TYPE(label)     REF(DW_AT_type, label)
 #define NUM(at, value)  { at, DW_FORM_udata, value, NULL }
@@ -45,6 +46,8 @@ enum { LABELS = 32,
 static struct {
 	Section abbrev;
 	Section info;
+	Section str; ///< optional, with the offsets of its strings in str_offsets
+	Section str_offsets;
 	ut64 code;
 	size_t unit;
 	ut64 labels[LABELS]; ///< offsets of the DIEs
@@ -123,13 +126,23 @@ static void end(void) {
 	put_num(&t.info, 0, 1);
 }
 
-static void begin_unit(void) {
+/// Adds a string to the ones which STRX refers to
+static void put_str(const char *text) {
+	put_num(&t.str_offsets, t.str.size, 4);
+	put(&t.str, text, strlen(text) + 1);
+}
+
+static void begin_unit_with_strings(ut64 str_offsets_base) {
 	t.unit = t.info.size;
 	put_num(&t.info, 0, 4);
 	put_num(&t.info, 4, 2);
 	put_num(&t.info, 0, 4);
 	put_num(&t.info, 8, 1);
-	DIE(0, DW_TAG_compile_unit, true, NUM(DW_AT_language, DW_LANG_C99));
+	DIE(0, DW_TAG_compile_unit, true, NUM(DW_AT_language, DW_LANG_C99), NUM(DW_AT_str_offsets_base, str_offsets_base));
+}
+
+static void begin_unit(void) {
+	begin_unit_with_strings(0);
 }
 
 static void end_unit(void) {
@@ -161,6 +174,11 @@ static void process_with(const char *arch, int bits) {
 		rz_type_db_purge(t.analysis->typedb);
 	}
 	t.dw = RZ_NEW0(RzBinDWARF);
+	if (t.str.size) {
+		t.dw->str = rz_bin_dwarf_str_new(reader(&t.str));
+		t.dw->str_offsets = RZ_NEW0(RzBinDwarfStrOffsets);
+		t.dw->str_offsets->R = reader(&t.str_offsets);
+	}
 	t.dw->abbrev = rz_bin_dwarf_abbrev_new(reader(&t.abbrev));
 	t.dw->info = rz_bin_dwarf_info_from_buf(reader(&t.info), t.dw);
 	RzAnalysisDebugInfo *debug_info = rz_analysis_get_debug_info(t.analysis);
@@ -512,6 +530,46 @@ static bool test_dwarf_sibling_in_other_unit(void) {
 	mu_end;
 }
 
+// A reference can lead to another unit, whose strings are in another part of the table.
+static bool test_dwarf_strings_of_other_unit(void) {
+	put_str("wrong0");
+	put_str("wrong1");
+	put_str("wrong2");
+	put_str("wrong3");
+	put_str("type");
+	put_str("function");
+	put_str("variable");
+	put_str("structure");
+	begin_unit_with_strings(0);
+	DIE(2, DW_TAG_typedef, false, NAME("alias"), TYPE(6));
+	DIE(3, DW_TAG_subprogram, true, REF(DW_AT_specification, 7), ADDR(DW_AT_low_pc, 0x1000));
+	DIE(4, DW_TAG_variable, false, REF(DW_AT_abstract_origin, 8), EXPR(DW_AT_location, "\x50"));
+	end();
+	DIE(5, DW_TAG_structure_type, false, REF(DW_AT_specification, 9));
+	end_unit();
+	begin_unit_with_strings(16);
+	DIE(6, DW_TAG_base_type, false, STRX(DW_AT_name, 0), NUM(DW_AT_byte_size, 4));
+	DIE(7, DW_TAG_subprogram, false, STRX(DW_AT_name, 1), TYPE(6), NUM(DW_AT_declaration, 1));
+	DIE(8, DW_TAG_variable, false, STRX(DW_AT_name, 2), TYPE(6));
+	DIE(9, DW_TAG_structure_type, false, STRX(DW_AT_name, 3));
+	end_unit();
+	process();
+	mu_assert_streq(type_string(base_type("alias")->type), "type", "target of the type definition");
+	mu_assert_notnull(base_type("type"), "type of the other unit");
+	mu_assert_null(base_type("wrong0"), "string of the first unit");
+	const RzAnalysisDwarfFunction *fn = ht_up_find(info()->function_by_offset, t.labels[3], NULL);
+	mu_assert_notnull(fn, "function");
+	mu_assert_streq(fn->name, "function", "name of the function");
+	const RzAnalysisDwarfVariable *var = ht_up_find(info()->variable_by_offset, t.labels[4], NULL);
+	mu_assert_notnull(var, "variable");
+	mu_assert_streq(var->name, "variable", "name of the variable");
+	const RzBaseType *type = ht_up_find(info()->base_type_by_offset, t.labels[5], NULL);
+	mu_assert_notnull(type, "structure");
+	mu_assert_streq(type->name, "structure", "name of the structure");
+	done();
+	mu_end;
+}
+
 // The last attribute counts, nothing of the others stays allocated.
 static bool test_dwarf_repeated_attributes(void) {
 	begin_unit();
@@ -595,6 +653,7 @@ static int all_tests(void) {
 	mu_run_test(test_dwarf_type_chain);
 	mu_run_test(test_dwarf_nested_types);
 	mu_run_test(test_dwarf_sibling_in_other_unit);
+	mu_run_test(test_dwarf_strings_of_other_unit);
 	mu_run_test(test_dwarf_repeated_attributes);
 	mu_run_test(test_dwarf_same_name);
 	mu_run_test(test_dwarf_same_name_without_type);
