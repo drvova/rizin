@@ -1274,3 +1274,301 @@ sreg
 sreg = 0x02
 EOF
 RUN
+
+NAME=add and sub flags with a source of 0 or 256 after the carry
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+aei
+aeim
+# adc r16, r17 with r17 + C = 0x100
+wx 011f
+ar r16=0x08
+ar r17=0xff
+ar cf=1
+ar pc=0
+aes
+ar r16
+ar sreg
+# sbc r16, r17 with r17 + C = 0x100
+wx 010b
+ar r16=0x08
+ar r17=0xff
+ar sreg=0
+ar cf=1
+ar pc=0
+aes
+ar r16
+ar sreg
+# cpc keeps Z only when it was set
+wx 0107
+ar r16=0x08
+ar r17=0x08
+ar sreg=0
+ar pc=0
+aes
+ar sreg
+ar sreg=2
+ar pc=0
+aes
+ar sreg
+# cpi r16, 0x18 has a borrow from bit 3 only for the low nibble
+wx 0831
+ar r16=0x20
+ar pc=0
+aes
+ar sreg
+EOF
+EXPECT=<<EOF
+r16 = 0x08
+sreg = 0x21
+r16 = 0x08
+sreg = 0x21
+sreg = 0x00
+sreg = 0x02
+sreg = 0x20
+EOF
+RUN
+
+NAME=com, neg, or and asr
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+aei
+aeim
+wx 00950195012b0595
+ar r16=0xff
+ar r17=0x81
+ar sreg=0
+aes
+ar r16
+ar sreg
+ar r16=0x80
+aes
+ar r16
+ar sreg
+ar r16=0x01
+aes
+ar r16
+ar sreg
+aes
+ar r16
+ar sreg
+EOF
+EXPECT=<<EOF
+r16 = 0x00
+sreg = 0x03
+r16 = 0x80
+sreg = 0x0d
+r16 = 0x81
+sreg = 0x15
+r16 = 0xc0
+sreg = 0x15
+EOF
+RUN
+
+NAME=sbi, cbi, in and out use the I/O space at 0x20
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+wa "sbi 0x05, 3;cbi 0x06, 0;in r16, 0x05;out 0x07, r16"
+pdq 4
+ao 4~^esil
+EOF
+EXPECT=<<EOF
+0x00000000 sbi 0x05, 3
+0x00000002 cbi 0x06, 0
+0x00000004 in r16, 0x05
+0x00000006 out 0x07, r16
+esil: 3,1,<<,_io,37,+,[1],|,_io,37,+,=[1]
+esil: 0xff,0,1,<<,^,_io,38,+,[1],&,_io,38,+,=[1]
+esil: _io,37,+,[1],r16,=
+esil: r16,_io,39,+,=[1]
+EOF
+RUN
+
+NAME=an XMEGA without a model of its own has its I/O space at 0
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+e asm.cpu=ATxmega64a4u
+wa "sbi 0x05, 3;in r16, 0x05;out 0x07, r16"
+ao 3~^esil
+e asm.cpu=ATmega8
+ao 1~^esil
+EOF
+EXPECT=<<EOF
+esil: 3,1,<<,_io,5,+,[1],|,_io,5,+,=[1]
+esil: _io,5,+,[1],r16,=
+esil: r16,_io,7,+,=[1]
+esil: 3,1,<<,_io,37,+,[1],|,_io,37,+,=[1]
+EOF
+RUN
+
+NAME=lac, las and lat return the old memory value
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+wx 069305930793
+aei
+ar _ram=0x100
+ar z=0x20
+ar r16=0x0f
+wx 3c @ 0x120
+aes
+ar r16
+p8 1 @ 0x120
+aes
+ar r16
+p8 1 @ 0x120
+aes
+ar r16
+p8 1 @ 0x120
+EOF
+EXPECT=<<EOF
+r16 = 0x3c
+30
+r16 = 0x30
+3c
+r16 = 0x3c
+0c
+EOF
+RUN
+
+NAME=the return address is counted in words
+FILE=malloc://0x30000
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+e asm.cpu=ATmega1280
+e io.cache=true
+s 0x10000
+wa "call 0x18000"
+wa ret @ 0x18000
+aei
+ar _ram=0x20000
+ar sp=0x1000
+ar pc=0x10000
+aes
+ar pc
+ar sp
+p8 3 @ 0x20ffe
+aes
+ar pc
+ar sp
+EOF
+EXPECT=<<EOF
+pc = 0x00018000
+sp = 0x0ffe
+000280
+pc = 0x00010004
+sp = 0x1000
+EOF
+RUN
+
+NAME=step above 64 KB
+FILE=malloc://0x40000
+CMDS=<<EOF
+e asm.arch=avr
+e asm.cpu=ATmega2560
+wa "ldi r16, 1" @ 0x20000
+s 0x20000
+aei
+ar pc=0x20000
+aes
+ar r16
+ar pc
+EOF
+EXPECT=<<EOF
+r16 = 0x01
+pc = 0x00020002
+EOF
+RUN
+
+NAME=big endian words
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=avr
+e asm.cpu=ATmega8
+e cfg.bigendian=true
+wx e10f
+ao~disasm,esil
+EOF
+EXPECT=<<EOF
+disasm: ldi r16, 0x1f
+esil: 0x1f,r16,=
+EOF
+RUN
+
+NAME=break is not adiw
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+wx 98959896
+ao 2~^esil
+EOF
+EXPECT=<<EOF
+esil: BREAK
+esil: 7,r27,>>,8,40,8,r27,<<,r26,|,+,DUP,r26,=,>>,r27,=,DUP,!,7,r27,>>,&,vf,:=,r27,0x80,&,!,!,nf,:=,8,r27,<<,r26,|,!,zf,:=,7,r27,>>,!,&,cf,:=,vf,nf,^,sf,:=
+EOF
+RUN
+
+NAME=elpm without operands
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+wx d895
+ao~^esil
+EOF
+EXPECT=<<EOF
+esil: 16,rampz,<<,z,+,_prog,+,[1],r0,=
+EOF
+RUN
+
+NAME=spm erases, fills and writes a page
+FILE=malloc://0x1000
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+e asm.cpu=ATmega8
+wx e895
+aei
+ar _prog=0
+ar _page=0x800
+ar z=0x142
+wb 00 @ 0x100!0x100
+ar spmcsr=3
+aes
+p8 2 @ 0x13e
+p8 2 @ 0x140
+p8 2 @ 0x17e
+p8 2 @ 0x180
+ar pc=0
+ar spmcsr=1
+ar r0=0x12
+ar r1=0x34
+aes
+p8 4 @ 0x800
+ar pc=0
+ar spmcsr=5
+aes
+p8 4 @ 0x140
+p8 2 @ 0x180
+EOF
+EXPECT=<<EOF
+0000
+ffff
+ffff
+0000
+00001234
+00001234
+0000
+EOF
+RUN

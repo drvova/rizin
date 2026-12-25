@@ -550,12 +550,31 @@ x = 0x00
 y = 0x00
 flags = 0x01
 sp = 0x00
-pc = 0x0001
+pc = 0x0002
 a = 0x0f
 x = 0x0f
 y = 0x00
 flags = 0x00
 sp = 0x00
 pc = 0x0002
+EOF
+RUN
+
+NAME=6502 slo changes its own pointer
+FILE=malloc://0x10000
+ARGS=-a 6502
+CMDS=<<EOF
+# the pointer at 0x40 points to itself, a |= 0x40 << 1
+wx 4000 @ 0x40
+wx 1340 @ 0x200
+s 0x200
+aezi
+aezs
+ar a
+p8 1 @ 0x40
+EOF
+EXPECT=<<EOF
+a = 0x80
+80
 EOF
 RUN

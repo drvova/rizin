@@ -9,5 +9,7 @@ typedef struct {
 } _6502State;
 
 int disass_6502(ut64 pc, RzAsmOp *op, const ut8 *buf, ut64 len);
+RZ_IPI const char *format_6502(ut8 opcode);
+RZ_IPI int size_6502(ut8 opcode);
 
 #endif /* DISASSEMBLE_6502_H */

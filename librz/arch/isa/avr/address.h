@@ -39,6 +39,14 @@ static inline ut64 avr_pc_mask(const char *cpu) {
 	return UT64_MAX;
 }
 
+/**
+ * Returns the data space address of a register of the I/O space: it follows the 32 general
+ * purpose registers, unless the core is an XMEGA, which does not map them.
+ */
+static inline ut32 avr_io_address(const char *cpu, ut16 port) {
+	return cpu && !rz_str_ncasecmp(cpu, "ATxmega", strlen("ATxmega")) ? port : port + 0x20;
+}
+
 // The encoded displacement is in words relative to the following instruction.
 static inline st16 avr_relative_offset(ut16 field, unsigned bits) {
 	int sign = 1 << (bits - 1);

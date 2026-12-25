@@ -8,6 +8,7 @@
 #include "avr_esil.h"
 #include "address.h"
 #include <rz_crypto.h>
+#include "analysis_private.h"
 
 /** \file avr_esil.c
  * Converts AVR instructions into ESIL statements
@@ -57,7 +58,6 @@ static OPCODE_DESC *avr_op_analyze(RzAnalysis *analysis, RzAnalysisOp *op, ut64 
 		consts \
 	}
 #define MASK(bits)       ((bits) == 32 ? 0xffffffff : (~((~((ut32)0)) << (bits))))
-#define CPU_PC_MASK(cpu) MASK((cpu)->pc)
 #define CPU_PC_SIZE(cpu) ((((cpu)->pc) >> 3) + ((((cpu)->pc) & 0x07) ? 1 : 0))
 
 #define INST_HANDLER(OPCODE_NAME) static void _inst__##OPCODE_NAME(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf, int len, int *fail, CPU_MODEL *cpu)
@@ -120,8 +120,14 @@ CPU_CONST cpu_memsize_xmega128a4u[] = {
 	{ NULL, 0, 0, 0 },
 };
 
+// The page size is the number of address bits of a page in words.
 CPU_CONST cpu_pagesize_5_bits[] = {
 	{ "page_size", CPU_CONST_PARAM, 5, sizeof(ut8) },
+	{ NULL, 0, 0, 0 },
+};
+
+CPU_CONST cpu_pagesize_6_bits[] = {
+	{ "page_size", CPU_CONST_PARAM, 6, sizeof(ut8) },
 	{ NULL, 0, 0, 0 },
 };
 
@@ -146,7 +152,10 @@ CPU_MODEL cpu_models[] = {
 	{ .model = "ATmega2560", .pc = 17, .inherit = "ATmega640" },
 	{ .model = "ATmega2561", .pc = 17, .inherit = "ATmega640" },
 	{ .model = "ATmega88", .pc = 13, .inherit = "ATmega8" },
-	//	CPU_MODEL_DECL ("ATmega168",   13, 512, 512),
+	{ .model = "ATmega16", .pc = 13, .consts = { cpu_reg_common, cpu_memsize_common, cpu_pagesize_6_bits, NULL } },
+	{ .model = "ATmega168", .pc = 13, .inherit = "ATmega16" },
+	{ .model = "ATmega328p", .pc = 14, .inherit = "ATmega16" },
+	{ .model = "ATmega32u4", .pc = 14, .inherit = "ATmega16" },
 	// last model is the default AVR - ATmega8 forever!
 	{ .model = "ATmega8", .pc = 13, .consts = { cpu_reg_common, cpu_memsize_common, cpu_pagesize_5_bits, NULL } },
 };
@@ -154,9 +163,6 @@ CPU_MODEL cpu_models[] = {
 static CPU_MODEL *get_cpu_model(const char *model);
 
 static CPU_MODEL *__get_cpu_model_recursive(const char *model) {
-	if (!model) {
-		return &cpu_models[0];
-	}
 	CPU_MODEL *cpu = NULL;
 
 	for (cpu = cpu_models; cpu < cpu_models + ((sizeof(cpu_models) / sizeof(CPU_MODEL))) - 1; cpu++) {
@@ -178,7 +184,7 @@ static CPU_MODEL *__get_cpu_model_recursive(const char *model) {
 
 static CPU_MODEL *get_cpu_model(const char *model) {
 	if (!model) {
-		return &cpu_models[0];
+		return &cpu_models[RZ_ARRAY_SIZE(cpu_models) - 1];
 	}
 	static CPU_MODEL *cpu = NULL;
 	// cached value?
@@ -237,7 +243,7 @@ static CPU_CONST *const_by_value(CPU_MODEL *cpu, int type, ut32 v) {
 	return NULL;
 }
 
-static RzStrBuf *__generic_io_dest(ut8 port, int write, CPU_MODEL *cpu) {
+static RzStrBuf *__generic_io_dest(RzAnalysis *analysis, ut8 port, int write, CPU_MODEL *cpu) {
 	RzStrBuf *r = rz_strbuf_new("");
 	CPU_CONST *c = const_by_value(cpu, CPU_CONST_REG, port);
 	if (c != NULL) {
@@ -246,7 +252,7 @@ static RzStrBuf *__generic_io_dest(ut8 port, int write, CPU_MODEL *cpu) {
 			rz_strbuf_append(r, ",=");
 		}
 	} else {
-		rz_strbuf_setf(r, "_io,%d,+,%s[1]", port, write ? "=" : "");
+		rz_strbuf_setf(r, "_io,%u,+,%s[1]", avr_io_address(rz_analysis_get_cpu(analysis), port), write ? "=" : "");
 	}
 
 	return r;
@@ -300,6 +306,53 @@ static void __generic_push(RzAnalysisOp *op, int sz) {
 	ESIL_A("-%d,sp,+=,", sz); // decrement stack pointer
 }
 
+/**
+ * Pushes the return address, which is counted in words on the stack.
+ */
+static void __generic_push_pc(RzAnalysisOp *op, CPU_MODEL *cpu) {
+	ESIL_A("1,pc,>>,"); // esil is already pointing to the next instruction (@ret)
+	__generic_push(op, CPU_PC_SIZE(cpu));
+}
+
+/**
+ * Rd += Rr or Rd += Rr + C, with all the flags.
+ *
+ * The carries out of bit 3 and bit 6 are calculated from the operands: the flag
+ * operations of ESIL compare the result with the old value, which are the same when
+ * the source and the carry add up to a multiple of the size.
+ */
+static void __generic_add(RzAnalysisOp *op, ut32 d, ut32 r, bool carry) {
+	const char *cf = carry ? "cf,+," : "";
+	ESIL_A("4,15,r%u,&,15,r%u,&,+,%s>>,hf,:=,", r, d, cf);
+	ESIL_A("7,127,r%u,&,127,r%u,&,+,%s>>,vf,:=,", r, d, cf);
+	ESIL_A("8,r%u,r%u,+,%sDUP,r%u,=,>>,cf,:=,", r, d, cf, d); // Rd = Rd + Rr + C
+	ESIL_A("cf,vf,^,vf,:=,"); // V = carry from bit 6 ^ carry from bit 7
+	ESIL_A("r%u,!,zf,:=,", d);
+	ESIL_A("0x80,r%u,&,!,!,nf,:=,", d);
+	ESIL_A("vf,nf,^,sf,:=,");
+}
+
+/**
+ * Rd - source or Rd - source - C, with all the flags. The result is stored in Rd
+ * unless it is a comparison.
+ */
+static void __generic_sub(RzAnalysisOp *op, ut32 d, const char *source, bool carry, bool store) {
+	const char *cf = carry ? "cf,+," : "";
+	char result[64];
+	rz_strf(result, "%s,%sr%u,-,", source, cf, d);
+	ESIL_A("1,4,15,%s,&,%s15,r%u,&,-,>>,&,hf,:=,", source, cf, d);
+	ESIL_A("1,7,127,%s,&,%s127,r%u,&,-,>>,&,vf,:=,", source, cf, d);
+	ESIL_A("0x80,%s&,!,!,nf,:=,", result);
+	ESIL_A("0xff,%s&,!,%szf,:=,", result, carry ? "zf,&," : "");
+	if (store) {
+		ESIL_A("1,8,%sDUP,r%u,=,>>,&,cf,:=,", result, d);
+	} else {
+		ESIL_A("1,8,%s>>,&,cf,:=,", result);
+	}
+	ESIL_A("cf,vf,^,vf,:=,"); // V = borrow of bit 7 ^ borrow of bit 8
+	ESIL_A("vf,nf,^,sf,:=,");
+}
+
 INST_HANDLER(adc) { // ADC Rd, Rr
 	// ROL Rd
 	if (len < 2) {
@@ -307,12 +360,7 @@ INST_HANDLER(adc) { // ADC Rd, Rr
 	}
 	const ut32 d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 1) << 4);
 	const ut32 r = (buf[0] & 0xf) | ((buf[1] & 2) << 3);
-	ESIL_A("r%d,cf,+,r%d,+=,", r, d); // Rd + Rr + C
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$c,hf,:=,");
-	ESIL_A("7,$c,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("0x80,r%d,&,!,!,nf,:=", d);
+	__generic_add(op, d, r, true);
 }
 
 INST_HANDLER(add) { // ADD Rd, Rr
@@ -322,12 +370,7 @@ INST_HANDLER(add) { // ADD Rd, Rr
 	}
 	const ut32 d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 1) << 4);
 	const ut32 r = (buf[0] & 0xf) | ((buf[1] & 2) << 3);
-	ESIL_A("r%d,r%d,+=,", r, d); // Rd + Rr
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$c,hf,:=,");
-	ESIL_A("7,$c,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("0x80,r%d,&,!,!,nf,:=,", d);
+	__generic_add(op, d, r, false);
 }
 
 INST_HANDLER(adiw) { // ADIW Rd+1:Rd, K
@@ -371,7 +414,7 @@ INST_HANDLER(asr) { // ASR Rd
 		return;
 	}
 	int d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 1) << 4);
-	ESIL_A("r%d,0x1,&,cf,:=,0x1,r%d,>>,r%d,0x80,&,|,", d, d, d);
+	ESIL_A("r%d,0x1,&,cf,:=,0x1,r%d,>>,r%d,0x80,&,|,r%d,=,", d, d, d, d);
 	// 0: R=(Rd >> 1) | Rd7
 	ESIL_A("$z,zf,:=,"); // Z
 	ESIL_A("r%d,0x80,&,!,!,nf,:=,", d); // N
@@ -462,11 +505,8 @@ INST_HANDLER(call) { // CALL k
 	if (len < 4) {
 		return;
 	}
-	ut64 jump = (buf[2] << 1) | (buf[3] << 9) | (buf[1] & 0x01) << 23 | (buf[0] & 0x01) << 17 | (buf[0] & 0xf0) << 14;
-	ESIL_A("pc,"); // esil is already pointing to
-		       // next instruction (@ret)
-	__generic_push(op, CPU_PC_SIZE(cpu)); // push @ret in stack
-	ESIL_A("%" PFMT64d ",pc,=,", jump); // jump!
+	__generic_push_pc(op, cpu); // push @ret in stack
+	ESIL_A("%" PFMT64d ",pc,=,", op->jump); // jump!
 }
 
 INST_HANDLER(cbi) { // CBI A, b
@@ -478,12 +518,12 @@ INST_HANDLER(cbi) { // CBI A, b
 	RzStrBuf *io_port;
 
 	// read port a and clear bit b
-	io_port = __generic_io_dest(a, 0, cpu);
+	io_port = __generic_io_dest(analysis, a, 0, cpu);
 	ESIL_A("0xff,%d,1,<<,^,%s,&,", b, rz_strbuf_get(io_port));
 	rz_strbuf_free(io_port);
 
 	// write result to port a
-	io_port = __generic_io_dest(a, 1, cpu);
+	io_port = __generic_io_dest(analysis, a, 1, cpu);
 	ESIL_A("%s,", rz_strbuf_get(io_port));
 	rz_strbuf_free(io_port);
 }
@@ -494,7 +534,7 @@ INST_HANDLER(com) { // COM Rd
 	}
 	int r = ((buf[0] >> 4) & 0x0f) | ((buf[1] & 1) << 4);
 
-	ESIL_A("r%d,0xff,-,r%d,=,$z,zf,:=,0,cf,:=,0,vf,:=,r%d,0x80,&,!,!,nf,:=,vf,nf,^,sf,:=", r, r, r);
+	ESIL_A("r%d,0xff,-,r%d,=,$z,zf,:=,1,cf,:=,0,vf,:=,r%d,0x80,&,!,!,nf,:=,vf,nf,^,sf,:=", r, r, r);
 	// Rd = 0xFF-Rd
 }
 
@@ -502,31 +542,20 @@ INST_HANDLER(cp) { // CP Rd, Rr
 	if (len < 2) {
 		return;
 	}
-	const ut32 r = (buf[0] & 0x0f) | ((buf[1] << 3) & 0x10);
-	const ut32 d = ((buf[0] >> 4) & 0x0f) | ((buf[1] << 4) & 0x10);
-	ESIL_A("r%d,r%d,-,0x80,&,!,!,nf,:=,", r, d);
-	ESIL_A("r%d,r%d,==,", r, d);
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$b,hf,:=,");
-	ESIL_A("8,$b,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("vf,nf,^,sf,:=");
+	const ut32 d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 1) << 4);
+	const ut32 r = (buf[0] & 0xf) | ((buf[1] & 2) << 3);
+	char source[8];
+	__generic_sub(op, d, rz_strf(source, "r%u", r), false, false);
 }
 
 INST_HANDLER(cpc) { // CPC Rd, Rr
 	if (len < 2) {
 		return;
 	}
-	const ut32 r = (buf[0] & 0x0f) | ((buf[1] << 3) & 0x10);
-	const ut32 d = ((buf[0] >> 4) & 0x0f) | ((buf[1] << 4) & 0x10);
-
-	ESIL_A("cf,r%d,+,DUP,r%d,-,0x80,&,!,!,nf,:=,", r, d); // Rd - Rr - C
-	ESIL_A("r%d,==,", d);
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$b,hf,:=,");
-	ESIL_A("8,$b,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("vf,nf,^,sf,:=");
+	const ut32 d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 1) << 4);
+	const ut32 r = (buf[0] & 0xf) | ((buf[1] & 2) << 3);
+	char source[8];
+	__generic_sub(op, d, rz_strf(source, "r%u", r), true, false);
 }
 
 INST_HANDLER(cpi) { // CPI Rd, K
@@ -534,14 +563,9 @@ INST_HANDLER(cpi) { // CPI Rd, K
 		return;
 	}
 	const ut32 d = ((buf[0] >> 4) & 0xf) + 16;
-	const ut32 k = (buf[0] & 0xf) | ((buf[1] & 0xf) << 4);
-	ESIL_A("%d,r%d,-,0x80,&,!,!,nf,:=,", k, d); // Rd - k
-	ESIL_A("%d,r%d,==,", k, d);
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$b,hf,:=,");
-	ESIL_A("8,$b,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("vf,nf,^,sf,:=");
+	const ut32 k = ((buf[1] & 0xf) << 4) | (buf[0] & 0xf);
+	char source[8];
+	__generic_sub(op, d, rz_strf(source, "%u", k), false, false);
 }
 
 INST_HANDLER(cpse) { // CPSE Rd, Rr
@@ -577,10 +601,7 @@ INST_HANDLER(eijmp) { // EIJMP
 }
 
 INST_HANDLER(eicall) { // EICALL
-	// push pc in stack
-	ESIL_A("pc,"); // esil is already pointing to
-		       // next instruction (@ret)
-	__generic_push(op, CPU_PC_SIZE(cpu)); // push @ret in stack
+	__generic_push_pc(op, cpu); // push @ret in stack
 	// do a standard EIJMP
 	INST_CALL(eijmp);
 }
@@ -612,6 +633,16 @@ INST_HANDLER(eor) { // EOR Rd, Rr
 	// 0: Rd ^= Rr
 }
 
+static void __generic_fmul(RzAnalysisOp *op, ut32 d, bool sign_d, ut32 r, bool sign_r) {
+	static const char *sign_extend = "DUP,0x80,&,?{,0xff00,|,},";
+	ESIL_A("8,1,");
+	ESIL_A("r%u,%s", d, sign_d ? sign_extend : "");
+	ESIL_A("r%u,%s", r, sign_r ? sign_extend : "");
+	ESIL_A("*,DUP,0x8000,&,!,!,cf,:=,"); // C = R/15 before the shift
+	ESIL_A("<<,DUP,r0,=,>>,r1,=,"); // R1:R0 = (Rd * Rr) << 1
+	ESIL_A("8,r1,<<,r0,|,!,zf,:="); // Z = !R
+}
+
 INST_HANDLER(fmul) { // FMUL Rd, Rr
 	if (len < 1) {
 		return;
@@ -619,10 +650,7 @@ INST_HANDLER(fmul) { // FMUL Rd, Rr
 	const ut32 d = ((buf[0] >> 4) & 0x7) + 16;
 	const ut32 r = (buf[0] & 0x7) + 16;
 
-	ESIL_A("8,");
-	ESIL_A("0xffff,1,r%d,r%d,*,<<,&,DUP,r0,=,>>,r1,=,", r, d); // 0: r1_r0 = (rd * rr) << 1
-	ESIL_A("8,r1,<<,r0,|,DUP,0x8000,&,!,!,cf,:=,"); // C = R/15
-	ESIL_A("!,zf,:="); // Z = !R
+	__generic_fmul(op, d, false, r, false);
 }
 
 INST_HANDLER(fmuls) { // FMULS Rd, Rr
@@ -632,13 +660,7 @@ INST_HANDLER(fmuls) { // FMULS Rd, Rr
 	const ut32 d = ((buf[0] >> 4) & 0x7) + 16;
 	const ut32 r = (buf[0] & 0x7) + 16;
 
-	ESIL_A("8,1,");
-	ESIL_A("r%d,DUP,0x80,&,?{,0xff00,|,},", d); // sign extension Rd
-	ESIL_A("r%d,DUP,0x80,&,?{,0xff00,|,},", r); // sign extension Rr
-	ESIL_A("*,<<,DUP,r0,=,>>,r1,=,"); // 0: (Rd*Rr)<<1
-
-	ESIL_A("8,r1,<<,r0,|,DUP,0x8000,&,!,!,cf,:=,"); // C = R/16
-	ESIL_A("!,zf,:="); // Z = !R
+	__generic_fmul(op, d, true, r, true);
 }
 
 INST_HANDLER(fmulsu) { // FMULSU Rd, Rr
@@ -648,12 +670,7 @@ INST_HANDLER(fmulsu) { // FMULSU Rd, Rr
 	const ut32 d = ((buf[0] >> 4) & 0x7) + 16;
 	const ut32 r = (buf[0] & 0x7) + 16;
 
-	ESIL_A("8,1,");
-	ESIL_A("r%d,DUP,0x80,&,?{,0xff00,|,},", d); // sign extension Rd
-	ESIL_A("r%d,*,<<,DUP,r0,=,>>,r1,=,", r); // 0: (Rd*Rr)<<1
-
-	ESIL_A("8,r1,<<,r0,|,DUP,0x8000,&,!,!,cf,:=,"); // C = R/16
-	ESIL_A("!,zf,:="); // Z = !R
+	__generic_fmul(op, d, true, r, false);
 }
 
 INST_HANDLER(ijmp) { // IJMP k
@@ -662,10 +679,7 @@ INST_HANDLER(ijmp) { // IJMP k
 }
 
 INST_HANDLER(icall) { // ICALL k
-	// push pc in stack
-	ESIL_A("pc,"); // esil is already pointing to
-		       // next instruction (@ret)
-	__generic_push(op, CPU_PC_SIZE(cpu)); // push @ret in stack
+	__generic_push_pc(op, cpu); // push @ret in stack
 	// do a standard IJMP
 	INST_CALL(ijmp);
 }
@@ -676,7 +690,7 @@ INST_HANDLER(in) { // IN Rd, A
 	}
 	int r = ((buf[0] >> 4) & 0x0f) | ((buf[1] & 0x01) << 4);
 	int a = (buf[0] & 0x0f) | ((buf[1] & 0x6) << 3);
-	RzStrBuf *io_src = __generic_io_dest(a, 0, cpu);
+	RzStrBuf *io_src = __generic_io_dest(analysis, a, 0, cpu);
 	ESIL_A("%s,r%d,=,", rz_strbuf_get(io_src), r);
 	rz_strbuf_free(io_src);
 }
@@ -698,8 +712,7 @@ INST_HANDLER(jmp) { // JMP k
 	if (len < 4) {
 		return;
 	}
-	ut64 jump = (buf[2] << 1) | (buf[3] << 9) | (buf[1] & 0x01) << 23 | (buf[0] & 0x01) << 17 | (buf[0] & 0xf0) << 14;
-	ESIL_A("%" PFMT64d ",pc,=,", jump); // jump!
+	ESIL_A("%" PFMT64d ",pc,=,", op->jump); // jump!
 }
 
 INST_HANDLER(lac) { // LAC Z, Rd
@@ -710,9 +723,9 @@ INST_HANDLER(lac) { // LAC Z, Rd
 
 	// read memory from RAMPZ:Z
 	__generic_ld_st(op, "ram", 'z', 1, 0, 0, 0); // 0: Read (RAMPZ:Z)
-	ESIL_A("r%d,0xff,^,&,", d); // 0: (Z) & ~Rd
-	ESIL_A("DUP,r%d,=,", d); // Rd = [0]
+	ESIL_A("DUP,r%d,0xff,^,&,", d);
 	__generic_ld_st(op, "ram", 'z', 1, 0, 0, 1); // Store in RAM
+	ESIL_A("r%d,=,", d); // Rd = old (RAMPZ:Z)
 }
 
 INST_HANDLER(las) { // LAS Z, Rd
@@ -723,9 +736,9 @@ INST_HANDLER(las) { // LAS Z, Rd
 
 	// read memory from RAMPZ:Z
 	__generic_ld_st(op, "ram", 'z', 1, 0, 0, 0); // 0: Read (RAMPZ:Z)
-	ESIL_A("r%d,|,", d); // 0: (Z) | Rd
-	ESIL_A("DUP,r%d,=,", d); // Rd = [0]
+	ESIL_A("DUP,r%d,|,", d);
 	__generic_ld_st(op, "ram", 'z', 1, 0, 0, 1); // Store in RAM
+	ESIL_A("r%d,=,", d); // Rd = old (RAMPZ:Z)
 }
 
 INST_HANDLER(lat) { // LAT Z, Rd
@@ -736,9 +749,9 @@ INST_HANDLER(lat) { // LAT Z, Rd
 
 	// read memory from RAMPZ:Z
 	__generic_ld_st(op, "ram", 'z', 1, 0, 0, 0); // 0: Read (RAMPZ:Z)
-	ESIL_A("r%d,^,", d); // 0: (Z) ^ Rd
-	ESIL_A("DUP,r%d,=,", d); // Rd = [0]
+	ESIL_A("DUP,r%d,^,", d);
 	__generic_ld_st(op, "ram", 'z', 1, 0, 0, 1); // Store in RAM
+	ESIL_A("r%d,=,", d); // Rd = old (RAMPZ:Z)
 }
 
 INST_HANDLER(ld) { // LD Rd, X
@@ -832,7 +845,7 @@ INST_HANDLER(lpm) { // LPM
 	__generic_ld_st(
 		op, "prog",
 		'z', // index register Y/Z
-		1, // use RAMP* registers
+		0, // LPM reaches only the first 64KB, RAMPZ is for ELPM
 		(ins & 0xfe0f) == 0x9005
 			? 1 // post incremented
 			: 0, // no increment
@@ -926,7 +939,7 @@ INST_HANDLER(neg) { // NEG Rd
 	}
 	int d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 1) << 4);
 	ESIL_A("r%d,0x00,-,0xff,&,", d); // 0: (0-Rd)
-	ESIL_A("DUP,r%d,0xff,^,|,0x08,&,!,!,hf,=,", d); // H
+	ESIL_A("DUP,r%d,|,0x08,&,!,!,hf,=,", d); // H
 	ESIL_A("DUP,0x80,-,!,vf,=,"); // V
 	ESIL_A("DUP,0x80,&,!,!,nf,=,"); // N
 	ESIL_A("DUP,!,zf,=,"); // Z
@@ -947,7 +960,7 @@ INST_HANDLER(or) { // OR Rd, Rr
 	int r = (buf[0] & 0xf) | ((buf[1] & 2) << 3);
 	ESIL_A("r%d,r%d,|=,", r, d); // 0: (Rd | Rr)
 	ESIL_A("$z,zf,:=,"); // Z
-	ESIL_A("r%d,&,!,!,nf,:=,", d); // N
+	ESIL_A("r%d,0x80,&,!,!,nf,:=,", d); // N
 	ESIL_A("0,vf,:=,"); // V
 	ESIL_A("nf,sf,:="); // S
 }
@@ -972,7 +985,7 @@ INST_HANDLER(out) { // OUT A, Rr
 	}
 	int r = ((buf[0] >> 4) & 0x0f) | ((buf[1] & 0x01) << 4);
 	int a = (buf[0] & 0x0f) | ((buf[1] & 0x6) << 3);
-	RzStrBuf *io_dst = __generic_io_dest(a, 1, cpu);
+	RzStrBuf *io_dst = __generic_io_dest(analysis, a, 1, cpu);
 	ESIL_A("r%d,%s,", r, rz_strbuf_get(io_dst));
 	rz_strbuf_free(io_dst);
 }
@@ -999,17 +1012,15 @@ INST_HANDLER(rcall) { // RCALL k
 	if (len < 2) {
 		return;
 	}
-	// esil
-	ESIL_A("pc,"); // esil already points to next
-		       // instruction (@ret)
-	__generic_push(op, CPU_PC_SIZE(cpu)); // push @ret addr
+	__generic_push_pc(op, cpu); // push @ret in stack
 	ESIL_A("%" PFMT64d ",pc,=,", op->jump); // jump!
 }
 
 INST_HANDLER(ret) { // RET
 	// esil
+	ESIL_A("1,");
 	__generic_pop(op, CPU_PC_SIZE(cpu));
-	ESIL_A("pc,=,"); // jump!
+	ESIL_A("<<,pc,=,"); // jump, the address on the stack is in words
 }
 
 INST_HANDLER(reti) { // RETI
@@ -1040,16 +1051,10 @@ INST_HANDLER(sbc) { // SBC Rd, Rr
 	if (len < 2) {
 		return;
 	}
-	const ut32 r = (buf[0] & 0x0f) | ((buf[1] & 0x2) << 3);
-	const ut32 d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 0x1) << 4);
-
-	ESIL_A("cf,r%d,+,r%d,-=,", r, d); // 0: (Rd-Rr-C)
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$b,hf,:=,");
-	ESIL_A("8,$b,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("0x80,r%d,&,!,!,nf,:=,", d);
-	ESIL_A("vf,nf,^,sf,:=");
+	const ut32 d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 1) << 4);
+	const ut32 r = (buf[0] & 0xf) | ((buf[1] & 2) << 3);
+	char source[8];
+	__generic_sub(op, d, rz_strf(source, "r%u", r), true, true);
 }
 
 INST_HANDLER(sbci) { // SBCI Rd, k
@@ -1058,14 +1063,8 @@ INST_HANDLER(sbci) { // SBCI Rd, k
 	}
 	const ut32 d = ((buf[0] >> 4) & 0xf) + 16;
 	const ut32 k = ((buf[1] & 0xf) << 4) | (buf[0] & 0xf);
-
-	ESIL_A("cf,%d,+,r%d,-=,", k, d); // 0: (Rd-k-C)
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$b,hf,:=,");
-	ESIL_A("8,$b,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("0x80,r%d,&,!,!,nf,:=,", d);
-	ESIL_A("vf,nf,^,sf,:=");
+	char source[8];
+	__generic_sub(op, d, rz_strf(source, "%u", k), true, true);
 }
 
 INST_HANDLER(sub) { // SUB Rd, Rr
@@ -1074,14 +1073,8 @@ INST_HANDLER(sub) { // SUB Rd, Rr
 	}
 	const ut32 d = ((buf[0] >> 4) & 0xf) | ((buf[1] & 1) << 4);
 	const ut32 r = (buf[0] & 0xf) | ((buf[1] & 2) << 3);
-
-	ESIL_A("r%d,r%d,-=,", r, d); // 0: (Rd-k)
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$b,hf,:=,");
-	ESIL_A("8,$b,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("0x80,r%d,&,!,!,nf,:=,", d);
-	ESIL_A("vf,nf,^,sf,:=");
+	char source[8];
+	__generic_sub(op, d, rz_strf(source, "r%u", r), false, true);
 }
 
 INST_HANDLER(subi) { // SUBI Rd, k
@@ -1090,14 +1083,8 @@ INST_HANDLER(subi) { // SUBI Rd, k
 	}
 	const ut32 d = ((buf[0] >> 4) & 0xf) + 16;
 	const ut32 k = ((buf[1] & 0xf) << 4) | (buf[0] & 0xf);
-
-	ESIL_A("%d,r%d,-=,", k, d); // 0: (Rd-k)
-	ESIL_A("$z,zf,:=,");
-	ESIL_A("3,$b,hf,:=,");
-	ESIL_A("8,$b,cf,:=,");
-	ESIL_A("7,$o,vf,:=,");
-	ESIL_A("0x80,r%d,&,!,!,nf,:=,", d);
-	ESIL_A("vf,nf,^,sf,:=");
+	char source[8];
+	__generic_sub(op, d, rz_strf(source, "%u", k), false, true);
 }
 
 INST_HANDLER(sbi) { // SBI A, b
@@ -1108,13 +1095,13 @@ INST_HANDLER(sbi) { // SBI A, b
 	int b = buf[0] & 0x07;
 	RzStrBuf *io_port;
 
-	// read port a and clear bit b
-	io_port = __generic_io_dest(a, 0, cpu);
-	ESIL_A("0xff,%d,1,<<,|,%s,&,", b, rz_strbuf_get(io_port));
+	// read port a and set bit b
+	io_port = __generic_io_dest(analysis, a, 0, cpu);
+	ESIL_A("%d,1,<<,%s,|,", b, rz_strbuf_get(io_port));
 	rz_strbuf_free(io_port);
 
 	// write result to port a
-	io_port = __generic_io_dest(a, 1, cpu);
+	io_port = __generic_io_dest(analysis, a, 1, cpu);
 	ESIL_A("%s,", rz_strbuf_get(io_port));
 	rz_strbuf_free(io_port);
 }
@@ -1129,7 +1116,7 @@ INST_HANDLER(sbix) { // SBIC A, b
 	RzStrBuf *io_port;
 
 	// read port a and clear bit b
-	io_port = __generic_io_dest(a, 0, cpu);
+	io_port = __generic_io_dest(analysis, a, 0, cpu);
 	ESIL_A("%d,1,<<,%s,&,", b, rz_strbuf_get(io_port)); // IO(A,b)
 	ESIL_A(!(buf[1] & 2)
 			? "!," // SBIC => branch if 0
@@ -1146,7 +1133,7 @@ INST_HANDLER(sbiw) { // SBIW Rd+1:Rd, K
 	int k = (buf[0] & 0xf) | ((buf[0] >> 2) & 0x30);
 	ESIL_A("7,r%d,>>,", d + 1); // remember previous highest bit
 	ESIL_A("8,%d,8,r%d,<<,r%d,|,-,DUP,r%d,=,>>,r%d,=,", k, d + 1, d, d, d + 1); // 0(Rd+1_Rd - k)
-	ESIL_A("$z,zf,:=,");
+	ESIL_A("8,r%d,<<,r%d,|,!,zf,:=,", d + 1, d); // Z
 	ESIL_A("DUP,!,7,r%d,>>,&,cf,:=,", d + 1); // C
 	ESIL_A("r%d,0x80,&,!,!,nf,:=,", d + 1); // N
 	ESIL_A("7,r%d,>>,!,&,vf,:=,", d + 1); // V
@@ -1172,10 +1159,13 @@ INST_HANDLER(sleep) { // SLEEP
 }
 
 INST_HANDLER(spm) { // SPM Z+
-	ut64 spmcsr;
+	ut64 spmcsr = 0;
 
 	// read SPM Control Register (SPMCR)
-	rz_analysis_esil_reg_read(rz_analysis_get_esil(analysis), "spmcsr", &spmcsr, NULL);
+	RzAnalysisEsil *esil = rz_analysis_get_esil(analysis);
+	if (esil) {
+		rz_analysis_esil_reg_read(esil, "spmcsr", &spmcsr, NULL);
+	}
 
 	// clear SPMCSR
 	ESIL_A("0x7c,spmcsr,&=,");
@@ -1267,9 +1257,10 @@ INST_HANDLER(swap) { // SWAP Rd
 
 OPCODE_DESC opcodes[] = {
 	//         op     mask    select  cycles  size type
-	INST_DECL(break, 0xffff, 0x9698, 1, 2, TRAP), // BREAK
+	INST_DECL(break, 0xffff, 0x9598, 1, 2, TRAP), // BREAK
 	INST_DECL(eicall, 0xffff, 0x9519, 0, 2, UCALL), // EICALL
 	INST_DECL(eijmp, 0xffff, 0x9419, 0, 2, UJMP), // EIJMP
+	INST_DECL(elpm, 0xffff, 0x95d8, 3, 2, LOAD), // ELPM
 	INST_DECL(icall, 0xffff, 0x9509, 0, 2, UCALL), // ICALL
 	INST_DECL(ijmp, 0xffff, 0x9409, 0, 2, UJMP), // IJMP
 	INST_DECL(lpm, 0xffff, 0x95c8, 3, 2, LOAD), // LPM
@@ -1366,7 +1357,6 @@ static OPCODE_DESC *avr_op_analyze(RzAnalysis *analysis, RzAnalysisOp *op, ut64 
 	}
 	ut16 ins = (buf[1] << 8) | buf[0];
 	int fail;
-	char *t;
 
 	// process opcode
 	for (opcode_desc = opcodes; opcode_desc->handler; opcode_desc++) {
@@ -1388,12 +1378,10 @@ static OPCODE_DESC *avr_op_analyze(RzAnalysis *analysis, RzAnalysisOp *op, ut64 
 			}
 
 			// remove trailing coma (COMETE LA COMA)
-			t = rz_strbuf_get(&op->esil);
-			if (t && strlen(t) > 1) {
-				t += strlen(t) - 1;
-				if (*t == ',') {
-					*t = '\0';
-				}
+			const char *t = rz_strbuf_get(&op->esil);
+			size_t length = strlen(t);
+			if (length > 1 && t[length - 1] == ',') {
+				rz_strbuf_slice(&op->esil, 0, length - 1);
 			}
 
 			return opcode_desc;
@@ -1480,119 +1468,70 @@ static bool avr_custom_des(RzAnalysisEsil *esil) {
 	return true;
 }
 
+typedef struct {
+	ut64 mask; ///< offset inside of the page
+	ut64 address; ///< address of the page in the flash
+} AVRPage;
+
+// Finds the flash page of a byte address.
+static AVRPage avr_flash_page(RzAnalysisEsil *esil, ut64 address) {
+	const char *name = rz_analysis_get_cpu(esil->panalysis);
+	CPU_CONST *page_bits = const_by_name(get_cpu_model(name), CPU_CONST_PARAM, "page_size");
+	ut64 prog = 0;
+	rz_analysis_esil_reg_read(esil, "_prog", &prog, NULL);
+	AVRPage page = { .mask = (2ULL << const_get_value(page_bits)) - 1 };
+	page.address = prog + (address & avr_pc_mask(name) & ~page.mask);
+	return page;
+}
+
 // ESIL operation SPM_PAGE_ERASE
 static bool avr_custom_spm_page_erase(RzAnalysisEsil *esil) {
-	CPU_MODEL *cpu;
-	ut8 c;
-	ut64 addr, page_size_bits, i;
-
-	// sanity check
-	if (!esil || !esil->panalysis) {
-		return false;
-	}
-	RzAnalysis *analysis = esil->panalysis;
-
-	// get target address
-	if (!__esil_pop_argument(esil, &addr)) {
+	ut64 addr;
+	if (!esil || !esil->panalysis || !__esil_pop_argument(esil, &addr)) {
 		return false;
 	}
 
-	// get details about current MCU and fix input address
-	cpu = get_cpu_model(rz_analysis_get_cpu(analysis));
-	page_size_bits = const_get_value(const_by_name(cpu, CPU_CONST_PARAM, "page_size"));
-
-	// align base address to page_size_bits
-	addr &= ~(MASK(page_size_bits));
-
-	// perform erase
-	// RZ_LOG_DEBUG("SPM_PAGE_ERASE %ld bytes @ 0x%08" PFMT64x ".\n", page_size, addr);
-	c = 0xff;
-	for (i = 0; i < (1ULL << page_size_bits); i++) {
-		rz_analysis_esil_mem_write(
-			esil, (addr + i) & CPU_PC_MASK(cpu), &c, 1);
+	AVRPage page = avr_flash_page(esil, addr);
+	const ut8 erased = 0xff;
+	for (ut64 i = 0; i <= page.mask; i++) {
+		rz_analysis_esil_mem_write(esil, page.address + i, &erased, 1);
 	}
-
 	return true;
 }
 
 // ESIL operation SPM_PAGE_FILL
 static bool avr_custom_spm_page_fill(RzAnalysisEsil *esil) {
-	CPU_MODEL *cpu;
-	ut64 addr, page_size_bits, i;
-	ut8 r0, r1;
-
-	// sanity check
-	if (!esil || !esil->panalysis) {
-		return false;
-	}
-	RzAnalysis *analysis = esil->panalysis;
-
-	// get target address, r0, r1
-	if (!__esil_pop_argument(esil, &addr)) {
+	ut64 addr, r0, r1, tmp_page = 0;
+	if (!esil || !esil->panalysis || !__esil_pop_argument(esil, &addr) ||
+		!__esil_pop_argument(esil, &r0) || !__esil_pop_argument(esil, &r1)) {
 		return false;
 	}
 
-	if (!__esil_pop_argument(esil, &i)) {
-		return false;
-	}
-	r0 = i;
-
-	if (!__esil_pop_argument(esil, &i)) {
-		return false;
-	}
-	r1 = i;
-
-	// get details about current MCU and fix input address
-	cpu = get_cpu_model(rz_analysis_get_cpu(analysis));
-	page_size_bits = const_get_value(const_by_name(cpu, CPU_CONST_PARAM, "page_size"));
-
-	// align and crop base address
-	addr &= (MASK(page_size_bits) ^ 1);
-
-	// perform write to temporary page
-	// RZ_LOG_DEBUG("SPM_PAGE_FILL bytes (%02x, %02x) @ 0x%08" PFMT64x ".\n", r1, r0, addr);
-	rz_analysis_esil_mem_write(esil, addr++, &r0, 1);
-	rz_analysis_esil_mem_write(esil, addr++, &r1, 1);
-
+	// write the word to the temporary page
+	AVRPage page = avr_flash_page(esil, addr);
+	rz_analysis_esil_reg_read(esil, "_page", &tmp_page, NULL);
+	const ut8 word[2] = { r0, r1 };
+	rz_analysis_esil_mem_write(esil, tmp_page + (addr & page.mask & ~1ULL), word, sizeof(word));
 	return true;
 }
 
 // ESIL operation SPM_PAGE_WRITE
 static bool avr_custom_spm_page_write(RzAnalysisEsil *esil) {
-	CPU_MODEL *cpu;
-	char *t = NULL;
-	ut64 addr, page_size_bits, tmp_page;
-
-	// sanity check
-	if (!esil || !esil->panalysis) {
-		return false;
-	}
-	RzAnalysis *analysis = esil->panalysis;
-
-	// get target address
-	if (!__esil_pop_argument(esil, &addr)) {
+	ut64 addr, tmp_page = 0;
+	if (!esil || !esil->panalysis || !__esil_pop_argument(esil, &addr)) {
 		return false;
 	}
 
-	// get details about current MCU and fix input address and base address
-	// of the internal temporary page
-	cpu = get_cpu_model(rz_analysis_get_cpu(analysis));
-	page_size_bits = const_get_value(const_by_name(cpu, CPU_CONST_PARAM, "page_size"));
+	AVRPage page = avr_flash_page(esil, addr);
 	rz_analysis_esil_reg_read(esil, "_page", &tmp_page, NULL);
-
-	// align base address to page_size_bits
-	addr &= (~(MASK(page_size_bits)) & CPU_PC_MASK(cpu));
-
-	// perform writing
-	// RZ_LOG_DEBUG("SPM_PAGE_WRITE %ld bytes @ 0x%08" PFMT64x ".\n", page_size, addr);
-	if (!(t = malloc((ut64)1 << page_size_bits))) {
+	ut8 *data = calloc(1, page.mask + 1);
+	if (!data) {
 		RZ_LOG_ERROR("Cannot alloc a buffer for copying the temporary page.\n");
 		return false;
 	}
-	rz_analysis_esil_mem_read(esil, tmp_page, (ut8 *)t, 1 << page_size_bits);
-	rz_analysis_esil_mem_write(esil, addr, (ut8 *)t, 1 << page_size_bits);
-	free(t);
-
+	rz_analysis_esil_mem_read(esil, tmp_page, data, page.mask + 1);
+	rz_analysis_esil_mem_write(esil, page.address, data, page.mask + 1);
+	free(data);
 	return true;
 }
 
@@ -1630,5 +1569,14 @@ RZ_IPI bool rz_avr_esil_init(void *pesil) {
 RZ_IPI void rz_avr_esil_opcode(RzAnalysis *analysis, RzAnalysisOp *op, ut64 next_pc, const ut8 *buf, int len) {
 	// select cpu info
 	CPU_MODEL *cpu = get_cpu_model(rz_analysis_get_cpu(analysis));
-	avr_op_analyze(analysis, op, next_pc, buf, len, cpu);
+	// the handlers expect the words in little endian
+	ut8 words[4] = { 0 };
+	len = RZ_MIN(len, sizeof(words));
+	memcpy(words, buf, len);
+	if (analysis->big_endian) {
+		for (size_t i = 0; i < sizeof(words); i += 2) {
+			rz_write_le16(words + i, rz_read_be16(words + i));
+		}
+	}
+	avr_op_analyze(analysis, op, next_pc, words, len, cpu);
 }

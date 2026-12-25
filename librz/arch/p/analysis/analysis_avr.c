@@ -275,7 +275,7 @@ static int avr_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 
 static char *get_reg_profile(RzAnalysis *analysis) {
 	const char *p =
-		"=PC	pcl\n"
+		"=PC	pc\n"
 		"=SN	r24\n"
 		"=SP	sp\n"
 		"=BP	y\n"

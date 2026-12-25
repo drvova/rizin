@@ -11,9 +11,12 @@
 
 #include "librz/arch/isa/c166/c166_disas.h"
 
-static RzTypeCond c166_cc_to_cond(const ut8 cc) {
+/**
+ * \brief Convert a 5 bit condition code (xcc). A 4 bit code (cc) is the upper part of it.
+ */
+static RzTypeCond c166_xcc_to_cond(const ut8 xcc) {
 	///< See table 5 in C166 ISM
-	switch (H_NIB(cc) * 2) {
+	switch (xcc) {
 	case C166_CC_UC:
 		return RZ_TYPE_COND_AL;
 	case C166_CC_NET:
@@ -57,6 +60,10 @@ static RzTypeCond c166_cc_to_cond(const ut8 cc) {
 	}
 }
 
+static RzTypeCond c166_cc_to_cond(const ut8 cc) {
+	return c166_xcc_to_cond(H_NIB(cc) << 1);
+}
+
 ut64 get_reg_val(RzAnalysis *analysis, const char *name) {
 	RzReg *areg = rz_analysis_get_reg(analysis);
 	RzRegItem *reg = rz_reg_get(areg, name, RZ_REG_TYPE_GPR);
@@ -78,19 +85,11 @@ bool set_reg_val(RzAnalysis *analysis, const char *name, const ut64 value) {
 }
 
 #define GET_A_SGTDIS get_reg_val(analysis, "SGTDIS")
-#define GET_A_SCINT  get_reg_val(analysis, "INTSCXT")
 
-#define GET_A_CP  get_reg_val(analysis, "CP")
-#define GET_A_CSP get_reg_val(analysis, "CSP")
-#define GET_A_IP  get_reg_val(analysis, "IP")
-#define GET_A_SP  get_reg_val(analysis, "SP")
-
-#define SET_A_CP(val)  set_reg_val(analysis, "CP", val)
 #define SET_A_CSP(val) set_reg_val(analysis, "CSP", val)
 #define SET_A_IP(val)  set_reg_val(analysis, "IP", val)
-#define SET_A_SP(val)  set_reg_val(analysis, "SP", val)
 
-static ut16 target_addressing_mode_caddr(const RzAnalysisOp *op, ut16 target) {
+static ut32 target_addressing_mode_caddr(const RzAnalysisOp *op, ut16 target) {
 	/**
 	 * caddr: 	Specifies an absolute 16-bit code address within the current segment.
 	 * 			Branches MAY NOT be taken to odd code addresses. Therefore, the least
@@ -100,7 +99,7 @@ static ut16 target_addressing_mode_caddr(const RzAnalysisOp *op, ut16 target) {
 	 *	      	Target Segment: -
 	 */
 
-	return (SEG | (target & 0xFFFE));
+	return SEG | (target & 0xFFFE);
 }
 
 static void c166_set_jump_target_from_caddr(RzAnalysisOp *op, ut16 target) {
@@ -117,25 +116,40 @@ static void c166_set_jump_target_seg_caddr(RzAnalysisOp *op, ut8 seg, ut16 targe
 static RzAnalysisValue *c166_new_gpr_value(const RzAnalysis *analysis, ut8 i, bool byte) {
 	RzAnalysisValue *val = rz_analysis_value_new();
 	val->type = RZ_ANALYSIS_VAL_REG;
-	if (byte) {
-		val->base = BASE_SFR_ADDR + (L_NIB(i));
-		val->reg = rz_reg_get_at(analysis->reg, RZ_REG_TYPE_GPR, 8, val->base);
-	} else {
-		val->base = BASE_SFR_ADDR + 2 * (L_NIB(i));
-		val->reg = rz_reg_get_at(analysis->reg, RZ_REG_TYPE_GPR, 16, val->base);
-	}
+	val->reg = rz_reg_get(analysis->reg, byte ? c166_rb[L_NIB(i)] : c166_rw[L_NIB(i)], RZ_REG_TYPE_GPR);
+	val->base = BASE_BANK_ADDR + (byte ? 1 : 2) * L_NIB(i);
 	return val;
 }
 
-static RzAnalysisValue *c166_new_reg_value(const RzAnalysis *analysis, ut8 reg, bool byte) {
-	if (reg < 0xF0) {
-		RzAnalysisValue *val = rz_analysis_value_new();
-		val->type = RZ_ANALYSIS_VAL_REG;
-		val->base = BASE_SFR_ADDR + (2 * reg);
-		val->reg = rz_reg_get_at(analysis->reg, RZ_REG_TYPE_GPR, 16, val->base);
-		return val;
+static void c166_add_mmio(RzAnalysisOp *op, ut64 addr) {
+	op->mmios[op->mmios_count] = addr;
+	op->mmios_count++;
+}
+
+static ut16 c166_reg_addr(const C166_Inst *instr, ut8 reg) {
+	return instr->ext.esfr ? ESFR_ADDR(reg) : SFR_ADDR(reg);
+}
+
+/**
+ * \brief Value of an operand `reg`. The address of a SFR is also added to the MMIOs of \p op.
+ */
+static RzAnalysisValue *c166_new_reg_value(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, ut8 reg, bool byte) {
+	if (IS_GPR(reg)) {
+		return c166_new_gpr_value(analysis, reg, byte);
 	}
-	return c166_new_gpr_value(analysis, reg, byte);
+	RzAnalysisValue *val = rz_analysis_value_new();
+	val->type = RZ_ANALYSIS_VAL_REG;
+	val->base = c166_reg_addr(instr, reg);
+	val->reg = rz_reg_get_at(analysis->reg, RZ_REG_TYPE_GPR, 16, val->base);
+	c166_add_mmio(op, val->base);
+	return val;
+}
+
+/**
+ * \brief Add the DPP register to the MMIOs of \p op by which the disassembler shows the address \p mem.
+ */
+static void c166_add_dpp_mmio(RzAnalysisOp *op, ut16 mem) {
+	c166_add_mmio(op, SFR_ADDR(mem >> 14));
 }
 
 static RzAnalysisValue *c166_new_mem_value(const RzAnalysis *analysis, const C166_Inst *instr, ut16 mem) {
@@ -153,21 +167,27 @@ static RzAnalysisValue *c166_new_mem_value(const RzAnalysis *analysis, const C16
 	}
 
 	switch (instr->ext.mode) {
-	case C166_EXT_MODE_ATOMIC:
-	case C166_EXT_MODE_NONE:
-	case C166_EXT_MODE_REG:
-		val->reg = reg;
-		break;
 	case C166_EXT_MODE_SEG:
-		val->base = ((ut32)instr->ext.value) << 16;
+		val->base = ((ut32)instr->ext.value) << 16 | mem;
 		break;
 	case C166_EXT_MODE_PAGE:
-		val->reg = reg;
-		val->base = ((ut32)instr->ext.value) << 14;
+		val->base = ((ut32)instr->ext.value) << 14 | (mem & 0x3FFF);
 		break;
-	default:;
+	case C166_EXT_MODE_SEG_REG:
+		val->reg = rz_reg_get(analysis->reg, c166_rw[instr->ext.value], RZ_REG_TYPE_GPR);
+		val->base = mem;
+		break;
+	case C166_EXT_MODE_PAGE_REG:
+		val->reg = rz_reg_get(analysis->reg, c166_rw[instr->ext.value], RZ_REG_TYPE_GPR);
+		val->base = mem & 0x3FFF;
+		break;
+	case C166_EXT_MODE_ATOMIC:
+	case C166_EXT_MODE_NONE:
+	default:
+		val->reg = reg;
+		val->base = mem & 0x3FFF;
+		break;
 	}
-	val->base += mem & 0x3FFF;
 	return val;
 }
 
@@ -179,21 +199,30 @@ static RzAnalysisValue *c166_new_imm_value(ut16 data, bool absolute) {
 	return val;
 }
 
-static RzAnalysisValue *c166_new_bitaddr_value(const RzAnalysis *analysis, const C166_Inst *instr, ut8 bitoff) {
+/**
+ * \brief Value of an operand `bitoff`. The address of a word in memory is also added to the MMIOs of \p op.
+ */
+static RzAnalysisValue *c166_new_bitaddr_value(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, ut8 bitoff) {
+	if (IS_GPR(bitoff)) {
+		return c166_new_gpr_value(analysis, bitoff, false);
+	}
 	RzAnalysisValue *val = rz_analysis_value_new();
 	val->type = RZ_ANALYSIS_VAL_MEM;
-	if (bitoff >= 0xF0) {
-		val->reg = rz_reg_get(analysis->reg, c166_rw[L_NIB(bitoff)], RZ_REG_TYPE_GPR);
-		val->base = rz_reg_get_value(analysis->reg, val->reg);
-		return val;
-	}
-	if (bitoff >= 0x80) {
-		val->base = (instr->ext.esfr ? BASE_ESFR_B_ADDR : BASE_SFR_B_ADDR) + (2 * (bitoff & 0x7F));
+	if (IS_RAM(bitoff)) {
+		val->base = RAM_B_ADDR(bitoff);
 	} else {
-		val->base = BASE_RAM_B_ADDR + 2 * bitoff;
+		val->base = instr->ext.esfr ? ESFR_B_ADDR(bitoff) : SFR_B_ADDR(bitoff);
 	}
 	val->reg = rz_reg_get_at(analysis->reg, RZ_REG_TYPE_GPR, 16, val->base);
+	c166_add_mmio(op, val->base);
 	return val;
+}
+
+/**
+ * \brief Whether an arithmetic or logic instruction uses bytes, these have odd opcodes.
+ */
+static bool c166_is_byte_op(const C166_Inst *instr) {
+	return instr->id & 1;
 }
 
 static void c166_op_rn_rm(const RzAnalysis *analysis, RzAnalysisOp *op, ut8 nm, ut32 type, bool byte) {
@@ -256,15 +285,17 @@ static void c166_op_atomic_or_extr(RzAnalysis *analysis, RzAnalysisOp *op, const
  *	SCXT reg, #data16 - C6 RR ## ##
  *	SCXT reg, mem - D6 RR MM MM
  */
-static void c166_op_scxt(const RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {
+static void c166_op_scxt(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf) {
+	const ut16 op2 = rz_read_at_le16(buf, 2);
 	op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
-	op->src[0] = c166_new_reg_value(analysis, buf[1], false);
+	op->src[0] = c166_new_reg_value(analysis, op, instr, buf[1], false);
 	if (buf[0] == C166_SCXT_reg_mem) {
-		op->val = SEG || rz_read_at_le16(buf, 2);
+		op->src[1] = c166_new_mem_value(analysis, instr, op2);
+		c166_add_dpp_mmio(op, op2);
 	} else {
-		op->val = rz_read_at_le16(buf, 2);
+		op->val = op2;
 	}
-	op->stackop = RZ_ANALYSIS_STACK_DEC;
+	op->stackop = RZ_ANALYSIS_STACK_INC;
 	op->stackptr = 2;
 }
 
@@ -301,8 +332,6 @@ static void c166_op_scxt(const RzAnalysis *analysis, RzAnalysisOp *op, const ut8
  */
 static void c166_op_trap7(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {
 	op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
-	const ut8 trap7 = buf[1] >> 1;
-	(void)trap7;
 	op->fail = op->addr + op->size;
 	op->stackop = RZ_ANALYSIS_STACK_DEC;
 	op->stackptr = 4;
@@ -334,19 +363,15 @@ static void c166_op_trap7(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf
  * Mnemonic:
  *	JMPI cc, [Rwn] - 9C cn
  */
-static void c166_op_jmpi_cc_orwn(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {
-	op->type = RZ_ANALYSIS_OP_TYPE_RCJMP;
+static void c166_op_jmpi_cc_orwn(RzAnalysisOp *op, const ut8 *buf) {
 	op->cond = c166_cc_to_cond(buf[1]);
-	op->fail = op->addr + op->size;
-
-	const ut16 cp = GET_A_CP;
-	RzRegItem *reg = rz_reg_get(analysis->reg, c166_rw[buf[1] & 0xF], RZ_REG_TYPE_GPR);
-	op->ireg = reg->name;
-	const ut16 v = rz_reg_get_value(analysis->reg, reg);
-	const ut8 seg = GET_A_CSP;
-	if (buf[1] == 1) {
-		op->jump = (((ut32)seg) << 16) | ((cp + 2 * v) - op->size);
+	if (op->cond == RZ_TYPE_COND_AL) {
+		op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
+	} else {
+		op->type = RZ_ANALYSIS_OP_TYPE_UCJMP;
+		op->fail = op->addr + op->size;
 	}
+	op->ireg = c166_rw[L_NIB(buf[1])];
 }
 
 /**
@@ -411,8 +436,8 @@ static void c166_op_jmps_seg_caddr(RzAnalysis *analysis, RzAnalysisOp *op, const
  *	JMPR cc, rel - cD rr
  */
 static void c166_op_jmpr_cc_rel(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {
-	op->type = RZ_ANALYSIS_OP_TYPE_CJMP; /* conditional jump */
 	op->cond = c166_cc_to_cond(buf[0]);
+	op->type = op->cond == RZ_TYPE_COND_AL ? RZ_ANALYSIS_OP_TYPE_JMP : RZ_ANALYSIS_OP_TYPE_CJMP;
 	op->jump = op->addr + op->size + (2 * ((st8)buf[1]));
 	SET_A_IP(op->jump);
 	op->fail = op->addr + op->size;
@@ -440,18 +465,14 @@ continues normally with the instruction following the JMPI instruction.
  * Mnemonic:
  *	JMPI cc, [Rwn] - 9C cn
  */
-static void c166_op_jmpa_cc_caddr(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {
-	op->cond = c166_cc_to_cond(buf[1]);
+static void c166_op_jmpa_cc_caddr(RzAnalysisOp *op, const ut8 *buf) {
+	op->cond = c166_xcc_to_cond(buf[1] >> 3);
 	if (op->cond == RZ_TYPE_COND_AL) { // Absolute Unconditional
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 	} else {
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		FAIL;
 	}
-	const ut16 offset = rz_read_at_le16(buf, 2);
-	const ut8 csp_val = (ut8)GET_A_CSP;
-	op->disp = op->jump = op->ptr = (csp_val << 16) | offset;
-	FAIL;
+	c166_set_jump_target_from_caddr(op, rz_read_at_le16(buf, 2));
 }
 
 /**
@@ -558,14 +579,13 @@ static void c166_op_pcall_reg_caddr(RzAnalysis *analysis, RzAnalysisOp *op, cons
  *	CALLA xcc, caddr - CA d00a MM MM
  */
 static void c166_op_call_cc_caddr(RzAnalysisOp *op, const ut8 *buf) {
-	op->cond = c166_cc_to_cond(buf[1]);
+	op->cond = c166_xcc_to_cond(buf[1] >> 3);
 	if (op->cond == RZ_TYPE_COND_AL) { // Absolute Unconditional
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		op->stackop = RZ_ANALYSIS_STACK_DEC;
 		op->stackptr = 2;
 	} else {
 		op->type = RZ_ANALYSIS_OP_TYPE_CCALL;
-		FAIL;
 	}
 	c166_set_jump_target_from_caddr(op, rz_read_at_le16(buf, 2));
 	op->eob = true;
@@ -632,7 +652,9 @@ static void c166_op_call_cc_rwn(RzAnalysisOp *op, const ut8 *buf) {
 static void c166_op_call_rel(RzAnalysisOp *op, const ut8 *buf) {
 	op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 	op->jump = op->addr + op->size + (2 * ((st8)buf[1]));
-	op->stackop = RZ_ANALYSIS_STACK_GET;
+	op->fail = op->addr + op->size;
+	op->stackop = RZ_ANALYSIS_STACK_DEC;
+	op->stackptr = 2;
 	op->eob = true;
 }
 
@@ -656,7 +678,7 @@ static void c166_op_ret(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) 
 	op->eob = true;
 	op->type = RZ_ANALYSIS_OP_TYPE_RET;
 	op->stackop = RZ_ANALYSIS_STACK_INC;
-	op->stackptr = 2;
+	op->stackptr = -2;
 }
 
 /**
@@ -690,7 +712,7 @@ static void c166_op_reti(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf)
 	op->eob = true;
 	op->type = RZ_ANALYSIS_OP_TYPE_RET;
 	op->stackop = RZ_ANALYSIS_STACK_INC;
-	op->stackptr = 6;
+	op->stackptr = -6;
 }
 
 /**
@@ -717,12 +739,12 @@ static void c166_op_reti(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf)
  * Mnemonic:
  *	RETP reg - EB RR
  */
-static void c166_op_retp(const RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {
+static void c166_op_retp(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf) {
 	op->eob = true;
 	op->type = RZ_ANALYSIS_OP_TYPE_RET;
 	op->stackop = RZ_ANALYSIS_STACK_INC;
-	op->stackptr = 4;
-	op->dst = c166_new_reg_value(analysis, buf[1], false);
+	op->stackptr = -4;
+	op->dst = c166_new_reg_value(analysis, op, instr, buf[1], false);
 }
 
 /**
@@ -752,80 +774,59 @@ static void c166_op_retp(const RzAnalysis *analysis, RzAnalysisOp *op, const ut8
 static void c166_op_rets(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {
 	op->eob = true;
 	op->type = RZ_ANALYSIS_OP_TYPE_RET;
-	op->stackop = RZ_ANALYSIS_STACK_GET;
-	op->stackptr = 4;
+	op->stackop = RZ_ANALYSIS_STACK_INC;
+	op->stackptr = -4;
 }
 
-static void c166_op_mov_reg_data(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf) {
-	const ut8 reg = buf[1];
-	const ut16 data = rz_read_at_le16(&buf, 2);
-
+static void c166_op_mov_reg_data(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf, const bool byte) {
 	op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-	op->dst = c166_new_reg_value(analysis, reg, false);
-	op->src[0] = c166_new_imm_value(data, true);
-	op->mmios[op->mmios_count] = op->dst->base;
-	op->mmios_count++;
-	op->ptr = op->dst->base;
-	const ut16 base_addr = instr->ext.esfr ? BASE_ESFR_ADDR : BASE_SFR_ADDR;
-	const ut16 addr = base_addr + (2 * reg);
-	op->mmios[op->mmios_count] = addr;
-	op->mmios_count++;
+	op->dst = c166_new_reg_value(analysis, op, instr, buf[1], byte);
+	op->src[0] = c166_new_imm_value(byte ? buf[2] : rz_read_at_le16(buf, 2), true);
+	if (!IS_GPR(buf[1])) {
+		op->ptr = op->dst->base;
+	}
 }
 
 static void c166_op_dst_reg_src_mem(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf, const bool byte) {
 	const ut16 mem = rz_read_at_le16(buf, 2);
-	const st32 i = (mem >> 14) & 0b11;
-	const ut16 addr = SFR_ADDR(i);
-	op->dst = c166_new_reg_value(analysis, buf[1], byte);
-	op->mmios[op->mmios_count] = op->dst->base;
-	op->mmios_count++;
+	op->dst = c166_new_reg_value(analysis, op, instr, buf[1], byte);
 	op->src[0] = c166_new_mem_value(analysis, instr, mem);
-	op->mmios[op->mmios_count] = addr;
-	op->mmios_count++;
+	c166_add_dpp_mmio(op, mem);
 }
 
 static void c166_op_dst_mem_src_reg(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf, const bool byte) {
 	const ut16 mem = rz_read_at_le16(buf, 2);
-	const st32 i = (mem >> 14) & 0b11;
-	const ut16 addr = SFR_ADDR(i);
 	op->dst = c166_new_mem_value(analysis, instr, mem);
-	op->mmios[op->mmios_count] = addr;
-	op->mmios_count++;
-	op->src[0] = c166_new_reg_value(analysis, buf[1], byte);
-	op->mmios[op->mmios_count] = op->src[0]->base;
-	op->mmios_count++;
+	c166_add_dpp_mmio(op, mem);
+	op->src[0] = c166_new_reg_value(analysis, op, instr, buf[1], byte);
 }
 
-static void c166_op_src_mem_src_reg(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf, const bool byte) {
+static void c166_op_src_mem_src_reg(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf) {
 	const ut16 mem = rz_read_at_le16(buf, 2);
-	op->src[0] = c166_new_reg_value(analysis, buf[1], byte);
-	op->mmios[op->mmios_count] = op->src[0]->base;
-	op->mmios_count++;
+	op->src[0] = c166_new_reg_value(analysis, op, instr, buf[1], c166_is_byte_op(instr));
 	op->src[1] = c166_new_mem_value(analysis, instr, mem);
-	const st32 i = (mem >> 14) & 0b11;
-	const ut16 addr = SFR_ADDR(i);
-	op->mmios[op->mmios_count] = addr;
-	op->mmios_count++;
+	c166_add_dpp_mmio(op, mem);
 }
 
-static void c166_op_src_reg_src_mem(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf, const bool byte) {
+static void c166_op_src_reg_src_mem(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf) {
 	const ut16 mem = rz_read_at_le16(buf, 2);
 	op->src[0] = c166_new_mem_value(analysis, instr, mem);
-	op->src[1] = c166_new_reg_value(analysis, buf[1], byte);
-	op->mmios[op->mmios_count] = op->src[1]->base;
-	op->mmios_count++;
-	const st32 i = (mem >> 14) & 0b11;
-	const ut16 addr = SFR_ADDR(i);
-	op->mmios[op->mmios_count] = addr;
-	op->mmios_count++;
+	op->src[1] = c166_new_reg_value(analysis, op, instr, buf[1], c166_is_byte_op(instr));
+	c166_add_dpp_mmio(op, mem);
+}
+
+static void c166_op_src_reg_src_data(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf) {
+	const bool byte = c166_is_byte_op(instr);
+	op->src[0] = c166_new_reg_value(analysis, op, instr, buf[1], byte);
+	op->src[1] = c166_new_imm_value(byte ? buf[2] : rz_read_at_le16(buf, 2), true);
 }
 
 static void c166_op_bfld(const RzAnalysis *analysis, RzAnalysisOp *op, const C166_Inst *instr, const ut8 *buf) {
 	op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-	op->dst = c166_new_bitaddr_value(analysis, instr, buf[1]);
-	op->ptr = op->dst->base;
-	op->mmios[op->mmios_count] = op->dst->base;
-	op->mmios_count++;
+	op->dst = c166_new_bitaddr_value(analysis, op, instr, buf[1]);
+	if (!IS_GPR(buf[1])) {
+		op->ptr = op->dst->base;
+	}
 }
 
 static void c166_op_jmp_bitoff(const RzAnalysis *analysis, RzAnalysisOp *op, const RzTypeCond cond, const C166_Inst *instr, const ut8 *buf) {
@@ -834,9 +835,7 @@ static void c166_op_jmp_bitoff(const RzAnalysis *analysis, RzAnalysisOp *op, con
 	op->ptr = op->addr + op->size + (2 * ((st8)buf[2]));
 	op->jump = op->addr + op->size + (2 * ((st8)buf[2]));
 	op->fail = op->addr + op->size;
-	op->src[0] = c166_new_bitaddr_value(analysis, instr, buf[1]);
-	op->mmios[op->mmios_count] = op->src[0]->base;
-	op->mmios_count++;
+	op->src[0] = c166_new_bitaddr_value(analysis, op, instr, buf[1]);
 }
 
 static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {
@@ -861,39 +860,32 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 	case C166_ADD_mem_reg:
 	case C166_ADDC_mem_reg:
 	case C166_ADDCB_mem_reg:
-	case C166_ADDB_mem_reg: {
+	case C166_ADDB_mem_reg:
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-		const bool byte = buf[0] != C166_ADDB_mem_reg;
-		c166_op_src_mem_src_reg(analysis, op, instr, buf, byte);
+		c166_op_src_mem_src_reg(analysis, op, instr, buf);
 		break;
-	}
 	case C166_ADDC_reg_mem:
 	case C166_ADDCB_reg_mem:
 	case C166_ADDB_reg_mem:
-	case C166_ADD_reg_mem: {
+	case C166_ADD_reg_mem:
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-		const bool byte = buf[0] != C166_ADDB_mem_reg;
-		c166_op_src_reg_src_mem(analysis, op, instr, buf, byte);
+		c166_op_src_reg_src_mem(analysis, op, instr, buf);
 		break;
-	}
 	case C166_ADD_reg_data16:
 	case C166_ADDC_reg_data16:
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-		if (buf[1] > 0xF0) {
-			op->reg = c166_rb[buf[1] & 0xF];
+		if (IS_GPR(operand1)) {
+			op->reg = c166_rw[L_NIB(operand1)];
+		} else {
+			c166_add_mmio(op, c166_reg_addr(instr, operand1));
 		}
 		op->val = rz_read_at_le16(buf, 2);
-		const ut8 reg = buf[1];
-		const ut16 base_addr = instr->ext.esfr ? BASE_ESFR_ADDR : BASE_SFR_ADDR;
-		const ut16 addr = base_addr + (2 * reg);
-		op->mmios[op->mmios_count] = addr;
-		op->mmios_count++;
 		break;
 	case C166_ADDB_reg_data8:
 	case C166_ADDCB_reg_data8:
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-		if (operand1 > 0xF0) {
-			op->reg = c166_rb[operand1 & 0xF];
+		if (IS_GPR(operand1)) {
+			op->reg = c166_rb[L_NIB(operand1)];
 		}
 		op->val = get_operand(instr, 2);
 		break;
@@ -951,12 +943,10 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		c166_op_rn_x(analysis, op, operand1, RZ_ANALYSIS_OP_TYPE_AND, true);
 		break;
 
-	case C166_AND_reg_data16: {
+	case C166_AND_reg_data16:
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
-		const bool byte = buf[0] != C166_ADDB_mem_reg;
-		c166_op_src_mem_src_reg(analysis, op, instr, buf, byte);
+		c166_op_src_reg_src_data(analysis, op, instr, buf);
 		break;
-	}
 	case C166_AND_mem_reg:
 	case C166_ANDB_mem_reg:
 	case C166_ANDB_reg_data8:
@@ -982,15 +972,16 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		break;
 	case C166_OR_reg_data16:
 	case C166_ORB_reg_data8:
+		op->type = RZ_ANALYSIS_OP_TYPE_OR;
+		c166_op_src_reg_src_data(analysis, op, instr, buf);
+		break;
 	case C166_OR_mem_reg:
 	case C166_ORB_mem_reg:
 	case C166_OR_reg_mem:
-	case C166_ORB_reg_mem: {
+	case C166_ORB_reg_mem:
 		op->type = RZ_ANALYSIS_OP_TYPE_OR;
-		const bool byte = buf[0] != C166_ADDB_mem_reg;
-		c166_op_src_mem_src_reg(analysis, op, instr, buf, byte);
+		c166_op_src_mem_src_reg(analysis, op, instr, buf);
 		break;
-	}
 	case C166_XOR_Rwn_Rwm:
 		c166_op_rn_rm(analysis, op, operand1, RZ_ANALYSIS_OP_TYPE_XOR, false);
 		break;
@@ -1010,12 +1001,10 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 	case C166_XOR_mem_reg:
 	case C166_XORB_mem_reg:
 	case C166_XOR_reg_mem:
-	case C166_XORB_reg_mem: {
+	case C166_XORB_reg_mem:
 		op->type = RZ_ANALYSIS_OP_TYPE_XOR;
-		const bool byte = buf[0] != C166_ADDB_mem_reg;
-		c166_op_src_mem_src_reg(analysis, op, instr, buf, byte);
+		c166_op_src_mem_src_reg(analysis, op, instr, buf);
 		break;
-	}
 	case C166_NOP:
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 		break;
@@ -1052,9 +1041,7 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 	case C166_BSET_bitoff14:
 	case C166_BSET_bitoff15:
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-		op->dst = c166_new_bitaddr_value(analysis, instr, operand1);
-		op->mmios[op->mmios_count] = op->dst->base;
-		op->mmios_count++;
+		op->dst = c166_new_bitaddr_value(analysis, op, instr, operand1);
 		break;
 	case C166_BFLDH_bitoff_x:
 	case C166_BFLDL_bitoff_x:
@@ -1063,12 +1050,8 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 	case C166_BMOV_bitaddr_bitaddr:
 	case C166_BMOVN_bitaddr_bitaddr:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		op->dst = c166_new_bitaddr_value(analysis, instr, operand1);
-		op->src[0] = c166_new_bitaddr_value(analysis, instr, get_operand(instr, 2));
-		op->mmios[op->mmios_count] = op->src[0]->base;
-		op->mmios_count++;
-		op->mmios[op->mmios_count] = op->dst->base;
-		op->mmios_count++;
+		op->dst = c166_new_bitaddr_value(analysis, op, instr, get_operand(instr, 2));
+		op->src[0] = c166_new_bitaddr_value(analysis, op, instr, operand1);
 		break;
 	case C166_BCMP_bitaddr_bitaddr:
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
@@ -1083,15 +1066,15 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		c166_op_rets(analysis, op, buf);
 		break;
 	case C166_RETP_reg:
-		c166_op_retp(analysis, op, buf);
+		c166_op_retp(analysis, op, instr, buf);
 		break;
 	case C166_POP_reg:
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = 2;
+		op->stackptr = -2;
 		break;
 	case C166_PUSH_reg:
-		op->stackop = RZ_ANALYSIS_STACK_DEC;
+		op->stackop = RZ_ANALYSIS_STACK_INC;
 		op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
 		op->stackptr = 2;
 		break;
@@ -1153,7 +1136,7 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		break;
 	case C166_MOV_reg_data16:
 	case C166_MOVB_reg_data8:
-		c166_op_mov_reg_data(analysis, op, instr, buf);
+		c166_op_mov_reg_data(analysis, op, instr, buf, instr->id == C166_MOVB_reg_data8);
 		break;
 	case C166_MOV_reg_mem:
 	case C166_MOVB_reg_mem: {
@@ -1175,17 +1158,14 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 	case C166_MOVB_mem_oRwn:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		op->dst = c166_new_mem_value(analysis, instr, rz_read_at_le16(buf, 2));
-		op->mmios[op->mmios_count] = op->dst->base;
-		op->mmios_count++;
+		c166_add_dpp_mmio(op, rz_read_at_le16(buf, 2));
 		break;
 	case C166_MOV_oRwn_mem:
-	case C166_MOVB_oRwn_mem: {
+	case C166_MOVB_oRwn_mem:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		op->src[0] = c166_new_mem_value(analysis, instr, rz_read_at_le16(buf, 2));
-		op->mmios[op->mmios_count] = op->src[0]->base;
-		op->mmios_count++;
+		c166_add_dpp_mmio(op, rz_read_at_le16(buf, 2));
 		break;
-	}
 	case C166_NEG_Rwn:
 	case C166_NEGB_Rbn:
 		c166_op_neg(analysis, op, buf);
@@ -1202,6 +1182,9 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		c166_op_rn_rm(analysis, op, operand1, RZ_ANALYSIS_OP_TYPE_CMP, false);
 		break;
 	case C166_CMP_Rwn_x:
+		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
+		op->reg = c166_rw[(operand1 >> 4) & 0xF];
+		break;
 	case C166_CMPD1_Rwn_data4:
 	case C166_CMPD2_Rwn_data4:
 	case C166_CMPI1_Rwn_data4:
@@ -1211,7 +1194,7 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 	case C166_CMPI1_Rwn_data16:
 	case C166_CMPI2_Rwn_data16:
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
-		op->reg = c166_rw[(operand1 >> 4) & 0xF];
+		op->reg = c166_rw[L_NIB(operand1)];
 		break;
 	case C166_CMPB_Rbn_Rbm:
 		c166_op_rn_rm(analysis, op, operand1, RZ_ANALYSIS_OP_TYPE_CMP, true);
@@ -1226,8 +1209,7 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 	case C166_CMPI2_Rwn_mem:
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
 		op->reg = c166_rw[operand1 & 0xF];
-		op->mmios[op->mmios_count] = rz_read_at_le16(buf, 2);
-		op->mmios_count++;
+		c166_add_dpp_mmio(op, rz_read_at_le16(buf, 2));
 		break;
 	case C166_CMP_reg_data16:
 	case C166_CMP_reg_mem:
@@ -1250,7 +1232,7 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		op->eob = true;
 		break;
 	case C166_JMPI_cc_oRwn: {
-		c166_op_jmpi_cc_orwn(analysis, op, buf);
+		c166_op_jmpi_cc_orwn(op, buf);
 		op->eob = true;
 		break;
 	}
@@ -1278,7 +1260,7 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		op->eob = true;
 		break;
 	case C166_JMPA_cc_caddr: ///< Intra-segment (Absolute) transitions and calls
-		c166_op_jmpa_cc_caddr(analysis, op, buf);
+		c166_op_jmpa_cc_caddr(op, buf);
 		op->eob = true;
 		break;
 	case C166_CALLA_cc_caddr: ///< Intra-segment (Absolute) transitions and calls
@@ -1305,7 +1287,7 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		break;
 	case C166_SCXT_reg_mem:
 	case C166_SCXT_reg_data16:
-		c166_op_scxt(analysis, op, buf);
+		c166_op_scxt(analysis, op, instr, buf);
 		op->eob = true;
 		break;
 	case C166_PRIOR_Rwn_Rwm:
@@ -1325,25 +1307,14 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		break;
 	case C166_BXOR_bitaddr_bitaddr:
 		op->type = RZ_ANALYSIS_OP_TYPE_XOR;
-		const ut8 qz = buf[3];
-
-		const ut8 q = H_NIB(qz);
-		const ut8 z = L_NIB(qz);
-
-		if (IS_RAM(z)) {
-			op->mmios[op->mmios_count] = BASE_RAM_B_ADDR + (2 * z);
-			op->mmios_count++;
-		}
-		if (IS_RAM(q)) {
-			op->mmios[op->mmios_count] = BASE_RAM_B_ADDR + (2 * q);
-			op->mmios_count++;
-		}
+		op->src[0] = c166_new_bitaddr_value(analysis, op, instr, get_operand(instr, 2));
+		op->src[1] = c166_new_bitaddr_value(analysis, op, instr, operand1);
 		break;
 	case C166_BAND_bitaddr_bitaddr:
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
 		break;
 	case C166_BOR_bitaddr_bitaddr:
-		op->type = RZ_ANALYSIS_OP_TYPE_XOR;
+		op->type = RZ_ANALYSIS_OP_TYPE_OR;
 		break;
 	case C166_CoXXX_83:
 	case C166_CoXXX_93:
@@ -1357,8 +1328,7 @@ static void c166_op_set_type(RZ_NONNULL const C166_Inst *instr, RzAnalysis *anal
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		const ut8 extID = get_operand(instr, 2);
 		const ut8 wwwww = (extID >> 3);
-		op->mmios[op->mmios_count] = c166_CoREG(wwwww);
-		op->mmios_count++;
+		c166_add_mmio(op, c166_CoREG(wwwww));
 		break;
 	case C166_STALLAM_44:
 	case C166_STALLEW_45:
@@ -1388,6 +1358,7 @@ static int c166_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 	C166State *state = (C166State *)analysis->plugin_data;
 	if (!state) {
 		RZ_LOG_FATAL("C166State was NULL.");
+		return C166_BYTESIZE_INVALID;
 	}
 	C166_Inst instr = { 0 };
 	instr.addr = (ut32)addr;
@@ -1395,19 +1366,19 @@ static int c166_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 	op->addr = addr;
 	op->id = (int)buf[0];
 
-	if (check_unused_opcode(op->id)) {
+	if (len >= C166_BYTESIZE_2 && check_unused_opcode(op->id)) {
 		op->family = RZ_ANALYSIS_OP_FAMILY_UNKNOWN;
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		op->nopcode = 1;
 		op->cycles = 1;
 		op->size = 2;
 		op->eob = true;
-		op->mnemonic = rz_str_newf("%s %x", FMT_BYTE, buf[0]);
+		op->mnemonic = rz_str_newf(FMT_WORD, buf[0], buf[1]);
 		return op->size;
 	}
 
 	const st32 ret = c166_decode_command(state, &instr, buf, len);
-	if (ret <= 0) {
+	if (ret <= 0 || RZ_STR_EQ(instr.instr, "invalid")) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		op->mnemonic = rz_str_dup("invalid");
 		op->eob = true;

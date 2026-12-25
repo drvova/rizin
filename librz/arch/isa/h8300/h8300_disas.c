@@ -861,7 +861,11 @@ static int h8300_decode_10(const ut8 *instr, H8300Instruction *cmd) {
 	if (cmd->cpu_type == CPU_H8300H) {
 		switch (x7 & 0xffffff8ffff8ff) {
 			CASE_F_F(decode_rd3224r32_10, 0x010078006b2000, MOV_L);
-			CASE_F_F(decode_r32rd3224_10, 0x010078806ba000, MOV_L);
+			CASE_DEFAULT_BREAK;
+		}
+		/* The tables of the manual do not agree on the upper bit of the register field */
+		switch (x7 & 0xffffff0ffff8ff) {
+			CASE_F_F(decode_r32rd3224_10, 0x010078006ba000, MOV_L);
 			CASE_DEFAULT_BREAK;
 		}
 	}
@@ -1427,6 +1431,16 @@ H8300CpuType h8300_cpu_type(const char *cpu) {
 	return CPU_H8300;
 }
 
+/* Only the H8/300H has E0 to E7 and ER0 to ER7 */
+static bool has_extended_register(const H8300Instruction *cmd) {
+	for (ut8 i = 0; i < cmd->ops_count; i++) {
+		if ((cmd->ops[i].typ == H8300_OP_R16 || cmd->ops[i].typ == H8300_OP_R32) && cmd->ops[i].reg >= H8300_E0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 int h8300_decode_command(const ut8 *instr, ut64 len, H8300Instruction *cmd, ut64 pc, const char *cpu) {
 	cmd->pc = pc;
 	int ret = 0;
@@ -1447,6 +1461,11 @@ int h8300_decode_command(const ut8 *instr, ut64 len, H8300Instruction *cmd, ut64
 	FAST_PATH(2);
 
 beach:
+	if (ret > 0 && cmd->cpu_type != CPU_H8300H && has_extended_register(cmd)) {
+		cmd->id = H8300_INSN_INVALID;
+		cmd->ops_count = 0;
+		ret = 0;
+	}
 	cmd->size = ret;
 	return ret;
 }

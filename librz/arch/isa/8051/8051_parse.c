@@ -39,6 +39,15 @@ static I8051OpAddressing *addressing_indirect(I8051OpAddressing *addr) {
 	return a;
 }
 
+static I8051OpAddressing *addressing_external(I8051OpAddressing *addr) {
+	I8051OpAddressing *a = addressing_indirect(addr);
+	if (!a) {
+		return NULL;
+	}
+	a->mode = I8051_ADDRESSING_EXTERNAL;
+	return a;
+}
+
 static I8051OpAddressing *addressing_relative(ut8 addr) {
 	return addressing_addr(I8051_ADDRESSING_RELATIVE, addr);
 }
@@ -117,10 +126,10 @@ static I8051OpAddressing *addressing_pattern11(const ut8 *buf) {
 	ut8 lo = buf[0] & 0x0f;
 	switch (lo) {
 	case 0x0:
-		return addressing_indirect(addressing_register(I8051_DPTR));
+		return addressing_external(addressing_register(I8051_DPTR));
 	case 0x2:
 	case 0x3:
-		return addressing_indirect(addressing_register(I8051_R0 + lo - 0x2));
+		return addressing_external(addressing_register(I8051_R0 + lo - 0x2));
 	default:
 		RZ_LOG_DEBUG("invalid addressing pattern 11\n")
 		return NULL;
@@ -195,8 +204,8 @@ static void addressing_free(I8051OpAddressing *a) {
 	if (!a) {
 		return;
 	}
-	// Indirect addressing owns the nested addressing it points at.
-	if (a->mode == I8051_ADDRESSING_INDIRECT) {
+	// Indirect and external addressing own the nested addressing it points at.
+	if (a->mode == I8051_ADDRESSING_INDIRECT || a->mode == I8051_ADDRESSING_EXTERNAL) {
 		addressing_free(a->d.indirect);
 	}
 	free(a);
@@ -270,7 +279,7 @@ RZ_IPI I8051Op *rz_8051_op_parse(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL con
 			return NULL;
 		}
 		op->argv[0]->mode = I8051_ADDRESSING_ABSOLUTE;
-		op->argv[0]->d.addr16 = (((buf[0] >> 4) / 2) << 8) | buf[1];
+		op->argv[0]->d.addr16 = ((pc + 2) & 0xf800) | ((buf[0] >> 5) << 8) | buf[1];
 		break;
 	}
 	case I_LCALL:
@@ -388,9 +397,8 @@ RZ_IPI I8051Op *rz_8051_op_parse(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL con
 	}
 	case I_ANL:
 	case I_ORL: {
-		// 0x72 0xa0 0x82 0xb0
 		if (op->opcode == 0x72 || op->opcode == 0xa0 || op->opcode == 0x82 || op->opcode == 0xb0) {
-			// TODO: (ANL|ORL) C,/?bit addr
+			// (ANL|ORL) C,/?bit addr
 			op->len = 2;
 			op->argc = 2;
 			op->argv = RZ_NEWS0(I8051OpAddressing *, op->argc);
@@ -399,7 +407,7 @@ RZ_IPI I8051Op *rz_8051_op_parse(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL con
 				return NULL;
 			}
 			op->argv[0] = addressing_register(I8051_CY);
-			op->argv[1] = addressing_bit(buf[1]);
+			op->argv[1] = addressing_addr(lo == 0 ? I8051_ADDRESSING_BIT_INVERTED : I8051_ADDRESSING_BIT, buf[1]);
 		} else {
 			addressing_pattern2(op, buf);
 		}
@@ -528,11 +536,13 @@ RZ_IPI I8051Op *rz_8051_op_parse(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL con
 			break;
 		}
 		case 0x80: {
-			op->argv[0] = addressing_direct(buf[1]);
 			if (lo == 0x5) {
-				op->argv[1] = addressing_direct(buf[2]);
+				// the source comes first
+				op->argv[0] = addressing_direct(buf[2]);
+				op->argv[1] = addressing_direct(buf[1]);
 				op->len = 3;
 			} else {
+				op->argv[0] = addressing_direct(buf[1]);
 				op->argv[1] = addressing_pattern1(buf);
 				op->len = 2;
 			}
@@ -599,7 +609,7 @@ RZ_IPI I8051Op *rz_8051_op_parse(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL con
 			free(op);
 			return NULL;
 		}
-		if (hi == 0xf) {
+		if (hi == 0xf0) {
 			op->argv[0] = addressing_pattern11(buf);
 			op->argv[1] = addressing_register_a();
 		} else {

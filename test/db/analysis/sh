@@ -115,3 +115,67 @@ macl = 0x00000000
 pr = 0x00000000
 EOF
 RUN
+
+NAME=SuperH pseudo operands
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+e asm.pseudo=true
+wx 410e41076127612b612a312a4124412c412d212c
+pi 10
+EOF
+EXPECT=<<EOF
+sr = r1
+sr = @r1+
+r1 = ~r2
+r1 = -r2
+r1 = (-r2) - t
+r1 -= r2 + t
+msb = r1 >> 31; r1 = (r1 << 1) | t; t = msb
+r1 = r2 >= 0 ? r1 << r2 : r1 >> -r2
+r1 = r2 >= 0 ? r1 << r2 : r1 >> -r2
+t = has_zero_byte (r2 ^ r1) ? 1 : 0
+EOF
+RUN
+
+NAME=SuperH far bra and bsr
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+wx a800b7ff
+pi 2
+EOF
+EXPECT=<<EOF
+bra 0xfffff004
+bsr 0x00001004
+EOF
+RUN
+
+NAME=SuperH assemble long text
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+pa mov 0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012, r1
+EOF
+EXPECT=<<EOF
+e112
+EOF
+RUN
+
+NAME=SuperH assemble registers which are no operands
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+pa mov pc, r1
+pa mov fr0, r1
+pa mov xf3, r2
+pa mov r3, r1
+EOF
+EXPECT=<<EOF
+6133
+EOF
+RUN

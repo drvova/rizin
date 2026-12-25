@@ -317,6 +317,10 @@ static st32 disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, st32 len) {
 		return -1;
 	}
 
+	if (len < 1) {
+		return -1;
+	}
+
 	if (len < 2) {
 		rz_asm_op_setf_asm(op, FMT_WORD, buf[0], 0x00);
 		op->size = 2;
@@ -337,13 +341,16 @@ static st32 disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, st32 len) {
 		op->size = 2;
 		return op->size;
 	}
-	op->size = c166_decode_command(state, &inst, buf, len);
+	inst.id = buf[0];
+	op->size = c166_opcode_size(buf[0]);
+	if (op->size <= len) {
+		c166_decode_command(state, &inst, buf, len);
+	}
 	c166_maybe_deactivate_ext(state, inst.addr);
 
-	if (op->size == 4 && len == 3) {
-		rz_asm_op_setf_asm(op, FMT_2WORD, buf[0], buf[1], buf[2], 0x00);
-	} else if (op->size == 4 && len == 2) {
-		rz_asm_op_setf_asm(op, FMT_2WORD, buf[0], buf[1], 0x00, 0x00);
+	if (op->size > len) {
+		// The missing bytes of a cut off instruction are shown as zero
+		rz_asm_op_setf_asm(op, FMT_2WORD, buf[0], buf[1], len > 2 ? buf[2] : 0x00, 0x00);
 	} else if (RZ_STR_EQ(inst.instr, "invalid")) {
 		if (op->size == 2) {
 			rz_asm_op_setf_asm(op, FMT_WORD, buf[0], buf[1]);

@@ -179,6 +179,7 @@ typedef enum sh_register_index_t {
 typedef enum {
 	SH_OP_INVALID = 0,
 	SH_OP_MOV,
+	SH_OP_MOVA,
 	SH_OP_MOVT,
 	SH_OP_SWAP,
 	SH_OP_XTRCT,

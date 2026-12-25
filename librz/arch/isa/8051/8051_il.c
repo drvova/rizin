@@ -60,7 +60,7 @@ static inline bool i8051_reg_is_psw_bit(ut8 reg) {
 	}
 }
 
-static const char *i8051_reg_names[0xff] = {
+static const char *i8051_reg_names[0x100] = {
 	[I8051_R0] = "r0",
 	[I8051_R1] = "r1",
 	[I8051_R2] = "r2",
@@ -142,11 +142,56 @@ static inline RzILOpPure *i8051_reg_get(I8051Register reg, I8051Op *op) {
 #define VAL_SP  VARG_8051(I8051_SP)
 
 #define SETG_8051(x, v) SETG(i8051_reg_names[x], v)
-static inline RzILOpEffect *i8051_reg_set(I8051Register reg, RzILOpBitVector *v) {
+
+/**
+ * The internal RAM and the special function registers live in the lowest bytes of the memory.
+ * The upper 128 bytes of the RAM share their addresses with the special function registers,
+ * but are only accessible indirectly. They are moved out of the way.
+ */
+#define IDATA_UPPER_OFFSET 0x100
+
+/// The parity flag, which always follows the accumulator.
+static RzILOpPure *acc_parity(void) {
+	RzILOpPure *nibble = LOGAND(LOGXOR(VAL_ACC, SHIFTR0(VAL_ACC, U8(4))), U8(0xf));
+	return LOGAND(UNSIGNED(8, SHIFTR0(U16(0x6996), nibble)), U8(PSWMASK_P));
+}
+
+/// Set the variable of a register with an address, and the copy of it in memory.
+static RzILOpEffect *mapped_reg_set(I8051Register reg, RzILOpBitVector *v) {
+	return SEQ3(SETL("val", v), SETG_8051(reg, VARL("val")), STORE(U16(reg), VARL("val")));
+}
+
+static RzILOpEffect *acc_set(RzILOpBitVector *v) {
+	return SEQ2(mapped_reg_set(I8051_ACC, v),
+		mapped_reg_set(I8051_PSW, LOGOR(LOGAND(VARG_8051(I8051_PSW), U8(0xff & ~PSWMASK_P)), acc_parity())));
+}
+
+static RzILOpPure *selected_bank(void) {
+	return LOGAND(VARG_8051(I8051_PSW), U8(PSWMASK_RS0 | PSWMASK_RS1));
+}
+
+static RzILOpPure *bank_reg_addr(ut8 index) {
+	return ADD(U8(index), VARL("bank"));
+}
+
+/// Set PSW, and load R0-R7 from memory if this selects another register bank.
+static RzILOpEffect *psw_set_bank(RzILOpBitVector *v) {
+	RzILOpEffect *load = NULL;
+	for (int i = 7; i >= 0; i--) {
+		RzILOpEffect *set = SETG_8051(I8051_R0 + i, LOAD(UNSIGNED(16, bank_reg_addr(i))));
+		load = load ? SEQ2(set, load) : set;
+	}
+	return SEQ4(SETL("old_bank", selected_bank()),
+		mapped_reg_set(I8051_PSW, v),
+		SETL("bank", selected_bank()),
+		BRANCH(INV(EQ(VARL("bank"), VARL("old_bank"))), load, NOP()));
+}
+
+static RzILOpEffect *i8051_reg_set(I8051Register reg, RzILOpBitVector *v) {
 	if (reg <= 0x7) {
 		return SEQ4(SETL("val", v), SETG_8051(reg, VARL("val")),
-			SETL("bank", LOGAND(VARG_8051(I8051_PSW), U8(PSWMASK_RS0 | PSWMASK_RS1))),
-			STORE(UNSIGNED(16, ADD(U8(reg), VARL("bank"))), VARL("val")));
+			SETL("bank", selected_bank()),
+			STORE(UNSIGNED(16, bank_reg_addr(reg)), VARL("val")));
 	}
 	if (reg == I8051_DPTR) {
 		return SEQ7(SETL("dptr", v), SETL("dph'", HI_BYTE(VARL("dptr"))), SETL("dpl'", LO_BYTE(VARL("dptr"))),
@@ -154,21 +199,17 @@ static inline RzILOpEffect *i8051_reg_set(I8051Register reg, RzILOpBitVector *v)
 			STORE(U16(I8051_DPH), VARL("dph'")), STORE(U16(I8051_DPL), VARL("dpl'")));
 	}
 	if (i8051_reg_is_psw_bit(reg)) {
-		return i8051_reg_set(I8051_PSW, bv_seti_copy(VARG_8051(I8051_PSW), reg - I8051_PSW, v));
+		return mapped_reg_set(I8051_PSW, bv_seti_copy(VARG_8051(I8051_PSW), reg - I8051_PSW, v));
+	}
+	if (reg == I8051_ACC) {
+		return acc_set(v);
 	}
 	if (is_register_memory_map(reg)) {
-		return SEQ3(SETL("val", v), SETG_8051(reg, VARL("val")), STORE(U16(reg), VARL("val")));
+		return mapped_reg_set(reg, v);
 	}
 	return SETG_8051(reg, v);
 }
 
-static inline int8_t addr_to_int(ut8 addr) {
-	if ((addr & 0x8000) == 0) {
-		return addr;
-	} else {
-		return -((~addr + 1) & 0x7FFF);
-	}
-}
 static inline uint8_t bitaddr(ut8 addr) {
 	if (addr > 0x7f) {
 		addr &= 0xf8;
@@ -179,34 +220,89 @@ static inline uint8_t bitaddr(ut8 addr) {
 	return addr;
 }
 
+/// Read internal RAM or a special function register by its direct address.
+static RzILOpPure *direct_get(ut8 addr) {
+	if (addr > 0x7f && is_register_memory_map(addr)) {
+		return VARG_8051(addr);
+	}
+	return LOAD(U16(addr));
+}
+
+/// Counterpart of direct_get(). PSW is written without P, which cannot be changed.
+static RzILOpEffect *direct_set(ut8 addr, RzILOpBitVector *v) {
+	if (addr == I8051_PSW) {
+		return psw_set_bank(LOGOR(LOGAND(v, U8(0xff & ~PSWMASK_P)), acc_parity()));
+	}
+	if (addr <= 0x1f) {
+		// R0-R7 if their bank is the selected one
+		return SEQ3(SETL("val", v),
+			STORE(U16(addr), VARL("val")),
+			BRANCH(EQ(selected_bank(), U8(addr & (PSWMASK_RS0 | PSWMASK_RS1))),
+				SETG_8051(addr & 7, VARL("val")), NOP()));
+	}
+	if (is_register_memory_map(addr)) {
+		return i8051_reg_set(addr, v);
+	}
+	return STORE(U16(addr), v);
+}
+
+/// Read internal RAM by its indirect address.
+static RzILOpPure *idata_get(RzILOpBitVector *addr) {
+	return LET("addr", UNSIGNED(16, addr),
+		ITE(UGT(VARLP("addr"), U16(0x7f)),
+			LOAD(ADD(VARLP("addr"), U16(IDATA_UPPER_OFFSET))),
+			LOAD(VARLP("addr"))));
+}
+
+/// Counterpart of idata_get(). The address can be the one of a register.
+static RzILOpEffect *idata_set(RzILOpBitVector *addr, RzILOpBitVector *v) {
+	RzILOpEffect *update = NULL;
+	for (int i = 7; i >= 0; i--) {
+		RzILOpPure *is_changed = EQ(VARL("addr"), UNSIGNED(16, bank_reg_addr(i)));
+		RzILOpEffect *set = SETG_8051(I8051_R0 + i, ITE(is_changed, VARL("val"), VARG_8051(I8051_R0 + i)));
+		update = update ? SEQ2(set, update) : set;
+	}
+	return SEQ5(SETL("addr", UNSIGNED(16, addr)),
+		SETL("val", v),
+		SETL("bank", selected_bank()),
+		BRANCH(UGT(VARL("addr"), U16(0x7f)),
+			STORE(ADD(VARL("addr"), U16(IDATA_UPPER_OFFSET)), VARL("val")),
+			STORE(VARL("addr"), VARL("val"))),
+		BRANCH(EQ(LOGAND(VARL("addr"), U16(0xfff8)), UNSIGNED(16, VARL("bank"))), update, NOP()));
+}
+
 static RzILOpPure *i8051_addressing_get(I8051OpAddressing *a) {
 	switch (a->mode) {
 	case I8051_ADDRESSING_REGISTER: {
 		return i8051_reg_get(a->d.reg, a->op);
 	}
 	case I8051_ADDRESSING_DIRECT: {
-		return LOAD(U16(a->d.addr));
+		return direct_get(a->d.addr);
 	}
 	case I8051_ADDRESSING_INDIRECT: {
-		return LET("addr", UNSIGNED(16, i8051_addressing_get(a->d.indirect)),
-			ITE(UGT(VARLP("addr"), U16(0x7f)),
-				LOAD(ADD(VARLP("addr"), U16(0x100))),
-				LOAD(VARLP("addr"))));
+		return idata_get(i8051_addressing_get(a->d.indirect));
+	}
+	case I8051_ADDRESSING_EXTERNAL: {
+		return LOAD(UNSIGNED(16, i8051_addressing_get(a->d.indirect)));
 	}
 	case I8051_ADDRESSING_IMMEDIATE:
 		return U8(a->d.addr);
 	case I8051_ADDRESSING_IMMEDIATE16:
 		return U16(a->d.addr16);
 	case I8051_ADDRESSING_RELATIVE:
-		return U16(addr_to_int(a->d.addr) + (int)a->op->pc + (int)a->op->len);
+		return U16(a->op->pc + a->op->len + (st8)a->d.addr);
 	case I8051_ADDRESSING_ABSOLUTE:
 	case I8051_ADDRESSING_LONG:
 		return U16(a->d.addr16);
 	case I8051_ADDRESSING_INDEXED: {
-		return ADD(UNSIGNED(16, LOAD(UNSIGNED(16, i8051_reg_get(I8051_ACC, a->op)))), i8051_reg_get(a->d.reg, a->op));
+		// PC is the address of the next instruction
+		RzILOpPure *base = a->d.reg == I8051_PC ? U16(a->op->pc + a->op->len) : i8051_reg_get(a->d.reg, a->op);
+		return ADD(UNSIGNED(16, VAL_ACC), base);
 	}
 	case I8051_ADDRESSING_BIT:
-		return NON_ZERO(LOADW(1, U16(a->d.addr)));
+		return bv_geti(direct_get(bitaddr(a->d.addr)), a->d.addr & 7);
+	case I8051_ADDRESSING_BIT_INVERTED:
+		return INV(bv_geti(direct_get(bitaddr(a->d.addr)), a->d.addr & 7));
 	default:
 		rz_warn_if_reached();
 		return NULL;
@@ -219,30 +315,16 @@ static RzILOpEffect *i8051_addressing_set(I8051OpAddressing *a, RzILOpPure *v) {
 	}
 	case I8051_ADDRESSING_BIT: {
 		ut8 addr = bitaddr(a->d.addr);
-		return STORE(U16(addr), bv_seti_copy(LOAD(U16(addr)), a->d.addr & 7, v));
+		return direct_set(addr, bv_seti_copy(direct_get(addr), a->d.addr & 7, v));
 	}
 	case I8051_ADDRESSING_DIRECT: {
-		if (a->d.addr <= 0x1f) {
-			I8051Register reg = a->d.addr % 0x8;
-			return SEQ3(SETL("val", v),
-				SETG_8051(reg, VARL("val")),
-				STORE(U16(a->d.addr), VARL("val")));
-		}
-		if (is_register_memory_map(a->d.addr)) {
-			I8051Register reg = a->d.addr;
-			return SEQ3(SETL("val", v),
-				SETG_8051(reg, VARL("val")),
-				STORE(U16(reg), VARL("val")));
-		}
-
-		return STORE(U16(a->d.addr), v);
+		return direct_set(a->d.addr, v);
 	}
 	case I8051_ADDRESSING_INDIRECT: {
-		return SEQ3(SETL("addr", UNSIGNED(16, i8051_addressing_get(a->d.indirect))),
-			SETL("val", v),
-			BRANCH(UGT(VARL("addr"), U16(0x7f)),
-				STORE(ADD(VARL("addr"), U16(0x100)), VARL("val")),
-				STORE(VARL("addr"), VARL("val"))));
+		return idata_set(i8051_addressing_get(a->d.indirect), v);
+	}
+	case I8051_ADDRESSING_EXTERNAL: {
+		return STORE(UNSIGNED(16, i8051_addressing_get(a->d.indirect)), v);
 	}
 	default:
 		RZ_LOG_DEBUG("i8051_addressing_set: invalid addressing mode %d %x\n", a->mode, a->d.addr16);
@@ -252,7 +334,7 @@ static RzILOpEffect *i8051_addressing_set(I8051OpAddressing *a, RzILOpPure *v) {
 }
 
 static RzILOpPure *carryout(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *c) {
-	return LOGOR(LOGAND(a, b), LOGAND(NEG(c), LOGOR(DUP(a), DUP(b))));
+	return LOGOR(LOGAND(a, b), LOGAND(LOGNOT(c), LOGOR(DUP(a), DUP(b))));
 }
 
 static RzILOpEffect *set_add_carry(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *c) {
@@ -266,7 +348,7 @@ static RzILOpEffect *set_add_carry(RzILOpBitVector *a, RzILOpBitVector *b, RzILO
 
 static RzILOpPure *borrowin(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *c) {
 	rz_return_val_if_fail(a && b && c, NULL);
-	return LOGOR(LOGAND(NEG(a), b), LOGAND(c, LOGOR(DUP(b), NEG(DUP(a)))));
+	return LOGOR(LOGAND(LOGNOT(a), b), LOGAND(c, LOGOR(DUP(b), LOGNOT(DUP(a)))));
 }
 
 static RzILOpEffect *set_sub_curry(RzILOpBitVector *a, RzILOpBitVector *b, RzILOpBitVector *c) {
@@ -342,7 +424,7 @@ static RzILOpEffect *i_setb(I8051Op *op) {
 }
 
 static inline bool is_bitaddr(I8051OpAddressing *a) {
-	return (a->mode == I8051_ADDRESSING_REGISTER && i8051_reg_is_psw_bit(a->d.reg)) || a->mode == I8051_ADDRESSING_BIT;
+	return (a->mode == I8051_ADDRESSING_REGISTER && i8051_reg_is_psw_bit(a->d.reg)) || a->mode == I8051_ADDRESSING_BIT || a->mode == I8051_ADDRESSING_BIT_INVERTED;
 }
 
 static RzILOpEffect *i_cpl(I8051Op *op) {
@@ -378,18 +460,15 @@ static RzILOpEffect *i_mov(I8051Op *op) {
 }
 static RzILOpEffect *i_movc(I8051Op *op) {
 	rz_return_val_if_fail(op && op->argv[0] && op->argv[1], NULL);
-	return i8051_addressing_set(op->argv[0], UNSIGNED(8, i8051_addressing_get(op->argv[1])));
+	return i8051_addressing_set(op->argv[0], LOAD(i8051_addressing_get(op->argv[1])));
 }
 
 static RzILOpEffect *i_da(I8051Op *op) {
-	return SEQ7(
-		SETL("s0", OR(i8051_reg_get_psw(I8051_CY), UGT(LOGAND(VAL_ACC, U8(0xf)), U8(0x9)))),
-		SETL("s1", OR(VARL("s0"), UGT(LOGAND(VAL_ACC, U8(0xf0)), U8(0x90)))),
-		SETL("@a", VAL_ACC),
-		BRANCH(VARL("s0"), SETL("@a", ADD(VARL("@a"), U8(0x6))), NOP()),
-		BRANCH(VARL("s1"), SETL("@a", ADD(VARL("@a"), U8(0x60))), NOP()),
-		i8051_reg_set(I8051_CY, BT8(UGT(VARL("@a"), U8(0x99)))),
-		i8051_reg_set(I8051_ACC, VARL("@a")));
+	return SEQ4(
+		SETL("sum", ADD(UNSIGNED(16, VAL_ACC), ITE(OR(i8051_reg_get_psw(I8051_AC), UGT(LOGAND(VAL_ACC, U8(0xf)), U8(0x9))), U16(0x6), U16(0)))),
+		SETL("adjust", OR(i8051_reg_get_psw(I8051_CY), UGT(VARL("sum"), U16(0x9f)))),
+		i8051_reg_set(I8051_CY, BT8(VARL("adjust"))),
+		i8051_reg_set(I8051_ACC, LO_BYTE(ADD(VARL("sum"), ITE(VARL("adjust"), U16(0x60), U16(0))))));
 }
 static RzILOpEffect *i_ijmp(I8051Op *op) {
 	rz_return_val_if_fail(op && op->argv[0], NULL);
@@ -401,8 +480,10 @@ static RzILOpEffect *i_jmp(I8051Op *op) {
 }
 static RzILOpEffect *i_cjne(I8051Op *op) {
 	rz_return_val_if_fail(op && op->argv[0] && op->argv[1], NULL);
-	return BRANCH(INV(EQ(i8051_addressing_get(op->argv[0]), i8051_addressing_get(op->argv[1]))),
-		JMP(i8051_addressing_get(op->argv[2])), NOP());
+	return SEQ4(SETL("arg0", i8051_addressing_get(op->argv[0])),
+		SETL("arg1", i8051_addressing_get(op->argv[1])),
+		i8051_reg_set(I8051_CY, BT8(ULT(VARL("arg0"), VARL("arg1")))),
+		BRANCH(INV(EQ(VARL("arg0"), VARL("arg1"))), JMP(i8051_addressing_get(op->argv[2])), NOP()));
 }
 static RzILOpEffect *i_djnz(I8051Op *op) {
 	rz_return_val_if_fail(op && op->argv[0] && op->argv[1], NULL);
@@ -415,7 +496,7 @@ static RzILOpEffect *i_jb(I8051Op *op) {
 }
 static RzILOpEffect *i_jnb(I8051Op *op) {
 	rz_return_val_if_fail(op && op->argv[0] && op->argv[1], NULL);
-	return BRANCH(i8051_addressing_get(op->argv[0]), JMP(i8051_addressing_get(op->argv[1])), NOP());
+	return BRANCH(INV(i8051_addressing_get(op->argv[0])), JMP(i8051_addressing_get(op->argv[1])), NOP());
 }
 static RzILOpEffect *i_jbc(I8051Op *op) {
 	rz_return_val_if_fail(op && op->argv[0] && op->argv[1], NULL);
@@ -444,7 +525,7 @@ static RzILOpEffect *i_nop() {
 
 static RzILOpEffect *push_stack(RzILOpPure *x, I8051Op *op) {
 	return SEQ2(i8051_reg_set(I8051_SP, ADD(VAL_SP, U8(1))),
-		STORE(UNSIGNED(16, VAL_SP), x));
+		idata_set(VAL_SP, x));
 }
 static RzILOpEffect *push_stack_16(RzILOpPure *x, I8051Op *op) {
 	RzILOpPure *high_byte = UNSIGNED(8, SHIFTR0(x, U8(8)));
@@ -456,15 +537,17 @@ static RzILOpEffect *i_call(I8051Op *op) {
 	return SEQ2(push_stack_16(U16(op->pc + op->len), op), JMP(i8051_addressing_get(op->argv[0])));
 }
 static RzILOpEffect *i_pop(I8051Op *op) {
-	return SEQ2(i8051_addressing_set(op->argv[0], LOAD(UNSIGNED(16, VAL_SP))),
-		i8051_reg_set(I8051_SP, SUB(VAL_SP, U8(1))));
+	// SP is decremented first, it can be the destination
+	return SEQ3(SETL("popped", idata_get(VAL_SP)),
+		i8051_reg_set(I8051_SP, SUB(VAL_SP, U8(1))),
+		i8051_addressing_set(op->argv[0], VARL("popped")));
 }
 static RzILOpEffect *i_push(I8051Op *op) {
 	return push_stack(i8051_addressing_get(op->argv[0]), op);
 }
 static RzILOpEffect *i_ret(I8051Op *op) {
-	return SEQ4(SETL("pch", LOAD(UNSIGNED(16, VAL_SP))),
-		SETL("pcl", LOAD(UNSIGNED(16, SUB(VAL_SP, U8(1))))),
+	return SEQ4(SETL("pch", idata_get(VAL_SP)),
+		SETL("pcl", idata_get(SUB(VAL_SP, U8(1)))),
 		i8051_reg_set(I8051_SP, SUB(VAL_SP, U8(2))),
 		JMP(APPEND(VARL("pch"), VARL("pcl"))));
 }
@@ -482,7 +565,7 @@ static RzILOpEffect *i_rr(I8051Op *op) {
 static RzILOpEffect *i_rrc(I8051Op *op) {
 	return SEQ3(SETL("cy", BT8(i8051_reg_get_psw(I8051_CY))),
 		i8051_reg_set(I8051_CY, BT8(NON_ZERO(LOGAND(VAL_ACC, U8(0x1))))),
-		i8051_reg_set(I8051_ACC, LOGOR(SHIFTL0(VAL_ACC, U8(1)), SHIFTL0(VARL("cy"), U8(7)))));
+		i8051_reg_set(I8051_ACC, LOGOR(SHIFTR0(VAL_ACC, U8(1)), SHIFTL0(VARL("cy"), U8(7)))));
 }
 static RzILOpEffect *i_swap(I8051Op *op) {
 	return i8051_reg_set(I8051_ACC, LOGOR(SHIFTL0(VAL_ACC, U8(4)), SHIFTR0(VAL_ACC, U8(4))));
@@ -505,9 +588,9 @@ static inline RzILOpEffect *i_op_dispatch(I8051Op *op) {
 	case I_LCALL: return i_call(op);
 	case I_ADD: return i_add(op);
 	case I_ADDC: return i_addc(op);
-	case I_LJMP: return i_ijmp(op);
 	case I_AJMP:
 	case I_SJMP:
+	case I_LJMP: return i_ijmp(op);
 	case I_JMP: return i_jmp(op);
 	case I_ANL: return i_anl(op);
 	case I_CJNE: return i_cjne(op);

@@ -10,6 +10,9 @@
 #include "sh/assembler.h"
 
 static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
+	if (len < 2) {
+		return -1;
+	}
 	SHCpu cpu = sh_cpu_by_name(a->cpu);
 	SHOp *dis_op = sh_disassembler(rz_read_ble16(buf, a->big_endian), cpu);
 	op->size = 2;

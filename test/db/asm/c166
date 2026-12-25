@@ -348,8 +348,11 @@ d "subcb 0xfe00, #0x0011" 37001122
 d "subcb 0xfe00, 0xfe00:0x2211" 33001122
 d "subcb 0xfe00:0x2211, 0xfe00" 35001122
 
-d "trap #0x0004" 9B01
-d "trap #0x0008" 9B02
+# The trap number is in the upper 7 bits (9B t:ttt0)
+d "trap #0x0000" 9B00
+d "trap #0x0004" 9B02
+d "trap #0x0008" 9B04
+d "trap #0x01fc" 9BFE
 
 d "xor r0, r2" 5002
 d "xor r15, #2" 58F2
@@ -1266,3 +1269,7 @@ d "calla- cc_NUSR1, 0x005a0e" ca190e5a
 #00C004E8 EA18E204  JMPA+    CC_NUSR1,loop01(0xC004E2
 
 d "jmpa+ cc_NUSR1, 0x0004e2" ea18e204
+
+# Reserved condition codes
+d ".word 0xea48 .word 0x0005" EA480005
+d ".word 0xcaf9 .word 0x0005" CAF90005

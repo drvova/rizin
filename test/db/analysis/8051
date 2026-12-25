@@ -363,3 +363,67 @@ sjmp 0x11216
 jump: 0x00011216
 EOF
 RUN
+
+NAME=8051: memory of the esil emulation after all files were closed
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=8051
+e asm.bits=8
+aei
+ol~malloc?
+o--
+o malloc://1024
+o malloc://4096
+o malloc://8192
+o malloc://300
+wx 24b5
+ao 1~size
+ol~malloc://256,malloc://128,malloc://65536?
+ao 1~size
+ol~malloc?
+EOF
+EXPECT=<<EOF
+4
+size: 2
+3
+size: 2
+7
+EOF
+RUN
+
+NAME=8051: rlc is a rotation to the left
+FILE=malloc://32
+CMDS=<<EOF
+e asm.arch=8051
+wx 2333
+ao 2~^type
+EOF
+EXPECT=<<EOF
+type: rol
+type: rol
+EOF
+RUN
+
+NAME=8051: invalid assembly
+FILE=malloc://32
+CMDS=<<EOF
+e asm.arch=8051
+wa "add a, @r5" @ 0
+wa "add a, @foo" @ 0
+wa "orl 0x20, 0x30" @ 0
+wa "jcxz 0x10" @ 0
+wa "nopfoo" @ 0
+wa "n o p" @ 0
+wa "movfoo a, 0x20" @ 0
+wa "mov dptr, 0x1234" @ 0
+wa "cjne r1, 0x20, 0x10" @ 0
+wa "mov a, 'x'" @ 0
+wa "acall 0x800" @ 0
+wa "ajmp 0xf800" @ 0
+wa "djnz 0x40, 0x83" @ 0
+p8 8
+EOF
+EXPECT=<<EOF
+0000000000000000
+EOF
+RUN

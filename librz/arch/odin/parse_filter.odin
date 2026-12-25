@@ -82,7 +82,6 @@ is_digit :: #force_inline proc "contextless" (character: u8) -> bool {
 	return character >= '0' && character <= '9'
 }
 
-@(private = "file")
 is_hex_digit :: #force_inline proc "contextless" (character: u8) -> bool {
 	switch character {
 	case '0' ..= '9', 'a' ..= 'f', 'A' ..= 'F':

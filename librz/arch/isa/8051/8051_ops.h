@@ -148,7 +148,7 @@ static _8051_op_t _8051_ops[] = {
 	{ 0x28, 1, OP_ADD, T(ADD), "add a, r%d", 1, M_RN, A_RN, 0, 0 },
 	{ 0x30, 2, OP_JNB, T(CJMP), "jnb 0x%02x.%d, 0x%04x", 3, M_NONE, A_BIT, A_OFFSET, 0 },
 	{ 0x32, 2, OP_RET, T(RET), "reti", 1, M_NONE, 0, 0, 0 },
-	{ 0x33, 1, OP_RLC, T(ROR), "rlc a", 1, M_NONE, 0, 0, 0 },
+	{ 0x33, 1, OP_RLC, T(ROL), "rlc a", 1, M_NONE, 0, 0, 0 },
 	{ 0x34, 1, OP_ADDC, T(ADD), "addc a, #0x%02x", 2, M_NONE, A_IMMEDIATE, 0, 0 },
 	{ 0x35, 1, OP_ADDC, T(ADD), "addc a, 0x%02x", 2, M_NONE, A_DIRECT, 0, 0 },
 	{ 0x36, 1, OP_ADDC, T(ADD), "addc a, @r%d", 1, M_RI, A_RI, 0, 0 },

@@ -14,12 +14,9 @@
 #define MAX_LEN 8
 
 static bool is_skipped(const char *name) {
-	// These read too much as well.
-	static const char *defective[] = { "6502", "c166", "sh", "z80" };
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(defective); i++) {
-		if (RZ_STR_EQ(name, defective[i])) {
-			return true;
-		}
+	// It reads too much as well.
+	if (RZ_STR_EQ(name, "z80")) {
+		return true;
 	}
 	// It needs an RzCore.
 	return RZ_STR_EQ(name, "hexagon");

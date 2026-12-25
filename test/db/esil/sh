@@ -1008,7 +1008,7 @@ aes
 ar sr
 EOF
 EXPECT=<<EOF
-sr = 0x00010345
+sr = 0x00000341
 EOF
 RUN
 
@@ -1026,5 +1026,441 @@ ar gbr
 EOF
 EXPECT=<<EOF
 gbr = 0x00012345
+EOF
+RUN
+
+NAME=MOV.B @Rm,Rn sign extension
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 6120
+wx 81 @ 0x100
+ar r1=0x12345678
+ar r2=0x100
+aes
+ar r1
+EOF
+EXPECT=<<EOF
+r1 = 0xffffff81
+EOF
+RUN
+
+NAME=MOV.W @Rm,Rn sign extension
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 6121
+wx 8182 @ 0x100
+ar r1=0x12345678
+ar r2=0x100
+aes
+ar r1
+EOF
+EXPECT=<<EOF
+r1 = 0xffff8182
+EOF
+RUN
+
+NAME=MOV.L @Rm+,Rm keeps the loaded value
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 6226
+wx 11223344 @ 0x100
+ar r2=0x100
+aes
+ar r2
+EOF
+EXPECT=<<EOF
+r2 = 0x11223344
+EOF
+RUN
+
+NAME=MOV.L Rm,@-Rm stores the old value
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 2226
+ar r2=0x100
+aes
+ar r2
+p8 4 @ 0xfc
+EOF
+EXPECT=<<EOF
+r2 = 0x000000fc
+00000100
+EOF
+RUN
+
+NAME=MOV.L @(R0,Rm),Rn wraps at 32 bits
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 012e
+wx 11223344 @ 0x100
+ar r0=0xfffffff0
+ar r2=0x110
+aes
+ar r1
+EOF
+EXPECT=<<EOF
+r1 = 0x11223344
+EOF
+RUN
+
+NAME=MOVA @(disp,PC),R0
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx c702
+aes
+ar r0
+EOF
+EXPECT=<<EOF
+r0 = 0x0000000c
+EOF
+RUN
+
+NAME=ADDC Rn,Rn carry
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 311e
+ar sr=0x1
+ar r1=0x80000000
+aes
+ar r1
+ar sr
+EOF
+EXPECT=<<EOF
+r1 = 0x00000001
+sr = 0x00000001
+EOF
+RUN
+
+NAME=SUBC Rn,Rn borrow
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 311a
+ar sr=0x1
+ar r1=0x5
+aes
+ar r1
+ar sr
+EOF
+EXPECT=<<EOF
+r1 = 0xffffffff
+sr = 0x00000001
+EOF
+RUN
+
+NAME=SUBV Rm,Rn underflow
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 312b
+ar sr=0x0
+ar r1=0x1
+ar r2=0x80000000
+aes
+ar r1
+ar sr
+EOF
+EXPECT=<<EOF
+r1 = 0x80000001
+sr = 0x00000001
+EOF
+RUN
+
+NAME=NEGC Rm,Rn borrow
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 612a
+ar sr=0x0
+ar r2=0x1
+aes
+ar r1
+ar sr
+EOF
+EXPECT=<<EOF
+r1 = 0xffffffff
+sr = 0x00000001
+EOF
+RUN
+
+NAME=DIV1 Rm,Rn with M set
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 3124
+ar sr=0x201
+ar r1=0x3
+ar r2=0x10
+aes
+ar r1
+ar sr
+EOF
+EXPECT=<<EOF
+r1 = 0x00000017
+sr = 0x00000301
+EOF
+RUN
+
+NAME=MULS.W Rm,Rn ignores the upper half
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 212f
+ar r1=0x1fffe
+ar r2=0x70003
+aes
+ar macl
+EOF
+EXPECT=<<EOF
+macl = 0xfffffffa
+EOF
+RUN
+
+NAME=MAC.L @Rm+,@Rn+
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 012f
+wx ffffffff @ 0x100
+wx 00000002 @ 0x110
+ar sr=0x0
+ar r1=0x100
+ar r2=0x110
+ar mach=0x0
+ar macl=0x1
+aes
+ar mach
+ar macl
+ar r1
+ar r2
+EOF
+EXPECT=<<EOF
+mach = 0xffffffff
+macl = 0xffffffff
+r1 = 0x00000104
+r2 = 0x00000114
+EOF
+RUN
+
+NAME=MAC.L @Rm+,@Rn+ saturation
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 012f
+wx 00000002 @ 0x100
+wx 00000002 @ 0x110
+ar sr=0x2
+ar r1=0x100
+ar r2=0x110
+ar mach=0x7fff
+ar macl=0xfffffffe
+aes
+ar mach
+ar macl
+EOF
+EXPECT=<<EOF
+mach = 0x00007fff
+macl = 0xffffffff
+EOF
+RUN
+
+NAME=MAC.L @Rn+,@Rn+ reads two values
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 011f
+wx 0000000200000003 @ 0x100
+ar sr=0x0
+ar r1=0x100
+ar mach=0x0
+ar macl=0x0
+aes
+ar macl
+ar r1
+EOF
+EXPECT=<<EOF
+macl = 0x00000006
+r1 = 0x00000108
+EOF
+RUN
+
+NAME=MAC.W @Rm+,@Rn+
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 412f
+wx ffff @ 0x100
+wx 0002 @ 0x110
+ar sr=0x0
+ar r1=0x100
+ar r2=0x110
+ar mach=0x1
+ar macl=0x1
+aes
+ar mach
+ar macl
+ar r1
+ar r2
+EOF
+EXPECT=<<EOF
+mach = 0x00000000
+macl = 0xffffffff
+r1 = 0x00000102
+r2 = 0x00000112
+EOF
+RUN
+
+NAME=MAC.W @Rm+,@Rn+ saturation
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 412f
+wx 0001 @ 0x100
+wx 0002 @ 0x110
+ar sr=0x2
+ar r1=0x100
+ar r2=0x110
+ar mach=0x0
+ar macl=0x7fffffff
+aes
+ar mach
+ar macl
+EOF
+EXPECT=<<EOF
+mach = 0x00000001
+macl = 0x7fffffff
+EOF
+RUN
+
+NAME=TAS.B @Rn
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 411b
+wx 41 @ 0x100
+ar sr=0x1
+ar r1=0x100
+aes
+ar sr
+p8 1 @ 0x100
+EOF
+EXPECT=<<EOF
+sr = 0x00000000
+c1
+EOF
+RUN
+
+NAME=RTE
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx 002b0009
+ar sr=0x0
+ar ssr=0xffffffff
+ar spc=0x20
+ar r15=0x100
+aes
+ar sr
+ar pc
+ar r15
+EOF
+EXPECT=<<EOF
+sr = 0x700083f3
+pc = 0x00000020
+r15 = 0x00000100
+EOF
+RUN
+
+NAME=TRAPA #imm
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e cfg.bigendian=true
+aei
+wx c310
+ar sr=0x1
+ar vbr=0x1000
+ar r15=0x100
+aes
+ar sr
+ar ssr
+ar spc
+ar sgr
+ar pc
+ar r15
+EOF
+EXPECT=<<EOF
+sr = 0x70000001
+ssr = 0x00000001
+spc = 0x00000002
+sgr = 0x00000100
+pc = 0x00001100
+r15 = 0x00000100
+EOF
+RUN
+
+NAME=TRAPA #imm of the SH-3, which has no SGR
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=sh
+e asm.cpu=sh3
+e cfg.bigendian=true
+aei
+wx c310
+ar sr=0x1
+ar vbr=0x1000
+ar r15=0x100
+aes
+ar spc
+ar sgr
+EOF
+EXPECT=<<EOF
+spc = 0x00000002
+sgr = 0x00000000
 EOF
 RUN

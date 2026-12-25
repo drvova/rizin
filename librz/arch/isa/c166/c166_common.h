@@ -22,6 +22,7 @@
 #define BASE_GPR_ADDR    0xFE10U ///< Base address for calculate GPR physical address (also REG_CP)
 #define BASE_SFR_ADDR    0xFE00U ///< Base address for calculate SFR physical address (also REG_DPP0)
 #define BASE_ESFR_ADDR   0xF000U ///< Base address for calculate ESFR physical address
+#define BASE_BANK_ADDR   0xFC00U ///< Address of the GPRs after reset (CP), as in the register profile
 #define BASE_RAM_B_ADDR  0xFD00U ///< Base address for calculate RAM physical address (bit)
 #define BASE_SFR_B_ADDR  0xFF00U ///< Base address for calculate SFR physical address (bit)
 #define BASE_ESFR_B_ADDR 0xF100U ///< Base address for calculate ESFR physical address (bit)
@@ -66,7 +67,7 @@
 #define REG_ASC0_TIC 0xFF6CU ///< Serial Channel 0 Transmit Interrupt Control Register
 #define REG_ASC0_RIC 0xFF6EU ///< Serial Channel 0 Receive Interrupt Control Register
 
-#define baseaddr(base, reg) ((ut16)reg * 2 + base)
+#define baseaddr(base, reg) ((ut16)(reg) * 2 + base)
 #define baddr(base, reg)    ((reg & 0x7F) * 2 + base)
 #define RAM_B_ADDR(reg)     baseaddr(BASE_RAM_B_ADDR, reg)
 #define SFR_ADDR(reg)       baseaddr(BASE_SFR_ADDR, reg)
@@ -448,9 +449,10 @@ typedef enum {
 typedef enum {
 	C166_EXT_MODE_NONE,
 	C166_EXT_MODE_ATOMIC,
-	C166_EXT_MODE_REG,
-	C166_EXT_MODE_PAGE,
-	C166_EXT_MODE_SEG,
+	C166_EXT_MODE_PAGE, ///< `value` is the page of long and indirect addresses
+	C166_EXT_MODE_SEG, ///< `value` is the segment of long and indirect addresses
+	C166_EXT_MODE_PAGE_REG, ///< `value` is the GPR which holds the page
+	C166_EXT_MODE_SEG_REG, ///< `value` is the GPR which holds the segment
 } C166ExtMode;
 
 // clang-format off
@@ -475,11 +477,12 @@ extern const char *const conds_names[];
 extern const char *const c166_extx_names[];
 
 const char *conds(ut8 cc);
-const char *conds_extended(ut8 cc);
+RZ_NULLABLE const char *conds_extended(ut8 cc);
 const char *c166_get_word_reg_name(const ut8 rb_index);
 ut8 c166_get_byte_offset(const ut8 rb_index);
 ut16 c166_CoREG(const ut8 bits);
 bool check_unused_opcode(const ut8 opcode);
+ut8 c166_opcode_size(const ut8 opcode);
 
 static inline bool IS_GPR(ut8 addr) {
 	return addr >= 0xF0 && addr <= 0xFF;

@@ -483,6 +483,214 @@ static bool test_h8300_trace_memory_writes(void) {
 	mu_end;
 }
 
+/* Set or check registers and memory: "r1=0x12 @0x100=a1b2". Memory is given as bytes. */
+static bool machine_state(RzAnalysis *analysis, RzIO *io, const char *state, bool check) {
+	RzReg *reg = rz_analysis_get_reg(analysis);
+	bool ok = true;
+	RzList *items = rz_str_split_duplist(state, " ", true);
+	RzListIter *iter;
+	char *name;
+	rz_list_foreach (items, iter, name) {
+		char *value = strchr(name, '=');
+		if (!value) {
+			continue;
+		}
+		*value++ = '\0';
+		if (*name == '@') {
+			ut64 address = rz_num_math(NULL, name + 1);
+			ut8 bytes[16], actual[16];
+			int size = rz_hex_str2bin(value, bytes);
+			if (!check) {
+				ok &= rz_io_write_at(io, address, bytes, size);
+			} else if (!rz_io_read_at_mapped(io, address, actual, size) || memcmp(bytes, actual, size)) {
+				char *hex = rz_hex_bin2strdup(actual, size);
+				eprintf("%s is %s\n", name, hex);
+				free(hex);
+				ok = false;
+			}
+		} else if (!check) {
+			ok &= rz_reg_setv(reg, name, rz_num_math(NULL, value));
+		} else if (rz_reg_getv(reg, name) != rz_num_math(NULL, value)) {
+			eprintf("%s is 0x%" PFMT64x "\n", name, rz_reg_getv(reg, name));
+			ok = false;
+		}
+	}
+	rz_list_free(items);
+	return ok;
+}
+
+typedef struct {
+	const char *cpu;
+	const char *hex;
+	const char *before;
+	const char *after;
+} Execution;
+
+#define EXECUTION_PC 0x100
+
+static bool execute(const Execution *e, bool esil) {
+	ut8 code[16];
+	int size = rz_hex_str2bin(e->hex, code);
+	RzAnalysis *analysis = h8300_analysis(e->cpu);
+	RzIO *io = rz_io_new();
+	mu_assert_true(size > 0 && analysis && io, "setup");
+	rz_analysis_set_big_endian(analysis, true);
+	io->va = true;
+	mu_assert_notnull(rz_io_open_at(io, "malloc://0x10000", RZ_PERM_RWX, 0, 0, NULL), "low memory");
+	mu_assert_notnull(rz_io_open_at(io, "malloc://0x10000", RZ_PERM_RWX, 0, 0xff0000, NULL), "high memory");
+	rz_io_bind(io, rz_analysis_get_io_bind(analysis));
+	mu_assert_true(rz_io_write_at(io, EXECUTION_PC, code, size), "code");
+	RzReg *reg = rz_analysis_get_reg(analysis);
+	/* This sets the registers to their initial state. */
+	mu_assert_true(rz_analysis_il_vm_setup(analysis), "IL VM");
+	mu_assert_true(machine_state(analysis, io, e->before, false), e->before);
+	RzAnalysisOp op;
+	mu_assert_true(decode(analysis, &op, e->hex, EXECUTION_PC, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_IL), e->hex);
+	if (esil) {
+		RzEsilConfig config;
+		rz_esil_config_init(&config);
+		RzAnalysisEsil *vm = rz_analysis_esil_new(&config);
+		mu_assert_notnull(vm, "ESIL VM");
+		rz_analysis_esil_setup(vm, analysis, NULL);
+		rz_reg_setv(reg, "pc", EXECUTION_PC + size);
+		mu_assert_true(rz_analysis_esil_parse(vm, rz_strbuf_get(&op.esil)), rz_strbuf_get(&op.esil));
+		mu_assert_eq(vm->stackptr, 0, "nothing is left on the stack");
+		rz_analysis_esil_stack_free(vm);
+		rz_analysis_esil_free(vm);
+	} else {
+		rz_reg_setv(reg, "pc", EXECUTION_PC);
+		RzAnalysisILVM *vm = rz_analysis_get_il_vm(analysis);
+		mu_assert_notnull(op.il_op, e->hex);
+		rz_analysis_il_vm_sync_from_reg(vm, reg);
+		mu_assert_true(rz_il_vm_step(vm->vm, op.il_op, EXECUTION_PC + size), e->hex);
+		rz_analysis_il_vm_sync_to_reg(vm, reg);
+	}
+	rz_analysis_op_fini(&op);
+	mu_assert_true(machine_state(analysis, io, e->after, true), e->hex);
+	rz_analysis_free(analysis);
+	rz_io_free(io);
+	return MU_PASSED;
+}
+
+/* ccr: I=0x80 H=0x20 N=8 Z=4 V=2 C=1 */
+static bool test_h8300_execute_alu(void) {
+	const Execution cases[] = {
+		{ "h8300", "8101", "r1=0xff00 ccr=0", "r1=0 ccr=0x25" }, /* add.b #1,r1h: 0xff + 1 */
+		{ "h8300", "0801", "r0=0x7f00 r1=0x0100 ccr=0", "r1=0x8000 ccr=0x2a" }, /* add.b r0h,r1h */
+		{ "h8300", "0901", "r0=0xffff r1=1 ccr=0", "r1=0 ccr=0x25" }, /* add.w r0,r1 */
+		{ "h8300h", "0a81", "er0=0xffffffff er1=1 ccr=0", "er1=0 ccr=0x25" }, /* add.l er0,er1 */
+		{ "h8300", "9100", "r1=0xff00 ccr=1", "r1=0 ccr=0x21" }, /* addx: Z stays cleared */
+		{ "h8300", "9100", "r1=0xff00 ccr=5", "r1=0 ccr=0x25" }, /* addx: Z stays set */
+		{ "h8300", "91ff", "r1=0x8000 ccr=1", "r1=0x8000 ccr=0x29" }, /* addx: source and carry are 0x100 */
+		{ "h8300", "b100", "r1=0x0100 ccr=5", "r1=0 ccr=4" }, /* subx subtracts the carry */
+		{ "h8300", "b1ff", "r1=0 ccr=1", "r1=0 ccr=0x21" }, /* subx: source and carry are 0x100 */
+		{ "h8300", "1801", "r0=0x8000 r1=0x0100 ccr=0", "r1=0x8100 ccr=0x0b" }, /* sub.b r0h,r1h */
+		{ "h8300", "1901", "r0=1 r1=0x8000 ccr=0", "r1=0x7fff ccr=0x22" }, /* sub.w r0,r1 */
+		{ "h8300h", "1a81", "er0=2 er1=1 ccr=0", "er1=0xffffffff ccr=0x29" }, /* sub.l er0,er1 */
+		{ "h8300", "a101", "r1=0x1000 ccr=0", "r1=0x1000 ccr=0x20" }, /* cmp.b #1,r1h */
+		{ "h8300", "1d01", "r0=0x8000 r1=0x7fff ccr=0", "r1=0x7fff ccr=0x0b" }, /* cmp.w r0,r1 */
+		{ "h8300", "1781", "r1=0x01ff ccr=0", "r1=0xffff ccr=0x29" }, /* neg.b r1h */
+		{ "h8300", "1781", "r1=0x8000 ccr=0", "r1=0x8000 ccr=0x0b" },
+		{ "h8300", "1701", "r1=0xf0ff ccr=3", "r1=0x0fff ccr=1" }, /* not.b r1h */
+		{ "h8300", "0a01", "r1=0x7f00 ccr=1", "r1=0x8000 ccr=0x0b" }, /* inc.b r1h */
+		{ "h8300h", "0b51", "er1=0x7ffe ccr=0", "er1=0x7fff ccr=0" }, /* inc.w #1,r1 */
+		{ "h8300h", "0bd1", "er1=0x7ffe ccr=0", "er1=0x8000 ccr=0x0a" }, /* inc.w #2,r1 */
+		{ "h8300h", "0b71", "er1=0x7ffffffe ccr=0", "er1=0x7fffffff ccr=0" }, /* inc.l #1,er1 */
+		{ "h8300h", "1b51", "er1=0x8001 ccr=0", "er1=0x8000 ccr=8" }, /* dec.w #1,r1 */
+		{ "h8300h", "1bd1", "er1=0x8001 ccr=0", "er1=0x7fff ccr=2" }, /* dec.w #2,r1 */
+		{ "h8300h", "1bf1", "er1=0xfffffffe ccr=0", "er1=0xfffffffc ccr=8" }, /* dec.l #2,er1 */
+		{ "h8300", "0b91", "r1=0xfffe ccr=0", "r1=2 ccr=0" }, /* adds #4,r1 */
+		{ "h8300h", "1b91", "er1=0x10002 ccr=0", "er1=0xfffe ccr=0" }, /* subs #4,er1 */
+		{ "h8300", "e10f", "r1=0xf0ff ccr=0xff", "r1=0x00ff ccr=0xf5" }, /* and.b #0xf,r1h */
+		{ "h8300", "0c10", "r1=0x8000 r0=0 ccr=6", "r0=0x8000 ccr=8" }, /* mov.b r1h,r0h */
+		{ "h8300h", "5098", "er0=0x00ff0000 er1=0xff", "er0=0xfe010000" }, /* mulxu.b r1l,e0 */
+		{ "h8300", "7231", "r1=0xffff ccr=0", "r1=0xf7ff ccr=0" }, /* bclr #3,r1h */
+		{ "h8300", "6201", "r0=0x0900 r1=0xffff", "r1=0xfdff" }, /* bclr r0h,r1h: only 3 bits of the number */
+		{ "h8300", "7331", "r1=0x0800 ccr=4", "ccr=0" }, /* btst #3,r1h */
+		{ "h8300", "7331", "r1=0xf7ff ccr=0", "ccr=4" },
+		{ "h8300", "6301", "r0=0x0b00 r1=0x0800 ccr=4", "ccr=0" }, /* btst r0h,r1h */
+		{ "h8300", "6731", "r1=0xff00 ccr=0", "r1=0xf700" }, /* bst #3,r1h */
+		{ "h8300", "67b1", "r1=0xff00 ccr=1", "r1=0xf700" }, /* bist #3,r1h */
+		{ "h8300", "77b1", "r1=0xf700 ccr=0", "ccr=1" }, /* bild #3,r1h */
+		{ "h8300", "75b1", "r1=0xf700 ccr=1", "ccr=0" }, /* bixor #3,r1h */
+		{ "h8300", "47fe", "ccr=4", "pc=0x100" }, /* beq .-2 */
+		{ "h8300", "47fe", "ccr=0", "pc=0x102" },
+		{ "h8300", "4a10", "ccr=4", "pc=0x112" }, /* bpl .+16 */
+		{ "h8300", "4b10", "ccr=8", "pc=0x112" }, /* bmi .+16 */
+		{ "h8300h", "4080", "", "pc=0x82" }, /* bra .-128 */
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		mu_assert_true(execute(&cases[i], false) == MU_PASSED, cases[i].hex);
+		mu_assert_true(execute(&cases[i], true) == MU_PASSED, cases[i].hex);
+	}
+	mu_end;
+}
+
+static bool test_h8300_execute_il(void) {
+	const Execution cases[] = {
+		{ "h8300h", "5940", "er4=0x12002000", "pc=0x002000" }, /* jmp @er4 */
+		{ "h8300", "5940", "r4=0x2000", "pc=0x2000" },
+		{ "h8300h", "5d40", "er4=0x2000 er7=0x1000", "pc=0x2000 er7=0xffc @0xffc=00000102" }, /* jsr @er4 */
+		{ "h8300h", "5d70", "er7=0x1000", "pc=0x1000 er7=0xffc @0xffc=00000102" }, /* jsr @er7 */
+		{ "h8300", "5d40", "r4=0x2000 r7=0x1000", "pc=0x2000 r7=0xffe @0xffe=0102" },
+		{ "h8300h", "5516", "er7=0x1000", "pc=0x118 er7=0xffc @0xffc=00000102" }, /* bsr .+22 */
+		{ "h8300h", "5c00fffc", "er7=0x1000", "pc=0x100 er7=0xffc @0xffc=00000104" }, /* bsr .-4 */
+		{ "h8300", "5516", "r7=0x1000", "pc=0x118 r7=0xffe @0xffe=0102" },
+		{ "h8300", "5e002000", "r7=0x1000", "pc=0x2000 r7=0xffe @0xffe=0104" }, /* jsr @0x2000 */
+		{ "h8300h", "5b40", "@0x40=ff002000", "pc=0x2000" }, /* jmp @@0x40 */
+		{ "h8300", "5b40", "@0x40=20001234", "pc=0x2000" },
+		{ "h8300h", "5470", "er7=0xffc @0xffc=ff002000", "pc=0x2000 er7=0x1000" }, /* rts */
+		{ "h8300", "5470", "r7=0xffe @0xffe=20001234", "pc=0x2000 r7=0x1000" },
+		{ "h8300h", "5670", "er7=0xffc @0xffc=85002000", "pc=0x2000 er7=0x1000 ccr=0x85" }, /* rte */
+		{ "h8300", "5670", "r7=0xffc @0xffc=85002000", "pc=0x2000 r7=0x1000 ccr=0x85" },
+		{ "h8300h", "5710", "er7=0x1000 ccr=5 @0x24=00002000", "pc=0x2000 er7=0xffc ccr=0x85 @0xffc=05000102" }, /* trapa #1 */
+		{ "h8300", "5710", "r7=0x1000 ccr=5 @0x12=2000", "pc=0x2000 r7=0xffc ccr=0x85 @0xffc=05050102" },
+		{ "h8300h", "01c05012", "er1=0xfe00 er2=0x00fd ccr=7", "er2=6 ccr=3" }, /* mulxs.b r1h,r2: -2 * -3 */
+		{ "h8300h", "01c05212", "er1=0xfffe er2=3 ccr=0", "er2=0xfffffffa ccr=8" }, /* mulxs.w r1,er2 */
+		{ "h8300h", "01d05112", "er1=0xfe00 er2=7 ccr=0", "er2=0x1fd ccr=8" }, /* divxs.b r1h,r2: 7 / -2 */
+		{ "h8300h", "01d05312", "er1=2 er2=0xfffffff9 ccr=0", "er2=0xfffffffd ccr=8" }, /* divxs.w r1,er2: -7 / 2 */
+		{ "h8300h", "5280", "er0=0x00030005", "er0=15" }, /* mulxu.w e0,er0 */
+		{ "h8300", "6811", "r1=0x2001 @0x2001=80 @0x8001=01 ccr=0", "r1=0x8001 ccr=8" }, /* mov.b @r1,r1h */
+		{ "h8300", "2888", "@0xff88=5a", "r0=0x005a" }, /* mov.b @0xff88,r0l */
+		{ "h8300h", "2888", "@0xffff88=5a", "r0=0x005a" },
+		{ "h8300h", "7bd4598f", "er4=3 er5=0x2000 er6=0x3000 @0x2000=01020304 @0x3000=ffffffff", "er4=0 er5=0x2003 er6=0x3003 @0x3000=010203ff" }, /* eepmov.w */
+		{ "h8300h", "17d0", "er0=0x0080 ccr=0", "er0=0xff80 ccr=8" }, /* exts.w r0 */
+		{ "h8300h", "17f0", "er0=0x00018000 ccr=0", "er0=0xffff8000 ccr=8" }, /* exts.l er0 */
+		{ "h8300h", "01406990", "er1=0x2000 ccr=0x85", "@0x2000=85" }, /* stc.w ccr,@er1 */
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		mu_assert_true(execute(&cases[i], false) == MU_PASSED, cases[i].hex);
+	}
+	mu_end;
+}
+
+static bool test_h8300_extended_registers(void) {
+	RzAnalysis *analysis = h8300_analysis("h8300h");
+	mu_assert_notnull(analysis, "analysis");
+	rz_analysis_set_big_endian(analysis, true);
+	RzReg *reg = rz_analysis_get_reg(analysis);
+	mu_assert_true(rz_reg_setv(reg, "er1", 0x11223344), "er1");
+	mu_assert_eq(rz_reg_getv(reg, "e1"), 0x1122, "E1 is the upper half of ER1");
+	mu_assert_eq(rz_reg_getv(reg, "r1"), 0x3344, "R1 is the lower half of ER1");
+	mu_assert_eq(rz_reg_getv(reg, "r1h"), 0x33, "R1H");
+	mu_assert_eq(rz_reg_getv(reg, "r1l"), 0x44, "R1L");
+	RzAnalysisOp op;
+	/* The other CPUs have neither E0 to E7 nor ER0 to ER7. */
+	const char *encodings[] = { "1d4c", "5201", "69b8", "6fb90010" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(encodings); i++) {
+		rz_analysis_set_cpu(analysis, "h8300h");
+		mu_assert_true(decode(analysis, &op, encodings[i], 0x100, RZ_ANALYSIS_OP_MASK_ALL), encodings[i]);
+		rz_analysis_op_fini(&op);
+		rz_analysis_set_cpu(analysis, "h8300");
+		mu_assert_false(decode(analysis, &op, encodings[i], 0x100, RZ_ANALYSIS_OP_MASK_ALL), encodings[i]);
+		mu_assert_eq(op.type, RZ_ANALYSIS_OP_TYPE_ILL, encodings[i]);
+		mu_assert_null(op.il_op, encodings[i]);
+		rz_analysis_op_fini(&op);
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_h8300_stack);
 	mu_run_test(test_h8300_unknown_sp);
@@ -492,6 +700,9 @@ int all_tests(void) {
 	mu_run_test(test_h8300_invalid);
 	mu_run_test(test_h8300_decoded_rendering);
 	mu_run_test(test_h8300_trace_memory_writes);
+	mu_run_test(test_h8300_execute_alu);
+	mu_run_test(test_h8300_execute_il);
+	mu_run_test(test_h8300_extended_registers);
 	return tests_passed != tests_run;
 }
 

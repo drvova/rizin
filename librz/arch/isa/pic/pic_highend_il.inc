@@ -5,661 +5,562 @@
 #include <rz_il/rz_il_opbuilder_begin.h>
 #include "pic_il.inc"
 
-#define U24(x) UN(24, x)
-static RzILOpPure *varg_mm(PicHighendILContext *ctx, const char *v, ut8 bank);
-static RzILOpEffect *setg_mm(PicHighendILContext *ctx, const char *v, RzILOpPure *x, ut8 bank);
+/**
+ * \file
+ * RzIL of the high-end (PIC18) instructions.
+ *
+ * The data memory with the special function registers is the memory 0.
+ *
+ * An instruction which skips the next one sets the variable `_skip`, because the
+ * next one can have two or four bytes. Every instruction checks it first.
+ *
+ * TOSU, TOSH and TOSL hold the top of the return address stack. The entries below
+ * it are written to the memory at `_stack`, with four bytes for each one.
+ */
 
-static void pic_highend_append_eff(PicHighendILContext *ctx, const ILOpEff *eff) {
-	ILOpEff *i;
-	rz_vector_foreach (&ctx->effs, i) {
-		if (i->tag == eff->tag && RZ_STR_EQ(i->fsr, eff->fsr)) {
-			break;
-		}
-	}
-	rz_vector_push(&ctx->effs, (void *)eff);
+#define U24(x) UN(24, x)
+
+enum {
+	ACCESS_RAM_END = 0x80, ///< The access bank has the special function registers from here on
+	SFR_BANK = 0xf00,
+	STATUS = 0xfd8,
+	RCON = 0xfd0,
+	FSR2L = 0xfd9,
+	PLUSW2 = 0xfdb,
+	BSR = 0xfe0,
+	FSR1L = 0xfe1,
+	PLUSW1 = 0xfe3,
+	WREG = 0xfe8,
+	FSR0L = 0xfe9,
+	PLUSW0 = 0xfeb,
+	INTCON = 0xff2,
+	PRODL = 0xff3,
+	PRODH = 0xff4,
+	TABLAT = 0xff5,
+	TBLPTRL = 0xff6,
+	PCL = 0xff9,
+	PCLATH = 0xffa,
+	PCLATU = 0xffb,
+	STKPTR = 0xffc,
+	TOSL = 0xffd,
+};
+
+/// Distance of the registers which access the memory at an FSR from PLUSWn, the first one of them
+enum {
+	PLUSW,
+	PREINC,
+	POSTDEC,
+	POSTINC,
+	INDF,
+	INDIRECT_COUNT
+};
+
+enum {
+	STATUS_C,
+	STATUS_DC,
+	STATUS_Z,
+	STATUS_OV,
+	STATUS_N
+};
+
+#define FLAGS_ZN         ((1 << STATUS_Z) | (1 << STATUS_N))
+#define FLAGS_CZN        (FLAGS_ZN | (1 << STATUS_C))
+#define FLAGS_ALL        (FLAGS_CZN | (1 << STATUS_DC) | (1 << STATUS_OV))
+#define RCON_IPEN        7
+#define INTCON_GIEH      7
+#define INTCON_GIEL      6
+#define STKPTR_MASK      0x1f
+#define STACK_ENTRY_SIZE 4
+
+/** \brief An operand in the data memory. */
+typedef struct {
+	ut16 addr; ///< Address of 12 bits, without the bank if \p banked is set
+	bool banked; ///< The bank is in the BSR
+	const char *local; ///< Local variable with the address for an indirect access
+} FileOperand;
+
+static RzILOpPure *sfr(ut32 addr) {
+	return LOAD(U24(addr));
 }
 
-static RzILOpPure *pic_highend_reg_addr(PicHighendILContext *ctx, const char *v, ut8 bank) {
-	if (RZ_STR_ISEMPTY(v)) {
-		return NULL;
-	}
+static RzILOpEffect *set_sfr(ut32 addr, RZ_OWN RzILOpPure *x) {
+	return STORE(U24(addr), x);
+}
 
-	ILOpEff eff = { 0 };
-	if (rz_str_startswith(v, "indf")) {
-		long n = strtol(v + 4, NULL, 0);
-		rz_strf(eff.fsr, "fsr%ld", n);
-	}
-	if (rz_str_startswith(v, "postdec")) {
-		long n = strtol(v + 7, NULL, 0);
-		rz_strf(eff.fsr, "fsr%ld", n);
-		eff.tag = ILOpEff_PostDec;
-		pic_highend_append_eff(ctx, &eff);
-	}
-	if (rz_str_startswith(v, "postinc")) {
-		long n = strtol(v + 7, NULL, 0);
-		rz_strf(eff.fsr, "fsr%ld", n);
-		eff.tag = ILOpEff_PostInc;
-		pic_highend_append_eff(ctx, &eff);
-	}
-	if (rz_str_startswith(v, "predec")) {
-		long n = strtol(v + 6, NULL, 0);
-		rz_strf(eff.fsr, "fsr%ld", n);
-		eff.tag = ILOpEff_PreInc;
-		pic_highend_append_eff(ctx, &eff);
-	}
-	if (rz_str_startswith(v, "plusw")) {
-		long n = strtol(v + 5, NULL, 0);
-		rz_strf(eff.fsr, "fsr%ld", n);
-		return UNSIGNED(24, ADD(varg_mm(ctx, eff.fsr, bank), UNSIGNED(16, varg_mm(ctx, "wreg", bank))));
-	}
-	if (eff.fsr[0]) {
-		return UNSIGNED(24, varg_mm(ctx, eff.fsr, bank));
-	}
+/** \brief Value of a register of 24 bits, \p addr is the address of its low byte. */
+static RzILOpPure *sfr24(ut32 addr) {
+	return APPEND(sfr(addr + 2), APPEND(sfr(addr + 1), sfr(addr)));
+}
 
-	bool f = false;
-	ut64 adr = ht_su_find((HtSU *)ctx->mm, v, &f);
-	if (f) {
-		return U24(adr + bank * 0x100);
+static RzILOpEffect *set_sfr24(ut32 addr, RZ_OWN RzILOpPure *x) {
+	return SEQ4(
+		SETL("_x", x),
+		set_sfr(addr + 2, UNSIGNED(8, SHIFTR0(VARL("_x"), U8(16)))),
+		set_sfr(addr + 1, UNSIGNED(8, SHIFTR0(VARL("_x"), U8(8)))),
+		set_sfr(addr, UNSIGNED(8, VARL("_x"))));
+}
+
+#define VRW      sfr(WREG)
+#define SET_W(x) set_sfr(WREG, x)
+#define RES      VARL("_res")
+#define VCARRY   BOOL_TO_BV(pic_il_bit(sfr(STATUS), STATUS_C), 16)
+#define NEXT_PC  (op->addr + op->size)
+
+/** \brief The operand `f` with the bit `a`, which selects the access bank or the BSR. */
+static FileOperand operand_f(const PicHighendOp *op) {
+	return (FileOperand){
+		.addr = !op->a && op->f >= ACCESS_RAM_END ? SFR_BANK | op->f : op->f,
+		.banked = op->a,
+		.local = "_f"
+	};
+}
+
+/**
+ * \brief Find the FSR for one of the registers INDFn, POSTINCn, POSTDECn, PREINCn and PLUSWn.
+ * \param fsr address of the low byte of the FSR
+ * \param mode one of PLUSW, PREINC, POSTDEC, POSTINC and INDF
+ */
+static bool is_indirect(const FileOperand *f, RZ_OUT ut32 *fsr, RZ_OUT ut32 *mode) {
+	static const struct {
+		ut32 plusw;
+		ut32 fsr;
+	} groups[] = { { PLUSW0, FSR0L }, { PLUSW1, FSR1L }, { PLUSW2, FSR2L } };
+
+	if (f->banked) {
+		return false;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(groups); i++) {
+		if (f->addr >= groups[i].plusw && f->addr < groups[i].plusw + INDIRECT_COUNT) {
+			*fsr = groups[i].fsr;
+			*mode = f->addr - groups[i].plusw;
+			return true;
+		}
+	}
+	return false;
+}
+
+static RzILOpPure *fsr_value(ut32 fsr) {
+	return LOGAND(APPEND(sfr(fsr + 1), sfr(fsr)), U16(0xfff));
+}
+
+static RzILOpEffect *step_fsr(ut32 fsr, bool increment) {
+	return SEQ3(
+		SETL("_fsr", LOGAND(increment ? ADD(fsr_value(fsr), U16(1)) : SUB(fsr_value(fsr), U16(1)), U16(0xfff))),
+		set_sfr(fsr + 1, UNSIGNED(8, SHIFTR0(VARL("_fsr"), U8(8)))),
+		set_sfr(fsr, UNSIGNED(8, VARL("_fsr"))));
+}
+
+/**
+ * \brief The effects of the access to an operand on the FSR or on the PCLATH
+ * \param reads whether the instruction reads the operand
+ *
+ * \return NULL if there are none
+ */
+static RZ_NULLABLE RzILOpEffect *prepare_operand(const PicHighendOp *op, const FileOperand *f, bool reads) {
+	ut32 fsr;
+	ut32 mode;
+	if (is_indirect(f, &fsr, &mode)) {
+		RzILOpPure *addr = fsr_value(fsr);
+		if (mode == PLUSW) {
+			addr = LOGAND(ADD(addr, SIGNED(16, VRW)), U16(0xfff));
+		}
+		RzILOpEffect *set_addr = SETL(f->local, UNSIGNED(24, addr));
+		switch (mode) {
+		case PREINC: return SEQ2(step_fsr(fsr, true), set_addr);
+		case POSTINC: return SEQ2(set_addr, step_fsr(fsr, true));
+		case POSTDEC: return SEQ2(set_addr, step_fsr(fsr, false));
+		default: return set_addr;
+		}
+	}
+	if (!f->banked && f->addr == PCL && reads) {
+		return SEQ2(
+			set_sfr(PCLATH, U8(NEXT_PC >> 8)),
+			set_sfr(PCLATU, U8(NEXT_PC >> 16)));
 	}
 	return NULL;
 }
 
-static RzILOpPure *varg_hl(PicHighendILContext *ctx, const char *v, ut8 bank) {
-	char h[8];
-	char l[8];
-	rz_strf(h, "%sh", v);
-	rz_strf(l, "%sl", v);
-	return APPEND(varg_mm(ctx, h, bank), varg_mm(ctx, l, bank));
-}
-static RzILOpEffect *setg_hl(PicHighendILContext *ctx, const char *v, RzILOpPure *x, ut8 bank) {
-	char h[8];
-	char l[8];
-	rz_strf(h, "%sh", v);
-	rz_strf(l, "%sl", v);
-	return SEQ3(
-		SETL("__x", x),
-		setg_mm(ctx, h, UNSIGNED(8, SHIFTR0(VARL("__x"), U8(8))), bank),
-		setg_mm(ctx, l, UNSIGNED(8, VARL("__x")), bank));
-}
-static RzILOpPure *varg_uhl(PicHighendILContext *ctx, const char *v, ut8 bank) {
-	char u[8];
-	rz_strf(u, "%su", v);
-	return APPEND(varg_mm(ctx, u, bank), varg_hl(ctx, v, bank));
-}
-static RzILOpEffect *setg_uhl(PicHighendILContext *ctx, const char *v, RzILOpPure *x, ut8 bank) {
-	char u[8];
-	rz_strf(u, "%su", v);
-	return SEQ3(
-		SETL("__x", x),
-		setg_mm(ctx, u, UNSIGNED(8, SHIFTR0(VARL("__x"), U8(16))), bank),
-		setg_hl(ctx, v, VARL("__x"), bank));
+static RzILOpPure *operand_address(const FileOperand *f) {
+	ut32 fsr;
+	ut32 mode;
+	if (f->banked) {
+		return UNSIGNED(24, APPEND(LOGAND(sfr(BSR), U8(0x0f)), U8(f->addr)));
+	}
+	return is_indirect(f, &fsr, &mode) ? VARL(f->local) : U24(f->addr);
 }
 
-#define PIC_HIGHEND_STATUS_BIT_GET(X) \
-	{ \
-		ut8 b = pic_highend_##X(v); \
-		if (b != 0xff) { \
-			return bit_get(varg_mm(ctx, #X, bank), b); \
-		} \
+static RzILOpPure *load_operand(const PicHighendOp *op, const FileOperand *f) {
+	if (!f->banked && f->addr == PCL) {
+		return U8(NEXT_PC);
 	}
-#define PIC_HIGHEND_STATUS_BIT_SET(X) \
-	{ \
-		ut8 b = pic_highend_##X(v); \
-		if (b != 0xff) { \
-			return setg_mm(ctx, #X, bit_set1(varg_mm(ctx, #X, bank), b, x), bank); \
-		} \
+	return LOAD(operand_address(f));
+}
+
+/** \brief Write an operand, it is a jump for the register PCL, so nothing may follow. */
+static RzILOpEffect *store_operand(const FileOperand *f, RZ_OWN RzILOpPure *x) {
+	if (!f->banked && f->addr == PCL) {
+		return JMP(APPEND(sfr(PCLATU), APPEND(sfr(PCLATH), LOGAND(x, U8(0xfe)))));
 	}
+	return STORE(operand_address(f), x);
+}
+
+static RzILOpPure *load_f(const PicHighendOp *op) {
+	FileOperand f = operand_f(op);
+	return load_operand(op, &f);
+}
+
+static RzILOpEffect *store_f(const PicHighendOp *op, RZ_OWN RzILOpPure *x) {
+	FileOperand f = operand_f(op);
+	return store_operand(&f, x);
+}
+
+#define VRF load_f(op)
 
 /**
- * \see https://ww1.microchip.com/downloads/en/DeviceDoc/39500a.pdf
- * 7.7.6 Indirect Addressing, INDF, and FSR Registers
- * Each FSR register has an INDF register plus four addresses associated with it. The same INDFn,
- * and FSRnH:FSRnL registers are used, but depending on the INDFn address selected, the
- * FSRnH:FSRnL registers may be modified.
- * When a data access is done to the one of the five INDFn locations, the address selected will configure the FSRn register to:
- *   • Do nothing to FSRn after an indirect access (no change) - INDFn
- *   • Auto-decrement FSRn after an indirect access (post-decrement) - POSTDECn
- *   • Auto-increment FSRn after an indirect access (post-increment) - POSTINCn
- *   • Auto-increment FSRn before an indirect access (pre-increment) - PREINCn
- *   • Use the value in the WREG register as an offset to FSRn. Do not modify the value of the
- *     WREG or the FSRn register after an indirect access (no change) - PLUSWn
+ * \brief Set the flags in \p mask of the STATUS register
+ *
+ * Z and N depend on the local variable `_res`, the others are the local variables
+ * `_c`, `_dc` and `_ov`.
  */
-
-#define IS_FSR(x) (RZ_STR_EQ(x, "fsr0") || RZ_STR_EQ(x, "fsr1") || RZ_STR_EQ(x, "fsr2"))
-static RzILOpPure *varg_mm(PicHighendILContext *ctx, const char *v, ut8 bank) {
-	if (RZ_STR_ISEMPTY(v)) {
-		rz_warn_if_reached();
-		return NULL;
+static RzILOpEffect *set_flags(ut8 mask) {
+	RzILOpPure *status = LOGAND(sfr(STATUS), U8((ut8)~mask));
+	if (mask & (1 << STATUS_C)) {
+		status = LOGOR(status, pic_il_flag(VARL("_c"), STATUS_C));
 	}
-	RzILOpPure *adr = pic_highend_reg_addr(ctx, v, bank);
-	if (adr) {
-		return LOAD(adr);
+	if (mask & (1 << STATUS_DC)) {
+		status = LOGOR(status, pic_il_flag(VARL("_dc"), STATUS_DC));
 	}
-
-	PIC_HIGHEND_STATUS_BIT_GET(status);
-	PIC_HIGHEND_STATUS_BIT_GET(rcon);
-	PIC_HIGHEND_STATUS_BIT_GET(intcon);
-
-	if (RZ_STR_EQ(v, "tblptr") || RZ_STR_EQ(v, "tos")) {
-		return varg_uhl(ctx, v, bank);
+	if (mask & (1 << STATUS_Z)) {
+		status = LOGOR(status, pic_il_flag(IS_ZERO(RES), STATUS_Z));
 	}
-	if (IS_FSR(v)) {
-		return varg_hl(ctx, v, bank);
+	if (mask & (1 << STATUS_OV)) {
+		status = LOGOR(status, pic_il_flag(VARL("_ov"), STATUS_OV));
 	}
-	return VARG(v);
-}
-static RzILOpEffect *setg_mm(PicHighendILContext *ctx, const char *v, RzILOpPure *x, ut8 bank) {
-	if (RZ_STR_ISEMPTY(v)) {
-		rz_warn_if_reached();
-		return NULL;
+	if (mask & (1 << STATUS_N)) {
+		status = LOGOR(status, pic_il_flag(MSB(RES), STATUS_N));
 	}
-	RzILOpPure *adr = pic_highend_reg_addr(ctx, v, bank);
-	if (adr) {
-		return STORE(adr, x);
-	}
-
-	PIC_HIGHEND_STATUS_BIT_SET(status);
-	PIC_HIGHEND_STATUS_BIT_SET(rcon);
-	PIC_HIGHEND_STATUS_BIT_SET(intcon);
-
-	if (RZ_STR_EQ(v, "tblptr") || RZ_STR_EQ(v, "tos")) {
-		return setg_uhl(ctx, v, x, bank);
-	}
-	if (IS_FSR(v)) {
-		return setg_hl(ctx, v, x, bank);
-	}
-	return SETG(v, x);
+	return set_sfr(STATUS, status);
 }
 
-#undef VARG
-#undef SETG
-#define VARG(x)    varg_mm(ctx, x, 0)
-#define SETG(v, x) setg_mm(ctx, v, x, 0)
+/** \brief Set the flags in \p mask and write `_res` to W. */
+static RzILOpEffect *result_w(ut8 mask) {
+	return SEQ2(set_flags(mask), SET_W(RES));
+}
 
-#define K  (ctx->op->k)
-#define D  (ctx->op->d)
-#define F  (ctx->op->f)
-#define B  (ctx->op->b)
-#define N  (ctx->op->n)
-#define PC (ctx->op->addr)
-
-#define RW   "wreg"
-#define VRW  (VARG(RW))
-#define RF   pic_highend_regname(F)
-#define VRF  (VARG(pic_highend_regname(F)))
-#define RWF  (D ? pic_highend_regname(F) : RW)
-#define VRWF (VARG(RWF))
-
-#define VPC  (UN(24, PC))
-#define RC   "c"
-#define VRC  VARG(RC)
-#define RN   "n"
-#define VRN  VARG(RN)
-#define ROV  "ov"
-#define VROV VARG(ROV)
-#define RZ   "z"
-#define VRZ  VARG(RZ)
-#define RS   "s"
-#define VRS  VARG(RS)
-
-/**
- * The `d` bit selects the destination for the operation.
- * If `d` is 1; the result is stored back in the File Register `f`.
- * If `d` is 0; the result is stored in the WREG Register.
- *
- * The `a` bit selects which bank is accessed for the operation.
- * If `a` is 1; the bank specified by the BSR Register is used.
- * If `a` is 0; the access bank is used.
- */
-static RzILOpEffect *set_dest(PicHighendILContext *ctx, RzILOpPure *x) {
-	const char *fsr = ctx->op->d ? pic_highend_regname(F) : RW;
-	if (ctx->op->a) {
-		RzILOpPure *adr = pic_highend_reg_addr(ctx, fsr, 0);
-		if (adr != NULL) {
-			return STORE(
-				ADD(MUL(UNSIGNED(24, LOGAND(VARG("bsr"), U8(0x0f))), UN(24, 0x100)), adr),
-				x);
-		}
-		return NULL;
+/** \brief Set the flags in \p mask and write `_res` to the operand `f`. */
+static RzILOpEffect *result_f(const PicHighendOp *op, ut8 mask) {
+	FileOperand f = operand_f(op);
+	if (!f.banked && f.addr == STATUS) {
+		// the result is not written if the instruction affects the flags
+		return set_flags(mask);
 	}
-	return SETG(fsr, x);
+	return SEQ2(set_flags(mask), store_operand(&f, RES));
 }
 
-/**
- * bit 4: N: Negative bit
- * This bit is used for signed arithmetic (2’s complement). It indicates whether the result was negative, (ALU MSb = 1).
- * 1 = Result was negative
- * 0 = Result was positive
- *
- * bit 3: OV: Overflow bit
- * This bit is used for signed arithmetic (2’s complement). It indicates an overflow of the 7-bit magnitude, which causes the sign bit (bit7) to change state.
- * 1 = Overflow occurred for signed arithmetic (in this arithmetic operation)
- * 0 = No overflow occurred
- *
- * bit 2: Z: Zero bit
- * 1 = The result of an arithmetic or logic operation is zero
- * 0 = The result of an arithmetic or logic operation is not zero
- *
- * bit 1: DC: Digit carry/borrow bit
- * For ADDWF, ADDLW, SUBLW, and SUBWF instructions
- * 1 = A carry-out from the 4th low order bit of the result occurred
- * 0 = No carry-out from the 4th low order bit of the result
- * Note: For borrow, the polarity is reversed. A subtraction is executed by adding the 2’s complement of the second operand. For rotate (RRF, RLF) instructions, this bit is loaded
- * with either the bit4 or bit3 of the source register.
- *
- * bit 0: C: Carry/borrow bit
- * For ADDWF, ADDLW, SUBLW, and SUBWF instructions
- * 1 = A carry-out from the most significant bit of the result occurred
- * 0 = No carry-out from the most significant bit of the result occurred
- * Note: For borrow, the polarity is reversed. A subtraction is executed by adding the 2’s complement of the second operand. For rotate (RRF, RLF) instructions, this bit is loaded
- * with either the high or low order bit of the source register.
- */
-
-static RzILOpEffect *status_add(PicHighendILContext *ctx, RzILOpPure *a, RzILOpPure *b, RzILOpPure *res) {
-	return SEQ5(
-		SETG("c", CHECK_CARRY(a, b, res)),
-		SETG("dc", CHECK_DIGIT_CARRY(DUP(a), DUP(b), DUP(res))),
-		SETG("z", IS_ZERO(DUP(res))),
-		SETG("ov", CHECK_OVERFLOW(DUP(a), DUP(b), DUP(res))),
-		SETG("n", MSB(DUP(res))));
+static RzILOpEffect *result(const PicHighendOp *op, ut8 mask) {
+	return op->d ? result_f(op, mask) : result_w(mask);
 }
 
-static RzILOpEffect *status_sub(PicHighendILContext *ctx, RzILOpPure *a, RzILOpPure *b, RzILOpPure *res) {
-	return SEQ5(
-		SETG("c", CHECK_BORROW(a, b, res)),
-		SETG("dc", CHECK_DIGIT_BORROW(DUP(a), DUP(b), DUP(res))),
-		SETG("z", IS_ZERO(DUP(res))),
-		SETG("ov", CHECK_OVERFLOW(DUP(a), DUP(b), DUP(res))),
-		SETG("n", MSB(DUP(res))));
+/** \brief Write a value to the destination of an instruction which affects no flags. */
+static RzILOpEffect *set_dest(const PicHighendOp *op, RZ_OWN RzILOpPure *x) {
+	return op->d ? store_f(op, x) : SET_W(x);
 }
 
-static RzILOpEffect *status_res(PicHighendILContext *ctx, RzILOpPure *res) {
-	return SEQ2(
-		SETG("z", IS_ZERO(res)),
-		SETG("n", MSB(DUP(res))));
+static RzILOpEffect *op_arithmetic(const PicHighendOp *op, RzILOpPure *a, RzILOpPure *b, RzILOpPure *carry) {
+	return SEQ2(pic_il_add(a, b, carry), result(op, FLAGS_ALL));
 }
 
-static RzILOpEffect *set_dest_status(PicHighendILContext *ctx, RzILOpPure *x) {
+static RzILOpEffect *op_logic(const PicHighendOp *op, RzILOpPure *x) {
+	return SEQ2(SETL("_res", x), result(op, FLAGS_ZN));
+}
+
+/** \brief Rotate the operand `f`, \p carry is the bit which gets lost. */
+static RzILOpEffect *op_rotate_carry(const PicHighendOp *op, RzILOpBool *carry, RzILOpPure *x) {
+	return SEQ4(
+		SETL("_v", VRF),
+		SETL("_c", carry),
+		SETL("_res", x),
+		result(op, FLAGS_CZN));
+}
+
+static RzILOpEffect *op_rotate(const PicHighendOp *op, RzILOpPure *x) {
 	return SEQ3(
-		SETL("__res", x),
-		status_res(ctx, VARL("__res")),
-		set_dest(ctx, VARL("__res")));
+		SETL("_v", VRF),
+		SETL("_res", x),
+		result(op, FLAGS_ZN));
 }
 
-static RzILOpPure *complement_1(RzILOpPure *x) {
-	return NEG(x);
+static RzILOpEffect *op_branch(const PicHighendOp *op, RZ_NULLABLE RzILOpBool *condition) {
+	RzILOpEffect *jmp = JMP(U24(pic_highend_branch_target(op)));
+	return condition ? BRANCH(condition, jmp, NOP()) : jmp;
 }
 
-static RzILOpPure *complement_2(RzILOpPure *x) {
-	return ADD(U8(1), NEG(x));
+static RzILOpBool *status_bit(ut32 n) {
+	return pic_il_bit(sfr(STATUS), n);
 }
 
-static RzILOpPure *decimal_adjust(PicHighendILContext *ctx, RzILOpPure *x) {
-	return LET(
-		"_x03", UNSIGNED(4, x),
-		LET(
-			"_x47", UNSIGNED(4, SHIFTR0(DUP(x), U8(4))),
-			APPEND(
-				ITE(OR(UGT(VARLP("_x47"), UN(4, 9)), VARG("c")),
-					ADD(VARLP("_x47"), UN(4, 6)),
-					VARLP("_x47")),
-				ITE(OR(UGT(VARLP("_x03"), UN(4, 9)), VARG("dc")),
-					ADD(VARLP("_x03"), UN(4, 6)),
-					VARLP("_x03")))));
-}
-
-#define SET_DST_RES (dst ? SETG(dst, VARL("__res")) : set_dest(ctx, VARL("__res")))
-
-static RzILOpEffect *op_add(PicHighendILContext *ctx, const char *dst,
-	RzILOpPure *a, RzILOpPure *b, RzILOpPure *curry) {
-	return SEQ3(
-		SETL("__res", ADD(a, curry ? ADD(b, curry) : b)),
-		status_add(ctx, DUP(a), DUP(b), VARL("__res")),
-		SET_DST_RES);
-}
-
-static RzILOpEffect *op_sub(PicHighendILContext *ctx, const char *dst,
-	RzILOpPure *a, RzILOpPure *b, RzILOpPure *curry) {
-	return SEQ3(
-		SETL("__res", SUB(a, curry ? ADD(b, curry) : b)),
-		status_sub(ctx, DUP(a), DUP(b), VARL("__res")),
-		SET_DST_RES);
-}
-
-static RzILOpEffect *op_branch(PicHighendILContext *ctx, RzILOpPure *condition) {
-	st8 n = (st8)((ut8)ctx->op->n);
-	RzILOpEffect *jmp = JMP(UN(24, PC + 2 + 2 * n));
-	return condition ? BRANCH(condition, jmp, NOP())
-			 : jmp;
-}
-
-static RzILOpEffect *load_shadows_opt(PicHighendILContext *ctx) {
-	return ctx->op->s ? SEQ3(
-				    SETG("wregs", VRW),
-				    SETG("statuss", VARG("status")),
-				    SETG("bsrs", VARG("bsr")))
-			  : NOP();
-}
-
-static RzILOpEffect *op_call(PicHighendILContext *ctx) {
-	return SEQ3(
-		SETG("tos", UN(24, PC + 4)),
-		load_shadows_opt(ctx),
-		JMP(UN(24, K)));
-}
-
-static RzILOpEffect *op_and(PicHighendILContext *ctx, const char *dst,
-	RzILOpPure *a, RzILOpPure *b) {
-	return SEQ3(
-		SETL("__res", LOGAND(a, b)),
-		status_res(ctx, VARL("__res")),
-		SET_DST_RES);
-}
-
-static RzILOpEffect *op_skip_if(PicHighendILContext *ctx, RzILOpPure *condition) {
+static RzILOpEffect *op_skip_if(RzILOpBool *condition) {
 	return BRANCH(condition, SETG("_skip", U8(1)), NOP());
 }
 
-static RzILOpEffect *set_prod16(PicHighendILContext *ctx, RzILOpPure *res) {
+/** \brief Add \p addend to the operand `f` and skip if the result is zero or if it is not. */
+static RzILOpEffect *op_step_skip(const PicHighendOp *op, ut8 addend, bool skip_if_zero) {
 	return SEQ3(
-		SETL("__res", res),
-		SETG("prodh", UNSIGNED(8, SHIFTR0(VARL("__res"), U8(8)))),
-		SETG("prodl", UNSIGNED(8, VARL("__res"))));
+		SETL("_res", ADD(VRF, U8(addend))),
+		op_skip_if(skip_if_zero ? IS_ZERO(RES) : NON_ZERO(RES)),
+		set_dest(op, RES));
 }
 
-static RzILOpEffect *op_pop(PicHighendILContext *ctx) {
+static RzILOpEffect *op_multiply(RzILOpPure *b) {
+	return SEQ3(
+		SETL("_res", MUL(UNSIGNED(16, VRW), b)),
+		set_sfr(PRODH, UNSIGNED(8, SHIFTR0(RES, U8(8)))),
+		set_sfr(PRODL, UNSIGNED(8, RES)));
+}
+
+static RzILOpPure *stack_address(void) {
+	RzILOpPure *offset = MUL(UNSIGNED(24, LOGAND(sfr(STKPTR), U8(STKPTR_MASK))), U24(STACK_ENTRY_SIZE));
+	return ADD(UNSIGNED(24, VARG("_stack")), offset);
+}
+
+static RzILOpEffect *op_push(ut64 x) {
+	return SEQ3(
+		STOREW(stack_address(), sfr24(TOSL)),
+		set_sfr(STKPTR, ADD(sfr(STKPTR), U8(1))),
+		set_sfr24(TOSL, U24(x)));
+}
+
+static RzILOpEffect *op_pop(void) {
 	return SEQ2(
-		SETG("stkptr", SUB(VARG("stkptr"), U8(4))),
-		SETG("tos", LOADW(24, UNSIGNED(24, ADD(VARG("_stack"), VARG("stkptr"))))));
+		set_sfr(STKPTR, SUB(sfr(STKPTR), U8(1))),
+		set_sfr24(TOSL, LOADW(24, stack_address())));
 }
 
-static RzILOpEffect *op_pop_jmp(PicHighendILContext *ctx) {
+static RzILOpEffect *op_pop_jmp(void) {
 	return SEQ3(
-		SETL("_pc", VARG("tos")),
-		op_pop(ctx),
+		SETL("_pc", sfr24(TOSL)),
+		op_pop(),
 		JMP(VARL("_pc")));
 }
 
-static RzILOpEffect *op_push(PicHighendILContext *ctx, RzILOpPure *x) {
-	return SEQ3(
-		SETG("stkptr", ADD(VARG("stkptr"), U8(4))),
-		STOREW(UNSIGNED(24, ADD(VARG("_stack"), VARG("stkptr"))), x),
-		SETG("tos", DUP(x)));
+static RzILOpEffect *op_return(const PicHighendOp *op) {
+	if (!op->s) {
+		return op_pop_jmp();
+	}
+	return SEQ4(
+		SET_W(VARG("wregs")),
+		set_sfr(STATUS, VARG("statuss")),
+		set_sfr(BSR, VARG("bsrs")),
+		op_pop_jmp());
 }
 
-static RzILOpEffect *op_lfsr(PicHighendILContext *ctx) {
-	ut8 lo = (ut8)ctx->op->k;
-	ut8 hi = (ut8)ctx->op->k >> 8;
-	char regl[8];
-	char regh[8];
-	rz_strf(regl, "fsr%dl", ctx->op->f);
-	rz_strf(regh, "fsr%dh", ctx->op->f);
+static RzILOpEffect *op_retfie(const PicHighendOp *op) {
+	RzILOpEffect *enable = BRANCH(
+		AND(pic_il_bit(sfr(RCON), RCON_IPEN), pic_il_bit(sfr(INTCON), INTCON_GIEH)),
+		set_sfr(INTCON, pic_il_bit_set(sfr(INTCON), INTCON_GIEL, true)),
+		set_sfr(INTCON, pic_il_bit_set(sfr(INTCON), INTCON_GIEH, true)));
+	return SEQ2(enable, op_return(op));
+}
+
+static RzILOpEffect *op_call(const PicHighendOp *op) {
+	RzILOpEffect *jmp = JMP(U24(op->k));
+	if (!op->s) {
+		return SEQ2(op_push(NEXT_PC), jmp);
+	}
+	return SEQ5(
+		op_push(NEXT_PC),
+		SETG("wregs", VRW),
+		SETG("statuss", sfr(STATUS)),
+		SETG("bsrs", sfr(BSR)),
+		jmp);
+}
+
+static RzILOpEffect *op_lfsr(const PicHighendOp *op) {
+	static const ut32 fsrs[] = { FSR0L, FSR1L, FSR2L };
 	return SEQ2(
-		SETG(regl, U8(lo)),
-		SETG(regh, U8(hi)));
+		set_sfr(fsrs[op->f], U8(op->k)),
+		set_sfr(fsrs[op->f] + 1, U8(op->k >> 8)));
 }
 
-static RzILOpEffect *pic_highend_il_op(PicHighendILContext *ctx) {
-	switch (ctx->op->code) {
-	case PIC_HIGHEND_OPCODE_ADDLW: return op_add(ctx, RW, VRW, U8(K), NULL);
-	case PIC_HIGHEND_OPCODE_ADDWF: return op_add(ctx, NULL, VRW, VRF, NULL);
-	case PIC_HIGHEND_OPCODE_ADDWFC: return op_add(ctx, NULL, VRW, VRF, BOOL_TO_BV(VRC, 8));
-	case PIC_HIGHEND_OPCODE_ANDLW: return op_and(ctx, RW, VRW, U8(K));
-	case PIC_HIGHEND_OPCODE_ANDWF: return op_and(ctx, NULL, VRW, VRF);
-	case PIC_HIGHEND_OPCODE_BC: return op_branch(ctx, VRC);
-	case PIC_HIGHEND_OPCODE_BN: return op_branch(ctx, VRN);
-	case PIC_HIGHEND_OPCODE_BOV: return op_branch(ctx, VROV);
-	case PIC_HIGHEND_OPCODE_BZ: return op_branch(ctx, VRZ);
-	case PIC_HIGHEND_OPCODE_BNC: return op_branch(ctx, INV(VRC));
-	case PIC_HIGHEND_OPCODE_BNN: return op_branch(ctx, INV(VRN));
-	case PIC_HIGHEND_OPCODE_BNOV: return op_branch(ctx, INV(VROV));
-	case PIC_HIGHEND_OPCODE_BNZ: return op_branch(ctx, INV(VRZ));
-	case PIC_HIGHEND_OPCODE_BRA: return op_branch(ctx, NULL);
+/** \brief The carry of the correction of the lower digit counts for the upper one. */
+static RzILOpEffect *op_daw(void) {
+	RzILOpPure *fix_low = OR(UGT(LOGAND(VRW, U8(0x0f)), U8(9)), status_bit(STATUS_DC));
+	return SEQ5(
+		SETL("_low", ADD(UNSIGNED(16, VRW), ITE(fix_low, U16(6), U16(0)))),
+		SETL("_c", OR(UGT(VARL("_low"), U16(0x9f)), status_bit(STATUS_C))),
+		SETL("_res", UNSIGNED(8, ADD(VARL("_low"), ITE(VARL("_c"), U16(0x60), U16(0))))),
+		set_flags(1 << STATUS_C),
+		SET_W(RES));
+}
 
-	case PIC_HIGHEND_OPCODE_BCF: return regbit_set(RF, B, 0);
-	case PIC_HIGHEND_OPCODE_BSF: return regbit_set(RF, B, 1);
-	case PIC_HIGHEND_OPCODE_BTG: return regbit_set1(RF, B, INV(bit_get(VRF, B)));
-	case PIC_HIGHEND_OPCODE_BTFSC: return op_skip_if(ctx, BITN(VRF, B));
-	case PIC_HIGHEND_OPCODE_BTFSS: return op_skip_if(ctx, bit_get(VRF, B));
+static RzILOpEffect *op_clrf(const PicHighendOp *op) {
+	FileOperand f = operand_f(op);
+	RzILOpEffect *set_z = set_sfr(STATUS, pic_il_bit_set(sfr(STATUS), STATUS_Z, true));
+	if (!f.banked && f.addr == STATUS) {
+		return set_z;
+	}
+	return SEQ2(set_z, store_operand(&f, U8(0)));
+}
 
-	case PIC_HIGHEND_OPCODE_CALL: return op_call(ctx);
-	case PIC_HIGHEND_OPCODE_CLRF: return SEQ2(SETG(RF, U8(0)), SETG("z", IL_TRUE));
+static RzILOpEffect *op_movff(const PicHighendOp *op) {
+	FileOperand src = { .addr = op->s, .local = "_src" };
+	FileOperand dst = { .addr = op->d, .local = "_dst" };
+	RzILOpEffect *prepare_src = prepare_operand(op, &src, true);
+	RzILOpEffect *prepare_dst = prepare_operand(op, &dst, false);
+	return SEQ4(
+		prepare_src ? prepare_src : NOP(),
+		SETL("_v", load_operand(op, &src)),
+		prepare_dst ? prepare_dst : NOP(),
+		store_operand(&dst, VARL("_v")));
+}
+
+/** \brief Read the program memory to TABLAT, or write TABLAT to it. */
+static RzILOpEffect *op_table(bool write) {
+	return write ? STORE(sfr24(TBLPTRL), sfr(TABLAT)) : set_sfr(TABLAT, LOAD(sfr24(TBLPTRL)));
+}
+
+static RzILOpEffect *op_table_inc(void) {
+	return set_sfr24(TBLPTRL, ADD(sfr24(TBLPTRL), U24(1)));
+}
+
+static RzILOpEffect *op_table_dec(void) {
+	return set_sfr24(TBLPTRL, SUB(sfr24(TBLPTRL), U24(1)));
+}
+
+#define K U8(op->k)
+#define V VARL("_v")
+
+static RzILOpEffect *pic_highend_il_op(const PicHighendOp *op) {
+	switch (op->code) {
+	case PIC_HIGHEND_OPCODE_ADDLW: return SEQ2(pic_il_add(VRW, K, U16(0)), result_w(FLAGS_ALL));
+	case PIC_HIGHEND_OPCODE_SUBLW: return SEQ2(pic_il_add(K, LOGNOT(VRW), U16(1)), result_w(FLAGS_ALL));
+	case PIC_HIGHEND_OPCODE_ANDLW: return SEQ2(SETL("_res", LOGAND(VRW, K)), result_w(FLAGS_ZN));
+	case PIC_HIGHEND_OPCODE_IORLW: return SEQ2(SETL("_res", LOGOR(VRW, K)), result_w(FLAGS_ZN));
+	case PIC_HIGHEND_OPCODE_XORLW: return SEQ2(SETL("_res", LOGXOR(VRW, K)), result_w(FLAGS_ZN));
+	case PIC_HIGHEND_OPCODE_MOVLW: return SET_W(K);
+	case PIC_HIGHEND_OPCODE_MULLW: return op_multiply(U16(op->k));
+	case PIC_HIGHEND_OPCODE_MOVLB: return set_sfr(BSR, LOGOR(K, LOGAND(sfr(BSR), U8(0xf0))));
+	case PIC_HIGHEND_OPCODE_LFSR: return op_lfsr(op);
+	case PIC_HIGHEND_OPCODE_DAW: return op_daw();
+
+	case PIC_HIGHEND_OPCODE_ADDWF: return op_arithmetic(op, VRF, VRW, U16(0));
+	case PIC_HIGHEND_OPCODE_ADDWFC: return op_arithmetic(op, VRF, VRW, VCARRY);
+	case PIC_HIGHEND_OPCODE_SUBWF: return op_arithmetic(op, VRF, LOGNOT(VRW), U16(1));
+	case PIC_HIGHEND_OPCODE_SUBWFB: return op_arithmetic(op, VRF, LOGNOT(VRW), VCARRY);
+	case PIC_HIGHEND_OPCODE_SUBFWB: return op_arithmetic(op, VRW, LOGNOT(VRF), VCARRY);
+	case PIC_HIGHEND_OPCODE_INCF: return op_arithmetic(op, VRF, U8(1), U16(0));
+	case PIC_HIGHEND_OPCODE_DECF: return op_arithmetic(op, VRF, U8(0xff), U16(0));
+	case PIC_HIGHEND_OPCODE_NEGF: return SEQ2(pic_il_add(U8(0), LOGNOT(VRF), U16(1)), result_f(op, FLAGS_ALL));
+
+	case PIC_HIGHEND_OPCODE_ANDWF: return op_logic(op, LOGAND(VRW, VRF));
+	case PIC_HIGHEND_OPCODE_IORWF: return op_logic(op, LOGOR(VRW, VRF));
+	case PIC_HIGHEND_OPCODE_XORWF: return op_logic(op, LOGXOR(VRW, VRF));
+	case PIC_HIGHEND_OPCODE_COMF: return op_logic(op, LOGNOT(VRF));
+	case PIC_HIGHEND_OPCODE_MOVF: return op_logic(op, VRF);
+
+	case PIC_HIGHEND_OPCODE_RLCF:
+		return op_rotate_carry(op, MSB(V), LOGOR(SHIFTL0(V, U8(1)), UNSIGNED(8, VCARRY)));
+	case PIC_HIGHEND_OPCODE_RRCF:
+		return op_rotate_carry(op, LSB(V), LOGOR(SHIFTR0(V, U8(1)), SHIFTL0(UNSIGNED(8, VCARRY), U8(7))));
+	case PIC_HIGHEND_OPCODE_RLNCF:
+		return op_rotate(op, LOGOR(SHIFTL0(V, U8(1)), SHIFTR0(V, U8(7))));
+	case PIC_HIGHEND_OPCODE_RRNCF:
+		return op_rotate(op, LOGOR(SHIFTR0(V, U8(1)), SHIFTL0(V, U8(7))));
+	case PIC_HIGHEND_OPCODE_SWAPF:
+		return SEQ2(
+			SETL("_v", VRF),
+			set_dest(op, LOGOR(SHIFTL0(V, U8(4)), SHIFTR0(V, U8(4)))));
+
+	case PIC_HIGHEND_OPCODE_CLRF: return op_clrf(op);
+	case PIC_HIGHEND_OPCODE_SETF: return store_f(op, U8(0xff));
+	case PIC_HIGHEND_OPCODE_MOVWF: return store_f(op, VRW);
+	case PIC_HIGHEND_OPCODE_MOVFF: return op_movff(op);
+	case PIC_HIGHEND_OPCODE_MULWF: return op_multiply(UNSIGNED(16, VRF));
+
+	case PIC_HIGHEND_OPCODE_BCF: return store_f(op, pic_il_bit_set(VRF, op->b, false));
+	case PIC_HIGHEND_OPCODE_BSF: return store_f(op, pic_il_bit_set(VRF, op->b, true));
+	case PIC_HIGHEND_OPCODE_BTG: return store_f(op, LOGXOR(VRF, U8(1 << op->b)));
+
+	case PIC_HIGHEND_OPCODE_BTFSC: return op_skip_if(INV(pic_il_bit(VRF, op->b)));
+	case PIC_HIGHEND_OPCODE_BTFSS: return op_skip_if(pic_il_bit(VRF, op->b));
+	case PIC_HIGHEND_OPCODE_TSTFSZ: return op_skip_if(IS_ZERO(VRF));
+	case PIC_HIGHEND_OPCODE_CPFSEQ: return op_skip_if(EQ(VRF, VRW));
+	case PIC_HIGHEND_OPCODE_CPFSGT: return op_skip_if(UGT(VRF, VRW));
+	case PIC_HIGHEND_OPCODE_CPFSLT: return op_skip_if(ULT(VRF, VRW));
+	case PIC_HIGHEND_OPCODE_DECFSZ: return op_step_skip(op, 0xff, true);
+	case PIC_HIGHEND_OPCODE_DCFSNZ: return op_step_skip(op, 0xff, false);
+	case PIC_HIGHEND_OPCODE_INCFSZ: return op_step_skip(op, 1, true);
+	case PIC_HIGHEND_OPCODE_INFSNZ: return op_step_skip(op, 1, false);
+
+	case PIC_HIGHEND_OPCODE_BC: return op_branch(op, status_bit(STATUS_C));
+	case PIC_HIGHEND_OPCODE_BN: return op_branch(op, status_bit(STATUS_N));
+	case PIC_HIGHEND_OPCODE_BOV: return op_branch(op, status_bit(STATUS_OV));
+	case PIC_HIGHEND_OPCODE_BZ: return op_branch(op, status_bit(STATUS_Z));
+	case PIC_HIGHEND_OPCODE_BNC: return op_branch(op, INV(status_bit(STATUS_C)));
+	case PIC_HIGHEND_OPCODE_BNN: return op_branch(op, INV(status_bit(STATUS_N)));
+	case PIC_HIGHEND_OPCODE_BNOV: return op_branch(op, INV(status_bit(STATUS_OV)));
+	case PIC_HIGHEND_OPCODE_BNZ: return op_branch(op, INV(status_bit(STATUS_Z)));
+	case PIC_HIGHEND_OPCODE_BRA: return op_branch(op, NULL);
+	case PIC_HIGHEND_OPCODE_GOTO: return JMP(U24(op->k));
+
+	case PIC_HIGHEND_OPCODE_CALL: return op_call(op);
+	case PIC_HIGHEND_OPCODE_RCALL: return SEQ2(op_push(NEXT_PC), op_branch(op, NULL));
+	case PIC_HIGHEND_OPCODE_RETURN: return op_return(op);
+	case PIC_HIGHEND_OPCODE_RETFIE: return op_retfie(op);
+	case PIC_HIGHEND_OPCODE_RETLW: return SEQ2(SET_W(K), op_pop_jmp());
+	case PIC_HIGHEND_OPCODE_PUSH: return op_push(NEXT_PC);
+	case PIC_HIGHEND_OPCODE_POP: return op_pop();
+	case PIC_HIGHEND_OPCODE_RESET: return JMP(U24(0));
+
+	case PIC_HIGHEND_OPCODE_TBLRDs: return op_table(false);
+	case PIC_HIGHEND_OPCODE_TBLRDis: return SEQ2(op_table_inc(), op_table(false));
+	case PIC_HIGHEND_OPCODE_TBLRDsd: return SEQ2(op_table(false), op_table_dec());
+	case PIC_HIGHEND_OPCODE_TBLRDsi: return SEQ2(op_table(false), op_table_inc());
+	case PIC_HIGHEND_OPCODE_TBLWTMs: return op_table(true);
+	case PIC_HIGHEND_OPCODE_TBLWTis: return SEQ2(op_table_inc(), op_table(true));
+	case PIC_HIGHEND_OPCODE_TBLWTMsd: return SEQ2(op_table(true), op_table_dec());
+	case PIC_HIGHEND_OPCODE_TBLWTMsi: return SEQ2(op_table(true), op_table_inc());
+
+	case PIC_HIGHEND_OPCODE_NOP:
 	case PIC_HIGHEND_OPCODE_CLRWDT:
-		return NOP();
-		//		return SEQ4(
-		//			SETG("wdt", U8(0)),
-		//			SETG("wdtps", IL_FALSE),
-		//			SETG("to", IL_TRUE),
-		//			SETG("pd", IL_TRUE));
 	case PIC_HIGHEND_OPCODE_SLEEP:
 		return NOP();
-		//		return SEQ4(
-		//			SETG("wdt", U8(0)),
-		//			SETG("wdtps", IL_FALSE),
-		//			SETG("to", IL_TRUE),
-		//			SETG("pd", IL_FALSE));
-	case PIC_HIGHEND_OPCODE_COMF: return set_dest_status(ctx, complement_1(VRF));
-	case PIC_HIGHEND_OPCODE_CPFSEQ: return op_skip_if(ctx, EQ(VRW, VRF));
-	case PIC_HIGHEND_OPCODE_CPFSGT: return op_skip_if(ctx, UGT(VRF, VRW));
-	case PIC_HIGHEND_OPCODE_CPFSLT: return op_skip_if(ctx, ULT(VRF, VRW));
-	case PIC_HIGHEND_OPCODE_DAW:
-		return SEQ3(
-			SETL("__res", decimal_adjust(ctx, VRW)),
-			SETG("c", IL_FALSE), // TODO: status C
-			SETG(RW, VARL("__res")));
-	case PIC_HIGHEND_OPCODE_DECF:
-		return SEQ3(
-			SETL("__res", SUB(VRF, U8(1))),
-			status_sub(ctx, VRF, U8(1), VARL("__res")),
-			set_dest(ctx, VARL("__res")));
-	case PIC_HIGHEND_OPCODE_DECFSZ:
-		return SEQ3(
-			SETL("__res", SUB(VRF, U8(1))),
-			set_dest(ctx, VARL("__res")),
-			op_skip_if(ctx, IS_ZERO(VARL("__res"))));
-	case PIC_HIGHEND_OPCODE_DCFSNZ:
-		return SEQ3(
-			SETL("__res", SUB(VRF, U8(1))),
-			set_dest(ctx, VARL("__res")),
-			op_skip_if(ctx, NON_ZERO(VARL("__res"))));
-	case PIC_HIGHEND_OPCODE_GOTO: return JMP(UN(24, (ut32)K));
-	case PIC_HIGHEND_OPCODE_INCF:
-		return SEQ3(
-			SETL("__res", ADD(VRF, U8(1))),
-			status_add(ctx, VRF, U8(1), VARL("__res")),
-			set_dest(ctx, VARL("__res")));
-	case PIC_HIGHEND_OPCODE_INCFSZ:
-		return SEQ3(
-			SETL("__res", ADD(VRF, U8(1))),
-			set_dest(ctx, VARL("__res")),
-			op_skip_if(ctx, IS_ZERO(VARL("__res"))));
-	case PIC_HIGHEND_OPCODE_INFSNZ:
-		return SEQ3(
-			SETL("__res", ADD(VRF, U8(1))),
-			set_dest(ctx, VARL("__res")),
-			op_skip_if(ctx, NON_ZERO(VARL("__res"))));
-	case PIC_HIGHEND_OPCODE_IORWF:
-		return set_dest_status(ctx, LOGOR(VRW, VRF));
-	case PIC_HIGHEND_OPCODE_IORLW:
-		return SEQ2(
-			SETG(RW, LOGOR(VRW, U8(K))),
-			status_res(ctx, VRW));
-	case PIC_HIGHEND_OPCODE_LFSR: return op_lfsr(ctx);
-	case PIC_HIGHEND_OPCODE_MOVF:
-		return set_dest_status(ctx, VRF);
-	case PIC_HIGHEND_OPCODE_MOVFF: {
-		const char *rs = pic_highend_regname_extra(ctx->op->s);
-		const char *rd = pic_highend_regname_extra(ctx->op->d);
-		if (rs && rd) {
-			return setg_mm(ctx, rd,
-				varg_mm(ctx, rs, 0),
-				0);
-		} else if (rs) {
-			return STORE(U24(ctx->op->d),
-				varg_mm(ctx, rs, 0));
-		} else if (rd) {
-			return setg_mm(ctx, rd,
-				LOAD(U24(ctx->op->s)),
-				0);
-		} else {
-			return STORE(U24(ctx->op->d),
-				LOAD(U24(ctx->op->s)));
-		}
-	}
-	case PIC_HIGHEND_OPCODE_MOVLB:
-		return SETG("bsr", LOGOR(U8(K), LOGAND(VARG("bsr"), U8(0xf0))));
-	case PIC_HIGHEND_OPCODE_MOVLW:
-		return SETG(RW, U8(K));
-	case PIC_HIGHEND_OPCODE_MOVWF:
-		return SETG(RF, VRW);
-	case PIC_HIGHEND_OPCODE_MULLW:
-		return set_prod16(ctx, MUL(UNSIGNED(16, VRW), U16(K)));
-	case PIC_HIGHEND_OPCODE_MULWF:
-		return set_prod16(ctx, MUL(UNSIGNED(16, VRW), UNSIGNED(16, VRF)));
-	case PIC_HIGHEND_OPCODE_NOP: return NOP();
-	case PIC_HIGHEND_OPCODE_NEGF: return SETG(RF, complement_2(VRF));
-	case PIC_HIGHEND_OPCODE_POP: return op_pop(ctx);
-	case PIC_HIGHEND_OPCODE_PUSH: return op_push(ctx, UN(24, PC));
-	case PIC_HIGHEND_OPCODE_RCALL:
-		return SEQ2(
-			op_push(ctx, UN(24, PC + 2)),
-			JMP(UN(24, PC + 2 + 2 * N)));
-	case PIC_HIGHEND_OPCODE_RESET: return NOP();
-	case PIC_HIGHEND_OPCODE_RETFIE:
-		return SEQ3(
-			BRANCH(
-				INV(VARG("ipen")),
-				SETG("gie", IL_TRUE),
-				BRANCH(
-					VARG("gieh"),
-					SETG("giel", IL_TRUE),
-					SETG("gieh", IL_TRUE))),
-			load_shadows_opt(ctx),
-			op_pop_jmp(ctx));
-	case PIC_HIGHEND_OPCODE_RETLW:
-		return SEQ2(
-			SETG(RW, U8(K)),
-			op_pop_jmp(ctx));
-	case PIC_HIGHEND_OPCODE_RETURN:
-		return SEQ2(
-			load_shadows_opt(ctx),
-			op_pop_jmp(ctx));
-	case PIC_HIGHEND_OPCODE_RLNCF:
-		return set_dest_status(ctx, LET("_x", VRF, LOGOR(SHIFTL0(VARLP("_x"), U8(7)), BOOL_TO_BV(MSB(VARLP("_x")), 8))));
-	case PIC_HIGHEND_OPCODE_RRNCF:
-		return set_dest_status(ctx, LET("_x", VRF, LOGOR(SHIFTR0(VARLP("_x"), U8(7)), BOOL_TO_BV(LSB(VARLP("_x")), 8))));
-	case PIC_HIGHEND_OPCODE_RLCF:
-		return SEQ3(
-			SETL("_x", VRF),
-			SETG("c", MSB(VARL("_x"))),
-			set_dest_status(ctx, LOGOR(SHIFTL0(VARL("_x"), U8(7)), BOOL_TO_BV(VRC, 8))));
-	case PIC_HIGHEND_OPCODE_RRCF:
-		return SEQ3(
-			SETL("_x", VRF),
-			SETG("c", LSB(VARL("_x"))),
-			set_dest_status(ctx, LOGOR(SHIFTR0(VARL("_x"), U8(7)), BOOL_TO_BV(VRC, 8))));
-	case PIC_HIGHEND_OPCODE_SETF:
-		return SETG(RF, U8(0xff));
-	case PIC_HIGHEND_OPCODE_SUBFWB: return op_sub(ctx, NULL, VRW, VRF, BOOL_TO_BV(VRC, 8));
-	case PIC_HIGHEND_OPCODE_SUBLW: return op_sub(ctx, RW, U8(K), VRW, NULL);
-	case PIC_HIGHEND_OPCODE_SUBWF: return op_sub(ctx, NULL, VRF, VRW, NULL);
-	case PIC_HIGHEND_OPCODE_SUBWFB: return op_sub(ctx, NULL, VRF, VRW, BOOL_TO_BV(VRC, 8));
-	case PIC_HIGHEND_OPCODE_SWAPF:
-		return set_dest(ctx, APPEND(UNSIGNED(4, VRF), UNSIGNED(4, SHIFTR0(VRF, U8(4)))));
-
-	case PIC_HIGHEND_OPCODE_TBLRDs:
-		return SETG("tablat", LOAD(VARG("tblptr")));
-	case PIC_HIGHEND_OPCODE_TBLRDis:
-		return SEQ2(
-			SETG("tblptr", ADD(VARG("tblptr"), UN(24, 1))),
-			SETG("tablat", LOAD(VARG("tblptr"))));
-	case PIC_HIGHEND_OPCODE_TBLRDsd:
-		return SEQ2(
-			SETG("tablat", LOAD(VARG("tblptr"))),
-			SETG("tblptr", SUB(VARG("tblptr"), UN(24, 1))));
-	case PIC_HIGHEND_OPCODE_TBLRDsi:
-		return SEQ2(
-			SETG("tablat", LOAD(VARG("tblptr"))),
-			SETG("tblptr", ADD(VARG("tblptr"), UN(24, 1))));
-	case PIC_HIGHEND_OPCODE_TBLWTMs:
-		return STORE(VARG("tblptr"), VARG("tablat"));
-	case PIC_HIGHEND_OPCODE_TBLWTis:
-		return SEQ2(
-			SETG("tblptr", ADD(VARG("tblptr"), UN(24, 1))),
-			STORE(VARG("tblptr"), VARG("tablat")));
-	case PIC_HIGHEND_OPCODE_TBLWTMsd:
-		return SEQ2(
-			STORE(VARG("tblptr"), VARG("tablat")),
-			SETG("tblptr", SUB(VARG("tblptr"), UN(24, 1))));
-	case PIC_HIGHEND_OPCODE_TBLWTMsi:
-		return SEQ2(
-			STORE(VARG("tblptr"), VARG("tablat")),
-			SETG("tblptr", ADD(VARG("tblptr"), UN(24, 1))));
-	case PIC_HIGHEND_OPCODE_TSTFSZ:
-		return op_skip_if(ctx, IS_ZERO(VRF));
-	case PIC_HIGHEND_OPCODE_XORWF:
-		return set_dest_status(ctx, LOGXOR(VRW, VRF));
-	case PIC_HIGHEND_OPCODE_XORLW:
-		return SEQ2(
-			SETG(RW, LOGXOR(VRW, VRF)),
-			status_res(ctx, VRW));
 	case PIC_HIGHEND_OPCODE_INVALID: break;
 	}
 	return NULL;
 }
 
-static RzILOpEffect *pic_highend_il_op_finally(PicHighendILContext *ctx) {
-	RzILOpEffect *op = pic_highend_il_op(ctx);
-	ILOpEff *eff;
-	rz_vector_foreach (&ctx->effs, eff) {
-		switch (eff->tag) {
-		case ILOpEff_None: break;
-		case ILOpEff_PostDec:
-			op = SEQ2(
-				op,
-				SETG(eff->fsr, SUB(VARG(eff->fsr), U16(1))));
-			break;
-		case ILOpEff_PostInc:
-			op = SEQ2(
-				op,
-				SETG(eff->fsr, ADD(VARG(eff->fsr), U16(1))));
-			break;
-		case ILOpEff_PreInc:
-			op = SEQ2(
-				SETG(eff->fsr, ADD(VARG(eff->fsr), U16(1))),
-				op);
-			break;
-		}
+/** \brief The effects of the operand `f` before the instruction, NULL if there are none. */
+static RZ_NULLABLE RzILOpEffect *prepare_f(const PicHighendOp *op) {
+	switch (op->args_kind) {
+	case FDA_T:
+	case FA_T:
+	case FBA_T: {
+		FileOperand f = operand_f(op);
+		bool reads = op->code != PIC_HIGHEND_OPCODE_MOVWF && op->code != PIC_HIGHEND_OPCODE_CLRF && op->code != PIC_HIGHEND_OPCODE_SETF;
+		return prepare_operand(op, &f, reads);
 	}
+	default:
+		return NULL;
+	}
+}
+
+static RzILOpEffect *pic_highend_lift(const PicHighendOp *op) {
+	RzILOpEffect *effect = pic_highend_il_op(op);
+	RzILOpEffect *prepare = prepare_f(op);
 	return BRANCH(NON_ZERO(VARG("_skip")),
 		SETG("_skip", U8(0)),
-		op);
+		prepare ? SEQ2(prepare, effect) : effect);
 }
 
 #undef K
-#undef D
-#undef F
-#undef B
-#undef N
-#undef PC
-
-#undef RW
+#undef V
 #undef VRW
-#undef RF
+#undef SET_W
 #undef VRF
-#undef RWF
-#undef VRWF
-#undef VPC
-#undef RC
-#undef VRC
-#undef RN
-#undef VRN
-#undef ROV
-#undef VROV
-#undef RZ
-#undef VRZ
-#undef RS
-#undef VRS
+#undef RES
+#undef VCARRY
+#undef NEXT_PC
 
 static const char *pic_highend_reg_bindings[] = {
 	"pc",

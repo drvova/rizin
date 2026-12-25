@@ -314,7 +314,7 @@ BUSCON1  bitv 0x0000
 BUSCON2  bitv 0x0000
 BUSCON3  bitv 0x0000
 BUSCON4  bitv 0x0000
-CP       bitv 0xfc00
+CP       bitv 0xfc20
 CPUCON1  bitv 0x0000
 CPUCON2  bitv 0x0000
 CPUCON3  bitv 0x0000
@@ -333,8 +333,8 @@ PLLCON   bitv 0x7889
 PSW      bitv 0x0000
 SGTDIS   bool false
 SP       bitv 0xf800
-STKOV    bitv 0xfa00
-STKUN    bitv 0xfc00
+STKOV    bitv 0xf60c
+STKUN    bitv 0xf800
 SYSCON   bitv 0x0000
 SYSCON1  bitv 0x0000
 SYSCON3  bitv 0x0000
@@ -394,7 +394,14 @@ mem_write(addr: 0xe, old: 0x0, new: 0x2)
 pc_write(old: 0x2, new: 0x4)
 pc_write(old: 0x4, new: 0x6)
 var_write(name: CSP, old: 0x0, new: 0x0)
-var_write(name: PSW, old: 0x13, new: 0x0)
+var_write(name: PSW, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: usr0, old: 0x0, new: 0x0)
+var_write(name: usr1, old: 0x0, new: 0x0)
 var_write(name: SP, old: 0xe, new: 0x14)
 pc_write(old: 0x6, new: 0x2)
  SP: 0x0014
@@ -439,7 +446,7 @@ var_read(name: DPP1, value: 0x5)
 mem_write(addr: 0x14000, old: 0x0, new: 0x1234)
 
 0x00000004 [42f10040] cmp r1, 0xfe02:0x0000
-(seq (set op1_val (var r1)) (set dpp_val (+ (<< (& (cast 32 false (var DPP1)) (bv 32 0x3ff)) (bv 32 0xe) false) (bv 32 0x0))) (set op2_val (loadw 0 16 (cast 32 false (var dpp_val)))) (set res (ite (&& (ule (var op1_val) (var op2_val)) (! (== (var op1_val) (var op2_val)))) (- (cast 16 false (var op1_val)) (cast 16 false (var op2_val))) (cast 16 false (- (var op1_val) (var op2_val))))) (set e (ite (== (var op2_val) (bv 16 0x8000)) true false)) (set z (== (var op1_val) (var op2_val))) (set v (== (var res) (bv 16 0xffff))) (set c (&& (ule (var op1_val) (var op2_val)) (! (== (var op1_val) (var op2_val))))) (set n (msb (cast 16 false (var res)))))
+(seq (set op1_val (var r1)) (set dpp_val (+ (<< (& (cast 32 false (var DPP1)) (bv 32 0x3ff)) (bv 32 0xe) false) (bv 32 0x0))) (set op2_val (loadw 0 16 (cast 32 false (var dpp_val)))) (set res (- (var op1_val) (var op2_val))) (set e (ite (== (var op2_val) (bv 16 0x8000)) true false)) (set z (== (var op1_val) (var op2_val))) (set v (&& (^^ (is_zero (>> (& (var op1_val) (bv 16 0x8000)) (bv 16 0xf) false)) (is_zero (>> (& (var op2_val) (bv 16 0x8000)) (bv 16 0xf) false))) (^^ (is_zero (>> (& (var op1_val) (bv 16 0x8000)) (bv 16 0xf) false)) (is_zero (>> (& (var res) (bv 16 0x8000)) (bv 16 0xf) false))))) (set c (&& (ule (var op1_val) (var op2_val)) (! (== (var op1_val) (var op2_val))))) (set n (msb (cast 16 false (var res)))))
 pc_write(old: 0x4, new: 0x8)
 var_read(name: r1, value: 0x0)
 var_read(name: DPP1, value: 0x5)
@@ -460,7 +467,7 @@ var_read(name: r2, value: 0xabcd)
 var_write(name: r2, old: 0xabcd, new: 0xabae)
 var_write(name: e, old: 0x0, new: 0x0)
 var_write(name: z, old: 0x0, new: 0x0)
-var_write(name: n, old: 0x0, new: 0x1)
+var_write(name: n, old: 0x1, new: 0x1)
 
 - offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
 0x00014000  3412                                     4.
@@ -496,9 +503,10 @@ EOF
 EXPECT=<<EOF
 r1 = 0x0
 0x00000000 [f4010022] movb rl0, [r1+#0x2200]
-(seq (set addr (+ (cast 32 false (var r1)) (bv 32 0x2200))) (set load (loadw 0 8 (cast 32 false (var addr)))) (set rw (var r0)) (set rh (& (var rw) (bv 16 0xff00))) (set r0 (| (var rh) (cast 16 false (var load)))) (set e (ite (== (var load) (bv 8 0x80)) true false)) (set z (ite (is_zero (var load)) true false)) (set n (msb (cast 8 false (var load)))))
+(seq (set offset (+ (var r1) (bv 16 0x2200))) (set page (ite (msb (var offset)) (ite (! (is_zero (& (var offset) (bv 16 0x4000)))) (var DPP3) (var DPP2)) (ite (! (is_zero (& (var offset) (bv 16 0x4000)))) (var DPP1) (var DPP0)))) (set addr (| (<< (& (cast 32 false (var page)) (bv 32 0x3ff)) (bv 32 0xe) false) (cast 32 false (& (var offset) (bv 16 0x3fff))))) (set load (loadw 0 8 (var addr))) (set rw (var r0)) (set rh (& (var rw) (bv 16 0xff00))) (set r0 (| (var rh) (cast 16 false (var load)))) (set e (ite (== (var load) (bv 8 0x80)) true false)) (set z (ite (is_zero (var load)) true false)) (set n (msb (cast 8 false (var load)))))
 pc_write(old: 0x0, new: 0x4)
 var_read(name: r1, value: 0x0)
+var_read(name: DPP0, value: 0x0)
 mem_read(addr: 0x2200, value: 0xa5)
 var_read(name: r0, value: 0x0)
 var_write(name: r0, old: 0x0, new: 0xa5)
@@ -514,7 +522,7 @@ empty
 pc_write(old: 0x0, new: 0x4)
 
 0x00000004 [f4010022] movb rl0, [r1+#0x2200]
-(seq (set addr (+ (<< (& (bv 32 0x4) (bv 32 0x3ff)) (bv 32 0xe) false) (bv 32 0x2200))) (set addr (+ (var addr) (cast 32 false (var r1)))) (set load (loadw 0 8 (cast 32 false (var addr)))) (set rw (var r0)) (set rh (& (var rw) (bv 16 0xff00))) (set r0 (| (var rh) (cast 16 false (var load)))) (set e (ite (== (var load) (bv 8 0x80)) true false)) (set z (ite (is_zero (var load)) true false)) (set n (msb (cast 8 false (var load)))))
+(seq (set offset (+ (var r1) (bv 16 0x2200))) (set addr (| (<< (& (bv 32 0x4) (bv 32 0x3ff)) (bv 32 0xe) false) (cast 32 false (& (var offset) (bv 16 0x3fff))))) (set load (loadw 0 8 (var addr))) (set rw (var r0)) (set rh (& (var rw) (bv 16 0xff00))) (set r0 (| (var rh) (cast 16 false (var load)))) (set e (ite (== (var load) (bv 8 0x80)) true false)) (set z (ite (is_zero (var load)) true false)) (set n (msb (cast 8 false (var load)))))
 pc_write(old: 0x4, new: 0x8)
 var_read(name: r1, value: 0x0)
 mem_read(addr: 0x12200, value: 0x5a)
@@ -522,7 +530,7 @@ var_read(name: r0, value: 0xa5)
 var_write(name: r0, old: 0xa5, new: 0x5a)
 var_write(name: e, old: 0x0, new: 0x0)
 var_write(name: z, old: 0x0, new: 0x0)
-var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x0)
 
  r0: 0x005a
 EOF
@@ -567,10 +575,846 @@ var_write(name: e, old: 0x0, new: 0x0)
 var_write(name: z, old: 0x0, new: 0x0)
 var_write(name: v, old: 0x0, new: 0x0)
 var_write(name: c, old: 0x0, new: 0x0)
-var_write(name: n, old: 0x0, new: 0x1)
+var_write(name: n, old: 0x1, new: 0x1)
 
 - offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
 0x0000fd18  afcf                                     ..
  e: false
+EOF
+RUN
+
+NAME=c166: immediate moves to registers of the CPU
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx e60a0cf6 @ 0   # mov STKOV, #0xf60c
+wx e60b00f8 @ 4   # mov STKUN, #0xf800
+wx e60820fc @ 8   # mov CP, #0xfc20
+wx e60c0800 @ 12  # mov CPUCON1, #0x0008
+wx e60d3412 @ 16  # mov CPUCON2, #0x1234
+wx e6040500 @ 20  # mov CSP, #0x0005
+wx f6087030 @ 24  # mov 0x3070, CP
+aezi
+aezse 7
+aezv STKOV
+aezv STKUN
+aezv CP
+aezv CPUCON1
+aezv CPUCON2
+aezv SGTDIS
+aezv CSP
+aezv r0
+aezv r2
+aezv r3
+aezv r4
+aezv r5
+px 2 @ 0x3070
+EOF
+EXPECT=<<EOF
+pc_write(old: 0x0, new: 0x4)
+var_write(name: STKOV, old: 0xfa00, new: 0xf60c)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x1)
+pc_write(old: 0x4, new: 0x8)
+var_write(name: STKUN, old: 0xfc00, new: 0xf800)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x1)
+pc_write(old: 0x8, new: 0xc)
+var_write(name: CP, old: 0xfc00, new: 0xfc20)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x1)
+pc_write(old: 0xc, new: 0x10)
+var_write(name: CPUCON1, old: 0x0, new: 0x8)
+var_write(name: SGTDIS, old: 0x0, new: 0x1)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x0)
+pc_write(old: 0x10, new: 0x14)
+var_write(name: CPUCON2, old: 0x0, new: 0x1234)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+pc_write(old: 0x14, new: 0x18)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+pc_write(old: 0x18, new: 0x1c)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x1)
+mem_write(addr: 0x3070, old: 0x0, new: 0xfc20)
+ STKOV: 0xf60c
+ STKUN: 0xf800
+ CP: 0xfc20
+ CPUCON1: 0x0008
+ CPUCON2: 0x1234
+ SGTDIS: true
+ CSP: 0x00
+ r0: 0x0000
+ r2: 0x0000
+ r3: 0x0000
+ r4: 0x0000
+ r5: 0x0000
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00003070  20fc                                      .
+EOF
+RUN
+
+NAME=c166: the PSW contains the flags
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx e6885b00 @ 0   # mov PSW, #0x005b
+wx ec88 @ 4       # push PSW
+wx fcf1 @ 6       # pop r1
+wx 2e88 @ 8       # bclr PSW.2
+wx 3f88 @ 10      # bset PSW.3
+wx 9a880240 @ 12  # jnb PSW.4, 0x14
+wx fc88 @ 16      # pop PSW
+aezi
+aezse
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezv usr0
+aezv usr1
+aezse 2
+aezv r1
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezse 2
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezse
+aezv PC
+aezv PC 0x10
+wx c100 @ 0xfc00
+aezse
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezv usr0
+aezv usr1
+aezv PSW
+EOF
+EXPECT=<<EOF
+pc_write(old: 0x0, new: 0x4)
+var_write(name: PSW, old: 0x0, new: 0x5b)
+var_write(name: n, old: 0x0, new: 0x1)
+var_write(name: c, old: 0x0, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x1)
+var_write(name: e, old: 0x0, new: 0x1)
+var_write(name: usr0, old: 0x0, new: 0x1)
+var_write(name: usr1, old: 0x0, new: 0x0)
+ e: true
+ z: true
+ v: false
+ c: true
+ n: true
+ usr0: true
+ usr1: false
+pc_write(old: 0x4, new: 0x6)
+var_write(name: SP, old: 0xfc00, new: 0xfbfe)
+mem_write(addr: 0xfbfe, old: 0x0, new: 0x5b)
+var_write(name: e, old: 0x1, new: 0x0)
+var_write(name: z, old: 0x1, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x0)
+pc_write(old: 0x6, new: 0x8)
+var_write(name: SP, old: 0xfbfe, new: 0xfc00)
+var_write(name: r1, old: 0x0, new: 0x5b)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+ r1: 0x005b
+ e: false
+ z: false
+ v: false
+ c: true
+ n: false
+pc_write(old: 0x8, new: 0xa)
+var_write(name: PSW, old: 0x42, new: 0x42)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: usr0, old: 0x1, new: 0x1)
+var_write(name: usr1, old: 0x0, new: 0x0)
+pc_write(old: 0xa, new: 0xc)
+var_write(name: PSW, old: 0x42, new: 0x4a)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x1)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: usr0, old: 0x1, new: 0x1)
+var_write(name: usr1, old: 0x0, new: 0x0)
+ e: false
+ z: true
+ v: false
+ c: true
+ n: false
+pc_write(old: 0xc, new: 0x10)
+pc_write(old: 0x10, new: 0x14)
+ PC: 0x00000014
+PC = 0x10
+pc_write(old: 0x14, new: 0x16)
+var_write(name: r0, old: 0x0, new: 0x0)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x1, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+ e: false
+ z: true
+ v: false
+ c: false
+ n: false
+ usr0: true
+ usr1: false
+ PSW: 0x004a
+EOF
+RUN
+
+NAME=c166: flags are kept between steps
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx e6f0ffff @ 0   # mov r0, #0xffff
+wx 0810 @ 4       # add r1, #0
+wx 0801 @ 6       # add r0, #1
+wx cc00 @ 8       # nop
+wx 8d02 @ 10      # jmpr cc_C, 0x10
+aezi
+aezse 5
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezv PC
+EOF
+EXPECT=<<EOF
+pc_write(old: 0x0, new: 0x4)
+var_write(name: r0, old: 0x0, new: 0xffff)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x1)
+pc_write(old: 0x4, new: 0x6)
+var_write(name: r1, old: 0x0, new: 0x0)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x0)
+pc_write(old: 0x6, new: 0x8)
+var_write(name: r0, old: 0xffff, new: 0x0)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x1, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x1)
+var_write(name: n, old: 0x0, new: 0x0)
+pc_write(old: 0x8, new: 0xa)
+pc_write(old: 0xa, new: 0xc)
+pc_write(old: 0xc, new: 0x10)
+ e: false
+ z: true
+ v: false
+ c: true
+ n: false
+ PC: 0x00000010
+EOF
+RUN
+
+NAME=c166: RETI restores the flags and the segment
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx fb88 @ 0
+wx 341201001b00 @ 0xfc00
+aezi
+aezse
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezv PC
+aezv CSP
+aezv PSW
+aezv SP
+EOF
+EXPECT=<<EOF
+pc_write(old: 0x0, new: 0x2)
+var_write(name: CSP, old: 0x0, new: 0x1)
+var_write(name: PSW, old: 0x0, new: 0x1b)
+var_write(name: n, old: 0x0, new: 0x1)
+var_write(name: c, old: 0x0, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x1)
+var_write(name: e, old: 0x0, new: 0x1)
+var_write(name: usr0, old: 0x0, new: 0x0)
+var_write(name: usr1, old: 0x0, new: 0x0)
+var_write(name: SP, old: 0xfc00, new: 0xfc06)
+pc_write(old: 0x2, new: 0x11234)
+ e: true
+ z: true
+ v: false
+ c: true
+ n: true
+ PC: 0x00011234
+ CSP: 0x01
+ PSW: 0x001b
+ SP: 0xfc06
+EOF
+RUN
+
+NAME=c166: near returns stay in the segment
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx ca001000 @ 0x10000   # calla cc_UC, 0x10010
+wx eb02 @ 0x10010       # retp DPP2
+wx cb00 @ 0x10004       # ret
+s 0x10000
+aezi
+aezv SP 0xfbfe
+wx 3412 @ 0xfbfe
+aezse 2
+aezv PC
+aezv DPP2
+aezv SP
+wx 1000 @ 0xfc00
+aezse
+aezv PC
+aezv SP
+EOF
+EXPECT=<<EOF
+SP = 0xfbfe
+pc_write(old: 0x10000, new: 0x10004)
+var_write(name: SP, old: 0xfbfe, new: 0xfbfc)
+mem_write(addr: 0xfbfc, old: 0x0, new: 0x4)
+pc_write(old: 0x10004, new: 0x10010)
+pc_write(old: 0x10010, new: 0x10012)
+var_write(name: SP, old: 0xfbfc, new: 0xfc00)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: DPP2, old: 0x2, new: 0x234)
+pc_write(old: 0x10012, new: 0x10004)
+ PC: 0x00010004
+ DPP2: 0x234
+ SP: 0xfc00
+pc_write(old: 0x10004, new: 0x10006)
+var_write(name: SP, old: 0xfc00, new: 0xfc02)
+pc_write(old: 0x10006, new: 0x10010)
+ PC: 0x00010010
+ SP: 0xfc02
+EOF
+RUN
+
+NAME=c166: upper byte registers
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx e153 @ 0       # movb rh1, #5
+wx 0931 @ 2       # addb rh1, #1
+wx 5131 @ 4       # xorb rh1, rh0
+wx b934 @ 6       # movb [r4], rh1
+wx e4340100 @ 8   # movb [r4+#1], rh1
+wx f3f50020 @ 12  # movb rh2, 0x2000
+wx 4931 @ 16      # cmpb rh1, #1
+aezi
+aezv r0 0x8000
+aezv r1 0x1122
+aezv r2 0x3344
+aezv r4 0x2000
+aezse 2
+aezv r1
+aezse
+aezv r1
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezse 3
+px 2 @ 0x2000
+aezv r2
+aezse
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+EOF
+EXPECT=<<EOF
+r0 = 0x8000
+r1 = 0x1122
+r2 = 0x3344
+r4 = 0x2000
+pc_write(old: 0x0, new: 0x2)
+var_write(name: r1, old: 0x1122, new: 0x522)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+pc_write(old: 0x2, new: 0x4)
+var_write(name: r1, old: 0x522, new: 0x622)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+ r1: 0x0622
+pc_write(old: 0x4, new: 0x6)
+var_write(name: r1, old: 0x622, new: 0x8622)
+var_write(name: e, old: 0x0, new: 0x1)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x1)
+ r1: 0x8622
+ e: true
+ z: false
+ v: false
+ c: false
+ n: true
+pc_write(old: 0x6, new: 0x8)
+mem_write(addr: 0x2000, old: 0x0, new: 0x86)
+var_write(name: e, old: 0x1, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x1)
+pc_write(old: 0x8, new: 0xc)
+mem_write(addr: 0x2001, old: 0x0, new: 0x86)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x1)
+pc_write(old: 0xc, new: 0x10)
+var_write(name: r2, old: 0x3344, new: 0x8644)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x1)
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00002000  8686                                     ..
+ r2: 0x8644
+pc_write(old: 0x10, new: 0x12)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x1)
+ e: false
+ z: false
+ v: false
+ c: false
+ n: true
+EOF
+RUN
+
+NAME=c166: compare with a signed overflow
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx 42f10020 @ 0   # cmp r1, 0x2000
+wx 47f28000 @ 4   # cmpb rl1, #0x80
+wx 4121 @ 8       # cmpb rl1, rh0
+wx ffff @ 0x2000
+aezi
+aezv r1 0x7fff
+aezv r0 0x0100
+aezse
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezv r1 0x7f7f
+aezse
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezv r1 0x7f80
+aezse
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+EOF
+EXPECT=<<EOF
+r1 = 0x7fff
+r0 = 0x100
+pc_write(old: 0x0, new: 0x4)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x1)
+var_write(name: c, old: 0x0, new: 0x1)
+var_write(name: n, old: 0x0, new: 0x1)
+ e: false
+ z: false
+ v: true
+ c: true
+ n: true
+r1 = 0x7f7f
+pc_write(old: 0x4, new: 0x8)
+var_write(name: e, old: 0x0, new: 0x1)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: v, old: 0x1, new: 0x1)
+var_write(name: n, old: 0x1, new: 0x1)
+ e: true
+ z: false
+ v: true
+ c: true
+ n: true
+r1 = 0x7f80
+pc_write(old: 0x8, new: 0xa)
+var_write(name: e, old: 0x1, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x0)
+var_write(name: v, old: 0x1, new: 0x1)
+var_write(name: n, old: 0x1, new: 0x0)
+ e: false
+ z: false
+ v: true
+ c: false
+ n: false
+EOF
+RUN
+
+NAME=c166: add with the carry
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx e6880a00 @ 0   # mov PSW, #0x000a (C and Z)
+wx 1810 @ 4       # addc r1, #0
+wx e6880200 @ 6   # mov PSW, #0x0002 (C)
+wx 183a @ 10      # addc r3, [r2]
+wx e6880200 @ 12  # mov PSW, #0x0002 (C)
+wx 16f4ffff @ 16  # addc r4, #0xffff
+wx 160bffff @ 20  # addc STKUN, #0xffff
+wx ffff @ 0x2000
+aezi
+aezv r1 0xffff
+aezv r2 0x2000
+aezv r3 0x1234
+aezv r4 0x5678
+aezse 2
+aezv r1
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezse 2
+aezv r3
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezse 2
+aezv r4
+aezv e
+aezv z
+aezv v
+aezv c
+aezv n
+aezse
+aezv STKUN
+aezv r11
+EOF
+EXPECT=<<EOF
+r1 = 0xffff
+r2 = 0x2000
+r3 = 0x1234
+r4 = 0x5678
+pc_write(old: 0x0, new: 0x4)
+var_write(name: PSW, old: 0x0, new: 0xa)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x1)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: usr0, old: 0x0, new: 0x0)
+var_write(name: usr1, old: 0x0, new: 0x0)
+pc_write(old: 0x4, new: 0x6)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x1, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: r1, old: 0xffff, new: 0x0)
+ r1: 0x0000
+ e: false
+ z: true
+ v: false
+ c: true
+ n: false
+pc_write(old: 0x6, new: 0xa)
+var_write(name: PSW, old: 0xa, new: 0x2)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x1, new: 0x0)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: usr0, old: 0x0, new: 0x0)
+var_write(name: usr1, old: 0x0, new: 0x0)
+pc_write(old: 0xa, new: 0xc)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: r3, old: 0x1234, new: 0x1234)
+ r3: 0x1234
+ e: false
+ z: false
+ v: false
+ c: true
+ n: false
+pc_write(old: 0xc, new: 0x10)
+var_write(name: PSW, old: 0x2, new: 0x2)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: usr0, old: 0x0, new: 0x0)
+var_write(name: usr1, old: 0x0, new: 0x0)
+pc_write(old: 0x10, new: 0x14)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: n, old: 0x0, new: 0x0)
+var_write(name: r4, old: 0x5678, new: 0x5678)
+ r4: 0x5678
+ e: false
+ z: false
+ v: false
+ c: true
+ n: false
+pc_write(old: 0x14, new: 0x18)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x1, new: 0x1)
+var_write(name: n, old: 0x0, new: 0x1)
+var_write(name: STKUN, old: 0xfc00, new: 0xfc00)
+ STKUN: 0xfc00
+ r11: 0x0000
+EOF
+RUN
+
+NAME=c166: indirect addresses use the DPP registers
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx 0948 @ 0       # addb rl2, [r0]
+wx 094c @ 2       # addb rl2, [r0+]
+wx 9830 @ 4       # mov r3, [r0+]
+wx b830 @ 6       # mov [r0], r3
+wx f4400100 @ 8   # movb rl2, [r0+#1]
+wx 7856 @ 0x5000
+wx 01020304 @ 0x15000
+aezi
+aezv DPP1 5
+aezv r0 0x5000
+aezse 2
+aezv r2
+aezv r0
+aezv r2 0
+aezse 2
+aezv r3
+aezv r0
+px 8 @ 0x15000
+aezse
+aezv r2
+EOF
+EXPECT=<<EOF
+DPP1 = 0x5
+r0 = 0x5000
+pc_write(old: 0x0, new: 0x2)
+var_write(name: r2, old: 0x0, new: 0x1)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+pc_write(old: 0x2, new: 0x4)
+var_write(name: r2, old: 0x1, new: 0x2)
+var_write(name: r0, old: 0x5000, new: 0x5001)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: c, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+ r2: 0x0002
+ r0: 0x5001
+r2 = 0x0
+pc_write(old: 0x4, new: 0x6)
+var_write(name: r3, old: 0x0, new: 0x302)
+var_write(name: r0, old: 0x5001, new: 0x5003)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+pc_write(old: 0x6, new: 0x8)
+mem_write(addr: 0x15003, old: 0x4, new: 0x302)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+ r3: 0x0302
+ r0: 0x5003
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00015000  0102 0302 0300 0000                      ........
+pc_write(old: 0x8, new: 0xc)
+var_write(name: r2, old: 0x0, new: 0x3)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+ r2: 0x0003
+EOF
+RUN
+
+NAME=c166: EXTP and EXTS with a register
+FILE=malloc://131072
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx dc41 @ 0       # extp r1, #1
+wx 9830 @ 2       # mov r3, [r0+]
+wx dc01 @ 4       # exts r1, #1
+wx 9830 @ 6       # mov r3, [r0+]
+wx dc01 @ 8       # exts r1, #1
+wx f6f30050 @ 10  # mov 0x5000, r3
+wx d7000100 @ 14  # exts #1, #1
+wx 02f30250 @ 18  # add r3, 0x5002
+wx dc41 @ 22      # extp r1, #1
+wx a920 @ 24      # movb rl1, [r0]
+wx 1122 @ 0x5000
+wx 33445566 @ 0x15000
+wx 7788 @ 0x15002
+aezi
+aezv r0 0x5000
+aezv r1 5
+aezse 2
+aezv r3
+aezv r0
+aezv r1 1
+aezse 2
+aezv r3
+aezv r0
+aezse 2
+px 4 @ 0x15000
+aezse 2
+aezv r3
+aezv r1 5
+aezse 2
+aezv r1
+EOF
+EXPECT=<<EOF
+r0 = 0x5000
+r1 = 0x5
+pc_write(old: 0x0, new: 0x2)
+pc_write(old: 0x2, new: 0x4)
+var_write(name: r3, old: 0x0, new: 0x4433)
+var_write(name: r0, old: 0x5000, new: 0x5002)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x0)
+ r3: 0x4433
+ r0: 0x5002
+r1 = 0x1
+pc_write(old: 0x4, new: 0x6)
+pc_write(old: 0x6, new: 0x8)
+var_write(name: r3, old: 0x4433, new: 0x8877)
+var_write(name: r0, old: 0x5002, new: 0x5004)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x0, new: 0x1)
+ r3: 0x8877
+ r0: 0x5004
+pc_write(old: 0x8, new: 0xa)
+pc_write(old: 0xa, new: 0xe)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: n, old: 0x1, new: 0x1)
+mem_write(addr: 0x15000, old: 0x4433, new: 0x8877)
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00015000  7788 7788                                w.w.
+pc_write(old: 0xe, new: 0x12)
+pc_write(old: 0x12, new: 0x16)
+var_write(name: r3, old: 0x8877, new: 0x10ee)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x0)
+var_write(name: v, old: 0x0, new: 0x1)
+var_write(name: c, old: 0x0, new: 0x1)
+var_write(name: n, old: 0x1, new: 0x0)
+ r3: 0x10ee
+r1 = 0x5
+pc_write(old: 0x16, new: 0x18)
+pc_write(old: 0x18, new: 0x1a)
+var_write(name: r1, old: 0x5, new: 0x0)
+var_write(name: e, old: 0x0, new: 0x0)
+var_write(name: z, old: 0x0, new: 0x1)
+var_write(name: n, old: 0x0, new: 0x0)
+ r1: 0x0000
+EOF
+RUN
+
+NAME=c166: JMPS and CALLS keep the segment if segmentation is disabled
+FILE=malloc://196608
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx fa010001 @ 0       # jmps 0x010100
+wx da020002 @ 0x10100 # calls 0x020200
+wx e60c0800 @ 0x20200 # mov CPUCON1, #0x0008
+wx fa010003 @ 0x20204 # jmps 0x010300
+wx da010004 @ 0x20300 # calls 0x010400
+aezi
+aezs 2 > /dev/null
+aezv PC
+aezv CSP
+aezs 2 > /dev/null
+aezv PC
+aezv CSP
+aezs > /dev/null
+aezv PC
+aezv CSP
+EOF
+EXPECT=<<EOF
+ PC: 0x00020200
+ CSP: 0x02
+ PC: 0x00020300
+ CSP: 0x02
+ PC: 0x00020400
+ CSP: 0x02
 EOF
 RUN

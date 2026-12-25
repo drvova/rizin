@@ -77,6 +77,7 @@
 #define SET_V_ADD_8(x, y, r)  SET_V_ADD(8, x, y, r)
 #define SET_V_ADD_16(x, y, r) SET_V_ADD(16, x, y, r)
 
+#define SET_V_SUB_8(x, y, r)  SETG("v", AND(XOR(IS_ZERO(GET_BIT8(x, 7)), IS_ZERO(GET_BIT8(y, 7))), XOR(IS_ZERO(GET_BIT8(x, 7)), IS_ZERO(GET_BIT8(r, 7)))))
 #define SET_V_SUB_16(x, y, r) SETG("v", AND(XOR(IS_ZERO(GET_BIT16(x, 15)), IS_ZERO(GET_BIT16(y, 15))), XOR(IS_ZERO(GET_BIT16(x, 15)), IS_ZERO(GET_BIT16(r, 15)))))
 
 typedef RzILOpEffect *(*c166_il_op)(RzAnalysis *analysis, const ut8 *buf, RzAnalysisOp *op);

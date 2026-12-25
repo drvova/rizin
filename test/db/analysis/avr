@@ -1009,6 +1009,7 @@ EXPECT=<<EOF
 0x00000000 0 sym.vector.RESET
 0x00000000 2 x
 0x00000000 2 z
+0x00000000 4 pc
 0x00000000 2 pcl
 0x00000000 2 pch
 0x00000004 0 sym.vector.unknown_2
@@ -1318,5 +1319,132 @@ EXPECT=<<EOF
         |   0x00037574      lds   r7, 0x19b7
         |   0x00037578      call  0x2a3c0
         |   0x0003757c      cp    r4, r22
+EOF
+RUN
+
+NAME=cycles
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+wa "nop;adiw r25:r24, 1;lpm;ret;jmp 0;call 0;push r0"
+ao 7~cycles
+EOF
+EXPECT=<<EOF
+cycles: 1
+cycles: 2
+cycles: 3
+cycles: 4
+cycles: 3
+cycles: 4
+cycles: 2
+EOF
+RUN
+
+NAME=ldd and std with a displacement above 31
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+wa "std Z+33, r26;ldd r26, Z+33;ldd r16, Z+32"
+p8 6
+pdq 3
+EOF
+EXPECT=<<EOF
+a1a3a1a100a1
+0x00000000 std Z+33, r26
+0x00000002 ldd r26, Z+33
+0x00000004 ldd r16, Z+32
+EOF
+RUN
+
+NAME=pseudo syntax of asr and skips
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+wa "asr r1;sbrs r1, 5;nop;cpse r1, r2;nop"
+ao 5~pseudo
+EOF
+EXPECT=<<EOF
+pseudo: r1 >>= 1
+pseudo: if((r1 & (1 << 5)) == 0)
+pseudo: if(r1 != r2)
+EOF
+RUN
+
+NAME=assembler: post-increment and store with +1
+FILE==
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+pa std X+, r5
+pa std Y+, r5
+pa std Z+, r5
+pa st X+1, r5
+pa st X+, r5
+pa ld r5, X+
+EOF
+EXPECT=<<EOF
+5d92
+5992
+5192
+5d92
+5d92
+5d90
+EOF
+RUN
+
+NAME=assembler rejects invalid operands
+FILE==
+CMDS=<<EOF
+e asm.arch=avr
+e cfg.bigendian=false
+pa sbrc r1, 9
+pa ldi r16, 0x10001
+pa ldi r16, foo
+pa adc r65537, r1
+pa mov r1, rx
+pa call 0x100000000
+pa st X+1, r5 r6 r7
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: [!] avr_assembler: unsigned number '9' >= 7.
+ERROR: [!] avr_assembler: unsigned number '9' >= 7.
+ERROR: [!] avr_assembler: unsigned number '9' >= 7.
+ERROR: Cannot assemble 'sbrc r1, 9' at line 3
+ERROR: Fail to assemble by rz_asm_massemble()
+ERROR: [!] avr_assembler: unsigned number '0x10001' >= 255.
+ERROR: [!] avr_assembler: unsigned number '0x10001' >= 255.
+ERROR: [!] avr_assembler: unsigned number '0x10001' >= 255.
+ERROR: Cannot assemble 'ldi r16, 0x10001' at line 3
+ERROR: Fail to assemble by rz_asm_massemble()
+ERROR: [!] avr_assembler: invalid unsigned number 'foo'.
+ERROR: [!] avr_assembler: invalid unsigned number 'foo'.
+ERROR: [!] avr_assembler: invalid unsigned number 'foo'.
+ERROR: Cannot assemble 'ldi r16, foo' at line 3
+ERROR: Fail to assemble by rz_asm_massemble()
+ERROR: [!] avr_assembler: expected register 0 <= reg <= 31 (parsed 65537).
+ERROR: [!] avr_assembler: expected register 0 <= reg <= 31 (parsed 65537).
+ERROR: [!] avr_assembler: expected register 0 <= reg <= 31 (parsed 65537).
+ERROR: Cannot assemble 'adc r65537, r1' at line 3
+ERROR: Fail to assemble by rz_asm_massemble()
+ERROR: [!] avr_assembler: invalid register 'rx'.
+ERROR: [!] avr_assembler: invalid register 'rx'.
+ERROR: [!] avr_assembler: invalid register 'rx'.
+ERROR: Cannot assemble 'mov r1, rx' at line 3
+ERROR: Fail to assemble by rz_asm_massemble()
+ERROR: [!] avr_assembler: unsigned number '0x100000000' >= 8388606.
+ERROR: [!] avr_assembler: unsigned number '0x100000000' >= 8388606.
+ERROR: [!] avr_assembler: unsigned number '0x100000000' >= 8388606.
+ERROR: Cannot assemble 'call 0x100000000' at line 3
+ERROR: Fail to assemble by rz_asm_massemble()
+ERROR: [!] avr_assembler: 'st' requires 3 <= ntokens <= 5, but 6 tokens was provided.
+ERROR: [!] avr_assembler: 'st' requires 3 <= ntokens <= 5, but 6 tokens was provided.
+ERROR: [!] avr_assembler: 'st' requires 3 <= ntokens <= 5, but 6 tokens was provided.
+ERROR: Cannot assemble 'st X+1, r5 r6 r7' at line 3
+ERROR: Fail to assemble by rz_asm_massemble()
 EOF
 RUN

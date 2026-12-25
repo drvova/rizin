@@ -13,10 +13,32 @@ static void str_op(char *c) {
 	}
 }
 
-static int gb_reg_idx(char r) {
+/**
+ * Index of the 8 bit register that is the complete operand, or -1
+ */
+static int gb_reg_idx(const char *operand) {
 	const char *rstr = "bcdehl a";
+	const char r = operand[0];
+	if (!r || r == ' ' || (operand[1] && operand[1] != ' ')) {
+		return -1;
+	}
 	const char *ptr = strchr(rstr, r);
 	return ptr ? (int)(size_t)(ptr - rstr) : -1;
+}
+
+/**
+ * Evaluates an immediate operand. It must start like a number or an expression in parentheses. An indirect operand
+ * or an unknown name is refused, because rz_num_get() returns 0 for it.
+ */
+static bool gb_parse_num(const char *operand, ut64 *num) {
+	const char *start = operand + strspn(operand, " +-~!(");
+	const size_t digits = strspn(start, "0123456789abcdefABCDEF");
+	const bool has_hex_suffix = digits && (start[digits] == 'h' || start[digits] == 'H');
+	if (!IS_DIGIT(*start) && !has_hex_suffix) {
+		return false;
+	}
+	*num = rz_num_get(NULL, operand);
+	return true;
 }
 
 static bool gb_parse_cb1(ut8 *buf, const int minlen, char *buf_asm, ut8 base) {
@@ -32,7 +54,7 @@ static bool gb_parse_cb1(ut8 *buf, const int minlen, char *buf_asm, ut8 base) {
 	rz_str_replace_in(ptr_asm, (ut32)j, "[ ", "[", true);
 	rz_str_replace_in(ptr_asm, (ut32)j, " ]", "]", true);
 	rz_str_do_until_token(str_op, buf_asm, ' ');
-	i = gb_reg_idx(buf_asm[minlen - 1]);
+	i = gb_reg_idx(buf_asm + minlen - 1);
 	if (i != (-1)) {
 		buf[0] |= (ut8)i;
 		return true;
@@ -67,13 +89,13 @@ static bool gb_parse_cb2(ut8 *buf, const int minlen, char *buf_asm, ut8 base) {
 		q[0] = ',';
 		return false;
 	}
-	num = rz_num_get(NULL, &p[1]);
+	const bool valid = gb_parse_num(p + 1, &num);
 	q[0] = ',';
-	if (num > 7) {
+	if (!valid || num > 7) {
 		return false;
 	}
 	buf[0] = base + (ut8)num * 8;
-	i = gb_reg_idx(q[1]);
+	i = gb_reg_idx(q + 1);
 	if (i != -1) {
 		buf[0] |= (ut8)i;
 		return true;
@@ -100,14 +122,16 @@ static int gb_parse_arith1(ut8 *buf, const int minlen, char *buf_asm, ut8 base, 
 	rz_str_replace_in(ptr_asm, (ut32)i, "[ ", "[", true);
 	rz_str_replace_in(ptr_asm, (ut32)i, " ]", "]", true);
 	rz_str_do_until_token(str_op, buf_asm, ' ');
-	i = gb_reg_idx(buf_asm[minlen - 1]);
+	i = gb_reg_idx(buf_asm + minlen - 1);
 	if (i != -1) {
 		buf[0] |= (ut8)i;
 	} else if (!strncmp(buf_asm + minlen - 1, "[hl]", 4)) {
 		buf[0] |= 6;
 	} else {
+		if (!gb_parse_num(buf_asm + minlen - 1, &num)) {
+			return 0;
+		}
 		buf[0] = alt;
-		num = rz_num_get(NULL, buf_asm + minlen - 1);
 		buf[1] = (ut8)(num & 0xff);
 		return 2;
 	}
@@ -122,12 +146,14 @@ static bool gb_parse_ld1(ut8 *buf, const int minlen, char *buf_asm) {
 	}
 	rz_str_do_until_token(str_op, buf_asm, '\0');
 	if (buf_asm[4] == ',') {
-		i = gb_reg_idx(buf_asm[3]);
+		buf_asm[4] = '\0';
+		i = gb_reg_idx(buf_asm + 3);
+		buf_asm[4] = ',';
 		if (i == (-1)) {
 			return false;
 		}
 		buf[0] = (ut8)(0x40 + (i * 8));
-		i = gb_reg_idx(buf_asm[5]);
+		i = gb_reg_idx(buf_asm + 5);
 		if (i == -1) {
 			if (strncmp(buf_asm + 5, "[hl]", 4)) {
 				return false;
@@ -138,7 +164,7 @@ static bool gb_parse_ld1(ut8 *buf, const int minlen, char *buf_asm) {
 		return true;
 	}
 	if (!strncmp(buf_asm + 3, "[hl],", 5)) {
-		if ((i = gb_reg_idx(buf_asm[8])) == (-1)) {
+		if ((i = gb_reg_idx(buf_asm + 8)) == (-1)) {
 			//'ld [hl], [hl]' does not exist
 			return false;
 		}
@@ -155,16 +181,20 @@ static bool gb_parse_ld2(ut8 *buf, char *buf_asm) {
 		return false;
 	}
 	if (buf_asm[4] == ',') {
-		if ((i = gb_reg_idx(buf_asm[3])) == -1) {
+		buf_asm[4] = '\0';
+		i = gb_reg_idx(buf_asm + 3);
+		buf_asm[4] = ',';
+		if (i == -1 || !gb_parse_num(buf_asm + 5, &num)) {
 			return false;
 		}
 		buf[0] = 0x6 + (ut8)(i * 8);
-		num = rz_num_get(NULL, buf_asm + 5);
 		buf[1] = (ut8)(num & 0xff);
 		return true;
 	} else if (!strncmp(buf_asm + 3, "[hl],", 5)) {
+		if (!gb_parse_num(buf_asm + 8, &num)) {
+			return false;
+		}
 		buf[0] = 0x36;
-		num = rz_num_get(NULL, buf_asm + 8);
 		buf[1] = (ut8)(num & 0xff);
 		return true;
 	}
@@ -197,7 +227,10 @@ static bool gb_parse_ld3(ut8 *buf, char *buf_asm) {
 		return false;
 	}
 
-	const ut64 num = rz_num_get(NULL, buf_asm + 6);
+	ut64 num;
+	if (!gb_parse_num(buf_asm + 6, &num)) {
+		return false;
+	}
 	buf[1] = num & 0xff;
 	buf[2] = (num & 0xff00) >> 8;
 	return true;
@@ -291,7 +324,7 @@ RZ_IPI int gbAsm(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		default:
 			if (!strncmp(buf_asm + 4, "sp", 2)) {
 				opbuf[0] = 0x3b;
-			} else if (!strncmp(buf_asm, "[hl]", 4)) {
+			} else if (!strncmp(buf_asm + 4, "[hl]", 4)) {
 				opbuf[0] = 0x35;
 			} else {
 				len = 0;
@@ -303,7 +336,7 @@ RZ_IPI int gbAsm(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		opbuf[0] = 0x07;
 		break;
 	case 0x72726361: // rrca
-		opbuf[0] = 0xf0;
+		opbuf[0] = 0x0f;
 		break;
 	case 0x73746f70: // stop
 		opbuf[0] = 0x10;
@@ -325,11 +358,13 @@ RZ_IPI int gbAsm(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		if (strlen(buf_asm) < 5)
 			return op->size = 0;
 		if (buf_asm[4] == 's' && buf_asm[5] == 'p' && buf_asm[6] == ',' && buf_asm[7] != '\0') {
+			if (!gb_parse_num(buf_asm + 7, &num)) {
+				return op->size = 0;
+			}
 			opbuf[0] = 0xe8;
-			num = rz_num_get(NULL, buf_asm + 7);
 			opbuf[1] = (ut8)(num & 0xff);
 			len = 2;
-		} else if (!strcmp(buf_asm, "hl,bc")) {
+		} else if (!strcmp(buf_asm + 4, "hl,bc")) {
 			opbuf[0] = 0x09;
 		} else if (!strcmp(buf_asm + 4, "hl,de")) {
 			opbuf[0] = 0x19;
@@ -426,8 +461,7 @@ RZ_IPI int gbAsm(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		if (strlen(buf_asm) < 5) {
 			return op->size = 0;
 		}
-		num = rz_num_get(NULL, &buf_asm[4]);
-		if ((num & 7) || ((num / 8) > 7)) {
+		if (!gb_parse_num(buf_asm + 4, &num) || (num & 7) || ((num / 8) > 7)) {
 			return op->size = 0;
 		}
 		opbuf[0] = (ut8)((num & 0xff) + 0xc7);
@@ -633,7 +667,7 @@ RZ_IPI int gbAsm(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		break;
 	case 0x73726c:
 		opbuf[0] = 0xcb;
-		len = gb_parse_cb1(opbuf + 1, 6, buf_asm, 0x38) ? 2 : 0;
+		len = gb_parse_cb1(opbuf + 1, 5, buf_asm, 0x38) ? 2 : 0;
 		break;
 	case 0x626974:
 		opbuf[0] = 0xcb;

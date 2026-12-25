@@ -717,13 +717,14 @@ static ut8 c166_instr_cc_caddr(C166_Inst *instr) {
 	 * l : 1-bit short backward loop bit
 	 * a : 1-bit branch assumption bit
 	 */
-	const ut8 d = op >> 3;
+	const char *cond = conds_extended(op >> 3);
+	if (!cond) {
+		INSTR("invalid");
+		return C166_BYTESIZE_4;
+	}
 	const bool a = op & 0x1;
-	const bool l = op >> 1 & 0x1;
-	INSTR("%s%s%s",
-		(instr->id == C166_CALLA_cc_caddr) ? "calla" : "jmpa",
-		a ? "-" : "+", l ? "" : "");
-	OPERANDS("%s, 0x%06x", conds_extended(d), addr);
+	INSTR("%s%s", (instr->id == C166_CALLA_cc_caddr) ? "calla" : "jmpa", a ? "-" : "+");
+	OPERANDS("%s, 0x%06x", cond, addr);
 	return C166_BYTESIZE_4;
 }
 
@@ -796,6 +797,8 @@ static ut8 c166_instr_seg_or_pag_irang2(C166State *state, C166_Inst *instr) {
 	const ut8 op = get_operand(instr, 1);
 	const ut8 sub_op = (op >> 6) & 0b11;
 	const ut8 irang2 = ((op >> 4) & 0b0011) + 1;
+	const bool page = sub_op & 0b01;
+	const bool esfr = sub_op & 0b10;
 
 	// d    c    0    9
 	// 1101 1100 00 00 1001
@@ -851,11 +854,11 @@ static ut8 c166_instr_seg_or_pag_irang2(C166State *state, C166_Inst *instr) {
 	 * Modes EXTPR Rwm , #irang2	DC :11##-m		2
 	 */
 	if (instr->id == C166_EXTP_or_EXTS_Rwm_irang2) { // DC
-		INSTR("%s", c166_extx_names[(op >> 6) & 0b11]);
+		INSTR("%s", c166_extx_names[sub_op]);
 		const ut8 m = L_NIB(op);
 		const C166ExtState ex = (C166ExtState){
-			.esfr = true,
-			.mode = C166_EXT_MODE_REG,
+			.esfr = esfr,
+			.mode = page ? C166_EXT_MODE_PAGE_REG : C166_EXT_MODE_SEG_REG,
 			.value = m,
 			.i = irang2
 		};
@@ -872,14 +875,12 @@ static ut8 c166_instr_seg_or_pag_irang2(C166State *state, C166_Inst *instr) {
 	if (instr->id == C166_EXTP_or_EXTS_pag10_or_seg8_irang2) { //  0xD7
 		INSTR("%s", c166_extx_names[sub_op]);
 
-		const bool seg = (sub_op == 0b00) || (sub_op == 0b10);
-
 		const ut16 data = rz_read_at_le16(&instr->d, 2);
 		const C166ExtState new_state = {
-			.esfr = seg ? false : true,
-			.mode = seg ? C166_EXT_MODE_SEG : C166_EXT_MODE_PAGE,
+			.esfr = esfr,
+			.mode = page ? C166_EXT_MODE_PAGE : C166_EXT_MODE_SEG,
 			.i = irang2,
-			.value = data & (seg ? 0xFF : 0x3FF)
+			.value = data & (page ? 0x3FF : 0xFF)
 		};
 		OPERANDS("#0x%04x, #%i", new_state.value, irang2);
 
@@ -892,8 +893,9 @@ static ut8 c166_instr_seg_or_pag_irang2(C166State *state, C166_Inst *instr) {
 }
 
 static ut8 c166_trap_instr(C166_Inst *instr) {
-	const ut8 trap7 = get_operand(instr, 1);
-	const ut16 addr = 4 * (trap7 & 0x7F);
+	// The trap number is in the bits 1 to 7, its vector table entry has 4 bytes
+	const ut8 trap7 = get_operand(instr, 1) >> 1;
+	const ut16 addr = 4 * trap7;
 	INSTR("%s", "trap");
 	OPERANDS("#0x%04x", addr);
 	return C166_BYTESIZE_2;
@@ -1469,24 +1471,16 @@ end:
  * \param instr Pointer to instruction structure
  * \param bytes Buffer containing instruction bytes
  * \param len Length of buffer
- * \return Instruction byte size, 2 or 4 or -1 on error
+ * \return Instruction byte size, 2 or 4 or -1 if the instruction does not fit into \p len bytes
  */
 RZ_IPI st32 c166_decode_command(RZ_NONNULL C166State *state, RZ_NONNULL C166_Inst *instr, RZ_NONNULL const ut8 *bytes, st32 len) {
 	rz_return_val_if_fail(state && instr && bytes, -1);
-	if (len < 2) {
-		return -1;
+	if (len < 1 || len < c166_opcode_size(bytes[0])) {
+		INSTR("invalid");
+		return C166_BYTESIZE_INVALID;
 	}
-
-	RzBuffer *b = rz_buf_new_with_pointers(bytes, len, false);
-	if (!b) {
-		return -1;
-	}
-
-	if (!rz_buf_read(b, (ut8 *)&instr->d, RZ_MIN(8, len))) {
-		goto err;
-	}
-
-	const ut8 opcode = rz_read_le8(&instr->d);
+	const ut8 opcode = bytes[0];
+	memcpy(&instr->d, bytes, c166_opcode_size(opcode));
 	instr->id = opcode;
 	instr->ext = state->ext; // Copy state
 
@@ -1566,7 +1560,7 @@ RZ_IPI st32 c166_decode_command(RZ_NONNULL C166State *state, RZ_NONNULL C166_Ins
 		if (instr->byte_size == 0) {
 			INSTR("invalid");
 			instr->byte_size = C166_BYTESIZE_2;
-			goto ok;
+			return instr->byte_size;
 		}
 		break;
 	case C166_NEGB_Rbn:
@@ -1662,11 +1656,11 @@ RZ_IPI st32 c166_decode_command(RZ_NONNULL C166State *state, RZ_NONNULL C166_Ins
 	case C166_EXTP_or_EXTS_pag10_or_seg8_irang2: {
 		instr->byte_size = c166_instr_seg_or_pag_irang2(
 			state, instr);
-		goto ok;
+		return instr->byte_size;
 	}
 	case C166_TRAP_trap7:
 		instr->byte_size = c166_trap_instr(instr);
-		goto ok;
+		return instr->byte_size;
 	case C166_SUBC_reg_mem:
 	case C166_AND_reg_mem:
 	case C166_OR_reg_mem:
@@ -1760,7 +1754,7 @@ RZ_IPI st32 c166_decode_command(RZ_NONNULL C166State *state, RZ_NONNULL C166_Ins
 	case C166_CALLA_cc_caddr:
 	case C166_JMPA_cc_caddr:
 		instr->byte_size = c166_instr_cc_caddr(instr);
-		goto ok;
+		return instr->byte_size;
 	case C166_JB_bitaddr_rel:
 	case C166_JBC_bitaddr_rel:
 	case C166_JNB_bitaddr_rel:
@@ -1817,21 +1811,21 @@ RZ_IPI st32 c166_decode_command(RZ_NONNULL C166State *state, RZ_NONNULL C166_Ins
 	case C166_CoXXX_93:
 	case C166_CoXXX_A3:
 		instr->byte_size = c166_instr_extended(instr);
-		goto ok;
+		return instr->byte_size;
 	// case 0x3b:
 	case C166_STALLAM_44: {
 		INSTR("stallam");
 		const ut8 op1 = get_operand(instr, 1);
 		OPERANDS(BYTE_FMT, op1);
 		instr->byte_size = C166_BYTESIZE_2;
-		goto ok;
+		return instr->byte_size;
 	}
 	case C166_STALLEW_45: {
 		INSTR("stallew");
 		const ut8 op1 = get_operand(instr, 1);
 		OPERANDS(BYTE_FMT, op1);
 		instr->byte_size = C166_BYTESIZE_2;
-		goto ok;
+		return instr->byte_size;
 	}
 	// case 0x8B:
 	// case 0x95:
@@ -1845,19 +1839,8 @@ RZ_IPI st32 c166_decode_command(RZ_NONNULL C166State *state, RZ_NONNULL C166_Ins
 	default:
 		INSTR("invalid");
 		instr->byte_size = 2;
-		goto ok;
+		return instr->byte_size;
 	}
 	PRINT_INSTR;
-	if (instr->byte_size > len) {
-		INSTR("invalid");
-	}
-
-ok:
-	rz_buf_free(b);
 	return instr->byte_size;
-err:
-	rz_buf_free(b);
-	INSTR("invalid");
-	instr->byte_size = -1;
-	return -1;
 }

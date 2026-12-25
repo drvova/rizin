@@ -13,19 +13,20 @@ static inline bool is_pic_midrange(const char *x) {
 
 typedef enum {
 	PIC_MIDRANGE_OP_ARGS_NONE = 0,
-	PIC_MIDRANGE_OP_ARGS_2F,
+	PIC_MIDRANGE_OP_ARGS_3F,
 	PIC_MIDRANGE_OP_ARGS_7F,
 	PIC_MIDRANGE_OP_ARGS_1D_7F,
 	PIC_MIDRANGE_OP_ARGS_1N_6K,
 	PIC_MIDRANGE_OP_ARGS_3B_7F,
-	PIC_MIDRANGE_OP_ARGS_4K,
+	PIC_MIDRANGE_OP_ARGS_BANK,
+	PIC_MIDRANGE_OP_ARGS_7K,
 	PIC_MIDRANGE_OP_ARGS_8K,
 	PIC_MIDRANGE_OP_ARGS_9K,
 	PIC_MIDRANGE_OP_ARGS_11K,
 	PIC_MIDRANGE_OP_ARGS_1N_2M
 } PicMidrangeOpArgs;
 
-#define PIC_MIDRANGE_OP_ARGS_2F_MASK_F    0x3
+#define PIC_MIDRANGE_OP_ARGS_3F_MASK_F    0x7
 #define PIC_MIDRANGE_OP_ARGS_7F_MASK_F    0x7f
 #define PIC_MIDRANGE_OP_ARGS_1D_7F_MASK_D (1 << 7)
 #define PIC_MIDRANGE_OP_ARGS_1D_7F_MASK_F 0x7f
@@ -33,7 +34,9 @@ typedef enum {
 #define PIC_MIDRANGE_OP_ARGS_1N_6K_MASK_K 0x3f
 #define PIC_MIDRANGE_OP_ARGS_3B_7F_MASK_B (0x7 << 7)
 #define PIC_MIDRANGE_OP_ARGS_3B_7F_MASK_F 0x7f
-#define PIC_MIDRANGE_OP_ARGS_4K_MASK_K    0xf
+#define PIC_MIDRANGE_OP_ARGS_5K_MASK_K    0x1f
+#define PIC_MIDRANGE_OP_ARGS_6K_MASK_K    0x3f
+#define PIC_MIDRANGE_OP_ARGS_7K_MASK_K    0x7f
 #define PIC_MIDRANGE_OP_ARGS_8K_MASK_K    0xff
 #define PIC_MIDRANGE_OP_ARGS_9K_MASK_K    0x1ff
 #define PIC_MIDRANGE_OP_ARGS_11K_MASK_K   0x7ff
@@ -124,6 +127,7 @@ typedef struct pic_midrange_op_t {
 	PicMidrangeOpcode opcode;
 	ut32 size;
 	ut16 instr;
+	bool baseline; ///< Decoded from a baseline instruction, which uses other special function registers.
 } PicMidrangeOp;
 
 // decoding
@@ -138,9 +142,5 @@ int pic_midrange_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op,
 	RZ_OUT RZ_NONNULL PicMidrangeOp *pic_op, RzAnalysisOpMask mask);
 char *pic_midrange_get_reg_profile(RzAnalysis *a);
 RzAnalysisILConfig *pic_midrange_il_config(RZ_NONNULL RzAnalysis *analysis);
-
-static inline RzILOpEffect *reset() {
-	return rz_il_op_new_nop();
-}
 
 #endif // PIC_MIDRANGE_H

@@ -16,7 +16,7 @@ static const char *instrs[] = {
 	[V850_DIVH] = "divh",
 	[V850_JMP] = "jmp",
 	[V850_SATSUBR] = "satsubr",
-	[V850_SATSUB] = "stasub",
+	[V850_SATSUB] = "satsub",
 	[V850_SATADD] = "satadd",
 	[V850_MULH] = "mulh",
 	[V850_OR] = "or",
@@ -27,12 +27,12 @@ static const char *instrs[] = {
 	[V850_SUB] = "sub",
 	[V850_ADD] = "add",
 	[V850_CMP] = "cmp",
-	[V850_SLDB] = "sldb",
-	[V850_SSTB] = "sstb",
-	[V850_SLDH] = "sldh",
-	[V850_SSTH] = "ssth",
-	[V850_SLDW] = "sldw",
-	[V850_SSTW] = "sstw",
+	[V850_SLDB] = "sld.b",
+	[V850_SSTB] = "sst.b",
+	[V850_SLDH] = "sld.h",
+	[V850_SSTH] = "sst.h",
+	[V850_SLDW] = "sld.w",
+	[V850_SSTW] = "sst.w",
 	[V850_BCOND] = "bcond",
 	[V850_ADDI] = "addi",
 	[V850_MOVEA] = "movea",
@@ -220,6 +220,26 @@ static const char *conds[] = {
 	[V850_COND_BGT] = "gt",
 };
 
+// The conditions of the comparisons of floats
+static const char *float_conds[] = {
+	"f",
+	"un",
+	"eq",
+	"ueq",
+	"olt",
+	"ult",
+	"ole",
+	"ule",
+	"sf",
+	"ngle",
+	"seq",
+	"ngl",
+	"lt",
+	"nge",
+	"le",
+	"ngt",
+};
+
 #define INSTR(...)    snprintf(inst->instr, V850_INSTR_MAXLEN - 1, __VA_ARGS__);
 #define OPERANDS(...) snprintf(inst->operands, V850_OPERANDS_MAXLEN - 1, __VA_ARGS__);
 #define PRINT_INSTR   INSTR("%s", instrs[inst->id])
@@ -327,50 +347,51 @@ ok:
 
 static bool decode_formatII(V850_Inst *inst) {
 	ut8 opcode = get_opcode(inst, 5, 10);
-	if (get_reg2(inst) != 0) {
+	ut8 reg2 = get_reg2(inst);
+	inst->imm = sext32(get_reg1(inst), 5);
+	switch (opcode) {
+	case 0x10:
+		inst->id = V850_MOV;
+		break;
+	case 0x11:
+		inst->id = V850_SATADD;
+		break;
+	case 0x12:
+		inst->id = V850_ADD;
+		break;
+	case 0x13:
+		inst->id = V850_CMP;
+		break;
+	case 0x14:
+		inst->id = V850_SHR;
+		inst->imm = get_reg1(inst);
+		break;
+	case 0x15:
+		inst->id = V850_SAR;
+		inst->imm = get_reg1(inst);
+		break;
+	case 0x16:
+		inst->id = V850_SHL;
+		inst->imm = get_reg1(inst);
+		break;
+	case 0x17:
+		inst->id = V850_MULH;
+		break;
+	default:
+		return false;
+	}
+	if (reg2 == 0) {
 		switch (opcode) {
 		case 0x10:
-			inst->id = V850_MOV;
-			inst->imm = sext32(get_reg1(inst), 5);
-			break;
 		case 0x11:
-			inst->id = V850_SATADD;
-			inst->imm = sext32(get_reg1(inst), 5);
-			break;
-		case 0x12:
-			inst->id = V850_ADD;
-			inst->imm = sext32(get_reg1(inst), 5);
-			break;
-		case 0x13:
-			inst->id = V850_CMP;
-			inst->imm = sext32(get_reg1(inst), 5);
-			break;
-		case 0x14:
-			inst->id = V850_SHR;
-			inst->imm = get_reg1(inst);
-			break;
-		case 0x15:
-			inst->id = V850_SAR;
-			inst->imm = get_reg1(inst);
-			break;
-		case 0x16:
-			inst->id = V850_SHL;
-			inst->imm = get_reg1(inst);
+			inst->id = V850_CALLT;
+			inst->imm = (V850_word(inst, 1) & 0x3f) << 1;
 			break;
 		case 0x17:
-			inst->id = V850_MULH;
-			inst->imm = sext32(get_reg1(inst), 5);
-			break;
+			// jr disp32 and jarl disp32, reg1
+			return false;
 		default:
-			return false;
-		}
-	} else {
-		// CALLT
-		if (inst->d >> 6 == 0x8) {
-			inst->id = V850_CALLT;
-			inst->imm = (inst->d & 0x3f) << 1;
-		} else {
-			return false;
+			break;
 		}
 	}
 
@@ -400,58 +421,58 @@ static bool decode_formatIII(V850_Inst *inst) {
 	}
 
 	INSTR("b%s", cond_s);
-	OPERANDS("0x%" PFMT64x, (st64)(inst->addr) + (st32)inst->disp);
+	OPERANDS("0x%" PFMT64x, V850_target(inst));
 	inst->format = III_conditional_branch;
 	return true;
 }
 
-static bool decode_formatIV_1(V850_Inst *inst) {
-	ut8 opcode = get_opcode(inst, 7, 10);
-	inst->disp = V850_word(inst, 2) & 0x7f;
-	switch (opcode) {
-	case 0x6: inst->id = V850_SLDB; break;
-	case 0x8:
-		inst->id = V850_SLDH;
-		inst->disp <<= 1;
-		break;
-	case 0x7: inst->id = V850_SSTB; break;
-	case 0x9:
-		inst->id = V850_SSTH;
-		inst->disp <<= 1;
-		break;
-	default:
-		if (opcode != 0xa) {
+static bool decode_formatIV(V850_Inst *inst) {
+	const ut16 w1 = V850_word(inst, 1);
+	ut32 disp = w1 & 0x7f;
+	switch (get_opcode(inst, 7, 10)) {
+	case 0x0:
+		// rrrrr0000110dddd and rrrrr0000111dddd
+		if ((w1 & 0x60) != 0x60) {
 			return false;
 		}
-		if (V850_word(inst, 1) & 1) {
-			inst->id = V850_SSTW;
+		disp = w1 & 0xf;
+		if (w1 & 0x10) {
+			inst->id = V850_SLDHU;
+			disp <<= 1;
 		} else {
-			inst->id = V850_SLDW;
+			inst->id = V850_SLDBU;
 		}
-		inst->disp = (inst->disp & ~1) << 1;
 		break;
+	case 0x6: inst->id = V850_SLDB; break;
+	case 0x7: inst->id = V850_SSTB; break;
+	case 0x8:
+		inst->id = V850_SLDH;
+		disp <<= 1;
+		break;
+	case 0x9:
+		inst->id = V850_SSTH;
+		disp <<= 1;
+		break;
+	case 0xa:
+		inst->id = w1 & 1 ? V850_SSTW : V850_SLDW;
+		disp = (disp & ~1) << 1;
+		break;
+	default:
+		return false;
 	}
 
+	inst->disp = disp;
 	PRINT_INSTR;
-	OPERANDS("%d[ep] %s", inst->disp, R2);
-	inst->format = IV_load_store16;
-	return true;
-}
-
-static bool decode_formatIV_2(V850_Inst *inst) {
-	ut8 opcode = get_opcode(inst, 4, 10);
-	inst->disp = V850_word(inst, 2) & 0xf;
-	switch (opcode) {
-	case 0x6: inst->id = V850_SLDBU; break;
-	case 0x7:
-		inst->id = V850_SLDHU;
-		inst->disp <<= 1;
+	switch (inst->id) {
+	case V850_SSTB:
+	case V850_SSTH:
+	case V850_SSTW:
+		OPERANDS("%s, %d[ep]", R2, disp);
 		break;
-	default: return false;
+	default:
+		OPERANDS("%d[ep], %s", disp, R2);
+		break;
 	}
-
-	PRINT_INSTR;
-	OPERANDS("%d[ep] %s", inst->disp, R2);
 	inst->format = IV_load_store16;
 	return true;
 }
@@ -467,7 +488,7 @@ static bool decode_formatV(V850_Inst *inst) {
 
 	ut32 disp22 = get_disp22(inst);
 	inst->sdisp = sext32(disp22, 22);
-	ut64 target = inst->addr + inst->sdisp;
+	ut64 target = V850_target(inst);
 
 	ut8 reg2 = get_reg2(inst);
 	if (reg2 == 0) {
@@ -483,70 +504,69 @@ static bool decode_formatV(V850_Inst *inst) {
 	return true;
 }
 
-static bool decode_formatVI(V850_Inst *inst, RzBuffer *b) {
+static bool decode_formatVI(V850_Inst *inst) {
 	ut8 opcode = get_opcode(inst, 5, 10);
 	ut8 reg1 = get_reg1(inst);
-	ut8 reg2 = get_reg2(inst);
-	inst->imm = get_imm16(inst);
-	if (reg2 == 0) {
+	inst->format = VI_3operand;
+	if (get_reg2(inst) == 0 && opcode != V850_ADDI && opcode != V850_ORI && opcode != V850_XORI && opcode != V850_ANDI) {
+		const ut32 imm32 = get_imm16(inst) | (ut32)(V850_word(inst, 3)) << 16;
+		inst->byte_size = 6;
+		if (opcode == 0x31) {
+			inst->id = V850_MOV;
+			inst->imm = imm32;
+			PRINT_INSTR;
+			OPERANDS("0x%x, %s", inst->imm, R1);
+			return true;
+		}
+		if (imm32 & 1) {
+			// This is LOOP if the opcode is the one of JMP
+			return false;
+		}
+		inst->disp = imm32;
 		switch (opcode) {
 		case 0x17:
 			if (reg1) {
 				inst->id = V850_JARL;
+				OPERANDS("0x%" PFMT64x ", %s", V850_target(inst), R1);
 			} else {
 				inst->id = V850_JR;
+				OPERANDS("0x%" PFMT64x, V850_target(inst));
 			}
 			break;
-		case 0x37: inst->id = V850_JMP; break;
-		case 0x31: inst->id = V850_MOV; break;
+		case 0x37:
+			inst->id = V850_JMP;
+			OPERANDS("0x%x[%s]", inst->disp, R1);
+			break;
 		default:
 			return false;
 		}
-		ut16 tmp;
-		if (!rz_buf_read_le16_at(b, 4, &tmp)) {
-			return false;
-		}
-		inst->byte_size += 2;
-		inst->d |= ((ut64)(tmp) << 32);
-		inst->imm |= (ut32)(V850_word(inst, 3)) << 16;
-	} else {
-		switch (opcode) {
-		case V850_ADDI:
-		case V850_MOVEA:
-		case V850_SATSUBI:
-			inst->id = opcode;
-			inst->imm = sext32(inst->imm, 16);
-			break;
-		case V850_ANDI:
-		case V850_MULHI:
-		case V850_MOVHI:
-		case V850_ORI:
-		case V850_XORI:
-			inst->id = opcode;
-			break;
-		default: return false;
-		}
+		PRINT_INSTR;
+		return true;
 	}
 
-	PRINT_INSTR;
-	switch (inst->id) {
-	case V850_MOV:
-		OPERANDS("0x%x, %s", inst->imm, R1);
+	inst->imm = get_imm16(inst);
+	switch (opcode) {
+	case V850_ADDI:
+	case V850_MOVEA:
+	case V850_MULHI:
+	case V850_SATSUBI:
+		inst->imm = sext32(inst->imm, 16);
 		break;
 	case V850_ANDI:
-	case V850_ADDI:
 	case V850_MOVHI:
-	case V850_MULHI:
 	case V850_ORI:
-	case V850_SATSUBI:
 	case V850_XORI:
-		OPERANDS("%d, %s, %s", inst->imm, R1, R2);
 		break;
-	default:
-		OPERANDS("0x%x, %s, %s", inst->imm, R1, R2);
-		break;
+	default: return false;
 	}
-	inst->format = VI_3operand;
+
+	inst->id = opcode;
+	PRINT_INSTR;
+	if (inst->id == V850_MOVEA) {
+		OPERANDS("0x%x, %s, %s", inst->imm, R1, R2);
+	} else {
+		OPERANDS("%d, %s, %s", inst->imm, R1, R2);
+	}
 	return true;
 }
 
@@ -555,7 +575,7 @@ static bool decode_formatVII(V850_Inst *inst) {
 	ut8 sub1 = V850_word(inst, 2) & 1;
 	ut16 sub2 = extract(V850_word(inst, 2), 0, 11);
 	ut8 reg2 = get_reg2(inst);
-	inst->disp = get_imm16(inst);
+	inst->disp = sext32(get_imm16(inst), 16);
 	switch (opcode) {
 	case 0x38:
 		inst->id = V850_LDB;
@@ -575,7 +595,7 @@ static bool decode_formatVII(V850_Inst *inst) {
 	case 0x3d:
 		if (sub1 && reg2) {
 			inst->id = V850_LDBU;
-			inst->disp = inst->disp | (opcode & 1);
+			inst->disp = (inst->disp & ~1) | (opcode & 1);
 			break;
 		}
 		return false;
@@ -589,9 +609,10 @@ static bool decode_formatVII(V850_Inst *inst) {
 		break;
 	}
 	case 0x37:
-		if (reg2 == 0 && sub1) {
+		if (reg2 == 0 && sub1 && get_reg1(inst)) {
 			inst->id = V850_LOOP;
-			inst->disp &= ~1;
+			// This one is not signed
+			inst->disp = get_imm16(inst) & ~1;
 			break;
 		}
 		return false;
@@ -599,13 +620,14 @@ static bool decode_formatVII(V850_Inst *inst) {
 		if (reg2 == 0 && sub1) {
 			inst->id = V850_BCOND;
 			ut8 cond = get_cond(inst);
-			inst->disp = sext32(((inst->disp >> 1) | (((V850_word(inst, 1) >> 4) & 1) << 15)) << 1, 17);
+			inst->disp = sext32((get_imm16(inst) & ~1) | ((V850_word(inst, 1) >> 4) & 1) << 16, 17);
 			INSTR("b%s", conds[cond]);
-			OPERANDS("0x%" PFMT64x, (st64)inst->addr + (st32)inst->disp);
+			OPERANDS("0x%" PFMT64x, V850_target(inst));
 			goto ok;
 		}
 		if (sub1) {
 			inst->id = V850_LDHU;
+			inst->disp &= ~1;
 			break;
 		}
 
@@ -617,7 +639,7 @@ static bool decode_formatVII(V850_Inst *inst) {
 			inst->id = V850_STCW;
 			break;
 		}
-		if (reg2 != 0 && (sub2 == 0xc4 || sub2 == 0xc6)) {
+		if ((sub2 == 0xc4 || sub2 == 0xc6)) {
 			inst->id = V850_ROTL;
 			inst->imm = get_reg1(inst);
 			break;
@@ -634,13 +656,12 @@ static bool decode_formatVII(V850_Inst *inst) {
 	case V850_LDH:
 	case V850_LDHU:
 	case V850_LDW:
-		inst->disp = sext32(inst->disp, 16);
-		OPERANDS("%d[%s], %s", (st32)inst->disp, R1, R2);
+		OPERANDS("%d[%s], %s", inst->sdisp, R1, R2);
 		break;
 	case V850_STB:
 	case V850_STH:
 	case V850_STW:
-		OPERANDS("%s, %d[%s]", R2, inst->disp, R1);
+		OPERANDS("%s, %d[%s]", R2, inst->sdisp, R1);
 		break;
 	case V850_BCOND:
 		break;
@@ -674,7 +695,7 @@ static bool decode_formatVIII(V850_Inst *inst) {
 	ut8 opcode = get_opcode(inst, 5, 10);
 	ut8 sub_opcode = V850_word(inst, 1) >> 14;
 	switch (opcode | (sub_opcode << 6)) {
-	case 0x38 | (0x2 << 6): inst->id = V850_CLR1; break;
+	case 0x3e | (0x2 << 6): inst->id = V850_CLR1; break;
 	case 0x3e | (0x1 << 6): inst->id = V850_NOT1; break;
 	case 0x3e | (0x0 << 6): inst->id = V850_SET1; break;
 	case 0x3e | (0x3 << 6): inst->id = V850_TST1; break;
@@ -682,76 +703,81 @@ static bool decode_formatVIII(V850_Inst *inst) {
 	}
 
 	ut8 bit = (V850_word(inst, 1) >> 11) & 0x7;
-	inst->disp = get_imm16(inst);
+	inst->disp = sext32(get_imm16(inst), 16);
 	PRINT_INSTR;
-	OPERANDS("%d, %d[%s]", bit, inst->disp, R1);
+	OPERANDS("%d, %d[%s]", bit, inst->sdisp, R1);
 	inst->format = VIII_bit;
 	return true;
 }
 
+/**
+ * \brief The name of a system register in \p buf, or its number if it has none
+ */
+static const char *system_register(RZ_OUT char *buf, size_t size, ut8 regID, ut8 selID) {
+	const char *name = SR_get(regID, selID);
+	if (!name) {
+		snprintf(buf, size, "%u", regID);
+	}
+	return name ? name : buf;
+}
+
 static bool decode_formatIX(V850_Inst *inst) {
-	if (V850_word(inst, 2) & 1) {
+	const ut16 w2 = V850_word(inst, 2);
+	const ut8 reg1 = get_reg1(inst);
+	const ut8 reg2 = get_reg2(inst);
+	if (w2 & 1 || get_opcode(inst, 5, 10) != 0x3f) {
 		return false;
 	}
 
-	ut8 reg1 = get_reg1(inst);
-	if (extract(inst->d, 4, 6) == 0x3e && V850_word(inst, 2) == 0b0000001000000000) {
-		inst->id = V850_SASF;
-	} else if (extract(inst->d, 4, 6) == 0x3e && V850_word(inst, 2) == 0b0000000000000000) {
-		inst->id = V850_SETF;
-	} else {
-		ut8 opcode = get_opcode(inst, 5, 10);
-		ut16 sub_opcode = get_imm16(inst) & ~1;
-		if (reg1 == 0) {
-			if (extract(sub_opcode, 0, 11) == 0x364) {
-				inst->id = V850_SCH0L;
-			} else if (extract(sub_opcode, 0, 11) == 0x360) {
-				inst->id = V850_SCH0R;
-			} else if (extract(sub_opcode, 0, 11) == 0x366) {
-				inst->id = V850_SCH1L;
-			} else if (extract(sub_opcode, 0, 11) == 0x362) {
-				inst->id = V850_SCH1R;
-			} else {
-				return false;
-			}
-		} else {
-			if (opcode == 0x3f) {
-				switch (V850_word(inst, 2)) {
-				case 0b0000000011100100: inst->id = V850_CLR1; break;
-				case 0b0000000011100010: inst->id = V850_NOT1; break;
-				case 0b0000000011100110: inst->id = V850_TST1; break;
-				case 0b0000000011100000: inst->id = V850_SET1; break;
-				case 0b0000000010100000: inst->id = V850_SAR; break;
-				case 0b0000000011000000: inst->id = V850_SHL; break;
-				case 0b0000000010000000: inst->id = V850_SHR; break;
-				default:
-					if (extract(sub_opcode, 0, 11) == 0x020) {
-						inst->id = V850_LDSR;
-					} else if (extract(sub_opcode, 0, 11) == 0x040) {
-						inst->id = V850_STSR;
-					} else if (extract(sub_opcode, 4, 7) == 0x09 ||
-						extract(sub_opcode, 4, 7) == 0x0b ||
-						extract(sub_opcode, 4, 7) == 0x0d) {
-						inst->id = V850_BINS;
-					} else {
-						return false;
-					}
-					break;
-				}
-			} else {
-				return false;
-			}
+	switch (w2) {
+	case 0b0000001000000000:
+	case 0b0000000000000000:
+		if (reg1 & 0x10) {
+			return false;
 		}
+		inst->id = w2 ? V850_SASF : V850_SETF;
+		break;
+	case 0b0000000011100100: inst->id = V850_CLR1; break;
+	case 0b0000000011100010: inst->id = V850_NOT1; break;
+	case 0b0000000011100110: inst->id = V850_TST1; break;
+	case 0b0000000011100000: inst->id = V850_SET1; break;
+	case 0b0000000010100000: inst->id = V850_SAR; break;
+	case 0b0000000011000000: inst->id = V850_SHL; break;
+	case 0b0000000010000000: inst->id = V850_SHR; break;
+	default:
+		switch (extract(w2, 0, 11)) {
+		case 0x020: inst->id = V850_LDSR; break;
+		case 0x040: inst->id = V850_STSR; break;
+		case 0x360: inst->id = V850_SCH0R; break;
+		case 0x362: inst->id = V850_SCH1R; break;
+		case 0x364: inst->id = V850_SCH0L; break;
+		case 0x366: inst->id = V850_SCH1L; break;
+		default:
+			switch (extract(w2, 4, 7)) {
+			case 0x09:
+			case 0x0b:
+			case 0x0d:
+				if (bins_msb(inst) < bins_lsb(inst)) {
+					return false;
+				}
+				inst->id = V850_BINS;
+				break;
+			default:
+				return false;
+			}
+			break;
+		}
+		break;
 	}
 
 	PRINT_INSTR;
-	ut8 reg2 = get_reg2(inst);
+	char name[8];
 	switch (inst->id) {
 	case V850_STSR:
-		OPERANDS("%s, %s, %d", SR_get(reg1, get_selID(inst)), R2, get_reg3(inst));
+		OPERANDS("%s, %s, %d", system_register(name, sizeof(name), reg1, get_selID(inst)), R2, get_selID(inst));
 		break;
 	case V850_LDSR:
-		OPERANDS("%s, %s, %d", R1, SR_get(reg2, get_selID(inst)), get_reg3(inst));
+		OPERANDS("%s, %s, %d", R1, system_register(name, sizeof(name), reg2, get_selID(inst)), get_selID(inst));
 		break;
 	case V850_SHR:
 	case V850_SAR:
@@ -766,7 +792,12 @@ static bool decode_formatIX(V850_Inst *inst) {
 	case V850_SCH0L:
 	case V850_SCH0R:
 	case V850_SCH1L:
-	case V850_SCH1R: OPERANDS("%s, %s", R2, R3); break;
+	case V850_SCH1R:
+		if (reg1) {
+			return false;
+		}
+		OPERANDS("%s, %s", R2, R3);
+		break;
 	default: break;
 	}
 	inst->format = IX_extended1;
@@ -797,7 +828,7 @@ static bool decode_formatX(V850_Inst *inst) {
 		inst->id = V850_SNOOZE;
 	} else if (V850_word(inst, 2) == 0 && extract(V850_word(inst, 1), 4, 7) == 0x7f) {
 		inst->id = V850_RIE;
-		OPERANDS("%d %d", extract(V850_word(inst, 1), 11, 5), extract(V850_word(inst, 1), 0, 4));
+		OPERANDS("%d, %d", extract(V850_word(inst, 1), 11, 5), extract(V850_word(inst, 1), 0, 4));
 		goto ok;
 	} else if ((V850_word(inst, 2) & 0xc7ff) == 0x0160 && (V850_word(inst, 1) >> 5) == 0b11010111111) {
 		inst->id = V850_SYSCALL;
@@ -809,13 +840,13 @@ static bool decode_formatX(V850_Inst *inst) {
 		goto ok;
 	} else if (extract(V850_word(inst, 2), 0, 11) == 0b00101100000 && (extract(V850_word(inst, 1), 5, 6) | extract(V850_word(inst, 1), 13, 3) << 6) == 0x1ff) {
 		inst->id = V850_CACHE;
-		ut16 cacheop = extract(V850_word(inst, 2), 11, 5) | extract(V850_word(inst, 1), 11, 2);
-		OPERANDS("0x%02x [%s]", cacheop, R1);
+		ut16 cacheop = extract(V850_word(inst, 2), 11, 5) | extract(V850_word(inst, 1), 11, 2) << 5;
+		OPERANDS("0x%02x, [%s]", cacheop, R1);
 		goto ok;
 	} else if (extract(V850_word(inst, 2), 0, 11) == 0b00101100000 && extract(V850_word(inst, 1), 5, 11) == 0b11011111111) {
 		inst->id = V850_PREF;
 		ut16 prefop = extract(V850_word(inst, 2), 11, 5);
-		OPERANDS("0x%02x [%s]", prefop, R1);
+		OPERANDS("0x%02x, [%s]", prefop, R1);
 		goto ok;
 	} else {
 		return false;
@@ -854,14 +885,18 @@ static bool decode_formatXI(V850_Inst *inst) {
 	case 0b0111001101: inst->id = V850_SATSUB; break;
 	case 0b0001100001: inst->id = V850_SHL; break;
 	case 0b0001000001: inst->id = V850_SHR; break;
-	case 0b1000101100: inst->id = V850_ABSF_D; break;
 	default:
 		if (sub_opcode == 0b0010110000) {
 			switch (reg2) {
-			case 0x18: inst->id = V850_JARL; break;
+			case 0x18:
+				if (!get_reg3(inst)) {
+					return false;
+				}
+				inst->id = V850_JARL;
+				break;
 			case 0x0c: inst->id = V850_POPSP; break;
 			case 0x08: inst->id = V850_PUSHSP; break;
-			default: break;
+			default: return false;
 			}
 		} else {
 			ut16 sub_opcode_shifted = sub_opcode >> 4;
@@ -888,15 +923,15 @@ static bool decode_formatXI(V850_Inst *inst) {
 
 	switch (inst->id) {
 	case V850_MACU:
-	case V850_MAC: OPERANDS("[%s], %s, %s, %s", R1, R2, R3, GR_get(xi_reg4(inst))); break;
+	case V850_MAC: OPERANDS("%s, %s, %s, %s", R1, R2, GR_get(xi_reg3(inst)), GR_get(xi_reg4(inst))); break;
 	case V850_CMOV:
 	case V850_SBF:
 	case V850_ADF: OPERANDS("%s, %s, %s, %s", conds[cccc], R1, R2, R3); break;
 	case V850_JARL: OPERANDS("[%s], %s", R1, R3); break;
 	case V850_PUSHSP:
 	case V850_POPSP: OPERANDS("%d-%d", xi_rh(inst), xi_rt(inst)); break;
-	case V850_ABSF_D: OPERANDS("%s, %s", R2, R3); break;
-	default: OPERANDS("[%s], %s, %s", R1, R2, R3); break;
+	case V850_CAXI: OPERANDS("[%s], %s, %s", R1, R2, R3); break;
+	default: OPERANDS("%s, %s, %s", R1, R2, R3); break;
 	}
 	inst->format = XI_extended3;
 	return true;
@@ -916,10 +951,13 @@ static bool decode_formatXII(V850_Inst *inst) {
 	default:
 		if ((sub_opcode >> 4 & 0x3f) == 0b011000) {
 			inst->id = V850_CMOV;
+			inst->imm = sext32(get_reg1(inst), 5);
 		} else if ((sub_opcode & 0x3e1) == 0b0100100000) {
 			inst->id = V850_MUL;
+			inst->imm = sext32(xii_imm9(inst), 9);
 		} else if ((sub_opcode & 0x3e1) == 0b0100100001) {
 			inst->id = V850_MULU;
+			inst->imm = xii_imm9(inst);
 		} else {
 			return false;
 		}
@@ -927,10 +965,17 @@ static bool decode_formatXII(V850_Inst *inst) {
 	}
 
 	PRINT_INSTR;
-	if (inst->id == V850_CMOV) {
-		OPERANDS("%s, %d, %s, %s", conds[xi_cond(inst)], xii_imm5(inst), R2, R3);
-	} else {
+	switch (inst->id) {
+	case V850_CMOV:
+		OPERANDS("%s, %d, %s, %s", conds[xi_cond(inst)], inst->imm, R2, R3);
+		break;
+	case V850_MUL:
+	case V850_MULU:
+		OPERANDS("%d, %s, %s", inst->imm, R2, R3);
+		break;
+	default:
 		OPERANDS("%s, %s", R2, R3);
+		break;
 	}
 	inst->format = XII_extended4;
 	return true;
@@ -991,82 +1036,56 @@ static char *fmt_list(ut32 lst) {
 	return rz_strbuf_drain_nofree(&sb);
 }
 
-static bool decode_formatXIII(V850_Inst *inst, RzBuffer *b) {
-	ut16 opcode = get_opcode(inst, 6, 15);
-	ut16 list12 = xiii_list(inst);
-	char *list_str = fmt_list(list12);
-	if (!list_str) {
-		rz_warn_if_reached();
+static bool decode_formatXIII(V850_Inst *inst) {
+	const ut8 sub_opcode = xiii_sub_r1(inst);
+	switch (get_opcode(inst, 6, 15)) {
+	case 0b11001:
+		inst->id = V850_DISPOSE;
+		break;
+	case 0b11110:
+		if (sub_opcode != 1 && (sub_opcode & 0x7) != 0x3) {
+			return false;
+		}
+		inst->id = V850_PREPARE;
+		break;
+	default:
 		return false;
 	}
-	ut8 sub_opcode = xiii_sub_r1(inst);
-	switch (opcode) {
-	case 0b11001: {
-		inst->id = V850_DISPOSE;
-		PRINT_INSTR;
+
+	char *list_str = fmt_list(xiii_list(inst));
+	if (!list_str) {
+		return false;
+	}
+	PRINT_INSTR;
+	if (inst->id == V850_DISPOSE) {
 		if (sub_opcode > 0) {
 			OPERANDS("%d, %s, %s", xiii_imm5(inst), list_str, GR_get(sub_opcode));
 		} else {
 			OPERANDS("%d, %s", xiii_imm5(inst), list_str);
 		}
-		break;
-	}
-	case 0b11110:
-		if (sub_opcode == 1) {
-			inst->id = V850_PREPARE;
-			OPERANDS("%s, %d", list_str, xiii_imm5(inst));
-		} else if ((sub_opcode & 0x7) == 0x3) {
-			inst->id = V850_PREPARE;
-			switch (xiii_ff(inst)) {
-			case 0b00: OPERANDS("%s, %d, sp", list_str, xiii_imm5(inst)); goto ok;
-			case 0b01: {
-				ut16 tmp;
-				if (!rz_buf_read_le16(b, &tmp)) {
-					return false;
-				}
-				inst->byte_size += 2;
-				inst->d |= (ut64)(tmp) << 32;
-				inst->imm = sext32(V850_word(inst, 3), 16);
-				break;
-			}
-			case 0b10: {
-				ut16 tmp;
-				if (!rz_buf_read_le16(b, &tmp)) {
-					return false;
-				}
-				inst->byte_size += 2;
-				inst->d |= tmp < 32;
-				inst->imm = (V850_word(inst, 3)) << 16;
-				break;
-			}
-			case 0b11: {
-				ut32 tmp = 0;
-				if (!rz_buf_read_le32(b, &tmp)) {
-					return false;
-				}
-				inst->imm = tmp;
-				inst->d |= (ut64)(tmp) << 32;
-				break;
-			}
-			default: break;
-			}
-			OPERANDS("%s, %d, %d", list_str, xiii_imm5(inst), inst->imm);
-		} else {
-			goto err;
+	} else if (sub_opcode == 1) {
+		OPERANDS("%s, %d", list_str, xiii_imm5(inst));
+	} else if (xiii_ff(inst) == 0b00) {
+		OPERANDS("%s, %d, sp", list_str, xiii_imm5(inst));
+	} else {
+		inst->byte_size = 6;
+		switch (xiii_ff(inst)) {
+		case 0b01:
+			inst->imm = sext32(V850_word(inst, 3), 16);
+			break;
+		case 0b10:
+			inst->imm = (ut32)V850_word(inst, 3) << 16;
+			break;
+		default:
+			inst->byte_size = 8;
+			inst->imm = V850_word(inst, 3) | (ut32)V850_word(inst, 4) << 16;
+			break;
 		}
-		PRINT_INSTR;
-		break;
-	default:
-		goto err;
+		OPERANDS("%s, %d, %d", list_str, xiii_imm5(inst), inst->imm);
 	}
-
-ok:
 	free(list_str);
 	inst->format = XIII_stack;
 	return true;
-err:
-	free(list_str);
-	return false;
 }
 
 static bool decode_formatXIV(V850_Inst *inst) {
@@ -1116,8 +1135,9 @@ static bool decode_formatXIV(V850_Inst *inst) {
 #define slice(x, l, r) extract(x, l, r - l + 1)
 #define OP(l, r)       slice(inst->d, l, r)
 
+// The lowest bit of reg4 is not next to the other ones
 static ut8 get_reg4(V850_Inst *i) {
-	return slice(i->d, 17, 20);
+	return slice(i->d, 17, 20) << 1 | slice(i->d, 23, 23);
 }
 
 #define R4 GR_get(get_reg4(inst))
@@ -1131,7 +1151,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// absf.s
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x0) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x8)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x0) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x8)) {
 		inst->id = V850_ABSF_S;
 		INSTR("absf.s");
 		OPERANDS("%s, %s", R2, R3);
@@ -1145,7 +1165,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// addf.s
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && get_reg1(inst)) && (get_reg3(inst) && OP(21, 26) == 0x23 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f) && (OP(21, 26) == 0x23 && OP(16, 20) == 0x0)) {
 		inst->id = V850_ADDF_S;
 		INSTR("addf.s");
 		OPERANDS("%s, %s, %s", R1, R2, R3);
@@ -1166,73 +1186,73 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// ceilf.duw
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x12) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x12) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
 		inst->id = V850_CEILF_DUW;
 		INSTR("ceilf.duw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// ceilf.dw
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
 		inst->id = V850_CEILF_DW;
 		INSTR("ceilf.dw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// ceilf.sl
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
 		inst->id = V850_CEILF_SL;
 		INSTR("ceilf.sl");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// ceilf.sul
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x12) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x12) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
 		inst->id = V850_CEILF_SUL;
 		INSTR("ceilf.sul");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// ceilf.suw
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x12) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x12) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
 		inst->id = V850_CEILF_SUW;
 		INSTR("ceilf.suw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// ceilf.sw
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
 		inst->id = V850_CEILF_SW;
 		INSTR("ceilf.sw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cmovf.d
-	if ((OP(05, 10) == 0x3f) && (OP(21, 26) == 0x20 && OP(20, 20) == 0x1 && OP(16, 16) == 0x0)) {
+	if ((OP(05, 10) == 0x3f) && (get_reg3(inst) && OP(21, 26) == 0x20 && OP(20, 20) == 0x1 && OP(16, 16) == 0x0)) {
 		inst->id = V850_CMOVF_D;
 		INSTR("cmovf.d");
-		OPERANDS("%d, %s, %s, %s", slice(inst->d, 17, 19), R2, R1, R3);
+		OPERANDS("%d, %s, %s, %s", slice(inst->d, 17, 19), R1, R2, R3);
 		return true;
 	}
 	// cmovf.s
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && get_reg1(inst)) && (get_reg3(inst) && OP(21, 26) == 0x20 && OP(20, 20) == 0x0 && OP(16, 16) == 0x0)) {
+	if ((OP(05, 10) == 0x3f) && (get_reg3(inst) && OP(21, 26) == 0x20 && OP(20, 20) == 0x0 && OP(16, 16) == 0x0)) {
 		inst->id = V850_CMOVF_S;
 		INSTR("cmovf.s");
-		OPERANDS("%d, %s, %s, %s", slice(inst->d, 17, 19), R2, R1, R3);
+		OPERANDS("%d, %s, %s, %s", slice(inst->d, 17, 19), R1, R2, R3);
 		return true;
 	}
 	// cmpf.d
 	if ((OP(05, 10) == 0x3f) && (OP(31, 31) == 0x0 && OP(21, 26) == 0x21 && OP(20, 20) == 0x1 && OP(16, 16) == 0x0)) {
 		inst->id = V850_CMPF_D;
 		INSTR("cmpf.d");
-		OPERANDS("%s, %s, %s, %d", conds[slice(inst->d, 27, 30)], R2, R1, slice(inst->d, 17, 19));
+		OPERANDS("%s, %s, %s, %d", float_conds[slice(inst->d, 27, 30)], R2, R1, slice(inst->d, 17, 19));
 		return true;
 	}
 	// cmpf.s
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && get_reg1(inst)) && (OP(31, 31) == 0x0 && OP(21, 26) == 0x21 && OP(20, 20) == 0x0 && OP(16, 16) == 0x0)) {
+	if ((OP(05, 10) == 0x3f) && (OP(31, 31) == 0x0 && OP(21, 26) == 0x21 && OP(20, 20) == 0x0 && OP(16, 16) == 0x0)) {
 		inst->id = V850_CMPF_S;
 		INSTR("cmpf.s");
-		OPERANDS("%s, %s, %s, %d", conds[slice(inst->d, 27, 30)], R2, R1, slice(inst->d, 17, 19));
+		OPERANDS("%s, %s, %s, %d", float_conds[slice(inst->d, 27, 30)], R2, R1, slice(inst->d, 17, 19));
 		return true;
 	}
 	// cvtf.dl
@@ -1243,7 +1263,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// cvtf.ds
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x3) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x12)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x3) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x12)) {
 		inst->id = V850_CVTF_DS;
 		INSTR("cvtf.ds");
 		OPERANDS("%s, %s", R2, R3);
@@ -1257,14 +1277,14 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// cvtf.duw
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x14) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x14) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
 		inst->id = V850_CVTF_DUW;
 		INSTR("cvtf.duw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.dw
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x4) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x4) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
 		inst->id = V850_CVTF_DW;
 		INSTR("cvtf.dw");
 		OPERANDS("%s, %s", R2, R3);
@@ -1278,42 +1298,42 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// cvtf.ls
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x2)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x2)) {
 		inst->id = V850_CVTF_LS;
 		INSTR("cvtf.ls");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.sd
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x12)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x12)) {
 		inst->id = V850_CVTF_SD;
 		INSTR("cvtf.sd");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.sl
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x4) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x4) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
 		inst->id = V850_CVTF_SL;
 		INSTR("cvtf.sl");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.sul
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x14) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x14) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
 		inst->id = V850_CVTF_SUL;
 		INSTR("cvtf.sul");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.suw
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x14) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x14) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
 		inst->id = V850_CVTF_SUW;
 		INSTR("cvtf.suw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.sw
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x4) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x4) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
 		inst->id = V850_CVTF_SW;
 		INSTR("cvtf.sw");
 		OPERANDS("%s, %s", R2, R3);
@@ -1327,35 +1347,35 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// cvtf.uls
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x11) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x2)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x11) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x2)) {
 		inst->id = V850_CVTF_ULS;
 		INSTR("cvtf.uls");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.uwd
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x10) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x12)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x10) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x12)) {
 		inst->id = V850_CVTF_UWD;
 		INSTR("cvtf.uwd");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.uws
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x10) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x2)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x10) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x2)) {
 		inst->id = V850_CVTF_UWS;
 		INSTR("cvtf.uws");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.wd
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x0) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x12)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x0) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x12)) {
 		inst->id = V850_CVTF_WD;
 		INSTR("cvtf.wd");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// cvtf.ws
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x0) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x2)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x0) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x2)) {
 		inst->id = V850_CVTF_WS;
 		INSTR("cvtf.ws");
 		OPERANDS("%s, %s", R2, R3);
@@ -1369,7 +1389,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// divf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(21, 26) == 0x23 && OP(16, 20) == 0xe)) {
+	if ((OP(05, 10) == 0x3f) && (OP(21, 26) == 0x23 && OP(16, 20) == 0xe)) {
 		inst->id = V850_DIVF_S;
 		INSTR("divf.s");
 		OPERANDS("%s, %s, %s", R1, R2, R3);
@@ -1390,49 +1410,49 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// floorf.duw
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x13) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x13) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
 		inst->id = V850_FLOORF_DUW;
 		INSTR("floorf.duw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// floorf.dw
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x3) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x3) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
 		inst->id = V850_FLOORF_DW;
 		INSTR("floorf.dw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// floorf.sl
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x3) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x3) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
 		inst->id = V850_FLOORF_SL;
 		INSTR("floorf.sl");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// floorf.sul
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x13) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x13) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
 		inst->id = V850_FLOORF_SUL;
 		INSTR("floorf.sul");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// floorf.suw
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x13) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x13) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
 		inst->id = V850_FLOORF_SUW;
 		INSTR("floorf.suw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// floorf.sw
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x3) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x3) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
 		inst->id = V850_FLOORF_SW;
 		INSTR("floorf.sw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// maddf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(24, 26) == 0x5 && OP(21, 22) == 0x0 && OP(16, 16) == 0x0 && get_reg4(inst))) {
+	if ((OP(05, 10) == 0x3f) && (OP(24, 26) == 0x5 && OP(21, 22) == 0x0 && OP(16, 16) == 0x0)) {
 		inst->id = V850_MADDF_S;
 		INSTR("maddf.s");
 		OPERANDS("%s, %s, %s, %s", R1, R2, R3, R4);
@@ -1446,7 +1466,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// maxf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(21, 26) == 0x23 && OP(16, 20) == 0x8)) {
+	if ((OP(05, 10) == 0x3f) && (OP(21, 26) == 0x23 && OP(16, 20) == 0x8)) {
 		inst->id = V850_MAXF_S;
 		INSTR("maxf.s");
 		OPERANDS("%s, %s, %s", R1, R2, R3);
@@ -1460,14 +1480,14 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// minf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(21, 26) == 0x23 && OP(16, 20) == 0xa)) {
+	if ((OP(05, 10) == 0x3f) && (OP(21, 26) == 0x23 && OP(16, 20) == 0xa)) {
 		inst->id = V850_MINF_S;
 		INSTR("minf.s");
 		OPERANDS("%s, %s, %s", R1, R2, R3);
 		return true;
 	}
 	// msubf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(24, 26) == 0x5 && OP(21, 22) == 0x1 && OP(16, 16) == 0x0 && get_reg4(inst))) {
+	if ((OP(05, 10) == 0x3f) && (OP(24, 26) == 0x5 && OP(21, 22) == 0x1 && OP(16, 16) == 0x0)) {
 		inst->id = V850_MSUBF_S;
 		INSTR("msubf.s");
 		OPERANDS("%s, %s, %s, %s", R1, R2, R3, R4);
@@ -1481,7 +1501,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// mulf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(21, 26) == 0x23 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f) && (OP(21, 26) == 0x23 && OP(16, 20) == 0x4)) {
 		inst->id = V850_MULF_S;
 		INSTR("mulf.s");
 		OPERANDS("%s, %s, %s", R1, R2, R3);
@@ -1495,21 +1515,21 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// negf.s
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x8)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x8)) {
 		inst->id = V850_NEGF_S;
 		INSTR("negf.s");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// nmaddf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(24, 26) == 0x5 && OP(21, 22) == 0x2 && OP(16, 16) == 0x0 && get_reg4(inst))) {
+	if ((OP(05, 10) == 0x3f) && (OP(24, 26) == 0x5 && OP(21, 22) == 0x2 && OP(16, 16) == 0x0)) {
 		inst->id = V850_NMADDF_S;
 		INSTR("nmaddf.s");
 		OPERANDS("%s, %s, %s, %s", R1, R2, R3, R4);
 		return true;
 	}
 	// nmsubf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(24, 26) == 0x5 && OP(21, 22) == 0x3 && OP(16, 16) == 0x0 && get_reg4(inst))) {
+	if ((OP(05, 10) == 0x3f) && (OP(24, 26) == 0x5 && OP(21, 22) == 0x3 && OP(16, 16) == 0x0)) {
 		inst->id = V850_NMSUBF_S;
 		INSTR("nmsubf.s");
 		OPERANDS("%s, %s, %s, %s", R1, R2, R3, R4);
@@ -1523,7 +1543,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// recipf.s
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0xe)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (OP(21, 26) == 0x22 && OP(16, 20) == 0xe)) {
 		inst->id = V850_RECIPF_S;
 		INSTR("recipf.s");
 		OPERANDS("%s, %s", R2, R3);
@@ -1537,7 +1557,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// rsqrtf.s
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0xe)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x2) && (OP(21, 26) == 0x22 && OP(16, 20) == 0xe)) {
 		inst->id = V850_RSQRTF_S;
 		INSTR("rsqrtf.s");
 		OPERANDS("%s, %s", R2, R3);
@@ -1551,7 +1571,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// sqrtf.s
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x0) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0xe)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x0) && (OP(21, 26) == 0x22 && OP(16, 20) == 0xe)) {
 		inst->id = V850_SQRTF_S;
 		INSTR("sqrtf.s");
 		OPERANDS("%s, %s", R2, R3);
@@ -1565,7 +1585,7 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// subf.s
-	if ((get_reg1(inst) && OP(05, 10) == 0x3f && get_reg2(inst)) && (get_reg3(inst) && OP(21, 26) == 0x23 && OP(16, 20) == 0x2)) {
+	if ((OP(05, 10) == 0x3f) && (OP(21, 26) == 0x23 && OP(16, 20) == 0x2)) {
 		inst->id = V850_SUBF_S;
 		INSTR("subf.s");
 		OPERANDS("%s, %s, %s", R1, R2, R3);
@@ -1593,42 +1613,42 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 		return true;
 	}
 	// trncf.duw
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x11) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x11) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
 		inst->id = V850_TRNCF_DUW;
 		INSTR("trncf.duw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// trncf.dw
-	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x10)) {
 		inst->id = V850_TRNCF_DW;
 		INSTR("trncf.dw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// trncf.sl
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
 		inst->id = V850_TRNCF_SL;
 		INSTR("trncf.sl");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// trncf.sul
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x11) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x11) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x4)) {
 		inst->id = V850_TRNCF_SUL;
 		INSTR("trncf.sul");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// trncf.suw
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x11) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x11) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
 		inst->id = V850_TRNCF_SUW;
 		INSTR("trncf.suw");
 		OPERANDS("%s, %s", R2, R3);
 		return true;
 	}
 	// trncf.sw
-	if ((get_reg2(inst) && OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (get_reg3(inst) && OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
+	if ((OP(05, 10) == 0x3f && OP(00, 04) == 0x1) && (OP(21, 26) == 0x22 && OP(16, 20) == 0x0)) {
 		inst->id = V850_TRNCF_SW;
 		INSTR("trncf.sw");
 		OPERANDS("%s, %s", R2, R3);
@@ -1637,57 +1657,45 @@ static bool v850_decode_formatUnk_float(V850_Inst *inst) {
 	return false;
 }
 
+typedef struct {
+	ut8 size; ///< decoders of longer instructions change it
+	bool (*decode)(V850_Inst *inst);
+} Decoder;
+
+static const Decoder decoders[] = {
+	{ 2, decode_formatI },
+	{ 2, decode_formatII },
+	{ 2, decode_formatIII },
+	{ 2, decode_formatIV },
+	{ 4, decode_formatV },
+	{ 4, decode_formatVI },
+	{ 4, decode_formatVII },
+	{ 4, decode_formatVIII },
+	{ 4, decode_formatIX },
+	{ 4, decode_formatX },
+	{ 4, decode_formatXI },
+	{ 4, decode_formatXII },
+	{ 4, decode_formatXIII },
+	{ 4, v850_decode_formatUnk_float },
+	{ 6, decode_formatXIV },
+};
+
 int v850_decode_command(const ut8 *bytes, int len, V850_Inst *inst) {
-	if (len < 2) {
-		return -1;
-	}
-	RzBuffer *b = rz_buf_new_with_pointers(bytes, len, false);
-	if (!b) {
-		return -1;
+	const ut64 addr = inst->addr;
+	ut64 d = 0;
+	for (int i = 0; i < RZ_MIN(8, len); ++i) {
+		d |= (ut64)bytes[i] << (i * 8);
 	}
 
-	for (int i = 0; i < RZ_MIN(8, len) / 2; ++i) {
-		ut16 tmp;
-		if (!rz_buf_read_le16(b, &tmp)) {
-			goto err;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(decoders); ++i) {
+		// A decoder which fails can leave values behind
+		memset(inst, 0, sizeof(*inst));
+		inst->addr = addr;
+		inst->d = d;
+		inst->byte_size = decoders[i].size;
+		if (decoders[i].decode(inst)) {
+			return inst->byte_size <= len ? inst->byte_size : -1;
 		}
-		inst->d |= (ut64)(tmp) << (i * 16);
 	}
-
-	inst->byte_size = 2;
-	if (decode_formatI(inst) ||
-		decode_formatII(inst) ||
-		decode_formatIII(inst) ||
-		decode_formatIV_1(inst) ||
-		decode_formatIV_2(inst)) {
-		goto ok;
-	}
-
-	inst->byte_size = 4;
-	if (decode_formatV(inst) ||
-		decode_formatVI(inst, b) ||
-		decode_formatVII(inst) ||
-		decode_formatVIII(inst) ||
-		decode_formatIX(inst) ||
-		decode_formatX(inst) ||
-		decode_formatXI(inst) ||
-		decode_formatXII(inst) ||
-		decode_formatXIII(inst, b) ||
-		v850_decode_formatUnk_float(inst)) {
-		goto ok;
-	}
-
-	inst->byte_size = 6;
-	if (decode_formatXIV(inst)) {
-		goto ok;
-	}
-	goto err;
-
-ok:
-	rz_buf_free(b);
-	return inst->byte_size;
-err:
-	inst->byte_size = -1;
-	rz_buf_free(b);
 	return -1;
 }

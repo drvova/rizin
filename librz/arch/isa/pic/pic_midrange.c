@@ -31,7 +31,7 @@ static const char *pic_midrange_regname(ut32 reg) {
 		"tmr1l",
 		"tmr1h",
 		"t1con",
-		"t1con",
+		"t1gcon",
 		"tmr2",
 		"pr2",
 		"t2con",
@@ -55,7 +55,7 @@ static const PicMidrangeOpAsmInfo pic_midrange_op_info[PIC_MIDRANGE_OPCODE_INVAL
 	{ "clrwdt", PIC_MIDRANGE_OP_ARGS_NONE },
 	{ "clrf", PIC_MIDRANGE_OP_ARGS_7F },
 	{ "clrw", PIC_MIDRANGE_OP_ARGS_NONE },
-	{ "tris", PIC_MIDRANGE_OP_ARGS_2F },
+	{ "tris", PIC_MIDRANGE_OP_ARGS_3F },
 	{ "movwf", PIC_MIDRANGE_OP_ARGS_7F },
 	{ "subwf", PIC_MIDRANGE_OP_ARGS_1D_7F },
 	{ "decf", PIC_MIDRANGE_OP_ARGS_1D_7F },
@@ -89,14 +89,14 @@ static const PicMidrangeOpAsmInfo pic_midrange_op_info[PIC_MIDRANGE_OPCODE_INVAL
 	{ "brw", PIC_MIDRANGE_OP_ARGS_NONE },
 	{ "moviw", PIC_MIDRANGE_OP_ARGS_1N_2M },
 	{ "movwi", PIC_MIDRANGE_OP_ARGS_1N_2M },
-	{ "movlb", PIC_MIDRANGE_OP_ARGS_4K },
+	{ "movlb", PIC_MIDRANGE_OP_ARGS_BANK },
 	{ "lslf", PIC_MIDRANGE_OP_ARGS_1D_7F },
 	{ "lsrf", PIC_MIDRANGE_OP_ARGS_1D_7F },
 	{ "asrf", PIC_MIDRANGE_OP_ARGS_1D_7F },
 	{ "subwfb", PIC_MIDRANGE_OP_ARGS_1D_7F },
 	{ "addwfc", PIC_MIDRANGE_OP_ARGS_1D_7F },
 	{ "addfsr", PIC_MIDRANGE_OP_ARGS_1N_6K },
-	{ "movlp", PIC_MIDRANGE_OP_ARGS_7F },
+	{ "movlp", PIC_MIDRANGE_OP_ARGS_7K },
 	{ "bra", PIC_MIDRANGE_OP_ARGS_9K },
 	{ "moviw", PIC_MIDRANGE_OP_ARGS_1N_6K },
 	{ "movwi", PIC_MIDRANGE_OP_ARGS_1N_6K }
@@ -119,7 +119,6 @@ PicMidrangeOpcode pic_midrange_get_opcode(ut16 instr) {
 	case 0x5: return PIC_MIDRANGE_OPCODE_BSF;
 	case 0x6: return PIC_MIDRANGE_OPCODE_BTFSC;
 	case 0x7: return PIC_MIDRANGE_OPCODE_BTFSS;
-	case 0xd: return PIC_MIDRANGE_OPCODE_RETLW;
 	}
 
 	switch (instr >> 9) { // 5 first MSB bits
@@ -147,11 +146,16 @@ PicMidrangeOpcode pic_midrange_get_opcode(ut16 instr) {
 	case 0x30: return PIC_MIDRANGE_OPCODE_MOVLW;
 	case 0x3c: return PIC_MIDRANGE_OPCODE_SUBLW;
 	case 0x3e: return PIC_MIDRANGE_OPCODE_ADDLW;
+	case 0x34: return PIC_MIDRANGE_OPCODE_RETLW;
 	case 0x35: return PIC_MIDRANGE_OPCODE_LSLF;
 	case 0x36: return PIC_MIDRANGE_OPCODE_LSRF;
 	case 0x37: return PIC_MIDRANGE_OPCODE_ASRF;
 	case 0x3b: return PIC_MIDRANGE_OPCODE_SUBWFB;
 	case 0x3d: return PIC_MIDRANGE_OPCODE_ADDWFC;
+	}
+
+	switch (instr >> 6) { // 8 first MSB bits
+	case 0x5: return PIC_MIDRANGE_OPCODE_MOVLB; // devices with 64 banks
 	}
 
 	switch (instr >> 7) { // 7 first MSB bits
@@ -173,10 +177,6 @@ PicMidrangeOpcode pic_midrange_get_opcode(ut16 instr) {
 	case 0x3: return PIC_MIDRANGE_OPCODE_MOVWI_1;
 	}
 
-	switch (instr >> 2) { // 12 first MSB bits
-	case 0x19: return PIC_MIDRANGE_OPCODE_TRIS;
-	}
-
 	switch (instr) {
 	case 0x0: return PIC_MIDRANGE_OPCODE_NOP;
 	case 0x1: return PIC_MIDRANGE_OPCODE_RESET;
@@ -187,6 +187,9 @@ PicMidrangeOpcode pic_midrange_get_opcode(ut16 instr) {
 	case 0x62: return PIC_MIDRANGE_OPCODE_OPTION;
 	case 0x63: return PIC_MIDRANGE_OPCODE_SLEEP;
 	case 0x64: return PIC_MIDRANGE_OPCODE_CLRWDT;
+	case 0x65:
+	case 0x66:
+	case 0x67: return PIC_MIDRANGE_OPCODE_TRIS;
 	}
 
 	return PIC_MIDRANGE_OPCODE_INVALID;
@@ -201,8 +204,8 @@ static void analysis_pic_midrange_extract_args(
 
 	switch (args) {
 	case PIC_MIDRANGE_OP_ARGS_NONE: return;
-	case PIC_MIDRANGE_OP_ARGS_2F:
-		args_val->f = instr & PIC_MIDRANGE_OP_ARGS_2F_MASK_F;
+	case PIC_MIDRANGE_OP_ARGS_3F:
+		args_val->f = instr & PIC_MIDRANGE_OP_ARGS_3F_MASK_F;
 		return;
 	case PIC_MIDRANGE_OP_ARGS_7F:
 		args_val->f = instr & PIC_MIDRANGE_OP_ARGS_7F_MASK_F;
@@ -222,8 +225,12 @@ static void analysis_pic_midrange_extract_args(
 		args_val->b = (instr & PIC_MIDRANGE_OP_ARGS_3B_7F_MASK_B) >> 7;
 		args_val->f = instr & PIC_MIDRANGE_OP_ARGS_3B_7F_MASK_F;
 		return;
-	case PIC_MIDRANGE_OP_ARGS_4K:
-		args_val->k = instr & PIC_MIDRANGE_OP_ARGS_4K_MASK_K;
+	case PIC_MIDRANGE_OP_ARGS_BANK:
+		// 00 0000 001k kkkk or 00 0001 01kk kkkk
+		args_val->k = instr & (instr & 0x100 ? PIC_MIDRANGE_OP_ARGS_6K_MASK_K : PIC_MIDRANGE_OP_ARGS_5K_MASK_K);
+		return;
+	case PIC_MIDRANGE_OP_ARGS_7K:
+		args_val->k = instr & PIC_MIDRANGE_OP_ARGS_7K_MASK_K;
 		return;
 	case PIC_MIDRANGE_OP_ARGS_8K:
 		args_val->k = instr & PIC_MIDRANGE_OP_ARGS_8K_MASK_K;
@@ -285,7 +292,10 @@ bool pic_midrange_decode_op(RZ_OUT RZ_NONNULL PicMidrangeOp *op, ut64 addr, RZ_N
 	switch (op_info->args) {
 	case PIC_MIDRANGE_OP_ARGS_NONE:
 		break;
-	case PIC_MIDRANGE_OP_ARGS_2F:
+	case PIC_MIDRANGE_OP_ARGS_3F:
+		// the number of a port, not of a register
+		rz_strf(op->operands, "0x%x", op->args.f);
+		break;
 	case PIC_MIDRANGE_OP_ARGS_7F:
 		if (F) {
 			rz_strf(op->operands, "%s", F);
@@ -314,7 +324,8 @@ bool pic_midrange_decode_op(RZ_OUT RZ_NONNULL PicMidrangeOp *op, ut64 addr, RZ_N
 			rz_strf(op->operands, "0x%x, %d", op->args.f, op->args.b);
 		}
 		break;
-	case PIC_MIDRANGE_OP_ARGS_4K:
+	case PIC_MIDRANGE_OP_ARGS_BANK:
+	case PIC_MIDRANGE_OP_ARGS_7K:
 	case PIC_MIDRANGE_OP_ARGS_8K:
 	case PIC_MIDRANGE_OP_ARGS_11K:
 		rz_strf(op->operands, "0x%x", (unsigned int)K);

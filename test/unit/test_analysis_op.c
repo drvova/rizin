@@ -3,6 +3,7 @@
 
 #include <rz_analysis.h>
 #include <rz_core.h>
+#include "asm_private.h"
 #include "minunit.h"
 #include "test_config.h"
 
@@ -868,6 +869,48 @@ static bool test_dalvik_long_names(void) {
 	mu_end;
 }
 
+static bool test_8051_disassemble_empty(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "8051"), "select 8051");
+	RzAsmOp op;
+	rz_asm_op_init(&op);
+	// The byte is not a part of the input.
+	const ut8 nop = 0x00;
+	mu_assert_eq(a->cur->disassemble(a, &op, &nop, 0), 0, "size without input");
+	mu_assert_streq(rz_strbuf_get(&op.buf_asm), "", "text without input");
+	rz_asm_op_fini(&op);
+	rz_asm_free(a);
+	mu_end;
+}
+
+static bool test_8051_assemble_register_names(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "8051"), "select 8051");
+	static const struct {
+		const char *source;
+		int size;
+	} tests[] = {
+		{ "inc r1", 1 },
+		{ "inc @r1", 1 },
+		{ "inc [r1]", 1 },
+		// Escape sequences are not a part of a name.
+		{ "inc r1\x1b[0m", 0 },
+		{ "inc @r1\x1b[0m", 0 },
+		{ "inc [r1]\x1b[0m", 0 },
+		{ "inc r11", 0 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzAsmOp op;
+		rz_asm_op_init(&op);
+		mu_assert_eq(a->cur->assemble(a, &op, tests[i].source), tests[i].size, tests[i].source);
+		rz_asm_op_fini(&op);
+	}
+	rz_asm_free(a);
+	mu_end;
+}
+
 static bool test_8051_short_buffer_bounds(void) {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	mu_assert_notnull(analysis, "analysis");
@@ -1174,6 +1217,24 @@ static bool test_analysis_op_data_bounds(void) {
 	mu_end;
 }
 
+bool test_gb_cb_memory_operand() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	SWITCH_TO_ARCH_BITS("gb", 16);
+	// rlc [hl], rrc [hl], rl [hl], ..., set 7, [hl]
+	for (ut32 second = 0x06; second < 0x100; second += 8) {
+		RzAnalysisOp op;
+		rz_analysis_op_init(&op);
+		const ut8 code[] = { 0xcb, second };
+		mu_assert_eq(rz_analysis_op(analysis, &op, 0, code, sizeof(code), RZ_ANALYSIS_OP_MASK_VAL), 2, "size");
+		mu_assert_notnull(op.dst, "destination");
+		mu_assert_streq(op.dst->reg->name, "hl", "register of the destination");
+		mu_assert_eq(op.dst->memref, 1, "the destination is in memory");
+		rz_analysis_op_fini(&op);
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_op_hexstr_len);
 	mu_run_test(test_analysis_op_mem_access_width);
@@ -1190,6 +1251,8 @@ int all_tests() {
 	mu_run_test(test_dalvik_switch_blocks);
 	mu_run_test(test_dalvik_short_buffer_bounds);
 	mu_run_test(test_dalvik_long_names);
+	mu_run_test(test_8051_disassemble_empty);
+	mu_run_test(test_8051_assemble_register_names);
 	mu_run_test(test_8051_short_buffer_bounds);
 	mu_run_test(test_rz_analysis_op_val);
 	mu_run_test(test_alpha_branch_values);
@@ -1202,6 +1265,7 @@ int all_tests() {
 	mu_run_test(test_counted_refline_range);
 	mu_run_test(test_wasm_op_input_size);
 	mu_run_test(test_avr_op_input_size);
+	mu_run_test(test_gb_cb_memory_operand);
 	mu_run_test(test_rz_core_print_disasm_resolve_aav_symbols);
 	mu_run_test(test_rz_core_il_print_rzil);
 	return tests_passed != tests_run;

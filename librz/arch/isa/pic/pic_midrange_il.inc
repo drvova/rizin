@@ -4,8 +4,25 @@
 
 #include <rz_il/rz_il_opbuilder_begin.h>
 #include "analysis_private.h"
+#include "pic_baseline.h"
 #include "pic_midrange.h"
 #include "pic_il.inc"
+
+/**
+ * \file
+ * RzIL of the mid-range and the baseline instructions.
+ *
+ * The data memory with the special function registers is the memory 0. The
+ * registers up to INTCON and the common RAM are the same in all banks, so they
+ * are always accessed in bank 0. `_bank` mirrors the BSR.
+ *
+ * The baseline has an FSR of 8 bits, and neither BSR, WREG nor PCLATH are mapped
+ * to memory: W is the register `wreg`, the upper bits of the FSR select the bank
+ * and the page of the program memory is in the STATUS register. Only few devices
+ * have a BSR, `_bank` is 0 on the others.
+ *
+ * The program counter counts instructions, which have two bytes here.
+ */
 
 enum {
 	INDF0,
@@ -22,347 +39,444 @@ enum {
 	INTCON,
 } GPRs;
 
-static const ut16 OPTION_REG = 1;
-
 enum {
-	RBIF,
-	INTF,
-	T0IF,
-	BEIF,
-	INTE,
-	T0IE,
-	PEIE,
-	GIE
-} INTCON_Register;
+	COMMON_RAM = 0x70, ///< First register of the common RAM of the mid-range devices
+	OPTION_REG = 0x95,
+	TOSL = 0xfee,
+	TOSH = 0xfef,
+	BASELINE_BANKED = 0x10 ///< First register which has banks on the baseline devices
+};
 
 enum {
 	C,
 	DC,
 	Z,
 	PD,
-	TO,
-	RP0,
-	RP1,
-	IRP
-} STAUTS_Register;
+	TO
+} STATUS_Register;
 
-static const ut16 STKPTR = 0xfed;
-static const ut16 TOSL = 0xfee;
-static const ut16 TOSH = 0xfef;
+#define STATUS_FLAGS     ((1 << C) | (1 << DC) | (1 << Z))
+#define STATUS_READ_ONLY ((1 << PD) | (1 << TO))
+#define INTCON_GIE       (1 << 7)
 
 typedef struct pic_midrange_il_context_t {
-	RzAnalysis *analysis;
-	RzAnalysisOp *op;
 	const PicMidrangeOp *x;
 } PicMidrangeILContext;
 
-static RzILOpPure *register_i(ut16 i);
-static RzILOpEffect *set_register_i(ut16 i, RzILOpPure *x);
-
-#define K   (ctx->x->args.k)
-#define D   (ctx->x->args.d)
-#define F   (ctx->x->args.f)
-#define B   (ctx->x->args.b)
-#define N   (ctx->x->args.n)
-#define PC  (ctx->x->addr)
-#define VPC (U16(PC))
-
-static RzILOpPure *val_fsrn(ut8 n) {
-	rz_return_val_if_fail(n <= 1, NULL);
-	return APPEND(register_i(2 * n + FSR0L + 1), register_i(2 * n + FSR0L));
-}
-static RzILOpEffect *set_fsrn(ut8 n, RzILOpPure *x) {
-	rz_return_val_if_fail(n <= 1, NULL);
-	return SEQ3(
-		SETL("__x", x),
-		set_register_i(2 * n + FSR0L + 1, UNSIGNED(8, SHIFTR0(VARL("__x"), U8(8)))),
-		set_register_i(2 * n + FSR0L, UNSIGNED(8, VARL("__x"))));
-}
-
-static RzILOpPure *val_bank() {
-	return VARG("_bank");
-}
-static RzILOpEffect *set_bank() {
-	return SETG("_bank", LOGAND(register_i(BSR), U8(0x1f)));
-}
-
-static RzILOpPure *register_i(ut16 i) {
-	rz_warn_if_fail(i < 0x80);
-	if (i == INDF0 || i == INDF1) {
-		return LOAD(val_fsrn(i - INDF0));
-	}
-
-	return LOAD(ADD(U16(i), UNSIGNED(16, MUL(val_bank(), U8(0x80)))));
-}
-static RzILOpEffect *set_register_i(ut16 i, RzILOpPure *x) {
-	rz_warn_if_fail(i < 0x80);
-	if (i == INDF0 || i == INDF1) {
-		return STORE(val_fsrn(i - INDF0), x);
-	}
-
-	RzILOpEffect *eff = STORE(ADD(U16(i), UNSIGNED(16, MUL(val_bank(), U8(0x80)))), x);
-	if (i == BSR) {
-		return SEQ2(eff, set_bank());
-	}
-	return eff;
-}
-#define VARGi(i)       register_i(i)
-#define SETGi(i, x)    set_register_i(i, x)
-#define VARGb(i, b)    bit_get(register_i(i), b)
-#define SETGb(i, b, x) set_register_i(i, bit_set1(register_i(i), b, x))
-
-#define VRW      register_i(WREG)
-#define SET_W(x) set_register_i(WREG, x)
-#define VRF      register_i(F)
-#define SET_F(x) set_register_i(F, x)
-
-#define VTOS       APPEND(LOAD(U16(TOSH)), LOAD(U16(TOSL)))
-#define SET_TOS(x) SEQ3(SETL("__tos", x), \
-	STORE(U16(TOSH), UNSIGNED(8, SHIFTR0(VARL("__tos"), U8(8)))), \
-	STORE(U16(TOSL), UNSIGNED(8, VARL("__tos"))))
-
-static RzILOpPure *register_WF(PicMidrangeILContext *ctx) {
-	rz_warn_if_fail(F < 0x80);
-	return D ? VRW : VRF;
-}
-static RzILOpEffect *set_register_WF(PicMidrangeILContext *ctx, RzILOpPure *x) {
-	rz_warn_if_fail(F < 0x80);
-	return D ? SET_F(x) : SET_W(x);
-}
-#define VRWF      register_WF(ctx)
-#define SET_WF(x) (set_register_WF(ctx, x))
-
-typedef RzILOpEffect *(*pic_midrange_il_handler)(PicMidrangeILContext *, ut16);
-
-RzILOpEffect *set_z(PicMidrangeILContext *ctx, RzILOpPure *x) {
-	return SETGb(STATUS, Z, IS_ZERO(x));
-}
-
-#define SETZ(x) set_z(ctx, x)
-
-// HELPER DEFINES & TYPEDEFS
+typedef RzILOpEffect *(*pic_midrange_il_handler)(RZ_NONNULL const PicMidrangeILContext *);
 
 #define IL_LIFTER(op)      pic_midrange_##op##_il_lifter
 #define IL_LIFTER_IMPL(op) static RzILOpEffect *pic_midrange_##op##_il_lifter( \
-	RZ_NONNULL PicMidrangeILContext *ctx, ut16 instr)
+	RZ_NONNULL const PicMidrangeILContext *ctx)
 
-#define INS_LEN 2
+#define K        (ctx->x->args.k)
+#define D        (ctx->x->args.d)
+#define F        (ctx->x->args.f)
+#define B        (ctx->x->args.b)
+#define N        (ctx->x->args.n)
+#define NEXT_PC  (ctx->x->addr + 2)
+#define SKIP_PC  (ctx->x->addr + 4)
+#define BASELINE (ctx->x->baseline)
+#define RES      VARL("_res")
 
-/**
- * Handle C, DC & Z flags for the previous operation.
- * To be used after an arithmetic operation.
- * Order of operands must be preserved for subtraction
- * operations, i.e `add = false`
- *
- * \param x First operand
- * \param y Second operand
- * \param res Result of last performed operation that affected the flag.
- * \param add Was this an add operation?
- *
- * \return \c RzILOpEffect containing set of steps to set status flags.
- * */
-RzILOpEffect *pic_midrange_il_set_arithmetic_flags(PicMidrangeILContext *ctx,
-	RZ_BORROW RzILOpPure *x, RZ_BORROW RzILOpPure *y, RZ_BORROW RzILOpPure *res, bool add) {
-	// get carry flag
-	RzILOpBool *cf = NULL;
-	RzILOpBool *dcf = NULL;
-	if (add) {
-		cf = CHECK_CARRY(VARL("status_x"), VARL("status_y"), VARL("status_res"));
-		dcf = CHECK_DIGIT_CARRY(VARL("status_x"), VARL("status_y"), VARL("status_res"));
-	} else { // sub
-		cf = CHECK_CARRY(VARL("status_x"), NEG(VARL("status_y")), VARL("status_res"));
-		dcf = CHECK_DIGIT_CARRY(VARL("status_x"), NEG(VARL("status_y")), VARL("status_res"));
-	}
-
-	// get zero flag
-	RzILOpBool *zf = IS_ZERO(VARL("status_res"));
-
-	return SEQ8(
-		SETL("status_x", x),
-		SETL("status_y", y),
-		SETL("status_res", res),
-		SETL("_c", cf),
-		SETL("_dc", dcf),
-		SETL("_z", zf),
-		SETL("_status", register_i(STATUS)),
-		SETGi(STATUS,
-			bit_set1(
-				bit_set1(
-					bit_set1(VARL("_status"), C, VARL("_c")),
-					DC,
-					VARL("_dc")),
-				Z, VARL("_z"))));
+static RzILOpPure *core_register(ut16 i) {
+	return LOAD(U16(i));
 }
 
-#define SET_STATUS_ADD(ctx, x, y, r) pic_midrange_il_set_arithmetic_flags(ctx, x, y, r, true)
-#define SET_STATUS_SUB(ctx, x, y, r) pic_midrange_il_set_arithmetic_flags(ctx, x, y, r, false)
+static RzILOpPure *fsr_value(const PicMidrangeILContext *ctx, ut8 n) {
+	if (BASELINE) {
+		// the first registers of each bank are those of bank 0
+		return UNSIGNED(16, ITE(NON_ZERO(LOGAND(core_register(FSR0L), U8(BASELINE_BANKED))), LOGAND(core_register(FSR0L), U8(0x7f)), LOGAND(core_register(FSR0L), U8(0x0f))));
+	}
+	return APPEND(core_register(2 * n + FSR0H), core_register(2 * n + FSR0L));
+}
+
+static RzILOpEffect *set_fsr(ut8 n, RzILOpPure *x) {
+	return SEQ3(
+		SETL("_fsr", x),
+		STORE(U16(2 * n + FSR0H), UNSIGNED(8, SHIFTR0(VARL("_fsr"), U8(8)))),
+		STORE(U16(2 * n + FSR0L), UNSIGNED(8, VARL("_fsr"))));
+}
+
+static RzILOpPure *register_address(const PicMidrangeILContext *ctx, ut16 i) {
+	if (i == INDF0 || (i == INDF1 && !BASELINE)) {
+		return fsr_value(ctx, i);
+	}
+	if (BASELINE) {
+		if (i < BASELINE_BANKED) {
+			return U16(i);
+		}
+		RzILOpPure *bank = LOGOR(LOGAND(core_register(FSR0L), U8(0x60)), SHIFTL0(VARG("_bank"), U8(5)));
+		return ADD(U16(i), UNSIGNED(16, bank));
+	}
+	if (i <= INTCON || i >= COMMON_RAM) {
+		return U16(i);
+	}
+	return ADD(U16(i), MUL(UNSIGNED(16, VARG("_bank")), U16(0x80)));
+}
+
+static RzILOpPure *register_i(const PicMidrangeILContext *ctx, ut16 i) {
+	if (i == PCL) {
+		return U8(NEXT_PC >> 1);
+	}
+	return LOAD(register_address(ctx, i));
+}
+
+/** \brief Jump to an instruction, \p x is the number of the instruction with 16 bits. */
+static RzILOpEffect *jump_to(RzILOpPure *x) {
+	return JMP(SHIFTL0(x, U8(1)));
+}
+
+/** \brief The bits of the program counter above \p mask, for a call or a jump. */
+static RzILOpPure *program_page(const PicMidrangeILContext *ctx, ut8 mask) {
+	if (BASELINE) {
+		return SHIFTL0(UNSIGNED(16, LOGAND(core_register(STATUS), U8(0x60))), U8(4));
+	}
+	return SHIFTL0(UNSIGNED(16, LOGAND(core_register(PCLATH), U8(mask))), U8(8));
+}
 
 /**
- * NOP
- * Operation: No Operation.
- * Operands: NONE
- * Status affected : NONE
- * */
+ * \brief Write a register
+ * \param x value which must not read the register again after a jump
+ * \param affects_flags whether the instruction affects flags. It does not write those of the
+ * STATUS register then, if that is its destination.
+ *
+ * It is a jump for the register PCL, so nothing may follow.
+ */
+static RzILOpEffect *set_register_i(const PicMidrangeILContext *ctx, ut16 i, RzILOpPure *x, bool affects_flags) {
+	switch (i) {
+	case PCL:
+		return jump_to(LOGOR(program_page(ctx, 0x7f), UNSIGNED(16, x)));
+	case STATUS: {
+		ut8 keep = STATUS_READ_ONLY | (affects_flags ? STATUS_FLAGS : 0);
+		return STORE(U16(STATUS), LOGOR(LOGAND(x, U8((ut8)~keep)), LOGAND(core_register(STATUS), U8(keep))));
+	}
+	case BSR:
+		if (!BASELINE) {
+			return SEQ2(
+				STORE(U16(BSR), x),
+				SETG("_bank", LOGAND(core_register(BSR), U8(0x3f))));
+		}
+		break;
+	default:
+		break;
+	}
+	return STORE(register_address(ctx, i), x);
+}
+
+static RzILOpPure *w_value(const PicMidrangeILContext *ctx) {
+	return BASELINE ? VARG("wreg") : core_register(WREG);
+}
+
+static RzILOpEffect *set_w(const PicMidrangeILContext *ctx, RzILOpPure *x) {
+	return BASELINE ? SETG("wreg", x) : STORE(U16(WREG), x);
+}
+
+#define VRW          w_value(ctx)
+#define SET_W(x)     set_w(ctx, x)
+#define VRF          register_i(ctx, F)
+#define SET_F(x)     set_register_i(ctx, F, x, false)
+#define VCARRY       BOOL_TO_BV(pic_il_bit(core_register(STATUS), C), 16)
+#define VTOS         APPEND(LOAD(U16(TOSH)), LOAD(U16(TOSL)))
+#define PUSH_NEXT_PC SEQ2( \
+	STORE(U16(TOSH), U8(NEXT_PC >> 8)), \
+	STORE(U16(TOSL), U8(NEXT_PC)))
+
+/**
+ * \brief Set the flags in \p mask of the STATUS register
+ *
+ * Z depends on the local variable `_res`, the others are the local variables
+ * `_c` and `_dc`.
+ */
+static RzILOpEffect *set_flags(ut8 mask) {
+	RzILOpPure *status = LOGAND(core_register(STATUS), U8((ut8)~mask));
+	if (mask & (1 << C)) {
+		status = LOGOR(status, pic_il_flag(VARL("_c"), C));
+	}
+	if (mask & (1 << DC)) {
+		status = LOGOR(status, pic_il_flag(VARL("_dc"), DC));
+	}
+	if (mask & (1 << Z)) {
+		status = LOGOR(status, pic_il_flag(IS_ZERO(RES), Z));
+	}
+	return STORE(U16(STATUS), status);
+}
+
+/** \brief Write `_res` to W or to the register `f`, and set the flags in \p mask. */
+static RzILOpEffect *set_dest(const PicMidrangeILContext *ctx, ut8 mask) {
+	RzILOpEffect *write = D ? set_register_i(ctx, F, RES, mask != 0) : SET_W(RES);
+	if (!mask) {
+		return write;
+	}
+	if (D && F == PCL) {
+		return SEQ2(set_flags(mask), write);
+	}
+	return SEQ2(write, set_flags(mask));
+}
+
+static RzILOpEffect *arithmetic(const PicMidrangeILContext *ctx, RzILOpPure *a, RzILOpPure *b, RzILOpPure *carry) {
+	return SEQ2(
+		pic_il_add(a, b, carry),
+		set_dest(ctx, STATUS_FLAGS));
+}
+
+static RzILOpEffect *arithmetic_w(const PicMidrangeILContext *ctx, RzILOpPure *a, RzILOpPure *b, RzILOpPure *carry) {
+	return SEQ3(
+		pic_il_add(a, b, carry),
+		SET_W(RES),
+		set_flags(STATUS_FLAGS));
+}
+
+static RzILOpEffect *logic(const PicMidrangeILContext *ctx, RzILOpPure *x) {
+	return SEQ2(
+		SETL("_res", x),
+		set_dest(ctx, 1 << Z));
+}
+
+static RzILOpEffect *logic_w(const PicMidrangeILContext *ctx, RzILOpPure *x) {
+	return SEQ3(
+		SETL("_res", x),
+		SET_W(RES),
+		set_flags(1 << Z));
+}
+
+static RzILOpEffect *skip_if(const PicMidrangeILContext *ctx, RzILOpBool *condition) {
+	return BRANCH(condition, JMP(U16(SKIP_PC)), NOP());
+}
+
+static RzILOpEffect *skip_if_zero(const PicMidrangeILContext *ctx, RzILOpPure *x) {
+	if (D && F == PCL) {
+		return SET_F(x);
+	}
+	return SEQ3(
+		SETL("_res", x),
+		set_dest(ctx, 0),
+		skip_if(ctx, IS_ZERO(RES)));
+}
+
+/** \brief Shift or rotate the register `f`, \p carry is the bit which gets lost. */
+static RzILOpEffect *shift(const PicMidrangeILContext *ctx, RzILOpBool *carry, RzILOpPure *x, ut8 mask) {
+	return SEQ4(
+		SETL("_f", VRF),
+		SETL("_c", carry),
+		SETL("_res", x),
+		set_dest(ctx, mask));
+}
+
+#define VF       VARL("_f")
+#define VCARRY8  BOOL_TO_BV(pic_il_bit(core_register(STATUS), C), 8)
+#define NOT_VRW  LOGNOT(VRW)
+#define NO_CARRY U16(0)
+#define BORROW_0 U16(1)
+
 IL_LIFTER_IMPL(NOP) {
 	return NOP();
 }
 
-/**
- * ADDLW.
- * Operation: Add Literal To wreg
- * Operands: Literal (k)
- * Status affected : C, DC, Z
- * */
 IL_LIFTER_IMPL(ADDLW) {
-	return SEQ4(
-		SETL("_w", VRW),
-		SETL("_res", ADD(VARL("_w"), U8(K))),
-		SET_W(VARL("_res")),
-		SET_STATUS_ADD(ctx, VARL("_w"), U8(K), VARL("_res")));
+	return arithmetic_w(ctx, VRW, U8(K), NO_CARRY);
 }
 
-/**
- * ADDWF
- * Operation: Add freg to wreg.
- * Operands: f, d
- * Status affected : C, DC, Z
- * */
+IL_LIFTER_IMPL(SUBLW) {
+	return arithmetic_w(ctx, U8(K), NOT_VRW, BORROW_0);
+}
+
 IL_LIFTER_IMPL(ADDWF) {
-	return SEQ5(
-		SETL("_w", VRW),
-		SETL("_f", VRF),
-		SETL("_res", ADD(VARL("_w"), VARL("_f"))),
-		SET_WF(VARL("_res")),
-		SET_STATUS_ADD(ctx, VARL("_w"), VARL("_f"), VARL("_res")));
+	return arithmetic(ctx, VRF, VRW, NO_CARRY);
+}
+
+IL_LIFTER_IMPL(ADDWFC) {
+	return arithmetic(ctx, VRF, VRW, VCARRY);
+}
+
+IL_LIFTER_IMPL(SUBWF) {
+	return arithmetic(ctx, VRF, NOT_VRW, BORROW_0);
+}
+
+IL_LIFTER_IMPL(SUBWFB) {
+	return arithmetic(ctx, VRF, NOT_VRW, VCARRY);
 }
 
 IL_LIFTER_IMPL(ANDLW) {
-	return SEQ2(
-		SET_W(LOGAND(VRW, U8(K))),
-		SETZ(VRW));
+	return logic_w(ctx, LOGAND(VRW, U8(K)));
 }
 
-/**
- * ANDWF
- * Operation: Take logical AND of freg and wreg.
- * Operands: f, d
- * Status affected : Z
- * */
+IL_LIFTER_IMPL(IORLW) {
+	return logic_w(ctx, LOGOR(VRW, U8(K)));
+}
+
+IL_LIFTER_IMPL(XORLW) {
+	return logic_w(ctx, LOGXOR(VRW, U8(K)));
+}
+
 IL_LIFTER_IMPL(ANDWF) {
-	return SEQ2(
-		SET_WF(LOGAND(VRW, VRF)),
-		SETZ(VRWF));
+	return logic(ctx, LOGAND(VRW, VRF));
 }
 
-IL_LIFTER_IMPL(BCF) {
-	return SET_F(bit_set(VRF, B, 0));
+IL_LIFTER_IMPL(IORWF) {
+	return logic(ctx, LOGOR(VRW, VRF));
 }
 
-IL_LIFTER_IMPL(BSF) {
-	return SET_F(bit_set(VRF, B, 1));
+IL_LIFTER_IMPL(XORWF) {
+	return logic(ctx, LOGXOR(VRW, VRF));
 }
 
-IL_LIFTER_IMPL(BTFSC) {
-	return BRANCH(bit_get(VRF, B), NOP(), JMP(U16(PC + INS_LEN * 2)));
+IL_LIFTER_IMPL(COMF) {
+	return logic(ctx, LOGNOT(VRF));
 }
 
-IL_LIFTER_IMPL(BTFSS) {
-	return BRANCH(bit_get(VRF, B), JMP(U16(PC + INS_LEN * 2)), NOP());
+IL_LIFTER_IMPL(DECF) {
+	return logic(ctx, SUB(VRF, U8(1)));
 }
 
-IL_LIFTER_IMPL(CALL) {
-	return SEQ2(
-		SET_TOS(U16(PC + INS_LEN)),
-		JMP(LOGOR(U16(K), SHIFTL0(UNSIGNED(16, pure_slice(register_i(PCLATH), 3, 4)), U16(11)))));
+IL_LIFTER_IMPL(INCF) {
+	return logic(ctx, ADD(VRF, U8(1)));
+}
+
+IL_LIFTER_IMPL(MOVF) {
+	return logic(ctx, VRF);
 }
 
 IL_LIFTER_IMPL(CLRF) {
-	return SEQ2(
-		SET_F(U8(0)),
-		SETGb(STATUS, Z, IL_TRUE));
+	RzILOpEffect *write = set_register_i(ctx, F, U8(0), true);
+	RzILOpEffect *flag = STORE(U16(STATUS), pic_il_bit_set(core_register(STATUS), Z, true));
+	return F == PCL ? SEQ2(flag, write) : SEQ2(write, flag);
 }
 
 IL_LIFTER_IMPL(CLRW) {
 	return SEQ2(
 		SET_W(U8(0)),
-		SETGb(STATUS, Z, IL_TRUE));
+		STORE(U16(STATUS), pic_il_bit_set(core_register(STATUS), Z, true)));
 }
 
-IL_LIFTER_IMPL(CLRWDT) {
-	return NOP();
+IL_LIFTER_IMPL(BCF) {
+	return SET_F(pic_il_bit_set(VRF, B, false));
 }
 
-IL_LIFTER_IMPL(COMF) {
-	return SEQ2(
-		SET_WF(NEG(VRF)),
-		SETGb(STATUS, Z, IS_ZERO(VRWF)));
+IL_LIFTER_IMPL(BSF) {
+	return SET_F(pic_il_bit_set(VRF, B, true));
 }
 
-IL_LIFTER_IMPL(DECF) {
-	return SEQ2(
-		SET_WF(SUB(VRF, U8(1))),
-		SETGb(STATUS, Z, IS_ZERO(VRWF)));
+IL_LIFTER_IMPL(BTFSC) {
+	return skip_if(ctx, INV(pic_il_bit(VRF, B)));
+}
+
+IL_LIFTER_IMPL(BTFSS) {
+	return skip_if(ctx, pic_il_bit(VRF, B));
 }
 
 IL_LIFTER_IMPL(DECFSZ) {
-	return SEQ2(
-		SET_WF(SUB(VRF, U8(1))),
-		BRANCH(IS_ZERO(VRWF),
-			JMP(U16(PC + INS_LEN * 2)),
-			NOP()));
-}
-
-IL_LIFTER_IMPL(GOTO) {
-	return JMP(LOGOR(U16(K), SHIFTL0(UNSIGNED(16, pure_slice(register_i(PCLATH), 3, 5)), U16(11))));
-}
-
-IL_LIFTER_IMPL(INCF) {
-	return SEQ2(
-		SET_WF(ADD(VRF, U8(1))),
-		SETGb(STATUS, Z, IS_ZERO(VRWF)));
+	return skip_if_zero(ctx, SUB(VRF, U8(1)));
 }
 
 IL_LIFTER_IMPL(INCFSZ) {
-	return SEQ2(
-		SET_WF(ADD(VRF, U8(1))),
-		BRANCH(IS_ZERO(VRWF),
-			JMP(U16(PC + INS_LEN * 2)),
-			NOP()));
+	return skip_if_zero(ctx, ADD(VRF, U8(1)));
 }
 
-IL_LIFTER_IMPL(IORLW) {
-	return SEQ2(
-		SET_W(LOGOR(VRW, U8(K))),
-		SETGb(STATUS, Z, IS_ZERO(VRW)));
+IL_LIFTER_IMPL(RLF) {
+	return shift(ctx, MSB(VF), LOGOR(SHIFTL0(VF, U8(1)), VCARRY8), 1 << C);
 }
 
-IL_LIFTER_IMPL(IORWF) {
-	return SEQ2(
-		SET_WF(LOGOR(VRW, VRF)),
-		SETGb(STATUS, Z, IS_ZERO(VRWF)));
+IL_LIFTER_IMPL(RRF) {
+	return shift(ctx, LSB(VF), LOGOR(SHIFTR0(VF, U8(1)), SHIFTL0(VCARRY8, U8(7))), 1 << C);
+}
+
+IL_LIFTER_IMPL(LSLF) {
+	return shift(ctx, MSB(VF), SHIFTL0(VF, U8(1)), (1 << C) | (1 << Z));
+}
+
+IL_LIFTER_IMPL(LSRF) {
+	return shift(ctx, LSB(VF), SHIFTR0(VF, U8(1)), (1 << C) | (1 << Z));
+}
+
+IL_LIFTER_IMPL(ASRF) {
+	return shift(ctx, LSB(VF), SHIFTRA(VF, U8(1)), (1 << C) | (1 << Z));
+}
+
+IL_LIFTER_IMPL(SWAPF) {
+	return SEQ3(
+		SETL("_f", VRF),
+		SETL("_res", LOGOR(SHIFTL0(VF, U8(4)), SHIFTR0(VF, U8(4)))),
+		set_dest(ctx, 0));
 }
 
 IL_LIFTER_IMPL(MOVLW) {
 	return SET_W(U8(K));
 }
 
-IL_LIFTER_IMPL(MOVF) {
-	return SEQ2(SET_WF(VRF),
-		SETGb(STATUS, Z, IS_ZERO(VRWF)));
-}
-
 IL_LIFTER_IMPL(MOVWF) {
 	return SET_F(VRW);
 }
 
+IL_LIFTER_IMPL(MOVLB) {
+	if (BASELINE) {
+		return SETG("_bank", U8(K));
+	}
+	return set_register_i(ctx, BSR, U8(K), false);
+}
+
+IL_LIFTER_IMPL(MOVLP) {
+	return STORE(U16(PCLATH), U8(K));
+}
+
 IL_LIFTER_IMPL(OPTION) {
-	return SETGi(OPTION_REG, VRW);
+	// write-only and not mapped to memory on the baseline
+	return BASELINE ? NOP() : STORE(U16(OPTION_REG), VRW);
+}
+
+IL_LIFTER_IMPL(TRIS) {
+	// the TRIS registers are not mapped to one place on all devices, `tris` is the last written one
+	return SETG("tris", VRW);
+}
+
+static RzILOpEffect *set_power_bits(bool power_down) {
+	RzILOpPure *status = pic_il_bit_set(core_register(STATUS), TO, true);
+	return STORE(U16(STATUS), pic_il_bit_set(status, PD, power_down));
+}
+
+IL_LIFTER_IMPL(CLRWDT) {
+	return set_power_bits(true);
+}
+
+IL_LIFTER_IMPL(SLEEP) {
+	return set_power_bits(false);
+}
+
+IL_LIFTER_IMPL(CALL) {
+	return SEQ2(
+		PUSH_NEXT_PC,
+		jump_to(LOGOR(program_page(ctx, 0x78), U16(K))));
+}
+
+IL_LIFTER_IMPL(CALLW) {
+	return SEQ2(
+		PUSH_NEXT_PC,
+		jump_to(LOGOR(program_page(ctx, 0x7f), UNSIGNED(16, VRW))));
+}
+
+IL_LIFTER_IMPL(GOTO) {
+	return jump_to(LOGOR(program_page(ctx, 0x78), U16(K)));
+}
+
+IL_LIFTER_IMPL(BRA) {
+	return JMP(U16(NEXT_PC + 2 * K));
+}
+
+IL_LIFTER_IMPL(BRW) {
+	return JMP(ADD(U16(NEXT_PC), SHIFTL0(UNSIGNED(16, VRW), U8(1))));
+}
+
+IL_LIFTER_IMPL(RETURN) {
+	return JMP(VTOS);
 }
 
 IL_LIFTER_IMPL(RETFIE) {
+	if (BASELINE) {
+		return JMP(VTOS);
+	}
 	return SEQ2(
-		SET_TOS(VPC),
-		SETGb(INTCON, GIE, IL_TRUE));
+		STORE(U16(INTCON), LOGOR(core_register(INTCON), U8(INTCON_GIE))),
+		JMP(VTOS));
 }
 
 IL_LIFTER_IMPL(RETLW) {
@@ -371,171 +485,45 @@ IL_LIFTER_IMPL(RETLW) {
 		JMP(VTOS));
 }
 
-IL_LIFTER_IMPL(RETURN) {
-	return JMP(VTOS);
-}
-
-IL_LIFTER_IMPL(RLF) {
-	return SEQ3(
-		SETL("_c", LOGAND(SHIFTR0(VRF, U8(7)), U8(1))),
-		SET_WF(LOGOR(SHIFTL0(VRF, U8(1)), VARL("_c"))),
-		SETGb(STATUS, C, NON_ZERO(VARL("_c"))));
-}
-
-IL_LIFTER_IMPL(RRF) {
-	return SEQ3(
-		SETL("_c", LOGAND(VRF, U8(1))),
-		SET_WF(LOGOR(SHIFTR0(VRF, U8(1)), SHIFTL0(VARL("_c"), U8(7)))),
-		SETGb(STATUS, C, NON_ZERO(VARL("_c"))));
-}
-
-IL_LIFTER_IMPL(SLEEP) {
-	return NOP();
-}
-
-IL_LIFTER_IMPL(SUBLW) {
-	return SEQ4(
-		SETL("_w", VRW),
-		SETL("_res", SUB(U8(K), VARL("_w"))),
-		SET_W(VARL("_res")),
-		SET_STATUS_SUB(ctx, U8(K), VARL("_w"), VARL("_res")));
-}
-
-IL_LIFTER_IMPL(SUBWF) {
-	return SEQ5(
-		SETL("_f", VRF),
-		SETL("_w", VRW),
-		SETL("_res", SUB(VARL("_f"), VARL("_w"))),
-		SET_WF(VARL("_res")),
-		SET_STATUS_SUB(ctx, VARL("_f"), VARL("_w"), VARL("_res")));
-}
-
-IL_LIFTER_IMPL(SWAPF) {
-	return SET_WF(APPEND(UNSIGNED(4, VRF), UNSIGNED(4, SHIFTR0(VRF, U8(4)))));
-}
-
-IL_LIFTER_IMPL(TRIS) {
-	// TODO: TRIS register f;
-	return SETG("tris", VRW);
-}
-
-/**
- * XORLW.
- * Operation: Take logical XOR between literal and wreg
- * Operands: Literal (k)
- * Status affected : Z
- * */
-IL_LIFTER_IMPL(XORLW) {
-	return SEQ2(
-		SET_W(LOGXOR(VRW, U8(K))),
-		SETGb(STATUS, Z, IS_ZERO(VRW)));
-}
-
-/**
- * ANDWF
- * Operation: Take logical AND of freg and wreg.
- * Operands: f, d
- * Status affected : Z
- * */
-IL_LIFTER_IMPL(XORWF) {
-	return SEQ3(
-		SETL("_res", LOGXOR(VRW, VRF)),
-		SET_WF(VARL("_res")),
-		SETZ(VARL("_res")));
-}
-
 IL_LIFTER_IMPL(RESET) {
-	return SEQ2(
-		reset(),
-		JMP(U16(0)));
+	return JMP(U16(0));
 }
-IL_LIFTER_IMPL(CALLW) {
-	return SEQ2(
-		SET_TOS(U16(PC + INS_LEN)),
-		JMP(LOGOR(U16(K), UNSIGNED(16, VRW))));
+
+/** \brief The update of the FSR by an instruction with one of the modes ++FSR, --FSR, FSR++ and FSR--. */
+static RzILOpEffect *step_fsr(const PicMidrangeILContext *ctx) {
+	bool decrement = ctx->x->args.m & 1;
+	return set_fsr(N, decrement ? SUB(fsr_value(ctx, N), U16(1)) : ADD(fsr_value(ctx, N), U16(1)));
 }
-IL_LIFTER_IMPL(BRW) {
-	return JMP(ADD(UNSIGNED(16, VRW), SHIFTR0(U16(PC + INS_LEN), U16(1))));
+
+static bool steps_after_access(const PicMidrangeILContext *ctx) {
+	return ctx->x->args.m & 2;
 }
+
 IL_LIFTER_IMPL(MOVIW_1) {
-	switch (ctx->x->instr & 0b11) {
-	case 0x0: return SEQ3(
-		set_fsrn(N, ADD(val_fsrn(N), U16(1))),
-		SET_W(LOAD(val_fsrn(N))),
-		SETZ(VRW));
-	case 0x1: return SEQ3(
-		set_fsrn(N, SUB(val_fsrn(N), U16(1))),
-		SET_W(LOAD(val_fsrn(N))),
-		SETZ(VRW));
-	case 0x2: return SEQ3(
-		SET_W(LOAD(val_fsrn(N))),
-		set_fsrn(N, ADD(val_fsrn(N), U16(1))),
-		SETZ(VRW));
-	case 0x3: return SEQ3(
-		SET_W(LOAD(val_fsrn(N))),
-		set_fsrn(N, SUB(val_fsrn(N), U16(1))),
-		SETZ(VRW));
-	default: break;
-	}
-	return NULL;
+	RzILOpEffect *load = SETL("_res", LOAD(fsr_value(ctx, N)));
+	RzILOpEffect *step = step_fsr(ctx);
+	return SEQ3(
+		steps_after_access(ctx) ? SEQ2(load, step) : SEQ2(step, load),
+		SET_W(RES),
+		set_flags(1 << Z));
 }
+
 IL_LIFTER_IMPL(MOVIW_2) {
-	return SEQ2(
-		SET_W(LOAD(ADD(val_fsrn(N), S16(K)))),
-		SETZ(VRW));
+	return logic_w(ctx, LOAD(ADD(fsr_value(ctx, N), S16(K))));
 }
 
 IL_LIFTER_IMPL(MOVWI_1) {
-	return STORE(val_fsrn(N), VRW);
+	RzILOpEffect *store = STORE(fsr_value(ctx, N), VRW);
+	RzILOpEffect *step = step_fsr(ctx);
+	return steps_after_access(ctx) ? SEQ2(store, step) : SEQ2(step, store);
 }
+
 IL_LIFTER_IMPL(MOVWI_2) {
-	return STORE(ADD(val_fsrn(N), S16(K)), VRW);
+	return STORE(ADD(fsr_value(ctx, N), S16(K)), VRW);
 }
 
-IL_LIFTER_IMPL(MOVLB) {
-	// imm5?
-	return SETGi(BSR, U8(K));
-}
-IL_LIFTER_IMPL(MOVLP) {
-	// imm7?
-	return SETGi(PCLATH, U8(K));
-}
-
-IL_LIFTER_IMPL(LSLF) {
-	return SEQ3(
-		SETGb(STATUS, C, MSB(VRF)),
-		SET_WF(SHIFTL0(VRF, U8(1))),
-		SETZ(VRWF));
-}
-IL_LIFTER_IMPL(LSRF) {
-	return SEQ3(
-		SETGb(STATUS, C, LSB(VRF)),
-		SET_WF(SHIFTR0(VRF, U8(1))),
-		SETZ(VRWF));
-}
-IL_LIFTER_IMPL(ASRF) {
-	return SEQ3(
-		SETGb(STATUS, C, LSB(VRF)),
-		SET_WF(SHIFTRA(VRF, U8(1))),
-		SETZ(VRWF));
-}
-IL_LIFTER_IMPL(SUBWFB) {
-	return SEQ3(
-		SETL("_res", ADD(SUB(VRF, VRW), BOOL_TO_BV(VARGb(STATUS, C), 8))),
-		SET_STATUS_SUB(ctx, VRF, VRW, VARL("_res")),
-		SET_WF(VARL("_res")));
-}
-IL_LIFTER_IMPL(ADDWFC) {
-	return SEQ3(
-		SETL("_res", ADD(ADD(VRF, VRW), BOOL_TO_BV(VARGb(STATUS, C), 8))),
-		SET_STATUS_ADD(ctx, VRF, VRW, VARL("_res")),
-		SET_WF(VARL("_res")));
-}
 IL_LIFTER_IMPL(ADDFSR) {
-	return set_fsrn(N, ADD(val_fsrn(N), S16(K)));
-}
-IL_LIFTER_IMPL(BRA) {
-	return JMP(U16(PC + K));
+	return set_fsr(N, ADD(fsr_value(ctx, N), S16(K)));
 }
 
 #undef K
@@ -543,33 +531,46 @@ IL_LIFTER_IMPL(BRA) {
 #undef F
 #undef B
 #undef N
-#undef PC
-#undef VPC
-
-#undef RW
+#undef NEXT_PC
+#undef SKIP_PC
+#undef BASELINE
+#undef RES
 #undef VRW
-#undef RF
+#undef SET_W
 #undef VRF
-#undef RWF
-#undef VRWF
+#undef SET_F
+#undef VCARRY
+#undef VTOS
+#undef PUSH_NEXT_PC
+#undef VF
+#undef VCARRY8
+#undef NOT_VRW
+#undef NO_CARRY
+#undef BORROW_0
 
-const char *pic_midrange_reg_bindings[] = {
+static const char *pic_midrange_reg_bindings[] = {
+	"tris",
+	"_bank",
+	NULL,
+};
+
+static const char *pic_baseline_reg_bindings[] = {
+	"wreg",
 	"tris",
 	"_bank",
 	NULL,
 };
 
 /**
- * \brief Returns IL VM config for given PIC Mid-Range device type.
+ * \brief Returns IL VM config for the PIC Mid-Range and Baseline devices.
  *
- * \param analysis \c RzAnalysis instance.
- * \param device_type Device type in PIC_MIDRANGEF family.
+ * \param analysis \c RzAnalysis instance, its cpu selects the family.
  *
  * \return valid ptr to RzAnalysisILConfig on success, NULL otherwise.
  * */
 RzAnalysisILConfig *pic_midrange_il_config(
 	RZ_NONNULL RzAnalysis *analysis) {
 	RzAnalysisILConfig *cfg = rz_analysis_il_config_new(16, false, 16);
-	cfg->reg_bindings = pic_midrange_reg_bindings;
+	cfg->reg_bindings = is_pic_baseline(rz_analysis_get_cpu(analysis)) ? pic_baseline_reg_bindings : pic_midrange_reg_bindings;
 	return cfg;
 }

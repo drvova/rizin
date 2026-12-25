@@ -448,6 +448,24 @@ static bool test_analysis_il_set_float(void) {
 	mu_end;
 }
 
+/* The Game Boy plugin reads the cartridge header when it is set up, which needs an IO. */
+static bool test_esil_gb_without_io(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_true(rz_analysis_use(analysis, "gb"), "gb");
+	RzEsilConfig config;
+	rz_esil_config_init(&config);
+	RzAnalysisEsil *esil = rz_analysis_esil_new(&config);
+	mu_assert_true(rz_analysis_esil_setup(esil, analysis, NULL), "setup");
+	mu_assert_eq(rz_reg_getv(rz_analysis_get_reg(analysis), "sp"), 0xfffe, "initial sp");
+	mu_assert_true(rz_analysis_esil_parse(esil, "0x9a,daa"), "daa");
+	char *top = rz_analysis_esil_pop(esil);
+	mu_assert_streq_free(top, "0x0", "decimal adjusted");
+	mu_assert_eq(rz_reg_getv(rz_analysis_get_reg(analysis), "C"), 1, "carry");
+	rz_analysis_esil_free(esil);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_esil_sign_extension);
 	mu_run_test(test_esil_carry_of_first_bit);
@@ -465,6 +483,7 @@ static int all_tests(void) {
 	mu_run_test(test_esil_sources);
 	mu_run_test(test_esil_trace_restore);
 	mu_run_test(test_esil_trace_without_pc);
+	mu_run_test(test_esil_gb_without_io);
 	mu_run_test(test_analysis_il_wide_instruction);
 	mu_run_test(test_analysis_il_set_float);
 	return tests_passed != tests_run;

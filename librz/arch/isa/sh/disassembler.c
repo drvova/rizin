@@ -225,8 +225,10 @@ RZ_IPI RZ_OWN char *sh_op_param_to_str(SHParam param, SHScaling scaling, ut64 pc
 	case SH_PC_RELATIVE_DISP:
 		rz_strbuf_appendf(buf, "@(0x%03x,pc)", param.param[0] * sh_scaling_size[scaling]);
 		break;
-	case SH_PC_RELATIVE8:
 	case SH_PC_RELATIVE12:
+		rz_strbuf_appendf(buf, "0x%08x", (ut32)pc + 4 + (st32)((st16)(param.param[0] << 4) >> 4) * 2);
+		break;
+	case SH_PC_RELATIVE8:
 		rz_strbuf_appendf(buf, "0x%08x", (ut32)pc + 4 + (st32)((st8)param.param[0]) * 2);
 		break;
 	case SH_PC_RELATIVE_REG:

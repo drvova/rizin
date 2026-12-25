@@ -8,6 +8,7 @@
 #include <rz_lib.h>
 #include <string.h>
 #include <snes/snes.h>
+#include <snes/snes_op_table.h>
 #include "6502dis.h"
 
 static struct {
@@ -117,8 +118,8 @@ static struct {
 	//{0xf7, "sbc [0x%02x],y", 2},
 	//{0xe3, "sbc 0x%02x,s", 2},
 	//{0xf3, "sbc (0x%02x,s),y", 2},
-	{ 0xcb, "sbx 0x%02x", 2 },
-	{ 0x93, "sha (0x%04x),y", 2 },
+	{ 0xcb, "sbx #0x%02x", 2 },
+	{ 0x93, "sha (0x%02x),y", 2 },
 	{ 0x9f, "sha 0x%04x,y", 3 },
 	{ 0x9b, "shs 0x%04x,y", 3 },
 	{ 0x9e, "shx 0x%04x,y", 3 },
@@ -140,7 +141,35 @@ static struct {
 	{ -1, NULL, 0 }
 };
 
+/**
+ * \brief Format string of the text of an instruction
+ */
+RZ_IPI const char *format_6502(ut8 opcode) {
+	for (size_t i = 0; ops[i].name; i++) {
+		if (ops[i].op == opcode) {
+			return ops[i].name;
+		}
+	}
+	return snes_op[opcode].name;
+}
+
+/**
+ * \brief Number of bytes of an instruction
+ */
+RZ_IPI int size_6502(ut8 opcode) {
+	for (size_t i = 0; ops[i].name; i++) {
+		if (ops[i].op == opcode) {
+			return ops[i].len;
+		}
+	}
+	// the 65C816 with 8 bit registers has the same instructions
+	return snes_op_get_size(1, 1, &snes_op[opcode]);
+}
+
 int disass_6502(ut64 pc, RzAsmOp *op, const ut8 *buf, ut64 len) {
+	if (len < 1) {
+		return 0;
+	}
 	for (size_t i = 0; ops[i].name != NULL; i++) {
 		if (ops[i].op != buf[0]) {
 			continue;

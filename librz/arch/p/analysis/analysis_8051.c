@@ -52,34 +52,34 @@ static ut32 i8051_reg_read(RzReg *reg, const char *regname) {
 	return 0;
 }
 
-static void map_cpu_memory(RzAnalysis *analysis, int entry, ut32 addr, ut32 size, bool force) {
+static void map_cpu_memory(RzAnalysis *analysis, int entry, ut32 addr, bool force) {
 	i8051_plugin_context *ctx = analysis->plugin_data;
-	RzIODesc *desc = ctx->mem_map[entry].desc;
-	if (desc && analysis->iob.fd_get_name(analysis->iob.io, desc->fd)) {
-		if (force || addr != ctx->mem_map[entry].addr) {
+	i8051_map_entry *map = &ctx->mem_map[entry];
+	RzIOBind *iob = &analysis->iob;
+	const char *current = map->fd >= 0 ? iob->fd_get_name(iob->io, map->fd) : NULL;
+	if (current && RZ_STR_EQ(current, map->uri)) {
+		if (force || addr != map->addr) {
 			// reallocate mapped memory if address changed
-			analysis->iob.fd_remap(analysis->iob.io, desc->fd, addr);
+			iob->fd_remap(iob->io, map->fd, addr);
 		}
 	} else {
 		// allocate memory for address space
-		char *mstr = rz_str_newf("malloc://%d", size);
-		desc = analysis->iob.open_at(analysis->iob.io, mstr, RZ_PERM_RW, 0, addr, NULL);
-		free(mstr);
+		RzIODesc *desc = iob->open_at(iob->io, map->uri, RZ_PERM_RW, 0, addr, NULL);
+		map->fd = desc ? desc->fd : -1;
 		// set 8051 address space as name of mapped memory
-		if (desc && analysis->iob.fd_get_name(analysis->iob.io, desc->fd)) {
-			RzList *maps = analysis->iob.fd_get_map(analysis->iob.io, desc->fd);
+		if (desc && iob->fd_get_name(iob->io, map->fd)) {
+			RzList *maps = iob->fd_get_map(iob->io, map->fd);
 			RzIOMap *current_map;
 			RzListIter *iter;
 			rz_list_foreach (maps, iter, current_map) {
-				char *cmdstr = rz_str_newf("omni %d %s", current_map->id, ctx->mem_map[entry].name);
+				char *cmdstr = rz_str_newf("omni %d %s", current_map->id, map->name);
 				analysis->coreb.cmd(analysis->coreb.core, cmdstr);
 				free(cmdstr);
 			}
 			rz_list_free(maps);
 		}
 	}
-	ctx->mem_map[entry].desc = desc;
-	ctx->mem_map[entry].addr = addr;
+	map->addr = addr;
 }
 
 static void set_cpu_model(RzAnalysis *analysis, bool force) {
@@ -126,9 +126,9 @@ static void set_cpu_model(RzAnalysis *analysis, bool force) {
 	// (Re)allocate memory as needed.
 	// We assume that code is allocated with firmware image
 	if (analysis->iob.fd_get_name && analysis->coreb.cmd) {
-		map_cpu_memory(analysis, I8051_IDATA, addr_idata, 0x100, force);
-		map_cpu_memory(analysis, I8051_SFR, addr_sfr, 0x80, force);
-		map_cpu_memory(analysis, I8051_XDATA, addr_xdata, 0x10000, force);
+		map_cpu_memory(analysis, I8051_IDATA, addr_idata, force);
+		map_cpu_memory(analysis, I8051_SFR, addr_sfr, force);
+		map_cpu_memory(analysis, I8051_XDATA, addr_xdata, force);
 	}
 }
 
@@ -192,9 +192,7 @@ static RI8051Reg registers[] = {
 #define flag_c  "7,$c,c,:=,"
 #define flag_b  "8,$b,c,:=,"
 #define flag_ac "3,$c,ac,:=,"
-#define flag_ab "3,$b,ac,:=,"
-#define flag_ov "6,$c,ov,:=,"
-#define flag_ob "7,$b,6,$b,^,ov,:=,"
+#define flag_ov "7,$c,6,$c,^,ov,:=,"
 #define flag_p  "0xff,a,&=,$p,!,p,:=,"
 
 #define ev_a     0
@@ -382,24 +380,29 @@ static void exi_rn(RzAnalysisOp *op, ut8 reg, const char *operation) {
 #define alu_op(val, aluop, flags) \
 	xr(val); \
 	e("a," aluop "=," flags)
-#define alu_op_c(val, aluop, flags) \
-	e("c,"); \
+// The operand and c are added one after the other, because their sum can be 0x100.
+// The carries of the first step are kept on the stack, at most one of the steps has one.
+// n_c, n_ac and n_ov are the operands of $c or $b for the carries of c, ac and of the
+// bit below the sign.
+#define alu_op_c(val, aluop, carry, n_c, n_ac, n_ov) \
 	xr(val); \
-	e("+,a," aluop "=," flags)
+	e("a," aluop "=," n_c "," carry "," n_ac "," carry "," n_ov "," carry "," \
+	  "c,a," aluop "=," n_ov "," carry ",|,ov,:=," n_ac "," carry ",|,ac,:=," n_c "," carry ",|,c,:=," \
+	  "c,ov,^,ov,:=," flag_p)
 #define alu_op_d(val, aluop) \
 	xr(val); \
 	xi(dir1, aluop)
 
-#define template_alu4_c(base, aluop, flags) \
+#define template_alu4_c(base, aluop, carry, n_c, n_ac, n_ov) \
 	case base + 0x4: \
-		alu_op_c(imm1, aluop, flags); \
+		alu_op_c(imm1, aluop, carry, n_c, n_ac, n_ov); \
 		break; \
 	case base + 0x5: \
-		alu_op_c(dir1, aluop, flags); \
+		alu_op_c(dir1, aluop, carry, n_c, n_ac, n_ov); \
 		break; \
 	case base + 0x6: \
 	case base + 0x7: \
-		alu_op_c(ri, aluop, flags); \
+		alu_op_c(ri, aluop, carry, n_c, n_ac, n_ov); \
 		break; \
 	case base + 0x8: \
 	case base + 0x9: \
@@ -409,7 +412,7 @@ static void exi_rn(RzAnalysisOp *op, ut8 reg, const char *operation) {
 	case base + 0xD: \
 	case base + 0xE: \
 	case base + 0xF: \
-		alu_op_c(rn, aluop, flags); \
+		alu_op_c(rn, aluop, carry, n_c, n_ac, n_ov); \
 		break;
 
 #define template_alu2(base, aluop) \
@@ -572,7 +575,7 @@ static void analyze_op_esil(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut
 		case 0x33: /* rlc a */
 		e("c,1,&,a,a,+=,7,$c,c,:=,a,+=," flag_p);
 		break;
-	template_alu4_c(0x30, "+", flag_c flag_ac flag_ov flag_p) /* 0x34..0x3f addc a,.. */
+	template_alu4_c(0x30, "+", "$c", "7", "3", "6") /* 0x34..0x3f addc a,.. */
 		template_alu2(0x40, "|") /* 0x42..0x43 orl direct,.. */
 		template_alu4(0x40, "|", flag_p) /* 0x44..0x4f orl a,.. */
 		template_alu2(0x50, "&") /* 0x52..0x53 anl direct,.. */
@@ -616,11 +619,12 @@ static void analyze_op_esil(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut
 		xi(c, "&");
 		break;
 	case 0x83: /* movc a, @a+pc */
-		e("a,pc,--,+,[1],a,=," flag_p);
+		e("0xffff,a,pc,+,&,[1],a,=," flag_p);
 		break;
 	case 0x84: /* div ab */
 		// note: escape % if this becomes a format string
-		e("b,0,==,$z,ov,:=,b,a,%,b,a,/=,b,=,0,c,=," flag_p);
+		// a and b are undefined after a division by zero
+		e("b,0,==,$z,ov,:=,0,c,=,b,?{,b,a,%,b,a,/=,b,=,}," flag_p);
 		break;
 	case 0x85: /* mov direct, direct */
 		xr(dir1);
@@ -654,9 +658,9 @@ static void analyze_op_esil(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut
 		xw(bit);
 		break;
 	case 0x93: /* movc a, @a+dptr */
-		e("a,dptr,+,[1],a,=," flag_p);
+		e("0xffff,a,dptr,+,&,[1],a,=," flag_p);
 		break;
-	template_alu4_c(0x90, "-", flag_b flag_ab flag_ob flag_p) /* 0x94..0x9f subb a,.. */
+	template_alu4_c(0x90, "-", "$b", "8", "4", "7") /* 0x94..0x9f subb a,.. */
 		case 0xA0: /* orl C, /bit */
 		bit_r;
 		e("!,");
@@ -1190,9 +1194,9 @@ static int i8051_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 }
 
 static const i8051_map_entry init_mem_map[3] = {
-	{ NULL, UT32_MAX, "idata" },
-	{ NULL, UT32_MAX, "sfr" },
-	{ NULL, UT32_MAX, "xdata" }
+	[I8051_IDATA] = { -1, UT32_MAX, "malloc://256", "idata" },
+	[I8051_SFR] = { -1, UT32_MAX, "malloc://128", "sfr" },
+	[I8051_XDATA] = { -1, UT32_MAX, "malloc://65536", "xdata" }
 };
 static bool i8051_init(void **user) {
 	i8051_plugin_context *ctx = RZ_NEW0(i8051_plugin_context);

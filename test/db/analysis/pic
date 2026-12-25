@@ -50,7 +50,7 @@ pie1 = 0x00
 porta = 0x00
 trisa = 0x00
 portb = 0x00
-tisb = 0x00
+trisb = 0x00
 latb = 0x00
 portc = 0x00
 trisc = 0x00
@@ -111,6 +111,7 @@ plusw1 = 0x00
 adresl = 0x00
 adcon0 = 0x00
 stkptr = 0x00
+tablat = 0x00
 _sram = 0x00
 _stack = 0x00
 _skip = 0x00
@@ -132,38 +133,37 @@ afl
 pdf @ 0x0000002c
 EOF
 EXPECT=<<EOF
-0x00000000    2 9352 -> 30   fcn.00000000
+0x00000000    3 9352 -> 30   fcn.00000000
 0x00000006    1 2            fcn.00000006
-0x0000002c   26 784  -> 780  fcn.0000002c
+0x0000002c   29 784          fcn.0000002c
 0x0000033c    8 312          fcn.0000033c
 0x000004fa    1 6            fcn.000004fa
-0x00000500   22 446          fcn.00000500
+0x00000500   28 482          fcn.00000500
 0x00000734   21 506          fcn.00000734
-0x0000092e   15 4492 -> 660  fcn.0000092e
-0x00000ebe    5 366          fcn.00000ebe
-0x0000102c    1 32           fcn.0000102c
-0x0000104c    8 4280 -> 310  fcn.0000104c
+0x0000092e   10 296          fcn.0000092e
+0x00000d58    1 66           fcn.00000d58
+0x00000ebe    5 398          fcn.00000ebe
+0x0000104c    4 146          fcn.0000104c
 0x000010de    1 2            fcn.000010de
 0x000010e0   11 278          fcn.000010e0
-0x000011f6   74 1802 -> 1526 fcn.000011f6
-0x00001682    3 196          fcn.00001682
-0x00001766    2 48           fcn.00001766
-0x00001ad4    6 218          fcn.00001ad4
+0x000011f6   71 1164         fcn.000011f6
+0x00001682    7 220  -> 218  fcn.00001682
+0x00001766   10 434  -> 432  fcn.00001766
+0x00001ad4    7 218          fcn.00001ad4
 0x00001bae    1 244          fcn.00001bae
 0x00001ca2    1 48           fcn.00001ca2
-0x00001cd2    2 134          fcn.00001cd2
-0x00001d58    1 170          fcn.00001d58
-0x00001e02    9 452          fcn.00001e02
-0x00001fc6    1 154          fcn.00001fc6
+0x00001cd2    1 304          fcn.00001cd2
+0x00001e02   10 452          fcn.00001e02
+0x00001fc6    5 318          fcn.00001fc6
 0x00002104   11 7462 -> 274  fcn.00002104
 0x0000220c    5 176          fcn.0000220c
 0x000022bc    1 28           fcn.000022bc
 0x000022d8    1 8            fcn.000022d8
-0x000022fe    7 156  -> 152  fcn.000022fe
-0x0000239c    6 52           fcn.0000239c
-0x000023d0    6 92   -> 86   fcn.000023d0
-0x0000242c    1 28           fcn.0000242c
-            ; CALL XREFS from fcn.00002104 @ 0x213c, 0x2182
+0x000022fe   12 158          fcn.000022fe
+0x0000239c    7 52           fcn.0000239c
+0x000023d0    9 92           fcn.000023d0
+0x0000242c    9 66           fcn.0000242c
+            ; CALL XREFS from fcn.00002104 @ 0x4b4, 0x213c, 0x2182
 / fcn.0000002c();
 |           0x0000002c      movff fsr2l, postinc1
 |           0x00000030      movff fsr2h, postinc1
@@ -420,12 +420,13 @@ EXPECT=<<EOF
 |  ||||||   0x000002c0      movlw 0x1
 |  ||||||   0x000002c2      movwf indf2, 0
 |  ||||||   0x000002c4      movf  postdec1, 1, 0
-|  ||||||   0x000002c6      btfsc indf1, 7, 0
-..
-| |||||||   ; CODE XREF from fcn.0000002c @ 0x88
-| ||||`---> 0x000002cc      setf  indf2, 0
-| |||| ||   ; CODE XREF from fcn.0000002c @ +0x29e
-| `-------> 0x000002ce      decf  indf2, 0, 0
+| ,=======< 0x000002c6      btfsc indf1, 7, 0
+| |||||||   0x000002c8      bsf   intcon, 7, 0
+| `-------> 0x000002ca      bra   0x1
+|  ||||||   ; CODE XREF from fcn.0000002c @ 0x88
+|  |||`---> 0x000002cc      setf  indf2, 0
+|  ||| ||   ; CODE XREF from fcn.0000002c @ 0x2ca
+|  ||| ||   0x000002ce      decf  indf2, 0, 0
 |  |||,===< 0x000002d0      bnz   0x25
 |  ||||||   0x000002d2      movf  fsr2l, 0, 0
 |  ||||||   0x000002d4      addlw 0xf2
@@ -656,5 +657,124 @@ EXPECT=<<EOF
 |                                                        v
 |                                                        |
 `--------------------------------------------------------'
+EOF
+RUN
+
+NAME=pic midrange ESIL
+FILE=
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=midrange
+# movlw 0x10; movwf 0x70; movlw 0x05; subwf 0x70, 1; swapf 0x70, 0; call 0x20; lslf 0x70, 1; decfsz 0x70, 1; goto 0x0
+wx 1030f0000530f002700e1020f035f00b0028
+# clrwdt; addfsr FSR0, -0x1; movwi FSR0++; retlw 0xaa
+wx 64003f311a00aa34 @ 0x20
+aei
+ar fsr0h=0x03
+4aes
+ar wreg; ar status
+2aes
+ar wreg; ar pc; ar stkptr
+4aes
+ar status; ar fsr0h; ar fsr0l; ar pc; ar stkptr; ar wreg
+p8 1 @ 0x10070; p8 1 @ 0x102ff
+2aes
+ar pc
+p8 1 @ 0x10070
+EOF
+EXPECT=<<EOF
+wreg = 0x05
+status = 0x01
+wreg = 0xb0
+pc = 0x0020
+stkptr = 0x00
+status = 0x19
+fsr0h = 0x03
+fsr0l = 0x00
+pc = 0x000c
+stkptr = 0x1f
+wreg = 0xaa
+0b
+b0
+pc = 0x0010
+15
+EOF
+RUN
+
+NAME=pic highend ESIL
+FILE=
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=highend
+# movlw 0x0f; addlw 0x01; iorlw 0x11; sublw 0x10; sublw 0x80; bc 0xfa; bn 0x10
+wx 0f0e010f110910088008fae210e6
+aei
+2aes
+ar wreg; ar status
+aes
+ar wreg; ar status
+aes
+ar wreg; ar status
+aes
+ar wreg; ar status
+aes
+ar pc
+aes
+ar pc
+EOF
+EXPECT=<<EOF
+wreg = 0x10
+status = 0x02
+wreg = 0x11
+status = 0x02
+wreg = 0xff
+status = 0x10
+wreg = 0x81
+status = 0x10
+pc = 0x0000000c
+pc = 0x0000002e
+EOF
+RUN
+
+NAME=pic highend branches and skips
+FILE=
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=highend
+# btfsc 0x05, 0, 0; goto 0x100000; decfsz 0x05, 1, 0; bra 0x7fb; bz 0xff; goto 0x100000
+wx 05b000ef00f8052efbd7ffe000ef00f8
+ao 6 ~jump:,fail:,type:
+EOF
+EXPECT=<<EOF
+type: cjmp
+jump: 0x00000006
+fail: 0x00000002
+type: jmp
+jump: 0x00100000
+type: cjmp
+jump: 0x0000000a
+fail: 0x00000008
+type: jmp
+jump: 0x00000000
+type: cjmp
+jump: 0x0000000a
+fail: 0x0000000c
+type: jmp
+jump: 0x00100000
+EOF
+RUN
+
+NAME=pic table instructions
+FILE=
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=highend
+wx 08000c000400
+ao 3~type:
+EOF
+EXPECT=<<EOF
+type: load
+type: store
+type: unk
 EOF
 RUN

@@ -12,6 +12,13 @@
 #include <v850/v850_esil.inc>
 #include <v850/v850_il.h>
 
+/**
+ * \brief The register which a load writes or a store reads
+ */
+static ut8 data_register(const V850_Inst *inst) {
+	return inst->format == XIV_load_store48 ? get_reg3(inst) : get_reg2(inst);
+}
+
 static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	int ret = 0;
 	V850_Inst inst = { 0 };
@@ -58,7 +65,7 @@ static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 
 		v = op->dst = rz_analysis_value_new();
 		v->type = RZ_ANALYSIS_VAL_REG;
-		v->reg = rz_reg_get(analysis->reg, GR_get(get_reg2(&inst)), RZ_REG_TYPE_ANY);
+		v->reg = rz_reg_get(analysis->reg, GR_get(data_register(&inst)), RZ_REG_TYPE_ANY);
 
 		if (get_reg1(&inst) == V850_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_GET;
@@ -97,7 +104,7 @@ static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 
 		v = op->src[0] = rz_analysis_value_new();
 		v->type = RZ_ANALYSIS_VAL_REG;
-		v->reg = rz_reg_get(analysis->reg, GR_get(get_reg2(&inst)), RZ_REG_TYPE_ANY);
+		v->reg = rz_reg_get(analysis->reg, GR_get(data_register(&inst)), RZ_REG_TYPE_ANY);
 
 		if (get_reg1(&inst) == V850_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_SET;
@@ -126,14 +133,14 @@ static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		op->type = RZ_ANALYSIS_OP_TYPE_DIV;
 		break;
 	case V850_JMP:
-		if (get_reg1(&inst) == 31) {
+		if (get_reg1(&inst) == V850_LP && !inst.disp) {
 			op->type = RZ_ANALYSIS_OP_TYPE_RET;
 		} else {
 			op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
 		}
 		op->jump = -1;
 		op->reg = GR_get(get_reg1(&inst));
-		op->disp = inst.disp;
+		op->disp = inst.sdisp;
 		op->fail = addr + inst.byte_size;
 		break;
 	case V850_DISPOSE:
@@ -158,17 +165,22 @@ static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		break;
 	case V850_FETRAP:
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		op->jump = i_vec4(&inst) + 0x30;
+		op->jump = 0x30;
 		op->fail = addr + inst.byte_size;
 		break;
 	case V850_LOOP:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = addr - inst.disp;
+		op->jump = (ut32)(addr - inst.disp);
 		op->fail = addr + inst.byte_size;
 		break;
 	case V850_JARL:
-		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		op->jump = addr + (st32)(inst.disp);
+		if (inst.format == XI_extended3) {
+			op->type = RZ_ANALYSIS_OP_TYPE_RCALL;
+			op->reg = GR_get(get_reg1(&inst));
+		} else {
+			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+			op->jump = V850_target(&inst);
+		}
 		op->fail = addr + inst.byte_size;
 		break;
 	case V850_SWITCH:
@@ -177,7 +189,7 @@ static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		break;
 	case V850_JR:
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = addr + (st32)(inst.disp);
+		op->jump = V850_target(&inst);
 		op->fail = addr + inst.byte_size;
 		break;
 	case V850_OR:
@@ -212,15 +224,15 @@ static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
 		if (inst.format == II_imm_reg && get_reg2(&inst) == V850_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
-			op->stackptr = (st32)inst.imm;
+			op->stackptr = -(st32)inst.imm;
 			op->val = op->stackptr;
 		}
 		break;
 	case V850_ADDI:
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-		if (get_reg2(&inst) == V850_SP) {
+		if (get_reg2(&inst) == V850_SP && get_reg1(&inst) == V850_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
-			op->stackptr = (st16)get_imm16(&inst);
+			op->stackptr = -(st32)inst.imm;
 			op->val = op->stackptr;
 		}
 		break;
@@ -234,9 +246,9 @@ static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL;
 		break;
 	case V850_BCOND:
-		op->jump = addr + (st32)(inst.disp);
+		op->jump = V850_target(&inst);
 		op->fail = addr + inst.byte_size;
-		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		op->type = get_cond(&inst) == V850_COND_BR ? RZ_ANALYSIS_OP_TYPE_JMP : RZ_ANALYSIS_OP_TYPE_CJMP;
 		break;
 	default: break;
 	}
@@ -362,7 +374,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		/*1 */ "gpr	MPUA0	.32	648	0\n"
 		/*2 */ "gpr	MPAT0	.32	652	0\n"
 		/*4 */ "gpr	MPLA1	.32	660	0\n"
-		/*5 */ "gpr	MPUT1	.32	664	0\n"
+		/*5 */ "gpr	MPUA1	.32	664	0\n"
 		/*6 */ "gpr	MPAT1	.32	668	0\n"
 		/*8 */ "gpr	MPLA2	.32	676	0\n"
 		/*9 */ "gpr	MPUA2	.32	680	0\n"
@@ -386,7 +398,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		/*1 */ "gpr	MPUA8	.32	776	0\n"
 		/*2 */ "gpr	MPAT8	.32	780	0\n"
 		/*4 */ "gpr	MPLA9	.32	788	0\n"
-		/*5 */ "gpr	MPUT9	.32	792	0\n"
+		/*5 */ "gpr	MPUA9	.32	792	0\n"
 		/*6 */ "gpr	MPAT9	.32	796	0\n"
 		/*8 */ "gpr	MPLA10	.32	804	0\n"
 		/*9 */ "gpr	MPUA10	.32	808	0\n"
@@ -406,15 +418,14 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		/*28*/ "gpr	MPLA15	.32	884	0\n"
 		/*29*/ "gpr	MPUA15	.32	888	0\n"
 		/*30*/ "gpr	MPAT15	.32	892	0\n"
-		// 32bit [   RFU   ][NP EP ID SAT CY OV S Z]
-		"gpr	npi  .1 152.16 0\n" // non maskerable interrupt (NMI)
-		"gpr	epi  .1 152.17 0\n" // exception processing interrupt
-		"gpr	id   .1 152.18 0\n" // :? should be id
-		"gpr	sat  .1 152.19 0\n" // saturation detection
-		"flg	cy  .1 152.28 0\n" // carry or borrow
-		"flg	ov  .1 152.29 0\n" // overflow
-		"flg	s   .1 152.30 0\n" // signed result
-		"flg	z   .1 152.31 0\n"; // zero result
+		"gpr	npi  .1 152.7 0\n" // non maskerable interrupt (NMI)
+		"gpr	epi  .1 152.6 0\n" // exception processing interrupt
+		"gpr	id   .1 152.5 0\n" // interrupts are disabled
+		"gpr	sat  .1 152.4 0\n" // saturation detection
+		"flg	cy  .1 152.3 0\n" // carry or borrow
+		"flg	ov  .1 152.2 0\n" // overflow
+		"flg	s   .1 152.1 0\n" // signed result
+		"flg	z   .1 152.0 0\n"; // zero result
 	return rz_str_dup(p);
 }
 

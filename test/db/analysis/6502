@@ -26,3 +26,21 @@ sp = 0x00
 pc = 0x0000
 EOF
 RUN
+
+NAME=6502 mnemonic and size of undocumented opcodes
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=6502
+wx 0712eb42
+ao~mnemonic
+ao~size
+ao @ 2~mnemonic
+ao @ 2~size
+EOF
+EXPECT=<<EOF
+mnemonic: slo
+size: 2
+mnemonic: sbc
+size: 2
+EOF
+RUN

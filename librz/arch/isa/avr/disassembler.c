@@ -329,17 +329,6 @@ static ut32 avr_dddddcccc_load32(cchar *name, AVROpMnem id, ut16 data[2], ut64 p
 	return 4;
 }
 
-static ut32 avr_kkkddddkkkk_load16(cchar *name, AVROpMnem id, ut16 data[2], ut64 pc, AVROp *aop, RzStrBuf *sb) {
-	ut16 k = data[0] & 0x000F;
-	ut16 Rd = 16 + ((data[0] & 0x00F0) >> 4);
-	k |= ((data[0] & 0x0700) >> 4);
-	aop->mnemonic = id;
-	aop->param[0] = Rd;
-	aop->param[1] = k;
-	rz_strbuf_setf(sb, "%s r%u, 0x%02x", name, Rd, k);
-	return 2;
-}
-
 static ut32 avr_ddddrrrr(cchar *name, AVROpMnem id, ut16 data[2], ut64 pc, AVROp *aop, RzStrBuf *sb) {
 	ut16 Rr = data[0] & 0x000F;
 	ut16 Rd = ((data[0] & 0x00F0) >> 4);
@@ -557,27 +546,18 @@ static ut32 avr_dddddcccc_store32(cchar *name, AVROpMnem id, ut16 data[2], ut64 
 	return 4;
 }
 
-static ut32 avr_kkkddddkkkk_store16(cchar *name, AVROpMnem id, ut16 data[2], ut64 pc, AVROp *aop, RzStrBuf *sb) {
-	ut16 k = data[0] & 0x000F;
-	ut16 Rd = 16 + ((data[0] & 0x00F0) >> 4);
-	k |= ((data[0] & 0x0700) >> 4);
-
-	aop->mnemonic = id;
-	aop->param[0] = k;
-	aop->param[1] = Rd;
-	rz_strbuf_setf(sb, "%s 0x%02x, r%u", name, k, Rd);
-	return 2;
-}
-
+// The 16-bit forms of LDS and STS exist only in the reduced cores (ATtiny4/5/9/10/20/40), which are
+// not supported. Everywhere else these words are LDD and STD with a displacement of 32 or more.
+// The cycles are the ones of the AVRe core with a 16-bit program counter when no branch is taken.
 // clang-format off
 static const AvrInstruction instructions[] = {
-	{ "adc", AVR_OP_ADC /*       000111rdddddrrrr                  */, 2, 0x1C00, 0xFC00, 2, avr_rdddddrrrr },
-	{ "add", AVR_OP_ADD /*       000011rdddddrrrr                  */, 2, 0x0C00, 0xFC00, 2, avr_rdddddrrrr },
+	{ "adc", AVR_OP_ADC /*       000111rdddddrrrr                  */, 1, 0x1C00, 0xFC00, 2, avr_rdddddrrrr },
+	{ "add", AVR_OP_ADD /*       000011rdddddrrrr                  */, 1, 0x0C00, 0xFC00, 2, avr_rdddddrrrr },
 	{ "adiw", AVR_OP_ADIW /*     10010110KKddKKKK                  */, 2, 0x9600, 0xFF00, 2, avr_KKddKKKK },
-	{ "and", AVR_OP_AND /*       001000rdddddrrrr                  */, 2, 0x2000, 0xFC00, 2, avr_rdddddrrrr },
-	{ "andi", AVR_OP_ANDI /*     0111KKKKddddKKKK                  */, 2, 0x7000, 0xF000, 2, avr_KKKKddddKKKK },
-	{ "asr", AVR_OP_ASR /*       1001010ddddd0101                  */, 2, 0x9405, 0xFE0F, 2, avr_dddddcccc },
-	{ "bld", AVR_OP_BLD /*       1111100ddddd0bbb                  */, 2, 0xF800, 0xFE08, 2, avr_dddddcbbb },
+	{ "and", AVR_OP_AND /*       001000rdddddrrrr                  */, 1, 0x2000, 0xFC00, 2, avr_rdddddrrrr },
+	{ "andi", AVR_OP_ANDI /*     0111KKKKddddKKKK                  */, 1, 0x7000, 0xF000, 2, avr_KKKKddddKKKK },
+	{ "asr", AVR_OP_ASR /*       1001010ddddd0101                  */, 1, 0x9405, 0xFE0F, 2, avr_dddddcccc },
+	{ "bld", AVR_OP_BLD /*       1111100ddddd0bbb                  */, 1, 0xF800, 0xFE08, 2, avr_dddddcbbb },
 	{ "brcc", AVR_OP_BRCC /*     111101kkkkkkk000                  */, 1, 0xF400, 0xFC07, 2, avr_kkkkkkkccc },
 	{ "brcs", AVR_OP_BRCS /*     111100kkkkkkk000                  */, 1, 0xF000, 0xFC07, 2, avr_kkkkkkkccc },
 	{ "break", AVR_OP_BREAK /*   1001010110011000                  */, 1, 0x9598, 0xFFFF, 2, avr_unique },
@@ -597,37 +577,37 @@ static const AvrInstruction instructions[] = {
 	{ "brts", AVR_OP_BRTS /*     111100kkkkkkk110                  */, 1, 0xF006, 0xFC07, 2, avr_kkkkkkkccc },
 	{ "brvc", AVR_OP_BRVC /*     111101kkkkkkk011                  */, 1, 0xF403, 0xFC07, 2, avr_kkkkkkkccc },
 	{ "brvs", AVR_OP_BRVS /*     111100kkkkkkk011                  */, 1, 0xF003, 0xFC07, 2, avr_kkkkkkkccc },
-	{ "bst", AVR_OP_BST /*       1111101ddddd0bbb                  */, 2, 0xFA00, 0xFE08, 2, avr_dddddcbbb },
+	{ "bst", AVR_OP_BST /*       1111101ddddd0bbb                  */, 1, 0xFA00, 0xFE08, 2, avr_dddddcbbb },
 	{ "call", AVR_OP_CALL /*     1001010kkkkk111k kkkkkkkkkkkkkkkk */, 4, 0x940E, 0xFE0E, 4, avr_kkkkkccck },
 	{ "cbi", AVR_OP_CBI /*       10011000AAAAAbbb                  */, 2, 0x9800, 0xFF00, 2, avr_AAAAAbbb },
-	{ "clc", AVR_OP_CLC /*       1001010010001000                  */, 2, 0x9488, 0xFFFF, 2, avr_unique },
-	{ "clh", AVR_OP_CLH /*       1001010011011000                  */, 2, 0x94D8, 0xFFFF, 2, avr_unique },
-	{ "cli", AVR_OP_CLI /*       1001010011111000                  */, 2, 0x94F8, 0xFFFF, 2, avr_unique },
-	{ "cln", AVR_OP_CLN /*       1001010010101000                  */, 2, 0x94A8, 0xFFFF, 2, avr_unique },
-	{ "cls", AVR_OP_CLS /*       1001010011001000                  */, 2, 0x94C8, 0xFFFF, 2, avr_unique },
-	{ "clt", AVR_OP_CLT /*       1001010011101000                  */, 2, 0x94E8, 0xFFFF, 2, avr_unique },
-	{ "clv", AVR_OP_CLV /*       1001010010111000                  */, 2, 0x94B8, 0xFFFF, 2, avr_unique },
-	{ "clz", AVR_OP_CLZ /*       1001010010011000                  */, 2, 0x9498, 0xFFFF, 2, avr_unique },
-	{ "com", AVR_OP_COM /*       1001010ddddd0000                  */, 2, 0x9400, 0xFE0F, 2, avr_dddddcccc },
-	{ "cp", AVR_OP_CP /*         000101rdddddrrrr                  */, 2, 0x1400, 0xFC00, 2, avr_rdddddrrrr },
-	{ "cpc", AVR_OP_CPC /*       000001rdddddrrrr                  */, 2, 0x0400, 0xFC00, 2, avr_rdddddrrrr },
-	{ "cpi", AVR_OP_CPI /*       0011KKKKddddKKKK                  */, 2, 0x3000, 0xF000, 2, avr_KKKKddddKKKK },
+	{ "clc", AVR_OP_CLC /*       1001010010001000                  */, 1, 0x9488, 0xFFFF, 2, avr_unique },
+	{ "clh", AVR_OP_CLH /*       1001010011011000                  */, 1, 0x94D8, 0xFFFF, 2, avr_unique },
+	{ "cli", AVR_OP_CLI /*       1001010011111000                  */, 1, 0x94F8, 0xFFFF, 2, avr_unique },
+	{ "cln", AVR_OP_CLN /*       1001010010101000                  */, 1, 0x94A8, 0xFFFF, 2, avr_unique },
+	{ "cls", AVR_OP_CLS /*       1001010011001000                  */, 1, 0x94C8, 0xFFFF, 2, avr_unique },
+	{ "clt", AVR_OP_CLT /*       1001010011101000                  */, 1, 0x94E8, 0xFFFF, 2, avr_unique },
+	{ "clv", AVR_OP_CLV /*       1001010010111000                  */, 1, 0x94B8, 0xFFFF, 2, avr_unique },
+	{ "clz", AVR_OP_CLZ /*       1001010010011000                  */, 1, 0x9498, 0xFFFF, 2, avr_unique },
+	{ "com", AVR_OP_COM /*       1001010ddddd0000                  */, 1, 0x9400, 0xFE0F, 2, avr_dddddcccc },
+	{ "cp", AVR_OP_CP /*         000101rdddddrrrr                  */, 1, 0x1400, 0xFC00, 2, avr_rdddddrrrr },
+	{ "cpc", AVR_OP_CPC /*       000001rdddddrrrr                  */, 1, 0x0400, 0xFC00, 2, avr_rdddddrrrr },
+	{ "cpi", AVR_OP_CPI /*       0011KKKKddddKKKK                  */, 1, 0x3000, 0xF000, 2, avr_KKKKddddKKKK },
 	{ "cpse", AVR_OP_CPSE /*     000100rdddddrrrr                  */, 1, 0x1000, 0xFC00, 2, avr_rdddddrrrr },
-	{ "dec", AVR_OP_DEC /*       1001010ddddd1010                  */, 2, 0x940A, 0xFE0F, 2, avr_dddddcccc },
+	{ "dec", AVR_OP_DEC /*       1001010ddddd1010                  */, 1, 0x940A, 0xFE0F, 2, avr_dddddcccc },
 	{ "des", AVR_OP_DES /*       10010100KKKK1011                  */, 1, 0x940B, 0xFF0F, 2, avr_KKKKcccc },
 	{ "eicall", AVR_OP_EICALL /* 1001010100011001                  */, 4, 0x9519, 0xFFFF, 2, avr_unique },
 	{ "eijmp", AVR_OP_EIJMP /*   1001010000011001                  */, 2, 0x9419, 0xFFFF, 2, avr_unique },
-	{ "elpm", AVR_OP_ELPM /*     1001010111011000                  */, 2, 0x95D8, 0xFFFF, 2, avr_unique },
-	{ "elpm", AVR_OP_ELPM /*     1001000ddddd0110                  */, 2, 0x9006, 0xFE0F, 2, avr_dddddcccc_z },
-	{ "elpm", AVR_OP_ELPM /*     1001000ddddd0111                  */, 2, 0x9007, 0xFE0F, 2, avr_dddddcccc_zp },
-	{ "eor", AVR_OP_EOR /*       001001rdddddrrrr                  */, 2, 0x2400, 0xFC00, 2, avr_rdddddrrrr },
+	{ "elpm", AVR_OP_ELPM /*     1001010111011000                  */, 3, 0x95D8, 0xFFFF, 2, avr_unique },
+	{ "elpm", AVR_OP_ELPM /*     1001000ddddd0110                  */, 3, 0x9006, 0xFE0F, 2, avr_dddddcccc_z },
+	{ "elpm", AVR_OP_ELPM /*     1001000ddddd0111                  */, 3, 0x9007, 0xFE0F, 2, avr_dddddcccc_zp },
+	{ "eor", AVR_OP_EOR /*       001001rdddddrrrr                  */, 1, 0x2400, 0xFC00, 2, avr_rdddddrrrr },
 	{ "fmul", AVR_OP_FMUL /*     000000110ddd1rrr                  */, 2, 0x0308, 0xFF88, 2, avr_dddcrrr },
 	{ "fmuls", AVR_OP_FMULS /*   000000111ddd0rrr                  */, 2, 0x0380, 0xFF88, 2, avr_dddcrrr },
 	{ "fmulsu", AVR_OP_FMULSU /* 000000111ddd1rrr                  */, 2, 0x0388, 0xFF88, 2, avr_dddcrrr },
-	{ "icall", AVR_OP_ICALL /*   1001010100001001                  */, 2, 0x9509, 0xFFFF, 2, avr_unique },
+	{ "icall", AVR_OP_ICALL /*   1001010100001001                  */, 3, 0x9509, 0xFFFF, 2, avr_unique },
 	{ "ijmp", AVR_OP_IJMP /*     1001010000001001                  */, 2, 0x9409, 0xFFFF, 2, avr_unique },
-	{ "in", AVR_OP_IN /*         10110AAdddddAAAA                  */, 2, 0xB000, 0xF800, 2, avr_AAdddddAAAA },
-	{ "inc", AVR_OP_INC /*       1001010ddddd0011                  */, 2, 0x9403, 0xFE0F, 2, avr_dddddcccc },
+	{ "in", AVR_OP_IN /*         10110AAdddddAAAA                  */, 1, 0xB000, 0xF800, 2, avr_AAdddddAAAA },
+	{ "inc", AVR_OP_INC /*       1001010ddddd0011                  */, 1, 0x9403, 0xFE0F, 2, avr_dddddcccc },
 	{ "jmp", AVR_OP_JMP /*       1001010kkkkk110k kkkkkkkkkkkkkkkk */, 3, 0x940C, 0xFE0E, 4, avr_kkkkkccck },
 	{ "lac", AVR_OP_LAC /*       1001001rrrrr0110                  */, 2, 0x9206, 0xFE0F, 2, avr_rrrrrcccc_z },
 	{ "las", AVR_OP_LAS /*       1001001rrrrr0101                  */, 2, 0x9205, 0xFE0F, 2, avr_rrrrrcccc_z },
@@ -642,49 +622,48 @@ static const AvrInstruction instructions[] = {
 	{ "ld", AVR_OP_LD /*         1001000ddddd0000                  */, 2, 0x8000, 0xFE0F, 2, avr_dddddcccc_z },
 	{ "ld", AVR_OP_LD /*         1001000ddddd0001                  */, 2, 0x9001, 0xFE0F, 2, avr_dddddcccc_zp },
 	{ "ld", AVR_OP_LD /*         1001000ddddd0010                  */, 2, 0x9002, 0xFE0F, 2, avr_dddddcccc_zm },
-	{ "ldd", AVR_OP_LDD /*       10q0qq0ddddd0qqq                  */, 3, 0x8000, 0xD208, 2, avr_qcqqcdddddcqqq_z },
-	{ "ldi", AVR_OP_LDI /*       1110KKKKddddKKKK                  */, 2, 0xE000, 0xF000, 2, avr_KKKKddddKKKK },
-	{ "lds", AVR_OP_LDS /*       1001000ddddd0000 kkkkkkkkkkkkkkkk */, 4, 0x9000, 0xFE0F, 4, avr_dddddcccc_load32 },
-	{ "lds", AVR_OP_LDS /*       10100kkkddddkkkk                  */, 2, 0xA000, 0xF800, 2, avr_kkkddddkkkk_load16 },
-	{ "lpm", AVR_OP_LPM /*       1001010111001000                  */, 2, 0x95C8, 0xFFFF, 2, avr_unique },
-	{ "lpm", AVR_OP_LPM /*       1001000ddddd0100                  */, 2, 0x9004, 0xFE0F, 2, avr_dddddcccc_z },
-	{ "lpm", AVR_OP_LPM /*       1001000ddddd0101                  */, 2, 0x9005, 0xFE0F, 2, avr_dddddcccc_zp },
-	{ "lsr", AVR_OP_LSR /*       1001010ddddd0110                  */, 2, 0x9406, 0xFE0F, 2, avr_dddddcccc },
-	{ "mov", AVR_OP_MOV /*       001011rdddddrrrr                  */, 2, 0x2C00, 0xFC00, 2, avr_rdddddrrrr },
-	{ "movw", AVR_OP_MOVW /*     00000001ddddrrrr                  */, 2, 0x0100, 0xFF00, 2, avr_ddddrrrr },
+	{ "ldd", AVR_OP_LDD /*       10q0qq0ddddd0qqq                  */, 2, 0x8000, 0xD208, 2, avr_qcqqcdddddcqqq_z },
+	{ "ldi", AVR_OP_LDI /*       1110KKKKddddKKKK                  */, 1, 0xE000, 0xF000, 2, avr_KKKKddddKKKK },
+	{ "lds", AVR_OP_LDS /*       1001000ddddd0000 kkkkkkkkkkkkkkkk */, 2, 0x9000, 0xFE0F, 4, avr_dddddcccc_load32 },
+	{ "lpm", AVR_OP_LPM /*       1001010111001000                  */, 3, 0x95C8, 0xFFFF, 2, avr_unique },
+	{ "lpm", AVR_OP_LPM /*       1001000ddddd0100                  */, 3, 0x9004, 0xFE0F, 2, avr_dddddcccc_z },
+	{ "lpm", AVR_OP_LPM /*       1001000ddddd0101                  */, 3, 0x9005, 0xFE0F, 2, avr_dddddcccc_zp },
+	{ "lsr", AVR_OP_LSR /*       1001010ddddd0110                  */, 1, 0x9406, 0xFE0F, 2, avr_dddddcccc },
+	{ "mov", AVR_OP_MOV /*       001011rdddddrrrr                  */, 1, 0x2C00, 0xFC00, 2, avr_rdddddrrrr },
+	{ "movw", AVR_OP_MOVW /*     00000001ddddrrrr                  */, 1, 0x0100, 0xFF00, 2, avr_ddddrrrr },
 	{ "mul", AVR_OP_MUL /*       100111rdddddrrrr                  */, 2, 0x9C00, 0xFC00, 2, avr_rdddddrrrr },
 	{ "muls", AVR_OP_MULS /*     00000010ddddrrrr                  */, 2, 0x0200, 0xFF00, 2, avr_ddddrrrr_2x },
 	{ "mulsu", AVR_OP_MULSU /*   000000110ddd0rrr                  */, 2, 0x0300, 0xFF88, 2, avr_dddcrrr },
-	{ "neg", AVR_OP_NEG /*       1001010ddddd0001                  */, 2, 0x9401, 0xFE0F, 2, avr_dddddcccc },
-	{ "nop", AVR_OP_NOP /*       0000000000000000                  */, 2, 0x0000, 0xFFFF, 2, avr_unique },
-	{ "or", AVR_OP_OR /*         001010rdddddrrrr                  */, 2, 0x2800, 0xFC00, 2, avr_rdddddrrrr },
-	{ "ori", AVR_OP_ORI /*       0110KKKKddddKKKK                  */, 2, 0x6000, 0xF000, 2, avr_KKKKddddKKKK },
-	{ "out", AVR_OP_OUT /*       10111AArrrrrAAAA                  */, 2, 0xB800, 0xF800, 2, avr_AArrrrrAAAA },
+	{ "neg", AVR_OP_NEG /*       1001010ddddd0001                  */, 1, 0x9401, 0xFE0F, 2, avr_dddddcccc },
+	{ "nop", AVR_OP_NOP /*       0000000000000000                  */, 1, 0x0000, 0xFFFF, 2, avr_unique },
+	{ "or", AVR_OP_OR /*         001010rdddddrrrr                  */, 1, 0x2800, 0xFC00, 2, avr_rdddddrrrr },
+	{ "ori", AVR_OP_ORI /*       0110KKKKddddKKKK                  */, 1, 0x6000, 0xF000, 2, avr_KKKKddddKKKK },
+	{ "out", AVR_OP_OUT /*       10111AArrrrrAAAA                  */, 1, 0xB800, 0xF800, 2, avr_AArrrrrAAAA },
 	{ "pop", AVR_OP_POP /*       1001000ddddd1111                  */, 2, 0x900F, 0xFE0F, 2, avr_dddddcccc },
 	{ "push", AVR_OP_PUSH /*     1001001ddddd1111                  */, 2, 0x920F, 0xFE0F, 2, avr_dddddcccc },
-	{ "rcall", AVR_OP_RCALL /*   1101kkkkkkkkkkkk                  */, 4, 0xD000, 0xF000, 2, avr_kkkkkkkkkkkk },
-	{ "ret", AVR_OP_RET /*       1001010100001000                  */, 2, 0x9508, 0xFFFF, 2, avr_unique },
-	{ "reti", AVR_OP_RETI /*     1001010100011000                  */, 2, 0x9518, 0xFFFF, 2, avr_unique },
+	{ "rcall", AVR_OP_RCALL /*   1101kkkkkkkkkkkk                  */, 3, 0xD000, 0xF000, 2, avr_kkkkkkkkkkkk },
+	{ "ret", AVR_OP_RET /*       1001010100001000                  */, 4, 0x9508, 0xFFFF, 2, avr_unique },
+	{ "reti", AVR_OP_RETI /*     1001010100011000                  */, 4, 0x9518, 0xFFFF, 2, avr_unique },
 	{ "rjmp", AVR_OP_RJMP /*     1100kkkkkkkkkkkk                  */, 2, 0xC000, 0xF000, 2, avr_kkkkkkkkkkkk },
-	{ "ror", AVR_OP_ROR /*       1001010ddddd0111                  */, 2, 0x9407, 0xFE0F, 2, avr_dddddcccc },
-	{ "sbc", AVR_OP_SBC /*       000010rdddddrrrr                  */, 2, 0x0800, 0xFC00, 2, avr_rdddddrrrr },
-	{ "sbci", AVR_OP_SBCI /*     0100KKKKddddKKKK                  */, 2, 0x4000, 0xF000, 2, avr_KKKKddddKKKK },
-	{ "sbi", AVR_OP_SBI /*       10011010AAAAAbbb                  */, 1, 0x9A00, 0xFF00, 2, avr_AAAAAbbb },
+	{ "ror", AVR_OP_ROR /*       1001010ddddd0111                  */, 1, 0x9407, 0xFE0F, 2, avr_dddddcccc },
+	{ "sbc", AVR_OP_SBC /*       000010rdddddrrrr                  */, 1, 0x0800, 0xFC00, 2, avr_rdddddrrrr },
+	{ "sbci", AVR_OP_SBCI /*     0100KKKKddddKKKK                  */, 1, 0x4000, 0xF000, 2, avr_KKKKddddKKKK },
+	{ "sbi", AVR_OP_SBI /*       10011010AAAAAbbb                  */, 2, 0x9A00, 0xFF00, 2, avr_AAAAAbbb },
 	{ "sbic", AVR_OP_SBIC /*     10011001AAAAAbbb                  */, 1, 0x9900, 0xFF00, 2, avr_AAAAAbbb },
 	{ "sbis", AVR_OP_SBIS /*     10011011AAAAAbbb                  */, 1, 0x9B00, 0xFF00, 2, avr_AAAAAbbb },
-	{ "sbiw", AVR_OP_SBIW /*     10010111KKddKKKK                  */, 1, 0x9700, 0xFF00, 2, avr_KKddKKKK },
+	{ "sbiw", AVR_OP_SBIW /*     10010111KKddKKKK                  */, 2, 0x9700, 0xFF00, 2, avr_KKddKKKK },
 	{ "sbrc", AVR_OP_SBRC /*     1111110rrrrr0bbb                  */, 1, 0xFC00, 0xFE08, 2, avr_rrrrrcbbb },
 	{ "sbrs", AVR_OP_SBRS /*     1111111rrrrr0bbb                  */, 1, 0xFE00, 0xFE08, 2, avr_rrrrrcbbb },
-	{ "sec", AVR_OP_SEC /*       1001010000001000                  */, 2, 0x9408, 0xFFFF, 2, avr_unique },
-	{ "seh", AVR_OP_SEH /*       1001010001011000                  */, 2, 0x9458, 0xFFFF, 2, avr_unique },
-	{ "sei", AVR_OP_SEI /*       1001010001111000                  */, 2, 0x9478, 0xFFFF, 2, avr_unique },
-	{ "sen", AVR_OP_SEN /*       1001010000101000                  */, 2, 0x9428, 0xFFFF, 2, avr_unique },
-	{ "ser", AVR_OP_SER /*       11101111dddd1111                  */, 2, 0xEF0F, 0xFF0F, 2, avr_ddddcccc },
-	{ "ses", AVR_OP_SES /*       1001010001001000                  */, 2, 0x9448, 0xFFFF, 2, avr_unique },
-	{ "set", AVR_OP_SET /*       1001010001101000                  */, 2, 0x9468, 0xFFFF, 2, avr_unique },
-	{ "sev", AVR_OP_SEV /*       1001010000111000                  */, 2, 0x9438, 0xFFFF, 2, avr_unique },
-	{ "sez", AVR_OP_SEZ /*       1001010000011000                  */, 2, 0x9418, 0xFFFF, 2, avr_unique },
-	{ "sleep", AVR_OP_SLEEP /*   1001010110001000                  */, 2, 0x9588, 0xFFFF, 2, avr_unique },
+	{ "sec", AVR_OP_SEC /*       1001010000001000                  */, 1, 0x9408, 0xFFFF, 2, avr_unique },
+	{ "seh", AVR_OP_SEH /*       1001010001011000                  */, 1, 0x9458, 0xFFFF, 2, avr_unique },
+	{ "sei", AVR_OP_SEI /*       1001010001111000                  */, 1, 0x9478, 0xFFFF, 2, avr_unique },
+	{ "sen", AVR_OP_SEN /*       1001010000101000                  */, 1, 0x9428, 0xFFFF, 2, avr_unique },
+	{ "ser", AVR_OP_SER /*       11101111dddd1111                  */, 1, 0xEF0F, 0xFF0F, 2, avr_ddddcccc },
+	{ "ses", AVR_OP_SES /*       1001010001001000                  */, 1, 0x9448, 0xFFFF, 2, avr_unique },
+	{ "set", AVR_OP_SET /*       1001010001101000                  */, 1, 0x9468, 0xFFFF, 2, avr_unique },
+	{ "sev", AVR_OP_SEV /*       1001010000111000                  */, 1, 0x9438, 0xFFFF, 2, avr_unique },
+	{ "sez", AVR_OP_SEZ /*       1001010000011000                  */, 1, 0x9418, 0xFFFF, 2, avr_unique },
+	{ "sleep", AVR_OP_SLEEP /*   1001010110001000                  */, 1, 0x9588, 0xFFFF, 2, avr_unique },
 	{ "spm", AVR_OP_SPM /*       1001010111101000                  */, 1, 0x95E8, 0xFFFF, 2, avr_unique },
 	{ "spm", AVR_OP_SPM /*       1001010111111000                  */, 1, 0x95F8, 0xFFFF, 2, avr_spmz },
 	{ "st", AVR_OP_ST /*         1001001rrrrr1100                  */, 2, 0x920C, 0xFE0F, 2, avr_rrrrrcccc_x },
@@ -699,11 +678,10 @@ static const AvrInstruction instructions[] = {
 	{ "st", AVR_OP_ST /*         1001001rrrrr0010                  */, 2, 0x9202, 0xFE0F, 2, avr_rrrrrcccc_zm },
 	{ "std", AVR_OP_STD /*       10q0qq1rrrrr0qqq                  */, 2, 0x8200, 0xD208, 2, avr_qcqqcrrrrrcqqq_z },
 	{ "sts", AVR_OP_STS /*       1001001ddddd0000 kkkkkkkkkkkkkkkk */, 2, 0x9200, 0xFE0F, 4, avr_dddddcccc_store32 },
-	{ "sts", AVR_OP_STS /*       10101kkkddddkkkk                  */, 2, 0xA800, 0xF800, 2, avr_kkkddddkkkk_store16 },
-	{ "sub", AVR_OP_SUB /*       000110rdddddrrrr                  */, 2, 0x1800, 0xFC00, 2, avr_rdddddrrrr },
-	{ "subi", AVR_OP_SUBI /*     0101KKKKddddKKKK                  */, 2, 0x5000, 0xF000, 2, avr_KKKKddddKKKK },
-	{ "swap", AVR_OP_SWAP /*     1001010ddddd0010                  */, 2, 0x9402, 0xFE0F, 2, avr_dddddcccc },
-	{ "wdr", AVR_OP_WDR /*       1001010110101000                  */, 2, 0x95A8, 0xFFFF, 2, avr_unique },
+	{ "sub", AVR_OP_SUB /*       000110rdddddrrrr                  */, 1, 0x1800, 0xFC00, 2, avr_rdddddrrrr },
+	{ "subi", AVR_OP_SUBI /*     0101KKKKddddKKKK                  */, 1, 0x5000, 0xF000, 2, avr_KKKKddddKKKK },
+	{ "swap", AVR_OP_SWAP /*     1001010ddddd0010                  */, 1, 0x9402, 0xFE0F, 2, avr_dddddcccc },
+	{ "wdr", AVR_OP_WDR /*       1001010110101000                  */, 1, 0x95A8, 0xFFFF, 2, avr_unique },
 	{ "xch", AVR_OP_XCH /*       1001001rrrrr0100                  */, 2, 0x9204, 0xFE0F, 2, avr_rrrrrcccc_z }
 };
 // clang-format on
@@ -743,5 +721,6 @@ ut32 avr_disassembler(const ut8 *buffer, const ut32 size, ut64 pc, const char *c
 	aop->cpu = cpu;
 	aop->size = ins->decode(ins->name, ins->id, data, pc, aop, sb);
 	aop->mask = ins->mbits;
+	aop->cycles = ins->cycles;
 	return aop->size;
 }

@@ -888,3 +888,49 @@ size: 0
 type: ill
 EOF
 RUN
+
+NAME=h8300h: halves of the extended registers
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=h8300
+e asm.cpu=h8300h
+e asm.bits=16
+e cfg.bigendian=true
+ar er1=0x11223344
+ar e1
+ar r1
+ar r1h
+ar r1l
+ar e2=0x5566
+ar r2h=0x77
+ar r2l=0x88
+ar er2
+EOF
+EXPECT=<<EOF
+e1 = 0x1122
+r1 = 0x3344
+r1h = 0x33
+r1l = 0x44
+er2 = 0x55667788
+EOF
+RUN
+
+NAME=h8300: no instructions with E0 to E7
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=h8300
+e asm.bits=16
+wx 1d4c69b8
+e asm.cpu=h8300h
+pi 2
+e asm.cpu=h8300
+pi 1
+pi 1 @ 2
+EOF
+EXPECT=<<EOF
+cmp.w r4,e4
+mov.w e0,@er3
+invalid
+invalid
+EOF
+RUN

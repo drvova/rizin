@@ -5,7 +5,7 @@
 #define RZ_V850_DISASM_H
 
 #define V850_INSTR_MAXLEN    16
-#define V850_OPERANDS_MAXLEN 32
+#define V850_OPERANDS_MAXLEN 64
 
 typedef enum {
 	V850_MOV = 0x0,
@@ -394,7 +394,7 @@ static inline const char *SR_get(ut8 regID, ut8 selID) {
 		case 1: return "MPUA0";
 		case 2: return "MPAT0";
 		case 4: return "MPLA1";
-		case 5: return "MPUT1";
+		case 5: return "MPUA1";
 		case 6: return "MPAT1";
 		case 8: return "MPLA2";
 		case 9: return "MPUA2";
@@ -422,7 +422,7 @@ static inline const char *SR_get(ut8 regID, ut8 selID) {
 		case 1: return "MPUA8";
 		case 2: return "MPAT8";
 		case 4: return "MPLA9";
-		case 5: return "MPUT9";
+		case 5: return "MPUA9";
 		case 6: return "MPAT9";
 		case 8: return "MPLA10";
 		case 9: return "MPUA10";
@@ -464,10 +464,10 @@ enum v850_sysregs {
 };
 
 enum v850_flags {
-	V850_FLAG_CY = 1,
-	V850_FLAG_OV,
-	V850_FLAG_S,
-	V850_FLAG_Z,
+	V850_FLAG_CY = 1 << 0,
+	V850_FLAG_OV = 1 << 1,
+	V850_FLAG_S = 1 << 2,
+	V850_FLAG_Z = 1 << 3,
 };
 
 typedef enum {
@@ -507,6 +507,13 @@ static inline ut32 extract(ut64 x, ut8 i, ut8 n) {
 	return (x >> i) & ((1 << n) - 1);
 }
 
+/**
+ * \brief The address which a branch relative to the instruction goes to
+ */
+static inline ut64 V850_target(const V850_Inst *i) {
+	return (ut32)(i->addr + i->sdisp);
+}
+
 static inline ut16 V850_word(const V850_Inst *i, unsigned index) {
 	rz_warn_if_fail(index >= 1 && index <= 4);
 	return extract(i->d, (index - 1) * 16, 16);
@@ -529,7 +536,7 @@ static inline ut8 get_reg3(const V850_Inst *i) {
 }
 
 static inline ut8 xi_reg3(const V850_Inst *i) {
-	return ((i->d >> 12) & 0xf) << 1;
+	return ((i->d >> 28) & 0xf) << 1;
 }
 
 static inline ut8 xi_reg4(const V850_Inst *i) {
@@ -617,9 +624,10 @@ static inline ut8 xiii_sub_r1(const V850_Inst *i) {
 	return (i->d >> 16) & 0x1f;
 }
 
-static inline ut8 xii_imm5(const V850_Inst *i) {
-	return i->d & 0x1f;
+static inline ut16 xii_imm9(const V850_Inst *i) {
+	return extract(i->d, 18, 4) << 5 | extract(i->d, 0, 5);
 }
+
 static inline ut8 xiii_imm5(const V850_Inst *i) {
 	return (V850_word(i, 1) >> 1) & 0x1f;
 }
@@ -628,12 +636,13 @@ static inline ut8 get_selID(const V850_Inst *i) {
 	return extract(i->d, 27, 5);
 }
 
+// The sub-opcode tells which of the two positions are in the higher halfword
 static inline ut8 bins_msb(const V850_Inst *i) {
-	return extract(i->d, 28, 4);
+	return extract(i->d, 28, 4) + (extract(i->d, 20, 7) != 0x0d ? 16 : 0);
 }
 
 static inline ut8 bins_lsb(const V850_Inst *i) {
-	return extract(i->d, 17, 3) | (extract(i->d, 27, 1) << 3);
+	return (extract(i->d, 17, 3) | (extract(i->d, 27, 1) << 3)) + (extract(i->d, 20, 7) == 0x09 ? 16 : 0);
 }
 
 static inline ut8 bins_pos(const V850_Inst *i) {

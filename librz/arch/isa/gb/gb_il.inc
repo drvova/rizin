@@ -138,8 +138,9 @@ static RzILOpBitVector *gb_il_resolve_addr_data(ut64 op_addr, RzILOpBitVector *t
 static RzILOpBitVector *gb_il_resolve_addr_code(ut64 op_addr, RzILOpBitVector *target_addr16) {
 	// Similar logic as in gb_op_calljump(), but dynamic.
 	if (op_addr >> 16) {
+		// only 0x4000-0x7fff is banked
 		return APPEND(
-			op_addr >> 16 ? ITE(MSB(UNSIGNED(15, target_addr16)), U16((op_addr >> 16) & 0xffff), U16(0)) : U16(0),
+			ITE(AND(MSB(UNSIGNED(15, target_addr16)), INV(MSB(DUP(target_addr16)))), U16((op_addr >> 16) & 0xffff), U16(0)),
 			DUP(target_addr16));
 	}
 	return UNSIGNED(32, target_addr16);

@@ -10,7 +10,7 @@ EOF
 EXPECT=<<EOF
 pc = 0xc000
 flags = 0x05
-%02%00%15
+1%02%00
 EOF
 RUN
 
@@ -1309,7 +1309,7 @@ aes; ar a; ar flags
 EOF
 EXPECT=<<EOF
 a = 0x00
-flags = 0x03
+flags = 0x43
 EOF
 RUN
 
@@ -1359,7 +1359,7 @@ aes; ar a; ar flags
 EOF
 EXPECT=<<EOF
 a = 0x80
-flags = 0x80
+flags = 0xc0
 EOF
 RUN
 
@@ -1407,7 +1407,7 @@ aes; ar a; ar flags
 EOF
 EXPECT=<<EOF
 a = 0x40
-flags = 0x01
+flags = 0x41
 EOF
 RUN
 
@@ -1424,7 +1424,7 @@ aes; ar a; ar flags
 EOF
 EXPECT=<<EOF
 a = 0x80
-flags = 0x80
+flags = 0xc0
 EOF
 RUN
 
@@ -2077,7 +2077,7 @@ aes; ar sp; pu 1 @ 0x1ff
 EOF
 EXPECT=<<EOF
 sp = 0xfe
-%82
+%b2
 EOF
 RUN
 
@@ -2375,5 +2375,119 @@ flags = 0x00
 flags = 0x00
 flags = 0x80
 flags = 0x80
+EOF
+RUN
+
+NAME=op: rol a, carry in and out
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+ar a=0xff
+ar C=1
+wx 2a
+aes; ar a; ar C
+EOF
+EXPECT=<<EOF
+a = 0xff
+C = 0x1
+EOF
+RUN
+
+NAME=op: lda $f0,x stays in the zero page
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+ae 0x42,0x10,=[1]
+ar x=0x20
+wx b5f0
+aes; ar a
+EOF
+EXPECT=<<EOF
+a = 0x42
+EOF
+RUN
+
+NAME=op: lda ($f0,x), pointer at the end of the zero page
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+wx 34 @ 0xff
+wx 0142 @ 0x134
+ar x=0x0f
+wx a1f0 @ 0x20
+ar pc=0x20
+wx 01 @ 0
+aes; ar a
+EOF
+EXPECT=<<EOF
+a = 0x01
+EOF
+RUN
+
+NAME=op: lda ($ff),y, pointer at the end of the zero page
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+wx 34 @ 0xff
+wx 42 @ 0x136
+ar y=2
+wx b1ff @ 0x20
+ar pc=0x20
+wx 01 @ 0
+aes; ar a
+EOF
+EXPECT=<<EOF
+a = 0x42
+EOF
+RUN
+
+NAME=op: jmp ($01ff) reads both bytes from the same page
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+wx 34 @ 0x1ff
+wx 01 @ 0x100
+wx 6cff01
+aes; ar pc
+EOF
+EXPECT=<<EOF
+pc = 0x0134
+EOF
+RUN
+
+NAME=op: jsr and rts wrap the stack
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+ar sp=0
+wx 201000; wx 60 @ 0x10
+aes; ar sp; ar pc; p8 1 @ 0x100; p8 1 @ 0x1ff
+aes; ar sp; ar pc
+EOF
+EXPECT=<<EOF
+sp = 0xfe
+pc = 0x0010
+00
+02
+sp = 0x00
+pc = 0x0003
+EOF
+RUN
+
+NAME=op: brk and rti restore the flags
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+ae 0x20,0xfffe,=[2]
+wx 40 @ 0x20
+ar flags=0x09
+aes; ar flags; aes; ar pc; ar D; ar I; ar C
+EOF
+EXPECT=<<EOF
+flags = 0x05
+pc = 0x0002
+D = 0x1
+I = 0x0
+C = 0x1
 EOF
 RUN

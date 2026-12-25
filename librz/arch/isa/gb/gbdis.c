@@ -203,6 +203,9 @@ static void gb_hardware_register_name(char *reg, size_t reg_sz, ut8 offset) {
 }
 
 RZ_IPI int gbDisass(RzAsmOp *op, const ut8 *buf, int len) {
+	if (len < 1) {
+		return 0;
+	}
 	int foo = gbOpLength(gb_op[buf[0]].type);
 	if (len < foo) {
 		return 0;
