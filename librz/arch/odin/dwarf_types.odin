@@ -347,7 +347,9 @@ dwarf_find_type :: proc "contextless" (
 		size^ = dwarf_bit_size(die)
 	}
 	im.depth += 1
+	outer := dwarf_enter_unit(im, die)
 	type, is_final := dwarf_parse_type(im, die, size, &{offset, active})
+	im.unit = outer
 	im.depth -= 1
 	if !is_final {
 		return nil

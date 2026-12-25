@@ -548,6 +548,9 @@ pdb_parse_enum :: proc "contextless" (im: ^Pdb_Import, type: ^binary.Pdb_Type) -
 	fields := pdb_fields(im, type)
 	for pointer in util.pointers(&fields) {
 		field := (^binary.Pdb_Type)(pointer)
+		if !util.precondition(field.kind == .Enumerate) {
+			continue
+		}
 		enum_case := types.Enum_Case {
 			name = util.rz_str_dup(pdb_name(field)),
 			val  = i64(binary.rz_bin_pdb_get_type_val(field)),

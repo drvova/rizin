@@ -173,6 +173,8 @@ dwarf_abstract_origin :: proc "contextless" (im: ^Dwarf_Import, offset: u64, nam
 	size: u64
 	own_name, linkage_name: cstring
 	type: ^types.Type
+	outer := dwarf_enter_unit(im, die)
+	defer im.unit = outer
 	for &attribute in debug_elements(&die.attrs, binary.Dwarf_Attribute) {
 		#partial switch attribute.at {
 		case .Name:
@@ -332,6 +334,8 @@ dwarf_apply_declaration :: proc "contextless" (
 	declaration: ^binary.Dwarf_Die,
 	function: ^Analysis_Dwarf_Function,
 ) {
+	outer := dwarf_enter_unit(im, declaration)
+	defer im.unit = outer
 	for &attribute in debug_elements(&declaration.attrs, binary.Dwarf_Attribute) {
 		#partial switch attribute.at {
 		case .Name:

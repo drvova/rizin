@@ -76,26 +76,55 @@ dwarf_die_at :: #force_inline proc "contextless" (im: ^Dwarf_Import, offset: u64
 	return (^binary.Dwarf_Die)(util.ht_up_find(im.dw.info.die_by_offset, offset, nil))
 }
 
+@(private = "file")
+dwarf_unit_of :: #force_inline proc "contextless" (im: ^Dwarf_Import, die: ^binary.Dwarf_Die) -> ^binary.Dwarf_Unit {
+	return (^binary.Dwarf_Unit)(util.ht_up_find(im.dw.info.unit_by_offset, u64(die.unit_offset), nil))
+}
+
+// Makes the unit of an entry the current one, because a reference can lead to another unit,
+// which has its own tables of strings and addresses. Returns the previous unit, which the
+// caller sets again when it is done with the entry.
+dwarf_enter_unit :: proc "contextless" (
+	im: ^Dwarf_Import,
+	die: ^binary.Dwarf_Die,
+) -> (
+	outer: ^binary.Dwarf_Unit,
+) {
+	outer = im.unit
+	if u64(die.unit_offset) != outer.offset {
+		if unit := dwarf_unit_of(im, die); unit != nil {
+			im.unit = unit
+		}
+	}
+	return outer
+}
+
 // Returns the owned name of the entry or of its declaration, or nil.
 dwarf_die_name :: proc "contextless" (im: ^Dwarf_Import, die: ^binary.Dwarf_Die) -> cstring {
-	if name := binary.rz_bin_dwarf_die_get_attr(die, .Name); name != nil {
-		return dwarf_text(im, name)
+	source := die
+	name := binary.rz_bin_dwarf_die_get_attr(die, .Name)
+	if name == nil {
+		specification := binary.rz_bin_dwarf_die_get_attr(die, .Specification)
+		if specification == nil {
+			return nil
+		}
+		source = dwarf_die_at(im, dwarf_reference(specification^))
+		if source == nil {
+			return nil
+		}
+		name = binary.rz_bin_dwarf_die_get_attr(source, .Name)
+		if name == nil {
+			return nil
+		}
 	}
-	specification := binary.rz_bin_dwarf_die_get_attr(die, .Specification)
-	if specification == nil {
-		return nil
-	}
-	declaration := dwarf_die_at(im, dwarf_reference(specification^))
-	if declaration == nil {
-		return nil
-	}
-	name := binary.rz_bin_dwarf_die_get_attr(declaration, .Name)
-	return dwarf_text(im, name) if name != nil else nil
+	outer := dwarf_enter_unit(im, source)
+	defer im.unit = outer
+	return dwarf_text(im, name)
 }
 
 // Returns the entries of the unit of an entry, or false if the unit is unknown.
 dwarf_siblings :: proc "contextless" (im: ^Dwarf_Import, die: ^binary.Dwarf_Die) -> (dies: []binary.Dwarf_Die, ok: bool) {
-	unit := (^binary.Dwarf_Unit)(util.ht_up_find(im.dw.info.unit_by_offset, u64(die.unit_offset), nil))
+	unit := dwarf_unit_of(im, die)
 	if unit == nil {
 		return nil, false
 	}
