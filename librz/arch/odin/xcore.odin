@@ -11,17 +11,16 @@ import util "rz:util/odin"
 
 @(private = "file")
 REGISTER_PROFILE :: "=PC	pc\n" +
-	"=SP	dp\n" +
-	"=BP	sp\n" +
+	"=SP	sp\n" +
+	"=BP	r10\n" +
+	"=LR	lr\n" +
 	"=SR	sr\n" +
 	"=SN	r0\n" +
-	"=A0	r4\n" +
-	"=A1	r5\n" +
-	"=A2	r6\n" +
-	"=A3	r7\n" +
-	"=A4	r8\n" +
-	"=A5	r9\n" +
-	"=A6	r10\n" +
+	"=R0	r0\n" +
+	"=A0	r0\n" +
+	"=A1	r1\n" +
+	"=A2	r2\n" +
+	"=A3	r3\n" +
 	"gpr	r0   .32 0 0\n" +
 	"gpr	r1   .32 4 0\n" +
 	"gpr	r2   .32 8 0\n" +
@@ -92,9 +91,11 @@ last_immediate :: proc "contextless" (instruction: ^cs.cs_insn) -> i64 {
 }
 
 // Relative addresses count units of 16 bits from the next instruction, also in the long encodings.
+// The address space has 32 bits.
 @(private = "file")
 relative_target :: proc "contextless" (instruction: ^cs.cs_insn) -> u64 {
-	return instruction.address + u64(instruction.size) + u64(last_immediate(instruction) * 2)
+	target := instruction.address + u64(instruction.size) + u64(last_immediate(instruction) * 2)
+	return u64(u32(target))
 }
 
 @(private = "file")
