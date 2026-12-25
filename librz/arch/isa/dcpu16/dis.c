@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <rz_endian.h>
+#include <rz_util/rz_str.h>
 #include "dcpu16.h"
 
 struct op_code {
@@ -35,11 +37,6 @@ typedef union {
 	struct op_basic b;
 	struct op_nbasic n;
 } op;
-
-static const int opCycle[] = {
-	0, 1, 2, 2, 2, 3, 3, 2, 2, 1, 1, 1, 2, 2, 2, 2
-};
-static const int opCycleB[] = { 0, 2 };
 
 static const char *opName[] = {
 	"", "set",
@@ -122,21 +119,24 @@ static int instrGet(ut16 in, op *o, ut16 a, ut16 b) {
 	return ret;
 }
 
-static int instrGetCycles(const op *o) {
-	if (o->code.opcode == 0)
-		return opCycleB[o->n.opcode] + needWord(o->n.a_type);
-	return opCycle[o->b.opcode] + needWord(o->b.a_type) + needWord(o->b.b_type);
-}
-
-int dcpu16_disasm(char *out, size_t size_out, const ut16 *inp, int len, int *cost) {
+/**
+ * \brief Disassemble one instruction.
+ * \param out Set to the text, which is "invalid" for an incomplete instruction
+ * \param len Number of bytes in \p buf, at least 2
+ * \return The size of the instruction in bytes, or of its first word if it is incomplete
+ */
+int dcpu16_disasm(char *out, size_t size_out, const ut8 *buf, int len) {
+	ut16 words[3] = { 0 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(words) && (i + 1) * sizeof(ut16) <= len; i++) {
+		words[i] = rz_read_le16(buf + i * sizeof(ut16));
+	}
 	op o;
 	memset(&o, 0, sizeof(o));
-
-	int delta = instrGet(inp[0], &o, inp[1], inp[2]);
-	if (cost) {
-		*cost = instrGetCycles(&o) + ((o.b.opcode >= 0xc) ? 1 : 0);
+	int size = instrGet(words[0], &o, words[1], words[2]) * sizeof(ut16);
+	if (size > len) {
+		rz_str_ncpy(out, "invalid", size_out);
+		return sizeof(ut16);
 	}
 	instrPrint(out, size_out, &o);
-	// ind = (o.b.opcode >= 0xC);
-	return delta << 1;
+	return size;
 }
