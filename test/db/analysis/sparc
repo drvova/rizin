@@ -444,7 +444,7 @@ sethi 0xb0, o0
 0x0002b938    1 8            root.0002b938
 0x0002bca4    1 8            root.0002bca4
 0x0002c05c    1 8            root.0002c05c
-0x0002c880    1 72           root.0002c880
+0x0002c880    2 72           root.0002c880
 ---
 0x0001bc04 0x0001bc1c 00:0000 24 j 0x0001bc38 f 0x0001bc1c
 0x0001bc1c 0x0001bc30 00:0000 20 j 0x0001bc98 f 0x0001bc30
@@ -509,5 +509,80 @@ asr = 0x0000000000000000
 csr = 0x0000000000000000
 asi = 0x0000000000000000
 fsr = 0x0000000000000000
+EOF
+RUN
+
+NAME=sparc v9 branches, stbar and bmask
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 02c8400301000000136800040100000003600004010000008143c00091b2432a
+ao 1 @ 0~opcode,type,jump,fail,delay
+ao 1 @ 8~opcode,type,jump,fail,delay
+ao 1 @ 16~opcode,type,jump,fail,delay
+ao 1 @ 24~opcode,type,jump,fail,delay
+ao 1 @ 28~opcode,type,jump,fail,delay
+EOF
+EXPECT=<<EOF
+opcode: brz g1, 0xc
+type: cjmp
+    - type: "reg"
+    - type: "imm"
+jump: 0x0000000c
+fail: 0x00000008
+delay: 1
+opcode: fbe fcc2, 0x18
+type: cjmp
+    - type: "imm"
+jump: 0x00000018
+fail: 0x00000010
+delay: 1
+opcode: fbne,pn fcc2, 0x20
+type: cjmp
+    - type: "imm"
+jump: 0x00000020
+fail: 0x00000018
+delay: 1
+opcode: stbar
+type: null
+opcode: bmask o1, o2, o0
+type: null
+    - type: "reg"
+    - type: "reg"
+    - type: "reg"
+EOF
+RUN
+
+NAME=sparc operands dropped by the disassembler
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 81c0000181c02004c2000001c220000181c80001
+ao 1 @ 0~type,rzil
+ao 1 @ 4~type,rzil
+ao 1 @ 8~type,rzil
+ao 1 @ 12~type,rzil
+ao 1 @ 16~type,rzil
+EOF
+EXPECT=<<EOF
+type: ujmp
+    - type: "reg"
+type: ujmp
+    - type: "reg"
+type: load
+    - type: "reg"
+type: store
+rzil: (storew 0 (var g1) (cast 32 false (var g1)))
+    - type: "reg"
+    - type: "mem"
+type: ret
 EOF
 RUN

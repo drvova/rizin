@@ -11,8 +11,201 @@
 #include "sparc_il.h"
 
 #if CS_API_MAJOR >= 6
+/**
+ * \brief Returns the condition of an integer register, or NULL if the condition is
+ * not defined. Only takes ownership of \p reg_val if it does not return NULL.
+ */
+static RzILOpPure *get_reg_condition(sparc_cc cc, RzILOpPure *reg_val, cs_mode mode) {
+	rz_return_val_if_fail(reg_val, NULL);
+	switch (cc) {
+	default:
+		// Reserved encoding
+		return NULL;
+	case SPARC_CC_REG_NZ:
+		return NON_ZERO(reg_val);
+	case SPARC_CC_REG_Z:
+		return IS_ZERO(reg_val);
+	case SPARC_CC_REG_LEZ:
+		return SLE(reg_val, UA(0));
+	case SPARC_CC_REG_LZ:
+		return SLT(reg_val, UA(0));
+	case SPARC_CC_REG_GZ:
+		return SGT(reg_val, UA(0));
+	case SPARC_CC_REG_GEZ:
+		return SGE(reg_val, UA(0));
+	}
+}
+
+static RzILOpPure *get_fcc_condition(sparc_cc cc, sparc_cc_field cc_field) {
+	switch (cc_field) {
+	default:
+	case SPARC_CC_FIELD_ICC:
+	case SPARC_CC_FIELD_XCC:
+		rz_warn_if_reached();
+		return NULL;
+	case SPARC_CC_FIELD_FCC0:
+	case SPARC_CC_FIELD_FCC1:
+	case SPARC_CC_FIELD_FCC2:
+	case SPARC_CC_FIELD_FCC3:
+		break;
+	}
+	if (!(cc & SPARC_CC_FCC_BEGIN)) {
+		rz_warn_if_reached();
+		return NULL;
+	}
+
+	switch (cc) {
+	default:
+		rz_warn_if_reached();
+		return NULL;
+	case SPARC_CC_FCC_A:
+		return IL_TRUE;
+	case SPARC_CC_FCC_N:
+		return IL_FALSE;
+	case SPARC_CC_FCC_U:
+		return GET_FCC_UN(cc_field);
+	case SPARC_CC_FCC_G:
+		return GET_FCC_GT(cc_field);
+	case SPARC_CC_FCC_UG:
+		return OR(GET_FCC_GT(cc_field), GET_FCC_UN(cc_field));
+	case SPARC_CC_FCC_L:
+		return GET_FCC_LT(cc_field);
+	case SPARC_CC_FCC_UL:
+		return OR(GET_FCC_LT(cc_field), GET_FCC_UN(cc_field));
+	case SPARC_CC_FCC_LG:
+		return OR(GET_FCC_LT(cc_field), GET_FCC_GT(cc_field));
+	case SPARC_CC_FCC_NE:
+		return OR(OR(GET_FCC_LT(cc_field), GET_FCC_GT(cc_field)), GET_FCC_UN(cc_field));
+	case SPARC_CC_FCC_E:
+		return GET_FCC_EQ(cc_field);
+	case SPARC_CC_FCC_UE:
+		return OR(GET_FCC_EQ(cc_field), GET_FCC_UN(cc_field));
+	case SPARC_CC_FCC_GE:
+		return OR(GET_FCC_EQ(cc_field), GET_FCC_GT(cc_field));
+	case SPARC_CC_FCC_UGE:
+		return OR(OR(GET_FCC_EQ(cc_field), GET_FCC_GT(cc_field)), GET_FCC_UN(cc_field));
+	case SPARC_CC_FCC_LE:
+		return OR(GET_FCC_EQ(cc_field), GET_FCC_LT(cc_field));
+	case SPARC_CC_FCC_ULE:
+		return OR(OR(GET_FCC_EQ(cc_field), GET_FCC_LT(cc_field)), GET_FCC_UN(cc_field));
+	case SPARC_CC_FCC_O:
+		return OR(OR(GET_FCC_EQ(cc_field), GET_FCC_LT(cc_field)), GET_FCC_GT(cc_field));
+	}
+}
+
+static RzILOpPure *get_cc_condition(sparc_cc cc, sparc_cc_field cc_field) {
+	RzILOpPure *ccf = NULL;
+	switch (cc_field) {
+	default:
+		rz_warn_if_reached();
+		return NULL;
+	case SPARC_CC_FIELD_ICC:
+		ccf = ICC();
+		break;
+	case SPARC_CC_FIELD_XCC:
+		ccf = XCC();
+		break;
+	}
+
+	switch (cc & ~(SPARC_CC_FCC_BEGIN | SPARC_CC_CPCC_BEGIN)) {
+	default:
+		rz_warn_if_reached();
+		rz_il_op_pure_free(ccf);
+		return NULL;
+	case SPARC_CC_ICC_A: // Always
+		rz_il_op_pure_free(ccf);
+		return IL_TRUE;
+	case SPARC_CC_ICC_N: // Never
+		rz_il_op_pure_free(ccf);
+		return IL_FALSE;
+	case SPARC_CC_ICC_NE: // Not Equal
+		return INV(BIT_Z(ccf));
+	case SPARC_CC_ICC_E: // Equal
+		return BIT_Z(ccf);
+	case SPARC_CC_ICC_G: // Greater
+		return LET("ccf", ccf, INV(OR(BIT_Z(VARLP("ccf")), XOR(BIT_N(VARLP("ccf")), BIT_V(VARLP("ccf"))))));
+	case SPARC_CC_ICC_LE: // Less or Equal
+		return LET("ccf", ccf, OR(BIT_Z(VARLP("ccf")), XOR(BIT_N(VARLP("ccf")), BIT_V(VARLP("ccf")))));
+	case SPARC_CC_ICC_GE: // Greater or Equal
+		return LET("ccf", ccf, INV(XOR(BIT_N(VARLP("ccf")), BIT_V(VARLP("ccf")))));
+	case SPARC_CC_ICC_L: // Less
+		return LET("ccf", ccf, XOR(BIT_N(VARLP("ccf")), BIT_V(VARLP("ccf"))));
+	case SPARC_CC_ICC_GU: // Greater Unsigned
+		return LET("ccf", ccf, INV(OR(BIT_C(VARLP("ccf")), BIT_Z(VARLP("ccf")))));
+	case SPARC_CC_ICC_LEU: // Less or Equal Unsigned
+		return LET("ccf", ccf, OR(BIT_C(VARLP("ccf")), BIT_Z(VARLP("ccf"))));
+	case SPARC_CC_ICC_CC: // Carry Clear/Great or Equal Unsigned
+		return INV(BIT_C(ccf));
+	case SPARC_CC_ICC_CS: // Carry Set/Less Unsigned
+		return BIT_C(ccf);
+	case SPARC_CC_ICC_POS: // Positive
+		return INV(BIT_N(ccf));
+	case SPARC_CC_ICC_NEG: // Negative
+		return BIT_N(ccf);
+	case SPARC_CC_ICC_VC: // Overflow Clear
+		return INV(BIT_V(ccf));
+	case SPARC_CC_ICC_VS: // Overflow Set
+		return BIT_V(ccf);
+	}
+}
+
+/**
+ * \brief Returns the condition of a MOVcc or FMOVcc instruction.
+ */
+static RzILOpPure *get_mov_condition(sparc_cc cc, sparc_cc_field cc_field) {
+	switch (cc_field) {
+	default:
+		rz_warn_if_reached();
+		return NULL;
+	case SPARC_CC_FIELD_FCC0:
+	case SPARC_CC_FIELD_FCC1:
+	case SPARC_CC_FIELD_FCC2:
+	case SPARC_CC_FIELD_FCC3:
+		return get_fcc_condition(cc, cc_field);
+	case SPARC_CC_FIELD_ICC:
+	case SPARC_CC_FIELD_XCC:
+		return get_cc_condition(cc, cc_field);
+	}
+}
+
+/**
+ * \brief Divide the 64 bit value Y:rs1 by the 32 bit value rs2. A quotient which
+ * doesn't fit into 32 bits is replaced by the nearest value which does.
+ * The flags describe the written value.
+ */
+static RzILOpEffect *div32_op(const cs_insn *insn, const cs_mode mode, const char *dst, RzILOpPure *src0, RzILOpPure *src1) {
+	RzILOpPure *dividend = APPEND(UNSIGNED(32, VARG("y")), UNSIGNED(32, src0));
+	RzILOpPure *divisor = UNSIGNED(32, src1);
+	RzILOpEffect *set_quotient = NULL;
+	RzILOpEffect *set_overflow = NULL;
+	RzILOpPure *limit = NULL;
+	if (insn->id == SPARC_INS_UDIV || insn->id == SPARC_INS_UDIVCC) {
+		set_quotient = SETL("quotient", DIV(dividend, UNSIGNED(64, divisor)));
+		set_overflow = SETL("overflow32", UGT(VARL("quotient"), U64(UT32_MAX)));
+		limit = U64(UT32_MAX);
+	} else {
+		// The quotient of the smallest dividend and -1 needs more than 64 bits.
+		set_quotient = SETL("quotient", SDIV(SIGNED(128, dividend), SIGNED(128, divisor)));
+		set_overflow = SETL("overflow32", INV(EQ(VARL("quotient"), SIGNED(128, UNSIGNED(32, VARL("quotient"))))));
+		limit = ITE(MSB(VARL("quotient")), S64(ST32_MIN), S64(ST32_MAX));
+	}
+	RzILOpEffect *divide = SEQ4(set_quotient,
+		set_overflow,
+		SETL("res", ITE(VARL("overflow32"), limit, UNSIGNED(64, VARL("quotient")))),
+		SSETG(dst, U642REG(VARL("res"))));
+	if (insn->id == SPARC_INS_UDIV || insn->id == SPARC_INS_SDIV) {
+		return divide;
+	}
+	return SEQ2(divide,
+		rz_sparc_set_ccr_flags(IL_FALSE, VARL("overflow32"), IS_ZERO(UNSIGNED(32, VARL("res"))), BIT(31, VARL("res")),
+			IL_FALSE, IL_FALSE, IS_ZERO(VARL("res")), MSB(VARL("res"))));
+}
+
 static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	RzILOpPure *src0 = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 0, 0));
 	RzILOpPure *src1 = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 1, 0));
 	const char *dst = cs_reg_name(handle, INSOP(2).reg);
@@ -25,33 +218,27 @@ static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, co
 		return SSETG(dst, SUB(src0, src1));
 	case SPARC_INS_TADDCC:
 	case SPARC_INS_TADDCCTV:
-	case SPARC_INS_ADDCC: {
-		RzILOpEffect *arith_op = SEQ2(rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_ADD, src0, src1, NULL, &bits), SSETG(dst, CAST_UA(VARL("res128"))));
-		if (insn->id == SPARC_INS_ADDCC) {
-			return arith_op;
-		} else if (insn->id == SPARC_INS_TADDCC) {
-			RzILOpPure *tagged_overflow = ITE(OR(OR(NON_ZERO(LOGAND(DUP(src0), UA(3))), NON_ZERO(LOGAND(DUP(src1), UA(3)))), ICC_V()), IL_TRUE, IL_FALSE);
-			return SEQ2(arith_op, rz_sparc_set_ccr_flags(NULL, tagged_overflow, NULL, NULL, NULL, NULL, NULL, NULL));
-		}
-		RzILOpPure *tagged_overflow = ITE(OR(OR(NON_ZERO(LOGAND(DUP(src0), UA(3))), NON_ZERO(LOGAND(DUP(src1), UA(3)))),
-							  add_overflow(UNSIGNED(32, DUP(src0)), UNSIGNED(32, DUP(src1)), ADD(DUP(src0), DUP(src0)))),
-			IL_TRUE, IL_FALSE);
-		return BRANCH(tagged_overflow, GOTO("trap"), arith_op);
-	}
+	case SPARC_INS_ADDCC:
 	case SPARC_INS_TSUBCC:
 	case SPARC_INS_TSUBCCTV:
 	case SPARC_INS_SUBCC: {
-		RzILOpEffect *arith_op = SEQ2(rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_SUB, src0, src1, NULL, &bits), SSETG(dst, CAST_UA(VARL("res128"))));
-		if (insn->id == SPARC_INS_SUBCC) {
+		bool is_add = insn->id == SPARC_INS_ADDCC || insn->id == SPARC_INS_TADDCC || insn->id == SPARC_INS_TADDCCTV;
+		RzILOpEffect *arith_op = SEQ2(rz_sparc_2args_ccr(is_add ? RZ_SPARC_CCR_OP_ADD : RZ_SPARC_CCR_OP_SUB, src0, src1, NULL, &bits), SSETG(dst, CAST_UA(VARL("res128"))));
+		if (insn->id == SPARC_INS_ADDCC || insn->id == SPARC_INS_SUBCC) {
 			return arith_op;
-		} else if (insn->id == SPARC_INS_TSUBCC) {
-			RzILOpPure *tagged_overflow = ITE(OR(OR(NON_ZERO(LOGAND(DUP(src0), UA(3))), NON_ZERO(LOGAND(DUP(src1), UA(3)))), ICC_V()), IL_TRUE, IL_FALSE);
-			return SEQ2(arith_op, rz_sparc_set_ccr_flags(NULL, tagged_overflow, NULL, NULL, NULL, NULL, NULL, NULL));
 		}
-		RzILOpPure *tagged_overflow = ITE(OR(OR(NON_ZERO(LOGAND(DUP(src0), UA(3))), NON_ZERO(LOGAND(DUP(src1), UA(3)))),
-							  sub_overflow(UNSIGNED(32, DUP(src0)), UNSIGNED(32, DUP(src1)), SUB(DUP(src0), DUP(src0)))),
-			IL_TRUE, IL_FALSE);
-		return BRANCH(tagged_overflow, GOTO("trap"), arith_op);
+		// The two lowest bits are the tag. It has to be zero in both operands.
+		RzILOpPure *is_tagged = NON_ZERO(LOGAND(LOGOR(DUP(src0), DUP(src1)), UA(3)));
+		if (insn->id == SPARC_INS_TADDCC || insn->id == SPARC_INS_TSUBCC) {
+			// The destination can be one of the operands.
+			return SEQ3(SETL("is_tagged", is_tagged),
+				arith_op,
+				rz_sparc_set_ccr_flags(NULL, OR(VARL("is_tagged"), ICC_V()), NULL, NULL, NULL, NULL, NULL, NULL));
+		}
+		RzILOpPure *arg0 = UNSIGNED(32, DUP(src0));
+		RzILOpPure *arg1 = UNSIGNED(32, DUP(src1));
+		RzILOpPure *overflow = is_add ? rz_sparc_add_overflow(arg0, arg1, ADD(DUP(arg0), DUP(arg1))) : rz_sparc_sub_overflow(arg0, arg1, SUB(DUP(arg0), DUP(arg1)));
+		return BRANCH(OR(is_tagged, overflow), GOTO("trap"), arith_op);
 	}
 	case SPARC_INS_ADDX: // a.k.a ADDC
 		return SSETG(dst, ADD(ADD(src0, src1), ITE(ICC_C(), UA(1), UA(0))));
@@ -66,52 +253,16 @@ static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, co
 	case SPARC_INS_ADDXCCC:
 		return SEQ2(rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_ADD, src0, src1, XCC_C(), &bits), SSETG(dst, CAST_UA(VARL("res128"))));
 	case SPARC_INS_UDIV:
-	case SPARC_INS_UDIVCC: {
-		RzILOpPure *dividend = APPEND(UNSIGNED(32, VARG("y")), UNSIGNED(32, src0));
-		RzILOpPure *divisor = UNSIGNED(64, src1);
-		RzILOpEffect *quotient = NULL;
-		RzILOpEffect *set_dst = NULL;
-		set_dst = SSETG(dst, ITE(SGE(VARL("res128"), UN(128, 0x80000000)), UA(0x7fffffff), CAST_UA(VARL("res128"))));
-
-		if (insn->id == SPARC_INS_UDIV) {
-			quotient = SETL("res128", UNSIGNED(128, DIV(dividend, divisor)));
-			return SEQ3(quotient, SSETG(dst, CAST_UA(VARL("res128"))), set_dst);
-		}
-		bits.icc_c = RZ_SPARC_CC_UNSET;
-		bits.xcc_v = RZ_SPARC_CC_UNSET;
-		bits.xcc_c = RZ_SPARC_CC_UNSET;
-		quotient = rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_UDIV, dividend, divisor, NULL, &bits);
-		return SEQ2(quotient, set_dst);
-	}
+	case SPARC_INS_UDIVCC:
 	case SPARC_INS_SDIV:
-	case SPARC_INS_SDIVCC: {
-		RzILOpPure *dividend = APPEND(UNSIGNED(32, VARG("y")), UNSIGNED(32, src0));
-		RzILOpPure *divisor = SIGNED(64, UNSIGNED(32, src1));
-		RzILOpEffect *quotient = NULL;
-		RzILOpEffect *set_dst = NULL;
-		set_dst = SSETG(dst, ITE(SGE(VARL("res128"), SN(128, 0x80000000)), UA(0x7fffffff), ITE(SLE(VARL("res128"), SN(128, -0x7fffffff)), UA(0xffffffff80000000ull), CAST_SA(VARL("res128")))));
-
-		if (insn->id == SPARC_INS_UDIV || insn->id == SPARC_INS_SDIV) {
-			quotient = SETL("res128", SIGNED(128, SDIV(dividend, divisor)));
-			return SEQ3(quotient, SSETG(dst, CAST_SA(VARL("res128"))), set_dst);
-		}
-		bits.icc_c = RZ_SPARC_CC_UNSET;
-		bits.xcc_v = RZ_SPARC_CC_UNSET;
-		bits.xcc_c = RZ_SPARC_CC_UNSET;
-		quotient = rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_SDIV, dividend, divisor, NULL, &bits);
-		return SEQ2(quotient, set_dst);
-	}
+	case SPARC_INS_SDIVCC:
+		return div32_op(insn, mode, dst, src0, src1);
 	case SPARC_INS_UMUL:
 	case SPARC_INS_UMULCC:
 	case SPARC_INS_SMUL:
 	case SPARC_INS_SMULCC: {
 		RzILOpPure *fac0 = NULL;
 		RzILOpPure *fac1 = NULL;
-		RzSparcCCROp ccr_op = RZ_SPARC_CCR_OP_SMUL;
-		if (insn->id == SPARC_INS_UMUL || insn->id == SPARC_INS_UMULCC) {
-			ccr_op = RZ_SPARC_CCR_OP_SMUL;
-		}
-
 		if (insn->id == SPARC_INS_UMUL || insn->id == SPARC_INS_UMULCC) {
 			fac0 = UNSIGNED(64, UNSIGNED(32, src0));
 			fac1 = UNSIGNED(64, UNSIGNED(32, src1));
@@ -125,11 +276,12 @@ static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, co
 			bits.icc_c = RZ_SPARC_CC_UNSET;
 			bits.xcc_v = RZ_SPARC_CC_UNSET;
 			bits.xcc_c = RZ_SPARC_CC_UNSET;
-			prod = rz_sparc_2args_ccr(ccr_op, fac0, fac1, NULL, &bits);
+			prod = rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_MUL, fac0, fac1, NULL, &bits);
 		} else {
 			prod = SETL("res128", MUL(fac0, fac1));
 		}
-		return SEQ3(prod, SSETG(dst, CAST_UA(VARL("res128"))), SETG("y", CAST_UA(SHIFTR0(VARL("res128"), U8(32)))));
+		// Y has 32 bits, the others are always zero.
+		return SEQ3(prod, SSETG(dst, CAST_UA(VARL("res128"))), SETG("y", CAST_UA(UNSIGNED(32, SHIFTR0(VARL("res128"), U8(32))))));
 	}
 	case SPARC_INS_MULSCC: {
 		RzILOpPure *multiplier = SHIFTR(XOR(ICC_N(), ICC_V()), VARL("rs1"), U8(1));
@@ -155,9 +307,9 @@ static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, co
 				SETL("res128", LOGXOR(VARL("res128"), ITE(LSB(SHIFTR0(VARL("rs2"), VARL("i"))), SHIFTL0(VARL("rs1"), VARL("i")), UN(128, 0)))),
 				SETL("i", ADD(VARL("i"), U8(1)))));
 		if (insn->id == SPARC_INS_XMULX) {
-			return SEQ3(setup_args, multiply, SSETG(dst, UNSIGNED(64, VARL("res128"))));
+			return SEQ3(setup_args, multiply, SSETG(dst, CAST_UA(VARL("res128"))));
 		}
-		return SEQ3(setup_args, multiply, SSETG(dst, UNSIGNED(64, SHIFTR0(VARL("res128"), U8(64)))));
+		return SEQ3(setup_args, multiply, SSETG(dst, CAST_UA(SHIFTR0(VARL("res128"), U8(64)))));
 	}
 	}
 	rz_warn_if_reached();
@@ -222,32 +374,16 @@ static size_t fload_dst_width_bits(const cs_insn *insn) {
 static size_t fload_operands_width_bits(const cs_insn *insn) {
 	rz_return_val_if_fail(insn, 0);
 	switch (insn->id) {
-	case SPARC_INS_FXTOS:
-	case SPARC_INS_FXTOD:
-	case SPARC_INS_FXTOQ:
 	case SPARC_INS_FITOS:
 	case SPARC_INS_FITOD:
 	case SPARC_INS_FITOQ:
-		// Input operands are not floats but bitvectors in float registers.
-		// Hence have a float width of 0.
-		return 0;
-	case SPARC_INS_FCMPEQ16:
-	case SPARC_INS_FCMPGT16:
-	case SPARC_INS_FCMPLE16:
-	case SPARC_INS_FCMPNE16:
-	case SPARC_INS_FLCMPD:
 	case SPARC_INS_FLCMPS:
-		return SPARC_HALF_WORD;
 	case SPARC_INS_MOVSTOSW:
 	case SPARC_INS_MOVSTOUW:
 	case SPARC_INS_FSRC1S:
 	case SPARC_INS_FSRC2S:
 	case SPARC_INS_FCMPS:
 	case SPARC_INS_FCMPES:
-	case SPARC_INS_FCMPEQ32:
-	case SPARC_INS_FCMPGT32:
-	case SPARC_INS_FCMPLE32:
-	case SPARC_INS_FCMPNE32:
 	case SPARC_INS_FSTOD:
 	case SPARC_INS_FSTOI:
 	case SPARC_INS_FSTOQ:
@@ -285,6 +421,18 @@ static size_t fload_operands_width_bits(const cs_insn *insn) {
 	case SPARC_INS_FSQRTS:
 	case SPARC_INS_FSMULD:
 		return SPARC_WORD;
+	case SPARC_INS_FXTOS:
+	case SPARC_INS_FXTOD:
+	case SPARC_INS_FXTOQ:
+	case SPARC_INS_FLCMPD:
+	case SPARC_INS_FCMPEQ16:
+	case SPARC_INS_FCMPGT16:
+	case SPARC_INS_FCMPLE16:
+	case SPARC_INS_FCMPNE16:
+	case SPARC_INS_FCMPEQ32:
+	case SPARC_INS_FCMPGT32:
+	case SPARC_INS_FCMPLE32:
+	case SPARC_INS_FCMPNE32:
 	case SPARC_INS_FPADD16:
 	case SPARC_INS_FPSUB16:
 	case SPARC_INS_FPADD32:
@@ -373,6 +521,9 @@ static RzILOpEffect *simd_op(const csh handle, const cs_insn *insn, const cs_mod
 	RzILOpPure *src0 = NULL;
 	RzILOpPure *src1 = NULL;
 	sparc_reg dst = 0;
+	if (!HAS_OPS(insn->id == SPARC_INS_FEXPAND ? 2 : 3)) {
+		return NULL;
+	}
 	switch (insn->id) {
 	default:
 		rz_warn_if_reached();
@@ -403,6 +554,9 @@ static RzILOpEffect *simd_op(const csh handle, const cs_insn *insn, const cs_mod
 }
 
 static RzILOpEffect *simd_mul_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	size_t dst_width = fload_dst_width_bits(insn);
 
 	RzILOpPure *src1 = NULL;
@@ -463,7 +617,7 @@ static RzILOpEffect *simd_mul_op(const csh handle, const cs_insn *insn, const cs
 			op1 = UNSIGNED(32, LOGAND(U64(0xff), SHIFTR0(VARL("rs1"), MUL(U8(16), VARL("i")))));
 			mul_step = SETL("m", SE_MS16B(op1, op2));
 		} else {
-			op1 = UNSIGNED(32, LOGAND(U64(0xff), SHIFTR0(VARL("rs1"), ADD(U8(8), MUL(U8(16), VARL("i"))))));
+			op1 = SIGNED(32, SIGNED(8, SHIFTR0(VARL("rs1"), ADD(U8(8), MUL(U8(16), VARL("i"))))));
 			mul_step = SETL("m", MS16B(op1, op2));
 		}
 		RzILOpEffect *assign = SETL("res", DEPOSIT64(VARL("res"), MUL(U8(16), VARL("i")), U32(16), VARL("m")));
@@ -485,7 +639,7 @@ static RzILOpEffect *simd_mul_op(const csh handle, const cs_insn *insn, const cs
 		RzILOpEffect *mul_step = NULL;
 		RzILOpPure *op2 = SIGNED(32, SIGNED(16, SHIFTR0(VARL("rs2"), MUL(U8(16), VARL("i")))));
 		if (insn->id == SPARC_INS_FMULD8SUX16) {
-			op1 = LOGAND(U32(0xff), SHIFTR0(VARL("rs1"), ADD(U8(8), MUL(U8(16), VARL("i")))));
+			op1 = SIGNED(32, SIGNED(8, SHIFTR0(VARL("rs1"), ADD(U8(8), MUL(U8(16), VARL("i"))))));
 			mul_step = SETL("m", SHIFTL0(MUL(op1, op2), U8(8)));
 		} else {
 			op1 = LOGAND(U32(0xff), SHIFTR0(VARL("rs1"), MUL(U8(16), VARL("i"))));
@@ -554,6 +708,9 @@ static RzILOpEffect *simd_mul_op(const csh handle, const cs_insn *insn, const cs
 
 static RzILOpEffect *arithmetic_float_op_3(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	size_t width = fload_operands_width_bits(insn);
 	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, width);
 	RzILOpPure *src1 = rz_sparc_cs_get_operand(handle, insn, mode, 1, width);
@@ -583,18 +740,21 @@ static RzILOpEffect *arithmetic_float_op_3(const csh handle, const cs_insn *insn
 	case SPARC_INS_FHADDS:
 	case SPARC_INS_FHADDD:
 	case SPARC_INS_FNHADDS:
-	case SPARC_INS_FNHADDD: {
-		RzILOpPure *divisor = (insn->id == SPARC_INS_FNHADDS || insn->id == SPARC_INS_FHADDS) ? INT2F(RZ_FLOAT_IEEE754_BIN_32, SPARC_RMODE(), U32(2)) : INT2F(RZ_FLOAT_IEEE754_BIN_64, SPARC_RMODE(), U64(2));
-		RzILOpPure *res = FDIV(SPARC_RMODE(), FADD(SPARC_RMODE(), src0, src1), divisor);
+	case SPARC_INS_FNHADDD:
+	case SPARC_INS_FHSUBS:
+	case SPARC_INS_FHSUBD: {
+		// The sum can't overflow and is rounded only once. So calculate in the next wider format.
+		RzFloatFormat fmt = width == SPARC_WORD ? RZ_FLOAT_IEEE754_BIN_32 : RZ_FLOAT_IEEE754_BIN_64;
+		RzFloatFormat wide = width == SPARC_WORD ? RZ_FLOAT_IEEE754_BIN_64 : RZ_FLOAT_IEEE754_BIN_128;
+		bool is_sub = insn->id == SPARC_INS_FHSUBS || insn->id == SPARC_INS_FHSUBD;
+		src0 = FCONVERT(wide, SPARC_RMODE(), src0);
+		src1 = FCONVERT(wide, SPARC_RMODE(), src1);
+		RzILOpPure *sum = is_sub ? FSUB(SPARC_RMODE(), src0, src1) : FADD(SPARC_RMODE(), src0, src1);
+		RzILOpPure *res = FCONVERT(fmt, SPARC_RMODE(), FDIV(SPARC_RMODE(), sum, INT2F(wide, SPARC_RMODE(), U64(2))));
 		if (insn->id == SPARC_INS_FNHADDS || insn->id == SPARC_INS_FNHADDD) {
 			res = FNEG(res);
 		}
 		return rz_sparc_fpure_to_freg(handle, mode, dst, res, width);
-	}
-	case SPARC_INS_FHSUBS:
-	case SPARC_INS_FHSUBD: {
-		RzILOpPure *divisor = insn->id == SPARC_INS_FHSUBS ? INT2F(RZ_FLOAT_IEEE754_BIN_32, SPARC_RMODE(), U32(2)) : INT2F(RZ_FLOAT_IEEE754_BIN_64, SPARC_RMODE(), U64(2));
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FDIV(SPARC_RMODE(), FSUB(SPARC_RMODE(), src0, src1), divisor), width);
 	}
 	case SPARC_INS_FDIVS:
 	case SPARC_INS_FDIVD:
@@ -620,6 +780,9 @@ static RzILOpEffect *arithmetic_float_op_3(const csh handle, const cs_insn *insn
 
 static RzILOpEffect *arithmetic_float_op_2(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(2)) {
+		return NULL;
+	}
 	size_t width = fload_operands_width_bits(insn);
 	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, width);
 	sparc_reg dst = INSOP(1).reg;
@@ -634,7 +797,19 @@ static RzILOpEffect *arithmetic_float_op_2(const csh handle, const cs_insn *insn
 		NOT_IMPLEMENTED;
 	case SPARC_INS_FMOVS:
 	case SPARC_INS_FMOVD:
-	case SPARC_INS_FMOVQ:
+	case SPARC_INS_FMOVQ: {
+		RzILOpEffect *move = rz_sparc_fpure_to_freg(handle, mode, dst, src0, width);
+		if (INSCC_RAW() == SPARC_CC_UNDEF) {
+			return move;
+		}
+		// FMOVcc has the same id.
+		RzILOpPure *cond = get_mov_condition(INSCC_RAW(), INSDETAIL().cc_field);
+		if (!cond) {
+			rz_il_op_effect_free(move);
+			return NULL;
+		}
+		return BRANCH(cond, move, NOP());
+	}
 	case SPARC_INS_FSRC1:
 	case SPARC_INS_FSRC2:
 	case SPARC_INS_FSRC1S:
@@ -651,8 +826,25 @@ static RzILOpEffect *arithmetic_float_op_2(const csh handle, const cs_insn *insn
 	}
 }
 
+/**
+ * \brief Convert the float \p src to a signed integer of \p width bits. The fraction is
+ * dropped, whatever the rounding mode is. Values out of range and NaN are replaced
+ * by the smallest or the largest integer, depending on their sign.
+ */
+static RzILOpEffect *float_to_int(const csh handle, const cs_mode mode, sparc_reg dst, RzILOpFloat *src, size_t src_width, size_t width) {
+	RzFloatFormat fmt = src_width == SPARC_WORD ? RZ_FLOAT_IEEE754_BIN_32 : (src_width == SPARC_DOUBLE_WORD ? RZ_FLOAT_IEEE754_BIN_64 : RZ_FLOAT_IEEE754_BIN_128);
+	ut64 min = 1ull << (width - 1);
+	RzILOpPure *in_range = FLT(FABS(VARL("float")), INT2F(fmt, SPARC_RMODE(), U64(min)));
+	RzILOpPure *limit = ITE(MSB(F2BV(VARL("float"))), UN(width, min), UN(width, min - 1));
+	return SEQ2(SETL("float", src),
+		rz_sparc_bv_to_consec_regs(handle, mode, dst, ITE(in_range, F2SINT(width, RZ_FLOAT_RMODE_RTZ, VARL("float")), limit), width));
+}
+
 static RzILOpEffect *convert_float_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(2)) {
+		return NULL;
+	}
 	size_t src_width = fload_operands_width_bits(insn);
 	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, src_width);
 	size_t dst_width = fload_dst_width_bits(insn);
@@ -673,17 +865,17 @@ static RzILOpEffect *convert_float_op(const csh handle, const cs_insn *insn, con
 	case SPARC_INS_FDTOX:
 	case SPARC_INS_FQTOX:
 	case SPARC_INS_FSTOX:
-		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2INT(dst_width, SPARC_RMODE(), src0), dst_width);
+		return float_to_int(handle, mode, dst, src0, src_width, dst_width);
 	// BitVector to Float
 	case SPARC_INS_FITOS:
 	case SPARC_INS_FXTOS:
-		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_32, SPARC_RMODE(), src0)), dst_width);
+		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_32, SPARC_RMODE(), F2BV(src0))), dst_width);
 	case SPARC_INS_FXTOD:
 	case SPARC_INS_FITOD:
-		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_64, SPARC_RMODE(), src0)), dst_width);
+		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_64, SPARC_RMODE(), F2BV(src0))), dst_width);
 	case SPARC_INS_FITOQ:
 	case SPARC_INS_FXTOQ:
-		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_128, SPARC_RMODE(), src0)), dst_width);
+		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_128, SPARC_RMODE(), F2BV(src0))), dst_width);
 	// Float to Float
 	case SPARC_INS_FDTOS:
 	case SPARC_INS_FQTOS:
@@ -699,14 +891,10 @@ static RzILOpEffect *convert_float_op(const csh handle, const cs_insn *insn, con
 
 static RzILOpEffect *compare_float_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
-	size_t src_width = fload_operands_width_bits(insn);
-	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, src_width);
-	RzILOpPure *src1 = rz_sparc_cs_get_operand(handle, insn, mode, 1, src_width);
-	if (!src0 || !src1) {
-		rz_warn_if_reached();
+	if (!HAS_OPS(2)) {
 		return NULL;
 	}
-	size_t fcc = 4;
+	size_t fcc = 0;
 	switch (INSDETAIL().cc_field) {
 	default:
 		rz_warn_if_reached();
@@ -720,6 +908,15 @@ static RzILOpEffect *compare_float_op(const csh handle, const cs_insn *insn, con
 		fcc = INSDETAIL().cc_field;
 		break;
 	}
+	size_t src_width = fload_operands_width_bits(insn);
+	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, src_width);
+	RzILOpPure *src1 = rz_sparc_cs_get_operand(handle, insn, mode, 1, src_width);
+	if (!src0 || !src1) {
+		rz_il_op_pure_free(src0);
+		rz_il_op_pure_free(src1);
+		rz_warn_if_reached();
+		return NULL;
+	}
 
 	switch (insn->id) {
 	case SPARC_INS_FCMPS:
@@ -727,10 +924,10 @@ static RzILOpEffect *compare_float_op(const csh handle, const cs_insn *insn, con
 	case SPARC_INS_FCMPQ: {
 		RzILOpEffect *get_v =
 			SETL("fcc_v",
-				ITE(OR(IS_FNAN(VARL("flx")), IS_FNAN(VARL("fly"))), UA(3),
-					ITE(FEQ(VARL("flx"), VARL("fly")), UA(0),
-						ITE(FLT(VARL("flx"), VARL("fly")), UA(1),
-							UA(2)))));
+				ITE(OR(IS_FNAN(VARL("flx")), IS_FNAN(VARL("fly"))), U64(3),
+					ITE(FEQ(VARL("flx"), VARL("fly")), U64(0),
+						ITE(FLT(VARL("flx"), VARL("fly")), U64(1),
+							U64(2)))));
 		RzILOpEffect *set_v = SET_FCC(fcc, VARL("fcc_v"));
 		return SEQ3(SETL("flx", src0),
 			SETL("fly", src1),
@@ -740,23 +937,27 @@ static RzILOpEffect *compare_float_op(const csh handle, const cs_insn *insn, con
 	case SPARC_INS_FCMPED:
 	case SPARC_INS_FCMPEQ: {
 		RzILOpEffect *get_v = SETL("fcc_v",
-			ITE(FEQ(VARL("flx"), VARL("fly")), UA(0),
-				ITE(FLT(VARL("flx"), VARL("fly")), UA(1),
-					UA(2))));
+			ITE(FEQ(VARL("flx"), VARL("fly")), U64(0),
+				ITE(FLT(VARL("flx"), VARL("fly")), U64(1),
+					U64(2))));
 		RzILOpEffect *set_v = SET_FCC(fcc, VARL("fcc_v"));
 		return SEQ3(SETL("flx", src0),
 			SETL("fly", src1),
 			BRANCH(OR(IS_FNAN(VARL("flx")), IS_FNAN(VARL("fly"))),
-				SEQ2(SET_FCC(fcc, UA(3)), GOTO("fp_exception")),
+				SEQ2(SET_FCC(fcc, U64(3)), GOTO("fp_exception")),
 				SEQ2(get_v, set_v)));
 	}
 	case SPARC_INS_FLCMPD:
 	case SPARC_INS_FLCMPS: {
+		// -0.0 is less than +0.0.
+		RzILOpPure *is_less = OR(FLT(VARL("flx"), VARL("fly")),
+			AND(AND(IS_FZERO(VARL("flx")), IS_FZERO(VARL("fly"))),
+				AND(MSB(F2BV(VARL("flx"))), INV(MSB(F2BV(VARL("fly")))))));
 		RzILOpEffect *get_v =
 			SETL("fcc_v",
-				ITE(IS_FNAN(VARL("fly")), UA(3),
-					ITE(IS_FNAN(VARL("flx")), UA(2),
-						ITE(FLT(VARL("flx"), VARL("fly")), UA(1), UA(0)))));
+				ITE(IS_FNAN(VARL("fly")), U64(3),
+					ITE(IS_FNAN(VARL("flx")), U64(2),
+						ITE(is_less, U64(1), U64(0)))));
 		RzILOpEffect *set_v = SET_FCC(fcc, VARL("fcc_v"));
 		return SEQ3(SETL("flx", src0),
 			SETL("fly", src1),
@@ -764,55 +965,65 @@ static RzILOpEffect *compare_float_op(const csh handle, const cs_insn *insn, con
 	}
 	}
 
-	rz_il_op_pure_free(src0);
-	rz_il_op_pure_free(src1);
-	// Input registers are always 64 bit wide, but the chunks to compare are
-	// src_width wide.
-	src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, SPARC_DOUBLE_WORD);
-	src1 = rz_sparc_cs_get_operand(handle, insn, mode, 1, SPARC_DOUBLE_WORD);
-	src0 = F2BV(src0);
-	src1 = F2BV(src1);
-	const char *dst = cs_reg_name(handle, INSOP(2).reg);
-	if (!dst) {
-		rz_warn_if_reached();
+	if (!HAS_OPS(3)) {
+		rz_il_op_pure_free(src0);
+		rz_il_op_pure_free(src1);
 		return NULL;
 	}
-	rz_il_bool_2args_op *cmp;
+	const char *dst = cs_reg_name(handle, INSOP(2).reg);
+	size_t part_width = SPARC_WORD;
+	rz_il_bool_2args_op *cmp = NULL;
 	switch (insn->id) {
 	default:
-		rz_warn_if_reached();
-		NOT_IMPLEMENTED;
+		break;
 	case SPARC_INS_FCMPEQ16:
+		part_width = SPARC_HALF_WORD;
+		// fallthrough
 	case SPARC_INS_FCMPEQ32:
 		cmp = rz_il_op_new_eq;
 		break;
 	case SPARC_INS_FCMPGT16:
+		part_width = SPARC_HALF_WORD;
+		// fallthrough
 	case SPARC_INS_FCMPGT32:
 		cmp = rz_il_op_new_sgt;
 		break;
 	case SPARC_INS_FCMPLE16:
+		part_width = SPARC_HALF_WORD;
+		// fallthrough
 	case SPARC_INS_FCMPLE32:
 		cmp = rz_il_op_new_sle;
 		break;
 	case SPARC_INS_FCMPNE16:
+		part_width = SPARC_HALF_WORD;
+		// fallthrough
 	case SPARC_INS_FCMPNE32:
 		cmp = rz_il_op_new_ne;
 		break;
 	}
-	// Compare each chunk
-	RzILOpEffect *seq = NULL;
-	for (size_t i = 0; i < SPARC_DOUBLE_WORD; i += src_width) {
-		RzILOpEffect *cmp_set = BRANCH(cmp(
-						       SIGNED(src_width, SHIFTR0(VARL("left"), U8(i))),
-						       SIGNED(src_width, SHIFTR0(VARL("right"), U8(i)))),
-			SET_BIT(i / src_width, dst, SPARC_ARCH_BITS), EMPTY());
-		seq = !seq ? cmp_set : SEQ2(seq, cmp_set);
+	if (!dst || !cmp) {
+		rz_warn_if_reached();
+		rz_il_op_pure_free(src0);
+		rz_il_op_pure_free(src1);
+		return NULL;
 	}
-	return SEQ4(SSETG(dst, UA(0)), SETL("left", src0), SETL("right", src1), seq);
+	// Compare each partition
+	RzILOpEffect *seq = SETL("res", UA(0));
+	for (size_t i = 0; i < SPARC_DOUBLE_WORD / part_width; ++i) {
+		RzILOpPure *is_set = cmp(
+			UNSIGNED(part_width, SHIFTR0(VARL("left"), U8(i * part_width))),
+			UNSIGNED(part_width, SHIFTR0(VARL("right"), U8(i * part_width))));
+		seq = SEQ2(seq, SETL("res", LOGOR(VARL("res"), ITE(is_set, UA(1ull << i), UA(0)))));
+	}
+	return SEQ4(SETL("left", F2BV(src0)), SETL("right", F2BV(src1)), seq, SSETG(dst, VARL("res")));
 }
 
 static RzILOpEffect *arithmetic_float_op_1(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	bool is_sqrt = insn->id == SPARC_INS_FSQRTS || insn->id == SPARC_INS_FSQRTD || insn->id == SPARC_INS_FSQRTQ;
+	if (!HAS_OPS(is_sqrt ? 2 : 1)) {
+		return NULL;
+	}
 	size_t width = fload_operands_width_bits(insn);
 	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, width);
 	if (!src0) {
@@ -842,6 +1053,9 @@ static RzILOpEffect *arithmetic_float_op_1(const csh handle, const cs_insn *insn
 
 static RzILOpEffect *logic_float_op_3(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	size_t width = fload_operands_width_bits(insn);
 	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, width);
 	RzILOpPure *src1 = rz_sparc_cs_get_operand(handle, insn, mode, 1, width);
@@ -890,6 +1104,9 @@ static RzILOpEffect *logic_float_op_3(const csh handle, const cs_insn *insn, con
 
 static RzILOpEffect *logic_float_op_1(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(2)) {
+		return NULL;
+	}
 	size_t width = fload_operands_width_bits(insn);
 	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, width);
 	sparc_reg dst = INSOP(1).reg;
@@ -913,6 +1130,9 @@ static RzILOpEffect *logic_float_op_1(const csh handle, const cs_insn *insn, con
 
 static RzILOpEffect *logical_int_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	RzILOpPure *src0 = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 0, 0));
 	RzILOpPure *src1 = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 1, 0));
 	const char *dst = cs_reg_name(handle, INSOP(2).reg);
@@ -1053,6 +1273,9 @@ static char *shared_regs_in[] = {
 
 static RzILOpEffect *save_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	const char *dst = cs_reg_name(handle, INSOP(2).reg);
 	RzILOpPure *src0 = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 0, 0));
 	RzILOpPure *src1 = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 1, 0));
@@ -1090,6 +1313,9 @@ static RzILOpEffect *save_op(const csh handle, const cs_insn *insn, const cs_mod
 static RzILOpEffect *restore_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
 	bool is_rett = insn->id == SPARC_INS_RETT;
+	if (!is_rett && !HAS_OPS(3)) {
+		return NULL;
+	}
 	const char *dst = is_rett ? NULL : cs_reg_name(handle, INSOP(2).reg);
 	RzILOpPure *src0 = is_rett ? NULL : CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 0, 0));
 	RzILOpPure *src1 = is_rett ? NULL : CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 1, 0));
@@ -1128,6 +1354,13 @@ static RzILOpEffect *read_write_regs_op(const csh handle, const cs_insn *insn, c
 		rz_warn_if_reached();
 		return NULL;
 	case SPARC_INS_WR: {
+		if (!HAS_OPS(3) || INSOP(2).reg == SPARC_REG_ASR5) {
+			// ASR5 is the PC. It can't be written with WR.
+			return NULL;
+		}
+		if (IN_64BIT_MODE && is_v8_state_reg(INSOP(2).reg)) {
+			return NULL;
+		}
 		RzILOpPure *rs1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
 		RzILOpPure *src2 = rz_sparc_cs_get_operand(handle, insn, mode, 1, 0);
 		const char *dst = cs_reg_name(handle, INSOP(2).reg);
@@ -1137,39 +1370,71 @@ static RzILOpEffect *read_write_regs_op(const csh handle, const cs_insn *insn, c
 			rz_il_op_pure_free(src2);
 			return NULL;
 		}
+		if (!IN_64BIT_MODE) {
+			// Immediates have 64 bits.
+			src2 = CAST_UA(src2);
+		}
 		RzILOpPure *res = LOGXOR(rs1, src2);
-		if (INSOP(2).reg == SPARC_REG_ASR2) { // ccr
+		switch (INSOP(2).reg) {
+		default:
+			break;
+		case SPARC_REG_Y:
+			if (IN_64BIT_MODE) {
+				// Only the lower 32 bits exist.
+				res = CAST_UA(UNSIGNED(32, res));
+			}
+			break;
+		case SPARC_REG_ASR2: // ccr
 			res = UNSIGNED(8, res);
-		} else if (INSOP(2).reg == SPARC_REG_ASR6) {
+			break;
+		case SPARC_REG_ASR3: // asi
+			if (IN_64BIT_MODE || (mode & CS_MODE_V9)) {
+				res = CAST_UA(UNSIGNED(8, res));
+			}
+			break;
+		case SPARC_REG_ASR6:
 			// FPRS is 3 bits wide.
 			res = UNSIGNED(3, res);
+			break;
+		case SPARC_REG_ASR19: // gsr
+			res = REG2U64(res);
+			break;
 		}
 		return SSETG(dst, res);
 	}
 	case SPARC_INS_RD: {
-		RzILOpPure *src1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
-		const char *dst = cs_reg_name(handle, INSOP(1).reg);
-		if (!src1 || !dst) {
-			rz_warn_if_reached();
-			rz_il_op_pure_free(src1);
+		if (!HAS_OPS(2) || (IN_64BIT_MODE && is_v8_state_reg(INSOP(0).reg))) {
 			return NULL;
 		}
-		RzILOpPure *res = src1;
-		if (INSOP(0).reg == SPARC_REG_ASR2) {
+		RzILOpPure *res = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
+		const char *dst = cs_reg_name(handle, INSOP(1).reg);
+		if (!res || !dst) {
+			rz_warn_if_reached();
+			rz_il_op_pure_free(res);
+			return NULL;
+		}
+		switch (INSOP(0).reg) {
+		default:
+			break;
+		case SPARC_REG_ASR2: // ccr
+		case SPARC_REG_ASR6: // fprs
 			res = CAST_UA(res);
-		} else if (INSOP(0).reg == SPARC_REG_ASR6) {
-			// FPRS is 3 bits wide.
-			res = CAST_UA(res);
+			break;
+		case SPARC_REG_ASR19: // gsr
+			res = U642REG(res);
+			break;
 		}
 		return SSETG(dst, res);
 	}
 	}
-	rz_warn_if_reached();
-	NOT_IMPLEMENTED;
 }
 
 static RzILOpEffect *misc_insn(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	bool has_one_src = insn->id == SPARC_INS_LZCNT || insn->id == SPARC_INS_POPC || insn->id == SPARC_INS_FPACK16 || insn->id == SPARC_INS_FPACKFIX;
+	if (!HAS_OPS(has_one_src ? 2 : 3)) {
+		return NULL;
+	}
 	switch (insn->id) {
 	default:
 		rz_warn_if_reached();
@@ -1195,20 +1460,21 @@ static RzILOpEffect *misc_insn(const csh handle, const cs_insn *insn, const cs_m
 		if (insn->id == SPARC_INS_ALIGNADDRL) {
 			align_bits = LOGAND(NEG(align_bits), U64(7));
 		}
-		return SEQ3(SETL("addr", ADD(rs1, rs2)), SSETG("gsr", LOGOR(LOGAND(VARG("gsr"), U64(-8)), align_bits)), SSETG(dst, LOGAND(VARL("addr"), U64(-8))));
+		return SEQ3(SETL("addr", REG2U64(ADD(rs1, rs2))), SSETG("gsr", LOGOR(LOGAND(VARG("gsr"), U64(-8)), align_bits)), SSETG(dst, U642REG(LOGAND(VARL("addr"), U64(-8)))));
 	}
 	case SPARC_INS_FALIGNDATA: {
 		RzILOpPure *rs1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, SPARC_DOUBLE_WORD);
 		RzILOpPure *rs2 = rz_sparc_cs_get_operand(handle, insn, mode, 1, SPARC_DOUBLE_WORD);
-		const char *dst = cs_reg_name(handle, INSOP(2).reg);
-		return SEQ2(SETL("data", APPEND(F2BV(rs1), F2BV(rs2))), SETG(dst, UNSIGNED(64, SHIFTR0(VARL("data"), MUL(SUB(U8(8), UNSIGNED(8, UNSIGNED(3, VARG("gsr")))), U8(8))))));
+		return SEQ2(SETL("data", APPEND(F2BV(rs1), F2BV(rs2))),
+			rz_sparc_bv_to_consec_regs(handle, mode, INSOP(2).reg, UNSIGNED(64, SHIFTR0(VARL("data"), MUL(SUB(U8(8), UNSIGNED(8, UNSIGNED(3, VARG("gsr")))), U8(8)))), SPARC_DOUBLE_WORD));
 	}
 	case SPARC_INS_PDIST:
 	case SPARC_INS_PDISTN: {
 		RzILOpPure *rs1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, SPARC_DOUBLE_WORD);
 		RzILOpPure *rs2 = rz_sparc_cs_get_operand(handle, insn, mode, 1, SPARC_DOUBLE_WORD);
 		RzILOpPure *dst_val = insn->id == SPARC_INS_PDIST ? F2BV(rz_sparc_cs_get_operand(handle, insn, mode, 2, SPARC_DOUBLE_WORD)) : U64(0);
-		size_t dst = INSOP(2).reg;
+		// PDISTN writes to an integer register.
+		RzILOpEffect *set_dst = insn->id == SPARC_INS_PDIST ? rz_sparc_bv_to_consec_regs(handle, mode, INSOP(2).reg, VARL("dst"), SPARC_DOUBLE_WORD) : SSETG(cs_reg_name(handle, INSOP(2).reg), U642REG(VARL("dst")));
 		RzILOpEffect *inc_c = SETL("c", ADD(VARL("c"), U8(1)));
 		RzILOpEffect *sub = SETL("sub", SUB(LOGAND(U64(0xff), SHIFTR0(VARL("rs1"), MUL(U8(8), VARL("c")))), LOGAND(U64(0xff), SHIFTR0(VARL("rs2"), MUL(U8(8), VARL("c"))))));
 		RzILOpEffect *dist = REPEAT(ULT(VARL("c"), U8(8)),
@@ -1219,27 +1485,27 @@ static RzILOpEffect *misc_insn(const csh handle, const cs_insn *insn, const cs_m
 			SETL("rs1", F2BV(rs1)),
 			SETL("rs2", F2BV(rs2)),
 			dist,
-			rz_sparc_bv_to_consec_regs(handle, mode, dst, VARL("dst"), SPARC_DOUBLE_WORD));
+			set_dst);
 	}
 	case SPARC_INS_BMASK: {
 		RzILOpPure *rs1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
 		RzILOpPure *rs2 = rz_sparc_cs_get_operand(handle, insn, mode, 1, 0);
 		const char *dst = cs_reg_name(handle, INSOP(2).reg);
-		return SEQ3(SETL("res", ADD(rs1, rs2)), SSETG(dst, VARL("res")), SETG("gsr", LOGOR(LOGAND(VARG("gsr"), U64(0xffffffff)), SHIFTL0(VARL("res"), U8(32)))));
+		return SEQ3(SETL("res", REG2U64(ADD(rs1, rs2))), SSETG(dst, U642REG(VARL("res"))), SETG("gsr", LOGOR(LOGAND(VARG("gsr"), U64(0xffffffff)), SHIFTL0(VARL("res"), U8(32)))));
 	}
 	case SPARC_INS_BSHUFFLE: {
 		RzILOpPure *rs1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, SPARC_DOUBLE_WORD);
 		RzILOpPure *rs2 = rz_sparc_cs_get_operand(handle, insn, mode, 1, SPARC_DOUBLE_WORD);
 		size_t dst = INSOP(2).reg;
-		// c is the destination byte index.
+		// i is the destination byte index.
 		// Counting from 0 (most significant byte index) to 7 (least significant byte index).
 		RzILOpEffect *inc_c = SETL("i", ADD(VARL("i"), U8(1)));
-		// Get the byte index of the sourse value from GSR.mask. Byte index is between 0-15.
+		// Get the byte index of the source value from GSR.mask. Byte index is between 0-15.
 		RzILOpEffect *set_src_byte_idx = SETL("src_byte_idx", UNSIGNED(8, LOGAND(U64(0xf), SHIFTR0(VARL("mask"), SUB(U8(28), MUL(VARL("i"), U8(4)))))));
 		// Get the source byte.
 		RzILOpEffect *set_src_byte = SETL("src_byte", UNSIGNED(8, SHIFTR0(VARL("src"), SUB(U8(120), MUL(VARL("src_byte_idx"), U8(8))))));
-		// Set the src byte at index c in the destination value.
-		RzILOpEffect *set_dst_byte = SETL("dst", DEPOSIT64(VARL("dst"), MUL(VARL("i"), U8(8)), U32(8), UNSIGNED(64, VARL("src_byte"))));
+		// Set the src byte at index i in the destination value.
+		RzILOpEffect *set_dst_byte = SETL("dst", DEPOSIT64(VARL("dst"), SUB(U8(56), MUL(VARL("i"), U8(8))), U32(8), UNSIGNED(64, VARL("src_byte"))));
 		RzILOpEffect *shuffle = REPEAT(ULT(VARL("i"), U8(8)), SEQ4(set_src_byte_idx, set_src_byte, set_dst_byte, inc_c));
 		size_t dst_width = fload_dst_width_bits(insn);
 		return SEQ6(
@@ -1373,6 +1639,9 @@ static RzILOpEffect *misc_insn(const csh handle, const cs_insn *insn, const cs_m
 
 static RzILOpEffect *array_insn(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	RzILOpPure *rs1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
 	RzILOpPure *rs2 = rz_sparc_cs_get_operand(handle, insn, mode, 1, 0);
 	RzILOpEffect *set_shift;
@@ -1397,7 +1666,7 @@ static RzILOpEffect *array_insn(const csh handle, const cs_insn *insn, const cs_
 			SETL("res", DEPOSIT64(VARL("res"), U8(0), U32(2), EXTRACT64(VARL("src"), U8(11), U32(2)))),
 			SETL("res", DEPOSIT64(VARL("res"), U8(2), U32(2), EXTRACT64(VARL("src"), U8(33), U32(2)))),
 			SETL("res", DEPOSIT64(VARL("res"), U8(4), U32(1), EXTRACT64(VARL("src"), U8(55), U32(1)))),
-			SETL("res", DEPOSIT64(VARL("res"), U8(5), U32(3), EXTRACT64(VARL("src"), U8(13), U32(3)))),
+			SETL("res", DEPOSIT64(VARL("res"), U8(5), U32(4), EXTRACT64(VARL("src"), U8(13), U32(4)))),
 			SETL("res", DEPOSIT64(VARL("res"), U8(9), U32(4), EXTRACT64(VARL("src"), U8(35), U32(4)))),
 			SETL("res", DEPOSIT64(VARL("res"), U8(13), U32(4), EXTRACT64(VARL("src"), U8(56), U32(4)))),
 			// Z_integer{8:5}
@@ -1412,17 +1681,20 @@ static RzILOpEffect *array_insn(const csh handle, const cs_insn *insn, const cs_
 			SETL("res", SHIFTL0(VARL("res"), VARL("shft"))));
 		return SEQ6(
 			SETL("res", U64(0)),
-			SETL("src", rs1),
+			SETL("src", REG2U64(rs1)),
 			SETL("n", UNSIGNED(8, rs2)),
 			set_shift,
 			convert,
-			SSETG(dst, VARL("res")));
+			SSETG(dst, U642REG(VARL("res"))));
 	}
 	}
 }
 
 static RzILOpEffect *cmask_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(1)) {
+		return NULL;
+	}
 	RzILOpPure *rs2 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
 	size_t parts = 0;
 	size_t part_width = 0;
@@ -1459,10 +1731,15 @@ static RzILOpEffect *cmask_op(const csh handle, const cs_insn *insn, const cs_mo
 
 static RzILOpEffect *shift_float_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	size_t src_width = fload_operands_width_bits(insn);
 	RzILOpPure *src0 = F2BV(rz_sparc_cs_get_operand(handle, insn, mode, 0, src_width));
 	RzILOpPure *src1 = F2BV(rz_sparc_cs_get_operand(handle, insn, mode, 1, src_width));
 	if (!src0 || !src1) {
+		rz_il_op_pure_free(src0);
+		rz_il_op_pure_free(src1);
 		rz_warn_if_reached();
 		return NULL;
 	}
@@ -1515,23 +1792,18 @@ static RzILOpEffect *shift_float_op(const csh handle, const cs_insn *insn, const
 			break;
 		case SPARC_INS_FSLAS16:
 		case SPARC_INS_FSLAS32: {
-			// Saturated shift of partitions
-			// clang-format off
-			shft_seq = SEQ6(shft_seq,
-			                SETL("part", part),
-			                SETL("orig_sign", MSB(VARL("part"))),
-			                SETL("shft_res", SHIFTL0(VARL("part"), shft_amt)),
-			                SETL("new_part", ITE(INV(XOR(VARL("orig_sign"), MSB(VARL("shft_res")))), VARL("part"), // Sign bits match. No saturation.
-			                                      ITE(VARL("orig_sign"),
-			                                          VARL("sat_min"),
-			                                          VARL("sat_max")))),
-			                SETL("res", LOGOR(VARL("res"), SHIFTL0(UNSIGNED(src_width, VARL("new_part")), U8(i * part_width)))));
-			// clang-format on
+			// Saturated shift of partitions. It has a carry out if the shifted value
+			// doesn't fit into the partition.
+			shft_seq = SEQ5(shft_seq,
+				SETL("part", SIGNED(2 * part_width, part)),
+				SETL("shft_res", SHIFTL0(VARL("part"), shft_amt)),
+				SETL("new_part", ITE(EQ(VARL("shft_res"), SIGNED(2 * part_width, UNSIGNED(part_width, VARL("shft_res")))), UNSIGNED(part_width, VARL("shft_res")), ITE(MSB(VARL("part")), VARL("sat_min"), VARL("sat_max")))),
+				SETL("res", LOGOR(VARL("res"), SHIFTL0(UNSIGNED(src_width, VARL("new_part")), U8(i * part_width)))));
 			break;
 		}
 		}
 	}
-	return shft_seq;
+	return SEQ2(shft_seq, rz_sparc_bv_to_consec_regs(handle, mode, INSOP(2).reg, VARL("res"), src_width));
 }
 
 /**
@@ -1627,6 +1899,9 @@ static RzILOpEffect *get_edge_mask(sparc_insn id, cs_mode mode, RzILOpPure *rs1,
 
 static RzILOpEffect *edge_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	RzILOpPure *rs1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
 	RzILOpPure *rs2 = rz_sparc_cs_get_operand(handle, insn, mode, 1, 0);
 	const char *dst = cs_reg_name(handle, INSOP(2).reg);
@@ -1660,141 +1935,6 @@ static RzILOpEffect *edge_op(const csh handle, const cs_insn *insn, const cs_mod
 	return edge;
 }
 
-static RzILOpPure *get_reg_condition(sparc_cc cc, RzILOpPure *reg_val) {
-	rz_return_val_if_fail(reg_val && (cc & SPARC_CC_REG_BEGIN), NULL);
-	switch (cc) {
-	default:
-		rz_warn_if_reached();
-		return NULL;
-	case SPARC_CC_REG_NZ:
-		return NON_ZERO(reg_val);
-	case SPARC_CC_REG_Z:
-		return IS_ZERO(reg_val);
-	case SPARC_CC_REG_LEZ:
-		return SLE(reg_val, U64(0));
-	case SPARC_CC_REG_LZ:
-		return SLT(reg_val, U64(0));
-	case SPARC_CC_REG_GZ:
-		return SGT(reg_val, U64(0));
-	case SPARC_CC_REG_GEZ:
-		return SGE(reg_val, U64(0));
-	}
-	return NULL;
-}
-
-static RzILOpPure *get_fcc_condition(sparc_cc cc, sparc_cc_field cc_field, cs_mode mode) {
-	switch (cc_field) {
-	default:
-	case SPARC_CC_FIELD_ICC:
-	case SPARC_CC_FIELD_XCC:
-		rz_warn_if_reached();
-		return NULL;
-	case SPARC_CC_FIELD_FCC0:
-	case SPARC_CC_FIELD_FCC1:
-	case SPARC_CC_FIELD_FCC2:
-	case SPARC_CC_FIELD_FCC3:
-		break;
-	}
-	if (!(cc & SPARC_CC_FCC_BEGIN)) {
-		rz_warn_if_reached();
-		return NULL;
-	}
-
-	switch (cc) {
-	default:
-		rz_warn_if_reached();
-		return NULL;
-	case SPARC_CC_FCC_A:
-		return IL_TRUE;
-	case SPARC_CC_FCC_N:
-		return IL_FALSE;
-	case SPARC_CC_FCC_U:
-		return GET_FCC_UN(cc_field);
-	case SPARC_CC_FCC_G:
-		return GET_FCC_GT(cc_field);
-	case SPARC_CC_FCC_UG:
-		return OR(GET_FCC_GT(cc_field), GET_FCC_UN(cc_field));
-	case SPARC_CC_FCC_L:
-		return GET_FCC_LT(cc_field);
-	case SPARC_CC_FCC_UL:
-		return OR(GET_FCC_LT(cc_field), GET_FCC_UN(cc_field));
-	case SPARC_CC_FCC_LG:
-		return OR(GET_FCC_LT(cc_field), GET_FCC_GT(cc_field));
-	case SPARC_CC_FCC_NE:
-		return OR(OR(GET_FCC_LT(cc_field), GET_FCC_GT(cc_field)), GET_FCC_UN(cc_field));
-	case SPARC_CC_FCC_E:
-		return GET_FCC_EQ(cc_field);
-	case SPARC_CC_FCC_UE:
-		return OR(GET_FCC_EQ(cc_field), GET_FCC_UN(cc_field));
-	case SPARC_CC_FCC_GE:
-		return OR(GET_FCC_EQ(cc_field), GET_FCC_GT(cc_field));
-	case SPARC_CC_FCC_UGE:
-		return OR(OR(GET_FCC_EQ(cc_field), GET_FCC_GT(cc_field)), GET_FCC_UN(cc_field));
-	case SPARC_CC_FCC_LE:
-		return OR(GET_FCC_EQ(cc_field), GET_FCC_LT(cc_field));
-	case SPARC_CC_FCC_ULE:
-		return OR(OR(GET_FCC_EQ(cc_field), GET_FCC_LT(cc_field)), GET_FCC_UN(cc_field));
-	case SPARC_CC_FCC_O:
-		return OR(OR(GET_FCC_EQ(cc_field), GET_FCC_LT(cc_field)), GET_FCC_GT(cc_field));
-	}
-}
-
-static RzILOpPure *get_cc_condition(sparc_cc cc, sparc_cc_field cc_field) {
-	RzILOpPure *ccf = NULL;
-	switch (cc_field) {
-	default:
-		rz_warn_if_reached();
-		return NULL;
-	case SPARC_CC_FIELD_ICC:
-		ccf = ICC();
-		break;
-	case SPARC_CC_FIELD_XCC:
-		ccf = XCC();
-		break;
-	}
-
-	switch (cc & ~(SPARC_CC_FCC_BEGIN | SPARC_CC_CPCC_BEGIN)) {
-	default:
-		rz_warn_if_reached();
-		return NULL;
-	case SPARC_CC_ICC_A: // Always
-		rz_il_op_pure_free(ccf);
-		return IL_TRUE;
-	case SPARC_CC_ICC_N: // Never
-		rz_il_op_pure_free(ccf);
-		return IL_FALSE;
-	case SPARC_CC_ICC_NE: // Not Equal
-		return INV(BIT_Z(ccf));
-	case SPARC_CC_ICC_E: // Equal
-		return BIT_Z(ccf);
-	case SPARC_CC_ICC_G: // Greater
-		return LET("ccf", ccf, INV(OR(BIT_Z(VARLP("ccf")), XOR(BIT_N(VARLP("ccf")), BIT_V(VARLP("ccf"))))));
-	case SPARC_CC_ICC_LE: // Less or Equal
-		return LET("ccf", ccf, OR(BIT_Z(VARLP("ccf")), XOR(BIT_N(VARLP("ccf")), BIT_V(VARLP("ccf")))));
-	case SPARC_CC_ICC_GE: // Greater or Equal
-		return LET("ccf", ccf, INV(XOR(BIT_N(VARLP("ccf")), BIT_V(VARLP("ccf")))));
-	case SPARC_CC_ICC_L: // Less
-		return LET("ccf", ccf, XOR(BIT_N(VARLP("ccf")), BIT_V(VARLP("ccf"))));
-	case SPARC_CC_ICC_GU: // Greater Unsigned
-		return LET("ccf", ccf, INV(OR(BIT_C(VARLP("ccf")), BIT_Z(VARLP("ccf")))));
-	case SPARC_CC_ICC_LEU: // Less or Equal Unsigned
-		return LET("ccf", ccf, OR(BIT_C(VARLP("ccf")), BIT_Z(VARLP("ccf"))));
-	case SPARC_CC_ICC_CC: // Carry Clear/Great or Equal Unsigned
-		return INV(BIT_C(ccf));
-	case SPARC_CC_ICC_CS: // Carry Set/Less Unsigned
-		return BIT_C(ccf);
-	case SPARC_CC_ICC_POS: // Positive
-		return INV(BIT_N(ccf));
-	case SPARC_CC_ICC_NEG: // Negative
-		return BIT_N(ccf);
-	case SPARC_CC_ICC_VC: // Overflow Clear
-		return INV(BIT_V(ccf));
-	case SPARC_CC_ICC_VS: // Overflow Set
-		return BIT_V(ccf);
-	}
-	return NULL;
-}
-
 static RzILOpPure *get_branch_condition(csh handle, const cs_insn *insn, const cs_mode mode) {
 	sparc_cc_field field = INSDETAIL().cc_field;
 	switch (insn->id) {
@@ -1805,10 +1945,14 @@ static RzILOpPure *get_branch_condition(csh handle, const cs_insn *insn, const c
 		return get_cc_condition(INSCC_NORM(), field);
 	case SPARC_INS_BR: {
 		RzILOpPure *rs1 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
-		return get_reg_condition(INSCC_RAW(), rs1);
+		RzILOpPure *cond = get_reg_condition(INSCC_RAW(), rs1, mode);
+		if (!cond) {
+			rz_il_op_pure_free(rs1);
+		}
+		return cond;
 	}
 	case SPARC_INS_FB:
-		return get_fcc_condition(INSCC_RAW(), field, mode);
+		return get_fcc_condition(INSCC_RAW(), field);
 	}
 }
 
@@ -1818,25 +1962,22 @@ static inline void set_delayed_slot(HtUP *dl_table,
 	RzILOpEffect *jmp,
 	RZ_NULLABLE RzILOpPure *cond,
 	bool annulled_bit) {
-	bool found;
-	RzSparcDelatedBranchOp *bop = RZ_NEW(RzSparcDelatedBranchOp);
+	RzSparcDelayedBranchOp *bop = RZ_NEW(RzSparcDelayedBranchOp);
 	if (!bop) {
-		rz_warn_if_reached();
+		rz_il_op_pure_free(cond);
+		rz_il_op_effect_free(jmp);
+		rz_il_op_effect_free(set_ea);
 		return;
-	}
-	RzSparcDelatedBranchOp *eff = ht_up_find(dl_table, address, &found);
-	if (found) {
-		// Faulty disassembly or same address disassembled again.
-		rz_il_op_pure_free(eff->cond);
-		rz_il_op_effect_free(eff->perform_jmp);
-		rz_il_op_effect_free(eff->set_ea);
-		free(eff);
 	}
 	bop->cond = cond;
 	bop->annulled_bit = annulled_bit;
 	bop->perform_jmp = jmp;
 	bop->set_ea = set_ea;
-	ht_up_update(dl_table, address, bop);
+	// There is one already if the instruction in the delay slot was not analysed
+	// after the last time.
+	if (!ht_up_update(dl_table, address, bop)) {
+		rz_sparc_delayed_branch_op_free(bop);
+	}
 }
 
 static RzILOpEffect *branch_op(const csh handle, const cs_insn *insn, const cs_mode mode, RzAnalysisValueSPARC *state) {
@@ -1845,10 +1986,21 @@ static RzILOpEffect *branch_op(const csh handle, const cs_insn *insn, const cs_m
 		rz_warn_if_reached();
 		return NULL;
 	}
+	bool has_two_ops = insn->id == SPARC_INS_JMPL || insn->id == SPARC_INS_BR;
+	if (!HAS_OPS(has_two_ops ? 2 : 1)) {
+		return NULL;
+	}
 	switch (insn->id) {
 	case SPARC_INS_JMPL: {
-		const char *link_reg = cs_reg_name(handle, INSOP(1).reg);
+		sparc_reg link = INSOP(1).reg;
+		const char *link_reg = cs_reg_name(handle, link);
 		RzILOpPure *ea = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
+		if (link != SPARC_REG_G0 && (link == INSOP(0).mem.base || link == INSOP(0).mem.index)) {
+			// The target has to be computed before the link register is written.
+			// Local variables don't exist any more in the delay slot.
+			set_delayed_slot(state->delayed_branch, insn->address + SPARC_INSN_SIZE, EMPTY(), JMP(VARG("tnpc")), NULL, false);
+			return SEQ2(SETG("tnpc", CAST_UA(ea)), SSETG(link_reg, UA(insn->address)));
+		}
 		set_delayed_slot(state->delayed_branch, insn->address + SPARC_INSN_SIZE, SETL("EA", CAST_UA(ea)), JMP(VARL("EA")), NULL, false);
 		return SSETG(link_reg, UA(insn->address));
 	}
@@ -1862,7 +2014,8 @@ static RzILOpEffect *branch_op(const csh handle, const cs_insn *insn, const cs_m
 	case SPARC_INS_FB: {
 		RzILOpPure *ea = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, insn->id == SPARC_INS_BR ? 1 : 0, 0));
 		bool annul_delay_slot = INSHINT() & SPARC_HINT_A;
-		if (annul_delay_slot && INSCC_RAW() == SPARC_CC_ICC_A) {
+		bool is_always = (insn->id == SPARC_INS_B && INSCC_NORM() == SPARC_CC_ICC_A) || (insn->id == SPARC_INS_FB && INSCC_RAW() == SPARC_CC_FCC_A);
+		if (annul_delay_slot && is_always) {
 			return JMP(ea);
 		}
 		RzILOpPure *cond = get_branch_condition(handle, insn, mode);
@@ -1971,10 +2124,17 @@ static bool mem_signed_ldst(const cs_insn *insn) {
 
 static RzILOpEffect *load_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(2)) {
+		return NULL;
+	}
 	size_t dst_idx = INSDETAIL().op_count == 3 ? 2 : 1;
+	if (is_coprocessor_reg(INSOP(dst_idx).reg)) {
+		// Co-processors are not modeled currently.
+		NOT_IMPLEMENTED;
+	}
 	bool is_float_load = is_float_reg(INSOP(dst_idx).reg);
 	bool is_v8_freg_dst = is_v8_reg(INSOP(dst_idx).reg);
-	const char *dst = cs_reg_name(handle, INSOP(dst_idx).reg);
+	const char *dst = rz_sparc_get_next_reg_name(handle, INSOP(dst_idx).reg, 0);
 	if (!dst) {
 		rz_warn_if_reached();
 		return NULL;
@@ -1983,6 +2143,7 @@ static RzILOpEffect *load_op(const csh handle, const cs_insn *insn, const cs_mod
 	RzILOpPure *load = NULL;
 	size_t width = mem_access_width_bits(insn);
 	if (width == 0 || !addr) {
+		rz_il_op_pure_free(addr);
 		return NULL;
 	}
 	sparc_asi asi = get_insn_asi(insn);
@@ -2025,7 +2186,6 @@ static RzILOpEffect *load_op(const csh handle, const cs_insn *insn, const cs_mod
 		const char *dst2 = rz_sparc_get_next_reg_name(handle, INSOP(dst_idx).reg, 1);
 		if (!dst2) {
 			rz_il_op_pure_free(load);
-			rz_il_op_pure_free(addr);
 			rz_warn_if_reached();
 			return NULL;
 		}
@@ -2045,7 +2205,6 @@ static RzILOpEffect *load_op(const csh handle, const cs_insn *insn, const cs_mod
 			const char *dst3 = rz_sparc_get_next_reg_name(handle, INSOP(dst_idx).reg, 2);
 			const char *dst4 = rz_sparc_get_next_reg_name(handle, INSOP(dst_idx).reg, 3);
 			if (!dst2 || !dst3 || !dst4) {
-				rz_il_op_pure_free(load);
 				rz_il_op_pure_free(addr);
 				rz_warn_if_reached();
 				return NULL;
@@ -2060,7 +2219,6 @@ static RzILOpEffect *load_op(const csh handle, const cs_insn *insn, const cs_mod
 		// Quad word floating point.
 		const char *dst2 = rz_sparc_get_next_reg_name(handle, INSOP(dst_idx).reg, 2);
 		if (!dst2) {
-			rz_il_op_pure_free(load);
 			rz_il_op_pure_free(addr);
 			rz_warn_if_reached();
 			return NULL;
@@ -2072,18 +2230,27 @@ static RzILOpEffect *load_op(const csh handle, const cs_insn *insn, const cs_mod
 	}
 	case SPARC_INS_LDSTUBA:
 	case SPARC_INS_LDSTUB:
-		load = CAST_UA(LOADWI(asi, width, DUP(addr)));
-		return SEQ2(SSETG(dst, load), STOREWI(asi, addr, U8(0xff)));
+		// The destination can be part of the address.
+		load = LOADWI(asi, width, DUP(addr));
+		return SEQ3(SETL("load", load), STOREWI(asi, addr, U8(0xff)), SSETG(dst, CAST_UA(VARL("load"))));
 	}
 	NOT_IMPLEMENTED;
 }
 
 static RzILOpEffect *store_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(2)) {
+		return NULL;
+	}
+	if (is_coprocessor_reg(INSOP(0).reg)) {
+		// Co-processors are not modeled currently.
+		NOT_IMPLEMENTED;
+	}
 	bool is_v8_register = is_v8_reg(INSOP(0).reg);
 	RzILOpPure *addr = rz_sparc_cs_get_operand(handle, insn, mode, 1, 0);
 	size_t width = mem_access_width_bits(insn);
 	if (width == 0 || !addr) {
+		rz_il_op_pure_free(addr);
 		return NULL;
 	}
 	sparc_asi asi = get_insn_asi(insn);
@@ -2115,6 +2282,7 @@ static RzILOpEffect *store_op(const csh handle, const cs_insn *insn, const cs_mo
 		for (int i = limit - decrement; i >= 0; i -= decrement) {
 			const char *reg = rz_sparc_get_next_reg_name(handle, INSOP(0).reg, i);
 			if (!reg) {
+				rz_il_op_pure_free(val);
 				rz_il_op_pure_free(addr);
 				return NULL;
 			}
@@ -2134,6 +2302,9 @@ static RzILOpEffect *store_op(const csh handle, const cs_insn *insn, const cs_mo
 
 static RzILOpEffect *shift_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	if (!HAS_OPS(3)) {
+		return NULL;
+	}
 	const char *dst = cs_reg_name(handle, INSOP(2).reg);
 	RzILOpPure *src = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 0, 0));
 	RzILOpPure *sh = rz_sparc_cs_get_operand(handle, insn, mode, 1, 0);
@@ -2151,13 +2322,14 @@ static RzILOpEffect *shift_op(const csh handle, const cs_insn *insn, const cs_mo
 		return NULL;
 	case SPARC_INS_SLL:
 		sh = UNSIGNED(5, sh);
-		return SSETG(dst, CAST_UA(SHIFTL0(UNSIGNED(32, src), sh)));
+		// The upper 32 bits are shifted as well.
+		return SSETG(dst, CAST_UA(SHIFTL0(src, sh)));
 	case SPARC_INS_SRL:
 		sh = UNSIGNED(5, sh);
 		return SSETG(dst, CAST_UA(SHIFTR0(UNSIGNED(32, src), sh)));
 	case SPARC_INS_SRA:
 		sh = UNSIGNED(5, sh);
-		return SSETG(dst, CAST_UA(SHIFTRA(UNSIGNED(32, src), sh)));
+		return SSETG(dst, CAST_SA(SHIFTRA(UNSIGNED(32, src), sh)));
 	case SPARC_INS_SLLX:
 		sh = UNSIGNED(6, sh);
 		return SSETG(dst, CAST_UA(SHIFTL0(src, sh)));
@@ -2173,8 +2345,10 @@ static RzILOpEffect *shift_op(const csh handle, const cs_insn *insn, const cs_mo
 
 static RzILOpEffect *sethi_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
-	if ((INSOP(0).type == SPARC_OP_REG && INSOP(0).reg == SPARC_REG_G0) ||
-		(INSOP(0).type == SPARC_OP_IMM && INSOP(0).imm == 0)) {
+	if (!HAS_OPS(2)) {
+		return NULL;
+	}
+	if (INSOP(1).reg == SPARC_REG_G0) {
 		return NOP();
 	}
 	RzILOpPure *imm22 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
@@ -2188,6 +2362,10 @@ static RzILOpEffect *sethi_op(const csh handle, const cs_insn *insn, const cs_mo
 
 static RzILOpEffect *swap_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
+	bool is_swap = insn->id == SPARC_INS_SWAP || insn->id == SPARC_INS_SWAPA;
+	if (!HAS_OPS(is_swap ? 2 : 3)) {
+		return NULL;
+	}
 	sparc_asi asi = get_insn_asi(insn);
 	RzILOpPure *ea = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
 	if (!ea) {
@@ -2197,6 +2375,7 @@ static RzILOpEffect *swap_op(const csh handle, const cs_insn *insn, const cs_mod
 	switch (insn->id) {
 	default:
 		rz_warn_if_reached();
+		rz_il_op_pure_free(ea);
 		return NULL;
 	case SPARC_INS_SWAPA:
 	case SPARC_INS_SWAP: {
@@ -2210,20 +2389,22 @@ static RzILOpEffect *swap_op(const csh handle, const cs_insn *insn, const cs_mod
 	}
 	case SPARC_INS_CASA:
 	case SPARC_INS_CASXA: {
-		const char *dst = cs_reg_name(handle, INSOP(3).reg);
+		// The second operand is the ASI, but only if it is an immediate.
+		size_t rs_idx = INSDETAIL().op_count - 2;
+		const char *dst = cs_reg_name(handle, INSOP(rs_idx + 1).reg);
 		if (!dst) {
 			rz_il_op_pure_free(ea);
 			return NULL;
 		}
 		if (insn->id == SPARC_INS_CASA) {
-			RzILOpPure *rs = UNSIGNED(32, rz_sparc_cs_get_operand(handle, insn, mode, 2, 0));
+			RzILOpPure *rs = UNSIGNED(32, rz_sparc_cs_get_operand(handle, insn, mode, rs_idx, 0));
 			RzILOpEffect *swap = SEQ2(STOREWI(asi, ea, UNSIGNED(32, VARG(dst))), SSETG(dst, CAST_UA(VARL("mem_val"))));
 			RzILOpEffect *set = SSETG(dst, CAST_UA(VARL("mem_val")));
 			return SEQ2(SETL("mem_val", LOADWI(asi, SPARC_WORD, DUP(ea))), BRANCH(EQ(VARL("mem_val"), rs), swap, set));
 		}
-		RzILOpPure *rs = rz_sparc_cs_get_operand(handle, insn, mode, 2, 0);
-		RzILOpEffect *swap = SEQ2(STOREWI(asi, ea, VARG(dst)), SSETG(dst, VARL("mem_val")));
-		RzILOpEffect *set = SSETG(dst, VARL("mem_val"));
+		RzILOpPure *rs = REG2U64(rz_sparc_cs_get_operand(handle, insn, mode, rs_idx, 0));
+		RzILOpEffect *swap = SEQ2(STOREWI(asi, ea, REG2U64(VARG(dst))), SSETG(dst, U642REG(VARL("mem_val"))));
+		RzILOpEffect *set = SSETG(dst, U642REG(VARL("mem_val")));
 		return SEQ2(SETL("mem_val", LOADWI(asi, SPARC_DOUBLE_WORD, DUP(ea))), BRANCH(EQ(VARL("mem_val"), rs), swap, set));
 	}
 	}
@@ -2232,61 +2413,47 @@ static RzILOpEffect *swap_op(const csh handle, const cs_insn *insn, const cs_mod
 
 static RzILOpEffect *mov_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
-	sparc_cc_field field = INSDETAIL().cc_field;
 
 	switch (insn->id) {
 	default:
 		break;
 	case SPARC_INS_MOV: {
-		sparc_cc cc = INSCC_RAW();
-		const char *dst = cs_reg_name(handle, INSOP(1).reg);
-		RzILOpPure *src = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
-		if (!dst || !src) {
-			rz_il_op_pure_free(src);
-			return NULL;
-		}
 		// This is the conditional move from Sparc V9.
 		// In V8 MOV is only an alias for OR. Conditional mov doesn't exist.
-		RzILOpPure *cond;
-		switch (field) {
-		default:
-			rz_warn_if_reached();
-			return NULL;
-		case SPARC_CC_FIELD_FCC0:
-		case SPARC_CC_FIELD_FCC1:
-		case SPARC_CC_FIELD_FCC2:
-		case SPARC_CC_FIELD_FCC3:
-			cond = get_fcc_condition(cc, field, mode);
-			break;
-		case SPARC_CC_FIELD_ICC:
-		case SPARC_CC_FIELD_XCC:
-			cond = get_cc_condition(cc, field);
-			break;
-		}
-		if (!cond) {
+		if (!HAS_OPS(2)) {
 			return NULL;
 		}
-		return BRANCH(cond, SSETG(dst, src), NOP());
+		const char *dst = cs_reg_name(handle, INSOP(1).reg);
+		RzILOpPure *src = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
+		RzILOpPure *cond = get_mov_condition(INSCC_RAW(), INSDETAIL().cc_field);
+		if (!dst || !src || !cond) {
+			rz_il_op_pure_free(src);
+			rz_il_op_pure_free(cond);
+			return NULL;
+		}
+		return BRANCH(cond, SSETG(dst, IN_64BIT_MODE ? src : CAST_UA(src)), NOP());
 	}
 	case SPARC_INS_MOVR: {
-		sparc_cc cc = INSCC_RAW();
+		if (!HAS_OPS(3)) {
+			return NULL;
+		}
 		const char *dst = cs_reg_name(handle, INSOP(2).reg);
 		RzILOpPure *src = rz_sparc_cs_get_operand(handle, insn, mode, 1, 0);
 		RzILOpPure *cmp = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
-		if (!dst || !src || !cmp) {
-			rz_il_op_pure_free(cmp);
+		RzILOpPure *cond = cmp ? get_reg_condition(INSCC_RAW(), cmp, mode) : NULL;
+		if (!dst || !src || !cond) {
+			rz_il_op_pure_free(cond ? cond : cmp);
 			rz_il_op_pure_free(src);
 			return NULL;
 		}
-		RzILOpPure *cond = get_reg_condition(cc, cmp);
-		if (!cond) {
-			return NULL;
-		}
-		return BRANCH(cond, SSETG(dst, src), NOP());
+		return BRANCH(cond, SSETG(dst, IN_64BIT_MODE ? src : CAST_UA(src)), NOP());
 	}
 	case SPARC_INS_FMOVRS:
 	case SPARC_INS_FMOVRD:
 	case SPARC_INS_FMOVRQ: {
+		if (!HAS_OPS(3)) {
+			return NULL;
+		}
 		sparc_reg dst = INSOP(2).reg;
 		size_t width = fload_operands_width_bits(insn);
 
@@ -2298,7 +2465,7 @@ static RzILOpEffect *mov_op(const csh handle, const cs_insn *insn, const cs_mode
 			return NULL;
 		}
 		sparc_cc cc = INSCC_RAW();
-		RzILOpPure *cond = get_reg_condition(cc, cmp);
+		RzILOpPure *cond = get_reg_condition(cc, cmp, mode);
 		if (!cond) {
 			rz_il_op_pure_free(cmp);
 			rz_il_op_pure_free(src);
@@ -2308,6 +2475,9 @@ static RzILOpEffect *mov_op(const csh handle, const cs_insn *insn, const cs_mode
 	}
 	}
 
+	if (!HAS_OPS(2)) {
+		return NULL;
+	}
 	size_t src_width = fload_operands_width_bits(insn);
 	const char *dst = cs_reg_name(handle, INSOP(1).reg);
 	RzILOpPure *src = rz_sparc_cs_get_operand(handle, insn, mode, 0, src_width);
@@ -2317,11 +2487,11 @@ static RzILOpEffect *mov_op(const csh handle, const cs_insn *insn, const cs_mode
 		rz_il_op_pure_free(src);
 		return NULL;
 	case SPARC_INS_MOVDTOX:
-		return SSETG(dst, F2BV(src));
+		return SSETG(dst, U642REG(F2BV(src)));
 	case SPARC_INS_MOVSTOSW:
-		return SSETG(dst, SIGNED(64, F2BV(src)));
+		return SSETG(dst, CAST_SA(F2BV(src)));
 	case SPARC_INS_MOVSTOUW:
-		return SSETG(dst, UNSIGNED(64, F2BV(src)));
+		return SSETG(dst, CAST_UA(F2BV(src)));
 	}
 	NOT_IMPLEMENTED;
 }
@@ -2341,6 +2511,9 @@ static RzILOpEffect *mov_op(const csh handle, const cs_insn *insn, const cs_mode
 RZ_IPI RzILOpEffect *rz_sparc_cs_get_il_op(const csh handle, const cs_insn *insn, const cs_mode mode, RZ_NULLABLE RzAnalysisValueSPARC *state) {
 	rz_return_val_if_fail(insn, NULL);
 #if CS_API_MAJOR >= 6
+	if (!insn->detail) {
+		return NULL;
+	}
 	switch (insn->id) {
 	default:
 		RZ_LOG_WARN("Capstone instruction with id = %" PFMT32d " not handled.\n", insn->id);
@@ -2656,6 +2829,9 @@ RZ_IPI RzILOpEffect *rz_sparc_cs_get_il_op(const csh handle, const cs_insn *insn
 		sparc_cc cc = INSCC_NORM();
 		sparc_cc_field field = INSDETAIL().cc_field;
 		RzILOpPure *cond = get_cc_condition(cc, field);
+		if (!cond) {
+			return NULL;
+		}
 		return BRANCH(cond, GOTO("trap"), NOP());
 	}
 	case SPARC_INS_WRPR:

@@ -319,8 +319,8 @@ aezvt
 EOF
 EXPECT_ERR=
 EXPECT=<<EOF
-variable   type value      
----------------------------
+variable   type value              
+-----------------------------------
 PC         bitv 0x00010464
 asi        bitv 0x00000000
 asr        bitv 0x00000000
@@ -388,16 +388,32 @@ f29        bitv 0x00000000
 f3         bitv 0x40400000
 f30        bitv 0x00000000
 f31        bitv 0x00000000
+f32        bitv 0x0000000000000000
+f34        bitv 0x0000000000000000
+f36        bitv 0x0000000000000000
+f38        bitv 0x0000000000000000
 f4         bitv 0xffc00000
+f40        bitv 0x0000000000000000
+f42        bitv 0x0000000000000000
+f44        bitv 0x0000000000000000
+f46        bitv 0x0000000000000000
+f48        bitv 0x0000000000000000
 f5         bitv 0x00000000
+f50        bitv 0x0000000000000000
+f52        bitv 0x0000000000000000
+f54        bitv 0x0000000000000000
+f56        bitv 0x0000000000000000
+f58        bitv 0x0000000000000000
 f6         bitv 0x00000000
+f60        bitv 0x0000000000000000
+f62        bitv 0x0000000000000000
 f7         bitv 0x00000000
 f8         bitv 0x3fb504f3
 f9         bitv 0x3fddb3d7
 fp         bitv 0xffffffa0
 fprs       bitv 0x1
 fq         bitv 0x00000000
-fsr        bitv 0x00000400
+fsr        bitv 0x0000000000000400
 g0         bitv 0x00000000
 g1         bitv 0x00000000
 g2         bitv 0x00000000
@@ -406,6 +422,7 @@ g4         bitv 0x00000000
 g5         bitv 0x00000000
 g6         bitv 0x00000000
 g7         bitv 0x00000000
+gsr        bitv 0x0000000000000000
 i0         bitv 0x00021da0
 i1         bitv 0x00021d88
 i2         bitv 0x00000000
@@ -460,8 +477,8 @@ aezvt
 EOF
 EXPECT_ERR=
 EXPECT=<<EOF
-variable   type value      
----------------------------
+variable   type value              
+-----------------------------------
 PC         bitv 0x000106b0
 asi        bitv 0x00000000
 asr        bitv 0x00000000
@@ -529,16 +546,32 @@ f29        bitv 0x00000000
 f3         bitv 0xffc00000
 f30        bitv 0x00000000
 f31        bitv 0x00000000
+f32        bitv 0x0000000000000000
+f34        bitv 0x0000000000000000
+f36        bitv 0x0000000000000000
+f38        bitv 0x0000000000000000
 f4         bitv 0x00000000
+f40        bitv 0x0000000000000000
+f42        bitv 0x0000000000000000
+f44        bitv 0x0000000000000000
+f46        bitv 0x0000000000000000
+f48        bitv 0x0000000000000000
 f5         bitv 0x00000000
+f50        bitv 0x0000000000000000
+f52        bitv 0x0000000000000000
+f54        bitv 0x0000000000000000
+f56        bitv 0x0000000000000000
+f58        bitv 0x0000000000000000
 f6         bitv 0x00000000
+f60        bitv 0x0000000000000000
+f62        bitv 0x0000000000000000
 f7         bitv 0x00000000
 f8         bitv 0x00000000
 f9         bitv 0x00000000
 fp         bitv 0xffffffa0
 fprs       bitv 0x1
 fq         bitv 0x00000000
-fsr        bitv 0x00000c00
+fsr        bitv 0x0000000000000c00
 g0         bitv 0x00000000
 g1         bitv 0x00000000
 g2         bitv 0x00000000
@@ -547,6 +580,7 @@ g4         bitv 0x00000000
 g5         bitv 0x00000000
 g6         bitv 0x00000000
 g7         bitv 0x00000000
+gsr        bitv 0x0000000000000000
 i0         bitv 0x00000001
 i1         bitv 0xffffffff
 i2         bitv 0x80000000
@@ -699,9 +733,9 @@ var_write(name: fprs, old: 0x3, new: 0x3)
             ;-- pc:
             0x001001e8      fpadd64 f0, f4, f16
 pc_write(old: 0x1001e8, new: 0x1001ec)
-var_write(name: f17, old: 0xb088aa32, new: 0xfbf03eeb)
+var_write(name: f17, old: 0x8562aa88, new: 0xfbf03eeb)
 var_write(name: fprs, old: 0x3, new: 0x3)
-var_write(name: f16, old: 0x88aa6285, new: 0x89fe769f)
+var_write(name: f16, old: 0x32aa88b0, new: 0x89fe769f)
 var_write(name: fprs, old: 0x3, new: 0x3)
             ;-- pc:
             0x001001ec      lzcnt l2, l6
@@ -733,5 +767,322 @@ var_write(name: fprs, old: 0x3, new: 0x3)
 pc_write(old: 0x100200, new: 0x100204)
 var_write(name: f32, old: 0x4d6bff8a0f990987, new: 0x9ad6ff131f32130e)
 var_write(name: fprs, old: 0x3, new: 0x3)
+EOF
+RUN
+
+NAME=Register window of the first function - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 9de3bf50a010200581e80000
+aezi
+ar l0=0x11
+ar i0=0x22
+ar o0=0x33
+aezs 2
+ar l0
+ar i0
+aezs
+ar l0
+ar i0
+ar o0
+EOF
+EXPECT=<<EOF
+l0 = 0x0000000000000005
+i0 = 0x0000000000000033
+l0 = 0x0000000000000011
+i0 = 0x0000000000000022
+o0 = 0x0000000000000033
+EOF
+RUN
+
+NAME=Delay slot changes the condition - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 02c8400382006001
+aezi
+aezs 2
+ar pc
+ar g1
+EOF
+EXPECT=<<EOF
+pc = 0x000000000000000c
+g1 = 0x0000000000000001
+EOF
+RUN
+
+NAME=Jump with the link register as base - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx a1c4200401000000
+aezi
+ar l0=0x20
+aezs 2
+ar pc
+ar l0
+EOF
+EXPECT=<<EOF
+pc = 0x0000000000000024
+l0 = 0x0000000000000000
+EOF
+RUN
+
+NAME=Upper float registers of a V9 CPU - Sparc32
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=32
+e cfg.bigendian=true
+e io.cache=true
+wx 87a00045c71a2008
+wx 1122334455667788 @ 0x48
+aezi
+ar f36=0x4000000000000000
+ar o0=0x40
+aezs
+ar f34
+aezs
+ar f34
+EOF
+EXPECT=<<EOF
+f34 = 0x4000000000000000
+f34 = 0x1122334455667788
+EOF
+RUN
+
+NAME=Float condition codes of a V9 CPU - Sparc32
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=32
+e cfg.bigendian=true
+e io.cache=true
+wx 85a94a4789a91046
+aezi
+ar f36=0x4000000000000000
+ar f38=0x4008000000000000
+ar f6=0x11
+ar f7=0x22
+aezs
+ar fsr
+aezs
+ar f4
+ar f5
+EOF
+EXPECT=<<EOF
+fsr = 0x0000000400000000
+f4 = 0x00000011
+f5 = 0x00000022
+EOF
+RUN
+
+NAME=Division - Sparc32
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v8
+e asm.bits=32
+e cfg.bigendian=true
+e io.cache=true
+wx 907a600390fa600390726003
+aezi
+ar o1=0xfffffff9
+ar y=0xffffffff
+aezs
+ar o0
+aezs
+ar ccr
+ar y=1
+aezs
+ar o0
+EOF
+EXPECT=<<EOF
+o0 = 0xfffffffe
+ccr = 0x88
+o0 = 0xaaaaaaa8
+EOF
+RUN
+
+NAME=Conversion of floats to integers - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 85a01a2185a01a2185a01a21
+aezi
+ar f1=0xc0200000
+aezs
+ar f2
+ar f1=0x4f800000
+aezs
+ar f2
+ar f1=0x3fe00000
+aezs
+ar f2
+EOF
+EXPECT=<<EOF
+f2 = 0xfffffffe
+f2 = 0x7fffffff
+f2 = 0x00000001
+EOF
+RUN
+
+NAME=Conversion of a double word to a float - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 87a01082
+aezi
+ar f2=1
+ar f3=0
+aezs
+ar f3
+EOF
+EXPECT=<<EOF
+f3 = 0x4f800000
+EOF
+RUN
+
+NAME=Conditional move of a float register - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 87a8602587a86025
+aezi
+ar f5=0x11
+ar f3=0x22
+aezs
+ar f3
+ar ccr=4
+aezs
+ar f3
+EOF
+EXPECT=<<EOF
+f3 = 0x00000022
+f3 = 0x00000011
+EOF
+RUN
+
+NAME=Atomic load-store into its base register - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx e06c2001
+wx 42 @ 0x41
+aezi
+ar l0=0x40
+aezs
+ar l0
+p8 4 @ 0x40
+EOF
+EXPECT=<<EOF
+l0 = 0x0000000000000042
+00ff0000
+EOF
+RUN
+
+NAME=Tagged add with the operand as destination - Sparc32
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v8
+e asm.bits=32
+e cfg.bigendian=true
+e io.cache=true
+wx 89010004
+aezi
+ar g4=2
+aezs
+ar g4
+ar ccr
+EOF
+EXPECT=<<EOF
+g4 = 0x00000004
+ccr = 0x02
+EOF
+RUN
+
+NAME=Shift with a 64 bit result - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 8738600487286004
+aezi
+ar g1=0x80000000
+aezs
+ar g3
+aezs
+ar g3
+EOF
+EXPECT=<<EOF
+g3 = 0xfffffffff8000000
+g3 = 0x0000000800000000
+EOF
+RUN
+
+NAME=VIS compare, align and shift - Sparc64
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 91b1040689b0090289b0052289b007a2
+aezi
+ar f4=0x00010005
+ar f5=0x80007fff
+ar f6=0x00020004
+ar f7=0x7fff7fff
+aezs
+ar o0
+ar f0=0x00010203
+ar f1=0x04050607
+ar f2=0x08090a0b
+ar f3=0x0c0d0e0f
+ar gsr=3
+aezs
+ar f4
+ar f5
+EOF
+EXPECT=<<EOF
+o0 = 0x000000000000000b
+f4 = 0x03040506
+f5 = 0x0708090a
 EOF
 RUN
