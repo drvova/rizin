@@ -968,9 +968,9 @@ static inline void gb_analysis_cb_swap(RzAnalysisOpMask mask, RzReg *reg, RzAnal
 	gb_reg regid = regs_8[data & 7];
 	const char *reg_name = gb_reg_name(regid);
 	op->dst->reg = rz_reg_get(reg, reg_name, RZ_REG_TYPE_GPR);
+	op->dst->memref = ((data & 7) == 6);
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		if ((data & 7) == 6) {
-			op->dst->memref = 1;
+		if (op->dst->memref) {
 			rz_strbuf_setf(&op->esil, "4,%s,[1],>>,4,%s,[1],<<,|,%s,=[1],$z,Z,:=,0,N,:=,0,H,:=,0,C,:=", reg_name, reg_name, reg_name);
 		} else {
 			rz_strbuf_setf(&op->esil, "4,%s,>>,4,%s,<<,|,%s,=,$z,Z,:=,0,N,:=,0,H,:=,0,C,:=", reg_name, reg_name, reg_name);

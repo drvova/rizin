@@ -1217,6 +1217,24 @@ static bool test_analysis_op_data_bounds(void) {
 	mu_end;
 }
 
+bool test_gb_cb_memory_operand() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	SWITCH_TO_ARCH_BITS("gb", 16);
+	// rlc [hl], rrc [hl], rl [hl], ..., set 7, [hl]
+	for (ut32 second = 0x06; second < 0x100; second += 8) {
+		RzAnalysisOp op;
+		rz_analysis_op_init(&op);
+		const ut8 code[] = { 0xcb, second };
+		mu_assert_eq(rz_analysis_op(analysis, &op, 0, code, sizeof(code), RZ_ANALYSIS_OP_MASK_VAL), 2, "size");
+		mu_assert_notnull(op.dst, "destination");
+		mu_assert_streq(op.dst->reg->name, "hl", "register of the destination");
+		mu_assert_eq(op.dst->memref, 1, "the destination is in memory");
+		rz_analysis_op_fini(&op);
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_op_hexstr_len);
 	mu_run_test(test_analysis_op_mem_access_width);
@@ -1247,6 +1265,7 @@ int all_tests() {
 	mu_run_test(test_counted_refline_range);
 	mu_run_test(test_wasm_op_input_size);
 	mu_run_test(test_avr_op_input_size);
+	mu_run_test(test_gb_cb_memory_operand);
 	mu_run_test(test_rz_core_print_disasm_resolve_aav_symbols);
 	mu_run_test(test_rz_core_il_print_rzil);
 	return tests_passed != tests_run;
