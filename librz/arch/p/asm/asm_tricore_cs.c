@@ -59,7 +59,8 @@ static RZ_OWN RzPVector /*<RzAsmTokenPattern *>*/ *get_token_patterns() {
 
 	TOKEN(NUMBER, "(0x[[:digit:]abcdef]+)");
 
-	TOKEN(REGISTER, "([adep][[:digit:]]{1,2})|(sp|psw|pcxi|pc|fcx|lcx|isp|icr|pipn|biv|btv)");
+	// The word boundaries keep "lcx" in "stlcx" a part of the mnemonic, the suffix selects half words like in "d5ul".
+	TOKEN(REGISTER, "\\b([adep][[:digit:]]{1,2}(ll|lu|ul|uu|l|u)?|sp|psw|pcxi|pc|fcx|lcx|isp|icr|pipn|biv|btv)\\b");
 
 	TOKEN(MNEMONIC, "([[:alpha:]]+[[:alnum:]\\.]*[[:alnum:]]+)|([[:alpha:]]+)");
 

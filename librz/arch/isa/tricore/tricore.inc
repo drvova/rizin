@@ -65,17 +65,6 @@ static inline cs_tricore_op *tricore_op_get(cs_insn *insn, int idx) {
 	return &insn->detail->tricore.operands[idx];
 }
 
-static inline const char *tricore_op_as_reg(RzAsmTriCoreContext *ctx, int idx) {
-	const cs_tricore_op *op = tricore_op_get(ctx->insn, idx);
-	if (op->type != TRICORE_OP_REG) {
-		RZ_LOG_WARN("Failed to get operand%d [%d]: \"%s %s\" [reg]\n",
-			idx, tricore_op_count(ctx->insn), ctx->insn->mnemonic, ctx->insn->op_str);
-		rz_warn_if_reached();
-		return NULL;
-	}
-	return cs_reg_name(ctx->h, op->reg);
-}
-
 static inline st32 tricore_op_as_imm(RzAsmTriCoreContext *ctx, int idx) {
 	const cs_tricore_op *op = tricore_op_get(ctx->insn, idx);
 	if (!op || op->type != TRICORE_OP_IMM) {
