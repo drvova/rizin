@@ -737,3 +737,12 @@ break
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm bf trap
+TOOL=rz-asm
+ARGS=-a bf trap
+EXPECT=<<EOF
+ff
+EOF
+EXPECT_ERR=
+RUN
