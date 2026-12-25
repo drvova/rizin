@@ -126,6 +126,7 @@ pyc_versions := [?]Pyc_Version_Name {
 Pyc_Operation :: enum u16 {
 	// No instruction has this code.
 	Unknown,
+	Access_Mode,
 	Async_Gen_Wrap,
 	Before_Async_With,
 	Before_With,
@@ -518,6 +519,7 @@ Pyc_Operation_Info :: struct {
 @(rodata)
 pyc_operations := [Pyc_Operation]Pyc_Operation_Info {
 	.Unknown                                   = {},
+	.Access_Mode                               = {name = "ACCESS_MODE"},
 	.Async_Gen_Wrap                            = {name = "ASYNC_GEN_WRAP"},
 	.Before_Async_With                         = {name = "BEFORE_ASYNC_WITH"},
 	.Before_With                               = {name = "BEFORE_WITH", stack = .Fixed, count = 2},
@@ -1199,11 +1201,11 @@ pyc_instructions := [?]Pyc_Row {
 	{83, .Return_Value, .V1_0, .V3_12, .None},
 	{83, .Load_Const, .V3_13, .V3_13, .Constant},
 	{83, .Load_Deref, .V3_14, .V3_14, .Cell},
-	{84, .Load_Globals, .V1_1, .V1_3, .None},
+	{84, .Load_Globals, .V1_0, .V1_3, .None},
 	{84, .Import_Star, .V2_0, .V3_11, .None},
 	{84, .Load_Deref, .V3_13, .V3_13, .Cell},
 	{84, .Load_Fast, .V3_14, .V3_14, .Local},
-	{85, .Exec_Stmt, .V1_1, .V2_7, .None},
+	{85, .Exec_Stmt, .V1_0, .V2_7, .None},
 	{85, .Setup_Annotations, .V3_6, .V3_12, .None},
 	{85, .Load_Fast, .V3_13, .V3_13, .Local},
 	{85, .Load_Fast_And_Clear, .V3_14, .V3_14, .Local},
@@ -1286,6 +1288,7 @@ pyc_instructions := [?]Pyc_Row {
 	{108, .Import_Name, .V2_7, .V3_12, .Name},
 	{108, .Store_Attr, .V3_13, .V3_13, .Name},
 	{108, .Set_Function_Attribute, .V3_14, .V3_14, .None},
+	{109, .Access_Mode, .V1_0, .V1_4, .Name},
 	{109, .Import_From, .V2_7, .V3_12, .Name},
 	{109, .Store_Deref, .V3_13, .V3_13, .Cell},
 	{109, .Set_Update, .V3_14, .V3_14, .None},
