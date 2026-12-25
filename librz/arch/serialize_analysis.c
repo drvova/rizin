@@ -186,7 +186,7 @@ static void block_store(RZ_NONNULL Sdb *db, const char *key, RzAnalysisBlock *bl
 	if (block->sp_entry != RZ_STACK_ADDR_INVALID) {
 		// We save this negated, because most practical sp_entry vals are negative
 		// and so we can spare the '-' char.
-		pj_kN(j, "sp", -block->sp_entry);
+		pj_kN(j, "sp", (st64)(0 - (ut64)block->sp_entry));
 	}
 	if (block->cmpval != UT64_MAX) {
 		pj_kn(j, "cmpval", block->cmpval);
@@ -240,6 +240,7 @@ static bool block_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
+		rz_json_free(json);
 		free(json_str);
 		return false;
 	}
@@ -318,7 +319,7 @@ static bool block_load_cb(void *user, const SdbKv *kv) {
 			if (child->type != RZ_JSON_INTEGER) {
 				break;
 			}
-			proto.sp_entry = -child->num.s_value;
+			proto.sp_entry = (RzStackAddr)(0 - child->num.u_value);
 			break;
 		case BLOCK_FIELD_SP_DELTA: {
 			if (child->type != RZ_JSON_ARRAY) {
@@ -331,7 +332,7 @@ static bool block_load_cb(void *user, const SdbKv *kv) {
 				if (baby->type != RZ_JSON_INTEGER) {
 					break;
 				}
-				st16 val = -baby->num.s_value;
+				st16 val = (st16)(0 - baby->num.u_value);
 				rz_vector_push(&proto.sp_delta, &val);
 			}
 			break;
@@ -356,12 +357,17 @@ static bool block_load_cb(void *user, const SdbKv *kv) {
 
 	errno = 0;
 	ut64 addr = strtoull(sdbkv_key(kv), NULL, 0);
-	if (errno || proto.size == UT64_MAX || (proto.op_pos && proto.op_pos_size != proto.ninstr - 1)) { // op_pos_size > ninstr - 1 is legal but we require the format to be like this.
+	if (errno || proto.size == UT64_MAX || proto.ninstr < 0 || (proto.op_pos && proto.op_pos_size != proto.ninstr - 1)) { // op_pos_size > ninstr - 1 is legal but we require the format to be like this.
 		goto error;
 	}
 
 	RzAnalysisBlock *block = rz_analysis_create_block(ctx->analysis, addr, proto.size);
 	if (!block) {
+		goto error;
+	}
+	if (!proto.op_pos && proto.ninstr - 1 > block->op_pos_size) {
+		// there must be a position for each instruction except for the first one
+		rz_analysis_block_unref(block);
 		goto error;
 	}
 	block->jump = proto.jump;
@@ -521,6 +527,41 @@ RZ_API void rz_serialize_analysis_var_parser_free(RzSerializeAnalysisVarParser p
 	rz_key_parser_free(parser);
 }
 
+// Append the pairs of condition and value, skipping those with an unknown condition
+static void constraints_load(RZ_NONNULL const RzJson *json, RZ_NONNULL RZ_OUT RzVector /*<RzTypeConstraint>*/ *constraints) {
+	if (json->type != RZ_JSON_ARRAY) {
+		return;
+	}
+	for (const RzJson *cond = json->children.first; cond && cond->next; cond = cond->next->next) {
+		const RzJson *val = cond->next;
+		if (cond->type != RZ_JSON_INTEGER || val->type != RZ_JSON_INTEGER) {
+			return;
+		}
+		RzTypeConstraint constr = {
+			.cond = (RzTypeCond)cond->num.s_value,
+			.val = val->num.u_value
+		};
+		if (constr.cond < RZ_TYPE_COND_AL || constr.cond > RZ_TYPE_COND_LS) {
+			continue;
+		}
+		rz_vector_push(constraints, &constr);
+	}
+}
+
+// Whether a part of the storage can only be evaluated with the debug info
+static bool storage_is_pending(RZ_NONNULL const RzAnalysisVarStorage *storage) {
+	if (storage->type != RZ_ANALYSIS_VAR_STORAGE_COMPOSITE) {
+		return storage->type == RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING;
+	}
+	const RzAnalysisVarStoragePiece *piece;
+	rz_vector_foreach (storage->composite, piece) {
+		if (storage_is_pending(piece->storage)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 	RZ_NONNULL RzSerializeAnalysisFunctionLoadCtx *ctx,
 	RZ_NONNULL RzAnalysisFunction *fcn,
@@ -560,27 +601,31 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 			if (child->type != RZ_JSON_INTEGER) {
 				break;
 			}
-			storage.type = RZ_ANALYSIS_VAR_STORAGE_STACK;
-			storage.stack_off = child->num.s_value;
+			rz_analysis_var_storage_fini(&storage);
+			rz_analysis_var_storage_init_stack(&storage, child->num.s_value);
 			have_storage = true;
 			break;
 		case VAR_FIELD_REG:
 			if (child->type != RZ_JSON_STRING) {
 				break;
 			}
-			storage.type = RZ_ANALYSIS_VAR_STORAGE_REG;
-			storage.reg = child->str_value;
+			rz_analysis_var_storage_fini(&storage);
+			rz_analysis_var_storage_init_reg(&storage, child->str_value);
 			have_storage = true;
 			break;
-		case VAR_FIELD_STORAGE:
+		case VAR_FIELD_STORAGE: {
 			if (child->type != RZ_JSON_OBJECT) {
 				break;
 			}
-			if (!rz_serialize_analysis_var_storage_load(ctx, child, &storage)) {
+			RzAnalysisVarStorage loaded = { 0 };
+			if (!rz_serialize_analysis_var_storage_load(ctx, child, &loaded)) {
 				break;
 			}
+			rz_analysis_var_storage_fini(&storage);
+			storage = loaded;
 			have_storage = true;
 			break;
+		}
 		case VAR_FIELD_COMMENT:
 			if (child->type != RZ_JSON_STRING) {
 				break;
@@ -618,7 +663,7 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 				ut64 acctype;
 				// parse "r", "w" or "rw" and reject everything else
 				if (acctype_str[0] == 'r') {
-					if (acctype_str[1] == 'w') {
+					if (acctype_str[1] == 'w' && !acctype_str[2]) {
 						acctype = RZ_ANALYSIS_VAR_ACCESS_TYPE_READ | RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE;
 					} else if (!acctype_str[1]) {
 						acctype = RZ_ANALYSIS_VAR_ACCESS_TYPE_READ;
@@ -639,31 +684,9 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 			}
 			break;
 		}
-		case VAR_FIELD_CONSTRS: {
-			if (child->type != RZ_JSON_ARRAY) {
-				break;
-			}
-			RzJson *baby;
-			for (baby = child->children.first; baby; baby = baby->next) {
-				if (baby->type != RZ_JSON_INTEGER) {
-					break;
-				}
-				RzJson *sibling = baby->next;
-				if (!sibling || sibling->type != RZ_JSON_INTEGER) {
-					break;
-				}
-				RzTypeConstraint constr;
-				constr.cond = (RzTypeCond)baby->num.s_value;
-				constr.val = sibling->num.u_value;
-				if (constr.cond < RZ_TYPE_COND_AL || constr.cond > RZ_TYPE_COND_LS) {
-					baby = sibling;
-					continue;
-				}
-				rz_vector_push(&constraints, &constr);
-				baby = sibling;
-			}
+		case VAR_FIELD_CONSTRS:
+			constraints_load(child, &constraints);
 			break;
-		}
 		case VAR_FIELD_KIND: {
 			if (child->type != RZ_JSON_STRING) {
 				break;
@@ -695,15 +718,31 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 	if (!vartype || error_msg) {
 		RZ_LOG_ERROR("Fail to parse the function variable (\"%s\") type: %s\n", name, type);
 		free(error_msg);
+		rz_type_free(vartype);
 		goto beach;
+	}
+
+	RzAnalysisDwarfVariable *debug_var = NULL;
+	if (origin_kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
+		debug_var = ht_up_find(ctx->analysis->debug_info->variable_by_offset, dw_var, NULL);
+	}
+	if (!debug_var) {
+		// All users of a variable with this origin need the one of the debug info,
+		// which is missing if only the project was loaded.
+		origin_kind = RZ_ANALYSIS_VAR_ORIGIN_NONE;
+		if (storage_is_pending(&storage)) {
+			rz_type_free(vartype);
+			goto beach;
+		}
 	}
 
 	if (origin_kind == RZ_ANALYSIS_VAR_ORIGIN_NONE) {
 		ret = rz_analysis_function_set_var(fcn, &storage, vartype, 0, name);
 		rz_type_free(vartype);
 	} else {
-		ret = RZ_NEW0(RzAnalysisVar);
+		ret = rz_analysis_var_new();
 		if (!ret) {
+			rz_type_free(vartype);
 			goto beach;
 		}
 		ret->name = rz_str_dup(name);
@@ -711,14 +750,14 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 		ret->fcn = fcn;
 		rz_mem_copy(&ret->storage, sizeof(RzAnalysisVarStorage), &storage, sizeof(RzAnalysisVarStorage));
 		ret->origin.kind = origin_kind;
-		if (origin_kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-			ret->origin.dw_var = ht_up_find(ctx->analysis->debug_info->variable_by_offset, dw_var, NULL);
-		}
+		ret->origin.dw_var = debug_var;
+		storage = (RzAnalysisVarStorage){ 0 }; // owned by the variable, even if it can't be added
 		ret = rz_analysis_function_add_var(fcn, ret);
 	}
 	if (!ret) {
 		goto beach;
 	}
+	storage = (RzAnalysisVarStorage){ 0 };
 
 	ret->kind = k;
 	if (comment) {
@@ -735,6 +774,7 @@ RZ_API RZ_OWN RzAnalysisVar *rz_serialize_analysis_var_load(
 	}
 
 beach:
+	rz_analysis_var_storage_fini(&storage);
 	rz_vector_fini(&accesses);
 	rz_vector_fini(&constraints);
 	return ret;
@@ -799,37 +839,37 @@ static bool piece_load(
 			if (child->type != RZ_JSON_OBJECT) {
 				return false;
 			}
+			rz_analysis_var_storage_free(p->storage);
 			p->storage = RZ_NEW0(RzAnalysisVarStorage);
-			if (!rz_serialize_analysis_var_storage_load(ctx, child, p->storage)) {
+			if (!p->storage || !rz_serialize_analysis_var_storage_load(ctx, child, p->storage)) {
 				return false;
 			}
 			break;
 		default:
-			rz_warn_if_reached();
+			RZ_LOG_WARN("Unimplemented field \"%s\" in variable storage piece\n", child->key);
 			break;
 	});
-	return true;
+	return p->storage != NULL;
 }
 
-/**
- * \brief Load variable storage from a JSON object
- * \param parser RzKeyParser to parse the storage JSON object
- * \param json JSON object to parse
- * \param storage Output variable storage
- * \return true if the storage was successfully loaded, false otherwise
- */
-RZ_API bool rz_serialize_analysis_var_storage_load(
+static bool var_storage_load(
 	RZ_NONNULL RzSerializeAnalysisFunctionLoadCtx *ctx,
 	RZ_NONNULL const RzJson *json,
-	RZ_NONNULL RZ_BORROW RZ_OUT RzAnalysisVarStorage *storage) {
+	RZ_NONNULL RzAnalysisVarStorage *storage) {
 	RZ_KEY_PARSER_JSON(ctx->storage_parser, json, child, {
 		case VAR_STORAGE_FIELD_TYPE: {
 			if (child->type != RZ_JSON_STRING) {
 				return false;
 			}
 			const char *type = child->str_value;
-			if (!rz_analysis_var_storage_type_from_string(type, &storage->type)) {
+			RzAnalysisVarStorageType storage_type;
+			if (!rz_analysis_var_storage_type_from_string(type, &storage_type)) {
 				return false;
+			}
+			if (storage_type != storage->type) {
+				// The value belongs to the previous type
+				rz_analysis_var_storage_fini(storage);
+				*storage = (RzAnalysisVarStorage){ .type = storage_type };
 			}
 			break;
 		}
@@ -849,6 +889,7 @@ RZ_API bool rz_serialize_analysis_var_storage_load(
 			if (child->type != RZ_JSON_ARRAY || storage->type != RZ_ANALYSIS_VAR_STORAGE_COMPOSITE) {
 				return false;
 			}
+			rz_analysis_var_storage_fini(storage);
 			rz_analysis_var_storage_init_composite(storage);
 			RzJson *baby;
 			for (baby = child->children.first; baby; baby = baby->next) {
@@ -875,8 +916,35 @@ RZ_API bool rz_serialize_analysis_var_storage_load(
 			RZ_LOG_WARN("Unimplemented field \"%s\" in variable storage\n", child->key);
 			break;
 	});
-	rz_analysis_var_storage_poolify(ctx->analysis, storage);
-	return json->type == RZ_JSON_OBJECT && storage->type <= RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING;
+	switch (storage->type) {
+	case RZ_ANALYSIS_VAR_STORAGE_REG:
+		return storage->reg != NULL;
+	case RZ_ANALYSIS_VAR_STORAGE_COMPOSITE:
+		return storage->composite != NULL;
+	default:
+		return json->type == RZ_JSON_OBJECT;
+	}
+}
+
+/**
+ * \brief Load variable storage from a JSON object
+ * \param ctx Context with the parsers for storages and pieces
+ * \param json JSON object to parse
+ * \param storage Output variable storage, only written on success. Any previous content is not freed.
+ * \return true if the storage was successfully loaded, false otherwise
+ */
+RZ_API bool rz_serialize_analysis_var_storage_load(
+	RZ_NONNULL RzSerializeAnalysisFunctionLoadCtx *ctx,
+	RZ_NONNULL const RzJson *json,
+	RZ_NONNULL RZ_BORROW RZ_OUT RzAnalysisVarStorage *storage) {
+	RzAnalysisVarStorage loaded = { 0 };
+	if (!var_storage_load(ctx, json, &loaded)) {
+		rz_analysis_var_storage_fini(&loaded);
+		return false;
+	}
+	rz_analysis_var_storage_poolify(ctx->analysis, &loaded);
+	*storage = loaded;
+	return true;
 }
 
 RZ_API void rz_serialize_analysis_global_var_save(RZ_NONNULL Sdb *db, RZ_NONNULL RzAnalysis *a) {
@@ -958,8 +1026,8 @@ static bool global_var_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
-		free(json_str);
 		rz_json_free(json);
+		free(json_str);
 		return false;
 	}
 
@@ -970,6 +1038,7 @@ static bool global_var_load_cb(void *user, const SdbKv *kv) {
 	RzVector constraints;
 	rz_vector_init(&constraints, sizeof(RzTypeConstraint), NULL, NULL);
 
+	RzType *vartype = NULL;
 	RzAnalysisVarGlobal *glob = NULL;
 	bool ret = false;
 
@@ -992,31 +1061,9 @@ static bool global_var_load_cb(void *user, const SdbKv *kv) {
 			}
 			type = child->str_value;
 			break;
-		case VAR_FIELD_CONSTRS: {
-			if (child->type != RZ_JSON_ARRAY) {
-				break;
-			}
-			RzJson *baby;
-			for (baby = child->children.first; baby; baby = baby->next) {
-				if (baby->type != RZ_JSON_INTEGER) {
-					break;
-				}
-				RzJson *sibling = baby->next;
-				if (!sibling || sibling->type != RZ_JSON_INTEGER) {
-					break;
-				}
-				RzTypeConstraint constr;
-				constr.cond = (RzTypeCond)baby->num.s_value;
-				constr.val = sibling->num.u_value;
-				if (constr.cond < RZ_TYPE_COND_AL || constr.cond > RZ_TYPE_COND_LS) {
-					baby = sibling;
-					continue;
-				}
-				rz_vector_push(&constraints, &constr);
-				baby = sibling;
-			}
+		case GLOBAL_VAR_FIELD_CONSTRS:
+			constraints_load(child, &constraints);
 			break;
-		}
 		default:
 			break;
 	})
@@ -1025,15 +1072,16 @@ static bool global_var_load_cb(void *user, const SdbKv *kv) {
 		goto beach;
 	}
 	char *error_msg = NULL;
-	RzType *vartype = rz_type_parse_string_single(ctx->analysis->typedb->parser, type, &error_msg);
-	if (error_msg) {
+	vartype = rz_type_parse_string_single(ctx->analysis->typedb->parser, type, &error_msg);
+	if (!vartype || error_msg) {
 		RZ_LOG_ERROR("Fail to parse the function variable (\"%s\") type: %s\n", name, type);
 		RZ_FREE(error_msg);
 		goto beach;
 	}
 	RzCore *core = ctx->analysis->core;
-	addr = rz_num_math(core->num, addr_s);
+	addr = rz_num_math(core ? core->num : NULL, addr_s);
 	if (rz_analysis_var_global_get_byaddr_in(ctx->analysis, addr) ||
+		rz_analysis_var_global_get_byaddr_at(ctx->analysis, addr) || // its type can have no size
 		rz_analysis_var_global_get_byname(ctx->analysis, name)) {
 		ret = true;
 		goto beach;
@@ -1044,14 +1092,19 @@ static bool global_var_load_cb(void *user, const SdbKv *kv) {
 		goto beach;
 	}
 	rz_analysis_var_global_set_type(glob, vartype);
+	vartype = NULL;
 
 	RzTypeConstraint *constr;
 	rz_vector_foreach (&constraints, constr) {
 		rz_analysis_var_global_add_constraint(glob, constr);
 	}
 	ret = rz_analysis_var_global_add(ctx->analysis, glob);
+	if (!ret) {
+		rz_analysis_var_global_free(glob);
+	}
 
 beach:
+	rz_type_free(vartype);
 	free(json_str);
 	rz_json_free(json);
 	rz_vector_fini(&constraints);
@@ -1192,11 +1245,17 @@ static bool function_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
+		rz_json_free(json);
 		free(json_str);
 		return false;
 	}
 
 	RzAnalysisFunction *function = rz_analysis_function_new(ctx->analysis);
+	if (!function) {
+		rz_json_free(json);
+		free(json_str);
+		return false;
+	}
 	function->bits = 0; // should be 0 if not specified
 	function->bp_frame = false; // should be false if not specified
 	function->bp_off = 0; // 0 if not specified
@@ -1369,7 +1428,7 @@ RZ_API bool rz_serialize_analysis_functions_load(RZ_NONNULL Sdb *db, RZ_NONNULL 
 		.piece_parser = rz_serialize_analysis_var_piece_parser_new(),
 	};
 	bool ret;
-	if (!(ctx.parser && ctx.var_parser && ctx.storage_parser)) {
+	if (!(ctx.parser && ctx.var_parser && ctx.storage_parser && ctx.piece_parser)) {
 		RZ_SERIALIZE_ERR(res, "parser init failed");
 		ret = false;
 		goto beach;
@@ -1460,6 +1519,7 @@ static bool xrefs_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_ARRAY) {
+		rz_json_free(json);
 		free(json_str);
 		return false;
 	}
@@ -1596,6 +1656,7 @@ static bool meta_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_ARRAY) {
+		rz_json_free(json);
 		free(json_str);
 		return false;
 	}
@@ -1697,6 +1758,7 @@ static bool meta_load_cb(void *user, const SdbKv *kv) {
 		if (end < addr) {
 			end = UT64_MAX;
 		}
+		item->size = rz_meta_item_size(addr, end);
 		rz_interval_tree_insert(&analysis->meta, addr, end, item);
 	}
 
@@ -1917,6 +1979,7 @@ static bool hints_load_cb(void *user, const SdbKv *kv) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
+		rz_json_free(json);
 		free(json_str);
 		return false;
 	}

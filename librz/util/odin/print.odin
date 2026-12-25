@@ -88,10 +88,33 @@ Print_Io_Bind :: struct {
 
 // Mirrors RzCoreBind in rz_bind.h.
 Core_Bind :: struct {
-	core: rawptr,
-	cmd:  rawptr,
-	cmdf: Printf_Callback,
-	_:    [24]rawptr,
+	core:               rawptr,
+	cmd:                proc "c" (core: rawptr, command: cstring) -> c.int,
+	cmdf:               Printf_Callback,
+	cmdstr:             proc "c" (core: rawptr, command: cstring) -> cstring,
+	cmdstrf:            proc "c" (core: rawptr, format: cstring, #c_vararg args: ..any) -> cstring,
+	puts:               proc "c" (text: cstring),
+	bphit:              proc "c" (core, item: rawptr) -> c.int,
+	syshit:             proc "c" (core: rawptr),
+	setab:              proc "c" (core: rawptr, arch: cstring, bits: c.int),
+	getName:            proc "c" (core: rawptr, addr: u64) -> cstring,
+	getNameDelta:       proc "c" (core: rawptr, addr: u64) -> cstring,
+	archbits:           proc "c" (core: rawptr, addr: u64),
+	cfggeti:            proc "c" (core: rawptr, key: cstring) -> u64,
+	cfgGet:             proc "c" (core: rawptr, key: cstring) -> cstring,
+	cfgSet:             proc "c" (core: rawptr, key, value: cstring) -> c.bool,
+	cfgSetI:            proc "c" (core: rawptr, key: cstring, value: u64) -> c.bool,
+	config_get_integer: proc "c" (core: rawptr, key: cstring) -> u64,
+	config_get_bool:    proc "c" (core: rawptr, key: cstring) -> c.bool,
+	config_get_string:  proc "c" (core: rawptr, key: cstring) -> cstring,
+	config_set_string:  proc "c" (core: rawptr, key, value: cstring) -> c.bool,
+	config_set_bool:    proc "c" (core: rawptr, key: cstring, value: c.bool) -> c.bool,
+	config_set_integer: proc "c" (core: rawptr, key: cstring, value: u64) -> c.bool,
+	numGet:             proc "c" (core: rawptr, expression: cstring) -> u64,
+	flagsGet:           proc "c" (core: rawptr, addr: u64) -> ^List,
+	applyBinInfo:       proc "c" (core, file: rawptr, mask: u32) -> c.bool,
+	consPush:           proc "c" (core: rawptr),
+	consPop:            proc "c" (core: rawptr),
 }
 
 // Mirrors RzConsBind in rz_cons.h.
@@ -252,7 +275,12 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Print_Io_Bind, addr_is_mapped) == 28 * 8)
 	#assert(offset_of(Print_Io_Bind, p2v) == 33 * 8)
 	#assert(size_of(Print_Io_Bind) == (36 when HAS_PTRACE else 34) * 8)
-	#assert(size_of(Core_Bind) == 27 * 8)
+	#assert(offset_of(Core_Bind, puts) == 40)
+	#assert(offset_of(Core_Bind, archbits) == 88)
+	#assert(offset_of(Core_Bind, config_get_bool) == 136)
+	#assert(offset_of(Core_Bind, flagsGet) == 184)
+	#assert(offset_of(Core_Bind, consPop) == 208)
+	#assert(size_of(Core_Bind) == 216)
 	#assert(offset_of(Print, write) - offset_of(Print, cfmt) == 48)
 	#assert(offset_of(Print, scr_prompt) - offset_of(Print, cfmt) == 80)
 	#assert(offset_of(Print, big_endian) - offset_of(Print, cfmt) == 104)

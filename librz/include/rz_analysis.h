@@ -1549,6 +1549,7 @@ RZ_API RzStackAddr rz_analysis_op_apply_sp_effect_tracked(
 	RZ_NULLABLE RzAnalysisSpTrack *track);
 RZ_API RZ_NULLABLE RZ_OWN char *rz_analysis_op_describe_sp_effect(RzAnalysisOp *op);
 RZ_API RzAnalysisOp *rz_analysis_op_new(void);
+RZ_API RzAnalysisOp *rz_analysis_op_copy(RzAnalysisOp *op);
 RZ_API void rz_analysis_op_free(void *op);
 RZ_API void rz_analysis_op_init(RzAnalysisOp *op);
 RZ_API bool rz_analysis_op_fini(RzAnalysisOp *op);
@@ -1865,6 +1866,7 @@ RZ_API int rz_analysis_value_set_ut64(RzAnalysis *analysis, RzAnalysisValue *val
 
 RZ_API RzAnalysisCond *rz_analysis_cond_new(void);
 RZ_API RzAnalysisCond *rz_analysis_cond_new_from_op(RzAnalysisOp *op);
+RZ_API RzAnalysisCond *rz_analysis_cond_clone(RzAnalysisCond *cond);
 RZ_API void rz_analysis_cond_fini(RzAnalysisCond *c);
 RZ_API void rz_analysis_cond_free(RzAnalysisCond *c);
 RZ_API char *rz_analysis_cond_to_string(RzAnalysisCond *cond);

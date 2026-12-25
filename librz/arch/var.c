@@ -6,9 +6,9 @@
 #include "analysis_private.h"
 #include <rz_core.h>
 #include <rz_flag.h>
-#include <rz_cons.h>
 
 #define ACCESS_CMP(x, y) ((st64)((ut64)(x) - (ut64)((RzAnalysisVarAccess *)y)->offset))
+#define ORDER(x, y)      (((x) > (y)) - ((x) < (y)))
 
 /**
  * \brief Compare two RzAnalysisVarAccess objects.
@@ -29,17 +29,18 @@ RZ_API int rz_analysis_var_storage_cmp(
 		// must come from the RzAnalysis.contpool.
 		return strcmp(a->reg, b->reg);
 	case RZ_ANALYSIS_VAR_STORAGE_STACK:
-		return a->stack_off - b->stack_off;
+		return ORDER(a->stack_off, b->stack_off);
 	case RZ_ANALYSIS_VAR_STORAGE_COMPOSITE: {
-		RzAnalysisVarStoragePiece *ap = NULL;
-		ut32 i = 0;
-		rz_vector_enumerate (a->composite, ap, i) {
-			RzAnalysisVarStoragePiece *bp = rz_vector_index_ptr(b->composite, i);
-			int xcmp = ap->offset_in_bits - bp->offset_in_bits;
+		const size_t a_len = a->composite ? rz_vector_len(a->composite) : 0;
+		const size_t b_len = b->composite ? rz_vector_len(b->composite) : 0;
+		for (size_t i = 0; i < RZ_MIN(a_len, b_len); i++) {
+			const RzAnalysisVarStoragePiece *ap = rz_vector_index_ptr(a->composite, i);
+			const RzAnalysisVarStoragePiece *bp = rz_vector_index_ptr(b->composite, i);
+			int xcmp = ORDER(ap->offset_in_bits, bp->offset_in_bits);
 			if (xcmp != 0) {
 				return xcmp;
 			}
-			xcmp = ap->size_in_bits - bp->size_in_bits;
+			xcmp = ORDER(ap->size_in_bits, bp->size_in_bits);
 			if (xcmp != 0) {
 				return xcmp;
 			}
@@ -48,7 +49,7 @@ RZ_API int rz_analysis_var_storage_cmp(
 				return xcmp;
 			}
 		}
-		return 0;
+		return ORDER(a_len, b_len);
 	}
 	case RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING:
 		return -1;
@@ -101,7 +102,8 @@ RZ_API bool rz_analysis_var_storage_type_from_string(
 
 static void strbuf_append_sign_hex(RzStrBuf *sb, st64 x) {
 	const char sign = x >= 0 ? '+' : '-';
-	rz_strbuf_appendf(sb, " %c 0x%" PFMT64x, sign, RZ_ABS(x));
+	const ut64 magnitude = x >= 0 ? (ut64)x : 0 - (ut64)x;
+	rz_strbuf_appendf(sb, " %c 0x%" PFMT64x, sign, magnitude);
 }
 
 static bool storage_is_loclist(RZ_NULLABLE const RzAnalysisVar *var) {
@@ -192,10 +194,11 @@ RZ_API void rz_analysis_var_storage_dump_pj(
 			composite_dump_pj(pj, var, storage->composite);
 			break;
 		case RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING:
-			if (var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
+			if (var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF && var->origin.dw_var) {
 				pj_n(pj, var->origin.dw_var->offset);
 			} else {
-				rz_warn_if_reached();
+				// A variable loaded from a project has no DIE
+				pj_null(pj);
 			}
 			break;
 		default:
@@ -325,7 +328,9 @@ RZ_API void rz_analysis_var_resolve_overlaps(RzAnalysisVar *var) {
 			continue;
 		}
 		st64 otheroff = other->storage.stack_off;
-		if (strcmp(var->name, other->name) && otheroff > varoff && otheroff < varoff + varsize) {
+		// The variable can end at or above offset 0, so the end may wrap around
+		const ut64 distance = (ut64)otheroff - varoff;
+		if (strcmp(var->name, other->name) && distance && distance < varsize) {
 			rz_analysis_var_delete(other);
 		}
 	}
@@ -338,7 +343,8 @@ RZ_API void rz_analysis_var_resolve_overlaps(RzAnalysisVar *var) {
  * Callable signatures referenced by \p type are borrowed and must outlive the variable.
  *
  * \param fcn the function which the variable will belong to
- * \param stor storage for the new variable to create, or for identifying an existing one if it exists
+ * \param stor storage for the new variable to create, or for identifying an existing one if it exists.
+ *             The variable takes the ownership of its pieces if it is a composite, unless NULL is returned.
  * \param type explicit type to assign to the variable. If NULL, a default type will be selected according to \p size
  * \param size if \p type is NULL, some default type of this size will be assigned to the variable
  * \param name a new name to assign to the variable
@@ -369,6 +375,9 @@ RZ_API RZ_BORROW RzAnalysisVar *rz_analysis_function_set_var(
 		rz_pvector_push(&fcn->vars, var);
 	} else {
 		RZ_FREE(var->name);
+		if (var->storage.type == RZ_ANALYSIS_VAR_STORAGE_COMPOSITE && var->storage.composite != stor->composite) {
+			rz_analysis_var_storage_fini(&var->storage);
+		}
 	}
 
 	var->name = rz_str_dup(name);
@@ -1343,7 +1352,9 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 					from = fcn->cc ? rz_analysis_cc_max_arg(analysis, fcn->cc) : 0;
 					to = rz_type_func_args_count(analysis->typedb, fname);
 				}
-				const int bytes = (fcn->bits ? fcn->bits : analysis->bits) / 8;
+				// There are architectures with less than 8 bits, like the i4004
+				const int bits = fcn->bits ? fcn->bits : analysis->bits;
+				const int bytes = RZ_MAX(bits / 8, 1);
 				if (!strcmp(analysis->cur->arch, "x86")) {
 					sum_sz += bytes; // move past the return address
 				}
@@ -1528,8 +1539,9 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 		ut64 offset = op->jump == UT64_MAX ? op->ptr : op->jump;
 		RzAnalysisFunction *f = rz_analysis_get_function_at(analysis, offset);
 		if (!f) {
-			RzCore *core = (RzCore *)analysis->coreb.core;
-			RzFlagItem *flag = rz_flag_get_by_spaces(core->flags, offset, RZ_FLAGS_FS_IMPORTS, NULL);
+			// There are no flags without a core
+			RzFlag *flags = analysis->flb.f;
+			RzFlagItem *flag = flags ? rz_flag_get_by_spaces(flags, offset, RZ_FLAGS_FS_IMPORTS, NULL) : NULL;
 			if (flag) {
 				callee = rz_analysis_function_name_guess(analysis->typedb, flag->name);
 				if (callee) {
@@ -1539,12 +1551,13 @@ RZ_API void rz_analysis_extract_rarg(RzAnalysis *analysis, RzAnalysisOp *op, RzA
 					}
 				}
 			}
-		} else if (!f->is_variadic && !strcmp(fcn->cc, f->cc)) {
+		} else if (!f->is_variadic && f->cc && !strcmp(fcn->cc, f->cc)) {
 			callee = rz_analysis_function_name_guess(analysis->typedb, f->name);
 			if (callee) {
 				callee_rargs = RZ_MIN(max_count, rz_type_func_args_count(analysis->typedb, callee));
 			}
-			callee_rargs = callee_rargs ? callee_rargs : count_reg_arg_vars(f);
+			// A callee with debug info can have more arguments in registers than the calling convention
+			callee_rargs = callee_rargs ? callee_rargs : RZ_MIN(max_count, count_reg_arg_vars(f));
 			callee_rargs_l = rz_analysis_var_list(f, RZ_ANALYSIS_VAR_STORAGE_REG);
 		}
 		size_t i;
@@ -1728,12 +1741,13 @@ RZ_API RZ_OWN RzList /*<RzAnalysisVar *>*/ *rz_analysis_var_list(RZ_NONNULL RzAn
 }
 
 static int regvar_comparator(const RzAnalysisVar *a, const RzAnalysisVar *b) {
-	return (a && b) ? (a->argnum > b->argnum) - (a->argnum < b->argnum) : 0;
+	return (a && b) ? ORDER(a->argnum, b->argnum) : 0;
 }
 
 static int var_comparator(const RzAnalysisVar *a, const RzAnalysisVar *b, void *user) {
-	if (a->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF && b->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-		return (int)a->origin.dw_var->offset - b->origin.dw_var->offset;
+	if (a->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF && b->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF &&
+		a->origin.dw_var && b->origin.dw_var) {
+		return ORDER(a->origin.dw_var->offset, b->origin.dw_var->offset);
 	}
 	if (a->origin.kind != b->origin.kind) {
 		return (int)a->origin.kind - b->origin.kind;
@@ -1750,7 +1764,8 @@ static int var_comparator(const RzAnalysisVar *a, const RzAnalysisVar *b, void *
 }
 
 /**
- * Populate \p cache with the variables from \p fcn and sort them according to their storage
+ * Populate \p cache with the variables from \p fcn and sort them according to their storage,
+ * or the ones from DWARF by their DIE
  */
 RZ_API void rz_analysis_fcn_vars_cache_init(
 	RZ_NONNULL RZ_BORROW RzAnalysis *analysis,

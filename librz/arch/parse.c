@@ -93,7 +93,6 @@ RZ_API bool rz_parse_use(RzParse *p, const char *name) {
 // this function is a bit confussing, assembles C code into wat?, whehres theh input and wheres the output
 // and its unused. so imho it sshould be DEPRECATED this conflicts with rasm.assemble imhoh
 RZ_API bool rz_parse_assemble(RzParse *p, char *data, char *str) {
-	char *in = rz_str_dup(str);
 	bool ret = false;
 	char *s, *o;
 
@@ -111,14 +110,13 @@ RZ_API bool rz_parse_assemble(RzParse *p, char *data, char *str) {
 			}
 			if (s) {
 				str = s + 1;
-				o += strlen(data);
+				o += strlen(o);
 				o[0] = '\n';
 				o[1] = '\0';
 				o++;
 			}
 		} while (s);
 	}
-	free(in);
 	return ret;
 }
 

@@ -25,7 +25,8 @@ RZ_API void rz_asm_op_fini(RZ_NULLABLE RzAsmOp *op) {
 	}
 	rz_strbuf_fini(&op->buf);
 	rz_strbuf_fini(&op->buf_asm);
-	rz_buf_fini(op->buf_inc);
+	rz_buf_free(op->buf_inc);
+	op->buf_inc = NULL;
 	rz_asm_token_string_free(op->asm_toks);
 	op->asm_toks = NULL;
 }
@@ -87,7 +88,7 @@ RZ_API int rz_asm_op_set_hex(RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *str)
 
 RZ_API int rz_asm_op_set_hexbuf(RZ_NONNULL RzAsmOp *op, RZ_NONNULL const ut8 *buf, int len) {
 	rz_return_val_if_fail(op && buf && len >= 0, 0);
-	char *hex = malloc(len * 4 + 1);
+	char *hex = malloc((size_t)len * 2 + 1);
 	if (hex) {
 		(void)rz_hex_bin2str(buf, len, hex);
 		int olen = rz_asm_op_set_hex(op, hex);
@@ -100,5 +101,4 @@ RZ_API int rz_asm_op_set_hexbuf(RZ_NONNULL RzAsmOp *op, RZ_NONNULL const ut8 *bu
 RZ_API void rz_asm_op_set_buf(RZ_NONNULL RzAsmOp *op, RZ_NONNULL const ut8 *buf, int len) {
 	rz_return_if_fail(op && buf && len >= 0);
 	rz_strbuf_setbin(&op->buf, buf, len);
-	rz_asm_op_set_hexbuf(op, buf, len);
 }

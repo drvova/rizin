@@ -574,8 +574,9 @@ echo "main"
 afvll @ dbg.main
 EOF
 EXPECT=<<EOF
-global char [5] anonymous_var_0x59 @ 0x2010
-global char [19] anonymous_var_0xb4 @ 0x2021
+global char [4] anonymous_var_0x59 @ 0x2010
+global char [13] anonymous_var_0x73 @ 0x2014
+global char [18] anonymous_var_0xb4 @ 0x2021
 global const float qwe @ 0x2034
 global char * bla @ 0x4088
 dbg.fn2 0x11b4 [DATA] lea rax, qword obj.fn2.qwe
@@ -602,13 +603,13 @@ aaa
 avgl
 EOF
 EXPECT=<<EOF
-global uint8 [2] runtime.oneptrmask @ 0x550020
+global uint8 [1] runtime.oneptrmask @ 0x550020
 global bool strconv.optimize @ 0x550021
 global uint32 runtime.adviseUnused @ 0x550024
 global int32 runtime.epfd @ 0x550028
 global uint32 runtime.traceback_cache @ 0x55002c
 global uint32 runtime.worldsema @ 0x550030
-global uint8 [6] runtime.finalizer1 @ 0x550034
+global uint8 [5] runtime.finalizer1 @ 0x550034
 global uintptr internal/cpu.CacheLineSize @ 0x5500e0
 global uintptr internal/syscall/unix.FcntlSyscall @ 0x550100
 global int runtime.MemProfileRate @ 0x550108
@@ -633,41 +634,41 @@ global runtime.initTask main..inittask @ 0x550e20
 global <unspecified> math..inittask @ 0x550e40
 global <unspecified> sort..inittask @ 0x550e60
 global <unspecified> unicode..inittask @ 0x550ea0
-global unicode/utf8.acceptRange [17] unicode/utf8.acceptRanges @ 0x550ec0
+global unicode/utf8.acceptRange [16] unicode/utf8.acceptRanges @ 0x550ec0
 global <unspecified> errors..inittask @ 0x5514e0
 global <unspecified> internal/fmtsort..inittask @ 0x551520
 global <unspecified> internal/oserror..inittask @ 0x551560
-global uint [6] runtime.levelBits @ 0x5515a0
-global uint [6] runtime.levelLogPages @ 0x5515e0
-global uint [6] runtime.levelShift @ 0x551620
+global uint [5] runtime.levelBits @ 0x5515a0
+global uint [5] runtime.levelLogPages @ 0x5515e0
+global uint [5] runtime.levelShift @ 0x551620
 global <unspecified> runtime..gobytes.7 @ 0x551660
 global <unspecified> io..inittask @ 0x551860
 global <unspecified> runtime..gobytes.5 @ 0x551aa0
 global <unspecified> strconv..inittask @ 0x551b60
 global <unspecified> sync..inittask @ 0x551ba0
-global uint8 [65] runtime/internal/sys.deBruijn64tab @ 0x551ea0
+global uint8 [64] runtime/internal/sys.deBruijn64tab @ 0x551ea0
 global <unspecified> syscall..inittask @ 0x551ee0
 global <unspecified> time..inittask @ 0x551f20
-global uint8 [68] runtime.class_to_allocnpages @ 0x552080
+global uint8 [67] runtime.class_to_allocnpages @ 0x552080
 global <unspecified> reflect..inittask @ 0x5520e0
 global runtime.initTask runtime..inittask @ 0x5525c0
 global <unspecified> internal/poll..inittask @ 0x552980
 global <unspecified> fmt..inittask @ 0x552aa0
 global <unspecified> os..inittask @ 0x552da0
-global uint8 [130] runtime.size_to_class8 @ 0x552ea0
-global uint16 [68] runtime.class_to_size @ 0x552fe0
-global uint64 [21] strconv.uint64pow10 @ 0x553300
-global uint8 [250] runtime.size_to_class128 @ 0x553ba0
-global uint8 [257] runtime.oneBitCount @ 0x553ca0
-global uint8 [257] runtime.staticbytes @ 0x553da0
-global uint8 [257] runtime/internal/sys.len8tab @ 0x553ea0
-global uint8 [257] runtime/internal/sys.ntz8tab @ 0x553fa0
-global uint8 [257] unicode/utf8.first @ 0x5540a0
-global float64 [34] runtime.fastlog2Table @ 0x5542c0
-global runtime.divMagic [68] runtime.class_to_divmagic @ 0x554ce0
+global uint8 [129] runtime.size_to_class8 @ 0x552ea0
+global uint16 [67] runtime.class_to_size @ 0x552fe0
+global uint64 [20] strconv.uint64pow10 @ 0x553300
+global uint8 [249] runtime.size_to_class128 @ 0x553ba0
+global uint8 [256] runtime.oneBitCount @ 0x553ca0
+global uint8 [256] runtime.staticbytes @ 0x553da0
+global uint8 [256] runtime/internal/sys.len8tab @ 0x553ea0
+global uint8 [256] runtime/internal/sys.ntz8tab @ 0x553fa0
+global uint8 [256] unicode/utf8.first @ 0x5540a0
+global float64 [33] runtime.fastlog2Table @ 0x5542c0
+global runtime.divMagic [67] runtime.class_to_divmagic @ 0x554ce0
 global runtime.moduledata runtime.firstmoduledata @ 0x555540
-global uint [257] runtime.consec8tab @ 0x55b5c0
-global strconv.extFloat [88] strconv.powersOfTen @ 0x55c5e0
+global uint [256] runtime.consec8tab @ 0x55b5c0
+global strconv.extFloat [87] strconv.powersOfTen @ 0x55c5e0
 global bool runtime.framepointer_enabled @ 0x55e0c0
 global func(int) error internal/poll.CloseFunc @ 0x55e0c8
 global void ** runtime.cgo_yield @ 0x55e0d0
@@ -942,12 +943,12 @@ global struct []uint16 strconv.isPrint16 @ 0x55eb60
 global struct []uint32 strconv.isPrint32 @ 0x55eb80
 global struct []strconv.leftCheat strconv.leftcheats @ 0x55eba0
 global sync.Pool fmt.ppFree @ 0x55ebe0
-global string [9] runtime.boundsErrorFmts @ 0x5626a0
-global string [9] runtime.boundsNegErrorFmts @ 0x562720
-global string [11] runtime.gStatusStrings @ 0x5627a0
-global string [27] runtime.waitReasonStrings @ 0x562840
-global runtime.sigTabT [66] runtime.sigtable @ 0x563320
-global string [134] syscall.errors @ 0x563940
+global string [8] runtime.boundsErrorFmts @ 0x5626a0
+global string [8] runtime.boundsNegErrorFmts @ 0x562720
+global string [10] runtime.gStatusStrings @ 0x5627a0
+global string [26] runtime.waitReasonStrings @ 0x562840
+global runtime.sigTabT [65] runtime.sigtable @ 0x563320
+global string [133] syscall.errors @ 0x563940
 global runtime.itabTableType runtime.itabTableInit @ 0x5641a0
 global void * _cgo_callers @ 0x5651c0
 global void * _cgo_init @ 0x5651c8
@@ -967,7 +968,7 @@ global runtime.finblock * runtime.allfin @ 0x565230
 global runtime.m * runtime.allm @ 0x565238
 global uint8 ** runtime.argv @ 0x565240
 global runtime.bucket * runtime.bbuckets @ 0x565248
-global runtime.bucket **[180000] runtime.buckhash @ 0x565250
+global runtime.bucket **[179999] runtime.buckhash @ 0x565250
 global void * runtime.cgoSymbolizer @ 0x565258
 global void * runtime.cgoTraceback @ 0x565260
 global runtime._type * runtime.deferType @ 0x565268
@@ -1058,19 +1059,19 @@ global sync.Map reflect.ptrMap @ 0x565860
 global struct struct { runtime.lock runtime.mutex; runtime.free *runtime.gcBitsArena; runtime.next *runtime.gcBitsArena; runtime.current *runtime.gcBitsArena; runtime.previous *runtime.gcBitsArena } runtime.gcBitsArenas @ 0x5658a0
 global struct struct { sync.Mutex; reflect.m sync.Map } reflect.funcLookupCache @ 0x5658e0
 global runtime.mspan runtime.emptymspan @ 0x565920
-global struct struct { runtime.item runtime.stackpoolItem; _ [40]uint8 } [5] runtime.stackpool @ 0x5659c0
+global struct struct { runtime.item runtime.stackpoolItem; _ [40]uint8 } [4] runtime.stackpool @ 0x5659c0
 global runtime.schedt runtime.sched @ 0x565ac0
 global runtime.g runtime.g0 @ 0x565c20
 global struct struct { runtime.full runtime.lfstack; runtime.empty runtime.lfstack; runtime.pad0 internal/cpu.CacheLinePad; runtime.wbufSpans struct { runtime.lock runtime.mutex; runtime.free runtime.mSpanList; runtime.busy runtime.mSpanList }; _ uint32; runtime.bytesMarked uint64; runtime.markrootNext uint32; runtime.markrootJobs uint32; runtime.nproc uint32; runtime.tstart int64; runtime.nwait uint32; runtime.ndone uint32; runtime.nFlushCacheRoots int; runtime.nDataRoots int; runtime.nBSSRoots int; runtime.nSpanRoots int; runtime.nStackRoots int; runtime.startSema uint32; runtime.markDoneSema uint32; runtime.bgMarkReady runtime.note; runtime.bgMarkDone uint32; runtime.mode runtime.gcMode; runtime.userForced bool; runtime.totaltime int64; runtime.initialHeapLive uint64; runtime.assistQueue struct { runtime.lock runtime.mutex; runtime.q runtime.gQueue }; runtime.sweepWaiters struct { runtime.lock runtime.mutex; runtime.list runtime.gList }; runtime.cycles uint32; runtime.stwprocs int32; runtime.maxprocs int32; runtime.tSweepTerm int64; runtime.tMark int64; runtime.tMarkTerm int64; runtime.tEnd int64; runtime.pauseNS int64; runtime.pauseStart int64; runtime.heap0 uint64; runtime.heap1 uint64; runtime.heap2 uint64; runtime.heapGoal uint64 } runtime.work @ 0x565da0
 global struct struct { runtime.lock runtime.mutex; runtime.free [35]runtime.mSpanList } runtime.stackLarge @ 0x565f40
 global runtime.m runtime.m0 @ 0x566180
 global runtime.cpuProfile runtime.cpuprof @ 0x5664e0
-global struct struct { runtime.root runtime.semaRoot; runtime.pad [40]uint8 } [252] runtime.semtable @ 0x568460
+global struct struct { runtime.root runtime.semaRoot; runtime.pad [40]uint8 } [251] runtime.semtable @ 0x568460
 global struct struct { runtime.lock runtime.mutex; runtime.lockOwner *runtime.g; runtime.enabled bool; runtime.shutdown bool; runtime.headerWritten bool; runtime.footerWritten bool; runtime.shutdownSema uint32; runtime.seqStart uint64; runtime.ticksStart int64; runtime.ticksEnd int64; runtime.timeStart int64; runtime.timeEnd int64; runtime.seqGC uint64; runtime.reading runtime.traceBufPtr; runtime.empty runtime.traceBufPtr; runtime.fullHead runtime.traceBufPtr; runtime.fullTail runtime.traceBufPtr; runtime.reader runtime.guintptr; runtime.stackTab runtime.traceStackTable; runtime.stringsLock runtime.mutex; runtime.strings map[string]uint64; runtime.stringSeq uint64; runtime.markWorkerLabels [3]uint64; runtime.bufLock runtime.mutex; runtime.buf runtime.traceBufPtr } runtime.trace @ 0x56c320
 global runtime.mheap runtime.mheap_ @ 0x57c400
 global bool internal/cpu.DebugOptions @ 0x58eb60
 global bool math.useFMA @ 0x58eb61
-global uint8 [2] runtime.addrspace_vec @ 0x58eb62
+global uint8 [1] runtime.addrspace_vec @ 0x58eb62
 global bool runtime.arm64HasATOMICS @ 0x58eb63
 global bool runtime.armHasVFPv4 @ 0x58eb64
 global bool runtime.cgoHasExtraM @ 0x58eb65
@@ -1157,22 +1158,22 @@ global uintptr syscall._zero @ 0x58ed18
 global int64 time.startNano @ 0x58ed20
 global sync.Once internal/poll.serverInit @ 0x58ed28
 global struct struct { runtime.enabled bool; runtime.pad [3]uint8; runtime.needed bool; runtime.cgo bool; runtime.alignme uint64 } runtime.writeBarrier @ 0x58ed40
-global uintptr [5] runtime.hashkey @ 0x58ed60
+global uintptr [4] runtime.hashkey @ 0x58ed60
 global struct struct { runtime.lock runtime.mutex; runtime.newm runtime.muintptr; runtime.waiting bool; runtime.wake runtime.note; runtime.haveTemplateThread uint32 } runtime.newmHandoff @ 0x58ed80
 global runtime.rwmutex runtime.execLock @ 0x58edc0
-global uint8 [65] runtime.finptrmask @ 0x58ee00
+global uint8 [64] runtime.finptrmask @ 0x58ee00
 global struct struct { runtime.allocfreetrace int32; runtime.cgocheck int32; runtime.clobberfree int32; runtime.efence int32; runtime.gccheckmark int32; runtime.gcpacertrace int32; runtime.gcshrinkstackoff int32; runtime.gcstoptheworld int32; runtime.gctrace int32; runtime.invalidptr int32; runtime.madvdontneed int32; runtime.sbrk int32; runtime.scavenge int32; runtime.scavtrace int32; runtime.scheddetail int32; runtime.schedtrace int32; runtime.tracebackancestors int32; runtime.asyncpreemptoff int32 } runtime.debug @ 0x58ee40
 global struct struct { runtime.note runtime.note; runtime.mask [3]uint32; runtime.wanted [3]uint32; runtime.ignored [3]uint32; runtime.recv [3]uint32; runtime.state uint32; runtime.delivering uint32; runtime.inuse bool } runtime.sig @ 0x58eea0
-global uint8 [129] runtime.aeskeysched @ 0x58ef00
+global uint8 [128] runtime.aeskeysched @ 0x58ef00
 global internal/cpu.arm internal/cpu.ARM @ 0x58ef80
 global internal/cpu.x86 internal/cpu.X86 @ 0x58f020
 global internal/cpu.arm64 internal/cpu.ARM64 @ 0x58f0c0
 global runtime.gcControllerState runtime.gcController @ 0x58f160
 global runtime.cgoCallers runtime.sigprofCallers @ 0x58f200
-global uint32 [66] runtime.handlingSig @ 0x58f300
-global uint8 [513] runtime.printBacklog @ 0x58f420
-global uintptr [66] runtime.fwdSig @ 0x58f620
-global uint8 [1025] runtime.zeroVal @ 0x58f840
+global uint32 [65] runtime.handlingSig @ 0x58f300
+global uint8 [512] runtime.printBacklog @ 0x58f420
+global uintptr [65] runtime.fwdSig @ 0x58f620
+global uint8 [1024] runtime.zeroVal @ 0x58f840
 global runtime.mstats runtime.memstats @ 0x58fc40
 EOF
 RUN

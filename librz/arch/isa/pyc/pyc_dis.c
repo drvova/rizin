@@ -6,9 +6,11 @@
 
 static const char *cmp_op[] = { "<", "<=", "==", "!=", ">", ">=", "in", "not in", "is", "is not", "exception match", "BAD" };
 
+#define MAX_CONSTANT_TEXT 0x4000 ///< references can nest a small constant deeply, this also limits the recursion
+
 static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_object *>*/ *names, RzList /*<pyc_object *>*/ *consts, RzList /*<pyc_object *>*/ *varnames, RzList /*<pyc_object *>*/ *freevars, RzList /*<pyc_object *>*/ *cellvars, RzList /*<pyc_arg_fmt *>*/ *opcode_arg_fmt);
 
-int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, RzList /*<pyc_code_object *>*/ *cobjs, ut64 pc, pyc_opcodes *ops) {
+int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, int len, RzList /*<pyc_code_object *>*/ *cobjs, ut64 pc, pyc_opcodes *ops) {
 	pyc_code_object *cobj = NULL, *t = NULL;
 	ut32 i = 0, oparg;
 	st64 start_offset, end_offset;
@@ -32,6 +34,9 @@ int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, RzList /*<pyc_code_object 
 		RzList *freevars = cobj->freevars->data;
 		RzList *cellvars = cobj->cellvars->data;
 
+		if (len < 1) {
+			return 0;
+		}
 		ut8 op = code[i];
 		i++;
 		char *name = ops->opcodes[op].op_name;
@@ -40,6 +45,9 @@ int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, RzList /*<pyc_code_object 
 			return 0;
 		}
 		if (op >= ops->have_argument) {
+			if (len < (ops->bits == 16 ? 3 : 2)) {
+				return 0;
+			}
 			if (ops->bits == 16) {
 				oparg = code[i] + code[i + 1] * 256;
 				i += 2;
@@ -61,12 +69,11 @@ int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, RzList /*<pyc_code_object 
 	return 0;
 }
 
-static char *generic_array_obj_to_string(RzList /*<pyc_object *>*/ *l);
+static void append_constant(RzStrBuf *sb, const pyc_object *object);
 
 static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_object *>*/ *names, RzList /*<pyc_object *>*/ *consts, RzList /*<pyc_object *>*/ *varnames, RzList /*<pyc_object *>*/ *freevars, RzList /*<pyc_object *>*/ *cellvars, RzList /*<pyc_arg_fmt *>*/ *opcode_arg_fmt) {
 	pyc_object *t = NULL;
 	const char *arg = NULL;
-	pyc_code_object *tmp_cobj;
 	pyc_arg_fmt *fmt;
 	RzListIter *i = NULL;
 
@@ -81,26 +88,13 @@ static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_ob
 		if (t == NULL) {
 			return NULL;
 		}
-		switch (t->type) {
-		case TYPE_CODE_v0:
-		case TYPE_CODE_v1:
-			tmp_cobj = t->data;
-			arg = rz_str_newf("CodeObject(%s) from %s", (char *)tmp_cobj->name->data, (char *)tmp_cobj->filename->data);
-			break;
-		case TYPE_TUPLE:
-		case TYPE_SET:
-		case TYPE_FROZENSET:
-		case TYPE_LIST:
-		case TYPE_SMALL_TUPLE:
-			arg = generic_array_obj_to_string(t->data);
-			break;
-		case TYPE_STRING:
-		case TYPE_INTERNED:
-		case TYPE_STRINGREF:
+		if (t->type == TYPE_STRING || t->type == TYPE_INTERNED || t->type == TYPE_STRINGREF) {
 			arg = rz_str_newf("'%s'", (char *)t->data);
-			break;
-		default:
-			arg = rz_str_dup(t->data);
+		} else {
+			RzStrBuf sb;
+			rz_strbuf_init(&sb);
+			append_constant(&sb, t);
+			arg = rz_strbuf_drain_nofree(&sb);
 		}
 	}
 	if (op->type & HASNAME) {
@@ -120,7 +114,7 @@ static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_ob
 		arg = rz_str_dup(t->data);
 	}
 	if (op->type & HASCOMPARE) {
-		arg = rz_str_dup(cmp_op[oparg]);
+		arg = oparg < RZ_ARRAY_SIZE(cmp_op) ? rz_str_dup(cmp_op[oparg]) : rz_str_newf("%u", oparg);
 	}
 	if (op->type & HASFREE) {
 		if (!cellvars || !freevars) {
@@ -152,23 +146,42 @@ static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_ob
 	return arg;
 }
 
-static char *generic_array_obj_to_string(RzList /*<pyc_object *>*/ *l) {
-	RzListIter *iter = NULL;
-	pyc_object *e = NULL;
-
-	RzStrBuf *rbuf = rz_strbuf_new(NULL);
-
-	rz_list_foreach (l, iter, e) {
-		rz_strbuf_append(rbuf, e->data);
-		rz_strbuf_append(rbuf, ",");
+static void append_elements(RzStrBuf *sb, const RzList /*<pyc_object *>*/ *elements) {
+	RzListIter *iter;
+	const pyc_object *element;
+	rz_strbuf_append(sb, "(");
+	rz_list_foreach (elements, iter, element) {
+		if (rz_strbuf_length(sb) > MAX_CONSTANT_TEXT) {
+			rz_strbuf_append(sb, "...");
+			break;
+		}
+		append_constant(sb, element);
+		if (rz_list_has_next(iter)) {
+			rz_strbuf_append(sb, ",");
+		}
 	}
+	rz_strbuf_append(sb, ")");
+}
 
-	char *buf = rz_strbuf_get(rbuf);
-
-	/* remove last , */
-	buf[strlen(buf) - 1] = '\0';
-	char *r = rz_str_newf("(%s)", buf);
-
-	rz_strbuf_free(rbuf);
-	return r;
+static void append_constant(RzStrBuf *sb, const pyc_object *object) {
+	switch (object->type) {
+	case TYPE_CODE_v0:
+	case TYPE_CODE_v1: {
+		const pyc_code_object *cobj = object->data;
+		rz_strbuf_appendf(sb, "CodeObject(%s) from %s", (char *)cobj->name->data, (char *)cobj->filename->data);
+		break;
+	}
+	case TYPE_TUPLE:
+	case TYPE_SMALL_TUPLE:
+	case TYPE_SET:
+	case TYPE_FROZENSET:
+	case TYPE_LIST:
+	case TYPE_DICT:
+	case TYPE_SLICE:
+		append_elements(sb, object->data);
+		break;
+	default:
+		rz_strbuf_append(sb, object->data);
+		break;
+	}
 }

@@ -59,7 +59,7 @@ static bool rtti_msvc_read_complete_object_locator(RVTableContext *context, ut64
 		return false;
 	}
 
-	ut8 buf[6 * sizeof(ut32)];
+	ut8 buf[6 * sizeof(ut32)] = { 0 };
 	int colSize = 5 * sizeof(ut32);
 	if (context->word_size == 8) {
 		colSize += sizeof(ut32);
@@ -98,7 +98,7 @@ static bool rtti_msvc_read_class_hierarchy_descriptor(RVTableContext *context, u
 		return false;
 	}
 
-	ut8 buf[4 * sizeof(ut32)];
+	ut8 buf[4 * sizeof(ut32)] = { 0 };
 	int chdSize = 3 * sizeof(ut32) + RZ_MIN(4, context->word_size);
 	if (chdSize > sizeof(buf)) {
 		return false;
@@ -132,7 +132,7 @@ static bool rtti_msvc_read_base_class_descriptor(RVTableContext *context, ut64 a
 		return false;
 	}
 
-	ut8 buf[sizeof(ut64) + 5 * sizeof(ut32)];
+	ut8 buf[sizeof(ut64) + 5 * sizeof(ut32)] = { 0 };
 	int bcdSize = (int)rtti_msvc_base_class_descriptor_size(context);
 	if (bcdSize > sizeof(buf)) {
 		return false;
@@ -249,7 +249,8 @@ static bool rtti_msvc_read_type_descriptor(RVTableContext *context, ut64 addr, r
 	bool endFound = false;
 	bool endInvalid = false;
 	while (1) {
-		context->analysis->iob.read_at(context->analysis->iob.io, nameAddr + bufOffset, buf, sizeof(buf));
+		memset(buf, 0xff, sizeof(buf)); // bytes which are not mapped do not terminate the name
+		const bool complete = context->analysis->iob.read_at(context->analysis->iob.io, nameAddr + bufOffset, buf, sizeof(buf));
 		int i;
 		for (i = 0; i < sizeof(buf); i++) {
 			if (buf[i] == '\0') {
@@ -265,6 +266,10 @@ static bool rtti_msvc_read_type_descriptor(RVTableContext *context, ut64 addr, r
 		if (endFound || endInvalid) {
 			break;
 		}
+		if (!complete) {
+			// The name is not terminated within the memory which can be read
+			return false;
+		}
 		bufOffset += sizeof(buf);
 	}
 
@@ -272,7 +277,7 @@ static bool rtti_msvc_read_type_descriptor(RVTableContext *context, ut64 addr, r
 		return false;
 	}
 
-	td->name = malloc(nameLen + 1);
+	td->name = calloc(1, nameLen + 1);
 	if (!td->name) {
 		return false;
 	}
@@ -281,7 +286,7 @@ static bool rtti_msvc_read_type_descriptor(RVTableContext *context, ut64 addr, r
 		memcpy(td->name, buf, nameLen + 1);
 	} else {
 		context->analysis->iob.read_at(context->analysis->iob.io, nameAddr,
-			(ut8 *)td->name, (int)(nameLen + 1));
+			(ut8 *)td->name, nameLen + 1);
 	}
 
 	return true;
@@ -644,7 +649,7 @@ typedef struct recovery_complete_object_locator_t {
 	RzVector /*<RecoveryBaseDescriptor>*/ base_td;
 } RecoveryCompleteObjectLocator;
 
-RecoveryCompleteObjectLocator *recovery_complete_object_locator_new() {
+static RecoveryCompleteObjectLocator *recovery_complete_object_locator_new(void) {
 	RecoveryCompleteObjectLocator *col = RZ_NEW0(RecoveryCompleteObjectLocator);
 	if (!col) {
 		return NULL;
@@ -653,7 +658,7 @@ RecoveryCompleteObjectLocator *recovery_complete_object_locator_new() {
 	return col;
 }
 
-void recovery_complete_object_locator_free(RecoveryCompleteObjectLocator *col) {
+static void recovery_complete_object_locator_free(RecoveryCompleteObjectLocator *col) {
 	if (!col) {
 		return;
 	}
@@ -669,7 +674,7 @@ struct recovery_type_descriptor_t {
 	RecoveryCompleteObjectLocator *col;
 };
 
-RecoveryTypeDescriptor *recovery_type_descriptor_new() {
+static RecoveryTypeDescriptor *recovery_type_descriptor_new(void) {
 	RecoveryTypeDescriptor *td = RZ_NEW(RecoveryTypeDescriptor);
 	if (!td) {
 		return NULL;
@@ -683,7 +688,7 @@ RecoveryTypeDescriptor *recovery_type_descriptor_new() {
 	return td;
 }
 
-void recovery_type_descriptor_free(RecoveryTypeDescriptor *td) {
+static void recovery_type_descriptor_free(RecoveryTypeDescriptor *td) {
 	if (!td) {
 		return;
 	}
@@ -701,9 +706,9 @@ typedef struct rtti_msvc_analysis_context_t {
 	HtUP *col_td_classes; // <ut64, char *> contains already recovered classes for col (or td) addresses
 } RRTTIMSVCAnalContext;
 
-RecoveryTypeDescriptor *recovery_analysis_type_descriptor(RRTTIMSVCAnalContext *context, ut64 addr, RecoveryCompleteObjectLocator *col);
+static RecoveryTypeDescriptor *recovery_analysis_type_descriptor(RRTTIMSVCAnalContext *context, ut64 addr, RecoveryCompleteObjectLocator *col);
 
-RecoveryCompleteObjectLocator *recovery_analysis_complete_object_locator(RRTTIMSVCAnalContext *context, ut64 addr, RVTableInfo *vtable) {
+static RecoveryCompleteObjectLocator *recovery_analysis_complete_object_locator(RRTTIMSVCAnalContext *context, ut64 addr, RVTableInfo *vtable) {
 	RecoveryCompleteObjectLocator *col = ht_up_find(context->addr_col, addr, NULL);
 	if (col) {
 		return col;
@@ -770,7 +775,7 @@ RecoveryCompleteObjectLocator *recovery_analysis_complete_object_locator(RRTTIMS
 	return col;
 }
 
-RecoveryTypeDescriptor *recovery_analysis_type_descriptor(RRTTIMSVCAnalContext *context, ut64 addr, RecoveryCompleteObjectLocator *col) {
+static RecoveryTypeDescriptor *recovery_analysis_type_descriptor(RRTTIMSVCAnalContext *context, ut64 addr, RecoveryCompleteObjectLocator *col) {
 	RecoveryTypeDescriptor *td = ht_up_find(context->addr_td, addr, NULL);
 	if (td) {
 		if (col != NULL) {
@@ -837,9 +842,9 @@ static void recovery_apply_vtable(RVTableContext *context, const char *class_nam
 			meth.addr = vmeth->addr;
 			meth.vtable_offset = vmeth->vtable_offset;
 			RzAnalysisFunction *fcn = rz_analysis_get_function_at(context->analysis, vmeth->addr);
-			meth.name = fcn ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, meth.vtable_offset);
+			meth.name = fcn && fcn->name ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, meth.vtable_offset);
 			// Temporarily set as attr name
-			meth.real_name = fcn ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, meth.vtable_offset);
+			meth.real_name = fcn && fcn->name ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, meth.vtable_offset);
 			meth.method_type = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL;
 		} else {
 			RzAnalysisMethod exist_meth;
@@ -857,41 +862,51 @@ static void recovery_apply_vtable(RVTableContext *context, const char *class_nam
 	}
 }
 
-static const char *recovery_apply_complete_object_locator(RRTTIMSVCAnalContext *context, RecoveryCompleteObjectLocator *col);
-static const char *recovery_apply_type_descriptor(RRTTIMSVCAnalContext *context, RecoveryTypeDescriptor *td);
+/**
+ * \brief A recovered class whose bases still have to be recovered
+ */
+typedef struct {
+	const char *class_name;
+	const RzVector /*<RecoveryBaseDescriptor>*/ *base_descs;
+	size_t next; ///< Index of the next base
+	const char *derived_name; ///< Class which this one is a base of or NULL
+	ut64 offset; ///< Offset in the derived class
+} RecoveryClassFrame;
 
-static void recovery_apply_bases(RRTTIMSVCAnalContext *context, const char *class_name, RzVector /*<RecoveryBaseDescriptor>*/ *base_descs) {
-	RecoveryBaseDescriptor *base_desc;
-	rz_vector_foreach (base_descs, base_desc) {
-		RecoveryTypeDescriptor *base_td = base_desc->td;
-		if (!base_td->valid) {
-			RZ_LOG_WARN("Base td is invalid!\n");
-			continue;
-		}
-
-		const char *base_class_name;
-		if (!base_td->col) {
-			RZ_LOG_DEBUG("Base td %s has no col. Falling back to recovery from td only.\n", base_td->td.name);
-			base_class_name = recovery_apply_type_descriptor(context, base_td);
-		} else {
-			base_class_name = recovery_apply_complete_object_locator(context, base_td->col);
-		}
-
-		if (!base_class_name) {
-			RZ_LOG_DEBUG("Failed to convert !base td->col or td to a class\n");
-			continue;
-		}
-
-		RzAnalysisBaseClass base;
-		base.id = NULL;
-		base.offset = (ut64)base_desc->bcd->where.mdisp;
-		base.class_name = rz_str_dup(base_class_name);
-		rz_analysis_class_base_set(context->vt_context->analysis, class_name, &base);
-		rz_analysis_class_base_fini(&base);
-	}
+static void recovery_add_base(RzAnalysis *analysis, const char *class_name, const char *base_class_name, ut64 offset) {
+	RzAnalysisBaseClass base = { .offset = offset, .class_name = rz_str_dup(base_class_name) };
+	rz_analysis_class_base_set(analysis, class_name, &base);
+	rz_analysis_class_base_fini(&base);
 }
 
-static const char *recovery_apply_complete_object_locator(RRTTIMSVCAnalContext *context, RecoveryCompleteObjectLocator *col) {
+static char *recovery_class_name(RRTTIMSVCAnalContext *context, RecoveryTypeDescriptor *td) {
+	char *name = rz_analysis_rtti_msvc_demangle_class_name(context->vt_context, td->td.name);
+	if (!name) {
+		RZ_LOG_DEBUG("Failed to demangle a class name: \"%s\"\n", td->td.name);
+		name = rz_str_dup(td->td.name);
+	}
+	return name;
+}
+
+/**
+ * \brief Create the class \p name with \p vtable and remember that its bases have to be recovered.
+ * \param addr Address of the locator or type descriptor of the class
+ * \param frame Its derived class is set already.
+ */
+static const char *recovery_create_class(RRTTIMSVCAnalContext *context, RZ_OWN char *name, ut64 addr, RVTableInfo *vtable, RzVector /*<RecoveryClassFrame>*/ *frames, RecoveryClassFrame *frame) {
+	rz_analysis_class_create(context->vt_context->analysis, name);
+	ht_up_insert(context->col_td_classes, addr, name);
+	recovery_apply_vtable(context->vt_context, name, vtable);
+	frame->class_name = name;
+	rz_vector_push(frames, frame);
+	return name;
+}
+
+/**
+ * \brief Create the class of \p col unless it exists.
+ * \return The name of the class or NULL. A frame is added to \p frames only if the class was created.
+ */
+static const char *recovery_apply_complete_object_locator(RRTTIMSVCAnalContext *context, RecoveryCompleteObjectLocator *col, RzVector /*<RecoveryClassFrame>*/ *frames, RecoveryClassFrame *frame) {
 	if (!col->valid) {
 		return NULL;
 	}
@@ -901,70 +916,104 @@ static const char *recovery_apply_complete_object_locator(RRTTIMSVCAnalContext *
 		return NULL;
 	}
 
-	RzAnalysis *analysis = context->vt_context->analysis;
-
 	const char *existing = ht_up_find(context->col_td_classes, col->addr, NULL);
 	if (existing != NULL) {
 		return existing;
 	}
 
-	char *name = rz_analysis_rtti_msvc_demangle_class_name(context->vt_context, col->td->td.name);
-	if (!name) {
-		RZ_LOG_DEBUG("Failed to demangle a class name: \"%s\"\n", col->td->td.name);
-		name = rz_str_dup(col->td->td.name);
-		if (!name) {
-			return NULL;
-		}
+	char *original_name = recovery_class_name(context, col->td);
+	if (!original_name) {
+		return NULL;
 	}
-
-	char *tmp = name;
-	name = unique_class_name(analysis, name);
-	free(tmp);
+	char *name = unique_class_name(context->vt_context->analysis, original_name);
+	free(original_name);
 	if (!name) {
 		return NULL;
 	}
-
-	rz_analysis_class_create(analysis, name);
-	ht_up_insert(context->col_td_classes, col->addr, name);
-
-	recovery_apply_vtable(context->vt_context, name, col->vtable);
-	recovery_apply_bases(context, name, &col->base_td);
-
-	return name;
+	frame->base_descs = &col->base_td;
+	return recovery_create_class(context, name, col->addr, col->vtable, frames, frame);
 }
 
-static const char *recovery_apply_type_descriptor(RRTTIMSVCAnalContext *context, RecoveryTypeDescriptor *td) {
+/**
+ * \brief Same as recovery_apply_complete_object_locator() for a class which has only a type descriptor.
+ */
+static const char *recovery_apply_type_descriptor(RRTTIMSVCAnalContext *context, RecoveryTypeDescriptor *td, RzVector /*<RecoveryClassFrame>*/ *frames, RecoveryClassFrame *frame) {
 	if (!td->valid) {
 		return NULL;
 	}
-
-	RzAnalysis *analysis = context->vt_context->analysis;
 
 	const char *existing = ht_up_find(context->col_td_classes, td->addr, NULL);
 	if (existing != NULL) {
 		return existing;
 	}
 
-	char *name = rz_analysis_rtti_msvc_demangle_class_name(context->vt_context, td->td.name);
+	char *name = recovery_class_name(context, td);
 	if (!name) {
-		RZ_LOG_DEBUG("Failed to demangle a class name: \"%s\"\n", td->td.name);
-		name = rz_str_dup(td->td.name);
-		if (!name) {
-			return NULL;
+		return NULL;
+	}
+	const bool has_col = td->col && td->col->valid;
+	frame->base_descs = has_col ? &td->col->base_td : NULL;
+	return recovery_create_class(context, name, td->addr, has_col ? td->col->vtable : NULL, frames, frame);
+}
+
+/**
+ * \brief Recover the class of \p col, or of \p td if \p col is NULL, and all of its bases.
+ *
+ * A class gets its bases after they have got theirs. The depth of the inheritance comes from the
+ * file, so this does not use recursion.
+ */
+static void recovery_apply_class(RRTTIMSVCAnalContext *context, RecoveryCompleteObjectLocator *col, RecoveryTypeDescriptor *td) {
+	RzAnalysis *analysis = context->vt_context->analysis;
+	RzVector /*<RecoveryClassFrame>*/ frames;
+	rz_vector_init(&frames, sizeof(RecoveryClassFrame), NULL, NULL);
+	RecoveryClassFrame first = { 0 };
+	if (col) {
+		recovery_apply_complete_object_locator(context, col, &frames, &first);
+	} else {
+		recovery_apply_type_descriptor(context, td, &frames, &first);
+	}
+	while (!rz_vector_empty(&frames)) {
+		RecoveryClassFrame *frame = rz_vector_tail(&frames);
+		if (!frame->base_descs || frame->next >= rz_vector_len(frame->base_descs)) {
+			if (frame->derived_name) {
+				recovery_add_base(analysis, frame->derived_name, frame->class_name, frame->offset);
+			}
+			rz_vector_pop(&frames, NULL);
+			continue;
+		}
+
+		const RecoveryBaseDescriptor *base_desc = rz_vector_index_ptr(frame->base_descs, frame->next);
+		frame->next++;
+		RecoveryTypeDescriptor *base_td = base_desc->td;
+		if (!base_td->valid) {
+			RZ_LOG_WARN("Base td is invalid!\n");
+			continue;
+		}
+
+		// frame is not valid anymore when a frame is added
+		const char *class_name = frame->class_name;
+		const size_t depth = rz_vector_len(&frames);
+		RecoveryClassFrame base = {
+			.derived_name = class_name,
+			.offset = (ut64)base_desc->bcd->where.mdisp,
+		};
+		const char *base_class_name;
+		if (!base_td->col) {
+			RZ_LOG_DEBUG("Base td %s has no col. Falling back to recovery from td only.\n", base_td->td.name);
+			base_class_name = recovery_apply_type_descriptor(context, base_td, &frames, &base);
+		} else {
+			base_class_name = recovery_apply_complete_object_locator(context, base_td->col, &frames, &base);
+		}
+
+		if (!base_class_name) {
+			RZ_LOG_DEBUG("Failed to convert !base td->col or td to a class\n");
+			continue;
+		}
+		if (rz_vector_len(&frames) == depth) {
+			recovery_add_base(analysis, class_name, base_class_name, base.offset);
 		}
 	}
-
-	rz_analysis_class_create(analysis, name);
-	ht_up_insert(context->col_td_classes, td->addr, name);
-
-	if (!td->col || !td->col->valid) {
-		return name;
-	}
-
-	recovery_apply_vtable(context->vt_context, name, td->col->vtable);
-	recovery_apply_bases(context, name, &td->col->base_td);
-
-	return name;
+	rz_vector_fini(&frames);
 }
 
 RZ_API void rz_analysis_rtti_msvc_recover_all(RVTableContext *vt_context, RzList /*<RVTableInfo *>*/ *vtables) {
@@ -997,7 +1046,7 @@ RZ_API void rz_analysis_rtti_msvc_recover_all(RVTableContext *vt_context, RzList
 		if (!td->valid) {
 			continue;
 		}
-		recovery_apply_type_descriptor(&context, td);
+		recovery_apply_class(&context, NULL, td);
 	}
 #else
 	rz_pvector_foreach (&context.complete_object_locators, it) {
@@ -1005,7 +1054,7 @@ RZ_API void rz_analysis_rtti_msvc_recover_all(RVTableContext *vt_context, RzList
 		if (!col->valid) {
 			continue;
 		}
-		recovery_apply_complete_object_locator(&context, col);
+		recovery_apply_class(&context, col, NULL);
 	}
 #endif
 

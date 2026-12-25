@@ -43,16 +43,49 @@ static int line_sample_cmp(const void *a, const void *b, void *user) {
 		return 1;
 	}
 	// and eventually by file because this is the most exponsive operation
-	if (!strlen(sa->file) && !strlen(sb->file)) {
-		return 0;
+	return rz_str_cmp(sa->file, sb->file, -1);
+}
+
+static RzAnalysisFunction *create_function(RzAnalysis *analysis, const LuaProto *proto, const char *name, ut64 addr) {
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	if (!fcn) {
+		return NULL;
 	}
-	if (!strlen(sa->file)) {
-		return -1;
+	RzAnalysisBlock *bb = rz_analysis_create_block(analysis, addr, proto->code_size - proto->code_skipped);
+	if (bb) {
+		bb->jump = UT64_MAX;
+		bb->fail = UT64_MAX;
+		rz_analysis_function_add_block(fcn, bb);
+		rz_analysis_block_unref(bb);
+		return fcn;
 	}
-	if (!strlen(sb->file)) {
-		return 1;
+	// Another function has a block at this address
+	bb = rz_analysis_get_block_at(analysis, addr);
+	if (bb) {
+		rz_analysis_function_add_block(fcn, bb);
 	}
-	return strcmp(sa->file, sb->file);
+	return fcn;
+}
+
+static bool apply_lines(RzBinObject *o, const RzPVector /*<RzBinSourceLineSample *>*/ *line_nums) {
+	const size_t count = rz_pvector_len(line_nums);
+	RzBinSourceLineInfo *lines = RZ_NEW0(RzBinSourceLineInfo);
+	RzBinSourceLineSample *samples = RZ_NEWS0(RzBinSourceLineSample, count);
+	if (!lines || !samples || !rz_str_constpool_init(&lines->filename_pool)) {
+		free(samples);
+		free(lines);
+		return false;
+	}
+	for (size_t i = 0; i < count; i++) {
+		const RzBinSourceLineSample *line_num = rz_pvector_at(line_nums, i);
+		samples[i].address = line_num->address;
+		samples[i].line = line_num->line;
+		samples[i].file = line_num->file;
+	}
+	lines->samples = samples;
+	lines->samples_count = count;
+	o->lines = lines;
+	return true;
 }
 
 RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
@@ -63,8 +96,7 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 		return false;
 	}
 
-	const RzBinObject *binobj = rz_bin_cur_object(core->bin);
-	const RzBinInfo *info = binobj ? binobj->info : NULL;
+	const RzBinInfo *info = binfile->o ? binfile->o->info : NULL;
 
 	rz_return_val_if_fail(info && info->rclass, NULL);
 	if (RZ_STR_NE(info->rclass, "luac")) {
@@ -117,17 +149,14 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 		const ut64 faddr = PROTO_VADDRESS(proto->index);
 		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, faddr);
 		if (!fcn) {
-			fcn = rz_analysis_create_function(core->analysis, pname, faddr, RZ_ANALYSIS_FCN_TYPE_FCN);
-			// fcn = rz_analysis_create_function(core->analysis, pname, meta_addr, RZ_ANALYSIS_FCN_TYPE_IMP);
-			// RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, PROTO_VADDRESS(proto->index));
-			RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, faddr, proto->code_size - proto->code_skipped);
-			bb->jump = UT64_MAX;
-			bb->fail = UT64_MAX;
-
-			rz_analysis_function_add_block(fcn, bb);
+			fcn = create_function(core->analysis, proto, pname, faddr);
+		}
+		if (!fcn) {
+			RZ_LOG_WARN("Cannot create function %s at 0x%08" PFMT64x "\n", pname, faddr);
+			free(pname);
+			continue;
 		}
 
-		rz_return_val_if_fail(fcn, NULL);
 		const int reg_offset = (proto->is_vararg) ? 1 : 0;
 		const int start_register = proto->num_params + reg_offset;
 		int i = 0;
@@ -142,11 +171,13 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 			rz_meta_set(core->analysis, RZ_META_TYPE_COMMENT, var->voffset, var->var_size, var_comment);
 			RZ_FREE(var_comment);
 
-			const int reg_idx = start_register + i;
-			const char *reg_name = rz_str_newf("r%d", reg_idx);
-
-			const RzRegItem *ri = rz_reg_get(rreg, reg_name, RZ_REG_TYPE_ANY);
-			rz_return_val_if_fail(ri && ri->name, false);
+			char reg_name[16];
+			const RzRegItem *ri = rz_reg_get(rreg, rz_strf(reg_name, "r%d", start_register + i), RZ_REG_TYPE_ANY);
+			if (!ri) {
+				// A function can have more variables than there are registers, not all of them live at the same time
+				i++;
+				continue;
+			}
 
 			RzType *var_type = rz_type_identifier_of_base_type_str(typedb, "int");
 
@@ -155,9 +186,7 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 			// RzStackAddr stack_off; rz_analysis_var_storage_init_stack(&stor, stack_off);
 
 			const int instruction_size = rz_asm_get_bits(core->rasm) / 8;
-			const ut64 start_addr = PROTO_VADDRESS(proto->index) + (var->start_pc * instruction_size);
-			const ut64 end_addr = PROTO_VADDRESS(proto->index) + (var->end_pc * instruction_size);
-			(void)end_addr;
+			const ut64 start_addr = PROTO_VADDRESS(proto->index) + (st64)var->start_pc * instruction_size;
 			RzAnalysisVar *avar = rz_analysis_function_set_var(
 				fcn, &stor, var_type, (int)rz_analysis_guessed_mem_access_width(core->analysis),
 				var->varname ? (const char *)var->varname : "unknown");
@@ -171,7 +200,6 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 				rz_analysis_var_set_access(avar, ri->name, start_addr, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, addend);
 			}
 			rz_type_free(var_type);
-			RZ_FREE(reg_name);
 			i++;
 		}
 		RZ_FREE(pname);
@@ -200,33 +228,5 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 	}
 
 	rz_pvector_sort(luac_obj->line_nums_vec, line_sample_cmp, NULL);
-	if (!binfile->o->lines) {
-		RzPVector *ls = luac_obj->line_nums_vec;
-		void **lit;
-		ut16 index = 0;
-
-		binfile->o->lines = RZ_NEW0(RzBinSourceLineInfo);
-		if (!binfile->o->lines) {
-			return false;
-		}
-		const size_t lc = rz_pvector_len(luac_obj->line_nums_vec);
-		binfile->o->lines->samples_count = lc;
-		binfile->o->lines->samples = RZ_NEWS0(RzBinSourceLineSample, lc);
-		if (!binfile->o->lines->samples) {
-			RZ_FREE(binfile->o->lines);
-			return false;
-		}
-
-		rz_pvector_foreach (ls, lit) {
-			const RzBinSourceLineSample *line_num = (RzBinSourceLineSample *)*lit;
-			RzBinSourceLineSample *sample = &binfile->o->lines->samples[index];
-			sample->address = line_num->address;
-			sample->line = line_num->line;
-			sample->column = 0;
-			sample->file = line_num->file;
-			index++;
-		}
-		rz_str_constpool_init(&binfile->o->lines->filename_pool);
-	}
-	return true;
+	return binfile->o->lines || apply_lines(binfile->o, luac_obj->line_nums_vec);
 }

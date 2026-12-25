@@ -241,6 +241,20 @@ rz_str_range_foreach :: proc "c" (text: cstring, callback: Range_Callback, user:
 	}
 }
 
+// Evaluates the number at the start of the text, which ends at the next ',' or
+// '-'.
+@(private = "file")
+range_number :: proc "contextless" (text: cstring) -> u64 {
+	characters := ([^]u8)(text)
+	length := 1 if characters[0] == '-' else 0
+	for characters[length] != 0 && characters[length] != ',' && characters[length] != '-' {
+		length += 1
+	}
+	number := rz_str_ndup(characters, length)
+	defer free(rawptr(number))
+	return rz_num_get(nil, number)
+}
+
 @(export)
 rz_str_range_in :: proc "c" (text: cstring, address: u64) -> c.bool {
 	if text == nil {
@@ -252,12 +266,12 @@ rz_str_range_in :: proc "c" (text: cstring, address: u64) -> c.bool {
 		if !ok {
 			return false
 		}
-		start := rz_num_get(nil, first)
+		start := range_number(first)
 		if last == nil {
 			if address == start {
 				return true
 			}
-		} else if address >= start && address <= rz_num_get(nil, last) {
+		} else if address >= start && address <= range_number(last) {
 			return true
 		}
 	}

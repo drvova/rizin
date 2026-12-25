@@ -82,8 +82,9 @@ static bool _free_source_cb(void *user, void *data, ut32 id) {
 }
 
 RZ_API void rz_analysis_esil_sources_fini(RzAnalysisEsil *esil) {
-	if (esil) {
+	if (esil && esil->sources) {
 		rz_id_storage_foreach(esil->sources, _free_source_cb, NULL);
 		rz_id_storage_free(esil->sources);
+		esil->sources = NULL;
 	}
 }

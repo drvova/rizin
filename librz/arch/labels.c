@@ -37,8 +37,10 @@ RZ_API bool rz_analysis_function_delete_label(RzAnalysisFunction *fcn, const cha
 	if (!addr) {
 		return false;
 	}
-	ht_up_delete(fcn->labels, *addr);
+	// name may be the string owned by fcn->labels, so that entry goes last.
+	const ut64 label_addr = *addr;
 	ht_sp_delete(fcn->label_addrs, name);
+	ht_up_delete(fcn->labels, label_addr);
 	return true;
 }
 

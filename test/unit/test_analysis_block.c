@@ -836,7 +836,21 @@ bool test_rz_analysis_block_chop_noreturn(void) {
 	RzAnalysisFunction *fb = rz_analysis_create_function(analysis, "fcn2", 0x130, RZ_ANALYSIS_FCN_TYPE_FCN);
 	fb->is_noreturn = true;
 
-	rz_analysis_block_chop_noreturn(b, 0x111);
+	// The entry does not reach b, so that the chop removes it from its function.
+	// Without another reference the block is gone, and must not be returned.
+	rz_analysis_block_unref(b);
+	RzAnalysisBlock *chopped = rz_analysis_block_chop_noreturn(b, 0x111);
+	mu_assert_null(chopped, "removed block is not returned");
+	mu_assert_null(rz_analysis_get_block_at(analysis, 0x110), "removed block");
+
+	// a block with another reference still exists
+	RzAnalysisBlock *d = rz_analysis_create_block(analysis, 0x140, 0x10);
+	rz_analysis_function_add_block(fa, d);
+	chopped = rz_analysis_block_chop_noreturn(d, 0x144);
+	mu_assert_ptreq(chopped, d, "referenced block is returned");
+	mu_assert_true(rz_list_empty(d->fcns), "referenced block is removed from the function");
+	mu_assert_eq(d->size, 4, "chopped size");
+	rz_analysis_block_unref(d);
 
 	assert_block_invariants(analysis);
 	rz_analysis_free(analysis);
@@ -1011,6 +1025,130 @@ bool test_rz_analysis_block_analyze_ops_sp(void) {
 	mu_end;
 }
 
+bool test_rz_analysis_block_function_ranges(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "fcn", 0x100, RZ_ANALYSIS_FCN_TYPE_NULL);
+	RzAnalysisBlock *first = rz_analysis_create_block(analysis, 0x100, 0x10);
+	RzAnalysisBlock *second = rz_analysis_create_block(analysis, 0x200, 0x10);
+	RzAnalysisBlock *third = rz_analysis_create_block(analysis, 0x300, 0x10);
+	rz_analysis_function_add_block(fcn, first);
+	rz_analysis_function_add_block(fcn, second);
+	rz_analysis_function_add_block(fcn, third);
+	mu_assert_eq(rz_analysis_function_min_addr(fcn), 0x100, "initial minimum");
+	mu_assert_eq(rz_analysis_function_max_addr(fcn), 0x310, "initial maximum");
+
+	mu_assert_true(rz_analysis_block_relocate(second, 0x50, 0x10), "relocate below the minimum");
+	assert_block_invariants(analysis);
+	mu_assert_eq(rz_analysis_function_min_addr(fcn), 0x50, "minimum after relocation");
+
+	rz_analysis_block_set_size(first, 0x300);
+	assert_block_invariants(analysis);
+	mu_assert_eq(rz_analysis_function_max_addr(fcn), 0x400, "maximum after growing over the last block");
+
+	rz_analysis_block_set_size(first, 0x10);
+	assert_block_invariants(analysis);
+	mu_assert_eq(rz_analysis_function_max_addr(fcn), 0x310, "maximum after shrinking the last block");
+
+	rz_analysis_block_unref(first);
+	rz_analysis_block_unref(second);
+	rz_analysis_block_unref(third);
+	assert_block_leaks(analysis);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+bool test_rz_analysis_block_merge_overlapped(void) {
+	// Blocks which start inside of the first one are between both blocks in the tree.
+	for (ut64 between = 0; between < 0xf; between++) {
+		RzAnalysis *analysis = rz_analysis_new(NULL);
+		RzAnalysisBlock *a = rz_analysis_create_block(analysis, 0x1000, 0x10);
+		RzAnalysisBlock *b = rz_analysis_create_block(analysis, 0x1010, 0x20);
+		for (ut64 i = 1; i <= between; i++) {
+			rz_analysis_create_block(analysis, 0x1000 + i, 1);
+		}
+		mu_assert_true(rz_analysis_block_merge(a, b), "merge");
+		assert_block_invariants(analysis);
+		RzList *blocks = rz_analysis_get_blocks_in(analysis, 0x1028);
+		mu_assert_true(rz_list_contains(blocks, a), "merged block contains the end of the second one");
+		rz_list_free(blocks);
+		rz_analysis_free(analysis);
+	}
+	mu_end;
+}
+
+bool test_rz_analysis_block_merge_itself(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzAnalysisBlock *block = rz_analysis_create_block(analysis, 0x1000, 0);
+	block->jump = block->addr;
+	mu_assert_false(rz_analysis_block_merge(block, block), "an empty block can not be merged into itself");
+	mu_assert_ptreq(rz_analysis_get_block_at(analysis, 0x1000), block, "block still exists");
+	assert_block_invariants(analysis);
+	rz_analysis_block_unref(block);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+typedef struct {
+	ut64 visited[8];
+	size_t count;
+	ut64 stop_at;
+} DepthFirstLog;
+
+static bool depth_first_log_cb(RzAnalysisBlock *block, void *user) {
+	DepthFirstLog *log = user;
+	if (log->count < RZ_ARRAY_SIZE(log->visited)) {
+		log->visited[log->count++] = block->addr;
+	}
+	return block->addr != log->stop_at;
+}
+
+bool test_rz_analysis_block_recurse_depth_first(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzAnalysisBlock *a = rz_analysis_create_block(analysis, 0x100, 0x10);
+	rz_analysis_create_block(analysis, 0x200, 0x10);
+	rz_analysis_create_block(analysis, 0x300, 0x10);
+	a->jump = 0x200;
+	a->fail = 0x300;
+
+	DepthFirstLog log = { .stop_at = UT64_MAX };
+	mu_assert_true(rz_analysis_block_recurse_depth_first(a, depth_first_log_cb, NULL, &log), "all blocks visited");
+	mu_assert_eq(log.count, 3, "visited blocks");
+
+	DepthFirstLog stopped = { .stop_at = 0x200 };
+	mu_assert_false(rz_analysis_block_recurse_depth_first(a, depth_first_log_cb, NULL, &stopped), "stopped by the callback");
+	mu_assert_eq(stopped.count, 2, "visited blocks until the stop");
+
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+bool test_rz_analysis_block_large_offsets(void) {
+	const size_t size = 0x10100;
+	ut8 *code = malloc(size);
+	memset(code, 0x90, size);
+	RzAnalysis *a = rz_analysis_new(NULL);
+	rz_analysis_use(a, "x86");
+	rz_analysis_set_bits(a, 64);
+	IOMock io;
+	io_mock_init(&io, 0x1000, code, size);
+	free(code);
+	io_mock_bind(&io, rz_analysis_get_io_bind(a));
+
+	// The offsets of the instructions have 16 bits, the last value means unknown.
+	RzAnalysisBlock *block = rz_analysis_create_block(a, 0x1000, size);
+	rz_analysis_block_analyze_ops(block);
+	mu_assert_eq(block->ninstr, UT16_MAX, "all instructions with a representable offset");
+	mu_assert_eq(rz_analysis_block_get_op_offset(block, block->ninstr - 1), UT16_MAX - 1, "offset of the last instruction");
+	mu_assert_eq(rz_analysis_block_get_op_size(block, block->ninstr - 2), 1, "size of an instruction");
+	mu_assert_eq(rz_analysis_block_get_op_index_in(block, 0x1000 + 0x10004), UT16_MAX - 1, "index behind the last known offset");
+	mu_assert_eq(rz_analysis_block_get_op_addr_in(block, 0x1000 + 0x10004), 0x1000 + UT16_MAX - 1, "address behind the last known offset");
+
+	rz_analysis_block_unref(block);
+	rz_analysis_free(a);
+	io_mock_fini(&io);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_block_chop_noreturn);
 	mu_run_test(test_rz_analysis_block_chop_noreturn_last_instr);
@@ -1029,6 +1167,11 @@ int all_tests() {
 	mu_run_test(test_rz_analysis_block_automerge);
 	mu_run_test(test_rz_analysis_block_analyze_ops);
 	mu_run_test(test_rz_analysis_block_analyze_ops_sp);
+	mu_run_test(test_rz_analysis_block_function_ranges);
+	mu_run_test(test_rz_analysis_block_merge_overlapped);
+	mu_run_test(test_rz_analysis_block_merge_itself);
+	mu_run_test(test_rz_analysis_block_recurse_depth_first);
+	mu_run_test(test_rz_analysis_block_large_offsets);
 	return tests_passed != tests_run;
 }
 

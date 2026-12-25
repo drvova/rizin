@@ -7,7 +7,7 @@
 
 RZ_API char *rz_analysis_rtti_demangle_class_name(RzAnalysis *analysis, const char *name) {
 	RVTableContext context;
-	rz_analysis_vtable_begin(analysis, &context);
+	rz_analysis_vtable_begin(analysis, &context); // no memory is read, any pointer size will do
 	if (context.abi == RZ_ANALYSIS_CPP_ABI_MSVC) {
 		return rz_analysis_rtti_msvc_demangle_class_name(&context, name);
 	}
@@ -21,8 +21,9 @@ RZ_API void rz_analysis_rtti_print_at_vtable(RzAnalysis *analysis, ut64 addr, Rz
 	}
 
 	RVTableContext context;
-	rz_analysis_vtable_begin(analysis, &context);
-	if (context.abi == RZ_ANALYSIS_CPP_ABI_MSVC) {
+	if (!rz_analysis_vtable_begin(analysis, &context)) {
+		RZ_LOG_DEBUG("Unsupported vtable pointer size.\n");
+	} else if (context.abi == RZ_ANALYSIS_CPP_ABI_MSVC) {
 		rz_analysis_rtti_msvc_print_at_vtable(&context, addr, mode, false, cons);
 	} else {
 		rz_analysis_rtti_itanium_print_at_vtable(&context, addr, mode, cons);
@@ -35,7 +36,7 @@ RZ_API void rz_analysis_rtti_print_at_vtable(RzAnalysis *analysis, ut64 addr, Rz
 
 RZ_API void rz_analysis_rtti_print_all(RzAnalysis *analysis, RzOutputMode mode, RZ_NONNULL RZ_BORROW RzCons *cons) {
 	RVTableContext context;
-	rz_analysis_vtable_begin(analysis, &context);
+	const bool supported = rz_analysis_vtable_begin(analysis, &context);
 
 	bool use_json = mode == RZ_OUTPUT_MODE_JSON;
 	if (use_json) {
@@ -43,7 +44,7 @@ RZ_API void rz_analysis_rtti_print_all(RzAnalysis *analysis, RzOutputMode mode, 
 	}
 
 	rz_interrupt_break_push(analysis->intr, NULL, NULL);
-	RzList *vtables = rz_analysis_vtable_search(&context);
+	RzList *vtables = supported ? rz_analysis_vtable_search(&context) : NULL;
 	RzListIter *vtableIter;
 	RVTableInfo *table;
 
@@ -89,7 +90,7 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 	if (!bin_obj) {
 		return;
 	}
-	switch (bin_obj->lang) {
+	switch (RZ_BIN_LANGUAGE_MASK(bin_obj->lang)) {
 	case RZ_BIN_LANGUAGE_DLANG:
 		rz_analysis_rtti_dlang(analysis);
 		break;
@@ -104,7 +105,9 @@ RZ_API void rz_analysis_rtti_recover_all(RzAnalysis *analysis) {
 		// fallthrough
 	default: {
 		RVTableContext context;
-		rz_analysis_vtable_begin(analysis, &context);
+		if (!rz_analysis_vtable_begin(analysis, &context)) {
+			break;
+		}
 
 		rz_interrupt_break_push(analysis->intr, NULL, NULL);
 		RzList *vtables = rz_analysis_vtable_search(&context);

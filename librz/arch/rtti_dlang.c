@@ -6,6 +6,8 @@
 #define DLANG_CLASS_FLAG_COM 0x001 ///< Class uses the COM ABI
 #define DLANG_CLASS_FLAG_CPP 0x080 ///< Class uses the C++ ABI
 
+#define DLANG_NAME_BLOCK_SIZE 0x1000ULL
+
 // https://github.com/dlang/dmd/blob/master/druntime/src/object.d#L2314-L2410
 #define DLANG_MODULE_FLAG_TLS_CTOR         0x008
 #define DLANG_MODULE_FLAG_UNITTEST         0x200
@@ -97,26 +99,38 @@ static bool read_word(RVTableContext *context, ut64 base, ut64 index, RZ_OUT ut6
 	return context->read_addr(context->analysis, base + index * context->word_size, value);
 }
 
+/**
+ * \brief Read a name without control characters
+ *
+ * \p length comes from the file and can be much larger than what is mapped, so memory is only
+ * allocated for blocks up to the first one which is not valid.
+ */
 static char *read_name(RVTableContext *context, ut64 addr, ut64 length) {
 	if (!addr || !range_is_readable(context->analysis, addr, length, 1)) {
 		return NULL;
 	}
-	char *name = RZ_NEWS(char, (size_t)length + 1);
-	if (!name) {
-		return NULL;
-	}
-	if (!context->analysis->iob.read_at(context->analysis->iob.io, addr, (ut8 *)name, length)) {
-		RZ_FREE(name);
-		return NULL;
-	}
-	for (ut64 i = 0; i < length; i++) {
-		ut8 ch = name[i];
-		if (!ch || ch < 0x20 || ch == 0x7f) {
-			RZ_FREE(name);
+	char *name = NULL;
+	for (ut64 done = 0; done < length;) {
+		const ut64 size = RZ_MIN(length - done, DLANG_NAME_BLOCK_SIZE);
+		char *grown = realloc(name, done + size + 1);
+		if (!grown) {
+			free(name);
 			return NULL;
 		}
+		name = grown;
+		memset(name + done, 0, size + 1);
+		if (!context->analysis->iob.read_at(context->analysis->iob.io, addr + done, (ut8 *)name + done, size)) {
+			free(name);
+			return NULL;
+		}
+		for (const ut64 end = done + size; done < end; done++) {
+			const ut8 ch = name[done];
+			if (ch < 0x20 || ch == 0x7f) {
+				free(name);
+				return NULL;
+			}
+		}
 	}
-	name[length] = 0;
 	return name;
 }
 
@@ -291,7 +305,7 @@ static void discover_symbols(RVTableContext *context, RzBinObject *obj, RzList /
 }
 
 static bool read_u32(RzAnalysis *analysis, ut64 addr, RZ_OUT ut32 *value) {
-	ut8 bytes[4];
+	ut8 bytes[4] = { 0 };
 	if (!analysis->iob.read_at(analysis->iob.io, addr, bytes, sizeof(bytes))) {
 		return false;
 	}
@@ -359,10 +373,13 @@ static void discover_modules(RVTableContext *context, RzBinObject *obj, RzList /
 			continue;
 		}
 		ut64 start = rz_bin_object_addr_with_base(obj, section->vaddr);
-		ut64 end = start + section->vsize;
-		for (ut64 cursor = start; cursor <= end - context->word_size; cursor += context->word_size) {
+		for (ut64 offset = 0; section->vsize - offset >= context->word_size; offset += context->word_size) {
 			ut64 module_addr = 0;
-			if (context->read_addr(context->analysis, cursor, &module_addr) && module_addr) {
+			if (!context->read_addr(context->analysis, start + offset, &module_addr)) {
+				// The size in the file can be much larger than what is mapped
+				break;
+			}
+			if (module_addr) {
 				discover_module(context, infos, by_addr, module_addr);
 			}
 		}

@@ -41,7 +41,7 @@ static void trait_method_fini(void *e, void *user) {
 }
 
 static bool section_can_contain_vtables(RzBinSection *section) {
-	if (section->is_segment) {
+	if (section->is_segment || !section->name) {
 		return false;
 	}
 	return !strcmp(section->name, ".rodata") ||
@@ -346,6 +346,10 @@ RZ_API void rz_analysis_rtti_rust(RZ_NONNULL RzAnalysis *analysis) {
 		ut64 end = section->vaddr + section->vsize;
 		while (end - addr >= RUST_VTABLE_HEADER_SLOTS * context.word_size) {
 			if (rz_interrupt_is_breaked(analysis->intr)) {
+				break;
+			}
+			if (!analysis->iob.is_valid_offset(analysis->iob.io, addr, 0)) {
+				// The size in the file can be much larger than what is mapped
 				break;
 			}
 			RzAnalysisVTable vtable = { .addr = addr };

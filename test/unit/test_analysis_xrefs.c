@@ -21,8 +21,21 @@ bool test_rz_analysis_xrefs_count() {
 	mu_end;
 }
 
+bool test_rz_analysis_xrefs_type() {
+	const RzAnalysisXRefType types[] = {
+		RZ_ANALYSIS_XREF_TYPE_NULL, RZ_ANALYSIS_XREF_TYPE_CODE, RZ_ANALYSIS_XREF_TYPE_CALL,
+		RZ_ANALYSIS_XREF_TYPE_DATA, RZ_ANALYSIS_XREF_TYPE_STRING, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(types); i++) {
+		mu_assert_eq(rz_analysis_xrefs_type((char)types[i]), types[i], "type of character");
+	}
+	mu_assert_eq(rz_analysis_xrefs_type('x'), RZ_ANALYSIS_XREF_TYPE_NULL, "unknown character");
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_analysis_xrefs_count);
+	mu_run_test(test_rz_analysis_xrefs_type);
 	return tests_passed != tests_run;
 }
 

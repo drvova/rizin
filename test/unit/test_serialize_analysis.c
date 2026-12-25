@@ -1528,6 +1528,167 @@ bool test_analysis_load() {
 	mu_end;
 }
 
+static bool load_block(const char *json, bool save) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	Sdb *db = sdb_new0();
+	sdb_set(db, "0x539", json);
+	bool succ = rz_serialize_analysis_blocks_load(db, analysis, NULL);
+	if (save) {
+		rz_serialize_analysis_blocks_save(db, analysis);
+	}
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	return succ;
+}
+
+bool test_analysis_block_load_malformed() {
+	mu_assert_false(load_block("[]", false), "no object");
+	mu_assert_false(load_block("{\"size\":42,\"ninstr\":-1}", false), "negative ninstr");
+	// more instructions than there are positions
+	mu_assert_false(load_block("{\"size\":42,\"ninstr\":100000}", true), "ninstr without op_pos");
+	mu_assert_false(load_block("{\"size\":42,\"ninstr\":100000,\"op_pos\":[1,\"a\"]}", true), "ninstr with invalid op_pos");
+	mu_assert_true(load_block("{\"size\":42,\"ninstr\":2}", true), "few instructions without op_pos");
+	mu_end;
+}
+
+static bool load_function(const char *json, size_t vars_expected) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+	Sdb *db = sdb_new0();
+	sdb_set(db, "0x539", json);
+	rz_serialize_analysis_functions_load(db, analysis, NULL);
+	RzAnalysisFunction *f = rz_analysis_get_function_at(analysis, 0x539);
+	bool matches = f ? rz_pvector_len(&f->vars) == vars_expected : !vars_expected;
+	rz_serialize_analysis_functions_save(db, analysis);
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	return matches;
+}
+
+#define VAR(members) "{\"name\":\"f\",\"bbs\":[],\"vars\":[{\"name\":\"v\",\"type\":\"int\"," members "}]}"
+
+bool test_analysis_var_load_malformed() {
+	mu_assert_true(load_function("[]", 0), "no object");
+	mu_assert_true(load_function("{\"bbs\":[]}", 0), "no name");
+
+	// a storage whose value is missing or belongs to another type
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"reg\"}"), 0), "reg without name");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"composite\"}"), 0), "composite without pieces");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"stack\",\"stack\":4096,\"type\":\"reg\"}"), 0), "stack offset as register");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"stack\",\"stack\":4096,\"type\":\"composite\"}"), 0), "stack offset as composite");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"composite\",\"composite\":[{\"offset_in_bits\":0,\"size_in_bits\":8}]}"), 0), "piece without storage");
+
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"eval_pending\",\"eval_pending\":1},\"origin\":\"DWARF\",\"dw_var\":1"), 0), "location of unknown debug info");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"eval_pending\",\"eval_pending\":1}"), 0), "location of no debug info");
+
+	// storages which are replaced or not used
+#define PIECE "{\"offset_in_bits\":0,\"size_in_bits\":8,\"storage\":{\"type\":\"reg\",\"reg\":\"rax\"}}"
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"composite\",\"composite\":[" PIECE ",1]}"), 0), "invalid second piece");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"composite\",\"composite\":[" PIECE "],\"composite\":[" PIECE "]}"), 1), "composite twice");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"composite\",\"composite\":[" PIECE "],\"type\":\"stack\",\"stack\":8}"), 1), "stack after composite");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"composite\",\"composite\":[" PIECE "]},\"stack\":8"), 1), "stack after storage");
+	mu_assert_true(load_function(VAR("\"storage\":{\"type\":\"composite\",\"composite\":[" PIECE "]},\"name\":\"w\",\"type\":\"int int\""), 0), "invalid type");
+	mu_assert_true(load_function("{\"name\":\"f\",\"vars\":[{\"storage\":{\"type\":\"composite\",\"composite\":[" PIECE "]}}]}", 0), "no name of the variable");
+#undef PIECE
+	mu_end;
+}
+
+bool test_analysis_var_load_accesses() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+	Sdb *db = sdb_new0();
+	// The variable of the debug info is not known, because only the project is loaded
+	sdb_set(db, "0x539", VAR("\"storage\":{\"type\":\"stack\",\"stack\":8},\"origin\":\"DWARF\",\"dw_var\":1234,"
+				 "\"accs\":[{\"off\":3,\"type\":\"r\",\"reg\":\"rax\"},{\"off\":4,\"type\":\"rwx\",\"reg\":\"rax\"},"
+				 "{\"off\":5,\"type\":\"rw\",\"reg\":\"rbx\"}],\"constrs\":[1,42]"));
+	mu_assert_true(rz_serialize_analysis_functions_load(db, analysis, NULL), "load");
+	RzAnalysisFunction *f = rz_analysis_get_function_at(analysis, 0x539);
+	mu_assert_notnull(f, "function");
+	mu_assert_eq(rz_pvector_len(&f->vars), 1, "vars count");
+	RzAnalysisVar *var = rz_pvector_at(&f->vars, 0);
+	mu_assert_eq(var->origin.kind, RZ_ANALYSIS_VAR_ORIGIN_NONE, "no origin without the debug info");
+	mu_assert_eq(rz_vector_len(&var->accesses), 2, "accesses");
+	RzAnalysisVarAccess *acc = rz_vector_index_ptr(&var->accesses, 1);
+	mu_assert_eq(acc->offset, 5, "access offset");
+	mu_assert_streq(acc->reg, "rbx", "access register");
+	mu_assert_eq(rz_vector_len(&var->constraints), 1, "constraints");
+	mu_assert_eq(((RzTypeConstraint *)rz_vector_index_ptr(&var->constraints, 0))->val, 42, "constraint");
+
+	sdb_reset(db);
+	rz_serialize_analysis_functions_save(db, analysis);
+	const char *saved = sdb_const_get(db, "0x539");
+	mu_assert_notnull(saved, "saved");
+	mu_assert_notnull(strstr(saved, "\"name\":\"v\""), "saved variable");
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+#undef VAR
+
+bool test_analysis_global_var() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzFlag *flags = rz_flag_new();
+	rz_flag_bind(flags, &analysis->flb);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+	Sdb *db = sdb_new0();
+	const char *json = "{\"name\":\"glob\",\"addr\":\"0x1337\",\"type\":\"int\",\"constrs\":[1,42,14,43]}";
+	sdb_set(db, "0x1337", json);
+	mu_assert_true(rz_serialize_analysis_global_var_load(db, analysis, NULL), "load");
+	RzAnalysisVarGlobal *glob = rz_analysis_var_global_get_byname(analysis, "glob");
+	mu_assert_notnull(glob, "global variable");
+	mu_assert_eq(glob->addr, 0x1337, "address");
+	mu_assert_eq(rz_vector_len(&glob->constraints), 2, "constraints");
+
+	Sdb *saved = sdb_new0();
+	rz_serialize_analysis_global_var_save(saved, analysis);
+	mu_assert_streq(sdb_const_get(saved, "0x1337"), json, "saved again");
+	sdb_free(saved);
+
+	mu_assert_true(rz_serialize_analysis_global_var_load(db, analysis, NULL), "load existing variable");
+	sdb_set(db, "0x1337", "{\"name\":\"other\",\"addr\":\"0x2000\",\"type\":\"struct missing\"}");
+	mu_assert_true(rz_serialize_analysis_global_var_load(db, analysis, NULL), "type of unknown size");
+	sdb_set(db, "0x1337", "{\"name\":\"another\",\"addr\":\"0x2000\",\"type\":\"int\"}");
+	mu_assert_true(rz_serialize_analysis_global_var_load(db, analysis, NULL), "same address again");
+	mu_assert_null(rz_analysis_var_global_get_byname(analysis, "another"), "only one variable at the address");
+	sdb_set(db, "0x1337", "{\"name\":\"broken\",\"addr\":\"0x3000\",\"type\":\"int int\"}");
+	mu_assert_false(rz_serialize_analysis_global_var_load(db, analysis, NULL), "invalid type");
+
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	rz_flag_free(flags);
+	mu_end;
+}
+
+bool test_analysis_load_wrong_json_type() {
+	// the parsed value leaked
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	Sdb *db = sdb_new0();
+	sdb_ns(db, "spaces", true);
+	sdb_set(sdb_ns(db, "spaces", true), "name", "CS");
+	sdb_set(sdb_ns(db, "spaces", true), "spacestack", "[\"*\"]");
+	sdb_ns(sdb_ns(db, "spaces", true), "spaces", true);
+	sdb_set(db, "0x100", "{}");
+	mu_assert_false(rz_serialize_analysis_xrefs_load(db, analysis, NULL), "xrefs");
+	mu_assert_false(rz_serialize_analysis_meta_load(db, analysis, NULL), "meta");
+	sdb_set(db, "0x100", "[]");
+	mu_assert_false(rz_serialize_analysis_hints_load(db, analysis, NULL), "hints");
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+bool test_analysis_meta_load_size() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	Sdb *db = meta_ref_db();
+	mu_assert_true(rz_serialize_analysis_meta_load(db, analysis, NULL), "load");
+	RzAnalysisMetaItem *item = rz_meta_get_at(analysis, 0x1337, RZ_META_TYPE_DATA, NULL);
+	mu_assert_notnull(item, "item");
+	mu_assert_eq(item->size, 0x10, "size of the item");
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_switch_op_save);
 	mu_run_test(test_analysis_switch_op_load);
@@ -1552,6 +1713,12 @@ int all_tests() {
 	mu_run_test(test_analysis_cc_load);
 	mu_run_test(test_analysis_save);
 	mu_run_test(test_analysis_load);
+	mu_run_test(test_analysis_block_load_malformed);
+	mu_run_test(test_analysis_var_load_malformed);
+	mu_run_test(test_analysis_var_load_accesses);
+	mu_run_test(test_analysis_global_var);
+	mu_run_test(test_analysis_load_wrong_json_type);
+	mu_run_test(test_analysis_meta_load_size);
 	return tests_passed != tests_run;
 }
 

@@ -120,7 +120,7 @@ RZ_API void rz_analysis_function_free(void *_fcn) {
 	if (ht_up_find(analysis->ht_addr_fun, fcn->addr, NULL) == _fcn) {
 		ht_up_delete(analysis->ht_addr_fun, fcn->addr);
 	}
-	if (ht_sp_find(analysis->ht_name_fun, fcn->name, NULL) == _fcn) {
+	if (fcn->name && ht_sp_find(analysis->ht_name_fun, fcn->name, NULL) == _fcn) {
 		ht_sp_delete(analysis->ht_name_fun, fcn->name);
 	}
 
@@ -290,7 +290,8 @@ RZ_API bool rz_analysis_function_rename(RZ_NONNULL RzAnalysisFunction *fcn, RZ_N
 	if (!newname) {
 		return false;
 	}
-	bool in_tree = ht_sp_delete(analysis->ht_name_fun, fcn->name);
+	// a function which was never added may have no name yet
+	bool in_tree = fcn->name && ht_sp_delete(analysis->ht_name_fun, fcn->name);
 	free(fcn->name);
 	fcn->name = newname;
 	if (in_tree) {

@@ -40,23 +40,47 @@ static void apply_switch(RzAnalysis *analysis, ut64 switch_addr, ut64 jmptbl_add
 	}
 }
 
-// analyze a jmptablle inside a function // maybe rename to rz_analysis_fcn_jmptbl() ?
+/**
+ * \brief Applies a jump table of addresses to a function and analyzes its cases
+ *
+ * \param jmpaddr Address of the jump instruction that uses the table, which belongs to \p block
+ * \param table Address of the table
+ * \param tablesize Number of addresses in the table, or 0 if it is unknown
+ * \param default_addr Address of the default case, or UT64_MAX
+ * \param sp Value of the stack pointer after the jump
+ * \return false if the table is invalid
+ */
 RZ_API bool rz_analysis_jmptbl(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisBlock *block, ut64 jmpaddr, ut64 table, ut64 tablesize, ut64 default_addr, RzStackAddr sp) {
+	rz_return_val_if_fail(analysis && fcn && block, false);
+	RzVector tasks;
+	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
 	RzAnalysisJmpTableParams params = {
 		.jmp_address = jmpaddr,
 		.case_shift = 0,
 		.jmptbl_loc = table,
 		.casetbl_loc = UT64_MAX,
 		.jmptbl_off = table,
-		.entry_size = tablesize,
+		.entry_size = analysis->bits >> 3,
 		.table_count = tablesize,
 		.default_case = default_addr,
-		.sp = sp
+		.sp = sp,
+		.tasks = &tasks
 	};
-	return rz_analysis_walkthrough_jmptbl(analysis, fcn, block, &params);
+	bool ret = rz_analysis_walkthrough_jmptbl(analysis, fcn, block, &params);
+	if (!rz_vector_empty(&tasks)) {
+		const st64 saved_stack = fcn->stack;
+		rz_analysis_run_tasks(&tasks);
+		fcn->stack = saved_stack;
+	}
+	rz_vector_fini(&tasks);
+	return ret;
 }
 
 static inline bool jmptable_size_is_invalid(RzAnalysisJmpTableParams *params) {
+	const ut64 entry_size = params->entry_size;
+	if (entry_size != 1 && entry_size != 2 && entry_size != 4 && entry_size < 8) {
+		return true; // entries are read as integers of 1, 2, 4 or 8 bytes
+	}
 	return UT64_MUL_OVFCHK(params->table_count, params->entry_size) ||
 		params->table_count * params->entry_size > ST32_MAX;
 }
@@ -310,7 +334,7 @@ static bool detect_casenum_shift(RzAnalysisOp *op, RzRegItem **cmp_reg, st64 *st
 				*start_casenum_shift = (st64)value;
 			}
 		} else if (op->type == RZ_ANALYSIS_OP_TYPE_MOV) {
-			*cmp_reg = op->src[0]->reg;
+			*cmp_reg = op->src[0] ? op->src[0]->reg : NULL;
 			return false;
 		}
 		return true;
@@ -367,6 +391,7 @@ RZ_API bool rz_analysis_get_delta_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, R
 			}
 
 			params->default_case = tmp_aop.jump == tmp_aop.jump + len ? tmp_aop.fail : tmp_aop.jump;
+			rz_analysis_op_fini(&tmp_aop);
 			break;
 		}
 
@@ -392,6 +417,8 @@ RZ_API bool rz_analysis_get_delta_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, R
 			params->table_count = tmp_aop.refptr + 1;
 		}
 		rz_vector_push(&v, &i);
+		rz_analysis_op_fini(&tmp_aop);
+		rz_analysis_op_init(&tmp_aop);
 		rz_analysis_op(analysis, &tmp_aop, lea_address + i, buf + i, search_sz - i, RZ_ANALYSIS_OP_MASK_VAL);
 		if (tmp_aop.dst && tmp_aop.dst->reg) {
 			cmp_reg = tmp_aop.dst->reg;
@@ -596,6 +623,7 @@ RZ_API bool rz_analysis_get_jmptbl_info(RZ_NONNULL RzAnalysis *analysis, RZ_NONN
 		rz_analysis_hint_free(hint);
 		if (val != UT64_MAX) {
 			params->table_count = val;
+			free(bb_buf);
 			return true;
 		}
 	}

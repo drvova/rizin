@@ -9,6 +9,7 @@
 #define SI_CLASS_TYPE_INFO_NAME  "__si_class_type_info"
 #define CLASS_TYPE_INFO_NAME     "__class_type_info"
 #define NAME_BUF_SIZE            256
+#define VMI_BASE_COUNT_MAX       0xfffff
 
 #define VT_WORD_SIZE(ctx) \
 	(ctx->word_size)
@@ -69,6 +70,17 @@ typedef struct vmi_class_type_info_t {
 	} vmi_flags_masks;
 } vmi_class_type_info;
 
+/** Reads an unsigned int of the ABI, which has 32 bits for any pointer size. */
+static bool rtti_itanium_read_uint(RVTableContext *context, ut64 addr, RZ_OUT ut32 *value) {
+	RzAnalysis *analysis = context->analysis;
+	ut8 buf[sizeof(ut32)] = { 0 };
+	if (!analysis->iob.read_at(analysis->iob.io, addr, buf, sizeof(buf))) {
+		return false;
+	}
+	*value = rz_read_ble32(buf, analysis->big_endian);
+	return true;
+}
+
 static bool rtti_itanium_read_type_name(RVTableContext *context, ut64 addr, class_type_info *cti) {
 	ut64 at;
 	if (!context->read_addr(context->analysis, addr, &at)) {
@@ -78,7 +90,7 @@ static bool rtti_itanium_read_type_name(RVTableContext *context, ut64 addr, clas
 	cti->name_unique = (at & unique_mask) == 0;
 	at &= ~unique_mask;
 	cti->name_addr = at;
-	ut8 buf[NAME_BUF_SIZE];
+	ut8 buf[NAME_BUF_SIZE] = { 0 };
 	if (!context->analysis->iob.read_at(context->analysis->iob.io, at, buf, sizeof(buf))) {
 		return false;
 	}
@@ -100,7 +112,7 @@ static char *rtti_itanium_read_type_name_custom(RVTableContext *context, ut64 ad
 	*unique_name = (at & unique_mask) == 0;
 	at &= ~unique_mask;
 	*str_addr = at;
-	ut8 buf[NAME_BUF_SIZE];
+	ut8 buf[NAME_BUF_SIZE] = { 0 };
 	if (!context->analysis->iob.read_at(context->analysis->iob.io, at, buf, sizeof(buf))) {
 		return NULL;
 	}
@@ -186,20 +198,20 @@ static bool rtti_itanium_vmi_class_type_info_init(RVTableContext *context, ut64 
 		return false;
 	}
 	addr += VT_WORD_SIZE(context);
-	if (!context->read_addr(context->analysis, addr, &at)) {
+	ut32 vmi_flags, vmi_base_count;
+	if (!rtti_itanium_read_uint(context, addr, &vmi_flags)) {
 		return false;
 	}
-	vmi_cti->vmi_flags = at & 0xffffffff;
-	addr += 0x4;
-	if (!context->read_addr(context->analysis, addr, &at)) {
+	vmi_cti->vmi_flags = vmi_flags;
+	addr += sizeof(ut32);
+	if (!rtti_itanium_read_uint(context, addr, &vmi_base_count)) {
 		return false;
 	}
-	at = at & 0xffffffff;
-	if (at < 1 || at > 0xfffff) {
+	if (vmi_base_count < 1 || vmi_base_count > VMI_BASE_COUNT_MAX) {
 		RZ_LOG_ERROR("Cannot read vmi_base_count\n");
 		return false;
 	}
-	vmi_cti->vmi_base_count = at;
+	vmi_cti->vmi_base_count = vmi_base_count;
 	vmi_cti->vmi_bases = calloc(sizeof(base_class_type_info), vmi_cti->vmi_base_count);
 	if (!vmi_cti->vmi_bases) {
 		return false;
@@ -474,6 +486,9 @@ static bool can_section_contain_rtti_vpointer(RzBinSection *section) {
 	if (section->is_data) {
 		return true;
 	}
+	if (!section->name) {
+		return false;
+	}
 	return !strcmp(section->name, ".data.rel.ro") ||
 		!strcmp(section->name, ".data.rel.ro.local") ||
 		rz_str_endswith(section->name, "__const");
@@ -587,26 +602,22 @@ static class_type_info *raw_rtti_parse(RVTableContext *context, ut64 vtable_addr
 
 	// if it's not a valid base_type_rtti ptr, it might be flags for VMI
 	// assume uint are 32bit
-	ut64 integers = 0;
-	if (!context->read_addr(context->analysis, addr, &integers)) {
+	ut32 vmi_flags, vmi_base_count;
+	if (!rtti_itanium_read_uint(context, addr, &vmi_flags)) {
 		return create_class_type(rtti_vptr, type_name, name_addr, name_unique, rtti_addr, vtable_addr);
 	}
-	ut32 vmi_flags = integers & 0xffffffff;
-	addr += 0x4;
-	if (!context->read_addr(context->analysis, addr, &integers)) {
+	addr += sizeof(ut32);
+	if (!rtti_itanium_read_uint(context, addr, &vmi_base_count) ||
+		vmi_base_count < 1 || vmi_base_count > VMI_BASE_COUNT_MAX) {
 		return create_class_type(rtti_vptr, type_name, name_addr, name_unique, rtti_addr, vtable_addr);
 	}
-	integers = integers & 0xffffffff;
-	if (integers < 1 || integers > 0xfffff) {
-		return create_class_type(rtti_vptr, type_name, name_addr, name_unique, rtti_addr, vtable_addr);
-	}
-	ut32 vmi_base_count = integers;
 
 	base_class_type_info *vmi_bases = calloc(sizeof(base_class_type_info), vmi_base_count);
 	if (!vmi_bases) {
 		return create_class_type(rtti_vptr, type_name, name_addr, name_unique, rtti_addr, vtable_addr);
 	}
 	ut64 tmp_addr = addr + 0x4;
+	ut64 integers = 0;
 
 	int i;
 	for (i = 0; i < vmi_base_count; i++) {
@@ -768,9 +779,9 @@ static void recovery_apply_vtable(RVTableContext *context, const char *class_nam
 			meth.addr = vmeth->addr;
 			meth.vtable_offset = vmeth->vtable_offset;
 			RzAnalysisFunction *fcn = rz_analysis_get_function_at(context->analysis, vmeth->addr);
-			meth.name = fcn ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, meth.vtable_offset);
+			meth.name = fcn && fcn->name ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, meth.vtable_offset);
 			// Temporarily set as attr name
-			meth.real_name = fcn ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, meth.vtable_offset);
+			meth.real_name = fcn && fcn->name ? rz_str_dup(fcn->name) : rz_str_newf("virtual_%" PFMT64d, meth.vtable_offset);
 			meth.method_type = RZ_ANALYSIS_CLASS_METHOD_VIRTUAL;
 		} else {
 			RzAnalysisMethod exist_meth;

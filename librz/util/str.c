@@ -3051,6 +3051,15 @@ RZ_API void rz_str_range_foreach(const char *r, RzStrRangeCallback cb, void *u) 
 	}
 }
 
+// Evaluates the number at the start of the string, which ends at the next ',' or '-'.
+static ut64 range_number(const char *s) {
+	const size_t sign = *s == '-' ? 1 : 0;
+	char *number = rz_str_ndup(s, sign + strcspn(s + sign, ",-"));
+	const ut64 value = rz_num_get(NULL, number);
+	free(number);
+	return value;
+}
+
 RZ_API bool rz_str_range_in(const char *r, ut64 addr) {
 	const char *p = r;
 	if (!r) {
@@ -3058,15 +3067,15 @@ RZ_API bool rz_str_range_in(const char *r, ut64 addr) {
 	}
 	for (; *r; r++) {
 		if (*r == ',') {
-			if (addr == rz_num_get(NULL, p)) {
+			if (addr == range_number(p)) {
 				return true;
 			}
 			p = r + 1;
 		}
 		if (*r == '-') {
 			if (p != r) {
-				ut64 from = rz_num_get(NULL, p);
-				ut64 to = rz_num_get(NULL, r + 1);
+				ut64 from = range_number(p);
+				ut64 to = range_number(r + 1);
 				if (addr >= from && addr <= to) {
 					return true;
 				}
@@ -3083,7 +3092,7 @@ RZ_API bool rz_str_range_in(const char *r, ut64 addr) {
 		}
 	}
 	if (*p) {
-		if (addr == rz_num_get(NULL, p)) {
+		if (addr == range_number(p)) {
 			return true;
 		}
 	}

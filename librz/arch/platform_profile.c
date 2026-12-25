@@ -222,10 +222,13 @@ RZ_API bool rz_platform_profiles_init(RZ_NULLABLE RzPlatformTarget *t, RZ_NULLAB
 		return false;
 	}
 
+	// The arguments may be the strings which are released here.
+	char *new_cpu = rz_str_dup(cpu);
+	char *new_arch = rz_str_dup(arch);
 	free(t->cpu);
 	free(t->arch);
-	t->cpu = rz_str_dup(cpu);
-	t->arch = rz_str_dup(arch);
+	t->cpu = new_cpu;
+	t->arch = new_arch;
 	rz_platform_load_profile_sdb(t, path);
 	free(path);
 	return true;

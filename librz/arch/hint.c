@@ -22,6 +22,13 @@ typedef struct rz_analysis_bits_hint_record_t {
 	int bits; // 0 => reset to global
 } RzAnalysisBitsHintRecord;
 
+// value may be the borrowed string of the field
+static void replace_string(char **field, RZ_NULLABLE const char *value) {
+	char *copy = rz_str_dup(value);
+	free(*field);
+	*field = copy;
+}
+
 static int ranged_hint_record_cmp(const void *incoming, const RBNode *in_tree, void *user) {
 	ut64 addr = *(const ut64 *)incoming;
 	const RzAnalysisRangedHintRecordBase *in_tree_record = container_of(in_tree, const RzAnalysisRangedHintRecordBase, rb);
@@ -89,18 +96,32 @@ RZ_API void rz_analysis_hint_clear(RzAnalysis *a) {
 typedef struct {
 	HtUP *ht;
 	ut64 addr;
-	ut64 size;
+	ut64 last; ///< inclusive
 } DeleteRangeCtx;
 
 static bool addr_hint_range_delete_cb(void *user, const ut64 key, const void *value) {
 	DeleteRangeCtx *ctx = user;
-	if (key < ctx->addr || key >= ctx->addr + ctx->size) {
+	if (key < ctx->addr || key > ctx->last) {
 		return true;
 	}
 	ht_up_delete(ctx->ht, key);
 	return true;
 }
 
+static bool ranged_hint_in_range(RBTree tree, ut64 addr, ut64 last, RZ_OUT ut64 *found) {
+	RBNode *node = rz_rbtree_lower_bound(tree, &addr, ranged_hint_record_cmp, NULL);
+	if (!node) {
+		return false;
+	}
+	*found = container_of(node, RzAnalysisRangedHintRecordBase, rb)->addr;
+	return *found <= last;
+}
+
+/**
+ * \brief Delete all hints at the \p size addresses starting at \p addr
+ *
+ * A \p size of 0 is the same as 1. The range ends at the end of the address space.
+ */
 RZ_API void rz_analysis_hint_del(RzAnalysis *a, ut64 addr, ut64 size) {
 	if (size <= 1) {
 		// only single address
@@ -110,29 +131,15 @@ RZ_API void rz_analysis_hint_del(RzAnalysis *a, ut64 addr, ut64 size) {
 		return;
 	}
 	// ranged delete
-	DeleteRangeCtx ctx = { a->addr_hints, addr, size };
+	ut64 last = size - 1 > UT64_MAX - addr ? UT64_MAX : addr + size - 1;
+	DeleteRangeCtx ctx = { a->addr_hints, addr, last };
 	ht_up_foreach(a->addr_hints, addr_hint_range_delete_cb, &ctx);
-	while (true) { // arch
-		RBNode *node = rz_rbtree_lower_bound(a->arch_hints, &addr, ranged_hint_record_cmp, NULL);
-		if (!node) {
-			return;
-		}
-		RzAnalysisRangedHintRecordBase *base = container_of(node, RzAnalysisRangedHintRecordBase, rb);
-		if (base->addr >= addr + size) {
-			break;
-		}
-		rz_analysis_hint_unset_arch(a, base->addr);
+	ut64 found;
+	while (ranged_hint_in_range(a->arch_hints, addr, last, &found)) {
+		rz_analysis_hint_unset_arch(a, found);
 	}
-	while (true) { // bits
-		RBNode *node = rz_rbtree_lower_bound(a->bits_hints, &addr, ranged_hint_record_cmp, NULL);
-		if (!node) {
-			return;
-		}
-		RzAnalysisRangedHintRecordBase *base = container_of(node, RzAnalysisRangedHintRecordBase, rb);
-		if (base->addr >= addr + size) {
-			break;
-		}
-		rz_analysis_hint_unset_bits(a, base->addr);
+	while (ranged_hint_in_range(a->bits_hints, addr, last, &found)) {
+		rz_analysis_hint_unset_bits(a, found);
 	}
 }
 
@@ -189,8 +196,7 @@ static RzAnalysisRangedHintRecordBase *ensure_ranged_hint_record(RBTree *tree, u
 	if (node) {
 		return container_of(node, RzAnalysisRangedHintRecordBase, rb);
 	}
-	RzAnalysisRangedHintRecordBase *record = malloc(sz);
-	memset(record, 0, sz);
+	RzAnalysisRangedHintRecordBase *record = calloc(1, sz);
 	if (!record) {
 		return NULL;
 	}
@@ -200,9 +206,7 @@ static RzAnalysisRangedHintRecordBase *ensure_ranged_hint_record(RBTree *tree, u
 }
 
 RZ_API void rz_analysis_hint_set_offset(RzAnalysis *a, ut64 addr, const char *typeoff) {
-	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_TYPE_OFFSET,
-		free(r->type_offset);
-		r->type_offset = rz_str_dup(typeoff););
+	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_TYPE_OFFSET, replace_string(&r->type_offset, typeoff););
 }
 
 RZ_API void rz_analysis_hint_set_nword(RzAnalysis *a, ut64 addr, int nword) {
@@ -238,9 +242,7 @@ RZ_API void rz_analysis_hint_set_enum(RzAnalysis *a, ut64 addr, const char *enum
 		rz_analysis_hint_unset_enum(a, addr);
 		return;
 	}
-	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_ENUM,
-		free(r->enum_name);
-		r->enum_name = rz_str_dup(enum_name););
+	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_ENUM, replace_string(&r->enum_name, enum_name););
 }
 
 RZ_API void rz_analysis_hint_set_pointer(RzAnalysis *a, ut64 addr, ut64 ptr) {
@@ -252,21 +254,15 @@ RZ_API void rz_analysis_hint_set_ret(RzAnalysis *a, ut64 addr, ut64 val) {
 }
 
 RZ_API void rz_analysis_hint_set_syntax(RzAnalysis *a, ut64 addr, const char *syn) {
-	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_SYNTAX,
-		free(r->syntax);
-		r->syntax = rz_str_dup(syn););
+	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_SYNTAX, replace_string(&r->syntax, syn););
 }
 
 RZ_API void rz_analysis_hint_set_opcode(RzAnalysis *a, ut64 addr, const char *opcode) {
-	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_OPCODE,
-		free(r->opcode);
-		r->opcode = rz_str_dup(opcode););
+	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_OPCODE, replace_string(&r->opcode, opcode););
 }
 
 RZ_API void rz_analysis_hint_set_esil(RzAnalysis *a, ut64 addr, const char *esil) {
-	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_ESIL,
-		free(r->esil);
-		r->esil = rz_str_dup(esil););
+	SET_HINT(RZ_ANALYSIS_ADDR_HINT_TYPE_ESIL, replace_string(&r->esil, esil););
 }
 
 RZ_API void rz_analysis_hint_set_type(RzAnalysis *a, ut64 addr, int type) {
@@ -290,8 +286,7 @@ RZ_API void rz_analysis_hint_set_arch(RzAnalysis *a, ut64 addr, RZ_NULLABLE cons
 	if (!record) {
 		return;
 	}
-	free(record->arch);
-	record->arch = rz_str_dup(arch);
+	replace_string(&record->arch, arch);
 }
 
 RZ_API void rz_analysis_hint_set_bits(RzAnalysis *a, ut64 addr, int bits) {

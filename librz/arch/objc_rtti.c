@@ -5,7 +5,7 @@
 #include "analysis_private.h"
 
 static const RzBinSymbol *get_objc_superclass(RzAnalysis *analysis, const RzPVector /*<RzBinSymbol *>*/ *symbols, const RzBinSymbol *meta_info) {
-	ut8 buf[8];
+	ut8 buf[8] = { 0 };
 	if (!analysis->iob.read_at(analysis->iob.io, meta_info->vaddr + 8, buf, sizeof(buf))) {
 		return NULL;
 	}
@@ -24,8 +24,8 @@ static const RzBinSymbol *get_objc_superclass(RzAnalysis *analysis, const RzPVec
 	return NULL;
 }
 
-static void add_objc_superclass(RzAnalysis *analysis, RzPVector /*<SdbKv *>*/ *classes, RzBinSymbol *meta_class, const RzBinSymbol *meta_superclass) {
-	if (!strstr(meta_superclass->name, "_OBJC_METACLASS_$_")) {
+static void add_objc_superclass(RzAnalysis *analysis, RzBinSymbol *meta_class, const RzBinSymbol *meta_superclass) {
+	if (!meta_superclass->name || !strstr(meta_superclass->name, "_OBJC_METACLASS_$_")) {
 		return;
 	}
 	// meta class info symbol is of the form _OBJC_METACLASS_$_<class_name>
@@ -46,10 +46,6 @@ static void add_objc_superclass(RzAnalysis *analysis, RzPVector /*<SdbKv *>*/ *c
  * \param analysis Pointer to the RzAnalysis structure
  */
 RZ_API void rz_analysis_rtti_objc(RZ_NONNULL RzAnalysis *analysis) {
-	RzPVector *classes = rz_analysis_class_get_all(analysis, false);
-	if (!classes) {
-		return;
-	}
 	RzBinObject *o = rz_bin_cur_object(analysis->binb.bin);
 	if (!o) {
 		return;
@@ -58,7 +54,7 @@ RZ_API void rz_analysis_rtti_objc(RZ_NONNULL RzAnalysis *analysis) {
 	void **it;
 	rz_pvector_foreach (symbols, it) {
 		RzBinSymbol *sym = *it;
-		if (!sym) {
+		if (!sym || !sym->name) {
 			continue;
 		}
 		const RzBinSymbol *meta_superclass = NULL;
@@ -66,8 +62,7 @@ RZ_API void rz_analysis_rtti_objc(RZ_NONNULL RzAnalysis *analysis) {
 			meta_superclass = get_objc_superclass(analysis, symbols, sym);
 		}
 		if (meta_superclass) {
-			add_objc_superclass(analysis, classes, sym, meta_superclass);
+			add_objc_superclass(analysis, sym, meta_superclass);
 		}
 	}
-	rz_pvector_free(classes);
 }

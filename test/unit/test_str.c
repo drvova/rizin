@@ -1371,6 +1371,9 @@ bool test_rz_str_range(void) {
 	mu_assert_false(rz_str_range_in(s, 0), "not in the list");
 	free(s);
 	s = rz_str_dup("1-3");
+	mu_assert_true(rz_str_range_in(s, 1), "first number");
+	mu_assert_true(rz_str_range_in(s, 3), "last number");
+	mu_assert_false(rz_str_range_in(s, 0), "before the range");
 	mu_assert_false(rz_str_range_in(s, 7), "range at the end");
 	free(s);
 	mu_end;

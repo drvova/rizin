@@ -27,19 +27,28 @@ static bool isvalidflag(RzFlagItem *flag) {
 	return false;
 }
 
-static char *findEnd(const char *s) {
-	while (*s == 'x' || IS_HEXCHAR(*s)) {
-		s++;
+/**
+ * \brief Replace the hexadecimal digits at \p number, which points into \p data.
+ * \param data The operand, which is allocated again.
+ * \param number Start of the digits. Set to the start of \p value in the new \p data.
+ * \return The end of \p value in the new \p data, or NULL on failure.
+ */
+static char *replace_hex_digits(char **data, char **number, const char *value) {
+	const char *end = *number;
+	while (*end == 'x' || IS_HEXCHAR(*end)) {
+		end++;
 		// also skip ansi escape codes here :?
 	}
-	return rz_str_dup(s);
-}
-
-static void insert(char *dst, const char *src) {
-	char *endNum = findEnd(dst);
-	strcpy(dst, src);
-	strcpy(dst + strlen(src), endNum);
-	free(endNum);
+	const size_t offset = *number - *data;
+	**number = 0;
+	char *joined = rz_str_newf("%s%s%s", *data, value, end);
+	if (!joined) {
+		return NULL;
+	}
+	free(*data);
+	*data = joined;
+	*number = joined + offset;
+	return *number + strlen(value);
 }
 
 static void replace_number_token(char *out, size_t out_len, char *data, char *num_start, char *num_end, const char *value) {
@@ -109,20 +118,6 @@ static int parse_number(const char *str) {
 	return p - str;
 }
 
-// TODO: move into rz_util/rz_str
-static void replaceWords(char *s, const char *k, const char *v) {
-	for (;;) {
-		char *p = strstr(s, k);
-		if (!p) {
-			break;
-		}
-		char *s = p + strlen(k);
-		char *d = p + strlen(v);
-		memmove(d, s, strlen(s) + 1);
-		memmove(p, v, strlen(v));
-	}
-}
-
 /**
  * \brief Returns a pointer to the next number (hex and decimal) in the string.
  * This function ignores numbers from ansi excape codes.
@@ -171,9 +166,8 @@ static char *find_next_number(char *str) {
 	return number_ptr;
 }
 
-static void __replaceRegisters(RzReg *reg, char *s, bool x86) {
-	int i;
-	for (i = 0; i < 64; i++) {
+static RZ_OWN char *replace_registers(RzReg *reg, RZ_OWN char *s, bool x86) {
+	for (int i = 0; s && i < 64; i++) {
 		const char *k = rz_reg_get_name(reg, i);
 		if (!k || i == RZ_REG_NAME_PC) {
 			continue;
@@ -182,15 +176,15 @@ static void __replaceRegisters(RzReg *reg, char *s, bool x86) {
 		if (!v) {
 			break;
 		}
-		if (x86 && *k == 'r') {
-			replaceWords(s, k, v);
+		s = rz_str_replace(s, k, v, 1);
+		if (s && x86 && *k == 'r') {
 			char *reg32 = rz_str_dup(k);
 			*reg32 = 'e';
-			replaceWords(s, reg32, v);
-		} else {
-			replaceWords(s, k, v);
+			s = rz_str_replace(s, reg32, v, 1);
+			free(reg32);
 		}
 	}
+	return s;
 }
 
 /**
@@ -215,20 +209,25 @@ static bool is_lea(const char *asm_str) {
 	return res;
 }
 
-static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char *data, char *str, int len, bool big_endian) {
-	char *ptr = data, *ptr2, *ptr_backup;
+/**
+ * \brief Substitute one number in \p data and write the result into \p str.
+ * \param operand The operand, which is changed and allocated again when registers or addresses are replaced.
+ * \return true if \p str was written, false if there is no number to substitute.
+ */
+static bool substitute(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char **operand, char *str, int len, bool big_endian) {
+	char *data, *ptr, *ptr2, *ptr_backup;
 	RzAnalysisFunction *fcn;
 	RzFlagItem *flag;
 	ut64 off;
 	bool x86 = false;
 	bool arm = false;
 	bool c16x = false;
-	if (p && p->analb.analysis) {
+	if (p->analb.analysis && p->analb.analysis->cur && p->analb.analysis->cur->arch) {
 		if (strstr(p->analb.analysis->cur->arch, "c166")) {
 			c16x = true;
 		}
 	}
-	if (p && p->cur && p->cur->name) {
+	if (p->cur && p->cur->name) {
 		if (strstr(p->cur->name, "x86")) {
 			x86 = true;
 		}
@@ -239,19 +238,16 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 			arm = true;
 		}
 	}
-	if (!data || !p) {
-		return 0;
-	}
-#if FILTER_DWORD
-	replaceWords(ptr, "dword ", src);
-	replaceWords(ptr, "qword ", src);
-#endif
 	if (p->subreg) {
-		__replaceRegisters(p->analb.analysis->reg, ptr, false);
+		*operand = replace_registers(p->analb.analysis->reg, *operand, false);
 		if (x86) {
-			__replaceRegisters(p->analb.analysis->reg, ptr, true);
+			*operand = replace_registers(p->analb.analysis->reg, *operand, true);
+		}
+		if (!*operand) {
+			return false;
 		}
 	}
+	data = ptr = *operand;
 	ptr2 = NULL;
 	// remove "dword" 2
 	char *nptr;
@@ -293,14 +289,9 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 			fcn = p->analb.get_fcn_in(p->analb.analysis, off, 0);
 			if (fcn && fcn->addr == off) {
 				*ptr = 0;
-				// hack to realign pointer for colours
-				ptr2--;
-				if (*ptr2 != 0x1b) {
-					ptr2++;
-				}
 				const char *name = fcn->name;
 				// TODO: implement realname with flags, because functions dont hold this yet
-				if (f->realnames) {
+				if (f && f->realnames) {
 					flag = p->flag_get(f, off);
 					if (flag && flag->realname) {
 						name = flag->realname;
@@ -327,18 +318,11 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 				}
 				const char *label = fcn ? p->label_get(fcn, off) : NULL;
 				if (label || isvalidflag(flag)) {
-					if (p->notin_flagspace) {
-						if (p->flagspace == flag->space) {
-							continue;
-						}
-					} else if (p->flagspace && (p->flagspace != flag->space)) {
+					// A label has no flag space.
+					const RzSpace *space = flag ? flag->space : NULL;
+					if (p->notin_flagspace ? p->flagspace == space : p->flagspace && p->flagspace != space) {
 						ptr = ptr2;
 						continue;
-					}
-					// hack to realign pointer for colours
-					ptr2--;
-					if (*ptr2 != 0x1b) {
-						ptr2++;
 					}
 					ptr_backup = ptr;
 					if (remove_brackets && ptr != ptr2 && *ptr) {
@@ -347,7 +331,7 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 							for (ptr--; ptr > data && *ptr != '['; ptr--) {
 								;
 							}
-							if (ptr == data) {
+							if (ptr <= data) {
 								ptr = ptr_backup;
 							}
 						}
@@ -430,10 +414,11 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 								if (ptr_left < str) {
 									break;
 								}
-								for (; ptr_esc >= str && *ptr_esc != 0x1b; ptr_esc--) {
+								// keep the color of the flag, which starts after the bracket
+								for (; ptr_esc > ptr_left && *ptr_esc != 0x1b; ptr_esc--) {
 									;
 								}
-								if (ptr_esc < str) {
+								if (ptr_esc == ptr_left) {
 									ptr_esc = ptr_end - flag_len + 1;
 								}
 								int copied_len = ptr_end - ptr_esc + 1;
@@ -460,15 +445,21 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 				}
 				if (p->subtail) { //  && off > UT32_MAX && addr > UT32_MAX)
 					if (off != UT64_MAX) {
+						char relative[32] = "";
 						if (off == addr) {
-							insert(ptr, "$$");
+							rz_strf(relative, "$$");
 						} else {
 							ut64 tail = rz_num_tail_base(NULL, addr, off);
 							if (tail != UT64_MAX) {
-								char str[128];
-								snprintf(str, sizeof(str), "..%" PFMT64x, tail);
-								insert(ptr, str);
+								rz_strf(relative, "..%" PFMT64x, tail);
 							}
+						}
+						if (*relative) {
+							ptr2 = replace_hex_digits(operand, &ptr, relative);
+							if (!ptr2) {
+								return false;
+							}
+							data = *operand;
 						}
 					}
 				}
@@ -576,7 +567,7 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 				snprintf(num, sizeof(num), "0%o", (int)off);
 				break;
 			case 10: {
-				const RzList *regs = rz_reg_get_list(p->analb.analysis->reg, RZ_REG_TYPE_GPR);
+				const RzList *regs = p->analb.analysis ? rz_reg_get_list(p->analb.analysis->reg, RZ_REG_TYPE_GPR) : NULL;
 				RzRegItem *reg;
 				RzListIter *iter;
 				bool imm32 = false;
@@ -602,7 +593,7 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 				snprintf(num, sizeof(num), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
 			} break;
 			case 80:
-				if (p && p->analb.analysis && p->analb.analysis->syscall) {
+				if (p->analb.analysis && p->analb.analysis->syscall) {
 					RzSyscallItem *si;
 					si = rz_syscall_get(p->analb.analysis->syscall, off, -1);
 					if (si) {
@@ -624,8 +615,17 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 		}
 		ptr = ptr2;
 	}
-	if (data != str) {
-		// `data` is a colorized operand that may be longer than the
+	return false;
+}
+
+static void filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, const char *data, char *str, int len, bool big_endian) {
+	// The operand can become longer than the buffer of the caller.
+	char *operand = rz_str_dup(data);
+	if (!operand) {
+		return;
+	}
+	if (!substitute(p, addr, f, hint, &operand, str, len, big_endian) && operand) {
+		// The operand is colorized and may be longer than the
 		// destination buffer. rz_str_ncpy() truncates and always
 		// NUL-terminates (plain strncpy did neither, letting the operand run
 		// into the adjacent strsub[] buffer). A byte-bounded cut can still
@@ -633,16 +633,15 @@ static bool filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hint, char 
 		// the visible length: rz_str_ansi_trim() consumes escapes atomically
 		// and stops at the last visible glyph, dropping the partial escape so
 		// we never emit a garbled "\x1b[..." sequence. See issue #3831.
-		if (rz_str_ncpy(str, data, len) >= (size_t)len) {
+		if (rz_str_ncpy(str, operand, len) >= (size_t)len) {
 			rz_str_ansi_trim(str, -1, rz_str_ansi_len(str));
 		}
-	} else {
-		eprintf("Invalid str/data inputs\n");
 	}
-	return false;
+	free(operand);
 }
 
-/// filter the opcode in data into str by following the flags and hints information
+/// Write the operand \p data to \p str with a number replaced by following the flags and hints information.
+/// \p data is not changed and must not overlap with \p str.
 // XXX this function have too many parameters, we need to simplify this
 // XXX too many arguments here
 // TODO we shouhld use RzCoreBind and use the hintGet/flagGet methods, but we can also have rflagbind+ranalbind, but kiss pls
@@ -656,14 +655,17 @@ RZ_API bool rz_parse_filter(RzParse *p, ut64 addr, RzFlag *f, RzAnalysisHint *hi
 	return false;
 }
 
-// easier to use, should replace rz_parse_filter(), but its not using rflag, analhint, endian, etc
-RZ_API char *rz_parse_filter_dup(RzParse *p, ut64 addr, const char *opstr) {
+/**
+ * \brief Same as rz_parse_filter() without flags and hints.
+ * \return The filtered operand to release with free(), or NULL on failure.
+ */
+RZ_API RZ_OWN char *rz_parse_filter_dup(RzParse *p, ut64 addr, const char *opstr) {
 	const size_t out_len = 256;
 	char *in = rz_str_dup(opstr);
-	char *out = calloc(out_len, 1);
-	if (!rz_parse_filter(p, addr, NULL, NULL, in, out, out_len, false)) {
-		free(out);
-		return NULL;
+	char *out = in ? calloc(out_len, 1) : NULL;
+	if (out) {
+		rz_parse_filter(p, addr, NULL, NULL, in, out, out_len, false);
 	}
+	free(in);
 	return out;
 }

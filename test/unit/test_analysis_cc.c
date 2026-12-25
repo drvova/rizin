@@ -114,12 +114,32 @@ bool test_rz_analysis_cc_del() {
 	mu_end;
 }
 
+bool test_rz_analysis_cc_long_name() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	char name[601];
+	memset(name, 'a', sizeof(name) - 1);
+	name[sizeof(name) - 1] = 0;
+	char *expr = rz_str_newf("rax %s(rdi, rsi, stack)", name);
+	mu_assert_true(rz_analysis_cc_set(analysis, expr), "set cc with a long name");
+	free(expr);
+	mu_assert_streq(rz_analysis_cc_ret(analysis, name), "rax", "return register");
+	mu_assert_eq(rz_analysis_cc_max_arg(analysis, name), 2, "number of arguments");
+	mu_assert_streq(rz_analysis_cc_arg(analysis, name, 1), "rsi", "argument register");
+	rz_analysis_cc_del(analysis, name);
+	Sdb *ref = sdb_new0();
+	assert_sdb_eq(rz_analysis_get_sdb_cc(analysis), ref, "deleted");
+	sdb_free(ref);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_analysis_cc_set);
 	mu_run_test(test_rz_analysis_cc_set_self_err);
 	mu_run_test(test_rz_analysis_cc_get);
 	mu_run_test(test_rz_analysis_cc_get_self_err);
 	mu_run_test(test_rz_analysis_cc_del);
+	mu_run_test(test_rz_analysis_cc_long_name);
 	return tests_passed != tests_run;
 }
 

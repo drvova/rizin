@@ -117,15 +117,9 @@ static int x86_zydis_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, in
 	ZydisDecodedInstruction zydecode;
 	ZydisDecodedOperand zydeop[ZYDIS_MAX_OPERAND_COUNT];
 	ZydisDecoder decoder;
-	ZydisDecoderInit(&decoder, mode, width);
-	bool check = false;
-	while (ZYAN_SUCCESS(ZydisDecoderDecodeFull(
-		&decoder, buf, len, &zydecode, zydeop))) {
-		op->size = 0;
-		check = true;
-		break;
-	}
-	if (op->size == 0 && check && zydecode.length > 0) {
+	const bool is_decoded = ZYAN_SUCCESS(ZydisDecoderInit(&decoder, mode, width)) &&
+		ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, buf, len, &zydecode, zydeop));
+	if (is_decoded && zydecode.length > 0) {
 		char *ptrstr;
 		op->size = zydecode.length;
 		char buf_asm[256] = { 0 };

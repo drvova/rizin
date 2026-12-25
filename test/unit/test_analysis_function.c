@@ -867,7 +867,576 @@ bool test_delta_jmptbl_validates_all_entries(void) {
 	mu_end;
 }
 
+typedef struct {
+	RzCore *core;
+	RzAnalysis *analysis;
+} CodeFixture;
+
+/**
+ * Map \p code at 0x1000, followed by \p fill.
+ */
+static bool code_fixture_init(CodeFixture *f, const char *arch, int bits, const ut8 *code, size_t code_size, size_t size, ut8 fill) {
+	f->core = rz_core_new();
+	mu_assert_notnull(f->core, "core");
+	f->analysis = f->core->analysis;
+	char *uri = rz_str_newf("malloc://0x%" PFMTSZx, size);
+	RzCoreFile *file = rz_core_file_open(f->core, uri, RZ_PERM_RWX, 0x1000);
+	free(uri);
+	mu_assert_notnull(file, "open the memory");
+	rz_io_map_add(f->core->io, file->fd, RZ_PERM_RWX, 0, 0x1000, size);
+	rz_config_set(f->core->config, "asm.arch", arch);
+	rz_config_set_i(f->core->config, "asm.bits", bits);
+	ut8 *image = malloc(size);
+	mu_assert_notnull(image, "image");
+	memset(image, fill, size);
+	memcpy(image, code, code_size);
+	bool written = rz_io_write_at(f->core->io, 0x1000, image, size);
+	free(image);
+	mu_assert_true(written, "write the code");
+	return true;
+}
+
+static RzAnalysisFunction *code_fixture_analyze(CodeFixture *f, const char *name, ut64 addr) {
+	RzAnalysisFunction *fcn = rz_analysis_create_function(f->analysis, name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	if (fcn) {
+		rz_analysis_fcn(f->analysis, fcn, addr, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL);
+	}
+	return fcn;
+}
+
+bool test_analysis_function_split_large_block(void) {
+	const ut8 code[] = { 0x31, 0xc0 };
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0x90), "fixture");
+	rz_config_set_i(f.core->config, "analysis.bb.maxsize", 0x20);
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "large", 0x1000);
+	mu_assert_notnull(fcn, "function");
+	mu_assert_true(rz_pvector_len(fcn->bbs) > 2, "code is split into several blocks");
+	mu_assert_false(rz_analysis_function_was_modified(fcn), "code was not modified");
+	void **it;
+	rz_pvector_foreach (fcn->bbs, it) {
+		mu_assert_false(rz_analysis_block_was_modified(*it), "block was not modified");
+	}
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_function_takeover_references(void) {
+	const ut8 code[] = {
+		0x31, 0xc0, // 0x1000: xor eax, eax
+		0xeb, 0x04, // 0x1002: jmp 0x1008
+		0x90, 0x90, 0x90, 0x90,
+		0xc3 // 0x1008: ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0xcc), "fixture");
+	RzAnalysisFunction *outer = code_fixture_analyze(&f, "outer", 0x1000);
+	RzAnalysisFunction *tail = code_fixture_analyze(&f, "tail", 0x1008);
+	RzAnalysisFunction *middle = code_fixture_analyze(&f, "middle", 0x1002);
+	mu_assert_true(outer && tail && middle, "functions");
+	RzAnalysisBlock *block = rz_analysis_get_block_at(f.analysis, 0x1008);
+	mu_assert_notnull(block, "block at the entry of the last function");
+	mu_assert_true(rz_list_contains(block->fcns, tail), "a function keeps the block at its entry");
+	assert_block_invariants(f.analysis);
+	assert_block_leaks(f.analysis);
+	rz_analysis_function_delete_all(f.analysis);
+	mu_assert_null(rz_analysis_get_block_at(f.analysis, 0x1008), "block is freed with its functions");
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_function_takeover_composite_var(void) {
+	const ut8 code[] = {
+		0xeb, 0x02, // 0x1000: jmp 0x1004
+		0x90, 0x90,
+		0x31, 0xc0, // 0x1004: xor eax, eax
+		0xc3 // 0x1006: ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0xcc), "fixture");
+	RzAnalysisFunction *outer = code_fixture_analyze(&f, "outer", 0x1000);
+	mu_assert_notnull(outer, "outer function");
+	RzAnalysisVarStorage storage;
+	rz_analysis_var_storage_init_composite(&storage);
+	for (int i = 0; i < 2; i++) {
+		RzAnalysisVarStoragePiece piece = { .offset_in_bits = i * 32, .size_in_bits = 32, .storage = RZ_NEW0(RzAnalysisVarStorage) };
+		if (i) {
+			rz_analysis_var_storage_init_stack(piece.storage, -0x10);
+		} else {
+			rz_analysis_var_storage_init_reg(piece.storage, "rbx");
+		}
+		rz_vector_push(storage.composite, &piece);
+	}
+	RzAnalysisVar *var = rz_analysis_function_set_var(outer, &storage, NULL, 8, "pieces");
+	mu_assert_notnull(var, "variable");
+	rz_analysis_var_set_access(var, "rbx", 0x1004, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, 0);
+
+	RzAnalysisFunction *tail = code_fixture_analyze(&f, "tail", 0x1004);
+	mu_assert_notnull(tail, "tail function");
+	mu_assert_null(rz_analysis_function_get_var_byname(outer, "pieces"), "variable without accesses is deleted");
+	var = rz_analysis_function_get_var_byname(tail, "pieces");
+	mu_assert_notnull(var, "variable is taken over");
+	mu_assert_eq(var->storage.type, RZ_ANALYSIS_VAR_STORAGE_COMPOSITE, "storage type");
+	mu_assert_eq(rz_vector_len(var->storage.composite), 2, "pieces");
+	RzAnalysisVarStoragePiece *piece = rz_vector_index_ptr(var->storage.composite, 0);
+	mu_assert_streq(piece->storage->reg, "rbx", "register");
+	piece = rz_vector_index_ptr(var->storage.composite, 1);
+	mu_assert_eq(piece->offset_in_bits, 32, "offset");
+	mu_assert_eq(piece->storage->stack_off, -0x10, "stack offset");
+	mu_assert_notnull(rz_analysis_var_get_access_at(var, 0x1004), "access");
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_function_rename_without_name(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzAnalysisFunction *fcn = rz_analysis_function_new(analysis);
+	mu_assert_null(fcn->name, "new function has no name");
+	mu_assert_true(rz_analysis_function_rename(fcn, "named"), "rename");
+	mu_assert_streq(fcn->name, "named", "name");
+	mu_assert_null(rz_analysis_get_function_byname(analysis, "named"), "function is not added");
+	rz_analysis_function_free(fcn);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+bool test_analysis_jmptbl_entry_size(void) {
+	const ut8 code[] = { 0xc3 };
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x200, 0), "fixture");
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "switch", 0x1000);
+	RzAnalysisBlock *block = rz_analysis_get_block_at(f.analysis, 0x1000);
+	mu_assert_true(fcn && block, "function");
+	for (ut64 size = 3; size < 8; size++) {
+		if (size == 4) {
+			continue;
+		}
+		ut8 table[0x40];
+		memset(table, 0, sizeof(table));
+		for (size_t i = 0; i + 1 < sizeof(table); i += size) {
+			table[i] = 0x80;
+			table[i + 1] = 0x10;
+		}
+		mu_assert_true(rz_io_write_at(f.core->io, 0x1100, table, sizeof(table)), "write the table");
+		RzVector tasks;
+		rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
+		RzAnalysisJmpTableParams params = {
+			.jmp_address = 0x1000,
+			.jmptbl_loc = 0x1100,
+			.jmptbl_off = 0x1100,
+			.casetbl_loc = 0x1180,
+			.entry_size = size,
+			.table_count = 3,
+			.default_case = UT64_MAX,
+			.tasks = &tasks
+		};
+		mu_assert_false(rz_analysis_walkthrough_jmptbl(f.analysis, fcn, block, &params), "size of the entries is invalid");
+		mu_assert_false(rz_analysis_walkthrough_casetbl(f.analysis, fcn, block, &params), "size of the entries is invalid");
+		mu_assert_true(rz_vector_empty(&tasks), "no tasks");
+		rz_vector_fini(&tasks);
+	}
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_jmptbl_command(void) {
+	const ut8 code[] = { 0xff, 0xe0 }; // jmp rax
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x200, 0xc3), "fixture");
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "switch", 0x1000);
+	RzAnalysisBlock *block = rz_analysis_get_block_at(f.analysis, 0x1000);
+	mu_assert_true(fcn && block, "function");
+	ut8 table[4 * 8];
+	for (size_t i = 0; i < 4; i++) {
+		rz_write_at_le64(table, 0x1040 + i * 0x10, i * 8);
+	}
+	mu_assert_true(rz_io_write_at(f.core->io, 0x1100, table, sizeof(table)), "write the table");
+	mu_assert_true(rz_analysis_jmptbl(f.analysis, fcn, block, 0x1000, 0x1100, 3, UT64_MAX, 0), "jump table with 3 elements");
+	mu_assert_notnull(block->switch_op, "switch");
+	mu_assert_eq(rz_list_length(block->switch_op->cases), 3, "cases");
+	for (size_t i = 0; i < 3; i++) {
+		RzAnalysisCaseOp *op = rz_list_get_n(block->switch_op->cases, i);
+		mu_assert_eq(op->value, i, "value of the case");
+		mu_assert_eq(op->jump, 0x1040 + i * 0x10, "address of the case");
+		mu_assert_notnull(rz_analysis_fcn_bbget_in(f.analysis, fcn, op->jump), "block of the case");
+	}
+	assert_block_invariants(f.analysis);
+	assert_block_leaks(f.analysis);
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_jmptbl_count_hint(void) {
+	const ut8 code[] = {
+		0x83, 0xf8, 0x05, // cmp eax, 5
+		0x77, 0x02, // ja 0x1007
+		0xff, 0xe0, // jmp rax
+		0xc3 // ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0xcc), "fixture");
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "switch", 0x1000);
+	RzAnalysisBlock *block = rz_analysis_get_block_at(f.analysis, 0x1005);
+	mu_assert_true(fcn && block, "function");
+	RzAnalysisJmpTableParams params = { 0 };
+	mu_assert_true(rz_analysis_get_jmptbl_info(f.analysis, fcn, block, 0x1005, &params), "count from the comparison");
+	mu_assert_eq(params.table_count, 6, "count from the comparison");
+	rz_analysis_hint_set_val(f.analysis, 0x1005, 4);
+	mu_assert_true(rz_analysis_get_jmptbl_info(f.analysis, fcn, block, 0x1005, &params), "count from the hint");
+	mu_assert_eq(params.table_count, 4, "count from the hint");
+	mu_assert_eq(params.default_case, 0x1007, "default case");
+	rz_core_free(f.core);
+	mu_end;
+}
+
+/**
+ * One byte per instruction: 'c' compares eax with 5, 'm' writes eax without a known source,
+ * 't' tests ecx without a destination and 'j' is a conditional jump by 4 bytes.
+ * The operands are set for every mask, as some plugins do.
+ */
+static int plain_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
+	op->addr = addr;
+	op->size = 1;
+	switch (*data) {
+	case 'c':
+		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
+		op->val = 5;
+		op->src[0] = rz_analysis_value_new();
+		op->src[0]->reg = rz_reg_get(a->reg, "eax", RZ_REG_TYPE_GPR);
+		break;
+	case 'j':
+		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		op->jump = addr + 4;
+		op->fail = addr + 1;
+		op->src[0] = rz_analysis_value_new();
+		break;
+	case 'm':
+		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		op->dst = rz_analysis_value_new();
+		op->dst->reg = rz_reg_get(a->reg, "eax", RZ_REG_TYPE_GPR);
+		break;
+	case 't':
+		op->type = RZ_ANALYSIS_OP_TYPE_ACMP;
+		op->src[0] = rz_analysis_value_new();
+		op->src[0]->reg = rz_reg_get(a->reg, "ecx", RZ_REG_TYPE_GPR);
+		break;
+	case 'r':
+		op->type = RZ_ANALYSIS_OP_TYPE_RET;
+		op->cond = RZ_TYPE_COND_AL;
+		break;
+	default:
+		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+		break;
+	}
+	return 1;
+}
+
+static char *plain_reg_profile(RzAnalysis *a) {
+	return rz_str_dup("=PC\teip\n=SP\tesp\n=BP\tebp\n"
+			  "gpr\teip\t.32\t0\t0\ngpr\tesp\t.32\t4\t0\ngpr\tebp\t.32\t8\t0\n"
+			  "gpr\teax\t.32\t12\t0\ngpr\tecx\t.32\t16\t0\ngpr\trax\t.32\t12\t0\n");
+}
+
+static RzAnalysisPlugin plain_plugin = {
+	.name = "plain",
+	.arch = "x86",
+	.bits = 32,
+	.op = plain_op,
+	.get_reg_profile = plain_reg_profile
+};
+
+bool test_analysis_op_without_operands(void) {
+	const ut8 code[] = "nmcnnrttrrrrmcj";
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 32, code, sizeof(code) - 1, 0x100, 'r'), "fixture");
+	rz_analysis_plugin_add(f.analysis, &plain_plugin);
+	mu_assert_true(rz_analysis_use(f.analysis, "plain"), "use the plugin");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(f.analysis, "switch", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_true(rz_analysis_fcn_add_bb(f.analysis, fcn, 0x1000, 4, 0x1005, 0x1004), "first block");
+	mu_assert_true(rz_analysis_fcn_add_bb(f.analysis, fcn, 0x1004, 1, UT64_MAX, UT64_MAX), "second block");
+	RzAnalysisJmpTableParams params = { 0 };
+	mu_assert_true(rz_analysis_get_jmptbl_info(f.analysis, fcn, rz_analysis_get_block_at(f.analysis, 0x1004), 0x1004, &params), "count");
+	mu_assert_eq(params.table_count, 6, "count");
+	mu_assert_eq(params.case_shift, 0, "no shift of the cases");
+
+	mu_assert_true(rz_analysis_get_delta_jmptbl_info(f.analysis, fcn, 0x101c, 0x100c, &params), "count behind the address of the table");
+	mu_assert_eq(params.table_count, 6, "count behind the address of the table");
+	mu_assert_eq(params.default_case, 0x1012, "default case");
+
+	fcn = rz_analysis_function_new(f.analysis);
+	fcn->cc = rz_str_constpool_get(&f.analysis->constpool, "amd64");
+	rz_analysis_fcn(f.analysis, fcn, 0x1006, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL);
+	mu_assert_eq(rz_analysis_function_linear_size(fcn), 3, "size of the function");
+	mu_assert_false(fcn->is_variadic, "not variadic");
+	rz_analysis_function_free(fcn);
+
+	rz_analysis_plugin_del(f.analysis, &plain_plugin);
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_function_args_are_stable(void) {
+	const ut8 code[] = { 0xc3 };
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 32, code, sizeof(code), 0x100, 0xcc), "fixture");
+	rz_type_db_init(f.analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 32, "linux");
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "args", 0x1000);
+	mu_assert_notnull(fcn, "function");
+	RzType *type = rz_type_identifier_of_base_type_str(f.analysis->typedb, "int32_t");
+	mu_assert_notnull(type, "type");
+	RzAnalysisVar *vars[3];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(vars); i++) {
+		RzAnalysisVarStorage storage = { .type = RZ_ANALYSIS_VAR_STORAGE_STACK, .stack_off = 4 + i * 4 };
+		char name[8];
+		rz_strf(name, "arg%d", (int)i);
+		vars[i] = rz_analysis_function_set_var(fcn, &storage, type, 4, name);
+		mu_assert_notnull(vars[i], "argument");
+	}
+	rz_type_free(type);
+	for (size_t round = 0; round < 3; round++) {
+		RzPVector *args = rz_analysis_function_args(f.analysis, fcn);
+		mu_assert_eq(rz_pvector_len(args), RZ_ARRAY_SIZE(vars), "number of arguments");
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(vars); i++) {
+			mu_assert_ptreq(rz_pvector_at(args, i), vars[i], "argument");
+			mu_assert_ptreq(rz_analysis_function_get_arg_idx(f.analysis, fcn, i), vars[i], "argument by index");
+		}
+		rz_pvector_free(args);
+		mu_assert_null(rz_analysis_function_get_arg_idx(f.analysis, fcn, RZ_ARRAY_SIZE(vars)), "index behind the last argument");
+		mu_assert_eq(fcn->argnum, RZ_ARRAY_SIZE(vars), "number of arguments");
+	}
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_function_args_with_missing_register(void) {
+	const ut8 code[] = { 0xc3 };
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0xcc), "fixture");
+	rz_core_analysis_cc_init_by_path(f.core, TEST_BUILD_TYPES_DIR, NULL);
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "args", 0x1000);
+	mu_assert_notnull(fcn, "function");
+	fcn->cc = rz_str_constpool_get(&f.analysis->constpool, "amd64");
+	RzAnalysisVarStorage storages[] = {
+		{ .type = RZ_ANALYSIS_VAR_STORAGE_STACK, .stack_off = 8 },
+		{ .type = RZ_ANALYSIS_VAR_STORAGE_REG, .reg = rz_str_constpool_get(&f.analysis->constpool, "rsi") },
+		{ .type = RZ_ANALYSIS_VAR_STORAGE_REG, .reg = rz_str_constpool_get(&f.analysis->constpool, "rdx") }
+	};
+	RzAnalysisVar *on_stack = rz_analysis_function_set_var(fcn, &storages[0], NULL, 8, "on_stack");
+	RzAnalysisVar *second = rz_analysis_function_set_var(fcn, &storages[1], NULL, 8, "second");
+	RzAnalysisVar *third = rz_analysis_function_set_var(fcn, &storages[2], NULL, 8, "third");
+	mu_assert_true(on_stack && second && third, "arguments");
+	RzPVector *args = rz_analysis_function_args(f.analysis, fcn);
+	mu_assert_eq(rz_pvector_len(args), 4, "positions of the arguments");
+	mu_assert_null(rz_pvector_at(args, 0), "first register is not used");
+	mu_assert_ptreq(rz_pvector_at(args, 1), second, "second register");
+	mu_assert_ptreq(rz_pvector_at(args, 2), third, "third register");
+	mu_assert_ptreq(rz_pvector_at(args, 3), on_stack, "argument on the stack is behind all registers");
+	rz_pvector_free(args);
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_update_keeps_vars(void) {
+	const ut8 code[] = {
+		0xff, 0x83, 0x00, 0xd1, // 0x1000: sub sp, sp, 0x20
+		0xe0, 0x0f, 0x40, 0xb9, // 0x1004: ldr w0, [sp, 0xc]
+		0xe1, 0x0b, 0x40, 0xb9, // 0x1008: ldr w1, [sp, 8]
+		0xe0, 0x0f, 0x40, 0xb9, // 0x100c: ldr w0, [sp, 0xc]
+		0xff, 0x83, 0x00, 0x91, // 0x1010: add sp, sp, 0x20
+		0xc0, 0x03, 0x5f, 0xd6 // 0x1014: ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "arm", 64, code, sizeof(code), 0x100, 0), "fixture");
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "vars", 0x1000);
+	mu_assert_notnull(fcn, "function");
+	mu_assert_eq(rz_analysis_function_linear_size(fcn), sizeof(code), "size of the function");
+	RzPVector *used = rz_analysis_function_get_vars_used_at(fcn, 0x100c);
+	mu_assert_true(used && rz_pvector_len(used) == 1, "variable of the last load");
+	RzAnalysisVar *var = rz_pvector_at(used, 0);
+
+	// Two instructions, which swap the variables
+	const ut8 patch[] = {
+		0xe0, 0x0b, 0x40, 0xb9, // 0x1004: ldr w0, [sp, 8]
+		0xe1, 0x0f, 0x40, 0xb9 // 0x1008: ldr w1, [sp, 0xc]
+	};
+	mu_assert_true(rz_io_write_at(f.core->io, 0x1004, patch, sizeof(patch)), "write the patch");
+	rz_analysis_update_analysis_range(f.analysis, 0x1004, sizeof(patch));
+	assert_block_invariants(f.analysis);
+	used = rz_analysis_function_get_vars_used_at(fcn, 0x1008);
+	mu_assert_true(used && rz_pvector_len(used) == 1, "variable of the second load");
+	mu_assert_ptreq(rz_pvector_at(used, 0), var, "second load reads the variable of the last one");
+	used = rz_analysis_function_get_vars_used_at(fcn, 0x1004);
+	mu_assert_true(used && rz_pvector_len(used) == 1, "variable of the first load");
+	mu_assert_ptrneq(rz_pvector_at(used, 0), var, "first load reads the other variable");
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_update_function_without_entry(void) {
+	const ut8 code[] = { 0x31, 0xc0, 0xc3, 0x31, 0xc9, 0xc3 };
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0xcc), "fixture");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(f.analysis, "manual", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_true(rz_analysis_fcn_add_bb(f.analysis, fcn, 0x1003, 3, UT64_MAX, UT64_MAX), "block behind the entry");
+	const ut8 patch[] = { 0x90 };
+	mu_assert_true(rz_io_write_at(f.core->io, 0x1003, patch, sizeof(patch)), "write the patch");
+	rz_analysis_update_analysis_range(f.analysis, 0x1003, sizeof(patch));
+	assert_block_invariants(f.analysis);
+	assert_block_leaks(f.analysis);
+	mu_assert_notnull(rz_analysis_get_block_at(f.analysis, 0x1000), "the entry is analyzed");
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_update_moves_entry(void) {
+	const ut8 code[] = {
+		0x74, 0x05, // 0x1000: je 0x1007
+		0x31, 0xc0, // 0x1002: xor eax, eax
+		0x31, 0xc0, // 0x1004: xor eax, eax
+		0xc3, // 0x1006: ret
+		0x31, 0xc9, // 0x1007: xor ecx, ecx
+		0xc3 // 0x1009: ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0xcc), "fixture");
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "moved", 0x1000);
+	mu_assert_notnull(fcn, "function");
+	mu_assert_eq(rz_pvector_len(fcn->bbs), 3, "blocks");
+	const ut8 patch[] = { 0x90, 0x90 };
+	mu_assert_true(rz_io_write_at(f.core->io, 0x1000, patch, sizeof(patch)), "write nops at the entry");
+	rz_analysis_update_analysis_range(f.analysis, 0x1000, sizeof(patch));
+	mu_assert_ptreq(rz_analysis_get_function_at(f.analysis, fcn->addr), fcn, "function is registered at its address");
+	mu_assert_true(function_check_invariants(f.analysis), "invariants");
+	mu_assert_null(rz_analysis_get_block_at(f.analysis, 0x1007), "unreachable block is removed");
+	const ut64 addr = fcn->addr;
+	rz_analysis_function_delete(fcn);
+	mu_assert_null(rz_analysis_get_function_at(f.analysis, 0x1000), "function is deleted");
+	mu_assert_null(rz_analysis_get_function_at(f.analysis, addr), "function is deleted");
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_function_zero_area_after_overlap(void) {
+	const ut8 code[] = {
+		0x31, 0xc9, // 0x1000: xor ecx, ecx
+		0x31, 0xc0, // 0x1002: xor eax, eax
+		0x05, 0x01, 0x00, 0x00, 0x00 // 0x1004: add eax, 1, and zeros behind it
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0), "fixture");
+	rz_config_set_b(f.core->config, "analysis.jmp.indir", true);
+	RzAnalysisFunction *inner = code_fixture_analyze(&f, "inner", 0x1002);
+	RzAnalysisFunction *outer = code_fixture_analyze(&f, "outer", 0x1000);
+	mu_assert_true(inner && outer, "functions");
+	// The instruction before the zeros belongs to the other block, and must not
+	// be subtracted from the one which leads there.
+	RzAnalysisBlock *block = rz_analysis_get_block_at(f.analysis, 0x1000);
+	mu_assert_notnull(block, "first block");
+	mu_assert_eq(block->size, 2, "size of the first block");
+	mu_assert_eq(block->jump, 0x1002, "successor of the first block");
+	assert_block_invariants(f.analysis);
+	rz_core_free(f.core);
+	mu_end;
+}
+
+static RzPVector update_trycatch;
+
+static RzPVector /*<RzBinTrycatch *>*/ *update_get_trycatch(RzBin *bin) {
+	return &update_trycatch;
+}
+
+bool test_analysis_update_successor_without_block(void) {
+	const ut8 code[] = {
+		0xeb, 0x0e, // 0x1000: jmp 0x1010
+		[0x10] = 0xc3, // 0x1010: ret
+		[0x20] = 0x31, 0xc0, 0xc3 // 0x1020: xor eax, eax; ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0), "fixture");
+	rz_config_set_b(f.core->config, "analysis.jmp.indir", true);
+	f.analysis->opt.trycatch = true;
+	RzBinTrycatch trycatch = { .from = 0x1010, .to = 0x1016, .handler = 0x1020 };
+	rz_pvector_init(&update_trycatch, NULL);
+	rz_pvector_push(&update_trycatch, &trycatch);
+	f.analysis->binb.get_trycatch = update_get_trycatch;
+	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "fcn", 0x1000);
+	mu_assert_notnull(fcn, "function");
+	mu_assert_notnull(rz_analysis_get_block_at(f.analysis, 0x1010), "successor");
+	const ut8 patch[] = { 0x04, 0x01, 0x00, 0x00, 0x00, 0x00 }; // add al, 1, and zeros behind it
+	rz_analysis_function_remove_block(fcn, rz_analysis_get_block_at(f.analysis, 0x1020));
+	mu_assert_true(rz_io_write_at(f.core->io, 0x1010, patch, sizeof(patch)), "write");
+	rz_analysis_update_analysis_range(f.analysis, 0x1010, sizeof(patch));
+	// The successor gets no block any more, but its handler does.
+	mu_assert_null(rz_analysis_get_block_at(f.analysis, 0x1010), "no block of the successor");
+	mu_assert_notnull(rz_analysis_get_block_at(f.analysis, 0x1000), "entry");
+	assert_block_invariants(f.analysis);
+	rz_core_free(f.core);
+	rz_pvector_clear(&update_trycatch);
+	mu_end;
+}
+
+bool test_analysis_ops_at_end_of_address_space(void) {
+	const ut8 code[] = { 0 };
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "arm", 64, code, sizeof(code), 0x10, 0), "fixture");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(f.analysis, "last", UT64_MAX - 5, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *block = rz_analysis_create_block(f.analysis, UT64_MAX - 5, 5);
+	mu_assert_true(fcn && block, "function and block");
+	rz_analysis_function_add_block(fcn, block);
+	// The size of the second instruction leads to an address behind the last one,
+	// which must not restart at 0.
+	rz_analysis_function_cost(fcn);
+	rz_analysis_function_check_bp_use(fcn);
+	mu_assert_true(fcn->bp_frame, "no use of the frame pointer");
+	rz_analysis_block_analyze_ops(block);
+	mu_assert_true(block->ninstr <= 2, "instructions");
+	rz_analysis_block_unref(block);
+	assert_block_invariants(f.analysis);
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_function_delete_label_by_own_name(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	RzAnalysisFunction *f = rz_analysis_create_function(analysis, "do_something", 0x1337, 0);
+	mu_assert_notnull(f, "function");
+	mu_assert_true(rz_analysis_function_set_label(f, "beach", 0x1340), "set label");
+	const char *name = rz_analysis_function_get_label_at(f, 0x1340);
+	mu_assert_true(rz_analysis_function_delete_label(f, name), "delete label by the name of the function");
+	mu_assert_null(rz_analysis_function_get_label_at(f, 0x1340), "label is gone");
+	mu_assert_eq(rz_analysis_function_get_label(f, "beach"), UT64_MAX, "address is gone");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+bool test_analysis_noreturn_follows_jumps(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	RzAnalysis *analysis = core->analysis;
+	mu_assert_notnull(rz_io_open_at(core->io, "malloc://0x100", RZ_PERM_RX, 0644, 0x1000, NULL), "map");
+	mu_assert_true(rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL), "x86");
+	// 0x1000 -> 0x1002 -> 0x1004 -> 0x1006 -> 0x1002, 0x1010 -> 0x1012 -> 0x1014
+	mu_assert_true(rz_io_write_at(core->io, 0x1000, (const ut8 *)"\xeb\x00\xeb\x00\xeb\x00\xeb\xfa", 8), "loop");
+	mu_assert_true(rz_io_write_at(core->io, 0x1010, (const ut8 *)"\xeb\x00\xe8\xfd\xff\xff\xff", 7), "chain");
+	mu_assert_true(rz_io_write_at(core->io, 0x1020, (const ut8 *)"\xeb\xee", 2), "jump to the chain");
+	mu_assert_true(rz_io_write_at(core->io, 0x1030, (const ut8 *)"\xeb\xfe", 2), "jump to itself");
+	mu_assert_true(rz_analysis_noreturn_add(analysis, NULL, 0x1014), "no return");
+
+	mu_assert_false(rz_analysis_noreturn_at(analysis, 0x1010), "jumps are not followed by default");
+	rz_analysis_set_recursive_noreturn(analysis, true);
+	mu_assert_true(rz_analysis_noreturn_at(analysis, 0x1010), "two steps");
+	mu_assert_true(rz_analysis_noreturn_at(analysis, 0x1020), "three steps");
+	mu_assert_false(rz_analysis_noreturn_at(analysis, 0x1000), "a loop ends");
+	mu_assert_false(rz_analysis_noreturn_at(analysis, 0x1030), "a jump to itself ends");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
+	mu_run_test(test_analysis_function_delete_label_by_own_name);
+	mu_run_test(test_analysis_noreturn_follows_jumps);
 	mu_run_test(test_rz_analysis_function_relocate);
 	mu_run_test(test_rz_analysis_function_labels);
 	mu_run_test(test_ignore_prefixes);
@@ -883,6 +1452,22 @@ int all_tests() {
 	mu_run_test(test_analysis_function_force_rename);
 	mu_run_test(test_rz_analysis_function_get_ret_var);
 	mu_run_test(test_delta_jmptbl_validates_all_entries);
+	mu_run_test(test_analysis_function_split_large_block);
+	mu_run_test(test_analysis_function_takeover_references);
+	mu_run_test(test_analysis_function_takeover_composite_var);
+	mu_run_test(test_analysis_function_rename_without_name);
+	mu_run_test(test_analysis_jmptbl_entry_size);
+	mu_run_test(test_analysis_jmptbl_command);
+	mu_run_test(test_analysis_jmptbl_count_hint);
+	mu_run_test(test_analysis_op_without_operands);
+	mu_run_test(test_analysis_function_args_are_stable);
+	mu_run_test(test_analysis_function_args_with_missing_register);
+	mu_run_test(test_analysis_update_keeps_vars);
+	mu_run_test(test_analysis_update_function_without_entry);
+	mu_run_test(test_analysis_update_moves_entry);
+	mu_run_test(test_analysis_function_zero_area_after_overlap);
+	mu_run_test(test_analysis_update_successor_without_block);
+	mu_run_test(test_analysis_ops_at_end_of_address_space);
 	return tests_passed != tests_run;
 }
 

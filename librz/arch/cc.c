@@ -8,31 +8,33 @@
 
 #define DB analysis->sdb_cc
 
-#define cc_sdb_unsetf(x, ...) \
-	do { \
-		char key[512]; \
-		rz_strf(key, __VA_ARGS__); \
-		sdb_unset(x, key); \
-	} while (0)
-
-#define cc_sdb_setf(x, y, ...) \
-	do { \
-		char key[512]; \
-		rz_strf(key, __VA_ARGS__); \
-		sdb_set(x, key, y); \
-	} while (0)
+/** Set the property \p field of the calling convention \p name, NULL removes it. */
+static void cc_set_field(RzAnalysis *analysis, const char *name, const char *field, RZ_NULLABLE const char *value) {
+	char *key = rz_str_newf("cc.%s.%s", name, field);
+	if (!key) {
+		RZ_LOG_ERROR("analysis: Cannot allocate key for sdb_set\n");
+		return;
+	}
+	if (value) {
+		sdb_set(DB, key, value);
+	} else {
+		sdb_unset(DB, key);
+	}
+	free(key);
+}
 
 RZ_API void rz_analysis_cc_del(RzAnalysis *analysis, const char *name) {
 	rz_return_if_fail(analysis && name);
 	sdb_unset(DB, name);
-	cc_sdb_unsetf(DB, "cc.%s.ret", name);
-	cc_sdb_unsetf(DB, "cc.%s.maxargs", name);
-	cc_sdb_unsetf(DB, "cc.%s.argn", name);
+	cc_set_field(analysis, name, "ret", NULL);
+	cc_set_field(analysis, name, "maxargs", NULL);
+	cc_set_field(analysis, name, "argn", NULL);
 	for (int i = 0; i < RZ_ANALYSIS_CC_MAXARG; i++) {
-		cc_sdb_unsetf(DB, "cc.%s.arg%d", name, i);
+		char field[32];
+		cc_set_field(analysis, name, rz_strf(field, "arg%d", i), NULL);
 	}
-	cc_sdb_unsetf(DB, "cc.%s.self", name);
-	cc_sdb_unsetf(DB, "cc.%s.error", name);
+	cc_set_field(analysis, name, "self", NULL);
+	cc_set_field(analysis, name, "error", NULL);
 }
 
 /**
@@ -71,7 +73,7 @@ RZ_API bool rz_analysis_cc_set(RzAnalysis *analysis, const char *expr) {
 		return false;
 	}
 	sdb_set(DB, ccname, "cc");
-	cc_sdb_setf(DB, e, "cc.%s.ret", ccname);
+	cc_set_field(analysis, ccname, "ret", e);
 
 	RzList *ccArgs = RZ_STR_ISEMPTY(args) ? NULL : rz_str_split_list(args, ",", 0);
 	RzListIter *iter;
@@ -79,16 +81,16 @@ RZ_API bool rz_analysis_cc_set(RzAnalysis *analysis, const char *expr) {
 	int n = 0;
 	rz_list_foreach (ccArgs, iter, arg) {
 		if (!strcmp(arg, "stack")) {
-			cc_sdb_setf(DB, arg, "cc.%s.argn", ccname);
+			cc_set_field(analysis, ccname, "argn", arg);
 		} else {
-			cc_sdb_setf(DB, arg, "cc.%s.arg%d", ccname, n);
+			char field[32];
+			cc_set_field(analysis, ccname, rz_strf(field, "arg%d", n), arg);
 			n++;
 		}
 	}
 	if (n > rz_analysis_cc_max_arg(analysis, ccname)) {
-		char maxargs[256];
-		rz_strf(maxargs, "%d", n);
-		cc_sdb_setf(DB, maxargs, "cc.%s.maxargs", ccname);
+		char maxargs[32];
+		cc_set_field(analysis, ccname, "maxargs", rz_strf(maxargs, "%d", n));
 	}
 	rz_list_free(ccArgs);
 	free(e);

@@ -346,10 +346,48 @@ bool test_rz_analysis_addr_hints() {
 RANGED_TEST(arch, "6502", NULL, mu_assert_nullable_streq)
 RANGED_TEST(bits, 16, 0, mu_assert_eq)
 
+bool test_rz_analysis_hint_del_range() {
+	RzAnalysis *a = rz_analysis_new(NULL);
+
+	// there is no arch hint which the deletion could find
+	rz_analysis_hint_set_bits(a, 0x100, 16);
+	rz_analysis_hint_set_bits(a, 0x10f, 32);
+	rz_analysis_hint_set_bits(a, 0x110, 64);
+	rz_analysis_hint_del(a, 0x100, 0x10);
+	mu_assert_eq(rz_analysis_hint_bits_at(a, 0x10f, NULL), 0, "bits hints deleted");
+	mu_assert_eq(rz_analysis_hint_bits_at(a, 0x110, NULL), 64, "bits hint after the range kept");
+	rz_analysis_hint_clear(a);
+
+	// the range ends after the address space
+	rz_analysis_hint_set_size(a, UT64_MAX, 4);
+	rz_analysis_hint_set_arch(a, UT64_MAX - 2, "arm");
+	rz_analysis_hint_set_bits(a, UT64_MAX, 16);
+	rz_analysis_hint_set_size(a, 0, 8);
+	rz_analysis_hint_del(a, UT64_MAX - 3, 0x10);
+	mu_assert_null(rz_analysis_addr_hints_at(a, UT64_MAX), "address hints deleted");
+	mu_assert_null(rz_analysis_hint_arch_at(a, UT64_MAX, NULL), "arch hint deleted");
+	mu_assert_eq(rz_analysis_hint_bits_at(a, UT64_MAX, NULL), 0, "bits hint deleted");
+	mu_assert_notnull(rz_analysis_addr_hints_at(a, 0), "address hint before the range kept");
+
+	rz_analysis_free(a);
+	mu_end;
+}
+
+bool test_rz_analysis_hint_set_borrowed() {
+	RzAnalysis *a = rz_analysis_new(NULL);
+	rz_analysis_hint_set_arch(a, 0x100, "some architecture");
+	rz_analysis_hint_set_arch(a, 0x100, rz_analysis_hint_arch_at(a, 0x100, NULL));
+	mu_assert_streq(rz_analysis_hint_arch_at(a, 0x100, NULL), "some architecture", "own arch set again");
+	rz_analysis_free(a);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_analysis_addr_hints);
 	mu_run_test(test_rz_analysis_hints_arch);
 	mu_run_test(test_rz_analysis_hints_bits);
+	mu_run_test(test_rz_analysis_hint_del_range);
+	mu_run_test(test_rz_analysis_hint_set_borrowed);
 	return tests_passed != tests_run;
 }
 

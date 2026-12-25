@@ -45,6 +45,8 @@ pyc_opcodes *opcode_312(void) {
 	def_op(.op_obj = ret->opcodes, .op_name = "LOAD_SUPER_ATTR", .op_code = 141, .pop = 3, .push = 0);
 	def_op(.op_obj = ret->opcodes, .op_name = "RETURN_CONST", .op_code = 121, .pop = 0, .push = 0);
 
+	add_arg_fmt(ret, "COMPARE_OP", format_COMPARE_OP_312);
+
 	ret->version_sig = (opcode_func)opcode_312;
 
 	return ret;

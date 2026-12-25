@@ -118,12 +118,10 @@ static bool meta_set(RzAnalysis *a, RzAnalysisMetaType type, int subtype, ut64 f
 	item->subtype = subtype;
 	item->space = space;
 	item->size = to - from + 1;
+	// str may be the borrowed string of this item
+	char *copy = is_string_with_zeroes(type, subtype) ? rz_str_ndup(str, item->size) : rz_str_dup(str);
 	free(item->str);
-	if (is_string_with_zeroes(type, subtype)) {
-		item->str = rz_str_ndup(str, item->size);
-	} else {
-		item->str = rz_str_dup(str);
-	}
+	item->str = copy;
 	if (str && !item->str) {
 		if (!node) { // If we just created this
 			free(item);
@@ -303,19 +301,28 @@ RZ_API void rz_meta_space_unset_for(RzAnalysis *a, const RzSpace *space) {
 	del(a, RZ_META_TYPE_ANY, space, 0, UT64_MAX);
 }
 
+/**
+ * \brief Get the number of bytes which are covered by at least one item of \p type
+ */
 RZ_API ut64 rz_meta_get_size(RzAnalysis *a, RzAnalysisMetaType type) {
 	ut64 sum = 0;
 	RzIntervalTreeIter it;
 	RzAnalysisMetaItem *item;
-	RzIntervalNode *prev = NULL;
+	ut64 uncounted = 0; // everything before is counted already, the nodes are ordered by start
 	rz_interval_tree_foreach (&a->meta, it, item) {
 		RzIntervalNode *node = rz_interval_tree_iter_get(&it);
 		if (type != RZ_META_TYPE_ANY && item->type != type) {
 			continue;
 		}
-		ut64 start = RZ_MAX(prev ? prev->end : 0, node->start);
+		if (node->end < uncounted) {
+			continue;
+		}
+		ut64 start = RZ_MAX(uncounted, node->start);
 		sum += node->end - start + 1;
-		prev = node;
+		if (node->end == UT64_MAX) {
+			break;
+		}
+		uncounted = node->end + 1;
 	}
 	return sum;
 }

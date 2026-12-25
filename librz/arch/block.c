@@ -196,9 +196,17 @@ RZ_API void rz_analysis_block_set_size(RzAnalysisBlock *block, ut64 size) {
 	// Update the block's function's cached ranges
 	RzAnalysisFunction *fcn;
 	RzListIter *iter;
+	const ut64 old_end = block->addr + block->size;
+	const ut64 new_end = block->addr + size;
 	rz_list_foreach (block->fcns, iter, fcn) {
-		if (fcn->meta._min != UT64_MAX && fcn->meta._max == block->addr + block->size) {
-			fcn->meta._max = block->addr + size;
+		if (fcn->meta._min == UT64_MAX) {
+			continue;
+		}
+		if (new_end > fcn->meta._max) {
+			fcn->meta._max = new_end;
+		} else if (old_end == fcn->meta._max) {
+			// another block may be the maximum afterwards, not trivial to recalculate.
+			fcn->meta._min = UT64_MAX;
 		}
 	}
 
@@ -231,7 +239,7 @@ RZ_API bool rz_analysis_block_relocate(RzAnalysisBlock *block, ut64 addr, ut64 s
 				fcn->meta._min = UT64_MAX;
 				continue;
 			}
-			if (block->addr < fcn->meta._min) {
+			if (addr < fcn->meta._min) {
 				// less than the minimum, we know that we are the minimum afterwards.
 				fcn->meta._min = addr;
 			} else if (block->addr == fcn->meta._min && addr != block->addr) {
@@ -250,8 +258,8 @@ RZ_API bool rz_analysis_block_relocate(RzAnalysisBlock *block, ut64 addr, ut64 s
 }
 
 RZ_API RzAnalysisBlock *rz_analysis_block_split(RzAnalysisBlock *bbi, ut64 addr) {
+	rz_return_val_if_fail(bbi && addr >= bbi->addr && addr < bbi->addr + bbi->size && addr != UT64_MAX, NULL);
 	RzAnalysis *analysis = bbi->analysis;
-	rz_return_val_if_fail(bbi && addr >= bbi->addr && addr < bbi->addr + bbi->size && addr != UT64_MAX, 0);
 	if (addr == bbi->addr) {
 		rz_analysis_block_ref(bbi); // ref to be consistent with splitted return refcount
 		return bbi;
@@ -319,7 +327,7 @@ RZ_API RzAnalysisBlock *rz_analysis_block_split(RzAnalysisBlock *bbi, ut64 addr)
 }
 
 RZ_API bool rz_analysis_block_merge(RzAnalysisBlock *a, RzAnalysisBlock *b) {
-	if (!rz_analysis_block_is_contiguous(a, b)) {
+	if (a == b || !rz_analysis_block_is_contiguous(a, b)) {
 		return false;
 	}
 
@@ -365,6 +373,8 @@ RZ_API bool rz_analysis_block_merge(RzAnalysisBlock *a, RzAnalysisBlock *b) {
 
 	// kill b completely
 	rz_rbtree_aug_delete(&a->analysis->bb_tree, &b->addr, __bb_addr_cmp, NULL, __block_free_rb, NULL, __max_end);
+	// a is only updated by the deletion if it is an ancestor of b
+	rz_rbtree_aug_update_sum(a->analysis->bb_tree, &a->addr, &a->_rb, __bb_addr_cmp, NULL, __max_end);
 
 	// invalidate ranges of a's functions
 	rz_list_foreach (a->fcns, iter, fcn) {
@@ -496,6 +506,15 @@ typedef struct {
 	RzListIter /*<RzAnalysisCaseOp *>*/ *switch_it;
 } RecurseDepthFirstCtx;
 
+/**
+ * \brief Visit \p block and its recursive successors in depth-first order.
+ *
+ * A successor without a block ends its predecessor: the successors after it are not visited from there.
+ *
+ * \param cb Called for each block before its successors. Returns false to stop.
+ * \param on_exit Called for each block after its successors, its result is ignored. Not called after a stop.
+ * \return false if \p cb stopped the recursion.
+ */
 RZ_API bool rz_analysis_block_recurse_depth_first(RzAnalysisBlock *block, RzAnalysisBlockCb cb, RZ_NULLABLE RzAnalysisBlockCb on_exit, void *user) {
 	rz_return_val_if_fail(block && cb, true);
 	RzVector path;
@@ -546,7 +565,7 @@ RZ_API bool rz_analysis_block_recurse_depth_first(RzAnalysisBlock *block, RzAnal
 			RecurseDepthFirstCtx ctx = { cur_bb, NULL };
 			rz_vector_push(&path, &ctx);
 			ht_up_insert(visited, cur_bb->addr, NULL);
-			bool breaked = !cb(cur_bb, user);
+			breaked = !cb(cur_bb, user);
 			if (breaked) {
 				break;
 			}
@@ -839,8 +858,9 @@ RZ_API RzAnalysisBlock *rz_analysis_block_chop_noreturn(RzAnalysisBlock *block, 
 	rz_pvector_foreach (merge_blocks, vit) {
 		block = (RzAnalysisBlock *)*vit;
 		if (block->addr == block_addr) {
-			// block is still there
-			ret = block;
+			// Block is still there, unless it was removed from all functions and
+			// only merge_blocks refers to it.
+			ret = block->ref > 1 ? block : NULL;
 			break;
 		}
 	}
@@ -1080,7 +1100,7 @@ RZ_API int rz_analysis_block_get_op_index_in(RzAnalysisBlock *bb, ut64 addr) {
 	if (!rz_analysis_block_contains(bb, addr)) {
 		return -1;
 	}
-	ut16 delta_off = addr - bb->addr;
+	const ut64 delta_off = addr - bb->addr;
 	for (int i = 0; i < bb->ninstr; i++) {
 		ut16 delta = rz_analysis_block_get_op_offset(bb, i);
 		if (delta > delta_off) {
@@ -1235,7 +1255,7 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 	// Try to start at the known sp_entry, or fallback to 0 to at least get relative deltas right
 	RzStackAddr init_sp = block->sp_entry != RZ_STACK_ADDR_INVALID ? block->sp_entry : 0;
 	RzStackAddr sp = init_sp;
-	ut64 addr = block->addr;
+	ut64 offset = 0;
 	size_t i = 0;
 
 	RzAnalysisOp op = { 0 };
@@ -1243,10 +1263,11 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 	const RzAnalysisOpMask op_mask = analysis_is_x86_32_or_64(a)
 		? RZ_ANALYSIS_OP_MASK_VAL
 		: RZ_ANALYSIS_OP_MASK_BASIC;
-	while (addr < block->addr + block->size) {
+	// Offsets which do not fit can not be stored, UT16_MAX is the unknown one.
+	while (offset < block->size && offset < UT16_MAX) {
 		rz_analysis_op_init(&op);
-		if (rz_analysis_op(block->analysis, &op, addr,
-			    buf + (addr - block->addr), block->addr + block->size - addr, op_mask) <= 0) {
+		if (rz_analysis_op(block->analysis, &op, block->addr + offset,
+			    buf + offset, block->size - offset, op_mask) <= 0) {
 			rz_analysis_op_fini(&op);
 			break;
 		}
@@ -1254,15 +1275,10 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block) {
 		sp = rz_analysis_op_apply_sp_effect_tracked(a, &op, sp, &sp_track);
 		rz_analysis_block_set_op_sp_delta(block, i, sp - init_sp);
 		if (i > 0) {
-			ut64 off = addr - block->addr;
-			if (off >= UT16_MAX) {
-				rz_analysis_op_fini(&op);
-				break;
-			}
-			rz_analysis_block_set_op_offset(block, i, (ut16)off);
+			rz_analysis_block_set_op_offset(block, i, (ut16)offset);
 		}
 		i++;
-		addr += op.size > 0 ? op.size : 1;
+		offset += op.size > 0 ? op.size : 1;
 		rz_analysis_op_fini(&op);
 	}
 	free(buf);
