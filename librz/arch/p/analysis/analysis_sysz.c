@@ -65,96 +65,157 @@ static RzStructuredData *sysz_opex(csh handle, cs_insn *insn) {
 	return root;
 }
 
+/// The operand with the target of a branch, which is always the last one, or NULL
+static const cs_sysz_op *sysz_target_op(const cs_insn *insn) {
+	const cs_sysz *x = insn->detail ? &insn->detail->sysz : NULL;
+	return x && x->op_count ? &x->operands[x->op_count - 1] : NULL;
+}
+
+/// Set the type and the target of a relative branch.
+static void sysz_set_branch(RzAnalysisOp *op, const cs_insn *insn, ut32 type) {
+	const cs_sysz_op *target = sysz_target_op(insn);
+	op->type = type;
+	if (target && target->type == SYSZ_OP_IMM) {
+		op->jump = target->imm;
+	}
+	if (type != RZ_ANALYSIS_OP_TYPE_JMP) {
+		op->fail = insn->address + insn->size;
+	}
+}
+
+/**
+ * \brief Set the type of a branch whose first operand is a mask of the values
+ * of the condition code for which it is taken.
+ */
+static void sysz_set_masked_branch(RzAnalysisOp *op, const cs_insn *insn) {
+	st64 mask = insn->detail && insn->detail->sysz.op_count > 1 ? INSOP(0).imm : 0;
+	if (!mask) {
+		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+	} else {
+		sysz_set_branch(op, insn, mask == 15 ? RZ_ANALYSIS_OP_TYPE_JMP : RZ_ANALYSIS_OP_TYPE_CJMP);
+	}
+}
+
+/**
+ * \brief Set the type of a branch to the address in a register.
+ *
+ * Register 0 stands for no branch. Capstone reports it as an immediate.
+ */
+static void sysz_set_register_branch(RzAnalysisOp *op, const cs_insn *insn, ut32 type, ut32 type_without_branch) {
+	const cs_sysz_op *target = sysz_target_op(insn);
+	if (!target || target->type != SYSZ_OP_REG) {
+		op->type = type_without_branch;
+		return;
+	}
+	op->type = type;
+	if (type != RZ_ANALYSIS_OP_TYPE_RJMP) {
+		op->fail = insn->address + insn->size;
+	}
+}
+
+// Capstone 6 renamed the long jumps, and its compatibility header lacks the old names.
+#if CS_NEXT_VERSION < 6
+#define SYSZ_LONG_JUMP(condition) SYSZ_INS_JG##condition
+#else
+#define SYSZ_LONG_JUMP(condition) SYSTEMZ_INS_J_G_L_##condition
+#define SYSZ_INS_JG               SYSTEMZ_INS_J_G_LU_
+#endif
+
+static void sysz_set_type(RzAnalysisOp *op, const cs_insn *insn) {
+	switch (insn->id) {
+	case SYSZ_INS_BRASL:
+	case SYSZ_INS_BRAS:
+		sysz_set_branch(op, insn, RZ_ANALYSIS_OP_TYPE_CALL);
+		break;
+	case SYSZ_INS_BASR:
+		// without a branch, it loads the address of the next instruction
+		sysz_set_register_branch(op, insn, RZ_ANALYSIS_OP_TYPE_RCALL, RZ_ANALYSIS_OP_TYPE_LEA);
+		break;
+	case SYSZ_INS_BR:
+		sysz_set_register_branch(op, insn, RZ_ANALYSIS_OP_TYPE_RJMP, RZ_ANALYSIS_OP_TYPE_NOP);
+		break;
+	case SYSZ_INS_BER:
+	case SYSZ_INS_BHR:
+	case SYSZ_INS_BHER:
+	case SYSZ_INS_BLR:
+	case SYSZ_INS_BLER:
+	case SYSZ_INS_BLHR:
+	case SYSZ_INS_BNER:
+	case SYSZ_INS_BNHR:
+	case SYSZ_INS_BNHER:
+	case SYSZ_INS_BNLR:
+	case SYSZ_INS_BNLER:
+	case SYSZ_INS_BNLHR:
+	case SYSZ_INS_BNOR:
+	case SYSZ_INS_BOR:
+		sysz_set_register_branch(op, insn, RZ_ANALYSIS_OP_TYPE_UCJMP, RZ_ANALYSIS_OP_TYPE_NOP);
+		break;
+	case SYSZ_INS_BRC:
+	case SYSZ_INS_BRCL:
+		sysz_set_masked_branch(op, insn);
+		break;
+	case SYSZ_INS_BRCT:
+	case SYSZ_INS_BRCTG:
+	case SYSZ_INS_JNE:
+	case SYSZ_INS_JNHE:
+	case SYSZ_INS_JNH:
+	case SYSZ_INS_JNL:
+	case SYSZ_INS_JE:
+	case SYSZ_INS_JHE:
+	case SYSZ_INS_JH:
+	case SYSZ_INS_JLE:
+	case SYSZ_INS_JLH:
+	case SYSZ_INS_JL:
+	case SYSZ_INS_JNLE:
+	case SYSZ_INS_JNLH:
+	case SYSZ_INS_JNO:
+	case SYSZ_INS_JO:
+	case SYSZ_LONG_JUMP(E):
+	case SYSZ_LONG_JUMP(HE):
+	case SYSZ_LONG_JUMP(H):
+	case SYSZ_LONG_JUMP(LE):
+	case SYSZ_LONG_JUMP(LH):
+	case SYSZ_LONG_JUMP(L):
+	case SYSZ_LONG_JUMP(NE):
+	case SYSZ_LONG_JUMP(NHE):
+	case SYSZ_LONG_JUMP(NH):
+	case SYSZ_LONG_JUMP(NLE):
+	case SYSZ_LONG_JUMP(NLH):
+	case SYSZ_LONG_JUMP(NL):
+	case SYSZ_LONG_JUMP(NO):
+	case SYSZ_LONG_JUMP(O):
+		sysz_set_branch(op, insn, RZ_ANALYSIS_OP_TYPE_CJMP);
+		break;
+	case SYSZ_INS_J:
+	case SYSZ_INS_JG:
+		sysz_set_branch(op, insn, RZ_ANALYSIS_OP_TYPE_JMP);
+		break;
+	default:
+		break;
+	}
+}
+
+#undef SYSZ_LONG_JUMP
+
 static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	csh handle;
-	cs_insn *insn;
-	int mode = CS_MODE_BIG_ENDIAN;
-	int ret = cs_open(CS_ARCH_SYSZ, mode, &handle);
-	if (ret == CS_ERR_OK) {
-		cs_option(handle, CS_OPT_DETAIL, CS_OPT_ON);
-		// capstone-next
-		int n = cs_disasm(handle, (const ut8 *)buf, len, addr, 1, &insn);
-		if (n < 1) {
-			op->type = RZ_ANALYSIS_OP_TYPE_ILL;
-		} else {
-			if (mask & RZ_ANALYSIS_OP_MASK_OPEX) {
-				op->opex = sysz_opex(handle, insn);
-			}
-			op->size = insn->size;
-			switch (insn->id) {
-			case SYSZ_INS_BRCL:
-			case SYSZ_INS_BRASL:
-				op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-				break;
-			case SYSZ_INS_BR:
-				op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-				break;
-			case SYSZ_INS_BRC:
-			case SYSZ_INS_BER:
-			case SYSZ_INS_BHR:
-			case SYSZ_INS_BHER:
-			case SYSZ_INS_BLR:
-			case SYSZ_INS_BLER:
-			case SYSZ_INS_BLHR:
-			case SYSZ_INS_BNER:
-			case SYSZ_INS_BNHR:
-			case SYSZ_INS_BNHER:
-			case SYSZ_INS_BNLR:
-			case SYSZ_INS_BNLER:
-			case SYSZ_INS_BNLHR:
-			case SYSZ_INS_BNOR:
-			case SYSZ_INS_BOR:
-			case SYSZ_INS_BASR:
-			case SYSZ_INS_BRAS:
-			case SYSZ_INS_BRCT:
-			case SYSZ_INS_BRCTG:
-				op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-				break;
-#if CS_NEXT_VERSION < 6
-			case SYSZ_INS_JGE:
-			case SYSZ_INS_JGHE:
-			case SYSZ_INS_JGH:
-			case SYSZ_INS_JGLE:
-			case SYSZ_INS_JGLH:
-			case SYSZ_INS_JGL:
-			case SYSZ_INS_JGNE:
-			case SYSZ_INS_JGNHE:
-			case SYSZ_INS_JGNH:
-			case SYSZ_INS_JGNLE:
-			case SYSZ_INS_JGNLH:
-			case SYSZ_INS_JGNL:
-			case SYSZ_INS_JGNO:
-			case SYSZ_INS_JGO:
-			case SYSZ_INS_JG:
-#endif
-			case SYSZ_INS_JNE:
-			case SYSZ_INS_JNHE:
-			case SYSZ_INS_JNH:
-			case SYSZ_INS_JNL:
-			case SYSZ_INS_JE:
-			case SYSZ_INS_JHE:
-			case SYSZ_INS_JH:
-			case SYSZ_INS_JLE:
-			case SYSZ_INS_JLH:
-			case SYSZ_INS_JL:
-			case SYSZ_INS_JNLE:
-			case SYSZ_INS_JNLH:
-			case SYSZ_INS_JNO:
-			case SYSZ_INS_JO:
-				op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-				op->jump = INSOP(0).imm;
-				op->fail = addr + op->size;
-				break;
-			case SYSZ_INS_J:
-				op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-				op->jump = INSOP(0).imm;
-				op->fail = UT64_MAX;
-				break;
-			}
-		}
-		cs_free(insn, n);
-		cs_close(&handle);
+	if (cs_open(CS_ARCH_SYSZ, CS_MODE_BIG_ENDIAN, &handle) != CS_ERR_OK) {
+		return op->size;
 	}
+	cs_option(handle, CS_OPT_DETAIL, CS_OPT_ON);
+	cs_insn *insn = NULL;
+	size_t n = cs_disasm(handle, buf, len, addr, 1, &insn);
+	if (n < 1) {
+		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
+	} else {
+		if (mask & RZ_ANALYSIS_OP_MASK_OPEX) {
+			op->opex = sysz_opex(handle, insn);
+		}
+		op->size = insn->size;
+		sysz_set_type(op, insn);
+	}
+	cs_free(insn, n);
+	cs_close(&handle);
 	return op->size;
 }
 
@@ -202,40 +263,46 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"gpr	orig_r2	.64	208	0\n";
 		return rz_str_dup(p);
 	}
+	// linux/arch/s390/kernel/compat_linux.h: s390_compat_regs { psw_compat_t psw; u32 gprs[16]; u32 acrs[16]; u32 orig_gpr2; }
 	const char *p =
-		"=PC	r15\n"
-		"=LR	r14\n"
-		"=SP	r13\n"
-		"=BP	r12\n"
-		"=A0	r0\n"
-		"=A1	r1\n"
-		"=A2	r2\n"
-		"=A3	r3\n"
-		"=SN	r0\n"
-		"gpr	sb	.32	36	0\n" // r9
-		"gpr	sl	.32	40	0\n" // rl0
-		"gpr	fp	.32	44	0\n" // r11
-		"gpr	ip	.32	48	0\n" // r12
-		"gpr	sp	.32	52	0\n" // r13
-		"gpr	lr	.32	56	0\n" // r14
-		"gpr	pc	.32	60	0\n" // r15
-
-		"gpr	r0	.32	0	0\n"
-		"gpr	r1	.32	4	0\n"
-		"gpr	r2	.32	8	0\n"
-		"gpr	r3	.32	12	0\n"
-		"gpr	r4	.32	16	0\n"
-		"gpr	r5	.32	20	0\n"
-		"gpr	r6	.32	24	0\n"
-		"gpr	r7	.32	28	0\n"
-		"gpr	r8	.32	32	0\n"
-		"gpr	r9	.32	36	0\n"
-		"gpr	r10	.32	40	0\n"
-		"gpr	r11	.32	44	0\n"
-		"gpr	r12	.32	48	0\n"
-		"gpr	r13	.32	52	0\n"
-		"gpr	r14	.32	56	0\n"
-		"gpr	r15	.32	60	0\n";
+		"=PC	pswa\n"
+		"=SP	r15\n"
+		"=A0	r2\n"
+		"gpr	pswm	.32	0	0\n" // psw.mask
+		"gpr	pswa	.32	4	0\n" // psw.addr = PC
+		"gpr	r0	.32	8	0\n"
+		"gpr	r1	.32	12	0\n"
+		"gpr	r2	.32	16	0\n"
+		"gpr	r3	.32	20	0\n"
+		"gpr	r4	.32	24	0\n"
+		"gpr	r5	.32	28	0\n"
+		"gpr	r6	.32	32	0\n"
+		"gpr	r7	.32	36	0\n"
+		"gpr	r8	.32	40	0\n"
+		"gpr	r9	.32	44	0\n"
+		"gpr	r10	.32	48	0\n"
+		"gpr	r11	.32	52	0\n"
+		"gpr	r12	.32	56	0\n"
+		"gpr	r13	.32	60	0\n"
+		"gpr	r14	.32	64	0\n"
+		"gpr	r15	.32	68	0\n"
+		"gpr	acr0	.32	72	0\n"
+		"gpr	acr1	.32	76	0\n"
+		"gpr	acr2	.32	80	0\n"
+		"gpr	acr3	.32	84	0\n"
+		"gpr	acr4	.32	88	0\n"
+		"gpr	acr5	.32	92	0\n"
+		"gpr	acr6	.32	96	0\n"
+		"gpr	acr7	.32	100	0\n"
+		"gpr	acr8	.32	104	0\n"
+		"gpr	acr9	.32	108	0\n"
+		"gpr	acr10	.32	112	0\n"
+		"gpr	acr11	.32	116	0\n"
+		"gpr	acr12	.32	120	0\n"
+		"gpr	acr13	.32	124	0\n"
+		"gpr	acr14	.32	128	0\n"
+		"gpr	acr15	.32	132	0\n"
+		"gpr	orig_r2	.32	136	0\n";
 	return rz_str_dup(p);
 }
 
@@ -244,7 +311,7 @@ static int archinfo(RzAnalysis *a, RzAnalysisInfoType query) {
 	case RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE:
 		return 2;
 	case RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE:
-		return 4;
+		return 6;
 	case RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN:
 		/* fall-thru */
 	case RZ_ANALYSIS_ARCHINFO_DATA_ALIGN:
