@@ -736,6 +736,7 @@ static RzType *union_parse(PdbContext *ctx, RzPdbTpiType *type) {
  * \return RzTypeEnumCase* parsed enum case, NULL if fail
  */
 static RzTypeEnumCase *enumerate_parse(RzPdbTpiType *type) {
+	rz_return_val_if_fail(type && type->kind == TpiKind_ENUMERATE, NULL);
 
 	// sometimes, the type doesn't have get_val for some reason
 	ut64 value = rz_bin_pdb_get_type_val(type);
