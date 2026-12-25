@@ -624,17 +624,20 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"=SP    sp\n"
 		"=A0    a0\n"
 		"=A1    a1\n"
-		"gpr	pc	.16	48	0\n"
-		"gpr	sp	.16	48	0\n"
-		"gpr	a0	.16	48	0\n"
-		"gpr	a1	.16	48	0\n";
+		"gpr	pc	.16	0	0\n"
+		"gpr	sp	.16	2	0\n"
+		"gpr	a0	.16	4	0\n"
+		"gpr	a1	.16	6	0\n";
 	return rz_str_dup(p);
 }
 
 static bool m680x_analysis_fini(void *user) {
 	M680XContext *ctx = (M680XContext *)user;
 	if (ctx) {
-		RZ_FREE(ctx);
+		if (ctx->handle) {
+			cs_close(&ctx->handle);
+		}
+		free(ctx);
 	}
 	return true;
 }
