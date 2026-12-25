@@ -314,6 +314,10 @@ static bool test_pyc_instructions_16_bits(void) {
 		int size;
 		ut32 type;
 	} old[] = {
+		{ "1.0.1", 84, "LOAD_GLOBALS", 1, UNK },
+		{ "1.0.1", 85, "EXEC_STMT", 1, UNK },
+		{ "1.4", 109, "ACCESS_MODE", 3, UNK }, // there is no name with the index 3
+		{ "1.5a1", 109, "<109>", 3, ILL },
 		{ "1.5a1", 114, "FOR_LOOP              3", 3, CJMP },
 		{ "2.7a2+", 18, "<18>", 1, ILL },
 		{ "2.7a2+", 103, "BUILD_LIST            3", 3, RZ_ANALYSIS_OP_TYPE_NEW },
