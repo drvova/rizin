@@ -26,7 +26,7 @@ static const RzPseudoGrammar mips_lexicon[] = {
 	RZ_PSEUDO_DEFINE_GRAMMAR("andi", "1 = 2 & 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("b", "goto 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("bal", "call 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("begzal", "if (1 >= 0) call 2"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("bgezal", "if (1 >= 0) call 2"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("beq", "if (1 == 2) goto 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("beqz", "if (!1) goto 2"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("bgez", "if (1 >= 0) goto 2"),
@@ -56,7 +56,7 @@ static const RzPseudoGrammar mips_lexicon[] = {
 	RZ_PSEUDO_DEFINE_GRAMMAR("multu", "unsigned (hi,lo) = 1 * 2"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("mul", "1 = 2 * 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("mulu", "1 = 2 * 3"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("negu", "1 = ~2"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("negu", "1 = -2"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("nop", ""),
 	RZ_PSEUDO_DEFINE_GRAMMAR("nor", "1 = ~(2 | 3)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("or", "1 = 2 | 3"),
@@ -65,12 +65,12 @@ static const RzPseudoGrammar mips_lexicon[] = {
 	RZ_PSEUDO_DEFINE_GRAMMAR("sh", "halfword [3 + 2] = 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("sll", "1 = 2 << 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("sllv", "1 = 2 << 3"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("slr", "1 = 2 >> 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("slt", "1 = (2 < 3)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("slti", "1 = (2 < 3)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("sltiu", "1 = (unsigned) (2 < 3)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("sltu", "1 = (unsigned) (2 < 3)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("sra", "1 = (signed) 2 >> 3"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("srav", "1 = (signed) 2 >> 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("srl", "1 = 2 >> 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("srlv", "1 = 2 >> 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("subu", "1 = 2 - 3"),
@@ -109,7 +109,7 @@ RzList /*<char *>*/ *mips_tokenize(const char *assembly, size_t length) {
 			p++;
 		} else if (buf[p] == '(') {
 			buf[p] = ' ';
-			if (!IS_HEXCHAR(buf[p - 1])) {
+			if (p < 1 || !IS_HEXCHAR(buf[p - 1])) {
 				p++;
 				insert_zero = true;
 			}

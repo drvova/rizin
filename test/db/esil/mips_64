@@ -1,0 +1,65 @@
+NAME=ldl and ldr big endian
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips64r2
+e asm.bits=64
+e cfg.bigendian=true
+aei
+aeim
+ar v0=0x100
+ar a0=0x1122334455667788
+wx 684400016c440008
+wx 000102030405060708090a0b0c0d0e0f @ 0x100
+aeip
+2aes
+ar a0
+EOF
+EXPECT=<<EOF
+a0 = 0x0102030405060708
+EOF
+RUN
+
+NAME=addu sign extends the word
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips64r2
+e asm.bits=64
+e cfg.bigendian=true
+aei
+aeim
+ar a0=0x7fffffff
+ar a1=1
+wx 00851021
+aeip
+aes
+ar v0
+EOF
+EXPECT=<<EOF
+v0 = 0xffffffff80000000
+EOF
+RUN
+
+NAME=lui and lw sign extend the word
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips64r2
+e asm.bits=64
+e cfg.bigendian=true
+aei
+aeim
+ar v0=0x100
+wx 3c0480018c450000
+wx 80000004 @ 0x100
+aeip
+2aes
+ar a0
+ar a1
+EOF
+EXPECT=<<EOF
+a0 = 0xffffffff80010000
+a1 = 0xffffffff80000004
+EOF
+RUN

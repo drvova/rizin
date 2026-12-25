@@ -25,9 +25,12 @@ nth      vaddr bind   type   lib name
 0x000109c8 0x000009c8 R_MIPS_REL32 BASE 0x000006e4
 0x00010a4c 0x00000a4c R_MIPS_REL32 BASE 0x00010a4c
 0x00000834 sym.varfunc(gp)
+0x00000838 sym.varfunc
 0x0000083c sym.varfunc
+0x00000848 sym.varfunc
 0x00000850 str.res:__d str.res:__d
 0x00000854 sym._MIPS_STUBS(gp)
+0x00000858 sym.imp.printf
 0x0000085c sym.imp.printf
 0x00000940 [14] -r-x section size 48 named .MIPS.stubs
 EOF
@@ -60,9 +63,12 @@ nth      vaddr bind   type   lib name
 0x00010988 0x00000988 R_MIPS_REL32 BASE 0x000006e4
 0x00010a0c 0x00000a0c R_MIPS_REL32 BASE 0x00010a0c
 0x00000804 sym.varfunc(gp)
+0x00000808 sym.varfunc
 0x0000080c sym.varfunc
+0x00000818 sym.varfunc
 0x00000820 str.res:__d str.res:__d
 0x00000824 sym._MIPS_STUBS(gp)
+0x00000828 sym.imp.printf
 0x0000082c sym.imp.printf
 0x00000900 [14] -r-x section size 48 named .MIPS.stubs
 EOF
