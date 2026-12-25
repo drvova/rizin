@@ -148,16 +148,20 @@ static void loongarch_fillval(RzAsmLoongArchContext *ctx, RzAnalysis *a, RzAnaly
 		cs_loongarch_op *loongarchop = &al->operands[i];
 		RzAnalysisValue *av = rz_analysis_value_new();
 		fill_from_loongarch_op(a->reg, ctx->h, av, loongarchop);
-		if (loongarchop->access & CS_AC_READ) {
+		bool is_read = loongarchop->access & CS_AC_READ;
+		bool is_written = loongarchop->access & CS_AC_WRITE;
+		if (is_read) {
 			av->access |= RZ_ANALYSIS_ACC_R;
 			op->src[srci++] = av;
 		}
-		if (loongarchop->access & CS_AC_WRITE) {
+		if (is_written) {
 			av->access |= RZ_ANALYSIS_ACC_W;
-			if (loongarchop->access & CS_AC_READ) {
-				av = rz_mem_dup(av, sizeof(RzAnalysisValue));
-			}
-			op->dst = av;
+		}
+		// The atomic instructions write a register and the memory, dst is the register.
+		if (is_written && !op->dst) {
+			op->dst = is_read ? rz_mem_dup(av, sizeof(RzAnalysisValue)) : av;
+		} else if (!is_read) {
+			rz_analysis_value_free(av);
 		}
 	}
 }
@@ -215,7 +219,6 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 	case LOONGARCH_INS_CALL36:
 		op->type = RZ_ANALYSIS_OP_TYPE_RCALL;
 		op->fail = op->addr + op->size;
-		op->delay = 1;
 		break;
 	case LOONGARCH_INS_LA_ABS:
 	case LOONGARCH_INS_LA_GOT:
@@ -233,7 +236,6 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 	case LOONGARCH_INS_TAIL36:
 		op->type = RZ_ANALYSIS_OP_TYPE_RCALL;
 		op->fail = op->addr + op->size;
-		op->delay = 1;
 		break;
 	case LOONGARCH_INS_VREPLI_B:
 	case LOONGARCH_INS_VREPLI_D:
@@ -351,7 +353,6 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 	case LOONGARCH_INS_BITREV_W:
 		break;
 	case LOONGARCH_INS_B:
-		op->delay = 1;
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 		op->jump = loongarch_op_as_imm(ctx, 0);
 		break;
@@ -359,7 +360,6 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		op->jump = loongarch_op_as_imm(ctx, 0);
 		op->fail = op->addr + op->size;
-		op->delay = 1;
 		break;
 	case LOONGARCH_INS_BGE:
 	case LOONGARCH_INS_BGEU:
@@ -370,7 +370,6 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->jump = loongarch_op_as_imm(ctx, 2);
 		op->fail = op->addr + op->size;
-		op->delay = 1;
 		break;
 	case LOONGARCH_INS_BCEQZ:
 	case LOONGARCH_INS_BCNEZ:
@@ -379,7 +378,6 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->jump = loongarch_op_as_imm(ctx, 1);
 		op->fail = op->addr + op->size;
-		op->delay = 1;
 		break;
 	case LOONGARCH_INS_BREAK:
 	case LOONGARCH_INS_BSTRINS_D:
@@ -580,14 +578,18 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 		break;
 	case LOONGARCH_INS_JIRL:
 		if (loongarch_op_count(ctx->insn) < 1) {
+			// ret
 			op->type = RZ_ANALYSIS_OP_TYPE_RET;
 			op->stackop = RZ_ANALYSIS_STACK_GET;
 			op->stackptr = op->size;
+			op->fail = op->addr + op->size;
+		} else if (loongarch_op_count(ctx->insn) < 3 || loongarch_op_is_reg(ctx, 0, LOONGARCH_REG_R0)) {
+			// jr, or jirl without a link register
+			op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
 		} else {
 			op->type = RZ_ANALYSIS_OP_TYPE_RCALL;
+			op->fail = op->addr + op->size;
 		}
-		op->fail = op->addr + op->size;
-		op->delay = 0; // not delayed.
 		break;
 	case LOONGARCH_INS_JISCR0:
 		// PC = SCR[0] + imm;
@@ -595,7 +597,6 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 		// PC = SCR[1] + imm;
 		op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
 		op->val = (ut32)loongarch_op_as_imm(ctx, 0);
-		op->delay = 1;
 		break;
 	case LOONGARCH_INS_LDDIR:
 	case LOONGARCH_INS_LDGT_B:
@@ -701,13 +702,12 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 		op->val += ((ut64)loongarch_op_as_imm(ctx, 1) << 18);
 		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
 		break;
-	case LOONGARCH_INS_PCALAU12I: {
-		ut64 tmp = op->addr & 0xFFFFFFFFFFFF0000ull;
-		tmp |= ((ut64)loongarch_op_as_imm(ctx, 1) << 12);
-		op->val = tmp - op->addr;
+	case LOONGARCH_INS_PCALAU12I:
+		op->val = op->addr;
+		op->val += ((ut64)loongarch_op_as_imm(ctx, 1) << 12);
+		op->val &= ~0xfffull;
 		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
 		break;
-	}
 	case LOONGARCH_INS_PRELD:
 	case LOONGARCH_INS_PRELDX:
 	case LOONGARCH_INS_RCRI_B:
@@ -787,7 +787,7 @@ static void loongarch_op_set_type(RzAsmLoongArchContext *ctx, RzAnalysisOp *op) 
 	case LOONGARCH_INS_ST_D:
 	case LOONGARCH_INS_ST_H:
 	case LOONGARCH_INS_ST_W:
-		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
+		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		break;
 	case LOONGARCH_INS_SUB_D:
 	case LOONGARCH_INS_SUB_W:
@@ -2432,7 +2432,7 @@ static RzList /*<RzSearchKeyword *>*/ *loongarch_analysis_preludes(RzAnalysis *a
 #define KW(d, ds, m, ms) rz_list_append(l, rz_search_keyword_new((const ut8 *)d, ds, (const ut8 *)m, ms, NULL))
 	RzList *l = rz_list_newf((RzListFree)rz_search_keyword_free);
 	// addi.d sp, sp, -offset
-	KW("\x63\x00\xe0\x02", 4, "\xff\x03\x1f\xff", 0);
+	KW("\x63\x00\xe0\x02", 4, "\xff\x03\xe0\xff", 4);
 	return l;
 }
 
