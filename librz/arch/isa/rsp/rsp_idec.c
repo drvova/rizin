@@ -394,11 +394,11 @@ const char *rsp_c2_vreg_element_names[] = {
 #define SQV \
 	{ "sqv", RSP_OP_SQV, OPNDS_VTB_BASE_OFFSET16 }
 #define SRV \
-	{ "srv", RSP_OP_SRV, OPNDS_VTB_BASE_OFFSET8 }
+	{ "srv", RSP_OP_SRV, OPNDS_VTB_BASE_OFFSET16 }
 #define SPV \
 	{ "spv", RSP_OP_SPV, OPNDS_VTB_BASE_OFFSET8 }
 #define SUV \
-	{ "suv", RSP_OP_SUV, OPNDS_VTB_BASE_OFFSET16 }
+	{ "suv", RSP_OP_SUV, OPNDS_VTB_BASE_OFFSET8 }
 #define SHV \
 	{ "shv", RSP_OP_SHV, OPNDS_VTB_BASE_OFFSET16 }
 #define SFV \
@@ -611,7 +611,7 @@ static rsp_operand rsp_operand_decode(ut64 pc, ut32 iw, const rsp_operand_decode
 
 	opnd.type = odec->type;
 	opnd.u = ((iw >> odec->u_shift) & odec->u_mask) << odec->u_lshift;
-	opnd.s = rsp_sign_extend((iw >> odec->s_shift) & odec->s_mask, odec->s_smask) << odec->s_lshift;
+	opnd.s = rsp_sign_extend((iw >> odec->s_shift) & odec->s_mask, odec->s_smask) * (1 << odec->s_lshift);
 
 	/* handle targets/offsets IMEM addresses */
 	switch (opnd.type) {

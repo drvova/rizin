@@ -26,9 +26,14 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		return 4;
 	}
 
+	op->addr = addr;
+	if (len < 4) {
+		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
+		op->size = 0;
+		return 0;
+	}
 	op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 	op->size = 4;
-	op->addr = addr;
 
 	iw = rz_read_ble32(b, analysis->big_endian);
 	rz_instr = rsp_instruction_decode(addr, iw);
@@ -170,32 +175,32 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 	case RSP_OP_J:
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		break;
 	case RSP_OP_JAL:
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		break;
 	case RSP_OP_JR:
 		/* if register is RA, this is a return */
-		op->type = (rz_instr.operands[0].u == 29)
+		op->type = (rz_instr.operands[0].u == 31)
 			? RZ_ANALYSIS_OP_TYPE_RET
 			: RZ_ANALYSIS_OP_TYPE_UJMP;
 		op->delay = 1;
 		op->eob = 1;
 		op->fail = rsp_mem_addr(addr + 8, RSP_IMEM_OFFSET);
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		break;
 	case RSP_OP_BEQ:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->cond = RZ_TYPE_COND_EQ;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		op->src[1] = parsed_operands[1].value;
 		break;
@@ -203,7 +208,7 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->cond = RZ_TYPE_COND_NE;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		op->src[1] = parsed_operands[1].value;
 		break;
@@ -211,7 +216,7 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->cond = RZ_TYPE_COND_LE;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		op->src[1] = parsed_operands[1].value;
 		break;
@@ -219,7 +224,7 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->cond = RZ_TYPE_COND_GT;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		op->src[1] = parsed_operands[1].value;
 		break;
@@ -227,7 +232,7 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->cond = RZ_TYPE_COND_LT;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		op->src[1] = parsed_operands[1].value;
 		break;
@@ -235,7 +240,7 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->cond = RZ_TYPE_COND_GE;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		op->src[1] = parsed_operands[1].value;
 		break;
@@ -243,7 +248,7 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_CCALL;
 		op->cond = RZ_TYPE_COND_LT;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		op->src[1] = parsed_operands[1].value;
 		// TODO
@@ -252,7 +257,7 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_CCALL;
 		op->cond = RZ_TYPE_COND_GE;
 		op->dst = rz_analysis_value_new();
-		op->dst->reg = rz_reg_get(analysis->reg, "PC", RZ_REG_TYPE_GPR);
+		op->dst->reg = rz_reg_get(analysis->reg, "pc", RZ_REG_TYPE_GPR);
 		op->src[0] = parsed_operands[0].value;
 		op->src[1] = parsed_operands[1].value;
 		// TODO
@@ -525,6 +530,14 @@ static int rsp_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		break;
 	default: break;
+	}
+
+	// release the operands which the instruction does not refer to
+	for (i = 0; i < rz_instr.noperands; i++) {
+		RzAnalysisValue *value = parsed_operands[i].value;
+		if (value != op->dst && value != op->src[0] && value != op->src[1]) {
+			rz_analysis_value_free(value);
+		}
 	}
 
 	return op->size;
