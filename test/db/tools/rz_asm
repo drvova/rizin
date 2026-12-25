@@ -785,3 +785,36 @@ ERROR: dcpu16: missing comma
 ERROR: Cannot assemble 'set a' at line 3
 EOF
 RUN
+
+NAME=rz-asm mips unknown name as immediate
+TOOL=rz-asm
+FILE=addiu t0, t1, foo
+ARGS=-a mips -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Cannot assemble 'addiu t0, t1, foo' at line 3
+EOF
+RUN
+
+NAME=rz-asm mips code of break out of range
+TOOL=rz-asm
+FILE=break 0x7ff, 0x7ff
+ARGS=-a mips -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Cannot assemble 'break 0x7ff, 0x7ff' at line 3
+EOF
+RUN
+
+NAME=rz-asm mips unaligned branch target
+TOOL=rz-asm
+FILE=beq t0, t1, 0x1002
+ARGS=-a mips -b 32 -o 0x1000
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Cannot assemble 'beq t0, t1, 0x1002' at line 3
+EOF
+RUN

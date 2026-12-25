@@ -3,3 +3,23 @@ d "swc3 0, 0(zero)" 000000ec
 d "addi t8, t8, 0x700" 00071823 4 (set t8 (cast 32 (msb (+ (var t8) (bv 32 0x700))) (+ (var t8) (bv 32 0x700))))
 d "move ra, zero" 21f80000 4 (set ra (bv 32 0x0))
 d "negu v1, a3" 23180700 4 (set v1 (- (bv 32 0x0) (var a3)))
+adE "add t0, t1, t2" 012a4020 0x4
+adE "addu v0, a0, s7" 00971021 0x4
+adE "sub t0, t1, t2" 012a4022 0x4
+adE "and t0, t1, t2" 012a4024 0x4
+adE "slt t0, t1, t2" 012a402a 0x4
+adE "sltu t0, t1, t2" 012a402b 0x4
+adE "sllv t0, t1, t2" 01494004 0x4
+adE "srlv t0, t1, t2" 01494006 0x4
+adE "srav t0, t1, t2" 01494007 0x4
+adE "mult t0, t1" 01090018 0x4
+adE "multu t0, t1" 01090019 0x4
+adE "div zero, t0, t1" 0109001a 0x4
+adE "divu zero, t0, t1" 0109001b 0x4
+adE "ori t0, t1, 0x8000" 35288000 0x4
+adE "xori t0, t1, 0xffff" 3928ffff 0x4
+adE "lui t0, 0xffff" 3c08ffff 0x4
+adE "beq t0, t1, 0x80001010" 11090003 0x80001000
+adE "bgez t0, 0x80000ff0" 0501fffb 0x80001000
+adE "j 0x80001010" 08000404 0x80001000
+adE "jal 0x80001010" 0c000404 0x80001000
