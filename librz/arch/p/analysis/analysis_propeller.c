@@ -20,8 +20,6 @@ static int propeller_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 	int ret;
 	struct propeller_cmd cmd;
 
-	memset(&cmd, 0, sizeof(cmd));
-
 	ret = op->size = propeller_decode_command(buf, &cmd);
 
 	if (ret < 0) {
@@ -29,6 +27,10 @@ static int propeller_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 	}
 
 	op->addr = addr;
+	if (cmd.is_nop) {
+		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+		return ret;
+	}
 
 	switch (cmd.opcode) {
 	case PROP_TEST:
@@ -91,10 +93,10 @@ static int propeller_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		if (cmd.immed == 0) {
 			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 			op->jump = 0x20 + cmd.src;
-			op->fail = addr + 2;
+			op->fail = addr + ret;
 		} else {
 			op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
-			op->fail = addr + 2;
+			op->fail = addr + ret;
 		}
 		break;
 	default:

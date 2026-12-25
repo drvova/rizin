@@ -1,0 +1,29 @@
+d "add 0x4, #5" 80fc0205
+d "mov 0x10, 0x20" a0bc0808
+d "nop" 00000000
+d "if_e add 0x4, #5" 80e80205
+d "if_z_or_nc add 0x4, #5" 80ec0205
+# The result flag tells sub and subx from cmp and cmpx.
+d "sub 0x4, #5" 84fc0205
+d "cmp 0x4, #5" 847c0205
+d "subx 0x4, #5" ccfc0205
+d "cmpx 0x4, #5" cc7c0205
+d "wrbyte 0x4, 0x8" 003c0202
+d "rdbyte 0x4, 0x8" 00bc0202
+d "tjnz 0x4, #5" e87c0205
+d "waitpeq 0x4, #5" f07c0205
+d "waitpne 0x4, #5" f47c0205
+# The source selects the hub operation.
+d "clkset 4" 0c7c0200
+d "cogid 4" 0cfc0201
+d "coginit 4" 0c7c0202
+d "cogstop 4" 0c7c0203
+d "locknew 4" 0cfc0204
+d "lockret 4" 0c7c0205
+d "lockset 4" 0c7c0206
+d "lockclr 4" 0c7c0207
+d "hubop 0x4, 0x1" 0c3c0201
+d "jmp #0x40" 5c7c0010
+d "jmp 0x40" 5c3c0010
+d "jmpret 0x4, #0x40" 5cfc0210
+d "jmpret 0x4, 0x40" 5cbc0210
