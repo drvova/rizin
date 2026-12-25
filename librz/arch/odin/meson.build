@@ -42,6 +42,7 @@ arch_odin_plugins = [
   'vax',
   'wasm',
   'xap',
+  'xcore_cs',
 ]
 
 rz_arch_odin_files = [
@@ -82,6 +83,7 @@ rz_arch_odin_files = [
   'c166_disassemble.odin',
   'c166_il.odin',
   'c166_table.odin',
+  'capstone.odin',
   'cc.odin',
   'chip8.odin',
   'chip8_parse.odin',
@@ -276,8 +278,11 @@ rz_arch_odin_files = [
   'wasm_analysis.odin',
   'wasm_opcodes.odin',
   'xap.odin',
+  'xcore.odin',
   'xrefs.odin',
 ]
+
+subdir('capstone')
 
 rz_arch_odin = custom_target('rz_arch_odin',
   input: files(rz_arch_odin_files),
@@ -291,6 +296,7 @@ rz_arch_odin = custom_target('rz_arch_odin',
     '-out:@OUTPUT@',
   ],
   depends: [
+    capstone_odin_bindings,
     rz_bin_odin_bindings,
     rz_config_odin_bindings,
     rz_cons_odin_bindings,

@@ -65,6 +65,7 @@ ODIN_PLUGIN_WITH_PARSER(v850)
 ODIN_PLUGIN(vax)
 ODIN_PLUGIN_WITH_PARSER(wasm)
 ODIN_PLUGIN(xap)
+ODIN_PLUGIN(xcore_cs)
 #pragma GCC visibility pop
 
 /**

@@ -548,7 +548,9 @@ if use_odin
   foreach source : arch_isa_sources + arch_plugin_sources
     ported = false
     foreach arch : arch_odin_plugins
-      if source == 'p/arch_@0@.c'.format(arch) or source.startswith('isa/@0@/'.format(arch))
+      # `alpha_cs` is in `p/arch_alpha.c`, and `ppc_cs` uses `isa/ppc`.
+      isa = arch.endswith('_cs') ? arch.substring(0, -3) : arch
+      if source in ['p/arch_@0@.c'.format(arch), 'p/arch_@0@.c'.format(isa)] or source.startswith('isa/@0@/'.format(isa))
         ported = true
         break
       endif
