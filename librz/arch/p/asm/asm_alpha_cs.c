@@ -103,7 +103,9 @@ static bool fini(void *u) {
 }
 
 static bool alpha_sw_breakpoint(const RzAsm *a, ut64 addr, const RzAsmOp *original, RzAsmOp *breakpoint) {
-	rz_asm_op_set_buf(breakpoint, (const ut8 *)"\x80\x00\x00\x00", 4);
+	ut8 word[4];
+	rz_write_ble32(word, 0x00000080, a->big_endian); // call_pal bpt
+	rz_asm_op_set_buf(breakpoint, word, sizeof(word));
 	return true;
 }
 

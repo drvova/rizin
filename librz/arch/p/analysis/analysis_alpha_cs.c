@@ -178,20 +178,27 @@ static void alpha_fillval(RzAsmAlphaContext *ctx, RzAnalysis *a, RzAnalysisOp *o
 	}
 	for (uint8_t i = 0; i < al->op_count; ++i) {
 		cs_alpha_op *alphaop = &al->operands[i];
+		bool read = (alphaop->access & CS_AC_READ) && srci < RZ_ARRAY_SIZE(op->src);
+		bool write = alphaop->access & CS_AC_WRITE;
+		if (!read && !write) {
+			continue;
+		}
 		RzAnalysisValue *av = rz_analysis_value_new();
+		if (!av) {
+			return;
+		}
 		fill_from_alpha_op(a->reg, ctx->h, av, alphaop);
-		if (alphaop->access & CS_AC_READ) {
+		if (read) {
 			av->access |= RZ_ANALYSIS_ACC_R;
 			op->src[srci++] = av;
 		}
-		if (alphaop->access & CS_AC_WRITE) {
+		if (write) {
 			av->access |= RZ_ANALYSIS_ACC_W;
-			if (op->dst) {
-				rz_warn_if_reached();
-			}
-			if (alphaop->access & CS_AC_READ) {
+			if (read) {
 				av = rz_mem_dup(av, sizeof(RzAnalysisValue));
 			}
+			// a single op->dst slot: release the previous write operand
+			rz_analysis_value_free(op->dst);
 			op->dst = av;
 		}
 	}
@@ -255,6 +262,12 @@ static void alpha_op_set_type(RzAsmAlphaContext *ctx, RzAnalysisOp *op) {
 	case RZ_ALPHA_INS(BLE):
 	case RZ_ALPHA_INS(BLT):
 	case RZ_ALPHA_INS(BNE):
+	case RZ_ALPHA_INS(FBEQ):
+	case RZ_ALPHA_INS(FBGE):
+	case RZ_ALPHA_INS(FBGT):
+	case RZ_ALPHA_INS(FBLE):
+	case RZ_ALPHA_INS(FBLT):
+	case RZ_ALPHA_INS(FBNE):
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->jump = alpha_branch_target(ctx);
 		op->fail = op->addr + op->size;
@@ -270,26 +283,15 @@ static void alpha_op_set_type(RzAsmAlphaContext *ctx, RzAnalysisOp *op) {
 		break;
 	case RZ_ALPHA_INS(RET):
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
-		op->stackop = RZ_ANALYSIS_STACK_GET;
-		op->stackptr = 8;
-		op->fail = op->addr + op->size;
 		break;
+	// These jump to the address in a register. They only differ in the hint for
+	// the return address predictor, and none of them accesses the stack.
 	case RZ_ALPHA_INS(JMP):
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = op->addr + 4;
-		op->fail = op->addr + op->size;
+		op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
 		break;
 	case RZ_ALPHA_INS(JSR):
-		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		op->stackop = RZ_ANALYSIS_STACK_SET;
-		op->jump = op->addr + 4;
-		op->stackptr = 8;
-		op->fail = UT64_MAX;
-		break;
 	case RZ_ALPHA_INS(JSR_COROUTINE):
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		// This one is a weird one, pops from stack then pushes PC
-		op->stackop = RZ_ANALYSIS_STACK_GET;
+		op->type = RZ_ANALYSIS_OP_TYPE_RCALL;
 		op->fail = op->addr + op->size;
 		break;
 	case RZ_ALPHA_INS(LDA):
@@ -314,6 +316,8 @@ static void alpha_op_set_type(RzAsmAlphaContext *ctx, RzAnalysisOp *op) {
 	case RZ_ALPHA_INS(STQ):
 	case RZ_ALPHA_INS(STQ_C):
 	case RZ_ALPHA_INS(STQ_U):
+	case RZ_ALPHA_INS(STS):
+	case RZ_ALPHA_INS(STT):
 	case RZ_ALPHA_INS(STW):
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		break;
@@ -358,12 +362,6 @@ static void alpha_op_set_type(RzAsmAlphaContext *ctx, RzAnalysisOp *op) {
 	case RZ_ALPHA_INS(EXTQL):
 	case RZ_ALPHA_INS(EXTWH):
 	case RZ_ALPHA_INS(EXTWL):
-	case RZ_ALPHA_INS(FBEQ):
-	case RZ_ALPHA_INS(FBGE):
-	case RZ_ALPHA_INS(FBGT):
-	case RZ_ALPHA_INS(FBLE):
-	case RZ_ALPHA_INS(FBLT):
-	case RZ_ALPHA_INS(FBNE):
 	case RZ_ALPHA_INS(FCMOVEQ):
 	case RZ_ALPHA_INS(FCMOVGE):
 	case RZ_ALPHA_INS(FCMOVGT):
@@ -410,8 +408,6 @@ static void alpha_op_set_type(RzAsmAlphaContext *ctx, RzAnalysisOp *op) {
 	case RZ_ALPHA_INS(SLL):
 	case RZ_ALPHA_INS(SRA):
 	case RZ_ALPHA_INS(SRL):
-	case RZ_ALPHA_INS(STS):
-	case RZ_ALPHA_INS(STT):
 	case RZ_ALPHA_INS(SUBL):
 	case RZ_ALPHA_INS(SUBQ):
 	case RZ_ALPHA_INS(TRAPB):

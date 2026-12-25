@@ -336,6 +336,27 @@ bool test_rz_asm_use_same_arch(void) {
 	mu_end;
 }
 
+// `call_pal bpt` in the byte order of the code
+bool test_rz_asm_software_breakpoint_alpha(void) {
+	RzAsm *a = rz_asm_new();
+	if (!rz_asm_use(a, "alpha")) {
+		// built without this architecture
+		rz_asm_free(a);
+		mu_end;
+	}
+	static const char *expected[] = { "80000000", "00000080" };
+	for (size_t big_endian = 0; big_endian < RZ_ARRAY_SIZE(expected); big_endian++) {
+		rz_asm_set_big_endian(a, big_endian);
+		RzAsmOp original = { 0 }, breakpoint;
+		mu_assert_true(rz_asm_software_breakpoint(a, 0, &original, &breakpoint), "breakpoint");
+		char *hex = rz_asm_op_get_hex(&breakpoint);
+		mu_assert_streq_free(hex, expected[big_endian], "bytes");
+		rz_asm_op_fini(&breakpoint);
+	}
+	rz_asm_free(a);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_asm_directive_byte);
 	mu_run_test(test_rz_asm_directive_int);
@@ -356,6 +377,7 @@ int all_tests() {
 	mu_run_test(test_rz_asm_mnemonics);
 	mu_run_test(test_rz_asm_op_set_buf_shorten);
 	mu_run_test(test_rz_asm_use_same_arch);
+	mu_run_test(test_rz_asm_software_breakpoint_alpha);
 	return tests_passed != tests_run;
 }
 
