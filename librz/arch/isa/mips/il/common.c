@@ -83,7 +83,7 @@ static RzILOpPure *mips_get_reg(const csh *handle, const cs_insn *insn, unsigned
 /// Low \p oplen bits of the register.
 static RzILOpPure *mips_get_reg_low(const csh *handle, const cs_insn *insn, unsigned regid, ut32 gprlen, ut32 oplen) {
 	if (IS_ZERO_REG(regid)) {
-		return SN(oplen, 0);
+		return SN(RZ_MIN(oplen, gprlen), 0);
 	}
 
 	return oplen < gprlen ? UNSIGNED(oplen, VARG_REG(regid)) : VARG_REG(regid);
