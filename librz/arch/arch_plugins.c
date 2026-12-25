@@ -7,6 +7,24 @@
 // Odin, because they are hidden here.
 #pragma GCC visibility push(hidden)
 #include "rz_arch_plugins.h"
+
+// The plugins that are written in Odin. They are put together here, because an
+// Odin constant cannot contain the address of a variable.
+#define ODIN_ASM_PLUGIN(name) \
+	extern RzAsmPlugin rz_asm_plugin_##name; \
+	RzArchPlugin rz_arch_plugin_##name = { &rz_asm_plugin_##name, NULL, NULL };
+#define ODIN_PLUGIN(name) \
+	extern RzAsmPlugin rz_asm_plugin_##name; \
+	extern RzAnalysisPlugin rz_analysis_plugin_##name; \
+	RzArchPlugin rz_arch_plugin_##name = { &rz_asm_plugin_##name, &rz_analysis_plugin_##name, NULL };
+#define ODIN_PLUGIN_WITH_PARSER(name) \
+	extern RzAsmPlugin rz_asm_plugin_##name; \
+	extern RzAnalysisPlugin rz_analysis_plugin_##name; \
+	extern RzParsePlugin rz_parse_plugin_##name##_pseudo; \
+	RzArchPlugin rz_arch_plugin_##name = { &rz_asm_plugin_##name, &rz_analysis_plugin_##name, &rz_parse_plugin_##name##_pseudo };
+
+ODIN_PLUGIN(malbolge)
+ODIN_PLUGIN(null)
 #pragma GCC visibility pop
 
 /**
