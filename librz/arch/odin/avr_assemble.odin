@@ -245,15 +245,6 @@ Words :: struct {
 	is_long:       bool,
 }
 
-@(private = "file")
-is_hex_digit :: proc "contextless" (character: u8) -> bool {
-	switch character {
-	case '0' ..= '9', 'a' ..= 'f', 'A' ..= 'F':
-		return true
-	}
-	return false
-}
-
 // Same as strtoull() in C, which accepts the prefix 0b with base 0. Fails if there
 // is no number or if it does not fit.
 @(private = "file")

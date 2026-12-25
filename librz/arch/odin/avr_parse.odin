@@ -95,15 +95,6 @@ lexicon := [?]Pseudo_Grammar {
 	{"wdr", 3, "_watchdog_reset()"},
 }
 
-@(private = "file")
-is_hex_digit :: proc "contextless" (character: u8) -> bool {
-	switch character {
-	case '0' ..= '9', 'a' ..= 'f', 'A' ..= 'F':
-		return true
-	}
-	return false
-}
-
 // Splits the text at spaces. Commas are dropped, and the text ends at a closing
 // bracket. An opening one separates tokens after a hexadecimal digit. Otherwise it
 // is dropped, and "0" is inserted before the last token.
