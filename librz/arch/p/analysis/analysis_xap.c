@@ -71,6 +71,10 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 	case INST_BRK:
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
 		break;
+	case INST_RTS:
+		op->type = RZ_ANALYSIS_OP_TYPE_RET;
+		op->eob = true;
+		break;
 	case INST_BC:
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
 		break;

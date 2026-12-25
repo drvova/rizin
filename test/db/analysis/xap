@@ -38,3 +38,21 @@ EXPECT=<<EOF
         |   0x0000003a      1800           ld    X, #0x0000
 EOF
 RUN
+
+NAME=xap return
+FILE==
+CMDS=<<EOF
+e asm.arch=xap
+wx e2000000
+pi 1
+ao 1~^type
+ao 1~jump
+af
+afi~size
+EOF
+EXPECT=<<EOF
+rts
+type: ret
+size: 2
+EOF
+RUN
