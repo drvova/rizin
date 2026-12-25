@@ -31,6 +31,12 @@ operand_text :: proc "contextless" (state: ^Luac_Analysis) -> Luac_Piece {
 	return state.c if state.k else Luac_Register(state.c)
 }
 
+// The value of c, a register or the address of a constant.
+@(private = "file")
+operand_value :: proc "contextless" (state: ^Luac_Analysis) -> ^Analysis_Value {
+	return luac_operand_value(state.analysis, state.address, state.c | (LUAC_CONSTANT_BIT if state.k else 0))
+}
+
 @(private = "file")
 analyze_arithmetic :: proc "contextless" (state: ^Luac_Analysis) {
 	arithmetic := luac_arithmetic[state.mnemonic]
@@ -179,7 +185,7 @@ luac_analyze_54 :: proc "contextless" (state: ^Luac_Analysis) {
 		luac_write(&state.comment, Luac_Register(state.a), " = ", luac_upvalue_name(state.b), "['", text, "']")
 	case .Settabup:
 		set_destination(state, OP_TYPE_STORE)
-		state.op.src[0] = luac_register_value(state.analysis, state.c)
+		state.op.src[0] = operand_value(state)
 		state.op.ptr = i64(luac_operand_address(state.address, state.b))
 		text := luac_constant_text(state.analysis, state.address, state.b, &buffer)
 		luac_write(&state.comment, luac_upvalue_name(state.a), "['", text, "'] = ", operand_text(state))
@@ -199,21 +205,21 @@ luac_analyze_54 :: proc "contextless" (state: ^Luac_Analysis) {
 		luac_write(&state.comment, Luac_Register(state.a), " = ", Luac_Register(state.b), "['", text, "']")
 	case .Settable:
 		set_registers(state, OP_TYPE_STORE)
-		state.op.src[1] = luac_register_value(state.analysis, state.c)
+		state.op.src[1] = operand_value(state)
 		luac_write(&state.comment, Luac_Register(state.a), "[", Luac_Register(state.b), "] = ", operand_text(state))
 	case .Seti:
-		set_destination(state, OP_TYPE_LOAD)
-		state.op.src[0] = luac_register_value(state.analysis, state.c)
+		set_destination(state, OP_TYPE_STORE)
+		state.op.src[0] = operand_value(state)
 		state.op.src[1] = luac_number_value(i64(state.b))
 		luac_write(&state.comment, Luac_Register(state.a), "[", state.b, "] = ", operand_text(state))
 	case .Setfield:
-		set_destination(state, OP_TYPE_LOAD)
-		state.op.src[0] = luac_register_value(state.analysis, state.c)
+		set_destination(state, OP_TYPE_STORE)
+		state.op.src[0] = operand_value(state)
 		text := luac_constant_text(state.analysis, state.address, state.b, &buffer)
 		luac_write(&state.comment, "table ", Luac_Register(state.a), "['", text, "'] = ", operand_text(state))
 	case .Self:
 		set_registers(state, OP_TYPE_LOAD)
-		state.op.src[1] = luac_register_value(state.analysis, state.c)
+		state.op.src[1] = operand_value(state)
 		state.op.val = luac_constant_address(state.analysis, state.address, state.c) if state.k else max(u64)
 		luac_write(&state.comment, Luac_Register(state.a + 1), "=", Luac_Register(state.b), " (self), ")
 		luac_write(&state.comment, Luac_Register(state.a), "=", Luac_Register(state.b), "[", operand_text(state), "] self.")
@@ -246,8 +252,10 @@ luac_analyze_54 :: proc "contextless" (state: ^Luac_Analysis) {
 		analyze_metamethod(state, luac_number_value(i64(state.b)), "K[", state.b, "]")
 		state.op.val = u64(state.b)
 
-	case .Eq, .Eqk:
+	case .Eq:
 		analyze_comparison(state, .Eq, luac_register_value(state.analysis, state.b))
+	case .Eqk:
+		analyze_comparison(state, .Eq, luac_number_value(i64(state.b)))
 	case .Lt:
 		analyze_comparison(state, .Lt, luac_register_value(state.analysis, state.b))
 	case .Le:

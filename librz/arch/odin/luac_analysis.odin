@@ -161,6 +161,9 @@ element :: proc "contextless" (vector: ^util.Pointer_Vector, index: u64) -> rawp
 @(private = "file")
 find_constant :: proc "contextless" (analysis: ^Analysis, address: u64, index: i32) -> ^binary.Lua_Const_Entry {
 	bind := &analysis.binb
+	if bind.get_bin_object == nil {
+		return nil
+	}
 	object := bind.get_bin_object(bind.bin)
 	// Another file may be selected while its bytes are shown as Lua code.
 	if object == nil || object.info == nil || object.info.rclass != "luac" || object.bin_obj == nil {
@@ -204,7 +207,7 @@ luac_constant_text :: proc "contextless" (
 	switch entry.tag {
 	case binary.LUA_VNUMINT:
 		buffer.length = 0
-		luac_write(buffer, (^u64)(entry.data)^)
+		luac_write(buffer, (^i64)(entry.data)^)
 		return string(buffer.bytes[:buffer.length])
 	case binary.LUA_VNUMFLT:
 		util.snprintf(&buffer.bytes[0], len(buffer.bytes), "%f", (^f64)(entry.data)^)

@@ -148,6 +148,7 @@ Luac_Address :: distinct u64
 Luac_Piece :: union {
 	string,
 	i32,
+	i64,
 	u64,
 	Luac_Register,
 	Luac_Address,
@@ -160,6 +161,8 @@ luac_write :: proc "contextless" (text: ^Luac_Text, pieces: ..Luac_Piece) {
 			write_string(text, value)
 		case i32:
 			write_number(text, i64(value))
+		case i64:
+			write_number(text, value)
 		case u64:
 			write_digits(text, value, 10)
 		case Luac_Register:
@@ -188,7 +191,7 @@ write_number :: proc "contextless" (text: ^Luac_Text, value: i64) {
 	if value < 0 {
 		write_string(text, "-")
 	}
-	write_digits(text, u64(abs(value)), 10)
+	write_digits(text, u64(value) if value >= 0 else -u64(value), 10)
 }
 
 @(private = "file")
