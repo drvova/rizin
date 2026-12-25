@@ -6,490 +6,243 @@
 
 #include <h8300/h8300_disas.h>
 
-#define emit(frag) rz_strbuf_appendf(&op->esil, frag)
-#define emitf(...) rz_strbuf_appendf(&op->esil, __VA_ARGS__)
-// setting the appropriate flags, NOTE: semicolon included
-#define setZ      rz_strbuf_appendf(&op->esil, ",$z,Z,:=") // zero flag
-#define setN      rz_strbuf_appendf(&op->esil, ",15,$s,N,=") // negative(sign) flag
-#define setV(val) rz_strbuf_appendf(&op->esil, ",%s,V,=", val) // overflow flag
-#define setC_B    rz_strbuf_appendf(&op->esil, ",7,$c,C,:=") // carry flag for byte op
-#define setC_W    rz_strbuf_appendf(&op->esil, ",15,$c,C,:=") // carryflag for word op
-#define setCb_B   rz_strbuf_appendf(&op->esil, ",7,$b,C,:=") // borrow flag for byte
-#define setCb_W   rz_strbuf_appendf(&op->esil, ",15,$b,C,:=") // borrow flag for word
-#define setH_B    rz_strbuf_appendf(&op->esil, ",3,$c,H,:=") // half carry(byte)-bcd
-#define setH_W    rz_strbuf_appendf(&op->esil, ",11,$c,H,:=") // half carry(word)-bcd
-#define setHb_B   rz_strbuf_appendf(&op->esil, ",3,$b,H,:=") // half borrow(byte)-bcd
-#define setHb_W   rz_strbuf_appendf(&op->esil, ",11,$b,H,:=") // halfborrow(word)-bcd
+#define emit(...) rz_strbuf_appendf(&op->esil, __VA_ARGS__)
 
-// get reg. from opcodes
-#define rs()  (buf[1] & 0x70) >> 4 // upper nibble used as source generally
-#define rsB() (buf[1] & 0x70) >> 4, buf[1] & 0x80 ? 'l' : 'h' // msb of nibble used for l/h
-#define rd()  buf[1] & 0x07 // lower nibble used as dest generally
-// a for compact instrs. (some instrs. have rd in 1st byte, others in 2nd byte)
-#define rdB(a) buf[a] & 0x07, buf[a] & 0x8 ? 'l' : 'h'
-// work around for z flag
-// internally r=0xff on incr. stored as 0x100, which doesn't raise the z flag
-// NOTE - use the mask and setZ at last, mask will affect other flags
-#define mask()   rz_strbuf_appendf(&op->esil, ",0xffff,r%u,&=", rd());
-#define maskB(a) rz_strbuf_appendf(&op->esil, ",0xff,r%u%c,&=", rdB(a));
+#define OPERAND_MAXLEN 16
 
-// immediate values are always 2nd byte
-#define imm buf[1]
-/*
- * Reference Manual:
- *
-https://www.classes.cs.uchicago.edu/archive/2006/winter/23000-1/docs/h8300.pdf
- */
-
-int h8300_analyze_op_esil(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
-	int ret = -1;
-	ut8 opcode = buf[0];
-	if (!op) {
-		return 2;
+static int operand_bits(const H8300Instruction *cmd) {
+	switch (cmd->ops[cmd->ops_count - 1].typ) {
+	case H8300_OP_R8: return 8;
+	case H8300_OP_R32: return 32;
+	default: return 16;
 	}
-	rz_strbuf_init(&op->esil);
-	rz_strbuf_set(&op->esil, "");
-	switch (opcode >> 4) {
-	case H8300_CMP_4BIT:
-		// acc. to manual this is how it's done, could use == in esil
-		rz_strbuf_appendf(&op->esil, "0x%02x,r%u%c,-", imm, rdB(0));
-		// setZ
-		setV("%o");
-		setN;
-		setHb_B;
-		setCb_B;
-		maskB(0);
-		setZ;
-		return 0;
-	case H8300_OR_4BIT:
-		rz_strbuf_appendf(&op->esil, "0x%02x,r%u%c,|=", imm, rdB(0));
-		// setZ
-		setV("0");
-		setN;
-		maskB(0);
-		setZ;
-		return 0;
-	case H8300_XOR_4BIT:
-		rz_strbuf_appendf(&op->esil, "0x%02x,r%u%c,^=", imm, rdB(0));
-		// setZ
-		setN;
-		setV("0");
-		maskB(0);
-		setZ;
-		return 0;
-	case H8300_AND_4BIT:
-		rz_strbuf_appendf(&op->esil, "0x%02x,r%u%c,&=", imm, rdB(0));
-		// setZ
-		setN;
-		setV("0");
-		maskB(0);
-		setZ;
-		return 0;
-	case H8300_ADD_4BIT_8:
-		rz_strbuf_appendf(&op->esil, "0x%02x,r%u%c,+=", imm, rdB(0));
-		// setZ
-		setV("%o");
-		setN;
-		setH_B;
-		setC_B;
-		maskB(0);
-		setZ;
-		return 0;
-	case H8300_ADDX_4BIT:
-		rz_strbuf_appendf(&op->esil, "0x%02x,C,+,r%u%c,+= ", imm, rdB(0));
-		// setZ
-		setV("%o");
-		setN;
-		setH_B;
-		setC_B;
-		maskB(0);
-		setZ;
-		return 0;
-	case H8300_SUBX_4BIT:
-		// Rd – imm – C → Rd
-		rz_strbuf_appendf(&op->esil, "0x%02x,r%u%c,-=,C,r%u%c,-=", imm, rdB(0), rdB(0));
-		// setZ
-		setV("%o");
-		setN;
-		setHb_B;
-		setCb_B;
-		maskB(0);
-		setZ;
-		return 0;
-	case H8300_MOV_4BIT_2: /*TODO*/
-	case H8300_MOV_4BIT_3: /*TODO*/
-	case H8300_MOV_4BIT: /*TODO*/
-		return 0;
-	default:
-		break;
-	};
+}
 
-	switch (opcode) {
-	case H8300_NOP:
-		rz_strbuf_set(&op->esil, ",");
-		return 0;
-	case H8300_SLEEP: /* TODO */
-		return 0;
-	case H8300_STC_B:
-		rz_strbuf_appendf(&op->esil, "ccr,r%u%c,=", rdB(1));
-		return 0;
-	case H8300_LDC:
-		rz_strbuf_appendf(&op->esil, "r%u%c,ccr,=", rdB(1));
-		return 0;
-	case H8300_ORC:
-		rz_strbuf_appendf(&op->esil, "0x%02x,ccr,|=", imm);
-		return 0;
-	case H8300_XORC:
-		rz_strbuf_appendf(&op->esil, "0x%02x,ccr,^=", imm);
-		return 0;
-	case H8300_ANDC:
-		rz_strbuf_appendf(&op->esil, "0x%02x,ccr,&=", imm);
-		return 0;
-	case H8300_LDC_2:
-		rz_strbuf_appendf(&op->esil, "0x%02x,ccr,=", imm);
-		return 0;
-	case H8300_ADD_B:
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%u%c,+=", rsB(), rdB(1));
-		setH_B;
-		setV("%o");
-		setC_B;
-		setN;
-		// setZ;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_ADD_W:
-		rz_strbuf_appendf(&op->esil, "r%u,r%u,+=", rs(), rd());
-		setH_W;
-		setV("%o");
-		setC_W;
-		setN;
-		mask();
-		setZ;
-		return 0;
-	case H8300_INC:
-		rz_strbuf_appendf(&op->esil, "1,r%u%c,+=", rdB(1));
-		// setZ
-		setV("%o");
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_ADDS:
-		rz_strbuf_appendf(&op->esil, "%d,r%u,+=",
-			((buf[1] & 0xf0) == 0x80) ? 2 : 1, rd());
-		return 0;
-	case H8300_MOV_1:
-		/*TODO check if flags are set internally or not*/
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%u%c,=", rsB(), rdB(1));
-		// setZ
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_MOV_2:
-		rz_strbuf_appendf(&op->esil, "r%u,r%u,=", rs(), rd());
-		// setZ
-		setN;
-		mask();
-		setZ;
-		return 0;
-	case H8300_ADDX:
-		// Rd + (Rs) + C → Rd
-		rz_strbuf_appendf(&op->esil, "r%u%c,C,+,r%u%c,+=",
-			rsB(), rdB(1));
-		// setZ
-		setV("%o");
-		setN;
-		setH_B;
-		setC_B;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_DAA: /*TODO*/
-		return 0;
-	case H8300_SHL: /*TODO*/
-		return 0;
-	case H8300_SHR: /*TODO*/
-		return 0;
-	case H8300_ROTL: /*TODO*/
-		return 0;
-	case H8300_ROTR: /*TODO*/
-		return 0;
-	case H8300_OR:
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%u%c,|=", rsB(), rdB(1));
-		// setZ
-		setV("0");
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_XOR:
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%u%c,^=", rsB(), rdB(1));
-		// setZ
-		setV("0");
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_AND:
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%u%c,&=", rsB(), rdB(1));
-		// setZ
-		setV("0");
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_NOT_NEG:
-		if ((buf[1] & 0xf0) == 0x80) { // NEG
-			rz_strbuf_appendf(&op->esil, "r%u%c,0,-,r%u%c,=", rdB(1), rdB(1));
-			// setZ
-			setHb_B;
-			setV("%o");
-			setCb_B;
-			setN;
-			maskB(1);
-			setZ;
-		} else if ((buf[1] & 0xf0) == 0x00) { // NOT
-			rz_strbuf_appendf(&op->esil, "r%u%c,!=", rdB(1));
-			// setZ
-			setV("0");
-			setN;
-			maskB(1);
-			setZ;
-		}
-		return 0;
-	case H8300_SUB_1:
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%u%c,-=", rsB(), rdB(1));
-		// setZ
-		setHb_B;
-		setV("%o");
-		setCb_B;
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_SUB_W:
-		rz_strbuf_appendf(&op->esil, "r%u,r%u,-=", rs(), rd());
-		setHb_W;
-		setV("%o");
-		setCb_W;
-		setN;
-		mask();
-		setZ;
-		return 0;
-	case H8300_DEC:
-		rz_strbuf_appendf(&op->esil, "1,r%u%c,-=", rdB(1));
-		// setZ
-		setV("%o");
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_SUBS:
-		rz_strbuf_appendf(&op->esil, "%d,r%u,-=",
-			((buf[1] & 0xf0) == 0x80) ? 2 : 1, rd());
-		return 0;
-	case H8300_CMP_B:
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%u%c,-", rsB(), rdB(1));
-		// setZ
-		setHb_B;
-		setV("%o");
-		setCb_B;
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_CMP_W:
-		rz_strbuf_appendf(&op->esil, "r%u,r%u,-", rs(), rd());
-		// setZ
-		setHb_W;
-		setV("%o");
-		setCb_W;
-		setN;
-		mask();
-		setZ;
-		return 0;
-	case H8300_SUBX:
-		// Rd – (Rs) – C → Rd
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%u%c,-=,C,r%u%c,-=",
-			rsB(), rdB(1), rdB(1));
-		// setZ
-		setHb_B;
-		setV("%o");
-		setCb_B;
-		setN;
-		maskB(1);
-		setZ;
-		return 0;
-	case H8300_DAS: /*TODO*/
-		return 0;
-	case H8300_BRA:
-		rz_strbuf_appendf(&op->esil, "0x%02x,pc,+=", buf[1]);
-		return 0;
-	case H8300_BRN:
-		rz_strbuf_appendf(&op->esil, ",");
-		return 0;
-	case H8300_BHI:
-		rz_strbuf_appendf(&op->esil, "C,Z,|,!,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BLS:
-		rz_strbuf_appendf(&op->esil, "C,Z,|,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BCC:
-		rz_strbuf_appendf(&op->esil, "C,!,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BCS:
-		rz_strbuf_appendf(&op->esil, "C,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BNE:
-		rz_strbuf_appendf(&op->esil, "Z,!,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BEQ:
-		rz_strbuf_appendf(&op->esil, "Z,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BVC:
-		rz_strbuf_appendf(&op->esil, "V,!,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BVS:
-		rz_strbuf_appendf(&op->esil, "V,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BPL:
-		rz_strbuf_appendf(&op->esil, "N,!,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BMI:
-		rz_strbuf_appendf(&op->esil, "N,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BGE:
-		rz_strbuf_appendf(&op->esil, "N,V,^,!,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BLT:
-		rz_strbuf_appendf(&op->esil, "N,V,^,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BGT:
-		rz_strbuf_appendf(&op->esil, "Z,N,V,^,|,!,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_BLE:
-		rz_strbuf_appendf(&op->esil, "Z,N,V,^,|,?{0x%02x,pc,+=}", buf[1]);
-		return 0;
-	case H8300_MULXU_B:
-		// Refer to pg. 100 of the manual linked at the beginning
-		rz_strbuf_appendf(&op->esil, "r%u%c,r%ul,*,r%u,=",
-			rsB(), rd(), rd());
-		return 0;
-	case H8300_DIVXU: /*TODO*/ return 0;
-	case H8300_RTS: /*TODO*/ return 0;
-	case H8300_BSR: /*TODO*/ return 0;
-	case H8300_RTE: /*TODO*/ return 0;
-	case H8300_JMP_1: /*TODO*/ return 0;
-	case H8300_JMP_2: /*TODO*/ return 0;
-	case H8300_JMP_3: /*TODO*/ return 0;
-	case H8300_JSR_1: /*TODO*/ return 0;
-	case H8300_JSR_2: /*TODO*/ return 0;
-	case H8300_JSR_3: /*TODO*/
-		return 0;
-		// NOTE - cases marked with TODO have mem. access also(not impl.)
-	case H8300_BSET_1: /*TODO*/
-		// set rs&0x7th bit of rd. expr.- rd|= 1<<(rs&0x07)
-		rz_strbuf_appendf(&op->esil, "0x7,r%u%c,&,1,<<,r%u%c,|=", rsB(), rdB(1));
-		return 0;
-	case H8300_BNOT_1: /*TODO*/
-		// invert rs&0x7th bit of rd. expr.- rd^= 1<<(rs&0x07)
-		rz_strbuf_appendf(&op->esil, "0x07,r%u%c,&,1,<<,r%u%c,^=", rsB(), rdB(1));
-		return 0;
-	case H8300_BCLR_R2R8: /*TODO*/
-		// clear rs&0x7th bit of rd. expr.- rd&= !(1<<(rs&0x07))
-		rz_strbuf_appendf(&op->esil, "0x7,r%u%c,&,1,<<,!,r%u%c,&=", rsB(), rdB(1));
-		return 0;
-	case H8300_BTST_R2R8: /*TODO*/
-		// ¬ (<Bit No.> of <EAd>) → Z, extract bit value and shift it back
-		rz_strbuf_appendf(&op->esil, "0x7,r%u%c,&,0x7,r%u%c,&,1,<<,r%u%c,&,>>,!,Z,=",
-			rsB(), rsB(), rdB(1));
-		return 0;
-	case H8300_BST_BIST: /*TODO*/
-		if (!(buf[1] & 0x80)) { // BST
-			rz_strbuf_appendf(&op->esil, "%d,C,<<,r%u%c,|=", rs(), rdB(1));
-		} else { // BIST
-			rz_strbuf_appendf(&op->esil, "%d,C,!,<<,r%u%c,|=", rs(), rdB(1));
-		}
-		return 0;
-	case H8300_MOV_R82IND16: /*TODO*/ return 0;
-	case H8300_MOV_IND162R16: /*TODO*/ return 0;
-	case H8300_MOV_R82ABS16: /*TODO*/ return 0;
-	case H8300_MOV_ABS162R16: /*TODO*/ return 0;
-	case H8300_MOV_R82RDEC16: /*TODO*/ return 0;
-	case H8300_MOV_INDINC162R16: /*TODO*/ return 0;
-	case H8300_MOV_R82DISPR16: /*TODO*/ return 0;
-	case H8300_MOV_DISP162R16: /*TODO*/
-		return 0;
-	case H8300_BSET_2: /*TODO*/
-		// set imm bit of rd. expr.- rd|= (1<<imm)
-		rz_strbuf_appendf(&op->esil, "%d,1,<<,r%u%c,|=", rs(), rdB(1));
-		return 0;
-	case H8300_BNOT_2: /*TODO*/
-		// inv. imm bit of rd. expr.- rd^= (1<<imm)
-		rz_strbuf_appendf(&op->esil, "%d,1,<<,r%u%c,^=", rs(), rdB(1));
-		return 0;
-	case H8300_BCLR_IMM2R8:
-		// clear imm bit of rd. expr.- rd&= !(1<<imm)
-		rz_strbuf_appendf(&op->esil, "%d,1,<<,!,r%u%c,&=", rs(), rdB(1));
-		return 0;
-	case H8300_BTST: /*TODO*/
-		// see BTST above
-		rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,!,Z,=",
-			rs(), rs(), rdB(1));
-		return 0;
-	case H8300_BOR_BIOR: /*TODO*/
-		if (!(buf[1] & 0x80)) { // BOR
-			// C|=(rd&(1<<imm))>>imm
-			rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,C,|=",
-				rs(), rs(), rdB(1));
-		} else { // BIOR
-			// C|=!(rd&(1<<imm))>>imm
-			rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,!,C,|=",
-				rs(), rs(), rdB(1));
-		}
-		return 0;
-	case H8300_BXOR_BIXOR: /*TODO*/
-		if (!(buf[1] & 0x80)) { // BXOR
-			// C^=(rd&(1<<imm))>>imm
-			rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,C,^=",
-				rs(), rs(), rdB(1));
-		} else { // BIXOR
-			rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,!,C,^=",
-				rs(), rs(), rdB(1));
-		}
-		return 0;
-	case H8300_BAND_BIAND:
-		/*TODO check functionality*/
-		// C&=(rd&(1<<imm))>>imm
-		if (!(buf[1] & 0x80)) { // BAND
-			rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,C,&=",
-				rs(), rs(), rdB(1));
-		} else { // BIAND
-			rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,!,C,&=",
-				rs(), rs(), rdB(1));
-		}
-		return 0;
-	case H8300_BILD_IMM2R8:
-		/*TODO*/
-		if (!(buf[1] & 0x80)) { // BLD
-			rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,C,=",
-				rs(), rs(), rdB(1));
-		} else { // BILD
-			rz_strbuf_appendf(&op->esil, "%d,%d,1,<<,r%u%c,&,>>,!,C,=",
-				rs(), rs(), rdB(1));
-		}
-		return 0;
-	case H8300_MOV_IMM162R16: /*TODO*/ return 0;
-	case H8300_EEPMOV: /*TODO*/ return 0;
-	case H8300_BIAND_IMM2IND16: /*TODO*/ return 0;
-	case H8300_BCLR_R2IND16: /*TODO*/ return 0;
-	case H8300_BIAND_IMM2ABS8: /*TODO*/ return 0;
-	case H8300_BCLR_R2ABS8: /*TODO*/ return 0;
-	default:
-		break;
-	};
+static void operand(char *str, const H8300Operand *op) {
+	if (op->typ == H8300_OP_IMM) {
+		snprintf(str, OPERAND_MAXLEN, "0x%x", op->imm);
+	} else {
+		snprintf(str, OPERAND_MAXLEN, "%s", h8300_get_register_name(op->reg));
+	}
+}
 
-	return ret;
+/* N and Z of the last result. This and the other flags must be read before the next operation. */
+static void set_nz(RzAnalysisOp *op, int bits) {
+	emit(",%d,$s,N,:=,$z,Z,:=", bits - 1);
+}
+
+static void set_logic_flags(RzAnalysisOp *op, int bits) {
+	set_nz(op, bits);
+	emit(",0,V,:=");
+}
+
+static void set_add_flags(RzAnalysisOp *op, int bits) {
+	emit(",%d,$c,H,:=,%d,$o,V,:=,%d,$c,C,:=", bits - 5, bits - 1, bits - 1);
+	set_nz(op, bits);
+}
+
+static void set_sub_flags(RzAnalysisOp *op, int bits) {
+	emit(",%d,$b,H,:=,%d,$b,%d,$b,^,V,:=,%d,$b,C,:=", bits - 4, bits, bits - 1, bits);
+	set_nz(op, bits);
+}
+
+/* The operand and the carry are up to 0x100 together. $c, $b and $o would not see that carry,
+ * so H and V are calculated from the operands: bit 8 of the signed result is its real sign,
+ * which differs from N after an overflow. Z is only cleared. */
+static void extended_arithmetic(RzAnalysisOp *op, const char *src, const char *dst, bool subtract) {
+	const char *sign = subtract ? "-" : "+";
+	emit("4,C,0xf,%s,&,+,0xf,%s,&,%s,>>,1,&,H,:=", src, dst, sign);
+	emit(",8,C,8,%s,~,+,8,%s,~,%s,>>,1,&,V,:=", src, dst, sign);
+	emit(",C,%s,+,%s,%s=,8,$s,C,:=,7,$s,N,:=,$z,Z,&=,N,V,^=", src, dst, sign);
+}
+
+static const char *branch_condition(H8300InsnId id) {
+	switch (id) {
+	case H8300_INSN_BHI: return "C,Z,|,!";
+	case H8300_INSN_BLS: return "C,Z,|";
+	case H8300_INSN_BCC: return "C,!";
+	case H8300_INSN_BCS: return "C";
+	case H8300_INSN_BNE: return "Z,!";
+	case H8300_INSN_BEQ: return "Z";
+	case H8300_INSN_BVC: return "V,!";
+	case H8300_INSN_BVS: return "V";
+	case H8300_INSN_BPL: return "N,!";
+	case H8300_INSN_BMI: return "N";
+	case H8300_INSN_BGE: return "N,V,^,!";
+	case H8300_INSN_BLT: return "N,V,^";
+	case H8300_INSN_BGT: return "N,V,^,Z,|,!";
+	case H8300_INSN_BLE: return "N,V,^,Z,|";
+	default: return NULL;
+	}
+}
+
+/* Combine C with a bit. The inverted instructions use the complement of the bit. */
+static void bit_to_carry(RzAnalysisOp *op, const char *bit, const char *dst, bool invert, const char *assign) {
+	emit("%s,%s,>>,1,&,%sC,%s", bit, dst, invert ? "1,^," : "", assign);
+}
+
+/**
+ * Set the ESIL of the instructions without a memory operand which are 2 bytes long.
+ * It stays empty for the other ones and for those which are not supported.
+ */
+void h8300_analyze_op_esil(RzAnalysisOp *op, const H8300Instruction *cmd) {
+	rz_return_if_fail(op && cmd);
+	if (cmd->size != 2) {
+		return;
+	}
+	char src[OPERAND_MAXLEN] = { 0 };
+	char dst[OPERAND_MAXLEN] = { 0 };
+	int bits = 0;
+	if (cmd->ops_count > 0) {
+		operand(src, &cmd->ops[0]);
+		operand(dst, &cmd->ops[cmd->ops_count - 1]);
+		bits = operand_bits(cmd);
+	}
+	switch (cmd->id) {
+	case H8300_INSN_NOP:
+	case H8300_INSN_BRN:
+		emit(",");
+		break;
+	case H8300_INSN_ADD_B:
+	case H8300_INSN_ADD_W:
+	case H8300_INSN_ADD_L:
+		emit("%s,%s,+=", src, dst);
+		set_add_flags(op, bits);
+		break;
+	case H8300_INSN_SUB_B:
+	case H8300_INSN_SUB_W:
+	case H8300_INSN_SUB_L:
+		emit("%s,%s,-=", src, dst);
+		set_sub_flags(op, bits);
+		break;
+	case H8300_INSN_CMP_B:
+	case H8300_INSN_CMP_W:
+		emit("%s,%s,==", src, dst);
+		set_sub_flags(op, bits);
+		break;
+	case H8300_INSN_ADDX:
+		extended_arithmetic(op, src, dst, false);
+		break;
+	case H8300_INSN_SUBX:
+		extended_arithmetic(op, src, dst, true);
+		break;
+	case H8300_INSN_NEG_B:
+		emit("%s,0,==", dst);
+		set_sub_flags(op, bits);
+		emit(",%s,0,-,%s,:=", dst, dst);
+		break;
+	case H8300_INSN_ADDS:
+		emit("%s,%s,+=", src, dst);
+		break;
+	case H8300_INSN_SUBS:
+		emit("%s,%s,-=", src, dst);
+		break;
+	case H8300_INSN_INC_B:
+	case H8300_INSN_INC_W:
+	case H8300_INSN_INC_L:
+		emit("%s,%s,+=,%d,$o,V,:=", cmd->ops_count > 1 ? src : "1", dst, bits - 1);
+		set_nz(op, bits);
+		break;
+	case H8300_INSN_DEC_B:
+	case H8300_INSN_DEC_W:
+	case H8300_INSN_DEC_L:
+		emit("%s,%s,-=,%d,$b,%d,$b,^,V,:=", cmd->ops_count > 1 ? src : "1", dst, bits, bits - 1);
+		set_nz(op, bits);
+		break;
+	case H8300_INSN_OR_B:
+		emit("%s,%s,|=", src, dst);
+		set_logic_flags(op, bits);
+		break;
+	case H8300_INSN_XOR_B:
+		emit("%s,%s,^=", src, dst);
+		set_logic_flags(op, bits);
+		break;
+	case H8300_INSN_AND_B:
+		emit("%s,%s,&=", src, dst);
+		set_logic_flags(op, bits);
+		break;
+	case H8300_INSN_NOT_B:
+		emit("0xff,%s,^=", dst);
+		set_logic_flags(op, bits);
+		break;
+	case H8300_INSN_MOV_B:
+	case H8300_INSN_MOV_W:
+		if (cmd->fmt == H8300_INSN_FORMAT_R8R8 || cmd->fmt == H8300_INSN_FORMAT_R16R16) {
+			emit("%s,%s,=", src, dst);
+			set_logic_flags(op, bits);
+		}
+		break;
+	case H8300_INSN_MULXU_B:
+		emit("0xff,%s,&,%s,*,%s,=", dst, src, dst);
+		break;
+	case H8300_INSN_STC_B:
+		emit("ccr,%s,=", dst);
+		break;
+	case H8300_INSN_LDC_B:
+		emit("%s,ccr,=", src);
+		break;
+	case H8300_INSN_ORC:
+		emit("%s,ccr,|=", src);
+		break;
+	case H8300_INSN_XORC:
+		emit("%s,ccr,^=", src);
+		break;
+	case H8300_INSN_ANDC:
+		emit("%s,ccr,&=", src);
+		break;
+	case H8300_INSN_BSET:
+	case H8300_INSN_BNOT:
+	case H8300_INSN_BCLR:
+	case H8300_INSN_BTST: {
+		char bit[OPERAND_MAXLEN + 8];
+		if (cmd->ops[0].typ == H8300_OP_IMM) {
+			snprintf(bit, sizeof(bit), "%s", src);
+		} else {
+			snprintf(bit, sizeof(bit), "7,%s,&", src);
+		}
+		if (cmd->id == H8300_INSN_BSET) {
+			emit("%s,1,<<,%s,|=", bit, dst);
+		} else if (cmd->id == H8300_INSN_BNOT) {
+			emit("%s,1,<<,%s,^=", bit, dst);
+		} else if (cmd->id == H8300_INSN_BCLR) {
+			emit("%s,1,<<,0xff,^,%s,&=", bit, dst);
+		} else {
+			emit("%s,%s,>>,1,&,!,Z,:=", bit, dst);
+		}
+		break;
+	}
+	case H8300_INSN_BST:
+	case H8300_INSN_BIST:
+		emit("%s,%sC%s,<<,%s,1,<<,0xff,^,%s,&,|,%s,=", src,
+			cmd->id == H8300_INSN_BIST ? "1," : "", cmd->id == H8300_INSN_BIST ? ",^" : "", src, dst, dst);
+		break;
+	case H8300_INSN_BOR:
+	case H8300_INSN_BIOR:
+		bit_to_carry(op, src, dst, cmd->id == H8300_INSN_BIOR, "|=");
+		break;
+	case H8300_INSN_BXOR:
+	case H8300_INSN_BIXOR:
+		bit_to_carry(op, src, dst, cmd->id == H8300_INSN_BIXOR, "^=");
+		break;
+	case H8300_INSN_BAND:
+	case H8300_INSN_BIAND:
+		bit_to_carry(op, src, dst, cmd->id == H8300_INSN_BIAND, "&=");
+		break;
+	case H8300_INSN_BLD:
+	case H8300_INSN_BILD:
+		bit_to_carry(op, src, dst, cmd->id == H8300_INSN_BILD, ":=");
+		break;
+	default: {
+		if (cmd->id < H8300_INSN_BRA || cmd->id > H8300_INSN_BLE) {
+			break;
+		}
+		const ut32 target = (ut32)(cmd->pc + cmd->size + cmd->ops[0].disp) & (cmd->cpu_type == CPU_H8300H ? 0xffffff : 0xffff);
+		const char *condition = branch_condition(cmd->id);
+		if (condition) {
+			emit("%s,?{,0x%x,pc,=,}", condition, target);
+		} else {
+			emit("0x%x,pc,=", target);
+		}
+	}
+	}
 }

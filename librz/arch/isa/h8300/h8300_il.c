@@ -4,9 +4,7 @@
 #include "h8300_disas.h"
 #include <rz_il/rz_il_opbuilder_begin.h>
 
-#define INS_OPS(I)  (cmd->ops[(I)])
-#define PC_VAL      UADDR(cmd->pc)
-#define PC_NEXT_VAL UADDR(cmd->pc + cmd->size)
+#define INS_OPS(I) (cmd->ops[(I)])
 
 #define T_OP_DECL(T, I) \
 	H8300Operand *op = &INS_OPS(i); \
@@ -19,8 +17,9 @@
 #define DEPOSIT8(V, S, L, F)  UNSIGNED(8, DEPOSIT32(UNSIGNED(32, V), S, L, UNSIGNED(32, F)))
 #define EXTRACT1(V, S)        UNSIGNED(1, EXTRACT32(UNSIGNED(32, V), S, U32(1)))
 #define EXTRACTb(V, S)        NON_ZERO(EXTRACT32(UNSIGNED(32, V), S, U32(1)))
-#define UADDR(X)              UN(24, X)
-#define AS_ADDR(X)            UNSIGNED(24, X)
+/* An address of the H8/300 has 16 bits */
+#define UADDR(X)   UN(24, (X) & (cmd->cpu_type == CPU_H8300H ? 0xffffff : 0xffff))
+#define AS_ADDR(X) UNSIGNED(24, X)
 
 static inline ut8 r16_index_from_r8_register(H8300Register reg) {
 	return (reg - H8300_REG8_BEGIN) % 8 + H8300_REG16_BEGIN;
@@ -84,6 +83,7 @@ static inline RzILOpPure *r32_op_i(ut8 index) {
 		VARG(h8300_get_register_name(index)));
 }
 
+/* E is set before R is computed from x again: the lower half of x must not depend on E */
 static inline RzILOpEffect *r32_op_i_set(ut8 index, RzILOpPure *x) {
 	rz_return_val_if_fail(index >= H8300_ER0 && index <= H8300_ER7, NULL);
 	index = r16_index_from_r32_register(index);
@@ -126,9 +126,17 @@ static inline RzILOpEffect *rpredec_op_dec(H8300Instruction *cmd, ut8 i, ut8 x) 
 		: r16_op_i_set(op->reg, SUB(r16_op_i(op->reg), U16(x)));
 }
 
-static inline RzILOpPure *ri_op(ut8 N, H8300Instruction *cmd, ut8 i) {
+static inline RzILOpPure *ri_adr(H8300Instruction *cmd, ut8 i) {
 	T_OP_DECL(H8300_OP_RI, i);
-	return LOADW(N, AS_ADDR(INS_OPS(i).width == H8300Operand_32 ? r32_op_i(op->reg) : r16_op_i(op->reg)));
+	return AS_ADDR(INS_OPS(i).width == H8300Operand_32 ? r32_op_i(op->reg) : r16_op_i(op->reg));
+}
+
+static inline RzILOpPure *ri_op(ut8 N, H8300Instruction *cmd, ut8 i) {
+	RzILOpPure *adr = ri_adr(cmd, i);
+	if (!adr) {
+		return NULL;
+	}
+	return LOADW(N, adr);
 }
 
 static inline RzILOpEffect *ri_op_set(H8300Instruction *cmd, ut8 i, RzILOpPure *x) {
@@ -274,10 +282,6 @@ static inline RzILOpPure *sp_op_as_adr(const H8300Instruction *cmd) {
 	return AS_ADDR(sp_op(cmd));
 }
 
-static inline RzILOpEffect *sp_set(const H8300Instruction *cmd, RzILOpPure *x) {
-	return STOREW(sp_op_as_adr(cmd), x);
-}
-
 static inline RzILOpEffect *sp_dec(const H8300Instruction *cmd, ut8 x) {
 	return rx_op_i_set(sp_width_from_cpu_type(cmd->cpu_type), sp_index_from_cpu_type(cmd->cpu_type),
 		SUB(sp_op(cmd), UN(sp_width_from_cpu_type(cmd->cpu_type), x)));
@@ -286,6 +290,23 @@ static inline RzILOpEffect *sp_dec(const H8300Instruction *cmd, ut8 x) {
 static inline RzILOpEffect *sp_inc(const H8300Instruction *cmd, ut8 x) {
 	return rx_op_i_set(sp_width_from_cpu_type(cmd->cpu_type), sp_index_from_cpu_type(cmd->cpu_type),
 		ADD(sp_op(cmd), UN(sp_width_from_cpu_type(cmd->cpu_type), x)));
+}
+
+/* The size of a return address on the stack */
+static inline ut8 pc_slot(const H8300Instruction *cmd) {
+	return cmd->cpu_type == CPU_H8300H ? 4 : 2;
+}
+
+static inline RzILOpEffect *push_next_pc(const H8300Instruction *cmd) {
+	ut8 size = pc_slot(cmd);
+	return SEQ2(
+		sp_dec(cmd, size),
+		STOREW(sp_op_as_adr(cmd), UN(size * 8, (cmd->pc + cmd->size) & (cmd->cpu_type == CPU_H8300H ? 0xffffff : 0xffff))));
+}
+
+/* The address which is stored in a word, or in the lower 24 bits of a longword of the H8/300H */
+static inline RzILOpPure *load_pc(const H8300Instruction *cmd, RzILOpPure *adr) {
+	return AS_ADDR(LOADW(pc_slot(cmd) * 8, adr));
 }
 
 typedef enum {
@@ -347,9 +368,15 @@ static inline RzILOpEffect *op_mov_b(H8300Instruction *cmd) {
 			R8_X(1, VARL("data_value")),
 			ccr_xNZV0(8, VARL("data_value")));
 	case H8300_INSN_FORMAT_ABSR8:
-		return SEQ2(R8_X(1, abs_op(8, cmd, 0)), ccr_xNZV0(8, abs_op(8, cmd, 0)));
+		return SEQ3(
+			SETL("data_value", abs_op(8, cmd, 0)),
+			R8_X(1, VARL("data_value")),
+			ccr_xNZV0(8, VARL("data_value")));
 	case H8300_INSN_FORMAT_ABSR16:
-		return SEQ2(R16_X(1, abs_op(16, cmd, 0)), ccr_xNZV0(16, abs_op(16, cmd, 0)));
+		return SEQ3(
+			SETL("data_value", abs_op(16, cmd, 0)),
+			R16_X(1, VARL("data_value")),
+			ccr_xNZV0(16, VARL("data_value")));
 	case H8300_INSN_FORMAT_R8ABS:
 		return SEQ2(abs_op_set(cmd, 1, R8_OP(0)), ccr_xNZV0(8, R8_OP(0)));
 	case H8300_INSN_FORMAT_IMMR8:
@@ -357,21 +384,28 @@ static inline RzILOpEffect *op_mov_b(H8300Instruction *cmd) {
 	case H8300_INSN_FORMAT_R8RI:
 		return SEQ2(ri_op_set(cmd, 1, R8_OP(0)), ccr_xNZV0(8, R8_OP(0)));
 	case H8300_INSN_FORMAT_RIR8:
-		return SEQ2(R8_X(1, ri_op(8, cmd, 0)), ccr_xNZV0(8, ri_op(8, cmd, 0)));
+		return SEQ3(
+			SETL("data_value", ri_op(8, cmd, 0)),
+			R8_X(1, VARL("data_value")),
+			ccr_xNZV0(8, VARL("data_value")));
 	case H8300_INSN_FORMAT_R8RD:
 		return SEQ2(rd_op_set(cmd, 1, R8_OP(0)), ccr_xNZV0(8, R8_OP(0)));
 	case H8300_INSN_FORMAT_RDR8:
-		return SEQ2(R8_X(1, RD_OP(8, 0)), ccr_xNZV0(8, RD_OP(8, 0)));
+		return SEQ3(
+			SETL("data_value", RD_OP(8, 0)),
+			R8_X(1, VARL("data_value")),
+			ccr_xNZV0(8, VARL("data_value")));
 	case H8300_INSN_FORMAT_R8RDEC:
 		return SEQ3(
 			rpredec_op_dec(cmd, 1, 1),
 			STORE(AS_ADDR(rpredec_op(cmd, 1)), R8_OP(0)),
 			ccr_xNZV0(8, R8_OP(0)));
 	case H8300_INSN_FORMAT_RINCR8:
-		return SEQ3(
-			R8_X(1, LOAD(AS_ADDR(rpostinc_op(cmd, 0)))),
+		return SEQ4(
+			SETL("data_value", LOAD(AS_ADDR(rpostinc_op(cmd, 0)))),
+			R8_X(1, VARL("data_value")),
 			rpostinc_op_inc(cmd, 0, 1),
-			ccr_xNZV0(8, R8_OP(1)));
+			ccr_xNZV0(8, VARL("data_value")));
 	default: NOT_IMPLEMENTED;
 	}
 }
@@ -473,14 +507,19 @@ static inline RzILOpEffect *op_mov_l(H8300Instruction *cmd) {
 #define ADD3(X, Y, Z) ADD(X, ADD(Y, Z))
 #define SUB3(X, Y, Z) SUB(X, ADD(Y, Z))
 
-static inline RzILOpEffect *ccr_add(RzILOpPure *a, RzILOpPure *b, RzILOpBool *c, ut8 n, ut8 carry_h, ut8 carry_c) {
+/* ADDX and SUBX only clear Z, to test a value which is longer than the operands */
+static inline RzILOpBool *ccr_extend_z(RzILOpBool *zero, bool extend) {
+	return extend ? AND(ccr_val(CCR_Z), zero) : zero;
+}
+
+static inline RzILOpEffect *ccr_add(RzILOpPure *a, RzILOpPure *b, RzILOpBool *c, ut8 n, ut8 carry_h, ut8 carry_c, bool extend) {
 	RzILOpPure *lown = ADD3(LOGAND(a, UN(n, (1ULL << (carry_h + 1)) - 1)),
 		LOGAND(b, UN(n, (1ULL << (carry_h + 1)) - 1)), BOOL_TO_BV(c, n));
 	RzILOpPure *H = NON_ZERO(LOGAND(lown, UN(n, 1ULL << (carry_h + 1))));
 
 	RzILOpPure *sum = ADD3(UNSIGNED(n * 2, DUP(a)), UNSIGNED(n * 2, DUP(b)), BOOL_TO_BV(DUP(c), n * 2));
 	RzILOpPure *N = NON_ZERO(LOGAND(sum, UN(n * 2, 1ULL << (n - 1))));
-	RzILOpPure *Z = IS_ZERO(DUP(sum));
+	RzILOpPure *Z = ccr_extend_z(IS_ZERO(UNSIGNED(n, DUP(sum))), extend);
 	RzILOpPure *C = NON_ZERO(LOGAND(DUP(sum), UN(n * 2, 1ULL << (carry_c + 1))));
 	RzILOpPure *V = AND(BEQ(MSB(DUP(a)), MSB(DUP(b))), BNE(MSB(DUP(a)), DUP(N)));
 	return SEQ5(
@@ -491,15 +530,15 @@ static inline RzILOpEffect *ccr_add(RzILOpPure *a, RzILOpPure *b, RzILOpBool *c,
 		ccr_set(CCR_V, V));
 }
 
-static inline RzILOpEffect *ccr_sub(RzILOpPure *a, RzILOpPure *b, RzILOpBool *c, ut8 n, ut8 carry_h, ut8 carry_c) {
+static inline RzILOpEffect *ccr_sub(RzILOpPure *a, RzILOpPure *b, RzILOpBool *c, ut8 n, ut8 carry_h, ut8 carry_c, bool extend) {
 	RzILOpPure *lown = SUB3(LOGAND(a, UN(n, (1ULL << (carry_h + 1)) - 1)),
 		LOGAND(b, UN(n, (1ULL << (carry_h + 1)) - 1)), BOOL_TO_BV(c, n));
 	RzILOpPure *H = NON_ZERO(LOGAND(lown, UN(n, 1ULL << (carry_h + 1))));
 
-	RzILOpPure *res = SUB3(SIGNED(n * 2, DUP(a)), SIGNED(n * 2, DUP(b)), BOOL_TO_BV(DUP(c), n * 2));
+	RzILOpPure *res = SUB3(UNSIGNED(n * 2, DUP(a)), UNSIGNED(n * 2, DUP(b)), BOOL_TO_BV(DUP(c), n * 2));
 	RzILOpPure *N = NON_ZERO(LOGAND(res, UN(n * 2, 1ULL << (n - 1))));
-	RzILOpPure *Z = IS_ZERO(DUP(res));
-	RzILOpPure *C = SLT(DUP(res), SN(n * 2, 0));
+	RzILOpPure *Z = ccr_extend_z(IS_ZERO(UNSIGNED(n, DUP(res))), extend);
+	RzILOpPure *C = NON_ZERO(LOGAND(DUP(res), UN(n * 2, 1ULL << (carry_c + 1))));
 	RzILOpPure *V = AND(BNE(MSB(DUP(a)), MSB(DUP(b))), BNE(MSB(DUP(a)), DUP(N)));
 	return SEQ5(
 		ccr_set(CCR_H, H),
@@ -509,12 +548,14 @@ static inline RzILOpEffect *ccr_sub(RzILOpPure *a, RzILOpPure *b, RzILOpBool *c,
 		ccr_set(CCR_V, V));
 }
 
-#define ccr_add_b(A, B, C) ccr_add(A, B, C, 8, 3, 7)
-#define ccr_add_w(A, B, C) ccr_add(A, B, C, 16, 11, 15)
-#define ccr_add_l(A, B, C) ccr_add(A, B, C, 32, 27, 31)
-#define ccr_sub_b(A, B, C) ccr_sub(A, B, C, 8, 3, 7)
-#define ccr_sub_w(A, B, C) ccr_sub(A, B, C, 16, 11, 15)
-#define ccr_sub_l(A, B, C) ccr_sub(A, B, C, 32, 27, 31)
+#define ccr_add_b(A, B)   ccr_add(A, B, IL_FALSE, 8, 3, 7, false)
+#define ccr_add_w(A, B)   ccr_add(A, B, IL_FALSE, 16, 11, 15, false)
+#define ccr_add_l(A, B)   ccr_add(A, B, IL_FALSE, 32, 27, 31, false)
+#define ccr_addx(A, B, C) ccr_add(A, B, C, 8, 3, 7, true)
+#define ccr_sub_b(A, B)   ccr_sub(A, B, IL_FALSE, 8, 3, 7, false)
+#define ccr_sub_w(A, B)   ccr_sub(A, B, IL_FALSE, 16, 11, 15, false)
+#define ccr_sub_l(A, B)   ccr_sub(A, B, IL_FALSE, 32, 27, 31, false)
+#define ccr_subx(A, B, C) ccr_sub(A, B, C, 8, 3, 7, true)
 
 static inline RzILOpEffect *op_add_b(H8300Instruction *cmd) {
 	switch (cmd->fmt) {
@@ -523,13 +564,13 @@ static inline RzILOpEffect *op_add_b(H8300Instruction *cmd) {
 			SETL("_0", R8_OP(0)),
 			SETL("_1", R8_OP(1)),
 			R8_X(1, ADD(VARL("_0"), VARL("_1"))),
-			ccr_add_b(VARL("_0"), VARL("_1"), IL_FALSE));
+			ccr_add_b(VARL("_0"), VARL("_1")));
 	case H8300_INSN_FORMAT_IMMR8:
 		return SEQ4(
 			SETL("_0", IMM8_OP(0)),
 			SETL("_1", R8_OP(1)),
 			R8_X(1, ADD(VARL("_0"), VARL("_1"))),
-			ccr_add_b(VARL("_0"), VARL("_1"), IL_FALSE));
+			ccr_add_b(VARL("_0"), VARL("_1")));
 	default: NOT_IMPLEMENTED;
 	}
 }
@@ -541,13 +582,13 @@ static inline RzILOpEffect *op_add_w(H8300Instruction *cmd) {
 			SETL("_0", R16_OP(0)),
 			SETL("_1", R16_OP(1)),
 			R16_X(1, ADD(VARL("_0"), VARL("_1"))),
-			ccr_add(VARL("_0"), VARL("_1"), IL_FALSE, 16, 11, 15));
+			ccr_add_w(VARL("_0"), VARL("_1")));
 	case H8300_INSN_FORMAT_IMMR16:
 		return SEQ4(
 			SETL("_0", IMM_OP(16, 0)),
 			SETL("_1", R16_OP(1)),
 			R16_X(1, ADD(VARL("_0"), VARL("_1"))),
-			ccr_add(VARL("_0"), VARL("_1"), IL_FALSE, 16, 11, 15));
+			ccr_add_w(VARL("_0"), VARL("_1")));
 	default: NOT_IMPLEMENTED;
 	}
 }
@@ -559,13 +600,13 @@ static inline RzILOpEffect *op_add_l(H8300Instruction *cmd) {
 			SETL("_0", R32_OP(0)),
 			SETL("_1", R32_OP(1)),
 			R32_X(1, ADD(VARL("_0"), VARL("_1"))),
-			ccr_add(VARL("_0"), VARL("_1"), IL_FALSE, 32, 27, 31));
+			ccr_add_l(VARL("_0"), VARL("_1")));
 	case H8300_INSN_FORMAT_IMMR32:
 		return SEQ4(
 			SETL("_0", IMM_OP(32, 0)),
 			SETL("_1", R32_OP(1)),
 			R32_X(1, ADD(VARL("_0"), VARL("_1"))),
-			ccr_add(VARL("_0"), VARL("_1"), IL_FALSE, 32, 27, 31));
+			ccr_add_l(VARL("_0"), VARL("_1")));
 	default: NOT_IMPLEMENTED;
 	}
 }
@@ -589,43 +630,19 @@ static inline RzILOpEffect *op_addx(H8300Instruction *cmd) {
 			SETL("_0", IMM8_OP(0)),
 			SETL("_1", R8_OP(1)),
 			R8_X(1, ADD3(VARL("_0"), VARL("_1"), B_TO_8(VARL("_c")))),
-			ccr_add_b(VARL("_0"), VARL("_1"), VARL("_c"))
-
-		);
+			ccr_addx(VARL("_0"), VARL("_1"), VARL("_c")));
 	case H8300_INSN_FORMAT_R8R8:
 		return SEQ5(
 			SETL("_c", C),
 			SETL("_0", R8_OP(0)),
 			SETL("_1", R8_OP(1)),
 			R8_X(1, ADD3(VARL("_0"), VARL("_1"), B_TO_8(VARL("_c")))),
-			ccr_add_b(VARL("_0"), VARL("_1"), VARL("_c")));
+			ccr_addx(VARL("_0"), VARL("_1"), VARL("_c")));
 	default:
 		rz_il_op_pure_free(C);
 		NOT_IMPLEMENTED;
 	}
 }
-
-static inline RzILOpEffect *ccr_cmp(RzILOpPure *a, RzILOpPure *b, RzILOpBool *c, ut8 n, ut8 carry_h, ut8 carry_c) {
-	RzILOpPure *lown = ADD3(LOGAND(a, UN(n, (1ULL << (carry_h + 1)) - 1)),
-		LOGAND(b, UN(n, (1ULL << (carry_h + 1)) - 1)), BOOL_TO_BV(c, n));
-	RzILOpPure *H = NON_ZERO(LOGAND(lown, UN(n, 1ULL << (carry_h + 1))));
-
-	RzILOpPure *res = SUB3(SIGNED(n * 2, DUP(a)), SIGNED(n * 2, DUP(b)), BOOL_TO_BV(DUP(c), n * 2));
-	RzILOpPure *N = NON_ZERO(LOGAND(res, UN(n * 2, 1ULL << (n - 1))));
-	RzILOpPure *Z = IS_ZERO(DUP(res));
-	RzILOpPure *C = ULT(DUP(a), DUP(b));
-	RzILOpPure *V = AND(BNE(MSB(DUP(a)), MSB(DUP(b))), BNE(MSB(DUP(a)), DUP(N)));
-	return SEQ5(
-		ccr_set(CCR_H, H),
-		ccr_set(CCR_N, N),
-		ccr_set(CCR_Z, Z),
-		ccr_set(CCR_C, C),
-		ccr_set(CCR_V, V));
-}
-
-#define ccr_cmp_b(a, b) ccr_cmp(a, b, IL_FALSE, 8, 3, 7)
-#define ccr_cmp_w(a, b) ccr_cmp(a, b, IL_FALSE, 16, 11, 15)
-#define ccr_cmp_l(a, b) ccr_cmp(a, b, IL_FALSE, 32, 27, 31)
 
 typedef RzILOpPure *(*op2)(RzILOpPure *a, RzILOpPure *b);
 typedef RzILOpPure *(*op1)(RzILOpPure *a);
@@ -663,12 +680,11 @@ static inline RzILOpEffect *op_logical1(H8300Instruction *cmd, RzILOpPure *a, op
 static inline RzILOpEffect *op_neg(H8300Instruction *cmd) {
 	switch (cmd->fmt) {
 	case H8300_INSN_FORMAT_R8:
-		// TODO: fix ccr_sub
-		return op_logical1(cmd, R8_OP(0), rz_il_op_new_neg, ccr_sub_b(S8(0), R8_OP(0), IL_FALSE), 8);
+		return op_logical1(cmd, R8_OP(0), rz_il_op_new_neg, ccr_sub_b(S8(0), R8_OP(0)), 8);
 	case H8300_INSN_FORMAT_R16:
-		return op_logical1(cmd, R16_OP(0), rz_il_op_new_neg, ccr_sub_w(S16(0), R16_OP(0), IL_FALSE), 16);
+		return op_logical1(cmd, R16_OP(0), rz_il_op_new_neg, ccr_sub_w(S16(0), R16_OP(0)), 16);
 	case H8300_INSN_FORMAT_R32:
-		return op_logical1(cmd, R32_OP(0), rz_il_op_new_neg, ccr_sub_l(S32(0), R32_OP(0), IL_FALSE), 32);
+		return op_logical1(cmd, R32_OP(0), rz_il_op_new_neg, ccr_sub_l(S32(0), R32_OP(0)), 32);
 	default: NOT_IMPLEMENTED;
 	}
 }
@@ -835,22 +851,33 @@ static inline RzILOpEffect *op_divxu(H8300Instruction *cmd, ut8 N) {
 		RX_X(N * 2, 1, APPEND(VARL("remainder"), VARL("quotient"))));
 }
 
+/* The remainder has the sign of the dividend. N is the sign of a quotient that is not zero. */
 static inline RzILOpEffect *op_divxs(H8300Instruction *cmd, ut8 N) {
-	return SEQ4(
-		SETL("quotient", SIGNED(N, SDIV(RX_OP(N * 2, 1), SIGNED(N * 2, RX_OP(N, 0))))),
-		SETL("remainder", SIGNED(N, SMOD(RX_OP(N * 2, 1), SIGNED(N * 2, RX_OP(N, 0))))),
-		ccr_xNZ(N, RX_OP(N, 0)),
-		RX_X(N * 2, 1, APPEND(VARL("remainder"), VARL("quotient"))));
+	return SEQ6(
+		SETL("dividend", RX_OP(N * 2, 1)),
+		SETL("divisor", SIGNED(N * 2, RX_OP(N, 0))),
+		SETL("quotient", SDIV(VARL("dividend"), VARL("divisor"))),
+		SETL("remainder", SUB(VARL("dividend"), MUL(VARL("quotient"), VARL("divisor")))),
+		SEQ2(
+			ccr_set(CCR_N, XOR(MSB(VARL("dividend")), MSB(VARL("divisor")))),
+			ccr_set(CCR_Z, IS_ZERO(VARL("divisor")))),
+		RX_X(N * 2, 1, APPEND(UNSIGNED(N, VARL("remainder")), UNSIGNED(N, VARL("quotient")))));
 }
 
 static inline RzILOpEffect *op_mulxu(H8300Instruction *cmd, ut8 N) {
-	return RX_X(N * 2, 1, MUL(UNSIGNED(N * 2, RX_OP(N, 0)), LOGAND(RX_OP(N * 2, 1), UN(N * 2, (1 << N) - 1))));
+	return SEQ2(
+		SETL("product", MUL(UNSIGNED(N * 2, RX_OP(N, 0)), LOGAND(RX_OP(N * 2, 1), UN(N * 2, (1 << N) - 1)))),
+		RX_X(N * 2, 1, VARL("product")));
 }
 
 static inline RzILOpEffect *op_mulxs(H8300Instruction *cmd, ut8 N) {
-	return RX_X(N * 2, 1, MUL(SIGNED(N * 2, RX_OP(N, 0)), LOGAND(RX_OP(N * 2, 1), UN(N * 2, (1 << N) - 1))));
+	return SEQ3(
+		SETL("product", MUL(SIGNED(N * 2, RX_OP(N, 0)), SIGNED(N * 2, UNSIGNED(N, RX_OP(N * 2, 1))))),
+		RX_X(N * 2, 1, VARL("product")),
+		ccr_xNZ(N * 2, VARL("product")));
 }
 
+/* The size of the operation is the size of the counter, bytes are copied */
 static inline RzILOpEffect *op_eepmov(const H8300Instruction *cmd, ut8 N) {
 	const H8300Register _4 = N == 8 ? H8300_R4L : H8300_R4;
 	const H8300Register _5 = cmd->cpu_type == CPU_H8300H ? H8300_ER5 : H8300_R5;
@@ -859,10 +886,10 @@ static inline RzILOpEffect *op_eepmov(const H8300Instruction *cmd, ut8 N) {
 	return REPEAT(
 		NE(rx_op_i(N, _4), UN(N, 0)),
 		SEQ5(
-			SETL("data_val", LOADW(N, AS_ADDR(rx_op_i(_56sz, _5)))),
-			STOREW(AS_ADDR(rx_op_i(_56sz, _6)), VARL("data_val")),
-			rx_op_i_set(_56sz, _5, ADD(rx_op_i(_56sz, _5), UN(_56sz, N / 8))),
-			rx_op_i_set(_56sz, _6, ADD(rx_op_i(_56sz, _6), UN(_56sz, N / 8))),
+			SETL("data_val", LOAD(AS_ADDR(rx_op_i(_56sz, _5)))),
+			STORE(AS_ADDR(rx_op_i(_56sz, _6)), VARL("data_val")),
+			rx_op_i_set(_56sz, _5, ADD(rx_op_i(_56sz, _5), UN(_56sz, 1))),
+			rx_op_i_set(_56sz, _6, ADD(rx_op_i(_56sz, _6), UN(_56sz, 1))),
 			rx_op_i_set(N, _4, SUB(rx_op_i(N, _4), UN(N, 1)))));
 }
 
@@ -875,7 +902,7 @@ static inline RzILOpEffect *op_extu(H8300Instruction *cmd, ut8 N) {
 
 static inline RzILOpEffect *op_exts(H8300Instruction *cmd, ut8 N) {
 	return SEQ3(
-		SETL("val", UNSIGNED(N, SEXTRACT32(UNSIGNED(32, RX_OP(N, 0)), U32(N / 2), U32(N / 2)))),
+		SETL("val", UNSIGNED(N, SEXTRACT32(UNSIGNED(32, RX_OP(N, 0)), U32(0), U32(N / 2)))),
 		RX_X(N, 0, VARL("val")),
 		ccr_xNZV0(N, VARL("val")));
 }
@@ -952,13 +979,37 @@ static inline RzILOpEffect *op_shlr(H8300Instruction *cmd, ut8 N) {
 		RX_X(N, 0, VARL("result")));
 }
 
-static inline RzILOpPure *vector_addr(H8300Instruction *cmd, ut8 x) {
-	// TODO: This is a temporary solution, distinguish between normal and advanced mode
-	switch (x) {
-	case 0: return UADDR(0x20);
-	case 1: return UADDR(0x24);
-	case 2: return UADDR(0x28);
-	case 3: return UADDR(0x2c);
+/* CCR and PC share a longword on the stack of the H8/300H. The H8/300 has a word for each, with CCR in both bytes of its word. */
+static inline RzILOpEffect *op_trapa(H8300Instruction *cmd) {
+	ut32 next = cmd->pc + cmd->size;
+	RzILOpPure *frame = cmd->cpu_type == CPU_H8300H
+		? APPEND(VARG("ccr"), UADDR(next))
+		: APPEND(APPEND(VARG("ccr"), VARG("ccr")), UN(16, next & 0xffff));
+	ut32 vector = (cmd->cpu_type == CPU_H8300H ? 0x20 : 0x10) + INS_OPS(0).imm * pc_slot(cmd);
+	return SEQ4(
+		sp_dec(cmd, 4),
+		STOREW(sp_op_as_adr(cmd), frame),
+		ccr_set(CCR_I, IL_TRUE),
+		JMP(load_pc(cmd, UADDR(vector))));
+}
+
+/* The target is read before the return address is pushed */
+static inline RzILOpEffect *op_jsr(H8300Instruction *cmd) {
+	switch (cmd->fmt) {
+	case H8300_INSN_FORMAT_RI:
+		return SEQ3(
+			SETL("target", ri_adr(cmd, 0)),
+			push_next_pc(cmd),
+			JMP(VARL("target")));
+	case H8300_INSN_FORMAT_ABS:
+		return SEQ2(
+			push_next_pc(cmd),
+			JMP(UADDR(INS_OPS(0).imm)));
+	case H8300_INSN_FORMAT_MI8:
+		return SEQ3(
+			SETL("target", load_pc(cmd, MI8_OP(0))),
+			push_next_pc(cmd),
+			JMP(VARL("target")));
 	default: NOT_IMPLEMENTED;
 	}
 }
@@ -978,17 +1029,17 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 	case H8300_INSN_CMP_L:
 		switch (cmd->fmt) {
 		case H8300_INSN_FORMAT_IMMR8:
-			return ccr_cmp_b(R8_OP(1), IMM8_OP(0));
+			return ccr_sub_b(R8_OP(1), IMM8_OP(0));
 		case H8300_INSN_FORMAT_R8R8:
-			return ccr_cmp_b(R8_OP(1), R8_OP(0));
+			return ccr_sub_b(R8_OP(1), R8_OP(0));
 		case H8300_INSN_FORMAT_R16R16:
-			return ccr_cmp_w(R16_OP(1), R16_OP(0));
+			return ccr_sub_w(R16_OP(1), R16_OP(0));
 		case H8300_INSN_FORMAT_IMMR16:
-			return ccr_cmp_w(R16_OP(1), IMM_OP(16, 0));
+			return ccr_sub_w(R16_OP(1), IMM_OP(16, 0));
 		case H8300_INSN_FORMAT_R32R32:
-			return ccr_cmp_l(R32_OP(1), R32_OP(0));
+			return ccr_sub_l(R32_OP(1), R32_OP(0));
 		case H8300_INSN_FORMAT_IMMR32:
-			return ccr_cmp_l(R32_OP(1), IMM_OP(32, 0));
+			return ccr_sub_l(R32_OP(1), IMM_OP(32, 0));
 		default: NOT_IMPLEMENTED;
 		}
 	case H8300_INSN_SUB_B:
@@ -1000,31 +1051,31 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 				SETL("_0", R8_OP(0)),
 				SETL("_1", R8_OP(1)),
 				R8_X(1, SUB(VARL("_1"), VARL("_0"))),
-				ccr_sub_b(VARL("_1"), VARL("_0"), IL_FALSE));
+				ccr_sub_b(VARL("_1"), VARL("_0")));
 		case H8300_INSN_FORMAT_R16R16:
 			return SEQ4(
 				SETL("_0", R16_OP(0)),
 				SETL("_1", R16_OP(1)),
 				R16_X(1, SUB(VARL("_1"), VARL("_0"))),
-				ccr_sub_w(VARL("_1"), VARL("_0"), IL_FALSE));
+				ccr_sub_w(VARL("_1"), VARL("_0")));
 		case H8300_INSN_FORMAT_IMMR16:
 			return SEQ4(
 				SETL("_0", IMM16_OP(0)),
 				SETL("_1", R16_OP(1)),
 				R16_X(1, SUB(VARL("_1"), VARL("_0"))),
-				ccr_sub_w(VARL("_1"), VARL("_0"), IL_FALSE));
+				ccr_sub_w(VARL("_1"), VARL("_0")));
 		case H8300_INSN_FORMAT_R32R32:
 			return SEQ4(
 				SETL("_0", R32_OP(0)),
 				SETL("_1", R32_OP(1)),
 				R32_X(1, SUB(VARL("_1"), VARL("_0"))),
-				ccr_sub_l(VARL("_1"), VARL("_0"), IL_FALSE));
+				ccr_sub_l(VARL("_1"), VARL("_0")));
 		case H8300_INSN_FORMAT_IMMR32:
 			return SEQ4(
 				SETL("_0", IMM32_OP(0)),
 				SETL("_1", R32_OP(1)),
 				R32_X(1, SUB(VARL("_1"), VARL("_0"))),
-				ccr_sub_l(VARL("_1"), VARL("_0"), IL_FALSE));
+				ccr_sub_l(VARL("_1"), VARL("_0")));
 		default: NOT_IMPLEMENTED;
 		}
 	case H8300_INSN_SUBX:
@@ -1034,15 +1085,15 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 				SETL("_c", ccr_val(CCR_C)),
 				SETL("_0", R8_OP(0)),
 				SETL("_1", R8_OP(1)),
-				R8_X(1, SUB(VARL("_1"), VARL("_0"))),
-				ccr_cmp(VARL("_1"), VARL("_0"), VARL("_c"), 8, 3, 7));
+				R8_X(1, SUB3(VARL("_1"), VARL("_0"), B_TO_8(VARL("_c")))),
+				ccr_subx(VARL("_1"), VARL("_0"), VARL("_c")));
 		case H8300_INSN_FORMAT_IMMR8:
 			return SEQ5(
 				SETL("_c", ccr_val(CCR_C)),
 				SETL("_0", IMM8_OP(0)),
 				SETL("_1", R8_OP(1)),
-				R8_X(1, SUB(VARL("_1"), VARL("_0"))),
-				ccr_cmp(VARL("_1"), VARL("_0"), VARL("_c"), 8, 3, 7));
+				R8_X(1, SUB3(VARL("_1"), VARL("_0"), B_TO_8(VARL("_c")))),
+				ccr_subx(VARL("_1"), VARL("_0"), VARL("_c")));
 		default: NOT_IMPLEMENTED;
 		}
 	case H8300_INSN_SUBS:
@@ -1066,17 +1117,18 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 	case H8300_INSN_SLEEP: return NOP();
 	case H8300_INSN_STC_B: return R8_X(1, VARG("ccr"));
 	case H8300_INSN_STC_W:
+		/* The CCR is at the even address, the other byte is not specified */
 		switch (cmd->fmt) {
 		case H8300_INSN_FORMAT_RI:
-			return ri_op_set(cmd, 1, UNSIGNED(16, VARG("ccr")));
+			return ri_op_set(cmd, 1, APPEND(VARG("ccr"), VARG("ccr")));
 		case H8300_INSN_FORMAT_RD:
-			return rd_op_set(cmd, 1, UNSIGNED(16, VARG("ccr")));
+			return rd_op_set(cmd, 1, APPEND(VARG("ccr"), VARG("ccr")));
 		case H8300_INSN_FORMAT_RPREDEC:
 			return SEQ2(
 				rpredec_op_dec(cmd, 1, 2),
-				STOREW(AS_ADDR(rpredec_op(cmd, 1)), UNSIGNED(16, VARG("ccr"))));
+				STOREW(AS_ADDR(rpredec_op(cmd, 1)), APPEND(VARG("ccr"), VARG("ccr"))));
 		case H8300_INSN_FORMAT_ABS:
-			return abs_op_set(cmd, 1, UNSIGNED(16, VARG("ccr")));
+			return abs_op_set(cmd, 1, APPEND(VARG("ccr"), VARG("ccr")));
 		default: NOT_IMPLEMENTED;
 		}
 	case H8300_INSN_LDC_B:
@@ -1118,13 +1170,13 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 				SETL("_prev", R16_OP(1)),
 				SETL("_res", SUB(R16_OP(1), IMM16_OP(0))),
 				R16_X(1, VARL("_res")),
-				ccr_xNZV(16, VARL("_res"), SLE(VARL("_prev"), S16(0x8001))));
+				ccr_xNZV(16, VARL("_res"), AND(MSB(VARL("_prev")), INV(MSB(VARL("_res"))))));
 		case H8300_INSN_FORMAT_IMMR32:
 			return SEQ4(
 				SETL("_prev", R32_OP(1)),
 				SETL("_res", SUB(R32_OP(1), IMM32_OP(0))),
 				R32_X(1, VARL("_res")),
-				ccr_xNZV(32, VARL("_res"), SLE(VARL("_prev"), S32(0x80000001))));
+				ccr_xNZV(32, VARL("_res"), AND(MSB(VARL("_prev")), INV(MSB(VARL("_res"))))));
 		default: NOT_IMPLEMENTED;
 		}
 	case H8300_INSN_INC_B:
@@ -1142,13 +1194,13 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 				SETL("_prev", R16_OP(1)),
 				SETL("_res", ADD(R16_OP(1), IMM16_OP(0))),
 				R16_X(1, VARL("_res")),
-				ccr_xNZV(16, VARL("_res"), SGE(VARL("_prev"), S16(0x7ffe))));
+				ccr_xNZV(16, VARL("_res"), AND(INV(MSB(VARL("_prev"))), MSB(VARL("_res")))));
 		case H8300_INSN_FORMAT_IMMR32:
 			return SEQ4(
 				SETL("_prev", R32_OP(1)),
 				SETL("_res", ADD(R32_OP(1), IMM32_OP(0))),
 				R32_X(1, VARL("_res")),
-				ccr_xNZV(32, VARL("_res"), SGE(VARL("_prev"), S32(0x7ffffffe))));
+				ccr_xNZV(32, VARL("_res"), AND(INV(MSB(VARL("_prev"))), MSB(VARL("_res")))));
 		default: NOT_IMPLEMENTED;
 		}
 	case H8300_INSN_DAA: return op_daa(cmd);
@@ -1212,8 +1264,8 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 		return op_Bcc(cmd, INV(ccr_val(CCR_V)));
 	case H8300_INSN_BVS:
 		return op_Bcc(cmd, ccr_val(CCR_V));
-	case H8300_INSN_BPL: return op_Bcc(cmd, INV(ccr_val(CCR_Z)));
-	case H8300_INSN_BMI: return op_Bcc(cmd, ccr_val(CCR_Z));
+	case H8300_INSN_BPL: return op_Bcc(cmd, INV(ccr_val(CCR_N)));
+	case H8300_INSN_BMI: return op_Bcc(cmd, ccr_val(CCR_N));
 	case H8300_INSN_BGE:
 		return op_Bcc(cmd, INV(XOR(ccr_val(CCR_N), ccr_val(CCR_V))));
 	case H8300_INSN_BLT:
@@ -1243,49 +1295,30 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 	case H8300_INSN_EXTU_L: return op_extu(cmd, 32);
 	case H8300_INSN_RTS:
 		return SEQ3(
-			SETL("@sp", LOADW(32, sp_op_as_adr(cmd))),
-			sp_inc(cmd, 4),
-			JMP(UNSIGNED(24, VARL("@sp"))));
+			SETL("@sp", load_pc(cmd, sp_op_as_adr(cmd))),
+			sp_inc(cmd, pc_slot(cmd)),
+			JMP(VARL("@sp")));
 	case H8300_INSN_RTE:
 		return SEQ4(
 			SETL("ccr_pc", LOADW(32, sp_op_as_adr(cmd))),
 			sp_inc(cmd, 4),
 			SETG("ccr", UNSIGNED(8, SHIFTR0(VARL("ccr_pc"), U8(24)))),
-			JMP(UNSIGNED(24, VARL("ccr_pc"))));
+			JMP(cmd->cpu_type == CPU_H8300H ? AS_ADDR(VARL("ccr_pc")) : AS_ADDR(UNSIGNED(16, VARL("ccr_pc")))));
 	case H8300_INSN_BSR:
-		return SEQ3(
-			sp_dec(cmd, 4),
-			STOREW(sp_op_as_adr(cmd), PC_VAL),
-			JMP(ADD(PC_VAL, PCREL_OP(0))));
+		return SEQ2(
+			push_next_pc(cmd),
+			JMP(PCREL_OP(0)));
 	case H8300_INSN_JMP:
 		switch (cmd->fmt) {
 		case H8300_INSN_FORMAT_RI:
-			return JMP(ri_op(24, cmd, 0));
+			return JMP(ri_adr(cmd, 0));
 		case H8300_INSN_FORMAT_ABS:
 			return JMP(UADDR(INS_OPS(0).imm));
 		case H8300_INSN_FORMAT_MI8:
-			return JMP(LOADW(24, MI8_OP(0)));
+			return JMP(load_pc(cmd, MI8_OP(0)));
 		default: NOT_IMPLEMENTED;
 		}
-	case H8300_INSN_JSR:
-		switch (cmd->fmt) {
-		case H8300_INSN_FORMAT_RI:
-			return SEQ3(
-				sp_dec(cmd, 4),
-				STOREW(sp_op_as_adr(cmd), UNSIGNED(32, PC_NEXT_VAL)),
-				JMP(ri_op(24, cmd, 0)));
-		case H8300_INSN_FORMAT_ABS:
-			return SEQ3(
-				sp_dec(cmd, 4),
-				STOREW(sp_op_as_adr(cmd), UNSIGNED(32, PC_NEXT_VAL)),
-				JMP(UADDR(INS_OPS(0).imm)));
-		case H8300_INSN_FORMAT_MI8:
-			return SEQ3(
-				sp_dec(cmd, 4),
-				STOREW(sp_op_as_adr(cmd), UNSIGNED(32, PC_NEXT_VAL)),
-				JMP(LOADW(24, MI8_OP(0))));
-		default: NOT_IMPLEMENTED;
-		}
+	case H8300_INSN_JSR: return op_jsr(cmd);
 	case H8300_INSN_BSET:
 #define BIT_NO (INS_OPS(0).typ == H8300_OP_IMM ? UNSIGNED(32, IMM8_OP(0)) : UNSIGNED(32, LOGAND(R8_OP(0), U8(0x7))))
 		switch (cmd->fmt) {
@@ -1330,13 +1363,13 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 		switch (cmd->fmt) {
 		case H8300_INSN_FORMAT_IMMR8:
 		case H8300_INSN_FORMAT_R8R8:
-			return ccr_set(CCR_Z, EXTRACTb(R8_OP(1), BIT_NO));
+			return ccr_set(CCR_Z, INV(EXTRACTb(R8_OP(1), BIT_NO)));
 		case H8300_INSN_FORMAT_IMMRI:
 		case H8300_INSN_FORMAT_R8RI:
-			return ccr_set(CCR_Z, EXTRACTb(ri_op(8, cmd, 1), BIT_NO));
+			return ccr_set(CCR_Z, INV(EXTRACTb(ri_op(8, cmd, 1), BIT_NO)));
 		case H8300_INSN_FORMAT_IMMABS:
 		case H8300_INSN_FORMAT_R8ABS:
-			return ccr_set(CCR_Z, EXTRACTb(abs_op(8, cmd, 1), BIT_NO));
+			return ccr_set(CCR_Z, INV(EXTRACTb(abs_op(8, cmd, 1), BIT_NO)));
 		default: NOT_IMPLEMENTED;
 		}
 	case H8300_INSN_BST:
@@ -1493,17 +1526,12 @@ static inline RzILOpEffect *aop(RzAnalysis *a, RzAnalysisOp *op, H8300Instructio
 			ccr_xNZV0(32, R32_OP(0)));
 	case H8300_INSN_INVALID: return NOP();
 
-	case H8300_INSN_TRAPA:
-		return SEQ5(
-			sp_dec(cmd, 4),
-			sp_set(cmd, PC_NEXT_VAL),
-			sp_dec(cmd, 2),
-			sp_set(cmd, VARG("ccr")),
-			JMP(vector_addr(cmd, INS_OPS(0).imm)));
+	case H8300_INSN_TRAPA: return op_trapa(cmd);
 	case H8300_INSN_MOVFPE:
-		return SEQ2(
-			R8_X(1, abs_op(8, cmd, 0)),
-			ccr_xNZV0(8, abs_op(8, cmd, 0)));
+		return SEQ3(
+			SETL("data_value", abs_op(8, cmd, 0)),
+			R8_X(1, VARL("data_value")),
+			ccr_xNZV0(8, VARL("data_value")));
 	case H8300_INSN_MOVTPE:
 		return SEQ2(
 			abs_op_set(cmd, 1, R8_OP(0)),
