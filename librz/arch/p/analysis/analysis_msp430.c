@@ -11,6 +11,63 @@
 #include <msp430/msp430_disas.h>
 #include <msp430/msp430_il.h>
 
+static void emulated_op(RzAnalysisOp *op, const Msp430Cmd *cmd) {
+	switch (cmd->opcode) {
+	case MSP430_ADC:
+	case MSP430_DADC:
+	case MSP430_INC:
+	case MSP430_INCD:
+		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
+		break;
+	case MSP430_SBC:
+	case MSP430_DEC:
+	case MSP430_DECD:
+		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
+		break;
+	case MSP430_BR:
+		// Moves the source operand to the PC register.
+		if (cmd->src_mode == MSP430_IMM) {
+			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+			op->jump = cmd->src & 0xffff;
+		} else {
+			op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
+		}
+		break;
+	case MSP430_CLR:
+	case MSP430_CLRC:
+	case MSP430_CLRN:
+	case MSP430_CLRZ:
+	case MSP430_SETC:
+	case MSP430_SETN:
+	case MSP430_SETZ:
+	case MSP430_DINT:
+	case MSP430_EINT:
+		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		break;
+	case MSP430_INV:
+		op->type = RZ_ANALYSIS_OP_TYPE_NOT;
+		break;
+	case MSP430_NOP:
+		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
+		break;
+	case MSP430_POP:
+		op->type = RZ_ANALYSIS_OP_TYPE_POP;
+		break;
+	case MSP430_RET:
+		op->type = RZ_ANALYSIS_OP_TYPE_RET;
+		break;
+	case MSP430_RLA:
+		op->type = RZ_ANALYSIS_OP_TYPE_SHL;
+		break;
+	case MSP430_RLC:
+		op->type = RZ_ANALYSIS_OP_TYPE_ROL;
+		break;
+	case MSP430_TST:
+		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
+		break;
+	}
+}
+
 static int msp430_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	int ret;
 	struct msp430_cmd cmd;
@@ -40,9 +97,13 @@ static int msp430_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 			op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
 			break;
 		case MSP430_CALL:
-			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 			op->fail = addr + op->size;
-			op->jump = rz_read_at_le16(buf, 2);
+			if (cmd.dst_mode == MSP430_IMM) {
+				op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+				op->jump = cmd.dst & 0xffff;
+			} else {
+				op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
+			}
 			break;
 		case MSP430_RETI:
 			op->type = RZ_ANALYSIS_OP_TYPE_RET;
@@ -56,10 +117,6 @@ static int msp430_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		case MSP430_BIS:
 		case MSP430_MOV:
 			op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-			if ((cmd.instr)[0] == 'b' && (cmd.instr)[1] == 'r') {
-				// Emulated branch instruction, moves source operand to PC register.
-				op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
-			}
 			break;
 		case MSP430_DADD:
 		case MSP430_ADDC:
@@ -80,14 +137,17 @@ static int msp430_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		op->jump = addr + cmd.jmp_addr;
 		op->fail = addr + 2;
 		break;
-	case MSP430_INV:
+	case MSP430_EMULATE:
+		emulated_op(op, &cmd);
+		break;
+	case MSP430_INVALID:
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		break;
 	default:
 		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 	}
 
-	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+	if (mask & RZ_ANALYSIS_OP_MASK_IL && cmd.type != MSP430_INVALID) {
 		RzILOpEffect *il_op = rz_msp430_lift_instr(analysis, &cmd, addr, op->size);
 		op->il_op = il_op;
 	}

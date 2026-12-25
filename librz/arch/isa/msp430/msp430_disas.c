@@ -88,7 +88,20 @@ static void remove_second_operand(Msp430Cmd *cmd) {
 	}
 }
 
-static void decode_emulation(ut16 instr, Msp430Cmd *cmd) {
+/* whether both operands of a two-operand instruction are the same register or memory location,
+ * which autoincrement and immediate mode are not */
+static bool has_same_operands(ut16 instr, ut16 op1, ut16 op2) {
+	if (get_src(instr) != get_dst(instr) || get_as(instr) != get_ad(instr)) {
+		return false;
+	}
+	if (get_as(instr) == 0) {
+		return true;
+	}
+	/* symbolic mode is relative to the address of the extension word, and the second one is 2 bytes further */
+	return get_src(instr) == MSP430_PC ? op1 == (ut16)(op2 + 2) : op1 == op2;
+}
+
+static void decode_emulation(ut16 instr, ut16 op1, ut16 op2, Msp430Cmd *cmd) {
 	ut8 as, ad, src, dst, bw, opcode;
 
 	as = get_as(instr);
@@ -100,7 +113,7 @@ static void decode_emulation(ut16 instr, Msp430Cmd *cmd) {
 
 	if (opcode == MSP430_ADDC && as == 0 && src == MSP430_R3) {
 		WRITE_INSTR_STR(cmd, bw ? "adc.b" : "adc");
-		snprintf(cmd->operands, sizeof(cmd->operands), "%s", msp430_register_names[dst]);
+		remove_first_operand(cmd);
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_ADC;
 	} else if (opcode == MSP430_MOV && as == 0 && src == MSP430_R3) {
@@ -118,7 +131,7 @@ static void decode_emulation(ut16 instr, Msp430Cmd *cmd) {
 	} else if (opcode == MSP430_MOV && as == 3 && src == MSP430_SP) {
 		cmd->type = MSP430_EMULATE;
 
-		if (dst == MSP430_PC) {
+		if (dst == MSP430_PC && ad == 0 && !bw) {
 			snprintf(cmd->instr, sizeof(cmd->instr), "ret");
 			cmd->operands[0] = '\0';
 			cmd->opcode = MSP430_RET;
@@ -127,27 +140,27 @@ static void decode_emulation(ut16 instr, Msp430Cmd *cmd) {
 			remove_first_operand(cmd);
 			cmd->opcode = MSP430_POP;
 		}
-	} else if (opcode == MSP430_MOV && ad == 0 && dst == MSP430_PC) {
+	} else if (opcode == MSP430_MOV && ad == 0 && dst == MSP430_PC && !bw) {
 		WRITE_INSTR_STR(cmd, "br");
 		remove_second_operand(cmd);
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_BR;
-	} else if (opcode == MSP430_BIC && as == 2 && src == MSP430_SR && dst == MSP430_SR && ad == 0) {
+	} else if (opcode == MSP430_BIC && as == 2 && src == MSP430_SR && dst == MSP430_SR && ad == 0 && !bw) {
 		WRITE_INSTR_STR(cmd, "clrn");
 		cmd->operands[0] = '\0';
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_CLRN;
-	} else if (opcode == MSP430_BIC && as == 2 && src == MSP430_R3 && dst == MSP430_SR && ad == 0) {
+	} else if (opcode == MSP430_BIC && as == 2 && src == MSP430_R3 && dst == MSP430_SR && ad == 0 && !bw) {
 		WRITE_INSTR_STR(cmd, "clrz");
 		cmd->operands[0] = '\0';
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_CLRZ;
-	} else if (opcode == MSP430_BIC && as == 3 && src == MSP430_SR && dst == MSP430_SR && ad == 0) {
+	} else if (opcode == MSP430_BIC && as == 3 && src == MSP430_SR && dst == MSP430_SR && ad == 0 && !bw) {
 		WRITE_INSTR_STR(cmd, "dint");
 		cmd->operands[0] = '\0';
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_DINT;
-	} else if (opcode == MSP430_BIS && as == 3 && src == MSP430_SR && dst == MSP430_SR && ad == 0) {
+	} else if (opcode == MSP430_BIS && as == 3 && src == MSP430_SR && dst == MSP430_SR && ad == 0 && !bw) {
 		WRITE_INSTR_STR(cmd, "eint");
 		cmd->operands[0] = '\0';
 		cmd->type = MSP430_EMULATE;
@@ -182,12 +195,12 @@ static void decode_emulation(ut16 instr, Msp430Cmd *cmd) {
 		remove_first_operand(cmd);
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_INV;
-	} else if (opcode == MSP430_ADD && src == dst) {
+	} else if (opcode == MSP430_ADD && has_same_operands(instr, op1, op2)) {
 		WRITE_INSTR_STR(cmd, bw ? "rla.b" : "rla");
 		remove_second_operand(cmd);
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_RLA;
-	} else if (opcode == MSP430_ADDC && src == dst) {
+	} else if (opcode == MSP430_ADDC && has_same_operands(instr, op1, op2)) {
 		WRITE_INSTR_STR(cmd, bw ? "rlc.b" : "rlc");
 		remove_second_operand(cmd);
 		cmd->type = MSP430_EMULATE;
@@ -197,17 +210,17 @@ static void decode_emulation(ut16 instr, Msp430Cmd *cmd) {
 		remove_first_operand(cmd);
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_SBC;
-	} else if (opcode == MSP430_BIS && as == 1 && src == MSP430_R3 && dst == MSP430_SR && ad == 0) {
+	} else if (opcode == MSP430_BIS && as == 1 && src == MSP430_R3 && dst == MSP430_SR && ad == 0 && !bw) {
 		snprintf(cmd->instr, sizeof(cmd->instr), "setc");
 		cmd->operands[0] = '\0';
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_SETC;
-	} else if (opcode == MSP430_BIS && as == 2 && src == MSP430_SR && dst == MSP430_SR && ad == 0) {
+	} else if (opcode == MSP430_BIS && as == 2 && src == MSP430_SR && dst == MSP430_SR && ad == 0 && !bw) {
 		snprintf(cmd->instr, sizeof(cmd->instr), "setn");
 		cmd->operands[0] = '\0';
 		cmd->type = MSP430_EMULATE;
 		cmd->opcode = MSP430_SETN;
-	} else if (opcode == MSP430_BIS && as == 2 && src == MSP430_R3 && dst == MSP430_SR && ad == 0) {
+	} else if (opcode == MSP430_BIS && as == 2 && src == MSP430_R3 && dst == MSP430_SR && ad == 0 && !bw) {
 		snprintf(cmd->instr, sizeof(cmd->instr), "setz");
 		cmd->operands[0] = '\0';
 		cmd->type = MSP430_EMULATE;
@@ -363,7 +376,9 @@ static int decode_addressing_mode(ut16 instr, ut16 op1, ut16 op2, Msp430Cmd *cmd
 	}
 
 	strncat(cmd->operands, dstbuf, sizeof(cmd->operands) - 1 - strlen(cmd->operands));
-	decode_emulation(instr, cmd);
+	cmd->src_word_offset = 2;
+	cmd->dst_word_offset = srcOperInCodeWord ? 4 : 2;
+	decode_emulation(instr, op1, op2, cmd);
 	return ret;
 }
 
@@ -395,9 +410,10 @@ static void decode_jmp(ut16 instr, Msp430Cmd *cmd) {
 
 	addr = instr & 0x3FF;
 
-	cmd->jmp_addr = addr >= 0x300 ? (st16)((0xFE00 | addr) * 2 + 2) : (addr & 0x1FF) * 2 + 2;
-	snprintf(cmd->operands, sizeof(cmd->operands), "$%c0x%04x", addr >= 0x300 ? '-' : '+',
-		addr >= 0x300 ? 0x400 - ((addr & 0x1FF) * 2 + 2) : (addr & 0x1FF) * 2 + 2);
+	/* signed 10-bit offset in words, relative to the next instruction */
+	cmd->jmp_addr = ((st16)(addr ^ 0x200) - 0x200) * 2 + 2;
+	snprintf(cmd->operands, sizeof(cmd->operands), "$%c0x%04x", addr >= 0x200 ? '-' : '+',
+		RZ_ABS(cmd->jmp_addr));
 
 	cmd->jmp_cond = get_jmp_cond(instr);
 	cmd->opcode = get_jmp_opcode(instr);
@@ -416,9 +432,27 @@ static int decode_oneop_opcode(ut16 instr, ut16 op, Msp430Cmd *cmd) {
 
 	as = get_as(instr);
 
-	WRITE_INSTR_STR(cmd, one_op_instrs[opcode]);
+	cmd->opcode = opcode;
+	cmd->is_byte = get_bw(instr);
+	cmd->dst_word_offset = 2;
 
-	cmd->opcode = get_oneop_opcode(instr);
+	WRITE_INSTR_STR(cmd, one_op_instrs[opcode]);
+	if (cmd->is_byte) {
+		switch (opcode) {
+		case MSP430_RRC:
+		case MSP430_RRA:
+		case MSP430_PUSH:
+			strncat(cmd->instr, ".b", sizeof(cmd->instr) - 1 - strlen(cmd->instr));
+			break;
+		case MSP430_SWPB:
+		case MSP430_SXT:
+		case MSP430_CALL:
+			/* these only exist for words */
+			return -1;
+		default:
+			break;
+		}
+	}
 
 	switch (get_oneop_opcode(instr)) {
 	case MSP430_RRC:
@@ -495,10 +529,29 @@ static int decode_oneop_opcode(ut16 instr, ut16 op, Msp430Cmd *cmd) {
 			ret = 2;
 			break;
 		case 3:
-			snprintf(cmd->operands, sizeof(cmd->operands), "#0x%04x", op);
-			cmd->dst = op;
-			cmd->dst_mode = MSP430_IMM;
-			ret = 4;
+			switch (get_dst(instr)) {
+			case MSP430_PC: /* immediate mode */
+				snprintf(cmd->operands, sizeof(cmd->operands), "#0x%04x", op);
+				cmd->dst = op;
+				cmd->dst_mode = MSP430_IMM;
+				ret = 4;
+				break;
+			case MSP430_SR: /* CG1 */
+				snprintf(cmd->operands, sizeof(cmd->operands), "#8");
+				cmd->dst = 8;
+				cmd->dst_mode = MSP430_IMM;
+				break;
+			case MSP430_R3: /* CG2 */
+				snprintf(cmd->operands, sizeof(cmd->operands), "#-1");
+				cmd->dst = -1;
+				cmd->dst_mode = MSP430_IMM;
+				break;
+			default: /* indirect autoincrement mode */
+				snprintf(cmd->operands, sizeof(cmd->operands),
+					"@%s+", msp430_register_names[get_dst(instr)]);
+				cmd->dst = get_dst(instr);
+				cmd->dst_mode = MSP430_IND_AUTOINC;
+			}
 			break;
 		default:
 			ret = -1;
@@ -510,7 +563,6 @@ static int decode_oneop_opcode(ut16 instr, ut16 op, Msp430Cmd *cmd) {
 	}
 
 	cmd->type = MSP430_ONEOP;
-	cmd->is_byte = get_bw(instr);
 
 	return ret;
 }
@@ -564,9 +616,9 @@ int msp430_decode_command(const ut8 *in, int len, Msp430Cmd *cmd) {
 		break;
 	}
 
-	/* if ret < 0, it's an invalid opcode.Say so and return 2 since
-	 * all MSP430 opcodes are of 16 bits,valid or invalid */
-	if (ret < 0) {
+	/* if ret < 0, it's an invalid opcode, and if it is longer than the input, an incomplete one.
+	 * Say so and return 2 since all MSP430 opcodes are of 16 bits, valid or invalid */
+	if (ret < 0 || ret > len) {
 		cmd->type = MSP430_INVALID;
 		snprintf(cmd->instr, sizeof(cmd->instr), "invalid");
 		cmd->operands[0] = '\0';

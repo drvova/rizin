@@ -110,3 +110,94 @@ locals: 0
 args: 0
 EOF
 RUN
+
+NAME=msp430 types of emulated instructions, calls and branches
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=msp430
+wx 30410343344135e318530555056515930843058395120000b01200c03040000105631584c510
+ao 17~type:
+ao 17~jump:
+EOF
+EXPECT=<<EOF
+type: ret
+type: nop
+type: pop
+type: not
+type: add
+type: shl
+type: rol
+type: cmp
+type: mov
+type: sub
+type: ucall
+type: call
+type: jmp
+type: add
+type: sub
+type: ill
+type: ill
+jump: 0x0000c000
+jump: 0x00000100
+EOF
+RUN
+
+NAME=msp430 IL of autoincrement, carry and program counter
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=msp430
+# mov @r5+, r6; mov.b @r5+, r7; sub r4, r5; sbc r4; dec r8; dadc r9; swpb @r10; add r4, pc
+wx 36457745058404731883
+wx 09a3 @ 10
+wx aa10 @ 12
+wx 0054 @ 14
+wx 341278 @ 0x100
+wx cdab @ 0x110
+aezi
+aezv r5 0x100
+aezs 2
+aezv r5
+aezv r6
+aezv r7
+aezv r4 0x8000
+aezv r5 1
+aezs
+aezv r5
+aezv sr
+aezs
+aezv r4
+aezv r8 0x10
+aezs
+aezv r8
+aezv r9 0x1299
+aezv sr 1
+aezs
+aezv r9
+aezv r10 0x110
+aezs
+p8 2 @ 0x110
+aezv r4 0x20
+aezs
+aezv~PC[1]
+EOF
+EXPECT=<<EOF
+r5 = 0x100
+ r5: 0x0103
+ r6: 0x1234
+ r7: 0x0078
+r4 = 0x8000
+r5 = 0x1
+ r5: 0x8001
+ sr: 0x0104
+ r4: 0x7fff
+r8 = 0x10
+ r8: 0x000f
+r9 = 0x1299
+sr = 0x1
+ r9: 0x1300
+r10 = 0x110
+abcd
+r4 = 0x20
+0x0030
+EOF
+RUN
