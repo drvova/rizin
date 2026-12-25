@@ -1024,6 +1024,7 @@ static bool test_var_storage_dump_pending(void) {
 static bool test_global_var_same_address(void) {
 	RzCore *core = rz_core_new();
 	RzAnalysis *analysis = core->analysis;
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
 	RzTypeParser *parser = analysis->typedb->parser;
 	mu_assert_true(rz_analysis_var_global_create(analysis, "first", rz_type_parse_string_single(parser, "struct unknown", NULL), 0x100), "global var of unknown size");
 	mu_assert_false(rz_analysis_var_global_create(analysis, "second", rz_type_parse_string_single(parser, "struct unknown", NULL), 0x100), "another one at the same address");

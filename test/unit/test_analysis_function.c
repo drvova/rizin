@@ -1180,6 +1180,7 @@ bool test_analysis_function_args_are_stable(void) {
 	const ut8 code[] = { 0xc3 };
 	CodeFixture f;
 	mu_assert_true(code_fixture_init(&f, "x86", 32, code, sizeof(code), 0x100, 0xcc), "fixture");
+	rz_type_db_init(f.analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 32, "linux");
 	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "args", 0x1000);
 	mu_assert_notnull(fcn, "function");
 	RzType *type = rz_type_identifier_of_base_type_str(f.analysis->typedb, "int32_t");
@@ -1212,6 +1213,7 @@ bool test_analysis_function_args_with_missing_register(void) {
 	const ut8 code[] = { 0xc3 };
 	CodeFixture f;
 	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0xcc), "fixture");
+	rz_core_analysis_cc_init_by_path(f.core, TEST_BUILD_TYPES_DIR, NULL);
 	RzAnalysisFunction *fcn = code_fixture_analyze(&f, "args", 0x1000);
 	mu_assert_notnull(fcn, "function");
 	fcn->cc = rz_str_constpool_get(&f.analysis->constpool, "amd64");

@@ -3,27 +3,32 @@
 
 package rz_arch
 
+import io "rz:io/odin"
+
 // test_arch_layout.c checks the C side of the same layouts.
 when size_of(rawptr) == 8 {
+	// Io_Bind has two members less.
+	WITHOUT_PTRACE :: 0 when io.HAVE_PTRACE else 16
+
 	#assert(offset_of(Analysis, bits) == 32)
 	#assert(offset_of(Analysis, cpp_abi) == 56)
 	#assert(offset_of(Analysis, fcns) == 88)
 	#assert(offset_of(Analysis, last_disasm_reg) == 120)
-	#assert(offset_of(Analysis, binb) == 544)
-	#assert(offset_of(Analysis, esil_config) == 840)
-	#assert(offset_of(Analysis, limit) == 1016)
-	#assert(offset_of(Analysis, ht_xrefs_from) == 1056)
-	#assert(offset_of(Analysis, addr_hints) == 1088)
-	#assert(offset_of(Analysis, meta) == 1120)
-	#assert(offset_of(Analysis, sdb_classes) == 1192)
-	#assert(offset_of(Analysis, reflines) == 1384)
-	#assert(offset_of(Analysis, imports) == 1416)
-	#assert(offset_of(Analysis, arch_target) == 1448)
-	#assert(offset_of(Analysis, gadget_cache) == 1480)
-	#assert(offset_of(Analysis, sdb_types_path) == 1528)
-	#assert(offset_of(Analysis, ht_virtual_xrefs) == 1560)
-	#assert(offset_of(Analysis, intr) == 1568)
-	#assert(size_of(Analysis) == 1576)
+	#assert(offset_of(Analysis, binb) == 544 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, esil_config) == 840 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, limit) == 1016 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, ht_xrefs_from) == 1056 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, addr_hints) == 1088 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, meta) == 1120 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, sdb_classes) == 1192 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, reflines) == 1384 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, imports) == 1416 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, arch_target) == 1448 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, gadget_cache) == 1480 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, sdb_types_path) == 1528 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, ht_virtual_xrefs) == 1560 - WITHOUT_PTRACE)
+	#assert(offset_of(Analysis, intr) == 1568 - WITHOUT_PTRACE)
+	#assert(size_of(Analysis) == 1576 - WITHOUT_PTRACE)
 	#assert(offset_of(Analysis_Block, jump) == 48)
 	#assert(offset_of(Analysis_Block, cond) == 72)
 	#assert(offset_of(Analysis_Block, sp_entry) == 152)

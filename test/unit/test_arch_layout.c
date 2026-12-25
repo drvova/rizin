@@ -18,25 +18,27 @@
 #define check_size(type, size)             mu_assert_eq(sizeof(type), size, "size of " #type)
 
 static bool test_arch_layout(void) {
+	// RzIOBind has two members less
+	const size_t without_ptrace = HAVE_PTRACE ? 0 : 2 * sizeof(void *);
 	check_offset(RzAnalysis, bits, 32);
 	check_offset(RzAnalysis, cpp_abi, 56);
 	check_offset(RzAnalysis, fcns, 88);
 	check_offset(RzAnalysis, last_disasm_reg, 120);
-	check_offset(RzAnalysis, binb, 544);
-	check_offset(RzAnalysis, esil_config, 840);
-	check_offset(RzAnalysis, limit, 1016);
-	check_offset(RzAnalysis, ht_xrefs_from, 1056);
-	check_offset(RzAnalysis, addr_hints, 1088);
-	check_offset(RzAnalysis, meta, 1120);
-	check_offset(RzAnalysis, sdb_classes, 1192);
-	check_offset(RzAnalysis, reflines, 1384);
-	check_offset(RzAnalysis, imports, 1416);
-	check_offset(RzAnalysis, arch_target, 1448);
-	check_offset(RzAnalysis, gadget_cache, 1480);
-	check_offset(RzAnalysis, sdb_types_path, 1528);
-	check_offset(RzAnalysis, ht_virtual_xrefs, 1560);
-	check_offset(RzAnalysis, intr, 1568);
-	check_size(RzAnalysis, 1576);
+	check_offset(RzAnalysis, binb, 544 - without_ptrace);
+	check_offset(RzAnalysis, esil_config, 840 - without_ptrace);
+	check_offset(RzAnalysis, limit, 1016 - without_ptrace);
+	check_offset(RzAnalysis, ht_xrefs_from, 1056 - without_ptrace);
+	check_offset(RzAnalysis, addr_hints, 1088 - without_ptrace);
+	check_offset(RzAnalysis, meta, 1120 - without_ptrace);
+	check_offset(RzAnalysis, sdb_classes, 1192 - without_ptrace);
+	check_offset(RzAnalysis, reflines, 1384 - without_ptrace);
+	check_offset(RzAnalysis, imports, 1416 - without_ptrace);
+	check_offset(RzAnalysis, arch_target, 1448 - without_ptrace);
+	check_offset(RzAnalysis, gadget_cache, 1480 - without_ptrace);
+	check_offset(RzAnalysis, sdb_types_path, 1528 - without_ptrace);
+	check_offset(RzAnalysis, ht_virtual_xrefs, 1560 - without_ptrace);
+	check_offset(RzAnalysis, intr, 1568 - without_ptrace);
+	check_size(RzAnalysis, 1576 - without_ptrace);
 	check_offset(RzAnalysisBlock, jump, 48);
 	check_offset(RzAnalysisBlock, cond, 72);
 	check_offset(RzAnalysisBlock, sp_entry, 152);
