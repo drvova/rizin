@@ -129,6 +129,7 @@ static char *xtensa_get_reg_profile(RzAnalysis *analysis) {
 		/*145*/ "gpr	dbreaka1	.32	742	0\n"
 		/*160*/ "gpr	dbreakc0	.32	786	0\n"
 		/*161*/ "gpr	dbreakc1	.32	790	0\n"
+		/*176*/ "gpr	configid0	.32	930	0\n"
 		/*177*/ "gpr	epc1	.32	934	0\n"
 		/*178*/ "gpr	epc2	.32	938	0\n"
 		/*179*/ "gpr	epc3	.32	942	0\n"
@@ -144,6 +145,7 @@ static char *xtensa_get_reg_profile(RzAnalysis *analysis) {
 		/*197*/ "gpr	eps5	.32	1014	0\n"
 		/*198*/ "gpr	eps6	.32	1018	0\n"
 		/*199*/ "gpr	eps7	.32	1022	0\n"
+		/*208*/ "gpr	configid1	.32	1058	0\n"
 		/*209*/ "gpr	excsave1	.32	1062	0\n"
 		/*210*/ "gpr	excsave2	.32	1066	0\n"
 		/*211*/ "gpr	excsave3	.32	1070	0\n"
@@ -190,7 +192,6 @@ static char *xtensa_get_reg_profile(RzAnalysis *analysis) {
 		"gpr	nextoffset	.32	3040	0\n"
 		"gpr	overflow	.32	3044	0\n"
 		"gpr	ovf_sar	.32	3048	0\n"
-		"gpr	sar	.32	3052	0\n"
 		"gpr	searchdone	.32	3056	0\n"
 		"gpr	tablesize	.32	3060	0\n"
 		"gpr	ts_fts_bu_bp	.32	3064	0\n"
@@ -214,15 +215,15 @@ static char *xtensa_get_reg_profile(RzAnalysis *analysis) {
 		"gpr	windowunderflow4	.32	3136	0\n"
 		"gpr	windowunderflow8	.32	3140	0\n"
 		"gpr	windowunderflow12	.32	3144	0\n"
+		"gpr	windowoverflow4	.32	3148	0\n"
+		"gpr	windowoverflow8	.32	3152	0\n"
+		"gpr	windowoverflow12	.32	3156	0\n"
 
 		"gpr	fcr	.32	4000	0\n"
 		"gpr	fsr	.32	4004	0\n"
 
 		// pc
-		"gpr	pc	.32	68	0\n"
-
-		// sr
-		"gpr	sar	.32	72	0\n");
+		"gpr	pc	.32	68	0\n");
 }
 
 static RzTypeCond xtensa_cond(xtensa_insn insn) {
@@ -231,20 +232,22 @@ static RzTypeCond xtensa_cond(xtensa_insn insn) {
 	case XTENSA_INS_BNEI: return RZ_TYPE_COND_NE;
 	case XTENSA_INS_BGEI: return RZ_TYPE_COND_GE;
 	case XTENSA_INS_BLTI: return RZ_TYPE_COND_LT;
-	case XTENSA_INS_BGEUI: return RZ_TYPE_COND_GE;
-	case XTENSA_INS_BLTUI: return RZ_TYPE_COND_LT;
-	case XTENSA_INS_BBCI: return RZ_TYPE_COND_LT;
-	case XTENSA_INS_BBSI: return RZ_TYPE_COND_LT;
+	case XTENSA_INS_BGEUI: return RZ_TYPE_COND_HS;
+	case XTENSA_INS_BLTUI: return RZ_TYPE_COND_LO;
 	case XTENSA_INS_BEQ: return RZ_TYPE_COND_EQ;
 	case XTENSA_INS_BNE: return RZ_TYPE_COND_NE;
 	case XTENSA_INS_BGE: return RZ_TYPE_COND_GE;
 	case XTENSA_INS_BLT: return RZ_TYPE_COND_LT;
-	case XTENSA_INS_BGEU: return RZ_TYPE_COND_GE;
-	case XTENSA_INS_BLTU: return RZ_TYPE_COND_LT;
+	case XTENSA_INS_BGEU: return RZ_TYPE_COND_HS;
+	case XTENSA_INS_BLTU: return RZ_TYPE_COND_LO;
 	case XTENSA_INS_BANY:
 	case XTENSA_INS_BNONE:
 	case XTENSA_INS_BALL:
 	case XTENSA_INS_BNALL:
+	case XTENSA_INS_BBCI:
+	case XTENSA_INS_BBSI:
+	case XTENSA_INS_BF:
+	case XTENSA_INS_BT:
 	case XTENSA_INS_BBC:
 	case XTENSA_INS_BBS: break;
 	case XTENSA_INS_BEQZ: return RZ_TYPE_COND_EQ;
@@ -362,6 +365,7 @@ static void xtensa_analyze_op(RzAnalysis *a, RzAnalysisOp *op, XtensaContext *ct
 	}
 	case XTENSA_INS_RET: /* ret */
 	case XTENSA_INS_RET_N:
+	case XTENSA_INS_RETW:
 	case XTENSA_INS_RETW_N:
 		op->eob = true;
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
@@ -383,14 +387,20 @@ static void xtensa_analyze_op(RzAnalysis *a, RzAnalysisOp *op, XtensaContext *ct
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
 		break;
 	case XTENSA_INS_AND: /* and */
+		op->type = RZ_ANALYSIS_OP_TYPE_AND;
+		break;
 	case XTENSA_INS_OR: /* or */
+		op->type = RZ_ANALYSIS_OP_TYPE_OR;
+		break;
 	case XTENSA_INS_XOR: /* xor */
-		op->type = RZ_ANALYSIS_OP_TYPE_COND;
+		op->type = RZ_ANALYSIS_OP_TYPE_XOR;
 		break;
 	case XTENSA_INS_BEQZ: /* beqz */
 	case XTENSA_INS_BNEZ: /* bnez */
 	case XTENSA_INS_BGEZ: /* bgez */
 	case XTENSA_INS_BLTZ: /* bltz */
+	case XTENSA_INS_BF: /* bf */
+	case XTENSA_INS_BT: /* bt */
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->jump = ctx->insn->address + IMM(1);
 		op->fail = ctx->insn->address + ctx->insn->size;
@@ -429,6 +439,11 @@ static void xtensa_analyze_op(RzAnalysis *a, RzAnalysisOp *op, XtensaContext *ct
 		op->jump = ctx->insn->address + IMM(0);
 		op->fail = ctx->insn->address + ctx->insn->size;
 		break;
+	case XTENSA_INS_JX: /* jx */
+		op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
+		op->reg = REGN(0);
+		op->eob = true;
+		break;
 	case XTENSA_INS_CALLX0: /* callx0 */
 	case XTENSA_INS_CALLX4:
 	case XTENSA_INS_CALLX8:
@@ -455,7 +470,7 @@ static void xtensa_analyze_op(RzAnalysis *a, RzAnalysisOp *op, XtensaContext *ct
 		op->type = RZ_ANALYSIS_OP_TYPE_ABS;
 		break;
 	case XTENSA_INS_NEG: /* neg */
-		op->type = RZ_ANALYSIS_OP_TYPE_NULL;
+		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
 		break;
 	case XTENSA_INS_SSR: /* ssr */
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR;
