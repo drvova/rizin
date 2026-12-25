@@ -267,3 +267,54 @@ EXPECT=<<EOF
 pc = 0x8000
 EOF
 RUN
+
+NAME=gb esil call, ret, rst and jp hl from a bank to the bank 0
+FILE=malloc://0x40000
+CMDS=<<EOF
+e io.va=false
+e asm.arch=gb; aei
+ar mpc=0x34000; ar sp=0xc100
+wx cd5001 @ 0x34000
+aes; ar mpc; ar sp; p8 2 @ 0xc0fe
+ar mpc=0x34000
+wx 5001 @ 0xc100
+wx c9 @ 0x34000
+ar sp=0xc100
+aes; ar mpc
+ar mpc=0x34000
+wx ff @ 0x34000
+aes; ar mpc
+ar mpc=0x34000; ar hl=0x8000
+wx e9 @ 0x34000
+aes; ar mpc
+EOF
+EXPECT=<<EOF
+mpc = 0x00000150
+sp = 0xc0fe
+0340
+mpc = 0x00000150
+mpc = 0x00000038
+mpc = 0x00008000
+EOF
+RUN
+
+NAME=gb esil jumps inside of a bank
+FILE=malloc://0x40000
+CMDS=<<EOF
+e io.va=false
+e asm.arch=gb; aei
+ar mpc=0x34000
+wx c30050 @ 0x34000
+aes; ar mpc
+ar hl=0x7000
+wx e9 @ 0x35000
+aes; ar mpc
+wx 18fe @ 0x37000
+aes; ar mpc
+EOF
+EXPECT=<<EOF
+mpc = 0x00035000
+mpc = 0x00037000
+mpc = 0x00037000
+EOF
+RUN

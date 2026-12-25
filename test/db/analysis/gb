@@ -34,3 +34,24 @@ EXPECT=<<EOF
 80
 EOF
 RUN
+
+NAME=gb assembler accepts expressions
+FILE==
+ARGS=-a gb
+CMDS=<<EOF
+pa ld a, (1+2)
+pa ld a, +5
+pa ld a, -1
+pa cp 0b101
+pa rst (8)
+pa ld a, (hl)
+pa ld a, unknown
+EOF
+EXPECT=<<EOF
+3e03
+3e05
+3eff
+fe05
+cf
+EOF
+RUN

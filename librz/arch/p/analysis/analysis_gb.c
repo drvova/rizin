@@ -60,8 +60,24 @@ static ut8 gb_op_calljump(RzAnalysis *a, RzAnalysisOp *op, const ut8 *data, ut64
 	return true;
 }
 
+/**
+ * Select the bank 0 after a jump out of 0x4000-0x7fff, like gb_il_resolve_addr_code(). \p m is the upper half of the
+ * program counter.
+ */
+static void gb_analysis_esil_resolve_bank(RzAnalysisOp *op, bool is_computed) {
+	if (!(op->addr >> 16)) {
+		return;
+	}
+	if (is_computed) {
+		rz_strbuf_append(&op->esil, ",0x4000,0xc000,pc,&,^,?{,0,m,:=,}");
+	} else if (!(op->jump >> 16)) {
+		rz_strbuf_append(&op->esil, ",0,m,:=");
+	}
+}
+
 static void gb_analysis_esil_call(RzAnalysisOp *op) {
-	rz_strbuf_setf(&op->esil, "2,sp,-=,pc,sp,=[2],%" PFMT64d ",pc,:=", (op->jump & 0xffff));
+	rz_strbuf_appendf(&op->esil, "2,sp,-=,pc,sp,=[2],%" PFMT64d ",pc,:=", (op->jump & 0xffff));
+	gb_analysis_esil_resolve_bank(op, false);
 }
 
 static void gb_analysis_call(RzAnalysisOpMask mask, RzAnalysisOp *op) {
@@ -83,11 +99,9 @@ static inline void gb_analysis_esil_ccall(RzAnalysisOp *op, const ut8 data) {
 	default:
 		cond = 'C';
 	}
-	if (op->cond == RZ_TYPE_COND_EQ) {
-		rz_strbuf_setf(&op->esil, "%c,?{,2,sp,-=,pc,sp,=[2],%" PFMT64d ",pc,:=,}", cond, (op->jump & 0xffff));
-	} else {
-		rz_strbuf_setf(&op->esil, "%c,!,?{,2,sp,-=,pc,sp,=[2],%" PFMT64d ",pc,:=,}", cond, (op->jump & 0xffff));
-	}
+	rz_strbuf_setf(&op->esil, op->cond == RZ_TYPE_COND_EQ ? "%c,?{," : "%c,!,?{,", cond);
+	gb_analysis_esil_call(op);
+	rz_strbuf_append(&op->esil, ",}");
 }
 
 static void gb_analysis_ccall(RzAnalysisOpMask mask, RzAnalysisOp *op, const ut8 data) {
@@ -120,6 +134,7 @@ static void gb_analysis_ccall(RzAnalysisOpMask mask, RzAnalysisOp *op, const ut8
 
 static inline void gb_analysis_esil_ret(RzAnalysisOp *op) {
 	rz_strbuf_append(&op->esil, "sp,[2],pc,:=,2,sp,+=");
+	gb_analysis_esil_resolve_bank(op, true);
 }
 
 static inline void gb_analysis_esil_cret(RzAnalysisOpMask mask, RzAnalysisOp *op, const ut8 data) {
@@ -134,15 +149,18 @@ static inline void gb_analysis_esil_cret(RzAnalysisOpMask mask, RzAnalysisOp *op
 	}
 	bool neg = op->cond != RZ_TYPE_COND_EQ;
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
-		if (!neg) {
-			rz_strbuf_setf(&op->esil, "%c,?{,sp,[2],pc,:=,2,sp,+=,}", cond);
-		} else {
-			rz_strbuf_setf(&op->esil, "%c,!,?{,sp,[2],pc,:=,2,sp,+=,}", cond);
-		}
+		rz_strbuf_setf(&op->esil, neg ? "%c,!,?{," : "%c,?{,", cond);
+		gb_analysis_esil_ret(op);
+		rz_strbuf_append(&op->esil, ",}");
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_cret(cond_flag, neg, op->addr);
 	}
+}
+
+static inline void gb_analysis_esil_jmp(RzAnalysisOp *op) {
+	rz_strbuf_appendf(&op->esil, "0x%" PFMT64x ",pc,:=", (op->jump & 0xffff));
+	gb_analysis_esil_resolve_bank(op, false);
 }
 
 static inline void gb_analysis_esil_cjmp(RzAnalysisOp *op, const ut8 data) {
@@ -157,11 +175,9 @@ static inline void gb_analysis_esil_cjmp(RzAnalysisOp *op, const ut8 data) {
 	default:
 		cond = 'C';
 	}
-	if (op->cond == RZ_TYPE_COND_EQ) {
-		rz_strbuf_setf(&op->esil, "%c,?{,0x%" PFMT64x ",pc,:=,}", cond, (op->jump & 0xffff));
-	} else {
-		rz_strbuf_setf(&op->esil, "%c,!,?{,0x%" PFMT64x ",pc,:=,}", cond, (op->jump & 0xffff));
-	}
+	rz_strbuf_setf(&op->esil, op->cond == RZ_TYPE_COND_EQ ? "%c,?{," : "%c,!,?{,", cond);
+	gb_analysis_esil_jmp(op);
+	rz_strbuf_append(&op->esil, ",}");
 }
 
 static inline void gb_analysis_cjmp(RzAnalysisOpMask mask, RzAnalysisOp *op, const ut8 data) {
@@ -196,10 +212,6 @@ static inline void gb_analysis_cjmp(RzAnalysisOpMask mask, RzAnalysisOp *op, con
 	}
 }
 
-static inline void gb_analysis_esil_jmp(RzAnalysisOp *op) {
-	rz_strbuf_setf(&op->esil, "0x%" PFMT64x ",pc,:=", (op->jump & 0xffff));
-}
-
 static inline void gb_analysis_jmp_hl(RzAnalysisOpMask mask, RzReg *reg, RzAnalysisOp *op) {
 	op->dst = rz_analysis_value_new();
 	op->src[0] = rz_analysis_value_new();
@@ -207,6 +219,7 @@ static inline void gb_analysis_jmp_hl(RzAnalysisOpMask mask, RzReg *reg, RzAnaly
 	op->src[0]->reg = rz_reg_get(reg, "hl", RZ_REG_TYPE_GPR);
 	if (mask & RZ_ANALYSIS_OP_MASK_ESIL) {
 		rz_strbuf_set(&op->esil, "hl,pc,:=");
+		gb_analysis_esil_resolve_bank(op, true);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		op->il_op = gb_il_jmp_hl(op->addr);

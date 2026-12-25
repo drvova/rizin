@@ -27,12 +27,14 @@ static int gb_reg_idx(const char *operand) {
 }
 
 /**
- * Reads an immediate operand. Everything which does not start like a number, for example an indirect operand
- * or an unknown name, is refused.
+ * Evaluates an immediate operand. It must start like a number or an expression in parentheses. An indirect operand
+ * or an unknown name is refused, because rz_num_get() returns 0 for it.
  */
 static bool gb_parse_num(const char *operand, ut64 *num) {
-	operand = rz_str_trim_head_ro(operand);
-	if (!IS_DIGIT(operand[*operand == '-' ? 1 : 0])) {
+	const char *start = operand + strspn(operand, " +-~!(");
+	const size_t digits = strspn(start, "0123456789abcdefABCDEF");
+	const bool has_hex_suffix = digits && (start[digits] == 'h' || start[digits] == 'H');
+	if (!IS_DIGIT(*start) && !has_hex_suffix) {
 		return false;
 	}
 	*num = rz_num_get(NULL, operand);
