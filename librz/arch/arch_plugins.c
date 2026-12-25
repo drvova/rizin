@@ -25,6 +25,8 @@
 
 ODIN_PLUGIN(bf)
 ODIN_PLUGIN_WITH_PARSER(chip8)
+ODIN_PLUGIN(i4004)
+ODIN_PLUGIN(i8080)
 ODIN_PLUGIN(malbolge)
 ODIN_PLUGIN(null)
 #pragma GCC visibility pop
