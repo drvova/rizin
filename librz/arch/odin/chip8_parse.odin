@@ -75,7 +75,7 @@ tokenize :: proc "contextless" (text: string, tokens: ^[MAX_TOKENS]string) -> (c
 
 @(private = "file")
 append_string :: proc "contextless" (output: ^util.String_Buffer, text: string) {
-	util.rz_strbuf_appendf(output, "%.*s", c.int(len(text)), raw_data(text))
+	util.rz_strbuf_append_n(output, raw_data(text), c.size_t(len(text)))
 }
 
 @(private = "file")

@@ -113,8 +113,7 @@ new_token_patterns :: proc "contextless" () -> ^util.Pointer_Vector {
 		}
 		pattern.type = source.type
 		pattern.pattern = util.rz_str_dup(source.pattern)
-		element := rawptr(pattern)
-		util.rz_vector_push(&patterns.v, &element)
+		append_pointer(patterns, pattern)
 	}
 	return patterns
 }
