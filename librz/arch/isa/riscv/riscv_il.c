@@ -24,7 +24,7 @@ static void label_ebreak(RzILVM *vm, RzILOpEffect *op) {
 	// stub: syscalls aren't modelled in RzIL
 }
 
-static const RiscvInstructionLifter riscv_lifters[] = {
+static const RiscvInstructionLifter riscv_lifters[RISCV_INS_ENDING] = {
 	/* ---------------------------------- Integer ---------------------------------*/
 	// arithmetic, immediate
 	USE_LIFTER(addi, ADDI),
@@ -343,7 +343,6 @@ rz_riscv_lift_instr(RZ_BORROW RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnal
 		RZ_LOG_ERROR("Invalid RISC-V instruction id %u (0x%08x)\n", insn->id, rz_read_le32(insn->bytes));
 		return NULL;
 	}
-	rz_return_val_if_fail(insn->id < RZ_ARRAY_SIZE(riscv_lifters), NULL);
 
 	RiscvInstructionLifter lifter = riscv_lifters[insn->id];
 	if (!lifter) {

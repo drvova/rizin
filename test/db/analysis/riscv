@@ -4243,3 +4243,20 @@ family: mmx
 family: priv
 EOF
 RUN
+
+NAME=RISC-V: instructions behind the last one with IL
+FILE==
+CMDS=<<EOF
+e asm.arch=riscv
+e asm.bits=64
+e asm.cpu=rv64i2p0_zbkx1p0
+wx 33a5c528
+pi 1
+aoip
+EOF
+EXPECT=<<EOF
+xperm4 a0, a1, a2
+EOF
+EXPECT_ERR=<<EOF
+EOF
+RUN
