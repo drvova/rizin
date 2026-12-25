@@ -48,6 +48,8 @@ d "vmulsws r2, r1" 125e
 d "illegal" 125f
 d "movi r1, 0x7f" f167
 d "mulsh r2, r1" 1268
+d "cprgr r1, r5" 5108
+d "cpwgr r1, r5" 5126
 d "cprcr r1, 0x1f" f96b
 d "cpwcr r1, 0x1f" f96f
 d "ld.w r3, (r2, 0x4)" 1283

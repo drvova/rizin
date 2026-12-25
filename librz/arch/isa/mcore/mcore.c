@@ -237,7 +237,7 @@ static const mcore_ops_t mcore_instructions[] = {
 	// 0b0010010iiiiirrrr, subi
 	{ "subi", MCORE_CPU_DFLT, 0x2400, 0xfe00, RZ_ANALYSIS_OP_TYPE_NULL, 2, { { 0xf, 0, TYPE_REG }, { 0x1f0, 4, TYPE_OIMM }, { 0 }, { 0 }, { 0 } } },
 	// 0b0010011sssssrrrr, cpwgr cp
-	{ "cpwgr", MCORE_CPU_DFLT, 0x2600, 0xfe00, RZ_ANALYSIS_OP_TYPE_NULL, 2, { { 0xf, 0, TYPE_REG }, { 0x1f0, 4, TYPE_CTRL }, { 0 }, { 0 }, { 0 } } },
+	{ "cpwgr", MCORE_CPU_DFLT, 0x2600, 0xfe00, RZ_ANALYSIS_OP_TYPE_NULL, 2, { { 0xf, 0, TYPE_REG }, { 0x1f0, 4, TYPE_REG }, { 0 }, { 0 }, { 0 } } },
 	// 0b0010100iiiiirrrr, rsubi
 	{ "rsubi", MCORE_CPU_DFLT, 0x2800, 0xfe00, RZ_ANALYSIS_OP_TYPE_NULL, 2, { { 0xf, 0, TYPE_REG }, { 0x1f0, 4, TYPE_IMM }, { 0 }, { 0 }, { 0 } } },
 	// 0b0010101iiiiirrrr, cmpnei
