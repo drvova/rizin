@@ -254,6 +254,34 @@ bool test_rz_asm_ownership(void) {
 	mu_end;
 }
 
+// The list is available before anything was disassembled, and names can be
+// converted in both directions.
+bool test_rz_asm_mnemonics(void) {
+	static const char *with_mnemonics[] = {
+		"bpf", "cbpf", "m680x", "m68k", "mips", "ppc", "riscv", "sparc", "sysz", "x86", "xcore"
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(with_mnemonics); i++) {
+		const char *arch = with_mnemonics[i];
+		RzAsm *a = rz_asm_new();
+		if (!rz_asm_use(a, arch)) {
+			rz_asm_free(a);
+			continue;
+		}
+		char *all = rz_asm_mnemonics(a, -1, false);
+		mu_assert_true(all && strchr(all, '\n'), arch);
+		char *end = strchr(all, '\n');
+		*end = '\0';
+		mu_assert_streq_free(rz_asm_mnemonics(a, 1, false), all, arch);
+		mu_assert_eq(rz_asm_mnemonics_byname(a, all), 1, arch);
+		free(all);
+		char *json = rz_asm_mnemonics(a, -1, true);
+		mu_assert_true(json && rz_str_startswith(json, "[\"") && rz_str_endswith(json, "\"]\n"), arch);
+		free(json);
+		rz_asm_free(a);
+	}
+	mu_end;
+}
+
 // The bytes can be the ones which op has already.
 bool test_rz_asm_op_set_buf_shorten(void) {
 	ut8 bytes[40];
@@ -325,6 +353,7 @@ int all_tests() {
 	mu_run_test(test_rz_asm_disassemble_invalid_short);
 	mu_run_test(test_rz_asm_mdisassemble_truncated);
 	mu_run_test(test_rz_asm_ownership);
+	mu_run_test(test_rz_asm_mnemonics);
 	mu_run_test(test_rz_asm_op_set_buf_shorten);
 	mu_run_test(test_rz_asm_use_same_arch);
 	return tests_passed != tests_run;
