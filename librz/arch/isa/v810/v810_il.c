@@ -128,7 +128,7 @@ static inline int32_t sext32(uint32_t X, unsigned B) {
 #define R1      (GR[((ctx->w1) & 0x1F)])
 #define R2      (GR[(((ctx->w1) >> 5) & 0x1F)])
 #define I5      REG1((ctx->w1))
-#define I9      (ctx->w1 & 0X1FF)
+#define I9      (ctx->w1 & 0x1fe)
 #define I16     (ctx->w2)
 #define I26     (ctx->w2 | ((ctx->w1 & 0x3ff) << 16))
 #define CCOND   (((ctx->w1) >> 9) & 0xF)
@@ -157,31 +157,19 @@ static RzILOpPure *shr0(RzILOpPure *a, RzILOpPure *b) {
 }
 
 static RzILOpPure *fadd_(RzILOpPure *a, RzILOpPure *b) {
-	return FADD(0, a, b);
+	return FADD(RZ_FLOAT_RMODE_RNE, a, b);
 }
 
 static RzILOpPure *fsub_(RzILOpPure *a, RzILOpPure *b) {
-	return FSUB(0, a, b);
+	return FSUB(RZ_FLOAT_RMODE_RNE, a, b);
 }
 
 static RzILOpPure *fmul_(RzILOpPure *a, RzILOpPure *b) {
-	return FMUL(0, a, b);
+	return FMUL(RZ_FLOAT_RMODE_RNE, a, b);
 }
 
 static RzILOpPure *fdiv_(RzILOpPure *a, RzILOpPure *b) {
-	return FSUB(0, a, b);
-}
-
-static RzILOpPure *bv2f32(RzILOpPure *x) {
-	return FLOATV32(x);
-}
-
-static RzILOpPure *f32_2int(RzILOpPure *x) {
-	return F2SINT(32, 0, x);
-}
-
-static RzILOpPure *f32_trunc2int(RzILOpPure *x) {
-	return F2SINT(32, 0, FROUND(0, x));
+	return FDIV(RZ_FLOAT_RMODE_RNE, a, b);
 }
 
 typedef struct {
@@ -267,10 +255,12 @@ static RzILOpPure *VARGb(const char *p, const char *x) {
 	return y;
 }
 
+// Set only the given fields of the register p, which keeps the other ones.
 static RzILOpEffect *SETGbs(const char *p, unsigned n, ...) {
 	va_list args;
 	va_start(args, n);
 
+	ut32 mask = 0;
 	RzILOpPure *expr = NULL;
 	for (unsigned i = 0; i < n; ++i) {
 		const char *x = va_arg(args, const char *);
@@ -279,24 +269,43 @@ static RzILOpEffect *SETGbs(const char *p, unsigned n, ...) {
 		const FLG *f = flag_find(p, x);
 		if (!f) {
 			rz_warn_if_reached();
+			va_end(args);
 			return NULL;
 		}
 
+		mask |= (ut32)(((1ull << f->b) - 1) << f->i);
 		RzILOpPure *v = shl0(f->b == 1 ? BOOL_TO_BV(y, 32) : y, U32(f->i));
 		expr = !expr ? v : LOGOR(expr, v);
 	}
-	return SETG(p, expr);
+	va_end(args);
+	return SETG(p, LOGOR(LOGAND(VARG(p), U32(~mask)), expr));
 }
 
-#define SETGb(p, ...) SETGbs(p, 1, __VA_ARGS__)
-
-static RzILOpPure *overflow(RzILOpPure *x) {
-	return LET("_x", x,
-		OR(
-			SGT(VARLP("_x"), S32(+0x7fffffff)),
-			SLT(VARLP("_x"), S32(-0x80000000))));
+// The second operand, which is the subtrahend, divisor or distance.
+static RzILOpPure *source(const V810AnalysisContext *ctx) {
+	switch (COPCODE) {
+	case V810_ADD_IMM5:
+	case V810_CMP_IMM5:
+		return SEXT5;
+	case V810_ADDI:
+		return SEXT16;
+	case V810_SHL:
+	case V810_SHR:
+	case V810_SAR:
+		return LOGAND(R1V, U32(0x1f));
+	case V810_SHL_IMM5:
+	case V810_SHR_IMM5:
+	case V810_SAR_IMM5:
+		return ZEXT5;
+	case V810_CAXI:
+		return VARL("_tmp");
+	default:
+		return R1V;
+	}
 }
 
+// Set the flags of the instruction. This has to happen before the operands are
+// overwritten, and after the local variable "result" was set.
 static RzAnalysisLiftedILOp flags_update(const V810AnalysisContext *ctx) {
 	switch (COPCODE) {
 	case V810_NOT:
@@ -308,135 +317,91 @@ static RzAnalysisLiftedILOp flags_update(const V810AnalysisContext *ctx) {
 	case V810_XORI:
 		return SETGbs("PSW", 3,
 			"OV", IL_FALSE,
-			"S", SLT(R2V, S32(0)),
-			"Z", IS_ZERO(R2V));
+			"S", MSB(VARL("result")),
+			"Z", IS_ZERO(VARL("result")));
 	case V810_ANDI:
 		return SETGbs("PSW", 3,
 			"OV", IL_FALSE,
 			"S", IL_FALSE,
-			"Z", IS_ZERO(R2V));
+			"Z", IS_ZERO(VARL("result")));
 
 	case V810_DIV:
+		return SETGbs("PSW", 3,
+			"OV", AND(EQ(R2V, U32(0x80000000)), EQ(R1V, U32(0xffffffff))),
+			"S", MSB(VARL("result")),
+			"Z", IS_ZERO(VARL("result")));
 	case V810_MUL:
+		return SETGbs("PSW", 3,
+			"OV", NE(VARL("result"), SIGNED(64, UNSIGNED(32, VARL("result")))),
+			"S", MSB(UNSIGNED(32, VARL("result"))),
+			"Z", IS_ZERO(UNSIGNED(32, VARL("result"))));
 	case V810_MULU:
 		return SETGbs("PSW", 3,
-			"OV", overflow(R2V),
-			"S", SLT(R2V, S32(0)),
-			"Z", IS_ZERO(R2V));
+			"OV", NE(VARL("result"), UNSIGNED(64, UNSIGNED(32, VARL("result")))),
+			"S", MSB(UNSIGNED(32, VARL("result"))),
+			"Z", IS_ZERO(UNSIGNED(32, VARL("result"))));
 
 	case V810_CMP_IMM5:
-		return SETGbs("PSW", 4,
-			"CY", SLT(R2V, SEXT5),
-			"OV", overflow(VARL("result")),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
 	case V810_CMP:
 	case V810_SUB:
-		return SETGbs("PSW", 4,
-			"CY", SLT(R2V, R1V),
-			"OV", overflow(VARL("result")),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-	case V810_ADD:
-		return SETGbs("PSW", 4,
-			"CY", OR(SLT(VARL("result"), R2V), SLT(VARL("result"), R1V)),
-			"OV", overflow(VARL("result")),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-	case V810_ADD_IMM5:
-		return SETGbs("PSW", 4,
-			"CY", OR(SLT(VARL("result"), R2V), SLT(VARL("result"), SEXT5)),
-			"OV", overflow(VARL("result")),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-	case V810_ADDI:
-		return SETGbs("PSW", 4,
-			"CY", OR(SLT(VARL("result"), SEXT16), SLT(VARL("result"), R1V)),
-			"OV", overflow(VARL("result")),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-	case V810_SAR:
-	case V810_SHR:
-		return SETGbs("PSW", 3,
-			"CY", AND(NON_ZERO(ZEXT5), NON_ZERO(LOGAND(R2V, SUB(shl0(U32(1), ZEXT5), U32(1))))),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-	case V810_SAR_IMM5:
-	case V810_SHR_IMM5:
-		return SETGbs("PSW", 3,
-			"CY", AND(NON_ZERO(R1V), NON_ZERO(LOGAND(R2V, SUB(shl0(U32(1), R1V), U32(1))))),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-
-	case V810_SHL:
-		return SETGbs("PSW", 3,
-			"CY", AND(NON_ZERO(ZEXT5), NON_ZERO(shr0(R2V, SUB(U32(32), R1V)))),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
-	case V810_SHL_IMM5:
-		return SETGbs("PSW", 3,
-			"CY", AND(NON_ZERO(ZEXT5), NON_ZERO(shr0(R2V, SUB(U32(32), ZEXT5)))),
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")));
 	case V810_CAXI:
 		return SETGbs("PSW", 4,
-			"CY", SLT(R2V, R1V),
-			"OV", overflow(VARL("result")),
-			"S", SLT(VARL("result"), S32(0)),
+			"CY", ULT(R2V, source(ctx)),
+			"OV", MSB(LOGAND(LOGXOR(R2V, source(ctx)), LOGXOR(R2V, VARL("result")))),
+			"S", MSB(VARL("result")),
+			"Z", IS_ZERO(VARL("result")));
+	case V810_ADD:
+	case V810_ADD_IMM5:
+	case V810_ADDI: {
+		const char *augend = COPCODE == V810_ADDI ? R1 : R2;
+		return SETGbs("PSW", 4,
+			"CY", ULT(VARL("result"), VARG(augend)),
+			"OV", MSB(LOGAND(LOGXOR(VARG(augend), VARL("result")), LOGXOR(source(ctx), VARL("result")))),
+			"S", MSB(VARL("result")),
+			"Z", IS_ZERO(VARL("result")));
+	}
+	// CY is the last bit which was shifted out.
+	case V810_SAR:
+	case V810_SHR:
+	case V810_SAR_IMM5:
+	case V810_SHR_IMM5:
+		return SETGbs("PSW", 4,
+			"CY", AND(NON_ZERO(source(ctx)), LSB(shr0(R2V, SUB(source(ctx), U32(1))))),
+			"OV", IL_FALSE,
+			"S", MSB(VARL("result")),
+			"Z", IS_ZERO(VARL("result")));
+	case V810_SHL:
+	case V810_SHL_IMM5:
+		return SETGbs("PSW", 4,
+			"CY", AND(NON_ZERO(source(ctx)), LSB(shr0(R2V, SUB(U32(32), source(ctx))))),
+			"OV", IL_FALSE,
+			"S", MSB(VARL("result")),
 			"Z", IS_ZERO(VARL("result")));
 	case V810_EXT: {
 		switch (SUBOPC) {
-		case V810_EXT_CMPF_S: return SETGbs("PSW", 4,
-			"OV", IL_FALSE,
-			"S", SLT(VARL("result"), S32(0)),
-			"Z", IS_ZERO(VARL("result")),
-			"FRO", LET("_x", R2F, OR(IS_FNAN(VARLP("_x")), IS_FINF(VARLP("_x")))) // TODO: denormal number
-			// "FPR", // 1 if degradation in precision is detected; otherwise, not affected
-		);
-		case V810_EXT_CVT_WS: return SETGbs("PSW", 5,
-			"CY", INV(IS_FPOS(R2F)),
-			"OV", IL_FALSE,
-			"S", FLT(R2F, F32(0)),
-			"Z", IS_ZERO(R2F),
-			"FRO", LET("_x", R2F, OR(IS_FNAN(VARLP("_x")), IS_FINF(VARLP("_x")))) // TODO: denormal number
-			// "FPR", // TODO: 1 if degradation in precision is detected; otherwise, not affected
-		);
-		case V810_EXT_CVT_SW: return SETGbs("PSW", 3,
-			"OV", IL_FALSE,
-			"S", SLT(R2V, S32(0)),
-			"Z", IS_ZERO(R2V)
-			// "FRO", LET("_x", R2V, OR(IS_FNAN(VARLP("_x")), IS_FINF(VARLP("_x")))) // TODO: denormal number
-			// ,"FIV",//  TODO: invalid operation occurs
-			// "FPR", // TODO: 1 if degradation in precision is detected; otherwise, not affected
-		);
+		// TODO: FIV, FUD, FOV, FPR and denormal operands for FRO
+		case V810_EXT_CMPF_S:
+		case V810_EXT_CVT_WS:
 		case V810_EXT_ADDF_S:
 		case V810_EXT_SUBF_S:
-		case V810_EXT_MULF_S:
+		case V810_EXT_MULF_S: return SETGbs("PSW", 5,
+			"CY", INV(IS_FPOS(VARL("result"))),
+			"OV", IL_FALSE,
+			"S", FLT(VARL("result"), F32(0)),
+			"Z", IS_FZERO(VARL("result")),
+			"FRO", OR(IS_FNAN(VARL("result")), IS_FINF(VARL("result"))));
 		case V810_EXT_DIVF_S: return SETGbs("PSW", 6,
 			"CY", INV(IS_FPOS(VARL("result"))),
 			"OV", IL_FALSE,
 			"S", FLT(VARL("result"), F32(0)),
 			"Z", IS_FZERO(VARL("result")),
-			"FRO", OR(IS_FNAN(VARL("result")), IS_FINF(VARL("result"))) // TODO: denormal number
-			// ,"FIV",//  TODO: invalid operation occurs
-			,
-			"FZD", IS_FZERO(R1F)
-			// "FOV", // TODO:  1 if result of operation is greater than maximum normalized number that can be expressed;
-			// "FUD", // TODO: if result of operation is less than minimum (absolute value) normalized number that can be expressed;
-			// "FPR", // TODO: 1 if degradation in precision is detected; otherwise, not affected
-		);
-		case V810_EXT_XB:
-		case V810_EXT_XH:
-		case V810_EXT_REV: return NOP();
-		case V810_EXT_TRNC_SW: return SETGbs("PSW", 4,
+			"FRO", OR(IS_FNAN(VARL("result")), IS_FINF(VARL("result"))),
+			"FZD", IS_FZERO(R1F));
+		case V810_EXT_CVT_SW:
+		case V810_EXT_TRNC_SW: return SETGbs("PSW", 3,
 			"OV", IL_FALSE,
-			"S", FLT(FLOATV32(VARL("result")), F32(0)),
-			"Z", IS_FZERO(FLOATV32(VARL("result"))),
-			"FRO", LET("_x", FLOATV32(VARL("result")), OR(IS_FNAN(VARLP("_x")), IS_FINF(VARLP("_x")))) // TODO: denormal number
-			// ,"FIV",//  TODO: invalid operation occurs
-			// "FPR", // TODO: 1 if degradation in precision is detected; otherwise, not affected
-		);
-		case V810_EXT_MPYHW:
+			"S", MSB(VARL("result")),
+			"Z", IS_ZERO(VARL("result")));
 		default:
 			return NOP();
 		}
@@ -446,66 +411,53 @@ static RzAnalysisLiftedILOp flags_update(const V810AnalysisContext *ctx) {
 	}
 }
 
-typedef RzILOpPure *(*F_OP1)(RzILOpPure *);
-typedef RzILOpPure *(*F_OP2)(RzILOpPure *, RzILOpPure *);
-
 static RzAnalysisLiftedILOp lift_mov(const V810AnalysisContext *ctx, RzILOpPure *x0) {
 	return SETG(R2, x0);
 }
 
-static RzAnalysisLiftedILOp lift_op1(const V810AnalysisContext *ctx, RzILOpPure *x0, F_OP1 f) {
-	return SEQ2(
-		SETG(R2, f(x0)),
-		flags_update(ctx));
-}
-
-static RzAnalysisLiftedILOp lift_op2(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1, F_OP2 f) {
+static RzAnalysisLiftedILOp lift_op(const V810AnalysisContext *ctx, RzILOpPure *result) {
 	return SEQ3(
-		SETL("result", f(x0, x1)),
+		SETL("result", result),
 		flags_update(ctx),
 		SETG(R2, VARL("result")));
 }
 
-static RzAnalysisLiftedILOp lift_fop1(const V810AnalysisContext *ctx, RzILOpPure *x0, F_OP1 f) {
-	return SEQ2(
-		SETG(R2, F2BV(f(x0))),
-		flags_update(ctx));
-}
-
-static RzAnalysisLiftedILOp lift_fop2(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1, F_OP2 f) {
+static RzAnalysisLiftedILOp lift_fop(const V810AnalysisContext *ctx, RzILOpPure *result) {
 	return SEQ3(
-		SETL("result", f(x0, x1)),
+		SETL("result", result),
 		flags_update(ctx),
 		SETG(R2, F2BV(VARL("result"))));
 }
 
-static RzAnalysisLiftedILOp lift_div(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1) {
-	return SEQ3(
-		SETG(R2, DIV(x0, x1)),
-		SETG(GR[30], MOD(DUP(x0), DUP(x1))),
-		flags_update(ctx));
-}
-
-static RzAnalysisLiftedILOp lift_mul(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1) {
-	return SEQ4(
-		SETL("result", MUL(SIGNED(64, x0), SIGNED(64, x1))),
-		SETG(R2, UNSIGNED(32, VARL("result"))),
-		SETG(GR[30], UNSIGNED(32, shr0(VARL("result"), U32(32)))),
-		flags_update(ctx));
-}
-
-static RzAnalysisLiftedILOp lift_mulu(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1) {
-	return SEQ4(
-		SETL("result", MUL(UNSIGNED(64, x0), UNSIGNED(64, x1))),
-		SETG(R2, UNSIGNED(32, VARL("result"))),
-		SETG(GR[30], UNSIGNED(32, shr0(VARL("result"), U32(32)))),
-		flags_update(ctx));
-}
-
-static RzAnalysisLiftedILOp lift_cmp(const V810AnalysisContext *ctx, RzILOpPure *x0, RzILOpPure *x1, F_OP2 f) {
+static RzAnalysisLiftedILOp lift_cmp(const V810AnalysisContext *ctx, RzILOpPure *result) {
 	return SEQ2(
-		SETL("result", f(x0, x1)),
+		SETL("result", result),
 		flags_update(ctx));
+}
+
+static RzAnalysisLiftedILOp lift_div(const V810AnalysisContext *ctx, RzILOpPure *quotient) {
+	return SEQ5(
+		SETL("result", quotient),
+		// SMOD() has the sign of the divisor, but this one the sign of the dividend
+		SETL("_remainder", SUB(R2V, MUL(VARL("result"), R1V))),
+		flags_update(ctx),
+		SETG(R2, VARL("result")),
+		SETG(GR[30], VARL("_remainder")));
+}
+
+static RzAnalysisLiftedILOp lift_mul(const V810AnalysisContext *ctx, RzILOpPure *product) {
+	return SEQ4(
+		SETL("result", product),
+		flags_update(ctx),
+		SETG(R2, UNSIGNED(32, VARL("result"))),
+		SETG(GR[30], UNSIGNED(32, shr0(VARL("result"), U32(32)))));
+}
+
+static RzAnalysisLiftedILOp lift_in(const V810AnalysisContext *ctx, RzILOpPure *addr, unsigned B) {
+	RzILOpPure *y = LOADW(B, VARL("_adr"));
+	return SEQ2(
+		SETL("_adr", addr),
+		SETG(R2, B == 32 ? y : UNSIGNED(32, y)));
 }
 
 static RzAnalysisLiftedILOp lift_ld(const V810AnalysisContext *ctx, RzILOpPure *addr, unsigned B) {
@@ -535,7 +487,7 @@ static RzAnalysisLiftedILOp lift_st(const V810AnalysisContext *ctx, RzILOpPure *
 static RzAnalysisLiftedILOp lift_reti(const V810AnalysisContext *ctx) {
 	return SEQ3(
 		SETL("_pc", ITE(VARGb("PSW", "NP"), VARG("FEPC"), VARG("EIPC"))),
-		SETL("PSW", ITE(VARGb("PSW", "NP"), VARG("FEPSW"), VARG("EIPSW"))),
+		SETG("PSW", ITE(VARGb("PSW", "NP"), VARG("FEPSW"), VARG("EIPSW"))),
 		JMP(VARL("_pc")));
 }
 
@@ -567,6 +519,30 @@ static RzAnalysisLiftedILOp lift_caxi(const V810AnalysisContext *ctx) {
 				SETG(R2, VARL("_tmp")))));
 }
 
+static RzILOpPure *condition(ut8 cond) {
+	switch (cond) {
+	case C_BGT: return INV(OR(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")), VARGb("PSW", "Z")));
+	case C_BGE: return INV(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")));
+	case C_BLT: return XOR(VARGb("PSW", "S"), VARGb("PSW", "OV"));
+	case C_BLE: return OR(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")), VARGb("PSW", "Z"));
+
+	case C_BH: return INV(OR(VARGb("PSW", "CY"), VARGb("PSW", "Z")));
+	case C_BNL: return INV(VARGb("PSW", "CY"));
+	case C_BL: return VARGb("PSW", "CY");
+	case C_BNH: return OR(VARGb("PSW", "CY"), VARGb("PSW", "Z"));
+
+	case C_BE: return VARGb("PSW", "Z");
+	case C_BNE: return INV(VARGb("PSW", "Z"));
+
+	case C_BV: return VARGb("PSW", "OV");
+	case C_BNV: return INV(VARGb("PSW", "OV"));
+	case C_BN: return VARGb("PSW", "S");
+	case C_BP: return INV(VARGb("PSW", "S"));
+	case C_BR: return IL_TRUE;
+	default: return IL_FALSE; // C_NOP
+	}
+}
+
 static RzAnalysisLiftedILOp lift_bcond(const V810AnalysisContext *ctx, RzILOpPure *cond) {
 	return BRANCH(cond, SEQ2(SETL("_pc", ADD(S32(ctx->pc), SEXT9)), JMP(VARL("_pc"))), NOP());
 }
@@ -579,36 +555,37 @@ RzAnalysisLiftedILOp v810_il_op(const V810AnalysisContext *ctx) {
 	case V810_MOVEA: return lift_mov(ctx, ADD(R1V, SEXT16));
 	case V810_LDSR: return SETG(SR[I5], R2V);
 	case V810_STSR: return SETG(R2, VARG(SR[I5]));
-	case V810_NOT: return lift_op1(ctx, R1V, rz_il_op_new_log_not);
-	case V810_DIV:
-	case V810_DIVU: return lift_div(ctx, R2V, R1V);
-	case V810_OR: return lift_op2(ctx, R2V, R1V, rz_il_op_new_log_or);
-	case V810_ORI: return lift_op2(ctx, R2V, ZEXT16, rz_il_op_new_log_or);
-	case V810_MUL: return lift_mul(ctx, R2V, R1V);
-	case V810_MULU: return lift_mulu(ctx, R2V, R1V);
-	case V810_XOR: return lift_op2(ctx, R2V, R1V, rz_il_op_new_log_xor);
-	case V810_XORI: return lift_op2(ctx, R2V, ZEXT16, rz_il_op_new_log_xor);
-	case V810_AND: return lift_op2(ctx, R2V, R1V, rz_il_op_new_log_and);
-	case V810_ANDI: return lift_op2(ctx, R2V, ZEXT16, rz_il_op_new_log_and);
-	case V810_CMP: return lift_cmp(ctx, R2V, R1V, rz_il_op_new_sub);
-	case V810_CMP_IMM5: return lift_cmp(ctx, R2V, SEXT5, rz_il_op_new_sub);
-	case V810_SUB: return lift_op2(ctx, R2V, R1V, rz_il_op_new_sub);
-	case V810_ADD: return lift_op2(ctx, R2V, R1V, rz_il_op_new_add);
-	case V810_ADDI: return lift_op2(ctx, R1V, SEXT16, rz_il_op_new_add);
-	case V810_ADD_IMM5: return lift_op2(ctx, R2V, SEXT5, rz_il_op_new_add);
-	case V810_SHR: return lift_op2(ctx, R2V, R1V, shr0);
-	case V810_SHR_IMM5: return lift_op2(ctx, R2V, ZEXT5, shr0);
-	case V810_SAR: return lift_op2(ctx, R2V, R1V, rz_il_op_new_shiftr_arith);
-	case V810_SAR_IMM5: return lift_op2(ctx, R2V, ZEXT5, rz_il_op_new_shiftr_arith);
-	case V810_SHL: return lift_op2(ctx, R2V, R1V, shl0);
-	case V810_SHL_IMM5: return lift_op2(ctx, R2V, ZEXT5, shl0);
+	case V810_NOT: return lift_op(ctx, LOGNOT(R1V));
+	case V810_DIV: return lift_div(ctx, SDIV(R2V, R1V));
+	case V810_DIVU: return lift_div(ctx, DIV(R2V, R1V));
+	case V810_OR: return lift_op(ctx, LOGOR(R2V, R1V));
+	case V810_ORI: return lift_op(ctx, LOGOR(R1V, ZEXT16));
+	case V810_MUL: return lift_mul(ctx, MUL(SIGNED(64, R2V), SIGNED(64, R1V)));
+	case V810_MULU: return lift_mul(ctx, MUL(UNSIGNED(64, R2V), UNSIGNED(64, R1V)));
+	case V810_XOR: return lift_op(ctx, LOGXOR(R2V, R1V));
+	case V810_XORI: return lift_op(ctx, LOGXOR(R1V, ZEXT16));
+	case V810_AND: return lift_op(ctx, LOGAND(R2V, R1V));
+	case V810_ANDI: return lift_op(ctx, LOGAND(R1V, ZEXT16));
+	case V810_CMP:
+	case V810_CMP_IMM5: return lift_cmp(ctx, SUB(R2V, source(ctx)));
+	case V810_SUB: return lift_op(ctx, SUB(R2V, R1V));
+	case V810_ADD:
+	case V810_ADD_IMM5: return lift_op(ctx, ADD(R2V, source(ctx)));
+	case V810_ADDI: return lift_op(ctx, ADD(R1V, SEXT16));
+	case V810_SHR:
+	case V810_SHR_IMM5: return lift_op(ctx, shr0(R2V, source(ctx)));
+	case V810_SAR:
+	case V810_SAR_IMM5: return lift_op(ctx, SHIFTRA(R2V, source(ctx)));
+	case V810_SHL:
+	case V810_SHL_IMM5: return lift_op(ctx, shl0(R2V, source(ctx)));
+	case V810_SETF: return SETG(R2, BOOL_TO_BV(condition(I5 & 0xf), 32));
 
-	case V810_INB:
 	case V810_LDB: return lift_ld(ctx, ADD(R1V, SEXT16), 8);
-	case V810_INH:
 	case V810_LDH: return lift_ld(ctx, ADD(R1V, SEXT16), 16);
-	case V810_INW:
 	case V810_LDW: return lift_ld(ctx, ADD(R1V, SEXT16), 32);
+	case V810_INB: return lift_in(ctx, ADD(R1V, SEXT16), 8);
+	case V810_INH: return lift_in(ctx, ADD(R1V, SEXT16), 16);
+	case V810_INW: return lift_in(ctx, ADD(R1V, SEXT16), 32);
 
 	case V810_OUTB:
 	case V810_STB: return lift_st(ctx, ADD(R1V, SEXT16), 8);
@@ -628,52 +605,27 @@ RzAnalysisLiftedILOp v810_il_op(const V810AnalysisContext *ctx) {
 	case V810_CAXI: return lift_caxi(ctx);
 	case V810_EXT: {
 		switch (SUBOPC) {
-		case V810_EXT_CMPF_S: return lift_cmp(ctx, R2F, R1F, fsub_);
-		case V810_EXT_CVT_WS: return lift_fop1(ctx, R1V, bv2f32);
-		case V810_EXT_CVT_SW: return lift_op1(ctx, R1F, f32_2int);
-		case V810_EXT_ADDF_S: return lift_fop2(ctx, R2F, R1F, fadd_);
-		case V810_EXT_SUBF_S: return lift_fop2(ctx, R2F, R1F, fsub_);
-		case V810_EXT_MULF_S: return lift_fop2(ctx, R2F, R1F, fmul_);
-		case V810_EXT_DIVF_S: return lift_fop2(ctx, R2F, R1F, fdiv_);
+		case V810_EXT_CMPF_S: return lift_cmp(ctx, fsub_(R2F, R1F));
+		case V810_EXT_CVT_WS: return lift_fop(ctx, SINT2F(RZ_FLOAT_IEEE754_BIN_32, RZ_FLOAT_RMODE_RNE, R1V));
+		case V810_EXT_CVT_SW: return lift_op(ctx, F2SINT(32, RZ_FLOAT_RMODE_RNE, R1F));
+		case V810_EXT_ADDF_S: return lift_fop(ctx, fadd_(R2F, R1F));
+		case V810_EXT_SUBF_S: return lift_fop(ctx, fsub_(R2F, R1F));
+		case V810_EXT_MULF_S: return lift_fop(ctx, fmul_(R2F, R1F));
+		case V810_EXT_DIVF_S: return lift_fop(ctx, fdiv_(R2F, R1F));
 		case V810_EXT_XB:
 		case V810_EXT_XH:
 		case V810_EXT_REV: return NOP();
-		case V810_EXT_TRNC_SW: return lift_fop1(ctx, R1V, f32_trunc2int);
+		case V810_EXT_TRNC_SW: return lift_op(ctx, F2SINT(32, RZ_FLOAT_RMODE_RTZ, R1F));
 		case V810_EXT_MPYHW: return NOP();
 		default: break;
 		}
 		break;
 	}
+	case V810_BSTR:
+		return NULL; // not implemented
 	default:
 		if (COPCODE >> 3 == 4) {
-			RzILOpPure *cnd = NULL;
-			switch (CCOND) {
-			case C_BGT: cnd = INV(OR(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")), VARGb("PSW", "Z"))); break;
-			case C_BGE: cnd = INV(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV"))); break;
-			case C_BLT: cnd = XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")); break;
-			case C_BLE: cnd = OR(XOR(VARGb("PSW", "S"), VARGb("PSW", "OV")), VARGb("PSW", "Z")); break;
-
-			case C_BH: cnd = INV(OR(VARGb("PSW", "CY"), VARGb("PSW", "Z"))); break;
-			case C_BNL: cnd = INV(VARGb("PSW", "CY")); break;
-			case C_BL: cnd = VARGb("PSW", "CY"); break;
-			case C_BNH: cnd = OR(VARGb("PSW", "CY"), VARGb("PSW", "Z")); break;
-
-			case C_BE: cnd = VARGb("PSW", "Z"); break;
-			case C_BNE: cnd = INV(VARGb("PSW", "Z")); break;
-
-			case C_BV: cnd = VARGb("PSW", "OV"); break;
-			case C_BNV: cnd = INV(VARGb("PSW", "OV")); break;
-			case C_BN: cnd = VARGb("PSW", "S"); break;
-			case C_BP: cnd = INV(VARGb("PSW", "S")); break;
-			//		case C_BC: break;
-			//		case C_BNC: break;
-			//		case C_BZ: break;
-			//		case C_BNZ: break;
-			case C_BR: cnd = IL_TRUE; break;
-			case C_NOP: cnd = IL_FALSE; break;
-			default: break;
-			}
-			return lift_bcond(ctx, cnd);
+			return lift_bcond(ctx, condition(CCOND));
 		}
 		break;
 	}

@@ -266,8 +266,8 @@ static int decode_bit_op(const ut16 instr, struct v810_cmd *cmd) {
 	ut8 subop;
 
 	subop = REG1(instr);
-	if (subop >= RZ_ARRAY_SIZE(bit_instrs)) {
-		return 0;
+	if (subop >= RZ_ARRAY_SIZE(bit_instrs) || !bit_instrs[subop]) {
+		return -1;
 	}
 	snprintf(cmd->instr, V810_INSTR_MAXLEN - 1, "%s", bit_instrs[subop]);
 
@@ -276,7 +276,7 @@ static int decode_bit_op(const ut16 instr, struct v810_cmd *cmd) {
 
 static int decode_extended(const ut16 word1, const ut16 word2, struct v810_cmd *cmd) {
 	ut8 subop = OPCODE(word2);
-	if (subop > 0xC) {
+	if (subop >= RZ_ARRAY_SIZE(ext_instrs) || !ext_instrs[subop]) {
 		return -1;
 	}
 
@@ -314,6 +314,9 @@ int v810_decode_command(const ut8 *instr, int len, struct v810_cmd *cmd) {
 	ut16 word1 = 0;
 	ut16 word2 = 0;
 
+	if (len < 2) {
+		return -1;
+	}
 	word1 = rz_read_le16(instr);
 	if (len >= 4) {
 		word2 = rz_read_le16(instr + 2);

@@ -77,7 +77,8 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		break;
 	case V810_DIV:
 	case V810_DIVU:
-		rz_strbuf_appendf(out, "r%u,r%u,/=,r%u,r%u,%%,r30,=",
+		// The remainder is computed first, because the quotient replaces the dividend.
+		rz_strbuf_appendf(out, "r%u,r%u,%%,r%u,r%u,/=,r30,:=",
 			REG1(word1), REG2(word1),
 			REG1(word1), REG2(word1));
 		update_flags(out, V810_FLAG_OV | V810_FLAG_S | V810_FLAG_Z);
@@ -100,7 +101,7 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		break;
 	case V810_MUL:
 	case V810_MULU:
-		rz_strbuf_appendf(out, "r%u,r%u,*=,32,r%u,r%u,*,>>,r30,=",
+		rz_strbuf_appendf(out, "32,r%u,r%u,*,>>,r%u,r%u,*=,r30,:=",
 			REG1(word1), REG2(word1),
 			REG1(word1), REG2(word1));
 		update_flags(out, V810_FLAG_OV | V810_FLAG_S | V810_FLAG_Z);
@@ -200,19 +201,16 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		clear_flags(out, V810_FLAG_OV);
 		break;
 	case V810_LDB:
-		rz_strbuf_appendf(out, "r%u,%hd,+,[1],r%u,=",
+		rz_strbuf_appendf(out, "r%u,%hd,+,[1],DUP,0x80,&,?{,0xffffff00,|,},r%u,=",
 			REG1(word1), word2, REG2(word1));
-		rz_strbuf_appendf(out, ",DUP,0x80,&,?{,0xffffff00,|,}");
 		break;
 	case V810_LDH:
-		rz_strbuf_appendf(out, "r%u,%hd,+,0xfffffffe,&,[2],r%u,=",
+		rz_strbuf_appendf(out, "r%u,%hd,+,0xfffffffe,&,[2],DUP,0x8000,&,?{,0xffff0000,|,},r%u,=",
 			REG1(word1), word2, REG2(word1));
-		rz_strbuf_appendf(out, ",DUP,0x8000,&,?{,0xffffff00,|,}");
 		break;
 	case V810_LDW:
 		rz_strbuf_appendf(out, "r%u,%hd,+,0xfffffffc,&,[4],r%u,=",
 			REG1(word1), word2, REG2(word1));
-		rz_strbuf_appendf(out, ",DUP,0x80000000,&,?{,0xffffff00,|,}");
 		break;
 	case V810_STB:
 		rz_strbuf_appendf(out, "r%u,r%u,%hd,+,=[1]",
@@ -447,7 +445,7 @@ static int v810_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			jumpdisp = DISP9(word1);
 			op->jump = addr + jumpdisp;
 			op->fail = addr + 2;
-			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+			op->type = cond == V810_COND_NONE ? RZ_ANALYSIS_OP_TYPE_JMP : RZ_ANALYSIS_OP_TYPE_CJMP;
 		}
 		break;
 	}

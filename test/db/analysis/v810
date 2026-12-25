@@ -72,3 +72,122 @@ Reserved_30 = 0x00000000
 Reserved_31 = 0x00000000
 EOF
 RUN
+
+NAME=v810 branch types
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=v810
+wx 008a08850088
+ao 3~type:
+EOF
+EXPECT=<<EOF
+type: jmp
+type: cjmp
+type: cjmp
+EOF
+RUN
+
+NAME=v810 ESIL of loads, mul and divu
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=v810
+wx 41c0000041c4000041cc0000412041244128412c
+wx 80807fff @ 0x100
+aei
+aeim
+aeip
+ar r1=0x100
+aes
+ar r2
+aes
+ar r2
+aes
+ar r2
+ar r1=0x10001
+ar r2=0x20003
+aes
+ar r2
+ar r30
+ar r1=7
+ar r2=100
+aepc 0x12
+aes
+ar r2
+ar r30
+EOF
+EXPECT=<<EOF
+r2 = 0xffffff80
+r2 = 0xffff8080
+r2 = 0xff7f8080
+r2 = 0x00050003
+r30 = 0x00000002
+r2 = 0x0000000e
+r30 = 0x00000002
+EOF
+RUN
+
+NAME=v810 IL of flags, division and floats
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=v810
+# add, sub, mul, div, shl by 33, xori, reti, cvt.ws, divf.s, trnc.sw
+wx 41044108412041244110a2b8ff0064644cf80008
+aezi
+aezv PSW 0xf0000
+aezv r1 1
+aezv r2 0x7fffffff
+aezs
+aezv r2
+aezv PSW
+aezv r1 0x80000000
+aezs
+aezv r2
+aezv PSW
+aezv r1 0x10000
+aezv r2 0xffff0000
+aezs
+aezv r2
+aezv r30
+aezv PSW
+aezv r1 0xfffffffe
+aezv r2 7
+aezs
+aezv r2
+aezv r30
+aezv r1 33
+aezv r2 0x80000001
+aezs
+aezv r2
+aezv PSW
+aezv r2 0xf0
+aezv r5 0
+aezs
+aezv r5
+EOF
+EXPECT=<<EOF
+PSW = 0xf0000
+r1 = 0x1
+r2 = 0x7fffffff
+ r2: 0x80000000
+ PSW: 0x000f0006
+r1 = 0x80000000
+ r2: 0x00000000
+ PSW: 0x000f0001
+r1 = 0x10000
+r2 = 0xffff0000
+ r2: 0x00000000
+ r30: 0xffffffff
+ PSW: 0x000f0005
+r1 = 0xfffffffe
+r2 = 0x7
+ r2: 0xfffffffd
+ r30: 0x00000001
+r1 = 0x21
+r2 = 0x80000001
+ r2: 0x00000002
+ PSW: 0x000f0008
+r2 = 0xf0
+r5 = 0x0
+ r5: 0x0000000f
+EOF
+RUN
