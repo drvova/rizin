@@ -225,21 +225,14 @@ read_unsigned :: proc "contextless" (text: cstring) -> (value: u64, ok: bool) {
 	return value, end[0] == 0
 }
 
-// Same as strtoll() with base 0 in C.
 @(private = "file")
 read_signed :: proc "contextless" (text: cstring) -> (value: i64, ok: bool) {
 	if util.str_is_empty(text) {
 		return
 	}
-	end: [^]u8
-	if digits, is_negative := util.binary_digits(text); digits != nil {
-		LIMIT :: u64(max(i64))
-		magnitude := u64(libc.strtoull(digits, &end, 2))
-		value = i64(-min(magnitude, LIMIT + 1) if is_negative else min(magnitude, LIMIT))
-	} else {
-		value = i64(libc.strtoll(text, &end, 0))
-	}
-	return value, end[0] == 0
+	rest: cstring
+	value, rest = read_integer(text)
+	return value, util.str_is_empty(rest)
 }
 
 @(private = "file")

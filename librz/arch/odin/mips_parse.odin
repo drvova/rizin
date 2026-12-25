@@ -139,18 +139,6 @@ parse :: proc "c" (_: ^Parse, assembly: cstring, output: ^util.String_Buffer) ->
 	return rz_pseudo_convert(&config, assembly, output)
 }
 
-// Same as strtoll() with base 0 in C, which accepts the prefix 0b.
-@(private = "file")
-read_integer :: proc "contextless" (text: cstring) -> i64 {
-	digits, is_negative := util.binary_digits(text)
-	if digits == nil {
-		return i64(libc.strtoll(text, nil, 0))
-	}
-	LIMIT :: u64(max(i64))
-	magnitude := u64(libc.strtoull(digits, nil, 2))
-	return i64(-min(magnitude, LIMIT + 1) if is_negative else min(magnitude, LIMIT))
-}
-
 @(private = "file")
 Access_Pattern :: struct {
 	expression:             cstring,
@@ -211,7 +199,7 @@ replace_variable :: proc "contextless" (
 		return false
 	}
 	defer util.free(rawptr(register))
-	displacement := read_integer(cstring(bytes[(^util.Regex_Match)(groups[pattern.displacement]).start:]))
+	displacement, _ := read_integer(cstring(bytes[(^util.Regex_Match)(groups[pattern.displacement]).start:]))
 	if pattern.sign != 0 && bytes[(^util.Regex_Match)(groups[pattern.sign]).start] == '-' {
 		displacement = -displacement
 	}

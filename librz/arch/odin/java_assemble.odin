@@ -37,7 +37,6 @@ skip_pool_prefix :: proc "contextless" (text: cstring) -> cstring {
 }
 
 // Same as strtoll() with base 0 in C, which accepts the prefix 0b.
-@(private = "file")
 read_integer :: proc "contextless" (text: cstring) -> (number: i64, rest: cstring) {
 	end: [^]u8
 	digits, is_negative := util.binary_digits(text)
