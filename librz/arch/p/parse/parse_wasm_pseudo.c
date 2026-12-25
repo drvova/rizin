@@ -14,10 +14,11 @@ static char *get_fcn_name(RzAnalysis *analysis, ut32 fcn_id) {
 	analysis->coreb.consPush(analysis->coreb.core);
 	char *s = analysis->coreb.cmdstrf(analysis->coreb.core, "is~FUNC[6:%u]", fcn_id);
 	analysis->coreb.consPop(analysis->coreb.core);
-	if (s) {
-		size_t namelen = strlen(s);
-		s[namelen - 1] = 0;
+	if (RZ_STR_ISEMPTY(s)) {
+		free(s);
+		return NULL;
 	}
+	s[strlen(s) - 1] = 0;
 	return s;
 }
 

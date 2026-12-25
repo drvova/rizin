@@ -1,0 +1,91 @@
+NAME=wasm br over a constant which contains the opcode of end
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=wasm
+wx 0c00fd0c0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b
+ao 1 @ 0~jump
+EOF
+EXPECT=<<EOF
+jump: 0x00000014
+EOF
+RUN
+
+NAME=wasm br over a long branch table
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=wasm
+wx 0c000e280b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b
+ao 1 @ 0~jump
+EOF
+EXPECT=<<EOF
+jump: 0x0000002d
+EOF
+RUN
+
+NAME=wasm br over an unknown instruction
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=wasm
+wx 0c000240c00b0b
+ao 1 @ 0~jump
+EOF
+EXPECT=<<EOF
+jump: 0x00000006
+EOF
+RUN
+
+NAME=wasm end without the opcode hint of its block
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=wasm
+wx 02400b
+ao 1 @ 0~type
+ahd- @ 0xfffffffffffffffe
+ao 1 @ 2~type
+EOF
+EXPECT=<<EOF
+type: nop
+type: nop
+EOF
+RUN
+
+NAME=wasm call of an unknown function
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=wasm
+wx 1005
+pd 1 @ 0
+EOF
+EXPECT=<<EOF
+            0x00000000      call  5
+EOF
+RUN
+
+NAME=wasm call_indirect does not call the function with the index of the type
+FILE=bins/wasm/callindirect.wasm
+CMDS=<<EOF
+ao 1 @ 0xa3~type
+ao 1 @ 0xa3~jump
+ao 1 @ 0xa3~fail
+EOF
+EXPECT=<<EOF
+type: ucall
+EOF
+RUN
+
+NAME=wasm unknown vector instructions
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=wasm
+wx fd53
+pi 1 @ 0
+ao 1 @ 0~type
+wx fd9a02
+pi 1 @ 0
+EOF
+EXPECT=<<EOF
+invalid
+type: ill
+invalid
+EOF
+RUN

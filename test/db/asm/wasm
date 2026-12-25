@@ -130,3 +130,28 @@ d "i16x8.narrow_i32x4_s" fd8501
 d "i16x8.narrow_i32x4_u" fd8601
 d "i32x4.abs" fda001
 d "i8x16.bitmask" fd64
+d "i32.load16_u 2 0" 2f0200
+ad "i64.eq" 51
+ad "i64.ne" 52
+ad "f32.copysign" 98
+d "i32.load 2 4294967295" 2802ffffffff0f
+d "call 4294967295" 10ffffffff0f
+d "v128.load o:4294967295 a:2^1" fd00ffffffff0f01
+d "atomic.notify 2 4" fe000204
+d "i32.atomic.wait 2 4" fe010204
+d "i64.atomic.wait 3 4" fe020304
+d "i32.atomic.load8_u 0 4" fe120004
+d "i32.atomic.rmw.sub 0 4" fe250004
+d "i64.atomic.rmw.sub 0 4" fe260004
+d "i32.atomic.rmw8_u.sub 0 4" fe270004
+d "i32.atomic.rmw16_u.sub 0 4" fe280004
+d "i64.atomic.rmw8_u.sub 0 4" fe290004
+d "i64.atomic.rmw16_u.sub 0 4" fe2a0004
+d "i64.atomic.rmw32_u.sub 0 4" fe2b0004
+d "i32.atomic.rmw.cmpxchg 0 4" fe480004
+d "i64.atomic.rmw.cmpxchg 0 4" fe490004
+d "i32.atomic.rmw8_u.cmpxchg 0 4" fe4a0004
+d "i32.atomic.rmw16_u.cmpxchg 0 4" fe4b0004
+d "i64.atomic.rmw8_u.cmpxchg 0 4" fe4c0004
+d "i64.atomic.rmw16_u.cmpxchg 0 4" fe4d0004
+d "i64.atomic.rmw32_u.cmpxchg 0 4" fe4e0004

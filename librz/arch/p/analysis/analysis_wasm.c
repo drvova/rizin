@@ -18,7 +18,7 @@
 static ut64 get_cf_offset(RzAnalysis *analysis, const ut8 *data, int len) {
 	ut32 fcn_id;
 
-	if (!read_u32_leb128(&data[1], &data[len - 1], &fcn_id)) {
+	if (!analysis->coreb.cmdstrf || !read_u32_leb128(data + 1, data + len, &fcn_id)) {
 		return UT64_MAX;
 	}
 	analysis->coreb.consPush(analysis->coreb.core);
@@ -26,24 +26,53 @@ static ut64 get_cf_offset(RzAnalysis *analysis, const ut8 *data, int len) {
 	// cgvwzq: 0xfff... can be external imported JS funcs
 	char *s = analysis->coreb.cmdstrf(analysis->coreb.core, "is~FUNC[2:%u]", fcn_id);
 	analysis->coreb.consPop(analysis->coreb.core);
-	if (s) {
-		ut64 n = rz_num_get(NULL, s);
-		free(s);
-		return n;
+	ut64 n = RZ_STR_ISNOTEMPTY(s) ? rz_num_get(NULL, s) : UT64_MAX;
+	free(s);
+	return n;
+}
+
+static bool is_invalid(const WasmOp *wop) {
+	return !wop->txt || !strcmp(wop->txt, "invalid");
+}
+
+/**
+ * \brief Disassemble the instruction at \p address of the IO layer.
+ *
+ * \return The size of the instruction or 0 if nothing can be read. The text of \p wop is NULL in that case, otherwise the caller frees it.
+ */
+static int disassemble_at(RzAnalysis *analysis, ut64 address, WasmOp *wop) {
+	ut8 buffer[32]; // enough for everything except a branch table
+	wop->txt = NULL;
+	if (!analysis->iob.read_at || !analysis->iob.read_at(analysis->iob.io, address, buffer, sizeof(buffer))) {
+		return 0;
 	}
-	return UT64_MAX;
+	int size = wasm_dis(wop, buffer, sizeof(buffer));
+	while (wop->needed) {
+		int needed = wop->needed;
+		RZ_FREE(wop->txt);
+		ut8 *table = malloc(needed);
+		if (!table || !analysis->iob.read_at(analysis->iob.io, address, table, needed)) {
+			free(table);
+			return 0;
+		}
+		size = wasm_dis(wop, table, needed);
+		free(table);
+	}
+	return size;
 }
 
 static bool advance_till_scope_end(RzAnalysis *analysis, RzAnalysisOp *op, ut64 address, ut32 expected_type, ut32 depth, bool use_else) {
-	ut8 buffer[16];
-	ut8 *ptr = buffer;
-	ut8 *end = ptr + sizeof(buffer);
 	WasmOp wop = { { 0 } };
 	int size = 0;
-	while (analysis->iob.read_at(analysis->iob.io, address, buffer, sizeof(buffer))) {
-		size = wasm_dis(&wop, ptr, end - ptr);
-		if (!wop.txt || (wop.type == WASM_TYPE_OP_CORE && wop.op.core == WASM_OP_TRAP)) {
-			// if invalid stop here.
+	while ((size = disassemble_at(analysis, address, &wop))) {
+		bool invalid = is_invalid(&wop);
+		free(wop.txt);
+		if (invalid) {
+			// Probably an unknown extension. The opcode in wop is not set.
+			address += size;
+			continue;
+		}
+		if (wop.type == WASM_TYPE_OP_CORE && wop.op.core == WASM_OP_TRAP) {
 			break;
 		}
 		if (wop.type == WASM_TYPE_OP_CORE) {
@@ -91,7 +120,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		break;
 	}
 
-	if (!wop.txt || !strncmp(wop.txt, "invalid", 7)) {
+	if (is_invalid(&wop)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		free(wop.txt);
 		return wop.needed && (mask & RZ_ANALYSIS_OP_MASK_INPUT_SIZE) ? -wop.needed : -1;
@@ -205,10 +234,10 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 			if (ctx->scope_hint < UT64_MAX) {
 				hint = rz_analysis_hint_get(analysis, ctx->scope_hint);
-				if (hint && !strncmp("loop", hint->opcode, 4)) {
+				if (hint && hint->opcode && !strncmp("loop", hint->opcode, 4)) {
 					rz_analysis_hint_set_jump(analysis, addr, op->jump);
 					rz_analysis_hint_set_jump(analysis, op->jump, addr);
-				} else if (hint && !strncmp("block", hint->opcode, 5)) {
+				} else if (hint && hint->opcode && !strncmp("block", hint->opcode, 5)) {
 					// if/else/block
 					rz_analysis_hint_set_jump(analysis, hint->jump, addr);
 					rz_analysis_hint_set_jump(analysis, addr, UT64_MAX);
@@ -322,8 +351,12 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		case WASM_OP_NOP:
 			op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 			break;
-		case WASM_OP_CALL:
 		case WASM_OP_CALLINDIRECT:
+			// The operand is the index of the type, the function is on the stack.
+			op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
+			op->fail = addr + op->size;
+			break;
+		case WASM_OP_CALL:
 			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 			op->jump = get_cf_offset(analysis, data, len);
 			op->fail = addr + op->size;

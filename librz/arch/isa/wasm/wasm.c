@@ -39,7 +39,7 @@ static WasmOpDef opcodes[256] = {
 	[WASM_OP_I32LOAD8S] = { "i32.load8_s", 3, 3 },
 	[WASM_OP_I32LOAD8U] = { "i32.load8_u", 3, 3 },
 	[WASM_OP_I32LOAD16S] = { "i32.load16_s", 3, 3 },
-	[WASM_OP_I32LOAD16U] = { "i32.load_16_u", 3, 3 },
+	[WASM_OP_I32LOAD16U] = { "i32.load16_u", 3, 3 },
 	[WASM_OP_I64LOAD8S] = { "i64.load8_s", 3, 3 },
 	[WASM_OP_I64LOAD8U] = { "i64.load8_u", 3, 3 },
 	[WASM_OP_I64LOAD16S] = { "i64.load16_s", 3, 3 },
@@ -73,8 +73,8 @@ static WasmOpDef opcodes[256] = {
 	[WASM_OP_I32GES] = { "i32.ge_s", 1, 1 },
 	[WASM_OP_I32GEU] = { "i32.ge_u", 1, 1 },
 	[WASM_OP_I64EQZ] = { "i64.eqz", 1, 1 },
-	[WASM_OP_I64EQ] = { " i64.eq", 1, 1 },
-	[WASM_OP_I64NE] = { " i64.ne", 1, 1 },
+	[WASM_OP_I64EQ] = { "i64.eq", 1, 1 },
+	[WASM_OP_I64NE] = { "i64.ne", 1, 1 },
 	[WASM_OP_I64LTS] = { "i64.lt_s", 1, 1 },
 	[WASM_OP_I64LTU] = { "i64.lt_u", 1, 1 },
 	[WASM_OP_I64GTS] = { "i64.gt_s", 1, 1 },
@@ -144,7 +144,7 @@ static WasmOpDef opcodes[256] = {
 	[WASM_OP_F32DIV] = { "f32.div", 1, 1 },
 	[WASM_OP_F32MIN] = { "f32.min", 1, 1 },
 	[WASM_OP_F32MAX] = { "f32.max", 1, 1 },
-	[WASM_OP_F32COPYSIGN] = { " f32.copysign", 1, 1 },
+	[WASM_OP_F32COPYSIGN] = { "f32.copysign", 1, 1 },
 	[WASM_OP_F64ABS] = { "f64.abs", 1, 1 },
 	[WASM_OP_F64NEG] = { "f64.neg", 1, 1 },
 	[WASM_OP_F64CEIL] = { "f64.ceil", 1, 1 },
@@ -187,11 +187,12 @@ static WasmOpDef opcodes[256] = {
 };
 
 static WasmOpDef opcodes_threads[256] = {
-	[WASM_OP_ATOMICNOTIFY] = { "atomic.notify", 1, 1 },
-	[WASM_OP_I32ATOMICWAIT] = { "i32.atomic.wait", 1, 1 },
-	[WASM_OP_I64ATOMICWAIT] = { "i64.atomic.wait", 1, 1 },
+	[WASM_OP_ATOMICNOTIFY] = { "atomic.notify", 3, 3 },
+	[WASM_OP_I32ATOMICWAIT] = { "i32.atomic.wait", 3, 3 },
+	[WASM_OP_I64ATOMICWAIT] = { "i64.atomic.wait", 3, 3 },
 	[WASM_OP_I32ATOMICLOAD] = { "i32.atomic.load", 3, 3 },
 	[WASM_OP_I64ATOMICLOAD] = { "i64.atomic.load", 3, 3 },
+	[WASM_OP_I32ATOMICLOAD8U] = { "i32.atomic.load8_u", 3, 3 },
 	[WASM_OP_I32ATOMICLOAD16U] = { "i32.atomic.load16_u", 3, 3 },
 	[WASM_OP_I64ATOMICLOAD8U] = { "i64.atomic.load8_u", 3, 3 },
 	[WASM_OP_I64ATOMICLOAD16U] = { "i64.atomic.load16_u", 3, 3 },
@@ -480,8 +481,11 @@ err:
 // disassemble an instruction from the given buffer.
 RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 	RzStrBuf *sb = rz_strbuf_new("");
-	int id = buf[0];
 	op->needed = 0;
+	if (buf_len < 1) {
+		goto err;
+	}
+	int id = buf[0];
 	if (id < 0xc0) {
 		op->type = WASM_TYPE_OP_CORE;
 		op->op.core = id;
@@ -628,7 +632,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			if (!(n > 0 && n < buf_len)) {
 				goto err;
 			}
-			switch (0x80 - val) {
+			switch (0x80U - (ut32)val) {
 			case RZ_BIN_WASM_VALUETYPE_EMPTY:
 				rz_strbuf_set(sb, opdef->txt);
 				break;
@@ -661,7 +665,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			if (!(n > 0 && n < buf_len)) {
 				goto err;
 			}
-			rz_strbuf_setf(sb, "%s %d", opdef->txt, val);
+			rz_strbuf_setf(sb, "%s %u", opdef->txt, val);
 			op->len += n;
 		} break;
 		case WASM_OP_BRTABLE: {
@@ -710,7 +714,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 				goto err;
 			}
 			reserved &= 0x1;
-			rz_strbuf_setf(sb, "%s %d %d", opdef->txt, val, reserved);
+			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, val, reserved);
 			op->len += n;
 		} break;
 		case WASM_OP_GETLOCAL:
@@ -723,7 +727,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			if (!(n > 0 && n < buf_len)) {
 				goto err;
 			}
-			rz_strbuf_setf(sb, "%s %d", opdef->txt, val);
+			rz_strbuf_setf(sb, "%s %u", opdef->txt, val);
 			op->len += n;
 		} break;
 		case WASM_OP_I32LOAD:
@@ -759,7 +763,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			if (!(n > 0 && op->len + n <= buf_len)) {
 				goto err;
 			}
-			rz_strbuf_setf(sb, "%s %d %d", opdef->txt, flag, offset);
+			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, flag, offset);
 			op->len += n;
 		} break;
 		case WASM_OP_CURRENTMEMORY:
@@ -829,6 +833,9 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		op->op.atomic = id;
 		WasmOpDef *opdef = &opcodes_threads[id];
 		switch (id) {
+		case WASM_OP_ATOMICNOTIFY:
+		case WASM_OP_I32ATOMICWAIT:
+		case WASM_OP_I64ATOMICWAIT:
 		case WASM_OP_I32ATOMICLOAD:
 		case WASM_OP_I64ATOMICLOAD:
 		case WASM_OP_I32ATOMICLOAD8U:
@@ -884,7 +891,14 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_I32ATOMICRMW16UXCHG:
 		case WASM_OP_I64ATOMICRMW8UXCHG:
 		case WASM_OP_I64ATOMICRMW16UXCHG:
-		case WASM_OP_I64ATOMICRMW32UXCHG: {
+		case WASM_OP_I64ATOMICRMW32UXCHG:
+		case WASM_OP_I32ATOMICRMWCMPXCHG:
+		case WASM_OP_I64ATOMICRMWCMPXCHG:
+		case WASM_OP_I32ATOMICRMW8UCMPXCHG:
+		case WASM_OP_I32ATOMICRMW16UCMPXCHG:
+		case WASM_OP_I64ATOMICRMW8UCMPXCHG:
+		case WASM_OP_I64ATOMICRMW16UCMPXCHG:
+		case WASM_OP_I64ATOMICRMW32UCMPXCHG: {
 			ut32 flag = 0, offset = 0;
 			size_t n = read_u32_leb128(buf + 2, buf + buf_len, &flag);
 			if (!(n > 0 && n < buf_len)) {
@@ -895,7 +909,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			if (!(n > 0 && op->len + n <= buf_len)) {
 				goto err;
 			}
-			rz_strbuf_setf(sb, "%s %d %d", opdef->txt, flag, offset);
+			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, flag, offset);
 			op->len += n;
 		} break;
 		default:
@@ -1092,14 +1106,14 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			if (!(n > 0 && n < buf_len)) {
 				goto err;
 			}
-			rz_strbuf_setf(sb, "%s o:%d a:2^%d", opdef->txt, offset, align);
+			rz_strbuf_setf(sb, "%s o:%u a:2^%u", opdef->txt, offset, align);
 		} break;
 		case WASM_OP_V128CONST:
 		case WASM_OP_V8X16SHUFFLE: {
-			if (buf_len < 18) {
+			op->len += 16;
+			if (buf_len < op->len) {
 				goto err;
 			}
-			op->len += 16;
 			unsigned char bytes[16] = { 0 };
 			int i;
 			for (i = 0; i < 16; ++i) {
@@ -1126,13 +1140,14 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_F32X4REPLACELANE:
 		case WASM_OP_F64X2EXTRACTLANE:
 		case WASM_OP_F64X2REPLACELANE: {
-			if (buf_len < 3) {
+			if (buf_len <= op->len) {
 				goto err;
 			}
-			unsigned char lane = buf[1 + simdop_size];
-			++op->len;
+			unsigned char lane = buf[op->len++];
 			rz_strbuf_setf(sb, "%s %d", opdef->txt, lane);
 		} break;
+		default:
+			goto err;
 		}
 	} else {
 		goto err;
