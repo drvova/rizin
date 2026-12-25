@@ -80,6 +80,23 @@ operands_data :: proc "contextless" (handle: cs.csh, instruction: ^cs.cs_insn) -
 	return root
 }
 
+// The immediate of the last operand, 0 if it is something else
+@(private = "file")
+last_immediate :: proc "contextless" (instruction: ^cs.cs_insn) -> i64 {
+	if instruction.detail == nil || instruction.detail.xcore.op_count == 0 {
+		return 0
+	}
+	details := &instruction.detail.xcore
+	op := &details.operands[details.op_count - 1]
+	return i64(op.imm) if op.type == cs.XCORE_OP_IMM else 0
+}
+
+// Relative addresses count units of 16 bits from the next instruction, also in the long encodings.
+@(private = "file")
+relative_target :: proc "contextless" (instruction: ^cs.cs_insn) -> u64 {
+	return instruction.address + u64(instruction.size) + u64(last_immediate(instruction) * 2)
+}
+
 @(private = "file")
 disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.int {
 	state := cast(^Capstone)a.plugin_data
@@ -123,16 +140,9 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]
 	op.size = c.int(instruction.size)
 	op.id = c.int(instruction.id)
 	next := addr + u64(instruction.size)
-	immediate :: #force_inline proc "contextless" (instruction: ^cs.cs_insn, index: int) -> u64 {
-		return u64(i64(instruction.detail.xcore.operands[index].imm))
-	}
-	target :: #force_inline proc "contextless" (instruction: ^cs.cs_insn, index: int) -> u64 {
-		return instruction.address + immediate(instruction, index) * u64(instruction.size)
-	}
 	switch instruction.id {
 	case cs.XCORE_INS_BAU:
 		op.type = OP_TYPE_RJMP
-		op.fail = next
 	case cs.XCORE_INS_BLA:
 		op.type = OP_TYPE_RCALL
 		op.fail = next
@@ -141,15 +151,15 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]
 		op.fail = next
 	case cs.XCORE_INS_BL:
 		op.type = OP_TYPE_CALL
-		op.jump = target(instruction, 0)
+		op.jump = relative_target(instruction)
 		op.fail = next
 	case cs.XCORE_INS_BF, cs.XCORE_INS_BT:
 		op.type = OP_TYPE_CJMP
-		op.jump = target(instruction, 1)
+		op.jump = relative_target(instruction)
 		op.fail = next
 	case cs.XCORE_INS_BU:
 		op.type = OP_TYPE_JMP
-		op.jump = target(instruction, 0)
+		op.jump = relative_target(instruction)
 	case cs.XCORE_INS_BRU:
 		op.type = OP_TYPE_RJMP
 	case cs.XCORE_INS_DCALL:
@@ -174,11 +184,11 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, addr: u64, data: [^]
 		op.type = OP_TYPE_MEM | OP_TYPE_MOV
 	case cs.XCORE_INS_LDAP:
 		op.type = OP_TYPE_MOV
-		op.val = target(instruction, 0)
+		op.val = relative_target(instruction)
 		op.ptr = i64(op.val)
 	case cs.XCORE_INS_LDC:
 		op.type = OP_TYPE_MOV
-		op.val = immediate(instruction, 0)
+		op.val = u64(last_immediate(instruction))
 	}
 	return op.size
 }
