@@ -973,7 +973,7 @@ static bool decode_instruction(JavaVM *jvm, Bytecode *bytecode) {
 		break;
 	case BYTECODE_84_IINC:
 		strcpy(bytecode->name, "iinc");
-		load_ut8x2(bytecode, jvm, BYTECODE_TYPE_NUMBER, BYTECODE_TYPE_NUMBER, ut32, ut32);
+		load_ut8x2(bytecode, jvm, BYTECODE_TYPE_NUMBER, BYTECODE_TYPE_NUMBER, ut32, st8);
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_ADD;
 		break;
 	case BYTECODE_85_I2L:
@@ -1313,14 +1313,14 @@ static bool decode_instruction(JavaVM *jvm, Bytecode *bytecode) {
 	case BYTECODE_B9_INVOKEINTERFACE:
 		strcpy(bytecode->name, "invokeinterface");
 		load_ut16_ut8(bytecode, jvm, BYTECODE_TYPE_CONST_POOL, BYTECODE_TYPE_NUMBER, ut32, ut32);
+		fail_if_no_enough_buffer_or_set(bytecode, jvm, 5); // ends with a byte that is always 0
 		bytecode->stack_input = 1;
-		bytecode->size = 5; // not an error
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_UCALL;
 		break;
 	case BYTECODE_BA_INVOKEDYNAMIC:
 		strcpy(bytecode->name, "invokedynamic");
 		load_ut16_ut8(bytecode, jvm, BYTECODE_TYPE_CONST_POOL, BYTECODE_TYPE_NUMBER, ut32, ut32);
-		bytecode->size = 5; // not an error
+		fail_if_no_enough_buffer_or_set(bytecode, jvm, 5); // ends with a byte that is always 0
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_UCALL;
 		break;
 	case BYTECODE_BB_NEW:

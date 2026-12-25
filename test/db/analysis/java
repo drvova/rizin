@@ -61,8 +61,8 @@ iload_2
 tableswitch default: 0x2a
 case 0: goto 0x24
 case 1: goto 0x27
-iinc 2 254
-iinc 2 255
+iinc 2 -2
+iinc 2 -1
 iconst_0
 istore_1
 iload_1
@@ -1718,7 +1718,7 @@ iinc 1 2
 goto 0x36
 bipush 7
 ireturn
-iinc 0 255
+iinc 0 -1
 goto 0x2
 iload_1
 ireturn
@@ -1750,7 +1750,7 @@ iinc 1 2
 goto 0x3e
 bipush 7
 ireturn
-iinc 0 255
+iinc 0 -1
 goto 0x2
 iload_1
 ireturn

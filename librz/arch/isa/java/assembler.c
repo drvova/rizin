@@ -163,6 +163,17 @@ static bool encode_const_pool16(ut8 bytecode, const char *input, st32 input_size
 	return true;
 }
 
+/**
+ * \brief Parse the first of two numbers, which rz_is_valid_input_num_value() would take for one expression.
+ *
+ * \return The second one or NULL if \p input does not start with a number.
+ */
+static const char *parse_first_operand(const char *input, ut16 *number) {
+	char *end = NULL;
+	*number = (ut16)strtoll(input, &end, 0);
+	return end == input ? NULL : rz_str_trim_head_ro(end);
+}
+
 static bool encode_const_pool16_ut8(ut8 bytecode, const char *input, st32 input_size, ut8 *output, st32 output_size, ut64 pc, st32 *written) {
 	return_error_if_size_lt(output_size, 4);
 	return_error_if_empty_input(input, input_size);
@@ -172,14 +183,12 @@ static bool encode_const_pool16_ut8(ut8 bytecode, const char *input, st32 input_
 		input += cpool_len;
 	}
 
-	if (!rz_is_valid_input_num_value(NULL, input)) {
+	ut16 cpool = 0;
+	const char *next = parse_first_operand(input, &cpool);
+	if (!next) {
 		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", input, UINT16_MAX);
 		return false;
 	}
-
-	char *tmp = NULL;
-	ut16 cpool = (ut16)strtoll(input, &tmp, 0);
-	const char *next = rz_str_trim_head_ro(tmp);
 	if (!rz_is_valid_input_num_value(NULL, next)) {
 		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", input, UINT8_MAX);
 		return false;
@@ -193,18 +202,27 @@ static bool encode_const_pool16_ut8(ut8 bytecode, const char *input, st32 input_
 	return true;
 }
 
+// Like encode_const_pool16_ut8(), with a last byte that is always 0.
+static bool encode_invoke(ut8 bytecode, const char *input, st32 input_size, ut8 *output, st32 output_size, ut64 pc, st32 *written) {
+	return_error_if_size_lt(output_size, 5);
+	if (!encode_const_pool16_ut8(bytecode, input, input_size, output, output_size, pc, written)) {
+		return false;
+	}
+	*written = 5;
+	output[4] = 0;
+	return true;
+}
+
 static bool encode_ut8x2(ut8 bytecode, const char *input, st32 input_size, ut8 *output, st32 output_size, ut64 pc, st32 *written) {
 	return_error_if_size_lt(output_size, 3);
 	return_error_if_empty_input(input, input_size);
 
-	if (!rz_is_valid_input_num_value(NULL, input)) {
+	ut16 arg0 = 0;
+	const char *next = parse_first_operand(input, &arg0);
+	if (!next) {
 		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", input, UINT8_MAX);
 		return false;
 	}
-
-	char *tmp = NULL;
-	ut16 arg0 = (ut16)strtoll(input, &tmp, 0);
-	const char *next = rz_str_trim_head_ro(tmp);
 	if (!rz_is_valid_input_num_value(NULL, next)) {
 		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", input, UINT8_MAX);
 		return false;
@@ -324,8 +342,8 @@ static const JavaAsm instructions[205] = {
 	{ NS("invokevirtual") /*  */, BYTECODE_B6_INVOKEVIRTUAL /*  */, encode_const_pool16 },
 	{ NS("invokestatic") /*   */, BYTECODE_B8_INVOKESTATIC /*   */, encode_const_pool16 },
 	{ NS("invokespecial") /*  */, BYTECODE_B7_INVOKESPECIAL /*  */, encode_const_pool16 },
-	{ NS("invokeinterface") /**/, BYTECODE_B9_INVOKEINTERFACE /**/, encode_const_pool16_ut8 },
-	{ NS("invokedynamic") /*  */, BYTECODE_BA_INVOKEDYNAMIC /*  */, encode_const_pool16_ut8 },
+	{ NS("invokeinterface") /**/, BYTECODE_B9_INVOKEINTERFACE /**/, encode_invoke },
+	{ NS("invokedynamic") /*  */, BYTECODE_BA_INVOKEDYNAMIC /*  */, encode_invoke },
 	{ NS("instanceof") /*     */, BYTECODE_C1_INSTANCEOF /*     */, encode_const_pool16 },
 	{ NS("ineg") /*           */, BYTECODE_74_INEG /*           */, encode_only_bcode },
 	{ NS("imul") /*           */, BYTECODE_68_IMUL /*           */, encode_only_bcode },
