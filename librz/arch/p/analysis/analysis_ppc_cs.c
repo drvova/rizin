@@ -37,15 +37,19 @@ struct Getarg {
 #define PFMT32x "lx"
 #endif
 
+/**
+ * \brief Returns a mask with the bits \p mb to \p me set, bit 0 is the most significant one.
+ * The parser passes numbers from any text, so only their lowest bits are used as shift.
+ */
 static ut64 mask64(ut64 mb, ut64 me) {
-	ut64 maskmb = UT64_MAX >> mb;
-	ut64 maskme = UT64_MAX << (63 - me);
+	ut64 maskmb = UT64_MAX >> (mb & 63);
+	ut64 maskme = UT64_MAX << ((63 - me) & 63);
 	return (mb <= me) ? maskmb & maskme : maskmb | maskme;
 }
 
 static ut32 mask32(ut32 mb, ut32 me) {
-	ut32 maskmb = UT32_MAX >> mb;
-	ut32 maskme = UT32_MAX << (31 - me);
+	ut32 maskmb = UT32_MAX >> (mb & 31);
+	ut32 maskme = UT32_MAX << ((31 - me) & 31);
 	return (mb <= me) ? maskmb & maskme : maskmb | maskme;
 }
 
