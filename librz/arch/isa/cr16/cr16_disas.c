@@ -93,6 +93,10 @@ static const char *ops_biti[] = {
 	[0x2] = "tbit",
 };
 
+static inline const char *cr16_cond_name(const ut8 cond) {
+	return cond < RZ_ARRAY_SIZE(cr16_conds) ? cr16_conds[cond] : NULL;
+}
+
 static inline ut8 cr16_get_opcode_low(const ut16 instr) {
 	return (instr >> 9) & 0xF;
 }
@@ -329,6 +333,7 @@ static inline int cr16_print_4bit_opcode(struct cr16_cmd *cmd, ut16 instr) {
 static inline void cr16_analysis_4bit_opcode(const ut16 in, struct cr16_cmd *cmd) {
 	switch (cr16_get_opcode_low(in)) {
 	case CR16_ADDU:
+	case CR16_ADDC:
 	case CR16_ADD:
 		cmd->type = CR16_TYPE_ADD;
 		break;
@@ -588,6 +593,11 @@ static int cr16_decode_slpr(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 	}
 	ut16 c = rz_read_le16(instr);
 
+	const ut8 dedicated = cr16_get_dstreg(c);
+	if (dedicated >= RZ_ARRAY_SIZE(dedicated_regs) || !dedicated_regs[dedicated]) {
+		return -1;
+	}
+
 	const char *ins = instrs_4bit[c >> 9];
 	if (ins) {
 		rz_str_ncpy(cmd->instr, ins, sizeof(cmd->instr) - 1);
@@ -599,11 +609,11 @@ static int cr16_decode_slpr(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 	case CR16_LPR:
 		snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1,
 			"%s,%s", cr16_regs_names[cr16_get_srcreg(c)],
-			dedicated_regs[cr16_get_dstreg(c)]);
+			dedicated_regs[dedicated]);
 		break;
 	case CR16_SPR:
 		snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1,
-			"%s,%s", dedicated_regs[cr16_get_dstreg(c)],
+			"%s,%s", dedicated_regs[dedicated],
 			cr16_regs_names[cr16_get_srcreg(c)]);
 		break;
 	}
@@ -664,13 +674,16 @@ static int cr16_decode_push_pop(const ut8 *instr, struct cr16_cmd *cmd, int len)
 	switch (c >> 7) {
 	case CR16_PUSH:
 		snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "push");
+		cmd->type = CR16_TYPE_PUSH;
 		break;
 	case CR16_POP:
 		snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "pop");
+		cmd->type = CR16_TYPE_POP;
 		break;
 	case CR16_POPRET_1:
 	case CR16_POPRET_2:
 		snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "popret");
+		cmd->type = CR16_TYPE_RETX;
 		break;
 	}
 
@@ -689,14 +702,16 @@ static int cr16_decode_jmp(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 		return -1;
 	}
 	c = rz_read_le16(instr);
+	const char *cond = cr16_cond_name(cr16_get_dstreg(c));
 
 	switch (c >> 9) {
 	case CR16_JUMP:
 		if (((c >> 5) & 0xf) == 0xE) {
 			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "jump");
+		} else if (cond) {
+			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "j%s", cond);
 		} else {
-			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "j%s",
-				cr16_conds[cr16_get_dstreg(c)]);
+			return -1;
 		}
 		snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1, "%s",
 			cr16_regs_names[cr16_get_srcreg(c)]);
@@ -708,8 +723,8 @@ static int cr16_decode_jmp(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 		}
 		snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "jal");
 		cr16_print_reg_reg(cmd, cr16_get_dstreg(c), cr16_get_srcreg(c));
-		cmd->type = CR16_TYPE_JUMP_UNK;
-		break;
+		cmd->type = CR16_TYPE_JAL;
+		return ret;
 	case 0x0B:
 		if (!(c & 1)) {
 			strncpy(cmd->instr, "jal", CR16_INSTR_MAXLEN - 1);
@@ -718,9 +733,13 @@ static int cr16_decode_jmp(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 				cr16_regs_names[cr16_get_dstreg(c)],
 				cr16_regs_names[cr16_get_srcreg(c) + 1],
 				cr16_regs_names[cr16_get_srcreg(c)]);
+			cmd->type = CR16_TYPE_JAL;
+			return ret;
 		} else if (cr16_get_dstreg(c) != 0xE) {
-			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "j%s",
-				cr16_conds[cr16_get_dstreg(c)]);
+			if (!cond) {
+				return -1;
+			}
+			snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "j%s", cond);
 			snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1, "(%s,%s)",
 				cr16_regs_names[cr16_get_srcreg(c) + 1],
 				cr16_regs_names[cr16_get_srcreg(c)]);
@@ -807,11 +826,11 @@ static int cr16_decode_bcond_br(const ut8 *instr, struct cr16_cmd *cmd, int len)
 		}
 		cmd->type = CR16_TYPE_JUMP;
 	} else {
-		snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "b%s",
-			cr16_conds[cr16_get_cond(c)]);
-		if (c & 0x1) {
+		const char *cond = cr16_cond_name(cr16_get_cond(c));
+		if (!cond) {
 			return -1;
 		}
+		snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "b%s", cond);
 
 		if ((c >> 8) == CR16_BCOND_2) {
 			if (len < 4) {
@@ -954,6 +973,7 @@ static int cr16_decode_bal(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 	disp16 = rz_read_at_le16(instr, 2);
 
 	snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "bal");
+	cmd->type = CR16_TYPE_BAL;
 
 	switch (c >> 9) {
 	case CR16_BAL:
@@ -1061,6 +1081,7 @@ int cr16_decode_muls(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 		return -1;
 	}
 	c = rz_read_le16(instr);
+	cmd->type = CR16_TYPE_MUL;
 
 	switch (c >> 9) {
 	case CR16_MULSB:
@@ -1101,12 +1122,13 @@ int cr16_decode_scond(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 	}
 	c = rz_read_le16(instr);
 
-	if (c & 1) {
+	// Bits of the displacement of a branch, load or store can look like this opcode.
+	const char *cond = cr16_cond_name(cr16_get_dstreg(c));
+	if (c >> 9 != CR16_SCOND || (c & 1) || !cond) {
 		return -1;
 	}
 
-	snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "s%s",
-		cr16_conds[cr16_get_dstreg(c)]);
+	snprintf(cmd->instr, CR16_INSTR_MAXLEN - 1, "s%s", cond);
 	snprintf(cmd->operands, CR16_INSTR_MAXLEN - 1, "%s",
 		cr16_regs_names[cr16_get_srcreg(c)]);
 
@@ -1126,7 +1148,8 @@ int cr16_decode_biti(const ut8 *instr, struct cr16_cmd *cmd, int len) {
 	}
 	c = rz_read_le16(instr);
 
-	if (((c >> 6) & 0x3) == 0x3) {
+	// Loads and stores have the highest bit set and a displacement in place of the opcode.
+	if ((c >> 15) || ((c >> 6) & 0x3) == 0x3) {
 		return -1;
 	}
 

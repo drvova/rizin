@@ -1,0 +1,32 @@
+NAME=cr16 types of instructions
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=cr16
+e asm.bits=16
+wx 726c
+ao~^type
+wx d86c
+ao~^type
+wx 606d
+ao~^type
+wx 1060
+ao~^type
+wx 0153
+ao~^type
+wx 0e34deed
+ao~^type,fail
+wx 4174
+ao~^type,fail
+EOF
+EXPECT=<<EOF
+type: push
+type: pop
+type: ret
+type: mul
+type: add
+type: ucall
+fail: 0x00000004
+type: ucall
+fail: 0x00000002
+EOF
+RUN

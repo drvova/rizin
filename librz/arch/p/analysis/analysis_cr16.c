@@ -74,14 +74,17 @@ static int cr16_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		break;
 	case CR16_TYPE_BR:
-	case CR16_TYPE_BAL:
 		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
+		break;
+	case CR16_TYPE_BAL:
+	case CR16_TYPE_JAL:
+		op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
+		op->fail = addr + ret;
 		break;
 	case CR16_TYPE_EXCP:
 		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
 		break;
 	case CR16_TYPE_JCOND:
-	case CR16_TYPE_JAL:
 	case CR16_TYPE_JUMP:
 	case CR16_TYPE_JUMP_UNK:
 		if (cmd.reladdr) {
