@@ -162,6 +162,13 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		cs_close(&sparc->handle);
 		sparc->handle = 0;
 		sparc->omode = mode;
+		// The effects of the pending branches have the address width of the old mode.
+		HtUP *delayed_branch = ht_up_new(NULL, (HtUPFreeValue)rz_sparc_delayed_branch_op_free);
+		if (!delayed_branch) {
+			return -1;
+		}
+		ht_up_free(sparc->delayed_branch);
+		sparc->delayed_branch = delayed_branch;
 	}
 	if (sparc->handle == 0) {
 		ret = cs_open(CS_ARCH_SPARC, mode, &sparc->handle);

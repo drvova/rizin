@@ -586,3 +586,26 @@ rzil: (storew 0 (var g1) (cast 32 false (var g1)))
 type: ret
 EOF
 RUN
+
+NAME=sparc delayed branch of another address width
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=sparc
+e asm.cpu=v9
+e asm.bits=64
+e cfg.bigendian=true
+e io.cache=true
+wx 1080000401000000
+aoi 1 @ 0
+e asm.bits=32
+aoi 1 @ 4
+aoi 1 @ 0
+aoi 1 @ 4
+EOF
+EXPECT=<<EOF
+0x0 nop
+0x4 nop
+0x0 nop
+0x4 (seq (set EA (cast 32 false (cast 32 false (bv 64 0x10)))) (set cond true) empty (branch (var cond) (jmp (var EA)) nop))
+EOF
+RUN
