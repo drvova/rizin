@@ -31,7 +31,10 @@ ODIN_PLUGIN(i4004)
 ODIN_PLUGIN(i8080)
 ODIN_ASM_PLUGIN(lm32)
 ODIN_PLUGIN(malbolge)
+ODIN_PLUGIN(mcore)
 ODIN_PLUGIN(null)
+ODIN_PLUGIN(propeller)
+ODIN_PLUGIN(spc700)
 #pragma GCC visibility pop
 
 /**
