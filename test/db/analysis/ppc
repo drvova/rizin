@@ -1047,3 +1047,42 @@ esil: srr0,r3,=
 esil: r3,srr1,=
 EOF
 RUN
+
+NAME=Pseudo code ppc
+FILE==
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=64
+e cfg.bigendian=true
+e asm.pseudo=true
+wx 0fe30005
+pi 1
+wx 08a30007
+pi 1
+wx 7cb042a6
+pi 1
+wx 7c1043a6
+pi 1
+wx 78631fe4
+pi 1
+wx 102328ab
+pi 1~[0-4]
+wx fc221938
+pi 1
+wx 4000fff0
+pi 1
+wx 40820012
+pi 1
+EOF
+EXPECT=<<EOF
+trap
+if (r3 >= 7) trap
+r5 = sprg0
+sprg0 = r0
+r3 = rol64(r3, 3) & 0xffffffffffffffff
+vperm v1 v3 v5 v2
+f1 = (f2 * f4) - f3
+if (ctr != 0 && !lt) goto 0xfffffffffffffff0
+if (!eq) goto 0x10
+EOF
+RUN

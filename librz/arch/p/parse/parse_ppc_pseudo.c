@@ -109,180 +109,182 @@ static int can_replace(const char *str, int idx, int max_operands) {
 	return true;
 }
 
-#define SPR_CONST(o, x) \
-	strcpy((o), (x)); \
-	return (strlen((x)) - 1)
-static int getspr_pseudo(const char *reg, char *output) {
-	char cspr[32];
-	ut32 spr = 0;
-	if (!reg) {
-		return 0;
+/**
+ * \brief Returns true if the instruction compares two values with the condition in its first operand and traps.
+ */
+static bool is_trap(const char *mnemonic) {
+	static const char *traps[] = { "td", "tdi", "tw", "twi" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(traps); i++) {
+		if (RZ_STR_EQ(mnemonic, traps[i])) {
+			return true;
+		}
 	}
-	spr = strtol(reg, NULL, 16);
-	if (spr > 9999) {
-		return 0; // just to avoid overflows..
-	}
+	return false;
+}
+
+/**
+ * \brief Returns the name of the special purpose register with the hexadecimal number \p reg.
+ *
+ * \param output Holds the name if the register has only a number.
+ */
+static const char *getspr_pseudo(const char *reg, char *output, size_t output_size) {
+	const ut32 spr = PPC_UT32(reg);
 
 	switch (spr) {
 	case SPR_MQ:
-		SPR_CONST(output, "mq");
+		return "mq";
 	case SPR_XER:
-		SPR_CONST(output, "xer");
+		return "xer";
 	case SPR_RTCU:
-		SPR_CONST(output, "rtcu");
+		return "rtcu";
 	case SPR_RTCL:
-		SPR_CONST(output, "rtcl");
+		return "rtcl";
 	case SPR_LR:
-		SPR_CONST(output, "lr");
+		return "lr";
 	case SPR_CTR:
-		SPR_CONST(output, "ctr");
+		return "ctr";
 	case SPR_DSISR:
-		SPR_CONST(output, "dsisr");
+		return "dsisr";
 	case SPR_DAR:
-		SPR_CONST(output, "dar");
+		return "dar";
 	case SPR_DEC:
-		SPR_CONST(output, "dec");
+		return "dec";
 	case SPR_SDR1:
-		SPR_CONST(output, "sdr1");
+		return "sdr1";
 	case SPR_SRR0:
-		SPR_CONST(output, "srr0");
+		return "srr0";
 	case SPR_SRR1:
-		SPR_CONST(output, "srr1");
+		return "srr1";
 	case SPR_VRSAVE:
-		SPR_CONST(output, "vrsave");
+		return "vrsave";
 	case SPR_TBRL:
-		SPR_CONST(output, "tbrl");
+		return "tbrl";
 	case SPR_TBRU:
-		SPR_CONST(output, "tbru");
+		return "tbru";
 	case SPR_SPRG0:
-		SPR_CONST(output, "sprg0");
+		return "sprg0";
 	case SPR_SPRG1:
-		SPR_CONST(output, "sprg1");
+		return "sprg1";
 	case SPR_SPRG2:
-		SPR_CONST(output, "sprg2");
+		return "sprg2";
 	case SPR_SPRG3:
-		SPR_CONST(output, "sprg3");
+		return "sprg3";
 	case SPR_EAR:
-		SPR_CONST(output, "ear");
+		return "ear";
 	case SPR_TBL:
-		SPR_CONST(output, "tbl");
+		return "tbl";
 	case SPR_TBU:
-		SPR_CONST(output, "tbu");
+		return "tbu";
 	case SPR_PVR:
-		SPR_CONST(output, "pvr");
+		return "pvr";
 	case SPR_SPEFSCR:
-		SPR_CONST(output, "spefscr");
+		return "spefscr";
 	case SPR_IBAT0U:
-		SPR_CONST(output, "ibat0u");
+		return "ibat0u";
 	case SPR_IBAT0L:
-		SPR_CONST(output, "ibat0l");
+		return "ibat0l";
 	case SPR_IBAT1U:
-		SPR_CONST(output, "ibat1u");
+		return "ibat1u";
 	case SPR_IBAT1L:
-		SPR_CONST(output, "ibat1l");
+		return "ibat1l";
 	case SPR_IBAT2U:
-		SPR_CONST(output, "ibat2u");
+		return "ibat2u";
 	case SPR_IBAT2L:
-		SPR_CONST(output, "ibat2l");
+		return "ibat2l";
 	case SPR_IBAT3U:
-		SPR_CONST(output, "ibat3u");
+		return "ibat3u";
 	case SPR_IBAT3L:
-		SPR_CONST(output, "ibat3l");
+		return "ibat3l";
 	case SPR_DBAT0U:
-		SPR_CONST(output, "dbat0u");
+		return "dbat0u";
 	case SPR_DBAT0L:
-		SPR_CONST(output, "dbat0l");
+		return "dbat0l";
 	case SPR_DBAT1U:
-		SPR_CONST(output, "dbat1u");
+		return "dbat1u";
 	case SPR_DBAT1L:
-		SPR_CONST(output, "dbat1l");
+		return "dbat1l";
 	case SPR_DBAT2U:
-		SPR_CONST(output, "dbat2u");
+		return "dbat2u";
 	case SPR_DBAT2L:
-		SPR_CONST(output, "dbat2l");
+		return "dbat2l";
 	case SPR_DBAT3U:
-		SPR_CONST(output, "dbat3u");
+		return "dbat3u";
 	case SPR_DBAT3L:
-		SPR_CONST(output, "dbat3l");
+		return "dbat3l";
 	case SPR_UMMCR0:
-		SPR_CONST(output, "ummcr0");
+		return "ummcr0";
 	case SPR_UMMCR1:
-		SPR_CONST(output, "ummcr1");
+		return "ummcr1";
 	case SPR_UPMC1:
-		SPR_CONST(output, "upmc1");
+		return "upmc1";
 	case SPR_UPMC2:
-		SPR_CONST(output, "upmc2");
+		return "upmc2";
 	case SPR_USIA:
-		SPR_CONST(output, "usia");
+		return "usia";
 	case SPR_UPMC3:
-		SPR_CONST(output, "upmc3");
+		return "upmc3";
 	case SPR_UPMC4:
-		SPR_CONST(output, "upmc4");
+		return "upmc4";
 	case SPR_MMCR0:
-		SPR_CONST(output, "mmcr0");
+		return "mmcr0";
 	case SPR_PMC1:
-		SPR_CONST(output, "pmc1");
+		return "pmc1";
 	case SPR_PMC2:
-		SPR_CONST(output, "pmc2");
+		return "pmc2";
 	case SPR_SIA:
-		SPR_CONST(output, "sia");
+		return "sia";
 	case SPR_MMCR1:
-		SPR_CONST(output, "mmcr1");
+		return "mmcr1";
 	case SPR_PMC3:
-		SPR_CONST(output, "pmc3");
+		return "pmc3";
 	case SPR_PMC4:
-		SPR_CONST(output, "pmc4");
+		return "pmc4";
 	case SPR_SDA:
-		SPR_CONST(output, "sda");
+		return "sda";
 	case SPR_DMISS:
-		SPR_CONST(output, "dmiss");
+		return "dmiss";
 	case SPR_DCMP:
-		SPR_CONST(output, "dcmp");
+		return "dcmp";
 	case SPR_HASH1:
-		SPR_CONST(output, "hash1");
+		return "hash1";
 	case SPR_HASH2:
-		SPR_CONST(output, "hash2");
+		return "hash2";
 	case SPR_IMISS:
-		SPR_CONST(output, "imiss");
+		return "imiss";
 	case SPR_ICMP:
-		SPR_CONST(output, "icmp");
+		return "icmp";
 	case SPR_RPA:
-		SPR_CONST(output, "rpa");
+		return "rpa";
 	case SPR_HID0:
-		SPR_CONST(output, "hid0");
+		return "hid0";
 	case SPR_HID1:
-		SPR_CONST(output, "hid1");
+		return "hid1";
 	case SPR_IABR:
-		SPR_CONST(output, "iabr");
+		return "iabr";
 	case SPR_HID2:
-		SPR_CONST(output, "hid2");
+		return "hid2";
 	case SPR_HID4:
-		SPR_CONST(output, "hid4");
+		return "hid4";
 	case SPR_DABR:
-		SPR_CONST(output, "dabr");
+		return "dabr";
 	case SPR_HID5:
-		SPR_CONST(output, "hid5");
+		return "hid5";
 	case SPR_HID6:
-		SPR_CONST(output, "hid6");
-	//		case SPR_L2CR:
-	//			return SPR_CONST(output, "l2cr");
+		return "hid6";
 	case SPR_ICTC:
-		SPR_CONST(output, "ictc");
+		return "ictc";
 	case SPR_THRM1:
-		SPR_CONST(output, "thrm1");
+		return "thrm1";
 	case SPR_THRM2:
-		SPR_CONST(output, "thrm2");
+		return "thrm2";
 	case SPR_THRM3:
-		SPR_CONST(output, "thrm3");
+		return "thrm3";
 	case SPR_PIR:
-		SPR_CONST(output, "pir");
+		return "pir";
 	default:
-		snprintf(cspr, sizeof(cspr), "spr_%u", spr);
-		break;
+		snprintf(output, output_size, "spr_%u", spr);
+		return output;
 	}
-	strcpy(output, cspr);
-	int len = strlen(cspr);
-	return len > 1 ? len - 1 : 0;
 }
 
 static int replace(int argc, const char *argv[], char *newstr) {
@@ -292,7 +294,7 @@ static int replace(int argc, const char *argv[], char *newstr) {
 		char *str;
 		int max_operands;
 	} ops[] = {
-		{ "cmpb", "A = ((byte) B == (byte) C)", 3 }, // 0
+		{ "cmpb", "A = ((byte) B == (byte) C)", 3 },
 		{ "cmpd", "A = (B == C)", 3 },
 		{ "cmpdi", "A = (B == C)", 3 },
 		{ "cmpld", "A = ((unsigned) B == (unsigned) C)", 3 },
@@ -318,29 +320,29 @@ static int replace(int argc, const char *argv[], char *newstr) {
 		{ "blt+", "if (A & FLG_LT) goto B", 2 },
 		{ "bne", "if (A & FLG_NE) goto B", 2 },
 		{ "bne-", "if (A & FLG_NE) goto B", 2 },
-		{ "bne+", "if (A & FLG_NE) goto B", 2 }, // 26
-		{ "rldic", "A = rol64(B, C) & D", 4 }, // 27
-		{ "rldcl", "A = rol64(B, C) & D", 4 }, // 28
-		{ "rldicl", "A = rol64(B, C) & D", 4 }, // 29
-		{ "rldcr", "A = rol64(B, C) & D", 4 }, // 30
-		{ "rldicr", "A = rol64(B, C) & D", 4 }, // 31
-		{ "rldimi", "A = (rol64(B, C) & D) | (A & E)", 5 }, // 32
-		{ "rlwimi", "A = (rol32(B, C) & D) | (A & E)", 5 }, // 33
-		{ "rlwimi.", "A = (rol32(B, C) & D) | (A & E)", 5 }, // 33
-		{ "rlwinm", "A = rol32(B, C) & D", 5 }, // 34
-		{ "rlwinm.", "A = rol32(B, C) & D", 5 }, // 34
-		{ "rlwnm", "A = rol32(B, C) & D", 5 }, // 35
-		{ "rlwnm.", "A = rol32(B, C) & D", 5 }, // 35
-		{ "td", "if (B A C) trap", 3 }, // 36
+		{ "bne+", "if (A & FLG_NE) goto B", 2 },
+		{ "rldic", "A = rol64(B, C) & D", 4 },
+		{ "rldcl", "A = rol64(B, C) & D", 4 },
+		{ "rldicl", "A = rol64(B, C) & D", 4 },
+		{ "rldcr", "A = rol64(B, C) & D", 4 },
+		{ "rldicr", "A = rol64(B, C) & D", 4 },
+		{ "rldimi", "A = (rol64(B, C) & D) | (A & E)", 5 },
+		{ "rlwimi", "A = (rol32(B, C) & D) | (A & E)", 5 },
+		{ "rlwimi.", "A = (rol32(B, C) & D) | (A & E)", 5 },
+		{ "rlwinm", "A = rol32(B, C) & D", 5 },
+		{ "rlwinm.", "A = rol32(B, C) & D", 5 },
+		{ "rlwnm", "A = rol32(B, C) & D", 5 },
+		{ "rlwnm.", "A = rol32(B, C) & D", 5 },
+		{ "td", "if (B A C) trap", 3 },
 		{ "tdi", "if (B A C) trap", 3 },
-		{ "tdu", "if (B A C) trap", 3 },
-		{ "tdui", "if (B A C) trap", 3 },
+		{ "tdu", "trap", 0 },
+		{ "tdui", "trap", 0 },
 		{ "tw", "if ((word) B A (word) C) trap", 3 },
 		{ "twi", "if ((word) B A (word) C) trap", 3 },
-		{ "twu", "if ((word) B A (word) C) trap", 3 },
-		{ "twui", "if ((word) B A (word) C) trap", 3 }, // 43
-		{ "mfspr", "A = B", 2 }, // 44
-		{ "mtspr", "A = B", 2 }, // 45
+		{ "twu", "trap", 0 },
+		{ "twui", "trap", 0 },
+		{ "mfspr", "A = B", 2 },
+		{ "mtspr", "A = B", 2 },
 		{ "add", "A = B + C", 3 },
 		{ "addc", "A = B + C", 3 },
 		{ "adde", "A = B + C", 3 },
@@ -369,45 +371,45 @@ static int replace(int argc, const char *argv[], char *newstr) {
 		{ "bctrl", "call ctr", 3 },
 		{ "bdnz", "if (ctr != 0) goto A", 1 },
 		{ "bdnza", "if (ctr != 0) goto A", 1 },
-		{ "bdnzf", "if (ctr != 0 && !cond) goto A", 1 },
-		{ "bdnzfa", "if (ctr != 0 && !cond) goto A", 1 },
-		{ "bdnzfl", "if (ctr != 0 && !cond) call A", 1 },
-		{ "bdnzfla", "if (ctr != 0 && !cond) call A", 1 },
-		{ "bdnzflrl", "if (ctr != 0 && !cond) call A", 1 },
+		{ "bdnzf", "if (ctr != 0 && !A) goto B", 2 },
+		{ "bdnzfa", "if (ctr != 0 && !A) goto B", 2 },
+		{ "bdnzfl", "if (ctr != 0 && !A) call B", 2 },
+		{ "bdnzfla", "if (ctr != 0 && !A) call B", 2 },
+		{ "bdnzflrl", "if (ctr != 0 && !cond) return", 1 },
 		{ "bdnzl", "if (ctr != 0) call A", 1 },
 		{ "bdnzla", "if (ctr != 0) call A", 1 },
 		{ "bdnzlr", "if (ctr != 0) return", 1 },
 		{ "bdnzlrl", "if (ctr != 0) return", 1 },
-		{ "bdnzt", "if (ctr != 0 && cond) goto A", 1 },
-		{ "bdnzta", "if (ctr != 0 && cond) goto A", 1 },
-		{ "bdnztl", "if (ctr != 0 && cond) call A", 1 },
-		{ "bdnztla", "if (ctr != 0 && cond) call A", 1 },
+		{ "bdnzt", "if (ctr != 0 && A) goto B", 2 },
+		{ "bdnzta", "if (ctr != 0 && A) goto B", 2 },
+		{ "bdnztl", "if (ctr != 0 && A) call B", 2 },
+		{ "bdnztla", "if (ctr != 0 && A) call B", 2 },
 		{ "bdnztlr", "if (ctr != 0 && cond) return", 1 },
 		{ "bdnztlrl", "if (ctr != 0 && cond) return", 1 },
 		{ "bdz", "if (ctr == 0) goto A", 1 },
 		{ "bdza", "if (ctr == 0) goto A", 1 },
-		{ "bdzf", "if (ctr == 0 && !cond) goto A", 1 },
-		{ "bdzfa", "if (ctr == 0 && !cond) goto A", 1 },
-		{ "bdzfl", "if (ctr == 0 && !cond) call A", 1 },
-		{ "bdzfla", "if (ctr == 0 && !cond) call A", 1 },
+		{ "bdzf", "if (ctr == 0 && !A) goto B", 2 },
+		{ "bdzfa", "if (ctr == 0 && !A) goto B", 2 },
+		{ "bdzfl", "if (ctr == 0 && !A) call B", 2 },
+		{ "bdzfla", "if (ctr == 0 && !A) call B", 2 },
 		{ "bdzflr", "if (ctr == 0 && !cond) return", 1 },
-		{ "bdzflrl", "if (ctr == 0 && !cond) returnA", 1 },
+		{ "bdzflrl", "if (ctr == 0 && !cond) return", 1 },
 		{ "bdzl", "if (ctr == 0) call A", 1 },
 		{ "bdzla", "if (ctr == 0) call A", 1 },
 		{ "bdzlr", "if (ctr == 0) return", 1 },
 		{ "bdzlrl", "if (ctr == 0) return", 1 },
-		{ "bdzt", "if (ctr == 0 && cond) goto A", 1 },
-		{ "bdzta", "if (ctr == 0 && cond) goto A", 1 },
-		{ "bdztl", "if (ctr == 0 && cond) call A", 1 },
-		{ "bdztla", "if (ctr == 0 && cond) call A", 1 },
+		{ "bdzt", "if (ctr == 0 && A) goto B", 2 },
+		{ "bdzta", "if (ctr == 0 && A) goto B", 2 },
+		{ "bdztl", "if (ctr == 0 && A) call B", 2 },
+		{ "bdztla", "if (ctr == 0 && A) call B", 2 },
 		{ "bdztlr", "if (ctr == 0 && cond) return", 1 },
 		{ "bdztlrl", "if (ctr == 0 && cond) return", 1 },
 		{ "bf", "if (!A) goto B", 1 },
-		{ "bfa", "if (!cond) goto A", 1 },
+		{ "bfa", "if (!A) goto B", 2 },
 		{ "bfctr", "if (!cond) goto ctr", 0 },
 		{ "bfctrl", "if (!cond) call ctr", 0 },
 		{ "bfl", "if (!A) call B", 1 },
-		{ "bfla", "if (!cond) call A", 1 },
+		{ "bfla", "if (!A) call B", 2 },
 		{ "bflr", "if (!A) return", 1 },
 		{ "bflrl", "if (!A) return", 1 },
 		{ "bl", "call A", 1 },
@@ -422,11 +424,11 @@ static int replace(int argc, const char *argv[], char *newstr) {
 		{ "beqlr", "if (A & FLG_EQ) return", 1 },
 		{ "brinc", "A = bit_revese(B, C)", 3 },
 		{ "bt", "if (A) goto B", 1 },
-		{ "bta", "if (cond) goto A", 1 },
+		{ "bta", "if (A) goto B", 2 },
 		{ "btctr", "if (cond) goto ctr", 1 },
 		{ "btctrl", "if (cond) call ctr", 1 },
 		{ "btl", "if (A) call B", 1 },
-		{ "btla", "if (cond) call A", 1 },
+		{ "btla", "if (A) call B", 2 },
 		{ "btlr", "if (A) return", 1 },
 		{ "btlrl", "if (A) return", 1 },
 		{ "clrldi", "A = B & mask(0, C)", 2 },
@@ -666,7 +668,7 @@ static int replace(int argc, const char *argv[], char *newstr) {
 		{ "fmadd", "A = (B * C) + D", 4 },
 		{ "fmadds", "A = (float) (B * C) + D", 3 },
 		{ "fmr", "A = B", 2 },
-		{ "fmsub", "A = (B * C) - d", 4 },
+		{ "fmsub", "A = (B * C) - D", 4 },
 		{ "fmsubs", "A = (float) (B * C) - D", 4 },
 		{ "fmul", "A = B * C", 3 },
 		{ "fmuls", "A = (float) B * C", 3 },
@@ -1455,9 +1457,10 @@ static int replace(int argc, const char *argv[], char *newstr) {
 		{ NULL }
 	};
 
+	char spr_name[32];
 	char ppc_mask[32] = { 0 }; // enough to represent max val of 0xffffffffffffffff
 	for (i = 0; ops[i].op != NULL; i++) {
-		if (!strcmp(ops[i].op, argv[0])) {
+		if (RZ_STR_EQ(ops[i].op, argv[0])) {
 			if (newstr) {
 				for (j = k = 0; ops[i].str[j] != '\0'; j++, k++) {
 					if (can_replace(ops[i].str, j, ops[i].max_operands)) {
@@ -1483,20 +1486,20 @@ static int replace(int argc, const char *argv[], char *newstr) {
 							ut64 MB = PPC_UT64(argv[4]) + 32;
 							ut64 ME = PPC_UT64(argv[5]) + 32;
 							snprintf(ppc_mask, sizeof(ppc_mask), "0x%" PFMT64x, mask64(MB, ME));
-						} else if (letter == 4 && (!strncmp(argv[0], "rldcl", 5) || !strncmp(argv[0], "rldicl", 6))) {
+						} else if (letter == 4 && (RZ_STR_EQ(argv[0], "rldcl") || RZ_STR_EQ(argv[0], "rldicl"))) {
 							// { "rld[i]cl", "A = rol64(B, C) & D", 4},
 							w = ppc_mask;
 							// MASK(MB, 63)
 							ut64 MB = PPC_UT64(argv[4]);
 							snprintf(ppc_mask, sizeof(ppc_mask), "0x%" PFMT64x, mask64(MB, 63));
-						} else if (letter == 4 && !strncmp(argv[0], "rldic", 5)) {
+						} else if (letter == 4 && RZ_STR_EQ(argv[0], "rldic")) {
 							// { "rldic", "A = rol64(B, C) & D", 4},
 							w = ppc_mask;
 							// MASK(MB, 63 - SH)
 							ut64 MB = PPC_UT64(argv[4]);
 							ut64 ME = 63 - PPC_UT64(argv[3]);
 							snprintf(ppc_mask, sizeof(ppc_mask), "0x%" PFMT64x, mask64(MB, ME));
-						} else if (letter == 4 && (!strncmp(argv[0], "rldcr", 5) || !strncmp(argv[0], "rldicr", 6))) {
+						} else if (letter == 4 && (RZ_STR_EQ(argv[0], "rldcr") || RZ_STR_EQ(argv[0], "rldicr"))) {
 							// { "rld[i]cr", "A = rol64(B, C) & D", 4},
 							w = ppc_mask;
 							// MASK(0, ME)
@@ -1543,8 +1546,8 @@ static int replace(int argc, const char *argv[], char *newstr) {
 							ut32 MB = PPC_UT32(argv[4]);
 							ut32 ME = PPC_UT32(argv[5]);
 							snprintf(ppc_mask, sizeof(ppc_mask), "0x%" PFMT32x "", mask32(MB, ME));
-						} else if (letter == 1 && i >= 36 && i <= 43) {
-							int to = atoi(w);
+						} else if (letter == 1 && is_trap(argv[0])) {
+							int to = PPC_UT32(w);
 							switch (to) {
 							case 4:
 								w = "==";
@@ -1576,8 +1579,8 @@ static int replace(int argc, const char *argv[], char *newstr) {
 								w = "?";
 								break;
 							}
-						} else if ((i == 44 && letter == 2) || (i == 45 && letter == 1)) { // spr
-							k += getspr_pseudo(w, newstr + k);
+						} else if ((letter == 2 && RZ_STR_EQ(argv[0], "mfspr")) || (letter == 1 && RZ_STR_EQ(argv[0], "mtspr"))) {
+							w = getspr_pseudo(w, spr_name, sizeof(spr_name));
 						}
 						if (w != NULL) {
 							strcpy(newstr + k, w);
@@ -1605,142 +1608,98 @@ static int replace(int argc, const char *argv[], char *newstr) {
 	return false;
 }
 
-#define WSZ 128
+#define WSZ       128
+#define MAX_WORDS 6
+
+static char *skip_spaces(char *str) {
+	while (*str == ' ') {
+		str++;
+	}
+	return str;
+}
+
+/**
+ * \brief Splits \p buf in the mnemonic and up to five operands, the last word gets the rest of the text.
+ *
+ * Longer words are cut to WSZ - 1 characters. The words which do not exist are empty.
+ */
+static void split_words(char *buf, char words[MAX_WORDS][WSZ]) {
+	for (size_t i = 0; i < MAX_WORDS; i++) {
+		words[i][0] = '\0';
+	}
+	char *end = strchr(buf, ' ');
+	if (!end) {
+		end = strchr(buf, '\t');
+	}
+	char *word = buf;
+	for (size_t i = 0; word; i++) {
+		if (i > 0) {
+			end = i < MAX_WORDS - 1 ? strchr(word, ',') : NULL;
+		}
+		if (end) {
+			*end = '\0';
+		}
+		rz_str_ncpy(words[i], word, WSZ);
+		word = end ? skip_spaces(end + 1) : NULL;
+	}
+}
+
+/**
+ * \brief Replaces "x = x <operator>" by "x <operator>=".
+ */
+static char *use_assignment_operator(char *text, const char *target) {
+	static const char *operators[] = { "+", "-", "&", "|", "^", ">>", "<<" };
+	char from[64], to[64];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(operators); i++) {
+		int from_len = snprintf(from, sizeof(from), "%s = %s %s", target, target, operators[i]);
+		int to_len = snprintf(to, sizeof(to), "%s %s=", target, operators[i]);
+		if (from_len < sizeof(from) && to_len < sizeof(to)) {
+			text = rz_str_replace(text, from, to, 0);
+		}
+	}
+	return text;
+}
+
 static bool parse(RzParse *p, const char *data, RzStrBuf *sb) {
-	int i, len = strlen(data);
-	char w0[WSZ];
-	char w1[WSZ];
-	char w2[WSZ];
-	char w3[WSZ];
-	char w4[WSZ];
-	char w5[WSZ];
+	char words[MAX_WORDS][WSZ];
 	char str[1024] = { 0 };
-	char *buf, *ptr, *optr;
 
 	if (!strcmp(data, "jr ra")) {
 		rz_strbuf_set(sb, "return");
 		return true;
 	}
 
-	// malloc can be slow here :?
-	if (!(buf = malloc(len + 1))) {
+	char *buf = rz_str_dup(data);
+	if (!buf) {
 		return false;
 	}
-	memcpy(buf, data, len + 1);
-
 	rz_str_replace_char(buf, '(', ',');
 	rz_str_replace_char(buf, ')', ' ');
 	rz_str_trim(buf);
 	if (*buf) {
-		w0[0] = '\0';
-		w1[0] = '\0';
-		w2[0] = '\0';
-		w3[0] = '\0';
-		w4[0] = '\0';
-		ptr = strchr(buf, ' ');
-		if (!ptr) {
-			ptr = strchr(buf, '\t');
-		}
-		if (ptr) {
-			*ptr = '\0';
-			for (++ptr; *ptr == ' '; ptr++) {
-				// nothing to see here
-			}
-			strncpy(w0, buf, WSZ - 1);
-			strncpy(w1, ptr, WSZ - 1);
-
-			optr = ptr;
-			ptr = strchr(ptr, ',');
-			if (ptr) {
-				*ptr = '\0';
-				for (++ptr; *ptr == ' '; ptr++) {
-					// nothing to see here
-				}
-				strncpy(w1, optr, WSZ - 1);
-				strncpy(w2, ptr, WSZ - 1);
-				optr = ptr;
-				ptr = strchr(ptr, ',');
-				if (ptr) {
-					*ptr = '\0';
-					for (++ptr; *ptr == ' '; ptr++) {
-						// nothing to see here
-					}
-					strncpy(w2, optr, WSZ - 1);
-					strncpy(w3, ptr, WSZ - 1);
-					optr = ptr;
-					// bonus
-					ptr = strchr(ptr, ',');
-					if (ptr) {
-						*ptr = '\0';
-						for (++ptr; *ptr == ' '; ptr++) {
-							// nothing to see here
-						}
-						strncpy(w3, optr, WSZ - 1);
-						strncpy(w4, ptr, WSZ - 1);
-						optr = ptr;
-						// bonus
-						ptr = strchr(ptr, ',');
-						if (ptr) {
-							*ptr = '\0';
-							for (++ptr; *ptr == ' '; ptr++) {
-								// nothing to see here
-							}
-							strncpy(w4, optr, WSZ - 1);
-							strncpy(w5, ptr, WSZ - 1);
-						}
-					}
-				}
-			}
-		} else {
-			strncpy(w0, buf, WSZ - 1);
-		}
-		{
-			const char *wa[] = { w0, w1, w2, w3, w4, w5 };
-			int nw = 0;
-			for (i = 0; i < 4; i++) {
-				if (wa[i][0] != '\0') {
-					nw++;
-				}
-			}
-			replace(nw, wa, str);
-			{
-				char *p = rz_str_dup(str);
-				p = rz_str_replace(p, "+ -", "- ", 0);
-				p = rz_str_replace(p, " + ]", "]  ", 0);
-				//  p = rz_str_replace (p, "if (r0 == r0) trap", "trap            ", 0);
-#if EXPERIMENTAL_ZERO
-				p = rz_str_replace(p, "zero", "0", 0);
-				if (!memcmp(p, "0 = ", 4))
-					*p = 0; // nop
-#endif
-				if (!strcmp(w1, w2)) {
-					char a[64], b[64];
-#define REPLACE(x, y) \
-	do { \
-		int snprintf_len1_ = snprintf(a, 64, x, w1, w1); \
-		int snprintf_len2_ = snprintf(b, 64, y, w1); \
-		if (snprintf_len1_ < 64 && snprintf_len2_ < 64) { \
-			p = rz_str_replace(p, a, b, 0); \
-		} \
-	} while (0)
-
-					// TODO: optimize
-					REPLACE("%s = %s +", "%s +=");
-					REPLACE("%s = %s -", "%s -=");
-					REPLACE("%s = %s &", "%s &=");
-					REPLACE("%s = %s |", "%s |=");
-					REPLACE("%s = %s ^", "%s ^=");
-					REPLACE("%s = %s >>", "%s >>=");
-					REPLACE("%s = %s <<", "%s <<=");
-				}
-				p = rz_str_replace(p, ":", "0000", 0);
-				strcpy(str, p);
-				free(p);
+		split_words(buf, words);
+		const char *argv[MAX_WORDS];
+		int argc = 0;
+		for (size_t i = 0; i < MAX_WORDS; i++) {
+			argv[i] = words[i];
+			if (words[i][0] != '\0') {
+				argc++;
 			}
 		}
+		replace(argc, argv, str);
+		char *text = rz_str_dup(str);
+		text = rz_str_replace(text, "+ -", "- ", 0);
+		text = rz_str_replace(text, " + ]", "]  ", 0);
+		if (!strcmp(words[1], words[2])) {
+			text = use_assignment_operator(text, words[1]);
+		}
+		text = rz_str_replace(text, ":", "0000", 0);
+		rz_strbuf_set(sb, text);
+		free(text);
+	} else {
+		rz_strbuf_set(sb, "");
 	}
 	free(buf);
-	rz_strbuf_set(sb, str);
 	return true;
 }
 
