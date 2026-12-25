@@ -10,7 +10,7 @@ static int mcore_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 	mcore_handle handle = { 0 };
 	mcore_t *instr = NULL;
 
-	if (mcore_init(&handle, buf, len)) {
+	if (mcore_init(&handle, buf, RZ_MAX(len, 0), analysis->big_endian)) {
 		RZ_LOG_ERROR("mcore: bad or invalid data.\n");
 		return -1;
 	}
@@ -21,16 +21,27 @@ static int mcore_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 		switch (instr->type) {
 		case RZ_ANALYSIS_OP_TYPE_CALL:
 		case RZ_ANALYSIS_OP_TYPE_CJMP:
-			op->fail = addr + 2;
-			op->jump = addr + instr->args[0].value + 1;
+			op->fail = addr + op->size;
+			op->jump = mcore_branch_target(addr, instr->args[0].value);
 			break;
 		case RZ_ANALYSIS_OP_TYPE_JMP:
-			op->jump = addr + instr->args[0].value + 1;
+			op->jump = mcore_branch_target(addr, instr->args[0].value);
+			break;
+		case RZ_ANALYSIS_OP_TYPE_RCALL:
+			op->fail = addr + op->size;
 			break;
 		case RZ_ANALYSIS_OP_TYPE_ICALL:
-			// the loading address depends on the word
-			// that this pointer points to.
-			// op->jump = addr + ((instr->args[i].value << 2) & 0xfffffffc);
+			op->fail = addr + op->size;
+			// the word in the literal pool has the target
+			op->ptr = mcore_pool_address(addr, instr->args[0].value);
+			break;
+		case RZ_ANALYSIS_OP_TYPE_IJMP:
+			op->ptr = mcore_pool_address(addr, instr->args[0].value);
+			break;
+		case RZ_ANALYSIS_OP_TYPE_LOAD:
+			if (instr->args[1].type == TYPE_POOL) {
+				op->ptr = mcore_pool_address(addr, instr->args[1].value);
+			}
 			break;
 		case RZ_ANALYSIS_OP_TYPE_RET:
 		case RZ_ANALYSIS_OP_TYPE_ILL:
@@ -47,15 +58,15 @@ static int mcore_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, con
 static char *get_reg_profile(RzAnalysis *analysis) {
 	const char *p =
 		"=PC	pc\n"
-		"=SP	r1\n"
-		"=SR	sr\n"
-		"=A0	r3\n"
-		"=A1	r4\n"
-		"=A2	r5\n"
-		"=A3	r6\n"
-		"=A4	r7\n"
-		"=A5	r8\n"
-		"=A6	r6\n"
+		"=LR	r15\n"
+		"=SP	r0\n"
+		"=SR	psr\n"
+		"=A0	r2\n"
+		"=A1	r3\n"
+		"=A2	r4\n"
+		"=A3	r5\n"
+		"=A4	r6\n"
+		"=A5	r7\n"
 		"gpr	r0	.32 0   0\n"
 		"gpr	r1	.32 4   0\n"
 		"gpr	r2	.32 8   0\n"
