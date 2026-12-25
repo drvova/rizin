@@ -318,22 +318,22 @@ lr92 = 0x00000000
 lr93 = 0x00000000
 lr94 = 0x00000000
 lr95 = 0x00000000
-v0 = 0x00000000
-v1 = 0x00000000
-v2 = 0x00000000
-v3 = 0x00000000
-v4 = 0x00000000
-v5 = 0x00000000
-v6 = 0x00000000
-v7 = 0x00000000
-v8 = 0x00000000
-v9 = 0x00000000
-v10 = 0x00000000
-v11 = 0x00000000
-v12 = 0x00000000
-v13 = 0x00000000
-v14 = 0x00000000
-v15 = 0x00000000
+lr96 = 0x00000000
+lr97 = 0x00000000
+lr98 = 0x00000000
+lr99 = 0x00000000
+lr100 = 0x00000000
+lr101 = 0x00000000
+lr102 = 0x00000000
+lr103 = 0x00000000
+lr104 = 0x00000000
+lr105 = 0x00000000
+lr106 = 0x00000000
+lr107 = 0x00000000
+lr108 = 0x00000000
+lr109 = 0x00000000
+lr110 = 0x00000000
+lr111 = 0x00000000
 lr112 = 0x00000000
 lr113 = 0x00000000
 lr114 = 0x00000000
@@ -350,5 +350,55 @@ lr124 = 0x00000000
 lr125 = 0x00000000
 lr126 = 0x00000000
 lr127 = 0x00000000
+pc = 0x00000000
+EOF
+RUN
+
+NAME=amd29k argument registers
+FILE==
+CMDS=<<EOF
+e asm.arch=amd29k
+ar v0=1
+ar lr96=2
+ar p0=3
+ar p5=4
+ar v0
+ar A1
+ar A6
+EOF
+EXPECT=<<EOF
+v0 = 0x00000001
+p0 = 0x00000003
+p5 = 0x00000004
+EOF
+RUN
+
+NAME=amd29k jump targets and shifts
+FILE==
+CMDS=<<EOF
+e asm.arch=amd29k
+s 0x100
+wx a0fffffea1000004ad00600483797902877979027101020371010203
+pi 6
+ao 1~^jump
+ao 1 @ 0x104~^jump
+ao 1 @ 0x108~^jump
+ao 1 @ 0x108~^fail
+ao 1 @ 0x10c~^type
+ao 1 @ 0x110~^type
+EOF
+EXPECT=<<EOF
+jmp 0xf8
+jmp 0x10
+jmpt v0 0x10
+srl tav tav 0x2
+sra tav tav 0x2
+aseq rsp gr2 0x3
+jump: 0x000000f8
+jump: 0x00000010
+jump: 0x00000010
+fail: 0x0000010c
+type: shr
+type: sar
 EOF
 RUN
