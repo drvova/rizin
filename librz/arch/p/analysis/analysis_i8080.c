@@ -22,6 +22,9 @@ static int i8080_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	rz_strbuf_fini(&sb);
 	op->addr = addr;
 	op->type = RZ_ANALYSIS_OP_TYPE_UNK;
+	if (ilen < 1) {
+		return op->size = 1;
+	}
 	switch (data[0]) {
 	case 0x00:
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
@@ -106,22 +109,9 @@ static int i8080_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xf1:
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		break;
-	case 0x40:
-	case 0x49:
-	case 0x52:
-	case 0x5b:
-	case 0x64:
-	case 0x6d:
 	case 0x76:
-	case 0x7f:
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP; // HALT
 		break;
-	case 0x10:
-	case 0x18:
-	case 0x20:
-	case 0x28:
-	case 0x30:
-	case 0x38:
 	case 0xc2:
 	case 0xc3:
 	case 0xca:
@@ -140,13 +130,10 @@ static int i8080_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xcd:
 	case 0xd4:
 	case 0xdc:
-	case 0xdd:
 	case 0xe4:
 	case 0xec:
-	case 0xed:
 	case 0xf4:
 	case 0xfc:
-	case 0xfd:
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xc7: // rst 0

@@ -2,3 +2,5 @@ d "nop" 00
 d "mvi a, 0x42" 3e42
 d "lxi h, 0x1234" 213412
 
+# An instruction which is cut off is invalid.
+d "invalid" 06
