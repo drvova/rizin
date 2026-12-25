@@ -30,7 +30,7 @@ enum {
 	C_BZ = 0b0010,
 	C_BNZ = 0b1010,
 	C_BR = 0b0101,
-	C_NOP = 0b1101,
+	C_BSA = 0b1101,
 };
 
 typedef struct {

@@ -15,55 +15,59 @@ static RzList /*<char *>*/ *v850_tokenize(const char *assembly, size_t length);
 static const RzPseudoGrammar v850_lexicon[] = {
 	RZ_PSEUDO_DEFINE_GRAMMAR("add", "2 += 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("addi", "3 = 2 + 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("and", "3 = 2 & 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("and", "2 &= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("andi", "3 = 2 & 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("clr1", "2 &= ~(#1 << 2)"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("cmov", "4 == 1 ? 2 : 3"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("clr1", "*(3 + 2) &= ~(#1 << 1)"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("cmov", "4 = 1 ? 2 : 3"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("cmp", "2 == 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("di", "disable-interrupts"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("divh", "2 /= 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("divh", "3 = 2 / 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("ei", "enable-interrupts"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("jarl", "call 1 # 2"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("jmp", "goto 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("jmp", "goto (2 + 1)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("jr", "goto 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("ld.b", "3 = (byte) *(2 + 1)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("ld.bu", "3 = (unsigned byte) *(2 + 1)"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("ld.h", "3 = (Zhalf) *(2 + 1)"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("ld.h", "3 = (half) *(2 + 1)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("ld.hu", "3 = (unsigned half) *(2 + 1)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("ld.w", "3 = (word) *(2 + 1)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("ldsr", "2 = 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("mov", "2 = 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("movea", "3 = 1 & 2"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("movhi", "3 = (1 << XX) + 2"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("mul", "3 = 2 * 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("movea", "3 = 2 + 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("movhi", "3 = (1 << #16) + 2"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("mul", "3:2 = 2 * 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("mulf.s", "3 = 2 * 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("mulh", "2 *= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("not", "2 = ~1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("or", "3 = 2 | 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("or", "2 |= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("ori", "3 = 2 | 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("reti", "return"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("set1", "2 |= (#1 << 2)"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("set1", "*(3 + 2) |= (#1 << 1)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("shl", "2 <<= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("shr", "2 >>= 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("sld.b", "2 = (byte) 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("sld.h", "2 = (half) 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("sld.w", "2 = (word) 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("sst.b", "2 = (byte) 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("sst.h", "2 = (half) 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("sst.w", "2 = (word) 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("sld.b", "3 = (byte) *(2 + 1)"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("sld.h", "3 = (half) *(2 + 1)"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("sld.w", "3 = (word) *(2 + 1)"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("sst.b", "*(3 + 2) = (byte) 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("sst.h", "*(3 + 2) = (half) 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("sst.w", "*(3 + 2) = (word) 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("st.b", "*(3 + 2) = (byte) 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("st.h", "*(3 + 2) = (half) 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("st.w", "*(3 + 2) = (word) 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("stsr", "2 = 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("sub", "2 -= 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("tst", "2 == 1"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("tst1", "2 == 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("tst", "2 & 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("tst1", "*(3 + 2) & (#1 << 1)"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("xor", "2 ^= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("xori", "3 = 1 ^ 2"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("zxb", "1 = 0"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("zxh", "1 = 0"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("zxw", "1 = 0"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("zxb", "1 = (unsigned byte) 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("zxh", "1 = (unsigned half) 1"),
+};
+
+// The shifts to a third register have the names of those with two operands
+static const RzPseudoGrammar v850_shift_lexicon[] = {
+	RZ_PSEUDO_DEFINE_GRAMMAR("shl", "3 = 2 << 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("shr", "3 = 2 >> 1"),
 };
 
 static const RzPseudoReplace v850_replace[] = {
@@ -72,12 +76,8 @@ static const RzPseudoReplace v850_replace[] = {
 	RZ_PSEUDO_DEFINE_REPLACE(",", "", 1),
 };
 
-static const RzPseudoConfig v850_config = RZ_PSEUDO_DEFINE_CONFIG_NO_DIRECT(v850_lexicon, v850_replace, 4, v850_tokenize);
-
-static const char *v850_short_op[] = {
-	"and",
-	"or",
-};
+static const RzPseudoConfig v850_config = RZ_PSEUDO_DEFINE_CONFIG_NO_DIRECT(v850_lexicon, v850_replace, 5, v850_tokenize);
+static const RzPseudoConfig v850_shift_config = RZ_PSEUDO_DEFINE_CONFIG_NO_DIRECT(v850_shift_lexicon, v850_replace, 5, v850_tokenize);
 
 RzList /*<char *>*/ *v850_tokenize(const char *assembly, size_t length) {
 	size_t i, p;
@@ -103,6 +103,7 @@ RzList /*<char *>*/ *v850_tokenize(const char *assembly, size_t length) {
 			buf[p] = ' ';
 			if (buf[p + 1] == ',') {
 				p++;
+				insert_zero = false;
 			}
 		}
 		if (p > i) {
@@ -110,6 +111,8 @@ RzList /*<char *>*/ *v850_tokenize(const char *assembly, size_t length) {
 		}
 	}
 	buf[i] = 0;
+	// A bracket at the end is not followed by a token
+	rz_str_trim_tail(buf);
 
 	tokens = rz_str_split_duplist(buf, " ", true);
 	free(buf);
@@ -117,14 +120,7 @@ RzList /*<char *>*/ *v850_tokenize(const char *assembly, size_t length) {
 		return NULL;
 	}
 
-	buf = rz_list_first_val(tokens);
-	for (i = 0; i < RZ_ARRAY_SIZE(v850_short_op); ++i) {
-		if (!strcmp(buf, v850_short_op[i])) {
-			rz_list_insert(tokens, 1, rz_str_dup("0"));
-			break;
-		}
-	}
-
+	// The last operand is an address without a displacement
 	if (insert_zero) {
 		rz_list_insert(tokens, rz_list_length(tokens) - 1, rz_str_dup("0"));
 	}
@@ -133,7 +129,10 @@ RzList /*<char *>*/ *v850_tokenize(const char *assembly, size_t length) {
 }
 
 static bool parse(RzParse *parse, const char *assembly, RzStrBuf *sb) {
-	return rz_pseudo_convert(&v850_config, assembly, sb);
+	const bool is_shift = rz_str_startswith(assembly, "shl ") || rz_str_startswith(assembly, "shr ");
+	const char *second = strchr(assembly, ',');
+	const bool has_third = second && strchr(second + 1, ',');
+	return rz_pseudo_convert(is_shift && has_third ? &v850_shift_config : &v850_config, assembly, sb);
 }
 
 RzParsePlugin rz_parse_plugin_v850_pseudo = {
