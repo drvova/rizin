@@ -10,6 +10,8 @@
 
 #include "vax/vax.h"
 
+#define VAX_STACK_SLOT 4
+
 // Report architecture limits (op size bounds, alignment, pointer support) to the core.
 static int vax_archinfo(RzAnalysis *a, RzAnalysisInfoType query) {
 	switch (query) {
@@ -137,6 +139,20 @@ static void vax_classify_data(RzAnalysisOp *op, const VaxInst *inst) {
 	}
 }
 
+// Whether the operand of a jump or call is the address of the destination, and not
+// that of a pointer to it or the start of an indexed table.
+static bool vax_is_direct_target(const VaxOperand *o) {
+	switch (o->mode) {
+	case VAX_AM_ABSOLUTE:
+	case VAX_AM_BYTEREL:
+	case VAX_AM_WORDREL:
+	case VAX_AM_LONGREL:
+		return !o->indexed;
+	default:
+		return false;
+	}
+}
+
 /**
  * \brief Set op type, family, condition, stack effect and control-flow targets.
  * \param a the RzAnalysis instance
@@ -174,7 +190,7 @@ static void vax_set_type(RzAnalysis *a, RzAnalysisOp *op, const VaxInst *inst, u
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
 		op->eob = true;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = 4;
+		op->stackptr = -VAX_STACK_SLOT;
 		return;
 	case VAX_OP_LDPCTX:
 	case VAX_OP_SVPCTX:
@@ -187,7 +203,7 @@ static void vax_set_type(RzAnalysis *a, RzAnalysisOp *op, const VaxInst *inst, u
 		op->jump = inst->ops[0].target;
 		op->fail = addr + sz;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -4;
+		op->stackptr = VAX_STACK_SLOT;
 		return;
 	case VAX_OP_BRB:
 	case VAX_OP_BRW:
@@ -196,7 +212,7 @@ static void vax_set_type(RzAnalysis *a, RzAnalysisOp *op, const VaxInst *inst, u
 		op->eob = true;
 		return;
 	case VAX_OP_JSB:
-		if (inst->ops[0].has_target) {
+		if (vax_is_direct_target(&inst->ops[0])) {
 			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 			op->jump = inst->ops[0].target;
 		} else {
@@ -204,10 +220,10 @@ static void vax_set_type(RzAnalysis *a, RzAnalysisOp *op, const VaxInst *inst, u
 		}
 		op->fail = addr + sz;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -4;
+		op->stackptr = VAX_STACK_SLOT;
 		return;
 	case VAX_OP_JMP:
-		if (inst->ops[0].has_target) {
+		if (vax_is_direct_target(&inst->ops[0])) {
 			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 			op->jump = inst->ops[0].target;
 		} else {
@@ -274,7 +290,7 @@ static void vax_set_type(RzAnalysis *a, RzAnalysisOp *op, const VaxInst *inst, u
 		return;
 	case VAX_OP_CALLG:
 	case VAX_OP_CALLS:
-		if (inst->n_ops > 0 && inst->ops[inst->n_ops - 1].has_target) {
+		if (inst->n_ops > 0 && vax_is_direct_target(&inst->ops[inst->n_ops - 1])) {
 			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 			op->jump = inst->ops[inst->n_ops - 1].target;
 		} else {
@@ -282,7 +298,7 @@ static void vax_set_type(RzAnalysis *a, RzAnalysisOp *op, const VaxInst *inst, u
 		}
 		op->fail = addr + sz;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -4;
+		op->stackptr = VAX_STACK_SLOT;
 		return;
 	case VAX_OP_CHMK:
 	case VAX_OP_CHME:
@@ -319,7 +335,7 @@ static void vax_set_type(RzAnalysis *a, RzAnalysisOp *op, const VaxInst *inst, u
 	case VAX_OP_PUSHAL:
 	case VAX_OP_PUSHAQ: // and pushao on the FD page
 		op->stackop = RZ_ANALYSIS_STACK_INC;
-		op->stackptr = -4;
+		op->stackptr = VAX_STACK_SLOT;
 		break;
 	default:
 		break;

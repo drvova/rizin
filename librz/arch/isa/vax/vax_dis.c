@@ -284,6 +284,8 @@ static const VaxOpInfo vax_op_table[256] = {
 
 /* Two-byte opcodes escaped with the 0xFD prefix (G_ and H_ floating). */
 static const VaxOpInfo vax_op_fd_table[256] = {
+	[0x32] = { "cvtdh", "rdwh" },
+	[0x33] = { "cvtgf", "rgwf" },
 	[0x40] = { "addg2", "rgmg" },
 	[0x41] = { "addg3", "rgrgwg" },
 	[0x42] = { "subg2", "rgmg" },
@@ -385,7 +387,7 @@ static VaxDataType vax_dt_from_char(char c) {
 	}
 }
 
-// Read n little-endian bytes at *pos (bounds-checked), advancing the cursor.
+// Read n <= 8 little-endian bytes at *pos (bounds-checked), advancing the cursor.
 static bool vax_read_le(const ut8 *buf, int len, int *pos, int n, ut64 *out) {
 	if (n <= 0 || *pos + n > len) {
 		return false;
@@ -466,7 +468,8 @@ static bool vax_decode_operand(VaxOperand *o, const ut8 *buf, int len, int *pos,
 			if (sz < 1) {
 				sz = 4;
 			}
-			if (!vax_read_le(buf, len, pos, sz, &v)) {
+			if (!vax_read_le(buf, len, pos, RZ_MIN(sz, 8), &v) ||
+				(sz > 8 && !vax_read_le(buf, len, pos, sz - 8, &o->imm_high))) {
 				return false;
 			}
 			o->mode = VAX_AM_IMMEDIATE;
@@ -543,7 +546,8 @@ static bool vax_decode_operand(VaxOperand *o, const ut8 *buf, int len, int *pos,
  * \param buf instruction bytes
  * \param len number of valid bytes in \p buf
  * \param addr virtual address of the instruction (for PC-relative resolution)
- * \return the instruction length in bytes, or a value <= 0 on failure
+ * \return the instruction length in bytes, or a value <= 0 if \p buf ends inside
+ * of an operand or an operand specifier is reserved
  *
  * Handles the 0xFD escape page, immediate sizing, index prefixes, PC-relative
  * target resolution and consumption of the inline CASE displacement table.
@@ -587,7 +591,7 @@ RZ_API int rz_vax_decode(RZ_NONNULL VaxInst *inst, RZ_NONNULL const ut8 *buf, in
 			int sz = (dt == VAX_DT_W) ? 2 : 1;
 			ut64 v = 0;
 			if (!vax_read_le(buf, len, &pos, sz, &v)) {
-				break;
+				return -1;
 			}
 			o->access = acc;
 			o->dt = dt;
@@ -599,7 +603,7 @@ RZ_API int rz_vax_decode(RZ_NONNULL VaxInst *inst, RZ_NONNULL const ut8 *buf, in
 			continue;
 		}
 		if (!vax_decode_operand(o, buf, len, &pos, addr, acc, dt)) {
-			break;
+			return -1;
 		}
 		nop++;
 	}
@@ -643,7 +647,11 @@ static void vax_format_operand(RzStrBuf *sb, const VaxOperand *o) {
 		rz_strbuf_appendf(sb, "$0x%" PFMT64x, (ut64)(o->disp & 0x3f));
 		break;
 	case VAX_AM_IMMEDIATE:
-		rz_strbuf_appendf(sb, "$0x%" PFMT64x, o->imm);
+		if (o->imm_high) {
+			rz_strbuf_appendf(sb, "$0x%" PFMT64x "%016" PFMT64x, o->imm_high, o->imm);
+		} else {
+			rz_strbuf_appendf(sb, "$0x%" PFMT64x, o->imm);
+		}
 		break;
 	case VAX_AM_ABSOLUTE:
 		rz_strbuf_appendf(sb, "*0x%" PFMT64x, o->target);

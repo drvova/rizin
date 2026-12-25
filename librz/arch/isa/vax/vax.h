@@ -170,7 +170,8 @@ typedef struct {
 	bool indexed; ///< true when an index prefix [Rx] applies
 	ut8 index_reg; ///< Rx for the index prefix
 	st64 disp; ///< sign-extended displacement / short literal value
-	ut64 imm; ///< raw immediate bit pattern (sized by dt)
+	ut64 imm; ///< raw immediate bit pattern (sized by dt), its low 64 bits
+	ut64 imm_high; ///< high 64 bits of an octaword or H_floating immediate
 	ut64 target; ///< resolved absolute address for PC-relative / absolute / branch
 	bool has_target; ///< whether \p target carries a meaningful value
 } VaxOperand;
