@@ -81,18 +81,12 @@ open :: proc "contextless" (state: ^Capstone, bits: c.int, big_endian: bool) -> 
 	if state.handle != 0 && state.mode == mode {
 		return true
 	}
-	if state.handle != 0 {
-		cs.cs_close(&state.handle)
-	}
-	state.mode = mode
 	// Capstone refuses the big endian mode.
-	if err := cs.cs_open(cs.CS_ARCH_LOONGARCH, mode, &state.handle); err != cs.CS_ERR_OK {
-		state.handle = 0
-		text := cs.cs_strerror(err)
-		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed on cs_open() with error returned: %u: %s\n", err, text)
+	if !capstone_open(state, cs.CS_ARCH_LOONGARCH, mode, true) {
+		text := cs.cs_strerror(state.error)
+		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed on cs_open() with error returned: %u: %s\n", state.error, text)
 		return false
 	}
-	cs.cs_option(state.handle, cs.CS_OPT_DETAIL, cs.CS_OPT_ON)
 	cs.cs_option(state.handle, cs.CS_OPT_SYNTAX, cs.CS_OPT_SYNTAX_NO_DOLLAR)
 	return true
 }

@@ -14,6 +14,8 @@ Capstone :: struct {
 	mode:   cs.cs_mode,
 	// 0 if it is closed
 	handle: cs.csh,
+	// Why the last capstone_open() failed
+	error:  cs.cs_err,
 }
 
 // Makes sure that the disassembler is open with the mode. The handle is kept
@@ -26,13 +28,23 @@ capstone_open :: proc "contextless" (state: ^Capstone, arch: cs.cs_arch, mode: c
 	if state.handle != 0 {
 		return true
 	}
-	if cs.cs_open(arch, mode, &state.handle) != cs.CS_ERR_OK {
+	state.error = cs.cs_open(arch, mode, &state.handle)
+	if state.error != cs.CS_ERR_OK {
 		state.handle = 0
 		return false
 	}
 	state.mode = mode
 	cs.cs_option(state.handle, cs.CS_OPT_DETAIL, cs.CS_OPT_ON if detail else cs.CS_OPT_OFF)
 	return true
+}
+
+// Opens the disassembler like capstone_open(), and reports a failure.
+capstone_open_or_log :: proc "contextless" (state: ^Capstone, arch: cs.cs_arch, mode: cs.cs_mode, detail: bool) -> bool {
+	if capstone_open(state, arch, mode, detail) {
+		return true
+	}
+	util.rz_log(#procedure, #file, #line, .Error, nil, "Failed on cs_open() with error returned: %u\n", state.error)
+	return false
 }
 
 // Disassembles one instruction. The caller frees it with cs_free(instruction, 1).

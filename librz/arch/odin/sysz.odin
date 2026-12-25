@@ -250,11 +250,7 @@ disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.
 	state := cast(^Capstone)a.plugin_data
 	op.size = 0
 	if !capstone_open(state, cs.CS_ARCH_SYSTEMZ, cs.CS_MODE_BIG_ENDIAN, false) {
-		// capstone_open() does not keep the reason.
-		handle: cs.csh
-		reason := cs.cs_strerror(cs.cs_open(cs.CS_ARCH_SYSTEMZ, cs.CS_MODE_BIG_ENDIAN, &handle))
-		cs.cs_close(&handle)
-		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to initialize Capstone: '%s'\n", reason)
+		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to initialize Capstone: '%s'\n", cs.cs_strerror(state.error))
 		return -1
 	}
 	instruction := capstone_disassemble_one(state, data, length, a.pc)

@@ -21,24 +21,6 @@ Capstone_Tokenizer :: struct {
 	patterns:       ^util.Pointer_Vector,
 }
 
-// Opens the disassembler like capstone_open(), and reports a failure.
-capstone_open_or_log :: proc "contextless" (
-	state: ^Capstone,
-	arch: cs.cs_arch,
-	mode: cs.cs_mode,
-	detail: bool,
-) -> bool {
-	if capstone_open(state, arch, mode, detail) {
-		return true
-	}
-	// capstone_open() does not keep the reason.
-	handle: cs.csh
-	error := cs.cs_open(arch, mode, &handle)
-	cs.cs_close(&handle)
-	util.rz_log(#procedure, #file, #line, .Error, nil, "Failed on cs_open() with error returned: %u\n", error)
-	return false
-}
-
 // To call from the `init` of a plugin. The first pattern that matches decides the
 // type of a part of the text.
 capstone_tokenizer_init :: proc "contextless" (user: ^rawptr, patterns: []Capstone_Token_Pattern) -> bool {

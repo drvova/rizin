@@ -35,35 +35,11 @@ mode_of_cpu :: proc "contextless" (cpu: cstring) -> cs.cs_mode {
 // Makes sure that the disassembler is open for the CPU.
 @(private = "file")
 open_for_cpu :: proc "contextless" (state: ^Capstone, cpu: cstring, detail: bool) -> bool {
-	mode := mode_of_cpu(cpu)
-	if state.handle != 0 && state.mode == mode {
-		return true
-	}
-	if state.handle != 0 {
-		cs.cs_close(&state.handle)
-		state.handle = 0
-	}
-	error := cs.cs_open(cs.CS_ARCH_TRICORE, mode, &state.handle)
-	if error == cs.CS_ERR_OK {
-		state.mode = mode
-		error = cs.cs_option(state.handle, cs.CS_OPT_DETAIL, cs.CS_OPT_ON if detail else cs.CS_OPT_OFF)
-	}
-	if error != cs.CS_ERR_OK {
-		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed on cs_open() with error returned: %u\n", u32(error))
-		return false
-	}
-	return true
+	return capstone_open_or_log(state, cs.CS_ARCH_TRICORE, mode_of_cpu(cpu), detail)
 }
 
-@(private = "file")
-Token_Pattern :: struct {
-	type:    util.Asm_Token_Type,
-	pattern: cstring,
-}
-
-// The first pattern which matches decides the type of a part of the text.
 @(rodata, private = "file")
-TOKEN_PATTERNS := [?]Token_Pattern {
+TOKEN_PATTERNS := [?]Capstone_Token_Pattern {
 	{.Meta, "(\\[|\\]|-)"},
 	{.Meta, "(\\+[rc]?)"},
 	{.Number, "(0x[[:digit:]abcdef]+)"},
@@ -76,58 +52,8 @@ TOKEN_PATTERNS := [?]Token_Pattern {
 }
 
 @(private = "file")
-new_token_patterns :: proc "contextless" () -> ^util.Pointer_Vector {
-	patterns := util.rz_pvector_new(rz_asm_token_pattern_free)
-	if patterns == nil {
-		return nil
-	}
-	for source in TOKEN_PATTERNS {
-		pattern := (^Asm_Token_Pattern)(util.calloc(1, size_of(Asm_Token_Pattern)))
-		if pattern == nil {
-			util.rz_pvector_free(patterns)
-			return nil
-		}
-		pattern.type = source.type
-		pattern.pattern = util.rz_str_dup(source.pattern)
-		util.rz_vector_push(&patterns.v, &pattern)
-	}
-	rz_asm_compile_token_patterns(patterns)
-	return patterns
-}
-
-// The state of the assembler plugin.
-@(private = "file")
-Disassembler :: struct {
-	using capstone: Capstone,
-	// Of ^Asm_Token_Pattern
-	token_patterns: ^util.Pointer_Vector,
-}
-
-@(private = "file")
 initialize :: proc "c" (user: ^rawptr) -> c.bool {
-	if user == nil {
-		return false
-	}
-	// The state of a previous initialization is used again.
-	if user^ == nil {
-		user^ = util.calloc(1, size_of(Disassembler))
-	}
-	state := (^Disassembler)(user^)
-	if state == nil {
-		return false
-	}
-	state^ = {}
-	state.token_patterns = new_token_patterns()
-	return true
-}
-
-@(private = "file")
-finish :: proc "c" (user: rawptr) -> c.bool {
-	if user == nil {
-		return true
-	}
-	util.rz_pvector_free((^Disassembler)(user).token_patterns)
-	return capstone_fini(user)
+	return capstone_tokenizer_init(user, TOKEN_PATTERNS[:])
 }
 
 @(private = "file")
@@ -135,7 +61,7 @@ disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.
 	if data == nil || length < SHORTEST_INSTRUCTION || a.plugin_data == nil {
 		return -1
 	}
-	state := (^Disassembler)(a.plugin_data)
+	state := (^Capstone_Tokenizer)(a.plugin_data)
 	// An empty text disables the details of Capstone, nil does not.
 	detail := a.features == nil || !util.str_is_empty(a.features)
 	if !open_for_cpu(state, a.cpu, detail) {
@@ -148,7 +74,7 @@ disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.
 	defer cs.cs_free(instruction, 1)
 	op.size = c.int(instruction.size)
 	capstone_print(&op.buf_asm, instruction)
-	op.asm_toks = rz_asm_tokenize_asm_regex(&op.buf_asm, state.token_patterns)
+	op.asm_toks = rz_asm_tokenize_asm_regex(&op.buf_asm, state.patterns)
 	return op.size
 }
 
@@ -244,7 +170,7 @@ rz_asm_plugin_tricore_cs: Asm_Plugin = {
 	desc         = "Siemens TriCore Capstone-based disassembler",
 	disassemble  = disassemble,
 	init         = initialize,
-	fini         = finish,
+	fini         = capstone_tokenizer_fini,
 	get_cpu_desc = describe_cpus,
 }
 
