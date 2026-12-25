@@ -288,7 +288,7 @@ static void op_fillval(RzAnalysis *analysis, RzAnalysisOp *op, csh *handle, cs_i
 			op->src[0]->type = RZ_ANALYSIS_VAL_MEM;
 			op->src[0]->reg = &ctx->reg;
 			parse_reg_name(op->src[0]->reg, *handle, insn, 1);
-			op->src[0]->delta = OPERAND(1).mem.disp;
+			op->src[0]->delta = mips_is_indexed_memory(insn) ? 0 : OPERAND(1).mem.disp;
 		}
 		break;
 	case RZ_ANALYSIS_OP_TYPE_STORE:
@@ -501,7 +501,7 @@ static int mips_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 		}
 		switch (OPERAND(1).type) {
 		case MIPS_OP_MEM:
-			if (IS_REG_GP(OPERAND(1).mem.base)) {
+			if (IS_REG_GP(OPERAND(1).mem.base) && !mips_is_indexed_memory(insn)) {
 				op->ptr = analysis->gp + OPERAND(1).mem.disp;
 				// Remember this gp-relative load: a following `move t9, <reg>`
 				// (PIC call setup) or `addiu rD, <reg>, ofst` (GOT page+offset

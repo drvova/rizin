@@ -1659,3 +1659,94 @@ v0 = 0xffffff81
 v1 = 0xffff8182
 EOF
 RUN
+
+NAME=cmp and cmpi of mips16 set the t register
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips16
+e asm.bits=32
+e cfg.bigendian=true
+aei
+aeim
+wx ec0a7480
+ar a0=0x80
+ar s0=0x81
+aeip
+aes
+ar t
+aes
+ar t
+EOF
+EXPECT=<<EOF
+t = 0x00000001
+t = 0x00000000
+EOF
+RUN
+
+NAME=neg.s flips the sign bit
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips32r2
+e asm.bits=32
+e cfg.bigendian=true
+aei
+aeim
+wx 46004007
+ar f8=0x3f800000
+aeip
+aes
+ar f0
+EOF
+EXPECT=<<EOF
+f0 = 0xbf800000
+EOF
+RUN
+
+NAME=jalrs links after a delay slot of 16 bits
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=micro32r3
+e asm.bits=32
+e cfg.bigendian=true
+pie 1 @x:03f94f3c
+EOF
+EXPECT=<<EOF
+0x00000000 pc,2,+,ra,=,t9,pc,=
+EOF
+RUN
+
+NAME=no esil for vectors and for registers without a name in the profile
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=mips32r2
+e asm.bits=32
+e cfg.bigendian=true
+ao 1 @x:7dadb611~esil
+ao 1 @x:7fe95ad3~esil
+ao 1 @x:47120002~esil
+ao 1 @x:0210f801~esil
+ao 1 @x:7850d01b~esil
+ao 1 @x:c980006d~esil
+ao 1 @x:46004007~esil
+EOF
+EXPECT=<<EOF
+esil: 0x80000000,f8,^,f0,=
+EOF
+RUN
+
+NAME=indexed loads of nanomips
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.cpu=nanomips
+e asm.bits=32
+ao 1 @x:5d2207a4~esil
+EOF
+EXPECT=<<EOF
+esil: sp,s2,+,[4],s4,=
+EOF
+RUN

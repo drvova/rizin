@@ -13,6 +13,9 @@
 #define ES_CALL_DR(ra, addr) "pc,4,+," ra ",=," ES_J(addr)
 #define ES_CALL_D(addr)      ES_CALL_DR("ra", addr)
 
+// call with a delay slot of 16 bits
+#define ES_CALL_DS(ra, addr) "pc,2,+," ra ",=," ES_J(addr)
+
 // call without delay slot
 #define ES_CALL_NDR(ra, addr) "pc," ra ",=," ES_J(addr)
 #define ES_CALL_ND(addr)      ES_CALL_NDR("ra", addr)
@@ -172,6 +175,10 @@ static const char *memory_address(csh *handle, cs_insn *insn, char *buf, size_t 
 	if (OPCOUNT() < 2) {
 		return NULL;
 	}
+	if (mips_is_indexed_memory(insn)) {
+		snprintf(buf, size, "%s,%s,+", cs_reg_name(*handle, (unsigned int)MEMOFFSET(1)), MEMBASE(1));
+		return buf;
+	}
 	if (IS_MEM(1)) {
 		return ARG(1);
 	}
@@ -286,67 +293,21 @@ RZ_IPI int analyze_op_esil(RzAnalysisOp *op, csh *handle, cs_insn *insn, const u
 			ESIL_STORE("1");
 			break;
 #if CS_NEXT_VERSION >= 6
-		case MIPS_INS_CMPU_LE_QB:
-		case MIPS_INS_CMPGU_LE_QB:
-		case MIPS_INS_CMPGDU_LE_QB:
-			rz_strbuf_appendf(&op->esil, "%s,%s,<=", ARG(1), ARG(0));
-			break;
-		case MIPS_INS_CMPU_LT_QB:
-		case MIPS_INS_CMPGU_LT_QB:
-		case MIPS_INS_CMPGDU_LT_QB:
-			rz_strbuf_appendf(&op->esil, "%s,%s,<", ARG(1), ARG(0));
-			break;
-#endif /* CS_NEXT_VERSION */
 		case MIPS_INS_CMP:
-#if CS_NEXT_VERSION < 6
-		case MIPS_INS_CMPU:
-		case MIPS_INS_CMPGU:
-		case MIPS_INS_CMPGDU:
-#else
-		case MIPS_INS_CMPU_EQ_QB:
-		case MIPS_INS_CMPGU_EQ_QB:
-		case MIPS_INS_CMPGDU_EQ_QB:
-#endif /* CS_NEXT_VERSION */
 		case MIPS_INS_CMPI:
-			rz_strbuf_appendf(&op->esil, "%s,%s,==", ARG(1), ARG(0));
+			rz_strbuf_appendf(&op->esil, "%s,%s,^,t,=", ARG(1), ARG(0));
 			break;
+#endif /* CS_NEXT_VERSION */
 		case MIPS_INS_DSRA:
 			PROTECT_ZERO() {
 				ES_SET("%s,%s,>>>>", ARG(2), ARG(1));
 			}
 			break;
-#if CS_NEXT_VERSION < 6
-		case MIPS_INS_SHRAV:
-		case MIPS_INS_SHRAV_R:
-		case MIPS_INS_SHRA:
-		case MIPS_INS_SHRA_R:
-#else
-		case MIPS_INS_SHRA_PH:
-		case MIPS_INS_SHRA_QB:
-		case MIPS_INS_SHRA_R_PH:
-		case MIPS_INS_SHRA_R_QB:
-		case MIPS_INS_SHRA_R_W:
-		case MIPS_INS_SHRAV_PH:
-		case MIPS_INS_SHRAV_QB:
-		case MIPS_INS_SHRAV_R_PH:
-		case MIPS_INS_SHRAV_R_QB:
-		case MIPS_INS_SHRAV_R_W:
-#endif /* CS_NEXT_VERSION */
 		case MIPS_INS_SRA:
 			PROTECT_ZERO() {
 				ES_SET_WORD("0xffffffff,%s,%s,>>,&,31,%s,>>,?{,%s,32,-,0xffffffff,<<,0xffffffff,&,}{,0,},|",
 					ARG(2), ARG(1), ARG(1), ARG(2));
 			}
-			break;
-#if CS_NEXT_VERSION < 6
-		case MIPS_INS_SHRL:
-#else
-		case MIPS_INS_SHRL_PH:
-		case MIPS_INS_SHRL_QB:
-		case MIPS_INS_SHRLV_PH:
-		case MIPS_INS_SHRLV_QB:
-#endif /* CS_NEXT_VERSION */
-			rz_strbuf_appendf(&op->esil, "%s,%s,>>,%s,=", ARG(2), ARG(1), ARG(0));
 			break;
 		case MIPS_INS_SRL:
 			PROTECT_ZERO() {
@@ -389,8 +350,16 @@ RZ_IPI int analyze_op_esil(RzAnalysisOp *op, csh *handle, cs_insn *insn, const u
 		case MIPS_INS_JAL:
 			rz_strbuf_appendf(&op->esil, ES_TRAP_DS() "" ES_CALL_D("%s"), ARG(0));
 			break;
-		case MIPS_INS_JALR:
 		case MIPS_INS_JALRS:
+			if (OPCOUNT() < 2) {
+				rz_strbuf_appendf(&op->esil, ES_TRAP_DS() "" ES_CALL_DS("ra", "%s"), ARG(0));
+			} else if (IS_ZERO_REG(0)) {
+				rz_strbuf_appendf(&op->esil, ES_TRAP_DS() "" ES_J("%s"), ARG(1));
+			} else {
+				rz_strbuf_appendf(&op->esil, ES_TRAP_DS() "" ES_CALL_DS("%s", "%s"), ARG(0), ARG(1));
+			}
+			break;
+		case MIPS_INS_JALR:
 #if CS_NEXT_VERSION >= 6
 			if (insn->size == 2 && cs_insn_group(*handle, insn, MIPS_FEATURE_HASMIPS32R6)) {
 				// JALRC16 of microMIPS has no delay slot
@@ -457,15 +426,6 @@ RZ_IPI int analyze_op_esil(RzAnalysisOp *op, csh *handle, cs_insn *insn, const u
 			rz_strbuf_appendf(&op->esil, ES_TRAP_DS() "%s,%s,==,$z,?{," ES_J("%s") ",}",
 				ARG(0), ARG(1), ARG(2));
 			break;
-#if CS_NEXT_VERSION < 6
-		case MIPS_INS_BZ:
-#else
-		case MIPS_INS_BZ_B:
-		case MIPS_INS_BZ_D:
-		case MIPS_INS_BZ_H:
-		case MIPS_INS_BZ_V:
-		case MIPS_INS_BZ_W:
-#endif /* CS_NEXT_VERSION */
 		case MIPS_INS_BEQZ:
 		case MIPS_INS_BEQZC:
 			rz_strbuf_appendf(&op->esil, ES_TRAP_DS() "%s,0,==,$z,?{," ES_J("%s") ",}",
@@ -546,26 +506,9 @@ RZ_IPI int analyze_op_esil(RzAnalysisOp *op, csh *handle, cs_insn *insn, const u
 			}
 			break;
 		case MIPS_INS_MOVZ:
-		case MIPS_INS_MOVF:
 			PROTECT_ZERO() {
 				rz_strbuf_appendf(&op->esil, "0,%s,==,$z,?{,%s,%s,=,}",
 					ARG(2), ARG(1), REG(0));
-			}
-			break;
-		case MIPS_INS_MOVT:
-			PROTECT_ZERO() {
-				rz_strbuf_appendf(&op->esil, "1,%s,==,$z,?{,%s,%s,=,}",
-					ARG(2), ARG(1), REG(0));
-			}
-			break;
-#if CS_NEXT_VERSION < 6
-		case MIPS_INS_FSUB:
-#else
-		case MIPS_INS_FSUB_D:
-		case MIPS_INS_FSUB_W:
-#endif /* CS_NEXT_VERSION */
-			PROTECT_ZERO() {
-				ES_SET("%s,%s,-", ARG(2), ARG(1));
 			}
 			break;
 		case MIPS_INS_SUB:
@@ -593,7 +536,15 @@ RZ_IPI int analyze_op_esil(RzAnalysisOp *op, csh *handle, cs_insn *insn, const u
 		case MIPS_INS_NEGU:
 #else
 		case MIPS_INS_NEG_D:
+			if (gprlen < 64) {
+				// the value is in a pair of registers
+				return -1;
+			}
+			rz_strbuf_appendf(&op->esil, "0x8000000000000000,%s,^,%s,=", ARG(1), ARG(0));
+			break;
 		case MIPS_INS_NEG_S:
+			rz_strbuf_appendf(&op->esil, "0x80000000,%s,^,%s,=", ARG(1), ARG(0));
+			break;
 #endif /* CS_NEXT_VERSION */
 		case MIPS_INS_NEG:
 			rz_strbuf_appendf(&op->esil, "%s,0,-,%s,=,",
@@ -647,14 +598,6 @@ RZ_IPI int analyze_op_esil(RzAnalysisOp *op, csh *handle, cs_insn *insn, const u
 			}
 		} break;
 		case MIPS_INS_LI:
-#if CS_NEXT_VERSION < 6
-		case MIPS_INS_LDI:
-#else
-		case MIPS_INS_LDI_B:
-		case MIPS_INS_LDI_D:
-		case MIPS_INS_LDI_H:
-		case MIPS_INS_LDI_W:
-#endif /* CS_NEXT_VERSION */
 			rz_strbuf_appendf(&op->esil, "0x%" PFMT64x ",%s,=", (ut64)IMM(1), ARG(0));
 			break;
 		case MIPS_INS_LUI:
@@ -690,7 +633,6 @@ RZ_IPI int analyze_op_esil(RzAnalysisOp *op, csh *handle, cs_insn *insn, const u
 			}
 			/* fall-thru */
 		case MIPS_INS_LWC1:
-		case MIPS_INS_LWC2:
 		case MIPS_INS_LWU:
 		case MIPS_INS_LWXC1:
 			ESIL_LOAD("4");
@@ -698,7 +640,6 @@ RZ_IPI int analyze_op_esil(RzAnalysisOp *op, csh *handle, cs_insn *insn, const u
 
 		case MIPS_INS_LD:
 		case MIPS_INS_LDC1:
-		case MIPS_INS_LDC2:
 		case MIPS_INS_LDXC1:
 		case MIPS_INS_LLD:
 			ESIL_LOAD("8");
