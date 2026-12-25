@@ -16,10 +16,10 @@
 static RzList /*<char *>*/ *m68k_tokenize(const char *assembly, size_t length);
 
 static const RzPseudoGrammar m68k_lexicon[] = {
-	RZ_PSEUDO_DEFINE_GRAMMAR("add", "1 += 2"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("adda", "1 += 2"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("addi", "1 += 2"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("addq", "1 += 2"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("add", "2 += 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("adda", "2 += 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("addi", "2 += 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("addq", "2 += 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("andi", "2 &= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("bcc", "if (cc) goto 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("bcs", "if (cs) goto 1"),
@@ -47,8 +47,8 @@ static const RzPseudoGrammar m68k_lexicon[] = {
 	RZ_PSEUDO_DEFINE_GRAMMAR("or", "2 |= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("ori", "2 |= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("rts", "ret"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("sub", "1 += 2"),
-	RZ_PSEUDO_DEFINE_GRAMMAR("subq", "1 += 2"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("sub", "2 -= 1"),
+	RZ_PSEUDO_DEFINE_GRAMMAR("subq", "2 -= 1"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("tst", "1 == 0"),
 	RZ_PSEUDO_DEFINE_GRAMMAR("clr", "1 = 0"),
 };
