@@ -285,11 +285,11 @@ static bool is_indirect_reg(char const *str) {
 	}
 
 	if (str[0] == '@') {
-		return rz_str_ansi_nlen(str, 4) == 3 && tolower((ut8)str[1]) == 'r' && (str[2] == '0' || str[2] == '1');
+		return tolower((ut8)str[1]) == 'r' && (str[2] == '0' || str[2] == '1') && !str[3];
 	}
 
 	if (str[0] == '[') {
-		return rz_str_ansi_nlen(str, 5) == 4 && tolower((ut8)str[1]) == 'r' && (str[2] == '0' || str[2] == '1') && str[3] == ']';
+		return tolower((ut8)str[1]) == 'r' && (str[2] == '0' || str[2] == '1') && str[3] == ']' && !str[4];
 	}
 
 	return false;
@@ -299,7 +299,7 @@ static bool is_indirect_reg(char const *str) {
  * returns true if the given string denotes an 'r'-register
  */
 static bool is_reg(char const *str) {
-	return str && tolower((ut8)str[0]) == 'r' && rz_str_ansi_nlen(str, 3) == 2 && '0' <= str[1] && str[1] <= '7';
+	return str && tolower((ut8)str[0]) == 'r' && '0' <= str[1] && str[1] <= '7' && !str[2];
 }
 
 /**
