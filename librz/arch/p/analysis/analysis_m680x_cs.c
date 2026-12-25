@@ -8,11 +8,6 @@
 #include <capstone/m680x.h>
 
 #define OP(x)           insn->detail->m680x.operands[x]
-#define TYPE(x)         OP(x).type
-#define IMM(x)          OP(x).imm
-#define REL(x)          OP(x).rel
-#define EXT(x)          OP(x).ext
-#define DIR(x)          OP(x).direct_addr
 #define CAPSTONE6ALPHA9 (CS_API_MAJOR >= 6 && CS_VERSION_PRE_RELEASE >= CS_VERSION_ALPHA9)
 
 typedef struct {
@@ -36,6 +31,17 @@ static void set_absolute_jump(RzAnalysisOp *op, const cs_m680x_op *operand) {
 		op->jump = operand->ext.address;
 	} else if (operand->type == M680X_OP_DIRECT) {
 		op->jump = operand->direct_addr;
+	}
+}
+
+/// Capstone decodes branches which are cut off after the opcode, without an operand.
+static void set_relative_jump(RzAnalysisOp *op, const cs_insn *insn) {
+	const cs_m680x *m680x = &insn->detail->m680x;
+	for (int i = 0; i < m680x->op_count; i++) {
+		if (m680x->operands[i].type == M680X_OP_RELATIVE) {
+			op->jump = insn->address + insn->size + m680x->operands[i].rel.offset;
+			break;
+		}
 	}
 }
 
@@ -83,7 +89,7 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case M680X_INS_BRA:
 	case M680X_INS_LBRA:
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = addr + op->size + REL(0).offset;
+		set_relative_jump(op, insn);
 		op->fail = UT64_MAX;
 		break;
 	case M680X_INS_JMP:
@@ -127,7 +133,7 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case M680X_INS_LBVC:
 	case M680X_INS_LBVS:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = addr + op->size + REL(0).offset;
+		set_relative_jump(op, insn);
 		op->fail = addr + op->size;
 		break;
 	case M680X_INS_BRCLR:
@@ -145,18 +151,13 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case M680X_INS_TBEQ:
 	case M680X_INS_TBNE:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		for (int i = 0; i < insn->detail->m680x.op_count; i++) {
-			if (TYPE(i) == M680X_OP_RELATIVE) {
-				op->jump = addr + op->size + REL(i).offset;
-				break;
-			}
-		}
+		set_relative_jump(op, insn);
 		op->fail = addr + op->size;
 		break;
 	case M680X_INS_BSR:
 	case M680X_INS_LBSR:
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		op->jump = addr + op->size + REL(0).offset;
+		set_relative_jump(op, insn);
 		op->fail = addr + op->size;
 		break;
 	case M680X_INS_CALL:

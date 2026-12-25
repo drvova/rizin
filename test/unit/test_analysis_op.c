@@ -1280,6 +1280,24 @@ static bool test_bpf_mnemonic_without_operands(void) {
 	mu_end;
 }
 
+static bool test_m680x_cut_off_branch(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	mu_assert_notnull(analysis, "analysis");
+	if (!rz_analysis_use(analysis, "m680x")) {
+		rz_analysis_free(analysis);
+		mu_ignore;
+	}
+	RzAnalysisOp op;
+	rz_analysis_op(analysis, &op, 0x1000, (const ut8 *)"\x2c\x10", 2, RZ_ANALYSIS_OP_MASK_BASIC);
+	mu_assert_eq(op.jump, 0x1012, "target of bge");
+	rz_analysis_op_fini(&op);
+	rz_analysis_op(analysis, &op, 0x1000, (const ut8 *)"\x2c", 1, RZ_ANALYSIS_OP_MASK_BASIC);
+	mu_assert_eq(op.jump, UT64_MAX, "no target without its offset");
+	rz_analysis_op_fini(&op);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_op_hexstr_len);
 	mu_run_test(test_analysis_op_mem_access_width);
@@ -1303,6 +1321,7 @@ int all_tests() {
 	mu_run_test(test_alpha_branch_values);
 	mu_run_test(test_hppa_immediates_are_not_written);
 	mu_run_test(test_bpf_mnemonic_without_operands);
+	mu_run_test(test_m680x_cut_off_branch);
 	mu_run_test(test_rz_core_analysis_bytes);
 	mu_run_test(test_rz_core_analysis_bytes_respect_buffer_len);
 	mu_run_test(test_rz_core_analysis_bytes_short_tail);
