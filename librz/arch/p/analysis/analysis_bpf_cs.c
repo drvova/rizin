@@ -203,6 +203,7 @@ static void ebpf_op_type(RzAnalysisOp *op, ut64 addr, cs_insn *insn) {
 	case BPF_INS_MOVSH:
 	case BPF_INS_MOVSB64:
 	case BPF_INS_MOVSH64:
+	case BPF_INS_MOVSW64:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		op->sign = true;
 		break;
@@ -353,7 +354,7 @@ static void ebpf_op_type(RzAnalysisOp *op, ut64 addr, cs_insn *insn) {
 		/* Conditional jumps 32-bit operands */
 	case BPF_INS_JAL:
 		if (insn->detail->bpf.op_count > 0) {
-			op->jump = addr + 8 + ((st32)insn->detail->bpf.operands[0].imm) * 8;
+			op->jump = addr + 8 + (st64)(st32)insn->detail->bpf.operands[0].imm * 8;
 		} else {
 			op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 			break;
@@ -438,7 +439,7 @@ static int bpf_analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8
 		return -1;
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
-		op->mnemonic = rz_str_newf("%s %s", insn->mnemonic, insn->op_str);
+		op->mnemonic = rz_str_newf("%s%s%s", insn->mnemonic, insn->op_str[0] ? " " : "", insn->op_str);
 	}
 	if (mask & RZ_ANALYSIS_OP_MASK_OPEX) {
 		op->opex = bpf_opex(ctx->handle, insn);

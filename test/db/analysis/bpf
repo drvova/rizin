@@ -1047,3 +1047,35 @@ family: cpu
 ----------
 EOF
 RUN
+
+NAME=bpf: movsw64 and far targets of jal
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=bpf
+e asm.bits=64
+e cfg.bigendian=false
+s 0x100
+wx bf12200000000000
+pi 1
+ao~^type:,jump,sign
+wx 0600000000000060
+pi 1
+ao~^type:,jump,sign
+wx 06000000000000e0
+pi 1
+ao~^type:,jump,sign
+EOF
+EXPECT=<<EOF
+movsw64 r2, r1
+sign: true
+type: mov
+jal 0x60000000
+sign: false
+type: jmp
+jump: 0x300000108
+jal -0x20000000
+sign: false
+type: jmp
+jump: 0xffffffff00000108
+EOF
+RUN
