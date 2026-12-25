@@ -245,3 +245,6 @@ ad "sipush -1" 11ffff
 ad "sipush -32768" 118000
 d "lookupswitch default: 0x10" ab0000000000001000000000
 d "lookupswitch default: 0x4" ab000000fffffffc00000000 0x00000008
+a "bipush 0b101" 1005
+a "bipush -0b11" 10fd
+a "iinc 0b10 0B11" 840203

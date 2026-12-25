@@ -1,0 +1,195 @@
+// SPDX-FileCopyrightText: 2021 deroad <wargio@libero.it>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+// The assembler for Java bytecode.
+package rz_arch
+
+import "base:intrinsics"
+import "core:c"
+import "core:c/libc"
+import util "rz:util/odin"
+
+JAVA_MAX_ASSEMBLED :: 5
+
+@(private = "file")
+find_definition :: proc "contextless" (text: cstring) -> (opcode, length: int, ok: bool) {
+	// All names start with a small letter.
+	first := ([^]u8)(rawptr(text))[0] | 0x20
+	for &definition, i in java_definitions {
+		if definition.name == nil || ([^]u8)(rawptr(definition.name))[0] != first {
+			continue
+		}
+		// The longest name wins: "pop2" starts with "pop".
+		name_length := len(definition.name)
+		if name_length > length && util.rz_str_ncasecmp(text, definition.name, c.size_t(name_length)) == 0 {
+			opcode, length, ok = i, name_length, true
+		}
+	}
+	return
+}
+
+@(private = "file")
+skip_pool_prefix :: proc "contextless" (text: cstring) -> cstring {
+	if libc.strncmp(text, JAVA_POOL_PREFIX, len(JAVA_POOL_PREFIX)) == 0 {
+		return cstring(([^]u8)(rawptr(text))[len(JAVA_POOL_PREFIX):])
+	}
+	return text
+}
+
+// Same as strtoll() with base 0 in C, which accepts the prefix 0b.
+@(private = "file")
+read_integer :: proc "contextless" (text: cstring) -> (number: i64, rest: cstring) {
+	end: [^]u8
+	digits, is_negative := util.binary_digits(text)
+	if digits == nil {
+		number = i64(libc.strtoll(text, &end, 0))
+		return number, cstring(end)
+	}
+	LIMIT :: u64(max(i64))
+	magnitude := u64(libc.strtoull(digits, &end, 2))
+	number = i64(-min(magnitude, LIMIT + 1) if is_negative else min(magnitude, LIMIT))
+	return number, cstring(end)
+}
+
+// The number is not checked against the range, which is only for the message.
+@(private = "file")
+parse_number :: proc "contextless" (
+	text, input: cstring,
+	low, high: c.int,
+) -> (
+	number: i64,
+	rest: cstring,
+	ok: bool,
+) {
+	if !util.rz_is_valid_input_num_value(nil, text) {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"[!] java_assembler: '%s' is not a valid number between %d and %d (inclusive).\n",
+			input,
+			low,
+			high,
+		)
+		return
+	}
+	number, rest = read_integer(text)
+	return number, rest, true
+}
+
+@(private = "file")
+put :: #force_inline proc "contextless" (output: []u8, number: $T) {
+	intrinsics.unaligned_store((^T)(raw_data(output)), number)
+}
+
+@(private = "file")
+encode_array_type :: proc "contextless" (text: cstring) -> (type: u8, ok: bool) {
+	for name, i in java_array_types {
+		if libc.strncmp(text, name, len(name)) == 0 {
+			return u8(JAVA_FIRST_ARRAY_TYPE + i), true
+		}
+	}
+	util.rz_log(
+		#procedure,
+		#file,
+		#line,
+		.Error,
+		nil,
+		"[!] java_assembler: '%s' is not a valid native type (accepted: bool, char, float, double, byte, short, int, long).\n",
+		text,
+	)
+	return
+}
+
+// Writes the operands behind the opcode and returns the size of the instruction.
+@(private = "file")
+encode_operands :: proc "contextless" (
+	output: ^[JAVA_MAX_ASSEMBLED]u8,
+	operands: Java_Operands,
+	text: cstring,
+	pc: u64,
+) -> (
+	size: c.int,
+	ok: bool,
+) {
+	#partial switch operands {
+	case .None:
+		return 1, true
+	case .Switch:
+		util.rz_log(#procedure, #file, #line, .Error, nil, "[!] java_assembler: not implemented.\n")
+		return
+	}
+	if util.str_is_empty(text) {
+		util.rz_log(#procedure, #file, #line, .Error, nil, "[!] java_assembler: the input is empty.\n")
+		return
+	}
+	switch operands {
+	case .None, .Switch:
+	case .Signed_8, .Unsigned_8:
+		number, _ := parse_number(text, text, c.int(min(i8)), c.int(max(i8))) or_return
+		output[1] = u8(number)
+		size = 2
+	case .Unsigned_8x2:
+		first, rest := parse_number(text, text, 0, c.int(max(u8))) or_return
+		second, _ := parse_number(util.rz_str_trim_head_ro(rest), text, 0, c.int(max(u8))) or_return
+		output[1], output[2] = u8(first), u8(second)
+		size = 3
+	case .Signed_16:
+		number, _ := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
+		put(output[1:], u16be(number))
+		size = 3
+	case .Pool_8:
+		input := skip_pool_prefix(text)
+		number, _ := parse_number(input, input, 0, c.int(max(u8))) or_return
+		output[1] = u8(number)
+		size = 2
+	case .Pool_16:
+		input := skip_pool_prefix(text)
+		number, _ := parse_number(input, input, 0, c.int(max(u16))) or_return
+		put(output[1:], u16be(number))
+		size = 3
+	case .Pool_16_And_8:
+		input := skip_pool_prefix(text)
+		first, rest := parse_number(input, input, 0, c.int(max(u16))) or_return
+		second, _ := parse_number(util.rz_str_trim_head_ro(rest), input, 0, c.int(max(u8))) or_return
+		put(output[1:], u16be(first))
+		output[3] = u8(second)
+		size = 4
+	case .Address_16:
+		number, _ := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
+		put(output[1:], u16be(u64(number) - pc))
+		size = 3
+	case .Address_32:
+		number, _ := parse_number(text, text, c.int(min(i16)), c.int(max(i16))) or_return
+		put(output[1:], u32be(u64(number) - pc))
+		size = 5
+	case .Array_Type:
+		output[1] = encode_array_type(text) or_return
+		size = 2
+	}
+	return size, true
+}
+
+java_assemble :: proc "contextless" (
+	text: cstring,
+	pc: u64,
+) -> (
+	output: [JAVA_MAX_ASSEMBLED]u8,
+	size: c.int,
+	ok: bool,
+) {
+	if !util.precondition(!util.str_is_empty(text)) {
+		return
+	}
+	opcode, length, found := find_definition(text)
+	if !found {
+		util.rz_log(#procedure, #file, #line, .Error, nil, "[!] java_assembler: invalid assembly.\n")
+		return
+	}
+	output[0] = u8(opcode)
+	operands := util.rz_str_trim_head_ro(cstring(([^]u8)(rawptr(text))[length:]))
+	size, ok = encode_operands(&output, java_definitions[opcode].operands, operands, pc)
+	return
+}
