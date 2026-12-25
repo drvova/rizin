@@ -1368,8 +1368,6 @@ static RzILOpEffect *c166_il_jmpr_rel(const ut8 *buf, const RzAnalysisOp *op) {
 static RzILOpEffect *c166_il_calls_seg_caddr(const ut8 *buf, const RzAnalysisOp *op) {
 	const ut8 seg = buf[1];
 	const ut16 caddr = rz_read_at_le16(buf, 2);
-	const ut32 to_addr = (((ut32)seg) << 16) | caddr;
-	RzILOpBitVector *_loc = UN(C166_ADDR_SIZE, to_addr);
 	return SEQ9(
 		SETL("SP", VARG("SP")),
 		SETL("SP", SP_DEC),
@@ -1379,7 +1377,7 @@ static RzILOpEffect *c166_il_calls_seg_caddr(const ut8 *buf, const RzAnalysisOp 
 		SP_SET_VAL16(U16(op->addr + op->size)),
 		SETG("SP", VARL("SP")),
 		SETG("CSP", ITE(INV(VARG("SGTDIS")), U8(seg), VARL("CSP"))),
-		JMP(_loc));
+		JMP(SEGMENTED_ADDR(VARG("CSP"), U16(caddr))));
 }
 
 /**
@@ -1471,11 +1469,8 @@ static RzILOpEffect *c166_il_calla_cc_caddr(const ut8 *buf, const RzAnalysisOp *
 static RzILOpEffect *c166_il_jmps_seg_caddr(const ut8 *buf) {
 	const ut8 seg = buf[1];
 	const ut16 caddr = rz_read_at_le16(buf, 2);
-	const ut32 to_addr = ((ut32)seg << 16) | caddr;
-
 	RzILOpEffect *set_CSP = SETG("CSP", ITE(INV(VARG("SGTDIS")), U8(seg), VARG("CSP")));
-	RzILOpBitVector *_loc = UN(C166_ADDR_SIZE, to_addr);
-	return SEQ2(set_CSP, JMP(_loc));
+	return SEQ2(set_CSP, JMP(SEGMENTED_ADDR(VARG("CSP"), U16(caddr))));
 }
 
 RZ_IPI bool rz_c166_il_opcode(RzAnalysis *analysis, RzAnalysisOp *op, const ut8 *buf) {

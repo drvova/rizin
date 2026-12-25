@@ -1387,3 +1387,34 @@ var_write(name: n, old: 0x0, new: 0x0)
  r1: 0x0000
 EOF
 RUN
+
+NAME=c166: JMPS and CALLS keep the segment if segmentation is disabled
+FILE=malloc://196608
+CMDS=<<EOF
+e asm.arch=c166
+e asm.cpu=c166-generic
+wx fa010001 @ 0       # jmps 0x010100
+wx da020002 @ 0x10100 # calls 0x020200
+wx e60c0800 @ 0x20200 # mov CPUCON1, #0x0008
+wx fa010003 @ 0x20204 # jmps 0x010300
+wx da010004 @ 0x20300 # calls 0x010400
+aezi
+aezs 2 > /dev/null
+aezv PC
+aezv CSP
+aezs 2 > /dev/null
+aezv PC
+aezv CSP
+aezs > /dev/null
+aezv PC
+aezv CSP
+EOF
+EXPECT=<<EOF
+ PC: 0x00020200
+ CSP: 0x02
+ PC: 0x00020300
+ CSP: 0x02
+ PC: 0x00020400
+ CSP: 0x02
+EOF
+RUN
