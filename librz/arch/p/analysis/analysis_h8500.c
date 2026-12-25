@@ -270,6 +270,8 @@ static void h8500_analyze(AContext *ctx) {
 	case SCB_NE:
 	case SCB_EQ:
 		ctx->aop->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		ctx->aop->jump = NEXT_PC + IOP(1)->disp;
+		ctx->aop->fail = NEXT_PC;
 		break;
 	case SHAL:
 	case SHLL:
@@ -364,10 +366,10 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	ep	.8	22	0\n"
 		"gpr	tp	.8	23	0\n"
 		"gpr	br	.8	24	0\n"
-		"gpr	N	.1	.147	0\n"
-		"gpr	Z	.1	.146	0\n"
-		"gpr	V	.1	.145	0\n"
-		"gpr	C	.1	.144	0\n";
+		"gpr	N	.1	.155	0\n"
+		"gpr	Z	.1	.154	0\n"
+		"gpr	V	.1	.153	0\n"
+		"gpr	C	.1	.152	0\n";
 	return rz_str_dup(p);
 }
 

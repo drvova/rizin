@@ -139,3 +139,9 @@ d "xorc.b #0x1111:16, tp" 0c11116f
 d "mov:i #0x2000:16, r7" 5f2000
 d "dsub r1, r0" a100b0
 d "mov:l.b @0x63:8, r6" 0c66636e
+d "add:q.b @(-32768:16, r0), r7" f0800027
+d "mov:g.w #0xffff, @(-32768:16, r7)" ff800007ffff
+d "mov:f.b @(-4:8, r6), r2" 82fc
+d "mov:f.w r2, @(-4:8, r6)" 9afc
+d "jmp @(-4:8, r6)" 11e6fc
+d "jsr @(-4:8, r6)" 11eefc

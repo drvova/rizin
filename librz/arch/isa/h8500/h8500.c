@@ -523,7 +523,7 @@ static bool operand_parse(const ut8 *buf, size_t pat_index, int len,
 	}
 	if (pat & Disp8) {
 		if (mode == AddrRIDisp) {
-			op->ri_disp.disp = (st16)b;
+			op->ri_disp.disp = (st8)b;
 			op->flags = AddrRIDisp;
 		} else {
 			op->disp = (st8)b;
@@ -547,7 +547,7 @@ bool h8500_instruction_get_opstr(H8500Instruction *ins, H8500InstructionOpstr *o
 	rz_return_val_if_fail(ins && opstr, false);
 	memset(opstr, 0, sizeof(H8500InstructionOpstr));
 	const H8500OpcodeDescribe *opcode_describe = ins->opcode_describe;
-	char ea_str_buf[16] = { 0 };
+	char ea_str_buf[32] = { 0 };
 	rz_str_ncpy(opstr->mnemonic, opcode_describe->mnemonic, RZ_ARRAY_SIZE(opstr->mnemonic));
 	if (ins->opcode_describe->id == Bcc) {
 		str_replace_once_no_heap(opstr->mnemonic, "<cc>",
