@@ -30,7 +30,8 @@ sparc_lift_float_arithmetic :: proc "contextless" (
 	register := l.operands[2].reg
 	switch l.id {
 	case cs.SPARC_INS_FNADDS, cs.SPARC_INS_FNADDD:
-		return sparc_set_float(l, register, il_fneg(operation(SPARC_ROUNDING, a, b)), width)
+		// The sum is negated before it is rounded, so x + -x gives +0.0.
+		return sparc_set_float(l, register, il_fsub(SPARC_ROUNDING, il_fneg(a), b), width)
 	case cs.SPARC_INS_FSMULD, cs.SPARC_INS_FDMULQ:
 		product := operation(SPARC_ROUNDING, convert(2 * width, a), convert(2 * width, b))
 		return sparc_set_float(l, register, product, 2 * width)
@@ -42,12 +43,11 @@ sparc_lift_float_arithmetic :: proc "contextless" (
 	     cs.SPARC_INS_FNHADDD:
 		// The sum can't overflow and is rounded only once. So calculate in the next
 		// wider format.
-		sum := operation(SPARC_ROUNDING, convert(2 * width, a), convert(2 * width, b))
+		a, b = convert(2 * width, a), convert(2 * width, b)
+		is_negated := l.id == cs.SPARC_INS_FNHADDS || l.id == cs.SPARC_INS_FNHADDD
+		sum := il_fsub(SPARC_ROUNDING, il_fneg(a), b) if is_negated else operation(SPARC_ROUNDING, a, b)
 		two := il_int2f(sparc_float_format(2 * width), SPARC_ROUNDING, il_u64(2))
 		half := convert(width, il_fdiv(SPARC_ROUNDING, sum, two))
-		if l.id == cs.SPARC_INS_FNHADDS || l.id == cs.SPARC_INS_FNHADDD {
-			half = il_fneg(half)
-		}
 		return sparc_set_float(l, register, half, width)
 	}
 	return sparc_set_float(l, register, operation(SPARC_ROUNDING, a, b), width)

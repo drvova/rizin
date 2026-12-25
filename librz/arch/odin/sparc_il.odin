@@ -30,56 +30,49 @@ Sparc_Lifter :: struct {
 	delayed_branches: ^util.HtUP,
 }
 
-// Both lists are the registers of the profile without pc and npc. The last
-// element ends the list. It is not nil here, because the array would need an
+// The end is not an element, because an array with a nil cstring would need an
 // initializer at startup.
 @(private = "file")
-global_registers_64 := [138]cstring {
-	0 = "y", 1 = "asr", 2 = "fsr", 3 = "csr", 4 = "asi",
-	5 = "g0", 6 = "g1", 7 = "g2", 8 = "g3", 9 = "g4", 10 = "g5", 11 = "g6", 12 = "g7", 13 = "o0",
-	14 = "o1", 15 = "o2", 16 = "o3", 17 = "o4", 18 = "o5", 19 = "sp", 20 = "o7", 21 = "l0",
-	22 = "l1", 23 = "l2", 24 = "l3", 25 = "l4", 26 = "l5", 27 = "l6", 28 = "l7", 29 = "i0",
-	30 = "i1", 31 = "i2", 32 = "i3", 33 = "i4", 34 = "i5", 35 = "fp", 36 = "i7", 37 = "ccr",
-	38 = "tpc", 39 = "tnpc", 40 = "tstate", 41 = "tt", 42 = "tick", 43 = "tba", 44 = "pstate",
-	45 = "tl", 46 = "pil", 47 = "cwp", 48 = "cansave", 49 = "canrestore", 50 = "cleanwin",
-	51 = "otherwin", 52 = "wstate", 53 = "fq", 54 = "ver", 55 = "f0", 56 = "f1", 57 = "f2",
-	58 = "f3", 59 = "f4", 60 = "f5", 61 = "f6", 62 = "f7", 63 = "f8", 64 = "f9", 65 = "f10",
-	66 = "f11", 67 = "f12", 68 = "f13", 69 = "f14", 70 = "f15", 71 = "f16", 72 = "f17", 73 = "f18",
-	74 = "f19", 75 = "f20", 76 = "f21", 77 = "f22", 78 = "f23", 79 = "f24", 80 = "f25", 81 = "f26",
-	82 = "f27", 83 = "f28", 84 = "f29", 85 = "f30", 86 = "f31", 87 = "f32", 88 = "f34", 89 = "f36",
-	90 = "f38", 91 = "f40", 92 = "f42", 93 = "f44", 94 = "f46", 95 = "f48", 96 = "f50", 97 = "f52",
-	98 = "f54", 99 = "f56", 100 = "f58", 101 = "f60", 102 = "f62", 103 = "gsr", 104 = "fprs",
-	105 = "asr0", 106 = "asr1", 107 = "asr2", 108 = "asr3", 109 = "asr4", 110 = "asr5", 111 = "asr6",
-	112 = "asr7", 113 = "asr8", 114 = "asr9", 115 = "asr10", 116 = "asr11", 117 = "asr12",
-	118 = "asr13", 119 = "asr14", 120 = "asr15", 121 = "asr16", 122 = "asr17", 123 = "asr18",
-	124 = "asr19", 125 = "asr20", 126 = "asr21", 127 = "asr22", 128 = "asr23", 129 = "asr24",
-	130 = "asr25", 131 = "asr26", 132 = "asr27", 133 = "asr28", 134 = "asr29", 135 = "asr30",
-	136 = "asr31",
+Global_Registers :: struct($count: int) {
+	names: [count]cstring,
+	end:   cstring,
+}
+
+// Both lists are the registers of the profile without pc and npc.
+@(private = "file")
+global_registers_64 := Global_Registers(137) {
+	names = {
+		"y", "asr", "fsr", "csr", "asi", "g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o0", "o1",
+		"o2", "o3", "o4", "o5", "sp", "o7", "l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "i0", "i1",
+		"i2", "i3", "i4", "i5", "fp", "i7", "ccr", "tpc", "tnpc", "tstate", "tt", "tick", "tba",
+		"pstate", "tl", "pil", "cwp", "cansave", "canrestore", "cleanwin", "otherwin", "wstate", "fq",
+		"ver", "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13",
+		"f14", "f15", "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23", "f24", "f25", "f26",
+		"f27", "f28", "f29", "f30", "f31", "f32", "f34", "f36", "f38", "f40", "f42", "f44", "f46",
+		"f48", "f50", "f52", "f54", "f56", "f58", "f60", "f62", "gsr", "fprs", "asr0", "asr1", "asr2",
+		"asr3", "asr4", "asr5", "asr6", "asr7", "asr8", "asr9", "asr10", "asr11", "asr12", "asr13",
+		"asr14", "asr15", "asr16", "asr17", "asr18", "asr19", "asr20", "asr21", "asr22", "asr23",
+		"asr24", "asr25", "asr26", "asr27", "asr28", "asr29", "asr30", "asr31",
+	},
 }
 
 // It has f32 to f62 and gsr for V9 CPUs which execute 32 bit code.
 @(private = "file")
-global_registers_32 := [141]cstring {
-	0 = "psr", 1 = "y", 2 = "tbr", 3 = "wim", 4 = "asr", 5 = "fsr", 6 = "csr", 7 = "asi",
-	8 = "g0", 9 = "g1", 10 = "g2", 11 = "g3", 12 = "g4", 13 = "g5", 14 = "g6", 15 = "g7", 16 = "o0",
-	17 = "o1", 18 = "o2", 19 = "o3", 20 = "o4", 21 = "o5", 22 = "sp", 23 = "o7", 24 = "l0",
-	25 = "l1", 26 = "l2", 27 = "l3", 28 = "l4", 29 = "l5", 30 = "l6", 31 = "l7", 32 = "i0",
-	33 = "i1", 34 = "i2", 35 = "i3", 36 = "i4", 37 = "i5", 38 = "fp", 39 = "i7", 40 = "ccr",
-	41 = "tpc", 42 = "tnpc", 43 = "tstate", 44 = "tt", 45 = "tick", 46 = "tba", 47 = "pstate",
-	48 = "tl", 49 = "pil", 50 = "cwp", 51 = "cansave", 52 = "canrestore", 53 = "cleanwin",
-	54 = "otherwin", 55 = "wstate", 56 = "fq", 57 = "ver", 58 = "f0", 59 = "f1", 60 = "f2",
-	61 = "f3", 62 = "f4", 63 = "f5", 64 = "f6", 65 = "f7", 66 = "f8", 67 = "f9", 68 = "f10",
-	69 = "f11", 70 = "f12", 71 = "f13", 72 = "f14", 73 = "f15", 74 = "f16", 75 = "f17", 76 = "f18",
-	77 = "f19", 78 = "f20", 79 = "f21", 80 = "f22", 81 = "f23", 82 = "f24", 83 = "f25", 84 = "f26",
-	85 = "f27", 86 = "f28", 87 = "f29", 88 = "f30", 89 = "f31", 90 = "f32", 91 = "f34", 92 = "f36",
-	93 = "f38", 94 = "f40", 95 = "f42", 96 = "f44", 97 = "f46", 98 = "f48", 99 = "f50", 100 = "f52",
-	101 = "f54", 102 = "f56", 103 = "f58", 104 = "f60", 105 = "f62", 106 = "gsr", 107 = "fprs",
-	108 = "asr0", 109 = "asr1", 110 = "asr2", 111 = "asr3", 112 = "asr4", 113 = "asr5", 114 = "asr6",
-	115 = "asr7", 116 = "asr8", 117 = "asr9", 118 = "asr10", 119 = "asr11", 120 = "asr12",
-	121 = "asr13", 122 = "asr14", 123 = "asr15", 124 = "asr16", 125 = "asr17", 126 = "asr18",
-	127 = "asr19", 128 = "asr20", 129 = "asr21", 130 = "asr22", 131 = "asr23", 132 = "asr24",
-	133 = "asr25", 134 = "asr26", 135 = "asr27", 136 = "asr28", 137 = "asr29", 138 = "asr30",
-	139 = "asr31",
+global_registers_32 := Global_Registers(140) {
+	names = {
+		"psr", "y", "tbr", "wim", "asr", "fsr", "csr", "asi", "g0", "g1", "g2", "g3", "g4", "g5", "g6",
+		"g7", "o0", "o1", "o2", "o3", "o4", "o5", "sp", "o7", "l0", "l1", "l2", "l3", "l4", "l5", "l6",
+		"l7", "i0", "i1", "i2", "i3", "i4", "i5", "fp", "i7", "ccr", "tpc", "tnpc", "tstate", "tt",
+		"tick", "tba", "pstate", "tl", "pil", "cwp", "cansave", "canrestore", "cleanwin", "otherwin",
+		"wstate", "fq", "ver", "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10",
+		"f11", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23",
+		"f24", "f25", "f26", "f27", "f28", "f29", "f30", "f31", "f32", "f34", "f36", "f38", "f40",
+		"f42", "f44", "f46", "f48", "f50", "f52", "f54", "f56", "f58", "f60", "f62", "gsr", "fprs",
+		"asr0", "asr1", "asr2", "asr3", "asr4", "asr5", "asr6", "asr7", "asr8", "asr9", "asr10",
+		"asr11", "asr12", "asr13", "asr14", "asr15", "asr16", "asr17", "asr18", "asr19", "asr20",
+		"asr21", "asr22", "asr23", "asr24", "asr25", "asr26", "asr27", "asr28", "asr29", "asr30",
+		"asr31",
+	},
 }
 
 @(rodata, private = "file")
@@ -142,7 +135,7 @@ sparc_il_config :: proc "c" (analysis: ^Analysis) -> ^Analysis_IL_Config {
 	if config == nil {
 		return nil
 	}
-	config.reg_bindings = raw_data(global_registers_64[:]) if bits == 64 else raw_data(global_registers_32[:])
+	config.reg_bindings = raw_data(&global_registers_64.names) if bits == 64 else raw_data(&global_registers_32.names)
 	config.init_state = rz_analysis_il_init_state_new()
 	if config.init_state == nil {
 		rz_analysis_il_config_free(config)
