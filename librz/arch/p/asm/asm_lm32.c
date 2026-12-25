@@ -333,7 +333,6 @@ static int print_pseudo_instruction(RzAsmLm32Instruction *instr, RzStrBuf *sb_ou
 		break;
 	// break, scall
 	case lm32_op_raise:
-		eprintf("immediate: %#x\n", instr->immediate);
 		switch (instr->immediate) {
 		case 0x2: // break
 			rz_strbuf_set(sb_out, "break");
@@ -409,8 +408,12 @@ static int rz_asm_lm32_stringify(RzAsmLm32Instruction *instr, RzStrBuf *sb_out) 
 }
 
 static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
+	if (len < 4) {
+		rz_strbuf_set(&op->buf_asm, "invalid");
+		return -1;
+	}
 	RzAsmLm32Instruction instr = { 0 };
-	instr.value = buf[0] << 24 | buf[1] << 16 | buf[2] << 8 | buf[3];
+	instr.value = rz_read_be32(buf);
 	instr.addr = a->pc;
 	if (rz_asm_lm32_decode(&instr)) {
 		rz_strbuf_set(&op->buf_asm, "invalid");
@@ -420,7 +423,7 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 		rz_strbuf_set(&op->buf_asm, "invalid");
 		return -1;
 	}
-	return 4;
+	return op->size = 4;
 }
 
 RzAsmPlugin rz_asm_plugin_lm32 = {
