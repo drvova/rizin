@@ -45,3 +45,34 @@ d2 = 0x489d1884
 EOF
 RUN
 
+NAME=tricore rounded products of the lowest fraction
+FILE==
+CMDS=<<EOF
+e asm.arch=tricore
+e asm.bits=32
+e io.cache=1
+wx b36539c0934119a0
+aezi
+aezv d5 0x80008000
+aezv d6 0x80008000
+aezv d1 0x80000000
+aezv d4 0x80000000
+aezv PSW 0
+# mulr.h d12, d5, d6ll, #1 and mulr.q d10, d1u, d4u, #1
+aezs 2
+ar d12
+ar d10
+ar PSW
+EOF
+EXPECT=<<EOF
+d5 = 0x80008000
+d6 = 0x80008000
+d1 = 0x80000000
+d4 = 0x80000000
+PSW = 0x0
+d12 = 0x7fff7fff
+d10 = 0x7fff0000
+PSW = 0x18000000
+EOF
+RUN
+

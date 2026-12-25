@@ -1493,6 +1493,15 @@ static RzILOpBitVector *product(ut32 wide, bool sign, RzILOpBitVector *a, Part a
 	return SHIFTL0(x, U8(shift));
 }
 
+#define ROUND_HALF 0x8000 ///< Half of the least significant bit of a rounded result
+
+/**
+ * \brief Round the product of two half-words. A saturated one is not rounded, it would leave the range.
+ */
+static RzILOpBitVector *rounded_product(ut32 wide, RzILOpBitVector *x) {
+	return LET("rounded", x, ITE(EQ(VARLP("rounded"), UN(wide, ST32_MAX)), VARLP("rounded"), ADD(VARLP("rounded"), UN(wide, ROUND_HALF))));
+}
+
 static RzILOpBitVector *signed_sum(RzILOpBitVector *x, bool subtract, RzILOpBitVector *y) {
 	return subtract ? SUB(x, y) : ADD(x, y);
 }
@@ -1551,8 +1560,6 @@ static const FractionForm fraction_forms[] = {
 	{ 0x1d, PART_LOW, PART_LOW, 16, 0, false },
 };
 
-#define ROUND_HALF 0x8000 ///< Half of the least significant bit of a rounded result
-
 static ut32 second_opcode(const RzAsmTriCoreContext *ctx) {
 	return word_bits(ctx, 18, 6);
 }
@@ -1603,7 +1610,7 @@ static RzILOpEffect *multiply_fractions(const RzAsmTriCoreContext *ctx, bool acc
 		return SEQ2(SETL(lane_names[0], x), finish_lanes(ctx, &lanes, NULL));
 	}
 	return SEQ3(
-		SETL(lane_names[0], ADD(x, UN(lanes.wide, ROUND_HALF))),
+		SETL(lane_names[0], accumulator ? ADD(x, UN(lanes.wide, ROUND_HALF)) : rounded_product(lanes.wide, x)),
 		set_status(NULL, lanes.no_overflow ? NULL : lanes_overflow(&lanes), lanes_advanced_overflow(&lanes)),
 		write_operand(ctx, 0, LOGAND(join_lanes(&lanes), U32(0xffff0000))));
 }
@@ -1680,7 +1687,7 @@ static RzILOpEffect *multiply_half_words(const RzAsmTriCoreContext *ctx, bool ac
 			x = signed_sum(old, subtract[i], x);
 		}
 		if (lanes.round) {
-			x = ADD(x, UN(wide, ROUND_HALF));
+			x = accumulator ? ADD(x, UN(wide, ROUND_HALF)) : rounded_product(wide, x);
 		}
 		effect = then(effect, SETL(lane_names[i], x));
 	}
