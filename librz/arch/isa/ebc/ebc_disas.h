@@ -18,7 +18,9 @@
 #define EBC_GET_OPCODE(byte) (byte & EBC_OPCODE_MASK)
 
 #define EBC_INSTR_MAXLEN    32
-#define EBC_OPERANDS_MAXLEN 32
+#define EBC_OPERANDS_MAXLEN 128
+// Two 64 bit numbers with their signs, and the text around them
+#define EBC_INDEX_MAXLEN 64
 
 #define EBC_NTH_BIT(n)    (1ULL << n)
 #define EBC_N_BIT_MASK(n) (~(~0ULL << (n)))

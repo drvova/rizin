@@ -23,35 +23,40 @@ static void ebc_analysis_jmp8(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 	}
 }
 
-static void ebc_analysis_jmp(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
-	op->fail = addr + 6;
-	op->jump = (ut64) * (int32_t *)(buf + 2);
-	if (TEST_BIT(buf[1], 4)) {
-		op->jump += addr + 6;
-	}
-	if (buf[1] & 0x7) {
-		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
+/**
+ * \brief Get the target of a JMP or CALL which only depends on its immediate.
+ * \param buf The instruction, which was decoded successfully.
+ * \param size Its size in bytes.
+ * \return False if the target is in a register or in memory.
+ */
+static bool ebc_immediate_target(ut64 addr, const ut8 *buf, int size, RZ_OUT ut64 *target) {
+	if (TEST_BIT(buf[0], 6)) {
+		*target = rz_read_at_le64(buf, 2);
+	} else if (TEST_BIT(buf[0], 7) && !(buf[1] & EBC_OPERAND1_MASK) && !TEST_BIT(buf[1], 3)) {
+		*target = (st64)(st32)rz_read_at_le32(buf, 2);
 	} else {
-		if (TEST_BIT(buf[1], 7)) {
-			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		} else {
-			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		}
+		return false;
+	}
+	if (TEST_BIT(buf[1], 4)) {
+		*target += addr + size;
+	}
+	return true;
+}
+
+static void ebc_analysis_jmp(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
+	op->fail = addr + op->size;
+	if (!ebc_immediate_target(addr, buf, op->size, &op->jump)) {
+		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
+	} else if (TEST_BIT(buf[1], 7)) {
+		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+	} else {
+		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 	}
 }
 
 static void ebc_analysis_call(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
-	int32_t addr_call;
-
-	op->fail = addr + 6;
-	if ((buf[1] & 0x7) == 0 && TEST_BIT(buf[0], 6) == 0 && TEST_BIT(buf[0], 7)) {
-		addr_call = *(int32_t *)(buf + 2);
-
-		if (TEST_BIT(buf[1], 4)) {
-			op->jump = (addr + 6 + addr_call);
-		} else {
-			op->jump = addr_call;
-		}
+	op->fail = addr + op->size;
+	if (ebc_immediate_target(addr, buf, op->size, &op->jump)) {
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 	} else {
 		op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
@@ -61,7 +66,6 @@ static void ebc_analysis_call(RzAnalysisOp *op, ut64 addr, const ut8 *buf) {
 static int ebc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	int ret;
 	ebc_command_t cmd;
-	ut8 opcode = buf[0] & EBC_OPCODE_MASK;
 
 	if (!op) {
 		return 2;
@@ -69,13 +73,13 @@ static int ebc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 
 	op->addr = addr;
 
-	ret = op->size = ebc_decode_command(buf, len, &cmd);
+	ret = op->size = len > 0 ? ebc_decode_command(buf, len, &cmd) : -1;
 
 	if (ret < 0) {
 		return ret;
 	}
 
-	switch (opcode) {
+	switch (buf[0] & EBC_OPCODE_MASK) {
 	case EBC_JMP8:
 		ebc_analysis_jmp8(op, addr, buf);
 		break;
