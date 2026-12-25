@@ -672,6 +672,10 @@ const struct lh5801_insn_desc lh5801_insn_descs[] = {
  * returns -1 on invalid instructions, the length on valid instructions,
  * and 0 when decoding wasn't possible due to a too small length */
 int lh5801_decode(struct lh5801_insn *insn, const ut8 *buf, int len) {
+	if (len < 1) {
+		return 0;
+	}
+
 	int fd = (buf[0] == 0xfd);
 	int type = -1;
 	unsigned i;
@@ -726,6 +730,9 @@ int lh5801_decode(struct lh5801_insn *insn, const ut8 *buf, int len) {
 	}
 	if (type == -1)
 		return -1;
+	if (len < 1 + LH5801_IFMT_IMMS(desc.format)) {
+		return 0;
+	}
 
 	/* fill the insn structure. */
 	insn->iclass = desc.iclass;
@@ -857,6 +864,10 @@ void lh5801_print_insn(char *out, int size, const struct lh5801_insn *insn) {
 			snprintf(out, size, "%s %02x%02xh", mnem,
 				insn->imm[0], insn->imm[1]);
 		}
+		break;
+	case LH5801_IFMT_IMM2 | LH5801_IFMT_SREG:
+		snprintf(out, size, "%s %s, %02x%02xh", mnem,
+			print_reg(regbuf, insn), insn->imm[0], insn->imm[1]);
 		break;
 	case LH5801_IFMT_IMM3:
 		if (desc.format & LH5801_IFMT_FD_MOD) {

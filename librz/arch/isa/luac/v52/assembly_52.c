@@ -8,11 +8,11 @@
 static LuaInstruction encode_instruction(const ut8 opcode, const char *arg_start, const ut16 flag, const ut8 arg_num) {
 	rz_return_val_if_fail((arg_num > 0) && (arg_num <= LUA_MAX_ARGS0), LUA_INVALID_INSTRUCTION);
 	LuaInstruction instruction = 0;
-	int args[LUA_MAX_ARGS0];
+	int args[LUA_MAX_ARGS0] = { 0 };
 	int cur_cnt = 0;
 	int temp;
 
-	if (!load_args_asm(arg_start, args)) {
+	if (load_args_asm(arg_start, args, LUA_MAX_ARGS0) < arg_num) {
 		return LUA_INVALID_INSTRUCTION;
 	}
 

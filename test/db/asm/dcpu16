@@ -1,0 +1,16 @@
+ad "set a, 0x3" 018c
+ad "set b, 0x1234" 117c3412
+ad "add [x], y" b210
+ad "sub [0x1000], sp" e36d0010
+ad "ifb pop, push" 8f69
+ad "bor peek, pc" 9a71
+ad "jsr 0x1000" 107c0010
+a "set [0x2000 + i], [j]" 613d0020
+# The register can stand on both sides, the disassembler prints it on the left.
+ad "set [i + 0x2000], [j]" 613d0020
+ad "set [a + 0x1], [b + 0x2]" 014501000200
+# The overflow register has a single letter like the general ones.
+ad "set o, 0x1" d185
+# [sp] is another name of peek
+a "set [sp], 0x1" 9185
+d "invalid" 2000

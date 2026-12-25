@@ -53,6 +53,9 @@ static RZ_OWN RzPVector /*<RzAsmTokenPattern *>*/ *get_token_patterns(const RzAs
 }
 
 static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
+	if (len < 1) {
+		return op->size = 0;
+	}
 	const char *buf_asm = "invalid";
 	ut32 op_type;
 	switch (*buf) {
@@ -134,8 +137,11 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 	} else {
 		n = 1;
 	}
+	if (n < 0) {
+		return 0;
+	}
 	if (!strncmp(buf, "trap", 4)) {
-		write_err = _write_asm(op, 0xcc, n);
+		write_err = _write_asm(op, 0xff, n);
 	} else if (!strncmp(buf, "nop", 3)) {
 		write_err = _write_asm(op, 0x90, n);
 	} else if (!strncmp(buf, "inc", 3)) {

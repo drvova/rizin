@@ -61,18 +61,32 @@ pyc_opcodes *opcode_311(void) {
 	rm_op(.op_obj = ret->opcodes, .op_name = "SETUP_WITH", .op_code = 143);
 	rm_op(.op_obj = ret->opcodes, .op_name = "SETUP_ASYNC_WITH", .op_code = 154);
 
+	rm_op(.op_obj = ret->opcodes, .op_name = "GET_AWAITABLE", .op_code = 73);
+	rm_op(.op_obj = ret->opcodes, .op_name = "JUMP_IF_NOT_EXC_MATCH", .op_code = 121);
+	rm_op(.op_obj = ret->opcodes, .op_name = "COPY_DICT_WITHOUT_KEYS", .op_code = 34);
+	rm_op(.op_obj = ret->opcodes, .op_name = "LOAD_CLOSURE", .op_code = 135);
+	rm_op(.op_obj = ret->opcodes, .op_name = "LOAD_DEREF", .op_code = 136);
+	rm_op(.op_obj = ret->opcodes, .op_name = "STORE_DEREF", .op_code = 137);
+	rm_op(.op_obj = ret->opcodes, .op_name = "DELETE_DEREF", .op_code = 138);
+	rm_op(.op_obj = ret->opcodes, .op_name = "GEN_START", .op_code = 129);
+
 	// // New Opcodes
 	def_op(.op_obj = ret->opcodes, .op_name = "ASYNC_GEN_WRAP", .op_code = 87, .pop = 1, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "RETURN_GENERATOR", .op_code = 75, .pop = 0, .push = 0);
-	def_op(.op_obj = ret->opcodes, .op_name = "SEND", .op_code = 123, .pop = 1, .push = 1);
-	def_op(.op_obj = ret->opcodes, .op_name = "COPY_FREE_VARS", .op_code = 149, .pop = 0, .push = 0);
-	def_op(.op_obj = ret->opcodes, .op_name = "MAKE_CELL", .op_code = 135, .pop = 0, .push = 0);
+	jrel_op(.op_obj = ret->opcodes, .op_name = "SEND", .op_code = 123, .pop = 1, .push = 1, .conditional = true);
+	def_op(.op_obj = ret->opcodes, .op_name = "GET_AWAITABLE", .op_code = 131, .pop = 0, .push = 0);
+	free_op(.op_obj = ret->opcodes, .op_name = "LOAD_CLOSURE", .op_code = 136, .pop = 0, .push = 1);
+	free_op(.op_obj = ret->opcodes, .op_name = "LOAD_DEREF", .op_code = 137, .pop = 0, .push = 1);
+	store_op00(.op_obj = ret->opcodes, .op_name = "STORE_DEREF", .op_code = 138, .pop = 1, .push = 0, .func = FREE_OP);
+	free_op(.op_obj = ret->opcodes, .op_name = "DELETE_DEREF", .op_code = 139, .pop = 0, .push = 0);
+	nargs_op(.op_obj = ret->opcodes, .op_name = "COPY_FREE_VARS", .op_code = 149, .pop = 0, .push = 0);
+	free_op(.op_obj = ret->opcodes, .op_name = "MAKE_CELL", .op_code = 135, .pop = 0, .push = 0);
 
 	def_op(.op_obj = ret->opcodes, .op_name = "CHECK_EXC_MATCH", .op_code = 36, .pop = 1, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "CHECK_EG_MATCH", .op_code = 37, .pop = 9, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "PREP_RERAISE_STAR", .op_code = 88, .pop = 2, .push = 2);
 	def_op(.op_obj = ret->opcodes, .op_name = "PUSH_EXC_INFO", .op_code = 35, .pop = 1, .push = 2);
-	def_op(.op_obj = ret->opcodes, .op_name = "RESUME", .op_code = 151, .pop = 0, .push = 0);
+	nargs_op(.op_obj = ret->opcodes, .op_name = "RESUME", .op_code = 151, .pop = 0, .push = 0);
 
 	jrel_op(.op_obj = ret->opcodes, .op_name = "JUMP_BACKWARD_NO_INTERRUPT", .op_code = 134, .pop = 0, .push = 0, .conditional = false);
 
@@ -93,7 +107,7 @@ pyc_opcodes *opcode_311(void) {
 	def_op(.op_obj = ret->opcodes, .op_name = "BINARY_SUBSCR_TUPLE_INT", .op_code = 21, .pop = 2, .push = 1);
 
 	nargs_op(.op_obj = ret->opcodes, .op_name = "CALL", .op_code = 171, .pop = 9, .push = 1);
-	nargs_op(.op_obj = ret->opcodes, .op_name = "KW_NAMES", .op_code = 172, .pop = 0, .push = 0);
+	const_op00(.op_obj = ret->opcodes, .op_name = "KW_NAMES", .op_code = 172, .pop = 0, .push = 0);
 	nargs_op(.op_obj = ret->opcodes, .op_name = "PRECALL", .op_code = 166, .pop = 0, .push = 0);
 	nargs_op(.op_obj = ret->opcodes, .op_name = "PUSH_NULL", .op_code = 2, .pop = 0, .push = 1);
 
@@ -122,6 +136,8 @@ pyc_opcodes *opcode_311(void) {
 	jrel_op(.op_obj = ret->opcodes, .op_name = "JUMP_IF_FALSE_OR_POP", .op_code = 111, .conditional = true);
 
 	def_op(.op_obj = ret->opcodes, .op_name = "CACHE", .op_code = 0, .pop = 0, .push = 0);
+
+	set_arg_shift(ret, 116, 1); // LOAD_GLOBAL
 
 	return ret;
 }

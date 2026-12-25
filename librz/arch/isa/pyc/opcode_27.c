@@ -12,6 +12,7 @@ pyc_opcodes *opcode_27(void) {
 	ret->version_sig = (opcode_func)opcode_27;
 
 	// Below are opcode changes since Python 2.6
+	rm_op(.op_obj = ret->opcodes, .op_name = "LIST_APPEND", .op_code = 18);
 	rm_op(.op_obj = ret->opcodes, .op_name = "BUILD_MAP", .op_code = 104);
 	rm_op(.op_obj = ret->opcodes, .op_name = "LOAD_ATTR", .op_code = 105);
 	rm_op(.op_obj = ret->opcodes, .op_name = "COMPARE_OP", .op_code = 106);

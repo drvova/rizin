@@ -41,8 +41,7 @@ static char *regname(int reg) {
 }
 
 static int get_num(int num, int shift) {
-	char x = (char)((num >> shift) & 0xff);
-	return (int)(x << shift);
+	return (st8)((num >> shift) & 0xff) * (1 << shift);
 }
 
 static int get_operand(xap_state_t *s, xap_directive_t *d) {

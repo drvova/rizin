@@ -58,7 +58,7 @@ static inline ut32 align_upper(JavaVM *jvm) {
 }
 
 static bool decode_lookupswitch(JavaVM *jvm, Bytecode *bytecode) {
-	ut32 offset = jvm->current + align_upper(jvm);
+	ut32 offset = jvm->current + align_upper(jvm) + 1;
 
 	if (((ssize_t)jvm->size - (ssize_t)offset) < 8) {
 		return false;
@@ -101,8 +101,6 @@ static bool decode_tableswitch(JavaVM *jvm, Bytecode *bytecode) {
 	ut32 high = rz_read_at_be32(jvm->buffer, offset);
 	offset += sizeof(ut32);
 
-	ut32 length = high - low;
-
 	TableSwitch *ts = RZ_NEW(TableSwitch);
 	if (!ts) {
 		rz_warn_if_reached();
@@ -112,7 +110,6 @@ static bool decode_tableswitch(JavaVM *jvm, Bytecode *bytecode) {
 	ts->pc_default = pc_default;
 	ts->low = low;
 	ts->high = high;
-	ts->length = length;
 
 	bytecode->args[0] = pc_default;
 	bytecode->type[0] = BYTECODE_TYPE_ADDRESS;
@@ -227,13 +224,13 @@ static bool decode_instruction(JavaVM *jvm, Bytecode *bytecode) {
 		break;
 	case BYTECODE_10_BIPUSH:
 		strcpy(bytecode->name, "bipush");
-		load_ut8(bytecode, jvm, BYTECODE_TYPE_NUMBER, st32);
+		load_ut8(bytecode, jvm, BYTECODE_TYPE_NUMBER, st8);
 		bytecode->stack_output = 1;
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_PUSH;
 		break;
 	case BYTECODE_11_SIPUSH:
 		strcpy(bytecode->name, "sipush");
-		load_ut16(bytecode, jvm, BYTECODE_TYPE_NUMBER, st32);
+		load_ut16(bytecode, jvm, BYTECODE_TYPE_NUMBER, st16);
 		bytecode->stack_output = 1;
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_PUSH;
 		break;
@@ -976,7 +973,7 @@ static bool decode_instruction(JavaVM *jvm, Bytecode *bytecode) {
 		break;
 	case BYTECODE_84_IINC:
 		strcpy(bytecode->name, "iinc");
-		load_ut8x2(bytecode, jvm, BYTECODE_TYPE_NUMBER, BYTECODE_TYPE_NUMBER, ut32, ut32);
+		load_ut8x2(bytecode, jvm, BYTECODE_TYPE_NUMBER, BYTECODE_TYPE_NUMBER, ut32, st8);
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_ADD;
 		break;
 	case BYTECODE_85_I2L:
@@ -1316,14 +1313,14 @@ static bool decode_instruction(JavaVM *jvm, Bytecode *bytecode) {
 	case BYTECODE_B9_INVOKEINTERFACE:
 		strcpy(bytecode->name, "invokeinterface");
 		load_ut16_ut8(bytecode, jvm, BYTECODE_TYPE_CONST_POOL, BYTECODE_TYPE_NUMBER, ut32, ut32);
+		fail_if_no_enough_buffer_or_set(bytecode, jvm, 5); // ends with a byte that is always 0
 		bytecode->stack_input = 1;
-		bytecode->size = 5; // not an error
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_UCALL;
 		break;
 	case BYTECODE_BA_INVOKEDYNAMIC:
 		strcpy(bytecode->name, "invokedynamic");
 		load_ut16_ut8(bytecode, jvm, BYTECODE_TYPE_CONST_POOL, BYTECODE_TYPE_NUMBER, ut32, ut32);
-		bytecode->size = 5; // not an error
+		fail_if_no_enough_buffer_or_set(bytecode, jvm, 5); // ends with a byte that is always 0
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_UCALL;
 		break;
 	case BYTECODE_BB_NEW:
@@ -1551,4 +1548,49 @@ bool jvm_fetch(JavaVM *jvm, Bytecode *bytecode) {
 	rz_return_val_if_fail(jvm && bytecode, false);
 
 	return decode_instruction(jvm, bytecode);
+}
+
+/**
+ * \brief Describe the cases of the switch \p bytecode.
+ *
+ * \return false if \p bytecode is not a switch or has no cases.
+ */
+bool java_switch_init(JavaSwitch *sw, const Bytecode *bytecode) {
+	rz_return_val_if_fail(sw && bytecode, false);
+
+	sw->pc = bytecode->pc;
+	sw->start = bytecode->pc + bytecode->size;
+	sw->length = 0;
+	if (bytecode->opcode == BYTECODE_AA_TABLESWITCH) {
+		const TableSwitch *ts = (const TableSwitch *)bytecode->extra;
+		sw->case_size = 4;
+		sw->low = ts->low;
+		if (ts->low <= ts->high) {
+			sw->length = ((ut64)((st64)ts->high - ts->low) + 1) * sw->case_size;
+		}
+	} else if (bytecode->opcode == BYTECODE_AB_LOOKUPSWITCH) {
+		const LookupSwitch *ls = (const LookupSwitch *)bytecode->extra;
+		sw->case_size = 8;
+		if (ls->npairs > 0) {
+			sw->length = (ut64)ls->npairs * sw->case_size;
+		}
+	}
+	return sw->length > 0;
+}
+
+/**
+ * \brief Check if a case of the switch starts at \p addr.
+ */
+bool java_switch_has_case(const JavaSwitch *sw, ut64 addr) {
+	rz_return_val_if_fail(sw, false);
+	ut64 offset = addr - sw->start;
+	return offset < sw->length && !(offset % sw->case_size);
+}
+
+/**
+ * \brief Get the target of the case in \p buffer, which must have at least sw->case_size bytes.
+ */
+ut64 java_switch_target(const JavaSwitch *sw, const ut8 *buffer) {
+	rz_return_val_if_fail(sw && buffer, UT64_MAX);
+	return sw->pc + (st32)rz_read_be32(buffer + sw->case_size - 4);
 }

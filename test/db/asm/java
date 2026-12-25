@@ -146,10 +146,10 @@ ad "imul" 68
 ad "ineg" 74
 ad "instanceof constant_pool.511" c101ff
 a "instanceof 511" c101ff
-ad "invokedynamic constant_pool.511 10" ba01ff0a
-a "invokedynamic 511 10" ba01ff0a
-ad "invokeinterface constant_pool.511 10" b901ff0a
-a "invokeinterface 511 10" b901ff0a
+ad "invokedynamic constant_pool.511 10" ba01ff0a00
+a "invokedynamic 511 10" ba01ff0a00
+ad "invokeinterface constant_pool.511 10" b901ff0a00
+a "invokeinterface 511 10" b901ff0a00
 ad "invokespecial constant_pool.511" b701ff
 a "invokespecial 511" b701ff
 ad "invokestatic constant_pool.511" b801ff
@@ -239,3 +239,17 @@ ad "sipush 511" 1101ff
 ad "swap" 5f
 d "invalid" aa
 d "invalid" ab
+ad "bipush -1" 10ff
+ad "bipush -128" 1080
+ad "sipush -1" 11ffff
+ad "sipush -32768" 118000
+d "lookupswitch default: 0x10" ab0000000000001000000000
+d "lookupswitch default: 0x4" ab000000fffffffc00000000 0x00000008
+a "bipush 0b101" 1005
+a "bipush -0b11" 10fd
+a "iinc 0b10 0B11" 840203
+ad "iinc 2 -2" 8402fe
+ad "iinc 255 -128" 84ff80
+a "iinc 2 254" 8402fe
+a "invokeinterface 511 0" b901ff0000
+a "iinc 2 -0x2" 8402fe

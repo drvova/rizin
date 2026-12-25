@@ -728,3 +728,60 @@ b82a000000ebf9
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=rz-asm lm32 break has no debug output
+TOOL=rz-asm
+ARGS=-a lm32 -d ac000002
+EXPECT=<<EOF
+break
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm bf trap
+TOOL=rz-asm
+ARGS=-a bf trap
+EXPECT=<<EOF
+ff
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm dcpu16 malformed parameters
+FILE==
+CMDS=<<EOF
+!rz-asm -a dcpu16 "set 0xzz, 0x1"
+!rz-asm -a dcpu16 "set [a, 0x1"
+!rz-asm -a dcpu16 "set [0x10+], 0x1"
+!rz-asm -a dcpu16 "set 0x12345, 0x1"
+!rz-asm -a dcpu16 "set [pc], 0x1"
+!rz-asm -a dcpu16 "set a"
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: dcpu16: invalid literal
+ERROR: dcpu16: invalid literal
+ERROR: dcpu16: invalid literal
+ERROR: Cannot assemble 'set 0xzz, 0x1' at line 3
+ERROR: dcpu16: missing last square bracket
+ERROR: dcpu16: missing last square bracket
+ERROR: dcpu16: missing last square bracket
+ERROR: Cannot assemble 'set [a, 0x1' at line 3
+ERROR: dcpu16: invalid register or literal
+ERROR: dcpu16: invalid register or literal
+ERROR: dcpu16: invalid register or literal
+ERROR: Cannot assemble 'set [0x10+], 0x1' at line 3
+ERROR: dcpu16: invalid literal
+ERROR: dcpu16: invalid literal
+ERROR: dcpu16: invalid literal
+ERROR: Cannot assemble 'set 0x12345, 0x1' at line 3
+ERROR: dcpu16: cannot dereference a special register
+ERROR: dcpu16: cannot dereference a special register
+ERROR: dcpu16: cannot dereference a special register
+ERROR: Cannot assemble 'set [pc], 0x1' at line 3
+ERROR: dcpu16: missing comma
+ERROR: dcpu16: missing comma
+ERROR: dcpu16: missing comma
+ERROR: Cannot assemble 'set a' at line 3
+EOF
+RUN

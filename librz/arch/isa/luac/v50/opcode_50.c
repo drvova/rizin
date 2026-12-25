@@ -45,6 +45,7 @@ LuaOpNameList get_lua50_opnames(void) {
 	list[OP_TFORLOOP] = "tforloop";
 	list[OP_TFORPREP] = "tforprep";
 	list[OP_SETLIST] = "setlist";
+	list[OP_SETLISTO] = "setlisto";
 	list[OP_CLOSE] = "close";
 	list[OP_CLOSURE] = "closure";
 	return list;

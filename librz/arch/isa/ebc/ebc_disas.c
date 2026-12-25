@@ -94,32 +94,33 @@ typedef struct ebc_index {
 	enum { EBC_INDEX_PLUS = 0,
 		EBC_INDEX_MINUS } sign;
 	ut8 a_width;
-	ut32 c;
-	ut32 n;
+	ut64 c;
+	ut64 n;
 } ebc_index_t;
+
+// Split the low \p field_width bits into the constant units and the natural units below them.
+static void decode_index_units(ut64 val, ut8 natural_width, ut8 field_width, ebc_index_t *index) {
+	index->a_width = RZ_MIN(natural_width, field_width);
+	index->n = val & EBC_N_BIT_MASK(index->a_width);
+	index->c = (val >> index->a_width) & EBC_N_BIT_MASK(field_width - index->a_width);
+}
 
 static void decode_index16(ut16 val, ebc_index_t *index) {
 	index->type = EBC_INDEX16;
 	index->sign = val & 0x8000 ? EBC_INDEX_PLUS : EBC_INDEX_MINUS;
-	index->a_width = ((val >> 12) & EBC_N_BIT_MASK(2)) * 2;
-	index->n = val & EBC_N_BIT_MASK(index->a_width);
-	index->c = (val >> index->a_width) & EBC_N_BIT_MASK(12 - index->a_width);
+	decode_index_units(val, ((val >> 12) & EBC_N_BIT_MASK(3)) * 2, 12, index);
 }
 
 static void decode_index32(ut32 val, ebc_index_t *index) {
 	index->type = EBC_INDEX32;
 	index->sign = val & EBC_NTH_BIT(31) ? EBC_INDEX_PLUS : EBC_INDEX_MINUS;
-	index->a_width = ((val >> 28) & EBC_N_BIT_MASK(2)) * 4;
-	index->n = val & EBC_N_BIT_MASK(index->a_width);
-	index->c = (val >> index->a_width) & EBC_N_BIT_MASK(28 - index->a_width);
+	decode_index_units(val, ((val >> 28) & EBC_N_BIT_MASK(3)) * 4, 28, index);
 }
 
 static void decode_index64(ut64 val, ebc_index_t *index) {
 	index->type = EBC_INDEX64;
 	index->sign = val & EBC_NTH_BIT(63) ? EBC_INDEX_PLUS : EBC_INDEX_MINUS;
-	index->a_width = ((val >> 60) & EBC_N_BIT_MASK(2)) * 8;
-	index->n = val & EBC_N_BIT_MASK(index->a_width);
-	index->c = (val >> index->a_width) & EBC_N_BIT_MASK(60 - index->a_width);
+	decode_index_units(val, ((val >> 60) & EBC_N_BIT_MASK(3)) * 8, 60, index);
 }
 
 static int decode_break(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
@@ -138,7 +139,7 @@ static int decode_jmp(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	}
 
 	int ret;
-	int bits = 32;
+	const int bits = TEST_BIT(bytes[0], 6) ? 64 : 32;
 	char op1[32] = { 0 };
 	st32 immed32;
 	ebc_index_t idx32;
@@ -171,7 +172,7 @@ static int decode_jmp(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 				sign = idx32.sign ? '+' : '-';
 
 				CHK_SNPRINTF(cmd->operands, EBC_OPERANDS_MAXLEN,
-					"%s(%c%u, %c%u)",
+					"%s(%c%" PFMT64u ", %c%" PFMT64u ")",
 					op1, sign, idx32.n, sign, idx32.c);
 			} else {
 				immed32 = (st32)rz_read_at_le32(bytes, 2);
@@ -231,7 +232,7 @@ static int decode_call(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 				sign = idx32.sign ? '+' : '-';
 
 				CHK_SNPRINTF(cmd->operands, EBC_OPERANDS_MAXLEN,
-					"@r%d(%c%u, %c%u)",
+					"@r%d(%c%" PFMT64u ", %c%" PFMT64u ")",
 					op1, sign, idx32.n, sign, idx32.c);
 				ret = 6;
 			} else {
@@ -302,7 +303,7 @@ static int decode_cmp(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			decode_index16(rz_read_at_le16(bytes, 2), &idx);
 			sign = idx.sign ? '+' : '-';
 			CHK_SNPRINTF(cmd->operands, EBC_OPERANDS_MAXLEN,
-				"r%d, @r%d (%c%d, %c%d)",
+				"r%d, @r%d (%c%" PFMT64u ", %c%" PFMT64u ")",
 				op1, op2, sign, idx.n, sign, idx.c);
 		} else {
 			immed = rz_read_at_le16(bytes, 2);
@@ -374,7 +375,7 @@ static int decode_not(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	int ret = 2;
 	unsigned bits = TEST_BIT(bytes[0], 6) ? 64 : 32;
 	unsigned op1, op2;
-	char index[32] = { 0 };
+	char index[EBC_INDEX_MAXLEN] = { 0 };
 	ut16 immed;
 
 	snprintf(cmd->instr, EBC_INSTR_MAXLEN, "%s%u", instr_names[EBC_NOT],
@@ -385,16 +386,19 @@ static int decode_not(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 
 	if (TEST_BIT(bytes[0], 7)) {
 		// immediate/index present
+		if (sz < 4) {
+			return -1;
+		}
 		ret = 4;
 		if (TEST_BIT(bytes[1], 7)) {
 			ebc_index_t idx;
 			decode_index16(rz_read_at_le16(bytes, 2), &idx);
-			snprintf(index, 32, " (%c%d, %c%d)",
+			snprintf(index, sizeof(index), " (%c%" PFMT64u ", %c%" PFMT64u ")",
 				idx.sign ? '+' : '-', idx.n,
 				idx.sign ? '+' : '-', idx.c);
 		} else {
 			immed = rz_read_at_le16(bytes, 2);
-			snprintf(index, 32, "(%u)", immed);
+			snprintf(index, sizeof(index), "(%u)", immed);
 		}
 	}
 
@@ -420,7 +424,7 @@ static int decode_add(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	int ret = 2;
 	unsigned bits = TEST_BIT(bytes[0], 6) ? 64 : 32;
 	unsigned op1, op2;
-	char index[32] = { 0 };
+	char index[EBC_INDEX_MAXLEN] = { 0 };
 	ut16 immed;
 
 	snprintf(cmd->instr, EBC_INSTR_MAXLEN, "%s%u", instr_names[EBC_ADD],
@@ -439,7 +443,7 @@ static int decode_add(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			decode_index16(rz_read_at_le16(bytes, 2), &idx);
 			sign = idx.sign ? '+' : '-';
 			snprintf(index, sizeof(index),
-				" (%c%d, %c%d)", sign, idx.n, sign, idx.c);
+				" (%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 		} else {
 			immed = rz_read_at_le16(bytes, 2);
 			snprintf(index, sizeof(index), "(%u)", immed);
@@ -525,7 +529,7 @@ static int decode_mov_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	int ret = 2;
 	unsigned op1, op2;
 	char op1c[32], op2c[32];
-	char ind1[32] = { 0 }, ind2[32] = { 0 };
+	char ind1[EBC_INDEX_MAXLEN] = { 0 }, ind2[EBC_INDEX_MAXLEN] = { 0 };
 	ebc_index_t idx;
 	char sign;
 
@@ -546,7 +550,7 @@ static int decode_mov_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index16(rz_read_at_le16(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(ind1, 32, "(%c%u, %c%u)", sign,
+			snprintf(ind1, sizeof(ind1), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign,
 				idx.n, sign, idx.c);
 			ret += 2;
 		}
@@ -556,7 +560,7 @@ static int decode_mov_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index16(rz_read_at_le16(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(ind2, 32, "(%c%u, %c%u)", sign,
+			snprintf(ind2, sizeof(ind2), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign,
 				idx.n, sign, idx.c);
 			ret += 2;
 		}
@@ -571,7 +575,7 @@ static int decode_mov_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index32(rz_read_at_le32(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(ind1, 32, "(%c%u, %c%u)", sign,
+			snprintf(ind1, sizeof(ind1), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign,
 				idx.n, sign, idx.c);
 			ret += 4;
 		}
@@ -581,7 +585,7 @@ static int decode_mov_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index32(rz_read_at_le32(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(ind2, 32, "(%c%u, %c%u)", sign,
+			snprintf(ind2, sizeof(ind2), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign,
 				idx.n, sign, idx.c);
 			ret += 4;
 		}
@@ -593,7 +597,7 @@ static int decode_mov_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index64(rz_read_at_le64(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(ind1, 32, "(%c%u, %c%u)", sign,
+			snprintf(ind1, sizeof(ind1), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign,
 				idx.n, sign, idx.c);
 			ret += 8;
 		}
@@ -603,7 +607,7 @@ static int decode_mov_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index64(rz_read_at_le64(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(ind1, 32, "(%c%u, %c%u)", sign,
+			snprintf(ind2, sizeof(ind2), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign,
 				idx.n, sign, idx.c);
 			ret += 8;
 		}
@@ -632,7 +636,7 @@ static int decode_movsn_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	int ret = 2;
 	unsigned op1, op2;
 	char op1c[32], op2c[32], sign;
-	char ind1[32] = { 0 }, ind2[32] = { 0 };
+	char ind1[EBC_INDEX_MAXLEN] = { 0 }, ind2[EBC_INDEX_MAXLEN] = { 0 };
 
 	op1 = bytes[1] & 0x07;
 	op2 = (bytes[1] >> 4) & 0x07;
@@ -650,7 +654,7 @@ static int decode_movsn_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			ret += 2;
 			decode_index16(rz_read_at_le16(bytes, 2), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(ind1, 32, "(%c%u, %c%u)",
+			snprintf(ind1, sizeof(ind1), "(%c%" PFMT64u ", %c%" PFMT64u ")",
 				sign, idx.n, sign, idx.c);
 		}
 		if (TEST_BIT(bytes[0], 6)) {
@@ -660,12 +664,34 @@ static int decode_movsn_args(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			ebc_index_t idx;
 			decode_index16(rz_read_at_le16(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(ind2, 32, "(%c%u, %c%u)",
+			snprintf(ind2, sizeof(ind2), "(%c%" PFMT64u ", %c%" PFMT64u ")",
 				sign, idx.n, sign, idx.c);
 			ret += 2;
 		}
 		break;
 	case EBC_MOVSND:
+		if (TEST_BIT(bytes[0], 7)) {
+			if (sz < ret + 4) {
+				return -1;
+			}
+			ebc_index_t idx;
+			decode_index32(rz_read_at_le32(bytes, ret), &idx);
+			sign = idx.sign ? '+' : '-';
+			snprintf(ind1, sizeof(ind1), "(%c%" PFMT64u ", %c%" PFMT64u ")",
+				sign, idx.n, sign, idx.c);
+			ret += 4;
+		}
+		if (TEST_BIT(bytes[0], 6)) {
+			if (sz < ret + 4) {
+				return -1;
+			}
+			ebc_index_t idx;
+			decode_index32(rz_read_at_le32(bytes, ret), &idx);
+			sign = idx.sign ? '+' : '-';
+			snprintf(ind2, sizeof(ind2), "(%c%" PFMT64u ", %c%" PFMT64u ")",
+				sign, idx.n, sign, idx.c);
+			ret += 4;
+		}
 		break;
 	}
 	CHK_SNPRINTF(cmd->operands, EBC_OPERANDS_MAXLEN, "%s%s, %s%s",
@@ -734,7 +760,7 @@ static int decode_push_pop(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 
 			sign = idx.sign ? '+' : '-';
 
-			CHK_SNPRINTF(cmd->operands, EBC_OPERANDS_MAXLEN, "%s (%c%d, %c%d)",
+			CHK_SNPRINTF(cmd->operands, EBC_OPERANDS_MAXLEN, "%s (%c%" PFMT64u ", %c%" PFMT64u ")",
 				op1c, sign, idx.n, sign, idx.c);
 		} else {
 			ut16 immed = rz_read_at_le16(bytes, 2);
@@ -756,7 +782,7 @@ static int decode_cmpi(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	int ret = 2;
 	unsigned op1 = bytes[1] & 0x07;
 	char op1c[32];
-	char indx[32] = { 0 };
+	char indx[EBC_INDEX_MAXLEN] = { 0 };
 	char immed[32] = { 0 };
 	char *suff[] = { "eq", "lte", "gte", "ulte", "ugte" };
 
@@ -781,7 +807,7 @@ static int decode_cmpi(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 
 		sign = idx.sign ? '+' : '-';
 
-		snprintf(indx, sizeof(indx), " (%c%u, %c%u)", sign, idx.n, sign, idx.c);
+		snprintf(indx, sizeof(indx), " (%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 	}
 
 	if (TEST_BIT(bytes[0], 7)) {
@@ -812,8 +838,8 @@ static int decode_movn(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	unsigned op1 = bytes[1] & 0x07;
 	unsigned op2 = (bytes[1] >> 4) & 0x07;
 	char op1c[32], op2c[32];
-	char indx1[32] = { 0 };
-	char indx2[32] = { 0 };
+	char indx1[EBC_INDEX_MAXLEN] = { 0 };
+	char indx2[EBC_INDEX_MAXLEN] = { 0 };
 	char sign;
 	ebc_index_t idx;
 
@@ -830,7 +856,7 @@ static int decode_movn(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index16(rz_read_at_le16(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(indx1, 32, "(%c%u, %c%u)", sign, idx.n, sign, idx.c);
+			snprintf(indx1, sizeof(indx1), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 			ret += 2;
 		}
 		if (TEST_BIT(bytes[0], 6)) {
@@ -839,7 +865,7 @@ static int decode_movn(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index16(rz_read_at_le16(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(indx2, 32, "(%c%u, %c%u)", sign, idx.n, sign, idx.c);
+			snprintf(indx2, sizeof(indx2), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 			ret += 2;
 		}
 	} else {
@@ -849,7 +875,7 @@ static int decode_movn(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index32(rz_read_at_le32(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(indx1, 32, "(%c%u, %c%u)", sign, idx.n, sign, idx.c);
+			snprintf(indx1, sizeof(indx1), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 			ret += 4;
 		}
 		if (TEST_BIT(bytes[0], 6)) {
@@ -858,7 +884,7 @@ static int decode_movn(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 			}
 			decode_index32(rz_read_at_le32(bytes, ret), &idx);
 			sign = idx.sign ? '+' : '-';
-			snprintf(indx2, 32, "(%c%u, %c%u)", sign, idx.n, sign, idx.c);
+			snprintf(indx2, sizeof(indx2), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 			ret += 4;
 		}
 	}
@@ -873,7 +899,7 @@ static int decode_movi(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	}
 	int ret = 2;
 	char p1 = 0, p2 = 0;
-	char indx[32] = { 0 };
+	char indx[EBC_INDEX_MAXLEN] = { 0 };
 	char op1[32];
 	unsigned long immed = 0;
 
@@ -909,7 +935,7 @@ static int decode_movi(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 		decode_index16(rz_read_at_le16(bytes, 2), &idx);
 		sign = idx.sign ? '+' : '-';
 
-		snprintf(indx, 32, "(%c%u, %c%u)", sign, idx.n, sign, idx.c);
+		snprintf(indx, sizeof(indx), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 	}
 
 	switch (p2) {
@@ -953,8 +979,8 @@ static int decode_movin(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	}
 	int ret = 2;
 	char p1 = 0;
-	char indx1[32] = { 0 };
-	char indx2[32] = { 0 };
+	char indx1[EBC_INDEX_MAXLEN] = { 0 };
+	char indx2[EBC_INDEX_MAXLEN] = { 0 };
 	char op1[32];
 	char sign;
 	ebc_index_t idx = { 0 };
@@ -982,7 +1008,7 @@ static int decode_movin(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 
 		sign = idx.sign ? '+' : '-';
 
-		snprintf(indx1, 32, "(%c%u, %c%u)", sign,
+		snprintf(indx1, sizeof(indx1), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign,
 			idx.n, sign, idx.c);
 	}
 
@@ -1012,7 +1038,7 @@ static int decode_movin(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 
 	sign = idx.sign ? '+' : '-';
 
-	snprintf(indx2, 32, "(%c%u, %c%u)", sign, idx.n, sign, idx.c);
+	snprintf(indx2, sizeof(indx2), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 
 	snprintf(op1, 32, "%sr%u", TEST_BIT(bytes[1], 3) ? "@" : "", bytes[1] & 0x7);
 	CHK_SNPRINTF(cmd->operands, EBC_OPERANDS_MAXLEN, "%s%s, %s", op1, indx1, indx2);
@@ -1026,7 +1052,7 @@ static int decode_movrel(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 	int ret = 2;
 	char p1 = 0;
 	char op1[32];
-	char indx[32] = { 0 };
+	char indx[EBC_INDEX_MAXLEN] = { 0 };
 	unsigned long immed = 0;
 	unsigned formathex = 0;
 
@@ -1067,7 +1093,7 @@ static int decode_movrel(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 		decode_index16(rz_read_at_le16(bytes, 2), &idx);
 		sign = idx.sign ? '+' : '-';
 
-		snprintf(indx, 32, "(%c%u, %c%u)", sign, idx.n, sign, idx.c);
+		snprintf(indx, sizeof(indx), "(%c%" PFMT64u ", %c%" PFMT64u ")", sign, idx.n, sign, idx.c);
 	}
 
 	ut16 v16;
@@ -1078,7 +1104,7 @@ static int decode_movrel(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 		if (sz < ret + 2) {
 			return -1;
 		}
-		v16 = rz_read_at_le16(bytes, 2);
+		v16 = rz_read_at_le16(bytes, ret);
 		immed = v16;
 		ret += 2;
 		break;
@@ -1086,7 +1112,7 @@ static int decode_movrel(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 		if (sz < ret + 4) {
 			return -1;
 		}
-		v32 = rz_read_at_le32(bytes, 2);
+		v32 = rz_read_at_le32(bytes, ret);
 		immed = v32;
 		ret += 4;
 		break;
@@ -1094,7 +1120,7 @@ static int decode_movrel(const ut8 *bytes, size_t sz, ebc_command_t *cmd) {
 		if (sz < ret + 8) {
 			return -1;
 		}
-		v64 = rz_read_at_le64(bytes, 2);
+		v64 = rz_read_at_le64(bytes, ret);
 		immed = v64;
 		ret += 8;
 		break;

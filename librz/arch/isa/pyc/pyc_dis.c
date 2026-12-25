@@ -8,7 +8,7 @@ static const char *cmp_op[] = { "<", "<=", "==", "!=", ">", ">=", "in", "not in"
 
 #define MAX_CONSTANT_TEXT 0x4000 ///< references can nest a small constant deeply, this also limits the recursion
 
-static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_object *>*/ *names, RzList /*<pyc_object *>*/ *consts, RzList /*<pyc_object *>*/ *varnames, RzList /*<pyc_object *>*/ *freevars, RzList /*<pyc_object *>*/ *cellvars, RzList /*<pyc_arg_fmt *>*/ *opcode_arg_fmt);
+static const char *parse_arg(const pyc_opcode_object *op, ut32 oparg, const pyc_code_object *cobj, RzList /*<pyc_arg_fmt *>*/ *opcode_arg_fmt);
 
 int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, int len, RzList /*<pyc_code_object *>*/ *cobjs, ut64 pc, pyc_opcodes *ops) {
 	pyc_code_object *cobj = NULL, *t = NULL;
@@ -28,12 +28,6 @@ int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, int len, RzList /*<pyc_cod
 	if (cobj) {
 
 		/* TODO: adding line number and offset and exception table*/
-		RzList *varnames = cobj->varnames->data;
-		RzList *consts = cobj->consts->data;
-		RzList *names = cobj->names->data;
-		RzList *freevars = cobj->freevars->data;
-		RzList *cellvars = cobj->cellvars->data;
-
 		if (len < 1) {
 			return 0;
 		}
@@ -55,12 +49,15 @@ int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, int len, RzList /*<pyc_cod
 				oparg = code[i];
 				i += 1;
 			}
-			const char *arg = parse_arg(&ops->opcodes[op], oparg, names, consts, varnames, freevars, cellvars, ops->opcode_arg_fmt);
+			const char *arg = parse_arg(&ops->opcodes[op], oparg, cobj, ops->opcode_arg_fmt);
 			if (arg != NULL) {
-				rz_strbuf_setf(&opstruct->buf_asm, "%-22s%s", name, arg);
+				rz_strbuf_setf(&opstruct->buf_asm, "%-21s %s", name, arg);
 				free((char *)arg);
 			}
 		} else if (ops->bits == 8) {
+			if (len < 2) {
+				return 0;
+			}
 			i += 1;
 		}
 
@@ -71,7 +68,49 @@ int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, int len, RzList /*<pyc_cod
 
 static void append_constant(RzStrBuf *sb, const pyc_object *object);
 
-static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_object *>*/ *names, RzList /*<pyc_object *>*/ *consts, RzList /*<pyc_object *>*/ *varnames, RzList /*<pyc_object *>*/ *freevars, RzList /*<pyc_object *>*/ *cellvars, RzList /*<pyc_arg_fmt *>*/ *opcode_arg_fmt) {
+/**
+ * \brief Returns the text of the name at \p index, NULL if there is none
+ */
+static const char *get_name(const pyc_object *names, ut32 index) {
+	const pyc_object *name = rz_list_get_n(names->data, index);
+	return name ? name->data : NULL;
+}
+
+/**
+ * \brief Returns the name at \p index in the list of all variables of a function
+ *
+ * This is the index of local, cell and free variables since Python 3.11.
+ */
+static const char *get_localsplus_name(const pyc_code_object *cobj, ut32 index) {
+	const pyc_object *name = rz_list_get_n(cobj->localsplusnames->data, index);
+	switch (name ? name->type : TYPE_UNKNOWN) {
+	case TYPE_ASCII:
+	case TYPE_INTERNED:
+	case TYPE_STRING:
+	case TYPE_STRINGREF:
+	case TYPE_UNICODE:
+		return name->data;
+	default:
+		return NULL;
+	}
+}
+
+static const char *get_local_name(const pyc_code_object *cobj, ut32 index) {
+	return cobj->localsplusnames ? get_localsplus_name(cobj, index) : get_name(cobj->varnames, index);
+}
+
+/**
+ * \brief Returns the name of the cell or free variable at \p index, NULL if there is none
+ */
+static const char *get_cell_name(const pyc_code_object *cobj, ut32 index) {
+	if (cobj->localsplusnames) {
+		return get_localsplus_name(cobj, index);
+	}
+	const ut32 cells = rz_list_length(cobj->cellvars->data);
+	return index < cells ? get_name(cobj->cellvars, index) : get_name(cobj->freevars, index - cells);
+}
+
+static const char *parse_arg(const pyc_opcode_object *op, ut32 oparg, const pyc_code_object *cobj, RzList /*<pyc_arg_fmt *>*/ *opcode_arg_fmt) {
 	pyc_object *t = NULL;
 	const char *arg = NULL;
 	pyc_arg_fmt *fmt;
@@ -84,7 +123,7 @@ static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_ob
 		}
 
 	if (op->type & HASCONST) {
-		t = (pyc_object *)rz_list_get_n(consts, oparg);
+		t = (pyc_object *)rz_list_get_n(cobj->consts->data, oparg);
 		if (t == NULL) {
 			return NULL;
 		}
@@ -98,43 +137,25 @@ static const char *parse_arg(pyc_opcode_object *op, ut32 oparg, RzList /*<pyc_ob
 		}
 	}
 	if (op->type & HASNAME) {
-		t = (pyc_object *)rz_list_get_n(names, oparg);
-		if (t == NULL) {
-			return NULL;
-		}
-		arg = rz_str_dup(t->data);
+		arg = rz_str_dup(get_name(cobj->names, oparg >> op->arg_shift));
 	}
 	if ((op->type & HASJREL) || (op->type & HASJABS)) {
 		arg = rz_str_newf("%u", oparg);
 	}
 	if (op->type & HASLOCAL) {
-		t = (pyc_object *)rz_list_get_n(varnames, oparg);
-		if (!t)
-			return NULL;
-		arg = rz_str_dup(t->data);
+		arg = rz_str_dup(get_local_name(cobj, oparg));
+	}
+	if (op->type & HASLOCALPAIR) {
+		const char *first = get_local_name(cobj, oparg >> 4);
+		const char *second = get_local_name(cobj, oparg & 0xf);
+		arg = first && second ? rz_str_newf("%s, %s", first, second) : NULL;
 	}
 	if (op->type & HASCOMPARE) {
 		arg = oparg < RZ_ARRAY_SIZE(cmp_op) ? rz_str_dup(cmp_op[oparg]) : rz_str_newf("%u", oparg);
 	}
 	if (op->type & HASFREE) {
-		if (!cellvars || !freevars) {
-			arg = rz_str_newf("%u", oparg);
-			return arg;
-		}
-
-		if (oparg < rz_list_length(cellvars)) {
-			t = (pyc_object *)rz_list_get_n(cellvars, oparg);
-		} else if ((oparg - rz_list_length(cellvars)) < rz_list_length(freevars)) {
-			t = (pyc_object *)rz_list_get_n(freevars, oparg);
-		} else {
-			arg = rz_str_newf("%u", oparg);
-			return arg;
-		}
-		if (!t) {
-			return NULL;
-		}
-
-		arg = rz_str_dup(t->data);
+		const char *name = get_cell_name(cobj, oparg);
+		arg = name ? rz_str_dup(name) : rz_str_newf("%u", oparg);
 	}
 	if (op->type & HASNARGS) {
 		arg = rz_str_newf("%u", oparg);

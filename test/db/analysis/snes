@@ -11,17 +11,17 @@ EXPECT=<<EOF
 0x00008000 entry0                  88       0        12     4    3     4  1    0 false
 0x00008058 fcn.00008058            94       0         0     0    3     3  2    0 false
 0x000080b6 fcn.000080b6           327       0         4     3   17    23  8    0 false
-0x00008258 fcn.00008258           102       1         0     0    7    10  3    0 false
-0x000082f8 fcn.000082f8            60       1         0     0    6     6  4    0 false
+0x00008258 fcn.00008258           163       1         0     0    7    11  4    0 false
+0x000082f8 fcn.000082f8            48       1         0     0    3     3  2    0 false
 0x00008328 fcn.00008328            31       0         0     0    2     2  0    0 false
-0x00008347 sym.cop_vector_native   50       0         0     0    3     4  1    0 false
+0x00008347 sym.cop_vector_native   51       0         0     0    2     2  0    0 false
 0x00008399 fcn.00008399            16       1         0     0    1     0  1    0 false
-0x000083a9 fcn.000083a9            24       2         0     0    1     1  0    0 false
+0x000083a9 fcn.000083a9            46       2         0     0    1     0  1    0 false
 0x000083d7 fcn.000083d7            16       2         0     0    1     0  1    0 false
 0x000083e7 fcn.000083e7            35       2         1     0    2     1  1    0 false
 0x000083ea fcn.000083ea            25       1         0     0    1     0  1    0 false
 0x00008403 fcn.00008403             1       1         0     0    1     1  0    0 false
-0x00008404 fcn.00008404            41       0         0     0    3     2  3    0 false
+0x00008404 fcn.00008404            19       0         0     0    1     0  1    0 false
 0x00008417 fcn.00008417            67       2         1     0    8     9  5    0 false
 0x0000845a fcn.0000845a            48       1         0     0    3     3  2    0 false
 0x0000848a fcn.0000848a            42       1         1     1    1     0  1    0 false
@@ -34,11 +34,12 @@ EXPECT=<<EOF
 0x000086de fcn.000086de             6       1         0     0    1     0  1    0 false
 0x000086e4 fcn.000086e4             4       0         0     0    1     1  0    0 false
 0x000086e5 fcn.000086e5            33      14         1     0    6     7  3    0 false
-0x00008706 fcn.00008706            49       0         4     0    1     0  1    0 false
+0x00008706 fcn.00008706            49       0         5     0    1     0  1    0 false
 0x00008737 fcn.00008737            17       1         0     0    2     1  1    0 false
 0x00008748 fcn.00008748            14       1         0     0    1     0  1    0 false
 0x00008756 fcn.00008756           171       7         6     2    4     3  3    0 false
-0x00008801 fcn.00008801            34       1         0     0    1     0  1    0 false
+0x00008801 fcn.00008801            13       1         1     1    1     0  1    0 false
+0x0000880e fcn.0000880e            21       1         0     0    1     0  1    0 false
 0x00008823 fcn.00008823            72       0         3     2    3     4  1    0 false
 0x0000886b fcn.0000886b             3       0         5     0    1     0  1    0 false
 0x0000886e fcn.0000886e             8       1         0     0    1     0  1    0 false
@@ -51,8 +52,7 @@ EXPECT=<<EOF
 0x00008904 fcn.00008904             8       1         0     0    1     0  1    0 false
 0x0000890c fcn.0000890c            13       1         0     0    1     0  1    0 false
 0x00008919 fcn.00008919            61       0         2     1    3     4  1    0 false
-0x00008956 fcn.00008956             3       0         1     0    1     0  1    0 false
-0x00008959 fcn.00008959             8       1         0     0    1     0  1    0 false
+0x00008956 fcn.00008956             3       0         0     0    1     0  1    0 false
 0x0000b602 fcn.0000b602            12       4         1     0    4     4  2    0 false
 0x0000b60e fcn.0000b60e            26       0         1     0    1     0  1    0 false
 0x0000b628 fcn.0000b628            24       1         0     0    1     0  1    0 false
@@ -67,8 +67,9 @@ EXPECT=<<EOF
 0x0000b7af fcn.0000b7af             4       1         0     0    1     0  1    0 false
 0x0000b7b3 fcn.0000b7b3            88       3         4     2    3     2  1    0 false
 0x0000b80b fcn.0000b80b            24       1         0     0    1     0  1    0 false
-0x0000b823 fcn.0000b823           126       1         1     0    5     6  1    0 false
-0x0000ff30 fcn.0000ff30           208       2         0     0    2     2  2    0 false
+0x0000b823 fcn.0000b823           205       1         2     0   11    15  4    0 false
+0x0000ff30 fcn.0000ff30            76       2         0     0    1     1  0    0 false
+0x0000ff7c fcn.0000ff7c           132       1         0     0    2     2  2    0 false
 EOF
 RUN
 
@@ -106,5 +107,23 @@ EXPECT=<<EOF
 0x008082ba fcn.008082ba   48       1         0     0    2     2  2    0 false
 0x008082ea fcn.008082ea   28      14         2     0    5     6  3    0 false
 0x00808306 fcn.00808306   45       1         0     0    5     6  3    0 false
+EOF
+RUN
+
+NAME=snes instruction types and sizes
+FILE==
+CMDS=<<EOF
+e asm.arch=snes
+wx 540102ea2102
+ao 1~^size
+ao 1 @ 4~^type
+pi 3
+EOF
+EXPECT=<<EOF
+size: 3
+type: and
+mvn 0x01,0x02
+nop
+and (0x02,x)
 EOF
 RUN

@@ -19,7 +19,6 @@ int lua50_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 		op->cycles = 1;
 		op->size = 4;
 		op->eob = true;
-		ctx->prev_inst = instruction;
 		return op->size;
 	}
 	const int a = GETARG_A0(instruction);
@@ -145,7 +144,7 @@ int lua50_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 	case OP_CLOSE: /*     A	close all variables in the stack up to (>=) R(A)      */
 		break;
 	case OP_SELF: /*      A B C   R(A+1) := R(B); R(A) := R(B)[RK(C)]             */
-		op->val = get_const_address(analysis, addr, c);
+		op->val = c >= 0xFA ? get_const_address(analysis, addr, c - 0xFA) : UT64_MAX;
 		RKC_REG_OR_IMM(c, 1);
 		const int ck = c - 0xFA;
 		rz_strf(comment, "r%d=r%d (self), r%d=r%d[%s] self.%s()",

@@ -1,0 +1,23 @@
+NAME=i8080 moves and invalid opcodes are neither traps, jumps nor calls
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=i8080
+e asm.bits=8
+wx 7f4076
+wx 10dd @ 0x10
+ao @ 0x0~type:
+ao @ 0x1~type:
+ao @ 0x2~type:
+ao @ 0x10~size:,type:
+ao @ 0x11~size:,type:
+EOF
+EXPECT=<<EOF
+type: unk
+type: unk
+type: trap
+size: 1
+type: unk
+size: 1
+type: unk
+EOF
+RUN

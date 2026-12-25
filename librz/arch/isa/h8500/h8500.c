@@ -66,8 +66,8 @@ static const H8500OpcodeDescribe h8500_opcodes[] = {
 	{ ADD_Q, "add:q.<Sz>", "<EA>" SEP "Rn", 1, { HR(0x04), END }, { EA, AddrREG } },
 	{ ADD_Q, "add:q.<Sz>", "#1" SEP "<EA>", 1, { B(0x08), END }, { ARG_PACK_DATA(1) | AddrIMM, EA }, EA_BanIMM },
 	{ ADD_Q, "add:q.<Sz>", "#2" SEP "<EA>", 1, { B(0x09), END }, { ARG_PACK_DATA(2) | AddrIMM, EA }, EA_BanIMM },
-	{ ADD_Q, "add:q.<Sz>", "#-1" SEP "<EA>", 1, { B(0x0C), END }, { ARG_PACK_DATA(1) | AddrIMM, EA }, EA_BanIMM },
-	{ ADD_Q, "add:q.<Sz>", "#-2" SEP "<EA>", 1, { B(0x0D), END }, { ARG_PACK_DATA(2) | AddrIMM, EA }, EA_BanIMM },
+	{ ADD_Q, "add:q.<Sz>", "#-1" SEP "<EA>", 1, { B(0x0C), END }, { ARG_PACK_DATA(0xff) | AddrIMM, EA }, EA_BanIMM },
+	{ ADD_Q, "add:q.<Sz>", "#-2" SEP "<EA>", 1, { B(0x0D), END }, { ARG_PACK_DATA(0xfe) | AddrIMM, EA }, EA_BanIMM },
 	{ ADDS, "adds.<Sz>", "<EA>" SEP "Rn", 1, { HR(0x05), END }, { EA, AddrREG } },
 	{ ADDX, "addx.<Sz>", "<EA>" SEP "Rn", 1, { HR(0x14), END }, { EA, AddrREG } },
 	{ AND, "and.<Sz>", "<EA>" SEP "Rn", 1, { HR(0x0A), END }, { EA, AddrREG } },
@@ -523,7 +523,7 @@ static bool operand_parse(const ut8 *buf, size_t pat_index, int len,
 	}
 	if (pat & Disp8) {
 		if (mode == AddrRIDisp) {
-			op->ri_disp.disp = (st16)b;
+			op->ri_disp.disp = (st8)b;
 			op->flags = AddrRIDisp;
 		} else {
 			op->disp = (st8)b;
@@ -547,7 +547,7 @@ bool h8500_instruction_get_opstr(H8500Instruction *ins, H8500InstructionOpstr *o
 	rz_return_val_if_fail(ins && opstr, false);
 	memset(opstr, 0, sizeof(H8500InstructionOpstr));
 	const H8500OpcodeDescribe *opcode_describe = ins->opcode_describe;
-	char ea_str_buf[16] = { 0 };
+	char ea_str_buf[32] = { 0 };
 	rz_str_ncpy(opstr->mnemonic, opcode_describe->mnemonic, RZ_ARRAY_SIZE(opstr->mnemonic));
 	if (ins->opcode_describe->id == Bcc) {
 		str_replace_once_no_heap(opstr->mnemonic, "<cc>",
@@ -614,7 +614,7 @@ static bool h8500_opcode_parse(const ut8 *buf, size_t offset, int len, H8500Inst
 							op->flags = ARG_FLAGS(arg);
 							switch (ARG_MODE(arg)) {
 							case AddrIMM:
-								op->imm = ARG_DATA(arg);
+								op->imm = (st32)(st8)ARG_DATA(arg);
 								break;
 							case AddrRIPostInc:
 							case AddrRIPreDec:

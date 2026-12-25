@@ -811,10 +811,13 @@ static bool test_dalvik_short_buffer_bounds(void) {
 
 	const ut8 valid_sparse[4] = { 0x00, 0x02, 0x02, 0x00 };
 	mu_assert_eq(rz_asm_disassemble(a, &aop, valid_sparse, sizeof(valid_sparse)), 4, "valid sparse-switch-payload");
+	mu_assert_streq(rz_asm_op_get_asm(&aop), "sparse-switch-payload 2", "text of the payload");
+	mu_assert_eq(aop.payload, 16, "two keys and targets");
+	mu_assert_eq(rz_asm_op_get_size(&aop), 4, "size without the payload");
 	rz_asm_op_fini(&aop);
 	rz_asm_free(a);
 
-	// 5-byte exact heap buffer on analysis_dalvik const ops (previously read data[2..5] when len > 4).
+	// 5-byte exact heap buffer on analysis_dalvik const ops: the value is only read from the instruction itself.
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	mu_assert_notnull(analysis, "analysis");
 	SWITCH_TO_ARCH_BITS("dalvik", 32);
@@ -822,6 +825,7 @@ static bool test_dalvik_short_buffer_bounds(void) {
 		{ 0x12, 0x10, 0x00, 0x00, 0x00 }, // const/4 (sz=2)
 		{ 0x15, 0x00, 0x20, 0x41, 0x00 }, // const/high16 (sz=4)
 	};
+	const ut64 five_byte_values[] = { 1, 0x41200000 };
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(five_byte_ops); i++) {
 		ut8 *buf = malloc(5);
 		mu_assert_notnull(buf, "alloc 5-byte dalvik op");
@@ -829,11 +833,38 @@ static bool test_dalvik_short_buffer_bounds(void) {
 		RzAnalysisOp op = { 0 };
 		int sz = rz_analysis_op(analysis, &op, 0, buf, 5, RZ_ANALYSIS_OP_MASK_BASIC);
 		mu_assert_true(sz > 0, "5-byte dalvik op decoded");
-		mu_assert_eq(op.val, 0x22, "short len < 6 must not read 4 bytes at data+2");
+		mu_assert_eq(op.val, five_byte_values[i], "constant of the instruction");
 		rz_analysis_op_fini(&op);
 		free(buf);
 	}
 	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static char *dalvik_long_name(RzBin *bin, int type, int idx) {
+	return rz_str_newf("L%01500d;", idx);
+}
+
+static bool test_dalvik_long_names(void) {
+	RzAsm *a = rz_asm_new();
+	mu_assert_notnull(a, "asm");
+	mu_assert_true(rz_asm_use(a, "dalvik"), "dalvik asm");
+	RzBin *bin = rz_bin_new();
+	RzBinBind *bind = (RzBinBind *)rz_asm_get_bin_bind(a);
+	bind->bin = bin;
+	bind->get_name = dalvik_long_name;
+	const ut8 new_instance[] = { 0x22, 0x01, 0x07, 0x00 };
+	RzAsmOp aop = { 0 };
+	mu_assert_eq(rz_asm_disassemble(a, &aop, new_instance, sizeof(new_instance)), 4, "new-instance");
+	char *expect = rz_str_newf("new-instance v1, L%01500d;", 7);
+	mu_assert_streq(rz_asm_op_get_asm(&aop), expect, "the whole name");
+	free(expect);
+	rz_asm_op_fini(&aop);
+	mu_assert_eq(rz_asm_assemble(a, &aop, "const-wide"), 10, "assemble const-wide");
+	mu_assert_eq(rz_strbuf_length(&aop.buf), 10, "all bytes of const-wide");
+	rz_asm_op_fini(&aop);
+	rz_asm_free(a);
+	rz_bin_free(bin);
 	mu_end;
 }
 
@@ -1158,6 +1189,7 @@ int all_tests() {
 	mu_run_test(test_dalvik_switch_payload_bounds);
 	mu_run_test(test_dalvik_switch_blocks);
 	mu_run_test(test_dalvik_short_buffer_bounds);
+	mu_run_test(test_dalvik_long_names);
 	mu_run_test(test_8051_short_buffer_bounds);
 	mu_run_test(test_rz_analysis_op_val);
 	mu_run_test(test_alpha_branch_values);

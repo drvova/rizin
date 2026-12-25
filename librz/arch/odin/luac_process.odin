@@ -12,14 +12,7 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	// In isa/luac/lua_arch.c.
-	get_metamethod_name :: proc(minor: u8, index: u32) -> cstring ---
-}
-
 // The virtual addresses of the metamethods, which have 4 bytes each.
-@(private = "file")
 LUAC_METAMETHODS :: 0x15000
 @(private = "file")
 LUAC_METAMETHOD_COUNT :: 25
@@ -197,7 +190,7 @@ rz_core_bin_apply_luac_debug :: proc "c" (core: ^Core, file: ^binary.Bin_File) -
 	types.rz_type_db_format_set(analysis.typedb, "LuaLocalVar", "ziIIq name len start end off")
 
 	for index in u32(0) ..< LUAC_METAMETHOD_COUNT {
-		name := get_metamethod_name(info.header.minor, index)
+		name := luac_metamethod_name(info.header.minor, index)
 		if !util.precondition(name != nil) {
 			return false
 		}

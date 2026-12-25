@@ -1,0 +1,67 @@
+NAME=ebc targets of branches
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=ebc
+e asm.bits=64
+wx 03071122334455667788 @ 0x10
+ao~type,jump,fail @ 0x10
+echo ---
+wx 831010000000 @ 0x10
+ao~type,jump,fail @ 0x10
+echo ---
+wx 831810000000 @ 0x10
+ao~type,jump,fail @ 0x10
+echo ---
+wx 01071122334455667788 @ 0x10
+ao~type,jump,fail @ 0x10
+echo ---
+wx 811010000000 @ 0x10
+ao~type,jump,fail @ 0x10
+echo ---
+wx 41008877665544332211 @ 0x10
+ao~type,jump,fail @ 0x10
+EOF
+EXPECT=<<EOF
+type: ucall
+fail: 0x00000012
+---
+type: call
+jump: 0x00000026
+fail: 0x00000016
+---
+type: ucall
+fail: 0x00000016
+---
+type: ujmp
+fail: 0x00000012
+---
+type: jmp
+jump: 0x00000026
+fail: 0x00000016
+---
+type: jmp
+jump: 0x1122334455667788
+fail: 0x0000001a
+EOF
+RUN
+
+NAME=ebc conditional jump to a register
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=ebc
+e asm.bits=64
+wx 018104000400
+ao~type,jump,fail
+af
+afi~size
+wx 010104000400
+ao~type,jump,fail
+EOF
+EXPECT=<<EOF
+type: ucjmp
+fail: 0x00000002
+size: 4
+type: ujmp
+fail: 0x00000002
+EOF
+RUN

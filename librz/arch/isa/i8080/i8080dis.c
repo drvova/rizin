@@ -124,6 +124,13 @@ static void arg(RzStrBuf *out, int const cmd, struct arg_t const *arg, int val) 
 	}
 }
 
+/**
+ * \brief Disassemble one instruction.
+ * \param code The bytes of the instruction
+ * \param code_sz Number of bytes in \p code
+ * \param out Set to the text, which is "invalid" for an unknown or incomplete instruction
+ * \return The size of the instruction, 0 if it is invalid, or -1 without any bytes
+ */
 int i8080_disasm(const ut8 *code, size_t code_sz, RZ_NONNULL RzStrBuf *out) {
 	rz_return_val_if_fail(code && out, -1);
 	if (code_sz < 1) {
@@ -145,6 +152,9 @@ int i8080_disasm(const ut8 *code, size_t code_sz, RZ_NONNULL RzStrBuf *out) {
 				(op->arg2.mask << op->arg2.shift));
 		int const branch = (grp == 0xc0 || grp == 0xc2 || grp == 0xc4);
 		if (grp == op->cmd) {
+			if (op->size > code_sz) {
+				break;
+			}
 			rz_strbuf_set(out, op->name);
 			if (!branch) {
 				rz_strbuf_append(out, " ");
@@ -157,5 +167,5 @@ int i8080_disasm(const ut8 *code, size_t code_sz, RZ_NONNULL RzStrBuf *out) {
 		}
 	}
 	rz_strbuf_set(out, "invalid");
-	return 1;
+	return 0;
 }

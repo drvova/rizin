@@ -14,23 +14,32 @@
 
 static inline ut8 word_sizedness(const Msp430Instruction *op);
 
-static inline RZ_OWN RzILOpBitVector *calculate_mem_address(Msp430AddressingMode mode, ut32 operand, ut64 current_addr) {
+/**
+ * \param word_offset offset of the extension word of the operand, to whose address the symbolic mode is relative
+ */
+static inline RZ_OWN RzILOpBitVector *calculate_mem_address(Msp430AddressingMode mode, ut32 operand, ut64 current_addr, ut8 word_offset) {
 	switch (mode) {
 	case MSP430_INDX: return ADD(U16(operand >> 8), MSP430_GETR(operand & 0x000000FF));
-	case MSP430_SYM: return ADD(U16(operand), U16(current_addr));
+	case MSP430_SYM: return U16(operand + current_addr + word_offset);
 	case MSP430_ABS: return U16(operand);
 	case MSP430_IND_REG:
-	case MSP430_IND_AUTOINC:
+		if (operand == MSP430_PC) {
+			return U16(current_addr + 2);
+		}
 		return MSP430_GETR(operand);
+	case MSP430_IND_AUTOINC:
+		// set by rz_msp430_lift_instr(), which has incremented the register already
+		return VARL("autoinc_address");
 
 	default: return NULL;
 	}
 }
 
-static inline RZ_OWN RzILOpBitVector *decode_operand(const Msp430Instruction *op, Msp430AddressingMode mode, ut32 operand, ut64 current_addr) {
+static inline RZ_OWN RzILOpBitVector *decode_operand(const Msp430Instruction *op, Msp430AddressingMode mode, ut32 operand, ut64 current_addr, ut8 word_offset) {
 	switch (mode) {
 	case MSP430_REG: {
-		RzILOpBitVector *reg = MSP430_GETR(operand);
+		// PC is not a variable, and is incremented before the operand is read
+		RzILOpBitVector *reg = operand == MSP430_PC ? U16(current_addr + 2) : MSP430_GETR(operand);
 		if (word_sizedness(op) & WORD_SIZED_READ) {
 			return reg;
 		}
@@ -45,7 +54,7 @@ static inline RZ_OWN RzILOpBitVector *decode_operand(const Msp430Instruction *op
 	}
 
 	default: {
-		RzILOpBitVector *address = calculate_mem_address(mode, operand, current_addr);
+		RzILOpBitVector *address = calculate_mem_address(mode, operand, current_addr, word_offset);
 		if (address != NULL) {
 			if (word_sizedness(op) & WORD_SIZED_READ) {
 				return LOADW(16, address);
@@ -60,11 +69,11 @@ static inline RZ_OWN RzILOpBitVector *decode_operand(const Msp430Instruction *op
 }
 
 static inline RZ_OWN RzILOpBitVector *get_source(const Msp430Instruction *op, ut64 current_addr) {
-	return decode_operand(op, op->src_mode, op->src, current_addr);
+	return decode_operand(op, op->src_mode, op->src, current_addr, op->src_word_offset);
 }
 
 static inline RZ_OWN RzILOpBitVector *get_destination(const Msp430Instruction *op, ut64 current_addr) {
-	return decode_operand(op, op->dst_mode, op->dst, current_addr);
+	return decode_operand(op, op->dst_mode, op->dst, current_addr, op->dst_word_offset);
 }
 
 typedef struct {
@@ -76,19 +85,23 @@ typedef struct {
 // returns the destination as a "destructured" pair of bytes
 static inline RZ_OWN BVPair get_destination_destructured(const Msp430Instruction *op, ut64 current_addr) {
 	switch (op->dst_mode) {
+	case MSP430_IMM: {
+		BVPair res = { .first = U8(op->dst), .second = U8(op->dst >> 8) };
+		return res;
+	}
 	case MSP430_REG: {
-		RzILOpBitVector *reg = MSP430_GETR(op->dst);
+		RzILOpBitVector *reg = get_destination(op, current_addr);
 		BVPair res;
 		res.first = CAST(8, IL_FALSE, reg);
 		res.second = CAST(8, IL_FALSE, SHIFTR0(DUP(reg), U8(8)));
 		return res;
 	}
 	default: {
-		RzILOpBitVector *address = calculate_mem_address(op->dst_mode, op->dst, current_addr);
+		RzILOpBitVector *address = calculate_mem_address(op->dst_mode, op->dst, current_addr, op->dst_word_offset);
 		if (address != NULL) {
 			BVPair res;
 			res.first = LOAD(address);
-			res.second = LOAD(ADD(address, U16(1)));
+			res.second = LOAD(ADD(DUP(address), U16(1)));
 			return res;
 		}
 
@@ -99,20 +112,26 @@ static inline RZ_OWN BVPair get_destination_destructured(const Msp430Instruction
 	}
 }
 
-static inline RZ_OWN RzILOpEffect *set_destination(const Msp430Instruction *op, RzILOpBitVector *new_value, ut64 current_addr) {
+// This has to be the last effect of an instruction, because it jumps if the destination is PC.
+static inline RZ_OWN RzILOpEffect *set_destination(const Msp430Instruction *op, RZ_OWN RzILOpBitVector *new_value, ut64 current_addr) {
 	switch (op->dst_mode) {
+	case MSP430_IMM:
+		// a constant of a one-operand instruction, whose result is lost
+		rz_il_op_pure_free(new_value);
+		return NOP();
 	case MSP430_REG: {
+		if (op->dst == MSP430_PC) {
+			return JMP(word_sizedness(op) & WORD_SIZED_WRITE ? new_value : UNSIGNED(16, new_value));
+		}
 		if (word_sizedness(op) & WORD_SIZED_WRITE) {
 			return MSP430_SETR(op->dst, new_value);
 		}
-		// the general idea is: First we zero the lower byte through ANDing with 0xFF00
-		//                      Then we assign the lower byte to the (byte-length) result through ORing with 0x00<result>
-		// the overall effect is that only the lower byte is assigned, which is what byte-sized operations do
+		// byte-sized operations clear the upper byte of a register
 		return MSP430_SETR(op->dst, UNSIGNED(16, new_value));
 	}
 
 	default: {
-		RzILOpBitVector *address = calculate_mem_address(op->dst_mode, op->dst, current_addr);
+		RzILOpBitVector *address = calculate_mem_address(op->dst_mode, op->dst, current_addr, op->dst_word_offset);
 		if (address != NULL) {
 			if (word_sizedness(op) & WORD_SIZED_WRITE) {
 				return STOREW(address, new_value);
@@ -121,6 +140,7 @@ static inline RZ_OWN RzILOpEffect *set_destination(const Msp430Instruction *op, 
 		}
 
 		rz_warn_if_reached();
+		rz_il_op_pure_free(new_value);
 		return NOP();
 	}
 	}

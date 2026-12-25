@@ -39,9 +39,9 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	r15	.4	15	0\n"
 		"gpr	PC	.64	32	0\n"
 		/* stack */
-		"gpr	PC1	.64	34	0\n"
-		"gpr	PC2	.64	34	0\n"
-		"gpr	PC3	.64	34	0\n";
+		"gpr	PC1	.64	40	0\n"
+		"gpr	PC2	.64	48	0\n"
+		"gpr	PC3	.64	56	0\n";
 	return rz_str_dup(p);
 }
 

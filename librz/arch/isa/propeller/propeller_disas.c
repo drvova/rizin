@@ -60,8 +60,11 @@ static const char *instrs[] = {
 	[PROP_SUMNC] = "sumnc",
 	[PROP_SUMNZ] = "sumnz",
 	[PROP_SUMZ] = "sumz",
+	[PROP_TJNZ] = "tjnz",
 	[PROP_TJZ] = "tjz",
 	[PROP_WAITCNT] = "waitcnt",
+	[PROP_WAITPEQ] = "waitpeq",
+	[PROP_WAITPNE] = "waitpne",
 	[PROP_WAITVID] = "waitvid",
 	[PROP_XOR] = "xor",
 };
@@ -93,7 +96,7 @@ static const char *conditions[] = {
 	[PROP_IF_NC_AND_Z] = "if_nc_and_z",
 	[PROP_IF_NZ_OR_NC] = "if_nc_or_nz",
 	[PROP_IF_NZ_OR_C] = "if_nz_or_c",
-	[PROP_IF_Z_OR_NC] = "if_z_or_c",
+	[PROP_IF_Z_OR_NC] = "if_z_or_nc",
 };
 
 static ut16 get_opcode(ut32 instr) {
@@ -101,7 +104,8 @@ static ut16 get_opcode(ut32 instr) {
 }
 
 static ut16 get_opcode_ext(ut32 instr) {
-	return (instr & 0x7) | (instr >> 23);
+	// the low bits of the source select the operation, the flags do not matter
+	return (PROP_HUBOP << 3) | (instr & 0x7);
 }
 
 static ut16 get_src(ut32 instr) {
@@ -116,29 +120,9 @@ static int is_immediate(ut32 instr) {
 	return instr & 0x00400000;
 }
 
-static int decode_ext_cmd(struct propeller_cmd *cmd, ut32 instr) {
-	ut16 opcode;
-
-	opcode = get_opcode_ext(instr);
-
-	switch (opcode) {
-	case PROP_CLKSET:
-	case PROP_COGID:
-	case PROP_COGINIT:
-	case PROP_COGSTOP:
-	case PROP_LOCKCLR:
-	case PROP_LOCKNEW:
-	case PROP_LOCKRET:
-	case PROP_LOCKSET:
-		snprintf(cmd->instr, PROP_INSTR_MAXLEN - 1,
-			"%s", ext_instrs[PROP_CLKSET]);
-		snprintf(cmd->operands, PROP_INSTR_MAXLEN - 1,
-			"%d", get_dst(instr));
-		return 4;
-		break;
-	}
-
-	return -1;
+static void decode_ext_cmd(struct propeller_cmd *cmd, ut32 instr) {
+	rz_str_ncpy(cmd->instr, ext_instrs[get_opcode_ext(instr)], sizeof(cmd->instr));
+	snprintf(cmd->operands, sizeof(cmd->operands), "%d", get_dst(instr));
 }
 
 static ut8 get_zcri(ut32 instr) {
@@ -202,7 +186,14 @@ static int decode_jmp(struct propeller_cmd *cmd, ut32 instr) {
 	return ret;
 }
 
+/**
+ * \brief Decode one instruction.
+ * \param instr The 4 bytes of the instruction
+ * \param cmd Set to the decoded instruction, all fields which it does not have are 0
+ * \return The size of the instruction, or -1 if it is invalid
+ */
 int propeller_decode_command(const ut8 *instr, struct propeller_cmd *cmd) {
+	memset(cmd, 0, sizeof(*cmd));
 	int ret = -1;
 	ut32 in;
 	ut16 opcode;
@@ -212,8 +203,8 @@ int propeller_decode_command(const ut8 *instr, struct propeller_cmd *cmd) {
 	opcode = get_opcode(in);
 
 	if (!get_con(in)) {
+		cmd->is_nop = true;
 		snprintf(cmd->instr, PROP_INSTR_MAXLEN, "nop");
-		cmd->operands[0] = '\0';
 		return 4;
 	}
 
@@ -272,6 +263,7 @@ int propeller_decode_command(const ut8 *instr, struct propeller_cmd *cmd) {
 	case PROP_SUMNZ:
 	case PROP_SUMZ:
 		// case PROP_TEST:
+	case PROP_TJNZ:
 	case PROP_TJZ:
 	case PROP_WAITCNT:
 	case PROP_WAITPEQ:
@@ -287,9 +279,10 @@ int propeller_decode_command(const ut8 *instr, struct propeller_cmd *cmd) {
 			cmd->instr[1] = 'r';
 		}
 
-		if (opcode == PROP_SUB && in & 0x08000000) {
+		// cmp and cmpx are sub and subx without a result
+		if (opcode == PROP_SUB && (get_zcri(in) & 0x2)) {
 			snprintf(cmd->instr, PROP_INSTR_MAXLEN - 1, "sub");
-		} else if (opcode == PROP_SUBX && in & 0x08000000) {
+		} else if (opcode == PROP_SUBX && (get_zcri(in) & 0x2)) {
 			snprintf(cmd->instr, PROP_INSTR_MAXLEN - 1, "subx");
 		}
 
@@ -308,27 +301,17 @@ int propeller_decode_command(const ut8 *instr, struct propeller_cmd *cmd) {
 		ret = 4;
 		break;
 	case PROP_HUBOP:
-		ret = decode_ext_cmd(cmd, in);
-		if (ret == -1) {
-			snprintf(cmd->instr, PROP_INSTR_MAXLEN - 1, "%s",
-				instrs[opcode]);
-
-			if (is_immediate(in)) {
-				cmd->src = get_src(in);
-				cmd->dst = get_dst(in);
-
-				snprintf(cmd->operands, PROP_INSTR_MAXLEN - 1, "0x%x, #%d",
-					get_dst(in) << 2, get_src(in));
-			} else {
-				cmd->src = get_src(in);
-				cmd->dst = get_dst(in);
-
-				snprintf(cmd->operands, PROP_INSTR_MAXLEN - 1, "0x%x, 0x%x",
-					get_dst(in), get_src(in));
-			}
-
-			ret = 4;
+		if (is_immediate(in)) {
+			decode_ext_cmd(cmd, in);
+		} else {
+			// the operation is in a register
+			snprintf(cmd->instr, sizeof(cmd->instr), "%s", instrs[opcode]);
+			cmd->src = get_src(in);
+			cmd->dst = get_dst(in);
+			snprintf(cmd->operands, sizeof(cmd->operands), "0x%x, 0x%x",
+				get_dst(in), get_src(in));
 		}
+		ret = 4;
 		break;
 	case PROP_JMP:
 		ret = decode_jmp(cmd, in);

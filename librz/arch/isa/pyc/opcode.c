@@ -38,7 +38,7 @@ static version_opcode version_op[] = {
 	{ "3.1a0", opcode_31 },
 	{ "3.2a0", opcode_32 },
 	{ "3.2a1+", opcode_32 },
-	{ "3.2a2+", opcode_33 },
+	{ "3.2a2+", opcode_32 },
 	{ "3.3.0a0", opcode_33 },
 	{ "3.3.0a1+", opcode_33 },
 	{ "3.3.0a3+", opcode_33 },
@@ -123,6 +123,7 @@ static version_opcode version_op[] = {
 	{ "v3.9.0a1", opcode_39 },
 	{ "v3.9.0a2", opcode_39 },
 	{ "v3.9.0a3", opcode_39 },
+	{ "v3.9.0a4", opcode_39 },
 	{ "v3.9.0a5", opcode_39 },
 	{ "v3.9.0a6", opcode_39 },
 	{ "v3.9.0b1", opcode_39 },
@@ -134,7 +135,9 @@ static version_opcode version_op[] = {
 	{ "v3.9.0rc2", opcode_39 },
 	{ "v3.9.0", opcode_39 },
 	{ "v3.9.1", opcode_39 },
+	{ "v3.9.1rc1", opcode_39 },
 	{ "v3.9.2", opcode_39 },
+	{ "v3.9.2rc1", opcode_39 },
 	{ "v3.9.3", opcode_39 },
 	{ "v3.9.4", opcode_39 },
 	{ "v3.9.5", opcode_39 },
@@ -161,7 +164,7 @@ static version_opcode version_op[] = {
 	{ "v3.10.0a5", opcode_310 },
 	{ "v3.10.0a6", opcode_310 },
 	{ "v3.10.0a7", opcode_310 },
-	{ "v3.10.0ab1", opcode_310 },
+	{ "v3.10.0b1", opcode_310 },
 	{ "v3.10.0b2", opcode_310 },
 	{ "v3.10.0b3", opcode_310 },
 	{ "v3.10.0b4", opcode_310 },
@@ -330,6 +333,8 @@ pyc_opcodes *new_pyc_opcodes() {
 		ret->opcodes[i].op_code = i;
 		ret->opcodes[i].op_push = 0;
 		ret->opcodes[i].op_pop = 0;
+		ret->opcodes[i].arg_shift = 0;
+		ret->opcodes[i].caches = 0;
 	}
 
 	ret->opcode_arg_fmt = rz_list_newf((RzListFree)free);
@@ -350,6 +355,14 @@ void free_opcode(pyc_opcodes *opcodes) {
 	free(opcodes);
 }
 
+void set_arg_shift(pyc_opcodes *ret, ut8 op_code, ut8 arg_shift) {
+	ret->opcodes[op_code].arg_shift = arg_shift;
+}
+
+void set_caches(pyc_opcodes *ret, ut8 op_code, ut8 caches) {
+	ret->opcodes[op_code].caches = caches;
+}
+
 void add_arg_fmt(pyc_opcodes *ret, char *op_name, const char *(*formatter)(ut32 oparg)) {
 	pyc_arg_fmt *fmt = RZ_NEW0(pyc_arg_fmt);
 	if (!fmt) {
@@ -366,6 +379,10 @@ void(def_opN)(struct op_parameter par) {
 	par.op_obj[par.op_code].op_code = par.op_code;
 	par.op_obj[par.op_code].op_pop = par.pop;
 	par.op_obj[par.op_code].op_push = par.push;
+	// nothing is left of an instruction which had the same code in another version
+	par.op_obj[par.op_code].type = 0;
+	par.op_obj[par.op_code].arg_shift = 0;
+	par.op_obj[par.op_code].caches = 0;
 	if (!par.fallthrough) {
 		par.op_obj[par.op_code].type |= NOFOLLOW;
 	}
@@ -379,6 +396,11 @@ void(name_opN)(struct op_parameter par) {
 void(local_opN)(struct op_parameter par) {
 	def_op(.op_obj = par.op_obj, .op_name = par.op_name, .op_code = par.op_code, .pop = par.pop, .push = par.push);
 	par.op_obj[par.op_code].type |= HASLOCAL;
+}
+
+void(local_pair_opN)(struct op_parameter par) {
+	def_op(.op_obj = par.op_obj, .op_name = par.op_name, .op_code = par.op_code, .pop = par.pop, .push = par.push);
+	par.op_obj[par.op_code].type |= HASLOCALPAIR;
 }
 
 void(free_opN)(struct op_parameter par) {
@@ -448,7 +470,7 @@ void(rm_op)(struct op_parameter par) {
 	if (op_obj->op_code == par.op_code && !strcmp(op_obj->op_name, par.op_name)) {
 		free(op_obj->op_name);
 		op_obj->op_name = rz_str_newf("<%u>", par.op_code);
-		op_obj->type = op_obj->op_pop = op_obj->op_push = 0;
+		op_obj->type = op_obj->op_pop = op_obj->op_push = op_obj->arg_shift = op_obj->caches = 0;
 	} else {
 		RZ_LOG_ERROR("Error in rm_op() while constructing opcodes for .pyc file: \n .op_code = %u, .op_name = %s\n", par.op_code, par.op_name);
 	}

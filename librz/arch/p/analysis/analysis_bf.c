@@ -10,7 +10,7 @@
 
 static int getid(char ch) {
 	const char *keys = "[]<>+-,.";
-	const char *cidx = strchr(keys, ch);
+	const char *cidx = ch ? strchr(keys, ch) : NULL;
 	return cidx ? cidx - keys + 1 : 0;
 }
 
@@ -172,6 +172,9 @@ static RzAnalysisILConfig *il_config(RzAnalysis *analysis) {
 
 static int bf_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	rz_return_val_if_fail(analysis && op, -1);
+	if (len < 1) {
+		return 0;
+	}
 
 	op->size = 1;
 	op->id = getid(buf[0]);

@@ -13,20 +13,23 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	if (len < 2) {
 		return -1; // at least 2 bytes!
 	}
-	op->size = dcpu16_disasm(buf_asm, sizeof(buf_asm), (const ut16 *)buf, len, NULL);
-	rz_strbuf_set(&op->buf_asm, (op->size > 0) ? buf_asm : "(data)");
+	op->size = dcpu16_disasm(buf_asm, sizeof(buf_asm), buf, len);
+	rz_strbuf_set(&op->buf_asm, buf_asm);
 	return op->size;
 }
 
 static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
-	int len = dcpu16_assemble((ut8 *)rz_strbuf_get(&op->buf), buf);
-	op->buf.len = len;
+	ut8 bytes[DCPU16_MAX_SIZE];
+	int len = dcpu16_assemble(bytes, buf);
+	if (len > 0) {
+		rz_asm_op_set_buf(op, bytes, len);
+	}
 	return len;
 }
 
 RzAsmPlugin rz_asm_plugin_dcpu16 = {
 	.name = "dcpu16",
-	.arch = "dpcu",
+	.arch = "dcpu16",
 	.bits = 16,
 	.endian = RZ_SYS_ENDIAN_LITTLE,
 	.desc = "Mojang's DCPU-16 disassembler",

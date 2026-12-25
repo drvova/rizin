@@ -134,6 +134,8 @@ typedef struct msp430_cmd {
 	ut32 dst; ///< dst, doesn't get overwritten for eumlated instructions
 	Msp430AddressingMode src_mode; ///< the addressing mode used by src, will determine how to interpret its 32 bits
 	Msp430AddressingMode dst_mode; ///< the addressing mode used by dst, will determine how to interpret its 32 bits
+	ut8 src_word_offset; ///< offset of the extension word of src from the start of the instruction, only valid if it has one
+	ut8 dst_word_offset; ///< offset of the extension word of dst from the start of the instruction, only valid if it has one
 } Msp430Cmd;
 
 int msp430_decode_command(const ut8 *instr, int len, Msp430Cmd *cmd);

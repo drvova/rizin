@@ -10,10 +10,10 @@
 
 static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	RxInst inst = { 0 };
-	st32 bytes_read;
+	st32 bytes_read = 0;
 
 	if (!rx_dis(&inst, &bytes_read, buf, len)) {
-		rz_asm_op_set_asm(op, "(invalid)");
+		rz_asm_op_set_asm(op, "invalid");
 		return bytes_read;
 	}
 

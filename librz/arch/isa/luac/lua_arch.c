@@ -5,6 +5,7 @@
 #include "lua_arch.h"
 #include "v54/arch_54.h"
 #include <luac/luac_common.h>
+#include <ctype.h>
 
 RZ_IPI char *fmt_str(size_t len, char *buffer, const char *fmt, ...) {
 	assert(buffer);
@@ -75,8 +76,9 @@ static LuaUpvalueEntry *get_upvalue_entry(const LuacBinInfo *lbi, ut64 addr, ut3
 
 static const LuacBinInfo *get_luac_bin_info(const RzAnalysis *analysis) {
 	RzBinBind *binb = rz_analysis_get_bin_bind((RzAnalysis *)analysis);
-	const RzBinObject *bobj = binb->get_bin_object(binb->bin);
-	if (!bobj) {
+	const RzBinObject *bobj = binb->get_bin_object ? binb->get_bin_object(binb->bin) : NULL;
+	/* Another file may be selected while its bytes are shown as Lua code. */
+	if (!bobj || !bobj->info || !bobj->info->rclass || RZ_STR_NE(bobj->info->rclass, "luac")) {
 		return NULL;
 	}
 	return bobj->bin_obj;
@@ -95,13 +97,14 @@ RZ_IPI char *get_k(const RzAnalysis *analysis, ut64 addr, ut32 index, char *buff
 	}
 	switch (entry->tag) {
 	case LUA_VNUMINT:
-		return fmt_str(size, buffer, "%" PFMT64u, *(ut64 *)entry->data);
+		return fmt_str(size, buffer, "%" PFMT64d, *(st64 *)entry->data);
 	case LUA_VNUMFLT:
 		return fmt_str(size, buffer, "%f", *(double *)entry->data);
 	case LUA_TSTRING:
-		return fmt_str(size, buffer, "%s", (char *)entry->data);
-	case LUA_TBOOLEAN:
-		return fmt_str(size, buffer, "%s", entry->data ? "true" : "false");
+		return fmt_str(size, buffer, "%s", rz_str_get((char *)entry->data));
+	case LUA_VFALSE: /* the tag of both values before Lua 5.4 */
+	case LUA_VTRUE:
+		return fmt_str(size, buffer, "%s", *(ut8 *)entry->data ? "true" : "false");
 	default:
 		return buffer;
 	}
@@ -163,12 +166,7 @@ RZ_IPI ut64 get_upvalue_address(const RzAnalysis *analysis, ut64 addr, ut32 inde
 }
 
 RZ_IPI LuaInstruction lua_build_instruction(const ut8 *buf) {
-	LuaInstruction ret = 0;
-	ret |= buf[3] << 24;
-	ret |= buf[2] << 16;
-	ret |= buf[1] << 8;
-	ret |= buf[0];
-	return ret;
+	return rz_read_le32(buf);
 }
 
 RZ_IPI void lua_set_instruction(const LuaInstruction instruction, ut8 *data) {
@@ -228,35 +226,32 @@ RZ_IPI bool lua_is_valid_num_value_string(const char *str) {
 	return true;
 }
 
-RZ_IPI bool load_args_asm(const char *arg_start, int *args) {
-	const char *pattern = "(?:[r-]?[0-9]+)";
-	RzRegex *rx = rz_regex_new(pattern, RZ_REGEX_EXTENDED, 0, NULL);
-	if (!rx) {
-		return false;
-	}
-
-	const RzPVector *matches = rz_regex_match_all_not_grouped(
-		rx, arg_start, strlen(arg_start), 0, 0);
-
-	int count = 0;
-	if (matches) {
-		const size_t matches_count = rz_pvector_len(matches);
-		for (size_t i = 0; i < matches_count; i++) {
-			const RzRegexMatch *m = (RzRegexMatch *)rz_pvector_at(matches, i);
-			const char *p_start = (char *)(arg_start + m->start);
-			const int p_len = (int)m->len + 1;
-			if (arg_start[m->start] == 'r') {
-				p_start++;
-			}
-
-			char val_str[8] = { 0 };
-			rz_str_ncpy(val_str, p_start, p_len);
-			args[count++] = (int)strtol(val_str, NULL, 0);
+/**
+ * \brief Reads the numbers of \p arg_start, which are decimal and may have the prefix of a register.
+ *
+ * \param args Elements for \p max_args numbers, further ones are skipped
+ * \return Count of the numbers in \p args, 0 if one of them does not fit in any operand
+ */
+RZ_IPI size_t load_args_asm(const char *arg_start, int *args, size_t max_args) {
+	size_t count = 0;
+	const char *p = arg_start;
+	while (*p && count < max_args) {
+		const bool is_negative = *p == '-';
+		const char *digit = is_negative || *p == 'r' ? p + 1 : p;
+		if (!isdigit((ut8)*digit)) {
+			p++;
+			continue;
 		}
-		rz_pvector_free((RzPVector *)matches);
+		int value = 0;
+		for (; isdigit((ut8)*digit); digit++) {
+			value = value * 10 + (*digit - '0');
+			if (value > MAXARG_Ax2) {
+				return 0;
+			}
+		}
+		args[count++] = is_negative ? -value : value;
+		p = digit;
 	}
-
-	rz_regex_free(rx);
 	return count;
 }
 
@@ -266,13 +261,14 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 	const int a = GETARG_A4(instruction);
 	const int b = GETARG_B4(instruction);
 	const int c = GETARG_C4(instruction);
-	const int ax = GETARG_Ax4(instruction);
 	const int bx = GETARG_Bx4(instruction);
 	const int sb = GETARG_sB(instruction);
 	const int sc = GETARG_sC(instruction);
 	const int sbx = GETARG_sBx4(instruction);
 	const int sj = GETARG_sJ(instruction);
 	const int k = GETARG_k4(instruction);
+	/* the extra argument of an instruction with two parts */
+	const int ax_next = ctx->has_next ? GETARG_Ax4(ctx->next_inst) : 0;
 
 	char comment[128] = { 0 };
 
@@ -359,17 +355,22 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		break;
 	}
 	case OP_SETTABLE: /*  A B C   R[A][R[B]] := RK(C)                             */
-		RKC_REG_OR_IMM(c, 1);
+		RK4_VALUE(1);
 		rz_strf(comment, "r%d[r%d] = %s", a, b, RKC);
 		TYPE_DST_SRC0_REG(RZ_ANALYSIS_OP_TYPE_STORE, a, b);
-	case OP_NEWTABLE: /*	A B C k	R[A] := {}					*/
+	case OP_NEWTABLE: /*	A B C k	R[A] := {} (hash size = 2^(B-1), array size = C) */ {
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a);
-		const int array_size = (b > 0) ? (1 << (b - 1)) : 0;
-		const int hash_size = (c > 0) ? (1 << (c - 1)) : 0;
+		const int hash_log = minor == 5 ? GETARG_vB(instruction) : b;
+		const ut32 hash_size = hash_log > 0 && hash_log < 32 ? 1U << (hash_log - 1) : 0;
+		ut64 array_size = minor == 5 ? GETARG_vC(instruction) : c;
+		if (k) {
+			array_size += (ut64)ax_next << (minor == 5 ? SIZE_vC : SIZE_C4);
+		}
 		op->val = array_size + hash_size;
-		rz_strf(comment, "r%d = {}; array: %d, hash: %d%s",
+		rz_strf(comment, "r%d = {}; array: %" PFMT64u ", hash: %u%s",
 			a, array_size, hash_size, k ? " (extra)" : "");
 		break;
+	}
 	case OP_ADD: /*		A B C	R[A] := R[B] + R[C]				*/
 		ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_ADD, "r%d = r%d + r%d", a, b, c);
 		break;
@@ -412,9 +413,9 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 	case OP_LE: /*	A B k	if ((R[A] <= R[B]) ~= k) then pc++		*/ {
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		op->src[0] = new_reg_item(analysis, a);
-		op->src[1] = new_reg_item(analysis, b);
+		op->src[1] = opcode == OP_EQK ? new_imm_item(b) : new_reg_item(analysis, b);
 		JUMP_FAIL_OFFSET(8, 4);
-		if (opcode == OP_EQ) {
+		if (opcode == OP_EQ || opcode == OP_EQK) {
 			op->cond = RZ_TYPE_COND_EQ;
 		} else if (opcode == OP_LT) {
 			op->cond = RZ_TYPE_COND_LT;
@@ -440,14 +441,14 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		rz_strf(comment, "r%d = %" PFMT64d, a, (st64)sbx);
 		TYPE_DST_REG_SRC0_IMM(RZ_ANALYSIS_OP_TYPE_LOAD, a, sbx);
 	case OP_SETI: /*      A B C   R[A][B] := RK(C)                                */
-		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a);
-		RKC_REG_OR_IMM(c, 0);
+		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_STORE, a);
+		RK4_VALUE(0);
 		op->src[1] = new_imm_item((st64)b);
 		rz_strf(comment, "r%d[%d] = %s", a, b, RKC);
 		break;
 	case OP_SETFIELD: /*  A B C   R[A][K[B]:shortstring] := RK(C)                 */
-		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a);
-		RKC_REG_OR_IMM(c, 0);
+		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_STORE, a);
+		RK4_VALUE(0);
 		rz_strf(comment, "table r%d['%s'] = %s", a, Kst(b), RKC);
 		break;
 	case OP_ADDI: /*      A B sC  R[A] := R[B] + sC                               */
@@ -457,12 +458,12 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		if (minor == 4) {
 			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHR, "r%d := r%d >> (sC=%d)", a, b, sc);
 		} else { ///< if minor = 5
-			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHL, "r%d := (sC=%d) >> r%d", a, sc, b);
+			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHL, "r%d := (sC=%d) << r%d", a, sc, b);
 		}
 		break;
 	case OP_SHLI: /*      A B sC  R[A] := sC << R[B]                              */
 		if (minor == 4) {
-			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHL, "r%d := (sC=%d) >> r%d", a, sc, b);
+			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHL, "r%d := (sC=%d) << r%d", a, sc, b);
 		} else { ///< if minor = 5
 			ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_SHR, "r%d := r%d >> (sC=%d)", a, b, sc);
 		}
@@ -516,7 +517,7 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_OR, "r%d = r%d | K[%d]:number", a, b, c);
 		break;
 	case OP_BXORK: /*     A B C   R[A] := R[B] ~ K[C]:integer                     */
-		ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_OR, "r%d = r%d ~ K[%d]:number", a, b, c);
+		ARITHMETIC_OP_4_5(RZ_ANALYSIS_OP_TYPE_XOR, "r%d = r%d ~ K[%d]:number", a, b, c);
 		break;
 	case OP_MMBIN: /*     A B C   call C metamethod over R[A] and R[B]            */ {
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
@@ -552,7 +553,7 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		op->src[1] = new_imm_item((st64)b);
 		op->val = (ut64)b;
 		if (c >= 0 && c < 15) {
-			rz_strf(comment, "call metamethod %s(r%d, K[%d]", get_lua_tagnames(c), a, b);
+			rz_strf(comment, "call metamethod %s(r%d, K[%d])", get_lua_tagnames(c), a, b);
 		}
 		break;
 	case OP_BNOT: /*      A B     R[A] := ~R[B]                                   */
@@ -607,15 +608,15 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		TYPE_DST_SRC0_REG(RZ_ANALYSIS_OP_TYPE_CMOV, a, b);
 	case OP_LEN: /*	A B	R[A] := #R[B] (length operator)			*/
 		TYPE_CFMT_DST_SRC0_REG(RZ_ANALYSIS_OP_TYPE_LENGTH, "r%d = #r%d", a, b);
-	case OP_LOADKX: /*	A	R[A] := K[extra arg]				*/ {
+	case OP_LOADKX: /*	A	R[A] := K[extra arg]				*/
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a);
-		const ut32 next_inst = ctx->next_inst;
-		const int ax_next = GETARG_Ax4(next_inst);
+		if (!ctx->has_next) {
+			break;
+		}
 		op->size = 8; /* 2 instructions (4+4 bytes) */
 		op->ptr = (st64)CONST_VADDRESS(addr, ax_next);
 		rz_strf(comment, "r%d = constants[%d]", a, ax_next);
 		break;
-	}
 	case OP_GETTABUP: /*	A B C	R[A] := UpValue[B][K[C]:string]			*/ {
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a);
 		op->src[0] = new_imm_item((st64)b);
@@ -626,7 +627,7 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 	case OP_SETTABUP: /*	A B C	UpValue[A][K[B]:string] := RK(C)		*/ {
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_STORE, a);
 		op->ptr = (st64)CONST_VADDRESS(addr, b);
-		RKC_REG_OR_IMM(c, 0);
+		RK4_VALUE(0);
 		rz_strf(comment, "%s['%s'] = %s", SCOPE(a), Kst(b), RKC);
 		break;
 	}
@@ -644,8 +645,8 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 	case OP_SELF: /*	A B C	R[A+1] := R[B]; R[A] := R[B][RK(C):string]	*/ {
 		TYPE_DST_REG(RZ_ANALYSIS_OP_TYPE_LOAD, a);
 		op->src[0] = new_reg_item(analysis, b);
-		op->val = get_const_address(analysis, addr, c);
-		RKC_REG_OR_IMM(c, 1);
+		op->val = k ? get_const_address(analysis, addr, c) : UT64_MAX;
+		RK4_VALUE(1);
 		rz_strf(comment, "r%d=r%d (self), r%d=r%d[%s] self.%s()", a + 1, b, a, b, RKC, Kst(c));
 		break;
 	}
@@ -675,11 +676,6 @@ RZ_IPI bool analysis_op_4_5(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuac
 		}
 		break;
 	}
-	case OP_EXTRAARG: /*	Ax	extra (larger) argument for previous opcode	*/
-		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-		op->val = ax;
-		rz_strf(comment, "extension for previous opcode");
-		break;
 	default:
 		return false;
 	}

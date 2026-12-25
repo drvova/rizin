@@ -19,7 +19,8 @@ enum amd29k_types {
 	AMD29K_TYPE_UNK = 0,
 	AMD29K_TYPE_REG,
 	AMD29K_TYPE_IMM,
-	AMD29K_TYPE_JMP,
+	AMD29K_TYPE_JMP, ///< Offset to the address of the instruction
+	AMD29K_TYPE_ABS, ///< Absolute address
 };
 
 #endif

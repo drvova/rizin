@@ -220,16 +220,24 @@ typedef enum {
 } BytecodeType;
 
 typedef struct tableswitch_t {
-	ut32 pc_default;
-	ut32 low;
-	ut32 high;
-	ut32 length;
+	st32 pc_default;
+	st32 low;
+	st32 high;
 } TableSwitch;
 
 typedef struct lookupswitch_t {
-	ut32 pc_default;
-	ut32 npairs;
+	st32 pc_default;
+	st32 npairs;
 } LookupSwitch;
+
+/// \brief The cases which follow a tableswitch or lookupswitch, one item of the disassembly each.
+typedef struct java_switch_t {
+	ut64 pc; ///< address of the switch, the targets are relative to it
+	ut64 start; ///< address of the first case
+	ut64 length; ///< size of all cases in bytes, 0 if there are none
+	ut8 case_size; ///< 4 for a tableswitch, 8 for a lookupswitch
+	st32 low; ///< value of the first case of a tableswitch
+} JavaSwitch;
 
 typedef struct bytecode_t {
 	char name[32];

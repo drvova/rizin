@@ -7,9 +7,13 @@
 #include <rz_asm.h>
 #include <rz_lib.h>
 #include <string.h>
+#include "snes.h"
 #include "snes_op_table.h"
 
-int snesDisass(int M_flag, int X_flag, ut64 pc, RzAsmOp *op, const ut8 *buf, int len) {
+RZ_IPI int snesDisass(int M_flag, int X_flag, ut64 pc, RzAsmOp *op, const ut8 *buf, int len) {
+	if (len < 1) {
+		return 0;
+	}
 	snes_op_t *s_op = &snes_op[buf[0]];
 	int op_len = snes_op_get_size(M_flag, X_flag, s_op);
 	if (len < op_len) {
@@ -36,7 +40,7 @@ int snesDisass(int M_flag, int X_flag, ut64 pc, RzAsmOp *op, const ut8 *buf, int
 		if (*buf == 0x44 || *buf == 0x54) { // mvp and mvn
 			rz_asm_op_setf_asm(op, s_op->name, buf[1], buf[2]);
 		} else if (*buf == 0x82) { // brl
-			rz_asm_op_setf_asm(op, s_op->name, pc + 3 + (st16)rz_read_le16(buf + 1));
+			rz_asm_op_setf_asm(op, s_op->name, (ut32)(pc + 3 + (st16)rz_read_le16(buf + 1)));
 		} else {
 			rz_asm_op_setf_asm(op, s_op->name, rz_read_le16(buf + 1));
 		}

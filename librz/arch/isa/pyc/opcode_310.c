@@ -16,7 +16,10 @@ pyc_opcodes *opcode_310(void) {
 	def_op(.op_obj = ret->opcodes, .op_name = "MATCH_KEYS", .op_code = 33, .pop = 0, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "MATCH_SEQUENCE", .op_code = 32, .pop = 0, .push = 1);
 	def_op(.op_obj = ret->opcodes, .op_name = "MATCH_MAPPING", .op_code = 31, .pop = 0, .push = 1);
-	def_op(.op_obj = ret->opcodes, .op_name = "MATCH_CLASS", .op_code = 152, .pop = 3, .push = 1);
+	nargs_op(.op_obj = ret->opcodes, .op_name = "MATCH_CLASS", .op_code = 152, .pop = 3, .push = 1);
+	def_op(.op_obj = ret->opcodes, .op_name = "COPY_DICT_WITHOUT_KEYS", .op_code = 34, .pop = 2, .push = 2);
+	def_op(.op_obj = ret->opcodes, .op_name = "ROT_N", .op_code = 99, .pop = 0, .push = 0);
+	def_op(.op_obj = ret->opcodes, .op_name = "GEN_START", .op_code = 129, .pop = 1, .push = 0);
 
 	ret->version_sig = (opcode_func)opcode_310;
 	ret->jump_use_instruction_offset = true;

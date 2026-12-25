@@ -440,6 +440,38 @@ bool test_rz_parse_assemble(void) {
 	mu_end;
 }
 
+static bool check_chip8(RzParse *p, const char *text, const char *expect) {
+	char *r = rz_parse_pseudocode(p, text);
+	mu_assert_streq_free(r, expect, text);
+	return true;
+}
+
+bool test_rz_parse_chip8_pseudo(void) {
+	RzParse *p = rz_parse_new();
+	mu_assert_notnull(p, "rz_parse_new");
+	mu_assert_true(rz_parse_use(p, "chip8.pseudo"), "use chip8.pseudo");
+	mu_assert_true(check_chip8(p, "drw v3, v4, 0x8", "draw(v3, v4, 0x8)"), "drw");
+	mu_assert_true(check_chip8(p, "jp 0x240", "goto 0x240"), "jp");
+	// the address is relative to v0
+	mu_assert_true(check_chip8(p, "jp v0, 0x200", "goto v0 + 0x200"), "jp v0");
+	// more operands than any instruction has
+	mu_assert_true(check_chip8(p, "add v0, v1, v2, v3, v4, v5, v6, v7", "add v0, v1, v2, v3, v4, v5, v6, v7"), "operands");
+	// only separators
+	mu_assert_true(check_chip8(p, " ", " "), "blank");
+	char text[2048];
+	memset(text, 'x', sizeof(text) - 1);
+	text[sizeof(text) - 1] = '\0';
+	mu_assert_true(check_chip8(p, text, text), "long text");
+	// a long operand is not cut off
+	char *jump = rz_str_newf("jp %s", text);
+	char *expect = rz_str_newf("goto %s", text);
+	mu_assert_true(check_chip8(p, jump, expect), "long operand");
+	free(jump);
+	free(expect);
+	rz_parse_free(p);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_rz_parse_filter_ansi_truncation_no_partial_escape);
 	mu_run_test(test_rz_parse_filter_ansi_truncation_realistic_symbol);
@@ -455,6 +487,7 @@ int all_tests() {
 	mu_run_test(test_rz_parse_filter_labels_and_spaces);
 	mu_run_test(test_rz_parse_filter_hint_without_analysis);
 	mu_run_test(test_rz_parse_assemble);
+	mu_run_test(test_rz_parse_chip8_pseudo);
 	return tests_passed != tests_run;
 }
 

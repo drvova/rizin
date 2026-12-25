@@ -18,6 +18,7 @@ pyc_opcodes *opcode_14(void) {
 	def_op(.op_obj = ret->opcodes, .op_name = "BUILD_FUNCTION", .op_code = 86);
 	varargs_op(.op_obj = ret->opcodes, .op_name = "UNPACK_ARG", .op_code = 94); // Number of arguments expected
 	varargs_op(.op_obj = ret->opcodes, .op_name = "UNPACK_VARARG", .op_code = 99); // Minimal number of arguments
+	name_op(.op_obj = ret->opcodes, .op_name = "ACCESS_MODE", .op_code = 109, .pop = 1, .push = 0);
 	name_op(.op_obj = ret->opcodes, .op_name = "LOAD_LOCAL", .op_code = 115);
 	varargs_op(.op_obj = ret->opcodes, .op_name = "SET_FUNC_ARGS", .op_code = 117); // Argcount
 	varargs_op(.op_obj = ret->opcodes, .op_name = "RESERVE_FAST", .op_code = 123); // Number of local variables

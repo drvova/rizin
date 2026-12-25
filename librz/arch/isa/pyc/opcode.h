@@ -27,6 +27,7 @@ typedef enum {
 	HASSTORE = 0x200, // Some sort of store operation
 	HASVARGS = 0x400, // Similar but for operators BUILD_xxx
 	NOFOLLOW = 0x800, // Instruction doesn't fall to the next opcode
+	HASLOCALPAIR = 0x1000, // Two indexes of local variables, 4 bits each
 } pyc_opcode_type;
 
 typedef enum {
@@ -42,6 +43,8 @@ typedef struct {
 	ut8 op_code;
 	st8 op_push;
 	st8 op_pop;
+	ut8 arg_shift; ///< the lowest bits of the argument, which are flags and not a part of the index
+	ut8 caches; ///< CACHE instructions behind it, a relative jump counts from the instruction after them
 } pyc_opcode_object;
 
 typedef struct {
@@ -114,6 +117,8 @@ void pyc_context_free(pyc_context_t *ctx);
 
 pyc_opcodes *new_pyc_opcodes();
 void free_opcode(pyc_opcodes *opcodes);
+void set_arg_shift(pyc_opcodes *ret, ut8 op_code, ut8 arg_shift);
+void set_caches(pyc_opcodes *ret, ut8 op_code, ut8 caches);
 
 void add_arg_fmt(pyc_opcodes *ret, char *op_name, const char *(*formatter)(ut32 oparg));
 
@@ -151,6 +156,9 @@ void(name_opN)(struct op_parameter par);
 #define local_op0(...) local_opN((struct op_parameter){ .pop = 0, .push = 1, __VA_ARGS__ })
 #define local_op(...)  local_opN((struct op_parameter){ __VA_ARGS__ })
 void(local_opN)(struct op_parameter par);
+
+#define local_pair_op(...) local_pair_opN((struct op_parameter){ __VA_ARGS__ })
+void(local_pair_opN)(struct op_parameter par);
 
 #define free_op0(...) free_opN((struct op_parameter){ .pop = 0, .push = 1, __VA_ARGS__ })
 #define free_op(...)  free_opN((struct op_parameter){ __VA_ARGS__ })

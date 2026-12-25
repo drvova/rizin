@@ -8,3 +8,8 @@ ad "loadk r2 -7" 88800100
 ad "loadk r4 -9" 08010200
 ad "call r0 3 1" 22408001
 ad "call r1 2 2" 62800001
+ad "test r0 1" 19400000
+ad "close r1" 60000000
+ad "gettable r2 r0 -1" 80004000
+d "invalid" 26000000
+d "invalid" 3f000000

@@ -8,12 +8,15 @@
 #include <rz_analysis.h>
 #include "xap/dis.c"
 
+/**
+ * \brief Offset of the target of a branch to the address of the branch.
+ */
 static int label_off(xap_directive_t *d) {
 	int off = d->d_operand;
 	int lame = off & 0x80;
 
 	if (!d->d_prefix) {
-		off = (char)(off & 0xff);
+		off = (st8)(off & 0xff);
 	} else if (d->d_prefix == 1) {
 		off = (short)(off & 0xffff);
 		if (lame) {
@@ -31,7 +34,7 @@ static int label_off(xap_directive_t *d) {
 			off -= 0x100;
 		}
 	}
-	return d->d_off + off;
+	return off;
 }
 
 static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
@@ -42,6 +45,9 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 
 	if (!analysis || !op) {
 		return 2;
+	}
+	if (len < 2) {
+		return -1;
 	}
 
 	rz_strbuf_init(&sb);
@@ -67,6 +73,10 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		break;
 	case INST_BRK:
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
+		break;
+	case INST_RTS:
+		op->type = RZ_ANALYSIS_OP_TYPE_RET;
+		op->eob = true;
 		break;
 	case INST_BC:
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
@@ -128,7 +138,7 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 			case 3:
 				// BSR
 				op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-				op->jump = label_off(&d);
+				op->jump = addr + label_off(&d);
 				if (op->jump & 1) {
 					op->jump += 3;
 				}
@@ -150,7 +160,7 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 			switch (in->in_reg) {
 			case 0: // BRA
 				op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-				op->jump = label_off(&d) + 4;
+				op->jump = addr + label_off(&d) + 4;
 				if (op->jump & 1) {
 					op->jump += 3;
 				}
@@ -159,7 +169,7 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 			case 1:
 				// BLT
 				op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-				op->jump = label_off(&d);
+				op->jump = addr + label_off(&d);
 				if (op->jump & 1) {
 					op->jump += 3;
 				}
@@ -169,7 +179,7 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 			case 2:
 				// BPL
 				op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-				op->jump = label_off(&d);
+				op->jump = addr + label_off(&d);
 				if (op->jump & 1) {
 					op->jump += 3;
 				}
@@ -179,7 +189,7 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 			case 3:
 				// BMI
 				op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-				op->jump = label_off(&d);
+				op->jump = addr + label_off(&d);
 				if (op->jump & 1) {
 					op->jump += 3;
 				}
@@ -195,7 +205,7 @@ static int xap_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 			case 2: // BCC
 			case 3: // BCS
 				op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-				op->jump = label_off(&d);
+				op->jump = addr + label_off(&d);
 				if (op->jump & 1) {
 					op->jump += 3;
 				}

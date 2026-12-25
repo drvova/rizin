@@ -17,7 +17,7 @@
 #define SIGN_EXT_T26(imm) (((imm) & 0x2000000) ? (imm) | 0xFC000000 : (imm))
 
 #define DISP9(word1)         SIGN_EXT_T9((word1) & 0x1FE)
-#define DISP26(word1, word2) SIGN_EXT_T26((((word1) & 0x3FF) << 16) | (word2))
+#define DISP26(word1, word2) SIGN_EXT_T26((((word1) & 0x3FF) << 16) | ((word2) & 0xFFFE))
 
 enum v810_cmd_opcodes {
 	V810_MOV = 0x0,

@@ -196,7 +196,7 @@ mask: ff0000
 prefix: 0
 id: 160
 bytes: a00102
-ptr: 0x00000201
+ptr: 0x00000001
 refptr: 2
 size: 3
 sign: false
@@ -395,25 +395,25 @@ EOF
 EXPECT=<<EOF
             ; CALL XREFS from fcn.00002080 @ 0x2098, 0x20a7
 / fcn.00002080();
-|           0x00002080      push  0x1a                                 ; [0xa31a:2]=0xffff
+|           0x00002080      push  0x1a                                 ; [0x1a:2]=0xffff ; 26
 |           0x00002082      ld    0x1a 0x04[0x18]
 |           0x00002086      cmp   0x1a 0x0001
 |       ,=< 0x0000208a      jgt   0x05
-|       |   0x0000208c      ld    0x1c 0x1a                            ; [0x1c1a:2]=0xffff
+|       |   0x0000208c      ld    0x1c 0x1a                            ; [0x1a:2]=0xffff ; 26
 |      ,==< 0x0000208f      sjmp  0x0026
-|      |`-> 0x00002091      ld    0x1c 0x1a                            ; [0x1c1a:2]=0xffff
+|      |`-> 0x00002091      ld    0x1c 0x1a                            ; [0x1a:2]=0xffff ; 26
 |      |    0x00002094      dec   0x1c
-|      |    0x00002096      push  0x1c                                 ; [0x2f1c:2]=0xffff
+|      |    0x00002096      push  0x1c                                 ; [0x1c:2]=0xffff ; 28
 |      |    0x00002098      scall 0xffe6
 |      |    0x0000209a      add   0x18 0x0002
-|      |    0x0000209e      push  0x1c                                 ; [0x491c:2]=0xffff
+|      |    0x0000209e      push  0x1c                                 ; [0x1c:2]=0xffff ; 28
 |      |    0x000020a0      sub   0x1c 0x1a 0x0002
-|      |    0x000020a5      push  0x1c                                 ; [0x2f1c:2]=0xffff
+|      |    0x000020a5      push  0x1c                                 ; [0x1c:2]=0xffff ; 28
 |      |    0x000020a7      scall 0xffd7
 |      |    0x000020a9      add   0x18 0x0002
 |      |    0x000020ad      pop   0x1e
-|      |    0x000020af      add   0x1e 0x1c                            ; [0x1e1c:2]=0xffff
-|      |    0x000020b2      ld    0x1c 0x1e                            ; [0x1c1e:2]=0xffff
+|      |    0x000020af      add   0x1e 0x1c                            ; [0x1c:2]=0xffff ; 28
+|      |    0x000020b2      ld    0x1c 0x1e                            ; [0x1e:2]=0xffff ; 30
 |      |,=< 0x000020b5      sjmp  0x0000
 |      ||   ; CODE XREFS from fcn.00002080 @ 0x208f, 0x20b5
 |      ``-> 0x000020b7      pop   0x1a
@@ -421,3 +421,45 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=mcs96 instruction types
+FILE==
+ARGS=-a mcs96 -b 16
+CMDS=<<EOF
+wx 40100004 @ 0
+ao~^type
+wx fe40 @ 0
+ao~^type
+e asm.cpu=80196
+wx 0b201030 @ 0
+ao~^type
+e asm.cpu=80296
+wx 40101004 @ 0
+ao~^type
+wx 40104004 @ 0
+ao~^type
+iI~opsz
+EOF
+EXPECT=<<EOF
+type: and
+type: ill
+type: xchg
+type: unk
+type: and
+maxopsz  7
+minopsz  1
+EOF
+RUN
+
+NAME=mcs96 operands of bit jumps
+FILE==
+ARGS=-a mcs96 -b 16
+CMDS=<<EOF
+wx 3f20f0 @ 0x100
+aoj @ 0x100~{[0].opex}
+ao @ 0x100~jump
+EOF
+EXPECT=<<EOF
+{"operands":[{"type":"reg","value":32},{"type":"imm","value":7},{"type":"imm","value":-16}]}
+jump: 0x000000f3
+EOF
+RUN

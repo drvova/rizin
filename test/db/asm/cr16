@@ -81,3 +81,12 @@ d "tbitw $0x05,0x0003e3de" AA25DEE3
 d "tbitw $0x08,0(r9)" B165
 d "tbitw $0x0c,0xe1de(r9)" B925DEE1
 d "wait " FE7F
+d "invalid;invalid" e041
+d "invalid;invalid" 4270
+d "loadb 0x0002adde(r11,r10),r10" 559DDEAD
+d "storb r10,0x0002adde(r11,r10)" 55DDDEAD
+d "bne 0x00e0" 204E
+d "loadb 0x000e(r0),r1" 208E
+d "loadb 0x0004(r2),r2;nop " 44840002
+d "storb r2,0x0005(r2)" 45C4
+d "invalid;invalid" CE55

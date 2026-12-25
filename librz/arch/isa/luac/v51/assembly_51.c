@@ -8,11 +8,11 @@
 static LuaInstruction encode_instruction(const ut8 opcode, const char *arg_start, const ut16 flag, const ut8 arg_num) {
 	rz_return_val_if_fail((arg_num > 0) && (arg_num <= LUA_MAX_ARGS0), LUA_INVALID_INSTRUCTION);
 	LuaInstruction instruction = 0;
-	int args[LUA_MAX_ARGS0];
+	int args[LUA_MAX_ARGS0] = { 0 };
 	int cur_cnt = 0;
 	int temp = 0;
 
-	if (!load_args_asm(arg_start, args)) {
+	if (load_args_asm(arg_start, args, LUA_MAX_ARGS0) < arg_num) {
 		return LUA_INVALID_INSTRUCTION;
 	}
 	switch (opcode) {
@@ -20,30 +20,6 @@ static LuaInstruction encode_instruction(const ut8 opcode, const char *arg_start
 	case OP_GETGLOBAL:
 	case OP_SETGLOBAL:
 		args[1] = MYK(args[1]);
-		break;
-	case OP_GETTABLE:
-	case OP_SETTABLE:
-	case OP_NEWTABLE:
-	case OP_SELF:
-	case OP_ADD:
-	case OP_SUB:
-	case OP_MUL:
-	case OP_DIV:
-	case OP_MOD:
-	case OP_POW:
-	case OP_CONCAT:
-	case OP_SETLIST:
-	case OP_LT:
-	case OP_LE:
-	case OP_TEST:
-	case OP_TESTSET:
-	case OP_EQ:
-	case OP_CALL:
-	case OP_TAILCALL:
-		args[2] = ISK(args[2]) ? (MYK(INDEXK(args[2]))) : args[2];
-		break;
-	case OP_CLOSE:
-		args[1] = ISK(args[1]) ? (MYK(INDEXK(args[1]))) : args[1];
 		break;
 	default:
 		break;
@@ -101,9 +77,15 @@ ut32 get_instruction51(const ut8 opcode, const char *arg_start, const int versio
 		instruction = encode_instruction(opcode, arg_start,
 			PARAM_A | PARAM_Bx, 2);
 		break;
+	case OP_CLOSE:
+		instruction = encode_instruction(opcode, arg_start,
+			PARAM_A, 1);
+		break;
 	case OP_CONCAT:
 	case OP_TESTSET:
 	case OP_CALL:
+	case OP_TAILCALL:
+	case OP_GETTABLE:
 	case OP_NEWTABLE:
 	case OP_SETLIST:
 	case OP_LOADBOOL:
@@ -128,7 +110,9 @@ ut32 get_instruction51(const ut8 opcode, const char *arg_start, const int versio
 			PARAM_A | PARAM_sBx, 2);
 		break;
 	default:
-		rz_warn_if_reached();
+		return LUA_INVALID_INSTRUCTION;
+	}
+	if (instruction == LUA_INVALID_INSTRUCTION) {
 		return LUA_INVALID_INSTRUCTION;
 	}
 	const LuaOpCode51 opcode2 = get_lua51_opcode_shuffled_index_by_id(opcode, version);

@@ -56,3 +56,80 @@ cr31 = 0x00000000
 pc = 0x00000000
 EOF
 RUN
+
+NAME=mcore register aliases
+FILE=
+CMDS=<<EOF
+e asm.arch=mcore
+arR~r
+EOF
+EXPECT=<<EOF
+SP -> r0
+SR -> psr
+LR -> r15
+A0 -> r2
+A1 -> r3
+A2 -> r4
+A3 -> r5
+A4 -> r6
+A5 -> r7
+R0
+R1
+R2
+R3
+EOF
+RUN
+
+NAME=mcore branches, calls and literal pool
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=mcore
+e cfg.bigendian=true
+wx e7fff002fffe00cf00cd00d37f047004 @ 0x10
+wx 7104ec0144110e00 @ 0x20
+pi 12 @ 0x10
+ao @@s:0x10 0x22 2~type:,jump:,fail:,ptr:
+EOF
+EXPECT=<<EOF
+bt 0x10
+br 0x18
+bsr 0x12
+jmp r15
+jmp r13
+jsr r3
+jsri [0x2c]
+jmpi [0x30]
+lrw r1, [0x30]
+bf 0xfffffffffffff826
+illegal
+tst r0, r0
+refptr: 0
+type: cjmp
+jump: 0x00000010
+fail: 0x00000012
+refptr: 0
+type: jmp
+jump: 0x00000018
+refptr: 0
+type: call
+jump: 0x00000012
+fail: 0x00000016
+refptr: 0
+type: ret
+refptr: 0
+type: rjmp
+refptr: 0
+type: rcall
+fail: 0x0000001c
+ptr: 0x0000002c
+refptr: 0
+type: icall
+fail: 0x0000001e
+ptr: 0x00000030
+refptr: 0
+type: ijmp
+ptr: 0x00000030
+refptr: 0
+type: load
+EOF
+RUN

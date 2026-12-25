@@ -18,13 +18,11 @@ int lua55_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 		op->nopcode = 1;
 		op->cycles = 1;
 		op->eob = true;
-		ctx->prev_inst = instruction;
 		return op->size;
 	}
 	const int a = GETARG_A4(instruction);
 	const int b = GETARG_B4(instruction);
 	const int c = GETARG_C4(instruction);
-	const int ax = GETARG_Ax4(instruction);
 	op->jump = addr + 4;
 
 	if (analysis_op_4_5(analysis, op, ctx, opcode, 5)) {
@@ -40,7 +38,7 @@ int lua55_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 		break;
 	case OP_EXTRAARG: /*  Ax	extra (larger) argument for previous opcode	*/
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-		op->val = ax;
+		op->val = GETARG_Ax4(instruction);
 		break;
 	case OP_VARARGPREP: /*A       (adjust vararg parameters)                      */
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
@@ -53,7 +51,5 @@ int lua55_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, AnalysisLuacContex
 	if (strlen(comment) > 0) {
 		rz_meta_set(analysis, RZ_META_TYPE_COMMENT, addr, 4, comment);
 	}
-
-	ctx->prev_inst = instruction;
 	return op->size;
 }

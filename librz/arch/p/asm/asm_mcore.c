@@ -10,7 +10,7 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	mcore_t *instr = NULL;
 	char tmp[256];
 	mcore_handle handle = { 0 };
-	if (!op || mcore_init(&handle, buf, len)) {
+	if (!op || mcore_init(&handle, buf, RZ_MAX(len, 0), a->big_endian)) {
 		return -1;
 	}
 	op->size = 2;
@@ -31,6 +31,6 @@ RzAsmPlugin rz_asm_plugin_mcore = {
 	.arch = "mcore",
 	.cpus = "mcore,c-sky",
 	.bits = 32,
-	.endian = RZ_SYS_ENDIAN_BIG,
+	.endian = RZ_SYS_ENDIAN_BI,
 	.disassemble = &disassemble,
 };

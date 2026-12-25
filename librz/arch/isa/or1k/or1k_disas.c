@@ -88,7 +88,7 @@ insn_extra_t extra_0x6[] = {
 
 insn_extra_t extra_0x8[] = {
 	{ (0x08 << 26) | (0x0), "l.sys", INSN_K, INSN_OPCODE_MASK | 0x3ff << 16 },
-	{ (0x08 << 26) | (0x100), "l.trap", INSN_K, INSN_OPCODE_MASK | 0x3ff << 16 },
+	{ (0x08 << 26) | (0x100 << 16), "l.trap", INSN_K, INSN_OPCODE_MASK | 0x3ff << 16 },
 	{ (0x08 << 26) | (0x2000000), "l.msync", INSN_X, INSN_OPCODE_MASK | 0x3ffffff },
 	{ (0x08 << 26) | (0x2800000), "l.psync", INSN_X, INSN_OPCODE_MASK | 0x3ffffff },
 	{ (0x08 << 26) | (0x3000000), "l.csync", INSN_X, INSN_OPCODE_MASK | 0x3ffffff },

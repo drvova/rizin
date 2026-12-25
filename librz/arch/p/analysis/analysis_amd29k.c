@@ -13,12 +13,12 @@ static char *amd29k_get_reg_profile(RzAnalysis *analysis) {
 		"=SR	gr3\n" // status register ??
 		"=SN	gr4\n" // also for ret
 		"=A0	lr1\n" // also for ret
-		"=A1	lr2\n"
-		"=A2	lr3\n"
-		"=A3	lr4\n"
-		"=A4	lr5\n"
-		"=A5	lr6\n"
-		"=A6	lr7\n"
+		"=A1	p0\n"
+		"=A2	p1\n"
+		"=A3	p2\n"
+		"=A4	p3\n"
+		"=A5	p4\n"
+		"=A6	p5\n"
 		"gpr	gr0     .32 0 0\n" // indirect pointer (ipa)
 		"gpr	rsp     .32 8 0\n" // stack pointer
 		"gpr	gr2     .32 16 0\n" // frame pointer
@@ -244,22 +244,22 @@ static char *amd29k_get_reg_profile(RzAnalysis *analysis) {
 		"gpr	lr93    .32 1768 0\n"
 		"gpr	lr94    .32 1776 0\n"
 		"gpr	lr95    .32 1784 0\n"
-		"gpr	v0      .32 1792 0\n"
-		"gpr	v1      .32 1800 0\n"
-		"gpr	v2      .32 1808 0\n"
-		"gpr	v3      .32 1816 0\n"
-		"gpr	v4      .32 1824 0\n"
-		"gpr	v5      .32 1832 0\n"
-		"gpr	v6      .32 1840 0\n"
-		"gpr	v7      .32 1848 0\n"
-		"gpr	v8      .32 1856 0\n"
-		"gpr	v9      .32 1864 0\n"
-		"gpr	v10     .32 1872 0\n"
-		"gpr	v11     .32 1880 0\n"
-		"gpr	v12     .32 1888 0\n"
-		"gpr	v13     .32 1896 0\n"
-		"gpr	v14     .32 1904 0\n"
-		"gpr	v15     .32 1912 0\n"
+		"gpr	lr96    .32 1792 0\n"
+		"gpr	lr97    .32 1800 0\n"
+		"gpr	lr98    .32 1808 0\n"
+		"gpr	lr99    .32 1816 0\n"
+		"gpr	lr100   .32 1824 0\n"
+		"gpr	lr101   .32 1832 0\n"
+		"gpr	lr102   .32 1840 0\n"
+		"gpr	lr103   .32 1848 0\n"
+		"gpr	lr104   .32 1856 0\n"
+		"gpr	lr105   .32 1864 0\n"
+		"gpr	lr106   .32 1872 0\n"
+		"gpr	lr107   .32 1880 0\n"
+		"gpr	lr108   .32 1888 0\n"
+		"gpr	lr109   .32 1896 0\n"
+		"gpr	lr110   .32 1904 0\n"
+		"gpr	lr111   .32 1912 0\n"
 		"gpr	lr112   .32 1920 0\n"
 		"gpr	lr113   .32 1928 0\n"
 		"gpr	lr114   .32 1936 0\n"
@@ -275,7 +275,8 @@ static char *amd29k_get_reg_profile(RzAnalysis *analysis) {
 		"gpr	lr124   .32 2016 0\n"
 		"gpr	lr125   .32 2024 0\n"
 		"gpr	lr126   .32 2032 0\n"
-		"gpr	lr127   .32 2040 0\n";
+		"gpr	lr127   .32 2040 0\n"
+		"gpr	pc      .32 2048 0\n";
 	return rz_str_dup(p);
 }
 
@@ -317,6 +318,13 @@ static int amd29k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const u
 			op->jump = amd29k_instr_jump(&instruction, addr);
 			op->fail = addr + 4;
 			op->delay = 1;
+			break;
+		case RZ_ANALYSIS_OP_TYPE_RJMP:
+			if (amd29k_instr_is_ret(&instruction)) {
+				op->type = RZ_ANALYSIS_OP_TYPE_RET;
+				op->eob = true;
+				op->delay = 1;
+			}
 			break;
 		case RZ_ANALYSIS_OP_TYPE_ICALL:
 			if (amd29k_instr_is_ret(&instruction)) {

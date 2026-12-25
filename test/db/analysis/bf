@@ -1,0 +1,19 @@
+NAME=brainfuck trap has no instruction id
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=bf
+e asm.bits=64
+wx 00ff5b
+ao @ 0x0~id:,type:
+ao @ 0x1~id:,type:
+ao @ 0x2~id:,type:
+EOF
+EXPECT=<<EOF
+id: 0
+type: trap
+id: 0
+type: trap
+id: 1
+type: cjmp
+EOF
+RUN

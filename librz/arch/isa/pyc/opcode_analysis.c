@@ -20,7 +20,7 @@ static inline void analysis_pop(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut3
 
 static inline void analysis_relative_jump_backward(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg, ut32 type) {
 	op->type = type;
-	op->jump = op->addr + 2 - (2 * oparg);
+	op->jump = op->addr + 2 + 2 * op_obj->caches - (2 * oparg);
 }
 
 static inline void analysis_BEFORE_ASYNC_WITH(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
@@ -118,7 +118,7 @@ static inline void analysis_BUILD_FUNCTION(RzAnalysisOp *op, pyc_opcode_object *
 }
 
 static inline void analysis_BUILD_LIST(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
-	analysis_pop(op, op_obj, oparg, RZ_ANALYSIS_OP_TYPE_NEW, oparg);
+	analysis_pop(op, op_obj, oparg, RZ_ANALYSIS_OP_TYPE_NEW, oparg - 1);
 }
 
 static inline void analysis_BUILD_LIST_UNPACK(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
@@ -277,11 +277,6 @@ static inline void analysis_FORMAT_VALUE(RzAnalysisOp *op, pyc_opcode_object *op
 		op->stackop = RZ_ANALYSIS_STACK_INC;
 		op->stackptr = -OBJECT_SIZE_ON_STACK;
 	}
-}
-
-static inline void analysis_FOR_LOOP(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
-	// https://github.com/python/cpython/blob/b2b1ed17819ecb24a78d07d3ff1e8e6bc6137721/Python/ceval.c#L1499
-	op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 }
 
 static inline void analysis_GET_AITER(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
@@ -705,6 +700,11 @@ static inline void analysis_FOR_ITER(RzAnalysisOp *op, pyc_opcode_object *op_obj
 	op->fail = mid;
 }
 
+static inline void analysis_FOR_LOOP(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
+	// https://github.com/python/cpython/blob/b2b1ed17819ecb24a78d07d3ff1e8e6bc6137721/Python/ceval.c#L1499
+	analysis_FOR_ITER(op, op_obj, oparg);
+}
+
 static inline void analysis_SETUP_LOOP(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
 	ut64 mid = op->jump;
 	op->jump = op->fail;
@@ -744,10 +744,6 @@ static inline void analysis_ASYNC_GEN_WRAP(RzAnalysisOp *op, pyc_opcode_object *
 
 static inline void analysis_RETURN_GENERATOR(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
 	op->type = RZ_ANALYSIS_OP_TYPE_NEW;
-}
-
-static inline void analysis_SEND(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
-	op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 }
 
 static inline void analysis_COPY_FREE_VARS(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
@@ -986,7 +982,8 @@ static inline void analysis_LOAD_SUPER_ATTR(RzAnalysisOp *op, pyc_opcode_object 
 }
 
 static inline void analysis_RETURN_CONST(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
-	op->type = RZ_ANALYSIS_OP_TYPE_UNK;
+	op->type = RZ_ANALYSIS_OP_TYPE_RET;
+	op->eob = true;
 }
 
 static inline void analysis_TO_BOOL(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
@@ -1284,7 +1281,6 @@ static op_analysis_func op_analysis[] = {
 	{ "SETUP_ASYNC_WITH", analysis_SETUP_ASYNC_WITH },
 	{ "ASYNC_GEN_WRAP", analysis_ASYNC_GEN_WRAP },
 	{ "RETURN_GENERATOR", analysis_RETURN_GENERATOR },
-	{ "SEND", analysis_SEND },
 	{ "COPY_FREE_VARS", analysis_COPY_FREE_VARS },
 	{ "JUMP_BACKWARD_NO_INTERRUPT", analysis_JUMP_BACKWARD_NO_INTERRUPT },
 	{ "MAKE_CELL", analysis_MAKE_CELL },
@@ -1301,6 +1297,8 @@ static op_analysis_func op_analysis[] = {
 	{ "COPY", analysis_COPY },
 	{ "SWAP", analysis_SWAP },
 	{ "JUMP_BACKWARD", analysis_JUMP_BACKWARD },
+	{ "INSTRUMENTED_JUMP_BACKWARD", analysis_JUMP_BACKWARD },
+	{ "INSTRUMENTED_FOR_ITER", analysis_FOR_ITER },
 	{ "POP_JUMP_FORWARD_IF_TRUE", analysis_POP_JUMP_FORWARD_IF_TRUE },
 	{ "POP_JUMP_FORWARD_IF_FALSE", analysis_POP_JUMP_FORWARD_IF_FALSE },
 	{ "POP_JUMP_FORWARD_IF_NOT_NONE", analysis_POP_JUMP_FORWARD_IF_NOT_NONE },
@@ -1363,7 +1361,11 @@ void analysis_pyc_op(RzAnalysisOp *op, pyc_opcode_object *op_obj, ut32 oparg) {
 	for (i = 0; i < (sizeof(op_analysis) / sizeof(op_analysis_func)); i++) {
 		if (!strcmp(op_analysis[i].op_name, op_obj->op_name)) {
 			op_analysis[i].func(op, op_obj, oparg);
-			break;
+			return;
 		}
+	}
+	if (op->type == RZ_ANALYSIS_OP_TYPE_ILL && *op_obj->op_name != '<') {
+		// a valid instruction without a known effect
+		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 	}
 }

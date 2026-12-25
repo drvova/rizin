@@ -78,3 +78,8 @@ d "mfpr r1,r2" db5152 0x0
 d "chmk $0x2" bc02 0x0
 d "rei" 02 0x0
 d "movc3 r1,(r2),(r3)" 28516263 0x0
+d "movo $0xf0e0d0c0b0a09080706050403020100,r0" fd7d8f000102030405060708090a0b0c0d0e0f50 0x0
+d "cvtdh r1,r2" fd325152 0x0
+d "cvtgf r1,r2" fd335152 0x0
+d "invalid" 13 0x0
+d "invalid;invalid;invalid;invalid" d0414252 0x0

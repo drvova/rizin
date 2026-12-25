@@ -12,13 +12,9 @@ import syscall "rz:syscall/odin"
 import util "rz:util/odin"
 
 // Mirrors RZ_SYS_ENDIAN_*.
-@(private = "file")
 SYSTEM_ENDIAN_NONE :: 0
-@(private = "file")
 SYSTEM_ENDIAN_LITTLE :: 1
-@(private = "file")
 SYSTEM_ENDIAN_BIG :: 2
-@(private = "file")
 SYSTEM_ENDIAN_BI :: 3
 
 // Mirrors RZ_SYS_ARCH and RZ_SYS_BITS in rz_types.h. The bits are a set of sizes

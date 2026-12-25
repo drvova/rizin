@@ -233,7 +233,7 @@ RxDesc rx_inst_descs[RX_DESC_SIZE] = {
 	{ .op = RX_OP_RTS, .tks = { RxCode(8, 0x02), RxEnd } },
 	{ .op = RX_OP_RTE, .tks = { RxCode(16, 0x7f94), RxEnd } },
 	{ .op = RX_OP_RTSD, .tks = { RxCode(8, 0x67), ImmFixedData(V0, 8), RxEnd } },
-	{ .op = RX_OP_RTSD, .tks = { RxCode(8, 0x3f), RxRegLimit(4, V0), RxRegLimit(4, V1), ImmFixedData(V0, 8), RxEnd } }, // special rn
+	{ .op = RX_OP_RTSD, .tks = { RxCode(8, 0x3f), RxRegLimit(4, V1), RxRegLimit(4, V2), ImmFixedData(V0, 8), RxEnd } }, // special rn
 	{ .op = RX_OP_SAT, .tks = { RxCode(12, 0x7e3), RxReg(4, V0), RxEnd } },
 	{ .op = RX_OP_SATR, .tks = { RxCode(16, 0x7f93), RxEnd } },
 	{ .op = RX_OP_WAIT, .tks = { RxCode(16, 0x7f96), RxEnd } },

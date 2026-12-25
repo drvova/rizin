@@ -116,6 +116,7 @@ struct propeller_cmd {
 	ut16 dst;
 	ut16 opcode;
 	ut8 immed;
+	bool is_nop; ///< the condition is never true, whatever the opcode is
 	char prefix[16];
 	char instr[PROP_INSTR_MAXLEN];
 	char operands[PROP_INSTR_MAXLEN];

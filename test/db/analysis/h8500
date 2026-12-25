@@ -122,16 +122,16 @@ EXPECT=<<EOF
 |           0x000000cd      jsr   @r5
 \           0x000000cf      rts
             0x000000d0      mov:i #0x9:16, r4
-            ;-- scb_loop_f:
-            0x000000d3      scb/f r4, -3
+        @   ;-- scb_loop_f:
+        @-> 0x000000d3      scb/f r4, -3
             0x000000d6      mov:i #0x9:16, r4
             ;-- scb_loop_ne:
-            0x000000d9      cmp:g.b #0x41, @r6+
-            0x000000dc      scb/ne r4, -6
+        .-> 0x000000d9      cmp:g.b #0x41, @r6+
+        `=< 0x000000dc      scb/ne r4, -6
             0x000000df      mov:i #0x9:16, r4
             ;-- scb_loop_eq:
-            0x000000e2      cmp:g.b #0x41, @r6+
-            0x000000e5      scb/eq r4, -6
+        .-> 0x000000e2      cmp:g.b #0x41, @r6+
+        `=< 0x000000e5      scb/eq r4, -6
             0x000000e8      bsr   +7                                   ; sym.func_demo
         ,=< 0x000000ea      bra   +7
         |   ; CALL XREF from fcn.00000001 @ 0xcb
@@ -214,7 +214,7 @@ name: sym.varfunc
 size: 123
 is-pure: true
 realsz: 123
-stackframe: 250
+stackframe: 10
 cyclomatic-cost: 0
 cyclomatic-complexity: 3
 loops: 0
@@ -230,13 +230,15 @@ noreturn: false
 in-degree: 3
 out-degree: 1
 data-xrefs:
-locals: 0
-args: 3
+locals: 2
+args: 1
+var int16_t var_8h @ stack - 0x8
+var int16_t var_2h @ stack - 0x2
 arg int16_t arg_4h @ stack + 0x4
-arg int16_t arg_f8h @ stack + 0xf8
-arg int16_t arg_feh @ stack + 0xfe
             ; CALL XREF from sym.main @ 0x9a
-/ sym.varfunc(int16_t arg_4h @ stack + 0x4, int16_t arg_f8h @ stack + 0xf8, int16_t arg_feh @ stack + 0xfe);
+/ sym.varfunc(int16_t arg_4h @ stack + 0x4);
+|           ; var int16_t var_8h @ stack - 0x8
+|           ; var int16_t var_2h @ stack - 0x2
 |           0x00000018      link  fp, #0xf8:8
 |           0x0000001a      mov:f.w @(4:8, r6), r0
 |           0x0000001c      cmp.w #0x1:16, r0
@@ -275,20 +277,20 @@ arg int16_t arg_feh @ stack + 0xfe
 |           0x00000082      mov:g.w r1, @-r7
 |           0x00000084      jsr   @0x4:16                              ; sym.leaffunc; RELOC 2 .text @ 0x00000000
 |           0x00000087      add:q.b #0x8:16, r7
-|           0x0000008b      mov:f.w @(248:8, r6), r0
-|           0x0000008d      mov:f.w r0, @(252:8, r6)
-|           0x0000008f      mov:f.w @(254:8, r6), r0
+|           0x0000008b      mov:f.w @(-8:8, r6), r0
+|           0x0000008d      mov:f.w r0, @(-4:8, r6)
+|           0x0000008f      mov:f.w @(-2:8, r6), r0
 |           0x00000091      unlk  fp
 \           0x00000092      rts
+var int16_t var_8h @ stack - 0x8
+var int16_t var_2h @ stack - 0x2
 arg int16_t arg_4h @ stack + 0x4
-arg int16_t arg_f8h @ stack + 0xf8
-arg int16_t arg_feh @ stack + 0xfe
 * arg_4h
 R 0x1a  mov:f.w @(4:8, r6), r0
-* arg_f8h
-R 0x8b  mov:f.w @(248:8, r6), r0
-* arg_feh
-R 0x8f  mov:f.w @(254:8, r6), r0
+* var_8h
+R 0x8b  mov:f.w @(-8:8, r6), r0
+* var_2h
+R 0x8f  mov:f.w @(-2:8, r6), r0
 offset: 0x00000004
 name: sym.leaffunc
 size: 20
@@ -357,4 +359,78 @@ EXPECT=<<EOF
 [{"offset":0,"type":"jmp","jump":0},{"offset":2,"type":"nop"},{"offset":4,"type":"cjmp","jump":0,"fail":6}]
 EOF
 EXPECT_ERR=
+RUN
+
+NAME=h8500 condition flags
+FILE==
+CMDS=<<EOF
+e asm.arch=h8500
+ar pc=0xffffff
+ar C
+ar N
+ar pc=0
+ar ccr=9
+ar N
+ar Z
+ar V
+ar C
+EOF
+EXPECT=<<EOF
+C = 0x0
+N = 0x0
+N = 0x1
+Z = 0x0
+V = 0x0
+C = 0x1
+EOF
+RUN
+
+NAME=h8500 scb jump targets
+FILE==
+CMDS=<<EOF
+e asm.arch=h8500
+s 0x100
+wx 01b9fd06ba1007bb20
+ao 3~^jump,fail
+EOF
+EXPECT=<<EOF
+jump: 0x00000100
+fail: 0x00000103
+jump: 0x00000116
+fail: 0x00000106
+jump: 0x00000129
+fail: 0x00000109
+EOF
+RUN
+
+NAME=h8500 effects on the stack pointer
+FILE==
+CMDS=<<EOF
+e asm.arch=h8500
+wx 17f81fff000f11191108
+ao 4~^stack
+EOF
+EXPECT=<<EOF
+stackop: inc
+stackptr: 10
+stackop: inc
+stackptr: 258
+stackop: reset
+stackop: inc
+stackptr: -4
+EOF
+RUN
+
+NAME=h8500 operand values
+FILE==
+CMDS=<<EOF
+e asm.arch=h8500
+wx 6112a00c
+e asm.decode=true
+pi 2
+EOF
+EXPECT=<<EOF
+r1 = 0x12
+-1 += ?
+EOF
 RUN

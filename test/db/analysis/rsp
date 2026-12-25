@@ -1,0 +1,20 @@
+NAME=rsp return
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=rsp
+e asm.bits=32
+e cfg.bigendian=true
+wx 03e00008
+pi 1
+ao~^type
+wx 03a00008
+pi 1
+ao~^type
+EOF
+EXPECT=<<EOF
+jr ra
+type: ret
+jr sp
+type: ujmp
+EOF
+RUN

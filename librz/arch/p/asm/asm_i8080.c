@@ -10,7 +10,10 @@
 
 static int do_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	int dlen = i8080_disasm(buf, len, &op->buf_asm);
-	return op->size = RZ_MAX(0, dlen);
+	if (dlen < 0) {
+		return op->size = 0;
+	}
+	return op->size = RZ_MAX(1, dlen);
 }
 
 RzAsmPlugin rz_asm_plugin_i8080 = {

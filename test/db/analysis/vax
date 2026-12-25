@@ -230,7 +230,7 @@ jump: 0x00001000
 fail: 0x00000007
 family: cpu
 stackop: inc
-stackptr: -4
+stackptr: 4
 ----
 address: 0x0
 opcode: ret
@@ -250,7 +250,7 @@ opex:
   operands: []
 family: cpu
 stackop: inc
-stackptr: 4
+stackptr: -4
 ----
 address: 0x0
 opcode: pushl r1
@@ -272,7 +272,7 @@ opex:
       value: "r1"
 family: cpu
 stackop: inc
-stackptr: -4
+stackptr: 4
 ----
 address: 0x0
 opcode: addf2 r1,r2
@@ -441,5 +441,59 @@ clrl r3
 ---function---
 name: loc.___mpn_addmul_1
 size: 487
+EOF
+RUN
+
+NAME=vax jumps through a pointer or a table
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=vax
+e asm.bits=32
+wx 17af05
+ao~^type,jump:
+wx 17bf05
+ao~^type,jump:
+wx 1741af05
+ao~^type,jump:
+wx 16bf05
+ao~^type,jump:
+wx fb00bf05
+ao~^type,jump:
+EOF
+EXPECT=<<EOF
+type: jmp
+jump: 0x00000008
+type: ujmp
+type: ujmp
+type: ucall
+type: ucall
+EOF
+RUN
+
+NAME=vax loops with G_ and H_floating counters
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=vax
+e asm.bits=32
+wx 4f0102510500
+ao~^type,jump:,fail:,family:
+wx fd4f0102510500
+ao~^type,jump:,fail:,family:
+wx fd6f0102510500
+ao~^type,jump:,fail:,family:
+EOF
+EXPECT=<<EOF
+type: cjmp
+jump: 0x0000000b
+fail: 0x00000006
+family: fpu
+type: cjmp
+jump: 0x0000000c
+fail: 0x00000007
+family: fpu
+type: cjmp
+jump: 0x0000000c
+fail: 0x00000007
+family: fpu
 EOF
 RUN

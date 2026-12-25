@@ -8,11 +8,11 @@
 static LuaInstruction encode_instruction(const ut8 opcode, const char *arg_start, const ut16 flag, const ut8 arg_num) {
 	rz_return_val_if_fail((arg_num > 0) && (arg_num <= LUA_MAX_ARGS0), LUA_INVALID_INSTRUCTION);
 	LuaInstruction instruction = 0;
-	int args[LUA_MAX_ARGS0];
+	int args[LUA_MAX_ARGS0] = { 0 };
 	int cur_cnt = 0;
 	int temp = 0;
 
-	if (!load_args_asm(arg_start, args)) {
+	if (load_args_asm(arg_start, args, LUA_MAX_ARGS0) < arg_num) {
 		return LUA_INVALID_INSTRUCTION;
 	}
 
@@ -53,7 +53,11 @@ ut32 get_instruction50(const ut8 opcode, const char *arg_start) {
 		instruction = encode_instruction(opcode, arg_start,
 			PARAM_A | PARAM_B, 2);
 		break;
-	case OP_TEST:
+	case OP_CLOSE:
+		instruction = encode_instruction(opcode, arg_start,
+			PARAM_A, 1);
+		break;
+	case OP_TFORLOOP:
 		instruction = encode_instruction(opcode, arg_start,
 			PARAM_A | PARAM_C, 2);
 		break;
@@ -61,6 +65,8 @@ ut32 get_instruction50(const ut8 opcode, const char *arg_start) {
 	case OP_GETGLOBAL:
 	case OP_SETGLOBAL:
 	case OP_CLOSURE:
+	case OP_SETLIST:
+	case OP_SETLISTO:
 		instruction = encode_instruction(opcode, arg_start,
 			PARAM_A | PARAM_Bx, 2);
 		break;
@@ -71,8 +77,8 @@ ut32 get_instruction50(const ut8 opcode, const char *arg_start) {
 		break;
 	case OP_CONCAT:
 	case OP_CALL:
+	case OP_TAILCALL:
 	case OP_NEWTABLE:
-	case OP_SETLIST:
 	case OP_LOADBOOL:
 	case OP_SELF:
 	case OP_SETTABLE:
@@ -83,13 +89,18 @@ ut32 get_instruction50(const ut8 opcode, const char *arg_start) {
 	case OP_DIV:
 	case OP_EQ:
 	case OP_LT:
+	case OP_LE:
+	case OP_TEST:
 	case OP_GETTABLE:
 		instruction = encode_instruction(opcode, arg_start,
 			PARAM_A | PARAM_B | PARAM_C, 3);
 		break;
 	case OP_JMP:
+		instruction = encode_instruction(opcode, arg_start,
+			PARAM_sBx, 1);
+		break;
 	case OP_FORLOOP:
-	case OP_TFORLOOP:
+	case OP_TFORPREP:
 		instruction = encode_instruction(opcode, arg_start,
 			PARAM_A | PARAM_sBx, 2);
 		break;

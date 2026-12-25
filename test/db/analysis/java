@@ -61,8 +61,8 @@ iload_2
 tableswitch default: 0x2a
 case 0: goto 0x24
 case 1: goto 0x27
-iinc 2 254
-iinc 2 255
+iinc 2 -2
+iinc 2 -1
 iconst_0
 istore_1
 iload_1
@@ -1691,4 +1691,135 @@ EXPECT=<<EOF
 pc = 0x00000000
 EOF
 EXPECT_ERR=
+RUN
+
+
+NAME=java af of a tableswitch in a loop
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=java
+wx 033c1aaa0000000000002d00000001000000030000001c000000240000002a8401011b3ba7ffde840102a7000c1007ac8400ffa7ffcf1bac
+af @ 0
+pif @ 0
+EOF
+EXPECT=<<EOF
+iconst_0
+istore_1
+iload_0
+tableswitch default: 0x30
+case 1: goto 0x1f
+case 2: goto 0x27
+case 3: goto 0x2d
+iinc 1 1
+iload_1
+istore_0
+goto 0x2
+iinc 1 2
+goto 0x36
+bipush 7
+ireturn
+iinc 0 -1
+goto 0x2
+iload_1
+ireturn
+EOF
+RUN
+
+
+NAME=java af of a lookupswitch in a loop
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=java
+wx 033c1aab0000000000003500000003ffffff9c00000024000007d00000002c000493e0000000328401011b3ba7ffd6840102a7000c1007ac8400ffa7ffc71bac
+af @ 0
+pif @ 0
+EOF
+EXPECT=<<EOF
+iconst_0
+istore_1
+iload_0
+lookupswitch default: 0x38
+case -100: goto 0x27
+case 2000: goto 0x2f
+case 300000: goto 0x35
+iinc 1 1
+iload_1
+istore_0
+goto 0x2
+iinc 1 2
+goto 0x3e
+bipush 7
+ireturn
+iinc 0 -1
+goto 0x2
+iload_1
+ireturn
+EOF
+RUN
+
+
+NAME=java lookupswitch without cases
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=java
+wx 1aab0000000000000c0000000004ac
+pi 4 @ 0
+EOF
+EXPECT=<<EOF
+iload_0
+lookupswitch default: 0xd
+iconst_1
+ireturn
+EOF
+RUN
+
+
+NAME=java af of two switches after each other
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=java
+wx 1aaa00000000000018000000000000000100000018000000181aab0000000000001400000001ffffff9c0000001604ac05ac
+af @ 0
+pif @ 0
+EOF
+EXPECT=<<EOF
+iload_0
+tableswitch default: 0x19
+case 0: goto 0x19
+case 1: goto 0x19
+iload_0
+lookupswitch default: 0x2e
+case -100: goto 0x30
+iconst_1
+ireturn
+iconst_2
+ireturn
+EOF
+RUN
+
+
+NAME=java switches with targets before the switch
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=java
+wx 0000000000000000aa000000fffffff8ffffffff00000000fffffff9fffffffaab000000ffffffe00000000100000001fffffffc
+pi 5 @ 8
+ao 1 @ 8~jump
+ao 1 @ 24~jump
+ao 1 @ 28~jump
+ao 1 @ 32~jump
+ao 1 @ 44~jump
+EOF
+EXPECT=<<EOF
+tableswitch default: 0x0
+case -1: goto 0x1
+case 0: goto 0x2
+lookupswitch default: 0x0
+case 1: goto 0x1c
+jump: 0x00000000
+jump: 0x00000001
+jump: 0x00000002
+jump: 0x00000000
+jump: 0x0000001c
+EOF
 RUN

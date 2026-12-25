@@ -7,6 +7,55 @@
 // Odin, because they are hidden here.
 #pragma GCC visibility push(hidden)
 #include "rz_arch_plugins.h"
+
+// The plugins that are written in Odin. They are put together here, because an
+// Odin constant cannot contain the address of a variable.
+#define ODIN_ASM_PLUGIN(name) \
+	extern RzAsmPlugin rz_asm_plugin_##name; \
+	RzArchPlugin rz_arch_plugin_##name = { &rz_asm_plugin_##name, NULL, NULL };
+#define ODIN_PLUGIN(name) \
+	extern RzAsmPlugin rz_asm_plugin_##name; \
+	extern RzAnalysisPlugin rz_analysis_plugin_##name; \
+	RzArchPlugin rz_arch_plugin_##name = { &rz_asm_plugin_##name, &rz_analysis_plugin_##name, NULL };
+#define ODIN_PLUGIN_WITH_PARSER(name) \
+	extern RzAsmPlugin rz_asm_plugin_##name; \
+	extern RzAnalysisPlugin rz_analysis_plugin_##name; \
+	extern RzParsePlugin rz_parse_plugin_##name##_pseudo; \
+	RzArchPlugin rz_arch_plugin_##name = { &rz_asm_plugin_##name, &rz_analysis_plugin_##name, &rz_parse_plugin_##name##_pseudo };
+
+ODIN_PLUGIN(amd29k)
+ODIN_PLUGIN(bf)
+ODIN_PLUGIN_WITH_PARSER(chip8)
+ODIN_PLUGIN(cil)
+ODIN_PLUGIN(cr16)
+ODIN_PLUGIN_WITH_PARSER(dalvik)
+ODIN_ASM_PLUGIN(dcpu16)
+ODIN_PLUGIN(ebc)
+ODIN_PLUGIN(h8500)
+ODIN_PLUGIN(i4004)
+ODIN_PLUGIN(i8080)
+ODIN_PLUGIN(java)
+ODIN_ASM_PLUGIN(lh5801)
+ODIN_ASM_PLUGIN(lm32)
+ODIN_PLUGIN_WITH_PARSER(luac)
+ODIN_PLUGIN(malbolge)
+ODIN_PLUGIN(mcore)
+ODIN_PLUGIN(mcs96)
+ODIN_PLUGIN(milstd1750)
+ODIN_PLUGIN(msp430)
+ODIN_PLUGIN(null)
+ODIN_PLUGIN(or1k)
+ODIN_PLUGIN(propeller)
+ODIN_PLUGIN(pyc)
+ODIN_PLUGIN(rl78)
+ODIN_PLUGIN(rsp)
+ODIN_PLUGIN(rx)
+ODIN_PLUGIN(snes)
+ODIN_PLUGIN(spc700)
+ODIN_PLUGIN(v810)
+ODIN_PLUGIN(vax)
+ODIN_PLUGIN_WITH_PARSER(wasm)
+ODIN_PLUGIN(xap)
 #pragma GCC visibility pop
 
 /**

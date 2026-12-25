@@ -14,7 +14,7 @@ static int mcs96_archinfo(RzAnalysis *a, RzAnalysisInfoType query) {
 	case RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE:
 		return 1;
 	case RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE:
-		return 6;
+		return 7; // with the prefix 0xfe
 	case RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN:
 		return 1;
 	case RZ_ANALYSIS_ARCHINFO_DATA_ALIGN:
@@ -127,11 +127,10 @@ static RzStructuredData *mcs96_opex(const ut8 *buf, const int size, ut32 isa_bit
 		opex_add_reg(operands, tbase);
 		opex_add_reg(operands, index);
 		opex_add_imm(operands, mask);
-	} else if (instr_fmt & MCS96_FMT_OPC_IMM11_BYTEOPR && size == 3) {
-		st16 imm11 = extract_disp11(opcode, buf[2]);
-		ut8 reg = buf[1];
-		opex_add_reg(operands, reg);
-		opex_add_imm(operands, imm11);
+	} else if (instr_fmt & MCS96_FMT_OPC_BIT_JUMP && size == 3) {
+		opex_add_reg(operands, buf[1]);
+		opex_add_imm(operands, opcode & 0x7);
+		opex_add_imm(operands, (st8)buf[2]);
 	} else if (instr_fmt & MCS96_FMT_OPC_IMM24 && size == 4) {
 		ut32 imm = (ut32)rz_read_le24(buf + 1);
 		opex_add_imm(operands, imm);
@@ -261,7 +260,7 @@ static int mcs96_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, c
 
 	// for valid instructions, a positive integer returned from mcs96_len guarantees:
 	// 1. size > 0
-	// 2. size >= len
+	// 2. size <= len
 	// there should be no need to check for size > len after this point.
 	if (size <= 0) {
 		return -1;
@@ -321,7 +320,7 @@ static int mcs96_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, c
 		analyze_shift_count(op, buf[1]);
 		break;
 	case MCS96_XCH_0B:
-		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
+		op->type = RZ_ANALYSIS_OP_TYPE_XCHG;
 		break;
 	case MCS96_SHRL_0C:
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR;
@@ -468,7 +467,7 @@ static int mcs96_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, c
 		op->eob = true;
 		break;
 	case MCS96_AND_40:
-		if (size == 4 && buf[size - 1] == 0x04) { // RPT/RPTxxx/RPTI/RPTIxxx
+		if (decode_repeat(buf, size, isa_bit)) {
 			op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 		} else {
 			op->type = RZ_ANALYSIS_OP_TYPE_AND;
@@ -894,6 +893,11 @@ static int mcs96_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, c
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 		break;
 	case MCS96_MUL_DIV_FE: {
+		if (size == 1) {
+			// not a prefix of the next byte
+			op->type = RZ_ANALYSIS_OP_TYPE_ILL;
+			break;
+		}
 		const ut32 fe_idx = compute_fe_index(buf[1]);
 		switch (fe_idx) {
 		case 0:
@@ -905,6 +909,7 @@ static int mcs96_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, c
 		case 4:
 		case 5:
 			op->type = RZ_ANALYSIS_OP_TYPE_DIV;
+			break;
 		default:
 			break;
 		}
@@ -984,7 +989,7 @@ static int mcs96_analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, c
 	case MCS96_PUSH_CB:
 		switch (addr_mode) {
 		case MCS96_ADDRESSING_REG_DIRECT:
-			op->ptr = rz_read_le16(buf + 1);
+			op->ptr = buf[1];
 			op->refptr = 2;
 			break;
 		case MCS96_ADDRESSING_IMMEDIATE:

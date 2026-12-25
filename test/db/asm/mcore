@@ -1,0 +1,70 @@
+d "bkpt" 0000
+d "sync" 0100
+d "rte" 0200
+d "trap 0x2" 0a00
+d "mvc r3" 2300
+d "jmp r15" cf00
+d "jsr r2" d200
+d "tstnbz r4" 9401
+d "movt r2, r1" 1202
+d "illegal" 1204
+d "subu r2, r1" 1205
+d "cmphs r2, r1" 120c
+d "cmplt r2, r1" 120d
+d "mfcr r1, vbr" 1110
+d "psrclr 0x3" f311
+d "psrset 0x4" fc11
+d "mov r2, r1" 1212
+d "ixw r2, r1" 1215
+d "mtcr r1, cr31" f119
+d "asr r2, r1" 121a
+d "ixh r2, r1" 121d
+d "addi r1, r1, 0x20" f121
+d "cmplti r1, 0x1" 0122
+d "subi r1, 0x2" 1124
+d "rsubi r1, 0x1" 1128
+d "bmaski r1, 0x20" 012c
+d "divu r1" 112c
+d "mflos r1" 212c
+d "mfhis r1" 312c
+d "mtlo r1" 412c
+d "mthi r1" 512c
+d "mflo r1" 612c
+d "mfhi r1" 712c
+d "bmaski r1, 0x8" 812c
+d "bmaski r1, 0x1f" f12d
+d "illegal" 4132
+d "bgeni r1, 0x7" 7132
+d "bgeni r1, 0xf" f132
+d "bgeni r1, 0x10" 0133
+d "bseti r1, 0x1f" f135
+d "btsti r1, 0x1" 1136
+d "lsrc r1" 013e
+d "lsri r1, 0x4" 413e
+d "omflip3 r2, r1" 1243
+d "illegal" 1248
+d "muls r2, r1" 1250
+d "vmulsws r2, r1" 125e
+d "illegal" 125f
+d "movi r1, 0x7f" f167
+d "mulsh r2, r1" 1268
+d "cprgr r1, r5" 5108
+d "cpwgr r1, r5" 5126
+d "cprcr r1, 0x1f" f96b
+d "cpwcr r1, 0x1f" f96f
+d "ld.w r3, (r2, 0x4)" 1283
+d "st.b r3, (r2, 0x1)" 12b3
+d "ld.h r3, (r2, 0x2)" 12c3
+# branches are relative to the next instruction, and signed
+d "bt 0x1000" ffe7 0x1000
+d "bf 0x1002" 00e8 0x1000
+d "br 0x1800" fff3 0x1000
+d "bsr 0x802" 00fc 0x1000
+# the literal pool is aligned to 4 bytes
+d "jmpi [0x1004]" 0170 0x1000
+d "jsri [0x1008]" 017f 0x1002
+d "lrw r1, [0x13fc]" ff71 0x1000
+# big endian
+dE "mov r2, r1" 1212
+dE "bt 0x1000" e7ff 0x1000
+dE "movi r1, 0x7f" 67f1

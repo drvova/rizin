@@ -207,18 +207,13 @@ RZ_OWN RzILOpEffect *set_inv_flags(const char *result_name, const char *old_dest
 					update_sr_v_flag(is_overflow, update_sr_clear_vcnz(MSP430_GETR(MSP430_SR)))))));
 }
 
-RZ_OWN RzILOpEffect *set_sub_flags(const char *source_name, const char *neginc_source_name, const char *dst_name, const char *result_name,
-	RZ_OWN RzILOpBitVector *carry_const, RZ_OWN RzILOpBitVector *overflow_const) {
+RZ_OWN RzILOpEffect *set_dadc_flags(const char *operand_name, const char *result_name) {
 	// n z as usual
 	RzILOpBitVector *nz = update_sr_nz_flags(VARL(result_name), update_sr_clear_vcnz(MSP430_GETR(MSP430_SR)));
-	// c especially for the sub
-	RzILOpBitVector *_cnz = update_sr_c_flag_add(VARL(neginc_source_name), VARL(dst_name), VARL(result_name), nz);
-	RzILOpBitVector *cnz = update_sr_c_flag(EQ(VARL(source_name), carry_const), _cnz);
-	// v especially for the sub
-	RzILOpBitVector *_vcnz = update_sr_v_flag_add(VARL(neginc_source_name), VARL(dst_name), VARL(result_name), cnz);
-	RzILOpBitVector *vcnz = update_sr_v_flag(EQ(VARL(source_name), overflow_const), _vcnz);
+	// c if all digits overflowed
+	RzILOpBitVector *cnz = update_sr_c_flag(AND(INV(IS_ZERO(VARL(operand_name))), IS_ZERO(VARL(result_name))), nz);
 
-	return MSP430_SETR(MSP430_SR, vcnz);
+	return MSP430_SETR(MSP430_SR, cnz);
 }
 
 RzILOpEffect *set_setc_flags() {
@@ -246,7 +241,7 @@ RzILOpEffect *set_clrz_flags() {
 }
 
 RzILOpBool *check_if_zero_carry() {
-	return IS_ZERO(LOGAND(MSP430_GETR(MSP430_SP), U16(1)));
+	return IS_ZERO(LOGAND(MSP430_GETR(MSP430_SR), U16(1)));
 }
 
 #include <rz_il/rz_il_opbuilder_end.h>

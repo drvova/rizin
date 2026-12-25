@@ -1,0 +1,17 @@
+NAME=or1k register tracking
+FILE==
+CMDS=<<EOF
+e asm.arch=or1k
+e asm.bits=32
+wx 186000019c63fffc44001800
+ao 3~^jump
+wx 1860000118800002
+wx 9c640005 @ 8
+wx 44001800 @ 12
+ao 4~^jump
+EOF
+EXPECT=<<EOF
+jump: 0x0000fffc
+jump: 0x00020005
+EOF
+RUN

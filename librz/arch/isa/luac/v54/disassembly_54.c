@@ -113,8 +113,10 @@ bool get_asm_string54(const LuaOpCode54 opcode, const ut32 instruction, RzStrBuf
 	case OP_LT: /*	        A B k	if ((R[A] <  R[B]) ~= k) then pc++		*/
 	case OP_LE: /*	        A B k	if ((R[A] <= R[B]) ~= k) then pc++		*/
 	case OP_TESTSET: /*	A B k	if (not R[B] == k) then pc++ else R[A] := R[B]	*/
-	case OP_EQK: /*	        A B k	if ((R[A] == K[B]) ~= k) then pc++		*/
 		rz_strf(tmp_asm_string, "%s r%" PFMT32d " r%" PFMT32d "%s", opnames[opcode], a, b, print_isk);
+		break;
+	case OP_EQK: /*	        A B k	if ((R[A] == K[B]) ~= k) then pc++		*/
+		rz_strf(tmp_asm_string, "%s r%" PFMT32d " %" PFMT32d "%s", opnames[opcode], a, b, print_isk);
 		break;
 		/* iABC - A & sB with k instructions */
 	case OP_EQI: /*	        A sB k	if ((R[A] == sB) ~= k) then pc++		*/

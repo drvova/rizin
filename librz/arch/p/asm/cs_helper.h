@@ -21,6 +21,17 @@ typedef struct {
 	csh handle;
 } CapstoneContext;
 
+// The plugins open their Capstone handle when they disassemble, because the mode
+// depends on the settings of \p a. Disassemble something, to have a handle for
+// the current settings.
+static inline void capstone_plugin_open(const RzAsm *a) {
+	static const ut8 zeros[8] = { 0 };
+	RzAsmOp op;
+	rz_asm_op_init(&op);
+	a->cur->disassemble(a, &op, zeros, sizeof(zeros));
+	rz_asm_op_fini(&op);
+}
+
 #define CAPSTONE_PLUGIN_INIT(name) \
 	static bool name##_init(void **user) { \
 		CapstoneContext *ctx = RZ_NEW0(CapstoneContext); \
@@ -54,7 +65,10 @@ typedef struct {
 		} \
 		CapstoneContext *ctx = (CapstoneContext *)a->plugin_data; \
 		int i; \
-		a->cur->disassemble(a, NULL, NULL, -1); \
+		capstone_plugin_open(a); \
+		if (!ctx->handle) { \
+			return NULL; \
+		} \
 		if (id != -1) { \
 			const char *vname = cs_insn_name(ctx->handle, id); \
 			if (json) { \

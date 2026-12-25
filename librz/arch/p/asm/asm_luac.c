@@ -57,17 +57,16 @@ int rz_luac_disasm(const RzAsm *a, RzAsmOp *opstruct, const ut8 *buf, int len) {
 }
 
 int rz_luac_asm(const RzAsm *a, RzAsmOp *opstruct, const char *str) {
-	if (rz_str_startswith(a->cpu, "luajit")) {
-		return 0;
-	}
-	int str_len = strlen(str);
-
-	rz_return_val_if_fail(str && str_len > 0, false);
+	rz_return_val_if_fail(str && *str, false);
 
 	if (!a->cpu) {
 		RZ_LOG_ERROR("assembler: lua: no version info, specify it with `asm.cpu` option\n");
 		return -1;
 	}
+	if (rz_str_startswith(a->cpu, "luajit")) {
+		return 0;
+	}
+	int str_len = strlen(str);
 
 	/* Find the opcode */
 	const char *opcode_start = str; ///< point to the header

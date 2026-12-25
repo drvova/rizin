@@ -9,6 +9,7 @@
 typedef struct {
 	ut32 cpu[32]; ///< register contents
 	ut32 cpu_enable; ///< allows to treat only registers with known value as valid
+	ut64 last_addr; ///< address of the instruction analysed before
 } or1k_context_t;
 
 /**
@@ -78,7 +79,7 @@ static int insn_to_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, insn_t *descr,
 	case 0x11: /* l.jr */
 		o.rb = get_operand_value(insn, type_descr, INSN_OPER_B);
 		op->eob = true;
-		if (ctx->cpu_enable & (1 << o.rb)) {
+		if (ctx->cpu_enable & (1u << o.rb)) {
 			op->jump = ctx->cpu[o.rb];
 		}
 		op->delay = 1;
@@ -86,7 +87,7 @@ static int insn_to_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, insn_t *descr,
 	case 0x12: /* l.jalr */
 		o.rb = get_operand_value(insn, type_descr, INSN_OPER_B);
 		op->eob = true;
-		if (ctx->cpu_enable & (1 << o.rb)) {
+		if (ctx->cpu_enable & (1u << o.rb)) {
 			op->jump = ctx->cpu[o.rb];
 		}
 		op->delay = 1;
@@ -97,7 +98,7 @@ static int insn_to_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, insn_t *descr,
 			o.rd = get_operand_value(insn, type_descr, INSN_OPER_D);
 			o.k = get_operand_value(insn, type_descr, INSN_OPER_K);
 			ctx->cpu[o.rd] = o.k << 16;
-			ctx->cpu_enable |= (1 << o.rd);
+			ctx->cpu_enable |= (1u << o.rd);
 			break;
 		case 1: /* l.macrc */
 			break;
@@ -107,22 +108,29 @@ static int insn_to_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, insn_t *descr,
 		o.rd = get_operand_value(insn, type_descr, INSN_OPER_D);
 		o.ra = get_operand_value(insn, type_descr, INSN_OPER_A);
 		o.i = get_operand_value(insn, type_descr, INSN_OPER_I);
-		if (ctx->cpu_enable & (1 << o.ra) & ctx->cpu_enable & (1 << o.rd)) {
-			ctx->cpu[o.rd] = ctx->cpu[o.ra] | o.i;
-			ctx->cpu_enable |= (1 << o.rd);
+		if (ctx->cpu_enable & (1u << o.ra)) {
+			/* the same instruction can be analysed several times in a row */
+			if (o.rd != o.ra || addr != ctx->last_addr) {
+				ctx->cpu[o.rd] = ctx->cpu[o.ra] + (st32)(st16)o.i;
+			}
+			ctx->cpu_enable |= (1u << o.rd);
 			op->ptr = ctx->cpu[o.rd];
 			op->direction = 8; /* reference */
+		} else {
+			ctx->cpu_enable &= ~(1u << o.rd);
 		}
 		break;
 	case 0x2a: /* l.ori */
 		o.rd = get_operand_value(insn, type_descr, INSN_OPER_D);
 		o.ra = get_operand_value(insn, type_descr, INSN_OPER_A);
 		o.i = get_operand_value(insn, type_descr, INSN_OPER_I);
-		if (ctx->cpu_enable & (1 << o.ra)) {
+		if (ctx->cpu_enable & (1u << o.ra)) {
 			ctx->cpu[o.rd] = ctx->cpu[o.ra] | o.i;
-			ctx->cpu_enable |= (1 << o.rd);
+			ctx->cpu_enable |= (1u << o.rd);
 			op->ptr = ctx->cpu[o.rd];
 			op->direction = 8; /* reference */
+		} else {
+			ctx->cpu_enable &= ~(1u << o.rd);
 		}
 		break;
 	default:
@@ -135,6 +143,7 @@ static int insn_to_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, insn_t *descr,
 		/* FIXME: handle delay slot after branches */
 		ctx->cpu_enable = 0;
 	}
+	ctx->last_addr = addr;
 	return 4;
 }
 
@@ -143,6 +152,10 @@ static int or1k_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, 
 	ut8 opcode_idx;
 	insn_t *insn_descr;
 	insn_extra_t *extra_descr;
+
+	if (len < 4) {
+		return -1;
+	}
 
 	/* read instruction and basic opcode value */
 	insn = rz_read_be32(data);
@@ -182,6 +195,7 @@ static bool or1k_init(void **user) {
 		return false;
 	}
 
+	ctx->last_addr = UT64_MAX;
 	*user = ctx;
 	return true;
 }

@@ -25,7 +25,11 @@ static const char *mal_dis(ut64 c, const ut8 *buf, ut64 len) {
 
 static int __disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	const char *opstr = mal_dis(a->pc, buf, len);
-	return op->size = opstr ? 1 : 0;
+	if (!opstr) {
+		return op->size = 0;
+	}
+	rz_strbuf_set(&op->buf_asm, opstr);
+	return op->size = 1;
 }
 
 RzAsmPlugin rz_asm_plugin_malbolge = {

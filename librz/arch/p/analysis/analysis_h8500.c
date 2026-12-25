@@ -45,16 +45,16 @@ static void h8500_op2val(AContext *ctx, RzAnalysisValue *av, H8500Operand *iop) 
 		break;
 	case AddrIMM:
 		av->type = RZ_ANALYSIS_VAL_IMM;
-		av->imm = iop->imm;
+		av->imm = (st32)iop->imm;
 		break;
 	case AddrAbs:
 		av->type = RZ_ANALYSIS_VAL_MEM;
-		av->absolute = iop->imm;
+		av->base = iop->aa;
 		break;
 	case AddrPCRel:
 		av->type = RZ_ANALYSIS_VAL_MEM;
-		av->base =
-			av->delta = iop->disp;
+		av->base = NEXT_PC;
+		av->delta = iop->disp;
 		break;
 	case AddrRIDisp:
 		av->type = RZ_ANALYSIS_VAL_MEM;
@@ -210,12 +210,12 @@ static void h8500_analyze(AContext *ctx) {
 	case LINK:
 		ctx->aop->type = RZ_ANALYSIS_OP_TYPE_UNK;
 		ctx->aop->stackop = RZ_ANALYSIS_STACK_INC;
-		ctx->aop->stackptr = (st64)IOP(0)->disp;
+		// pushes fp and adds the signed immediate to the stack pointer
+		ctx->aop->stackptr = 2 - (ctx->ins->size == 2 ? (st8)IOP(0)->imm : (st16)IOP(0)->imm);
 		break;
 	case UNLK:
 		ctx->aop->type = RZ_ANALYSIS_OP_TYPE_UNK;
-		ctx->aop->stackop = RZ_ANALYSIS_STACK_INC;
-		ctx->aop->stackptr = 2;
+		ctx->aop->stackop = RZ_ANALYSIS_STACK_RESET;
 		break;
 	case MOV:
 	case MOVFPE:
@@ -251,7 +251,7 @@ static void h8500_analyze(AContext *ctx) {
 	case PRTS:
 		ctx->aop->type = RZ_ANALYSIS_OP_TYPE_RET;
 		ctx->aop->stackop = RZ_ANALYSIS_STACK_INC;
-		ctx->aop->stackptr = (st64)IOP(0)->imm + 4;
+		ctx->aop->stackptr = -((st64)IOP(0)->imm + 4);
 		break;
 	case ROTL:
 	case ROTXL:
@@ -270,6 +270,8 @@ static void h8500_analyze(AContext *ctx) {
 	case SCB_NE:
 	case SCB_EQ:
 		ctx->aop->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		ctx->aop->jump = NEXT_PC + IOP(1)->disp;
+		ctx->aop->fail = NEXT_PC;
 		break;
 	case SHAL:
 	case SHLL:
@@ -364,10 +366,10 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	ep	.8	22	0\n"
 		"gpr	tp	.8	23	0\n"
 		"gpr	br	.8	24	0\n"
-		"gpr	N	.1	.147	0\n"
-		"gpr	Z	.1	.146	0\n"
-		"gpr	V	.1	.145	0\n"
-		"gpr	C	.1	.144	0\n";
+		"gpr	N	.1	.155	0\n"
+		"gpr	Z	.1	.154	0\n"
+		"gpr	V	.1	.153	0\n"
+		"gpr	C	.1	.152	0\n";
 	return rz_str_dup(p);
 }
 

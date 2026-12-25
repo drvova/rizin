@@ -34,8 +34,8 @@ static int pyc_asm_disassemble(const RzAsm *a, RzAsmOp *aop, const ut8 *buf, int
 			RZ_LOG_ERROR("disassembler: pyc: unsupported pyc opcode cpu/version (asm.cpu=%s).\n", a->cpu);
 			return -1;
 		}
-		ctx->cache->bits = a->bits;
 	}
+	ctx->cache->bits = a->bits;
 	int r = rz_pyc_disasm(aop, buf, len, cobjs, pc, ctx->cache);
 	aop->size = r;
 	return r;

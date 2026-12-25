@@ -32,6 +32,12 @@ static void update_flags(RzStrBuf *out, int flags) {
 	}
 }
 
+// $c and $o are only right for an addition.
+static void update_subtraction_flags(RZ_INOUT RzStrBuf *out) {
+	rz_strbuf_append(out, ",32,$b,cy,:=,32,$b,31,$b,^,ov,:=");
+	update_flags(out, V810_FLAG_S | V810_FLAG_Z);
+}
+
 static void clear_flags(RzStrBuf *out, int flags) {
 	if (flags & V810_FLAG_CY) {
 		rz_strbuf_append(out, ",0,cy,:=");
@@ -47,8 +53,27 @@ static void clear_flags(RzStrBuf *out, int flags) {
 	}
 }
 
+/**
+ * \brief Append a shift of the second register to \p out.
+ * \param is_immediate The distance is a number instead of the first register.
+ * \param op The ESIL operation which shifts and assigns.
+ *
+ * CY is set to the last bit which is shifted out before the register changes.
+ */
+static void append_shift(RZ_INOUT RzStrBuf *out, ut16 word1, bool is_immediate, bool is_left, RZ_NONNULL const char *op) {
+	char distance[16];
+	const ut8 reg2 = REG2(word1);
+	rz_strf(distance, is_immediate ? "%u" : "31,r%u,&", REG1(word1));
+	rz_strbuf_appendf(out, "%s,?{,1,", distance);
+	rz_strbuf_appendf(out, is_left ? "%s,32,-" : "1,%s,-", distance);
+	rz_strbuf_appendf(out, ",r%u,>>,&,}{,0,},cy,:=,%s,r%u,%s", reg2, distance, reg2, op);
+	update_flags(out, V810_FLAG_S | V810_FLAG_Z);
+	clear_flags(out, V810_FLAG_OV);
+}
+
 static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
-	ut8 reg1 = 0, reg2 = 0, imm5 = 0, cond = 0;
+	const ut8 reg1 = REG1(word1), reg2 = REG2(word1);
+	ut8 cond = 0;
 	switch (opcode) {
 	case V810_MOV:
 		rz_strbuf_appendf(out, "r%u,r%u,=",
@@ -75,15 +100,21 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		update_flags(out, V810_FLAG_S | V810_FLAG_Z);
 		clear_flags(out, V810_FLAG_OV);
 		break;
+	// The second result goes to r30 first: if reg2 is r30, it holds the first one.
 	case V810_DIV:
+		rz_strbuf_appendf(out, "r%u,0xffffffff,^,r%u,0x80000000,^,|,!,ov,:=,", reg1, reg2);
+		rz_strbuf_appendf(out, "32,r%u,~,32,r%u,~,~/,32,r%u,~,32,r%u,~,~%%,r30,:=,r%u,=",
+			reg1, reg2, reg1, reg2, reg2);
+		update_flags(out, V810_FLAG_S | V810_FLAG_Z);
+		break;
 	case V810_DIVU:
-		rz_strbuf_appendf(out, "r%u,r%u,/=,r%u,r%u,%%,r30,=",
-			REG1(word1), REG2(word1),
-			REG1(word1), REG2(word1));
-		update_flags(out, V810_FLAG_OV | V810_FLAG_S | V810_FLAG_Z);
+		rz_strbuf_appendf(out, "r%u,r%u,/,r%u,r%u,%%,r30,:=,r%u,=",
+			reg1, reg2, reg1, reg2, reg2);
+		update_flags(out, V810_FLAG_S | V810_FLAG_Z);
+		clear_flags(out, V810_FLAG_OV);
 		break;
 	case V810_JMP:
-		rz_strbuf_appendf(out, "r%u,pc,=",
+		rz_strbuf_appendf(out, "0xfffffffe,r%u,&,pc,=",
 			REG1(word1));
 		break;
 	case V810_OR:
@@ -99,11 +130,14 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		clear_flags(out, V810_FLAG_OV);
 		break;
 	case V810_MUL:
+		rz_strbuf_appendf(out, "32,r%u,~,32,r%u,~,*,DUP,DUP,32,SWAP,~,^,!,!,ov,:=,", reg1, reg2);
+		rz_strbuf_appendf(out, "DUP,32,SWAP,>>,r30,:=,r%u,=", reg2);
+		update_flags(out, V810_FLAG_S | V810_FLAG_Z);
+		break;
 	case V810_MULU:
-		rz_strbuf_appendf(out, "r%u,r%u,*=,32,r%u,r%u,*,>>,r30,=",
-			REG1(word1), REG2(word1),
-			REG1(word1), REG2(word1));
-		update_flags(out, V810_FLAG_OV | V810_FLAG_S | V810_FLAG_Z);
+		rz_strbuf_appendf(out, "r%u,r%u,*,DUP,32,SWAP,>>,DUP,!,!,ov,:=,r30,:=,r%u,=",
+			reg1, reg2, reg2);
+		update_flags(out, V810_FLAG_S | V810_FLAG_Z);
 		break;
 	case V810_XOR:
 		rz_strbuf_appendf(out, "r%u,r%u,^=",
@@ -132,17 +166,17 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 	case V810_CMP:
 		rz_strbuf_appendf(out, "r%u,r%u,==",
 			REG1(word1), REG2(word1));
-		update_flags(out, -1);
+		update_subtraction_flags(out);
 		break;
 	case V810_CMP_IMM5:
 		rz_strbuf_appendf(out, "%d,r%u,==",
 			(st8)SIGN_EXT_T5(IMM5(word1)), REG2(word1));
-		update_flags(out, -1);
+		update_subtraction_flags(out);
 		break;
 	case V810_SUB:
 		rz_strbuf_appendf(out, "r%u,r%u,-=",
 			REG1(word1), REG2(word1));
-		update_flags(out, -1);
+		update_subtraction_flags(out);
 		break;
 	case V810_ADD:
 		rz_strbuf_appendf(out, "r%u,r%u,+=",
@@ -150,8 +184,8 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		update_flags(out, -1);
 		break;
 	case V810_ADDI:
-		rz_strbuf_appendf(out, "%hd,r%u,+,r%u,=",
-			word2, REG1(word1), REG2(word1));
+		rz_strbuf_appendf(out, "r%u,r%u,=,%hd,r%u,+=",
+			reg1, reg2, word2, reg2);
 		update_flags(out, -1);
 		break;
 	case V810_ADD_IMM5:
@@ -160,59 +194,28 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 		update_flags(out, -1);
 		break;
 	case V810_SHR:
-		rz_strbuf_appendf(out, "r%u,r%u,>>=",
-			REG1(word1), REG2(word1));
-		update_flags(out, V810_FLAG_CY | V810_FLAG_S | V810_FLAG_Z);
-		clear_flags(out, V810_FLAG_OV);
-		break;
 	case V810_SHR_IMM5:
-		rz_strbuf_appendf(out, "%u,r%u,>>=",
-			(ut8)IMM5(word1), REG2(word1));
-		update_flags(out, V810_FLAG_CY | V810_FLAG_S | V810_FLAG_Z);
-		clear_flags(out, V810_FLAG_OV);
+		append_shift(out, word1, opcode == V810_SHR_IMM5, false, ">>=");
 		break;
 	case V810_SAR:
-		reg1 = REG1(word1);
-		reg2 = REG2(word1);
-		rz_strbuf_appendf(out, "31,r%u,>>,?{,r%u,32,-,r%u,1,<<,--,<<,}{,0,},r%u,r%u,>>,|,r%u,=",
-			reg2, reg1, reg1, reg1, reg2, reg2);
-		update_flags(out, V810_FLAG_CY | V810_FLAG_S | V810_FLAG_Z);
-		clear_flags(out, V810_FLAG_OV);
-		break;
 	case V810_SAR_IMM5:
-		imm5 = IMM5(word1);
-		reg2 = REG2(word1);
-		rz_strbuf_appendf(out, "31,r%u,>>,?{,%u,32,-,%u,1,<<,--,<<,}{,0,},%u,r%u,>>,|,r%u,=",
-			reg2, (ut8)imm5, (ut8)imm5, (ut8)imm5, reg2, reg2);
-		update_flags(out, V810_FLAG_CY | V810_FLAG_S | V810_FLAG_Z);
-		clear_flags(out, V810_FLAG_OV);
+		append_shift(out, word1, opcode == V810_SAR_IMM5, false, ">>>>=");
 		break;
 	case V810_SHL:
-		rz_strbuf_appendf(out, "r%u,r%u,<<=",
-			REG1(word1), REG2(word1));
-		update_flags(out, V810_FLAG_CY | V810_FLAG_S | V810_FLAG_Z);
-		clear_flags(out, V810_FLAG_OV);
-		break;
 	case V810_SHL_IMM5:
-		rz_strbuf_appendf(out, "%u,r%u,<<=",
-			(ut8)IMM5(word1), REG2(word1));
-		update_flags(out, V810_FLAG_CY | V810_FLAG_S | V810_FLAG_Z);
-		clear_flags(out, V810_FLAG_OV);
+		append_shift(out, word1, opcode == V810_SHL_IMM5, true, "<<=");
 		break;
 	case V810_LDB:
-		rz_strbuf_appendf(out, "r%u,%hd,+,[1],r%u,=",
+		rz_strbuf_appendf(out, "r%u,%hd,+,[1],DUP,0x80,&,?{,0xffffff00,|,},r%u,=",
 			REG1(word1), word2, REG2(word1));
-		rz_strbuf_appendf(out, ",DUP,0x80,&,?{,0xffffff00,|,}");
 		break;
 	case V810_LDH:
-		rz_strbuf_appendf(out, "r%u,%hd,+,0xfffffffe,&,[2],r%u,=",
+		rz_strbuf_appendf(out, "r%u,%hd,+,0xfffffffe,&,[2],DUP,0x8000,&,?{,0xffff0000,|,},r%u,=",
 			REG1(word1), word2, REG2(word1));
-		rz_strbuf_appendf(out, ",DUP,0x8000,&,?{,0xffffff00,|,}");
 		break;
 	case V810_LDW:
 		rz_strbuf_appendf(out, "r%u,%hd,+,0xfffffffc,&,[4],r%u,=",
 			REG1(word1), word2, REG2(word1));
-		rz_strbuf_appendf(out, ",DUP,0x80000000,&,?{,0xffffff00,|,}");
 		break;
 	case V810_STB:
 		rz_strbuf_appendf(out, "r%u,r%u,%hd,+,=[1]",
@@ -223,7 +226,7 @@ static void v810_esil(RzStrBuf *out, ut8 opcode, ut16 word1, ut16 word2) {
 			REG2(word1), REG1(word1), word2);
 		break;
 	case V810_STW:
-		rz_strbuf_appendf(out, "r%u,r%u,%hd,+,=[4]",
+		rz_strbuf_appendf(out, "r%u,r%u,%hd,+,0xfffffffc,&,=[4]",
 			REG2(word1), REG1(word1), word2);
 		break;
 	case V810_INB:
@@ -325,10 +328,10 @@ static int v810_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		return ret;
 	}
 
-	word1 = rz_read_ble16(buf, analysis->big_endian);
+	word1 = rz_read_le16(buf);
 
 	if (ret == 4) {
-		word2 = rz_read_ble16(buf + 2, analysis->big_endian);
+		word2 = rz_read_le16(buf + 2);
 	}
 
 	op->addr = addr;
@@ -447,7 +450,7 @@ static int v810_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			jumpdisp = DISP9(word1);
 			op->jump = addr + jumpdisp;
 			op->fail = addr + 2;
-			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+			op->type = cond == V810_COND_NONE ? RZ_ANALYSIS_OP_TYPE_JMP : RZ_ANALYSIS_OP_TYPE_CJMP;
 		}
 		break;
 	}
@@ -550,14 +553,14 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"gpr	Reserved_30	.32	252	0\n"
 		"gpr	Reserved_31	.32	256	0\n"
 
-		"gpr	np  .1 152.16 0\n"
-		"gpr	ep  .1 152.17 0\n"
-		"gpr	ae  .1 152.18 0\n"
-		"gpr	id  .1 152.19 0\n"
-		"flg	cy  .1 152.28 0\n"
-		"flg	ov  .1 152.29 0\n"
-		"flg	s   .1 152.30 0\n"
-		"flg	z   .1 152.31 0\n";
+		"gpr	np  .1 152.15 0\n"
+		"gpr	ep  .1 152.14 0\n"
+		"gpr	ae  .1 152.13 0\n"
+		"gpr	id  .1 152.12 0\n"
+		"flg	cy  .1 152.3 0\n"
+		"flg	ov  .1 152.2 0\n"
+		"flg	s   .1 152.1 0\n"
+		"flg	z   .1 152.0 0\n";
 
 	return rz_str_dup(p);
 }

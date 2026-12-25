@@ -39,6 +39,34 @@ static const char *RL78_STRINGS_SYMBOLS[] = {
 	[RL78_PSW_Z] = "z",
 };
 
+/**
+ * \brief Returns the special function register at the 20 bit address \p addr
+ * \return _RL78_SYMBOL_COUNT if there is none with a name
+ */
+static RL78Label address_to_symbol(int addr) {
+	switch (addr) {
+	// TODO add general-purpose registers
+	case 0xFFFF8: return RL78_SFR_SPL;
+	case 0xFFFF9: return RL78_SFR_SPH;
+	case 0xFFFFA: return RL78_SFR_PSW;
+	// 0xFFFFB is reserved
+	case 0xFFFFC: return RL78_SFR_CS;
+	case 0xFFFFD: return RL78_SFR_ES;
+	case 0xFFFFE: return RL78_SFR_PMC;
+	case 0xFFFFF: return RL78_SFR_MEM;
+	default: return _RL78_SYMBOL_COUNT;
+	}
+}
+
+static void address_to_string(char *dst, size_t size, const char *prefix, int addr) {
+	const RL78Label symbol = address_to_symbol(addr);
+	if (rl78_symbol_valid(symbol)) {
+		snprintf(dst, size, "%s", RL78_STRINGS_SYMBOLS[symbol]);
+	} else {
+		snprintf(dst, size, "%s0x%" PFMT32x, prefix, addr);
+	}
+}
+
 bool rl78_operand_to_string(RzStrBuf RZ_OUT *dst, const RL78Operand RZ_BORROW *operand) {
 	if (operand->type <= RL78_OP_TYPE_NONE ||
 		operand->type >= _RL78_OP_TYPE_COUNT) {
@@ -58,28 +86,16 @@ bool rl78_operand_to_string(RzStrBuf RZ_OUT *dst, const RL78Operand RZ_BORROW *o
 		break;
 	case RL78_OP_TYPE_SFR:
 	case RL78_OP_TYPE_SADDR:
-		if (rl78_symbol_valid(operand->v0)) {
-			rz_strf(strbuf.buf, "%s", RL78_STRINGS_SYMBOLS[operand->v0]);
-		} else {
-			rz_strf(strbuf.buf, "0x%" PFMT32x, operand->v0);
-		}
+		address_to_string(strbuf.buf, sizeof(strbuf.buf), "", operand->v0);
 		break;
 	case RL78_OP_TYPE_ABSOLUTE_ADDR_16:
-		if (rl78_symbol_valid(operand->v0)) {
-			rz_strf(strbuf.buf, "%s", RL78_STRINGS_SYMBOLS[operand->v0]);
-		} else {
-			rz_strf(strbuf.buf, "!0x%" PFMT32x, operand->v0);
-		}
+		address_to_string(strbuf.buf, sizeof(strbuf.buf), "!", operand->v0);
 		break;
 	case RL78_OP_TYPE_DECIMAL:
 		rz_strf(strbuf.buf, "%d", operand->v0);
 		break;
 	case RL78_OP_TYPE_ABSOLUTE_ADDR_20:
-		if (rl78_symbol_valid(operand->v0)) {
-			rz_strf(strbuf.buf, "%s", RL78_STRINGS_SYMBOLS[operand->v0]);
-		} else {
-			rz_strf(strbuf.buf, "!!0x%" PFMT32x, operand->v0);
-		}
+		address_to_string(strbuf.buf, sizeof(strbuf.buf), "!!", operand->v0);
 		break;
 	case RL78_OP_TYPE_RELATIVE_ADDR_8:
 		rz_strf(strbuf.buf, "$0x%" PFMT32x, operand->v0);

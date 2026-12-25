@@ -1,0 +1,533 @@
+// SPDX-FileCopyrightText: 2012-2015 condret <condr3t@protonmail.com>
+// SPDX-FileCopyrightText: 2012-2015 pancake <pancake@nopcode.org>
+// SPDX-FileCopyrightText: 2013 condret <condret@runas-racer.com>
+// SPDX-FileCopyrightText: 2015 condret <condr3t@protonmail.com>
+// SPDX-FileCopyrightText: 2015-2018 condret <condr3t@protonmail.com>
+// SPDX-FileCopyrightText: 2015-2018 pancake <pancake@nopcode.org>
+// SPDX-FileCopyrightText: 2024 RizinOrg <info@rizin.re>
+// SPDX-FileCopyrightText: 2024 deroad <wargio@libero.it>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+// The plugin for the 65C816 of the SNES. The size of some immediates depends
+// on the flags M and X, which rep and sep change.
+package rz_arch
+
+import "core:c"
+import "core:encoding/endian"
+import types "rz:type/odin"
+import util "rz:util/odin"
+
+@(private = "file")
+Flags :: struct {
+	m: bool,
+	x: bool,
+}
+
+@(private = "file")
+Operands :: enum u8 {
+	None,
+	One,
+	Two,
+	Three,
+	// One byte if the flag M is set, otherwise two
+	Immediate_M,
+	// One byte if the flag X is set, otherwise two
+	Immediate_X,
+}
+
+@(private = "file")
+Instruction :: struct {
+	// Format of the text, only the mnemonic of the ones with a variable size
+	format:   cstring,
+	operands: Operands,
+	type:     u32,
+}
+
+@(private = "file")
+OPCODE_JSR :: 0x20
+@(private = "file")
+OPCODE_JSR_LONG :: 0x22
+@(private = "file")
+OPCODE_MVP :: 0x44
+@(private = "file")
+OPCODE_JMP :: 0x4c
+@(private = "file")
+OPCODE_MVN :: 0x54
+@(private = "file")
+OPCODE_JMP_LONG :: 0x5c
+@(private = "file")
+OPCODE_BRA :: 0x80
+@(private = "file")
+OPCODE_BRL :: 0x82
+@(private = "file")
+OPCODE_REP :: 0xc2
+@(private = "file")
+OPCODE_BNE :: 0xd0
+@(private = "file")
+OPCODE_SEP :: 0xe2
+@(private = "file")
+OPCODE_BEQ :: 0xf0
+
+@(rodata, private = "file")
+instructions := [256]Instruction {
+	0x00 = {"brk 0x%02x", .One, OP_TYPE_SWI},
+	0x01 = {"ora (0x%02x,x)", .One, OP_TYPE_OR},
+	0x02 = {"cop 0x%02x", .One, OP_TYPE_SWI},
+	0x03 = {"ora 0x%02x,s", .One, OP_TYPE_OR},
+	0x04 = {"tsb 0x%02x", .One, OP_TYPE_UNK},
+	0x05 = {"ora 0x%02x", .One, OP_TYPE_OR},
+	0x06 = {"asl 0x%02x", .One, OP_TYPE_SAL},
+	0x07 = {"ora [0x%02x]", .One, OP_TYPE_OR},
+	0x08 = {"php", .None, OP_TYPE_PUSH},
+	0x09 = {"ora", .Immediate_M, OP_TYPE_OR},
+	0x0a = {"asl a", .None, OP_TYPE_SAL},
+	0x0b = {"phd", .None, OP_TYPE_PUSH},
+	0x0c = {"tsb 0x%04x", .Two, OP_TYPE_UNK},
+	0x0d = {"ora 0x%04x", .Two, OP_TYPE_OR},
+	0x0e = {"asl 0x%04x", .Two, OP_TYPE_SAL},
+	0x0f = {"ora 0x%06x", .Three, OP_TYPE_OR},
+	0x10 = {"bpl 0x%04x", .One, OP_TYPE_CJMP},
+	0x11 = {"ora (0x%02x),y", .One, OP_TYPE_OR},
+	0x12 = {"ora (0x%02x)", .One, OP_TYPE_OR},
+	0x13 = {"ora (0x%02x,s),y", .One, OP_TYPE_OR},
+	0x14 = {"trb 0x%02x", .One, OP_TYPE_UNK},
+	0x15 = {"ora 0x%02x,x", .One, OP_TYPE_OR},
+	0x16 = {"asl 0x%02x,x", .One, OP_TYPE_SAL},
+	0x17 = {"ora [0x%02x],y", .One, OP_TYPE_OR},
+	0x18 = {"clc", .None, OP_TYPE_UNK},
+	0x19 = {"ora 0x%04x,y", .Two, OP_TYPE_OR},
+	0x1a = {"inc a", .None, OP_TYPE_ADD},
+	0x1b = {"tas", .None, OP_TYPE_MOV},
+	0x1c = {"trb 0x%04x", .Two, OP_TYPE_UNK},
+	0x1d = {"ora 0x%04x,x", .Two, OP_TYPE_OR},
+	0x1e = {"asl 0x%04x,x", .Two, OP_TYPE_SAL},
+	0x1f = {"ora 0x%06x,x", .Three, OP_TYPE_OR},
+	0x20 = {"jsr 0x%04x", .Two, OP_TYPE_CALL},
+	0x21 = {"and (0x%02x,x)", .One, OP_TYPE_AND},
+	0x22 = {"jsr 0x%06x", .Three, OP_TYPE_CALL},
+	0x23 = {"and 0x%02x,s", .One, OP_TYPE_AND},
+	0x24 = {"bit 0x%02x", .One, OP_TYPE_ACMP},
+	0x25 = {"and 0x%02x", .One, OP_TYPE_AND},
+	0x26 = {"rol 0x%02x", .One, OP_TYPE_ROL},
+	0x27 = {"and [0x%02x]", .One, OP_TYPE_AND},
+	0x28 = {"plp", .None, OP_TYPE_POP},
+	0x29 = {"and", .Immediate_M, OP_TYPE_AND},
+	0x2a = {"rol a", .None, OP_TYPE_ROL},
+	0x2b = {"pld", .None, OP_TYPE_POP},
+	0x2c = {"bit 0x%04x", .Two, OP_TYPE_ACMP},
+	0x2d = {"and 0x%04x", .Two, OP_TYPE_AND},
+	0x2e = {"rol 0x%04x", .Two, OP_TYPE_ROL},
+	0x2f = {"and 0x%06x", .Three, OP_TYPE_AND},
+	0x30 = {"bmi 0x%04x", .One, OP_TYPE_CJMP},
+	0x31 = {"and (0x%02x),y", .One, OP_TYPE_AND},
+	0x32 = {"and (0x%02x)", .One, OP_TYPE_AND},
+	0x33 = {"and (0x%02x,s),y", .One, OP_TYPE_AND},
+	0x34 = {"bit 0x%02x,x", .One, OP_TYPE_ACMP},
+	0x35 = {"and 0x%02x,x", .One, OP_TYPE_AND},
+	0x36 = {"rol 0x%02x,x", .One, OP_TYPE_ROL},
+	0x37 = {"and [0x%02x],y", .One, OP_TYPE_AND},
+	0x38 = {"sec", .None, OP_TYPE_UNK},
+	0x39 = {"and 0x%04x,y", .Two, OP_TYPE_AND},
+	0x3a = {"dec a", .None, OP_TYPE_SUB},
+	0x3b = {"tsa", .None, OP_TYPE_MOV},
+	0x3c = {"bit 0x%04x,x", .Two, OP_TYPE_ACMP},
+	0x3d = {"and 0x%04x,x", .Two, OP_TYPE_AND},
+	0x3e = {"rol 0x%04x,x", .Two, OP_TYPE_ROL},
+	0x3f = {"and 0x%06x,x", .Three, OP_TYPE_AND},
+	0x40 = {"rti", .None, OP_TYPE_RET},
+	0x41 = {"eor (0x%02x,x)", .One, OP_TYPE_XOR},
+	0x42 = {"wdm 0x%02X", .One, OP_TYPE_UNK},
+	0x43 = {"eor 0x%02x,s", .One, OP_TYPE_XOR},
+	0x44 = {"mvp 0x%02x,0x%02x", .Two, OP_TYPE_UNK},
+	0x45 = {"eor 0x%02x", .One, OP_TYPE_XOR},
+	0x46 = {"lsr 0x%02x", .One, OP_TYPE_SHR},
+	0x47 = {"eor [0x%02x]", .One, OP_TYPE_XOR},
+	0x48 = {"pha", .None, OP_TYPE_PUSH},
+	0x49 = {"eor", .Immediate_M, OP_TYPE_XOR},
+	0x4a = {"lsr a", .None, OP_TYPE_SHR},
+	0x4b = {"phk", .None, OP_TYPE_PUSH},
+	0x4c = {"jmp 0x%04x", .Two, OP_TYPE_JMP},
+	0x4d = {"eor 0x%04x", .Two, OP_TYPE_XOR},
+	0x4e = {"lsr 0x%04x", .Two, OP_TYPE_SHR},
+	0x4f = {"eor 0x%06x", .Three, OP_TYPE_XOR},
+	0x50 = {"bvc 0x%04x", .One, OP_TYPE_CJMP},
+	0x51 = {"eor (0x%02x),y", .One, OP_TYPE_XOR},
+	0x52 = {"eor (0x%02x)", .One, OP_TYPE_XOR},
+	0x53 = {"eor (0x%02x,s),y", .One, OP_TYPE_XOR},
+	0x54 = {"mvn 0x%02x,0x%02x", .Two, OP_TYPE_UNK},
+	0x55 = {"eor 0x%02x,x", .One, OP_TYPE_XOR},
+	0x56 = {"lsr 0x%02x,x", .One, OP_TYPE_SHR},
+	0x57 = {"eor [0x%02x],y", .One, OP_TYPE_XOR},
+	0x58 = {"cli", .None, OP_TYPE_UNK},
+	0x59 = {"eor 0x%04x,y", .Two, OP_TYPE_XOR},
+	0x5a = {"phy", .None, OP_TYPE_PUSH},
+	0x5b = {"tad", .None, OP_TYPE_MOV},
+	0x5c = {"jmp 0x%06x", .Three, OP_TYPE_JMP},
+	0x5d = {"eor 0x%04x,x", .Two, OP_TYPE_XOR},
+	0x5e = {"lsr 0x%04x,x", .Two, OP_TYPE_SHR},
+	0x5f = {"eor 0x%06x,x", .Three, OP_TYPE_XOR},
+	0x60 = {"rts", .None, OP_TYPE_RET},
+	0x61 = {"adc (0x%02x,x)", .One, OP_TYPE_ADD},
+	0x62 = {"per 0x%04x", .Two, OP_TYPE_UNK},
+	0x63 = {"adc 0x%02x,s", .One, OP_TYPE_ADD},
+	0x64 = {"stz 0x%02x", .One, OP_TYPE_STORE},
+	0x65 = {"adc 0x%02x", .One, OP_TYPE_ADD},
+	0x66 = {"ror 0x%02x", .One, OP_TYPE_ROR},
+	0x67 = {"adc [0x%02x]", .One, OP_TYPE_ADD},
+	0x68 = {"pla", .None, OP_TYPE_POP},
+	0x69 = {"adc", .Immediate_M, OP_TYPE_ADD},
+	0x6a = {"ror a", .None, OP_TYPE_ROR},
+	0x6b = {"rtl", .None, OP_TYPE_RET},
+	0x6c = {"jmp (0x%04x)", .Two, OP_TYPE_UJMP},
+	0x6d = {"adc 0x%04x", .Two, OP_TYPE_ADD},
+	0x6e = {"ror 0x%04x", .Two, OP_TYPE_ROR},
+	0x6f = {"adc 0x%06x", .Three, OP_TYPE_ADD},
+	0x70 = {"bvs 0x%04x", .One, OP_TYPE_CJMP},
+	0x71 = {"adc (0x%02x),y", .One, OP_TYPE_ADD},
+	0x72 = {"adc (0x%02x)", .One, OP_TYPE_ADD},
+	0x73 = {"adc (0x%02x,s),y", .One, OP_TYPE_ADD},
+	0x74 = {"stz 0x%02x,x", .One, OP_TYPE_STORE},
+	0x75 = {"adc 0x%02x,x", .One, OP_TYPE_ADD},
+	0x76 = {"ror 0x%02x,x", .One, OP_TYPE_ROR},
+	0x77 = {"adc [0x%02x],y", .One, OP_TYPE_ADD},
+	0x78 = {"sei", .None, OP_TYPE_UNK},
+	0x79 = {"adc 0x%04x,y", .Two, OP_TYPE_ADD},
+	0x7a = {"ply", .None, OP_TYPE_POP},
+	0x7b = {"tda", .None, OP_TYPE_MOV},
+	0x7c = {"jmp (0x%04x,x)", .Two, OP_TYPE_UJMP},
+	0x7d = {"adc 0x%04x,x", .Two, OP_TYPE_ADD},
+	0x7e = {"ror 0x%04x,x", .Two, OP_TYPE_ROR},
+	0x7f = {"adc 0x%06x,x", .Three, OP_TYPE_ADD},
+	0x80 = {"bra 0x%06x", .One, OP_TYPE_JMP},
+	0x81 = {"sta (0x%02x,x)", .One, OP_TYPE_STORE},
+	0x82 = {"brl 0x%06x", .Two, OP_TYPE_JMP},
+	0x83 = {"sta 0x%02x,s", .One, OP_TYPE_STORE},
+	0x84 = {"sty 0x%02x", .One, OP_TYPE_STORE},
+	0x85 = {"sta 0x%02x", .One, OP_TYPE_STORE},
+	0x86 = {"stx 0x%02x", .One, OP_TYPE_STORE},
+	0x87 = {"sta [0x%02x]", .One, OP_TYPE_STORE},
+	0x88 = {"dey", .None, OP_TYPE_SUB},
+	0x89 = {"bit", .Immediate_M, OP_TYPE_ACMP},
+	0x8a = {"txa", .None, OP_TYPE_MOV},
+	0x8b = {"phb", .None, OP_TYPE_PUSH},
+	0x8c = {"sty 0x%04x", .Two, OP_TYPE_STORE},
+	0x8d = {"sta 0x%04x", .Two, OP_TYPE_STORE},
+	0x8e = {"stx 0x%04x", .Two, OP_TYPE_STORE},
+	0x8f = {"sta 0x%06x", .Three, OP_TYPE_STORE},
+	0x90 = {"bcc 0x%04x", .One, OP_TYPE_CJMP},
+	0x91 = {"sta (0x%02x),y", .One, OP_TYPE_STORE},
+	0x92 = {"sta (0x%02x)", .One, OP_TYPE_STORE},
+	0x93 = {"sta (0x%02x,s),y", .One, OP_TYPE_STORE},
+	0x94 = {"sty 0x%02x,x", .One, OP_TYPE_STORE},
+	0x95 = {"sta 0x%02x,x", .One, OP_TYPE_STORE},
+	0x96 = {"stx 0x%02x,y", .One, OP_TYPE_STORE},
+	0x97 = {"sta [0x%02x],y", .One, OP_TYPE_STORE},
+	0x98 = {"tya", .None, OP_TYPE_MOV},
+	0x99 = {"sta 0x%04x,y", .Two, OP_TYPE_STORE},
+	0x9a = {"txs", .None, OP_TYPE_MOV},
+	0x9b = {"txy", .None, OP_TYPE_MOV},
+	0x9c = {"stz 0x%04x", .Two, OP_TYPE_STORE},
+	0x9d = {"sta 0x%04x,x", .Two, OP_TYPE_STORE},
+	0x9e = {"stz 0x%04x,x", .Two, OP_TYPE_STORE},
+	0x9f = {"sta 0x%06x,x", .Three, OP_TYPE_STORE},
+	0xa0 = {"ldy", .Immediate_X, OP_TYPE_LOAD},
+	0xa1 = {"lda (0x%02x,x)", .One, OP_TYPE_LOAD},
+	0xa2 = {"ldx", .Immediate_X, OP_TYPE_LOAD},
+	0xa3 = {"lda 0x%02x,s", .One, OP_TYPE_LOAD},
+	0xa4 = {"ldy 0x%02x", .One, OP_TYPE_LOAD},
+	0xa5 = {"lda 0x%02x", .One, OP_TYPE_LOAD},
+	0xa6 = {"ldx 0x%02x", .One, OP_TYPE_LOAD},
+	0xa7 = {"lda [0x%02x]", .One, OP_TYPE_LOAD},
+	0xa8 = {"tay", .None, OP_TYPE_MOV},
+	0xa9 = {"lda", .Immediate_M, OP_TYPE_LOAD},
+	0xaa = {"tax", .None, OP_TYPE_MOV},
+	0xab = {"plb", .None, OP_TYPE_POP},
+	0xac = {"ldy 0x%04x", .Two, OP_TYPE_LOAD},
+	0xad = {"lda 0x%04x", .Two, OP_TYPE_LOAD},
+	0xae = {"ldx 0x%04x", .Two, OP_TYPE_LOAD},
+	0xaf = {"lda 0x%06x", .Three, OP_TYPE_LOAD},
+	0xb0 = {"bcs 0x%04x", .One, OP_TYPE_CJMP},
+	0xb1 = {"lda (0x%02x),y", .One, OP_TYPE_LOAD},
+	0xb2 = {"lda (0x%02x)", .One, OP_TYPE_LOAD},
+	0xb3 = {"lda (0x%02x,s),y", .One, OP_TYPE_LOAD},
+	0xb4 = {"ldy 0x%02x,x", .One, OP_TYPE_LOAD},
+	0xb5 = {"lda 0x%02x,x", .One, OP_TYPE_LOAD},
+	0xb6 = {"ldx 0x%02x,y", .One, OP_TYPE_LOAD},
+	0xb7 = {"lda [0x%02x],y", .One, OP_TYPE_LOAD},
+	0xb8 = {"clv", .None, OP_TYPE_UNK},
+	0xb9 = {"lda 0x%04x,y", .Two, OP_TYPE_LOAD},
+	0xba = {"tsx", .None, OP_TYPE_MOV},
+	0xbb = {"tyx", .None, OP_TYPE_MOV},
+	0xbc = {"ldy 0x%04x,x", .Two, OP_TYPE_LOAD},
+	0xbd = {"lda 0x%04x,x", .Two, OP_TYPE_LOAD},
+	0xbe = {"ldx 0x%04x,y", .Two, OP_TYPE_LOAD},
+	0xbf = {"lda 0x%06x,x", .Three, OP_TYPE_LOAD},
+	0xc0 = {"cpy", .Immediate_X, OP_TYPE_CMP},
+	0xc1 = {"cmp (0x%02x,x)", .One, OP_TYPE_CMP},
+	0xc2 = {"rep #0x%02x", .One, OP_TYPE_UNK},
+	0xc3 = {"cmp 0x%02x,s", .One, OP_TYPE_CMP},
+	0xc4 = {"cpy 0x%02x", .One, OP_TYPE_CMP},
+	0xc5 = {"cmp 0x%02x", .One, OP_TYPE_CMP},
+	0xc6 = {"dec 0x%02x", .One, OP_TYPE_SUB},
+	0xc7 = {"cmp [0x%02x]", .One, OP_TYPE_CMP},
+	0xc8 = {"iny", .None, OP_TYPE_ADD},
+	0xc9 = {"cmp", .Immediate_M, OP_TYPE_CMP},
+	0xca = {"dex", .None, OP_TYPE_SUB},
+	0xcb = {"wai", .None, OP_TYPE_UNK},
+	0xcc = {"cpy 0x%04x", .Two, OP_TYPE_CMP},
+	0xcd = {"cmp 0x%04x", .Two, OP_TYPE_CMP},
+	0xce = {"dec 0x%04x", .Two, OP_TYPE_SUB},
+	0xcf = {"cmp 0x%06x", .Three, OP_TYPE_CMP},
+	0xd0 = {"bne 0x%04x", .One, OP_TYPE_CJMP},
+	0xd1 = {"cmp (0x%02x),y", .One, OP_TYPE_CMP},
+	0xd2 = {"cmp (0x%02x)", .One, OP_TYPE_CMP},
+	0xd3 = {"cmp (0x%02x,s),y", .One, OP_TYPE_CMP},
+	0xd4 = {"pei (0x%02x)", .One, OP_TYPE_UNK},
+	0xd5 = {"cmp 0x%02x,x", .One, OP_TYPE_CMP},
+	0xd6 = {"dec 0x%02x,x", .One, OP_TYPE_SUB},
+	0xd7 = {"cmp [0x%02x],y", .One, OP_TYPE_CMP},
+	0xd8 = {"cld", .None, OP_TYPE_UNK},
+	0xd9 = {"cmp 0x%04x,y", .Two, OP_TYPE_CMP},
+	0xda = {"phx", .None, OP_TYPE_PUSH},
+	0xdb = {"stp", .None, OP_TYPE_UNK},
+	0xdc = {"jmp [0x%04x]", .Two, OP_TYPE_UJMP},
+	0xdd = {"cmp 0x%04x,x", .Two, OP_TYPE_CMP},
+	0xde = {"dec 0x%04x,x", .Two, OP_TYPE_SUB},
+	0xdf = {"cmp 0x%06x,x", .Three, OP_TYPE_CMP},
+	0xe0 = {"cpx", .Immediate_X, OP_TYPE_CMP},
+	0xe1 = {"sbc (0x%02x,x)", .One, OP_TYPE_SUB},
+	0xe2 = {"sep #0x%02x", .One, OP_TYPE_UNK},
+	0xe3 = {"sbc 0x%02x,s", .One, OP_TYPE_SUB},
+	0xe4 = {"cpx 0x%02x", .One, OP_TYPE_CMP},
+	0xe5 = {"sbc 0x%02x", .One, OP_TYPE_SUB},
+	0xe6 = {"inc 0x%02x", .One, OP_TYPE_ADD},
+	0xe7 = {"sbc [0x%02x]", .One, OP_TYPE_SUB},
+	0xe8 = {"inx", .None, OP_TYPE_ADD},
+	0xe9 = {"sbc", .Immediate_M, OP_TYPE_SUB},
+	0xea = {"nop", .None, OP_TYPE_NOP},
+	0xeb = {"swa", .None, OP_TYPE_UNK},
+	0xec = {"cpx 0x%04x", .Two, OP_TYPE_CMP},
+	0xed = {"sbc 0x%04x", .Two, OP_TYPE_SUB},
+	0xee = {"inc 0x%04x", .Two, OP_TYPE_ADD},
+	0xef = {"sbc 0x%06x", .Three, OP_TYPE_SUB},
+	0xf0 = {"beq 0x%04x", .One, OP_TYPE_CJMP},
+	0xf1 = {"sbc (0x%02x),y", .One, OP_TYPE_SUB},
+	0xf2 = {"sbc (0x%02x)", .One, OP_TYPE_SUB},
+	0xf3 = {"sbc (0x%02x,s),y", .One, OP_TYPE_SUB},
+	0xf4 = {"pea 0x%04x", .Two, OP_TYPE_UNK},
+	0xf5 = {"sbc 0x%02x,x", .One, OP_TYPE_SUB},
+	0xf6 = {"inc 0x%02x,x", .One, OP_TYPE_ADD},
+	0xf7 = {"sbc [0x%02x],y", .One, OP_TYPE_SUB},
+	0xf8 = {"sed", .None, OP_TYPE_UNK},
+	0xf9 = {"sbc 0x%04x,y", .Two, OP_TYPE_SUB},
+	0xfa = {"plx", .None, OP_TYPE_POP},
+	0xfb = {"xce", .None, OP_TYPE_XCHG},
+	0xfc = {"jsr (0x%04x,x)", .Two, OP_TYPE_UCALL},
+	0xfd = {"sbc 0x%04x,x", .Two, OP_TYPE_SUB},
+	0xfe = {"inc 0x%04x,x", .Two, OP_TYPE_ADD},
+	0xff = {"sbc 0x%06x,x", .Three, OP_TYPE_SUB},
+}
+
+@(private = "file")
+instruction_size :: proc "contextless" (operands: Operands, flags: Flags) -> c.int {
+	switch operands {
+	case .None:
+		return 1
+	case .One:
+		return 2
+	case .Two:
+		return 3
+	case .Three:
+		return 4
+	case .Immediate_M:
+		return 2 if flags.m else 3
+	case .Immediate_X:
+		return 2 if flags.x else 3
+	}
+	return 0
+}
+
+@(private = "file")
+is_conditional_branch :: proc "contextless" (opcode: u8) -> bool {
+	return opcode & 0x1f == 0x10
+}
+
+@(private = "file")
+branch_target :: proc "contextless" (address: u64, offset: u8) -> u64 {
+	return address + 2 + u64(i8(offset))
+}
+
+@(private = "file")
+long_branch_target :: proc "contextless" (address: u64, data: [^]u8) -> u64 {
+	return address + 3 + u64(i16(endian.unchecked_get_u16le(data[1:3])))
+}
+
+@(private = "file")
+long_address :: proc "contextless" (data: [^]u8) -> u32 {
+	return u32(data[1]) | u32(data[2]) << 8 | u32(data[3]) << 16
+}
+
+// Applies rep and sep to the flags.
+@(private = "file")
+update_flags :: proc "contextless" (flags: ^Flags, data: [^]u8) {
+	if data[0] != OPCODE_REP && data[0] != OPCODE_SEP {
+		return
+	}
+	value := data[0] == OPCODE_SEP
+	if data[1] & 0x10 != 0 {
+		flags.x = value
+	}
+	if data[1] & 0x20 != 0 {
+		flags.m = value
+	}
+}
+
+// Sets the text of the instruction. Returns its size, or 0 if it is cut off.
+// Also used by the disassembler of the 6502.
+@(export)
+snesDisass :: proc "c" (m_flag, x_flag: c.int, address: u64, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.int {
+	if length < 1 {
+		return 0
+	}
+	opcode := data[0]
+	instruction := &instructions[opcode]
+	size := instruction_size(instruction.operands, {m = m_flag != 0, x = x_flag != 0})
+	if length < size {
+		return 0
+	}
+	text := &op.buf_asm
+	switch instruction.operands {
+	case .None:
+		util.rz_strbuf_set(text, instruction.format)
+	case .One:
+		value := u32(data[1])
+		if is_conditional_branch(opcode) || opcode == OPCODE_BRA {
+			value = u32(branch_target(address, data[1]))
+		}
+		util.rz_strbuf_setf(text, instruction.format, value)
+	case .Two:
+		switch opcode {
+		case OPCODE_MVP, OPCODE_MVN:
+			util.rz_strbuf_setf(text, instruction.format, u32(data[1]), u32(data[2]))
+		case OPCODE_BRL:
+			util.rz_strbuf_setf(text, instruction.format, u32(long_branch_target(address, data)))
+		case:
+			util.rz_strbuf_setf(text, instruction.format, u32(endian.unchecked_get_u16le(data[1:3])))
+		}
+	case .Three:
+		util.rz_strbuf_setf(text, instruction.format, long_address(data))
+	case .Immediate_M, .Immediate_X:
+		if size == 2 {
+			util.rz_strbuf_setf(text, "%s #0x%02x", instruction.format, u32(data[1]))
+		} else {
+			value := endian.unchecked_get_u16le(data[1:3])
+			util.rz_strbuf_setf(text, "%s #0x%04x", instruction.format, u32(value))
+		}
+	}
+	return size
+}
+
+@(private = "file")
+disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.int {
+	flags := (^Flags)(a.plugin_data)
+	op.size = snesDisass(c.int(flags.m), c.int(flags.x), a.pc, op, data, length)
+	if op.size > 0 {
+		update_flags(flags, data)
+	}
+	return op.size
+}
+
+@(private = "file")
+analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: [^]u8, length: c.int, mask: c.uint) -> c.int {
+	op.size = 0
+	if length < 1 {
+		return 0
+	}
+	flags := (^Flags)(analysis.plugin_data)
+	opcode := data[0]
+	instruction := &instructions[opcode]
+	size := instruction_size(instruction.operands, flags^)
+	if size > length {
+		return 0
+	}
+	op.size = size
+	op.nopcode = 1
+	op.addr = address
+	op.type = instruction.type
+	switch op.type {
+	case OP_TYPE_JMP, OP_TYPE_UJMP, OP_TYPE_CJMP, OP_TYPE_RET:
+		op.eob = true
+	}
+	switch opcode {
+	case OPCODE_JMP, OPCODE_JSR:
+		op.jump = address & 0xff0000 | u64(endian.unchecked_get_u16le(data[1:3]))
+	case OPCODE_JMP_LONG, OPCODE_JSR_LONG:
+		op.jump = u64(long_address(data))
+	case OPCODE_BRA:
+		op.jump = branch_target(address, data[1])
+	case OPCODE_BRL:
+		op.jump = long_branch_target(address, data)
+	case OPCODE_BNE:
+		op.cond = types.Condition.Ne
+	case OPCODE_BEQ:
+		op.cond = types.Condition.Eq
+	}
+	if is_conditional_branch(opcode) {
+		op.jump = branch_target(address, data[1])
+		op.fail = address + 2
+	}
+	update_flags(flags, data)
+	return size
+}
+
+@(private = "file")
+init :: proc "c" (user: ^rawptr) -> c.bool {
+	user^ = util.calloc(1, size_of(Flags))
+	return user^ != nil
+}
+
+@(private = "file")
+fini :: proc "c" (user: rawptr) -> c.bool {
+	if !util.precondition(user != nil) {
+		return false
+	}
+	util.free(user)
+	return true
+}
+
+@(private = "file")
+arch_info :: proc "c" (analysis: ^Analysis, query: Analysis_Info_Type) -> c.int {
+	#partial switch query {
+	case .Min_Op_Size, .Text_Align, .Data_Align, .Can_Use_Pointers:
+		return 1
+	case .Max_Op_Size:
+		return 4
+	}
+	return -1
+}
+
+@(export)
+rz_asm_plugin_snes: Asm_Plugin = {
+	name        = "snes",
+	desc        = "SuperNES CPU disassembler",
+	arch        = "snes",
+	license     = "LGPL3",
+	bits        = 8 | 16,
+	endian      = SYSTEM_ENDIAN_LITTLE,
+	init        = init,
+	fini        = fini,
+	disassemble = disassemble,
+}
+
+@(export)
+rz_analysis_plugin_snes: Analysis_Plugin = {
+	name     = "snes",
+	desc     = "SNES analysis plugin",
+	arch     = "snes",
+	license  = "LGPL3",
+	bits     = 16,
+	init     = init,
+	fini     = fini,
+	op       = analyze,
+	archinfo = arch_info,
+}

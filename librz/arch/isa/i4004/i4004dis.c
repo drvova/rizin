@@ -61,6 +61,9 @@ int i4004_get_ins_len(ut8 hex) {
 }
 
 int i4004dis(RzAsmOp *op, const ut8 *buf, int len) {
+	if (len < 1) {
+		return op->size = 0;
+	}
 	int rlen = i4004_get_ins_len(*buf);
 	ut8 high = (*buf & 0xf0) >> 4;
 	ut8 low = (*buf & 0xf);
@@ -104,10 +107,10 @@ int i4004dis(RzAsmOp *op, const ut8 *buf, int len) {
 int i4004_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	char basm[128];
 	const size_t basz = sizeof(basm) - 1;
-	int rlen = i4004_get_ins_len(*buf);
-	if (!op) {
-		return 2;
+	if (len < 1) {
+		return op->size = 0;
 	}
+	int rlen = i4004_get_ins_len(*buf);
 	ut8 high = (*buf & 0xf0) >> 4;
 	ut8 low = (*buf & 0xf);
 	basm[0] = 0;

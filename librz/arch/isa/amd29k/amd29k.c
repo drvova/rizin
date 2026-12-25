@@ -6,7 +6,7 @@
 #include <string.h>
 #include <rz_analysis.h>
 
-#define N_AMD29K_INSTRUCTIONS 207
+#define N_AMD29K_INSTRUCTIONS 209
 
 #define AMD29K_GET_TYPE(x, i)  ((x)->type[(i)])
 #define AMD29K_GET_VALUE(x, i) ((x)->operands[(i)])
@@ -102,13 +102,26 @@ static void decode_ra_imm16(amd29k_instr_t *instruction, const ut8 *buffer) {
 	AMD29K_SET_INVALID(instruction, 5);
 }
 
-static void decode_ra_i16_sh2(amd29k_instr_t *instruction, const ut8 *buffer) {
-	int word = (buffer[1] << 10) + (buffer[3] << 2);
-	if (word & 0x20000) {
-		word = (int)(0xfffc0000 | word);
+/**
+ * \brief Decode the target of a jump, which is an absolute address if the lowest bit of the opcode is set.
+ * \param type Set to the type of the operand.
+ * \return The address, or the offset to the address of the instruction.
+ */
+static ut32 decode_target(const ut8 *buffer, RZ_OUT char *type) {
+	ut32 word = (buffer[1] << 10) + (buffer[3] << 2);
+	if (AMD29K_HAS_BIT(buffer)) {
+		*type = AMD29K_TYPE_ABS;
+		return word;
 	}
+	*type = AMD29K_TYPE_JMP;
+	return word & 0x20000 ? word | 0xfffc0000 : word;
+}
+
+static void decode_ra_i16_sh2(amd29k_instr_t *instruction, const ut8 *buffer) {
+	char type;
+	ut32 target = decode_target(buffer, &type);
 	AMD29K_SET_VALUE(instruction, 0, buffer[2], AMD29K_TYPE_REG);
-	AMD29K_SET_VALUE(instruction, 1, (ut32)word, AMD29K_TYPE_JMP);
+	AMD29K_SET_VALUE(instruction, 1, target, type);
 	AMD29K_SET_INVALID(instruction, 2);
 	AMD29K_SET_INVALID(instruction, 3);
 	AMD29K_SET_INVALID(instruction, 4);
@@ -116,11 +129,9 @@ static void decode_ra_i16_sh2(amd29k_instr_t *instruction, const ut8 *buffer) {
 }
 
 static void decode_imm16_sh2(amd29k_instr_t *instruction, const ut8 *buffer) {
-	int word = (buffer[1] << 10) + (buffer[3] << 2);
-	if (word & 0x20000) {
-		word = (int)(0xfffc0000 | word);
-	}
-	AMD29K_SET_VALUE(instruction, 0, word, AMD29K_TYPE_JMP);
+	char type;
+	ut32 target = decode_target(buffer, &type);
+	AMD29K_SET_VALUE(instruction, 0, target, type);
 	AMD29K_SET_INVALID(instruction, 1);
 	AMD29K_SET_INVALID(instruction, 2);
 	AMD29K_SET_INVALID(instruction, 3);
@@ -186,8 +197,8 @@ static void decode_rc_ra(amd29k_instr_t *instruction, const ut8 *buffer) {
 static void decode_dmac_fmac(amd29k_instr_t *instruction, const ut8 *buffer) {
 	AMD29K_SET_VALUE(instruction, 0, ((buffer[1] & 0x3c) >> 2), AMD29K_TYPE_IMM);
 	AMD29K_SET_VALUE(instruction, 1, (buffer[1] & 0x03), AMD29K_TYPE_IMM);
-	AMD29K_SET_VALUE(instruction, 2, buffer[1], AMD29K_TYPE_REG);
-	AMD29K_SET_VALUE(instruction, 3, buffer[2], AMD29K_TYPE_REG);
+	AMD29K_SET_VALUE(instruction, 2, buffer[2], AMD29K_TYPE_REG);
+	AMD29K_SET_VALUE(instruction, 3, buffer[3], AMD29K_TYPE_REG);
 	AMD29K_SET_INVALID(instruction, 4);
 	AMD29K_SET_INVALID(instruction, 5);
 }
@@ -256,6 +267,7 @@ static void decode_none(amd29k_instr_t *instruction, const ut8 *buffer) {
 	AMD29K_SET_INVALID(instruction, 5);
 }
 
+// Instructions of the 29050 come before the ones of the 29000 with the same opcode.
 const amd29k_instruction_t amd29k_instructions[N_AMD29K_INSTRUCTIONS] = {
 	{ AMD29K_29000, "illegal", RZ_ANALYSIS_OP_TYPE_NULL, 0x00, decode_none, NULL },
 	{ AMD29K_29000, "add", RZ_ANALYSIS_OP_TYPE_ADD, 0x14, decode_ra_rb_rci, NULL },
@@ -264,35 +276,36 @@ const amd29k_instruction_t amd29k_instructions[N_AMD29K_INSTRUCTIONS] = {
 	{ AMD29K_29000, "addc", RZ_ANALYSIS_OP_TYPE_ADD, 0x1D, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "addcs", RZ_ANALYSIS_OP_TYPE_ADD, 0x18, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "addcs", RZ_ANALYSIS_OP_TYPE_ADD, 0x19, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "addcu", RZ_ANALYSIS_OP_TYPE_ADD, 0x1A, decode_imm_rb_rci, NULL },
-	{ AMD29K_29000, "addcu", RZ_ANALYSIS_OP_TYPE_ADD, 0x1B, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "addcu", RZ_ANALYSIS_OP_TYPE_ADD, 0x1A, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "addcu", RZ_ANALYSIS_OP_TYPE_ADD, 0x1B, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "adds", RZ_ANALYSIS_OP_TYPE_ADD, 0x10, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "adds", RZ_ANALYSIS_OP_TYPE_ADD, 0x11, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "addu", RZ_ANALYSIS_OP_TYPE_ADD, 0x12, decode_imm_rb_rci, NULL },
-	{ AMD29K_29000, "addu", RZ_ANALYSIS_OP_TYPE_ADD, 0x13, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "addu", RZ_ANALYSIS_OP_TYPE_ADD, 0x12, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "addu", RZ_ANALYSIS_OP_TYPE_ADD, 0x13, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "and", RZ_ANALYSIS_OP_TYPE_AND, 0x90, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "and", RZ_ANALYSIS_OP_TYPE_AND, 0x91, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "andn", RZ_ANALYSIS_OP_TYPE_AND, 0x9C, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "andn", RZ_ANALYSIS_OP_TYPE_AND, 0x9D, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "aseq", RZ_ANALYSIS_OP_TYPE_CMP, 0x70, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "asge", RZ_ANALYSIS_OP_TYPE_CMP, 0x5C, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "asge", RZ_ANALYSIS_OP_TYPE_CMP, 0x5D, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "aseq", RZ_ANALYSIS_OP_TYPE_CMP, 0x70, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "aseq", RZ_ANALYSIS_OP_TYPE_CMP, 0x71, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "asge", RZ_ANALYSIS_OP_TYPE_CMP, 0x5C, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "asge", RZ_ANALYSIS_OP_TYPE_CMP, 0x5D, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "asgeu", RZ_ANALYSIS_OP_TYPE_CMP, 0x5E, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "asgeu", RZ_ANALYSIS_OP_TYPE_CMP, 0x5F, decode_imm_rb_rci, NULL },
-	{ AMD29K_29000, "asgt", RZ_ANALYSIS_OP_TYPE_CMP, 0x58, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "asgt", RZ_ANALYSIS_OP_TYPE_CMP, 0x59, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "asgt", RZ_ANALYSIS_OP_TYPE_CMP, 0x58, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "asgt", RZ_ANALYSIS_OP_TYPE_CMP, 0x59, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "asgtu", RZ_ANALYSIS_OP_TYPE_CMP, 0x5A, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "asgtu", RZ_ANALYSIS_OP_TYPE_CMP, 0x5B, decode_imm_rb_rci, NULL },
-	{ AMD29K_29000, "asle", RZ_ANALYSIS_OP_TYPE_CMP, 0x54, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "asle", RZ_ANALYSIS_OP_TYPE_CMP, 0x55, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "asle", RZ_ANALYSIS_OP_TYPE_CMP, 0x54, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "asle", RZ_ANALYSIS_OP_TYPE_CMP, 0x55, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "asleu", RZ_ANALYSIS_OP_TYPE_CMP, 0x56, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "asleu", RZ_ANALYSIS_OP_TYPE_CMP, 0x57, decode_imm_rb_rci, NULL },
-	{ AMD29K_29000, "aslt", RZ_ANALYSIS_OP_TYPE_CMP, 0x50, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "aslt", RZ_ANALYSIS_OP_TYPE_CMP, 0x51, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "aslt", RZ_ANALYSIS_OP_TYPE_CMP, 0x50, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "aslt", RZ_ANALYSIS_OP_TYPE_CMP, 0x51, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "asltu", RZ_ANALYSIS_OP_TYPE_CMP, 0x52, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "asltu", RZ_ANALYSIS_OP_TYPE_CMP, 0x53, decode_imm_rb_rci, NULL },
-	{ AMD29K_29000, "asneq", RZ_ANALYSIS_OP_TYPE_CMP, 0x72, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "asneq", RZ_ANALYSIS_OP_TYPE_CMP, 0x73, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "asneq", RZ_ANALYSIS_OP_TYPE_CMP, 0x72, decode_imm_rb_rci, NULL },
+	{ AMD29K_29000, "asneq", RZ_ANALYSIS_OP_TYPE_CMP, 0x73, decode_imm_rb_rci, NULL },
 	{ AMD29K_29000, "call", RZ_ANALYSIS_OP_TYPE_CALL, 0xA8, decode_ra_i16_sh2, NULL },
 	{ AMD29K_29000, "call", RZ_ANALYSIS_OP_TYPE_CALL, 0xA9, decode_ra_i16_sh2, NULL },
 	{ AMD29K_29000, "calli", RZ_ANALYSIS_OP_TYPE_ICALL, 0xC8, decode_calli, NULL },
@@ -326,6 +339,9 @@ const amd29k_instruction_t amd29k_instructions[N_AMD29K_INSTRUCTIONS] = {
 	{ AMD29K_29000, "cpltu", RZ_ANALYSIS_OP_TYPE_CMP, 0x43, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "cpneq", RZ_ANALYSIS_OP_TYPE_CMP, 0x62, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "cpneq", RZ_ANALYSIS_OP_TYPE_CMP, 0x63, decode_ra_rb_rci, NULL },
+	{ AMD29K_29050, "mfacc", RZ_ANALYSIS_OP_TYPE_NULL, 0xE9, decode_rc_imm, NULL },
+	{ AMD29K_29050, "mtacc", RZ_ANALYSIS_OP_TYPE_NULL, 0xE8, decode_ra_imm, NULL },
+	{ AMD29K_29050, "sqrt", RZ_ANALYSIS_OP_TYPE_NULL, 0xE5, decode_rc_ra_imm, NULL },
 	{ AMD29K_29000, "cvdf", RZ_ANALYSIS_OP_TYPE_NULL, 0xE9, decode_rc_ra, NULL },
 	{ AMD29K_29000, "cvdint", RZ_ANALYSIS_OP_TYPE_NULL, 0xE7, decode_rc_ra, NULL },
 	{ AMD29K_29000, "cvfd", RZ_ANALYSIS_OP_TYPE_NULL, 0xE8, decode_rc_ra, NULL },
@@ -388,9 +404,8 @@ const amd29k_instruction_t amd29k_instructions[N_AMD29K_INSTRUCTIONS] = {
 	{ AMD29K_29000, "jmpfi", RZ_ANALYSIS_OP_TYPE_RCJMP, 0xC4, decode_ra_rb, NULL },
 	{ AMD29K_29000, "jmpi", RZ_ANALYSIS_OP_TYPE_RJMP, 0xC0, decode_rb, NULL },
 	{ AMD29K_29000, "jmpt", RZ_ANALYSIS_OP_TYPE_CJMP, 0xAC, decode_ra_i16_sh2, NULL },
+	{ AMD29K_29000, "jmpt", RZ_ANALYSIS_OP_TYPE_CJMP, 0xAD, decode_ra_i16_sh2, NULL },
 	{ AMD29K_29000, "jmpti", RZ_ANALYSIS_OP_TYPE_RCJMP, 0xCC, decode_ra_rb, NULL },
-	{ AMD29K_29050, "mfacc", RZ_ANALYSIS_OP_TYPE_NULL, 0xE9, decode_rc_imm, NULL },
-	{ AMD29K_29050, "mtacc", RZ_ANALYSIS_OP_TYPE_NULL, 0xE8, decode_ra_imm, NULL },
 	{ AMD29K_29000, "mfsr", RZ_ANALYSIS_OP_TYPE_NULL, 0xC6, decode_mfsr, NULL },
 	{ AMD29K_29000, "mftlb", RZ_ANALYSIS_OP_TYPE_NULL, 0xB6, decode_rc_ra, NULL },
 	{ AMD29K_29000, "mtsr", RZ_ANALYSIS_OP_TYPE_NULL, 0xCE, decode_mtsr, NULL },
@@ -417,11 +432,10 @@ const amd29k_instruction_t amd29k_instructions[N_AMD29K_INSTRUCTIONS] = {
 	{ AMD29K_29000, "setip", RZ_ANALYSIS_OP_TYPE_NULL, 0x9E, decode_ra_rb_rc, NULL },
 	{ AMD29K_29000, "sll", RZ_ANALYSIS_OP_TYPE_SHL, 0x80, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "sll", RZ_ANALYSIS_OP_TYPE_SHL, 0x81, decode_ra_rb_rci, NULL },
-	{ AMD29K_29050, "sqrt", RZ_ANALYSIS_OP_TYPE_NULL, 0xE5, decode_rc_ra_imm, NULL },
-	{ AMD29K_29000, "sra", RZ_ANALYSIS_OP_TYPE_SHR, 0x86, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "sra", RZ_ANALYSIS_OP_TYPE_SHR, 0x87, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "srl", RZ_ANALYSIS_OP_TYPE_SAL, 0x82, decode_ra_rb_rci, NULL },
-	{ AMD29K_29000, "srl", RZ_ANALYSIS_OP_TYPE_SAL, 0x83, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "sra", RZ_ANALYSIS_OP_TYPE_SAR, 0x86, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "sra", RZ_ANALYSIS_OP_TYPE_SAR, 0x87, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "srl", RZ_ANALYSIS_OP_TYPE_SHR, 0x82, decode_ra_rb_rci, NULL },
+	{ AMD29K_29000, "srl", RZ_ANALYSIS_OP_TYPE_SHR, 0x83, decode_ra_rb_rci, NULL },
 	{ AMD29K_29000, "load", RZ_ANALYSIS_OP_TYPE_LOAD, 0x16, decode_load_store, NULL },
 	{ AMD29K_29000, "load", RZ_ANALYSIS_OP_TYPE_LOAD, 0x17, decode_load_store, NULL },
 	{ AMD29K_29000, "loadl", RZ_ANALYSIS_OP_TYPE_LOAD, 0x06, decode_load_store, NULL },
@@ -516,14 +530,15 @@ ut64 amd29k_instr_jump(amd29k_instr_t *instruction, ut64 address) {
 		return UT64_MAX;
 	}
 
-	int type = AMD29K_GET_TYPE(instruction, 0);
-	if (type == AMD29K_TYPE_JMP) {
-		return address + AMD29K_GET_VALUE(instruction, 0);
-	}
-
-	type = AMD29K_GET_TYPE(instruction, 1);
-	if (type == AMD29K_TYPE_JMP) {
-		return address + AMD29K_GET_VALUE(instruction, 1);
+	for (size_t i = 0; i < 2; i++) {
+		switch (AMD29K_GET_TYPE(instruction, i)) {
+		case AMD29K_TYPE_JMP:
+			return address + (st32)AMD29K_GET_VALUE(instruction, i);
+		case AMD29K_TYPE_ABS:
+			return AMD29K_GET_VALUE(instruction, i);
+		default:
+			break;
+		}
 	}
 
 	return UT64_MAX;
@@ -578,6 +593,9 @@ RzStructuredData *amd29k_instr_opex(amd29k_instr_t *instruction, ut64 address) {
 		case AMD29K_TYPE_JMP:
 			amd29k_opex_add_unsigned(operands, address + value);
 			break;
+		case AMD29K_TYPE_ABS:
+			amd29k_opex_add_unsigned(operands, value);
+			break;
 		default:
 			return root;
 		}
@@ -616,6 +634,9 @@ void amd29k_instr_print(amd29k_instr_t *instruction, ut64 address, RzStrBuf *sb)
 			rz_strbuf_appendf(sb, " 0x%" PFMT64x, jump);
 			break;
 		}
+		case AMD29K_TYPE_ABS:
+			rz_strbuf_appendf(sb, " 0x%x", value);
+			break;
 		default:
 			return;
 		}

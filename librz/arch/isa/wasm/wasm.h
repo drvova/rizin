@@ -238,13 +238,13 @@ typedef enum {
 	WASM_OP_I64ATOMICRMW8UADD,
 	WASM_OP_I64ATOMICRMW16UADD,
 	WASM_OP_I64ATOMICRMW32UADD,
-	WASM_OP_I32ATOMICRMW8USUB = 0x25,
+	WASM_OP_I32ATOMICRMWSUB = 0x25,
+	WASM_OP_I64ATOMICRMWSUB,
+	WASM_OP_I32ATOMICRMW8USUB,
 	WASM_OP_I32ATOMICRMW16USUB,
-	WASM_OP_I32ATOMICRMWSUB,
 	WASM_OP_I64ATOMICRMW8USUB,
 	WASM_OP_I64ATOMICRMW16USUB,
 	WASM_OP_I64ATOMICRMW32USUB,
-	WASM_OP_I64ATOMICRMWSUB,
 	WASM_OP_I32ATOMICRMWAND = 0x2c,
 	WASM_OP_I64ATOMICRMWAND,
 	WASM_OP_I32ATOMICRMW8UAND,
@@ -503,7 +503,8 @@ typedef struct {
 
 typedef struct wasm_context_t {
 	ut64 scope_hint;
-	ut64 addr_old;
+	ut64 addr_old; ///< address of the last instruction
+	bool is_function_end; ///< the last end was the one of a function
 } WasmContext;
 
 RZ_IPI bool wasm_init(void **user); ///< initialize a context of type WasmContext
