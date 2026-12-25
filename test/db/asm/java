@@ -239,3 +239,9 @@ ad "sipush 511" 1101ff
 ad "swap" 5f
 d "invalid" aa
 d "invalid" ab
+ad "bipush -1" 10ff
+ad "bipush -128" 1080
+ad "sipush -1" 11ffff
+ad "sipush -32768" 118000
+d "lookupswitch default: 0x10" ab0000000000001000000000
+d "lookupswitch default: 0x4" ab000000fffffffc00000000 0x00000008

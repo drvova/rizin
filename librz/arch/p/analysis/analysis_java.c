@@ -7,20 +7,33 @@
 
 #include "java/jvm.h"
 
+// A function is analyzed recursively, so that other switches can come between a switch and its cases.
+#define MAX_PENDING_SWITCHES 64
+
 typedef struct java_analysis_context_t {
-	LookupSwitch ls;
-	TableSwitch ts;
-	ut64 pc;
-	ut16 switchop;
-	ut32 count;
+	JavaSwitch switches[MAX_PENDING_SWITCHES]; ///< the last ones, unused ones have the length 0
+	ut32 next; ///< index of the oldest switch
 } JavaAnalysisContext;
 
-static void java_analysis_update_context(JavaAnalysisContext *ctx) {
-	ctx->count++;
-	if (ctx->switchop == BYTECODE_AA_TABLESWITCH && ctx->count > ctx->ts.length) {
-		ctx->switchop = BYTECODE_00_NOP;
-	} else if (ctx->switchop == BYTECODE_AB_LOOKUPSWITCH && ctx->count > ctx->ls.npairs) {
-		ctx->switchop = BYTECODE_00_NOP;
+static const JavaSwitch *java_analysis_find_switch(const JavaAnalysisContext *ctx, ut64 addr) {
+	for (ut32 i = 1; i <= MAX_PENDING_SWITCHES; i++) {
+		const JavaSwitch *sw = &ctx->switches[(ctx->next - i) % MAX_PENDING_SWITCHES];
+		if (java_switch_has_case(sw, addr)) {
+			return sw;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * \brief Forget the switches which are not there anymore, because an instruction overlaps them.
+ */
+static void java_analysis_drop_switches(JavaAnalysisContext *ctx, ut64 addr, ut64 size) {
+	for (ut32 i = 0; i < MAX_PENDING_SWITCHES; i++) {
+		JavaSwitch *sw = &ctx->switches[i];
+		if (sw->length && (addr - sw->pc < sw->start - sw->pc || sw->pc - addr < size)) {
+			sw->length = 0;
+		}
 	}
 }
 
@@ -50,31 +63,17 @@ static ut64 java_analysis_find_method(RzAnalysis *a, ut64 addr) {
 static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	JavaAnalysisContext *ctx = (JavaAnalysisContext *)analysis->plugin_data;
 
-	switch (ctx->switchop) {
-	case BYTECODE_AA_TABLESWITCH:
-		if (len < 4) {
+	const JavaSwitch *pending = java_analysis_find_switch(ctx, addr);
+	if (pending) {
+		if (len < pending->case_size) {
 			RZ_LOG_ERROR("[!] java_analysis: no enough data for lookupswitch case.\n");
 			return -1;
 		}
-		op->size = 4;
-		op->jump = ctx->pc + rz_read_be32(buf);
+		op->size = pending->case_size;
+		op->jump = java_switch_target(pending, buf);
 		op->fail = addr + op->size;
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		java_analysis_update_context(ctx);
 		return op->size;
-	case BYTECODE_AB_LOOKUPSWITCH:
-		if (len < 8) {
-			RZ_LOG_ERROR("[!] java_analysis: no enough data for lookupswitch case.\n");
-			return -1;
-		}
-		op->size = 8;
-		op->jump = ctx->pc + rz_read_at_be32(buf, 4);
-		op->fail = addr + op->size;
-		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		java_analysis_update_context(ctx);
-		return op->size;
-	default:
-		break;
 	}
 
 	JavaVM vm = { 0 };
@@ -108,16 +107,11 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 		default:
 			break;
 		}
-		if (bc.opcode == BYTECODE_AA_TABLESWITCH) {
-			ctx->switchop = BYTECODE_AA_TABLESWITCH;
-			ctx->ts = *((TableSwitch *)bc.extra);
-			ctx->count = 0;
-			ctx->pc = addr;
-		} else if (bc.opcode == BYTECODE_AB_LOOKUPSWITCH) {
-			ctx->switchop = BYTECODE_AB_LOOKUPSWITCH;
-			ctx->ls = *((LookupSwitch *)bc.extra);
-			ctx->count = 0;
-			ctx->pc = addr;
+		java_analysis_drop_switches(ctx, addr, bc.size);
+		JavaSwitch sw = { 0 };
+		if (java_switch_init(&sw, &bc)) {
+			ctx->switches[ctx->next] = sw;
+			ctx->next = (ctx->next + 1) % MAX_PENDING_SWITCHES;
 		}
 		bytecode_clean(&bc);
 	} else {
