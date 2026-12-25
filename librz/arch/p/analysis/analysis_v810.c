@@ -334,10 +334,10 @@ static int v810_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		return ret;
 	}
 
-	word1 = rz_read_ble16(buf, analysis->big_endian);
+	word1 = rz_read_le16(buf);
 
 	if (ret == 4) {
-		word2 = rz_read_ble16(buf + 2, analysis->big_endian);
+		word2 = rz_read_le16(buf + 2);
 	}
 
 	op->addr = addr;
