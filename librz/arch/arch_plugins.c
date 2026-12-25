@@ -23,6 +23,7 @@
 	extern RzParsePlugin rz_parse_plugin_##name##_pseudo; \
 	RzArchPlugin rz_arch_plugin_##name = { &rz_asm_plugin_##name, &rz_analysis_plugin_##name, &rz_parse_plugin_##name##_pseudo };
 
+ODIN_PLUGIN(bf)
 ODIN_PLUGIN(malbolge)
 ODIN_PLUGIN(null)
 #pragma GCC visibility pop
