@@ -14,26 +14,38 @@
  * derived from its metadata and the fixed 64-bit floating-register storage.
  */
 
+#define REQUIRE_FREG(insn, idx) \
+	if (!riscv_operand_is((insn), (idx), RISCV_OP_REG) || !riscv_is_freg(riscv_reg_id((insn), (idx)))) { \
+		return NULL; \
+	}
+
 #define DECODE_FD_FD_MEM(analysis, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_MEM); \
+	REQUIRE_FREG(insn, 0) \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpBitVector *base = riscv_il_get_reg(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].mem.base); \
 	RzILOpBitVector *offset = SN(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].mem.disp)
 
 #define DECODE_FD_FS_MEM(format, analysis, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_MEM); \
+	REQUIRE_FREG(insn, 0) \
 	RzILOpBitVector *value = fd_get_reg_bv_transfer((format), (insn)->detail->riscv.operands[0].reg); \
 	RzILOpBitVector *base = riscv_il_get_reg(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].mem.base); \
 	RzILOpBitVector *offset = SN(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].mem.disp)
 
 #define DECODE_FD_FD_FS_FS(format, insn) \
 	REQUIRE_3OPS(RISCV_OP_REG, RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 0) \
+	REQUIRE_FREG(insn, 1) \
+	REQUIRE_FREG(insn, 2) \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpFloat *left = fd_get_reg((format), (insn)->detail->riscv.operands[1].reg); \
 	RzILOpFloat *right = fd_get_reg((format), (insn)->detail->riscv.operands[2].reg)
 
 #define DECODE_FD_FD_FS(format, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 0) \
+	REQUIRE_FREG(insn, 1) \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpFloat *source = fd_get_reg((format), (insn)->detail->riscv.operands[1].reg)
 
@@ -42,6 +54,10 @@
 	REQUIRE_OP(1, RISCV_OP_REG); \
 	REQUIRE_OP(2, RISCV_OP_REG); \
 	REQUIRE_OP(3, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 0) \
+	REQUIRE_FREG(insn, 1) \
+	REQUIRE_FREG(insn, 2) \
+	REQUIRE_FREG(insn, 3) \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpFloat *left = fd_get_reg((format), (insn)->detail->riscv.operands[1].reg); \
 	RzILOpFloat *right = fd_get_reg((format), (insn)->detail->riscv.operands[2].reg); \
@@ -49,39 +65,52 @@
 
 #define DECODE_FD_FD_BV_BV(format, insn) \
 	REQUIRE_3OPS(RISCV_OP_REG, RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 0) \
+	REQUIRE_FREG(insn, 1) \
+	REQUIRE_FREG(insn, 2) \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpBitVector *left = fd_get_reg_bv((format), (insn)->detail->riscv.operands[1].reg); \
 	RzILOpBitVector *right = fd_get_reg_bv((format), (insn)->detail->riscv.operands[2].reg)
 
 #define DECODE_FD_FD_FREGS(insn) \
 	REQUIRE_3OPS(RISCV_OP_REG, RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 0) \
+	REQUIRE_FREG(insn, 1) \
+	REQUIRE_FREG(insn, 2) \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
 	uint32_t frs1 = (insn)->detail->riscv.operands[1].reg; \
 	uint32_t frs2 = (insn)->detail->riscv.operands[2].reg
 
 #define DECODE_FD_RD_FREGS(insn) \
 	REQUIRE_3OPS(RISCV_OP_REG, RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 1) \
+	REQUIRE_FREG(insn, 2) \
 	uint32_t rd = (insn)->detail->riscv.operands[0].reg; \
 	uint32_t frs1 = (insn)->detail->riscv.operands[1].reg; \
 	uint32_t frs2 = (insn)->detail->riscv.operands[2].reg
 
 #define DECODE_FD_RD_FS_BV(format, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 1) \
 	uint32_t rd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpBitVector *value = fd_get_reg_bv((format), (insn)->detail->riscv.operands[1].reg)
 
 #define DECODE_FD_RD_FS_BV_TRANSFER(format, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 1) \
 	uint32_t rd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpBitVector *value = fd_get_reg_bv_transfer((format), (insn)->detail->riscv.operands[1].reg)
 
 #define DECODE_FD_FD_RS(analysis, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 0) \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpBitVector *source = riscv_il_get_reg(rz_analysis_get_bits(analysis), (insn)->detail->riscv.operands[1].reg)
 
 #define DECODE_FD_FD_FS_FORMAT(source_format, insn) \
 	REQUIRE_2OPS(RISCV_OP_REG, RISCV_OP_REG); \
+	REQUIRE_FREG(insn, 0) \
+	REQUIRE_FREG(insn, 1) \
 	uint32_t frd = (insn)->detail->riscv.operands[0].reg; \
 	RzILOpFloat *source = fd_get_reg_format((source_format), (insn)->detail->riscv.operands[1].reg)
 

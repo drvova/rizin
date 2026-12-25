@@ -815,7 +815,7 @@ nth      paddr      vaddr bind   type   size lib name
   8 0x00000570 0x00010570 GLOBAL FUNC      0     imp.__libc_start_main
 --- vector reductions
         :   ; CALL XREF from main @ 0x10938
-/ sym.test_reductions(int64_t arg1 @ a0, int64_t arg2 @ a1, int64_t arg3 @ a2, int64_t arg4 @ a3, int64_t arg5 @ a4, int64_t arg8 @ a7);
+/ sym.test_reductions(int64_t arg1 @ a0, int64_t arg2 @ a1, int64_t arg3 @ a2, int64_t arg4 @ a3, int64_t arg8 @ a7);
 |       :   ; var int64_t var_c0h @ stack - 0xc0
 |       :   ; var int64_t var_30h @ stack - 0x30
 |       :   ; var int64_t var_28h @ stack - 0x28
@@ -849,10 +849,10 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010c9e      5774000d       vsetvli s0, zero, e0x20, m1, ta, ma
 |       :   0x00010ca2      d730005e       vmv.v.i v1, 0
 |       :   0x00010ca6      1147           li    a4, 4
-|      .--> 0x00010ca8      d7770709       vsetvli a5, a4, e0x20, m1, tu, ma ; arg5
+|      .--> 0x00010ca8      d7770709       vsetvli a5, a4, e0x20, m1, tu, ma
 |      ::   0x00010cac      07e10602       vle32.v v2, (a3)            ; arg4
 |      ::   0x00010cb0      13982700       slli  a6, a5, 2
-|      ::   0x00010cb4      1d8f           sub   a4, a4, a5            ; arg5
+|      ::   0x00010cb4      1d8f           sub   a4, a4, a5
 |      ::   0x00010cb6      c296           add   a3, a3, a6            ; arg4
 |      ::   0x00010cb8      d7802002       vadd.vv v1, v2, v1
 |      `==< 0x00010cbc      75f7           bnez  a4, 0x10ca8
@@ -867,9 +867,9 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010cdc      c286           mv    a3, a6
 |       :   0x00010cde      1147           li    a4, 4
 |       :   0x00010ce0      d7281042       vmv.x.s a7, v1
-|      .--> 0x00010ce4      d777670c       vsetvli a5, a4, e8, mf4, ta, ma ; arg5
+|      .--> 0x00010ce4      d777670c       vsetvli a5, a4, e8, mf4, ta, ma
 |      ::   0x00010ce8      27e10602       vse32.v v2, (a3)
-|      ::   0x00010cec      1d8f           sub   a4, a4, a5            ; arg5
+|      ::   0x00010cec      1d8f           sub   a4, a4, a5
 |      ::   0x00010cee      8a07           slli  a5, a5, 2
 |      ::   0x00010cf0      be96           add   a3, a3, a5
 |      `==< 0x00010cf2      6dfb           bnez  a4, 0x10ce4
@@ -885,10 +885,10 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010d16      c286           mv    a3, a6
 |       :   0x00010d18      1147           li    a4, 4
 |       :   0x00010d1a      5731109e       vmv1r.v v2, v1
-|      .--> 0x00010d1e      d7770709       vsetvli a5, a4, e0x20, m1, tu, ma ; arg5
+|      .--> 0x00010d1e      d7770709       vsetvli a5, a4, e0x20, m1, tu, ma
 |      ::   0x00010d22      07e20602       vle32.v v4, (a3)
 |      ::   0x00010d26      13952700       slli  a0, a5, 2
-|      ::   0x00010d2a      1d8f           sub   a4, a4, a5            ; arg5
+|      ::   0x00010d2a      1d8f           sub   a4, a4, a5
 |      ::   0x00010d2c      aa96           add   a3, a3, a0
 |      ::   0x00010d2e      5701411e       vmax.vv v2, v4, v2
 |      `==< 0x00010d32      75f7           bnez  a4, 0x10d1e
@@ -904,9 +904,9 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010d56      aa86           mv    a3, a0
 |       :   0x00010d58      1147           li    a4, 4
 |       :   0x00010d5a      572e2042       vmv.x.s t3, v2
-|      .--> 0x00010d5e      d777670c       vsetvli a5, a4, e8, mf4, ta, ma ; arg5
+|      .--> 0x00010d5e      d777670c       vsetvli a5, a4, e8, mf4, ta, ma
 |      ::   0x00010d62      27e20602       vse32.v v4, (a3)
-|      ::   0x00010d66      1d8f           sub   a4, a4, a5            ; arg5
+|      ::   0x00010d66      1d8f           sub   a4, a4, a5
 |      ::   0x00010d68      8a07           slli  a5, a5, 2
 |      ::   0x00010d6a      be96           add   a3, a3, a5
 |      `==< 0x00010d6c      6dfb           bnez  a4, 0x10d5e
@@ -919,10 +919,10 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010d84      27610502       vse32.v v2, (a0)
 |       :   0x00010d88      aa86           mv    a3, a0
 |       :   0x00010d8a      1147           li    a4, 4
-|      .--> 0x00010d8c      d7770709       vsetvli a5, a4, e0x20, m1, tu, ma ; arg5
+|      .--> 0x00010d8c      d7770709       vsetvli a5, a4, e0x20, m1, tu, ma
 |      ::   0x00010d90      07e10602       vle32.v v2, (a3)
 |      ::   0x00010d94      13952700       slli  a0, a5, 2
-|      ::   0x00010d98      1d8f           sub   a4, a4, a5            ; arg5
+|      ::   0x00010d98      1d8f           sub   a4, a4, a5
 |      ::   0x00010d9a      aa96           add   a3, a3, a0
 |      ::   0x00010d9c      d7802016       vmin.vv v1, v2, v1
 |      `==< 0x00010da0      75f7           bnez  a4, 0x10d8c
@@ -950,10 +950,10 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010dea      5774000d       vsetvli s0, zero, e0x20, m1, ta, ma
 |       :   0x00010dee      d7b00f5e       vmv.v.i v1, -1
 |       :   0x00010df2      1147           li    a4, 4
-|      .--> 0x00010df4      d7770709       vsetvli a5, a4, e0x20, m1, tu, ma ; arg5
+|      .--> 0x00010df4      d7770709       vsetvli a5, a4, e0x20, m1, tu, ma
 |      ::   0x00010df8      07610802       vle32.v v2, (a6)
 |      ::   0x00010dfc      939e2700       slli  t4, a5, 2
-|      ::   0x00010e00      1d8f           sub   a4, a4, a5            ; arg5
+|      ::   0x00010e00      1d8f           sub   a4, a4, a5
 |      ::   0x00010e02      7698           add   a6, a6, t4
 |      ::   0x00010e04      d7802026       vand.vv v1, v2, v1
 |      `==< 0x00010e08      75f7           bnez  a4, 0x10df4
@@ -975,10 +975,10 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010e42      5774000d       vsetvli s0, zero, e0x20, m1, ta, ma
 |       :   0x00010e46      d730005e       vmv.v.i v1, 0
 |       :   0x00010e4a      9145           li    a1, 4
-|      .--> 0x00010e4c      d7f70509       vsetvli a5, a1, e0x20, m1, tu, ma ; arg2
+|      .--> 0x00010e4c      d7f70509       vsetvli a5, a1, e0x20, m1, tu, ma
 |      ::   0x00010e50      07610802       vle32.v v2, (a6)
 |      ::   0x00010e54      939e2700       slli  t4, a5, 2
-|      ::   0x00010e58      9d8d           sub   a1, a1, a5            ; arg2
+|      ::   0x00010e58      9d8d           sub   a1, a1, a5
 |      ::   0x00010e5a      7698           add   a6, a6, t4
 |      ::   0x00010e5c      d780202a       vor.vv v1, v2, v1
 |      `==< 0x00010e60      f5f5           bnez  a1, 0x10e4c
@@ -993,16 +993,16 @@ nth      paddr      vaddr bind   type   size lib name
 |      ::   0x00010e80      5781202e       vxor.vv v2, v2, v1
 |      `==< 0x00010e84      e31b65fe       bne   a0, t1, 0x10e7a
 |       :   0x00010e88      f32520c2       csrr  a1, vlenb
-|       :   0x00010e8c      93850505       addi  a1, a1, 0x50          ; arg2
-|       :   0x00010e90      3308b100       add   a6, sp, a1            ; arg2
+|       :   0x00010e8c      93850505       addi  a1, a1, 0x50
+|       :   0x00010e90      3308b100       add   a6, sp, a1
 |       :   0x00010e94      27610802       vse32.v v2, (a6)
 |       :   0x00010e98      5774000d       vsetvli s0, zero, e0x20, m1, ta, ma
 |       :   0x00010e9c      d730005e       vmv.v.i v1, 0
 |       :   0x00010ea0      9145           li    a1, 4
-|      .--> 0x00010ea2      57f50509       vsetvli a0, a1, e0x20, m1, tu, ma ; arg2
+|      .--> 0x00010ea2      57f50509       vsetvli a0, a1, e0x20, m1, tu, ma
 |      ::   0x00010ea6      07610802       vle32.v v2, (a6)
 |      ::   0x00010eaa      13132500       slli  t1, a0, 2
-|      ::   0x00010eae      898d           sub   a1, a1, a0            ; arg2
+|      ::   0x00010eae      898d           sub   a1, a1, a0
 |      ::   0x00010eb0      1a98           add   a6, a6, t1
 |      ::   0x00010eb2      d780202e       vxor.vv v1, v2, v1
 |      `==< 0x00010eb6      f5f5           bnez  a1, 0x10ea2
@@ -1067,10 +1067,10 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010f7c      f685           mv    a1, t4
 |       :   0x00010f7e      1146           li    a2, 4
 |       :   0x00010f80      5731109e       vmv1r.v v2, v1
-|      .--> 0x00010f84      57750609       vsetvli a0, a2, e0x20, m1, tu, ma ; arg3
+|      .--> 0x00010f84      57750609       vsetvli a0, a2, e0x20, m1, tu, ma
 |      ::   0x00010f88      87e10502       vle32.v v3, (a1)
 |      ::   0x00010f8c      13132500       slli  t1, a0, 2
-|      ::   0x00010f90      098e           sub   a2, a2, a0            ; arg3
+|      ::   0x00010f90      098e           sub   a2, a2, a0
 |      ::   0x00010f92      9a95           add   a1, a1, t1
 |      ::   0x00010f94      5711311a       vfmax.vv v2, v3, v2
 |      `==< 0x00010f98      75f6           bnez  a2, 0x10f84
@@ -1081,10 +1081,10 @@ nth      paddr      vaddr bind   type   size lib name
 |       :   0x00010fa8      87a7c402       flw   fa5, 0x2c(s1)
 |       :   0x00010fac      5711221e       vfredmax.vs v2, v2, v4
 |       :   0x00010fb0      732620c2       csrr  a2, vlenb
-|       :   0x00010fb4      13060608       addi  a2, a2, 0x80          ; arg3
+|       :   0x00010fb4      13060608       addi  a2, a2, 0x80
 |       :   0x00010fb8      d7d1075e       vfmv.v.f v3, fa5
-|       :   0x00010fbc      0a96           add   a2, a2, sp            ; arg3
-|       :   0x00010fbe      3283           mv    t1, a2                ; arg3
+|       :   0x00010fbc      0a96           add   a2, a2, sp
+|       :   0x00010fbe      3283           mv    t1, a2
 |       :   0x00010fc0      9145           li    a1, 4
 |       :   0x00010fc2      d7142042       vfmv.f.s fs1, v2
 |      .--> 0x00010fc6      57f5650c       vsetvli a0, a1, e8, mf4, ta, ma
@@ -1094,19 +1094,19 @@ nth      paddr      vaddr bind   type   size lib name
 |      ::   0x00010fd2      2a93           add   t1, t1, a0
 |      `==< 0x00010fd4      edf9           bnez  a1, 0x10fc6
 |       :   0x00010fd6      577002cd       vsetivli zero, 4, e0x20, m1, ta, ma
-|       :   0x00010fda      07610602       vle32.v v2, (a2)            ; arg3
+|       :   0x00010fda      07610602       vle32.v v2, (a2)
 |      .--> 0x00010fde      87610f02       vle32.v v3, (t5)
 |      ::   0x00010fe2      410f           addi  t5, t5, 0x10
 |      ::   0x00010fe4      5710316e       vmflt.vv v0, v3, v2
 |      ::   0x00010fe8      5781215c       vmerge.vvm v2, v2, v3, v0
 |      `==< 0x00010fec      e319ffff       bne   t5, t6, 0x10fde
-|       :   0x00010ff0      27610602       vse32.v v2, (a2)            ; arg3
+|       :   0x00010ff0      27610602       vse32.v v2, (a2)
 |       :   0x00010ff4      9145           li    a1, 4
 |      .--> 0x00010ff6      57f50509       vsetvli a0, a1, e0x20, m1, tu, ma
-|      ::   0x00010ffa      07610602       vle32.v v2, (a2)            ; arg3
+|      ::   0x00010ffa      07610602       vle32.v v2, (a2)
 |      ::   0x00010ffe      13132500       slli  t1, a0, 2
 |      ::   0x00011002      898d           sub   a1, a1, a0
-|      ::   0x00011004      1a96           add   a2, a2, t1            ; arg3
+|      ::   0x00011004      1a96           add   a2, a2, t1
 |      ::   0x00011006      d7101112       vfmin.vv v1, v1, v2
 |      `==< 0x0001100a      f5f5           bnez  a1, 0x10ff6
 |       :   0x0001100c      4965           lui   a0, 0x12
@@ -2607,9 +2607,9 @@ s 0x00010578
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.swap_endian_32();
+/ sym.swap_endian_32(int64_t arg1 @ a0);
 |           0x00010578      1355856b       rev8  a0, a0
-|           0x0001057c      0195           srai  a0, a0, 0x20
+|           0x0001057c      0195           srai  a0, a0, 0x20          ; arg1
 \           0x0001057e      8280           ret
 EOF
 RUN
@@ -2699,12 +2699,12 @@ s 0x000105b2
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.disable_device_flag(int64_t arg1 @ a0, int64_t arg2 @ a1, int64_t arg6 @ a5);
+/ sym.disable_device_flag(int64_t arg1 @ a0, int64_t arg2 @ a1);
 |           0x000105b2      1841           lw    a4, 0(a0)             ; arg1
 |           0x000105b4      8547           li    a5, 1
-|           0x000105b6      bb97b700       sllw  a5, a5, a1            ; arg6
+|           0x000105b6      bb97b700       sllw  a5, a5, a1            ; arg2
 |           0x000105ba      b377f740       andn  a5, a4, a5
-|           0x000105be      1cc1           sw    a5, 0(a0)             ; arg6
+|           0x000105be      1cc1           sw    a5, 0(a0)             ; arg1
 \           0x000105c0      8280           ret
 EOF
 RUN
@@ -2718,9 +2718,9 @@ s 0x000105d2
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.host_to_network();
+/ sym.host_to_network(int64_t arg1 @ a0);
 |           0x000105d2      1355856b       rev8  a0, a0
-|           0x000105d6      0195           srai  a0, a0, 0x20
+|           0x000105d6      0195           srai  a0, a0, 0x20          ; arg1
 \           0x000105d8      8280           ret
 EOF
 RUN
@@ -2749,9 +2749,9 @@ s 0x00010556
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.toggle_bit_var(int64_t arg2 @ a1, int64_t arg6 @ a5);
+/ sym.toggle_bit_var(int64_t arg2 @ a1);
 |           0x00010556      8547           li    a5, 1
-|           0x00010558      bb97b700       sllw  a5, a5, a1            ; arg6
+|           0x00010558      bb97b700       sllw  a5, a5, a1            ; arg2
 |           0x0001055c      3d8d           xor   a0, a0, a5
 \           0x0001055e      8280           ret
 EOF
@@ -2781,9 +2781,9 @@ s 0x00010586
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.bswap32_alt();
+/ sym.bswap32_alt(int64_t arg1 @ a0);
 |           0x00010586      1355856b       rev8  a0, a0
-|           0x0001058a      0195           srai  a0, a0, 0x20
+|           0x0001058a      0195           srai  a0, a0, 0x20          ; arg1
 \           0x0001058c      8280           ret
 EOF
 RUN
@@ -2812,9 +2812,9 @@ s 0x000105ca
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.network_to_host();
+/ sym.network_to_host(int64_t arg1 @ a0);
 |           0x000105ca      1355856b       rev8  a0, a0
-|           0x000105ce      0195           srai  a0, a0, 0x20
+|           0x000105ce      0195           srai  a0, a0, 0x20          ; arg1
 \           0x000105d0      8280           ret
 EOF
 RUN
@@ -2843,9 +2843,9 @@ s 0x0001053e
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.clear_bit_var(int64_t arg2 @ a1, int64_t arg6 @ a5);
+/ sym.clear_bit_var(int64_t arg2 @ a1);
 |           0x0001053e      8547           li    a5, 1
-|           0x00010540      bb97b700       sllw  a5, a5, a1            ; arg6
+|           0x00010540      bb97b700       sllw  a5, a5, a1            ; arg2
 |           0x00010544      3375f540       andn  a0, a0, a5
 \           0x00010548      8280           ret
 EOF
@@ -2953,12 +2953,12 @@ s 0x000105a4
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.enable_device_flag(int64_t arg1 @ a0, int64_t arg2 @ a1, int64_t arg6 @ a5);
+/ sym.enable_device_flag(int64_t arg1 @ a0, int64_t arg2 @ a1);
 |           0x000105a4      1841           lw    a4, 0(a0)             ; arg1
 |           0x000105a6      8547           li    a5, 1
-|           0x000105a8      bb97b700       sllw  a5, a5, a1            ; arg6
+|           0x000105a8      bb97b700       sllw  a5, a5, a1            ; arg2
 |           0x000105ac      d98f           or    a5, a5, a4
-|           0x000105ae      1cc1           sw    a5, 0(a0)             ; arg6
+|           0x000105ae      1cc1           sw    a5, 0(a0)             ; arg1
 \           0x000105b0      8280           ret
 EOF
 RUN
@@ -3002,10 +3002,10 @@ s 0x00010598
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.clear_multiple_known_bits(int64_t arg6 @ a5);
+/ sym.clear_multiple_known_bits(int64_t arg1 @ a0, int64_t arg6 @ a5);
 |           0x00010598      b7f7efff       lui   a5, 0xffeff
 |           0x0001059c      9387f77e       addi  a5, a5, 0x7ef         ; arg6
-|           0x000105a0      7d8d           and   a0, a0, a5
+|           0x000105a0      7d8d           and   a0, a0, a5            ; arg6
 \           0x000105a2      8280           ret
 EOF
 RUN
@@ -3019,10 +3019,10 @@ s 0x00010528
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.set_bit_var(int64_t arg2 @ a1, int64_t arg6 @ a5);
+/ sym.set_bit_var(int64_t arg1 @ a0, int64_t arg2 @ a1);
 |           0x00010528      8547           li    a5, 1
-|           0x0001052a      bb97b700       sllw  a5, a5, a1            ; arg6
-|           0x0001052e      5d8d           or    a0, a0, a5
+|           0x0001052a      bb97b700       sllw  a5, a5, a1            ; arg2
+|           0x0001052e      5d8d           or    a0, a0, a5            ; arg1
 \           0x00010530      8280           ret
 EOF
 RUN
@@ -3212,7 +3212,7 @@ pdf
 EOF
 EXPECT=<<EOF
             ;-- _start:
-/ entry0(int64_t arg1 @ a0, int64_t arg2 @ a1, int64_t arg3 @ a2, int64_t arg4 @ a3, int64_t arg5 @ a4, int64_t arg6 @ a5);
+/ entry0();
 |           0x0001124a      f6b8           cm.push {ra, s0-s11}, -0x80
 |           0x0001124c      02c6           sw    zero, 0xc(sp)
 |           0x0001124e      2945           li    a0, 0xa
@@ -3220,8 +3220,8 @@ EXPECT=<<EOF
 |           ;-- $d.25:
 |           0x00011252      a2b8           cm.push {ra, s0-s5}, -0x40
 |           ;-- $x.26:
-|           0x00011254      2a84           mv    s0, a0                ; arg1
-|           0x00011256      ae84           mv    s1, a1                ; arg2
+|           0x00011254      2a84           mv    s0, a0
+|           0x00011256      ae84           mv    s1, a1
 |           0x00011258      2694           add   s0, s0, s1
 |           0x0001125a      a285           mv    a1, s0
 |           ;-- $d.27:
@@ -3232,9 +3232,9 @@ EXPECT=<<EOF
 |           ;-- $d.29:
 |           0x00011262      b2b8           cm.push {ra, s0-s6}, -0x40
 |           ;-- $x.30:
-|           0x00011264      3284           mv    s0, a2                ; arg3
-|           0x00011266      aa84           mv    s1, a0                ; arg1
-|           0x00011268      3689           mv    s2, a3                ; arg4
+|           0x00011264      3284           mv    s0, a2
+|           0x00011266      aa84           mv    s1, a0
+|           0x00011268      3689           mv    s2, a3
 |           0x0001126a      b3099400       add   s3, s0, s1
 |           0x0001126e      338a2401       add   s4, s1, s2
 |           0x00011272      b38a4901       add   s5, s3, s4
@@ -3278,8 +3278,8 @@ EXPECT=<<EOF
 |           ;-- $d.37:
 |           0x000112cc      a2b8           cm.push {ra, s0-s5}, -0x40
 |           ;-- $x.38:
-|           0x000112ce      3a84           mv    s0, a4                ; arg5
-|           0x000112d0      be84           mv    s1, a5                ; arg6
+|           0x000112ce      3a84           mv    s0, a4
+|           0x000112d0      be84           mv    s1, a5
 |           0x000112d2      33049402       mul   s0, s0, s1
 |           0x000112d6      2285           mv    a0, s0
 |           ;-- $d.39:
@@ -3297,7 +3297,7 @@ pdf
 EOF
 EXPECT=<<EOF
             ;-- _start:
-/ entry0(int64_t arg1 @ a0, int64_t arg2 @ a1, int64_t arg3 @ a2, int64_t arg4 @ a3, int64_t arg5 @ a4, int64_t arg6 @ a5);
+/ entry0();
 |           0x0001124a      f6b8           cm.push {ra, s0-s11}, -0x80
 |           0x0001124c      02c6           sw    zero, 0xc(sp)
 |           0x0001124e      2945           li    a0, 0xa
@@ -3305,8 +3305,8 @@ EXPECT=<<EOF
 |           ;-- $d.25:
 |           0x00011252      a2b8           cm.push {ra, s0-s5}, -0x40
 |           ;-- $x.26:
-|           0x00011254      2a84           mv    s0, a0                ; arg1
-|           0x00011256      ae84           mv    s1, a1                ; arg2
+|           0x00011254      2a84           mv    s0, a0
+|           0x00011256      ae84           mv    s1, a1
 |           0x00011258      2694           add   s0, s0, s1
 |           0x0001125a      a285           mv    a1, s0
 |           ;-- $d.27:
@@ -3317,9 +3317,9 @@ EXPECT=<<EOF
 |           ;-- $d.29:
 |           0x00011262      b2b8           cm.push {ra, s0-s6}, -0x40
 |           ;-- $x.30:
-|           0x00011264      3284           mv    s0, a2                ; arg3
-|           0x00011266      aa84           mv    s1, a0                ; arg1
-|           0x00011268      3689           mv    s2, a3                ; arg4
+|           0x00011264      3284           mv    s0, a2
+|           0x00011266      aa84           mv    s1, a0
+|           0x00011268      3689           mv    s2, a3
 |           0x0001126a      b3099400       add   s3, s0, s1
 |           0x0001126e      338a2401       add   s4, s1, s2
 |           0x00011272      b38a4901       add   s5, s3, s4
@@ -3363,8 +3363,8 @@ EXPECT=<<EOF
 |           ;-- $d.37:
 |           0x000112cc      a2b8           cm.push {ra, s0-s5}, -0x40
 |           ;-- $x.38:
-|           0x000112ce      3a84           mv    s0, a4                ; arg5
-|           0x000112d0      be84           mv    s1, a5                ; arg6
+|           0x000112ce      3a84           mv    s0, a4
+|           0x000112d0      be84           mv    s1, a5
 |           0x000112d2      33049402       mul   s0, s0, s1
 |           0x000112d6      2285           mv    a0, s0
 |           ;-- $d.39:
@@ -4012,5 +4012,197 @@ EXPECT=<<EOF
   0x00022000 hex length=1568 delta=0
 0x00022000  24ae 0100 24ae 0100 b8a6 0100 0000 0000  $...$...........
 0x00022610  696e 6974 7900 0000 616e 0000 0000 0000  inity...an......
+EOF
+RUN
+
+NAME=RISC-V: values and effects of single instructions
+FILE==
+CMDS=<<EOF
+e asm.arch=riscv
+e asm.cpu=rv64i2p0_a2p0_f2p0_d2p0_c2p0
+e asm.bits=64
+echo --- c.and, c.andi, c.or, c.li, c.lui, c.slli, c.srli, c.srai, fle.s, flt.d
+wx 7d8d
+ao~^type
+wx 3d89
+ao~^type
+wx 5d8d
+ao~^type
+wx 0545
+ao~^type
+ao~^val:
+wx 0565
+ao~^type
+ao~^val:
+wx 0e05
+ao~^type
+wx 0581
+ao~^type
+wx 0585
+ao~^type
+ao~^sign
+wx 5305b5a0
+ao~^type
+wx 5315b5a2
+ao~^type
+echo --- lui a0, 0x80000: the sign is extended for 64 bits
+wx 37050080
+ao~^val:
+e asm.bits=32
+ao~^val:
+echo --- addi sp, sp, -0x20 and addi sp, s0, -0x20: only the first adjusts the stack by a known size
+wx 130101fe
+ao~^stack
+wx 130104fe
+ao~^stack
+echo --- jump, branch and jalr over the end of the address space
+o malloc://64 0xffffffc0
+wx 6f008000 @ 0xfffffffc
+ao @ 0xfffffffc~^jump
+wx 6304b500 @ 0xfffffffc
+ao @ 0xfffffffc~^jump
+ao @ 0xfffffffc~^fail
+wx 6700d0ff
+ao~^jump
+EOF
+EXPECT=<<EOF
+--- c.and, c.andi, c.or, c.li, c.lui, c.slli, c.srli, c.srai, fle.s, flt.d
+type: and
+type: and
+type: or
+type: mov
+val: 0x00000001
+type: mov
+val: 0x00001000
+type: shl
+type: shr
+type: sar
+sign: true
+type: cmp
+type: cmp
+--- lui a0, 0x80000: the sign is extended for 64 bits
+val: 0xffffffff80000000
+val: 0x80000000
+--- addi sp, sp, -0x20 and addi sp, s0, -0x20: only the first adjusts the stack by a known size
+stackop: inc
+stackptr: 32
+stackop: nop
+--- jump, branch and jalr over the end of the address space
+jump: 0x00000004
+jump: 0x00000004
+fail: 0x00000000
+jump: 0xfffffffc
+EOF
+RUN
+
+NAME=RISC-V: asm.bits selects the base ISA of a CPU
+FILE==
+CMDS=<<EOF
+e asm.arch=riscv
+e asm.cpu=sifive-u74
+e asm.bits=32
+wx 83b50500
+pi 1
+e asm.bits=64
+pi 1
+e asm.cpu=sifive-e76
+pi 1
+EOF
+EXPECT=<<EOF
+invalid
+ld a1, 0(a1)
+ld a1, 0(a1)
+EOF
+RUN
+
+NAME=RISC-V: floating point flags are the bits of fcsr
+FILE==
+CMDS=<<EOF
+e asm.arch=riscv
+e asm.bits=64
+ar fcsr=0xb5
+ar nx
+ar uf
+ar of
+ar dz
+ar nv
+ar frm
+e asm.bits=32
+ar fcsr=0x4a
+ar nx
+ar uf
+ar of
+ar dz
+ar nv
+ar frm
+EOF
+EXPECT=<<EOF
+nx = 0x1
+uf = 0x0
+of = 0x1
+dz = 0x0
+nv = 0x1
+frm = 0x5
+nx = 0x0
+uf = 0x1
+of = 0x0
+dz = 0x1
+nv = 0x0
+frm = 0x2
+EOF
+RUN
+
+NAME=RISC-V: floating point instructions on integer registers have no IL
+FILE==
+CMDS=<<EOF
+e asm.arch=riscv
+e asm.bits=64
+e asm.cpu=rv64i2p0_zfinx1p0
+wx 5385c500
+pi 1
+aoip
+ao~^type
+EOF
+EXPECT=<<EOF
+fadd.s a0, a1, a2, rne
+type: add
+EOF
+RUN
+
+NAME=RISC-V: all bit manipulation extensions
+FILE==
+CMDS=<<EOF
+e asm.arch=riscv
+e asm.bits=64
+e asm.features=bitmanip
+wx 33a5c5203395c50a3395c56833f5c540
+pi 4
+EOF
+EXPECT=<<EOF
+sh1add a0, a1, a2
+clmul a0, a1, a2
+binv a0, a1, a2
+andn a0, a1, a2
+EOF
+RUN
+
+NAME=RISC-V: all listed CPUs are known
+FILE==
+CMDS=<<EOF
+e asm.arch=riscv
+e asm.bits=64
+wx 83b50500
+e asm.cpu=rocket-rv64
+pi 1
+e asm.bits=32
+wx 83a50500
+e asm.cpu=rocket-rv32
+pi 1
+EOF
+EXPECT=<<EOF
+ld a1, 0(a1)
+lw a1, 0(a1)
+EOF
+EXPECT_ERR=<<EOF
 EOF
 RUN

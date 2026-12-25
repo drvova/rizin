@@ -80,6 +80,17 @@ static bool riscv_destination_is_sp(cs_insn *insn) {
 	return riscv_operand_is(insn, 0, RISCV_OP_REG) && riscv_reg_id(insn, 0) == RISCV_REG_X2;
 }
 
+/// Addresses wrap around at the end of the address space.
+static ut64 riscv_address(const RzAnalysis *analysis, ut64 address) {
+	return analysis->bits == 64 ? address : (ut32)address;
+}
+
+/// The value of the 20 bit immediate of LUI and AUIPC: its lower 12 bits are 0, and RV64 extends the sign of the 32 bits.
+static ut64 riscv_upper_immediate(const RzAnalysis *analysis, st64 imm) {
+	ut32 value = (ut32)imm << 12;
+	return analysis->bits == 64 ? (ut64)(st64)(st32)value : value;
+}
+
 static ut64 find_jump_target(cs_insn *insn) {
 	switch (insn->id) {
 	case RISCV_INS_C_BEQZ:
@@ -96,7 +107,7 @@ static ut64 find_jump_target(cs_insn *insn) {
 	case RISCV_INS_JAL:
 		return riscv_imm(insn, 1);
 	case RISCV_INS_JALR:
-		return riscv_imm(insn, 2);
+		return riscv_imm(insn, 2) & ~1ULL;
 	default:
 		return INT64_MAX;
 	}
@@ -112,7 +123,6 @@ static st64 find_hint_immediate(cs_insn *insn) {
 	case RISCV_INS_C_LUI:
 	case RISCV_INS_LI:
 	case RISCV_INS_AUIPC:
-	case RISCV_INS_C_LI:
 		return riscv_operand_is(insn, 1, RISCV_OP_IMM) ? riscv_imm(insn, 1) : INT64_MAX;
 	default:
 		return riscv_operand_is(insn, 2, RISCV_OP_IMM) ? riscv_imm(insn, 2) : INT64_MAX;
@@ -347,6 +357,7 @@ static void set_op_sign(RzAnalysisOp *op, cs_insn *insn) {
 	case RISCV_INS_SRAI:
 	case RISCV_INS_SRAW:
 	case RISCV_INS_SRAIW:
+	case RISCV_INS_C_SRAI:
 	case RISCV_INS_C_SRAI64:
 	case RISCV_INS_BLT:
 	case RISCV_INS_BGE:
@@ -520,7 +531,7 @@ static void set_op_data_size(RzAnalysisOp *op, cs_insn *insn) {
 	}
 }
 
-static void set_op_val(RzAnalysisOp *op, cs_insn *insn) {
+static void set_op_val(const RzAnalysis *analysis, RzAnalysisOp *op, cs_insn *insn) {
 	if (!insn->detail) {
 		return;
 	}
@@ -547,7 +558,7 @@ static void set_op_val(RzAnalysisOp *op, cs_insn *insn) {
 		case RISCV_INS_LUI:
 		case RISCV_INS_C_LUI:
 		case RISCV_INS_AUIPC:
-			op->val = imm << 12;
+			op->val = riscv_upper_immediate(analysis, imm);
 			break;
 		default:
 			op->val = imm;
@@ -845,8 +856,7 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	RiscvContext *ctx = (RiscvContext *)analysis->plugin_data;
 	int n, ret, opsize = -1;
 	cs_insn *insn;
-	cs_mode mode = (analysis->bits == 64) ? CS_MODE_RISCV64 : CS_MODE_RISCV32;
-	mode |= mode_from_arch_string(rz_analysis_get_cpu(analysis));
+	cs_mode mode = riscv_mode(analysis->bits, mode_from_arch_string(rz_analysis_get_cpu(analysis)));
 
 	if (mode != ctx->omode || analysis->bits != ctx->obits || cs_option(ctx->hndl, CS_OPT_DETAIL, CS_OPT_ON | CS_OPT_DETAIL_UNCOMPRESSED_REAL) != CS_ERR_OK) {
 		cs_close(&ctx->hndl);
@@ -915,7 +925,7 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case RISCV_INS_C_JAL: {
 		bool is_call = insn->id == RISCV_INS_C_JAL;
 		op->type = is_call ? RZ_ANALYSIS_OP_TYPE_CALL : RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = find_jump_target(insn);
+		op->jump = riscv_address(analysis, find_jump_target(insn));
 		op->fail = UINT64_MAX;
 		break;
 	}
@@ -936,7 +946,7 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 			op->type = is_known_base ? RZ_ANALYSIS_OP_TYPE_JMP : RZ_ANALYSIS_OP_TYPE_RJMP;
 		}
 		if (is_known_base) {
-			op->jump = find_jump_target(insn);
+			op->jump = riscv_address(analysis, find_jump_target(insn));
 		}
 		break;
 
@@ -944,7 +954,7 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		bool is_call = group_exists_in(insn->detail->groups, insn->detail->groups_count, RISCV_GRP_CALL);
 		op->type = is_call ? RZ_ANALYSIS_OP_TYPE_CALL : RZ_ANALYSIS_OP_TYPE_JMP;
 
-		op->jump = find_jump_target(insn);
+		op->jump = riscv_address(analysis, find_jump_target(insn));
 		op->fail = UINT64_MAX;
 		break;
 	}
@@ -1015,6 +1025,8 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		break;
 
 	case RISCV_INS_C_MV:
+	case RISCV_INS_C_LI:
+	case RISCV_INS_C_LUI:
 	case RISCV_INS_LUI:
 	case RISCV_INS_LI:
 	case RISCV_INS_LA:
@@ -1096,10 +1108,13 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		break;
 	case RISCV_INS_AND:
 	case RISCV_INS_ANDI:
+	case RISCV_INS_C_AND:
+	case RISCV_INS_C_ANDI:
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
 		break;
 	case RISCV_INS_OR:
 	case RISCV_INS_ORI:
+	case RISCV_INS_C_OR:
 		op->type = RZ_ANALYSIS_OP_TYPE_OR;
 		break;
 
@@ -1115,6 +1130,7 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case RISCV_INS_SLLI:
 	case RISCV_INS_SLLW:
 	case RISCV_INS_SLLIW:
+	case RISCV_INS_C_SLLI:
 	case RISCV_INS_C_SLLI64:
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL;
 		break;
@@ -1122,6 +1138,7 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case RISCV_INS_SRLI:
 	case RISCV_INS_SRLW:
 	case RISCV_INS_SRLIW:
+	case RISCV_INS_C_SRLI:
 	case RISCV_INS_C_SRLI64:
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR;
 		break;
@@ -1129,6 +1146,7 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case RISCV_INS_SRAI:
 	case RISCV_INS_SRAW:
 	case RISCV_INS_SRAIW:
+	case RISCV_INS_C_SRAI:
 	case RISCV_INS_C_SRAI64:
 		op->type = RZ_ANALYSIS_OP_TYPE_SAR;
 		break;
@@ -1266,7 +1284,11 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case RISCV_INS_FEQ_H:
 	case RISCV_INS_FEQ_S:
 	case RISCV_INS_FLE_H:
+	case RISCV_INS_FLE_S:
+	case RISCV_INS_FLE_D:
 	case RISCV_INS_FLT_H:
+	case RISCV_INS_FLT_S:
+	case RISCV_INS_FLT_D:
 	case RISCV_INS_VMFLE_VF:
 	case RISCV_INS_VMFLT_VF:
 	case RISCV_INS_VMFNE_VF:
@@ -1359,8 +1381,8 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	case RISCV_INS_C_BEQZ:
 	case RISCV_INS_C_BNEZ:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = find_jump_target(insn);
-		op->fail = NEXT_ADDRESS(op);
+		op->jump = riscv_address(analysis, find_jump_target(insn));
+		op->fail = riscv_address(analysis, NEXT_ADDRESS(op));
 		break;
 
 	case RISCV_INS_ECALL:
@@ -1985,7 +2007,7 @@ beach:
 
 		set_op_sign(op, insn);
 		set_op_data_size(op, insn);
-		set_op_val(op, insn);
+		set_op_val(analysis, op, insn);
 		set_op_eob(op, insn);
 		set_op_cond(op, insn);
 		set_op_family(op, insn);
@@ -2099,12 +2121,12 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"gpr	fcsr	.32	384	0\n"
 			"gpr	vl	.32	388	0\n"
 			"gpr	vtype	.32	392	0\n"
-			"flg	nx	.1	3072	0\n"
-			"flg	uf	.1	3073	0\n"
-			"flg	of	.1	3074	0\n"
-			"flg	dz	.1	3075	0\n"
-			"flg	nv	.1	3076	0\n"
-			"flg	frm	.3	3077	0\n"
+			"flg	nx	.1	384.0	0\n"
+			"flg	uf	.1	384.1	0\n"
+			"flg	of	.1	384.2	0\n"
+			"flg	dz	.1	384.3	0\n"
+			"flg	nv	.1	384.4	0\n"
+			"flg	frm	.3	384.5	0\n"
 			// vector registers
 			// assume each register is 512 bits (64 bytes) for maximum compatibility
 			// TODO: make the width accurately reflect the exact width defined in the binary
@@ -2262,12 +2284,12 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"gpr    v29  .512 2880   0\n"
 			"gpr    v30  .512 2944   0\n"
 			"gpr    v31  .512 3008   0\n"
-			"flg	nx	.1	4096	0\n"
-			"flg	uf	.1	4097	0\n"
-			"flg	of	.1	4098	0\n"
-			"flg	dz	.1	4099	0\n"
-			"flg	nv	.1	4100	0\n"
-			"flg	frm	.3	4101	0\n";
+			"flg	nx	.1	512.0	0\n"
+			"flg	uf	.1	512.1	0\n"
+			"flg	of	.1	512.2	0\n"
+			"flg	dz	.1	512.3	0\n"
+			"flg	nv	.1	512.4	0\n"
+			"flg	frm	.3	512.5	0\n";
 
 		break;
 	}
@@ -2275,11 +2297,9 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 }
 
 static int archinfo(RzAnalysis *a, RzAnalysisInfoType query) {
-	bool is_64_bits = a && a->bits == 64;
-
 	switch (query) {
 	case RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE:
-		return is_64_bits ? 4 : 2;
+		return 2;
 	case RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE:
 		return 6;
 	case RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN:
@@ -2304,7 +2324,7 @@ static void set_stack_effect(RzAnalysisOp *op, cs_insn *insn) {
 	// incremented or decremented ?
 	switch (op->type) {
 	case RZ_ANALYSIS_OP_TYPE_ADD:
-		if (riscv_operand_is(insn, 2, RISCV_OP_IMM)) {
+		if (riscv_operand_is(insn, 1, RISCV_OP_REG) && riscv_reg_id(insn, 1) == RISCV_REG_X2 && riscv_operand_is(insn, 2, RISCV_OP_IMM)) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
 			op->stackptr = -riscv_imm(insn, 2);
 		}

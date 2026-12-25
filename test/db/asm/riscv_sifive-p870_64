@@ -1,0 +1,5 @@
+d "fadd.s fa0, fa0, fa2" 5375c500
+d "sh1add a0, a1, a2" 33a5c520
+d "andn a0, a1, a2" 33f5c540
+d "clmul a0, a1, a2" 3395c50a
+d "binv a0, a1, a2" 3395c568

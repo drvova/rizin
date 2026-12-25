@@ -99,6 +99,11 @@ static inline const char *riscv_integer_reg_name(uint32_t reg) {
 	return riscv_reg_names[idx];
 }
 
+/// Zfinx and Zdinx hold the operands of the floating point instructions in the integer registers, they are not lifted.
+static inline bool riscv_is_freg(uint32_t reg) {
+	return (reg >= RISCV_REG_F0_D && reg <= RISCV_REG_F31_D) || (reg >= RISCV_REG_F0_F && reg <= RISCV_REG_F31_F);
+}
+
 // Resolve any RISC-V FP register enum value (F or D variant) to its ABI name.
 // Both capstone ranges (RISCV_REG_F0_D.., RISCV_REG_F0_F..) are 32 wide and
 // map physical register index n to riscv_reg_names[RISCV_FREG_NAMES_OFFSET + n].
