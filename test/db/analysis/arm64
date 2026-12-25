@@ -455,3 +455,18 @@ add sp, sp, 0x60
 ret
 EOF
 RUN
+
+NAME=RzIL of clz and cls to the zero register
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+wx 3f10c0da3f14c05a # clz xzr, x1; cls wzr, w1
+aoi 2
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
