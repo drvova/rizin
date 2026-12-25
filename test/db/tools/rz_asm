@@ -775,9 +775,9 @@ ERROR: dcpu16: invalid literal
 ERROR: dcpu16: invalid literal
 ERROR: dcpu16: invalid literal
 ERROR: Cannot assemble 'set 0x12345, 0x1' at line 3
-ERROR: dcpu16: cannot dereference PC
-ERROR: dcpu16: cannot dereference PC
-ERROR: dcpu16: cannot dereference PC
+ERROR: dcpu16: cannot dereference a special register
+ERROR: dcpu16: cannot dereference a special register
+ERROR: dcpu16: cannot dereference a special register
 ERROR: Cannot assemble 'set [pc], 0x1' at line 3
 ERROR: dcpu16: missing comma
 ERROR: dcpu16: missing comma

@@ -187,7 +187,7 @@ static int decode_parameter(char *param, bool *extra_word_needed, ut16 *extra_wo
 		if (words[i].value == PARAM_SP) {
 			return PARAM_PEEK;
 		}
-		RZ_LOG_ERROR("dcpu16: cannot dereference %s\n", param);
+		RZ_LOG_ERROR("dcpu16: cannot dereference a special register\n");
 		return -1;
 	}
 
