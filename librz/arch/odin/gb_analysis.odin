@@ -343,7 +343,7 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 		op.stackptr = 2
 	}
 	if mask & OP_MASK_ESIL != 0 {
-		gb_append_esil(&op.esil, &instruction, op.jump)
+		gb_append_esil(&op.esil, &instruction, op.addr, op.jump)
 	}
 	if mask & OP_MASK_IL != 0 {
 		op.il_op = gb_lift(&instruction, address, op.jump)

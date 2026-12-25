@@ -216,8 +216,23 @@ REGISTER_STORES := #partial [Gb_Operand]cstring {
 	.L = "l,=",
 }
 
-// The jump is the target of a direct jump or call.
-gb_append_esil :: proc "contextless" (output: ^util.String_Buffer, instruction: ^Gb_Instruction, jump: u64) {
+// Select the bank 0 after a jump out of 0x4000-0x7fff, like flat_address() of the IL.
+// The register m is the upper half of the program counter.
+@(private = "file")
+append_bank :: proc "contextless" (output: ^util.String_Buffer, address: u64, jump: Maybe(u64)) {
+	if address >> 16 == 0 {
+		return
+	}
+	target, is_direct := jump.?
+	if !is_direct {
+		util.rz_strbuf_append(output, ",0x4000,0xc000,pc,&,^,?{,0,m,:=,}")
+	} else if target >> 16 == 0 {
+		util.rz_strbuf_append(output, ",0,m,:=")
+	}
+}
+
+// The jump is the target of a direct jump or call in the flat file.
+gb_append_esil :: proc "contextless" (output: ^util.String_Buffer, instruction: ^Gb_Instruction, address, jump: u64) {
 	switch instruction.condition {
 	case .Always:
 	case .Z:
@@ -229,7 +244,6 @@ gb_append_esil :: proc "contextless" (output: ^util.String_Buffer, instruction: 
 	case .NC:
 		util.rz_strbuf_append(output, "C,!,?{,")
 	}
-	target := c.uint(jump & 0xffff)
 	#partial switch instruction.operation {
 	case .Invalid, .Prefix, .Nop, .Halt:
 	case .Ld:
@@ -253,15 +267,20 @@ gb_append_esil :: proc "contextless" (output: ^util.String_Buffer, instruction: 
 	case .Jp, .Jr:
 		if instruction.source == .HL {
 			util.rz_strbuf_append(output, "hl,pc,:=")
+			append_bank(output, address, nil)
 		} else {
-			util.rz_strbuf_appendf(output, "0x%x,pc,:=", target)
+			util.rz_strbuf_appendf(output, "0x%x,pc,:=", c.uint(jump & 0xffff))
+			append_bank(output, address, jump)
 		}
 	case .Call, .Rst:
-		util.rz_strbuf_appendf(output, "2,sp,-=,pc,sp,=[2],%u,pc,:=", target)
-	case .Reti:
-		util.rz_strbuf_append(output, "1,ime,=,sp,[2],pc,:=,2,sp,+=")
-	case .Ret:
+		util.rz_strbuf_appendf(output, "2,sp,-=,pc,sp,=[2],%u,pc,:=", c.uint(jump & 0xffff))
+		append_bank(output, address, jump)
+	case .Ret, .Reti:
+		if instruction.operation == .Reti {
+			util.rz_strbuf_append(output, "1,ime,=,")
+		}
 		util.rz_strbuf_append(output, "sp,[2],pc,:=,2,sp,+=")
+		append_bank(output, address, nil)
 	case:
 		append_operation(output, instruction)
 	}

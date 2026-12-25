@@ -179,16 +179,17 @@ register_or_memory :: proc "contextless" (operand: [^]u8) -> int {
 	return MEMORY_HL if has_prefix(operand, "[hl]") else register_number(operand)
 }
 
-// Everything which does not start like a number is refused, for example an operand
-// in the memory or an unknown name.
+// The operand must start like a number or an expression in parentheses. An operand in
+// the memory or an unknown name is refused, because rz_num_get() returns 0 for it.
 @(private = "file")
 parse_number :: proc "contextless" (operand: [^]u8) -> (number: u64, ok: bool) {
-	text := ([^]u8)(util.rz_str_trim_head_ro(cstring(operand)))
-	first := text[1] if text[0] == '-' else text[0]
-	if first < '0' || '9' < first {
+	start := operand[libc.strspn(cstring(operand), " +-~!("):]
+	digits := libc.strspn(cstring(start), "0123456789abcdefABCDEF")
+	has_hex_suffix := digits > 0 && (start[digits] == 'h' || start[digits] == 'H')
+	if (start[0] < '0' || '9' < start[0]) && !has_hex_suffix {
 		return 0, false
 	}
-	return util.rz_num_get(nil, cstring(text)), true
+	return util.rz_num_get(nil, cstring(operand)), true
 }
 
 @(private = "file")
