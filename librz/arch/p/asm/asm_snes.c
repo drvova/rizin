@@ -13,10 +13,10 @@
 static int dis(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	struct snes_asm_flags *snesflags = (struct snes_asm_flags *)a->plugin_data;
 	int dlen = snesDisass(snesflags->M, snesflags->X, a->pc, op, buf, len);
-	if (dlen < 0) {
-		dlen = 0;
-	}
 	op->size = dlen;
+	if (dlen < 1) {
+		return 0;
+	}
 	if (buf[0] == 0xc2) { // REP
 		if (buf[1] & 0x10) {
 			snesflags->X = 0;

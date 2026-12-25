@@ -11,6 +11,9 @@
 
 static int snes_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
 	struct snes_asm_flags *snesflags = (struct snes_asm_flags *)analysis->plugin_data;
+	if (len < 1) {
+		return op->size = 0;
+	}
 	op->size = snes_op_get_size(snesflags->M, snesflags->X, &snes_op[data[0]]);
 	if (op->size > len) {
 		return op->size = 0;
@@ -87,6 +90,7 @@ static int snes_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
 		break;
 	// and
+	case 0x21:
 	case 0x23:
 	case 0x25:
 	case 0x27:
