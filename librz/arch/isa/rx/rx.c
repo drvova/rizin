@@ -142,7 +142,7 @@ bool rx_inst_stringify(RxInst *inst, RzStrBuf *buf) {
  * \param bytes_read count bytes read from buf
  * \param buf rz raw binary data, provided by rizin
  * \param buf_len length of buf, provided by rizin
- * \return true if parse success, false otherwise
+ * \return true if parse success, false otherwise and for an instruction, which is longer than \p buf_len
  */
 RZ_API bool rx_dis(RZ_NONNULL RxInst RZ_OUT *inst, RZ_NONNULL st32 RZ_OUT *bytes_read, RZ_NONNULL const ut8 *buf, size_t buf_len) {
 	rz_return_val_if_fail(inst && bytes_read && buf, false);
@@ -150,11 +150,16 @@ RZ_API bool rx_dis(RZ_NONNULL RxInst RZ_OUT *inst, RZ_NONNULL st32 RZ_OUT *bytes
 	ut64 prefetched_bytes = prefetch_bytes(buf, buf_len);
 	RxInst current_inst = { 0 };
 	st32 bytes_read_real = 0;
-	for (ut32 desc_id = 0; desc_id < RX_DESC_SIZE; ++desc_id) {
+	// the end of the table is not used
+	for (ut32 desc_id = 0; desc_id < RX_DESC_SIZE && rx_inst_descs[desc_id].op != RX_OP_INVALID; ++desc_id) {
 		memset(&current_inst, 0, sizeof(RxInst));
 		bool is_valid = rx_try_match_and_parse(&current_inst, &rx_inst_descs[desc_id],
 			&bytes_read_real, prefetched_bytes);
 		if (is_valid) {
+			if (bytes_read_real > buf_len) {
+				// the instruction is cut off
+				return false;
+			}
 			*inst = current_inst;
 			*bytes_read = bytes_read_real;
 			return true;

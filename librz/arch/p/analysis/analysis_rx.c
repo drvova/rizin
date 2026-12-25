@@ -12,19 +12,8 @@ static void calculate_jmp_addr(RxInst *inst, RzAnalysisOp *op) {
 	if (inst->v0.kind == RX_OPERAND_COND) {
 		ut8 pcdsp_l = inst->v0.v.cond.pc_dsp_len;
 		ut32 pcdsp_val = inst->v0.v.cond.pc_dsp_val;
-		ut64 addr_inc = pcdsp_val;
-		if (pcdsp_l >= 8) {
-			// as SIMM, use signed extend
-			ut8 shift = pcdsp_l - 1;
-			if ((1 << shift) & pcdsp_val) {
-				// as negative
-				ut32 mask = 0xffffffff << shift;
-				addr_inc = abs((st32)(pcdsp_val | mask));
-				op->jump = op->addr - addr_inc;
-				return;
-			}
-		}
-		op->jump = op->addr + addr_inc;
+		// the 3 bits of the short branches are unsigned
+		op->jump = op->addr + (pcdsp_l >= 8 ? (ut64)rz_bits_sign_ext64(pcdsp_val, pcdsp_l) : (ut64)pcdsp_val);
 	}
 	op->fail = op->addr + op->size;
 }
@@ -128,12 +117,12 @@ static int analysis_rx_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 		op->stackptr = 4 * (inst.v1.v.reg.reg - inst.v0.v.reg.reg + 1);
 		break;
 	case RX_OP_POP:
-	case RX_OP_POPM:
+	case RX_OP_POPC:
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
 		op->stackptr = 4;
 		break;
-	case RX_OP_POPC:
+	case RX_OP_POPM:
 		op->type = RZ_ANALYSIS_OP_TYPE_POP;
 		op->stackop = RZ_ANALYSIS_STACK_INC;
 		op->stackptr = 4 * (inst.v1.v.reg.reg - inst.v0.v.reg.reg + 1);

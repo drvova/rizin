@@ -226,7 +226,7 @@ bool match_reg_patched(RZ_OUT RxInst *inst, RxToken *token, RZ_OUT ut8 *bits_rea
 		}
 	}
 
-	if (op == RX_OP_EMUL || op == RX_OP_EMULU) {
+	if (op == RX_OP_EMUL || op == RX_OP_EMULU || op == RX_OP_EMUL_UB || op == RX_OP_EMULU_UB) {
 		if (operand_id == 1) {
 			// dest reg limit: R0 -> R14
 			if (reg > RX_REG_R14) {
@@ -285,17 +285,11 @@ bool match_cond(RZ_OUT RxInst *inst, RxToken *token, RZ_OUT ut8 *bits_read, ut64
 	ut8 l = token->tk.cond.tk_len;
 	ut8 operand_id = token->tk.cond.vid;
 	ut64 cond_bits = getbits(bytes, s, l);
-	RxOpCondMark cond_mark;
-	if (inst->op == RX_OP_BMCND) {
-		if (cond_bits >= 0xe) {
-			// reserved val for cond
-			return false;
-		}
-		cond_mark = RX_COND_EQ + cond_bits;
-	} else {
-		cond_mark = RX_COND_EQ + cond_bits;
+	if (cond_bits >= 0xe) {
+		// reserved val for cond, or another instruction like bra.B and bnot
+		return false;
 	}
-	AssignOpVar(operand_id, v.cond.cond, cond_mark);
+	AssignOpVar(operand_id, v.cond.cond, RX_COND_EQ + cond_bits);
 	AssignOpVar(operand_id, kind, RX_OPERAND_COND);
 	*bits_read += l;
 	return true;
@@ -331,9 +325,9 @@ bool match_dsp(RZ_OUT RxInst *inst, RxToken *token, RZ_OUT ut8 *bits_read, ut64 
 	ut8 l = token->tk.dsp.tk_len;
 	ut8 dsp_bits = getbits(bytes, s, l);
 
-	// for condition dsp
-	if (dsp_bits > 10 || dsp_bits < 3) {
-		return false;
+	// the distance is 3 to 10, where 0, 1 and 2 mean 8, 9 and 10
+	if (dsp_bits < 3) {
+		dsp_bits += 8;
 	}
 
 	inst->v0.v.cond.pc_dsp_len = 3;
