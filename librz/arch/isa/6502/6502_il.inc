@@ -42,6 +42,15 @@ static void _6502_il_immediate(_6502ILAddr *out, ut16 imm) {
 }
 
 /**
+ * An operand which was already computed. The second part of a combined instruction uses the result of the first one:
+ * its address must not be evaluated again, because the store can have changed the pointer in the zero page.
+ */
+static void _6502_il_value(_6502ILAddr *out, RzILOpBitVector *value) {
+	out->kind = _6502_ADDR_KIND_IMMEDIATE;
+	out->addr = value;
+}
+
+/**
  * op $ff
  * op $ffff
  */
@@ -348,8 +357,14 @@ static RzILOpEffect *_6502_il_op_branch(_6502BranchCond cond, ut16 target) {
  * jmp
  */
 static RzILOpEffect *_6502_il_op_jmp(ut16 target, bool indir) {
-	RzILOpBitVector *addr = U16(target);
-	return JMP(indir ? LOADW(16, addr) : addr);
+	if (!indir) {
+		return JMP(U16(target));
+	}
+	if ((target & 0xff) == 0xff) {
+		// both bytes are read from the same page
+		return JMP(APPEND(LOAD(U16(target & 0xff00)), LOAD(U16(target))));
+	}
+	return JMP(LOADW(16, U16(target)));
 }
 
 /**
@@ -564,8 +579,10 @@ static RzILOpEffect *_6502_il_op_transfer(const char *dst, const char *src, bool
  * SLO (ASL,ORA)
  */
 static RzILOpEffect *_6502_il_op_slo(_6502ILAddr *addr) {
+	_6502ILAddr result;
+	_6502_il_value(&result, VARL("tmp"));
 	RzILOpEffect *asl = _6502_il_op_asl(addr);
-	RzILOpEffect *ora = _6502_il_op_ora(dup_addr(addr));
+	RzILOpEffect *ora = _6502_il_op_ora(&result);
 	return SEQ2(asl, ora);
 }
 
@@ -573,8 +590,10 @@ static RzILOpEffect *_6502_il_op_slo(_6502ILAddr *addr) {
  * RLA (ROL,AND)
  */
 static RzILOpEffect *_6502_il_op_rla(_6502ILAddr *addr) {
+	_6502ILAddr result;
+	_6502_il_value(&result, VARL("res"));
 	RzILOpEffect *rol = _6502_il_op_rol(addr);
-	RzILOpEffect *and_ = _6502_il_op_and(dup_addr(addr));
+	RzILOpEffect *and_ = _6502_il_op_and(&result);
 	return SEQ2(rol, and_);
 }
 
@@ -582,8 +601,10 @@ static RzILOpEffect *_6502_il_op_rla(_6502ILAddr *addr) {
  * SRE (LSR,EOR)
  */
 static RzILOpEffect *_6502_il_op_sre(_6502ILAddr *addr) {
+	_6502ILAddr result;
+	_6502_il_value(&result, VARL("tmp"));
 	RzILOpEffect *lsr = _6502_il_op_lsr(addr);
-	RzILOpEffect *eor = _6502_il_op_eor(dup_addr(addr));
+	RzILOpEffect *eor = _6502_il_op_eor(&result);
 	return SEQ2(lsr, eor);
 }
 
@@ -591,8 +612,10 @@ static RzILOpEffect *_6502_il_op_sre(_6502ILAddr *addr) {
  * RRA (ROR,ADC)
  */
 static RzILOpEffect *_6502_il_op_rra(_6502ILAddr *addr) {
+	_6502ILAddr result;
+	_6502_il_value(&result, VARL("res"));
 	RzILOpEffect *ror = _6502_il_op_ror(addr);
-	RzILOpEffect *adc = _6502_il_op_adc(dup_addr(addr));
+	RzILOpEffect *adc = _6502_il_op_adc(&result);
 	return SEQ2(ror, adc);
 }
 
@@ -608,8 +631,8 @@ static RzILOpEffect *_6502_il_op_sax(_6502ILAddr *addr) {
  */
 static RzILOpEffect *_6502_il_op_lax(_6502ILAddr *addr) {
 	RzILOpEffect *lda = _6502_il_op_ld("a", addr);
-	RzILOpEffect *ldx = _6502_il_op_ld("x", dup_addr(addr));
-	return SEQ2(lda, ldx);
+	RzILOpEffect *tax = _6502_il_op_transfer("x", "a", false);
+	return SEQ2(lda, tax);
 }
 
 /**
@@ -631,8 +654,10 @@ static RzILOpEffect *_6502_il_op_laximm(_6502ILAddr *addr, ut8 magic) {
  * DCP (DEC,CMP)
  */
 static RzILOpEffect *_6502_il_op_dcp(_6502ILAddr *addr) {
+	_6502ILAddr result;
+	_6502_il_value(&result, VARL("tmp"));
 	RzILOpEffect *dec = _6502_il_op_inc(addr, false);
-	RzILOpEffect *cmp = _6502_il_op_cmp("a", dup_addr(addr));
+	RzILOpEffect *cmp = _6502_il_op_cmp("a", &result);
 	return SEQ2(dec, cmp);
 }
 
@@ -640,8 +665,10 @@ static RzILOpEffect *_6502_il_op_dcp(_6502ILAddr *addr) {
  * ISC (INC,SBC)
  */
 static RzILOpEffect *_6502_il_op_isc(_6502ILAddr *addr) {
+	_6502ILAddr result;
+	_6502_il_value(&result, VARL("tmp"));
 	RzILOpEffect *inc = _6502_il_op_inc(addr, true);
-	RzILOpEffect *sbc = _6502_il_op_sbc(dup_addr(addr));
+	RzILOpEffect *sbc = _6502_il_op_sbc(&result);
 	return SEQ2(inc, sbc);
 }
 
@@ -667,14 +694,18 @@ static RzILOpEffect *_6502_il_op_alr(_6502ILAddr *addr) {
 }
 
 /**
- * ARR (AND,ROR)
+ * ARR (AND,ROR), but C and V come from the bits 6 and 5 of the result
  */
 static RzILOpEffect *_6502_il_op_arr(_6502ILAddr *addr) {
 	RzILOpEffect *and_ = _6502_il_op_and(addr);
 	_6502ILAddr acc;
 	_6502_il_accumulator(&acc);
 	RzILOpEffect *ror = _6502_il_op_ror(&acc);
-	return SEQ2(and_, ror);
+	return SEQ4(
+		and_,
+		ror,
+		SETG("C", INV(IS_ZERO(LOGAND(VARG("a"), U8(0x40))))),
+		SETG("V", XOR(VARG("C"), INV(IS_ZERO(LOGAND(VARG("a"), U8(0x20)))))));
 }
 
 /**
@@ -682,9 +713,10 @@ static RzILOpEffect *_6502_il_op_arr(_6502ILAddr *addr) {
  */
 static RzILOpEffect *_6502_il_op_sbx(_6502ILAddr *addr) {
 	RzILOpEffect *load = SETL("tmp", do_load(addr));
-	return SEQ5(
+	return SEQ6(
 		load,
 		SETL("ax", LOGAND(VARG("a"), VARG("x"))),
+		SETG("C", UGE(VARL("ax"), VARL("tmp"))),
 		SETL("ax", SUB(VARL("ax"), VARL("tmp"))),
 		SETG("x", VARL("ax")),
 		update_flags_nz(VARG("x")));

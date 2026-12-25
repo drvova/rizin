@@ -199,7 +199,7 @@ size: 1
 sign: false
 type: ret
 cycles: 6
-esil: 0x101,sp,+,[2],pc,=,pc,++=,2,sp,+=
+esil: sp,++=,0x100,sp,+,[1],sp,++=,8,0x100,sp,+,[1],<<,|,1,+,pc,=
 rzil: (seq (set sp (+ (var sp) (bv 8 0x1))) (set pcl (load 0 (append (bv 8 0x1) (var sp)))) (set sp (+ (var sp) (bv 8 0x1))) (set pch (load 0 (append (bv 8 0x1) (var sp)))) (jmp (+ (append (var pch) (var pcl)) (bv 16 0x1))))
 family: cpu
 stackop: inc

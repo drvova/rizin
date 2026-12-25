@@ -11,7 +11,6 @@
  *	http://vice-emu.sourceforge.net/
  */
 
-#include "snes/snes_op_table.h"
 #include "6502/6502_il.inc"
 #include <6502/6502dis.h>
 #include <rz_config.h>
@@ -43,19 +42,28 @@ static void _6502_analysis_esil_update_flags(RzAnalysisOp *op, int flags) {
 	}
 }
 
+/**
+ * Address in the zero page, which an index does not leave.
+ */
+static void _6502_esil_addr_zero_page_reg(char *out, int size, ut8 imm, const char *reg) {
+	snprintf(out, size, "%s,0x%02x,+,0xff,&", reg, imm);
+}
+
+static void _6502_esil_addr_reg(char *out, int size, ut16 imm, const char *reg) {
+	const bool can_wrap = imm > 0xff00;
+	snprintf(out, size, "%s,0x%04x,+%s", reg, imm, can_wrap ? ",0xffff,&" : "");
+}
+
 /* ORA, AND, EOR, ADC, STA, LDA, CMP and SBC share this pattern */
-static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *data, size_t len,
+static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *data,
 	RZ_NULLABLE char *esiladdr_out, int esiladdr_size,
 	RZ_NULLABLE _6502ILAddr *il_out) {
-	if (len < 1) {
-		return;
-	}
 	// turn off bits 5, 6 and 7
 	ut16 imm = 0;
 	switch (data[0] & 0x1f) { // 0x1f = b00011111
 	case 0x09: // op #$ff
 		op->cycles = 2;
-		imm = len > 1 ? data[1] : 0;
+		imm = data[1];
 		if (esiladdr_out) {
 			snprintf(esiladdr_out, esiladdr_size, "0x%02x", (unsigned int)imm);
 		}
@@ -65,7 +73,7 @@ static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x05: // op $ff
 		op->cycles = 3;
-		imm = len > 1 ? data[1] : 0;
+		imm = data[1];
 		if (esiladdr_out) {
 			snprintf(esiladdr_out, esiladdr_size, "0x%02x", (unsigned int)imm);
 		}
@@ -75,9 +83,9 @@ static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x15: // op $ff,x
 		op->cycles = 4;
-		imm = len > 1 ? data[1] : 0;
+		imm = data[1];
 		if (esiladdr_out) {
-			snprintf(esiladdr_out, esiladdr_size, "x,0x%02x,+", (unsigned int)imm);
+			_6502_esil_addr_zero_page_reg(esiladdr_out, esiladdr_size, imm, "x");
 		}
 		if (il_out) {
 			_6502_il_addr_zero_page_reg(il_out, imm, "x");
@@ -85,7 +93,7 @@ static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x0d: // op $ffff
 		op->cycles = 4;
-		imm = (len > 2) ? ((ut16)data[1] | (ut16)data[2] << 8) : 0;
+		imm = rz_read_le16(data + 1);
 		if (esiladdr_out) {
 			snprintf(esiladdr_out, esiladdr_size, "0x%04x", (unsigned int)imm);
 		}
@@ -96,9 +104,9 @@ static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *d
 	case 0x1d: // op $ffff,x
 		op->cycles = 4;
 		op->failcycles = 5;
-		imm = (len > 2) ? ((ut16)data[1] | (ut16)data[2] << 8) : 0;
+		imm = rz_read_le16(data + 1);
 		if (esiladdr_out) {
-			snprintf(esiladdr_out, esiladdr_size, "x,0x%04x,+", (unsigned int)imm);
+			_6502_esil_addr_reg(esiladdr_out, esiladdr_size, imm, "x");
 		}
 		if (il_out) {
 			_6502_il_addr_reg(il_out, imm, "x");
@@ -107,9 +115,9 @@ static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *d
 	case 0x19: // op $ffff,y
 		op->cycles = 4;
 		op->failcycles = 5;
-		imm = (len > 2) ? ((ut16)data[1] | (ut16)data[2] << 8) : 0;
+		imm = rz_read_le16(data + 1);
 		if (esiladdr_out) {
-			snprintf(esiladdr_out, esiladdr_size, "y,0x%04x,+", (unsigned int)imm);
+			_6502_esil_addr_reg(esiladdr_out, esiladdr_size, imm, "y");
 		}
 		if (il_out) {
 			_6502_il_addr_reg(il_out, imm, "y");
@@ -117,9 +125,10 @@ static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x01: // op ($ff,x)
 		op->cycles = 6;
-		imm = (len > 1) ? data[1] : 0;
+		imm = data[1];
 		if (esiladdr_out) {
-			snprintf(esiladdr_out, esiladdr_size, "x,0x%02x,+,[2]", (unsigned int)imm);
+			// both bytes of the pointer are in the zero page
+			snprintf(esiladdr_out, esiladdr_size, "8,x,0x%02x,+,0xff,&,[1],<<,x,0x%02x,+,0xff,&,[1],|", (ut8)(imm + 1), imm);
 		}
 		if (il_out) {
 			_6502_il_addr_indirect_x(il_out, imm);
@@ -128,9 +137,14 @@ static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *d
 	case 0x11: // op ($ff),y
 		op->cycles = 5;
 		op->failcycles = 6;
-		imm = len > 1 ? data[1] : 0;
+		imm = data[1];
 		if (esiladdr_out) {
-			snprintf(esiladdr_out, esiladdr_size, "y,0x%02x,[2],+", (unsigned int)imm);
+			if (imm == 0xff) {
+				// the pointer wraps in the zero page
+				snprintf(esiladdr_out, esiladdr_size, "y,8,0x00,[1],<<,0xff,[1],|,+,0xffff,&");
+			} else {
+				snprintf(esiladdr_out, esiladdr_size, "y,0x%02x,[2],+,0xffff,&", imm);
+			}
 		}
 		if (il_out) {
 			_6502_il_addr_indirect_y(il_out, imm);
@@ -140,18 +154,15 @@ static void _6502_analysis_esil_get_addr_pattern1(RzAnalysisOp *op, const ut8 *d
 }
 
 /* ASL, ROL, LSR, ROR, STX, LDX, DEC and INC share this pattern */
-static void _6502_analysis_esil_get_addr_pattern2(RzAnalysisOp *op, const ut8 *data, size_t len,
+static void _6502_analysis_esil_get_addr_pattern2(RzAnalysisOp *op, const ut8 *data,
 	char *addrbuf, int addrsize, const char *reg,
 	RZ_NULLABLE _6502ILAddr *il_out) {
 	// turn off bits 5, 6 and 7
-	if (len < 1) {
-		return;
-	}
 	ut16 imm = 0;
 	switch (data[0] & 0x1f) { // 0x1f = b00111111
 	case 0x02: // op #$ff
 		op->cycles = 2;
-		imm = (len > 1) ? data[1] : 0;
+		imm = data[1];
 		snprintf(addrbuf, addrsize, "0x%02x", (unsigned int)imm);
 		if (il_out) {
 			_6502_il_immediate(il_out, imm);
@@ -166,7 +177,7 @@ static void _6502_analysis_esil_get_addr_pattern2(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x06: // op $ff
 		op->cycles = 5;
-		imm = (len > 1) ? data[1] : 0;
+		imm = data[1];
 		snprintf(addrbuf, addrsize, "0x%02x", (unsigned int)imm);
 		if (il_out) {
 			_6502_il_addr_absolute(il_out, imm);
@@ -174,15 +185,15 @@ static void _6502_analysis_esil_get_addr_pattern2(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x16: // op $ff,x (or op $ff,y)
 		op->cycles = 6;
-		imm = (len > 1) ? data[1] : 0;
-		snprintf(addrbuf, addrsize, "%s,0x%02x,+", reg, imm);
+		imm = data[1];
+		_6502_esil_addr_zero_page_reg(addrbuf, addrsize, imm, reg);
 		if (il_out) {
 			_6502_il_addr_zero_page_reg(il_out, imm, reg);
 		}
 		break;
 	case 0x0e: // op $ffff
 		op->cycles = 6;
-		imm = (len > 2) ? data[1] | data[2] << 8 : 0;
+		imm = rz_read_le16(data + 1);
 		snprintf(addrbuf, addrsize, "0x%04x", imm);
 		if (il_out) {
 			_6502_il_addr_absolute(il_out, imm);
@@ -190,8 +201,8 @@ static void _6502_analysis_esil_get_addr_pattern2(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x1e: // op $ffff,x (or op $ffff,y)
 		op->cycles = 7;
-		imm = (len > 2) ? data[1] | data[2] << 8 : 0;
-		snprintf(addrbuf, addrsize, "%s,0x%04x,+", reg, imm);
+		imm = rz_read_le16(data + 1);
+		_6502_esil_addr_reg(addrbuf, addrsize, imm, reg);
 		if (il_out) {
 			_6502_il_addr_reg(il_out, imm, reg);
 		}
@@ -199,19 +210,33 @@ static void _6502_analysis_esil_get_addr_pattern2(RzAnalysisOp *op, const ut8 *d
 	}
 }
 
+/**
+ * Overflow is only possible if the signs of a and the operand are equal (adc) or different (sbc). V holds that,
+ * and N the sign of a until _6502_analysis_esil_arith_end(). Leaves the operand on the stack.
+ */
+static void _6502_analysis_esil_arith_begin(RzAnalysisOp *op, const char *addr, bool immediate, bool sub) {
+	const char *load = immediate ? "" : ",[1]";
+	rz_strbuf_setf(&op->esil, "0x80,%s%s,a,^,&,!,%sV,=,7,a,>>,N,=,%s%s,", addr, load, sub ? "!," : "", addr, load);
+}
+
+/**
+ * Overflow has happened if the sign of a changed as well.
+ */
+static void _6502_analysis_esil_arith_end(RzAnalysisOp *op) {
+	rz_strbuf_append(&op->esil, ",7,a,>>,N,^,V,&=,a,a,=");
+	_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
+}
+
 /* BIT, JMP, JMP(), STY, LDY, CPY, and CPX share this pattern */
-static void _6502_analysis_esil_get_addr_pattern3(RzAnalysisOp *op, const ut8 *data, size_t len,
+static void _6502_analysis_esil_get_addr_pattern3(RzAnalysisOp *op, const ut8 *data,
 	char *addrbuf, int addrsize, const char *reg,
 	RZ_NULLABLE _6502ILAddr *il_out) {
 	// turn off bits 5, 6 and 7
-	if (len < 1) {
-		return;
-	}
 	ut16 imm;
 	switch (data[0] & 0x1f) { // 0x1f = b00111111
 	case 0x00: // op #$ff
 		op->cycles = 2;
-		imm = (len > 1) ? data[1] : 0;
+		imm = data[1];
 		snprintf(addrbuf, addrsize, "0x%02x", imm);
 		if (il_out) {
 			_6502_il_immediate(il_out, imm);
@@ -226,7 +251,7 @@ static void _6502_analysis_esil_get_addr_pattern3(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x04: // op $ff
 		op->cycles = 5;
-		imm = (len > 1) ? data[1] : 0;
+		imm = data[1];
 		snprintf(addrbuf, addrsize, "0x%02x", imm);
 		if (il_out) {
 			_6502_il_addr_absolute(il_out, imm);
@@ -234,15 +259,15 @@ static void _6502_analysis_esil_get_addr_pattern3(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x14: // op $ff,x
 		op->cycles = 6;
-		imm = (len > 1) ? data[1] : 0;
-		snprintf(addrbuf, addrsize, "%s,0x%02x,+", reg, imm);
+		imm = data[1];
+		_6502_esil_addr_zero_page_reg(addrbuf, addrsize, imm, reg);
 		if (il_out) {
 			_6502_il_addr_zero_page_reg(il_out, imm, reg);
 		}
 		break;
 	case 0x0c: // op $ffff
 		op->cycles = 6;
-		imm = (len > 2) ? data[1] | data[2] << 8 : 0;
+		imm = rz_read_le16(data + 1);
 		snprintf(addrbuf, addrsize, "0x%04x", imm);
 		if (il_out) {
 			_6502_il_addr_absolute(il_out, imm);
@@ -250,8 +275,8 @@ static void _6502_analysis_esil_get_addr_pattern3(RzAnalysisOp *op, const ut8 *d
 		break;
 	case 0x1c: // op $ffff,x
 		op->cycles = 7;
-		imm = (len > 2) ? data[1] | data[2] << 8 : 0;
-		snprintf(addrbuf, addrsize, "%s,0x%04x,+", reg, imm);
+		imm = rz_read_le16(data + 1);
+		_6502_esil_addr_reg(addrbuf, addrsize, imm, reg);
 		if (il_out) {
 			_6502_il_addr_reg(il_out, imm, reg);
 		}
@@ -357,7 +382,8 @@ static void _6502_analysis_esil_mov(RzAnalysisOp *op, ut8 data0) {
 static void _6502_analysis_esil_push(RzAnalysisOp *op, ut8 data0) {
 	// case 0x08: // php
 	// case 0x48: // pha
-	char *reg = (data0 == 0x08) ? "flags" : "a";
+	// bits 4 and 5 are always set in the pushed flags
+	char *reg = (data0 == 0x08) ? "0x30,flags,|" : "a";
 	// stack is on page one: sp + 0x100
 	rz_strbuf_setf(&op->esil, "%s,sp,0x100,+,=[1],sp,--=", reg);
 }
@@ -410,31 +436,29 @@ static void _6502_analysis_esil_flags(RzAnalysisOp *op, ut8 data0) {
 	rz_strbuf_setf(&op->esil, "%d,%c,=", enabled, flag);
 }
 
-static char *_6502_op_mnemonic(snes_op_t *op) {
-	if (!op->name) {
-		return NULL;
-	}
-	const char *end = strchr(op->name, ' ');
-	if (!end) {
-		return rz_str_dup(op->name);
-	}
-	return rz_str_ndup(op->name, end - op->name);
+static char *_6502_op_mnemonic(ut8 opcode) {
+	const char *format = format_6502(opcode);
+	const char *end = strchr(format, ' ');
+	return end ? rz_str_ndup(format, end - format) : rz_str_dup(format);
 }
 
 static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
 	char addrbuf[64];
-	const int buffsize = sizeof(addrbuf) - 1;
+	const int buffsize = sizeof(addrbuf);
 	if (len < 1) {
 		return -1;
 	}
 
-	snes_op_t *sop = &snes_op[data[0]];
-
-	op->size = snes_op_get_size(1, 1, sop); // snes-arch is similar to nes/6502
 	op->addr = addr;
+	op->size = size_6502(data[0]);
+	if (op->size > len) {
+		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
+		op->size = 0;
+		return 0;
+	}
 	op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 	op->id = data[0];
-	op->mnemonic = (mask & RZ_ANALYSIS_OP_MASK_DISASM) ? _6502_op_mnemonic(sop) : NULL;
+	op->mnemonic = (mask & RZ_ANALYSIS_OP_MASK_DISASM) ? _6502_op_mnemonic(data[0]) : NULL;
 	rz_strbuf_init(&op->esil);
 	_6502ILAddr il_addr = { 0 };
 	_6502ILAddr *il_addr_ptr = (mask & RZ_ANALYSIS_OP_MASK_IL) ? &il_addr : NULL;
@@ -448,9 +472,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->cycles = 5;
 		op->size = 2;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-			if (op->size > len) {
-				goto oob_read;
-			}
 			_6502_il_addr_absolute(&il_addr, data[1]);
 			op->il_op = _6502_il_op_slo(&il_addr);
 		}
@@ -459,9 +480,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_zero_page_reg(&il_addr, data[1], "x");
 			op->il_op = _6502_il_op_slo(&il_addr);
@@ -471,9 +489,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_x(&il_addr, data[1]);
 			op->il_op = _6502_il_op_slo(&il_addr);
@@ -483,9 +498,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_y(&il_addr, data[1]);
 			op->il_op = _6502_il_op_slo(&il_addr);
@@ -495,9 +507,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 6;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1] | data[2] << 8);
 			op->il_op = _6502_il_op_slo(&il_addr);
@@ -507,9 +516,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "x");
 			op->il_op = _6502_il_op_slo(&il_addr);
@@ -519,9 +525,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
 			op->il_op = _6502_il_op_slo(&il_addr);
@@ -532,9 +535,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 5;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1]);
 			op->il_op = _6502_il_op_rla(&il_addr);
@@ -544,9 +544,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_zero_page_reg(&il_addr, data[1], "x");
 			op->il_op = _6502_il_op_rla(&il_addr);
@@ -556,9 +553,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_x(&il_addr, data[1]);
 			op->il_op = _6502_il_op_rla(&il_addr);
@@ -568,9 +562,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_y(&il_addr, data[1]);
 			op->il_op = _6502_il_op_rla(&il_addr);
@@ -580,9 +571,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 6;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1] | data[2] << 8);
 			op->il_op = _6502_il_op_rla(&il_addr);
@@ -592,9 +580,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
 			op->il_op = _6502_il_op_rla(&il_addr);
@@ -604,9 +589,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "x");
 			op->il_op = _6502_il_op_rla(&il_addr);
@@ -618,9 +600,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 5;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1]);
 			op->il_op = _6502_il_op_sre(&il_addr);
@@ -630,9 +609,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_zero_page_reg(&il_addr, data[1], "x");
 			op->il_op = _6502_il_op_sre(&il_addr);
@@ -642,9 +618,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_x(&il_addr, data[1]);
 			op->il_op = _6502_il_op_sre(&il_addr);
@@ -654,9 +627,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_y(&il_addr, data[1]);
 			op->il_op = _6502_il_op_sre(&il_addr);
@@ -666,9 +636,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 6;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1] | data[2] << 8);
 			op->il_op = _6502_il_op_sre(&il_addr);
@@ -678,9 +645,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
 			op->il_op = _6502_il_op_sre(&il_addr);
@@ -690,9 +654,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "x");
 			op->il_op = _6502_il_op_sre(&il_addr);
@@ -704,9 +665,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROR | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 5;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1]);
 			op->il_op = _6502_il_op_rra(&il_addr);
@@ -716,9 +674,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROR | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_zero_page_reg(&il_addr, data[1], "x");
 			op->il_op = _6502_il_op_rra(&il_addr);
@@ -728,9 +683,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROR | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_x(&il_addr, data[1]);
 			op->il_op = _6502_il_op_rra(&il_addr);
@@ -740,9 +692,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROR | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_y(&il_addr, data[1]);
 			op->il_op = _6502_il_op_rra(&il_addr);
@@ -752,9 +701,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROR | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 6;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1] | data[2] << 8);
 			op->il_op = _6502_il_op_rra(&il_addr);
@@ -764,9 +710,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROR | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "x");
 			op->il_op = _6502_il_op_rra(&il_addr);
@@ -776,9 +719,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_ROR | RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
 			op->il_op = _6502_il_op_rra(&il_addr);
@@ -790,9 +730,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 3;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1]);
 			op->il_op = _6502_il_op_sax(&il_addr);
@@ -802,9 +739,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 4;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_zero_page_reg(&il_addr, data[1], "y");
 			op->il_op = _6502_il_op_sax(&il_addr);
@@ -814,9 +748,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_x(&il_addr, data[1]);
 			op->il_op = _6502_il_op_sax(&il_addr);
@@ -826,9 +757,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 4;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1] | data[2] << 8);
 			op->il_op = _6502_il_op_sax(&il_addr);
@@ -840,9 +768,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->cycles = 3;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1]);
 			op->il_op = _6502_il_op_lax(&il_addr);
@@ -852,9 +777,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->cycles = 4;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_zero_page_reg(&il_addr, data[1], "y");
 			op->il_op = _6502_il_op_lax(&il_addr);
@@ -864,9 +786,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->cycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_x(&il_addr, data[1]);
 			op->il_op = _6502_il_op_lax(&il_addr);
@@ -877,9 +796,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->cycles = 5;
 		op->failcycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_y(&il_addr, data[1]);
 			op->il_op = _6502_il_op_lax(&il_addr);
@@ -889,9 +805,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		op->cycles = 4;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1] | data[2] << 8);
 			op->il_op = _6502_il_op_lax(&il_addr);
@@ -902,9 +815,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->cycles = 4;
 		op->failcycles = 5;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
 			op->il_op = _6502_il_op_lax(&il_addr);
@@ -914,9 +824,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND | RZ_ANALYSIS_OP_TYPE_OR;
 		op->cycles = 2;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_laximm(&il_addr, magic);
@@ -928,9 +835,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 5;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1]);
 			op->il_op = _6502_il_op_dcp(&il_addr);
@@ -940,9 +844,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_zero_page_reg(&il_addr, data[1], "x");
 			op->il_op = _6502_il_op_dcp(&il_addr);
@@ -952,9 +853,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_x(&il_addr, data[1]);
 			op->il_op = _6502_il_op_dcp(&il_addr);
@@ -964,9 +862,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_y(&il_addr, data[1]);
 			op->il_op = _6502_il_op_dcp(&il_addr);
@@ -976,9 +871,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 6;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1] | data[2] << 8);
 			op->il_op = _6502_il_op_dcp(&il_addr);
@@ -988,9 +880,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "x");
 			op->il_op = _6502_il_op_dcp(&il_addr);
@@ -1000,9 +889,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
 			op->il_op = _6502_il_op_dcp(&il_addr);
@@ -1014,9 +900,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE | RZ_ANALYSIS_OP_TYPE_SUB;
 		op->cycles = 5;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1]);
 			op->il_op = _6502_il_op_isc(&il_addr);
@@ -1026,9 +909,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE | RZ_ANALYSIS_OP_TYPE_SUB;
 		op->cycles = 6;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_zero_page_reg(&il_addr, data[1], "x");
 			op->il_op = _6502_il_op_isc(&il_addr);
@@ -1038,9 +918,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE | RZ_ANALYSIS_OP_TYPE_SUB;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_x(&il_addr, data[1]);
 			op->il_op = _6502_il_op_isc(&il_addr);
@@ -1050,9 +927,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE | RZ_ANALYSIS_OP_TYPE_SUB;
 		op->cycles = 8;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_y(&il_addr, data[1]);
 			op->il_op = _6502_il_op_isc(&il_addr);
@@ -1062,9 +936,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE | RZ_ANALYSIS_OP_TYPE_SUB;
 		op->cycles = 6;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_absolute(&il_addr, data[1] | data[2] << 8);
 			op->il_op = _6502_il_op_isc(&il_addr);
@@ -1074,11 +945,8 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE | RZ_ANALYSIS_OP_TYPE_SUB;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-			_6502_il_addr_reg(&il_addr, data[1], "x");
+			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "x");
 			op->il_op = _6502_il_op_isc(&il_addr);
 		}
 		break;
@@ -1086,11 +954,8 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE | RZ_ANALYSIS_OP_TYPE_SUB;
 		op->cycles = 7;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-			_6502_il_addr_reg(&il_addr, data[1], "y");
+			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
 			op->il_op = _6502_il_op_isc(&il_addr);
 		}
 		break;
@@ -1100,9 +965,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 2;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_anc(&il_addr);
@@ -1113,9 +975,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND | RZ_ANALYSIS_OP_TYPE_SHR;
 		op->cycles = 2;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_alr(&il_addr);
@@ -1126,9 +985,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND | RZ_ANALYSIS_OP_TYPE_ROR;
 		op->cycles = 2;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_arr(&il_addr);
@@ -1139,9 +995,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 2;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_sbx(&il_addr);
@@ -1153,9 +1006,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->cycles = 4;
 		op->failcycles = 5;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
 			op->il_op = _6502_il_op_las(&il_addr);
@@ -1176,9 +1026,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xf2:
 		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 		op->size = 1;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		op->eob = true;
 		// data = NEG(0);
 		// addrbuf = NEG(0);
@@ -1191,9 +1038,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x93: // sha ($ff),y
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		op->cycles = 6;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_indirect_y(&il_addr, data[1]);
@@ -1203,9 +1047,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x9f: // sha $ffff,y
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		op->cycles = 6;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			ut16 imm = (data[1] | data[2] << 8);
@@ -1217,9 +1058,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x9e: // shx $ffff,y
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		op->cycles = 5;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
@@ -1230,9 +1068,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x9c: // shy $ffff,x
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		op->cycles = 5;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "x");
@@ -1243,9 +1078,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x9b: // tas $ffff,y
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 		op->size = 3;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		op->cycles = 5;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_addr_reg(&il_addr, data[1] | data[2] << 8, "y");
@@ -1256,9 +1088,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x8b: // ane #$ff
 		op->type = RZ_ANALYSIS_OP_TYPE_AND | RZ_ANALYSIS_OP_TYPE_OR;
 		op->size = 2;
-		if (op->size > len) {
-			goto oob_read;
-		}
 		op->cycles = 2;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
@@ -1275,7 +1104,8 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		// PC + 2 to Stack, P to Stack  B=1 D=0 I=1. "B" is not a flag. Only its bit is pushed on the stack
 		// PC was already incremented by one at this point. Needs to incremented once more
 		// New PC is Interrupt Vector: $fffe. (FIXME: Confirm this is valid for all 6502)
-		rz_strbuf_set(&op->esil, ",1,I,=,0,D,=,flags,0x10,|,0x100,sp,+,=[1],pc,1,+,0xfe,sp,+,=[2],3,sp,-=,0xfffe,[2],pc,=");
+		// The flags are pushed last, before I and D change.
+		rz_strbuf_set(&op->esil, "8,1,pc,+,>>,0x100,sp,+,=[1],sp,--=,1,pc,+,0x100,sp,+,=[1],sp,--=,0x30,flags,|,0x100,sp,+,=[1],sp,--=,1,I,=,0,D,=,0xfffe,[2],pc,=");
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_brk((ut16)addr);
 		}
@@ -1301,7 +1131,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x24: // bit $ff
 	case 0x2c: // bit $ffff
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		_6502_analysis_esil_get_addr_pattern3(op, data, len, addrbuf, buffsize, NULL, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern3(op, data, addrbuf, buffsize, NULL, il_addr_ptr);
 		rz_strbuf_setf(&op->esil, "%s,[1],0x80,&,!,!,N,=,%s,[1],0x40,&,!,!,V,=,a,%s,[1],&,0xff,&,!,Z,=", addrbuf, addrbuf, addrbuf);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_bit(il_addr_ptr);
@@ -1316,18 +1146,12 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x79: // adc $ffff,y
 	case 0x61: // adc ($ff,x)
 	case 0x71: // adc ($ff,y)
-		// FIXME: update V
 		// FIXME: support BCD mode
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, addrbuf, buffsize, il_addr_ptr);
-		if (data[0] == 0x69) { // immediate mode
-			rz_strbuf_setf(&op->esil, "%s,a,+=,7,$c,C,a,+=,7,$c,|,C,:=", addrbuf);
-		} else {
-			rz_strbuf_setf(&op->esil, "%s,[1],a,+=,7,$c,C,a,+=,7,$c,|,C,:=", addrbuf);
-		}
-		_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
-		// fix Z
-		rz_strbuf_append(&op->esil, ",a,a,=,$z,Z,:=");
+		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
+		_6502_analysis_esil_arith_begin(op, addrbuf, data[0] == 0x69, false);
+		rz_strbuf_append(&op->esil, "a,+=,7,$c,C,a,+=,7,$c,|,C,:=");
+		_6502_analysis_esil_arith_end(op);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_adc(il_addr_ptr);
 		}
@@ -1341,18 +1165,15 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xf9: // sbc $ffff,y
 	case 0xe1: // sbc ($ff,x)
 	case 0xf1: // sbc ($ff,y)
-		// FIXME: update V
 		// FIXME: support BCD mode
 		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, addrbuf, buffsize, il_addr_ptr);
-		if (data[0] == 0xe9) { // immediate mode
-			rz_strbuf_setf(&op->esil, "C,!,%s,+,a,-=", addrbuf);
-		} else {
-			rz_strbuf_setf(&op->esil, "C,!,%s,[1],+,a,-=", addrbuf);
-		}
-		_6502_analysis_esil_update_flags(op, _6502_FLAGS_BNZ);
-		// fix Z and revert C
-		rz_strbuf_append(&op->esil, ",a,a,=,$z,Z,:=,C,!=");
+		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
+		_6502_analysis_esil_arith_begin(op, addrbuf, data[0] == 0xe9, true);
+		rz_strbuf_append(&op->esil, "C,!,+,a,-=");
+		_6502_analysis_esil_update_flags(op, _6502_FLAGS_B);
+		// C is the inverted borrow
+		rz_strbuf_append(&op->esil, ",C,!=");
+		_6502_analysis_esil_arith_end(op);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_sbc(il_addr_ptr);
 		}
@@ -1374,7 +1195,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x01: // ora ($ff,x)
 	case 0x11: { // ora ($ff),y
 		op->type = RZ_ANALYSIS_OP_TYPE_OR;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, addrbuf, buffsize, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
 		bool is_immediate = data[0] == 0x09;
 		if (is_immediate) { // immediate mode
 			rz_strbuf_setf(&op->esil, "%s,a,|=", addrbuf);
@@ -1397,7 +1218,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x21: // and ($ff,x)
 	case 0x31: // and ($ff),y
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, addrbuf, buffsize, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
 		bool is_immediate = data[0] == 0x29;
 		if (is_immediate) { // immediate mode
 			rz_strbuf_setf(&op->esil, "%s,a,&=", addrbuf);
@@ -1419,7 +1240,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x41: // eor ($ff,x)
 	case 0x51: // eor ($ff),y
 		op->type = RZ_ANALYSIS_OP_TYPE_XOR;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, addrbuf, buffsize, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
 		if (data[0] == 0x49) { // immediate mode
 			rz_strbuf_setf(&op->esil, "%s,a,^=", addrbuf);
 		} else {
@@ -1437,7 +1258,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x0e: // asl $ffff
 	case 0x1e: // asl $ffff,x
 		op->type = RZ_ANALYSIS_OP_TYPE_SHL;
-		_6502_analysis_esil_get_addr_pattern2(op, data, len, addrbuf, buffsize, "x", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern2(op, data, addrbuf, buffsize, "x", il_addr_ptr);
 		if (data[0] == 0x0a) {
 			rz_strbuf_set(&op->esil, "1,a,<<=,7,$c,C,:=,a,a,=");
 		} else {
@@ -1455,7 +1276,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x4e: // lsr $ffff
 	case 0x5e: // lsr $ffff,x
 		op->type = RZ_ANALYSIS_OP_TYPE_SHR;
-		_6502_analysis_esil_get_addr_pattern2(op, data, len, addrbuf, buffsize, "x", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern2(op, data, addrbuf, buffsize, "x", il_addr_ptr);
 		if (data[0] == 0x4a) {
 			rz_strbuf_set(&op->esil, "1,a,&,C,=,1,a,>>=");
 		} else {
@@ -1473,11 +1294,12 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x2e: // rol $ffff
 	case 0x3e: // rol $ffff,x
 		op->type = RZ_ANALYSIS_OP_TYPE_ROL;
-		_6502_analysis_esil_get_addr_pattern2(op, data, len, addrbuf, buffsize, "x", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern2(op, data, addrbuf, buffsize, "x", il_addr_ptr);
+		// N holds the new C, the final value of N is computed at the end
 		if (data[0] == 0x2a) {
-			rz_strbuf_set(&op->esil, "1,a,<<,C,|,a,=,7,$c,C,:=,a,a,=");
+			rz_strbuf_set(&op->esil, "7,a,>>,N,=,1,a,<<,C,|,a,=,N,C,:=");
 		} else {
-			rz_strbuf_setf(&op->esil, "1,%s,[1],<<,C,|,%s,=[1],7,$c,C,:=", addrbuf, addrbuf);
+			rz_strbuf_setf(&op->esil, "7,%s,[1],>>,N,=,1,%s,[1],<<,C,|,%s,=[1],N,C,:=", addrbuf, addrbuf, addrbuf);
 		}
 		_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
@@ -1493,7 +1315,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		// uses N as temporary to hold C value. but in fact,
 		// it is not temporary since in all ROR ops, N will have the value of C
 		op->type = RZ_ANALYSIS_OP_TYPE_ROR;
-		_6502_analysis_esil_get_addr_pattern2(op, data, len, addrbuf, buffsize, "x", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern2(op, data, addrbuf, buffsize, "x", il_addr_ptr);
 		if (data[0] == 0x6a) {
 			rz_strbuf_set(&op->esil, "C,N,=,1,a,&,C,=,1,a,>>,7,N,<<,|,a,=");
 		} else {
@@ -1510,7 +1332,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xee: // inc $ffff
 	case 0xfe: // inc $ffff,x
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-		_6502_analysis_esil_get_addr_pattern2(op, data, len, addrbuf, buffsize, "x", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern2(op, data, addrbuf, buffsize, "x", il_addr_ptr);
 		rz_strbuf_setf(&op->esil, "%s,++=[1]", addrbuf);
 		_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
@@ -1523,7 +1345,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xce: // dec $ffff
 	case 0xde: // dec $ffff,x
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-		_6502_analysis_esil_get_addr_pattern2(op, data, len, addrbuf, buffsize, "x", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern2(op, data, addrbuf, buffsize, "x", il_addr_ptr);
 		rz_strbuf_setf(&op->esil, "%s,--=[1]", addrbuf);
 		_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
@@ -1560,7 +1382,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xc1: // cmp ($ff,x)
 	case 0xd1: // cmp ($ff),y
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, addrbuf, buffsize, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
 		if (data[0] == 0xc9) { // immediate mode
 			rz_strbuf_setf(&op->esil, "%s,a,==", addrbuf);
 		} else {
@@ -1578,7 +1400,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xe4: // cpx $ff
 	case 0xec: // cpx $ffff
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
-		_6502_analysis_esil_get_addr_pattern3(op, data, len, addrbuf, buffsize, NULL, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern3(op, data, addrbuf, buffsize, NULL, il_addr_ptr);
 		if (data[0] == 0xe0) { // immediate mode
 			rz_strbuf_setf(&op->esil, "%s,x,==", addrbuf);
 		} else {
@@ -1596,7 +1418,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xc4: // cpy $ff
 	case 0xcc: // cpy $ffff
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
-		_6502_analysis_esil_get_addr_pattern3(op, data, len, addrbuf, buffsize, NULL, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern3(op, data, addrbuf, buffsize, NULL, il_addr_ptr);
 		if (data[0] == 0xc0) { // immediate mode
 			rz_strbuf_setf(&op->esil, "%s,y,==", addrbuf);
 		} else {
@@ -1618,21 +1440,10 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xb0: // bcs $ffff
 	case 0xd0: // bne $ffff
 	case 0xf0: // beq $ffff
-		if (len < 2) {
-			goto oob_read;
-		}
 		op->cycles = 3;
 		op->failcycles = 4;
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		if (len > 1) {
-			if (data[1] <= 127) {
-				op->jump = addr + data[1] + op->size;
-			} else {
-				op->jump = addr - (256 - data[1]) + op->size;
-			}
-		} else {
-			op->jump = addr;
-		}
+		op->jump = addr + op->size + (st8)data[1];
 		op->fail = addr + op->size;
 		// FIXME: add a type of conditional
 		// op->cond = RZ_TYPE_COND_LE;
@@ -1643,43 +1454,39 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		break;
 	// JSR
 	case 0x20: // jsr $ffff
-		if (len < 3) {
-			goto oob_read;
-		}
 		op->cycles = 6;
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		op->jump = (len > 2) ? data[1] | data[2] << 8 : 0;
+		op->jump = rz_read_le16(data + 1);
 		op->stackop = RZ_ANALYSIS_STACK_INC;
 		op->stackptr = 2;
 		// JSR pushes the address-1 of the next operation on to the stack before transferring program
 		// control to the following address
 		// stack is on page one and sp is an 8-bit reg: operations must be done like: sp + 0x100
-		rz_strbuf_setf(&op->esil, "1,pc,-,0xff,sp,+,=[2],0x%04" PFMT64x ",pc,=,2,sp,-=", op->jump);
+		rz_strbuf_setf(&op->esil, "8,1,pc,-,>>,0x100,sp,+,=[1],sp,--=,1,pc,-,0x100,sp,+,=[1],sp,--=,0x%04" PFMT64x ",pc,=", op->jump);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_jsr(op->jump, addr);
 		}
 		break;
 	// JMP
 	case 0x4c: // jmp $ffff
-		if (len < 3) {
-			goto oob_read;
-		}
 		op->cycles = 3;
 		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		op->jump = (len > 2) ? data[1] | data[2] << 8 : 0;
+		op->jump = rz_read_le16(data + 1);
 		rz_strbuf_setf(&op->esil, "0x%04" PFMT64x ",pc,=", op->jump);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_jmp(op->jump, false);
 		}
 		break;
 	case 0x6c: { // jmp ($ffff)
-		if (len < 3) {
-			goto oob_read;
-		}
 		op->cycles = 5;
 		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
-		ut16 imm = len > 2 ? data[1] | data[2] << 8 : 0;
-		rz_strbuf_setf(&op->esil, "0x%04x,[2],pc,=", imm);
+		ut16 imm = rz_read_le16(data + 1);
+		if ((imm & 0xff) == 0xff) {
+			// both bytes are read from the same page
+			rz_strbuf_setf(&op->esil, "8,0x%04x,[1],<<,0x%04x,[1],|,pc,=", imm & 0xff00, imm);
+		} else {
+			rz_strbuf_setf(&op->esil, "0x%04x,[2],pc,=", imm);
+		}
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_jmp(imm, true);
 		}
@@ -1694,7 +1501,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->stackptr = -2;
 		// Operation:  PC from Stack, PC + 1 -> PC
 		// stack is on page one and sp is an 8-bit reg: operations must be done like: sp + 0x100
-		rz_strbuf_set(&op->esil, "0x101,sp,+,[2],pc,=,pc,++=,2,sp,+=");
+		rz_strbuf_set(&op->esil, "sp,++=,0x100,sp,+,[1],sp,++=,8,0x100,sp,+,[1],<<,|,1,+,pc,=");
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_rts();
 		}
@@ -1708,7 +1515,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->stackptr = -3;
 		// Operation: P from Stack, PC from Stack
 		// stack is on page one and sp is an 8-bit reg: operations must be done like: sp + 0x100
-		rz_strbuf_set(&op->esil, "0x101,sp,+,[1],flags,=,0x102,sp,+,[2],pc,=,3,sp,+=");
+		rz_strbuf_set(&op->esil, "sp,++=,0x100,sp,+,[1],flags,=,sp,++=,0x100,sp,+,[1],sp,++=,8,0x100,sp,+,[1],<<,|,pc,=");
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_rti();
 		}
@@ -1746,7 +1553,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x44:
 	case 0x64:
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, NULL, buffsize, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern1(op, data, NULL, buffsize, il_addr_ptr);
 		op->cycles = 3;
 		op->size = 2;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
@@ -1782,7 +1589,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xd4: // $ff,x
 	case 0xf4: // $ff,x
 		op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, NULL, buffsize, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern1(op, data, NULL, buffsize, il_addr_ptr);
 		op->cycles = 4;
 		op->size = 2;
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
@@ -1799,7 +1606,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xa1: // lda ($ff,x)
 	case 0xb1: // lda ($ff),y
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, addrbuf, buffsize, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
 		if (data[0] == 0xa9) {
 			rz_strbuf_setf(&op->esil, "%s,a,=", addrbuf);
 		} else {
@@ -1817,7 +1624,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xae: // ldx $ffff
 	case 0xbe: // ldx $ffff,y
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
-		_6502_analysis_esil_get_addr_pattern2(op, data, len, addrbuf, buffsize, "y", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern2(op, data, addrbuf, buffsize, "y", il_addr_ptr);
 		if (data[0] == 0xa2) { // immediate mode
 			rz_strbuf_setf(&op->esil, "%s,x,=", addrbuf);
 		} else {
@@ -1835,7 +1642,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xac: // ldy $ffff
 	case 0xbc: // ldy $ffff,x
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
-		_6502_analysis_esil_get_addr_pattern3(op, data, len, addrbuf, buffsize, "x", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern3(op, data, addrbuf, buffsize, "x", il_addr_ptr);
 		if (data[0] == 0xa0) { // immediate mode
 			rz_strbuf_setf(&op->esil, "%s,y,=", addrbuf);
 		} else {
@@ -1855,7 +1662,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x81: // sta ($ff,x)
 	case 0x91: // sta ($ff),y
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-		_6502_analysis_esil_get_addr_pattern1(op, data, len, addrbuf, buffsize, il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
 		rz_strbuf_setf(&op->esil, "a,%s,=[1]", addrbuf);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_st("a", il_addr_ptr);
@@ -1866,7 +1673,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x96: // stx $ff,y
 	case 0x8e: // stx $ffff
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-		_6502_analysis_esil_get_addr_pattern2(op, data, len, addrbuf, buffsize, "y", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern2(op, data, addrbuf, buffsize, "y", il_addr_ptr);
 		rz_strbuf_setf(&op->esil, "x,%s,=[1]", addrbuf);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_st("x", il_addr_ptr);
@@ -1877,7 +1684,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x94: // sty $ff,x
 	case 0x8c: // sty $ffff
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-		_6502_analysis_esil_get_addr_pattern3(op, data, len, addrbuf, buffsize, "x", il_addr_ptr);
+		_6502_analysis_esil_get_addr_pattern3(op, data, addrbuf, buffsize, "x", il_addr_ptr);
 		rz_strbuf_setf(&op->esil, "y,%s,=[1]", addrbuf);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_st("y", il_addr_ptr);
@@ -1952,10 +1759,6 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		break;
 	}
 	return op->size;
-
-oob_read:
-	RZ_FREE(op->mnemonic);
-	return 0;
 }
 
 static char *_6502_get_reg_profile(RzAnalysis *analysis) {
