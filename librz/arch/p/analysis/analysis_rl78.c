@@ -159,15 +159,19 @@ static int rl78_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 		break;
 	case RL78_OPERATION_SAR:
 	case RL78_OPERATION_SARW:
-		op->type = RZ_ANALYSIS_OP_TYPE_SHR;
+		op->type = RZ_ANALYSIS_OP_TYPE_SAR;
 		break;
 	case RL78_OPERATION_SEL:
 	case RL78_OPERATION_SET1:
+		// TODO (register bank selection/bit set to 1)
+		break;
 	case RL78_OPERATION_SHL:
 	case RL78_OPERATION_SHLW:
+		op->type = RZ_ANALYSIS_OP_TYPE_SHL;
+		break;
 	case RL78_OPERATION_SHR:
 	case RL78_OPERATION_SHRW:
-		op->type = RZ_ANALYSIS_OP_TYPE_SHL;
+		op->type = RZ_ANALYSIS_OP_TYPE_SHR;
 		break;
 	case RL78_OPERATION_STOP:
 		// TODO (stop mode set)
@@ -201,11 +205,16 @@ static void populate_jump_fields(const RL78Instr *instr, size_t instr_size, ut64
 	case RL78_OP_TYPE_ABSOLUTE_ADDR_16:
 		op->jump = target->v0;
 		break;
+	// the displacement is signed and counts from the next instruction
 	case RL78_OP_TYPE_RELATIVE_ADDR_16:
+		op->jump = addr + instr_size + (st16)target->v0;
+		break;
 	case RL78_OP_TYPE_RELATIVE_ADDR_8:
-		op->jump = addr + target->v0;
+		op->jump = addr + instr_size + (st8)target->v0;
+		break;
 	case RL78_OP_TYPE_SYMBOL:
-		// TODO indirect call to symbol (CALL AX)
+	case RL78_OP_TYPE_INDIRECT_ADDR:
+		// TODO the target is in a register (CALL AX) or in the CALLT table
 		break;
 	default:
 		rz_warn_if_reached();
@@ -223,35 +232,36 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"=SP	sp\n"
 		"=ZF	z\n"
 		"=CF	cy\n"
-		"=SN	%s\n" // x8 on linux or android, x16 for the rest
 		// ABI: https://www.renesas.com/eu/en/document/mat/cc-rl-compiler-users-manual
 		"=A0	ax\n"
 		"=A1	bc\n"
 		"=A2	de\n"
 		// general-purpose registers
-		"gpr	hl	.16	0	0\n"
-		"gpr	de	.16	0	0\n"
-		"gpr	bc	.16	0	0\n"
 		"gpr	ax	.16	0	0\n"
-		"gpr	h	.8	0	0\n"
-		"gpr	l	.8	0	0\n"
-		"gpr	d	.8	0	0\n"
-		"gpr	e	.8	0	0\n"
-		"gpr	b	.8	0	0\n"
-		"gpr	c	.8	0	0\n"
-		"gpr	a	.8	0	0\n"
 		"gpr	x	.8	0	0\n"
+		"gpr	a	.8	1	0\n"
+		"gpr	bc	.16	2	0\n"
+		"gpr	c	.8	2	0\n"
+		"gpr	b	.8	3	0\n"
+		"gpr	de	.16	4	0\n"
+		"gpr	e	.8	4	0\n"
+		"gpr	d	.8	5	0\n"
+		"gpr	hl	.16	6	0\n"
+		"gpr	l	.8	6	0\n"
+		"gpr	h	.8	7	0\n"
+		"gpr	sp	.16	8	0\n"
+		"gpr	pc	.32	12	0\n" // 20 bits
 
 		// flags
-		"flg	psw	.8	0	0       ie_z_rbs1_ac_rbs0_isp1_isp0_cy\n"
-		"flg	ie	.1	0	0	interrupt_enable\n"
-		"flg	z	.1	0	0	zero\n"
-		"flg	rbs1	.1	0	0	register_bank_select_bit_1\n"
-		"flg	ac	.1	0	0	auxiliary_carry\n" // set if carry or borrow at bit 3
-		"flg	rbs0	.1	0	0	register_bank_select_bit_0\n"
-		"flg	isp1	.1	0	0	in_service_priority_flags_bit_1\n"
-		"flg	isp0	.1	0	0	in_service_priority_flags_bit_0\n"
-		"flg	cy	.1	0	0	carry\n";
+		"flg	psw	.8	16	0	cy_isp0_isp1_rbs0_ac_rbs1_z_ie\n"
+		"flg	cy	.1	.128	0	carry\n"
+		"flg	isp0	.1	.129	0	in_service_priority_flags_bit_0\n"
+		"flg	isp1	.1	.130	0	in_service_priority_flags_bit_1\n"
+		"flg	rbs0	.1	.131	0	register_bank_select_bit_0\n"
+		"flg	ac	.1	.132	0	auxiliary_carry\n" // set if carry or borrow at bit 3
+		"flg	rbs1	.1	.133	0	register_bank_select_bit_1\n"
+		"flg	z	.1	.134	0	zero\n"
+		"flg	ie	.1	.135	0	interrupt_enable\n";
 
 	return rz_str_dup(p);
 }

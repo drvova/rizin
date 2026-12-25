@@ -213,7 +213,7 @@ RL78Instr rl78_instr_maps[4 * 256] = {
 	[0x040] = { { .type = RL78_OP_TYPE_ABSOLUTE_ADDR_16 },
 		{ .type = RL78_OP_TYPE_IMMEDIATE_8 },
 		.operation = RL78_OPERATION_CMP },
-	[0x041] = { { .type = RL78_OP_TYPE_SFR, .v0 = RL78_SFR_ES },
+	[0x041] = { { .type = RL78_OP_TYPE_SYMBOL, .v0 = RL78_SFR_ES },
 		{ .type = RL78_OP_TYPE_IMMEDIATE_8 },
 		.operation = RL78_OPERATION_MOV },
 	[0x042] = { { .type = RL78_OP_TYPE_SYMBOL, .v0 = RL78_GPR_AX },

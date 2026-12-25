@@ -57,8 +57,7 @@ typedef enum RL78OperandType {
 	RL78_OP_TYPE_IMMEDIATE_8, // #byte
 	RL78_OP_TYPE_IMMEDIATE_16, // #word
 
-	// operands of type SFR and SADDR will be parsed into
-	// RL78_OP_TYPE_SYMBOL if they point to a labeled address
+	// addresses with a label are only replaced by it in the text
 	RL78_OP_TYPE_SFR, // special function register
 	RL78_OP_TYPE_SADDR, // short addressing
 	RL78_OP_TYPE_SYMBOL, // A, X, BC

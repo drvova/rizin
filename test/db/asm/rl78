@@ -1329,3 +1329,5 @@ d "(invalid)" 31f8
 d "(invalid)" 31f9
 d "(invalid)" 31fa
 d "(invalid)" 31fb
+d "mov a, !0x5" 8f0500
+d "call !!0x10" fc100000

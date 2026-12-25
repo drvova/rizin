@@ -9,10 +9,6 @@
 
 #include "rl78/rl78.h"
 
-static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
-	return 0x69;
-}
-
 static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	RL78Instr instr = { 0 };
 	size_t bytes_read = 0;
@@ -42,6 +38,5 @@ RzAsmPlugin rz_asm_plugin_rl78 = {
 	.license = "LGPL3",
 	.bits = 32,
 	.endian = RZ_SYS_ENDIAN_LITTLE | RZ_SYS_ENDIAN_BIG,
-	.assemble = &assemble,
 	.disassemble = &disassemble
 };

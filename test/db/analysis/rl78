@@ -72,7 +72,53 @@ EXPECT=<<EOF
 |           0x0000055a      movw  [sp+0x4], ax
 |           0x0000055c      clrw  ax
 |           0x0000055d      movw  [sp+0x6], ax                         ; caesar.c:16
-\       @-> 0x0000055f      br    $0x0
+|       ,=< 0x0000055f      br    $0x0
+|       |   ; CODE XREFS from dbg.decrypt @ 0x55f, 0x59d
+|      .`-> 0x00000561      movw  ax, [sp+0x6]
+|      :    0x00000563      movw  [sp+0x8], ax
+|      :    0x00000565      movw  ax, [sp+0x4]
+|      :    0x00000567      xchw  ax, bc
+|      :    0x00000568      movw  ax, [sp+0x8]
+|      :    0x0000056a      xchw  ax, bc
+|      :    0x0000056b      movw  [sp+0xa], ax
+|      :    0x0000056d      movw  ax, bc
+|      :    0x0000056e      xchw  ax, bc
+|      :    0x0000056f      movw  ax, [sp+0xa]
+|      :    0x00000571      xchw  ax, bc
+|      :    0x00000572      cmpw  ax, bc
+|      :,=< 0x00000573      bnc   $0x2a
+|     ,===< 0x00000575      br    $0x0
+|     |:|   ; CODE XREF from dbg.decrypt @ 0x575
+|     `---> 0x00000577      movw  ax, [sp+0x2]                         ; caesar.c:17
+|      :|   0x00000579      movw  [sp+0xc], ax
+|      :|   0x0000057b      movw  ax, [sp+0x6]
+|      :|   0x0000057d      xchw  ax, bc
+|      :|   0x0000057e      movw  ax, [sp+0xc]
+|      :|   0x00000580      xchw  ax, bc
+|      :|   0x00000581      movw  [sp+0xe], ax
+|      :|   0x00000583      movw  ax, bc
+|      :|   0x00000584      xchw  ax, de
+|      :|   0x00000585      movw  ax, [sp+0xe]
+|      :|   0x00000587      xchw  ax, de
+|      :|   0x00000588      addw  ax, de
+|      :|   0x00000589      movw  hl, ax
+|      :|   0x0000058a      mov   a, [hl]
+|      :|   0x0000058b      add   a, #0xf2
+|      :|   0x0000058d      mov   [sp+0x10], a
+|      :|   0x0000058f      movw  ax, [sp+0x0]
+|      :|   0x00000591      addw  ax, de
+|      :|   0x00000592      movw  hl, ax
+|      :|   0x00000593      mov   a, [sp+0x10]
+|      :|   0x00000595      mov   [hl], a
+|     ,===< 0x00000596      br    $0x0                                 ; caesar.c:18
+|     |:|   ; CODE XREF from dbg.decrypt @ 0x596
+|     `---> 0x00000598      movw  ax, [sp+0x6]                         ; caesar.c:16
+|      :|   0x0000059a      incw  ax
+|      :|   0x0000059b      movw  [sp+0x6], ax
+|      `==< 0x0000059d      br    $0xc2
+|       `-> 0x0000059f      onew  ax                                   ; caesar.c
+|           0x000005a0      addw  sp, #0x12                            ; caesar.c:20
+\           0x000005a2      ret
             ;-- _make_uppercase:
 / void make_uppercase(char *buf, size_t n)
 |           0x000005a3      subw  sp, #0x18                            ; caesar.c:24
@@ -81,8 +127,98 @@ EXPECT=<<EOF
 |           0x000005a8      movw  [sp+0x2], ax
 |           0x000005aa      clrw  ax
 |           0x000005ab      movw  [sp+0x4], ax                         ; caesar.c:25
-\       @-> 0x000005ad      br    $0x0
-            ; CALL XREFS from sym._main @ +0x8f, +0x9d
+|       ,=< 0x000005ad      br    $0x0
+|       |   ; CODE XREFS from dbg.make_uppercase @ 0x5ad, 0x62e
+|      .`-> 0x000005af      movw  ax, [sp+0x4]
+|      :    0x000005b1      movw  [sp+0x6], ax
+|      :    0x000005b3      movw  ax, [sp+0x2]
+|      :    0x000005b5      xchw  ax, bc
+|      :    0x000005b6      movw  ax, [sp+0x6]
+|      :    0x000005b8      xchw  ax, bc
+|      :    0x000005b9      movw  [sp+0x8], ax
+|      :    0x000005bb      movw  ax, bc
+|      :    0x000005bc      xchw  ax, bc
+|      :    0x000005bd      movw  ax, [sp+0x8]
+|      :    0x000005bf      xchw  ax, bc
+|      :    0x000005c0      cmpw  ax, bc
+|      :,=< 0x000005c1      bnc   $0x6e
+|     ,===< 0x000005c3      br    $0x0
+|     |:|   ; CODE XREF from dbg.make_uppercase @ 0x5c3
+|     `---> 0x000005c5      movw  ax, [sp+0x0]                         ; caesar.c:26
+|      :|   0x000005c7      movw  [sp+0xa], ax
+|      :|   0x000005c9      movw  ax, [sp+0x4]
+|      :|   0x000005cb      xchw  ax, bc
+|      :|   0x000005cc      movw  ax, [sp+0xa]
+|      :|   0x000005ce      xchw  ax, bc
+|      :|   0x000005cf      movw  [sp+0xc], ax
+|      :|   0x000005d1      movw  ax, bc
+|      :|   0x000005d2      xchw  ax, de
+|      :|   0x000005d3      movw  ax, [sp+0xc]
+|      :|   0x000005d5      xchw  ax, de
+|      :|   0x000005d6      addw  ax, de
+|      :|   0x000005d7      movw  hl, ax
+|      :|   0x000005d8      mov   a, [hl]
+|      :|   0x000005d9      mov   d, a
+|      :|   0x000005da      movw  ax, de
+|      :|   0x000005db      sarw  ax, 8
+|      :|   0x000005dd      cmpw  ax, #0x61
+|      :|   0x000005e0      xor1  cy, a.7
+|     ,===< 0x000005e2      bc    $0x43
+|    ,====< 0x000005e4      br    $0x0
+|    ||:|   ; CODE XREF from dbg.make_uppercase @ 0x5e4
+|    `----> 0x000005e6      movw  ax, [sp+0x0]
+|     |:|   0x000005e8      movw  [sp+0xe], ax
+|     |:|   0x000005ea      movw  ax, [sp+0x4]
+|     |:|   0x000005ec      xchw  ax, bc
+|     |:|   0x000005ed      movw  ax, [sp+0xe]
+|     |:|   0x000005ef      xchw  ax, bc
+|     |:|   0x000005f0      movw  [sp+0x10], ax
+|     |:|   0x000005f2      movw  ax, bc
+|     |:|   0x000005f3      xchw  ax, de
+|     |:|   0x000005f4      movw  ax, [sp+0x10]
+|     |:|   0x000005f6      xchw  ax, de
+|     |:|   0x000005f7      addw  ax, de
+|     |:|   0x000005f8      movw  hl, ax
+|     |:|   0x000005f9      mov   a, [hl]
+|     |:|   0x000005fa      mov   d, a
+|     |:|   0x000005fb      movw  ax, de
+|     |:|   0x000005fc      sarw  ax, 8
+|     |:|   0x000005fe      cmpw  ax, #0x7a
+|     |:|   0x00000601      xor1  cy, a.7
+|    ,====< 0x00000603      bh    $0x21
+|   ,=====< 0x00000606      br    $0x0
+|   |||:|   ; CODE XREF from dbg.make_uppercase @ 0x606
+|   `-----> 0x00000608      movw  ax, [sp+0x0]                         ; caesar.c:27
+|    ||:|   0x0000060a      movw  [sp+0x12], ax
+|    ||:|   0x0000060c      movw  ax, [sp+0x4]
+|    ||:|   0x0000060e      xchw  ax, bc
+|    ||:|   0x0000060f      movw  ax, [sp+0x12]
+|    ||:|   0x00000611      xchw  ax, bc
+|    ||:|   0x00000612      movw  [sp+0x14], ax
+|    ||:|   0x00000614      movw  ax, bc
+|    ||:|   0x00000615      xchw  ax, de
+|    ||:|   0x00000616      movw  ax, [sp+0x14]
+|    ||:|   0x00000618      xchw  ax, de
+|    ||:|   0x00000619      addw  ax, de
+|    ||:|   0x0000061a      movw  hl, ax
+|    ||:|   0x0000061b      movw  [sp+0x16], ax
+|    ||:|   0x0000061d      mov   a, [hl]
+|    ||:|   0x0000061e      add   a, #0xe0
+|    ||:|   0x00000620      xchw  ax, hl
+|    ||:|   0x00000621      movw  ax, [sp+0x16]
+|    ||:|   0x00000623      xchw  ax, hl
+|    ||:|   0x00000624      mov   [hl], a
+|   ,=====< 0x00000625      br    $0x0                                 ; caesar.c:28
+|   |||:|   ; CODE XREF from dbg.make_uppercase @ 0x625
+|  ,```---> 0x00000627      br    $0x0                                 ; caesar.c:29
+|  |   :|   ; CODE XREF from dbg.make_uppercase @ 0x627
+|  `------> 0x00000629      movw  ax, [sp+0x4]                         ; caesar.c:25
+|      :|   0x0000062b      incw  ax
+|      :|   0x0000062c      movw  [sp+0x4], ax
+|      `==< 0x0000062e      br    $!0xff7e
+|       `-> 0x00000631      addw  sp, #0x18                            ; caesar.c:30
+\           0x00000633      ret
+            ; CALL XREFS from dbg.main @ 0x742, 0x750
             ;-- _hash:
 / int hash(const char *buf, size_t n)
 |           ; var int sum @ ...
@@ -95,7 +231,75 @@ EXPECT=<<EOF
 |           0x0000063e      movw  [sp+0x8], ax
 |           0x00000640      movw  ax, [sp+0xc]                         ; caesar.c:35
 |           0x00000642      movw  [sp+0xa], ax
-\       @-> 0x00000644      br    $0x0
+|       ,=< 0x00000644      br    $0x0
+|       |   ; CODE XREFS from dbg.hash @ 0x644, 0x6ac
+|      .`-> 0x00000646      movw  ax, [sp+0xa]
+|      :    0x00000648      movw  [sp+0xe], ax
+|      :    0x0000064a      movw  ax, [sp+0x6]
+|      :    0x0000064c      xchw  ax, bc
+|      :    0x0000064d      movw  ax, [sp+0xe]
+|      :    0x0000064f      xchw  ax, bc
+|      :    0x00000650      movw  [sp+0x10], ax
+|      :    0x00000652      movw  ax, bc
+|      :    0x00000653      xchw  ax, bc
+|      :    0x00000654      movw  ax, [sp+0x10]
+|      :    0x00000656      xchw  ax, bc
+|      :    0x00000657      cmpw  ax, bc
+|      :,=< 0x00000658      bnc   $0x54
+|     ,===< 0x0000065a      br    $0x0
+|     |:|   ; CODE XREF from dbg.hash @ 0x65a
+|     `---> 0x0000065c      movw  ax, [sp+0x8]                         ; caesar.c:36
+|      :|   0x0000065e      movw  [sp+0x12], ax
+|      :|   0x00000660      movw  ax, [sp+0x4]
+|      :|   0x00000662      movw  [sp+0x14], ax
+|      :|   0x00000664      movw  ax, [sp+0xa]
+|      :|   0x00000666      xchw  ax, bc
+|      :|   0x00000667      movw  ax, [sp+0x14]
+|      :|   0x00000669      xchw  ax, bc
+|      :|   0x0000066a      movw  [sp+0x16], ax
+|      :|   0x0000066c      movw  ax, bc
+|      :|   0x0000066d      xchw  ax, de
+|      :|   0x0000066e      movw  ax, [sp+0x16]
+|      :|   0x00000670      xchw  ax, de
+|      :|   0x00000671      addw  ax, de
+|      :|   0x00000672      movw  hl, ax
+|      :|   0x00000673      mov   a, [hl]
+|      :|   0x00000674      mov   d, a
+|      :|   0x00000675      movw  ax, de
+|      :|   0x00000676      sarw  ax, 8
+|      :|   0x00000678      movw  bc, #0x7dcb
+|      :|   0x0000067b      mulhu
+|      :|   0x0000067e      xchw  ax, bc
+|      :|   0x0000067f      movw  ax, [sp+0x12]
+|      :|   0x00000681      xchw  ax, bc
+|      :|   0x00000682      movw  [sp+0x18], ax
+|      :|   0x00000684      movw  ax, bc
+|      :|   0x00000685      xchw  ax, de
+|      :|   0x00000686      movw  ax, [sp+0x18]
+|      :|   0x00000688      xchw  ax, de
+|      :|   0x00000689      addw  ax, de
+|      :|   0x0000068a      movw  [sp+0x1a], ax
+|      :|   0x0000068c      sarw  ax, 15
+|      :|   0x0000068e      movw  de, #0x0
+|      :|   0x00000691      movw  [sp+0x1c], ax
+|      :|   0x00000693      movw  ax, de
+|      :|   0x00000694      movw  [sp+0x2], ax
+|      :|   0x00000696      movw  ax, #0xf7cf
+|      :|   0x00000699      movw  [sp+0x0], ax
+|      :|   0x0000069b      movw  ax, [sp+0x1c]
+|      :|   0x0000069d      movw  bc, ax
+|      :|   0x0000069e      movw  ax, [sp+0x1a]
+|      :|   0x000006a0      call  !loc.__COM_slrem
+|      :|   0x000006a3      movw  [sp+0x8], ax
+|     ,===< 0x000006a5      br    $0x0                                 ; caesar.c:37
+|     |:|   ; CODE XREF from dbg.hash @ 0x6a5
+|     `---> 0x000006a7      movw  ax, [sp+0xa]                         ; caesar.c:35
+|      :|   0x000006a9      incw  ax
+|      :|   0x000006aa      movw  [sp+0xa], ax
+|      `==< 0x000006ac      br    $0x98
+|       `-> 0x000006ae      movw  ax, [sp+0x8]                         ; caesar.c:39
+|           0x000006b0      addw  sp, #0x1e
+\           0x000006b2      ret
             ; CALL XREF from entry0 @ 0x7f8
             ;-- _main:
 / int main(int argc, char **argv)
@@ -124,11 +328,12 @@ EXPECT=<<EOF
 |           0x000006d6      movw  ax, [sp+0xa]                         ; caesar.c:50
 |           0x000006d8      cmpw  ax, #0x41
 |       ,=< 0x000006db      bc    $0x8
-|      @=-> 0x000006dd      br    $0x0
-..
-|      |`-> 0x000006e3      dec   c
-|      |    0x000006e4      nop
-|      |    0x000006e5      movw  ax, [sp+0xa]                         ; caesar.c:54
+|      ,==< 0x000006dd      br    $0x0
+|      ||   ; CODE XREF from dbg.main @ 0x6dd
+|      `--> 0x000006df      onew  ax                                   ; caesar.c
+|       |   0x000006e0      movw  [sp+0x0], ax                         ; caesar.c:51
+|      ,==< 0x000006e2      br    $!0x92
+|      |`-> 0x000006e5      movw  ax, [sp+0xa]                         ; caesar.c:54
 |      |    0x000006e7      call  !sym._malloc                         ; void *malloc(size_t size)
 |      |    0x000006ea      movw  [sp+0xc], ax
 |      |    0x000006ec      movw  ax, [sp+0x6]                         ; caesar.c:55
@@ -145,13 +350,71 @@ EXPECT=<<EOF
 |      |    0x00000700      call  hl
 |      |    0x00000702      cmpw  ax, #0x0
 |      |,=< 0x00000705      bnz   $0xc
-|     @==-> 0x00000707      br    $0x0
-..
-|     ,=`-> 0x00000711      br    $0x64
-..
-|    || @   ; CODE XREF from dbg.main @ 0x711
-|    || @   ; CODE XREF from sym._main @ +0xb3
-\    ``-@-> 0x00000775      br    $0x0
+|     ,===< 0x00000707      br    $0x0
+|     |||   ; CODE XREF from dbg.main @ 0x707
+|     `---> 0x00000709      movw  ax, [sp+0xc]                         ; caesar.c:56
+|      ||   0x0000070b      call  !sym._free                           ; void free(void *ptr)
+|      ||   0x0000070e      onew  ax
+|      ||   0x0000070f      movw  [sp+0x0], ax                         ; caesar.c:57
+|     ,===< 0x00000711      br    $0x64
+|     ||`-> 0x00000713      movw  ax, [sp+0xc]                         ; caesar.c:60
+|     ||    0x00000715      call  !sym._strdup                         ; char *strdup(const char *src)
+|     ||    0x00000718      movw  [sp+0xe], ax
+|     ||    0x0000071a      movw  ax, [sp+0x8]                         ; caesar.c:61
+|     ||    0x0000071c      movw  [sp+0x1a], ax
+|     ||    0x0000071e      movw  ax, [sp+0xe]
+|     ||    0x00000720      movw  [sp+0x1c], ax
+|     ||    0x00000722      movw  ax, [sp+0xa]
+|     ||    0x00000724      movw  bc, ax
+|     ||    0x00000725      movw  ax, [sp+0x1c]
+|     ||    0x00000727      xchw  ax, de
+|     ||    0x00000728      movw  ax, [sp+0x1a]
+|     ||    0x0000072a      xchw  ax, de
+|     ||    0x0000072b      call  de
+|     ||    0x0000072d      movw  ax, #obj.L_.str.1                    ; caesar.c:63
+|     ||    0x00000730      movw  [sp+0x10], ax
+|     ||    0x00000732      movw  ax, [sp+0x10]                        ; caesar.c:64
+|     ||    0x00000734      call  !sym._strlen                         ; size_t strlen(const char *s)
+|     ||    0x00000737      movw  [sp+0x12], ax
+|     ||    0x00000739      movw  ax, [sp+0xe]                         ; caesar.c:65
+|     ||    0x0000073b      movw  [sp+0x1e], ax
+|     ||    0x0000073d      movw  ax, [sp+0xa]
+|     ||    0x0000073f      movw  bc, ax
+|     ||    0x00000740      movw  ax, [sp+0x1e]
+|     ||    0x00000742      call  !dbg.hash                            ; int hash(const char *buf, size_t n)
+|     ||    0x00000745      movw  [sp+0x20], ax
+|     ||    0x00000747      movw  ax, [sp+0x10]
+|     ||    0x00000749      movw  [sp+0x22], ax
+|     ||    0x0000074b      movw  ax, [sp+0x12]
+|     ||    0x0000074d      movw  bc, ax
+|     ||    0x0000074e      movw  ax, [sp+0x22]
+|     ||    0x00000750      call  !dbg.hash                            ; int hash(const char *buf, size_t n)
+|     ||    0x00000753      xchw  ax, bc
+|     ||    0x00000754      movw  ax, [sp+0x20]
+|     ||    0x00000756      xchw  ax, bc
+|     ||    0x00000757      movw  [sp+0x24], ax
+|     ||    0x00000759      movw  ax, bc
+|     ||    0x0000075a      xchw  ax, de
+|     ||    0x0000075b      movw  ax, [sp+0x24]
+|     ||    0x0000075d      xchw  ax, de
+|     ||    0x0000075e      cmpw  ax, de
+|     ||,=< 0x0000075f      bz    $0x7
+|    ,====< 0x00000761      br    $0x0
+|    ||||   ; CODE XREF from dbg.main @ 0x761
+|    `----> 0x00000763      onew  ax                                   ; caesar.c
+|     |||   0x00000764      movw  [sp+0x0], ax                         ; caesar.c:66
+|    ,====< 0x00000766      br    $0xf
+|    |||`-> 0x00000768      movw  ax, [sp+0xc]                         ; caesar.c:69
+|    |||    0x0000076a      call  !sym._free                           ; void free(void *ptr)
+|    |||    0x0000076d      movw  ax, [sp+0xe]                         ; caesar.c:70
+|    |||    0x0000076f      call  !sym._free                           ; void free(void *ptr)
+|    |||    0x00000772      clrw  ax
+|    |||    0x00000773      movw  [sp+0x0], ax                         ; caesar.c:71
+|    |||,=< 0x00000775      br    $0x0
+|    ||||   ; CODE XREFS from dbg.main @ 0x6e2, 0x711, 0x766, 0x775
+|    ````-> 0x00000777      movw  ax, [sp+0x0]                         ; caesar.c:72
+|           0x00000779      addw  sp, #0x26
+\           0x0000077b      ret
 EOF
 RUN
 
@@ -163,35 +426,126 @@ aaa
 afl
 EOF
 EXPECT=<<EOF
-0x00000552    2 15           dbg.decrypt
-0x000005a3    2 12           dbg.make_uppercase
-0x00000634    2 18           dbg.hash
-0x000006b3    6 196  -> 86   dbg.main
-0x0000077c   60 1024 -> 464  entry0
+0x00000552    6 81           dbg.decrypt
+0x000005a3   11 145          dbg.make_uppercase
+0x00000634    6 127          dbg.hash
+0x000006b3   11 201          dbg.main
+0x0000077c   13 132          entry0
 0x00000800    1 11           sym._rl78_run_preinit_array
 0x0000080b    1 11           sym._rl78_run_init_array
-0x00000816    7 39           sym._rl78_run_fini_array
+0x00000816    7 40           sym._rl78_run_fini_array
 0x0000083e    1 8            sym._memcpy
-0x0000084e    2 11           sym._strlen
-0x0000086e    5 25           loc.__COM_lshl
-0x00000896    1 8            loc.__COM_slrem
-0x000008de    2 11           sym.___do_init
-0x0000093a    8 81   -> 83   sym.___do_fini
+0x0000084e    3 11           sym._strlen
+0x0000086e    9 58           loc.__COM_lshl
+0x00000896    1 16           loc.__COM_slrem
+0x000008de    7 92           sym.___do_init
+0x0000093a    9 113          sym.___do_fini
 0x000009ab    3 26           sym._exit
 0x000009c5    1 24           sym.___call_exitprocs
-0x00000b16    8 345  -> 80   sym.__exit
+0x00000b16    1 2            sym.__exit
 0x00000b18    1 7            sym._malloc
 0x00000b1f    1 7            sym._free
 0x00000b26    1 11           sym.__free_r
 0x00000d9e    3 49           sym.__malloc_trim_r
 0x00000e5e    1 20           sym.__malloc_r
-0x000013d7    7 90   -> 91   sym._malloc_extend_top
+0x000013d7   14 195  -> 192  sym._malloc_extend_top
 0x000015bd    1 1            sym.___malloc_lock
 0x000015be    1 1            sym.___malloc_unlock
 0x000015bf    4 34           sym.__sbrk_r
-0x000015e1    3 26   -> 28   sym._sbrk
+0x000015e1    3 26           sym._sbrk
 0x000015fb    1 7            sym._strdup
 0x00001602    3 44           sym.__strdup_r
 0x0000162e    1 13           loc.__rl78_init
+EOF
+RUN
+
+NAME=RL78 jump targets and shift types
+FILE=malloc://512
+ARGS=-a rl78
+CMDS=<<EOF
+s 0x100
+wx fcfaff0f
+pi 1
+ao 1~^jump
+echo --
+wx ee20ff
+pi 1
+ao 1~^jump
+echo --
+wx dcf0
+pi 1
+ao 1~^jump
+ao 1~^fail
+echo --
+wx 311a
+pi 1
+ao 1~^type
+wx 311b
+pi 1
+ao 1~^type
+echo --
+wx 6184
+pi 1
+ao 1~^type
+EOF
+EXPECT=<<EOF
+call psw
+jump: 0x000ffffa
+--
+br $!0xff20
+jump: 0x00000023
+--
+bc $0xf0
+jump: 0x000000f2
+fail: 0x00000102
+--
+shr a, 1
+type: shr
+sar a, 1
+type: sar
+--
+callt [0x80]
+type: call
+EOF
+RUN
+
+NAME=RL78 registers
+FILE=malloc://512
+ARGS=-a rl78
+CMDS=<<EOF
+ar a=1
+ar x=2
+ar ax
+ar hl
+ar h=3
+ar hl
+ar ax
+ar psw=0x41
+ar cy
+ar ac
+ar z
+ar pc=0x12345
+ar pc
+ar sp=0xfedc
+ar sp
+arp~=
+EOF
+EXPECT=<<EOF
+ax = 0x0102
+hl = 0x0000
+hl = 0x0300
+ax = 0x0102
+cy = 0x1
+ac = 0x0
+z = 0x1
+pc = 0x00012345
+sp = 0xfedc
+=PC	pc
+=SP	sp
+=ZF	z
+=CF	cy
+=A0	ax
+=A1	bc
+=A2	de
 EOF
 RUN

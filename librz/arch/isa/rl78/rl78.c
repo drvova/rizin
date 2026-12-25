@@ -15,10 +15,6 @@ static bool parse_operand(RL78Operand RZ_INOUT *operand, size_t RZ_INOUT *next_b
 
 static inline bool optype_es_applies(RL78OperandType type);
 
-// used to decide whether an operand could resolve to a symbol
-static inline bool final_value_known(RL78OperandType type);
-static inline RL78Label addr_to_symbol(int addr);
-
 /**
  * \brief Disassemble a byte sequence into an rl78_instr
  * \param instr Resulting instruction
@@ -157,11 +153,6 @@ static bool parse_operand(RL78Operand RZ_INOUT *operand, size_t RZ_INOUT *next_b
 		break;
 
 	case RL78_OP_TYPE_SFR:
-		if (operand->v0 != 0) {
-			// already has value
-			return true;
-		}
-
 		CHECK_BOUNDS(next_byte_p, buf_len);
 
 		operand->v0 = 0xFFF00 + buf[*next_byte_p];
@@ -226,14 +217,6 @@ static bool parse_operand(RL78Operand RZ_INOUT *operand, size_t RZ_INOUT *next_b
 		break;
 	}
 
-	if (final_value_known(operand->type)) {
-		// try resolving address to symbol for known fixed addresses
-		RL78Label symbol = addr_to_symbol(operand->v0);
-		if (rl78_symbol_valid(symbol)) {
-			operand->v0 = symbol;
-		}
-	}
-
 	return true;
 }
 
@@ -243,29 +226,4 @@ static inline bool optype_es_applies(RL78OperandType type) {
 		type == RL78_OP_TYPE_BASED_ADDR_16 ||
 		type == RL78_OP_TYPE_ABSOLUTE_ADDR_16 ||
 		type == RL78_OP_TYPE_BASED_INDEX_ADDR;
-}
-
-static inline bool final_value_known(RL78OperandType type) {
-	return type == RL78_OP_TYPE_ABSOLUTE_ADDR_16 ||
-		type == RL78_OP_TYPE_ABSOLUTE_ADDR_20 ||
-		type == RL78_OP_TYPE_SFR ||
-		type == RL78_OP_TYPE_SADDR;
-}
-
-static inline RL78Label addr_to_symbol(int addr) {
-	switch (addr) {
-	// TODO add general-purpose registers
-	case 0xFFFF8: return RL78_SFR_SPL;
-	case 0xFFFF9: return RL78_SFR_SPH;
-	case 0xFFFFA:
-		return RL78_SFR_PSW;
-		// case 0xFB: (reserved)
-	case 0xFFFFC: return RL78_SFR_CS;
-	case 0xFFFFD: return RL78_SFR_ES;
-	case 0xFFFFE: return RL78_SFR_PMC;
-	case 0xFFFFF: return RL78_SFR_MEM;
-	default:
-		// invalid
-		return _RL78_SYMBOL_COUNT;
-	}
 }
