@@ -1,0 +1,9 @@
+d "jmp [d]" 04 0
+d "nop" 00 0
+d "jmp [d]" 03 1
+d "out a" 05
+d "in a" 17
+d "rotr [d], mov a, [d]" 27
+d "mov d, [d]" 28
+d "crz [d], a, mov a, [d]" 3e
+d "end" 51
