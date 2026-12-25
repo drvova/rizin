@@ -177,13 +177,9 @@ static bool encode_const_pool16_ut8(ut8 bytecode, const char *input, st32 input_
 		return false;
 	}
 
-	const char *next = NULL;
 	char *tmp = NULL;
 	ut16 cpool = (ut16)strtoll(input, &tmp, 0);
-	if (!tmp || tmp == (input + input_size) || !(next = rz_str_trim_head_ro(tmp))) {
-		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", tmp, UINT8_MAX);
-	}
-
+	const char *next = rz_str_trim_head_ro(tmp);
 	if (!rz_is_valid_input_num_value(NULL, next)) {
 		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", input, UINT8_MAX);
 		return false;
@@ -206,13 +202,9 @@ static bool encode_ut8x2(ut8 bytecode, const char *input, st32 input_size, ut8 *
 		return false;
 	}
 
-	const char *next = NULL;
 	char *tmp = NULL;
 	ut16 arg0 = (ut16)strtoll(input, &tmp, 0);
-	if (!tmp || tmp == (input + input_size) || !(next = rz_str_trim_head_ro(tmp))) {
-		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", tmp, UINT8_MAX);
-	}
-
+	const char *next = rz_str_trim_head_ro(tmp);
 	if (!rz_is_valid_input_num_value(NULL, next)) {
 		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", input, UINT8_MAX);
 		return false;

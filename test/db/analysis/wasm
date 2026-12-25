@@ -89,3 +89,22 @@ type: ill
 invalid
 EOF
 RUN
+
+NAME=wasm conditional branch to a loop
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=wasm
+wx 034041000d000b0b
+ao 1 @ 0~type
+ao 1 @ 4~type
+ao 1 @ 6~type
+ahl
+EOF
+EXPECT=<<EOF
+type: nop
+type: cjmp
+type: nop
+ 0x00000004 => jump=0x00000000
+ 0x00000006 => jump=0xffffffffffffffff
+EOF
+RUN

@@ -210,6 +210,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 				op->fail = addr + op->size;
 			} else if ((hint = rz_analysis_hint_get(analysis, ctx->scope_hint))) {
 				if (hint->opcode && !strncmp("loop", hint->opcode, 4)) {
+					op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 					op->fail = addr + op->size;
 					op->jump = hint->jump;
 					rz_analysis_hint_set_jump(analysis, addr, op->jump);
@@ -235,8 +236,8 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			if (ctx->scope_hint < UT64_MAX) {
 				hint = rz_analysis_hint_get(analysis, ctx->scope_hint);
 				if (hint && hint->opcode && !strncmp("loop", hint->opcode, 4)) {
-					rz_analysis_hint_set_jump(analysis, addr, op->jump);
-					rz_analysis_hint_set_jump(analysis, op->jump, addr);
+					// The hint tells that this is not the end of the function.
+					rz_analysis_hint_set_jump(analysis, addr, UT64_MAX);
 				} else if (hint && hint->opcode && !strncmp("block", hint->opcode, 5)) {
 					// if/else/block
 					rz_analysis_hint_set_jump(analysis, hint->jump, addr);
