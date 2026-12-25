@@ -71,10 +71,11 @@ static void decode_operands(RzAsmOp *op, const char *mnemonic, const ut8 *buf, i
 		ut8 mask = buf[2];
 		ut8 tbase = buf[3];
 		rz_asm_op_setf_asm(op, "%s 0x%02x 0x%02x[0x%02x]", mnemonic, tbase, index, mask);
-	} else if (instr_fmt & MCS96_FMT_OPC_IMM11_BYTEOPR && size == 3) {
-		st16 imm11 = extract_disp11(opcode, buf[2]);
+	} else if (instr_fmt & MCS96_FMT_OPC_BIT_JUMP && size == 3) {
 		ut8 reg = buf[1];
-		rz_asm_op_setf_asm(op, "%s 0x%02x 0x%04x", mnemonic, reg, (ut16)imm11);
+		ut8 bit = opcode & 0x7;
+		st16 disp = (st8)buf[2];
+		rz_asm_op_setf_asm(op, "%s 0x%02x 0x%02x 0x%04x", mnemonic, reg, bit, (ut16)disp);
 	} else if (instr_fmt & MCS96_FMT_OPC_IMM24 && size == 4) {
 		ut32 imm = (ut32)rz_read_le24(buf + 1);
 		rz_asm_op_setf_asm(op, "%s 0x%06x", mnemonic, (ut32)imm);
@@ -179,9 +180,100 @@ static void decode_operands(RzAsmOp *op, const char *mnemonic, const ut8 *buf, i
 	}
 }
 
+/**
+ * \brief Get the name of the repeat instructions of the 80296, which are encoded as `and` with the destination 0x04
+ * RPT:     (010000aa) (waop) (00) (04)
+ * RPTxxx:  (010000aa) (waop) (10 - 1F) (04)
+ * RPTI:    (010000aa) (waop) (20) (04)
+ * RPTIxxx: (010000aa) (waop) (30 - 3F) (04)
+ * \return NULL if it is another instruction
+ */
+static const char *decode_repeat(const ut8 *buf, int size, ut32 isa_bit) {
+	if (isa_bit != MCS96_80296 || size != 4 || buf[0] != 0x40 || buf[3] != 0x04) {
+		return NULL;
+	}
+	switch (buf[2]) {
+	case 0x00:
+		return "rpt";
+	case 0x10:
+		return "rptnst";
+	case 0x11:
+		return "rptnh";
+	case 0x12:
+		return "rptgt";
+	case 0x13:
+		return "rptnc";
+	case 0x14:
+		return "rptnvt";
+	case 0x15:
+		return "rptnv";
+	case 0x16:
+		return "rptge";
+	case 0x17:
+		return "rptne";
+	case 0x18:
+		return "rptst";
+	case 0x19:
+		return "rpth";
+	case 0x1a:
+		return "rptle";
+	case 0x1b:
+		return "rptc";
+	case 0x1c:
+		return "rptvt";
+	case 0x1d:
+		return "rptv";
+	case 0x1e:
+		return "rptlt";
+	case 0x1f:
+		return "rpte";
+	case 0x20:
+		return "rpti";
+	case 0x30:
+		return "rptinst";
+	case 0x31:
+		return "rptinh";
+	case 0x32:
+		return "rptigt";
+	case 0x33:
+		return "rptinc";
+	case 0x34:
+		return "rptinvt";
+	case 0x35:
+		return "rptinv";
+	case 0x36:
+		return "rptige";
+	case 0x37:
+		return "rptine";
+	case 0x38:
+		return "rptist";
+	case 0x39:
+		return "rptih";
+	case 0x3a:
+		return "rptile";
+	case 0x3b:
+		return "rptic";
+	case 0x3c:
+		return "rptivt";
+	case 0x3d:
+		return "rptiv";
+	case 0x3e:
+		return "rptilt";
+	case 0x3f:
+		return "rptie";
+	default:
+		return NULL;
+	}
+}
+
 static const char *decode_mnemonic(const ut8 *buf, int size, ut32 isa_bit) {
 	if (size < 1) {
 		return "invalid";
+	}
+
+	const char *repeat = decode_repeat(buf, size, isa_bit);
+	if (repeat) {
+		return repeat;
 	}
 
 	if (buf[0] == 0x0d && isa_bit == MCS96_80296 && size == 3) { // SHLL/MVAC/MSAC
@@ -201,90 +293,8 @@ static const char *decode_mnemonic(const ut8 *buf, int size, ut32 isa_bit) {
 		default:
 			return "invalid";
 		}
-	} else if (buf[0] == 0x40 && isa_bit == MCS96_80296 && size == 4 && buf[size - 1] == 0x04) { // AND/RPT/RPTxxx/RPTI/RPTIxxx
-		// RPT waop
-		// (010000aa) (waop) (00) (04)
-		// RPTxxx
-		// (010000aa) (waop) (10 - 1F) (04)
-		// RPTI
-		// (010000aa) (waop) (20) (04)
-		// RPTIxxx
-		// (010000aa) (waop) (30 - 3F) (04)
-		switch (buf[size - 2]) {
-		case 0x00:
-			return "rpt";
-		case 0x10:
-			return "rptnst";
-		case 0x11:
-			return "rptnh";
-		case 0x12:
-			return "rptgt";
-		case 0x13:
-			return "rptnc";
-		case 0x14:
-			return "rptnvt";
-		case 0x15:
-			return "rptnv";
-		case 0x16:
-			return "rptge";
-		case 0x17:
-			return "rptne";
-		case 0x18:
-			return "rptst";
-		case 0x19:
-			return "rpth";
-		case 0x1a:
-			return "rptle";
-		case 0x1b:
-			return "rptc";
-		case 0x1c:
-			return "rptvt";
-		case 0x1d:
-			return "rptv";
-		case 0x1e:
-			return "rptlt";
-		case 0x1f:
-			return "rpte";
-		case 0x20:
-			return "rpti";
-		case 0x30:
-			return "rptinst";
-		case 0x31:
-			return "rptinh";
-		case 0x32:
-			return "rptigt";
-		case 0x33:
-			return "rptinc";
-		case 0x34:
-			return "rptinvt";
-		case 0x35:
-			return "rptinv";
-		case 0x36:
-			return "rptige";
-		case 0x37:
-			return "rptine";
-		case 0x38:
-			return "rptist";
-		case 0x39:
-			return "rptih";
-		case 0x3a:
-			return "rptile";
-		case 0x3b:
-			return "rptic";
-		case 0x3c:
-			return "rptivt";
-		case 0x3d:
-			return "rptiv";
-		case 0x3e:
-			return "rptilt";
-		case 0x3f:
-			return "rptie";
-		default:
-			return "and";
-		}
-	} else if (size > 2 && mcs96_op[buf[1]].type & MCS96_FE) {
-		const ut32 fe_idx = ((buf[1] & 0x70) >> 4) ^ 0x4;
-		return mcs96_fe_op[fe_idx];
+	} else if (buf[0] == 0xfe && size > 2) {
+		return mcs96_fe_op[compute_fe_index(buf[1])];
 	} else {
 		return mcs96_op[buf[0]].ins;
 	}
