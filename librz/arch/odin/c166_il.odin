@@ -1306,6 +1306,13 @@ lift_return :: proc "contextless" (instruction: ^C166_Instruction, pc: u64) -> ^
 	return not_implemented()
 }
 
+// The target of JMPS and CALLS. The segment is the one in CSP, which stays the same
+// if the segmentation is disabled.
+@(private = "file")
+far_address :: proc "contextless" (instruction: ^C166_Instruction) -> ^il.Pure {
+	return segmented_address(il_varg("CSP"), il_u16(u64(c166_word(instruction))))
+}
+
 // Push the address of the next instruction and jump to the local variable "addr".
 @(private = "file")
 call_address :: proc "contextless" (next: u64) -> ^il.Effect {
@@ -1340,11 +1347,9 @@ lift_branch :: proc "contextless" (instruction: ^C166_Instruction, pc: u64) -> ^
 			il_branch(condition_holds(instruction.condition), call_address(next), il_nop()),
 		)
 	case .Jmps:
-		target := u64(operand) << 16 | u64(c166_word(instruction))
 		segment := il_ite(il_inv(il_varg("SGTDIS")), il_u8(u64(operand)), il_varg("CSP"))
-		return il_seq(il_setg("CSP", segment), il_jmp(il_u32(target)))
+		return il_seq(il_setg("CSP", segment), il_jmp(far_address(instruction)))
 	case .Calls:
-		target := u64(operand) << 16 | u64(c166_word(instruction))
 		segment := il_ite(il_inv(il_varg("SGTDIS")), il_u8(u64(operand)), il_varl("CSP"))
 		return il_seq(
 			copy_stack_pointer(),
@@ -1355,7 +1360,7 @@ lift_branch :: proc "contextless" (instruction: ^C166_Instruction, pc: u64) -> ^
 			store_stack(il_u16(next)),
 			il_setg("SP", il_varl("SP")),
 			il_setg("CSP", segment),
-			il_jmp(il_u32(target)),
+			il_jmp(far_address(instruction)),
 		)
 	}
 	return not_implemented()
