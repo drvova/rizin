@@ -4206,3 +4206,40 @@ EOF
 EXPECT_ERR=<<EOF
 EOF
 RUN
+
+NAME=RISC-V: instruction families
+FILE==
+CMDS=<<EOF
+e asm.arch=riscv
+e asm.bits=64
+e asm.cpu=sifive-x280
+echo --- add, ld, fadd.d, fence, amoadd.w, aes64ds, vadd.vv, mret
+wx 3385c500
+ao~^family
+wx 03b50500
+ao~^family
+wx 53f5c502
+ao~^family
+wx 0f00f00f
+ao~^family
+wx 2fa5c500
+ao~^family
+wx 3385c53a
+ao~^family
+wx d7840702
+ao~^family
+wx 73002030
+ao~^family
+EOF
+EXPECT=<<EOF
+--- add, ld, fadd.d, fence, amoadd.w, aes64ds, vadd.vv, mret
+family: cpu
+family: cpu
+family: fpu
+family: thread
+family: thread
+family: crpt
+family: mmx
+family: priv
+EOF
+RUN

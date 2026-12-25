@@ -641,12 +641,13 @@ static void set_op_family(RzAnalysisOp *op, cs_insn *insn) {
 		op->family = RZ_ANALYSIS_OP_FAMILY_MMX;
 		return;
 	}
-	if (op->type & RZ_ANALYSIS_OP_TYPE_CRYPTO) {
+	ut32 type = op->type & RZ_ANALYSIS_OP_TYPE_MASK;
+	if (type == RZ_ANALYSIS_OP_TYPE_CRYPTO) {
 		op->family = RZ_ANALYSIS_OP_FAMILY_CRYPTO;
 		return;
 	}
 
-	if (op->type & RZ_ANALYSIS_OP_TYPE_SYNC) {
+	if (type == RZ_ANALYSIS_OP_TYPE_SYNC) {
 		op->family = RZ_ANALYSIS_OP_FAMILY_THREAD;
 		return;
 	}
@@ -842,7 +843,7 @@ static void set_op_extra_metadata(RzAnalysis *analysis, RzAnalysisOp *op, csh ha
 	// Set datatype
 	if (op->family == RZ_ANALYSIS_OP_FAMILY_FPU) {
 		op->datatype = RZ_ANALYSIS_DATATYPE_FLOAT;
-	} else if (op->type & RZ_ANALYSIS_OP_TYPE_LOAD || op->type & RZ_ANALYSIS_OP_TYPE_STORE) {
+	} else if ((op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_LOAD || (op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_STORE) {
 		switch (op->refptr) {
 		case 2: op->datatype = RZ_ANALYSIS_DATATYPE_INT16; break;
 		case 4: op->datatype = RZ_ANALYSIS_DATATYPE_INT32; break;
