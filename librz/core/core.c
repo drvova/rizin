@@ -632,12 +632,12 @@ static ut64 bbSize(RzAnalysisFunction *fcn, ut64 addr) {
 }
 
 static const char *str_callback(RzNum *user, ut64 off, int *ok) {
-	RzFlag *f = (RzFlag *)user;
+	RzCore *core = (RzCore *)user;
 	if (ok) {
 		*ok = 0;
 	}
-	if (f) {
-		RzFlagItem *item = rz_flag_get_i(f, off);
+	if (core) {
+		RzFlagItem *item = rz_flag_get_i(core->flags, off);
 		if (item) {
 			if (ok) {
 				*ok = true;

@@ -927,6 +927,19 @@ static bool test_line_editor(void) {
 	mu_end;
 }
 
+static bool test_num_name_callback(void) {
+	RzCore *core = rz_core_new();
+	rz_flag_set(core->flags, "some_flag", 0x1234, 1);
+	int ok = false;
+	const char *name = core->num->cb_from_value(core->num->userptr, 0x1234, &ok);
+	mu_assert_streq(name, "some_flag", "name of a value");
+	mu_assert_true(ok, "value has a name");
+	mu_assert_null(core->num->cb_from_value(core->num->userptr, 0x1235, &ok), "no name");
+	mu_assert_false(ok, "value has no name");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -952,6 +965,7 @@ int all_tests() {
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
 	mu_run_test(test_line_editor);
+	mu_run_test(test_num_name_callback);
 	return tests_passed != tests_run;
 }
 
