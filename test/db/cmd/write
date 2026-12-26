@@ -698,6 +698,45 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=wao ret (arm64)
+FILE=malloc://16
+ARGS=-a arm -b 64
+CMDS=<<EOF
+wx 1f2003d51f2003d5
+wao ret
+p8 8 @ 0
+EOF
+EXPECT=<<EOF
+c0035fd61f2003d5
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=wao nocj only changes conditional jumps (x86)
+FILE=malloc://16
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+# imul eax, eax has the first byte of a near conditional jump
+wx 0fafc0
+wao nocj
+p8 4 @ 0
+wx 0f8410000000
+wao nocj
+p8 6 @ 0
+wx 7410
+wao nocj
+p8 2 @ 0
+EOF
+EXPECT=<<EOF
+0fafc000
+90e910000000
+eb10
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: hack: current opcode is not conditional
+EOF
+RUN
+
 NAME=woe with values of 8 bytes
 FILE=malloc://32
 CMDS=<<EOF

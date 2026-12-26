@@ -32,7 +32,7 @@ static bool core_hack_arm64(RzCore *core, const char *op, const RzAnalysisOp *ao
 	if (!strcmp(op, "nop")) {
 		rz_core_write_hexpair(core, core->offset, "1f2003d5");
 	} else if (!strcmp(op, "ret")) {
-		rz_core_write_hexpair(core, core->offset, "c0035fd6t");
+		rz_core_write_hexpair(core, core->offset, "c0035fd6");
 	} else if (!strcmp(op, "trap")) {
 		rz_core_write_hexpair(core, core->offset, "000020d4");
 	} else if (!strcmp(op, "jinf")) {
@@ -204,7 +204,7 @@ static bool core_hack_x86(RzCore *core, const char *op, const RzAnalysisOp *aop)
 			return false;
 		}
 	} else if (!strcmp(op, "nocj")) {
-		if (*b == 0xf) {
+		if (b[0] == 0xf && b[1] >= 0x80 && b[1] <= 0x8f) { // near jumps
 			rz_core_write_hexpair(core, core->offset, "90e9");
 		} else if (b[0] >= 0x70 && b[0] <= 0x7f) {
 			rz_core_write_hexpair(core, core->offset, "eb");
