@@ -286,6 +286,9 @@ static char *get_class_name(RzAnalysis *analysis, RzTaintState *state) {
 		if (!function) {
 			function = rz_analysis_get_fcn_in(analysis, xref->to, RZ_ANALYSIS_FCN_TYPE_NULL);
 		}
+		if (!function) {
+			continue;
+		}
 		char *class_name = get_class_name_from_func(state->method_class_map, function->name);
 		if (class_name) {
 			rz_list_free(list);
@@ -416,12 +419,12 @@ static void define_and_mark_variable(RzAnalysis *analysis, RzTaintState *state, 
 			continue;
 		}
 
-		RzTypeUnionMember *new_mem = RZ_NEW0(RzTypeUnionMember);
-		new_mem->name = rz_str_dup(var->name);
 		RzBaseType *base_type = rz_type_db_get_struct(typedb, name);
-		RzType *mem_type = rz_type_pointer_of_base_type(typedb, base_type, false);
-		new_mem->type = mem_type;
-		rz_vector_push(vect, new_mem);
+		RzTypeUnionMember new_mem = {
+			.name = rz_str_dup(var->name),
+			.type = rz_type_pointer_of_base_type(typedb, base_type, false),
+		};
+		rz_vector_push(vect, &new_mem);
 	}
 
 	var_type = rz_type_identifier_of_base_type(typedb, base_type, false);
@@ -500,6 +503,10 @@ static bool taint_blue_step(RzCore *core, RzTaintState *state) {
 		return false;
 	}
 	CppVariable *var = var_at_write(state, state->var_book->stack_variables, stack_addr);
+	if (!var) {
+		// The instruction does not write to a variable, for example a push
+		return false;
+	}
 	add_class_name_to_var(var, state->class_name);
 	define_and_mark_variable(core->analysis, state, var);
 	state->taint = RZ_TAINT_MODE_OFF;
@@ -538,6 +545,15 @@ static void free_variable(CppVariable *var) {
 	free(var->name);
 
 	free(var);
+}
+
+static void free_variables(RzList /*<CppVariable *>*/ *variables) {
+	RzListIter *it;
+	CppVariable *var;
+	rz_list_foreach (variables, it, var) {
+		free_variable(var);
+	}
+	rz_list_free(variables);
 }
 
 /**
@@ -579,7 +595,14 @@ static RzCppVariableBook *core_analysis_mark_classes(RzCore *core) {
 
 	bool refresh_vm = false;
 
-	ut8 *bytes = malloc(end - state->addr);
+	ut8 *bytes = calloc(1, end - state->addr);
+	if (!bytes) {
+		RZ_LOG_ERROR("Cannot read at offset 0x%08" PFMT64x "\n", core->offset);
+		free_variables(var_write_list);
+		free_taint_state(state);
+		rz_list_free(list);
+		return NULL;
+	}
 	if (!rz_io_read_at_mapped(core->io, state->addr, bytes, end - state->addr)) {
 		RZ_LOG_ERROR("Cannot read at offset 0x%08" PFMT64x "\n", core->offset);
 	}
@@ -590,6 +613,7 @@ static RzCppVariableBook *core_analysis_mark_classes(RzCore *core) {
 	RzCppVariableBook *var_book = RZ_NEW0(RzCppVariableBook);
 	if (!var_book) {
 		RZ_LOG_ERROR("Cannot create variable book\n");
+		free_variables(var_write_list);
 		free_taint_state(state);
 		rz_list_free(list);
 		RZ_FREE(bytes);
@@ -606,6 +630,10 @@ static RzCppVariableBook *core_analysis_mark_classes(RzCore *core) {
 
 	while (state->addr < end) {
 		rz_analysis_op(core->analysis, op, state->addr, bytes + offset, end - state->addr, RZ_ANALYSIS_OP_MASK_ALL);
+		if (op->size < 1) {
+			// An invalid instruction may have no size
+			break;
+		}
 		if (refresh_vm) {
 			rz_core_analysis_il_reinit(core);
 			refresh_vm = false;
@@ -771,7 +799,12 @@ static void devirtualize_variable_vtable(RzCore *core, RzCppVariableBook *var_bo
 	ut64 end = rz_analysis_function_max_addr(function);
 	RzAnalysisOp *op = rz_analysis_op_new();
 
-	ut8 *bytes = malloc(end - start);
+	ut8 *bytes = calloc(1, end - start);
+	if (!bytes) {
+		RZ_LOG_ERROR("Cannot read at offset 0x%08" PFMT64x "\n", start);
+		rz_analysis_op_free(op);
+		return;
+	}
 	if (!rz_io_read_at_mapped(core->io, start, bytes, end - start)) {
 		RZ_LOG_ERROR("Cannot read at offset 0x%08" PFMT64x "\n", start);
 	}
@@ -784,6 +817,10 @@ static void devirtualize_variable_vtable(RzCore *core, RzCppVariableBook *var_bo
 
 	while (start < end) {
 		rz_analysis_op(core->analysis, op, start, bytes + offset, end - start, RZ_ANALYSIS_OP_MASK_ALL);
+		if (op->size < 1) {
+			// An invalid instruction may have no size
+			break;
+		}
 		if (refresh_vm) {
 			rz_core_analysis_il_reinit(core);
 			refresh_vm = false;
@@ -901,12 +938,7 @@ static void free_variable_book(RzCppVariableBook *var_book) {
 	}
 
 	// free all stack variables
-	RzListIter *it;
-	CppVariable *var;
-	rz_list_foreach (var_book->stack_variables, it, var) {
-		free_variable(var);
-	}
-	rz_list_free(var_book->stack_variables);
+	free_variables(var_book->stack_variables);
 
 	// free class variables
 	ht_up_free(var_book->class_variables);
