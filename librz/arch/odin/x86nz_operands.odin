@@ -252,9 +252,13 @@ has_name :: proc "contextless" (text: string) -> bool {
 	return false
 }
 
-// Names of targets consist of letters, digits, dots and underscores.
+// Names of targets consist of letters, digits, dots and underscores, and do not
+// start with a digit.
 @(private = "file")
 is_name :: proc "contextless" (text: string) -> bool {
+	if len(text) > 0 && text[0] >= '0' && text[0] <= '9' {
+		return false
+	}
 	rest := text
 	for len(rest) > 0 && (is_letter_or_digit(rest[0]) || rest[0] == '.' || rest[0] == '_') {
 		rest = rest[1:]
@@ -491,7 +495,7 @@ x86nz_parse_operand :: proc "contextless" (text: string, is_target: bool) -> (op
 		return parse_memory(rest, segment, size)
 	}
 	if !is_letter(rest[0]) {
-		if has_name(rest) {
+		if has_name(rest) && !(is_target && is_name(rest)) {
 			return
 		}
 		magnitude, negative := evaluate(rest) or_return
