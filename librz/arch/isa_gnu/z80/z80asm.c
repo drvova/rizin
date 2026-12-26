@@ -381,7 +381,7 @@ static int rd_ld(Z80AssemblerState *state, const char **p) {
 	const char *list[] = {
 		"ixh", "ixl", "iyh", "iyl", "bc", "de", "hl", "sp", "ix",
 		"iy", "b", "c", "d", "e", "h", "l", "( hl )", "a", "i",
-		"r", "( bc )", "( de )", "( ix +)", "(iy +)", "(*)", NULL
+		"r", "( bc )", "( de )", "( ix +)", "( iy +)", "(*)", NULL
 	};
 	const char *nn;
 	i = indx(state, p, list, 1, &nn);
@@ -417,7 +417,7 @@ static int rd_jp(Z80AssemblerState *state, const char **p) {
 	int i;
 	const char *list[] = {
 		"nz", "z", "nc", "c", "po", "pe", "p", "m", "( ix )", "( iy )",
-		"(hl)", NULL
+		"( hl )", NULL
 	};
 	i = indx(state, p, list, 0, NULL);
 	if (i < 9) {

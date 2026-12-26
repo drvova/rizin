@@ -1169,3 +1169,5 @@ a "out (c), 0" ed71
 a "sub a, 5" d605
 a "sli b" cb30
 a "ld bc, -1" 01ffff
+a "ld ( iy + 5 ), a" fd7705
+a "jp ( hl )" e9
