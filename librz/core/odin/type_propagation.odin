@@ -233,6 +233,18 @@ rz_core_global_vars_propagate_types :: proc "c" (core: ^Core, function: ^arch.An
 	reg := arch.rz_analysis_get_reg(core.analysis)
 	pc_name := regs.rz_reg_get_name(reg, debug.ROLE_PC)
 	sp_name := regs.rz_reg_get_name(reg, debug.ROLE_SP)
+	program_counter := regs.rz_reg_get(reg, pc_name, REGISTER_ANY) if pc_name != nil else nil
+	if program_counter == nil {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"core: cannot find program counter register in the current profile.\n",
+		)
+		return
+	}
 
 	esil := arch.rz_analysis_esil_new(arch.rz_analysis_get_esil_config(core.analysis))
 	if esil == nil {
@@ -248,7 +260,7 @@ rz_core_global_vars_propagate_types :: proc "c" (core: ^Core, function: ^arch.An
 	emulation := Emulation {
 		core            = core,
 		reg             = reg,
-		program_counter = regs.rz_reg_get(reg, pc_name, REGISTER_ANY),
+		program_counter = program_counter,
 		buffer          = buffer[:buffer_size],
 		min_op_size     = max(1, int(arch.rz_analysis_archinfo(core.analysis, .Min_Op_Size))),
 		max_op_size     = max(1, int(arch.rz_analysis_archinfo(core.analysis, .Max_Op_Size))),
