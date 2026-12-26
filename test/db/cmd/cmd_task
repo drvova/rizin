@@ -37,3 +37,22 @@ EXPECT=<<EOF
 [{"id":0,"state":"running","transient":false},{"id":1,"state":"done","transient":false,"cmd":"echo Hello\\nfrom\\na task!"}]
 EOF
 RUN
+
+NAME=&& without a task
+FILE==
+CMDS=<<EOF
+& echo first
+& echo second
+&&
+&j
+&= 1
+&= 2
+EOF
+EXPECT=<<EOF
+[{"id":0,"state":"running","transient":false},{"id":1,"state":"done","transient":false,"cmd":"echo first"},{"id":2,"state":"done","transient":false,"cmd":"echo second"}]
+first
+
+second
+
+EOF
+RUN

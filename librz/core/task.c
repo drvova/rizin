@@ -369,6 +369,9 @@ static void *task_run_thread(RzCoreTask *task) {
 
 	if (!breaked) {
 		task->runner(sched, task->runner_user);
+	} else if (sched->ctx_switch) {
+		// a runner leaves its context at the end, which can be freed with the task
+		sched->ctx_switch(sched->main_task, sched->ctx_switch_user);
 	}
 
 	tasks_lock_enter(sched, &old_sigset);

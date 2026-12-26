@@ -88,7 +88,7 @@ RZ_IPI RzCmdStatus rz_tasks_wait_handler(RzCore *core, int argc, const char **ar
 	if (argc == 2) {
 		tid = rz_num_math(core->num, argv[1]);
 	}
-	if (!rz_core_task_is_cmd(core, tid)) {
+	if (argc == 2 && !rz_core_task_is_cmd(core, tid)) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_core_task_join(&core->tasks, core->tasks.current_task, tid ? tid : -1);

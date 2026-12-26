@@ -122,11 +122,30 @@ static bool test_core_task_finished_cb(void) {
 	mu_end;
 }
 
+static bool test_core_task_break_before_start(void) {
+	RzCore *core = rz_core_new();
+	rz_config_set_i(core->config, "scr.interactive", 0);
+	rz_core_task_sync_begin(&core->tasks);
+
+	RzConsContext *main_context = core->cons->context;
+	RzCoreTask *task = rz_core_cmd_task_new(core, "s 0x42", NULL, NULL);
+	rz_core_task_enqueue(&core->tasks, task);
+	rz_core_task_break(&core->tasks, task->id);
+	rz_core_task_sync_end(&core->tasks);
+
+	rz_core_task_join(&core->tasks, NULL, task->id);
+	mu_assert_eq(core->offset, 0, "the command did not run");
+	mu_assert_ptreq(core->cons->context, main_context, "console context of the main task");
+	rz_core_free(core);
+	mu_end;
+}
+
 // This test is best served with helgrind
 static int all_tests(void) {
 	mu_run_test(test_core_task);
 	mu_run_test(test_core_task_main_context);
 	mu_run_test(test_core_task_finished_cb);
+	mu_run_test(test_core_task_break_before_start);
 	return tests_passed != tests_run;
 }
 
