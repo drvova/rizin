@@ -384,3 +384,18 @@ EXPECT=<<EOF
 0x0
 EOF
 RUN
+
+NAME=file offset without a binary
+FILE=--
+CMDS=<<EOF
+s 0x5000
+%v $o
+s++ 0
+EOF
+EXPECT=<<EOF
+0x5000
+EOF
+EXPECT_ERR=<<EOF
+ERROR: invalid argument: number is negative or zero
+EOF
+RUN
