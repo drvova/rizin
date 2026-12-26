@@ -2473,6 +2473,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"fpu	d28	.64	224	0\n"
 			"fpu	d29	.64	232	0\n"
 			"fpu	d30	.64	240	0\n"
+			"fpu	d31	.64	248	0\n"
 			"fpu	dsp	.64	248	0\n"
 			/* 32bit float sub-registers */
 			"fpu	s0	.32	0	0\n"
@@ -2506,6 +2507,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"fpu	s28	.32	224	0\n"
 			"fpu	s29	.32	232	0\n"
 			"fpu	s30	.32	240	0\n"
+			"fpu	s31	.32	248	0\n"
 			/* 16bit sub-registers */
 			"fpu	h0	.16	0	0\n"
 			"fpu	h1	.16	8	0\n"
@@ -2538,6 +2540,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"fpu	h28	.16	224	0\n"
 			"fpu	h29	.16	232	0\n"
 			"fpu	h30	.16	240	0\n"
+			"fpu	h31	.16	248	0\n"
 			/* 8bit sub-registers */
 			"fpu	b0	.8	0	0\n"
 			"fpu	b1	.8	8	0\n"
@@ -2570,6 +2573,7 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"fpu	b28	.8	224	0\n"
 			"fpu	b29	.8	232	0\n"
 			"fpu	b30	.8	240	0\n"
+			"fpu	b31	.8	248	0\n"
 			"fpu	bsp	.8	248	0\n";
 		return rz_str_newf(p, snReg);
 	} else {

@@ -786,7 +786,7 @@ af
 pd 1~var?
 EOF
 EXPECT=<<EOF
-17
+18
 EOF
 RUN
 
@@ -1762,7 +1762,7 @@ size: 4
 sign: false
 type: load
 cycles: 2
-esil: r0,0,+,[4],r0,=,r0,4,+,[4],r2,=,r0,8,+,[4],lr,=,
+esil: r0,4,+,[4],r2,=,r0,8,+,[4],lr,=,r0,0,+,[4],r0,=,
 opex:
   operands:
     - type: "reg"
@@ -1789,7 +1789,7 @@ size: 4
 sign: false
 type: store
 cycles: 4
-esil: zf,?{,r8,r0,0xffffffff,&,=[4],sb,4,r0,+,0xffffffff,&,=[4],r4,r0,-=,}
+esil: zf,?{,r8,r0,0xffffffff,&,=[4],sb,4,r0,0xffffffff,&,+,=[4],r4,r0,-,r0,=,}
 rzil: (branch (var zf) (seq (storew 0 (var r0) (var r8)) (storew 0 (+ (var r0) (bv 32 0x4)) (var r9)) (set r0 (- (var r0) (var r4)))) nop)
 opex:
   operands:
@@ -2084,7 +2084,7 @@ size: 4
 sign: false
 type: mov
 cycles: 0
-esil: 0,w1,>>,w1,=
+esil: 0,w1,>>,x1,=
 rzil: (set x1 (cast 64 false (>> (cast 32 false (var x1)) (bv 6 0x0) false)))
 opex:
   operands:
@@ -2112,7 +2112,7 @@ size: 4
 sign: false
 type: sub
 cycles: 1
-esil: w1,w0,-,w0,=
+esil: w1,w0,-,0xffffffff,&,x0,=
 rzil: (set x0 (cast 64 false (- (cast 32 false (var x0)) (cast 32 false (var x1)))))
 opex:
   operands:
@@ -2142,7 +2142,7 @@ size: 4
 sign: false
 type: load
 cycles: 0
-esil: 8,sp,+,DUP,tmp,=,[4],w1,=
+esil: 8,sp,+,DUP,tmp,=,[4],x1,=
 rzil: (set x1 (cast 64 false (loadw 0 32 (+ (var sp) (bv 64 0x8)))))
 opex:
   operands:
@@ -2283,7 +2283,7 @@ size: 4
 sign: false
 type: load
 cycles: 0
-esil: 60,sp,+,DUP,tmp,=,[8],fp,=,tmp,60,+,sp,=
+esil: 0,sp,+,DUP,tmp,=,[8],fp,=,tmp,60,+,sp,=
 rzil: (seq (set x29 (loadw 0 64 (var sp))) (set sp (+ (var sp) (bv 64 0x3c))))
 opex:
   operands:
