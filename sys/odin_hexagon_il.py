@@ -163,6 +163,40 @@ class WrongOrder(Unknown):
     pass
 
 
+class Any:
+    """Matches one node of a tree, optionally only one of a type or with some values."""
+
+    def __init__(self, name, kind=object, values=None):
+        self.name = name
+        self.kind = kind
+        self.values = values
+
+
+def find(pattern, tree):
+    """
+    Match a tree with a pattern. Gives the nodes at the places of Any() by their
+    names, or None. The nodes of all places with the same name have to be equal.
+    """
+    found = {}
+
+    def same(pattern, tree):
+        if isinstance(pattern, Any):
+            return (
+                isinstance(tree, pattern.kind)
+                and (pattern.values is None or tree in pattern.values)
+                and found.setdefault(pattern.name, tree) == tree
+            )
+        if isinstance(pattern, tuple):
+            return (
+                isinstance(tree, tuple)
+                and len(pattern) == len(tree)
+                and all(map(same, pattern, tree))
+            )
+        return pattern == tree
+
+    return found if same(pattern, tree) else None
+
+
 class Expression:
     """Parser of the C expressions: ints, strings, characters, names and calls."""
 
@@ -291,24 +325,29 @@ class Function:
             self.names.setdefault(value, name.lower())
 
     def operand(self, tree):
-        match tree:
-            case ("ISA2REG", ("name", "hi"), letter, ("name", "true" | "false")):
-                return ("isa", letter[1])
-            case ("NREG2OP", ("name", "bundle"), letter):
-                return ("new_value", letter[1])
-            case (
+        flag = Any("flag", values=(("name", "true"), ("name", "false")))
+        letter = Any("letter")
+        found = find(("ISA2REG", ("name", "hi"), letter, flag), tree)
+        if found:
+            return ("isa", found["letter"][1])
+        found = find(("NREG2OP", ("name", "bundle"), letter), tree)
+        if found:
+            return ("new_value", found["letter"][1])
+        found = find(
+            (
                 "EXPLICIT2OP",
-                int(number),
+                Any("number", int),
                 ("name", "HEX_REG_CLASS_PRED_REGS"),
-                ("name", "true" | "false"),
-            ):
-                return ("predicate", number)
-            case (
-                "ALIAS2OP",
-                ("name", alias),
-                ("name", "true" | "false"),
-            ) if alias.startswith("HEX_REG_ALIAS_"):
-                return ("alias", alias.removeprefix("HEX_REG_ALIAS_").capitalize())
+                flag,
+            ),
+            tree,
+        )
+        if found:
+            return ("predicate", found["number"])
+        found = find(("ALIAS2OP", ("name", Any("alias")), flag), tree)
+        prefix = "HEX_REG_ALIAS_"
+        if found and found["alias"].startswith(prefix):
+            return ("alias", found["alias"][len(prefix) :].capitalize())
         raise Unknown(f"operand {tree}")
 
     def register(self, tree):
@@ -353,17 +392,12 @@ class Function:
             return result
         if op in ("SN", "UN"):
             bits, value = args
-            match value:
-                case int():
-                    return (op, bits, value)
-                case (
-                    "cast_st32" | "cast_ut32" as cast,
-                    ("ISA2IMM", ("name", "hi"), letter),
-                ) if (
-                    bits == 32
-                ):
-                    if (op, cast) in (("SN", "cast_st32"), ("UN", "cast_ut32")):
-                        return ("immediate", op, letter[1])
+            if isinstance(value, int):
+                return (op, bits, value)
+            cast = "cast_st32" if op == "SN" else "cast_ut32"
+            found = find((cast, ("ISA2IMM", ("name", "hi"), Any("letter"))), value)
+            if found and bits == 32:
+                return ("immediate", op, found["letter"][1])
             raise Unknown(f"constant {tree}")
         if op == "U32" and args == [("name", "pkt->pkt_addr")]:
             return ("packet_address",)
@@ -430,7 +464,7 @@ class Function:
 
 
 def read_functions(path):
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     functions = []
     pattern = r"// ([^\n]*)\nRzILOpEffect \*hex_il_op_(\w+)\(HexInsnPktBundle \*bundle\) \{\n(.*?)\n\}\n"
@@ -466,11 +500,11 @@ def saturation(fits, limited):
     Match the check whether a value fits into some bits with the limit which
     replaces it otherwise. Gives the kind, the number of bits and the value.
     """
-    match fits:
-        case ("EQ", (_, ("u", 64, value), ("SN", 32, 0), ("SN", 32, bits)), _):
-            for kind in SATURATIONS:
-                if saturation_nodes(kind, bits, value) == (fits, limited):
-                    return kind, bits, value
+    found = find(FITS, fits)
+    if found:
+        for kind in SATURATIONS:
+            if saturation_nodes(kind, found["bits"], found["value"]) == (fits, limited):
+                return kind, found["bits"], found["value"]
     return None
 
 
@@ -500,6 +534,23 @@ def wide(kind, value):
     return ("s", 64, value) if SATURATIONS[kind][1] else value
 
 
+X = Any("x")
+MASK = Any("mask")
+BITS = Any("bits")
+VALUE = Any("value")
+SHIFT = Any("shift")
+POSITION = Any("position")
+OLD = Any("old")
+PART = Any("part")
+NAME = Any("name")
+FITS = ("EQ", (Any("extract"), ("u", 64, VALUE), ("SN", 32, 0), ("SN", 32, BITS)), Any("same"))  # fmt: skip
+JUMP_RELATIVE = (
+    "seq",
+    ("SETL", '"r"', ("LOGAND", ("VARL", '"r"'), ("SN", 32, -4))),
+    ("jump", ("ADD", ("packet_address",), ("u", 32, ("VARL", '"r"')))),
+)
+
+
 # (cast, its bits, bits of the element, bits of the register, mask): name
 ELEMENTS = {
     ("s", 32, 16, 32, ("SN", 32, 0xFFFF)): "half",
@@ -511,82 +562,90 @@ ELEMENTS = {
 }
 
 
+def set_immediate(name, kind, letter):
+    if name != f'"{letter}"':
+        return None
+    if SIGNED_IMMEDIATES[letter] != kind:
+        raise Unknown(f"sign of immediate {letter}")
+    return ("set_immediate", name)
+
+
+def part_of(x, shift, mask):
+    fixed = find(("SN", 32, Any("bits", int)), shift)
+    if constant(mask) and (fixed or shift[0] == "index"):
+        return ("part", x, shift, mask)
+    return None
+
+
+def saturate(fits, name, limited):
+    found = saturation(fits, limited)
+    return found and ("saturate", name, *found)
+
+
+def saturated(fits, same, name):
+    found = find(FITS, fits)
+    for kind in SATURATIONS if found else ():
+        bits, value = found["bits"], found["value"]
+        if saturation_nodes(kind, bits, value)[0] == fits and wide(kind, value) == same:
+            return ("saturated", name, kind, bits, value)
+    return None
+
+
+def insert(old, mask, position, part):
+    word = find(("LOGAND", Any("word"), ("SN", 64, 0xFFFFFFFF)), part)
+    if word and mask == 0xFFFFFFFF and position in (("SN", 32, 0), ("SN", 32, 32)):
+        return ("set_word", old, position[2] // 32, word["word"])
+    return ("insert", old, mask, position, part)
+
+
+# Pattern and the function which gives the replacement, or None if there is none
+PATTERNS = (
+    (("s", 64, ("SN", 32, Any("value", int))), lambda value: ("S32_64", value)),
+    (("SETL", NAME, ("immediate", Any("kind"), Any("letter"))), set_immediate),
+    (("MUL", ("VARL", '"i"'), ("SN", 32, Any("value", int))), lambda value: ("index", value)),
+    (("LOGAND", ("SHIFTRA", X, Any("shift", tuple)), MASK), part_of),
+    ((Any("sign", values=("s", "u")), BITS, ("part", X, SHIFT, MASK)),
+     lambda sign, bits, x, shift, mask: ("part_" + sign, bits, x, shift, mask)),
+    (("NON_ZERO", ("LOGAND", ("s", 32, X), ("SN", 32, 1))), lambda x: ("is_true", x)),
+    (("seq", ("SETL", '"i"', ("SN", 32, 0)), ("REPEAT", ("SLT", ("VARL", '"i"'), ("SN", 32, Any("count"))),
+      ("seq", Any("body"), ("seq", ("SETL", NAME, ("VARL", '"i"')),
+                            ("SETL", '"i"', ("ADD", ("VARL", '"i"'), ("UN", 32, 1))))))),
+     lambda count, body, name: ("loop", name, count, body)),
+    (("seq", ("BRANCH", Any("fits"), ("EMPTY",), ("set_overflow",)), ("SETL", NAME, Any("limited"))), saturate),
+    (("ITE", Any("fits"), Any("same"), ("VARL", NAME)), saturated),
+    (("LOGOR", ("LOGAND", OLD, ("LOGNOT", ("SHIFTL0", ("SN", 64, MASK), POSITION))), ("SHIFTL0", PART, POSITION)),
+     insert),
+    (("LOGOR", ("u", 64, ("LOGAND", OLD, ("LOGNOT", ("SHIFTL0", ("SN", 64, MASK), POSITION)))),
+      ("SHIFTL0", ("u", 64, PART), POSITION)),
+     lambda old, mask, position, part: ("insert_unsigned", old, mask, position, part)),
+)  # fmt: skip
+
+
 def simplify(tree):
     """Replace the patterns for which hexil_helpers.odin has a function."""
     if not isinstance(tree, tuple):
         return tree
     tree = (tree[0], *map(simplify, tree[1:]))
     for (op, bits, element, width, mask), name in ELEMENTS.items():
-        match tree:
-            case (kind, outer, (part, inner, x, ("SN", 32, int(shift)), same)) if (
-                kind,
-                outer,
-                part,
-                inner,
-                same,
-            ) == (op, bits, f"part_{op}", element, mask) and shift % element == 0:
-                return (name, x, shift // element)
-    match tree:
-        case ("s", 64, ("SN", 32, int(value))):
-            return ("S32_64", value)
-        case ("SETL", name, ("immediate", kind, letter)) if name == f'"{letter}"':
-            if SIGNED_IMMEDIATES[letter] != kind:
-                raise Unknown(f"sign of immediate {letter}")
-            return ("set_immediate", name)
-        case ("set_usr", _, _) if tree == SET_OVERFLOW:
-            return ("set_overflow",)
-        case ("MUL", ("VARL", '"i"'), ("SN", 32, int(value))):
-            return ("index", value)
-        case ("LOGAND", ("SHIFTRA", x, ("SN", 32, int(shift))), mask) if constant(mask):
-            return ("part", x, ("SN", 32, shift), mask)
-        case ("LOGAND", ("SHIFTRA", x, ("index", _) as shift), mask) if constant(mask):
-            return ("part", x, shift, mask)
-        case ("s" | "u", bits, ("part", *part)):
-            return ("part_" + tree[0], bits, *part)
-        case ("seq", ("SETL", '"r"', ("LOGAND", ("VARL", '"r"'), ("SN", 32, -4))),
-              ("jump", ("ADD", ("packet_address",), ("u", 32, ("VARL", '"r"'))))):  # fmt: skip
-            return ("jump_relative",)
-        case ("NON_ZERO", ("LOGAND", ("s", 32, x), ("SN", 32, 1))):
-            return ("is_true", x)
-        case ("seq", ("SETL", '"i"', ("SN", 32, 0)), ("REPEAT", ("SLT", ("VARL", '"i"'), ("SN", 32, count)),
-              ("seq", body, ("seq", ("SETL", name, ("VARL", '"i"')),
-                              ("SETL", '"i"', ("ADD", ("VARL", '"i"'), ("UN", 32, 1))))))):  # fmt: skip
-            return ("loop", name, count, body)
-        case (
-            "seq",
-            ("BRANCH", fits, ("EMPTY",), ("set_overflow",)),
-            ("SETL", name, limited),
-        ):
-            found = saturation(fits, limited)
-            if found:
-                return ("saturate", name, *found)
-        case (
-            "ITE",
-            ("EQ", (_, ("u", 64, value), _, ("SN", 32, bits)), _) as fits,
-            same,
-            ("VARL", name),
-        ):
-            for kind in SATURATIONS:
-                if (
-                    saturation_nodes(kind, bits, value)[0] == fits
-                    and wide(kind, value) == same
-                ):
-                    return ("saturated", name, kind, bits, value)
-        case ("LOGOR", ("LOGAND", old, ("LOGNOT", ("SHIFTL0", ("SN", 64, mask), position))),
-              ("SHIFTL0", part, same)) if same == position:  # fmt: skip
-            match position, part:
-                case ("SN", 32, 0 | 32 as shift), (
-                    "LOGAND",
-                    word,
-                    ("SN", 64, 0xFFFFFFFF),
-                ) if (
-                    mask == 0xFFFFFFFF
-                ):
-                    return ("set_word", old, shift // 32, word)
-            return ("insert", old, mask, position, part)
-        case ("LOGOR", ("u", 64, ("LOGAND", old, ("LOGNOT", ("SHIFTL0", ("SN", 64, mask), position)))),
-              ("SHIFTL0", ("u", 64, part), same)) if same == position:  # fmt: skip
-            return ("insert_unsigned", old, mask, position, part)
+        found = find(
+            (
+                op,
+                bits,
+                (f"part_{op}", element, X, ("SN", 32, Any("shift", int)), mask),
+            ),
+            tree,
+        )
+        if found and found["shift"] % element == 0:
+            return (name, found["x"], found["shift"] // element)
+    if tree == SET_OVERFLOW:
+        return ("set_overflow",)
+    if tree == JUMP_RELATIVE:
+        return ("jump_relative",)
+    for pattern, result in PATTERNS:
+        found = find(pattern, tree)
+        replaced = found and result(**found)
+        if replaced:
+            return replaced
     return tree
 
 
@@ -719,9 +778,7 @@ class Writer:
         if tree[0] == "read" and not base:
             base = tree[1][1].lower() if tree[1][0] == "alias" else f"r{tree[1][1]}"
             base += "_new" if tree[2] or tree[3] else ""
-        base = base or LOCAL_NAME.get(
-            tree[0].removesuffix("_s").removesuffix("_u"), "value"
-        )
+        base = base or LOCAL_NAME.get(re.sub("(_s)?(_u)?$", "", tree[0]), "value")
         name, i = base, 2
         while name in self.taken:
             name, i = f"{base}{i}", i + 1
@@ -730,40 +787,43 @@ class Writer:
 
     def operation(self, tree):
         op, *args = tree
-        match tree:
-            case ("SN" | "UN", bits, value):
-                kind = "s" if op == "SN" else "u"
-                if op == "SN" and value >= 1 << 63:
-                    value -= 1 << 64
-                return f"il_{kind}{bits}({number(value)})"
-            case ("enum", value):
-                return value
-            case ("packet_address",):
-                return "il_u32(u64(bundle.packet.address))"
-            case ("rounding_mode",):
-                return "bundle.instruction.rounding_mode"
-            case ("immediate", _, letter):
-                raise Unknown(f"immediate {letter} which is not set to its variable")
-            case ("read", ("new_value", _), False, _):
+        if op in ("SN", "UN"):
+            bits, value = args
+            kind = "s" if op == "SN" else "u"
+            if op == "SN" and value >= 1 << 63:
+                value -= 1 << 64
+            return f"il_{kind}{bits}({number(value)})"
+        if op == "enum":
+            return args[0]
+        if op == "packet_address":
+            return "il_u32(u64(bundle.packet.address))"
+        if op == "rounding_mode":
+            return "bundle.instruction.rounding_mode"
+        if op == "immediate":
+            raise Unknown(f"immediate {args[1]} which is not set to its variable")
+        if op == "read":
+            (kind, operand), new, version = args
+            if kind == "new_value" and not new:
                 raise Unknown("the old value of a new-value operand")
-            case ("read", (kind, operand), new, version):
-                self.check_read(kind, operand, version)
-                return self.call(
-                    READS[kind] + ("_tmp" if new else ""),
-                    ["bundle", self.register(kind, operand)],
-                )
-            case ("write", (kind, operand), value):
-                value = self.expression(value)
-                self.writes += (kind, operand) == ("isa", "x")
-                return self.call(
-                    WRITES[kind], ["bundle", self.register(kind, operand), value]
-                )
-            case ("circular_start", (kind, operand)):
-                return self.call(
-                    "hexil_circular_start", ["bundle", self.register(kind, operand)]
-                )
-            case ("saturate" | "saturated", name, kind, bits, value):
-                args = [name, "." + kind, bits, value]
+            self.check_read(kind, operand, version)
+            return self.call(
+                READS[kind] + ("_tmp" if new else ""),
+                ["bundle", self.register(kind, operand)],
+            )
+        if op == "write":
+            (kind, operand), value = args
+            value = self.expression(value)
+            self.writes += (kind, operand) == ("isa", "x")
+            return self.call(
+                WRITES[kind], ["bundle", self.register(kind, operand), value]
+            )
+        if op == "circular_start":
+            return self.call(
+                "hexil_circular_start", ["bundle", self.register(*args[0])]
+            )
+        if op in ("saturate", "saturated"):
+            name, kind, bits, value = args
+            args = [name, "." + kind, bits, value]
         if op == "convert":
             return self.call(args[0], [self.expression(arg) for arg in args[1:]])
         texts = [self.expression(arg) for arg in args]
@@ -830,7 +890,7 @@ def write_function(function, syntaxes):
 
 def read_table(functions):
     """The entries of hex_il_getter_lt: pairs of a function and its attributes."""
-    text = (C_DIR / "hexagon_il_getter_table.h").read_text()
+    text = (C_DIR / "hexagon_il_getter_table.h").read_text(encoding="utf-8")
     body = re.search(
         r"static HexILInsn hex_il_getter_lt\[\] = \{\n(.*?)\n\};", text, re.S
     )[1]
@@ -847,10 +907,10 @@ def read_table(functions):
                 operations.append(("", None))
                 continue
             names = [
-                name.removeprefix("HEX_IL_INSN_ATTR_")
+                re.sub("^HEX_IL_INSN_ATTR_", "", name)
                 for name in attributes.split(" | ")
             ]
-            getter = getter.removeprefix("hex_il_op_")
+            getter = re.sub("^hex_il_op_", "", getter)
             if names == ["INVALID"]:
                 if getter != "NULL" and functions[getter].tree is not None:
                     raise Unknown(f"{getter} is not used")
@@ -868,7 +928,10 @@ def read_table(functions):
 
 
 def read_ids():
-    text = "".join(path.read_text() for path in sorted(ODIN_DIR.glob("hexagon_*.odin")))
+    text = "".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(ODIN_DIR.glob("hexagon_*.odin"))
+    )
     body = re.search(r"Hexagon_Instruction_Id :: enum c.int \{\n(.*?)\n\}", text, re.S)[
         1
     ]
@@ -887,7 +950,7 @@ hexil_operations := #partial [Hexagon_Instruction_Id][2]Hexil_Operation{
     if len(ids) != len(entries):
         raise Unknown("number of instructions")
     for name, operations in zip(ids, entries):
-        getter = operations[0][0].removesuffix("_part0").replace("_", "")
+        getter = re.sub("_part0$", "", operations[0][0]).replace("_", "")
         if getter not in ("NULL", name.lower().replace("_", "")):
             raise Unknown(f"{name} is not {operations[0][0]}")
         if operations[0][1] is None:
@@ -936,7 +999,7 @@ def main():
     for old in ODIN_DIR.glob("hexil_ops_*.odin"):
         old.unlink()
     for name, text in outputs.items():
-        (ODIN_DIR / name).write_text(text)
+        (ODIN_DIR / name).write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":

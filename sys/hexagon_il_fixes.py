@@ -216,17 +216,20 @@ def width_of(value, function, path):
     """Returns the width of an operation by its first operand, None if this is the local itself."""
     if re.match(r'VARL\("(?:%s)"\)' % "|".join(LOCALS_OF_SEVERAL_WIDTHS), value):
         return None
-    if match := re.match(r"(?:CAST|UN|SN)\((\d+), ", value):
+    match = re.match(r"(?:CAST|UN|SN)\((\d+), ", value)
+    if match:
         return match.group(1)
-    if match := re.match(r"(?:ADD|SUB|LOGAND|LOGOR|LOGXOR|SHIFTL0)\((.*)", value):
+    match = re.match(r"(?:ADD|SUB|LOGAND|LOGOR|LOGXOR|SHIFTL0)\((.*)", value)
+    if match:
         return width_of(match.group(1), function, path)
-    if match := re.match(r"R[a-z]\b", value):
+    if re.match(r"R[a-z]\b", value):
         return "32"
-    if match := re.match(r"\w+(?=[,)]|$)", value):
-        if definition := re.search(
-            r"\tRzILOpPure \*%s = (.*);" % match.group(0), function
-        ):
-            return width_of(definition.group(1), function, path)
+    match = re.match(r"\w+(?=[,)]|$)", value)
+    definition = match and re.search(
+        r"\tRzILOpPure \*%s = (.*);" % match.group(0), function
+    )
+    if definition:
+        return width_of(definition.group(1), function, path)
     sys.exit(f"{path}: cannot tell the width of {value}")
 
 
