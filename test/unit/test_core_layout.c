@@ -6,6 +6,9 @@
 #include <rz_agraph.h>
 #include <rz_heap_glibc.h>
 #include <rz_windows_heap.h>
+#include <rz_basefind.h>
+#include <rz_cmp.h>
+#include <rz_gadget.h>
 #include "minunit.h"
 
 /**
@@ -206,6 +209,62 @@ static bool test_core_layout(void) {
 	mu_assert_eq(RZ_CORE_GRAPH_TYPE_UNK, 13, "RZ_CORE_GRAPH_TYPE_UNK");
 	mu_assert_eq(RZ_CORE_PRINT_FORMAT_TYPE_INVALID, 3, "RZ_CORE_PRINT_FORMAT_TYPE_INVALID");
 	mu_assert_eq(RZ_CORE_DISASM_STRINGS_MODE_FUNCTION, 3, "RZ_CORE_DISASM_STRINGS_MODE_FUNCTION");
+	// agraph_abi.odin, compare.odin, memory_watcher.odin, basefind.odin and gadget_registers.odin have the types below
+	// Ascii_Node
+	mu_assert_eq(offsetof(RzANode, x), 24, "RzANode.x");
+	mu_assert_eq(offsetof(RzANode, shortcut_w), 68, "RzANode.shortcut_w");
+	mu_assert_eq(offsetof(RzANode, offset), 80, "RzANode.offset");
+	mu_assert_eq(sizeof(RzANode), 88, "RzANode");
+	// Ascii_Graph_Hits
+	mu_assert_eq(offsetof(RzAGraphHits, word_nth), 64, "RzAGraphHits.word_nth");
+	mu_assert_eq(sizeof(RzAGraphHits), 72, "RzAGraphHits");
+	// Ascii_Graph
+	mu_assert_eq(offsetof(RzAGraph, layout), 64, "RzAGraph.layout");
+	mu_assert_eq(offsetof(RzAGraph, is_interactive), 86, "RzAGraph.is_interactive");
+	mu_assert_eq(offsetof(RzAGraph, update_seek_on), 104, "RzAGraph.update_seek_on");
+	mu_assert_eq(offsetof(RzAGraph, on_curnode_change), 128, "RzAGraph.on_curnode_change");
+	mu_assert_eq(offsetof(RzAGraph, back_edges), 168, "RzAGraph.back_edges");
+	mu_assert_eq(offsetof(RzAGraph, ghits), 224, "RzAGraph.ghits");
+	mu_assert_eq(sizeof(RzAGraph), 304, "RzAGraph");
+	// Comparison
+	mu_assert_eq(offsetof(RzCompareData, same), 4, "RzCompareData.same");
+	mu_assert_eq(offsetof(RzCompareData, addr2), 32, "RzCompareData.addr2");
+	mu_assert_eq(sizeof(RzCompareData), 40, "RzCompareData");
+	// Memory_Watcher
+	mu_assert_eq(offsetof(RzCoreCmpWatcher, cmd), 12, "RzCoreCmpWatcher.cmd");
+	mu_assert_eq(offsetof(RzCoreCmpWatcher, odata), 48, "RzCoreCmpWatcher.odata");
+	mu_assert_eq(sizeof(RzCoreCmpWatcher), 64, "RzCoreCmpWatcher");
+	// Basefind_Score
+	mu_assert_eq(offsetof(RzBaseFindScore, score), 8, "RzBaseFindScore.score");
+	mu_assert_eq(sizeof(RzBaseFindScore), 16, "RzBaseFindScore");
+	// Basefind_Thread_Info
+	mu_assert_eq(offsetof(RzBaseFindThreadInfo, begin_address), 8, "RzBaseFindThreadInfo.begin_address");
+	mu_assert_eq(offsetof(RzBaseFindThreadInfo, percentage), 32, "RzBaseFindThreadInfo.percentage");
+	mu_assert_eq(sizeof(RzBaseFindThreadInfo), 40, "RzBaseFindThreadInfo");
+	// Basefind_Options
+	mu_assert_eq(offsetof(RzBaseFindOpt, start_address), 8, "RzBaseFindOpt.start_address");
+	mu_assert_eq(offsetof(RzBaseFindOpt, callback), 40, "RzBaseFindOpt.callback");
+	mu_assert_eq(sizeof(RzBaseFindOpt), 56, "RzBaseFindOpt");
+	// Gadget_Register
+	mu_assert_eq(offsetof(RzGadgetRegInfo, is_mem_write), 12, "RzGadgetRegInfo.is_mem_write");
+	mu_assert_eq(offsetof(RzGadgetRegInfo, init_val), 16, "RzGadgetRegInfo.init_val");
+	mu_assert_eq(sizeof(RzGadgetRegInfo), 48, "RzGadgetRegInfo");
+	// Gadget_Info
+	mu_assert_eq(offsetof(RzGadgetInfo, is_syscall), 29, "RzGadgetInfo.is_syscall");
+	mu_assert_eq(offsetof(RzGadgetInfo, dependencies), 48, "RzGadgetInfo.dependencies");
+	mu_assert_eq(sizeof(RzGadgetInfo), 56, "RzGadgetInfo");
+	// Gadget_Cache_Node
+	mu_assert_eq(offsetof(RzGadgetCacheNode, delay_size), 40, "RzGadgetCacheNode.delay_size");
+	mu_assert_eq(sizeof(RzGadgetCacheNode), 48, "RzGadgetCacheNode");
+	// Gadget_Constraint
+	mu_assert_eq(offsetof(RzGadgetConstraint, args), 8, "RzGadgetConstraint.args");
+	mu_assert_eq(sizeof(RzGadgetConstraint), 48, "RzGadgetConstraint");
+	// Gadget_Search_Context
+	mu_assert_eq(offsetof(RzGadgetSearchContext, greparg), 24, "RzGadgetSearchContext.greparg");
+	mu_assert_eq(offsetof(RzGadgetSearchContext, mask), 44, "RzGadgetSearchContext.mask");
+	mu_assert_eq(offsetof(RzGadgetSearchContext, max_count), 72, "RzGadgetSearchContext.max_count");
+	mu_assert_eq(offsetof(RzGadgetSearchContext, constraints), 128, "RzGadgetSearchContext.constraints");
+	mu_assert_eq(sizeof(RzGadgetSearchContext), 136, "RzGadgetSearchContext");
 #endif
 	mu_end;
 }
