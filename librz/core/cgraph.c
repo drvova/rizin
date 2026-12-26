@@ -417,15 +417,14 @@ static char *block_line(RzCore *core, ut64 addr, RzAnalysisBlock *bb) {
 			return NULL;
 		}
 	}
-	char file[1024], *cmd_str = NULL, *file_str = NULL, *str = NULL;
+	char file[1024] = { 0 }, *cmd_str = NULL, *file_str = NULL, *str = NULL;
 	int line = 0, oline = 0, idx = 0;
 	int is_html = core->cons->is_html;
-	ut64 end = bb->addr + bb->size - 2;
 	RzBinObject *o = rz_bin_cur_object(core->bin);
 	RzBinSourceLineInfo *sl = o ? o->lines : NULL;
-	for (ut64 at = bb->addr; at < end; at += 2) {
+	for (ut64 off = 0; off + 2 < bb->size; off += 2) {
 		if (sl) {
-			rz_bin_source_line_addr2line(sl, at, file, sizeof(file) - 1, &line);
+			rz_bin_source_line_addr2line(sl, bb->addr + off, file, sizeof(file) - 1, &line);
 		}
 		if (line != 0 && line != oline && strcmp(file, "??") != 0) {
 			file_str = rz_file_slurp_line(file, line, 0);
@@ -525,9 +524,12 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph(RzCore *cor
  * \brief Convert a string to RzCoreGraphFormat.
  */
 RZ_API RzCoreGraphFormat rz_core_graph_format_from_string(RZ_NULLABLE const char *x) {
-	const char short_opt = (char)(x && strlen(x) == 1 ? x[0] : 0);
+	if (RZ_STR_ISEMPTY(x)) {
+		return RZ_CORE_GRAPH_FORMAT_ASCII_ART;
+	}
+	const char short_opt = x[1] ? 0 : x[0];
 
-	if (strcmp(x, "ascii") == 0 || RZ_STR_ISEMPTY(x) || short_opt == ' ') {
+	if (strcmp(x, "ascii") == 0 || short_opt == ' ') {
 		return RZ_CORE_GRAPH_FORMAT_ASCII_ART;
 	} else if (strcmp(x, "cmd") == 0 || short_opt == '*') {
 		return RZ_CORE_GRAPH_FORMAT_CMD;
@@ -674,8 +676,9 @@ static char *viewer_path(void) {
 		NULL
 	};
 	for (i = 0; viewers[i]; i++) {
+		// rz_file_path() returns the name itself if there is no such program
 		char *path = rz_file_path(viewers[i]);
-		if (RZ_STR_ISNOTEMPTY(path)) {
+		if (RZ_STR_ISNOTEMPTY(path) && strcmp(path, viewers[i])) {
 			return path;
 		}
 		free(path);
@@ -772,9 +775,9 @@ RZ_API bool rz_core_graph_write(RZ_NONNULL RzCore *core, ut64 addr, RzCoreGraphT
 	if (!graph) {
 		return false;
 	}
-	rz_core_graph_write_graph(core, graph, path);
+	bool ret = rz_core_graph_write_graph(core, graph, path);
 	rz_graph_free(graph);
-	return true;
+	return ret;
 }
 
 /**
@@ -892,12 +895,12 @@ static void extend_icfg(const RzAnalysis *analysis, RZ_BORROW RzGraph /*<RzGraph
 RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_icfg(RZ_NONNULL RzCore *core) {
 	rz_return_val_if_fail(core && core->analysis, NULL);
 	const RzList *fcns = rz_analysis_function_list(core->analysis);
-	RzGraph *graph = rz_graph_new(RZ_GRAPH_IMPL_LIST, NULL, rz_graph_free_node_info, NULL);
-	if (!graph) {
-		return NULL;
-	}
 	if (rz_list_length(fcns) < 1) {
 		RZ_LOG_WARN("Cannot build iCFG without discovered functions. Did you run 'aac' and 'aap'?\n");
+		return NULL;
+	}
+	RzGraph *graph = rz_graph_new(RZ_GRAPH_IMPL_LIST, NULL, rz_graph_free_node_info, NULL);
+	if (!graph) {
 		return NULL;
 	}
 
@@ -1048,6 +1051,8 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 		return NULL;
 	}
 
+	RzAnalysisOp curr_op = { 0 };
+	RzAnalysisOp target_op = { 0 };
 	// Visited instructions. Indexed by instruction address, value is index in graph.
 	HtUU *nodes_visited = ht_uu_new();
 	// Addresses to visit.
@@ -1059,8 +1064,6 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 		RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". rz_io_nread_at() failed at 0x%" PFMT64x ".\n", addr, addr);
 		goto error;
 	}
-	RzAnalysisOp curr_op = { 0 };
-	RzAnalysisOp target_op = { 0 };
 	int disas_bytes = rz_analysis_op(core->analysis, &curr_op, addr, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_DISASM);
 	RzGraphNode *entry = add_node_info_cfg(graph, &curr_op, true);
 	rz_analysis_op_fini(&curr_op);
@@ -1089,6 +1092,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 				goto error;
 			}
 			if (rz_analysis_op(core->analysis, &target_op, curr_op.jump, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_DISASM) <= 0) {
+				RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". The target of 0x%" PFMT64x " is not an instruction.\n", addr, cur_addr);
 				rz_analysis_op_fini(&target_op);
 				goto error;
 			}
@@ -1104,6 +1108,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 				goto error;
 			}
 			if (rz_analysis_op(core->analysis, &target_op, curr_op.fail, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_DISASM) <= 0) {
+				RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". The target of 0x%" PFMT64x " is not an instruction.\n", addr, cur_addr);
 				rz_analysis_op_fini(&target_op);
 				goto error;
 			}
@@ -1126,6 +1131,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 			goto error;
 		}
 		if (rz_analysis_op(core->analysis, &target_op, next_addr, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_DISASM) <= 0) {
+			RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". There is no instruction after 0x%" PFMT64x ".\n", addr, cur_addr);
 			rz_analysis_op_fini(&target_op);
 			goto error;
 		}
@@ -1143,7 +1149,6 @@ fini:
 	return graph;
 
 error:
-	rz_warn_if_reached();
 	rz_analysis_op_fini(&curr_op);
 	rz_graph_free(graph);
 	graph = NULL;
