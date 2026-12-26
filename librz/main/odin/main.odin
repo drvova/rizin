@@ -23,7 +23,6 @@ foreign _ {
 	rz_main_rizin :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 	rz_main_rz_asm :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 	rz_main_rz_bin :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
-	rz_main_rz_hash :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 }
 
 @(export)
