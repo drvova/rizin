@@ -2683,7 +2683,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		if (subopcode == 0 || ((subopcode == 3) && (!BIT(state->words[0], 5)))) {
 			CHECK_FIELD_C();
 			/* ilink registers */
-			if (fieldC >= 29 && fieldC <= 31)
+			if (fieldCisReg && fieldC >= 29 && fieldC <= 31)
 				CHECK_FLAG();
 		} else if (subopcode == 1 || ((subopcode == 3) && (BIT(state->words[0], 5)))) {
 			FIELD_C();
@@ -3465,7 +3465,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 
 		write_instr_name();
 
-		if (!fieldC) {
+		if (!fieldC && !fieldCisReg) {
 			state->operandBuffer[0] = '\0';
 		} else {
 			WRITE_FORMAT_x(C);
@@ -3502,10 +3502,12 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		} else {
 			CHECK_FIELD_C();
 		}
-		if (is_limm || BITS(state->words[0], 0, 5) == 16) {
-			/* the limm is used twice, or fieldB is the destination of llock */
+		if (BITS(state->words[0], 0, 5) == 16) {
+			/* fieldB is the destination of llock */
 			FIELD_B();
-			if (!fieldBisReg && is_limm) {
+		} else if (is_limm) {
+			FIELD_B();
+			if (!fieldBisReg) {
 				fieldB = fieldC;
 			}
 		} else {

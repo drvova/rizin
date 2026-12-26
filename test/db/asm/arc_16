@@ -22,12 +22,14 @@ d "ex 0x12345678,[r3]" 2f26cc7034127856
 d "extb r1, 62" 6f21870f
 d "extb_s r2, r2" 4f7a
 d "flag 1" 69204000
-d "invalid;ld_s r1, [r1, 4]" 0021810f
 d "invalid" cf72
+d "invalid;ld_s r1, [r1, 4]" 0021810f
+d "j 0x0000001f" 2020808f00001f00
 d "j.f [ilink2]" 20208087
 d "ld r0, [0, r5]" 3026407100000000
 d "ld.as r1, [gp, 0]" 00120136 0x148
 d "ld_s r0, [pcl, 0]" 00d0
+d "llock 0,[0x12345678]" 2f26907f34127856
 d "llock r2, [r3]" 2f22d000
 d "lpnz 0x00000144" e820a201 0x138
 d "lr 0,[r5]" 2a264071
@@ -45,6 +47,8 @@ d "pop_s blink" d1c0
 d "push_s blink" f1c0
 d "rsub.hi r1, r1, 0" ce212d00
 d "rtsc r9, 16" 6f311a14
+d "sleep " 6f213f00
+d "sleep r0" 2f213f00
 d "st r1, [r1, -4]" fc194080
 d "st_s r0, [r1, 8]" 02a1
 d "sub r3, 0x3974, r2" 0226837000007439 0x122
