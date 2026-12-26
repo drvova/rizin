@@ -648,6 +648,12 @@ ARGS=-m -f 0x10000 bins/elf/ioli/crackme0x00
 EXPECT=
 RUN
 
+NAME=rz-find -m to an address far behind the end of the file
+TOOL=rz-find
+ARGS=-m -f 0x34 -t 0xffffffffffff bins/elf/ioli/crackme0x00
+EXPECT=
+RUN
+
 NAME=rz-find -e finds a regular expression
 TOOL=rz-find
 ARGS=-Z -e /lib/[a-z.]* bins/elf/ioli/crackme0x00

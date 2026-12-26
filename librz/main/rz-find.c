@@ -314,7 +314,7 @@ static RzBuffer *rzfind_buffer(const char *file, const ut8 *data, int datalen) {
  */
 static bool rzfind_ranges(RzfindOptions *ro, ut64 size, RzList /*<RzInterval *>*/ **ranges) {
 	*ranges = NULL;
-	const ut64 to = ro->to && ro->to != UT64_MAX ? ro->to : size;
+	const ut64 to = ro->to ? RZ_MIN(ro->to, size) : size;
 	if (!ro->from && to == size) {
 		return true;
 	}
