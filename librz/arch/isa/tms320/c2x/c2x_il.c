@@ -112,8 +112,8 @@ static RzILOpPure *c2x_ar_post_expr(C55AddrMode am, int k) {
 
 // AR post-modification (and next-ARP reload) encoded by an indirect operand.
 // Returns NULL when there is nothing to do (direct, or *no-modify).
-// The AR post-modify only (no next-ARP load); used by the status load/store
-// instructions, whose addressing ignores the next-ARP field (IgnoreARPHack).
+// The AR post-modify only (no next-ARP load); used by the status loads, whose
+// addressing ignores the next-ARP field (IgnoreARPHack).
 static RzILOpEffect *c2x_ar_post(const C55Insn *insn, ut8 memidx) {
 	if (memidx >= insn->n_ops) {
 		return NULL;
@@ -669,7 +669,7 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 						      ITE(VARG("ov"), UN(16, 0x1000), UN(16, 0))),
 						ITE(VARG("ovm"), UN(16, 0x0800), UN(16, 0))),
 			LOGAND(VARG("dp"), UN(16, 0x1ff)));
-		return c2x_seq_post(STOREW(c2x_byte(c2x_sst_addr(&insn->ops[0])), st0), c2x_ar_post(insn, 0));
+		return c2x_seq_post(STOREW(c2x_byte(c2x_sst_addr(&insn->ops[0])), st0), c2x_ar_modify(insn, 0));
 	}
 	case C2X_INS_SST1: {
 		RzILOpPure *st1 = LOGOR(LOGOR(LOGOR(LOGOR(LOGOR(
@@ -679,7 +679,7 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 						      ITE(VARG("c"), UN(16, 0x0200), UN(16, 0))),
 						UN(16, 0x0180)),
 			UNSIGNED(16, VARG("pm")));
-		return c2x_seq_post(STOREW(c2x_byte(c2x_sst_addr(&insn->ops[0])), st1), c2x_ar_post(insn, 0));
+		return c2x_seq_post(STOREW(c2x_byte(c2x_sst_addr(&insn->ops[0])), st1), c2x_ar_modify(insn, 0));
 	}
 
 	// multiply-accumulate and block moves (single iteration; the RPT-driven

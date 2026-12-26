@@ -517,10 +517,14 @@ static bool c54x_unary_ops(const C55Insn *insn, const C55Operand **src, const C5
 	return c54x_is_acc(*src) && c54x_is_acc(*dst);
 }
 
-// Per-arch lifter (dispatched by c55_lift() via C55ArchDesc::lift). Returns the
 // The product in the scale of the multiplier: the fractional mode shifts it to the left.
 static RzILOpPure *c54x_product(RzILOpPure *x, RzILOpPure *y) {
 	return SHIFTL0(MUL(x, y), ITE(c54x_flag_bool("st1", C54X_F_FRCT), UN(8, 1), UN(8, 0)));
+}
+
+// Round to a multiple of 2^16 (SPRU172, MPYR / MACR / MASR).
+static RzILOpPure *c54x_round(RzILOpPure *v) {
+	return LOGAND(ADD(v, UN(40, 0x8000)), UN(40, 0xffffff0000ULL));
 }
 
 // Multiplication of T (or, in the SQUR family, of Smem itself) by Smem, whose product
@@ -537,27 +541,26 @@ static RzILOpEffect *c54x_multiply_smem(const C55Insn *insn) {
 		: c54x_product(SIGNED(40, square ? VARL("m") : VARG("t")), SIGNED(40, VARL("m")));
 	switch (insn->id) {
 	case C54X_INS_MAC:
+	case C54X_INS_MACR:
 	case C54X_INS_SQURA:
 		product = ADD(VARG(d), product);
 		break;
 	case C54X_INS_MAS:
+	case C54X_INS_MASR:
 	case C54X_INS_SQURS:
 		product = SUB(VARG(d), product);
 		break;
 	default:
 		break;
 	}
+	if (insn->id == C54X_INS_MPYR || insn->id == C54X_INS_MACR || insn->id == C54X_INS_MASR) {
+		product = c54x_round(product);
+	}
 	RzILOpEffect *core = SEQ2(SETL("m", c54x_read(m)), SETG(d, product));
 	return c54x_seq_post(square ? SEQ2(core, SETG("t", VARL("m"))) : core, c54x_post(m), NULL);
 }
 
-// RzIL effect for `insn`, or NULL if the instruction (or this form of it) is not
-// yet lifted. The shared C55x lifter does not know the accumulators and T of the
-// C54x, so nothing may fall back to it. Only the
-// no-shift forms are modelled for now; shift/round/saturate variants return
-// NULL. Dispatch is on insn->id (C54X_INS_*).
-RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
-	(void)pc;
+static RzILOpEffect *c54x_lift_insn(const C55Insn *insn) {
 	const C55ArchDesc *a = &c54x_arch_desc;
 	const C55Operand *value = NULL, *shift = NULL, *base = NULL, *dst = NULL;
 
@@ -797,7 +800,12 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (!v) {
 			return NULL;
 		}
-		RzILOpEffect *core = SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, 1))), STOREW(c54x_byte_addr(VARG("sp")), v));
+		RzILOpEffect *move = SETG("sp", SUB(VARG("sp"), UN(16, 1)));
+		if (op[0]->kind != C55_OP_MEM) {
+			return SEQ2(move, STOREW(c54x_byte_addr(VARG("sp")), v));
+		}
+		// the address may be relative to SP, which is the old one then
+		RzILOpEffect *core = SEQ3(SETL("m", v), move, STOREW(c54x_byte_addr(VARG("sp")), VARL("m")));
 		return c54x_seq_post(core, c54x_post(op[0]), NULL);
 	}
 	case C54X_INS_POPM:
@@ -841,25 +849,34 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 	case C54X_INS_CALAD:
 		return JMP(c54x_byte_addr(c54x_acc_lo(&insn->ops[0])));
 	case C54X_INS_FBACC:
+	case C54X_INS_FBACCD:
 	case C54X_INS_FCALA:
-	case C54X_INS_FCALAD:
-		return JMP(MUL(UNSIGNED(24, VARG(c54x_ilvar(&insn->ops[0]))), UN(24, C54X_WORD_BYTES)));
+	case C54X_INS_FCALAD: {
+		const char *target = c54x_ilvar(&insn->ops[0]);
+		return SEQ2(SETG("xpc", LOGAND(c54x_acc_hi(&insn->ops[0]), UN(16, 0x7f))),
+			JMP(MUL(UNSIGNED(24, VARG(target)), UN(24, C54X_WORD_BYTES))));
+	}
 
 	// unconditional branch / call to a constant word address
 	case C54X_INS_B:
 	case C54X_INS_BD:
 	case C54X_INS_CALL:
 	case C54X_INS_CALLD:
+		return JMP(UN(24, ((ut32)insn->ops[0].imm * C54X_WORD_BYTES) & 0xffffff));
 	case C54X_INS_FB:
 	case C54X_INS_FBD:
 	case C54X_INS_FCALL:
 	case C54X_INS_FCALLD:
-		return JMP(UN(24, ((ut32)insn->ops[0].imm * C54X_WORD_BYTES) & 0xffffff));
+		return SEQ2(SETG("xpc", UN(16, (insn->ops[0].imm >> 16) & 0x7f)),
+			JMP(UN(24, ((ut32)insn->ops[0].imm * C54X_WORD_BYTES) & 0xffffff)));
 
 	case C54X_INS_MPY:
+	case C54X_INS_MPYR:
 	case C54X_INS_MPYU:
 	case C54X_INS_MAC:
+	case C54X_INS_MACR:
 	case C54X_INS_MAS:
+	case C54X_INS_MASR:
 	case C54X_INS_SQURA:
 	case C54X_INS_SQURS:
 		return c54x_multiply_smem(insn);
@@ -884,7 +901,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		bool subtract = insn->id == C54X_INS_MASA || insn->id == C54X_INS_MASAR;
 		RzILOpPure *res = subtract ? SUB(VARG(s), product) : ADD(VARG(s), product);
 		if (insn->id == C54X_INS_MACAR || insn->id == C54X_INS_MASAR) {
-			res = LOGAND(ADD(res, UN(40, 0x8000)), UN(40, 0xffffff0000ULL));
+			res = c54x_round(res);
 		}
 		return SETG(d, res);
 	}
@@ -1443,6 +1460,58 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 	default:
 		return NULL;
 	}
+}
+
+// Index of the operand which addresses a memory-mapped register through an auxiliary
+// register, or -1 if there is none.
+static int c54x_mapped_operand(const C55Insn *insn) {
+	int i;
+	switch (insn->id) {
+	case C54X_INS_LDM:
+	case C54X_INS_MVMD:
+	case C54X_INS_PSHM:
+	case C54X_INS_POPM:
+		i = 0;
+		break;
+	case C54X_INS_MVDM:
+	case C54X_INS_STLM:
+	case C54X_INS_STM:
+		i = 1;
+		break;
+	default:
+		return -1;
+	}
+	return insn->ops[i].kind == C55_OP_MEM && insn->ops[i].amode != C55_AM_MMR ? i : -1;
+}
+
+// RzIL effect for `insn`, or NULL if the instruction (or this form of it) is not
+// lifted. The shared C55x lifter does not know the accumulators and T of the C54x, so
+// nothing may fall back to it.
+RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
+	(void)pc;
+	int i = c54x_mapped_operand(insn);
+	if (i < 0) {
+		return c54x_lift_insn(insn);
+	}
+	// Only the lower seven bits of the auxiliary register are the address, and the
+	// other ones are zero after the operation (SPRU131, 5.6).
+	C55Insn mapped = *insn;
+	C55Operand *m = &mapped.ops[i];
+	const char *ar = c54x_arch_desc.reg_info(m->reg.cls, m->reg.num, C55_SUB_NONE)->il_var;
+	RzILOpPure *addr = VARG(ar);
+	if (m->amode == C55_AM_PREINC) {
+		addr = ADD(addr, UN(16, 1));
+		m->amode = C55_AM_INDIRECT;
+	}
+	RzILOpEffect *core = c54x_lift_insn(&mapped);
+	if (!core) {
+		rz_il_op_pure_free(addr);
+		return NULL;
+	}
+	RzILOpEffect *before = SETG(ar, LOGAND(addr, UN(16, 0x7f)));
+	return m->amode == C55_AM_INDIRECT
+		? SEQ2(before, core)
+		: SEQ3(before, core, SETG(ar, LOGAND(VARG(ar), UN(16, 0x7f))));
 }
 
 #include <rz_il/rz_il_opbuilder_end.h>

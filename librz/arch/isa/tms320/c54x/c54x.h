@@ -156,6 +156,8 @@ enum {
 	C54X_INS_RC,
 	C54X_INS_RCD,
 	C54X_INS_XC,
+	C54X_INS_FBACCD,
+	C54X_INS_MPYR,
 };
 
 /// TMS320C54x special-register indices: the order of the \ref c54x_special_ri

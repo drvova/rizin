@@ -171,6 +171,8 @@ static const char *c54x_mnemonic(ut16 id) {
 	case C54X_INS_RC: return "rc";
 	case C54X_INS_RCD: return "rcd";
 	case C54X_INS_XC: return "xc";
+	case C54X_INS_FBACCD: return "fbaccd";
+	case C54X_INS_MPYR: return "mpyr";
 	default: return "invalid";
 	}
 }
@@ -309,6 +311,8 @@ static ut32 c54x_op_type(ut16 id) {
 	case C54X_INS_RC: return RZ_ANALYSIS_OP_TYPE_CRET;
 	case C54X_INS_RCD: return RZ_ANALYSIS_OP_TYPE_CRET;
 	case C54X_INS_XC: return RZ_ANALYSIS_OP_TYPE_CMOV;
+	case C54X_INS_FBACCD: return RZ_ANALYSIS_OP_TYPE_UJMP;
+	case C54X_INS_MPYR: return RZ_ANALYSIS_OP_TYPE_MUL;
 	case C54X_INS_MAR:
 	case C54X_INS_DELAY:
 	case C54X_INS_FRAME: return RZ_ANALYSIS_OP_TYPE_NULL;
@@ -1061,6 +1065,7 @@ static const C55InsnDef c54x_table[] = {
 	{ .mask = 0xff800000, .match = 0xf9800000, .id = C54X_INS_FCALL, .len = 4, .ops = { { .fn = c54x_x_extpmad } } },
 	{ .mask = 0xff800000, .match = 0xfb800000, .id = C54X_INS_FCALLD, .len = 4, .ops = { { .fn = c54x_x_extpmad } } }, // fcalld
 	{ .mask = 0xfeff0000, .match = 0xf4e60000, .id = C54X_INS_FBACC, .len = 2, .ops = { { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
+	{ .mask = 0xfeff0000, .match = 0xf6e60000, .id = C54X_INS_FBACCD, .len = 2, .ops = { { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	{ .mask = 0xffff0000, .match = 0xf4e40000, .id = C54X_INS_FRET, .len = 2 },
 	{ .mask = 0xffff0000, .match = 0xf6e40000, .id = C54X_INS_FRETD, .len = 2 }, // fretd
 	{ .mask = 0xffff0000, .match = 0xf4e50000, .id = C54X_INS_FRETE, .len = 2 },
@@ -1145,6 +1150,7 @@ static const C55InsnDef c54x_table[] = {
 	{ .mask = 0xfc000000, .match = 0x3c000000, .id = C54X_INS_ADD, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .fn = c54x_x_lit16 }, { .lo = 9, .width = 1, .fn = c54x_x_acc }, { .lo = 8, .width = 1, .fn = c54x_x_acc_elide } } },
 	// multiply
 	{ .mask = 0xfe000000, .match = 0x20000000, .id = C54X_INS_MPY, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
+	{ .mask = 0xfe000000, .match = 0x22000000, .id = C54X_INS_MPYR, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	// load MMR / load-T-with-delay
 	{ .mask = 0xfe000000, .match = 0x48000000, .id = C54X_INS_LDM, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_mmr }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	{ .mask = 0xff000000, .match = 0x4c000000, .id = C54X_INS_LTD, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem } } },
@@ -1159,7 +1165,9 @@ static const C55InsnDef c54x_table[] = {
 	{ .mask = 0xfe000000, .match = 0x4e000000, .id = C54X_INS_DST, .len = 2, .ops = { { .lo = 8, .width = 1, .fn = c54x_x_acc }, { .lo = 0, .width = 8, .fn = c54x_x_smem } } },
 	// multiply-accumulate family
 	{ .mask = 0xfe000000, .match = 0x28000000, .id = C54X_INS_MAC, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
+	{ .mask = 0xfe000000, .match = 0x2a000000, .id = C54X_INS_MACR, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	{ .mask = 0xfe000000, .match = 0x2c000000, .id = C54X_INS_MAS, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
+	{ .mask = 0xfe000000, .match = 0x2e000000, .id = C54X_INS_MASR, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	{ .mask = 0xfe000000, .match = 0x7a000000, .id = C54X_INS_MACD, .len = 4, .ops = { { .lo = 16, .width = 8, .fn = c54x_x_smem }, { .fn = c54x_x_dmad }, { .lo = 24, .width = 1, .fn = c54x_x_acc } } },
 	// unary accumulator ops
 	{ .mask = 0xfcff0000, .match = 0xf4840000, .id = C54X_INS_NEG, .len = 2, .ops = { { .lo = 9, .width = 1, .fn = c54x_x_acc }, { .lo = 8, .width = 1, .fn = c54x_x_acc_elide } } },

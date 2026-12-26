@@ -13,15 +13,15 @@ d "bacc a" e2f4 0x0 (jmp (* (cast 24 false (cast 16 false (var a))) (bv 24 0x2))
 d "baccd a" e2f6 0x0 (jmp (* (cast 24 false (cast 16 false (var a))) (bv 24 0x2)))
 d "cala a" e3f4 0x0 (jmp (* (cast 24 false (cast 16 false (var a))) (bv 24 0x2)))
 d "calad a" e3f6 0x0 (jmp (* (cast 24 false (cast 16 false (var a))) (bv 24 0x2)))
-d "fb 0x2" 80f80200 0x0 (jmp (bv 24 0x4))
-d "fbd 0x2" 80fa0200 0x0 (jmp (bv 24 0x4))
-d "fcall 0xf" 80f90f00 0x0 (jmp (bv 24 0x1e))
-d "fcalld 0xf" 80fb0f00 0x0 (jmp (bv 24 0x1e))
+d "fb 0x2" 80f80200 0x0 (seq (set xpc (bv 16 0x0)) (jmp (bv 24 0x4)))
+d "fbd 0x2" 80fa0200 0x0 (seq (set xpc (bv 16 0x0)) (jmp (bv 24 0x4)))
+d "fcall 0xf" 80f90f00 0x0 (seq (set xpc (bv 16 0x0)) (jmp (bv 24 0x1e)))
+d "fcalld 0xf" 80fb0f00 0x0 (seq (set xpc (bv 16 0x0)) (jmp (bv 24 0x1e)))
 d "fret" e4f4 0x0 (seq (set page (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))) (set xpc (& (var page) (bv 16 0x7f))) (set ret (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))) (jmp (* (| (<< (cast 24 false (var xpc)) (bv 8 0x10) false) (cast 24 false (var ret))) (bv 24 0x2))))
 d "fretd" e4f6 0x0 (seq (set page (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))) (set xpc (& (var page) (bv 16 0x7f))) (set ret (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))) (jmp (* (| (<< (cast 24 false (var xpc)) (bv 8 0x10) false) (cast 24 false (var ret))) (bv 24 0x2))))
 d "frete" e5f4 0x0 (seq (set st1 (& (var st1) (bv 16 0xf7ff))) (set page (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))) (set xpc (& (var page) (bv 16 0x7f))) (set ret (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))) (jmp (* (| (<< (cast 24 false (var xpc)) (bv 8 0x10) false) (cast 24 false (var ret))) (bv 24 0x2))))
 d "freted" e5f6 0x0 (seq (set st1 (& (var st1) (bv 16 0xf7ff))) (set page (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))) (set xpc (& (var page) (bv 16 0x7f))) (set ret (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))) (jmp (* (| (<< (cast 24 false (var xpc)) (bv 8 0x10) false) (cast 24 false (var ret))) (bv 24 0x2))))
-d "fbacc a" e6f4 0x0 (jmp (* (cast 24 false (var a)) (bv 24 0x2)))
+d "fbacc a" e6f4 0x0 (seq (set xpc (& (cast 16 false (>> (var a) (bv 8 0x10) false)) (bv 16 0x7f))) (jmp (* (cast 24 false (var a)) (bv 24 0x2))))
 d "reset" e0f7
 d "trap #0x1" c1f4
 d "intr #0x2" c2f7
@@ -166,8 +166,8 @@ d "squra *ar3, a" 8338
 d "squrs *ar3, a" 833a
 d "bitt *ar3" 8334 0x0 (set st0 (| (& (var st0) (bv 16 0xefff)) (ite (! (is_zero (& (>> (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))) (- (bv 16 0xf) (& (var t) (bv 16 0xf))) false) (bv 16 0x1)))) (bv 16 0x1000) (bv 16 0x0))))
 d "cmpl a, b" 93f5 0x0 (set b (~ (var a)))
-d "fcala a" e7f4 0x0 (jmp (* (cast 24 false (var a)) (bv 24 0x2)))
-d "fcalad a" e7f6 0x0 (jmp (* (cast 24 false (var a)) (bv 24 0x2)))
+d "fcala a" e7f4 0x0 (seq (set xpc (& (cast 16 false (>> (var a) (bv 8 0x10) false)) (bv 16 0x7f))) (jmp (* (cast 24 false (var a)) (bv 24 0x2))))
+d "fcalad a" e7f6 0x0 (seq (set xpc (& (cast 16 false (>> (var a) (bv 8 0x10) false)) (bv 16 0x7f))) (jmp (* (cast 24 false (var a)) (bv 24 0x2))))
 d "exp b" 8ef5
 d "mpyu *ar3, a" 8324
 d "masa *ar3" 8333
@@ -289,11 +289,11 @@ d "rsbx xf" bdf6 0x0 (set st1 (& (var st1) (bv 16 0xdfff)))
 d "ssbx c" bbf5 0x0 (set st0 (| (var st0) (bv 16 0x800)))
 d "ssbx tc" bcf5 0x0 (set st0 (| (var st0) (bv 16 0x1000)))
 d "rsbx hm" bcf6 0x0 (set st1 (& (var st1) (bv 16 0xefff)))
-d "ldm *ar0, a" 8048 0x0 (set a (cast 40 false (loadw 0 16 (* (cast 24 false (var ar0)) (bv 24 0x2)))))
-d "ldm *ar0+, a" 9048 0x0 (seq (set a (cast 40 false (loadw 0 16 (* (cast 24 false (var ar0)) (bv 24 0x2))))) (set ar0 (+ (var ar0) (bv 16 0x1))))
-d "ldm *ar3-%, a" c348 0x0 (seq (set a (cast 40 false (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))))) (set ar3 (let step (bv 16 0xffff) (ite (is_zero (var bk)) (+ (var ar3) (var step)) (let m1 (| (var bk) (>> (var bk) (bv 4 0x1) false)) (let m2 (| (var m1) (>> (var m1) (bv 4 0x2) false)) (let m4 (| (var m2) (>> (var m2) (bv 4 0x4) false)) (let m8 (| (var m4) (>> (var m4) (bv 4 0x8) false)) (let index (+ (cast 32 false (& (var ar3) (var m8))) (cast 32 (msb (var step)) (var step))) (| (& (var ar3) (~ (var m8))) (& (cast 16 false (ite (&& (sle (var index) (bv 32 0x0)) (! (== (var index) (bv 32 0x0)))) (+ (var index) (cast 32 false (var bk))) (ite (|| (! (sle (var index) (cast 32 false (var bk)))) (== (var index) (cast 32 false (var bk)))) (- (var index) (cast 32 false (var bk))) (var index)))) (var m8))))))))))))
-d "stlm a, *ar0" 8088 0x0 (storew 0 (* (cast 24 false (var ar0)) (bv 24 0x2)) (cast 16 false (var a)))
-d "stlm a, *ar4-" 8c88 0x0 (seq (storew 0 (* (cast 24 false (var ar4)) (bv 24 0x2)) (cast 16 false (var a))) (set ar4 (- (var ar4) (bv 16 0x1))))
+d "ldm *ar0, a" 8048 0x0 (seq (set ar0 (& (var ar0) (bv 16 0x7f))) (set a (cast 40 false (loadw 0 16 (* (cast 24 false (var ar0)) (bv 24 0x2))))))
+d "ldm *ar0+, a" 9048 0x0 (seq (set ar0 (& (var ar0) (bv 16 0x7f))) (set a (cast 40 false (loadw 0 16 (* (cast 24 false (var ar0)) (bv 24 0x2))))) (set ar0 (+ (var ar0) (bv 16 0x1))) (set ar0 (& (var ar0) (bv 16 0x7f))))
+d "ldm *ar3-%, a" c348 0x0 (seq (set ar3 (& (var ar3) (bv 16 0x7f))) (set a (cast 40 false (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))))) (set ar3 (let step (bv 16 0xffff) (ite (is_zero (var bk)) (+ (var ar3) (var step)) (let m1 (| (var bk) (>> (var bk) (bv 4 0x1) false)) (let m2 (| (var m1) (>> (var m1) (bv 4 0x2) false)) (let m4 (| (var m2) (>> (var m2) (bv 4 0x4) false)) (let m8 (| (var m4) (>> (var m4) (bv 4 0x8) false)) (let index (+ (cast 32 false (& (var ar3) (var m8))) (cast 32 (msb (var step)) (var step))) (| (& (var ar3) (~ (var m8))) (& (cast 16 false (ite (&& (sle (var index) (bv 32 0x0)) (! (== (var index) (bv 32 0x0)))) (+ (var index) (cast 32 false (var bk))) (ite (|| (! (sle (var index) (cast 32 false (var bk)))) (== (var index) (cast 32 false (var bk)))) (- (var index) (cast 32 false (var bk))) (var index)))) (var m8))))))))))) (set ar3 (& (var ar3) (bv 16 0x7f))))
+d "stlm a, *ar0" 8088 0x0 (seq (set ar0 (& (var ar0) (bv 16 0x7f))) (storew 0 (* (cast 24 false (var ar0)) (bv 24 0x2)) (cast 16 false (var a))))
+d "stlm a, *ar4-" 8c88 0x0 (seq (set ar4 (& (var ar4) (bv 16 0x7f))) (storew 0 (* (cast 24 false (var ar4)) (bv 24 0x2)) (cast 16 false (var a))) (set ar4 (- (var ar4) (bv 16 0x1))) (set ar4 (& (var ar4) (bv 16 0x7f))))
 d "stl a, @0x4a" 4a80 0x0 (storew 0 (* (cast 24 false (ite (! (is_zero (& (var st1) (bv 16 0x4000)))) (+ (var sp) (bv 16 0x4a)) (| (<< (& (var dp) (bv 16 0x1ff)) (bv 8 0x7) false) (bv 16 0x4a)))) (bv 24 0x2)) (cast 16 false (var a)))
 
 # The constant of the long-offset modes is the word behind the opcode
@@ -342,3 +342,24 @@ d "st a, *ar5 || add *ar4, a" 23c0 0x0 (seq (set x (loadw 0 16 (* (cast 24 false
 d "st a, *ar5 || sub *ar4, b" 23c5 0x0 (seq (set x (loadw 0 16 (* (cast 24 false (var ar4)) (bv 24 0x2)))) (storew 0 (* (cast 24 false (var ar5)) (bv 24 0x2)) (cast 16 false (>> (let v (var a) (let sh (- (^ (& (var st1) (bv 16 0x1f)) (bv 16 0x10)) (bv 16 0x10)) (ite (|| (! (sle (var sh) (bv 16 0x0))) (== (var sh) (bv 16 0x0))) (<< (var v) (var sh) false) (>> (var v) (~- (var sh)) (msb (var v)))))) (bv 8 0x10) false))) (set b (- (<< (cast 40 (msb (var x)) (var x)) (bv 8 0x10) false) (var a))))
 d "st a, *ar5 || ld *ar4, b" 23c9 0x0 (seq (set x (loadw 0 16 (* (cast 24 false (var ar4)) (bv 24 0x2)))) (storew 0 (* (cast 24 false (var ar5)) (bv 24 0x2)) (cast 16 false (>> (let v (var a) (let sh (- (^ (& (var st1) (bv 16 0x1f)) (bv 16 0x10)) (bv 16 0x10)) (ite (|| (! (sle (var sh) (bv 16 0x0))) (== (var sh) (bv 16 0x0))) (<< (var v) (var sh) false) (>> (var v) (~- (var sh)) (msb (var v)))))) (bv 8 0x10) false))) (set b (<< (cast 40 (msb (var x)) (var x)) (bv 8 0x10) false)))
 d "st a, *ar5 || ld *ar4, t" 23e4 0x0 (seq (set x (loadw 0 16 (* (cast 24 false (var ar4)) (bv 24 0x2)))) (storew 0 (* (cast 24 false (var ar5)) (bv 24 0x2)) (cast 16 false (>> (let v (var a) (let sh (- (^ (& (var st1) (bv 16 0x1f)) (bv 16 0x10)) (bv 16 0x10)) (ite (|| (! (sle (var sh) (bv 16 0x0))) (== (var sh) (bv 16 0x0))) (<< (var v) (var sh) false) (>> (var v) (~- (var sh)) (msb (var v)))))) (bv 8 0x10) false))) (set t (var x)))
+
+# Rounding multiplications of T by memory
+d "mpyr @0x5, a" 0522 0x0 (seq (set m (loadw 0 16 (* (cast 24 false (ite (! (is_zero (& (var st1) (bv 16 0x4000)))) (+ (var sp) (bv 16 0x5)) (| (<< (& (var dp) (bv 16 0x1ff)) (bv 8 0x7) false) (bv 16 0x5)))) (bv 24 0x2)))) (set a (& (+ (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (var m)) (var m))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false) (bv 40 0x8000)) (bv 40 0xffffff0000))))
+d "macr *ar2+, a" 922a 0x0 (seq (set m (loadw 0 16 (* (cast 24 false (var ar2)) (bv 24 0x2)))) (set a (& (+ (+ (var a) (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (var m)) (var m))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))) (set ar2 (+ (var ar2) (bv 16 0x1))))
+d "macr *(0x10), b" fb2b1000 0x0 (seq (set m (loadw 0 16 (* (cast 24 false (bv 16 0x10)) (bv 24 0x2)))) (set b (& (+ (+ (var b) (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (var m)) (var m))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))))
+d "masr @0x5, a" 052e 0x0 (seq (set m (loadw 0 16 (* (cast 24 false (ite (! (is_zero (& (var st1) (bv 16 0x4000)))) (+ (var sp) (bv 16 0x5)) (| (<< (& (var dp) (bv 16 0x1ff)) (bv 8 0x7) false) (bv 16 0x5)))) (bv 24 0x2)))) (set a (& (+ (- (var a) (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (var m)) (var m))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false)) (bv 40 0x8000)) (bv 40 0xffffff0000))))
+
+# Far branches also load XPC
+d "fcall 0x12345" 81f94523 0x0 (seq (set xpc (bv 16 0x1)) (jmp (bv 24 0x2468a)))
+d "fbaccd b" e6f7 0x0 (seq (set xpc (& (cast 16 false (>> (var b) (bv 8 0x10) false)) (bv 16 0x7f))) (jmp (* (cast 24 false (var b)) (bv 24 0x2))))
+
+# A push reads the operand relative to the old SP
+d "pshd @0x5" 054b 0x0 (seq (set m (loadw 0 16 (* (cast 24 false (ite (! (is_zero (& (var st1) (bv 16 0x4000)))) (+ (var sp) (bv 16 0x5)) (| (<< (& (var dp) (bv 16 0x1ff)) (bv 8 0x7) false) (bv 16 0x5)))) (bv 24 0x2)))) (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var m)))
+d "pshd *ar2+" 924b 0x0 (seq (set m (loadw 0 16 (* (cast 24 false (var ar2)) (bv 24 0x2)))) (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var m)) (set ar2 (+ (var ar2) (bv 16 0x1))))
+
+# Memory-mapped registers are addressed by the lower seven bits of ARx
+d "pshm *ar1+" 914a 0x0 (seq (set ar1 (& (var ar1) (bv 16 0x7f))) (set m (loadw 0 16 (* (cast 24 false (var ar1)) (bv 24 0x2)))) (set sp (- (var sp) (bv 16 0x1))) (storew 0 (* (cast 24 false (var sp)) (bv 24 0x2)) (var m)) (set ar1 (+ (var ar1) (bv 16 0x1))) (set ar1 (& (var ar1) (bv 16 0x7f))))
+d "popm *+ar2" 9a8a 0x0 (seq (set ar2 (& (+ (var ar2) (bv 16 0x1)) (bv 16 0x7f))) (storew 0 (* (cast 24 false (var ar2)) (bv 24 0x2)) (loadw 0 16 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x1))))
+d "stm #0x1234, *+ar3" 9b773412 0x0 (seq (set ar3 (& (+ (var ar3) (bv 16 0x1)) (bv 16 0x7f))) (storew 0 (* (cast 24 false (var ar3)) (bv 24 0x2)) (bv 16 0x1234)))
+d "mvdm 0x200, *ar1-" 89720002 0x0 (seq (set ar1 (& (var ar1) (bv 16 0x7f))) (storew 0 (* (cast 24 false (var ar1)) (bv 24 0x2)) (loadw 0 16 (* (cast 24 false (bv 16 0x200)) (bv 24 0x2)))) (set ar1 (- (var ar1) (bv 16 0x1))) (set ar1 (& (var ar1) (bv 16 0x7f))))
+d "mvmd *ar2+0, 0x200" b2730002 0x0 (seq (set ar2 (& (var ar2) (bv 16 0x7f))) (storew 0 (* (cast 24 false (bv 16 0x200)) (bv 24 0x2)) (loadw 0 16 (* (cast 24 false (var ar2)) (bv 24 0x2)))) (set ar2 (+ (var ar2) (var ar0))) (set ar2 (& (var ar2) (bv 16 0x7f))))
