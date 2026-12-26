@@ -100,9 +100,12 @@ capstone_mnemonics :: proc "c" (a: ^Asm, id: c.int, json: c.bool) -> cstring {
 	rz_asm_op_init(&op)
 	a.cur.disassemble(a, &op, raw_data(zeros[:]), len(zeros))
 	rz_asm_op_fini(&op)
-	if state.handle == 0 {
-		return nil
-	}
+	return capstone_list_mnemonics(state, id, json) if state.handle != 0 else nil
+}
+
+// Returns a new string with the name of an instruction, or with all of them if id
+// is -1. The disassembler must be open.
+capstone_list_mnemonics :: proc "contextless" (state: ^Capstone, id: c.int, json: bool) -> cstring {
 	if id != -1 {
 		name := cs.cs_insn_name(state.handle, u32(id))
 		if json {
