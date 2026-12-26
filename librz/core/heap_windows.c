@@ -50,7 +50,9 @@ RZ_API RZ_OWN RzList /*<RzWindowsHeapEntry *>*/ *rz_heap_windows_blocks_list(RzC
 	if (!info) {
 		return NULL;
 	}
-	return rz_w32_heap_blocks_list(core->io, info, &config);
+	RzList *blocks = rz_w32_heap_blocks_list(core->io, info, &config);
+	free(info);
+	return blocks;
 }
 
 RZ_OWN RzList /*<RzWindowsHeapEntry *>*/ *rz_w32_heap_blocks_list(RZ_NONNULL RzIO *io,

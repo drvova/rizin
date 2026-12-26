@@ -37,7 +37,7 @@ static RzCmdStatus core_crypto_plugin_print(RzCons *cons, RzCmdStateOutput *stat
 }
 
 RZ_API RzCmdStatus rz_core_crypto_plugins_print(RzCrypto *cry, RzCmdStateOutput *state, RZ_NONNULL RZ_BORROW RzCons *cons) {
-	rz_return_val_if_fail(cry && cons, RZ_CMD_STATUS_ERROR);
+	rz_return_val_if_fail(cry && state && cons, RZ_CMD_STATUS_ERROR);
 
 	rz_cmd_state_output_array_start(state);
 	rz_cmd_state_output_set_columnsf(state, "ssss", "algorithm", "license", "author", "description");
