@@ -8736,3 +8736,20 @@ mov edx, dword [rbx+S.b]
 ret
 EOF
 RUN
+
+NAME=aat without a register profile
+FILE==
+ARGS=-a null
+CMDS=<<EOF
+af+ fcn
+afb+ 0 0 4
+aat
+afl
+EOF
+EXPECT=<<EOF
+0x00000000    1 4            fcn
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: cannot find program counter register in the current profile.
+EOF
+RUN

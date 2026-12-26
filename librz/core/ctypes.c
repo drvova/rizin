@@ -790,7 +790,11 @@ RZ_API void rz_core_global_vars_propagate_types(RzCore *core, RzAnalysisFunction
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	const char *pc_name = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	const char *sp_name = rz_reg_get_name(rreg, RZ_REG_NAME_SP);
-	RzRegItem *pc = rz_reg_get(rreg, pc_name, -1);
+	RzRegItem *pc = pc_name ? rz_reg_get(rreg, pc_name, -1) : NULL;
+	if (!pc) {
+		RZ_LOG_ERROR("core: cannot find program counter register in the current profile.\n");
+		return;
+	}
 
 	if (!(esil = rz_analysis_esil_new(esil_config))) {
 		return;
