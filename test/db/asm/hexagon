@@ -407,6 +407,15 @@ d "[   nop;/   R1 = add(R2,##0x1);\   memw(R0+##0x0) = R1.new" 00c0007f214002b00
 d "/   R1 = add(R2,##0x1);|   V1.w = vadd(V2.w,V3.w);\   vmem(R0+#0x0) = V1.new" 214002b00142431c22c02028
 d "/   V5:4.h = vunpack(V3.b);\   vmem(R0+#0x0) = V4.new" 4443011e22c02028
 d "/   V5:4.h = vunpack(V3.b);\   vmem(R0+#0x0) = V5.new" 4443011e23c02028
+# The distance to the producer of a vector does not count scalar instructions.
+d "/   V1.w = vadd(V2.w,V3.w);|   R1 = add(R2,##0x1);\   vmem(R0+#0x0) = V1.new" 0142431c214002b022c02028
+d "/   V1.w = vadd(V2.w,V3.w);|   immext(##0x12340);|   R1 = add(R2,##0x12345);\   vmem(R0+#0x0) = V1.new" 0142431c8d440000a14002b022c02028
+# vshuff and vdeal write two registers, the lowest bit selects Vy.
+d "/   vshuff(V23,V15,R9);\   vmem(R1++#0x1):nt = V15.new" 2f77e91922c16129
+d "/   vshuff(V23,V15,R9);\   vmem(R1++#0x1):nt = V23.new" 2f77e91923c16129
+# vgather has no destination register.
+d "/   VTMP.h = vgather(R1,M0,V2.h).h;\   vmem(R0+#0x0) = VTMP.new" 0241012f22c02028
+d "/   if (Q1) VTMP.h = vgather(R1,M0,V3:2.w).h;\   vmem(R5+#0x0) = VTMP.new" 2246012f22c02528
 
 # New value of an instruction which has only 4 bits for its register
 d "/   R17 = R5 ; jump 0x240;\   memb(R14++#0x6) = R17.new" 2049151730c2aeab

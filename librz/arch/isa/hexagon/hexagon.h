@@ -44,6 +44,12 @@
 #define HEX_MAX_OPERANDS                6
 #define HEX_PARSE_BITS_MASK             0xc000
 
+/**
+ * \brief The producer of an Os8.new register is a vgather(). It has no destination, only VTMP.
+ * It follows the numbers of the vector registers.
+ */
+#define HEX_NREG_VTMP 32
+
 typedef struct {
 	const char *name;
 	const char *alias;

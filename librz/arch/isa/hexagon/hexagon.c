@@ -416,13 +416,21 @@ RZ_API const char *hex_get_reg_in_class(HexRegClass cls, int reg_num, bool get_a
 	}
 }
 
+static inline bool is_vector_insn(const HexInsnID id) {
+	return id >= HEX_INS_V6_EXTRACTW && id <= HEX_INS_V6_ZEXTRACT;
+}
+
+static inline bool is_gather_insn(const HexInsnID id) {
+	return id >= HEX_INS_V6_VGATHERMH && id <= HEX_INS_V6_VGATHERMWQ;
+}
+
 /**
- * \brief Resolves the 3 bit value of an Nt.new reg to the general register of the producer.
+ * \brief Resolves the 3 bit value of an Nt.new or Os8.new reg to the register of the producer.
  *
  * \param addr The address of the current instruction.
- * \param reg_num Bits of Nt.new reg.
+ * \param reg_num Bits of the .new reg.
  * \param p The current packet.
- * \return int The number of the general register. Or UT32_MAX if any error occurred.
+ * \return int The number of the register. HEX_NREG_VTMP for a vgather(). Or UT32_MAX if any error occurred.
  */
 int resolve_n_register(const int reg_num, const ut32 addr, const HexPkt *p) {
 	// .new values are documented in Programmers Reference Manual
@@ -436,42 +444,41 @@ int resolve_n_register(const int reg_num, const ut32 addr, const HexPkt *p) {
 		return UT32_MAX;
 	}
 
-	ut8 prod_i = i; // Producer index
+	const HexInsnContainer *user = rz_list_get_n(p->bin, i);
+	// The distance to the producer of a vector does not include the scalar instructions.
+	const bool is_vector = is_vector_insn(user->bin.insn->identifier);
+	const HexInsnContainer *producer = NULL;
 	HexInsnContainer *hic;
 	RzListIter *it;
 	rz_list_foreach_prev(p->bin, it, hic) {
-		if (ahead == 0) {
+		if (hic->addr >= addr || hic->identifier == HEX_INS_A4_EXT || (is_vector && !is_vector_insn(hic->identifier))) {
+			continue;
+		}
+		if (--ahead == 0) {
+			producer = hic;
 			break;
 		}
-		if (hic->addr < addr) {
-			if (hic->identifier == HEX_INS_A4_EXT) {
-				--prod_i;
-				continue;
-			}
-			--ahead;
-			--prod_i;
-		}
 	}
-
-	hic = rz_list_get_n(p->bin, prod_i);
-
-	if (!hic || !hic->bin.insn || (hic->is_duplex && (!hic->bin.sub[0] || !hic->bin.sub[1]))) {
-		// This case happens if the current instruction (with the .new register)
-		// is yet the only one in the packet.
+	if (!producer) {
+		// The packet has fewer instructions before this one.
 		return UT32_MAX;
 	}
-	if (hic->identifier == HEX_INS_A4_EXT) {
-		return UT32_MAX;
+	if (is_vector && is_gather_insn(producer->identifier)) {
+		return HEX_NREG_VTMP;
 	}
-	HexInsn *hi = !hic->is_duplex ? hic->bin.insn : (hic->bin.sub[0]->addr == addr ? hic->bin.sub[0] : hic->bin.sub[1]);
+	HexInsn *hi = !producer->is_duplex || producer->bin.sub[0]->addr == addr ? producer->bin.sub[0] : producer->bin.sub[1];
 	for (ut8 k = 0; k < hi->op_count; ++k) {
 		const HexOp *out = &hi->ops[k];
 		if (out->attr & HEX_OP_REG_OUT) {
-			// The lowest bit selects the odd register of a vector pair. It is reserved for general registers.
+			// The lowest bit selects the odd register of a vector pair, or Vy of vshuff(Vy,Vx,Rt).
+			// It is reserved for general registers.
+			if (out->class == HEX_REG_CLASS_HVX_VR && out->isa_id == 'y' && !(reg_num & 1)) {
+				continue;
+			}
 			bool odd = out->class == HEX_REG_CLASS_HVX_WR && (reg_num & 1);
 			// The producer can have less bits for its register (R17 = R5 ; jump 0x0), the consumer has not.
-			ut32 producer = hex_resolve_reg_enum_id(out->class, out->op.reg);
-			return odd ? producer + 1 : producer;
+			ut32 reg = hex_resolve_reg_enum_id(out->class, out->op.reg);
+			return odd ? reg + 1 : reg;
 		}
 	}
 	return UT32_MAX;

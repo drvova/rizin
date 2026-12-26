@@ -36665,7 +36665,9 @@ static void hex_disasm_with_templates(const HexInsnTemplate *tpl, HexState *stat
 			if (op->info & HEX_OP_TEMPLATE_FLAG_REG_N_REG) {
 				regidx = resolve_n_register(hi->ops[i].op.reg, hic->addr, pkt);
 			}
-			const char *reg_name = hex_get_reg_in_class(op->reg_cls, regidx, print_reg_alias, false, false);
+			const char *reg_name = (op->info & HEX_OP_TEMPLATE_FLAG_REG_N_REG) && regidx == HEX_NREG_VTMP
+				? "VTMP"
+				: hex_get_reg_in_class(op->reg_cls, regidx, print_reg_alias, false, false);
 			if (!reg_name) {
 				rz_strbuf_append(&sb, "<err>");
 				hi->identifier = HEX_INS_INVALID_DECODE;
