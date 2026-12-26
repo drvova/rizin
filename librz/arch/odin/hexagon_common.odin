@@ -131,8 +131,8 @@ Hexagon_Il_Statistics :: struct {
 	slot_cancelled:     ^util.Bit_Vector,
 	predicate_read:     ^util.Bit_Vector,
 	predicate_tmp_read: ^util.Bit_Vector,
-	// Bits 3:0 are the registers, bits 11:4 the last slot which wrote each of
-	// them, because writes from different slots are combined with AND.
+	// While the effect of an operation is built, predicate_written and
+	// general_written hold only what this operation writes.
 	predicate_written:  ^util.Bit_Vector,
 	general_read:       ^util.Bit_Vector,
 	general_tmp_read:   ^util.Bit_Vector,
