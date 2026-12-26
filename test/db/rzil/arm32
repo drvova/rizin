@@ -1175,3 +1175,19 @@ family: priv
 pc = 0x00000006
 EOF
 RUN
+
+NAME=mrs of the spsr with the cpu cortexm, which has none
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+wx 004c42c1004c42c1
+e asm.cpu=cortexm
+aoi 1
+e asm.cpu=v8
+aoi 1
+EOF
+EXPECT=<<EOF
+0x0 (branch (&& (! (var zf)) (! (^^ (var nf) (var vf)))) (set r4 (var spsr)) nop)
+EOF
+RUN

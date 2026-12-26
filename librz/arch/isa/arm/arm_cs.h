@@ -35,7 +35,6 @@ typedef enum {
 RZ_IPI ut32 rz_arm_cs_msr_psr_fields(RZ_NONNULL const cs_insn *insn, RZ_NONNULL RZ_OUT bool *spsr);
 
 #if CS_NEXT_VERSION >= 6
-RZ_IPI bool rz_arm_cs_is_float_insn(const cs_insn *insn);
 RZ_IPI const char *rz_arm32_cs_esil_prefix_cond(RzAnalysisOp *op, ARMCC_CondCodes cond_type);
 #else
 RZ_IPI const char *rz_arm32_cs_esil_prefix_cond(RzAnalysisOp *op, arm_cc cond_type);
