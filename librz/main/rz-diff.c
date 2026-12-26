@@ -2614,7 +2614,7 @@ static bool rz_diff_draw_tui(DiffHexView *hview, bool show_help) {
 
 	offlen = offset_len(hview);
 	hlen = len_draw_hexdump(hview);
-	xpos = RZ_MAX((width / 2) - hlen, 0);
+	xpos = RZ_MAX((width / 2) - (int)hlen, 0);
 
 	const char *p = NULL;
 	const char *file_a = io_a->filename;
