@@ -67,7 +67,7 @@ escape_string :: proc "contextless" (core: ^Core, item: ^arch.Analysis_Meta_Item
 		keep_printable = true,
 	}
 	#partial switch util.String_Encoding(item.subtype) {
-	case .Utf8, .Utf16_LE, .Utf16_BE, .Utf32_LE, .Utf32_BE:
+	case .Utf8, .Mutf8, .Utf16_LE, .Utf16_BE, .Utf32_LE, .Utf32_BE:
 		// All strings of the metadata are already converted
 		return util.rz_str_escape_utf8(item.str, &options)
 	case .Ibm037, .Ibm290, .Ebcdic_UK, .Ebcdic_US, .Ebcdic_ES, ENCODING_8BIT:
