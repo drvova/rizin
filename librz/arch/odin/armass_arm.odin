@@ -49,7 +49,8 @@ Instruction :: struct {
 	// Without the condition. Instructions which can not have one start with 0xf.
 	code:       u32,
 	form:       Form,
-	sets_flags: bool, // the mnemonic can have the suffix "s"
+	// The mnemonic can have the suffix "s". The old syntax allows it for comparisons.
+	sets_flags: bool,
 }
 
 @(rodata, private = "file")
@@ -66,10 +67,10 @@ instructions := [97]Instruction {
 	{"bic", 0x01c0_0000, .Data, true},
 	{"mov", 0x01a0_0000, .Move, true},
 	{"mvn", 0x01e0_0000, .Move, true},
-	{"tst", 0x0110_0000, .Compare, false},
-	{"teq", 0x0130_0000, .Compare, false},
-	{"cmp", 0x0150_0000, .Compare, false},
-	{"cmn", 0x0170_0000, .Compare, false},
+	{"tst", 0x0110_0000, .Compare, true},
+	{"teq", 0x0130_0000, .Compare, true},
+	{"cmp", 0x0150_0000, .Compare, true},
+	{"cmn", 0x0170_0000, .Compare, true},
 	{"lsl", 0x01a0_0000, .Shift, true},
 	{"lsr", 0x01a0_0020, .Shift, true},
 	{"asr", 0x01a0_0040, .Shift, true},

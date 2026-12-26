@@ -175,7 +175,8 @@ encode_arithmetic_constant :: proc "contextless" (
 		}
 	}
 	code = CONSTANT | source << 16 | destination << 8
-	if !is_plain {
+	// The encoding of a constant with a rotation is not defined for the program counter.
+	if !is_plain && source != ARMASS_PC {
 		if constant, is_modified := modified_constant(value); is_modified {
 			return code | instruction.wide | set_flags(line) | constant, true
 		}
