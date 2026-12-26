@@ -124,7 +124,7 @@ static const C55RegInfo special_ri[256] = {
 	[180] = { "xssp.h", NULL, 24 },
 	[181] = { "xsp.h", NULL, 24 },
 	[182] = { "xdp.h", NULL, 24 },
-	[183] = { "pdp", "pdp", 16 },
+	[183] = { "pdp", "pdp", 9 },
 	[184] = { "bsa01", "bsa01", 16 },
 	[185] = { "bsa23", "bsa23", 16 },
 	[186] = { "bsa45", "bsa45", 16 },
@@ -1229,7 +1229,7 @@ static void c55plus_x_mpyk_imm8(const C55ArchDesc *a, ut64 bits, const C55OpDesc
 	(void)d;
 	out->kind = C55_OP_IMM;
 	out->imm = bits & 0xff;
-	out->width = 16;
+	out->width = 8;
 }
 
 // The k16 immediate of the 6-byte 0xee form (byte4:byte5).
@@ -1552,8 +1552,8 @@ static void c55plus_x_bcx_aca(const C55ArchDesc *a, ut64 bits, const C55OpDesc *
 // decode), ACz (the destination) is byte2[4:0], ACx is byte4 (a full gr1 source)
 // and ACy is byte3[4:0] (macm / masm only). byte3[7:6] selects 00 mpym / 01 macm
 // / 10 masm; byte3[5] is the whole-operation uns ('u' suffix); byte2[5] is round
-// and byte4[7] fractional, via the shared .mods packing. Left unlifted (the side-
-// load three-accumulator form is not modelled), as in the legacy decoder.
+// and byte4[7] fractional, via the shared .mods packing. These lift via the shared
+// multiply-accumulate path.
 static void c55plus_x_bb_smem(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand *out) {
 	(void)d;
 	ut8 b_ar = (ut8)((bits >> 24) & 0xff); // byte1
@@ -3374,10 +3374,10 @@ static const C55InsnDef c55plus_table[] = {
 	// (the side-load three-accumulator form is not modelled), as in legacy.
 	{ .mask = 0xff0000e0, .match = 0xbb000000, .id = TMS320C55_INS_MPYM, .len = 5, .mods = 0x200016, .side_load = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acz } } },
 	{ .mask = 0xff0000e0, .match = 0xbb000020, .id = TMS320C55_INS_MPYM, .len = 5, .mods = 0x200016, .side_load = true, .uns_all = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acz } } },
-	{ .mask = 0xff0000e0, .match = 0xbb000040, .id = TMS320C55_INS_MACM, .len = 5, .mods = 0x200016, .side_load = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acy }, { .fn = c55plus_x_bb_acz } } },
-	{ .mask = 0xff0000e0, .match = 0xbb000060, .id = TMS320C55_INS_MACM, .len = 5, .mods = 0x200016, .side_load = true, .uns_all = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acy }, { .fn = c55plus_x_bb_acz } } },
-	{ .mask = 0xff0000e0, .match = 0xbb000080, .id = TMS320C55_INS_MASM, .len = 5, .mods = 0x200016, .side_load = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acy }, { .fn = c55plus_x_bb_acz } } },
-	{ .mask = 0xff0000e0, .match = 0xbb0000a0, .id = TMS320C55_INS_MASM, .len = 5, .mods = 0x200016, .side_load = true, .uns_all = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acy }, { .fn = c55plus_x_bb_acz } } },
+	{ .mask = 0xff0000e0, .match = 0xbb000040, .id = TMS320C55_INS_MACM, .lop = C55_LOP_MAC, .len = 5, .mods = 0x200016, .side_load = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acy }, { .fn = c55plus_x_bb_acz } } },
+	{ .mask = 0xff0000e0, .match = 0xbb000060, .id = TMS320C55_INS_MACM, .lop = C55_LOP_MAC, .len = 5, .mods = 0x200016, .side_load = true, .uns_all = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acy }, { .fn = c55plus_x_bb_acz } } },
+	{ .mask = 0xff0000e0, .match = 0xbb000080, .id = TMS320C55_INS_MASM, .lop = C55_LOP_MAS, .len = 5, .mods = 0x200016, .side_load = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acy }, { .fn = c55plus_x_bb_acz } } },
+	{ .mask = 0xff0000e0, .match = 0xbb0000a0, .id = TMS320C55_INS_MASM, .lop = C55_LOP_MAS, .len = 5, .mods = 0x200016, .side_load = true, .uns_all = true, .ops = { { .fn = c55plus_x_bb_smem }, { .fn = c55plus_x_bb_acx }, { .fn = c55plus_x_bb_acy }, { .fn = c55plus_x_bb_acz } } },
 	// mpym / macm / masm Xmem, Ymem, ACy (opcode 0xe0, 6 bytes): the long-form
 	// dual-data-memory multiply family. byte3[7:6] selects 00 mpym / 01 macm / 10
 	// masm; round (byte2[5]), m40 (byte4[0]) and fractional (byte5[7]) via .mods.
