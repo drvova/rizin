@@ -209,10 +209,11 @@ static void rz_hash_show_algorithms(RzHashContext *ctx) {
 
 #define rz_hash_ctx_set_signed(x, k, i) \
 	do { \
-		(x)->k = strtoll((i), NULL, 0); \
-		if ((x)->k < 1) { \
+		const st64 number = strtoll((i), NULL, 0); \
+		if (number < 1) { \
 			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "argument must be > 0\n"); \
 		} \
+		(x)->k = number; \
 	} while (0)
 
 #define rz_hash_ctx_set_unsigned(x, k, i) \
@@ -292,13 +293,15 @@ static bool hash_parse_hexadecimal(const char *option, const char *hexadecimal, 
 	st64 binlen = hexlen >> 1;
 	ut8 *b = (ut8 *)malloc(binlen);
 	if (b) {
-		*bufsize = rz_hex_str2bin(hexadecimal, b);
-		if (*bufsize < 1) {
+		// negative for an odd number of digits, for example with a space
+		const int size = rz_hex_str2bin(hexadecimal, b);
+		if (size < 1) {
 			RZ_LOG_ERROR("rz-hash: error, option %s is not a valid hexadecimal.\n", option);
 			free(b);
 			free(sstdin);
 			return false;
 		}
+		*bufsize = size;
 		*buffer = b;
 	}
 
@@ -446,14 +449,12 @@ static void hash_parse_cmdline(int argc, const char **argv, RzHashContext *ctx) 
 			rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -K is required for algorithm '%s'.\n", ctx->algorithm);
 		}
 		if (ctx->compare) {
-			ssize_t len = strlen(ctx->compare);
 			if (!strncmp(ctx->algorithm, "base", 4)) {
 				rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -c is incompatible with -E or -D with algorithm base64 or base91.\n");
 			} else if (strchr(ctx->algorithm, ',')) {
 				rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -c incompatible with multiple algorithms.\n");
-			} else if (len < 1 || c & 1) {
-				rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -c value length is not multiple of 2 (expected hexadecimal value).\n");
 			}
+			rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -c is incompatible with -E/-D.\n");
 		}
 		if (ctx->show_blocks) {
 			rz_hash_error(ctx, RZ_HASH_OP_ERROR, "option -B is incompatible with -E/-D.\n");
@@ -705,10 +706,12 @@ static void hash_print_crypto(RzHashContext *ctx, const char *hname, const ut8 *
 
 	switch (ctx->mode) {
 	case RZ_HASH_MODE_JSON:
+		pj_o(ctx->pj);
 		pj_kn(ctx->pj, "from", from);
 		pj_kn(ctx->pj, "to", to);
 		pj_ks(ctx->pj, "name", hname);
 		pj_ks(ctx->pj, "value", value);
+		pj_end(ctx->pj);
 		break;
 	case RZ_HASH_MODE_RANDOMART:
 	case RZ_HASH_MODE_STANDARD:
@@ -1012,6 +1015,21 @@ calculate_hash_end:
 	return result;
 }
 
+/**
+ * \brief Number of bytes to pass to the crypto plugin at once.
+ *
+ * The plugins of encodings convert each block on its own, and pad it. The result
+ * is only valid if they get all of the input as one block.
+ */
+static ut64 crypto_block_size(RzHashContext *ctx, ut64 filesize) {
+	const bool is_encoding = !strncmp("base", ctx->algorithm, 4) || !strcmp("punycode", ctx->algorithm);
+	const ut64 end = ctx->offset.to ? RZ_MIN(ctx->offset.to, filesize) : filesize;
+	if (!is_encoding || ctx->offset.from >= end || end - ctx->offset.from > ST32_MAX) {
+		return ctx->block_size;
+	}
+	return end - ctx->offset.from;
+}
+
 static bool calculate_decrypt(RzHashContext *ctx, RzIO *io, const char *filename) {
 	bool result = false;
 	ut8 *iv = NULL;
@@ -1054,7 +1072,7 @@ static bool calculate_decrypt(RzHashContext *ctx, RzIO *io, const char *filename
 		goto calculate_decrypt_end;
 	}
 
-	bsize = ctx->block_size;
+	bsize = crypto_block_size(ctx, filesize);
 	block = malloc(bsize);
 	if (!block) {
 		RZ_LOG_ERROR("rz-hash: error, cannot allocate block memory\n");
@@ -1129,7 +1147,7 @@ static bool calculate_encrypt(RzHashContext *ctx, RzIO *io, const char *filename
 		goto calculate_encrypt_end;
 	}
 
-	bsize = ctx->block_size;
+	bsize = crypto_block_size(ctx, filesize);
 	block = malloc(bsize);
 	if (!block) {
 		RZ_LOG_ERROR("rz-hash: error, cannot allocate block memory\n");
@@ -1228,7 +1246,7 @@ static void hash_load_plugins(RzHashContext *ctx) {
 	}
 	char *homeplugindir = rz_path_home_prefix(RZ_PLUGINS);
 	char *sysplugindir = rz_path_system(sys_path, RZ_PLUGINS);
-	char *extraplugindir = rz_path_system(sys_path, RZ_PLUGINS);
+	char *extraplugindir = rz_path_extra(RZ_PLUGINS);
 	rz_lib_opendir(rl, homeplugindir, false);
 	rz_lib_opendir(rl, sysplugindir, false);
 	if (extraplugindir) {

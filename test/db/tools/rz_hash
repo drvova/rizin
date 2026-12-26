@@ -1653,3 +1653,67 @@ ERROR: rz-hash: error, cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
 RUN
+
+NAME=rz-hash with an odd number of digits and a space
+FILE==
+CMDS=<<EOF
+!rz-hash -a md5 -s a -S "41 4"
+!rz-hash -a md5 -s a -K "41 4"
+!rz-hash -a md5 -s a -c "41 4"
+!rz-hash -a md5 -x "41 4"
+EOF
+EXPECT_ERR=<<EOF
+ERROR: rz-hash: error, option -S is not a valid hexadecimal.
+ERROR: rz-hash: error, option -K is not a valid hexadecimal.
+ERROR: rz-hash: error, option -c is not a valid hexadecimal.
+ERROR: rz-hash: error, option -x is not a valid hexadecimal.
+ERROR: rz-hash: error, cannot read string
+EOF
+RUN
+
+NAME=rz-hash -i with a negative number
+FILE==
+CMDS=!rz-hash -a md5 -i -5 -s a | head -n 1 | wc -c
+EXPECT=<<EOF
+112
+EOF
+EXPECT_ERR=<<EOF
+ERROR: rz-hash: error, argument must be > 0
+EOF
+TIMEOUT=10
+RUN
+
+NAME=rz-hash -c with a cipher
+TOOL=rz-hash
+ARGS=-E rot -K 41 -s abc -c 41
+EXPECT_ERR=<<EOF
+ERROR: rz-hash: error, option -c is incompatible with -E/-D.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=rz-hash -E and -D with -j
+FILE==
+CMDS=<<EOF
+!rz-hash -jE base64 -s abc
+!rz-hash -jD base64 -s YWJj
+EOF
+EXPECT=<<EOF
+{"string":[{"from":0,"to":3,"name":"base64","value":"59574a6a"}]}
+{"string":[{"from":0,"to":4,"name":"base64","value":"abc"}]}
+EOF
+RUN
+
+NAME=rz-hash -E base64 of more than one block
+FILE==
+CMDS=<<EOF
+!rz-hash -qqE base64 bins/elf/analysis/hello-linux-x86_64 | md5sum
+!base64 -w 0 bins/elf/analysis/hello-linux-x86_64 | md5sum
+!rz-hash -qqE base85 bins/elf/analysis/hello-linux-x86_64 | rz-hash -qqD base85 - | cmp - bins/elf/analysis/hello-linux-x86_64
+!rz-hash -qqE base91 bins/elf/analysis/hello-linux-x86_64 | rz-hash -qqD base91 - | cmp - bins/elf/analysis/hello-linux-x86_64
+EOF
+EXPECT=<<EOF
+bf5e93faf6d33261968499afbda70722  -
+bf5e93faf6d33261968499afbda70722  -
+EOF
+RUN
