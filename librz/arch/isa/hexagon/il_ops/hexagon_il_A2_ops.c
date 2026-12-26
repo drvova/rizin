@@ -954,7 +954,7 @@ RzILOpEffect *hex_il_op_a2_combine_hh(HexInsnPktBundle *bundle) {
 	// Rd = (((st32) (((ut16) ((Rt >> 0x10) & 0xffff)) << 0x10)) | ((st32) ((ut16) ((Rs >> 0x10) & 0xffff))));
 	RzILOpPure *op_RSHIFT_5 = SHIFTRA(Rt, SN(32, 16));
 	RzILOpPure *op_AND_7 = LOGAND(op_RSHIFT_5, SN(32, 0xffff));
-	RzILOpPure *op_LSHIFT_10 = SHIFTL0(CAST(16, IL_FALSE, op_AND_7), SN(32, 16));
+	RzILOpPure *op_LSHIFT_10 = SHIFTL0(CAST(32, IL_FALSE, CAST(16, IL_FALSE, op_AND_7)), SN(32, 16));
 	RzILOpPure *op_RSHIFT_15 = SHIFTRA(Rs, SN(32, 16));
 	RzILOpPure *op_AND_17 = LOGAND(op_RSHIFT_15, SN(32, 0xffff));
 	RzILOpPure *op_OR_21 = LOGOR(CAST(32, IL_FALSE, op_LSHIFT_10), CAST(32, IL_FALSE, CAST(16, IL_FALSE, op_AND_17)));
@@ -978,7 +978,7 @@ RzILOpEffect *hex_il_op_a2_combine_hl(HexInsnPktBundle *bundle) {
 	// Rd = (((st32) (((ut16) ((Rt >> 0x10) & 0xffff)) << 0x10)) | ((st32) ((ut16) ((Rs >> 0x0) & 0xffff))));
 	RzILOpPure *op_RSHIFT_5 = SHIFTRA(Rt, SN(32, 16));
 	RzILOpPure *op_AND_7 = LOGAND(op_RSHIFT_5, SN(32, 0xffff));
-	RzILOpPure *op_LSHIFT_10 = SHIFTL0(CAST(16, IL_FALSE, op_AND_7), SN(32, 16));
+	RzILOpPure *op_LSHIFT_10 = SHIFTL0(CAST(32, IL_FALSE, CAST(16, IL_FALSE, op_AND_7)), SN(32, 16));
 	RzILOpPure *op_RSHIFT_15 = SHIFTRA(Rs, SN(32, 0));
 	RzILOpPure *op_AND_17 = LOGAND(op_RSHIFT_15, SN(32, 0xffff));
 	RzILOpPure *op_OR_21 = LOGOR(CAST(32, IL_FALSE, op_LSHIFT_10), CAST(32, IL_FALSE, CAST(16, IL_FALSE, op_AND_17)));
@@ -1002,7 +1002,7 @@ RzILOpEffect *hex_il_op_a2_combine_lh(HexInsnPktBundle *bundle) {
 	// Rd = (((st32) (((ut16) ((Rt >> 0x0) & 0xffff)) << 0x10)) | ((st32) ((ut16) ((Rs >> 0x10) & 0xffff))));
 	RzILOpPure *op_RSHIFT_5 = SHIFTRA(Rt, SN(32, 0));
 	RzILOpPure *op_AND_7 = LOGAND(op_RSHIFT_5, SN(32, 0xffff));
-	RzILOpPure *op_LSHIFT_10 = SHIFTL0(CAST(16, IL_FALSE, op_AND_7), SN(32, 16));
+	RzILOpPure *op_LSHIFT_10 = SHIFTL0(CAST(32, IL_FALSE, CAST(16, IL_FALSE, op_AND_7)), SN(32, 16));
 	RzILOpPure *op_RSHIFT_15 = SHIFTRA(Rs, SN(32, 16));
 	RzILOpPure *op_AND_17 = LOGAND(op_RSHIFT_15, SN(32, 0xffff));
 	RzILOpPure *op_OR_21 = LOGOR(CAST(32, IL_FALSE, op_LSHIFT_10), CAST(32, IL_FALSE, CAST(16, IL_FALSE, op_AND_17)));
@@ -1026,7 +1026,7 @@ RzILOpEffect *hex_il_op_a2_combine_ll(HexInsnPktBundle *bundle) {
 	// Rd = (((st32) (((ut16) ((Rt >> 0x0) & 0xffff)) << 0x10)) | ((st32) ((ut16) ((Rs >> 0x0) & 0xffff))));
 	RzILOpPure *op_RSHIFT_5 = SHIFTRA(Rt, SN(32, 0));
 	RzILOpPure *op_AND_7 = LOGAND(op_RSHIFT_5, SN(32, 0xffff));
-	RzILOpPure *op_LSHIFT_10 = SHIFTL0(CAST(16, IL_FALSE, op_AND_7), SN(32, 16));
+	RzILOpPure *op_LSHIFT_10 = SHIFTL0(CAST(32, IL_FALSE, CAST(16, IL_FALSE, op_AND_7)), SN(32, 16));
 	RzILOpPure *op_RSHIFT_15 = SHIFTRA(Rs, SN(32, 0));
 	RzILOpPure *op_AND_17 = LOGAND(op_RSHIFT_15, SN(32, 0xffff));
 	RzILOpPure *op_OR_21 = LOGOR(CAST(32, IL_FALSE, op_LSHIFT_10), CAST(32, IL_FALSE, CAST(16, IL_FALSE, op_AND_17)));
@@ -2279,16 +2279,16 @@ RzILOpEffect *hex_il_op_a2_roundsat(HexInsnPktBundle *bundle) {
 	RzILOpEffect *op_ASSIGN_16 = SETL("__mask", UN(64, 0x8000000000000000));
 
 	// tmp = ((st64) __sum);
-	RzILOpEffect *op_ASSIGN_19 = SETL("tmp", CAST(64, IL_FALSE, VARL("__sum")));
+	RzILOpEffect *op_ASSIGN_19 = SETL("tmp64", CAST(64, IL_FALSE, VARL("__sum")));
 
 	// tmp = 0x7fffffffffffffff;
-	RzILOpEffect *op_ASSIGN_24 = SETL("tmp", SN(64, 0x7fffffffffffffff));
+	RzILOpEffect *op_ASSIGN_24 = SETL("tmp64", SN(64, 0x7fffffffffffffff));
 
 	// set_usr_field(bundle, HEX_REG_FIELD_USR_OVF, ((ut32) 0x1));
 	RzILOpEffect *set_usr_field_call_27 = hex_set_usr_field(bundle, HEX_REG_FIELD_USR_OVF, CAST(32, IL_FALSE, SN(32, 1)));
 
 	// tmp = 0x8000000000000000;
-	RzILOpEffect *op_ASSIGN_29 = SETL("tmp", SN(64, 0x8000000000000000));
+	RzILOpEffect *op_ASSIGN_29 = SETL("tmp64", SN(64, 0x8000000000000000));
 
 	// set_usr_field(bundle, HEX_REG_FIELD_USR_OVF, ((ut32) 0x1));
 	RzILOpEffect *set_usr_field_call_32 = hex_set_usr_field(bundle, HEX_REG_FIELD_USR_OVF, CAST(32, IL_FALSE, SN(32, 1)));
@@ -2304,7 +2304,7 @@ RzILOpEffect *hex_il_op_a2_roundsat(HexInsnPktBundle *bundle) {
 	RzILOpEffect *branch_35 = BRANCH(NON_ZERO(op_AND_22), seq_then_33, seq_else_34);
 
 	// tmp = ((st64) __sum);
-	RzILOpEffect *op_ASSIGN_37 = SETL("tmp", CAST(64, IL_FALSE, VARL("__sum")));
+	RzILOpEffect *op_ASSIGN_37 = SETL("tmp64", CAST(64, IL_FALSE, VARL("__sum")));
 
 	// seq(if ((__sum & __mask)) {seq(tmp = 0x7fffffffffffffff; set_usr ...;
 	RzILOpEffect *seq_then_38 = branch_35;
@@ -2328,7 +2328,7 @@ RzILOpEffect *hex_il_op_a2_roundsat(HexInsnPktBundle *bundle) {
 	RzILOpEffect *branch_43 = BRANCH(NON_ZERO(op_AND_17), seq_then_41, seq_else_42);
 
 	// Rd = ((st32) ((st64) ((st32) ((tmp >> 0x20) & 0xffffffff))));
-	RzILOpPure *op_RSHIFT_48 = SHIFTRA(VARL("tmp"), SN(32, 0x20));
+	RzILOpPure *op_RSHIFT_48 = SHIFTRA(VARL("tmp64"), SN(32, 0x20));
 	RzILOpPure *op_AND_50 = LOGAND(op_RSHIFT_48, SN(64, 0xffffffff));
 	RzILOpEffect *op_ASSIGN_54 = WRITE_REG(bundle, Rd_op, CAST(32, MSB(CAST(64, MSB(CAST(32, MSB(op_AND_50), DUP(op_AND_50))), CAST(32, MSB(DUP(op_AND_50)), DUP(op_AND_50)))), CAST(64, MSB(CAST(32, MSB(DUP(op_AND_50)), DUP(op_AND_50))), CAST(32, MSB(DUP(op_AND_50)), DUP(op_AND_50)))));
 
@@ -8165,8 +8165,8 @@ RzILOpEffect *hex_il_op_a2_vraddub_acc(HexInsnPktBundle *bundle) {
 	// Rxx = ((Rxx & (~(0xffffffff << 0x0))) | ((((st64) ((st32) ((Rxx >> 0x0) & 0xffffffff))) + ((st64) ((st32) ((ut8) ((Rss >> i * 0x8) & ((st64) 0xff)))) + ((st32) ((ut8) ((Rtt >> i * 0x8) & ((st64) 0xff))))) & 0xffffffff) << 0x0));
 	RzILOpPure *op_LSHIFT_14 = SHIFTL0(SN(64, 0xffffffff), SN(32, 0));
 	RzILOpPure *op_NOT_15 = LOGNOT(op_LSHIFT_14);
-	RzILOpPure *op_AND_16 = LOGAND(READ_REG(pkt, Rxx_op, false), op_NOT_15);
-	RzILOpPure *op_RSHIFT_20 = SHIFTRA(READ_REG(pkt, Rxx_op, false), SN(32, 0));
+	RzILOpPure *op_AND_16 = LOGAND(READ_REG(pkt, Rxx_op, true), op_NOT_15);
+	RzILOpPure *op_RSHIFT_20 = SHIFTRA(READ_REG(pkt, Rxx_op, true), SN(32, 0));
 	RzILOpPure *op_AND_22 = LOGAND(op_RSHIFT_20, SN(64, 0xffffffff));
 	RzILOpPure *op_MUL_27 = MUL(VARL("i"), SN(32, 8));
 	RzILOpPure *op_RSHIFT_28 = SHIFTRA(Rss, op_MUL_27);
@@ -8209,8 +8209,8 @@ RzILOpEffect *hex_il_op_a2_vraddub_acc(HexInsnPktBundle *bundle) {
 	// Rxx = ((Rxx & (~(0xffffffff << 0x20))) | ((((st64) ((st32) ((Rxx >> 0x20) & 0xffffffff))) + ((st64) ((st32) ((ut8) ((Rss >> i * 0x8) & ((st64) 0xff)))) + ((st32) ((ut8) ((Rtt >> i * 0x8) & ((st64) 0xff))))) & 0xffffffff) << 0x20));
 	RzILOpPure *op_LSHIFT_71 = SHIFTL0(SN(64, 0xffffffff), SN(32, 0x20));
 	RzILOpPure *op_NOT_72 = LOGNOT(op_LSHIFT_71);
-	RzILOpPure *op_AND_73 = LOGAND(READ_REG(pkt, Rxx_op, false), op_NOT_72);
-	RzILOpPure *op_RSHIFT_77 = SHIFTRA(READ_REG(pkt, Rxx_op, false), SN(32, 0x20));
+	RzILOpPure *op_AND_73 = LOGAND(READ_REG(pkt, Rxx_op, true), op_NOT_72);
+	RzILOpPure *op_RSHIFT_77 = SHIFTRA(READ_REG(pkt, Rxx_op, true), SN(32, 0x20));
 	RzILOpPure *op_AND_79 = LOGAND(op_RSHIFT_77, SN(64, 0xffffffff));
 	RzILOpPure *op_MUL_83 = MUL(VARL("i"), SN(32, 8));
 	RzILOpPure *op_RSHIFT_84 = SHIFTRA(DUP(Rss), op_MUL_83);
@@ -8411,8 +8411,8 @@ RzILOpEffect *hex_il_op_a2_vrsadub_acc(HexInsnPktBundle *bundle) {
 	// Rxx = ((Rxx & (~(0xffffffff << 0x0))) | ((((st64) ((st32) ((Rxx >> 0x0) & 0xffffffff))) + ((st64) ((((st32) ((ut8) ((Rss >> i * 0x8) & ((st64) 0xff)))) - ((st32) ((ut8) ((Rtt >> i * 0x8) & ((st64) 0xff)))) < 0x0) ? (-((st32) ((ut8) ((Rss >> i * 0x8) & ((st64) 0xff)))) - ((st32) ((ut8) ((Rtt >> i * 0x8) & ((st64) 0xff))))) : ((st32) ((ut8) ((Rss >> i * 0x8) & ((st64) 0xff)))) - ((st32) ((ut8) ((Rtt >> i * 0x8) & ((st64) 0xff)))))) & 0xffffffff) << 0x0));
 	RzILOpPure *op_LSHIFT_14 = SHIFTL0(SN(64, 0xffffffff), SN(32, 0));
 	RzILOpPure *op_NOT_15 = LOGNOT(op_LSHIFT_14);
-	RzILOpPure *op_AND_16 = LOGAND(READ_REG(pkt, Rxx_op, false), op_NOT_15);
-	RzILOpPure *op_RSHIFT_20 = SHIFTRA(READ_REG(pkt, Rxx_op, false), SN(32, 0));
+	RzILOpPure *op_AND_16 = LOGAND(READ_REG(pkt, Rxx_op, true), op_NOT_15);
+	RzILOpPure *op_RSHIFT_20 = SHIFTRA(READ_REG(pkt, Rxx_op, true), SN(32, 0));
 	RzILOpPure *op_AND_22 = LOGAND(op_RSHIFT_20, SN(64, 0xffffffff));
 	RzILOpPure *op_MUL_27 = MUL(VARL("i"), SN(32, 8));
 	RzILOpPure *op_RSHIFT_28 = SHIFTRA(Rss, op_MUL_27);
@@ -8472,8 +8472,8 @@ RzILOpEffect *hex_il_op_a2_vrsadub_acc(HexInsnPktBundle *bundle) {
 	// Rxx = ((Rxx & (~(0xffffffff << 0x20))) | ((((st64) ((st32) ((Rxx >> 0x20) & 0xffffffff))) + ((st64) ((((st32) ((ut8) ((Rss >> i * 0x8) & ((st64) 0xff)))) - ((st32) ((ut8) ((Rtt >> i * 0x8) & ((st64) 0xff)))) < 0x0) ? (-((st32) ((ut8) ((Rss >> i * 0x8) & ((st64) 0xff)))) - ((st32) ((ut8) ((Rtt >> i * 0x8) & ((st64) 0xff))))) : ((st32) ((ut8) ((Rss >> i * 0x8) & ((st64) 0xff)))) - ((st32) ((ut8) ((Rtt >> i * 0x8) & ((st64) 0xff)))))) & 0xffffffff) << 0x20));
 	RzILOpPure *op_LSHIFT_109 = SHIFTL0(SN(64, 0xffffffff), SN(32, 0x20));
 	RzILOpPure *op_NOT_110 = LOGNOT(op_LSHIFT_109);
-	RzILOpPure *op_AND_111 = LOGAND(READ_REG(pkt, Rxx_op, false), op_NOT_110);
-	RzILOpPure *op_RSHIFT_115 = SHIFTRA(READ_REG(pkt, Rxx_op, false), SN(32, 0x20));
+	RzILOpPure *op_AND_111 = LOGAND(READ_REG(pkt, Rxx_op, true), op_NOT_110);
+	RzILOpPure *op_RSHIFT_115 = SHIFTRA(READ_REG(pkt, Rxx_op, true), SN(32, 0x20));
 	RzILOpPure *op_AND_117 = LOGAND(op_RSHIFT_115, SN(64, 0xffffffff));
 	RzILOpPure *op_MUL_121 = MUL(VARL("i"), SN(32, 8));
 	RzILOpPure *op_RSHIFT_122 = SHIFTRA(DUP(Rss), op_MUL_121);

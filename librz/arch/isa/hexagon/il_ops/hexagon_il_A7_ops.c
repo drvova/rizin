@@ -103,13 +103,13 @@ RzILOpEffect *hex_il_op_a7_vclip(HexInsnPktBundle *bundle) {
 	RzILOpPure *op_AND_52 = LOGAND(op_RSHIFT_50, SN(64, 0xffffffff));
 	RzILOpPure *cond_56 = ITE(op_GT_46, CAST(64, MSB(CAST(32, MSB(op_AND_52), DUP(op_AND_52))), CAST(32, MSB(DUP(op_AND_52)), DUP(op_AND_52))), CAST(64, MSB(VARL("minv")), VARL("minv")));
 	RzILOpPure *cond_58 = ITE(op_LT_36, CAST(64, MSB(VARL("maxv")), VARL("maxv")), cond_56);
-	RzILOpEffect *op_ASSIGN_60 = SETL("tmp", CAST(32, MSB(cond_58), DUP(cond_58)));
+	RzILOpEffect *op_ASSIGN_60 = SETL("tmp32", CAST(32, MSB(cond_58), DUP(cond_58)));
 
 	// Rdd = ((Rdd & (~(0xffffffff << 0x0))) | ((((st64) tmp) & 0xffffffff) << 0x0));
 	RzILOpPure *op_LSHIFT_67 = SHIFTL0(SN(64, 0xffffffff), SN(32, 0));
 	RzILOpPure *op_NOT_68 = LOGNOT(op_LSHIFT_67);
 	RzILOpPure *op_AND_69 = LOGAND(READ_REG(pkt, Rdd_op, true), op_NOT_68);
-	RzILOpPure *op_AND_72 = LOGAND(CAST(64, MSB(VARL("tmp")), VARL("tmp")), SN(64, 0xffffffff));
+	RzILOpPure *op_AND_72 = LOGAND(CAST(64, MSB(VARL("tmp32")), VARL("tmp32")), SN(64, 0xffffffff));
 	RzILOpPure *op_LSHIFT_76 = SHIFTL0(op_AND_72, SN(32, 0));
 	RzILOpPure *op_OR_77 = LOGOR(op_AND_69, op_LSHIFT_76);
 	RzILOpEffect *op_ASSIGN_78 = WRITE_REG(bundle, Rdd_op, op_OR_77);
@@ -139,13 +139,13 @@ RzILOpEffect *hex_il_op_a7_vclip(HexInsnPktBundle *bundle) {
 	RzILOpPure *op_AND_126 = LOGAND(op_RSHIFT_124, SN(64, 0xffffffff));
 	RzILOpPure *cond_130 = ITE(op_GT_120, CAST(64, MSB(CAST(32, MSB(op_AND_126), DUP(op_AND_126))), CAST(32, MSB(DUP(op_AND_126)), DUP(op_AND_126))), CAST(64, MSB(VARL("minv")), VARL("minv")));
 	RzILOpPure *cond_132 = ITE(op_LT_110, CAST(64, MSB(VARL("maxv")), VARL("maxv")), cond_130);
-	RzILOpEffect *op_ASSIGN_134 = SETL("tmp", CAST(32, MSB(cond_132), DUP(cond_132)));
+	RzILOpEffect *op_ASSIGN_134 = SETL("tmp32", CAST(32, MSB(cond_132), DUP(cond_132)));
 
 	// Rdd = ((Rdd & (~(0xffffffff << 0x20))) | ((((st64) tmp) & 0xffffffff) << 0x20));
 	RzILOpPure *op_LSHIFT_140 = SHIFTL0(SN(64, 0xffffffff), SN(32, 0x20));
 	RzILOpPure *op_NOT_141 = LOGNOT(op_LSHIFT_140);
 	RzILOpPure *op_AND_142 = LOGAND(READ_REG(pkt, Rdd_op, true), op_NOT_141);
-	RzILOpPure *op_AND_145 = LOGAND(CAST(64, MSB(VARL("tmp")), VARL("tmp")), SN(64, 0xffffffff));
+	RzILOpPure *op_AND_145 = LOGAND(CAST(64, MSB(VARL("tmp32")), VARL("tmp32")), SN(64, 0xffffffff));
 	RzILOpPure *op_LSHIFT_149 = SHIFTL0(op_AND_145, SN(32, 0x20));
 	RzILOpPure *op_OR_150 = LOGOR(op_AND_142, op_LSHIFT_149);
 	RzILOpEffect *op_ASSIGN_151 = WRITE_REG(bundle, Rdd_op, op_OR_150);

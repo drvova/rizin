@@ -45,7 +45,7 @@ RzILOpEffect *hex_il_op_a5_acs(HexInsnPktBundle *bundle) {
 
 	// xv = ((st32) ((st16) ((Rxx >> i * 0x10) & ((st64) 0xffff))));
 	RzILOpPure *op_MUL_14 = MUL(VARL("i"), SN(32, 16));
-	RzILOpPure *op_RSHIFT_15 = SHIFTRA(READ_REG(pkt, Rxx_op, false), op_MUL_14);
+	RzILOpPure *op_RSHIFT_15 = SHIFTRA(READ_REG(pkt, Rxx_op, true), op_MUL_14);
 	RzILOpPure *op_AND_18 = LOGAND(op_RSHIFT_15, CAST(64, MSB(SN(32, 0xffff)), SN(32, 0xffff)));
 	RzILOpEffect *op_ASSIGN_21 = SETL("xv", CAST(32, MSB(CAST(16, MSB(op_AND_18), DUP(op_AND_18))), CAST(16, MSB(DUP(op_AND_18)), DUP(op_AND_18))));
 
@@ -124,7 +124,7 @@ RzILOpEffect *hex_il_op_a5_acs(HexInsnPktBundle *bundle) {
 	RzILOpPure *op_MUL_87 = MUL(VARL("i"), SN(32, 16));
 	RzILOpPure *op_LSHIFT_88 = SHIFTL0(SN(64, 0xffff), op_MUL_87);
 	RzILOpPure *op_NOT_89 = LOGNOT(op_LSHIFT_88);
-	RzILOpPure *op_AND_90 = LOGAND(READ_REG(pkt, Rxx_op, false), op_NOT_89);
+	RzILOpPure *op_AND_90 = LOGAND(READ_REG(pkt, Rxx_op, true), op_NOT_89);
 	RzILOpPure *op_GT_105 = SGT(VARL("xv"), VARL("sv"));
 	RzILOpPure *cond_106 = ITE(op_GT_105, VARL("xv"), VARL("sv"));
 	RzILOpPure *cond_134 = ITE(DUP(op_EQ_104), CAST(64, MSB(cond_106), DUP(cond_106)), VARL("h_tmp148"));

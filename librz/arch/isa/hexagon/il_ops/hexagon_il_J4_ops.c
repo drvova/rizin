@@ -2416,7 +2416,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_f_jumpnv_nt(HexInsnPktBundle *bundle) {
 	RzILOpEffect *seq_then_20 = SEQN(2, op_ASSIGN_14, jump_op_ADD_17_18);
 
 	// if (! (((ut32) Ns_new) > U)) {seq(r; r = (r & -0x4); jump(pc + ((ut32) r)))} else {{}};
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Ns_new), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Ns_new, VARL("U"));
 	RzILOpPure *op_INV_6 = INV(op_GT_5);
 	RzILOpEffect *branch_21 = BRANCH(op_INV_6, seq_then_20, EMPTY());
 
@@ -2456,7 +2456,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_f_jumpnv_t(HexInsnPktBundle *bundle) {
 	RzILOpEffect *seq_then_20 = SEQN(2, op_ASSIGN_14, jump_op_ADD_17_18);
 
 	// if (! (((ut32) Ns_new) > U)) {seq(r; r = (r & -0x4); jump(pc + ((ut32) r)))} else {{}};
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Ns_new), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Ns_new, VARL("U"));
 	RzILOpPure *op_INV_6 = INV(op_GT_5);
 	RzILOpEffect *branch_21 = BRANCH(op_INV_6, seq_then_20, EMPTY());
 
@@ -2478,7 +2478,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_fp0_jump_nt_part0(HexInsnPktBundle *bundle) {
 	RzILOpEffect *imm_assign_2 = SETL("U", U);
 
 	// P0 = ((st8) ((((ut32) Rs) > U) ? 0xff : 0x0));
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Rs), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Rs, VARL("U"));
 	RzILOpPure *cond_8 = ITE(op_GT_5, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_10 = WRITE_REG(bundle, &P0_op, CAST(8, MSB(cond_8), DUP(cond_8)));
 
@@ -2536,7 +2536,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_fp0_jump_t_part0(HexInsnPktBundle *bundle) {
 	RzILOpEffect *imm_assign_2 = SETL("U", U);
 
 	// P0 = ((st8) ((((ut32) Rs) > U) ? 0xff : 0x0));
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Rs), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Rs, VARL("U"));
 	RzILOpPure *cond_8 = ITE(op_GT_5, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_10 = WRITE_REG(bundle, &P0_op, CAST(8, MSB(cond_8), DUP(cond_8)));
 
@@ -2594,7 +2594,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_fp1_jump_nt_part0(HexInsnPktBundle *bundle) {
 	RzILOpEffect *imm_assign_2 = SETL("U", U);
 
 	// P1 = ((st8) ((((ut32) Rs) > U) ? 0xff : 0x0));
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Rs), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Rs, VARL("U"));
 	RzILOpPure *cond_8 = ITE(op_GT_5, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_10 = WRITE_REG(bundle, &P1_op, CAST(8, MSB(cond_8), DUP(cond_8)));
 
@@ -2652,7 +2652,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_fp1_jump_t_part0(HexInsnPktBundle *bundle) {
 	RzILOpEffect *imm_assign_2 = SETL("U", U);
 
 	// P1 = ((st8) ((((ut32) Rs) > U) ? 0xff : 0x0));
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Rs), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Rs, VARL("U"));
 	RzILOpPure *cond_8 = ITE(op_GT_5, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_10 = WRITE_REG(bundle, &P1_op, CAST(8, MSB(cond_8), DUP(cond_8)));
 
@@ -2728,7 +2728,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_t_jumpnv_nt(HexInsnPktBundle *bundle) {
 	RzILOpEffect *seq_then_19 = SEQN(2, op_ASSIGN_13, jump_op_ADD_16_17);
 
 	// if ((((ut32) Ns_new) > U)) {seq(r; r = (r & -0x4); jump(pc + ((ut32) r)))} else {{}};
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Ns_new), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Ns_new, VARL("U"));
 	RzILOpEffect *branch_20 = BRANCH(op_GT_5, seq_then_19, EMPTY());
 
 	RzILOpEffect *instruction_sequence = SEQN(3, imm_assign_2, imm_assign_6, branch_20);
@@ -2767,7 +2767,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_t_jumpnv_t(HexInsnPktBundle *bundle) {
 	RzILOpEffect *seq_then_19 = SEQN(2, op_ASSIGN_13, jump_op_ADD_16_17);
 
 	// if ((((ut32) Ns_new) > U)) {seq(r; r = (r & -0x4); jump(pc + ((ut32) r)))} else {{}};
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Ns_new), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Ns_new, VARL("U"));
 	RzILOpEffect *branch_20 = BRANCH(op_GT_5, seq_then_19, EMPTY());
 
 	RzILOpEffect *instruction_sequence = SEQN(3, imm_assign_2, imm_assign_6, branch_20);
@@ -2788,7 +2788,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_tp0_jump_nt_part0(HexInsnPktBundle *bundle) {
 	RzILOpEffect *imm_assign_2 = SETL("U", U);
 
 	// P0 = ((st8) ((((ut32) Rs) > U) ? 0xff : 0x0));
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Rs), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Rs, VARL("U"));
 	RzILOpPure *cond_8 = ITE(op_GT_5, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_10 = WRITE_REG(bundle, &P0_op, CAST(8, MSB(cond_8), DUP(cond_8)));
 
@@ -2845,7 +2845,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_tp0_jump_t_part0(HexInsnPktBundle *bundle) {
 	RzILOpEffect *imm_assign_2 = SETL("U", U);
 
 	// P0 = ((st8) ((((ut32) Rs) > U) ? 0xff : 0x0));
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Rs), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Rs, VARL("U"));
 	RzILOpPure *cond_8 = ITE(op_GT_5, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_10 = WRITE_REG(bundle, &P0_op, CAST(8, MSB(cond_8), DUP(cond_8)));
 
@@ -2902,7 +2902,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_tp1_jump_nt_part0(HexInsnPktBundle *bundle) {
 	RzILOpEffect *imm_assign_2 = SETL("U", U);
 
 	// P1 = ((st8) ((((ut32) Rs) > U) ? 0xff : 0x0));
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Rs), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Rs, VARL("U"));
 	RzILOpPure *cond_8 = ITE(op_GT_5, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_10 = WRITE_REG(bundle, &P1_op, CAST(8, MSB(cond_8), DUP(cond_8)));
 
@@ -2959,7 +2959,7 @@ RzILOpEffect *hex_il_op_j4_cmpgti_tp1_jump_t_part0(HexInsnPktBundle *bundle) {
 	RzILOpEffect *imm_assign_2 = SETL("U", U);
 
 	// P1 = ((st8) ((((ut32) Rs) > U) ? 0xff : 0x0));
-	RzILOpPure *op_GT_5 = UGT(CAST(32, IL_FALSE, Rs), VARL("U"));
+	RzILOpPure *op_GT_5 = SGT(Rs, VARL("U"));
 	RzILOpPure *cond_8 = ITE(op_GT_5, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_10 = WRITE_REG(bundle, &P1_op, CAST(8, MSB(cond_8), DUP(cond_8)));
 

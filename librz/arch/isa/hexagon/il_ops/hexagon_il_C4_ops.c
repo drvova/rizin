@@ -264,29 +264,29 @@ RzILOpEffect *hex_il_op_c4_fastcorner9(HexInsnPktBundle *bundle) {
 	const HexOp *Pd_op = ISA2REG(hi, 'd', false);
 
 	// tmp = ((ut32) 0x0);
-	RzILOpEffect *op_ASSIGN_2 = SETL("tmp", CAST(32, IL_FALSE, SN(32, 0)));
+	RzILOpEffect *op_ASSIGN_2 = SETL("tmp32", CAST(32, IL_FALSE, SN(32, 0)));
 
 	// tmp = ((ut32) (((ut64) (((st64) tmp) & (~(0xffff << 0x0)))) | (((ut64) ((((st32) (Ps << 0x8)) | ((st32) Pt)) & 0xffff)) << 0x0)));
 	RzILOpPure *op_LSHIFT_9 = SHIFTL0(SN(64, 0xffff), SN(32, 0));
 	RzILOpPure *op_NOT_10 = LOGNOT(op_LSHIFT_9);
-	RzILOpPure *op_AND_12 = LOGAND(CAST(64, IL_FALSE, VARL("tmp")), op_NOT_10);
-	RzILOpPure *op_LSHIFT_15 = SHIFTL0(Ps, SN(32, 8));
-	RzILOpPure *op_OR_19 = LOGOR(CAST(32, MSB(op_LSHIFT_15), DUP(op_LSHIFT_15)), CAST(32, MSB(Pt), DUP(Pt)));
+	RzILOpPure *op_AND_12 = LOGAND(CAST(64, IL_FALSE, VARL("tmp32")), op_NOT_10);
+	RzILOpPure *op_LSHIFT_15 = SHIFTL0(CAST(32, IL_FALSE, Ps), SN(32, 8));
+	RzILOpPure *op_OR_19 = LOGOR(CAST(32, MSB(op_LSHIFT_15), DUP(op_LSHIFT_15)), CAST(32, IL_FALSE, Pt));
 	RzILOpPure *op_AND_21 = LOGAND(op_OR_19, SN(32, 0xffff));
 	RzILOpPure *op_LSHIFT_26 = SHIFTL0(CAST(64, IL_FALSE, op_AND_21), SN(32, 0));
 	RzILOpPure *op_OR_28 = LOGOR(CAST(64, IL_FALSE, op_AND_12), op_LSHIFT_26);
-	RzILOpEffect *op_ASSIGN_30 = SETL("tmp", CAST(32, IL_FALSE, op_OR_28));
+	RzILOpEffect *op_ASSIGN_30 = SETL("tmp32", CAST(32, IL_FALSE, op_OR_28));
 
 	// tmp = ((ut32) (((ut64) (((st64) tmp) & (~(0xffff << 0x10)))) | (((ut64) ((((st32) (Ps << 0x8)) | ((st32) Pt)) & 0xffff)) << 0x10)));
 	RzILOpPure *op_LSHIFT_36 = SHIFTL0(SN(64, 0xffff), SN(32, 16));
 	RzILOpPure *op_NOT_37 = LOGNOT(op_LSHIFT_36);
-	RzILOpPure *op_AND_39 = LOGAND(CAST(64, IL_FALSE, VARL("tmp")), op_NOT_37);
-	RzILOpPure *op_LSHIFT_41 = SHIFTL0(DUP(Ps), SN(32, 8));
-	RzILOpPure *op_OR_44 = LOGOR(CAST(32, MSB(op_LSHIFT_41), DUP(op_LSHIFT_41)), CAST(32, MSB(DUP(Pt)), DUP(Pt)));
+	RzILOpPure *op_AND_39 = LOGAND(CAST(64, IL_FALSE, VARL("tmp32")), op_NOT_37);
+	RzILOpPure *op_LSHIFT_41 = SHIFTL0(CAST(32, IL_FALSE, DUP(Ps)), SN(32, 8));
+	RzILOpPure *op_OR_44 = LOGOR(CAST(32, MSB(op_LSHIFT_41), DUP(op_LSHIFT_41)), CAST(32, IL_FALSE, DUP(Pt)));
 	RzILOpPure *op_AND_46 = LOGAND(op_OR_44, SN(32, 0xffff));
 	RzILOpPure *op_LSHIFT_51 = SHIFTL0(CAST(64, IL_FALSE, op_AND_46), SN(32, 16));
 	RzILOpPure *op_OR_53 = LOGOR(CAST(64, IL_FALSE, op_AND_39), op_LSHIFT_51);
-	RzILOpEffect *op_ASSIGN_55 = SETL("tmp", CAST(32, IL_FALSE, op_OR_53));
+	RzILOpEffect *op_ASSIGN_55 = SETL("tmp32", CAST(32, IL_FALSE, op_OR_53));
 
 	// i = ((ut32) 0x1);
 	RzILOpEffect *op_ASSIGN_59 = SETL("i", CAST(32, IL_FALSE, SN(32, 1)));
@@ -301,9 +301,9 @@ RzILOpEffect *hex_il_op_c4_fastcorner9(HexInsnPktBundle *bundle) {
 	RzILOpEffect *seq_66 = SEQN(2, op_ASSIGN_hybrid_tmp_65, op_INC_63);
 
 	// tmp = (tmp & (tmp >> 0x1));
-	RzILOpPure *op_RSHIFT_68 = SHIFTR0(VARL("tmp"), SN(32, 1));
-	RzILOpPure *op_AND_69 = LOGAND(VARL("tmp"), op_RSHIFT_68);
-	RzILOpEffect *op_ASSIGN_AND_70 = SETL("tmp", op_AND_69);
+	RzILOpPure *op_RSHIFT_68 = SHIFTR0(VARL("tmp32"), SN(32, 1));
+	RzILOpPure *op_AND_69 = LOGAND(VARL("tmp32"), op_RSHIFT_68);
+	RzILOpEffect *op_ASSIGN_AND_70 = SETL("tmp32", op_AND_69);
 
 	// seq(h_tmp155; tmp = (tmp & (tmp >> 0x1)));
 	RzILOpEffect *seq_71 = op_ASSIGN_AND_70;
@@ -319,7 +319,7 @@ RzILOpEffect *hex_il_op_c4_fastcorner9(HexInsnPktBundle *bundle) {
 	RzILOpEffect *seq_74 = SEQN(2, op_ASSIGN_59, for_73);
 
 	// Pd = ((st8) ((tmp != ((ut32) 0x0)) ? 0xff : 0x0));
-	RzILOpPure *op_NE_78 = INV(EQ(VARL("tmp"), CAST(32, IL_FALSE, SN(32, 0))));
+	RzILOpPure *op_NE_78 = INV(EQ(VARL("tmp32"), CAST(32, IL_FALSE, SN(32, 0))));
 	RzILOpPure *cond_81 = ITE(op_NE_78, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_83 = WRITE_REG(bundle, Pd_op, CAST(8, MSB(cond_81), DUP(cond_81)));
 
@@ -341,29 +341,29 @@ RzILOpEffect *hex_il_op_c4_fastcorner9_not(HexInsnPktBundle *bundle) {
 	const HexOp *Pd_op = ISA2REG(hi, 'd', false);
 
 	// tmp = ((ut32) 0x0);
-	RzILOpEffect *op_ASSIGN_2 = SETL("tmp", CAST(32, IL_FALSE, SN(32, 0)));
+	RzILOpEffect *op_ASSIGN_2 = SETL("tmp32", CAST(32, IL_FALSE, SN(32, 0)));
 
 	// tmp = ((ut32) (((ut64) (((st64) tmp) & (~(0xffff << 0x0)))) | (((ut64) ((((st32) (Ps << 0x8)) | ((st32) Pt)) & 0xffff)) << 0x0)));
 	RzILOpPure *op_LSHIFT_9 = SHIFTL0(SN(64, 0xffff), SN(32, 0));
 	RzILOpPure *op_NOT_10 = LOGNOT(op_LSHIFT_9);
-	RzILOpPure *op_AND_12 = LOGAND(CAST(64, IL_FALSE, VARL("tmp")), op_NOT_10);
-	RzILOpPure *op_LSHIFT_15 = SHIFTL0(Ps, SN(32, 8));
-	RzILOpPure *op_OR_19 = LOGOR(CAST(32, MSB(op_LSHIFT_15), DUP(op_LSHIFT_15)), CAST(32, MSB(Pt), DUP(Pt)));
+	RzILOpPure *op_AND_12 = LOGAND(CAST(64, IL_FALSE, VARL("tmp32")), op_NOT_10);
+	RzILOpPure *op_LSHIFT_15 = SHIFTL0(CAST(32, IL_FALSE, Ps), SN(32, 8));
+	RzILOpPure *op_OR_19 = LOGOR(CAST(32, MSB(op_LSHIFT_15), DUP(op_LSHIFT_15)), CAST(32, IL_FALSE, Pt));
 	RzILOpPure *op_AND_21 = LOGAND(op_OR_19, SN(32, 0xffff));
 	RzILOpPure *op_LSHIFT_26 = SHIFTL0(CAST(64, IL_FALSE, op_AND_21), SN(32, 0));
 	RzILOpPure *op_OR_28 = LOGOR(CAST(64, IL_FALSE, op_AND_12), op_LSHIFT_26);
-	RzILOpEffect *op_ASSIGN_30 = SETL("tmp", CAST(32, IL_FALSE, op_OR_28));
+	RzILOpEffect *op_ASSIGN_30 = SETL("tmp32", CAST(32, IL_FALSE, op_OR_28));
 
 	// tmp = ((ut32) (((ut64) (((st64) tmp) & (~(0xffff << 0x10)))) | (((ut64) ((((st32) (Ps << 0x8)) | ((st32) Pt)) & 0xffff)) << 0x10)));
 	RzILOpPure *op_LSHIFT_36 = SHIFTL0(SN(64, 0xffff), SN(32, 16));
 	RzILOpPure *op_NOT_37 = LOGNOT(op_LSHIFT_36);
-	RzILOpPure *op_AND_39 = LOGAND(CAST(64, IL_FALSE, VARL("tmp")), op_NOT_37);
-	RzILOpPure *op_LSHIFT_41 = SHIFTL0(DUP(Ps), SN(32, 8));
-	RzILOpPure *op_OR_44 = LOGOR(CAST(32, MSB(op_LSHIFT_41), DUP(op_LSHIFT_41)), CAST(32, MSB(DUP(Pt)), DUP(Pt)));
+	RzILOpPure *op_AND_39 = LOGAND(CAST(64, IL_FALSE, VARL("tmp32")), op_NOT_37);
+	RzILOpPure *op_LSHIFT_41 = SHIFTL0(CAST(32, IL_FALSE, DUP(Ps)), SN(32, 8));
+	RzILOpPure *op_OR_44 = LOGOR(CAST(32, MSB(op_LSHIFT_41), DUP(op_LSHIFT_41)), CAST(32, IL_FALSE, DUP(Pt)));
 	RzILOpPure *op_AND_46 = LOGAND(op_OR_44, SN(32, 0xffff));
 	RzILOpPure *op_LSHIFT_51 = SHIFTL0(CAST(64, IL_FALSE, op_AND_46), SN(32, 16));
 	RzILOpPure *op_OR_53 = LOGOR(CAST(64, IL_FALSE, op_AND_39), op_LSHIFT_51);
-	RzILOpEffect *op_ASSIGN_55 = SETL("tmp", CAST(32, IL_FALSE, op_OR_53));
+	RzILOpEffect *op_ASSIGN_55 = SETL("tmp32", CAST(32, IL_FALSE, op_OR_53));
 
 	// i = ((ut32) 0x1);
 	RzILOpEffect *op_ASSIGN_59 = SETL("i", CAST(32, IL_FALSE, SN(32, 1)));
@@ -378,9 +378,9 @@ RzILOpEffect *hex_il_op_c4_fastcorner9_not(HexInsnPktBundle *bundle) {
 	RzILOpEffect *seq_66 = SEQN(2, op_ASSIGN_hybrid_tmp_65, op_INC_63);
 
 	// tmp = (tmp & (tmp >> 0x1));
-	RzILOpPure *op_RSHIFT_68 = SHIFTR0(VARL("tmp"), SN(32, 1));
-	RzILOpPure *op_AND_69 = LOGAND(VARL("tmp"), op_RSHIFT_68);
-	RzILOpEffect *op_ASSIGN_AND_70 = SETL("tmp", op_AND_69);
+	RzILOpPure *op_RSHIFT_68 = SHIFTR0(VARL("tmp32"), SN(32, 1));
+	RzILOpPure *op_AND_69 = LOGAND(VARL("tmp32"), op_RSHIFT_68);
+	RzILOpEffect *op_ASSIGN_AND_70 = SETL("tmp32", op_AND_69);
 
 	// seq(h_tmp156; tmp = (tmp & (tmp >> 0x1)));
 	RzILOpEffect *seq_71 = op_ASSIGN_AND_70;
@@ -396,7 +396,7 @@ RzILOpEffect *hex_il_op_c4_fastcorner9_not(HexInsnPktBundle *bundle) {
 	RzILOpEffect *seq_74 = SEQN(2, op_ASSIGN_59, for_73);
 
 	// Pd = ((st8) ((tmp == ((ut32) 0x0)) ? 0xff : 0x0));
-	RzILOpPure *op_EQ_78 = EQ(VARL("tmp"), CAST(32, IL_FALSE, SN(32, 0)));
+	RzILOpPure *op_EQ_78 = EQ(VARL("tmp32"), CAST(32, IL_FALSE, SN(32, 0)));
 	RzILOpPure *cond_81 = ITE(op_EQ_78, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_83 = WRITE_REG(bundle, Pd_op, CAST(8, MSB(cond_81), DUP(cond_81)));
 

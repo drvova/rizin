@@ -317,10 +317,10 @@ RZ_OWN RzILOpEffect *hex_fcirc_add(HexInsnPktBundle *bundle, const HexOp *RxV, R
 	RzILOpPure *op_ADD_33 = ADD(VARL("K_const"), CAST(32, IL_FALSE, SN(32, 2)));
 	RzILOpPure *op_LSHIFT_34 = SHIFTL0(SN(32, 1), op_ADD_33);
 	RzILOpPure *op_SUB_36 = SUB(op_LSHIFT_34, SN(32, 1));
-	RzILOpEffect *op_ASSIGN_38 = SETL("mask", op_SUB_36);
+	RzILOpEffect *op_ASSIGN_38 = SETL("circ_mask", op_SUB_36);
 
 	// start_addr = ((ut32) (Rx & (~mask)));
-	RzILOpPure *op_NOT_39 = LOGNOT(VARL("mask"));
+	RzILOpPure *op_NOT_39 = LOGNOT(VARL("circ_mask"));
 	RzILOpPure *op_AND_40 = LOGAND(READ_REG(pkt, Rx_op, false), op_NOT_39);
 	RzILOpEffect *op_ASSIGN_42 = SETL("start_addr", CAST(32, IL_FALSE, op_AND_40));
 
@@ -467,7 +467,7 @@ RZ_OWN RzILOpEffect *hex_clz32(RZ_BORROW RzILOpPure *t) {
 	RzILOpEffect *op_INC_59 = SETL("clz32_n", INC(VARL("clz32_n"), 32));
 
 	// h_tmp0 = HYB(++clz32_n);
-	RzILOpEffect *op_ASSIGN_hybrid_tmp_61 = SETL("h_tmp0", VARL("clz32_n"));
+	RzILOpEffect *op_ASSIGN_hybrid_tmp_61 = SETL("clz32_ret", VARL("clz32_n"));
 
 	// seq(h_tmp0 = HYB(++clz32_n); HYB(++clz32_n));
 	RzILOpEffect *seq_62 = SEQN(2, op_ASSIGN_hybrid_tmp_61, op_INC_59);
@@ -593,7 +593,7 @@ RZ_OWN RzILOpEffect *hex_clz64(RZ_BORROW RzILOpPure *t) {
 	RzILOpEffect *op_INC_70 = SETL("clz64_n", INC(VARL("clz64_n"), 64));
 
 	// h_tmp0 = HYB(++clz64_n);
-	RzILOpEffect *op_ASSIGN_hybrid_tmp_72 = SETL("h_tmp0", VARL("clz64_n"));
+	RzILOpEffect *op_ASSIGN_hybrid_tmp_72 = SETL("clz64_ret", VARL("clz64_n"));
 
 	// seq(h_tmp0 = HYB(++clz64_n); HYB(++clz64_n));
 	RzILOpEffect *seq_73 = SEQN(2, op_ASSIGN_hybrid_tmp_72, op_INC_70);
@@ -634,13 +634,13 @@ RZ_OWN RzILOpEffect *hex_clo32(RZ_BORROW RzILOpPure *x) {
 	RzILOpEffect *clz32_call_1 = hex_clz32(op_NOT_0);
 
 	// h_tmp0 = clz32((~x));
-	RzILOpEffect *op_ASSIGN_hybrid_tmp_3 = SETL("h_tmp0", UNSIGNED(32, VARL("ret_val")));
+	RzILOpEffect *op_ASSIGN_hybrid_tmp_3 = SETL("clo32_ret", UNSIGNED(32, VARL("ret_val")));
 
 	// seq(clz32((~x)); h_tmp0 = clz32((~x)));
 	RzILOpEffect *seq_4 = SEQN(2, clz32_call_1, op_ASSIGN_hybrid_tmp_3);
 
 	// ret_val_ut32 = ((ut64) h_tmp0);
-	RzILOpEffect *set_return_val_7 = SETL("ret_val", CAST(64, IL_FALSE, VARL("h_tmp0")));
+	RzILOpEffect *set_return_val_7 = SETL("ret_val", CAST(64, IL_FALSE, VARL("clo32_ret")));
 
 	RzILOpEffect *instruction_sequence = SEQN(2, seq_4, set_return_val_7);
 	return instruction_sequence;
@@ -655,13 +655,13 @@ RZ_OWN RzILOpEffect *hex_clo64(RZ_BORROW RzILOpPure *x) {
 	RzILOpEffect *clz64_call_1 = hex_clz64(op_NOT_0);
 
 	// h_tmp0 = clz64((~x));
-	RzILOpEffect *op_ASSIGN_hybrid_tmp_3 = SETL("h_tmp0", UNSIGNED(64, VARL("ret_val")));
+	RzILOpEffect *op_ASSIGN_hybrid_tmp_3 = SETL("clo64_ret", UNSIGNED(64, VARL("ret_val")));
 
 	// seq(clz64((~x)); h_tmp0 = clz64((~x)));
 	RzILOpEffect *seq_4 = SEQN(2, clz64_call_1, op_ASSIGN_hybrid_tmp_3);
 
 	// ret_val_ut64 = h_tmp0;
-	RzILOpEffect *set_return_val_6 = SETL("ret_val", VARL("h_tmp0"));
+	RzILOpEffect *set_return_val_6 = SETL("ret_val", VARL("clo64_ret"));
 
 	RzILOpEffect *instruction_sequence = SEQN(2, seq_4, set_return_val_6);
 	return instruction_sequence;
@@ -786,13 +786,13 @@ RZ_OWN RzILOpEffect *hex_fbrev(RZ_BORROW RzILOpPure *addr) {
 	RzILOpEffect *revbit16_call_3 = hex_revbit16(CAST(16, IL_FALSE, addr));
 
 	// h_tmp0 = revbit16(((ut16) addr));
-	RzILOpEffect *op_ASSIGN_hybrid_tmp_5 = SETL("h_tmp0", UNSIGNED(16, VARL("ret_val")));
+	RzILOpEffect *op_ASSIGN_hybrid_tmp_5 = SETL("fbrev_ret", UNSIGNED(16, VARL("ret_val")));
 
 	// seq(revbit16(((ut16) addr)); h_tmp0 = revbit16(((ut16) addr)));
 	RzILOpEffect *seq_6 = SEQN(2, revbit16_call_3, op_ASSIGN_hybrid_tmp_5);
 
 	// ret_val_ut32 = ((ut64) deposit32(addr, 0x0, 0x10, ((ut32) h_tmp0)));
-	RzILOpEffect *set_return_val_11 = SETL("ret_val", CAST(64, IL_FALSE, DEPOSIT32(DUP(addr), SN(32, 0), SN(32, 16), CAST(32, IL_FALSE, VARL("h_tmp0")))));
+	RzILOpEffect *set_return_val_11 = SETL("ret_val", CAST(64, IL_FALSE, DEPOSIT32(DUP(addr), SN(32, 0), SN(32, 16), CAST(32, IL_FALSE, VARL("fbrev_ret")))));
 
 	RzILOpEffect *instruction_sequence = SEQN(2, seq_6, set_return_val_11);
 	return instruction_sequence;
@@ -912,6 +912,47 @@ RZ_IPI RZ_OWN RzILOpPure *hex_get_rf_property_val(const HexRegFieldProperty prop
 		break;
 	}
 	return r;
+}
+
+/**
+ * \brief The base address of a GP relative memory access. It is 0 if the
+ * offset is constant extended: the extended constant is an absolute address.
+ */
+RZ_IPI RZ_OWN RzILOpPure *hex_get_gp_base(RZ_BORROW HexPkt *pkt, const HexInsn *hi) {
+	rz_return_val_if_fail(pkt && hi, NULL);
+	const HexInsnContainer *prev;
+	RzListIter *it;
+	rz_list_foreach (pkt->bin, it, prev) {
+		if (prev->identifier == HEX_INS_A4_EXT && prev->addr + HEX_INSN_SIZE == hi->addr) {
+			return U32(0);
+		}
+	}
+	const HexOp gp_op = ALIAS2OP(HEX_REG_ALIAS_GP, false);
+	return READ_REG(pkt, &gp_op, false);
+}
+
+/**
+ * \brief Converts a double to an integer of \p width bits. Values which are
+ * out of range saturate, NaN gives an integer with all bits set.
+ */
+RZ_IPI RZ_OWN RzILOpPure *hex_d_to_int_sat(ut32 width, bool is_signed, RzFloatRMode mode, RZ_OWN RzILOpPure *fval) {
+	rz_return_val_if_fail((width == 32 || width == 64) && fval, NULL);
+	RzILOpPure *val;
+	if (is_signed) {
+		val = ITE(FGE(DUP(fval), F64(0x1p63)), S64(ST64_MAX), ITE(FLT(DUP(fval), F64(-0x1p63)), S64(ST64_MIN), F2SINT(64, mode, DUP(fval))));
+	} else {
+		val = ITE(FGE(DUP(fval), F64(0x1p64)), U64(UT64_MAX), ITE(FLT(DUP(fval), F64(0.0)), U64(0), F2INT(64, mode, DUP(fval))));
+	}
+	if (width == 32) {
+		// Rounding has to be done before the range check.
+		RzILOpPure *wide = val;
+		if (is_signed) {
+			val = ITE(SGT(wide, S64(ST32_MAX)), S32(ST32_MAX), ITE(SLT(DUP(wide), S64(ST32_MIN)), S32(ST32_MIN), CAST(32, IL_FALSE, DUP(wide))));
+		} else {
+			val = ITE(UGT(wide, U64(UT32_MAX)), U32(UT32_MAX), CAST(32, IL_FALSE, DUP(wide)));
+		}
+	}
+	return ITE(IS_FNAN(fval), UN(width, UT64_MAX), val);
 }
 
 /**
