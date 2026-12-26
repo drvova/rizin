@@ -103,6 +103,75 @@ static void arcompact_branch(RzAnalysisOp *op, ut64 addr, st64 offset, ut8 delay
 	arcompact_jump(op, addr, (addr & ~3) + offset, delay);
 }
 
+/**
+ * \brief Whether a long immediate follows the 32-bit instruction \p word.
+ *
+ * Register 62 stands for it as a source. As a destination, it only discards the result.
+ */
+static bool arcompact_has_limm(ut32 word) {
+	const ut8 opcode = word >> 27;
+	const ut8 subopcode = (word >> 16) & 0x3f;
+	const ut8 format = (word >> 22) & 3;
+	const ut8 a = word & 0x3f;
+	const bool b = ((word & 0x07000000) >> 24 | (word & 0x7000) >> 9) == ARC_REG_LIMM;
+	const bool c = ((word & 0xfc0) >> 6) == ARC_REG_LIMM;
+	const bool c_is_reg = format == 0 || (format == 3 && !(word & 0x20));
+
+	switch (opcode) {
+	case 1: /* only compare and branch has operands */
+		return (word & 0x10000) && (b || (!(word & 0x10) && c));
+	case 2:
+		return b;
+	case 3:
+		return b || c;
+	case 4:
+		switch (subopcode) {
+		case 0x0a: /* mov, b is the destination */
+		case 0x20:
+		case 0x21:
+		case 0x22:
+		case 0x23: /* jumps */
+		case 0x29: /* flag */
+			return c && c_is_reg;
+		case 0x28: /* loop */
+			return false;
+		case 0x2a: /* lr, b is the destination */
+			return c && format == 0;
+		case 0x2b: /* sr */
+			return b || (c && format == 0);
+		case 0x2f:
+			if (a == 0x0c || a == 0x11) { /* ex and scond also read b */
+				return b || (c && format != 1);
+			}
+			if (a == 0x3f) { /* only sleep has an operand */
+				return (word >> 24 & 7) == 1 && c && format == 0;
+			}
+			break;
+		case 0x30:
+		case 0x31:
+		case 0x32:
+		case 0x33:
+		case 0x34:
+		case 0x35:
+		case 0x36:
+		case 0x37: /* load register + register, the format is the write-back mode */
+			return b || c;
+		}
+		break;
+	case 5:
+	case 6:
+	case 7:
+	case 8:
+		break;
+	default:
+		return false;
+	}
+	if (subopcode == 0x2f) { /* single operand, b is the destination */
+		return c && a != 0x3f && format != 1;
+	}
+	return b || (c && c_is_reg);
+}
+
 static void map_zz2refptr(RzAnalysisOp *op, ut8 mode_zz) {
 	switch (mode_zz) {
 	case 0: op->refptr = 4; break;
@@ -112,6 +181,17 @@ static void map_zz2refptr(RzAnalysisOp *op, ut8 mode_zz) {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		break;
 	}
+}
+
+/**
+ * \brief The offset of a load or store in bytes. The mode .AS scales it by the size of the data.
+ */
+static st64 arcompact_scaled_offset(const arc_fields *f) {
+	if (f->mode_aa != 3) {
+		return f->imm;
+	}
+	return f->imm * (f->mode_zz == 0 ? 4 : f->mode_zz == 2 ? 2
+							       : 1);
 }
 
 static int arcompact_genops_jmp(RzAnalysisOp *op, ut64 addr, arc_fields *f, ut64 basic_type) {
@@ -152,6 +232,7 @@ static int arcompact_genops_jmp(RzAnalysisOp *op, ut64 addr, arc_fields *f, ut64
 			return op->size;
 		}
 		op->type = type_ujmp;
+		op->delay = f->mode_n;
 		return op->size;
 	case 1: /* unconditional jumps via u6 imm */
 		op->type = basic_type;
@@ -181,6 +262,7 @@ static int arcompact_genops_jmp(RzAnalysisOp *op, ut64 addr, arc_fields *f, ut64
 
 			op->cond = map_cond2rizin(f->cond);
 			op->type = type_ucjmp;
+			op->delay = f->mode_n;
 			return op->size;
 		}
 
@@ -203,18 +285,7 @@ static int arcompact_genops(RzAnalysisOp *op, ut64 addr, ut32 words[2]) {
 	fields.b = (words[0] & 0x07000000) >> 24 | (words[0] & 0x7000) >> 9;
 	fields.mode_n = 0;
 
-	/* increase the size to cover any limm reg fields */
-	if (fields.b == ARC_REG_LIMM) {
-		op->size = 8;
-		fields.limm = words[1];
-		/* FIXME: MOV<.f> 0,x is encoded as fields.b == ARC_REG_LIMM, but no limm */
-	} else if ((fields.format == 0 || fields.format == 1) && (fields.a == ARC_REG_LIMM)) {
-		op->size = 8;
-		fields.limm = words[1];
-	} else if ((fields.format == 0) && (fields.c == ARC_REG_LIMM)) {
-		op->size = 8;
-		fields.limm = words[1];
-	} else if ((fields.format == 3) && ((fields.a & 0x20) == 0x20) && (fields.c == ARC_REG_LIMM)) {
+	if (arcompact_has_limm(words[0])) {
 		op->size = 8;
 		fields.limm = words[1];
 	}
@@ -431,7 +502,8 @@ static int arcompact_genops(RzAnalysisOp *op, ut64 addr, ut32 words[2]) {
 	case 0x35:
 	case 0x36:
 	case 0x37: /* Load Register-Register, 0x04, [0x30 - 0x37] */
-		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
+		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
+		map_zz2refptr(op, (fields.subopcode >> 1) & 3);
 		break;
 	}
 
@@ -514,12 +586,12 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 			fields.imm = SIGN_EXT_S9((words[0] & 0x00fe0000) >> 16 | (words[0] & 0x8000) >> 7);
 			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 
+			if (arcompact_has_limm(words[0])) {
+				op->size = 8;
+				fields.limm = words[1];
+			}
 			if (fields.format2 == 0) {
 				/* Branch on Compare Register-Register, 0x01, [0x1, 0x0] */
-				if (fields.b == ARC_REG_LIMM || fields.c == ARC_REG_LIMM) {
-					op->size = 8;
-					fields.limm = words[1];
-				}
 				/* TODO: cond codes (using the "br" mapping) */
 			} else {
 				/* Branch on Compare/Bit Test Register-Immediate, 0x01, [0x1, 0x1] */
@@ -554,7 +626,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		fields.a = (words[0] & 0x0000003f);
 		fields.b = (words[0] & 0x07000000) >> 24 | (words[0] & 0x7000) >> 9;
 		fields.imm = SIGN_EXT_S9((words[0] & 0x00ff0000) >> 16 | (words[0] & 0x8000) >> 7);
-		/* fields.mode_aa = (words[0] & 0x600) >> 9; */
+		fields.mode_aa = (words[0] & 0x600) >> 9;
 		fields.mode_zz = (words[0] & 0x180) >> 7;
 
 		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
@@ -572,7 +644,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 			op->ptr = fields.limm + fields.imm;
 			/* fields.aa is reserved - and ignored with limm */
 		} else if (fields.b == ARC_REG_PCL) { /* PCL */
-			op->ptr = (addr & ~3) + fields.imm;
+			op->ptr = (addr & ~3) + arcompact_scaled_offset(&fields);
 		}
 		/* TODO: set op with GP,FP,SP src/dst details */
 		break;
@@ -580,7 +652,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		fields.c = (words[0] & 0xfc0) >> 6;
 		fields.b = (words[0] & 0x07000000) >> 24 | (words[0] & 0x7000) >> 9;
 		fields.imm = SIGN_EXT_S9((words[0] & 0x00ff0000) >> 16 | (words[0] & 0x8000) >> 7);
-		/* ut8 mode_aa = (words[0] & 0x18) >> 3; */
+		fields.mode_aa = (words[0] & 0x18) >> 3;
 		fields.mode_zz = (words[0] & 0x6) >> 1;
 
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
@@ -590,7 +662,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		if (fields.b == ARC_REG_LIMM) {
 			op->size = 8;
 			fields.limm = words[1];
-			op->ptr = fields.limm;
+			op->ptr = fields.limm + fields.imm;
 		} else if (fields.c == ARC_REG_LIMM) {
 			op->size = 8;
 			fields.limm = words[1];
@@ -598,7 +670,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		}
 
 		if (fields.b == ARC_REG_PCL) { /* PCL */
-			op->ptr = (addr & ~3) + fields.imm;
+			op->ptr = (addr & ~3) + arcompact_scaled_offset(&fields);
 		}
 		/* TODO: set op with GP,FP,SP src/dst details */
 		break;
@@ -615,16 +687,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		fields.a = (words[0] & 0x0000003f);
 		fields.b = (words[0] & 0x07000000) >> 24 | (words[0] & 0x7000) >> 9;
 
-		if (fields.b == ARC_REG_LIMM) {
-			op->size = 8;
-			fields.limm = words[1];
-		} else if ((fields.format == 0 || fields.format == 1) && (fields.a == ARC_REG_LIMM)) {
-			op->size = 8;
-			fields.limm = words[1];
-		} else if ((fields.format == 0) && (fields.c == ARC_REG_LIMM)) {
-			op->size = 8;
-			fields.limm = words[1];
-		} else if ((fields.format == 3) && ((fields.a & 0x20) == 0x20) && (fields.c == ARC_REG_LIMM)) {
+		if (arcompact_has_limm(words[0])) {
 			op->size = 8;
 			fields.limm = words[1];
 		}
@@ -682,7 +745,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		/* fields.b	= (words[0] & 0x07000000) >> 24; dst, src1 */
 		fields.c = (words[0] & 0x00e00000) >> 21 | (words[0] & 0x00070000) >> 13; /* src2 */
 
-		if (fields.c == ARC_REG_LIMM) {
+		if (fields.c == ARC_REG_LIMM && fields.subopcode != 3) {
 			op->size = 6;
 			op->val = (words[0] & 0x0000ffff) << 16 | (words[1] & 0xffff0000) >> 16;
 		}
@@ -710,19 +773,17 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 			switch (fields.c) {
 			case 0: /* J_S [r]*/
 				op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
-				arcompact_jump(op, 0, 0, 0);
 				break;
 			case 1: /* J_S.D [r] */
 				op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
-				arcompact_jump(op, 0, 0, 1);
+				op->delay = 1;
 				break;
 			case 2: /* JL_S [r] */
 				op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
-				arcompact_jump(op, 0, 0, 0);
 				break;
 			case 3: /* JL_S.D [r] */
 				op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
-				arcompact_jump(op, 0, 0, 1);
+				op->delay = 1;
 				break;
 			case 4:
 			case 5: /* Reserved - instruction error */
@@ -736,7 +797,6 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 				switch (fields.b) {
 				case 0: /* nop_s */
 					op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-					op->size = 4;
 					break;
 				case 1:
 				case 2:
@@ -826,7 +886,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 			op->type = RZ_ANALYSIS_OP_TYPE_SAR;
 			break;
 		case 0x1d: /* Logical shift right by one */
-			op->type = RZ_ANALYSIS_OP_TYPE_SHL;
+			op->type = RZ_ANALYSIS_OP_TYPE_SHR;
 			break;
 		case 0x1e:
 			op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
@@ -860,8 +920,8 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		case 0: /* Multiple arithmetic shift left */
 			op->type = RZ_ANALYSIS_OP_TYPE_SAL;
 			break;
-		case 1: /* Multiple logical shift left */
-			op->type = RZ_ANALYSIS_OP_TYPE_SHL;
+		case 1: /* Multiple logical shift right */
+			op->type = RZ_ANALYSIS_OP_TYPE_SHR;
 			break;
 		case 2: /* Multiple arithmetic shift right */
 			op->type = RZ_ANALYSIS_OP_TYPE_SAR;
@@ -945,7 +1005,6 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 			op->type = RZ_ANALYSIS_OP_TYPE_ADD;
 			break;
 		}
-		op->type = RZ_ANALYSIS_OP_TYPE_UNK;
 		break;
 	case 0x1a: /* Load PCL-Relative, 0x1A */
 		fields.c = (words[0] & 0x00ff0000) >> 14;
@@ -1004,27 +1063,66 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 	return op->size;
 }
 
-static int arc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
-	const ut8 *b = (ut8 *)data;
+/**
+ * \brief Whether a long immediate follows the ARCtangent-A4 instruction \p word.
+ */
+static bool arctangent_has_limm(ut32 word) {
+	const ut8 opcode = word >> 27;
+	const bool b = ((word >> 15) & 0x3f) == ARC_REG_LIMM;
+	const bool c = ((word >> 9) & 0x3f) == ARC_REG_LIMM;
+	switch (opcode) {
+	case 1: /* ld and lr, c has other bits */
+	case 7: /* jumps */
+		return b;
+	case 3: /* single operand, c is a part of the opcode */
+		return b && ((word >> 9) & 0x3f) != 0x3f;
+	case 4:
+	case 5:
+	case 6: /* branches and loops */
+		return false;
+	default:
+		return b || c;
+	}
+}
 
+/**
+ * \brief The target of a jump to an immediate, which has the layout of the status register: PC[25:2] and flags.
+ */
+static ut32 arctangent_jump_target(ut32 status) {
+	return (status & 0xffffff) << 2;
+}
+
+static int arc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
 	if (analysis->bits == 16) {
 		return arcompact_op(analysis, op, addr, data, len);
 	}
 
 	/* ARCtangent A4 */
+	const ut32 word = len > 3 ? rz_read_ble32(data, analysis->big_endian) : 0;
+	const bool has_limm = arctangent_has_limm(word);
+	if (has_limm && len < 8) {
+		return 0;
+	}
 	op->size = 4;
 	op->fail = addr + 4;
-	ut8 basecode = (len > 3) ? ((b[3] & 0xf8) >> 3) : 0;
-	switch (basecode) {
+	if (has_limm) {
+		op->size = 8;
+		op->fail = addr + 8;
+	}
+	switch (word >> 27) {
 	case 0x04: /* Branch */
 	case 0x05: /* Branch with Link */
 	case 0x06: /* Loop */
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = addr + 4 + ((rz_read_le32(&data[0]) & 0x07ffff80) >> (7 - 2));
+		op->jump = addr + 4 + sign_ext(22, (word & 0x07ffff80) >> (7 - 2));
 		break;
 	case 0x07: /* Conditional Jump and Jump with Link */
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = 0;
+		if (has_limm) {
+			op->jump = arctangent_jump_target(rz_read_ble32(data + 4, analysis->big_endian));
+		} else if (((word >> 15) & 0x3f) > 60) {
+			op->jump = arctangent_jump_target(sign_ext(9, word & 0x1ff));
+		}
 		break;
 	case 0x08:
 	case 0x09:
@@ -1041,7 +1139,7 @@ static int arc_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *
 		op->type = RZ_ANALYSIS_OP_TYPE_OR;
 		break;
 	case 0x0f:
-		if ((b[0] == 0xff) && (b[1] == 0xff)) {
+		if (word == 0x7fffffff) {
 			op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 			break;
 		}

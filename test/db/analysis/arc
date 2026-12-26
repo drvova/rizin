@@ -143,13 +143,30 @@ e asm.arch=arc
 e cfg.bigendian=false
 e asm.bits=16
 s 0x40
-wx 430ed371
+wx 430ed301
 ao~type,jump,fail,delay
 EOF
 EXPECT=<<EOF
 type: cjmp
 jump: 0x00000082
 fail: 0x00000044
+EOF
+RUN
+
+NAME=arcompact: [BRcc limm,imm]
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=16
+s 0x40
+wx 430ed371 21436587
+ao~type,jump,fail,delay
+EOF
+EXPECT=<<EOF
+type: cjmp
+jump: 0x00000082
+fail: 0x00000048
 EOF
 RUN
 
@@ -160,13 +177,31 @@ e asm.arch=arc
 e cfg.bigendian=false
 e asm.bits=16
 s 0x40
-wx 430ef371
+wx 430ef301
 ao~type,jump,fail,delay
 EOF
 EXPECT=<<EOF
 type: cjmp
 jump: 0x00000082
 fail: 0x00000044
+delay: 1
+EOF
+RUN
+
+NAME=arcompact: [BRcc.D limm,imm]
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=16
+s 0x40
+wx 430ef371 21436587
+ao~type,jump,fail,delay
+EOF
+EXPECT=<<EOF
+type: cjmp
+jump: 0x00000082
+fail: 0x00000048
 delay: 1
 EOF
 RUN
@@ -443,14 +478,13 @@ ao~type,fail,cond
 EOF
 EXPECT=<<EOF
 type: cjmp
-fail: 0x00000044
+fail: 0x00000048
 cond: mi
 EOF
 RUN
 
 NAME=arcompact: [Jcc limm] limm val
 FILE=malloc://512
-BROKEN=1
 CMDS=<<EOF
 e asm.arch=arc
 e cfg.bigendian=false
@@ -1050,7 +1084,6 @@ RUN
 
 NAME=ARC4 ISA instruction length
 FILE=malloc://64
-BROKEN=1
 CMDS=<<EOF
 e asm.arch=arc
 e cfg.bigendian=false
@@ -1062,6 +1095,200 @@ EOF
 EXPECT=<<EOF
 size: 8
 size: 4
+EOF
+RUN
+
+NAME=ARCompact: lengths with register 62
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=16
+wx 0022fe00 @ 0
+wx 0a27800f34127856 @ 4
+wx 2f21870f34127856 @ 12
+wx 6f21870f @ 20
+wx 2a264071 @ 24
+wx 3026407134127856 @ 28
+wx c021810f34127856 @ 36
+wx c0208100 @ 44
+wx df70 @ 48
+wx e078 @ 50
+pi 9
+ao 10~size
+EOF
+EXPECT=<<EOF
+add 0, r2, r3
+mov r7, 0x12345678
+extb r1, 0x12345678
+extb r1, 62
+lr 0,[r5]
+ld r0, [0x12345678, r5]
+add.z r1, r1, 0x12345678
+add.z r0, r0, r2
+mov_s 0, r0
+size: 4
+size: 8
+size: 8
+size: 4
+size: 4
+size: 8
+size: 8
+size: 4
+size: 2
+size: 2
+EOF
+RUN
+
+NAME=ARCompact: big endian length
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=true
+e asm.bits=16
+wx 200a0f8012345678
+pi 1
+ao~size
+EOF
+EXPECT=<<EOF
+mov r0, 0x12345678
+size: 8
+EOF
+RUN
+
+NAME=arcompact: types of shifts, gp-relative and indexed loads
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=16
+wx 3d79 @ 0
+wx 22b8 @ 2
+wx 04c8 @ 4
+wx 04ce @ 6
+wx 3020c000 @ 8
+wx 3220c000 @ 12
+wx 3420c000 @ 16
+ao 7~type:,refptr
+EOF
+EXPECT=<<EOF
+refptr: 0
+type: shr
+refptr: 0
+type: shr
+refptr: 0
+type: load
+refptr: 0
+type: add
+refptr: 4
+type: load
+refptr: 1
+type: load
+refptr: 2
+type: load
+EOF
+RUN
+
+NAME=arcompact: jumps to registers
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=16
+wx 0079 @ 0
+wx 21208000 @ 2
+wx 23208000 @ 6
+wx e1208100 @ 10
+ao 4~type:,jump,fail,delay
+EOF
+EXPECT=<<EOF
+type: ujmp
+type: ujmp
+delay: 1
+type: ucall
+delay: 1
+type: ucjmp
+delay: 1
+EOF
+RUN
+
+NAME=arcompact: scaled and limm based addresses
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=16
+wx 0417 0476 @ 0
+wx 041f 1870 @ 4
+wx 041e 0070 34127856 @ 8
+ao 3~type:,ptr
+EOF
+EXPECT=<<EOF
+ptr: 0x00000010
+refptr: 4
+type: load
+ptr: 0x00000014
+refptr: 4
+type: store
+ptr: 0x1234567c
+refptr: 4
+type: store
+EOF
+RUN
+
+NAME=arc4: backward branch
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=32
+s 0x100
+wx 80f8ff27
+pi 1
+ao~jump
+EOF
+EXPECT=<<EOF
+b 0x000000c8
+jump: 0x000000c8
+EOF
+RUN
+
+NAME=arc4: big endian
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=true
+e asm.bits=32
+s 0x40
+wx 20030022
+pi 1
+ao~type:,jump,size
+EOF
+EXPECT=<<EOF
+bnz.d 0x00001844
+size: 4
+type: cjmp
+jump: 0x00001844
+EOF
+RUN
+
+NAME=arc4: jump to a long immediate
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=32
+s 0x40
+wx 00001f38 00100000
+pi 1
+ao~type:,jump,fail,size
+EOF
+EXPECT=<<EOF
+j 0x00004000
+size: 8
+type: cjmp
+jump: 0x00004000
+fail: 0x00000048
 EOF
 RUN
 
