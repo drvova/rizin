@@ -75,3 +75,11 @@ EXPECT_ERR=<<EOF
 does not set name or arg for syscall
 EOF
 RUN
+
+NAME=rz-gg from stdin without a newline at the end
+FILE==
+CMDS=!printf 'main@global(128) {\n .var0 = 1;\n}' | rz-gg -k linux -a x86 -b 32 -
+EXPECT=<<EOF
+5589e581ec80000000bb00000000bb01000000899d0400000081c4800000005dc3
+EOF
+RUN
