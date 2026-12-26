@@ -1246,7 +1246,7 @@ static bool meta_for_reloc(RzCore *r, RzBinObject *binobj, RzBinReloc *reloc, bo
 
 static bool is_section_symbol(RzBinSymbol *s) {
 	/* workaround for some bin plugs (e.g. ELF) */
-	if (!s || *s->name) {
+	if (!s || RZ_STR_ISNOTEMPTY(s->name)) {
 		return false;
 	}
 	return (s->type && !strcmp(s->type, RZ_BIN_TYPE_SECTION_STR));
@@ -4483,7 +4483,7 @@ RZ_API RzCmdStatus rz_core_bin_class_apply_print(RZ_NONNULL RzCore *core, RZ_NON
 	rz_return_val_if_fail(core && classname, RZ_CMD_STATUS_ERROR);
 
 	RzBinObject *o = rz_bin_cur_object(core->bin);
-	const RzPVector *classes = rz_bin_object_get_classes(o);
+	const RzPVector *classes = o ? rz_bin_object_get_classes(o) : NULL;
 	if (!classes) {
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -5167,8 +5167,6 @@ static void core_bin_file_print(RzCore *core, RzBinFile *bf, RzCmdStateOutput *s
 	rz_return_if_fail(core && bf && bf->o);
 
 	const char *name = bf ? bf->file : NULL;
-	RzBinObject *o = rz_bin_cur_object(core->bin);
-	(void)rz_bin_object_get_info(o); // XXX is this necssary for proper iniitialization
 	ut32 bin_sz = bf ? bf->size : 0;
 	RzBinObject *obj = bf->o;
 	RzBinInfo *info = obj->info;

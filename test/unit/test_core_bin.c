@@ -1331,6 +1331,22 @@ bool test_bin_print_without_object(void) {
 	mu_end;
 }
 
+bool test_bin_apply_reloc_without_symbol_name(void) {
+	RzCore *core = rz_core_new();
+	RzBinSymbol symbol = { .type = RZ_BIN_TYPE_FUNC_STR };
+	RzBinReloc reloc = { .type = RZ_BIN_RELOC_32, .symbol = &symbol, .vaddr = 0x1000 };
+	RzBinReloc *list[] = { &reloc };
+	RzBinRelocStorage relocs = { .relocs = list, .relocs_count = 1 };
+	RzBinInfo info = { 0 };
+	RzBinPlugin plugin = { .name = "mock" };
+	RzBinObject object = { .relocs = &relocs, .info = &info, .plugin = &plugin };
+	RzBinFile file = { .o = &object, .rbin = core->bin };
+	mu_assert_true(rz_core_bin_apply_relocs(core, &file, true), "relocations applied");
+	mu_assert_null(rz_flag_get_at(core->flags, 0x1000, false), "no name, no flag");
+	rz_core_free(core);
+	mu_end;
+}
+
 bool test_bin_load_without_descriptor(void) {
 	RzBinPlugin plugin = mock_plugin;
 	plugin.info = NULL; // no virtual addresses
@@ -1541,6 +1557,7 @@ bool all_tests() {
 	mu_run_test(test_core_bin_info_print_null_object);
 	mu_run_test(test_bin_class_as_source_malformed);
 	mu_run_test(test_bin_print_without_object);
+	mu_run_test(test_bin_apply_reloc_without_symbol_name);
 	mu_run_test(test_bin_load_without_descriptor);
 	mu_run_test(test_bin_class_field_flags);
 	mu_run_test(test_bin_fields_print_named_format);
