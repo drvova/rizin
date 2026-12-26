@@ -87,6 +87,9 @@ ODIN_PLUGIN_WITH_PARSER(x86_zydis)
 ODIN_PLUGIN(xap)
 ODIN_PLUGIN(xcore_cs)
 ODIN_PLUGIN(xtensa_cs)
+#if WITH_GPL
+ODIN_ASM_PLUGIN(lanai_gnu)
+#endif
 #pragma GCC visibility pop
 
 /**

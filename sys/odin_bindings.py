@@ -91,8 +91,13 @@ def split(path):
     declarations = []
     current = []
     has_code = False
+    raw = False
     for line in path.read_text(encoding="utf-8").split("\n"):
-        starts = line and not line[0].isspace() and line[0] not in "})"
+        # The lines of a raw string can start in the first column.
+        starts = line and not raw and not line[0].isspace() and line[0] not in "})"
+        # What is left of a complete string has no quotes.
+        quotes = line if raw else re.sub(r"//.*", "", STRING.sub("", line))
+        raw ^= quotes.count("`") % 2 == 1
         if starts and has_code:
             declarations.append(current)
             current = []
