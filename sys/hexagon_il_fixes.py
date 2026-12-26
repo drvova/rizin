@@ -196,8 +196,13 @@ def apply(rule, text, path):
         if len(re.findall(rule.corrected, code(function), re.S)) == rule.count:
             continue
         function, n = re.subn(rule.fault, rule.correction, function, flags=re.S)
-        if n != rule.count or len(re.findall(rule.corrected, code(function), re.S)) != n:
-            sys.exit(f"{path}: {match.group(1)} has an unknown form ({n}): {rule.fault}")
+        if (
+            n != rule.count
+            or len(re.findall(rule.corrected, code(function), re.S)) != n
+        ):
+            sys.exit(
+                f"{path}: {match.group(1)} has an unknown form ({n}): {rule.fault}"
+            )
         text = text[: match.start()] + function + text[match.end() :]
     return text
 
@@ -239,7 +244,9 @@ def rename_locals(text, path):
         return function
 
     return re.sub(
-        r"(?ms)^RzILOpEffect \*(\w+)\(HexInsnPktBundle \*bundle\) \{\n.*?^\}\n", rename, text
+        r"(?ms)^RzILOpEffect \*(\w+)\(HexInsnPktBundle \*bundle\) \{\n.*?^\}\n",
+        rename,
+        text,
     )
 
 

@@ -194,10 +194,10 @@ typedef struct {
 	RzBitVector *slot_cancelled; ///< Flags for cancelled slots. If bit at (1 << slot i) is set, slot i is cancelled.
 	RzBitVector *pred_read; ///< Predicate register (P0-P3) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *pred_tmp_read; ///< Tmp predicate register (P0-P3) read, if flags set at (1 << reg_num) are set.
-	RzBitVector *pred_written; ///< Predicate register (P0-P3) written, if flags set at (1 << reg_num) are set.
+	RzBitVector *pred_written; ///< Predicate register (P0-P3) written, if flags set at (1 << reg_num) are set. While the effect of an op is built: only by this op.
 	RzBitVector *gpr_read; ///< GPR register (R0-R31) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *gpr_tmp_read; ///< Tmp GPR register (R0-R31) read, if flags set at (1 << reg_num) are set.
-	RzBitVector *gpr_written; ///< GPR register (R0-R31) written, if flags set at (1 << reg_num) are set.
+	RzBitVector *gpr_written; ///< GPR register (R0-R31) written, if flags set at (1 << reg_num) are set. While the effect of an op is built: only by this op.
 	RzBitVector *sys_read; ///< System register (S0-S75...) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *sys_tmp_read; ///< TmpSystem register (S0-S75...) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *sys_written; ///< System register (S0-S75...) written, if flags set at (1 << reg_num) are set.

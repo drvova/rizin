@@ -262,11 +262,15 @@ static RZ_OWN RzILOpEffect *hex_pkt_to_il_seq(HexPkt *pkt) {
 	HexInsnPktBundle bundle;
 	bundle_init(&bundle);
 	RzILOpEffect *complete_seq = EMPTY();
+	// While an op is built these hold only what the op writes, for the commit what all ops wrote.
 	RzBitVector *pred_written = pkt->il_op_stats.pred_written;
-	ut32 all_preds = 0; // The predicates which were written by any of the ops before
+	RzBitVector *gpr_written = pkt->il_op_stats.gpr_written;
+	ut32 all_preds = 0;
+	ut32 all_gprs = 0;
 	for (ut32 i = 0; i < rz_pvector_len(pkt->il_ops); ++i) {
 		const HexILOp *op = rz_pvector_at(pkt->il_ops, i);
 		rz_bv_set_from_ut64(pred_written, op == &hex_pkt_commit ? all_preds : 0);
+		rz_bv_set_from_ut64(gpr_written, op == &hex_pkt_commit ? all_gprs : 0);
 		RzILOpEffect *effect = hex_il_op_to_effect(op, pkt, &bundle);
 		if (!effect) {
 			rz_il_op_effect_free(complete_seq);
@@ -277,6 +281,7 @@ static RZ_OWN RzILOpEffect *hex_pkt_to_il_seq(HexPkt *pkt) {
 			effect = and_pred_writes(effect, preds & all_preds);
 		}
 		all_preds |= preds;
+		all_gprs |= rz_bv_to_ut32(gpr_written);
 		complete_seq = SEQ2(complete_seq, effect);
 	}
 	return complete_seq;
@@ -770,13 +775,14 @@ static inline bool read_cond_faulty(RzILOpPure *low_val, RzILOpPure *high_val, u
 }
 
 /**
- * \brief Checks for rw registers (e.g. Rx) if reads and writes overlap.
+ * \brief Checks for rw registers (e.g. Rx) if the current op has already written them.
+ * The writes of other instructions do not matter: all instructions of a packet read the old values.
  *
  * \param pkt The packet of the current instruction.
  * \param op The operand to check.
  * \param reg_num The number of the register to check.
  *
- * \return true If the register is a "x" register and it was read and written before.
+ * \return true If the register is a "x" register and it was written before.
  * \return false Otherwise.
  */
 static bool x_reg_rw_overlap(const HexPkt *pkt, const HexOp *op, ut32 reg_num) {
@@ -787,19 +793,19 @@ static bool x_reg_rw_overlap(const HexPkt *pkt, const HexOp *op, ut32 reg_num) {
 		return false;
 	case HEX_REG_CLASS_SYS_REGS:
 	case HEX_REG_CLASS_SYS_REGS64:
-		return (rz_bv_get(pkt->il_op_stats.sys_written, reg_num)) && (rz_bv_get(pkt->il_op_stats.sys_read, reg_num)) && op->isa_id == 'x';
+		return rz_bv_get(pkt->il_op_stats.sys_written, reg_num) && op->isa_id == 'x';
 	case HEX_REG_CLASS_INT_REGS:
 	case HEX_REG_CLASS_INT_REGS_LOW8:
 	case HEX_REG_CLASS_GENERAL_SUB_REGS:
 	case HEX_REG_CLASS_DOUBLE_REGS:
 	case HEX_REG_CLASS_GENERAL_DOUBLE_LOW8_REGS:
-		return (rz_bv_get(pkt->il_op_stats.gpr_written, reg_num)) && (rz_bv_get(pkt->il_op_stats.gpr_read, reg_num)) && op->isa_id == 'x';
+		return rz_bv_get(pkt->il_op_stats.gpr_written, reg_num) && op->isa_id == 'x';
 	case HEX_REG_CLASS_MOD_REGS:
 	case HEX_REG_CLASS_CTR_REGS:
 	case HEX_REG_CLASS_CTR_REGS64:
-		return (rz_bv_get(pkt->il_op_stats.ctr_written, reg_num)) && (rz_bv_get(pkt->il_op_stats.ctr_read, reg_num)) && op->isa_id == 'x';
+		return rz_bv_get(pkt->il_op_stats.ctr_written, reg_num) && op->isa_id == 'x';
 	case HEX_REG_CLASS_PRED_REGS:
-		return (rz_bv_get(pkt->il_op_stats.pred_written, reg_num)) && (rz_bv_get(pkt->il_op_stats.pred_read, reg_num)) && op->isa_id == 'x';
+		return rz_bv_get(pkt->il_op_stats.pred_written, reg_num) && op->isa_id == 'x';
 	}
 }
 

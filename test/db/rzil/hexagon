@@ -1911,3 +1911,29 @@ C6 = 0x0
  R5: 0xffffffff
 EOF
 RUN
+
+NAME=Hexagon accumulation in a packet which writes the register twice
+ARGS=-a hexagon
+FILE=malloc://0x1000
+CMDS=<<EOF
+s 0x200
+wx 224002b022c403ef
+pi 2
+aezi
+aezv R2 0x10
+aezv R2_tmp 0x10
+aezv R3 0x100
+aezv R4 0x1000
+aezs
+aezv R2
+EOF
+EXPECT=<<EOF
+/   R2 = add(R2,##0x1)
+\   R2 += add(R3,R4)
+R2 = 0x10
+R2_tmp = 0x10
+R3 = 0x100
+R4 = 0x1000
+ R2: 0x00001110
+EOF
+RUN
