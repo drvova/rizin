@@ -49,6 +49,7 @@ static char *meta_string_escape(RzCore *core, RzAnalysisMetaItem *mi) {
 	case RZ_STRING_ENC_UTF32LE:
 	case RZ_STRING_ENC_UTF32BE:
 	case RZ_STRING_ENC_UTF8:
+	case RZ_STRING_ENC_MUTF8:
 		// All strings that are put into the metadata are already converted
 		esc_str = rz_str_escape_utf8(mi->str, &opt);
 		break;
