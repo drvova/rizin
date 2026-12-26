@@ -49,8 +49,8 @@ nth vaddr bind type lib name
 [Entries]
      vaddr      paddr     hvaddr      haddr type    
 ----------------------------------------------------
-0x80001000 0x00001000 0x80001000 0x00001000 init
 0x04000040 0x00000040 0x04000040 0x00000040 program
+0x80001000 0x00001000 0x80001000 0x00001000 init
 
 [Exports]
 nth paddr vaddr bind type size lib name 
