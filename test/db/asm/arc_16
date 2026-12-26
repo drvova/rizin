@@ -39,6 +39,8 @@ d "mpy r1, r2, r3" 1a22c100
 d "mpyh r1, r2, r3" 1b22c100
 d "mpyhu r1, r2, r3" 1c22c100
 d "mpyu r1, r2, r3" 1d22c100
+d "mul64 0, r1, r2" 0429be00
+d "mul64.nz 0, r1, r1" c4294200
 d "neg_s r1, r1" 3379
 d "nop " 4a260070
 d "nop_s " e078

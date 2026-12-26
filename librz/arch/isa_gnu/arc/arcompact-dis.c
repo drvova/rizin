@@ -2635,6 +2635,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 
 		write_instr_name();
 		if (mul) {
+			fieldAisReg = 0;
 			/* For Multiply instructions, the first operand is 0 */
 			WRITE_FORMAT_x(A);
 			WRITE_FORMAT_COMMA_x(B);
