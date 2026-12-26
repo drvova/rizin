@@ -17,9 +17,16 @@ import util "rz:util/odin"
 // The number of this register stands for the long immediate behind the instruction.
 ARC_LONG_IMMEDIATE :: 62
 
+ARC_REGISTER_GP :: 26
+ARC_REGISTER_SP :: 28
+// ilink1, ilink2 and blink have the return addresses.
+ARC_REGISTER_ILINK1 :: 29
+ARC_REGISTER_BLINK :: 31
+ARC_REGISTER_PCL :: 63
+
 // The names of the condition codes. ARCtangent-A4 has only the first 16.
-@(rodata)
-arc_condition_names := [18]cstring {
+@(private = "file", rodata)
+condition_names := [18]cstring {
 	"", "z", "nz", "p", "n", "c", "nc", "v", "nv", "gt", "ge", "lt", "le", "hi", "ls", "pnz", "ss", "sc",
 }
 
@@ -64,7 +71,7 @@ arc_write_mnemonic :: proc "contextless" (
 	text: ^util.String_Buffer,
 	name: cstring,
 	suffixes: Arc_Suffixes = {},
-	condition_count: u32 = len(arc_condition_names),
+	condition_count: u32 = len(condition_names),
 ) {
 	util.rz_strbuf_append(text, name)
 	if suffixes.condition != 0 {
@@ -72,7 +79,7 @@ arc_write_mnemonic :: proc "contextless" (
 			util.rz_strbuf_append(text, ".")
 		}
 		known := suffixes.condition < condition_count
-		util.rz_strbuf_append(text, arc_condition_names[suffixes.condition] if known else "???")
+		util.rz_strbuf_append(text, condition_names[suffixes.condition] if known else "???")
 	}
 	if suffixes.sets_flags {
 		util.rz_strbuf_append(text, ".f")

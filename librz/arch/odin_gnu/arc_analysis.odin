@@ -55,12 +55,6 @@ REGISTER_PROFILE :: "=PC\tpcl\n" +
 	"gpr\tlp_count\t.32\t128\t0\n" +
 	"gpr\tpcl\t.32\t132\t0\n"
 
-@(private = "file")
-REGISTER_ILINK1 :: 29
-@(private = "file")
-REGISTER_BLINK :: 31
-@(private = "file")
-REGISTER_PCL :: 63
 
 @(private = "file")
 UNKNOWN_CONDITION :: types.Condition(0xffffffff)
@@ -182,23 +176,13 @@ Instruction :: struct {
 }
 
 @(private = "file")
+widen :: proc "contextless" (value: u32) -> u64 {
+	return u64(i64(i32(value)))
+}
+
+@(private = "file")
 sign_extend :: proc "contextless" (value: u32, bits: uint) -> u64 {
-	return u64(i64(i32(arc_sign_extend(value, bits))))
-}
-
-@(private = "file")
-field_b :: proc "contextless" (word: u32) -> u32 {
-	return word >> 24 & 7 | word >> 9 & 0x38
-}
-
-@(private = "file")
-field_c :: proc "contextless" (word: u32) -> u32 {
-	return word >> 6 & 0x3f
-}
-
-@(private = "file")
-signed_12 :: proc "contextless" (word: u32) -> u32 {
-	return word & 0x3f << 6 | field_c(word)
+	return widen(arc_sign_extend(value, bits))
 }
 
 @(private = "file")
@@ -231,17 +215,14 @@ set_data_size :: proc "contextless" (op: ^arch.Analysis_Op, size: u32) {
 analyse_far_branch :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruction) {
 	word := instruction.word
 	is_linked := word >> 27 == 1
-	is_far := word & (0x20000 if is_linked else 0x10000) != 0
-	low := word >> 18 & 0x1ff << 2 if is_linked else word >> 17 & 0x3ff << 1
-	offset := low | word >> 6 & 0x3ff << 11
+	offset, is_far := arc_compact_branch_offset(word)
 	if is_far {
-		offset |= word & 0xf << 21
 		op.type = arch.OP_TYPE_CALL if is_linked else arch.OP_TYPE_JMP
 	} else {
 		op.cond = condition_of(word)
 		op.type = arch.OP_TYPE_CCALL if is_linked else arch.OP_TYPE_CJMP
 	}
-	set_branch(op, instruction, sign_extend(offset, 25 if is_far else 21))
+	set_branch(op, instruction, widen(offset))
 	op.delay = c.int(word >> 5 & 1)
 }
 
@@ -249,7 +230,7 @@ analyse_far_branch :: proc "contextless" (op: ^arch.Analysis_Op, instruction: In
 analyse_compare_branch :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruction) {
 	word := instruction.word
 	op.type = arch.OP_TYPE_CJMP
-	set_branch(op, instruction, sign_extend(word >> 16 & 0xfe | word >> 7 & 0x100, 9))
+	set_branch(op, instruction, widen(arc_compact_compare_branch_offset(word)))
 	op.delay = c.int(word >> 5 & 1)
 }
 
@@ -258,15 +239,15 @@ analyse_compare_branch :: proc "contextless" (op: ^arch.Analysis_Op, instruction
 analyse_transfer :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruction, size, mode: u32) {
 	word := instruction.word
 	set_data_size(op, size)
-	offset := u64(i64(i32(arc_compact_offset(word))))
-	switch field_b(word) {
+	offset := arc_compact_offset(word)
+	switch arc_compact_field_b(word) {
 	case ARC_LONG_IMMEDIATE:
-		op.ptr = i64(u64(instruction.long) + offset)
-	case REGISTER_PCL:
+		op.ptr = i64(instruction.long + offset)
+	case ARC_REGISTER_PCL:
 		if mode == 3 && data_sizes[size] != 0 {
-			offset *= u64(data_sizes[size])
+			offset *= u32(data_sizes[size])
 		}
-		op.ptr = i64(instruction.address &~ 3 + offset)
+		op.ptr = i64(instruction.address &~ 3 + widen(offset))
 	}
 }
 
@@ -275,7 +256,7 @@ analyse_load :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruct
 	word := instruction.word
 	op.type = arch.OP_TYPE_LOAD
 	switch word & 0x3f {
-	case 0x20 ..= 0x2b, 61, REGISTER_PCL:
+	case 0x20 ..= 0x2b, 61, ARC_REGISTER_PCL:
 		// These registers can not be loaded.
 		op.type = arch.OP_TYPE_ILL
 	}
@@ -287,7 +268,7 @@ analyse_store :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruc
 	word := instruction.word
 	op.type = arch.OP_TYPE_STORE
 	analyse_transfer(op, instruction, word >> 1 & 3, word >> 3 & 3)
-	if field_b(word) != ARC_LONG_IMMEDIATE && field_c(word) == ARC_LONG_IMMEDIATE {
+	if arc_compact_field_b(word) != ARC_LONG_IMMEDIATE && arc_compact_field_c(word) == ARC_LONG_IMMEDIATE {
 		op.val = u64(instruction.long)
 	}
 }
@@ -295,7 +276,7 @@ analyse_store :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruc
 @(private = "file")
 analyse_jump :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruction) {
 	word := instruction.word
-	register := field_c(word)
+	register := arc_compact_field_c(word)
 	is_linked := word & 0x20000 != 0
 	is_conditional := false
 	target: u64
@@ -307,7 +288,7 @@ analyse_jump :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruct
 	case 1:
 		target = u64(register)
 	case 2:
-		target = sign_extend(signed_12(word), 12)
+		target = u64(arc_compact_signed_12(word))
 	case 3:
 		is_conditional = true
 		if word & 0x20 != 0 {
@@ -322,7 +303,7 @@ analyse_jump :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruct
 	case has_target:
 		op.type = arch.OP_TYPE_CALL if is_linked else arch.OP_TYPE_JMP
 		set_jump(op, instruction, target)
-	case register >= REGISTER_ILINK1 && register <= REGISTER_BLINK:
+	case register >= ARC_REGISTER_ILINK1 && register <= ARC_REGISTER_BLINK:
 		op.type = arch.OP_TYPE_RET
 	case:
 		op.type = arch.OP_TYPE_UCALL if is_linked else arch.OP_TYPE_UJMP
@@ -339,11 +320,11 @@ analyse_loop :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruct
 	switch word >> 22 & 3 {
 	case 2:
 		op.type = arch.OP_TYPE_CJMP
-		set_branch(op, instruction, sign_extend(signed_12(word) << 1, 13))
+		set_branch(op, instruction, widen(arc_compact_signed_12(word) << 1))
 	case 3:
 		op.type = arch.OP_TYPE_CJMP
 		op.cond = condition_of(word)
-		set_branch(op, instruction, u64(field_c(word) << 1))
+		set_branch(op, instruction, u64(arc_compact_field_c(word) << 1))
 	}
 }
 
@@ -352,13 +333,13 @@ analyse_move :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruct
 	word := instruction.word
 	switch word >> 22 & 3 {
 	case 2:
-		op.val = sign_extend(signed_12(word), 12)
+		op.val = widen(arc_compact_signed_12(word))
 	case 3:
 		op.type = arch.OP_TYPE_CMOV
 		op.cond = condition_of(word)
 		if word & 0x20 != 0 {
-			op.val = u64(field_c(word))
-		} else if field_c(word) == ARC_LONG_IMMEDIATE {
+			op.val = u64(arc_compact_field_c(word))
+		} else if arc_compact_field_c(word) == ARC_LONG_IMMEDIATE {
 			op.val = u64(instruction.long)
 		}
 	}
@@ -373,8 +354,8 @@ analyse_base :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruct
 	case 0x00:
 		// The address of data, whose size is not known.
 		format := word >> 22 & 3
-		if field_b(word) == REGISTER_PCL && (format == 1 || format == 2) {
-			offset := u64(field_c(word)) if format == 1 else sign_extend(signed_12(word), 12)
+		if arc_compact_field_b(word) == ARC_REGISTER_PCL && (format == 1 || format == 2) {
+			offset := u64(arc_compact_field_c(word)) if format == 1 else widen(arc_compact_signed_12(word))
 			op.ptr = i64(instruction.address &~ 3 + offset)
 			op.refptr = 1
 		}
@@ -388,8 +369,8 @@ analyse_base :: proc "contextless" (op: ^arch.Analysis_Op, instruction: Instruct
 		single := word & 0x3f
 		if single < len(single_types) {
 			op.type = single_types[single]
-		} else if single == 0x3f && field_b(word) < len(special_types) {
-			op.type = special_types[field_b(word)]
+		} else if single == 0x3f && arc_compact_field_b(word) < len(special_types) {
+			op.type = special_types[arc_compact_field_b(word)]
 		}
 	case 0x30 ..= 0x37:
 		set_data_size(op, minor >> 1 & 3)
@@ -605,7 +586,7 @@ analyse_tangent :: proc "contextless" (op: ^arch.Analysis_Op, address: u64, code
 	case 0x0d:
 		op.type = arch.OP_TYPE_OR
 	case 0x0f:
-		op.type = arch.OP_TYPE_NOP if word == 0x7fffffff else arch.OP_TYPE_XOR
+		op.type = arch.OP_TYPE_NOP if word == ARC_TANGENT_NOP else arch.OP_TYPE_XOR
 	case 0x13:
 		op.type = arch.OP_TYPE_ROR
 	}

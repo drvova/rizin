@@ -16,11 +16,6 @@ NOP :: 0x264a7000
 @(private = "file")
 FIRST_SHORT_OPCODE :: 0x0c
 
-@(private = "file")
-REGISTER_ILINK1 :: 29
-@(private = "file")
-REGISTER_BLINK :: 31
-
 // The second minor opcode, which selects instructions with one source.
 @(private = "file")
 MINOR_SINGLE :: 0x2f
@@ -195,13 +190,11 @@ field_a :: proc "contextless" (word: u32) -> u32 {
 	return word & 0x3f
 }
 
-@(private = "file")
-field_b :: proc "contextless" (word: u32) -> u32 {
+arc_compact_field_b :: proc "contextless" (word: u32) -> u32 {
 	return word >> 24 & 7 | word >> 9 & 0x38
 }
 
-@(private = "file")
-field_c :: proc "contextless" (word: u32) -> u32 {
+arc_compact_field_c :: proc "contextless" (word: u32) -> u32 {
 	return word >> 6 & 0x3f
 }
 
@@ -216,9 +209,8 @@ is_c_register :: proc "contextless" (word: u32) -> bool {
 	return format == .Register || format == .Conditional && word & 0x20 == 0
 }
 
-@(private = "file")
-signed_12 :: proc "contextless" (word: u32) -> u32 {
-	return arc_sign_extend(field_a(word) << 6 | field_c(word), 12)
+arc_compact_signed_12 :: proc "contextless" (word: u32) -> u32 {
+	return arc_sign_extend(field_a(word) << 6 | arc_compact_field_c(word), 12)
 }
 
 // The offset of loads and stores, in bytes if the mode is not .as.
@@ -226,11 +218,27 @@ arc_compact_offset :: proc "contextless" (word: u32) -> u32 {
 	return arc_sign_extend(word >> 16 & 0xff | word >> 7 & 0x100, 9)
 }
 
+// The distance of b and bl to their target. Far branches have more bits instead of a condition.
+arc_compact_branch_offset :: proc "contextless" (word: u32) -> (offset: u32, is_far: bool) {
+	is_linked := word >> 27 == 1
+	is_far = word & (0x20000 if is_linked else 0x10000) != 0
+	offset = word >> 18 & 0x1ff << 2 if is_linked else word >> 17 & 0x3ff << 1
+	offset |= word >> 6 & 0x3ff << 11
+	if is_far {
+		offset |= word & 0xf << 21
+	}
+	return arc_sign_extend(offset, 25 if is_far else 21), is_far
+}
+
+arc_compact_compare_branch_offset :: proc "contextless" (word: u32) -> u32 {
+	return arc_sign_extend(word >> 16 & 0xfe | word >> 7 & 0x100, 9)
+}
+
 // Whether a long immediate follows the instruction. Register 62 stands for it
 // as a source, as a destination it only discards the result.
 arc_compact_has_long :: proc "contextless" (word: u32) -> bool {
-	b := field_b(word) == ARC_LONG_IMMEDIATE
-	c := field_c(word) == ARC_LONG_IMMEDIATE
+	b := arc_compact_field_b(word) == ARC_LONG_IMMEDIATE
+	c := arc_compact_field_c(word) == ARC_LONG_IMMEDIATE
 	is_register := is_c_register(word)
 	major := word >> 27
 	minor := minor_opcode(word)
@@ -361,17 +369,17 @@ second_source :: proc "contextless" (instruction: Instruction) -> Arc_Operand {
 	word := instruction.word
 	switch {
 	case is_c_register(word):
-		return source_of(instruction, field_c(word))
+		return source_of(instruction, arc_compact_field_c(word))
 	case format_of(word) == .Signed_12:
-		return arc_number(signed_12(word))
+		return arc_number(arc_compact_signed_12(word))
 	}
-	return arc_number(field_c(word))
+	return arc_number(arc_compact_field_c(word))
 }
 
 @(private = "file")
 single_source :: proc "contextless" (instruction: Instruction) -> Arc_Operand {
 	word := instruction.word
-	c := field_c(word)
+	c := arc_compact_field_c(word)
 	return arc_number(c) if format_of(word) == .Unsigned_6 else source_of(instruction, c)
 }
 
@@ -424,11 +432,11 @@ write_auxiliary :: proc "contextless" (
 	number: Arc_Operand
 	switch format_of(word) {
 	case .Register:
-		number = source_of(instruction, field_c(word))
+		number = source_of(instruction, arc_compact_field_c(word))
 	case .Unsigned_6:
-		number = arc_number(field_c(word))
+		number = arc_number(arc_compact_field_c(word))
 	case .Signed_12:
-		number = arc_number(signed_12(word))
+		number = arc_number(arc_compact_signed_12(word))
 	case .Conditional:
 		// This format is reserved.
 		number = arc_register(0)
@@ -447,7 +455,7 @@ write_auxiliary :: proc "contextless" (
 write_jump :: proc "contextless" (text: ^util.String_Buffer, name: cstring, instruction: Instruction) {
 	word := instruction.word
 	target := second_source(instruction)
-	returns := target.is_register && target.value >= REGISTER_ILINK1 && target.value <= REGISTER_BLINK
+	returns := target.is_register && target.value >= ARC_REGISTER_ILINK1 && target.value <= ARC_REGISTER_BLINK
 	arc_write_mnemonic(text, name, {
 		condition         = condition_of(word),
 		condition_in_name = true,
@@ -466,29 +474,19 @@ write_jump :: proc "contextless" (text: ^util.String_Buffer, name: cstring, inst
 @(private = "file")
 write_branch :: proc "contextless" (text: ^util.String_Buffer, name: cstring, instruction: Instruction) {
 	word := instruction.word
-	is_linked := word >> 27 == 1
-	is_far := word & (0x20000 if is_linked else 0x10000) != 0
-	offset := word >> 6 & 0x3ff
-	if is_far {
-		offset |= word & 0xf << 10
-	}
-	if is_linked {
-		offset = (offset << 9 | word >> 18 & 0x1ff) << 2
-	} else {
-		offset = (offset << 10 | word >> 17 & 0x3ff) << 1
-	}
+	offset, is_far := arc_compact_branch_offset(word)
 	arc_write_mnemonic(text, name, {
 		condition         = 0 if is_far else word & 0x1f,
 		condition_in_name = true,
 		delay             = ".d" if word & 0x20 != 0 else nil,
 	})
-	arc_write_address(text, instruction.address + arc_sign_extend(offset, 25 if is_far else 21))
+	arc_write_address(text, instruction.address + offset)
 }
 
 @(private = "file")
 write_load :: proc "contextless" (text: ^util.String_Buffer, name: cstring, instruction: Instruction) {
 	word := instruction.word
-	b := source_of(instruction, field_b(word))
+	b := source_of(instruction, arc_compact_field_b(word))
 	a := field_a(word)
 	size := word >> 7 & 3
 	is_prefetch := a == ARC_LONG_IMMEDIATE && size != INVALID_SIZE
@@ -527,7 +525,11 @@ write_load_indexed :: proc "contextless" (text: ^util.String_Buffer, name: cstri
 		util.rz_strbuf_append(text, ", ")
 	}
 	util.rz_strbuf_append(text, "[")
-	arc_compact_write_operands(text, source_of(instruction, field_b(word)), source_of(instruction, field_c(word)))
+	arc_compact_write_operands(
+		text,
+		source_of(instruction, arc_compact_field_b(word)),
+		source_of(instruction, arc_compact_field_c(word)),
+	)
 	util.rz_strbuf_append(text, "]")
 }
 
@@ -538,8 +540,8 @@ write_store :: proc "contextless" (text: ^util.String_Buffer, name: cstring, ins
 		write_back = write_back_names[word >> 3 & 3],
 		uncached   = word & 0x20 != 0,
 	})
-	write_transferred(text, source_of(instruction, field_c(word)))
-	arc_compact_write_operand(text, source_of(instruction, field_b(word)))
+	write_transferred(text, source_of(instruction, arc_compact_field_c(word)))
+	arc_compact_write_operand(text, source_of(instruction, arc_compact_field_b(word)))
 	offset := arc_compact_offset(word)
 	if offset != 0 {
 		util.rz_strbuf_append(text, ", ")
@@ -551,7 +553,7 @@ write_store :: proc "contextless" (text: ^util.String_Buffer, name: cstring, ins
 @(private = "file")
 write_instruction :: proc "contextless" (text: ^util.String_Buffer, instruction: Instruction) {
 	word := instruction.word
-	b := field_b(word)
+	b := arc_compact_field_b(word)
 	sets_flags := word & 0x8000 != 0
 	name, form := expand_values(describe(word))
 	switch form {
@@ -585,7 +587,7 @@ write_instruction :: proc "contextless" (text: ^util.String_Buffer, instruction:
 		arc_compact_write_operand(text, second_source(instruction))
 	case .Sleep:
 		arc_write_mnemonic(text, name)
-		c := field_c(word)
+		c := arc_compact_field_c(word)
 		mode := source_of(instruction, c) if format_of(word) == .Register else arc_number(c)
 		if mode.is_register || mode.value != 0 {
 			arc_compact_write_operand(text, mode)
@@ -594,14 +596,13 @@ write_instruction :: proc "contextless" (text: ^util.String_Buffer, instruction:
 		write_jump(text, name, instruction)
 	case .Loop:
 		is_conditional := format_of(word) == .Conditional
-		offset := (field_c(word) if is_conditional else signed_12(word)) << 1
+		offset := (arc_compact_field_c(word) if is_conditional else arc_compact_signed_12(word)) << 1
 		arc_write_mnemonic(text, name, {condition = condition_of(word), condition_in_name = true})
 		arc_write_address(text, instruction.address + offset)
 	case .Branch:
 		write_branch(text, name, instruction)
 	case .Compare_Branch:
-		c := field_c(word)
-		offset := arc_sign_extend(word >> 16 & 0xfe | word >> 7 & 0x100, 9)
+		c := arc_compact_field_c(word)
 		arc_write_mnemonic(text, name, {delay = ".d" if word & 0x20 != 0 else nil})
 		arc_compact_write_operands(
 			text,
@@ -609,7 +610,7 @@ write_instruction :: proc "contextless" (text: ^util.String_Buffer, instruction:
 			arc_number(c) if word & 0x10 != 0 else source_of(instruction, c),
 		)
 		util.rz_strbuf_append(text, ",")
-		arc_write_address(text, instruction.address + offset)
+		arc_write_address(text, instruction.address + arc_compact_compare_branch_offset(word))
 	case .Load:
 		write_load(text, name, instruction)
 	case .Load_Indexed:

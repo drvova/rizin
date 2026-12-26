@@ -9,8 +9,7 @@ package rz_arch_gnu
 import "core:encoding/endian"
 import util "rz:util/odin"
 
-@(private = "file")
-NOP :: 0x7fffffff
+ARC_TANGENT_NOP :: 0x7fffffff
 
 @(private = "file")
 CONDITION_COUNT :: 16
@@ -384,7 +383,7 @@ arc_tangent_disassemble :: proc "contextless" (
 	case 7:
 		write_jump(text, &instruction)
 	case:
-		if word == NOP {
+		if word == ARC_TANGENT_NOP {
 			write_mnemonic(text, "nop")
 		} else {
 			write_arithmetic(text, &instruction)

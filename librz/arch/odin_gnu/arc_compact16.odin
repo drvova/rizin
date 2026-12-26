@@ -7,14 +7,6 @@ package rz_arch_gnu
 
 import util "rz:util/odin"
 
-@(private = "file")
-REGISTER_GP :: 26
-@(private = "file")
-REGISTER_SP :: 28
-@(private = "file")
-REGISTER_BLINK :: 31
-@(private = "file")
-REGISTER_PCL :: 63
 
 // How the operands of a general instruction are written.
 @(private = "file")
@@ -210,7 +202,7 @@ write_general :: proc "contextless" (text: ^util.String_Buffer, word: u32) {
 
 @(private = "file")
 write_stack :: proc "contextless" (text: ^util.String_Buffer, word: u32) {
-	sp := arc_register(REGISTER_SP)
+	sp := arc_register(ARC_REGISTER_SP)
 	b := register_of(word >> 8)
 	offset := arc_number(word & 0x1f << 2)
 	minor := word >> 5 & 7
@@ -227,7 +219,7 @@ write_stack :: proc "contextless" (text: ^util.String_Buffer, word: u32) {
 		case 0x01:
 			register = b
 		case 0x11:
-			register = arc_register(REGISTER_BLINK)
+			register = arc_register(ARC_REGISTER_BLINK)
 		}
 		write(text, "pop_s" if minor == 6 else "push_s", register)
 	}
@@ -277,7 +269,7 @@ arc_compact16_write :: proc "contextless" (text: ^util.String_Buffer, instructio
 		minor := word >> 9 & 3
 		scale: uint = 2 if minor == 0 || minor == 3 else uint(minor) - 1
 		r0 := arc_register(0)
-		gp := arc_register(REGISTER_GP)
+		gp := arc_register(ARC_REGISTER_GP)
 		offset := arc_number(arc_sign_extend(word & 0x1ff, 9) << scale)
 		if minor == 3 {
 			write(text, indexed_names[minor], r0, gp, offset)
@@ -285,7 +277,7 @@ arc_compact16_write :: proc "contextless" (text: ^util.String_Buffer, instructio
 			write_transfer(text, indexed_names[minor], r0, gp, offset)
 		}
 	case 0x1a:
-		write_transfer(text, "ld_s", b, arc_register(REGISTER_PCL), arc_number(word & 0xff << 2))
+		write_transfer(text, "ld_s", b, arc_register(ARC_REGISTER_PCL), arc_number(word & 0xff << 2))
 	case 0x1b:
 		write(text, "mov_s", b, arc_number(word & 0xff))
 	case 0x1c:
