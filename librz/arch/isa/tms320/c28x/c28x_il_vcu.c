@@ -306,7 +306,8 @@ static RzILOpEffect *c28x_vcrcsize_set(bool psize, RzILOpPure *v) {
  */
 static RzILOpPure *c28x_vcu_src(const C28xOperand *o, bool wide) {
 	if (o->kind == C28X_OP_DMA) {
-		return LOADW(wide ? 32 : 16, c28x_byte(UN(32, (ut64)o->imm / C28X_WORD_BYTES)));
+		const ut32 bits = wide ? 32 : 16;
+		return LOADW(bits, c28x_access_addr(bits, UN(32, (ut64)o->imm / C28X_WORD_BYTES)));
 	}
 	if (o->kind == C28X_OP_MEM) {
 		const char *cpu = c28x_reg32(o);
@@ -321,13 +322,14 @@ static RzILOpPure *c28x_vcu_src(const C28xOperand *o, bool wide) {
  * VMOV16 VCRCDSIZE/VCRCPSIZE,mem16 set their VCRCSIZE fields, as their
  * pseudocode says, rather than the whole halves their titles mention.
  */
-static RzILOpEffect *c28x_vcu_dst(const C28xOperand *o, RzILOpPure *v) {
+static RzILOpEffect *c28x_vcu_dst(const C28xOperand *o, bool wide, RzILOpPure *v) {
 	const bool psize = o->kind == C28X_OP_REG && o->reg == C28X_REG_VCRCPSIZE;
 	if (psize || (o->kind == C28X_OP_REG && o->reg == C28X_REG_VCRCDSIZE)) {
 		return c28x_vcrcsize_set(psize, v);
 	}
 	if (o->kind == C28X_OP_DMA) {
-		return STOREW(c28x_byte(UN(32, (ut64)o->imm / C28X_WORD_BYTES)), v);
+		RzILOpPure *addr = UN(32, (ut64)o->imm / C28X_WORD_BYTES);
+		return STOREW(c28x_access_addr(wide ? 32 : 16, addr), v);
 	}
 	if (o->kind == C28X_OP_MEM) {
 		const char *cpu = c28x_reg32(o);
@@ -343,7 +345,8 @@ static RzILOpEffect *c28x_vcu_dst(const C28xOperand *o, RzILOpPure *v) {
 /**
  * \brief VMOV32 and VMOV16 between VCU registers, their halves, VSM pairs and
  * memory, and VMOV32 between a loc32 and a 16-bit data address. The access
- * width is the mnemonic's, whatever width the row renders mem32 with.
+ * width is the mnemonic's, whatever width the row renders mem32 with. A load of
+ * ACC from a data address sets N and Z, like MOV32, which has the same opcode.
  */
 static RzILOpEffect *c28x_vcu_mov(const C28xInsn *insn) {
 	if (insn->nops != 2) {
@@ -354,15 +357,19 @@ static RzILOpEffect *c28x_vcu_mov(const C28xInsn *insn) {
 	const C28xOperand *src = &insn->ops[1];
 	if (c28x_is_mem(dst)) {
 		RzILOpPure *v = c28x_vcu_src(src, wide);
-		return v ? c28x_with_mem(dst, wide, c28x_ea_store(v)) : NULL;
+		return v ? c28x_with_mem(dst, wide, c28x_ea_store(wide ? 32 : 16, v)) : NULL;
 	}
 	if (c28x_is_mem(src)) {
-		RzILOpEffect *wr = c28x_vcu_dst(dst, VARL("mv"));
+		RzILOpEffect *wr = c28x_vcu_dst(dst, wide, VARL("mv"));
 		RzILOpEffect *load = wr ? SETL("mv", c28x_ea_load(wide ? 32 : 16)) : NULL;
 		return load ? c28x_with_mem(src, wide, SEQ2(load, wr)) : NULL;
 	}
 	RzILOpPure *v = c28x_vcu_src(src, wide);
-	return v ? c28x_vcu_dst(dst, v) : NULL;
+	RzILOpEffect *wr = v ? c28x_vcu_dst(dst, wide, v) : NULL;
+	if (!wr || src->kind != C28X_OP_DMA || dst->reg != C28X_REG_ACC) {
+		return wr;
+	}
+	return SEQ2(wr, c28x_nz_acc());
 }
 
 /**
@@ -402,7 +409,7 @@ static RzILOpEffect *c28x_vcu_movd32(const C28xInsn *insn) {
 	if (!wr) {
 		return NULL;
 	}
-	RzILOpPure *above = c28x_byte(ADD(VARL(C28X_EA_LOCAL), UN(32, 2)));
+	RzILOpPure *above = c28x_access_addr(32, ADD(VARL(C28X_EA_LOCAL), UN(32, 2)));
 	RzILOpEffect *body = SEQ3(SETL("mv", c28x_ea_load(32)), wr, STOREW(above, VARL("mv")));
 	return c28x_with_mem(&insn->ops[1], true, body);
 }

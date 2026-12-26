@@ -268,6 +268,22 @@ static RzILOpEffect *c28x_fp_movflags(const C28xFloat *f, const char *local) {
 }
 
 /**
+ * \brief The flags of MOV32 to \p dst after its write of the local "mv".
+ *
+ * MOV32 RaL,mem32 completes a binary64 value: NF and ZF are those of all of Ra,
+ * ZI is only cleared, by a nonzero low half, and NI stays.
+ */
+static RzILOpEffect *c28x_fpu_mov32_flags(const C28xOperand *dst) {
+	bool high = false;
+	const char *n = c28x_fpu_name(dst, &high);
+	if (high) {
+		return c28x_fp_movflags(&c28x_bin32, "mv");
+	}
+	RzILOpBool *zi = AND(VARG("zi"), IS_ZERO(VARL("mv")));
+	return SEQ3(SETL("whole", VARG(n)), c28x_fp_nz(&c28x_bin64, "whole"), SETG("zi", zi));
+}
+
+/**
  * \brief STF as a word.
  */
 static RzILOpPure *c28x_stf_word(void) {
@@ -427,14 +443,14 @@ static bool c28x_fp_arith(const C28xFpLocals *l, const C28xFloat *f, C28xInsnId 
 static RzILOpEffect *c28x_fpu_par_mov32(const C28xOperand *first, const C28xOperand *second) {
 	if (c28x_is_mem(first)) {
 		RzILOpPure *v = c28x_fpu_read(second);
-		return v ? c28x_with_mem32(first, c28x_ea_store(v)) : NULL;
+		return v ? c28x_with_mem32(first, c28x_ea_store(32, v)) : NULL;
 	}
 	RzILOpEffect *wr = c28x_is_mem(second) ? c28x_fpu_write(first, VARL("mv")) : NULL;
 	if (!wr) {
 		return NULL;
 	}
 	RzILOpEffect *load = SETL("mv", c28x_ea_load(32));
-	return c28x_with_mem32(second, SEQ3(load, wr, c28x_fp_movflags(&c28x_bin32, "mv")));
+	return c28x_with_mem32(second, SEQ3(load, wr, c28x_fpu_mov32_flags(first)));
 }
 
 /**
@@ -525,7 +541,7 @@ static RzILOpEffect *c28x_fpu_macf32(const C28xInsn *insn) {
 			rz_il_op_pure_free(mb);
 		} else if (c28x_fp_arith(l2, f, C28X_INS_MPYF32, &r2, ma, mb, &in2, &out2)) {
 			// a fixed operand rather than a loc32, so it leaves ARP alone
-			RzILOpEffect *b = SEQ2(SETL("mb", LOADW(32, c28x_byte(VARG("xar7")))),
+			RzILOpEffect *b = SEQ2(SETL("mb", LOADW(32, c28x_access_addr(32, VARG("xar7")))),
 				SETG("xar7", ADD(VARG("xar7"), UN(32, 2))));
 			RzILOpEffect *a = SETL("ma", c28x_ea_load(32));
 			RzILOpEffect *loads = c28x_with_mem32(&op[2], SEQ2(a, b));
@@ -570,15 +586,15 @@ static RzILOpEffect *c28x_fpu_to_cpu(const C28xOperand *dst, const C28xOperand *
 	if (dst->reg != C28X_REG_ACC) {
 		return set;
 	}
-	return SEQ3(set, SETG("n", MSB(VARG("acc"))), SETG("z", IS_ZERO(VARG("acc"))));
+	return SEQ2(set, c28x_nz_acc());
 }
 
 /**
  * \brief The MOV32 forms: RaH,mem32{,CNDF}, RaH,RbH{,CNDF}, mem32,RaH and
  * the moves between CPU and FPU registers.
  *
- * Only UNCF, the default condition, sets NF/ZF from the float and NI/ZI from
- * the integer; negative zero and denormals count as +0 for NF and ZF. MOV32
+ * Only UNCF, the default condition, sets flags, for RaH NF/ZF from the float
+ * and NI/ZI from the integer; negative zero and denormals count as +0 for NF and ZF. MOV32
  * RaH,RbL and RaL,RbH, which dis2000 decodes but SPRUHS1C doesn't document,
  * stay unlifted: MOV32's flags depend on the form.
  */
@@ -588,7 +604,7 @@ static RzILOpEffect *c28x_fpu_mov32(const C28xInsn *insn) {
 	const C28xOperand *src = &insn->ops[1];
 	if (insn->nops == 2 && c28x_fpu_name(src, &high)) {
 		if (c28x_is_mem(dst)) {
-			return c28x_with_mem32(dst, c28x_ea_store(c28x_fpu_read(src)));
+			return c28x_with_mem32(dst, c28x_ea_store(32, c28x_fpu_read(src)));
 		}
 		return c28x_fpu_to_cpu(dst, src);
 	}
@@ -600,7 +616,7 @@ static RzILOpEffect *c28x_fpu_mov32(const C28xInsn *insn) {
 		return reg ? c28x_fpu_write(dst, VARG(reg)) : NULL;
 	}
 	if (insn->nops == 2 && c28x_is_stf(src) && c28x_is_mem(dst)) {
-		return c28x_with_mem32(dst, c28x_ea_store(c28x_stf_word()));
+		return c28x_with_mem32(dst, c28x_ea_store(32, c28x_stf_word()));
 	}
 	if (insn->nops == 2 && c28x_is_stf(dst) && c28x_is_mem(src)) {
 		RzILOpEffect *load = SETL("sw", c28x_ea_load(32));
@@ -616,7 +632,7 @@ static RzILOpEffect *c28x_fpu_mov32(const C28xInsn *insn) {
 	}
 	RzILOpEffect *eff = c28x_fpu_write(dst, VARL("mv"));
 	if (cond == 15) {
-		eff = SEQ2(eff, c28x_fp_movflags(&c28x_bin32, "mv"));
+		eff = SEQ2(eff, c28x_fpu_mov32_flags(dst));
 	}
 	eff = BRANCH(take, eff, NOP());
 	if (c28x_is_mem(src)) {
@@ -794,7 +810,7 @@ static RzILOpEffect *c28x_fpu_ftof(const C28xInsn *insn) {
 	RzILOpEffect *body = SEQ3(SETL("xr", F2BV(w)), wr, c28x_fp_nz(&c28x_bin64, "xr"));
 	if (c28x_is_mem(src)) {
 		if (insn->id == C28X_INS_F32DTOF64) {
-			RzILOpPure *above = c28x_byte(ADD(VARL(C28X_EA_LOCAL), UN(32, 2)));
+			RzILOpPure *above = c28x_access_addr(32, ADD(VARL(C28X_EA_LOCAL), UN(32, 2)));
 			body = SEQ2(STOREW(above, VARL("xa")), body);
 		}
 		return c28x_with_mem32(src, SEQ2(SETL("xa", c28x_ea_load(32)), body));
@@ -1092,7 +1108,7 @@ static RzILOpEffect *c28x_fpu_mov16(const C28xInsn *insn) {
 		return NULL;
 	}
 	RzILOpPure *v = c28x_fpu_read(&insn->ops[1]);
-	return v ? c28x_with_mem(&insn->ops[0], false, c28x_ea_store(UNSIGNED(16, v))) : NULL;
+	return v ? c28x_with_mem(&insn->ops[0], false, c28x_ea_store(16, UNSIGNED(16, v))) : NULL;
 }
 
 /**
@@ -1110,7 +1126,7 @@ static RzILOpEffect *c28x_fpu_movd32(const C28xInsn *insn) {
 		return NULL;
 	}
 	const ut32 up = insn->id == C28X_INS_MOVD32 ? 2 : 4;
-	RzILOpPure *above = c28x_byte(ADD(VARL(C28X_EA_LOCAL), UN(32, up)));
+	RzILOpPure *above = c28x_access_addr(32, ADD(VARL(C28X_EA_LOCAL), UN(32, up)));
 	RzILOpEffect *body = SEQ4(SETL("mv", c28x_ea_load(32)), c28x_fpu_write(dst, VARL("mv")),
 		STOREW(above, VARL("mv")), c28x_fp_movflags(&c28x_bin32, "mv"));
 	return c28x_with_mem32(src, body);
@@ -1128,7 +1144,7 @@ static RzILOpEffect *c28x_fpu_rb(const C28xInsn *insn) {
 	C28xOperand sp = { .kind = C28X_OP_MEM, .wide = true };
 	sp.mode = push ? C28X_AM_SP_POSTINC : C28X_AM_SP_PREDEC;
 	if (push) {
-		return c28x_with_ea(&sp, c28x_ea_store(VARG("rb")));
+		return c28x_with_ea(&sp, c28x_ea_store(32, VARG("rb")));
 	}
 	return c28x_with_ea(&sp, SETG("rb", c28x_ea_load(32)));
 }

@@ -13,9 +13,9 @@
  * store, as in the C2x and C5x lifters.
  *
  * Several addressing modes update their pointer register before or after the
- * access, and those naming an XARn also select it in ARP, so a memory operand is not a pure expression: c28x_ea_begin() applies
- * any pre-update and latches the address, the access reads it, and
- * c28x_ea_end() applies any post-update.
+ * access, and those naming an XARn also select it in ARP, so a memory operand
+ * is not a pure expression: c28x_ea_begin() applies any pre-update and latches
+ * the address, the access reads it, and c28x_ea_end() applies any post-update.
  *
  * Flags are set by each instruction's own lifting, since the rules differ per
  * instruction; c28x_acc_addsub() documents the accumulator's.
@@ -50,6 +50,20 @@
 RZ_IPI RzILOpPure *c28x_byte(RzILOpPure *word_addr) {
 	return MUL(UNSIGNED(C28X_MEM_ADDR_BITS, word_addr),
 		UN(C28X_MEM_ADDR_BITS, C28X_WORD_BYTES));
+}
+
+/**
+ * \brief The byte address of an access of \p bits at a word address.
+ *
+ * The memory interface aligns every access of 32 bits by ignoring bit 0 of the
+ * word address; the pointers keep their values (SPRU430F section 5.11).
+ */
+RZ_IPI RzILOpPure *c28x_access_addr(ut32 bits, RzILOpPure *word_addr) {
+	if (bits != 32) {
+		return c28x_byte(word_addr);
+	}
+	return c28x_byte(LOGAND(UNSIGNED(C28X_MEM_ADDR_BITS, word_addr),
+		UN(C28X_MEM_ADDR_BITS, 0xfffffffe)));
 }
 
 /**
@@ -277,11 +291,12 @@ static RzILOpEffect *c28x_ea_end(const C28xOperand *m) {
 
 /** \brief Read the latched effective address as a \p bits -wide value. */
 RZ_IPI RzILOpPure *c28x_ea_load(ut32 bits) {
-	return LOADW(bits, c28x_byte(VARL(C28X_EA_LOCAL)));
+	return LOADW(bits, c28x_access_addr(bits, VARL(C28X_EA_LOCAL)));
 }
 
-RZ_IPI RzILOpEffect *c28x_ea_store(RzILOpPure *val) {
-	return STOREW(c28x_byte(VARL(C28X_EA_LOCAL)), val);
+/** \brief Write the \p bits -wide value \p val at the latched effective address. */
+RZ_IPI RzILOpEffect *c28x_ea_store(ut32 bits, RzILOpPure *val) {
+	return STOREW(c28x_access_addr(bits, VARL(C28X_EA_LOCAL)), val);
 }
 
 /**
@@ -608,7 +623,10 @@ static RzILOpEffect *c28x_shift_const(const char *reg, ut32 width, ut8 n, bool r
 
 /* per-instruction lifting */
 
-static RzILOpEffect *c28x_nz_acc(void) {
+/**
+ * \brief N and Z from ACC.
+ */
+RZ_IPI RzILOpEffect *c28x_nz_acc(void) {
 	return SEQ2(SETG("n", MSB(VARG("acc"))), SETG("z", IS_ZERO(VARG("acc"))));
 }
 
@@ -675,7 +693,7 @@ static RzILOpEffect *c28x_lift_store_reg(const C28xInsn *insn, bool wide) {
 	} else {
 		src = c28x_read16(&insn->ops[1]);
 	}
-	return src ? c28x_with_ea(&insn->ops[0], c28x_ea_store(src)) : NULL;
+	return src ? c28x_with_ea(&insn->ops[0], c28x_ea_store(wide ? 32 : 16, src)) : NULL;
 }
 
 /**
@@ -742,7 +760,7 @@ static RzILOpEffect *c28x_rmw16(const C28xOperand *o, RzILOpEffect *body) {
 	}
 	if (c28x_is_mem(o)) {
 		RzILOpEffect *load = SETL(C28X_VAL_LOCAL, c28x_ea_load(16));
-		return c28x_with_ea(o, SEQ3(load, body, c28x_ea_store(VARL("res"))));
+		return c28x_with_ea(o, SEQ3(load, body, c28x_ea_store(16, VARL("res"))));
 	}
 	RzILOpPure *cur = c28x_read16(o);
 	RzILOpEffect *wr = c28x_write16(o, VARL("res"), false);
@@ -760,7 +778,7 @@ static RzILOpEffect *c28x_rmw16(const C28xOperand *o, RzILOpEffect *body) {
  */
 static RzILOpEffect *c28x_store16(const C28xOperand *o, RzILOpPure *val) {
 	if (c28x_is_mem(o)) {
-		return c28x_with_ea(o, c28x_ea_store(val));
+		return c28x_with_ea(o, c28x_ea_store(16, val));
 	}
 	return c28x_write16(o, val, false);
 }
@@ -1127,7 +1145,7 @@ static RzILOpEffect *c28x_lift_store_cond(const C28xInsn *insn, ut32 bits, RzILO
 	RzILOpEffect *st;
 	RzILOpEffect *nz = NOP();
 	if (c28x_is_mem(o)) {
-		st = c28x_ea_store(VARL("mv"));
+		st = c28x_ea_store(bits, VARL("mv"));
 	} else {
 		const char *r = bits == 32 ? c28x_reg32(o) : NULL;
 		st = r ? SETG(r, VARL("mv")) : c28x_write16(o, VARL("mv"), false);
@@ -1523,7 +1541,7 @@ static RzILOpEffect *c28x_lift_subr(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	}
 	if (c28x_is_mem(o)) {
 		RzILOpEffect *load = SETL(C28X_VAL_LOCAL, c28x_ea_load(32));
-		return c28x_with_ea(o, SEQ3(load, c28x_rsub32(), c28x_ea_store(VARL("rs"))));
+		return c28x_with_ea(o, SEQ3(load, c28x_rsub32(), c28x_ea_store(32, VARL("rs"))));
 	}
 	const char *r = c28x_reg32(o);
 	if (!r) {
@@ -1655,8 +1673,9 @@ static RzILOpEffect *c28x_lift_movdl(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 		return NULL;
 	}
 	RzILOpPure *next = ADD(VARL(C28X_EA_LOCAL), UN(C28X_MEM_ADDR_BITS, 2));
+	RzILOpEffect *copy = STOREW(c28x_access_addr(32, next), VARL(C28X_VAL_LOCAL));
 	RzILOpEffect *body = SEQ3(SETL(C28X_VAL_LOCAL, c28x_ea_load(32)),
-		SETG("xt", VARL(C28X_VAL_LOCAL)), STOREW(c28x_byte(next), VARL(C28X_VAL_LOCAL)));
+		SETG("xt", VARL(C28X_VAL_LOCAL)), copy);
 	return c28x_with_ea(&insn->ops[1], body);
 }
 
@@ -1697,6 +1716,9 @@ static RzILOpEffect *c28x_set_arpn(const C28xInsn *insn) {
 	for (ut8 i = 0; i < insn->nops; i++) {
 		if (c28x_is_reg(&insn->ops[i], C28X_REG_ARP)) {
 			return SETG("arp", UN(3, (ut64)insn->ops[i].imm & 7));
+		}
+		if (insn->ops[i].kind == C28X_OP_MEM && insn->ops[i].mode == C28X_AM_ARP_SET) {
+			return c28x_set_arp(insn->ops[i].arn);
 		}
 	}
 	return NOP();
@@ -1952,6 +1974,12 @@ static RzILOpPure *c28x_status(bool st1) {
 }
 
 /**
+ * \brief LOOP, IDLESTAT and M0M1MAP: a load of ST1 does not change these bits
+ * (SPRU430F "IRET", "POP ST1" and section 2.4).
+ */
+#define C28X_ST1_KEPT (1u << 5 | 1u << 7 | 1u << 11)
+
+/**
  * \brief Load a status register's bits and fields from the 16-bit local
  * \p local.
  */
@@ -1966,7 +1994,7 @@ static RzILOpEffect *c28x_set_status(bool st1, const char *local) {
 			SETG("pm", UNSIGNED(3, SHIFTR0(VARL(local), UN(4, 7)))));
 	}
 	for (size_t i = 0; i < n; i++) {
-		if (bits[i]) {
+		if (bits[i] && !(st1 && (C28X_ST1_KEPT >> i & 1))) {
 			RzILOpPure *set = INV(IS_ZERO(LOGAND(VARL(local), UN(16, 1u << i))));
 			eff = SEQ2(eff, SETG(bits[i], set));
 		}
@@ -1989,18 +2017,11 @@ static RzILOpPure *c28x_pair(RzILOpPure *lo, RzILOpPure *hi) {
 }
 
 /**
- * \brief A 32-bit stack access: the memory wrapper ignores bit 0 of the
- * address.
- */
-static RzILOpPure *c28x_sp_even(void) {
-	return c28x_byte(LOGAND(VARG("sp"), UN(16, 0xfffe)));
-}
-
-/**
  * \brief Save one register pair as the context save does, then step SP past it.
  */
 static RzILOpEffect *c28x_save_pair(RzILOpPure *pair) {
-	return SEQ2(STOREW(c28x_sp_even(), pair), SETG("sp", ADD(VARG("sp"), UN(16, 2))));
+	return SEQ2(STOREW(c28x_access_addr(32, VARG("sp")), pair),
+		SETG("sp", ADD(VARG("sp"), UN(16, 2))));
 }
 
 /**
@@ -2076,7 +2097,8 @@ static RzILOpEffect *c28x_lift_intr(const C28xInsn *insn, ut64 pc) {
  * back.
  */
 static RzILOpEffect *c28x_restore_pair(const char *local) {
-	return SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, 2))), SETL(local, LOADW(32, c28x_sp_even())));
+	return SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, 2))),
+		SETL(local, LOADW(32, c28x_access_addr(32, VARG("sp")))));
 }
 
 /**
@@ -2117,13 +2139,14 @@ static RzILOpEffect *c28x_push_pop_status(const C28xInsn *insn) {
 	}
 	const bool st1 = r != C28X_REG_ST0;
 	const bool wide = r == C28X_REG_DP_ST1;
+	const ut32 bits = wide ? 32 : 16;
 	if (insn->id == C28X_INS_PUSH) {
 		RzILOpPure *v = wide ? c28x_pair(c28x_status(true), VARG("dp")) : c28x_status(st1);
 		RzILOpPure *sp = ADD(VARG("sp"), UN(16, wide ? 2 : 1));
-		return SEQ2(STOREW(c28x_byte(VARG("sp")), v), SETG("sp", sp));
+		return SEQ2(STOREW(c28x_access_addr(bits, VARG("sp")), v), SETG("sp", sp));
 	}
 	RzILOpEffect *pop = SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, wide ? 2 : 1))),
-		SETL("sw", LOADW(wide ? 32 : 16, c28x_byte(VARG("sp")))));
+		SETL("sw", LOADW(bits, c28x_access_addr(bits, VARG("sp")))));
 	if (!wide) {
 		return SEQ2(pop, c28x_set_status(st1, "sw"));
 	}
@@ -2405,7 +2428,7 @@ static RzILOpEffect *c28x_lift_push(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	if (id == C28X_INS_PUSH && insn->nops == 1) {
 		const char *r32 = c28x_reg32(&insn->ops[0]);
 		if (r32) {
-			return SEQ2(STOREW(c28x_byte(VARG("sp")), VARG(r32)),
+			return SEQ2(STOREW(c28x_access_addr(32, VARG("sp")), VARG(r32)),
 				SETG("sp", ADD(VARG("sp"), UN(16, 2))));
 		}
 		RzILOpPure *v16 = c28x_read16(&insn->ops[0]);
@@ -2425,7 +2448,7 @@ static RzILOpEffect *c28x_lift_pop(const C28xInsn *insn, RZ_UNUSED ut64 pc) {
 	if (id == C28X_INS_POP && insn->nops == 1) {
 		const char *r32 = c28x_reg32(&insn->ops[0]);
 		if (r32) {
-			RzILOpEffect *load = SETG(r32, LOADW(32, c28x_byte(VARG("sp"))));
+			RzILOpEffect *load = SETG(r32, LOADW(32, c28x_access_addr(32, VARG("sp"))));
 			return SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, 2))),
 				c28x_then_nz(load, &insn->ops[0]));
 		}

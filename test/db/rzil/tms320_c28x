@@ -5789,3 +5789,218 @@ z = 0x0
 loop = 0x0
 EOF
 RUN
+NAME=C28x RzIL VM: status bits which ST1 loads keep, XBANZ with ARPn and odd 32-bit addresses
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+w0 8192 @ 0
+wx 0076 @ 0
+wx 0100 @ 0x200
+ara0
+ar sp=0x101
+ar loop=0x1
+ar idlestat=0x1
+ar m0m1map=0x1
+ar xf=0x1
+aezi
+aezs 1
+echo -- POP ST1 keeps LOOP, IDLESTAT and M0M1MAP
+ar intm
+ar loop
+ar idlestat
+ar m0m1map
+ar xf
+w0 8192 @ 0
+wx 0076 @ 0
+wx a008 @ 0x200
+ara0
+ar sp=0x101
+aezi
+aezs 1
+echo -- POP ST1 cannot set them
+ar loop
+ar idlestat
+ar m0m1map
+w0 8192 @ 0
+wx 0276 @ 0
+ara0
+ar sp=0x110
+ar loop=0x1
+ar idlestat=0x1
+ar m0m1map=0x1
+aezi
+aezs 1
+echo -- IRET keeps them
+ar sp
+ar loop
+ar idlestat
+ar m0m1map
+w0 8192 @ 0
+wx 353e0010 @ 0
+ara0
+ar xar2=0x1
+ar arp=0x2
+aezi
+aezs 1
+echo -- XBANZ ind,ARP5 selects XAR5
+ar pc
+ar arp
+w0 8192 @ 0
+wx c01e @ 0
+ara0
+ar xar0=0x101
+ar acc=0x12345678
+aezi
+aezs 1
+echo -- MOVL ind +XAR0[0],ACC at an odd address
+ar xar0
+p8 8 @ 0x200
+w0 8192 @ 0
+wx c006 @ 0
+wx 44332211 @ 0x200
+ara0
+ar xar0=0x101
+aezi
+aezs 1
+echo -- MOVL ACC,ind +XAR0[0] at an odd address
+ar acc
+w0 8192 @ 0
+wx bd1e @ 0
+ara0
+ar sp=0x101
+ar acc=0x12345678
+aezi
+aezs 1
+echo -- PUSH ACC at an odd SP
+ar sp
+p8 8 @ 0x200
+w0 8192 @ 0
+wx bd3a @ 0
+ara0
+ar sp=0x101
+ar xar0=0x12345678
+aezi
+aezs 1
+echo -- PUSH XAR0 at an odd SP
+ar sp
+p8 8 @ 0x200
+EOF
+EXPECT=<<EOF
+-- POP ST1 keeps LOOP, IDLESTAT and M0M1MAP
+intm = 0x1
+loop = 0x1
+idlestat = 0x1
+m0m1map = 0x1
+xf = 0x0
+-- POP ST1 cannot set them
+loop = 0x0
+idlestat = 0x0
+m0m1map = 0x0
+-- IRET keeps them
+sp = 0x0101
+loop = 0x1
+idlestat = 0x1
+m0m1map = 0x1
+-- XBANZ ind,ARP5 selects XAR5
+pc = 0x007e2000
+arp = 0x5
+-- MOVL ind +XAR0[0],ACC at an odd address
+xar0 = 0x00000101
+7856341200000000
+-- MOVL ACC,ind +XAR0[0] at an odd address
+acc = 0x11223344
+-- PUSH ACC at an odd SP
+sp = 0x0103
+7856341200000000
+-- PUSH XAR0 at an odd SP
+sp = 0x0103
+7856341200000000
+EOF
+RUN
+
+NAME=C28x RzIL VM: flags of MOV32 RaL,mem32 and VMOV32 ACC,*(0:16bitAddr)
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+w0 8192 @ 0
+wx 9fe20001 @ 0
+wx 00000080 @ 0x200
+ara0
+ar dp=0x4
+ar r1=0xbff0000000000000
+ar zf=0x1
+ar zi=0x1
+aezi
+aezs 1
+echo -- MOV32 R1L from memory completes a negative binary64
+ar r1
+ar nf
+ar zf
+ar ni
+ar zi
+w0 8192 @ 0
+wx 83e30074 @ 0
+ara0
+ar dp=0x4
+ar r4=0x80000000ffffffff
+ar ni=0x1
+ar zi=0x1
+aezi
+aezs 1
+echo -- MPYF64 with a parallel MOV32 R4L from memory completes -0.0
+ar r4
+ar nf
+ar zf
+ar ni
+ar zi
+w0 8192 @ 0
+wx a9bf0001 @ 0
+wx 00000080 @ 0x200
+ara0
+ar z=0x1
+aezi
+aezs 1
+echo -- VMOV32 ACC from a data address loads a negative number
+ar acc
+ar n
+ar z
+w0 8192 @ 0
+wx a9bf0001 @ 0
+ara0
+ar n=0x1
+aezi
+aezs 1
+echo -- VMOV32 ACC from a data address loads zero
+ar acc
+ar n
+ar z
+EOF
+EXPECT=<<EOF
+-- MOV32 R1L from memory completes a negative binary64
+r1 = 0xbff0000080000000
+nf = 0x1
+zf = 0x0
+ni = 0x0
+zi = 0x0
+-- MPYF64 with a parallel MOV32 R4L from memory completes -0.0
+r4 = 0x8000000000000000
+nf = 0x0
+zf = 0x1
+ni = 0x1
+zi = 0x1
+-- VMOV32 ACC from a data address loads a negative number
+acc = 0x80000000
+n = 0x1
+z = 0x0
+-- VMOV32 ACC from a data address loads zero
+acc = 0x00000000
+n = 0x0
+z = 0x1
+EOF
+RUN
