@@ -836,3 +836,23 @@ EXPECT=<<EOF
 found
 EOF
 RUN
+
+NAME=rizin with a directory
+FILE==
+CMDS=!rizin -N -qc pwd bins/elf/ioli | grep -c "/elf/ioli$"
+EXPECT=<<EOF
+1
+EOF
+RUN
+
+NAME=rizin -d with dbg.profile
+FILE==
+CMDS=<<EOF
+!sh -c "echo program=/bin/true > profile_variable__"
+!rizin -N -e scr.color=0 -d -e dbg.profile=profile_variable__ -qc "i~^file" | sed "s|.*/bin/true.*|found|"
+!rm profile_variable__
+EOF
+EXPECT=<<EOF
+found
+EOF
+RUN

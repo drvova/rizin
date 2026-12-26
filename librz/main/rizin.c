@@ -499,7 +499,9 @@ static void reopen_terminal(RzCore *r) {
 	rz_config_set_i(r->config, "scr.color", scr_color);
 	rz_config_set(r->config, "scr.interactive", scr_interactive);
 #else
-	rz_xfreopen("/dev/tty", "r", stdin);
+	if (!freopen("/dev/tty", "r", stdin)) {
+		RZ_LOG_WARN("Cannot open /dev/tty: %s\n", strerror(errno));
+	}
 #if __UNIX__ && !EMSCRIPTEN
 	// Many parts of the core have a pointer to the console, so it can't be replaced.
 	// It only knows the modes of the previous stdin.
@@ -857,7 +859,6 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				ret = 1;
 				goto beach;
 			}
-			haveRarunProfile = true;
 			rz_config_set(r->config, "dbg.profile", opt.arg);
 			break;
 		case 'R':
@@ -943,13 +944,13 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		if (!rz_file_dump(customRarunProfilePath, (const ut8 *)customRarunProfile, strlen(customRarunProfile), 0)) {
 			eprintf("Cannot create %s\n", customRarunProfilePath);
 		} else {
-			haveRarunProfile = true;
 			rz_config_set(r->config, "dbg.profile", customRarunProfilePath);
 		}
 	}
 	{
 		const char *dbg_profile = rz_config_get(r->config, "dbg.profile");
 		if (RZ_STR_ISNOTEMPTY(dbg_profile)) {
+			haveRarunProfile = true;
 			pfile = profile_program(dbg_profile);
 		}
 		if (!pfile) {
@@ -1103,7 +1104,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			ret = 1;
 			goto beach;
 		}
-		if (rz_sys_chdir(argv[opt.ind])) {
+		if (!rz_sys_chdir(pfile)) {
 			RZ_LOG_ERROR("[d] Cannot open directory\n");
 			LISTS_FREE();
 			RZ_FREE(pfile);
@@ -1191,14 +1192,14 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				if (strcmp(debugbackend, "native")) {
 					if (!haveRarunProfile) {
 						free(pfile);
-						pfile = rz_str_dup(argv[opt.ind++]);
+						pfile = rz_str_dup(argv[opt.ind]);
+						if (strstr(pfile, "://")) {
+							opt.ind++; // otherwise it gets loaded as file below
+						}
 					}
 					// If plugin is winkd we should keep RWX permission to be able to write to the fd
 					if (strcmp(debugbackend, "winkd")) {
 						perms = RZ_PERM_RX; // XXX. should work with rw too
-					}
-					if (!strstr(pfile, "://")) {
-						opt.ind--; // take filename
 					}
 					fh = rz_core_file_open(r, pfile, perms, mapaddr);
 					iod = (r->io && fh) ? rz_io_desc_get(r->io, fh->fd) : NULL;
@@ -1522,7 +1523,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		}
 		seek = seek_to_option(r, s_seek);
 
-		if (fullfile) {
+		if (fullfile && iod) {
 			rz_core_block_size(r, rz_io_desc_size(iod));
 		}
 
