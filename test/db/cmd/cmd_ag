@@ -1276,3 +1276,24 @@ EXPECT=<<EOF
 {"nodes":[{"id":0,"address":0,"is_call":false,"is_entry":true,"is_exit":false,"is_return":false,"out_nodes":[1,2]},{"id":1,"address":3,"is_call":false,"is_entry":false,"is_exit":false,"is_return":true,"out_nodes":[]},{"id":2,"address":2,"is_call":false,"is_entry":false,"is_exit":false,"is_return":true,"out_nodes":[]}]}
 EOF
 RUN
+
+NAME=control flow graph which leaves the mapped memory
+FILE=hex://eb20
+CMDS=<<EOF
+e io.ff=false
+e asm.arch=x86
+e asm.bits=64
+agF json
+e io.ff=true
+# 0xff is an instruction of the 6502
+e asm.arch=6502
+wx eaea
+agF json
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Could not generate CFG at 0x0. rz_io_nread_at() failed at 0x0.
+ERROR: Could not generate CFG at 0x0. rz_io_nread_at() failed at 0x1.
+EOF
+RUN

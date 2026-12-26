@@ -1036,6 +1036,17 @@ static bool add_edge_to_cfg(RZ_NONNULL RzGraph /*<RzGraphNodeInfo *, None *>*/ *
 }
 
 /**
+ * \brief Reads the bytes at \p addr. Those which are not mapped at the end of \p buf are 0 or io->Oxff.
+ *
+ * \return The number of bytes, or a negative one on failure. The control flow must not be followed to an address
+ * without any, as it would not end in unmapped memory.
+ */
+static int read_instruction(RzCore *core, ut64 addr, ut8 *buf, size_t size) {
+	memset(buf, 0, size);
+	return rz_io_nread_at(core->io, addr, buf, size);
+}
+
+/**
  * \brief Get the procedual control flow graph (CFG) at an address.
  * Calls are not followed.
  *
@@ -1059,8 +1070,8 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 	RzVector *to_visit = rz_vector_new(sizeof(ut64), NULL, NULL);
 
 	// Add entry node
-	ut8 buf[64] = { 0 };
-	if (rz_io_nread_at(core->io, addr, buf, sizeof(buf)) < 0) {
+	ut8 buf[64];
+	if (read_instruction(core, addr, buf, sizeof(buf)) < 0) {
 		RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". rz_io_nread_at() failed at 0x%" PFMT64x ".\n", addr, addr);
 		goto error;
 	}
@@ -1074,7 +1085,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 		ut64 cur_addr = 0;
 		rz_vector_pop(to_visit, &cur_addr);
 
-		if (rz_io_nread_at(core->io, cur_addr, buf, sizeof(buf)) < 0) {
+		if (read_instruction(core, cur_addr, buf, sizeof(buf)) < 0) {
 			RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". rz_io_nread_at() failed at 0x%" PFMT64x ".\n", addr, cur_addr);
 			goto error;
 		}
@@ -1087,7 +1098,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 		}
 
 		if (curr_op.jump != UT64_MAX && !is_call(&curr_op)) {
-			if (rz_io_nread_at(core->io, curr_op.jump, buf, sizeof(buf)) < 0) {
+			if (read_instruction(core, curr_op.jump, buf, sizeof(buf)) < 1) {
 				RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". rz_io_nread_at() failed at 0x%" PFMT64x ".\n", addr, cur_addr);
 				goto error;
 			}
@@ -1103,7 +1114,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 			rz_analysis_op_fini(&target_op);
 		}
 		if (curr_op.fail != UT64_MAX && !is_call(&curr_op)) {
-			if (rz_io_nread_at(core->io, curr_op.fail, buf, sizeof(buf)) < 0) {
+			if (read_instruction(core, curr_op.fail, buf, sizeof(buf)) < 1) {
 				RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". rz_io_nread_at() failed at 0x%" PFMT64x ".\n", addr, cur_addr);
 				goto error;
 			}
@@ -1126,7 +1137,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_cfg(RZ_NONN
 
 		// Add next instruction
 		ut64 next_addr = cur_addr + disas_bytes;
-		if (rz_io_nread_at(core->io, next_addr, buf, sizeof(buf)) < 0) {
+		if (read_instruction(core, next_addr, buf, sizeof(buf)) < 1) {
 			RZ_LOG_ERROR("Could not generate CFG at 0x%" PFMT64x ". rz_io_nread_at() failed at 0x%" PFMT64x ".\n", addr, cur_addr);
 			goto error;
 		}
