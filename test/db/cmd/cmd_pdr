@@ -186,7 +186,7 @@ jmp 0x3
   {
     "offset": 9,
     "val": 253,
-    "esil": "0,cf,:=,1,253,-,1,<<,ebx,&,?{,1,cf,:=,},253,ebx,>>,ebx,=,$z,zf,:=,$p,pf,:=,31,$s,sf,:=",
+    "esil": "1,1,29,-,ebx,>>,&,cf,:=,31,ebx,>>,of,:=,29,ebx,>>,ebx,=,0,ebx,==,$z,zf,:=,$p,pf,:=,31,$s,sf,:=,0xffffffff,rbx,&=",
     "refptr": false,
     "fcn_addr": 0,
     "fcn_last": 16,

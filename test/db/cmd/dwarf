@@ -586,7 +586,7 @@ fn1
 arg int b origin=DWARF @ rbp-8
 arg int a origin=DWARF @ rbp-4
 var int arg1 @ rdi
-var unsigned long long arg2 @ rsi
+var int arg2 @ rsi
 fn2
 arg void *q origin=DWARF @ rbp-8
 var float *arg1 @ rdi

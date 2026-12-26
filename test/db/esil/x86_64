@@ -8,7 +8,7 @@ e asm.bits=64
 EOF
 EXPECT=<<EOF
 imul r9
-0x00000000 64,64,r9,~,64,rax,~,*,>>,rdx,=,r9,rax,*=,64,64,rax,~,>>,rdx,-,?{,1,1,}{,0,0,},cf,:=,of,:=
+0x00000000 32,0xffffffff,r9,&,0xffffffff,rax,&,*,>>,32,r9,>>,0xffffffff,rax,&,*,+,DUP,0xffffffff,&,0xffffffff,r9,&,32,rax,>>,*,+,32,SWAP,>>,SWAP,32,SWAP,>>,+,32,r9,>>,32,rax,>>,*,+,r9,63,rax,>>,*,SWAP,-,rax,63,r9,>>,*,SWAP,-,r9,rax,*=,rdx,=,63,rax,>>,0,-,rdx,^,0xffffffffffffffff,&,!,!,DUP,cf,:=,of,:=
 EOF
 RUN
 
@@ -22,7 +22,7 @@ e asm.bits=64
 EOF
 EXPECT=<<EOF
 imul eax, ecx
-0x00000000 32,eax,~,32,ecx,~,*,DUP,eax,=,eax,-,?{,1,1,}{,0,0,},cf,:=,of,:=
+0x00000000 32,eax,~,32,ecx,~,*,DUP,eax,=,32,eax,~,^,!,!,DUP,cf,:=,of,:=,0xffffffff,rax,&=
 EOF
 RUN
 
@@ -36,7 +36,7 @@ e asm.bits=64
 EOF
 EXPECT=<<EOF
 imul rax, r11, 0x33666667
-0x00000000 64,862348903,~,64,r11,~,*,DUP,rax,=,rax,-,?{,1,1,}{,0,0,},cf,:=,of,:=
+0x00000000 32,0xffffffff,r11,&,0xffffffff,862348903,&,*,>>,32,r11,>>,0xffffffff,862348903,&,*,+,DUP,0xffffffff,&,0xffffffff,r11,&,32,862348903,>>,*,+,32,SWAP,>>,SWAP,32,SWAP,>>,+,32,r11,>>,32,862348903,>>,*,+,r11,63,862348903,>>,*,SWAP,-,862348903,63,r11,>>,*,SWAP,-,r11,862348903,*,rax,=,63,rax,>>>>,^,!,!,DUP,cf,:=,of,:=
 EOF
 RUN
 
@@ -110,7 +110,7 @@ ao~opcode,esil
 EOF
 EXPECT=<<EOF
 opcode: imul eax, ebx, 0x89
-esil: 32,137,~,32,ebx,~,*,DUP,eax,=,eax,-,?{,1,1,}{,0,0,},cf,:=,of,:=
+esil: 32,ebx,~,32,137,~,*,DUP,eax,=,32,eax,~,^,!,!,DUP,cf,:=,of,:=,0xffffffff,rax,&=
 EOF
 RUN
 
@@ -427,9 +427,483 @@ rbx = 0x000000030002ff00
 cf = 0x1
 rbx = 0x0000000300020100
 cf = 0x1
-rbx = 0x00000003fffdff00
+rbx = 0x00000000fffdff00
 cf = 0x1
-rbx = 0xfffffffc00020100
+rbx = 0xffffffff00020100
 cf = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 adc of 64 bits with a carry from the carry
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 4811d8 @ 0x0
+ar rax=0xffffffffffffffff
+ar rbx=0x0
+ar cf=0x1
+aes
+ar rax
+ar cf
+ar zf
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000000
+cf = 0x1
+zf = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 sbb which borrows only with the carry
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 19d8 @ 0x0
+ar rax=0x0
+ar rbx=0xffffffff
+ar cf=0x1
+aes
+ar rax
+ar cf
+ar zf
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000000
+cf = 0x1
+zf = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 xchg of 32 bits clears the upper halves
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 87c8 @ 0x0
+ar rax=0x500000001
+ar rcx=0x700000002
+aes
+ar rax
+ar rcx
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000002
+rcx = 0x0000000000000001
+EOF
+RUN
+
+NAME=esil x86-64 rol of a byte by more than its width
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx d2c0 @ 0x0
+ar rax=0x81
+ar rcx=0x9
+aes
+ar rax
+ar cf
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000003
+cf = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 rcr through the carry
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx d1d8 @ 0x0
+ar rax=0x2
+ar cf=0x1
+aes
+ar rax
+ar cf
+ar of
+EOF
+EXPECT=<<EOF
+rax = 0x0000000080000001
+cf = 0x0
+of = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 shl by 32 keeps the operand and the flags
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx d3e0 @ 0x0
+ar rax=0x1234
+ar rcx=0x20
+ar cf=0x1
+ar zf=0x1
+aes
+ar rax
+ar cf
+ar zf
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000001234
+cf = 0x1
+zf = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 sar shifts out the carry
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 48d1f8 @ 0x0
+ar rax=0x8000000000000001
+aes
+ar rax
+ar cf
+ar of
+EOF
+EXPECT=<<EOF
+rax = 0xc000000000000000
+cf = 0x1
+of = 0x0
+EOF
+RUN
+
+NAME=esil x86-64 shld
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 480fa4d804 @ 0x0
+ar rax=0x1123456789abcdef
+ar rbx=0xf000000000000000
+aes
+ar rax
+ar cf
+EOF
+EXPECT=<<EOF
+rax = 0x123456789abcdeff
+cf = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 mul with an upper half
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 48f7e1 @ 0x0
+ar rax=0xffffffffffffffff
+ar rcx=0xffffffffffffffff
+aes
+ar rax
+ar rdx
+ar cf
+ar of
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000001
+rdx = 0xfffffffffffffffe
+cf = 0x1
+of = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 imul of a negative number
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 48f7e9 @ 0x0
+ar rax=0xffffffffffffffff
+ar rcx=0x2
+aes
+ar rax
+ar rdx
+ar cf
+ar of
+EOF
+EXPECT=<<EOF
+rax = 0xfffffffffffffffe
+rdx = 0xffffffffffffffff
+cf = 0x0
+of = 0x0
+EOF
+RUN
+
+NAME=esil x86-64 idiv of bytes
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx f6f9 @ 0x0
+ar rax=0xfff9
+ar rcx=0x2
+aes
+ar rax
+EOF
+EXPECT=<<EOF
+rax = 0x000000000000fffd
+EOF
+RUN
+
+NAME=esil x86-64 bsr
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 480fbdc3 @ 0x0
+ar rbx=0x8000
+ar rax=0x77
+aes
+ar rax
+ar zf
+EOF
+EXPECT=<<EOF
+rax = 0x000000000000000f
+zf = 0x0
+EOF
+RUN
+
+NAME=esil x86-64 bsf of bit 0
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 480fbcc3 @ 0x0
+ar rbx=0x1
+ar rax=0x77
+aes
+ar rax
+ar zf
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000000
+zf = 0x0
+EOF
+RUN
+
+NAME=esil x86-64 movsx to 32 bits clears the upper half
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 0fbec1 @ 0x0
+ar rax=0xffffffffffffffff
+ar rcx=0x80
+aes
+ar rax
+EOF
+EXPECT=<<EOF
+rax = 0x00000000ffffff80
+EOF
+RUN
+
+NAME=esil x86-64 stosd uses rdi
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx ab @ 0x0
+ar rax=0x11223344
+ar rdi=0x100
+ar df=0x0
+aes
+ar rdi
+p8 4 @ 0x100
+EOF
+EXPECT=<<EOF
+rdi = 0x0000000000000104
+44332211
+EOF
+RUN
+
+NAME=esil x86-64 repe cmpsb stops at a difference
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx f3a6 @ 0x0
+wx 61626364 @ 0x100
+wx 61627864 @ 0x110
+ar rsi=0x100
+ar rdi=0x110
+ar rcx=0x4
+ar df=0x0
+aes
+ar rsi
+ar rdi
+ar rcx
+ar zf
+EOF
+EXPECT=<<EOF
+rsi = 0x0000000000000103
+rdi = 0x0000000000000113
+rcx = 0x0000000000000001
+zf = 0x0
+EOF
+RUN
+
+NAME=esil x86-64 rep before ret is ignored
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx f3c3 @ 0x0
+wx 2000000000000000 @ 0x100
+ar rsp=0x100
+ar rcx=0x5
+aes
+ar rip
+ar rsp
+ar rcx
+EOF
+EXPECT=<<EOF
+rip = 0x0000000000000020
+rsp = 0x0000000000000108
+rcx = 0x0000000000000005
+EOF
+RUN
+
+NAME=esil x86-64 bts with a negative bit offset
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 0fab08 @ 0x0
+ar rax=0x104
+ar rcx=0xffffffff
+aes
+p8 8 @ 0x100
+ar cf
+EOF
+EXPECT=<<EOF
+0000008000000000
+cf = 0x0
+EOF
+RUN
+
+NAME=esil x86-64 pop of 16 bits
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 6658 @ 0x0
+wx 3412 @ 0x100
+ar rsp=0x100
+ar rax=0x99990000
+aes
+ar rax
+ar rsp
+EOF
+EXPECT=<<EOF
+rax = 0x0000000099991234
+rsp = 0x0000000000000102
+EOF
+RUN
+
+NAME=esil x86-64 xadd
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 480fc1d8 @ 0x0
+ar rax=0xffffffffffffffff
+ar rbx=0x1
+aes
+ar rax
+ar rbx
+ar cf
+ar zf
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000000
+rbx = 0xffffffffffffffff
+cf = 0x1
+zf = 0x1
+EOF
+RUN
+
+NAME=esil x86-64 enter
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx c8100000 @ 0x0
+ar rbp=0x1122
+ar rsp=0x120
+aes
+ar rbp
+ar rsp
+p8 8 @ 0x118
+EOF
+EXPECT=<<EOF
+rbp = 0x0000000000000118
+rsp = 0x0000000000000108
+2211000000000000
+EOF
+RUN
+
+NAME=esil x86-64 movbe
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 0f38f006 @ 0x0
+wx 11223344 @ 0x100
+ar rsi=0x100
+aes
+ar rax
+EOF
+EXPECT=<<EOF
+rax = 0x0000000011223344
+EOF
+RUN
+
+NAME=esil x86-64 andn
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx c4e260f2c1 @ 0x0
+ar rbx=0xff00
+ar rcx=0xffff
+aes
+ar rax
+EOF
+EXPECT=<<EOF
+rax = 0x00000000000000ff
+EOF
+RUN
+
+NAME=esil x86-64 address size prefix
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 678b00 @ 0x0
+wx 11223344 @ 0x100
+ar rax=0x500000100
+aes
+ar rax
+EOF
+EXPECT=<<EOF
+rax = 0x0000000044332211
+EOF
+RUN
+
+NAME=esil x86-64 neg of the smallest number
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx f7d8 @ 0x0
+ar rax=0x80000000
+aes
+ar rax
+ar cf
+ar of
+ar zf
+EOF
+EXPECT=<<EOF
+rax = 0x0000000080000000
+cf = 0x1
+of = 0x1
+zf = 0x0
+EOF
+RUN
+
+NAME=esil x86-64 or with an extended immediate
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 4883c880 @ 0x0
+ar rax=0x1
+aes
+ar rax
+ar sf
+EOF
+EXPECT=<<EOF
+rax = 0xffffffffffffff81
+sf = 0x1
 EOF
 RUN

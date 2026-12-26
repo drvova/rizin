@@ -54,7 +54,7 @@ EXPECT=<<EOF
     "description": "push flags register onto the stack",
     "mnemonic": "pushf",
     "mask": "ff",
-    "esil": "2,sp,-=,eflags,sp,=[2]",
+    "esil": "2,sp,-=,flags,sp,=[2]",
     "rzil": {
       "opcode": "seq",
       "x": {

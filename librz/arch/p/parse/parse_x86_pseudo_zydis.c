@@ -28,6 +28,7 @@ static int replace(int argc, char *argv[], char *newstr) {
 		{ "and", "# &= #", { 1, 2 } },
 		{ "call", "# ()", { 1 } },
 		{ "cmove", "if (!var) # = #", { 1, 2 } },
+		{ "cmovz", "if (!var) # = #", { 1, 2 } },
 		{ "cmovl", "if (var < 0) # = #", { 1, 2 } },
 		{ "cmp", "var = # - #", { 1, 2 } },
 		{ "cmpsq", "var = # - #", { 1, 2 } },
@@ -40,12 +41,12 @@ static int replace(int argc, char *argv[], char *newstr) {
 		{ "fcomp", "var = # - #", { 1, 2 } },
 		{ "fcos", "# = cos(#)", { 1, 1 } },
 		{ "fdiv", "# = # / #", { 1, 1, 2 } },
-		{ "fiadd", "# = # / #", { 1, 1, 2 } },
+		{ "fiadd", "# = # + #", { 1, 1, 2 } },
 		{ "ficom", "var = # - #", { 1, 2 } },
 		{ "fidiv", "# = # / #", { 1, 1, 2 } },
-		{ "fidiv", "# = # * #", { 1, 1, 2 } },
+		{ "fimul", "# = # * #", { 1, 2, 3 } },
 		{ "fisub", "# = # - #", { 1, 1, 2 } },
-		{ "fnul", "# = # * #", { 1, 1, 2 } },
+		{ "fmul", "# = # * #", { 1, 2, 3 } },
 		{ "fnop", " ", { 0 } },
 		{ "frndint", "# = (int) #", { 1, 1 } },
 		{ "fsin", "# = sin(#)", { 1, 1 } },
@@ -65,6 +66,11 @@ static int replace(int argc, char *argv[], char *newstr) {
 		{ "jle", "if (var <= 0) goto #", { 1 } },
 		{ "jmp", "goto #", { 1 } },
 		{ "jne", "if (var) goto #", { 1 } },
+		{ "jz", "if (!var) goto #", { 1 } },
+		{ "jnz", "if (var) goto #", { 1 } },
+		{ "jnbe", "if (((unsigned) var) > 0) goto #", { 1 } },
+		{ "jnle", "if (var > 0) goto #", { 1 } },
+		{ "jnl", "if (var >= 0) goto #", { 1 } },
 		{ "lea", "# = #", { 1, 2 } },
 		{ "mov", "# = #", { 1, 2 } },
 		{ "movabs", "# = #", { 1, 2 } },
@@ -100,6 +106,8 @@ static int replace(int argc, char *argv[], char *newstr) {
 		{ "sar", "# >>= #", { 1, 2 } },
 		{ "sete", "# = e", { 1 } },
 		{ "setne", "# = ne", { 1 } },
+		{ "setz", "# = e", { 1 } },
+		{ "setnz", "# = ne", { 1 } },
 		{ "shl", "# <<<= #", { 1, 2 } },
 		{ "shld", "# <<<= #", { 1, 2 } },
 		{ "sbb", "# = # - #", { 1, 1, 2 } },
@@ -166,6 +174,47 @@ static int replace(int argc, char *argv[], char *newstr) {
 	return false;
 }
 
+/**
+ * \brief Check for an x87 instruction whose first operand is st0 if only one is written.
+ */
+static bool is_x87_with_implicit_st0(const char *mnemonic) {
+	static const char *names[] = {
+		"fadd", "fcomp", "fdiv", "fiadd", "ficom", "fidiv", "fimul", "fisub", "fmul", "fsub"
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		if (!strcmp(names[i], mnemonic)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Get the register which is multiplied by the only \p operand of an instruction.
+ */
+static const char *implicit_factor(const char *operand) {
+	const size_t len = strlen(operand);
+	const char last = len ? operand[len - 1] : '\0';
+	switch (operand[0]) {
+	case 'q': // qword
+		return "rax";
+	case 'r': // rax, r8, r8d, r8w, r8b
+		return last == 'd' ? "eax" : last == 'w' ? "ax"
+			: last == 'b'                    ? "al"
+							 : "rax";
+	case 'e':
+		return "eax";
+	case 'w': // word
+		return "ax";
+	default:
+		break;
+	}
+	if (len == 2) { // cx, di, cl, ch
+		return last == 'l' || last == 'h' ? "al" : "ax";
+	}
+	return rz_str_startswith(operand, "dword") ? "eax" : "al";
+}
+
 static bool parse(RzParse *p, const char *data, RzStrBuf *sb) {
 	char w0[256], w1[256], w2[256], w3[256];
 	char str[1024] = { 0 };
@@ -226,36 +275,19 @@ static bool parse(RzParse *p, const char *data, RzStrBuf *sb) {
 			nw++;
 		}
 	}
+	if (nw == 2 && is_x87_with_implicit_st0(w0)) {
+		rz_str_ncpy(w2, w1, sizeof(w2));
+		rz_str_ncpy(w1, "st0", sizeof(w1));
+		nw++;
+	}
 	/* TODO: interpretation of memory location fails*/
 	// ensure imul & mul interpretations works
 	if (strstr(w0, "mul")) {
 		if (nw == 2) {
 			rz_str_ncpy(wa[3], wa[1], sizeof(w3));
-
-			switch (wa[3][0]) {
-			case 'q':
-			case 'r': // qword, r..
-				rz_str_ncpy(wa[1], "rax", sizeof(w1));
-				rz_str_ncpy(wa[2], "rax", sizeof(w2));
-				break;
-			case 'd':
-			case 'e': // dword, e..
-				if (strlen(wa[3]) > 2) {
-					rz_str_ncpy(wa[1], "eax", sizeof(w1));
-					rz_str_ncpy(wa[2], "eax", sizeof(w2));
-				}
-				break;
-			default: // .x, .p, .i or word
-				if (wa[3][1] == 'x' || wa[3][1] == 'p' ||
-					wa[3][1] == 'i' || wa[3][0] == 'w') {
-					rz_str_ncpy(wa[1], "ax", sizeof(w1));
-					rz_str_ncpy(wa[2], "ax", sizeof(w2));
-				} else { // byte and lowest 8 bit registers
-					rz_str_ncpy(wa[1], "al", sizeof(w1));
-					rz_str_ncpy(wa[2], "al", sizeof(w2));
-				}
-				break;
-			}
+			const char *factor = implicit_factor(wa[3]);
+			rz_str_ncpy(wa[1], factor, sizeof(w1));
+			rz_str_ncpy(wa[2], factor, sizeof(w2));
 		} else if (nw == 3) {
 			rz_str_ncpy(wa[3], wa[2], sizeof(w3));
 			rz_str_ncpy(wa[2], wa[1], sizeof(w2));
@@ -269,6 +301,7 @@ static bool parse(RzParse *p, const char *data, RzStrBuf *sb) {
 		replace(nw, wa, str);
 	} else if ((strstr(w1, "ax") || strstr(w1, "ah") || strstr(w1, "al")) && !p->retleave_asm) {
 		if (!(p->retleave_asm = (char *)malloc(sz))) {
+			free(buf);
 			return false;
 		}
 		rz_snprintf(p->retleave_asm, sz, "return %s", w2);
