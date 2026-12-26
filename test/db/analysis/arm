@@ -2397,3 +2397,40 @@ arg char **argv @ r1
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=arm addresses relative to the pc
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=arm
+e cfg.bigendian=false
+s 0x100
+e asm.bits=16
+wx dfe90201 # ldrd r0, r1, [pc, #8]
+pi 1
+aoj 1~{[0].ptr}
+e asm.bits=32
+wx 08f0dff5 # pld [pc, #8]
+pi 1
+aoj 1~{[0].ptr}
+EOF
+EXPECT=<<EOF
+ldrd r0, r1, [0x0000010c]
+268
+pld [0x00000110]
+272
+EOF
+RUN
+
+NAME=arm vector data of vcvt.s16.f32
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 670abeee # vcvt.s16.f32 s0, s0, 1
+ao 1~vector_data
+EOF
+EXPECT=<<EOF
+  vector_data: "s16.f32"
+EOF
+RUN

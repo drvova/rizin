@@ -173,7 +173,7 @@ static const char *vector_data_type_name(arm_vectordata_type type) {
 	case ARM_VECTORDATA_S16F64:
 		return "s16.f64";
 	case ARM_VECTORDATA_S16F32:
-		return "s16.f64";
+		return "s16.f32";
 	case ARM_VECTORDATA_S32F64:
 		return "s32.f64";
 	case ARM_VECTORDATA_U16F64:
@@ -795,6 +795,13 @@ static int arm64_literal_size(csh handle, cs_insn *insn) {
 	}
 }
 
+#if CS_NEXT_VERSION >= 6
+#define POSTINDEX_DISP64(x) MEMDISP64(x)
+#else
+// an operand on its own, which follows the memory
+#define POSTINDEX_DISP64(x) IMM64(x + 1)
+#endif
+
 static void anop64(AnalysisArmCSContext *ctx, RzAnalysisOp *op, cs_insn *insn) {
 	csh handle = ctx->handle;
 	ut64 addr = op->addr;
@@ -919,7 +926,7 @@ static void anop64(AnalysisArmCSContext *ctx, RzAnalysisOp *op, cs_insn *insn) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
 			if (ISIMM64(1)) {
 				// sub sp, 0x54
-				op->stackptr = IMM(1);
+				op->stackptr = IMM64(1);
 			} else if (ISIMM64(2) && ISREG64(1) && REGID64(1) == ARM64_REG_SP) {
 				// sub sp, sp, 0x10
 				op->stackptr = IMM64(2);
@@ -951,7 +958,7 @@ static void anop64(AnalysisArmCSContext *ctx, RzAnalysisOp *op, cs_insn *insn) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
 			if (ISIMM64(1)) {
 				// add sp, 0x54
-				op->stackptr = -(st64)IMM(1);
+				op->stackptr = -(st64)IMM64(1);
 			} else if (ISIMM64(2) && ISREG64(1) && REGID64(1) == ARM64_REG_SP) {
 				// add sp, sp, 0x10
 				op->stackptr = -(st64)IMM64(2);
@@ -1178,13 +1185,13 @@ static void anop64(AnalysisArmCSContext *ctx, RzAnalysisOp *op, cs_insn *insn) {
 			op->stackptr = -MEMDISP64(2);
 		} else if (ISPOSTINDEX64() && REGID64(2) == ARM64_REG_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
-			op->stackptr = -IMM64(3);
+			op->stackptr = -POSTINDEX_DISP64(2);
 		} else if (ISPREINDEX64() && REGBASE64(1) == ARM64_REG_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
 			op->stackptr = -MEMDISP64(1);
 		} else if (ISPOSTINDEX64() && REGID64(1) == ARM64_REG_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
-			op->stackptr = -IMM64(2);
+			op->stackptr = -POSTINDEX_DISP64(1);
 		}
 		break;
 	case ARM64_INS_LDUR:
@@ -1207,27 +1214,15 @@ static void anop64(AnalysisArmCSContext *ctx, RzAnalysisOp *op, cs_insn *insn) {
 			op->stackptr = -MEMDISP64(2);
 		} else if (ISPOSTINDEX64() && REGID64(2) == ARM64_REG_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
-			op->stackptr = -IMM64(3);
+			op->stackptr = -POSTINDEX_DISP64(2);
 		} else if (ISPREINDEX64() && REGBASE64(1) == ARM64_REG_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
 			op->stackptr = -MEMDISP64(1);
 		} else if (ISPOSTINDEX64() && REGID64(1) == ARM64_REG_SP) {
 			op->stackop = RZ_ANALYSIS_STACK_INC;
-#if CS_NEXT_VERSION >= 6
-			op->stackptr = -MEMDISP64(1);
-#else
-			op->stackptr = -IMM64(2);
-#endif
+			op->stackptr = -POSTINDEX_DISP64(1);
 		}
-		if (REGID(0) == ARM_REG_PC) {
-			op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
-			if (insn->detail->arm.cc != CS_ARMCC(AL)) {
-				// op->type = RZ_ANALYSIS_OP_TYPE_MCJMP;
-				op->type = RZ_ANALYSIS_OP_TYPE_UCJMP;
-			}
-		} else {
-			op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
-		}
+		op->type = RZ_ANALYSIS_OP_TYPE_LOAD;
 		switch (insn->id) {
 		case ARM64_INS_LDPSW:
 		case ARM64_INS_LDRSW:
@@ -1239,7 +1234,7 @@ static void anop64(AnalysisArmCSContext *ctx, RzAnalysisOp *op, cs_insn *insn) {
 			op->sign = true;
 			break;
 		}
-		if (REGBASE64(1) == ARM64_REG_X29) {
+		if (ISMEM64(1) && REGBASE64(1) == ARM64_REG_X29) {
 			op->stackop = RZ_ANALYSIS_STACK_GET;
 			op->stackptr = 0;
 			op->ptr = MEMDISP64(1);
@@ -1321,7 +1316,7 @@ static void anop64(AnalysisArmCSContext *ctx, RzAnalysisOp *op, cs_insn *insn) {
 		break;
 	case ARM64_INS_B:
 		// BX LR == RET
-		if (insn->detail->arm64.operands[0].reg == ARM64_REG_LR) {
+		if (ISREG64(0) && REGID64(0) == ARM64_REG_LR) {
 			op->type = RZ_ANALYSIS_OP_TYPE_RET;
 		} else if (cc_holds_cond(insn->detail->arm64.cc)) {
 			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
@@ -1356,10 +1351,23 @@ inline static void set_ret(const cs_insn *insn, RZ_BORROW RzAnalysisOp *op) {
 #endif
 }
 
+/**
+ * \brief Index of the memory operand, which follows the registers that are stored or loaded
+ */
+static int memory_operand(const cs_insn *insn) {
+	for (int i = 1; i < OPCOUNT(); i++) {
+		if (ISMEM(i)) {
+			return i;
+		}
+	}
+	return 1;
+}
+
 static void anop32(RzAnalysis *a, csh handle, RzAnalysisOp *op, cs_insn *insn, bool thumb, const ut8 *buf, int len) {
 	AnalysisArmCSContext *ctx = (AnalysisArmCSContext *)a->plugin_data;
 	const ut64 addr = op->addr;
 	const int pcdelta = thumb ? 4 : 8;
+	const int mem = memory_operand(insn);
 	int i;
 
 	op->cond = cond_cs2rz_32(insn->detail->arm.cc);
@@ -1440,7 +1448,7 @@ jmp $$ + 4 + ( [delta] * 2 )
 			int regBase = REGBASE(0);
 			int delta = MEMDISP(0);
 			if (regBase == ARM_REG_PC) {
-				op->ptr = addr + 4 + delta;
+				op->ptr = (addr & ~3LL) + pcdelta + delta;
 			} else {
 				// exotic pld
 			}
@@ -1711,10 +1719,10 @@ jmp $$ + 4 + ( [delta] * 2 )
 		}
 #endif
 		op->type = RZ_ANALYSIS_OP_TYPE_STORE;
-		if (REGBASE(1) == ARM_REG_FP) {
+		if (ISMEM(mem) && REGBASE(mem) == ARM_REG_FP) {
 			op->stackop = RZ_ANALYSIS_STACK_SET;
 			op->stackptr = 0;
-			op->ptr = -MEMDISP(1);
+			op->ptr = -MEMDISP(mem);
 		}
 		break;
 	case ARM_INS_SXTB:
@@ -1751,11 +1759,11 @@ jmp $$ + 4 + ( [delta] * 2 )
 		}
 #endif
 		// 0x000082a8    28301be5     ldr r3, [fp, -0x28]
-		if (INSOP(1).mem.scale != -1) {
-			op->scale = (ut64)INSOP(1).mem.scale << LSHIFT(1);
+		if (INSOP(mem).mem.scale != -1) {
+			op->scale = (ut64)INSOP(mem).mem.scale << LSHIFT(mem);
 		}
-		op->ireg = cs_reg_name(handle, REGBASE(1));
-		op->disp = MEMDISP(1);
+		op->ireg = cs_reg_name(handle, REGBASE(mem));
+		op->disp = MEMDISP(mem);
 		if (REGID(0) == ARM_REG_PC) {
 			op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
 			if (insn->detail->arm.cc != CS_ARMCC(AL)) {
@@ -1774,19 +1782,19 @@ jmp $$ + 4 + ( [delta] * 2 )
 			op->ptrsize = 2;
 			break;
 		}
-		if (REGBASE(1) == ARM_REG_FP) {
+		if (ISMEM(mem) && REGBASE(mem) == ARM_REG_FP) {
 			op->stackop = RZ_ANALYSIS_STACK_GET;
 			op->stackptr = 0;
-			op->ptr = -MEMDISP(1);
-		} else if (REGBASE(1) == ARM_REG_PC) {
-			op->ptr = (addr & ~3LL) + (thumb ? 4 : 8) + MEMDISP(1);
+			op->ptr = -MEMDISP(mem);
+		} else if (ISMEM(mem) && REGBASE(mem) == ARM_REG_PC) {
+			op->ptr = (addr & ~3LL) + (thumb ? 4 : 8) + MEMDISP(mem);
 			op->refptr = 4;
 			if (REGID(0) == ARM_REG_PC && insn->detail->arm.cc != CS_ARMCC(AL)) {
 				// op->type = RZ_ANALYSIS_OP_TYPE_MCJMP;
 				op->type = RZ_ANALYSIS_OP_TYPE_UCJMP;
 				op->fail = addr + op->size;
-				op->jump = ((addr & ~3LL) + (thumb ? 4 : 8) + MEMDISP(1)) & UT64_MAX;
-				op->ireg = rz_str_get_null(cs_reg_name(handle, INSOP(1).mem.index));
+				op->jump = ((addr & ~3LL) + (thumb ? 4 : 8) + MEMDISP(mem)) & UT64_MAX;
+				op->ireg = rz_str_get_null(cs_reg_name(handle, INSOP(mem).mem.index));
 				break;
 			}
 		}
@@ -1955,7 +1963,7 @@ static bool is_valid64(arm64_reg reg) {
 	return reg != ARM64_REG_INVALID;
 }
 
-static char *reg_list[] = {
+static const char *reg_list[] = {
 	"x0", "x1", "x2", "x3", "x4",
 	"x5", "x6", "x7", "x8", "x9",
 	"x10", "x11", "x12", "x13", "x14",
@@ -1985,7 +1993,15 @@ static int parse_reg64_name(RzReg *reg, RzRegItem **reg_base, RzRegItem **reg_de
 		break;
 	}
 	if (*reg_base && *(*reg_base)->name == 'w') {
-		*reg_base = rz_reg_get(reg, reg_list[atoi((*reg_base)->name + 1)], RZ_REG_TYPE_ANY);
+		const char *name = (*reg_base)->name;
+		if (!strcmp(name, "wsp")) {
+			name = "sp";
+		} else if (!strcmp(name, "wzr")) {
+			name = "xzr";
+		} else {
+			name = reg_list[atoi(name + 1)];
+		}
+		*reg_base = rz_reg_get(reg, name, RZ_REG_TYPE_ANY);
 	}
 	return 0;
 }
@@ -2343,7 +2359,7 @@ static const char *reg_profile_spsr = "sys	spsr	.32	0	0\n";
 static char *get_reg_profile(RzAnalysis *analysis) {
 	const char *p;
 	if (analysis->bits == 64) {
-		const char *snReg = (!strcmp(analysis->os, "android") || !strcmp(analysis->os, "linux")) ? "x8" : "x16";
+		const char *snReg = (!rz_str_cmp(analysis->os, "android", -1) || !rz_str_cmp(analysis->os, "linux", -1)) ? "x8" : "x16";
 		p =
 			"=PC	pc\n"
 			"=SP	sp\n"
@@ -2764,6 +2780,11 @@ static ut8 *analysis_mask(RzAnalysis *analysis, int size, const ut8 *data, ut64 
 
 	op = rz_analysis_op_new();
 	ret = malloc(size);
+	if (!op || !ret) {
+		rz_analysis_op_free(op);
+		free(ret);
+		return NULL;
+	}
 	memset(ret, 0xff, size);
 
 	while (idx < size) {

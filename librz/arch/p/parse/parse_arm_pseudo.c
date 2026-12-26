@@ -166,7 +166,9 @@ RzList /*<char *>*/ *arm_tokenize(const char *assembly, size_t length) {
 		} else if (buf[p] == ']') {
 			keep = false;
 		} else if (buf[p] == '{') {
-			if (strchr(buf + p + 1, ',') < strchr(buf + p + 1, '}')) {
+			const char *comma = strchr(buf + p + 1, ',');
+			const char *brace = strchr(buf + p + 1, '}');
+			if (brace && (!comma || comma < brace)) {
 				keep = true;
 				comma_replace = ", ";
 			} else {
@@ -319,7 +321,9 @@ static bool subvar(RzParse *p, RzAnalysisFunction *f, RzAnalysisOp *op, char *da
 			rip += 4;
 			char *tstr_new, *ripend = strchr(rip, ']');
 			const char *neg = strchr(rip, '-');
-			ut64 off = (oplen == 2 || strstr(tstr, ".w") || strstr(tstr, ".W")) ? 4 : 8;
+			const bool thumb = (p->analb.analysis && rz_analysis_get_bits(p->analb.analysis) == 16) ||
+				oplen == 2 || strstr(tstr, ".w") || strstr(tstr, ".W");
+			ut64 off = thumb ? 4 : 8;
 			ut64 repl_num = (addr + off) & ~3;
 			if (!ripend) {
 				ripend = "]";

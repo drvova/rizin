@@ -456,6 +456,44 @@ ret
 EOF
 RUN
 
+NAME=arm64 post-indexed accesses move the stack pointer
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+s 0x100
+wx fd7bc1a8 # ldp x29, x30, [sp], #16
+aoj 1~{[0].stackptr}
+wx e00782a8 # stp x0, x1, [sp], #32
+aoj 1~{[0].stackptr}
+wx e00701f8 # str x0, [sp], #16
+aoj 1~{[0].stackptr}
+EOF
+EXPECT=<<EOF
+-16
+-32
+-16
+EOF
+RUN
+
+NAME=arm64 branch to the address 4 is no return
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+s 0x100
+wx c1ffff17 # b 4
+aoj 1~{[0].type}
+aoj 1~{[0].jump}
+EOF
+EXPECT=<<EOF
+jmp
+4
+EOF
+RUN
+
 NAME=RzIL of clz and cls to the zero register
 FILE=malloc://64
 CMDS=<<EOF
