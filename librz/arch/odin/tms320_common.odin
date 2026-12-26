@@ -499,9 +499,9 @@ C55_Extract :: proc "c" (family: ^C55_Family, bits: u64, definition: ^C55_Operan
 C55_Family :: struct {
 	arch:                          C55_Architecture,
 	cpu_name:                  cstring,
-	// Not set if the instructions are not decoded with a table
-	table:                        [^]C55_Instruction_Definition,
-	table_len:                uint,
+	// In C these are a pointer and a length, which is the layout of a slice. A constant can not
+	// have the address of a variable, so that the tables in Odin are in c55_instructions().
+	table:                        []C55_Instruction_Definition,
 	insn_len:                  proc "c" (buf: [^]u8, len: c.int) -> u8,
 	reg_info:                  proc "c" (cls: C55_Register_Class, num: u8, sub: C55_Sub_Register) -> ^C55_Register_Info,
 	mnemonic:                  proc "c" (id: u16) -> cstring,
