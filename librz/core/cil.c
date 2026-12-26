@@ -841,7 +841,7 @@ RZ_API int rz_core_il_print_rzil(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL 
 	}
 
 	RzILState *ils = il_state_init(core);
-	ils->addr = addr;
+	ils->addr = ils->current = addr;
 	ils->buf = buf;
 	ils->len = len;
 	ils->n_lines = n_lines;

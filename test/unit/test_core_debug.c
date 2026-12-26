@@ -3,7 +3,7 @@
 
 /** \file
  * How the core prints the state of the debugger, with a plugin that has fixed maps, threads
- * and file descriptors.
+ * and file descriptors, Pascal strings and lines of RzIL.
  */
 
 #include <rz_core.h>
@@ -150,12 +150,40 @@ static bool test_pascal_string_address(void) {
 	mu_end;
 }
 
+static bool test_il_lines_without_bytes(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "asm.arch", "arm");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://64", RZ_PERM_RW, 0);
+	mu_assert_notnull(cf, "file");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load");
+	// mov r0, 1; mov r1, 2
+	mu_assert_true(rz_core_write_hexpair(core, 0x20, "0100a0e30210a0e3") > 0, "write");
+	ut8 buf[1] = { 0 };
+	RzCoreILPrintOptions options = {
+		.vec = rz_pvector_new((RzPVectorFree)rz_analysis_disasm_text_free),
+	};
+	mu_assert_eq(rz_core_il_print_rzil(core, 0x20, buf, 0, 2, &options), 2, "count of instructions");
+	mu_assert_eq(rz_pvector_len(options.vec), 2, "count of lines");
+	RzAnalysisDisasmText *line = rz_pvector_at(options.vec, 0);
+	mu_assert_eq(line->offset, 0x20, "the first line is at the given address");
+	mu_assert_streq(line->text, "0x20 (set r0 (bv 32 0x1))", "first instruction");
+	line = rz_pvector_at(options.vec, 1);
+	mu_assert_eq(line->offset, 0x24, "address of the second line");
+	mu_assert_streq(line->text, "0x24 (set r1 (bv 32 0x2))", "second instruction");
+	rz_pvector_free(options.vec);
+	rz_core_free(core);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_plugin_with_long_name);
 	mu_run_test(test_maps_as_bars);
 	mu_run_test(test_current_thread);
 	mu_run_test(test_descriptor_offset);
 	mu_run_test(test_pascal_string_address);
+	mu_run_test(test_il_lines_without_bytes);
 	return tests_passed != tests_run;
 }
 
