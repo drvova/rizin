@@ -21,7 +21,6 @@ Main :: proc "c" (argc: c.int, argv: [^]cstring) -> c.int
 foreign _ {
 	rz_version_str :: proc(sys_path: ^util.Path, program: cstring) -> cstring ---
 	rz_main_rizin :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
-	rz_main_rz_asm :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 	rz_main_rz_bin :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 }
 
