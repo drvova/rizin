@@ -102,6 +102,9 @@ static void hex_send_insn_to_i(RzPVector /*<HexILOp *>*/ *ops, ut8 start, ut8 ne
  * Though some changes were made:
  * * Endloops are not handled here (they are pushed to the ops list afterwards).
  * * ".new cmp jump" instructions were already split by us at this stage. So we don't check for them.
+ * * Only the last instruction of the packet is moved behind the stores if it is a ".new" jump,
+ *   it can be a new-value jump. The jumps have to keep their order, because the first of two
+ *   taken jumps wins.
  *
  * \param p A valid packet which holds all instructions and the IL ops.
  * \return true Shuffle was successful.
@@ -126,6 +129,7 @@ RZ_IPI bool hex_shuffle_insns(RZ_INOUT HexPkt *p) {
 	int n_mems; /* Number of memory instructions passed */
 	int last_insn = rz_pvector_len(p->il_ops) - 1;
 	HexILOp *op;
+	HexILOp *last_op = rz_pvector_at(ops, last_insn);
 
 	do {
 		changed = false;
@@ -169,28 +173,19 @@ RZ_IPI bool hex_shuffle_insns(RZ_INOUT HexPkt *p) {
 			continue;
 		}
 
-		/* Comparisons go first, may be reordered with regard to each other */
-		for (flag = false, i = 0; i < last_insn + 1; i++) {
+		/*
+		 * Comparisons go first, may be reordered with regard to each other.
+		 * Only the initialization of the jump flags stays in front of them.
+		 */
+		for (flag = false, i = 1; i < last_insn + 1; i++) {
 			op = (HexILOp *)rz_pvector_at(ops, i);
-			if ((op->attr & HEX_IL_INSN_ATTR_WPRED) &&
-				(op->attr & HEX_IL_INSN_ATTR_MEM_WRITE)) {
+			if ((op->attr & (HEX_IL_INSN_ATTR_WPRED | HEX_IL_INSN_ATTR_WRITE_P3 | HEX_IL_INSN_ATTR_WRITE_P0)) &&
+				!(op->attr & HEX_IL_INSN_ATTR_MEM_WRITE)) {
 				/* This should be a comparison (not a store conditional) */
+				// Endloops get pushed afterwards and .new cmp jumps were already split.
+				// So no need to check for them.
 				if (flag) {
-					hex_send_insn_to_i(ops, i, 0);
-					changed = true;
-					continue;
-				}
-			} else if (op->attr & HEX_IL_INSN_ATTR_WRITE_P3) /* && !is_endloop */ {
-				// Endloops get pushed afterwards.
-				if (flag) {
-					hex_send_insn_to_i(ops, i, 0);
-					changed = true;
-					continue;
-				}
-			} else if (op->attr & HEX_IL_INSN_ATTR_WRITE_P0) /* && !is_new_cmp_jmp */ {
-				// We have already split .new cmp jumps at this point. So no need to check for it.
-				if (flag) {
-					hex_send_insn_to_i(ops, i, 0);
+					hex_send_insn_to_i(ops, i, 1);
 					changed = true;
 					continue;
 				}
@@ -203,16 +198,11 @@ RZ_IPI bool hex_shuffle_insns(RZ_INOUT HexPkt *p) {
 		}
 	} while (changed);
 
-	/*
-	 * If we have a .new register compare/branch, move that to the very
-	 * very end, past stores
-	 */
-	for (i = 0; i < last_insn; i++) {
-		op = (HexILOp *)rz_pvector_at(ops, i);
-		if (op->attr & HEX_IL_INSN_ATTR_NEW) {
-			hex_send_insn_to_i(ops, i, last_insn);
-			break;
+	const HexILInsnAttr new_jump = HEX_IL_INSN_ATTR_NEW | HEX_IL_INSN_ATTR_BRANCH;
+	if ((last_op->attr & (new_jump | HEX_IL_INSN_ATTR_MEM_READ)) == new_jump) {
+		for (i = 0; rz_pvector_at(ops, i) != last_op; i++) {
 		}
+		hex_send_insn_to_i(ops, i, last_insn);
 	}
 	return true;
 }
@@ -237,6 +227,21 @@ static RzILOpEffect *hex_il_op_to_effect(const HexILOp *il_op, HexPkt *pkt, HexI
 }
 
 /**
+ * \brief ANDs the predicates in \p preds, which \p effect writes, with their value from before \p effect.
+ * An instruction can write its predicate several times, only the last value counts.
+ */
+static RZ_OWN RzILOpEffect *and_pred_writes(RZ_OWN RzILOpEffect *effect, ut32 preds) {
+	static const char *const previous[HEX_PRED_NUM] = { "p0_previous", "p1_previous", "p2_previous", "p3_previous" };
+	for (ut32 i = 0; i < HEX_PRED_NUM; i++) {
+		if (preds & (1u << i)) {
+			const char *name = hex_get_reg_in_class(HEX_REG_CLASS_PRED_REGS, i, false, true, true);
+			effect = SEQ3(SETL(previous[i], VARG(name)), effect, SETG(name, LOGAND(VARL(previous[i]), VARG(name))));
+		}
+	}
+	return effect;
+}
+
+/**
  * \brief Transforms a list of HexILOps into a single sequence.
  *
  * \param pkt The hexagon packet of the
@@ -252,18 +257,33 @@ static RZ_OWN RzILOpEffect *hex_pkt_to_il_seq(HexPkt *pkt) {
 		RZ_LOG_WARN("Invalid il ops sequence! There should be at least two il ops per packet. pkt_addr = 0x%" PFMT32x "\n", pkt->pkt_addr);
 		return NULL;
 	}
+	// The effects are built anew for each request, so the accesses are logged anew as well.
+	hex_il_pkt_stats_reset(&pkt->il_op_stats);
 	HexInsnPktBundle bundle;
 	bundle_init(&bundle);
 	RzILOpEffect *complete_seq = EMPTY();
+	RzBitVector *pred_written = pkt->il_op_stats.pred_written;
+	ut32 all_preds = 0; // The predicates which were written by any of the ops before
 	for (ut32 i = 0; i < rz_pvector_len(pkt->il_ops); ++i) {
-		complete_seq = SEQ2(complete_seq, hex_il_op_to_effect((HexILOp *)rz_pvector_at(pkt->il_ops, i), pkt, &bundle));
+		const HexILOp *op = rz_pvector_at(pkt->il_ops, i);
+		rz_bv_set_from_ut64(pred_written, op == &hex_pkt_commit ? all_preds : 0);
+		RzILOpEffect *effect = hex_il_op_to_effect(op, pkt, &bundle);
+		if (!effect) {
+			rz_il_op_effect_free(complete_seq);
+			return NULL;
+		}
+		ut32 preds = rz_bv_to_ut32(pred_written);
+		if (op != &hex_pkt_commit) {
+			effect = and_pred_writes(effect, preds & all_preds);
+		}
+		all_preds |= preds;
+		complete_seq = SEQ2(complete_seq, effect);
 	}
 	return complete_seq;
 }
 
 static bool set_pkt_il_ops(RZ_INOUT HexPkt *p) {
 	rz_return_val_if_fail(p, false);
-	hex_il_pkt_stats_reset(&p->il_op_stats);
 	// This function is a lot of unnecessary overhead so:
 	// TODO The assignment of IL instructions to their actual instructions should be done in the instruction template.
 	// But with the current separation between Asm and Analysis plugins this is not possible.
@@ -373,7 +393,8 @@ static bool insert_set_jmp_addr_effects(HexPkt *pkt) {
 		if (!(op->attr & HEX_IL_INSN_ATTR_BRANCH)) {
 			continue;
 		}
-		if (c >= 2) {
+		// The endloop01 effect has two jumps in it (one for each loop).
+		if (c >= (op == &hex_endloop01_op ? 1 : 2)) {
 			RZ_LOG_ERROR("Packet 0x%" PFMT32x " contains more than two branch instructions.\n", pkt->pkt_addr);
 			return false;
 		}
@@ -384,8 +405,7 @@ static bool insert_set_jmp_addr_effects(HexPkt *pkt) {
 		rz_pvector_insert(pkt->il_ops, idx[k], k == 0 ? &hex_pkt_set_jmp_target_0 : &hex_pkt_set_jmp_target_1);
 		if (rz_pvector_at(pkt->il_ops, idx[k] - 1) == &hex_endloop01_op) {
 			// Edge case:
-			// The endloop01 effect has two jumps in it (one for each loop).
-			// but it is logged only once above.
+			// The two jumps of the endloop01 effect are logged only once above.
 			// So we have to insert the second set_jmp_target_1 effect as well.
 			rz_pvector_insert(pkt->il_ops, idx[k] + 1, &hex_pkt_set_jmp_target_1);
 			break;
@@ -548,12 +568,6 @@ static void log_reg_read(RZ_BORROW HexPkt *pkt, ut8 reg_num, HexRegClass reg_cla
 	}
 }
 
-static inline void log_pred_write_slot(HexInsnPktBundle *bundle, ut32 pred_num) {
-	ut32 pos = (pred_num * HEX_LOG_SLOT_LOG_WIDTH);
-	rz_bv_set_range(bundle->pkt->il_op_stats.pred_written, HEX_LOG_SLOT_BIT_OFF + pos, HEX_LOG_SLOT_BIT_OFF + pos + 2, false);
-	rz_bv_set(bundle->pkt->il_op_stats.pred_written, bundle->insn->slot + HEX_LOG_SLOT_BIT_OFF + pos, true);
-}
-
 static void log_reg_write(RZ_BORROW HexInsnPktBundle *bundle, ut8 reg_num, HexRegClass reg_class, bool read, bool tmp_reg) {
 	rz_return_if_fail(bundle);
 	HexPkt *pkt = bundle->pkt;
@@ -595,38 +609,8 @@ static void log_reg_write(RZ_BORROW HexInsnPktBundle *bundle, ut8 reg_num, HexRe
 		break;
 	case HEX_REG_CLASS_PRED_REGS:
 		rz_bv_set(pkt->il_op_stats.pred_written, reg_num, true);
-		if (bundle->insn) {
-			log_pred_write_slot(bundle, reg_num);
-		}
 		break;
 	}
-}
-
-static ut32 get_last_slot_w_to_p(const HexPkt *pkt, ut32 pred_num) {
-	rz_return_val_if_fail(pkt, false);
-	ut32 slots = (rz_bv_to_ut32(pkt->il_op_stats.pred_written) >> HEX_LOG_SLOT_BIT_OFF);
-	return (slots >> (pred_num * HEX_LOG_SLOT_LOG_WIDTH)) & HEX_LOG_SLOT_LOG_MASK;
-}
-
-/**
- * \brief Checks if another slot wrote to a given predicate reg before.
- *
- * \param bundle The bundle currently in use.
- * \param pred_num The number of the predicate register to check.
- *
- * \return true The predicate was written before by another slot.
- * \return false The predicate was not written by another slot.
- */
-static bool other_slot_wrote_to_pred(const HexInsnPktBundle *bundle, ut32 pred_num) {
-	rz_return_val_if_fail(bundle && bundle->pkt && (pred_num < 4), false);
-	const HexPkt *pkt = bundle->pkt;
-	if (!bundle->insn) {
-		// Non instruction ops
-		return rz_bv_get(pkt->il_op_stats.pred_written, 1 << pred_num);
-	}
-	bool pw = rz_bv_get(pkt->il_op_stats.pred_written, 1 << pred_num);
-	bool slot_w = get_last_slot_w_to_p(bundle->pkt, pred_num) != bundle->insn->slot;
-	return pw && slot_w;
 }
 
 static inline RzILOpPure *get_masked_reg_val(RzILOpPure *reg_val, RzILOpPure *val, ut32 mask) {
@@ -639,6 +623,9 @@ static inline RzILOpPure *get_masked_reg_val(RzILOpPure *reg_val, RzILOpPure *va
  * \brief Writes the given value to the register specified in \p op and logs the write.
  * If the register is a double register, each of its sub-registers are written separately.
  * The double register itself will *not* be written.
+ * If several instructions write a predicate the values get ANDed, see hex_pkt_to_il_seq().
+ * The value of a double register is evaluated only once, because it can depend on
+ * the sub-register which is written first.
  *
  * \param pkt The currently executed packet.
  * \param op The HexOp of the register to write.
@@ -656,23 +643,28 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 	RzILOpEffect *p3_0_write_seq = NULL; // If C4 (P3:0) is written this is non-NULL.
 	ut32 reg_num = hex_resolve_reg_enum_id(op->class, op->op.reg);
 	ut32 dest_width = HEX_GPR_WIDTH;
+	RzILOpEffect *set_pair = NULL;
+	if (op->class == HEX_REG_CLASS_SYS_REGS64 || op->class == HEX_REG_CLASS_DOUBLE_REGS ||
+		op->class == HEX_REG_CLASS_GENERAL_DOUBLE_LOW8_REGS || op->class == HEX_REG_CLASS_CTR_REGS64) {
+		set_pair = SETL("reg_pair", val);
+		val = VARL("reg_pair");
+	}
 	switch (op->class) {
 	default:
 		rz_warn_if_reached();
 		RZ_LOG_WARN("Writing ops of class %d is not implemented yet.", op->class);
-		return NULL;
+		goto fail;
 	case HEX_REG_CLASS_SYS_REGS64:
 		high_name = hex_get_reg_in_class(HEX_REG_CLASS_SYS_REGS, reg_num + 1, false, true, true);
 		if (!high_name) {
-			return NULL;
+			goto fail;
 		}
 		high_val = SHIFTR0(DUP(val), U8(HEX_GPR_WIDTH));
 		// fallthrough
 	case HEX_REG_CLASS_SYS_REGS:
 		low_name = hex_get_reg_in_class(HEX_REG_CLASS_SYS_REGS, reg_num, false, true, true);
 		if (!low_name) {
-			rz_il_op_pure_free(high_val);
-			return NULL;
+			goto fail;
 		}
 		low_val = CAST(HEX_GPR_WIDTH, IL_FALSE, val);
 		break;
@@ -680,7 +672,7 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 	case HEX_REG_CLASS_GENERAL_DOUBLE_LOW8_REGS:
 		high_name = hex_get_reg_in_class(HEX_REG_CLASS_INT_REGS, reg_num + 1, false, true, true);
 		if (!high_name) {
-			return NULL;
+			goto fail;
 		}
 		high_val = SHIFTR0(DUP(val), U8(HEX_GPR_WIDTH));
 		// fallthrough
@@ -689,8 +681,7 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 	case HEX_REG_CLASS_GENERAL_SUB_REGS:
 		low_name = hex_get_reg_in_class(HEX_REG_CLASS_INT_REGS, reg_num, false, true, true);
 		if (!low_name) {
-			rz_il_op_pure_free(high_val);
-			return NULL;
+			goto fail;
 		}
 		low_val = CAST(HEX_GPR_WIDTH, IL_FALSE, val);
 		break;
@@ -698,7 +689,7 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 		if (hex_ctr_immut_masks[reg_num + 1] != HEX_IMMUTABLE_REG) {
 			high_name = hex_get_reg_in_class(HEX_REG_CLASS_CTR_REGS, reg_num + 1, false, true, true);
 			if (!high_name) {
-				return NULL;
+				goto fail;
 			}
 			high_val = SHIFTR0(DUP(val), U8(HEX_GPR_WIDTH));
 			if (hex_ctr_immut_masks[reg_num + 1] != 0) {
@@ -711,8 +702,7 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 		if (hex_ctr_immut_masks[reg_num] != HEX_IMMUTABLE_REG) {
 			low_name = hex_get_reg_in_class(HEX_REG_CLASS_CTR_REGS, reg_num, false, true, true);
 			if (!low_name) {
-				rz_il_op_pure_free(high_val);
-				return NULL;
+				goto fail;
 			}
 			low_val = CAST(HEX_GPR_WIDTH, IL_FALSE, val);
 			if (hex_ctr_immut_masks[reg_num] != 0) {
@@ -736,14 +726,9 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 	case HEX_REG_CLASS_PRED_REGS:
 		low_name = hex_get_reg_in_class(HEX_REG_CLASS_PRED_REGS, reg_num, false, true, true);
 		if (!low_name) {
-			return NULL;
+			goto fail;
 		}
-		if (other_slot_wrote_to_pred(bundle, reg_num)) {
-			// If the register was written before by another slot, the values get ANDed.
-			low_val = LOGAND(VARG(low_name), val);
-		} else {
-			low_val = val;
-		}
+		low_val = val;
 		dest_width = HEX_PRED_WIDTH;
 		break;
 	}
@@ -752,16 +737,26 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 	if (p3_0_write_seq) {
 		write_low = SEQ2(write_low, p3_0_write_seq);
 	}
+	if (!write_low) {
+		// The value was only duplicated.
+		rz_il_op_pure_free(val);
+	}
 	log_reg_write(bundle, reg_num, op->class, false, true);
 
 	if (write_high && write_low) {
-		return SEQ2(write_low, write_high);
+		return SEQ3(set_pair, write_low, write_high);
+	} else if (set_pair && (write_high || write_low)) {
+		return SEQ2(set_pair, write_high ? write_high : write_low);
 	} else if (write_low) {
 		return write_low;
-	} else if (write_high) {
-		return write_high;
 	}
+	rz_il_op_effect_free(set_pair);
 	return EMPTY();
+fail:
+	rz_il_op_effect_free(set_pair);
+	rz_il_op_pure_free(high_val);
+	rz_il_op_pure_free(val);
+	return NULL;
 }
 
 static inline bool read_cond_faulty(RzILOpPure *low_val, RzILOpPure *high_val, ut32 val_width) {

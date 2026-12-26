@@ -26,6 +26,7 @@
 #define HEX_PC_ALIGNMENT 0x4
 
 #define HEX_PRED_WIDTH  8
+#define HEX_PRED_NUM    4 ///< Number of predicate registers
 #define HEX_GPR_WIDTH   32
 #define HEX_GPR64_WIDTH 64
 #define HEX_CTR_WIDTH   32
@@ -186,10 +187,6 @@ typedef struct {
 	char text[296]; ///< Textual disassembly
 } HexInsnContainer;
 
-#define HEX_LOG_SLOT_BIT_OFF   4
-#define HEX_LOG_SLOT_LOG_WIDTH 2
-#define HEX_LOG_SLOT_LOG_MASK  0b11
-
 /**
  * \brief Holds information about the execution of the packet.
  */
@@ -197,10 +194,7 @@ typedef struct {
 	RzBitVector *slot_cancelled; ///< Flags for cancelled slots. If bit at (1 << slot i) is set, slot i is cancelled.
 	RzBitVector *pred_read; ///< Predicate register (P0-P3) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *pred_tmp_read; ///< Tmp predicate register (P0-P3) read, if flags set at (1 << reg_num) are set.
-	RzBitVector *pred_written; ///< Predicate register (P0-P3) written, if flags (3:0) are set at (1 << pred_num).
-				   ///< The bits[11:4] are used to indicate the last slot which wrote to the predicate (2bit each).
-				   ///< Details are necessary because, if instructions in different slots
-				   ///< write to the same predicate, the result is ANDed.
+	RzBitVector *pred_written; ///< Predicate register (P0-P3) written, if flags set at (1 << reg_num) are set.
 	RzBitVector *gpr_read; ///< GPR register (R0-R31) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *gpr_tmp_read; ///< Tmp GPR register (R0-R31) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *gpr_written; ///< GPR register (R0-R31) written, if flags set at (1 << reg_num) are set.

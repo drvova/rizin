@@ -1479,12 +1479,128 @@ EXPECT=<<EOF
 [   SGP1 = R0
 [   dczeroa(R1)
 [   R2 = memw_phys(R3,R2)
-0x5000 (seq empty (set jump_flag_0 false) (set jump_flag_1 false) (set R0_tmp (cast 32 false (cast 32 false (| (<< (cast 64 false (var S1)) (bv 8 0x20) false) (cast 64 false (var S0)))))) (set R1_tmp (cast 32 false (>> (| (<< (cast 64 false (var S1)) (bv 8 0x20) false) (cast 64 false (var S0))) (bv 8 0x20) false))) empty (set R0 (var R0_tmp)) (set R1 (var R1_tmp)) (jmp (bv 32 0x5004)))
-0x5004 (seq empty (set jump_flag_0 false) (set jump_flag_1 false) (set S0_tmp (cast 32 false (cast 32 false (| (<< (cast 64 false (var R1)) (bv 8 0x20) false) (cast 64 false (var R0)))))) (set S1_tmp (cast 32 false (>> (| (<< (cast 64 false (var R1)) (bv 8 0x20) false) (cast 64 false (var R0))) (bv 8 0x20) false))) empty (set S0 (var S0_tmp)) (set S1 (var S1_tmp)) (jmp (bv 32 0x5008)))
+0x5000 (seq empty (set jump_flag_0 false) (set jump_flag_1 false) (set reg_pair (| (<< (cast 64 false (var S1)) (bv 8 0x20) false) (cast 64 false (var S0)))) (set R0_tmp (cast 32 false (cast 32 false (var reg_pair)))) (set R1_tmp (cast 32 false (>> (var reg_pair) (bv 8 0x20) false))) empty (set R0 (var R0_tmp)) (set R1 (var R1_tmp)) (jmp (bv 32 0x5004)))
+0x5004 (seq empty (set jump_flag_0 false) (set jump_flag_1 false) (set reg_pair (| (<< (cast 64 false (var R1)) (bv 8 0x20) false) (cast 64 false (var R0)))) (set S0_tmp (cast 32 false (cast 32 false (var reg_pair)))) (set S1_tmp (cast 32 false (>> (var reg_pair) (bv 8 0x20) false))) empty (set S0 (var S0_tmp)) (set S1 (var S1_tmp)) (jmp (bv 32 0x5008)))
 0x5008 (seq empty (set jump_flag_0 false) (set jump_flag_1 false) (set R1_tmp (cast 32 false (cast 32 false (var S0)))) empty (set R1 (var R1_tmp)) (jmp (bv 32 0x500c)))
 0x500c (seq empty (set jump_flag_0 false) (set jump_flag_1 false) (set S1_tmp (cast 32 false (cast 32 false (var R0)))) empty (set S1 (var S1_tmp)) (jmp (bv 32 0x5010)))
 0x5010 (seq empty (set jump_flag_0 false) (set jump_flag_1 false) nop empty (jmp (bv 32 0x5014)))
 0x5014 (seq empty (set jump_flag_0 false) (set jump_flag_1 false) (set EA (| (& (var R3) (bv 32 0x7ff)) (<< (var R2) (bv 32 0xb) false))) (set R2_tmp (cast 32 false (cast 32 false (cast 32 false (cast 32 false (loadw 0 32 (var EA))))))) empty (set R2 (var R2_tmp)) (jmp (bv 32 0x5018)))
 EOF
 EXPECT_ERR=
+RUN
+
+NAME=Hexagon predicate results of a packet are ANDed
+ARGS=-a hexagon
+FILE=malloc://0x1000
+CMDS=<<EOF
+wx 00020000800000008182838485868788 @ 0x20
+wv4 0x1234 @ 0x100
+wv4 0x5678 @ 0x140
+s 0x200
+wx 004201f200c163f2
+pi 2
+aezi
+aezv R1 0x5
+aezv R2 0x6
+aezv R3 0x9
+aezs
+aezv P0
+EOF
+EXPECT=<<EOF
+/   P0 = cmp.eq(R1,R2)
+\   P0 = cmp.gtu(R3,R1)
+R1 = 0x5
+R2 = 0x6
+R3 = 0x9
+ P0: 0x00
+EOF
+RUN
+
+NAME=Hexagon comparison before all users of its result
+ARGS=-a hexagon
+FILE=malloc://0x1000
+CMDS=<<EOF
+wx 00020000800000008182838485868788 @ 0x20
+wv4 0x1234 @ 0x100
+wv4 0x5678 @ 0x140
+s 0x200
+wx e460007e0561807e00c00175
+pi 3
+aezi
+aezv R1 0x0
+aezv R4 0x0
+aezv R4_tmp 0x0
+aezv R5 0x0
+aezv R5_tmp 0x0
+aezs
+aezv P0
+aezv R4
+aezv R5
+EOF
+EXPECT=<<EOF
+/   if (P0.new) R4 = ##0x7
+|   if (!P0.new) R5 = ##0x8
+\   P0 = cmp.eq(R1,##0x0)
+R1 = 0x0
+R4 = 0x0
+R4_tmp = 0x0
+R5 = 0x0
+R5_tmp = 0x0
+ P0: 0xff
+ R4: 0x00000007
+ R5: 0x00000000
+EOF
+RUN
+
+NAME=Hexagon conditional load before a store
+ARGS=-a hexagon
+FILE=malloc://0x1000
+CMDS=<<EOF
+wx 00020000800000008182838485868788 @ 0x20
+wv4 0x1234 @ 0x100
+wv4 0x5678 @ 0x140
+s 0x200
+wx 004001750240834300c483a1
+pi 3
+aezi
+aezv R1 0x0
+aezv R2 0x0
+aezv R3 0x20
+aezv R4 0x5
+aezs
+aezv R2
+EOF
+EXPECT=<<EOF
+/   P0 = cmp.eq(R1,##0x0)
+|   if (P0.new) R2 = memw(R3+##0x0)
+\   memw(R3+##0x0) = R4
+R1 = 0x0
+R2 = 0x0
+R3 = 0x20
+R4 = 0x5
+ R2: 0x00000200
+EOF
+RUN
+
+NAME=Hexagon first of two taken jumps wins
+ARGS=-a hexagon
+FILE=malloc://0x1000
+CMDS=<<EOF
+wx 00020000800000008182838485868788 @ 0x20
+wv4 0x1234 @ 0x100
+wv4 0x5678 @ 0x140
+s 0x200
+wx 2040011040c00058
+pi 2
+aezi
+aezv R1 0x0
+aezs
+aezv PC
+EOF
+EXPECT=<<EOF
+/   P0 = cmp.eq(R1,#0x0); if (P0.new) jump:nt 0x240
+\   jump 0x280
+R1 = 0x0
+ PC: 0x00000240
+EOF
 RUN
