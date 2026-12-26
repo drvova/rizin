@@ -615,7 +615,6 @@ lift_core :: proc "contextless" (instruction: ^C28x_Instruction, pc: u64) -> ^il
 
 // The effect of an instruction, or nil if it or its form has none yet. The caller
 // owns it.
-@(export)
 c28x_lift :: proc "c" (instruction: ^C28x_Instruction, pc: u64) -> ^il.Effect {
 	if !util.precondition(instruction != nil) {
 		return nil
@@ -628,7 +627,6 @@ c28x_lift :: proc "c" (instruction: ^C28x_Instruction, pc: u64) -> ^il.Effect {
 	return effect if effect != nil else c28x_lift_fpu(instruction)
 }
 
-@(export)
 c28x_il_config :: proc "c" () -> ^Analysis_IL_Config {
 	return rz_analysis_il_config_new(32, false, 32)
 }

@@ -319,7 +319,6 @@ prepare_packet :: proc "contextless" (packet: ^Hexagon_Packet, address: u32) -> 
 	return true
 }
 
-@(export)
 hex_get_il_op :: proc "c" (address: u32, get_packet_op: c.bool, state: ^Hexagon_State) -> ^il.Effect {
 	if !util.precondition(state != nil) {
 		return nil

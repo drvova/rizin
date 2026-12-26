@@ -55,7 +55,6 @@ next_key :: proc "contextless" (row: ^C28x_Row, rest: ^u32) -> (key: u32, ok: bo
 	return key, true
 }
 
-@(export)
 c28x_index_new :: proc "c" () -> rawptr {
 	start: [KEYS + 1]u16
 	for &row in C28X_ROWS {
@@ -83,7 +82,6 @@ c28x_index_new :: proc "c" () -> rawptr {
 	return index
 }
 
-@(export)
 c28x_index_free :: proc "c" (index: rawptr) {
 	libc.free(index)
 }
@@ -309,7 +307,6 @@ decode_operand :: proc "contextless" (field: C28x_Field, opcode: u32, address: u
 }
 
 // The address of the instruction in bytes is the base of relative targets.
-@(export)
 c28x_decode :: proc "c" (index: rawptr, code: [^]u8, length: c.int, address: u64, instruction: ^C28x_Instruction) -> c.bool {
 	if !util.precondition(index != nil && code != nil && instruction != nil) || length < C28X_WORD_BYTES {
 		return false
@@ -345,7 +342,6 @@ c28x_decode :: proc "c" (index: rawptr, code: [^]u8, length: c.int, address: u64
 }
 
 // The caller frees the vector, but not the names in it.
-@(export)
 c28x_mnemonics :: proc "c" () -> ^util.Pointer_Vector {
 	names := util.rz_pvector_new(nil)
 	if names == nil {

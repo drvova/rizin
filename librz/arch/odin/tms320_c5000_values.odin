@@ -220,7 +220,6 @@ index_value :: proc "contextless" (family: ^C55_Family, operand: ^C55_Operand, w
 // The byte address for the modes that all families share. The modes which
 // increment or decrement the register before the access have the new value of
 // it, c55_post_effect() stores it. nil if the register has no variable.
-@(export)
 c55_generic_ea :: proc "c" (family: ^C55_Family, operand: ^C55_Operand) -> ^il.Pure {
 	if family == nil || operand == nil {
 		return nil
@@ -299,7 +298,6 @@ c55_address :: proc "contextless" (family: ^C55_Family, operand: ^C55_Operand) -
 }
 
 // The value of a constant, a register or the memory. nil if it is not modelled.
-@(export)
 c55_read :: proc "c" (family: ^C55_Family, operand: ^C55_Operand) -> ^il.Pure {
 	if family == nil || operand == nil {
 		return nil
@@ -325,7 +323,6 @@ insert_part :: proc "contextless" (variable: C55_Variable, kept: u64, part: ^il.
 
 // Write a register, its part or the memory. This takes the value, also if it
 // returns nil because the destination is not modelled.
-@(export)
 c55_write :: proc "c" (family: ^C55_Family, destination: ^C55_Operand, value: ^il.Pure) -> ^il.Effect {
 	if family == nil || destination == nil || value == nil {
 		il.rz_il_op_pure_free(value)
@@ -397,7 +394,6 @@ modified_pointer :: proc "contextless" (family: ^C55_Family, operand: ^C55_Opera
 }
 
 // The update of the address register after the access, nil if there is none.
-@(export)
 c55_post_effect :: proc "c" (family: ^C55_Family, operand: ^C55_Operand) -> ^il.Effect {
 	if family == nil || operand == nil {
 		return nil

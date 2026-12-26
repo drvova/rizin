@@ -596,7 +596,6 @@ write_pair :: proc "contextless" (text: Text, family: ^C55_Family, instruction: 
 
 // The text of an instruction, which the caller frees. nil if a parallel pair
 // cannot be decoded.
-@(export)
 c55_format :: proc "c" (family: ^C55_Family, instruction: ^C55_Instruction) -> [^]u8 {
 	if family == nil || instruction == nil {
 		return nil

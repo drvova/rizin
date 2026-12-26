@@ -41,7 +41,7 @@ d "ld @0x10, a" 1010 0x0 (set a (cast 40 (msb (loadw 0 16 (* (cast 24 false (ite
 d "ld *ar3, a" 8310 0x0 (set a (cast 40 (msb (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2)))))
 d "ld *ar3+0, a" b310 0x0 (seq (set a (cast 40 (msb (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))))) (set ar3 (+ (var ar3) (var ar0))))
 d "ld *ar3-, a" 8b10 0x0 (seq (set a (cast 40 (msb (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))))) (set ar3 (- (var ar3) (bv 16 0x1))))
-d "ld *+ar3, a" 9b10 0x0 (seq (set a (cast 40 (msb (loadw 0 16 (* (+ (cast 24 false (var ar3)) (bv 24 0x1)) (bv 24 0x2)))) (loadw 0 16 (* (+ (cast 24 false (var ar3)) (bv 24 0x1)) (bv 24 0x2))))) (set ar3 (+ (var ar3) (bv 16 0x1))))
+d "ld *+ar3, a" 9b10 0x0 (seq (set a (cast 40 (msb (loadw 0 16 (* (cast 24 false (+ (var ar3) (bv 16 0x1))) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (+ (var ar3) (bv 16 0x1))) (bv 24 0x2))))) (set ar3 (+ (var ar3) (bv 16 0x1))))
 d "ld *(0x1234), a" fa103412 0x0 (set a (cast 40 (msb (loadw 0 16 (* (cast 24 false (bv 16 0x1234)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (bv 16 0x1234)) (bv 24 0x2)))))
 d "ld #0x5, a" 05e8 0x0 (set a (cast 40 (msb (bv 16 0x5)) (bv 16 0x5)))
 d "ld #0x1234, a" 20f03412 0x0 (set a (cast 40 (msb (bv 16 0x1234)) (bv 16 0x1234)))
@@ -148,7 +148,7 @@ d "max a" 86f4 0x0 (set a (ite (|| (! (sle (var a) (var b))) (== (var a) (var b)
 d "max b" 86f5 0x0 (set b (ite (|| (! (sle (var a) (var b))) (== (var a) (var b))) (var a) (var b)))
 d "min a" 87f4 0x0 (set a (ite (sle (var a) (var b)) (var a) (var b)))
 d "mpya *ar3" 8331
-d "mpya a" 8cf4 0x0 (set a (* (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))))
+d "mpya a" 8cf4 0x0 (set a (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false))
 d "mvdp *ar3, 0x100" 837d0001 0x0 (storew 0 (* (cast 24 false (bv 16 0x100)) (bv 24 0x2)) (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))))
 d "poly *ar3" 8336
 d "reada *ar3" 837e 0x0 (storew 0 (* (cast 24 false (var ar3)) (bv 24 0x2)) (loadw 0 16 (* (cast 24 false (cast 16 false (var a))) (bv 24 0x2))))
@@ -161,7 +161,7 @@ d "sat a" 83f4 0x0 (seq (set v (var a)) (set a (ite (! (sle (var v) (bv 40 0x7ff
 d "sftc a" 94f4 0x0 (seq (set v (var a)) (set normal (|| (is_zero (var v)) (^^ (lsb (>> (var v) (bv 8 0x1f) false)) (lsb (>> (var v) (bv 8 0x1e) false))))) (set a (ite (var normal) (var v) (<< (var v) (bv 8 0x1) false))) (set st0 (| (& (var st0) (bv 16 0xefff)) (ite (var normal) (bv 16 0x1000) (bv 16 0x0)))))
 d "sqdst *ar2, *ar3" 01e2
 d "squr *ar3, a" 8326
-d "squr a, b" 8df5 0x0 (set b (* (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 40 (msb (cast 17 false (>> (var b) (bv 8 0x10) false))) (cast 17 false (>> (var b) (bv 8 0x10) false)))))
+d "squr a, b" 8df5 0x0 (set b (<< (* (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false))
 d "squra *ar3, a" 8338
 d "squrs *ar3, a" 833a
 d "bitt *ar3" 8334 0x0 (set st0 (| (& (var st0) (bv 16 0xefff)) (ite (! (is_zero (& (>> (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))) (- (bv 16 0xf) (& (var t) (bv 16 0xf))) false) (bv 16 0x1)))) (bv 16 0x1000) (bv 16 0x0))))
@@ -178,8 +178,8 @@ d "strcd *ar3, aeq" 159c 0x0 (branch (is_zero (var a)) (storew 0 (* (cast 24 fal
 d "portr 0x5, *ar1" 81740500
 d "portw *ar1, 0x5" 81750500
 d "portr 0xff, *ar3" 8374ff00
-d "masa t, a, b" 8af5 0x0 (set b (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))))
-d "masar t, a, b" 8bf5 0x0 (set b (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))))
+d "masa t, a, b" 8af5 0x0 (set b (- (var a) (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false)))
+d "masar t, a, b" 8bf5 0x0 (set b (& (+ (- (var a) (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false)) (bv 40 0x8000)) (bv 40 0xffffff0000)))
 d "adds *ar3, a" 8302 0x0 (set a (+ (var a) (cast 40 false (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))))))
 d "subs *ar3, a" 830a 0x0 (set a (- (var a) (cast 40 false (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2))))))
 d "subc *ar3, a" 831e 0x0 (seq (set diff (- (var a) (<< (cast 40 false (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2)))) (bv 8 0xf) false))) (set a (ite (|| (! (sle (var diff) (bv 40 0x0))) (== (var diff) (bv 40 0x0))) (| (<< (var diff) (bv 8 0x1) false) (bv 40 0x1)) (<< (var a) (bv 8 0x1) false))))
@@ -191,8 +191,8 @@ d "drsub *ar3, a" 8358
 d "dsadt *ar3, a" 835e
 d "maca *ar3" 8335
 d "macar *ar3" 8337
-d "maca t, a, b" 88f5 0x0 (set b (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))))
-d "macar t, a, b" 89f5 0x0 (set b (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))))
+d "maca t, a, b" 88f5 0x0 (set b (+ (var a) (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false)))
+d "macar t, a, b" 89f5 0x0 (set b (& (+ (+ (var a) (<< (* (cast 40 (msb (var t)) (var t)) (cast 40 (msb (cast 17 false (>> (var a) (bv 8 0x10) false))) (cast 17 false (>> (var a) (bv 8 0x10) false)))) (ite (! (is_zero (& (var st1) (bv 16 0x40)))) (bv 8 0x1) (bv 8 0x0)) false)) (bv 40 0x8000)) (bv 40 0xffffff0000)))
 d "macp *ar3, 0x100, a" 83780001
 d "macsu *ar2, *ar3, a" 01a6
 d "add *ar3, ts, a" 8304 0x0 (set a (+ (var a) (let v (cast 40 (msb (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var ar3)) (bv 24 0x2)))) (let sh (- (^ (& (var t) (bv 16 0x3f)) (bv 16 0x20)) (bv 16 0x20)) (ite (|| (! (sle (var sh) (bv 16 0x0))) (== (var sh) (bv 16 0x0))) (<< (var v) (var sh) false) (>> (var v) (~- (var sh)) (msb (var v))))))))

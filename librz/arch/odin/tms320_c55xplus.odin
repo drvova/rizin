@@ -81,7 +81,6 @@ c55xplus_operation_type :: proc "c" (id: u16) -> u32 {
 }
 
 // c55_decode() finds the instructions, see c55_instructions().
-@(export)
 c55plus_arch_desc: C55_Family = {
 	arch             = .C55xplus,
 	cpu_name         = "c55x+",
@@ -94,7 +93,6 @@ c55plus_arch_desc: C55_Family = {
 	parallel_prefix  = true,
 }
 
-@(export)
 tms320_c55x_plus_op :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, buffer: [^]u8, length: c.int, mask: c.uint) -> c.int {
 	return c.int(c55_analyse(&c55plus_arch_desc, op, address, buffer[:max(length, 0)] if buffer != nil else nil, mask))
 }
@@ -263,7 +261,6 @@ C55XPLUS_REGISTERS := [98]cstring {
 	96 = "st3_55",
 }
 
-@(export)
 tms320_c55x_plus_il_config :: proc "c" (analysis: ^Analysis) -> ^Analysis_IL_Config {
 	if !util.precondition(analysis != nil) {
 		return nil

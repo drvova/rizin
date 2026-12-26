@@ -1,10 +1,29 @@
 # The architectures under the GPL, whose code must not be in builds without it.
 arch_odin_gnu_plugins = [
+  'arc_gnu',
+  'cris_gnu',
   'lanai_gnu',
+  'z80_gnu',
 ]
 
 rz_arch_odin_gnu_files = [
+  'arc.odin',
+  'arc_analysis.odin',
+  'arc_compact.odin',
+  'arc_compact16.odin',
+  'arc_tangent.odin',
+  'cris.odin',
+  'cris_analysis.odin',
+  'cris_decode.odin',
+  'cris_disassemble.odin',
+  'cris_table.odin',
   'lanai.odin',
+  'z80.odin',
+  'z80_analysis.odin',
+  'z80_assemble.odin',
+  'z80_disassemble.odin',
+  'z80_expression.odin',
+  'z80_parse.odin',
 ]
 
 rz_arch_odin_gnu = custom_target('rz_arch_odin_gnu',

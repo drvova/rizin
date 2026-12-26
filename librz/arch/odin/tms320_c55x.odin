@@ -96,7 +96,6 @@ c55x_operation_type :: proc "c" (id: u16) -> u32 {
 }
 
 // c55_decode() finds the instructions, see c55_instructions().
-@(export)
 c55x_arch_desc: C55_Family = {
 	arch      = .C55x,
 	cpu_name  = "c55x",
@@ -129,7 +128,6 @@ c55_analyse :: proc "contextless" (family: ^C55_Family, op: ^Analysis_Op, addres
 	return int(op.size)
 }
 
-@(export)
 tms320_c55x_op_byte :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, buffer: [^]u8, length: c.int, mask: c.uint) -> c.int {
 	return c.int(c55_analyse(&c55x_arch_desc, op, address, buffer[:max(length, 0)] if buffer != nil else nil, mask))
 }

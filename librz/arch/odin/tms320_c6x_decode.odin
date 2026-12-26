@@ -36,7 +36,6 @@ CPUS := [?]Cpu {
 }
 
 // The description of a CPU, or nil if it is no C6000.
-@(export)
 c6x_desc_from_cpu :: proc "c" (name: cstring) -> ^C6x_Architecture {
 	if name == nil {
 		return nil
@@ -50,14 +49,12 @@ c6x_desc_from_cpu :: proc "c" (name: cstring) -> ^C6x_Architecture {
 }
 
 // The mnemonic of an opcode, or nil if it is not recognised.
-@(export)
 c6x_ins_name :: proc "c" (id: C6x_Instruction_Id) -> cstring {
 	return id > .Invalid && id < .Last ? c6x_mnemonic_names[id] : nil
 }
 
 // Every mnemonic the decoder can print, sorted. The caller frees the vector, but not
 // its strings.
-@(export)
 c6x_mnemonics :: proc "c" () -> ^util.Pointer_Vector {
 	result := util.rz_pvector_new(nil)
 	if result == nil {
@@ -88,7 +85,6 @@ c6x_delay_slots :: proc "contextless" (insn: ^C6x_Instruction, is_odd: bool) -> 
 // and BNOP, ADDKPC and CALLP issue NOPs after themselves, as does a protected load.
 // Only one instruction of an execute packet may do so (SPRUFE8B 3.8.10), and a branch
 // completing during the NOPs cuts them short.
-@(export)
 c6x_nop_cycles :: proc "c" (insn: ^C6x_Instruction) -> u8 {
 	if !util.precondition(insn != nil) {
 		return 0
@@ -318,7 +314,6 @@ decode_word :: proc "contextless" (
 //
 // Returns true if an instruction slot was consumed, 4 bytes or the 2 of a compact one,
 // even when it is not recognised, in which case the mnemonic is nil.
-@(export)
 c6x_decode :: proc "c" (
 	architecture: ^C6x_Architecture,
 	buffer: [^]u8,

@@ -105,7 +105,6 @@ FLOAT_16 := Bindings_16 {
 }
 
 // The configuration of the VM: a 32-bit PC in little-endian memory of bytes.
-@(export)
 tms320_c6x_il_config :: proc "c" (analysis: ^Analysis) -> ^Analysis_IL_Config {
 	if !util.precondition(analysis != nil) {
 		return nil
@@ -325,7 +324,6 @@ predicated :: proc "contextless" (insn: ^C6x_Instruction, effect: ^il.Effect) ->
 // Lift an instruction at pc, or return nil for a form without a lift. The header of a
 // fetch packet is no instruction, and a SPLOOP and its buffer controls are lifted
 // with the whole loop by c6x_lift_window().
-@(export)
 c6x_lift :: proc "c" (insn: ^C6x_Instruction, pc: u64) -> ^il.Effect {
 	if !util.precondition(insn != nil) {
 		return nil

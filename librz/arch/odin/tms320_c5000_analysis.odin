@@ -145,7 +145,6 @@ fill_move :: proc "contextless" (family: ^C55_Family, instruction: ^C55_Instruct
 
 // Fill the fields that depend on the instruction. The caller has set the address
 // and the default values.
-@(export)
 c55_fill_analysis :: proc "c" (family: ^C55_Family, instruction: ^C55_Instruction, op: ^Analysis_Op) {
 	if family == nil || instruction == nil || op == nil {
 		return

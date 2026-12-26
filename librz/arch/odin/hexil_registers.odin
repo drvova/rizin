@@ -470,7 +470,6 @@ hexil_commit_packet :: proc "c" (bundle: ^Hexagon_Bundle) -> ^il.Effect {
 	return result
 }
 
-@(export)
 hex_il_pkt_stats_fini :: proc "c" (statistics: ^Hexagon_Il_Statistics) {
 	if statistics == nil {
 		return
@@ -480,7 +479,6 @@ hex_il_pkt_stats_fini :: proc "c" (statistics: ^Hexagon_Il_Statistics) {
 	}
 }
 
-@(export)
 hex_il_pkt_stats_reset :: proc "c" (statistics: ^Hexagon_Il_Statistics) {
 	GENERAL_COUNT :: 64
 	SYSTEM_COUNT :: 128

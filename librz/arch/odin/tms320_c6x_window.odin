@@ -721,7 +721,6 @@ when BUILD_DEBUG {
 // Returns nil when the code cannot be lifted: an instruction without IL, a packet
 // that cannot be read, a branch to follow into a computed target, or a SPLOOP that
 // reloads.
-@(export)
 c6x_lift_window :: proc "c" (packet: C6x_Read_Packet, user: rawptr, addr, fall: u64, end: ^u64) -> ^il.Effect {
 	if !util.precondition(packet != nil && end != nil) {
 		return nil

@@ -171,7 +171,6 @@ jump_to_target :: proc "contextless" (instruction: ^C55_Instruction, pc: u64) ->
 }
 
 // The effect of an instruction, which the caller owns. nil if it is not lifted.
-@(export)
 c55_lift :: proc "c" (family: ^C55_Family, instruction: ^C55_Instruction, pc: u64) -> ^il.Effect {
 	if family == nil || instruction == nil {
 		return nil

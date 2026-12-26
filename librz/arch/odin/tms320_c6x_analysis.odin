@@ -95,7 +95,6 @@ add_operand :: proc "contextless" (operand: ^util.Structured_Data, op: ^C6x_Oper
 // predicate register with its test sense. Whether it continues an execute packet is
 // left out: it depends on the word before, and the disassembly has it as "||".
 // The caller owns the result.
-@(export)
 c6x_opex :: proc "c" (insn: ^C6x_Instruction) -> ^util.Structured_Data {
 	if !util.precondition(insn != nil) {
 		return nil
@@ -154,7 +153,6 @@ c6x_branch_target :: proc "contextless" (addr: u64, operand: ^C6x_Operand) -> u6
 
 // Fill in what the instruction alone tells: the type, the size and the targets. A
 // predicated instruction is conditional, which turns a branch into a CJMP.
-@(export)
 c6x_fill_analysis :: proc "c" (architecture: ^C6x_Architecture, insn: ^C6x_Instruction, addr: u64, op: ^Analysis_Op) {
 	if !util.precondition(architecture != nil && insn != nil && op != nil) {
 		return

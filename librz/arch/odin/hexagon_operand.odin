@@ -62,7 +62,6 @@ hexagon_register_profile :: proc "c" (analysis: ^Analysis) -> cstring {
 }
 
 // The index in its class of a register with this number in an opcode.
-@(export)
 hex_resolve_reg_enum_id :: proc "c" (class: c.uint, number: u32) -> u32 {
 	#partial switch Hexagon_Register_Class(class) {
 	case .General_Double_Low8_Regs:
@@ -76,7 +75,6 @@ hex_resolve_reg_enum_id :: proc "c" (class: c.uint, number: u32) -> u32 {
 	return number
 }
 
-@(export)
 hex_get_reg_in_class :: proc "c" (class: c.uint, number: c.int, alias, new, is_enum: c.bool) -> cstring {
 	if class >= len(Hexagon_Register_Class) {
 		return nil
@@ -118,12 +116,10 @@ hex_get_reg_in_class :: proc "c" (class: c.uint, number: c.int, alias, new, is_e
 	return name
 }
 
-@(export)
 hex_explicit_to_op :: proc "c" (number: u32, class: c.uint, temporary: c.bool) -> Hexagon_Operand {
 	return {type = .Register, class = u8(class), value = {register = u8(number)}}
 }
 
-@(export)
 hex_alias_to_op :: proc "c" (alias: Hexagon_Register_Alias, temporary: c.bool) -> Hexagon_Operand {
 	if !util.precondition(u32(alias) < len(HEXAGON_ALIASES)) {
 		return {}
@@ -147,7 +143,6 @@ find_operand :: proc "contextless" (
 }
 
 // The register with a letter of the manual: 'd' for Rd. nil if there is none.
-@(export)
 hex_isa_to_reg :: proc "c" (instruction: ^Hexagon_Instruction, isa_id: i8, new: c.bool) -> ^Hexagon_Operand {
 	if !util.precondition(instruction != nil && isa_id != 0) {
 		return nil
@@ -168,7 +163,6 @@ hex_isa_to_reg :: proc "c" (instruction: ^Hexagon_Instruction, isa_id: i8, new: 
 }
 
 // Like hex_isa_to_reg() for Nt.new, but the register is the one which holds the value.
-@(export)
 hex_nreg_to_op :: proc "c" (bundle: ^Hexagon_Bundle, isa_id: i8) -> Hexagon_Operand {
 	if !util.precondition(bundle != nil && isa_id != 0) {
 		return {}
@@ -188,7 +182,6 @@ hex_nreg_to_op :: proc "c" (bundle: ^Hexagon_Bundle, isa_id: i8) -> Hexagon_Oper
 }
 
 // The value of the immediate operand with a letter of the manual.
-@(export)
 hex_isa_to_imm :: proc "c" (instruction: ^Hexagon_Instruction, isa_id: i8) -> u64 {
 	if !util.precondition(instruction != nil && isa_id != 0) {
 		return 0

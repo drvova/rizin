@@ -227,7 +227,6 @@ add_instruction :: proc "contextless" (output: ^util.String_Buffer, insn: ^C6x_I
 
 // Render a decoded instruction, whose address resolves the targets of branches.
 // The caller releases the result.
-@(export)
 c6x_format :: proc "c" (architecture: ^C6x_Architecture, insn: ^C6x_Instruction, pc: u64) -> cstring {
 	if !util.precondition(architecture != nil && insn != nil) {
 		return nil

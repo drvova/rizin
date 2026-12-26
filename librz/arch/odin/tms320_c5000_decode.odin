@@ -232,7 +232,6 @@ fill :: proc "contextless" (family: ^C55_Family, definition: ^C55_Instruction_De
 
 // Decode the instruction at the start of the buffer. What `out` contains is
 // undefined if this fails.
-@(export)
 c55_decode :: proc "c" (family: ^C55_Family, buffer: [^]u8, length: c.int, out: ^C55_Instruction) -> c.bool {
 	if family == nil || buffer == nil || length <= 0 || out == nil {
 		return false
@@ -276,7 +275,6 @@ c55_decode :: proc "c" (family: ^C55_Family, buffer: [^]u8, length: c.int, out: 
 	return false
 }
 
-@(export)
 c55_x_reg :: proc "c" (family: ^C55_Family, bits: u64, definition: ^C55_Operand_Definition, out: ^C55_Operand) {
 	out.kind = .Reg
 	out.reg = {
@@ -287,7 +285,6 @@ c55_x_reg :: proc "c" (family: ^C55_Family, bits: u64, definition: ^C55_Operand_
 	out.width = info.width if info != nil else 16
 }
 
-@(export)
 c55_x_imm :: proc "c" (family: ^C55_Family, bits: u64, definition: ^C55_Operand_Definition, out: ^C55_Operand) {
 	out.kind = .Imm
 	out.imm = field(bits, definition.lo, definition.width)
@@ -298,7 +295,6 @@ c55_x_imm :: proc "c" (family: ^C55_Family, bits: u64, definition: ^C55_Operand_
 	out.abs_target = definition.param & C55_ABSOLUTE_TARGET != 0
 }
 
-@(export)
 c55_x_mem :: proc "c" (family: ^C55_Family, bits: u64, definition: ^C55_Operand_Definition, out: ^C55_Operand) {
 	out.kind = .Mem
 	out.reg = {
@@ -309,7 +305,6 @@ c55_x_mem :: proc "c" (family: ^C55_Family, bits: u64, definition: ^C55_Operand_
 	out.access = 16
 }
 
-@(export)
 c55_x_cond :: proc "c" (family: ^C55_Family, bits: u64, definition: ^C55_Operand_Definition, out: ^C55_Operand) {
 	out.kind = .Cond
 	out.reg = {

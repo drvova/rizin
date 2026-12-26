@@ -136,7 +136,6 @@ add_fetch_packet :: proc "contextless" (around: ^Neighbourhood, read: C6x_Read, 
 // the header of a compact fetch packet, which is a packet of its own. It can run
 // across the boundary of the fetch packet either way, so those on both sides are
 // read where mapped.
-@(export)
 c6x_packet_at :: proc "c" (
 	read: C6x_Read,
 	user: rawptr,
@@ -210,7 +209,6 @@ c6x_packet_at :: proc "c" (
 // TI writes "||". Rebuilding the packet answers it for any address, a look-back
 // only while disassembling forwards. Returns false if the image could not be read,
 // leaving the result untouched.
-@(export)
 c6x_continues_packet :: proc "c" (read: C6x_Read, user: rawptr, pc: u64, big_endian: c.bool, result: ^c.bool) -> c.bool {
 	if !util.precondition(result != nil) {
 		return false
@@ -231,7 +229,6 @@ is_unit_mask :: proc "contextless" (insn: ^C6x_Instruction) -> bool {
 // The units which the SPMASK and SPMASKR instructions before pc in its execute
 // packet name; the disassembler of TI marks an instruction of one of them with
 // "^". Returns false if the image could not be read, leaving the result untouched.
-@(export)
 c6x_packet_masks :: proc "c" (
 	architecture: ^C6x_Architecture,
 	read: C6x_Read,
@@ -271,7 +268,6 @@ c6x_packet_masks :: proc "c" (
 
 // The bit of the unit of an instruction in an SPMASK unit bitmap, or max(u8)
 // without a functional unit.
-@(export)
 c6x_unit_bit :: proc "c" (insn: ^C6x_Instruction) -> u8 {
 	side := u8(insn.unit_side) & 1
 	switch insn.unit {
@@ -292,7 +288,6 @@ c6x_unit_bit :: proc "c" (insn: ^C6x_Instruction) -> u8 {
 // an SPMASK before it there masks its unit. The address just past the last
 // instruction, its parallel bit and the units the SPMASKs of its packet named
 // carry that look-back across calls; all are updated for the next call.
-@(export)
 c6x_mark_parallel :: proc "c" (
 	insn: ^C6x_Instruction,
 	addr: u64,

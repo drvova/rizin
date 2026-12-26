@@ -220,7 +220,6 @@ hexagon_packet_index :: proc "contextless" (packet: ^Hexagon_Packet, address: u3
 }
 
 // The packet with an instruction, nil if it is not decoded.
-@(export)
 hex_get_pkt :: proc "c" (state: ^Hexagon_State, address: u32) -> ^Hexagon_Packet {
 	for &packet in state.packets {
 		if packet.containers.length != 0 && hexagon_packet_index(&packet, address) != max(u8) {
@@ -232,7 +231,6 @@ hex_get_pkt :: proc "c" (state: ^Hexagon_State, address: u32) -> ^Hexagon_Packet
 }
 
 // The instruction which starts at an address, nil if it is not decoded.
-@(export)
 hex_get_hic_at_addr :: proc "c" (state: ^Hexagon_State, address: u32) -> ^Hexagon_Container {
 	for &packet in state.packets {
 		offset := address - packet.address
@@ -245,7 +243,6 @@ hex_get_hic_at_addr :: proc "c" (state: ^Hexagon_State, address: u32) -> ^Hexago
 }
 
 // The hardware loops which end with this packet.
-@(export)
 hex_get_loop_flag :: proc "c" (packet: ^Hexagon_Packet) -> Hexagon_Loop {
 	if packet == nil || packet.containers.length < 2 {
 		return .None

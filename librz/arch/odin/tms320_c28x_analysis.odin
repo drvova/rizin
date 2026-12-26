@@ -50,7 +50,6 @@ stack_change :: proc "contextless" (instruction: ^C28x_Instruction, type: u32) -
 	return
 }
 
-@(export)
 c28x_fill_analysis :: proc "c" (instruction: ^C28x_Instruction, address: u64, op: ^Analysis_Op) {
 	if !util.precondition(instruction != nil && op != nil) {
 		return
@@ -181,7 +180,6 @@ add_operand :: proc "contextless" (operands: ^util.Structured_Data, operand: ^C2
 	}
 }
 
-@(export)
 c28x_opex :: proc "c" (instruction: ^C28x_Instruction) -> ^util.Structured_Data {
 	if !util.precondition(instruction != nil) {
 		return nil

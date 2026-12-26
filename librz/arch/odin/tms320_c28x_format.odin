@@ -304,7 +304,6 @@ is_bare_nop :: proc "contextless" (instruction: ^C28x_Instruction) -> bool {
 }
 
 // The targets of branches are absolute already, so the address is not needed.
-@(export)
 c28x_format :: proc "c" (instruction: ^C28x_Instruction, address: u64) -> cstring {
 	if !util.precondition(instruction != nil) {
 		return nil
