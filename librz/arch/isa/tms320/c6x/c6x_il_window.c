@@ -2731,6 +2731,11 @@ static RzILOpEffect *c6x_win_bloop(C6xWin *win, C6xWinState *st, const C6xBLoop 
 	// none of the later ones taken either.
 	ut8 latch = 0;
 	bool latched = c6x_bloop_entry_latched(st, &latch);
+	// Both tell of a branch that is not taken. Where none takes effect at the
+	// start of an iteration, the loop exits with the later ones undecided.
+	bool gaps = st->nbr + 1 < lag;
+	counted = counted && !gaps;
+	latched = latched && !gaps;
 	ut8 landing = 0; // the predicate registers a result is in flight to, by creg
 	for (size_t i = 0; i < st->nland; i++) {
 		landing |= 1u << c6x_creg_of(st->land[i].reg);
@@ -3139,14 +3144,17 @@ static RzILOpEffect *c6x_win_run(C6xWin *win, C6xWinState *st, bool main_path, b
 			st->idle = 0;
 		}
 		if (check) {
-			c6x_land_before(st, st->cycle, &steps);
 			size_t bi = SIZE_MAX;
 			for (size_t i = 0; i < st->nbr; i++) {
 				if (bi == SIZE_MAX || st->br[i].issued < st->br[bi].issued) {
 					bi = i;
 				}
 			}
-			if (bi != SIZE_MAX && st->br[bi].issued + C6X_BRANCH_CYCLES <= st->cycle) {
+			bool transfers = bi != SIZE_MAX && st->br[bi].issued + C6X_BRANCH_CYCLES <= st->cycle;
+			// a branch cuts a multi-cycle NOP short, and what would land during
+			// the rest of it is still in flight at the target
+			c6x_land_before(st, transfers ? st->br[bi].issued + C6X_BRANCH_CYCLES : st->cycle, &steps);
+			if (transfers) {
 				C6xFlight b = st->br[bi];
 				memmove(&st->br[bi], &st->br[bi + 1], (st->nbr - bi - 1) * sizeof(C6xFlight));
 				st->nbr--;
