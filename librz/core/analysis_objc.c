@@ -143,9 +143,10 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 	const size_t word_size = objc->word_size; // assuming 8 because of the read_le64
 	if (!rz_io_read_at_mapped(objc->core->io, objc->_const->vaddr, buf, ss_const)) {
 		RZ_LOG_ERROR("aao: Cannot read the whole const section %zu\n", ss_const);
+		free(buf);
 		return false;
 	}
-	for (off = 0; off + word_size < ss_const && (off + 8) < maxsize; off += word_size) {
+	for (off = 0; off + word_size <= ss_const && off + sizeof(ut64) <= maxsize; off += word_size) {
 		ut64 va = va_const + off;
 		ut64 xrefs_to = rz_read_le64(buf + off);
 		if (isValid(xrefs_to)) {
@@ -154,9 +155,10 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 	}
 	if (!rz_io_read_at_mapped(objc->core->io, va_selrefs, buf, ss_selrefs)) {
 		RZ_LOG_ERROR("aao: Cannot read the whole selrefs section\n");
+		free(buf);
 		return false;
 	}
-	for (off = 0; off + word_size < ss_selrefs && (off + 8) < maxsize; off += word_size) {
+	for (off = 0; off + word_size <= ss_selrefs && off + sizeof(ut64) <= maxsize; off += word_size) {
 		ut64 va = va_selrefs + off;
 		ut64 xrefs_to = rz_read_le64(buf + off);
 		if (isValid(xrefs_to)) {
@@ -431,10 +433,11 @@ static bool read_selector_indirect(RzIO *io, ut64 str_ptr_addr, size_t ptr_size,
 		return false;
 	}
 	ut64 str_addr = ptr_size == 4 ? rz_read_le32(ptr) : rz_read_le64(ptr);
-	if (rz_io_nread_at(io, str_addr, (ut8 *)selector_out, selector_out_sz - 1) <= 0) {
+	const int nread = rz_io_nread_at(io, str_addr, (ut8 *)selector_out, selector_out_sz - 1);
+	if (nread <= 0) {
 		return false;
 	}
-	selector_out[selector_out_sz - 1] = '\0';
+	selector_out[nread] = '\0';
 	return true;
 }
 
