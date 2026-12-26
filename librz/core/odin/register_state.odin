@@ -13,10 +13,6 @@ import flag "rz:flag/odin"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-// Mirrors RZ_REG_NAME_PC.
-@(private = "file")
-ROLE_PC :: 0
-
 // Mirrors RZ_FLAGS_FS_REGISTERS.
 FLAGS_SPACE_REGISTERS :: "registers"
 
@@ -69,7 +65,7 @@ rz_core_reg_flags_candidates :: proc "c" (core: ^Core, reg: ^regs.Reg) -> ^util.
 	if result == nil {
 		return nil
 	}
-	program_counter := regs.rz_reg_get_by_role(reg, ROLE_PC)
+	program_counter := regs.rz_reg_get_by_role(reg, debug.ROLE_PC)
 	for node := items.head if items != nil else nil; node != nil; node = node.next {
 		item := (^regs.Item)(node.val)
 		if size == 0 || size == item.size || item == program_counter {

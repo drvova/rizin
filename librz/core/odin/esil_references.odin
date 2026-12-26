@@ -11,19 +11,12 @@ import "core:c"
 import "core:c/libc"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
+import debug "rz:debug/odin"
 import flag "rz:flag/odin"
 import io "rz:io/odin"
 import regs "rz:reg/odin"
 import syscall "rz:syscall/odin"
 import util "rz:util/odin"
-
-// Mirrors RZ_REG_NAME_*.
-@(private = "file")
-ROLE_PC :: 0
-@(private = "file")
-ROLE_SP :: 1
-@(private = "file")
-ROLE_SN :: 23
 
 @(private = "file")
 FLAGS_SPACE_SYSCALLS :: "syscalls"
@@ -262,7 +255,7 @@ emulate_move_from_stack :: proc "contextless" (
 		return false
 	}
 	arch.rz_asm_set_pc(core.rasm, addr)
-	stack_name := string(regs.rz_reg_get_name(arch.rz_analysis_get_reg(core.analysis), ROLE_SP))
+	stack_name := string(regs.rz_reg_get_name(arch.rz_analysis_get_reg(core.analysis), debug.ROLE_SP))
 	expression := string(cstring(util.rz_strbuf_get(&op.esil)))
 	if stack_name == "" || len(expression) < len(stack_name) + len(",[4]") {
 		return false
@@ -800,7 +793,7 @@ rz_core_analysis_esil :: proc "c" (
 	esil.esilinterstate.last_read = max(u64)
 	op: arch.Analysis_Op
 	arch.rz_analysis_op_init(&op)
-	stack_name := regs.rz_reg_get_name(reg, ROLE_SP)
+	stack_name := regs.rz_reg_get_name(reg, debug.ROLE_SP)
 	state := Hook_State {
 		op            = &op,
 		function      = function,
@@ -825,8 +818,8 @@ rz_core_analysis_esil :: proc "c" (
 		op           = &op,
 		start        = addr,
 		data         = data[:size],
-		pc_name      = regs.rz_reg_get_name(reg, ROLE_PC),
-		number_name  = regs.rz_reg_get_name(reg, ROLE_SN),
+		pc_name      = regs.rz_reg_get_name(reg, debug.ROLE_PC),
+		number_name  = regs.rz_reg_get_name(reg, debug.ROLE_SN),
 		is_arm       = bool(arch.rz_asm_is_arch(core.rasm, "arm")),
 		find_strings = config.rz_config_get_i(core.config, "analysis.strings") != 0,
 		is_lazy      = config.rz_config_get_i(core.config, "emu.lazy") != 0,

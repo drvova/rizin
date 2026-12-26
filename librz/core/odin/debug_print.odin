@@ -23,10 +23,6 @@ foreign _ {
 	rz_core_print_disasm_instructions :: proc(core: ^Core, byte_count, op_count: c.int) -> c.int ---
 }
 
-// Mirrors RZ_REG_NAME_PC.
-@(private = "file")
-ROLE_PC :: 0
-
 @(private = "file")
 Bits_Name :: struct {
 	bits: u32,
@@ -157,7 +153,7 @@ rz_core_debug_print_status :: proc "c" (core: ^Core) {
 		util.rz_list_free(items)
 	}
 	offset := core.offset
-	rz_core_seek(core, regs.rz_reg_get_value_by_role(reg, ROLE_PC), true)
+	rz_core_seek(core, regs.rz_reg_get_value_by_role(reg, debug.ROLE_PC), true)
 	rz_core_print_disasm_instructions(core, 0, 1)
 	rz_core_seek(core, offset, true)
 	cons.rz_cons_flush(core.cons)

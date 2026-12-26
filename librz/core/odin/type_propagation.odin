@@ -15,12 +15,6 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-// Mirrors RZ_REG_NAME_PC and RZ_REG_NAME_SP.
-@(private = "file")
-ROLE_PC :: 0
-@(private = "file")
-ROLE_SP :: 1
-
 @(private = "file")
 REGISTER_ANY :: c.int(regs.Register_Type.Any)
 
@@ -237,8 +231,8 @@ rz_core_global_vars_propagate_types :: proc "c" (core: ^Core, function: ^arch.An
 	use_cache := config.rz_config_get_i(core.config, "io.cache") != 0
 	follow := c.int(config.rz_config_get_i(core.config, "dbg.follow"))
 	reg := arch.rz_analysis_get_reg(core.analysis)
-	pc_name := regs.rz_reg_get_name(reg, ROLE_PC)
-	sp_name := regs.rz_reg_get_name(reg, ROLE_SP)
+	pc_name := regs.rz_reg_get_name(reg, debug.ROLE_PC)
+	sp_name := regs.rz_reg_get_name(reg, debug.ROLE_SP)
 
 	esil := arch.rz_analysis_esil_new(arch.rz_analysis_get_esil_config(core.analysis))
 	if esil == nil {

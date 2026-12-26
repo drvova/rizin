@@ -28,10 +28,6 @@ foreign _ {
 	rz_core_seek_to_register :: proc(core: ^Core, name: cstring, is_silent: c.bool) -> c.bool ---
 }
 
-// Mirrors RZ_REG_NAME_PC.
-@(private = "file")
-ROLE_PC :: 0
-
 // Number of bytes which are enough for an instruction.
 @(private = "file")
 CODE_SIZE :: 32
@@ -150,7 +146,7 @@ emulate_instruction :: proc "contextless" (
 	options: Step_Options,
 ) -> Step_Result {
 	reg := arch.rz_analysis_get_reg(core.analysis)
-	pc_name := regs.rz_reg_get_name(reg, ROLE_PC)
+	pc_name := regs.rz_reg_get_name(reg, debug.ROLE_PC)
 	esil_config := arch.rz_analysis_get_esil_config(core.analysis)
 	code: [CODE_SIZE]u8
 	io.rz_io_read_at_mapped(core.io, addr, &code[0], len(code))
@@ -286,7 +282,7 @@ rz_core_esil_step :: proc "c" (
 		} else {
 			reg := arch.rz_analysis_get_reg(core.analysis)
 			esil.trap = arch.TRAP_NONE
-			addr = regs.rz_reg_getv(reg, regs.rz_reg_get_name(reg, ROLE_PC))
+			addr = regs.rz_reg_getv(reg, regs.rz_reg_get_name(reg, debug.ROLE_PC))
 		}
 		if previous_addr != nil {
 			previous_addr^ = addr
@@ -439,7 +435,7 @@ rz_core_debug_esil_watch_print :: proc "c" (dbg: ^debug.Debug, state: ^Command_O
 @(export)
 rz_core_analysis_esil_step_over :: proc "c" (core: ^Core) {
 	reg := arch.rz_analysis_get_reg(core.analysis)
-	addr := regs.rz_reg_getv(reg, regs.rz_reg_get_name(reg, ROLE_PC))
+	addr := regs.rz_reg_getv(reg, regs.rz_reg_get_name(reg, debug.ROLE_PC))
 	op := rz_core_analysis_op(core, addr, arch.OP_MASK_BASIC | arch.OP_MASK_HINT)
 	until_addr := max(u64)
 	if op != nil && op.type == arch.OP_TYPE_CALL {

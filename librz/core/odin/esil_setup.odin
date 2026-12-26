@@ -10,6 +10,7 @@ package rz_core
 import "core:c"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
+import debug "rz:debug/odin"
 import flag "rz:flag/odin"
 import io "rz:io/odin"
 import regs "rz:reg/odin"
@@ -20,14 +21,6 @@ foreign _ {
 	// cmd/cmd.c
 	rz_core_cmdf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> c.int ---
 }
-
-// Mirrors RZ_REG_NAME_*.
-@(private = "file")
-ROLE_PC :: 0
-@(private = "file")
-ROLE_SP :: 1
-@(private = "file")
-ROLE_BP :: 3
 
 // The key of the file descriptor of the stack in the database of the core.
 @(private = "file")
@@ -77,7 +70,7 @@ rz_core_analysis_esil_reinit :: proc "c" (core: ^Core) {
 	arch.rz_analysis_set_esil(core.analysis, nil)
 	arch.rz_analysis_esil_free(esil)
 	create_esil(core)
-	regs.rz_reg_set_value_by_role(arch.rz_analysis_get_reg(core.analysis), ROLE_PC, core.offset)
+	regs.rz_reg_set_value_by_role(arch.rz_analysis_get_reg(core.analysis), debug.ROLE_PC, core.offset)
 }
 
 @(export)
@@ -227,9 +220,9 @@ rz_core_analysis_esil_init_mem :: proc "c" (core: ^Core, name: cstring, addr: u6
 	// There is free space in both directions
 	reg := arch.rz_analysis_get_reg(core.analysis)
 	middle := region.addr + u64(region.size / 2)
-	regs.rz_reg_set_value_by_role(reg, ROLE_SP, middle)
-	regs.rz_reg_set_value_by_role(reg, ROLE_BP, middle)
-	regs.rz_reg_set_value_by_role(reg, ROLE_PC, offset)
+	regs.rz_reg_set_value_by_role(reg, debug.ROLE_SP, middle)
+	regs.rz_reg_set_value_by_role(reg, debug.ROLE_BP, middle)
+	regs.rz_reg_set_value_by_role(reg, debug.ROLE_PC, offset)
 	rz_core_reg_update_flags(core)
 	esil_config := arch.rz_analysis_get_esil_config(core.analysis)
 	esil_config.stack_addr = region.addr
@@ -316,7 +309,7 @@ rz_core_analysis_il_reinit :: proc "c" (core: ^Core) {
 		return
 	}
 	reg := arch.rz_analysis_get_reg(core.analysis)
-	regs.rz_reg_set_value_by_role(reg, ROLE_PC, core.offset)
+	regs.rz_reg_set_value_by_role(reg, debug.ROLE_PC, core.offset)
 	rz_core_reg_update_flags(core)
 	arch.rz_analysis_il_vm_sync_from_reg(vm, reg)
 }
@@ -351,7 +344,7 @@ rz_core_analysis_esil_emulate :: proc "c" (core: ^Core, addr, until_addr: u64, c
 	}
 	at := addr
 	if at == max(u64) {
-		at = regs.rz_reg_getv(reg, regs.rz_reg_get_name(reg, ROLE_PC))
+		at = regs.rz_reg_getv(reg, regs.rz_reg_get_name(reg, debug.ROLE_PC))
 	}
 	arch.rz_analysis_esil_setup(esil, core.analysis, core)
 	stack_pointer := regs.rz_reg_getv(reg, "SP")

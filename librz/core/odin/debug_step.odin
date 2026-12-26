@@ -22,12 +22,6 @@ foreign _ {
 	rz_core_seek_to_register :: proc(core: ^Core, name: cstring, is_silent: c.bool) -> c.bool ---
 }
 
-// Mirrors RZ_REG_NAME_*.
-@(private = "file")
-ROLE_PC :: 0
-@(private = "file")
-ROLE_SP :: 1
-
 @(private = "file")
 GENERAL_REGISTERS :: c.int(regs.Register_Type.Gpr)
 
@@ -123,14 +117,19 @@ trace_until :: proc "contextless" (core: ^Core, addr: u64) {
 	util.rz_list_free(dbg.call_frames)
 	dbg.call_frames = util.rz_list_newf(free_frame)
 	debug.rz_debug_reg_sync(dbg, GENERAL_REGISTERS, 0)
-	previous_stack := debug.rz_debug_reg_get_by_role(dbg, ROLE_SP)
+	previous_stack := debug.rz_debug_reg_get_by_role(dbg, debug.ROLE_SP)
 	was_call, was_return := false, false
+	when arch.BUILD_DEBUG {
+		level: c.long
+		steps: c.ulong
+		previous_pc := max(u64)
+	}
 	for {
 		debug.rz_debug_reg_sync(dbg, GENERAL_REGISTERS, 0)
-		pc := debug.rz_debug_reg_get_by_role(dbg, ROLE_PC)
+		pc := debug.rz_debug_reg_get_by_role(dbg, debug.ROLE_PC)
 		if was_call {
 			return_addr: u32le
-			stack := debug.rz_debug_reg_get_by_role(dbg, ROLE_SP)
+			stack := debug.rz_debug_reg_get_by_role(dbg, debug.ROLE_SP)
 			dbg.iob.read_at(dbg.iob.io, stack, ([^]u8)(&return_addr), size_of(return_addr))
 			frame := (^debug.Debug_Frame)(util.calloc(1, size_of(debug.Debug_Frame)))
 			frame.addr = u64(return_addr)
@@ -145,27 +144,57 @@ trace_until :: proc "contextless" (core: ^Core, addr: u64) {
 					#line,
 					.Debug,
 					nil,
-					"Call to 0x%08llx ret 0x%08x\n",
+					"%ld Call from 0x%08llx to 0x%08llx ret 0x%08x\n",
+					level,
+					previous_pc,
 					pc,
 					u32(return_addr),
 				)
+				level += 1
 			}
 			previous_stack = stack
 		} else if was_return {
 			// A jump with a return instruction does not leave a frame
 			first := dbg.call_frames.head
-			if first == nil || (^debug.Debug_Frame)(first.val).addr == pc {
+			is_jump := first != nil && (^debug.Debug_Frame)(first.val).addr != pc
+			if !is_jump {
 				util.free(util.rz_list_pop_head(dbg.call_frames))
 			}
 			when arch.BUILD_DEBUG {
-				util.rz_log(#procedure, #file, #line, .Debug, nil, "Ret to 0x%08llx\n", pc)
+				if is_jump {
+					util.rz_log(#procedure, #file, #line, .Debug, nil, "*")
+				} else {
+					util.rz_log(#procedure, #file, #line, .Debug, nil, "%ld", level)
+					level -= 1
+				}
+				util.rz_log(
+					#procedure,
+					#file,
+					#line,
+					.Debug,
+					nil,
+					" Ret from 0x%08llx to 0x%08llx\n",
+					previous_pc,
+					pc,
+				)
 			}
+		}
+		when arch.BUILD_DEBUG {
+			if steps % 500 == 0 || pc == addr {
+				util.rz_log(#procedure, #file, #line, .Debug, nil, "At 0x%08llx after %lu steps\n", pc, steps)
+			}
+			steps += 1
 		}
 		if util.rz_interrupt_is_breaked(core.intr) || debug.rz_debug_is_dead(dbg) || pc == addr {
 			break
 		}
 		was_call = is_x86_call(dbg, pc)
 		was_return = !was_call && is_x86_return(dbg, pc)
+		when arch.BUILD_DEBUG {
+			if was_call || was_return {
+				previous_pc = pc
+			}
+		}
 		debug.rz_debug_step(dbg, 1)
 	}
 	rz_core_reg_update_flags(core)
@@ -227,8 +256,10 @@ fall_through :: proc "contextless" (core: ^Core, vm: ^arch.Analysis_IL_VM) -> u6
 	arch.rz_analysis_op_fini(&op)
 	if size < 1 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to decode instruction packet.\n")
+		next = max(u64)
+	}
+	if next == max(u64) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to get fall through address.\n")
-		return max(u64)
 	}
 	return next
 }
