@@ -1427,6 +1427,26 @@ bool test_bin_print_releases_memory(void) {
 	mu_end;
 }
 
+bool test_bin_print_trycatch(void) {
+	RzCore *core = rz_core_new();
+	const char *path = "bins/pe/seh_x64.exe";
+	rz_config_set_i(core->config, "scr.color", COLOR_MODE_DISABLED);
+	mu_assert_notnull(rz_core_file_open(core, path, RZ_PERM_R, 0), "open file");
+	mu_assert_true(rz_core_bin_load(core, path, UT64_MAX), "load");
+	rz_cons_reset(core->cons);
+
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_STANDARD, core);
+	mu_assert_true(rz_core_bin_print(core, rz_bin_cur(core->bin), RZ_CORE_BIN_ACC_TRYCATCH, NULL, &state, NULL), "print");
+	const char *output = rz_cons_get_buffer(core->cons);
+	mu_assert_strcontains(output, "[Trycatch]\n     source ", "header");
+	mu_assert_strcontains(output, "0x140001010 0x14000104c 0x140001066 0x140001066  0x00000000\n", "block");
+	rz_cons_reset(core->cons);
+	rz_cmd_state_output_fini(&state);
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1450,6 +1470,7 @@ bool all_tests() {
 	mu_run_test(test_bin_create_digests_duplicate);
 	mu_run_test(test_bin_pdb_load_keeps_console);
 	mu_run_test(test_bin_print_releases_memory);
+	mu_run_test(test_bin_print_trycatch);
 	mu_run_test(test_cfile_reopen_without_binfile);
 	mu_run_test(test_cfile_print_without_descriptor);
 	mu_run_test(test_arch_plugin_unload);
