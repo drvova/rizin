@@ -15,17 +15,7 @@ import syscall "rz:syscall/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-// Mirrors RZ_SYS_ARCH, and RZ_SYS_OS.
-when ODIN_ARCH == .amd64 || ODIN_ARCH == .i386 {
-	SYSTEM_ARCH :: "x86"
-} else when ODIN_ARCH == .arm64 || ODIN_ARCH == .arm32 {
-	SYSTEM_ARCH :: "arm"
-} else when ODIN_ARCH == .riscv64 {
-	SYSTEM_ARCH :: "riscv"
-} else {
-	#panic("RZ_SYS_ARCH is not known for this architecture")
-}
-
+// Mirrors RZ_SYS_OS.
 SYSTEM_OS :: "linux"
 
 // Mirrors RZ_SDB_ARCH_CPUS and RZ_SDB_ARCH_PLATFORMS.
@@ -36,12 +26,12 @@ PLATFORMS_DIRECTORY :: arch.RZ_SDB + "/arch/platforms"
 
 // The bits if the plugin has none: 64 only where RZ_SYS_BITS has no other size.
 @(private = "file")
-DEFAULT_BITS :: 32
+DEFAULT_BITS :: 64 when debug.SYSTEM_BITS == debug.BITS_64 else 32
 
 @(export)
 rz_core_get_arch :: proc "c" (core: ^Core) -> cstring {
 	if !util.precondition(core != nil && core.rasm != nil) {
-		return SYSTEM_ARCH
+		return syscall.SYSTEM_ARCH
 	}
 	return arch.rz_asm_get_arch(core.rasm)
 }
@@ -58,7 +48,7 @@ rz_core_get_bits :: proc "c" (core: ^Core) -> u32 {
 @(export)
 rz_core_get_cpu :: proc "c" (core: ^Core) -> cstring {
 	if !util.precondition(core != nil && core.rasm != nil) {
-		return SYSTEM_ARCH
+		return syscall.SYSTEM_ARCH
 	}
 	cpu := arch.rz_asm_get_cpu(core.rasm)
 	return rz_core_get_arch(core) if util.str_is_empty(cpu) else cpu
@@ -79,7 +69,7 @@ current_parser :: proc "contextless" (core: ^Core) -> cstring {
 	if plugin != nil && !util.str_is_empty(plugin.name) {
 		return plugin.name
 	}
-	return SYSTEM_ARCH + ".pseudo"
+	return syscall.SYSTEM_ARCH + ".pseudo"
 }
 
 @(private = "file")

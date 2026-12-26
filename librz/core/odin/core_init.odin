@@ -129,6 +129,14 @@ print_to_console :: proc "contextless" () -> util.Printf_Callback {
 
 @(private = "file")
 init_state :: proc "contextless" (core: ^Core) {
+	core.offset, core.prompt_offset = 0, 0
+	core.file = nil
+	core.config = nil
+	core.lastsearch, core.lastcmd, core.cmdlog, core.cmdqueue = nil, nil, nil, nil
+	core.stkcmd, core.cmdremote = nil, nil
+	core.switch_file_view = 0
+	core.incomment, core.http_up = 0, 0
+	core.vmode, core.fixedarch, core.fixedbits = false, false, false
 	core.ev = util.rz_event_new(core)
 	core.max_cmd_depth = COMMAND_DEPTH + 1
 	core.sdb = util.sdb_new(nil, "rzkv.sdb", 0)
@@ -243,7 +251,7 @@ init_files :: proc "contextless" (core: ^Core) {
 
 @(private = "file")
 init_jump_shortcuts :: proc "contextless" (core: ^Core) {
-	core.asmqjmps_size = ASMQJMPS_NUM
+	core.asmqjmps_count, core.asmqjmps_size = 0, ASMQJMPS_NUM
 	core.asmqjmps = ([^]u64)(util.malloc(ASMQJMPS_NUM * size_of(u64)))
 	if core.asmqjmps != nil {
 		for &address in core.asmqjmps[:ASMQJMPS_NUM] {
@@ -328,7 +336,7 @@ run_tags_script :: proc "contextless" (core: ^Core) {
 	util.free(directory)
 }
 
-// Initializes a core which is filled with zeros. Returns false if there is not enough memory.
+// Initializes a core which is filled with zeros or was released with rz_core_fini(). Returns false if there is not enough memory.
 @(export)
 rz_core_init :: proc "c" (core: ^Core) -> c.bool {
 	core.blocksize = BLOCK_SIZE
