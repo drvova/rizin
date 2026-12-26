@@ -96,20 +96,22 @@ save_project_at_end :: proc "contextless" (target: ^core.Core, flags: Quit_Flags
 // Asks what to do with tasks, the project and the debugged process. Returns whether
 // rizin can end.
 @(private = "file")
-confirm_end :: proc "contextless" (target: ^core.Core, is_debugged: bool) -> bool {
+confirm_end :: proc "contextless" (target: ^core.Core, is_debugged, is_input_at_end: bool) -> bool {
 	flags := transmute(Quit_Flags)target.num.value
 	if rz_core_task_running_tasks_count(&target.tasks) > 0 {
-		if !is_answered_with_yes(target, 'y', "There are running background tasks. Do you want to kill them? (Y/n)") {
+		if !is_answered_with_yes(target, 'y', "There are running background tasks. Do you want to kill them? (Y/n)") &&
+		   !is_input_at_end {
 			return false
 		}
 		rz_core_task_break_all(&target.tasks)
 		rz_core_task_join(&target.tasks, target.tasks.main_task, -1)
 	}
-	if !save_project_at_end(target, flags) {
+	if !save_project_at_end(target, flags) && !is_input_at_end {
 		return false
 	}
 	if config.rz_config_get_i(target.config, "scr.confirmquit") != 0 &&
-	   !is_answered_with_yes(target, 'n', "Do you want to quit? (Y/n)") {
+	   !is_answered_with_yes(target, 'n', "Do you want to quit? (Y/n)") &&
+	   !is_input_at_end {
 		return false
 	}
 	if !is_debugged || config.rz_config_get_i(target.config, "dbg.exitkills") == 0 {
@@ -153,10 +155,15 @@ run_rizin_prompt :: proc "contextless" (r: ^Rizin) -> c.int {
 	}
 	util.rz_spaces_set(&target.flags.spaces, nil)
 	for {
+		util.free(rawptr(target.cmdqueue))
+		target.cmdqueue = nil
 		rz_core_prompt_loop(target)
+		// Without any command and terminal the input is at its end: nobody will answer the
+		// questions, asking them again would never end.
+		is_input_at_end := target.cmdqueue == nil && !posix.isatty(posix.STDIN_FILENO)
 		is_debugged := config.rz_config_get_i(settings, "cfg.debug") != 0
 		if c.int(target.num.value) != -1 && bool(cons.rz_cons_is_interactive(target.cons)) {
-			if confirm_end(target, is_debugged) {
+			if confirm_end(target, is_debugged, is_input_at_end) {
 				break
 			}
 			continue
