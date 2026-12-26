@@ -279,7 +279,7 @@ RZ_API bool rz_core_seek_align(RzCore *core, ut64 align, bool save) {
 	if (align < 2) {
 		return false;
 	}
-	int diff = core->offset % align;
+	ut64 diff = core->offset % align;
 	return seek_check_save(core, core->offset - diff, true, save);
 }
 
