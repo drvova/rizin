@@ -379,6 +379,19 @@ RZ_API bool rz_core_cmpwatch_del(RzCore *core, ut64 addr) {
 	return ret;
 }
 
+// The command of a watcher can add and delete watchers, so no iterator may be kept while it runs.
+static RzCoreCmpWatcher *next_watcher_to_show(RzCore *core, ut64 addr, RzSetU *shown) {
+	RzListIter *iter;
+	RzCoreCmpWatcher *w;
+	rz_list_foreach (core->watchers, iter, w) {
+		if ((addr == UT64_MAX || w->addr == addr) && !rz_set_u_contains(shown, w->addr)) {
+			rz_set_u_add(shown, w->addr);
+			return w;
+		}
+	}
+	return NULL;
+}
+
 /**
  * \brief Show/print the memory watcher present at address \p addr
  *
@@ -391,20 +404,21 @@ RZ_API bool rz_core_cmpwatch_del(RzCore *core, ut64 addr) {
 RZ_API void rz_core_cmpwatch_show(RzCore *core, ut64 addr, RzOutputMode mode) {
 	rz_return_if_fail(core);
 	char cmd[128];
-	RzListIter *iter;
 	RzCoreCmpWatcher *w;
 	PJ *pj = NULL;
+	RzSetU *shown = rz_set_u_new();
+	if (!shown) {
+		return;
+	}
 	if (mode == RZ_OUTPUT_MODE_JSON) {
 		pj = pj_new();
 		if (!pj) {
+			rz_set_u_free(shown);
 			return;
 		}
 		pj_a(pj);
 	}
-	rz_list_foreach (core->watchers, iter, w) {
-		if (addr != UT64_MAX && w->addr != addr) {
-			continue;
-		}
+	while ((w = next_watcher_to_show(core, addr, shown))) {
 		int is_diff = w->odata ? memcmp(w->odata, w->ndata, w->size) : 0;
 		switch (mode) {
 		case RZ_OUTPUT_MODE_STANDARD:
@@ -424,6 +438,7 @@ RZ_API void rz_core_cmpwatch_show(RzCore *core, ut64 addr, RzOutputMode mode) {
 			rz_warn_if_reached();
 		}
 	}
+	rz_set_u_free(shown);
 	if (pj) {
 		pj_end(pj);
 		rz_cons_println(core->cons, pj_string(pj));

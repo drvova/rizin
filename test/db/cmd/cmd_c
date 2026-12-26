@@ -1613,6 +1613,35 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=cwl with watchers that change the list of watchers
+FILE=malloc://64
+CMDS=<<EOF
+cw 4 'cwx @ 8;p8 1' @ 4
+cw 4 'p8 4' @ 8
+cw 4 'cwx' @ 12
+cw 2 'cw 1 p8 @ 20;p8 2' @ 16
+cwl
+echo --
+cwl
+EOF
+EXPECT=<<EOF
+0x00000004
+00
+0x0000000c
+0x00000010
+0000
+0x00000014
+00
+--
+0x00000004
+00
+0x00000010
+0000
+0x00000014
+00
+EOF
+RUN
+
 NAME=cu at the end of a file
 FILE=hex://0011223344556677
 CMDS=<<EOF
