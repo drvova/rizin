@@ -2155,11 +2155,11 @@ RZ_API int rz_core_prompt(RzCore *r, int sync) {
 		return false; // FD READ ERROR
 	}
 	r->num->value = rnv;
+	free(r->cmdqueue);
+	r->cmdqueue = rz_str_dup(line);
 	if (sync) {
 		return rz_core_prompt_exec(r);
 	}
-	free(r->cmdqueue);
-	r->cmdqueue = rz_str_dup(line);
 	r->num->value = r->rc;
 	return true;
 }

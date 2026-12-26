@@ -940,6 +940,24 @@ static bool test_num_name_callback(void) {
 	mu_end;
 }
 
+static int read_seek_command(char *buf, int len, void *user) {
+	rz_str_ncpy(buf, "s 0x42", len);
+	return strlen(buf);
+}
+
+static bool test_prompt_sync(void) {
+	RzCore *core = rz_core_new();
+	core->cons->user_fgets = read_seek_command;
+	mu_assert_true(rz_core_prompt(core, false), "read a command");
+	mu_assert_eq(core->offset, 0, "the command is only queued");
+	mu_assert_streq(core->cmdqueue, "s 0x42", "queued command");
+	RZ_FREE(core->cmdqueue);
+	mu_assert_eq(rz_core_prompt(core, true), 0, "run a command");
+	mu_assert_eq(core->offset, 0x42, "the command ran");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -966,6 +984,7 @@ int all_tests() {
 	mu_run_test(test_rz_color_env);
 	mu_run_test(test_line_editor);
 	mu_run_test(test_num_name_callback);
+	mu_run_test(test_prompt_sync);
 	return tests_passed != tests_run;
 }
 
