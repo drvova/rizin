@@ -8825,6 +8825,7 @@ var int32_t var_38h @ stack - 0x38
 var int32_t var_34h @ stack - 0x34
 var int32_t var_30h @ stack - 0x30
 var int32_t var_2ch @ stack - 0x2c
+var int32_t var_28h @ stack - 0x28
 var int32_t var_1ch @ stack - 0x1c
 var some_t *s @ stack - 0x1a
 arg int argc @ r0
@@ -8874,6 +8875,7 @@ var int32_t var_38h @ stack - 0x38
 var int32_t var_34h @ stack - 0x34
 var int32_t var_30h @ stack - 0x30
 var int32_t var_2ch @ stack - 0x2c
+var int32_t var_28h @ stack - 0x28
 var int32_t var_1ch @ stack - 0x1c
 var some_t *s @ stack - 0x1a
 arg int argc @ r0
@@ -9719,7 +9721,6 @@ EOF
 EXPECT=<<EOF
 var int32_t var_4h @ stack - 0x4
 var int on_stack origin=DWARF @ CFA-4
-var int32_t arg1 @ x0
 var int no_value origin=DWARF @ empty
 EOF
 EXPECT_ERR=<<EOF

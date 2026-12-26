@@ -386,8 +386,8 @@ FILE=malloc://1024
 ARGS=-a arm -b 64 -m 0xffffffc000081000
 CMDS=<<EOF
 e cfg.bigendian=false
-wx 081140f94000001840000058400000984000001c4000005c4000009c
-ao 7~ptr,disasm
+wx 081140f94000001840000058400000984000001c4000005c4000009c5d0000585e000058
+ao 9~ptr,disasm
 EOF
 EXPECT=<<EOF
 disasm: ldr x8, [x8, 0x20]
@@ -410,6 +410,12 @@ refptr: 8
 disasm: ldr q0, 0xffffffc000081020
 ptr: 0xffffffc000081020
 refptr: 16
+disasm: ldr fp, 0xffffffc000081024
+ptr: 0xffffffc000081024
+refptr: 8
+disasm: ldr lr, 0xffffffc000081028
+ptr: 0xffffffc000081028
+refptr: 8
 EOF
 RUN
 

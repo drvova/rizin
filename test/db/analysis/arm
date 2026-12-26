@@ -2429,8 +2429,11 @@ e asm.bits=32
 e cfg.bigendian=false
 wx 670abeee # vcvt.s16.f32 s0, s0, 1
 ao 1~vector_data
+wx 6009b8ee # vcvt.f16.u32 s0, s1
+ao 1~vector_data
 EOF
 EXPECT=<<EOF
   vector_data: "s16.f32"
+  vector_data: "f16.u32"
 EOF
 RUN

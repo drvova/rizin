@@ -188,6 +188,28 @@ static const char *vector_data_type_name(arm_vectordata_type type) {
 		return "f32.u16";
 	case ARM_VECTORDATA_F64U32:
 		return "f64.u32";
+#if CS_NEXT_VERSION >= 6
+	case ARM_VECTORDATA_P16:
+		return "p16";
+	case ARM_VECTORDATA_F16:
+		return "f16";
+	case ARM_VECTORDATA_F16U16:
+		return "f16.u16";
+	case ARM_VECTORDATA_U16F16:
+		return "u16.f16";
+	case ARM_VECTORDATA_F16U32:
+		return "f16.u32";
+	case ARM_VECTORDATA_U32F16:
+		return "u32.f16";
+	case ARM_VECTORDATA_F16S16:
+		return "f16.s16";
+	case ARM_VECTORDATA_S16F16:
+		return "s16.f16";
+	case ARM_VECTORDATA_F16S32:
+		return "f16.s32";
+	case ARM_VECTORDATA_S32F16:
+		return "s32.f16";
+#endif
 	default:
 		return "";
 	}
@@ -787,6 +809,8 @@ static int arm64_literal_size(csh handle, cs_insn *insn) {
 	switch (reg ? reg[0] : 0) {
 	case 'x':
 	case 'd':
+	case 'f': // fp
+	case 'l': // lr
 		return 8;
 	case 'q':
 		return 16;
