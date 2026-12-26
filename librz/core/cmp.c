@@ -5,6 +5,9 @@
 #include <rz_asm.h>
 #include <rz_list.h>
 
+// Length of comparisons that hold the text of instructions instead of bytes
+#define CMP_LEN_DISASM UT32_MAX
+
 /**
  * \brief Compare memory at \p addr1 with the memory at \p addr2
  *
@@ -95,7 +98,7 @@ RZ_API int rz_core_cmp_print(RzCore *core, RZ_NONNULL const RzCompareData *cmp, 
 
 	int i, eq = 0;
 	bool data_str = cmp->addr2 == UT64_MAX;
-	if (cmp->len == UT8_MAX) {
+	if (cmp->len == CMP_LEN_DISASM) {
 		return -1;
 	}
 	RzOutputMode mode = RZ_OUTPUT_MODE_STANDARD;
@@ -138,7 +141,8 @@ RZ_API int rz_core_cmp_print(RzCore *core, RZ_NONNULL const RzCompareData *cmp, 
 		}
 	}
 	if (mode == RZ_OUTPUT_MODE_STANDARD) {
-		rz_cons_printf(core->cons, "Compare %d/%d equal bytes (%d%%)\n", eq, cmp->len, (int)(100.0 * eq / cmp->len));
+		rz_cons_printf(core->cons, "Compare %d/%d equal bytes (%d%%)\n", eq, cmp->len,
+			cmp->len ? (int)(100.0 * eq / cmp->len) : 100);
 	} else if (mode == RZ_OUTPUT_MODE_JSON) {
 		pj_end(pj);
 		pj_ki(pj, "equal_bytes", eq);
@@ -161,37 +165,31 @@ RZ_API int rz_core_cmp_print(RzCore *core, RZ_NONNULL const RzCompareData *cmp, 
 RZ_API RZ_OWN RzList /*<RzCompareData *>*/ *rz_core_cmp_disasm(RzCore *core, ut64 addr1, ut64 addr2, ut32 len) {
 	rz_return_val_if_fail(core, NULL);
 
-	RzList *cmp_list = rz_list_new();
-	if (!cmp_list) {
+	RzList *cmp_list = rz_list_newf((RzListFree)rz_core_cmp_free);
+	ut8 *buf1 = calloc((size_t)len + 32, 1);
+	ut8 *buf2 = calloc((size_t)len + 32, 1);
+	if (!cmp_list || !buf1 || !buf2) {
 		goto error_goto;
 	}
-	cmp_list->free = (RzListFree)&rz_core_cmp_free;
-	RzAsmOp op = { 0 }, op2 = { 0 };
-	int i, j;
-	ut8 *buf = calloc(len + 32, 1);
-	if (!buf) {
-		goto error_goto;
-	}
-	rz_io_nread_at(core->io, addr2, buf, len + 32);
-	RzCompareData *comp;
+	rz_io_nread_at(core->io, addr1, buf1, (size_t)len + 32);
+	rz_io_nread_at(core->io, addr2, buf2, (size_t)len + 32);
 
-	for (i = j = 0; i < len && j < len;) {
-		comp = RZ_NEW0(RzCompareData);
+	RzAsmOp op = { 0 }, op2 = { 0 };
+	for (ut32 i = 0, j = 0; i < len && j < len;) {
+		RzCompareData *comp = RZ_NEW0(RzCompareData);
 		if (!comp) {
-			continue;
+			goto error_goto;
 		}
 
 		// dis A
 		rz_asm_set_pc(core->rasm, addr1 + i);
-		(void)rz_asm_disassemble(core->rasm, &op,
-			core->block + i, len - i);
+		(void)rz_asm_disassemble(core->rasm, &op, buf1 + i, len - i);
 
 		// dis B
-		rz_asm_set_pc(core->rasm, addr2 + i);
-		(void)rz_asm_disassemble(core->rasm, &op2,
-			buf + j, len - j);
+		rz_asm_set_pc(core->rasm, addr2 + j);
+		(void)rz_asm_disassemble(core->rasm, &op2, buf2 + j, len - j);
 
-		comp->len = UT8_MAX;
+		comp->len = CMP_LEN_DISASM;
 		comp->data1 = (ut8 *)rz_str_dup(rz_strbuf_get(&op.buf_asm));
 		comp->addr1 = addr1 + i;
 		comp->data2 = (ut8 *)rz_str_dup(rz_strbuf_get(&op2.buf_asm));
@@ -199,22 +197,19 @@ RZ_API RZ_OWN RzList /*<RzCompareData *>*/ *rz_core_cmp_disasm(RzCore *core, ut6
 		comp->same = !strcmp((char *)comp->data1, (char *)comp->data2); // we can assume that instructions can be represented as plain chars
 		rz_list_append(cmp_list, comp);
 
-		if (op.size < 1) {
-			op.size = 1;
-		}
-		i += op.size;
-		if (op2.size < 1) {
-			op2.size = 1;
-		}
-		j += op2.size;
+		i += RZ_MAX(op.size, 1);
+		j += RZ_MAX(op2.size, 1);
 		rz_asm_op_fini(&op);
 		rz_asm_op_fini(&op2);
 	}
 
-	free(buf);
+	free(buf1);
+	free(buf2);
 	return cmp_list;
 
 error_goto:
+	free(buf1);
+	free(buf2);
 	rz_list_free(cmp_list);
 	return NULL;
 }
@@ -244,7 +239,6 @@ RZ_API void rz_core_cmp_free(RzCompareData *cmp) {
  */
 RZ_API bool rz_core_cmp_disasm_print(RzCore *core, const RzList /*<RzCompareData *>*/ *compare, bool unified) {
 	rz_return_val_if_fail(core && compare, false);
-	char colpad[80];
 	int hascolor = rz_config_get_i(core->config, "scr.color");
 	int cols = rz_config_get_i(core->config, "hex.cols") * 2;
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
@@ -274,15 +268,13 @@ RZ_API bool rz_core_cmp_disasm_print(RzCore *core, const RzList /*<RzCompareData
 		}
 	} else {
 		rz_list_foreach (compare, it, cmp) {
-			memset(colpad, ' ', sizeof(colpad));
 			int pos = strlen((char *)cmp->data1);
 			pos = (pos > cols) ? 0 : cols - pos;
-			colpad[pos] = 0;
 			if (hascolor) {
 				rz_cons_print(core->cons, cmp->same ? pal->graph_true : pal->graph_false);
 			}
-			rz_cons_printf(core->cons, " 0x%08" PFMT64x "  %s %s",
-				cmp->addr1, cmp->data1, colpad);
+			rz_cons_printf(core->cons, " 0x%08" PFMT64x "  %s %*s",
+				cmp->addr1, cmp->data1, pos, "");
 			rz_cons_printf(core->cons, "%c 0x%08" PFMT64x "  %s\n",
 				cmp->same ? '=' : '!', cmp->addr2, cmp->data2);
 			if (hascolor) {
@@ -338,32 +330,31 @@ RZ_API RzCoreCmpWatcher *rz_core_cmpwatch_get(RzCore *core, ut64 addr) {
  */
 RZ_API bool rz_core_cmpwatch_add(RzCore *core, ut64 addr, int size, const char *cmd) {
 	rz_return_val_if_fail(core, false);
-	RzCoreCmpWatcher *cmpw;
-	bool to_add = false;
 	if (size < 1) {
 		return false;
 	}
-	cmpw = rz_core_cmpwatch_get(core, addr);
-	if (!cmpw) {
-		to_add = true;
+	ut8 *ndata = malloc(size);
+	if (!ndata) {
+		return false;
+	}
+	RzCoreCmpWatcher *cmpw = rz_core_cmpwatch_get(core, addr);
+	if (cmpw) {
+		free(cmpw->odata);
+		free(cmpw->ndata);
+	} else {
 		cmpw = RZ_NEW(RzCoreCmpWatcher);
 		if (!cmpw) {
+			free(ndata);
 			return false;
 		}
 		cmpw->addr = addr;
+		rz_list_append(core->watchers, cmpw);
 	}
 	cmpw->size = size;
 	snprintf(cmpw->cmd, sizeof(cmpw->cmd), "%s", cmd);
 	cmpw->odata = NULL;
-	cmpw->ndata = malloc(size);
-	if (!cmpw->ndata) {
-		free(cmpw);
-		return false;
-	}
-	rz_io_nread_at(core->io, addr, cmpw->ndata, size);
-	if (to_add) {
-		rz_list_append(core->watchers, cmpw);
-	}
+	cmpw->ndata = ndata;
+	rz_io_nread_at(core->io, addr, ndata, size);
 	return true;
 }
 
@@ -456,12 +447,13 @@ RZ_API bool rz_core_cmpwatch_update(RzCore *core, ut64 addr) {
 		if (addr != UT64_MAX && w->addr != addr) {
 			continue;
 		}
-		free(w->odata);
-		w->odata = w->ndata;
-		w->ndata = malloc(w->size);
-		if (!w->ndata) {
+		ut8 *ndata = malloc(w->size);
+		if (!ndata) {
 			return false;
 		}
+		free(w->odata);
+		w->odata = w->ndata;
+		w->ndata = ndata;
 		rz_io_nread_at(core->io, w->addr, w->ndata, w->size);
 		ret = true;
 	}
