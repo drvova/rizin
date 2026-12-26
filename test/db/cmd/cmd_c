@@ -1612,3 +1612,19 @@ EXPECT=<<EOF
 0102
 EOF
 RUN
+
+NAME=cu at the end of a file
+FILE=hex://0011223344556677
+CMDS=<<EOF
+cu 4
+b 4
+cu 4
+EOF
+EXPECT=<<EOF
+- 0x00000000 00112233 .."3 !
++ 0x00000004 44556677 DUfw !
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot read 256 bytes at provided addresses: 0x0 0x4
+EOF
+RUN
