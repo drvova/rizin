@@ -6,6 +6,7 @@
 
 #include <rz_types_base.h>
 
-int armass_assemble(const char *str, ut64 off, int thumb);
+RZ_IPI ut32 armass_assemble(const char *str, ut64 off, int thumb);
+RZ_IPI bool arm64ass(const char *str, ut64 addr, ut32 *op);
 
 #endif

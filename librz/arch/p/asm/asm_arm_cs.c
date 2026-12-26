@@ -30,8 +30,6 @@ typedef struct asm_arm_cs_context_t {
 	int obits;
 } AsmArmCSContext;
 
-bool arm64ass(const char *str, ut64 addr, ut32 *op);
-
 static bool check_features(const RzAsm *a, cs_insn *insn) {
 	AsmArmCSContext *ctx = (AsmArmCSContext *)a->plugin_data;
 	int i;
