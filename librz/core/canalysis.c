@@ -5816,6 +5816,7 @@ static RzAnalysisOp *analysis_op_context_iter_next(RzIterator *it) {
 	rz_analysis_op_init(&ctx->op);
 	if (rz_analysis_op(core->analysis, &ctx->op, ctx->current, ctx->bytes, read, ctx->mask) < 1) {
 		RZ_LOG_ERROR("core: invalid instruction at 0x%08" PFMT64x "...\n", ctx->current);
+		rz_analysis_op_fini(&ctx->op);
 		return NULL;
 	}
 

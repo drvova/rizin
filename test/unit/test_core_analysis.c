@@ -411,6 +411,21 @@ static bool test_ops_size(void) {
 	mu_end;
 }
 
+/// The iterator frees what the plugin allocated for an instruction it rejects.
+static bool test_ops_until_invalid(void) {
+	RzCore *core = core_new("x86", 64);
+	mu_assert_true(rz_io_write_at(core->io, 0x100, (const ut8 *)"\x90\x06\x90", 3), "write");
+	RzIterator iter = { 0 };
+	mu_assert_true(rz_core_analysis_op_chunk_iter(core, 0x100, 3, 0, RZ_ANALYSIS_OP_MASK_DISASM, &iter), "iterator");
+	RzAnalysisOp *op = rz_iterator_next(&iter);
+	mu_assert_notnull(op, "nop");
+	mu_assert_eq(op->size, 1, "size of nop");
+	mu_assert_null(rz_iterator_next(&iter), "invalid instruction");
+	rz_iterator_fini(&iter);
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_value_pointers_keep_config(void) {
 	RzCore *core = core_new("mips", 32);
 	rz_config_set(core->config, "analysis.in", "io.map");
@@ -573,6 +588,7 @@ int all_tests() {
 	mu_run_test(test_name_at_address);
 	mu_run_test(test_source_line_without_lines);
 	mu_run_test(test_ops_size);
+	mu_run_test(test_ops_until_invalid);
 	mu_run_test(test_value_pointers_keep_config);
 	mu_run_test(test_rom_with_nameless_section);
 	mu_run_test(test_stats_from_offset);
