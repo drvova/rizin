@@ -476,10 +476,7 @@ RZ_API bool rz_core_meta_pascal_string_add(RzCore *core, ut64 addr, RzStrEnc enc
 		return false;
 	}
 	// Note the offset is off by one since the first byte was the size of the string
-	if (!rz_core_meta_string_add(core, core->offset + 1, size, encoding, NULL)) {
-		return false;
-	}
-	return true;
+	return rz_core_meta_string_add(core, addr + 1, size, encoding, name);
 }
 
 /**@}*/
