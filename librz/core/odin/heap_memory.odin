@@ -7,6 +7,7 @@ package rz_core
 
 import "base:intrinsics"
 import "core:c"
+import binary "rz:bin/odin"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
 import io "rz:io/odin"
@@ -59,8 +60,68 @@ heap_read_word :: proc "contextless" (io_handle: ^io.Io, addr: u64, ptr_size: u8
 	return heap_load_word(bytes, 0, ptr_size), true
 }
 
+heap_config_int :: proc "contextless" (core: ^Core, name: cstring) -> c.int {
+	return c.int(config.rz_config_get_i(core.config, name))
+}
+
 heap_palette :: #force_inline proc "contextless" (core: ^Core) -> ^cons.Printable_Palette {
 	return &core.cons.current.pal
+}
+
+// A file which was loaded for a moment only.
+Heap_File :: struct {
+	file:    ^binary.Bin_File,
+	// The file to select again, can be nil.
+	current: ^binary.Bin_File,
+}
+
+// Loads and selects a file.
+heap_open_file :: proc "contextless" (core: ^Core, path: cstring) -> (opened: Heap_File, ok: bool) {
+	opened.current = binary.rz_bin_cur(core.bin)
+	options: binary.Bin_Options
+	binary.rz_bin_options_init(&options, -1, 0, 0, false)
+	load := &options.obj_opts
+	load.elf_load_sections = config.rz_config_get_bool(core.config, "elf.load.sections")
+	load.elf_checks_sections = config.rz_config_get_bool(core.config, "elf.checks.sections")
+	load.elf_checks_segments = config.rz_config_get_bool(core.config, "elf.checks.segments")
+	opened.file = binary.rz_bin_open(core.bin, path, &options)
+	return opened, opened.file != nil
+}
+
+// Closes the file and selects the previous one.
+heap_close_file :: proc "contextless" (core: ^Core, opened: Heap_File) {
+	binary.rz_bin_file_delete(core.bin, opened.file)
+	if opened.current != nil {
+		binary.rz_bin_file_set_obj(opened.current, opened.current.o)
+		binary.rz_bin_set_cur_binfile(core.bin, opened.current)
+	}
+}
+
+@(private = "file")
+find_symbol_address :: proc "contextless" (object: ^binary.Bin_Object, name: cstring) -> (address: u64, ok: bool) {
+	symbols := binary.rz_bin_object_get_symbols(object)
+	if symbols == nil {
+		return 0, false
+	}
+	for symbol in binary.elements(symbols, binary.Bin_Symbol) {
+		if symbol.name == name {
+			return symbol.vaddr, true
+		}
+	}
+	return 0, false
+}
+
+// Finds a symbol in a file, which is not part of the project. The address is final unless the
+// file is position independent.
+heap_symbol_address :: proc "contextless" (core: ^Core, path, name: cstring) -> (address: u64, is_pie, ok: bool) {
+	opened := heap_open_file(core, path) or_return
+	defer heap_close_file(core, opened)
+	object := binary.rz_bin_cur_object(core.bin)
+	if object != nil {
+		address, ok = find_symbol_address(object, name)
+		is_pie = object.info != nil && bool(object.info.has_pie)
+	}
+	return
 }
 
 @(private = "file")
@@ -83,6 +144,14 @@ begin_color :: proc "contextless" (core: ^Core, color: cstring) -> bool {
 heap_print :: proc "contextless" (core: ^Core, color: cstring, text: cstring) {
 	is_colored := begin_color(core, color)
 	cons.rz_cons_strcat(core.cons, text)
+	end_color(core, is_colored)
+}
+
+// Like heap_print(), with a line feed in the color.
+heap_print_line :: proc "contextless" (core: ^Core, color: cstring, text: cstring) {
+	is_colored := begin_color(core, color)
+	cons.rz_cons_strcat(core.cons, text)
+	cons.rz_cons_strcat(core.cons, "\n")
 	end_color(core, is_colored)
 }
 

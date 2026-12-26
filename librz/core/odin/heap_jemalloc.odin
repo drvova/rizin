@@ -31,51 +31,6 @@ jemalloc_log_error :: proc "contextless" (message: cstring) {
 	util.rz_log(#procedure, #file, #line, .Error, nil, "%s", message)
 }
 
-@(private = "file")
-find_symbol_address :: proc "contextless" (object: ^binary.Bin_Object, name: cstring) -> (address: u64, ok: bool) {
-	symbols := binary.rz_bin_object_get_symbols(object)
-	if symbols == nil {
-		return 0, false
-	}
-	for symbol in binary.elements(symbols, binary.Bin_Symbol) {
-		if symbol.name == name {
-			return symbol.vaddr, true
-		}
-	}
-	return 0, false
-}
-
-// Loads the file for a moment to find a symbol. A file which is not position independent has its
-// final addresses.
-@(private = "file")
-read_symbol_address :: proc "contextless" (core: ^Core, path, name: cstring) -> (address: u64, is_pie, ok: bool) {
-	bin := core.bin
-	current := binary.rz_bin_cur(bin)
-
-	options: binary.Bin_Options
-	binary.rz_bin_options_init(&options, -1, 0, 0, false)
-	load := &options.obj_opts
-	load.elf_load_sections = config.rz_config_get_bool(core.config, "elf.load.sections")
-	load.elf_checks_sections = config.rz_config_get_bool(core.config, "elf.checks.sections")
-	load.elf_checks_segments = config.rz_config_get_bool(core.config, "elf.checks.segments")
-
-	file := binary.rz_bin_open(bin, path, &options)
-	if file == nil {
-		return
-	}
-	object := binary.rz_bin_cur_object(bin)
-	if object != nil {
-		address, ok = find_symbol_address(object, name)
-		is_pie = object.info != nil && bool(object.info.has_pie)
-	}
-	binary.rz_bin_file_delete(bin, file)
-	if current != nil {
-		binary.rz_bin_file_set_obj(current, current.o)
-		binary.rz_bin_set_cur_binfile(bin, current)
-	}
-	return
-}
-
 // Returns the lowest address of the maps of a file, unless an earlier map belongs to it too.
 @(private = "file")
 file_base :: proc "contextless" (maps: []^io.Map, path: cstring, index: int) -> (base: u64, is_first: bool) {
@@ -104,7 +59,7 @@ resolve_in_core_dump :: proc "contextless" (core: ^Core, name: cstring) -> (addr
 		if !is_first {
 			continue
 		}
-		offset, is_pie, found := read_symbol_address(core, path, name)
+		offset, is_pie, found := heap_symbol_address(core, path, name)
 		if found {
 			return base + offset if is_pie else offset, true
 		}
@@ -156,12 +111,12 @@ jemalloc_resolve :: proc "contextless" (core: ^Core, name: cstring) -> (address:
 	debug.rz_debug_map_sync(core.dbg)
 	library, program := find_mapped_files(core.dbg.maps)
 	if library.path != nil && util.rz_file_exists(library.path) {
-		if offset, _, found := read_symbol_address(core, library.path, name); found {
+		if offset, _, found := heap_symbol_address(core, library.path, name); found {
 			return library.base + offset, true
 		}
 	}
 	if program.path != nil && util.rz_file_exists(program.path) {
-		if offset, is_pie, found := read_symbol_address(core, program.path, name); found {
+		if offset, is_pie, found := heap_symbol_address(core, program.path, name); found {
 			return program.base + offset if is_pie else offset, true
 		}
 	}
