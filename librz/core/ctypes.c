@@ -621,10 +621,6 @@ RZ_IPI void rz_core_types_show_format(RzCore *core, const char *name, RzOutputMo
 		return;
 	}
 	RzBaseType *btype = rz_type_db_get_base_type(typedb, name);
-	if (!fmt) {
-		RZ_LOG_ERROR("core: cannot find '%s' type\n", name);
-		return;
-	}
 	ut64 type_size = rz_type_db_base_get_bitsize(typedb, btype);
 	const char *kind = rz_type_base_type_kind_as_string(btype->kind);
 
@@ -802,7 +798,7 @@ RZ_API void rz_core_global_vars_propagate_types(RzCore *core, RzAnalysisFunction
 	rz_analysis_esil_setup(esil, core->analysis, core);
 	int i, ret, bsize = RZ_MAX(64, core->blocksize);
 	const int mininstrsz = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
-	const int maxinstrsz = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE);
+	const int maxinstrsz = RZ_MAX(1, rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE));
 	const int minopcode = RZ_MAX(1, mininstrsz);
 	ut8 *buf = malloc(bsize);
 	if (!buf) {
@@ -855,7 +851,7 @@ RZ_API void rz_core_global_vars_propagate_types(RzCore *core, RzAnalysisFunction
 			rz_analysis_op_init(&aop);
 			ret = rz_analysis_op(core->analysis, &aop, at, buf + i, bsize - i, RZ_ANALYSIS_OP_MASK_VAL);
 			if (ret <= 0) {
-				i += minopcode;
+				i += minopcode - 1;
 				at += minopcode;
 				rz_analysis_op_fini(&aop);
 				continue;
