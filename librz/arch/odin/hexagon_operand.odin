@@ -35,6 +35,10 @@ UNKNOWN_REGISTER :: -1
 @(private = "file")
 UNKNOWN_INDEX :: max(u8)
 
+// The number for a new value which vgather() computes. It has no destination, only
+// VTMP. The number follows those of the vector registers.
+HEXAGON_VTMP :: 32
+
 hexagon_register_profile :: proc "c" (analysis: ^Analysis) -> cstring {
 	text: util.String_Buffer
 	util.rz_strbuf_init(&text)
@@ -205,8 +209,19 @@ hex_isa_to_imm :: proc "c" (instruction: ^Hexagon_Instruction, isa_id: i8) -> u6
 	return u64(operand.value.immediate)
 }
 
+@(private = "file")
+is_vector :: proc "contextless" (id: u32) -> bool {
+	return id >= u32(Hexagon_Instruction_Id.V6_Extractw) && id <= u32(Hexagon_Instruction_Id.V6_Zextract)
+}
+
+@(private = "file")
+is_gather :: proc "contextless" (id: u32) -> bool {
+	return id >= u32(Hexagon_Instruction_Id.V6_Vgathermh) && id <= u32(Hexagon_Instruction_Id.V6_Vgathermwq)
+}
+
 // The number in Nt.new is not a register, but tells how many instructions before
-// the one at the address its value is computed. Constant extenders do not count.
+// the one at the address its value is computed. Constant extenders do not count,
+// and scalar instructions do not count for the new value of a vector.
 // Returns the number of that register, -1 if there is none.
 hexagon_resolve_new_register :: proc "contextless" (number: int, address: u32, packet: ^Hexagon_Packet) -> int {
 	if number <= 1 || number >= 8 {
@@ -216,20 +231,27 @@ hexagon_resolve_new_register :: proc "contextless" (number: int, address: u32, p
 	if position == UNKNOWN_INDEX {
 		return UNKNOWN_REGISTER
 	}
+	user := (^Hexagon_Container)(util.rz_list_get_n(packet.containers, u32(position)))
+	is_for_vector := is_vector(u32(user.instruction.single.id))
 	ahead := number >> 1
-	for node := packet.containers.tail; node != nil && ahead > 0; node = node.prev {
+	producer: ^Hexagon_Container
+	for node := packet.containers.tail; node != nil; node = node.prev {
 		container := (^Hexagon_Container)(node.val)
-		if container.address >= address {
+		is_ignored := container.id == u32(Hexagon_Instruction_Id.A4_Ext) || is_for_vector && !is_vector(container.id)
+		if container.address >= address || is_ignored {
 			continue
 		}
-		position -= 1
-		if container.id != u32(Hexagon_Instruction_Id.A4_Ext) {
-			ahead -= 1
+		ahead -= 1
+		if ahead == 0 {
+			producer = container
+			break
 		}
 	}
-	producer := (^Hexagon_Container)(util.rz_list_get_n(packet.containers, u32(position)))
-	if producer == nil || producer.instruction.single == nil || producer.id == u32(Hexagon_Instruction_Id.A4_Ext) {
+	if producer == nil {
 		return UNKNOWN_REGISTER
+	}
+	if is_for_vector && is_gather(producer.id) {
+		return HEXAGON_VTMP
 	}
 	instruction := producer.instruction.single
 	if producer.is_duplex && instruction.address != address {
@@ -239,10 +261,15 @@ hexagon_resolve_new_register :: proc "contextless" (number: int, address: u32, p
 		if .Register_Out not_in operand.attributes {
 			continue
 		}
+		// The lowest bit selects the odd register of a vector pair, or Vy of vshuff(Vy,Vx,Rt).
+		// It is reserved for general registers.
+		is_odd := number & 1 != 0
+		if operand.class == u8(Hexagon_Register_Class.Hvx_Vr) && operand.isa_id == 'y' && !is_odd {
+			continue
+		}
 		// The producer can have less bits for its register (R17 = R5 ; jump 0x0), the consumer has not.
 		register := int(hex_resolve_reg_enum_id(c.uint(operand.class), u32(operand.value.register)))
-		// The lowest bit selects the odd register of a vector pair. It is reserved for general registers.
-		if operand.class == u8(Hexagon_Register_Class.Hvx_Wr) && number & 1 != 0 {
+		if operand.class == u8(Hexagon_Register_Class.Hvx_Wr) && is_odd {
 			register += 1
 		}
 		return register

@@ -29,7 +29,7 @@ ARCH = Path(__file__).resolve().parent.parent / "librz" / "arch"
 HEXAGON = ARCH / "isa" / "hexagon"
 
 # Of the code in hexagon_disas.c which is not a table, without white space.
-DECODER_HASH = "07b7794470a4a80022a4507c4eddd8f6e12028ac399eb8a49617ac3f444b449c"
+DECODER_HASH = "188c875f20a46c06467afba7814cc2ce21c468d8e8e7bbf9c59b89301f2ef97b"
 
 HEADER = """\
 // SPDX-FileCopyrightText: 2021 Rot127 <rot127@posteo.com>
@@ -172,6 +172,11 @@ def convert_enums(directory):
     ids = read_enum(instructions, "HexInsnID", "HEX_INS_")
     if ids[0] != "Invalid_Decode":
         fail("the number of an invalid instruction is not 0")
+    # The search for the producer of a new value compares with the first and the last one.
+    for prefix, first, last in (("V6_", "V6_Extractw", "V6_Zextract"), ("V6_Vgather", "V6_Vgathermh", "V6_Vgathermwq")):
+        numbers = [i for i, name in enumerate(ids) if name.startswith(prefix)]
+        if (ids[numbers[0]], ids[numbers[-1]]) != (first, last) or len(numbers) != numbers[-1] - numbers[0] + 1:
+            fail(f"the instructions {prefix}* do not range from {first} to {last}")
     comment = "// The names of registers which do not depend on their number.\n"
     body = 'import "core:c"\n\n' + "\n".join(
         [

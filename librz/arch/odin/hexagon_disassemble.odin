@@ -238,7 +238,10 @@ decode_operand :: proc "contextless" (
 		if .New in template.register {
 			number = hexagon_resolve_new_register(number, container.address, packet)
 		}
-		name := hex_get_reg_in_class(c.uint(template.class), c.int(number), state.register_alias, false, false)
+		name: cstring = "VTMP"
+		if .New not_in template.register || number != HEXAGON_VTMP {
+			name = hex_get_reg_in_class(c.uint(template.class), c.int(number), state.register_alias, false, false)
+		}
 		if name == nil {
 			hexagon_write(w, "<err>")
 			return false
