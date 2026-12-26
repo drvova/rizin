@@ -256,6 +256,9 @@ append_instruction :: proc "contextless" (
 	}
 	size = int(op.size)
 	if op.il_op == nil {
+		when arch.BUILD_DEBUG {
+			util.rz_log(#procedure, #file, #line, .Debug, nil, "Empty IL at 0x%08llx...", op.addr)
+		}
 		util.rz_strbuf_appendf(buffer, "0x%llx%cempty il", op.addr, delimiter)
 		arch.rz_analysis_op_fini(&op)
 		return
@@ -399,7 +402,13 @@ rz_core_il_cons_print :: proc "c" (core: ^Core, iterator: ^util.Iterator, pretty
 
 	for {
 		op := (^arch.Analysis_Op)(util.rz_iterator_next(iterator))
-		if op == nil || op.il_op == nil {
+		if op == nil {
+			break
+		}
+		if op.il_op == nil {
+			when arch.BUILD_DEBUG {
+				util.rz_log(#procedure, #file, #line, .Debug, nil, "Empty IL at 0x%08llx...\n", op.addr)
+			}
 			break
 		}
 		util.rz_strbuf_init(&buffer)
