@@ -235,7 +235,7 @@ print_cxx_method :: proc "contextless" (printer: ^Cxx_Printer, method: ^binary.B
 			cons.rz_cons_strcat(console, "  public:\n")
 		}
 	}
-	name := method_name(method)
+	name := text_or_empty(method_name(method))
 	cons.rz_cons_strcat(console, "    static " if flags & binary.BIN_METH_STATIC != 0 else "    ")
 	// Constructors and destructors have no type.
 	if !util.rz_str_startswith(name, "~") && !util.rz_str_startswith(name, printer.class_name) {
@@ -294,7 +294,7 @@ print_as_cxx :: proc "contextless" (console: ^cons.Cons, class: ^binary.Bin_Clas
 	for node := bin_first_node(class.methods); node != nil; node = node.next {
 		method := (^binary.Bin_Symbol)(node.val)
 		// The same method can be there several times with other addresses.
-		if last != nil && last.name == method.name && last.method_flags == method.method_flags {
+		if last != nil && text_or_empty(last.name) == text_or_empty(method.name) && last.method_flags == method.method_flags {
 			continue
 		}
 		last = method

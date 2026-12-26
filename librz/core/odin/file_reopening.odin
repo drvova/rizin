@@ -42,8 +42,13 @@ current_base_shift :: proc "contextless" (core: ^Core) -> u64 {
 }
 
 @(private = "file")
+release_section :: proc "c" (section: rawptr) {
+	binary.rz_bin_section_free((^binary.Bin_Section)(section))
+}
+
+@(private = "file")
 rebase_begin :: proc "contextless" (core: ^Core) -> Rebase {
-	copies := util.rz_pvector_new(nil)
+	copies := util.rz_pvector_new(release_section)
 	object := binary.rz_bin_cur_object(core.bin)
 	sections := binary.rz_bin_object_get_sections_all(object) if object != nil else nil
 	if sections == nil {
@@ -56,7 +61,6 @@ rebase_begin :: proc "contextless" (core: ^Core) -> Rebase {
 			"No sections found, functions and flags won't be rebased\n",
 		)
 	} else {
-		copies.v.free_user = sections.v.free_user
 		for section in binary.elements(sections, binary.Bin_Section) {
 			copy := (^binary.Bin_Section)(util.malloc(size_of(binary.Bin_Section)))
 			copy^ = section^
