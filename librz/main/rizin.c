@@ -570,7 +570,6 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 	char *customRarunProfilePath = NULL;
 	ut64 mapaddr = 0LL;
 	bool quiet = false;
-	int is_gdb = false;
 	ut32 endianness = RZ_SYS_ENDIAN_NONE;
 	const char *s_seek = NULL;
 	bool compute_hashes = true;
@@ -1264,32 +1263,11 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 					}
 				}
 			} else {
-				const char *f = (haveRarunProfile && pfile) ? pfile : argv[opt.ind];
-				char *f_copy = rz_str_dup(f);
+				char *f_copy = rz_str_dup((haveRarunProfile && pfile) ? pfile : argv[opt.ind]);
 
-				if (f_copy && *f_copy) {
-					char *uri = rz_str_dup(f_copy);
-					if (uri) {
-						char *p = strstr(uri, "://");
-						if (p) {
-							*p = 0;
-							free(debugbackend);
-							if (!strcmp(uri, "winedbg")) {
-								debugbackend = rz_str_dup("io");
-							} else {
-								debugbackend = uri;
-								uri = NULL;
-							}
-							debug = 2;
-						}
-						free(uri);
-					}
-				}
-				is_gdb = (!memcmp(f, "gdb://", RZ_MIN(f ? strlen(f) : 0, 6)));
-				if (!is_gdb) {
-					RZ_FREE(pfile);
-					pfile = rz_str_dup("dbg://");
-				}
+				// An URI was handled above already, with debug set to 2
+				free(pfile);
+				pfile = rz_str_dup("dbg://");
 #if __UNIX__
 				/* implicit ./ to make unix behave like windows */
 				if (f_copy) {
@@ -1433,7 +1411,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				fh = f;
 			}
 			if (fh) {
-				rz_debug_use(r->dbg, is_gdb ? "gdb" : debugbackend);
+				rz_debug_use(r->dbg, debugbackend);
 			}
 			/* load symbols when doing rz -d ls */
 			// NOTE: the baddr is redefined to support PIE/ASLR

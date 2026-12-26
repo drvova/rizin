@@ -823,3 +823,16 @@ EXPECT=<<EOF
 0
 EOF
 RUN
+
+NAME=rizin -d with a program called gdb
+FILE==
+CMDS=<<EOF
+!mkdir gdb_dir__
+!cp /bin/true gdb_dir__/gdb
+!sh -c "cd gdb_dir__ && rizin -N -e scr.color=0 -d -qc i~^file gdb" | sed "s|.*gdb_dir__/gdb.*|found|"
+!rm -r gdb_dir__
+EOF
+EXPECT=<<EOF
+found
+EOF
+RUN
