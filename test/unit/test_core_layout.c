@@ -3,6 +3,9 @@
 
 #include <rz_core.h>
 #include <rz_cmd.h>
+#include <rz_agraph.h>
+#include <rz_heap_glibc.h>
+#include <rz_windows_heap.h>
 #include "minunit.h"
 
 /**
@@ -135,6 +138,60 @@ static bool test_core_layout(void) {
 	// Legacy_Command_Descriptor
 	mu_assert_eq(offsetof(RzCmdDescriptor, sub), 32, "RzCmdDescriptor.sub");
 	mu_assert_eq(sizeof(RzCmdDescriptor), 1048, "RzCmdDescriptor");
+	// Glibc_Arena
+	mu_assert_eq(offsetof(MallocState, fastbinsY), 16, "MallocState.fastbinsY");
+	mu_assert_eq(offsetof(MallocState, top), 96, "MallocState.top");
+	mu_assert_eq(offsetof(MallocState, bins), 112, "MallocState.bins");
+	mu_assert_eq(offsetof(MallocState, binmap), 2144, "MallocState.binmap");
+	mu_assert_eq(offsetof(MallocState, next), 2160, "MallocState.next");
+	mu_assert_eq(offsetof(MallocState, max_system_mem), 2192, "MallocState.max_system_mem");
+	mu_assert_eq(sizeof(MallocState), 2200, "MallocState");
+	// Glibc_Chunk_Item
+	mu_assert_eq(offsetof(RzHeapChunkListItem, size), 8, "RzHeapChunkListItem.size");
+	mu_assert_eq(offsetof(RzHeapChunkListItem, status), 16, "RzHeapChunkListItem.status");
+	mu_assert_eq(sizeof(RzHeapChunkListItem), 24, "RzHeapChunkListItem");
+	// Glibc_Arena_Item
+	mu_assert_eq(offsetof(RzArenaListItem, type), 8, "RzArenaListItem.type");
+	mu_assert_eq(offsetof(RzArenaListItem, arena), 16, "RzArenaListItem.arena");
+	mu_assert_eq(sizeof(RzArenaListItem), 24, "RzArenaListItem");
+	// Glibc_Chunk_Info
+	mu_assert_eq(offsetof(RzHeapChunkSimple, non_main_arena), 24, "RzHeapChunkSimple.non_main_arena");
+	mu_assert_eq(offsetof(RzHeapChunkSimple, prev_inuse), 25, "RzHeapChunkSimple.prev_inuse");
+	mu_assert_eq(offsetof(RzHeapChunkSimple, is_mmapped), 26, "RzHeapChunkSimple.is_mmapped");
+	mu_assert_eq(offsetof(RzHeapChunkSimple, fd), 32, "RzHeapChunkSimple.fd");
+	mu_assert_eq(offsetof(RzHeapChunkSimple, bk_nextsize), 56, "RzHeapChunkSimple.bk_nextsize");
+	mu_assert_eq(sizeof(RzHeapChunkSimple), 64, "RzHeapChunkSimple");
+	// Glibc_Bin
+	mu_assert_eq(offsetof(RzHeapBin, bin_num), 32, "RzHeapBin.bin_num");
+	mu_assert_eq(offsetof(RzHeapBin, type), 40, "RzHeapBin.type");
+	mu_assert_eq(offsetof(RzHeapBin, chunks), 48, "RzHeapBin.chunks");
+	mu_assert_eq(offsetof(RzHeapBin, message), 56, "RzHeapBin.message");
+	mu_assert_eq(sizeof(RzHeapBin), 64, "RzHeapBin");
+	// Glibc_Chunk
+	mu_assert_eq(offsetof(RzHeapChunk, size), 8, "RzHeapChunk.size");
+	mu_assert_eq(offsetof(RzHeapChunk, bk_nextsize), 40, "RzHeapChunk.bk_nextsize");
+	mu_assert_eq(sizeof(RzHeapChunk), 48, "RzHeapChunk");
+	// Heap_Graph
+	mu_assert_eq(offsetof(RzAGraph, can), 8, "RzAGraph.can");
+	mu_assert_eq(offsetof(RzAGraph, layout), 64, "RzAGraph.layout");
+	// Windows_Heap_Config
+	mu_assert_eq(offsetof(RzWindowsHeapConfig, build_number), 4, "RzWindowsHeapConfig.build_number");
+	mu_assert_eq(offsetof(RzWindowsHeapConfig, entry), 8, "RzWindowsHeapConfig.entry");
+	mu_assert_eq(offsetof(RzWindowsHeapConfig, segment), 44, "RzWindowsHeapConfig.segment");
+	mu_assert_eq(offsetof(RzWindowsHeapConfig, heap), 84, "RzWindowsHeapConfig.heap");
+	mu_assert_eq(offsetof(RzWindowsHeapConfig, entry_granularity), 144, "RzWindowsHeapConfig.entry_granularity");
+	mu_assert_eq(sizeof(RzWindowsHeapConfig), 148, "RzWindowsHeapConfig");
+	// Windows_Heap_Entry
+	mu_assert_eq(offsetof(RzWindowsHeapEntry, flags), 24, "RzWindowsHeapEntry.flags");
+	mu_assert_eq(offsetof(RzWindowsHeapEntry, is_busy), 26, "RzWindowsHeapEntry.is_busy");
+	mu_assert_eq(sizeof(RzWindowsHeapEntry), 32, "RzWindowsHeapEntry");
+	// Windows_Heap_Info
+	mu_assert_eq(offsetof(RzWindowsHeapInfo, segment_signature), 24, "RzWindowsHeapInfo.segment_signature");
+	mu_assert_eq(offsetof(RzWindowsHeapInfo, encoding), 40, "RzWindowsHeapInfo.encoding");
+	mu_assert_eq(offsetof(RzWindowsHeapInfo, front_end_heap_type), 60, "RzWindowsHeapInfo.front_end_heap_type");
+	mu_assert_eq(offsetof(RzWindowsHeapInfo, front_end_heap), 64, "RzWindowsHeapInfo.front_end_heap");
+	mu_assert_eq(offsetof(RzWindowsHeapInfo, free_blocks), 80, "RzWindowsHeapInfo.free_blocks");
+	mu_assert_eq(sizeof(RzWindowsHeapInfo), 88, "RzWindowsHeapInfo");
 	// Last values of the enumerations
 	mu_assert_eq(RZ_CMD_STATUS_EXIT, 5, "RZ_CMD_STATUS_EXIT");
 	mu_assert_eq(RZ_CMD_ARG_TYPE_EVAL_KEY, 12, "RZ_CMD_ARG_TYPE_EVAL_KEY");
