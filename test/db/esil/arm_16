@@ -1255,3 +1255,24 @@ pc = 0x0000000a
 pc = 0x00000004
 EOF
 RUN
+
+NAME=movs of a low register
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e cfg.bigendian=false
+wx 3200 # movs r2, r6
+ar pc=0
+ar r6=0x80000000
+aes
+ar r2
+ar nf
+aoj 1~{[0].type}
+EOF
+EXPECT=<<EOF
+r2 = 0x80000000
+nf = 0x1
+mov
+EOF
+RUN

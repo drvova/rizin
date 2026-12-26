@@ -525,7 +525,7 @@ static void append_address(RzStrBuf *sb, csh handle, const cs_insn *insn) {
 		}
 		return;
 	}
-	const st64 disp = (st32)MEMDISP64(1);
+	const st64 disp = MEMDISP64(1);
 #if CS_NEXT_VERSION >= 6
 	if (ISPOSTINDEX64()) {
 		rz_strbuf_appendf(sb, "0,%s,+,DUP,tmp,=", base);
@@ -587,7 +587,7 @@ static void access_pair(RzStrBuf *sb, csh handle, const cs_insn *insn, bool is_l
 	}
 	const bool pre = ISPREINDEX64();
 	const bool post = ISPOSTINDEX64();
-	const st64 disp = post ? post_index(insn, 2) : (st32)MEMDISP64(2);
+	const st64 disp = post ? post_index(insn, 2) : MEMDISP64(2);
 	const char sign = disp < 0 ? '-' : '+';
 	const ut64 offset = disp < 0 ? -disp : disp;
 	char address[64];

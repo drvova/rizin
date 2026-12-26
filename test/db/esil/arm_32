@@ -3547,3 +3547,77 @@ gef = 0xe
 r0 = 0xffffffff
 EOF
 RUN
+
+NAME=cmp of the smallest number and of the rotated carry
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 020152e3 # cmp r2, #0x80000000
+ar pc=0
+ar r2=0
+aes
+ar vf
+wx 670057e1 # cmp r7, r7, rrx
+ar pc=0
+ar r7=0x80000000
+ar cf=0
+aes
+ar vf
+EOF
+EXPECT=<<EOF
+vf = 0x1
+vf = 0x1
+EOF
+RUN
+
+NAME=teq, rsc, ror, rrx and uxth
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 020031e1 # teq r1, r2
+ar pc=0
+ar r1=0x80000001
+ar r2=1
+ar zf=1
+aes
+ar zf
+ar nf
+wx 0200e1e0 # rsc r0, r1, r2
+ar pc=0
+ar r1=1
+ar r2=5
+ar cf=0
+aes
+ar r0
+wx 6102a0e1 # ror r0, r1, #4
+ar pc=0
+ar r1=0x12345678
+aes
+ar r0
+wx 6100b0e1 # rrxs r0, r1
+ar pc=0
+ar r1=3
+ar cf=1
+aes
+ar r0
+ar cf
+wx 7100ffe6 # uxth r0, r1
+ar pc=0
+ar r1=0x12345678
+aes
+ar r0
+EOF
+EXPECT=<<EOF
+zf = 0x0
+nf = 0x1
+r0 = 0x00000003
+r0 = 0x81234567
+r0 = 0x80000001
+cf = 0x1
+r0 = 0x00005678
+EOF
+RUN

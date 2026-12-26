@@ -1628,6 +1628,9 @@ jmp $$ + 4 + ( [delta] * 2 )
 		}
 		/* fall-thru */
 	case ARM_INS_MOVT:
+#if CS_API_MAJOR > 4
+	case ARM_INS_MOVS:
+#endif
 	case ARM_INS_MOVW:
 	case ARM_INS_VMOVL:
 	case ARM_INS_VMOVN:
@@ -1913,7 +1916,7 @@ jmp $$ + 4 + ( [delta] * 2 )
 		op->cycles = 2;
 		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
 		// Set the pointer address and align it
-		op->ptr = IMM(1) + addr + 4 - (addr % 4);
+		op->ptr = (st32)IMM(1) + addr + 4 - (addr % 4);
 		op->refptr = 1;
 		break;
 	case ARM_INS_UXTAB:

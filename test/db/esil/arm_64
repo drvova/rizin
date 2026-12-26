@@ -1223,3 +1223,28 @@ x0 = 0xfffffffe00000001
 x0 = 0xffffffffffffffff
 EOF
 RUN
+
+NAME=ldr of a literal in the upper half of 4 GB and above
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+wx 40000058 # ldr x0, 8
+ao 1 @ 0~disasm,esil
+on malloc://0x10 0x80004000 rwx
+wx 40000058 @ 0x80004000
+ao 1 @ 0x80004000~disasm,esil
+on malloc://0x10 0x100004000 rwx
+wx 40000058 @ 0x100004000
+ao 1 @ 0x100004000~disasm,esil
+EOF
+EXPECT=<<EOF
+disasm: ldr x0, 8
+esil: 8,DUP,tmp,=,[8],x0,=
+disasm: ldr x0, 0x80004008
+esil: 2147500040,DUP,tmp,=,[8],x0,=
+disasm: ldr x0, 0x100004008
+esil: 4294983688,DUP,tmp,=,[8],x0,=
+EOF
+RUN

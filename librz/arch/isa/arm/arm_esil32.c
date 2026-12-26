@@ -458,12 +458,14 @@ static void compare(const EsilContext *ctx) {
 	append_operand(ctx, &b);
 	rz_strbuf_append(ctx->sb, ",");
 	append_operand(ctx, &a);
-	rz_strbuf_append(ctx->sb, ",==,$z,zf,:=,31,$s,nf,:=,32,$b,!,cf,:=");
-	if (b.is_imm) {
-		rz_strbuf_append(ctx->sb, ",31,$o,vf,:=");
+	rz_strbuf_append(ctx->sb, ",==,$z,zf,:=,31,$s,nf,:=");
+	// $o is wrong if the subtrahend is the smallest number.
+	if (b.is_imm && b.imm != 0x80000000) {
+		rz_strbuf_append(ctx->sb, ",32,$b,!,cf,:=,31,$o,vf,:=");
 	} else {
-		// $o is wrong if the subtrahend is the smallest number.
+		// RRX needs the old carry, so that it changes last.
 		set_overflow(ctx, &a, &b, true, false);
+		rz_strbuf_append(ctx->sb, ",32,$b,!,cf,:=");
 	}
 }
 
@@ -478,14 +480,14 @@ static void compare_negative(const EsilContext *ctx) {
 	set_carry(ctx, &a, &b, false, false);
 }
 
-static void test_bits(const EsilContext *ctx) {
+static void test_bits(const EsilContext *ctx, const char *opchar) {
 	const Operand a = get_operand(ctx, 0);
 	const Operand b = get_operand(ctx, 1);
 	rz_strbuf_append(ctx->sb, "0,");
 	append_operand(ctx, &b);
 	rz_strbuf_append(ctx->sb, ",");
 	append_operand(ctx, &a);
-	rz_strbuf_append(ctx->sb, ",&,==");
+	rz_strbuf_appendf(ctx->sb, ",%s,==", opchar);
 	set_nz(ctx);
 	set_shift_carry(ctx, &b);
 }
@@ -910,6 +912,9 @@ static void insn_esil(const EsilContext *ctx, ut64 addr) {
 	case ARM_INS_RSB:
 		add(ctx, true, false, true);
 		break;
+	case ARM_INS_RSC:
+		add(ctx, true, true, true);
+		break;
 	case ARM_INS_CMP:
 		compare(ctx);
 		break;
@@ -917,7 +922,10 @@ static void insn_esil(const EsilContext *ctx, ut64 addr) {
 		compare_negative(ctx);
 		break;
 	case ARM_INS_TST:
-		test_bits(ctx);
+		test_bits(ctx, "&");
+		break;
+	case ARM_INS_TEQ:
+		test_bits(ctx, "^");
 		break;
 	case ARM_INS_AND:
 		bitwise(ctx, "&", false);
@@ -938,6 +946,9 @@ static void insn_esil(const EsilContext *ctx, ut64 addr) {
 		bitwise(ctx, NULL, true);
 		break;
 	case ARM_INS_MOV:
+#if CS_API_MAJOR > 4
+	case ARM_INS_MOVS:
+#endif
 	case ARM_INS_MOVW:
 		bitwise(ctx, NULL, false);
 		break;
@@ -960,6 +971,12 @@ static void insn_esil(const EsilContext *ctx, ut64 addr) {
 		break;
 	case ARM_INS_ASR:
 		shift(ctx, SHIFT_ASR);
+		break;
+	case ARM_INS_ROR:
+		shift(ctx, SHIFT_ROR);
+		break;
+	case ARM_INS_RRX:
+		shift(ctx, SHIFT_RRX);
 		break;
 	case ARM_INS_ADR:
 		rz_strbuf_appendf(sb, "%u,0xfffffffc,%u,$$,+,&,+,0xffffffff,&", IMM(1), ctx->pc_offset);
@@ -991,6 +1008,9 @@ static void insn_esil(const EsilContext *ctx, ut64 addr) {
 		break;
 	case ARM_INS_UXTB:
 		extend(ctx, 8, false);
+		break;
+	case ARM_INS_UXTH:
+		extend(ctx, 16, false);
 		break;
 	case ARM_INS_UBFX:
 		rz_strbuf_appendf(sb, "%u,%s,%u,%" PFMT64u ",<<,&,>>", IMM(2), REG(1), IMM(2), rz_num_bitmask((ut8)IMM(3)));
