@@ -1,0 +1,536 @@
+d "abs pc, r4" bf46 0x80056
+d "add.b 0xf830, r4" 0f4e30f8 0x80056
+d "add.b [pc=r5+r7.d], r4" 65750f4e 0x80056
+d "add.b [r0+[r5].b], r6, pc" 45090f6a 0x80056
+d "add.b [r11], r4" 0b4a 0x80056
+d "add.b [r3+], r1" 031e 0x80056
+d "add.b r11, r5" 0b56 0x80056
+d "add.d 0x8f899ea0, r6" 2f6ea09e898f 0x80056
+d "add.d [r2+], r6" 226e 0x80056
+d "add.d [r3], r6" 236a 0x80056
+d "add.d r3, pc" 23f6 0x80056
+d "add.w 0xa594, r5" 1f5e94a5 0x80056
+d "add.w [r12], r12" 1cca 0x80056
+d "add.w [r8+], r4" 184e 0x80056
+d "add.w r7, r13" 17d6 0x80056
+d "addi r10.b, pc" 0fa5 0x80056
+d "addi r12.w, r8" 18c5 0x80056
+d "addi r9.d, pc" 2f95 0x80056
+d "addq 3, r12" 03c2 0x80056
+d "adds.b 27328, r11" 2fbcc06a 0x80056
+d "adds.b [pc=r0+[r5+].b], r13" 450d2fdc 0x80056
+d "adds.b [r3], r4" 2348 0x80056
+d "adds.b [r4+90], r3" 5a412338 0x80056
+d "adds.b [r6+], r2" 262c 0x80056
+d "adds.b pc, sp" 2fe4 0x80056
+d "adds.w 22722, r2" 3f2cc258 0x80056
+d "adds.w [r0+], r10" 30ac 0x80056
+d "adds.w [r3], r9" 3398 0x80056
+d "adds.w r3, r4" 3344 0x80056
+d "addu.b 0x2fd8, r2" 0f2cd82f 0x80056
+d "addu.b [r12+], pc" 0cfc 0x80056
+d "addu.b [r2], pc" 02f8 0x80056
+d "addu.b [r5+r7.b], r10, r3" 457503a8 0x80056
+d "addu.b pc, r12" 0fc4 0x80056
+d "addu.w 0x3c4f, r4" 1f4c4f3c 0x80056
+d "addu.w [r1], r3" 1138 0x80056
+d "addu.w [r2=r4+0xd8934786], r7" 6f4d864793d8127c 0x80056
+d "addu.w [r3+], r13" 13dc 0x80056
+d "addu.w r13, r10" 1da4 0x80056
+d "and.b 0xf88e, pc" 0fff8ef8 0x80056
+d "and.b [r4+], r5" 045f 0x80056
+d "and.b [r6], r0" 060b 0x80056
+d "and.b r3, r9" 0397 0x80056
+d "and.d 0x833928e6, r9" 2f9fe6283983 0x80056
+d "and.d [r3+], pc" 23ff 0x80056
+d "and.d [r3], r5" 235b 0x80056
+d "and.d pc, r3" 2f37 0x80056
+d "and.w 0xa502, r6" 1f6f02a5 0x80056
+d "and.w [r0+[r5+].b], pc, r7" 450d17fb 0x80056
+d "and.w [r0=r4+0x63faefc5], r6" 6f4dc5effa63106f 0x80056
+d "and.w [r2+], r5" 125f 0x80056
+d "and.w [r3], sp" 13eb 0x80056
+d "and.w r0, r3" 1037 0x80056
+d "andq -1, r5" 3f53 0x80056
+d "asr.b pc, r13" 8fd7 0x80056
+d "asr.d r3, r3" a337 0x80056
+d "asr.w r3, sp" 93e7 0x80056
+d "asrq 10, r3" aa33 0x80056
+d "ba 0x0007ff76" 1fe0 0x80056
+d "bcc 0x0007ff86" 2f00 0x80056
+d "bcs 0x00080046" ef10 0x80056
+d "bdap.d [pc=r4+0xab7cb221], r5" 6f4d21b27cab6f5d 0x80056
+d "bdap.w [r5+r7.d], r11" 65755db9 0x80056
+d "beq 0x00080006" af30 0x80056
+d "bge 0x00080046" efa0 0x80056
+d "bgt 0x00080154" fcc0 0x80056
+d "bhi 0x0007ff76" 1f90 0x80056
+d "bhs 0x0007cde7" ff0d8dcd 0x80056
+d "biap.b r5, r7" 4575 0x80056
+d "biap.w r13, r11" 5db5 0x80056
+d "ble 0x00080046" efd0 0x80056
+d "blo 0x0007b9d0" ff1d76b9 0x80056
+d "bls 0x0007fffa" a380 0x80056
+d "blt 0x00080036" dfb0 0x80056
+d "bmi 0x0007ff9a" 4370 0x80056
+d "bmod 0xf39e736e, r1" bf1e6e739ef3 0x80056
+d "bmod [pc], r8" bf8a 0x80056
+d "bmod [r1+], r5" b15e 0x80056
+d "bmod [r3+[r3].d], r8, r4" 6339b48a 0x80056
+d "bmod [r3-4], r12, r0" fc31b0ca 0x80056
+d "bne 0x0007fffa" a320 0x80056
+d "bound.b 0xe109, r12" cfcd09e1 0x80056
+d "bound.b [r3+], r8" c38d 0x80056
+d "bound.b [r3=r3+4], r7" 0431c37d 0x80056
+d "bound.b [r6], r13" c6d9 0x80056
+d "bound.b r7, r0" c705 0x80056
+d "bound.d 0x25c971c9, pc" effdc971c925 0x80056
+d "bound.d [pc=r3-4], r9" fc31ef9d 0x80056
+d "bound.d [pc], sp" efe9 0x80056
+d "bound.d [r3+], r9" e39d 0x80056
+d "bound.d pc, r0" ef05 0x80056
+d "bound.w 0x5d49, r5" df5d495d 0x80056
+d "bound.w [r0], r2" d029 0x80056
+d "bound.w [r3+], r13" d3dd 0x80056
+d "bound.w pc, r7" df75 0x80056
+d "bpl 0x0007ffea" 9360 0x80056
+d "break 15" 3fe9 0x80056
+d "bstore 0x81f8be6e, r9" ff9e6ebef881 0x80056
+d "bstore [pc], sp" ffea 0x80056
+d "bstore [r13+], pc" fdfe 0x80056
+d "bstore [r6=sp-2], r10" fee1f6ae 0x80056
+d "bstore [sp-2], r1, r3" fee1f31a 0x80056
+d "btst r3, pc" f3f4 0x80056
+d "btstq 19, r8" 9383 0x80056
+d "bvc 0x00080114" bc40 0x80056
+d "bvs 0x0007ffe6" 8f50 0x80056
+d "bwf 0x0007ffc6" 6ff0 0x80056
+d "clear.b [r0]" 700a 0x80056
+d "clear.b [r3+]" 730e 0x80056
+d "clear.b [r3=r4+0x157a6758]" 6f4d58677a15730e 0x80056
+d "clear.b pc" 7f06 0x80056
+d "clear.d [r0+[r5+].b]" 450d7f8a 0x80056
+d "clear.d [r6+]" 768e 0x80056
+d "clear.d [sp]" 7e8a 0x80056
+d "clear.d r5" 7586 0x80056
+d "clear.w [r1+]" 714e 0x80056
+d "clear.w [r7]" 774a 0x80056
+d "clear.w pc" 7f46 0x80056
+d "clearf cnbm" f9c5 0x80056
+d "clearf cnxim" f9b5 0x80056
+d "clearf cv" f305 0x80056
+d "clearf cvb" f345 0x80056
+d "clearf cvbm" f3c5 0x80056
+d "clearf cvi" f325 0x80056
+d "clearf cvib" f365 0x80056
+d "clearf cvibm" f3e5 0x80056
+d "clearf cvim" f3a5 0x80056
+d "clearf cvm" f385 0x80056
+d "clearf cvnib" fb65 0x80056
+d "clearf cvx" f315 0x80056
+d "clearf cvxb" f355 0x80056
+d "clearf cvxbm" f3d5 0x80056
+d "clearf cvxi" f335 0x80056
+d "clearf cvxib" f375 0x80056
+d "clearf cvxibm" f3f5 0x80056
+d "clearf cvxim" f3b5 0x80056
+d "clearf cvxm" f395 0x80056
+d "clearf cvzb" f745 0x80056
+d "clearf cvzn" ff05 0x80056
+d "clearf cvznb" ff45 0x80056
+d "clearf cvznbm" ffc5 0x80056
+d "clearf cvzni" ff25 0x80056
+d "clearf cvznib" ff65 0x80056
+d "clearf cvznibm" ffe5 0x80056
+d "clearf cvznim" ffa5 0x80056
+d "clearf cvznm" ff85 0x80056
+d "clearf cvznx" ff15 0x80056
+d "clearf cvznxb" ff55 0x80056
+d "clearf cvznxbm" ffd5 0x80056
+d "clearf cvznxi" ff35 0x80056
+d "clearf cvznxib" ff75 0x80056
+d "clearf cvznxibm" fff5 0x80056
+d "clearf cvznxim" ffb5 0x80056
+d "clearf cvznxm" ff95 0x80056
+d "clearf cvzxibm" f7f5 0x80056
+d "clearf cznxi" fd35 0x80056
+d "clearf czxi" f535 0x80056
+d "clearf ib" f065 0x80056
+d "clearf n" f805 0x80056
+d "clearf vibm" f2e5 0x80056
+d "clearf vim" f2a5 0x80056
+d "clearf vnm" fa85 0x80056
+d "clearf vnxi" fa35 0x80056
+d "clearf vzim" f6a5 0x80056
+d "clearf vzni" fe25 0x80056
+d "clearf vznxibm" fef5 0x80056
+d "clearf xibm" f0f5 0x80056
+d "clearf xm" f095 0x80056
+d "clearf zb" f445 0x80056
+d "clearf zbm" f4c5 0x80056
+d "clearf zx" f415 0x80056
+d "clearf zxm" f495 0x80056
+d "cmp.b 0x8c60, r8" cf8e608c 0x80056
+d "cmp.b [r3+], r12" c3ce 0x80056
+d "cmp.b [r3], r8" c38a 0x80056
+d "cmp.b r9, r0" c906 0x80056
+d "cmp.d 0x1d5799a3, r13" efdea399571d 0x80056
+d "cmp.d [[r5]], r10" 7509efaa 0x80056
+d "cmp.d [pc], r4" ef4a 0x80056
+d "cmp.d [r3+], r1" e31e 0x80056
+d "cmp.d r3, r4" e346 0x80056
+d "cmp.w 0x2822, r1" df1e2228 0x80056
+d "cmp.w [[r5]], r8" 7509d58a 0x80056
+d "cmp.w [r9+], sp" d9ee 0x80056
+d "cmp.w [r9], r9" d99a 0x80056
+d "cmp.w r5, r8" d586 0x80056
+d "cmpq 5, r0" c502 0x80056
+d "cmps.b 4287, r2" ef2cbf10 0x80056
+d "cmps.b [r12+], r13" ecdc 0x80056
+d "cmps.b [r3], r1" e318 0x80056
+d "cmps.w 13727, sp" ffec9f35 0x80056
+d "cmps.w [r3+], r13" f3dc 0x80056
+d "cmps.w [r5+r7.b], r4" 4575f748 0x80056
+d "cmps.w [r9=r8+[pc].b], r5" 4f89f95c 0x80056
+d "cmps.w [r9], r6" f968 0x80056
+d "cmpu.b 0x94e7, r1" cf1ce794 0x80056
+d "cmpu.b [r13], r11" cdb8 0x80056
+d "cmpu.b [r9+], r1" c91c 0x80056
+d "cmpu.w 0xf0e7, r10" dface7f0 0x80056
+d "cmpu.w [[r5]], pc" 7509dff8 0x80056
+d "cmpu.w [r12], r0" dc08 0x80056
+d "cmpu.w [r3+], pc" d3fc 0x80056
+d "cmpu.w [r6+[r7+].d], r6" 676dd168 0x80056
+d "dip [r3+]" 730d 0x80056
+d "dip [r3=r4-22122]" 5f4d96a9730d 0x80056
+d "div.b r12, r13" 8dc9 0x80056
+d "div.d r4, r5" a549 0x80056
+d "div.w r9, r10" 9a99 0x80056
+d "dstep r7, r10" f7a6 0x80056
+d "jbrc 0x2a839c5c" 3f6d5c9c832a 0x80056
+d "jbrc [r3+]" 336d 0x80056
+d "jbrc [r3-4]" fc313969 0x80056
+d "jbrc [r3]" 3369 0x80056
+d "jbrc pc" bf69 0x80056
+d "jir 0xc41d3b11" 3fad113b1dc4 0x80056
+d "jir [pc]" 3fa9 0x80056
+d "jir [r1+]" 31ad 0x80056
+d "jir [r3=pc+r4.b]" 4f4533ad 0x80056
+d "jir [r6=r8+sp.w]" 58e536ad 0x80056
+d "jir pc" bfa9 0x80056
+d "jirc 0xc1b597d0" 3f2dd097b5c1 0x80056
+d "jirc [pc]" 3f29 0x80056
+d "jirc [r3+]" 332d 0x80056
+d "jirc pc" bf29 0x80056
+d "jmpu 0xa1af0119" 3f8d1901afa1 0x80056
+d "jmpu [r10]" 3a89 0x80056
+d "jmpu [r3+]" 338d 0x80056
+d "jmpu [r4=r5-78]" b251348d 0x80056
+d "jmpu [r9=r10+35]" 23a1398d 0x80056
+d "jsr 0x5a98c37f" 3fbd7fc3985a 0x80056
+d "jsr [r1+15]" 0f1131b9 0x80056
+d "jsr [r3+]" 33bd 0x80056
+d "jsr [r8]" 38b9 0x80056
+d "jsr pc" bfb9 0x80056
+d "jsrc 0xd68228f3" 3f3df32882d6 0x80056
+d "jsrc [r11+[pc].b]" 4fb93139 0x80056
+d "jsrc [r3+]" 333d 0x80056
+d "jsrc [r3]" 3339 0x80056
+d "jsrc pc" bf39 0x80056
+d "jump 0xf446d598" 3f0d98d546f4 0x80056
+d "jump [[r5]]" 75093309 0x80056
+d "jump [pc]" 3f09 0x80056
+d "jump [r3+]" 330d 0x80056
+d "jump r4" b409 0x80056
+d "lsl.b r6, r2" c624 0x80056
+d "lsl.d r11, r5" eb54 0x80056
+d "lsl.w r4, r7" d474 0x80056
+d "lslq 19, r4" d343 0x80056
+d "lsr.b sp, pc" cef7 0x80056
+d "lsr.d pc, r1" ef17 0x80056
+d "lsr.w r3, r9" d397 0x80056
+d "lsrq 3, r5" e353 0x80056
+d "lz r3, r11" 33b7 0x80056
+d "move 0x12a9, p2" 3f2ea912 0x80056
+d "move 0x497f66f7, dcr1/mof" 3f7ef7667f49 0x80056
+d "move 0x6842, dcr0" 3f6e4268 0x80056
+d "move 0x7ccc707d, dccr/dtp1" 3fde7d70cc7c 0x80056
+d "move 0xcc063c5c, bar/dtp0" 3fce5c3c06cc 0x80056
+d "move [pc=r5+r7.d], usp" 65753ffe 0x80056
+d "move [pc], dccr/dtp1" 3fda 0x80056
+d "move [r1+], dcr0" 316e 0x80056
+d "move [r11], irp" 3baa 0x80056
+d "move [r13+], dcr1/mof" 3d7e 0x80056
+d "move [r1], dcr0" 316a 0x80056
+d "move [r3+], bar/dtp0" 33ce 0x80056
+d "move [r3+], brp" 33ee 0x80056
+d "move [r3+], dccr/dtp1" 33de 0x80056
+d "move [r3-33], p4" df313e4a 0x80056
+d "move [r3], bar/dtp0" 33ca 0x80056
+d "move [r3], dcr1/mof" 337a 0x80056
+d "move bar/dtp0, [r1=r6+[pc].w]" 5f6971ce 0x80056
+d "move bar/dtp0, [r1]" 71ca 0x80056
+d "move bar/dtp0, [sp+]" 7ece 0x80056
+d "move bar/dtp0, r3" 73c6 0x80056
+d "move ccr, [r3+]" 735e 0x80056
+d "move dccr/dtp1, [pc]" 7fda 0x80056
+d "move dccr/dtp1, [r1+]" 71de 0x80056
+d "move dccr/dtp1, pc" 7fd6 0x80056
+d "move dcr0, [pc=r3+4]" 04317f6e 0x80056
+d "move dcr0, [r1+]" 716e 0x80056
+d "move dcr0, [r5]" 756a 0x80056
+d "move dcr0, pc" 7f66 0x80056
+d "move dcr1/mof, [r12+]" 7c7e 0x80056
+d "move dcr1/mof, [r3]" 737a 0x80056
+d "move dcr1/mof, pc" 7f76 0x80056
+d "move p2, r3" 7326 0x80056
+d "move p3, [r3]" 733a 0x80056
+d "move pc, dcr1/mof" 3f76 0x80056
+d "move pc, usp" 3ff6 0x80056
+d "move r11, bar/dtp0" 3bc6 0x80056
+d "move r3, dccr/dtp1" 33d6 0x80056
+d "move r3, dcr0" 3366 0x80056
+d "move.b 0xe159, r0" 4f0e59e1 0x80056
+d "move.b [r3=r4+7745], r10" 5f4d411e43ae 0x80056
+d "move.b [r5+r7.d], r10" 657540aa 0x80056
+d "move.b [r6=r7+[pc].d], r5" 6f79465e 0x80056
+d "move.b [r8+], r4" 484e 0x80056
+d "move.b [r8], r3" 483a 0x80056
+d "move.b r0, [r8+]" c80f 0x80056
+d "move.b r11, [r5+r7.b]" 4575c5bb 0x80056
+d "move.b r6, [r3]" c36b 0x80056
+d "move.b r9, r0" 4906 0x80056
+d "move.d 0x407c5a18, r13" 6fde185a7c40 0x80056
+d "move.d [0xdc3ddd02], r8" 7f0d02dd3ddc6f8a 0x80056
+d "move.d [pc], r13" 6fda 0x80056
+d "move.d [r10=r5+80], r9" 50516a9e 0x80056
+d "move.d [r3+], r2" 632e 0x80056
+d "move.d r11, [r4]" e4bb 0x80056
+d "move.d r12, r10" 6ca6 0x80056
+d "move.d sp, [r3+]" e3ef 0x80056
+d "move.w 0xd1b7, r3" 5f3eb7d1 0x80056
+d "move.w [r2+], sp" 52ee 0x80056
+d "move.w [r2=r0+[r5].b], sp" 450952ee 0x80056
+d "move.w [r3], r5" 535a 0x80056
+d "move.w r0, [r9+]" d90f 0x80056
+d "move.w r1, [r10=r0+r1.b]" 4015da1f 0x80056
+d "move.w r2, r5" 5256 0x80056
+d "move.w r5, [pc]" df5b 0x80056
+d "movem 0x3c3e508f, r2" bf2f8f503e3c 0x80056
+d "movem [pc], r2" bf2b 0x80056
+d "movem [r3+], pc" b3ff 0x80056
+d "movem r0, [r3+]" f30f 0x80056
+d "movem r10, [r3=r3+4]" 0431f3af 0x80056
+d "movem r9, [r13=r5+r7.d]" 6575fd9f 0x80056
+d "movem r9, [r3]" f39b 0x80056
+d "moveq -13, r12" 73c2 0x80056
+d "movs.b -27570, r7" 6f7c4e94 0x80056
+d "movs.b [pc], r6" 6f68 0x80056
+d "movs.b [r3+], r3" 633c 0x80056
+d "movs.b r12, r5" 6c54 0x80056
+d "movs.w 19573, r4" 7f4c754c 0x80056
+d "movs.w [[r5]], r8" 75097388 0x80056
+d "movs.w [r10+], r10" 7aac 0x80056
+d "movs.w [r3=sp-1], r8" ffe1738c 0x80056
+d "movs.w [r3], r5" 7358 0x80056
+d "movs.w r11, r12" 7bc4 0x80056
+d "movu.b 0xd088, r1" 4f1c88d0 0x80056
+d "movu.b [pc], r4" 4f48 0x80056
+d "movu.b [r9+], r10" 49ac 0x80056
+d "movu.b pc, r8" 4f84 0x80056
+d "movu.w 0x9459, r2" 5f2c5994 0x80056
+d "movu.w [[r5]], r9" 75095398 0x80056
+d "movu.w [pc], r13" 5fd8 0x80056
+d "movu.w [r0+[r5+].b], r11" 450d57b8 0x80056
+d "movu.w [r3+], r10" 53ac 0x80056
+d "movu.w pc, r7" 5f74 0x80056
+d "mstep r0, r8" f087 0x80056
+d "muls.b r3, r12" 03cd 0x80056
+d "muls.d r0, r9" 209d 0x80056
+d "muls.w r7, r7" 177d 0x80056
+d "mulu.b r3, r1" 0319 0x80056
+d "mulu.d r3, r2" 2329 0x80056
+d "mulu.w r11, r10" 1ba9 0x80056
+d "neg.b pc, sp" 8fe5 0x80056
+d "neg.d r3, r8" a385 0x80056
+d "neg.w r10, r13" 9ad5 0x80056
+d "nop" 0f05 0x80056
+d "not r2" 7287 0x80056
+d "or.b 0x3403, r0" 4f0f0334 0x80056
+d "or.b [r3+], r13" 43df 0x80056
+d "or.b [r7], r12" 47cb 0x80056
+d "or.b pc, r12" 4fc7 0x80056
+d "or.d 0x82681a01, r10" 6faf011a6882 0x80056
+d "or.d [[r5]], r5, r3" 7509635b 0x80056
+d "or.d [r11], r3" 6b3b 0x80056
+d "or.d [r12+], r6" 6c6f 0x80056
+d "or.d [r5+r7.b], r13, r3" 457563db 0x80056
+d "or.d r13, r9" 6d97 0x80056
+d "or.w 0xec3c, r5" 5f5f3cec 0x80056
+d "or.w [r3+], r9" 539f 0x80056
+d "or.w [sp], r2" 5e2b 0x80056
+d "or.w pc, sp" 5fe7 0x80056
+d "orq -8, pc" 78f3 0x80056
+d "pop ibr" 3e9e 0x80056
+d "pop r12" 6ece 0x80056
+d "rbf [pc-75]" b5f1333b 0x80056
+d "rbf [pc]" 3f3b 0x80056
+d "rbf [r13=r5+r7.d]" 65753d3f 0x80056
+d "rbf [r3+]" 333f 0x80056
+d "ret" 7fb6 0x80056
+d "retb" 7fe6 0x80056
+d "reti" 7fa6 0x80056
+d "sa r3" 33e5 0x80056
+d "sbfs [pc]" 7f3b 0x80056
+d "sbfs [r0+99]" 6301783b 0x80056
+d "sbfs [r3+]" 733f 0x80056
+d "sbfs [r5=r5+r7.d]" 6575753f 0x80056
+d "scc r3" 3305 0x80056
+d "scs r3" 3315 0x80056
+d "seq pc" 3f35 0x80056
+d "setf cb" b145 0x80056
+d "setf cnb" b945 0x80056
+d "setf cnxm" b995 0x80056
+d "setf cv" b305 0x80056
+d "setf cvb" b345 0x80056
+d "setf cvbm" b3c5 0x80056
+d "setf cvi" b325 0x80056
+d "setf cvib" b365 0x80056
+d "setf cvibm" b3e5 0x80056
+d "setf cvim" b3a5 0x80056
+d "setf cvm" b385 0x80056
+d "setf cvnxbm" bbd5 0x80056
+d "setf cvnxibm" bbf5 0x80056
+d "setf cvx" b315 0x80056
+d "setf cvxb" b355 0x80056
+d "setf cvxbm" b3d5 0x80056
+d "setf cvxi" b335 0x80056
+d "setf cvxib" b375 0x80056
+d "setf cvxibm" b3f5 0x80056
+d "setf cvxim" b3b5 0x80056
+d "setf cvxm" b395 0x80056
+d "setf cvzn" bf05 0x80056
+d "setf cvznb" bf45 0x80056
+d "setf cvznbm" bfc5 0x80056
+d "setf cvzni" bf25 0x80056
+d "setf cvznib" bf65 0x80056
+d "setf cvznibm" bfe5 0x80056
+d "setf cvznim" bfa5 0x80056
+d "setf cvznm" bf85 0x80056
+d "setf cvznx" bf15 0x80056
+d "setf cvznxb" bf55 0x80056
+d "setf cvznxbm" bfd5 0x80056
+d "setf cvznxi" bf35 0x80056
+d "setf cvznxib" bf75 0x80056
+d "setf cvznxibm" bff5 0x80056
+d "setf cvznxim" bfb5 0x80056
+d "setf cvznxm" bf95 0x80056
+d "setf cvzxm" b795 0x80056
+d "setf cxim" b1b5 0x80056
+d "setf cznxib" bd75 0x80056
+d "setf czx" b515 0x80056
+d "setf czxbm" b5d5 0x80056
+d "setf vb" b245 0x80056
+d "setf vi" b225 0x80056
+d "setf vnib" ba65 0x80056
+d "setf vnxb" ba55 0x80056
+d "setf vnxibm" baf5 0x80056
+d "setf vxm" b295 0x80056
+d "setf vzn" be05 0x80056
+d "setf vznibm" bee5 0x80056
+d "setf vznxi" be35 0x80056
+d "setf vzxbm" b6d5 0x80056
+d "setf xb" b055 0x80056
+d "setf xi" b035 0x80056
+d "setf xim" b0b5 0x80056
+d "setf zm" b485 0x80056
+d "setf znbm" bcc5 0x80056
+d "setf zxim" b4b5 0x80056
+d "sge r8" 38a5 0x80056
+d "sgt r3" 33c5 0x80056
+d "shi r3" 3395 0x80056
+d "sle r11" 3bd5 0x80056
+d "sls r0" 3085 0x80056
+d "slt pc" 3fb5 0x80056
+d "smi r3" 3375 0x80056
+d "sne pc" 3f25 0x80056
+d "spl r3" 3365 0x80056
+d "sub.b 0xcd0c, r8" 8f8e0ccd 0x80056
+d "sub.b [r13+], r5" 8d5e 0x80056
+d "sub.b [r4], r7" 847a 0x80056
+d "sub.b r3, r4" 8346 0x80056
+d "sub.d 0xb13d1e78, r11" afbe781e3db1 0x80056
+d "sub.d [r0], r6" a06a 0x80056
+d "sub.d [r3+], r7" a37e 0x80056
+d "sub.d [r4+0xec253c78], r2, r3" 6f4d783c25eca32a 0x80056
+d "sub.d pc, r6" af66 0x80056
+d "sub.w 0xda98, r10" 9fae98da 0x80056
+d "sub.w [pc=r0+[r5+].b], r10" 450d9fae 0x80056
+d "sub.w [r10], r11" 9aba 0x80056
+d "sub.w [r3+], r11" 93be 0x80056
+d "sub.w r1, r0" 9106 0x80056
+d "subq 53, pc" b5f2 0x80056
+d "subs.b 13902, r11" afbc4e36 0x80056
+d "subs.b [pc], r11" afb8 0x80056
+d "subs.b [r2+], r3" a23c 0x80056
+d "subs.b [r3=r0+[r5+].b], r12" 450da3cc 0x80056
+d "subs.b r8, r0" a804 0x80056
+d "subs.w 13697, r10" bfac8135 0x80056
+d "subs.w [pc], r2" bf28 0x80056
+d "subs.w [r3+], r7" b37c 0x80056
+d "subs.w [sp+48], r5, r1" 30e1b158 0x80056
+d "subs.w pc, r1" bf14 0x80056
+d "subu.b 0x4faf, r5" 8f5caf4f 0x80056
+d "subu.b [pc=r3-4], r6" fc318f6c 0x80056
+d "subu.b [r13+], r10" 8dac 0x80056
+d "subu.b [r3], sp" 83e8 0x80056
+d "subu.b r4, r10" 84a4 0x80056
+d "subu.w 0xb79a, r10" 9fac9ab7 0x80056
+d "subu.w [pc], r5" 9f58 0x80056
+d "subu.w [r3+], r4" 934c 0x80056
+d "subu.w [r5=r0+[r5+].b], r5" 450d955c 0x80056
+d "subu.w r3, r8" 9384 0x80056
+d "svc pc" 3f45 0x80056
+d "svs r2" 3255 0x80056
+d "swapb pc" 7f27 0x80056
+d "swapbr r9" 7937 0x80056
+d "swapnb pc" 7fa7 0x80056
+d "swapnbr r3" 73b7 0x80056
+d "swapnr r6" 7697 0x80056
+d "swapnw r9" 79c7 0x80056
+d "swapnwb r12" 7ce7 0x80056
+d "swapnwbr r13" 7df7 0x80056
+d "swapnwr r13" 7dd7 0x80056
+d "swapr r3" 7317 0x80056
+d "swapw r1" 7147 0x80056
+d "swapwb r3" 7367 0x80056
+d "swapwbr r3" 7377 0x80056
+d "swapwr r9" 7957 0x80056
+d "swf r5" 35f5 0x80056
+d "test.b [pc]" 8f0b 0x80056
+d "test.b [r3+]" 830f 0x80056
+d "test.b pc" 4ff6 0x80056
+d "test.d [r0]" a00b 0x80056
+d "test.d [r3+]" a30f 0x80056
+d "test.d [sp=r9+[r1].w]" 5199ae0f 0x80056
+d "test.d r0" 6006 0x80056
+d "test.w [r10+r0.w]" 5a059f0b 0x80056
+d "test.w [r3]" 930b 0x80056
+d "test.w [r4+]" 940f 0x80056
+d "test.w r3" 5336 0x80056
+d "xor pc, r9" bf97 0x80056
+d "push r10" fce1eeaf 0x80056
+d "push srp" fce17ebe 0x80056
+d "push ccr" fee17e5e 0x80056
+d "move.d r10, [sp-2]" fee1eeab 0x80056
+d "push vr" ffe17e1e 0x80056
+d "pop r11" 6ebe 0x80056
+d "ba 0x80001004" ffed0010 0x80000000
+d "ba 0x0000000a" 10e0 0xfffffff8
+d "ba 0xffffff02" 01e0 0x0
+d "jump 0x80000000" 3f0d00000080 0x80000000
+d "move.d 0x12345678, r1" 6f1e78563412 0x12000000
+d "move.d 0x345678, r1" 6f1e78563400 0x12000000
+d "move.d 0xff000000, r1" 6f1e000000ff 0x12000000
+d "bwf 0x0008006a" fffd1000 0x80056
+d "nop" 0f05 0x80056

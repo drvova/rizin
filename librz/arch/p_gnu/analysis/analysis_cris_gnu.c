@@ -3,244 +3,144 @@
 
 #include <rz_asm.h>
 #include <rz_lib.h>
+#include <cris/cris_context.h>
 
-#define CRIS_MIN_OP_SIZE 2
+#define CRIS_ADDRESS_MASK 0xffffffff
+
+typedef struct {
+	const char *prefix; ///< Start of the mnemonic.
+	ut32 type;
+} CrisOpType;
+
+// The first match counts. Instructions which are not here only change flags or are for the system.
+static const CrisOpType cris_op_types[] = {
+	{ "abs", RZ_ANALYSIS_OP_TYPE_ABS },
+	{ "add", RZ_ANALYSIS_OP_TYPE_ADD },
+	{ "and", RZ_ANALYSIS_OP_TYPE_AND },
+	{ "asr", RZ_ANALYSIS_OP_TYPE_SAR },
+	{ "bdap", RZ_ANALYSIS_OP_TYPE_LEA },
+	{ "biap", RZ_ANALYSIS_OP_TYPE_LEA },
+	{ "break", RZ_ANALYSIS_OP_TYPE_SWI },
+	{ "btst", RZ_ANALYSIS_OP_TYPE_ACMP },
+	{ "clearf", RZ_ANALYSIS_OP_TYPE_UNK },
+	{ "clear", RZ_ANALYSIS_OP_TYPE_MOV },
+	{ "cmp", RZ_ANALYSIS_OP_TYPE_CMP },
+	{ "dip", RZ_ANALYSIS_OP_TYPE_LEA },
+	{ "div", RZ_ANALYSIS_OP_TYPE_DIV },
+	{ "dstep", RZ_ANALYSIS_OP_TYPE_DIV },
+	{ "lapc", RZ_ANALYSIS_OP_TYPE_LEA },
+	{ "lsl", RZ_ANALYSIS_OP_TYPE_SHL },
+	{ "lsr", RZ_ANALYSIS_OP_TYPE_SHR },
+	{ "lz", RZ_ANALYSIS_OP_TYPE_BCNT },
+	{ "mov", RZ_ANALYSIS_OP_TYPE_MOV },
+	{ "mstep", RZ_ANALYSIS_OP_TYPE_MUL },
+	{ "mul", RZ_ANALYSIS_OP_TYPE_MUL },
+	{ "neg", RZ_ANALYSIS_OP_TYPE_SUB },
+	{ "nop", RZ_ANALYSIS_OP_TYPE_NOP },
+	{ "not", RZ_ANALYSIS_OP_TYPE_NOT },
+	{ "or", RZ_ANALYSIS_OP_TYPE_OR },
+	{ "pop", RZ_ANALYSIS_OP_TYPE_POP },
+	{ "push", RZ_ANALYSIS_OP_TYPE_PUSH },
+	{ "ret", RZ_ANALYSIS_OP_TYPE_RET },
+	{ "sub", RZ_ANALYSIS_OP_TYPE_SUB },
+	{ "swap", RZ_ANALYSIS_OP_TYPE_REV },
+	{ "test", RZ_ANALYSIS_OP_TYPE_ACMP },
+	{ "xor", RZ_ANALYSIS_OP_TYPE_XOR },
+};
+
+static ut32 op_type(const struct cris_opcode *opcode) {
+	if (opcode->op == cris_scc_op) {
+		return RZ_ANALYSIS_OP_TYPE_CMOV;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cris_op_types); i++) {
+		if (rz_str_startswith(opcode->name, cris_op_types[i].prefix)) {
+			return cris_op_types[i].type;
+		}
+	}
+	return RZ_ANALYSIS_OP_TYPE_UNK;
+}
+
+static void set_target(RzAnalysisOp *op, ut64 addr, ut32 type, ut64 target) {
+	op->type = type;
+	op->jump = target & CRIS_ADDRESS_MASK;
+	if (type != RZ_ANALYSIS_OP_TYPE_JMP) {
+		op->fail = (addr + op->size) & CRIS_ADDRESS_MASK;
+	}
+}
+
+/**
+ * \brief The branches with an offset in the instruction or in the word after it.
+ *
+ * CRISv32 counts from the branch, the versions before it from the next instruction.
+ */
+static void analyze_branch(RzAnalysisOp *op, ut64 addr, const struct cris_insn *insn, enum cris_disass_family family) {
+	st32 offset;
+	if (insn->opcode->op == cris_sixteen_bit_offset_branch_op) {
+		offset = (st16)rz_read_le16(insn->bytes + 2);
+	} else {
+		offset = (st32)(insn->insn & 0xfe) - (insn->insn & 1 ? 0x100 : 0);
+	}
+	if (family != cris_dis_v32) {
+		offset += insn->size;
+	}
+	const ut32 condition = insn->insn >> 12;
+	set_target(op, addr, condition == CC_A ? RZ_ANALYSIS_OP_TYPE_JMP : RZ_ANALYSIS_OP_TYPE_CJMP, addr + (st64)offset);
+}
+
+/**
+ * \brief The jumps and calls to an address in the instruction, a register or an address in memory.
+ */
+static void analyze_jump(RzAnalysisOp *op, ut64 addr, const struct cris_insn *insn) {
+	const struct cris_opcode *opcode = insn->opcode;
+	const bool is_call = strcmp(opcode->name, "ba") && !rz_str_startswith(opcode->name, "jump") && strcmp(opcode->name, "jmpu");
+	const bool has_immediate = !insn->prefix && insn->size == 6;
+	if (!has_immediate) {
+		op->type = is_call ? RZ_ANALYSIS_OP_TYPE_UCALL : RZ_ANALYSIS_OP_TYPE_UJMP;
+		if (is_call) {
+			op->fail = (addr + op->size) & CRIS_ADDRESS_MASK;
+		}
+		return;
+	}
+	const bool is_relative = opcode->args[0] == 'n';
+	const ut64 target = rz_read_le32(insn->bytes + 2) + (is_relative ? addr : 0);
+	set_target(op, addr, is_call ? RZ_ANALYSIS_OP_TYPE_CALL : RZ_ANALYSIS_OP_TYPE_JMP, target);
+}
 
 static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
-	int opsize = -1;
-	op->type = -1;
-	opsize = CRIS_MIN_OP_SIZE;
-	if (len < CRIS_MIN_OP_SIZE) {
+	const enum cris_disass_family family = cris_family(a->cpu);
+	struct cris_insn insn;
+	if (!cris_decode(a->plugin_data, family, buf, len, &insn)) {
 		return -1;
 	}
-	switch (buf[0]) {
-	case 0x3f:
-	case 0x4f:
-		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		opsize = 4;
+	op->size = insn.size;
+	if (!insn.opcode) {
+		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
+		return op->size;
+	}
+	if (!insn.insn) {
+		// A branch to the next instruction, it is much more likely that there is no code.
+		op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
+		return op->size;
+	}
+	switch (insn.opcode->op) {
+	case cris_eight_bit_offset_branch_op:
+	case cris_sixteen_bit_offset_branch_op:
+		analyze_branch(op, addr, &insn, family);
 		break;
-	case 0x6f:
-		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		opsize = 6;
-		break;
-	case 0x7f:
-		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
-		if (len > 5) {
-			op->ptr = buf[2];
-			op->ptr |= buf[3] << 8;
-			op->ptr |= buf[4] << 16;
-			op->ptr |= ((ut32)(0xff & buf[5])) << 24;
-			op->ptr += addr;
-			opsize = 6;
-		} else {
-			// error
-			op->ptr = UT64_MAX;
-		}
-		break;
-	case 0xbf: // bsr
-		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-		if (len > 5) {
-			st32 delta = buf[2];
-			delta |= buf[3] << 8;
-			delta |= buf[4] << 16;
-			delta |= buf[5] << 24;
-			op->jump = addr + delta;
-		} else {
-			op->jump = UT64_MAX;
-		}
-		op->fail = addr + 6;
-		opsize = 6;
-		break;
-	case 0x00:
-		if (buf[1] == 0x00) {
-			op->type = RZ_ANALYSIS_OP_TYPE_TRAP;
-		} else {
-			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-			{
-				st8 delta = buf[0];
-				op->jump = addr + delta;
-			}
-		}
-		break;
-	case 0xf0:
-		if (buf[1] == 0xb9) {
-			op->type = RZ_ANALYSIS_OP_TYPE_RET;
-		}
+	case cris_none_reg_mode_jump_op:
+	case cris_reg_mode_jump_op:
+		analyze_jump(op, addr, &insn);
 		break;
 	default:
-		switch (buf[1]) {
-		case 0x00:
-			op->type = RZ_ANALYSIS_OP_TYPE_CJMP; // BCC
-			break;
-		case 0xf3:
-			op->type = RZ_ANALYSIS_OP_TYPE_SHR;
-			break;
-		case 0x96: // move.d r, r
-			if (buf[0] >= 0xc0) {
-				op->type = RZ_ANALYSIS_OP_TYPE_CMP;
-			} else {
-				op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-			}
-			break;
-		case 0xf2:
-		case 0x0b:
-		case 0x72:
-			op->type = RZ_ANALYSIS_OP_TYPE_CMP;
-			break;
-		case 0x05:
-			if (buf[0] == 0xb0) {
-				op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-			}
-			break;
-		case 0x01:
-		case 0x02:
-		case 0xc2:
-		case 0xf5:
-		case 0x91:
-		case 0x41:
-		case 0x61:
-		case 0x65:
-			op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-			break;
-		case 0x12:
-		case 0xf6:
-		case 0xe2:
-			op->type = RZ_ANALYSIS_OP_TYPE_SUB;
-			break;
-		case 0x82: // moveq i, r
-		case 0xba: // move.d [r], r
-		case 0xeb: // move.d r, [r]
-		case 0xc6: // move.d r, r
-		case 0x92: // moveq i, r
-		case 0x9b: // move.d i, r
-		case 0xbe: // move [sp+], srp
-		case 0x06:
-		case 0x26:
-		case 0xfb:
-		case 0x9a:
-		case 0xb2:
-		case 0xda:
-		case 0x2b:
-		case 0x6f:
-		case 0xa2:
-		case 0x2f:
-		case 0x8b:
-		case 0x1b:
-		case 0xaa:
-		case 0xa6:
-		case 0xb6:
-			op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-			break;
-		case 0xe0:
-			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-			{
-				st8 delta = buf[0];
-				op->jump = addr + delta;
-			}
-			break;
-		case 0x10:
-		case 0x30:
-		case 0x20:
-		case 0x2d:
-			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-			op->jump = addr + buf[0];
-			op->fail = addr + 2; // delay slot here?
-			break;
-		case 0xbf:
-			op->type = RZ_ANALYSIS_OP_TYPE_CALL; // bsr
-			break;
-		case 0xb9:
-			op->type = RZ_ANALYSIS_OP_TYPE_UJMP; // jsr reg
-			break;
-		}
+		op->type = op_type(insn.opcode);
+		break;
 	}
-#if 0
-	switch (*buf) {
-	case 0x3f: // adds.w N, R
-		opsize = 4;
-	case 0x01:
-	case 0x53: // addi, acr.w, r3, acr
-	case 0x04:
-	case 0x61:
-	case 0x62:
-	case 0x63:
-		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
-		break;
-	case 0x88:
-	case 0x84:
-	case 0x81:
-	case 0x8c:
-	case 0xad:
-		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
-		break;
-	case 0x7f: // lapc <addr>, <reg>
-		op->type = RZ_ANALYSIS_OP_TYPE_LEA;
-		break;
-	case 0xcf:
-	case 0xbe:
-	case 0x60:
-	case 0x6f:
-	case 0x6a: // move.d reg, reg
-	case 0x7e:
-	case 0xfe:
-		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-		break;
-	case 0x00:
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		// jsr acr
-		break;
-	case 0xff:
-		opsize = 6;
-	case 0x14:
-	case 0x0e:
-	case 0x1a:
-	case 0x9c:
-	case 0x6d: // bne
-		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		// jsr acr
-		break;
-	case 0xbf:
-		opsize = 6;
-	case 0xb1:
-	case 0xb2:
-	case 0xb3:
-	case 0xb4:
-	case 0xb5:
-	case 0xb6:
-	case 0xb7:
-	case 0xb8:
-	case 0xb9:
-		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
-		// jsr acr
-		break;
-	case 0x8f: // test.b [acr]
-	case 0xc0:
-	case 0xe1:
-	case 0xaa:
-		op->type = RZ_ANALYSIS_OP_TYPE_CMP;
-		break;
-	default:
-		switch (*w) {
-		case 0xb0b9: //// jsr r0
-			op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-			break;
-		case 0xb005:
-		case 0x05b0:
-			op->type = RZ_ANALYSIS_OP_TYPE_NOP;
-			break;
-		case 0xf0b9:
-		case 0xb9f0:
-			op->type = RZ_ANALYSIS_OP_TYPE_RET;
-			break;
-		default:
-			op->type = RZ_ANALYSIS_OP_TYPE_MOV;
-			break;
-		}
+	if (rz_str_startswith(insn.opcode->name, "lapc")) {
+		// lapcq has the offset in words in the lowest bits
+		const ut64 offset = insn.size == 6 ? rz_read_le32(insn.bytes + 2) : (insn.insn & 0xf) * 2;
+		op->ptr = (addr + offset) & CRIS_ADDRESS_MASK;
 	}
-#endif
-	op->size = opsize;
-	// op->delay = 1;
-	return opsize;
+	return op->size;
 }
 
 static char *get_reg_profile(RzAnalysis *analysis) {
@@ -280,6 +180,21 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 	return rz_str_dup(p);
 }
 
+static bool cris_analysis_init(void **user) {
+	struct cris_opcode_tables *tables = RZ_NEW0(struct cris_opcode_tables);
+	rz_return_val_if_fail(tables, false);
+	*user = tables;
+	return true;
+}
+
+static bool cris_analysis_fini(void *user) {
+	if (user) {
+		cris_opcode_tables_fini(user);
+		free(user);
+	}
+	return true;
+}
+
 RzAnalysisPlugin rz_analysis_plugin_cris_gnu = {
 	.name = "cris",
 	.desc = "Axis Communications 32-bit embedded processor",
@@ -288,5 +203,7 @@ RzAnalysisPlugin rz_analysis_plugin_cris_gnu = {
 	.arch = "cris",
 	.get_reg_profile = get_reg_profile,
 	.bits = 32,
+	.init = cris_analysis_init,
+	.fini = cris_analysis_fini,
 	.op = &analyze_op,
 };
