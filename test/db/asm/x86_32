@@ -2368,6 +2368,9 @@ a "mov dword [0x1234], 5" c7053412000005000000
 a "movzx cx, byte [eax]" 660fb608
 a "neg word [esi]" 66f71e
 a "or word [ebx], ax" 660903
+a "push byte 5" 6a05
+a "push dword 0x1234" 6834120000
+a "push word 0x1234" 66683412
 a "push word [eax]" 66ff30
 a "rcl byte [eax+ecx], 2" c0140802
 a "ret 0x1234" c23412

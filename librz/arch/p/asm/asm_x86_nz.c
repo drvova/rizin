@@ -884,9 +884,12 @@ static bool encode_push(Encoder *e, const Definition *def, const Line *line) {
 		// 64-bit mode extends 4 bytes
 		const bool is_native = o->size == 1 || (o->size == 4 && e->bits == 64);
 		const int selected = is_native ? 0 : stack_size(e, o->size);
+		if (selected < 0) {
+			return false;
+		}
 		const int size = selected ? selected : e->bits / 8;
 		const bool is_short = immediate_extends(o, 1, size);
-		if (selected < 0 || (o->size == 1 && !is_short)) {
+		if (o->size == 1 && !is_short) {
 			return false;
 		}
 		if (!put_head(e, 0, is_short ? 0x6a : 0x68, size == 8 ? 0 : size, NULL, NULL)) {
@@ -1836,8 +1839,11 @@ static bool parse_memory(Cursor *text, Operand *m) {
 	return m->segment != NO_REG && parse_address(*text, m);
 }
 
-/// Names of targets consist of letters, digits, dots and underscores
+/// Names of targets consist of letters, digits, dots and underscores, and do not start with a digit
 static bool is_name(Cursor text) {
+	if (text.at < text.end && IS_DIGIT(*text.at)) {
+		return false;
+	}
 	while (text.at < text.end && (IS_ALPHANUM(*text.at) || *text.at == '.' || *text.at == '_')) {
 		text.at++;
 	}
@@ -1880,7 +1886,7 @@ static bool parse_operand(Cursor text, bool is_target, Operand *o) {
 	}
 	if (!IS_ALPHA(*text.at)) {
 		o->kind = OPERAND_IMMEDIATE;
-		return !has_name(text) && evaluate(text, &o->magnitude, &o->negative);
+		return (!has_name(text) || (is_target && is_name(text))) && evaluate(text, &o->magnitude, &o->negative);
 	}
 	const Cursor name = text;
 	const Word word = read_word(&text);

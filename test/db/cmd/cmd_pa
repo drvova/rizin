@@ -68,6 +68,8 @@ pa "mov ebx, eax, ecx"
 pa "movsd xmm0, dword [eax]"
 pa "nop eax"
 pa "push al"
+pa "push byte 0x100"
+pa "push qword 5"
 pa "setne eax"
 pa "shl eax, ebx"
 e asm.bits=64
@@ -82,5 +84,20 @@ echo done
 EOF
 EXPECT=<<EOF
 done
+EOF
+RUN
+
+NAME=x86.nz: names and labels as targets
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+pa "call _start;call .L2;jmp short a.b"
+e asm.bits=64
+pa "loop end;push end;end:;mov rax, end"
+EOF
+EXPECT=<<EOF
+e8fbffffffe8f6ffffffebf4
+e2026a0448c7c004000000
 EOF
 RUN
