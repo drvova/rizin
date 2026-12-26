@@ -41,7 +41,7 @@ General_Register :: struct {
 	part:   Register_Part,
 }
 
-@(private = "file")
+@(rodata, private = "file")
 PART_BITS := [Register_Part]u32 {
 	.Low_Byte    = 8,
 	.High_Byte   = 8,

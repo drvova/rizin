@@ -120,8 +120,8 @@ push :: proc "contextless" (value: ^il.Pure, setup: ^il.Effect = nil) -> ^il.Eff
 	for i in 1 ..< len(STACK) {
 		move = il_seq(set_stack(i, get_stack(i - 1)), move)
 	}
-	// The top is 7 after an overflow.
-	return il_seq(set_top, move, set_condition(.C1, il_eq(get_stack_top(), il_un(3, 7))))
+	// C1 is only set by a stack overflow, which would need the tag word.
+	return il_seq(set_top, move, set_condition(.C1, il_false()))
 }
 
 @(private = "file")
@@ -131,8 +131,7 @@ pop :: proc "contextless" () -> ^il.Effect {
 	#reverse for _, i in STACK[:6] {
 		move = il_seq(set_stack(i, get_stack(i + 1)), move)
 	}
-	// The top is 0 after an underflow.
-	return il_seq(set_top, move, set_condition(.C1, il_eq(get_stack_top(), il_un(3, 0))))
+	return il_seq(set_top, move, set_condition(.C1, il_false()))
 }
 
 // Control
@@ -145,6 +144,7 @@ x86_il_fpu_reset :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
 		il_setg("ftw", il_u16(0xffff)),
 		il_setg("frip", il_u64(0)),
 		il_setg("frdp", il_u64(0)),
+		il_setg("fop", il_u16(0)),
 	)
 }
 
