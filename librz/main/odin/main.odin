@@ -26,7 +26,6 @@ foreign _ {
 	rz_main_rz_bin :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 	rz_main_rz_diff :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 	rz_main_rz_find :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
-	rz_main_rz_gg :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 	rz_main_rz_hash :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 }
 
