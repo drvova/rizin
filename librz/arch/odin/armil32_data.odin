@@ -12,11 +12,6 @@ is_target_or_pc :: proc "contextless" (i: ^Armil32_Instruction, n: int) -> bool 
 	return armil32_is_target(i, n) || armil32_is_pc(i, n)
 }
 
-@(private = "file")
-low_bits :: proc "contextless" (count: u32) -> u64 {
-	return max(u64) if count >= 64 else 1 << count - 1
-}
-
 // mov, movs, movw, mvn, lsl, lsr, asr, ror, rrx. The shifts are moves, of which
 // Capstone gives the distance as another operand or as a part of the source.
 armil32_lift_move :: proc "contextless" (i: ^Armil32_Instruction) -> ^il.Effect {
@@ -397,7 +392,7 @@ armil32_lift_bfc :: proc "contextless" (i: ^Armil32_Instruction) -> ^il.Effect {
 	if !armil32_is_target(i, 0) || !has_field(i, 1) {
 		return nil
 	}
-	mask := low_bits(armil32_immediate(i, 2)) << armil32_immediate(i, 1)
+	mask := armil32_ones(armil32_immediate(i, 2)) << armil32_immediate(i, 1)
 	value := armil32_read_register(armil32_register(i, 0))
 	return armil32_write(i, 0, il_logand(value, il_u32(u64(~u32(mask)))))
 }
@@ -411,7 +406,7 @@ armil32_lift_bfi :: proc "contextless" (i: ^Armil32_Instruction) -> ^il.Effect {
 		return nil
 	}
 	lsb := armil32_immediate(i, 2)
-	mask := u32(low_bits(armil32_immediate(i, 3)))
+	mask := u32(armil32_ones(armil32_immediate(i, 3)))
 	value := armil32_read_register(armil32_register(i, 0))
 	return armil32_write(
 		i,
