@@ -439,6 +439,37 @@ static bool test_rz_tokenize_custom_hexagon_issues_long_reg(void) {
 	mu_end;
 }
 
+static bool test_rz_tokenize_custom_hexagon_issues_digits_in_name(void) {
+	const struct {
+		const ut8 *bytes;
+		const char *text;
+		size_t n_tokens;
+		size_t index; // of the token with the digits
+		size_t start;
+		size_t len;
+	} tests[] = {
+		// The register in the name must not split it.
+		{ (const ut8 *)"\x00\xc0\xe0\x69", "[   P3 = sP3loop0(0x0,#0x0)", 13, 6, 9, 8 },
+		{ (const ut8 *)"\x46\xe2\x01\x92", "[   weight.n = mxmem(R1,R2):2x", 16, 15, 28, 2 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzAsm *a = setup_hexagon_asm();
+		rz_asm_set_pc(a, 0);
+		RzAsmOp *op = rz_asm_op_new();
+		mu_assert_eq(rz_asm_disassemble(a, op, tests[i].bytes, 4), 4, "Size");
+		mu_assert_streq(rz_strbuf_get(&op->buf_asm), tests[i].text, "Text");
+		mu_assert_notnull(op->asm_toks, "Every character is part of a token");
+		mu_assert_eq(rz_pvector_len(op->asm_toks->tokens), tests[i].n_tokens, "Number of generated tokens");
+		RzAsmToken *tok = rz_pvector_at(op->asm_toks->tokens, tests[i].index);
+		mu_assert_eq(tok->start, tests[i].start, "Token start");
+		mu_assert_eq(tok->len, tests[i].len, "Token length");
+		mu_assert_eq(tok->type, RZ_ASM_TOKEN_MNEMONIC, "Token type");
+		rz_asm_op_free(op);
+		rz_asm_free(a);
+	}
+	mu_end;
+}
+
 static bool test_rz_tokenize_custom_hexagon_1(void) {
 	RzAsm *a = setup_hexagon_asm();
 	hexagon_set_next_pc(a);
@@ -995,6 +1026,7 @@ static int all_tests() {
 	mu_run_test(test_rz_tokenize_custom_bf_0);
 	mu_run_test(test_rz_tokenize_custom_hexagon_issues_tilde);
 	mu_run_test(test_rz_tokenize_custom_hexagon_issues_long_reg);
+	mu_run_test(test_rz_tokenize_custom_hexagon_issues_digits_in_name);
 	mu_run_test(test_rz_tokenize_custom_mcs96_0);
 	mu_run_test(test_rz_tokenize_custom_mcs96_1);
 	mu_run_test(test_rz_tokenize_custom_mcs96_2);

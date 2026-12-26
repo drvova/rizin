@@ -48,7 +48,7 @@ static RZ_OWN RzPVector /*<RzAsmTokenPattern *>*/ *get_token_patterns() {
 		"\\b([A-Z]{2,}|acc|activation|weight|cvt|activation|bias|z)\\b");
 
 	TOKEN(REGISTER,
-		"[CNPRMQVO]\\d{1,2}(:\\d{1,2})?(in)?|"
+		"\\b[CNPRMQVO]\\d{1,2}(:\\d{1,2})?(in)?|"
 		// Registers and double registers
 		"([A-Z]{2,}[0-9]{1})");
 
@@ -57,8 +57,8 @@ static RZ_OWN RzPVector /*<RzAsmTokenPattern *>*/ *get_token_patterns() {
 		"0x(\\d|[abcdef])+");
 
 	TOKEN(MNEMONIC,
-		// Mnemonics with a decimal number in the name.
-		"\\w+_\\w+|[a-zA-Z]+\\d+[a-zA-Z]*");
+		// Mnemonics with a decimal number in the name (sp1loop0, :2x).
+		"\\w+_\\w+|[a-zA-Z]+\\d+\\w*|\\d+x\\b");
 
 	TOKEN(NUMBER,
 		// Decimal numbers
