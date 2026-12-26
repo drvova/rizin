@@ -20,7 +20,7 @@ typedef struct basefind_addresses_t {
 typedef struct basefind_data_t {
 	ut32 score;
 	ut64 start;
-	ut64 end;
+	ut64 size;
 	BaseFindArray *array;
 	RzAtomicBool *loop;
 } BaseFindData;
@@ -124,8 +124,7 @@ static BaseFindArray *basefind_create_array_of_addresses(RzCore *core, RzBinStri
 	strings = rz_bin_file_strings(current, opt);
 	if (!strings || rz_pvector_empty(strings)) {
 		RZ_LOG_ERROR("basefind: cannot find strings in binary with a minimum size of %" PFMTSZu ".\n", opt->min_length);
-		rz_pvector_free(strings);
-		return NULL;
+		goto error;
 	}
 
 	array = RZ_NEW0(BaseFindArray);
@@ -172,12 +171,12 @@ static HtUU *basefind_create_pointer_map(RzCore *core, ut32 pointer_size) {
 		return NULL;
 	}
 
-	ut8 buffer[sizeof(ut64)];
 	ut64 io_size = rz_io_size(core->io);
 	ut64 address = 0;
 	bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
 
 	for (ut64 pos = 0; pos < io_size; pos += pointer_size) {
+		ut8 buffer[sizeof(ut64)] = { 0 };
 		rz_io_pread_at(core->io, pos, buffer, pointer_size);
 		address = pointer_size == sizeof(ut64) ? rz_read_ble64(buffer, big_endian) : rz_read_ble32(buffer, big_endian);
 		ut64 value = ht_uu_find(map, address, NULL) + 1;
@@ -192,10 +191,10 @@ static bool basefind_pointer_map_iter(BaseFindData *bfd, const ut64 address, con
 	if (!rz_atomic_bool_get(bfd->loop)) {
 		return false;
 	}
-	if (address < bfd->start || address >= bfd->end) {
+	ut64 offset = address - bfd->start;
+	if (address < bfd->start || offset >= bfd->size) {
 		return true;
 	}
-	ut64 offset = address - bfd->start;
 	if (basefind_array_has(bfd->array, offset)) {
 		bfd->score += hits;
 	}
@@ -220,18 +219,20 @@ static void *basefind_thread_runner(BaseFindThreadData *bftd) {
 	RzAtomicBool *loop = bftd->loop;
 	RzBaseFindScore *pair = NULL;
 	BaseFindData bfd;
-	ut64 base;
+	ut64 base = bftd->base_start;
+	const ut64 end = bftd->base_end;
 
 	bfd.array = bftd->array;
 	bfd.loop = loop;
-	for (base = bftd->base_start; base < bftd->base_end; base += bftd->alignment) {
+	bfd.size = bftd->io_size;
+	// the last candidate can be so close to UT64_MAX that the next one would overflow
+	for (; base < end; base += RZ_MIN(bftd->alignment, end - base)) {
 		if (!rz_atomic_bool_get(loop)) {
 			break;
 		}
 		bftd->current = base;
 		bfd.score = 0;
 		bfd.start = base;
-		bfd.end = base + bftd->io_size;
 		ht_uu_foreach(bftd->pointers, (HtUUForeachCallback)basefind_pointer_map_iter, &bfd);
 
 		if (bfd.score < bftd->score_min) {
@@ -263,9 +264,13 @@ static void *basefind_thread_runner(BaseFindThreadData *bftd) {
 }
 
 static void basefind_set_thread_info(BaseFindThreadData *bftd, RzBaseFindThreadInfo *th_info, ut32 thread_idx) {
-	ut32 percentage = ((bftd->current - bftd->base_start) * 100) / (bftd->base_end - bftd->base_start);
-	if (percentage > 100) {
-		percentage = 100;
+	const ut64 range = bftd->base_end - bftd->base_start;
+	const ut64 done = RZ_MIN(bftd->current - bftd->base_start, range);
+	ut32 percentage = 100;
+	if (range > UT64_MAX / 100) {
+		percentage = RZ_MIN(done / (range / 100), 100);
+	} else if (range) {
+		percentage = done * 100 / range;
 	}
 
 	th_info->thread_idx = thread_idx;
@@ -417,18 +422,24 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 	RZ_LOG_VERBOSE("basefind: using %u threads\n", (ut32)pool_size);
 
 	ut64 io_size = rz_io_size(core->io);
-	ut64 sector_size = (((base_end - base_start) + pool_size - 1) / pool_size);
+	// split the candidates, so that all of them are aligned like the start address
+	const ut64 range = base_end - base_start;
+	const ut64 n_candidates = range / alignment + (range % alignment ? 1 : 0);
+	const ut64 per_thread = n_candidates / pool_size + (n_candidates % pool_size ? 1 : 0);
 	for (size_t i = 0; i < pool_size; ++i) {
 		BaseFindThreadData *bftd = RZ_NEW(BaseFindThreadData);
 		if (!bftd) {
 			RZ_LOG_ERROR("basefind: cannot allocate BaseFindThreadData.\n");
 			basefind_stop_all_search_threads(pool);
+			rz_th_pool_wait(pool);
 			goto rz_basefind_end;
 		}
 		bftd->alignment = alignment;
-		bftd->base_start = base_start + (sector_size * i);
+		const ut64 first = RZ_MIN(per_thread * i, n_candidates);
+		const ut64 last = RZ_MIN(per_thread * (i + 1), n_candidates);
+		bftd->base_start = first < n_candidates ? base_start + first * alignment : base_end;
 		bftd->current = bftd->base_start;
-		bftd->base_end = bftd->base_start + sector_size;
+		bftd->base_end = last < n_candidates ? base_start + last * alignment : base_end;
 		bftd->score_min = options->min_score;
 		bftd->io_size = io_size;
 		bftd->lock = lock;
@@ -439,6 +450,7 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 		if (!create_thread_interval(pool, bftd)) {
 			free(bftd);
 			basefind_stop_all_search_threads(pool);
+			rz_th_pool_wait(pool);
 			goto rz_basefind_end;
 		}
 	}
@@ -451,6 +463,7 @@ RZ_API RZ_OWN RzList /*<RzBaseFindScore *>*/ *rz_basefind(RZ_NONNULL RzCore *cor
 		user_thread = rz_th_new((RzThreadFunction)basefind_thread_ui, &ui_info);
 		if (!user_thread) {
 			basefind_stop_all_search_threads(pool);
+			rz_th_pool_wait(pool);
 			goto rz_basefind_end;
 		}
 	}
