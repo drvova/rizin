@@ -92,6 +92,7 @@ ODIN_PLUGIN(xtensa_cs)
 #if WITH_GPL
 ODIN_PLUGIN(arc_gnu)
 ODIN_ASM_PLUGIN(lanai_gnu)
+ODIN_PLUGIN_WITH_PARSER(z80_gnu)
 #endif
 #pragma GCC visibility pop
 
