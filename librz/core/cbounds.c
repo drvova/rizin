@@ -136,7 +136,7 @@ RZ_API RZ_OWN RzList /*<RzIOMap *>*/ *rz_core_get_boundaries_current_function_bb
 
 	rz_pvector_foreach (f->bbs, iter) {
 		bb = (RzAnalysisBlock *)*iter;
-		if (RZ_BETWEEN(bb->addr, core->offset, (bb->addr + bb->size))) {
+		if (rz_analysis_block_contains(bb, core->offset)) {
 			return core_get_boundaries_generic(core, bb->addr, bb->size, interval, RZ_PERM_RX);
 		}
 	}
@@ -486,9 +486,7 @@ RZ_API RZ_OWN RzList /*<RzIOMap *>*/ *rz_core_get_boundaries_debug_maps(RZ_NONNU
 
 		if (current) {
 			// accept only elements which includes the current offset.
-			const ut64 begin = rz_itv_begin(boundaries);
-			const ut64 end = rz_itv_end(boundaries);
-			if (!RZ_BETWEEN(begin, core->offset, end)) {
+			if (!rz_itv_contain(boundaries, core->offset)) {
 				continue;
 			}
 		}

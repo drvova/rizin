@@ -12,8 +12,8 @@ strings:     26
 symbols:     102
 imports:     10
 signatures:  0
-coverage:    4816
+coverage:    4829
 code size:   5205
-percentage: 92.53% (coverage on code size)
+percentage: 92.78% (coverage on code size)
 EOF
 RUN
