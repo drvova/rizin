@@ -2412,7 +2412,7 @@ aei
 aeim
 ar edi=0x178000
 ar esp=edi-0x30
-wa "push ebp ; mov ebp,esp ; lea esp,[edi+8] ; push esp; pop esp ; push 0x1337 ; pop word ptr [esp] ; pop word ptr [esp] ; pop word ptr [esp] ; pop word ptr [esp] ; mov esp,ebp ; pop ebp ; ret"
+wa "push ebp ; mov ebp,esp ; lea esp,[edi+8] ; push esp; pop esp ; push 0x1337 ; pop dword ptr [esp] ; pop dword ptr [esp] ; pop dword ptr [esp] ; pop dword ptr [esp] ; mov esp,ebp ; pop ebp ; ret"
 13aes
 pxW 20 @ 4+edi
 EOF
