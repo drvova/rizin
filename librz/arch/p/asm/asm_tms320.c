@@ -178,9 +178,15 @@ static char *tms320_mnemonics(const RzAsm *a, int id, bool json) {
 	}
 	char *ret = NULL;
 	if (id >= 0) {
-		// The id space is C6xInsnId, the same value RzAnalysisOp::id reports, so
-		// a mnemonic looked up by id matches the instruction that produced it.
-		const char *m = c6x_ins_name((C6xInsnId)id);
+		// The id space of the C6000 is C6xInsnId, the same value RzAnalysisOp::id
+		// reports, so a mnemonic looked up by id matches the instruction that
+		// produced it. That of the C28x is C28xInsnId, whose list starts at 1.
+		const char *m = NULL;
+		if (c6x_desc_from_cpu(a->cpu)) {
+			m = c6x_ins_name((C6xInsnId)id);
+		} else if (id > 0 && (size_t)id <= rz_pvector_len(mnems)) {
+			m = rz_pvector_at(mnems, id - 1);
+		}
 		ret = m ? (json ? rz_str_newf("[\"%s\"]\n", m) : rz_str_dup(m)) : NULL;
 	} else {
 		RzStrBuf sb;

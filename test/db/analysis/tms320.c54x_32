@@ -423,3 +423,17 @@ cpu      c54x
 5
 EOF
 RUN
+
+NAME=c54x analysis: the bytes of a C55x prologue start no function
+FILE=malloc://512
+ARGS=-a tms320 -b 32
+CMDS=<<EOF
+e asm.cpu=c54x
+wx 38383838f495fc00 @ 0x40
+aap
+afl~?
+EOF
+EXPECT=<<EOF
+0
+EOF
+RUN
