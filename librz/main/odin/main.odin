@@ -17,10 +17,9 @@ when ODIN_OS != .Linux {
 // Mirrors RzMainCallback, the main procedure of a program.
 Main :: proc "c" (argc: c.int, argv: [^]cstring) -> c.int
 
-@(private = "file", default_calling_convention = "c")
+@(private, default_calling_convention = "c")
 foreign _ {
 	rz_version_str :: proc(sys_path: ^util.Path, program: cstring) -> cstring ---
-	rz_main_rizin :: proc(argc: c.int, argv: [^]cstring) -> c.int ---
 }
 
 @(export)
