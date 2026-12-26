@@ -4,7 +4,7 @@
 // The registers in the RzIL of Hexagon. The instructions of a packet read the
 // values from before the packet. They write to <reg>_tmp, which holds the .new
 // value, and the end of the packet copies it to <reg>. For that the registers
-// which a packet uses are logged. The parts of a pair are separate variables.
+// which an operation uses are logged. The parts of a pair are separate variables.
 package rz_arch
 
 import "core:c"
@@ -29,27 +29,40 @@ C12_CIRCULAR_START_0 :: 12
 // What the names of registers are looked up with, and the last register.
 @(private = "file")
 File :: enum {
+	Predicate,
 	General,
 	Control,
 	System,
-	Predicate,
 }
 
 @(rodata, private = "file")
 CLASS_OF_FILE := [File]Hexagon_Register_Class {
+	.Predicate = .Pred_Regs,
 	.General   = .Int_Regs,
 	.Control   = .Ctr_Regs,
 	.System    = .Sys_Regs,
-	.Predicate = .Pred_Regs,
 }
 
 @(rodata, private = "file")
 LAST_REGISTER := [File]u32 {
+	.Predicate = 3,
 	.General   = 31,
 	.Control   = 31,
-	.System    = 80,
-	.Predicate = 3,
+	.System    = LAST_SYSTEM_REGISTER,
 }
+
+@(private = "file")
+LAST_SYSTEM_REGISTER :: 80
+
+// What the operations of a packet did with the variables <reg>_tmp so far.
+Hexil_Tmp_Registers :: struct {
+	written:   [File]Register_Set,
+	// Set in the packet before they are read.
+	has_value: [File]Register_Set,
+}
+
+@(private = "file")
+Register_Set :: [LAST_SYSTEM_REGISTER + 1]bool
 
 @(private = "file")
 IMMUTABLE :: max(u32)
@@ -129,19 +142,9 @@ warn_about_class :: proc "contextless" (class: Hexagon_Register_Class, location 
 }
 
 @(private = "file")
-check_number :: proc "contextless" (file: File, number: u32, location := #caller_location) {
-	if number > 63 || (file == .Predicate && number > LAST_REGISTER[.Predicate]) {
-		util.warn_if_reached(location)
-		util.rz_log(
-			#procedure,
-			#file,
-			#line,
-			.Warn,
-			nil,
-			"Register number %d should not be greater then 63 (gprs) or 3 (predicates).",
-			c.int(number),
-		)
-	}
+log_read :: proc "contextless" (packet: ^Hexagon_Packet, file: File, number: u32, tmp: bool) {
+	log := get_log(packet, file)
+	util.rz_bv_set(log.tmp_read if tmp else log.read, number, true)
 }
 
 // Reads a register, or its .new value if tmp is set. A register which an
@@ -163,13 +166,7 @@ hexil_read_operand :: proc "contextless" (
 		return nil
 	}
 	number := hex_resolve_reg_enum_id(c.uint(class), u32(operand.value.register))
-	// Reads of predicates are not logged.
-	if file == .Predicate {
-		name := get_name(file, number, tmp)
-		return il_varg(name) if name != nil else nil
-	}
-
-	tmp := tmp
+	requested_tmp, tmp := tmp, tmp
 	log := get_log(packet, file)
 	was_updated :: proc "contextless" (log: Log, operand: ^Hexagon_Operand, number: u32) -> bool {
 		return operand.isa_id == 'x' && bool(util.rz_bv_get(log.written, number))
@@ -190,15 +187,16 @@ hexil_read_operand :: proc "contextless" (
 		return nil
 	}
 
-	check_number(file, number)
-	target := log.tmp_read if tmp else log.read
-	if is_pair {
-		util.rz_bv_set(target, number + 1, true)
-		util.rz_bv_set(target, number, true)
-		return il_logor(high, hexil_u(PAIR_BITS, low))
+	// What the operation has written itself is not logged as read. A loop can put the
+	// results 'd' and 'e' together from parts, but all of their bits get replaced.
+	is_result := operand.isa_id == 'd' || operand.isa_id == 'e'
+	if tmp == requested_tmp && !(tmp && is_result) {
+		log_read(packet, file, number, tmp)
+		if is_pair {
+			log_read(packet, file, number + 1, tmp)
+		}
 	}
-	util.rz_bv_set(target, number, true)
-	return low
+	return il_logor(high, hexil_u(PAIR_BITS, low)) if is_pair else low
 }
 
 @(private = "file")
@@ -206,9 +204,11 @@ read_variable :: proc "contextless" (packet: ^Hexagon_Packet, file: File, number
 	if file == .Control {
 		switch number {
 		case C4_PREDICATES:
-			value := il_varg(get_name(.Predicate, 0, tmp))
-			for i in u32(1) ..= LAST_REGISTER[.Predicate] {
-				value = il_append(il_varg(get_name(.Predicate, i, tmp)), value)
+			value: ^il.Pure
+			for i in 0 ..= LAST_REGISTER[.Predicate] {
+				predicate := il_varg(get_name(.Predicate, i, tmp))
+				log_read(packet, .Predicate, i, tmp)
+				value = il_append(predicate, value) if value != nil else predicate
 			}
 			return value
 		case C9_PC:
@@ -249,7 +249,6 @@ hexil_write_operand :: proc "contextless" (
 	if result == nil {
 		return nil
 	}
-	check_number(file, number)
 	log_write(packet, file, number)
 	if is_pair {
 		log_write(packet, file, number + 1)
@@ -316,10 +315,11 @@ write_variable :: proc "contextless" (
 		return il_setg(name, hexil_u(PREDICATE_BITS, value))
 	}
 	value := value
-	if !is_high || immutable_bits != 0 {
+	if !is_high || file == .Control {
 		value = hexil_u(GENERAL_BITS, value)
 	}
 	if immutable_bits != 0 {
+		log_read(packet, file, number, true)
 		value = il_logor(
 			il_logand(il_varg(name), il_u32(u64(immutable_bits))),
 			il_logand(value, il_lognot(il_u32(u64(immutable_bits)))),
@@ -377,7 +377,81 @@ hexil_circular_start :: proc "contextless" (
 		class = u8(Hexagon_Register_Class.Ctr_Regs),
 	}
 	start.value.register = C12_CIRCULAR_START_0 + modifier.value.register
-	return hexil_read_operand(bundle.packet, &start, true)
+	return hexil_read_operand(bundle.packet, &start, false)
+}
+
+// Start with an empty log for the next operation of a packet, the commit gets all writes.
+hexil_reset_log :: proc "contextless" (
+	packet: ^Hexagon_Packet,
+	registers: ^Hexil_Tmp_Registers,
+	is_commit: bool,
+) {
+	for file in File {
+		log := get_log(packet, file)
+		util.rz_bv_set_all(log.tmp_read, false)
+		util.rz_bv_set_all(log.written, false)
+		if is_commit {
+			for number in 0 ..= LAST_REGISTER[file] {
+				util.rz_bv_set(log.written, number, c.bool(registers.written[file][number]))
+			}
+		}
+	}
+}
+
+// Combine the predicates which this and a previous operation write with AND. An
+// operation can write a predicate several times, so this is done with its last value.
+hexil_combine_predicates :: proc "contextless" (
+	packet: ^Hexagon_Packet,
+	registers: ^Hexil_Tmp_Registers,
+	effect: ^il.Effect,
+) -> ^il.Effect {
+	@(rodata, static)
+	PREVIOUS := [?]cstring{"p0_previous", "p1_previous", "p2_previous", "p3_previous"}
+
+	effect := effect
+	written := get_log(packet, .Predicate).written
+	for previous, i in PREVIOUS {
+		if !registers.written[.Predicate][i] || !util.rz_bv_get(written, u32(i)) {
+			continue
+		}
+		name := get_name(.Predicate, u32(i), true)
+		effect = il_seq(
+			il_setl(previous, il_varg(name)),
+			effect,
+			il_setg(name, il_logand(il_varl(previous), il_varg(name))),
+		)
+	}
+	return effect
+}
+
+// Add what an operation did with the registers. If it reads <reg>_tmp, or writes it
+// only under a condition, and nothing has set it before, the packet has to start
+// with the old value of <reg>: this is added to init, which is nil if it is empty.
+hexil_log_operation :: proc "contextless" (
+	packet: ^Hexagon_Packet,
+	registers: ^Hexil_Tmp_Registers,
+	is_conditional: bool,
+	init: ^il.Effect,
+) -> ^il.Effect {
+	init := init
+	for file in File {
+		log := get_log(packet, file)
+		if util.rz_bv_is_zero_vector(log.tmp_read) && util.rz_bv_is_zero_vector(log.written) {
+			continue
+		}
+		for number in 0 ..= LAST_REGISTER[file] {
+			is_written := bool(util.rz_bv_get(log.written, number))
+			needs_value := bool(util.rz_bv_get(log.tmp_read, number)) || is_written && is_conditional
+			has_value := &registers.has_value[file][number]
+			if needs_value && !has_value^ {
+				set := il_setg(get_name(file, number, true), il_varg(get_name(file, number, false)))
+				init = il_seq(init, set) if init != nil else set
+			}
+			has_value^ ||= needs_value || is_written
+			registers.written[file][number] ||= is_written
+		}
+	}
+	return init
 }
 
 // The end of a packet: copies the .new values of all registers which were written.
@@ -390,13 +464,9 @@ hexil_commit_packet :: proc "c" (bundle: ^Hexagon_Bundle) -> ^il.Effect {
 			if !util.rz_bv_get(written, number) {
 				continue
 			}
-			class := c.uint(CLASS_OF_FILE[file])
-			target := hex_get_reg_in_class(class, c.int(number), false, false, false)
-			source := hex_get_reg_in_class(class, c.int(number), false, true, false)
-			result = il_seq(result, il_setg(target, il_varg(source)))
+			result = il_seq(result, il_setg(get_name(file, number, false), il_varg(get_name(file, number, true))))
 		}
 	}
-	hex_il_pkt_stats_reset(&bundle.packet.il_statistics)
 	return result
 }
 

@@ -240,29 +240,6 @@ add_jump_targets :: proc "contextless" (packet: ^Hexagon_Packet) -> bool {
 	return true
 }
 
-// Combine the predicates which an operation writes with their values from before
-// it with AND. An operation can write a predicate several times, so this is done
-// with its last value.
-@(private = "file")
-combine_predicates :: proc "contextless" (effect: ^il.Effect, predicates: u32) -> ^il.Effect {
-	@(rodata, static)
-	PREVIOUS := [?]cstring{"p0_previous", "p1_previous", "p2_previous", "p3_previous"}
-
-	effect := effect
-	for previous, i in PREVIOUS {
-		if predicates & (1 << uint(i)) == 0 {
-			continue
-		}
-		name := hex_get_reg_in_class(c.uint(Hexagon_Register_Class.Pred_Regs), c.int(i), false, true, true)
-		effect = il_seq(
-			il_setl(previous, il_varg(name)),
-			effect,
-			il_setg(name, il_logand(il_varl(previous), il_varg(name))),
-		)
-	}
-	return effect
-}
-
 // The operations of a packet as one effect, or nil if one of them failed.
 @(private = "file")
 lift_packet :: proc "contextless" (packet: ^Hexagon_Packet) -> ^il.Effect {
@@ -273,31 +250,26 @@ lift_packet :: proc "contextless" (packet: ^Hexagon_Packet) -> ^il.Effect {
 		jump_targets = {"jump_target_0", "jump_target_1"},
 		jump_flags   = {"jump_flag_0", "jump_flag_1"},
 	}
+	init: ^il.Effect
 	result := il_empty()
-	// While the effect of an operation is built these hold only what it writes,
-	// for the commit what all operations have written.
-	predicates := packet.il_statistics.predicate_written
-	registers := packet.il_statistics.general_written
-	all_predicates, all_registers: u32
+	registers: Hexil_Tmp_Registers
 	for operation in get_operations(packet) {
 		is_commit := operation == &commit
-		util.rz_bv_set_from_ut64(predicates, u64(all_predicates) if is_commit else 0)
-		util.rz_bv_set_from_ut64(registers, u64(all_registers) if is_commit else 0)
+		hexil_reset_log(packet, &registers, is_commit)
 		bundle.instruction = operation.instruction
 		effect := operation.get(&bundle)
 		if effect == nil {
+			il.rz_il_op_effect_free(init)
 			il.rz_il_op_effect_free(result)
 			return nil
 		}
-		written := util.rz_bv_to_ut32(predicates)
 		if !is_commit {
-			effect = combine_predicates(effect, written & all_predicates)
+			effect = hexil_combine_predicates(packet, &registers, effect)
 		}
-		all_predicates |= written
-		all_registers |= util.rz_bv_to_ut32(registers)
+		init = hexil_log_operation(packet, &registers, .Condition in operation.attributes, init)
 		result = il_seq(result, effect)
 	}
-	return result
+	return il_seq(init, result) if init != nil else result
 }
 
 // Whether the packet starts at the address and its end is known.

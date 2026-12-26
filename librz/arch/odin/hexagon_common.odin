@@ -126,13 +126,12 @@ Hexagon_Container :: struct {
 	text:        [296]u8,
 }
 
-// The registers which the lifted instructions of a packet use, as bits.
+// The registers which the lifted instructions of a packet use, as bits. Those which
+// are written and the <reg>_tmp which are read are the ones of the current operation.
 Hexagon_Il_Statistics :: struct {
 	slot_cancelled:     ^util.Bit_Vector,
 	predicate_read:     ^util.Bit_Vector,
 	predicate_tmp_read: ^util.Bit_Vector,
-	// While the effect of an operation is built, predicate_written and
-	// general_written hold only what this operation writes.
 	predicate_written:  ^util.Bit_Vector,
 	general_read:       ^util.Bit_Vector,
 	general_tmp_read:   ^util.Bit_Vector,
