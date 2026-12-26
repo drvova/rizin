@@ -17,3 +17,19 @@ EXPECT_ERR=<<EOF
 ERROR: rz-run: invalid @<num>@ in `@32aaa`
 EOF
 RUN
+
+NAME=rz-run program after --
+FILE==
+CMDS=!rz-run -- echo a b
+EXPECT=<<EOF
+a b
+EOF
+RUN
+
+NAME=rz-run program after -- with a directive as argument
+FILE==
+CMDS=!rz-run -- echo aslr=no
+EXPECT=<<EOF
+aslr=no
+EOF
+RUN
