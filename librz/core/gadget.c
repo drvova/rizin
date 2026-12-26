@@ -1455,11 +1455,10 @@ static bool filter_gadget(RzCore *core, const ut8 *buf, RzGadgetSearchContext *c
 		const char *opst = aop.mnemonic;
 		if (opst) {
 			bool search_hit = false;
-			if (rx) {
-				int grep_find = rz_regex_contains(rx, opst, RZ_REGEX_ZERO_TERMINATED, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT);
-				search_hit = end && context->greparg && grep_find;
+			if (context->regexp) {
+				search_hit = rx && rz_regex_contains(rx, opst, RZ_REGEX_ZERO_TERMINATED, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT);
 			} else {
-				search_hit = end && context->greparg && strstr(opst, grep_str);
+				search_hit = end && strstr(opst, grep_str);
 			}
 			if (search_hit) {
 				update_search_context(context, &start, &end, &grep_str, rx_list, &rx, &count);
@@ -1468,15 +1467,9 @@ static bool filter_gadget(RzCore *core, const ut8 *buf, RzGadgetSearchContext *c
 		rz_analysis_op_fini(&aop);
 	}
 
-	bool pass = true;
-	if (context->regexp && rx) {
-		pass = false;
-	} else if (is_greparg && end) {
-		pass = false;
-	}
-
 	free(grep_str);
-	return pass;
+	// the fields of rx_list differ from those of greparg, as they can be separated by ",,"
+	return context->regexp ? !rx : !end;
 }
 
 static RzPVector /*<RzCoreAsmHit *>*/ *build_gadget_hitlist_raw(RzCore *core, ut8 *buf, ssize_t idx,

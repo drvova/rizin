@@ -4311,6 +4311,23 @@ EXPECT=<<EOF
 1959
 EOF
 RUN
+NAME=regular expressions for gadgets separated by two commas
+FILE=hex://5f5ec358c3
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+/R/q "pop,,pop,,ret"
+/R/q "pop;;ret"
+/R/q "ret,,pop"
+EOF
+EXPECT=<<EOF
+0x00000000: pop rdi; pop rsi; ret;
+0x00000000: pop rdi; pop rsi; ret;
+0x00000001: pop rsi; ret;
+0x00000003: pop rax; ret;
+EOF
+RUN
+
 NAME=gadget search help examples
 FILE=hex://5fc3
 CMDS=<<EOF
