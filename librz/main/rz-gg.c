@@ -561,7 +561,9 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 	rz_egg_finalize(egg);
 
 	if (show_asm) {
-		printf("%s\n", rz_egg_get_assembly(egg));
+		char *assembly = rz_egg_get_assembly(egg);
+		printf("%s\n", assembly);
+		free(assembly);
 	}
 
 	if (show_raw || show_hex || show_execute) {
