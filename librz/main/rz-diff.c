@@ -3118,9 +3118,10 @@ static bool rz_diff_hex_visual(DiffContext *ctx) {
 		if (!rz_diff_draw_tui(&hview, show_help)) {
 			break;
 		}
-		seekmin = seek_min_value(&hview);
 		read = rz_cons_readchar(console);
 		pressed = rz_cons_arrow_to_hjkl(console, read);
+		// the size of the screen can change while it waits for a key
+		seekmin = seek_min_value(&hview);
 
 		if (show_help && (pressed == 'q' || pressed == 'Q')) {
 			// allow to close the help without closing the util
