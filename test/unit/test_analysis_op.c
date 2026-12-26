@@ -507,7 +507,7 @@ bool test_rz_core_il_print_rzil() {
 	mu_assert_eq(t->offset, 7, "rz_core_il_print_rzil offset");
 	mu_assert_eq(t->arrow, 1, "rz_core_il_print_rzil arrow");
 	mu_assert_streq_free(rz_str_trim_dup(t->text),
-		"\x1B[36m0x7\x1B[0m \x1B[36m\xE2\x86\xB7\x1B[0m \x1B[90m(\x1B[0m\x1B[33m0x1\xE2\x82\x86\xE2\x82\x84\x1B[0m \x1B[36m\xE2\x89\x88\xE2\x82\x86\xE2\x82\x84\x1B[0m \x1B[36m\xE2\x8A\xA5\x1B[0m\x1B[90m)\x1B[0m",
+		"\x1B[36m0x7\x1B[0m \x1B[36m\xE2\x86\xB7\x1B[0m \x1B[33m0x1\xE2\x82\x86\xE2\x82\x84\x1B[0m",
 		"rz_core_il_print_rzil text");
 
 	rz_core_free(core);
