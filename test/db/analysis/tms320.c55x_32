@@ -446,7 +446,7 @@ EOF
 EXPECT=<<EOF
 arch     tms320
 cpu      c55x
-16
+15
 int main(int argc @ ar4);
 arg int argc @ ar4
 4
@@ -474,7 +474,7 @@ afi @ dbg.main~^args
 EOF
 EXPECT=<<EOF
 cpu      c55x
-16
+15
 int main(int argc @ ar4);
 arg int argc @ ar4
 4
@@ -496,7 +496,7 @@ afi @ dbg.main~^args
 EOF
 EXPECT=<<EOF
 cpu      c55x
-16
+15
 int main(int argc @ ar4);
 arg int argc @ ar4
 4
@@ -520,7 +520,7 @@ afi @ sym._main~^call-refs
 EOF
 EXPECT=<<EOF
 cpu      c55x
-16
+15
 int main(int argc, char **argv, char **envp);
 0
 8
@@ -564,7 +564,7 @@ afi @ sym._main~^stackframe:0
 EOF
 EXPECT=<<EOF
 cpu      c55x
-16
+15
 int main(int argc, char **argv, char **envp);
 0
 stackframe: 11

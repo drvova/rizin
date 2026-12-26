@@ -149,7 +149,7 @@ EOF
 EXPECT=<<EOF
 0x004004d1 86 flirt.malloc_assert.constprop.13
 0x00400527 35 flirt.gconv_release_step.part.1
-0x0040054a 79 flirt.length_mismatch
+0x0040054a 79 flirt.length_mismatch_1
 0x00400b70 613 flirt.get_common_indeces.constprop.1
 0x00400de0 1657 flirt.libc_start_main
 0x00401460 385 flirt.libc_check_standard_fds
@@ -212,7 +212,7 @@ EXPECT=<<EOF
 0x0042b6b0 1022 flirt.memcmp_sse2
 0x00447cf0 1568 flirt.handle_amd
 0x00448310 37 flirt.cache_sysconf
-0x00448380 9 flirt.wmemcpy
+0x00448380 9 flirt.wmemcpy_2
 0x004491d0 80 flirt.get_child_max
 0x004492c0 288 flirt.libc_open64
 0x004493e0 160 flirt.open64_nocancel
@@ -290,7 +290,7 @@ EXPECT=<<EOF
 0x00472480 102 flirt.strtok_r
 0x00472cc0 218 flirt.argz_create_sep
 0x00472da0 183 flirt.argz_add_sep
-0x00473890 9 flirt.wmemcpy_2
+0x00473890 9 flirt.wmemcpy
 0x004738a0 9 flirt.wmemcpy_1
 0x00473ab0 480 flirt.wcrtomb
 0x00473c90 806 flirt.wcsrtombs
@@ -331,7 +331,7 @@ EXPECT=<<EOF
 0x0047f5c0 240 flirt.dl_add_to_slotinfo
 0x0047f6b0 416 flirt.dl_get_origin
 0x0047f850 197 flirt.dl_scope_free
-0x00480690 48 flirt.length_mismatch_1
+0x00480690 48 flirt.length_mismatch
 0x004806c0 210 flirt.dl_exception_create
 0x004807a0 729 flirt.dl_exception_create_format
 0x00480a80 38 flirt.dl_exception_free
@@ -393,7 +393,7 @@ aaa
 Fs bins/flirt/elf-x86/libcurl.a.pat
 EOF
 EXPECT=<<EOF
-Found 148 FLIRT signatures via bins/flirt/elf-x86/libcurl.a.pat
+Found 162 FLIRT signatures via bins/flirt/elf-x86/libcurl.a.pat
 EOF
 RUN
 
@@ -404,7 +404,7 @@ aaa
 Fs bins/flirt/elf-x86/libcurl.a.sig
 EOF
 EXPECT=<<EOF
-Found 148 FLIRT signatures via bins/flirt/elf-x86/libcurl.a.sig
+Found 161 FLIRT signatures via bins/flirt/elf-x86/libcurl.a.sig
 EOF
 RUN
 
@@ -564,10 +564,10 @@ aaa
 afl~flirt
 EOF
 EXPECT=<<EOF
-0x00409c70    5 208          flirt.printf
-0x0046fc50    4 208  -> 201  flirt.printf_3
+0x00409c70    5 208          flirt.printf_3
+0x0046fc50    4 208  -> 201  flirt.printf_1
 0x0046fe50    4 208  -> 197  flirt.printf_2
-0x0046ffb0    4 208          flirt.printf_1
+0x0046ffb0    4 208          flirt.printf
 EOF
 RUN
 
@@ -581,10 +581,10 @@ afl~printf
 EOF
 EXPECT=<<EOF
 Applying elf/x86/64/match.sig signature file
-0x00409c70    5 208          flirt.printf
-0x0046fc50    4 208  -> 201  flirt.printf_3
+0x00409c70    5 208          flirt.printf_3
+0x0046fc50    4 208  -> 201  flirt.printf_1
 0x0046fe50    4 208  -> 197  flirt.printf_2
-0x0046ffb0    4 208          flirt.printf_1
+0x0046ffb0    4 208          flirt.printf
 EOF
 RUN
 

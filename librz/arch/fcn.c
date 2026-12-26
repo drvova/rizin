@@ -1073,11 +1073,9 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			break;
 		}
 		ut64 bytes_read = sizeof(buf);
-		ret = read_ahead(&read_ahead_cache, analysis, at, buf, bytes_read);
-
-		if (ret < 0) {
+		if (read_ahead(&read_ahead_cache, analysis, at, buf, bytes_read) < 0) {
 			RZ_LOG_ERROR("Failed to read ahead\n");
-			break;
+			gotoBeach(RZ_ANALYSIS_RET_ERROR);
 		}
 		if (isInvalidMemory(analysis, buf, bytes_read)) {
 			RZ_LOG_DEBUG("FFFF opcode at 0x%08" PFMT64x "\n", at);
@@ -1385,10 +1383,10 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 						.tasks = tasks
 					};
 					if (rz_analysis_get_jmptbl_info(analysis, fcn, bb, jmp_aop.addr, &params) || rz_analysis_get_delta_jmptbl_info(analysis, fcn, jmp_aop.addr, op.addr, &params)) {
-						ret = casetbl_addr == op.ptr
+						bool is_table = casetbl_addr == op.ptr
 							? rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params)
 							: rz_analysis_walkthrough_casetbl(analysis, fcn, bb, &params);
-						if (ret) {
+						if (is_table) {
 							analysis->lea_jmptbl_ip = jmp_aop.addr;
 						}
 					}
@@ -1521,10 +1519,8 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			rz_analysis_task_item_new(analysis, tasks, fcn, NULL, op.jump, sp);
 			if (continue_after_jump && (is_hexagon || (is_dalvik && op.cond == RZ_TYPE_COND_EXCEPTION))) {
 				rz_analysis_task_item_new(analysis, tasks, fcn, NULL, op.addr + op.size, sp);
-				gotoBeach(RZ_ANALYSIS_RET_BRANCH);
 			}
-			goto beach;
-			break;
+			gotoBeach(RZ_ANALYSIS_RET_BRANCH);
 		case RZ_ANALYSIS_OP_TYPE_SUB:
 			if (op.val != UT64_MAX && op.val > 0 && op.val < analysis->opt.jmptbl_maxcount) {
 				// if register is not stack
@@ -1631,7 +1627,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			// presumably because each opcode would get revisited
 			// (and already covered by a bb) many times
 			if (!is_dalvik) {
-				goto beach;
+				gotoBeach(RZ_ANALYSIS_RET_BRANCH);
 			}
 			// For some reason, branch delayed code (MIPS) needs to continue
 			break;
@@ -1688,7 +1684,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 					.sp = sp,
 					.tasks = tasks
 				};
-				ret = rz_analysis_walkthrough_arm_thumb1_case_uqi_table(analysis, fcn, bb, &params);
+				rz_analysis_walkthrough_arm_thumb1_case_uqi_table(analysis, fcn, bb, &params);
 				gotoBeach(RZ_ANALYSIS_RET_BRANCH);
 			}
 			break;
@@ -1731,7 +1727,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				// op.ireg since rip relative addressing produces way too many false positives otherwise
 				// op.ireg is 0 for rip relative, "rax", etc otherwise
 				if (is_x86 && analysis->bits == 32 && x86_call_pop_jmptbl(analysis, fcn, bb, &op, &params)) {
-					ret = rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
+					rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
 				} else if (op.ptr != UT64_MAX && op.ireg) { // direct jump
 					if (rz_analysis_get_jmptbl_info(analysis, fcn, bb, op.addr, &params)) {
 						bool case_table = false;
@@ -1747,18 +1743,18 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 								//	jmp dword [reg*4 + jump_table]
 								params.casetbl_loc = prev_op.disp;
 								if (rz_analysis_walkthrough_casetbl(analysis, fcn, bb, &params)) {
-									ret = case_table = true;
+									case_table = true;
 								}
 							}
 						}
 						rz_analysis_op_fini(&prev_op);
 						if (!case_table) {
-							ret = rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
+							rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
 						}
 					}
 				} else if (op.ptr != UT64_MAX && op.reg) { // direct jump
 					if (rz_analysis_get_jmptbl_info(analysis, fcn, bb, op.addr, &params)) {
-						ret = rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
+						rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
 					}
 				} else if (movdisp != UT64_MAX) {
 					ut64 lea_op_off = UT64_MAX;
@@ -1784,7 +1780,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 					}
 					params.jmptbl_loc = params.jmptbl_off + movdisp;
 					params.entry_size = movscale;
-					ret = rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
+					rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
 					analysis->cmpval = UT64_MAX;
 				} else if (is_arm) {
 					params.jmptbl_loc = op.addr + op.size;
@@ -1799,7 +1795,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 							params.table_count += analysis->cmpval;
 						}
 						params.entry_size = 1;
-						ret = rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
+						rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
 						// skip inlined jumptable
 						idx += params.table_count;
 					} else if (op.ptrsize == 2) { // LDRH on thumb/arm
@@ -1811,7 +1807,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 							params.table_count += analysis->cmpval;
 						}
 						params.entry_size = 2;
-						ret = rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
+						rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params);
 						// skip inlined jumptable
 						idx += (params.table_count * 2);
 					}
@@ -1865,7 +1861,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				op.jump = last_push_addr;
 				bb->jump = op.jump;
 				rz_analysis_task_item_new(analysis, tasks, fcn, NULL, op.jump, sp);
-				goto beach;
+				gotoBeach(RZ_ANALYSIS_RET_BRANCH);
 			}
 			if (op.cond == RZ_TYPE_COND_AL) {
 				RZ_LOG_DEBUG("RET 0x%08" PFMT64x ". overlap=%s %" PFMT64u " %" PFMT64u "\n",
@@ -1943,26 +1939,33 @@ RZ_API bool rz_analysis_task_item_new(RZ_NONNULL RzAnalysis *analysis, RZ_NONNUL
 	return rz_vector_push(tasks, &item);
 }
 
+/**
+ * \brief Analyze the blocks of the tasks, and the ones which these branch to.
+ *
+ * A jump to a block which was analyzed before is an error for that task only,
+ * it must not hide that other blocks were analyzed.
+ *
+ * \return RZ_ANALYSIS_RET_END if at least one block was analyzed to its end or a branch,
+ * otherwise the result of the last task.
+ */
 static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop) {
 	int ret = RZ_ANALYSIS_RET_ERROR;
 	while (!rz_vector_empty(tasks)) {
 		RzAnalysisTaskItem item;
 		rz_vector_pop(tasks, &item);
 		RzAnalysis *analysis = item.fcn->analysis;
-		int r = run_basic_block_analysis(&item, tasks, keep_entry_nop);
+		RzAnalysisBBEndCause r = run_basic_block_analysis(&item, tasks, keep_entry_nop);
 		switch (r) {
 		case RZ_ANALYSIS_RET_BRANCH:
 		case RZ_ANALYSIS_RET_COND:
-			continue;
+		case RZ_ANALYSIS_RET_END:
+			ret = RZ_ANALYSIS_RET_END;
+			break;
 		case RZ_ANALYSIS_RET_NOP:
 		case RZ_ANALYSIS_RET_ERROR:
 			if (ret != RZ_ANALYSIS_RET_END) {
 				ret = r;
 			}
-			break;
-		case RZ_ANALYSIS_RET_END:
-		default:
-			ret = r;
 			break;
 		}
 		if (rz_interrupt_is_breaked(analysis->intr)) {

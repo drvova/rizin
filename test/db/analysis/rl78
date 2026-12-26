@@ -433,7 +433,8 @@ EXPECT=<<EOF
 0x0000077c   13 132          entry0
 0x00000800    1 11           sym._rl78_run_preinit_array
 0x0000080b    1 11           sym._rl78_run_init_array
-0x00000816    7 40           sym._rl78_run_fini_array
+0x00000816    1 9            sym._rl78_run_fini_array
+0x0000081f    6 31           loc._rl78_run_inilist
 0x0000083e    1 8            sym._memcpy
 0x0000084e    3 11           sym._strlen
 0x0000086e    9 58           loc.__COM_lshl

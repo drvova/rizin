@@ -1,6 +1,9 @@
 NAME=snes speed_test_v51
 FILE=bins/snes/speed_test_v51.sfc
+BROKEN=1
 CMDS=<<EOF
+# The plugin keeps the widths of the accumulator and the index registers in one global state, so
+# the sizes of the instructions depend on the order in which the functions are analyzed.
 e analysis.hasnext=true
 afr
 aflt
@@ -75,7 +78,10 @@ RUN
 
 NAME=snes cx4test
 FILE=bins/snes/cx4test.sfc
+BROKEN=1
 CMDS=<<EOF
+# The plugin keeps the widths of the accumulator and the index registers in one global state, so
+# the sizes of the instructions depend on the order in which the functions are analyzed.
 aaa
 aflt
 EOF

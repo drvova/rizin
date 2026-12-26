@@ -1103,6 +1103,7 @@ fail: 0x0000002c
 type: cjmp
 jump: 0x00000024
 0x00000000    4 56           fcn.00000000
+0x0000003c    1 12           fcn.0000003c
 EOF
 RUN
 

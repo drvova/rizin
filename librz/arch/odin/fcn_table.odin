@@ -71,13 +71,6 @@ fcn_table_params :: proc "contextless" (run: ^Fcn_Run, table, entry_size: u64) -
 }
 
 @(private = "file")
-walk_table :: proc "contextless" (run: ^Fcn_Run, params: ^Analysis_Jmp_Table_Params) -> bool {
-	is_valid := rz_analysis_walkthrough_jmptbl(run.analysis, run.function, run.block, params)
-	run.result = c.int(is_valid)
-	return bool(is_valid)
-}
-
-@(private = "file")
 Delta_Table :: struct {
 	jump_addr:         u64,
 	table, case_table: u64,
@@ -228,14 +221,8 @@ fcn_follow_delta_table :: proc "contextless" (run: ^Fcn_Run) {
 	   !rz_analysis_get_delta_jmptbl_info(analysis, function, table.jump_addr, op.addr, &params) {
 		return
 	}
-	is_valid: bool
-	if table.case_table == base {
-		is_valid = walk_table(run, &params)
-	} else {
-		is_valid = bool(rz_analysis_walkthrough_casetbl(analysis, function, block, &params))
-		run.result = c.int(is_valid)
-	}
-	if is_valid {
+	walk := rz_analysis_walkthrough_jmptbl if table.case_table == base else rz_analysis_walkthrough_casetbl
+	if walk(analysis, function, block, &params) {
 		analysis.lea_jmptbl_ip = table.jump_addr
 	}
 }
@@ -274,16 +261,16 @@ fcn_follow_table :: proc "contextless" (run: ^Fcn_Run) {
 	params := fcn_table_params(run, u64(op.ptr), u64(analysis.bits >> 3))
 	switch {
 	case run.is_x86 && analysis.bits == 32 && find_call_pop_table(run, &params):
-		walk_table(run, &params)
+		rz_analysis_walkthrough_jmptbl(analysis, function, block, &params)
 	case op.ptr != -1 && op.ireg != nil:
 		// An address relative to the PC has no index.
 		if rz_analysis_get_jmptbl_info(analysis, function, block, op.addr, &params) &&
 		   !walk_preceding_case_table(run, &params) {
-			walk_table(run, &params)
+			rz_analysis_walkthrough_jmptbl(analysis, function, block, &params)
 		}
 	case op.ptr != -1 && op.reg != nil:
 		if rz_analysis_get_jmptbl_info(analysis, function, block, op.addr, &params) {
-			walk_table(run, &params)
+			rz_analysis_walkthrough_jmptbl(analysis, function, block, &params)
 		}
 	case run.table_disp != max(u64):
 		params.jmptbl_off = loaded_address(run)
@@ -293,7 +280,7 @@ fcn_follow_table :: proc "contextless" (run: ^Fcn_Run) {
 		}
 		params.jmptbl_loc = params.jmptbl_off + run.table_disp
 		params.entry_size = run.table_scale
-		walk_table(run, &params)
+		rz_analysis_walkthrough_jmptbl(analysis, function, block, &params)
 		analysis.cmpval = max(u64)
 	case run.is_arm && (op.ptrsize == 1 || op.ptrsize == 2):
 		// TBB and TBH, whose table is behind the instruction.
@@ -305,7 +292,7 @@ fcn_follow_table :: proc "contextless" (run: ^Fcn_Run) {
 		if op.ptrsize == 2 {
 			params.table_count += 1
 		}
-		walk_table(run, &params)
+		rz_analysis_walkthrough_jmptbl(analysis, function, block, &params)
 		run.offset += c.int(u32(params.table_count * params.entry_size))
 	}
 }
@@ -366,11 +353,7 @@ walk_preceding_case_table :: proc "contextless" (run: ^Fcn_Run, params: ^Analysi
 		return false
 	}
 	params.casetbl_loc = op.disp
-	if !rz_analysis_walkthrough_casetbl(analysis, run.function, run.block, params) {
-		return false
-	}
-	run.result = 1
-	return true
+	return bool(rz_analysis_walkthrough_casetbl(analysis, run.function, run.block, params))
 }
 
 // Returns the value which a block before the current one compares the index of the

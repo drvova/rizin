@@ -127,7 +127,8 @@ EXPECT=<<EOF
 0x00015ad0    7 136  -> 132  fcn.00015ad0
 0x00015bb0    3 21           fcn.00015bb0
 0x00015bd0    3 21           fcn.00015bd0
-0x00015c80    7 161  -> 158  sym._obstack_begin
+0x00015bf0    6 144  -> 141  fcn.00015bf0
+0x00015c80    1 17           sym._obstack_begin
 0x00015ca0    1 21           sym._obstack_begin_1
 0x00015cc0    8 256  -> 250  sym._obstack_newchunk
 0x00015dc0    8 55   -> 45   sym._obstack_allocated_p

@@ -391,7 +391,7 @@ arch     tms320
 cpu      c54x
 bintype  coff
 endian   LE
-13
+12
 1
 EOF
 RUN

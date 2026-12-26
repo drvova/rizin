@@ -59,7 +59,7 @@ EXPECT=<<EOF
 0x000010c0    4 41   -> 34   sym.deregister_tm_clones
 0x000010f0    4 57   -> 51   sym.register_tm_clones
 0x00001130    5 57   -> 54   sym.__do_global_dtors_aux
-0x00001170    1 9            entry.init0
+0x00001170    1 9            sym.frame_dummy
 0x00001180    5 170          dbg.fn1
 0x00001230    1 48           dbg.new_some
 0x00001260    6 335          dbg.main

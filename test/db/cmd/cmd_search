@@ -1300,11 +1300,11 @@ e search.to=0x2b
 /rxj
 EOF
 EXPECT=<<EOF
-[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":5,"to":272,"type":"CODE","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"jmp 0x110"},{"from":10,"to":512,"type":"DATA","disasm":"mov eax, dword [0x00000200]"},{"from":16,"to":516,"type":"MEM_WRITE","disasm":"mov dword [0x00000204], eax","comment":"store"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"},{"from":28,"to":524,"type":"DATA","disasm":"lea rax, qword [0x0000020c]"},{"from":35,"to":528,"type":"DATA","disasm":"mov dword [rsp], 0x210"}]
-[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"}]
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call fcn.00000100"},{"from":5,"to":272,"type":"CODE","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"jmp 0x110"},{"from":10,"to":512,"type":"DATA","disasm":"mov eax, dword [0x00000200]"},{"from":16,"to":516,"type":"MEM_WRITE","disasm":"mov dword [0x00000204], eax","comment":"store"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"},{"from":28,"to":524,"type":"DATA","disasm":"lea rax, qword [0x0000020c]"},{"from":35,"to":528,"type":"DATA","disasm":"mov dword [rsp], 0x210"}]
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call fcn.00000100"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"}]
 [{"from":10,"to":512,"type":"DATA","disasm":"mov eax, dword [0x00000200]"}]
 [{"from":16,"to":516,"type":"MEM_WRITE","disasm":"mov dword [0x00000204], eax","comment":"store"}]
-[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":5,"to":272,"type":"CODE","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"jmp 0x110"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"}]
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call fcn.00000100"},{"from":5,"to":272,"type":"CODE","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"jmp 0x110"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"}]
 EOF
 RUN
 

@@ -247,9 +247,10 @@ afl
 EOF
 EXPECT=<<EOF
 0xfff40000    1 94           entry0
-0xfff4005e    7 75   -> 42   sym._rx_run_preinit_array
+0xfff4005e    1 16           sym._rx_run_preinit_array
 0xfff4006e    1 18           sym._rx_run_init_array
 0xfff40080    1 15           sym._rx_run_fini_array
+0xfff4008f    6 26           loc._rx_run_inilist
 0xfff400b0    4 32           sym._deregister_tm_clones
 0xfff400d0    4 43           sym._register_tm_clones
 0xfff400fb    5 43           sym.___do_global_dtors_aux

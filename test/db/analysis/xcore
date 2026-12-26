@@ -26,7 +26,7 @@ EXPECT=<<EOF
 |       `-> 0x0004035e      int   r11, res[r0]
 |           0x00040360      chkct res[r0], 1
 |           0x00040362      ldc   r0, 5
-|           0x00040364      bl    0x16e
+|           0x00040364      bl    0x16e                                ; sym.delay_ticks
 |           0x00040368      ldaw  r11, cp[0]
 |           0x0004036c      ldc   r0, 0
 |           0x0004036e      ldc   r1, 0x20
@@ -157,17 +157,18 @@ family: cpu
               |                   |
               '-. .---------------'
                 | |
-          .------------------.
-          |  0x4035e         |
-          | int r11, res[r0] |
-          | chkct res[r0], 1 |
-          | ldc r0, 5        |
-          | bl 0x16e         |
-          | ldaw r11, cp[0]  |
-          | ldc r0, 0        |
-          | ldc r1, 0x20     |
-          | ldc r4, 2        |
-          `------------------'
+          .-------------------.
+          |  0x4035e          |
+          | int r11, res[r0]  |
+          | chkct res[r0], 1  |
+          | ldc r0, 5         |
+          | ; sym.delay_ticks |
+          | bl 0x16e          |
+          | ldaw r11, cp[0]   |
+          | ldc r0, 0         |
+          | ldc r1, 0x20      |
+          | ldc r4, 2         |
+          `-------------------'
               v
               |
               '--.

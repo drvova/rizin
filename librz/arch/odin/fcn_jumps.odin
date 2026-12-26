@@ -149,9 +149,8 @@ fcn_follow_jump :: proc "contextless" (run: ^Fcn_Run) -> Fcn_Step {
 	fcn_add_task(run, op.jump)
 	if analysis.opt.afterjmp != 0 && (run.is_hexagon || (run.is_dalvik && op.cond == .Exception)) {
 		fcn_add_task(run, next_addr(op))
-		return fcn_stop(run, .Branch)
 	}
-	return .Stop
+	return fcn_stop(run, .Branch)
 }
 
 fcn_follow_conditional_jump :: proc "contextless" (run: ^Fcn_Run) -> Fcn_Step {
@@ -197,7 +196,7 @@ fcn_follow_conditional_jump :: proc "contextless" (run: ^Fcn_Run) -> Fcn_Step {
 		return fcn_stop(run, .End)
 	}
 	// The next instruction gets its own block, except on Dalvik.
-	return .Proceed if run.is_dalvik else .Stop
+	return .Proceed if run.is_dalvik else fcn_stop(run, .Branch)
 }
 
 // Adds the reference to the callee, and returns whether the block ends because that
@@ -327,7 +326,7 @@ fcn_follow_return :: proc "contextless" (run: ^Fcn_Run) -> Fcn_Step {
 		op.jump = run.last_push_addr
 		run.block.jump = op.jump
 		fcn_add_task(run, op.jump)
-		return .Stop
+		return fcn_stop(run, .Branch)
 	}
 	if op.cond != .Al {
 		return .Proceed

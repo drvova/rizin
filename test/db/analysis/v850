@@ -30,27 +30,34 @@ EXPECT=<<EOF
 0x00103800   13 180          sym.___sfp
 0x001038b4    1 22           sym.__cleanup
 0x001038ca    3 20           sym.___sinit
+0x001038de    1 2            sym.___sfp_lock_acquire
+0x001038e0    1 2            sym.___sfp_lock_release
 0x001038e6    1 22           sym.___fp_lock_all
 0x001038fc    1 22           sym.___fp_unlock_all
 0x00103912    7 196          sym.__malloc_trim_r
 0x001039d6   41 668          sym.__free_r
 0x00103c72    8 72           sym.__fwalk
 0x00103cba    8 76           sym.__fwalk_reent
+0x00103d0c    1 8            sym.__localeconv_r
 0x00103d1c    6 122          sym.___swhatbuf_r
 0x00103d96   10 204          sym.___smakebuf_r
 0x00103e62  119 1806         sym.__malloc_r
+0x00104570    6 32           sym._memchr
 0x00104590    4 28           sym._memcpy
 0x001045ac    4 24           sym._memset
 0x001045c4    1 2            sym.___malloc_lock
 0x001045c6    1 2            sym.___malloc_unlock
 0x001045c8    9 106          sym.__Balloc
+0x00104632    3 30           sym.__Bfree
 0x00104650    9 198          sym.___multadd
 0x00104716   15 194          sym.___s2b
 0x001047d8   12 86           sym.___hi0bits
+0x0010482e   19 134          sym.___lo0bits
 0x001048b4    3 52           sym.___i2b
 0x001048e8   22 392          sym.___multiply
 0x00104a70   15 188          sym.___pow5mult
-0x00104b2c   21 342          sym.___lshift
+0x00104b2c   16 276          sym.___lshift
+0x00104c40    6 66           sym.___mcmp
 0x00104c82   28 470          sym.___mdiff
 0x00104e58   14 180          sym.___b2d
 0x00104f0c   12 272          sym.___d2b
@@ -61,6 +68,7 @@ EXPECT=<<EOF
 0x00105226    3 70           sym.___swrite
 0x0010526c    3 52           sym.___sseek
 0x001052a0    1 16           sym.___sclose
+0x001052b0    5 28           sym._strlen
 0x001052cc    3 18           loc.___trap0
 0x001052e0   12 132          sym.___sprint_r.part___0
 0x00105364    3 28           sym.___sprint_r
@@ -83,10 +91,12 @@ EXPECT=<<EOF
 0x0010675a   64 1032         sym.___sfvwrite_r
 0x00106b62    4 46           sym.__isatty_r
 0x00106b90    7 78           sym.__setlocale_r
+0x00106bde    1 12           sym.___locale_mb_cur_max
 0x00106bea    1 22           sym._setlocale
 0x00106c00    4 52           sym.__lseek_r
 0x00106c34    1 34           sym.__mbtowc_r
 0x00106c56    8 52           sym.___ascii_mbtowc
+0x00106c8a   10 68           sym._memmove
 0x00106cce    4 52           sym.__read_r
 0x00106d02   73 1322         sym.__realloc_r
 0x0010722c    5 100          sym.__sbrk
@@ -206,8 +216,7 @@ EXPECT=<<EOF
 0x00105f4c    1 24           sym._fseek
 0x00105f64   65 784          sym.__fseeko_r
 0x00106274    1 24           sym._fseeko
-0x0010628c    1 2            sym.__fstat_r
-0x0010628e    4 48           fcn.0010628e
+0x0010628c    4 50           sym.__fstat_r
 0x001062be   22 198          sym.__ftello_r
 0x00106384    1 18           sym._ftello
 0x00106396    8 72           sym.__fwalk
@@ -220,6 +229,7 @@ EXPECT=<<EOF
 0x00106628    1 18           sym._malloc
 0x0010663a    1 18           sym._free
 0x0010664c  119 1806         sym.__malloc_r
+0x00106d5a    6 32           sym._memchr
 0x00106d7a    4 28           sym._memcpy
 0x00106d96    4 24           sym._memset
 0x00106dae    1 2            sym.___malloc_lock
@@ -248,6 +258,7 @@ EXPECT=<<EOF
 0x00107638    3 70           sym.___swrite
 0x0010767e    3 52           sym.___sseek
 0x001076b2    1 16           sym.___sclose
+0x001076c2    6 40           sym._strchr
 0x001076ea    1 18           sym._strdup
 0x001076fc    3 48           sym.__strdup_r
 0x0010772c    5 1442 -> 68   sym.__strerror_r
@@ -255,7 +266,8 @@ EXPECT=<<EOF
 0x00107ce4    1 22           sym._strerror_l
 0x00107cfc    5 28           sym._strlen
 0x00107d64  217 6824 -> 3664 sym.__svfprintf_r
-0x0010980c   27 5436 -> 486  sym.___ssvfscanf_r
+0x0010980c   26 5436 -> 428  sym.___ssvfscanf_r
+0x00109a64    1 58           fcn.00109a64
 0x00109fce   55 3600 -> 844  fcn.00109fce
 0x0010ade0    1 18           sym._close
 0x0010adf2    1 24           sym._lseek
@@ -276,7 +288,9 @@ EXPECT=<<EOF
 0x0010ccb2    3 64           sym.__exit
 0x0010ccf2    4 46           sym.__close_r
 0x0010cd20   21 332          sym._quorem
-0x0010ce6c  245 5166 -> 5020 sym.__dtoa_r
+0x0010ce6c  245 5164 -> 5018 sym.__dtoa_r
+0x0010e298    1 2            sym.___env_lock
+0x0010e29a    1 2            sym.___env_unlock
 0x0010e29c    1 6            sym.___errno
 0x0010e2a2    7 60           sym._fileno
 0x0010e2de   15 146          sym.___sflags
@@ -288,32 +302,42 @@ EXPECT=<<EOF
 0x0010e86e    1 14           sym._iswspace
 0x0010e87c    3 30           sym._iswspace_l
 0x0010e89a    7 78           sym.__setlocale_r
+0x0010e8e8    1 12           sym.___locale_mb_cur_max
 0x0010e8f4    1 22           sym._setlocale
+0x0010e910    1 8            sym.__localeconv_r
 0x0010e920    4 52           sym.__lseek_r
 0x0010e954    5 92           sym.__mbrtowc_r
 0x0010e9b0    1 36           sym._mbrtowc
 0x0010e9d4    1 34           sym.__mbtowc_r
 0x0010e9f6    8 52           sym.___ascii_mbtowc
+0x0010ea2a   10 68           sym._memmove
 0x0010ea6e    9 106          sym.__Balloc
+0x0010ead8    3 30           sym.__Bfree
 0x0010eaf6    9 198          sym.___multadd
 0x0010ebbc   15 194          sym.___s2b
 0x0010ec7e   12 86           sym.___hi0bits
+0x0010ecd4   19 134          sym.___lo0bits
 0x0010ed5a    3 52           sym.___i2b
 0x0010ed8e   22 392          sym.___multiply
 0x0010ef16   15 188          sym.___pow5mult
-0x0010efd2   21 342          sym.___lshift
+0x0010efd2   16 276          sym.___lshift
+0x0010f0e6    6 66           sym.___mcmp
 0x0010f128   22 396          sym.___mdiff
 0x0010f2b4    7 74           sym.___ulp
 0x0010f2fe   14 180          sym.___b2d
 0x0010f3b2   12 272          sym.___d2b
 0x0010f4c2    4 148          sym.___ratio
 0x0010f556    5 114          sym.__mprec_log10
+0x0010f5c8    7 78           sym.___copybits
+0x0010f616    9 82           sym.___any_on
 0x0010f668    1 20           sym.__open
 0x0010f67c    8 108          sym.__putc_r
 0x0010f6e8    1 22           sym._putc
 0x0010f6fe    4 52           sym.__read_r
 0x0010f732   73 1322         sym.__realloc_r
 0x0010fc5c    5 100          sym.__sbrk
+0x0010fd68    1 6            sym._nanf
+0x0010fda0    9 68           sym._strncmp
 0x0010fde4    4 98           sym._sulp
 0x0010fe46  284 5280 -> 4940 sym.__strtod_l
 0x001112e6    1 18           sym.__strtod_r
@@ -362,11 +386,14 @@ EXPECT=<<EOF
 0x00114e36   17 198          sym.___fputwc
 0x00114efc    3 44           sym.__fputwc_r
 0x00114f28    6 94           sym._fputwc
-0x00115072  134 1998         sym.___gethex
+0x00114f86   15 176          sym._rshift
+0x00115072  128 1942         sym.___gethex
+0x00115808    7 56           sym.___match
 0x00115840   44 612          sym.___hexnan
 0x00115aa4    1 4            sym.__isatty
 0x00115aac    1 24           sym.__lseek
 0x00115ac4    1 22           sym.__read
+0x00115ada    1 8            sym._nan
 0x00115ae2    6 46           sym.__init_signal_r.part___0
 0x00115b10    3 26           sym.__init_signal_r
 0x00115b2a    8 92           sym.__signal_r
