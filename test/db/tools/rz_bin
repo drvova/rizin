@@ -1504,6 +1504,14 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=rz-bin -wj
+FILE==
+CMDS=!rz-bin -wj bins/pe/microsoft_seh_tests/x64/xcpt4.exe | cut -c 1-117
+EXPECT=<<EOF
+{"trycatch":[{"source":5368713408,"from":5368713425,"to":5368713431,"handler":5368729248,"filter":0},{"source":536871
+EOF
+RUN
+
 NAME=rz-bin -Pj without a PDB
 FILE==
 CMDS=!rz-bin -Pj bins/pe/a.exe

@@ -131,6 +131,9 @@ static ut32 actions2mask(ut64 action) {
 	if (action & RZ_BIN_REQ_BASEFIND) {
 		res |= RZ_CORE_BIN_ACC_BASEFIND;
 	}
+	if (action & RZ_BIN_REQ_TRYCATCH) {
+		res |= RZ_CORE_BIN_ACC_TRYCATCH;
+	}
 	return res;
 }
 
