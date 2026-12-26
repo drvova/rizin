@@ -26,12 +26,15 @@
 // s/index/base|reg/
 #define HASMEMINDEX(x)   (insn->detail->arm.operands[x].mem.index != ARM_REG_INVALID)
 #define ISMEMINDEXSUB(x) insn->detail->arm.operands[x].subtracted
-#define MEMDISP(x)       (ISMEMINDEXSUB(x) ? -insn->detail->arm.operands[x].mem.disp : insn->detail->arm.operands[x].mem.disp)
 #define MEMDISP_BV(x)    (HASMEMINDEX(x) ? REG_VAL(insn->detail->arm.operands[x].mem.index) : U32(MEMDISP(x)))
 #define ISIMM(x)         (insn->detail->arm.operands[x].type == ARM_OP_IMM || insn->detail->arm.operands[x].type == ARM_OP_FP)
 #define ISREG(x)         (insn->detail->arm.operands[x].type == ARM_OP_REG)
 #if CS_NEXT_VERSION >= 6
+#define MEMDISP(x)    (ISMEMINDEXSUB(x) ? -insn->detail->arm.operands[x].mem.disp : insn->detail->arm.operands[x].mem.disp)
 #define ISPSRFLAGS(x) (insn->detail->arm.operands[x].type == ARM_OP_CPSR || insn->detail->arm.operands[x].type == ARM_OP_SPSR)
+#else
+// The displacement of ldrd, ldrh, ldrsb and others is negative already if subtracted is set
+#define MEMDISP(x) (ISMEMINDEXSUB(x) && insn->detail->arm.operands[x].mem.disp > 0 ? -insn->detail->arm.operands[x].mem.disp : insn->detail->arm.operands[x].mem.disp)
 #endif
 #define ISMEM(x)   (insn->detail->arm.operands[x].type == ARM_OP_MEM)
 #define ISFPIMM(x) (insn->detail->arm.operands[x].type == ARM_OP_FP)

@@ -668,11 +668,68 @@ static RzILOpBitVector *arg(cs_insn *insn, bool is_thumb, int n, RZ_NULLABLE RzI
 #define ARG(n)          ARG_C(n, NULL)
 
 /**
- * \brief Address of the memory operand \p n of a load, which aligns the PC as base
+ * \brief The index register of the memory operand \p n
+ */
+static arm_reg mem_index(cs_insn *insn, ut32 n) {
+#if CS_NEXT_VERSION < 6
+	// The offset of a post-indexed access is an operand of its own
+	if (n + 1 < OPCOUNT()) {
+		return ISREG(n + 1) ? REGID(n + 1) : ARM_REG_INVALID;
+	}
+#endif
+	return INSOP(n).mem.index;
+}
+
+/**
+ * \brief Whether the access through the memory operand \p n is post-indexed
+ */
+static bool is_post_indexed(cs_insn *insn, ut32 n) {
+#if CS_NEXT_VERSION < 6
+	return n + 1 < OPCOUNT();
+#else
+	return ISPOSTINDEX32();
+#endif
+}
+
+/**
+ * \brief Whether the access through the memory operand \p n changes its base
+ */
+static bool has_writeback(cs_insn *insn, ut32 n) {
+#if CS_NEXT_VERSION < 6
+	// writeback is not set for ldrt, strt and others that are always post-indexed
+	return ISWRITEBACK32() || is_post_indexed(insn, n);
+#else
+	return ISWRITEBACK32();
+#endif
+}
+
+/**
+ * \brief Address of the memory operand \p n, with the offset also if it is post-indexed
+ */
+static RZ_NULLABLE RzILOpBitVector *mem_addr(cs_insn *insn, bool is_thumb, int n) {
+#if CS_NEXT_VERSION < 6
+	if (is_post_indexed(insn, n)) {
+		RzILOpBitVector *base = ARG(n);
+		RzILOpBitVector *offset = ARG(n + 1);
+		if (!base || !offset) {
+			rz_il_op_pure_free(base);
+			rz_il_op_pure_free(offset);
+			return NULL;
+		}
+		// An immediate can be negative already
+		bool subtract = INSOP(n + 1).subtracted && !(ISIMM(n + 1) && IMM(n + 1) < 0);
+		return subtract ? SUB(base, offset) : ADD(base, offset);
+	}
+#endif
+	return ARG(n);
+}
+
+/**
+ * \brief As mem_addr(), but for a load, which aligns the PC as base
  */
 static RZ_NULLABLE RzILOpBitVector *load_addr(cs_insn *insn, bool is_thumb, int n) {
 	if (REGBASE(n) != ARM_REG_PC) {
-		return ARG(n);
+		return mem_addr(insn, is_thumb, n);
 	}
 	return arg_mem(U32(PCALIGN(insn->address, is_thumb) + MEMDISP(n)), &INSOP(n));
 }
@@ -891,8 +948,7 @@ static RzILOpEffect *add_sub(cs_insn *insn, bool is_thumb) {
 	}
 	RzILOpEffect *set = write_reg(REGID(0), res);
 	bool update_flags = insn->detail->arm.update_flags;
-	if (!strcmp(insn->mnemonic, "adc") || !strcmp(insn->mnemonic, "rsc") || !strcmp(insn->mnemonic, "sbc") ||
-		!strcmp(insn->mnemonic, "adc.w") || !strcmp(insn->mnemonic, "sbc.w")) {
+	if (with_carry && insn->mnemonic[3] != 's') {
 		// capstone is wrong about this, only the <...>s variants set flags
 		update_flags = false;
 	}
@@ -945,8 +1001,8 @@ static RzILOpEffect *ldr(cs_insn *insn, bool is_thumb) {
 		return NULL;
 	}
 	arm_reg base = REGBASE(mem_idx);
-	arm_reg index = INSOP(mem_idx).mem.index;
-	bool writeback = ISWRITEBACK32();
+	arm_reg index = mem_index(insn, mem_idx);
+	bool writeback = has_writeback(insn, mem_idx);
 	if (writeback && !is_writable_reg(base)) {
 		// 'ldrb r0, [pc, 0x104]!' (0401ffe5) for example is unpredictable
 		return NULL;
@@ -956,7 +1012,7 @@ static RzILOpEffect *ldr(cs_insn *insn, bool is_thumb) {
 		return NULL;
 	}
 	RzILOpEffect *writeback_eff = NULL;
-	bool writeback_post = ISPOSTINDEX32();
+	bool writeback_post = is_post_indexed(insn, mem_idx);
 	if (writeback) {
 		writeback_eff = write_reg(base, addr);
 		if (writeback_post && !is_double && index == REGID(0)) {
@@ -1031,16 +1087,16 @@ static RzILOpEffect *str(cs_insn *insn, bool is_thumb) {
 	if (!ISREG(0) || !ISMEM(mem_idx)) {
 		return NULL;
 	}
-	bool writeback = ISWRITEBACK32();
+	bool writeback = has_writeback(insn, mem_idx);
 	if (writeback && !is_writable_reg(REGBASE(mem_idx))) {
 		return NULL;
 	}
-	RzILOpBitVector *addr = ARG(mem_idx);
+	RzILOpBitVector *addr = mem_addr(insn, is_thumb, mem_idx);
 	if (!addr) {
 		return NULL;
 	}
 	RzILOpEffect *writeback_eff = NULL;
-	bool writeback_post = ISPOSTINDEX32();
+	bool writeback_post = is_post_indexed(insn, mem_idx);
 	if (writeback) {
 		writeback_eff = write_reg(REGBASE(mem_idx), addr);
 		addr = MEMBASE(mem_idx);
@@ -3461,6 +3517,16 @@ static RzILOpBitVector *fp_default_nan(RzFloatFormat fmt) {
 }
 
 /**
+ * \brief The LET variable \p name, or a zero of the same sign if \p v is zero or denormal
+ */
+static RzILOpBitVector *zero_if_denormal(RzFloatFormat fmt, const char *name, RZ_OWN RzILOpBitVector *v) {
+	ut32 bits = fmt_bits(fmt);
+	return ITE(IS_ZERO(LOGAND(v, UN(bits, fp_exponent_mask(fmt)))),
+		LOGAND(VARLP(name), UN(bits, 1ull << (bits - 1))),
+		VARLP(name));
+}
+
+/**
  * \brief \p v as Advanced SIMD takes and gives it: a zero of the same sign if it is denormal
  */
 static RzILOpBitVector *simd_flush(RzFloatFormat fmt, RZ_OWN RzILOpBitVector *v) {
@@ -3468,11 +3534,7 @@ static RzILOpBitVector *simd_flush(RzFloatFormat fmt, RZ_OWN RzILOpBitVector *v)
 		// Only FZ16 would flush them
 		return v;
 	}
-	ut32 bits = fmt_bits(fmt);
-	return LET("v", v,
-		ITE(IS_ZERO(LOGAND(VARLP("v"), UN(bits, fp_exponent_mask(fmt)))),
-			LOGAND(VARLP("v"), UN(bits, 1ull << (bits - 1))),
-			VARLP("v")));
+	return LET("v", v, zero_if_denormal(fmt, "v", VARLP("v")));
 }
 
 /**
@@ -3512,12 +3574,22 @@ static RzILOpBitVector *fp_arith(ut32 id, RzFloatFormat fmt, bool vfp, RZ_OWN Rz
 		r = vfp ? FMUL_DYN_RMODE(fpscr_rmode(), x, y) : FMUL(RZ_FLOAT_RMODE_RNE, x, y);
 		break;
 	}
+	RzILOpBitVector *number;
+	if (vfp || fmt == RZ_FLOAT_IEEE754_BIN_16) {
+		number = VARLP("r");
+	} else if (id == ARM_INS_VMUL) {
+		// It is flushed if it is too small before it is rounded. Sums and differences that small are exact.
+		RzILOpFloat *truncated = FMUL(RZ_FLOAT_RMODE_RTZ, BV2F(fmt, VARLP("x")), BV2F(fmt, VARLP("y")));
+		number = zero_if_denormal(fmt, "r", F2BV(truncated));
+	} else {
+		number = simd_flush(fmt, VARLP("r"));
+	}
 	return LET("x", vfp ? a : simd_flush(fmt, a),
 		LET("y", vfp ? b : simd_flush(fmt, b),
 			LET("r", F2BV(r),
 				ITE(IS_FNAN(BV2F(fmt, VARLP("r"))),
 					vfp ? vfp_nan(fmt) : fp_default_nan(fmt),
-					vfp ? VARLP("r") : simd_flush(fmt, VARLP("r"))))));
+					number))));
 }
 
 /**
@@ -3673,15 +3745,11 @@ static RzILOpBitVector *neon_elem_addr(cs_insn *insn, const NeonList *list, ut32
  * \brief Append the writeback of a VLDn or VSTn that transfers \p size bytes to \p eff
  */
 static RzILOpEffect *neon_writeback(cs_insn *insn, const NeonList *list, RZ_OWN RzILOpEffect *eff, ut32 size) {
-	if (!ISWRITEBACK32()) {
+	if (!has_writeback(insn, list->regs)) {
 		return eff;
 	}
 	arm_reg base = REGBASE(list->regs);
-#if CS_NEXT_VERSION >= 6
-	arm_reg index = INSOP(list->regs).mem.index;
-#else
-	arm_reg index = list->regs + 1 < OPCOUNT() && ISREG(list->regs + 1) ? REGID(list->regs + 1) : ARM_REG_INVALID;
-#endif
+	arm_reg index = mem_index(insn, list->regs);
 	return SEQ2(eff, write_reg(base, ADD(read_reg(0, base), is_writable_reg(index) ? read_reg(0, index) : U32(size))));
 }
 
@@ -3884,17 +3952,27 @@ static RzILOpEffect *vcvt(cs_insn *insn, bool is_thumb) {
 	}
 #if CS_API_MAJOR > 4
 	if (insn->id == ARM_INS_VCVTB || insn->id == ARM_INS_VCVTT) {
+		// They have a half of an S register, or in MVE a half of each word of a Q register
 		bool top = insn->id == ARM_INS_VCVTT;
-		RzILOpBitVector *src = REG(1);
-		if (from.bits == 16) {
-			src = UNSIGNED(16, top ? SHIFTR0(src, UN(5, 16)) : src);
+		bool mve = REG_WIDTH(0) == 128;
+		if (mve != (REG_WIDTH(1) == 128)) {
+			return NULL;
 		}
-		RzILOpBitVector *res = cvt_elem(to, from, true, false, src);
-		if (to.bits == 16) {
-			// The other half stays
-			res = top ? APPEND(res, UNSIGNED(16, REG(0))) : APPEND(UNSIGNED(16, SHIFTR0(REG(0), UN(5, 16))), res);
+		RzILOpBitVector *vec = NULL;
+		for (ut32 i = 0; i < (mve ? 4 : 1); i++) {
+			RzILOpBitVector *src = mve ? read_reg_lane(REGID(1), i, 32) : REG(1);
+			if (from.bits == 16) {
+				src = UNSIGNED(16, top ? SHIFTR0(src, UN(5, 16)) : src);
+			}
+			RzILOpBitVector *res = cvt_elem(to, from, !mve, false, src);
+			if (to.bits == 16) {
+				// The other half stays
+				RzILOpBitVector *old = mve ? read_reg_lane(REGID(0), i, 32) : REG(0);
+				res = top ? APPEND(res, UNSIGNED(16, old)) : APPEND(UNSIGNED(16, SHIFTR0(old, UN(5, 16))), res);
+			}
+			vec = append_lane(vec, res);
 		}
-		return write_reg(REGID(0), res);
+		return write_reg(REGID(0), vec);
 	}
 	bool to_zero = insn->id != ARM_INS_VCVTR;
 #else
