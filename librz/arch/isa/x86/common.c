@@ -1531,11 +1531,8 @@ RZ_IPI RzILOpEffect *x86_il_st_push_ctx(RZ_OWN RZ_NONNULL RzILOpFloat *val, RzFl
 		ST_MOVE_RIGHT(0, 1),
 		x86_il_set_st_reg(X86_REG_ST0, val, val_format));
 
-	/* Set C1 if stack overflow. If stack overflow occurred, then the value of
-	 * stack TOP must be 0x7. */
-	RzILOpEffect *set_overflow = x86_il_set_fpu_flag(X86_FPU_C1, EQ(x86_il_get_fpu_stack_top(), UN(3, 7)));
-
-	return SEQ3(set_top, st_shift, set_overflow);
+	/* C1 is only set by a stack overflow, which would need the tag word */
+	return SEQ3(set_top, st_shift, x86_il_set_fpu_flag(X86_FPU_C1, IL_FALSE));
 }
 
 #define ST_MOVE_LEFT(l, r) x86_il_set_st_reg(X86_REG_ST##l, x86_il_get_st_reg(X86_REG_ST##r), RZ_FLOAT_IEEE754_BIN_80)
@@ -1560,11 +1557,7 @@ RZ_IPI RzILOpEffect *x86_il_st_pop() {
 		ST_MOVE_LEFT(5, 6),
 		ST_MOVE_LEFT(6, 7));
 
-	/* Set C1 if stack underflow. If stack underflow occurred, then the value of
-	 * stack TOP must be 0x0. */
-	RzILOpEffect *set_underflow = x86_il_set_fpu_flag(X86_FPU_C1, EQ(x86_il_get_fpu_stack_top(), UN(3, 0)));
-
-	return SEQ3(set_top, st_shift, set_underflow);
+	return SEQ3(set_top, st_shift, x86_il_set_fpu_flag(X86_FPU_C1, IL_FALSE));
 }
 
 RZ_IPI ILPureEffectPair x86_il_st_pop_with_val() {

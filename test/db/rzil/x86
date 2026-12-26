@@ -1397,7 +1397,7 @@ EXPECT=<<EOF
  PC: 0x0000000000000056
 - offset -     0    1    2    3    4    5    6    7    8    9    A    B    C    D    E    F  0123456789ABCDEF
 0x000002b0  -100   -1   -1   -1                                ....
- swd: 0x0200
+ swd: 0x0000
 - offset -     0    1    2    3    4    5    6    7    8    9    A    B    C    D    E    F  0123456789ABCDEF
 0x000002b0  -100   -1   -1   -1                                ....
  r8: 0x00000000ffff3456
@@ -1487,5 +1487,35 @@ EXPECT=<<EOF
  cs: 0x2000
  sp: 0x00fc
  PC: 0x1234
+EOF
+RUN
+
+NAME=x86 FPU initialization, condition code C1 after a push and a pop
+FILE=malloc://0x1000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx dbe3d9e8d9eed9c9ded9 @ 0x0
+aezi
+aezv fop 0x123
+aezv swd 0x200
+aezs 1
+aezv fop
+aezv swd
+aezs 1
+aezv swd
+aezs 2
+aezv swd
+aezs 1
+aezv swd
+EOF
+EXPECT=<<EOF
+fop = 0x123
+swd = 0x200
+ fop: 0x0000
+ swd: 0x0000
+ swd: 0x3800
+ swd: 0x3000
+ swd: 0x0000
 EOF
 RUN

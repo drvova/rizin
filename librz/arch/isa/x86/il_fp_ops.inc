@@ -31,8 +31,9 @@ IL_LIFTER(fninit) {
 	RzILOpEffect *set_tw = SETG(X86_REG_FPU_TW, UN(16, 0xffff));
 	RzILOpEffect *set_ip = SETG(X86_REG_FPU_IP, UN(64, 0x0));
 	RzILOpEffect *set_dp = SETG(X86_REG_FPU_DP, UN(64, 0x0));
+	RzILOpEffect *set_op = SETG(X86_REG_FPU_OP, UN(16, 0x0));
 
-	return SEQ5(set_cw, set_sw, set_tw, set_ip, set_dp);
+	return SEQ6(set_cw, set_sw, set_tw, set_ip, set_dp, set_op);
 }
 
 /**
