@@ -25,7 +25,7 @@ then_set_nz :: proc "contextless" (write: ^il.Effect, target: ^C28x_Operand) -> 
 @(private = "file")
 store16 :: proc "contextless" (target: ^C28x_Operand, value: ^il.Pure) -> ^il.Effect {
 	stored := il_varl("mv")
-	store := c28x_access(target, c28x_store(stored)) if c28x_is_memory(target) else c28x_write16(target, stored)
+	store := c28x_access(target, c28x_store(16, stored)) if c28x_is_memory(target) else c28x_write16(target, stored)
 	if store == nil {
 		il.rz_il_op_pure_free(value)
 		return nil
@@ -52,7 +52,7 @@ store_conditionally :: proc "contextless" (instruction: ^C28x_Instruction, bits:
 	}
 	store, flags: ^il.Effect
 	if c28x_is_memory(target) {
-		store, flags = c28x_store(il_varl("mv")), il_nop()
+		store, flags = c28x_store(bits, il_varl("mv")), il_nop()
 	} else {
 		name := c28x_register32(target) if bits == 32 else nil
 		store = il_setg(name, il_varl("mv")) if name != nil else c28x_write16(target, il_varl("mv"))
@@ -102,7 +102,7 @@ move :: proc "contextless" (instruction: ^C28x_Instruction, bits: u32) -> ^il.Ef
 	case value == nil:
 		return nil
 	case c28x_is_memory(target):
-		return c28x_access(target, c28x_store(value))
+		return c28x_access(target, c28x_store(bits, value))
 	case bits != 32:
 		return then_set_nz(c28x_write16(target, value, clear_high), target)
 	case name == nil:
@@ -253,7 +253,7 @@ store_byte :: proc "contextless" (ax, target: ^C28x_Operand) -> ^il.Effect {
 	in_low := il_logor(il_logand(il_varl("bw"), il_un(16, 0xff00)), il_dup(byte))
 	return il_seq(
 		il_setl("nw", il_ite(il_varl("bs"), in_high, in_low)),
-		c28x_store(il_varl("nw")) if c28x_is_memory(target) else c28x_write16(target, il_varl("nw")),
+		c28x_store(16, il_varl("nw")) if c28x_is_memory(target) else c28x_write16(target, il_varl("nw")),
 		set_nz_at_ax(target, "nw"),
 	)
 }
@@ -360,8 +360,8 @@ c28x_lift_movx :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Eff
 
 // The byte address of the location some words above the accessed one, to which the
 // instructions for delay lines copy the value.
-c28x_address_above :: proc "contextless" (words: u64) -> ^il.Pure {
-	return c28x_byte(il_add(il_varl(C28X_ADDRESS), il_un(32, words)))
+c28x_address_above :: proc "contextless" (words: u64, bits: u32) -> ^il.Pure {
+	return c28x_access_address(bits, il_add(il_varl(C28X_ADDRESS), il_un(32, words)))
 }
 
 c28x_lift_movdl :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect {
@@ -374,7 +374,7 @@ c28x_lift_movdl :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Ef
 		il_seq(
 			il_setl(C28X_VALUE, c28x_load(32)),
 			il_setg("xt", il_varl(C28X_VALUE)),
-			il_storew(c28x_address_above(2), il_varl(C28X_VALUE)),
+			il_storew(c28x_address_above(2, 32), il_varl(C28X_VALUE)),
 		),
 	)
 }
@@ -384,7 +384,7 @@ c28x_lift_dmov :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Eff
 	if instruction.nops != 1 || !c28x_is_memory(location) {
 		return nil
 	}
-	return c28x_access(location, il_storew(c28x_address_above(1), c28x_load(16)))
+	return c28x_access(location, il_storew(c28x_address_above(1, 16), c28x_load(16)))
 }
 
 // ZALR loads AH and sets AL to the half which rounds.
@@ -434,10 +434,10 @@ c28x_lift_push :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Eff
 		return status
 	}
 	if name := c28x_register32(source); name != nil {
-		return c28x_push_value(il_varg(name), 2)
+		return c28x_push_value(32, il_varg(name))
 	}
 	value := c28x_read16(source)
-	return c28x_push_value(value, 1) if value != nil else nil
+	return c28x_push_value(16, value) if value != nil else nil
 }
 
 c28x_lift_pop :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect {
@@ -449,9 +449,9 @@ c28x_lift_pop :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effe
 		return status
 	}
 	if name := c28x_register32(target); name != nil {
-		load := il_setg(name, il_loadw(32, c28x_byte(il_varg("sp"))))
+		load := il_setg(name, c28x_popped_value(32))
 		return il_seq(c28x_move_sp(-2), then_set_nz(load, target))
 	}
-	load := c28x_write16(target, il_loadw(16, c28x_byte(il_varg("sp"))))
+	load := c28x_write16(target, c28x_popped_value(16))
 	return il_seq(c28x_move_sp(-1), then_set_nz(load, target)) if load != nil else nil
 }

@@ -271,6 +271,22 @@ set_move_flags :: proc "contextless" (float: C28x_Float, local: cstring) -> ^il.
 	)
 }
 
+// The flags of MOV32 after its write of the local "mv". MOV32 RaL,mem32 completes a
+// binary64 number: NF and ZF are those of all of Ra, ZI is only cleared, by a low half
+// which is not zero, and NI stays.
+@(private = "file")
+set_mov32_flags :: proc "contextless" (target: ^C28x_Operand) -> ^il.Effect {
+	name, is_high := find_half(target)
+	if is_high {
+		return set_move_flags(C28X_BINARY32, "mv")
+	}
+	return il_seq(
+		il_setl("whole", il_varg(name)),
+		set_float_flags(C28X_BINARY64, "whole"),
+		il_setg("zi", il_and(il_varg("zi"), il_is_zero(il_varl("mv")))),
+	)
+}
+
 @(private = "file")
 read_stf :: proc "contextless" () -> ^il.Pure {
 	value := il_ite(il_varg("shdws"), il_un(32, 0x80000000), il_un(32, 0))
@@ -413,7 +429,7 @@ c28x_widen_float :: proc "contextless" (local: cstring) -> ^il.Pure {
 parallel_mov32 :: proc "contextless" (target, source: ^C28x_Operand) -> ^il.Effect {
 	switch {
 	case c28x_is_memory(target) && is_half(source):
-		return c28x_access_as(target, true, c28x_store(c28x_read_float(C28X_BINARY32, source)))
+		return c28x_access_as(target, true, c28x_store(32, c28x_read_float(C28X_BINARY32, source)))
 	case !c28x_is_memory(target) && c28x_is_memory(source) && is_half(target):
 		return c28x_access_as(source, true, load_mov32(target))
 	}
@@ -425,7 +441,7 @@ load_mov32 :: proc "contextless" (target: ^C28x_Operand) -> ^il.Effect {
 	return il_seq(
 		il_setl("mv", c28x_load(32)),
 		c28x_write_float(C28X_BINARY32, target, il_varl("mv")),
-		set_move_flags(C28X_BINARY32, "mv"),
+		set_mov32_flags(target),
 	)
 }
 
@@ -535,7 +551,7 @@ lift_macf32_memory :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il
 	// *XAR7++ is a fixed operand and no location, so it leaves ARP alone.
 	loads := il_seq(
 		il_setl("ma", c28x_load(32)),
-		il_setl("mb", il_loadw(32, c28x_byte(il_varg("xar7")))),
+		il_setl("mb", il_loadw(32, c28x_access_address(32, il_varg("xar7")))),
 		il_setg("xar7", il_add(il_varg("xar7"), il_un(32, 2))),
 	)
 	return il_seq(sum.read, c28x_access_as(&ops[2], true, loads), product.read, sum.write, product.write)
@@ -563,7 +579,7 @@ lift_mov32_plain :: proc "contextless" (target, source: ^C28x_Operand) -> ^il.Ef
 	case is_half(source):
 		value := c28x_read_float(C28X_BINARY32, source)
 		if c28x_is_memory(target) {
-			return c28x_access_as(target, true, c28x_store(value))
+			return c28x_access_as(target, true, c28x_store(32, value))
 		}
 		name := c28x_register32(target)
 		if name == nil {
@@ -579,7 +595,7 @@ lift_mov32_plain :: proc "contextless" (target, source: ^C28x_Operand) -> ^il.Ef
 		name := c28x_register32(source)
 		return c28x_write_float(C28X_BINARY32, target, il_varg(name)) if name != nil else nil
 	case c28x_is_register(source, .Stf) && c28x_is_memory(target):
-		return c28x_access_as(target, true, c28x_store(read_stf()))
+		return c28x_access_as(target, true, c28x_store(32, read_stf()))
 	case c28x_is_register(target, .Stf) && c28x_is_memory(source):
 		return c28x_access_as(source, true, il_seq(il_setl("sw", c28x_load(32)), write_stf("sw")))
 	}
@@ -607,7 +623,7 @@ lift_mov32 :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect 
 	}
 	write := c28x_write_float(C28X_BINARY32, target, il_varl("mv"))
 	if condition.imm == UNCF {
-		write = il_seq(write, set_move_flags(C28X_BINARY32, "mv"))
+		write = il_seq(write, set_mov32_flags(target))
 	}
 	write = il_branch(is_taken, write, il_nop())
 	if c28x_is_memory(source) {
@@ -722,7 +738,7 @@ lift_widen :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect 
 		return il_seq(il_setl("xa", c28x_read_float(C28X_BINARY32, source)), body)
 	}
 	if is_delay {
-		body = il_seq(il_storew(c28x_address_above(2), il_varl("xa")), body)
+		body = il_seq(il_storew(c28x_address_above(2, 32), il_varl("xa")), body)
 	}
 	return c28x_access_as(source, true, il_seq(il_setl("xa", c28x_load(32)), body))
 }
@@ -980,7 +996,7 @@ lift_mov16 :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect 
 	if instruction.nops != 2 || !c28x_is_memory(target) || !is_half(source) {
 		return nil
 	}
-	return c28x_access_as(target, false, c28x_store(il_unsigned(16, c28x_read_float(C28X_BINARY32, source))))
+	return c28x_access_as(target, false, c28x_store(16, il_unsigned(16, c28x_read_float(C28X_BINARY32, source))))
 }
 
 // MOVD32 and MOVDD32 RaH,mem32 load like MOV32 and copy the number two or four words
@@ -996,7 +1012,7 @@ lift_load_delay :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Ef
 	body := il_seq(
 		il_setl("mv", c28x_load(32)),
 		c28x_write_float(C28X_BINARY32, target, il_varl("mv")),
-		il_storew(c28x_address_above(2 if instruction.id == .Movd32 else 4), il_varl("mv")),
+		il_storew(c28x_address_above(2 if instruction.id == .Movd32 else 4, 32), il_varl("mv")),
 		set_move_flags(C28X_BINARY32, "mv"),
 	)
 	return c28x_access_as(source, true, body)
@@ -1014,7 +1030,7 @@ lift_push_pop_rb :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.E
 		mode = .Sp_Postinc if is_push else .Sp_Predec,
 		wide = true,
 	}
-	return c28x_access(&location, c28x_store(il_varg("rb")) if is_push else il_setg("rb", c28x_load(32)))
+	return c28x_access(&location, c28x_store(32, il_varg("rb")) if is_push else il_setg("rb", c28x_load(32)))
 }
 
 // The effect of an instruction of the FPU, TMU or FINTDIV, or nil if it has none yet.

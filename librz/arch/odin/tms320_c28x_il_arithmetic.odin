@@ -334,7 +334,7 @@ c28x_lift_reverse_sub :: proc "contextless" (instruction: ^C28x_Instruction) -> 
 	}
 	how := Accumulation{is_sub = true, to_local = true}
 	if c28x_is_memory(target) {
-		load, store := il_setl(C28X_VALUE, c28x_load(32)), c28x_store(il_varl("rs"))
+		load, store := il_setl(C28X_VALUE, c28x_load(32)), c28x_store(32, il_varl("rs"))
 		return c28x_access(target, il_seq(load, accumulate(il_varl(C28X_VALUE), how), store))
 	}
 	name := c28x_register32(target)
@@ -1084,7 +1084,7 @@ c28x_lift_accumulate_load_t :: proc "contextless" (instruction: ^C28x_Instructio
 		return c28x_with_source(source, 16, body)
 	}
 	load := il_setl(C28X_VALUE, c28x_load(16))
-	return c28x_access(source, il_seq(load, body, il_storew(c28x_address_above(1), il_varl(C28X_VALUE))))
+	return c28x_access(source, il_seq(load, body, il_storew(c28x_address_above(1, 16), il_varl(C28X_VALUE))))
 }
 
 // What a multiplication of 32 bits does with ACC before P takes the new product.

@@ -203,8 +203,8 @@ lift_clear :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect 
 
 // The address of a constant data address, which the decoder has scaled to bytes.
 @(private = "file")
-data_address :: proc "contextless" (operand: ^C28x_Operand) -> ^il.Pure {
-	return c28x_byte(il_un(32, u64(operand.imm) / C28X_WORD_BYTES))
+data_address :: proc "contextless" (operand: ^C28x_Operand, bits: u32) -> ^il.Pure {
+	return c28x_access_address(bits, il_un(32, u64(operand.imm) / C28X_WORD_BYTES))
 }
 
 // The source of a move which is not in the memory of a location.
@@ -212,7 +212,7 @@ data_address :: proc "contextless" (operand: ^C28x_Operand) -> ^il.Pure {
 read_move_source :: proc "contextless" (operand: ^C28x_Operand, bits: u32) -> ^il.Pure {
 	#partial switch operand.kind {
 	case .Dma:
-		return il_loadw(bits, data_address(operand))
+		return il_loadw(bits, data_address(operand, bits))
 	case .Mem:
 		name := c28x_register32(operand)
 		return il_varg(name) if name != nil else nil
@@ -223,14 +223,14 @@ read_move_source :: proc "contextless" (operand: ^C28x_Operand, bits: u32) -> ^i
 // VMOV16 to VCRCDSIZE and VCRCPSIZE sets their fields, as its pseudocode says, and
 // not the halves which its title names.
 @(private = "file")
-write_move_target :: proc "contextless" (operand: ^C28x_Operand, value: ^il.Pure) -> ^il.Effect {
+write_move_target :: proc "contextless" (operand: ^C28x_Operand, bits: u32, value: ^il.Pure) -> ^il.Effect {
 	switch {
 	case c28x_is_register(operand, .Vcrcpsize):
 		return set_crc_size(true, value)
 	case c28x_is_register(operand, .Vcrcdsize):
 		return set_crc_size(false, value)
 	case operand.kind == .Dma:
-		return il_storew(data_address(operand), value)
+		return il_storew(data_address(operand, bits), value)
 	case operand.kind == .Mem:
 		if name := c28x_register32(operand); name != nil {
 			return il_setg(name, value)
@@ -242,7 +242,8 @@ write_move_target :: proc "contextless" (operand: ^C28x_Operand, value: ^il.Pure
 }
 
 // VMOV32 and VMOV16. The width is the one of the mnemonic, for any width with which
-// the row prints its location.
+// the row prints its location. A load of ACC from a data address sets N and Z, like
+// MOV32, which has the same opcode.
 @(private = "file")
 lift_move :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect {
 	target, source := &instruction.ops[0], &instruction.ops[1]
@@ -252,7 +253,7 @@ lift_move :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect {
 	is_wide := instruction.id == .Vmov32
 	bits: u32 = 32 if is_wide else 16
 	if !c28x_is_memory(target) && c28x_is_memory(source) {
-		write := write_move_target(target, il_varl("mv"))
+		write := write_move_target(target, bits, il_varl("mv"))
 		if write == nil {
 			return nil
 		}
@@ -263,9 +264,13 @@ lift_move :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Effect {
 		return nil
 	}
 	if c28x_is_memory(target) {
-		return c28x_access_as(target, is_wide, c28x_store(value))
+		return c28x_access_as(target, is_wide, c28x_store(bits, value))
 	}
-	return write_move_target(target, value)
+	write := write_move_target(target, bits, value)
+	if write == nil || source.kind != .Dma || target.reg != .Acc {
+		return write
+	}
+	return il_seq(write, c28x_set_nz_of("acc"))
 }
 
 // VMOVZI, VMOVXI and VMOVIX load the low half and clear the high one, load the low
@@ -302,7 +307,7 @@ lift_move_delay :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Ef
 	if write == nil {
 		return nil
 	}
-	body := il_seq(il_setl("mv", c28x_load(32)), write, il_storew(c28x_address_above(2), il_varl("mv")))
+	body := il_seq(il_setl("mv", c28x_load(32)), write, il_storew(c28x_address_above(2, 32), il_varl("mv")))
 	return c28x_access_as(source, true, body)
 }
 

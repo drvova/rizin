@@ -12,8 +12,13 @@ c28x_move_sp :: proc "contextless" (words: int) -> ^il.Effect {
 	return il_setg("sp", move(il_varg("sp"), il_un(16, u64(abs(words)))))
 }
 
-c28x_push_value :: proc "contextless" (value: ^il.Pure, words: int) -> ^il.Effect {
-	return il_seq(il_storew(c28x_byte(il_varg("sp")), value), c28x_move_sp(words))
+c28x_push_value :: proc "contextless" (bits: u32, value: ^il.Pure) -> ^il.Effect {
+	return il_seq(il_storew(c28x_access_address(bits, il_varg("sp")), value), c28x_move_sp(int(bits / 16)))
+}
+
+// Reads the value to which SP already points again.
+c28x_popped_value :: proc "contextless" (bits: u32) -> ^il.Pure {
+	return il_loadw(bits, c28x_access_address(bits, il_varg("sp")))
 }
 
 // The bits of ST0 from 0 on. PM is at the bits 9 to 7 and OVC at 15 to 10.
@@ -37,6 +42,11 @@ ST1_BITS := [?]cstring {
 	"m0m1map",
 	"xf",
 }
+
+// LOOP, IDLESTAT and M0M1MAP: a load of ST1 does not change these bits (SPRU430F
+// "IRET", "POP ST1" and section 2.4).
+@(private = "file")
+ST1_KEPT :: 1 << 5 | 1 << 7 | 1 << 11
 
 @(rodata, private = "file")
 MODE_BITS := [8]cstring{"sxm", "ovm", "tc", "c", "intm", "dbgm", "page0", "vmap"}
@@ -82,8 +92,9 @@ write_status :: proc "contextless" (status: Status, local: cstring) -> ^il.Effec
 			il_setg("pm", il_unsigned(3, il_shiftr0(il_varl(local), il_un(4, 7)))),
 		)
 	}
+	kept := ST1_KEPT if status == .St1 else 0
 	for name, bit in status_bits(status) {
-		if name != "" {
+		if name != "" && kept & (1 << uint(bit)) == 0 {
 			is_set := il_inv(il_is_zero(il_logand(il_varl(local), il_un(16, 1 << uint(bit)))))
 			effect = il_seq(effect, il_setg(name, is_set))
 		}
@@ -104,11 +115,11 @@ c28x_push_status :: proc "contextless" (source: ^C28x_Operand) -> ^il.Effect {
 	}
 	#partial switch source.reg {
 	case .St0:
-		return c28x_push_value(read_status(.St0), 1)
+		return c28x_push_value(16, read_status(.St0))
 	case .St1:
-		return c28x_push_value(read_status(.St1), 1)
+		return c28x_push_value(16, read_status(.St1))
 	case .Dp_St1:
-		return c28x_push_value(join_halves(read_status(.St1), il_varg("dp")), 2)
+		return c28x_push_value(32, join_halves(read_status(.St1), il_varg("dp")))
 	}
 	return nil
 }
@@ -119,10 +130,10 @@ c28x_pop_status :: proc "contextless" (target: ^C28x_Operand) -> ^il.Effect {
 	}
 	#partial switch target.reg {
 	case .St0, .St1:
-		pop := il_seq(c28x_move_sp(-1), il_setl("sw", il_loadw(16, c28x_byte(il_varg("sp")))))
+		pop := il_seq(c28x_move_sp(-1), il_setl("sw", c28x_popped_value(16)))
 		return il_seq(pop, write_status(.St0 if target.reg == .St0 else .St1, "sw"))
 	case .Dp_St1:
-		pop := il_seq(c28x_move_sp(-2), il_setl("sw", il_loadw(32, c28x_byte(il_varg("sp")))))
+		pop := il_seq(c28x_move_sp(-2), il_setl("sw", c28x_popped_value(32)))
 		return il_seq(
 			pop,
 			il_setl("s1", il_unsigned(16, il_varl("sw"))),
@@ -310,17 +321,15 @@ return_word :: proc "contextless" (instruction: ^C28x_Instruction, pc: u64) -> ^
 push_return_address :: proc "contextless" (address: ^il.Pure) -> ^il.Effect {
 	return il_seq(
 		il_setl("ra", address),
-		il_storew(c28x_byte(il_varg("sp")), il_unsigned(16, il_varl("ra"))),
-		c28x_move_sp(1),
-		il_storew(c28x_byte(il_varg("sp")), c28x_high_half(il_varl("ra"))),
-		c28x_move_sp(1),
+		c28x_push_value(16, il_unsigned(16, il_varl("ra"))),
+		c28x_push_value(16, c28x_high_half(il_varl("ra"))),
 	)
 }
 
 @(private = "file")
 pop_return_address :: proc "contextless" (local: cstring) -> ^il.Effect {
-	low := il_unsigned(32, il_loadw(16, c28x_byte(il_varg("sp"))))
-	high := il_unsigned(32, il_loadw(16, c28x_byte(il_varg("sp"))))
+	low := il_unsigned(32, c28x_popped_value(16))
+	high := il_unsigned(32, c28x_popped_value(16))
 	address := il_logor(il_shiftl0(il_varl("hi"), il_un(6, 16)), low)
 	return il_seq(
 		c28x_move_sp(-1),
@@ -399,6 +408,9 @@ select_arp_operand :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il
 		if c28x_is_register(&operand, .Arp) {
 			return c28x_set_arp(u64(operand.imm))
 		}
+		if operand.kind == .Mem && operand.mode == .Arp_Set {
+			return c28x_set_arp(u64(operand.arn))
+		}
 	}
 	return il_nop()
 }
@@ -422,7 +434,7 @@ c28x_lift_xbranch :: proc "contextless" (instruction: ^C28x_Instruction, pc: u64
 		return nil
 	}
 	next := (pc + u64(instruction.size)) / C28X_WORD_BYTES & 0xffff
-	push := c28x_push_value(il_un(16, next), 1) if is_call else il_nop()
+	push := c28x_push_value(16, il_un(16, next)) if is_call else il_nop()
 	taken := il_seq(push, select_arp_operand(instruction), il_jmp(target))
 	if instruction.cond == C28X_CONDITION_UNC {
 		il.rz_il_op_pure_free(condition)
@@ -441,7 +453,7 @@ c28x_lift_xret :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Eff
 	if condition == nil {
 		return nil
 	}
-	taken := il_seq(c28x_move_sp(-1), il_jmp(page_3f(il_loadw(16, c28x_byte(il_varg("sp"))))))
+	taken := il_seq(c28x_move_sp(-1), il_jmp(page_3f(c28x_popped_value(16))))
 	if instruction.cond == C28X_CONDITION_UNC {
 		il.rz_il_op_pure_free(condition)
 		return taken
@@ -469,21 +481,9 @@ c28x_lift_xbanz :: proc "contextless" (instruction: ^C28x_Instruction) -> ^il.Ef
 	)
 }
 
-// The location of a pair of registers on the stack: an access of 32 bits ignores
-// the bit 0 of its address.
-@(private = "file")
-stack_pair :: proc "contextless" () -> ^il.Pure {
-	return c28x_byte(il_logand(il_varg("sp"), il_un(16, 0xfffe)))
-}
-
-@(private = "file")
-save_pair :: proc "contextless" (pair: ^il.Pure) -> ^il.Effect {
-	return il_seq(il_storew(stack_pair(), pair), c28x_move_sp(2))
-}
-
 @(private = "file")
 restore_pair :: proc "contextless" (local: cstring) -> ^il.Effect {
-	return il_seq(c28x_move_sp(-2), il_setl(local, il_loadw(32, stack_pair())))
+	return il_seq(c28x_move_sp(-2), il_setl(local, c28x_popped_value(32)))
 }
 
 // Takes an interrupt (SPRU430F section 3.4): SP steps past the last used word, seven
@@ -494,13 +494,13 @@ restore_pair :: proc "contextless" (local: cstring) -> ^il.Effect {
 take_interrupt :: proc "contextless" (instruction: ^C28x_Instruction, pc: u64, vector: u64, flag: int) -> ^il.Effect {
 	save := il_seq(
 		c28x_move_sp(1),
-		save_pair(join_halves(read_status(.St0), c28x_high_half(il_varg("xt")))),
-		save_pair(il_varg("acc")),
-		save_pair(il_varg("p")),
-		save_pair(join_halves(il_unsigned(16, il_varg("xar0")), il_unsigned(16, il_varg("xar1")))),
-		save_pair(join_halves(read_status(.St1), il_varg("dp"))),
-		save_pair(join_halves(il_varg("ier"), il_varg("dbgstat"))),
-		save_pair(return_word(instruction, pc)),
+		c28x_push_value(32, join_halves(read_status(.St0), c28x_high_half(il_varg("xt")))),
+		c28x_push_value(32, il_varg("acc")),
+		c28x_push_value(32, il_varg("p")),
+		c28x_push_value(32, join_halves(il_unsigned(16, il_varg("xar0")), il_unsigned(16, il_varg("xar1")))),
+		c28x_push_value(32, join_halves(read_status(.St1), il_varg("dp"))),
+		c28x_push_value(32, join_halves(il_varg("ier"), il_varg("dbgstat"))),
+		c28x_push_value(32, return_word(instruction, pc)),
 	)
 	acknowledge: ^il.Effect
 	if flag >= 0 {

@@ -38,6 +38,16 @@ c28x_byte :: proc "contextless" (word_address: ^il.Pure) -> ^il.Pure {
 	return il_mul(il_unsigned(32, word_address), il_un(32, C28X_WORD_BYTES))
 }
 
+// The address of a byte for an access of some bits at the address of a word. The
+// interface of the memory aligns every access of 32 bits by ignoring the bit 0 of that
+// address; the pointers keep their values (SPRU430F section 5.11).
+c28x_access_address :: proc "contextless" (bits: u32, word_address: ^il.Pure) -> ^il.Pure {
+	if bits != 32 {
+		return c28x_byte(word_address)
+	}
+	return c28x_byte(il_logand(il_unsigned(32, word_address), il_un(32, 0xfffffffe)))
+}
+
 c28x_bool :: proc "contextless" (value: bool) -> ^il.Pure {
 	return il_true() if value else il_false()
 }
@@ -218,11 +228,11 @@ c28x_end_access :: proc "contextless" (operand: ^C28x_Operand) -> ^il.Effect {
 
 // Reads the location whose address c28x_begin_access() has set.
 c28x_load :: proc "contextless" (bits: u32) -> ^il.Pure {
-	return il_loadw(bits, c28x_byte(il_varl(C28X_ADDRESS)))
+	return il_loadw(bits, c28x_access_address(bits, il_varl(C28X_ADDRESS)))
 }
 
-c28x_store :: proc "contextless" (value: ^il.Pure) -> ^il.Effect {
-	return il_storew(c28x_byte(il_varl(C28X_ADDRESS)), value)
+c28x_store :: proc "contextless" (bits: u32, value: ^il.Pure) -> ^il.Effect {
+	return il_storew(c28x_access_address(bits, il_varl(C28X_ADDRESS)), value)
 }
 
 // Runs the body between both halves of the access. Without a body or a location
@@ -367,7 +377,7 @@ c28x_with_source :: proc "contextless" (operand: ^C28x_Operand, bits: u32, body:
 c28x_modify16 :: proc "contextless" (operand: ^C28x_Operand, body: ^il.Effect) -> ^il.Effect {
 	if c28x_is_memory(operand) {
 		load := il_setl(C28X_VALUE, c28x_load(16))
-		return c28x_access(operand, il_seq(load, body, c28x_store(il_varl("res"))))
+		return c28x_access(operand, il_seq(load, body, c28x_store(16, il_varl("res"))))
 	}
 	if !c28x_has_register16(operand) {
 		il.rz_il_op_effect_free(body)
