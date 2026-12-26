@@ -10,6 +10,37 @@
 #include "snes.h"
 #include "snes_op_table.h"
 
+#define SAVED_BITS 3
+
+/**
+ * \brief Apply the complete instruction in \p buf to the widths.
+ */
+RZ_IPI void snes_widths_step(RZ_NONNULL RZ_INOUT SnesWidths *widths, RZ_NONNULL const ut8 *buf) {
+	switch (buf[0]) {
+	case 0x08: // php
+		widths->saved = (widths->saved << SAVED_BITS | widths->X << 2 | widths->M << 1 | 1) & SNES_WIDTHS_SAVED_MASK;
+		break;
+	case 0x28: // plp
+		if (widths->saved & 1) {
+			widths->M = widths->saved >> 1 & 1;
+			widths->X = widths->saved >> 2 & 1;
+			widths->saved >>= SAVED_BITS;
+		}
+		break;
+	case 0xc2: // rep
+	case 0xe2: // sep
+		if (buf[1] & 0x10) {
+			widths->X = buf[0] == 0xe2;
+		}
+		if (buf[1] & 0x20) {
+			widths->M = buf[0] == 0xe2;
+		}
+		break;
+	default:
+		break;
+	}
+}
+
 RZ_IPI int snesDisass(int M_flag, int X_flag, ut64 pc, RzAsmOp *op, const ut8 *buf, int len) {
 	if (len < 1) {
 		return 0;

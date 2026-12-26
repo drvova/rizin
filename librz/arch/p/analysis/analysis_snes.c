@@ -9,12 +9,61 @@
 #include <snes/snes_op_table.h>
 #include <snes/snes.h>
 
+/**
+ * \brief The register widths on entry of the instructions which decoded ones lead to.
+ *
+ * The analysis decodes in no particular order, and the same instruction many times.
+ * So the widths follow the control flow, and not the order of the calls.
+ */
+typedef struct {
+	HtUU *entries; ///< Address => packed widths, and the address of the instruction which set them
+} SnesAnalysisContext;
+
+/**
+ * \brief Get the widths on entry of \p addr, 16 bits for both if nothing is known to lead there.
+ * \return whether something is known to lead there
+ */
+static bool snes_widths_at(const SnesAnalysisContext *ctx, ut64 addr, SnesWidths *widths) {
+	bool found = false;
+	ut64 entry = ht_uu_find(ctx->entries, addr, &found);
+	*widths = (SnesWidths){ .M = entry & 1, .X = entry >> 1 & 1, .saved = entry >> 2 & SNES_WIDTHS_SAVED_MASK };
+	return found;
+}
+
+static bool snes_no_op_starts_at(RzAnalysisBlock *block, void *user) {
+	const ut64 *addr = user;
+	return !rz_analysis_block_op_starts_at(block, *addr);
+}
+
+/**
+ * \brief Set the widths on entry of \p addr, to which the instruction at \p source leads.
+ *
+ * The first source which is an instruction of an analyzed block wins, so decoding again never
+ * changes the size of an analyzed instruction. Any other source is a guess, like a listing which
+ * started in data. The same source can replace its widths, because its bytes may have changed.
+ */
+static void snes_widths_propagate(RzAnalysis *analysis, ut64 source, ut64 addr, SnesWidths widths) {
+	SnesAnalysisContext *ctx = analysis->plugin_data;
+	bool found = false;
+	ut64 entry = ht_uu_find(ctx->entries, addr, &found);
+	// SNES addresses have 24 bits, so the shift loses nothing.
+	ut64 packed = source << SNES_WIDTHS_BITS | (ut64)widths.saved << 2 | (ut64)widths.X << 1 | widths.M;
+	ut64 known_source = entry >> SNES_WIDTHS_BITS;
+	if (found && known_source != source &&
+		!rz_analysis_blocks_foreach_in(analysis, known_source, snes_no_op_starts_at, &known_source)) {
+		return;
+	}
+	ht_uu_update(ctx->entries, addr, packed);
+}
+
 static int snes_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
-	struct snes_asm_flags *snesflags = (struct snes_asm_flags *)analysis->plugin_data;
+	SnesAnalysisContext *ctx = analysis->plugin_data;
 	if (len < 1) {
 		return op->size = 0;
 	}
-	op->size = snes_op_get_size(snesflags->M, snesflags->X, &snes_op[data[0]]);
+	SnesWidths widths;
+	snes_widths_at(ctx, addr, &widths);
+	op->size = snes_op_get_size(widths.M, widths.X, &snes_op[data[0]]);
 	if (op->size > len) {
 		return op->size = 0;
 	}
@@ -363,34 +412,41 @@ static int snes_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		op->eob = true;
 		op->type = RZ_ANALYSIS_OP_TYPE_RET;
 		break;
-	case 0xc2: // rep
-		if (((st8)data[1]) & 0x10) {
-			snesflags->X = 0;
+	}
+	snes_widths_step(&widths, data);
+	// A called function is expected to restore the widths.
+	if (!op->eob || op->fail != UT64_MAX) {
+		snes_widths_propagate(analysis, addr, addr + op->size, widths);
+	}
+	if (op->jump != UT64_MAX) {
+		if (op->type == RZ_ANALYSIS_OP_TYPE_CALL) {
+			// The return address is above the saved widths.
+			widths.saved = 0;
 		}
-		if (((st8)data[1]) & 0x20) {
-			snesflags->M = 0;
-		}
-		break;
-	case 0xe2: // sep
-		if (((st8)data[1]) & 0x10) {
-			snesflags->X = 1;
-		}
-		if (((st8)data[1]) & 0x20) {
-			snesflags->M = 1;
-		}
-		break;
+		snes_widths_propagate(analysis, addr, op->jump, widths);
 	}
 	return op->size;
 }
 
 static bool snes_analysis_init(void **user) {
-	*user = RZ_NEW0(struct snes_asm_flags);
-	return *user != NULL;
+	SnesAnalysisContext *ctx = RZ_NEW0(SnesAnalysisContext);
+	if (!ctx) {
+		return false;
+	}
+	ctx->entries = ht_uu_new();
+	if (!ctx->entries) {
+		free(ctx);
+		return false;
+	}
+	*user = ctx;
+	return true;
 }
 
 static bool snes_analysis_fini(void *user) {
 	rz_return_val_if_fail(user, false);
-	free(user);
+	SnesAnalysisContext *ctx = user;
+	ht_uu_free(ctx->entries);
+	free(ctx);
 	return true;
 }
 

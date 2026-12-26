@@ -10,33 +10,41 @@
 #include <snes/snes_op_table.h>
 #include <snes/snes.h>
 
+typedef struct {
+	SnesWidths widths; ///< On entry of the instruction at next
+	ut64 next; ///< Address behind the instruction which was disassembled last
+} SnesAsmContext;
+
+/**
+ * \brief Get the widths on entry of the instruction at the PC.
+ *
+ * The ones which the analysis found take precedence, so its sizes and the text agree.
+ */
+static SnesWidths snes_asm_widths(const RzAsm *a, const SnesAsmContext *ctx) {
+	SnesWidths widths = { 0 };
+	const RzAnalysis *analysis = rz_asm_to_rz_analysis(a);
+	if (analysis && analysis->cur == &rz_analysis_plugin_snes && snes_widths_at(analysis->plugin_data, a->pc, &widths)) {
+		return widths;
+	}
+	return a->pc == ctx->next ? ctx->widths : widths;
+}
+
 static int dis(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
-	struct snes_asm_flags *snesflags = (struct snes_asm_flags *)a->plugin_data;
-	int dlen = snesDisass(snesflags->M, snesflags->X, a->pc, op, buf, len);
+	SnesAsmContext *ctx = a->plugin_data;
+	SnesWidths widths = snes_asm_widths(a, ctx);
+	int dlen = snesDisass(widths.M, widths.X, a->pc, op, buf, len);
 	op->size = dlen;
 	if (dlen < 1) {
 		return 0;
 	}
-	if (buf[0] == 0xc2) { // REP
-		if (buf[1] & 0x10) {
-			snesflags->X = 0;
-		}
-		if (buf[1] & 0x20) {
-			snesflags->M = 0;
-		}
-	} else if (buf[0] == 0xe2) { // SEP
-		if (buf[1] & 0x10) {
-			snesflags->X = 1;
-		}
-		if (buf[1] & 0x20) {
-			snesflags->M = 1;
-		}
-	}
+	snes_widths_step(&widths, buf);
+	ctx->widths = widths;
+	ctx->next = a->pc + dlen;
 	return dlen;
 }
 
 static bool snes_asm_init(void **user) {
-	*user = RZ_NEW0(struct snes_asm_flags);
+	*user = RZ_NEW0(SnesAsmContext);
 	return *user != NULL;
 }
 
