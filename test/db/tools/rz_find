@@ -552,3 +552,106 @@ Cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
 RUN
+
+NAME=rz-find -X across a block boundary
+TOOL=rz-find
+ARGS=-X -b 0x592 -s 250382 bins/elf/ioli/crackme0x00
+EXPECT=<<EOF
+0x58f
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x0000058f  3235 3033 3832 0049 6e76 616c 6964 2050  250382.Invalid P
+0x0000059f  6173 7377 6f72 6421 0a00 5061 7373 776f  assword!..Passwo
+0x000005af  7264 204f 4b20 3a29 0a00 0000 0000 0000  rd OK :)........
+0x000005bf  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x000005cf  0000 0000 0000 0000 0000 0000 0000       ..............
+EOF
+RUN
+
+NAME=rz-find -Z -w across a block boundary
+FILE==
+CMDS=!rz-find -Z -b 0x1481e -w wide bins/pe/testapp-msvc64.exe | sed 's/ $//'
+EXPECT=<<EOF
+0x1481a wide'esc:
+0x14842 wide' in Arabic: H
+EOF
+RUN
+
+NAME=rz-find -z from stdin
+FILE==
+CMDS=!printf 'hello world string\n' | rz-find -z -
+EXPECT=<<EOF
+hello world string
+EOF
+RUN
+
+NAME=rz-find -i from stdin
+FILE==
+CMDS=!cat bins/elf/ioli/crackme0x00 | rz-find -i -
+EXPECT=<<EOF
+0x00000000 ELF 32-bit LSB executable, Intel 80386, version 1
+EOF
+RUN
+
+NAME=rz-find -m from stdin
+FILE==
+CMDS=!cat bins/elf/ioli/crackme0x00 | rz-find -m -
+EXPECT=<<EOF
+0x00000000 0 hit.magic.0 ELF 32-bit LSB executable, Intel 80386, version 1
+EOF
+RUN
+
+NAME=rz-find -S from stdin
+FILE==
+CMDS=!cat bins/elf/hello_world | rz-find -S main -
+EXPECT=<<EOF
+paddr: 0x000007aa vaddr: 0x000007aa type: FUNC main
+EOF
+RUN
+
+NAME=rz-find -E escapes the name of the file
+FILE==
+CMDS=<<EOF
+!mkdir -p .tmp/rz_find_e
+!cp bins/arm/README '.tmp/rz_find_e/a$(echo INJECTED)'
+!rz-find -E 'basename' -s README .tmp/rz_find_e
+!rm -r .tmp/rz_find_e
+EOF
+EXPECT=<<EOF
+0x0
+a$(echo INJECTED)
+EOF
+RUN
+
+NAME=rz-find with a block size of 0
+TOOL=rz-find
+ARGS=-n -b 0 -s 250382 bins/elf/ioli/crackme0x00
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: The block size must not be 0.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=rz-find -i with an empty range
+TOOL=rz-find
+ARGS=-i -f 0x100 -t 0x10 bins/elf/ioli/crackme0x00
+EXPECT=
+EXPECT_ERR=<<EOF
+Cannot identify file 'bins/elf/ioli/crackme0x00'
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=rz-find -m from behind the end of the file
+TOOL=rz-find
+ARGS=-m -f 0x10000 bins/elf/ioli/crackme0x00
+EXPECT=
+RUN
+
+NAME=rz-find -e finds a regular expression
+TOOL=rz-find
+ARGS=-Z -e /lib/[a-z.]* bins/elf/ioli/crackme0x00
+EXPECT=<<EOF
+0x154 /lib/ld-linux.so.2
+EOF
+RUN
