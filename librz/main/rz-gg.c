@@ -100,7 +100,7 @@ static bool create(const char *format, const char *arch, int bits, const ut8 *co
 		if (write(1, tmp, blen) == blen) {
 			ok = true;
 		} else {
-			RZ_LOG_ERROR("rz-gg: rz-gg: failed to write buffer\n");
+			RZ_LOG_ERROR("rz-gg: failed to write buffer\n");
 		}
 		rz_buf_free(b);
 	} else {

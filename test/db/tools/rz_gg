@@ -692,3 +692,12 @@ EXPECT=<<EOF
 a.out
 EOF
 RUN
+
+NAME=rz-gg -f elf with a closed output
+FILE==
+CMDS=!sh -c "rz-gg -a x86 -b 64 -B 9090 -f elf 2>&1 >&-"
+EXPECT=<<EOF
+ERROR: rz-gg: failed to write buffer
+ERROR: rz-gg: error in creating binary
+EOF
+RUN
