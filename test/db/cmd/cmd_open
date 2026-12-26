@@ -1121,3 +1121,32 @@ EXPECT=<<EOF
  6 fd: 5 +0x00000000 0x08010000 - 0x080103e7 r-- fmap.file
 EOF
 RUN
+
+NAME=oo+ creates a file with the default permissions
+FILE==
+CMDS=<<EOF
+mkdir .tmp
+cp bins/pdb/Project1.pdb .tmp/reopened
+o .tmp/reopened
+rm .tmp/reopened
+oo+
+!stat -c %a .tmp/reopened
+rm .tmp/reopened
+EOF
+EXPECT=<<EOF
+644
+EOF
+RUN
+
+NAME=o logs where the files of an archive are mapped
+FILE=malloc://16
+CMDS=<<EOF
+e log.level=2
+o zipall://bins/dex/FakeMultiDex.apk
+EOF
+REGEXP_FILTER_ERR=(Mapping at [^\n]*)
+EXPECT_ERR=<<EOF
+Mapping at 0x08000000 with size 0x000003e8 classes.dex
+Mapping at 0x08010000 with size 0x00000800 classes2.dex
+EOF
+RUN

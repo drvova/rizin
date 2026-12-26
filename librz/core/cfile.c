@@ -349,7 +349,7 @@ RZ_API void rz_core_file_reopen_debug(RzCore *core, const char *args) {
 		RZ_LOG_ERROR("Cannot debug file (%s) with permissions set to 0x%x.\n"
 			     "Reopening the original file in read-only mode.\n",
 			desc->name, desc->perm);
-		rz_io_reopen(core->io, ofile->fd, RZ_PERM_R, 644);
+		rz_io_reopen(core->io, ofile->fd, RZ_PERM_R, 0644);
 		desc = rz_io_desc_get(core->io, ofile->fd);
 	}
 
@@ -965,7 +965,7 @@ static bool map_multi_dex(RzCore *core, RzIODesc *desc, ut32 id) {
 	}
 
 	ut64 size = rz_io_desc_size(desc);
-	RZ_LOG_INFO("Mapping at 0x%08" PFMT64x " with size 0x08%" PFMT64x " %s\n", base_address, size, desc->name);
+	RZ_LOG_INFO("Mapping at 0x%08" PFMT64x " with size 0x%08" PFMT64x " %s\n", base_address, size, desc->name);
 
 	rz_io_use_fd(core->io, desc->fd);
 	RzBinOptions opt;
@@ -1073,7 +1073,7 @@ RZ_API bool rz_core_bin_load(RZ_NONNULL RzCore *r, RZ_NULLABLE const char *filen
 					rz_config_set_i(r->config, "io.va", 0);
 				}
 				// workaround to map correctly malloc:// and raw binaries
-				if (rz_io_desc_is_dbg(desc) || (rz_pvector_empty(obj->maps) || !va)) {
+				if (desc && (rz_io_desc_is_dbg(desc) || rz_pvector_empty(obj->maps) || !va)) {
 					rz_io_map_new(r->io, desc->fd, desc->perm, 0, laddr, rz_io_desc_size(desc));
 				}
 				RzBinInfo *info = obj->info;
@@ -1233,7 +1233,7 @@ RZ_API RZ_BORROW RzCoreFile *rz_core_file_open_many(RZ_NONNULL RzCore *r, RZ_NUL
 		r->file = fh;
 		rz_list_append(r->files, fh);
 		ut64 size = rz_io_desc_size(desc);
-		RZ_LOG_INFO("Mapping at 0x%08" PFMT64x " with size 0x08%" PFMT64x " %s\n", base_address, size, desc->name);
+		RZ_LOG_INFO("Mapping at 0x%08" PFMT64x " with size 0x%08" PFMT64x " %s\n", base_address, size, desc->name);
 		if (!rz_core_bin_load(r, desc->name, base_address)) {
 			RZ_LOG_ERROR("failed to load %s\n", desc->name);
 		}
@@ -1699,7 +1699,7 @@ RZ_API RzCoreFile *rz_core_file_cur(RzCore *r) {
 RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
 	rz_return_if_fail(core && fd >= 0);
 	if (!rz_config_get_b(core->config, "cfg.debug")) {
-		rz_io_reopen(core->io, fd, RZ_PERM_R, 644);
+		rz_io_reopen(core->io, fd, RZ_PERM_R, 0644);
 		return;
 	}
 	RzBinFile *bf = rz_bin_cur(core->bin);
@@ -1749,7 +1749,7 @@ RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
  */
 RZ_API void rz_core_io_file_reopen(RZ_NONNULL RzCore *core, int fd, int perms) {
 	rz_return_if_fail(core && fd >= 0);
-	if (rz_io_reopen(core->io, fd, perms, 644)) {
+	if (rz_io_reopen(core->io, fd, perms, 0644)) {
 		void **it;
 		RzPVector *maps = rz_io_maps(core->io);
 		if (!maps) {

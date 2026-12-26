@@ -1285,6 +1285,64 @@ bool test_bin_class_as_source_malformed(void) {
 		"@interface one\n{\n}\n+ (void) run\n@end\n", "method without a type");
 	mu_assert_streq_free(source_of_class(core, RZ_BIN_LANGUAGE_JAVA, "last"),
 		"package last.dot.;\n\npublic class  {\n}\n\n", "name which ends with a dot");
+
+	const RzPVector *classes = rz_bin_object_get_classes(rz_bin_cur_object(core->bin));
+	RzBinClass *c = rz_pvector_at(classes, 0);
+	if (rz_list_empty(c->methods)) {
+		c = rz_pvector_at(classes, 1);
+	}
+	RzBinSymbol *sym = rz_list_first_val(c->methods);
+	RZ_FREE(sym->name);
+	char *text = source_of_class(core, RZ_BIN_LANGUAGE_CXX, "one");
+	mu_assert_strcontains(text, "class one {\n  public:\n    void ;\n", "method without a name");
+	free(text);
+
+	RZ_FREE(c->name);
+	rz_list_purge(c->methods);
+	rz_list_purge(c->fields);
+	text = source_of_class(core, RZ_BIN_LANGUAGE_CXX, NULL);
+	mu_assert_strcontains(text, "class (null) {\n}\n", "C++ class without a name");
+	free(text);
+	text = source_of_class(core, RZ_BIN_LANGUAGE_JAVA, NULL);
+	mu_assert_strcontains(text, "package defpackage;\n\npublic class  {\n}\n\n", "Java class without a name");
+	free(text);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_print_without_object(void) {
+	RzCore *core = rz_core_new();
+	RzBinFile bf = { 0 };
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, core);
+	mu_assert_false(rz_core_bin_entries_print(core, NULL, &state), "entries without a file");
+	mu_assert_false(rz_core_bin_entries_print(core, &bf, &state), "entries");
+	mu_assert_false(rz_core_bin_initfini_print(core, &bf, &state), "initfini");
+	mu_assert_false(rz_core_bin_symbols_print(core, &bf, &state, NULL), "symbols");
+	mu_assert_false(rz_core_bin_exports_print(core, &bf, &state, NULL), "exports");
+	mu_assert_false(rz_core_bin_cur_symbol_print(core, &bf, &state), "current symbol");
+	mu_assert_false(rz_core_bin_cur_export_print(core, &bf, &state), "current export");
+	mu_assert_false(rz_core_bin_class_as_source_print(core, &bf, NULL), "source of classes");
+	bf.o = RZ_NEW0(RzBinObject);
+	mu_assert_false(rz_core_bin_sections_mapping_print(core, &bf, &state), "mapping is only a table");
+	free(bf.o);
+	rz_cmd_state_output_fini(&state);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_load_without_descriptor(void) {
+	RzBinPlugin plugin = mock_plugin;
+	plugin.info = NULL; // no virtual addresses
+	RzCore *core = core_with_mock(&plugin);
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_cur(core);
+	int fd = cf->fd;
+	size_t maps = rz_pvector_len(rz_io_maps(core->io));
+	cf->fd = 1234;
+	mu_assert_true(rz_core_bin_load(core, "mock", 0), "load");
+	mu_assert_eq(rz_pvector_len(rz_io_maps(core->io)), maps, "no new map");
+	cf->fd = fd;
 	rz_core_free(core);
 	mu_end;
 }
@@ -1436,6 +1494,10 @@ bool test_bin_print_releases_memory(void) {
 	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, NULL);
 	mu_assert_true(rz_core_file_info_print(core, bf, &state), "quiet file information");
 	rz_cmd_state_output_fini(&state);
+
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIETEST, NULL);
+	mu_assert_true(rz_core_file_info_print(core, bf, &state), "file information in an unknown mode");
+	rz_cmd_state_output_fini(&state);
 	rz_core_free(core);
 	mu_end;
 }
@@ -1478,6 +1540,8 @@ bool all_tests() {
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
 	mu_run_test(test_core_bin_info_print_null_object);
 	mu_run_test(test_bin_class_as_source_malformed);
+	mu_run_test(test_bin_print_without_object);
+	mu_run_test(test_bin_load_without_descriptor);
 	mu_run_test(test_bin_class_field_flags);
 	mu_run_test(test_bin_fields_print_named_format);
 	mu_run_test(test_bin_create_digests_duplicate);

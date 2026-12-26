@@ -1437,3 +1437,11 @@ EXPECT_ERR=<<EOF
 ERROR: PDB Signature Error!
 EOF
 RUN
+
+NAME=rz-bin -Mj of a file without a main function
+FILE==
+CMDS=!rz-bin -Mj -d bins/pdb/Project1.pdb
+EXPECT=<<EOF
+{"main":null,"dwarf":null}
+EOF
+RUN

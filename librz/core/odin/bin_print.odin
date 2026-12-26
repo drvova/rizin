@@ -191,12 +191,6 @@ print_topic :: proc "contextless" (request: Request, topic: ^Topic, state: ^Comm
 		util.pj_k(state.d.pj, topic.header)
 	}
 	is_printed := bool(print_content(request, topic.kind, &part))
-	if topic.kind == .Pdb && !is_printed {
-		if part.mode == .Json {
-			util.pj_null(state.d.pj)
-		}
-		return false
-	}
 	#partial switch part.mode {
 	case .Table:
 		if text := util.rz_table_tostring(part.d.t); text != nil {
@@ -204,7 +198,12 @@ print_topic :: proc "contextless" (request: Request, topic: ^Topic, state: ^Comm
 			cons.rz_cons_printf(core.cons, "%s\n", cstring(text))
 		}
 	case .Json:
-		util.pj_raw(state.d.pj, cstring(util.pj_string(part.d.pj)))
+		// A topic which can't be printed leaves no value for its key.
+		if text := cstring(util.pj_string(part.d.pj)); util.str_is_empty(text) {
+			util.pj_null(state.d.pj)
+		} else {
+			util.pj_raw(state.d.pj, text)
+		}
 	}
 	return is_printed
 }

@@ -285,7 +285,11 @@ static bool add_footer(RzCons *cons, RzCmdStateOutput *main_state, RzCmdStateOut
 		free(s);
 	} else if (state->mode == RZ_OUTPUT_MODE_JSON || state->mode == RZ_OUTPUT_MODE_LONG_JSON) {
 		const char *state_json = pj_string(state->d.pj);
-		pj_raw(main_state->d.pj, state_json);
+		if (RZ_STR_ISNOTEMPTY(state_json)) {
+			pj_raw(main_state->d.pj, state_json);
+		} else {
+			pj_null(main_state->d.pj);
+		}
 	}
 	rz_cmd_state_output_free(state);
 	return true;
@@ -2189,13 +2193,13 @@ static bool entries_initfini_print(RzCore *core, RzBinFile *bf, RzCmdStateOutput
 }
 
 RZ_API bool rz_core_bin_initfini_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && bf->o && state, false);
 
 	return entries_initfini_print(core, bf, state, true);
 }
 
 RZ_API bool rz_core_bin_entries_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && bf->o && state, false);
 
 	return entries_initfini_print(core, bf, state, false);
 }
@@ -2316,13 +2320,13 @@ static bool symbols_print(RzCore *core, RzBinFile *bf, RzCmdStateOutput *state, 
 }
 
 RZ_API bool rz_core_bin_symbols_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state, RzCoreBinFilter *filter) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && bf->o && state, false);
 
 	return symbols_print(core, bf, state, filter, false);
 }
 
 RZ_API bool rz_core_bin_cur_symbol_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && bf->o && state, false);
 
 	RzCoreBinFilter filter = { 0 };
 	filter.offset = core->offset;
@@ -2330,13 +2334,13 @@ RZ_API bool rz_core_bin_cur_symbol_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzB
 }
 
 RZ_API bool rz_core_bin_exports_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state, RzCoreBinFilter *filter) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && bf->o && state, false);
 
 	return symbols_print(core, bf, state, filter, true);
 }
 
 RZ_API bool rz_core_bin_cur_export_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
-	rz_return_val_if_fail(core && state, false);
+	rz_return_val_if_fail(core && bf && bf->o && state, false);
 
 	RzCoreBinFilter filter = { 0 };
 	filter.offset = core->offset;
@@ -3466,6 +3470,7 @@ RZ_API bool rz_core_file_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFil
 	}
 	default:
 		rz_warn_if_reached();
+		free(escaped);
 		break;
 	}
 	return true;
@@ -4128,10 +4133,11 @@ static void classdump_cpp(RzCons *cons, RzBinClass *c) {
 	bool is_namespace = false;
 
 	const char *visibility = "class";
+	const char *class_name = rz_str_get(c->name);
 	if (c->visibility_str) {
 		visibility = c->visibility_str;
 		is_namespace = !!strstr(visibility, "namespace");
-	} else if (is_known_namespace(c->name)) {
+	} else if (is_known_namespace(class_name)) {
 		visibility = "namespace";
 		is_namespace = true;
 	}
@@ -4145,7 +4151,7 @@ static void classdump_cpp(RzCons *cons, RzBinClass *c) {
 	if (rz_list_length(c->methods) > 0) {
 		has_methods = true;
 		rz_list_foreach (c->methods, iter, sym) {
-			if (last && !strcmp(last->name, sym->name) &&
+			if (last && !strcmp(rz_str_get(last->name), rz_str_get(sym->name)) &&
 				last->method_flags == sym->method_flags) {
 				// some methods might be dup but with different addresses.
 				// to make this output more coherent, we skip them unless
@@ -4154,7 +4160,7 @@ static void classdump_cpp(RzCons *cons, RzBinClass *c) {
 			}
 			last = sym;
 			const char *type = sym->type ? sym->type : "void";
-			const char *name = sym->dname ? sym->dname : sym->name;
+			const char *name = rz_str_get(sym->dname ? sym->dname : sym->name);
 
 			if (!is_namespace && used != (sym->method_flags & CXX_BIN_VISIBILITY_FLAGS)) {
 				used = sym->method_flags & CXX_BIN_VISIBILITY_FLAGS;
@@ -4171,7 +4177,7 @@ static void classdump_cpp(RzCons *cons, RzBinClass *c) {
 				rz_cons_print(cons, "static ");
 			}
 
-			if (name[0] == '~' || strstr(name, c->name) == name) {
+			if (name[0] == '~' || rz_str_startswith(name, class_name)) {
 				rz_cons_print(cons, name);
 			} else {
 				rz_cons_printf(cons, "%s %s", type, name);
@@ -4247,9 +4253,10 @@ static void classdump_java(RzCons *cons, RzBinClass *c) {
 	RzBinSymbol *sym;
 	bool simplify = false;
 	char *package = NULL, *classname = NULL;
-	char *tmp = (char *)rz_str_rchr(c->name, NULL, '.');
+	const char *full_name = rz_str_get(c->name);
+	const char *tmp = rz_str_rchr(full_name, NULL, '.');
 	if (tmp) {
-		package = rz_str_dup(c->name);
+		package = rz_str_dup(full_name);
 		classname = rz_str_dup(tmp + 1);
 		size_t len = strlen(classname);
 		if (len) {
@@ -4258,7 +4265,7 @@ static void classdump_java(RzCons *cons, RzBinClass *c) {
 		simplify = true;
 	} else {
 		package = rz_str_dup("defpackage");
-		classname = rz_str_dup(c->name);
+		classname = rz_str_dup(full_name);
 	}
 
 	rz_cons_printf(cons, "package %s;\n\n", package);
@@ -4302,7 +4309,7 @@ static void classdump_java(RzCons *cons, RzBinClass *c) {
 }
 
 RZ_API bool rz_core_bin_class_as_source_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, const char *class_name) {
-	rz_return_val_if_fail(core && bf, false);
+	rz_return_val_if_fail(core && bf && bf->o, false);
 
 	RzBinClass *c;
 	void **iter;
@@ -5807,7 +5814,7 @@ RZ_API bool rz_core_bin_trycatch_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBin
 
 RZ_API bool rz_core_bin_sections_mapping_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzCmdStateOutput *state) {
 	rz_return_val_if_fail(core && bf && bf->o && state, false);
-	rz_warn_if_fail(state->mode == RZ_OUTPUT_MODE_TABLE);
+	rz_return_val_if_fail(state->mode == RZ_OUTPUT_MODE_TABLE, false);
 
 	RzVector *maps = rz_bin_object_sections_mapping_list(bf->o);
 	if (!maps) {
