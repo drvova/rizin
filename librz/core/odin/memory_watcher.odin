@@ -8,6 +8,11 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
+@(private = "file", default_calling_convention = "c")
+foreign _ {
+	rz_core_cmd0 :: proc(core: ^Core, command: cstring) -> c.int ---
+}
+
 // Mirrors RzCoreCmpWatcher.
 Memory_Watcher :: struct {
 	addr:  u64,
@@ -30,7 +35,8 @@ is_selected :: #force_inline proc "contextless" (watcher: ^Memory_Watcher, addr:
 }
 
 @(export)
-rz_core_cmpwatch_free :: proc "c" (watcher: ^Memory_Watcher) {
+rz_core_cmpwatch_free :: proc "c" (watcher_data: rawptr) {
+	watcher := (^Memory_Watcher)(watcher_data)
 	if watcher == nil {
 		return
 	}

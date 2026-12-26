@@ -12,9 +12,7 @@ import util "rz:util/odin"
 foreign _ {
 	// seek.c
 	rz_core_seek :: proc(core: ^Core, addr: u64, read_block: c.bool) -> c.bool ---
-	// core.c
-	rz_core_cmd0 :: proc(core: ^Core, command: cstring) -> c.int ---
-	// cio.c
+	// cbounds.c
 	rz_core_get_boundaries_select :: proc(core: ^Core, from_key, to_key, in_key: cstring) -> ^util.List ---
 	// cil.c
 	rz_core_analysis_il_reinit :: proc(core: ^Core) ---

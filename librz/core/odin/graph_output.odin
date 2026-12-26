@@ -19,6 +19,7 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
+	rz_core_cmd0 :: proc(core: ^Core, command: cstring) -> c.int ---
 	rz_agraph_get_sdb :: proc(graph: ^Ascii_Graph) -> ^util.Sdb ---
 }
 
