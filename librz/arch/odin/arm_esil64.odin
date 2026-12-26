@@ -539,7 +539,7 @@ write_address :: proc "contextless" (w: ^Writer) {
 		write(w, "0,", base, ",+,DUP,tmp,=")
 		return
 	}
-	displacement := i64(i32(operand.mem.disp))
+	displacement := operand.mem.disp
 	switch {
 	case displacement < 0:
 		write_signed(w, -displacement)
@@ -605,9 +605,6 @@ access_pair :: proc "contextless" (w: ^Writer, is_load: bool) {
 	base := base_of(w, 2)
 	is_pre, is_post := arm64_is_pre_indexed(w), arm64_is_post_indexed(w)
 	displacement := arm64_operand(w, 2).mem.disp
-	if !is_post {
-		displacement = i64(i32(displacement))
-	}
 	operator: cstring = "-" if displacement < 0 else "+"
 	change_base :: proc "contextless" (w: ^Writer, base: cstring, displacement: i64, operator: cstring) {
 		util.rz_strbuf_appendf(w.output, "%llu,%s,%s=", abs(displacement), base, operator)

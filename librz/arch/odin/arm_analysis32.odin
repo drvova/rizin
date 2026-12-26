@@ -334,6 +334,7 @@ arm_analyze_instruction :: proc "contextless" (op: ^Analysis_Op, insn: ^Arm_Inst
 			op.val = u64(arm_immediate(insn, 1))
 		}
 	case cs.ARM_INS_MOVT,
+	     cs.ARM_INS_MOVS,
 	     cs.ARM_INS_MOVW,
 	     cs.ARM_INS_VMOVL,
 	     cs.ARM_INS_VMOVN,
@@ -440,7 +441,7 @@ arm_analyze_instruction :: proc "contextless" (op: ^Analysis_Op, insn: ^Arm_Inst
 		analyze_bx(op, insn, is_thumb)
 	case cs.ARM_INS_ADR:
 		set_type_and_cycles(op, OP_TYPE_LEA, 2)
-		op.ptr = i64(u64(arm_immediate(insn, 1)) + op.addr &~ 3 + 4)
+		op.ptr = i64(i32(arm_immediate(insn, 1))) + i64(op.addr &~ 3 + 4)
 		op.refptr = 1
 	case cs.ARM_INS_UXTAB, cs.ARM_INS_UXTAB16:
 		extend(op, OP_TYPE_ADD, 1)

@@ -338,6 +338,8 @@ shift :: proc "contextless" (w: ^Writer, type: Shift) {
 	first := 1 if w.op_count > 2 else 0
 	operand: Operand
 	switch {
+	case type == .Rotate_Right_Extended:
+		operand.register = arm_register(w, 1)
 	case w.op_count == 2 && arm_operand(w, 1).shift.type != cs.ARM_SFT_INVALID && arm_operand(w, 1).shift.value != 0:
 		operand = get_operand(w, 1)
 	case arm_is_register(w, first + 1):
@@ -348,7 +350,8 @@ shift :: proc "contextless" (w: ^Writer, type: Shift) {
 		operand.register = arm_register(w, first)
 		operand.amount = arm_immediate(w, first + 1)
 	}
-	operand.shift = type if operand.is_shifted_by_register || operand.amount != 0 else .None
+	is_shifted := operand.is_shifted_by_register || operand.amount != 0 || type == .Rotate_Right_Extended
+	operand.shift = type if is_shifted else .None
 	write_operand(w, operand)
 	if sets_flags(w) {
 		set_shift_carry(w, operand)
@@ -431,12 +434,14 @@ compare :: proc "contextless" (w: ^Writer) {
 	write_operand(w, sum.second)
 	write(w, ",")
 	write_operand(w, sum.first)
-	write(w, ",==,$z,zf,:=,31,$s,nf,:=,32,$b,!,cf,:=")
-	if sum.second.is_immediate {
-		write(w, ",31,$o,vf,:=")
+	write(w, ",==,$z,zf,:=,31,$s,nf,:=")
+	// $o is wrong if the subtrahend is the smallest number.
+	if sum.second.is_immediate && sum.second.immediate != 0x80000000 {
+		write(w, ",32,$b,!,cf,:=,31,$o,vf,:=")
 	} else {
-		// $o is wrong if the subtrahend is the smallest number.
+		// RRX needs the old carry, so that it changes last.
 		set_overflow(w, &sum)
+		write(w, ",32,$b,!,cf,:=")
 	}
 }
 
@@ -452,13 +457,13 @@ compare_negative :: proc "contextless" (w: ^Writer) {
 }
 
 @(private = "file")
-test_bits :: proc "contextless" (w: ^Writer) {
+test_bits :: proc "contextless" (w: ^Writer, operator: cstring) {
 	second := get_operand(w, 1)
 	write(w, "0,")
 	write_operand(w, second)
 	write(w, ",")
 	write_operand(w, get_operand(w, 0))
-	write(w, ",&,==")
+	write(w, ",", operator, ",==")
 	set_negative_and_zero(w)
 	set_shift_carry(w, second)
 }
@@ -958,12 +963,16 @@ write_instruction :: proc "contextless" (w: ^Writer) {
 		add(w, subtracts = true, with_carry = true)
 	case cs.ARM_INS_RSB:
 		add(w, subtracts = true, is_reversed = true)
+	case cs.ARM_INS_RSC:
+		add(w, subtracts = true, with_carry = true, is_reversed = true)
 	case cs.ARM_INS_CMP:
 		compare(w)
 	case cs.ARM_INS_CMN:
 		compare_negative(w)
 	case cs.ARM_INS_TST:
-		test_bits(w)
+		test_bits(w, "&")
+	case cs.ARM_INS_TEQ:
+		test_bits(w, "^")
 	case cs.ARM_INS_AND:
 		bitwise(w, "&")
 	case cs.ARM_INS_ORR:
@@ -976,7 +985,7 @@ write_instruction :: proc "contextless" (w: ^Writer) {
 		bitwise(w, "|", invert = true)
 	case cs.ARM_INS_MVN:
 		move(w, invert = true)
-	case cs.ARM_INS_MOV, cs.ARM_INS_MOVW:
+	case cs.ARM_INS_MOV, cs.ARM_INS_MOVS, cs.ARM_INS_MOVW:
 		move(w)
 	case cs.ARM_INS_MOVT:
 		util.rz_strbuf_appendf(w.output, "0xffff,%s,&,%u,|", register(w, 0), arm_immediate(w, 1) << 16)
@@ -989,6 +998,10 @@ write_instruction :: proc "contextless" (w: ^Writer) {
 		shift(w, .Right)
 	case cs.ARM_INS_ASR:
 		shift(w, .Arithmetic_Right)
+	case cs.ARM_INS_ROR:
+		shift(w, .Rotate_Right)
+	case cs.ARM_INS_RRX:
+		shift(w, .Rotate_Right_Extended)
 	case cs.ARM_INS_ADR:
 		util.rz_strbuf_appendf(
 			w.output,
@@ -1013,6 +1026,8 @@ write_instruction :: proc "contextless" (w: ^Writer) {
 		extend(w, 16, true)
 	case cs.ARM_INS_UXTB:
 		extend(w, 8, false)
+	case cs.ARM_INS_UXTH:
+		extend(w, 16, false)
 	case cs.ARM_INS_UBFX:
 		position := arm_immediate(w, 2)
 		mask := low_bits(arm_immediate(w, 3) & 0xff)
