@@ -129,7 +129,7 @@ static int main_help(RZ_BORROW RZ_NONNULL RzCore *core, int line) {
 			"-b",          "bits",      "Set asm.bits",
 			"-B",          "baddr",     "Set base address for PIE binaries",
 			"-c",          "'cmd..'",   "Execute rizin command",
-			"-C",          "",          "File is host:port (alias for -cR+http://%%s/cmd/)",
+			"-C",          "",          "File is host:port (alias for -cR+http://%s/cmd/)",
 			"--cmd-catalog", "[json]",  "Print command tree catalog and exit",
 			"-d",          "",          "Debug the executable 'file' or running process 'pid'",
 			"-D",          "backend",   "Enable debug mode (e cfg.debug=true)",
@@ -456,6 +456,79 @@ static void set_color_default(RzCore *r) {
 	free(tmp);
 }
 
+/**
+ * \brief Get the program that the rz-run profile at \p path runs.
+ *
+ * \return The path of the program, or NULL if the profile names none or can't be read.
+ */
+static RZ_OWN char *profile_program(RZ_NONNULL const char *path) {
+	char *profile = rz_file_slurp(path, NULL);
+	if (!profile) {
+		eprintf("Cannot read dbg.profile '%s'\n", path);
+		return NULL;
+	}
+	char *result = NULL;
+	const char *program = strstr(profile, "program=");
+	if (program) {
+		program += strlen("program=");
+		result = rz_str_ndup(program, strcspn(program, "\r\n"));
+	}
+	free(profile);
+	return result;
+}
+
+/**
+ * \brief Reopen the terminal as stdin, after the piped stdin was read.
+ */
+static void reopen_terminal(RzCore *r) {
+#if __WINDOWS__
+	ut64 scr_color = rz_config_get_i(r->config, "scr.color");
+	const char *scr_interactive = rz_config_get(r->config, "scr.interactive");
+	rz_cons_free(r->cons);
+	rz_xfreopen("CON", "r", stdin);
+	r->cons = rz_cons_new();
+
+	/* TODO:
+	 * There should be a more streamlined way of doing this
+	 * (PremadeS)
+	 */
+	if (r->print) {
+		r->print->cons = r->cons;
+	}
+
+	rz_config_set_i(r->config, "scr.color", scr_color);
+	rz_config_set(r->config, "scr.interactive", scr_interactive);
+#else
+	rz_xfreopen("/dev/tty", "r", stdin);
+#if __UNIX__ && !EMSCRIPTEN
+	// Many parts of the core have a pointer to the console, so it can't be replaced.
+	// It only knows the modes of the previous stdin.
+	RzCons *cons = r->cons;
+	if (!tcgetattr(STDIN_FILENO, &cons->term_buf)) {
+		cons->term_raw = cons->term_buf;
+		cons->term_raw.c_iflag &= ~(BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+		cons->term_raw.c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+		cons->term_raw.c_cflag &= ~(CSIZE | PARENB);
+		cons->term_raw.c_cflag |= CS8;
+		cons->term_raw.c_cc[VMIN] = 1;
+	}
+#endif
+#endif
+}
+
+/**
+ * \brief Seek to the address of the option -s.
+ *
+ * \return The address, or UT64_MAX without a valid one.
+ */
+static ut64 seek_to_option(RzCore *r, RZ_NULLABLE const char *s_seek) {
+	ut64 seek = s_seek ? rz_num_math(r->num, s_seek) : UT64_MAX;
+	if (seek != UT64_MAX) {
+		rz_core_seek(r, seek, true);
+	}
+	return seek;
+}
+
 static bool has_file_arg(int argc, const char **argv, RzGetopt *opt) {
 	return (argc >= 2 && argv[opt->ind] && strcmp(argv[opt->ind], "--")) || ((!strcmp(argv[opt->ind - 1], "--") && argv[opt->ind]));
 }
@@ -494,6 +567,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 	const char *forcebin = NULL;
 	const char *asmbits = NULL;
 	char *customRarunProfile = NULL;
+	char *customRarunProfilePath = NULL;
 	ut64 mapaddr = 0LL;
 	bool quiet = false;
 	int is_gdb = false;
@@ -659,9 +733,8 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			debug = 2;
 			free(debugbackend);
 			debugbackend = rz_str_dup(opt.arg);
-			RzCmdStateOutput state = { 0 };
-			rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, r);
 			if (!strcmp(opt.arg, "?")) {
+				rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, r);
 				rz_core_debug_plugins_print(r, &state);
 				rz_cmd_state_output_print(&state, r->cons);
 				rz_cmd_state_output_fini(&state);
@@ -802,14 +875,12 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				printf("%s\n", RZ_VERSION);
 				LISTS_FREE();
 				RZ_FREE(debugbackend);
-				free(customRarunProfile);
 				ret = 0;
 				goto beach;
 			} else {
 				rz_main_version_verify(0);
 				LISTS_FREE();
 				RZ_FREE(debugbackend);
-				free(customRarunProfile);
 				ret = rz_main_version_print(r->sys_path, "rizin");
 				goto beach;
 			}
@@ -868,30 +939,21 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			}
 		}
 	}
+	if (customRarunProfile) {
+		customRarunProfilePath = rz_file_temp(".rz-run");
+		if (!rz_file_dump(customRarunProfilePath, (const ut8 *)customRarunProfile, strlen(customRarunProfile), 0)) {
+			eprintf("Cannot create %s\n", customRarunProfilePath);
+		} else {
+			haveRarunProfile = true;
+			rz_config_set(r->config, "dbg.profile", customRarunProfilePath);
+		}
+	}
 	{
 		const char *dbg_profile = rz_config_get(r->config, "dbg.profile");
-		if (dbg_profile && *dbg_profile) {
-			char *msg = rz_file_slurp(dbg_profile, NULL);
-			if (msg) {
-				char *program = strstr(msg, "program=");
-				if (program) {
-					program += 8;
-					char *p = 0;
-					p = strstr(program, "\r\n");
-					if (!p) {
-						p = strchr(program, '\n');
-					}
-					if (p) {
-						*p = 0;
-						pfile = rz_str_dup(program);
-					}
-				}
-				free(msg);
-			} else {
-				eprintf("Cannot read dbg.profile '%s'\n", dbg_profile);
-				pfile = NULL; // rz_str_dup ("");
-			}
-		} else {
+		if (RZ_STR_ISNOTEMPTY(dbg_profile)) {
+			pfile = profile_program(dbg_profile);
+		}
+		if (!pfile) {
 			pfile = rz_str_dup(argv[opt.ind]);
 		}
 	}
@@ -927,18 +989,8 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		ret = main_help(r, help > 1 ? 2 : 0);
 		goto beach;
 	}
-	if (customRarunProfile) {
-		char *tfn = rz_file_temp(".rz-run");
-		if (!rz_file_dump(tfn, (const ut8 *)customRarunProfile, strlen(customRarunProfile), 0)) {
-			eprintf("Cannot create %s\n", tfn);
-		} else {
-			haveRarunProfile = true;
-			rz_config_set(r->config, "dbg.profile", tfn);
-		}
-		free(tfn);
-	}
 	if (debug == 1) {
-		if (opt.ind >= argc && !haveRarunProfile) {
+		if (opt.ind >= argc && !pfile) {
 			RZ_LOG_ERROR("Missing argument for -d\n");
 			LISTS_FREE();
 			RZ_FREE(debugbackend);
@@ -953,6 +1005,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				if (p) {
 					*p = 0;
 					// TODO: this must be specified by the io plugin, not hardcoded here
+					free(debugbackend);
 					if (!strcmp(uri, "winedbg")) {
 						debugbackend = rz_str_dup("io");
 					} else {
@@ -996,11 +1049,11 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		if (strstr(uri, "://")) {
 			rz_core_rtr_add(r, uri);
 		} else {
-			argv[opt.ind] = rz_str_newf("http://%s/cmd/", argv[opt.ind]);
-			rz_core_rtr_add(r, argv[opt.ind]);
+			char *http_uri = rz_str_newf("http://%s/cmd/", uri);
+			rz_core_rtr_add(r, http_uri);
+			free(http_uri);
 		}
 		rz_core_rtr_enable(r, "0");
-		argv[opt.ind] = "-";
 	}
 
 	switch (zflag) {
@@ -1042,7 +1095,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		goto beach;
 	}
 
-	if (pfile && rz_file_is_directory(pfile)) {
+	if (!do_connect && pfile && rz_file_is_directory(pfile)) {
 		if (debug) {
 			RZ_LOG_ERROR("Error: Cannot debug directories, yet.\n");
 			LISTS_FREE();
@@ -1059,7 +1112,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			ret = 1;
 			goto beach;
 		}
-	} else if (argv[opt.ind] && !strcmp(argv[opt.ind], "-")) {
+	} else if (!do_connect && argv[opt.ind] && !strcmp(argv[opt.ind], "-")) {
 		int sz;
 #if __WINDOWS__
 		int result = _setmode(_fileno(stdin), _O_BINARY);
@@ -1072,27 +1125,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		/* stdin/batch mode */
 		char *buf = rz_stdin_slurp(&sz);
 		eprintf("^D\n");
-#if __WINDOWS__
-		const char *con_dev = "CON";
-#else
-		const char *con_dev = "/dev/tty";
-#endif
-		ut64 scr_color = rz_config_get_i(r->config, "scr.color");
-		const char *scr_interactive = rz_config_get(r->config, "scr.interactive");
-		rz_cons_free(r->cons);
-		rz_xfreopen(con_dev, "r", stdin);
-		r->cons = rz_cons_new();
-
-		/* TODO:
-		 * There should be a more streamlined way of doing this
-		 * (PremadeS)
-		 */
-		if (r->print) {
-			r->print->cons = r->cons;
-		}
-
-		rz_config_set_i(r->config, "scr.color", scr_color);
-		rz_config_set(r->config, "scr.interactive", scr_interactive);
+		reopen_terminal(r);
 		if (buf && sz > 0) {
 			char *path = rz_str_newf("malloc://%d", sz);
 			fh = rz_core_file_open(r, path, perms, mapaddr);
@@ -1123,6 +1156,12 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			if (endianness != RZ_SYS_ENDIAN_NONE) {
 				rz_config_set_b(r->config, "cfg.bigendian", endianness == RZ_SYS_ENDIAN_BIG);
 			}
+			rz_list_foreach (evals, iter, cmdn) {
+				rz_config_eval(r->config, cmdn);
+				rz_cons_flush(r->cons);
+			}
+			iod = rz_io_desc_get(r->io, fh->fd);
+			seek = seek_to_option(r, s_seek);
 			// TODO: load rbin thing
 		} else {
 			RZ_LOG_ERROR("Cannot slurp from stdin\n");
@@ -1130,7 +1169,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			ret = 1;
 			goto beach;
 		}
-	} else if (has_file_arg(argc, argv, &opt)) {
+	} else if (!do_connect && (has_file_arg(argc, argv, &opt) || (debug && pfile))) {
 		if (debug) {
 			if (asmbits) {
 				rz_config_set(r->config, "asm.bits", asmbits);
@@ -1138,7 +1177,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			rz_config_set(r->config, "cfg.debug", "true");
 			rz_config_set(r->config, "search.in", "dbg.map");
 			perms = RZ_PERM_RWX;
-			if (opt.ind >= argc) {
+			if (opt.ind >= argc && !pfile) {
 				RZ_LOG_ERROR("No program given to -d\n");
 				LISTS_FREE();
 				RZ_FREE(debugbackend);
@@ -1152,6 +1191,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				}
 				if (strcmp(debugbackend, "native")) {
 					if (!haveRarunProfile) {
+						free(pfile);
 						pfile = rz_str_dup(argv[opt.ind++]);
 					}
 					// If plugin is winkd we should keep RWX permission to be able to write to the fd
@@ -1233,6 +1273,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 						char *p = strstr(uri, "://");
 						if (p) {
 							*p = 0;
+							free(debugbackend);
 							if (!strcmp(uri, "winedbg")) {
 								debugbackend = rz_str_dup("io");
 							} else {
@@ -1301,6 +1342,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			rz_config_set_b(r->config, "cfg.bigendian", endianness == RZ_SYS_ENDIAN_BIG);
 		}
 		if (!debug || debug == 2) {
+			bool is_loaded = false;
 			const char *dbg_profile = rz_config_get(r->config, "dbg.profile");
 			if (opt.ind == argc && dbg_profile && *dbg_profile) {
 				if (RZ_STR_ISEMPTY(pfile)) {
@@ -1311,7 +1353,8 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				}
 				fh = rz_core_file_open(r, pfile, perms, mapaddr);
 				if (fh) {
-					rz_core_bin_load(r, pfile, baddr);
+					// This also maps the file
+					is_loaded = rz_core_bin_load(r, pfile, baddr);
 				}
 			}
 			if (opt.ind < argc) {
@@ -1363,7 +1406,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 					}
 				}
 			} else {
-				if (fh) {
+				if (fh && !is_loaded) {
 					iod = r->io ? rz_io_desc_get(r->io, fh->fd) : NULL;
 					if (iod) {
 						perms = iod->perm;
@@ -1499,12 +1542,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 				rz_pvector_free(old_hashes);
 			}
 		}
-		if (s_seek) {
-			seek = rz_num_math(r->num, s_seek);
-			if (seek != UT64_MAX) {
-				rz_core_seek(r, seek, true);
-			}
-		}
+		seek = seek_to_option(r, s_seek);
 
 		if (fullfile) {
 			rz_core_block_size(r, rz_io_desc_size(iod));
@@ -1565,6 +1603,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			rz_config_eval(r->config, cmdn);
 			rz_cons_flush(r->cons);
 		}
+		seek = seek_to_option(r, s_seek);
 	}
 	{
 		char *global_rc = rz_path_system_rc(r->sys_path);
@@ -1590,7 +1629,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 	}
 #endif
 #endif
-	if (fullfile) {
+	if (fullfile && iod) {
 		rz_core_block_size(r, rz_io_desc_size(iod));
 	}
 	if (perms & RZ_PERM_W) {
@@ -1733,6 +1772,11 @@ beach:
 	rz_core_free(r);
 	LISTS_FREE();
 	free(debugbackend);
+	free(customRarunProfile);
+	if (customRarunProfilePath) {
+		rz_file_rm(customRarunProfilePath);
+		free(customRarunProfilePath);
+	}
 	rz_vector_fini(&rizin_longopts);
 	rz_pvector_fini(&cmd_catalog_values);
 	RZ_FREE(pfile);
