@@ -4376,3 +4376,58 @@ Gadget size: 2
 [{"opcodes":[{"offset":0,"size":1,"opcode":"pop rdi","type":"pop"},{"offset":1,"size":2,"opcode":"jmp rax","type":"rjmp"}],"retaddr":1,"size":3}]
 EOF
 RUN
+
+NAME=Cached ROP gadgets of maps that are more than 2 GiB apart
+FILE=malloc://0x20
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e search.in=io.maps
+e gadget.cache=true
+on malloc://0x20 0x100000000 rwx
+on malloc://0x20 0x180000000 rwx
+wx 5fc3 @ 0x1
+wx 5ec3 @ 0x100000001
+wx 5dc3 @ 0x180000001
+/Rq
+/Rq
+EOF
+EXPECT=<<EOF
+0x00000001: pop rdi; ret;
+0x00000002: ret;
+0x100000001: pop rsi; ret;
+0x180000001: pop rbp; ret;
+0x00000001: pop rdi; ret;
+0x00000002: ret;
+0x100000001: pop rsi; ret;
+0x180000001: pop rbp; ret;
+EOF
+RUN
+
+NAME=ROP details of an architecture without RzIL
+FILE=malloc://0x20
+CMDS=<<EOF
+e asm.arch=xcore
+e asm.bits=32
+e search.in=io.maps
+wx c077 @ 0x4
+/Rg
+EOF
+EXPECT=<<EOF
+Gadget 0x0
+Stack change: 0x0
+Changed registers: 
+Register dependencies:
+
+Gadget 0x2
+Stack change: 0x0
+Changed registers: 
+Register dependencies:
+
+Gadget 0x4
+Stack change: 0x0
+Changed registers: 
+Register dependencies:
+
+EOF
+RUN
