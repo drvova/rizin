@@ -53,6 +53,7 @@ EXPECT=<<EOF
 0x00000b80   # 4: [   R0.h = #0xdead
 0x00000b84   # 4: [   R0.l = #0xbeef
 0x00001e68   # 4: [   R4.l = #0xbeef
+0x000023b0   # 4: [   R7 = add(R7,##-0x7) ; R7 = add(R7,##-0x8)
 0x0000342c   # 4: |   if (!P3) memh(R23++#-0x8) = R11.h
 0x0000511c   # 4: [   R2 = add(FP,##-0x8)
 0x00005128   # 4: [   R2 = memw(FP+##-0x8)
@@ -324,6 +325,7 @@ EXPECT=<<EOF
 some
 \   R3 = ##0xfe105000
 none
+0x000023b0   # 4: [   R7 = add(R7,##0xfffffff9) ; R7 = add(R7,##0xfffffff8)
 0x0000342c   # 4: |   if (!P3) memh(R23++#0xfffffff8) = R11.h
 0x0000511c   # 4: [   R2 = add(FP,##0xfffffff8)
 0x00005128   # 4: [   R2 = memw(FP+##0xfffffff8)
@@ -1541,7 +1543,7 @@ EOF
 EXPECT=<<EOF
 |   R4 = add(R4,##0x4)
 \   if (P0.new) R16 = ##0xb
-?   R2 = add(R2,##0x18) ; R3 = add(R3,#1)
+\   R2 = add(R2,##0x18) ; R3 = add(R3,#1)
 /   if (!P0.new) jump:t 0x53b4
 |   R4 = add(R4,##0x4)
 |   P0 = cmp.gtu(R5,##0x3f)
@@ -1563,7 +1565,7 @@ EOF
 EXPECT=<<EOF
 \   if (P0.new) R16 = ##0xb
 |   R4 = add(R4,##0x4)
-?   R2 = add(R2,##0x18) ; R3 = add(R3,#1)
+\   R2 = add(R2,##0x18) ; R3 = add(R3,#1)
 /   if (!P0.new) jump:t 0x53b4
 |   R4 = add(R4,##0x4)
 |   P0 = cmp.gtu(R5,##0x3f)
@@ -1737,5 +1739,138 @@ EXPECT=<<EOF
         :   0x00000104      /       R1 = R2
         :   0x00000108      |       nop
         `=< 0x0000010c      \       nop     < endloop01
+EOF
+RUN
+
+# The plugin caches decoded packets.
+NAME=hexagon code changed after it was decoded
+FILE=malloc://0x4000
+CMDS=<<EOF
+e asm.arch=hexagon
+e asm.bits=32
+wx 00c0007f
+pi 1
+wx 01c00170
+pi 1
+EOF
+EXPECT=<<EOF
+[   nop
+[   R1 = aslh(R1)
+EOF
+RUN
+
+NAME=hexagon invalid duplex decoded before address 0
+FILE=malloc://0x4000
+CMDS=<<EOF
+e asm.arch=hexagon
+e asm.bits=32
+wx 00c00058 @ 0
+wx ff3fffff @ 0x60
+pi 1 @ 0x60
+pi 1 @ 0
+EOF
+EXPECT=<<EOF
+[   invalid ; invalid
+[   jump 0x0
+EOF
+RUN
+
+# The last instruction is decoded alone to find the beginning of the next packet.
+NAME=hexagon end of packet decoded before its beginning
+FILE=malloc://0x4000
+CMDS=<<EOF
+e asm.arch=hexagon
+e asm.bits=32
+wx 214002b00040007f00d4a0a100c0007f @ 0x100
+pi 1 @ 0x10c
+pi 3 @ 0x100
+wx 0080007f00c0007f00c0007f @ 0x300
+pi 1 @ 0x308
+pi 2 @ 0x300
+wx 014000008040007802c403f300c0007f @ 0x380
+pi 1 @ 0x38c
+pi 3 @ 0x380
+EOF
+EXPECT=<<EOF
+[   nop
+/   R1 = add(R2,##0x1)
+|   nop
+\   memw(R0+##0x0) = R1.new
+[   nop
+/   nop
+\   nop     < endloop0
+[   nop
+/   immext(##0x40)
+|   R0 = ##0x44
+\   R2 = add(R3,R4)
+EOF
+RUN
+
+NAME=hexagon analysis op does not depend on a previous disassembly
+FILE=malloc://0x4000
+CMDS=<<EOF
+e asm.arch=hexagon
+e asm.bits=32
+wx 00c0007f @ 0x400
+pi 1 @ 0x400
+ao 1 @ 0x400~disp
+EOF
+EXPECT=<<EOF
+[   nop
+EOF
+RUN
+
+NAME=hexagon immediate of the second sub-instruction
+FILE=malloc://0x4000
+CMDS=<<EOF
+e asm.arch=hexagon
+e asm.bits=32
+wx 00c0007f13010041 @ 0x500
+e search.from=0x500
+e search.to=0x520
+/ai 4
+/ai 0x10
+EOF
+EXPECT=<<EOF
+0x00000504   # 4: [   R0 = add(R0,##0x10) ; R3 = memw(R1+#0x4)
+0x00000504   # 4: [   R0 = add(R0,##0x10) ; R3 = memw(R1+#0x4)
+EOF
+RUN
+
+# deallocframe is only allowed in the slots 0 and 1, which are the last instructions.
+NAME=hexagon tail call with deallocframe in the last of three instructions
+FILE=malloc://0x4000
+CMDS=<<EOF
+e asm.arch=hexagon
+e asm.bits=32
+wx 00c0007f00400058204001b01ec01e9000c0007f @ 0x600
+pi 4 @ 0x600
+ao 1 @ 0x60c~^type
+EOF
+EXPECT=<<EOF
+[   nop
+/   jump 0x604
+|   R0 = add(R1,##0x1)
+\   LR:FP = deallocframe(FP):raw
+type: ret
+EOF
+RUN
+
+NAME=hexagon many unused constant extenders
+FILE=malloc://0x4000
+CMDS=<<EOF
+e asm.arch=hexagon
+e asm.bits=32
+wb 0140000000c0007f @ 0x1000!0x1ff0
+wx 00c0007f014000008040007802c403f300c0007f @ 0x2ff0
+b 0x2010
+pd 2050 @ 0x1000~0x44
+pi 3 @ 0x2ff4
+EOF
+EXPECT=<<EOF
+  0x00002ff8      |       R0 = ##0x44
+/   immext(##0x40)
+|   R0 = ##0x44
+\   R2 = add(R3,R4)
 EOF
 RUN

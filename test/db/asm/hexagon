@@ -399,3 +399,11 @@ d "/   activation.ub = mxmem(R8,R10):cm;\   weight.f8 = mxmem(LR,R0):single" ed4
 
 # HMX v77 only
 d "[   acc = mxshl(acc,#16)" 17c0e0a6
+
+# Packets at other addresses than 0
+d "[   nop;/   R1 = add(R2,##0x1);\   memw(R0+##0x0) = R1.new" 00c0007f214002b000d2a0a1 0x100
+
+# New values of vector stores
+d "/   R1 = add(R2,##0x1);|   V1.w = vadd(V2.w,V3.w);\   vmem(R0+#0x0) = V1.new" 214002b00142431c22c02028
+d "/   V5:4.h = vunpack(V3.b);\   vmem(R0+#0x0) = V4.new" 4443011e22c02028
+d "/   V5:4.h = vunpack(V3.b);\   vmem(R0+#0x0) = V5.new" 4443011e23c02028

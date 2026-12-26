@@ -11321,7 +11321,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 		.ops = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 't', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 }, { 0x1, 13 } }, .isa_id = 's', .syntax = 6 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 10 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 10 },
 		},
 		.pred = HEX_NOPRED,
 		.cond = RZ_TYPE_COND_AL,
@@ -11336,7 +11336,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 't', .syntax = 12 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 }, { 0x1, 13 } }, .isa_id = 's', .syntax = 13 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 17 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 17 },
 		},
 		.pred = HEX_PRED_FALSE,
 		.cond = RZ_TYPE_COND_HEX_VEC_FALSE,
@@ -11352,7 +11352,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 12 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 } }, .isa_id = 's', .syntax = 14 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 18 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 18 },
 		},
 		.pred = HEX_PRED_FALSE,
 		.cond = RZ_TYPE_COND_HEX_VEC_FALSE,
@@ -11368,7 +11368,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 12 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x1, 13 } }, .reg_cls = HEX_REG_CLASS_MOD_REGS, .isa_id = 'u', .syntax = 14 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 18 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 18 },
 		},
 		.pred = HEX_PRED_FALSE,
 		.cond = RZ_TYPE_COND_HEX_VEC_FALSE,
@@ -11383,7 +11383,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 		.ops = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 } }, .isa_id = 's', .syntax = 7 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 11 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 11 },
 		},
 		.pred = HEX_NOPRED,
 		.cond = RZ_TYPE_COND_AL,
@@ -11397,7 +11397,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 		.ops = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x1, 13 } }, .reg_cls = HEX_REG_CLASS_MOD_REGS, .isa_id = 'u', .syntax = 7 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 11 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 11 },
 		},
 		.pred = HEX_NOPRED,
 		.cond = RZ_TYPE_COND_AL,
@@ -11412,7 +11412,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 4 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 't', .syntax = 11 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 }, { 0x1, 13 } }, .isa_id = 's', .syntax = 12 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 16 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 16 },
 		},
 		.pred = HEX_PRED_TRUE,
 		.cond = RZ_TYPE_COND_HEX_VEC_TRUE,
@@ -11428,7 +11428,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 4 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 11 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 } }, .isa_id = 's', .syntax = 13 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 17 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 17 },
 		},
 		.pred = HEX_PRED_TRUE,
 		.cond = RZ_TYPE_COND_HEX_VEC_TRUE,
@@ -11444,7 +11444,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 4 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 11 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x1, 13 } }, .reg_cls = HEX_REG_CLASS_MOD_REGS, .isa_id = 'u', .syntax = 13 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 17 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 17 },
 		},
 		.pred = HEX_PRED_TRUE,
 		.cond = RZ_TYPE_COND_HEX_VEC_TRUE,
@@ -11566,7 +11566,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 		.ops = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 't', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 }, { 0x1, 13 } }, .isa_id = 's', .syntax = 6 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 13 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 13 },
 		},
 		.pred = HEX_NOPRED,
 		.cond = RZ_TYPE_COND_AL,
@@ -11581,7 +11581,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 't', .syntax = 12 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 }, { 0x1, 13 } }, .isa_id = 's', .syntax = 13 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 20 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 20 },
 		},
 		.pred = HEX_PRED_FALSE,
 		.cond = RZ_TYPE_COND_HEX_VEC_FALSE,
@@ -11597,7 +11597,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 12 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 } }, .isa_id = 's', .syntax = 14 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 21 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 21 },
 		},
 		.pred = HEX_PRED_FALSE,
 		.cond = RZ_TYPE_COND_HEX_VEC_FALSE,
@@ -11613,7 +11613,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 12 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x1, 13 } }, .reg_cls = HEX_REG_CLASS_MOD_REGS, .isa_id = 'u', .syntax = 14 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 21 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 21 },
 		},
 		.pred = HEX_PRED_FALSE,
 		.cond = RZ_TYPE_COND_HEX_VEC_FALSE,
@@ -11628,7 +11628,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 		.ops = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 } }, .isa_id = 's', .syntax = 7 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 14 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 14 },
 		},
 		.pred = HEX_NOPRED,
 		.cond = RZ_TYPE_COND_AL,
@@ -11642,7 +11642,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 		.ops = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 5 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x1, 13 } }, .reg_cls = HEX_REG_CLASS_MOD_REGS, .isa_id = 'u', .syntax = 7 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 14 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 14 },
 		},
 		.pred = HEX_NOPRED,
 		.cond = RZ_TYPE_COND_AL,
@@ -11657,7 +11657,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 4 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 't', .syntax = 11 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 }, { 0x1, 13 } }, .isa_id = 's', .syntax = 12 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 19 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 19 },
 		},
 		.pred = HEX_PRED_TRUE,
 		.cond = RZ_TYPE_COND_HEX_VEC_TRUE,
@@ -11673,7 +11673,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 4 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 11 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_IMM | HEX_OP_TEMPLATE_FLAG_IMM_SIGNED | HEX_OP_TEMPLATE_FLAG_IMM_EXTENDABLE, .masks = { { 0x3, 8 } }, .isa_id = 's', .syntax = 13 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 20 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 20 },
 		},
 		.pred = HEX_PRED_TRUE,
 		.cond = RZ_TYPE_COND_HEX_VEC_TRUE,
@@ -11689,7 +11689,7 @@ static const HexInsnTemplate templates_normal_0x2[] = {
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x2, 11 } }, .reg_cls = HEX_REG_CLASS_PRED_REGS, .isa_id = 'v', .syntax = 4 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_OUT, .masks = { { 0x5, 16 } }, .reg_cls = HEX_REG_CLASS_INT_REGS, .isa_id = 'x', .syntax = 11 },
 			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x1, 13 } }, .reg_cls = HEX_REG_CLASS_MOD_REGS, .isa_id = 'u', .syntax = 13 },
-			{ .info = HEX_OP_TEMPLATE_TYPE_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 20 },
+			{ .info = HEX_OP_TEMPLATE_TYPE_REG | HEX_OP_TEMPLATE_FLAG_REG_N_REG, .masks = { { 0x3, 0 } }, .reg_cls = HEX_REG_CLASS_HVX_VR, .isa_id = 's', .syntax = 20 },
 		},
 		.pred = HEX_PRED_TRUE,
 		.cond = RZ_TYPE_COND_HEX_VEC_TRUE,
@@ -36710,22 +36710,24 @@ static void hex_disasm_with_templates(const HexInsnTemplate *tpl, HexState *stat
 			}
 		}
 	}
-	ut32 i_start = !hic->is_duplex ? 0 : (hic->bin.sub[0] ? hic->bin.sub[0]->op_count : 0);
-	if (i_start + hi->op_count > RZ_ARRAY_SIZE(hic->ana_op.analysis_vals)) {
-		RZ_LOG_WARN("Instruction at 0x%" PFMT64x " has too many ops (%" PFMT32u "). RzAnalysisOp.analysis_vals is full.\n", addr, (i_start + hi->op_count));
+	// The operands of the low sub-instruction follow the ones of the high one.
+	const size_t first = hic->is_duplex && hi == hic->bin.sub[1] ? hic->bin.sub[0]->op_count : 0;
+	if (first + hi->op_count > RZ_ARRAY_SIZE(hic->ana_op.analysis_vals)) {
+		RZ_LOG_WARN("Instruction at 0x%" PFMT64x " has too many ops (%" PFMTSZu "). RzAnalysisOp.analysis_vals is full.\n", addr, first + hi->op_count);
 	}
-	for (size_t i = i_start; i < i_start + RZ_MIN(hi->op_count, RZ_ARRAY_SIZE(hic->ana_op.analysis_vals)); i++) {
+	for (size_t i = 0; i < hi->op_count && first + i < RZ_ARRAY_SIZE(hic->ana_op.analysis_vals); i++) {
 		const HexOpTemplate *op = &tpl->ops[i];
 		HexOpTemplateType type = op->info & HEX_OP_TEMPLATE_TYPE_MASK;
+		RzAnalysisValue *val = &hic->ana_op.analysis_vals[first + i];
 		if (jmp_target_imm_op_index >= 0 && type == HEX_OP_TEMPLATE_TYPE_IMM) {
 			hic->ana_op.val = hic->ana_op.jump;
-			hic->ana_op.analysis_vals[i].imm = hic->ana_op.jump;
+			val->imm = hic->ana_op.jump;
 		} else if (tpl->id == HEX_INS_J2_JUMPR) {
 			// jumpr Rs is sometimes used as jumpr R31.
 			// Block analysis needs to check it to recognize if this jump is a return.
 			hic->ana_op.analysis_vals[0].plugin_specific = hi->ops[0].op.reg;
 		} else if (type == HEX_OP_TEMPLATE_TYPE_IMM) {
-			hic->ana_op.analysis_vals[i].imm = hi->ops[i].op.imm;
+			val->imm = hi->ops[i].op.imm;
 		}
 	}
 

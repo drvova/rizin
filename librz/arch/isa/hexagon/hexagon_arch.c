@@ -253,6 +253,8 @@ RZ_IPI void hexagon_state_clear_cache(RZ_NONNULL HexState *state) {
 	for (size_t i = 0; i < HEXAGON_STATE_PKTS; ++i) {
 		hex_clear_pkt(&state->pkts[i]);
 	}
+	// The extended instructions have to be decoded again together with their extender.
+	rz_list_purge(state->const_ext_l);
 }
 
 /**
@@ -341,24 +343,6 @@ RZ_API void hex_move_insn_container(RZ_OUT HexInsnContainer *dest, const HexInsn
  */
 RZ_API void hex_const_ext_free(RZ_NULLABLE HexConstExt *ce) {
 	free(ce);
-}
-
-/**
- * \brief Get the index of a packet in the state
- *
- * \param state The state to operate on.
- * \param p The packet which index should be determined.
- * \return ut8 The index of the packet in the given state. UT8_MAX if it is not in the state.
- */
-static ut8 get_state_pkt_index(HexState *state, const HexPkt *p) {
-	HexPkt *sp;
-	for (ut8 i = 0; i < HEXAGON_STATE_PKTS; ++i) {
-		sp = &state->pkts[i];
-		if (sp->pkt_addr == p->pkt_addr) {
-			return i;
-		}
-	}
-	return UT8_MAX;
 }
 
 /**
@@ -720,12 +704,12 @@ RZ_API HexInsnContainer *hexagon_alloc_instr_container() {
 }
 
 /**
- * \brief Copies an instruction container to the packet p at position k.
+ * \brief Copies an instruction container to the end of the packet \p pkt.
  *
  * \param state The state to operate on.
  * \param new_hic The instruction container to copy.
  * \param pkt The packet in which will hold the instruction container.
- * \param k The index of the instruction container in the packet.
+ * \param k The number of instruction containers in the packet.
  * \return HexInsnContainer* Pointer to the copied instruction container on the heap.
  */
 static HexInsnContainer *hex_add_to_pkt(HexState *state, const HexInsnContainer *new_hic, RZ_INOUT HexPkt *pkt, const ut8 k) {
@@ -735,22 +719,12 @@ static HexInsnContainer *hex_add_to_pkt(HexState *state, const HexInsnContainer 
 	}
 	HexInsnContainer *hic = hexagon_alloc_instr_container();
 	hex_move_insn_container(hic, new_hic);
-	// The packet content changes. The cached IL ops point into the old
-	// instructions (which might get freed below) and describe the old packet.
+	// The packet content changes. The cached IL ops describe the old packet.
 	rz_pvector_clear(pkt->il_ops);
-	rz_list_del_n(pkt->bin, k);
-	rz_list_insert(pkt->bin, k, hic);
+	rz_list_append(pkt->bin, hic);
 
-	if (k == 0) {
-		pkt->pkt_addr = hic->addr;
-	}
 	pkt->last_instr_present |= is_last_instr(hic->parse_bits);
-	ut32 p_l = rz_list_length(pkt->bin);
 	hex_set_pkt_info(hic, pkt, k, false, state);
-	if (k == 0 && p_l > 1) {
-		// Update the instruction which was previously the first one.
-		hex_set_pkt_info(rz_list_get_n(pkt->bin, 1), pkt, 1, true, state);
-	}
 	pkt->last_access = rz_time_now_mono();
 	if (pkt->last_instr_present) {
 		make_next_packet_valid(state, pkt);
@@ -772,8 +746,7 @@ static HexInsnContainer *hex_to_new_pkt(HexState *state, const HexInsnContainer 
 
 	HexInsnContainer *hic = hexagon_alloc_instr_container();
 	hex_move_insn_container(hic, new_hic);
-	rz_list_del_n(new_pkt->bin, 0);
-	rz_list_insert(new_pkt->bin, 0, hic);
+	rz_list_append(new_pkt->bin, hic);
 
 	new_pkt->last_instr_present |= is_last_instr(hic->parse_bits);
 	new_pkt->hw_loop0_addr = pkt->hw_loop0_addr;
@@ -909,73 +882,41 @@ static HexInsnContainer *hex_add_hic_to_state(HexState *state, const HexInsnCont
 	if (!new_hic) {
 		return NULL;
 	}
-	bool add_to_pkt = false;
-	bool new_pkt = false;
-	bool write_to_stale_pkt = false;
-	bool insert_before_pkt_hi = false;
+	HexPkt *prev = NULL; // The packet with the previous instruction.
 	ut8 k = 0; // New instruction position in packet.
-
-	HexPkt *p;
-	if (new_hic->addr == 0x0) {
-		return hex_add_to_stale_pkt(state, new_hic);
-	}
-
-	ut32 i = 0;
-	for (; i < HEXAGON_STATE_PKTS; ++i, k = 0) {
-		p = &(state->pkts[i]);
-
-		HexInsnContainer *p_hic = NULL; // Instructions container already in the packet.
-		RzListIter *iter = NULL;
-		rz_list_foreach (p->bin, iter, p_hic) {
-			if (new_hic->addr == (p_hic->addr - 4)) {
-				// Instruction precedes one in the packet.
-				if (is_last_instr(new_hic->parse_bits) || is_pkt_full(p)) {
-					// Continue searching. The instruction might belong to another packet.
-					continue;
-				} else {
-					insert_before_pkt_hi = true;
-					add_to_pkt = true;
-					break;
-				}
-			} else if (new_hic->addr == (p_hic->addr + 4)) {
-				if (is_last_instr(p_hic->parse_bits) || is_pkt_full(p)) {
-					new_pkt = true;
-					break;
-				} else {
-					add_to_pkt = true;
-					break;
-				}
-			}
-			++k;
+	for (size_t i = 0; i < HEXAGON_STATE_PKTS; ++i) {
+		HexPkt *p = &state->pkts[i];
+		const HexInsnContainer *first = rz_list_first_val(p->bin);
+		if (!first) {
+			continue;
 		}
-		if (add_to_pkt || new_pkt || write_to_stale_pkt) {
-			break;
+		if (first->addr == (ut32)(new_hic->addr + HEX_INSN_SIZE) && !is_last_instr(new_hic->parse_bits)) {
+			// The instructions of this packet were decoded without its beginning.
+			// Registers of new values, extended immediates and the end of loops
+			// depend on it, so they have to be decoded again.
+			hex_clear_pkt(p);
+			continue;
+		}
+		const HexInsnContainer *last = rz_list_last_val(p->bin);
+		if (new_hic->addr != 0 && last->addr == new_hic->addr - HEX_INSN_SIZE) {
+			prev = p;
+			k = rz_list_length(p->bin);
 		}
 	}
-	if (!add_to_pkt && !new_pkt && !write_to_stale_pkt) {
-		// No packet found this one belongs to.
-		// Add to a stale one.
-		write_to_stale_pkt = true;
-	}
-
-	// Add the instruction to packet p
-	if (add_to_pkt) {
-		if (insert_before_pkt_hi) {
-			HexInsnContainer *result_hic = hex_add_to_pkt(state, new_hic, p, k);
-			print_state_pkt(state, i, HEX_BUF_ADD, result_hic);
-			return result_hic;
-		}
-		HexInsnContainer *result_hic = hex_add_to_pkt(state, new_hic, p, k + 1);
-		print_state_pkt(state, i, HEX_BUF_ADD, result_hic);
+	if (!prev) {
+		HexInsnContainer *result_hic = hex_add_to_stale_pkt(state, new_hic);
+		print_state_pkt(state, -1, HEX_BUF_STALE, result_hic);
 		return result_hic;
-	} else if (new_pkt) {
-		ut8 ni = (get_state_pkt_index(state, p) + 1) % HEXAGON_STATE_PKTS;
-		HexInsnContainer *result_hic = hex_to_new_pkt(state, new_hic, p, &state->pkts[ni]);
+	}
+	const size_t index = prev - state->pkts;
+	if (prev->last_instr_present || is_pkt_full(prev)) {
+		const size_t ni = (index + 1) % HEXAGON_STATE_PKTS;
+		HexInsnContainer *result_hic = hex_to_new_pkt(state, new_hic, prev, &state->pkts[ni]);
 		print_state_pkt(state, ni, HEX_BUF_NEW, result_hic);
 		return result_hic;
 	}
-	HexInsnContainer *result_hic = hex_add_to_stale_pkt(state, new_hic);
-	print_state_pkt(state, -1, HEX_BUF_STALE, result_hic);
+	HexInsnContainer *result_hic = hex_add_to_pkt(state, new_hic, prev, k);
+	print_state_pkt(state, index, HEX_BUF_ADD, result_hic);
 	return result_hic;
 }
 
@@ -983,34 +924,25 @@ static HexInsnContainer *hex_add_hic_to_state(HexState *state, const HexInsnCont
  * \brief Set the up a new instruction container.
  *
  * \param hic The instruction container to set up.
- * \param rz_reverse RzAsmOp and RzAnalysisOp which could have some data, which needs to be copied.
  * \param addr The address of the instruction container.
  * \param parse_bits The parse bits of the instruction container.
  */
-static void setup_new_hic(HexInsnContainer *hic, const HexReversedOpcode *rz_reverse, const ut32 addr, const ut8 parse_bits, ut32 data) {
-	rz_return_if_fail(hic && rz_reverse);
+static void setup_new_hic(HexInsnContainer *hic, const ut32 addr, const ut8 parse_bits, ut32 data) {
+	rz_return_if_fail(hic);
 	bool invalid = is_invalid_insn_data(data);
 	hic->identifier = HEX_INS_INVALID_DECODE;
 	hic->bytes = data;
 	hic->addr = addr;
 	hic->parse_bits = parse_bits;
-	if (rz_reverse->asm_op) {
-		memcpy(&(hic->asm_op), rz_reverse->asm_op, sizeof(RzAsmOp));
-	}
-	if (rz_reverse->ana_op) {
-		memcpy(&(hic->ana_op), rz_reverse->ana_op, sizeof(RzAnalysisOp));
-	}
-
-	hic->ana_op.val = UT64_MAX;
-	for (ut8 i = 0; i < 6; ++i) {
+	// The result must not depend on the op of the caller. The instruction can be decoded
+	// for a neighbor of it or by the RzAsm plugin.
+	rz_analysis_op_init(&hic->ana_op);
+	hic->ana_op.addr = addr;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(hic->ana_op.analysis_vals); ++i) {
 		hic->ana_op.analysis_vals[i].imm = ST64_MAX;
 	}
-	hic->ana_op.jump = UT64_MAX;
-	hic->ana_op.fail = UT64_MAX;
-	hic->ana_op.ptr = UT64_MAX;
-
-	hic->asm_op.size = 4;
-	hic->ana_op.size = 4;
+	hic->asm_op.size = HEX_INSN_SIZE;
+	hic->ana_op.size = HEX_INSN_SIZE;
 
 	hic->bin.sub[0] = NULL;
 	hic->bin.sub[1] = NULL;
@@ -1018,8 +950,12 @@ static void setup_new_hic(HexInsnContainer *hic, const HexReversedOpcode *rz_rev
 		hic->is_duplex = true;
 		hic->bin.sub[0] = hexagon_alloc_instr();
 		hic->bin.sub[1] = hexagon_alloc_instr();
+		// Invalid instructions need their address as well, or hic_at_addr() finds them at address 0.
+		hic->bin.sub[0]->addr = addr;
+		hic->bin.sub[1]->addr = addr + 2;
 	} else {
 		hic->bin.insn = hexagon_alloc_instr();
+		hic->bin.insn->addr = addr;
 	}
 }
 
@@ -1054,17 +990,22 @@ static HexConstExt *get_const_ext_from_addr(const RzList /*<HexConstExt *>*/ *ce
  * \param addr The address of the currently disassembled instruction.
  */
 RZ_API void hex_extend_op(HexState *state, RZ_INOUT HexOp *op, const bool set_new_extender, const ut32 addr) {
-	if (rz_list_length(state->const_ext_l) > MAX_CONST_EXT) {
-		rz_list_purge(state->const_ext_l);
-	}
-
 	if (op->type != HEX_OP_TYPE_IMM) {
 		return;
 	}
 
 	HexConstExt *ce;
 	if (set_new_extender) {
+		// Extenders which no instruction used are left over. Drop the one of the same address
+		// and the oldest ones, the instruction after this one still needs the new one.
+		rz_list_delete_val(state->const_ext_l, get_const_ext_from_addr(state->const_ext_l, addr + 4));
+		if (rz_list_length(state->const_ext_l) >= MAX_CONST_EXT) {
+			rz_list_delete(state->const_ext_l, rz_list_head(state->const_ext_l));
+		}
 		ce = RZ_NEW0(HexConstExt);
+		if (!ce) {
+			return;
+		}
 		ce->addr = addr + 4;
 		ce->const_ext = op->op.imm;
 		rz_list_append(state->const_ext_l, ce);
@@ -1112,25 +1053,20 @@ RZ_IPI void hexagon_pkt_mark_tail_calls(HexPkt *pkt) {
 	if (!pkt->last_instr_present || n < 2) {
 		return;
 	}
-	HexInsnContainer *hic = rz_list_get_n(pkt->bin, 0);
-	HexInsnContainer *hic1 = rz_list_get_n(pkt->bin, 1);
-	if (hic->identifier != HEX_INS_L2_DEALLOCFRAME && hic1->identifier != HEX_INS_L2_DEALLOCFRAME) {
-		// deallocframe is a store/load instruction and can only inhabit slot 0 and 1.
+	bool has_jump = false;
+	bool has_deallocframe = false;
+	HexInsnContainer *hic;
+	RzListIter *it;
+	rz_list_foreach (pkt->bin, it, hic) {
+		has_jump |= hic->identifier == HEX_INS_J2_JUMP;
+		// deallocframe can only inhabit slot 0 and 1. These are the last instructions of a packet, not the first ones.
+		has_deallocframe |= hic->identifier == HEX_INS_L2_DEALLOCFRAME;
+		has_deallocframe |= hic->is_duplex && (hic->bin.sub[0]->identifier == HEX_INS_SL2_DEALLOCFRAME || hic->bin.sub[1]->identifier == HEX_INS_SL2_DEALLOCFRAME);
+	}
+	if (!has_jump || !has_deallocframe) {
 		return;
 	}
-	bool is_tail_call = false;
-	for (size_t i = 0; i < n; ++i) {
-		hic = rz_list_get_n(pkt->bin, i);
-		if (hic->identifier == HEX_INS_J2_JUMP) {
-			is_tail_call = true;
-			break;
-		}
-	}
-	if (!is_tail_call) {
-		return;
-	}
-	for (size_t i = 0; i < n; ++i) {
-		hic = rz_list_get_n(pkt->bin, i);
+	rz_list_foreach (pkt->bin, it, hic) {
 		hic->ana_op.type |= RZ_ANALYSIS_OP_TYPE_TAIL;
 	}
 	hic = rz_list_get_n(pkt->bin, n - 1);
@@ -1144,17 +1080,39 @@ RZ_IPI void hexagon_pkt_mark_tail_calls(HexPkt *pkt) {
 	hic->ana_op.type = RZ_ANALYSIS_OP_TYPE_TAIL | RZ_ANALYSIS_OP_TYPE_RET;
 }
 
-static RZ_BORROW HexInsnContainer *decode_hic(HexState *state, HexReversedOpcode *rz_reverse, RZ_BORROW RzBuffer *buffer, const ut64 addr) {
-	ut8 tmp[HEX_INSN_SIZE] = { 0 };
-	ut32 bytes = rz_buf_read(buffer, tmp, 4);
-	if (bytes != HEX_INSN_SIZE) {
-		RZ_LOG_DEBUG("Failed to read from buffer!\n");
-		return NULL;
+/**
+ * \brief Where the code around the instruction to decode is read from.
+ */
+typedef struct {
+	const HexReversedOpcode *bytes; ///< The bytes given by the caller, they start at \p addr.
+	ut64 addr;
+	RzIOBind *iob; ///< Has the bytes outside of the given ones. NULL if there is no IO.
+} HexCodeSource;
+
+/**
+ * \brief Reads the opcode at \p addr. The given bytes take precedence over the IO, because
+ * they do not need to be in there (e.g. `pad`).
+ *
+ * \return false if there are less than HEX_INSN_SIZE bytes.
+ */
+static bool read_opcode(const HexCodeSource *src, ut64 addr, RZ_OUT ut32 *data) {
+	size_t len = src->bytes->bytes_buf_len;
+	if (src->bytes->bytes_buf && addr >= src->addr && len >= HEX_INSN_SIZE && addr - src->addr <= len - HEX_INSN_SIZE) {
+		*data = rz_read_le32(src->bytes->bytes_buf + (addr - src->addr));
+		return true;
 	}
-	ut32 data = rz_read_le32(tmp);
+	ut8 tmp[HEX_INSN_SIZE] = { 0 };
+	if (!src->iob || !src->iob->read_at(src->iob->io, addr, tmp, sizeof(tmp))) {
+		return false;
+	}
+	*data = rz_read_le32(tmp);
+	return true;
+}
+
+static RZ_BORROW HexInsnContainer *decode_hic(HexState *state, const ut32 data, const ut64 addr) {
 	ut8 parse_bits = HEX_PARSE_BITS_FROM_UT32(data);
 	HexInsnContainer hic_new = { 0 };
-	setup_new_hic(&hic_new, rz_reverse, addr, parse_bits, data);
+	setup_new_hic(&hic_new, addr, parse_bits, data);
 
 	// Add to state as not yet fully decoded packet.
 	HexInsnContainer *hic = hex_add_hic_to_state(state, &hic_new);
@@ -1171,54 +1129,40 @@ static RZ_BORROW HexInsnContainer *decode_hic(HexState *state, HexReversedOpcode
 
 /**
  * \brief Returns the address at which the decoding must start to get a valid packet at \p addr.
- * The \p buffer seek is set to the position to start reading from.
  *
- * \param buffer The buffer to search in and update its seek.
+ * \param src The code.
  * \param addr The address to start searching for the pre-decoding start.
  *
  * \return The address to start decoding. It always returns an address <= \p addr
  * and with an offset with an multiple of HEX_INSN_SIZE.
  */
-static ut64 get_pre_decoding_start(RZ_BORROW RzBuffer *buffer, ut64 addr) {
-	rz_return_val_if_fail(buffer, addr);
-	if (addr < HEX_INSN_SIZE) {
-		return addr;
-	}
-
-	size_t seek = rz_buf_tell(buffer);
-	size_t look_back = 0;
-	bool is_last_insn = false;
+static ut64 get_pre_decoding_start(const HexCodeSource *src, ut64 addr) {
 	// Search until we cross a boundary or have found a last instruction.
-	while (addr >= HEX_INSN_SIZE && seek >= HEX_INSN_SIZE && look_back < 4 && !is_last_insn) {
-		seek = rz_buf_seek(buffer, -HEX_INSN_SIZE, RZ_BUF_CUR);
-		addr -= HEX_INSN_SIZE;
-		look_back++;
-		ut8 tmp[HEX_INSN_SIZE] = { 0 };
-		ut32 bytes = rz_buf_read(buffer, tmp, 4);
-		if (bytes != HEX_INSN_SIZE) {
-			// Read over the mapped buffer.
-			return addr + HEX_INSN_SIZE;
+	for (size_t look_back = 0; addr >= HEX_INSN_SIZE && look_back < HEX_MAX_INSN_PER_PKT; look_back++) {
+		ut32 data;
+		if (!read_opcode(src, addr - HEX_INSN_SIZE, &data)) {
+			break;
 		}
-		ut32 data = rz_read_le32(tmp);
-		is_last_insn = is_last_instr(HEX_PARSE_BITS_FROM_UT32(data));
+		addr -= HEX_INSN_SIZE;
+		if (is_last_instr(HEX_PARSE_BITS_FROM_UT32(data))) {
+			break;
+		}
 	}
-
 	return addr;
 }
 
 /**
- * \brief Performs pointer passing hacks to set up the \p buffer and assign RzAsm::plugin_data to \p state.
+ * \brief Performs pointer passing hacks to set up \p src and assign RzAsm::plugin_data to \p state.
  * It will take either a valid RzAsm OR RzAnalysis pointer. It assumes that RzCore and RzAsm is initialized.
  *
- * If RzAnlysis is initialized and set in the current RzCore object, it will initialize the \p buffer with RzAnalysis::iob.
- * If no RzAnalysis object is initialized, it sets up the \p buffer with the bytes given via \p rz_reverse.
+ * If RzAnalysis is initialized and set in the current RzCore object, the code around the given bytes is read with RzAnalysis::iob.
  *
- * This function guarantees to set \p state, \p buffer and \p rz_asm to valid objects.
+ * This function guarantees to set \p state and \p rz_asm to valid objects.
  *
  * This function does not return any status. It will do only asserts because every failure is critical and means memory miss-alignment.
  */
 static void perform_hacks(RZ_NONNULL HexState **state,
-	RZ_NONNULL RzBuffer **buffer,
+	RZ_NONNULL HexCodeSource *src,
 	RZ_NONNULL const RzAsm **rz_asm,
 	RZ_NONNULL RzAnalysis **rz_analysis,
 	RZ_NONNULL HexReversedOpcode *rz_reverse) {
@@ -1234,15 +1178,8 @@ static void perform_hacks(RZ_NONNULL HexState **state,
 		assert(0 && "Requires either RzAsm or RzAnalysis");
 	}
 
-	// Set Buffer
-	if (!((*rz_analysis) && (*rz_analysis)->cur)) {
-		// Only RzAsm present (rz-test, rz-asm etc.). So also likely a test situation without IO.
-		*buffer = rz_buf_new_with_bytes(rz_reverse->bytes_buf, rz_reverse->bytes_buf_len);
-		assert(*buffer);
-	} else {
-		*buffer = rz_buf_new_with_io(&(*rz_analysis)->iob);
-		assert(*buffer);
-	}
+	// Without a current RzAnalysis plugin only RzAsm is present (rz-test, rz-asm etc.) and there is likely no IO.
+	src->iob = (*rz_analysis) && (*rz_analysis)->cur && (*rz_analysis)->iob.read_at ? &(*rz_analysis)->iob : NULL;
 	*state = (*rz_asm)->plugin_data;
 	assert(*state);
 	(*state)->utf8_enabled = (*rz_asm)->utf8;
@@ -1270,57 +1207,53 @@ static inline bool do_decoding_loop(ut64 current_addr, ut64 requested_addr, cons
 RZ_API void hexagon_reverse_opcode(HexReversedOpcode *rz_reverse, const ut64 addr, const RzAsm *rz_asm, RzAnalysis *rz_analysis) {
 	rz_return_if_fail(rz_reverse);
 	HexState *state;
-	RzBuffer *buffer;
-	perform_hacks(&state, &buffer, &rz_asm, &rz_analysis, rz_reverse);
+	HexCodeSource src = { .bytes = rz_reverse, .addr = addr };
+	perform_hacks(&state, &src, &rz_asm, &rz_analysis, rz_reverse);
 
-	// Seek to initial position for IO buffers.
-	// Only for IO buffers an address is a valid seek.
-	// For bytes buffers (e.g. given in case of `rz-asm`) the address is not a valid seek, but distinct.
-	if (buffer->type == RZ_BUFFER_IO && rz_buf_seek(buffer, addr, RZ_BUF_SET) != addr) {
-		RZ_LOG_DEBUG("Could not seek to address: 0x%" PFMT64x ". Attempting to read out of mapped memory region?\n", addr);
-		rz_buf_free(buffer);
-		return;
-	}
-	ut64 initial_buffer_offset = rz_buf_tell(buffer);
-	ut64 current_addr = get_pre_decoding_start(buffer, addr);
-	// current_addr == addr is true if the instruction at addr
+	const ut64 start = get_pre_decoding_start(&src, addr);
+	// start == addr is true if the instruction at addr
 	// lies at an IO map boundary.
 	// Then there is no previous instruction to read.
 	// Down below, we will mark a packet valid if this flag is set.
-	bool addr_at_io_map_border = current_addr == addr;
+	bool addr_at_io_map_border = start == addr;
 
-	rz_buf_seek(buffer, current_addr, RZ_BUF_SET);
-
+	ut32 data;
 	HexInsnContainer *hic = NULL;
+	ut64 current_addr = start;
+	bool cleared = false;
 	// Do pre- and post-decoding to know the context.
 	while (do_decoding_loop(current_addr, addr, hic)) {
-		if (hex_get_hic_at_addr(state, current_addr)) {
-			// Already decoded and still in buffer.
-			rz_buf_seek(buffer, HEX_INSN_SIZE, RZ_BUF_CUR);
-			current_addr += HEX_INSN_SIZE;
+		bool readable = read_opcode(&src, current_addr, &data);
+		const HexInsnContainer *decoded = hex_get_hic_at_addr(state, current_addr);
+		if (decoded && readable && decoded->bytes != data && !cleared) {
+			// The code was changed since it was decoded.
+			hexagon_state_clear_cache(state);
+			cleared = true;
+			current_addr = start;
+			hic = NULL;
 			continue;
 		}
-		hic = decode_hic(state, rz_reverse, buffer, current_addr);
-		if (rz_buf_tell(buffer) == current_addr + HEX_INSN_SIZE) {
-			// Update current_addr only if it read successful.
-			current_addr += HEX_INSN_SIZE;
+		if (!decoded) {
+			if (!readable) {
+				break;
+			}
+			hic = decode_hic(state, data, current_addr);
+			if (!hic) {
+				break;
+			}
 		}
-		if (!hic) {
-			break;
-		}
+		current_addr += HEX_INSN_SIZE;
 	}
 
 	hic = hex_get_hic_at_addr(state, addr);
-	if (!hic) {
+	if (!hic && read_opcode(&src, addr, &data)) {
 		// Should have been decoded before. Maybe a race condition
 		// if the same RzCore is used by several threads via a plugin and
 		// the hic was already pushed out of the buffer by other decodings.
-		rz_buf_seek(buffer, initial_buffer_offset, RZ_BUF_SET);
-		hic = decode_hic(state, rz_reverse, buffer, addr);
+		hic = decode_hic(state, data, addr);
 	}
 	if (!hic) {
 		RZ_LOG_DEBUG("Could not decode packet.\n");
-		rz_buf_free(buffer);
 		return;
 	}
 	HexPkt *p = hex_get_pkt(state, hic->addr);
@@ -1334,5 +1267,4 @@ RZ_API void hexagon_reverse_opcode(HexReversedOpcode *rz_reverse, const ut64 add
 	}
 
 	copy_asm_ana_ops(state, rz_reverse, hic);
-	rz_buf_free(buffer);
 }

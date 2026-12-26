@@ -47,7 +47,7 @@ static RzAnalysisILConfig *hexagon_il_config(RzAnalysis *a) {
 	// Hacky getter for the plugin data until RzArch is implemented
 	RzAsm *rasm = rz_analysis_to_rz_asm(a);
 
-	HexState *state = rasm->plugin_data;
+	HexState *state = rasm ? rasm->plugin_data : NULL;
 	rz_return_val_if_fail(state, NULL);
 	state->just_init = true;
 	return rz_analysis_il_config_new(32, a->big_endian, 32);
