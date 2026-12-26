@@ -401,7 +401,7 @@ d "/   activation.ub = mxmem(R8,R10):cm;\   weight.f8 = mxmem(LR,R0):single" ed4
 d "[   acc = mxshl(acc,#16)" 17c0e0a6
 
 # Packets at other addresses than 0
-d "[   nop;/   R1 = add(R2,##0x1);\   memw(R0+##0x0) = R1.new" 00c0007f214002b000d2a0a1 0x100
+d "[   nop;/   R1 = add(R2,##0x1);\   memw(R0+##0x0) = R1.new" 00c0007f214002b000d2a0a1 0x4
 
 # New values of vector stores
 d "/   R1 = add(R2,##0x1);|   V1.w = vadd(V2.w,V3.w);\   vmem(R0+#0x0) = V1.new" 214002b00142431c22c02028

@@ -1861,16 +1861,16 @@ FILE=malloc://0x4000
 CMDS=<<EOF
 e asm.arch=hexagon
 e asm.bits=32
-wb 0140000000c0007f @ 0x1000!0x1ff0
+b 0x1000
+wb 0140000000c0007f @ 0x1ff0
 wx 00c0007f014000008040007802c403f300c0007f @ 0x2ff0
-b 0x2010
-pd 2050 @ 0x1000~0x44
-pi 3 @ 0x2ff4
+b 0x1010
+pd 1028 @ 0x1ff0~0x00002ff
 EOF
 EXPECT=<<EOF
+  0x00002ff0      [   nop
+  0x00002ff4      /       immext(##0x40)
   0x00002ff8      |       R0 = ##0x44
-/   immext(##0x40)
-|   R0 = ##0x44
-\   R2 = add(R3,R4)
+  0x00002ffc      \       R2 = add(R3,R4)
 EOF
 RUN
