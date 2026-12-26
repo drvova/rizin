@@ -1180,3 +1180,74 @@ EXPECT=<<EOF
 AAA
 EOF
 RUN
+
+NAME=rz-ax stdin continues after a line which cannot be converted
+FILE==
+CMDS=!printf '33\nfoo\n0x41\n' | rz-ax
+EXPECT=<<EOF
+0x21
+65
+EOF
+EXPECT_ERR=<<EOF
+rz-ax: cannot resolve 'foo'
+EOF
+RUN
+
+NAME=rz-ax -E of stdin with NUL bytes
+FILE==
+CMDS=!printf 'a\0b\0c' | rz-ax -E
+EXPECT=YQBiAGM=
+RUN
+
+NAME=rz-ax -i of stdin with NUL bytes
+FILE==
+CMDS=!printf 'a\0b' | rz-ax -i
+EXPECT=<<EOF
+unsigned char buf[] = {
+  0x61, 0x00, 0x62
+};
+unsigned int buf_len = 3;
+EOF
+RUN
+
+NAME=rz-ax -E does not take stdin for options
+FILE==
+CMDS=!printf -- '-5' | rz-ax -E
+EXPECT=LTU=
+RUN
+
+NAME=rz-ax -i of an empty string
+FILE==
+CMDS=!rz-ax -i ''
+EXPECT=<<EOF
+unsigned char buf[] = {
+};
+unsigned int buf_len = 0;
+EOF
+RUN
+
+NAME=rz-ax -w uses the width which holds the value
+TOOL=rz-ax
+ARGS=-w 0x80 0x100 0x1234 0x8000 0x12345 0x80000000 0x100000000
+EXPECT=<<EOF
+-128
+256
+4660
+-32768
+74565
+-2147483648
+4294967296
+EOF
+RUN
+
+NAME=rz-ax -I with an incomplete address
+FILE==
+CMDS=!rz-ax -I 1.2 1.2.3.256 1.2.3.4
+EXPECT=<<EOF
+0x04030201
+EOF
+EXPECT_ERR=<<EOF
+rz-ax: invalid IPv4 address '1.2'
+rz-ax: invalid IPv4 address '1.2.3.256'
+EOF
+RUN

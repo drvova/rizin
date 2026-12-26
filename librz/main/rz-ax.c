@@ -36,7 +36,6 @@
 	(f & RZ_AX_FLAG_TIMESTAMP_TO_STR) || (f & RZ_AX_FLAG_WIN_TIMESTAMP_TO_STR))
 // don't use fixed sized buffers
 #define STDIN_BUFFER_SIZE 354096
-static int rax(RzNum *num, char *str, int len, int last, ut64 *flags, int *fm);
 
 // Flags whose operand is the raw stdin buffer, newlines included, rather
 // than one expression per line.
@@ -50,10 +49,12 @@ static int rax(RzNum *num, char *str, int len, int last, ut64 *flags, int *fm);
 // Hand one stdin read to rax(). Conversions take one expression per line,
 // so the chunk is split and the newlines dropped: a trailing newline would
 // otherwise make `0xff` a compound expression rather than a bare literal,
-// and print it in the wrong base.
-static bool stdin_chunk(RzNum *num, char *buf, int len, ut64 *flags, int *fm, bool *quit) {
+// and print it in the wrong base. A line which cannot be converted does not
+// stop the following ones.
+static void stdin_chunk(RzNum *num, char *buf, int len, ut64 *flags, int *fm, bool *quit) {
 	if (*flags & RZ_AX_RAW_STDIN_FLAGS) {
-		return rax(num, buf, len, 0, flags, fm);
+		rax(num, buf, len, 0, flags, fm);
+		return;
 	}
 	char *line = buf;
 	while (line < buf + len) {
@@ -63,17 +64,16 @@ static bool stdin_chunk(RzNum *num, char *buf, int len, ut64 *flags, int *fm, bo
 		}
 		if (!strcmp(line, "q")) {
 			*quit = true;
-			return false;
+			return;
 		}
-		if (*line && !rax(num, line, strlen(line), 0, flags, fm)) {
-			return false;
+		if (*line) {
+			rax(num, line, strlen(line), 0, flags, fm);
 		}
 		if (!nl) {
 			break;
 		}
 		line = nl + 1;
 	}
-	return true;
 }
 
 static int use_stdin(RzNum *num, ut64 *flags, int *fm) {
@@ -109,7 +109,8 @@ static int use_stdin(RzNum *num, ut64 *flags, int *fm) {
 				quit = true;
 				break;
 			}
-			if (!stdin_chunk(num, buf, l, flags, fm, &quit)) {
+			stdin_chunk(num, buf, l, flags, fm, &quit);
+			if (quit) {
 				break;
 			}
 			l = -1;
@@ -461,16 +462,20 @@ static int help(bool verbose) {
 	return true;
 }
 
+// Convert \p str according to the flags, or change the flags if it is an option.
+// \p len is 0 for an argument of the command line. Input from stdin has its length,
+// because it may contain NUL bytes, and a raw buffer is never taken for an option.
 static int rax(RzNum *num, char *str, int len, int last, ut64 *_flags, int *fm) {
 	ut64 flags = *_flags;
+	const bool raw_input = len > 0 && has_flag(flags, RZ_AX_RAW_STDIN_FLAGS);
 	const char *nl = "";
 	ut8 *buf;
 	char *p, out_mode = has_flag(flags, RZ_AX_FLAG_FORCE_INTEGER) ? 'I' : '0';
 	int i;
-	if (!has_flag(flags, RZ_AX_FLAG_RAW_TO_HEX) || !len) {
+	if (!len) {
 		len = strlen(str);
 	}
-	if (has_flag(flags, RZ_AX_FLAG_RAW_TO_HEX)) {
+	if (raw_input || has_flag(flags, RZ_AX_FLAG_RAW_TO_HEX)) {
 		goto dotherax;
 	}
 	if (*str == '=') {
@@ -648,7 +653,7 @@ dotherax:
 		return true;
 	} else if (has_flag(flags, RZ_AX_FLAG_STR_TO_BIN)) { // -B (bin -> str)
 		int i = 0;
-		for (i = 0; i < strlen(str); i++) {
+		for (i = 0; i < len; i++) {
 			ut8 ch = str[i];
 			printf("%d%d%d%d"
 			       "%d%d%d%d",
@@ -706,13 +711,13 @@ dotherax:
 		if (!rax_eval_u64(num, str, &n)) {
 			return false;
 		}
-		if (n >> 31) {
-			// is >32bit
-			n = (st64)(st32)n;
-		} else if (n >> 14) {
-			n = (st64)(st16)n;
-		} else if (n >> 7) {
+		// The word has the smallest width which holds the value.
+		if (n <= UT8_MAX) {
 			n = (st64)(st8)n;
+		} else if (n <= UT16_MAX) {
+			n = (st64)(st16)n;
+		} else if (n <= UT32_MAX) {
+			n = (st64)(st32)n;
 		}
 		printf("%" PFMT64d "\n", n);
 		return true;
@@ -776,11 +781,9 @@ dotherax:
 			gmt = NULL;
 		}
 		ut64 n = 0;
-		if (!rax_eval_u64(num, ts, &n)) {
-			return false;
-		}
 		ut64 tzv = 0;
-		if (gmt && !rax_eval_u64(num, gmt, &tzv)) {
+		if (!rax_eval_u64(num, ts, &n) || (gmt && !rax_eval_u64(num, gmt, &tzv))) {
+			rz_list_free(split);
 			return false;
 		}
 		int timezone = (int)tzv;
@@ -802,11 +805,10 @@ dotherax:
 		}
 		return false;
 	} else if (has_flag(flags, RZ_AX_FLAG_BASE64_ENCODE)) { // -E
-		const int n = strlen(str);
 		/* http://stackoverflow.com/questions/4715415/base64-what-is-the-worst-possible-increase-in-space-usage */
-		char *out = calloc(1, (n + 2) / 3 * 4 + 1); // ceil(n/3)*4 plus 1 for NUL
+		char *out = calloc(1, (len + 2) / 3 * 4 + 1); // ceil(len/3)*4 plus 1 for NUL
 		if (out) {
-			rz_base64_encode(out, (const ut8 *)str, n);
+			rz_base64_encode(out, (const ut8 *)str, len);
 			printf("%s%s", out, nl);
 			fflush(stdout);
 			free(out);
@@ -918,19 +920,14 @@ dotherax:
 		printf(start);
 		/* reasonable amount of bytes per line */
 		const int byte_per_col = 12;
-		for (i = 0; i < len - 1; i++) {
+		for (i = 0; i < len; i++) {
 			/* wrapping every N bytes */
 			if (i % byte_per_col == 0) {
 				printf("\n  ");
 			}
-			printf("0x%02x, ", (ut8)str[i]);
+			printf(i < len - 1 ? "0x%02x, " : "0x%02x", (ut8)str[i]);
 		}
-		/* some care for the last element */
-		if (i % byte_per_col == 0) {
-			printf("\n  ");
-		}
-		printf("0x%02x\n", (ut8)str[len - 1]);
-		printf("};\n");
+		printf("\n};\n");
 		printf("unsigned int buf_len = %d;\n", len);
 		return true;
 	} else if (has_flag(flags, RZ_AX_FLAG_OCTAL_TO_RAW)) { // -o
@@ -966,8 +963,12 @@ dotherax:
 		return true;
 	} else if (has_flag(flags, RZ_AX_FLAG_IPADDR_TO_LONG)) { // -I
 		if (strchr(str, '.')) {
-			ut8 ip[4];
-			sscanf(str, "%hhd.%hhd.%hhd.%hhd", ip, ip + 1, ip + 2, ip + 3);
+			ut32 ip[4];
+			if (sscanf(str, "%u.%u.%u.%u", ip, ip + 1, ip + 2, ip + 3) != 4 ||
+				ip[0] > UT8_MAX || ip[1] > UT8_MAX || ip[2] > UT8_MAX || ip[3] > UT8_MAX) {
+				eprintf("rz-ax: invalid IPv4 address '%s'\n", str);
+				return false;
+			}
 			ut32 ip32 = ip[0] | (ip[1] << 8) | (ip[2] << 16) | (ip[3] << 24);
 			printf("0x%08x\n", ip32);
 		} else {
