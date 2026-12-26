@@ -156,6 +156,8 @@ enum {
 	C54X_INS_RC,
 	C54X_INS_RCD,
 	C54X_INS_XC,
+	C54X_INS_FBACCD,
+	C54X_INS_MPYR,
 };
 
 /// TMS320C54x special-register indices: the order of the \ref c54x_special_ri
@@ -180,6 +182,10 @@ enum {
 
 /// TMS320C54x disassembly, plugged into the shared C55 decode engine.
 extern const C55ArchDesc c54x_arch_desc;
+
+/// Decode one C54x instruction. Use this instead of c55_decode(): the constant of the
+/// long-offset addressing modes stands in front of the second word of the opcode.
+RZ_IPI bool c54x_decode(const ut8 *buf, int len, C55Insn *out);
 
 /// Analysis entry point: decode once, fill the RzAnalysisOp (disasm only, no IL).
 RZ_IPI int tms320_c54x_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,

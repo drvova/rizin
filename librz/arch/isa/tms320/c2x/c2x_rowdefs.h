@@ -29,13 +29,15 @@
 			NARP(0) } \
 	}
 #define FIX(word, id_) OP(0xffff, (word)), .id = (id_), .len = 2
+// Branches carry an indirect addressing byte in the leading word (bits 31:16)
+// that modifies AR[ARP] and ARP. It is an operand only if it modifies something.
 #define BROP(hb, id_) \
 	{ \
-		OP(0xff80, ((ut16)(hb) << 8) | 0x0080), .id = (id_), .len = 4, .ops = { BR(0) } \
+		OP(0xff80, ((ut16)(hb) << 8) | 0x0080), .id = (id_), .len = 4, .ops = { BR(0), \
+			{ .lo = 16, .width = 8, .fn = c2x_x_branch_mem }, \
+			NARP(16) } \
 	}
-// BANZ also carries the indirect addressing byte (in the leading word, bits
-// 31:16) that selects the loop-counter AR post-modify (*- etc.); decode it so
-// the lifter can apply the auxiliary-register update.
+// BANZ always shows it, because it names the loop counter.
 #define BANZOP(hb, id_) \
 	{ \
 		OP(0xff80, ((ut16)(hb) << 8) | 0x0080), .id = (id_), .len = 4, .ops = { BR(0), \

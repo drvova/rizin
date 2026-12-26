@@ -160,9 +160,8 @@ x86nz_word_is :: proc "contextless" (word: string, name: cstring) -> bool {
 	return len(word) > 0 && characters[len(word)] == 0
 }
 
-/*
-The functions below read from the start of a text and remove what they have read.
-*/
+// The functions below read from the start of a text and remove what they have
+// read.
 
 x86nz_skip_space :: proc "contextless" (text: ^string) {
 	for len(text) > 0 && x86nz_is_space(text[0]) {

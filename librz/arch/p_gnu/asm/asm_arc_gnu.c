@@ -23,10 +23,11 @@ static int arc_buffer_read_memory(bfd_vma memaddr, bfd_byte *myaddr, unsigned in
 	if (delta < 0) {
 		return -1; // disable backward reads
 	}
-	if ((delta + length) > sizeof(ctx->bytes)) {
+	if ((delta + length) > ctx->buf_len) {
+		memset(myaddr, 0, length);
 		return -1;
 	}
-	memcpy(myaddr, ctx->bytes + delta, RZ_MIN(ctx->buf_len - delta, length));
+	memcpy(myaddr, ctx->bytes + delta, length);
 	return 0;
 }
 

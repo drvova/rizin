@@ -1905,7 +1905,7 @@ RzILOpEffect *hex_il_op_a4_tlbmatch(HexInsnPktBundle *bundle) {
 	RzILOpPure *op_AND_70 = LOGAND(VARL("TLBHI"), VARL("MASK"));
 	RzILOpPure *op_AND_73 = LOGAND(CAST(32, IL_FALSE, Rt), VARL("MASK"));
 	RzILOpPure *op_EQ_74 = EQ(op_AND_70, op_AND_73);
-	RzILOpPure *op_AND_76 = AND(NON_ZERO(op_AND_69), NON_ZERO(CAST(32, IL_FALSE, op_EQ_74)));
+	RzILOpPure *op_AND_76 = AND(NON_ZERO(op_AND_69), op_EQ_74);
 	RzILOpPure *cond_79 = ITE(op_AND_76, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_81 = WRITE_REG(bundle, Pd_op, CAST(8, MSB(cond_79), DUP(cond_79)));
 

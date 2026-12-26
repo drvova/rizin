@@ -362,6 +362,20 @@ static void set_ins(C6xInsn *insn, C6xInsnId id) {
 	insn->mnemonic = c6x_ins_name(id);
 }
 
+// Nothing of a reserved opcode is known but its size and its parallel bit, its
+// predicate and unit included.
+static void set_reserved(C6xInsn *insn) {
+	set_ins(insn, C6X_INS_INVALID);
+	insn->op_type = RZ_ANALYSIS_OP_TYPE_ILL;
+	insn->unit = C6X_UNIT_NONE;
+	insn->unit_side = C6X_SIDE_A;
+	insn->cross = false;
+	insn->is_fp = false;
+	insn->creg = 0;
+	insn->z = 0;
+	insn->nops = 0;
+}
+
 typedef struct {
 	ut16 op; ///< opfield value within the format
 	C6xInsnId id; ///< opcode identity
@@ -776,6 +790,7 @@ typedef struct {
 	ut8 k3; ///< dst operand kind
 	bool swap; ///< src1 is in the src2 field and vice versa
 	bool no_x; ///< no cross path either, as dis6x shows it
+	bool is_fp; ///< multiplies single-precision numbers
 } C6xMWideRow;
 
 static const C6xMWideRow c6x_m_wide_rows[] = {
@@ -790,9 +805,9 @@ static const C6xMWideRow c6x_m_wide_rows[] = {
 	{ 0x09, C6X_INS_DDOTPSU4H, C6X_OP_REGQUAD, C6X_OP_REGQUAD, C6X_OP_REGPAIR, false, true },
 	{ 0x10, C6X_INS_QMPY32, C6X_OP_REGQUAD, C6X_OP_REGQUAD, C6X_OP_REGQUAD, false },
 	{ 0x18, C6X_INS_DMPYSU4, C6X_OP_REGPAIR, C6X_OP_REGPAIR, C6X_OP_REGQUAD, false },
-	{ 0x1c, C6X_INS_DMPYSP, C6X_OP_REGPAIR, C6X_OP_REGPAIR, C6X_OP_REGPAIR, false },
-	{ 0x1d, C6X_INS_QMPYSP, C6X_OP_REGQUAD, C6X_OP_REGQUAD, C6X_OP_REGQUAD, false },
-	{ 0x1e, C6X_INS_CMPYSP, C6X_OP_REGPAIR, C6X_OP_REGPAIR, C6X_OP_REGQUAD, false }
+	{ 0x1c, C6X_INS_DMPYSP, C6X_OP_REGPAIR, C6X_OP_REGPAIR, C6X_OP_REGPAIR, false, false, true },
+	{ 0x1d, C6X_INS_QMPYSP, C6X_OP_REGQUAD, C6X_OP_REGQUAD, C6X_OP_REGQUAD, false, false, true },
+	{ 0x1e, C6X_INS_CMPYSP, C6X_OP_REGPAIR, C6X_OP_REGPAIR, C6X_OP_REGQUAD, false, false, true }
 };
 
 // Extended .S (C64x+): bits 5:2 == 1100, bits 11:10 == 11, op at bits 9:6.
@@ -1072,6 +1087,11 @@ static bool feat_ok(const C6xArchDesc *d, ut8 feat) {
 	}
 }
 
+// Whether the rows of a feature are floating-point operations.
+static bool feat_is_fp(ut8 feat) {
+	return feat == FEAT_FP || feat == FEAT_FPS || feat == FEAT_C66X_FP;
+}
+
 static const C6xRow *row_find(const C6xRow *rows, size_t n, ut16 op, const C6xArchDesc *d) {
 	for (size_t i = 0; i < n; i++) {
 		if (rows[i].op == op && feat_ok(d, rows[i].feat)) {
@@ -1253,7 +1273,7 @@ static void decode_3op(C6xInsn *insn, const C6xRow *row) {
 	ut8 x = BIT(w, 12);
 	set_ins(insn, row->id);
 	insn->op_type = row->type;
-	insn->is_fp = row->feat == FEAT_FP || row->feat == FEAT_C66X_FP;
+	insn->is_fp = feat_is_fp(row->feat);
 	insn->unit_side = s;
 	insn->cross = x != 0;
 	// The cross-path (x) bit moves one source operand to the opposite register
@@ -1951,7 +1971,7 @@ static bool decode_noncond(const C6xArchDesc *d, C6xInsn *insn, const C6xNcRow *
 		ut8 x = BIT(w, 12);
 		set_ins(insn, r->id);
 		insn->op_type = r->type;
-		insn->is_fp = r->feat == FEAT_C66X_FP;
+		insn->is_fp = feat_is_fp(r->feat);
 		insn->unit = unit;
 		insn->unit_side = s;
 		insn->cross = x;
@@ -1985,7 +2005,7 @@ static bool decode_unary(const C6xArchDesc *d, C6xInsn *insn, const C6xMUnaryRow
 		ut8 x = BIT(w, 12);
 		set_ins(insn, r->id);
 		insn->op_type = r->id == C6X_INS_ABSSP ? RZ_ANALYSIS_OP_TYPE_ABS : RZ_ANALYSIS_OP_TYPE_MOV;
-		insn->is_fp = r->feat == FEAT_FP || r->feat == FEAT_C66X_FP;
+		insn->is_fp = feat_is_fp(r->feat);
 		insn->unit = unit;
 		insn->unit_side = s;
 		insn->cross = x;
@@ -2208,7 +2228,7 @@ static bool decode_unit(const C6xArchDesc *d, C6xInsn *insn) {
 			}
 			set_ins(insn, r->id);
 			insn->op_type = r->type;
-			insn->is_fp = r->feat == FEAT_FP || r->feat == FEAT_C66X_FP;
+			insn->is_fp = feat_is_fp(r->feat);
 			insn->unit = C6X_UNIT_M;
 			insn->unit_side = s;
 			insn->cross = x;
@@ -2259,7 +2279,7 @@ static bool decode_unit(const C6xArchDesc *d, C6xInsn *insn) {
 			ut8 kind = r->dw ? C6X_OP_REGPAIR : C6X_OP_REG;
 			set_ins(insn, r->id);
 			insn->op_type = r->type;
-			insn->is_fp = r->feat == FEAT_C66X_FP;
+			insn->is_fp = feat_is_fp(r->feat);
 			insn->unit = C6X_UNIT_S;
 			insn->unit_side = s;
 			insn->cross = x;
@@ -2312,6 +2332,7 @@ static bool decode_unit(const C6xArchDesc *d, C6xInsn *insn) {
 				insn->unit = C6X_UNIT_M;
 				insn->unit_side = s;
 				insn->cross = x && !r->no_x;
+				insn->is_fp = r->is_fp;
 				// cmatmpy swaps the src1/src2 register fields; the operand in
 				// the src2 field crosses unless it is a quad
 				ut8 f1 = r->swap ? BITS(w, 22, 18) : BITS(w, 17, 13);
@@ -2511,10 +2532,9 @@ static const C6xInsnId compact_mpy_halves[4] = { C6X_INS_MPY, C6X_INS_MPYH, C6X_
 static const C6xInsnId compact_smpy_halves[4] = { C6X_INS_SMPY, C6X_INS_SMPYH, C6X_INS_SMPYLH, C6X_INS_SMPYHL };
 
 // Decode a 16-bit compact instruction (SPRUFE8 3.10, Appendices D and G). \p rs
-// and \p sat come from the fetch-packet header expansion field. Only the common
-// subset is handled (NOP; MV; predicated MVK; and the .L ALU/compare/MVK forms);
-// unhandled encodings leave the mnemonic NULL but keep the 2-byte size so the
-// packet stays aligned. bit 0 is the side selector (s); the parallel bit comes
+// and \p sat come from the fetch-packet header expansion field. Reserved
+// encodings leave the mnemonic NULL but keep the 2-byte size so the packet stays
+// aligned. bit 0 is the side selector (s); the parallel bit comes
 // from the header p-bits and is set by the caller.
 static void decode_compact(C6xInsn *insn, ut16 w, bool rs, bool sat, ut8 dsz, bool br) {
 	insn->size = C6X_COMPACT_SIZE;
@@ -2576,7 +2596,7 @@ static void decode_compact(C6xInsn *insn, ut16 w, bool rs, bool sat, ut8 dsz, bo
 					break;
 				}
 				set_ins(insn, C6X_INS_NEG);
-				insn->op_type = RZ_ANALYSIS_OP_TYPE_NOT;
+				insn->op_type = RZ_ANALYSIS_OP_TYPE_MOV;
 				OP(0) = reg;
 				OP(1) = reg;
 				insn->nops = 2;
@@ -2991,7 +3011,7 @@ static void decode_compact(C6xInsn *insn, ut16 w, bool rs, bool sat, ut8 dsz, bo
 			ut8 cnt = (w >> 13) & 0x7;
 			bool x = (w >> 12) & 1;
 			set_ins(insn, ((w >> 11) & 1) ? C6X_INS_SHR : C6X_INS_SHL);
-			insn->op_type = ((w >> 11) & 1) ? RZ_ANALYSIS_OP_TYPE_SHR : RZ_ANALYSIS_OP_TYPE_SHL;
+			insn->op_type = ((w >> 11) & 1) ? RZ_ANALYSIS_OP_TYPE_SAR : RZ_ANALYSIS_OP_TYPE_SHL;
 			insn->unit = C6X_UNIT_S;
 			insn->cross = x;
 			ut8 count = cnt ? cnt : 16; // 0 means 16
@@ -3030,8 +3050,11 @@ static void decode_compact(C6xInsn *insn, ut16 w, bool rs, bool sat, ut8 dsz, bo
 			ut8 ucst5 = (((w >> 11) & 0x3) << 3) | ((w >> 13) & 0x7);
 			if (b10 && op != 3) { // Ssh5: SHL/SHR/SHRU (SSHL when header SAT)
 				static const C6xInsnId mn[3] = { C6X_INS_SHL, C6X_INS_SHR, C6X_INS_SHRU };
+				static const _RzAnalysisOpType types[3] = {
+					RZ_ANALYSIS_OP_TYPE_SHL, RZ_ANALYSIS_OP_TYPE_SAR, RZ_ANALYSIS_OP_TYPE_SHR
+				};
 				set_ins(insn, (op == 2 && sat) ? C6X_INS_SSHL : mn[op]);
-				insn->op_type = op ? RZ_ANALYSIS_OP_TYPE_SHR : RZ_ANALYSIS_OP_TYPE_SHL;
+				insn->op_type = op == 2 && sat ? RZ_ANALYSIS_OP_TYPE_SHL : types[op];
 				compact_reg(&OP(0), (w >> 7) & 0x7, s, rs); // src2 (= dst)
 				op_imm(&OP(1), ucst5);
 				compact_reg(&OP(2), (w >> 7) & 0x7, s, rs); // dst
@@ -3040,9 +3063,13 @@ static void decode_compact(C6xInsn *insn, ut16 w, bool rs, bool sat, ut8 dsz, bo
 			}
 			if (b10) { // S2sh: register-count shift, src1 (count) at bits 15:13
 				static const C6xInsnId mn[4] = { C6X_INS_SHL, C6X_INS_SHR, C6X_INS_SHRU, C6X_INS_SSHL };
+				static const _RzAnalysisOpType types[4] = {
+					RZ_ANALYSIS_OP_TYPE_SHL, RZ_ANALYSIS_OP_TYPE_SAR,
+					RZ_ANALYSIS_OP_TYPE_SHR, RZ_ANALYSIS_OP_TYPE_SHL
+				};
 				ut8 op2 = (w >> 11) & 0x3;
 				set_ins(insn, mn[op2]);
-				insn->op_type = op2 == 1 ? RZ_ANALYSIS_OP_TYPE_SHR : RZ_ANALYSIS_OP_TYPE_SHL;
+				insn->op_type = types[op2];
 				compact_reg(&OP(0), (w >> 7) & 0x7, s, rs); // src2 (= dst)
 				compact_reg(&OP(1), (w >> 13) & 0x7, s, rs); // src1 (count)
 				compact_reg(&OP(2), (w >> 7) & 0x7, s, rs); // dst
@@ -3312,6 +3339,9 @@ RZ_IPI bool c6x_decode(const C6xArchDesc *desc, const ut8 *buf, int len, ut64 pc
 				insn->word = w16;
 				decode_compact(insn, w16, (hdr >> 19) & 1, (hdr >> 14) & 1,
 					(hdr >> 16) & 0x7, (hdr >> 15) & 1);
+				if (insn->id == C6X_INS_INVALID) {
+					set_reserved(insn);
+				}
 				insn->protected_load = prot && insn->op_type == RZ_ANALYSIS_OP_TYPE_LOAD;
 				if (insn->id == C6X_INS_SPKERNEL) {
 					spkernel_stage_cycle(desc, insn, pc, big_endian, read, user);
@@ -3359,9 +3389,7 @@ RZ_IPI bool c6x_decode(const C6xArchDesc *desc, const ut8 *buf, int len, ut64 pc
 	if (insn->creg == 7 || (insn->creg == 6 && desc->num_regs == 16)) {
 		// creg 111 is reserved (SPRUFE8B Table 3-9) where it is no header, and
 		// A0 is a predicate from C64x on
-		set_ins(insn, C6X_INS_INVALID);
-		insn->creg = 0;
-		insn->z = 0;
+		set_reserved(insn);
 		return true;
 	}
 	if (decode_nounit(insn, desc)) {
@@ -3371,12 +3399,7 @@ RZ_IPI bool c6x_decode(const C6xArchDesc *desc, const ut8 *buf, int len, ut64 pc
 		return true;
 	}
 	if (!decode_unit(desc, insn) || odd_pair(insn) || past_file(desc, insn)) {
-		set_ins(insn, C6X_INS_INVALID); // unrecognised, still 4 bytes
-		insn->op_type = RZ_ANALYSIS_OP_TYPE_ILL;
-		// nothing of a reserved word is an operand, its predicate included
-		insn->creg = 0;
-		insn->z = 0;
-		insn->nops = 0;
+		set_reserved(insn);
 	}
 	insn->protected_load = prot && insn->op_type == RZ_ANALYSIS_OP_TYPE_LOAD;
 	return true;

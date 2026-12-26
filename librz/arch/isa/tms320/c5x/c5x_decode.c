@@ -213,6 +213,21 @@ static int imm_insn(C55Insn *out, ut16 id, ut64 v, ut8 width) {
 	return 2;
 }
 
+/**
+ * \brief Fill a "#lk, 16" long-immediate logical form.
+ * \param out Instruction to fill in
+ * \param id Instruction id to set
+ * \param w2 Trailing word carrying the long immediate
+ * \return Instruction length in bytes
+ */
+static int long_imm_shl16_insn(C55Insn *out, ut16 id, ut16 w2) {
+	out->id = id;
+	imm_op(&out->ops[0], w2, 16, false);
+	shift_op(&out->ops[1], 16);
+	out->n_ops = 2;
+	return 4;
+}
+
 // The BE group (0xBExx): ACCB ops, control bits, 2-word immediates.
 static int decode_be(C55Insn *out, ut16 op, ut16 w2) {
 	ut8 sub = op & 0xff;
@@ -281,20 +296,11 @@ static int decode_be(C55Insn *out, ut16 op, ut16 w2) {
 		out->n_ops = 1;
 		return 4;
 	case 0x81:
-		ID(C2X_INS_AND);
-		imm_op(&out->ops[0], w2, 16, false);
-		out->n_ops = 1;
-		return 4;
+		return long_imm_shl16_insn(out, C2X_INS_ANDK, w2);
 	case 0x82:
-		ID(C2X_INS_OR);
-		imm_op(&out->ops[0], w2, 16, false);
-		out->n_ops = 1;
-		return 4;
+		return long_imm_shl16_insn(out, C2X_INS_ORK, w2);
 	case 0x83:
-		ID(C2X_INS_XOR);
-		imm_op(&out->ops[0], w2, 16, false);
-		out->n_ops = 1;
-		return 4;
+		return long_imm_shl16_insn(out, C2X_INS_XORK, w2);
 	case 0xc4:
 		ID(C2X_INS_RPT);
 		imm_op(&out->ops[0], w2, 16, false);
@@ -356,24 +362,9 @@ static int decode_bf(C55Insn *out, ut16 op, ut16 w2) {
 	return 0;
 }
 
-/**
- * \brief Decode one C5x instruction into the shared C55 representation.
- * \param buf Instruction bytes, big-endian 16-bit words
- * \param len Number of readable bytes in \p buf
- * \param out Instruction to fill in
- * \return Instruction length in bytes (2 or 4), or 0 on an undefined opcode
- *
- * Two-word forms consume the following word as their trailing operand, so
- * \p len must cover both words for those to decode.
- */
-RZ_IPI int c5x_decode(const ut8 *buf, int len, C55Insn *out) {
-	if (!buf || !out || len < 2) {
-		return 0;
-	}
-	memset(out, 0, sizeof(*out));
-	out->arch = C55_ARCH_C5X;
-	ut16 op = ((ut16)buf[0] << 8) | buf[1];
-	ut16 w2 = (len >= 4) ? (((ut16)buf[2] << 8) | buf[3]) : 0;
+// Decode the opcode word \p op; \p w2 is the following word, which only the
+// two-word forms use. Returns the length in bytes, or 0 on an undefined opcode.
+static int decode_words(C55Insn *out, ut16 op, ut16 w2) {
 	ut8 base = (op >> 8) & 0xff;
 	ut8 low = op & 0xff;
 	ut8 sh4 = (op >> 8) & 0xf;
@@ -548,7 +539,7 @@ RZ_IPI int c5x_decode(const ut8 *buf, int len, C55Insn *out) {
 		return mem_shift_insn(out, C2X_INS_SACH, low, sh3);
 	}
 	switch (base) {
-	case 0xa0: return mem_imm2_insn(out, C2X_INS_NORM, low, w2); // norm mem, #w2 (the trailing word is a count/operand)
+	case 0xa0: return mem_plain_insn(out, C2X_INS_NORM, low);
 	case 0xa2: return mem_imm2_insn(out, C2X_INS_MAC, low, w2);
 	// MACD is MAC's data-move twin and carries the same trailing pma word; the
 	// BMAR-addressed single-word variants are MADS/MADD below.
@@ -603,8 +594,12 @@ RZ_IPI int c5x_decode(const ut8 *buf, int len, C55Insn *out) {
 	}
 	default: break;
 	}
-	if (base >= 0xc0 && base <= 0xdf) {
-		return 0; // undefined opcode range
+	if (base >= 0xc0 && base <= 0xdf) { // mpy #k, a signed 13-bit constant
+		ID(C2X_INS_MPY);
+		imm_op(&out->ops[0], op & 0x1fff, 13, true);
+		out->n_ops = 1;
+		out->size = 2;
+		return 2;
 	}
 	// 0xE0-0xFF: conditional branch / call / return / execute group.
 	if (base >= 0xe0 && base <= 0xe3) {
@@ -678,4 +673,24 @@ RZ_IPI int c5x_decode(const ut8 *buf, int len, C55Insn *out) {
 		return 2;
 	}
 	return 0;
+}
+
+/**
+ * \brief Decode one C5x instruction into the shared C55 representation.
+ * \param buf Instruction bytes, big-endian 16-bit words
+ * \param len Number of readable bytes in \p buf
+ * \param out Instruction to fill in
+ * \return Instruction length in bytes (2 or 4), or 0 on an undefined opcode
+ *
+ * Two-word forms consume the following word as their trailing operand, so
+ * \p len must cover both words for those to decode.
+ */
+RZ_IPI int c5x_decode(const ut8 *buf, int len, C55Insn *out) {
+	if (!buf || !out || len < 2) {
+		return 0;
+	}
+	memset(out, 0, sizeof(*out));
+	out->arch = C55_ARCH_C5X;
+	const int size = decode_words(out, rz_read_be16(buf), len >= 4 ? rz_read_be16(buf + 2) : 0);
+	return size <= len ? size : 0;
 }

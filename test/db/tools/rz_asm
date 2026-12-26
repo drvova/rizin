@@ -706,7 +706,7 @@ TOOL=rz-asm
 FILE=ld a,@71
 ARGS=-a z80
 EXPECT=<<EOF
-3e00
+3e01
 EOF
 RUN
 
@@ -714,8 +714,230 @@ NAME=rz-asm z80 assemble unterminated parenthesis no overread
 TOOL=rz-asm
 FILE=or (<1
 ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Cannot assemble 'or (<1' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 data
+TOOL=rz-asm
+FILE=db "a,[b", 3, 'c', 1 + 1; dw 0x1234, 5; ds 3; ds 2, 7
+ARGS=-a z80
 EXPECT=<<EOF
-b6
+612c5b62036302341205000000000707
+EOF
+RUN
+
+NAME=rz-asm z80 data that is longer than a small buffer
+TOOL=rz-asm
+FILE=ds 40, 1; db "0123456789012345678901234567890123456789"
+ARGS=-a z80
+EXPECT=<<EOF
+0101010101010101010101010101010101010101010101010101010101010101010101010101010130313233343536373839303132333435363738393031323334353637383930313233343536373839
+EOF
+RUN
+
+NAME=rz-asm z80 labels
+TOOL=rz-asm
+FILE=start:; nop; jp end; jr end; call start; djnz start; end:; ret
+ARGS=-a z80 -o 0x100
+EXPECT=<<EOF
+00c30b011805cd000110f5c9
+EOF
+RUN
+
+NAME=rz-asm z80 data that does not fit
+TOOL=rz-asm
+FILE=ds 0x10000
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: 65536 is not between 0 and 65535
+ERROR: assembler: z80: 65536 is not between 0 and 65535
+ERROR: assembler: z80: 65536 is not between 0 and 65535
+ERROR: Cannot assemble 'ds 0x10000' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 unterminated string
+TOOL=rz-asm
+FILE=db "ab
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: end of line in quoted string
+ERROR: assembler: z80: end of line in quoted string
+ERROR: assembler: z80: end of line in quoted string
+ERROR: Cannot assemble 'db "ab' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 unterminated string with escape
+TOOL=rz-asm
+FILE=db "a\
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: unexpected end of line after backslash in string constant
+ERROR: assembler: z80: end of line in quoted string
+ERROR: assembler: z80: unexpected end of line after backslash in string constant
+ERROR: assembler: z80: end of line in quoted string
+ERROR: assembler: z80: unexpected end of line after backslash in string constant
+ERROR: assembler: z80: end of line in quoted string
+ERROR: Cannot assemble 'db "a\' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 displacement that does not fit
+TOOL=rz-asm
+FILE=jr 0x1000
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: the target of the relative jump is too far away
+ERROR: assembler: z80: the target of the relative jump is too far away
+ERROR: assembler: z80: the target of the relative jump is too far away
+ERROR: Cannot assemble 'jr 0x1000' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 unknown bit
+TOOL=rz-asm
+FILE=bit 8, a
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: 8 is not between 0 and 7
+ERROR: assembler: z80: 8 is not between 0 and 7
+ERROR: assembler: z80: 8 is not between 0 and 7
+ERROR: Cannot assemble 'bit 8, a' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 unknown restart
+TOOL=rz-asm
+FILE=rst 9
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: 9 is not a multiple of 8
+ERROR: assembler: z80: 9 is not a multiple of 8
+ERROR: assembler: z80: 9 is not a multiple of 8
+ERROR: Cannot assemble 'rst 9' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 number that does not fit
+TOOL=rz-asm
+FILE=ld a, 256
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: 256 is not between -128 and 255
+ERROR: assembler: z80: 256 is not between -128 and 255
+ERROR: assembler: z80: 256 is not between -128 and 255
+ERROR: Cannot assemble 'ld a, 256' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 two halves of different index registers
+TOOL=rz-asm
+FILE=ld ixh, iyl
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: illegal use of index registers
+ERROR: assembler: z80: illegal use of index registers
+ERROR: assembler: z80: illegal use of index registers
+ERROR: Cannot assemble 'ld ixh, iyl' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 half of an index register and h
+TOOL=rz-asm
+FILE=ld ixh, h
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: illegal use of index registers
+ERROR: assembler: z80: illegal use of index registers
+ERROR: assembler: z80: illegal use of index registers
+ERROR: Cannot assemble 'ld ixh, h' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 halves of an index register and memory
+TOOL=rz-asm
+FILE=ld ixh, (hl)
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: illegal use of index registers
+ERROR: assembler: z80: illegal use of index registers
+ERROR: assembler: z80: illegal use of index registers
+ERROR: Cannot assemble 'ld ixh, (hl)' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 load from the stack pointer
+TOOL=rz-asm
+FILE=ld a, (sp)
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Cannot assemble 'ld a, (sp)' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 junk after the instruction
+TOOL=rz-asm
+FILE=nop nop
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: junk at the end of the line:  nop
+ERROR: assembler: z80: junk at the end of the line:  nop
+ERROR: assembler: z80: junk at the end of the line:  nop
+ERROR: Cannot assemble 'nop nop' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 division by zero
+TOOL=rz-asm
+FILE=ld a, 1 / 0
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: z80: division by zero
+ERROR: assembler: z80: division by zero
+ERROR: assembler: z80: division by zero
+ERROR: Cannot assemble 'ld a, 1 / 0' at line 3
+EOF
+RUN
+
+NAME=rz-asm z80 unknown label
+TOOL=rz-asm
+FILE=jp foo
+ARGS=-a z80
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Cannot assemble 'jp foo' at line 3
 EOF
 RUN
 

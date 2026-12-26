@@ -23,7 +23,9 @@ RZ_IPI RzILOpPure *c28x_byte(RzILOpPure *word_addr);
 RZ_IPI bool c28x_is_mem(const C28xOperand *o);
 RZ_IPI const char *c28x_reg32(const C28xOperand *o);
 RZ_IPI RzILOpPure *c28x_ea_load(ut32 bits);
-RZ_IPI RzILOpEffect *c28x_ea_store(RzILOpPure *val);
+RZ_IPI RzILOpEffect *c28x_ea_store(ut32 bits, RzILOpPure *val);
+RZ_IPI RzILOpEffect *c28x_nz_acc(void);
+RZ_IPI RzILOpPure *c28x_access_addr(ut32 bits, RzILOpPure *word_addr);
 RZ_IPI RzILOpEffect *c28x_with_ea(const C28xOperand *m, RzILOpEffect *body);
 /**
  * \brief Run \p body with the latched address of memory operand \p m, as a

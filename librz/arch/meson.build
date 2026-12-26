@@ -542,6 +542,11 @@ arch_base_sources = arch_common_sources + arch_esil_sources + arch_il_sources
 if use_odin
   subdir('odin')
   arch_base_sources = [rz_arch_odin, 'arch_plugins.c', 'il/analysis_il_long_double.c']
+  arch_odin_gnu_plugins = []
+  if get_option('use_gpl')
+    subdir('odin_gnu')
+    arch_base_sources += rz_arch_odin_gnu
+  endif
 
   # Leave out the C files of the architectures that are written in Odin.
   arch_c_sources = []
@@ -551,6 +556,13 @@ if use_odin
       # `alpha_cs` is in `p/arch_alpha.c`, and `ppc_cs` and `ppc_as` use `isa/ppc`.
       isa = arch.split('_')[0]
       if source in ['p/arch_@0@.c'.format(arch), 'p/arch_@0@.c'.format(isa)] or source.startswith('isa/@0@/'.format(isa))
+        ported = true
+        break
+      endif
+    endforeach
+    foreach arch : arch_odin_gnu_plugins
+      isa = arch.split('_')[0]
+      if source == 'p_gnu/arch_@0@.c'.format(isa) or source.startswith('isa_gnu/@0@/'.format(isa))
         ported = true
         break
       endif

@@ -110,6 +110,7 @@
 	{ FIX(0xce06, C2X_INS_RSXM) }, { FIX(0xce07, C2X_INS_SSXM) },
 	{ OP(0xfffc, 0xce08), .id = C2X_INS_SPM, .len = 2, .ops = { IMM(0, 2, 0) } },
 	{ FIX(0xce0c, C2X_INS_RXF) }, { FIX(0xce0d, C2X_INS_SXF) },
+	{ OP(0xfffe, 0xce0e), .id = C2X_INS_FORT, .len = 2, .ops = { IMM(0, 1, 0) } },
 	{ FIX(0xce14, C2X_INS_PAC) }, { FIX(0xce15, C2X_INS_APAC) }, { FIX(0xce16, C2X_INS_SPAC) },
 	{ FIX(0xce18, C2X_INS_SFL) }, { FIX(0xce19, C2X_INS_SFR) },
 	{ FIX(0xce1b, C2X_INS_ABS) }, { FIX(0xce1c, C2X_INS_PUSH) }, { FIX(0xce1d, C2X_INS_POP) },
@@ -149,6 +150,7 @@
 
 	// AR-pointer / nop (specific rows before the general MAR indirect row)
 	{ FIX(0x5500, C2X_INS_NOP) },
+	MEMOP_D(0x55, C2X_INS_MAR),
 	{ OP(0xfff8, 0x5588), .id = C2X_INS_LARP, .len = 2, .ops = { IMM(0, 3, 0) } },
 	{ OP(0xff80, 0x5580), .id = C2X_INS_MAR, .len = 2, .ops = { MEM(0), NARP(0) } },
 	// clang-format on

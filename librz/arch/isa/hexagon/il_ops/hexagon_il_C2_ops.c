@@ -24,7 +24,7 @@ RzILOpEffect *hex_il_op_c2_all8(HexInsnPktBundle *bundle) {
 	RzILOpPure *Ps = READ_REG(pkt, Ps_op, false);
 
 	// Pd = ((st8) ((((st32) Ps) == 0xff) ? 0xff : 0x0));
-	RzILOpPure *op_EQ_4 = EQ(CAST(32, MSB(Ps), DUP(Ps)), SN(32, 0xff));
+	RzILOpPure *op_EQ_4 = EQ(CAST(32, IL_FALSE, Ps), SN(32, 0xff));
 	RzILOpPure *cond_7 = ITE(op_EQ_4, SN(32, 0xff), SN(32, 0));
 	RzILOpEffect *op_ASSIGN_9 = WRITE_REG(bundle, Pd_op, CAST(8, MSB(cond_7), DUP(cond_7)));
 

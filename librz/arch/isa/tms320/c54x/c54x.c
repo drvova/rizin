@@ -16,8 +16,7 @@
  * TMS320C54x DSP Functional Overview (SPRU307, Table 1-11) and the addressing
  * detail from the CPU manual (SPRU131, Tables 5-4 / 5-8).
  *
- * This file provides the decode half only (disasm); RzIL lifting is deferred
- * (C55ArchDesc::lift stays NULL), matching how C64x has disasm but no IL.
+ * This file provides the decode half; the RzIL lifter is in c54x_il.c.
  */
 
 #include <rz_analysis.h>
@@ -172,6 +171,8 @@ static const char *c54x_mnemonic(ut16 id) {
 	case C54X_INS_RC: return "rc";
 	case C54X_INS_RCD: return "rcd";
 	case C54X_INS_XC: return "xc";
+	case C54X_INS_FBACCD: return "fbaccd";
+	case C54X_INS_MPYR: return "mpyr";
 	default: return "invalid";
 	}
 }
@@ -310,6 +311,8 @@ static ut32 c54x_op_type(ut16 id) {
 	case C54X_INS_RC: return RZ_ANALYSIS_OP_TYPE_CRET;
 	case C54X_INS_RCD: return RZ_ANALYSIS_OP_TYPE_CRET;
 	case C54X_INS_XC: return RZ_ANALYSIS_OP_TYPE_CMOV;
+	case C54X_INS_FBACCD: return RZ_ANALYSIS_OP_TYPE_UJMP;
+	case C54X_INS_MPYR: return RZ_ANALYSIS_OP_TYPE_MUL;
 	case C54X_INS_MAR:
 	case C54X_INS_DELAY:
 	case C54X_INS_FRAME: return RZ_ANALYSIS_OP_TYPE_NULL;
@@ -345,11 +348,12 @@ static const C55RegInfo c54x_st_ri[3] = {
 	{ "st0", "st0", 16 }, { "st1", "st1", 16 }, { "pmst", "pmst", 16 }
 };
 
+// The slices of the accumulators have no IL variable of their own.
 static const C55RegInfo c54x_special_ri[C54X_SPR_COUNT] = {
 	{ "brc", "brc", 16 }, { "rsa", "rsa", 16 }, { "rea", "rea", 16 },
 	{ "imr", "imr", 16 }, { "ifr", "ifr", 16 },
-	{ "al", "al", 16 }, { "ah", "ah", 16 }, { "ag", "ag", 8 },
-	{ "bl", "bl", 16 }, { "bh", "bh", 16 }, { "bg", "bg", 8 },
+	{ "al", NULL, 16 }, { "ah", NULL, 16 }, { "ag", NULL, 8 },
+	{ "bl", NULL, 16 }, { "bh", NULL, 16 }, { "bg", NULL, 8 },
 	{ "xpc", "xpc", 16 }
 };
 
@@ -1061,6 +1065,7 @@ static const C55InsnDef c54x_table[] = {
 	{ .mask = 0xff800000, .match = 0xf9800000, .id = C54X_INS_FCALL, .len = 4, .ops = { { .fn = c54x_x_extpmad } } },
 	{ .mask = 0xff800000, .match = 0xfb800000, .id = C54X_INS_FCALLD, .len = 4, .ops = { { .fn = c54x_x_extpmad } } }, // fcalld
 	{ .mask = 0xfeff0000, .match = 0xf4e60000, .id = C54X_INS_FBACC, .len = 2, .ops = { { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
+	{ .mask = 0xfeff0000, .match = 0xf6e60000, .id = C54X_INS_FBACCD, .len = 2, .ops = { { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	{ .mask = 0xffff0000, .match = 0xf4e40000, .id = C54X_INS_FRET, .len = 2 },
 	{ .mask = 0xffff0000, .match = 0xf6e40000, .id = C54X_INS_FRETD, .len = 2 }, // fretd
 	{ .mask = 0xffff0000, .match = 0xf4e50000, .id = C54X_INS_FRETE, .len = 2 },
@@ -1145,6 +1150,7 @@ static const C55InsnDef c54x_table[] = {
 	{ .mask = 0xfc000000, .match = 0x3c000000, .id = C54X_INS_ADD, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .fn = c54x_x_lit16 }, { .lo = 9, .width = 1, .fn = c54x_x_acc }, { .lo = 8, .width = 1, .fn = c54x_x_acc_elide } } },
 	// multiply
 	{ .mask = 0xfe000000, .match = 0x20000000, .id = C54X_INS_MPY, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
+	{ .mask = 0xfe000000, .match = 0x22000000, .id = C54X_INS_MPYR, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	// load MMR / load-T-with-delay
 	{ .mask = 0xfe000000, .match = 0x48000000, .id = C54X_INS_LDM, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_mmr }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	{ .mask = 0xff000000, .match = 0x4c000000, .id = C54X_INS_LTD, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem } } },
@@ -1159,7 +1165,9 @@ static const C55InsnDef c54x_table[] = {
 	{ .mask = 0xfe000000, .match = 0x4e000000, .id = C54X_INS_DST, .len = 2, .ops = { { .lo = 8, .width = 1, .fn = c54x_x_acc }, { .lo = 0, .width = 8, .fn = c54x_x_smem } } },
 	// multiply-accumulate family
 	{ .mask = 0xfe000000, .match = 0x28000000, .id = C54X_INS_MAC, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
+	{ .mask = 0xfe000000, .match = 0x2a000000, .id = C54X_INS_MACR, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	{ .mask = 0xfe000000, .match = 0x2c000000, .id = C54X_INS_MAS, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
+	{ .mask = 0xfe000000, .match = 0x2e000000, .id = C54X_INS_MASR, .len = 2, .ops = { { .lo = 0, .width = 8, .fn = c54x_x_smem }, { .lo = 8, .width = 1, .fn = c54x_x_acc } } },
 	{ .mask = 0xfe000000, .match = 0x7a000000, .id = C54X_INS_MACD, .len = 4, .ops = { { .lo = 16, .width = 8, .fn = c54x_x_smem }, { .fn = c54x_x_dmad }, { .lo = 24, .width = 1, .fn = c54x_x_acc } } },
 	// unary accumulator ops
 	{ .mask = 0xfcff0000, .match = 0xf4840000, .id = C54X_INS_NEG, .len = 2, .ops = { { .lo = 9, .width = 1, .fn = c54x_x_acc }, { .lo = 8, .width = 1, .fn = c54x_x_acc_elide } } },
@@ -1324,6 +1332,32 @@ static ut8 c54x_insn_len(const ut8 *buf, int len) {
 	return 2;
 }
 
+// Whether \p op is the first word of a two-word instruction with an Smem operand.
+static bool c54x_has_smem_and_word(ut8 op) {
+	switch (op) {
+	case 0x6d: // mar
+	case 0x72: // mvdm, the operand is an MMR
+	case 0x73: // mvmd
+	case 0x77: // stm
+	case 0x7e: // reada
+	case 0x7f: // writa
+		return false;
+	default:
+		return op >= 0x60 && op < 0x80;
+	}
+}
+
+RZ_IPI bool c54x_decode(const ut8 *buf, int len, C55Insn *out) {
+	rz_return_val_if_fail(buf && out, false);
+	// The shared engine expects the constant of *ARx(lk), *+ARx(lk), *+ARx(lk)% and *(lk)
+	// behind the opcode, but the C54x fetches it as the second word of three.
+	if (len >= 6 && buf[0] >= 0xe0 && c54x_has_smem_and_word(buf[1])) {
+		const ut8 words[] = { buf[0], buf[1], buf[4], buf[5], buf[2], buf[3] };
+		return c55_decode(&c54x_arch_desc, words, sizeof(words), out);
+	}
+	return c55_decode(&c54x_arch_desc, buf, len, out);
+}
+
 // Analysis entry point: decode once and fill the RzAnalysisOp. The returned
 // value is op->size, the decoded instruction length, which is always >= 1
 // (the instruction size on success, or 1 for an illegal byte) -- never negative.
@@ -1336,10 +1370,10 @@ RZ_IPI int tms320_c54x_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 	op->addr = addr;
 	op->type = RZ_ANALYSIS_OP_TYPE_NULL;
 	C55Insn ci;
-	if (c55_decode(&c54x_arch_desc, buf, len, &ci)) {
+	if (c54x_decode(buf, len, &ci)) {
 		c55_fill_analysis(&c54x_arch_desc, &ci, op);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-			op->il_op = c55_lift(&c54x_arch_desc, &ci, op->addr);
+			op->il_op = c54x_lift(&ci, op->addr);
 		}
 	} else {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
@@ -1358,7 +1392,7 @@ const C55ArchDesc c54x_arch_desc = {
 	.mnemonic = c54x_mnemonic,
 	.op_type = c54x_op_type,
 	.lift = c54x_lift,
-	.mem = { .addr_unit_log2 = 1, .ptr_width = 16, .big_endian = false, .page_reg = "dp" },
+	.mem = { .addr_unit_log2 = 1, .ptr_width = 16, .big_endian = false, .page_reg = NULL },
 	.ea = NULL,
 	.fill_dual = NULL,
 	.words_le = true,

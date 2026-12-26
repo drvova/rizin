@@ -27,3 +27,166 @@ r14 = 0x00000000
 r15 = 0x00000000
 EOF
 RUN
+
+NAME=cris versions in one session
+FILE=
+CMDS=<<EOF
+e asm.arch=cris
+e asm.bits=32
+wx 0f05b005ffed1000
+e asm.cpu=v32
+pi 3
+e asm.cpu=v0
+pi 3
+e asm.cpu=v32
+pi 3
+EOF
+EXPECT=<<EOF
+addi r0.b, acr
+nop
+ba 0x00000014
+nop
+setf
+ba 0x00000018
+addi r0.b, acr
+nop
+ba 0x00000014
+EOF
+RUN
+
+NAME=cris switch
+FILE=
+CMDS=<<EOF
+e asm.arch=cris
+e asm.bits=32
+e asm.cpu=v0
+wx 8592cf9d02005f953ff80800100018000f05
+pi 7
+s 0xa
+pi 3
+s 0
+pi 7
+EOF
+EXPECT=<<EOF
+subq 5, r9
+bound.b 0x2, r9
+adds.w [pc+r9.w], pc
+case 5: -> 0x00000012
+case 6: -> 0x0000001a
+case 7/default: -> 0x00000022
+nop
+bcc 0x00000014
+bcc 0x0000001e
+bcc 0x00000028
+subq 5, r9
+bound.b 0x2, r9
+adds.w [pc+r9.w], pc
+case 5: -> 0x00000012
+case 6: -> 0x0000001a
+case 7/default: -> 0x00000022
+nop
+EOF
+RUN
+
+NAME=cris sizes and targets of branches, jumps and calls
+FILE=
+CMDS=<<EOF
+e asm.arch=cris
+e asm.bits=32
+e asm.cpu=v32
+wx 20e021e02020ffed2000ff0d2000bf0e20000000bfbe20000000bf0d90000800bfbd90000800b1b9f0b97f1df0ffffff2f1e785634120106
+ao 14~opcode,size,type,jump,fail
+e asm.cpu=v0
+wx 20e0ffed20003f0d900008003fbd90000800b1b97fb60ff600
+ao 7~opcode,size,type,jump,fail
+EOF
+EXPECT=<<EOF
+opcode: ba 0x00000020
+size: 2
+type: jmp
+jump: 0x00000020
+opcode: ba 0xffffff22
+size: 2
+type: jmp
+jump: 0xffffff22
+opcode: bne 0x00000024
+size: 2
+type: cjmp
+jump: 0x00000024
+fail: 0x00000006
+opcode: ba 0x00000026
+size: 4
+type: jmp
+jump: 0x00000026
+opcode: bhs 0x0000002a
+size: 4
+type: cjmp
+jump: 0x0000002a
+fail: 0x0000000e
+opcode: ba 0x0000002e
+size: 6
+type: jmp
+jump: 0x0000002e
+opcode: bsr 0x00000034
+size: 6
+type: call
+jump: 0x00000034
+fail: 0x0000001a
+opcode: jump 0x00080090
+disasm: jump 0x00080090
+mnemonic: jump
+size: 6
+type: jmp
+jump: 0x00080090
+opcode: jsr 0x00080090
+size: 6
+type: call
+jump: 0x00080090
+fail: 0x00000026
+opcode: jsr r1
+size: 2
+type: ucall
+fail: 0x00000028
+opcode: ret
+size: 2
+type: ret
+opcode: lapc 0x0000001a, r1
+size: 6
+type: lea
+opcode: add.d 0x12345678, r1
+size: 6
+type: add
+opcode: add.b r1, r0
+size: 2
+type: add
+opcode: ba 0x00000022
+size: 2
+type: jmp
+jump: 0x00000022
+opcode: ba 0x00000026
+size: 4
+type: jmp
+jump: 0x00000026
+opcode: jump 0x00080090
+disasm: jump 0x00080090
+mnemonic: jump
+size: 6
+type: jmp
+jump: 0x00080090
+opcode: jsr 0x00080090
+size: 6
+type: call
+jump: 0x00080090
+fail: 0x00000012
+opcode: jsr r1
+size: 2
+type: ucall
+fail: 0x00000014
+opcode: ret
+size: 2
+type: ret
+opcode: add.b pc, pc
+size: 2
+type: add
+EOF
+RUN

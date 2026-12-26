@@ -43,8 +43,9 @@ static int do_rd_expr(Z80AssemblerState *state, const char **p, char delimiter, 
 	int *check, int print_errors);
 
 static int
-rd_number(Z80AssemblerState *state, const char **p, const char **endp, int base) {
-	int result = 0, i;
+rd_number(Z80AssemblerState *state, const char **p, const char **endp, int base, int *valid) {
+	ut32 result = 0;
+	int i;
 	char *c, num[] = "0123456789abcdefghijklmnopqrstuvwxyz";
 	if (state->verbose >= 6)
 		fprintf(stderr, "%5d (0x%04x): Starting to read number of base %d"
@@ -52,6 +53,7 @@ rd_number(Z80AssemblerState *state, const char **p, const char **endp, int base)
 			state->stack[state->sp].line, state->addr, base, *p);
 	num[base] = '\0';
 	*p = delspc(*p);
+	const char *start = *p;
 	while (**p && (c = strchr(num, tolower((const unsigned char)**p)))) {
 		i = c - num;
 		if (state->verbose >= 7)
@@ -60,6 +62,8 @@ rd_number(Z80AssemblerState *state, const char **p, const char **endp, int base)
 		result = result * base + i;
 		(*p)++;
 	}
+	if (*p == start && valid)
+		*valid = 0;
 	if (endp)
 		*endp = *p;
 	*p = delspc(*p);
@@ -95,9 +99,9 @@ rd_otherbasenumber(Z80AssemblerState *state, const char **p, int *valid, int pri
 	(*p)++;
 	/* The base is written as its highest digit: '1'..'9' are bases 2..10, 'a'..'z' are bases 11..36. */
 	if (isdigit((const unsigned char)c)) {
-		return rd_number(state, p, NULL, c - '0' + 1);
+		return rd_number(state, p, NULL, c - '0' + 1, valid);
 	}
-	return rd_number(state, p, NULL, tolower((const unsigned char)c) - 'a' + 11);
+	return rd_number(state, p, NULL, tolower((const unsigned char)c) - 'a' + 11, valid);
 }
 
 static int
@@ -107,7 +111,7 @@ rd_character(Z80AssemblerState *state, const char **p, int *valid, int print_err
 		fprintf(stderr,
 			"%5d (0x%04x): Starting to read character (string=%s).\n",
 			state->stack[state->sp].line, state->addr, *p);
-	i = **p;
+	i = (ut8)**p;
 	if (!i) {
 		if (valid)
 			*valid = 0;
@@ -160,7 +164,7 @@ rd_character(Z80AssemblerState *state, const char **p, int *valid, int print_err
 						     "backslash in string constant\n");
 				return 0;
 			default:
-				i = **p;
+				i = (ut8)**p;
 			}
 			(*p)++;
 		}
@@ -252,19 +256,64 @@ rd_label(Z80AssemblerState *state, const char **p, int *exists, struct label **p
 	return l->value;
 }
 
+/* The unary operators in front of a value, which is multiplied and then added to. */
+typedef struct {
+	ut32 factor;
+	ut32 summand;
+} Z80Unary;
+
+static int
+apply_unary(const Z80Unary *unary, int value) {
+	return unary->factor * (ut32)value + unary->summand;
+}
+
+/* Whether the number at p has the prefix 0b and not the suffix of another base */
+static bool
+is_prefixed_binary(const char *p) {
+	if (p[0] != '0' || (p[1] != 'b' && p[1] != 'B')) {
+		return false;
+	}
+	size_t digits = strspn(p + 2, "01");
+	return digits && !isalnum((const unsigned char)p[2 + digits]);
+}
+
+/* Read a part of an expression that is an expression itself, with a limit for
+ * the nesting, because each level needs a part of the stack.  */
+static int
+rd_nested(Z80AssemblerState *state, const char **p, int *valid, int level, int *check, int print_errors,
+	int (*read)(Z80AssemblerState *state, const char **p, int *valid, int level, int *check, int print_errors)) {
+	if (state->depth >= MAX_NESTING) {
+		state->failed = true;
+		if (valid)
+			*valid = 0;
+		return 0;
+	}
+	state->depth++;
+	int result = read(state, p, valid, level, check, print_errors);
+	state->depth--;
+	return result;
+}
+
+static int
+rd_parenthesized(Z80AssemblerState *state, const char **p, int *valid, int level, int *check, int print_errors) {
+	return do_rd_expr(state, p, ')', valid, level, check, print_errors);
+}
+
 static int
 rd_value(Z80AssemblerState *state, const char **p, int *valid, int level, int *check, int print_errors) {
-	int sign = 1, not = 0, base, v;
+	Z80Unary unary = { 1, 0 };
+	int base, v;
 	const char *p0, *p1, *p2;
 	if (state->verbose >= 6)
 		fprintf(stderr, "%5d (0x%04x): Starting to read value (string=%s).\n",
 			state->stack[state->sp].line, state->addr, *p);
 	*p = delspc(*p);
 	while (**p && strchr("+-~", **p)) {
-		if (**p == '-')
-			sign = -sign;
-		else if (**p == '~')
-			not = ~not ;
+		/* ~x is -x - 1. The operator next to the value is applied first. */
+		if (**p == '~')
+			unary.summand -= unary.factor;
+		if (**p != '+')
+			unary.factor = -unary.factor;
 		(*p)++;
 		*p = delspc(*p);
 	}
@@ -281,21 +330,21 @@ rd_value(Z80AssemblerState *state, const char **p, int *valid, int level, int *c
 	case '(':
 		(*p)++;
 		dummy_check = 0;
-		retval = not ^(sign *do_rd_expr(state, p, ')', valid, level, &dummy_check,
-			print_errors));
+		retval = apply_unary(&unary, rd_nested(state, p, valid, level, &dummy_check, print_errors, rd_parenthesized));
 		if (**p != ')') {
 			if (valid)
 				*valid = 0;
 			else if (print_errors)
-				fprintf(stderr, "assembler: z80: missing closing parenthesis\n");
+				RZ_LOG_ERROR("assembler: z80: missing closing parenthesis\n");
 			return 0;
 		}
 		++*p;
 		return retval;
 	case '0':
-		if ((*p)[1] == 'x') {
+		if ((*p)[1] == 'x' || (*p)[1] == 'X' || is_prefixed_binary(*p)) {
+			base = (*p)[1] == 'x' || (*p)[1] == 'X' ? 0x10 : 2;
 			(*p) += 2;
-			return not ^(sign *rd_number(state, p, NULL, 0x10));
+			return apply_unary(&unary, rd_number(state, p, NULL, base, valid));
 		}
 		base = 8; /* If first digit it 0, assume octal unless suffix */
 		/* fall through */
@@ -309,7 +358,7 @@ rd_value(Z80AssemblerState *state, const char **p, int *valid, int level, int *c
 	case '8':
 	case '9':
 		p0 = *p;
-		rd_number(state, p, &p1, 36); /* Advance to end of numeric string */
+		rd_number(state, p, &p1, 36, valid); /* Advance to end of numeric string */
 		p1--; /* Last character in numeric string */
 		switch (*p1) {
 		case 'h':
@@ -334,32 +383,32 @@ rd_value(Z80AssemblerState *state, const char **p, int *valid, int level, int *c
 			p1++;
 			break;
 		}
-		v = rd_number(state, &p0, &p2, base);
+		v = rd_number(state, &p0, &p2, base, valid);
 		if (p1 != p2) {
 			if (valid)
 				*valid = 0;
 			else if (print_errors)
 				RZ_LOG_ERROR("assembler: z80: invalid character in number: \'%c\'\n", *p2);
 		}
-		return not ^(sign *v);
+		return apply_unary(&unary, v);
 	case '$':
 		++*p;
 		*p = delspc(*p);
 		p0 = *p;
-		v = rd_number(state, &p0, &p2, 0x10);
+		v = rd_number(state, &p0, &p2, 0x10, NULL);
 		if (p2 == *p) {
 			v = state->baseaddr;
 		} else
 			*p = p2;
-		return not ^(sign *v);
+		return apply_unary(&unary, v);
 	case '%':
 		(*p)++;
-		return not ^(sign *rd_number(state, p, NULL, 2));
+		return apply_unary(&unary, rd_number(state, p, NULL, 2, valid));
 	case '\'':
 	case '"':
 		quote = **p;
 		++*p;
-		retval = not ^(sign *rd_character(state, p, valid, print_errors));
+		retval = apply_unary(&unary, rd_character(state, p, valid, print_errors));
 		if (**p != quote) {
 			if (valid)
 				*valid = 0;
@@ -370,10 +419,10 @@ rd_value(Z80AssemblerState *state, const char **p, int *valid, int level, int *c
 		++*p;
 		return retval;
 	case '@':
-		return not ^(sign *rd_otherbasenumber(state, p, valid, print_errors));
+		return apply_unary(&unary, rd_otherbasenumber(state, p, valid, print_errors));
 	case '?':
 		rd_label(state, p, &exist, NULL, level, 0);
-		return not ^(sign *exist);
+		return apply_unary(&unary, exist);
 	case '&': {
 		++*p;
 		switch (**p) {
@@ -397,7 +446,7 @@ rd_value(Z80AssemblerState *state, const char **p, int *valid, int level, int *c
 			return 0;
 		}
 		++*p;
-		return not ^(sign *rd_number(state, p, NULL, base));
+		return apply_unary(&unary, rd_number(state, p, NULL, base, valid));
 	}
 	default: {
 		int value;
@@ -405,7 +454,7 @@ rd_value(Z80AssemblerState *state, const char **p, int *valid, int level, int *c
 		value = rd_label(state, p, valid ? &exist : NULL, NULL, level, print_errors);
 		if (!exist)
 			*valid = 0;
-		return not ^(sign *value);
+		return apply_unary(&unary, value);
 	}
 	}
 }
@@ -423,15 +472,19 @@ rd_factor(Z80AssemblerState *state, const char **p, int *valid, int level, int *
 		*check = 0;
 		if (**p == '*') {
 			(*p)++;
-			result *= rd_value(state, p, valid, level, check, print_errors);
+			result = (ut32)result * (ut32)rd_value(state, p, valid, level, check, print_errors);
 		} else if (**p == '/') {
 			(*p)++;
 			int value = rd_value(state, p, valid, level, check, print_errors);
 			if (value == 0) {
-				RZ_LOG_ERROR("assembler: z80: division by zero\n");
+				if (valid)
+					*valid = 0;
+				if (print_errors)
+					RZ_LOG_ERROR("assembler: z80: division by zero\n");
 				return -1;
 			}
-			result /= value;
+			/* INT_MIN / -1 has no int as its result */
+			result = value == -1 ? -(ut32)result : result / value;
 		}
 		*p = delspc(*p);
 	}
@@ -454,10 +507,10 @@ rd_term(Z80AssemblerState *state, const char **p, int *valid, int level, int *ch
 		*check = 0;
 		if (**p == '+') {
 			(*p)++;
-			result += rd_factor(state, p, valid, level, check, print_errors);
+			result += (ut32)rd_factor(state, p, valid, level, check, print_errors);
 		} else if (**p == '-') {
 			(*p)++;
-			result -= rd_factor(state, p, valid, level, check, print_errors);
+			result -= (ut32)rd_factor(state, p, valid, level, check, print_errors);
 		}
 		*p = delspc(*p);
 	}
@@ -481,10 +534,12 @@ rd_expr_shift(Z80AssemblerState *state, const char **p, int *valid, int level, i
 		*check = 0;
 		if (**p == '<') {
 			(*p) += 2;
-			result <<= rd_term(state, p, valid, level, check, print_errors);
+			int count = rd_term(state, p, valid, level, check, print_errors);
+			result = RZ_BETWEEN(0, count, 31) ? (ut32)result << count : 0;
 		} else if (**p == '>') {
 			(*p) += 2;
-			result >>= rd_term(state, p, valid, level, check, print_errors);
+			int count = rd_term(state, p, valid, level, check, print_errors);
+			result >>= RZ_BETWEEN(0, count, 31) ? count : 31;
 		}
 		*p = delspc(*p);
 	}
@@ -508,20 +563,20 @@ rd_expr_unequal(Z80AssemblerState *state, const char **p, int *valid, int level,
 	if (**p == '<' && (*p)[1] == '=') {
 		*check = 0;
 		(*p) += 2;
-		return result <= rd_expr_unequal(state, p, valid, level, check, print_errors);
+		return result <= rd_nested(state, p, valid, level, check, print_errors, rd_expr_unequal);
 	} else if (**p == '>' && (*p)[1] == '=') {
 		*check = 0;
 		(*p) += 2;
-		return result >= rd_expr_unequal(state, p, valid, level, check, print_errors);
+		return result >= rd_nested(state, p, valid, level, check, print_errors, rd_expr_unequal);
 	}
 	if (**p == '<' && (*p)[1] != '<') {
 		*check = 0;
 		(*p)++;
-		return result < rd_expr_unequal(state, p, valid, level, check, print_errors);
+		return result < rd_nested(state, p, valid, level, check, print_errors, rd_expr_unequal);
 	} else if (**p == '>' && (*p)[1] != '>') {
 		*check = 0;
 		(*p)++;
-		return result > rd_expr_unequal(state, p, valid, level, check, print_errors);
+		return result > rd_nested(state, p, valid, level, check, print_errors, rd_expr_unequal);
 	}
 	if (state->verbose >= 7)
 		fprintf(stderr, "%5d (0x%04x): rd_shift returned %d (%04x).\n",
@@ -544,11 +599,11 @@ rd_expr_equal(Z80AssemblerState *state, const char **p, int *valid, int level, i
 		++*p;
 		if (**p == '=')
 			++*p;
-		return result == rd_expr_equal(state, p, valid, level, check, print_errors);
+		return result == rd_nested(state, p, valid, level, check, print_errors, rd_expr_equal);
 	} else if (**p == '!' && (*p)[1] == '=') {
 		*check = 0;
 		(*p) += 2;
-		return result != rd_expr_equal(state, p, valid, level, check, print_errors);
+		return result != rd_nested(state, p, valid, level, check, print_errors, rd_expr_equal);
 	}
 	if (state->verbose >= 7)
 		fprintf(stderr, "%5d (0x%04x): rd_equal returned %d (%04x).\n",
@@ -566,10 +621,11 @@ rd_expr_and(Z80AssemblerState *state, const char **p, int *valid, int level, int
 			state->stack[state->sp].line, state->addr, *p);
 	result = rd_expr_equal(state, p, valid, level, check, print_errors);
 	*p = delspc(*p);
-	if (**p == '&') {
+	while (**p == '&') {
 		*check = 0;
 		(*p)++;
-		result &= rd_expr_and(state, p, valid, level, check, print_errors);
+		result &= rd_expr_equal(state, p, valid, level, check, print_errors);
+		*p = delspc(*p);
 	}
 	if (state->verbose >= 7)
 		fprintf(stderr, "%5d (0x%04x): rd_expr_and returned %d (%04x).\n",
@@ -591,10 +647,11 @@ rd_expr_xor(Z80AssemblerState *state, const char **p, int *valid, int level, int
 				"(%04x).\n",
 			state->stack[state->sp].line, state->addr, result, result);
 	*p = delspc(*p);
-	if (**p == '^') {
+	while (**p == '^') {
 		*check = 0;
 		(*p)++;
-		result ^= rd_expr_xor(state, p, valid, level, check, print_errors);
+		result ^= rd_expr_and(state, p, valid, level, check, print_errors);
+		*p = delspc(*p);
 	}
 	if (state->verbose >= 7)
 		fprintf(stderr, "%5d (0x%04x): rd_expr_xor returned %d (%04x).\n",
@@ -616,10 +673,11 @@ rd_expr_or(Z80AssemblerState *state, const char **p, int *valid, int level, int 
 				"(%04x).\n",
 			state->stack[state->sp].line, state->addr, result, result);
 	*p = delspc(*p);
-	if (**p == '|') {
+	while (**p == '|') {
 		*check = 0;
 		(*p)++;
-		result |= rd_expr_or(state, p, valid, level, check, print_errors);
+		result |= rd_expr_xor(state, p, valid, level, check, print_errors);
+		*p = delspc(*p);
 	}
 	if (state->verbose >= 7)
 		fprintf(stderr, "%5d (0x%04x): rd_expr_or returned %d (%04x).\n",
@@ -632,6 +690,12 @@ do_rd_expr(Z80AssemblerState *state, const char **p, char delimiter, int *valid,
 	int print_errors) {
 	/* read an expression. delimiter can _not_ be '?' */
 	int result = 0;
+	if (state->depth >= MAX_NESTING) {
+		state->failed = true;
+		if (valid)
+			*valid = 0;
+		return 0;
+	}
 	if (state->verbose >= 6)
 		fprintf(stderr,
 			"%5d (0x%04x): Starting to read expression "
@@ -651,6 +715,7 @@ do_rd_expr(Z80AssemblerState *state, const char **p, char delimiter, int *valid,
 	if (**p == '?') {
 		*check = 0;
 		(*p)++;
+		state->depth++;
 		if (result) {
 			result = do_rd_expr(state, p, ':', valid, level, check, print_errors);
 			if (**p)
@@ -663,6 +728,7 @@ do_rd_expr(Z80AssemblerState *state, const char **p, char delimiter, int *valid,
 			result = do_rd_expr(state, p, delimiter, valid, level, check,
 				print_errors);
 		}
+		state->depth--;
 	}
 	*p = delspc(*p);
 	if (**p && **p != delimiter) {

@@ -22,11 +22,13 @@ dB "cmp r11, r9" 0093e557
 d "extb r1, r1" 008e2018
 d "extw r10, 0xffffff00" 00915f19
 d "flag 1" 0180bf1f
+d "invalid;invalid;invalid" 017e1f10
 d "j.f [blink]" 00810f38
 d "jl [r9]" 00820438
 d "jl.d [r24]" 20020c38
 d "jlt.d [blink]" 2b800f38
 d "ld r0, [0x10ca288]" 00001f0888a20c01
+d "ld r0, [r0, r0]" 00000000
 d "ld.a r4, [r1, 4]" 04908008
 d "ldb.a r4, [r1, 1]" 01948008
 d "ldw r1, [r14]" 00082708

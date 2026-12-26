@@ -38,19 +38,6 @@ startswith (const char *str, const char *prefix)
   return strncmp (str, prefix, strlen (prefix)) == 0;
 }
 
-/* No instruction will be disassembled longer than this.  In theory, and
-   in silicon, address prefixes can be cascaded.  In practice, cascading
-   is not used by GCC, and not supported by the assembler.  */
-#ifndef MAX_BYTES_PER_CRIS_INSN
-#define MAX_BYTES_PER_CRIS_INSN 8
-#endif
-
-/* Whether or not to decode prefixes, folding it into the following
-   instruction.  FIXME: Make this optional later.  */
-#ifndef PARSE_PREFIX
-#define PARSE_PREFIX 1
-#endif
-
 /* Sometimes we prefix all registers with this character.  */
 #define REGISTER_PREFIX_CHAR '$'
 
@@ -72,52 +59,34 @@ startswith (const char *str, const char *prefix)
 
    The old style of output was to print the offsets as instructions,
    which made it hard to follow "case"-constructs in the disassembly,
-   and caused a lot of annoying warnings about undefined instructions.
+   and caused a lot of annoying warnings about undefined instructions.  */
 
-   FIXME: Make this optional later.  */
-#ifndef TRACE_CASE
-#define TRACE_CASE (disdata->trace_case)
-#endif
-
-enum cris_disass_family
- { cris_dis_v0_v10, cris_dis_common_v10_v32, cris_dis_v32 };
+/* A table that is indexed with a word can not be longer.  */
+#define MAX_CASE_OFFSETS 0x10000
 
 /* Stored in the disasm_info->private_data member.  */
 struct cris_disasm_data
 {
-  /* Whether to print something less confusing if we find something
-     matching a switch-construct.  */
-  bool trace_case;
+  /* The opcodes that were found before.  */
+  struct cris_opcode_tables *tables;
 
-  /* Whether this code is flagged as crisv32.  FIXME: Should be an enum
-     that includes "compatible".  */
+  /* Whether this code is flagged as crisv32.  */
   enum cris_disass_family distype;
 };
 
 static int cris_constraint
   (const char *, unsigned, unsigned, struct cris_disasm_data *);
 
-/* Parse disassembler options and store state in info.  FIXME: For the
-   time being, we abuse static variables.  */
+/* Free what is stored in TABLES, which can be used again afterwards.  */
 
-bfd_boolean
-cris_parse_disassembler_options (disassemble_info *info,
-				 enum cris_disass_family distype)
+RZ_IPI void
+cris_opcode_tables_fini (struct cris_opcode_tables *tables)
 {
-  struct cris_disasm_data *disdata;
+  int i, j;
 
-  info->private_data = calloc (1, sizeof (struct cris_disasm_data));
-  disdata = (struct cris_disasm_data *) info->private_data;
-  if (disdata == NULL)
-    return false;
-
-  /* Default true.  */
-  disdata->trace_case
-    = (info->disassembler_options == NULL
-       || (strcmp (info->disassembler_options, "nocase") != 0));
-
-  disdata->distype = distype;
-  return true;
+  for (i = 0; i < CRIS_FAMILIES; i++)
+    for (j = 0; j < CRIS_PREFIX_KINDS; j++)
+      RZ_FREE (tables->opcodes[i][j]);
 }
 
 static const struct cris_spec_reg *
@@ -165,6 +134,40 @@ number_of_bits (unsigned int val)
   return bits;
 }
 
+/* Get the kind of the prefix PREFIX_INSN.  All prefixes of one kind have the
+   same effect on the recognition of the insn after them.
+
+   This code is connected to cris_constraints in that it knows what prefixes
+   play a role in recognition of patterns.  If constraints involving match or
+   non-match of prefix insns are changed, then this probably needs changing
+   too.  */
+
+static enum cris_prefix_kind
+get_prefix_kind (unsigned int prefix_insn, const struct cris_opcode *popcodep)
+{
+  if (popcodep->match == BDAP_QUICK_OPCODE)
+    /* Since some offsets are recognized with "push" macros, we have to have
+       different tables for them.  */
+    switch (prefix_insn & 255)
+      {
+      case (-4 & 255):
+	return cris_prefix_bdapq_m4;
+
+      case (-2 & 255):
+	return cris_prefix_bdapq_m2;
+
+      case (-1 & 255):
+	return cris_prefix_bdapq_m1;
+
+      default:
+	return cris_prefix_other;
+      }
+
+  /* We don't allow postincrement when the prefix is DIP, so use a
+     different table for DIP.  */
+  return popcodep->match == DIP_OPCODE ? cris_prefix_dip : cris_prefix_other;
+}
+
 /* Get an entry in the opcode-table.  */
 
 static const struct cris_opcode *
@@ -172,122 +175,28 @@ get_opcode_entry (unsigned int insn,
 		  unsigned int prefix_insn,
 		  struct cris_disasm_data *disdata)
 {
-  /* For non-prefixed insns, we keep a table of pointers, indexed by the
-     insn code.  Each entry is initialized when found to be NULL.  */
-  static const struct cris_opcode **opc_table = NULL;
-
   const struct cris_opcode *max_matchedp = NULL;
-  const struct cris_opcode **prefix_opc_table = NULL;
+  const struct cris_opcode ***table;
+  enum cris_prefix_kind kind = cris_prefix_none;
 
-  /* We hold a table for each prefix that need to be handled differently.  */
-  static const struct cris_opcode **dip_prefixes = NULL;
-  static const struct cris_opcode **bdapq_m1_prefixes = NULL;
-  static const struct cris_opcode **bdapq_m2_prefixes = NULL;
-  static const struct cris_opcode **bdapq_m4_prefixes = NULL;
-  static const struct cris_opcode **rest_prefixes = NULL;
-
-  /* Allocate and clear the opcode-table.  */
-  if (opc_table == NULL)
-    {
-      opc_table = malloc (65536 * sizeof (opc_table[0]));
-      if (opc_table == NULL)
-	return NULL;
-
-      memset (opc_table, 0, 65536 * sizeof (const struct cris_opcode *));
-
-      dip_prefixes
-	= malloc (65536 * sizeof (const struct cris_opcode **));
-      if (dip_prefixes == NULL)
-	return NULL;
-
-      memset (dip_prefixes, 0, 65536 * sizeof (dip_prefixes[0]));
-
-      bdapq_m1_prefixes
-	= malloc (65536 * sizeof (const struct cris_opcode **));
-      if (bdapq_m1_prefixes == NULL)
-	return NULL;
-
-      memset (bdapq_m1_prefixes, 0, 65536 * sizeof (bdapq_m1_prefixes[0]));
-
-      bdapq_m2_prefixes
-	= malloc (65536 * sizeof (const struct cris_opcode **));
-      if (bdapq_m2_prefixes == NULL)
-	return NULL;
-
-      memset (bdapq_m2_prefixes, 0, 65536 * sizeof (bdapq_m2_prefixes[0]));
-
-      bdapq_m4_prefixes
-	= malloc (65536 * sizeof (const struct cris_opcode **));
-      if (bdapq_m4_prefixes == NULL)
-	return NULL;
-
-      memset (bdapq_m4_prefixes, 0, 65536 * sizeof (bdapq_m4_prefixes[0]));
-
-      rest_prefixes
-	= malloc (65536 * sizeof (const struct cris_opcode **));
-      if (rest_prefixes == NULL)
-	return NULL;
-
-      memset (rest_prefixes, 0, 65536 * sizeof (rest_prefixes[0]));
-    }
-
-  /* Get the right table if this is a prefix.
-     This code is connected to cris_constraints in that it knows what
-     prefixes play a role in recognition of patterns; the necessary
-     state is reflected by which table is used.  If constraints
-     involving match or non-match of prefix insns are changed, then this
-     probably needs changing too.  */
   if (prefix_insn != NO_CRIS_PREFIX)
     {
       const struct cris_opcode *popcodep
-	= (opc_table[prefix_insn] != NULL
-	   ? opc_table[prefix_insn]
-	   : get_opcode_entry (prefix_insn, NO_CRIS_PREFIX, disdata));
+	= get_opcode_entry (prefix_insn, NO_CRIS_PREFIX, disdata);
 
       if (popcodep == NULL)
 	return NULL;
-
-      if (popcodep->match == BDAP_QUICK_OPCODE)
-	{
-	  /* Since some offsets are recognized with "push" macros, we
-	     have to have different tables for them.  */
-	  int offset = (prefix_insn & 255);
-
-	  if (offset > 127)
-	    offset -= 256;
-
-	  switch (offset)
-	    {
-	    case -4:
-	      prefix_opc_table = bdapq_m4_prefixes;
-	      break;
-
-	    case -2:
-	      prefix_opc_table = bdapq_m2_prefixes;
-	      break;
-
-	    case -1:
-	      prefix_opc_table = bdapq_m1_prefixes;
-	      break;
-
-	    default:
-	      prefix_opc_table = rest_prefixes;
-	      break;
-	    }
-	}
-      else if (popcodep->match == DIP_OPCODE)
-	/* We don't allow postincrement when the prefix is DIP, so use a
-	   different table for DIP.  */
-	prefix_opc_table = dip_prefixes;
-      else
-	prefix_opc_table = rest_prefixes;
+      kind = get_prefix_kind (prefix_insn, popcodep);
     }
 
-  if (prefix_insn != NO_CRIS_PREFIX
-      && prefix_opc_table[insn] != NULL)
-    max_matchedp = prefix_opc_table[insn];
-  else if (prefix_insn == NO_CRIS_PREFIX && opc_table[insn] != NULL)
-    max_matchedp = opc_table[insn];
+  /* The versions have different insns with the same code, so each family has
+     its own tables.  Without memory for a table the search is only slower.  */
+  table = &disdata->tables->opcodes[disdata->distype][kind];
+  if (*table == NULL)
+    *table = RZ_NEWS0 (const struct cris_opcode *, 65536);
+
+  if (*table != NULL && (*table)[insn] != NULL)
+    max_matchedp = (*table)[insn];
   else
     {
       const struct cris_opcode *opcodep;
@@ -381,17 +290,8 @@ get_opcode_entry (unsigned int insn,
 			break;
 		    }
 		}
-      /* Fill in the new entry.
-
-	 If there are changes to the opcode-table involving prefixes, and
-	 disassembly then does not work correctly, try removing the
-	 else-clause below that fills in the prefix-table.  If that
-	 helps, you need to change the prefix_opc_table setting above, or
-	 something related.  */
-      if (prefix_insn == NO_CRIS_PREFIX)
-	opc_table[insn] = max_matchedp;
-      else
-	prefix_opc_table[insn] = max_matchedp;
+      if (*table != NULL)
+	(*table)[insn] = max_matchedp;
     }
 
   return max_matchedp;
@@ -559,8 +459,7 @@ cris_constraint (const char *cs,
 static char *
 format_hex (unsigned long number,
 	    char *outbuffer,
-	    struct cris_disasm_data *disdata, 
-		void *data)
+	    void *data)
 {
   /* Truncate negative numbers on >32-bit hosts.  */
   number &= 0xffffffff;
@@ -569,8 +468,7 @@ format_hex (unsigned long number,
 
   /* Save this value for the "case" support.  */
   CrisContext *ctx = (CrisContext *)data;
-  if (TRACE_CASE)
-    ctx->last_immediate = number;
+  ctx->last_immediate = number;
 
   return outbuffer + strlen (outbuffer);
 }
@@ -825,6 +723,9 @@ print_with_operands (const struct cris_opcode *opcodep,
 
       case '[':
       case ']':
+	*tp++ = *s;
+	break;
+
       case ',':
 	*tp++ = *s;
 	*tp++ = ' ';
@@ -989,7 +890,7 @@ print_with_operands (const struct cris_opcode *opcodep,
 		    info->target = number;
 		  }
 		else
-		  tp = format_hex (number, tp, disdata, data);
+		  tp = format_hex (number, tp, data);
 	      }
 	  }
 	else
@@ -1128,7 +1029,8 @@ print_with_operands (const struct cris_opcode *opcodep,
 		    /* Is it the casejump?  It's a "adds.w [pc+r%d.w],pc".  */
 		    if (insn == 0xf83f && (prefix_insn & ~0xf000) == 0x55f)
 		      /* Then start interpreting data as offsets.  */
-		      ctx->case_offset_counter = ctx->no_of_case_offsets;
+		      ctx->case_table = ctx->no_of_case_offsets > 0
+			&& ctx->no_of_case_offsets <= MAX_CASE_OFFSETS;
 		    break;
 
 		  case BDAP_INDIR_OPCODE:
@@ -1275,7 +1177,9 @@ print_with_operands (const struct cris_opcode *opcodep,
 	  *tp = 0;
 	  tp = temp;
 	  (*info->fprintf_func) (info->stream, data, "%s%s ",
-				 temp, cris_cc_strings[insn >> 12]);
+				 temp,
+				 (insn >> 12) == CC_EXT && disdata->distype == cris_dis_v32
+				 ? "sb" : cris_cc_strings[insn >> 12]);
 
 	  (*info->print_address_func) ((bfd_vma) where, data, info);
 	}
@@ -1359,6 +1263,9 @@ if (sregp) {
     }
   }
 
+  /* No operands were written after the name.  */
+  if (tp > temp && tp[-1] == ' ')
+    tp--;
   *tp = 0;
 
   if (prefix_opcodep)
@@ -1370,7 +1277,7 @@ if (sregp) {
   /* Get info for matching case-tables, if we don't have any active.
      We assume that the last constant seen is used; either in the insn
      itself or in a "move.d const,rN, sub.d rN,rM"-like sequence.  */
-  if (TRACE_CASE && ctx->case_offset_counter == 0)
+  if (!ctx->case_table)
     {
       if (startswith (opcodep->name, "sub"))
 	ctx->case_offset = ctx->last_immediate;
@@ -1394,54 +1301,91 @@ if (sregp) {
 }
 
 
-/* Print the CRIS instruction at address memaddr on stream.  Returns
-   length of the instruction, in bytes.  Prefix register names with `$' if
-   WITH_REG_PREFIX.  */
+/* Find the opcode of the insn in the LEN bytes at BUF and its size.
+   Return false if there are not enough bytes.  The opcode is NULL if there is
+   no such insn, the size is that of one word then.  */
 
-static int
-print_insn_cris_generic (bfd_vma memaddr,
-			 disassemble_info *info,
-			 void *data,
-			 bool with_reg_prefix)
+RZ_IPI bool
+cris_decode (struct cris_opcode_tables *tables,
+	     enum cris_disass_family distype,
+	     const unsigned char *buf,
+	     int len,
+	     struct cris_insn *decoded)
 {
-  int nbytes;
-  unsigned int insn;
-  const struct cris_opcode *matchedp;
-  int advance = 0;
-  struct cris_disasm_data *disdata
-    = (struct cris_disasm_data *) info->private_data;
+  struct cris_disasm_data disdata = { .tables = tables, .distype = distype };
+  const struct cris_opcode *opcode;
 
-  /* No instruction will be disassembled as longer than this number of
-     bytes; stacked prefixes will not be expanded.  */
-  unsigned char buffer[MAX_BYTES_PER_CRIS_INSN];
-  unsigned char *bufp;
-  int status = 0;
-  bfd_vma addr;
-  CrisContext *ctx = (CrisContext *)data;
+  memset (decoded, 0, sizeof (*decoded));
+  if (len < 2)
+    return false;
 
-  /* There will be an "out of range" error after the last instruction.
-     Reading pairs of bytes in decreasing number, we hope that we will get
-     at least the amount that we will consume.
+  /* No instruction will be decoded as longer than this number of bytes;
+     stacked prefixes will not be expanded.  */
+  memcpy (decoded->bytes, buf, RZ_MIN (len, MAX_BYTES_PER_CRIS_INSN));
+  decoded->insn = buf[0] + buf[1] * 256;
+  decoded->size = 2;
+  opcode = get_opcode_entry (decoded->insn, NO_CRIS_PREFIX, &disdata);
+  if (opcode == NULL)
+    return true;
 
-     If we can't get any data, or we do not get enough data, we print
-     the error message.  */
+  decoded->size = bytes_to_skip (decoded->insn, opcode, distype, NULL);
 
-  for (nbytes = MAX_BYTES_PER_CRIS_INSN; nbytes > 0; nbytes -= 2)
+  /* If it's a prefix, put it into the prefix vars and get the main insn.  */
+  if (opcode->args[0] == 'p')
     {
-      status = (*info->read_memory_func) (memaddr, buffer, nbytes, info, data);
-      if (status == 0)
-	break;
+      unsigned int prefix_size = decoded->size;
+      unsigned int insn = 0;
+      const struct cris_opcode *main_opcode = NULL;
+
+      if ((unsigned int) len >= prefix_size + 2)
+	{
+	  insn = decoded->bytes[prefix_size]
+	    + decoded->bytes[prefix_size + 1] * 256;
+	  main_opcode = get_opcode_entry (insn, decoded->insn, &disdata);
+	}
+
+      /* Without a valid "main" insn, at least when prefixed, the prefix is
+	 like a normal insn.  */
+      if (main_opcode != NULL)
+	{
+	  decoded->prefix = opcode;
+	  decoded->prefix_insn = decoded->insn;
+	  decoded->prefix_size = prefix_size;
+	  decoded->insn = insn;
+	  decoded->size
+	    += bytes_to_skip (insn, main_opcode, distype, opcode);
+	  opcode = main_opcode;
+	}
     }
 
-  /* If we did not get all we asked for, then clear the rest.
-     Hopefully this makes a reproducible result in case of errors.  */
-  if (nbytes != MAX_BYTES_PER_CRIS_INSN)
-    memset (buffer + nbytes, 0, MAX_BYTES_PER_CRIS_INSN - nbytes);
+  decoded->opcode = opcode;
+  return decoded->size <= (unsigned int) len;
+}
 
-  addr = memaddr;
-  bufp = buffer;
+/* Print the CRIS instruction in the LEN bytes at BUF, which is at address
+   memaddr, on stream.  Returns length of the instruction, in bytes, or -1 if
+   there are not enough bytes.  Prefix register names with `$' if
+   WITH_REG_PREFIX.  */
+
+RZ_IPI int
+cris_print_insn (bfd_vma memaddr,
+		 const unsigned char *buf,
+		 int len,
+		 disassemble_info *info,
+		 CrisContext *ctx,
+		 enum cris_disass_family distype,
+		 bool with_reg_prefix)
+{
+  struct cris_disasm_data disdata
+    = { .tables = &ctx->tables, .distype = distype };
+  struct cris_insn decoded;
+  const bfd_vma case_offset = (memaddr - ctx->case_table_address) & 0xffffffff;
+
+  if (len < 2)
+    return -1;
 
   /* Set some defaults for the insn info.  */
+  info->private_data = &disdata;
   info->insn_info_valid = 1;
   info->branch_delay_insns = 0;
   info->data_size = 0;
@@ -1450,255 +1394,63 @@ print_insn_cris_generic (bfd_vma memaddr,
   info->target = 0;
   info->target2 = 0;
 
-  /* If we got any data, disassemble it.  */
-  if (nbytes != 0)
+  /* If we're in a case-table, don't disassemble the offsets.  */
+  if (ctx->case_table && case_offset % 2 == 0
+      && case_offset / 2 < (bfd_vma) ctx->no_of_case_offsets)
     {
-      matchedp = NULL;
+      const long index = case_offset / 2;
 
-      insn = bufp[0] + bufp[1] * 256;
-
-      /* If we're in a case-table, don't disassemble the offsets.  */
-      if (TRACE_CASE && ctx->case_offset_counter != 0)
-	{
-	  info->insn_type = dis_noninsn;
-	  advance += 2;
-
-	  /* If to print data as offsets, then shortcut here.  */
-	  (*info->fprintf_func) (info->stream, data, "case %ld%s: -> ",
-				 ctx->case_offset + ctx->no_of_case_offsets
-				 - ctx->case_offset_counter,
-				 ctx->case_offset_counter == 1 ? "/default" :
-				 "");
-
-	  (*info->print_address_func) ((bfd_vma)
-				       ((short) (insn)
-					+ (long) (addr
-						  - (ctx->no_of_case_offsets
-						     - ctx->case_offset_counter)
-						  * 2)), data, info);
-	  ctx->case_offset_counter--;
-
-	  /* The default case start (without a "sub" or "add") must be
-	     zero.  */
-	  if (ctx->case_offset_counter == 0)
-	    ctx->case_offset = 0;
-	}
-      else if (insn == 0)
-	{
-	  /* We're often called to disassemble zeroes.  While this is a
-	     valid "bcc .+2" insn, it is also useless enough and enough
-	     of a nuiscance that we will just output "bcc .+2" for it
-	     and signal it as a noninsn.  */
-	  (*info->fprintf_func) (info->stream,
-				 data,
-				 disdata->distype == cris_dis_v32
-				 ? "bcc ." : "bcc .+2");
-	  info->insn_type = dis_noninsn;
-	  advance += 2;
-	}
-      else
-	{
-	  const struct cris_opcode *prefix_opcodep = NULL;
-	  unsigned char *prefix_buffer = bufp;
-	  unsigned int prefix_insn = insn;
-	  int prefix_size = 0;
-
-	  matchedp = get_opcode_entry (insn, NO_CRIS_PREFIX, disdata);
-
-	  /* Check if we're supposed to write out prefixes as address
-	     modes and if this was a prefix.  */
-	  if (matchedp != NULL && PARSE_PREFIX && matchedp->args[0] == 'p')
-	    {
-	      /* If it's a prefix, put it into the prefix vars and get the
-		 main insn.  */
-	      prefix_size = bytes_to_skip (prefix_insn, matchedp,
-					   disdata->distype, NULL);
-	      prefix_opcodep = matchedp;
-
-	      insn = bufp[prefix_size] + bufp[prefix_size + 1] * 256;
-	      matchedp = get_opcode_entry (insn, prefix_insn, disdata);
-
-	      if (matchedp != NULL)
-		{
-		  addr += prefix_size;
-		  bufp += prefix_size;
-		  advance += prefix_size;
-		}
-	      else
-		{
-		  /* The "main" insn wasn't valid, at least not when
-		     prefixed.  Put back things enough to output the
-		     prefix insn only, as a normal insn.  */
-		  matchedp = prefix_opcodep;
-		  insn = prefix_insn;
-		  prefix_opcodep = NULL;
-		}
-	    }
-
-	  if (matchedp == NULL)
-	    {
-	      (*info->fprintf_func) (info->stream, data, "??0x%x", insn);
-	      advance += 2;
-
-	      info->insn_type = dis_noninsn;
-	    }
-	  else
-	    {
-	      advance
-		+= bytes_to_skip (insn, matchedp, disdata->distype,
-				  prefix_opcodep);
-
-	      /* The info_type and assorted fields will be set according
-		 to the operands.   */
-	      print_with_operands (matchedp, insn, bufp, addr, info,
-				   prefix_opcodep, prefix_insn,
-				   prefix_buffer, with_reg_prefix,
-				   data);
-	    }
-	}
-    }
-  else
-    info->insn_type = dis_noninsn;
-
-  /* If we read less than MAX_BYTES_PER_CRIS_INSN, i.e. we got an error
-     status when reading that much, and the insn decoding indicated a
-     length exceeding what we read, there is an error.  */
-  if (status != 0 && (nbytes == 0 || advance > nbytes))
-    {
-      (*info->memory_error_func) (status, memaddr, info);
-      return -1;
+      info->insn_type = dis_noninsn;
+      (*info->fprintf_func) (info->stream, ctx, "case %ld%s: -> ",
+			     ctx->case_offset + index,
+			     index == ctx->no_of_case_offsets - 1
+			     ? "/default" : "");
+      (*info->print_address_func) (ctx->case_table_address
+				   + (short) (buf[0] + buf[1] * 256),
+				   ctx, info);
+      return 2;
     }
 
-  /* Max supported insn size with one folded prefix insn.  */
-  info->bytes_per_line = MAX_BYTES_PER_CRIS_INSN;
-
-  /* I would like to set this to a fixed value larger than the actual
-     number of bytes to print in order to avoid spaces between bytes,
-     but objdump.c (2.9.1) does not like that, so we print 16-bit
-     chunks, which is the next choice.  */
-  info->bytes_per_chunk = 2;
-
-  /* Printing bytes in order of increasing addresses makes sense,
-     especially on a little-endian target.
-     This is completely the opposite of what you think; setting this to
-     BFD_ENDIAN_LITTLE will print bytes in order N..0 rather than the 0..N
-     we want.  */
-  info->display_endian = BFD_ENDIAN_BIG;
-
-  return advance;
-}
-
-/* Disassemble, prefixing register names with `$'.  CRIS v0..v10.  */
-
-int
-print_insn_cris_with_register_prefix (bfd_vma vma,
-				      disassemble_info *info, void *data)
-{
-  if (info->private_data == NULL
-      && !cris_parse_disassembler_options (info, cris_dis_v0_v10))
-    return -1;
-  return print_insn_cris_generic (vma, info, data, true);
-}
-
-/* Disassemble, prefixing register names with `$'.  CRIS v32.  */
-
-int
-print_insn_crisv32_with_register_prefix (bfd_vma vma,
-					 disassemble_info *info, void *data)
-{
-  if (info->private_data == NULL
-      && !cris_parse_disassembler_options (info, cris_dis_v32))
-    return -1;
-  return print_insn_cris_generic (vma, info, data, true);
-}
-
-/* Disassemble, prefixing register names with `$'.
-   Common v10 and v32 subset.  */
-
-int
-print_insn_crisv10_v32_with_register_prefix (bfd_vma vma,
-					     disassemble_info *info, void *data)
-{
-  if (info->private_data == NULL
-      && !cris_parse_disassembler_options (info, cris_dis_common_v10_v32))
-    return -1;
-  return print_insn_cris_generic (vma, info, data, true);
-}
-
-/* Disassemble, no prefixes on register names.  CRIS v0..v10.  */
-
-int
-print_insn_cris_without_register_prefix (bfd_vma vma,
-					 disassemble_info *info, void *data)
-{
-  if (info->private_data == NULL
-      && !cris_parse_disassembler_options (info, cris_dis_v0_v10))
-    return -1;
-  return print_insn_cris_generic (vma, info, data, false);
-}
-
-/* Disassemble, no prefixes on register names.  CRIS v32.  */
-
-int
-print_insn_crisv32_without_register_prefix (bfd_vma vma,
-					    disassemble_info *info, void *data)
-{
-  if (info->private_data == NULL
-      && !cris_parse_disassembler_options (info, cris_dis_v32))
-    return -1;
-  return print_insn_cris_generic (vma, info, data, false);
-}
-
-/* Disassemble, no prefixes on register names.
-   Common v10 and v32 subset.  */
-
-int
-print_insn_crisv10_v32_without_register_prefix (bfd_vma vma,
-						disassemble_info *info, void *data)
-{
-  if (info->private_data == NULL
-      && !cris_parse_disassembler_options (info, cris_dis_common_v10_v32))
-    return -1;
-  return print_insn_cris_generic (vma, info, data, false);
-}
-
-/* Return a disassembler-function that prints registers with a `$' prefix,
-   or one that prints registers without a prefix.
-   FIXME: We should improve the solution to avoid the multitude of
-   functions seen above.  */
-
-#define CR16_SUPPORTS_CPU 0
-disassembler_ftype
-cris_get_disassembler (bfd *abfd)
-{
-#if CR16_SUPPORTS_CPU
-  /* If there's no bfd in sight, we return what is valid as input in all
-     contexts if fed back to the assembler: disassembly *with* register
-     prefix.  Unfortunately this will be totally wrong for v32.  */
-  if (abfd == NULL)
-    return print_insn_cris_with_register_prefix;
-
-  if (bfd_get_symbol_leading_char (abfd) == 0)
+  if (ctx->case_table)
     {
-      if (bfd_get_mach (abfd) == bfd_mach_cris_v32)
-	return print_insn_crisv32_with_register_prefix;
-      if (bfd_get_mach (abfd) == bfd_mach_cris_v10_v32)
-	return print_insn_crisv10_v32_with_register_prefix;
-
-      /* We default to v10.  This may be specifically specified in the
-	 bfd mach, but is also the default setting.  */
-      return print_insn_cris_with_register_prefix;
+      /* Any other address is behind the table or has nothing to do with it.
+	 The default case start (without a "sub" or "add") must be zero.  */
+      ctx->case_table = false;
+      ctx->case_offset = 0;
     }
 
-  if (bfd_get_mach (abfd) == bfd_mach_cris_v32)
-    return print_insn_crisv32_without_register_prefix;
-  if (bfd_get_mach (abfd) == bfd_mach_cris_v10_v32)
-    return print_insn_crisv10_v32_without_register_prefix;
-  return print_insn_cris_without_register_prefix;
-}
-#else
-	return print_insn_crisv32_without_register_prefix;
-#endif
+  if (buf[0] == 0 && buf[1] == 0)
+    {
+      /* We're often called to disassemble zeroes.  While this is a
+	 valid "bcc .+2" insn, it is also useless enough and enough
+	 of a nuiscance that we will just output "bcc .+2" for it
+	 and signal it as a noninsn.  */
+      (*info->fprintf_func) (info->stream, ctx,
+			     distype == cris_dis_v32 ? "bcc ." : "bcc .+2");
+      info->insn_type = dis_noninsn;
+      return 2;
+    }
+
+  if (!cris_decode (&ctx->tables, distype, buf, len, &decoded))
+    return -1;
+
+  if (decoded.opcode == NULL)
+    {
+      (*info->fprintf_func) (info->stream, ctx, "??0x%x", decoded.insn);
+      info->insn_type = dis_noninsn;
+      return decoded.size;
+    }
+
+  /* The info_type and assorted fields will be set according to the
+     operands.   */
+  print_with_operands (decoded.opcode, decoded.insn,
+		       decoded.bytes + decoded.prefix_size,
+		       memaddr + decoded.prefix_size, info,
+		       decoded.prefix, decoded.prefix_insn,
+		       decoded.bytes, with_reg_prefix, ctx);
+  if (ctx->case_table)
+    ctx->case_table_address = memaddr + decoded.size;
+  return decoded.size;
 }
 
 /* Local variables:

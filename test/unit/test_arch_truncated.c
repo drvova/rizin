@@ -14,10 +14,6 @@
 #define MAX_LEN 8
 
 static bool is_skipped(const char *name) {
-	// It reads too much as well.
-	if (RZ_STR_EQ(name, "z80")) {
-		return true;
-	}
 	// It needs an RzCore.
 	return RZ_STR_EQ(name, "hexagon");
 }

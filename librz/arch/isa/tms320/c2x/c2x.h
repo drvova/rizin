@@ -188,6 +188,7 @@ extern const C55ArchDesc c2x_arch_desc;
 // operand extractors are referenced by the row macros in c2x_rowdefs.h; the
 // resolver/classifier/mnemonic helpers are reused (and extended) by C5x.
 RZ_IPI void c2x_x_mem(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand *out);
+RZ_IPI void c2x_x_branch_mem(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand *out);
 RZ_IPI void c2x_x_nextarp(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand *out);
 RZ_IPI void c2x_x_shift(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand *out);
 RZ_IPI void c2x_x_reg(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand *out);

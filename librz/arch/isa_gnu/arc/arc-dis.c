@@ -491,9 +491,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state) {
 	state->ea_reg2 = no_reg;
 	state->_offset = 0;
 
-	if (!NEXT_WORD(0)) {
-		return 0;
-	}
+	offset = 4;
 
 	state->_opcode = OPCODE(state->words[0]);
 	instrName = 0;
@@ -1030,7 +1028,7 @@ _instName(void *_this ATTRIBUTE_UNUSED, int majop, int minop, int *flags) {
    ADDRESS is the address of this instruction.  */
 
 int ARCTangent_decodeInstr(bfd_vma address, disassemble_info *info, void *data) {
-	int status;
+	int status, limm_status;
 	bfd_byte buffer[4];
 	struct arcDisState s; /* ARC Disassembler state.  */
 	void *stream = info->stream; /* Output stream.  */
@@ -1050,8 +1048,8 @@ int ARCTangent_decodeInstr(bfd_vma address, disassemble_info *info, void *data) 
 		s.words[0] = bfd_getb32(buffer);
 	}
 	/* Always read second word in case of limm.  */
-	/* We ignore the result since last insn may not have a limm.  */
-	(*info->read_memory_func)(address + 4, buffer, 4, info, data);
+	/* The result only matters if the instruction has a limm.  */
+	limm_status = (*info->read_memory_func)(address + 4, buffer, 4, info, data);
 	if (info->endian == BFD_ENDIAN_LITTLE) {
 		s.words[1] = bfd_getl32(buffer);
 	} else {
@@ -1066,7 +1064,10 @@ int ARCTangent_decodeInstr(bfd_vma address, disassemble_info *info, void *data) 
 	s.instName = _instName;
 
 	/* Disassemble.  */
-	dsmOneArcInst(address, (void *)&s);
+	if (dsmOneArcInst(address, (void *)&s) > 4 && limm_status != 0) {
+		(*info->memory_error_func)(limm_status, address + 4, info);
+		return -1;
+	}
 
 	/* Display the disassembly instruction.  */
 	/*

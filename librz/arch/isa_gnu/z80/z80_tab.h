@@ -150,7 +150,7 @@ static ut8 z80_ed_branch_index_res (ut8 hex) {
 		return hex-0x40;
 	if (hex == 0x4d)
 		return 0xc;
-	if (hex > 0x4d && 0x54 > hex)
+	if (hex > 0x4e && 0x54 > hex)
 		return hex-0x42;
 	if (hex > 0x55 && 0x5c > hex)
 		return hex-0x44;
@@ -170,6 +170,10 @@ static ut8 z80_ed_branch_index_res (ut8 hex) {
 		return hex-0x7e;
 	if (hex > 0xb7 && 0xbc > hex)
 		return hex-0x82;
+	if (hex == 0x63)
+		return 0x3c;
+	if (hex == 0x6b)
+		return 0x3d;
 	return 0x3b;
 }
 
@@ -633,7 +637,6 @@ static const char *ddcb[]={
 	"set 7, [ix+0x%02x], l",
 	"set 7, [ix+0x%02x]",
 	"set 7, [ix+0x%02x], a",
-	"%x\rinvalid",			//HACK
 };
 
 static const char *fdcb[]={
@@ -837,7 +840,6 @@ static const char *fdcb[]={
 	"set 7, [iy+0x%02x], l",
 	"set 7, [iy+0x%02x]",
 	"set 7, [iy+0x%02x], a",
-	"%x\rinvalid",					//HACK
 };
 
 
@@ -991,7 +993,9 @@ static const z80_opcode ed[]={				//ed
 	{"indr",		Z80_OP16		,NULL},
 	{"otdr",		Z80_OP16		,NULL},
 	{"invalid",		Z80_OP16		,NULL},
-	{"invalid",		Z80_OP16		,NULL}
+	{"invalid",		Z80_OP16		,NULL},
+	{"ld [0x%04x], hl",	Z80_OP16^Z80_ARG16	,NULL},
+	{"ld hl, [0x%04x]",	Z80_OP16^Z80_ARG16	,NULL}
 };
 
 static const z80_opcode fd[]={				//fd

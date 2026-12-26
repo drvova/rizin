@@ -1300,3 +1300,82 @@ b3 = 0x00000bad
 b3 = 0x00000038
 EOF
 RUN
+
+NAME=c6x compact shifts and NEG have the types of their 32-bit forms, a reserved opcode is illegal
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=tms320
+e analysis.cpu=c674x
+e asm.cpu=c674x
+e cfg.bigendian=false
+e io.cache=true
+e scr.color=0
+wx 220462540b0e665808000000000000000000000000000000000000000000e0e0
+pi 5
+ao~^type:
+ao @ 0x2~^type:
+ao @ 0x4~^type:
+ao @ 0x6~^type:
+ao @ 0x8~^type:
+aoj @ 0x8~{[0].opex}
+wx 42040000000000000000000000000000000000000000000000000000004020e0
+pi 1
+ao~^type:
+wx 3947f38f00000000000000000000000000000000000000000000000000000000
+pi 1
+ao~^type:
+ao~^family:
+aoj~{[0].opex}
+EOF
+EXPECT=<<EOF
+shr .s1 a0,0x0,a0
+shru .s1 a0,a2,a0
+shr .s2 b4,0x10,b0
+neg .l1 a0,a0
+invalid
+type: sar
+type: shr
+type: sar
+type: mov
+type: ill
+{"operands":[]}
+sshl .s1 a0,0x0,a0
+type: shl
+invalid
+type: ill
+family: cpu
+{"operands":[]}
+EOF
+RUN
+
+NAME=c6x floating point on .S and the multiplies of C66x single-precision vectors is of the fpu family
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=tms320
+e analysis.cpu=c674x
+e asm.cpu=c674x
+e cfg.bigendian=false
+e io.cache=true
+e scr.color=0
+wx 181e0401
+pi 1
+ao~family
+e analysis.cpu=c66x
+e asm.cpu=c66x
+wx 000e0812800e1014000f0812
+pi 3
+ao~family
+ao @ 0x4~family
+ao @ 0x8~family
+EOF
+EXPECT=<<EOF
+addsp .s1x a0,b1,a2
+family: fpu
+dmpysp .m1 a1:a0,a3:a2,a5:a4
+qmpysp .m1 a3:a2:a1:a0,a7:a6:a5:a4,a11:a10:a9:a8
+cmpysp .m1 a1:a0,a3:a2,a7:a6:a5:a4
+family: fpu
+family: fpu
+family: fpu
+EOF
+RUN

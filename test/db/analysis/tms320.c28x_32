@@ -31,3 +31,19 @@ type: mov
 type: mov
 EOF
 RUN
+
+NAME=c28x analysis: mnemonics by id and the id of a mnemonic
+FILE=malloc://64
+ARGS=-a tms320 -b 32
+CMDS=<<EOF
+e asm.cpu=c28x
+aom 1
+aom 5
+aom aborti
+EOF
+EXPECT=<<EOF
+a_vclrovfi
+absf32
+3
+EOF
+RUN

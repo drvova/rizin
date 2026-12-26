@@ -1191,6 +1191,9 @@ static RzList /*<RzSearchKeyword *>*/ *tms320_analysis_preludes(RzAnalysis *anal
 		 * function's LRETR. A minority of functions push a register first, so
 		 * those start one instruction earlier than this matches. */
 		KW("\x00\xfe", 2, "\x80\xff", 2);
+	} else if (cpu && (rz_str_casecmp(cpu, "c54x") == 0 || rz_str_casecmp(cpu, "c2x") == 0 || rz_str_casecmp(cpu, "c5x") == 0)) {
+		/* No prologue is known for the older word-addressed cores, where the
+		 * bytes of the C55x pushes are a multiplication or a store. */
 	} else {
 		/* plain C55x: two consecutive single pushes (0x38 0x38) */
 		KW("\x38\x38", 2, "\xff\xff", 2);

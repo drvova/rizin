@@ -17,12 +17,6 @@ import "core:c"
 import binary "rz:bin/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign {
-	// Returns nil if the cpu is not a variant of the C6000.
-	c6x_desc_from_cpu :: proc(cpu: cstring) -> rawptr ---
-}
-
 @(rodata, private = "file")
 dwarf_registers_dummy := [64]cstring {
 	"reg0", "reg1", "reg2", "reg3", "reg4", "reg5", "reg6", "reg7", "reg8", "reg9", "reg10", "reg11", "reg12",

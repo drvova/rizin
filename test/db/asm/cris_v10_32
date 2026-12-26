@@ -1,0 +1,28 @@
+d "move [sp+], ibr" 3e9e 0x80056
+d "move.d [sp+], r12" 6ece 0x80056
+d "push r10" fce1eeaf 0x80056
+d "push srp" fce17ebe 0x80056
+d "push ccr" fee17e5e 0x80056
+d "move.d r10, [sp-2]" fee1eeab 0x80056
+d "ba 0x80001004" ffed0010 0x80000000
+d "bwf 0x0008006a" fffd1000 0x80056
+d "nop" 0f05 0x80056
+d "abs pc, r4" bf46 0x80056
+d "addu.b 0x2fd8, r2" 0f2cd82f 0x80056
+d "ba 0x0007ff76" 1fe0 0x80056
+d "bound.w 0x5d49, r5" df5d495d 0x80056
+d "clearf cv" f305 0x80056
+d "clearf cvznm" ff85 0x80056
+d "clearf zx" f415 0x80056
+d "cmpu.w [r12], r0" dc08 0x80056
+d "jsrc 0xd68228f3" 3f3df32882d6 0x80056
+d "move [r13+], dcr1/mof" 3d7e 0x80056
+d "move r3, dccr/dtp1" 33d6 0x80056
+d "moveq -13, r12" 73c2 0x80056
+d "neg.d r3, r8" a385 0x80056
+d "sbfs [pc]" 7f3b 0x80056
+d "setf cvxm" b395 0x80056
+d "setf vnxb" ba55 0x80056
+d "sub.b r3, r4" 8346 0x80056
+d "subu.w r3, r8" 9384 0x80056
+d "test.w [r4+]" 940f 0x80056

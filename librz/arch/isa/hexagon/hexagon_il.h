@@ -25,6 +25,7 @@
 #define HEX_SEXTRACT64(val, start, len)            hex_sextract64(val, start, len)
 #define HEX_DEPOSIT64(val, start, len, fieldval)   hex_deposit64(val, start, len, fieldval)
 #define HEX_GET_NPC(pkt)                           hex_get_npc(pkt)
+#define HEX_GET_GP_BASE(pkt, hi)                   hex_get_gp_base(pkt, hi)
 #define HEX_WRITE_GLOBAL(name, val)                hex_write_global(name, val)
 #define INC(val, size)                             ADD(val, UN(size, 1))
 #define DEC(val, size)                             SUB(val, UN(size, 1))
@@ -32,14 +33,16 @@
 #define HEX_FCIRC_ADD(bundle, RxV, offset, mu, CS) hex_fcircadd(bundle, RxV, offset, mu, CS)
 #define HEX_GET_CORRESPONDING_CS(pkt, Mu)          hex_get_corresponding_cs(pkt, Mu)
 #define HEX_GET_INSN_RMODE(insn)                   (insn->fround_mode)
-#define HEX_D_TO_SINT(mode, fval)                  F2SINT(64, mode, fval)
+#define HEX_D_TO_SINT(mode, fval)                  hex_d_to_int_sat(64, true, mode, fval)
+#define HEX_D_TO_SINT32(mode, fval)                hex_d_to_int_sat(32, true, mode, fval)
 #define HEX_F_TO_SINT(mode, fval)                  F2SINT(32, mode, fval)
-#define HEX_D_TO_INT(mode, fval)                   F2INT(64, mode, fval)
+#define HEX_D_TO_INT(mode, fval)                   hex_d_to_int_sat(64, false, mode, fval)
+#define HEX_D_TO_INT32(mode, fval)                 hex_d_to_int_sat(32, false, mode, fval)
 #define HEX_F_TO_INT(mode, fval)                   F2INT(32, mode, fval)
-#define HEX_SINT_TO_D(mode, fval)                  SINT2F(64, mode, fval)
-#define HEX_SINT_TO_F(mode, fval)                  SINT2F(32, mode, fval)
-#define HEX_INT_TO_D(mode, fval)                   INT2F(64, mode, fval)
-#define HEX_INT_TO_F(mode, fval)                   INT2F(32, mode, fval)
+#define HEX_SINT_TO_D(mode, fval)                  SINT2F(RZ_FLOAT_IEEE754_BIN_64, mode, fval)
+#define HEX_SINT_TO_F(mode, fval)                  SINT2F(RZ_FLOAT_IEEE754_BIN_32, mode, fval)
+#define HEX_INT_TO_D(mode, fval)                   INT2F(RZ_FLOAT_IEEE754_BIN_64, mode, fval)
+#define HEX_INT_TO_F(mode, fval)                   INT2F(RZ_FLOAT_IEEE754_BIN_32, mode, fval)
 
 #define HEX_IMMUTABLE_REG (~0)
 #define HEX_NOT_MASKED    0
@@ -59,6 +62,8 @@ RZ_IPI bool hex_shuffle_insns(RZ_INOUT HexPkt *p);
 RZ_IPI RZ_OWN RzILOpEffect *hex_get_il_op(const ut32 addr, bool get_pkt_op, RZ_NONNULL HexState *state);
 RZ_IPI RZ_OWN RzILOpPure *hex_get_rf_property_val(const HexRegFieldProperty property, const HexRegField field);
 RZ_IPI RZ_OWN RzILOpEffect *hex_get_npc(const HexPkt *pkt);
+RZ_IPI RZ_OWN RzILOpPure *hex_get_gp_base(RZ_BORROW HexPkt *pkt, const HexInsn *hi);
+RZ_IPI RZ_OWN RzILOpPure *hex_d_to_int_sat(ut32 width, bool is_signed, RzFloatRMode mode, RZ_OWN RzILOpPure *fval);
 RZ_IPI RZ_OWN RzILOpEffect *hex_il_op_jump_flag_init(HexInsnPktBundle *bundle);
 RZ_IPI RZ_OWN RzILOpEffect *hex_il_op_next_pkt_jmp(HexInsnPktBundle *bundle);
 RZ_IPI RZ_OWN RzILOpEffect *hex_commit_packet(HexInsnPktBundle *bundle);

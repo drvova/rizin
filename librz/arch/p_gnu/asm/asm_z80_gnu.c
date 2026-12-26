@@ -11,7 +11,7 @@ static int z80_gnu_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int 
 }
 
 static int z80_gnu_assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
-	return op->size = z80asm((ut8 *)rz_strbuf_get(&op->buf), buf);
+	return op->size = z80asm(&op->buf, buf, a->pc);
 }
 
 RzAsmPlugin rz_asm_plugin_z80_gnu = {
