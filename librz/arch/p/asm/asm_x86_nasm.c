@@ -19,6 +19,8 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 
 	int ofd = rz_file_mkstemp("rz_nasm", &opath);
 	if (ofd == -1) {
+		close(ifd);
+		unlink(ipath);
 		free(ipath);
 		return -1;
 	}
@@ -34,7 +36,9 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 	if (!rz_sys_cmdf("nasm %s -o %s", ipath, opath)) {
 		ut8 buf[512]; // TODO: remove limits
 		op->size = read(ofd, buf, sizeof(buf));
-		rz_asm_op_set_buf(op, buf, op->size);
+		if (op->size >= 0) {
+			rz_asm_op_set_buf(op, buf, op->size);
+		}
 	} else {
 		RZ_LOG_ERROR("assembler: x86.nasm: failed to run command 'nasm %s -o %s'\n", ipath, opath);
 	}
