@@ -38,6 +38,17 @@ rz_main_deps = [
   dependency('rzar'),
 ]
 
+if use_odin
+  subdir('odin')
+  c_sources = [rz_main_odin]
+  foreach source : rz_main_sources
+    if source not in rz_main_ported_sources
+      c_sources += source
+    endif
+  endforeach
+  rz_main_sources = c_sources
+endif
+
 rz_main = library('rz_main', rz_main_sources,
   include_directories: [platform_inc],
   dependencies: rz_main_deps,
