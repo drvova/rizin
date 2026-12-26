@@ -64,10 +64,11 @@ Find_Input :: struct {
 @(private = "file")
 set_log_level :: proc "contextless" () {
 	DEFAULT :: util.Log_Level.Warn
-	level := util.rz_sys_getenv_as_unsigned("RZ_LOGLEVEL", u64(DEFAULT))
-	if level > u64(util.Log_Level.Fatal) {
+	// Only the low 32 bits count, as for the enumeration in C.
+	level := u32(util.rz_sys_getenv_as_unsigned("RZ_LOGLEVEL", u64(DEFAULT)))
+	if level > u32(util.Log_Level.Fatal) {
 		log_tool_error("Invalid log level %d.\n", c.int(level))
-		level = u64(DEFAULT)
+		level = u32(DEFAULT)
 	}
 	util.rz_log_set_level(util.Log_Level(level))
 }
