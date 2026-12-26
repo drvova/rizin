@@ -1212,12 +1212,14 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 						if (RZ_STR_ISNOTEMPTY(filepath) && rz_file_exists(filepath) && !rz_file_is_directory(filepath)) {
 							char *newpath = rz_file_abspath(filepath);
 							if (newpath) {
+								if (addr == UINT64_MAX) {
+									addr = rz_debug_get_baddr(r->dbg, newpath);
+								}
 								if (iod) {
 									free(iod->name);
 									iod->name = newpath;
-								}
-								if (addr == UINT64_MAX) {
-									addr = rz_debug_get_baddr(r->dbg, newpath);
+								} else {
+									free(newpath);
 								}
 								rz_core_bin_load(r, NULL, addr);
 							}
