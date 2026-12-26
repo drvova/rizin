@@ -151,7 +151,7 @@ RZ_IPI bool rz_core_analysis_il_vm_status(RzCore *core, const char *var_name, Rz
 			if (var_name) {
 				break;
 			}
-			if (rz_strbuf_length(p_sb(p.ptr)) > 95) {
+			if (mode == RZ_OUTPUT_MODE_STANDARD && rz_strbuf_length(p_sb(p.ptr)) > 95) {
 				rz_cons_printf(core->cons, "%s\n", rz_strbuf_get(p_sb(p.ptr)));
 				rz_strbuf_fini(p_sb(p.ptr));
 			}

@@ -210,3 +210,18 @@ EXPECT=<<EOF
 5
 EOF
 RUN
+
+NAME=aezvj prints one line
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+aezi
+aezvj~?
+aezvt~?
+EOF
+EXPECT=<<EOF
+1
+39
+EOF
+RUN
