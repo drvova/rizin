@@ -110,3 +110,12 @@ print_progress :: proc "contextless" (console: ^cons.Cons, from, to: u64, depth:
 	cons.rz_cons_clear_line(console, libc.stderr)
 	libc.fprintf(libc.stderr, "0x%08llx > 0x%08llx %d\r", from, to, depth)
 }
+
+// Whether all bytes are the same as fill: then the data equals itself moved by a byte.
+@(private)
+is_filled_with :: proc "contextless" (data: []u8, fill: u8) -> bool {
+	if len(data) == 0 {
+		return true
+	}
+	return data[0] == fill && util.memcmp(raw_data(data), raw_data(data[1:]), uint(len(data) - 1)) == 0
+}

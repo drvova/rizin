@@ -468,16 +468,6 @@ scan_instruction :: proc "contextless" (scan: ^Xref_Scan, op: ^arch.Analysis_Op)
 	}
 }
 
-@(private = "file")
-is_filled_with :: proc "contextless" (data: []u8, fill: u8) -> bool {
-	for value in data {
-		if value != fill {
-			return false
-		}
-	}
-	return true
-}
-
 // Finds all references from the code in [from, to). Returns their number, or -1.
 @(export)
 rz_core_analysis_search_xrefs :: proc "c" (core: ^Core, from, to: u64) -> c.int {

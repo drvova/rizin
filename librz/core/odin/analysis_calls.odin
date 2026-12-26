@@ -20,20 +20,6 @@ BLOCK_SIZE :: 4096
 @(private = "file")
 LAST_START :: BLOCK_SIZE - 16
 
-// The first byte is 0 or 0xff and all others are the same.
-@(private = "file")
-is_uninitialized :: proc "contextless" (block: []u8) -> bool {
-	if block[0] != 0 && block[0] != 0xff {
-		return false
-	}
-	for digit in block[1:] {
-		if digit != block[0] {
-			return false
-		}
-	}
-	return true
-}
-
 @(private = "file")
 is_call_followed :: proc "contextless" (
 	core: ^Core,
@@ -125,7 +111,7 @@ analyze_calls_in :: proc "contextless" (core: ^Core, range: util.Address_Interva
 		}
 		if offset == 0 {
 			io.rz_io_read_at_mapped(core.io, addr, data, BLOCK_SIZE)
-			if is_uninitialized(block) {
+			if is_filled_with(block, 0) || is_filled_with(block, 0xff) {
 				addr += BLOCK_SIZE
 				continue
 			}
