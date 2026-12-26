@@ -166,8 +166,7 @@ typedef struct diff_hex_view_t {
 #define rz_diff_set_def(x, d, v) \
 	do { \
 		if ((x) != (d)) { \
-			RZ_LOG_ERROR("rz-diff: error, invalid combination of arguments for '-%c' (expected " #d " but found something else)\n", c); \
-			return; \
+			rz_diff_error_opt(ctx, DIFF_OPT_UNKNOWN, "invalid combination of arguments for '-%c' (expected " #d " but found something else)\n", c); \
 		} \
 		(x) = (v); \
 	} while (0)
@@ -347,6 +346,7 @@ static void rz_diff_parse_arguments(int argc, const char **argv, DiffContext *ct
 			rz_diff_error_opt(ctx, DIFF_OPT_ERROR, "option -T argument is not compatible with -d.\n");
 		}
 
+		c = 'd'; // for the error message
 		rz_diff_ctx_set_opt(ctx, DIFF_OPT_DISTANCE);
 		if (!strcmp(algorithm, "myers")) {
 			rz_diff_ctx_set_dist(ctx, DIFF_DISTANCE_MYERS);
@@ -362,6 +362,7 @@ static void rz_diff_parse_arguments(int argc, const char **argv, DiffContext *ct
 			rz_diff_error_opt(ctx, DIFF_OPT_ERROR, "option -d argument '%s' is not a recognized algorithm.\n", algorithm);
 		}
 	} else if (type) {
+		c = 't'; // for the error message
 		rz_diff_ctx_set_opt(ctx, DIFF_OPT_UNIFIED);
 
 		if (ctx->command_line) {

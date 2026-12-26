@@ -1152,3 +1152,25 @@ EXPECT=<<EOF
 
 EOF
 RUN
+
+NAME=rz-diff options which can be used only once
+FILE==
+CMDS=<<EOF
+!rz-diff -H -S 120x20 -S 120x20 bins/elf/hello_world bins/elf/hello_world | grep -c Usage:
+!rz-diff -t bytes -t lines bins/elf/hello_world bins/elf/hello_world | grep -c Usage:
+!rz-diff -H -t bytes bins/elf/hello_world bins/elf/hello_world | grep -c Usage:
+!rz-diff -H -d myers bins/elf/hello_world bins/elf/hello_world | grep -c Usage:
+EOF
+EXPECT=<<EOF
+1
+1
+1
+1
+EOF
+EXPECT_ERR=<<EOF
+ERROR: rz-diff: error, invalid combination of arguments for '-S' (expected NULL but found something else)
+ERROR: rz-diff: error, invalid combination of arguments for '-t' (expected NULL but found something else)
+ERROR: rz-diff: error, invalid combination of arguments for '-t' (expected DIFF_OPT_UNKNOWN but found something else)
+ERROR: rz-diff: error, invalid combination of arguments for '-d' (expected DIFF_OPT_UNKNOWN but found something else)
+EOF
+RUN
