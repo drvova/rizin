@@ -24,15 +24,9 @@
    along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef RZ_API_I
-#define RZ_API_I
-#endif
 #include "z80asm.h"
-#include <rz_util.h>
 /* hack */
 #include "expressions.c"
-
-#define wrtb(state, x) state.obuf[state.obuflen++] = x
 
 /* global variables */
 /* mnemonics, used as argument to indx() in assemble */
@@ -61,13 +55,75 @@ static const char *delspc(const char *ptr) {
 }
 
 /* read away a comma, error if there is none */
-static void rd_comma(const char **p) {
+static void rd_comma(Z80AssemblerState *state, const char **p) {
 	*p = delspc (*p);
 	if (**p != ',') {
+		state->failed = true;
 		RZ_LOG_ERROR("assembler: z80: `,' expected. Remainder of line: %s\n", *p);
 		return;
 	}
 	*p = delspc ((*p) + 1);
+}
+
+/* write one byte to the output */
+static void write_byte(Z80AssemblerState *state, int value) {
+	const char byte = value;
+	if (!rz_strbuf_append_n(state->out, &byte, 1)) {
+		state->failed = true;
+	}
+}
+
+/* compute the operand at p and check that it is between min and max */
+static int rd_operand(Z80AssemblerState *state, const char *p, char delimiter, int min, int max) {
+	int valid;
+	const int value = rd_expr(state, &p, delimiter, &valid, state->sp, 1);
+	if (!valid) {
+		/* Not reported here: it is the normal case for a label that is only
+		 * defined in one of the following lines.  */
+		state->failed = true;
+		return 0;
+	}
+	if (value < min || value > max) {
+		RZ_LOG_ERROR("assembler: z80: %d is not between %d and %d\n", value, min, max);
+		state->failed = true;
+		return 0;
+	}
+	return value;
+}
+
+static void write_byte_operand(Z80AssemblerState *state, const char *p, char delimiter) {
+	write_byte(state, rd_operand(state, p, delimiter, ST8_MIN, UT8_MAX));
+}
+
+static void write_word_operand(Z80AssemblerState *state, const char *p, char delimiter) {
+	const int value = rd_operand(state, p, delimiter, ST16_MIN, UT16_MAX);
+	write_byte(state, value);
+	write_byte(state, value >> 8);
+}
+
+/* write a byte of an opcode, with the prefix for the index register in front of
+ * it and the offset from the index register behind it */
+static void wrtb(Z80AssemblerState *state, int value) {
+	if (state->indexed) {
+		write_byte(state, state->indexed);
+		state->indexed = 0;
+	}
+	write_byte(state, value);
+	if (state->indexjmp) {
+		write_byte_operand(state, state->indexjmp, ')');
+		state->indexjmp = NULL;
+	}
+}
+
+/* write an arithmetic instruction. r is an 8 bit register, or 6 for the memory
+ * or a number, which has its own opcode */
+static void wrt_arithmetic(Z80AssemblerState *state, int opcode, int r) {
+	wrtb(state, opcode + r + (state->writebyte ? 0x40 : 0));
+}
+
+/* the number of a bit for its place in the opcode of bit, set and res */
+static int rd_bit(Z80AssemblerState *state) {
+	return rd_operand(state, state->bitsetres, ',', 0, 7) << 3;
 }
 
 /* look ahead for a comma, no error if not found */
@@ -90,6 +146,9 @@ static void skipword(Z80AssemblerState *state, const char **pos, char delimiter,
 /* find any of the list[] entries as the start of ptr and return index */
 static int indx(Z80AssemblerState *state, const char **ptr, const char **list, int error, const char **expr) {
 	int i;
+	if (expr) {
+		*expr = NULL;
+	}
 	*ptr = delspc (*ptr);
 	if (!**ptr) {
 		if (error) {
@@ -100,7 +159,7 @@ static int indx(Z80AssemblerState *state, const char **ptr, const char **list, i
 		}
 	}
 	if (state->comma > 1) {
-		rd_comma (ptr);
+		rd_comma (state, ptr);
 	}
 	for (i = 0; list[i]; i++) {
 		const char *input = *ptr;
@@ -122,6 +181,8 @@ static int indx(Z80AssemblerState *state, const char **ptr, const char **list, i
 					*expr = input;
 					state->mem_delimiter = check[1];
 					rd_expr(state, &input, state->mem_delimiter, NULL, state->sp, 0);
+				} else {
+					*expr = "0)"; /* (ix) is (ix+0) */
 				}
 			} else if (*check == *input || (*check >= 'a' && *check <= 'z'
 							&& *check - 'a' + 'A' == *input)) {
@@ -233,19 +294,6 @@ static int rd_word(Z80AssemblerState *state, const char **p, char delimiter) {
 	return 1;
 }
 
-/* read a byte from input and store it in readbyte. return 1 on success */
-static int rd_byte(Z80AssemblerState *state, const char **p, char delimiter) {
-	*p = delspc (*p);
-	if (**p == 0) {
-		return 0;
-	}
-	state->readbyte = *p;
-	state->writebyte = 1;
-	state->mem_delimiter = delimiter;
-	skipword(state, p, delimiter, state->sp);
-	return 1;
-}
-
 /* read (SP), DE, or AF */
 static int rd_ex1(Z80AssemblerState *state, const char **p) {
 #define DE 2
@@ -256,11 +304,12 @@ static int rd_ex1(Z80AssemblerState *state, const char **p) {
 	return indx(state, p, list, 1, NULL);
 }
 
-/* read first argument of IN */
+/* read first argument of IN. (c) without a register is the same as f,(c) */
 static int rd_in(Z80AssemblerState *state, const char **p) {
 #define A 8
+#define IN_C 9
 	const char *list[] = {
-		"b", "c", "d", "e", "h", "l", "f", "a", NULL
+		"b", "c", "d", "e", "h", "l", "f", "a", "( c )", NULL
 	};
 	return indx(state, p, list, 1, NULL);
 }
@@ -284,6 +333,7 @@ static int rd_nnc(Z80AssemblerState *state, const char **p) {
 	if (i < 2) {
 		return i;
 	}
+	state->writebyte = 1;
 	return 2;
 }
 
@@ -422,6 +472,9 @@ static int rd_r_add(Z80AssemblerState *state, const char **p) {
 	};
 	const char *nn;
 	i = indx(state, p, list, 0, &nn);
+	if (!i) {
+		return 0;
+	}
 	if (i == 18) {	/* expression */
 		state->readbyte = nn;
 		state->writebyte = 1;
@@ -435,7 +488,7 @@ static int rd_r_add(Z80AssemblerState *state, const char **p) {
 	}
 	if (i <= 4) {	/* i[xy][hl]  */
 		state->indexed = 0xdd + 0x20 * (i > 2);
-		return 6 - (i & 1);
+		return 5 + (i & 1);
 	}
 	i -= 4;
 	if (i < 9) {
@@ -484,6 +537,9 @@ static int rd_r(Z80AssemblerState *state, const char **p) {
 		"a", "( ix +)", "( iy +)", "*", NULL
 	};
 	i = indx(state, p, list, 0, &nn);
+	if (!i) {
+		return 0;
+	}
 	if (i == 15) {	/* expression */
 		state->readbyte = nn;
 		state->writebyte = 1;
@@ -491,7 +547,7 @@ static int rd_r(Z80AssemblerState *state, const char **p) {
 	}
 	if (i <= 4) {
 		state->indexed = 0xdd + 0x20 * (i > 2);
-		return 6 - (i & 1);
+		return 5 + (i & 1);
 	}
 	i -= 4;
 	if (i < 9) {
@@ -535,12 +591,12 @@ static int rd_cc(Z80AssemblerState *state, const char **p) {
 	return indx(state, p, list, 0, NULL);
 }
 
-/* read long or short register,  */
+/* read long or short register. the result is negative for the short ones */
 static int rd_r_rr(Z80AssemblerState *state, const char **p) {
 	int i;
 	const char *list[] = {
 		"iy", "ix", "sp", "hl", "de", "bc", "", "b", "c", "d", "e", "h",
-		"l", "( hl )", "a", "( ix +)", "( iy +)", NULL
+		"l", "( hl )", "a", "( ix +)", "( iy +)", "ixh", "ixl", "iyh", "iyl", NULL
 	};
 	i = indx(state, p, list, 1, &(state->indexjmp));
 	if (!i) {
@@ -548,6 +604,10 @@ static int rd_r_rr(Z80AssemblerState *state, const char **p) {
 	}
 	if (i < 16 && i > 2) {
 		return 7 - i;
+	}
+	if (i > 17) {
+		state->indexed = 0xDD + (i > 19 ? 0x20 : 0);
+		return i & 1 ? -6 : -5;
 	}
 	if (i > 15) {
 		state->indexed = 0xDD + (i - 16) * 0x20;
@@ -633,8 +693,8 @@ static int rd_lda(Z80AssemblerState *state, const char **p) {
 #define A_NN 11
 	int i;
 	const char *list[] = {
-		"( sp )", "( iy +)", "( de )", "( bc )", "( ix +)", "b", "c", "d", "e", "h",
-		"l", "( hl )", "a", "i", "r", "(*)", "*", NULL
+		"", "( iy +)", "( de )", "( bc )", "( ix +)", "b", "c", "d", "e", "h",
+		"l", "( hl )", "a", "i", "r", "(*)", "ixh", "ixl", "iyh", "iyl", "*", NULL
 	};
 	const char *nn;
 	i = indx(state, p, list, 0, &nn);
@@ -643,10 +703,17 @@ static int rd_lda(Z80AssemblerState *state, const char **p) {
 		state->indexjmp = nn;
 		return 7;
 	}
-	if (i == 17) {
+	if (i == 21) {
 		state->readbyte = nn;
 		state->writebyte = 1;
 		return 7;
+	}
+	if (i > 16) {
+		state->indexed = i > 18 ? 0xFD : 0xDD;
+		return i & 1 ? 5 : 6;
+	}
+	if (!i) {
+		return 0;
 	}
 	if (i == 16) {
 		state->readword = nn;
@@ -654,8 +721,9 @@ static int rd_lda(Z80AssemblerState *state, const char **p) {
 	return i - 5;
 }
 
-/* read argument of ld b|c|d|e|h|l */
-static int rd_ldbcdehla(Z80AssemblerState *state, const char **p) {
+/* read argument of ld b|c|d|e|h|l. is_hl is set for h, l and the halves of the
+ * index registers, which have the same number and can not be used together */
+static int rd_ldbcdehla(Z80AssemblerState *state, const char **p, bool is_hl) {
 	int i;
 	const char *list[] = {
 		"b", "c", "d", "e", "h", "l", "( hl )", "a", "( ix +)", "( iy +)", "ixh",
@@ -671,7 +739,8 @@ static int rd_ldbcdehla(Z80AssemblerState *state, const char **p) {
 	if (i > 10) {
 		int x;
 		x = 0xdd + 0x20 * (i > 12);
-		if (state->indexed && state->indexed != x) {
+		if (state->indexed ? state->indexed != x : is_hl) {
+			state->failed = true;
 			RZ_LOG_ERROR("assembler: z80: illegal use of index registers\n");
 			return 0;
 		}
@@ -680,12 +749,18 @@ static int rd_ldbcdehla(Z80AssemblerState *state, const char **p) {
 	}
 	if (i > 8) {
 		if (state->indexed) {
+			state->failed = true;
 			RZ_LOG_ERROR("assembler: z80: illegal use of index registers\n");
 			return 0;
 		}
 		state->indexed = 0xDD + 0x20 * (i == 10);
 		state->indexjmp = nn;
 		return 7;
+	}
+	if (state->indexed && i > 4 && i < 8) {	/* h, l, (hl) */
+		state->failed = true;
+		RZ_LOG_ERROR("assembler: z80: illegal use of index registers\n");
+		return 0;
 	}
 	return i;
 }
@@ -696,7 +771,11 @@ static int rd_nn_nn(Z80AssemblerState *state, const char **p) {
 	const char *list[] = {
 		"(*)", "*", NULL
 	};
-	return 2 - indx(state, p, list, 0, &(state->readword));
+	const int i = indx(state, p, list, 0, &(state->readword));
+	if (!i) {
+		state->failed = true;
+	}
+	return 2 - i;
 }
 
 /* read {HL|IX|IY},nnnn, or (nnnn) */
@@ -709,6 +788,10 @@ static int rd_sp(Z80AssemblerState *state, const char **p) {
 	};
 	const char *nn;
 	i = indx(state, p, list, 0, &nn);
+	if (!i) {
+		state->failed = true;
+		return SPHL;
+	}
 	if (i > 3) {
 		state->readword = nn;
 		return i == 4? 2: 0;
@@ -719,11 +802,31 @@ static int rd_sp(Z80AssemblerState *state, const char **p) {
 	return 1;
 }
 
+/* read the target of a relative jump and write the distance from the next
+ * instruction to it */
+static void rd_wrt_jr(Z80AssemblerState *state, const char **p) {
+	if (!rd_word(state, p, '\0')) {
+		state->failed = true;
+		return;
+	}
+	const int target = rd_operand(state, state->readword, '\0', INT_MIN, INT_MAX);
+	state->readword = NULL;
+	if (state->failed) {
+		return;
+	}
+	const st32 distance = (ut32)target - ((ut32)state->baseaddr + 2);
+	if (distance < ST8_MIN || distance > ST8_MAX) {
+		RZ_LOG_ERROR("assembler: z80: the target of the relative jump is too far away\n");
+		state->failed = true;
+	}
+	write_byte(state, distance);
+}
+
 /* do the actual work */
-static int assemble(const char *str, unsigned char *_obuf) {
+static int assemble(RzStrBuf *out, const char *str, ut64 pc) {
 	Z80AssemblerState state = {
-		.addr = 0,
-		.z80buffer = strdup(str),
+		.addr = (int)pc,
+		.z80buffer = rz_str_dup(str),
 		.comma = 0,
 		.indexed = 0,
 		.indexjmp = 0,
@@ -733,14 +836,17 @@ static int assemble(const char *str, unsigned char *_obuf) {
 		.define_macro = 0,
 		.verbose = 0,
 
-		.obuflen = 0,
-		.obuf = _obuf,
+		.out = out,
 	};
+	if (!state.z80buffer) {
+		return 0;
+	}
 
 	const char *ptr;
 	char *bufptr;
 	int r, s; /* registers */
 	int cmd;
+	char quote = 0;
 
 	for (bufptr = state.z80buffer; (bufptr = strchr(bufptr, '\n'));) {
 		*bufptr = ' ';
@@ -748,20 +854,32 @@ static int assemble(const char *str, unsigned char *_obuf) {
 	for (bufptr = state.z80buffer; (bufptr = strchr(bufptr, '\r'));) {
 		*bufptr = ' ';
 	}
+	/* The disassembler writes [hl] instead of (hl).  */
+	for (bufptr = state.z80buffer; *bufptr; bufptr++) {
+		if (quote) {
+			quote = *bufptr == quote ? 0 : quote;
+		} else if (*bufptr == '"' || *bufptr == '\'') {
+			quote = *bufptr;
+		} else if (*bufptr == '[') {
+			*bufptr = '(';
+		} else if (*bufptr == ']') {
+			*bufptr = ')';
+		}
+	}
 	ptr = state.z80buffer;
 	state.baseaddr = state.addr;
 	++state.stack[state.sp].line;
 
 	ptr = delspc (ptr);
 	if (!*ptr) {
-		return state.obuflen;
+		goto end;
 	}
 
 	readlabel(&state, &ptr, 1, state.sp);
 
 	ptr = delspc (ptr);
 	if (!*ptr) {
-		return state.obuflen;
+		goto end;
 	}
 
 	cmd = readcommand(&state, &ptr) - 1;
@@ -775,16 +893,16 @@ static int assemble(const char *str, unsigned char *_obuf) {
 				if (!(r = rd_rr_(&state, &ptr))) {
 					break;
 				}
-				wrtb(state, 0xED);
+				wrtb(&state, 0xED);
 				r--;
-				wrtb(state, 0x4A + 0x10 * r);
+				wrtb(&state, 0x4A + 0x10 * r);
 				break;
 			}
 			if (!(r = rd_r(&state, &ptr))) {
 				break;
 			}
 			r--;
-			wrtb(state, 0x88 + r);
+			wrt_arithmetic(&state, 0x88, r);
 			break;
 		case Z80_ADD:
 			if (!(r = rd_r_add(&state, &ptr))) {
@@ -795,7 +913,7 @@ static int assemble(const char *str, unsigned char *_obuf) {
 					break;
 				}
 				r--;
-				wrtb(state, 0x09 + 0x10 * r); /* ADD HL/IX/IY, qq  */
+				wrtb(&state, 0x09 + 0x10 * r); /* ADD HL/IX/IY, qq  */
 				break;
 			}
 			if (has_argument (&ptr)) {
@@ -807,92 +925,95 @@ static int assemble(const char *str, unsigned char *_obuf) {
 					break;
 				}
 				r--;
-				wrtb(state, 0x80 + r); /* ADD A,r  */
+				wrt_arithmetic(&state, 0x80, r); /* ADD A,r  */
 				break;
 			}
 			r--;
-			wrtb(state, 0x80 + r); /* ADD r  */
+			wrt_arithmetic(&state, 0x80, r); /* ADD r  */
 			break;
 		case Z80_AND:
 			if (!(r = rd_r(&state, &ptr))) {
 				break;
 			}
 			r--;
-			wrtb(state, 0xA0 + r);
+			wrt_arithmetic(&state, 0xA0, r);
 			break;
 		case Z80_BIT:
 			if (!rd_0_7(&state, &ptr)) {
 				break;
 			}
-			rd_comma (&ptr);
+			rd_comma (&state, &ptr);
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
-			wrtb(state, 0x40 + (r - 1));
+			wrtb(&state, 0xCB);
+			wrtb(&state, 0x40 + rd_bit(&state) + (r - 1));
 			break;
 		case Z80_CALL:
 			if ((r = rd_cc(&state, &ptr))) {
 				r--;
-				wrtb(state, 0xC4 + 8 * r);
-				rd_comma (&ptr);
+				wrtb(&state, 0xC4 + 8 * r);
+				rd_comma (&state, &ptr);
 			} else {
-				wrtb(state, 0xCD);
+				wrtb(&state, 0xCD);
+			}
+			if (!rd_word(&state, &ptr, '\0')) {
+				state.failed = true;
 			}
 			break;
 		case Z80_CCF:
-			wrtb(state, 0x3F);
+			wrtb(&state, 0x3F);
 			break;
 		case Z80_CP:
 			if (!(r = rd_r(&state, &ptr))) {
 				break;
 			}
 			r--;
-			wrtb(state, 0xB8 + r);
+			wrt_arithmetic(&state, 0xB8, r);
 			break;
 		case Z80_CPD:
-			wrtb(state, 0xED);
-			wrtb(state, 0xA9);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xA9);
 			break;
 		case Z80_CPDR:
-			wrtb(state, 0xED);
-			wrtb(state, 0xB9);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xB9);
 			break;
 		case Z80_CPI:
-			wrtb(state, 0xED);
-			wrtb(state, 0xA1);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xA1);
 			break;
 		case Z80_CPIR:
-			wrtb(state, 0xED);
-			wrtb(state, 0xB1);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xB1);
 			break;
 		case Z80_CPL:
-			wrtb(state, 0x2F);
+			wrtb(&state, 0x2F);
 			break;
 		case Z80_DAA:
-			wrtb(state, 0x27);
+			wrtb(&state, 0x27);
 			break;
 		case Z80_DEC:
 			if (!(r = rd_r_rr(&state, &ptr))) {
 				break;
 			}
 			if (r < 0) {
-				r--;
-				wrtb(state, 0x05 - 8 * r);
+				r++;
+				wrtb(&state, 0x05 - 8 * r);
 				break;
 			}
 			r--;
-			wrtb(state, 0x0B + 0x10 * r);
+			wrtb(&state, 0x0B + 0x10 * r);
 			break;
 		case Z80_DI:
-			wrtb(state, 0xF3);
+			wrtb(&state, 0xF3);
 			break;
 		case Z80_DJNZ:
-			wrtb(state, 0x10);
-			// rd_wrt_jr (&ptr, '\0');
+			wrtb(&state, 0x10);
+			rd_wrt_jr (&state, &ptr);
 			break;
 		case Z80_EI:
-			wrtb(state, 0xFB);
+			wrtb(&state, 0xFB);
 			break;
 		case Z80_EX:
 			if (!(r = rd_ex1(&state, &ptr))) {
@@ -903,37 +1024,42 @@ static int assemble(const char *str, unsigned char *_obuf) {
 					if (!rd_hl(&state, &ptr)) {
 						break;
 					}
-					wrtb(state, 0xEB);
+					wrtb(&state, 0xEB);
 					break;
 				case AF:
 					if (!rd_af_(&state, &ptr)) {
 						break;
 					}
-					wrtb(state, 0x08);
+					wrtb(&state, 0x08);
 					break;
 				default:
 					if (!rd_hlx(&state, &ptr)) {
 						break;
 					}
-					wrtb(state, 0xE3);
+					wrtb(&state, 0xE3);
 			}
 			break;
 		case Z80_EXX:
-			wrtb(state, 0xD9);
+			wrtb(&state, 0xD9);
 			break;
 		case Z80_HALT:
-			wrtb(state, 0x76);
+			wrtb(&state, 0x76);
 			break;
 		case Z80_IM:
 			if (!(r = rd_0_2(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xED);
+			wrtb(&state, 0xED);
 			r--;
-			wrtb(state, 0x46 + 8 * r);
+			wrtb(&state, 0x46 + 8 * r);
 			break;
 		case Z80_IN:
 			if (!(r = rd_in(&state, &ptr))) {
+				break;
+			}
+			if (r == IN_C) {
+				wrtb(&state, 0xED);
+				wrtb(&state, 0x70);
 				break;
 			}
 			if (r == A) {
@@ -941,19 +1067,19 @@ static int assemble(const char *str, unsigned char *_obuf) {
 					break;
 				}
 				if (r == C) {
-					wrtb(state, 0xED);
-					wrtb(state, 0x40 + 8 * (A - 1));
+					wrtb(&state, 0xED);
+					wrtb(&state, 0x40 + 8 * (A - 1));
 					break;
 				}
-				wrtb(state, 0xDB);
+				wrtb(&state, 0xDB);
 				break;
 			}
 			if (!rd_c(&state, &ptr)) {
 				break;
 			}
-			wrtb(state, 0xED);
+			wrtb(&state, 0xED);
 			r--;
-			wrtb(state, 0x40 + 8 * r);
+			wrtb(&state, 0x40 + 8 * r);
 			break;
 		case Z80_INC:
 			if (!(r = rd_r_rr(&state, &ptr))) {
@@ -961,48 +1087,52 @@ static int assemble(const char *str, unsigned char *_obuf) {
 			}
 			if (r < 0) {
 				r++;
-				wrtb(state, 0x04 - 8 * r);
+				wrtb(&state, 0x04 - 8 * r);
 				break;
 			}
 			r--;
-			wrtb(state, 0x03 + 0x10 * r);
+			wrtb(&state, 0x03 + 0x10 * r);
 			break;
 		case Z80_IND:
-			wrtb(state, 0xED);
-			wrtb(state, 0xAA);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xAA);
 			break;
 		case Z80_INDR:
-			wrtb(state, 0xED);
-			wrtb(state, 0xBA);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xBA);
 			break;
 		case Z80_INI:
-			wrtb(state, 0xED);
-			wrtb(state, 0xA2);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xA2);
 			break;
 		case Z80_INIR:
-			wrtb(state, 0xED);
-			wrtb(state, 0xB2);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xB2);
 			break;
 		case Z80_JP:
 			r = rd_jp(&state, &ptr);
 			if (r < 0) {
-				wrtb(state, 0xE9);
+				wrtb(&state, 0xE9);
 				break;
 			}
 			if (r) {
 				r--;
-				wrtb(state, 0xC2 + 8 * r);
-				rd_comma (&ptr);
+				wrtb(&state, 0xC2 + 8 * r);
+				rd_comma (&state, &ptr);
 			} else {
-				wrtb(state, 0xC3);
+				wrtb(&state, 0xC3);
+			}
+			if (!rd_word(&state, &ptr, '\0')) {
+				state.failed = true;
 			}
 			break;
 		case Z80_JR:
 			r = rd_jr(&state, &ptr);
 			if (r) {
-				rd_comma (&ptr);
+				rd_comma (&state, &ptr);
 			}
-			wrtb(state, 0x18 + 8 * r);
+			wrtb(&state, 0x18 + 8 * r);
+			rd_wrt_jr (&state, &ptr);
 			break;
 		case Z80_LD:
 			if (!(r = rd_ld(&state, &ptr))) {
@@ -1014,48 +1144,48 @@ static int assemble(const char *str, unsigned char *_obuf) {
 					if (!rd_a(&state, &ptr)) {
 						break;
 					}
-					wrtb(state, 0x02 + 0x10 * (r == ld_DE ? 1 : 0));
+					wrtb(&state, 0x02 + 0x10 * (r == ld_DE ? 1 : 0));
 					break;
 				case ld_HL:
-					r = rd_ld_hl(&state, &ptr) - 1;
-					wrtb(state, 0x70 + r);
+					if (!(r = rd_ld_hl(&state, &ptr))) {
+						break;
+					}
+					wrtb(&state, state.writebyte ? 0x36 : 0x70 + r - 1);
 					break;
 				case ld_NN:
 					if (!(r = rd_ld_nn(&state, &ptr))) {
 						break;
 					}
 					if (r == ld_nnA || r == ld_nnHL) {
-						wrtb(state, 0x22 + 0x10 * (r == ld_nnA ? 1 : 0));
+						wrtb(&state, 0x22 + 0x10 * (r == ld_nnA ? 1 : 0));
 						break;
 					}
-					wrtb(state, 0xED);
-					wrtb(state, 0x43 + 0x10 * --r);
+					wrtb(&state, 0xED);
+					wrtb(&state, 0x43 + 0x10 * --r);
 					break;
 				case ldA:
 					if (!(r = rd_lda(&state, &ptr))) {
 						break;
 					}
 					if (r == A_NN) {
-						wrtb(state, 0x3A);
+						wrtb(&state, 0x3A);
 						break;
 					}
 					if (r == A_I || r == A_R) {
-						wrtb(state, 0xED);
-						wrtb(state, 0x57 + 8 * (r == A_R ? 1 : 0));
+						wrtb(&state, 0xED);
+						wrtb(&state, 0x57 + 8 * (r == A_R ? 1 : 0));
 						break;
 					}
-					if (r == A_N) {
-						char n = rz_num_math(NULL, state.readbyte);
-						wrtb(state, 0x3E);
-						wrtb(state, n);
+					if (r == A_N && state.writebyte) {
+						wrtb(&state, 0x3E);
 						break;
 					}
 					if (r < 0) {
 						r++;
-						wrtb(state, 0x0A - 0x10 * r);
+						wrtb(&state, 0x0A - 0x10 * r);
 						break;
 					}
-					wrtb(state, 0x78 + --r);
+					wrtb(&state, 0x78 + --r);
 					break;
 				case ldB:
 				case ldC:
@@ -1063,91 +1193,89 @@ static int assemble(const char *str, unsigned char *_obuf) {
 				case ldE:
 				case ldH:
 				case ldL:
-					if (!(s = rd_ldbcdehla(&state, &ptr))) {
+					if (!(s = rd_ldbcdehla(&state, &ptr, r == ldH || r == ldL))) {
 						break;
 					}
-					if (s == 7) {
-						char n = rz_num_math(NULL, state.readbyte);
-						wrtb(state, 0x08 * (r - 7) + 0x6);
-						wrtb(state, n);
+					if (s == 7 && state.writebyte) {
+						wrtb(&state, 0x08 * (r - 7) + 0x6);
 					} else {
-						wrtb(state, 0x40 + 0x08 * (r - 7) + (s - 1));
+						wrtb(&state, 0x40 + 0x08 * (r - 7) + (s - 1));
 					}
 					break;
 				case ldBC:
 				case ldDE:
 					s = rd_nn_nn(&state, &ptr);
 					if (s == _NN) {
-						wrtb(state, 0xED);
-						wrtb(state, 0x4B + 0x10 * (r == ldDE ? 1 : 0));
+						wrtb(&state, 0xED);
+						wrtb(&state, 0x4B + 0x10 * (r == ldDE ? 1 : 0));
 						break;
 					}
-					wrtb(state, 0x01 + (r == ldDE ? 1 : 0) * 0x10);
+					wrtb(&state, 0x01 + (r == ldDE ? 1 : 0) * 0x10);
 					break;
 				case ldHL:
 					r = rd_nn_nn(&state, &ptr);
-					wrtb(state, 0x21 + (r == _NN ? 1 : 0) * 9);
+					wrtb(&state, 0x21 + (r == _NN ? 1 : 0) * 9);
 					break;
 				case ldI:
 				case ldR:
 					if (!rd_a(&state, &ptr)) {
 						break;
 					}
-					wrtb(state, 0xED);
-					wrtb(state, 0x47 + 0x08 * (r == ldR ? 1 : 0));
+					wrtb(&state, 0xED);
+					wrtb(&state, 0x47 + 0x08 * (r == ldR ? 1 : 0));
 					break;
 				case ldSP:
 					r = rd_sp(&state, &ptr);
 					if (r == SPHL) {
-						wrtb(state, 0xF9);
+						wrtb(&state, 0xF9);
 						break;
 					}
 					if (r == SPNN) {
-						wrtb(state, 0x31);
+						wrtb(&state, 0x31);
 						break;
 					}
-					wrtb(state, 0xED);
-					wrtb(state, 0x7B);
+					wrtb(&state, 0xED);
+					wrtb(&state, 0x7B);
 					break;
 			}
 			break;
 		case Z80_LDD:
-			wrtb(state, 0xED);
-			wrtb(state, 0xA8);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xA8);
 			break;
 		case Z80_LDDR:
-			wrtb(state, 0xED);
-			wrtb(state, 0xB8);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xB8);
 			break;
 		case Z80_LDI:
-			wrtb(state, 0xED);
-			wrtb(state, 0xA0);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xA0);
 			break;
 		case Z80_LDIR:
-			wrtb(state, 0xED);
-			wrtb(state, 0xB0);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xB0);
 			break;
 		case Z80_NEG:
-			wrtb(state, 0xED);
-			wrtb(state, 0x44);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0x44);
 			break;
 		case Z80_NOP:
-			wrtb(state, 0x00);
+			wrtb(&state, 0x00);
 			break;
 		case Z80_OR:
 			if (!(r = rd_r(&state, &ptr))) {
 				break;
 			}
 			r--;
-			wrtb(state, 0xB0 + r);
+			wrt_arithmetic(&state, 0xB0, r);
 			break;
 		case Z80_OTDR:
-			wrtb(state, 0xED);
-			wrtb(state, 0xBB);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xBB);
 			break;
 		case Z80_OTIR:
-			wrtb(state, 0xED);
-			wrtb(state, 0xB3);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xB3);
 			break;
 		case Z80_OUT:
 			if (!(r = rd_nnc(&state, &ptr))) {
@@ -1157,119 +1285,126 @@ static int assemble(const char *str, unsigned char *_obuf) {
 				if (!(r = rd_out(&state, &ptr))) {
 					break;
 				}
-				wrtb(state, 0xED);
+				wrtb(&state, 0xED);
 				r--;
-				wrtb(state, 0x41 + 8 * r);
+				wrtb(&state, 0x41 + 8 * r);
 				break;
 			}
 			if (!rd_a(&state, &ptr)) {
 				break;
 			}
-			wrtb(state, 0xD3);
+			wrtb(&state, 0xD3);
 			break;
 		case Z80_OUTD:
-			wrtb(state, 0xED);
-			wrtb(state, 0xAB);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xAB);
 			break;
 		case Z80_OUTI:
-			wrtb(state, 0xED);
-			wrtb(state, 0xA3);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0xA3);
 			break;
 		case Z80_POP:
 			if (!(r = rd_stack(&state, &ptr))) {
 				break;
 			}
 			r--;
-			wrtb(state, 0xC1 + 0x10 * r);
+			wrtb(&state, 0xC1 + 0x10 * r);
 			break;
 		case Z80_PUSH:
 			if (!(r = rd_stack(&state, &ptr))) {
 				break;
 			}
 			r--;
-			wrtb(state, 0xC5 + 0x10 * r);
+			wrtb(&state, 0xC5 + 0x10 * r);
 			break;
 		case Z80_RES:
 			if (!rd_0_7(&state, &ptr)) {
 				break;
 			}
-			rd_comma (&ptr);
+			rd_comma (&state, &ptr);
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x80 + r);
+			wrtb(&state, 0x80 + rd_bit(&state) + r);
 			break;
 		case Z80_RET:
 			if (!(r = rd_cc(&state, &ptr))) {
-				wrtb(state, 0xC9);
+				wrtb(&state, 0xC9);
 				break;
 			}
 			r--;
-			wrtb(state, 0xC0 + 8 * r);
+			wrtb(&state, 0xC0 + 8 * r);
 			break;
 		case Z80_RETI:
-			wrtb(state, 0xED);
-			wrtb(state, 0x4D);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0x4D);
 			break;
 		case Z80_RETN:
-			wrtb(state, 0xED);
-			wrtb(state, 0x45);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0x45);
 			break;
 		case Z80_RL:
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x10 + r);
+			wrtb(&state, 0x10 + r);
 			break;
 		case Z80_RLA:
-			wrtb(state, 0x17);
+			wrtb(&state, 0x17);
 			break;
 		case Z80_RLC:
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x00 + r);
+			wrtb(&state, 0x00 + r);
 			break;
 		case Z80_RLCA:
-			wrtb(state, 0x07);
+			wrtb(&state, 0x07);
 			break;
 		case Z80_RLD:
-			wrtb(state, 0xED);
-			wrtb(state, 0x6F);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0x6F);
 			break;
 		case Z80_RR:
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x18 + r);
+			wrtb(&state, 0x18 + r);
 			break;
 		case Z80_RRA:
-			wrtb(state, 0x1F);
+			wrtb(&state, 0x1F);
 			break;
 		case Z80_RRC:
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x08 + r);
+			wrtb(&state, 0x08 + r);
 			break;
 		case Z80_RRCA:
-			wrtb(state, 0x0F);
+			wrtb(&state, 0x0F);
 			break;
 		case Z80_RRD:
-			wrtb(state, 0xED);
-			wrtb(state, 0x67);
+			wrtb(&state, 0xED);
+			wrtb(&state, 0x67);
 			break;
 		case Z80_RST:
+			ptr = delspc (ptr);
+			r = rd_operand(&state, ptr, '\0', 0, 0x38);
+			if (r & 7) {
+				RZ_LOG_ERROR("assembler: z80: %d is not a multiple of 8\n", r);
+				state.failed = true;
+			}
+			wrtb(&state, 0xC7 + r);
 			ptr = "";
 			break;
 		case Z80_SBC:
@@ -1280,63 +1415,64 @@ static int assemble(const char *str, unsigned char *_obuf) {
 				if (!(r = rd_rr_(&state, &ptr))) {
 					break;
 				}
-				wrtb(state, 0xED);
+				wrtb(&state, 0xED);
 				r--;
-				wrtb(state, 0x42 + 0x10 * r);
+				wrtb(&state, 0x42 + 0x10 * r);
 				break;
 			}
 			if (!(r = rd_r(&state, &ptr))) {
 				break;
 			}
 			r--;
-			wrtb(state, 0x98 + r);
+			wrt_arithmetic(&state, 0x98, r);
 			break;
 		case Z80_SCF:
-			wrtb(state, 0x37);
+			wrtb(&state, 0x37);
 			break;
 		case Z80_SET:
 			if (!rd_0_7(&state, &ptr)) {
 				break;
 			}
-			rd_comma (&ptr);
+			rd_comma (&state, &ptr);
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0xC0 + r);
+			wrtb(&state, 0xC0 + rd_bit(&state) + r);
 			break;
 		case Z80_SLA:
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x20 + r);
+			wrtb(&state, 0x20 + r);
 			break;
+		case Z80_SLL:
 		case Z80_SLI:
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x30 + r);
+			wrtb(&state, 0x30 + r);
 			break;
 		case Z80_SRA:
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x28 + r);
+			wrtb(&state, 0x28 + r);
 			break;
 		case Z80_SRL:
 			if (!(r = rd_r_(&state, &ptr))) {
 				break;
 			}
-			wrtb(state, 0xCB);
+			wrtb(&state, 0xCB);
 			r--;
-			wrtb(state, 0x38 + r);
+			wrtb(&state, 0x38 + r);
 			break;
 		case Z80_SUB:
 			if (!(r = rd_r(&state, &ptr))) {
@@ -1352,14 +1488,14 @@ static int assemble(const char *str, unsigned char *_obuf) {
 				}
 			}
 			r--;
-			wrtb(state, 0x90 + r);
+			wrt_arithmetic(&state, 0x90, r);
 			break;
 		case Z80_XOR:
 			if (!(r = rd_r(&state, &ptr))) {
 				break;
 			}
 			r--;
-			wrtb(state, 0xA8 + r);
+			wrt_arithmetic(&state, 0xA8, r);
 			break;
 		case Z80_DEFB:
 		case Z80_DB:
@@ -1373,15 +1509,19 @@ static int assemble(const char *str, unsigned char *_obuf) {
 					int quote = *ptr;
 					++ptr;
 					while (*ptr != quote) {
-						wrtb(state, rd_character(&state, &ptr, NULL, 1));
 						if (*ptr == 0) {
 							RZ_LOG_ERROR("assembler: z80: end of line in quoted string\n");
+							state.failed = true;
 							break;
 						}
+						write_byte(&state, rd_character(&state, &ptr, NULL, 1));
 					}
-					++ptr;
+					if (*ptr) {
+						++ptr;
+					}
 				} else {
 					/* Read expression.  */
+					write_byte_operand(&state, ptr, ',');
 					skipword(&state, &ptr, ',', state.sp);
 				}
 				ptr = delspc (ptr);
@@ -1390,7 +1530,7 @@ static int assemble(const char *str, unsigned char *_obuf) {
 					continue;
 				}
 				if (*ptr != 0) {
-					RZ_LOG_ERROR("assembler: z80: junk in byte definition: %s\n", ptr);
+					state.failed = true;
 				}
 				break;
 			}
@@ -1402,6 +1542,8 @@ static int assemble(const char *str, unsigned char *_obuf) {
 				break;
 			}
 			while (1) {
+				write_word_operand(&state, state.readword, ',');
+				state.readword = NULL;
 				ptr = delspc (ptr);
 				if (*ptr != ',') {
 					break;
@@ -1409,33 +1551,30 @@ static int assemble(const char *str, unsigned char *_obuf) {
 				++ptr;
 				if (!rd_word(&state, &ptr, ',')) {
 					RZ_LOG_ERROR("assembler: z80: Missing expression in defw\n");
+					state.failed = true;
+					break;
 				}
 			}
 			break;
 		case Z80_DEFS:
 		case Z80_DS:
-			r = rd_expr(&state, &ptr, ',', NULL, state.sp, 1);
-			if (r < 0) {
-				RZ_LOG_ERROR("assembler: z80: ds should have its first argument >=0"
-						" (not -0x%x)\n", -r);
-				break;
-			}
 			ptr = delspc (ptr);
+			r = rd_operand(&state, ptr, ',', 0, UT16_MAX);
+			skipword(&state, &ptr, ',', state.sp);
+			ptr = delspc (ptr);
+			s = 0;
 			if (*ptr) {
-				rd_comma (&ptr);
-				state.readbyte = 0;
-				rd_byte(&state, &ptr, '\0');
-				state.writebyte = 0;
-				break;
+				rd_comma (&state, &ptr);
+				s = rd_operand(&state, ptr, '\0', ST8_MIN, UT8_MAX);
+				skipword(&state, &ptr, '\0', state.sp);
 			}
 			for (i = 0; i < r; i++) {
-				wrtb(state, 0);
+				write_byte(&state, s);
 			}
 			break;
 		case Z80_END:
 			break;
 		case Z80_ORG:
-			state.addr = rd_expr(&state, &ptr, '\0', NULL, state.sp, 1) & 0xffff;
 			break;
 		case Z80_IF:
 			break;
@@ -1455,35 +1594,32 @@ static int assemble(const char *str, unsigned char *_obuf) {
 			break;
 		default:
 			// RZ_LOG_ERROR("assembler: z80: command or comment expected (was %s)\n", ptr);
-			return 0;
+			break;
 	}
 
-	return state.obuflen;
+	if (rz_strbuf_is_empty(out)) {
+		goto end;
+	}
+	if (state.readword) {
+		write_word_operand(&state, state.readword, state.mem_delimiter);
+	} else if (state.writebyte) {
+		write_byte_operand(&state, state.readbyte, state.mem_delimiter);
+	}
+	if (!state.failed && *delspc (ptr)) {
+		RZ_LOG_ERROR("assembler: z80: junk at the end of the line: %s\n", ptr);
+		state.failed = true;
+	}
+
+end:
+	free(state.z80buffer);
+	if (state.failed) {
+		rz_strbuf_set(out, "");
+	}
+	return rz_strbuf_length(out);
 }
 
-// XXX
-RZ_API_I int z80asm(unsigned char *outbuf, const char *s) {
-	return assemble (s, outbuf);
+/* Assembles one instruction or definition at the address pc into the empty
+ * buffer out. Returns the number of bytes, or 0 if this is not possible.  */
+static int z80asm(RzStrBuf *out, const char *s, ut64 pc) {
+	return assemble (out, s, pc);
 }
-
-#ifdef MAIN_ASM
-int main(int argc, char **argv) {
-	int len;
-	unsigned char buf[4];
-
-	buf[0] = buf[1] = buf[2] = 0;
-	len = z80asm (buf, "nop");
-	printf ("%d   %02x%02x%02x\n", len, buf[0], buf[1], buf[2]);
-
-	len = z80asm (buf, "cp b");
-	printf ("%d   %02x%02x%02x\n", len, buf[0], buf[1], buf[2]);
-
-	len = z80asm (buf, "call 0x123");
-	printf ("%d   %02x%02x%02x\n", len, buf[0], buf[1], buf[2]);
-
-	len = z80asm (buf, "call bla");
-	printf ("%d   %02x%02x%02x\n", len, buf[0], buf[1], buf[2]);
-
-	return 0;
-}
-#endif

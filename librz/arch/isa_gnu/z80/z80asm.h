@@ -32,6 +32,7 @@
 #include <errno.h>
 #include <ctype.h>
 #include <stdarg.h>
+#include <rz_util.h>
 
 /* defines which are not function-specific */
 #ifndef BUFLEN
@@ -40,6 +41,11 @@
 
 #ifndef MAX_INCLUDE
 #define MAX_INCLUDE 200		/* stack size for include command and macros */
+#endif
+
+/* limit for expressions in expressions, because of the size of the stack */
+#ifndef MAX_NESTING
+#define MAX_NESTING 200
 #endif
 
 /* types */
@@ -202,8 +208,14 @@ typedef struct {
 	/* if a macro is currently being defined */
 	int define_macro;
 
-	unsigned char *obuf;
-	int obuflen;
+	/* the assembled bytes */
+	RzStrBuf *out;
+
+	/* current level of expressions in expressions */
+	int depth;
+
+	/* set by errors after which nothing is assembled */
+	bool failed;
 
 	/* file (and macro) stack */
 	int sp;
