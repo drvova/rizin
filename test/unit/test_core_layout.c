@@ -9,6 +9,7 @@
 #include <rz_basefind.h>
 #include <rz_cmp.h>
 #include <rz_gadget.h>
+#include <rz_project.h>
 #include "minunit.h"
 
 /**
@@ -265,6 +266,10 @@ static bool test_core_layout(void) {
 	mu_assert_eq(offsetof(RzGadgetSearchContext, max_count), 72, "RzGadgetSearchContext.max_count");
 	mu_assert_eq(offsetof(RzGadgetSearchContext, constraints), 128, "RzGadgetSearchContext.constraints");
 	mu_assert_eq(sizeof(RzGadgetSearchContext), 136, "RzGadgetSearchContext");
+	mu_assert_eq(RZ_CORE_TASK_JOIN_ERR_ALL_NO_SEM, 4, "RZ_CORE_TASK_JOIN_ERR_ALL_NO_SEM");
+	mu_assert_eq(RZ_PROJECT_ERR_UNKNOWN, 8, "RZ_PROJECT_ERR_UNKNOWN");
+	mu_assert_eq(offsetof(RzAGraph, need_reload_nodes), 112, "RzAGraph.need_reload_nodes");
+	mu_assert_eq(offsetof(RzAGraph, intr), 296, "RzAGraph.intr");
 #endif
 	mu_end;
 }
