@@ -77,6 +77,10 @@ static ut64 c55_field(ut64 bits, ut8 lo, ut8 width) {
 	return (bits >> lo) & (((ut64)1 << width) - 1);
 }
 
+static bool c55_is_cond_exec_prefix(ut8 byte) {
+	return byte == 0x2e || byte == 0x2f;
+}
+
 bool c55_decode(const C55ArchDesc *a, const ut8 *buf, int len, C55Insn *out) {
 	if (!a || !buf || len <= 0 || !out) {
 		return false;
@@ -106,8 +110,9 @@ bool c55_decode(const C55ArchDesc *a, const ut8 *buf, int len, C55Insn *out) {
 	// instruction through this engine, emit that instruction with its size grown
 	// by the prefix byte. (When the following byte does not decode here -- the
 	// standalone 0x2e/0x2f encodings such as mmap/lock/linr -- fall through to
-	// the normal table walk / legacy front-end.)
-	if (a->cond_exec_prefix && len >= 2 && (buf[0] == 0x2e || buf[0] == 0x2f)) {
+	// the normal table walk / legacy front-end.) There is only one prefix, so that
+	// a run of these bytes is not decoded recursively.
+	if (a->cond_exec_prefix && len >= 2 && c55_is_cond_exec_prefix(buf[0]) && !c55_is_cond_exec_prefix(buf[1])) {
 		C55Insn sub;
 		if (c55_decode(a, buf + 1, len - 1, &sub) && sub.size > 0 && 1 + sub.size <= len) {
 			*out = sub;
@@ -325,6 +330,12 @@ static RzILOpPure *c55_reg_var(const C55ArchDesc *a, C55Reg r) {
 	return (ri && ri->il_var) ? VARG(ri->il_var) : NULL;
 }
 
+// Words by which the modes with an increment or decrement modify the address
+// register: a long operand has two.
+static ut64 c55_pointer_step(const C55Operand *m) {
+	return m->access == 32 ? 2 : 1;
+}
+
 RzILOpPure *c55_generic_ea(const C55ArchDesc *a, const C55Operand *m) {
 	if (!a || !m) {
 		return NULL;
@@ -380,9 +391,9 @@ RzILOpPure *c55_generic_ea(const C55ArchDesc *a, const C55Operand *m) {
 				ea = ADD(ea, SHIFTL0(SIGNED(aw, idx), UN(8, 1)));
 			}
 		} else if (m->amode == C55_AM_PREINC) {
-			ea = ADD(ea, UN(aw, 1));
+			ea = ADD(ea, UN(aw, c55_pointer_step(m)));
 		} else if (m->amode == C55_AM_PREDEC) {
-			ea = SUB(ea, UN(aw, 1));
+			ea = SUB(ea, UN(aw, c55_pointer_step(m)));
 		}
 	}
 	// INDIRECT / POST*: EA is the (current) base. The PRE* modes access the
@@ -576,9 +587,9 @@ static RzILOpPure *c55_modified_pointer(const C55ArchDesc *a, const C55Operand *
 	const ut32 pw = a->mem.ptr_width ? a->mem.ptr_width : 23;
 	switch (m->amode) {
 	case C55_AM_PREINC:
-	case C55_AM_POSTINC: return ADD(VARG(ri->il_var), UN(pw, 1));
+	case C55_AM_POSTINC: return ADD(VARG(ri->il_var), UN(pw, c55_pointer_step(m)));
 	case C55_AM_PREDEC:
-	case C55_AM_POSTDEC: return SUB(VARG(ri->il_var), UN(pw, 1));
+	case C55_AM_POSTDEC: return SUB(VARG(ri->il_var), UN(pw, c55_pointer_step(m)));
 	case C55_AM_POSTADD: {
 		RzILOpPure *idx = c55_reg_var(a, m->index);
 		return idx ? ADD(VARG(ri->il_var), SIGNED(pw, idx)) : NULL;
@@ -1013,11 +1024,14 @@ static RzILOpPure *c55_cmp_pred(const C55ArchDesc *a, const C55Operand *c, bool 
 
 // \p left shifted by the signed count in the low 16 bits of the register \p count:
 // to the left, or \p right (the same value) by the magnitude to the right if the
-// count is negative.
+// count is negative. A count out of -32 to 31 is saturated.
 static RzILOpPure *c55_shift_by_register(const C55ArchDesc *a, RzILOpPure *left, RzILOpPure *right, RzILOpBool *fill, const C55Reg *count) {
-	return ITE(AND(SLE(c55_reg_value(a, count, 16, false), UN(16, 0)), INV(IS_ZERO(c55_reg_value(a, count, 16, false)))),
-		SHIFTR(fill, right, SUB(UN(16, 0), c55_reg_value(a, count, 16, false))),
-		SHIFTL(IL_FALSE, left, c55_reg_value(a, count, 16, false)));
+	RzILOpPure *distance = ITE(SLE(c55_reg_value(a, count, 16, false), SN(16, -32)), SN(16, -32),
+		ITE(SLE(UN(16, 31), c55_reg_value(a, count, 16, false)), UN(16, 31), c55_reg_value(a, count, 16, false)));
+	return LET("distance", distance,
+		ITE(MSB(VARLP("distance")),
+			SHIFTR(fill, right, NEG(VARLP("distance"))),
+			SHIFTL(IL_FALSE, left, VARLP("distance"))));
 }
 
 // Lift a C55x+ single-data-memory move for the register-indirect modes. The
@@ -2190,8 +2204,8 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 		ut64 zbit = (tcz->cond_flag & 1) ? 0x1000 : 0x2000;
 		return SETG("st0_55", ITE(pred, LOGOR(VARG("st0_55"), UN(16, zbit)), LOGAND(VARG("st0_55"), UN(16, (~zbit) & 0xffff))));
 	}
-	// rol / ror BitIn, ACx, BitOut, ACy: rotate ACx left/right by one through a
-	// status bit. The bit shifted in comes from st0_55 (carry = bit 11, tc2 =
+	// rol BitOut, ACx, BitIn, ACy / ror BitIn, ACx, BitOut, ACy: rotate ACx
+	// left/right by one through a status bit. The bit shifted in comes from st0_55 (carry = bit 11, tc2 =
 	// bit 12), zero-extended to the 40-bit accumulator; the bit shifted out
 	// (msb for rol, lsb for ror) is written to the rotate-out status bit. The
 	// legacy models this only for accumulator src+dst, so other classes fall
@@ -2200,9 +2214,10 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 		if (insn->n_ops < 4 || !a->reg_info) {
 			return NULL;
 		}
-		const C55Operand *bin = &insn->ops[0];
+		const bool left = insn->lop == C55_LOP_ROL;
+		const C55Operand *bin = &insn->ops[left ? 2 : 0];
 		const C55Operand *src = &insn->ops[1];
-		const C55Operand *bout = &insn->ops[2];
+		const C55Operand *bout = &insn->ops[left ? 0 : 2];
 		const C55Operand *dst = &insn->ops[3];
 		if (src->reg.cls != C55_RC_AC || dst->reg.cls != C55_RC_AC) {
 			return NULL;
@@ -2219,7 +2234,7 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 		RzILOpPure *inbit = UNSIGNED(40, LOGAND(SHIFTR(IL_FALSE, VARG("st0_55"), UN(8, in_pos)), UN(16, 1)));
 		RzILOpPure *rotated;
 		RzILOpBool *outbit;
-		if (insn->lop == C55_LOP_ROL) {
+		if (left) {
 			rotated = LOGOR(SHIFTL(IL_FALSE, VARG(si->il_var), UN(6, 1)), inbit);
 			outbit = MSB(VARG(si->il_var));
 		} else {

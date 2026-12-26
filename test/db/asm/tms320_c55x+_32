@@ -50,7 +50,7 @@ d "psh mmap(@st0_55)" 2461e400 0x0 (seq (set sp (- (var sp) (bv 16 0x1))) (store
 d "pshboth xar5" 0d25
 d "ret" 21 0x0 (seq (set ret_addr (loadw 0 24 (* (cast 24 false (var sp)) (bv 24 0x2)))) (set sp (+ (var sp) (bv 16 0x2))) (jmp (var ret_addr)))
 d "rptblocal #0x000011 || sfts ac0, #-1" 376e00117b00a0 0x0 (seq nop (set ac0 (>> (var ac0) (bv 16 0x1) (msb (var ac0)))))
-d "sfts ac1, t3, ac1" a6818133 0x0 (set ac1 (ite (&& (sle (var t3) (bv 16 0x0)) (! (is_zero (var t3)))) (>> (var ac1) (- (bv 16 0x0) (var t3)) (msb (var ac1))) (<< (var ac1) (var t3) false)))
+d "sfts ac1, t3, ac1" a6818133 0x0 (set ac1 (let distance (ite (sle (var t3) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (var t3)) (bv 16 0x1f) (var t3))) (ite (msb (var distance)) (>> (var ac1) (~- (var distance)) (msb (var ac1))) (<< (var ac1) (var distance) false))))
 d "sftl ac1, #0x31, ac1" a7810131 0x0 (set ac1 (>> (var ac1) (bv 6 0xf) false))
 d "xccpart tc1" 07e4 0x0 nop
 d "xccpart ac0 <= #0 || mov #0x0, t0" 3605a07bb000 0x0 (branch (sle (var ac0) (bv 40 0x0)) (set t0 (bv 16 0x0)) nop)
@@ -91,7 +91,7 @@ d "xor ac0, ac3" 758300 0x0 (set ac3 (^ (var ac3) (var ac0)))
 d "sub ac1 << #0x1, ac0" a7008101 0x0 (set ac0 (- (var ac0) (<< (var ac1) (bv 8 0x1) false)))
 d "and ac1 << #0x1, ac0" a7000181 0x0 (set ac0 (& (var ac0) (<< (var ac1) (bv 8 0x1) false)))
 d "xor ac1 << #0x1, ac0" a7800181 0x0 (set ac0 (^ (var ac0) (<< (var ac1) (bv 8 0x1) false)))
-d "sfts ac1, t3, ac1" a6818133 0x0 (set ac1 (ite (&& (sle (var t3) (bv 16 0x0)) (! (is_zero (var t3)))) (>> (var ac1) (- (bv 16 0x0) (var t3)) (msb (var ac1))) (<< (var ac1) (var t3) false)))
+d "sfts ac1, t3, ac1" a6818133 0x0 (set ac1 (let distance (ite (sle (var t3) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (var t3)) (bv 16 0x1f) (var t3))) (ite (msb (var distance)) (>> (var ac1) (~- (var distance)) (msb (var ac1))) (<< (var ac1) (var distance) false))))
 d "sfts ac5, #0x0, ac0" a7808500 0x0 (set ac0 (var ac5))
 d "sfts ac5, #0x30, ac0" a7808530 0x0 (set ac0 (>> (var ac5) (bv 6 0x10) (msb (var ac5))))
 d "sftl ac1, #0xf, ac1" a781010f 0x0 (set ac1 (<< (var ac1) (bv 6 0xf) false))
@@ -101,7 +101,7 @@ d "xor #0x1, ar3, ar3" c5a3230001 0x0 (set ar3 (^ (var ar3) (bv 16 0x1)))
 d "and ac1, ac0" 750001 0x0 (set ac0 (& (var ac0) (var ac1)))
 d "or ac2, ac0" 750082 0x0 (set ac0 (| (var ac0) (var ac2)))
 d "xor ac3, ac0" 758003 0x0 (set ac0 (^ (var ac0) (var ac3)))
-d "sfts ac0, t0, ac0" a6808030 0x0 (set ac0 (ite (&& (sle (var t0) (bv 16 0x0)) (! (is_zero (var t0)))) (>> (var ac0) (- (bv 16 0x0) (var t0)) (msb (var ac0))) (<< (var ac0) (var t0) false)))
+d "sfts ac0, t0, ac0" a6808030 0x0 (set ac0 (let distance (ite (sle (var t0) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (var t0)) (bv 16 0x1f) (var t0))) (ite (msb (var distance)) (>> (var ac0) (~- (var distance)) (msb (var ac0))) (<< (var ac0) (var distance) false))))
 d "sftl ac0, #0x4, ac0" a7800004 0x0 (set ac0 (<< (var ac0) (bv 6 0x4) false))
 
 d "b #0x00002d" 68002d 0x0 (jmp (bv 24 0x30))
@@ -168,6 +168,8 @@ d "bset st0_acov3, st0_55" 0a2e 0x0 (set st0_55 (ite true (| (var st0_55) (bv 16
 
 d "rol carry, ac0, carry, ac1" a8010000 0x0 (seq (set rotated (| (<< (var ac0) (bv 6 0x1) false) (cast 40 false (& (>> (var st0_55) (bv 8 0xb) false) (bv 16 0x1))))) (set st0_55 (ite (msb (var ac0)) (| (var st0_55) (bv 16 0x800)) (& (var st0_55) (bv 16 0xf7ff)))) (set ac1 (var rotated)))
 d "ror carry, ac0, carry, ac1" a8018000 0x0 (seq (set rotated (| (>> (var ac0) (bv 6 0x1) false) (<< (cast 40 false (& (>> (var st0_55) (bv 8 0xb) false) (bv 16 0x1))) (bv 6 0x27) false))) (set st0_55 (ite (lsb (var ac0)) (| (var st0_55) (bv 16 0x800)) (& (var st0_55) (bv 16 0xf7ff)))) (set ac1 (var rotated)))
+d "rol tc2, ac0, carry, ac1" a8010001 0x0 (seq (set rotated (| (<< (var ac0) (bv 6 0x1) false) (cast 40 false (& (>> (var st0_55) (bv 8 0xb) false) (bv 16 0x1))))) (set st0_55 (ite (msb (var ac0)) (| (var st0_55) (bv 16 0x1000)) (& (var st0_55) (bv 16 0xefff)))) (set ac1 (var rotated)))
+d "ror tc2, ac0, carry, ac1" a8018001 0x0 (seq (set rotated (| (>> (var ac0) (bv 6 0x1) false) (<< (cast 40 false (& (>> (var st0_55) (bv 8 0xc) false) (bv 16 0x1))) (bv 6 0x27) false))) (set st0_55 (ite (lsb (var ac0)) (| (var st0_55) (bv 16 0x800)) (& (var st0_55) (bv 16 0xf7ff)))) (set ac1 (var rotated)))
 
 d "xcc tc1" 06e4 0x0 nop
 d "mov #0x0, t0" 7bb000 0x0 (set t0 (bv 16 0x0))
@@ -298,12 +300,12 @@ d "add *(#0x9bbcc8) << #0x4, ac0, ac0" b7e04000049bbcc8
 d "sub *ar0 << #0x0, ac0, ac0" b700804000
 d "mov *ar0 << #0x0, ac0" b70080c000 0x0 (set ac0 (cast 40 (msb (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 16 (* (cast 24 false (var xar0)) (bv 24 0x2)))))
 d "add *ar5(short(#0x7)) << #0x3, ac2, ac0" b775800203
-d "sftl ac0, ac5.l, ac2" a6820065 0x0 (set ac2 (ite (&& (sle (cast 16 false (var ac5)) (bv 16 0x0)) (! (is_zero (cast 16 false (var ac5))))) (>> (var ac0) (- (bv 16 0x0) (cast 16 false (var ac5))) false) (<< (var ac0) (cast 16 false (var ac5)) false)))
-d "sftl ac2, ac0.l, ac0" a6800260 0x0 (set ac0 (ite (&& (sle (cast 16 false (var ac0)) (bv 16 0x0)) (! (is_zero (cast 16 false (var ac0))))) (>> (var ac2) (- (bv 16 0x0) (cast 16 false (var ac0))) false) (<< (var ac2) (cast 16 false (var ac0)) false)))
-d "sftl ac0.l, ac1.l, ac0.l" a6e06061 0x0 (set ac0 (| (& (var ac0) (bv 40 0xffffff0000)) (cast 40 false (ite (&& (sle (cast 16 false (var ac1)) (bv 16 0x0)) (! (is_zero (cast 16 false (var ac1))))) (>> (cast 16 false (var ac0)) (- (bv 16 0x0) (cast 16 false (var ac1))) false) (<< (cast 16 false (var ac0)) (cast 16 false (var ac1)) false)))))
-d "sftl ac0.h, ac2.l, ac0.h" a6c04062 0x0 (set ac0 (| (& (var ac0) (bv 40 0xff0000ffff)) (<< (cast 40 false (ite (&& (sle (cast 16 false (var ac2)) (bv 16 0x0)) (! (is_zero (cast 16 false (var ac2))))) (>> (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (- (bv 16 0x0) (cast 16 false (var ac2))) false) (<< (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (cast 16 false (var ac2)) false))) (bv 8 0x10) false)))
-d "sftl ac8, ac0.l, ac0" a6800860 0x0 (set ac0 (ite (&& (sle (cast 16 false (var ac0)) (bv 16 0x0)) (! (is_zero (cast 16 false (var ac0))))) (>> (var ac8) (- (bv 16 0x0) (cast 16 false (var ac0))) false) (<< (var ac8) (cast 16 false (var ac0)) false)))
-d "sfts ac0, ac0.l, ac0" a6808060 0x0 (set ac0 (ite (&& (sle (cast 16 false (var ac0)) (bv 16 0x0)) (! (is_zero (cast 16 false (var ac0))))) (>> (var ac0) (- (bv 16 0x0) (cast 16 false (var ac0))) (msb (var ac0))) (<< (var ac0) (cast 16 false (var ac0)) false)))
+d "sftl ac0, ac5.l, ac2" a6820065 0x0 (set ac2 (let distance (ite (sle (cast 16 false (var ac5)) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (cast 16 false (var ac5))) (bv 16 0x1f) (cast 16 false (var ac5)))) (ite (msb (var distance)) (>> (var ac0) (~- (var distance)) false) (<< (var ac0) (var distance) false))))
+d "sftl ac2, ac0.l, ac0" a6800260 0x0 (set ac0 (let distance (ite (sle (cast 16 false (var ac0)) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (cast 16 false (var ac0))) (bv 16 0x1f) (cast 16 false (var ac0)))) (ite (msb (var distance)) (>> (var ac2) (~- (var distance)) false) (<< (var ac2) (var distance) false))))
+d "sftl ac0.l, ac1.l, ac0.l" a6e06061 0x0 (set ac0 (| (& (var ac0) (bv 40 0xffffff0000)) (cast 40 false (let distance (ite (sle (cast 16 false (var ac1)) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (cast 16 false (var ac1))) (bv 16 0x1f) (cast 16 false (var ac1)))) (ite (msb (var distance)) (>> (cast 16 false (var ac0)) (~- (var distance)) false) (<< (cast 16 false (var ac0)) (var distance) false))))))
+d "sftl ac0.h, ac2.l, ac0.h" a6c04062 0x0 (set ac0 (| (& (var ac0) (bv 40 0xff0000ffff)) (<< (cast 40 false (let distance (ite (sle (cast 16 false (var ac2)) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (cast 16 false (var ac2))) (bv 16 0x1f) (cast 16 false (var ac2)))) (ite (msb (var distance)) (>> (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (~- (var distance)) false) (<< (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (var distance) false)))) (bv 8 0x10) false)))
+d "sftl ac8, ac0.l, ac0" a6800860 0x0 (set ac0 (let distance (ite (sle (cast 16 false (var ac0)) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (cast 16 false (var ac0))) (bv 16 0x1f) (cast 16 false (var ac0)))) (ite (msb (var distance)) (>> (var ac8) (~- (var distance)) false) (<< (var ac8) (var distance) false))))
+d "sfts ac0, ac0.l, ac0" a6808060 0x0 (set ac0 (let distance (ite (sle (cast 16 false (var ac0)) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (cast 16 false (var ac0))) (bv 16 0x1f) (cast 16 false (var ac0)))) (ite (msb (var distance)) (>> (var ac0) (~- (var distance)) (msb (var ac0))) (<< (var ac0) (var distance) false))))
 d "sfts ac0.l, #-1" 7b60a0 0x0 (set ac0 (| (& (var ac0) (bv 40 0xffffff0000)) (cast 40 false (>> (cast 16 false (var ac0)) (bv 16 0x1) (msb (cast 16 false (var ac0)))))))
 d "sftl ac0, #-1" 7b80a0 0x0 (set ac0 (>> (var ac0) (bv 16 0x1) false))
 d "sfts ac0, #-1" 7b00a0 0x0 (set ac0 (>> (var ac0) (bv 16 0x1) (msb (var ac0))))
@@ -318,8 +320,8 @@ d "add uns(*(#0x9bbcd2)), ac5, ac5" 8ce065059bbcd2 0x0 (set ac5 (+ (var ac5) (ca
 d "add uns(*ar5(short(#0x7))), ac16, ac0" 8c75a010 0x0 (set ac0 (+ (var ac16) (cast 40 false (loadw 0 16 (* (+ (cast 24 false (var xar5)) (bv 24 0x7)) (bv 24 0x2))))))
 d "sub ac0, dbl(*ar0(short(#0x1))), ac0" 8d108080 0x0 (set ac0 (- (cast 40 (msb (loadw 0 32 (* (+ (cast 24 false (var xar0)) (bv 24 0x1)) (bv 24 0x2)))) (loadw 0 32 (* (+ (cast 24 false (var xar0)) (bv 24 0x1)) (bv 24 0x2)))) (var ac0)))
 d "add dbl(*ar5(short(#0x5))), ac5, ac1" 8d558105 0x0 (set ac1 (+ (var ac5) (cast 40 (msb (loadw 0 32 (* (+ (cast 24 false (var xar5)) (bv 24 0x5)) (bv 24 0x2)))) (loadw 0 32 (* (+ (cast 24 false (var xar5)) (bv 24 0x5)) (bv 24 0x2))))))
-d "sub dbl(*ar0+), ac0, ac0" 8d100040 0x0 (seq (set ac0 (- (var ac0) (cast 40 (msb (loadw 0 32 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 32 (* (cast 24 false (var xar0)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (bv 24 0x1))))
-d "sub ac0, dbl(*ar0+), ac0" 8d100080 0x0 (seq (set ac0 (- (cast 40 (msb (loadw 0 32 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 32 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (var ac0))) (set xar0 (+ (var xar0) (bv 24 0x1))))
+d "sub dbl(*ar0+), ac0, ac0" 8d100040 0x0 (seq (set ac0 (- (var ac0) (cast 40 (msb (loadw 0 32 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 32 (* (cast 24 false (var xar0)) (bv 24 0x2)))))) (set xar0 (+ (var xar0) (bv 24 0x2))))
+d "sub ac0, dbl(*ar0+), ac0" 8d100080 0x0 (seq (set ac0 (- (cast 40 (msb (loadw 0 32 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (loadw 0 32 (* (cast 24 false (var xar0)) (bv 24 0x2)))) (var ac0))) (set xar0 (+ (var xar0) (bv 24 0x2))))
 d "sub ac1, dbl(*ar0(short(#0x1))), ac0" 8d108081 0x0 (set ac0 (- (cast 40 (msb (loadw 0 32 (* (+ (cast 24 false (var xar0)) (bv 24 0x1)) (bv 24 0x2)))) (loadw 0 32 (* (+ (cast 24 false (var xar0)) (bv 24 0x1)) (bv 24 0x2)))) (var ac1)))
 d "or *ar1(#25), ac0, ac0" 858140000019 0x0 (set ac0 (| (var ac0) (cast 40 false (loadw 0 16 (* (+ (cast 24 false (var xar1)) (bv 24 0x19)) (bv 24 0x2))))))
 d "or *ar1(#43), ac0, ac0" 85814000002b 0x0 (set ac0 (| (var ac0) (cast 40 false (loadw 0 16 (* (+ (cast 24 false (var xar1)) (bv 24 0x2b)) (bv 24 0x2))))))
@@ -397,7 +399,7 @@ d "bfxtr ac4.l, ac9.l, *(ar4+t3), ac1.l" bcf421a429
 d "bnot @#0x19, ac22" 8919d67c 0x0 (set ac22 (^ (var ac22) (bv 40 0x2000000)))
 d "btst *ar1, t3, tc1" 890193b5
 d "btstclr #0x19, dbl(*(ar15+t3)), tc1" 91ff0459 0x0 (seq (set st0_55 (ite (lsb (>> (loadw 0 32 (* (cast 24 false (var xar15)) (bv 24 0x2))) (bv 6 0x19) false)) (| (var st0_55) (bv 16 0x2000)) (& (var st0_55) (bv 16 0xdfff)))) (storew 0 (* (cast 24 false (var xar15)) (bv 24 0x2)) (& (loadw 0 32 (* (cast 24 false (var xar15)) (bv 24 0x2))) (bv 32 0xfdffffff))) (set xar15 (+ (var xar15) (cast 24 (msb (var t3)) (var t3)))))
-d "btstnot #0x7, dbl(*ar5+), tc1" 91151c67 0x0 (seq (set st0_55 (ite (lsb (>> (loadw 0 32 (* (cast 24 false (var xar5)) (bv 24 0x2))) (bv 6 0x7) false)) (| (var st0_55) (bv 16 0x2000)) (& (var st0_55) (bv 16 0xdfff)))) (storew 0 (* (cast 24 false (var xar5)) (bv 24 0x2)) (^ (loadw 0 32 (* (cast 24 false (var xar5)) (bv 24 0x2))) (bv 32 0x80))) (set xar5 (+ (var xar5) (bv 24 0x1))))
+d "btstnot #0x7, dbl(*ar5+), tc1" 91151c67 0x0 (seq (set st0_55 (ite (lsb (>> (loadw 0 32 (* (cast 24 false (var xar5)) (bv 24 0x2))) (bv 6 0x7) false)) (| (var st0_55) (bv 16 0x2000)) (& (var st0_55) (bv 16 0xdfff)))) (storew 0 (* (cast 24 false (var xar5)) (bv 24 0x2)) (^ (loadw 0 32 (* (cast 24 false (var xar5)) (bv 24 0x2))) (bv 32 0x80))) (set xar5 (+ (var xar5) (bv 24 0x2))))
 d "btstp @#0x45, ac19" 8945d3e8
 d "btstset #0x1d, dbl(*ar1(t1<<#1)), tc2" 91316f3d
 d "callcc #0x008cce," 9b8cceef
@@ -500,7 +502,7 @@ d "sub #0x5, ac0.l, ac0.h" c440e00005 0x0 (set ac0 (| (& (var ac0) (bv 40 0xffff
 d "and #0x3, ac0.l, ac0" c500600003 0x0 (set ac0 (cast 40 false (& (cast 16 false (var ac0)) (bv 16 0x3))))
 d "and #0xffff, ac5.l, ac0" c50065ffff 0x0 (set ac0 (cast 40 false (& (cast 16 false (var ac5)) (bv 16 0xffff))))
 d "or *(ar6-t0), ar9, ac0" 85460029 0x0 (seq (set ac0 (| (cast 40 false (var ar9)) (cast 40 false (loadw 0 16 (* (cast 24 false (var xar6)) (bv 24 0x2)))))) (set xar6 (- (var xar6) (cast 24 (msb (var t0)) (var t0)))))
-d "sftl ac0.h, ac0.l, ac0.l" a6e04060 0x0 (set ac0 (| (& (var ac0) (bv 40 0xffffff0000)) (cast 40 false (ite (&& (sle (cast 16 false (var ac0)) (bv 16 0x0)) (! (is_zero (cast 16 false (var ac0))))) (>> (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (- (bv 16 0x0) (cast 16 false (var ac0))) false) (<< (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (cast 16 false (var ac0)) false)))))
+d "sftl ac0.h, ac0.l, ac0.l" a6e04060 0x0 (set ac0 (| (& (var ac0) (bv 40 0xffffff0000)) (cast 40 false (let distance (ite (sle (cast 16 false (var ac0)) (bv 16 0xffe0)) (bv 16 0xffe0) (ite (sle (bv 16 0x1f) (cast 16 false (var ac0))) (bv 16 0x1f) (cast 16 false (var ac0)))) (ite (msb (var distance)) (>> (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (~- (var distance)) false) (<< (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (var distance) false))))))
 d "mov uns(*(#0x9e848e)) << #0x1, ac0" b7e060c0019e848e 0x0 (set ac0 (<< (cast 40 false (loadw 0 16 (bv 24 0x9e848e))) (bv 8 0x1) false))
 d "or ac1.l << #0x3c, ac0.l" a760e1bc 0x0 (set ac0 (| (& (var ac0) (bv 40 0xffffff0000)) (cast 40 false (| (cast 16 false (var ac0)) (>> (cast 16 false (var ac1)) (bv 8 0x4) false)))))
 d "or ac0.h << #0x8, ac0.l" a760c088 0x0 (set ac0 (| (& (var ac0) (bv 40 0xffffff0000)) (cast 40 false (| (cast 16 false (var ac0)) (<< (cast 16 false (>> (var ac0) (bv 8 0x10) false)) (bv 8 0x8) false)))))

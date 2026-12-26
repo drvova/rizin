@@ -3440,9 +3440,9 @@ static const C55InsnDef c55plus_table[] = {
 	{ .mask = 0xffc00000, .match = 0x01400000, .id = TMS320C55_INS_RPTADD, .lop = C55_LOP_RPTADD, .len = 2, .ops = { { .fn = c55plus_x_01_csr }, { .fn = c55plus_x_01_k4 } } },
 	{ .mask = 0xffc00000, .match = 0x01800000, .id = TMS320C55_INS_RPTADD, .lop = C55_LOP_RPTADD, .len = 2, .ops = { { .fn = c55plus_x_01_csr }, { .fn = c55plus_x_01_reg } } },
 	{ .mask = 0xffc00000, .match = 0x01c00000, .id = TMS320C55_INS_RPT, .lop = C55_LOP_NOP, .len = 2, .ops = { { .fn = c55plus_x_01_csr } } },
-	// rol / ror carry, ACx, carry, ACy (opcode 0xa8, 4 bytes). byte2[7] selects
-	// rol (0) / ror (1); byte3[0] the carry-in flag and byte3[1] the carry-out
-	// flag (0 carry, 1 tc2). Whole-accumulator forms only; lifted by the shared
+	// rol BitOut, ACx, BitIn, ACy / ror BitIn, ACx, BitOut, ACy (opcode 0xa8, 4
+	// bytes). byte2[7] selects rol (0) / ror (1); byte3[0] the flag of the first
+	// operand and byte3[1] the one of the third (0 carry, 1 tc2). Whole-accumulator forms only; lifted by the shared
 	// rol/ror path.
 	{ .mask = 0xff008000, .match = 0xa8000000, .id = TMS320C55_INS_ROL, .lop = C55_LOP_ROL, .len = 4, .ops = { { .lo = 0, .fn = c55plus_x_a8_flag }, { .fn = c55plus_x_a8_src }, { .lo = 1, .fn = c55plus_x_a8_flag }, { .fn = c55plus_x_a8_dst } } },
 	{ .mask = 0xff008000, .match = 0xa8008000, .id = TMS320C55_INS_ROR, .lop = C55_LOP_ROR, .len = 4, .ops = { { .lo = 0, .fn = c55plus_x_a8_flag }, { .fn = c55plus_x_a8_src }, { .lo = 1, .fn = c55plus_x_a8_flag }, { .fn = c55plus_x_a8_dst } } },

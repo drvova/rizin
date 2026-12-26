@@ -1876,11 +1876,11 @@ static const C55InsnDef c55x_table[] = {
 	{ .mask = 0xfe030400, .match = 0x12010400, .id = TMS320C55_INS_CMPAND, .lop = C55_LOP_CMPAND, .len = 3, .uns_all = true, .ops = { { .fn = c55x_x_cmpcond }, { .lo = 1, .param = 3, .fn = c55x_x_tcflag }, { .lo = 0, .fn = c55x_x_tcflag } } },
 	{ .mask = 0xfe030400, .match = 0x12020000, .id = TMS320C55_INS_CMPOR, .lop = C55_LOP_CMPOR, .len = 3, .ops = { { .fn = c55x_x_cmpcond }, { .lo = 1, .param = 3, .fn = c55x_x_tcflag }, { .lo = 0, .fn = c55x_x_tcflag } } },
 	{ .mask = 0xfe030400, .match = 0x12020400, .id = TMS320C55_INS_CMPOR, .lop = C55_LOP_CMPOR, .len = 3, .uns_all = true, .ops = { { .fn = c55x_x_cmpcond }, { .lo = 1, .param = 3, .fn = c55x_x_tcflag }, { .lo = 0, .fn = c55x_x_tcflag } } },
-	// rol / ror BitIn, ACx, BitOut, ACy (opcode 0x12, byte1 bits 0-1 = 11):
+	// rol BitOut, ACx, BitIn, ACy / ror BitIn, ACx, BitOut, ACy (opcode 0x12,
+	// byte1 bits 0-1 = 11):
 	// rotate the accumulator left/right by one through a status bit. byte2 bit 3
 	// selects ror (1) over rol (0); SRC is byte1 bits 4-7, DST byte2 bits 4-7.
-	// For rol, byte2 bit 0 is the rotate-in bit and bit 1 the rotate-out bit;
-	// the legacy swaps these for ror (bit 1 = rotate-in, bit 0 = rotate-out).
+	// byte2 bit 0 is the rotate-out bit and bit 1 the rotate-in bit.
 	// Each bit picks carry (0) or tc2 (1). The legacy models the data effect only
 	// for accumulator src+dst, so T/AR forms fall through to a null lift.
 	{ .mask = 0xfe030800, .match = 0x12030000, .id = TMS320C55_INS_ROL, .lop = C55_LOP_ROL, .len = 3, .ops = { { .lo = 0, .fn = c55x_x_rolflag }, { .lo = 12, .width = 4, .fn = c55x_x_gr4 }, { .lo = 1, .fn = c55x_x_rolflag }, { .lo = 4, .width = 4, .fn = c55x_x_gr4 } } },
@@ -2343,10 +2343,10 @@ static const C55InsnDef c55x_table[] = {
 	// ret / reti (opcode 0x48): within this group the low three bits of the
 	// operand byte select the operation (0b100 = ret, 0b101 = reti; bits 3-7 are
 	// don't-cares for these two), so the rows match byte0 plus those three bits
-	// via a 0xff070000 mask. Both pop a return address and are typed as returns;
-	// the remaining 0x48 sub-ops (rpt/rptadd/rptsub csr) stay on the legacy path.
-	{ .mask = 0xff070000, .match = 0x48040000, .id = TMS320C55_INS_RET, .len = 2 },
-	{ .mask = 0xff070000, .match = 0x48050000, .id = TMS320C55_INS_RETI, .len = 2 },
+	// via a 0xfe070000 mask, where byte0 bit0 is the parallel flag. Both pop a
+	// return address and are typed as returns; the remaining 0x48 sub-ops (rpt/rptadd/rptsub csr) stay on the legacy path.
+	{ .mask = 0xfe070000, .match = 0x48040000, .id = TMS320C55_INS_RET, .len = 2 },
+	{ .mask = 0xfe070000, .match = 0x48050000, .id = TMS320C55_INS_RETI, .len = 2 },
 	// xcc / xccpart (opcode 0x96): predicated execution. Bit 7 of the operand
 	// byte selects xccpart (set) from xcc (clear), and the low seven bits are the
 	// condition field. Only register-versus-zero comparisons are decoded here;
@@ -2562,11 +2562,6 @@ static const C55InsnDef c55x_table[] = {
 	// byte3[7:6] (SS) with ACy = byte3[5:4] (DD). Decode-only.
 	{ .mask = 0xff000004, .match = 0xf8000000, .id = TMS320C55_INS_MPYMK, .lop = C55_LOP_OPAQUE, .len = 4, .mods = 0x81, .ops = { { .lo = 16, .fn = c55x_x_smem }, { .lo = 8, .width = 8, .fn = c55_x_imm }, { .lo = 4, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
 	{ .mask = 0xff000004, .match = 0xf8000004, .id = TMS320C55_INS_MACMK, .lop = C55_LOP_OPAQUE, .len = 4, .mods = 0x81, .ops = { { .lo = 16, .fn = c55x_x_smem }, { .lo = 8, .width = 8, .fn = c55_x_imm }, { .lo = 6, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC }, { .lo = 4, .width = 2, .fn = c55_x_reg, .param = C55_RC_AC } } },
-	// --- ret (opcode 0x48, selector 4) -----------------------------------
-	// 2 bytes; selector = byte1[2:0] (4 = ret). byte0 bit0 is the parallel (E)
-	// flag, so masking it off (0xfe) lets the shared engine raise the "|| "
-	// prefix when set (the "|| ret" form 0x49 0x04).
-	{ .mask = 0xfe0f0000, .match = 0x48040000, .id = TMS320C55_INS_RET, .lop = C55_LOP_NOP, .len = 2 },
 	// --- band Smem, k16, TC1 (opcode 0xf2) -------------------------------
 	// 4 bytes; Smem = byte1 (CDP modes 0x71/0x91/... now decode to *cdp...),
 	// k16 = bytes 2-3 (the low 16 bits of the packed word). TC1 is a fixed

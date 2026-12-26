@@ -260,7 +260,7 @@ typedef enum {
 	C55_LOP_OPAQUE, ///< decode + analyse only; data effect not modelled (no IL)
 	C55_LOP_ROL, ///< ACy = rotate-left(ACx) by one through a status bit (carry/tc2)
 	C55_LOP_ROR, ///< ACy = rotate-right(ACx) by one through a status bit (carry/tc2)
-	C55_LOP_MPYK, ///< `ACy = #k * ACx`: multiply accumulator low word by a signed constant (mpyk/mpykr)
+	C55_LOP_MPYK, ///< `ACy = #k * ACx`: multiply accumulator high word by a signed constant (mpyk/mpykr)
 	C55_LOP_MACK, ///< `ACy = ACx + #k * Tx`: multiply-accumulate a signed constant by a Tx coefficient (mack/mackr)
 	C55_LOP_ADDK, ///< dst = ACx + `zero-extend(#k16)`: immediate add (opcode 0x7b)
 	C55_LOP_SUBK, ///< dst = ACx - `zero-extend(#k16)`: immediate subtract (opcode 0x7c)
