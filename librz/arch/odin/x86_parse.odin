@@ -215,6 +215,16 @@ has_implicit_st0 :: proc "contextless" (mnemonic: string) -> bool {
 	return false
 }
 
+// Whether the pseudo code has the product and both factors.
+@(private = "file")
+is_product_of_two :: proc "contextless" (mnemonic: string) -> bool {
+	switch mnemonic {
+	case "fimul", "fmul", "imul", "mul", "mulss":
+		return true
+	}
+	return false
+}
+
 // The register which is multiplied by the only operand of an instruction
 @(private = "file")
 multiplicand :: proc "contextless" (operand: string) -> string {
@@ -272,7 +282,9 @@ parse :: proc "c" (parser: ^Parse, assembly: cstring, output: ^util.String_Buffe
 	util.rz_strbuf_set(output, "")
 
 	if contains(words[0], "mul") {
-		if count == 2 {
+		if !is_product_of_two(words[0]) {
+			// Written as it is
+		} else if count == 2 {
 			operand := words[1]
 			words[1], words[2] = multiplicand(operand), multiplicand(operand)
 			words[3] = operand
@@ -299,8 +311,7 @@ parse :: proc "c" (parser: ^Parse, assembly: cstring, output: ^util.String_Buffe
 		}
 		util.snprintf(value, RETURN_SIZE, "return %.*s", c.int(len(words[2])), raw_data(words[2]))
 		parser.retleave_asm = cstring(value)
-	} else if contains(words[0], "leave") && parser.retleave_asm != nil ||
-	   contains(words[0], "pop") && contains(words[1], "bp") {
+	} else if contains(words[0], "pop") && contains(words[1], "bp") {
 		words[0], words[1] = " ", " "
 	} else if parser.retleave_asm != nil {
 		value := parser.retleave_asm

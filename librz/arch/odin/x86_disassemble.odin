@@ -121,34 +121,8 @@ x86_disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -
 	return op.size
 }
 
-@(private = "file")
-Virtual_Machine_Instruction :: struct {
-	operands: [2]u8,
-	name:     cstring,
-}
-
-// 0F C6 28 and two bytes
-@(rodata, private = "file")
-virtual_machine_instructions := [?]Virtual_Machine_Instruction {
-	{{0, 0}, "vmgetinfo"},
-	{{0, 1}, "vmsetinfo"},
-	{{0, 2}, "vmdxdsbl"},
-	{{0, 3}, "vmdxenbl"},
-	{{1, 0}, "vmcpuid"},
-	{{1, 1}, "vmhlt"},
-	{{1, 2}, "vmsplaf"},
-	{{2, 0}, "vmpushfd"},
-	{{2, 1}, "vmpopfd"},
-	{{2, 2}, "vmcli"},
-	{{2, 3}, "vmsti"},
-	{{2, 4}, "vmiretd"},
-	{{3, 0}, "vmsgdt"},
-	{{3, 1}, "vmsidt"},
-	{{3, 2}, "vmsldt"},
-	{{3, 3}, "vmstr"},
-	{{4, 0}, "vmsdte"},
-}
-
+// The instructions of Virtual PC which Zydis does not know. Those of VMware
+// (0F C6 28) are always decoded as shufps.
 @(private = "file")
 disassemble_virtual_machine :: proc "contextless" (a: ^Asm, op: ^Asm_Op, data: []u8) {
 	if len(data) > 3 && data[0] == 0x0f && data[1] == 0x3f {
@@ -161,15 +135,6 @@ disassemble_virtual_machine :: proc "contextless" (a: ^Asm, op: ^Asm_Op, data: [
 			}
 			op.size = 4
 			return
-		}
-	}
-	if len(data) > 4 && data[0] == 0x0f && data[1] == 0xc6 && data[2] == 0x28 {
-		for &instruction in virtual_machine_instructions {
-			if instruction.operands == {data[3], data[4]} {
-				rz_asm_op_set_asm(op, instruction.name)
-				op.size = 5
-				return
-			}
 		}
 	}
 	rz_asm_op_set_asm(op, "invalid")

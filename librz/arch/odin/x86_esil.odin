@@ -177,10 +177,11 @@ is_vector_register :: proc "contextless" (operand: ^zydis.ZydisDecodedOperand) -
 	return x86_is_register(operand) && zydis.ZydisRegisterGetClass(operand.reg.value) == zydis.ZYDIS_REGCLASS_XMM
 }
 
-// The 64 bit register which contains the 32 bit one with this name
+// The 64 bit register which contains the 32 bit one with this name, or nil. A
+// profile of 32 bits has other 64 bit registers at the same offsets.
 @(private = "file")
 whole_register :: proc "contextless" (writer: ^Writer, name: cstring) -> cstring {
-	return regs.rz_reg_32_to_64(writer.analysis.reg, name)
+	return regs.rz_reg_32_to_64(writer.analysis.reg, name) if writer.bits == 64 else nil
 }
 
 // The condition of a jump
@@ -753,7 +754,7 @@ write_move :: proc "contextless" (writer: ^Writer) {
 	value := operand_text(writer, 1)
 	name := operand_text(writer, 0)
 	// The upper half of the whole register is cleared.
-	whole := whole_register(writer, name) if writer.bits == 64 else nil
+	whole := whole_register(writer, name)
 	if writer.mnemonic == zydis.ZYDIS_MNEMONIC_MOVSX || writer.mnemonic == zydis.ZYDIS_MNEMONIC_MOVSXD {
 		format: cstring = "%u,%s,~,%s,=" if whole == nil else "%u,%s,~,0xffffffff,&,%s,="
 		util.rz_strbuf_setf(writer.output, format, c.uint(source.size) * 8, value, whole if whole != nil else name)
@@ -939,7 +940,7 @@ write_bitwise :: proc "contextless" (writer: ^Writer, operation: cstring) {
 	FLAGS :: "$z,zf,:=,$p,pf,:=,%u,$s,sf,:=,0,cf,:=,0,of,:="
 	sign := operand_bits(writer) - 1
 	source := operand_text(writer, 1)
-	whole := whole_register(writer, operand_text(writer, 0)) if writer.bits == 64 else nil
+	whole := whole_register(writer, operand_text(writer, 0))
 	if whole != nil {
 		util.rz_strbuf_setf(
 			writer.output,
@@ -1223,7 +1224,9 @@ write_call :: proc "contextless" (writer: ^Writer) {
 	}
 	target := operand_text(writer, 0)
 	// The target is read before the return address is pushed.
-	is_stack_pointer := x86_is_register(operand) && target == sp
+	is_stack_pointer :=
+		x86_is_register(operand) &&
+		zydis.ZydisRegisterGetId(operand.reg.value) == zydis.ZydisRegisterGetId(zydis.ZYDIS_REGISTER_RSP)
 	util.rz_strbuf_setf(
 		output,
 		"%s%s,%s,%d,%s,-=,%s,=[%d],%s,=",
@@ -1259,7 +1262,7 @@ write_jump :: proc "contextless" (writer: ^Writer) {
 			writer.output,
 			"4,%s,<<,0x%llx,+,[%d],%s,=",
 			zydis.ZydisRegisterGetString(operand.mem.segment),
-			operand.mem.disp.value,
+			u64(operand.mem.disp.value) & x86_mask(u32(writer.address_width)),
 			writer.width,
 			writer.pc,
 		)

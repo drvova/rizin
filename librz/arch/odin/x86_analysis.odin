@@ -26,6 +26,26 @@ relative_address :: proc "contextless" (instruction: ^X86_Instruction, operand: 
 	return i64(instruction.address) + i64(instruction.length) + operand.mem.disp.value
 }
 
+// The address of a memory operand whose registers are ignored or missing. Zydis
+// extends the sign of the displacement to 64 bits.
+@(private = "file")
+displacement_address :: proc "contextless" (instruction: ^X86_Instruction, operand: ^zydis.ZydisDecodedOperand) -> i64 {
+	if operand.mem.base != zydis.ZYDIS_REGISTER_NONE {
+		return operand.mem.disp.value
+	}
+	return i64(u64(operand.mem.disp.value) & x86_mask(u32(instruction.address_width)))
+}
+
+// The target of a relative jump or call, which stays in its segment in real mode
+@(private = "file")
+near_address :: proc "contextless" (analysis: ^Analysis, instruction: ^X86_Instruction) -> u64 {
+	target := x86_immediate(instruction, &instruction.operands[0])
+	if analysis.bits == 16 {
+		return target & 0xffff | instruction.address & 0xffffffffffff0000
+	}
+	return target
+}
+
 @(private = "file")
 is_frame_pointer :: proc "contextless" (register: zydis.ZydisRegister) -> bool {
 	return register == zydis.ZYDIS_REGISTER_RBP || register == zydis.ZYDIS_REGISTER_EBP
@@ -55,6 +75,11 @@ describe_destination :: proc "contextless" (op: ^Analysis_Op, instruction: ^X86_
 			op.type |= OP_TYPE_REG
 			op.stackop = .Set
 			op.stackptr = register_size
+		} else if is_absolute_data(destination) {
+			FIRST_PAGE_END :: 0x1000
+			if address := displacement_address(instruction, destination); u64(address) >= FIRST_PAGE_END {
+				op.ptr = address
+			}
 		}
 	} else if !x86_is_register(destination) {
 		return
@@ -82,7 +107,7 @@ describe_source :: proc "contextless" (op: ^Analysis_Op, instruction: ^X86_Instr
 			op.stackop = .Get
 			op.stackptr = register_size
 		} else if is_absolute_data(source) {
-			op.ptr = source.mem.disp.value
+			op.ptr = displacement_address(instruction, source)
 		}
 	case zydis.ZYDIS_OPERAND_TYPE_IMMEDIATE:
 		value := x86_immediate(instruction, source)
@@ -121,7 +146,7 @@ describe_comparison :: proc "contextless" (op: ^Analysis_Op, instruction: ^X86_I
 			op.stackptr = register_size
 			op.type |= OP_TYPE_REG
 		} else if is_absolute_data(memory) {
-			op.ptr = memory.mem.disp.value
+			op.ptr = displacement_address(instruction, memory)
 		}
 	}
 	if x86_is_immediate(second) {
@@ -138,7 +163,7 @@ describe_address :: proc "contextless" (op: ^Analysis_Op, instruction: ^X86_Inst
 	op.disp = u64(source.mem.disp.value)
 	op.refptr = c.int(source.size)
 	if x86_is_absolute(source) {
-		op.ptr = i64(op.disp & x86_mask(u32(instruction.address_width)))
+		op.ptr = displacement_address(instruction, source)
 	} else if source.mem.base == zydis.ZYDIS_REGISTER_RIP {
 		op.ptr = relative_address(instruction, source)
 	} else if is_frame_pointer(source.mem.base) {
@@ -157,7 +182,7 @@ describe_push :: proc "contextless" (op: ^Analysis_Op, instruction: ^X86_Instruc
 	case zydis.ZYDIS_OPERAND_TYPE_MEMORY:
 		op.type = OP_TYPE_UPUSH
 		if x86_is_absolute(operand) && operand.mem.disp.value != 0 {
-			op.ptr = operand.mem.disp.value
+			op.ptr = displacement_address(instruction, operand)
 			op.val = u64(op.ptr)
 			op.type = OP_TYPE_PUSH
 		}
@@ -186,7 +211,7 @@ far_address :: proc "contextless" (analysis: ^Analysis, operand: ^zydis.ZydisDec
 describe_pointer :: proc "contextless" (op: ^Analysis_Op, instruction: ^X86_Instruction) {
 	operand := &instruction.operands[0]
 	op.disp = u64(operand.mem.disp.value)
-	op.ptr = operand.mem.disp.value
+	op.ptr = displacement_address(instruction, operand)
 	op.reg = nil
 	op.ireg = nil
 	if operand.mem.index != zydis.ZYDIS_REGISTER_NONE {
@@ -206,7 +231,7 @@ describe_call :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, inst
 	switch operand.type {
 	case zydis.ZYDIS_OPERAND_TYPE_IMMEDIATE:
 		op.type = OP_TYPE_CALL
-		op.jump = x86_immediate(instruction, operand)
+		op.jump = near_address(analysis, instruction)
 		op.fail = instruction.address + u64(op.size)
 	case zydis.ZYDIS_OPERAND_TYPE_MEMORY:
 		op.type = OP_TYPE_UCALL
@@ -243,11 +268,7 @@ describe_jump :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, inst
 	switch operand.type {
 	case zydis.ZYDIS_OPERAND_TYPE_IMMEDIATE:
 		op.type = OP_TYPE_JMP
-		op.jump = x86_immediate(instruction, operand)
-		if analysis.bits == 16 {
-			// The jump stays in the segment.
-			op.jump = op.jump & 0xffff | instruction.address & 0xffffffffffff0000
-		}
+		op.jump = near_address(analysis, instruction)
 	case zydis.ZYDIS_OPERAND_TYPE_MEMORY:
 		op.type = OP_TYPE_MJMP
 		op.cycles += CYCLES_MEMORY
@@ -384,7 +405,7 @@ describe_operation :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op,
 		if op.type != OP_TYPE_CJMP {
 			return
 		}
-		op.jump = x86_immediate(instruction, first)
+		op.jump = near_address(analysis, instruction)
 		op.fail = instruction.address + u64(op.size)
 		op.cycles = CYCLES_JUMP
 		switch instruction.mnemonic {

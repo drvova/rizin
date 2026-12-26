@@ -61,7 +61,9 @@ x86_convert_sizes :: proc "contextless" (analysis: ^Analysis, instruction: ^X86_
 	}
 	first, second := &instruction.operands[0], &instruction.operands[1]
 	if x86_is_immediate(first) && first.imm.is_relative != 0 {
-		first.size = u16(analysis.bits / 8)
+		// The instruction pointer is cut to an operand size of 16 bits.
+		is_short := analysis.bits != 64 && instruction.operand_width == 16
+		first.size = 2 if is_short else u16(analysis.bits / 8)
 	}
 	if !x86_is_immediate(second) {
 		return
