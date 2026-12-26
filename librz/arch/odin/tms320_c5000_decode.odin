@@ -81,6 +81,11 @@ c55_decode_pair :: proc "contextless" (family: ^C55_Family, pair: ^C55_Instructi
 	return
 }
 
+@(private = "file")
+is_condition :: proc "contextless" (byte: u8) -> bool {
+	return byte == 0x2e || byte == 0x2f
+}
+
 // 0x2e and 0x2f in front of a complete instruction are its condition. The text
 // is the one of the instruction without them.
 @(private = "file")
@@ -246,7 +251,9 @@ c55_decode :: proc "c" (family: ^C55_Family, buffer: [^]u8, length: c.int, out: 
 		}
 	}
 	if len(code) >= 2 {
-		if family.cond_exec_prefix && (code[0] == 0x2e || code[0] == 0x2f) && decode_conditional(family, code, out) {
+		// There is only one condition, so that a run of these bytes is not decoded
+		// recursively.
+		if family.cond_exec_prefix && is_condition(code[0]) && !is_condition(code[1]) && decode_conditional(family, code, out) {
 			return true
 		}
 		if family.parallel_prefix && code[0] & 0xf0 == 0x30 && decode_pair(family, code, out) {

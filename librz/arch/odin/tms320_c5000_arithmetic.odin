@@ -486,11 +486,6 @@ c55_lift_compare :: proc "contextless" (family: ^C55_Family, instruction: ^C55_I
 	return c55_set_flag(status_flag(result), value)
 }
 
-@(private = "file")
-less :: proc "contextless" (a, b: ^il.Pure) -> ^il.Pure {
-	return il_and(il_sle(a, b), il_inv(il_eq(il_dup(a), il_dup(b))))
-}
-
 // neg, max, min, abs, round, sat, addv [src,] dst for registers with the same
 // width, neg also for the words of accumulators.
 c55_lift_unary :: proc "contextless" (family: ^C55_Family, instruction: ^C55_Instruction) -> ^il.Effect {
@@ -520,9 +515,9 @@ c55_lift_unary :: proc "contextless" (family: ^C55_Family, instruction: ^C55_Ins
 	case .Max:
 		return c55_set(to, il_ite(il_inv(il_sle(c55_get(from), c55_get(to))), c55_get(from), c55_get(to)))
 	case .Min:
-		return c55_set(to, il_ite(less(c55_get(from), c55_get(to)), c55_get(from), c55_get(to)))
+		return c55_set(to, il_ite(c55_less(c55_get(from), c55_get(to), false), c55_get(from), c55_get(to)))
 	case .Abs:
-		return c55_set(to, il_ite(less(c55_get(from), zero(to)), il_sub(zero(to), c55_get(from)), c55_get(from)))
+		return c55_set(to, il_ite(c55_less(c55_get(from), zero(to), false), il_sub(zero(to), c55_get(from)), c55_get(from)))
 	case .Round:
 		return c55_set(to, il_logand(il_add(c55_get(from), il_un(to.width, 0x8000)), il_un(to.width, 0xffffff0000)))
 	case .Sat:
@@ -543,7 +538,7 @@ c55_lift_unary :: proc "contextless" (family: ^C55_Family, instruction: ^C55_Ins
 lift_saturate :: proc "contextless" (from, to: C55_Variable, is_rounded: bool) -> ^il.Effect {
 	highest, lowest := u64(0x7fffffff), u64(0xff80000000)
 	value := c55_rounded(c55_get(from)) if is_rounded else c55_get(from)
-	limited := il_ite(less(il_varl("value"), il_un(40, lowest)), il_un(40, lowest), il_varl("value"))
+	limited := il_ite(c55_less(il_varl("value"), il_un(40, lowest), false), il_un(40, lowest), il_varl("value"))
 	is_above := il_inv(il_sle(il_varl("value"), il_un(40, highest)))
 	return il_seq(il_setl("value", value), c55_set(to, il_ite(is_above, il_un(40, highest), limited)))
 }

@@ -200,7 +200,8 @@ c55_lift_with_constant :: proc "contextless" (family: ^C55_Family, instruction: 
 	return c55_set(to, c55_combine(operation, value, il_un(to.width, constant)))
 }
 
-// rol and ror BitIn, ACx, BitOut, ACy: rotate by one through bits of ST0_55.
+// rol BitOut, ACx, BitIn, ACy and ror BitIn, ACx, BitOut, ACy: rotate by one
+// through bits of ST0_55.
 c55_lift_rotate :: proc "contextless" (family: ^C55_Family, instruction: ^C55_Instruction) -> ^il.Effect {
 	if instruction.n_ops < 4 {
 		return nil
@@ -217,7 +218,11 @@ c55_lift_rotate :: proc "contextless" (family: ^C55_Family, instruction: ^C55_In
 	flag :: proc "contextless" (operand: ^C55_Operand) -> u32 {
 		return C55_CARRY if operand.cond_flag == 6 else C55_TC2
 	}
-	moved_in := il_unsigned(40, il_logand(il_shiftr0(il_varg("st0_55"), il_u8(u64(flag(&instruction.ops[0])))), il_u16(1)))
+	bit_in, bit_out := flag(&instruction.ops[0]), flag(&instruction.ops[2])
+	if instruction.lop == .Rol {
+		bit_in, bit_out = bit_out, bit_in
+	}
+	moved_in := il_unsigned(40, il_logand(il_shiftr0(il_varg("st0_55"), il_u8(u64(bit_in))), il_u16(1)))
 	rotated, moved_out: ^il.Pure
 	if instruction.lop == .Rol {
 		rotated = il_logor(il_shiftl0(c55_get(from), il_un(6, 1)), moved_in)
@@ -227,5 +232,5 @@ c55_lift_rotate :: proc "contextless" (family: ^C55_Family, instruction: ^C55_In
 		moved_out = il_lsb(c55_get(from))
 	}
 	// The source can be the destination.
-	return il_seq(il_setl("rotated", rotated), c55_set_flag(flag(&instruction.ops[2]), moved_out), c55_set(to, il_varl("rotated")))
+	return il_seq(il_setl("rotated", rotated), c55_set_flag(bit_out, moved_out), c55_set(to, il_varl("rotated")))
 }

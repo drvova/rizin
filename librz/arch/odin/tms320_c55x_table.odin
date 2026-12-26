@@ -203,8 +203,8 @@ C55X_INSTRUCTIONS := [?]C55_Instruction_Definition {
 	{mask = 0xff000000, match = 0x6b000000, id = u16(C55x_Id.B), len = 4, ops = {0 = {0, 24, c55_x_imm, C55_ADDRESS | C55_ABSOLUTE_TARGET}}},
 	{mask = 0xff000000, match = 0x6c000000, id = u16(C55x_Id.Call), len = 4, ops = {0 = {0, 24, c55_x_imm, C55_ADDRESS | C55_ABSOLUTE_TARGET}}},
 	{mask = 0xff000000, match = 0x94000000, id = u16(C55x_Id.Reset), len = 2},
-	{mask = 0xff070000, match = 0x48040000, id = u16(C55x_Id.Ret), len = 2},
-	{mask = 0xff070000, match = 0x48050000, id = u16(C55x_Id.Reti), len = 2},
+	{mask = 0xfe070000, match = 0x48040000, id = u16(C55x_Id.Ret), len = 2},
+	{mask = 0xfe070000, match = 0x48050000, id = u16(C55x_Id.Reti), len = 2},
 	{mask = 0xff800000, match = 0x96000000, id = u16(C55x_Id.Xcc), lop = .Nop, len = 2, ops = {0 = {0, 7, c55x_x_condition, 0}}},
 	{mask = 0xff800000, match = 0x96800000, id = u16(C55x_Id.Xccpart), lop = .Nop, xcc_guard = true, len = 2, ops = {0 = {0, 7, c55x_x_condition, 0}}},
 	{mask = 0xf8000000, match = 0x60000000, id = u16(C55x_Id.Bcc), len = 2, no_parallel = true, ops = {0 = {7, 4, c55x_x_near_target, 0}, 1 = {0, 7, c55x_x_condition, 0}}},
@@ -280,7 +280,6 @@ C55X_INSTRUCTIONS := [?]C55_Instruction_Definition {
 	{mask = 0xff000e00, match = 0xee000e00, id = u16(C55x_Id.Subadd), lop = .Opaque, len = 3, ops = {0 = {6, 2, c55_x_reg, C55_CLASS_T}, 1 = {8, 0, c55x_x_memory, C55X_MEMORY_DUAL}, 2 = {4, 2, c55_x_reg, C55_CLASS_AC}}},
 	{mask = 0xff000004, match = 0xf8000000, id = u16(C55x_Id.Mpymk), lop = .Opaque, mods = 1 << C55_ROUND | 2 << C55_SIDE_LOAD, len = 4, ops = {0 = {16, 0, c55x_x_memory, 0}, 1 = {8, 8, c55_x_imm, 0}, 2 = {4, 2, c55_x_reg, C55_CLASS_AC}}},
 	{mask = 0xff000004, match = 0xf8000004, id = u16(C55x_Id.Macmk), lop = .Opaque, mods = 1 << C55_ROUND | 2 << C55_SIDE_LOAD, len = 4, ops = {0 = {16, 0, c55x_x_memory, 0}, 1 = {8, 8, c55_x_imm, 0}, 2 = {6, 2, c55_x_reg, C55_CLASS_AC}, 3 = {4, 2, c55_x_reg, C55_CLASS_AC}}},
-	{mask = 0xfe0f0000, match = 0x48040000, id = u16(C55x_Id.Ret), lop = .Nop, len = 2},
 	{mask = 0xff000000, match = 0xf2000000, id = u16(C55x_Id.Band), lop = .Opaque, len = 4, ops = {0 = {16, 0, c55x_x_memory, 0}, 1 = {0, 16, c55_x_imm, 0}, 2 = {0, 0, c55x_x_test_register, 0}}},
 	{mask = 0xff000e00, match = 0xec000400, id = u16(C55x_Id.Btstp), lop = .Opaque, len = 3, ops = {0 = {0, 0, c55x_x_bit_address, 0}, 1 = {4, 4, c55x_x_general, 0}}},
 }

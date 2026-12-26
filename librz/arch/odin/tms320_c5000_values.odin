@@ -204,6 +204,13 @@ is_generic_mode :: proc "contextless" (family: ^C55_Family, mode: C55_Address_Mo
 	return family.arch == .C54x && (mode == .Direct || mode == .Bitrev || mode == .Bitrev_Sub || mode == .Mmr)
 }
 
+// The words by which the modes with an increment or decrement change the address
+// register: a long operand has two.
+@(private = "file")
+pointer_step :: proc "contextless" (operand: ^C55_Operand) -> u64 {
+	return 2 if operand.access == 32 else 1
+}
+
 @(private = "file")
 index_value :: proc "contextless" (family: ^C55_Family, operand: ^C55_Operand, width: u32) -> ^il.Pure {
 	index, ok := c55_variable(family, operand.index)
@@ -276,9 +283,9 @@ register_address :: proc "contextless" (family: ^C55_Family, operand: ^C55_Opera
 		index := index_value(family, operand, ADDRESS_WIDTH)
 		return il_add(base, il_shiftl0(index, il_u8(1))) if index != nil else base
 	case .Preinc:
-		return il_add(base, il_un(ADDRESS_WIDTH, 1))
+		return il_add(base, il_un(ADDRESS_WIDTH, pointer_step(operand)))
 	case .Predec:
-		return il_sub(base, il_un(ADDRESS_WIDTH, 1))
+		return il_sub(base, il_un(ADDRESS_WIDTH, pointer_step(operand)))
 	}
 	return base
 }
@@ -374,9 +381,9 @@ modified_pointer :: proc "contextless" (family: ^C55_Family, operand: ^C55_Opera
 	width := u32(family.mem.ptr_width) if family.mem.ptr_width != 0 else 23
 	#partial switch operand.amode {
 	case .Preinc, .Postinc:
-		return il_add(c55_get(pointer), il_un(width, 1))
+		return il_add(c55_get(pointer), il_un(width, pointer_step(operand)))
 	case .Predec, .Postdec:
-		return il_sub(c55_get(pointer), il_un(width, 1))
+		return il_sub(c55_get(pointer), il_un(width, pointer_step(operand)))
 	case .Postadd:
 		index := index_value(family, operand, width)
 		return il_add(c55_get(pointer), index) if index != nil else nil
@@ -455,6 +462,11 @@ less_or_equal :: proc "contextless" (a, b: ^il.Pure, is_unsigned: bool) -> ^il.P
 	return il_ule(a, b) if is_unsigned else il_sle(a, b)
 }
 
+// Whether a is less than b. This duplicates both.
+c55_less :: proc "contextless" (a, b: ^il.Pure, is_unsigned: bool) -> ^il.Pure {
+	return il_and(less_or_equal(a, b, is_unsigned), il_inv(il_eq(il_dup(a), il_dup(b))))
+}
+
 // Compare two registers. An accumulator takes part with the lower 16 bits if the
 // other one is an auxiliary or temporary register. nil if one of them has no
 // variable, or if the relation is not modelled.
@@ -471,7 +483,7 @@ c55_compare_registers :: proc "contextless" (family: ^C55_Family, condition: ^C5
 	case .Ne:
 		return il_inv(il_eq(left, right))
 	}
-	less := il_and(less_or_equal(left, right, is_unsigned), il_inv(il_eq(il_dup(left), il_dup(right))))
+	less := c55_less(left, right, is_unsigned)
 	return less if condition.relop == .Lt else il_inv(less)
 }
 
@@ -519,7 +531,7 @@ c55_condition :: proc "contextless" (family: ^C55_Family, condition: ^C55_Operan
 	case .Gt:
 		return il_inv(less_or_equal(value, limit, is_unsigned))
 	case .Lt, .Ge:
-		less := il_and(less_or_equal(value, limit, is_unsigned), il_inv(il_eq(il_dup(value), il_dup(limit))))
+		less := c55_less(value, limit, is_unsigned)
 		return less if condition.relop == .Lt else il_inv(less)
 	}
 	il.rz_il_op_pure_free(value)
@@ -528,7 +540,7 @@ c55_condition :: proc "contextless" (family: ^C55_Family, condition: ^C55_Operan
 }
 
 // Shift by the signed count in the lower 16 bits of a register, to the right if
-// it is negative. nil if it has no variable: then the value and the fill bit are
+// it is negative. A count out of -32 to 31 is saturated. nil if it has no variable: then the value and the fill bit are
 // freed.
 c55_shift_by_register :: proc "contextless" (family: ^C55_Family, value, fill: ^il.Pure, count: C55_Register) -> ^il.Pure {
 	if c55_register_width(family, count) == 0 {
@@ -537,8 +549,11 @@ c55_shift_by_register :: proc "contextless" (family: ^C55_Family, value, fill: ^
 		return nil
 	}
 	distance := c55_register_value(family, count, 16, false)
-	is_negative := il_and(il_sle(distance, il_u16(0)), il_inv(il_is_zero(il_dup(distance))))
-	return il_ite(is_negative, il_shiftr(fill, value, il_sub(il_u16(0), il_dup(distance))), il_shiftl0(il_dup(value), il_dup(distance)))
+	limited := il_ite(il_sle(il_u16(31), distance), il_u16(31), il_dup(distance))
+	saturated := il_ite(il_sle(il_dup(distance), il_sn(16, -32)), il_sn(16, -32), limited)
+	right := il_shiftr(fill, value, il_neg(il_varlp("distance")))
+	left := il_shiftl0(il_dup(value), il_varlp("distance"))
+	return il_let("distance", saturated, il_ite(il_msb(il_varlp("distance")), right, left))
 }
 
 // Shift by a constant, to the right if it is negative. The fill bit is the one
