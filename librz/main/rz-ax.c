@@ -81,42 +81,40 @@ static int use_stdin(RzNum *num, ut64 *flags, int *fm) {
 		return 0;
 	}
 	char *buf = calloc(1, STDIN_BUFFER_SIZE + 1);
-	int l;
-	bool quit = false;
 	if (!buf) {
 		return 0;
 	}
-	if (!(has_flag(*flags, RZ_AX_FLAG_RAW_TO_LANGBYTES))) {
-		for (l = 0; l >= 0 && l < STDIN_BUFFER_SIZE; l++) {
-			// make sure we don't read beyond boundaries
-			int n = read(0, buf + l, STDIN_BUFFER_SIZE - l);
-			if (n < 1) {
-				break;
-			}
-			l += n;
-			if (buf[l - 1] == 0) {
-				l--;
-				continue;
-			}
-			buf[l] = 0;
-			// if (sflag && strlen (buf) < STDIN_BUFFER_SIZE) // -S
-			buf[STDIN_BUFFER_SIZE] = '\0';
-			// `q` on its own line ends the session. Only stdin has one, so
-			// on the command line `q` stays an ordinary (unresolvable) name.
-			// The buffer itself must not be touched: the raw-input flags
-			// (-S, -E) hash or encode it verbatim, newline included.
-			if (!strcmp(buf, "q") || !strcmp(buf, "q\n")) {
-				quit = true;
-				break;
-			}
-			stdin_chunk(num, buf, l, flags, fm, &quit);
-			if (quit) {
-				break;
-			}
-			l = -1;
+	if (has_flag(*flags, RZ_AX_FLAG_RAW_TO_LANGBYTES)) {
+		// The conversion reads stdin on its own.
+		stdin_chunk(num, buf, 1, flags, fm, NULL);
+		free(buf);
+		return 0;
+	}
+	// The result of a raw conversion must not depend on how much of a pipe one
+	// read returns. A terminal still gets the result of each line.
+	const bool collect = (*flags & RZ_AX_RAW_STDIN_FLAGS) && !isatty(0);
+	int l = 0;
+	bool quit = false;
+	while (!quit) {
+		int n = read(0, buf + l, STDIN_BUFFER_SIZE - l);
+		if (n < 1) {
+			break;
 		}
-	} else {
-		l = 1;
+		l += n;
+		buf[l] = '\0';
+		if (l < STDIN_BUFFER_SIZE && (collect || !buf[l - 1])) {
+			continue;
+		}
+		// `q` on its own line ends the session. Only stdin has one, so
+		// on the command line `q` stays an ordinary (unresolvable) name.
+		// The buffer itself must not be touched: the raw-input flags
+		// (-S, -E) hash or encode it verbatim, newline included.
+		if (!collect && (!strcmp(buf, "q") || !strcmp(buf, "q\n"))) {
+			quit = true;
+			break;
+		}
+		stdin_chunk(num, buf, l, flags, fm, &quit);
+		l = 0;
 	}
 	if (l > 0 && !quit) {
 		stdin_chunk(num, buf, l, flags, fm, &quit);
@@ -787,7 +785,7 @@ dotherax:
 			return false;
 		}
 		int timezone = (int)tzv;
-		n += timezone * (60 * 60);
+		n += (st64)timezone * (60 * 60);
 		char *date = NULL;
 		if (has_flag(flags, RZ_AX_FLAG_TIMESTAMP_TO_STR)) {
 			date = rz_time_date_unix_to_string((ut32)n);
