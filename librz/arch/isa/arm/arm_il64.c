@@ -1184,7 +1184,12 @@ static RzILOpEffect *writeback(cs_insn *insn, size_t addr_op, RZ_BORROW RzILOpBi
 	RzILOpBitVector *wbaddr = DUP(addr);
 	if (ISPOSTINDEX64()) {
 		// post-index
+#if CS_NEXT_VERSION < 6
+		// The displacement is an operand of its own.
+		st64 disp = IMM(addr_op + 1);
+#else
 		st64 disp = MEMDISP(addr_op);
+#endif
 		if (disp > 0) {
 			wbaddr = ADD(wbaddr, U64(disp));
 		} else if (disp < 0) {
@@ -1863,8 +1868,8 @@ static RzILOpEffect *mov(cs_insn *insn) {
 		return NULL;
 	}
 #if CS_NEXT_VERSION < 6
-	if (ISIMM(1) && IMM(1) == 0 && !strcmp(insn->mnemonic, "movn")) {
-		// Capstone bug making 0000a012 indistinguishable from 0000a052
+	if (ISIMM(1) && !strcmp(insn->mnemonic, "movn")) {
+		// Capstone bug making 0000a012 indistinguishable from 0000a052 and e0ff9f12 from e0ff9f52
 		// https://github.com/capstone-engine/capstone/issues/1857
 		return movn(insn);
 	}

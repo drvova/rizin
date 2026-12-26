@@ -617,15 +617,6 @@ d "mov wsp, w5" bf000011 0x0 (set sp (cast 64 false (cast 32 false (var x5))))
 d "mov x1, sp" e1030091 0x0 (set x1 (var sp))
 d "mov w3, wsp" e3030011 0x0 (set x3 (cast 64 false (cast 32 false (var sp))))
 
-# Capstone v4 disassembles these as "movn" even though "mov" would be the preferred disassembly
-# according to the reference manual. Below are the variants for capstone v5.
-d "mov x1, -4" 61008092 0x0 (set x1 (bv 64 0xfffffffffffffffc))
-d "mov w1, -0x124" 61248012 0x0 (set x1 (cast 64 false (bv 32 0xfffffedc)))
-d "mov x1, -0x12300000001" 6124c092 0x0 (set x1 (bv 64 0xfffffedcffffffff))
-d "mov w1, -0x1230001" 6124a012 0x0 (set x1 (cast 64 false (bv 32 0xfedcffff)))
-d "mov x1, 0x2a" 410580d2 0x0 (set x1 (bv 64 0x2a))
-d "mov w1, 0x2a" 41058052 0x0 (set x1 (cast 64 false (bv 32 0x2a)))
-# Capstone v5 variants (these are better, so switch to this once v5 is used in CI)
 d "mov x1, -4" 61008092 0x0 (set x1 (bv 64 0xfffffffffffffffc))
 d "mov w1, -0x124" 61248012 0x0 (set x1 (cast 64 false (bv 32 0xfffffedc)))
 d "mov x1, -0x12300000001" 6124c092 0x0 (set x1 (bv 64 0xfffffedcffffffff))
@@ -648,6 +639,7 @@ d "movk x0, 0xcafe, lsl 48" c05ff9f2 0x0 (set x0 (| (& (var x0) (bv 64 0xfffffff
 d "movk w0, 0xcafe" c05f9972 0x0 (set x0 (cast 64 false (| (& (cast 32 false (var x0)) (bv 32 0xffff0000)) (bv 32 0xcafe))))
 d "movk w0, 0xcafe, lsl 16" c05fb972 0x0 (set x0 (cast 64 false (| (& (cast 32 false (var x0)) (bv 32 0xffff)) (bv 32 0xcafe0000))))
 d "movn x0, 0, lsl 16" 0000a092 0x0 (set x0 (bv 64 0xffffffffffffffff))
+d "movn w0, 0xffff" e0ff9f12 0x0 (set x0 (cast 64 false (bv 32 0xffff0000)))
 d "movn w0, 0, lsl 16" 0000a012 0x0 (set x0 (cast 64 false (bv 32 0xffffffff)))
 d "movz x0, 0, lsl 16" 0000a0d2 0x0 (set x0 (bv 64 0x0))
 d "movz w0, 0, lsl 16" 0000a052 0x0 (set x0 (cast 64 false (bv 32 0x0)))
