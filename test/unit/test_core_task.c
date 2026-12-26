@@ -60,6 +60,40 @@ static bool test_core_task(void) {
 	mu_end;
 }
 
+static void *wait_for_main(RzCore *core, void *user) {
+	bool *main_done = user;
+	rz_cons_printf(core->cons, "task\n");
+	while (!*main_done) {
+		rz_core_task_yield(&core->tasks);
+	}
+	return NULL;
+}
+
+static bool test_core_task_main_context(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_ptreq(core->print->num, core->num, "number parser of the printer");
+	rz_config_set_i(core->config, "scr.interactive", 0);
+	rz_core_task_sync_begin(&core->tasks);
+
+	RzConsContext *main_context = core->cons->context;
+	bool main_done = false;
+	RzCoreTask *task = rz_core_function_task_new(core, wait_for_main, &main_done);
+	rz_core_task_enqueue(&core->tasks, task);
+	for (int i = 0; i < 3; i++) {
+		rz_core_task_yield(&core->tasks);
+		mu_assert_ptreq(core->cons->context, main_context, "console context of the main task");
+	}
+	main_done = true;
+	rz_core_task_join(&core->tasks, rz_core_task_self(&core->tasks), task->id);
+	mu_assert_ptreq(core->cons->context, main_context, "console context of the main task");
+	rz_core_task_del(&core->tasks, task->id);
+
+	rz_core_task_sync_end(&core->tasks);
+	rz_core_free(core);
+	mu_end;
+}
+
 static void finished_cb(const char *res, void *user) {
 	*(char **)user = strdup(res);
 }
@@ -91,6 +125,7 @@ static bool test_core_task_finished_cb(void) {
 // This test is best served with helgrind
 static int all_tests(void) {
 	mu_run_test(test_core_task);
+	mu_run_test(test_core_task_main_context);
 	mu_run_test(test_core_task_finished_cb);
 	return tests_passed != tests_run;
 }

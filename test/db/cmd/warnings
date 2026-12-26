@@ -5,3 +5,17 @@ EOF
 EXPECT=
 EXPECT_ERR=
 RUN
+NAME=all warnings of a statement are shown after it
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+e str.encoding=ascii
+/z a~?? @@= 0 1 2 3
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+WARNING: |a| < search.str.min_length so some search hits may be hidden. Set search.str.min_length to 1 to see them.
+WARNING: |a| < search.str.min_length so some search hits may be hidden. Set search.str.min_length to 1 to see them.
+WARNING: |a| < search.str.min_length so some search hits may be hidden. Set search.str.min_length to 1 to see them.
+WARNING: |a| < search.str.min_length so some search hits may be hidden. Set search.str.min_length to 1 to see them.
+EOF
+RUN
