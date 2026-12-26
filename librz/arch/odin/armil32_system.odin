@@ -15,7 +15,6 @@ import util "rz:util/odin"
 // whether it is the SPSR, otherwise the CPSR. The APSR, also as a part of the
 // xPSR of the M-profile, is a view of the flags and status fields of the CPSR.
 // The banked and the other special registers have no fields.
-@(export)
 rz_arm_cs_msr_psr_fields :: proc "c" (instruction: ^cs.cs_insn, spsr: ^bool) -> Arm_Psr_Fields {
 	if !util.precondition(instruction != nil && instruction.detail != nil && spsr != nil) {
 		return {}

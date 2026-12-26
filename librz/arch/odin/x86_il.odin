@@ -323,7 +323,6 @@ has_registers :: proc "contextless" (lift: ^X86_Il_Lift) -> bool {
 
 // Lift an instruction to `op.il_op`. `pc` is the address of the next
 // instruction.
-@(export)
 rz_x86_il_opcode :: proc "c" (
 	analysis: ^Analysis,
 	op: ^Analysis_Op,
@@ -359,7 +358,6 @@ rz_x86_il_opcode :: proc "c" (
 ignore :: proc "c" (vm: ^il.Vm, op: ^il.Effect) {
 }
 
-@(export)
 rz_x86_il_config :: proc "c" (analysis: ^Analysis) -> ^Analysis_IL_Config {
 	if !util.precondition(analysis != nil) {
 		return nil

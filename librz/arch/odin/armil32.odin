@@ -145,7 +145,6 @@ ignore_label :: proc "c" (vm: ^il.Vm, op: ^il.Effect) {
 }
 
 // Returns nil if there is not enough memory.
-@(export)
 rz_arm_cs_32_il_config :: proc "c" (big_endian, mclass: c.bool) -> ^Analysis_IL_Config {
 	config := rz_analysis_il_config_new(32, big_endian, 32)
 	if config == nil {
@@ -205,7 +204,6 @@ condition :: proc "contextless" (code: cs.ARMCC_CondCodes) -> ^il.Pure {
 
 // Lifts an instruction with its condition. Returns nil if it has no IL. The
 // instruction must have details.
-@(export)
 rz_arm_cs_32_il :: proc "c" (handle: ^cs.csh, instruction: ^cs.cs_insn, thumb, mclass: c.bool) -> ^il.Effect {
 	if instruction.id == cs.ARM_INS_IT {
 		// IT is no branch. The analysis plugin gives its condition to the instructions after it.

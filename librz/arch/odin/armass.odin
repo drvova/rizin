@@ -325,7 +325,6 @@ armass_interrupts :: proc "contextless" (text: string) -> (interrupts: u32, ok: 
 
 // Returns the bytes of the instruction in the order of the memory, as big endian
 // number of 16 or 32 bits, or ARMASS_INVALID. thumb is 0 for ARM and 1 for Thumb.
-@(export)
 armass_assemble :: proc "c" (source: cstring, address: u64, thumb: c.int) -> u32 {
 	if thumb < 0 || thumb > 1 {
 		return ARMASS_INVALID

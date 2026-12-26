@@ -461,7 +461,6 @@ armil32_write_logical :: proc "contextless" (i: ^Armil32_Instruction, result, ca
 }
 
 // Whether the instruction is a member of a group of Capstone.
-@(export)
 rz_arm_cs_is_group_member :: proc "c" (instruction: ^cs.cs_insn, group: cs.arm_insn_group) -> bool {
 	if !util.precondition(instruction != nil && instruction.detail != nil) {
 		return false

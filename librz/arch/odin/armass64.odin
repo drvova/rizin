@@ -302,7 +302,6 @@ parse_operands :: proc "contextless" (line: ^Armass64_Line, text: string, pc: u6
 // Assembles one instruction, whose mnemonic is separated by a space from the
 // operands. op receives its four bytes as big endian number, or the greatest number
 // if the result is false.
-@(export)
 arm64ass :: proc "c" (source: cstring, address: u64, op: ^u32) -> bool {
 	op^ = ARMASS_INVALID
 	if source == nil {

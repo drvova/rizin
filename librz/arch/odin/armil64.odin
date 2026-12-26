@@ -312,7 +312,6 @@ armil64_condition :: proc "contextless" (code: cs.AArch64CC_CondCode) -> ^il.Pur
 // Lifts an instruction. Returns nil if it is not supported. Capstone has ids
 // with the name of an alias, for example AARCH64_INS_NEG and AARCH64_INS_SXTB,
 // only for vector instructions.
-@(export)
 rz_arm_cs_64_il :: proc "c" (handle: ^cs.csh, instruction: ^cs.cs_insn) -> ^il.Effect {
 	if instruction.detail == nil {
 		return nil
@@ -425,7 +424,6 @@ ignore_call :: proc "c" (vm: ^il.Vm, op: ^il.Effect) {
 
 // Returns the configuration of the VM, which the caller releases with
 // rz_analysis_il_config_free(), or nil if there is not enough memory.
-@(export)
 rz_arm_cs_64_il_config :: proc "c" (big_endian: c.bool) -> ^Analysis_IL_Config {
 	config := rz_analysis_il_config_new(64, big_endian, 64)
 	if config == nil {

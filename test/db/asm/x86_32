@@ -1899,7 +1899,7 @@ a "ret" c3 0x0 (seq (set tgt (loadw 0 32 (cast 32 false (var esp)))) (set esp (+
 ad "ret 0xff" c2ff00 0x0 (seq (set tgt (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set esp (+ (var esp) (bv 32 0xff))) (jmp (var tgt)))
 a "bnd ret" f2c3
 a "ret far 0" ca0000
-a "ret far" cb 0x0 (seq (set tgt (loadw 0 32 (+ (cast 32 false (var esp)) (<< (cast 32 false (var ss)) (bv 8 0x4) false)))) (set esp (+ (var esp) (bv 32 0x4))) (jmp (var tgt)))
+a "ret far" cb 0x0 (seq (set _offset (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set _selector (cast 16 false (loadw 0 32 (cast 32 false (var esp))))) (set esp (+ (var esp) (bv 32 0x4))) (set cs (var _selector)) (jmp (var _offset)))
 a "retw" 66c3 0x0 (seq (set tgt (cast 32 false (loadw 0 16 (cast 32 false (var esp))))) (set esp (+ (var esp) (bv 32 0x2))) (jmp (var tgt)))
 ad "rcl byte [eax], cl" d210 0x0 (seq (set _pre_dest (loadw 0 8 (var eax))) (set _shift (& (cast 8 false (var ecx)) (bv 8 0x1f))) (set _value (append (ite (var cf) (bv 1 0x1) (bv 1 0x0)) (var _pre_dest))) (set _distance (mod (var _shift) (bv 8 0x9))) (set _rotated (| (<< (var _value) (var _distance) false) (>> (var _value) (- (bv 8 0x9) (var _distance)) false))) (set _dest (cast 8 false (var _rotated))) (branch (is_zero (var _shift)) nop (seq (set cf (msb (var _rotated))) (set of (^^ (msb (var _pre_dest)) (msb (var _dest)))))) (storew 0 (var eax) (var _dest)))
 # capstone v5 removes the `, 1` and makes it implicit.
