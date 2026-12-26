@@ -31,3 +31,58 @@ EXPECT=<<EOF
 48 = GetDOSVersion ()
 EOF
 RUN
+
+NAME=esil x86-16 loop
+FILE=malloc://0x200
+ARGS=-a x86 -b 16
+CMDS=<<EOF
+wx e2be @ 0x40
+aei
+s 0x40
+aeip
+ar cx=0x2
+aes
+ar ip
+ar cx
+EOF
+EXPECT=<<EOF
+ip = 0x0000
+cx = 0x0001
+EOF
+RUN
+
+NAME=esil x86-16 ret far
+FILE=malloc://0x200
+ARGS=-a x86 -b 16
+CMDS=<<EOF
+wx cb @ 0x0
+wx 34127856 @ 0x100
+ar sp=0x100
+aes
+ar ip
+ar cs
+ar sp
+EOF
+EXPECT=<<EOF
+ip = 0x1234
+cs = 0x5678
+sp = 0x0104
+EOF
+RUN
+
+NAME=esil x86-16 pushf stores flags
+FILE=malloc://0x200
+ARGS=-a x86 -b 16
+CMDS=<<EOF
+wx 9c @ 0x0
+ar sp=0x100
+ar flags=0x41
+aes
+ar sp
+p8 2 @ 0xfe
+EOF
+EXPECT=<<EOF
+sp = 0x00fe
+4100
+EOF
+RUN

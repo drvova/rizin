@@ -803,52 +803,52 @@ EOF
 EXPECT=<<EOF
 Gadget 0x40045c
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x40045d
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x40045f
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x400460
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x400461
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x40049c
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x40049d
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x40049f
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x4004a0
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 Gadget 0x4004a1
 Stack change: 0x8
-Changed registers: rbp rsp rdi 
+Changed registers: rsp rbp rdi 
 Register dependencies:
 
 EOF

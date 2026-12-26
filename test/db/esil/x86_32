@@ -2267,7 +2267,7 @@ EXPECT=<<EOF
 [
   {
     "offset": 0,
-    "esil": "0,cf,:=,32,eax,%,1,<<,32,eax,/,esp,+,[4],&,?{,1,cf,:=,},32,eax,%,1,<<,32,eax,/,esp,+,|=[4]",
+    "esil": "0,cf,:=,32,eax,%,1,<<,4,5,32,eax,~,>>>>,*,esp,+,[4],&,?{,1,cf,:=,},32,eax,%,1,<<,4,5,32,eax,~,>>>>,*,esp,+,|=[4]",
     "refptr": false,
     "fcn_addr": 0,
     "fcn_last": 0,
@@ -2412,7 +2412,7 @@ aei
 aeim
 ar edi=0x178000
 ar esp=edi-0x30
-wa "push ebp ; mov ebp,esp ; lea esp,[edi+8] ; push esp; pop esp ; push 0x1337 ; pop word ptr [esp] ; pop word ptr [esp] ; pop word ptr [esp] ; pop word ptr [esp] ; mov esp,ebp ; pop ebp ; ret"
+wa "push ebp ; mov ebp,esp ; lea esp,[edi+8] ; push esp; pop esp ; push 0x1337 ; pop dword ptr [esp] ; pop dword ptr [esp] ; pop dword ptr [esp] ; pop dword ptr [esp] ; mov esp,ebp ; pop ebp ; ret"
 13aes
 pxW 20 @ 4+edi
 EOF
@@ -2422,5 +2422,166 @@ EXPECT=<<EOF
 0x0017800c 0x00001337 oeax+4919
 0x00178010 0x00001337 oeax+4919
 0x00178014 0x00001337 oeax+4919
+EOF
+RUN
+
+NAME=esil x86-32 popad ignores the slot of esp
+FILE=malloc://0x200
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx 61 @ 0x0
+wx 0100000002000000030000000400000005000000060000000700000008000000 @ 0x100
+ar esp=0x100
+aes
+ar edi
+ar ebp
+ar esp
+ar eax
+EOF
+EXPECT=<<EOF
+edi = 0x00000001
+ebp = 0x00000003
+esp = 0x00000120
+eax = 0x00000008
+EOF
+RUN
+
+NAME=esil x86-32 jmp at an address with bits above 16
+FILE=malloc://0x20000
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx eb0e @ 0x12340
+aei
+s 0x12340
+aeip
+aes
+ar eip
+EOF
+EXPECT=<<EOF
+eip = 0x00012350
+EOF
+RUN
+
+NAME=esil x86-32 aaa
+FILE=malloc://0x200
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx 37 @ 0x0
+ar eax=0xf
+ar af=0x0
+aes
+ar eax
+ar cf
+ar af
+EOF
+EXPECT=<<EOF
+eax = 0x00000105
+cf = 0x1
+af = 0x1
+EOF
+RUN
+
+NAME=esil x86-32 aam
+FILE=malloc://0x200
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx d40a @ 0x0
+ar eax=0x23
+aes
+ar eax
+EOF
+EXPECT=<<EOF
+eax = 0x00000305
+EOF
+RUN
+
+NAME=esil x86-32 aad
+FILE=malloc://0x200
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx d50a @ 0x0
+ar eax=0x305
+aes
+ar eax
+EOF
+EXPECT=<<EOF
+eax = 0x00000023
+EOF
+RUN
+
+NAME=esil x86-32 salc
+FILE=malloc://0x200
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx d6 @ 0x0
+ar eax=0x100
+ar cf=0x1
+aes
+ar eax
+EOF
+EXPECT=<<EOF
+eax = 0x000001ff
+EOF
+RUN
+
+NAME=esil x86-32 leave of 32 bits
+FILE=malloc://0x200
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx c9 @ 0x0
+wx 44332211 @ 0x100
+ar ebp=0x100
+ar esp=0x80
+aes
+ar ebp
+ar esp
+EOF
+EXPECT=<<EOF
+ebp = 0x11223344
+esp = 0x00000104
+EOF
+RUN
+
+NAME=esil x86-32 call of a register with a thunk at address 0
+FILE=malloc://0x200
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx ffd3 @ 0x40
+wx 8b0424c3 @ 0x0
+aei
+s 0x40
+aeip
+ar ebx=0x20
+ar esp=0x100
+aes
+ar eip
+ar esp
+p8 4 @ 0xfc
+EOF
+EXPECT=<<EOF
+eip = 0x00000020
+esp = 0x000000fc
+42000000
+EOF
+RUN
+
+NAME=esil x86-32 call far
+FILE=malloc://0x200
+ARGS=-a x86 -b 32
+CMDS=<<EOF
+wx 9a785634123300 @ 0x0
+ar esp=0x100
+ar cs=0x23
+aes
+ar eip
+ar cs
+ar esp
+p8 8 @ 0xf8
+EOF
+EXPECT=<<EOF
+eip = 0x12345678
+cs = 0x0033
+esp = 0x000000f8
+0700000023000000
 EOF
 RUN

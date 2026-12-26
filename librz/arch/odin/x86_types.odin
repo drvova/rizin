@@ -1,0 +1,496 @@
+// SPDX-FileCopyrightText: 2013-2019 pancake <pancake@nopcode.org>
+// SPDX-FileCopyrightText: 2024-2025 tushar3q34 <tushar3q34@gmail.com>
+// SPDX-License-Identifier: LGPL-3.0-only
+
+// The types and the families of the instructions of x86.
+package rz_arch
+
+import zydis "rz:arch/odin/zydis"
+
+// The operands can change the type of a jump, a call, a push or a comparison.
+x86_operation_type :: proc "contextless" (mnemonic: zydis.ZydisMnemonic) -> (type: u32, family: Analysis_Op_Family) {
+	switch mnemonic {
+	case zydis.ZYDIS_MNEMONIC_PADDQ,
+	     zydis.ZYDIS_MNEMONIC_PAND,
+	     zydis.ZYDIS_MNEMONIC_PANDN,
+	     zydis.ZYDIS_MNEMONIC_PMADDWD,
+	     zydis.ZYDIS_MNEMONIC_PMULHW,
+	     zydis.ZYDIS_MNEMONIC_PMULLW,
+	     zydis.ZYDIS_MNEMONIC_POR,
+	     zydis.ZYDIS_MNEMONIC_PSLLD,
+	     zydis.ZYDIS_MNEMONIC_PSLLW,
+	     zydis.ZYDIS_MNEMONIC_PSRLQ:
+		return OP_TYPE_NULL, .Mmx
+	case zydis.ZYDIS_MNEMONIC_CVTDQ2PS,
+	     zydis.ZYDIS_MNEMONIC_CVTPD2PS,
+	     zydis.ZYDIS_MNEMONIC_CVTPI2PS,
+	     zydis.ZYDIS_MNEMONIC_CVTPS2DQ,
+	     zydis.ZYDIS_MNEMONIC_CVTPS2PD,
+	     zydis.ZYDIS_MNEMONIC_CVTPS2PI,
+	     zydis.ZYDIS_MNEMONIC_CVTSD2SI,
+	     zydis.ZYDIS_MNEMONIC_CVTSD2SS,
+	     zydis.ZYDIS_MNEMONIC_CVTSI2SS,
+	     zydis.ZYDIS_MNEMONIC_CVTSS2SD,
+	     zydis.ZYDIS_MNEMONIC_CVTSS2SI,
+	     zydis.ZYDIS_MNEMONIC_CVTTPD2DQ,
+	     zydis.ZYDIS_MNEMONIC_DIVPS,
+	     zydis.ZYDIS_MNEMONIC_DIVSS,
+	     zydis.ZYDIS_MNEMONIC_MAXPS,
+	     zydis.ZYDIS_MNEMONIC_MAXSS,
+	     zydis.ZYDIS_MNEMONIC_MINPS,
+	     zydis.ZYDIS_MNEMONIC_MINSS,
+	     zydis.ZYDIS_MNEMONIC_MOVDDUP,
+	     zydis.ZYDIS_MNEMONIC_ORPS,
+	     zydis.ZYDIS_MNEMONIC_PMOVMSKB,
+	     zydis.ZYDIS_MNEMONIC_PSHUFD,
+	     zydis.ZYDIS_MNEMONIC_PSHUFHW,
+	     zydis.ZYDIS_MNEMONIC_PSHUFLW,
+	     zydis.ZYDIS_MNEMONIC_PTEST,
+	     zydis.ZYDIS_MNEMONIC_RCPPS,
+	     zydis.ZYDIS_MNEMONIC_RSQRTPS,
+	     zydis.ZYDIS_MNEMONIC_RSQRTSS,
+	     zydis.ZYDIS_MNEMONIC_SQRTPS,
+	     zydis.ZYDIS_MNEMONIC_SQRTSS,
+	     zydis.ZYDIS_MNEMONIC_SUBPS,
+	     zydis.ZYDIS_MNEMONIC_SUBSS:
+		return OP_TYPE_NULL, .Sse
+	case zydis.ZYDIS_MNEMONIC_FABS:
+		return OP_TYPE_ABS, .Fpu
+	case zydis.ZYDIS_MNEMONIC_TEST:
+		return OP_TYPE_ACMP, .Cpu
+	case zydis.ZYDIS_MNEMONIC_ADC,
+	     zydis.ZYDIS_MNEMONIC_ADD,
+	     zydis.ZYDIS_MNEMONIC_ADDSD,
+	     zydis.ZYDIS_MNEMONIC_ADDSUBPD,
+	     zydis.ZYDIS_MNEMONIC_ADDSUBPS,
+	     zydis.ZYDIS_MNEMONIC_INC,
+	     zydis.ZYDIS_MNEMONIC_XADD:
+		return OP_TYPE_ADD, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FADD,
+	     zydis.ZYDIS_MNEMONIC_FADDP:
+		return OP_TYPE_ADD, .Fpu
+	case zydis.ZYDIS_MNEMONIC_PADDB,
+	     zydis.ZYDIS_MNEMONIC_PADDD,
+	     zydis.ZYDIS_MNEMONIC_PADDSB,
+	     zydis.ZYDIS_MNEMONIC_PADDSW,
+	     zydis.ZYDIS_MNEMONIC_PADDUSB,
+	     zydis.ZYDIS_MNEMONIC_PADDUSW,
+	     zydis.ZYDIS_MNEMONIC_PADDW:
+		return OP_TYPE_ADD, .Mmx
+	case zydis.ZYDIS_MNEMONIC_ADDPD,
+	     zydis.ZYDIS_MNEMONIC_ADDPS,
+	     zydis.ZYDIS_MNEMONIC_ADDSS:
+		return OP_TYPE_ADD, .Sse
+	case zydis.ZYDIS_MNEMONIC_AND,
+	     zydis.ZYDIS_MNEMONIC_ANDN,
+	     zydis.ZYDIS_MNEMONIC_ANDNPD,
+	     zydis.ZYDIS_MNEMONIC_ANDNPS,
+	     zydis.ZYDIS_MNEMONIC_ANDPD,
+	     zydis.ZYDIS_MNEMONIC_PALIGNR,
+	     zydis.ZYDIS_MNEMONIC_VALIGND,
+	     zydis.ZYDIS_MNEMONIC_VALIGNQ,
+	     zydis.ZYDIS_MNEMONIC_VPALIGNR:
+		return OP_TYPE_AND, .Cpu
+	case zydis.ZYDIS_MNEMONIC_ANDPS:
+		return OP_TYPE_AND, .Sse
+	case zydis.ZYDIS_MNEMONIC_JB,
+	     zydis.ZYDIS_MNEMONIC_JBE,
+	     zydis.ZYDIS_MNEMONIC_JCXZ,
+	     zydis.ZYDIS_MNEMONIC_JECXZ,
+	     zydis.ZYDIS_MNEMONIC_JL,
+	     zydis.ZYDIS_MNEMONIC_JLE,
+	     zydis.ZYDIS_MNEMONIC_JNB,
+	     zydis.ZYDIS_MNEMONIC_JNBE,
+	     zydis.ZYDIS_MNEMONIC_JNL,
+	     zydis.ZYDIS_MNEMONIC_JNLE,
+	     zydis.ZYDIS_MNEMONIC_JNO,
+	     zydis.ZYDIS_MNEMONIC_JNP,
+	     zydis.ZYDIS_MNEMONIC_JNS,
+	     zydis.ZYDIS_MNEMONIC_JNZ,
+	     zydis.ZYDIS_MNEMONIC_JO,
+	     zydis.ZYDIS_MNEMONIC_JP,
+	     zydis.ZYDIS_MNEMONIC_JRCXZ,
+	     zydis.ZYDIS_MNEMONIC_JS,
+	     zydis.ZYDIS_MNEMONIC_JZ,
+	     zydis.ZYDIS_MNEMONIC_LOOP,
+	     zydis.ZYDIS_MNEMONIC_LOOPE,
+	     zydis.ZYDIS_MNEMONIC_LOOPNE:
+		return OP_TYPE_CJMP, .Cpu
+	case zydis.ZYDIS_MNEMONIC_CMOVB,
+	     zydis.ZYDIS_MNEMONIC_CMOVBE,
+	     zydis.ZYDIS_MNEMONIC_CMOVL,
+	     zydis.ZYDIS_MNEMONIC_CMOVLE,
+	     zydis.ZYDIS_MNEMONIC_CMOVNB,
+	     zydis.ZYDIS_MNEMONIC_CMOVNBE,
+	     zydis.ZYDIS_MNEMONIC_CMOVNL,
+	     zydis.ZYDIS_MNEMONIC_CMOVNLE,
+	     zydis.ZYDIS_MNEMONIC_CMOVNO,
+	     zydis.ZYDIS_MNEMONIC_CMOVNP,
+	     zydis.ZYDIS_MNEMONIC_CMOVNS,
+	     zydis.ZYDIS_MNEMONIC_CMOVNZ,
+	     zydis.ZYDIS_MNEMONIC_CMOVO,
+	     zydis.ZYDIS_MNEMONIC_CMOVP,
+	     zydis.ZYDIS_MNEMONIC_CMOVS,
+	     zydis.ZYDIS_MNEMONIC_CMOVZ,
+	     zydis.ZYDIS_MNEMONIC_SETB,
+	     zydis.ZYDIS_MNEMONIC_SETBE,
+	     zydis.ZYDIS_MNEMONIC_SETL,
+	     zydis.ZYDIS_MNEMONIC_SETLE,
+	     zydis.ZYDIS_MNEMONIC_SETNB,
+	     zydis.ZYDIS_MNEMONIC_SETNBE,
+	     zydis.ZYDIS_MNEMONIC_SETNL,
+	     zydis.ZYDIS_MNEMONIC_SETNLE,
+	     zydis.ZYDIS_MNEMONIC_SETNO,
+	     zydis.ZYDIS_MNEMONIC_SETNP,
+	     zydis.ZYDIS_MNEMONIC_SETNS,
+	     zydis.ZYDIS_MNEMONIC_SETNZ,
+	     zydis.ZYDIS_MNEMONIC_SETO,
+	     zydis.ZYDIS_MNEMONIC_SETP,
+	     zydis.ZYDIS_MNEMONIC_SETS,
+	     zydis.ZYDIS_MNEMONIC_SETZ:
+		return OP_TYPE_CMOV, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FCMOVB,
+	     zydis.ZYDIS_MNEMONIC_FCMOVBE,
+	     zydis.ZYDIS_MNEMONIC_FCMOVE,
+	     zydis.ZYDIS_MNEMONIC_FCMOVNB,
+	     zydis.ZYDIS_MNEMONIC_FCMOVNBE,
+	     zydis.ZYDIS_MNEMONIC_FCMOVNE,
+	     zydis.ZYDIS_MNEMONIC_FCMOVNU,
+	     zydis.ZYDIS_MNEMONIC_FCMOVU:
+		return OP_TYPE_CMOV, .Fpu
+	case zydis.ZYDIS_MNEMONIC_BT,
+	     zydis.ZYDIS_MNEMONIC_BTC,
+	     zydis.ZYDIS_MNEMONIC_BTR,
+	     zydis.ZYDIS_MNEMONIC_BTS,
+	     zydis.ZYDIS_MNEMONIC_CMP,
+	     zydis.ZYDIS_MNEMONIC_CMPSB,
+	     zydis.ZYDIS_MNEMONIC_CMPSD,
+	     zydis.ZYDIS_MNEMONIC_CMPSQ,
+	     zydis.ZYDIS_MNEMONIC_CMPSW:
+		return OP_TYPE_CMP, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FTST,
+	     zydis.ZYDIS_MNEMONIC_FUCOM,
+	     zydis.ZYDIS_MNEMONIC_FUCOMI,
+	     zydis.ZYDIS_MNEMONIC_FUCOMP,
+	     zydis.ZYDIS_MNEMONIC_FUCOMPP:
+		return OP_TYPE_CMP, .Fpu
+	case zydis.ZYDIS_MNEMONIC_PCMPEQB,
+	     zydis.ZYDIS_MNEMONIC_PCMPEQD,
+	     zydis.ZYDIS_MNEMONIC_PCMPEQW:
+		return OP_TYPE_CMP, .Mmx
+	case zydis.ZYDIS_MNEMONIC_CMPPD,
+	     zydis.ZYDIS_MNEMONIC_CMPPS,
+	     zydis.ZYDIS_MNEMONIC_CMPSS,
+	     zydis.ZYDIS_MNEMONIC_PCMPEQQ,
+	     zydis.ZYDIS_MNEMONIC_PCMPESTRI,
+	     zydis.ZYDIS_MNEMONIC_PCMPESTRM,
+	     zydis.ZYDIS_MNEMONIC_PCMPGTB,
+	     zydis.ZYDIS_MNEMONIC_PCMPGTD,
+	     zydis.ZYDIS_MNEMONIC_PCMPGTQ,
+	     zydis.ZYDIS_MNEMONIC_PCMPGTW,
+	     zydis.ZYDIS_MNEMONIC_PCMPISTRI,
+	     zydis.ZYDIS_MNEMONIC_PCMPISTRM,
+	     zydis.ZYDIS_MNEMONIC_VPCMPB,
+	     zydis.ZYDIS_MNEMONIC_VPCMPD,
+	     zydis.ZYDIS_MNEMONIC_VPCMPEQB,
+	     zydis.ZYDIS_MNEMONIC_VPCMPEQD,
+	     zydis.ZYDIS_MNEMONIC_VPCMPEQQ,
+	     zydis.ZYDIS_MNEMONIC_VPCMPEQW,
+	     zydis.ZYDIS_MNEMONIC_VPCMPESTRI,
+	     zydis.ZYDIS_MNEMONIC_VPCMPESTRM,
+	     zydis.ZYDIS_MNEMONIC_VPCMPGTB,
+	     zydis.ZYDIS_MNEMONIC_VPCMPGTD,
+	     zydis.ZYDIS_MNEMONIC_VPCMPGTQ,
+	     zydis.ZYDIS_MNEMONIC_VPCMPGTW,
+	     zydis.ZYDIS_MNEMONIC_VPCMPISTRI,
+	     zydis.ZYDIS_MNEMONIC_VPCMPISTRM,
+	     zydis.ZYDIS_MNEMONIC_VPCMPQ,
+	     zydis.ZYDIS_MNEMONIC_VPCMPUB,
+	     zydis.ZYDIS_MNEMONIC_VPCMPUD,
+	     zydis.ZYDIS_MNEMONIC_VPCMPUQ,
+	     zydis.ZYDIS_MNEMONIC_VPCMPUW,
+	     zydis.ZYDIS_MNEMONIC_VPCMPW:
+		return OP_TYPE_CMP, .Sse
+	case zydis.ZYDIS_MNEMONIC_DIV,
+	     zydis.ZYDIS_MNEMONIC_IDIV:
+		return OP_TYPE_DIV, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FDIV,
+	     zydis.ZYDIS_MNEMONIC_FDIVP,
+	     zydis.ZYDIS_MNEMONIC_FDIVR,
+	     zydis.ZYDIS_MNEMONIC_FDIVRP,
+	     zydis.ZYDIS_MNEMONIC_FIDIV,
+	     zydis.ZYDIS_MNEMONIC_FIDIVR:
+		return OP_TYPE_DIV, .Fpu
+	case zydis.ZYDIS_MNEMONIC_IN,
+	     zydis.ZYDIS_MNEMONIC_INSB,
+	     zydis.ZYDIS_MNEMONIC_INSD,
+	     zydis.ZYDIS_MNEMONIC_INSW,
+	     zydis.ZYDIS_MNEMONIC_OUT,
+	     zydis.ZYDIS_MNEMONIC_OUTSB,
+	     zydis.ZYDIS_MNEMONIC_OUTSD,
+	     zydis.ZYDIS_MNEMONIC_OUTSW:
+		return OP_TYPE_IO, .Cpu
+	case zydis.ZYDIS_MNEMONIC_LEA:
+		return OP_TYPE_LEA, .Cpu
+	case zydis.ZYDIS_MNEMONIC_LODSB,
+	     zydis.ZYDIS_MNEMONIC_LODSD,
+	     zydis.ZYDIS_MNEMONIC_LODSQ,
+	     zydis.ZYDIS_MNEMONIC_LODSW:
+		return OP_TYPE_LOAD, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FLD,
+	     zydis.ZYDIS_MNEMONIC_FLD1,
+	     zydis.ZYDIS_MNEMONIC_FLDCW,
+	     zydis.ZYDIS_MNEMONIC_FLDENV,
+	     zydis.ZYDIS_MNEMONIC_FLDL2E,
+	     zydis.ZYDIS_MNEMONIC_FLDL2T,
+	     zydis.ZYDIS_MNEMONIC_FLDLG2,
+	     zydis.ZYDIS_MNEMONIC_FLDLN2,
+	     zydis.ZYDIS_MNEMONIC_FLDPI,
+	     zydis.ZYDIS_MNEMONIC_FLDZ:
+		return OP_TYPE_LOAD, .Fpu
+	case zydis.ZYDIS_MNEMONIC_LIDT:
+		return OP_TYPE_LOAD, .Priv
+	case zydis.ZYDIS_MNEMONIC_CLAC,
+	     zydis.ZYDIS_MNEMONIC_CLC,
+	     zydis.ZYDIS_MNEMONIC_CLD,
+	     zydis.ZYDIS_MNEMONIC_CLGI,
+	     zydis.ZYDIS_MNEMONIC_CLTS,
+	     zydis.ZYDIS_MNEMONIC_CLWB,
+	     zydis.ZYDIS_MNEMONIC_CPUID,
+	     zydis.ZYDIS_MNEMONIC_MOV,
+	     zydis.ZYDIS_MNEMONIC_MOVBE,
+	     zydis.ZYDIS_MNEMONIC_MOVDQ2Q,
+	     zydis.ZYDIS_MNEMONIC_MOVHPD,
+	     zydis.ZYDIS_MNEMONIC_MOVHPS,
+	     zydis.ZYDIS_MNEMONIC_MOVLPD,
+	     zydis.ZYDIS_MNEMONIC_MOVLPS,
+	     zydis.ZYDIS_MNEMONIC_MOVSB,
+	     zydis.ZYDIS_MNEMONIC_MOVSD,
+	     zydis.ZYDIS_MNEMONIC_MOVSQ,
+	     zydis.ZYDIS_MNEMONIC_MOVSW,
+	     zydis.ZYDIS_MNEMONIC_MOVSX,
+	     zydis.ZYDIS_MNEMONIC_MOVSXD,
+	     zydis.ZYDIS_MNEMONIC_MOVUPS,
+	     zydis.ZYDIS_MNEMONIC_MOVZX,
+	     zydis.ZYDIS_MNEMONIC_STAC,
+	     zydis.ZYDIS_MNEMONIC_STC,
+	     zydis.ZYDIS_MNEMONIC_STD,
+	     zydis.ZYDIS_MNEMONIC_STGI,
+	     zydis.ZYDIS_MNEMONIC_XCHG:
+		return OP_TYPE_MOV, .Cpu
+	case zydis.ZYDIS_MNEMONIC_AESDEC,
+	     zydis.ZYDIS_MNEMONIC_AESDECLAST,
+	     zydis.ZYDIS_MNEMONIC_AESENC,
+	     zydis.ZYDIS_MNEMONIC_AESENCLAST,
+	     zydis.ZYDIS_MNEMONIC_AESIMC,
+	     zydis.ZYDIS_MNEMONIC_AESKEYGENASSIST,
+	     zydis.ZYDIS_MNEMONIC_CRC32,
+	     zydis.ZYDIS_MNEMONIC_RDMSR,
+	     zydis.ZYDIS_MNEMONIC_RDPMC,
+	     zydis.ZYDIS_MNEMONIC_RDRAND,
+	     zydis.ZYDIS_MNEMONIC_RDSEED,
+	     zydis.ZYDIS_MNEMONIC_RDTSC,
+	     zydis.ZYDIS_MNEMONIC_RDTSCP,
+	     zydis.ZYDIS_MNEMONIC_SHA1MSG1,
+	     zydis.ZYDIS_MNEMONIC_SHA1MSG2,
+	     zydis.ZYDIS_MNEMONIC_SHA1NEXTE,
+	     zydis.ZYDIS_MNEMONIC_SHA1RNDS4,
+	     zydis.ZYDIS_MNEMONIC_SHA256MSG1,
+	     zydis.ZYDIS_MNEMONIC_SHA256MSG2,
+	     zydis.ZYDIS_MNEMONIC_SHA256RNDS2:
+		return OP_TYPE_MOV, .Crypto
+	case zydis.ZYDIS_MNEMONIC_PACKSSDW,
+	     zydis.ZYDIS_MNEMONIC_PACKSSWB,
+	     zydis.ZYDIS_MNEMONIC_PACKUSWB:
+		return OP_TYPE_MOV, .Mmx
+	case zydis.ZYDIS_MNEMONIC_CLI,
+	     zydis.ZYDIS_MNEMONIC_STI:
+		return OP_TYPE_MOV, .Priv
+	case zydis.ZYDIS_MNEMONIC_MOVAPD,
+	     zydis.ZYDIS_MNEMONIC_MOVAPS,
+	     zydis.ZYDIS_MNEMONIC_MOVD,
+	     zydis.ZYDIS_MNEMONIC_MOVNTDQ,
+	     zydis.ZYDIS_MNEMONIC_MOVNTDQA,
+	     zydis.ZYDIS_MNEMONIC_MOVNTI,
+	     zydis.ZYDIS_MNEMONIC_MOVNTPD,
+	     zydis.ZYDIS_MNEMONIC_MOVNTPS,
+	     zydis.ZYDIS_MNEMONIC_MOVNTQ,
+	     zydis.ZYDIS_MNEMONIC_MOVNTSD,
+	     zydis.ZYDIS_MNEMONIC_MOVNTSS,
+	     zydis.ZYDIS_MNEMONIC_MOVQ,
+	     zydis.ZYDIS_MNEMONIC_MOVSS,
+	     zydis.ZYDIS_MNEMONIC_VMOVNTDQ,
+	     zydis.ZYDIS_MNEMONIC_VMOVNTDQA,
+	     zydis.ZYDIS_MNEMONIC_VMOVNTPD,
+	     zydis.ZYDIS_MNEMONIC_VMOVNTPS:
+		return OP_TYPE_MOV, .Sse
+	case zydis.ZYDIS_MNEMONIC_AAM,
+	     zydis.ZYDIS_MNEMONIC_IMUL,
+	     zydis.ZYDIS_MNEMONIC_MUL,
+	     zydis.ZYDIS_MNEMONIC_MULPD,
+	     zydis.ZYDIS_MNEMONIC_MULSD,
+	     zydis.ZYDIS_MNEMONIC_MULX:
+		return OP_TYPE_MUL, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FIMUL,
+	     zydis.ZYDIS_MNEMONIC_FMUL,
+	     zydis.ZYDIS_MNEMONIC_FMULP:
+		return OP_TYPE_MUL, .Fpu
+	case zydis.ZYDIS_MNEMONIC_MULPS,
+	     zydis.ZYDIS_MNEMONIC_MULSS:
+		return OP_TYPE_MUL, .Sse
+	case zydis.ZYDIS_MNEMONIC_NOP,
+	     zydis.ZYDIS_MNEMONIC_PAUSE:
+		return OP_TYPE_NOP, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FNOP:
+		return OP_TYPE_NOP, .Fpu
+	case zydis.ZYDIS_MNEMONIC_LFENCE,
+	     zydis.ZYDIS_MNEMONIC_MFENCE,
+	     zydis.ZYDIS_MNEMONIC_SFENCE:
+		return OP_TYPE_NOP, .Thread
+	case zydis.ZYDIS_MNEMONIC_NOT:
+		return OP_TYPE_NOT, .Cpu
+	case zydis.ZYDIS_MNEMONIC_OR:
+		return OP_TYPE_OR, .Cpu
+	case zydis.ZYDIS_MNEMONIC_LEAVE,
+	     zydis.ZYDIS_MNEMONIC_POP,
+	     zydis.ZYDIS_MNEMONIC_POPF,
+	     zydis.ZYDIS_MNEMONIC_POPFD,
+	     zydis.ZYDIS_MNEMONIC_POPFQ:
+		return OP_TYPE_POP, .Cpu
+	case zydis.ZYDIS_MNEMONIC_RET:
+		return OP_TYPE_RET, .Cpu
+	case zydis.ZYDIS_MNEMONIC_IRET,
+	     zydis.ZYDIS_MNEMONIC_IRETD,
+	     zydis.ZYDIS_MNEMONIC_IRETQ,
+	     zydis.ZYDIS_MNEMONIC_POPAD,
+	     zydis.ZYDIS_MNEMONIC_SYSRET:
+		return OP_TYPE_RET, .Priv
+	case zydis.ZYDIS_MNEMONIC_RCL,
+	     zydis.ZYDIS_MNEMONIC_ROL:
+		return OP_TYPE_ROL, .Cpu
+	case zydis.ZYDIS_MNEMONIC_RCR,
+	     zydis.ZYDIS_MNEMONIC_ROR:
+		return OP_TYPE_ROR, .Cpu
+	case zydis.ZYDIS_MNEMONIC_SALC:
+		return OP_TYPE_SAL, .Cpu
+	case zydis.ZYDIS_MNEMONIC_SAR,
+	     zydis.ZYDIS_MNEMONIC_SARX:
+		return OP_TYPE_SAR, .Cpu
+	case zydis.ZYDIS_MNEMONIC_SHL,
+	     zydis.ZYDIS_MNEMONIC_SHLD,
+	     zydis.ZYDIS_MNEMONIC_SHLX:
+		return OP_TYPE_SHL, .Cpu
+	case zydis.ZYDIS_MNEMONIC_SHR,
+	     zydis.ZYDIS_MNEMONIC_SHRD,
+	     zydis.ZYDIS_MNEMONIC_SHRX:
+		return OP_TYPE_SHR, .Cpu
+	case zydis.ZYDIS_MNEMONIC_STOSB,
+	     zydis.ZYDIS_MNEMONIC_STOSD,
+	     zydis.ZYDIS_MNEMONIC_STOSQ,
+	     zydis.ZYDIS_MNEMONIC_STOSW:
+		return OP_TYPE_STORE, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FBLD,
+	     zydis.ZYDIS_MNEMONIC_FBSTP,
+	     zydis.ZYDIS_MNEMONIC_FCOMPP,
+	     zydis.ZYDIS_MNEMONIC_FDECSTP,
+	     zydis.ZYDIS_MNEMONIC_FEMMS,
+	     zydis.ZYDIS_MNEMONIC_FFREE,
+	     zydis.ZYDIS_MNEMONIC_FFREEP,
+	     zydis.ZYDIS_MNEMONIC_FICOM,
+	     zydis.ZYDIS_MNEMONIC_FICOMP,
+	     zydis.ZYDIS_MNEMONIC_FINCSTP,
+	     zydis.ZYDIS_MNEMONIC_FIST,
+	     zydis.ZYDIS_MNEMONIC_FISTP,
+	     zydis.ZYDIS_MNEMONIC_FISTTP,
+	     zydis.ZYDIS_MNEMONIC_FNCLEX,
+	     zydis.ZYDIS_MNEMONIC_FNINIT,
+	     zydis.ZYDIS_MNEMONIC_FNSAVE,
+	     zydis.ZYDIS_MNEMONIC_FNSTCW,
+	     zydis.ZYDIS_MNEMONIC_FNSTENV,
+	     zydis.ZYDIS_MNEMONIC_FNSTSW,
+	     zydis.ZYDIS_MNEMONIC_FPATAN,
+	     zydis.ZYDIS_MNEMONIC_FPREM,
+	     zydis.ZYDIS_MNEMONIC_FPREM1,
+	     zydis.ZYDIS_MNEMONIC_FPTAN,
+	     zydis.ZYDIS_MNEMONIC_FRNDINT,
+	     zydis.ZYDIS_MNEMONIC_FRSTOR,
+	     zydis.ZYDIS_MNEMONIC_FSCALE,
+	     zydis.ZYDIS_MNEMONIC_FSETPM287_NOP,
+	     zydis.ZYDIS_MNEMONIC_FSINCOS,
+	     zydis.ZYDIS_MNEMONIC_FSQRT,
+	     zydis.ZYDIS_MNEMONIC_FST,
+	     zydis.ZYDIS_MNEMONIC_FSTP,
+	     zydis.ZYDIS_MNEMONIC_FSTPNCE,
+	     zydis.ZYDIS_MNEMONIC_FXAM,
+	     zydis.ZYDIS_MNEMONIC_FXCH,
+	     zydis.ZYDIS_MNEMONIC_FXRSTOR,
+	     zydis.ZYDIS_MNEMONIC_FXRSTOR64,
+	     zydis.ZYDIS_MNEMONIC_FXSAVE,
+	     zydis.ZYDIS_MNEMONIC_FXSAVE64,
+	     zydis.ZYDIS_MNEMONIC_FXTRACT,
+	     zydis.ZYDIS_MNEMONIC_FYL2X,
+	     zydis.ZYDIS_MNEMONIC_FYL2XP1:
+		return OP_TYPE_STORE, .Fpu
+	case zydis.ZYDIS_MNEMONIC_SIDT:
+		return OP_TYPE_STORE, .Priv
+	case zydis.ZYDIS_MNEMONIC_DEC,
+	     zydis.ZYDIS_MNEMONIC_NEG,
+	     zydis.ZYDIS_MNEMONIC_PSUBQ,
+	     zydis.ZYDIS_MNEMONIC_PSUBUSB,
+	     zydis.ZYDIS_MNEMONIC_PSUBUSW,
+	     zydis.ZYDIS_MNEMONIC_SBB,
+	     zydis.ZYDIS_MNEMONIC_SUB:
+		return OP_TYPE_SUB, .Cpu
+	case zydis.ZYDIS_MNEMONIC_FISUB,
+	     zydis.ZYDIS_MNEMONIC_FISUBR,
+	     zydis.ZYDIS_MNEMONIC_FSUB,
+	     zydis.ZYDIS_MNEMONIC_FSUBP,
+	     zydis.ZYDIS_MNEMONIC_FSUBR,
+	     zydis.ZYDIS_MNEMONIC_FSUBRP:
+		return OP_TYPE_SUB, .Fpu
+	case zydis.ZYDIS_MNEMONIC_PSUBB,
+	     zydis.ZYDIS_MNEMONIC_PSUBD,
+	     zydis.ZYDIS_MNEMONIC_PSUBSB,
+	     zydis.ZYDIS_MNEMONIC_PSUBSW,
+	     zydis.ZYDIS_MNEMONIC_PSUBW:
+		return OP_TYPE_SUB, .Mmx
+	case zydis.ZYDIS_MNEMONIC_INT,
+	     zydis.ZYDIS_MNEMONIC_INT1,
+	     zydis.ZYDIS_MNEMONIC_INTO,
+	     zydis.ZYDIS_MNEMONIC_SYSCALL,
+	     zydis.ZYDIS_MNEMONIC_SYSENTER:
+		return OP_TYPE_SWI, .Cpu
+	case zydis.ZYDIS_MNEMONIC_SYSEXIT:
+		return OP_TYPE_SWI, .Priv
+	case zydis.ZYDIS_MNEMONIC_HLT,
+	     zydis.ZYDIS_MNEMONIC_INT3,
+	     zydis.ZYDIS_MNEMONIC_UD0,
+	     zydis.ZYDIS_MNEMONIC_UD2,
+	     zydis.ZYDIS_MNEMONIC_VMCALL,
+	     zydis.ZYDIS_MNEMONIC_VMMCALL:
+		return OP_TYPE_TRAP, .Cpu
+	case zydis.ZYDIS_MNEMONIC_CALL:
+		return OP_TYPE_UCALL, .Cpu
+	case zydis.ZYDIS_MNEMONIC_JMP:
+		return OP_TYPE_UJMP, .Cpu
+	case zydis.ZYDIS_MNEMONIC_ENTER,
+	     zydis.ZYDIS_MNEMONIC_PUSH,
+	     zydis.ZYDIS_MNEMONIC_PUSHAD,
+	     zydis.ZYDIS_MNEMONIC_PUSHF,
+	     zydis.ZYDIS_MNEMONIC_PUSHFD,
+	     zydis.ZYDIS_MNEMONIC_PUSHFQ:
+		return OP_TYPE_UPUSH, .Cpu
+	case zydis.ZYDIS_MNEMONIC_KXORW,
+	     zydis.ZYDIS_MNEMONIC_VPXOR,
+	     zydis.ZYDIS_MNEMONIC_VPXORD,
+	     zydis.ZYDIS_MNEMONIC_VPXORQ,
+	     zydis.ZYDIS_MNEMONIC_VXORPD,
+	     zydis.ZYDIS_MNEMONIC_VXORPS,
+	     zydis.ZYDIS_MNEMONIC_XOR,
+	     zydis.ZYDIS_MNEMONIC_XORPS:
+		return OP_TYPE_XOR, .Cpu
+	case zydis.ZYDIS_MNEMONIC_PXOR:
+		return OP_TYPE_XOR, .Mmx
+	}
+	return OP_TYPE_NULL, .Cpu
+}

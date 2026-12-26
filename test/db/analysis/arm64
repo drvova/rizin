@@ -263,7 +263,7 @@ EOF
 EXPECT=<<EOF
 afvR
    var_10h  0x18,0x1c
-   var_20h
+   var_20h  0x24
     var_8h  0x1c
 afvW
    var_10h  0x14
@@ -386,8 +386,8 @@ FILE=malloc://1024
 ARGS=-a arm -b 64 -m 0xffffffc000081000
 CMDS=<<EOF
 e cfg.bigendian=false
-wx 081140f94000001840000058400000984000001c4000005c4000009c
-ao 7~ptr,disasm
+wx 081140f94000001840000058400000984000001c4000005c4000009c5d0000585e000058
+ao 9~ptr,disasm
 EOF
 EXPECT=<<EOF
 disasm: ldr x8, [x8, 0x20]
@@ -410,6 +410,12 @@ refptr: 8
 disasm: ldr q0, 0xffffffc000081020
 ptr: 0xffffffc000081020
 refptr: 16
+disasm: ldr fp, 0xffffffc000081024
+ptr: 0xffffffc000081024
+refptr: 8
+disasm: ldr lr, 0xffffffc000081028
+ptr: 0xffffffc000081028
+refptr: 8
 EOF
 RUN
 
@@ -453,5 +459,58 @@ ldrsb x2, [var_50h]
 ldrsh x3, [var_4eh]
 add sp, sp, 0x60
 ret
+EOF
+RUN
+
+NAME=arm64 post-indexed accesses move the stack pointer
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+s 0x100
+wx fd7bc1a8 # ldp x29, x30, [sp], #16
+aoj 1~{[0].stackptr}
+wx e00782a8 # stp x0, x1, [sp], #32
+aoj 1~{[0].stackptr}
+wx e00701f8 # str x0, [sp], #16
+aoj 1~{[0].stackptr}
+EOF
+EXPECT=<<EOF
+-16
+-32
+-16
+EOF
+RUN
+
+NAME=arm64 branch to the address 4 is no return
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+s 0x100
+wx c1ffff17 # b 4
+aoj 1~{[0].type}
+aoj 1~{[0].jump}
+EOF
+EXPECT=<<EOF
+jmp
+4
+EOF
+RUN
+
+NAME=RzIL of clz and cls to the zero register
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+wx 3f10c0da3f14c05a # clz xzr, x1; cls wzr, w1
+aoi 2
+echo done
+EOF
+EXPECT=<<EOF
+done
 EOF
 RUN

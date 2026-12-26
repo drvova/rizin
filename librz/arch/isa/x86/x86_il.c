@@ -39,6 +39,10 @@
 		"st6", /* X86_REG_ST6 */ \
 		"st7" /* X86_REG_ST6 */
 
+#define CONTROL_AND_DEBUG_REGS \
+	"cr0", "cr1", "cr2", "cr3", "cr4", "cr5", "cr6", "cr7", \
+		"dr0", "dr1", "dr2", "dr3", "dr4", "dr5", "dr6", "dr7"
+
 /* SSE registers (xmm0-xmm7 are the only ones present in the reg profile). */
 #define XMM_REGS \
 	"xmm0", /* X86_REG_XMM0 */ \
@@ -84,8 +88,8 @@ const char *x86_bound_regs_32[] = {
 	"ac", /* X86_EFLAGS_AC */
 	"fs", /* X86_REG_FS */
 	"gs", /* X86_REG_GS */
-	"cr0", /* X86_REG_CR0 */
-	"dr0", /* X86_REG_DR0 */
+	CONTROL_AND_DEBUG_REGS,
+	FPU_REGS,
 	XMM_REGS,
 	NULL
 };
@@ -116,8 +120,9 @@ const char *x86_bound_regs_64[] = {
 	"ac", /* X86_EFLAGS_AC */
 	"fs", /* X86_REG_FS */
 	"gs", /* X86_REG_GS */
-	"cr0", /* X86_REG_CR0 */
-	"dr0", /* X86_REG_DR0 */
+	"fs_base",
+	"gs_base",
+	CONTROL_AND_DEBUG_REGS,
 	FPU_REGS,
 	XMM_REGS,
 	NULL
@@ -128,7 +133,7 @@ typedef RzILOpEffect *(*x86_il_ins)(const X86ILIns *, ut64, RzAnalysis *, X86ILC
 /**
  * \brief RzIL handlers for x86 instructions
  */
-x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
+x86_il_ins x86_ins[X86_INS_MAX_VALUE + 1] = {
 	[X86_INS_INVALID] = x86_il_invalid,
 	[X86_INS_AAA] = x86_il_aaa,
 	[X86_INS_AAD] = x86_il_aad,
@@ -229,7 +234,8 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_PUSHF] = x86_il_pushf,
 	[X86_INS_PUSHFD] = x86_il_pushfd,
 	[X86_INS_PUSHFQ] = x86_il_pushfq,
-	[X86_INS_PUSHAD] = x86_il_pushaw,
+	[X86_INS_PUSHA] = x86_il_pusha,
+	[X86_INS_PUSHAD] = x86_il_pusha,
 	[X86_INS_RCL] = x86_il_rcl,
 	[X86_INS_RCR] = x86_il_rcr,
 	[X86_INS_ROL] = x86_il_rol,
@@ -359,9 +365,54 @@ void label_int(RzILVM *vm, RzILOpEffect *op);
 void label_halt(RzILVM *vm, RzILOpEffect *op);
 void label_port(RzILVM *vm, RzILOpEffect *op);
 
+/**
+ * \brief Whether the IL has the register \p reg, see the lists of bound registers
+ */
+static bool x86_il_has_register(X86Reg reg, int bits) {
+	const ZyanI8 id = ZydisRegisterGetId(reg);
+	switch (ZydisRegisterGetClass(reg)) {
+	case ZYDIS_REGCLASS_GPR32:
+	case ZYDIS_REGCLASS_X87:
+		return bits != 16;
+	case ZYDIS_REGCLASS_SEGMENT:
+		return bits != 16 || (reg != X86_REG_FS && reg != X86_REG_GS);
+	case ZYDIS_REGCLASS_XMM:
+	case ZYDIS_REGCLASS_CONTROL:
+	case ZYDIS_REGCLASS_DEBUG:
+		return bits != 16 && id < 8;
+	default:
+		return true;
+	}
+}
+
+/**
+ * \brief Whether \p ins only uses registers that exist in the IL
+ *
+ * The real mode profile has the registers of a CPU with 16 bits and no FPU, but the instructions
+ * can use the ones of later CPUs.
+ */
+static bool x86_il_has_registers(const X86ILIns *ins, int bits) {
+	if (bits == 16 && (ins->mnem == X86_INS_STAC || (ins->structure->meta.category == ZYDIS_CATEGORY_X87_ALU && ins->mnem != X86_INS_FWAIT && ins->mnem != X86_INS_FNOP))) {
+		return false;
+	}
+	for (size_t i = 0; i < ins->structure->operand_count; i++) {
+		const X86Op *op = &ins->operands[i];
+		if (op->type == X86_OP_REG && !x86_il_has_register(op->reg.value, bits)) {
+			return false;
+		}
+		if (op->type == X86_OP_MEM &&
+			!(x86_il_has_register(op->mem.segment, bits) &&
+				x86_il_has_register(op->mem.base, bits) &&
+				x86_il_has_register(op->mem.index, bits))) {
+			return false;
+		}
+	}
+	return true;
+}
+
 RZ_IPI bool rz_x86_il_opcode(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *aop, ut64 pc, RZ_BORROW RZ_NONNULL const X86ILIns *ins) {
 	rz_return_val_if_fail(analysis && aop && ins && ins->ins_size > 0, false);
-	if (ins->mnem >= X86_INS_MAX_VALUE) {
+	if (ins->mnem > X86_INS_MAX_VALUE) {
 		RZ_LOG_ERROR("RzIL: x86: Invalid instruction type %d\n", ins->mnem);
 		return false;
 	}
@@ -369,7 +420,7 @@ RZ_IPI bool rz_x86_il_opcode(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnaly
 	x86_il_ins lifter = x86_ins[ins->mnem];
 
 	RzILOpEffect *lifted;
-	if (!lifter) {
+	if (!lifter || !x86_il_has_registers(ins, analysis->bits)) {
 		/* For unimplemented instructions */
 		lifter = x86_il_unimpl;
 	}

@@ -1987,7 +1987,7 @@ EXPECT=<<EOF
     "description": "push flags register onto the stack",
     "mnemonic": "pushf",
     "mask": "ffff",
-    "esil": "8,rsp,-=,eflags,rsp,=[8]",
+    "esil": "2,rsp,-=,eflags,rsp,=[2]",
     "rzil": {
       "opcode": "seq",
       "x": {
@@ -2001,7 +2001,7 @@ EXPECT=<<EOF
           },
           "y": {
             "opcode": "bitv",
-            "bits": "0x8",
+            "bits": "0x2",
             "len": 64
           }
         }
@@ -2252,7 +2252,7 @@ EXPECT=<<EOF
                                     "opcode": "ite",
                                     "condition": {
                                       "opcode": "var",
-                                      "value": "zf"
+                                      "value": "sf"
                                     },
                                     "x": {
                                       "opcode": "bitv",
@@ -4707,5 +4707,38 @@ var int32_t var_1fc8h @ stack - 0x1fc8
 arg int64_t arg1 @ rdi
 var int32_t var_1fc8h @ stack - 0x1fc8
 arg int64_t arg1 @ rdi
+EOF
+RUN
+
+NAME=x86_64 aoj SIB byte
+FILE=malloc://128
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 8b448810
+aoj~{[0].opex}
+wx 8b0424
+aoj~{[0].opex}
+EOF
+EXPECT=<<EOF
+{"operands":[{"type":"reg","value":"eax","write":true,"nbits":32},{"type":"mem","segment":"ds","base":"rax","index":"rcx","scale":4,"disp":16,"read":true,"nbits":32}],"modrm":true,"sib":136,"disp":16,"sib_scale":4,"sib_index":"rcx","sib_base":"rax"}
+{"operands":[{"type":"reg","value":"eax","write":true,"nbits":32},{"type":"mem","segment":"ss","base":"rsp","scale":0,"disp":0,"read":true,"nbits":32}],"sib":36,"sib_base":"rsp"}
+EOF
+RUN
+
+NAME=x86_64 family of locked instructions
+FILE=malloc://128
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx f00108f00fc108f0f610f08708
+aoj 4~{[0].family}
+aoj 4~{[1].family}
+aoj 4~{[2].family}
+aoj 4~{[3].family}
+EOF
+EXPECT=<<EOF
+thread
+thread
+thread
+thread
 EOF
 RUN

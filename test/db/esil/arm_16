@@ -1162,3 +1162,117 @@ cpsr = 0xf90f0000
 sp = 0x00001000
 EOF
 RUN
+
+NAME=flags of additions, subtractions and shifts
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx 8818 # adds r0, r1, r2
+ar pc=0
+ar r1=0xffffffff
+ar r2=1
+aes
+ar r0
+ar zf
+ar cf
+ar nf
+ar vf
+wx 481e # subs r0, r1, #1
+ar pc=0
+ar r1=0
+aes
+ar r0
+ar zf
+ar cf
+ar nf
+ar vf
+wx 8840 # lsls r0, r1
+ar pc=0
+ar r0=1
+ar r1=0x20
+ar cf=0
+aes
+ar r0
+ar zf
+ar cf
+wx 4810 # asrs r0, r1, #1
+ar pc=0
+ar r1=0x80000001
+ar cf=0
+aes
+ar r0
+ar zf
+ar cf
+ar nf
+EOF
+EXPECT=<<EOF
+r0 = 0x00000000
+zf = 0x1
+cf = 0x1
+nf = 0x0
+vf = 0x0
+r0 = 0xffffffff
+zf = 0x0
+cf = 0x0
+nf = 0x1
+vf = 0x0
+r0 = 0x00000000
+zf = 0x1
+cf = 0x1
+r0 = 0xc0000000
+zf = 0x0
+cf = 0x1
+nf = 0x1
+EOF
+RUN
+
+NAME=table branches
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx dfe800f0 # tbb [pc, r0]
+ar pc=0
+ar r0=0x11
+aes
+ar pc
+wx d1e812f0 # tbh [r1, r2, lsl #1]
+ar pc=0
+ar r1=0x100
+ar r2=1
+aes
+ar pc
+EOF
+EXPECT=<<EOF
+pc = 0x0000000a
+pc = 0x00000004
+EOF
+RUN
+
+NAME=movs of a low register
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e cfg.bigendian=false
+wx 3200 # movs r2, r6
+ar pc=0
+ar r6=0x80000000
+aes
+ar r2
+ar nf
+aoj 1~{[0].type}
+EOF
+EXPECT=<<EOF
+r2 = 0x80000000
+nf = 0x1
+mov
+EOF
+RUN

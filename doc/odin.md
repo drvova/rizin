@@ -26,7 +26,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | Library | Odin package | Ported C files |
 | --- | --- | --- |
 | `rz_util` | [librz/util/odin](../librz/util/odin) | all except the files below, with `sdb` |
-| `rz_arch` | [librz/arch/odin](../librz/arch/odin) | all which do not belong to one architecture, and 57 architectures, see below |
+| `rz_arch` | [librz/arch/odin](../librz/arch/odin) | all which do not belong to one architecture, and 59 architectures, see below |
 | `rz_bin` | [librz/bin/odin](../librz/bin/odin) | all; `libmspack`, `lz4`, `yxml` and `zstd` come from `subprojects` |
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
 | `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
@@ -174,4 +174,5 @@ imports. Import Capstone as `rz:arch/odin/capstone`. `sys/odin_c_bindings.py`
 generates this package from the headers which the build uses, because the layout
 and the numbers depend on the version. `use_odin` needs the features of
 `-Duse_capstone_version=next`, which is the default. `capstone.odin` in `rz_arch`
-has what the plugins share.
+has what the plugins share. Zydis is `rz:arch/odin/zydis`, generated in the same
+way.

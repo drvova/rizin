@@ -330,7 +330,10 @@ static RzILOpBitVector *reg_extend(ut32 dst_bits, arm64_extender ext, RZ_OWN RzI
 	return is_signed ? SIGNED(dst_bits, reg) : reg;
 }
 
-static RzILOpBitVector *apply_shift(arm64_shifter sft, ut32 dist, RZ_OWN RzILOpBitVector *v) {
+/**
+ * Shift \p v, which has the size \p bits, by the constant \p dist
+ */
+static RzILOpBitVector *apply_shift(arm64_shifter sft, ut32 dist, RZ_OWN RzILOpBitVector *v, ut32 bits) {
 	if (!dist) {
 		return v;
 	}
@@ -341,6 +344,8 @@ static RzILOpBitVector *apply_shift(arm64_shifter sft, ut32 dist, RZ_OWN RzILOpB
 		return SHIFTR0(v, UN(6, dist));
 	case ARM64_SFT_ASR:
 		return SHIFTRA(v, UN(6, dist));
+	case ARM64_SFT_ROR:
+		return LOGOR(SHIFTR0(v, UN(6, dist)), SHIFTL0(DUP(v), UN(6, bits - dist)));
 	default:
 		return v;
 	}
@@ -373,7 +378,7 @@ static RzILOpBitVector *arg_mem(RzILOpBitVector *base_plus_disp, cs_arm64_op *op
 	}
 	RzILOpBitVector *index = read_reg(op->mem.index);
 	index = reg_extend(64, op->ext, index, reg_bits(op->mem.index));
-	index = apply_shift(op->shift.type, op->shift.value, index);
+	index = apply_shift(op->shift.type, op->shift.value, index, 64);
 	return ADD(base_plus_disp, index);
 }
 
@@ -401,7 +406,7 @@ static RzILOpBitVector *arg(RZ_BORROW cs_insn *insn, size_t n, RZ_OUT ut32 *bits
 		if (!r) {
 			return NULL;
 		}
-		return apply_shift(op->shift.type, op->shift.value, reg_extend(bits_requested, op->ext, r, REGBITS(n)));
+		return apply_shift(op->shift.type, op->shift.value, reg_extend(bits_requested, op->ext, r, REGBITS(n)), bits_requested);
 	}
 	case ARM64_OP_IMM: {
 		if (!bits_requested) {
@@ -500,18 +505,20 @@ static RzILOpEffect *add_sub(cs_insn *insn) {
 		res = SUB(res, ITE(VARG("cf"), UN(bits, 0), UN(bits, 1)));
 		with_carry = true;
 	}
-	RzILOpEffect *set = write_reg(REGID(0), res);
-	bool update_flags = insn->detail->arm64.update_flags;
-	if (update_flags) {
-		return SEQ6(
-			SETL("a", DUP(a)),
-			SETL("b", DUP(b)),
-			set,
-			SETG("cf", (is_sub ? sub_carry : add_carry)(VARL("a"), VARL("b"), with_carry, bits)),
-			SETG("vf", (is_sub ? sub_overflow : add_overflow)(VARL("a"), VARL("b"), REG(0))),
-			update_flags_zn(REG(0)));
+	if (!insn->detail->arm64.update_flags) {
+		return write_reg(REGID(0), res);
 	}
-	return set;
+	// Without a register for the result, the flags are still computed from it.
+	bool discard = REGID(0) == ARM64_REG_XZR || REGID(0) == ARM64_REG_WZR;
+	RzILOpEffect *set_a = SETL("a", DUP(a));
+	RzILOpEffect *set_b = SETL("b", DUP(b));
+	return SEQ6(
+		set_a,
+		set_b,
+		discard ? SETL("r", res) : write_reg(REGID(0), res),
+		SETG("cf", (is_sub ? sub_carry : add_carry)(VARL("a"), VARL("b"), with_carry, bits)),
+		SETG("vf", (is_sub ? sub_overflow : add_overflow)(VARL("a"), VARL("b"), discard ? VARL("r") : REG(0))),
+		update_flags_zn(discard ? VARL("r") : REG(0)));
 }
 
 /**
@@ -657,6 +664,13 @@ static RzILOpEffect *bl(cs_insn *insn) {
 	if (!a) {
 		return NULL;
 	}
+	if (ISREG(0) && REGID(0) == ARM64_REG_LR) {
+		// The target is read before the return address replaces it.
+		return SEQ3(
+			SETL("target", a),
+			SETG("x30", U64(insn->address + 4)),
+			JMP(VARL("target")));
+	}
 	return SEQ2(
 		SETG("x30", U64(insn->address + 4)),
 		JMP(a));
@@ -675,41 +689,50 @@ static RzILOpEffect *bfm(cs_insn *insn) {
 	if (!a) {
 		return NULL;
 	}
+#if CS_NEXT_VERSION < 6
 	if (ISIMM(1) && ISIMM(2)) {
 		// bfc
 		ut64 mask = rz_num_bitmask(IMM(2)) << RZ_MIN(63, IMM(1));
-		return write_reg(REGID(0), LOGAND(a, UN(bits, mask)));
+		return write_reg(REGID(0), LOGAND(a, UN(bits, ~mask)));
 	}
+#endif
 	RzILOpBitVector *b = ARG(1, &bits);
 	if (!b) {
+		rz_il_op_pure_free(a);
 		return NULL;
 	}
 #if CS_NEXT_VERSION < 6
-	ut64 mask_base = rz_num_bitmask(IMM(3));
-	ut64 mask = mask_base << RZ_MIN(63, IMM(2));
-	if (insn->id == ARM64_INS_BFI) {
-		return write_reg(REGID(0), LOGOR(LOGAND(a, UN(bits, ~mask)), SHIFTL0(LOGAND(b, UN(bits, mask_base)), UN(6, IMM(2)))));
-	}
-	// insn->id == ARM64_INS_BFXIL
-	return write_reg(REGID(0), LOGOR(LOGAND(a, UN(bits, ~mask_base)), SHIFTR0(LOGAND(b, UN(bits, mask)), UN(6, IMM(2)))));
-#else
 	ut64 lsb = IMM(2);
 	ut64 width = IMM(3);
-	if (insn->alias_id == AARCH64_INS_ALIAS_BFI) {
-		width += 1;
-		// TODO Mod depends on (sf && N) bits
-		lsb = -lsb % 32;
-		ut64 mask_base = rz_num_bitmask(width);
-		ut64 mask = mask_base << RZ_MIN(63, lsb);
-		return write_reg(REGID(0), LOGOR(LOGAND(a, UN(bits, ~mask)), SHIFTL0(LOGAND(b, UN(bits, mask_base)), UN(6, lsb))));
+	bool is_insert = insn->id == ARM64_INS_BFI;
+#else
+	// The operands are the ones of bfm: immr and imms
+	ut64 lsb = IMM(2);
+	ut64 width = IMM(3) + 1;
+	bool is_insert = insn->alias_id == AARCH64_INS_ALIAS_BFI;
+	if (is_insert || insn->alias_id == AARCH64_INS_ALIAS_BFC) {
+		lsb = (bits - lsb) % bits;
 	} else if (insn->alias_id == AARCH64_INS_ALIAS_BFXIL) {
-		width = width - lsb + 1;
-		ut64 mask_base = rz_num_bitmask(width);
-		ut64 mask = mask_base << RZ_MIN(63, lsb);
-		return write_reg(REGID(0), LOGOR(LOGAND(a, UN(bits, ~mask_base)), SHIFTR0(LOGAND(b, UN(bits, mask)), UN(6, lsb))));
+		width -= lsb;
+	} else {
+		rz_il_op_pure_free(a);
+		rz_il_op_pure_free(b);
+		return NULL;
 	}
-	return NULL;
 #endif
+	ut64 mask_base = rz_num_bitmask(width);
+	ut64 mask = mask_base << RZ_MIN(63, lsb);
+#if CS_NEXT_VERSION >= 6
+	if (insn->alias_id == AARCH64_INS_ALIAS_BFC) {
+		rz_il_op_pure_free(b);
+		return write_reg(REGID(0), LOGAND(a, UN(bits, ~mask)));
+	}
+#endif
+	if (is_insert) {
+		return write_reg(REGID(0), LOGOR(LOGAND(a, UN(bits, ~mask)), SHIFTL0(LOGAND(b, UN(bits, mask_base)), UN(6, lsb))));
+	}
+	// bfxil
+	return write_reg(REGID(0), LOGOR(LOGAND(a, UN(bits, ~mask_base)), SHIFTR0(LOGAND(b, UN(bits, mask)), UN(6, lsb))));
 }
 
 /**
@@ -1040,6 +1063,11 @@ static RzILOpEffect *cls(cs_insn *insn) {
 	if (!v) {
 		return NULL;
 	}
+	RzILOpEffect *eff = write_reg(REGID(0), VARL("i"));
+	if (!eff) {
+		rz_il_op_pure_free(v);
+		return NULL;
+	}
 	return SEQ5(
 		SETL("v", v),
 		SETL("i", SN(bits, -1)),
@@ -1048,7 +1076,7 @@ static RzILOpEffect *cls(cs_insn *insn) {
 			SEQ2(
 				SETL("v", SHIFTL(INV(VARL("msb")), VARL("v"), UN(6, 1))),
 				SETL("i", ADD(VARL("i"), UN(bits, 1))))),
-		write_reg(REGID(0), VARL("i")));
+		eff);
 }
 
 /**
@@ -1064,6 +1092,11 @@ static RzILOpEffect *clz(cs_insn *insn) {
 	if (!v) {
 		return NULL;
 	}
+	RzILOpEffect *eff = write_reg(REGID(0), VARL("i"));
+	if (!eff) {
+		rz_il_op_pure_free(v);
+		return NULL;
+	}
 	return SEQ4(
 		SETL("v", v),
 		SETL("i", UN(bits, bits)),
@@ -1071,7 +1104,7 @@ static RzILOpEffect *clz(cs_insn *insn) {
 			SEQ2(
 				SETL("v", SHIFTR0(VARL("v"), UN(6, 1))),
 				SETL("i", SUB(VARL("i"), UN(bits, 1))))),
-		write_reg(REGID(0), VARL("i")));
+		eff);
 }
 
 /**
@@ -1151,7 +1184,12 @@ static RzILOpEffect *writeback(cs_insn *insn, size_t addr_op, RZ_BORROW RzILOpBi
 	RzILOpBitVector *wbaddr = DUP(addr);
 	if (ISPOSTINDEX64()) {
 		// post-index
+#if CS_NEXT_VERSION < 6
+		// The displacement is an operand of its own.
+		st64 disp = IMM(addr_op + 1);
+#else
 		st64 disp = MEMDISP(addr_op);
+#endif
 		if (disp > 0) {
 			wbaddr = ADD(wbaddr, U64(disp));
 		} else if (disp < 0) {
@@ -1704,10 +1742,13 @@ static RzILOpEffect *ldadd(cs_insn *insn) {
 		}
 		arm64_reg dst_reg = REGID(1);
 		dst_reg = xreg_of_reg(dst_reg);
-		ld_eff = write_reg(dst_reg, loadsz != 64 ? UNSIGNED(64, VARL("old")) : VARL("old"));
-		if (!ld_eff) {
-			rz_il_op_pure_free(addr);
-			return NULL;
+		// STADD... is LDADD... with the zero register in newer versions of Capstone
+		if (dst_reg != ARM64_REG_XZR) {
+			ld_eff = write_reg(dst_reg, loadsz != 64 ? UNSIGNED(64, VARL("old")) : VARL("old"));
+			if (!ld_eff) {
+				rz_il_op_pure_free(addr);
+				return NULL;
+			}
 		}
 	}
 	RzILOpBitVector *res = read_reg(addend_reg);
@@ -1770,6 +1811,9 @@ static RzILOpEffect *madd(cs_insn *insn) {
 	RzILOpBitVector *mb = ARG(2, &bits);
 	RzILOpBitVector *addend = ARG(3, &bits);
 	if (!ma || !mb || !addend) {
+		rz_il_op_pure_free(ma);
+		rz_il_op_pure_free(mb);
+		rz_il_op_pure_free(addend);
 		return NULL;
 	}
 	RzILOpBitVector *res;
@@ -1824,8 +1868,8 @@ static RzILOpEffect *mov(cs_insn *insn) {
 		return NULL;
 	}
 #if CS_NEXT_VERSION < 6
-	if (ISIMM(1) && IMM(1) == 0 && !strcmp(insn->mnemonic, "movn")) {
-		// Capstone bug making 0000a012 indistinguishable from 0000a052
+	if (ISIMM(1) && !strcmp(insn->mnemonic, "movn")) {
+		// Capstone bug making 0000a012 indistinguishable from 0000a052 and e0ff9f12 from e0ff9f52
 		// https://github.com/capstone-engine/capstone/issues/1857
 		return movn(insn);
 	}
@@ -1986,25 +2030,21 @@ static RzILOpEffect *usbfm(cs_insn *insn) {
 	bool is_signed = insn->id == ARM64_INS_SBFX || insn->id == ARM64_INS_SBFIZ;
 #else
 	if (insn->alias_id == AARCH64_INS_ALIAS_SBFIZ || insn->alias_id == AARCH64_INS_ALIAS_UBFIZ) {
-		// TODO: modulo usage depends on N and SF bit.
-		// sf == 0 && N == 0 => mod 32.
-		// sf == 1 && N == 1 => mod 64.
+		// The operands are the ones of sbfm and ubfm: immr and imms
 		width += 1;
-		lsb = -lsb % 64;
+		lsb = (bits - lsb) % bits;
 		res = SHIFTL0(UNSIGNED(width + lsb, src), UN(6, lsb));
 	} else if (insn->alias_id == AARCH64_INS_ALIAS_SBFX || insn->alias_id == AARCH64_INS_ALIAS_UBFX) {
 		width = width - lsb + 1;
 		res = UNSIGNED(width, SHIFTR0(src, UN(6, lsb)));
 	} else if (insn->alias_id == AARCH64_INS_ALIAS_LSL) {
-		// imms != 0x1f => mod 32
-		// imms != 0x3f => mod 64
-		ut32 m = IMM(3) != 0x1f ? 32 : 64;
-		return write_reg(REGID(0), SHIFTL0(src, UN(6, -IMM(2) % m)));
+		return write_reg(REGID(0), SHIFTL0(src, UN(6, (bits - lsb) % bits)));
 	} else if (insn->alias_id == AARCH64_INS_ALIAS_LSR) {
 		return write_reg(REGID(0), SHIFTR0(src, UN(6, IMM(2))));
 	} else if (insn->alias_id == AARCH64_INS_ALIAS_ASR) {
 		return write_reg(REGID(0), SHIFTR(MSB(src), DUP(src), UN(6, IMM(2))));
 	} else {
+		rz_il_op_pure_free(src);
 		return NULL;
 	}
 	bool is_signed = insn->alias_id == AARCH64_INS_ALIAS_SBFX || insn->alias_id == AARCH64_INS_ALIAS_SBFIZ;
@@ -2101,17 +2141,15 @@ static RzILOpEffect *mvn(cs_insn *insn) {
 		return NULL;
 	}
 	if (insn->detail->arm64.update_flags) {
-		// MSVC pre-processor can't parse "#if CS_NEXT... SETG(...) ..." if it is inlined.
-		// So we define a variable here. Otherwise we get "error C2121".
 #if CS_NEXT_VERSION < 6
-		RzILOpEffect *set_cf = SETG("cf", sub_carry(UN(bits, 0), VARL("b"), insn->id == ARM64_INS_NGC, bits));
+		bool with_carry = insn->id == ARM64_INS_NGC || insn->id == ARM64_INS_NGCS;
 #else
-		RzILOpEffect *set_cf = SETG("cf", sub_carry(UN(bits, 0), VARL("b"), insn->alias_id == AARCH64_INS_ALIAS_NGC, bits));
+		bool with_carry = insn->alias_id == AARCH64_INS_ALIAS_NGC || insn->alias_id == AARCH64_INS_ALIAS_NGCS;
 #endif
 		return SEQ5(
 			SETL("b", DUP(val)),
 			set,
-			set_cf,
+			SETG("cf", sub_carry(UN(bits, 0), VARL("b"), with_carry, bits)),
 			SETG("vf", sub_overflow(UN(bits, 0), VARL("b"), REG(0))),
 			update_flags_zn(REG(0)));
 	}
@@ -2133,6 +2171,7 @@ static RzILOpEffect *rbit(cs_insn *insn) {
 	}
 	RzILOpEffect *eff = write_reg(REGID(0), VARL("r"));
 	if (!eff) {
+		rz_il_op_pure_free(v);
 		return NULL;
 	}
 	return SEQ5(

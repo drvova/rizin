@@ -26,11 +26,10 @@
 typedef struct asm_arm_cs_context_t {
 	RzArmITContext it;
 	csh cd;
-	int omode;
+	cs_mode omode; ///< mode of cd
 	int obits;
+	int osyntax;
 } AsmArmCSContext;
-
-bool arm64ass(const char *str, ut64 addr, ut32 *op);
 
 static bool check_features(const RzAsm *a, cs_insn *insn) {
 	AsmArmCSContext *ctx = (AsmArmCSContext *)a->plugin_data;
@@ -67,59 +66,49 @@ static bool check_features(const RzAsm *a, cs_insn *insn) {
 	return true;
 }
 
-static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
+/**
+ * \brief Open the handle for the current settings, unless it is open already
+ */
+static bool open_handle(const RzAsm *a) {
 	AsmArmCSContext *ctx = (AsmArmCSContext *)a->plugin_data;
-
-	bool disp_hash = a->immdisp;
-	cs_insn *insn = NULL;
-	cs_mode mode = 0;
-	int ret, n = 0;
-	char tmpbuf[32] = { 0 };
-
-	bool thumb = a->bits == 16;
-	mode |= thumb ? CS_MODE_THUMB : CS_MODE_ARM;
+	cs_mode mode = a->bits == 16 ? CS_MODE_THUMB : CS_MODE_ARM;
 	mode |= (a->big_endian) ? CS_MODE_BIG_ENDIAN : CS_MODE_LITTLE_ENDIAN;
-	if (mode != ctx->omode || a->bits != ctx->obits) {
-		cs_close(&ctx->cd);
-		ctx->cd = 0; // unnecessary
-		ctx->omode = mode;
-		ctx->obits = a->bits;
+	if (a->cpu && (strstr(a->cpu, "cortexm") || strstr(a->cpu, "cortex-m"))) {
+		mode |= CS_MODE_MCLASS;
 	}
-
-	if (a->cpu) {
-		if (strstr(a->cpu, "cortexm") || strstr(a->cpu, "cortex-m")) {
-			mode |= CS_MODE_MCLASS;
-		}
-		if (a->bits != 64) {
-			if (strstr(a->cpu, "v8")) {
-				mode |= CS_MODE_V8;
-			}
-		}
+	if (a->bits != 64 && ((a->cpu && strstr(a->cpu, "v8")) || (a->features && strstr(a->features, "v8")))) {
+		mode |= CS_MODE_V8;
 	}
-	if (a->features && a->bits != 64) {
-		if (strstr(a->features, "v8")) {
-			mode |= CS_MODE_V8;
-		}
+	// Options of the syntax can be added to a handle, but not removed.
+	if (ctx->cd && mode == ctx->omode && a->bits == ctx->obits && a->syntax == ctx->osyntax) {
+		return true;
 	}
-	if (op) {
-		op->size = 4;
-		rz_strbuf_set(&op->buf_asm, "");
+	cs_close(&ctx->cd);
+	ctx->cd = 0;
+	if (cs_open(a->bits == 64 ? CS_ARCH_ARM64 : CS_ARCH_ARM, mode, &ctx->cd) != CS_ERR_OK) {
+		ctx->cd = 0;
+		return false;
 	}
-	if (!ctx->cd || mode != ctx->omode) {
-		ret = (a->bits == 64) ? cs_open(CS_ARCH_ARM64, mode, &ctx->cd) : cs_open(CS_ARCH_ARM, mode, &ctx->cd);
-		if (ret) {
-			ret = -1;
-			goto beach;
-		}
-	}
+	ctx->omode = mode;
+	ctx->obits = a->bits;
+	ctx->osyntax = a->syntax;
 	cs_option(ctx->cd, CS_OPT_SYNTAX, (a->syntax == RZ_ASM_SYNTAX_REGNUM) ? CS_OPT_SYNTAX_NOREGNAME : CS_OPT_SYNTAX_DEFAULT);
 #if CS_NEXT_VERSION >= 6
 	cs_option(ctx->cd, CS_OPT_SYNTAX, CS_OPT_SYNTAX_CS_REG_ALIAS);
 #endif
-	cs_option(ctx->cd, CS_OPT_DETAIL, (a->features && *a->features) ? CS_OPT_ON : CS_OPT_OFF);
 	cs_option(ctx->cd, CS_OPT_DETAIL, CS_OPT_ON);
-	if (!buf) {
-		goto beach;
+	return true;
+}
+
+static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
+	AsmArmCSContext *ctx = (AsmArmCSContext *)a->plugin_data;
+	const bool thumb = a->bits == 16;
+
+	op->size = 4;
+	rz_strbuf_set(&op->buf_asm, "");
+	if (!open_handle(a)) {
+		rz_asm_op_set_asm(op, "invalid");
+		return op->size;
 	}
 #if CS_NEXT_VERSION < 6
 	int haa = hackyArmAsm(a, op, buf, len);
@@ -127,55 +116,45 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 		return haa;
 	}
 #endif
-
-	n = cs_disasm(ctx->cd, buf, RZ_MIN(4, len), a->pc, 1, &insn);
-	if (n < 1 || insn->size < 1) {
-		ret = -1;
-		goto beach;
+	if (thumb) {
+		rz_arm_it_prepare(&ctx->it, ctx->cd, ctx->omode, a->pc);
 	}
-	if (op) {
-		op->size = 0;
+	cs_insn *insn = NULL;
+	size_t n = cs_disasm(ctx->cd, buf, RZ_MIN(4, len), a->pc, 1, &insn);
+	if (n < 1) {
+		rz_asm_op_set_asm(op, "invalid");
+		return op->size;
 	}
-	if (a->features && *a->features) {
-		if (!check_features(a, insn) && op) {
-			op->size = insn->size;
-			rz_strbuf_set(&op->buf_asm, "illegal");
-		}
+	op->size = insn->size;
+	if (RZ_STR_ISNOTEMPTY(a->features) && !check_features(a, insn)) {
+		rz_asm_op_set_asm(op, "illegal");
+		cs_free(insn, n);
+		return op->size;
 	}
-	if (op && !op->size) {
-		op->size = insn->size;
-#if CS_NEXT_VERSION >= 6
-		if (insn->id == ARM_INS_IT || insn->id == ARM_INS_VPT) {
-#else
-		if (insn->id == ARM_INS_IT) {
-#endif
+	if (thumb) {
+		if (rz_arm_it_is_block(insn)) {
 			rz_arm_it_update_block(&ctx->it, insn);
 		} else {
 			rz_arm_it_update_nonblock(&ctx->it, insn);
 		}
-		if (thumb && rz_arm_it_apply_cond(&ctx->it, insn)) {
+#if CS_NEXT_VERSION >= 6
+		rz_arm_it_apply_cond(&ctx->it, insn);
+#else
+		if (rz_arm_it_apply_cond(&ctx->it, insn)) {
+			char tmpbuf[32] = { 0 };
 			rz_str_cpy(insn->mnemonic, rz_strf(tmpbuf, "%s%s", cs_insn_name(ctx->cd, insn->id), ARMCondCodeToString(insn->detail->arm.cc)));
 		}
-		rz_asm_op_setf_asm(op, "%s%s%s",
-			insn->mnemonic,
-			insn->op_str[0] ? " " : "",
-			insn->op_str);
-		if (insn) {
-			if (!disp_hash) {
-				rz_str_replace_char(rz_asm_op_get_asm(op), '#', 0);
-			}
-		}
+#endif
+	}
+	rz_asm_op_setf_asm(op, "%s%s%s",
+		insn->mnemonic,
+		insn->op_str[0] ? " " : "",
+		insn->op_str);
+	if (!a->immdisp) {
+		rz_str_replace_char(rz_asm_op_get_asm(op), '#', 0);
 	}
 	cs_free(insn, n);
-beach:
-	cs_close(&ctx->cd);
-	if (op) {
-		if (!*rz_strbuf_get(&op->buf_asm)) {
-			rz_asm_op_set_asm(op, "invalid");
-		}
-		return op->size;
-	}
-	return ret;
+	return op->size;
 }
 
 static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
@@ -233,9 +212,6 @@ static bool arm_init(void **user) {
 		return false;
 	}
 	rz_arm_it_context_init(&ctx->it);
-	ctx->cd = 0;
-	ctx->omode = -1;
-	ctx->obits = 32;
 	*user = ctx;
 	return true;
 }
@@ -252,7 +228,9 @@ static bool arm_fini(void *user) {
 static char *mnemonics(const RzAsm *a, int id, bool json) {
 	AsmArmCSContext *ctx = (AsmArmCSContext *)a->plugin_data;
 	int i;
-	a->cur->disassemble(a, NULL, NULL, -1);
+	if (!open_handle(a)) {
+		return NULL;
+	}
 	if (id != -1) {
 		const char *name = cs_insn_name(ctx->cd, id);
 		if (json) {

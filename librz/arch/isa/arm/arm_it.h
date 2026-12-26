@@ -22,8 +22,10 @@ typedef struct rz_arm_it_context_t {
 
 RZ_API void rz_arm_it_context_init(RzArmITContext *ctx);
 RZ_API void rz_arm_it_context_fini(RzArmITContext *ctx);
+RZ_API bool rz_arm_it_is_block(RZ_NONNULL const cs_insn *insn);
 RZ_API void rz_arm_it_update_block(RzArmITContext *ctx, cs_insn *insn);
 RZ_API void rz_arm_it_update_nonblock(RzArmITContext *ctx, cs_insn *insn);
+RZ_API void rz_arm_it_prepare(RzArmITContext *ctx, csh handle, cs_mode mode, ut64 addr);
 RZ_API bool rz_arm_it_apply_cond(RzArmITContext *ctx, cs_insn *insn);
 
 #endif /* RZ_ARM_IT_H */

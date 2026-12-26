@@ -13,6 +13,7 @@ if get_option('enable_tests')
   tests = [
     'addr_interval',
     'agraph',
+    'analysis_arm',
     'analysis_block',
     'analysis_cc',
     'analysis_class_graph',
@@ -29,6 +30,7 @@ if get_option('enable_tests')
     'analysis_rtti',
     'analysis_similarity',
     'analysis_var',
+    'analysis_x86',
     'analysis_xrefs',
     'annotated_code',
     'arch_layout',

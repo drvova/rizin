@@ -1175,3 +1175,99 @@ family: priv
 pc = 0x00000006
 EOF
 RUN
+
+NAME=mrs of the spsr with the cpu cortexm, which has none
+FILE==
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+wx 004c42c1004c42c1
+e asm.cpu=cortexm
+aoi 1
+e asm.cpu=v8
+aoi 1
+EOF
+EXPECT=<<EOF
+0x0 (branch (&& (! (var zf)) (! (^^ (var nf) (var vf)))) (set r4 (var spsr)) nop)
+EOF
+RUN
+
+NAME=vmul.f32 of advanced simd gives zero for a product that is too small before it is rounded
+FILE=malloc://0x100
+ARGS=-a arm -b 32
+CMDS=<<EOF
+e asm.cpu=v8
+e cfg.bigendian=false
+wx 120d01f3020a21ee @ 0x0 # vmul.f32 d0, d1, d2; vmul.f32 s0, s2, s4
+aezi
+aezv d1 0x20000000a07fffff
+aezv d2 0x200000001f800000
+aezs
+aezv d0
+aezs
+aezv d0
+EOF
+EXPECT=<<EOF
+d1 = 0x20000000a07fffff
+d2 = 0x200000001f800000
+ d0: 0x0080000080000000
+ d0: 0x0080000080800000
+EOF
+RUN
+
+NAME=vcvtb and vcvtt of q registers
+FILE=malloc://0x100
+ARGS=-a arm -b 16
+CMDS=<<EOF
+e asm.cpu=cortexm
+e cfg.bigendian=false
+wx 3fee030e @ 0x0 # vcvtb.f16.f32 q0, q1
+wx 3fee031e @ 0x4 # vcvtt.f16.f32 q0, q1
+wx 3ffe014e @ 0x8 # vcvtb.f32.f16 q2, q0
+wx 3ffe015e @ 0xc # vcvtt.f32.f16 q2, q0
+pi 4
+aezi
+aezv d0 0x4444333322221111
+aezv d1 0x8888777766665555
+aezv d2 0x3f800000c0000000
+aezv d3 0x477fe00000000000
+aezs
+aezv d0
+aezv d1
+aezv d0 0x4444333322221111
+aezv d1 0x8888777766665555
+aezs
+aezv d0
+aezv d1
+aezv d0 0x3c00c000bc004000
+aezv d1 0x800000017c007bff
+aezs
+aezv d4
+aezv d5
+aezs
+aezv d4
+aezv d5
+EOF
+EXPECT=<<EOF
+vcvtb.f16.f32 q0, q1
+vcvtt.f16.f32 q0, q1
+vcvtb.f32.f16 q2, q0
+vcvtt.f32.f16 q2, q0
+d0 = 0x4444333322221111
+d1 = 0x8888777766665555
+d2 = 0x3f800000c0000000
+d3 = 0x477fe00000000000
+ d0: 0x44443c002222c000
+ d1: 0x88887bff66660000
+d0 = 0x4444333322221111
+d1 = 0x8888777766665555
+ d0: 0x3c003333c0001111
+ d1: 0x7bff777700005555
+d0 = 0x3c00c000bc004000
+d1 = 0x800000017c007bff
+ d4: 0xc000000040000000
+ d5: 0x33800000477fe000
+ d4: 0x3f800000bf800000
+ d5: 0x800000007f800000
+EOF
+RUN

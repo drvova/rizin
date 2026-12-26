@@ -4,9 +4,9 @@ ARGS=-a x86 -b64
 CMDS=wx 4889e5b8ffff000089c2c1ea1f01d0;aea 5
 EXPECT=<<EOF
  I: rsp eax edx
- A: rsp rbp rax eax rdx cf edx zf pf sf of af
- R: rsp eax edx
- W: rbp rax rdx cf edx zf pf sf eax of af
+ A: rsp rbp rax eax rdx edx cf of zf pf sf af
+ R: rsp eax edx rdx rax
+ W: rbp rax rdx cf of edx zf pf sf eax af
  V: 0 65535 1
  N: rsp
 EOF
@@ -24,12 +24,12 @@ EXPECT=<<EOF
     "rax",
     "eax",
     "rdx",
-    "cf",
     "edx",
+    "cf",
+    "of",
     "zf",
     "pf",
     "sf",
-    "of",
     "af"
   ],
   "I": [
@@ -40,19 +40,21 @@ EXPECT=<<EOF
   "R": [
     "rsp",
     "eax",
-    "edx"
+    "edx",
+    "rdx",
+    "rax"
   ],
   "W": [
     "rbp",
     "rax",
     "rdx",
     "cf",
+    "of",
     "edx",
     "zf",
     "pf",
     "sf",
     "eax",
-    "of",
     "af"
   ],
   "V": [
@@ -73,9 +75,9 @@ ARGS=-a x86 -b64
 CMDS=wx 4889e5b8ffff000089c2c1ea1f01d0;aea 15 d -A
 EXPECT=<<EOF
  I: rsp eax edx
- A: rsp rbp rax eax rdx cf edx zf pf sf of af
- R: rsp eax edx
- W: rbp rax rdx cf edx zf pf sf eax of af
+ A: rsp rbp rax eax rdx edx cf of zf pf sf af
+ R: rsp eax edx rdx rax
+ W: rbp rax rdx cf of edx zf pf sf eax af
  V: 0 65535 1
  N: rsp
 EOF

@@ -40,3 +40,64 @@ EXPECT=<<EOF
 done
 EOF
 RUN
+
+NAME=x86.nz: operands which do not exist or do not fit
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=16
+pa "mov ax, qword [bx]"
+pa "mov rax, rbx"
+pa "mov ax, [ax]"
+e asm.bits=32
+pa "aam 256"
+pa "add eax, ebx ecx"
+pa "loop 0x100"
+pa "mov al, 256"
+pa "mov cs, ax"
+pa "mov eax, 0x-5"
+pa "mov eax, 5+foo"
+pa "mov eax, [eax+ebx+ecx]"
+pa "mov eax, [eax*3]"
+pa "mov eax, qword [ebx]"
+pa "mov eax, r8d"
+pa "mov eax, []"
+pa "mov cr1, eax"
+pa "mov ebx,"
+pa "mov ebx, eax, ecx"
+pa "movsd xmm0, dword [eax]"
+pa "nop eax"
+pa "push al"
+pa "push byte 0x100"
+pa "push qword 5"
+pa "setne eax"
+pa "shl eax, ebx"
+e asm.bits=64
+pa "aaa"
+pa "add rax, 0x80000000"
+pa "mov qword [rax], 0x1122334455667788"
+pa "mov rax, [bx]"
+pa "mov rax, [r8+r9d]"
+pa "mov rax, r1"
+pa "pop es"
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=x86.nz: names and labels as targets
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+pa "call _start;call .L2;jmp short a.b"
+e asm.bits=64
+pa "loop end;push end;end:;mov rax, end"
+EOF
+EXPECT=<<EOF
+e8fbffffffe8f6ffffffebf4
+e2026a0448c7c004000000
+EOF
+RUN

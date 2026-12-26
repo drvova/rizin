@@ -12,7 +12,7 @@ machine  i386
   108 * functions
    38 * imports
     0 * platform.ports
-   64 * pointers
+   74 * pointers
     0 * registers
     0 * registers.extended
     0 * registers.mmio

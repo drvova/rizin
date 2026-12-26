@@ -326,7 +326,7 @@ EXPECT=<<EOF
             ;-- _main:
             ;-- func.100002878:
             ;-- pc:
-/ entry0(int64_t arg1 @ x0);
+/ entry0();
 |           ; var int64_t var_70h @ stack - 0x70
 |           ; var int64_t var_68h @ stack - 0x68
 |           ; var int64_t var_60h @ stack - 0x60
@@ -342,7 +342,7 @@ EXPECT=<<EOF
 |           0x100002878      sub   sp, sp, 0x70                        ; [00] -r-x section size 4944 named 0.__TEXT.__text
 |           0x10000287c      stp   fp, lr, [var_10h]
 |           0x100002880      add   fp, sp, 0x60
-|           0x100002884      stur  wzr, [var_14h]                      ; arg1
+|           0x100002884      stur  wzr, [var_14h]
 |           0x100002888      mov   x0, 8
 |           0x10000288c      bl    sym.imp.operator_new_unsigned_long
 |           0x100002890      str   x0, [var_48h]
@@ -439,7 +439,7 @@ EXPECT=<<EOF
             ;-- _main:
             ;-- func.10000282c:
             ;-- pc:
-/ entry0(int64_t arg1 @ x0);
+/ entry0();
 |           ; var int64_t var_58h @ stack - 0x58
 |           ; var int64_t var_50h @ stack - 0x50
 |           ; var int64_t var_48h @ stack - 0x48
@@ -452,7 +452,7 @@ EXPECT=<<EOF
 |           0x10000282c      sub   sp, sp, 0x60                        ; [00] -r-x section size 4980 named 0.__TEXT.__text
 |           0x100002830      stp   fp, lr, [var_10h]
 |           0x100002834      add   fp, sp, 0x50
-|           0x100002838      stur  wzr, [var_14h]                      ; arg1
+|           0x100002838      stur  wzr, [var_14h]
 |           0x10000283c      mov   x0, 0                               ; int seed
 |           0x100002840      bl    sym.imp.time                        ; time_t time(time_t *timer)
 |           0x100002844      bl    sym.imp.srand                       ; void srand(int seed)
@@ -561,7 +561,7 @@ EXPECT=<<EOF
             ;-- _main:
             ;-- func.100002ea0:
             ;-- pc:
-/ entry0(int64_t arg1 @ x0);
+/ entry0();
 |           ; var int64_t var_30h @ stack - 0x30
 |           ; var int32_t var_24h @ stack - 0x24
 |           ; var struct C *var_20h @ stack - 0x20
@@ -573,7 +573,7 @@ EXPECT=<<EOF
 |           0x100002ea8      add   fp, sp, 0x20
 |           0x100002eac      mov   w8, 0
 |           0x100002eb0      str   w8, [var_24h]
-|           0x100002eb4      stur  wzr, [var_14h]                      ; arg1
+|           0x100002eb4      stur  wzr, [var_14h]
 |           0x100002eb8      mov   x0, 0x10
 |           0x100002ebc      bl    sym.imp.operator_new_unsigned_long
 |           0x100002ec0      str   x0, [sp]
@@ -675,7 +675,7 @@ EXPECT=<<EOF
             ;-- _main:
             ;-- func.100002c70:
             ;-- pc:
-/ entry0(int64_t arg1 @ x0);
+/ entry0();
 |           ; var int64_t var_40h @ stack - 0x40
 |           ; var int64_t var_38h @ stack - 0x38
 |           ; var struct Dog *var_20h @ stack - 0x20
@@ -685,7 +685,7 @@ EXPECT=<<EOF
 |           0x100002c70      sub   sp, sp, 0x40                        ; [00] -r-x section size 4120 named 0.__TEXT.__text
 |           0x100002c74      stp   fp, lr, [var_10h]
 |           0x100002c78      add   fp, sp, 0x30
-|           0x100002c7c      stur  wzr, [var_14h]                      ; arg1
+|           0x100002c7c      stur  wzr, [var_14h]
 |           0x100002c80      mov   x0, 0x10
 |           0x100002c84      bl    sym.imp.operator_new_unsigned_long
 |           0x100002c88      str   x0, [var_38h]
@@ -911,7 +911,7 @@ EXPECT=<<EOF
 |           0x100007714      sub   sp, sp, 0x80                        ; [00] -r-x section size 1180 named 0.__TEXT.__text
 |           0x100007718      stp   fp, lr, [var_10h]
 |           0x10000771c      add   fp, sp, 0x70
-|           0x100007720      stur  wzr, [var_14h]                      ; arg1
+|           0x100007720      stur  wzr, [var_14h]
 |           0x100007724      stur  w0, [var_18h]                       ; arg1
 |           0x100007728      stur  x1, [var_20h]                       ; arg2
 |           0x10000772c      bl    fcn.100007bd4
@@ -1080,7 +1080,7 @@ EXPECT=<<EOF
 |           0x100007764      sub   sp, sp, 0x80
 |           0x100007768      stp   fp, lr, [var_10h]
 |           0x10000776c      add   fp, sp, 0x70
-|           0x100007770      stur  wzr, [var_14h]                      ; arg1
+|           0x100007770      stur  wzr, [var_14h]
 |           0x100007774      stur  w0, [var_18h]                       ; arg1
 |           0x100007778      stur  x1, [var_20h]                       ; arg2
 |           0x10000777c      bl    sym.imp.objc_autoreleasePoolPush

@@ -5,13 +5,16 @@
 #include "arm_it.h"
 
 typedef union arm_cs_itblock_t {
-	ut8 off[4]; ///< offsets of the up to 4 conditioned instructions from the addr of the it, 0-terminated if less than 4.
+	struct {
+		ut8 off[4]; ///< offsets of the up to 4 conditioned instructions from the addr of the it, 0-terminated if less than 4.
+		ut32 code; ///< the bytes of the instruction that began the block, to notice when others are at its address
+	};
 	ut64 packed; ///< for putting into HtUU
 } ArmCSITBlock;
 
 typedef union arm_cs_itcond_t {
 	struct {
-		ut32 cond; ///< arm_cc
+		ut32 cond; ///< arm_cc, or ARMVCC_VPTCodes if vpt is set
 		ut8 off; ///< offset of this instruction from the it, for back-referencing to the ArmCSITBlock
 		ut8 vpt; ///< >0 if it is a VCC condition. 0 otherwise.
 	};
@@ -68,63 +71,82 @@ inline static arm_cc ARMCC_getOppositeCondition(arm_cc cc) {
 #endif
 
 /**
- * Signal a newly detected IT block
- * \p insn must be ARM_INS_IT
+ * \brief Remove the block that begins at \p addr
  */
-RZ_API void rz_arm_it_update_block(RzArmITContext *ctx, cs_insn *insn) {
-#if CS_NEXT_VERSION >= 6
-	rz_return_if_fail(ctx && insn && (insn->id == ARM_INS_IT || insn->id == ARM_INS_VPT));
-	bool is_vpt = insn->id == ARM_INS_VPT;
-#else
-	rz_return_if_fail(ctx && insn && (insn->id == ARM_INS_IT));
-#endif
+static void remove_block(RzArmITContext *ctx, ut64 addr) {
 	bool found;
-	ht_uu_find(ctx->ht_itblock, insn->address, &found);
-	if (found) {
+	ArmCSITBlock block = { .packed = ht_uu_find(ctx->ht_itblock, addr, &found) };
+	if (!found) {
 		return;
 	}
-	ArmCSITBlock block = { 0 };
-	size_t size = rz_str_nlen(insn->mnemonic, 5);
-	for (size_t i = 1; i < size; i++) {
-		// At this point, we can't know whether each instruction in the block
+	for (size_t i = 0; i < 4 && block.off[i]; i++) {
+		ht_uu_delete(ctx->ht_itcond, addr + block.off[i]);
+	}
+	ht_uu_delete(ctx->ht_itblock, addr);
+}
+
+/**
+ * \brief Check if \p insn begins a block of conditioned instructions
+ */
+RZ_API bool rz_arm_it_is_block(RZ_NONNULL const cs_insn *insn) {
+	rz_return_val_if_fail(insn, false);
+#if CS_NEXT_VERSION >= 6
+	return insn->id == ARM_INS_IT || insn->id == ARM_INS_VPT || insn->id == ARM_INS_VPST;
+#else
+	return insn->id == ARM_INS_IT;
+#endif
+}
+
+/**
+ * Signal a newly detected IT or VPT block
+ * \p insn must be one for which rz_arm_it_is_block() is true
+ */
+RZ_API void rz_arm_it_update_block(RzArmITContext *ctx, cs_insn *insn) {
+	rz_return_if_fail(ctx && insn && rz_arm_it_is_block(insn));
+	bool found;
+	const ut32 code = rz_read_le16(insn->bytes) | (insn->size > 2 ? (ut32)rz_read_le16(insn->bytes + 2) << 16 : 0);
+	ArmCSITBlock block = { .packed = ht_uu_find(ctx->ht_itblock, insn->address, &found) };
+	if (found) {
+		if (block.code == code) {
+			return;
+		}
+		remove_block(ctx, insn->address);
+	}
+	block.packed = 0;
+	block.code = code;
+	const char *conds = insn->mnemonic + 1; // it, itt, ite, ...
+	size_t off = 2, step = 2;
+	bool is_vpt = insn->id != ARM_INS_IT;
+	if (is_vpt) {
+		// vpt.i8, vptte.f32, vpst, ... All instructions that can follow have 4 bytes.
+		conds = strchr(insn->mnemonic, 't');
+		off = step = 4;
+	}
+	for (size_t i = 0; conds && i < 4; i++, off += step) {
+		// At this point, we can't know whether each instruction in an IT block
 		// is 2 or 4 bytes. We build up everything for 2 bytes for now and if
 		// we later encounter a 4 byte instruction with a condition inside of it,
 		// we readjust everything accordingly.
-		ArmCSITCond cond = { 0 };
-		cond.off = block.off[i - 1] = 2 * i;
-		switch (insn->mnemonic[i]) {
-#if CS_NEXT_VERSION >= 6
-		case 0x74: //'t'
-			cond.cond = is_vpt ? insn->detail->arm.vcc : insn->detail->arm.cc;
-			break;
-		case 0x65: //'e'
-			if (is_vpt) {
-				cond.cond = insn->detail->arm.vcc;
-			} else if (insn->detail->arm.cc == ARMCC_AL) {
-				cond.cond = ARMCC_AL;
-			} else {
-				cond.cond = ARMCC_getOppositeCondition(insn->detail->arm.cc);
-			}
-			break;
-#else
-		case 0x74: //'t'
-			cond.cond = insn->detail->arm.cc;
-			break;
-		case 0x65: //'e'
-			if (insn->detail->arm.cc == ARM_CC_AL) {
-				cond.cond = ARM_CC_AL;
-			} else {
-				cond.cond = ARMCC_getOppositeCondition(insn->detail->arm.cc);
-			}
-			break;
-#endif
-		default:
+		if (conds[i] != 't' && conds[i] != 'e') {
 			break;
 		}
+		const bool is_else = conds[i] == 'e';
+		ArmCSITCond cond = { .off = off, .vpt = is_vpt };
+		block.off[i] = off;
 #if CS_NEXT_VERSION >= 6
-		cond.vpt = is_vpt ? 1 : 0;
+		if (is_vpt) {
+			cond.cond = is_else ? ARMVCC_Else : ARMVCC_Then;
+		} else if (is_else && insn->detail->arm.cc != ARMCC_AL) {
+			cond.cond = ARMCC_getOppositeCondition(insn->detail->arm.cc);
+		} else {
+			cond.cond = insn->detail->arm.cc;
+		}
 #else
-		cond.vpt = 0;
+		if (is_else && insn->detail->arm.cc != ARM_CC_AL) {
+			cond.cond = ARMCC_getOppositeCondition(insn->detail->arm.cc);
+		} else {
+			cond.cond = insn->detail->arm.cc;
+		}
 #endif
 		RZ_STATIC_ASSERT(sizeof(cond) == sizeof(cond.packed));
 		ht_uu_update(ctx->ht_itcond, insn->address + cond.off, cond.packed);
@@ -138,19 +160,58 @@ RZ_API void rz_arm_it_update_block(RzArmITContext *ctx, cs_insn *insn) {
  */
 RZ_API void rz_arm_it_update_nonblock(RzArmITContext *ctx, cs_insn *insn) {
 	rz_return_if_fail(ctx && insn);
-	bool found;
-	ArmCSITBlock block = { .packed = ht_uu_find(ctx->ht_itblock, insn->address, &found) };
-	if (!found) {
-		return;
-	}
-	for (size_t i = 0; i < 4 && block.off[i]; i++) {
-		ht_uu_delete(ctx->ht_itcond, insn->address + block.off[i]);
-	}
-	ht_uu_delete(ctx->ht_itblock, insn->address);
+	remove_block(ctx, insn->address);
 }
 
 /**
- * Apply any previously tracked IT condition to \p insn
+ * \brief Prepare \p handle for the instruction at \p addr
+ *
+ * Capstone applies the last block it decoded to the instructions it decodes next, at whatever
+ * address they are. Drop that block and, since Capstone 6, let it decode the beginning of
+ * a block with the condition that is known for \p addr. Then the mnemonic and the details of
+ * the instruction have the condition already.
+ *
+ * \param handle Handle for Thumb instructions
+ * \param mode The mode of \p handle
+ */
+RZ_API void rz_arm_it_prepare(RzArmITContext *ctx, csh handle, cs_mode mode, ut64 addr) {
+	rz_return_if_fail(ctx);
+	// The block is only dropped if the mode changes.
+	cs_option(handle, CS_OPT_MODE, mode ^ CS_MODE_BIG_ENDIAN);
+	cs_option(handle, CS_OPT_MODE, mode);
+#if CS_NEXT_VERSION >= 6
+	bool found;
+	ArmCSITCond cond = { .packed = ht_uu_find(ctx->ht_itcond, addr, &found) };
+	if (!found) {
+		return;
+	}
+	ut16 code[4] = { 0 }; // instructions before the one at addr
+	size_t count = 0;
+	if (!cond.vpt) {
+		code[count++] = 0xbf08 | cond.cond << 4; // it <cond>
+	} else if (cond.cond == ARMVCC_Then) {
+		code[count++] = 0xfe71; // vpst
+		code[count++] = 0x0f4d;
+	} else {
+		code[count++] = 0xfe71; // vpste
+		code[count++] = 0x8f4d;
+		code[count++] = 0xef00; // vaddt.i8 q0, q0, q0
+		code[count++] = 0x0840;
+	}
+	ut8 bytes[sizeof(code)];
+	for (size_t i = 0; i < count; i++) {
+		rz_write_ble16(bytes + i * 2, code[i], mode & CS_MODE_BIG_ENDIAN);
+	}
+	cs_insn *insn = NULL;
+	size_t decoded = cs_disasm(handle, bytes, count * 2, addr, 0, &insn);
+	if (decoded) {
+		cs_free(insn, decoded);
+	}
+#endif
+}
+
+/**
+ * Apply any previously tracked condition to \p insn, which was decoded after rz_arm_it_prepare()
  * \return true if a condition was found and applied
  */
 RZ_API bool rz_arm_it_apply_cond(RzArmITContext *ctx, cs_insn *insn) {
@@ -160,19 +221,13 @@ RZ_API bool rz_arm_it_apply_cond(RzArmITContext *ctx, cs_insn *insn) {
 	if (!found) {
 		return false;
 	}
-#if CS_NEXT_VERSION >= 6
-	if (cond.vpt) {
-		insn->detail->arm.vcc = cond.cond;
-	} else {
-		insn->detail->arm.cc = cond.cond;
-	}
-#else
+#if CS_NEXT_VERSION < 6
 	insn->detail->arm.cc = cond.cond;
-#endif
 	insn->detail->arm.update_flags = 0;
+#endif
 
 	// Readjust if we detected that the previous assumption of all-2-byte instructions in
-	// analysis_itblock() was incorrect. See also the comment there.
+	// rz_arm_it_update_block() was incorrect. See also the comment there.
 	if (insn->size != 4) {
 		return true;
 	}

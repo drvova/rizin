@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2010-2018 pancake <pancake@nopcode.org>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdlib.h>
 #include <rz_util.h>
+#include "asm-arm.h"
 #include "armass16_const.h"
 
 // TODO: only lo registers accessible in thumb arm
@@ -18,145 +20,9 @@ typedef struct {
 	char *a[16]; /* only 15 arguments can be used! */
 } ArmOpcode;
 
-typedef struct {
-	const char *name;
-	int code;
-	int type;
-} ArmOp;
-
-enum {
-	TYPE_MOV = 1,
-	TYPE_TST = 2,
-	TYPE_SWI = 3,
-	TYPE_HLT = 4,
-	TYPE_BRA = 5,
-	TYPE_BRR = 6,
-	TYPE_ARI = 7,
-	TYPE_IMM = 8,
-	TYPE_MEM = 9,
-	TYPE_BKP = 10,
-	TYPE_SWP = 11,
-	TYPE_MOVW = 12,
-	TYPE_MOVT = 13,
-	TYPE_UDF = 14,
-	TYPE_SHFT = 15,
-	TYPE_COPROC = 16,
-	TYPE_ENDIAN = 17,
-	TYPE_MUL = 18,
-	TYPE_CLZ = 19,
-	TYPE_REV = 20,
-	TYPE_NEG = 21,
-	TYPE_BFC = 22,
-	TYPE_BFI = 23
-};
-
 static int strcmpnull(const char *a, const char *b) {
 	return (a && b) ? strcmp(a, b) : -1;
 }
-
-// static const char *const arm_shift[] = {"lsl", "lsr", "asr", "ror"};
-
-static ArmOp ops[] = {
-	{ "adc", 0xa000, TYPE_ARI },
-	{ "adcs", 0xb000, TYPE_ARI },
-	{ "adds", 0x9000, TYPE_ARI },
-	{ "add", 0x8000, TYPE_ARI },
-	{ "bkpt", 0x2001, TYPE_BKP },
-	{ "subs", 0x5000, TYPE_ARI },
-	{ "sub", 0x4000, TYPE_ARI },
-	{ "sbcs", 0xd000, TYPE_ARI },
-	{ "sbc", 0xc000, TYPE_ARI },
-	{ "rsb", 0x6000, TYPE_ARI },
-	{ "rsbs", 0x7000, TYPE_ARI },
-	{ "rsc", 0xe000, TYPE_ARI },
-	{ "rscs", 0xf000, TYPE_ARI },
-	{ "bic", 0x0000c0e1, TYPE_ARI },
-
-	{ "udf", 0xf000f000, TYPE_UDF },
-
-	{ "push", 0x2d09, TYPE_IMM },
-	{ "pop", 0xbd08, TYPE_IMM },
-
-	{ "cps", 0xb1, TYPE_IMM },
-	{ "nop", 0xa0e1, -1 },
-
-	{ "ldrex", 0x9f0f9000, TYPE_MEM },
-	{ "ldr", 0x9000, TYPE_MEM },
-
-	{ "strexh", 0x900fe000, TYPE_MEM },
-	{ "strexb", 0x900fc000, TYPE_MEM },
-	{ "strex", 0x900f8000, TYPE_MEM },
-	{ "strbt", 0x0000e0e4, TYPE_MEM },
-	{ "strb", 0x0000c0e5, TYPE_MEM },
-	{ "strd", 0xf000c0e1, TYPE_MEM },
-	{ "strh", 0xb00080e1, TYPE_MEM },
-	{ "str", 0x8000, TYPE_MEM },
-
-	{ "bfc", 0x1f00c007, TYPE_BFC },
-	{ "bfi", 0x1000c007, TYPE_BFI },
-
-	{ "blx", 0x30ff2fe1, TYPE_BRR },
-	{ "bx", 0x10ff2fe1, TYPE_BRR },
-
-	{ "bl", 0xb, TYPE_BRA },
-	// bx/blx - to register, b, bne,.. justjust  offset
-	//    2220:       e12fff1e        bx      lr
-	//    2224:       e12fff12        bx      r2
-	//    2228:       e12fff13        bx      r3
-
-	//{ "bx", 0xb, TYPE_BRA },
-	{ "b", 0xa, TYPE_BRA },
-
-	//{ "mov", 0x3, TYPE_MOV },
-	//{ "mov", 0x0a3, TYPE_MOV },
-	{ "movw", 0x3, TYPE_MOVW },
-	{ "movt", 0x4003, TYPE_MOVT },
-	{ "mov", 0xa001, TYPE_MOV },
-	{ "mvn", 0xe000, TYPE_MOV },
-	{ "svc", 0xf, TYPE_SWI }, // ???
-	{ "hlt", 0x70000001, TYPE_HLT }, // ???u
-
-	{ "mul", 0x900000e0, TYPE_MUL },
-	{ "smull", 0x9000c0e0, TYPE_MUL },
-	{ "umull", 0x900080e0, TYPE_MUL },
-	{ "smlal", 0x9000e0e0, TYPE_MUL },
-	{ "smlabb", 0x800000e1, TYPE_MUL },
-	{ "smlabt", 0xc00000e1, TYPE_MUL },
-	{ "smlatb", 0xa00000e1, TYPE_MUL },
-	{ "smlatt", 0xe00000e1, TYPE_MUL },
-	{ "smlawb", 0x800020e1, TYPE_MUL },
-	{ "smlawt", 0xc00020e1, TYPE_MUL },
-
-	{ "ands", 0x1000, TYPE_ARI },
-	{ "and", 0x0000, TYPE_ARI },
-	{ "eors", 0x3000, TYPE_ARI },
-	{ "eor", 0x2000, TYPE_ARI },
-	{ "orrs", 0x9001, TYPE_ARI },
-	{ "orr", 0x8001, TYPE_ARI },
-
-	{ "cmp", 0x5001, TYPE_TST },
-	{ "swp", 0xe1, TYPE_SWP },
-	{ "cmn", 0x7001, TYPE_TST },
-	{ "teq", 0x3001, TYPE_TST },
-	{ "tst", 0x1001, TYPE_TST },
-
-	{ "lsr", 0x3000a0e1, TYPE_SHFT },
-	{ "asr", 0x5000a0e1, TYPE_SHFT },
-	{ "lsl", 0x1000a0e1, TYPE_SHFT },
-	{ "ror", 0x7000a0e1, TYPE_SHFT },
-
-	{ "rev16", 0xb00fbf06, TYPE_REV },
-	{ "revsh", 0xb00fff06, TYPE_REV },
-	{ "rev", 0x300fbf06, TYPE_REV },
-	{ "rbit", 0x300fff06, TYPE_REV },
-
-	{ "mrc", 0x100010ee, TYPE_COPROC },
-	{ "setend", 0x000001f1, TYPE_ENDIAN },
-	{ "clz", 0x000f6f01, TYPE_CLZ },
-	{ "neg", 0x7000, TYPE_NEG },
-
-	{ NULL }
-};
 
 static const ut64 M_BIT = 0x1;
 static const ut64 S_BIT = 0x2;
@@ -227,23 +93,33 @@ static st8 iflag(char *input) {
 	return res;
 }
 
+/// Get the number of the condition at the start of str, or -1
+static int thumb_condition(const char *str) {
+	static const struct {
+		char name[3];
+		ut8 code;
+	} conditions[] = {
+		{ "eq", 0 }, { "ne", 1 }, { "cs", 2 }, { "hs", 2 }, { "cc", 3 }, { "lo", 3 }, { "mi", 4 }, { "pl", 5 }, { "vs", 6 },
+		{ "vc", 7 }, { "hi", 8 }, { "ls", 9 }, { "ge", 10 }, { "lt", 11 }, { "gt", 12 }, { "le", 13 }, { "al", 14 }, { "nv", 15 }
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(conditions); i++) {
+		if (rz_str_startswith(str, conditions[i].name)) {
+			return conditions[i].code;
+		}
+	}
+	return -1;
+}
+
 static ut64 cqcheck(char **input) {
 	ut64 res = 0;
-	int i;
 	ut8 offset = 0;
 
-	const char *conds[] = {
-		"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
-		"hi", "ls", "ge", "lt", "gt", "le", "al", "nv", 0
-	};
-	for (i = 0; conds[i]; i++) {
-		if (rz_str_startswith(*input, conds[i])) {
-			res |= C_MATCH_BIT;
-			res |= i << 2;
-			*input += 2;
-			offset += 2;
-			break;
-		}
+	const int cond = thumb_condition(*input);
+	if (cond != -1) {
+		res |= C_MATCH_BIT;
+		res |= cond << 2;
+		*input += 2;
+		offset += 2;
 	}
 	if (rz_str_startswith(*input, ".n")) {
 		res |= DOTN_BIT;
@@ -283,8 +159,7 @@ static ut64 opmask(char *input, char *opcode, ut64 allowed_mask) {
 		if ((rz_str_startswith(input, "wb")) && (WB_BIT & allowed_mask)) {
 			res |= WB_BIT;
 			input += 2;
-		}
-		if ((rz_str_startswith(input, "wt")) && (WT_BIT & allowed_mask)) {
+		} else if ((rz_str_startswith(input, "wt")) && (WT_BIT & allowed_mask)) {
 			res |= WT_BIT;
 			input += 2;
 		}
@@ -292,16 +167,13 @@ static ut64 opmask(char *input, char *opcode, ut64 allowed_mask) {
 		if ((rz_str_startswith(input, "db")) && (DB_BIT & allowed_mask)) {
 			res |= DB_BIT;
 			input += 2;
-		}
-		if ((rz_str_startswith(input, "ea")) && (EA_BIT & allowed_mask)) {
+		} else if ((rz_str_startswith(input, "ea")) && (EA_BIT & allowed_mask)) {
 			res |= EA_BIT;
 			input += 2;
-		}
-		if ((rz_str_startswith(input, "ia")) && (IA_BIT & allowed_mask)) {
+		} else if ((rz_str_startswith(input, "ia")) && (IA_BIT & allowed_mask)) {
 			res |= IA_BIT;
 			input += 2;
-		}
-		if ((rz_str_startswith(input, "fd")) && (FD_BIT & allowed_mask)) {
+		} else if ((rz_str_startswith(input, "fd")) && (FD_BIT & allowed_mask)) {
 			res |= FD_BIT;
 			input += 2;
 		}
@@ -314,16 +186,13 @@ static ut64 opmask(char *input, char *opcode, ut64 allowed_mask) {
 		if ((rz_str_startswith(input, "bb")) && (BB_BIT & allowed_mask)) {
 			res |= BB_BIT;
 			input += 2;
-		}
-		if ((rz_str_startswith(input, "tt")) && (TT_BIT & allowed_mask)) {
+		} else if ((rz_str_startswith(input, "tt")) && (TT_BIT & allowed_mask)) {
 			res |= TT_BIT;
 			input += 2;
-		}
-		if ((rz_str_startswith(input, "bt")) && (BT_BIT & allowed_mask)) {
+		} else if ((rz_str_startswith(input, "bt")) && (BT_BIT & allowed_mask)) {
 			res |= BT_BIT;
 			input += 2;
-		}
-		if ((rz_str_startswith(input, "tb")) && (TB_BIT & allowed_mask)) {
+		} else if ((rz_str_startswith(input, "tb")) && (TB_BIT & allowed_mask)) {
 			res |= TB_BIT;
 			input += 2;
 		}
@@ -342,12 +211,8 @@ static ut64 opmask(char *input, char *opcode, ut64 allowed_mask) {
 			res |= D_BIT;
 			input++;
 		}
-		if ((*input == 't') && (T_BIT & allowed_mask)) {
+		if ((*input == 't') && (T_BIT & allowed_mask) && !(res & W_BIT)) {
 			res |= T_BIT;
-			input++;
-		}
-		if ((*input == 's') && (S_BIT & allowed_mask)) {
-			res |= S_BIT;
 			input++;
 		}
 		res |= cqcheck(&input);
@@ -363,13 +228,12 @@ static ut64 opmask(char *input, char *opcode, ut64 allowed_mask) {
 		if ((*input == '8') && (EIGHT_BIT & allowed_mask)) {
 			res |= EIGHT_BIT;
 			input++;
-		}
-		if ((rz_str_startswith(input, "16")) && (SIXTEEN_BIT & allowed_mask)) {
+		} else if ((rz_str_startswith(input, "16")) && (SIXTEEN_BIT & allowed_mask)) {
 			res |= SIXTEEN_BIT;
 			input += 2;
 		}
 		res |= cqcheck(&input);
-		if ((*input == 'l') && (L_BIT & allowed_mask)) {
+		if ((*input == 'l') && (L_BIT & allowed_mask) && (res & TWO_BIT) && !(res & L_BIT)) {
 			res |= L_BIT;
 			input++;
 		}
@@ -387,7 +251,7 @@ static ut64 opmask(char *input, char *opcode, ut64 allowed_mask) {
 			input += 2;
 		}
 		res |= cqcheck(&input);
-		if ((rz_str_startswith(input, "sh")) && (SH_BIT & allowed_mask)) {
+		if ((rz_str_startswith(input, "sh")) && (SH_BIT & allowed_mask) && !(res & SIXTEEN_BIT)) {
 			res |= SH_BIT;
 			input += 2;
 		}
@@ -432,11 +296,10 @@ static ut32 itmask(char *input) {
 	return 0;
 }
 
-// decode str as number
+/// Decode str as number of 32 bits, which can be signed, sign extended to 64 bits or unsigned
 static ut64 getnum(const char *str, bool *err) {
 	char *endptr;
 	*err = false;
-	ut64 val;
 
 	if (!str) {
 		*err = true;
@@ -445,8 +308,9 @@ static ut64 getnum(const char *str, bool *err) {
 	while (*str == '$' || *str == '#') {
 		str++;
 	}
-	val = strtoll(str, &endptr, 0);
-	if (str != endptr && *endptr == '\0') {
+	errno = 0;
+	const st64 val = (st64)strtoull(str, &endptr, 0);
+	if (str != endptr && *endptr == '\0' && !errno && val >= ST32_MIN && val <= UT32_MAX) {
 		return val;
 	}
 	*err = true;
@@ -468,27 +332,6 @@ static ut64 getnumbang(const char *str, bool *err) {
 	res = getnum(temp, err);
 	free(temp);
 	return res; // err propagates
-}
-
-static ut32 getimmed8(const char *str, bool *err) {
-	ut32 num = getnum(str, err);
-	if (*err) {
-		return 0;
-	}
-	ut32 rotate;
-	if (num <= 0xff) {
-		return num;
-	} else {
-		for (rotate = 1; rotate < 16; rotate++) {
-			// rol 2
-			num = ((num << 2) | (num >> 30));
-			if (num == (num & 0xff)) {
-				return (num | (rotate << 8));
-			}
-		}
-		*err = true;
-		return 0;
-	}
 }
 
 static st32 firstsigdigit(ut32 num) {
@@ -594,43 +437,25 @@ static ut32 getthimmed12(const char *str, bool *err) {
 	}
 }
 
-static char *getrange(char *s) {
-	char *p = NULL;
-	while (s && *s) {
-		if (*s == ',') {
-			p = s + 1;
-			*p = 0;
-		}
-		if (*s == '[' || *s == ']') {
-			memmove(s, s + 1, strlen(s + 1) + 1);
-		}
-		if (*s == '}') {
-			*s = 0;
-		}
-		s++;
+/// Get the number from 0 to 15 which follows the letter of a register, or -1
+static int getindex(const char *digits) {
+	char *end;
+	if (!IS_DIGIT(*digits)) {
+		return -1;
 	}
-	while (p && *p == ' ') {
-		p++;
-	}
-	return p;
+	const long index = strtol(digits, &end, 10);
+	return *end || index > 15 ? -1 : (int)index;
 }
 
 // ret register #; -1 if failed
 static st64 getreg(const char *str) {
 	int i;
-	char *ep;
 	const char *aliases[] = { "sb", "sl", "fp", "ip", "sp", "lr", "pc", NULL };
 	if (!str || !*str) {
 		return -1;
 	}
 	if (*str == 'r') {
-		int reg = strtol(str + 1, &ep, 10);
-		if ((ep[0] != '\0') || (str[1] == '\0')) {
-			return -1;
-		}
-		if (reg < 16 && reg >= 0) {
-			return reg;
-		}
+		return getindex(str + 1);
 	}
 	for (i = 0; aliases[i]; i++) {
 		if (!strcmpnull(str, aliases[i])) {
@@ -695,6 +520,10 @@ static st32 getlistmask(char *input) {
 				goto end;
 			}
 
+			if (start > end) {
+				res = -1;
+				goto end;
+			}
 			for (j = start; j <= end; j++) {
 				res |= 1 << j;
 			}
@@ -811,38 +640,11 @@ static st32 getregmembang(const char *input) {
 }
 
 static int getcoproc(const char *str) {
-	char *ep;
-	if (!str || !*str) {
-		return -1;
-	}
-	if (*str == 'p') {
-		int coproc = strtol(str + 1, &ep, 10);
-		if ((ep[0] != '\0') || (str[1] == '\0')) {
-			return -1;
-		}
-		if (coproc < 16 && coproc >= 0) {
-			return coproc;
-		}
-	}
-	return -1;
+	return str && *str == 'p' ? getindex(str + 1) : -1;
 }
 
 static int getcoprocreg(const char *str) {
-	char *ep;
-
-	if (!str || !*str) {
-		return -1;
-	}
-	if (rz_str_startswith(str, "c")) {
-		int reg = strtol(str + 1, &ep, 10);
-		if ((ep[0] != '\0') || (str[1] == '\0')) {
-			return -1;
-		}
-		if (reg < 16 && reg >= 0) {
-			return reg;
-		}
-	}
-	return -1;
+	return str && *str == 'c' ? getindex(str + 1) : -1;
 }
 
 static ut8 interpret_msrbank(char *str, ut8 *spsr) {
@@ -883,6 +685,10 @@ static ut8 interpret_msrbank(char *str, ut8 *spsr) {
 	return 0;
 }
 
+#define THUMB_SHIFT_ASR 0x2000
+#define THUMB_SHIFT_ROR 0x3000
+
+/// Get the encoding of the types and amounts which are valid as second operand
 static ut32 thumb_getshift(const char *str, bool *err) {
 	// only immediate shifts are ever used by thumb-2. Bit positions are different from ARM.
 	const char *shifts[] = {
@@ -930,11 +736,16 @@ static ut32 thumb_getshift(const char *str, bool *err) {
 	res |= i << 12;
 
 	argn = getnum(arg, err);
-	if (*err || argn > 32) {
+	const bool right = i == 1 || i == 2;
+	if (*err || argn > (right ? 32 : 31)) {
 		*err = true;
 		free(type);
 		free(arg);
 		return 0;
+	}
+	if (!argn) {
+		// no shift, a zero in the encodings of the other types has another meaning
+		res = 0;
 	}
 	res |= ((argn & 0x1c) << 2);
 	res |= ((argn & 0x3) << 14);
@@ -1034,63 +845,6 @@ static ut64 thumb_selector(char *args[]) {
 	return res;
 }
 
-static ut32 getshift(const char *str) {
-	char type[128];
-	char arg[128];
-	char *space;
-	ut32 i = 0, shift = 0;
-	const char *shifts[] = {
-		"LSL", "LSR", "ASR", "ROR",
-		0, "RRX" // alias for ROR #0
-	};
-
-	strncpy(type, str, sizeof(type) - 1);
-	// XXX strcaecmp is probably unportable
-	if (rz_str_casecmp(type, shifts[5])) {
-		space = strchr(type, ' ');
-		if (!space) {
-			return 0;
-		}
-		*space = 0;
-		strncpy(arg, ++space, sizeof(arg) - 1);
-
-		for (i = 0; shifts[i]; i++) {
-			if (!rz_str_casecmp(type, shifts[i])) {
-				shift = 1;
-				break;
-			}
-		}
-		if (!shift) {
-			return 0;
-		}
-		shift = i * 2;
-		if ((i = getreg(arg)) != -1) {
-			i <<= 8; // set reg
-			//			i|=1; // use reg
-			i |= (1 << 4); // bitshift
-			i |= shift << 4; // set shift mode
-			if (shift == 6) {
-				i |= (1 << 20);
-			}
-		} else {
-			char *bracket = strchr(arg, ']');
-			if (bracket) {
-				*bracket = '\0';
-			}
-			// ensure only the bottom 5 bits are used
-			i &= 0x1f;
-			if (!i) {
-				i = 32;
-			}
-			i = (i * 8);
-			i |= shift; // lsl, ror, ...
-			i = i << 4;
-		}
-	}
-
-	return i;
-}
-
 static void arm_opcode_parse(ArmOpcode *ao, const char *str) {
 	memset(ao, 0, sizeof(ArmOpcode));
 	if (strlen(str) + 1 >= sizeof(ao->op)) {
@@ -1102,7 +856,8 @@ static void arm_opcode_parse(ArmOpcode *ao, const char *str) {
 	if (!c) {
 		return;
 	}
-	for (size_t i = 0; i < 16; i++) {
+	// the last entry is always NULL
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(ao->a) - 1; i++) {
 		while (*c == ' ') {
 			*c++ = '\0';
 		}
@@ -1132,29 +887,21 @@ static void arm_opcode_parse(ArmOpcode *ao, const char *str) {
 	}
 }
 
-static inline int arm_opcode_cond(ArmOpcode *ao, int delta) {
-	const char *conds[] = {
-		"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
-		"hi", "ls", "ge", "lt", "gt", "le", "al", "nv", 0
-	};
-	int i, cond = 14; // 'always' is default
-	char *c = ao->op + delta;
-	for (i = 0; conds[i]; i++) {
-		if (!strcmpnull(c, conds[i])) {
-			cond = i;
-			break;
-		}
-	}
-	ao->o |= cond << 4;
-	return cond;
+static st32 thumb_getoffset(const char *label, ut64 cur) {
+	bool err;
+	const ut32 target = getnum(label, &err);
+	return (st32)(target - 4 - (ut32)cur);
 }
 
-static st32 thumb_getoffset(char *label, ut64 cur) {
-	st32 res = rz_num_math(NULL, label);
-	res -= 4;
-	res -= cur; // possible integer underflow
-	// printf("thumb_getoffset: %s, %" PFMT64d ", %" PFMT64d "\n", label, res, cur);
-	return res;
+/// Encode the rotation by 0, 8, 16 or 24 bits of the instructions which extend a part of a register
+static bool thumb_rotation(const char *str, ut32 *out) {
+	bool err;
+	const ut32 shift = thumb_getshift(str, &err);
+	if (err || (shift && ((shift & 0x0000f010) != THUMB_SHIFT_ROR || shift == THUMB_SHIFT_ROR))) {
+		return false;
+	}
+	*out = (shift & 0x00000060) << 7;
+	return true;
 }
 
 static st8 std_16bit_2reg(ArmOpcode *ao, ut64 m) {
@@ -1241,6 +988,14 @@ static st8 std_32bit_3reg(ArmOpcode *ao, ut64 m, bool shift) {
 	return 4;
 }
 
+/// Encode the operands of instructions with the order Rd, Rm, Rn
+static st8 std_32bit_3reg_swapped(ArmOpcode *ao, ut64 m) {
+	char *rm = ao->a[1];
+	ao->a[1] = ao->a[2];
+	ao->a[2] = rm;
+	return std_32bit_3reg(ao, m, false);
+}
+
 static void std_opt_2(ArmOpcode *ao) {
 	ao->a[2] = ao->a[1];
 	ao->a[1] = ao->a[0];
@@ -1252,17 +1007,134 @@ static void std_opt_3(ArmOpcode *ao) {
 	ao->a[1] = ao->a[0];
 }
 
+#define THUMB_LOAD (1 << 28)
+
+/// Encode ldc and stc with their addressing modes
+static int thumb_coproc_transfer(ArmOpcode *ao, ut64 m, ut64 argt, bool load) {
+	bool err = false;
+	int reg;
+	st32 num = 0;
+	switch (argt) {
+	case THUMB_COPROC_COREG_BRACKREGBRACK:
+		ao->o = 0x00ed0000;
+		reg = getregmemstartend(ao->a[2]);
+		break;
+	case THUMB_COPROC_COREG_BRACKREG_CONSTBRACK:
+		ao->o = 0x00ed0000;
+		reg = getregmemstart(ao->a[2]);
+		num = getnummemend(ao->a[3], &err);
+		break;
+	case THUMB_COPROC_COREG_BRACKREGBRACK_CONST:
+		ao->o = 0x20ec0000;
+		reg = getregmemstartend(ao->a[2]);
+		num = getnum(ao->a[3], &err);
+		break;
+	case THUMB_COPROC_COREG_BRACKREG_CONSTBRACKBANG:
+		ao->o = 0x20ed0000;
+		reg = getregmemstart(ao->a[2]);
+		num = getnummemendbang(ao->a[3], &err);
+		break;
+	default:
+		return -1;
+	}
+	if (err || (num > 1020) || (num < -1020) || (num % 4 != 0)) {
+		return -1;
+	}
+	if (load) {
+		ao->o |= THUMB_LOAD;
+	}
+	if (m & L_BIT) {
+		ao->o |= 1 << 30;
+	}
+	if (m & TWO_BIT) {
+		ao->o |= 1 << 20;
+	}
+	if (num < 0) {
+		num = -num;
+	} else {
+		ao->o |= 1U << 31;
+	}
+	ao->o |= getcoproc(ao->a[0]);
+	ao->o |= getcoprocreg(ao->a[1]) << 4;
+	ao->o |= reg << 24;
+	ao->o |= (num >> 2) << 8;
+	return 4;
+}
+
+/// Encode the 32 bit forms of ldm and stm. They need two registers, the forms for one are those of ldr and str.
+static int thumb_transfer_multiple(ArmOpcode *ao, bool load, bool before, bool wb, ut32 reg, ut32 list) {
+	if (!(list & (list - 1))) {
+		if (before || wb) {
+			ao->o = 0x40f80408; // offset of 4 bytes
+			ao->o |= before ? 0x4 : 0x2;
+			ao->o |= wb ? 0x1 : 0;
+		} else {
+			ao->o = 0xc0f80000;
+		}
+		for (ut32 i = 0; i < 16; i++) {
+			ao->o |= list & (1 << i) ? i << 4 : 0;
+		}
+	} else {
+		ao->o = before ? 0x00e90000 : 0x80e80000;
+		ao->o |= wb ? 1 << 29 : 0;
+		ao->o |= (list & 0x000000ff) << 8;
+		ao->o |= (list & 0x0000ff00) >> 8;
+	}
+	if (load) {
+		ao->o |= THUMB_LOAD;
+	}
+	ao->o |= reg << 24;
+	return 4;
+}
+
+/// Check the base register and the variant of ldr and str for the addressing mode
+static bool thumb_transfer_valid(ArmOpcode *ao, ut64 m, ut64 argt, bool load) {
+	bool offset = true;
+	const char *base = ao->a[1];
+	switch (argt) {
+	case THUMB_REG_CONST:
+		return !(m & T_BIT);
+	case THUMB_REG_REG_BRACKREGBRACK:
+	case THUMB_REG_REG_BRACKREG_CONSTBRACK:
+		base = ao->a[2];
+		// intentional fallthrough
+	case THUMB_REG_BRACKREGBRACK:
+	case THUMB_REG_BRACKREG_CONSTBRACK:
+		break;
+	case THUMB_REG_REG_BRACKREGBRACK_CONST:
+	case THUMB_REG_REG_BRACKREG_CONSTBRACKBANG:
+		base = ao->a[2];
+		// intentional fallthrough
+	default:
+		offset = false;
+		break;
+	}
+	if ((m & T_BIT) && (!offset || (m & D_BIT))) {
+		return false;
+	}
+	// the encodings with the program counter as base are those of the literals
+	const bool pc = base && (getregmemstart(base) == 15 || getregmemstartend(base) == 15);
+	return !pc || (load && offset && !(m & T_BIT));
+}
+
 // TODO: group similar instructions like for non-thumb
-static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
+static int thumb_encode(ArmOpcode *ao, ut64 off, const char *str) {
 	ut64 m;
 	ao->o = UT32_MAX;
 	bool err = false;
-	if (!strcmpnull(ao->op, "udf")) {
+	if (opmask(ao->op, "udf", 0)) {
+		const ut64 num = getnum(ao->a[0], &err);
+		if (err || num > 255 || ao->a[1]) {
+			return -1;
+		}
 		ao->o = 0xde;
-		ao->o |= getnum(ao->a[0], &err) << 8;
+		ao->o |= num << 8;
 		return 2;
 	} else if ((m = opmask(ao->op, "add", S_BIT | W_BIT))) {
 		ut64 argt = thumb_selector(ao->a);
+		if ((m & W_BIT) && ((m & S_BIT) || (argt != THUMB_REG_CONST && argt != THUMB_REG_REG_CONST))) {
+			return -1;
+		}
 		switch (argt) {
 		case THUMB_REG_CONST: {
 			std_opt_2(ao);
@@ -1273,19 +1145,21 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut8 reg2 = getreg(ao->a[1]);
 			ut32 num = getnum(ao->a[2], &err);
 
+			// only the forms for low registers set the flags in 16 bits
+			const bool wide = m & (DOTW_BIT | W_BIT);
 			if ((reg1 > 15) || (reg2 > 15)) {
 				return -1;
 			}
 
 			if (reg2 == 13) {
-				if ((reg1 < 8) && (num < 1024) && (num % 4 == 0) && (!(m & DOTW_BIT)) && (!(m & W_BIT))) {
+				if ((reg1 < 8) && (num < 1024) && (num % 4 == 0) && !wide && !(m & S_BIT)) {
 					ao->o = 0x00a8;
 					ao->o |= reg1;
 					ao->o |= (num >> 2) << 8;
 					return 2;
 				}
 
-				if ((reg1 == 13) && (num < 512) && (num % 4 == 0) && (!(m & DOTW_BIT)) && (!(m & W_BIT))) {
+				if ((reg1 == 13) && (num < 512) && (num % 4 == 0) && !wide && !(m & S_BIT)) {
 					ao->o = 0x00b0;
 					ao->o |= (num >> 2) << 8;
 					return 2;
@@ -1303,7 +1177,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 					return 4;
 				}
 
-				if (num > 4095) {
+				if (num > 4095 || (m & S_BIT)) {
 					return -1;
 				}
 
@@ -1313,7 +1187,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return 4;
 			}
 
-			if (num < 8) {
+			if (num < 8 && !wide) {
 				ao->o = 0x001c;
 				ao->o |= (num & 0x3) << 14;
 				ao->o |= (num >> 2);
@@ -1322,7 +1196,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				}
 			}
 
-			if ((reg1 < 8) && (reg1 == reg2) && (num < 256)) {
+			if ((reg1 < 8) && (reg1 == reg2) && (num < 256) && !wide) {
 				ao->o = 0x0030;
 				ao->o |= reg1;
 				ao->o |= num << 8;
@@ -1331,13 +1205,14 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 
 			err = false;
 			ut32 thnum = getthimmed12(ao->a[2], &err);
-			if (!err && (!(m & W_BIT))) {
+			// this encoding is not defined for the program counter
+			if (!err && !(m & W_BIT) && reg2 != 15) {
 				ao->o = 0x00f10000;
 				ao->o |= thnum;
 				return std_32bit_2reg(ao, m, false);
 			}
 
-			if (num > 4095) {
+			if (num > 4095 || (m & S_BIT)) {
 				return -1;
 			}
 
@@ -1370,14 +1245,14 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			}
 
 			if (reg2 == 13) {
-				if ((reg1 == reg3) && (!(m & DOTW_BIT)) && (shift == 0)) {
+				if ((reg1 == reg3) && (!(m & (DOTW_BIT | S_BIT))) && (shift == 0)) {
 					ao->o = 0x6844;
 					ao->o |= (reg1 & 0x7) << 8;
 					ao->o |= (reg1 >> 3) << 15;
 					return 2;
 				}
 
-				if ((reg1 == 13) && (!(m & DOTW_BIT)) && (shift == 0)) {
+				if ((reg1 == 13) && (!(m & (DOTW_BIT | S_BIT))) && (shift == 0)) {
 					ao->o = 0x8544;
 					ao->o |= reg3 << 11;
 					return 2;
@@ -1402,7 +1277,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				}
 			}
 
-			if ((reg1 == reg2) && (!(m & DOTW_BIT)) && (shift == 0)) {
+			if ((reg1 == reg2) && (!(m & (DOTW_BIT | S_BIT))) && (shift == 0)) {
 				ao->o = 0x0044;
 				ao->o |= (reg1 & 0x7) << 8;
 				ao->o |= (reg1 >> 3) << 15;
@@ -1426,6 +1301,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_REG_CONST: {
 			ao->o = 0x40f10000;
 			ao->o |= getthimmed12(ao->a[2], &err);
+			if (err) {
+				return -1;
+			}
 			return std_32bit_2reg(ao, m, false);
 		} break;
 		case THUMB_REG_REG: {
@@ -1472,7 +1350,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				ao->o |= reg;
 				ao->o |= getthzeroimmed12(-label);
 				return 4;
-			} else if ((label > 0) && (label < 4096)) {
+			} else if ((label >= 0) && (label < 4096)) {
 				if (m & DOTN_BIT) {
 					// this is explicitly an error
 					return -1;
@@ -1508,6 +1386,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			// intentional fallthrough
 		case THUMB_REG_REG_CONST: {
 			ut32 imm = getthimmed12(ao->a[2], &err);
+			if (err) {
+				return -1;
+			}
 			ao->o = 0x00f00000;
 			ao->o |= imm;
 			return std_32bit_2reg(ao, m, false);
@@ -1530,16 +1411,16 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut8 reg2 = getreg(ao->a[1]);
 			ut32 imm = getnum(ao->a[2], &err);
-			if (((int)imm < 1) && ((int)imm > 32)) {
+			if (imm > 32) {
 				return -1;
 			}
-			ao->o = 0x0010;
+			ao->o = imm ? 0x0010 : 0; // asr 0 is encoded as lsl 0
 			ao->o |= (imm & 0x3) << 14;
 			ao->o |= (imm & 0x1c) >> 2;
 			if (std_16bit_2reg(ao, m)) {
 				return 2;
 			}
-			ao->o = 0x4fea2000;
+			ao->o = imm ? 0x4fea2000 : 0x4fea0000;
 			ao->o |= reg1;
 			ao->o |= reg2 << 8;
 			ao->o |= (imm & 0x3) << 14;
@@ -1573,7 +1454,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return -1;
 			}
 
-			if ((m & C_BITS) == C_BITS) {
+			if ((m & C_BITS) >= (14 << 2)) { // always
 				if ((offset >= -2048) && (offset <= 2046) && (!(m & DOTW_BIT))) {
 					ao->o = 0x00e0;
 					ao->o |= ((offset / 2 & 0xff) << 8);
@@ -1656,7 +1537,8 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			if ((offset > 16777214) || (offset < -16777216) || (offset % 2 != 0)) {
 				return -1;
 			}
-			offset += off & 0x2; // (Align(PC,4)
+			// relative to Align(PC, 4), the target is an ARM instruction
+			offset = RZ_MIN((offset + (st32)(off & 0x2)) & ~3, 16777212);
 			ao->o |= getthbimmed(offset);
 			return 4;
 		} break;
@@ -1675,7 +1557,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut32 lsb = getnum(ao->a[1], &err);
 			ut32 width = getnum(ao->a[2], &err);
 			ut32 msb = lsb + width - 1;
-			if ((lsb > 31) || (msb > 31)) {
+			if ((lsb > 31) || (width < 1) || (width > 32 - lsb)) {
 				return -1;
 			}
 			ao->o = 0x6ff30000;
@@ -1695,7 +1577,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut32 lsb = getnum(ao->a[2], &err);
 			ut32 width = getnum(ao->a[3], &err);
 			ut32 msb = lsb + width - 1;
-			if ((lsb > 31) || (msb > 31)) {
+			if ((lsb > 31) || (width < 1) || (width > 32 - lsb) || (getreg(ao->a[1]) == 15)) {
 				return -1;
 			}
 			ao->o = 0x60f30000;
@@ -1729,6 +1611,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_REG_CONST: {
 			ao->o = 0x20f00000;
 			ao->o |= getthimmed12(ao->a[2], &err);
+			if (err) {
+				return -1;
+			}
 			return std_32bit_2reg(ao, m, false);
 		} break;
 		case THUMB_REG_REG_SHIFT: {
@@ -1763,7 +1648,8 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_CONST: {
 			ut8 reg1 = getreg(ao->a[0]);
 			st32 offset = thumb_getoffset(ao->a[1], off);
-			if ((reg1 > 7) || (offset > 127) || (offset % 2 != 0)) {
+			// A target before the instruction can be an address which is not final, see arm_branch()
+			if ((reg1 > 7) || (offset > 126) || (offset % 2 != 0)) {
 				return -1;
 			}
 			ao->o = 0x00b9;
@@ -1781,7 +1667,8 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_CONST: {
 			ut8 reg1 = getreg(ao->a[0]);
 			st32 offset = thumb_getoffset(ao->a[1], off);
-			if ((reg1 > 7) || (offset > 127) || (offset % 2 != 0)) {
+			// A target before the instruction can be an address which is not final, see arm_branch()
+			if ((reg1 > 7) || (offset > 126) || (offset % 2 != 0)) {
 				return -1;
 			}
 			ao->o = 0x00b1;
@@ -1852,6 +1739,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_CONST: {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut32 num = getthimmed12(ao->a[1], &err);
+			if (err) {
+				return -1;
+			}
 			ao->o = 0x10f1000f;
 			ao->o |= reg1 << 24;
 			ao->o |= num;
@@ -1878,13 +1768,16 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_CONST: {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut32 num = getnum(ao->a[1], &err);
-			if ((num < 256) && (!(m & DOTW_BIT))) {
+			if ((num < 256) && (reg1 < 8) && (!(m & DOTW_BIT))) {
 				ao->o = 0x0028;
 				ao->o |= reg1;
 				ao->o |= num << 8;
 				return 2;
 			}
 			num = getthimmed12(ao->a[1], &err);
+			if (err) {
+				return -1;
+			}
 			ao->o = 0xb0f1000f;
 			ao->o |= reg1 << 24;
 			ao->o |= num;
@@ -1925,7 +1818,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		switch (argt) {
 		case THUMB_OTHER: {
 			st8 aif = iflag(ao->a[0]);
-			if (aif == -1) {
+			if ((aif <= 0) || (!(m & ID_BIT) == !(m & IE_BIT))) {
 				return -1;
 			}
 			if (!(m & DOTW_BIT)) {
@@ -1936,13 +1829,17 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				}
 				return 2;
 			}
-			ao->a[1] = "0";
-		}
-			// intentional fallthrough
+			ao->o = 0xaff30084; // the mode does not change
+			ao->o |= aif << 13;
+			if (m & ID_BIT) {
+				ao->o |= 1 << 1;
+			}
+			return 4;
+		} break;
 		case THUMB_OTHER_CONST: {
 			st8 aif = iflag(ao->a[0]);
-			ut8 mode = getnum(ao->a[1], &err);
-			if ((mode > 31) || (aif == -1)) {
+			ut32 mode = getnum(ao->a[1], &err);
+			if ((mode > 31) || (aif <= 0) || (!(m & ID_BIT) == !(m & IE_BIT))) {
 				return -1;
 			}
 			ao->o = 0xaff30085;
@@ -1954,7 +1851,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			return 4;
 		} break;
 		case THUMB_CONST: {
-			ut8 mode = getnum(ao->a[0], &err);
+			ut32 mode = getnum(ao->a[0], &err);
 			if ((m & ID_BIT) || (m & IE_BIT) || (mode > 31)) {
 				return -1;
 			}
@@ -2061,6 +1958,11 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_REG_REG:
 			ao->a[3] = "lsl 0";
 			// intentional fallthrough
+		case THUMB_REG_REG_SHIFT:
+			if (ao->a[3] == NULL) { // double fallthrough
+				std_opt_3(ao);
+			}
+			// intentional fallthrough
 		case THUMB_REG_REG_REG_SHIFT: {
 			ao->o = 0x80ea0000;
 			return std_32bit_3reg(ao, m, true);
@@ -2100,22 +2002,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		ut64 argt = thumb_selector(ao->a);
 		switch (argt) {
 		case THUMB_OTHER: {
-			ut16 cond = 0;
 			ut16 i;
-
-			const char *conds[] = {
-				"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
-				"hi", "ls", "ge", "lt", "gt", "le", "al", "nv", 0
-			};
-			rz_str_case(ao->a[0], false);
-			for (i = 0; conds[i]; i++) {
-				if (!(strcmpnull(ao->a[0], conds[i]))) {
-					cond = i;
-					break;
-				}
-			}
-
-			if (i == 16) {
+			const int cond = thumb_condition(ao->a[0]);
+			if (cond == -1 || strlen(ao->a[0]) != 2) {
 				return -1;
 			}
 			ao->o = 0x00bf;
@@ -2135,147 +2024,31 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			return -1;
 		}
 	} else if ((m = opmask(ao->op, "ldc", TWO_BIT | L_BIT))) {
-		ut64 argt = thumb_selector(ao->a);
-		switch (argt) {
-		case THUMB_COPROC_COREG_BRACKREG_CONSTBRACK: {
-			ut8 proc = getcoproc(ao->a[0]);
-			ut8 reg1 = getcoprocreg(ao->a[1]);
-			ut8 reg2 = getregmemstart(ao->a[2]);
-			st32 imm = getnummemend(ao->a[3], &err);
-			ao->o = 0x10ed0000;
-			if (m & L_BIT) {
-				ao->o |= 1 << 30;
-			}
-			if (m & TWO_BIT) {
-				ao->o |= 1 << 20;
-			}
-			if (imm < 0) {
-				imm = -imm;
-			} else {
-				ao->o |= 1 << 31;
-			}
-			if ((proc > 15) || (reg1 > 15) || (reg2 > 15) || (imm > 1024) || (imm % 4 != 0)) {
-				return -1;
-			}
-			ao->o |= proc;
-			ao->o |= reg1 << 4;
-			ao->o |= (imm >> 2) << 8;
-			ao->o |= reg2 << 24;
-			return 4;
-		} break;
-		case THUMB_COPROC_COREG_BRACKREGBRACK:
-			ao->a[3] = "0";
-			// intentional fallthrough
-		case THUMB_COPROC_COREG_BRACKREGBRACK_CONST: {
-			ut8 proc = getcoproc(ao->a[0]);
-			ut8 reg1 = getcoprocreg(ao->a[1]);
-			ut8 reg2 = getregmemstartend(ao->a[2]);
-			st32 imm = getnum(ao->a[3], &err);
-			ao->o = 0x30ec0000;
-			if (m & L_BIT) {
-				ao->o |= 1 << 30;
-			}
-			if (m & TWO_BIT) {
-				ao->o |= 1 << 20;
-			}
-			if (imm < 0) {
-				imm = -imm;
-			} else {
-				ao->o |= 1 << 31;
-			}
-			if ((proc > 15) || (reg1 > 15) || (reg2 > 15) || (imm > 1024) || (imm % 4 != 0)) {
-				return -1;
-			}
-			ao->o |= proc;
-			ao->o |= reg1 << 4;
-			ao->o |= (imm >> 2) << 8;
-			ao->o |= reg2 << 24;
-			return 4;
-		} break;
-		case THUMB_COPROC_COREG_BRACKREG_CONSTBRACKBANG: {
-			ut8 proc = getcoproc(ao->a[0]);
-			ut8 reg1 = getcoprocreg(ao->a[1]);
-			ut8 reg2 = getregmemstart(ao->a[2]);
-			st32 imm = getnummemendbang(ao->a[3], &err);
-			ao->o = 0x30ed0000;
-			if (m & L_BIT) {
-				ao->o |= 1 << 30;
-			}
-			if (m & TWO_BIT) {
-				ao->o |= 1 << 20;
-			}
-			if (imm < 0) {
-				imm = -imm;
-			} else {
-				ao->o |= 1 << 31;
-			}
-			if ((proc > 15) || (reg1 > 15) || (reg2 > 15) || (imm > 1024) || (imm % 4 != 0)) {
-				return -1;
-			}
-			ao->o |= proc;
-			ao->o |= reg1 << 4;
-			ao->o |= (imm >> 2) << 8;
-			ao->o |= reg2 << 24;
-			return 4;
-		} break;
-		default:
-			return -1;
-		}
+		return thumb_coproc_transfer(ao, m, thumb_selector(ao->a), true);
 	} else if ((m = opmask(ao->op, "ldm", DB_BIT | EA_BIT | IA_BIT | FD_BIT))) {
-		ut64 argt = thumb_selector(ao->a);
-		switch (argt) {
+		bool wb = false;
+		switch (thumb_selector(ao->a)) {
 		case THUMB_REGBANG_LIST: {
-			ut8 reg1 = getregmembang(ao->a[0]);
-			ut32 list = getreglist(ao->a[1]);
-			if (!((m & DB_BIT) || (m & EA_BIT)) && !(list & 0xff00) && (reg1 < 8) && !(m & DOTW_BIT)) {
-				ao->o = 0x00c8;
-				ao->o |= reg1;
-				if (list & (1 << reg1)) {
-					list ^= 1 << (reg1);
-				}
-				ao->o |= (list & 0xff) << 8;
-
-				return 2;
-			}
-			if (list & 0x2000) {
-				return -1;
-			}
-			if ((m & DB_BIT) || (m & EA_BIT)) {
-				ao->o = 0x30e90000;
-			} else {
-				// ldmia is the default!
-				ao->o = 0xb0e80000;
-			}
-
-			ao->o |= reg1 << 24;
-			ao->o |= (list & 0xff) << 8;
-			ao->o |= (list & 0xff00) >> 8;
-			return 4;
-		} break;
+			wb = true;
+			ao->a[0][strlen(ao->a[0]) - 1] = '\0';
+		}
+			// intentional fallthrough
 		case THUMB_REG_LIST: {
-			ut8 reg1 = getreg(ao->a[0]);
-			ut32 list = getreglist(ao->a[1]);
-			if (!((m & DB_BIT) || (m & EA_BIT)) && !(list & 0xff00) && (reg1 < 8) && !(m & DOTW_BIT)) {
-				ao->o = 0x00c8;
-				ao->o |= reg1;
-				ao->o |= 1 << (reg1 + 8);
-				ao->o |= (list & 0xff) << 8;
-				return 2;
-			}
-			if (list & 0x2000) {
+			ut8 reg = getreg(ao->a[0]);
+			const ut32 list = getreglist(ao->a[1]);
+			const bool loads_base = list & (1 << reg);
+			const bool before = m & (DB_BIT | EA_BIT);
+			if (!list || (list & 0x2000) || (wb && loads_base)) {
 				return -1;
 			}
-
-			if ((m & DB_BIT) || (m & EA_BIT)) {
-				ao->o = 0x10e90000;
-			} else {
-				ao->o = 0x90e80000;
+			// The 16 bit form writes the base register back, unless it is loaded
+			if (!before && !(list & 0xff00) && (reg < 8) && !(m & DOTW_BIT) && (wb || loads_base)) {
+				ao->o = 0x00c8;
+				ao->o |= reg;
+				ao->o |= list << 8;
+				return 2;
 			}
-
-			ao->o |= reg1 << 24;
-			ao->o |= (list & 0xff) << 8;
-			ao->o |= (list & 0xff00) >> 8;
-			return 4;
+			return thumb_transfer_multiple(ao, true, before, wb, reg, list);
 		} break;
 		default:
 			return -1;
@@ -2284,6 +2057,10 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		ut64 argt = thumb_selector(ao->a);
 		ut32 ldrsel = m & (B_BIT | H_BIT | D_BIT);
 		if ((m & S_BIT) && !(m & (B_BIT | H_BIT))) {
+			return -1;
+		}
+		// loads of bytes and halfwords to the program counter are the hints pld and pli
+		if (!thumb_transfer_valid(ao, m, argt, true) || ((m & (B_BIT | H_BIT)) && (getreg(ao->a[0]) == 15))) {
 			return -1;
 		}
 		switch (argt) {
@@ -2315,7 +2092,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 					if ((num > 4095) || (num < -4095)) {
 						return -1;
 					}
-					if ((reg1 < 8) && (num < 1024) && (num % 4 == 0)) {
+					if ((reg1 < 8) && (num >= 0) && (num < 1024) && (num % 4 == 0) && (!(m & DOTW_BIT))) {
 						ao->o = 0x0048;
 						ao->o |= reg1;
 						ao->o |= (num >> 2) << 8;
@@ -2346,7 +2123,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 						return 2;
 					}
 				}
-				if ((num > 4095) || (num < -1023)) {
+				if ((num > 4095) || (num < -255)) {
 					return -1;
 				}
 				if (num >= 0) {
@@ -2710,7 +2487,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut8 reg2 = getreg(ao->a[1]);
 			ut32 num = getnum(ao->a[2], &err);
-			if (num > 32) {
+			if (num > 31) {
 				return -1;
 			}
 			ao->o = 0x0000;
@@ -2754,16 +2531,16 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			if (num > 32) {
 				return -1;
 			}
-			ao->o = 0x0008;
+			ao->o = num ? 0x0008 : 0; // lsr 0 is encoded as lsl 0
 			if (std_16bit_2reg(ao, m)) {
 				ao->o |= (num & 0x03) << 14;
-				ao->o |= num >> 2;
+				ao->o |= (num & 0x1c) >> 2;
 				return 2;
 			}
-			ao->o = 0x4fea1000;
+			ao->o = num ? 0x4fea1000 : 0x4fea0000;
 			ao->o |= reg1;
 			ao->o |= reg2 << 8;
-			ao->o |= (num >> 2) << 4;
+			ao->o |= (num & 0x1c) << 2;
 			ao->o |= (num & 0x3) << 14;
 			if (m & S_BIT) {
 				ao->o |= 1 << 28;
@@ -2881,7 +2658,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			err = false;
 			ut32 num = getnum(ao->a[1], &err);
 
-			if (reg1 > 15) {
+			if ((reg1 > 15) || ((m & S_BIT) && (m & (W_BIT | T_BIT)))) {
 				return -1;
 			}
 
@@ -2910,9 +2687,20 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return 2;
 			}
 
+			ut32 thnum = getthimmed12(ao->a[1], &err);
+			if (err) {
+				if ((m & S_BIT) || (num > 65535)) {
+					return -1;
+				}
+				ao->o = 0x40f20000; // movw
+				ao->o |= reg1;
+				ao->o |= getthzeroimmed16(num);
+				return 4;
+			}
+
 			ao->o = 0x4ff00000;
 			ao->o |= reg1;
-			ao->o |= getthimmed12(ao->a[1], &err);
+			ao->o |= thnum;
 			if (m & S_BIT) {
 				ao->o |= 1 << 28;
 			}
@@ -2922,7 +2710,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut32 reg1 = getreg(ao->a[0]);
 			ut32 reg2 = getreg(ao->a[1]);
 
-			if ((reg1 > 15) || (reg2 > 15)) {
+			if ((reg1 > 15) || (reg2 > 15) || (m & (W_BIT | T_BIT))) {
 				return -1;
 			}
 
@@ -3245,12 +3033,13 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			// intentional fallthrough
 		case THUMB_REG_REG_REG: {
 			if (m & TB_BIT) {
-				ao->a[3] = "asr 0";
-			} else if (m & BT_BIT) {
-				ao->a[3] = "lsl 0";
-			} else {
-				return -1;
+				// without a shift it is pkhbt with swapped sources
+				char *tmp = ao->a[1];
+				ao->a[1] = ao->a[2];
+				ao->a[2] = tmp;
+				m ^= TB_BIT | BT_BIT;
 			}
+			ao->a[3] = "lsl 0";
 		}
 			// intentional fallthrough
 		case THUMB_REG_REG_SHIFT: {
@@ -3284,7 +3073,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 					return -1;
 				}
 				ao->o = 0x1ff800f0;
-				if (num > 0) {
+				if (num >= 0) {
 					ao->o |= 1 << 31;
 				} else {
 					num = -num;
@@ -3298,7 +3087,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return -1;
 			}
 
-			if (num > 0) {
+			if (num >= 0) {
 				ao->o = 0x90f800f0;
 				ao->o |= (num & 0x0ff) << 8;
 				ao->o |= (num & 0xf00) >> 8;
@@ -3321,7 +3110,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut8 reg2 = getreg(ao->a[1]);
 			ut32 shift = getshiftmemend(ao->a[2]) >> 2;
 
-			if ((reg1 > 15) || (reg2 > 15) || ((shift & 0xffffcfff) != 0)) {
+			if ((reg1 > 14) || (reg2 > 15) || ((shift & 0xffffcfff) != 0)) {
 				return -1;
 			}
 
@@ -3346,7 +3135,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 					return -1;
 				}
 				ao->o = 0x1ff900f0;
-				if (num > 0) {
+				if (num >= 0) {
 					ao->o |= 1 << 31;
 				} else {
 					num = -num;
@@ -3360,7 +3149,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return -1;
 			}
 
-			if (num > 0) {
+			if (num >= 0) {
 				ao->o = 0x90f900f0;
 				ao->o |= (num & 0x0ff) << 8;
 				ao->o |= (num & 0xf00) >> 8;
@@ -3383,7 +3172,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut8 reg2 = getreg(ao->a[1]);
 			ut32 shift = getshiftmemend(ao->a[2]) >> 2;
 
-			if ((reg1 > 15) || (reg2 > 15) || ((shift & 0xffffcfff) != 0)) {
+			if ((reg1 > 14) || (reg2 > 15) || ((shift & 0xffffcfff) != 0)) {
 				return -1;
 			}
 
@@ -3410,10 +3199,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				ao->o |= (list & 0xff) << 8;
 				return 2;
 			}
-			ao->o = 0xbde80000;
-			ao->o |= (list & 0xff00) >> 8;
-			ao->o |= (list & 0xff) << 8;
-			return 4;
+			return thumb_transfer_multiple(ao, true, false, true, 13, list);
 		} break;
 		default:
 			return -1;
@@ -3432,10 +3218,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				ao->o |= (list & 0xff) << 8;
 				return 2;
 			}
-			ao->o = 0x2de90000;
-			ao->o |= (list & 0xff00) >> 8;
-			ao->o |= (list & 0xff) << 8;
-			return 4;
+			return thumb_transfer_multiple(ao, false, true, true, 13, list);
 		} break;
 		default:
 			return -1;
@@ -3454,6 +3237,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				ao->o = 0x80fa10f0;
 			} else {
 				ao->o = 0x80fa80f0;
+				return std_32bit_3reg_swapped(ao, m);
 			}
 
 			return std_32bit_3reg(ao, m, false);
@@ -3484,7 +3268,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			// intentional fallthrough
 		case THUMB_REG_REG_REG: {
 			ao->o = 0x80fa90f0;
-			return std_32bit_3reg(ao, m, false);
+			return std_32bit_3reg_swapped(ao, m);
 		} break;
 		default:
 			return -1;
@@ -3498,7 +3282,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			// intentional fallthrough
 		case THUMB_REG_REG_REG: {
 			ao->o = 0x80fab0f0;
-			return std_32bit_3reg(ao, m, false);
+			return std_32bit_3reg_swapped(ao, m);
 		} break;
 		default:
 			return -1;
@@ -3531,6 +3315,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				ao->o = 0xc0fa10f0;
 			} else {
 				ao->o = 0x80faa0f0;
+				return std_32bit_3reg_swapped(ao, m);
 			}
 			return std_32bit_3reg(ao, m, false);
 		} break;
@@ -3794,8 +3579,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_REG_CONST_CONST: {
 			ut32 lsb = getnum(ao->a[2], &err);
 			ut32 width = getnum(ao->a[3], &err);
-			ut32 msb = lsb + width - 1;
-			if ((lsb > 31) || (msb > 31)) {
+			if ((lsb > 31) || (width < 1) || (width > 32 - lsb)) {
 				return -1;
 			}
 			ao->o = 0x40f30000;
@@ -3964,6 +3748,10 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut8 reg3 = getreg(ao->a[2]);
 			ut8 reg4 = getreg(ao->a[3]);
 
+			const ut64 part = m & (BB_BIT | BT_BIT | TB_BIT | TT_BIT | WB_BIT | WT_BIT | D_BIT);
+			if ((part & (part - 1)) || ((m & X_BIT) && part != D_BIT) || ((m & L_BIT) && (part & (WB_BIT | WT_BIT)))) {
+				return -1;
+			}
 			if ((reg1 > 15) || (reg2 > 15) || (reg3 > 15) || (reg4 > 15) || (m & DOTN_BIT)) {
 				return -1;
 			}
@@ -4152,6 +3940,10 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			return -1;
 		}
 	} else if ((m = opmask(ao->op, "smul", BB_BIT | BT_BIT | TB_BIT | TT_BIT | WB_BIT | WT_BIT | L_BIT))) {
+		const ut64 part = m & (BB_BIT | BT_BIT | TB_BIT | TT_BIT | WB_BIT | WT_BIT);
+		if ((part & (part - 1)) || (part && (m & L_BIT))) {
+			return -1;
+		}
 		ut64 argt = thumb_selector(ao->a);
 		switch (argt) {
 		case THUMB_REG_REG: {
@@ -4252,7 +4044,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut8 reg2 = getreg(ao->a[2]);
 			ut32 shift = thumb_getshift(ao->a[3], &err);
 
-			if (err || (reg1 > 15) || (reg2 > 15) || (num > 31) || (shift & 0x00001000) || ((m & SIXTEEN_BIT) && shift)) {
+			if (err || (reg1 > 15) || (reg2 > 15) || (num > 31) || (shift & 0x00001000) || (shift == THUMB_SHIFT_ASR) || ((m & SIXTEEN_BIT) && (shift || num > 15))) {
 				return -1;
 			}
 
@@ -4311,100 +4103,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			return -1;
 		}
 	} else if ((m = opmask(ao->op, "stc", L_BIT | TWO_BIT))) {
-		ut64 argt = thumb_selector(ao->a);
-		switch (argt) {
-		case THUMB_COPROC_COREG_BRACKREGBRACK: {
-			ao->a[2][strlen(ao->a[2]) - 1] = '\0';
-			ao->a[3] = "0]";
-		}
-			// intentional fallthrough
-		case THUMB_COPROC_COREG_BRACKREG_CONSTBRACK: {
-			ut8 coproc = getcoproc(ao->a[0]);
-			ut8 coreg = getcoprocreg(ao->a[1]);
-			ut8 reg = getregmemstart(ao->a[2]);
-			st32 num = getnummemend(ao->a[3], &err);
-
-			if ((coproc > 15) || (coreg > 15) || (reg > 15) || (num > 4092) || (num < -4092) || (num % 4 != 0)) {
-				return -1;
-			}
-
-			ao->o = 0x00ed0000;
-			if (m & L_BIT) {
-				ao->o |= 1 << 30;
-			}
-			if (m & TWO_BIT) {
-				ao->o |= 1 << 20;
-			}
-			if (num < 0) {
-				num = -num;
-			} else {
-				ao->o |= 1 << 31;
-			}
-			ao->o |= coproc;
-			ao->o |= coreg << 4;
-			ao->o |= reg << 24;
-			ao->o |= (num >> 2) << 8;
-			return 4;
-		} break;
-		case THUMB_COPROC_COREG_BRACKREGBRACK_CONST: {
-			ut8 coproc = getcoproc(ao->a[0]);
-			ut8 coreg = getcoprocreg(ao->a[1]);
-			ut8 reg = getregmemstartend(ao->a[2]);
-			st32 num = getnum(ao->a[3], &err);
-
-			if ((coproc > 15) || (coreg > 15) || (reg > 15) || (num > 4092) || (num < -4092) || (num % 4 != 0)) {
-				return -1;
-			}
-
-			ao->o = 0x20ec0000;
-			if (m & L_BIT) {
-				ao->o |= 1 << 30;
-			}
-			if (m & TWO_BIT) {
-				ao->o |= 1 << 20;
-			}
-			if (num < 0) {
-				num = -num;
-			} else {
-				ao->o |= 1 << 31;
-			}
-			ao->o |= coproc;
-			ao->o |= coreg << 4;
-			ao->o |= reg << 24;
-			ao->o |= (num >> 2) << 8;
-			return 4;
-		} break;
-		case THUMB_COPROC_COREG_BRACKREG_CONSTBRACKBANG: {
-			ut8 coproc = getcoproc(ao->a[0]);
-			ut8 coreg = getcoprocreg(ao->a[1]);
-			ut8 reg = getregmemstart(ao->a[2]);
-			st32 num = getnummemendbang(ao->a[3], &err);
-
-			if ((coproc > 15) || (coreg > 15) || (reg > 15) || (num > 4092) || (num < -4092) || (num % 4 != 0)) {
-				return -1;
-			}
-
-			ao->o = 0x20ed0000;
-			if (m & L_BIT) {
-				ao->o |= 1 << 30;
-			}
-			if (m & TWO_BIT) {
-				ao->o |= 1 << 20;
-			}
-			if (num < 0) {
-				num = -num;
-			} else {
-				ao->o |= 1 << 31;
-			}
-			ao->o |= coproc;
-			ao->o |= coreg << 4;
-			ao->o |= reg << 24;
-			ao->o |= (num >> 2) << 8;
-			return 4;
-		} break;
-		default:
-			return -1;
-		}
+		return thumb_coproc_transfer(ao, m, thumb_selector(ao->a), false);
 	} else if ((m = opmask(ao->op, "stm", FD_BIT | DB_BIT | IA_BIT | EA_BIT))) {
 		ut64 argt = thumb_selector(ao->a);
 		bool wb = false;
@@ -4421,31 +4120,14 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return -1;
 			}
 
-			if ((!(m & DOTW_BIT)) && ((list & 0x0000ff00) == 0) && (!(m & (FD_BIT | DB_BIT))) && wb) {
+			if ((!(m & DOTW_BIT)) && ((list & 0x0000ff00) == 0) && (!(m & (FD_BIT | DB_BIT))) && wb && (reg < 8)) {
 				ao->o = 0x00c0;
 				ao->o |= (list & 0x000000ff) << 8;
 				ao->o |= reg;
 				return 2;
 			}
 
-			if ((m & (FD_BIT | DB_BIT | IA_BIT | EA_BIT)) == 0) {
-				return -1;
-			}
-
-			if (m & (FD_BIT | DB_BIT)) {
-				ao->o = 0x00e90000;
-			} else {
-				ao->o = 0x80e80000;
-			}
-
-			if (wb) {
-				ao->o |= 1 << 29;
-			}
-
-			ao->o |= reg << 24;
-			ao->o |= (list & 0x000000ff) << 8;
-			ao->o |= (list & 0x0000ff00) >> 8;
-			return 4;
+			return thumb_transfer_multiple(ao, false, m & (FD_BIT | DB_BIT), wb, reg, list);
 		} break;
 		default:
 			return -1;
@@ -4453,6 +4135,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 	} else if ((m = opmask(ao->op, "str", B_BIT | T_BIT | D_BIT | H_BIT))) {
 		ut64 argt = thumb_selector(ao->a);
 		ut32 strsel = m & (B_BIT | H_BIT | D_BIT);
+		if (!thumb_transfer_valid(ao, m, argt, false)) {
+			return -1;
+		}
 		switch (argt) {
 		case THUMB_REG_BRACKREGBRACK:
 			if (ao->a[2] == NULL) { // double fallthrough
@@ -4481,7 +4166,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return mem_32bit_2reg(ao, m);
 			}
 
-			if ((strsel == 0) && (reg2 == 13) && (num >= 0) && (num < 1024) && ((num % 4) == 0) && (reg1 < 8) & (!(m & DOTW_BIT))) {
+			if ((strsel == 0) && (reg2 == 13) && (num >= 0) && (num < 1024) && ((num % 4) == 0) && (reg1 < 8) && (!(m & DOTW_BIT))) {
 				ao->o = 0x0090;
 				ao->o |= reg1;
 				ao->o |= (num >> 2) << 8;
@@ -4790,6 +4475,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		}
 	} else if ((m = opmask(ao->op, "sub", S_BIT | W_BIT))) {
 		ut64 argt = thumb_selector(ao->a);
+		if ((m & W_BIT) && ((m & S_BIT) || (argt != THUMB_REG_CONST && argt != THUMB_REG_REG_CONST))) {
+			return -1;
+		}
 		switch (argt) {
 		case THUMB_REG_CONST: {
 			std_opt_2(ao);
@@ -4810,7 +4498,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return 4;
 			}
 			if (reg2 == 13) {
-				if ((reg1 == 13) && (!(m & DOTW_BIT)) && (!(m & W_BIT)) && (num <= 4096) && (num % 4 == 0)) {
+				if ((reg1 == 13) && (!(m & DOTW_BIT)) && (!(m & W_BIT)) && !(m & S_BIT) && (num < 512) && (num % 4 == 0)) {
 					ao->o = 0x80b0;
 					ao->o |= (num >> 2) << 8;
 					return 2;
@@ -4828,7 +4516,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 					return 4;
 				}
 
-				if (num > 4096) {
+				if (num > 4095 || (m & S_BIT)) {
 					return -1;
 				}
 
@@ -4857,13 +4545,13 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			err = false;
 			ut32 thnum = getthimmed12(ao->a[2], &err);
 
-			if (!err && (!(m & W_BIT))) {
+			if (!err && !(m & W_BIT) && reg2 != 15) {
 				ao->o = 0xa0f10000;
 				ao->o |= thnum;
 				return std_32bit_2reg(ao, m, false);
 			}
 
-			if (num > 4096) {
+			if (num > 4095 || (m & S_BIT)) {
 				return -1;
 			}
 
@@ -4951,9 +4639,8 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		}
 			// intentional fallthrough
 		case THUMB_REG_REG_REG_SHIFT: {
-			ut32 shift = thumb_getshift(ao->a[3], &err);
-
-			if ((shift != 0) && ((shift & 0x0000f010) != 0x00003000)) {
+			ut32 rotation;
+			if (!thumb_rotation(ao->a[3], &rotation)) {
 				return -1;
 			}
 
@@ -4969,7 +4656,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return -1;
 			}
 
-			ao->o |= (shift & 0x00000060) << 7;
+			ao->o |= rotation;
 			return std_32bit_3reg(ao, m, false);
 		} break;
 		}
@@ -4978,37 +4665,35 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		ut64 argt = thumb_selector(ao->a);
 		switch (argt) {
 		case THUMB_REG_REG: {
+			if ((sufsel == B_BIT) || (sufsel == H_BIT)) {
+				ao->o = sufsel == B_BIT ? 0x40b2 : 0x00b2;
+				if (std_16bit_2reg(ao, m)) {
+					return 2;
+				}
+			}
 			ao->a[2] = "lsl 0";
 		}
 			// intentional fallthrough
 		case THUMB_REG_REG_SHIFT: {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut8 reg2 = getreg(ao->a[1]);
-			ut32 shift = thumb_getshift(ao->a[2], &err);
+			ut32 rotation;
 
-			if ((reg1 > 15) && (reg2 > 15) && (shift != 0) && ((shift & 0x0000f010) != 0x00003000)) {
+			if (!thumb_rotation(ao->a[2], &rotation)) {
 				return -1;
 			}
 
 			if (sufsel == B_BIT) {
-				ao->o = 0x40b2;
-				if ((shift == 0) && std_16bit_2reg(ao, m)) {
-					return 2;
-				}
 				ao->o = 0x4ffa80f0;
 			} else if (sufsel == (B_BIT | SIXTEEN_BIT)) {
 				ao->o = 0x2ffa80f0;
 			} else if (sufsel == H_BIT) {
-				ao->o = 0x00b2;
-				if ((shift == 0) && std_16bit_2reg(ao, m)) {
-					return 2;
-				}
 				ao->o = 0x0ffa80f0;
 			} else {
 				return -1;
 			}
 
-			ao->o |= (shift & 0x00000060) << 7;
+			ao->o |= rotation;
 			ao->o |= reg1;
 			ao->o |= reg2 << 8;
 			return 4;
@@ -5159,7 +4844,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut32 lsb = getnum(ao->a[2], &err);
 			ut32 widthm1 = getnum(ao->a[3], &err) - 1;
 
-			if ((reg1 > 15) || (reg2 > 15) || (lsb > 31) || ((31 - lsb) <= widthm1)) {
+			if ((reg1 > 15) || (reg2 > 15) || (lsb > 31) || ((31 - lsb) < widthm1)) {
 				return -1;
 			}
 
@@ -5448,22 +5133,6 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		ut64 argt = thumb_selector(ao->a);
 		switch (argt) {
 		case THUMB_REG_CONST_REG: {
-			if (m & SIXTEEN_BIT) {
-				ut8 reg1 = getreg(ao->a[0]);
-				ut32 num = getnum(ao->a[1], &err);
-				ut8 reg2 = getreg(ao->a[2]);
-
-				if ((reg1 > 15) || (num > 15) || (reg2 > 15)) {
-					return -1;
-				}
-
-				ao->o = 0xa0f30000;
-				ao->o |= reg1;
-				ao->o |= reg2 << 24;
-				ao->o |= num << 8;
-				return 4;
-			}
-
 			ao->a[3] = "lsl 0";
 		}
 			// intentional fallthrough
@@ -5473,11 +5142,11 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			ut8 reg2 = getreg(ao->a[2]);
 			ut32 shift = thumb_getshift(ao->a[3], &err);
 
-			if ((reg1 > 15) || (num > 31) || (reg2 > 15) || (m & SIXTEEN_BIT) || ((shift & 0x00001000) != 0)) {
+			if ((reg1 > 15) || (num > 31) || (reg2 > 15) || ((m & SIXTEEN_BIT) && (shift || num > 15)) || ((shift & 0x00001000) != 0) || (shift == THUMB_SHIFT_ASR)) {
 				return -1;
 			}
 
-			ao->o = 0x80f30000;
+			ao->o = m & SIXTEEN_BIT ? 0xa0f30000 : 0x80f30000;
 			ao->o |= reg1;
 			ao->o |= (num & 0xf) << 8;
 			ao->o |= (num >> 4) << 12;
@@ -5545,9 +5214,8 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		}
 			// intentional fallthrough
 		case THUMB_REG_REG_REG_SHIFT: {
-			ut32 shift = thumb_getshift(ao->a[3], &err);
-
-			if (shift && ((shift & 0x0000f010) != 0x00003000)) {
+			ut32 rotation;
+			if (!thumb_rotation(ao->a[3], &rotation)) {
 				return -1;
 			}
 
@@ -5561,7 +5229,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return -1;
 			}
 
-			ao->o |= (shift & 0x00000060) << 7;
+			ao->o |= rotation;
 			return (std_32bit_3reg(ao, m, false));
 		} break;
 		default:
@@ -5588,9 +5256,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_REG_SHIFT: {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut8 reg2 = getreg(ao->a[1]);
-			ut32 shift = thumb_getshift(ao->a[2], &err);
+			ut32 rotation;
 
-			if ((reg1 > 15) || (reg2 > 15) || (shift && ((shift & 0x0000f010) != 0x00003000))) {
+			if (!thumb_rotation(ao->a[2], &rotation)) {
 				return -1;
 			}
 
@@ -5604,7 +5272,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return -1;
 			}
 
-			ao->o |= (shift & 0x00000060) << 7;
+			ao->o |= rotation;
 			ao->o |= reg1;
 			ao->o |= reg2 << 8;
 			return 4;
@@ -5661,543 +5329,690 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 	return 0;
 }
 
-static int findyz(int x, int *y, int *z) {
-	int i, j;
-	for (i = 0; i < 0xff; i++) {
-		for (j = 0; j < 0xf; j++) {
-			int v = i << j;
-			if (v > x) {
-				continue;
-			}
-			if (v == x) {
-				*y = i;
-				*z = 16 - (j / 2);
-				return 1;
-			}
+static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
+	const int size = thumb_encode(ao, off, str);
+	// the qualifiers demand a size
+	if ((size == 4 && strstr(ao->op, ".n")) || (size == 2 && strstr(ao->op, ".w"))) {
+		return -1;
+	}
+	return size;
+}
+
+typedef enum {
+	ARM_PLAIN, ///< no operands
+	ARM_DATA, ///< Rd, {Rn,} operand2
+	ARM_MOVE, ///< Rd, operand2
+	ARM_COMPARE, ///< Rn, operand2
+	ARM_SHIFT, ///< Rd, {Rm,} shift by a constant or a register
+	ARM_NEGATE, ///< Rd, Rm
+	ARM_MOVE_HALF, ///< Rd, 16 bit constant
+	ARM_MULTIPLY, ///< Rd, {Rn,} Rm
+	ARM_MULTIPLY_LONG, ///< RdLo, RdHi, Rn, Rm
+	ARM_MULTIPLY_HALF, ///< Rd, Rn, Rm, Ra
+	ARM_REVERSE, ///< Rd, Rm
+	ARM_CLEAR_FIELD, ///< Rd, lsb, width
+	ARM_INSERT_FIELD, ///< Rd, Rn, lsb, width
+	ARM_BRANCH, ///< address
+	ARM_BRANCH_REGISTER, ///< Rm
+	ARM_BRANCH_EXCHANGE, ///< Rm or the address of Thumb code
+	ARM_EXCEPTION, ///< 24 bit constant
+	ARM_EXCEPTION_SPLIT, ///< 16 bit constant in two fields, the default is 0
+	ARM_LOAD_STORE, ///< Rt, address
+	ARM_LOAD_STORE_USER, ///< Rt, address with post-indexing
+	ARM_LOAD_STORE_HALF, ///< Rt, address with a small offset
+	ARM_LOAD_STORE_DUAL, ///< Rt, {Rt2,} address with a small offset
+	ARM_LOAD_EXCLUSIVE, ///< Rt, [Rn]
+	ARM_STORE_EXCLUSIVE, ///< Rd, Rt, [Rn]
+	ARM_LOAD_STORE_MULTIPLE, ///< Rn{!}, {registers}
+	ARM_STACK, ///< {registers}
+	ARM_SWAP, ///< Rt, Rt2, [Rn]
+	ARM_COPROCESSOR, ///< coprocessor, opc1, Rt, CRn, CRm {, opc2}
+	ARM_PROCESSOR_STATE, ///< interrupt flags {, mode}
+	ARM_PROCESSOR_MODE, ///< mode
+	ARM_ENDIANNESS, ///< le or be
+} ArmKind;
+
+#define ARM_SET_FLAGS 0x100000 ///< the S bit of data processing and multiplications
+
+typedef struct {
+	const char *name;
+	ut32 code; ///< without the condition, instructions which can not have one start with 0xf
+	ut8 kind;
+	bool flags; ///< the mnemonic can have the suffix "s", old syntax allows it for comparisons
+} ArmInstruction;
+
+static const ArmInstruction arm_instructions[] = {
+	{ "and", 0x00000000, ARM_DATA, true },
+	{ "eor", 0x00200000, ARM_DATA, true },
+	{ "sub", 0x00400000, ARM_DATA, true },
+	{ "rsb", 0x00600000, ARM_DATA, true },
+	{ "add", 0x00800000, ARM_DATA, true },
+	{ "adc", 0x00a00000, ARM_DATA, true },
+	{ "sbc", 0x00c00000, ARM_DATA, true },
+	{ "rsc", 0x00e00000, ARM_DATA, true },
+	{ "orr", 0x01800000, ARM_DATA, true },
+	{ "bic", 0x01c00000, ARM_DATA, true },
+	{ "mov", 0x01a00000, ARM_MOVE, true },
+	{ "mvn", 0x01e00000, ARM_MOVE, true },
+	{ "tst", 0x01100000, ARM_COMPARE, true },
+	{ "teq", 0x01300000, ARM_COMPARE, true },
+	{ "cmp", 0x01500000, ARM_COMPARE, true },
+	{ "cmn", 0x01700000, ARM_COMPARE, true },
+	{ "lsl", 0x01a00000, ARM_SHIFT, true },
+	{ "lsr", 0x01a00020, ARM_SHIFT, true },
+	{ "asr", 0x01a00040, ARM_SHIFT, true },
+	{ "ror", 0x01a00060, ARM_SHIFT, true },
+	{ "neg", 0x02700000, ARM_NEGATE }, // rsbs Rd, Rm, 0
+	{ "movw", 0x03000000, ARM_MOVE_HALF },
+	{ "movt", 0x03400000, ARM_MOVE_HALF },
+
+	{ "mul", 0x00000090, ARM_MULTIPLY, true },
+	{ "umull", 0x00800090, ARM_MULTIPLY_LONG, true },
+	{ "smull", 0x00c00090, ARM_MULTIPLY_LONG, true },
+	{ "smlal", 0x00e00090, ARM_MULTIPLY_LONG, true },
+	{ "smlabb", 0x01000080, ARM_MULTIPLY_HALF },
+	{ "smlatb", 0x010000a0, ARM_MULTIPLY_HALF },
+	{ "smlabt", 0x010000c0, ARM_MULTIPLY_HALF },
+	{ "smlatt", 0x010000e0, ARM_MULTIPLY_HALF },
+	{ "smlawb", 0x01200080, ARM_MULTIPLY_HALF },
+	{ "smlawt", 0x012000c0, ARM_MULTIPLY_HALF },
+
+	{ "clz", 0x016f0f10, ARM_REVERSE },
+	{ "rev", 0x06bf0f30, ARM_REVERSE },
+	{ "rev16", 0x06bf0fb0, ARM_REVERSE },
+	{ "revsh", 0x06ff0fb0, ARM_REVERSE },
+	{ "rbit", 0x06ff0f30, ARM_REVERSE },
+	{ "bfc", 0x07c0001f, ARM_CLEAR_FIELD },
+	{ "bfi", 0x07c00010, ARM_INSERT_FIELD },
+
+	{ "b", 0x0a000000, ARM_BRANCH },
+	{ "bl", 0x0b000000, ARM_BRANCH },
+	{ "bx", 0x012fff10, ARM_BRANCH_REGISTER },
+	{ "bxj", 0x012fff20, ARM_BRANCH_REGISTER },
+	{ "blx", 0x012fff30, ARM_BRANCH_EXCHANGE },
+
+	{ "nop", 0x01a00000, ARM_PLAIN }, // mov r0, r0
+	{ "svc", 0x0f000000, ARM_EXCEPTION },
+	{ "hlt", 0x01000070, ARM_EXCEPTION_SPLIT },
+	{ "bkpt", 0x01200070, ARM_EXCEPTION_SPLIT },
+	{ "udf", 0x07f000f0, ARM_EXCEPTION_SPLIT },
+
+	{ "str", 0x04000000, ARM_LOAD_STORE },
+	{ "ldr", 0x04100000, ARM_LOAD_STORE },
+	{ "strb", 0x04400000, ARM_LOAD_STORE },
+	{ "ldrb", 0x04500000, ARM_LOAD_STORE },
+	{ "strt", 0x04200000, ARM_LOAD_STORE_USER },
+	{ "ldrt", 0x04300000, ARM_LOAD_STORE_USER },
+	{ "strbt", 0x04600000, ARM_LOAD_STORE_USER },
+	{ "ldrbt", 0x04700000, ARM_LOAD_STORE_USER },
+	{ "strh", 0x000000b0, ARM_LOAD_STORE_HALF },
+	{ "ldrh", 0x001000b0, ARM_LOAD_STORE_HALF },
+	{ "ldrsb", 0x001000d0, ARM_LOAD_STORE_HALF },
+	{ "ldrsh", 0x001000f0, ARM_LOAD_STORE_HALF },
+	{ "ldrd", 0x000000d0, ARM_LOAD_STORE_DUAL },
+	{ "strd", 0x000000f0, ARM_LOAD_STORE_DUAL },
+	{ "strex", 0x01800f90, ARM_STORE_EXCLUSIVE },
+	{ "ldrex", 0x01900f9f, ARM_LOAD_EXCLUSIVE },
+	{ "strexb", 0x01c00f90, ARM_STORE_EXCLUSIVE },
+	{ "ldrexb", 0x01d00f9f, ARM_LOAD_EXCLUSIVE },
+	{ "strexh", 0x01e00f90, ARM_STORE_EXCLUSIVE },
+	{ "ldrexh", 0x01f00f9f, ARM_LOAD_EXCLUSIVE },
+
+	{ "push", 0x092d0000, ARM_STACK },
+	{ "pop", 0x08bd0000, ARM_STACK },
+	{ "stm", 0x08800000, ARM_LOAD_STORE_MULTIPLE },
+	{ "stmia", 0x08800000, ARM_LOAD_STORE_MULTIPLE },
+	{ "stmea", 0x08800000, ARM_LOAD_STORE_MULTIPLE },
+	{ "stmda", 0x08000000, ARM_LOAD_STORE_MULTIPLE },
+	{ "stmed", 0x08000000, ARM_LOAD_STORE_MULTIPLE },
+	{ "stmdb", 0x09000000, ARM_LOAD_STORE_MULTIPLE },
+	{ "stmfd", 0x09000000, ARM_LOAD_STORE_MULTIPLE },
+	{ "stmib", 0x09800000, ARM_LOAD_STORE_MULTIPLE },
+	{ "stmfa", 0x09800000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldm", 0x08900000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldmia", 0x08900000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldmfd", 0x08900000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldmda", 0x08100000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldmfa", 0x08100000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldmdb", 0x09100000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldmea", 0x09100000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldmib", 0x09900000, ARM_LOAD_STORE_MULTIPLE },
+	{ "ldmed", 0x09900000, ARM_LOAD_STORE_MULTIPLE },
+	{ "swp", 0x01000090, ARM_SWAP },
+	{ "swpb", 0x01400090, ARM_SWAP },
+
+	{ "mrc", 0x0e100010, ARM_COPROCESSOR },
+	{ "cps", 0xf1020000, ARM_PROCESSOR_MODE },
+	{ "cpsie", 0xf1080000, ARM_PROCESSOR_STATE },
+	{ "cpsid", 0xf10c0000, ARM_PROCESSOR_STATE },
+	{ "setend", 0xf1010000, ARM_ENDIANNESS },
+};
+
+#define ARM_ALWAYS 14
+
+/// Get the number of the condition with the given name, or -1
+static int arm_condition(const char *name) {
+	static const struct {
+		char name[3];
+		ut8 code;
+	} conditions[] = {
+		{ "", ARM_ALWAYS }, { "eq", 0 }, { "ne", 1 }, { "cs", 2 }, { "hs", 2 }, { "cc", 3 }, { "lo", 3 },
+		{ "mi", 4 }, { "pl", 5 }, { "vs", 6 }, { "vc", 7 }, { "hi", 8 }, { "ls", 9 }, { "ge", 10 },
+		{ "lt", 11 }, { "gt", 12 }, { "le", 13 }, { "al", ARM_ALWAYS }
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(conditions); i++) {
+		if (!strcmp(name, conditions[i].name)) {
+			return conditions[i].code;
 		}
 	}
-	return 0;
+	return -1;
+}
+
+/// Encode a constant as 8 bits which are rotated to the right by an even number
+static bool arm_modified_constant(ut32 value, ut32 *out) {
+	for (ut32 rotation = 0; rotation < 16; rotation++) {
+		if (value <= 0xff) {
+			*out = rotation << 8 | value;
+			return true;
+		}
+		value = value << 2 | value >> 30;
+	}
+	return false;
+}
+
+/// Parse "lsl 5", "lsl r5" or "rrx". The amount 0 is the same for all types and encoded as lsl.
+static bool arm_shift(const char *str, bool with_register, ut32 *out) {
+	static const char *const types[] = { "lsl", "lsr", "asr", "ror" };
+	if (!str) {
+		return false;
+	}
+	if (!strcmp(str, "rrx")) {
+		*out = 3 << 5;
+		return true;
+	}
+	for (ut32 type = 0; type < RZ_ARRAY_SIZE(types); type++) {
+		if (!rz_str_startswith(str, types[type])) {
+			continue;
+		}
+		const char *amount = rz_str_trim_head_ro(str + 3);
+		const int reg = getreg(amount);
+		if (reg != -1) {
+			*out = reg << 8 | type << 5 | 1 << 4;
+			return with_register && reg != 15;
+		}
+		bool err;
+		const ut64 n = getnum(amount, &err);
+		if (err || n > (type == 1 || type == 2 ? 32 : 31)) {
+			return false;
+		}
+		*out = n ? (n & 31) << 7 | type << 5 : 0;
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Parse the flexible second operand: a constant, a constant and its rotation, or a register which can be shifted.
+ * If \p move is set a register after a constant and a constant after a register are ignored, rz-gg writes
+ * "mov sp, 8, r1", "cmp sp, 9, r7" and "mov r1, fp, 8".
+ */
+static bool arm_operand2(const char *name, char **args, bool move, ut32 *out) {
+	if (!args[0] || (args[1] && args[2])) {
+		return false;
+	}
+	bool err;
+	const int reg = getreg(args[0]);
+	if (reg != -1) {
+		ut32 shift = 0;
+		if (args[1] && !arm_shift(args[1], true, &shift) && (!move || (getnum(args[1], &err), err))) {
+			return false;
+		}
+		*out = shift | reg;
+		return true;
+	}
+	ut32 value = getnum(args[0], &err);
+	if (err) {
+		return false;
+	}
+	if (args[1] && !(move && getreg(args[1]) != -1)) {
+		const ut32 rotation = getnum(args[1], &err);
+		if (err || rotation > 30 || value > 0xff) {
+			return false;
+		}
+		if (rotation & 1) {
+			RZ_LOG_ERROR("assembler: arm: %s: multiplier argument is not pair\n", name);
+			return false;
+		}
+		*out = 1 << 25 | rotation << 7 | value;
+		return true;
+	}
+	if (!arm_modified_constant(value, out)) {
+		RZ_LOG_ERROR("assembler: arm: %s: parameter %d can not be encoded as 8 bits with a rotation\n", name, (st32)value);
+		return false;
+	}
+	*out |= 1 << 25;
+	return true;
+}
+
+typedef struct {
+	int rn;
+	int rm; ///< -1 if the offset is a constant
+	ut32 offset; ///< constant, or the encoded shift of rm
+	bool subtract;
+	bool pre; ///< the offset is added before the access
+	bool writeback; ///< there is a '!'
+} ArmAddress;
+
+/// Parse [Rn], [Rn, offset], [Rn, offset]! or [Rn], offset
+static bool arm_address(char **args, ArmAddress *address) {
+	*address = (ArmAddress){ .rm = -1, .pre = true };
+	if (!args[0]) {
+		return false;
+	}
+	size_t count = 0;
+	while (args[count]) {
+		count++;
+	}
+	address->rn = getregmemstartend(args[0]);
+	if (address->rn != -1) {
+		if (count == 1) {
+			return true;
+		}
+		address->pre = false;
+	} else {
+		address->rn = getregmemstart(args[0]);
+		char *last = args[count - 1];
+		if (address->rn == -1 || count == 1) {
+			return false;
+		}
+		if (rz_str_endswith(last, "!")) {
+			address->writeback = true;
+			last[strlen(last) - 1] = '\0';
+		}
+		if (!rz_str_endswith(last, "]")) {
+			return false;
+		}
+		last[strlen(last) - 1] = '\0';
+	}
+	char *offset = args[1];
+	bool err;
+	const st64 value = getnum(offset, &err);
+	if (!err) {
+		address->subtract = value < 0;
+		address->offset = value < 0 ? -value : value;
+		return count == 2;
+	}
+	if (*offset == '-') {
+		address->subtract = true;
+		offset++;
+	}
+	address->rm = getreg(offset);
+	if (address->rm == -1 || count > 3) {
+		return false;
+	}
+	return count == 2 || arm_shift(args[2], false, &address->offset);
+}
+
+/// Encode the base register, the offset and the mode of an access, which are common to all loads and stores
+static bool arm_encode_address(const ArmAddress *address, bool small, ut32 *code) {
+	const bool writeback = address->writeback || !address->pre;
+	if ((address->rn == 15 && writeback) || address->rm == 15) {
+		return false;
+	}
+	*code |= address->rn << 16;
+	*code |= address->subtract ? 0 : 1 << 23;
+	*code |= address->pre ? 1 << 24 : 0;
+	*code |= address->writeback ? 1 << 21 : 0;
+	if (small) {
+		if (address->rm != -1) {
+			*code |= address->rm;
+			return !address->offset;
+		}
+		*code |= 1 << 22 | (address->offset & 0xf0) << 4 | (address->offset & 0xf);
+		return address->offset <= 0xff;
+	}
+	if (address->rm != -1) {
+		*code |= 1 << 25 | address->offset | address->rm;
+		return true;
+	}
+	*code |= address->offset & 0xfff;
+	return address->offset <= 0xfff;
+}
+
+/// Encode the register operands at the given positions of the instruction. None of them may be the program counter.
+static bool arm_registers(char **args, const ut8 *positions, size_t count, ut32 *code) {
+	for (size_t i = 0; i < count; i++) {
+		const int reg = getreg(args[i]);
+		if (reg == -1 || reg == 15) {
+			return false;
+		}
+		*code |= reg << positions[i];
+	}
+	return !args[count];
+}
+
+/// Insert the first operand again if an instruction with three operands was written with two
+static void arm_repeat_first(ArmOpcode *ao) {
+	for (size_t i = RZ_ARRAY_SIZE(ao->a) - 1; i > 0; i--) {
+		ao->a[i] = ao->a[i - 1];
+	}
+}
+
+/**
+ * Get the offset of a branch in bytes. An offset which is not a multiple of the size of an instruction is not an error:
+ * the first passes over a program with labels use addresses which are not final, but need the size of the branch.
+ */
+static bool arm_branch(const char *name, const char *arg, ut64 pc, ut32 *offset) {
+	bool err;
+	const ut32 target = getnum(arg, &err);
+	if (err) {
+		return false;
+	}
+	*offset = target - (ut32)pc - 8;
+	const st32 distance = (st32)*offset;
+	if (distance >= 0x02000000 || distance < -0x02000000) {
+		RZ_LOG_ERROR("assembler: arm: %s: invalid branch address (out of range).\n", name);
+		return false;
+	}
+	return true;
+}
+
+/// Encode the operands. The code already has the mnemonic with its suffixes.
+static bool arm_encode(const ArmInstruction *insn, ArmOpcode *ao, ut32 cond, ut32 *code) {
+	const char *name = insn->name;
+	char **a = ao->a;
+	bool err = false;
+	ut32 value = 0;
+	switch ((ArmKind)insn->kind) {
+	case ARM_PLAIN:
+		return !a[0];
+	case ARM_DATA:
+		if (!a[2] || getreg(a[1]) == -1 || (getreg(a[2]) == -1 && (getnum(a[2], &err), err))) {
+			arm_repeat_first(ao);
+		}
+		if (getreg(a[0]) == -1 || getreg(a[1]) == -1 || !arm_operand2(name, a + 2, false, &value)) {
+			return false;
+		}
+		*code |= getreg(a[0]) << 12 | getreg(a[1]) << 16 | value;
+		return true;
+	case ARM_MOVE:
+		if (getreg(a[0]) == -1 || !arm_operand2(name, a + 1, true, &value)) {
+			return false;
+		}
+		*code |= getreg(a[0]) << 12 | value;
+		return true;
+	case ARM_COMPARE:
+		if (getreg(a[0]) == -1 || !arm_operand2(name, a + 1, true, &value)) {
+			return false;
+		}
+		*code |= getreg(a[0]) << 16 | value;
+		return true;
+	case ARM_SHIFT: {
+		if (!a[2]) {
+			arm_repeat_first(ao);
+		}
+		const int rd = getreg(a[0]);
+		const int rm = getreg(a[1]);
+		if (rd == -1 || rm == -1 || !a[2] || a[3]) {
+			return false;
+		}
+		const int rs = getreg(a[2]);
+		if (rs != -1) {
+			*code |= rs << 8 | 1 << 4;
+			if (rd == 15 || rm == 15 || rs == 15) {
+				return false;
+			}
+		} else {
+			char shift[128 + 5];
+			rz_strf(shift, "%s %s", name, a[2]);
+			if (!arm_shift(shift, false, &value)) {
+				return false;
+			}
+			*code = (*code & ~0x60) | value;
+		}
+		*code |= rd << 12 | rm;
+		return true;
+	}
+	case ARM_NEGATE:
+		return arm_registers(a, (const ut8[]){ 12, 16 }, 2, code);
+	case ARM_MOVE_HALF: {
+		const int rd = getreg(a[0]);
+		const ut64 imm = getnum(a[1], &err);
+		if (rd == -1 || rd == 15 || err || imm > UT16_MAX || a[2]) {
+			return false;
+		}
+		*code |= rd << 12 | (imm & 0xf000) << 4 | (imm & 0xfff);
+		return true;
+	}
+	case ARM_MULTIPLY:
+		if (!a[2]) {
+			arm_repeat_first(ao);
+		}
+		return arm_registers(a, (const ut8[]){ 16, 0, 8 }, 3, code);
+	case ARM_MULTIPLY_LONG:
+		return arm_registers(a, (const ut8[]){ 12, 16, 0, 8 }, 4, code);
+	case ARM_MULTIPLY_HALF:
+		return arm_registers(a, (const ut8[]){ 16, 0, 8, 12 }, 4, code);
+	case ARM_REVERSE:
+		return arm_registers(a, (const ut8[]){ 12, 0 }, 2, code);
+	case ARM_CLEAR_FIELD:
+	case ARM_INSERT_FIELD: {
+		const size_t registers = insn->kind == ARM_INSERT_FIELD ? 2 : 1;
+		char *lsb_arg = a[registers];
+		if (!lsb_arg || !a[registers + 1] || a[registers + 2]) {
+			return false;
+		}
+		a[registers] = NULL;
+		if (!arm_registers(a, (const ut8[]){ 12, 0 }, registers, code)) {
+			return false;
+		}
+		const ut64 lsb = getnum(lsb_arg, &err);
+		if (err) {
+			return false;
+		}
+		if (lsb > 0x1f) {
+			RZ_LOG_ERROR("assembler: arm: %s: lsb out of bounds\n", name);
+			return false;
+		}
+		const ut64 width = getnum(a[registers + 1], &err);
+		if (err) {
+			return false;
+		}
+		if (width < 1 || width > 0x20 - lsb) {
+			RZ_LOG_ERROR("assembler: arm: %s: lsb + width out of bounds\n", name);
+			return false;
+		}
+		*code |= (lsb + width - 1) << 16 | lsb << 7;
+		return true;
+	}
+	case ARM_BRANCH:
+		if (getreg(a[0]) != -1) {
+			RZ_LOG_ERROR("assembler: arm: %s: instruction does not accept a register as argument\n", name);
+			return false;
+		}
+		if (a[1] || !arm_branch(name, a[0], ao->off, &value)) {
+			return false;
+		}
+		*code |= (value >> 2) & 0xffffff;
+		return true;
+	case ARM_BRANCH_EXCHANGE:
+		if (getreg(a[0]) == -1) {
+			// Bit 0 of the address can be set as in a pointer to a function
+			if (cond != ARM_ALWAYS || a[1] || !arm_branch(name, a[0], ao->off, &value)) {
+				return false;
+			}
+			*code = 0xfa000000 | (value & 2) << 23 | ((value >> 2) & 0xffffff);
+			return true;
+		}
+		return arm_registers(a, (const ut8[]){ 0 }, 1, code);
+	case ARM_BRANCH_REGISTER:
+		if (getreg(a[0]) == -1 || a[1]) {
+			return false;
+		}
+		*code |= getreg(a[0]);
+		return true;
+	case ARM_EXCEPTION: {
+		const ut64 imm = getnum(a[0], &err);
+		if (err || imm > 0xffffff || a[1]) {
+			return false;
+		}
+		*code |= imm;
+		return true;
+	}
+	case ARM_EXCEPTION_SPLIT: {
+		const ut64 imm = a[0] ? getnum(a[0], &err) : 0;
+		if (err || imm > UT16_MAX || cond != ARM_ALWAYS || (a[0] && a[1])) {
+			return false;
+		}
+		*code |= (imm & 0xfff0) << 4 | (imm & 0xf);
+		return true;
+	}
+	case ARM_LOAD_STORE:
+	case ARM_LOAD_STORE_HALF:
+	case ARM_LOAD_STORE_USER: {
+		const bool word = !(*code & 1 << 22) && insn->kind != ARM_LOAD_STORE_HALF;
+		const int rt = getreg(a[0]);
+		ArmAddress address;
+		if (rt == -1 || (rt == 15 && (!word || insn->kind == ARM_LOAD_STORE_USER)) || !arm_address(a + 1, &address)) {
+			return false;
+		}
+		if (insn->kind == ARM_LOAD_STORE_USER) {
+			if (address.pre && (address.writeback || a[2])) {
+				return false;
+			}
+			address.pre = false;
+		}
+		*code |= rt << 12;
+		return arm_encode_address(&address, insn->kind == ARM_LOAD_STORE_HALF, code);
+	}
+	case ARM_LOAD_STORE_DUAL: {
+		// The second register always follows the first one, it can be left out
+		const int rt = getreg(a[0]);
+		const int rt2 = getreg(a[1]);
+		ArmAddress address;
+		if (rt == -1 || (rt & 1) || rt == 14 || (rt2 != -1 && rt2 != rt + 1) || !arm_address(a + (rt2 == -1 ? 1 : 2), &address)) {
+			return false;
+		}
+		*code |= rt << 12;
+		return arm_encode_address(&address, true, code);
+	}
+	case ARM_LOAD_EXCLUSIVE:
+	case ARM_STORE_EXCLUSIVE:
+	case ARM_SWAP: {
+		const size_t registers = insn->kind == ARM_LOAD_EXCLUSIVE ? 1 : 2;
+		if (getreg(a[0]) == -1 || (registers == 2 && getreg(a[1]) == -1)) {
+			return false;
+		}
+		const int rn = getregmemstartend(a[registers]);
+		if (rn == -1 || rn == 15 || a[registers + 1]) {
+			return false;
+		}
+		*code |= rn << 16;
+		a[registers] = NULL;
+		return arm_registers(a, (const ut8[]){ 12, 0 }, registers, code);
+	}
+	case ARM_LOAD_STORE_MULTIPLE: {
+		int rn = getregmembang(a[0]);
+		if (rn != -1) {
+			*code |= 1 << 21;
+		} else {
+			rn = getreg(a[0]);
+		}
+		const st32 list = getreglist(a[1]);
+		if (rn == -1 || rn == 15 || list <= 0 || a[2]) {
+			return false;
+		}
+		*code |= rn << 16 | list;
+		return true;
+	}
+	case ARM_STACK: {
+		// rz-gg writes "pop r7" without braces
+		const int reg = getreg(a[0]);
+		const st32 list = reg != -1 ? 1 << reg : getreglist(a[0]);
+		if (list <= 0 || a[1]) {
+			return false;
+		}
+		*code |= list;
+		return true;
+	}
+	case ARM_COPROCESSOR: {
+		const int coproc = getcoproc(a[0]);
+		const ut64 opc1 = getnum(a[1], &err);
+		const int rt = getreg(a[2]);
+		const int crn = getcoprocreg(a[3]);
+		const int crm = getcoprocreg(a[4]);
+		if (coproc == -1 || err || opc1 > 7 || rt == -1 || rt == 15 || crn == -1 || crm == -1) {
+			return false;
+		}
+		const ut64 opc2 = a[5] ? getnum(a[5], &err) : 0;
+		if (err || opc2 > 7 || (a[5] && a[6])) {
+			return false;
+		}
+		*code |= coproc << 8 | opc1 << 21 | rt << 12 | crn << 16 | crm | opc2 << 5;
+		return true;
+	}
+	case ARM_PROCESSOR_MODE: {
+		const ut64 mode = getnum(a[0], &err);
+		if (err || mode > 31 || a[1]) {
+			return false;
+		}
+		*code |= mode;
+		return true;
+	}
+	case ARM_PROCESSOR_STATE: {
+		if (!a[0]) {
+			return false;
+		}
+		const st8 flags = iflag(a[0]);
+		const ut64 mode = a[1] ? getnum(a[1], &err) : 0;
+		if (flags <= 0 || err || mode > 31 || (a[1] && a[2])) {
+			return false;
+		}
+		*code |= flags << 6 | (a[1] ? 1 << 17 : 0) | mode;
+		return true;
+	}
+	case ARM_ENDIANNESS:
+		if (!a[0] || a[1] || (strcmp(a[0], "le") && strcmp(a[0], "be"))) {
+			return false;
+		}
+		*code |= !strcmp(a[0], "be") << 9;
+		return true;
+	}
+	return false;
 }
 
 static int arm_assemble(ArmOpcode *ao, ut64 off, const char *str) {
-	int i, j, ret, reg, a, b;
-	int coproc, opc;
-	bool rex = false;
-	bool err = false;
-	int shift, low, high;
-	for (i = 0; ops[i].name; i++) {
-		if (!strncmp(ao->op, ops[i].name, strlen(ops[i].name))) {
-			ao->o = ops[i].code;
-			arm_opcode_cond(ao, strlen(ops[i].name));
-			int type = ops[i].type;
-			if (ao->a[0] || type == TYPE_BKP) {
-				switch (type) {
-				case TYPE_MEM:
-					if (!strncmp(ops[i].name, "strex", 5)) {
-						rex = 1;
-					}
-					if (!strcmp(ops[i].name, "str") || !strcmp(ops[i].name, "ldr")) {
-						if (!ao->a[2]) {
-							ao->a[2] = "0";
-						}
-					}
-					getrange(ao->a[0]);
-					getrange(ao->a[1]);
-					getrange(ao->a[2]);
-					if (ao->a[0] && ao->a[1]) {
-						char rn[8];
-						strncpy(rn, ao->a[1], 7);
-						int r0 = getreg(ao->a[0]);
-						int r1 = getreg(ao->a[1]);
-						if ((r0 < 0 || r0 > 15) || (r1 > 15 || r1 < 0)) {
-							return 0;
-						}
-						ao->o |= r0 << 20;
-						if (!strcmp(ops[i].name, "strd")) {
-							r1 = getreg(ao->a[2]);
-							if (r1 == -1) {
-								break;
-							}
-							ao->o |= r1 << 8;
-							if (ao->a[3]) {
-								char *bracket = strchr(ao->a[3], ']');
-								if (bracket) {
-									*bracket = '\0';
-								}
-								int num = getnum(ao->a[3], &err);
-								ao->o |= (num & 0x0f) << 24;
-								ao->o |= ((num >> 4) & 0x0f) << 16;
-							}
-							break;
-						}
-						if (!strcmp(ops[i].name, "strh")) {
-							ao->o |= r1 << 8;
-							if (ao->a[2]) {
-								reg = getreg(ao->a[2]);
-								if (reg != -1) {
-									ao->o |= reg << 24;
-								} else {
-									ao->o |= 1 << 14;
-									ao->o |= getnum(ao->a[2], &err) << 24;
-								}
-							} else {
-								ao->o |= 1 << 14;
-							}
-							break;
-						}
-						if (rex) {
-							ao->o |= r1 << 24;
-						} else {
-							ao->o |= r1 << 8; // delta
-						}
-					} else {
-						return 0;
-					}
-
-					ret = getreg(ao->a[2]);
-					if (ret != -1) {
-						if (rex) {
-							ao->o |= 1;
-							ao->o |= (ret & 0x0f) << 8;
-						} else {
-							ao->o |= (strstr(str, "],")) ? 6 : 7;
-							ao->o |= (ret & 0x0f) << 24;
-						}
-						if (ao->a[3]) {
-							shift = getshift(ao->a[3]);
-							low = shift & 0xFF;
-							high = shift & 0xFF00;
-							ao->o |= low << 24;
-							ao->o |= high << 8;
-						}
-					} else {
-						int num = getnum(ao->a[2], &err) & 0xfff;
-						if (err) {
-							break;
-						}
-						if (rex) {
-							ao->o |= 1;
-						} else {
-							ao->o |= (strstr(str, "],")) ? 4 : 5;
-						}
-						ao->o |= 1;
-						ao->o |= (num & 0xff) << 24;
-						ao->o |= ((num >> 8) & 0xf) << 16;
-					}
-
-					break;
-				case TYPE_IMM:
-					if (*ao->a[0] == '{') {
-						st32 reg = getreglist(ao->a[0]);
-						for (j = 0; j < 16; j++) {
-							if (reg & (1 << j)) {
-								if (j < 8) {
-									ao->o |= 1 << (24 + j);
-								} else {
-									ao->o |= 1 << (8 + j);
-								}
-							}
-						}
-					} else {
-						ao->o |= getnum(ao->a[0], &err) << 24; // ???
-					}
-					break;
-				case TYPE_BRA:
-					if (getreg(ao->a[0]) == -1) {
-						// TODO: control if branch out of range
-						st32 branch_offset = (st32)((ut32)getnum(ao->a[0], &err) - (ut32)ao->off - 8) / 4;
-						if (branch_offset >= 0x00800000 || branch_offset < -0x00800000) {
-							RZ_LOG_ERROR("assembler: arm: %s: invalid branch address (out of range).\n", ops[i].name);
-							return 0;
-						}
-						ut32 branch_bits = (ut32)branch_offset;
-						ao->o |= ((branch_bits >> 16) & 0xff) << 8;
-						ao->o |= ((branch_bits >> 8) & 0xff) << 16;
-						ao->o |= (branch_bits & 0xff) << 24;
-					} else {
-						RZ_LOG_ERROR("assembler: arm: %s: instruction does not accept a register as argument\n", ops[i].name);
-						return 0;
-					}
-					break;
-				case TYPE_BKP:
-					ao->o |= 0x70 << 24;
-					if (ao->a[0]) {
-						int n = getnum(ao->a[0], &err);
-						ao->o |= ((n & 0xf) << 24);
-						ao->o |= (((n >> 4) & 0xff) << 16);
-					}
-					break;
-				case TYPE_BRR:
-					if (getreg(ao->a[0]) == -1) {
-						ut32 dst = getnum(ao->a[0], &err);
-						dst -= (ao->off + 8);
-						if (dst & 0x2) {
-							ao->o = 0xfb;
-						} else {
-							ao->o = 0xfa;
-						}
-						dst /= 4;
-						ao->o |= ((dst >> 16) & 0xff) << 8;
-						ao->o |= ((dst >> 8) & 0xff) << 16;
-						ao->o |= ((dst) & 0xff) << 24;
-						return 4;
-					} else {
-						ao->o |= (getreg(ao->a[0]) << 24);
-					}
-					break;
-				case TYPE_HLT: {
-					ut32 o = 0, n = getnum(ao->a[0], &err);
-					o |= ((n >> 12) & 0xf) << 8;
-					o |= ((n >> 8) & 0xf) << 20;
-					o |= ((n >> 4) & 0xf) << 16;
-					o |= ((n) & 0xf) << 24;
-					ao->o |= o;
-				} break;
-				case TYPE_SWI:
-					ao->o |= (getnum(ao->a[0], &err) & 0xff) << 24;
-					ao->o |= ((getnum(ao->a[0], &err) >> 8) & 0xff) << 16;
-					ao->o |= ((getnum(ao->a[0], &err) >> 16) & 0xff) << 8;
-					break;
-				case TYPE_UDF: {
-					// e7f000f0 = udf 0
-					// e7ffffff = udf 0xffff
-					ut32 n = getnum(ao->a[0], &err);
-					ao->o |= 0xe7;
-					ao->o |= (n & 0xf) << 24;
-					ao->o |= ((n >> 4) & 0xff) << 16;
-					ao->o |= ((n >> 12) & 0xf) << 8;
-				} break;
-				case TYPE_ARI:
-					if (!ao->a[2]) {
-						ao->a[2] = ao->a[1];
-						ao->a[1] = ao->a[0];
-					}
-					reg = getreg(ao->a[0]);
-					if (reg == -1) {
-						return 0;
-					}
-					ao->o |= reg << 20;
-
-					reg = getreg(ao->a[1]);
-					if (reg == -1) {
-						return 0;
-					}
-					ao->o |= reg << 8;
-					reg = getreg(ao->a[2]);
-					if (reg == -1) {
-						int imm = getnum(ao->a[2], &err);
-						if (imm && !(imm & (imm - 1)) && imm > 255) {
-							int r;
-							for (r = 0; r != 32; r += 2) {
-								if (!(imm & ~0xff)) {
-									ao->o |= (r << 15) | (imm << 24) | 2;
-									break;
-								}
-								imm = (imm << 2) | (imm >> 30);
-							}
-						} else {
-							ao->o |= (imm << 24) | 2;
-						}
-					} else {
-						ao->o |= reg << 24;
-					}
-					if (ao->a[3]) {
-						ao->o |= getshift(ao->a[3]);
-					}
-					break;
-				case TYPE_SWP: {
-					int a1 = getreg(ao->a[1]);
-					if (a1) {
-						ao->o = 0xe1;
-						ao->o |= (getreg(ao->a[0]) << 4) << 16;
-						ao->o |= (0x90 + a1) << 24;
-						if (ao->a[2]) {
-							ao->o |= (getreg(ao->a[2] + 1)) << 8;
-						} else {
-							return 0;
-						}
-					}
-					if (0xff == ((ao->o >> 16) & 0xff)) {
-						return 0;
-					}
-				} break;
-				case TYPE_MOV:
-					if (!strcmpnull(ao->op, "movs")) {
-						ao->o = 0xb0e1;
-					}
-					ao->o |= getreg(ao->a[0]) << 20;
-					ret = getreg(ao->a[1]);
-					if (ret != -1) {
-						ao->o |= ret << 24;
-					} else {
-						int immed = getimmed8(ao->a[1], &err);
-						if (err) {
-							return 0;
-						}
-						ao->o |= 0xa003 | (immed & 0xff) << 24 | (immed >> 8) << 16;
-					}
-					break;
-				case TYPE_MOVW:
-					reg = getreg(ao->a[0]);
-					if (reg == -1) {
-						return 0;
-					}
-					ao->o |= getreg(ao->a[0]) << 20;
-					ret = getnum(ao->a[1], &err);
-
-					ao->o |= 0x3 | ret << 24;
-					ao->o |= (ret & 0xf000) >> 4;
-					ao->o |= (ret & 0xf00) << 8;
-					break;
-				case TYPE_MOVT:
-					ao->o |= getreg(ao->a[0]) << 20;
-					ret = getnum(ao->a[1], &err);
-
-					ao->o |= 0x4003 | ret << 24;
-					ao->o |= (ret & 0xf000) >> 4;
-					ao->o |= (ret & 0xf00) << 8;
-					break;
-				case TYPE_MUL:
-					if (!strcmpnull(ao->op, "mul")) {
-						ret = getreg(ao->a[0]);
-						a = getreg(ao->a[1]);
-						b = getreg(ao->a[2]);
-						if (b == -1) {
-							b = a;
-							a = ret;
-						}
-						if (ret == -1 || a == -1) {
-							return 0;
-						}
-						ao->o |= ret << 8;
-						ao->o |= a << 24;
-						ao->o |= b << 16;
-					} else {
-						low = getreg(ao->a[0]);
-						high = getreg(ao->a[1]);
-						a = getreg(ao->a[2]);
-						b = getreg(ao->a[3]);
-						if (low == -1 || high == -1 || a == -1 || b == -1) {
-							return 0;
-						}
-						if (!strcmpnull(ao->op, "smlal")) {
-							ao->o |= low << 20;
-							ao->o |= high << 8;
-							ao->o |= a << 24;
-							ao->o |= b << 16;
-						} else if (!strncmp(ao->op, "smla", 4)) {
-							if (low > 14 || high > 14 || a > 14) {
-								return 0;
-							}
-							ao->o |= low << 8;
-							ao->o |= high << 24;
-							ao->o |= a << 16;
-							ao->o |= b << 20;
-							break;
-						} else {
-							ao->o |= low << 20;
-							ao->o |= high << 8;
-							ao->o |= a << 24;
-							ao->o |= b << 16;
-						}
-					}
-					break;
-				case TYPE_TST:
-					a = getreg(ao->a[0]);
-					b = getreg(ao->a[1]);
-					if (b == -1) {
-						int y, z;
-						b = getnum(ao->a[1], &err);
-						if (b >= 0 && b <= 0xff) {
-							ao->o = 0x50e3;
-							// TODO: if (b>255) -> automatic multiplier
-							ao->o |= (a << 8);
-							ao->o |= ((b & 0xff) << 24);
-						} else if (findyz(b, &y, &z)) {
-							ao->o = 0x50e3;
-							ao->o |= (y << 24);
-							ao->o |= (z << 16);
-						} else {
-							RZ_LOG_ERROR("assembler: arm: %s: parameter %d is out of range (0-255)\n", ops[i].name, b);
-							return 0;
-						}
-					} else {
-						ao->o |= (a << 8);
-						ao->o |= (b << 24);
-						if (ao->a[2]) {
-							ao->o |= getshift(ao->a[2]);
-						}
-					}
-					if (ao->a[2]) {
-						int n = getnum(ao->a[2], &err);
-						if (n & 1) {
-							RZ_LOG_ERROR("assembler: arm: %s: multiplier argument is not pair\n", ops[i].name);
-							return 0;
-						}
-						ao->o |= (n >> 1) << 16;
-					}
-					break;
-				case TYPE_SHFT:
-					reg = getreg(ao->a[2]);
-					if (reg == -1 || reg > 14) {
-						return 0;
-					}
-					ao->o |= reg << 16;
-
-					reg = getreg(ao->a[0]);
-					if (reg == -1 || reg > 14) {
-						return 0;
-					}
-					ao->o |= reg << 20;
-
-					reg = getreg(ao->a[1]);
-					if (reg == -1 || reg > 14) {
-						return 0;
-					}
-					ao->o |= reg << 24;
-					break;
-				case TYPE_REV:
-					reg = getreg(ao->a[0]);
-					if (reg == -1 || reg > 14) {
-						return 0;
-					}
-					ao->o |= reg << 20;
-
-					reg = getreg(ao->a[1]);
-					if (reg == -1 || reg > 14) {
-						return 0;
-					}
-					ao->o |= reg << 24;
-
-					break;
-				case TYPE_ENDIAN:
-					if (!strcmp(ao->a[0], "le")) {
-						ao->o |= 0;
-					} else if (!strcmp(ao->a[0], "be")) {
-						ao->o |= 0x20000;
-					} else {
-						return 0;
-					}
-					break;
-				case TYPE_COPROC:
-					// printf ("%s %s %s %s %s\n", ao->a[0], ao->a[1], ao->a[2], ao->a[3], ao->a[4] );
-					if (ao->a[0]) {
-						coproc = getnum(ao->a[0] + 1, &err);
-						if (coproc == -1 || coproc > 9) {
-							return 0;
-						}
-						ao->o |= coproc << 16;
-					}
-
-					opc = getnum(ao->a[1], &err);
-					if (opc == -1 || opc > 7) {
-						return 0;
-					}
-					ao->o |= opc << 13;
-
-					reg = getreg(ao->a[2]);
-					if (reg == -1 || reg > 14) {
-						return 0;
-					}
-					ao->o |= reg << 20;
-
-					// coproc register 1
-					const char *a3 = ao->a[3];
-					if (a3) {
-						coproc = getnum(a3 + 1, &err);
-						if (coproc == -1 || coproc > 15) {
-							return 0;
-						}
-						ao->o |= coproc << 8;
-					}
-
-					const char *a4 = ao->a[4];
-					if (a4) {
-						coproc = getnum(ao->a[4] + 1, &err);
-						if (coproc == -1 || coproc > 15) {
-							return 0;
-						}
-						ao->o |= coproc << 24;
-					}
-
-					coproc = getnum(ao->a[5], &err);
-					if (coproc > -1) {
-						if (coproc > 7) {
-							return 0;
-						}
-						// optional opcode
-						ao->o |= coproc << 29;
-					}
-
-					break;
-				case TYPE_CLZ:
-					ao->o |= 1 << 28;
-
-					reg = getreg(ao->a[0]);
-					if (reg == -1 || reg > 14) {
-						return 0;
-					}
-					ao->o |= reg << 20;
-
-					reg = getreg(ao->a[1]);
-					if (reg == -1 || reg > 14) {
-						return 0;
-					}
-					ao->o |= reg << 24;
-
-					break;
-				case TYPE_NEG:
-					if (!ao->a[0] || !ao->a[1]) {
-						return 0;
-					}
-					ao->a[2] = "0";
-					int len = strlen(ao->a[1]) + 1;
-					memmove(ao->a[0] + 1, ao->a[0], ao->a[1] - ao->a[0] + len);
-					ao->a[0]++;
-					ao->a[1]++;
-					strncpy(ao->op, "rsbs", 5);
-					arm_assemble(ao, off, str); // rsbs reg0, reg1, #0
-					break;
-				case TYPE_BFC:
-				case TYPE_BFI: {
-					size_t argoff = 0;
-					if (type == TYPE_BFI) {
-						ut32 rn = getreg(ao->a[1]);
-						if (rn >= 0xf) {
-							return 0;
-						}
-						ao->o |= rn << 24;
-						argoff = 1;
-					}
-					if (!ao->a[0] || !ao->a[argoff + 1] || !ao->a[argoff + 2]) {
-						return 0;
-					}
-					reg = getreg(ao->a[0]);
-					if (reg == -1 || reg > 15) {
-						return 0;
-					}
-					ut64 lsb = getnum(ao->a[argoff + 1], &err);
-					if (lsb > 0x1f) {
-						RZ_LOG_ERROR("assembler: arm: %s: lsb out of bounds\n", ops[i].name);
-						return 0;
-					}
-					ut64 width = getnum(ao->a[argoff + 2], &err);
-					ut64 msb = lsb + width - 1;
-					if (width < 1 || width > 0x20 || msb > 0x1f) {
-						RZ_LOG_ERROR("assembler: arm: %s: lsb + width out of bounds\n", ops[i].name);
-						return 0;
-					}
-					ut32 tmp = rz_swap_ut32(ao->o);
-					tmp |= lsb << 7;
-					tmp |= msb << 16;
-					tmp |= reg << 12;
-					ao->o = rz_swap_ut32(tmp);
-					break;
-				}
-				}
-			}
-			return 1;
+	if (rz_str_endswith(ao->op, ".w")) {
+		// all instructions of ARM have 32 bits
+		ao->op[strlen(ao->op) - 2] = '\0';
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(arm_instructions); i++) {
+		const ArmInstruction *insn = &arm_instructions[i];
+		if (!rz_str_startswith(ao->op, insn->name)) {
+			continue;
 		}
+		const char *suffix = ao->op + strlen(insn->name);
+		ut32 code = insn->code;
+		int cond = arm_condition(suffix);
+		if (cond == -1 && insn->flags && *suffix == 's') {
+			cond = arm_condition(suffix + 1);
+			code |= ARM_SET_FLAGS;
+		}
+		if (cond == -1) {
+			continue;
+		}
+		if (code >> 28) {
+			if (suffix[0]) {
+				return 0;
+			}
+		} else {
+			code |= (ut32)cond << 28;
+		}
+		if (!arm_encode(insn, ao, cond, &code)) {
+			return 0;
+		}
+		ao->o = rz_swap_ut32(code);
+		return 4;
 	}
 	return 0;
 }
@@ -6205,7 +6020,7 @@ static int arm_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 typedef int (*AssembleFunction)(ArmOpcode *, ut64, const char *);
 static AssembleFunction assemble[2] = { &arm_assemble, &thumb_assemble };
 
-ut32 armass_assemble(const char *str, ut64 off, int thumb) {
+RZ_IPI ut32 armass_assemble(const char *str, ut64 off, int thumb) {
 	int i, j;
 	char buf[128];
 	ArmOpcode aop = { .off = off };

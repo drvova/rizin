@@ -554,6 +554,13 @@ bool is_pc_reg(X86Reg reg) {
 	return (reg == X86_REG_IP || reg == X86_REG_EIP || reg == X86_REG_RIP);
 }
 
+/**
+ * \brief Check if the register \p reg is a segment register, whose value is a selector of 16 bits
+ */
+RZ_IPI bool x86_il_is_segment_reg(X86Reg reg) {
+	return reg >= X86_REG_ES && reg <= X86_REG_GS;
+}
+
 struct extreg_lookup_helper_t {
 	X86Reg curr_reg; ///< register being used
 	X86Reg base_reg; ///< base register for `curr_reg`
@@ -566,13 +573,13 @@ const struct extreg_lookup_helper_t extreg_lookup_table[] = {
 	extreg_lookup(, x86_il_get_gpr64, x86_il_set_gpr64)
 
 	// 8-bit wide (byte)
-	extreg_lookup(B, x86_il_get_gprl, x86_il_set_gpr64)
+	extreg_lookup(B, x86_il_get_gprl, x86_il_set_gprl)
 
 	// 16-bit wide (word)
-	extreg_lookup(W, x86_il_get_gpr16, x86_il_set_gpr64)
+	extreg_lookup(W, x86_il_get_gpr16, x86_il_set_gpr16)
 
 	// 32-bit wide (dword)
-	extreg_lookup(D, x86_il_get_gpr32, x86_il_set_gpr64)
+	extreg_lookup(D, x86_il_get_gpr32, x86_il_set_gpr32)
 };
 
 /**
@@ -617,6 +624,9 @@ RZ_IPI RzILOpPure *x86_il_get_reg_bits(X86Reg reg, int bits, uint64_t pc) {
 	} else if ((ind = get_extreg_ind(reg)) != -1 && bits == 64) {
 		struct extreg_lookup_helper_t entry = extreg_lookup_table[ind];
 		return entry.get_handler(entry.base_reg, bits);
+	} else if (x86_il_is_segment_reg(reg) && bits == 64) {
+		// The register profile has 64 bits for each selector
+		return UNSIGNED(16, VARG(x86_registers[reg]));
 	}
 
 	return VARG(x86_registers[reg]);
@@ -641,26 +651,51 @@ RZ_IPI RzILOpEffect *x86_il_set_reg_bits(X86Reg reg, RZ_OWN RZ_NONNULL RzILOpPur
 		return entry.set_handler(get_bitness_reg(entry.index, bits), val, bits);
 	} else if ((ind = get_extreg_ind(reg)) != -1 && bits == 64) {
 		struct extreg_lookup_helper_t entry = extreg_lookup_table[ind];
-		return entry.set_handler(entry.base_reg, UNSIGNED(64, val), bits);
+		return entry.set_handler(entry.base_reg, val, bits);
+	} else if (x86_il_is_segment_reg(reg) && bits == 64) {
+		return SETG(x86_registers[reg], UNSIGNED(64, val));
 	}
 
 	return SETG(x86_registers[reg], val);
 }
 
 /**
+ * \brief Add the base of \p segment to \p offset
+ *
+ *  - 64 bit: only FS and GS have a base.
+ *  - 32 bit: protected mode, where all systems have the base 0 for CS, DS, ES and SS.
+ *    The bases of FS and GS are not known, their selectors are used like in real mode.
+ *  - 16 bit: real mode, the base is selector * 0x10. DS is ignored.
+ *
+ * \param offset address of \p bits bits
+ * \param bits bitness
+ */
+RZ_IPI RzILOpPure *x86_il_add_segment_base(RZ_OWN RZ_NONNULL RzILOpPure *offset, X86Reg segment, int bits, ut64 pc) {
+	rz_return_val_if_fail(offset, NULL);
+	bool is_fs_gs = segment == X86_REG_FS || segment == X86_REG_GS;
+	if (bits == 64) {
+		return is_fs_gs ? ADD(offset, VARG(segment == X86_REG_FS ? "fs_base" : "gs_base")) : offset;
+	}
+	if (segment == X86_REG_NONE || segment == X86_REG_DS || (bits == 32 && !is_fs_gs)) {
+		return offset;
+	}
+	return ADD(offset, SHIFTL0(UNSIGNED(bits, x86_il_get_reg_bits(segment, bits, pc)), U8(4)));
+}
+
+/**
  * \brief Get the memory address as an `RzILOpPure` from X86Mem \p mem
  * You can also optionally provide a custom segment register as \p segment
  * This function takes care of all casting and conversion
- * This has partial segmentation support as of now
  *
  * You probably wouldn't need to use it directly, consider using the wrappers
  * `x86_il_get_memaddr` and `x86_il_set_memaddr`
  *
  * \param mem
  * \param segment
+ * \param addr_bits address size of the instruction, the offset wraps around at this size
  * \param bits bitness
  */
-RZ_IPI RzILOpPure *x86_il_get_memaddr_segment_bits(X86Mem mem, X86Reg segment, int bits, ut64 pc) {
+RZ_IPI RzILOpPure *x86_il_get_memaddr_segment_bits(X86Mem mem, X86Reg segment, int addr_bits, int bits, ut64 pc) {
 	RzILOpPure *offset = NULL;
 	if (mem.base != X86_REG_NONE) {
 		offset = x86_il_get_reg_bits(mem.base, bits, pc);
@@ -679,34 +714,27 @@ RZ_IPI RzILOpPure *x86_il_get_memaddr_segment_bits(X86Mem mem, X86Reg segment, i
 			offset = ADD(offset, MUL(reg, UN(bits, mem.scale)));
 		}
 	}
+	bool is_sum = mem.index != X86_REG_NONE || (offset && mem.disp.value);
 	if (!offset) {
-		offset = UN(bits, mem.disp.value);
+		ut64 disp = mem.disp.value;
+		offset = UN(bits, addr_bits < 64 ? disp & ((1ULL << addr_bits) - 1) : disp);
 	} else if (mem.disp.value) {
 		offset = ADD(offset, UN(bits, mem.disp.value));
 	}
-
-	/* Segmentation not present in x86-64 */
-	if (bits != 64 && segment != X86_REG_NONE) {
-		// TODO: Implement segmentation
-		/* Currently the segmentation is only implemented for real mode
-		 Address = Segment * 0x10 + Offset */
-
-		/* Assuming real mode */
-		if (segment != X86_REG_DS) {
-			offset = ADD(offset, SHIFTL0(UNSIGNED(bits, x86_il_get_reg_bits(segment, bits, pc)), U8(4)));
-		}
+	if (is_sum && addr_bits < bits) {
+		offset = UNSIGNED(bits, UNSIGNED(addr_bits, offset));
 	}
 
-	return offset;
+	return x86_il_add_segment_base(offset, segment, bits, pc);
 }
 
-RZ_IPI RzILOpPure *x86_il_get_memaddr_bits(X86Mem mem, int bits, ut64 pc) {
-	return x86_il_get_memaddr_segment_bits(mem, mem.segment, bits, pc);
+RZ_IPI RzILOpPure *x86_il_get_memaddr_bits(X86Mem mem, int addr_bits, int bits, ut64 pc) {
+	return x86_il_get_memaddr_segment_bits(mem, mem.segment, addr_bits, bits, pc);
 }
 
-RZ_IPI RzILOpEffect *x86_il_set_mem_bits(X86Mem mem, RZ_OWN RZ_NONNULL RzILOpPure *val, int bits, ut64 pc) {
+RZ_IPI RzILOpEffect *x86_il_set_mem_bits(X86Mem mem, RZ_OWN RZ_NONNULL RzILOpPure *val, int addr_bits, int bits, ut64 pc) {
 	rz_return_val_if_fail(val, NULL);
-	return STOREW(x86_il_get_memaddr_bits(mem, bits, pc), val);
+	return STOREW(x86_il_get_memaddr_bits(mem, addr_bits, bits, pc), val);
 }
 
 /**
@@ -718,21 +746,15 @@ RZ_IPI RzILOpEffect *x86_il_set_mem_bits(X86Mem mem, RZ_OWN RZ_NONNULL RzILOpPur
  * \param op
  * \param analysis_bits bitness
  */
-RZ_IPI RzILOpPure *x86_il_get_operand_bits(X86Op op, int analysis_bits, ut64 pc, int implicit_size, const X86ILIns *ins) {
+RZ_IPI RzILOpPure *x86_il_get_operand_bits(X86Op op, int analysis_bits, ut64 pc, const X86ILIns *ins) {
 	switch (op.type) {
 	case X86_OP_REG:
 		return x86_il_get_reg_bits(op.reg.value, analysis_bits, pc);
 	case X86_OP_IMM:
 		/* Immediate values are always sign extended */
-		return SN((op.size != 0 ? op.size : implicit_size) * BITS_PER_BYTE, imm_value(op, pc));
+		return SN(op.size * BITS_PER_BYTE, imm_value(op, pc));
 	case X86_OP_MEM:
-		return LOADW((op.size != 0 ? op.size : implicit_size) * BITS_PER_BYTE, x86_il_get_memaddr_bits(op.mem, analysis_bits, pc));
-	case X86_OP_PTR: {
-		RzILOpPure *offset = UN(analysis_bits, op.ptr.offset);
-		RzILOpPure *segment = UN(analysis_bits, op.ptr.segment);
-		offset = ADD(offset, SHIFTL0(UNSIGNED(analysis_bits, segment), U8(4)));
-		return LOADW((op.size != 0 ? op.size : implicit_size) * BITS_PER_BYTE, offset);
-	}
+		return LOADW(op.size * BITS_PER_BYTE, x86_il_get_memaddr_bits(op.mem, ins->structure->address_width, analysis_bits, pc));
 	default:
 		return NULL;
 	}
@@ -747,7 +769,7 @@ RZ_IPI RzILOpPure *x86_il_get_operand_bits(X86Op op, int analysis_bits, ut64 pc,
  * \param op
  * \param analysis_bits bitness
  */
-RZ_IPI RzILOpEffect *x86_il_set_operand_bits(X86Op op, RZ_OWN RZ_NONNULL RzILOpPure *val, int bits, ut64 pc) {
+RZ_IPI RzILOpEffect *x86_il_set_operand_bits(X86Op op, RZ_OWN RZ_NONNULL RzILOpPure *val, int bits, ut64 pc, const X86ILIns *ins) {
 	rz_return_val_if_fail(val, NULL);
 
 	RzILOpEffect *ret = NULL;
@@ -756,7 +778,7 @@ RZ_IPI RzILOpEffect *x86_il_set_operand_bits(X86Op op, RZ_OWN RZ_NONNULL RzILOpP
 		ret = x86_il_set_reg_bits(op.reg.value, val, bits);
 		break;
 	case X86_OP_MEM:
-		ret = x86_il_set_mem_bits(op.mem, val, bits, pc);
+		ret = x86_il_set_mem_bits(op.mem, val, ins->structure->address_width, bits, pc);
 		break;
 	case X86_OP_IMM:
 		RZ_LOG_ERROR("x86: RzIL: Cannot set an immediate operand\n");
@@ -1003,7 +1025,7 @@ lower_half:
 	if (size == 8) {
 		val = BOOL_TO_BV(VARG(EFLAGS(SF)), size);
 	} else {
-		val = LOGOR(SHIFTL0(val, UN(size, 1)), BOOL_TO_BV(VARG(EFLAGS(ZF)), size));
+		val = LOGOR(SHIFTL0(val, UN(size, 1)), BOOL_TO_BV(VARG(EFLAGS(SF)), size));
 	}
 	val = LOGOR(SHIFTL0(val, UN(size, 1)), BOOL_TO_BV(VARG(EFLAGS(ZF)), size));
 	val = LOGOR(SHIFTL0(val, UN(size, 2)), BOOL_TO_BV(VARG(EFLAGS(AF)), size));
@@ -1384,7 +1406,7 @@ RZ_IPI ILPureEffectPair x86_il_fsubr_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloa
 }
 
 /**
- * \brief Divide \p x from \p y with the correct rounding mode as determined
+ * \brief Divide \p y by \p x with the correct rounding mode as determined
  * from the FPU control word
  *
  * \param x Desirable that it is a small expression since it will be duped
@@ -1398,13 +1420,14 @@ RZ_IPI ILPureEffectPair x86_il_fdiv_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloat
 
 	ctx->use_rmode = true;
 	ret.eff = SEQ2(SETL("x_rm", x), SETL("y_rm", y));
-	ret.val = EXEC_WITH_RMODE(FDIV, VARL("x_rm"), VARL("y_rm"));
+	// y / x, hence y is the first argument
+	ret.val = EXEC_WITH_RMODE(FDIV, VARL("y_rm"), VARL("x_rm"));
 
 	return ret;
 }
 
 /**
- * \brief Divide \p y from \p x (reverse of \ref x86_il_fdiv_with_rmode)
+ * \brief Divide \p x by \p y (reverse of \ref x86_il_fdiv_with_rmode)
  */
 RZ_IPI ILPureEffectPair x86_il_fdivr_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloat *x, RZ_OWN RZ_NONNULL RzILOpFloat *y, RZ_BORROW RZ_NONNULL X86ILContext *ctx) {
 	rz_return_val_if_fail(x && y && ctx, ((ILPureEffectPair){ .val = NULL, .eff = NULL }));
@@ -1508,11 +1531,8 @@ RZ_IPI RzILOpEffect *x86_il_st_push_ctx(RZ_OWN RZ_NONNULL RzILOpFloat *val, RzFl
 		ST_MOVE_RIGHT(0, 1),
 		x86_il_set_st_reg(X86_REG_ST0, val, val_format));
 
-	/* Set C1 if stack overflow. If stack overflow occurred, then the value of
-	 * stack TOP must be 0x7. */
-	RzILOpEffect *set_overflow = x86_il_set_fpu_flag(X86_FPU_C1, EQ(x86_il_get_fpu_stack_top(), UN(3, 7)));
-
-	return SEQ3(set_top, st_shift, set_overflow);
+	/* C1 is only set by a stack overflow, which would need the tag word */
+	return SEQ3(set_top, st_shift, x86_il_set_fpu_flag(X86_FPU_C1, IL_FALSE));
 }
 
 #define ST_MOVE_LEFT(l, r) x86_il_set_st_reg(X86_REG_ST##l, x86_il_get_st_reg(X86_REG_ST##r), RZ_FLOAT_IEEE754_BIN_80)
@@ -1537,11 +1557,7 @@ RZ_IPI RzILOpEffect *x86_il_st_pop() {
 		ST_MOVE_LEFT(5, 6),
 		ST_MOVE_LEFT(6, 7));
 
-	/* Set C1 if stack underflow. If stack underflow occurred, then the value of
-	 * stack TOP must be 0x0. */
-	RzILOpEffect *set_underflow = x86_il_set_fpu_flag(X86_FPU_C1, EQ(x86_il_get_fpu_stack_top(), UN(3, 0)));
-
-	return SEQ3(set_top, st_shift, set_underflow);
+	return SEQ3(set_top, st_shift, x86_il_set_fpu_flag(X86_FPU_C1, IL_FALSE));
 }
 
 RZ_IPI ILPureEffectPair x86_il_st_pop_with_val() {
@@ -1569,7 +1585,7 @@ RZ_IPI RzILOpEffect *x86_il_set_fpu_flag(X86FPUFlags flag, RZ_OWN RZ_NONNULL RzI
 #define FLOATING_OP_MEM_WIDTH_CASE(n) \
 	do { \
 	case n: \
-		return BV2F(RZ_FLOAT_IEEE754_BIN_##n, LOADW(n, x86_il_get_memaddr_bits(op.mem, bits, pc))); \
+		return BV2F(RZ_FLOAT_IEEE754_BIN_##n, LOADW(n, x86_il_get_memaddr_bits(op.mem, ins->structure->address_width, bits, pc))); \
 	} while (0)
 
 /**
@@ -1583,7 +1599,7 @@ RZ_IPI RzILOpEffect *x86_il_set_fpu_flag(X86FPUFlags flag, RZ_OWN RZ_NONNULL RzI
  * \param bits bitness
  * \param pc
  */
-RZ_IPI RzILOpPure *x86_il_get_floating_operand_bits(X86Op op, int bits, ut64 pc) {
+RZ_IPI RzILOpPure *x86_il_get_floating_operand_bits(X86Op op, int bits, ut64 pc, const X86ILIns *ins) {
 	switch (op.type) {
 	case X86_OP_REG:
 		if (x86_il_is_st_reg(op.reg.value)) {
@@ -1652,7 +1668,7 @@ RZ_IPI ut8 x86_format_to_width(RzFloatFormat format) {
  * \param pc
  * \param ctx use_rmode gets set to true if any resizing of \p val is required
  */
-RZ_IPI RzILOpEffect *x86_il_set_floating_operand_bits_ctx(X86Op op, RZ_OWN RZ_NONNULL RzILOpFloat *val, RzFloatFormat val_format, int bits, ut64 pc, RZ_BORROW X86ILContext *ctx) {
+RZ_IPI RzILOpEffect *x86_il_set_floating_operand_bits_ctx(X86Op op, RZ_OWN RZ_NONNULL RzILOpFloat *val, RzFloatFormat val_format, int bits, ut64 pc, const X86ILIns *ins, RZ_BORROW X86ILContext *ctx) {
 	rz_return_val_if_fail(val, NULL);
 	RzILOpEffect *ret = NULL;
 
@@ -1664,7 +1680,7 @@ RZ_IPI RzILOpEffect *x86_il_set_floating_operand_bits_ctx(X86Op op, RZ_OWN RZ_NO
 
 		RzILOpPure *resized_val;
 		RzILOpEffect *ret = NULL;
-		if (required_format == val_format) {
+		if (required_format != val_format) {
 			ILPureEffectPair resized = x86_il_resize_floating(val, required_format);
 			resized_val = resized.val;
 			ret = resized.eff;
@@ -1672,7 +1688,7 @@ RZ_IPI RzILOpEffect *x86_il_set_floating_operand_bits_ctx(X86Op op, RZ_OWN RZ_NO
 			resized_val = val;
 		}
 
-		RzILOpEffect *set_bits = x86_il_set_mem_bits(op.mem, F2BV(resized_val), bits, pc);
+		RzILOpEffect *set_bits = x86_il_set_mem_bits(op.mem, F2BV(resized_val), ins->structure->address_width, bits, pc);
 		if (!ret) {
 			ret = set_bits;
 		} else {

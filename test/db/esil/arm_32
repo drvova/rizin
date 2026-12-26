@@ -3262,3 +3262,362 @@ r3 = 0x00004241
 EOF
 RUN
 
+NAME=flags of additions and subtractions
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx 020091e0 # adds r0, r1, r2
+ar pc=0
+ar r1=0xffffffff
+ar r2=1
+aes
+ar r0
+ar zf
+ar cf
+ar nf
+ar vf
+wx 020091e0 # adds r0, r1, r2
+ar pc=0
+ar r1=0x7fffffff
+ar r2=1
+aes
+ar r0
+ar zf
+ar cf
+ar nf
+ar vf
+wx 020051e0 # subs r0, r1, r2
+ar pc=0
+ar r1=1
+ar r2=2
+aes
+ar r0
+ar zf
+ar cf
+ar nf
+ar vf
+wx 0200a1e0 # adc r0, r1, r2
+ar pc=0
+ar r1=1
+ar r2=2
+ar r0=0x100
+ar cf=1
+aes
+ar r0
+wx 0200c1e0 # sbc r0, r1, r2
+ar pc=0
+ar r1=5
+ar r2=2
+ar r0=0x100
+ar cf=0
+aes
+ar r0
+wx 000060e2 # rsb r0, r0, #0
+ar pc=0
+ar r0=1
+aes
+ar r0
+wx 010070e3 # cmn r0, #1
+ar pc=0
+ar r0=0xffffffff
+aes
+ar zf
+ar cf
+ar nf
+ar vf
+EOF
+EXPECT=<<EOF
+r0 = 0x00000000
+zf = 0x1
+cf = 0x1
+nf = 0x0
+vf = 0x0
+r0 = 0x80000000
+zf = 0x0
+cf = 0x0
+nf = 0x1
+vf = 0x1
+r0 = 0xffffffff
+zf = 0x0
+cf = 0x0
+nf = 0x1
+vf = 0x0
+r0 = 0x00000004
+r0 = 0x00000002
+r0 = 0xffffffff
+zf = 0x1
+cf = 0x1
+nf = 0x0
+vf = 0x0
+EOF
+RUN
+
+NAME=carry of the shifted operand
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx 8100b0e1 # movs r0, r1, lsl #1
+ar pc=0
+ar r1=0x80000000
+ar cf=0
+aes
+ar r0
+ar zf
+ar cf
+wx a20011e0 # ands r0, r1, r2, lsr #1
+ar pc=0
+ar r1=0
+ar r2=1
+ar cf=0
+aes
+ar r0
+ar zf
+ar cf
+wx 6100b0e1 # movs r0, r1, rrx
+ar pc=0
+ar r1=1
+ar cf=0
+aes
+ar r0
+ar zf
+ar cf
+wx c10fa0e1 # mov r0, r1, asr #31
+ar pc=0
+ar r1=0x80000000
+aes
+ar r0
+wx 1102a0e1 # mov r0, r1, lsl r2
+ar pc=0
+ar r1=1
+ar r2=0x20
+aes
+ar r0
+wx 7102a0e1 # mov r0, r1, ror r2
+ar pc=0
+ar r1=1
+ar r2=1
+aes
+ar r0
+EOF
+EXPECT=<<EOF
+r0 = 0x00000000
+zf = 0x1
+cf = 0x1
+r0 = 0x00000000
+zf = 0x1
+cf = 0x1
+r0 = 0x00000000
+zf = 0x1
+cf = 0x1
+r0 = 0xffffffff
+r0 = 0x00000000
+r0 = 0x80000000
+EOF
+RUN
+
+NAME=addresses of loads and stores
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx 020011e7 # ldr r0, [r1, -r2]
+ar pc=0
+ar r1=0x104
+ar r2=4
+aes
+ar r0
+ar r1
+wx a200b1e7 # ldr r0, [r1, r2, lsr #1]!
+ar pc=0
+ar r1=0xfe
+ar r2=4
+aes
+ar r0
+ar r1
+wx d800c2e0 # ldrd r0, r1, [r2], #8
+ar pc=0
+ar r2=0x100
+aes
+ar r0
+ar r1
+ar r2
+wx d000d1e1 # ldrsb r0, [r1]
+ar pc=0
+ar r1=0x107
+aes
+ar r0
+wx 070090e8 # ldm r0, {r0, r1, r2}
+ar pc=0
+ar r0=0x100
+aes
+ar r0
+ar r1
+ar r2
+wx 030093e9 # ldmib r3, {r0, r1}
+ar pc=0
+ar r3=0xfc
+aes
+ar r0
+ar r1
+EOF
+EXPECT=<<EOF
+r0 = 0x00000021
+r1 = 0x00000104
+r0 = 0x00000021
+r1 = 0x00000100
+r0 = 0x00000021
+r1 = 0x44332284
+r2 = 0x00000108
+r0 = 0x00000044
+r0 = 0x00000021
+r1 = 0x44332284
+r2 = 0x04030201
+r0 = 0x00000021
+r1 = 0x44332284
+EOF
+RUN
+
+NAME=operations on parts of registers
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx 110f6fe1 # clz r0, r1
+ar pc=0
+ar r1=1
+aes
+ar r0
+wx 110f6fe1 # clz r0, r1
+ar pc=0
+ar r1=0
+aes
+ar r0
+wx 7108bfe6 # sxth r0, r1, ror #16
+ar pc=0
+ar r1=0x80010002
+aes
+ar r0
+wx 340241e3 # movt r0, #0x1234
+ar pc=0
+ar r0=0xffff5678
+aes
+ar r0
+wx 300fbfe6 # rev r0, r0
+ar pc=0
+ar r0=0x11223344
+aes
+ar r0
+wx 920f11e6 # sadd8 r0, r1, r2
+ar pc=0
+ar r1=0x01ff7f80
+ar r2=0x01010101
+aes
+ar r0
+ar gef
+wx 113250e7 # smmla r0, r1, r2, r3
+ar pc=0
+ar r1=0xffffffff
+ar r2=0x40000000
+ar r3=0
+aes
+ar r0
+EOF
+EXPECT=<<EOF
+r0 = 0x0000001f
+r0 = 0x00000020
+r0 = 0xffff8001
+r0 = 0x12345678
+r0 = 0x44332211
+r0 = 0x02008081
+gef = 0xe
+r0 = 0xffffffff
+EOF
+RUN
+
+NAME=cmp of the smallest number and of the rotated carry
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 020152e3 # cmp r2, #0x80000000
+ar pc=0
+ar r2=0
+aes
+ar vf
+wx 670057e1 # cmp r7, r7, rrx
+ar pc=0
+ar r7=0x80000000
+ar cf=0
+aes
+ar vf
+EOF
+EXPECT=<<EOF
+vf = 0x1
+vf = 0x1
+EOF
+RUN
+
+NAME=teq, rsc, ror, rrx and uxth
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 020031e1 # teq r1, r2
+ar pc=0
+ar r1=0x80000001
+ar r2=1
+ar zf=1
+aes
+ar zf
+ar nf
+wx 0200e1e0 # rsc r0, r1, r2
+ar pc=0
+ar r1=1
+ar r2=5
+ar cf=0
+aes
+ar r0
+wx 6102a0e1 # ror r0, r1, #4
+ar pc=0
+ar r1=0x12345678
+aes
+ar r0
+wx 6100b0e1 # rrxs r0, r1
+ar pc=0
+ar r1=3
+ar cf=1
+aes
+ar r0
+ar cf
+wx 7100ffe6 # uxth r0, r1
+ar pc=0
+ar r1=0x12345678
+aes
+ar r0
+EOF
+EXPECT=<<EOF
+zf = 0x0
+nf = 0x1
+r0 = 0x00000003
+r0 = 0x81234567
+r0 = 0x80000001
+cf = 0x1
+r0 = 0x00005678
+EOF
+RUN

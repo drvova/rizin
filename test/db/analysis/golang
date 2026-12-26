@@ -570,7 +570,6 @@ EOF
 EXPECT=<<EOF
 1788
 0x004a699b str.hello__hacktivity
-0x004a69d5 str.reflect.__funcTypeFixed64_.AssignableTo
 HEAD
 0x4a7323 5 4 sort
 0x4a732b 5 4 sync

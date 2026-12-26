@@ -818,3 +818,30 @@ EXPECT_ERR=<<EOF
 ERROR: Cannot assemble 'beq t0, t1, 0x1002' at line 3
 EOF
 RUN
+
+NAME=rz-asm branches of AArch64 to labels
+TOOL=rz-asm
+FILE=nop;back:;nop;cbz x0, back;b end;b end;b.ne end;adr x1, back;nop;end:;nop
+ARGS=-a arm -b 64
+EXPECT=<<EOF
+1f2003d51f2003d5e0ffffb405000014040000146100005461ffff101f2003d51f2003d5
+EOF
+RUN
+
+NAME=rz-asm branches of ARM to labels
+TOOL=rz-asm
+FILE=nop;back:;nop;blo back;b end;b end;bl end;b end;b end;b end;b end;nop;end:;nop
+ARGS=-a arm -b 32
+EXPECT=<<EOF
+0000a0e10000a0e1fdffff3a060000ea050000ea040000eb030000ea020000ea010000ea000000ea0000a0e10000a0e1
+EOF
+RUN
+
+NAME=rz-asm branches of Thumb to labels
+TOOL=rz-asm
+FILE=nop;back:;nop;blo back;b end;cbz r0, end;cbnz r1, end;bl end;nop;end:;nop
+ARGS=-a arm -b 16
+EXPECT=<<EOF
+00bf00bffdd304e018b111b900f001f800bf00bf
+EOF
+RUN

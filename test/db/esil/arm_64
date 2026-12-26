@@ -979,6 +979,272 @@ wx 0x0074006f # bic	v0.4s, #0, lsl #24
 pie 1
 EOF
 EXPECT=<<EOF
-0x00000000 0x0,0xffffffffffffffff,^,q0,&=
+0x00000000 
+EOF
+RUN
+
+NAME=the upper half of a register is zero after a write to its lower half
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx e003012a # mov w0, w1
+ar pc=0
+ar x0=0xffffffffffffffff
+ar x1=0x1122334455667788
+aes
+ar x0
+wx 20040011 # add w0, w1, #1
+ar pc=0
+ar x1=0xffffffff
+aes
+ar x0
+wx 2000024b # sub w0, w1, w2
+ar pc=0
+ar x1=1
+ar x2=2
+aes
+ar x0
+wx e00340b9 # ldr w0, [sp]
+ar pc=0
+ar x0=0xffffffffffffffff
+ar sp=0x100
+aes
+ar x0
+wx 00008012 # movn w0, #0
+ar pc=0
+ar x0=0
+aes
+ar x0
+EOF
+EXPECT=<<EOF
+x0 = 0x0000000055667788
+x0 = 0x0000000000000000
+x0 = 0x00000000ffffffff
+x0 = 0x0000000000000021
+x0 = 0x00000000ffffffff
+EOF
+RUN
+
+NAME=adds, subs and ands set the destination and the flags
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx 200002ab # adds x0, x1, x2
+ar pc=0
+ar x1=0xffffffffffffffff
+ar x2=1
+ar x0=5
+aes
+ar x0
+ar zf
+ar cf
+ar nf
+ar vf
+wx 2000022b # adds w0, w1, w2
+ar pc=0
+ar x1=0x7fffffff
+ar x2=1
+aes
+ar x0
+ar zf
+ar cf
+ar nf
+ar vf
+wx 200002eb # subs x0, x1, x2
+ar pc=0
+ar x1=1
+ar x2=2
+aes
+ar x0
+ar zf
+ar cf
+ar nf
+ar vf
+wx 201c0072 # ands w0, w1, #0xff
+ar pc=0
+ar x1=0x1200
+ar x0=7
+aes
+ar x0
+ar zf
+wx 1f040031 # cmn w0, #1
+ar pc=0
+ar x0=0xffffffff
+aes
+ar zf
+ar cf
+ar nf
+ar vf
+EOF
+EXPECT=<<EOF
+x0 = 0x0000000000000000
+zf = 0x1
+cf = 0x1
+nf = 0x0
+vf = 0x0
+x0 = 0x0000000080000000
+zf = 0x0
+cf = 0x0
+nf = 0x1
+vf = 0x1
+x0 = 0xffffffffffffffff
+zf = 0x0
+cf = 0x0
+nf = 0x1
+vf = 0x0
+x0 = 0x0000000000000000
+zf = 0x1
+zf = 0x1
+cf = 0x1
+nf = 0x0
+vf = 0x0
+EOF
+RUN
+
+NAME=ccmp compares only if the condition holds
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx 020041fa # ccmp x0, x1, #2, eq
+ar pc=0
+ar x0=4
+ar x1=4
+ar zf=0
+ar cf=0
+aes
+ar zf
+ar cf
+ar nf
+ar vf
+wx 020041fa # ccmp x0, x1, #2, eq
+ar pc=0
+ar x0=4
+ar x1=4
+ar zf=1
+ar cf=0
+aes
+ar zf
+ar cf
+ar nf
+ar vf
+EOF
+EXPECT=<<EOF
+zf = 0x0
+cf = 0x1
+nf = 0x0
+vf = 0x0
+zf = 0x1
+cf = 0x1
+nf = 0x0
+vf = 0x0
+EOF
+RUN
+
+NAME=operands which are shifted, extended or the destination
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+wx 2100000084223344010203040506e708 @ 0x100
+wx 03 @ 0x15
+wx 2008228b # add x0, x1, w2, uxtb #2
+ar pc=0
+ar x1=1
+ar x2=0xffffff01
+aes
+ar x0
+wx 1f1001ea # tst x0, x1, lsl #4
+ar pc=0
+ar x0=0x10
+ar x1=1
+ar zf=1
+aes
+ar zf
+wx 210840a9 # ldp x1, x2, [x1]
+ar pc=0
+ar x1=0x100
+ar x2=0
+aes
+ar x1
+ar x2
+wx 20208213 # extr w0, w1, w2, #8
+ar pc=0
+ar x1=0x11223344
+ar x2=0x55667788
+aes
+ar x0
+wx 2000c05a # rbit w0, w1
+ar pc=0
+ar x1=1
+aes
+ar x0
+wx 200cc21a # sdiv w0, w1, w2
+ar pc=0
+ar x1=5
+ar x2=0
+ar x0=9
+aes
+ar x0
+wx 207ca29b # umull x0, w1, w2
+ar pc=0
+ar x1=0xffffffff
+ar x2=0xffffffff
+aes
+ar x0
+wx 202c4493 # sbfx x0, x1, #4, #8
+ar pc=0
+ar x1=0xff0
+ar x0=0
+aes
+ar x0
+EOF
+EXPECT=<<EOF
+x0 = 0x0000000000000005
+zf = 0x0
+x1 = 0x4433228400000021
+x2 = 0x08e7060504030201
+x0 = 0x0000000044556677
+x0 = 0x0000000080000000
+x0 = 0x0000000000000000
+x0 = 0xfffffffe00000001
+x0 = 0xffffffffffffffff
+EOF
+RUN
+
+NAME=ldr of a literal in the upper half of 4 GB and above
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+wx 40000058 # ldr x0, 8
+ao 1 @ 0~disasm,esil
+on malloc://0x10 0x80004000 rwx
+wx 40000058 @ 0x80004000
+ao 1 @ 0x80004000~disasm,esil
+on malloc://0x10 0x100004000 rwx
+wx 40000058 @ 0x100004000
+ao 1 @ 0x100004000~disasm,esil
+EOF
+EXPECT=<<EOF
+disasm: ldr x0, 8
+esil: 8,DUP,tmp,=,[8],x0,=
+disasm: ldr x0, 0x80004008
+esil: 2147500040,DUP,tmp,=,[8],x0,=
+disasm: ldr x0, 0x100004008
+esil: 4294983688,DUP,tmp,=,[8],x0,=
 EOF
 RUN

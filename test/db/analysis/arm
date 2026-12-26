@@ -786,7 +786,7 @@ af
 pd 1~var?
 EOF
 EXPECT=<<EOF
-17
+18
 EOF
 RUN
 
@@ -1227,6 +1227,44 @@ mnemonic: mov
 EOF
 RUN
 
+NAME=arm thumb it conditions only apply inside of the block
+FILE=malloc://0x1000
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+e cfg.bigendian=false
+wx 18bf
+wx 0846 @ 0x100
+ao @ 0~esil
+ao @ 0x100~esil,mnemonic
+echo -- A block is replaced
+wx 14bf08460846
+pi 2~movne
+ao @ 2~esil,mnemonic
+ao @ 4~esil,mnemonic
+wx 08bf
+ao @ 0~mnemonic
+ao @ 2~esil,mnemonic
+ao @ 4~esil,mnemonic
+EOF
+EXPECT=<<EOF
+esil: zf,!,?{,2,$$,+,pc,=,}
+mnemonic: mov
+esil: r1,r0,=
+-- A block is replaced
+movne r0, r1
+mnemonic: movne
+esil: zf,!,?{,r1,r0,=,}
+mnemonic: moveq
+esil: zf,?{,r1,r0,=,}
+mnemonic: it
+mnemonic: moveq
+esil: zf,?{,r1,r0,=,}
+mnemonic: mov
+esil: r1,r0,=
+EOF
+RUN
+
 NAME=arm32 function is NOT cut off when setting lr with add before bx
 FILE==
 CMDS=<<EOF
@@ -1422,7 +1460,7 @@ size: 4
 sign: false
 type: null
 cycles: 1
-rzil: (seq empty (set d20 (<< (cast 64 false (loadw 0 32 (var r0))) (bv 8 0x0) false)) (set d21 (<< (cast 64 false (loadw 0 32 (+ (var r0) (bv 32 0x4)))) (bv 8 0x0) false)) (set d20 (<< (cast 64 false (loadw 0 32 (+ (+ (var r0) (bv 32 0x4)) (bv 32 0x4)))) (bv 8 0x20) false)) (set d21 (<< (cast 64 false (loadw 0 32 (+ (+ (+ (var r0) (bv 32 0x4)) (bv 32 0x4)) (bv 32 0x4)))) (bv 8 0x20) false)) (set r0 (+ (var r0) (var r6))))
+rzil: (seq (set d20 (append (loadw 0 32 (+ (var r0) (bv 32 0x8))) (loadw 0 32 (var r0)))) (set d21 (append (loadw 0 32 (+ (var r0) (bv 32 0xc))) (loadw 0 32 (+ (var r0) (bv 32 0x4))))) (set r0 (+ (var r0) (var r6))))
 opex:
   operands:
     - type: "reg"
@@ -1451,7 +1489,7 @@ size: 4
 sign: false
 type: null
 cycles: 1
-rzil: (seq empty (set d16 (<< (cast 64 false (loadw 0 16 (var r2))) (bv 8 0x0) false)) (set d17 (<< (cast 64 false (loadw 0 16 (+ (var r2) (bv 32 0x2)))) (bv 8 0x0) false)) (set d18 (<< (cast 64 false (loadw 0 16 (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x0) false)) (set d19 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x0) false)) (set d16 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x10) false)) (set d17 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x10) false)) (set d18 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x10) false)) (set d19 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x10) false)) (set d16 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x20) false)) (set d17 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x20) false)) (set d18 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x20) false)) (set d19 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x20) false)) (set d16 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x30) false)) (set d17 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x30) false)) (set d18 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x30) false)) (set d19 (<< (cast 64 false (loadw 0 16 (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (+ (var r2) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)) (bv 32 0x2)))) (bv 8 0x30) false)) (set r2 (+ (var r2) (bv 32 0x20))))
+rzil: (seq (set d16 (let x (loadw 0 16 (var r2)) (append (var x) (append (var x) (append (var x) (var x)))))) (set d17 (let x (loadw 0 16 (+ (var r2) (bv 32 0x2))) (append (var x) (append (var x) (append (var x) (var x)))))) (set d18 (let x (loadw 0 16 (+ (var r2) (bv 32 0x4))) (append (var x) (append (var x) (append (var x) (var x)))))) (set d19 (let x (loadw 0 16 (+ (var r2) (bv 32 0x6))) (append (var x) (append (var x) (append (var x) (var x)))))) (set r2 (+ (var r2) (bv 32 0x8))))
 opex:
   operands:
     - type: "reg"
@@ -1724,8 +1762,7 @@ size: 4
 sign: false
 type: load
 cycles: 2
-esil: r0,0,+,[4],r0,=,r0,4,+,[4],r2,=,r0,8,+,[4],lr,=,
-rzil: (seq (set base (var r0)) (set r0 (loadw 0 32 (+ (var base) (bv 32 0x0)))) (set r2 (loadw 0 32 (+ (var base) (bv 32 0x4)))) (set lr (loadw 0 32 (+ (var base) (bv 32 0x8)))))
+esil: r0,4,+,[4],r2,=,r0,8,+,[4],lr,=,r0,0,+,[4],r0,=,
 opex:
   operands:
     - type: "reg"
@@ -1752,8 +1789,8 @@ size: 4
 sign: false
 type: store
 cycles: 4
-esil: zf,?{,r8,r0,0xffffffff,&,=[4],sb,4,r0,+,0xffffffff,&,=[4],r4,r0,-=,}
-rzil: (branch (var zf) (seq (storew 0 (var r0) (var r8)) (storew 0 (+ (var r0) (bv 32 0x4)) (var r9)) (set r0 (+ (var r0) (var r4)))) nop)
+esil: zf,?{,r8,r0,0xffffffff,&,=[4],sb,4,r0,0xffffffff,&,+,=[4],r4,r0,-,r0,=,}
+rzil: (branch (var zf) (seq (storew 0 (var r0) (var r8)) (storew 0 (+ (var r0) (bv 32 0x4)) (var r9)) (set r0 (- (var r0) (var r4)))) nop)
 opex:
   operands:
     - type: "reg"
@@ -2047,7 +2084,7 @@ size: 4
 sign: false
 type: mov
 cycles: 0
-esil: 0,w1,>>,w1,=
+esil: 0,w1,>>,x1,=
 rzil: (set x1 (cast 64 false (>> (cast 32 false (var x1)) (bv 6 0x0) false)))
 opex:
   operands:
@@ -2075,7 +2112,7 @@ size: 4
 sign: false
 type: sub
 cycles: 1
-esil: w1,w0,-,w0,=
+esil: w1,w0,-,0xffffffff,&,x0,=
 rzil: (set x0 (cast 64 false (- (cast 32 false (var x0)) (cast 32 false (var x1)))))
 opex:
   operands:
@@ -2105,7 +2142,7 @@ size: 4
 sign: false
 type: load
 cycles: 0
-esil: 8,sp,+,DUP,tmp,=,[4],w1,=
+esil: 8,sp,+,DUP,tmp,=,[4],x1,=
 rzil: (set x1 (cast 64 false (loadw 0 32 (+ (var sp) (bv 64 0x8)))))
 opex:
   operands:
@@ -2246,7 +2283,7 @@ size: 4
 sign: false
 type: load
 cycles: 0
-esil: 60,sp,+,DUP,tmp,=,[8],fp,=,tmp,60,+,sp,=
+esil: 0,sp,+,DUP,tmp,=,[8],fp,=,tmp,60,+,sp,=
 rzil: (seq (set x29 (loadw 0 64 (var sp))) (set sp (+ (var sp) (bv 64 0x3c))))
 opex:
   operands:
@@ -2359,4 +2396,49 @@ arg int argc @ r0
 arg char **argv @ r1
 EOF
 EXPECT_ERR=
+RUN
+
+NAME=arm addresses relative to the pc
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=arm
+e cfg.bigendian=false
+s 0x100
+e asm.bits=16
+wx dfe90201 # ldrd r0, r1, [pc, #8]
+pi 1
+aoj 1~{[0].ptr}
+wx aff20800 # adr.w r0, #-8
+pi 1
+aoj 1~{[0].ptr}
+e asm.bits=32
+wx 08f0dff5 # pld [pc, #8]
+pi 1
+aoj 1~{[0].ptr}
+EOF
+EXPECT=<<EOF
+ldrd r0, r1, [0x0000010c]
+268
+adr.w r0, -8
+252
+pld [0x00000110]
+272
+EOF
+RUN
+
+NAME=arm vector data of vcvt.s16.f32
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e cfg.bigendian=false
+wx 670abeee # vcvt.s16.f32 s0, s0, 1
+ao 1~vector_data
+wx 6009b8ee # vcvt.f16.u32 s0, s1
+ao 1~vector_data
+EOF
+EXPECT=<<EOF
+  vector_data: "s16.f32"
+  vector_data: "f16.u32"
+EOF
 RUN

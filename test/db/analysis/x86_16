@@ -54,7 +54,7 @@ EXPECT=<<EOF
     "description": "push flags register onto the stack",
     "mnemonic": "pushf",
     "mask": "ff",
-    "esil": "2,sp,-=,eflags,sp,=[2]",
+    "esil": "2,sp,-=,flags,sp,=[2]",
     "rzil": {
       "opcode": "seq",
       "x": {
@@ -79,8 +79,35 @@ EXPECT=<<EOF
           "opcode": "storew",
           "mem": 0,
           "key": {
-            "opcode": "var",
-            "value": "final"
+            "opcode": "+",
+            "x": {
+              "opcode": "var",
+              "value": "final"
+            },
+            "y": {
+              "opcode": "<<",
+              "x": {
+                "opcode": "cast",
+                "value": {
+                  "opcode": "var",
+                  "value": "ss"
+                },
+                "length": 16,
+                "fill": {
+                  "opcode": "bool",
+                  "value": false
+                }
+              },
+              "y": {
+                "opcode": "bitv",
+                "bits": "0x4",
+                "len": 8
+              },
+              "fill_bit": {
+                "opcode": "bool",
+                "value": false
+              }
+            }
           },
           "value": {
             "opcode": "cast",
@@ -319,7 +346,7 @@ EXPECT=<<EOF
                                     "opcode": "ite",
                                     "condition": {
                                       "opcode": "var",
-                                      "value": "zf"
+                                      "value": "sf"
                                     },
                                     "x": {
                                       "opcode": "bitv",
