@@ -970,3 +970,29 @@ EXPECT=<<EOF
 {"int64":"-1","uint64":"18446744073709551615","hex":"0xffffffffffffffff","octal":"01777777777777777777777","unit":"16E","segment":"fffff000:0fff","fvalue":"-1.0","float":"-1.000000f","double":"-1.000000","binary":"0b1111111111111111111111111111111111111111111111111111111111111111","trits":"0t11112220022122120101211020120210210211220","kind":"ut64"}
 EOF
 RUN
+
+NAME=% float and big arguments of the functions of the core
+FILE=malloc://1024
+CMDS=<<EOF
+wx 616263
+% md5(0, 3)~hex
+% md5(0.0, 3.0)~hex
+% md5(0, 2.0 + 1)~hex
+% md5(0, 2**70 - 2**70 + 3)~hex
+% crc(0, 3, 16)~hex
+% crc(0, 3, 16.0)~hex
+% entropy(0, 3.0) == entropy(0, 3)~hex
+% temperature(0.0, 3.0) == temperature(0, 3)~hex
+EOF
+EXPECT=<<EOF
+hex     0x900150983cd24fb0d6963f7d28e17f72
+hex     0x900150983cd24fb0d6963f7d28e17f72
+hex     0x900150983cd24fb0d6963f7d28e17f72
+hex     0x900150983cd24fb0d6963f7d28e17f72
+hex     0x9738
+hex     0x9738
+hex     0x1
+hex     0x1
+EOF
+EXPECT_ERR=
+RUN

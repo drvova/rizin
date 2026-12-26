@@ -124,8 +124,8 @@ static void core_hash_named(RzCore *core, const char *algo,
 	if (!core || !core->hash || argc != 2) {
 		return;
 	}
-	ut64 addr = args[0].val.n;
-	ut64 len = args[1].val.n;
+	ut64 addr = rz_num_value_to_ut64(&args[0]);
+	ut64 len = rz_num_value_to_ut64(&args[1]);
 	ut8 *buf = core_read_block(core, addr, len);
 	if (!buf) {
 		return;
@@ -173,7 +173,7 @@ static void core_fn_crc(void *user, const RzNumValue *args, int argc,
 	}
 	const char *algo = "crc32";
 	if (argc == 3) {
-		switch (args[2].val.n) {
+		switch (rz_num_value_to_ut64(&args[2])) {
 		case 8: algo = "crc8smbus"; break;
 		case 16: algo = "crc16"; break;
 		case 32: algo = "crc32"; break;
@@ -198,11 +198,12 @@ static void core_fn_entropy(void *user, const RzNumValue *args, int argc,
 	if (argc != 2) {
 		return;
 	}
-	ut8 *buf = core_read_block(core, args[0].val.n, args[1].val.n);
+	const ut64 len = rz_num_value_to_ut64(&args[1]);
+	ut8 *buf = core_read_block(core, rz_num_value_to_ut64(&args[0]), len);
 	if (!buf) {
 		return;
 	}
-	double e = rz_hash_entropy(buf, args[1].val.n);
+	double e = rz_hash_entropy(buf, len);
 	free(buf);
 	out->ok = true;
 	out->kind = RZ_NUM_KIND_FLOAT;
@@ -216,11 +217,12 @@ static void core_fn_temperature(void *user, const RzNumValue *args, int argc,
 	if (argc != 2) {
 		return;
 	}
-	ut8 *buf = core_read_block(core, args[0].val.n, args[1].val.n);
+	const ut64 len = rz_num_value_to_ut64(&args[1]);
+	ut8 *buf = core_read_block(core, rz_num_value_to_ut64(&args[0]), len);
 	if (!buf) {
 		return;
 	}
-	double t = rz_hash_temperature(buf, args[1].val.n);
+	double t = rz_hash_temperature(buf, len);
 	free(buf);
 	out->ok = true;
 	out->kind = RZ_NUM_KIND_FLOAT;
