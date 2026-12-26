@@ -276,8 +276,6 @@ static bfd_vma bfd_getm32_ac(unsigned int) ATTRIBUTE_UNUSED;
 
 #define NEXT_WORD(x) (offset += 4, state->words[x])
 
-#define NEXT_WORD_AC(x) (offset += 2, state->words[x])
-
 #define add_target(x) (state->targets[state->tcnt++] = (x))
 
 static const char *
@@ -660,6 +658,28 @@ sign_extend(int value, int bits) {
 	return value;
 }
 
+/*
+ * unknown_decoding_class - The operands of a 32-bit instruction whose name is
+ *                          not known, so that its size is still right.
+ */
+static int
+unknown_decoding_class(int opcode, unsigned int word, int decodingClass) {
+	const unsigned int subopcode = BITS(word, 16, 21);
+	if (opcode == op_BLC || opcode == op_LD || opcode == op_ST) {
+		return decodingClass;
+	}
+	if (opcode > 8) {
+		return 26; /* the format is not known */
+	}
+	if (opcode == op_MAJOR_4 && (subopcode & 0x38) == 0x30) {
+		return 5;
+	}
+	if (subopcode == 0x2f) {
+		return BITS(word, 0, 5) == 0x3f ? 26 : 1;
+	}
+	return 0;
+}
+
 /* dsmOneArcInst - This module is used to identify the instruction
  *		   and to decode them based on the ARCtangent-A5
  *                 instruction set architecture.
@@ -707,16 +727,12 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 	}
 
 	if (state->instructionLen == 4) {
-		if (!NEXT_WORD(0)) {
-			return 0;
-		}
+		offset = 4;
 		/* Get the major opcode of the ARCtangent-A5 32-bit instruction. */
 		state->_opcode = OPCODE(state->words[0]);
 	} else {
 		/* ARCompact 16-bit instruction */
-		if (!NEXT_WORD_AC(0)) {
-			return 0;
-		}
+		offset = 2;
 		/* Get the major opcode of the ARCompact 16-bit instruction. */
 		state->_opcode = OPCODE_AC(state->words[0]);
 	}
@@ -871,6 +887,10 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		case 23: instrName = "sub1"; break;
 		case 24: instrName = "sub2"; break;
 		case 25: instrName = "sub3"; break;
+		case 26: instrName = "mpy"; break;
+		case 27: instrName = "mpyh"; break;
+		case 28: instrName = "mpyhu"; break;
+		case 29: instrName = "mpyu"; break;
 		case 30: instrName = "mpyw"; break;
 		case 31: instrName = "mpyuw"; break;
 		case 32:
@@ -1088,14 +1108,12 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 
 	/* START ARC LOCAL */
 	case op_MAJOR_6:
-		decodingClass = 44; /* Default for Major opcode 6 ... */
-		subopcode = BITS(state->words[0], 0, 5);
-		switch (subopcode) {
-		case 26: /* 0x1a */ instrName = "rtsc"; break;
-		default:
+		decodingClass = 1;
+		if (BITS(state->words[0], 16, 21) == 0x2f && BITS(state->words[0], 0, 5) == 0x1a) {
+			instrName = "rtsc";
+		} else {
 			instrName = "??? (2[3])";
 			state->flow = invalid_instr;
-			break;
 		}
 		break;
 		/* END ARC LOCAL */
@@ -2415,7 +2433,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 			/* Must do the above for this one too */
 			switch (flags) {
 			case AC_SYNTAX_3OP:
-				decodingClass = 0;
+				decodingClass = unknown_decoding_class(state->_opcode, state->words[0], decodingClass);
 				break;
 			case AC_SYNTAX_2OP:
 				decodingClass = 1;
@@ -2555,13 +2573,15 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		/* For ARCtangent 32-bit instructions with 2 operands */
 
 		/* field C is either a register or limm (different!) */
-		CHECK_FIELD_C();
+		if (BITS(state->words[0], 22, 23) == 1) {
+			FIELD_C();
+			fieldCisReg = 0;
+		} else {
+			CHECK_FIELD_C();
+		}
 		FIELD_B();
 		CHECK_FLAG();
 
-		if (BITS(state->words[0], 22, 23) == 1) {
-			fieldCisReg = 0;
-		}
 		if (fieldCisReg) {
 			state->ea_reg1 = fieldC;
 			/* field C is either a shimm (same as fieldC) or limm (different!) */
@@ -2598,7 +2618,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 			fieldCisReg = 0;
 			CHECK_FIELD_B();
 		} else if (subopcode == 2) {
-			FIELD_B();
+			CHECK_FIELD_B();
 			fieldC = FIELDS(state->words[0]);
 			fieldCisReg = 0;
 		}
@@ -2663,7 +2683,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		if (subopcode == 0 || ((subopcode == 3) && (!BIT(state->words[0], 5)))) {
 			CHECK_FIELD_C();
 			/* ilink registers */
-			if (fieldC == 29 || fieldC == 31)
+			if (fieldC >= 29 && fieldC <= 31)
 				CHECK_FLAG();
 		} else if (subopcode == 1 || ((subopcode == 3) && (BIT(state->words[0], 5)))) {
 			FIELD_C();
@@ -2710,7 +2730,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		CHECK_FIELD_A();
 		CHECK_FIELD_B();
 
-		if (FIELDA(state->words[0]) == 62) {
+		if (FIELDA(state->words[0]) == 62 && state->flow != invalid_instr) {
 			instrName = "prefetch";
 		}
 
@@ -2754,12 +2774,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 			WRITE_FORMAT_LB();
 		}
 
-		if (fieldBisReg || fieldB != 0) {
-			WRITE_FORMAT_x(B);
-		} else {
-			fieldB = fieldC;
-		}
-
+		WRITE_FORMAT_x(B);
 		WRITE_FORMAT_COMMA_x_RB(C);
 		my_sprintf(state, state->operandBuffer, formatString, fieldA, fieldB, fieldC);
 		break;
@@ -2771,7 +2786,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		/* Support for Prefetch */
 		/* Fixme :: Check for A700 within this function */
 
-		if (FIELDA(state->words[0]) == 62) {
+		if (FIELDA(state->words[0]) == 62 && state->flow != invalid_instr) {
 			instrName = "prefetch";
 		}
 
@@ -2887,12 +2902,21 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 	case 9:
 		/* BBIT0/BBIT1 Instruction */
 
-		CHECK_FIELD_C();
-		if (is_limm || BIT(state->words[0], 4)) {
+		if (BIT(state->words[0], 4)) {
+			/* fieldC is an unsigned 6-bit immediate */
+			FIELD_C();
 			fieldCisReg = 0;
-			FIELD_B();
-		} else {
 			CHECK_FIELD_B();
+		} else {
+			CHECK_FIELD_C();
+			if (is_limm) {
+				FIELD_B();
+				if (!fieldBisReg) {
+					fieldB = fieldC;
+				}
+			} else {
+				CHECK_FIELD_B();
+			}
 		}
 		fieldAisReg = 0;
 		fieldA = FIELDS9(state->words[0]);
@@ -2912,7 +2936,8 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 
 	case 10:
 		/* LR instruction */
-		CHECK_FIELD_B();
+		/* fieldB is the destination, no limm belongs to it */
+		FIELD_B();
 		switch (BITS(state->words[0], 22, 23)) {
 		case 0:
 			CHECK_FIELD_C();
@@ -2992,7 +3017,7 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		if ((state->_opcode == op_BC && (BIT(state->words[0], 16))) ||
 			(state->_opcode == op_BLC && (BIT(state->words[0], 17)))) {
 			/* unconditional branch s25 or branch and link d25 */
-			fieldA = (BITS(state->words[0], 0, 4)) << 10;
+			fieldA = (BITS(state->words[0], 0, 3)) << 10;
 		}
 		fieldA |= BITS(state->words[0], 6, 15);
 
@@ -3387,9 +3412,9 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 
 		write_instr_name();
 
-		WRITE_FORMAT_x(B);
-		WRITE_FORMAT_COMMA_x(C);
-		WRITE_FORMAT_COMMA_x(A);
+		WRITE_FORMAT_x_COMMA_LB(B);
+		WRITE_FORMAT_x(C);
+		WRITE_FORMAT_COMMA_x_RB(A);
 		WRITE_NOP_COMMENT();
 		my_sprintf(state, state->operandBuffer, formatString, fieldB, fieldC, fieldA);
 		break;
@@ -3471,13 +3496,23 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 
 		/* field C is either a register or limm (different!) */
 
-		CHECK_FIELD_C();
-		FIELD_B();
+		if (BITS(state->words[0], 22, 23) == 1) {
+			FIELD_C();
+			fieldCisReg = 0;
+		} else {
+			CHECK_FIELD_C();
+		}
+		if (is_limm || BITS(state->words[0], 0, 5) == 16) {
+			/* the limm is used twice, or fieldB is the destination of llock */
+			FIELD_B();
+			if (!fieldBisReg && is_limm) {
+				fieldB = fieldC;
+			}
+		} else {
+			CHECK_FIELD_B();
+		}
 		directMem = BIT(state->words[0], 15);
 
-		if (BITS(state->words[0], 22, 23) == 1) {
-			fieldCisReg = 0;
-		}
 		if (fieldCisReg) {
 			state->ea_reg1 = fieldC;
 		}
@@ -3512,21 +3547,6 @@ dsmOneArcInst(bfd_vma addr, struct arcDisState *state, disassemble_info *info) {
 		my_sprintf(state, state->operandBuffer, formatString, fieldB);
 
 		break;
-
-	/* START ARC LOCAL */
-	case 44:
-		/* rtsc instruction */
-		/* The source operand has no use.  */
-		fieldB = fieldBisReg = 0;
-
-		write_instr_name();
-		WRITE_FORMAT_x(A);
-		WRITE_FORMAT_COMMA_x(B);
-		WRITE_NOP_COMMENT();
-		my_sprintf(state, state->operandBuffer, formatString, fieldA,
-			fieldB);
-		break;
-		/* END ARC LOCAL */
 
 		/*******SIMD instructions decoding follows*************/
 	case 37:
@@ -3706,7 +3726,7 @@ parse_disassembler_options(char *options, ArcContext *ctx) {
    size of the instruction in bytes or zero if unrecognized.  */
 int ARCompact_decodeInstr(bfd_vma address, /* Address of this instruction.  */
 	disassemble_info *info, void *data) {
-	int status;
+	int status, limm_status;
 	bfd_byte buffer[4];
 	struct arcDisState s; /* ARC Disassembler state */
 	void *stream = info->stream; /* output stream */
@@ -3735,10 +3755,11 @@ int ARCompact_decodeInstr(bfd_vma address, /* Address of this instruction.  */
 		return -1;
 	}
 
-	if (((buffer[lowbyte] & 0xf8) > 0x38) && ((buffer[lowbyte] & 0xf8) != 0x48)) {
+	/* the major opcodes 0x00 to 0x0b have 32 bits */
+	if ((buffer[lowbyte] >> 3) > 0x0b) {
 		s.instructionLen = 2;
 		s.words[0] = (buffer[lowbyte] << 8) | buffer[highbyte];
-		(*info->read_memory_func)(address + 2, buffer, 4, info, data);
+		limm_status = (*info->read_memory_func)(address + 2, buffer, 4, info, data);
 		if (info->endian == BFD_ENDIAN_LITTLE) {
 			s.words[1] = bfd_getl32(buffer);
 		} else {
@@ -3758,8 +3779,8 @@ int ARCompact_decodeInstr(bfd_vma address, /* Address of this instruction.  */
 		}
 
 		/* always read second word in case of limm */
-		/* we ignore the result since last insn may not have a limm */
-		(*info->read_memory_func)(address + 4, buffer, 4, info, data);
+		/* the result only matters if the instruction has a limm */
+		limm_status = (*info->read_memory_func)(address + 4, buffer, 4, info, data);
 		if (info->endian == BFD_ENDIAN_LITTLE) {
 			s.words[1] = bfd_getl32(buffer);
 		} else {
@@ -3775,7 +3796,12 @@ int ARCompact_decodeInstr(bfd_vma address, /* Address of this instruction.  */
 	s.instName = _instName;
 
 	/* disassemble */
-	bytes = dsmOneArcInst(address, (void *)&s, info);
+	bytes = s.instructionLen;
+	if (dsmOneArcInst(address, (void *)&s, info) > bytes && limm_status != 0) {
+		(*info->memory_error_func)(limm_status, address + bytes, info);
+		return -1;
+	}
+	bytes = s.instructionLen;
 
 	/* display the disassembled instruction */
 	{
