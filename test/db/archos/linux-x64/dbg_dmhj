@@ -286,3 +286,94 @@ EXPECT=<<EOF
    Chunk - start: 0x00001234, end: 0x00201234, size: 0x00200000
 EOF
 RUN
+
+NAME=dmhje splits the 52 bits of an address into 17, 17 and 18 bits for riscv64
+FILE=bins/heap/simpleheap-jemalloc-5.3.0-static-amd64
+ARGS=-d
+TIMEOUT=60
+CMDS=<<EOF
+dcu sym.imp.getchar
+# je_arena_emap_global has no flag at its address in the process
+f emap @ sym.je_narenas_total_get-0x187f0+0xb69a0
+e io.cache=true
+w0 0x100078 @ emap
+o malloc://0x501000 0x100000000000
+f nodes @ 0x100000000000
+f leaves @ nodes+0x100000
+f edata @ leaves+0x400000
+# 0x80a5bfa80000: root[1], nodes[0x296], leaves[0x3fa80]
+wv8 nodes @ emap+120+8
+wv8 leaves @ nodes+0x296*8
+wv8 edata @ leaves+0x3fa80*16
+wv8 0x80a5bfa80000 @ edata+8
+wv8 0x4000 @ edata+16
+e asm.arch=riscv
+e asm.bits=64
+e asm.os=linux
+e dbg.jemalloc.version=5.3.0
+dmhje 0x80a5bfa80000~Address,Size
+dmhje 0x80a59fa80000~found
+dmhje~Total,Address
+EOF
+EXPECT=<<EOF
+  Allocated Address: 0x80a5bfa80000
+  Size: 0x4000
+No extent found for address 0x80a59fa80000
+  Allocated Address: 0x80a5bfa80000
+Total extents found: 1
+EOF
+RUN
+
+NAME=dmhje reads a table of the radix tree once if all nodes refer to it
+FILE=bins/heap/simpleheap-jemalloc-5.3.0-static-amd64
+ARGS=-d
+TIMEOUT=60
+CMDS=<<EOF
+dcu sym.imp.getchar
+e io.cache=true
+o malloc://0x210000 0x100000000000
+f edata @ 0x100000200000
+wv8 edata @ 0x100000000010
+wv8 0x12340000 @ edata+8
+wv8 0x4000 @ edata+16
+wb 0000000000100000 @! 0x200000 @ sym.je_narenas_total_get-0x187f0+0xb69a0+120
+dmhje~Total,Address
+EOF
+EXPECT=<<EOF
+  Allocated Address: 0x12340000
+Total extents found: 1
+EOF
+RUN
+
+NAME=dmhja ends if the number of arenas is damaged
+FILE=bins/heap/simpleheap-jemalloc-5.3.0-static-amd64
+ARGS=-d
+TIMEOUT=60
+CMDS=<<EOF
+dcu sym.imp.getchar
+wv4 0x7fffffff @ sym.je_narenas_total_get-0x187f0+0xb6708
+dmhja~narenas,4094,4095,}
+EOF
+EXPECT=<<EOF
+narenas : 2147483647
+  arenas[4094]: (empty)
+}
+EOF
+RUN
+
+NAME=dmhjb and dmhjc end if the list of arenas is damaged
+FILE=bins/heap/simpleheap-jemalloc-4.5.0-static-amd64
+ARGS=-d
+TIMEOUT=60
+CMDS=<<EOF
+dcu sym.imp.getchar
+# The pointer to the list refers to memory which is not mapped
+wv8 0x5000 @ sym.je_arenas_tdata_cleanup-0x8e20+0x59268
+dmhjb~4094
+dmhjc~4094
+EOF
+EXPECT=<<EOF
+  arenas[4094]: @ 0xffffffffffffffff {
+arenas[4094]: @ 0xffffffffffffffff { 
+EOF
+RUN

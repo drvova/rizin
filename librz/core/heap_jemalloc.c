@@ -37,6 +37,10 @@
 #define PRINT_BA(msg) PRINT_A(pal->num, msg)
 #define PRINT_RA(msg) PRINT_A(pal->invalid, msg)
 
+// Both versions keep the index of an arena in 12 bits and reserve the last value. The memory of
+// a process can always be read, so the end of a damaged list of arenas has to be known.
+#define JEMALLOC_MAX_ARENAS 4095
+
 static ut64 je_get_va_symbol(RzCore *core, const char *path, const char *sym_name, bool *is_pie) {
 	ut64 vaddr = UT64_MAX;
 	RzBin *bin = core->bin;
@@ -346,7 +350,7 @@ static void jemalloc_get_chunks_450(RzCore *core, bool has_specified_addr, ut64 
 			return;
 		}
 
-		for (;;) {
+		while (i < JEMALLOC_MAX_ARENAS) {
 			if (!read_ptr_at(core->io, arenas_ptr + i * config->ptr_size, &arena_addr, config->ptr_size)) {
 				break;
 			}
@@ -410,7 +414,7 @@ static void jemalloc_print_narenas_450(RzCore *core, bool has_specified_addr, ut
 				return;
 			}
 			PRINTF_GA("arenas[%" PFMT64d "] @ 0x%" PFMT64x " {\n", narenas, arenas);
-			for (i = 0; i < (int)narenas; i++) {
+			for (i = 0; i < (int)RZ_MIN(narenas, JEMALLOC_MAX_ARENAS); i++) {
 				ut64 at = arenas + ((ut64)i * config->ptr_size);
 				if (!read_ptr_at(core->io, at, &arena_addr, config->ptr_size)) {
 					continue;
@@ -512,7 +516,7 @@ static void jemalloc_get_bins_450(RzCore *core, bool has_specified_addr, ut64 ad
 				return;
 			}
 			PRINTF_GA("arenas @ 0x%" PFMT64x " {\n", arenas);
-			for (;;) {
+			while (i < JEMALLOC_MAX_ARENAS) {
 				if (!read_ptr_at(core->io, arenas + i * config->ptr_size, &arena_addr, config->ptr_size)) {
 					break;
 				}
@@ -571,6 +575,11 @@ static void jemalloc_print_extent_info_530(RzCore *core, ut64 edata_addr, const 
 	PRINTF_BA("%s\n", state < 4 ? state_names[state] : "Unknown");
 }
 
+// Every table of the rtree is read once: a damaged one can refer to the same table many times.
+static bool jemalloc_is_new_table_530(HtUU *seen_tables, ut64 table) {
+	return table && ht_uu_insert(seen_tables, table, 1);
+}
+
 static void jemalloc_process_leaf_elm_530(RzCore *core, ut64 leaf_addr, const RzJemallocConfig530 *config,
 	HtUU *seen_extents, ut32 *extent_count) {
 	rtree_leaf_elm_t_530 leaf;
@@ -611,16 +620,17 @@ static void jemalloc_process_leaf_elm_530(RzCore *core, ut64 leaf_addr, const Rz
 static void jemalloc_enumerate_extents_530(RzCore *core, ut64 rtree_addr, const RzJemallocConfig530 *config) {
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
 	HtUU *seen_extents = ht_uu_new();
-	if (!seen_extents) {
+	HtUU *seen_tables = ht_uu_new();
+	if (!seen_extents || !seen_tables) {
 		RZ_LOG_ERROR("Failed to allocate hash table\n");
+		ht_uu_free(seen_extents);
+		ht_uu_free(seen_tables);
 		return;
 	}
 
-	ut32 lg_page, rtree_nsb, bits_per_level, max_subkeys;
-	ut64 root_offset;
-	rtree_params_530(config, &lg_page, &rtree_nsb, &bits_per_level, &max_subkeys, &root_offset);
-
-	ut64 root_addr = rtree_addr + root_offset;
+	ut32 max_subkeys = 1U << config->rtree_bits_per_level;
+	ut32 max_leaf_subkeys = 1U << rtree_leaf_bits_530(config);
+	ut64 root_addr = rtree_addr + config->rtree_offsets.root;
 	ut32 extent_count = 0;
 	ut32 rtree_height = config->rtree_height;
 
@@ -637,12 +647,12 @@ static void jemalloc_enumerate_extents_530(RzCore *core, ut64 rtree_addr, const 
 			}
 
 			ut64 leaf_base = node.child;
-			if (leaf_base == 0) {
+			if (!jemalloc_is_new_table_530(seen_tables, leaf_base)) {
 				continue;
 			}
 
 			// Level 2: iterate through leaf nodes
-			for (ut32 j = 0; j < max_subkeys; j++) {
+			for (ut32 j = 0; j < max_leaf_subkeys; j++) {
 				ut64 leaf_addr = leaf_base + j * config->rtree_leaf_elm_size;
 				jemalloc_process_leaf_elm_530(core, leaf_addr, config, seen_extents, &extent_count);
 			}
@@ -658,7 +668,7 @@ static void jemalloc_enumerate_extents_530(RzCore *core, ut64 rtree_addr, const 
 			}
 
 			ut64 level2_base = level1_node.child;
-			if (level2_base == 0) {
+			if (!jemalloc_is_new_table_530(seen_tables, level2_base)) {
 				continue;
 			}
 
@@ -672,12 +682,12 @@ static void jemalloc_enumerate_extents_530(RzCore *core, ut64 rtree_addr, const 
 				}
 
 				ut64 leaf_base = level2_node.child;
-				if (leaf_base == 0) {
+				if (!jemalloc_is_new_table_530(seen_tables, leaf_base)) {
 					continue;
 				}
 
 				// Level 3: leaf nodes
-				for (ut32 k = 0; k < max_subkeys; k++) {
+				for (ut32 k = 0; k < max_leaf_subkeys; k++) {
 					ut64 leaf_addr = leaf_base + k * config->rtree_leaf_elm_size;
 					jemalloc_process_leaf_elm_530(core, leaf_addr, config, seen_extents, &extent_count);
 				}
@@ -689,26 +699,26 @@ static void jemalloc_enumerate_extents_530(RzCore *core, ut64 rtree_addr, const 
 
 	PRINTF_GA("Total extents found: %u\n", extent_count);
 	ht_uu_free(seen_extents);
+	ht_uu_free(seen_tables);
 }
 
 static ut64 jemalloc_rtree_lookup_530(RzCore *core, ut64 rtree_addr, ut64 addr, const RzJemallocConfig530 *config) {
-	ut32 lg_page, rtree_nsb, bits_per_level, max_subkeys;
-	ut64 root_offset;
-	rtree_params_530(config, &lg_page, &rtree_nsb, &bits_per_level, &max_subkeys, &root_offset);
-
 	// Remove page offset to get the key
-	ut64 key = addr >> lg_page;
+	ut64 key = addr >> config->lg_page;
 
+	ut32 bits_per_level = config->rtree_bits_per_level;
+	ut32 leaf_bits = rtree_leaf_bits_530(config);
 	ut32 mask = (1U << bits_per_level) - 1;
-	ut64 root_addr = rtree_addr + root_offset;
+	ut32 leaf_mask = (1U << leaf_bits) - 1;
+	ut64 root_addr = rtree_addr + config->rtree_offsets.root;
 	ut32 rtree_height = config->rtree_height;
 
 	ut64 leaf_base = 0;
 
 	if (rtree_height == 2) {
 		// 2-level tree: root -> leaf
-		ut32 root_idx = (key >> bits_per_level) & mask;
-		ut32 leaf_idx = key & mask;
+		ut32 root_idx = (key >> leaf_bits) & mask;
+		ut32 leaf_idx = key & leaf_mask;
 
 		rtree_node_elm_t_530 node;
 		ut64 node_addr = root_addr + (ut64)root_idx * config->rtree_node_elm_size;
@@ -737,9 +747,9 @@ static ut64 jemalloc_rtree_lookup_530(RzCore *core, ut64 rtree_addr, ut64 addr, 
 		}
 	} else if (rtree_height == 3) {
 		// 3-level tree: root -> node -> leaf (riscv64)
-		ut32 level1_idx = (key >> (2 * bits_per_level)) & mask;
-		ut32 level2_idx = (key >> bits_per_level) & mask;
-		ut32 leaf_idx = key & mask;
+		ut32 level1_idx = (key >> (leaf_bits + bits_per_level)) & mask;
+		ut32 level2_idx = (key >> leaf_bits) & mask;
+		ut32 leaf_idx = key & leaf_mask;
 
 		// Level 1: root node
 		rtree_node_elm_t_530 level1_node;
@@ -870,7 +880,7 @@ static void jemalloc_get_bins_530(RzCore *core, bool has_specified_addr, ut64 ad
 		}
 		if (rz_resolve_jemalloc(core, "je_arenas", &arenas_sym)) {
 			PRINTF_GA("arenas @ 0x%" PFMT64x " {\n", arenas_sym);
-			for (;;) {
+			while (i < JEMALLOC_MAX_ARENAS) {
 				if (!read_ptr_at(core->io, arenas_sym + i * config->ptr_size, &arena_addr, config->ptr_size)) {
 					break;
 				}
@@ -928,7 +938,7 @@ static void jemalloc_print_narenas_530(RzCore *core, bool has_specified_addr, ut
 
 		if (rz_resolve_jemalloc(core, "je_arenas", &arenas)) {
 			PRINTF_GA("arenas[%" PFMT64d "] @ 0x%" PFMT64x " {\n", narenas, arenas);
-			for (i = 0; i < (int)narenas; i++) {
+			for (i = 0; i < (int)RZ_MIN(narenas, JEMALLOC_MAX_ARENAS); i++) {
 				ut64 at = arenas + ((ut64)i * config->ptr_size);
 				if (!read_ptr_at(core->io, at, &arena_addr, config->ptr_size)) {
 					continue;
