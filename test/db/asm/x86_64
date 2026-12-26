@@ -12,7 +12,7 @@ a "add r10, r9" 4d01ca 0x0 (seq (set op1 (var r10)) (set op2 (var r9)) (set sum 
 a "add rax, rcx" 4801c8 0x0 (seq (set op1 (var rax)) (set op2 (var rcx)) (set sum (+ (var op1) (var op2))) (set rax (var sum)) (set _result (var sum)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set _result (var sum)) (set _x (var op1)) (set _y (var op2)) (set cf (|| (|| (&& (msb (var _x)) (msb (var _y))) (&& (! (msb (var _result))) (msb (var _y)))) (&& (msb (var _x)) (! (msb (var _result)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (msb (var _y))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (! (msb (var _y)))))) (set af (|| (|| (&& (msb (cast 4 false (var _x))) (msb (cast 4 false (var _y)))) (&& (! (msb (cast 4 false (var _result)))) (msb (cast 4 false (var _y))))) (&& (msb (cast 4 false (var _x))) (! (msb (cast 4 false (var _result))))))))
 ad "add r8, 0x03" 4983c003
 ad "add r10, 0x04" 4983c204
-aB "and dword [ebp + 128], eax" 48218580000000
+a "and dword [ebp + 128], eax" 67218580000000
 a "call rbx" ffd3 0x0 (seq (set final (- (var rsp) (bv 64 0x8))) (storew 0 (var final) (cast 64 false (bv 64 0x2))) (set rsp (var final)) (jmp (var rbx)))
 a "cdqe" 4898 0x0 empty
 d "cmp qword [rax], 0x21" 48833821 0x0 (seq (set op1 (loadw 0 64 (var rax))) (set op2 (bv 64 0x21)) (set sub (- (var op1) (var op2))) (set _result (var sub)) (set _x (var op1)) (set _y (var op2)) (set cf (|| (|| (&& (! (msb (var _x))) (msb (var _y))) (&& (msb (var _y)) (msb (var _result)))) (&& (msb (var _result)) (! (msb (var _x)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (! (msb (var _y)))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (msb (var _y))))) (set af (|| (|| (&& (! (msb (cast 4 false (var _x)))) (msb (cast 4 false (var _y)))) (&& (msb (cast 4 false (var _y))) (msb (cast 4 false (var _result))))) (&& (msb (cast 4 false (var _result))) (! (msb (cast 4 false (var _x))))))) (set _result (var sub)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
@@ -60,8 +60,8 @@ a "lea rax,[rip-10]" 488d05f6ffffff 0x0 (set rax (cast 64 false (+ (bv 64 0x7) (
 a "lea rax,[rip]" 488d0500000000 0x0 (set rax (cast 64 false (bv 64 0x7)))
 a "lea rdi,[rip+0x1011]" 488d3d11100000 0x0 (set rdi (cast 64 false (+ (bv 64 0x7) (bv 64 0x1011))))
 a "lea r12, [rsp + 0x10]" 4c8d642410
-aB "lea rax, [0x803]" 488d042503080000
-aB "lea rax, 0x803" 488d042503080000
+a "lea rax, [0x803]" 488d05fc070000
+a "lea rax, 0x803" 488d05fc070000
 a "mov [rsi], rbx" 48891e 0x0 (storew 0 (var rsi) (var rbx))
 ad "mov eax, 0x00" b800000000 0x0 (set rax (cast 64 false (bv 32 0x0)))
 ad "mov ecx, 0x7fffffff" b9ffffff7f 0x0 (set rcx (cast 64 false (bv 32 0x7fffffff)))
@@ -793,12 +793,12 @@ a "mov dword ptr [esp+0x24],0x66670f00" 67c7442424000f6766 0x0 (storew 0 (+ (cas
 a "mov word ptr [esi],0x5084" 6766c7068450 0x0 (storew 0 (cast 64 false (cast 32 false (var rsi))) (bv 16 0x5084))
 a "mov dword ptr [ebp-0x44],0x31660305" 67c745bc05036631 0x0 (storew 0 (+ (cast 64 false (cast 32 false (var rbp))) (bv 64 0xffffffffffffffbc)) (bv 32 0x31660305))
 a "mov dword ptr [ebp-0x4c],0x47534943" 67c745b443495347 0x0 (storew 0 (+ (cast 64 false (cast 32 false (var rbp))) (bv 64 0xffffffffffffffb4)) (bv 32 0x47534943))
-aB "mov rax, qword[r12]" 498b0424
-aB "mov rax, qword[r13]" 498b4500
-aB "mov rsp, qword[r12 - 0x12]"  498b6424ee
-aB "mov qword[r12], rsp" 49892424
-aB "mov qword[r8 + 0x20], rax" 49894020
-aB "mov r12, qword[r12]" 4d8b2424
+a "mov rax, qword[r12]" 498b0424
+a "mov rax, qword[r13]" 498b4500
+a "mov rsp, qword[r12 - 0x12]" 498b6424ee
+a "mov qword[r12], rsp" 49892424
+a "mov qword[r8 + 0x20], rax" 49894020
+a "mov r12, qword[r12]" 4d8b2424
 a "mov eax,r12d" 4489e0 0x0 (set rax (cast 64 false (cast 32 false (var r12))))
 ad "mov r12, 0x01" 49c7c401000000
 a "inc al" fec0 0x0 (seq (set _op (cast 8 false (var rax))) (set _result (+ (var _op) (bv 8 0x1))) (set rax (| (& (var rax) (~ (bv 64 0xff))) (cast 64 false (var _result)))) (set _result (var _result)) (set _x (var _op)) (set _y (bv 8 0x1)) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (msb (var _y))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (! (msb (var _y)))))) (set af (|| (|| (&& (msb (cast 4 false (var _x))) (msb (cast 4 false (var _y)))) (&& (! (msb (cast 4 false (var _result)))) (msb (cast 4 false (var _y))))) (&& (msb (cast 4 false (var _x))) (! (msb (cast 4 false (var _result))))))) (set _result (var _result)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
@@ -1026,7 +1026,7 @@ a "fcmovnbe st0, st1" dbd1
 a "fcmovnu st0, st1" dbd9
 a "ffree st0" ddc0
 a "ffree st(7)" ddc7
-a "frstor [eax]" dd20
+a "frstor [eax]" 67dd20
 a "fxch" d9c9 0x0 (seq (set tmp (float 2 (var st0) )) (set st0 (fbits (float 2 (var st1) ))) (set st1 (fbits (var tmp))) (set swd (| (<< (ite false (bv 16 0x1) (bv 16 0x0)) (bv 8 0x9) false) (& (bv 16 0xfdff) (var swd)))))
 a "fxch st2" d9ca 0x0 (seq (set tmp (float 2 (var st0) )) (set st0 (fbits (float 2 (var st2) ))) (set st2 (fbits (var tmp))) (set swd (| (<< (ite false (bv 16 0x1) (bv 16 0x0)) (bv 8 0x9) false) (& (bv 16 0xfdff) (var swd)))))
 ad "fld1" d9e8 0x0 (seq (set swd (| (<< (cast 16 false (- (cast 3 false (>> (var swd) (bv 8 0xb) false)) (bv 3 0x1))) (bv 8 0xb) false) (& (bv 16 0xc7ff) (var swd)))) (set st7 (fbits (float 2 (var st6) ))) (set st6 (fbits (float 2 (var st5) ))) (set st5 (fbits (float 2 (var st4) ))) (set st4 (fbits (float 2 (var st3) ))) (set st3 (fbits (float 2 (var st2) ))) (set st2 (fbits (float 2 (var st1) ))) (set st1 (fbits (float 2 (var st0) ))) (set st0 (fbits (float 2 (bv 80 0x3fff8000000000000000) ))) (set swd (| (<< (ite (== (cast 3 false (>> (var swd) (bv 8 0xb) false)) (bv 3 0x7)) (bv 16 0x1) (bv 16 0x0)) (bv 8 0x9) false) (& (bv 16 0xfdff) (var swd)))))
@@ -1118,7 +1118,7 @@ a "fstsw ax" 9bdfe0
 a "fnstsw ax" dfe0 0x0 (set rax (| (& (var rax) (~ (bv 64 0xffff))) (cast 64 false (var swd))))
 a "fsave dword [rax]" 9bdd30
 a "fnsave dword [rax]" dd30
-aB "fnsave dword [rdi + rdi*8]" dd34ff
+a "fnsave dword [rdi + rdi*8]" dd34ff
 d "addsd xmm0, xmm1" f20f58c1 0x0 (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (+. rne (float 1 (cast 64 false (var xmm0)) ) (float 1 (cast 64 false (var xmm1)) ))))))
 d "addss xmm0, xmm1" f30f58c1 0x0 (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x20) false) (bv 8 0x20) false) (cast 128 false (fbits (+. rne (float 0 (cast 32 false (var xmm0)) ) (float 0 (cast 32 false (var xmm1)) ))))))
 d "subsd xmm0, xmm1" f20f5cc1 0x0 (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (-. rne (float 1 (cast 64 false (var xmm0)) ) (float 1 (cast 64 false (var xmm1)) ))))))
@@ -1145,3 +1145,33 @@ d "and rcx, 0xfffffffffffffff0" 4883e1f0 0x0 (seq (set and_ (& (var rcx) (bv 64 
 d "or r8d, 0x01" 4183c801 0x0 (seq (set _or (| (cast 32 false (var r8)) (cast 32 false (bv 8 0x1)))) (set r8 (cast 64 false (var _or))) (set of false) (set cf false) (set _result (var _or)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))))
 d "adc esi, 0x00" 83d600 0x0 (seq (set _op1 (cast 32 false (var rsi))) (set _op2 (cast 32 false (bv 8 0x0))) (set sum (+ (+ (var _op1) (var _op2)) (ite (var cf) (bv 32 0x1) (bv 32 0x0)))) (set rsi (cast 64 false (var sum))) (set _result (var sum)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set _result (var sum)) (set _x (var _op1)) (set _y (var _op2)) (set cf (|| (|| (&& (msb (var _x)) (msb (var _y))) (&& (! (msb (var _result))) (msb (var _y)))) (&& (msb (var _x)) (! (msb (var _result)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (msb (var _y))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (! (msb (var _y)))))) (set af (|| (|| (&& (msb (cast 4 false (var _x))) (msb (cast 4 false (var _y)))) (&& (! (msb (cast 4 false (var _result)))) (msb (cast 4 false (var _y))))) (&& (msb (cast 4 false (var _x))) (! (msb (cast 4 false (var _result))))))))
 d "sbb qword [rsp+0x30], 0xffffffffffffffff" 48835c2430ff 0x0 (seq (set _op1 (loadw 0 64 (+ (var rsp) (bv 64 0x30)))) (set _op2 (cast 64 false (bv 8 0xff))) (set _diff (- (- (var _op1) (var _op2)) (ite (var cf) (bv 64 0x1) (bv 64 0x0)))) (storew 0 (+ (var rsp) (bv 64 0x30)) (var _diff)) (set _result (var _diff)) (set pf (! (lsb (let _val (cast 8 false (var _result)) (let _c4 (^ (var _val) (>> (var _val) (bv 8 0x4) false)) (let _c2 (^ (var _c4) (>> (var _c4) (bv 8 0x2) false)) (^ (var _c2) (>> (var _c2) (bv 8 0x1) false)))))))) (set zf (is_zero (var _result))) (set sf (msb (var _result))) (set _result (var _diff)) (set _x (var _op1)) (set _y (var _op2)) (set cf (|| (|| (&& (! (msb (var _x))) (msb (var _y))) (&& (msb (var _y)) (msb (var _result)))) (&& (msb (var _result)) (! (msb (var _x)))))) (set of (|| (&& (&& (! (msb (var _result))) (msb (var _x))) (! (msb (var _y)))) (&& (&& (msb (var _result)) (! (msb (var _x)))) (msb (var _y))))) (set af (|| (|| (&& (! (msb (cast 4 false (var _x)))) (msb (cast 4 false (var _y)))) (&& (msb (cast 4 false (var _y))) (msb (cast 4 false (var _result))))) (&& (msb (cast 4 false (var _result))) (! (msb (cast 4 false (var _x))))))))
+a "add byte [r8], cl" 410008
+a "add qword [r13], 5" 4983450005
+a "add r8d, 0x1234" 4181c034120000
+a "bsf r9, qword [rcx]" 4c0fbc09
+a "call qword [r12+8]" 41ff542408
+a "cmovne r8, qword [r9+rax*2]" 4d0f450441
+a "cmp byte [rsi+r9], 0x7f" 42803c0e7f
+a "cwde" 98
+a "imul r8, r9, 0x100" 4d69c100010000
+a "jmp r9" 41ffe1
+a "lea r8d, [r9+4]" 458d4104
+a "mov ax, word [r12+4]" 66418b442404
+a "mov dword [rsp+r12*4], r13d" 46892ca4
+a "mov eax, dword gs:[0x30]" 65a13000000000000000
+a "mov r12, cr3" 410f20dc
+a "mov r9d, dword [ebx]" 67448b0b
+a "mov rax, qword [rbp+r13*2-0x100]" 4a8b846d00ffffff
+a "movzx r8d, word [r9]" 450fb701
+a "neg r11" 49f7db
+a "not dword [r11d]" 6741f713
+a "pop qword [r8]" 418f00
+a "push qword [rax+r12]" 42ff3420
+a "ret 0x1234" c23412
+a "rol r9d, 3" 41c1c103
+a "sar qword [r10], cl" 49d33a
+a "sete byte [r11]" 410f9403
+a "test r9d, 0x80" 41f7c180000000
+a "xadd qword [r8], r9" 4d0fc108
+a "xchg eax, eax" 87c0
+a "xor r8d, r8d" 4531c0
