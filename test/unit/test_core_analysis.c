@@ -455,6 +455,103 @@ static bool test_stats_from_offset(void) {
 	mu_end;
 }
 
+static bool test_function_until_keeps_limits(void) {
+	RzCore *core = core_new("x86", 64);
+	rz_config_set(core->config, "analysis.limits", "false");
+	rz_core_analysis_function_until(core, 0x10);
+	mu_assert_streq(rz_config_get(core->config, "analysis.limits"), "false", "analysis.limits");
+	mu_assert_eq(rz_config_get_i(core->config, "analysis.to"), UT64_MAX, "analysis.to");
+	rz_core_free(core);
+	mu_end;
+}
+
+/**
+ * \brief Analyzes a function at 0x100 whose code calls printf at 0x1f8, with its format at 0x300
+ */
+static RzCore *core_with_printf(const char *code, size_t size, const char *format) {
+	RzCore *core = rz_core_new();
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set(core->config, "asm.os", "linux");
+	rz_core_file_open(core, "malloc://0x2000", RZ_PERM_RWX, 0);
+	rz_core_bin_load(core, NULL, 0);
+	rz_io_write_at(core->io, 0x100, (const ut8 *)code, size);
+	rz_io_write_at(core->io, 0x1f8, (const ut8 *)"\xc3", 1);
+	rz_io_write_at(core->io, 0x300, (const ut8 *)format, strlen(format) + 1);
+	rz_flag_set(core->flags, "sym.imp.printf", 0x1f8, 1);
+	rz_core_analysis_function_add(core, "sym.imp.printf", 0x1f8, false);
+	rz_core_analysis_function_add(core, NULL, 0x100, false);
+	rz_core_seek(core, 0x100, true);
+	rz_core_analysis_esil_reinit(core);
+	rz_core_analysis_esil_init_mem(core, NULL, UT64_MAX, UT32_MAX);
+	return core;
+}
+
+static bool test_types_of_format(void) {
+	// push rbp; mov rbp, rsp; sub rsp, 0x20; mov rdx, [rbp - 0x10]; mov esi, [rbp - 4]
+	// lea rdi, [0x300]; mov eax, 0; call 0x1f8; leave; ret
+	const char code[] = "\x55\x48\x89\xe5\x48\x83\xec\x20\x48\x8b\x55\xf0\x8b\x75\xfc"
+			    "\x48\x8d\x3d\xea\x01\x00\x00\xb8\x00\x00\x00\x00\xe8\xd8\x00\x00\x00\xc9\xc3";
+	const char *formats[] = { "%d %s", "%d %s\n", "100%%d %d%%%5s" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(formats); i++) {
+		RzCore *core = core_with_printf(code, sizeof(code) - 1, formats[i]);
+		mu_assert_true(rz_core_analysis_types_propagation(core), "propagated");
+		RzAnalysisFunction *f = rz_analysis_get_function_at(core->analysis, 0x100);
+		RzAnalysisVar *number = rz_analysis_function_get_stack_var_at(f, -0xc);
+		RzAnalysisVar *text = rz_analysis_function_get_stack_var_at(f, -0x18);
+		const RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+		mu_assert_streq_free(rz_type_as_string(typedb, number->type), "int", formats[i]);
+		mu_assert_streq_free(rz_type_as_string(typedb, text->type), "const char *", formats[i]);
+		rz_core_free(core);
+	}
+	mu_end;
+}
+
+static bool test_types_of_overlapping_variables(void) {
+	// push rbp; mov rbp, rsp; lea rax, [0x300]; mov [rbp - 0x10], rax; pop rbp; ret
+	const char code[] = "\x55\x48\x89\xe5\x48\x8d\x05\xf5\x01\x00\x00\x48\x89\x45\xf0\x5d\xc3";
+	RzCore *core = core_with_printf(code, sizeof(code) - 1, "a string");
+	rz_flag_space_set(core->flags, "strings");
+	rz_flag_set(core->flags, "str.a_string", 0x300, 9);
+	rz_flag_space_set(core->flags, NULL);
+	RzAnalysisFunction *f = rz_analysis_get_function_at(core->analysis, 0x100);
+	rz_analysis_function_delete_all_vars(f);
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	// both are used by the store, the second type covers the first variable
+	const st64 offsets[] = { -0x14, -0x18 };
+	const char *names[] = { "covered", "text" };
+	for (size_t i = 0; i < 2; i++) {
+		RzAnalysisVarStorage stor;
+		rz_analysis_var_storage_init_stack(&stor, offsets[i]);
+		RzType *type = rz_type_identifier_of_base_type_str(typedb, "int32_t");
+		RzAnalysisVar *var = rz_analysis_function_set_var(f, &stor, type, 4, names[i]);
+		rz_type_free(type);
+		rz_analysis_var_set_access(var, "rbp", 0x10b, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, 0);
+	}
+	mu_assert_eq(rz_pvector_len(rz_analysis_function_get_vars_used_at(f, 0x10b)), 2, "used variables");
+	mu_assert_true(rz_core_analysis_types_propagation(core), "propagated");
+	mu_assert_null(rz_analysis_function_get_var_byname(f, "covered"), "covered variable");
+	RzAnalysisVar *text = rz_analysis_function_get_var_byname(f, "text");
+	mu_assert_notnull(text, "variable");
+	mu_assert_streq_free(rz_type_as_string(typedb, text->type), "const char *", "type");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_types_without_program_counter(void) {
+	RzCore *core = core_new("x86", 64);
+	RzAnalysisFunction *f = add_function(core, "f", 0x100, 0x10);
+	rz_core_analysis_esil_reinit(core);
+	rz_reg_set_profile_string(rz_analysis_get_reg(core->analysis), "gpr eax .32 0 0\n");
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	size_t depth = rz_stack_size(core->intr->break_stack);
+	rz_core_analysis_type_match(core, f, NULL);
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), depth, "handlers of interruptions");
+	rz_interrupt_break_pop(core->intr);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_arg_get_width);
 	mu_run_test(test_arg_set_uses_convention);
@@ -479,6 +576,10 @@ int all_tests() {
 	mu_run_test(test_value_pointers_keep_config);
 	mu_run_test(test_rom_with_nameless_section);
 	mu_run_test(test_stats_from_offset);
+	mu_run_test(test_function_until_keeps_limits);
+	mu_run_test(test_types_of_format);
+	mu_run_test(test_types_of_overlapping_variables);
+	mu_run_test(test_types_without_program_counter);
 	return tests_passed != tests_run;
 }
 
