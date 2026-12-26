@@ -407,3 +407,6 @@ d "[   nop;/   R1 = add(R2,##0x1);\   memw(R0+##0x0) = R1.new" 00c0007f214002b00
 d "/   R1 = add(R2,##0x1);|   V1.w = vadd(V2.w,V3.w);\   vmem(R0+#0x0) = V1.new" 214002b00142431c22c02028
 d "/   V5:4.h = vunpack(V3.b);\   vmem(R0+#0x0) = V4.new" 4443011e22c02028
 d "/   V5:4.h = vunpack(V3.b);\   vmem(R0+#0x0) = V5.new" 4443011e23c02028
+
+# New value of an instruction which has only 4 bits for its register
+d "/   R17 = R5 ; jump 0x240;\   memb(R14++#0x6) = R17.new" 2049151730c2aeab

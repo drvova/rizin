@@ -469,7 +469,9 @@ int resolve_n_register(const int reg_num, const ut32 addr, const HexPkt *p) {
 		if (out->attr & HEX_OP_REG_OUT) {
 			// The lowest bit selects the odd register of a vector pair. It is reserved for general registers.
 			bool odd = out->class == HEX_REG_CLASS_HVX_WR && (reg_num & 1);
-			return odd ? out->op.reg + 1 : out->op.reg;
+			// The producer can have less bits for its register (R17 = R5 ; jump 0x0), the consumer has not.
+			ut32 producer = hex_resolve_reg_enum_id(out->class, out->op.reg);
+			return odd ? producer + 1 : producer;
 		}
 	}
 	return UT32_MAX;
