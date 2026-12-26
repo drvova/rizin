@@ -361,7 +361,9 @@ write_info :: proc "contextless" (
 	write_database_text(writer, "relro", object.kv, "elf.relro")
 	write_optional(writer, "rpath", info.rpath)
 	if is_minidump {
-		write_number(writer, "streams", c.int(util.sdb_num_get(file.sdb, "mdmp.streams")))
+		if count := c.int(util.sdb_num_get(file.sdb, "mdmp.streams")); count != -1 {
+			write_number(writer, "streams", count)
+		}
 	}
 	if writer.is_json {
 		write_text(writer, "subsys", info.subsystem)

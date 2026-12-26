@@ -80,6 +80,8 @@ print_class_field :: proc "contextless" (
 				field.name,
 			)
 		}
+	case:
+		util.warn_if_reached()
 	}
 }
 
