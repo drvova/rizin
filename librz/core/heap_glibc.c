@@ -982,9 +982,13 @@ static bool parse_tls_data(RzCore *core, RZ_NONNULL RzDebugPid *th, ut64 tid, co
 	 */
 	addr = th->tls + ptr_size * 2;
 #endif
-	const ut64 end = addr + 0x10 * ptr_size * 2;
+	const ut64 length = 0x10 * ptr_size * 2;
+	if (addr > UT64_MAX - length) {
+		return false;
+	}
+	const ut64 end = addr + length;
 	// Parse tls data and check if it complies with tcache struct
-	for (tls_addr = addr; tls_addr <= end; tls_addr += ptr_size) {
+	for (tls_addr = addr; tls_addr >= addr && tls_addr <= end; tls_addr += ptr_size) {
 		if (parse_tcache_from_addr(core, tls_addr, tid, config)) {
 			return true;
 		}
