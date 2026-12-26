@@ -8,60 +8,40 @@
 
 #include "core_private.h"
 
-/* \brief Maps in a file and yank from \p offset the number of \p len bytes from \p filename.
+/* \brief Yanks \p len bytes from the \p offset of the file \p filename.
  *
- * If the len is -1, the all the bytes are mapped into the yank buffer.
+ * If the len is UT64_MAX, then everything after the offset is yanked.
  */
-static int perform_mapped_file_yank(RzCore *core, ut64 offset, ut64 len, const char *filename) {
-	// grab the current file descriptor, so we can reset core and io state
-	// after our io op is done
-	RzIODesc *yankdesc = NULL;
-	ut64 fd = core->file ? core->file->fd : -1, yank_file_sz = 0, addr = offset;
-	int res = false;
-
-	if (RZ_STR_ISNOTEMPTY(filename)) {
-		ut64 load_align = rz_config_get_i(core->config, "file.loadalign");
-		yankdesc = rz_io_open_nomap(core->io, filename, RZ_PERM_R, 0644);
-		// map the file in for IO operations.
-		if (yankdesc && load_align > 1) {
-			yank_file_sz = rz_io_size(core->io);
-			ut64 addr = rz_io_map_next_available(core->io, 0, yank_file_sz, load_align);
-			RzIOMap *map = rz_io_map_new(core->io, yankdesc->fd, RZ_PERM_R, 0, addr, yank_file_sz);
-			if (!map || map->itv.addr == -1) {
-				RZ_LOG_ERROR("Unable to map the opened file: %s\n", filename);
-				rz_io_desc_close(yankdesc);
-				yankdesc = NULL;
-			}
-		}
+static bool yank_file(RzCore *core, ut64 offset, ut64 len, const char *filename) {
+	// opening the file may change the current descriptor
+	int fd = core->file ? core->file->fd : -1;
+	RzIODesc *desc = rz_io_open_nomap(core->io, filename, RZ_PERM_R, 0644);
+	if (!desc) {
+		RZ_LOG_ERROR("Unable to open file: %s\n", filename);
+		return false;
 	}
-
-	// if len is -1 then we yank in everything
-	if (len == -1) {
-		len = yank_file_sz;
+	bool res = false;
+	ut8 *buf = NULL;
+	ut64 size = rz_io_desc_size(desc);
+	if (len == UT64_MAX && offset < size) {
+		len = size - offset;
 	}
-
-	// this wont happen if the file failed to open or the file failed to
-	// map into the IO layer
-	if (yankdesc) {
-		ut64 res = rz_io_seek(core->io, addr, RZ_IO_SEEK_SET);
-		ut64 actual_len = len <= yank_file_sz ? len : 0;
-		ut8 *buf = NULL;
-		if (actual_len > 0 && res == addr) {
-			buf = malloc(actual_len);
-			rz_io_read_at_mapped(core->io, addr, buf, actual_len);
-			rz_core_yank_set(core, RZ_CORE_FOREIGN_ADDR, buf, len);
-		} else if (res != addr) {
-			RZ_LOG_ERROR(
-				"Unable to yank data from file: (loadaddr (0x%" PFMT64x ") (addr (0x%" PFMT64x ") > file_sz (0x%" PFMT64x ")\n", res, addr,
-				yank_file_sz);
-		} else if (actual_len == 0) {
-			RZ_LOG_ERROR(
-				"Unable to yank from file: addr+len (0x%" PFMT64x ") > file_sz (0x%" PFMT64x ")\n", addr + len,
-				yank_file_sz);
-		}
-		rz_io_desc_close(yankdesc);
-		free(buf);
+	if (offset >= size || !len || len > size - offset) {
+		RZ_LOG_ERROR("Unable to yank from file: addr+len (0x%" PFMT64x ") > file_sz (0x%" PFMT64x ")\n", offset + len, size);
+		goto beach;
 	}
+	buf = calloc(1, len);
+	if (!buf) {
+		goto beach;
+	}
+	if (rz_io_desc_read_at(desc, offset, buf, len) < 1) {
+		RZ_LOG_ERROR("Unable to yank data from file: %s\n", filename);
+		goto beach;
+	}
+	res = rz_core_yank_set(core, RZ_CORE_FOREIGN_ADDR, buf, len);
+beach:
+	free(buf);
+	rz_io_desc_close(desc);
 	if (fd != -1) {
 		rz_io_use_fd(core->io, fd);
 		core->switch_file_view = 1;
@@ -145,16 +125,15 @@ RZ_API bool rz_core_yank(RzCore *core, ut64 addr, ut64 len) {
  * \p maxlen Maximum length of the string
  */
 RZ_API bool rz_core_yank_string(RzCore *core, ut64 addr, ut64 maxlen) {
-	ut64 curseek = core->offset;
-	if (addr != core->offset) {
-		rz_core_seek(core, addr, true);
-	}
 	/* Ensure space and safe termination for largest possible string allowed */
 	ut8 *buf = calloc(1, core->blocksize + 1);
 	if (!buf) {
 		return false;
 	}
-	buf[core->blocksize] = 0;
+	ut64 curseek = core->offset;
+	if (addr != core->offset) {
+		rz_core_seek(core, addr, true);
+	}
 	rz_io_read_at_mapped(core->io, addr, buf, core->blocksize);
 	if (maxlen == 0) {
 		maxlen = rz_str_nlen((const char *)buf, core->blocksize);
@@ -276,6 +255,7 @@ RZ_API bool rz_core_yank_print_hexdump(RzCore *core, ut64 pos) {
 	}
 	rz_buf_read_at(core->yank_buf, pos, buf, ybl - pos);
 	rz_core_print_hexdump(core, pos, buf, ybl - pos, 16, 1, 1);
+	free(buf);
 	return true;
 }
 
@@ -299,6 +279,7 @@ RZ_API bool rz_core_yank_print(RzCore *core, ut64 pos) {
 	rz_buf_read_at(core->yank_buf, pos, (ut8 *)buf, sz);
 	rz_cons_memcat(core->cons, buf, sz);
 	rz_cons_newline(core->cons);
+	free(buf);
 	return true;
 }
 
@@ -323,6 +304,7 @@ RZ_API bool rz_core_yank_print_string(RzCore *core, ut64 pos) {
 	int len = rz_str_nlen(buf, sz);
 	rz_cons_memcat(core->cons, buf, len);
 	rz_cons_newline(core->cons);
+	free(buf);
 	return true;
 }
 
@@ -332,6 +314,7 @@ RZ_API bool rz_core_yank_hud_file(RzCore *core, const char *input) {
 	}
 	char *buf = rz_cons_hud_file(core->cons, input);
 	if (RZ_STR_ISEMPTY(buf)) {
+		free(buf);
 		return false;
 	}
 	bool res = rz_core_yank_set_str(core, RZ_CORE_FOREIGN_ADDR, buf);
@@ -359,10 +342,13 @@ RZ_API bool rz_core_yank_hexpair(RzCore *core, const char *str) {
 	if (RZ_STR_ISEMPTY(str)) {
 		return false;
 	}
-	char *out = rz_str_dup(str);
-	int len = rz_hex_str2bin(str, (ut8 *)str);
+	ut8 *out = malloc(strlen(str) + 1);
+	if (!out) {
+		return false;
+	}
+	int len = rz_hex_str2bin(str, out);
 	if (len > 0) {
-		rz_core_yank_set(core, core->offset, (ut8 *)out, len);
+		rz_core_yank_set(core, core->offset, out, len);
 	}
 	free(out);
 	return true;
@@ -381,7 +367,7 @@ RZ_API bool rz_core_yank_file(RzCore *core, ut64 len, ut64 addr, const char *fil
 	if (RZ_STR_ISEMPTY(filename)) {
 		return false;
 	}
-	return perform_mapped_file_yank(core, addr, len, filename);
+	return yank_file(core, addr, len, filename);
 }
 
 /* \brief Yank all the data from the file into the clipboard
@@ -395,5 +381,5 @@ RZ_API bool rz_core_yank_file_all(RzCore *core, const char *filename) {
 	if (RZ_STR_ISEMPTY(filename)) {
 		return false;
 	}
-	return perform_mapped_file_yank(core, 0, -1, filename);
+	return yank_file(core, 0, UT64_MAX, filename);
 }

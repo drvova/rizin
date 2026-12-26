@@ -58,3 +58,56 @@ or
 HelloW
 EOF
 RUN
+
+NAME=ywx yanks the decoded bytes
+FILE=malloc://128
+CMDS=<<EOF
+ywx 41424344
+y
+ywx "61 62"
+y
+EOF
+EXPECT=<<EOF
+0x00000000 4 41424344
+0x00000000 2 6162
+EOF
+RUN
+
+NAME=ye yanks the edited bytes
+FILE=malloc://128
+CMDS=<<EOF
+e scr.interactive=true
+e cfg.editor="sed -i s/42/43/"
+ywx 4142
+ye
+y
+EOF
+EXPECT=<<EOF
+0x00000000 2 4143
+EOF
+RUN
+
+NAME=yf and yfa yank from the file
+FILE=malloc://128
+CMDS=<<EOF
+yf 8 bins/elf/crackme0x05
+y
+yf 4 bins/elf/crackme0x05 @ 4
+y
+yfa bins/other/0x3
+y
+s
+yf 0x100000 bins/elf/crackme0x05
+y
+EOF
+EXPECT=<<EOF
+0xffffffffffffffff 8 7f454c4601010100
+0xffffffffffffffff 4 01010100
+0xffffffffffffffff 3 6a690a
+0x0
+0xffffffffffffffff 3 6a690a
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Unable to yank from file: addr+len (0x100000) > file_sz (0x1de8)
+EOF
+RUN

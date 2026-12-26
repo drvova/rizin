@@ -29,7 +29,7 @@ RZ_IPI RzCmdStatus rz_yank_editor_handler(RzCore *core, int argc, const char **a
 		free(src);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	if (!rz_core_yank_hexpair(core, src)) {
+	if (!rz_core_yank_hexpair(core, new)) {
 		free(src);
 		free(new);
 		return RZ_CMD_STATUS_ERROR;
@@ -45,11 +45,11 @@ RZ_IPI RzCmdStatus rz_yank_file_handler(RzCore *core, int argc, const char **arg
 		RZ_LOG_ERROR("Yank length cannot be negative\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	return rz_core_yank_file(core, len, core->offset, argv[2]);
+	return bool2status(rz_core_yank_file(core, len, core->offset, argv[2]));
 }
 
 RZ_IPI RzCmdStatus rz_yank_whole_file_handler(RzCore *core, int argc, const char **argv) {
-	return rz_core_yank_file_all(core, argv[1]);
+	return bool2status(rz_core_yank_file_all(core, argv[1]));
 }
 
 RZ_IPI RzCmdStatus rz_yank_print_handler(RzCore *core, int argc, const char **argv) {
