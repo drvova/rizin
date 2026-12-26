@@ -1838,6 +1838,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	core->graph = rz_agraph_new(rz_cons_canvas_new(1, 1, core->cons), core->cons);
 	core->graph->need_reload_nodes = false;
 	core->graph->intr = core->intr;
+	core->asmqjmps_count = 0;
 	core->asmqjmps_size = RZ_CORE_ASMQJMPS_NUM;
 	if (sizeof(ut64) * core->asmqjmps_size < core->asmqjmps_size) {
 		core->asmqjmps_size = 0;

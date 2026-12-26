@@ -793,6 +793,41 @@ static bool test_reopen_core_ooc(void) {
 	mu_end;
 }
 
+static bool test_init_again(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_notnull(rz_core_file_open(core, "malloc://0x100", RZ_PERM_R, 0), "open");
+	rz_core_seek(core, 0x42, true);
+	core->prompt_offset = 0x42;
+	core->vmode = true;
+	core->fixedarch = true;
+	core->fixedbits = true;
+	core->http_up = true;
+	core->incomment = true;
+	core->switch_file_view = 1;
+	core->is_asmqjmps_letter = true;
+	for (ut64 i = 0; i < 200; i++) {
+		free(rz_core_add_asmqjmp(core, 0x1000 + i));
+	}
+	mu_assert_eq(rz_core_get_asmqjmps(core, "Fz"), 0x1000 + 6 * 26 + 25, "shortcut");
+
+	rz_core_fini(core);
+	mu_assert_true(rz_core_init(core), "init");
+	mu_assert_eq(core->offset, 0, "offset");
+	mu_assert_eq(core->prompt_offset, 0, "offset of the prompt");
+	mu_assert_null(core->file, "file");
+	mu_assert_false(core->vmode, "visual mode");
+	mu_assert_false(core->fixedarch, "architecture is not fixed");
+	mu_assert_false(core->fixedbits, "bits are not fixed");
+	mu_assert_eq(core->http_up, 0, "no server");
+	mu_assert_eq(core->incomment, 0, "not in a comment");
+	mu_assert_eq(core->switch_file_view, 0, "view");
+	core->is_asmqjmps_letter = true;
+	mu_assert_eq(rz_core_get_asmqjmps(core, "Fz"), UT64_MAX, "no shortcut");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_serialize_core_config_exclude_load(void) {
 	RzCore *src_core = rz_core_new();
 	mu_assert_notnull(src_core, "src_core");
@@ -980,6 +1015,7 @@ int all_tests() {
 	mu_run_test(test_project_save_error_status);
 	mu_run_test(test_bin_prefix_auto_and_ownership);
 	mu_run_test(test_reopen_core_ooc);
+	mu_run_test(test_init_again);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
 	mu_run_test(test_line_editor);
