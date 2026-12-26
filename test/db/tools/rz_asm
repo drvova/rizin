@@ -1156,3 +1156,13 @@ EXPECT_ERR=<<EOF
 rz-asm: Cannot open file bins/nonexistent/file
 EOF
 RUN
+
+NAME=rz-asm -B with text that starts with 0x
+TOOL=rz-asm
+ARGS=-a x86 -b 32 -B -d 0x90cc
+EXPECT=<<EOF
+cmp dword [eax], esi
+invalid
+invalid
+EOF
+RUN

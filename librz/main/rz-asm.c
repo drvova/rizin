@@ -867,7 +867,8 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			}
 			// XXX this is a wrong usage of endianness
 			if (!strncmp(usrstr, "0x", 2)) {
-				memmove(usrstr, usrstr + 2, strlen(usrstr + 2) + 1);
+				len -= 2;
+				memmove(usrstr, usrstr + 2, len + 1);
 			}
 			ret = run_job(as, &job, usrstr, len);
 			free(usrstr);
