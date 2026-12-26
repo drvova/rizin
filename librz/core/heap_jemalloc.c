@@ -75,8 +75,10 @@ static ut64 je_get_va_symbol(RzCore *core, const char *path, const char *sym_nam
 	}
 
 	rz_bin_file_delete(bin, libc_bf);
-	rz_bin_file_set_obj(current_bf, current_bf->o);
-	rz_bin_set_cur_binfile(bin, current_bf);
+	if (current_bf) {
+		rz_bin_file_set_obj(current_bf, current_bf->o);
+		rz_bin_set_cur_binfile(bin, current_bf);
+	}
 	return vaddr;
 }
 
@@ -142,6 +144,9 @@ static bool rz_resolve_jemalloc(RzCore *core, const char *symname, ut64 *symbol)
 	// for debug mode
 	rz_debug_map_sync(core->dbg);
 	rz_list_foreach (core->dbg->maps, iter, debug_map) {
+		if (!debug_map->name) {
+			continue;
+		}
 		if (strstr(debug_map->name, "libjemalloc.")) {
 			if (jemalloc_addr == UT64_MAX || debug_map->addr < jemalloc_addr) {
 				jemalloc_addr = debug_map->addr;
@@ -244,6 +249,41 @@ static inline bool read_ptr_at(RzIO *io, ut64 addr, ut64 *value, ut8 ptr_size) {
 // jemalloc 4.5.0
 // ============================================================================
 
+static void jemalloc_print_chunk_450(RzCore *core, ut64 addr, ut64 size) {
+	RzConsPrintablePalette *pal = &core->cons->context->pal;
+	PRINT_YA("   Chunk - start: ");
+	PRINTF_BA("0x%08" PFMT64x, addr);
+	PRINT_YA(", end: ");
+	PRINTF_BA("0x%08" PFMT64x, addr + size);
+	PRINT_YA(", size: ");
+	PRINTF_BA("0x%08" PFMT64x "\n", size);
+}
+
+// Prints the ring of chunks which starts at head, and stops at the first node
+// which was already seen: a damaged ring may not lead back to the head.
+static void jemalloc_print_chunk_list_450(RzCore *core, const extent_node_t_450 *head, ut64 size, const RzJemallocConfig450 *config) {
+	if (!head->en_addr) {
+		return;
+	}
+	RzSetU *seen = rz_set_u_new();
+	if (!seen) {
+		return;
+	}
+	jemalloc_print_chunk_450(core, head->en_addr, size);
+	extent_node_t_450 node;
+	ut64 next_addr = head->ql_link_next;
+	while (next_addr && !rz_set_u_contains(seen, next_addr) &&
+		read_and_parse_extent_node_t_450(core->io, next_addr, &node, config)) {
+		if (node.en_addr == head->en_addr) {
+			break;
+		}
+		rz_set_u_add(seen, next_addr);
+		jemalloc_print_chunk_450(core, node.en_addr, size);
+		next_addr = node.ql_link_next;
+	}
+	rz_set_u_free(seen);
+}
+
 static void jemalloc_get_chunks_450(RzCore *core, bool has_specified_addr, ut64 arena_addr, const RzJemallocConfig450 *config) {
 	ut64 cnksz;
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
@@ -259,7 +299,7 @@ static void jemalloc_get_chunks_450(RzCore *core, bool has_specified_addr, ut64 
 
 	if (has_specified_addr) {
 		arena_t_450 ar;
-		extent_node_t_450 node, head;
+		extent_node_t_450 head;
 
 		if (arena_addr == 0) {
 			RZ_LOG_ERROR("need an arena_t_450 to associate chunks\n");
@@ -287,35 +327,14 @@ static void jemalloc_get_chunks_450(RzCore *core, bool has_specified_addr, ut64 
 			return;
 		}
 
-		if (head.en_addr) {
-			PRINT_YA("   Chunk - start: ");
-			PRINTF_BA("0x%08" PFMT64x, head.en_addr);
-			PRINT_YA(", end: ");
-			PRINTF_BA("0x%08" PFMT64x, head.en_addr + cnksz);
-			PRINT_YA(", size: ");
-			PRINTF_BA("0x%08" PFMT64x "\n", cnksz);
-
-			ut64 next_addr = head.ql_link_next;
-			while (next_addr && read_and_parse_extent_node_t_450(core->io, next_addr, &node, config)) {
-				if (node.en_addr == head.en_addr) {
-					break;
-				}
-				PRINT_YA("   Chunk - start: ");
-				PRINTF_BA("0x%08" PFMT64x, node.en_addr);
-				PRINT_YA(", end: ");
-				PRINTF_BA("0x%" PFMT64x, node.en_addr + cnksz);
-				PRINT_YA(", size: ");
-				PRINTF_BA("0x%08" PFMT64x "\n", cnksz);
-				next_addr = node.ql_link_next;
-			}
-		}
+		jemalloc_print_chunk_list_450(core, &head, cnksz, config);
 	} else {
 		int i = 0;
 		ut64 sym;
 		ut64 arenas_ptr = UT64_MAX;
 		ut64 arena_addr = UT64_MAX;
 		arena_t_450 ar;
-		extent_node_t_450 node, head;
+		extent_node_t_450 head;
 
 		if (!rz_resolve_jemalloc(core, "je_arenas", &sym)) {
 			RZ_LOG_ERROR("Cannot resolve je_arenas\n");
@@ -354,28 +373,7 @@ static void jemalloc_get_chunks_450(RzCore *core, bool has_specified_addr, ut64 
 				continue;
 			}
 
-			if (head.en_addr != 0) {
-				PRINT_YA("   Chunk - start: ");
-				PRINTF_BA("0x%08" PFMT64x, head.en_addr);
-				PRINT_YA(", end: ");
-				PRINTF_BA("0x%" PFMT64x, head.en_addr + cnksz);
-				PRINT_YA(", size: ");
-				PRINTF_BA("0x%08" PFMT64x "\n", cnksz);
-
-				ut64 next_addr = head.ql_link_next;
-				while (next_addr && read_and_parse_extent_node_t_450(core->io, next_addr, &node, config)) {
-					if (node.en_addr == head.en_addr) {
-						break;
-					}
-					PRINT_YA("   Chunk - start: ");
-					PRINTF_BA("0x%08" PFMT64x, node.en_addr);
-					PRINT_YA(", end: ");
-					PRINTF_BA("0x%" PFMT64x, node.en_addr + cnksz);
-					PRINT_YA(", size: ");
-					PRINTF_BA("0x%" PFMT64x "\n", cnksz);
-					next_addr = node.ql_link_next;
-				}
-			}
+			jemalloc_print_chunk_list_450(core, &head, cnksz, config);
 			PRINT_GA("}\n");
 		}
 	}
@@ -413,7 +411,7 @@ static void jemalloc_print_narenas_450(RzCore *core, bool has_specified_addr, ut
 			}
 			PRINTF_GA("arenas[%" PFMT64d "] @ 0x%" PFMT64x " {\n", narenas, arenas);
 			for (i = 0; i < (int)narenas; i++) {
-				ut64 at = arenas + (i * config->ptr_size);
+				ut64 at = arenas + ((ut64)i * config->ptr_size);
 				if (!read_ptr_at(core->io, at, &arena_addr, config->ptr_size)) {
 					continue;
 				}
@@ -441,7 +439,7 @@ static void jemalloc_print_narenas_450(RzCore *core, bool has_specified_addr, ut
 		PRINTF_BA("  lock = 0x%" PFMT64x "\n", ar.lock_addr);
 		PRINTF_BA("  stats = 0x%" PFMT64x "\n", ar.stats_addr);
 		PRINTF_BA("  tcache_ql = 0x%" PFMT64x "\n", ar.tcache_ql_addr);
-		PRINTF_BA("  prof_accumbytes = 0x%" PFMT64x "x\n", ar.prof_accumbytes);
+		PRINTF_BA("  prof_accumbytes = 0x%" PFMT64x "\n", ar.prof_accumbytes);
 		PRINTF_BA("  offset_state = 0x%" PFMT64x "\n", ar.offset_state);
 		PRINTF_BA("  dss_prec_t = 0x%x\n", ar.dss_prec);
 		PRINTF_BA("  achunks = 0x%" PFMT64x "\n", ar.achunks_addr);
@@ -457,8 +455,8 @@ static void jemalloc_print_narenas_450(RzCore *core, bool has_specified_addr, ut
 		PRINTF_BA("  huge_mtx = 0x%" PFMT64x "\n", ar.huge_mtx_addr);
 		PRINTF_BA("  chunks_szsnad_cached = 0x%" PFMT64x "\n", ar.chunks_szsnad_cached_addr);
 		PRINTF_BA("  chunks_ad_cached = 0x%" PFMT64x "\n", ar.chunks_ad_cached_addr);
-		PRINTF_BA("  chunks_szsnad_retained = 0x%" PFMT64x "\n", ar.chunks_szsnad_cached_addr);
-		PRINTF_BA("  chunks_ad_cached = 0x%" PFMT64x "\n", ar.chunks_ad_cached_addr);
+		PRINTF_BA("  chunks_szsnad_retained = 0x%" PFMT64x "\n", ar.chunks_ad_cached_addr + config->ptr_size);
+		PRINTF_BA("  chunks_ad_retained = 0x%" PFMT64x "\n", ar.chunks_ad_cached_addr + config->ptr_size * 2);
 		PRINTF_BA("  chunks_mtx = 0x%" PFMT64x "\n", ar.chunks_mtx_addr);
 		PRINTF_BA("  node_cache = 0x%" PFMT64x "\n", ar.node_cache_addr);
 		PRINTF_BA("  node_cache_mtx = 0x%" PFMT64x "\n", ar.node_cache_mtx_addr);
@@ -931,7 +929,7 @@ static void jemalloc_print_narenas_530(RzCore *core, bool has_specified_addr, ut
 		if (rz_resolve_jemalloc(core, "je_arenas", &arenas)) {
 			PRINTF_GA("arenas[%" PFMT64d "] @ 0x%" PFMT64x " {\n", narenas, arenas);
 			for (i = 0; i < (int)narenas; i++) {
-				ut64 at = arenas + (i * config->ptr_size);
+				ut64 at = arenas + ((ut64)i * config->ptr_size);
 				if (!read_ptr_at(core->io, at, &arena_addr, config->ptr_size)) {
 					continue;
 				}
