@@ -757,12 +757,12 @@ RZ_IPI RzCmdStatus rz_write_op_sequence_handler(RzCore *core, int argc, const ch
 		RZ_LOG_ERROR("Invalid <value_size> value: %d\n", value_size);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	ut64 max_val = (1ULL << (8 * value_size));
-	if (from >= max_val) {
+	const ut64 max_val = UT64_MAX >> (64 - 8 * value_size);
+	if (from > max_val) {
 		RZ_LOG_ERROR("Invalid <from> value: %" PFMT64d "\n", from);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	if (to >= max_val) {
+	if (to > max_val) {
 		RZ_LOG_ERROR("Invalid <to> value: %" PFMT64d "\n", to);
 		return RZ_CMD_STATUS_ERROR;
 	}
