@@ -1717,3 +1717,30 @@ bf5e93faf6d33261968499afbda70722  -
 bf5e93faf6d33261968499afbda70722  -
 EOF
 RUN
+
+NAME=rz-hash with several algorithms and files
+TOOL=rz-hash
+ARGS=-q -a md5,md4 bins/elf/analysis/hello-linux-x86_64 bins/elf/analysis/hello-linux-x86_64
+EXPECT=<<EOF
+bins/elf/analysis/hello-linux-x86_64: md5: c957bd5bd6204470256bc15248ccafd4
+bins/elf/analysis/hello-linux-x86_64: md4: d4d61472a12d59be3a85e07ff9065658
+bins/elf/analysis/hello-linux-x86_64: md5: c957bd5bd6204470256bc15248ccafd4
+bins/elf/analysis/hello-linux-x86_64: md4: d4d61472a12d59be3a85e07ff9065658
+EOF
+RUN
+
+NAME=rz-hash -E with -t behind the end of the file
+FILE==
+CMDS=!rz-hash -qqE xor -K 05 -t 100000 bins/elf/analysis/hello-linux-x86_64 | wc -c
+EXPECT=<<EOF
+6710
+EOF
+RUN
+
+NAME=rz-hash -jE without output
+TOOL=rz-hash
+ARGS=-jE aes-cbc -K s:0123456789abcdef -s abcdabcdabcdabcd
+EXPECT=<<EOF
+{"string":[{"from":0,"to":16,"name":"aes-cbc","value":""}]}
+EOF
+RUN

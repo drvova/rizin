@@ -694,6 +694,8 @@ static void hash_print_crypto(RzHashContext *ctx, const char *hname, const ut8 *
 		return;
 	}
 
+	// stays empty without output, for example of a cipher without its IV
+	value[0] = 0;
 	if (ctx->operation == RZ_HASH_OP_ENCRYPT) {
 		for (int i = 0, bsize; i < len; i++) {
 			bsize = (len - i) * 2 + 1;
@@ -809,7 +811,7 @@ static void hash_context_compare_hashes(RzHashContext *ctx, size_t filesize, boo
 
 static RzList /*<char *>*/ *parse_hash_algorithms(RzHashContext *ctx) {
 	if (strcmp(ctx->algorithm, "all")) {
-		return rz_str_split_list(ctx->algorithm, ",", 0);
+		return rz_str_split_duplist(ctx->algorithm, ",", true);
 	}
 
 	RzList *list = rz_list_newf(NULL);
@@ -1079,9 +1081,11 @@ static bool calculate_decrypt(RzHashContext *ctx, RzIO *io, const char *filename
 		goto calculate_decrypt_end;
 	}
 
-	ut64 to = ctx->offset.to ? ctx->offset.to : filesize;
-	for (ut64 j = ctx->offset.from; j < to; j += bsize) {
-		int read = rz_io_pread_at(io, j, block, to - j > bsize ? bsize : (to - j));
+	const ut64 to = ctx->offset.to ? ctx->offset.to : filesize;
+	// a block which is not completely in the file cannot be read
+	const ut64 end = RZ_MIN(to, filesize);
+	for (ut64 j = ctx->offset.from; j < end; j += bsize) {
+		int read = rz_io_pread_at(io, j, block, end - j > bsize ? bsize : (end - j));
 		rz_crypto_update(ctx->rc, block, read);
 	}
 
@@ -1154,9 +1158,11 @@ static bool calculate_encrypt(RzHashContext *ctx, RzIO *io, const char *filename
 		goto calculate_encrypt_end;
 	}
 
-	ut64 to = ctx->offset.to ? ctx->offset.to : filesize;
-	for (ut64 j = ctx->offset.from; j < to; j += bsize) {
-		int read = rz_io_pread_at(io, j, block, to - j > bsize ? bsize : (to - j));
+	const ut64 to = ctx->offset.to ? ctx->offset.to : filesize;
+	// a block which is not completely in the file cannot be read
+	const ut64 end = RZ_MIN(to, filesize);
+	for (ut64 j = ctx->offset.from; j < end; j += bsize) {
+		int read = rz_io_pread_at(io, j, block, end - j > bsize ? bsize : (end - j));
 		rz_crypto_update(ctx->rc, block, read);
 	}
 
