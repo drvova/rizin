@@ -26,7 +26,6 @@
 #define HEX_PC_ALIGNMENT 0x4
 
 #define HEX_PRED_WIDTH  8
-#define HEX_PRED_NUM    4 ///< Number of predicate registers
 #define HEX_GPR_WIDTH   32
 #define HEX_GPR64_WIDTH 64
 #define HEX_CTR_WIDTH   32
@@ -189,15 +188,16 @@ typedef struct {
 
 /**
  * \brief Holds information about the execution of the packet.
+ * The written registers and the tmp registers which are read are only those of the current op.
  */
 typedef struct {
 	RzBitVector *slot_cancelled; ///< Flags for cancelled slots. If bit at (1 << slot i) is set, slot i is cancelled.
 	RzBitVector *pred_read; ///< Predicate register (P0-P3) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *pred_tmp_read; ///< Tmp predicate register (P0-P3) read, if flags set at (1 << reg_num) are set.
-	RzBitVector *pred_written; ///< Predicate register (P0-P3) written, if flags set at (1 << reg_num) are set. While the effect of an op is built: only by this op.
+	RzBitVector *pred_written; ///< Predicate register (P0-P3) written, if flags set at (1 << reg_num) are set.
 	RzBitVector *gpr_read; ///< GPR register (R0-R31) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *gpr_tmp_read; ///< Tmp GPR register (R0-R31) read, if flags set at (1 << reg_num) are set.
-	RzBitVector *gpr_written; ///< GPR register (R0-R31) written, if flags set at (1 << reg_num) are set. While the effect of an op is built: only by this op.
+	RzBitVector *gpr_written; ///< GPR register (R0-R31) written, if flags set at (1 << reg_num) are set.
 	RzBitVector *sys_read; ///< System register (S0-S75...) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *sys_tmp_read; ///< TmpSystem register (S0-S75...) read, if flags set at (1 << reg_num) are set.
 	RzBitVector *sys_written; ///< System register (S0-S75...) written, if flags set at (1 << reg_num) are set.

@@ -227,18 +227,57 @@ static RzILOpEffect *hex_il_op_to_effect(const HexILOp *il_op, HexPkt *pkt, HexI
 }
 
 /**
- * \brief ANDs the predicates in \p preds, which \p effect writes, with their value from before \p effect.
+ * \brief What the ops of a packet do with the variables <reg>_tmp of a register class.
+ */
+typedef struct {
+	HexRegClass reg_class;
+	ut32 reg_count;
+	RzBitVector *op_read; ///< Read by the current op, unless it has written them itself.
+	RzBitVector *op_written; ///< Written by the current op.
+	bool written[HEX_REG_SYS_REGS_S80 + 1]; ///< Written by the ops so far.
+	bool has_value[HEX_REG_SYS_REGS_S80 + 1]; ///< Set by this packet before they are read.
+} HexTmpRegs;
+
+/**
+ * \brief ANDs the predicates which \p effect and a previous op write.
  * An instruction can write its predicate several times, only the last value counts.
  */
-static RZ_OWN RzILOpEffect *and_pred_writes(RZ_OWN RzILOpEffect *effect, ut32 preds) {
-	static const char *const previous[HEX_PRED_NUM] = { "p0_previous", "p1_previous", "p2_previous", "p3_previous" };
-	for (ut32 i = 0; i < HEX_PRED_NUM; i++) {
-		if (preds & (1u << i)) {
+static RZ_OWN RzILOpEffect *and_pred_writes(RZ_OWN RzILOpEffect *effect, const HexTmpRegs *preds) {
+	static const char *const previous[] = { "p0_previous", "p1_previous", "p2_previous", "p3_previous" };
+	for (ut32 i = 0; i < preds->reg_count; i++) {
+		if (preds->written[i] && rz_bv_get(preds->op_written, i)) {
 			const char *name = hex_get_reg_in_class(HEX_REG_CLASS_PRED_REGS, i, false, true, true);
 			effect = SEQ3(SETL(previous[i], VARG(name)), effect, SETG(name, LOGAND(VARL(previous[i]), VARG(name))));
 		}
 	}
 	return effect;
+}
+
+/**
+ * \brief Adds the registers which \p op reads and writes to \p regs.
+ * If \p op reads <reg>_tmp, or writes it only under a condition, and nothing has set it before,
+ * the packet has to start with the old value of <reg>.
+ *
+ * \param init The effect at the start of the packet, or NULL.
+ * \return \p init with the missing values.
+ */
+static RZ_OWN RZ_NULLABLE RzILOpEffect *update_tmp_regs(HexTmpRegs *regs, const HexILOp *op, RZ_OWN RZ_NULLABLE RzILOpEffect *init) {
+	if (rz_bv_is_zero_vector(regs->op_read) && rz_bv_is_zero_vector(regs->op_written)) {
+		return init;
+	}
+	for (ut32 i = 0; i < regs->reg_count; i++) {
+		bool written = rz_bv_get(regs->op_written, i);
+		bool needs_value = rz_bv_get(regs->op_read, i) || (written && (op->attr & HEX_IL_INSN_ATTR_COND));
+		if (needs_value && !regs->has_value[i]) {
+			const char *name = hex_get_reg_in_class(regs->reg_class, i, false, false, false);
+			const char *tmp_name = hex_get_reg_in_class(regs->reg_class, i, false, true, false);
+			RzILOpEffect *set_tmp = SETG(tmp_name, VARG(name));
+			init = init ? SEQ2(init, set_tmp) : set_tmp;
+		}
+		regs->has_value[i] |= needs_value || written;
+		regs->written[i] |= written;
+	}
+	return init;
 }
 
 /**
@@ -258,33 +297,44 @@ static RZ_OWN RzILOpEffect *hex_pkt_to_il_seq(HexPkt *pkt) {
 		return NULL;
 	}
 	// The effects are built anew for each request, so the accesses are logged anew as well.
-	hex_il_pkt_stats_reset(&pkt->il_op_stats);
+	HexILExecData *stats = &pkt->il_op_stats;
+	hex_il_pkt_stats_reset(stats);
 	HexInsnPktBundle bundle;
 	bundle_init(&bundle);
 	RzILOpEffect *complete_seq = EMPTY();
-	// While an op is built these hold only what the op writes, for the commit what all ops wrote.
-	RzBitVector *pred_written = pkt->il_op_stats.pred_written;
-	RzBitVector *gpr_written = pkt->il_op_stats.gpr_written;
-	ut32 all_preds = 0;
-	ut32 all_gprs = 0;
+	RzILOpEffect *init = NULL;
+	HexTmpRegs tmp_regs[] = {
+		{ HEX_REG_CLASS_PRED_REGS, HEX_REG_PRED_REGS_P3 + 1, stats->pred_tmp_read, stats->pred_written },
+		{ HEX_REG_CLASS_INT_REGS, HEX_REG_INT_REGS_R31 + 1, stats->gpr_tmp_read, stats->gpr_written },
+		{ HEX_REG_CLASS_CTR_REGS, HEX_REG_CTR_REGS_C31 + 1, stats->ctr_tmp_read, stats->ctr_written },
+		{ HEX_REG_CLASS_SYS_REGS, HEX_REG_SYS_REGS_S80 + 1, stats->sys_tmp_read, stats->sys_written },
+	};
 	for (ut32 i = 0; i < rz_pvector_len(pkt->il_ops); ++i) {
 		const HexILOp *op = rz_pvector_at(pkt->il_ops, i);
-		rz_bv_set_from_ut64(pred_written, op == &hex_pkt_commit ? all_preds : 0);
-		rz_bv_set_from_ut64(gpr_written, op == &hex_pkt_commit ? all_gprs : 0);
+		bool is_commit = op == &hex_pkt_commit;
+		for (size_t k = 0; k < RZ_ARRAY_SIZE(tmp_regs); k++) {
+			HexTmpRegs *regs = &tmp_regs[k];
+			rz_bv_set_all(regs->op_read, false);
+			rz_bv_set_all(regs->op_written, false);
+			for (ut32 reg = 0; is_commit && reg < regs->reg_count; reg++) {
+				rz_bv_set(regs->op_written, reg, regs->written[reg]);
+			}
+		}
 		RzILOpEffect *effect = hex_il_op_to_effect(op, pkt, &bundle);
 		if (!effect) {
+			rz_il_op_effect_free(init);
 			rz_il_op_effect_free(complete_seq);
 			return NULL;
 		}
-		ut32 preds = rz_bv_to_ut32(pred_written);
-		if (op != &hex_pkt_commit) {
-			effect = and_pred_writes(effect, preds & all_preds);
+		if (!is_commit) {
+			effect = and_pred_writes(effect, &tmp_regs[0]);
 		}
-		all_preds |= preds;
-		all_gprs |= rz_bv_to_ut32(gpr_written);
+		for (size_t k = 0; k < RZ_ARRAY_SIZE(tmp_regs); k++) {
+			init = update_tmp_regs(&tmp_regs[k], op, init);
+		}
 		complete_seq = SEQ2(complete_seq, effect);
 	}
-	return complete_seq;
+	return init ? SEQ2(init, complete_seq) : complete_seq;
 }
 
 static bool set_pkt_il_ops(RZ_INOUT HexPkt *p) {
@@ -506,11 +556,13 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_get_il_op(const ut32 addr, bool get_pkt_op, RZ_N
 	return hex_pkt_to_il_seq(p);
 }
 
-static void log_reg_read(RZ_BORROW HexPkt *pkt, ut8 reg_num, HexRegClass reg_class, bool tmp_reg) {
-	rz_return_if_fail(pkt);
-	if (reg_num > 63 || (reg_class == HEX_REG_CLASS_PRED_REGS && reg_num > 3)) {
-		rz_warn_if_reached();
-		RZ_LOG_WARN("Register number %d should not be greater then 63 (gprs) or 3 (predicates).", reg_num);
+static void log_reg_read(RZ_BORROW HexPkt *pkt, const HexOp *op, ut8 reg_num, bool tmp_reg) {
+	rz_return_if_fail(pkt && op);
+	HexRegClass reg_class = op->class;
+	HexILExecData *stats = &pkt->il_op_stats;
+	if (tmp_reg && (op->isa_id == 'd' || op->isa_id == 'e')) {
+		// Results which a loop puts together from parts. All of their bits get replaced.
+		return;
 	}
 	switch (reg_class) {
 	default:
@@ -518,57 +570,29 @@ static void log_reg_read(RZ_BORROW HexPkt *pkt, ut8 reg_num, HexRegClass reg_cla
 		RZ_LOG_WARN("Register reads of register class %d are not yet tracked!", reg_class);
 		break;
 	case HEX_REG_CLASS_SYS_REGS64:
-		if (tmp_reg) {
-			rz_bv_set(pkt->il_op_stats.sys_tmp_read, (reg_num + 1), true);
-		} else {
-			rz_bv_set(pkt->il_op_stats.sys_read, (reg_num + 1), true);
-		}
+		rz_bv_set(tmp_reg ? stats->sys_tmp_read : stats->sys_read, reg_num + 1, true);
 		// fallthrough
 	case HEX_REG_CLASS_SYS_REGS:
-		if (tmp_reg) {
-			rz_bv_set(pkt->il_op_stats.sys_tmp_read, reg_num, true);
-		} else {
-			rz_bv_set(pkt->il_op_stats.sys_read, reg_num, true);
-		}
+		rz_bv_set(tmp_reg ? stats->sys_tmp_read : stats->sys_read, reg_num, true);
 		break;
 	case HEX_REG_CLASS_DOUBLE_REGS:
 	case HEX_REG_CLASS_GENERAL_DOUBLE_LOW8_REGS:
-		if (tmp_reg) {
-			rz_bv_set(pkt->il_op_stats.gpr_tmp_read, (reg_num + 1), true);
-		} else {
-			rz_bv_set(pkt->il_op_stats.gpr_read, (reg_num + 1), true);
-		}
+		rz_bv_set(tmp_reg ? stats->gpr_tmp_read : stats->gpr_read, reg_num + 1, true);
 		// fallthrough
 	case HEX_REG_CLASS_INT_REGS:
 	case HEX_REG_CLASS_INT_REGS_LOW8:
 	case HEX_REG_CLASS_GENERAL_SUB_REGS:
-		if (tmp_reg) {
-			rz_bv_set(pkt->il_op_stats.gpr_tmp_read, reg_num, true);
-		} else {
-			rz_bv_set(pkt->il_op_stats.gpr_read, reg_num, true);
-		}
+		rz_bv_set(tmp_reg ? stats->gpr_tmp_read : stats->gpr_read, reg_num, true);
 		break;
 	case HEX_REG_CLASS_CTR_REGS64:
-		if (tmp_reg) {
-			rz_bv_set(pkt->il_op_stats.ctr_tmp_read, (reg_num + 1), true);
-		} else {
-			rz_bv_set(pkt->il_op_stats.ctr_read, (reg_num + 1), true);
-		}
+		rz_bv_set(tmp_reg ? stats->ctr_tmp_read : stats->ctr_read, reg_num + 1, true);
 		// fallthrough
 	case HEX_REG_CLASS_MOD_REGS:
 	case HEX_REG_CLASS_CTR_REGS:
-		if (tmp_reg) {
-			rz_bv_set(pkt->il_op_stats.ctr_tmp_read, reg_num, true);
-		} else {
-			rz_bv_set(pkt->il_op_stats.ctr_read, reg_num, true);
-		}
+		rz_bv_set(tmp_reg ? stats->ctr_tmp_read : stats->ctr_read, reg_num, true);
 		break;
 	case HEX_REG_CLASS_PRED_REGS:
-		if (tmp_reg) {
-			rz_bv_set(pkt->il_op_stats.pred_tmp_read, reg_num, true);
-		} else {
-			rz_bv_set(pkt->il_op_stats.pred_read, reg_num, true);
-		}
+		rz_bv_set(tmp_reg ? stats->pred_tmp_read : stats->pred_read, reg_num, true);
 		break;
 	}
 }
@@ -576,11 +600,6 @@ static void log_reg_read(RZ_BORROW HexPkt *pkt, ut8 reg_num, HexRegClass reg_cla
 static void log_reg_write(RZ_BORROW HexInsnPktBundle *bundle, ut8 reg_num, HexRegClass reg_class, bool read, bool tmp_reg) {
 	rz_return_if_fail(bundle);
 	HexPkt *pkt = bundle->pkt;
-
-	if (reg_num > 63 || (reg_class == HEX_REG_CLASS_PRED_REGS && reg_num > 3)) {
-		rz_warn_if_reached();
-		RZ_LOG_WARN("Register number %d should not be greater then 63 (gprs) or 3 (predicates).", reg_num);
-	}
 	switch (reg_class) {
 	default:
 		rz_warn_if_reached();
@@ -618,9 +637,17 @@ static void log_reg_write(RZ_BORROW HexInsnPktBundle *bundle, ut8 reg_num, HexRe
 	}
 }
 
-static inline RzILOpPure *get_masked_reg_val(RzILOpPure *reg_val, RzILOpPure *val, ut32 mask) {
+/**
+ * \brief The value which is written to a control register: \p val, but the bits of its mask keep their old value.
+ */
+static RZ_OWN RzILOpPure *get_masked_ctr_val(RZ_BORROW HexPkt *pkt, ut32 reg_num, const char *tmp_name, RZ_OWN RzILOpPure *val) {
+	ut32 mask = hex_ctr_immut_masks[reg_num];
+	if (mask == HEX_NOT_MASKED) {
+		return val;
+	}
+	rz_bv_set(pkt->il_op_stats.ctr_tmp_read, reg_num, true);
 	RzILOpPure *masked_val = LOGAND(val, LOGNOT(U32(mask)));
-	RzILOpPure *masked_reg = LOGAND(reg_val, U32(mask));
+	RzILOpPure *masked_reg = LOGAND(VARG(tmp_name), U32(mask));
 	return LOGOR(masked_reg, masked_val);
 }
 
@@ -696,10 +723,8 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 			if (!high_name) {
 				goto fail;
 			}
-			high_val = SHIFTR0(DUP(val), U8(HEX_GPR_WIDTH));
-			if (hex_ctr_immut_masks[reg_num + 1] != 0) {
-				high_val = get_masked_reg_val(VARG(high_name), CAST(HEX_GPR_WIDTH, IL_FALSE, high_val), hex_ctr_immut_masks[reg_num + 1]);
-			}
+			high_val = CAST(HEX_GPR_WIDTH, IL_FALSE, SHIFTR0(DUP(val), U8(HEX_GPR_WIDTH)));
+			high_val = get_masked_ctr_val(bundle->pkt, reg_num + 1, high_name, high_val);
 		}
 		// fallthrough
 	case HEX_REG_CLASS_MOD_REGS:
@@ -709,10 +734,7 @@ RZ_IPI RZ_OWN RzILOpEffect *hex_write_reg(RZ_BORROW HexInsnPktBundle *bundle, co
 			if (!low_name) {
 				goto fail;
 			}
-			low_val = CAST(HEX_GPR_WIDTH, IL_FALSE, val);
-			if (hex_ctr_immut_masks[reg_num] != 0) {
-				low_val = get_masked_reg_val(VARG(low_name), low_val, hex_ctr_immut_masks[reg_num]);
-			}
+			low_val = get_masked_ctr_val(bundle->pkt, reg_num, low_name, CAST(HEX_GPR_WIDTH, IL_FALSE, val));
 			if (reg_num == 4) {
 				HexOp pred_op = { 0 };
 				pred_op.class = HEX_REG_CLASS_PRED_REGS;
@@ -829,6 +851,7 @@ RZ_IPI RZ_OWN RzILOpPure *hex_read_reg(RZ_BORROW HexPkt *pkt, const HexOp *op, b
 	RzILOpPure *low_val = NULL;
 	ut32 reg_num = hex_resolve_reg_enum_id(op->class, op->op.reg);
 	ut32 val_width = HEX_GPR_WIDTH;
+	const bool read_tmp = tmp_reg;
 	switch (op->class) {
 	default:
 		rz_warn_if_reached();
@@ -939,7 +962,8 @@ RZ_IPI RZ_OWN RzILOpPure *hex_read_reg(RZ_BORROW HexPkt *pkt, const HexOp *op, b
 		if (!low_name) {
 			return NULL;
 		}
-		return VARG(low_name);
+		low_val = VARG(low_name);
+		break;
 	}
 	if (read_cond_faulty(low_val, high_val, val_width)) {
 		rz_warn_if_reached();
@@ -947,7 +971,10 @@ RZ_IPI RZ_OWN RzILOpPure *hex_read_reg(RZ_BORROW HexPkt *pkt, const HexOp *op, b
 		rz_il_op_pure_free(low_val);
 		return NULL;
 	}
-	log_reg_read(pkt, reg_num, op->class, tmp_reg);
+	if (tmp_reg == read_tmp) {
+		// Otherwise the op reads what it has written itself.
+		log_reg_read(pkt, op, reg_num, tmp_reg);
+	}
 
 	if (val_width == HEX_GPR64_WIDTH) {
 		return LOGOR(high_val, CAST(HEX_GPR64_WIDTH, IL_FALSE, low_val));
@@ -972,12 +999,12 @@ RzILOpPure *hex_get_corresponding_cs(RZ_BORROW HexPkt *pkt, const HexOp *Mu) {
 		// M0 (C6) return CS0
 		cs_reg.class = HEX_REG_CLASS_CTR_REGS;
 		cs_reg.op.reg = 12;
-		return hex_read_reg(pkt, &cs_reg, true);
+		return hex_read_reg(pkt, &cs_reg, false);
 	} else if (Mu->op.reg == 1) {
 		// M1 (C7) return CS1
 		cs_reg.class = HEX_REG_CLASS_CTR_REGS;
 		cs_reg.op.reg = 13;
-		return hex_read_reg(pkt, &cs_reg, true);
+		return hex_read_reg(pkt, &cs_reg, false);
 	}
 	rz_warn_if_reached();
 	return NULL;

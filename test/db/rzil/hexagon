@@ -485,6 +485,8 @@ Semantic of two conditional jumps
             0x0000000c      \       if (!P0) call 0xddd8
 0x8
 (seq
+  (set R31_tmp
+    (var R31))
   empty
   (set jump_flag_0
     false)
@@ -591,6 +593,8 @@ Semantic of two conditional jumps
         ,=< 0x00000014      \       jump 0x100000
 0x10
 (seq
+  (set R31_tmp
+    (var R31))
   empty
   (set jump_flag_0
     false)
@@ -838,6 +842,12 @@ Semantic of endloop jumps
             0x00000030      \       nop     < endloop0
 0x2c
 (seq
+  (set P3_tmp
+    (var P3))
+  (set C1_tmp
+    (var C1))
+  (set C8_tmp
+    (var C8))
   empty
   (set jump_flag_0
     false)
@@ -1111,6 +1121,8 @@ Semantic of endloop jumps
             0x0000003c      \       nop     < endloop1
 0x34
 (seq
+  (set C3_tmp
+    (var C3))
   empty
   (set jump_flag_0
     false)
@@ -1164,6 +1176,14 @@ Semantic of endloop jumps
             0x00000048      \       nop     < endloop01
 0x40
 (seq
+  (set P3_tmp
+    (var P3))
+  (set C1_tmp
+    (var C1))
+  (set C3_tmp
+    (var C3))
+  (set C8_tmp
+    (var C8))
   empty
   (set jump_flag_0
     false)
@@ -1558,8 +1578,6 @@ s 0x200
 wx 24c846ea
 pi 1
 aezi
-aezv R4_tmp 0x0
-aezv R5_tmp 0x0
 aezv R4 0x0
 aezv R5 0x0
 aezv R6 0x1010101
@@ -1571,8 +1589,6 @@ aezv R4
 EOF
 EXPECT=<<EOF
 [   R5:4 += vraddub(R7:6,R9:8)
-R4_tmp = 0x0
-R5_tmp = 0x0
 R4 = 0x0
 R5 = 0x0
 R6 = 0x1010101
@@ -1732,7 +1748,7 @@ wx 443f0048
 pi 1
 aezi
 aezv P0 0x0
-aezv R30_tmp 0x20
+aezv R30 0x20
 aezs
 aezv PC
 aezv R30
@@ -1742,7 +1758,7 @@ EOF
 EXPECT=<<EOF
 [   R0 = ##0x0 ; if (P0) dealloc_return
 P0 = 0x0
-R30_tmp = 0x20
+R30 = 0x20
  PC: 0x00000204
  R30: 0x00000020
  R31: 0x00000000
@@ -1790,9 +1806,7 @@ pi 3
 aezi
 aezv R1 0x0
 aezv R4 0x0
-aezv R4_tmp 0x0
 aezv R5 0x0
-aezv R5_tmp 0x0
 aezs
 aezv P0
 aezv R4
@@ -1804,9 +1818,7 @@ EXPECT=<<EOF
 \   P0 = cmp.eq(R1,##0x0)
 R1 = 0x0
 R4 = 0x0
-R4_tmp = 0x0
 R5 = 0x0
-R5_tmp = 0x0
  P0: 0xff
  R4: 0x00000007
  R5: 0x00000000
@@ -1921,7 +1933,6 @@ wx 224002b022c403ef
 pi 2
 aezi
 aezv R2 0x10
-aezv R2_tmp 0x10
 aezv R3 0x100
 aezv R4 0x1000
 aezs
@@ -1931,9 +1942,84 @@ EXPECT=<<EOF
 /   R2 = add(R2,##0x1)
 \   R2 += add(R3,R4)
 R2 = 0x10
-R2_tmp = 0x10
 R3 = 0x100
 R4 = 0x1000
  R2: 0x00001110
+EOF
+RUN
+
+NAME=Hexagon conditional write keeps the old value of the register
+ARGS=-a hexagon
+FILE=malloc://0x1000
+CMDS=<<EOF
+s 0x200
+wx 22c00174
+pi 1
+aezi
+aezv P0 0x0
+aezv R1 0x7
+aezv R2 0x5
+aezs
+aezv R2
+EOF
+EXPECT=<<EOF
+[   if (P0) R2 = add(R1,##0x1)
+P0 = 0x0
+R1 = 0x7
+R2 = 0x5
+ R2: 0x00000005
+EOF
+RUN
+
+NAME=Hexagon saturation keeps the other fields of USR
+ARGS=-a hexagon
+FILE=malloc://0x1000
+CMDS=<<EOF
+s 0x200
+wx 00c241f6
+pi 1
+aezi
+aezv C8 0x100
+aezv R1 0x7fffffff
+aezv R2 0x1
+aezs
+aezv R0
+aezv C8
+EOF
+EXPECT=<<EOF
+[   R0 = add(R1,R2):sat
+C8 = 0x100
+R1 = 0x7fffffff
+R2 = 0x1
+ R0: 0x7fffffff
+ C8: 0x00000101
+EOF
+RUN
+
+NAME=Hexagon circular addressing reads the old circular start
+ARGS=-a hexagon
+FILE=malloc://0x1000
+CMDS=<<EOF
+s 0x200
+wx 0c40216222c08399
+pi 2
+aezi
+aezv C12 0x100
+aezv C6 0x10
+aezv R1 0x300
+aezv R3 0x10c
+aezs
+aezv R3
+aezv C12
+EOF
+EXPECT=<<EOF
+/   CS0 = R1
+\   R2 = memw(R3++#0x4:circ(M0))
+C12 = 0x100
+C6 = 0x10
+R1 = 0x300
+R3 = 0x10c
+ R3: 0x00000100
+ C12: 0x00000300
 EOF
 RUN
