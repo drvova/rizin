@@ -2608,39 +2608,25 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 		// writes the source into the register; "mov mmap(@reg), dst" reads it.
 		// The value is width-adjusted (zero-extended or truncated) to bridge a
 		// 16-bit half and the register's own width.
-		if (dst->kind == C55_OP_MEM && dst->amode == C55_AM_MMR && src->kind == C55_OP_REG &&
-			!dst->shamt && !dst->mem_round) {
-			const C55RegInfo *ri = a->reg_info ? a->reg_info(dst->reg.cls, dst->reg.num, C55_SUB_NONE) : NULL;
-			if (!ri || !ri->il_var) {
+		const bool to_alias = dst->kind == C55_OP_MEM && dst->amode == C55_AM_MMR && src->kind == C55_OP_REG;
+		const bool from_alias = src->kind == C55_OP_MEM && src->amode == C55_AM_MMR && dst->kind == C55_OP_REG;
+		const C55Operand *memory = to_alias ? dst : src;
+		if ((to_alias || from_alias) && !memory->shamt && !memory->mem_round) {
+			const C55Operand alias = { .kind = C55_OP_REG, .reg = memory->reg };
+			const C55Operand *from = from_alias ? &alias : src;
+			const C55Operand *to = to_alias ? &alias : dst;
+			const ut32 from_width = c55_reg_width(a, &from->reg);
+			const ut32 to_width = c55_reg_width(a, &to->reg);
+			RzILOpPure *v = from_width && to_width ? c55_read(a, from) : NULL;
+			if (!v) {
 				return NULL;
 			}
-			bool s_half = src->reg.sub == C55_SUB_HI || src->reg.sub == C55_SUB_LO;
-			const C55RegInfo *si = a->reg_info ? a->reg_info(src->reg.cls, src->reg.num, C55_SUB_NONE) : NULL;
-			ut32 sw = s_half ? 16 : (si ? si->width : 16);
-			RzILOpPure *v = c55_read(a, src);
-			if (sw > ri->width) {
-				v = CAST(ri->width, IL_FALSE, v);
-			} else if (sw < ri->width) {
-				v = UNSIGNED(ri->width, v);
+			if (from_width > to_width) {
+				v = CAST(to_width, IL_FALSE, v);
+			} else if (from_width < to_width) {
+				v = UNSIGNED(to_width, v);
 			}
-			return SETG(ri->il_var, v);
-		}
-		if (src->kind == C55_OP_MEM && src->amode == C55_AM_MMR && dst->kind == C55_OP_REG &&
-			!src->shamt && !src->mem_round) {
-			const C55RegInfo *ri = a->reg_info ? a->reg_info(src->reg.cls, src->reg.num, C55_SUB_NONE) : NULL;
-			if (!ri || !ri->il_var) {
-				return NULL;
-			}
-			bool d_half = dst->reg.sub == C55_SUB_HI || dst->reg.sub == C55_SUB_LO;
-			const C55RegInfo *di = a->reg_info ? a->reg_info(dst->reg.cls, dst->reg.num, C55_SUB_NONE) : NULL;
-			ut32 dw = d_half ? 16 : (di ? di->width : 16);
-			RzILOpPure *v = VARG(ri->il_var);
-			if (ri->width > dw) {
-				v = CAST(dw, IL_FALSE, v);
-			} else if (ri->width < dw) {
-				v = UNSIGNED(dw, v);
-			}
-			return c55_write(a, dst, v);
+			return c55_write(a, to, v);
 		}
 		// mov [uns](Smem) << #sh, ACx: load the memory word, extend it to the
 		// accumulator width (zero-extended for uns(), else sign-extended) and
@@ -3599,6 +3585,13 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 		for (ut8 i = 0; i < count; i++) {
 			// The first operand of a pair has the lower address: it is pushed last.
 			const C55Operand *o = &insn->ops[type == RZ_ANALYSIS_OP_TYPE_PUSH ? count - 1 - i : i];
+			C55Operand alias;
+			if (o->kind == C55_OP_MEM && o->amode == C55_AM_MMR) {
+				// pop / psh mmap(@reg): the memory-mapped register moves through
+				// the stack exactly as the register or the half that it is.
+				alias = (C55Operand){ .kind = C55_OP_REG, .reg = o->reg };
+				o = &alias;
+			}
 			bool is_sub = o->kind == C55_OP_REG &&
 				(o->reg.sub == C55_SUB_LO || o->reg.sub == C55_SUB_HI || o->reg.sub == C55_SUB_GUARD);
 			C55Reg reg;
@@ -3606,10 +3599,6 @@ RzILOpEffect *c55_lift(const C55ArchDesc *a, const C55Insn *insn, ut64 pc) {
 				reg = o->reg;
 			} else if (is_sub) {
 				// psh / pop ACx.l / ACx.h / ACx.g: a sub-register half.
-				reg = o->reg;
-			} else if (o->kind == C55_OP_MEM && o->amode == C55_AM_MMR) {
-				// pop / psh mmap(@reg): the memory-mapped register moves through
-				// the stack exactly as a plain register of its own width.
 				reg = o->reg;
 			} else {
 				rz_il_op_effect_free(acc);
