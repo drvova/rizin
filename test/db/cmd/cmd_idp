@@ -201,3 +201,35 @@ EXPECT=<<EOF
 EOF
 RUN
 
+
+NAME=idp with a broken file keeps the console
+FILE==
+CMDS=<<EOF
+idp bins/pdb/user32.dll
+echo printed
+EOF
+EXPECT=<<EOF
+printed
+EOF
+EXPECT_ERR=<<EOF
+ERROR: PDB Signature Error!
+EOF
+RUN
+
+NAME=idpij with a section name of 8 characters
+FILE==
+CMDS=<<EOF
+mkdir .tmp
+cp bins/pdb/Project1.pdb .tmp/section_name.pdb
+o+ .tmp/section_name.pdb
+wx 41 @ 0x20008
+o--
+idpij .tmp/section_name.pdb > .tmp/section_name.json
+cat .tmp/section_name.json~{[2].gvars[0].section_name}
+rm .tmp/section_name.json
+rm .tmp/section_name.pdb
+EOF
+EXPECT=<<EOF
+.textbss
+EOF
+RUN

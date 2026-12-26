@@ -423,6 +423,9 @@ RZ_API bool rz_core_bin_print(RzCore *core, RZ_NONNULL RzBinFile *bf, ut32 mask,
 			RzPdb *pdb = rz_core_pdb_load_info(core, core->bin->file);
 			if (!pdb) {
 				rz_cmd_state_output_free(st);
+				if (state->mode == RZ_OUTPUT_MODE_JSON) {
+					pj_null(state->d.pj); // the key was already written
+				}
 				return false;
 			}
 			RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
@@ -1777,6 +1780,7 @@ RZ_API bool rz_core_bin_apply_symbols(RzCore *core, RzBinFile *binfile, bool va)
 					if (fi->offset == addr) {
 						// we have a duplicate flag which points
 						// at the same address and same name.
+						rz_flag_space_pop(core->flags);
 						rz_core_sym_name_fini(&sn);
 						continue;
 					}
@@ -1941,11 +1945,13 @@ RZ_API RZ_OWN HtSS *rz_core_bin_create_digests(RzCore *core, ut64 paddr, ut64 si
 		}
 		rz_io_pread_at(core->io, paddr, data, size);
 		char *chkstr = rz_hash_cfg_calculate_small_block_string(core->hash, digest, data, size, NULL, false);
+		free(data);
 		if (!chkstr) {
 			continue;
 		}
-		ht_ss_insert(r, digest, chkstr);
-		free(data);
+		if (!ht_ss_insert(r, digest, chkstr)) {
+			free(chkstr); // the digest was requested twice
+		}
 	}
 
 	return r;
@@ -3041,15 +3047,15 @@ static bool strings_print(RzCore *core, RzCmdStateOutput *state, const RzPVector
 		ut64 paddr, vaddr;
 		paddr = string->paddr;
 
+		vaddr = obj ? rva(obj, paddr, string->vaddr, va) : paddr;
+		if (!rz_bin_string_filter(core->bin, string->string, vaddr)) {
+			continue;
+		}
+
 		char *xref_address_str = NULL;
 		char *flag_name_str = NULL;
 		if (print_xref) {
 			collect_string_xrefs_and_flags(core, paddr, &xref_address_str, &flag_name_str);
-		}
-
-		vaddr = obj ? rva(obj, paddr, string->vaddr, va) : paddr;
-		if (!rz_bin_string_filter(core->bin, string->string, vaddr)) {
-			continue;
 		}
 
 		section = obj ? rz_bin_get_section_at(obj, paddr, 0) : NULL;
@@ -3064,6 +3070,8 @@ static bool strings_print(RzCore *core, RzCmdStateOutput *state, const RzPVector
 				b64.string = (char *)s;
 				b64.size = strlen(b64.string);
 				string = &b64;
+			} else {
+				free(s);
 			}
 		}
 
@@ -3241,7 +3249,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_core_bin_whole_strings(RZ_NONNUL
 	rz_return_val_if_fail(core, NULL);
 
 	bool new_bf = false;
-	if (bf && strstr(bf->file, "malloc://")) {
+	if (bf && bf->file && strstr(bf->file, "malloc://")) {
 		// sync bf->buf to search string on it
 		ut8 *tmp = RZ_NEWS(ut8, bf->size);
 		if (!tmp) {
@@ -3271,6 +3279,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinString *>*/ *rz_core_bin_whole_strings(RZ_NONNUL
 		bf->file = rz_str_dup(desc->name);
 		bf->size = (int)rz_io_desc_size(desc);
 		if (bf->size == UT64_MAX) {
+			free(bf->file);
 			free(bf);
 			return NULL;
 		}
@@ -3382,6 +3391,7 @@ RZ_API bool rz_core_file_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFil
 
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_QUIET:
+		free(escaped);
 		break;
 	case RZ_OUTPUT_MODE_JSON:
 		pj_o(state->d.pj);
@@ -3889,9 +3899,9 @@ RZ_API bool rz_core_bin_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFile
 	return true;
 }
 
-static void flags_to_json(PJ *pj, int flags) {
+static void flags_to_json(PJ *pj, ut64 flags) {
 	int i;
-	char tmpbuf[16];
+	char tmpbuf[24];
 
 	pj_ka(pj, "flags");
 	for (i = 0; i < 64; i++) {
@@ -3977,7 +3987,10 @@ static char *objc_type_toc(const char *objc_type) {
 		if (b) {
 			*b = 0;
 		}
-		a[strlen(a) - 1] = 0;
+		size_t len = strlen(a);
+		if (len) {
+			a[len - 1] = 0;
+		}
 		return a;
 	}
 	if (*objc_type == '<') {
@@ -4077,8 +4090,8 @@ static void classdump_objc(RzCons *cons, RzBinClass *c) {
 	RzBinClassField *f;
 	RzBinSymbol *sym;
 	rz_list_foreach (c->fields, iter2, f) {
-		if (f->name && strstr("ivar", f->name)) {
-			rz_cons_printf(cons, "  %s %s\n", f->type, f->name);
+		if (f->name && strstr(f->name, "(ivar)")) {
+			rz_cons_printf(cons, "  %s %s\n", rz_str_get(f->type), f->name);
 		}
 	}
 	rz_cons_printf(cons, "}\n");
@@ -4086,7 +4099,7 @@ static void classdump_objc(RzCons *cons, RzBinClass *c) {
 		if (sym->rtype && sym->rtype[0] != '@') {
 			char *rp = get_rp(sym->rtype);
 			rz_cons_printf(cons, "%s (%s) %s\n",
-				strncmp(sym->type, RZ_BIN_TYPE_METH_STR, 4) ? "+" : "-",
+				strncmp(rz_str_get(sym->type), RZ_BIN_TYPE_METH_STR, 4) ? "+" : "-",
 				rp, sym->dname ? sym->dname : sym->name);
 			free(rp);
 		} else if (sym->type) {
@@ -4238,7 +4251,10 @@ static void classdump_java(RzCons *cons, RzBinClass *c) {
 	if (tmp) {
 		package = rz_str_dup(c->name);
 		classname = rz_str_dup(tmp + 1);
-		classname[strlen(classname) - 1] = 0;
+		size_t len = strlen(classname);
+		if (len) {
+			classname[len - 1] = 0;
+		}
 		simplify = true;
 	} else {
 		package = rz_str_dup("defpackage");
@@ -4703,7 +4719,7 @@ RZ_API bool rz_core_bin_fields_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFi
 				pj_ks(state->d.pj, "format", field->format);
 			}
 			int mode = RZ_PRINT_JSON;
-			char *realfmt = field->format_named ? rz_str_prepend(field->format, ".") : rz_str_dup(field->format);
+			char *realfmt = field->format_named && field->format ? rz_str_newf(".%s", field->format) : rz_str_dup(field->format);
 			char *format = rz_core_print_format(core, realfmt, mode, field->vaddr);
 			free(realfmt);
 			if (RZ_STR_ISNOTEMPTY(format)) {
@@ -5331,7 +5347,7 @@ RZ_API RZ_OWN char *rz_core_bin_field_build_flag_name(RZ_NONNULL RzBinClass *cls
  */
 RZ_API char *rz_core_bin_method_flags_str(ut64 flags, RzOutputMode mode) {
 	int i;
-	char tmpbuf[16];
+	char tmpbuf[24];
 
 	RzStrBuf *buf = rz_strbuf_new("");
 	if (mode == RZ_OUTPUT_MODE_JSON) {
@@ -5938,23 +5954,11 @@ RZ_API bool rz_core_bin_archs_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBin *b
 }
 
 RZ_API bool rz_core_bin_pdb_load(RZ_NONNULL RzCore *core, RZ_NONNULL const char *filename) {
-	rz_cons_push(core->cons);
+	rz_return_val_if_fail(core && filename, false);
 	RzPdb *pdb = rz_core_pdb_load_info(core, filename);
 	if (!pdb) {
 		return false;
 	}
 	rz_bin_pdb_free(pdb);
-	const char *buf = rz_cons_get_buffer(core->cons);
-	rz_cons_pop(core->cons);
-	if (!buf) {
-		return false;
-	}
-	char *s = rz_str_dup(buf);
-	if (!s) {
-		return false;
-	}
-
-	RzCmdStatus status = rz_core_cmd_rzshell(core, s, 0);
-	free(s);
-	return status == RZ_CMD_STATUS_OK;
+	return true;
 }

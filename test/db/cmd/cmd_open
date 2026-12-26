@@ -1070,3 +1070,54 @@ ERROR: winedbg: refusing to run unsafe command for file '.tmp/winedbg_oodf_q'a`b
 ERROR: Cannot open file 'winedbg://.tmp/winedbg_oodf_q'a`b'
 EOF
 RUN
+
+NAME=oodf without a loaded binary
+FILE=bins/elf/crackme0x00b
+ARGS=-n
+CMDS=<<EOF
+oodf malloc://20 0
+ol
+EOF
+EXPECT=<<EOF
+ 3 - r-x 0x00001ccf malloc://20
+ 4 * rwx 0x00000014 malloc://20
+EOF
+RUN
+
+NAME=o with an archive selects its first file
+FILE=malloc://16
+CMDS=<<EOF
+o ar://bins/ar/filetable_spaces.a
+ol
+ol.
+EOF
+EXPECT=<<EOF
+ 3 - rwx 0x00000010 malloc://16
+ 4 * r-x 0x00000005 ar://bins/ar/filetable_spaces.a//aaaa
+ 5 - r-x 0x00000005 ar://bins/ar/filetable_spaces.a//bbbb
+ 6 - r-x 0x0000000a ar://bins/ar/filetable_spaces.a//_longgggggggggggggggggspaces_
+ 7 - r-x 0x00000009 ar://bins/ar/filetable_spaces.a//looooooooooooonnnnnnnnggggggggname_
+ 8 - r-x 0x0000000b ar://bins/ar/filetable_spaces.a//_s_spaces
+ 4 * r-x 0x00000005 ar://bins/ar/filetable_spaces.a//aaaa
+EOF
+RUN
+
+NAME=o with all files of a zip archive
+FILE=malloc://16
+CMDS=<<EOF
+o zipall://bins/dex/FakeMultiDex.apk
+ol
+oml~classes,fmap
+EOF
+EXPECT=<<EOF
+ 3 - rwx 0x00000010 malloc://16
+ 4 * r-x 0x000003e8 classes.dex
+ 5 - r-x 0x00000800 classes2.dex
+ 6 - r-- 0x0000000a vfile://1/reloc-targets
+ 7 - r-- 0x0000000a vfile://2/reloc-targets
+ 2 fd: 4 +0x00000194 0x108000194 - 0x1080003e7 r-x fmap.data
+ 3 fd: 4 +0x00000000 0x08000000 - 0x080003e7 r-- fmap.file
+ 5 fd: 5 +0x00000194 0x108010194 * 0x1080103e7 r-x fmap.data
+ 6 fd: 5 +0x00000000 0x08010000 - 0x080103e7 r-- fmap.file
+EOF
+RUN

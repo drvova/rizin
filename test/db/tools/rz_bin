@@ -1426,3 +1426,14 @@ rz_core: Cannot open file 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
 RUN
+
+NAME=rz-bin -Pj without a PDB
+FILE==
+CMDS=!rz-bin -Pj bins/pe/a.exe
+EXPECT=<<EOF
+{"pdb":null}
+EOF
+EXPECT_ERR=<<EOF
+ERROR: PDB Signature Error!
+EOF
+RUN

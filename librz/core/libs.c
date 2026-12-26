@@ -61,14 +61,22 @@ static bool lib_arch_cb(RzLibPlugin *pl, void *user, void *data) {
 static bool lib_arch_dt(RzLibPlugin *pl, void *user, void *data) {
 	RzArchPlugin *hand = (RzArchPlugin *)data;
 	RzCore *core = (RzCore *)user;
-	if (hand->p_asm && hand->p_analysis) {
-		// deprecated structure
-		return rz_asm_plugin_del(core->rasm, hand->p_asm) &&
-			rz_analysis_plugin_del(core->analysis, hand->p_analysis);
-	}
 	// TODO: add new structure.
 	// return rz_arch_plugin_del(core->arch, hand);
-	return false;
+	bool res = true;
+	if (hand->p_asm) {
+		// deprecated structure
+		res &= rz_asm_plugin_del(core->rasm, hand->p_asm);
+	}
+	if (hand->p_analysis) {
+		// deprecated structure
+		res &= rz_analysis_plugin_del(core->analysis, hand->p_analysis);
+	}
+	if (hand->p_parse) {
+		// deprecated structure
+		res &= rz_parse_plugin_del(core->parser, hand->p_parse);
+	}
+	return res;
 }
 
 static void loadSystemPlugins(RzCore *core, int where) {
@@ -90,10 +98,9 @@ static void loadSystemPlugins(RzCore *core, int where) {
 	}
 	if (where & RZ_CORE_LOADLIBS_SYSTEM) {
 		char *spd = rz_path_system(core->sys_path, RZ_PLUGINS);
-		if (!spd) {
-			return;
+		if (spd) {
+			rz_lib_opendir(core->lib, spd, false);
 		}
-		rz_lib_opendir(core->lib, spd, false);
 		free(spd);
 	}
 	if (where & RZ_CORE_LOADLIBS_EXTRA) {

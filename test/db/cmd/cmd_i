@@ -5400,3 +5400,22 @@ OK
 OK
 EOF
 RUN
+
+NAME=apply symbols keeps the stack of flagspaces
+FILE=bins/elf/crackme0x00b
+CMDS=fssl
+EXPECT=<<EOF
+0  * (selected)
+EOF
+RUN
+
+NAME=icc lists the instance variables of Objective-C
+FILE=bins/mach0/objc-employee
+CMDS=icc~ivar
+EXPECT=<<EOF
+  s Employee::(ivar)_shortWord
+  @"NSString" Employee::(ivar)_username
+  @"NSString" Employee::(ivar)_firstName
+  Q Employee::(ivar)_wideWord
+EOF
+RUN

@@ -75,3 +75,22 @@ ERROR: winedbg: cannot find file '';id;''
 ERROR: rz-sign: Could not open file winedbg://';id;'
 EOF
 RUN
+
+NAME=rz-sign unsupported architecture for .sig
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+mkdir .tmp
+aa
+e asm.arch=loongarch
+e flirt.sig.library=
+Fc .tmp/unsupported.sig~?
+rm .tmp/unsupported.sig
+EOF
+EXPECT=<<EOF
+0
+EOF
+REGEXP_FILTER_ERR=([^\n]*not supported[^\n]*\n)
+EXPECT_ERR=<<EOF
+ERROR: FLIRT: architecture 'loongarch' is not supported as .sig file, we suggest to use the .pat format.
+EOF
+RUN
