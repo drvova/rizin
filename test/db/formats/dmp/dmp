@@ -371,7 +371,7 @@ int3
 int3
 0  0xfffff805108776a0 sp: 0xfffff805135684f8  0    [pdb.ntkrnlmp.RtlpBreakWithStatusInstruction]  pdb.ntkrnlmp.RtlpBreakWithStatusInstruction
 1  0xfffff805110dd222 sp: 0xfffff80513568500  568  [pdb.ntkrnlmp.InitBootProcessor]  loc.fffff805110dc832+2544
-2  0xfffff80510c50204 sp: 0xfffff80513568740  776  [pdb.ntkrnlmp.KiSetFeatureBits]  pdb.ntkrnlmp.KiInitializeKernel+1364
+2  0xfffff80510c50204 sp: 0xfffff80513568740  776  [fcn.fffff80510c500a2]  fcn.fffff80510c500a2+354
 3  0xfffff80510c45219 sp: 0xfffff80513568a50  1448 [pdb.ntkrnlmp.KiSystemStartup]  pdb.ntkrnlmp.KiSystemStartup+521
 4  0x0                sp: 0xfffff80513569000  0    [??]
  1 fd: 4 +0x0000a038 0x00001000 - 0x00014fff r-- fmap.page.0x1000

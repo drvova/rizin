@@ -652,7 +652,7 @@ EXPECT=<<EOF
 0x00010328    1 36           sym.deregister_tm_clones
 0x00010358    1 44           sym.register_tm_clones
 0x00010390    1 36           sym.__do_global_dtors_aux
-0x000103b8    4 44           entry.init0
+0x000103b8    4 44           sym.frame_dummy
 0x000103ec    1 28           sym.func
 0x00010408    1 40           main
 0x00010434    3 88           sym.__libc_csu_init
@@ -1067,6 +1067,18 @@ fl~switch.,case.
 CCl~switch
 EOF
 EXPECT=<<EOF
+0x00012150 1 switch.0x00012150
+0x00012154 1 case.default.0x12150
+0x00012158 1 case.0x12150.0
+0x0001215c 1 case.0x12150.1
+0x00012160 1 case.0x12150.2
+0x00063e7c 1 switch.0x00063e7c
+0x00063e80 1 case.default.0x63e7c
+0x00063e84 1 case.0x63e7c.0
+0x00063e88 1 case.0x63e7c.1
+0x00063e8c 1 case.0x63e7c.2
+0x00063e90 1 case.0x63e7c.3
+0x00063e94 1 case.0x63e7c.4
 0x00064c7c 1 switch.0x00064c7c
 0x00064c80 1 case.default.0x64c7c
 0x00064c84 1 case.0x64c7c.0
@@ -1127,6 +1139,8 @@ EXPECT=<<EOF
 0x0006509c 1 case.0x6506c.10
 0x000650a0 1 case.0x6506c.11
 0x000650a4 1 case.0x6506c.12
+0x00012150 CCu "switch table (3 cases) at 0x12158"
+0x00063e7c CCu "switch table (5 cases) at 0x63e84"
 0x00064c7c CCu "switch table (13 cases) at 0x64c84"
 0x00064df0 CCu "switch table (13 cases) at 0x64df8"
 0x00064f94 CCu "switch table (13 cases) at 0x64f9c"
@@ -1349,7 +1363,7 @@ e search.in=io.maps
 afl~?
 EOF
 EXPECT=<<EOF
-115
+116
 EOF
 RUN
 
@@ -2307,8 +2321,8 @@ aa
 pdf @ sym._Unwind_VRS_Get
 EOF
 EXPECT=<<EOF
-            ; CALL XREF from fcn.000080de @ 0x80ea
-            ; CALL XREFS from sym.__gnu_unwind_execute @ 0x812a, 0x815c, 0x81d6, 0x8240
+            ; XREFS: CALL 0x0000792a  CALL 0x000080ea  CALL 0x0000812a
+            ; XREFS: CALL 0x0000815c  CALL 0x000081d6  CALL 0x00008240
 / sym._Unwind_VRS_Get(int16_t arg1 @ r0, int16_t arg2 @ r1);
 |           0x000078ea      push  {r4, lr}
 |           0x000078ec      adds  r4, r0, 0                            ; arg1

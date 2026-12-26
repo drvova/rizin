@@ -1082,7 +1082,7 @@ EXPECT=<<EOF
 | |||||:|   0x00402724      lui   v0, 0x43
 | |||||:|   0x00402728      beqz  a0, 0x402868
 | |||||:|   0x0040272c      sw    v1, 0x5478(v0)
-| |||||:|   0x00402730      jal   0x402338
+| |||||:|   0x00402730      jal   fcn.00402338
 | |||||:|   0x00402734      nop
 | |||||:|   ; CODE XREF from main @ 0x4029c0
 | |||||:|   0x00402738      lw    ra, (var_4h)
@@ -1188,7 +1188,7 @@ EXPECT=<<EOF
 | :||||:|   0x004028ac      nop
 | :||||:|   0x004028b0      lw    a0, 4(s0)
 | :||||:|   0x004028b4      addiu a1, s1, -1
-| :||||:|   0x004028b8      jal   0x402210
+| :||||:|   0x004028b8      jal   fcn.00402210
 | :||||:|   0x004028bc      addiu a2, s0, 4
 | :||||:|   0x004028c0      lw    ra, (var_4h)
 | :||||:|   0x004028c4      lw    fp, (var_8h)
@@ -1256,7 +1256,7 @@ EXPECT=<<EOF
 |  |  :||   0x004029ac      b     0x4026f8
 |  |  :||   0x004029b0      sw    v0, 0x5464(v1)
 |  |  :||   0x004029b4      move  a1, s1
-|  |  :||   0x004029b8      jal   0x402210
+|  |  :||   0x004029b8      jal   fcn.00402210
 |  |  :||   0x004029bc      move  a2, s0
 |  |  :||   0x004029c0      b     0x402738
 |  |  :||   0x004029c4      nop
@@ -1288,7 +1288,7 @@ EXPECT=<<EOF
 |  |   ||   0x00402a24      jalr  t9                                   ; sym.rtnl_close
 |  |   ||                                                              ; 0x41a9b8 ; "<\U0000001c"
 |  |   ||   0x00402a28      addiu a0, s2, 0x3c60
-|  `...---> 0x00402a2c      jal   0x4022e4
+|  `...---> 0x00402a2c      jal   fcn.004022e4
 |   :::||   0x00402a30      nop
 |   :::`--> 0x00402a34      lw    t9, -sym.matches(gp)                 ; [0x4351ac:4]=0x41b2b4 sym.matches
 |   ::: |   0x00402a38      lui   a1, 0x42
@@ -1766,7 +1766,7 @@ EXPECT=<<EOF
 .-----------------------------------------.
 |  0x400820                               |
 | ; [13] -r-x section size 272 named .plt |
-|   ; XREFS(26)                           |
+|   ; XREFS(30)                           |
 |   ;-- section..plt:                     |
 |   ;-- .plt:                             |
 | sym._PROCEDURE_LINKAGE_TABLE();         |

@@ -902,7 +902,7 @@ EXPECT=<<EOF
 |           ; var int64_t var_3ch @ stack - 0x3c
 |           ; var int64_t var_38h @ stack - 0x38
 |           ; var int64_t var_30h @ stack - 0x30
-|           ; var int64_t var_28h @ stack - 0x28
+|           ; var void *instance @ stack - 0x28
 |           ; var int64_t var_20h @ stack - 0x20
 |           ; var int64_t var_18h @ stack - 0x18
 |           ; var int64_t var_14h @ stack - 0x14
@@ -914,7 +914,7 @@ EXPECT=<<EOF
 |           0x100007720      stur  wzr, [var_14h]
 |           0x100007724      stur  w0, [var_18h]                       ; arg1
 |           0x100007728      stur  x1, [var_20h]                       ; arg2
-|           0x10000772c      bl    fcn.100007bd4
+|           0x10000772c      bl    sym.imp.objc_autoreleasePoolPush
 |           0x100007730      adrp  x8, reloc.dyld_stub_binder          ; 0x100008000
 |           0x100007734      add   x8, x8, 8                           ; 0x100008008
 |                                                                      ; reloc.__CFConstantStringClassReference
@@ -925,84 +925,84 @@ EXPECT=<<EOF
 |           0x100007748      add   x8, x8, 0x220                       ; 0x10000c220 ; "`\xc2"
 |           0x10000774c      ldr   x0, [x8]                            ; 0x10000c220 ; "`\xc2"
 |           0x100007750      str   x8, [var_58h]
-|           0x100007754      bl    fcn.100007bbc
-|           0x100007758      stur  x0, [var_28h]
-|           0x10000775c      ldur  x0, [var_28h]
+|           0x100007754      bl    sym.imp.objc_alloc_init
+|           0x100007758      stur  x0, [instance]
+|           0x10000775c      ldur  x0, [instance]                      ; void *instance
 |           0x100007760      adrp  x8, reloc.NSLog                     ; 0x10000c000
 |           0x100007764      add   x8, x8, 0x1f0
-|           0x100007768      ldr   x1, [x8]                            ; 0x100007ea9 ; "sayHello"
+|           0x100007768      ldr   x1, [x8]                            ; 0x100007ea9 ; "sayHello" ; char *selector
 |           0x10000776c      str   x8, [var_60h]
-|           0x100007770      bl    fcn.100007bec                       ; Message dispatch to method_Employee_sayHello
+|           0x100007770      bl    sym.imp.objc_msgSend                ; Message dispatch to method_Employee_sayHello ; void *objc_msgSend(void *instance, char *selector)
 |           0x100007774      ldr   x8, [var_58h]
-|           0x100007778      ldr   x0, [x8]
+|           0x100007778      ldr   x0, [x8]                            ; void *instance
 |           0x10000777c      ldr   x9, [var_60h]
-|           0x100007780      ldr   x1, [x9]
-|           0x100007784      bl    fcn.100007bec                       ; Message dispatch to method_Employee_sayHello
-|           0x100007788      ldur  x8, [var_28h]
+|           0x100007780      ldr   x1, [x9]                            ; char *selector
+|           0x100007784      bl    sym.imp.objc_msgSend                ; Message dispatch to method_Employee_sayHello ; void *objc_msgSend(void *instance, char *selector)
+|           0x100007788      ldur  x8, [instance]
 |           0x10000778c      adrp  x0, data.100007000                  ; 0x100007000
-|           0x100007790      add   x0, x0, 0xd98                       ; 0x100007d98 ; "base %p\n"
+|           0x100007790      add   x0, x0, 0xd98                       ; 0x100007d98 ; "base %p\n" ; const char *format
 |           0x100007794      mov   x9, sp
 |           0x100007798      str   x8, [x9]
-|           0x10000779c      bl    fcn.100007c1c
-|           0x1000077a0      ldur  x8, [var_28h]
+|           0x10000779c      bl    sym.imp.printf                      ; int printf(const char *format)
+|           0x1000077a0      ldur  x8, [instance]
 |           0x1000077a4      adrp  x9, reloc.NSLog                     ; 0x10000c000
 |           0x1000077a8      add   x9, x9, 0x1f8
-|           0x1000077ac      ldr   x1, [x9]                            ; 0x100007eb2 ; "base"
-|           0x1000077b0      mov   x0, x8
-|           0x1000077b4      bl    fcn.100007bec                       ; Message dispatch to method_Employee_base
+|           0x1000077ac      ldr   x1, [x9]                            ; 0x100007eb2 ; "base" ; char *selector
+|           0x1000077b0      mov   x0, x8                              ; void *instance
+|           0x1000077b4      bl    sym.imp.objc_msgSend                ; Message dispatch to method_Employee_base ; void *objc_msgSend(void *instance, char *selector)
 |           0x1000077b8      stur  x0, [var_30h]
-|           0x1000077bc      ldur  x0, [var_28h]
+|           0x1000077bc      ldur  x0, [instance]                      ; void *instance
 |           0x1000077c0      adrp  x8, reloc.NSLog                     ; 0x10000c000
 |           0x1000077c4      add   x8, x8, 0x200
-|           0x1000077c8      ldr   x1, [x8]
-|           0x1000077cc      bl    fcn.100007bec
+|           0x1000077c8      ldr   x1, [x8]                            ; char *selector
+|           0x1000077cc      bl    sym.imp.objc_msgSend                ; void *objc_msgSend(void *instance, char *selector)
 |           0x1000077d0      ldur  x8, [var_30h]
 |           0x1000077d4      subs  x8, x0, x8
 |           0x1000077d8      adrp  x0, data.100007000                  ; 0x100007000
-|           0x1000077dc      add   x0, x0, 0xda1                       ; 0x100007da1 ; "iii %p _username\n"
+|           0x1000077dc      add   x0, x0, 0xda1                       ; 0x100007da1 ; "iii %p _username\n" ; const char *format
 |           0x1000077e0      mov   x9, sp
 |           0x1000077e4      str   x8, [x9]
-|           0x1000077e8      bl    fcn.100007c1c
-|           0x1000077ec      ldur  x8, [var_28h]
+|           0x1000077e8      bl    sym.imp.printf                      ; int printf(const char *format)
+|           0x1000077ec      ldur  x8, [instance]
 |           0x1000077f0      adrp  x9, reloc.NSLog                     ; 0x10000c000
 |           0x1000077f4      add   x9, x9, 0x208
-|           0x1000077f8      ldr   x1, [x9]
-|           0x1000077fc      mov   x0, x8
-|           0x100007800      bl    fcn.100007bec
+|           0x1000077f8      ldr   x1, [x9]                            ; char *selector
+|           0x1000077fc      mov   x0, x8                              ; void *instance
+|           0x100007800      bl    sym.imp.objc_msgSend                ; void *objc_msgSend(void *instance, char *selector)
 |           0x100007804      ldur  x8, [var_30h]
 |           0x100007808      subs  x8, x0, x8
 |           0x10000780c      adrp  x0, data.100007000                  ; 0x100007000
-|           0x100007810      add   x0, x0, 0xdb3                       ; 0x100007db3 ; "iii %p _firstName\n"
+|           0x100007810      add   x0, x0, 0xdb3                       ; 0x100007db3 ; "iii %p _firstName\n" ; const char *format
 |           0x100007814      mov   x9, sp
 |           0x100007818      str   x8, [x9]
-|           0x10000781c      bl    fcn.100007c1c
-|           0x100007820      ldur  x8, [var_28h]
+|           0x10000781c      bl    sym.imp.printf                      ; int printf(const char *format)
+|           0x100007820      ldur  x8, [instance]
 |           0x100007824      adrp  x9, reloc.NSLog                     ; 0x10000c000
 |           0x100007828      add   x9, x9, 0x210
-|           0x10000782c      ldr   x1, [x9]
-|           0x100007830      mov   x0, x8
-|           0x100007834      bl    fcn.100007bec
+|           0x10000782c      ldr   x1, [x9]                            ; char *selector
+|           0x100007830      mov   x0, x8                              ; void *instance
+|           0x100007834      bl    sym.imp.objc_msgSend                ; void *objc_msgSend(void *instance, char *selector)
 |           0x100007838      ldur  x8, [var_30h]
 |           0x10000783c      subs  x8, x0, x8
 |           0x100007840      adrp  x0, data.100007000                  ; 0x100007000
-|           0x100007844      add   x0, x0, 0xdc6                       ; 0x100007dc6 ; "iii %p _shortWord\n"
+|           0x100007844      add   x0, x0, 0xdc6                       ; 0x100007dc6 ; "iii %p _shortWord\n" ; const char *format
 |           0x100007848      mov   x9, sp
 |           0x10000784c      str   x8, [x9]
-|           0x100007850      bl    fcn.100007c1c
-|           0x100007854      ldur  x8, [var_28h]
+|           0x100007850      bl    sym.imp.printf                      ; int printf(const char *format)
+|           0x100007854      ldur  x8, [instance]
 |           0x100007858      adrp  x9, reloc.NSLog                     ; 0x10000c000
 |           0x10000785c      add   x9, x9, 0x218
-|           0x100007860      ldr   x1, [x9]
-|           0x100007864      mov   x0, x8
-|           0x100007868      bl    fcn.100007bec
+|           0x100007860      ldr   x1, [x9]                            ; char *selector
+|           0x100007864      mov   x0, x8                              ; void *instance
+|           0x100007868      bl    sym.imp.objc_msgSend                ; void *objc_msgSend(void *instance, char *selector)
 |           0x10000786c      ldur  x8, [var_30h]
 |           0x100007870      subs  x8, x0, x8
 |           0x100007874      adrp  x0, data.100007000                  ; 0x100007000
-|           0x100007878      add   x0, x0, 0xdd9                       ; 0x100007dd9 ; "iii %p _wideWord\n"
+|           0x100007878      add   x0, x0, 0xdd9                       ; 0x100007dd9 ; "iii %p _wideWord\n" ; const char *format
 |           0x10000787c      mov   x9, sp
 |           0x100007880      str   x8, [x9]
-|           0x100007884      bl    fcn.100007c1c
-|           0x100007888      ldur  x8, [var_28h]
+|           0x100007884      bl    sym.imp.printf                      ; int printf(const char *format)
+|           0x100007888      ldur  x8, [instance]
 |           0x10000788c      stur  x8, [var_38h]
 |           0x100007890      stur  wzr, [var_3ch]
 |           ; CODE XREF from entry0 @ 0x1000078d0
@@ -1013,32 +1013,32 @@ EXPECT=<<EOF
 |      |:   0x1000078a4      ldursw x9, [var_3ch]
 |      |:   0x1000078a8      ldrb  w10, [x8, x9]
 |      |:   0x1000078ac      adrp  x0, data.100007000                  ; 0x100007000
-|      |:   0x1000078b0      add   x0, x0, 0xdeb                       ; 0x100007deb ; "%02x "
+|      |:   0x1000078b0      add   x0, x0, 0xdeb                       ; 0x100007deb ; "%02x " ; const char *format
 |      |:   0x1000078b4      mov   x8, sp
 |      |:   0x1000078b8      mov   x1, x10
 |      |:   0x1000078bc      str   x1, [x8]
-|      |:   0x1000078c0      bl    fcn.100007c1c
+|      |:   0x1000078c0      bl    sym.imp.printf                      ; int printf(const char *format)
 |      |:   0x1000078c4      ldur  w8, [var_3ch]
 |      |:   0x1000078c8      add   w8, w8, 1
 |      |:   0x1000078cc      stur  w8, [var_3ch]
 |      |`=< 0x1000078d0      b     0x100007894
 |      `--> 0x1000078d4      adrp  x0, data.100007000                  ; 0x100007000
-|           0x1000078d8      add   x0, x0, 0xdf1
-|           0x1000078dc      bl    fcn.100007c1c
+|           0x1000078d8      add   x0, x0, 0xdf1                       ; const char *format
+|           0x1000078dc      bl    sym.imp.printf                      ; int printf(const char *format)
 |           0x1000078e0      adrp  x8, reloc.dyld_stub_binder          ; 0x100008000
 |           0x1000078e4      add   x8, x8, 0x28                        ; 0x100008028
 |                                                                      ; x9
-|           0x1000078e8      mov   x0, x8
-|           0x1000078ec      bl    fcn.100007bf8
+|           0x1000078e8      mov   x0, x8                              ; void *instance
+|           0x1000078ec      bl    sym.imp.objc_retain                 ; void objc_retain(void *instance)
 |           0x1000078f0      add   x8, sp, 0x38
 |           0x1000078f4      str   x0, [var_48h]
 |           0x1000078f8      ldr   x9, [var_48h]
 |           0x1000078fc      adrp  x0, data.100007000                  ; 0x100007000
-|           0x100007900      add   x0, x0, 0xe02                       ; 0x100007e02 ; "%p\n"
+|           0x100007900      add   x0, x0, 0xe02                       ; 0x100007e02 ; "%p\n" ; const char *format
 |           0x100007904      mov   x10, sp
 |           0x100007908      str   x9, [x10]
 |           0x10000790c      str   x8, [var_68h]
-|           0x100007910      bl    fcn.100007c1c
+|           0x100007910      bl    sym.imp.printf                      ; int printf(const char *format)
 |           ;-- x30:
 |           ;-- lr:
 |           ;-- pc:

@@ -9,7 +9,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 // The plugin for the 65C816 of the SNES. The size of some immediates depends
-// on the flags M and X, which rep and sep change.
+// on the widths of the registers, which rep, sep and plp change.
 package rz_arch
 
 import "core:c"
@@ -17,10 +17,55 @@ import "core:encoding/endian"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
+// Widths which php saved.
 @(private = "file")
-Flags :: struct {
-	m: bool,
-	x: bool,
+Saved_Widths :: bit_field u16 {
+	is_used: bool | 1,
+	m:       bool | 1,
+	x:       bool | 1,
+	// The ones which were saved before
+	rest:    u16  | 12,
+}
+
+@(private = "file")
+SAVED_REST_MASK :: 0xfff
+
+@(private = "file")
+Widths :: struct {
+	// The accumulator has 8 bits instead of 16
+	m:     bool,
+	// The index registers have 8 bits instead of 16
+	x:     bool,
+	saved: Saved_Widths,
+}
+
+@(private = "file")
+Asm_Context :: struct {
+	// On entry of the instruction at next
+	widths: Widths,
+	// Address behind the instruction which was disassembled last
+	next:   u64,
+}
+
+// The register widths on entry of the instructions which decoded ones lead to.
+//
+// The analysis decodes in no particular order, and the same instruction many times.
+// So the widths follow the control flow, and not the order of the calls.
+@(private = "file")
+Analysis_Context :: struct {
+	// Address => Entry
+	entries: ^util.HtUU,
+}
+
+// SNES addresses have 24 bits, so they fit into the source.
+@(private = "file")
+Entry :: bit_field u64 {
+	m:      bool | 1,
+	x:      bool | 1,
+	// Saved_Widths
+	saved:  u16  | 15,
+	// Address of the instruction which set the widths
+	source: u64  | 47,
 }
 
 @(private = "file")
@@ -29,9 +74,9 @@ Operands :: enum u8 {
 	One,
 	Two,
 	Three,
-	// One byte if the flag M is set, otherwise two
+	// One byte if the accumulator has 8 bits, otherwise two
 	Immediate_M,
-	// One byte if the flag X is set, otherwise two
+	// One byte if the index registers have 8 bits, otherwise two
 	Immediate_X,
 }
 
@@ -44,9 +89,13 @@ Instruction :: struct {
 }
 
 @(private = "file")
+OPCODE_PHP :: 0x08
+@(private = "file")
 OPCODE_JSR :: 0x20
 @(private = "file")
 OPCODE_JSR_LONG :: 0x22
+@(private = "file")
+OPCODE_PLP :: 0x28
 @(private = "file")
 OPCODE_MVP :: 0x44
 @(private = "file")
@@ -329,7 +378,7 @@ instructions := [256]Instruction {
 }
 
 @(private = "file")
-instruction_size :: proc "contextless" (operands: Operands, flags: Flags) -> c.int {
+instruction_size :: proc "contextless" (operands: Operands, widths: Widths) -> c.int {
 	switch operands {
 	case .None:
 		return 1
@@ -340,9 +389,9 @@ instruction_size :: proc "contextless" (operands: Operands, flags: Flags) -> c.i
 	case .Three:
 		return 4
 	case .Immediate_M:
-		return 2 if flags.m else 3
+		return 2 if widths.m else 3
 	case .Immediate_X:
-		return 2 if flags.x else 3
+		return 2 if widths.x else 3
 	}
 	return 0
 }
@@ -367,19 +416,50 @@ long_address :: proc "contextless" (data: [^]u8) -> u32 {
 	return u32(data[1]) | u32(data[2]) << 8 | u32(data[3]) << 16
 }
 
-// Applies rep and sep to the flags.
+// Applies the complete instruction to the widths.
 @(private = "file")
-update_flags :: proc "contextless" (flags: ^Flags, data: [^]u8) {
-	if data[0] != OPCODE_REP && data[0] != OPCODE_SEP {
-		return
+step_widths :: proc "contextless" (widths: ^Widths, data: [^]u8) {
+	switch data[0] {
+	case OPCODE_PHP:
+		widths.saved = {
+			is_used = true,
+			m       = widths.m,
+			x       = widths.x,
+			rest    = u16(widths.saved) & SAVED_REST_MASK,
+		}
+	case OPCODE_PLP:
+		if saved := widths.saved; saved.is_used {
+			widths^ = {
+				m     = saved.m,
+				x     = saved.x,
+				saved = Saved_Widths(saved.rest),
+			}
+		}
+	case OPCODE_REP, OPCODE_SEP:
+		is_short := data[0] == OPCODE_SEP
+		if data[1] & 0x10 != 0 {
+			widths.x = is_short
+		}
+		if data[1] & 0x20 != 0 {
+			widths.m = is_short
+		}
 	}
-	value := data[0] == OPCODE_SEP
-	if data[1] & 0x10 != 0 {
-		flags.x = value
+}
+
+// Returns the widths on entry of the instruction at the PC.
+//
+// The ones which the analysis found take precedence, so its sizes and the text agree.
+@(private = "file")
+asm_widths :: proc "contextless" (a: ^Asm, ctx: ^Asm_Context) -> Widths {
+	if core := (^Core)(a.core); core != nil {
+		analysis := core.analysis
+		if analysis != nil && analysis.cur == &rz_analysis_plugin_snes {
+			if widths, is_known := widths_at((^Analysis_Context)(analysis.plugin_data), a.pc); is_known {
+				return widths
+			}
+		}
 	}
-	if data[1] & 0x20 != 0 {
-		flags.m = value
-	}
+	return ctx.widths if a.pc == ctx.next else {}
 }
 
 @(private = "file")
@@ -388,10 +468,11 @@ disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.
 	if length < 1 {
 		return 0
 	}
-	flags := (^Flags)(a.plugin_data)
+	ctx := (^Asm_Context)(a.plugin_data)
+	widths := asm_widths(a, ctx)
 	opcode := data[0]
 	instruction := &instructions[opcode]
-	size := instruction_size(instruction.operands, flags^)
+	size := instruction_size(instruction.operands, widths)
 	if length < size {
 		return 0
 	}
@@ -426,8 +507,47 @@ disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.
 		}
 	}
 	op.size = size
-	update_flags(flags, data)
+	step_widths(&widths, data)
+	ctx^ = {widths, address + u64(size)}
 	return size
+}
+
+// Returns the widths on entry of the address, 16 bits for both if nothing is known to
+// lead there, and whether something is.
+@(private = "file")
+widths_at :: proc "contextless" (ctx: ^Analysis_Context, address: u64) -> (widths: Widths, is_known: bool) {
+	found: c.bool
+	entry := Entry(util.ht_uu_find(ctx.entries, address, &found))
+	return {m = entry.m, x = entry.x, saved = Saved_Widths(entry.saved)}, bool(found)
+}
+
+@(private = "file")
+no_op_starts_at :: proc "c" (block: ^Analysis_Block, user: rawptr) -> c.bool {
+	return !rz_analysis_block_op_starts_at(block, (^u64)(user)^)
+}
+
+// Sets the widths on entry of the address, to which the instruction at source leads.
+//
+// The first source which is an instruction of an analyzed block wins, so decoding again
+// never changes the size of an analyzed instruction. Any other source is a guess, like a
+// listing which started in data. The same source can replace its widths, because its
+// bytes may have changed.
+@(private = "file")
+propagate_widths :: proc "contextless" (analysis: ^Analysis, source, address: u64, widths: Widths) {
+	ctx := (^Analysis_Context)(analysis.plugin_data)
+	entry := Entry {
+		m      = widths.m,
+		x      = widths.x,
+		saved  = u16(widths.saved),
+		source = source,
+	}
+	found: c.bool
+	known := Entry(util.ht_uu_find(ctx.entries, address, &found))
+	known_source := known.source
+	if found && known_source != source && !rz_analysis_blocks_foreach_in(analysis, known_source, no_op_starts_at, &known_source) {
+		return
+	}
+	util.ht_uu_update(ctx.entries, address, u64(entry))
 }
 
 @(private = "file")
@@ -436,10 +556,11 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 	if length < 1 {
 		return 0
 	}
-	flags := (^Flags)(analysis.plugin_data)
+	ctx := (^Analysis_Context)(analysis.plugin_data)
+	widths, _ := widths_at(ctx, address)
 	opcode := data[0]
 	instruction := &instructions[opcode]
-	size := instruction_size(instruction.operands, flags^)
+	size := instruction_size(instruction.operands, widths)
 	if size > length {
 		return 0
 	}
@@ -469,13 +590,50 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 		op.jump = branch_target(address, data[1])
 		op.fail = address + 2
 	}
-	update_flags(flags, data)
+	step_widths(&widths, data)
+	// A called function is expected to restore the widths.
+	if !op.eob || op.fail != max(u64) {
+		propagate_widths(analysis, address, address + u64(size), widths)
+	}
+	if op.jump != max(u64) {
+		if op.type == OP_TYPE_CALL {
+			// The return address is above the saved widths.
+			widths.saved = {}
+		}
+		propagate_widths(analysis, address, op.jump, widths)
+	}
 	return size
 }
 
 @(private = "file")
+init_analysis :: proc "c" (user: ^rawptr) -> c.bool {
+	ctx := (^Analysis_Context)(util.calloc(1, size_of(Analysis_Context)))
+	if ctx == nil {
+		return false
+	}
+	ctx.entries = util.ht_uu_new()
+	if ctx.entries == nil {
+		util.free(ctx)
+		return false
+	}
+	user^ = ctx
+	return true
+}
+
+@(private = "file")
+fini_analysis :: proc "c" (user: rawptr) -> c.bool {
+	if !util.precondition(user != nil) {
+		return false
+	}
+	ctx := (^Analysis_Context)(user)
+	util.ht_uu_free(ctx.entries)
+	util.free(ctx)
+	return true
+}
+
+@(private = "file")
 init :: proc "c" (user: ^rawptr) -> c.bool {
-	user^ = util.calloc(1, size_of(Flags))
+	user^ = util.calloc(1, size_of(Asm_Context))
 	return user^ != nil
 }
 
@@ -519,8 +677,8 @@ rz_analysis_plugin_snes: Analysis_Plugin = {
 	arch     = "snes",
 	license  = "LGPL3",
 	bits     = 16,
-	init     = init,
-	fini     = fini,
+	init     = init_analysis,
+	fini     = fini_analysis,
 	op       = analyze,
 	archinfo = arch_info,
 }

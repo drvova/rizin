@@ -46,29 +46,29 @@ rz_analysis_task_item_new :: proc "c" (
 	return util.rz_vector_push(tasks, &item) != nil
 }
 
+// Returns .End if at least one block was analyzed to its end or a branch, otherwise the
+// result of the last task. A jump to a block which was analyzed before is an error for
+// that task only, it must not hide that other blocks were analyzed.
 @(private = "file")
 run_tasks :: proc "contextless" (tasks: ^util.Vector, keeps_entry_nop: bool) -> c.int {
-	END :: c.int(Analysis_Block_End_Cause.End)
-	result := c.int(Analysis_Block_End_Cause.Error)
+	result := Analysis_Block_End_Cause.Error
 	for tasks.len != 0 {
 		item: Analysis_Task_Item
 		util.rz_vector_pop(tasks, &item)
 		interrupt := item.fcn.analysis.intr
 		switch cause := analyze_block(&item, tasks, keeps_entry_nop); cause {
-		case c.int(Analysis_Block_End_Cause.Branch), c.int(Analysis_Block_End_Cause.Cond):
-			continue
-		case c.int(Analysis_Block_End_Cause.Nop), c.int(Analysis_Block_End_Cause.Error):
-			if result != END {
+		case .Branch, .Cond, .End:
+			result = .End
+		case .Nop, .Error:
+			if result != .End {
 				result = cause
 			}
-		case:
-			result = cause
 		}
 		if util.rz_interrupt_is_breaked(interrupt) {
 			break
 		}
 	}
-	return result
+	return c.int(result)
 }
 
 // Runs the tasks, and the ones which these add, until none is left or the user
@@ -199,9 +199,8 @@ Fcn_Run :: struct {
 	data:                     [FCN_MAX_OP_SIZE]u8,
 	ahead:                    Read_Ahead,
 	delay:                    Branch_Delay,
-	// An Analysis_Block_End_Cause, or a value which is not negative for a jump which
-	// ended the block.
-	result:                   c.int,
+	// Why the block ended.
+	result:                   Analysis_Block_End_Cause,
 	keeps_entry_nop:          bool,
 	// The instructions are the ones of another block already.
 	is_overlapped:            bool,
@@ -235,7 +234,7 @@ Fcn_Run :: struct {
 }
 
 fcn_stop :: #force_inline proc "contextless" (run: ^Fcn_Run, cause: Analysis_Block_End_Cause) -> Fcn_Step {
-	run.result = c.int(cause)
+	run.result = cause
 	return .Stop
 }
 
@@ -397,7 +396,7 @@ create_block :: proc "contextless" (run: ^Fcn_Run) -> bool {
 	if existing == nil {
 		run.block = rz_analysis_create_block(analysis, run.start, 0)
 		if !util.precondition(run.block != nil) {
-			run.result = c.int(Analysis_Block_End_Cause.Error)
+			run.result = .Error
 			return false
 		}
 		rz_analysis_function_add_block(function, run.block)
@@ -412,11 +411,11 @@ create_block :: proc "contextless" (run: ^Fcn_Run) -> bool {
 		rz_analysis_block_unref(split)
 	}
 	if analysis.opt.recont != 0 {
-		run.result = c.int(Analysis_Block_End_Cause.End)
+		run.result = .End
 		return false
 	}
 	fcn_log_debug("run_basic_block_analysis fails at 0x%llx.\n", run.start)
-	run.result = c.int(Analysis_Block_End_Cause.Error)
+	run.result = .Error
 	return false
 }
 
@@ -452,12 +451,15 @@ is_dalvik_stub :: proc "contextless" (name: cstring) -> bool {
 	)
 }
 
-// Analyzes the instructions of the task until the block ends. Returns the cause,
-// which is an Analysis_Block_End_Cause, or not negative for a jump.
+// Analyzes the instructions of the task until the block ends, and returns the cause.
 //
 // HOT: most of the time of the analysis is spent in here.
 @(private = "file")
-analyze_block :: proc "contextless" (item: ^Analysis_Task_Item, tasks: ^util.Vector, keeps_entry_nop: bool) -> c.int {
+analyze_block :: proc "contextless" (
+	item: ^Analysis_Task_Item,
+	tasks: ^util.Vector,
+	keeps_entry_nop: bool,
+) -> Analysis_Block_End_Cause {
 	function := item.fcn
 	analysis := function.analysis
 	run := Fcn_Run {
@@ -467,7 +469,7 @@ analyze_block :: proc "contextless" (item: ^Analysis_Task_Item, tasks: ^util.Vec
 		block           = item.block,
 		sp              = item.sp,
 		start           = item.start_address,
-		result          = c.int(Analysis_Block_End_Cause.End),
+		result          = .End,
 		keeps_entry_nop = keeps_entry_nop,
 		last_value      = max(u64),
 		last_push_addr  = max(u64),
@@ -477,7 +479,7 @@ analyze_block :: proc "contextless" (item: ^Analysis_Task_Item, tasks: ^util.Vec
 
 	if util.rz_interrupt_is_breaked(analysis.intr) {
 		rz_analysis_task_item_new(analysis, tasks, function, run.block, run.start, run.sp)
-		return c.int(Analysis_Block_End_Cause.End)
+		return .End
 	}
 	if analysis.sleep != 0 {
 		util.rz_sys_usleep(c.int(analysis.sleep))
@@ -486,10 +488,10 @@ analyze_block :: proc "contextless" (item: ^Analysis_Task_Item, tasks: ^util.Vec
 		if run.start != max(u64) && analysis.iob.io.va == 0 {
 			fcn_log_debug("Invalid address 0x%llx. Try with io.va=true\n", run.start)
 		}
-		return c.int(Analysis_Block_End_Cause.Error)
+		return .Error
 	}
 	if other := rz_analysis_get_function_at(analysis, run.start); other != nil && other != function {
-		return c.int(Analysis_Block_End_Cause.Error)
+		return .Error
 	}
 	if run.block == nil && !create_block(&run) {
 		return run.result
@@ -515,18 +517,18 @@ analyze_ops :: proc "contextless" (run: ^Fcn_Run) {
 	analysis, function := run.analysis, run.function
 	if analysis.leaddrs == nil && !rz_analysis_le_addr_pair_reset(analysis) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot allocate list of pairs<reg, addr> values.\n")
-		run.result = c.int(Analysis_Block_End_Cause.Error)
+		run.result = .Error
 		return
 	}
 	if rz_analysis_has_valid_limits(analysis) && run.start < analysis.limit.addr {
-		run.result = c.int(Analysis_Block_End_Cause.End)
+		run.result = .End
 		return
 	}
 	// The variables at this address are analyzed already then.
 	other := rz_analysis_get_fcn_in(analysis, run.start, 0)
 	has_vars := other != nil && other.vars.v.len != 0
 	if run.is_dalvik && is_dalvik_stub(function.name) {
-		run.result = c.int(Analysis_Block_End_Cause.End)
+		run.result = .End
 		return
 	}
 
@@ -577,7 +579,6 @@ decode_op :: proc "contextless" (run: ^Fcn_Run) -> Fcn_Step {
 		return .Stop
 	}
 	fcn_read_ahead(run, addr, run.data[:])
-	run.result = len(run.data)
 	if is_invalid_memory(analysis, run.data[:]) {
 		fcn_log_debug("FFFF opcode at 0x%08llx\n", addr)
 		return fcn_stop(run, .Error)

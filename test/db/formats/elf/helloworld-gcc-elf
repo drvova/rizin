@@ -28,9 +28,9 @@ b sym.register_tm_clones
 bx lr
 push {r3, lr}
 push.w {r3, r4, r5, r6, r7, r8, sb, lr}
+push {r3, lr}
 push {r7, lr}
 add ip, pc, 0, 12
-push {r3, lr}
 add ip, pc, 0, 12
 movs r0, r0
 EOF

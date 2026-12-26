@@ -8,68 +8,76 @@ EOF
 EXPECT=<<EOF
       addr name                  size xrefsTo xrefsFrom calls nbbs edges cc cost noreturn 
 ------------------------------------------------------------------------------------------
-0x00008000 entry0                  88       0        12     4    3     4  1    0 false
-0x00008058 fcn.00008058            94       0         0     0    3     3  2    0 false
-0x000080b6 fcn.000080b6           327       0         4     3   17    23  8    0 false
-0x00008258 fcn.00008258           163       1         0     0    7    11  4    0 false
+0x00008000 entry0                 505       5        30     9   16    22  8    0 false
+0x000081f9 fcn.000081f9             9       1         0     0    1     1  0    0 false
+0x00008202 fcn.00008202            33       1         0     0    9    10  7    0 false
+0x00008223 fcn.00008223             4       1         0     0    1     0  1    0 false
+0x00008227 fcn.00008227            74       1         1     0    4     6  2    0 false
+0x00008271 fcn.00008271           138       1         0     0    4     6  2    0 false
 0x000082f8 fcn.000082f8            48       1         0     0    3     3  2    0 false
-0x00008328 fcn.00008328            31       0         0     0    2     2  0    0 false
-0x00008347 sym.cop_vector_native   51       0         0     0    2     2  0    0 false
+0x00008328 fcn.00008328            31       1         0     0    2     2  0    0 false
+0x00008347 sym.cop_vector_native   80       1         0     0    2     1  1    0 false
+0x00008397 fcn.00008397             2       1         0     0    1     1  0    0 false
 0x00008399 fcn.00008399            16       1         0     0    1     0  1    0 false
 0x000083a9 fcn.000083a9            46       2         0     0    1     0  1    0 false
-0x000083d7 fcn.000083d7            16       2         0     0    1     0  1    0 false
-0x000083e7 fcn.000083e7            35       2         1     0    2     1  1    0 false
-0x000083ea fcn.000083ea            25       1         0     0    1     0  1    0 false
+0x000083d7 fcn.000083d7            44       2         0     0    1     0  1    0 false
 0x00008403 fcn.00008403             1       1         0     0    1     1  0    0 false
 0x00008404 fcn.00008404            19       0         0     0    1     0  1    0 false
 0x00008417 fcn.00008417            67       2         1     0    8     9  5    0 false
-0x0000845a fcn.0000845a            48       1         0     0    3     3  2    0 false
-0x0000848a fcn.0000848a            42       1         1     1    1     0  1    0 false
-0x000084b4 fcn.000084b4           230       3         7     2   13    18  7    0 false
-0x0000859a fcn.0000859a           198       1        11     2    1     0  1    0 false
+0x0000845a fcn.0000845a            12       1         0     0    1     0  1    0 false
+0x00008466 fcn.00008466            36       1         0     0    3     3  2    0 false
+0x0000848a fcn.0000848a            42       1         4     1    1     0  1    0 false
+0x000084b4 fcn.000084b4           230       4        28     1   11    15  6    0 false
+0x0000859a fcn.0000859a           126       1         2     1    1     1  0    0 false
+0x00008618 fcn.00008618            72       1         4     1    1     0  1    0 false
 0x00008660 fcn.00008660            66       1         0     0    1     0  1    0 false
 0x000086a2 fcn.000086a2            35       1         0     0    1     0  1    0 false
 0x000086c5 fcn.000086c5            11       1         0     0    1     0  1    0 false
 0x000086d0 fcn.000086d0            14       1         0     0    2     2  2    0 false
 0x000086de fcn.000086de             6       1         0     0    1     0  1    0 false
-0x000086e4 fcn.000086e4             4       0         0     0    1     1  0    0 false
+0x000086e4 fcn.000086e4             4       1         0     0    1     1  0    0 false
 0x000086e5 fcn.000086e5            33      14         1     0    6     7  3    0 false
-0x00008706 fcn.00008706            49       0         5     0    1     0  1    0 false
+0x00008706 fcn.00008706            49       1         0     0    1     0  1    0 false
 0x00008737 fcn.00008737            17       1         0     0    2     1  1    0 false
 0x00008748 fcn.00008748            14       1         0     0    1     0  1    0 false
-0x00008756 fcn.00008756           171       7         6     2    4     3  3    0 false
-0x00008801 fcn.00008801            13       1         1     1    1     0  1    0 false
-0x0000880e fcn.0000880e            21       1         0     0    1     0  1    0 false
-0x00008823 fcn.00008823            72       0         3     2    3     4  1    0 false
-0x0000886b fcn.0000886b             3       0         5     0    1     0  1    0 false
+0x00008756 fcn.00008756            48       1         0     0    1     1  0    0 false
+0x00008786 fcn.00008786           123       8        22     2    3     2  3    0 false
+0x00008801 fcn.00008801            34       1         0     0    1     0  1    0 false
+0x00008823 fcn.00008823            72       1         3     2    3     4  1    0 false
+0x0000886b fcn.0000886b             3       1         0     0    1     0  1    0 false
 0x0000886e fcn.0000886e             8       1         0     0    1     0  1    0 false
 0x00008876 fcn.00008876            13       1         0     0    1     0  1    0 false
 0x00008883 fcn.00008883            43       1         0     0    1     0  1    0 false
 0x000088ae fcn.000088ae            17       1         0     0    1     0  1    0 false
 0x000088bf fcn.000088bf             6       1         0     0    1     0  1    0 false
-0x000088c5 fcn.000088c5            60       0         3     2    3     4  1    0 false
-0x00008901 fcn.00008901             3       0         2     0    1     0  1    0 false
+0x000088c5 fcn.000088c5            60       1         3     2    3     4  1    0 false
+0x00008901 fcn.00008901             3       1         0     0    1     0  1    0 false
 0x00008904 fcn.00008904             8       1         0     0    1     0  1    0 false
 0x0000890c fcn.0000890c            13       1         0     0    1     0  1    0 false
-0x00008919 fcn.00008919            61       0         2     1    3     4  1    0 false
-0x00008956 fcn.00008956             3       0         0     0    1     0  1    0 false
-0x0000b602 fcn.0000b602            12       4         1     0    4     4  2    0 false
-0x0000b60e fcn.0000b60e            26       0         1     0    1     0  1    0 false
+0x00008919 fcn.00008919            61       1         2     1    3     4  1    0 false
+0x00008956 fcn.00008956             3       1         0     0    1     0  1    0 false
+0x00008959 fcn.00008959             8       1         0     0    1     0  1    0 false
+0x00008961 fcn.00008961            13       1         0     0    1     0  1    0 false
+0x0000896e fcn.0000896e            61       1         2     1    3     4  1    0 false
+0x0000ada9 fcn.0000ada9          2138       1         0     0    1     1  0    0 false
+0x0000b602 fcn.0000b602            12       3         1     0    4     4  2    0 false
+0x0000b60e fcn.0000b60e            13       1         0     0    1     0  1    0 false
+0x0000b61c fcn.0000b61c            12       1         0     0    1     0  1    0 false
 0x0000b628 fcn.0000b628            24       1         0     0    1     0  1    0 false
-0x0000b640 fcn.0000b640            79       9         9     0   10    10  0    0 false
-0x0000b690 fcn.0000b690            39       1         1     0    2     2  0    0 false
-0x0000b6b7 fcn.0000b6b7            21       1         1     0    2     2  0    0 false
-0x0000b6cc fcn.0000b6cc            66       0         7     0    1     0  1    0 false
+0x0000b640 fcn.0000b640            21       4         3     0    4     4  0    0 false
+0x0000b656 fcn.0000b656            17       5         4     0    5     5  0    0 false
+0x0000b668 fcn.0000b668            18       4         3     0    4     4  0    0 false
+0x0000b67a fcn.0000b67a            21       5         4     0    5     5  0    0 false
+0x0000b690 fcn.0000b690            18       2         1     0    2     2  0    0 false
+0x0000b6a2 fcn.0000b6a2            21       2         1     0    2     2  0    0 false
+0x0000b6b7 fcn.0000b6b7            21       2         1     0    2     2  0    0 false
+0x0000b6cc fcn.0000b6cc            22       2         1     0    2     2  0    0 false
+0x0000b6e3 fcn.0000b6e3            22       2         1     0    2     2  0    0 false
+0x0000b6f9 fcn.0000b6f9            21       1         0     0    1     0  1    0 false
 0x0000b70e fcn.0000b70e            21       1         0     0    1     0  1    0 false
 0x0000b723 fcn.0000b723            21       1         0     0    1     0  1    0 false
 0x0000b738 fcn.0000b738            21       1         0     0    1     0  1    0 false
-0x0000b74d fcn.0000b74d            98       1         0     0    1     0  1    0 false
-0x0000b7af fcn.0000b7af             4       1         0     0    1     0  1    0 false
-0x0000b7b3 fcn.0000b7b3            88       3         4     2    3     2  1    0 false
-0x0000b80b fcn.0000b80b            24       1         0     0    1     0  1    0 false
-0x0000b823 fcn.0000b823           205       1         2     0   11    15  4    0 false
-0x0000ff30 fcn.0000ff30            76       2         0     0    1     1  0    0 false
-0x0000ff7c fcn.0000ff7c           132       1         0     0    2     2  2    0 false
+0x0000ff30 fcn.0000ff30           208       2         0     0    2     2  2    0 false
 EOF
 RUN
 
@@ -125,5 +133,53 @@ type: and
 mvn 0x01,0x02
 nop
 and (0x02,x)
+EOF
+RUN
+
+NAME=snes register widths follow the control flow
+FILE=bins/snes/cx4test.sfc
+CMDS=<<EOF
+# The widths which this listing guesses must not reach the analysis
+pd 300 @ 0x8100 > $guess
+aa
+pi 4 @ 0x8137
+afb @ 0x8131~[0,1]
+EOF
+EXPECT=<<EOF
+lda #0x00
+sta 0x7f0000,x
+lda 0x00,x
+cmp 0x6000,y
+0x00008131 0x00008137
+0x00008137 0x00008144
+0x00008144 0x0000814a
+0x0000814a 0x0000814e
+0x0000814e 0x0000814f
+EOF
+RUN
+
+NAME=snes php and plp save and restore the register widths
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=snes
+# sep #0x30; php; rep #0x30; php; plp; lda; ldx; plp; lda; ldx; rts
+wx e23008c2300828a90102a2010228a901a20160
+pi 11
+af
+afb~[0,1]
+EOF
+EXPECT=<<EOF
+sep #0x30
+php
+rep #0x30
+php
+plp
+lda #0x0201
+ldx #0x0201
+plp
+lda #0x01
+ldx #0x01
+rts
+0x00000000 0x00000013
 EOF
 RUN
