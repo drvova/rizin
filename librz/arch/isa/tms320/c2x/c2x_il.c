@@ -135,16 +135,17 @@ static RzILOpEffect *c2x_ar_post(const C55Insn *insn, ut8 memidx) {
 	return SEQ8(sets[0], sets[1], sets[2], sets[3], sets[4], sets[5], sets[6], sets[7]);
 }
 
-// Full post-modify: AR update plus the next-ARP load encoded by a following AR
-// register operand.
+// Full post-modify: AR update plus the next-ARP load encoded by an AR register
+// behind the memory operand. A shift, bit code or constant can stand between them.
 static RzILOpEffect *c2x_ar_modify(const C55Insn *insn, ut8 memidx) {
 	RzILOpEffect *eff = c2x_ar_post(insn, memidx);
-	if (memidx + 1 < insn->n_ops && insn->ops[memidx + 1].kind == C55_OP_REG &&
-		insn->ops[memidx + 1].reg.cls == C55_RC_AR) {
-		// next-ARP is a MODIFY_ARP: previous ARP is buffered into ARB.
-		RzILOpEffect *sa = SEQ2(SETG("arb", VARG("arp")),
-			SETG("arp", UN(16, insn->ops[memidx + 1].reg.num & 7)));
-		eff = eff ? SEQ2(eff, sa) : sa;
+	for (ut8 i = memidx + 1; i < insn->n_ops; i++) {
+		const C55Operand *next = &insn->ops[i];
+		if (next->kind == C55_OP_REG && next->reg.cls == C55_RC_AR) {
+			// next-ARP is a MODIFY_ARP: previous ARP is buffered into ARB.
+			RzILOpEffect *sa = SEQ2(SETG("arb", VARG("arp")), SETG("arp", UN(16, next->reg.num & 7)));
+			return eff ? SEQ2(eff, sa) : sa;
+		}
 	}
 	return eff;
 }
@@ -164,10 +165,18 @@ static RzILOpEffect *c2x_with_mem(const C55Insn *insn, ut8 memidx, RzILOpEffect 
 		c2x_ar_modify(insn, memidx));
 }
 
+// Read a status word into the local "m" and set the globals of \p sets from it. The
+// AR which ARP selects before the load is modified.
+static RzILOpEffect *c2x_load_status(const C55Insn *insn, RzILOpEffect *sets) {
+	RzILOpEffect *post = c2x_ar_post(insn, 0);
+	return SEQ2(SETL("m", c2x_mem_read(&insn->ops[0])), post ? SEQ2(post, sets) : sets);
+}
+
 // The MAC family names both a program-memory address and a data-memory operand,
 // but the two architectures spell them in opposite orders ("#pma, dma" on C2x,
 // "dma, #pma" on C5x), so each is located by role rather than by a fixed index.
-// The optional next-ARP operand is a register and so never matches either.
+// The optional next-ARP operand is a register and so never matches either. The
+// same applies to BIT and its bit code.
 static ut8 c2x_mem_opidx(const C55Insn *insn) {
 	for (ut8 i = 0; i < insn->n_ops; i++) {
 		if (insn->ops[i].kind == C55_OP_MEM) {
@@ -177,7 +186,7 @@ static ut8 c2x_mem_opidx(const C55Insn *insn) {
 	return 0;
 }
 
-static ut16 c2x_pma_opval(const C55Insn *insn) {
+static ut16 c2x_imm_opval(const C55Insn *insn) {
 	for (ut8 i = 0; i < insn->n_ops; i++) {
 		if (insn->ops[i].kind == C55_OP_IMM) {
 			return (ut16)insn->ops[i].imm;
@@ -204,6 +213,12 @@ typedef enum { CM_ASSIGN,
 	CM_SETONLY,
 	CM_NONE } c2x_cmode;
 
+// Set ACC to the local "na", or to the limit on the side of the local "oa", if the
+// local "ovn" reports an overflow and the overflow mode is on.
+static RzILOpEffect *c2x_acc_saturate(void) {
+	return SETG("acc", ITE(AND(VARG("ovm"), VARL("ovn")), ITE(SLT(VARL("oa"), SN(32, 0)), UN(32, 0x80000000), UN(32, 0x7fffffff)), VARL("na")));
+}
+
 // acc += val  (val 32-bit). Sets ACC (with OVM saturation), sticky OV and,
 // per cm, the carry. Implemented exactly as the MAME C2x core.
 static RzILOpEffect *c2x_acc_add(RzILOpPure *val, c2x_cmode cm) {
@@ -219,7 +234,7 @@ static RzILOpEffect *c2x_acc_add(RzILOpPure *val, c2x_cmode cm) {
 		SETL("na", ADD(VARL("oa"), VARL("av"))),
 		SEQ2(
 			SETL("ovn", MSB(LOGAND(LOGXOR(VARL("na"), VARL("av")), LOGXOR(VARL("oa"), VARL("na"))))),
-			SETG("acc", ITE(AND(VARG("ovm"), VARL("ovn")), ITE(SLT(VARL("oa"), SN(32, 0)), UN(32, 0x80000000), UN(32, 0x7fffffff)), VARL("na")))),
+			c2x_acc_saturate()),
 		flags);
 }
 
@@ -237,7 +252,7 @@ static RzILOpEffect *c2x_acc_sub(RzILOpPure *val, c2x_cmode cm) {
 		SETL("na", SUB(VARL("oa"), VARL("av"))),
 		SEQ2(
 			SETL("ovn", MSB(LOGAND(LOGXOR(VARL("oa"), VARL("av")), LOGXOR(VARL("oa"), VARL("na"))))),
-			SETG("acc", ITE(AND(VARG("ovm"), VARL("ovn")), ITE(SLT(VARL("oa"), SN(32, 0)), UN(32, 0x80000000), UN(32, 0x7fffffff)), VARL("na")))),
+			c2x_acc_saturate()),
 		flags);
 }
 
@@ -249,16 +264,17 @@ static RzILOpPure *c2x_pshift(void) {
 				SHIFTR(MSB(VARG("p")), VARG("p"), UN(6, 6)))));
 }
 
-// 13-bit sign-extended MPYK constant
-static st32 c2x_mpyk_imm(const C55Insn *insn) {
-	return rz_bits_sign_ext32((ut32)(insn->ops[0].imm & 0x1fff), 13);
+// Sign-extended multiplier constant: 13 bits in MPYK, 13 or 16 bits in the C5x MPY
+static st32 c2x_mpy_imm(const C55Insn *insn) {
+	return rz_bits_sign_ext32((ut32)insn->ops[0].imm, insn->ops[0].width);
 }
 
 // long (16-bit) immediate value of a Dxxx instruction, extended per SXM and
-// shifted; ANDK/ORK/XORK pass sxm_ext=false (always zero-extended).
+// shifted (by 16 in the C5x "and #lk, 16" forms); ANDK/ORK/XORK pass
+// sxm_ext=false (always zero-extended).
 static RzILOpPure *c2x_longimm(const C55Insn *insn, bool sxm_ext) {
 	ut16 imm = (ut16)(insn->ops[0].imm & 0xffff);
-	ut8 sh = (ut8)(insn->ops[1].imm & 0xf);
+	ut8 sh = (ut8)(insn->ops[1].imm & 0x1f);
 	RzILOpPure *v = sxm_ext
 		? ITE(VARG("sxm"), SN(32, (st16)imm), UN(32, imm))
 		: UN(32, imm);
@@ -272,6 +288,30 @@ static RzILOpPure *c2x_longimm(const C55Insn *insn, bool sxm_ext) {
 // addressed, so scale x2 (word code addresses up to 0x7fff fit the 16-bit PC).
 static RzILOpPure *c2x_jt(const C55Insn *insn, ut8 i) {
 	return UN(16, ((ut32)insn->ops[i].imm & 0xffff) * C2X_WORD_BYTES);
+}
+
+// Branches and calls modify AR[ARP] and ARP as specified, whether the branch is
+// taken or not. No condition depends on them, so they are modified first, because
+// nothing may follow the control effect.
+static RzILOpEffect *c2x_branch(const C55Insn *insn, RzILOpEffect *branch) {
+	RzILOpEffect *mod = insn->n_ops > 1 && insn->ops[1].kind == C55_OP_MEM ? c2x_ar_modify(insn, 1) : NULL;
+	return mod ? SEQ2(mod, branch) : branch;
+}
+
+// Push the address of the next instruction and jump. The stack holds word
+// addresses, as the program counter of the hardware does.
+static RzILOpEffect *c2x_call(const C55Insn *insn, ut64 pc, RzILOpPure *target) {
+	return SEQ3(SETG("sp", SUB(VARG("sp"), UN(16, 1))),
+		STOREW(c2x_byte(VARG("sp")), UN(16, (ut32)((pc + insn->size) / C2X_WORD_BYTES) & 0xffff)), JMP(target));
+}
+
+// Set ACC to its negation if \p cond holds. 0x80000000 has no positive counterpart:
+// it sets OV and saturates in the overflow mode.
+static RzILOpEffect *c2x_acc_negate(RzILOpBool *cond) {
+	RzILOpPure *negated = ITE(AND(VARG("ovm"), VARL("min")), UN(32, 0x7fffffff), NEG(VARG("acc")));
+	return SEQ3(SETL("min", EQ(VARG("acc"), UN(32, 0x80000000))),
+		SETG("ov", OR(VARG("ov"), VARL("min"))),
+		SETG("acc", cond ? ITE(cond, negated, VARG("acc")) : negated));
 }
 
 // add/subtract the same 8-bit immediate to/from the ARP-selected AR (ADRK/SBRK)
@@ -371,11 +411,9 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 
 	// accumulator unary
 	case C2X_INS_ABS:
-		return SEQ2(SETG("acc", ITE(SLT(VARG("acc"), SN(32, 0)), NEG(VARG("acc")), VARG("acc"))),
-			SETG("c", IL_FALSE));
+		return SEQ2(c2x_acc_negate(SLT(VARG("acc"), SN(32, 0))), SETG("c", IL_FALSE));
 	case C2X_INS_NEG:
-		return SEQ3(SETL("oa", VARG("acc")), SETG("acc", NEG(VARL("oa"))),
-			SETG("c", IS_ZERO(VARL("oa"))));
+		return SEQ2(SETG("c", IS_ZERO(VARG("acc"))), c2x_acc_negate(NULL));
 	case C2X_INS_CMPL:
 		return SETG("acc", LOGNOT(VARG("acc")));
 	case C2X_INS_SFL:
@@ -403,7 +441,7 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 	case C2X_INS_SPAC:
 		return c2x_acc_sub(c2x_pshift(), CM_ASSIGN);
 	case C2X_INS_MPYK:
-		return SETG("p", MUL(SIGNED(32, VARG("t")), SN(32, c2x_mpyk_imm(insn))));
+		return SETG("p", MUL(SIGNED(32, VARG("t")), SN(32, c2x_mpy_imm(insn))));
 	case C2X_INS_SPL:
 		return c2x_seq_post(c2x_mem_write(&insn->ops[0], CAST(16, IL_FALSE, c2x_pshift())),
 			c2x_ar_modify(insn, 0));
@@ -413,7 +451,7 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 
 	// DP-direct / indirect memory: load-accumulator family
 	case C2X_INS_LAC:
-		return c2x_with_mem(insn, 0, SETG("acc", c2x_mval(insn->ops[1].imm & 0xf, true)));
+		return c2x_with_mem(insn, 0, SETG("acc", c2x_mval(insn->ops[1].imm, true)));
 	case C2X_INS_LACT:
 		return c2x_with_mem(insn, 0, SETG("acc", SHIFTL0(ITE(VARG("sxm"), SIGNED(32, VARL("m")), UNSIGNED(32, VARL("m"))), LOGAND(VARG("t"), UN(16, 0xf)))));
 	case C2X_INS_ZALH:
@@ -423,7 +461,7 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 	case C2X_INS_ZALR:
 		return c2x_with_mem(insn, 0, SETG("acc", LOGOR(SHIFTL0(UNSIGNED(32, VARL("m")), UN(6, 16)), UN(32, 0x8000))));
 	case C2X_INS_ADD:
-		return c2x_with_mem(insn, 0, c2x_acc_add(c2x_mval(insn->ops[1].imm & 0xf, true), CM_ASSIGN));
+		return c2x_with_mem(insn, 0, c2x_acc_add(c2x_mval(insn->ops[1].imm, true), insn->ops[1].imm == 16 ? CM_SETONLY : CM_ASSIGN));
 	case C2X_INS_ADDS:
 		return c2x_with_mem(insn, 0, c2x_acc_add(c2x_mval(0, false), CM_ASSIGN));
 	case C2X_INS_ADDT:
@@ -431,7 +469,7 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 	case C2X_INS_ADDH:
 		return c2x_with_mem(insn, 0, c2x_acc_add(SHIFTL0(UNSIGNED(32, VARL("m")), UN(6, 16)), CM_SETONLY));
 	case C2X_INS_SUB:
-		return c2x_with_mem(insn, 0, c2x_acc_sub(c2x_mval(insn->ops[1].imm & 0xf, true), CM_ASSIGN));
+		return c2x_with_mem(insn, 0, c2x_acc_sub(c2x_mval(insn->ops[1].imm, true), insn->ops[1].imm == 16 ? CM_SETONLY : CM_ASSIGN));
 	case C2X_INS_SUBS:
 		return c2x_with_mem(insn, 0, c2x_acc_sub(c2x_mval(0, false), CM_ASSIGN));
 	case C2X_INS_SUBT:
@@ -439,11 +477,12 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 	case C2X_INS_SUBH:
 		return c2x_with_mem(insn, 0, c2x_acc_sub(SHIFTL0(UNSIGNED(32, VARL("m")), UN(6, 16)), CM_SETONLY));
 	case C2X_INS_ADDC:
-		return c2x_with_mem(insn, 0, SEQ6(SETL("oa", VARG("acc")), SETL("av", UNSIGNED(32, VARL("m"))), SETL("na", ADD(ADD(VARL("oa"), VARL("av")), ITE(VARG("c"), UN(32, 1), UN(32, 0)))), SETG("acc", VARL("na")), SETG("ov", OR(VARG("ov"), MSB(LOGAND(LOGXOR(VARL("na"), VARL("av")), LOGXOR(VARL("oa"), VARL("na")))))), SETG("c", ITE(EQ(VARL("na"), VARL("oa")), VARG("c"), ULT(VARL("na"), VARL("oa"))))));
+		return c2x_with_mem(insn, 0, SEQ6(SETL("oa", VARG("acc")), SETL("av", UNSIGNED(32, VARL("m"))), SETL("na", ADD(ADD(VARL("oa"), VARL("av")), ITE(VARG("c"), UN(32, 1), UN(32, 0)))), SETL("ovn", MSB(LOGAND(LOGXOR(VARL("na"), VARL("av")), LOGXOR(VARL("oa"), VARL("na"))))), SEQ2(c2x_acc_saturate(), SETG("ov", OR(VARG("ov"), VARL("ovn")))), SETG("c", ITE(EQ(VARL("na"), VARL("oa")), VARG("c"), ULT(VARL("na"), VARL("oa"))))));
 	case C2X_INS_SUBB:
-		return c2x_with_mem(insn, 0, SEQ6(SETL("oa", VARG("acc")), SETL("av", UNSIGNED(32, VARL("m"))), SETL("na", SUB(SUB(VARL("oa"), VARL("av")), ITE(VARG("c"), UN(32, 0), UN(32, 1)))), SETG("acc", VARL("na")), SETG("ov", OR(VARG("ov"), MSB(LOGAND(LOGXOR(VARL("oa"), VARL("av")), LOGXOR(VARL("oa"), VARL("na")))))), SETG("c", ITE(EQ(VARL("na"), VARL("oa")), VARG("c"), INV(ULT(VARL("oa"), VARL("na")))))));
+		return c2x_with_mem(insn, 0, SEQ6(SETL("oa", VARG("acc")), SETL("av", UNSIGNED(32, VARL("m"))), SETL("na", SUB(SUB(VARL("oa"), VARL("av")), ITE(VARG("c"), UN(32, 0), UN(32, 1)))), SETL("ovn", MSB(LOGAND(LOGXOR(VARL("oa"), VARL("av")), LOGXOR(VARL("oa"), VARL("na"))))), SEQ2(c2x_acc_saturate(), SETG("ov", OR(VARG("ov"), VARL("ovn")))), SETG("c", ITE(EQ(VARL("na"), VARL("oa")), VARG("c"), INV(ULT(VARL("oa"), VARL("na")))))));
 	case C2X_INS_SUBC:
-		return c2x_with_mem(insn, 0, SEQ6(SETL("oa", VARG("acc")), SETL("av", SHIFTL0(ITE(VARG("sxm"), SIGNED(32, VARL("m")), UNSIGNED(32, VARL("m"))), UN(6, 15))), SETL("na", SUB(VARL("oa"), VARL("av"))), SETG("ov", OR(VARG("ov"), MSB(LOGAND(LOGXOR(VARL("oa"), VARL("av")), LOGXOR(VARL("oa"), VARL("na")))))), SETG("c", INV(ULT(VARL("oa"), VARL("na")))), SETG("acc", ITE(INV(ULT(VARL("oa"), VARL("av"))), LOGOR(SHIFTL0(VARL("na"), UN(6, 1)), UN(32, 1)), SHIFTL0(VARL("oa"), UN(6, 1))))));
+		// SXM extends the divisor on the C2x only
+		return c2x_with_mem(insn, 0, SEQ6(SETL("oa", VARG("acc")), SETL("av", c2x_mval(15, insn->arch == C55_ARCH_C2X)), SETL("na", SUB(VARL("oa"), VARL("av"))), SETG("ov", OR(VARG("ov"), MSB(LOGAND(LOGXOR(VARL("oa"), VARL("av")), LOGXOR(VARL("oa"), VARL("na")))))), SETG("c", INV(ULT(VARL("oa"), VARL("na")))), SETG("acc", ITE(INV(ULT(VARL("oa"), VARL("av"))), LOGOR(SHIFTL0(VARL("na"), UN(6, 1)), UN(32, 1)), SHIFTL0(VARL("oa"), UN(6, 1))))));
 
 	// logical with memory
 	case C2X_INS_AND:
@@ -467,6 +506,9 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 	case C2X_INS_LPH:
 		return c2x_with_mem(insn, 0, SETG("p", LOGOR(LOGAND(VARG("p"), UN(32, 0xffff)), SHIFTL0(UNSIGNED(32, VARL("m")), UN(6, 16)))));
 	case C2X_INS_MPY:
+		if (insn->ops[0].kind == C55_OP_IMM) { // the C5x forms "mpy #k" and "mpy #lk"
+			return SETG("p", MUL(SIGNED(32, VARG("t")), SN(32, c2x_mpy_imm(insn))));
+		}
 		return c2x_with_mem(insn, 0, SETG("p", MUL(SIGNED(32, VARL("m")), SIGNED(32, VARG("t")))));
 	case C2X_INS_MPYU:
 		return c2x_with_mem(insn, 0, SETG("p", MUL(UNSIGNED(32, VARL("m")), UNSIGNED(32, VARG("t")))));
@@ -484,8 +526,8 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 			c2x_with_mem(insn, 0, SEQ2(SETG("t", VARL("m")), SETG("p", MUL(SIGNED(32, VARL("m")), SIGNED(32, VARL("m")))))));
 
 	// bit test
-	case C2X_INS_BIT:
-		return c2x_with_mem(insn, 0, SETG("tc", LSB(SHIFTR0(VARL("m"), UN(4, (ut32)(15 - (insn->ops[1].imm & 0xf)))))));
+	case C2X_INS_BIT: // "dma, code" on C2x, "code, dma" on C5x
+		return c2x_with_mem(insn, c2x_mem_opidx(insn), SETG("tc", LSB(SHIFTR0(VARL("m"), UN(4, (ut32)(15 - (c2x_imm_opval(insn) & 0xf)))))));
 	case C2X_INS_BITT:
 		return c2x_with_mem(insn, 0, SETG("tc", LSB(SHIFTR0(VARL("m"), SUB(UN(16, 15), LOGAND(VARG("t"), UN(16, 0xf)))))));
 
@@ -546,45 +588,42 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 
 	// control transfer
 	case C2X_INS_B:
-		return JMP(c2x_jt(insn, 0));
+		return c2x_branch(insn, JMP(c2x_jt(insn, 0)));
 	case C2X_INS_BACC:
-		return JMP(MUL(CAST(16, IL_FALSE, VARG("acc")), UN(16, 2)));
+		return JMP(MUL(CAST(16, IL_FALSE, VARG("acc")), UN(16, C2X_WORD_BYTES)));
 	case C2X_INS_CALL:
-		return SEQ3(SETG("sp", SUB(VARG("sp"), UN(16, 1))),
-			STOREW(c2x_byte(VARG("sp")), UN(16, (ut32)(pc + 2) & 0xffff)), JMP(c2x_jt(insn, 0)));
+		return c2x_branch(insn, c2x_call(insn, pc, c2x_jt(insn, 0)));
 	case C2X_INS_CALA:
-		return SEQ3(SETG("sp", SUB(VARG("sp"), UN(16, 1))),
-			STOREW(c2x_byte(VARG("sp")), UN(16, (ut32)(pc + 1) & 0xffff)), JMP(MUL(CAST(16, IL_FALSE, VARG("acc")), UN(16, 2))));
+		return c2x_call(insn, pc, MUL(CAST(16, IL_FALSE, VARG("acc")), UN(16, C2X_WORD_BYTES)));
 	case C2X_INS_RET:
 		return SEQ2(SETL("r", LOADW(16, c2x_byte(VARG("sp")))),
-			SEQ2(SETG("sp", ADD(VARG("sp"), UN(16, 1))), JMP(VARL("r"))));
+			SEQ2(SETG("sp", ADD(VARG("sp"), UN(16, 1))), JMP(MUL(VARL("r"), UN(16, C2X_WORD_BYTES)))));
 	case C2X_INS_TRAP:
-		return SEQ3(SETG("sp", SUB(VARG("sp"), UN(16, 1))),
-			STOREW(c2x_byte(VARG("sp")), UN(16, (ut32)(pc + 1) & 0xffff)), JMP(UN(16, 0x1e)));
+		return c2x_call(insn, pc, UN(16, (insn->arch == C55_ARCH_C2X ? 30 : 0x22) * C2X_WORD_BYTES));
 	case C2X_INS_BZ:
-		return BRANCH(IS_ZERO(VARG("acc")), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(IS_ZERO(VARG("acc")), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BNZ:
-		return BRANCH(NON_ZERO(VARG("acc")), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(NON_ZERO(VARG("acc")), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BGZ:
-		return BRANCH(SGT(VARG("acc"), SN(32, 0)), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(SGT(VARG("acc"), SN(32, 0)), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BLZ:
-		return BRANCH(SLT(VARG("acc"), SN(32, 0)), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(SLT(VARG("acc"), SN(32, 0)), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BGEZ:
-		return BRANCH(SGE(VARG("acc"), SN(32, 0)), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(SGE(VARG("acc"), SN(32, 0)), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BLEZ:
-		return BRANCH(SLE(VARG("acc"), SN(32, 0)), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(SLE(VARG("acc"), SN(32, 0)), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BC:
-		return BRANCH(VARG("c"), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(VARG("c"), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BNC:
-		return BRANCH(IS_ZERO(VARG("c")), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(INV(VARG("c")), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BBZ:
-		return BRANCH(IS_ZERO(VARG("tc")), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(INV(VARG("tc")), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BBNZ:
-		return BRANCH(VARG("tc"), JMP(c2x_jt(insn, 0)), NOP());
+		return c2x_branch(insn, BRANCH(VARG("tc"), JMP(c2x_jt(insn, 0)), NOP()));
 	case C2X_INS_BV:
-		return BRANCH(VARG("ov"), SEQ2(SETG("ov", IL_FALSE), JMP(c2x_jt(insn, 0))), NOP());
+		return c2x_branch(insn, BRANCH(VARG("ov"), SEQ2(SETG("ov", IL_FALSE), JMP(c2x_jt(insn, 0))), NOP()));
 	case C2X_INS_BNV:
-		return BRANCH(IS_ZERO(VARG("ov")), JMP(c2x_jt(insn, 0)), SETG("ov", IL_FALSE));
+		return c2x_branch(insn, BRANCH(INV(VARG("ov")), JMP(c2x_jt(insn, 0)), SETG("ov", IL_FALSE)));
 	case C2X_INS_BANZ: {
 		// Test the loop-counter AR (ARP-selected) before modifying it, branch
 		// while non-zero, and apply the indirect post-modify (*- decrement) plus
@@ -621,9 +660,9 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 	//      the IL tracks). LST/LST1 use IgnoreARPHack: AR is post-modified but the
 	//      next-ARP field is not applied.
 	case C2X_INS_LST:
-		return c2x_seq_post(SEQ2(SETL("m", c2x_mem_read(&insn->ops[0])), SEQ4(SETG("arp", LOGAND(SHIFTR0(VARL("m"), UN(4, 13)), UN(16, 7))), SETG("ov", LSB(SHIFTR0(VARL("m"), UN(4, 12)))), SETG("ovm", LSB(SHIFTR0(VARL("m"), UN(4, 11)))), SETG("dp", LOGAND(VARL("m"), UN(16, 0x1ff))))), c2x_ar_post(insn, 0));
+		return c2x_load_status(insn, SEQ4(SETG("arp", LOGAND(SHIFTR0(VARL("m"), UN(4, 13)), UN(16, 7))), SETG("ov", LSB(SHIFTR0(VARL("m"), UN(4, 12)))), SETG("ovm", LSB(SHIFTR0(VARL("m"), UN(4, 11)))), SETG("dp", LOGAND(VARL("m"), UN(16, 0x1ff)))));
 	case C2X_INS_LST1:
-		return c2x_seq_post(SEQ2(SETL("m", c2x_mem_read(&insn->ops[0])), SEQ6(SETG("tc", LSB(SHIFTR0(VARL("m"), UN(4, 11)))), SETG("sxm", LSB(SHIFTR0(VARL("m"), UN(4, 10)))), SETG("c", LSB(SHIFTR0(VARL("m"), UN(4, 9)))), SETG("pm", CAST(2, IL_FALSE, VARL("m"))), SETG("arp", LOGAND(SHIFTR0(VARL("m"), UN(4, 13)), UN(16, 7))), SETG("arb", LOGAND(SHIFTR0(VARL("m"), UN(4, 13)), UN(16, 7))))), c2x_ar_post(insn, 0));
+		return c2x_load_status(insn, SEQ6(SETG("tc", LSB(SHIFTR0(VARL("m"), UN(4, 11)))), SETG("sxm", LSB(SHIFTR0(VARL("m"), UN(4, 10)))), SETG("c", LSB(SHIFTR0(VARL("m"), UN(4, 9)))), SETG("pm", CAST(2, IL_FALSE, VARL("m"))), SETG("arp", LOGAND(SHIFTR0(VARL("m"), UN(4, 13)), UN(16, 7))), SETG("arb", LOGAND(SHIFTR0(VARL("m"), UN(4, 13)), UN(16, 7)))));
 	case C2X_INS_SST: {
 		RzILOpPure *st0 = LOGOR(LOGOR(LOGOR(
 						      SHIFTL0(UNSIGNED(16, VARG("arp")), UN(4, 13)),
@@ -649,12 +688,12 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 	case C2X_INS_MAC: {
 		ut8 mi = c2x_mem_opidx(insn);
 		return SEQ2(c2x_acc_add(c2x_pshift(), CM_ASSIGN),
-			c2x_with_mem(insn, mi, SEQ2(SETG("t", VARL("m")), SETG("p", MUL(SIGNED(32, VARL("m")), SIGNED(32, c2x_prog_read(c2x_pma_opval(insn))))))));
+			c2x_with_mem(insn, mi, SEQ2(SETG("t", VARL("m")), SETG("p", MUL(SIGNED(32, VARL("m")), SIGNED(32, c2x_prog_read(c2x_imm_opval(insn))))))));
 	}
 	case C2X_INS_MACD: {
 		ut8 mi = c2x_mem_opidx(insn);
 		return SEQ2(c2x_acc_add(c2x_pshift(), CM_ASSIGN),
-			c2x_with_mem(insn, mi, SEQ3(SETG("t", VARL("m")), STOREW(c2x_byte(ADD(c2x_addr(&insn->ops[mi]), UN(16, 1))), VARL("m")), SETG("p", MUL(SIGNED(32, VARL("m")), SIGNED(32, c2x_prog_read(c2x_pma_opval(insn))))))));
+			c2x_with_mem(insn, mi, SEQ3(SETG("t", VARL("m")), STOREW(c2x_byte(ADD(c2x_addr(&insn->ops[mi]), UN(16, 1))), VARL("m")), SETG("p", MUL(SIGNED(32, VARL("m")), SIGNED(32, c2x_prog_read(c2x_imm_opval(insn))))))));
 	}
 	case C2X_INS_BLKP:
 		return c2x_seq_post(c2x_mem_write(&insn->ops[1], c2x_prog_read((ut16)insn->ops[0].imm)),
@@ -671,9 +710,11 @@ RZ_IPI RzILOpEffect *c2x_lift(const C55Insn *insn, ut64 pc) {
 		return SETG("rptc", UN(16, (ut32)insn->ops[0].imm & 0xff));
 	case C2X_INS_RPT:
 		// RPTC := low byte of the addressed word (plus the AR post-modify).
-		return c2x_seq_post(SEQ2(SETL("m", c2x_mem_read(&insn->ops[0])),
-					    SETG("rptc", LOGAND(VARL("m"), UN(16, 0xff)))),
-			c2x_ar_modify(insn, 0));
+		// The counter of the C5x has 16 bits, which it also loads from a long immediate.
+		if (insn->ops[0].kind == C55_OP_IMM) {
+			return SETG("rptc", UN(16, (ut32)insn->ops[0].imm & 0xffff));
+		}
+		return c2x_with_mem(insn, 0, SETG("rptc", insn->arch == C55_ARCH_C2X ? LOGAND(VARL("m"), UN(16, 0xff)) : VARL("m")));
 	case C2X_INS_NORM: {
 		// If ACC != 0 and bit31 == bit30 it is not yet normalised: clear TC,
 		// shift ACC left one and apply the AR post-modify. Otherwise set TC.

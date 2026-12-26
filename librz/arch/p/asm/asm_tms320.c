@@ -127,6 +127,8 @@ static int tms320_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int l
 		if (desc == &c5x_arch_desc) {
 			// The C5x has its own decode front-end (real C5x encoding).
 			ok = c5x_decode(buf, len, &insn) > 0;
+		} else if (desc == &c54x_arch_desc) {
+			ok = c54x_decode(buf, len, &insn);
 		} else {
 			ok = c55_decode(desc, buf, len, &insn);
 		}

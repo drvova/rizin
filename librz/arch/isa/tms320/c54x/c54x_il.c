@@ -86,10 +86,130 @@ static bool c54x_is_acc_slice(const C55Operand *o) {
 	}
 }
 
+// 16-bit value with its bits in reverse order.
+static RzILOpPure *c54x_reverse(RzILOpPure *v) {
+#define SWAP(x, n, mask) LOGOR(LOGAND(SHIFTR0(x, UN(4, n)), UN(16, mask)), SHIFTL0(LOGAND(x, UN(16, mask)), UN(4, n)))
+	return LET("r1", v,
+		LET("r2", SWAP(VARLP("r1"), 1, 0x5555),
+			LET("r4", SWAP(VARLP("r2"), 2, 0x3333),
+				LET("r8", SWAP(VARLP("r4"), 4, 0x0f0f), SWAP(VARLP("r8"), 8, 0x00ff)))));
+#undef SWAP
+}
+
+// Circular modification (SPRU131, 5.5.3.4): ARx = circ(ARx + step). The buffer
+// has BK words and starts at a multiple of the first power of two above BK, the
+// signed step is not larger than BK. BK = 0 turns the circular modification off.
+static RzILOpPure *c54x_circular(const char *ar, RzILOpPure *step) {
+	RzILOpPure *linear = ADD(VARG(ar), VARLP("step"));
+	RzILOpPure *bk = UNSIGNED(32, VARG("bk"));
+	RzILOpPure *index = ADD(UNSIGNED(32, LOGAND(VARG(ar), VARLP("m8"))), SIGNED(32, VARLP("step")));
+	RzILOpPure *wrapped = ITE(SLT(VARLP("index"), UN(32, 0)), ADD(VARLP("index"), bk),
+		ITE(SGE(VARLP("index"), DUP(bk)), SUB(VARLP("index"), DUP(bk)), VARLP("index")));
+	RzILOpPure *circular = LOGOR(LOGAND(VARG(ar), LOGNOT(VARLP("m8"))), LOGAND(UNSIGNED(16, wrapped), VARLP("m8")));
+#define SMEAR(x, n) LOGOR(x, SHIFTR0(x, UN(4, n)))
+	return LET("step", step,
+		ITE(IS_ZERO(VARG("bk")), linear,
+			LET("m1", SMEAR(VARG("bk"), 1),
+				LET("m2", SMEAR(VARLP("m1"), 2),
+					LET("m4", SMEAR(VARLP("m2"), 4),
+						LET("m8", SMEAR(VARLP("m4"), 8), LET("index", index, circular)))))));
+#undef SMEAR
+}
+
+// Value of the auxiliary register after the modification which memory operand `m`
+// asks for, or NULL if it asks for none. An access to a long word (words == 2)
+// steps by two (SPRU131, Table 5-4).
+static RzILOpPure *c54x_modified(const C55Operand *m, ut8 words) {
+	const C55RegInfo *ri = m->kind == C55_OP_MEM ? c54x_arch_desc.reg_info(m->reg.cls, m->reg.num, C55_SUB_NONE) : NULL;
+	if (!ri) {
+		return NULL;
+	}
+	const char *ar = ri->il_var;
+	switch (m->amode) {
+	case C55_AM_PREINC:
+	case C55_AM_POSTINC:
+		return m->circular ? c54x_circular(ar, UN(16, words)) : ADD(VARG(ar), UN(16, words));
+	case C55_AM_POSTDEC:
+		return m->circular ? c54x_circular(ar, SN(16, -words)) : SUB(VARG(ar), UN(16, words));
+	case C55_AM_POSTADD:
+		return m->circular ? c54x_circular(ar, VARG("ar0")) : ADD(VARG(ar), VARG("ar0"));
+	case C55_AM_POSTSUB:
+		return m->circular ? c54x_circular(ar, NEG(VARG("ar0"))) : SUB(VARG(ar), VARG("ar0"));
+	case C55_AM_BITREV: // the carry propagates to the right
+		return c54x_reverse(ADD(c54x_reverse(VARG(ar)), c54x_reverse(VARG("ar0"))));
+	case C55_AM_BITREV_SUB:
+		return c54x_reverse(SUB(c54x_reverse(VARG(ar)), c54x_reverse(VARG("ar0"))));
+	case C55_AM_CONST_IDX_PRE:
+		return m->circular ? c54x_circular(ar, SN(16, m->disp)) : ADD(VARG(ar), SN(16, m->disp));
+	default:
+		return NULL;
+	}
+}
+
+// Modification of the auxiliary register of `o`, or NULL if there is none.
+static RzILOpEffect *c54x_post_words(const C55Operand *o, ut8 words) {
+	RzILOpPure *v = c54x_modified(o, words);
+	return v ? SETG(c54x_arch_desc.reg_info(o->reg.cls, o->reg.num, C55_SUB_NONE)->il_var, v) : NULL;
+}
+
+static RzILOpEffect *c54x_post(const C55Operand *o) {
+	return c54x_post_words(o, 1);
+}
+
+// Word address of memory operand `m`; all addresses wrap around at 16 bits.
+static RzILOpPure *c54x_word_addr(const C55Operand *m, ut8 words) {
+	switch (m->amode) {
+	case C55_AM_ABS16: return UN(16, m->disp);
+	case C55_AM_MMR: return UN(16, m->abs_addr);
+	case C55_AM_DIRECT: {
+		// relative to SP in the compiler mode (CPL, bit 14 of ST1), else in page DP
+		RzILOpPure *paged = LOGOR(SHIFTL0(LOGAND(VARG("dp"), UN(16, 0x1ff)), UN(8, 7)), UN(16, m->disp));
+		return ITE(NON_ZERO(LOGAND(VARG("st1"), UN(16, 0x4000))), ADD(VARG("sp"), UN(16, m->disp)), paged);
+	}
+	case C55_AM_PREINC:
+	case C55_AM_CONST_IDX_PRE: return c54x_modified(m, words);
+	default: break;
+	}
+	const char *ar = c54x_arch_desc.reg_info(m->reg.cls, m->reg.num, C55_SUB_NONE)->il_var;
+	return m->amode == C55_AM_CONST_IDX ? ADD(VARG(ar), SN(16, m->disp)) : VARG(ar);
+}
+
+// The VM runs in the byte address space; program and data memory share it.
+static RzILOpPure *c54x_byte_addr(RzILOpPure *word_addr) {
+	return MUL(UNSIGNED(24, word_addr), UN(24, C54X_WORD_BYTES));
+}
+
+static RzILOpPure *c54x_ea(const C55Operand *m) {
+	return c54x_byte_addr(c54x_word_addr(m, 1));
+}
+
+// Byte addresses of the high and the low word of a long memory operand. The first
+// word accessed is the high one; the other one is above an even and below an odd
+// address (SPRU131, 5.8).
+static RzILOpPure *c54x_long_ea(const C55Operand *m, bool high) {
+	RzILOpPure *addr = c54x_word_addr(m, 2);
+	return c54x_byte_addr(high ? addr : LOGXOR(addr, UN(16, 1)));
+}
+
+// 32-bit value of a long memory operand.
+static RzILOpPure *c54x_read_long(const C55Operand *m) {
+	RzILOpPure *hi = UNSIGNED(32, LOADW(16, c54x_long_ea(m, true)));
+	RzILOpPure *lo = UNSIGNED(32, LOADW(16, c54x_long_ea(m, false)));
+	return LOGOR(SHIFTL0(hi, UN(8, 16)), lo);
+}
+
+static RzILOpPure *c54x_read(const C55Operand *o) {
+	return o->kind == C55_OP_MEM ? LOADW(16, c54x_ea(o)) : c55_read(&c54x_arch_desc, o);
+}
+
+static RzILOpEffect *c54x_write(const C55Operand *o, RzILOpPure *v) {
+	return o->kind == C55_OP_MEM ? STOREW(c54x_ea(o), v) : c55_write(&c54x_arch_desc, o, v);
+}
+
 // Read `o` as a 40-bit accumulator-width value: accumulators come back as-is,
 // narrower operands (Smem / MMR / immediate) are sign- (sx) or zero-extended.
 static RzILOpPure *c54x_val40(const C55Operand *o, bool sx) {
-	RzILOpPure *v = c55_read(&c54x_arch_desc, o);
+	RzILOpPure *v = c54x_read(o);
 	if (!v) {
 		return NULL;
 	}
@@ -110,24 +230,14 @@ static RzILOpPure *c54x_acc_hi(const C55Operand *o) {
 	return v ? CAST(16, IL_FALSE, SHIFTR(IL_FALSE, VARG(v), UN(8, 16))) : NULL;
 }
 
-// Byte effective address of a (generic-mode) memory operand.
-static RzILOpPure *c54x_ea(const C55Operand *m) {
-	return c55_generic_ea(&c54x_arch_desc, m);
+// Read the word at the top of the stack into local `name` and pop it.
+static RzILOpEffect *c54x_pop(const char *name) {
+	return SEQ2(SETL(name, LOADW(16, c54x_byte_addr(VARG("sp")))), SETG("sp", ADD(VARG("sp"), UN(16, 1))));
 }
 
-// Byte address of the current stack top: SP is a 16-bit word pointer.
-// Program addresses count 16-bit words; the VM runs in the byte address space.
-#define C54X_WORD_BYTES 2
-
-static RzILOpPure *c54x_sp_ea(void) {
-	return MUL(UNSIGNED(24, VARG("sp")), UN(24, C54X_WORD_BYTES));
-}
-
-// Byte address of a program-memory word address (program memory is word-
-// addressed; the IL byte-address space scales each word to two units). The
-// C54x program and data spaces share this unified IL address space.
-static RzILOpPure *c54x_prog_ea(RzILOpPure *word_addr) {
-	return MUL(UNSIGNED(24, word_addr), UN(24, C54X_WORD_BYTES));
+// Return to the program word address at the top of the stack.
+static RzILOpEffect *c54x_return(void) {
+	return SEQ2(c54x_pop("ret"), JMP(c54x_byte_addr(VARL("ret"))));
 }
 
 // Append up to two (possibly NULL) post-modify effects after a core effect.
@@ -259,10 +369,13 @@ static RzILOpEffect *c54x_field_write(const char *reg, ut8 lo, ut8 width, RzILOp
 // ST0 holds (high to low) ARP, TC, C, OVA, OVB, DP; ST1 holds BRAF, CPL, XF,
 // HM, INTM, OVM, SXM, C16, FRCT, CMPT, ASM. Only the addressable flag bits are
 // named here; C and TC live in ST0, the mode bits in ST1.
-#define C54X_F_OVB 9
-#define C54X_F_OVA 10
-#define C54X_F_C   11
-#define C54X_F_TC  12
+#define C54X_F_OVB  9
+#define C54X_F_OVA  10
+#define C54X_F_C    11
+#define C54X_F_TC   12
+#define C54X_F_FRCT 6
+#define C54X_F_C16  7
+#define C54X_F_INTM 11
 
 // Read status flag `bit` of 16-bit register `reg` as a Bool.
 static RzILOpBool *c54x_flag_bool(const char *reg, ut8 bit) {
@@ -288,6 +401,11 @@ static RzILOpEffect *c54x_flag_off(const char *reg, ut8 bit) {
 static RzILOpEffect *c54x_flag_assign(const char *reg, ut8 bit, RzILOpBool *cond) {
 	RzILOpPure *cleared = LOGAND(VARG(reg), UN(16, (ut16) ~(1u << bit)));
 	return SETG(reg, LOGOR(cleared, ITE(cond, UN(16, (ut16)(1u << bit)), UN(16, 0))));
+}
+
+// A(32-16), the part of A which feeds the multiplier, as a 40-bit value.
+static RzILOpPure *c54x_a_high(void) {
+	return SIGNED(40, UNSIGNED(17, SHIFTR0(VARG("a"), UN(8, 16))));
 }
 
 // Bit `pos` of a pure value as a Bool.
@@ -400,8 +518,42 @@ static bool c54x_unary_ops(const C55Insn *insn, const C55Operand **src, const C5
 }
 
 // Per-arch lifter (dispatched by c55_lift() via C55ArchDesc::lift). Returns the
+// The product in the scale of the multiplier: the fractional mode shifts it to the left.
+static RzILOpPure *c54x_product(RzILOpPure *x, RzILOpPure *y) {
+	return SHIFTL0(MUL(x, y), ITE(c54x_flag_bool("st1", C54X_F_FRCT), UN(8, 1), UN(8, 0)));
+}
+
+// Multiplication of T (or, in the SQUR family, of Smem itself) by Smem, whose product
+// is stored in the accumulator, added to it or subtracted from it.
+static RzILOpEffect *c54x_multiply_smem(const C55Insn *insn) {
+	const C55Operand *m = &insn->ops[0], *acc = &insn->ops[1];
+	if (insn->n_ops != 2 || m->kind != C55_OP_MEM || !c54x_is_acc(acc)) {
+		return NULL;
+	}
+	const char *d = c54x_ilvar(acc);
+	const bool square = insn->id == C54X_INS_SQUR || insn->id == C54X_INS_SQURA || insn->id == C54X_INS_SQURS;
+	RzILOpPure *product = insn->id == C54X_INS_MPYU
+		? c54x_product(UNSIGNED(40, VARG("t")), UNSIGNED(40, VARL("m")))
+		: c54x_product(SIGNED(40, square ? VARL("m") : VARG("t")), SIGNED(40, VARL("m")));
+	switch (insn->id) {
+	case C54X_INS_MAC:
+	case C54X_INS_SQURA:
+		product = ADD(VARG(d), product);
+		break;
+	case C54X_INS_MAS:
+	case C54X_INS_SQURS:
+		product = SUB(VARG(d), product);
+		break;
+	default:
+		break;
+	}
+	RzILOpEffect *core = SEQ2(SETL("m", c54x_read(m)), SETG(d, product));
+	return c54x_seq_post(square ? SEQ2(core, SETG("t", VARL("m"))) : core, c54x_post(m), NULL);
+}
+
 // RzIL effect for `insn`, or NULL if the instruction (or this form of it) is not
-// yet lifted, in which case the shared lifter leaves op->il_op unset. Only the
+// yet lifted. The shared C55x lifter does not know the accumulators and T of the
+// C54x, so nothing may fall back to it. Only the
 // no-shift forms are modelled for now; shift/round/saturate variants return
 // NULL. Dispatch is on insn->id (C54X_INS_*).
 RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
@@ -418,9 +570,15 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 
 	switch (insn->id) {
 	case C54X_INS_NOP:
-	case C54X_INS_MAR: // modify-AR: pointer post-modify only; no modelled data effect
-	case C54X_INS_DELAY: // single-word memory delay; no data-flow effect modelled
 		return NOP();
+
+	// These only modify the auxiliary register: the repetition is control flow that
+	// the IL of a single instruction cannot express.
+	case C54X_INS_MAR:
+	case C54X_INS_RPT: {
+		RzILOpEffect *post = c54x_post(&insn->ops[0]);
+		return post ? post : NOP();
+	}
 
 	// loads into ACx
 	case C54X_INS_LD:
@@ -435,14 +593,14 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 			if (kw == 0 || kw == 1) {
 				RzILOpPure *amt = kw == 0 ? c54x_ts_amount() : c54x_asm_amount();
 				RzILOpPure *sh = c54x_var_shift(c54x_val40(lo[0], true), amt, true);
-				return c54x_seq_post(SETG(c54x_ilvar(lo[2]), sh), c55_post_effect(a, lo[0]), NULL);
+				return c54x_seq_post(SETG(c54x_ilvar(lo[2]), sh), c54x_post(lo[0]), NULL);
 			}
 		}
 		// status-field form: ld value, DP/ASM/ARP
 		if (ln == 2) {
 			int kw = c54x_kw_id(lo[1]);
 			if (kw >= 0) {
-				RzILOpPure *src = c55_read(a, lo[0]);
+				RzILOpPure *src = c54x_read(lo[0]);
 				if (!src) {
 					return NULL;
 				}
@@ -457,26 +615,30 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 					rz_il_op_pure_free(src); // TS cannot be a destination
 					return NULL;
 				}
-				return c54x_seq_post(core, c55_post_effect(a, lo[0]), NULL);
+				return c54x_seq_post(core, c54x_post(lo[0]), NULL);
 			}
 		}
 		if (!c54x_alu_ops(insn, &value, &shift, &base, &dst)) {
 			return NULL;
 		}
 		if (c54x_is_acc(dst)) {
-			// LD sign-extends the source; LDU/LDR/LDM zero-extend it (LDM thereby
-			// clears ACx[39:16], the documented "load MMR" behaviour). The
-			// optional SHIFT is applied in the 40-bit domain. LD does not
-			// accumulate, so `base` is unused.
-			bool sx = insn->id == C54X_INS_LD;
+			// LD and LDR sign-extend the source; LDU/LDM zero-extend it (LDM
+			// thereby clears ACx[39:16], the documented "load MMR" behaviour).
+			// The optional SHIFT is applied in the 40-bit domain; LDR loads the
+			// high word and rounds it. LD does not accumulate, so `base` is
+			// unused.
+			bool sx = insn->id == C54X_INS_LD || insn->id == C54X_INS_LDR;
 			RzILOpPure *v = c54x_apply_shift(c54x_val40(value, sx), shift, sx);
+			if (v && insn->id == C54X_INS_LDR) {
+				v = ADD(SHIFTL0(v, UN(8, 16)), UN(40, 0x8000));
+			}
 			RzILOpEffect *core = v ? SETG(c54x_ilvar(dst), v) : NULL;
-			return c54x_seq_post(core, c55_post_effect(a, value), NULL);
+			return c54x_seq_post(core, c54x_post(value), NULL);
 		}
 		// Non-accumulator destination (e.g. ld #k, dp): plain 16-bit move.
-		RzILOpPure *v = c55_read(a, value);
-		RzILOpEffect *core = v ? c55_write(a, dst, v) : NULL;
-		return c54x_seq_post(core, c55_post_effect(a, value), NULL);
+		RzILOpPure *v = c54x_read(value);
+		RzILOpEffect *core = v ? c54x_write(dst, v) : NULL;
+		return c54x_seq_post(core, c54x_post(value), NULL);
 	}
 
 	// ACx arithmetic / logic
@@ -490,11 +652,11 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if ((insn->id == C54X_INS_ADD || insn->id == C54X_INS_SUB) &&
 			c54x_ops(insn, du, 6) == 3 && du[0]->kind == C55_OP_MEM &&
 			du[1]->kind == C55_OP_MEM && c54x_is_acc(du[2])) {
-			RzILOpPure *x = SHIFTL0(SIGNED(40, c55_read(a, du[0])), UN(8, 16));
-			RzILOpPure *y = SHIFTL0(SIGNED(40, c55_read(a, du[1])), UN(8, 16));
+			RzILOpPure *x = SHIFTL0(SIGNED(40, c54x_read(du[0])), UN(8, 16));
+			RzILOpPure *y = SHIFTL0(SIGNED(40, c54x_read(du[1])), UN(8, 16));
 			RzILOpPure *res = insn->id == C54X_INS_ADD ? ADD(x, y) : SUB(x, y);
 			return c54x_seq_post(SETG(c54x_ilvar(du[2]), res),
-				c55_post_effect(a, du[0]), c55_post_effect(a, du[1]));
+				c54x_post(du[0]), c54x_post(du[1]));
 		}
 		// register-shift form: add/sub value, TS/ASM, acc
 		if ((insn->id == C54X_INS_ADD || insn->id == C54X_INS_SUB) &&
@@ -505,7 +667,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 				RzILOpPure *sh = c54x_var_shift(c54x_val40(du[0], true), amt, true);
 				const char *d = c54x_ilvar(du[2]);
 				RzILOpPure *r = insn->id == C54X_INS_ADD ? ADD(VARG(d), sh) : SUB(VARG(d), sh);
-				return c54x_seq_post(SETG(d, r), c55_post_effect(a, du[0]), NULL);
+				return c54x_seq_post(SETG(d, r), c54x_post(du[0]), NULL);
 			}
 		}
 		if (!c54x_alu_ops(insn, &value, &shift, &base, &dst) ||
@@ -530,7 +692,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		case C54X_INS_OR: res = LOGOR(VARG(b), src); break;
 		default: res = LOGXOR(VARG(b), src); break;
 		}
-		return c54x_seq_post(SETG(d, res), c55_post_effect(a, value), NULL);
+		return c54x_seq_post(SETG(d, res), c54x_post(value), NULL);
 	}
 
 	// stores from ACx
@@ -540,8 +702,8 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
 		}
-		RzILOpPure *v = c55_read(a, op[0]);
-		return v ? c55_write(a, op[1], v) : NULL;
+		RzILOpPure *v = c54x_read(op[0]);
+		return v ? c54x_seq_post(c54x_write(op[1], v), c54x_post(op[1]), NULL) : NULL;
 	}
 
 	// memory-to-memory move (both operands are real data/MMR locations)
@@ -551,9 +713,9 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
 		}
-		RzILOpPure *v = c55_read(a, op[0]);
-		RzILOpEffect *core = v ? c55_write(a, op[1], v) : NULL;
-		return c54x_seq_post(core, c55_post_effect(a, op[0]), c55_post_effect(a, op[1]));
+		RzILOpPure *v = c54x_read(op[0]);
+		RzILOpEffect *core = v ? c54x_write(op[1], v) : NULL;
+		return c54x_seq_post(core, c54x_post(op[0]), c54x_post(op[1]));
 	}
 
 	// moves where one operand is an absolute 16-bit data address (dmad)
@@ -569,35 +731,46 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		bool src_abs = op[0]->kind == C55_OP_IMM && op[0]->addr;
 		if (dst_abs) {
 			// data[dmad] = Smem/MMR
-			RzILOpPure *ea = MUL(UNSIGNED(24, UN(16, (ut16)op[1]->imm)), UN(24, C54X_WORD_BYTES));
-			RzILOpPure *v = c55_read(a, op[0]);
+			RzILOpPure *ea = c54x_byte_addr(UN(16, (ut16)op[1]->imm));
+			RzILOpPure *v = c54x_read(op[0]);
 			RzILOpEffect *core = v ? STOREW(ea, v) : (rz_il_op_pure_free(ea), (RzILOpEffect *)NULL);
-			return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
+			return c54x_seq_post(core, c54x_post(op[0]), NULL);
 		}
 		if (src_abs) {
 			// Smem/MMR = data[dmad]
-			RzILOpPure *ea = MUL(UNSIGNED(24, UN(16, (ut16)op[0]->imm)), UN(24, C54X_WORD_BYTES));
-			RzILOpEffect *core = c55_write(a, op[1], LOADW(16, ea));
-			return c54x_seq_post(core, c55_post_effect(a, op[1]), NULL);
+			RzILOpPure *ea = c54x_byte_addr(UN(16, (ut16)op[0]->imm));
+			RzILOpEffect *core = c54x_write(op[1], LOADW(16, ea));
+			return c54x_seq_post(core, c54x_post(op[1]), NULL);
 		}
 		return NULL;
 	}
 
 	// double (32-bit) load/store: high word low
 	case C54X_INS_DLD: {
-		// dld Lmem, ACx : ACx = sign_extend((mem[ea] << 16) | mem[ea+1word]).
+		// dld Lmem, ACx : ACx = sign_extend(Lmem)
 		const C55Operand *op[6];
 		if (c54x_ops(insn, op, 6) != 2 || !c54x_is_acc(op[1])) {
 			return NULL;
 		}
-		RzILOpPure *hi = UNSIGNED(32, LOADW(16, c54x_ea(op[0])));
-		RzILOpPure *lo = UNSIGNED(32, LOADW(16, ADD(c54x_ea(op[0]), UN(24, C54X_WORD_BYTES))));
-		RzILOpPure *v32 = LOGOR(SHIFTL(IL_FALSE, hi, UN(8, 16)), lo);
-		RzILOpEffect *core = SETG(c54x_ilvar(op[1]), SIGNED(40, v32));
-		return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
+		RzILOpEffect *core = SETG(c54x_ilvar(op[1]), SIGNED(40, c54x_read_long(op[0])));
+		return c54x_seq_post(core, c54x_post_words(op[0], 2), NULL);
+	}
+	case C54X_INS_DADST: {
+		// dadst Lmem, ACx : add T:T, or in the dual 16-bit mode (C16) add T to the
+		// high half with the guard bits and subtract it from the low half
+		const C55Operand *op[6];
+		if (c54x_ops(insn, op, 6) != 2 || !c54x_is_acc(op[1])) {
+			return NULL;
+		}
+		RzILOpPure *twice = ADD(SIGNED(40, VARL("l")), SIGNED(40, APPEND(VARG("t"), VARG("t"))));
+		RzILOpPure *high = ADD(SIGNED(24, UNSIGNED(16, SHIFTR0(VARL("l"), UN(8, 16)))), SIGNED(24, VARG("t")));
+		RzILOpPure *dual = APPEND(high, SUB(UNSIGNED(16, VARL("l")), VARG("t")));
+		RzILOpEffect *core = SEQ2(SETL("l", c54x_read_long(op[0])),
+			SETG(c54x_ilvar(op[1]), ITE(c54x_flag_bool("st1", C54X_F_C16), dual, twice)));
+		return c54x_seq_post(core, c54x_post_words(op[0], 2), NULL);
 	}
 	case C54X_INS_DST: {
-		// dst ACx, Lmem : mem[ea] = ACx[31:16]; mem[ea+1word] = ACx[15:0].
+		// dst ACx, Lmem : Lmem = ACx[31:0]
 		const C55Operand *op[6];
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
@@ -608,9 +781,8 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 			rz_il_op_pure_free(lo);
 			return NULL;
 		}
-		RzILOpEffect *core = SEQ2(STOREW(c54x_ea(op[1]), hi),
-			STOREW(ADD(c54x_ea(op[1]), UN(24, C54X_WORD_BYTES)), lo));
-		return c54x_seq_post(core, c55_post_effect(a, op[1]), NULL);
+		RzILOpEffect *core = SEQ2(STOREW(c54x_long_ea(op[1], true), hi), STOREW(c54x_long_ea(op[1], false), lo));
+		return c54x_seq_post(core, c54x_post_words(op[1], 2), NULL);
 	}
 
 	// stack
@@ -621,11 +793,12 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 1) {
 			return NULL;
 		}
-		RzILOpPure *v = c55_read(a, op[0]);
+		RzILOpPure *v = c54x_read(op[0]);
 		if (!v) {
 			return NULL;
 		}
-		return SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, 1))), STOREW(c54x_sp_ea(), v));
+		RzILOpEffect *core = SEQ2(SETG("sp", SUB(VARG("sp"), UN(16, 1))), STOREW(c54x_byte_addr(VARG("sp")), v));
+		return c54x_seq_post(core, c54x_post(op[0]), NULL);
 	}
 	case C54X_INS_POPM:
 	case C54X_INS_POPD: {
@@ -634,15 +807,86 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 1) {
 			return NULL;
 		}
-		RzILOpEffect *load = c55_write(a, op[0], LOADW(16, c54x_sp_ea()));
-		return load ? SEQ2(load, SETG("sp", ADD(VARG("sp"), UN(16, 1)))) : NULL;
+		RzILOpEffect *load = c54x_write(op[0], LOADW(16, c54x_byte_addr(VARG("sp"))));
+		return load ? c54x_seq_post(load, SETG("sp", ADD(VARG("sp"), UN(16, 1))), c54x_post(op[0])) : NULL;
 	}
 
 	case C54X_INS_RET:
-	case C54X_INS_RETD: {
-		// pc = mem[SP]; SP += 1   (return address is a program word address)
-		RzILOpPure *target = UNSIGNED(24, LOADW(16, c54x_sp_ea()));
-		return SEQ2(SETG("sp", ADD(VARG("sp"), UN(16, 1))), JMP(target));
+	case C54X_INS_RETD:
+		return c54x_return();
+	// return from an interrupt: also enable the interrupts
+	case C54X_INS_RETE:
+	case C54X_INS_RETED:
+	case C54X_INS_RETF:
+	case C54X_INS_RETFD:
+		return SEQ2(c54x_flag_off("st1", C54X_F_INTM), c54x_return());
+	// far return: XPC, the page of 64K words, lies above PC
+	case C54X_INS_FRET:
+	case C54X_INS_FRETD:
+	case C54X_INS_FRETE:
+	case C54X_INS_FRETED: {
+		RzILOpPure *target = LOGOR(SHIFTL0(UNSIGNED(24, VARG("xpc")), UN(8, 16)), UNSIGNED(24, VARL("ret")));
+		RzILOpEffect *ret = SEQ4(c54x_pop("page"), SETG("xpc", LOGAND(VARL("page"), UN(16, 0x7f))),
+			c54x_pop("ret"), JMP(MUL(target, UN(24, C54X_WORD_BYTES))));
+		return insn->id == C54X_INS_FRETE || insn->id == C54X_INS_FRETED
+			? SEQ2(c54x_flag_off("st1", C54X_F_INTM), ret)
+			: ret;
+	}
+
+	// jump to the word address in the accumulator; the far forms take 23 bits (calls
+	// are modelled as plain jumps, like B/CALL)
+	case C54X_INS_BACC:
+	case C54X_INS_BACCD:
+	case C54X_INS_CALA:
+	case C54X_INS_CALAD:
+		return JMP(c54x_byte_addr(c54x_acc_lo(&insn->ops[0])));
+	case C54X_INS_FBACC:
+	case C54X_INS_FCALA:
+	case C54X_INS_FCALAD:
+		return JMP(MUL(UNSIGNED(24, VARG(c54x_ilvar(&insn->ops[0]))), UN(24, C54X_WORD_BYTES)));
+
+	// unconditional branch / call to a constant word address
+	case C54X_INS_B:
+	case C54X_INS_BD:
+	case C54X_INS_CALL:
+	case C54X_INS_CALLD:
+	case C54X_INS_FB:
+	case C54X_INS_FBD:
+	case C54X_INS_FCALL:
+	case C54X_INS_FCALLD:
+		return JMP(UN(24, ((ut32)insn->ops[0].imm * C54X_WORD_BYTES) & 0xffffff));
+
+	case C54X_INS_MPY:
+	case C54X_INS_MPYU:
+	case C54X_INS_MAC:
+	case C54X_INS_MAS:
+	case C54X_INS_SQURA:
+	case C54X_INS_SQURS:
+		return c54x_multiply_smem(insn);
+
+	// multiply by the high part of A
+	case C54X_INS_MPYA:
+	case C54X_INS_SQUR:
+	case C54X_INS_MACA:
+	case C54X_INS_MACAR:
+	case C54X_INS_MASA:
+	case C54X_INS_MASAR: {
+		if (insn->ops[0].kind != C55_OP_REG) {
+			return insn->id == C54X_INS_SQUR ? c54x_multiply_smem(insn) : NULL;
+		}
+		const char *d = c54x_ilvar(&insn->ops[insn->n_ops - 1]);
+		RzILOpPure *factor = insn->id == C54X_INS_SQUR ? c54x_a_high() : SIGNED(40, VARG("t"));
+		RzILOpPure *product = c54x_product(factor, c54x_a_high());
+		if (insn->id == C54X_INS_MPYA || insn->id == C54X_INS_SQUR) {
+			return SETG(d, product);
+		}
+		const char *s = c54x_ilvar(&insn->ops[1]);
+		bool subtract = insn->id == C54X_INS_MASA || insn->id == C54X_INS_MASAR;
+		RzILOpPure *res = subtract ? SUB(VARG(s), product) : ADD(VARG(s), product);
+		if (insn->id == C54X_INS_MACAR || insn->id == C54X_INS_MASAR) {
+			res = LOGAND(ADD(res, UN(40, 0x8000)), UN(40, 0xffffff0000ULL));
+		}
+		return SETG(d, res);
 	}
 
 	// status-register bit set / clear
@@ -690,7 +934,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 			return NULL;
 		}
 		const char *d = c54x_ilvar(op[1]);
-		RzILOpPure *mem = c55_read(a, op[0]);
+		RzILOpPure *mem = c54x_read(op[0]);
 		if (!d || !mem) {
 			rz_il_op_pure_free(mem);
 			return NULL;
@@ -698,10 +942,10 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		RzILOpPure *res;
 		switch (insn->id) {
 		case C54X_INS_ADDC: // src + Smem + C
-			res = ADD(ADD(VARG(d), SIGNED(40, mem)), c54x_flag_val("st0", C54X_F_C, 40));
+			res = ADD(ADD(VARG(d), UNSIGNED(40, mem)), c54x_flag_val("st0", C54X_F_C, 40));
 			break;
 		case C54X_INS_SUBB: // src - Smem - ~C
-			res = SUB(SUB(VARG(d), SIGNED(40, mem)),
+			res = SUB(SUB(VARG(d), UNSIGNED(40, mem)),
 				BOOL_TO_BV(INV(c54x_flag_bool("st0", C54X_F_C)), 40));
 			break;
 		case C54X_INS_ADDS: // src + uns(Smem)  (sign-extension suppressed)
@@ -711,7 +955,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 			res = SUB(VARG(d), UNSIGNED(40, mem));
 			break;
 		}
-		return c54x_seq_post(SETG(d, res), c55_post_effect(a, op[0]), NULL);
+		return c54x_seq_post(SETG(d, res), c54x_post(op[0]), NULL);
 	}
 
 	// memory-immediate: Smem <op>= lk
@@ -724,7 +968,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
 		}
-		RzILOpPure *cur = c55_read(a, op[1]), *imm = c55_read(a, op[0]);
+		RzILOpPure *cur = c54x_read(op[1]), *imm = c54x_read(op[0]);
 		if (!cur || !imm) {
 			rz_il_op_pure_free(cur);
 			rz_il_op_pure_free(imm);
@@ -737,8 +981,8 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		case C54X_INS_ORM: res = LOGOR(cur, imm); break;
 		default: res = LOGXOR(cur, imm); break;
 		}
-		RzILOpEffect *core = c55_write(a, op[1], res);
-		return c54x_seq_post(core, c55_post_effect(a, op[1]), NULL);
+		RzILOpEffect *core = c54x_write(op[1], res);
+		return c54x_seq_post(core, c54x_post(op[1]), NULL);
 	}
 
 	// compares and bit tests that set TC
@@ -749,7 +993,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
 		}
-		RzILOpPure *mem = c55_read(a, op[0]), *imm = c55_read(a, op[1]);
+		RzILOpPure *mem = c54x_read(op[0]), *imm = c54x_read(op[1]);
 		if (!mem || !imm) {
 			rz_il_op_pure_free(mem);
 			rz_il_op_pure_free(imm);
@@ -757,7 +1001,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		}
 		RzILOpBool *tc = insn->id == C54X_INS_CMPM ? EQ(mem, imm) : NON_ZERO(LOGAND(mem, imm));
 		RzILOpEffect *core = c54x_flag_assign("st0", C54X_F_TC, tc);
-		return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
+		return c54x_seq_post(core, c54x_post(op[0]), NULL);
 	}
 
 	case C54X_INS_CMPR: {
@@ -766,7 +1010,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
 		}
-		RzILOpPure *arx = c55_read(a, op[1]);
+		RzILOpPure *arx = c54x_read(op[1]);
 		if (!arx) {
 			return NULL;
 		}
@@ -786,14 +1030,14 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
 		}
-		RzILOpPure *mem = c55_read(a, op[0]);
+		RzILOpPure *mem = c54x_read(op[0]);
 		if (!mem) {
 			return NULL;
 		}
 		ut8 pos = (ut8)(15 - (op[1]->imm & 0xf));
 		RzILOpBool *tc = NON_ZERO(LOGAND(SHIFTR0(mem, UN(16, pos)), UN(16, 1)));
 		RzILOpEffect *core = c54x_flag_assign("st0", C54X_F_TC, tc);
-		return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
+		return c54x_seq_post(core, c54x_post(op[0]), NULL);
 	}
 
 	case C54X_INS_BITT: {
@@ -802,14 +1046,14 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 1) {
 			return NULL;
 		}
-		RzILOpPure *mem = c55_read(a, op[0]);
+		RzILOpPure *mem = c54x_read(op[0]);
 		if (!mem) {
 			return NULL;
 		}
 		RzILOpPure *pos = SUB(UN(16, 15), LOGAND(VARG("t"), UN(16, 0xf)));
 		RzILOpBool *tc = NON_ZERO(LOGAND(SHIFTR0(mem, pos), UN(16, 1)));
 		RzILOpEffect *core = c54x_flag_assign("st0", C54X_F_TC, tc);
-		return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
+		return c54x_seq_post(core, c54x_post(op[0]), NULL);
 	}
 
 	// max / min of the two accumulators into the named one
@@ -869,7 +1113,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 			return NULL;
 		}
 		const char *d = c54x_ilvar(op[1]);
-		RzILOpPure *mem = c55_read(a, op[0]);
+		RzILOpPure *mem = c54x_read(op[0]);
 		if (!d || !mem) {
 			rz_il_op_pure_free(mem);
 			return NULL;
@@ -879,7 +1123,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		RzILOpPure *res = ITE(SGE(VARL("diff"), UN(40, 0)),
 			LOGOR(SHIFTL0(VARL("diff"), UN(8, 1)), UN(40, 1)),
 			SHIFTL0(VARG(d), UN(8, 1)));
-		return c54x_seq_post(SEQ2(grab, SETG(d, res)), c55_post_effect(a, op[0]), NULL);
+		return c54x_seq_post(SEQ2(grab, SETG(d, res)), c54x_post(op[0]), NULL);
 	}
 
 	// arithmetic / logical accumulator shift by a signed count
@@ -896,12 +1140,15 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (!s || !dv || !c54x_is_acc(dop)) {
 			return NULL;
 		}
-		// SFTA shifts arithmetically (sign-filled right), SFTL logically.
-		RzILOpPure *res = c54x_apply_shift(VARG(s), op[1], insn->id == C54X_INS_SFTA);
-		return SETG(dv, res);
+		// SFTA shifts arithmetically (sign-filled right). SFTL shifts the low 32
+		// bits logically and clears the guard bits.
+		if (insn->id == C54X_INS_SFTA) {
+			return SETG(dv, c54x_apply_shift(VARG(s), op[1], true));
+		}
+		return SETG(dv, UNSIGNED(40, c54x_apply_shift(UNSIGNED(32, VARG(s)), op[1], false)));
 	}
 
-	// normalize: shift src left by the (signed) exponent in T
+	// normalize: shift src left by the signed exponent in T(5-0)
 	case C54X_INS_NORM: {
 		const C55Operand *src, *d;
 		if (!c54x_unary_ops(insn, &src, &d)) {
@@ -911,11 +1158,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (!s || !dv) {
 			return NULL;
 		}
-		// T >= 0: shift left by T; T < 0: shift arithmetic-right by |T|.
-		RzILOpPure *res = ITE(SGE(VARG("t"), UN(16, 0)),
-			SHIFTL0(VARG(s), VARG("t")),
-			SHIFTRA(VARG(s), NEG(VARG("t"))));
-		return SETG(dv, res);
+		return SETG(dv, c54x_var_shift(VARG(s), c54x_ts_amount(), true));
 	}
 
 	// shift-conditional: normalize the accumulator by one bit, recording in TC
@@ -925,11 +1168,12 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 			return NULL;
 		}
 		const char *d = c54x_ilvar(op[0]);
-		// redundant sign (bit31 == bit30): shift left 1 and clear TC; else set TC.
-		RzILOpPure *res = ITE(INV(XOR(c54x_bit(VARL("v"), 31), c54x_bit(VARL("v"), 30))),
-			SHIFTL0(VARL("v"), UN(8, 1)), VARL("v"));
-		return SEQ3(SETL("v", VARG(d)), SETG(d, res),
-			c54x_flag_assign("st0", C54X_F_TC, XOR(c54x_bit(VARL("v"), 31), c54x_bit(VARL("v"), 30))));
+		// redundant sign (bit31 == bit30): shift left 1 and clear TC; else, or for
+		// zero, set TC.
+		RzILOpBool *normal = OR(IS_ZERO(VARL("v")), XOR(c54x_bit(VARL("v"), 31), c54x_bit(VARL("v"), 30)));
+		return SEQ4(SETL("v", VARG(d)), SETL("normal", normal),
+			SETG(d, ITE(VARL("normal"), VARL("v"), SHIFTL0(VARL("v"), UN(8, 1)))),
+			c54x_flag_assign("st0", C54X_F_TC, VARL("normal")));
 	}
 
 	// store of T / TRN / #lk into Smem, plus the C54x parallel "ST ACx, Ymem ||
@@ -946,27 +1190,29 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 			}
 			// ST part: Ymem = (ACx << ASM)[31:16] (store-high with the ASM shift)
 			RzILOpPure *sth = c54x_var_shift(VARG(c54x_ilvar(op[0])), c54x_asm_amount(), true);
-			RzILOpEffect *store = c55_write(a, op[1], CAST(16, IL_FALSE, SHIFTR0(sth, UN(8, 16))));
-			// second op: add/sub place Xmem in the high half; ld loads it there
-			// (or into T when the destination operand is T rather than an acc).
+			RzILOpEffect *store = c54x_write(op[1], CAST(16, IL_FALSE, SHIFTR0(sth, UN(8, 16))));
+			// second op: add/sub combine Xmem in the high half with the accumulator
+			// that is not the destination; ld loads it there (or into T when the
+			// destination operand is T rather than an acc). Xmem is read before the
+			// store, as both halves execute in parallel.
 			RzILOpEffect *second;
 			if (is_ld && !c54x_is_acc(op[4])) {
-				second = SETG("t", c55_read(a, op[3]));
+				second = SETG("t", VARL("x"));
 			} else {
-				const char *d = c54x_ilvar(op[4]);
-				RzILOpPure *x = SHIFTL0(SIGNED(40, c55_read(a, op[3])), UN(8, 16));
-				RzILOpPure *r = is_add ? ADD(VARG(d), x) : (is_sub ? SUB(VARG(d), x) : x);
-				second = SETG(d, r);
+				const char *other = op[4]->reg.num ? "a" : "b";
+				RzILOpPure *x = SHIFTL0(SIGNED(40, VARL("x")), UN(8, 16));
+				RzILOpPure *r = is_add ? ADD(VARG(other), x) : (is_sub ? SUB(x, VARG(other)) : x);
+				second = SETG(c54x_ilvar(op[4]), r);
 			}
-			RzILOpEffect *body = SEQ2(store, second);
-			return c54x_seq_post(body, c55_post_effect(a, op[1]), c55_post_effect(a, op[3]));
+			RzILOpEffect *body = SEQ3(SETL("x", c54x_read(op[3])), store, second);
+			return c54x_seq_post(body, c54x_post(op[1]), c54x_post(op[3]));
 		}
 		if (n != 2 || c54x_is_acc(op[0])) {
 			return NULL;
 		}
-		RzILOpPure *v = c55_read(a, op[0]);
-		RzILOpEffect *core = v ? c55_write(a, op[1], v) : NULL;
-		return c54x_seq_post(core, c55_post_effect(a, op[1]), NULL);
+		RzILOpPure *v = c54x_read(op[0]);
+		RzILOpEffect *core = v ? c54x_write(op[1], v) : NULL;
+		return c54x_seq_post(core, c54x_post(op[1]), NULL);
 	}
 
 	// store accumulator low / high word (optionally shifted) to memory or MMR
@@ -998,8 +1244,8 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		RzILOpPure *v = insn->id == C54X_INS_STH
 			? CAST(16, IL_FALSE, SHIFTR0(sh, UN(8, 16)))
 			: CAST(16, IL_FALSE, sh);
-		RzILOpEffect *core = c55_write(a, mem, v);
-		return c54x_seq_post(core, c55_post_effect(a, mem), NULL);
+		RzILOpEffect *core = c54x_write(mem, v);
+		return c54x_seq_post(core, c54x_post(mem), NULL);
 	}
 
 	// conditional stores: if the accumulator condition holds, store ACx / BRC / T
@@ -1019,19 +1265,20 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		}
 		RzILOpPure *v;
 		if (insn->id == C54X_INS_SACCD) {
-			v = c54x_acc_lo(op[0]); // ACx low word (ASM-shift not modelled)
+			// ACx << (ASM - 16)
+			v = CAST(16, IL_FALSE, SHIFTR0(c54x_var_shift(VARG(c54x_ilvar(op[0])), c54x_asm_amount(), true), UN(8, 16)));
 		} else if (insn->id == C54X_INS_SRCCD) {
 			v = VARG("brc");
 		} else {
 			v = VARG("t");
 		}
-		RzILOpEffect *store = v ? c55_write(a, mem, v) : NULL;
+		RzILOpEffect *store = v ? c54x_write(mem, v) : NULL;
 		if (!store) {
 			rz_il_op_pure_free(pred);
 			return NULL;
 		}
 		RzILOpEffect *core = BRANCH(pred, store, NOP());
-		return c54x_seq_post(core, c55_post_effect(a, mem), NULL);
+		return c54x_seq_post(core, c54x_post(mem), NULL);
 	}
 
 	// program-memory moves (program memory shares the unified IL address space)
@@ -1041,9 +1288,9 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
 		}
-		RzILOpPure *v = LOADW(16, c54x_prog_ea(UN(16, (ut16)op[0]->imm)));
-		RzILOpEffect *core = c55_write(a, op[1], v);
-		return c54x_seq_post(core, c55_post_effect(a, op[1]), NULL);
+		RzILOpPure *v = LOADW(16, c54x_byte_addr(UN(16, (ut16)op[0]->imm)));
+		RzILOpEffect *core = c54x_write(op[1], v);
+		return c54x_seq_post(core, c54x_post(op[1]), NULL);
 	}
 	case C54X_INS_MVDP: {
 		// mvdp Smem, pmad : program[pmad] = Smem
@@ -1051,9 +1298,9 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 2) {
 			return NULL;
 		}
-		RzILOpPure *v = c55_read(a, op[0]);
-		RzILOpEffect *core = v ? STOREW(c54x_prog_ea(UN(16, (ut16)op[1]->imm)), v) : NULL;
-		return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
+		RzILOpPure *v = c54x_read(op[0]);
+		RzILOpEffect *core = v ? STOREW(c54x_byte_addr(UN(16, (ut16)op[1]->imm)), v) : NULL;
+		return c54x_seq_post(core, c54x_post(op[0]), NULL);
 	}
 	case C54X_INS_READA:
 	case C54X_INS_WRITA: {
@@ -1062,27 +1309,30 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (c54x_ops(insn, op, 6) != 1) {
 			return NULL;
 		}
-		RzILOpPure *pea = c54x_prog_ea(CAST(16, IL_FALSE, VARG("a")));
+		RzILOpPure *pea = c54x_byte_addr(CAST(16, IL_FALSE, VARG("a")));
 		RzILOpEffect *core;
 		if (insn->id == C54X_INS_READA) {
-			core = c55_write(a, op[0], LOADW(16, pea));
+			core = c54x_write(op[0], LOADW(16, pea));
 		} else {
-			RzILOpPure *v = c55_read(a, op[0]);
+			RzILOpPure *v = c54x_read(op[0]);
 			core = v ? STOREW(pea, v) : (rz_il_op_pure_free(pea), (RzILOpEffect *)NULL);
 		}
-		return c54x_seq_post(core, c55_post_effect(a, op[0]), NULL);
+		return c54x_seq_post(core, c54x_post(op[0]), NULL);
 	}
 
 	// load T register with delay-line copy
-	case C54X_INS_LTD: {
-		// ltd Smem : T = Smem; mem[Smem+1] = Smem
+	case C54X_INS_LTD:
+	case C54X_INS_DELAY: {
+		// ltd Smem : T = Smem; mem[Smem+1] = Smem. delay Smem: only the copy
 		const C55Operand *op[6];
 		if (c54x_ops(insn, op, 6) != 1) {
 			return NULL;
 		}
-		RzILOpEffect *setT = SETG("t", LOADW(16, c54x_ea(op[0])));
-		RzILOpEffect *delay = STOREW(ADD(c54x_ea(op[0]), UN(24, C54X_WORD_BYTES)), LOADW(16, c54x_ea(op[0])));
-		return SEQ2(setT, delay);
+		RzILOpEffect *core = STOREW(c54x_byte_addr(ADD(c54x_word_addr(op[0], 1), UN(16, 1))), c54x_read(op[0]));
+		if (insn->id == C54X_INS_LTD) {
+			core = SEQ2(SETG("t", c54x_read(op[0])), core);
+		}
+		return c54x_seq_post(core, c54x_post(op[0]), NULL);
 	}
 
 	// stack-frame adjust: SP += signed immediate
@@ -1105,16 +1355,14 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		}
 		const C55Operand *base = op[1];
 		const C55Operand *dst = op[n - 1];
-		RzILOpPure *hi = UNSIGNED(32, LOADW(16, c54x_ea(op[0])));
-		RzILOpPure *lo = UNSIGNED(32, LOADW(16, ADD(c54x_ea(op[0]), UN(24, C54X_WORD_BYTES))));
-		RzILOpPure *m40 = SIGNED(40, LOGOR(SHIFTL0(hi, UN(8, 16)), lo));
+		RzILOpPure *m40 = SIGNED(40, c54x_read_long(op[0]));
 		const char *b = c54x_ilvar(base), *d = c54x_ilvar(dst);
 		if (!b || !d) {
 			rz_il_op_pure_free(m40);
 			return NULL;
 		}
 		RzILOpPure *res = insn->id == C54X_INS_DADD ? ADD(VARG(b), m40) : SUB(VARG(b), m40);
-		return c54x_seq_post(SETG(d, res), c55_post_effect(a, op[0]), NULL);
+		return c54x_seq_post(SETG(d, res), c54x_post_words(op[0], 2), NULL);
 	}
 
 	// repeat: only the modelable register / data effects are emitted; the loop
@@ -1128,7 +1376,8 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		}
 		return SETG(c54x_ilvar(op[0]), UN(40, 0));
 	}
-	case C54X_INS_RPTB: {
+	case C54X_INS_RPTB:
+	case C54X_INS_RPTBD: {
 		// rptb pmad : block-repeat end address + active flag (count preloaded in BRC)
 		const C55Operand *op[6];
 		if (c54x_ops(insn, op, 6) < 1) {
@@ -1169,9 +1418,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		if (!pred) {
 			return NULL;
 		}
-		RzILOpPure *target = UNSIGNED(24, LOADW(16, c54x_sp_ea()));
-		RzILOpEffect *ret = SEQ2(SETG("sp", ADD(VARG("sp"), UN(16, 1))), JMP(target));
-		return BRANCH(pred, ret, NOP());
+		return BRANCH(pred, c54x_return(), NOP());
 	}
 
 	// branch if the addressing auxiliary register is non-zero, then post-modify it
@@ -1189,7 +1436,7 @@ RZ_IPI RzILOpEffect *c54x_lift(const C55Insn *insn, ut64 pc) {
 		// Test the AR before its post-modify, which happens regardless of branch.
 		RzILOpEffect *grab = SETL("take", BOOL_TO_BV(INV(IS_ZERO(VARG(ar))), 1));
 		RzILOpEffect *br = BRANCH(NON_ZERO(VARL("take")), JMP(UN(24, (ut32)op[0]->imm * C54X_WORD_BYTES)), NOP());
-		RzILOpEffect *post = c55_post_effect(a, op[1]);
+		RzILOpEffect *post = c54x_post(op[1]);
 		return post ? SEQ3(grab, post, br) : SEQ2(grab, br);
 	}
 

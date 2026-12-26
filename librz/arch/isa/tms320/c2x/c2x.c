@@ -74,6 +74,15 @@ RZ_IPI void c2x_x_mem(RZ_UNUSED const C55ArchDesc *a, ut64 bits, const C55OpDesc
 	}
 }
 
+// Addressing byte of a branch: no operand for a plain "*" without a next ARP.
+RZ_IPI void c2x_x_branch_mem(const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand *out) {
+	if (c2x_field(bits, d->lo, 8) & 0x78) {
+		c2x_x_mem(a, bits, d, out);
+	} else {
+		out->kind = C55_OP_NONE;
+	}
+}
+
 // next-ARP nibble (N field): N>=8 reloads ARP to N&7, rendered ",arX".
 RZ_IPI void c2x_x_nextarp(RZ_UNUSED const C55ArchDesc *a, ut64 bits, const C55OpDesc *d, C55Operand *out) {
 	ut8 n = (ut8)c2x_field(bits, d->lo, 4);

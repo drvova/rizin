@@ -16,8 +16,7 @@
  * TMS320C54x DSP Functional Overview (SPRU307, Table 1-11) and the addressing
  * detail from the CPU manual (SPRU131, Tables 5-4 / 5-8).
  *
- * This file provides the decode half only (disasm); RzIL lifting is deferred
- * (C55ArchDesc::lift stays NULL), matching how C64x has disasm but no IL.
+ * This file provides the decode half; the RzIL lifter is in c54x_il.c.
  */
 
 #include <rz_analysis.h>
@@ -345,11 +344,12 @@ static const C55RegInfo c54x_st_ri[3] = {
 	{ "st0", "st0", 16 }, { "st1", "st1", 16 }, { "pmst", "pmst", 16 }
 };
 
+// The slices of the accumulators have no IL variable of their own.
 static const C55RegInfo c54x_special_ri[C54X_SPR_COUNT] = {
 	{ "brc", "brc", 16 }, { "rsa", "rsa", 16 }, { "rea", "rea", 16 },
 	{ "imr", "imr", 16 }, { "ifr", "ifr", 16 },
-	{ "al", "al", 16 }, { "ah", "ah", 16 }, { "ag", "ag", 8 },
-	{ "bl", "bl", 16 }, { "bh", "bh", 16 }, { "bg", "bg", 8 },
+	{ "al", NULL, 16 }, { "ah", NULL, 16 }, { "ag", NULL, 8 },
+	{ "bl", NULL, 16 }, { "bh", NULL, 16 }, { "bg", NULL, 8 },
 	{ "xpc", "xpc", 16 }
 };
 
@@ -1324,6 +1324,32 @@ static ut8 c54x_insn_len(const ut8 *buf, int len) {
 	return 2;
 }
 
+// Whether \p op is the first word of a two-word instruction with an Smem operand.
+static bool c54x_has_smem_and_word(ut8 op) {
+	switch (op) {
+	case 0x6d: // mar
+	case 0x72: // mvdm, the operand is an MMR
+	case 0x73: // mvmd
+	case 0x77: // stm
+	case 0x7e: // reada
+	case 0x7f: // writa
+		return false;
+	default:
+		return op >= 0x60 && op < 0x80;
+	}
+}
+
+RZ_IPI bool c54x_decode(const ut8 *buf, int len, C55Insn *out) {
+	rz_return_val_if_fail(buf && out, false);
+	// The shared engine expects the constant of *ARx(lk), *+ARx(lk), *+ARx(lk)% and *(lk)
+	// behind the opcode, but the C54x fetches it as the second word of three.
+	if (len >= 6 && buf[0] >= 0xe0 && c54x_has_smem_and_word(buf[1])) {
+		const ut8 words[] = { buf[0], buf[1], buf[4], buf[5], buf[2], buf[3] };
+		return c55_decode(&c54x_arch_desc, words, sizeof(words), out);
+	}
+	return c55_decode(&c54x_arch_desc, buf, len, out);
+}
+
 // Analysis entry point: decode once and fill the RzAnalysisOp. The returned
 // value is op->size, the decoded instruction length, which is always >= 1
 // (the instruction size on success, or 1 for an illegal byte) -- never negative.
@@ -1336,10 +1362,10 @@ RZ_IPI int tms320_c54x_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr,
 	op->addr = addr;
 	op->type = RZ_ANALYSIS_OP_TYPE_NULL;
 	C55Insn ci;
-	if (c55_decode(&c54x_arch_desc, buf, len, &ci)) {
+	if (c54x_decode(buf, len, &ci)) {
 		c55_fill_analysis(&c54x_arch_desc, &ci, op);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-			op->il_op = c55_lift(&c54x_arch_desc, &ci, op->addr);
+			op->il_op = c54x_lift(&ci, op->addr);
 		}
 	} else {
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
@@ -1358,7 +1384,7 @@ const C55ArchDesc c54x_arch_desc = {
 	.mnemonic = c54x_mnemonic,
 	.op_type = c54x_op_type,
 	.lift = c54x_lift,
-	.mem = { .addr_unit_log2 = 1, .ptr_width = 16, .big_endian = false, .page_reg = "dp" },
+	.mem = { .addr_unit_log2 = 1, .ptr_width = 16, .big_endian = false, .page_reg = NULL },
 	.ea = NULL,
 	.fill_dual = NULL,
 	.words_le = true,
