@@ -242,7 +242,8 @@ static int arcompact_genops_jmp(RzAnalysisOp *op, ut64 addr, arc_fields *f, ut64
 		op->type = basic_type;
 		f->imm = (f->a << 6 | f->c);
 		f->imm = SIGN_EXT_S12(f->imm);
-		arcompact_jump(op, addr, f->imm, f->mode_n);
+		/* the address has 32 bits */
+		arcompact_jump(op, addr, (ut32)f->imm, f->mode_n);
 		return op->size;
 	case 3: /* conditional jumps */
 		if (f->mode_m == 0) {
@@ -579,7 +580,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		fields.mode_n = (words[0] & 0x20) >> 5;
 
 		if (fields.format == 1) {
-			fields.format2 = (words[0] & 0x10) >> 4;
+			/* Branch on Compare/Bit Test, 0x01, [0x1] */
 			fields.subopcode = (words[0] & 0x0f);
 			fields.b = (words[0] & 0x07000000) >> 24 | (words[0] & 0x7000) >> 9;
 			fields.c = (words[0] & 0x00000fc0) >> 6;
@@ -590,13 +591,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 				op->size = 8;
 				fields.limm = words[1];
 			}
-			if (fields.format2 == 0) {
-				/* Branch on Compare Register-Register, 0x01, [0x1, 0x0] */
-				/* TODO: cond codes (using the "br" mapping) */
-			} else {
-				/* Branch on Compare/Bit Test Register-Immediate, 0x01, [0x1, 0x1] */
-				/* TODO: cond codes and imm u6 (using the "br" mapping) */
-			}
+			/* TODO: cond codes and imm u6 (using the "br" mapping) */
 			arcompact_branch(op, addr, fields.imm, fields.mode_n);
 		} else {
 			fields.format2 = (words[0] & 0x00020000) >> 17;
@@ -641,7 +636,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		if (fields.b == ARC_REG_LIMM) {
 			op->size = 8;
 			fields.limm = words[1];
-			op->ptr = fields.limm + fields.imm;
+			op->ptr = (ut32)(fields.limm + fields.imm);
 			/* fields.aa is reserved - and ignored with limm */
 		} else if (fields.b == ARC_REG_PCL) { /* PCL */
 			op->ptr = (addr & ~3) + arcompact_scaled_offset(&fields);
@@ -662,7 +657,7 @@ static int arcompact_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const
 		if (fields.b == ARC_REG_LIMM) {
 			op->size = 8;
 			fields.limm = words[1];
-			op->ptr = fields.limm + fields.imm;
+			op->ptr = (ut32)(fields.limm + fields.imm);
 		} else if (fields.c == ARC_REG_LIMM) {
 			op->size = 8;
 			fields.limm = words[1];

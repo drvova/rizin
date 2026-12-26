@@ -1236,6 +1236,31 @@ type: store
 EOF
 RUN
 
+NAME=arcompact: addresses at the end of the address space
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=arc
+e cfg.bigendian=false
+e asm.bits=16
+wx a027 7e37 @ 0
+wx e316 00f0 00001000 @ 4
+wx e31e 00f0 00001000 @ 12
+pi 3
+ao 3~jump,ptr
+EOF
+EXPECT=<<EOF
+j 0xffffff9d
+ld r0, [-13]
+st r0, [16, -29]
+refptr: 0
+jump: 0xffffff9d
+ptr: 0xfffffff3
+refptr: 4
+ptr: 0xfffffff3
+refptr: 4
+EOF
+RUN
+
 NAME=arc4: backward branch
 FILE=malloc://512
 CMDS=<<EOF
