@@ -185,6 +185,8 @@ RZ_API bool rz_serialize_core_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzCore *core, 
 	}
 	ut64 bs = strtoull(str, NULL, 0);
 	rz_core_block_size(core, (int)bs);
+	// also when the size did not change, because the offset and the content did
+	rz_core_seek(core, core->offset, true);
 
 	// handled by config already:
 	// cfglog, cmdrepeat, cmdtimes
@@ -437,7 +439,7 @@ static bool seek_load_item(SeekLoadCtx *ctx, const char *k, const char *v) {
 	}
 	RzJson *json = rz_json_parse(json_str);
 	if (!json || json->type != RZ_JSON_OBJECT) {
-		goto out_free_str;
+		goto out_free_json;
 	}
 	RzCoreSeekItem seek_item = { 0 };
 
@@ -479,8 +481,8 @@ static bool seek_load_item(SeekLoadCtx *ctx, const char *k, const char *v) {
 	}
 	ret = true;
 
+out_free_json:
 	rz_json_free(json);
-out_free_str:
 	free(json_str);
 	return ret;
 }

@@ -65,6 +65,7 @@ RZ_API bool rz_project_migrate_v1_v2(RzProject *prj, RzSerializeResultInfo *res)
 		.noreturn_db = sdb_ns(analysis_db, "noreturn", true)
 	};
 	if (!ctx.moved_keys || !ctx.noreturn_db) {
+		rz_list_free(ctx.moved_keys);
 		return false;
 	}
 	sdb_foreach(types_db, v1_v2_types_foreach_cb, &ctx);
@@ -125,6 +126,7 @@ RZ_API bool rz_project_migrate_v2_v3(RzProject *prj, RzSerializeResultInfo *res)
 		.typelinks_db = sdb_ns(analysis_db, "typelinks", true)
 	};
 	if (!ctx.moved_keys || !ctx.callables_db || !ctx.typelinks_db) {
+		rz_list_free(ctx.moved_keys);
 		return false;
 	}
 	sdb_foreach(types_db, v2_v3_types_foreach_cb, &ctx);
@@ -158,6 +160,7 @@ RZ_API bool rz_project_migrate_v3_v4(RzProject *prj, RzSerializeResultInfo *res)
 	};
 
 	if (!ctx.moved_keys || !ctx.global_vars_db) {
+		rz_list_free(ctx.moved_keys);
 		return false;
 	}
 	Sdb *typelinks_db = sdb_ns(analysis_db, "typelinks", true);
@@ -547,6 +550,7 @@ RZ_API bool rz_project_migrate_v12_v13(RzProject *prj, RzSerializeResultInfo *re
 	};
 
 	if (!ctx.moved_keys || !ctx.global_vars_db) {
+		rz_list_free(ctx.moved_keys);
 		return false;
 	}
 	Sdb *typelinks_db = sdb_ns(analysis_db, "typelinks", true);
@@ -567,51 +571,74 @@ RZ_API bool rz_project_migrate_v12_v13(RzProject *prj, RzSerializeResultInfo *re
 //	Removed {stack,reg} from "/core/analysis/functions/vars"
 //	and converted into storage object { ..., storage: { type: ... }  }
 
-bool v13_v14_foreach_cb(void *user, const SdbKv *kv) {
-	const char *k = sdbkv_key(kv);
-	const char *v = sdbkv_value(kv);
-	static const char *types[] = { "stack", "reg" };
-	Sdb *fn_db = user;
-	if (rz_str_startswith(k, "0x")) {
-		RzJson *fn_j = rz_json_parse((char *)v);
-		rz_return_val_if_fail(fn_j->type == RZ_JSON_OBJECT, false);
+typedef struct {
+	Sdb *functions_db;
+	RzSerializeResultInfo *res;
+} V13V14FunctionsCtx;
 
-		PJ *j = pj_new();
-		pj_o(j);
-
-		for (RzJson *body = fn_j->children.first; body; body = body->next) {
-			bool filtered = false;
-			for (int i = 0; i < RZ_ARRAY_SIZE(types); ++i) {
-				const char *type = types[i];
-				if (rz_str_cmp(body->key, type, -1) != 0) {
-					continue;
-				}
-				filtered = true;
-				pj_ko(j, "storage");
-				pj_ks(j, "type", types[i]);
-				switch (body->type) {
-				case RZ_JSON_INTEGER:
-					pj_kn(j, types[i], body->num.s_value);
-					break;
-				case RZ_JSON_STRING:
-					pj_ks(j, types[i], body->str_value);
-					break;
-				default: rz_warn_if_reached();
-				}
-				pj_end(j);
-			}
-
-			if (!filtered) {
-				rz_json_to_pj(body, j, true);
-			}
-		}
-
-		pj_end(j);
-		sdb_set(fn_db, k, pj_string(j));
-		pj_free(j);
-		rz_json_free(fn_j);
+static void v13_v14_migrate_variable(const RzJson *var, PJ *pj) {
+	if (var->type != RZ_JSON_OBJECT) {
+		// the deserializer complains about it
+		rz_json_to_pj(var, pj, false);
+		return;
 	}
-	return true;
+	pj_o(pj);
+	for (const RzJson *member = var->children.first; member; member = member->next) {
+		if (member->type == RZ_JSON_INTEGER && !strcmp(member->key, "stack")) {
+			pj_ko(pj, "storage");
+			pj_ks(pj, "type", "stack");
+			pj_kN(pj, "stack", member->num.s_value);
+			pj_end(pj);
+		} else if (member->type == RZ_JSON_STRING && !strcmp(member->key, "reg")) {
+			pj_ko(pj, "storage");
+			pj_ks(pj, "type", "reg");
+			pj_ks(pj, "reg", member->str_value);
+			pj_end(pj);
+		} else {
+			rz_json_to_pj(member, pj, true);
+		}
+	}
+	pj_end(pj);
+}
+
+static bool v13_v14_foreach_cb(void *user, const SdbKv *kv) {
+	V13V14FunctionsCtx *ctx = user;
+	const char *k = sdbkv_key(kv);
+	if (!rz_str_startswith(k, "0x")) {
+		return true;
+	}
+	char *json_str = rz_str_dup(sdbkv_value(kv));
+	RzJson *fn = json_str ? rz_json_parse(json_str) : NULL;
+	PJ *pj = NULL;
+	bool ret = false;
+	if (!fn || fn->type != RZ_JSON_OBJECT) {
+		RZ_SERIALIZE_ERR(ctx->res, "invalid json in function key %s", k);
+		goto end;
+	}
+	pj = pj_new();
+	if (!pj) {
+		goto end;
+	}
+	pj_o(pj);
+	for (const RzJson *member = fn->children.first; member; member = member->next) {
+		if (member->type != RZ_JSON_ARRAY || strcmp(member->key, "vars")) {
+			rz_json_to_pj(member, pj, true);
+			continue;
+		}
+		pj_ka(pj, "vars");
+		for (const RzJson *var = member->children.first; var; var = var->next) {
+			v13_v14_migrate_variable(var, pj);
+		}
+		pj_end(pj);
+	}
+	pj_end(pj);
+	sdb_set(ctx->functions_db, k, pj_string(pj));
+	ret = true;
+end:
+	pj_free(pj);
+	rz_json_free(fn);
+	free(json_str);
+	return ret;
 }
 
 RZ_API bool rz_project_migrate_v13_v14(RzProject *prj, RzSerializeResultInfo *res) {
@@ -619,9 +646,11 @@ RZ_API bool rz_project_migrate_v13_v14(RzProject *prj, RzSerializeResultInfo *re
 	RZ_SERIALIZE_SUB(prj, core_db, res, "core", return false;);
 	Sdb *analysis_db;
 	RZ_SERIALIZE_SUB(core_db, analysis_db, res, "analysis", return false;);
-	Sdb *fn_db = sdb_ns(analysis_db, "functions", true);
-	sdb_foreach(fn_db, v13_v14_foreach_cb, fn_db);
-	return true;
+	V13V14FunctionsCtx ctx = {
+		.functions_db = sdb_ns(analysis_db, "functions", true),
+		.res = res
+	};
+	return sdb_foreach(ctx.functions_db, v13_v14_foreach_cb, &ctx);
 }
 
 // --
@@ -908,10 +937,10 @@ RZ_API bool rz_project_migrate(RzProject *prj, unsigned long version, RzSerializ
 	while (version < RZ_PROJECT_VERSION) {
 		bool succ = migrations[version - 1](prj, res);
 		if (!succ) {
-			rz_list_push(res, rz_str_newf("project migration from version %lu to %lu failed.", version, version + 1));
+			RZ_SERIALIZE_ERR(res, "project migration from version %lu to %lu failed.", version, version + 1);
 			return false;
 		}
-		rz_list_push(res, rz_str_newf("project migrated from version %lu to %lu.", version, version + 1));
+		RZ_SERIALIZE_ERR(res, "project migrated from version %lu to %lu.", version, version + 1);
 		version++;
 	}
 	return true;
