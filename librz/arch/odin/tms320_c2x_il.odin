@@ -622,14 +622,6 @@ load_status_1 :: proc "contextless" () -> ^il.Effect {
 	)
 }
 
-// Store a status word, without a new value of ARP.
-@(private = "file")
-save_status :: proc "contextless" (instruction: ^C55_Instruction, value: ^il.Pure) -> ^il.Effect {
-	store := store_status(memory_operand(instruction), value)
-	modify := modify_register(instruction)
-	return il_seq(store, modify) if modify != nil else store
-}
-
 // Lift an instruction of the C2x, or one of the C5x with a number of the C2x.
 c2x_lift :: proc "c" (instruction: ^C55_Instruction, address: u64) -> ^il.Effect {
 	ops := &instruction.ops
@@ -841,9 +833,9 @@ c2x_lift :: proc "c" (instruction: ^C55_Instruction, address: u64) -> ^il.Effect
 	case .Lst1:
 		return load_status(instruction, load_status_1())
 	case .Sst:
-		return save_status(instruction, status_0())
+		return then_modify(instruction, store_status(memory_operand(instruction), status_0()))
 	case .Sst1:
-		return save_status(instruction, status_1())
+		return then_modify(instruction, store_status(memory_operand(instruction), status_1()))
 
 	// The counter of the C5x has 16 bits, that of the C2x has eight.
 	case .Rptk:

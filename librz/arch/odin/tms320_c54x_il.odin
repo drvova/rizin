@@ -823,6 +823,12 @@ upper_a :: proc "contextless" () -> ^il.Pure {
 	return il_signed(40, il_unsigned(17, il_shiftr0(il_varg("a"), il_un(8, 16))))
 }
 
+// Round to a multiple of 2^16.
+@(private = "file")
+round :: proc "contextless" (value: ^il.Pure) -> ^il.Pure {
+	return il_logand(il_add(value, accumulator_value(0x8000)), accumulator_value(0xffffff0000))
+}
+
 // Multiply a memory operand by T, or by itself in the instructions that also load T.
 @(private = "file")
 multiply_memory :: proc "contextless" (id: C54x_Id, instruction: ^C55_Instruction) -> ^il.Effect {
@@ -840,10 +846,13 @@ multiply_memory :: proc "contextless" (id: C54x_Id, instruction: ^C55_Instructio
 		product = product_of(il_signed(40, factor), il_signed(40, il_varl("m")))
 	}
 	#partial switch id {
-	case .Mac, .Squra:
+	case .Mac, .Macr, .Squra:
 		product = il_add(il_varg(name), product)
-	case .Mas, .Squrs:
+	case .Mas, .Masr, .Squrs:
 		product = il_sub(il_varg(name), product)
+	}
+	if id == .Mpyr || id == .Macr || id == .Masr {
+		product = round(product)
 	}
 	effect := il_seq(il_setl("m", read(memory)), il_setg(name, product))
 	if is_square {
@@ -864,7 +873,7 @@ multiply_upper_a :: proc "contextless" (id: C54x_Id, instruction: ^C55_Instructi
 		result = il_sub(il_varg(variable(&instruction.ops[1])), result)
 	}
 	if id == .Macar || id == .Masar {
-		result = il_logand(il_add(result, accumulator_value(0x8000)), accumulator_value(0xffffff0000))
+		result = round(result)
 	}
 	return il_setg(variable(&instruction.ops[instruction.n_ops - 1]), result)
 }
@@ -1029,6 +1038,51 @@ test :: proc "contextless" (id: C54x_Id, ops: Operands) -> ^il.Effect {
 // so that none is left to it. An instruction with a part of an accumulator as a
 // register has no IL.
 c54x_lift :: proc "c" (instruction: ^C55_Instruction, address: u64) -> ^il.Effect {
+	index := mapped_operand(instruction)
+	if index < 0 {
+		return lift(instruction)
+	}
+	// Only the lower seven bits of the auxiliary register are the address, and the
+	// other ones are zero after the operation (SPRU131, 5.6).
+	mapped := instruction^
+	operand := &mapped.ops[index]
+	register := variable(operand)
+	start := il_varg(register)
+	if operand.amode == .Preinc {
+		start = il_add(start, word(1))
+		operand.amode = .Indirect
+	}
+	effect := lift(&mapped)
+	if effect == nil {
+		il.rz_il_op_pure_free(start)
+		return nil
+	}
+	effect = il_seq(il_setg(register, il_logand(start, word(0x7f))), effect)
+	if operand.amode == .Indirect {
+		return effect
+	}
+	return il_seq(effect, il_setg(register, il_logand(il_varg(register), word(0x7f))))
+}
+
+// The index of the operand which addresses a memory-mapped register through an
+// auxiliary register, or -1 if there is none.
+@(private = "file")
+mapped_operand :: proc "contextless" (instruction: ^C55_Instruction) -> int {
+	index: int
+	#partial switch C54x_Id(instruction.id) {
+	case .Ldm, .Mvmd, .Pshm, .Popm:
+		index = 0
+	case .Mvdm, .Stlm, .Stm:
+		index = 1
+	case:
+		return -1
+	}
+	operand := &instruction.ops[index]
+	return index if operand.kind == .Mem && operand.amode != .Mmr else -1
+}
+
+@(private = "file")
+lift :: proc "contextless" (instruction: ^C55_Instruction) -> ^il.Effect {
 	for &operand in instruction.ops[:instruction.n_ops] {
 		if is_accumulator_part(&operand) {
 			return nil
@@ -1063,7 +1117,7 @@ c54x_lift :: proc "c" (instruction: ^C55_Instruction, address: u64) -> ^il.Effec
 		return shift_accumulator(id, ops)
 	case .Max, .Min, .Rol, .Ror, .Roltc, .Sat, .Sftc:
 		return adjust_accumulator(id, ops)
-	case .Mpy, .Mpyu, .Mac, .Mas, .Squra, .Squrs:
+	case .Mpy, .Mpyr, .Mpyu, .Mac, .Macr, .Mas, .Masr, .Squra, .Squrs:
 		return multiply_memory(id, instruction)
 	case .Squr:
 		return multiply_upper_a(id, instruction) if first.kind == .Reg else multiply_memory(id, instruction)
@@ -1118,7 +1172,12 @@ c54x_lift :: proc "c" (instruction: ^C55_Instruction, address: u64) -> ^il.Effec
 		if ops.count != 1 {
 			return nil
 		}
-		effect := il_seq(il_setg("sp", il_sub(il_varg("sp"), word(1))), store_word(il_varg("sp"), read(first)))
+		move := il_setg("sp", il_sub(il_varg("sp"), word(1)))
+		if first.kind != .Mem {
+			return il_seq(move, store_word(il_varg("sp"), read(first)))
+		}
+		// The address can be relative to SP, which is the old one then.
+		effect := il_seq(il_setl("m", read(first)), move, store_word(il_varg("sp"), il_varl("m")))
 		return then_modify(effect, first)
 	case .Popm, .Popd:
 		if ops.count != 1 {
@@ -1144,12 +1203,16 @@ c54x_lift :: proc "c" (instruction: ^C55_Instruction, address: u64) -> ^il.Effec
 		}
 		return set_flag(which) if id == .Ssbx else clear_flag(which)
 
-	case .B, .Bd, .Call, .Calld, .Fb, .Fbd, .Fcall, .Fcalld:
+	case .B, .Bd, .Call, .Calld:
 		return jump_to_constant(first)
+	case .Fb, .Fbd, .Fcall, .Fcalld:
+		return il_seq(il_setg("xpc", word(first.imm >> 16 & 0x7f)), jump_to_constant(first))
 	case .Bacc, .Baccd, .Cala, .Calad:
 		return il_jmp(to_byte_address(low_word(il_varg(variable(first)))))
-	case .Fbacc, .Fcala, .Fcalad:
-		return il_jmp(to_byte_address(il_varg(variable(first))))
+	case .Fbacc, .Fbaccd, .Fcala, .Fcalad:
+		target := il_varg(variable(first))
+		page := il_logand(high_word(il_dup(target)), word(0x7f))
+		return il_seq(il_setg("xpc", page), il_jmp(to_byte_address(target)))
 	case .Bc, .Bcd, .Cc, .Ccd:
 		if ops.count != 2 {
 			return nil
@@ -1181,7 +1244,7 @@ c54x_lift :: proc "c" (instruction: ^C55_Instruction, address: u64) -> ^il.Effec
 		return il_seq(il_setg("rea", word(first.imm)), set_flag(BRAF)) if ops.count >= 1 else nil
 	// Not modelled
 	case .Reset, .Trap, .Intr, .Xc, .Portr, .Portw:
-	case .Macd, .Macp, .Macsu, .Macr, .Masr, .Firs, .Lms, .Poly, .Sqdst, .Abdst, .Exp, .Cmps:
+	case .Macd, .Macp, .Macsu, .Firs, .Lms, .Poly, .Sqdst, .Abdst, .Exp, .Cmps:
 	case .Dsubt, .Drsub, .Dsadt:
 	case .Invalid:
 	}

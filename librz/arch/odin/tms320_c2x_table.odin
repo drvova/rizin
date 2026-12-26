@@ -15,6 +15,8 @@ BRANCH_MEMORY :: C55_Operand_Definition{16, 8, c2x_x_branch_memory, 0}
 @(private = "file")
 CONSTANT_16 :: C55_Operand_Definition{0, 16, c2x_x_constant, 0}
 @(private = "file")
+CONSTANT_1 :: C55_Operand_Definition{0, 1, c2x_x_constant, 0}
+@(private = "file")
 CONSTANT_2 :: C55_Operand_Definition{0, 2, c2x_x_constant, 0}
 @(private = "file")
 CONSTANT_3 :: C55_Operand_Definition{0, 3, c2x_x_constant, 0}
@@ -137,6 +139,7 @@ C2X_INSTRUCTIONS := [?]C55_Instruction_Definition {
 	{mask = 0xfffc0000, match = 0xce080000, id = u16(C2x_Id.Spm), len = 2, ops = {0 = CONSTANT_2}},
 	{mask = 0xffff0000, match = 0xce0c0000, id = u16(C2x_Id.Rxf), len = 2},
 	{mask = 0xffff0000, match = 0xce0d0000, id = u16(C2x_Id.Sxf), len = 2},
+	{mask = 0xfffe0000, match = 0xce0e0000, id = u16(C2x_Id.Fort), len = 2, ops = {0 = CONSTANT_1}},
 	{mask = 0xffff0000, match = 0xce140000, id = u16(C2x_Id.Pac), len = 2},
 	{mask = 0xffff0000, match = 0xce150000, id = u16(C2x_Id.Apac), len = 2},
 	{mask = 0xffff0000, match = 0xce160000, id = u16(C2x_Id.Spac), len = 2},
@@ -198,6 +201,7 @@ C2X_INSTRUCTIONS := [?]C55_Instruction_Definition {
 	{mask = 0xff800000, match = 0xff800000, id = u16(C2x_Id.B), len = 4, ops = {0 = TARGET, 1 = BRANCH_MEMORY, 2 = NEXT_16}},
 	// AR-pointer / nop (specific rows before the general MAR indirect row)
 	{mask = 0xffff0000, match = 0x55000000, id = u16(C2x_Id.Nop), len = 2},
+	{mask = 0xff800000, match = 0x55000000, id = u16(C2x_Id.Mar), len = 2, ops = {0 = MEMORY_0}},
 	{mask = 0xfff80000, match = 0x55880000, id = u16(C2x_Id.Larp), len = 2, ops = {0 = CONSTANT_3}},
 	{mask = 0xff800000, match = 0x55800000, id = u16(C2x_Id.Mar), len = 2, ops = {0 = MEMORY_0, 1 = NEXT_0}},
 }

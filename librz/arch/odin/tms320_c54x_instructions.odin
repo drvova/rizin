@@ -148,6 +148,8 @@ C54x_Id :: enum u16 {
 	Rc,
 	Rcd,
 	Xc,
+	Fbaccd,
+	Mpyr,
 }
 
 @(rodata, private = "file")
@@ -295,6 +297,8 @@ INSTRUCTIONS := [C54x_Id]C2x_Instruction_Info {
 	.Rc      = {"rc", OP_TYPE_CRET},
 	.Rcd     = {"rcd", OP_TYPE_CRET},
 	.Xc      = {"xc", OP_TYPE_CMOV},
+	.Fbaccd  = {"fbaccd", OP_TYPE_UJMP},
+	.Mpyr    = {"mpyr", OP_TYPE_MUL},
 }
 
 c54x_mnemonic :: proc "c" (id: u16) -> cstring {

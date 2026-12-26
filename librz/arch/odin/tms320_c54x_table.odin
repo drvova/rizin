@@ -142,6 +142,7 @@ C54X_INSTRUCTIONS := [?]C55_Instruction_Definition {
 	{mask = 0xff800000, match = 0xf9800000, id = u16(C54x_Id.Fcall), len = 4, ops = {0 = FAR_TARGET}},
 	{mask = 0xff800000, match = 0xfb800000, id = u16(C54x_Id.Fcalld), len = 4, ops = {0 = FAR_TARGET}},
 	{mask = 0xfeff0000, match = 0xf4e60000, id = u16(C54x_Id.Fbacc), len = 2, ops = {0 = ACCUMULATOR_8}},
+	{mask = 0xfeff0000, match = 0xf6e60000, id = u16(C54x_Id.Fbaccd), len = 2, ops = {0 = ACCUMULATOR_8}},
 	{mask = 0xffff0000, match = 0xf4e40000, id = u16(C54x_Id.Fret), len = 2},
 	{mask = 0xffff0000, match = 0xf6e40000, id = u16(C54x_Id.Fretd), len = 2},
 	{mask = 0xffff0000, match = 0xf4e50000, id = u16(C54x_Id.Frete), len = 2},
@@ -226,6 +227,7 @@ C54X_INSTRUCTIONS := [?]C55_Instruction_Definition {
 	{mask = 0xfc000000, match = 0x3c000000, id = u16(C54x_Id.Add), len = 2, ops = {0 = MEMORY_0, 1 = SHIFT_BY_16, 2 = ACCUMULATOR_9, 3 = DESTINATION_8}},
 	// multiply
 	{mask = 0xfe000000, match = 0x20000000, id = u16(C54x_Id.Mpy), len = 2, ops = {0 = MEMORY_0, 1 = ACCUMULATOR_8}},
+	{mask = 0xfe000000, match = 0x22000000, id = u16(C54x_Id.Mpyr), len = 2, ops = {0 = MEMORY_0, 1 = ACCUMULATOR_8}},
 	// load MMR / load-T-with-delay
 	{mask = 0xfe000000, match = 0x48000000, id = u16(C54x_Id.Ldm), len = 2, ops = {0 = MAPPED_REGISTER_0, 1 = ACCUMULATOR_8}},
 	{mask = 0xff000000, match = 0x4c000000, id = u16(C54x_Id.Ltd), len = 2, ops = {0 = MEMORY_0}},
@@ -240,7 +242,9 @@ C54X_INSTRUCTIONS := [?]C55_Instruction_Definition {
 	{mask = 0xfe000000, match = 0x4e000000, id = u16(C54x_Id.Dst), len = 2, ops = {0 = ACCUMULATOR_8, 1 = MEMORY_0}},
 	// multiply-accumulate family
 	{mask = 0xfe000000, match = 0x28000000, id = u16(C54x_Id.Mac), len = 2, ops = {0 = MEMORY_0, 1 = ACCUMULATOR_8}},
+	{mask = 0xfe000000, match = 0x2a000000, id = u16(C54x_Id.Macr), len = 2, ops = {0 = MEMORY_0, 1 = ACCUMULATOR_8}},
 	{mask = 0xfe000000, match = 0x2c000000, id = u16(C54x_Id.Mas), len = 2, ops = {0 = MEMORY_0, 1 = ACCUMULATOR_8}},
+	{mask = 0xfe000000, match = 0x2e000000, id = u16(C54x_Id.Masr), len = 2, ops = {0 = MEMORY_0, 1 = ACCUMULATOR_8}},
 	{mask = 0xfe000000, match = 0x7a000000, id = u16(C54x_Id.Macd), len = 4, ops = {0 = MEMORY_16, 1 = DATA_ADDRESS, 2 = ACCUMULATOR_24}},
 	// unary accumulator ops
 	{mask = 0xfcff0000, match = 0xf4840000, id = u16(C54x_Id.Neg), len = 2, ops = {0 = ACCUMULATOR_9, 1 = DESTINATION_8}},
