@@ -900,3 +900,5 @@ a "smlabbne r0, r1, r2, r3" 81320011
 a "strb r2, [r3], 6" 0620c3e4
 a "swpb r1, r2, [r3]" 921043e1
 a "teq r1, 6" 060031e3
+a "cmps r0, 0xb" 0b0050e3
+a "tsts r7, r2" 020017e1

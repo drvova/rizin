@@ -1207,3 +1207,5 @@ a "it hs" 28bf
 a "pld [r0, 0]" 90f800f0
 a "eor r1, r2, lsl 3" 81eac201
 a "eors r1, r2, r3, lsl 3" 92eac301
+a "add.w r6, pc, 0xc" 0ff20c06
+a "sub.w r3, pc, 0x7c" aff27c03

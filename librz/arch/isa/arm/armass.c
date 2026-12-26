@@ -1205,7 +1205,8 @@ static int thumb_encode(ArmOpcode *ao, ut64 off, const char *str) {
 
 			err = false;
 			ut32 thnum = getthimmed12(ao->a[2], &err);
-			if (!err && (!(m & W_BIT))) {
+			// this encoding is not defined for the program counter
+			if (!err && !(m & W_BIT) && reg2 != 15) {
 				ao->o = 0x00f10000;
 				ao->o |= thnum;
 				return std_32bit_2reg(ao, m, false);
@@ -4544,7 +4545,7 @@ static int thumb_encode(ArmOpcode *ao, ut64 off, const char *str) {
 			err = false;
 			ut32 thnum = getthimmed12(ao->a[2], &err);
 
-			if (!err && (!(m & W_BIT))) {
+			if (!err && !(m & W_BIT) && reg2 != 15) {
 				ao->o = 0xa0f10000;
 				ao->o |= thnum;
 				return std_32bit_2reg(ao, m, false);
@@ -5377,7 +5378,7 @@ typedef struct {
 	const char *name;
 	ut32 code; ///< without the condition, instructions which can not have one start with 0xf
 	ut8 kind;
-	bool flags; ///< the mnemonic can have the suffix "s"
+	bool flags; ///< the mnemonic can have the suffix "s", old syntax allows it for comparisons
 } ArmInstruction;
 
 static const ArmInstruction arm_instructions[] = {
@@ -5393,10 +5394,10 @@ static const ArmInstruction arm_instructions[] = {
 	{ "bic", 0x01c00000, ARM_DATA, true },
 	{ "mov", 0x01a00000, ARM_MOVE, true },
 	{ "mvn", 0x01e00000, ARM_MOVE, true },
-	{ "tst", 0x01100000, ARM_COMPARE },
-	{ "teq", 0x01300000, ARM_COMPARE },
-	{ "cmp", 0x01500000, ARM_COMPARE },
-	{ "cmn", 0x01700000, ARM_COMPARE },
+	{ "tst", 0x01100000, ARM_COMPARE, true },
+	{ "teq", 0x01300000, ARM_COMPARE, true },
+	{ "cmp", 0x01500000, ARM_COMPARE, true },
+	{ "cmn", 0x01700000, ARM_COMPARE, true },
 	{ "lsl", 0x01a00000, ARM_SHIFT, true },
 	{ "lsr", 0x01a00020, ARM_SHIFT, true },
 	{ "asr", 0x01a00040, ARM_SHIFT, true },
