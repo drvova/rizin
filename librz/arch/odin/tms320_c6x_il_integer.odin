@@ -45,14 +45,7 @@ read_wide_operands :: proc "contextless" (
 	a, b: ^il.Pure,
 	ok: bool,
 ) {
-	a = read_wide(&insn.ops[0], is_signed)
-	b = read_wide(&insn.ops[1], is_signed)
-	if a == nil || b == nil {
-		il.rz_il_op_pure_free(a)
-		il.rz_il_op_pure_free(b)
-		return nil, nil, false
-	}
-	return a, b, true
+	return c6x_both(read_wide(&insn.ops[0], is_signed), read_wide(&insn.ops[1], is_signed))
 }
 
 @(private = "file")

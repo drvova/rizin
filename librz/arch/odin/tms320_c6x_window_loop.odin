@@ -180,7 +180,7 @@ guard_of :: proc "contextless" (loop: ^C6x_Loop, slot: ^C6x_Loop_Slot, period: M
 // Issue a cycle of a period of the loop: of the given one, or of the one held in
 // the local.
 @(private = "file")
-issue_cycle :: proc "contextless" (
+issue_cycle :: #force_no_inline proc "contextless" (
 	window: ^C6x_Window,
 	path: ^C6x_Path,
 	steps: ^C6x_Steps,
@@ -248,7 +248,7 @@ end_period :: proc "contextless" (loop: ^C6x_Loop, steps: ^C6x_Steps, period: Ma
 // what is not lifted: a reload, a branch in the body, a body too large for the
 // loop buffer, or an instruction without IL.
 @(private = "file")
-decode_body :: proc "contextless" (window: ^C6x_Window, loop: ^C6x_Loop, start: u64) -> bool {
+decode_body :: #force_no_inline proc "contextless" (window: ^C6x_Window, loop: ^C6x_Loop, start: u64) -> bool {
 	pc := start
 	elapsed: u32
 	for _ in 0 ..< C6X_LOOP_LENGTH {
@@ -350,7 +350,7 @@ c6x_add_carried :: proc "contextless" (carried: ^C6x_Carried, register: cstring,
 // slot whose result lands d cycles after the start of its period leaves it in
 // flight over d / ii boundaries, due ii cycles sooner after each.
 @(private = "file")
-find_carried :: proc "contextless" (loop: ^C6x_Loop, carried: ^C6x_Carried) -> bool {
+find_carried :: #force_no_inline proc "contextless" (loop: ^C6x_Loop, carried: ^C6x_Carried) -> bool {
 	carried.count = 0
 	for &slot in loop.slots[:loop.slot_count] {
 		issue := C6x_Issue {
@@ -501,7 +501,7 @@ start_loop :: proc "contextless" (loop: ^C6x_Loop, steps: ^C6x_Steps) {
 
 // The repeated period, as the body of a repeat
 @(private = "file")
-repeat_period :: proc "contextless" (
+repeat_period :: #force_no_inline proc "contextless" (
 	window: ^C6x_Window,
 	path: ^C6x_Path,
 	loop: ^C6x_Loop,
@@ -655,7 +655,7 @@ run_loop :: proc "contextless" (
 // Read the loop whose execute packet the path is at, and issue the other slots of
 // the packet once. The window owns the result.
 @(private = "file")
-enter_loop :: proc "contextless" (window: ^C6x_Window, path: ^C6x_Path, steps: ^C6x_Steps) -> ^C6x_Loop {
+enter_loop :: #force_no_inline proc "contextless" (window: ^C6x_Window, path: ^C6x_Path, steps: ^C6x_Steps) -> ^C6x_Loop {
 	if path.epilog != nil || window.loop_count >= len(window.loops) {
 		c6x_refuse(window, .Loop_Beside, path.pc)
 		return nil

@@ -165,8 +165,7 @@ c6x_read_pair :: proc "contextless" (operand: ^C6x_Operand) -> ^il.Pure {
 }
 
 // Either both operands or none, freeing the one there is.
-@(private = "file")
-both :: #force_inline proc "contextless" (a, b: ^il.Pure) -> (first, second: ^il.Pure, ok: bool) {
+c6x_both :: #force_inline proc "contextless" (a, b: ^il.Pure) -> (first, second: ^il.Pure, ok: bool) {
 	if a == nil || b == nil {
 		il.rz_il_op_pure_free(a)
 		il.rz_il_op_pure_free(b)
@@ -177,22 +176,22 @@ both :: #force_inline proc "contextless" (a, b: ^il.Pure) -> (first, second: ^il
 
 // The first two operands, which are words.
 c6x_read_words :: proc "contextless" (insn: ^C6x_Instruction) -> (a, b: ^il.Pure, ok: bool) {
-	return both(c6x_read_word_of(&insn.ops[0]), c6x_read_word_of(&insn.ops[1]))
+	return c6x_both(c6x_read_word_of(&insn.ops[0]), c6x_read_word_of(&insn.ops[1]))
 }
 
 // The register index of each of the first two operands, which are pairs.
 c6x_read_half_pairs :: proc "contextless" (insn: ^C6x_Instruction, index: u8) -> (a, b: ^il.Pure, ok: bool) {
-	return both(c6x_read_half_pair(&insn.ops[0], index), c6x_read_half_pair(&insn.ops[1], index))
+	return c6x_both(c6x_read_half_pair(&insn.ops[0], index), c6x_read_half_pair(&insn.ops[1], index))
 }
 
 // The register index of each of the first two operands, which are quads.
 c6x_read_quarters :: proc "contextless" (insn: ^C6x_Instruction, index: u8) -> (a, b: ^il.Pure, ok: bool) {
-	return both(c6x_read_quarter(&insn.ops[0], index), c6x_read_quarter(&insn.ops[1], index))
+	return c6x_both(c6x_read_quarter(&insn.ops[0], index), c6x_read_quarter(&insn.ops[1], index))
 }
 
 // The first two operands, which are pairs, as 64 bits each.
 c6x_read_pairs :: proc "contextless" (insn: ^C6x_Instruction) -> (a, b: ^il.Pure, ok: bool) {
-	return both(c6x_read_pair(&insn.ops[0]), c6x_read_pair(&insn.ops[1]))
+	return c6x_both(c6x_read_pair(&insn.ops[0]), c6x_read_pair(&insn.ops[1]))
 }
 
 // The register index of each of the first two operands of a double-word form, where a
@@ -201,7 +200,7 @@ c6x_read_lanes :: proc "contextless" (insn: ^C6x_Instruction, index: u8) -> (a, 
 	read :: proc "contextless" (operand: ^C6x_Operand, index: u8) -> ^il.Pure {
 		return operand.kind == .Regpair ? c6x_read_half_pair(operand, index) : c6x_read_word_of(operand)
 	}
-	return both(read(&insn.ops[0], index), read(&insn.ops[1], index))
+	return c6x_both(read(&insn.ops[0], index), read(&insn.ops[1], index))
 }
 
 // Write a word. The value is freed if the operand is no register.
@@ -229,7 +228,7 @@ c6x_write_pair :: proc "contextless" (operand: ^C6x_Operand, value: ^il.Pure) ->
 
 // Write a word into each register of a pair. Both are freed if one is nil.
 c6x_write_halves :: proc "contextless" (operand: ^C6x_Operand, odd, even: ^il.Pure) -> ^il.Effect {
-	high, low, ok := both(odd, even)
+	high, low, ok := c6x_both(odd, even)
 	return ok ? c6x_write_pair(operand, il_append(high, low)) : nil
 }
 

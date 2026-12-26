@@ -120,7 +120,7 @@ check_slot :: proc "contextless" (
 // the opposite of its predicate leaves the loop as it exits: the compiler of TI
 // puts the return of a function that ends in a loop there.
 @(private = "file")
-find_loop :: proc "contextless" (
+find_loop :: #force_no_inline proc "contextless" (
 	window: ^C6x_Window,
 	path: ^C6x_Path,
 	own: ^C6x_Flight,
@@ -233,7 +233,7 @@ add_landing :: proc "contextless" (search: ^Carried_Search, register: cstring, d
 // kernel leaves in flight, and those in flight as the loop starts, each due an
 // iteration sooner after every boundary.
 @(private = "file")
-find_carried :: proc "contextless" (
+find_carried :: #force_no_inline proc "contextless" (
 	window: ^C6x_Window,
 	loop: ^Branch_Loop,
 	path: ^C6x_Path,
@@ -388,7 +388,7 @@ find_latch :: proc "contextless" (path: ^C6x_Path, exit: ^Exit) {
 
 // Issue the kernel packet of an iteration.
 @(private = "file")
-issue_packet :: proc "contextless" (
+issue_packet :: #force_no_inline proc "contextless" (
 	window: ^C6x_Window,
 	path: ^C6x_Path,
 	steps: ^C6x_Steps,
@@ -422,7 +422,7 @@ issue_packet :: proc "contextless" (
 // The repeated iteration as the body of a repeat, and the branches out of the
 // loop. Updates the exit with the branch of the kernel.
 @(private = "file")
-repeat_iteration :: proc "contextless" (
+repeat_iteration :: #force_no_inline proc "contextless" (
 	window: ^C6x_Window,
 	path: ^C6x_Path,
 	loop: ^Branch_Loop,

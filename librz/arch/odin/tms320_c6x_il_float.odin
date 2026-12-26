@@ -284,11 +284,11 @@ lift_compare :: proc "contextless" (insn: ^C6x_Instruction, format: Format, rela
 @(private = "file")
 lift_widening_product :: proc "contextless" (insn: ^C6x_Instruction) -> ^il.Effect {
 	is_single := insn.id == .Mpysp2dp
-	a := c6x_read_word_of(&insn.ops[0])
-	b := is_single ? c6x_read_word_of(&insn.ops[1]) : c6x_read_pair(&insn.ops[1])
-	if a == nil || b == nil {
-		il.rz_il_op_pure_free(a)
-		il.rz_il_op_pure_free(b)
+	a, b, ok := c6x_both(
+		c6x_read_word_of(&insn.ops[0]),
+		is_single ? c6x_read_word_of(&insn.ops[1]) : c6x_read_pair(&insn.ops[1]),
+	)
+	if !ok {
 		return nil
 	}
 	widened :: proc "contextless" (name: cstring) -> ^il.Pure {

@@ -315,7 +315,7 @@ is_touched_ahead :: proc "contextless" (
 }
 
 // Whether a result in flight is touched before it lands.
-c6x_is_hazard_ahead :: proc "contextless" (window: ^C6x_Window, path: ^C6x_Path) -> bool {
+c6x_is_hazard_ahead :: #force_no_inline proc "contextless" (window: ^C6x_Window, path: ^C6x_Path) -> bool {
 	for landing in c6x_landings(path) {
 		if landing.due >= path.cycle &&
 		   is_touched_ahead(window, path.pc, path.cycle, landing.register, landing.due) {

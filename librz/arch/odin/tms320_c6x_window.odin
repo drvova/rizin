@@ -39,6 +39,10 @@
 //                                       (seq <what is in flight lands> (jmp L))
 //                                       (seq P6 ...)))
 //
+// Lifting a path is recursive, and a lift may nest hundreds of paths. The procedures
+// with decoded packets or a cycle in their frame return before the next path is run
+// and are never inlined, which keeps them out of the frames that nest.
+//
 // The three kinds of loops which run as the body of a repeat are in
 // tms320_c6x_window_loop.odin, tms320_c6x_window_branch.odin and
 // tms320_c6x_window_round.odin.
@@ -57,7 +61,7 @@ Issue_Result :: enum {
 // Issue the execute packet the path is at from the slot there on, in the current
 // cycle, beside the epilog of a loop draining in it.
 @(private = "file")
-issue_packet :: proc "contextless" (window: ^C6x_Window, path: ^C6x_Path, steps: ^C6x_Steps) -> Issue_Result {
+issue_packet :: #force_no_inline proc "contextless" (window: ^C6x_Window, path: ^C6x_Path, steps: ^C6x_Steps) -> Issue_Result {
 	if window.packets == 0 || window.work == 0 {
 		c6x_refuse(window, .Packets, path.pc)
 		return .Failed
@@ -102,7 +106,7 @@ issue_packet :: proc "contextless" (window: ^C6x_Window, path: ^C6x_Path, steps:
 
 // Issue a cycle no packet issues in, the epilog of a loop draining in it.
 @(private = "file")
-issue_idle :: proc "contextless" (window: ^C6x_Window, path: ^C6x_Path, steps: ^C6x_Steps) -> bool {
+issue_idle :: #force_no_inline proc "contextless" (window: ^C6x_Window, path: ^C6x_Path, steps: ^C6x_Steps) -> bool {
 	cycle: C6x_Cycle = ---
 	cycle.count = 0
 	ok :=
@@ -302,7 +306,7 @@ is_known :: proc "contextless" (addresses: []u64, addr: u64) -> bool {
 // Whether a branch ahead is decided by what the path knows, which the ops from
 // where it is do not lift without.
 @(private = "file")
-is_needing_knowledge :: proc "contextless" (window: ^C6x_Window, path: ^C6x_Path) -> bool {
+is_needing_knowledge :: #force_no_inline proc "contextless" (window: ^C6x_Window, path: ^C6x_Path) -> bool {
 	if window.plain {
 		return false
 	}

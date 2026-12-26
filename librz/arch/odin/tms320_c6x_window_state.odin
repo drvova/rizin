@@ -311,10 +311,6 @@ c6x_same_register :: #force_inline proc "contextless" (a, b: cstring) -> bool {
 	return a != nil && b != nil && a == b
 }
 
-c6x_local_name :: #force_inline proc "contextless" (local: C6x_Local) -> cstring {
-	return LOCAL_NAMES[local]
-}
-
 c6x_local_value :: #force_inline proc "contextless" (local: C6x_Local) -> ^il.Pure {
 	return il_varl(LOCAL_NAMES[local])
 }
@@ -392,7 +388,7 @@ refusal_text :: proc "contextless" (refusal: C6x_Refusal, addr: u64, id: C6x_Ins
 	format := REFUSALS[refusal]
 	if refusal == .No_IL || refusal == .Loop_Body {
 		name := c6x_ins_name(id)
-		util.snprintf(raw_data(output), len(output), format, name == nil ? "" : name, c.ulonglong(addr))
+		util.snprintf(raw_data(output), len(output), format, name == nil ? "(null)" : name, c.ulonglong(addr))
 	} else {
 		util.snprintf(raw_data(output), len(output), format, c.ulonglong(addr))
 	}
