@@ -1654,8 +1654,12 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 	// no flagspace selected by default the beginning
 	rz_flag_space_set(r->flags, NULL);
 	for (;;) {
+		RZ_FREE(r->cmdqueue);
 		rz_core_prompt_loop(r);
 		ret = r->num->value;
+		// Without any command and terminal the input is at its end: nobody will answer
+		// the questions below, asking them again would never end.
+		bool is_input_at_end = !r->cmdqueue && !isatty(0);
 		debug = rz_config_get_i(r->config, "cfg.debug");
 		if (ret != -1 && rz_cons_is_interactive(r->cons)) {
 			char *question;
@@ -1665,7 +1669,7 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			bool y_save_project = (ret & 8) >> 3;
 
 			if (rz_core_task_running_tasks_count(&r->tasks) > 0) {
-				if (rz_cons_yesno(r->cons, 'y', "There are running background tasks. Do you want to kill them? (Y/n)")) {
+				if (rz_cons_yesno(r->cons, 'y', "There are running background tasks. Do you want to kill them? (Y/n)") || is_input_at_end) {
 					rz_core_task_break_all(&r->tasks);
 					rz_core_task_join(&r->tasks, r->tasks.main_task, -1);
 				} else {
@@ -1689,11 +1693,13 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			}
 			if (prj_err != RZ_PROJECT_ERR_SUCCESS) {
 				RZ_LOG_ERROR("Failed to save project: %s\n", rz_project_err_message(prj_err));
-				continue;
+				if (!is_input_at_end) {
+					continue;
+				}
 			}
 
 			if (rz_config_get_i(r->config, "scr.confirmquit")) {
-				if (!rz_cons_yesno(r->cons, 'n', "Do you want to quit? (Y/n)")) {
+				if (!rz_cons_yesno(r->cons, 'n', "Do you want to quit? (Y/n)") && !is_input_at_end) {
 					continue;
 				}
 			}
