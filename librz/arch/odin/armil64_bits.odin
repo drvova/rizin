@@ -7,6 +7,7 @@ package rz_arch
 
 import cs "rz:arch/odin/capstone"
 import il "rz:il/odin"
+import util "rz:util/odin"
 
 // Returns the value rotated to the right. Owns its operands.
 @(private = "file")
@@ -84,7 +85,7 @@ armil64_lift_bitfield_insert :: proc "contextless" (instruction: ^cs.cs_insn) ->
 	switch instruction.alias_id {
 	case cs.AARCH64_INS_ALIAS_BFI:
 		position := (u64(bits) - rotation) % u64(bits)
-		mask := armil64_mask(last + 1)
+		mask := util.bv_mask(u32(last + 1))
 		field := il_logand(source, il_un(bits, mask))
 		value = il_logor(
 			il_logand(target, il_un(bits, ~(mask << position))),
@@ -93,9 +94,9 @@ armil64_lift_bitfield_insert :: proc "contextless" (instruction: ^cs.cs_insn) ->
 	case cs.AARCH64_INS_ALIAS_BFC:
 		il.rz_il_op_pure_free(source)
 		position := (u64(bits) - rotation) % u64(bits)
-		value = il_logand(target, il_un(bits, ~(armil64_mask(last + 1) << position)))
+		value = il_logand(target, il_un(bits, ~(util.bv_mask(u32(last + 1)) << position)))
 	case cs.AARCH64_INS_ALIAS_BFXIL:
-		mask := armil64_mask(last + 1 - rotation)
+		mask := util.bv_mask(u32(last + 1 - rotation))
 		field := il_logand(source, il_un(bits, mask << rotation))
 		value = il_logor(
 			il_logand(target, il_un(bits, ~mask)),

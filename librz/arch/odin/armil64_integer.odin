@@ -231,7 +231,7 @@ armil64_lift_move_keep :: proc "contextless" (instruction: ^cs.cs_insn) -> ^il.E
 	}
 	value := armil64_value(instruction, 0)
 	immediate, distance := wide_immediate(instruction)
-	kept := il_logand(value, il_un(bits, ~(armil64_mask(16) << distance)))
+	kept := il_logand(value, il_un(bits, ~(u64(0xffff) << distance)))
 	return armil64_write_result(instruction, il_logor(kept, il_un(bits, immediate)))
 }
 

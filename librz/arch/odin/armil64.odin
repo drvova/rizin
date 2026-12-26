@@ -135,11 +135,6 @@ armil64_immediate :: proc "contextless" (instruction: ^cs.cs_insn, index: int) -
 	return u64(armil64_operand(instruction, index).imm)
 }
 
-// Returns a number with the lowest bits set.
-armil64_mask :: proc "contextless" (width: u64) -> u64 {
-	return max(u64) if width >= 64 else 1 << width - 1
-}
-
 // Changes the size of a value. An existing cast gets the new size instead of a
 // second cast.
 armil64_resize :: proc "contextless" (bits: u32, value: ^il.Pure) -> ^il.Pure {
