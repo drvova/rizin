@@ -565,6 +565,14 @@ static void esil_byte_swap(RzStrBuf *sb, const char *value, ut32 size) {
 }
 
 /**
+ * \brief The 64 bit register which contains the 32 bit \p reg, NULL if there is none.
+ * A profile of 32 bits has other 64 bit registers at the same offsets.
+ */
+static const char *whole_register(const RzAnalysis *a, const char *reg) {
+	return a->bits == 64 ? rz_reg_32_to_64(a->reg, reg) : NULL;
+}
+
+/**
  * \brief Clear the upper half of the 64 bit registers whose lower half was written
  */
 static void esil_zero_extend(RzAnalysis *a, RzAnalysisOp *op, const X86ZYDISContext *zydx) {
@@ -579,7 +587,7 @@ static void esil_zero_extend(RzAnalysis *a, RzAnalysisOp *op, const X86ZYDISCont
 		if (ZydisRegisterGetClass(reg) != ZYDIS_REGCLASS_GPR32) {
 			continue;
 		}
-		const char *reg64 = rz_reg_32_to_64(a->reg, ZydisRegisterGetString(reg));
+		const char *reg64 = whole_register(a, ZydisRegisterGetString(reg));
 		if (reg64) {
 			if (RZ_STR_EQ(rz_strbuf_get(&op->esil), ",")) {
 				// Nothing else happens
@@ -1008,8 +1016,8 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 				// dst is name of register from instruction.
 				dst = getarg(a, &gop, 0, 0, NULL, DST_AR, NULL, zydx->addr);
-				const char *dst64 = rz_reg_32_to_64(a->reg, dst);
-				if (a->bits == 64 && dst64) {
+				const char *dst64 = whole_register(a, dst);
+				if (dst64) {
 					// Here it is still correct, because 'e** = X'
 					// turns into 'r** = X' (first one will keep higher bytes,
 					// second one will overwrite them with zeros).
@@ -1410,9 +1418,9 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 			}
 		}
 		arg0 = getarg(a, &gop, 0, 0, NULL, ARG0_AR, NULL, zydx->addr);
-		if (INSOP(0).type == X86_OP_REG && RZ_STR_EQ(arg0, sp)) {
+		if (INSOP(0).type == X86_OP_REG && ZydisRegisterGetId(INSOP(0).reg.value) == ZydisRegisterGetId(ZYDIS_REGISTER_RSP)) {
 			// The target is read before the return address is pushed
-			rz_strf(zydx->buf[ARG0_AR], "%s,NUM", sp);
+			rz_strf(zydx->buf[ARG0_AR], "%s,NUM", ZydisRegisterGetString(INSOP(0).reg.value));
 			arg0 = zydx->buf[ARG0_AR];
 		}
 		esilprintf(op,
@@ -1440,7 +1448,7 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		if (INSOP(0).type == X86_OP_MEM && a->bits == 16 && INSOP(0).mem.base == X86_REG_NONE && INSOP(0).mem.index == X86_REG_NONE) {
 			// The segment is a part of the address
 			esilprintf(op, "4,%s,<<,0x%" PFMT64x ",+,[%d],%s,=",
-				ZydisRegisterGetString(INSOP(0).mem.segment), (ut64)INSOP(0).mem.disp.value, width, pc);
+				ZydisRegisterGetString(INSOP(0).mem.segment), (ut64)INSOP(0).mem.disp.value & rz_num_bitmask(zydx->zydecode->address_width), width, pc);
 			break;
 		}
 		esilprintf(op, "%s,%s,=", src, pc);
@@ -1478,8 +1486,8 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 		dst = getarg(a, &gop, 0, 1, "^", DST_AR, &bitsize, zydx->addr);
 		dst2 = getarg(a, &gop, 0, 0, NULL, DST2_AR, NULL, zydx->addr);
-		const char *dst_reg64 = rz_reg_32_to_64(a->reg, dst2); // 64-bit destination if exists
-		if (a->bits == 64 && dst_reg64) {
+		const char *dst_reg64 = whole_register(a, dst2); // 64-bit destination if exists
+		if (dst_reg64) {
 			// (64-bit ^ 32-bit) & 0xFFFF FFFF -> 64-bit, it's alright, higher bytes will be eliminated
 			// (consider this is operation with 32-bit regs in 64-bit environment).
 			esilprintf(op, "%s,%s,^,0xffffffff,&,%s,=,$z,zf,:=,$p,pf,:=,%" PFMT32d ",$s,sf,:=,0,cf,:=,0,of,:=",
@@ -1493,7 +1501,7 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 	case X86_INS_BSR: {
 		src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 		dst = getarg(a, &gop, 0, 0, NULL, DST_AR, NULL, zydx->addr);
-		const char *dst_reg64 = rz_reg_32_to_64(a->reg, dst);
+		const char *dst_reg64 = whole_register(a, dst);
 		if (dst_reg64) {
 			dst = dst_reg64;
 		}
@@ -1642,8 +1650,8 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 		dst = getarg(a, &gop, 0, 1, "&", DST_AR, &bitsize, zydx->addr);
 		dst2 = getarg(a, &gop, 0, 0, NULL, DST2_AR, NULL, zydx->addr);
-		const char *dst_reg64 = rz_reg_32_to_64(a->reg, dst2); // 64-bit destination if exists
-		if (a->bits == 64 && dst_reg64) {
+		const char *dst_reg64 = whole_register(a, dst2); // 64-bit destination if exists
+		if (dst_reg64) {
 			// (64-bit & 32-bit) & 0xFFFF FFFF -> 64-bit, it's alright, higher bytes will be eliminated
 			// (consider this is operation with 32-bit regs in 64-bit environment).
 			esilprintf(op, "%s,%s,&,0xffffffff,&,%s,=,$z,zf,:=,$p,pf,:=,%" PFMT32d ",$s,sf,:=,0,cf,:=,0,of,:=",
@@ -2141,6 +2149,19 @@ static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, X86ZYDISContext *zydx) {
 	}
 }
 
+/**
+ * \brief Address of a memory operand whose registers are ignored or missing.
+ * Zydis extends the sign of the displacement to 64 bits.
+ */
+static ut64 displacement_address(const X86ZYDISContext *zydx, const ZydisDecodedOperand *operand) {
+	const ut64 address = operand->mem.disp.value;
+	return operand->mem.base == X86_REG_NONE ? address & rz_num_bitmask(zydx->zydecode->address_width) : address;
+}
+
+static bool is_absolute_data(const ZydisDecodedOperand *operand) {
+	return operand->mem.segment == X86_REG_DS && operand->mem.base == X86_REG_NONE && operand->mem.index == X86_REG_NONE && operand->mem.scale == 0;
+}
+
 static void op0_memimmhandle(RzAnalysisOp *op, X86ZYDISContext *zydx, size_t regsz, int bitness) {
 	op->ptr = UT64_MAX;
 	switch (INSOP(0).type) {
@@ -2157,10 +2178,10 @@ static void op0_memimmhandle(RzAnalysisOp *op, X86ZYDISContext *zydx, size_t reg
 			op->type |= RZ_ANALYSIS_OP_TYPE_REG;
 			op->stackop = RZ_ANALYSIS_STACK_SET;
 			op->stackptr = regsz;
-		} else if (INSOP(1).mem.segment == X86_REG_DS && INSOP(1).mem.base == X86_REG_NONE && INSOP(1).mem.index == X86_REG_NONE && INSOP(1).mem.scale == 0) { // [<addr>]
-			op->ptr = op->disp;
-			if (op->ptr < 0x1000) {
-				op->ptr = UT64_MAX;
+		} else if (is_absolute_data(&INSOP(0))) { // [<addr>]
+			const ut64 address = displacement_address(zydx, &INSOP(0));
+			if (address >= 0x1000) {
+				op->ptr = address;
 			}
 		}
 		if (INSOP(1).type == X86_OP_IMM) {
@@ -2189,8 +2210,8 @@ static void op1_memimmhandle(RzAnalysisOp *op, X86ZYDISContext *zydx, size_t reg
 			} else if (INSOP(1).mem.base == X86_REG_RBP || INSOP(1).mem.base == X86_REG_EBP) {
 				op->stackop = RZ_ANALYSIS_STACK_GET;
 				op->stackptr = regsz;
-			} else if (INSOP(1).mem.segment == X86_REG_DS && INSOP(1).mem.base == X86_REG_NONE && INSOP(1).mem.index == X86_REG_NONE && INSOP(1).mem.scale == 0) { // [<addr>]
-				op->ptr = op->disp;
+			} else if (is_absolute_data(&INSOP(1))) { // [<addr>]
+				op->ptr = displacement_address(zydx, &INSOP(1));
 			}
 			break;
 		case X86_OP_IMM:
@@ -2255,6 +2276,14 @@ static void set_opdir(RzAnalysisOp *op, X86ZYDISContext *zydx) {
 static ut64 far_address(const RzAnalysis *a, const ZydisDecodedOperand *operand) {
 	const ut64 base = a->bits == 16 ? (ut64)operand->ptr.segment << a->seggrn : 0;
 	return base + operand->ptr.offset;
+}
+
+/**
+ * \brief Target of a relative jump or call, which stays in its segment in real mode
+ */
+static ut64 near_address(const RzAnalysis *a, const X86ZYDISContext *zydx) {
+	const ut64 target = get_imm_reg_value(&INSOP(0), zydx->addr, zydx->zydecode->length, a->bits);
+	return a->bits == 16 ? (target & UT16_MAX) | (zydx->addr & UT64_16U) : target;
 }
 
 static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZYDISContext *zydx) {
@@ -2611,8 +2640,8 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 				op->stackop = RZ_ANALYSIS_STACK_SET;
 				op->stackptr = regsz;
 				op->type |= RZ_ANALYSIS_OP_TYPE_REG;
-			} else if (INSOP(0).mem.segment == X86_REG_DS && INSOP(0).mem.base == X86_REG_NONE && INSOP(0).mem.index == X86_REG_NONE && INSOP(0).mem.scale == 0) { // [<addr>]
-				op->ptr = op->disp;
+			} else if (is_absolute_data(&INSOP(0))) { // [<addr>]
+				op->ptr = displacement_address(zydx, &INSOP(0));
 			}
 			if (INSOP(1).type == X86_OP_IMM) {
 				op->val = get_imm_reg_value(&INSOP(1), zydx->addr, zydx->zydecode->length, a->bits);
@@ -2629,8 +2658,8 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 					op->type |= RZ_ANALYSIS_OP_TYPE_REG;
 					op->stackop = RZ_ANALYSIS_STACK_SET;
 					op->stackptr = regsz;
-				} else if (INSOP(1).mem.segment == X86_REG_DS && INSOP(1).mem.base == X86_REG_NONE && INSOP(1).mem.index == X86_REG_NONE && INSOP(1).mem.scale == 0) { // [<addr>]
-					op->ptr = op->disp;
+				} else if (is_absolute_data(&INSOP(1))) { // [<addr>]
+					op->ptr = displacement_address(zydx, &INSOP(1));
 				}
 				if (INSOP(0).type == X86_OP_IMM) {
 					op->val = get_imm_reg_value(&INSOP(0), zydx->addr, zydx->zydecode->length, a->bits);
@@ -2654,7 +2683,7 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 			switch (INSOP(1).mem.base) {
 			case X86_REG_NONE:
 				if (INSOP(1).mem.index == X86_REG_NONE) {
-					op->ptr = (ut64)op->disp & (UT64_MAX >> (64 - zydx->zydecode->address_width));
+					op->ptr = displacement_address(zydx, &INSOP(1));
 				}
 				break;
 			case X86_REG_RIP:
@@ -2689,7 +2718,7 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 		switch (INSOP(0).type) {
 		case X86_OP_MEM:
 			if (INSOP(0).mem.disp.value && INSOP(0).mem.base == X86_REG_NONE && INSOP(0).mem.index == X86_REG_NONE) {
-				op->val = op->ptr = INSOP(0).mem.disp.value;
+				op->val = op->ptr = displacement_address(zydx, &INSOP(0));
 				op->type = RZ_ANALYSIS_OP_TYPE_PUSH;
 			} else {
 				op->type = RZ_ANALYSIS_OP_TYPE_UPUSH;
@@ -2795,7 +2824,7 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 	case X86_INS_LOOPE:
 	case X86_INS_LOOPNE:
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = get_imm_reg_value(&INSOP(0), zydx->addr, op->size, a->bits);
+		op->jump = near_address(a, zydx);
 		op->fail = zydx->addr + op->size;
 		op->cycles = CYCLE_JMP;
 		switch (zydx->zydecode->mnemonic) {
@@ -2821,14 +2850,14 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 				op->ptr = INSOP(0).mem.disp.value;
 				op->jump = (seg << a->seggrn) + off;
 			} else {
-				op->jump = get_imm_reg_value(&INSOP(0), zydx->addr, zydx->zydecode->length, a->bits);
+				op->jump = near_address(a, zydx);
 			}
 			op->fail = zydx->addr + op->size;
 			break;
 		case X86_OP_MEM:
 			op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
 			op->jump = UT64_MAX;
-			op->ptr = INSOP(0).mem.disp.value;
+			op->ptr = displacement_address(zydx, &INSOP(0));
 			op->disp = INSOP(0).mem.disp.value;
 			op->reg = NULL;
 			op->ireg = NULL;
@@ -2879,20 +2908,14 @@ static void anop(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, X86ZY
 				op->ptr = INSOP(0).mem.disp.value;
 				op->jump = (seg << a->seggrn) + off;
 			} else {
-				op->jump = get_imm_reg_value(&INSOP(0), zydx->addr, zydx->zydecode->length, a->bits);
-				if (a->bits == 16) {
-					// https://github.com/capstone-engine/capstone/issues/111
-					// according to the x86 manual: the upper two bytes of the EIP register are cleared.
-					op->jump &= UT16_MAX;
-					op->jump |= (UT64_16U & zydx->addr);
-				}
+				op->jump = near_address(a, zydx);
 			}
 			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 			op->cycles = CYCLE_JMP;
 			break;
 		case X86_OP_MEM:
 			op->type = RZ_ANALYSIS_OP_TYPE_MJMP;
-			op->ptr = INSOP(0).mem.disp.value;
+			op->ptr = displacement_address(zydx, &INSOP(0));
 			op->disp = INSOP(0).mem.disp.value;
 			op->reg = NULL;
 			op->ireg = NULL;
@@ -3236,7 +3259,9 @@ static void change_size(RzAnalysis *a, X86ZYDISContext *zydx) {
 		INSOP(i).size = INSOP(i).size / 8; // Convert from bits to bytes
 		if (zydx->zydeop->type == X86_OP_IMM) {
 			if (zydx->zydeop->imm.is_relative) {
-				zydx->zydeop->size = (a->bits) / 8;
+				// The instruction pointer is cut to an operand size of 16 bits
+				bool is_short = a->bits != 64 && zydx->zydecode->operand_width == 16;
+				zydx->zydeop->size = is_short ? 2 : a->bits / 8;
 			}
 		}
 	}

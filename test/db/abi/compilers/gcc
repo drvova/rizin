@@ -69,7 +69,7 @@ fsl~functions
 iI~binsz
 EOF
 EXPECT=<<EOF
-   86 * functions
+   85 * functions
 binsz    0x00021cf7
 EOF
 RUN

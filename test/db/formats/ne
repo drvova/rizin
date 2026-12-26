@@ -295,7 +295,7 @@ ne:
             0000:0da0     mov   dx, word [bp+0x0e]
             0000:0da3     mov   di, word [bp+0x0c]
             0000:0da6     mov   si, word [bp+0x0a]
-            0000:0da9     mov   word [0x3e56], dx
+            0000:0da9     mov   word [0x3e56], dx                      ; [0x3e56:2]=0xff3d ; "=\xff\xffu\b\xba\xff\xff\xb8\xff\xff\xeb*\x8bF\xfa\x8bV\xf8\x89F\xfe\x89V\xfcV\xe8\x9d\xfe\x99\U00000001F\xfc\U00000011V\xfe\xeb"
             0000:0dad     mov   ax, di
             0000:0daf     cmp   ax, 0x101
         ,=< 0000:0db2     jnz   0xdb7
@@ -338,11 +338,11 @@ ne:
     ||  |   0000:2b8a     push  ds
     ||  |   0000:2b8b     push  0x17e
     ||  |   0000:2b8e     call  far 0x0000:0xffff
-    ||  |   0000:2b93     mov   word [0x3e4c], ax
+    ||  |   0000:2b93     mov   word [0x3e4c], ax                      ; [0x3e4c:2]=0xf37e ; "~\xf3\x83\xc4\b\x83\xfa\xffu\r=\xff\xffu\b\xba\xff\xff\xb8\xff\xff\xeb*\x8bF\xfa\x8bV\xf8\x89F\xfe\x89V\xfcV\xe8\x9d\xfe\x99\U00"
     ||  |   0000:2b96     push  si
     ||  |   0000:2b97     push  0x76                                   ; 'v'
     ||  |   0000:2b99     call  far 0x0000:0xffff
-    ||  |   0000:2b9e     mov   word [0x3e4a], ax
+    ||  |   0000:2b9e     mov   word [0x3e4a], ax                      ; [0x3e4a:2]=0xe850 ; "P\xe8~\xf3\x83\xc4\b\x83\xfa\xffu\r=\xff\xffu\b\xba\xff\xff\xb8\xff\xff\xeb*\x8bF\xfa\x8bV\xf8\x89F\xfe\x89V\xfcV\xe8\x9d\xfe\x9"
     ||  |   0000:2ba1     mov   ax, 0x01
 EOF
 RUN

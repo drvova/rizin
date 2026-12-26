@@ -2,8 +2,14 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_analysis.h>
+#include <rz_asm.h>
 #include <rz_parse.h>
 #include "minunit.h"
+
+#if __UNIX__
+#include <fcntl.h>
+#include <sys/resource.h>
+#endif
 
 /* The accesses are those of the Intel SDM, volume 2: the operands of the
  * instructions, and the registers and the memory which "Operation" changes. */
@@ -157,6 +163,97 @@ static bool test_x86_far_target(void) {
 	mu_end;
 }
 
+/* The instruction pointer is cut to the operand size, and stays in its segment in real mode. */
+static bool test_x86_near_target(void) {
+	static const struct {
+		int bits;
+		const char *hex;
+		ut64 addr;
+		ut64 target;
+	} cases[] = {
+		{ 16, "ebfe", 0xf8010, 0xf8010 }, /* jmp $ */
+		{ 16, "74fe", 0xf8010, 0xf8010 }, /* jz $ */
+		{ 16, "e2fe", 0xf8010, 0xf8010 }, /* loop $ */
+		{ 16, "e8fdff", 0xf8010, 0xf8010 }, /* call $ */
+		{ 16, "e80080", 0xf8010, 0xf0013 }, /* call $+0x8003 */
+		{ 32, "74fe", 0x20008010, 0x20008010 }, /* jz $ */
+		{ 32, "e8fbffffff", 0x20008010, 0x20008010 }, /* call $ */
+		{ 32, "6674fe", 0x20008010, 0x8011 }, /* data16 jz $+1 */
+		{ 32, "66ebfe", 0x20008010, 0x8011 }, /* data16 jmp $+1 */
+		{ 32, "66e80000", 0x20008010, 0x8014 }, /* data16 call $+4 */
+		{ 64, "74fe", 0x120008010, 0x120008010 }, /* jz $ */
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzAnalysis *analysis = x86_analysis(cases[i].bits);
+		mu_assert_notnull(analysis, "analysis");
+		RzAnalysisOp op = { 0 };
+		mu_assert_true(decode(analysis, &op, cases[i].hex, cases[i].addr), cases[i].hex);
+		mu_assert_eq(op.jump, cases[i].target, cases[i].hex);
+		rz_analysis_op_fini(&op);
+		rz_analysis_free(analysis);
+	}
+	mu_end;
+}
+
+/* The addresses have the address size, the displacements in the instructions are signed. */
+static bool test_x86_absolute_address(void) {
+	static const struct {
+		int bits;
+		const char *hex;
+		ut64 pointer;
+	} cases[] = {
+		{ 16, "a100a0", 0xa000 }, /* mov ax, [0xa000] */
+		{ 16, "a300a0", 0xa000 }, /* mov [0xa000], ax */
+		{ 16, "ff2600a0", 0xa000 }, /* jmp [0xa000] */
+		{ 32, "a100204080", 0x80402000 }, /* mov eax, [0x80402000] */
+		{ 32, "a300204000", 0x402000 }, /* mov [0x402000], eax */
+		{ 32, "890d00204080", 0x80402000 }, /* mov [0x80402000], ecx */
+		{ 32, "c7050020400005000000", 0x402000 }, /* mov dword [0x402000], 5 */
+		{ 32, "830d0020400001", 0x402000 }, /* or dword [0x402000], 1 */
+		{ 32, "833d0020408001", 0x80402000 }, /* cmp dword [0x80402000], 1 */
+		{ 32, "ff3500204080", 0x80402000 }, /* push dword [0x80402000] */
+		{ 32, "ff1500204080", 0x80402000 }, /* call dword [0x80402000] */
+		{ 32, "ff24851020c080", 0x80c02010 }, /* jmp dword [eax*4+0x80c02010] */
+		{ 64, "8b042500204080", 0xffffffff80402000 }, /* mov eax, [0xffffffff80402000] */
+		{ 64, "678b042500204080", 0x80402000 }, /* mov eax, [dword 0x80402000] */
+		{ 64, "a300204080ffffffff", 0xffffffff80402000 }, /* mov [0xffffffff80402000], eax */
+		{ 64, "a30800000000000000", UT64_MAX }, /* mov [8], eax */
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		RzAnalysis *analysis = x86_analysis(cases[i].bits);
+		mu_assert_notnull(analysis, "analysis");
+		RzAnalysisOp op = { 0 };
+		mu_assert_true(decode(analysis, &op, cases[i].hex, 0x1000), cases[i].hex);
+		mu_assert_eq(op.ptr, cases[i].pointer, cases[i].hex);
+		rz_analysis_op_fini(&op);
+		rz_analysis_free(analysis);
+	}
+	mu_end;
+}
+
+/* The registers of the x87 have the offsets of edx and edi in a profile of 32 bits. */
+static bool test_x86_esil_whole_register(void) {
+	RzAnalysis *analysis = x86_analysis(32);
+	mu_assert_notnull(analysis, "analysis");
+	mu_assert_true(rz_reg_set_profile_string(rz_analysis_get_reg(analysis), "=PC eip\ngpr eip .32 0 0\ngpr edx .32 8 0\ngpr edi .32 16 0\nfpu frip .64 8 0\nfpu frdp .64 16 0\n"), "profile");
+	static const char *cases[][2] = {
+		{ "0fbcd7", "edx" }, /* bsf edx, edi */
+		{ "0fbdfa", "edi" }, /* bsr edi, edx */
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		ut8 bytes[16];
+		int size = rz_hex_str2bin(cases[i][0], bytes);
+		RzAnalysisOp op = { 0 };
+		mu_assert_eq(rz_analysis_op(analysis, &op, 0, bytes, size, RZ_ANALYSIS_OP_MASK_ESIL), size, cases[i][0]);
+		char *assignment = rz_str_newf(",%s,=,", cases[i][1]);
+		mu_assert_notnull(strstr(rz_strbuf_get(&op.esil), assignment), cases[i][0]);
+		free(assignment);
+		rz_analysis_op_fini(&op);
+	}
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 /* Only an immediate is a value, and the address of a memory operand does not depend on it. */
 static bool test_x86_pointer_and_value(void) {
 	static const struct {
@@ -209,6 +306,9 @@ static bool test_x86_pseudo(void) {
 		{ "mul r8d", "eax = eax * r8d" },
 		{ "mul r9", "rax = rax * r9" },
 		{ "mul byte [rcx]", "al = al * byte [rcx]" },
+		{ "mulss xmm0, xmm1", "xmm0 = xmm0 * xmm1" },
+		{ "mulsd xmm0, xmm1", "mulsd xmm0,xmm1 " },
+		{ "vmulps xmm0, xmm1, xmm2", "vmulps xmm0,xmm1,xmm2 " },
 	};
 	RzParse *parse = rz_parse_new();
 	mu_assert_notnull(parse, "parse");
@@ -221,12 +321,61 @@ static bool test_x86_pseudo(void) {
 	mu_end;
 }
 
+#if __UNIX__
+/* The first temporary file is closed and removed if the second one can not be opened. */
+static bool test_x86_nasm_temporary_files(void) {
+	char *parent = rz_file_tmpdir();
+	char *dir = rz_str_newf("%s/rz_nasm_test.XXXXXX", parent);
+	free(parent);
+	mu_assert_notnull(mkdtemp(dir), "directory");
+	char *old_dir = rz_sys_getenv("TMPDIR");
+	rz_sys_setenv("TMPDIR", dir);
+
+	RzAsm *rasm = rz_asm_new();
+	mu_assert_notnull(rasm, "asm");
+	mu_assert_true(rz_asm_use(rasm, "x86.nasm"), "x86.nasm");
+	rz_asm_set_bits(rasm, 64);
+
+	const int next = open("/dev/null", O_RDONLY);
+	mu_assert_true(next >= 0, "descriptor");
+	close(next);
+	struct rlimit old_limit;
+	mu_assert_eq(getrlimit(RLIMIT_NOFILE, &old_limit), 0, "getrlimit");
+	struct rlimit limit = { .rlim_cur = next + 1, .rlim_max = old_limit.rlim_max };
+	mu_assert_eq(setrlimit(RLIMIT_NOFILE, &limit), 0, "setrlimit");
+	RzAsmOp op;
+	rz_asm_op_init(&op);
+	const int size = rz_asm_assemble(rasm, &op, "nop");
+	rz_asm_op_fini(&op);
+	const int next_after = open("/dev/null", O_RDONLY);
+	if (next_after >= 0) {
+		close(next_after);
+	}
+	setrlimit(RLIMIT_NOFILE, &old_limit);
+	rz_sys_setenv("TMPDIR", old_dir);
+	free(old_dir);
+	rz_asm_free(rasm);
+
+	mu_assert_true(size <= 0, "failure");
+	mu_assert_eq(next_after, next, "the file is closed");
+	mu_assert_eq(rmdir(dir), 0, "the file is removed");
+	free(dir);
+	mu_end;
+}
+#endif
+
 static int all_tests(void) {
 	mu_run_test(test_x86_access_registers);
 	mu_run_test(test_x86_access_memory);
 	mu_run_test(test_x86_far_target);
+	mu_run_test(test_x86_near_target);
+	mu_run_test(test_x86_absolute_address);
+	mu_run_test(test_x86_esil_whole_register);
 	mu_run_test(test_x86_pointer_and_value);
 	mu_run_test(test_x86_pseudo);
+#if __UNIX__
+	mu_run_test(test_x86_nasm_temporary_files);
+#endif
 	return tests_passed != tests_run;
 }
 

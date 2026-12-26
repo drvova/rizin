@@ -831,9 +831,9 @@ false
             0x00002a29      push  ebx
             0x00002a2a      lea   esi, dword [ebp+0x04]
             0x00002a2d      mov   edx, dword [esi]
-            0x00002a2f      mov   dword [0x6004], edx
+            0x00002a2f      mov   dword [0x6004], edx                  ; [0x6004:4]=0
             0x00002a35      lea   eax, dword [esi+0x04]
-            0x00002a38      mov   dword [0x6008], eax
+            0x00002a38      mov   dword [0x6008], eax                  ; [0x6008:4]=0
 Backed up flag space into 'flags.m68k_32_mc68030.sdb'. You can restore the flags with the 'ko' command.
 m68k
 mc68030

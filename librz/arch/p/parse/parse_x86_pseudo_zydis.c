@@ -190,6 +190,19 @@ static bool is_x87_with_implicit_st0(const char *mnemonic) {
 }
 
 /**
+ * \brief Check for a multiplication whose pseudo code has the product and both factors.
+ */
+static bool is_product_of_two(const char *mnemonic) {
+	static const char *names[] = { "fimul", "fmul", "imul", "mul", "mulss" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		if (!strcmp(names[i], mnemonic)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * \brief Get the register which is multiplied by the only \p operand of an instruction.
  */
 static const char *implicit_factor(const char *operand) {
@@ -283,7 +296,9 @@ static bool parse(RzParse *p, const char *data, RzStrBuf *sb) {
 	/* TODO: interpretation of memory location fails*/
 	// ensure imul & mul interpretations works
 	if (strstr(w0, "mul")) {
-		if (nw == 2) {
+		if (!is_product_of_two(w0)) {
+			// Written as it is
+		} else if (nw == 2) {
 			rz_str_ncpy(wa[3], wa[1], sizeof(w3));
 			const char *factor = implicit_factor(wa[3]);
 			rz_str_ncpy(wa[1], factor, sizeof(w1));
