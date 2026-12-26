@@ -139,12 +139,30 @@ watcher_to_json :: proc "contextless" (pj: ^util.Pj, watcher: ^Memory_Watcher) {
 	util.pj_end(pj)
 }
 
+// The command of a watcher can add and delete watchers, so no node may be kept while it runs.
+@(private = "file")
+next_watcher_to_show :: proc "contextless" (core: ^Core, addr: u64, shown: ^util.Integer_Set) -> ^Memory_Watcher {
+	node := core.watchers.head
+	for watcher in next_list_value(&node, ^Memory_Watcher) {
+		if is_selected(watcher, addr) && !util.rz_set_u_contains(shown, watcher.addr) {
+			util.rz_set_u_add(shown, watcher.addr)
+			return watcher
+		}
+	}
+	return nil
+}
+
 // Runs the commands of the watchers. The mode is .Standard or .Json.
 @(export)
 rz_core_cmpwatch_show :: proc "c" (core: ^Core, addr: u64, mode: Output_Mode) {
 	if !util.precondition(core != nil) {
 		return
 	}
+	shown := util.rz_set_u_new()
+	if shown == nil {
+		return
+	}
+	defer util.rz_set_u_free(shown)
 	pj: ^util.Pj
 	if mode == .Json {
 		pj = util.pj_new()
@@ -153,10 +171,10 @@ rz_core_cmpwatch_show :: proc "c" (core: ^Core, addr: u64, mode: Output_Mode) {
 		}
 		util.pj_a(pj)
 	}
-	node := core.watchers.head
-	for watcher in next_list_value(&node, ^Memory_Watcher) {
-		if !is_selected(watcher, addr) {
-			continue
+	for {
+		watcher := next_watcher_to_show(core, addr, shown)
+		if watcher == nil {
+			break
 		}
 		#partial switch mode {
 		case .Standard:

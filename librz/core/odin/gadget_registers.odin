@@ -187,7 +187,7 @@ is_pc_write :: proc "c" (register: ^Gadget_Register) -> c.bool {
 	return register.is_pc_write
 }
 
-@(export)
+@(private)
 rz_gadget_event_functions: [Gadget_Event]Gadget_Event_Check = {
 	.Var_Read  = is_var_read,
 	.Var_Write = is_var_write,
