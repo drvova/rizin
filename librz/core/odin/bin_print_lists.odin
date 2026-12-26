@@ -184,7 +184,7 @@ print_memory :: proc "contextless" (
 				state.d.t,
 				"sxXss",
 				item.name,
-				u64(item.size),
+				u64(u32(item.size)),
 				item.addr,
 				util.rz_str_rwx_i(item_permissions),
 				mirrored.name if mirrored != nil else "",
