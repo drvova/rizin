@@ -29,8 +29,8 @@ IL_LIFTER(fninit) {
 	 * so all the flag bits will also be set to 0. */
 	RzILOpEffect *set_sw = x86_il_set_reg(X86_REG_X87STATUS, UN(16, 0x0));
 	RzILOpEffect *set_tw = SETG(X86_REG_FPU_TW, UN(16, 0xffff));
-	RzILOpEffect *set_ip = SETG(X86_REG_FPU_IP, UN(32, 0x0));
-	RzILOpEffect *set_dp = SETG(X86_REG_FPU_DP, UN(32, 0x0));
+	RzILOpEffect *set_ip = SETG(X86_REG_FPU_IP, UN(64, 0x0));
+	RzILOpEffect *set_dp = SETG(X86_REG_FPU_DP, UN(64, 0x0));
 
 	return SEQ5(set_cw, set_sw, set_tw, set_ip, set_dp);
 }
@@ -40,7 +40,8 @@ IL_LIFTER(fninit) {
  * Load x87 FPU Control Word
  */
 IL_LIFTER(fldcw) {
-	return SETG(X86_REG_FPU_CW, x86_il_get_op(0));
+	/* The reserved bits are 0, except the bit 6 which is always 1 */
+	return SETG(X86_REG_FPU_CW, LOGOR(LOGAND(x86_il_get_op(0), UN(16, 0x1f3f)), UN(16, 0x40)));
 }
 
 /**
@@ -74,6 +75,10 @@ IL_LIFTER(fnclex) {
  * Loads a floating point value and pushes it onto the FPU stack in ST(0)
  */
 IL_LIFTER(fld) {
+	if (ins->operands[0].type == X86_OP_REG) {
+		/* Read ST(i) before the registers are moved */
+		return SEQ2(SETL("_val", x86_il_get_floating_op(0)), x86_il_st_push(VARL("_val"), RZ_FLOAT_IEEE754_BIN_80));
+	}
 	return x86_il_st_push(x86_il_get_floating_op(0),
 		x86_width_to_format(ins->operands[0].size * BITS_PER_BYTE));
 }
@@ -116,37 +121,18 @@ IL_LIFTER(fldz) {
 }
 
 /*
- * 128-bit representation of h for value v, where
- *
- * v = (h - 1) * 2^x
- *
- * Here x is the exponent. The reason why we are computing h is because the
- * first 66 bits of the mantissa of h are stored as the internal constants in
- * the FPU and should be used for rounding. In our case, we will directly use
- *
- * log2(10)	=	3fffd49a784bcd1b8afe492bf6ff1e13
- * log2(e)	=	3fffb8aa3b295c17f0bbbe87fed055ed
- * pi 		=	4000c90fdaa22168c234c4c6628b8361
- * log10(2)	=	3fff9a209a84fbcff7988f8959ac200d
- * ln(2)	=	3ffeb17217f7d1cf79abc9e3b39828ef
+ * The FPU has these constants with a higher precision and rounds them to the 64 bits of the
+ * mantissa in the registers according to the rounding mode. Here are the binary128 values.
  */
-
-#define FPU_L2T 0x3fffd49a784bcd1bULL, 0x8afe492bf6ff1e13ULL
-#define FPU_L2E 0x3fffb8aa3b295c17ULL, 0xf0bbbe87fed055edULL
-#define FPU_PI  0x4000c90fdaa22168ULL, 0xc234c4c6628b8361ULL
-#define FPU_LG2 0x3fff9a209a84fbcfULL, 0xf7988f8959ac200dULL
-#define FPU_LN2 0x3ffeb17217f7d1cfULL, 0x79abc9e3b39828efULL
+#define FPU_L2T 0x4000a934f0979a37ULL, 0x15fc9257edfe9b60ULL /* log2(10) */
+#define FPU_L2E 0x3fff71547652b82fULL, 0xe1777d0ffda0d23aULL /* log2(e) */
+#define FPU_PI  0x4000921fb54442d1ULL, 0x8469898cc51701b8ULL /* pi */
+#define FPU_LG2 0x3ffd34413509f79fULL, 0xef311f12b35816f9ULL /* log10(2) */
+#define FPU_LN2 0x3ffe62e42fefa39eULL, 0xf35793c7673007e6ULL /* ln(2) */
 
 ILPureEffectPair math_const_to_float_ctx(uint64_t upper, uint64_t lower, X86ILContext *ctx) {
-	RzILOpPure *upper_unshifted = UN(128, upper);
-	RzILOpPure *upper_shifted = SHIFTL0(upper_unshifted, UN(8, 8));
-
-	uint64_t stripped_lower = lower & (0x3ULL << 62);
-	RzILOpPure *final_bits = LOGOR(upper_shifted, UN(128, stripped_lower));
-
-	/* We recast the 128-bit value (having only 66 non-zero bits) to an 80-bit
-	 * value to emulate the rounding effect of rounding a 66-bit value. */
-	return x86_il_resize_floating(BV2F(RZ_FLOAT_IEEE754_BIN_128, final_bits), RZ_FLOAT_IEEE754_BIN_80);
+	RzILOpPure *bits = LOGOR(SHIFTL0(UN(128, upper), UN(8, 64)), UN(128, lower));
+	return x86_il_resize_floating(BV2F(RZ_FLOAT_IEEE754_BIN_128, bits), RZ_FLOAT_IEEE754_BIN_80);
 }
 
 #define math_const_to_float(upper_lower) math_const_to_float_ctx(upper_lower, ctx)
@@ -272,7 +258,7 @@ IL_LIFTER(fbld) {
 				     )));
 
 	RzILOpEffect *bcd_decode_loop = REPEAT( // while
-		UGE(VARL("i"), UN(mem_size, 0)), // i >= 0
+		INV(MSB(VARL("i"))), // i >= 0
 		SEQ3(
 			set_byte, // get byte
 			SETL("val", new_val), // update val
@@ -282,9 +268,9 @@ IL_LIFTER(fbld) {
 	ILPureEffectPair fval = x86_il_floating_from_int(VARL("val"), RZ_FLOAT_IEEE754_BIN_80);
 	RzILOpEffect *f_init = SEQ2(fval.eff, SETL("f", fval.val));
 
-	/* Check sign byte (index 9) checking if sign byte is zero */
+	/* The highest bit of the byte 9 is the sign, the others have no meaning */
 	RzILOpPure *sign_byte = LOADW(8, ADD(VARL("mem"), UN(mem_size, 9)));
-	RzILOpFloat *final_float = ITE(IS_ZERO(sign_byte), VARL("f"), FNEG(VARL("f")));
+	RzILOpFloat *final_float = ITE(MSB(sign_byte), FNEG(VARL("f")), VARL("f"));
 
 	return SEQ6(
 		mem_init, i_init, val_init, // Local vars init
@@ -549,7 +535,7 @@ IL_LIFTER(fdivr) {
  * Divide ST(i) from ST(0), store the result in ST(i) and pop the stack
  */
 IL_LIFTER(fdivrp) {
-	FLOATING_ARITHMETIC_POP_IL(fdiv);
+	FLOATING_ARITHMETIC_POP_IL(fdivr);
 }
 
 /**
@@ -558,6 +544,21 @@ IL_LIFTER(fdivrp) {
  */
 IL_LIFTER(fidivr) {
 	FLOATING_INT_ARITHMETIC_IL(fdivr);
+}
+
+/**
+ * \brief Compare \p x with \p y, which have the binary80 format
+ *
+ * The results are the local variables _unordered, _less and _equal.
+ * All of them are true if one of the operands is not a number.
+ */
+static RzILOpEffect *x86_il_compare_floating(RZ_OWN RzILOpFloat *x, RZ_OWN RzILOpFloat *y) {
+	return SEQ5(
+		SETL("_cmp_x", x),
+		SETL("_cmp_y", y),
+		SETL("_unordered", OR(IS_FNAN(VARL("_cmp_x")), IS_FNAN(VARL("_cmp_y")))),
+		SETL("_less", OR(VARL("_unordered"), FLT(VARL("_cmp_x"), VARL("_cmp_y")))),
+		SETL("_equal", OR(VARL("_unordered"), FEQ(VARL("_cmp_x"), VARL("_cmp_y")))));
 }
 
 RzILOpEffect *fcom_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RzILOpPure *op1_override) {
@@ -569,20 +570,21 @@ RzILOpEffect *fcom_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, Rz
 	} else if (ins->structure->operand_count_visible == 0) {
 		/* ST(1) is the default operand */
 		op1 = x86_il_get_st_reg(X86_REG_ST1);
-	} else if (ins->structure->operand_count_visible == 1) {
-		op1 = x86_il_get_floating_op(0);
 	} else {
-		rz_il_op_pure_free(st0);
-		st0 = x86_il_get_floating_op(0);
-		op1 = x86_il_get_floating_op(1);
+		const ut32 operand = ins->structure->operand_count_visible - 1;
+		op1 = x86_il_get_floating_op(operand);
+		if (ins->operands[operand].size * BITS_PER_BYTE != 80) {
+			/* No rounding happens for the wider format */
+			op1 = FCONVERT(RZ_FLOAT_IEEE754_BIN_80, RZ_FLOAT_RMODE_RNE, op1);
+		}
 	}
 
-	// TODO: Set the C0, C2, C3 bits depending on invalid arithmetic operand exception (#IA).
-	return SEQ4(
-		x86_il_set_fpu_flag(X86_FPU_C0, FLT(st0, op1)),
+	return SEQ5(
+		x86_il_compare_floating(st0, op1),
+		x86_il_set_fpu_flag(X86_FPU_C0, VARL("_less")),
 		x86_il_set_fpu_flag(X86_FPU_C1, IL_FALSE),
-		x86_il_set_fpu_flag(X86_FPU_C2, IL_FALSE),
-		x86_il_set_fpu_flag(X86_FPU_C3, FEQ(DUP(st0), DUP(op1))));
+		x86_il_set_fpu_flag(X86_FPU_C2, VARL("_unordered")),
+		x86_il_set_fpu_flag(X86_FPU_C3, VARL("_equal")));
 }
 
 /**
@@ -629,15 +631,17 @@ IL_LIFTER(ficomp) {
 }
 
 RzILOpEffect *fcomi_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis) {
-	RzILOpPure *st0 = x86_il_get_st_reg(X86_REG_ST0);
-	RzILOpPure *sti = x86_il_get_floating_op(0);
+	const ut32 operand = ins->structure->operand_count_visible - 1;
 
-	// TODO: Set the ZF, PF, CF depending on invalid arithmetic operand exception (#IA).
-	return SEQ4(
+	return SEQ8(
+		x86_il_compare_floating(x86_il_get_st_reg(X86_REG_ST0), x86_il_get_floating_op(operand)),
 		x86_il_set_fpu_flag(X86_FPU_C1, IL_FALSE),
-		SETG(EFLAGS(ZF), FEQ(st0, sti)),
-		SETG(EFLAGS(PF), IL_FALSE),
-		SETG(EFLAGS(CF), FLT(DUP(st0), DUP(sti))));
+		SETG(EFLAGS(ZF), VARL("_equal")),
+		SETG(EFLAGS(PF), VARL("_unordered")),
+		SETG(EFLAGS(CF), VARL("_less")),
+		SETG(EFLAGS(OF), IL_FALSE),
+		SETG(EFLAGS(SF), IL_FALSE),
+		SETG(EFLAGS(AF), IL_FALSE));
 }
 
 /**

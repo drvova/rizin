@@ -293,9 +293,7 @@ or r8d, 0x01
       (cast 32
         false
         (var r8))
-      (cast 32
-        false
-        (bv 8 0x1))))
+      (bv 32 0x1)))
   (set r8
     (cast 64
       false
@@ -349,9 +347,7 @@ adc esi, 0x00
       false
       (var rsi)))
   (set _op2
-    (cast 32
-      false
-      (bv 8 0x0)))
+    (bv 32 0x0))
   (set sum
     (+
       (+
@@ -490,9 +486,7 @@ sbb qword [rsp+0x30], 0xffffffffffffffff
         (var rsp)
         (bv 64 0x30))))
   (set _op2
-    (cast 64
-      false
-      (bv 8 0xff)))
+    (bv 64 0xffffffffffffffff))
   (set _diff
     (-
       (-
@@ -632,9 +626,7 @@ or dword [rbp+0xb4], 0x00
         (+
           (var rbp)
           (bv 64 0xb4)))
-      (cast 32
-        false
-        (bv 8 0x0))))
+      (bv 32 0x0)))
   (storew 0
     (+
       (var rbp)
@@ -690,9 +682,7 @@ or qword [rdi+0x10], 0x08
         (+
           (var rdi)
           (bv 64 0x10)))
-      (cast 64
-        false
-        (bv 8 0x8))))
+      (bv 64 0x8)))
   (storew 0
     (+
       (var rdi)
@@ -745,9 +735,7 @@ sbb rax, 0x03
   (set _op1
     (var rax))
   (set _op2
-    (cast 64
-      false
-      (bv 8 0x3)))
+    (bv 64 0x3))
   (set _diff
     (-
       (-
@@ -884,9 +872,7 @@ or dword [rbx+0x10], 0x0c
         (+
           (var rbx)
           (bv 64 0x10)))
-      (cast 32
-        false
-        (bv 8 0xc))))
+      (bv 32 0xc)))
   (storew 0
     (+
       (var rbx)
@@ -941,9 +927,7 @@ or esi, 0x10
       (cast 32
         false
         (var rsi))
-      (cast 32
-        false
-        (bv 8 0x10))))
+      (bv 32 0x10)))
   (set rsi
     (cast 64
       false
@@ -997,9 +981,7 @@ or r14d, 0xffffffff
       (cast 32
         false
         (var r14))
-      (cast 32
-        false
-        (bv 8 0xff))))
+      (bv 32 0xffffffff)))
   (set r14
     (cast 64
       false
@@ -1348,4 +1330,162 @@ cwd = 0x37f
 00000000000000c0ffff
 EOF
 EXPECT_ERR=
+RUN
+
+NAME=x86 64 bit division, string and FPU emulation
+FILE=malloc://0x20000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e io.cache=true
+wx 1122334455 @ 0x200
+wx 00100000000000000080 @ 0x280
+wx 0a00 @ 0x290
+wx 48c7c0f9ffffff48c7c2ffffffff48c7c10200000048f7f9 @ 0x0
+wx 48c7c0f9ffffff31d248c7c10200000048f7f1 @ 0x18
+wx 48c7c60002000048c7c74002000048c7c103000000f3a4 @ 0x2b
+wx fd48c7c74202000048c7c105000000b022f2aefc @ 0x42
+wx dbe3df242580020000df042590020000def9db1c25b0020000 @ 0x56
+wx df042590020000df242580020000d8f1db1c25b0020000 @ 0x6f
+wx 41b8ffffffff6641b8123441b0564488c0 @ 0x86
+wx 48be00100000010000004889f731c967f3ac @ 0x97
+wx 67f3aa @ 0xa9
+aezi
+aezs 4
+aezv rax
+aezv rdx
+aezs 4
+aezv rax
+aezv rdx
+aezs 6
+aezv rsi
+aezv rdi
+aezv rcx
+aezv PC
+p8 5 @ 0x240
+aezs 7
+aezv rdi
+aezv rcx
+aezv zf
+aezv PC
+aezs 5
+pxd 4 @ 0x2b0
+aezv swd
+aezs 4
+pxd 4 @ 0x2b0
+aezs 4
+aezv r8
+aezv rax
+aezs 4
+aezv rsi
+aezs 1
+aezv rdi
+EOF
+EXPECT=<<EOF
+ rax: 0xfffffffffffffffd
+ rdx: 0xffffffffffffffff
+ rax: 0x7ffffffffffffffc
+ rdx: 0x0000000000000001
+ rsi: 0x0000000000000203
+ rdi: 0x0000000000000243
+ rcx: 0x0000000000000000
+ PC: 0x0000000000000042
+1122330000
+ rdi: 0x0000000000000240
+ rcx: 0x0000000000000003
+ zf: true
+ PC: 0x0000000000000056
+- offset -     0    1    2    3    4    5    6    7    8    9    A    B    C    D    E    F  0123456789ABCDEF
+0x000002b0  -100   -1   -1   -1                                ....
+ swd: 0x0200
+- offset -     0    1    2    3    4    5    6    7    8    9    A    B    C    D    E    F  0123456789ABCDEF
+0x000002b0  -100   -1   -1   -1                                ....
+ r8: 0x00000000ffff3456
+ rax: 0x7fffffffffffff56
+ rsi: 0x0000000100001000
+ rdi: 0x0000000000001000
+EOF
+RUN
+
+NAME=x86 32 bit division, string and FPU emulation
+FILE=malloc://0x20000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+e io.cache=true
+wx 1122334455 @ 0x200
+wx 0a00 @ 0x290
+wx b8f9ffffffbaffffffffb902000000f7f9 @ 0x0
+wx be00020000bf40020000b903000000f3a4 @ 0x11
+wx dbe3df0590020000d9e8d8f1d9e8dec1dfe0 @ 0x22
+aezi
+aezs 4
+aezv eax
+aezv edx
+aezs 6
+aezv esi
+aezv edi
+aezv ecx
+aezv PC
+p8 5 @ 0x240
+aezs 7
+aezv cwd
+aezv swd
+aezv eax
+aezv st0
+EOF
+EXPECT=<<EOF
+ eax: 0xfffffffd
+ edx: 0xffffffff
+ esi: 0x00000203
+ edi: 0x00000243
+ ecx: 0x00000000
+ PC: 0x00000022
+1122330000
+ cwd: 0x037f
+ swd: 0x3000
+ eax: 0xffff3000
+ st0: 0x3fff8ccccccccccccccd
+EOF
+RUN
+
+NAME=x86 16 bit division, string and far call emulation
+FILE=malloc://0x20000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=16
+e io.cache=true
+wx 1122334455 @ 0x200
+wx b8f9ffbaffffb90200f7f9 @ 0x0
+wx b8f9ffb302f6fb @ 0xb
+wx be0002bf4002b90300f3a4 @ 0x12
+wx b800108ed0bc00019a34120020 @ 0x1d
+aezi
+aezs 4
+aezv ax
+aezv dx
+aezs 3
+aezv ax
+aezs 6
+aezv si
+aezv di
+aezv cx
+p8 5 @ 0x240
+aezs 4
+aezv cs
+aezv sp
+aezv PC
+EOF
+EXPECT=<<EOF
+ ax: 0xfffd
+ dx: 0xffff
+ ax: 0xfffd
+ si: 0x0203
+ di: 0x0243
+ cx: 0x0000
+1122330000
+ cs: 0x2000
+ sp: 0x00fc
+ PC: 0x1234
+EOF
 RUN

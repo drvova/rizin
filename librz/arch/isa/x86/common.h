@@ -47,17 +47,14 @@
 #define x86_il_get_reg(reg)      x86_il_get_reg_bits(reg, analysis->bits, pc)
 #define x86_il_set_reg(reg, val) x86_il_set_reg_bits(reg, val, analysis->bits)
 
-#define x86_il_get_memaddr_segment(mem, segment) x86_il_get_memaddr_segment_bits(mem, segment, analysis->bits, pc)
-#define x86_il_get_memaddr(mem)                  x86_il_get_memaddr_bits(mem, analysis->bits, pc)
-#define x86_il_set_mem(mem, val)                 x86_il_set_mem_bits(mem, val, analysis->bits, pc)
+#define x86_il_get_memaddr_segment(mem, segment) x86_il_get_memaddr_segment_bits(mem, segment, ins->structure->address_width, analysis->bits, pc)
+#define x86_il_get_memaddr(mem)                  x86_il_get_memaddr_bits(mem, ins->structure->address_width, analysis->bits, pc)
+#define x86_il_set_mem(mem, val)                 x86_il_set_mem_bits(mem, val, ins->structure->address_width, analysis->bits, pc)
 
 #define x86_il_get_op(opnum) \
-	x86_il_get_operand_bits(ins->operands[opnum], analysis->bits, pc, 0, ins)
-#define x86_il_get_op_implicit(opnum, mem_sz) \
-	x86_il_get_operand_bits(ins->operands[opnum], analysis->bits, pc, mem_sz, ins)
-
-#define x86_il_set_operand(op, val) x86_il_set_operand_bits(op, val, analysis->bits, pc)
-#define x86_il_set_op(opnum, val)   x86_il_set_operand_bits(ins->operands[opnum], val, analysis->bits, pc)
+	x86_il_get_operand_bits(ins->operands[opnum], analysis->bits, pc, ins)
+#define x86_il_set_op(opnum, val) \
+	x86_il_set_operand_bits(ins->operands[opnum], val, analysis->bits, pc, ins)
 
 #define x86_il_set_result_flags(result)                            x86_il_set_result_flags_bits(result, analysis->bits)
 #define x86_il_set_arithmetic_flags(res, x, y, addition)           x86_il_set_arithmetic_flags_bits(res, x, y, addition, analysis->bits)
@@ -86,15 +83,17 @@ typedef enum x86_eflags_t {
 
 extern const char *x86_eflags_registers[X86_EFLAGS_ENDING];
 
+RZ_IPI bool x86_il_is_segment_reg(X86Reg reg);
 RZ_IPI RzILOpPure *x86_il_get_reg_bits(X86Reg reg, int bits, uint64_t pc);
 RZ_IPI RzILOpEffect *x86_il_set_reg_bits(X86Reg reg, RZ_OWN RZ_NONNULL RzILOpPure *val, int bits);
 
-RZ_IPI RzILOpPure *x86_il_get_operand_bits(X86Op op, int analysis_bits, ut64 pc, int implicit_size, const X86ILIns *ins);
-RZ_IPI RzILOpEffect *x86_il_set_operand_bits(X86Op op, RZ_OWN RZ_NONNULL RzILOpPure *val, int bits, ut64 pc);
+RZ_IPI RzILOpPure *x86_il_get_operand_bits(X86Op op, int analysis_bits, ut64 pc, const X86ILIns *ins);
+RZ_IPI RzILOpEffect *x86_il_set_operand_bits(X86Op op, RZ_OWN RZ_NONNULL RzILOpPure *val, int bits, ut64 pc, const X86ILIns *ins);
 
-RZ_IPI RzILOpPure *x86_il_get_memaddr_bits(X86Mem mem, int bits, ut64 pc);
-RZ_IPI RzILOpPure *x86_il_get_memaddr_segment_bits(X86Mem mem, X86Reg segment, int bits, ut64 pc);
-RZ_IPI RzILOpEffect *x86_il_set_mem_bits(X86Mem mem, RZ_OWN RZ_NONNULL RzILOpPure *val, int bits, ut64 pc);
+RZ_IPI RzILOpPure *x86_il_add_segment_base(RZ_OWN RZ_NONNULL RzILOpPure *offset, X86Reg segment, int bits, ut64 pc);
+RZ_IPI RzILOpPure *x86_il_get_memaddr_bits(X86Mem mem, int addr_bits, int bits, ut64 pc);
+RZ_IPI RzILOpPure *x86_il_get_memaddr_segment_bits(X86Mem mem, X86Reg segment, int addr_bits, int bits, ut64 pc);
+RZ_IPI RzILOpEffect *x86_il_set_mem_bits(X86Mem mem, RZ_OWN RZ_NONNULL RzILOpPure *val, int addr_bits, int bits, ut64 pc);
 
 RZ_IPI RzILOpBool *x86_il_is_add_carry(RZ_OWN RZ_NONNULL RzILOpPure *res, RZ_OWN RZ_NONNULL RzILOpPure *x, RZ_OWN RZ_NONNULL RzILOpPure *y);
 RZ_IPI RzILOpBool *x86_il_is_sub_borrow(RZ_OWN RZ_NONNULL RzILOpPure *res, RZ_OWN RZ_NONNULL RzILOpPure *x, RZ_OWN RZ_NONNULL RzILOpPure *y);
@@ -195,18 +194,18 @@ RZ_IPI ILPureEffectPair x86_il_fsqrt_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloa
 #define x86_il_int_and_sign_from_floating(float_val, width, is_neg_var) \
 	x86_il_int_and_sign_from_floating_ctx(float_val, width, is_neg_var, ctx)
 
-RZ_IPI RzILOpPure *x86_il_get_floating_operand_bits(X86Op op, int analysis_bits, ut64 pc);
+RZ_IPI RzILOpPure *x86_il_get_floating_operand_bits(X86Op op, int analysis_bits, ut64 pc, const X86ILIns *ins);
 
 #define x86_il_get_floating_op(opnum) \
-	x86_il_get_floating_operand_bits(ins->operands[opnum], analysis->bits, pc)
+	x86_il_get_floating_operand_bits(ins->operands[opnum], analysis->bits, pc, ins)
 
 RZ_IPI RzFloatFormat x86_width_to_format(ut8 width);
 RZ_IPI ut8 x86_format_to_width(RzFloatFormat format);
 
-RZ_IPI RzILOpEffect *x86_il_set_floating_operand_bits_ctx(X86Op op, RZ_OWN RZ_NONNULL RzILOpFloat *val, RzFloatFormat val_format, int bits, ut64 pc, RZ_BORROW X86ILContext *ctx);
+RZ_IPI RzILOpEffect *x86_il_set_floating_operand_bits_ctx(X86Op op, RZ_OWN RZ_NONNULL RzILOpFloat *val, RzFloatFormat val_format, int bits, ut64 pc, const X86ILIns *ins, RZ_BORROW X86ILContext *ctx);
 
 #define x86_il_set_floating_op(opnum, val, val_format) \
-	x86_il_set_floating_operand_bits_ctx(ins->operands[opnum], val, val_format, analysis->bits, pc, ctx)
+	x86_il_set_floating_operand_bits_ctx(ins->operands[opnum], val, val_format, analysis->bits, pc, ins, ctx)
 
 RZ_IPI RzILOpEffect *x86_il_clear_fpsw_flags();
 

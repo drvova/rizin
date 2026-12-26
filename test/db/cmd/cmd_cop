@@ -892,6 +892,7 @@ Stack change: 0x1
 Changed registers: esp eax 
 Register dependencies:
 Var Read: eax
+Memory Write: edx Initial Value: 0xa5ffffff New Value: 0x80483a5
 
 Gadget 0x8048460
 Stack change: 0x1

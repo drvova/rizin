@@ -37,6 +37,139 @@ IL_LIFTER(unimpl) {
 	return EMPTY();
 }
 
+/**
+ * \brief Second operand in the width of the first one, with the sign extension of an immediate
+ */
+static RzILOpPure *x86_il_get_source(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis) {
+	if (ins->operands[1].type == X86_OP_IMM) {
+		return SN(ins->operands[0].size * BITS_PER_BYTE, imm_value(ins->operands[1], pc));
+	}
+	return x86_il_get_op(1);
+}
+
+/**
+ * \brief Zero extend \p val of \p size bytes to the bitness
+ */
+static RzILOpPure *x86_il_extend_to_address(RZ_OWN RzILOpPure *val, ut32 size, RzAnalysis *analysis) {
+	return size * BITS_PER_BYTE == analysis->bits ? val : UNSIGNED(analysis->bits, val);
+}
+
+/**
+ * \brief Whether \p ins is one of the string instructions. SSE2 has instructions with the same mnemonics.
+ */
+static bool x86_il_is_string_instruction(const X86ILIns *ins) {
+	return ins->structure->meta.category == ZYDIS_CATEGORY_STRINGOP;
+}
+
+/**
+ * \brief Target of a branch with a relative operand
+ */
+static RzILOpPure *x86_il_get_relative_target(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis) {
+	ut64 target = imm_value(ins->operands[0], pc);
+	if (analysis->bits != 64 && ins->structure->operand_width == 16) {
+		target &= 0xffff;
+	}
+	return UN(analysis->bits, target);
+}
+
+/**
+ * \brief Push \p val with the width of \p size bytes
+ */
+static RzILOpEffect *x86_il_push_value(RZ_OWN RzILOpPure *val, ut32 size, ut64 pc, RzAnalysis *analysis) {
+	RzILOpEffect *final_stack = SETL("final", SUB(x86_il_get_reg(X86_REG_RSP), UN(analysis->bits, size)));
+	RzILOpPure *address = x86_il_add_segment_base(VARL("final"), X86_REG_SS, analysis->bits, pc);
+	return SEQ3(final_stack, STOREW(address, UNSIGNED(size * BITS_PER_BYTE, val)), x86_il_set_reg(X86_REG_RSP, VARL("final")));
+}
+
+/**
+ * \brief Continue at the address in the local variables _selector and _offset
+ *
+ * The program counter is a linear address, so in real mode it includes the base of the segment.
+ */
+static RzILOpEffect *x86_il_far_jump(RzAnalysis *analysis) {
+	RzILOpPure *target = VARL("_offset");
+	if (analysis->bits == 16) {
+		target = ADD(target, SHIFTL0(VARL("_selector"), U8(4)));
+	}
+	return SEQ2(x86_il_set_reg(X86_REG_CS, VARL("_selector")), JMP(target));
+}
+
+/**
+ * \brief Jump or call to a different code segment, whose address is an operand or in the memory
+ */
+static RzILOpEffect *x86_il_far_branch(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool is_call) {
+	const X86Op *op = &ins->operands[0];
+	ut32 width = ins->structure->operand_width;
+	RzILOpPure *offset, *selector;
+	if (op->type == X86_OP_PTR) {
+		offset = UN(width, op->ptr.offset);
+		selector = UN(16, op->ptr.segment);
+	} else {
+		offset = LOADW(width, x86_il_get_memaddr(op->mem));
+		selector = LOADW(16, ADD(x86_il_get_memaddr(op->mem), UN(analysis->bits, width / BITS_PER_BYTE)));
+	}
+	RzILOpEffect *ret = SEQ2(SETL("_offset", UNSIGNED(analysis->bits, offset)), SETL("_selector", selector));
+	if (is_call) {
+		ret = SEQ3(ret,
+			x86_il_push_value(x86_il_get_reg(X86_REG_CS), width / BITS_PER_BYTE, pc, analysis),
+			x86_il_push_value(UN(analysis->bits, pc), width / BITS_PER_BYTE, pc, analysis));
+	}
+	return SEQ2(ret, x86_il_far_jump(analysis));
+}
+
+/**
+ * \brief Advance the address registers of a string instruction with elements of \p size bits,
+ * and repeat the instruction if it has a REP prefix.
+ *
+ * Like the CPU, a repeated instruction handles one element and jumps to itself.
+ *
+ * \param once effect for one element
+ * \param compares whether REPE and REPNE depend on ZF
+ */
+static RzILOpEffect *x86_il_finish_string(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size, RZ_OWN RzILOpEffect *once, bool compares) {
+	const ut8 width = ins->structure->address_width;
+	const bool stores = !compares && ins->operands[0].type == X86_OP_MEM;
+	RzILOpEffect *clear = NOP();
+	RzILOpEffect *increment = NULL;
+	RzILOpEffect *decrement = NULL;
+	for (size_t i = 0; i < 2; i++) {
+		/* The source is the first operand of a comparison and the second one of MOVS */
+		const X86Op *op = &ins->operands[compares ? i : 1 - i];
+		if (op->type != X86_OP_MEM) {
+			continue;
+		}
+		X86Reg reg = op->mem.base;
+		RzILOpEffect *inc = x86_il_set_reg(reg, ADD(x86_il_get_reg(reg), UN(width, size / BITS_PER_BYTE)));
+		RzILOpEffect *dec = x86_il_set_reg(reg, SUB(x86_il_get_reg(reg), UN(width, size / BITS_PER_BYTE)));
+		increment = increment ? SEQ2(increment, inc) : inc;
+		decrement = decrement ? SEQ2(decrement, dec) : dec;
+		if (width == 32 && analysis->bits == 64 && stores) {
+			clear = SEQ2(clear, x86_il_set_reg(reg, x86_il_get_reg(reg)));
+		}
+	}
+	RzILOpEffect *ret = SEQ2(once, BRANCH(VARG(EFLAGS(DF)), decrement, increment));
+
+	if (!(ins->structure->attributes & (ZYDIS_ATTRIB_HAS_REP | ZYDIS_ATTRIB_HAS_REPE | ZYDIS_ATTRIB_HAS_REPNE))) {
+		rz_il_op_effect_free(clear);
+		return ret;
+	}
+	X86Reg count = width == 64 ? X86_REG_RCX : width == 32 ? X86_REG_ECX
+							       : X86_REG_CX;
+	if (width == 32 && analysis->bits == 64) {
+		/* If the count is 0, the upper halves of RCX and of the addresses of MOVS and STOS are cleared */
+		clear = SEQ2(clear, x86_il_set_reg(count, x86_il_get_reg(count)));
+	}
+	RzILOpBool *again = NON_ZERO(x86_il_get_reg(count));
+	if (compares) {
+		bool until_equal = ins->structure->attributes & ZYDIS_ATTRIB_HAS_REPNE;
+		again = AND(again, until_equal ? INV(VARG(EFLAGS(ZF))) : VARG(EFLAGS(ZF)));
+	}
+	return BRANCH(IS_ZERO(x86_il_get_reg(count)), clear,
+		SEQ3(ret,
+			x86_il_set_reg(count, SUB(x86_il_get_reg(count), UN(width, 1))),
+			BRANCH(again, JMP(UN(analysis->bits, pc - ins->ins_size)), NOP())));
+}
+
 /* 8086/8088/80186/80286/80386/80486 instructions*/
 
 /**
@@ -155,10 +288,7 @@ IL_LIFTER(aas) {
  */
 IL_LIFTER(adc) {
 	RzILOpEffect *set_op1 = SETL("_op1", x86_il_get_op(0));
-	RzILOpPure *op2 = x86_il_get_op(1);
-	if (ins->operands[0].size != ins->operands[1].size) {
-		op2 = CAST(ins->operands[0].size * BITS_PER_BYTE, IL_FALSE, op2);
-	}
+	RzILOpPure *op2 = x86_il_get_source(ins, pc, analysis);
 	RzILOpEffect *set_op2 = SETL("_op2", op2);
 	RzILOpPure *cf = VARG(EFLAGS(CF));
 
@@ -206,10 +336,7 @@ IL_LIFTER(add) {
  */
 IL_LIFTER(and) {
 	RzILOpPure *op1 = x86_il_get_op(0);
-	RzILOpPure *op2 = x86_il_get_op(1);
-	if (ins->operands[0].size != ins->operands[1].size) {
-		op2 = CAST(ins->operands[0].size * BITS_PER_BYTE, IL_FALSE, op2);
-	}
+	RzILOpPure *op2 = x86_il_get_source(ins, pc, analysis);
 
 	RzILOpEffect *and = SETL("and_", LOGAND(op1, op2));
 
@@ -248,9 +375,7 @@ IL_LIFTER(bsf) {
  * 98 | Valid | Valid
  */
 IL_LIFTER(cbw) {
-	/* The UNSIGNED(16, ...) cast is useless in case of 32 bits,
-	but removing it will cause issues for 16-bit */
-	return x86_il_set_reg(X86_REG_AX, UNSIGNED(16, x86_il_get_reg(X86_REG_AL)));
+	return x86_il_set_reg(X86_REG_AX, SIGNED(16, x86_il_get_reg(X86_REG_AL)));
 }
 
 /**
@@ -312,71 +437,13 @@ IL_LIFTER(cmp) {
 	return SEQ5(op1, op2, sub, arith, res);
 }
 
-RzILOpEffect *x86_il_cmp_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
-	if (analysis->bits == 64) {
-		X86Reg mem_reg1 = X86_REG_RSI;
-		X86Reg mem_reg2 = X86_REG_RDI;
-		ut8 mem_size = 64;
-
-		/* Address override prefix: 67H */
-		if (ins->structure->raw.prefixes[3].value) {
-			mem_reg1 = X86_REG_ESI;
-			mem_reg2 = X86_REG_EDI;
-			mem_size = 32;
-		}
-
-		/* Cast to 64 if necessary (needed when address override prefix present) */
-		RzILOpEffect *src1 = SETL("_src1", LOADW(size, (mem_size == 64 ? x86_il_get_reg(mem_reg1) : UNSIGNED(64, x86_il_get_reg(mem_reg1)))));
-		RzILOpEffect *src2 = SETL("_src2", LOADW(size, (mem_size == 64 ? x86_il_get_reg(mem_reg2) : UNSIGNED(64, x86_il_get_reg(mem_reg2)))));
-		RzILOpEffect *temp = SETL("_temp", SUB(VARL("_src1"), VARL("_src2")));
-
-		RzILOpEffect *arith_flags = x86_il_set_arithmetic_flags(VARL("_temp"), VARL("_src1"), VARL("_src2"), false);
-		RzILOpEffect *res_flags = x86_il_set_result_flags(VARL("_temp"));
-
-		RzILOpEffect *increment = SEQ2(x86_il_set_reg(mem_reg1, ADD(x86_il_get_reg(mem_reg1), UN(mem_size, size / BITS_PER_BYTE))), x86_il_set_reg(mem_reg2, ADD(x86_il_get_reg(mem_reg2), UN(mem_size, size / BITS_PER_BYTE))));
-		RzILOpEffect *decrement = SEQ2(x86_il_set_reg(mem_reg1, SUB(x86_il_get_reg(mem_reg1), UN(mem_size, size / BITS_PER_BYTE))), x86_il_set_reg(mem_reg2, SUB(x86_il_get_reg(mem_reg2), UN(mem_size, size / BITS_PER_BYTE))));
-
-		return SEQ6(src1, src2, temp, arith_flags, res_flags, BRANCH(VARG(EFLAGS(DF)), decrement, increment));
-	} else {
-		X86Reg mem_reg1 = X86_REG_ESI;
-		X86Reg mem_reg2 = X86_REG_EDI;
-		ut8 mem_size = 32;
-
-		/* Address override prefix: 67H */
-		if (analysis->bits == 16 || ins->structure->raw.prefixes[3].value) {
-			mem_reg1 = X86_REG_SI;
-			mem_reg2 = X86_REG_DI;
-			mem_size = 16;
-		}
-
-		X86Mem src_mem1 = {
-			.base = mem_reg1,
-			.disp = { 0 },
-			.index = X86_REG_NONE,
-			.scale = 1,
-			.segment = X86_REG_DS
-		};
-		X86Mem src_mem2 = {
-			.base = mem_reg2,
-			.disp = { 0 },
-			.index = X86_REG_NONE,
-			.scale = 1,
-			.segment = X86_REG_ES
-		};
-
-		/* No need for casting memaddr here since the casting will be done while calculating the segmented address */
-		RzILOpEffect *src1 = SETL("_src1", LOADW(size, x86_il_get_memaddr(src_mem1)));
-		RzILOpEffect *src2 = SETL("_src2", LOADW(size, x86_il_get_memaddr(src_mem2)));
-		RzILOpEffect *temp = SETL("_temp", SUB(VARL("_src1"), VARL("_src2")));
-
-		RzILOpEffect *arith_flags = x86_il_set_arithmetic_flags(VARL("_temp"), VARL("_src1"), VARL("_src2"), false);
-		RzILOpEffect *res_flags = x86_il_set_result_flags(VARL("_temp"));
-
-		RzILOpEffect *increment = SEQ2(x86_il_set_reg(mem_reg1, ADD(x86_il_get_reg(mem_reg1), UN(mem_size, size / BITS_PER_BYTE))), x86_il_set_reg(mem_reg2, ADD(x86_il_get_reg(mem_reg2), UN(mem_size, size / BITS_PER_BYTE))));
-		RzILOpEffect *decrement = SEQ2(x86_il_set_reg(mem_reg1, SUB(x86_il_get_reg(mem_reg1), UN(mem_size, size / BITS_PER_BYTE))), x86_il_set_reg(mem_reg2, SUB(x86_il_get_reg(mem_reg2), UN(mem_size, size / BITS_PER_BYTE))));
-
-		return SEQ6(src1, src2, temp, arith_flags, res_flags, BRANCH(VARG(EFLAGS(DF)), increment, decrement));
-	}
+static RzILOpEffect *x86_il_cmp_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
+	RzILOpEffect *src1 = SETL("_src1", x86_il_get_op(0));
+	RzILOpEffect *src2 = SETL("_src2", x86_il_get_op(1));
+	RzILOpEffect *temp = SETL("_temp", SUB(VARL("_src1"), VARL("_src2")));
+	RzILOpEffect *arith_flags = x86_il_set_arithmetic_flags(VARL("_temp"), VARL("_src1"), VARL("_src2"), false);
+	RzILOpEffect *res_flags = x86_il_set_result_flags(VARL("_temp"));
+	return x86_il_finish_string(ins, pc, analysis, size, SEQ5(src1, src2, temp, arith_flags, res_flags), true);
 }
 
 RzILOpPure *get_cmov_cond(X86InsMnem ins) {
@@ -456,7 +523,9 @@ RzILOpPure *get_cmov_cond(X86InsMnem ins) {
 IL_LIFTER(cmov) {
 	RzILOpPure *cond = get_cmov_cond(ins->mnem);
 
-	return BRANCH(cond, x86_il_set_op(0, x86_il_get_op(1)), NOP());
+	/* The upper half of a 64 bit register is cleared even if nothing is moved */
+	RzILOpEffect *keep = analysis->bits == 64 && ins->operands[0].size == 4 ? x86_il_set_op(0, x86_il_get_op(0)) : NOP();
+	return BRANCH(cond, x86_il_set_op(0, x86_il_get_op(1)), keep);
 }
 
 /**
@@ -483,6 +552,9 @@ IL_LIFTER(cmpsw) {
  * ZO
  */
 IL_LIFTER(cmpsd) {
+	if (!x86_il_is_string_instruction(ins)) {
+		return x86_il_unimpl(ins, pc, analysis, ctx);
+	}
 	return x86_il_cmp_helper(ins, pc, analysis, 32);
 }
 
@@ -579,68 +651,66 @@ IL_LIFTER(dec) {
 }
 
 /**
+ * \brief Divide the double width value in AX, DX:AX, EDX:EAX or RDX:RAX by the operand
+ *
+ * The CPU raises an exception if the divisor is zero or the quotient does not fit, which is a no-op here.
+ */
+static RzILOpEffect *x86_il_divide(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool is_signed) {
+	X86Reg low, high;
+	switch (ins->operands[0].size) {
+	case 1:
+		low = X86_REG_AL;
+		high = X86_REG_AH;
+		break;
+	case 2:
+		low = X86_REG_AX;
+		high = X86_REG_DX;
+		break;
+	case 4:
+		low = X86_REG_EAX;
+		high = X86_REG_EDX;
+		break;
+	case 8:
+		low = X86_REG_RAX;
+		high = X86_REG_RDX;
+		break;
+	default:
+		RZ_LOG_ERROR("RzIL: x86: DIV: Invalid operand size\n");
+		return NULL;
+	}
+	const ut32 width = ins->operands[0].size * BITS_PER_BYTE;
+
+	/* The divisor and the dividend need to have the same width */
+	RzILOpPure *op = x86_il_get_op(0);
+	RzILOpEffect *src = SETL("_src", is_signed ? SIGNED(width * 2, op) : UNSIGNED(width * 2, op));
+	RzILOpEffect *dividend = SETL("_dividend", APPEND(x86_il_get_reg(high), x86_il_get_reg(low)));
+
+	RzILOpEffect *quotient;
+	RzILOpBool *fits;
+	RzILOpPure *remainder;
+	if (is_signed) {
+		quotient = SETL("_quotient", SDIV(VARL("_dividend"), VARL("_src")));
+		fits = EQ(SIGNED(width * 2, UNSIGNED(width, VARL("_quotient"))), VARL("_quotient"));
+		/* The remainder has the sign of the dividend, unlike the one of SMOD */
+		remainder = SUB(VARL("_dividend"), MUL(VARL("_quotient"), VARL("_src")));
+	} else {
+		quotient = SETL("_quotient", DIV(VARL("_dividend"), VARL("_src")));
+		fits = EQ(UNSIGNED(width * 2, UNSIGNED(width, VARL("_quotient"))), VARL("_quotient"));
+		remainder = MOD(VARL("_dividend"), VARL("_src"));
+	}
+	RzILOpEffect *set_remainder = x86_il_set_reg(high, UNSIGNED(width, remainder));
+	RzILOpEffect *set_quotient = x86_il_set_reg(low, UNSIGNED(width, VARL("_quotient")));
+
+	return SEQ2(src, BRANCH(IS_ZERO(VARL("_src")), NOP(), SEQ3(dividend, quotient, BRANCH(fits, SEQ2(set_quotient, set_remainder), NOP()))));
+}
+
+/**
  * DIV
  * Unsigned division
  * One operand (memory address), used as the divisor
  */
 IL_LIFTER(div) {
-	RzILOpEffect *ret = NULL;
-
-	switch (ins->operands[0].size) {
-	case 1: {
-		/* Word/Byte operation */
-		RzILOpEffect *ax = SETL("_ax", x86_il_get_reg(X86_REG_AX));
-		RzILOpEffect *temp = SETL("_temp", UNSIGNED(8, DIV(VARL("_ax"), VARL("_src"))));
-
-		RzILOpPure *cond = UGT(VARL("_temp"), UN(8, 0xff));
-		RzILOpEffect *else_cond = SEQ2(x86_il_set_reg(X86_REG_AL, VARL("_temp")), x86_il_set_reg(X86_REG_AH, MOD(VARL("_ax"), VARL("_src"))));
-
-		ret = SEQ3(ax, temp, BRANCH(cond, NULL, else_cond));
-		break;
-	}
-	case 2: {
-		/* Doubleword/Word operation */
-		RzILOpEffect *dxax = SETL("_dxax", LOGOR(SHIFTL0(UNSIGNED(32, x86_il_get_reg(X86_REG_DX)), UN(8, 16)), UNSIGNED(32, x86_il_get_reg(X86_REG_AX))));
-		RzILOpEffect *temp = SETL("_temp", UNSIGNED(16, DIV(VARL("_dxax"), VARL("_src"))));
-
-		RzILOpPure *cond = UGT(VARL("_temp"), UN(16, 0xffff));
-		RzILOpEffect *else_cond = SEQ2(x86_il_set_reg(X86_REG_AX, VARL("_temp")), x86_il_set_reg(X86_REG_DX, MOD(VARL("_dxax"), VARL("_src"))));
-
-		ret = SEQ3(dxax, temp, BRANCH(cond, NULL, else_cond));
-		break;
-	}
-	case 4: {
-		/* Quadword/Doubleword operation */
-		RzILOpEffect *edxeax = SETL("_edxeax", LOGOR(SHIFTL0(UNSIGNED(64, x86_il_get_reg(X86_REG_EDX)), UN(8, 32)), UNSIGNED(64, x86_il_get_reg(X86_REG_EAX))));
-		RzILOpEffect *temp = SETL("_temp", UNSIGNED(32, DIV(VARL("_edxeax"), VARL("_src"))));
-
-		RzILOpPure *cond = UGT(VARL("_temp"), UN(32, 0xffffffffULL));
-		RzILOpEffect *else_cond = SEQ2(x86_il_set_reg(X86_REG_AX, VARL("_temp")), x86_il_set_reg(X86_REG_DX, MOD(VARL("_edxeax"), VARL("_src"))));
-
-		ret = SEQ3(edxeax, temp, BRANCH(cond, NULL, else_cond));
-		break;
-	}
-	case 8: {
-		/* Doublequadword/Quadword operation */
-		RzILOpEffect *rdxrax = SETL("_rdxrax", LOGOR(SHIFTL0(UNSIGNED(128, x86_il_get_reg(X86_REG_RDX)), UN(8, 64)), UNSIGNED(128, x86_il_get_reg(X86_REG_RAX))));
-		RzILOpEffect *temp = SETL("_temp", UNSIGNED(64, DIV(VARL("_rdxrax"), VARL("_src"))));
-
-		RzILOpPure *cond = UGT(VARL("_temp"), UN(64, 0xffffffffffffffffULL));
-		RzILOpEffect *else_cond = SEQ2(x86_il_set_reg(X86_REG_AX, VARL("_temp")), x86_il_set_reg(X86_REG_DX, MOD(VARL("_rdxrax"), VARL("_src"))));
-
-		ret = SEQ3(rdxrax, temp, BRANCH(cond, NULL, else_cond));
-		break;
-	}
-	default:
-		RZ_LOG_ERROR("RzIL: x86: DIV: Invalid operand size\n");
-		return NULL;
-	}
-
-	/* We need the divisor to be as wide as the operand, since the sizes of the dividend and the divisor need to match */
-	RzILOpEffect *op = SETL("_src", UNSIGNED(ins->operands[0].size * 2 * BITS_PER_BYTE, x86_il_get_op(0)));
-
-	/* Check if the operand is zero, return NULL if it is (to avoid divide by zero) */
-	return SEQ2(op, BRANCH(IS_ZERO(VARL("_src")), NULL, ret));
+	return x86_il_divide(ins, pc, analysis, false);
 }
 
 /**
@@ -670,63 +740,7 @@ void label_halt(RzILVM *vm, RzILOpEffect *op) {
  * One operand (memory address), used as the divisor
  */
 IL_LIFTER(idiv) {
-	RzILOpEffect *ret = NULL;
-
-	switch (ins->operands[0].size) {
-	case 1: {
-		/* Word/Byte operation */
-		RzILOpEffect *ax = SETL("_ax", x86_il_get_reg(X86_REG_AX));
-		RzILOpEffect *temp = SETL("_temp", UNSIGNED(8, SDIV(VARL("_ax"), VARL("_src"))));
-
-		RzILOpPure *cond = OR(SGT(VARL("_temp"), UN(8, 0x7f)), SLT(VARL("_temp"), UN(8, 0x80)));
-		RzILOpEffect *else_cond = SEQ2(x86_il_set_reg(X86_REG_AL, VARL("_temp")), x86_il_set_reg(X86_REG_AH, SMOD(VARL("_ax"), VARL("_src"))));
-
-		ret = SEQ3(ax, temp, BRANCH(cond, NULL, else_cond));
-		break;
-	}
-	case 2: {
-		/* Doubleword/Word operation */
-		RzILOpEffect *dxax = SETL("_dxax", LOGOR(SHIFTL0(UNSIGNED(32, x86_il_get_reg(X86_REG_DX)), UN(8, 16)), UNSIGNED(32, x86_il_get_reg(X86_REG_AX))));
-		RzILOpEffect *temp = SETL("_temp", UNSIGNED(16, SDIV(VARL("_dxax"), VARL("_src"))));
-
-		RzILOpPure *cond = OR(SGT(VARL("_temp"), UN(16, 0x7fff)), SLT(VARL("_temp"), UN(16, 0x8000)));
-		RzILOpEffect *else_cond = SEQ2(x86_il_set_reg(X86_REG_AX, VARL("_temp")), x86_il_set_reg(X86_REG_DX, SMOD(VARL("_dxax"), VARL("_src"))));
-
-		ret = SEQ3(dxax, temp, BRANCH(cond, NULL, else_cond));
-		break;
-	}
-	case 4: {
-		/* Quadword/Doubleword operation */
-		RzILOpEffect *edxeax = SETL("_edxeax", LOGOR(SHIFTL0(UNSIGNED(64, x86_il_get_reg(X86_REG_EDX)), UN(8, 32)), UNSIGNED(64, x86_il_get_reg(X86_REG_EAX))));
-		RzILOpEffect *temp = SETL("_temp", UNSIGNED(32, SDIV(VARL("_edxeax"), VARL("_src"))));
-
-		RzILOpPure *cond = OR(SGT(VARL("_temp"), UN(32, 0x7fffffffULL)), SLT(VARL("_temp"), UN(32, 0x80000000ULL)));
-		RzILOpEffect *else_cond = SEQ2(x86_il_set_reg(X86_REG_AX, VARL("_temp")), x86_il_set_reg(X86_REG_DX, SMOD(VARL("_edxeax"), VARL("_src"))));
-
-		ret = SEQ3(edxeax, temp, BRANCH(cond, NULL, else_cond));
-		break;
-	}
-	case 8: {
-		/* Doublequadword/Quadword operation */
-		RzILOpEffect *rdxrax = SETL("_rdxrax", LOGOR(SHIFTL0(UNSIGNED(128, x86_il_get_reg(X86_REG_EDX)), UN(8, 64)), UNSIGNED(128, x86_il_get_reg(X86_REG_EAX))));
-		RzILOpEffect *temp = SETL("_temp", UNSIGNED(64, SDIV(VARL("_rdxrax"), VARL("_src"))));
-
-		RzILOpPure *cond = OR(SGT(VARL("_temp"), UN(64, 0x7fffffffffffffffULL)), SLT(VARL("_temp"), UN(64, 0x8000000000000000ULL)));
-		RzILOpEffect *else_cond = SEQ2(x86_il_set_reg(X86_REG_AX, VARL("_temp")), x86_il_set_reg(X86_REG_DX, SMOD(VARL("_rdxrax"), VARL("_src"))));
-
-		ret = SEQ3(rdxrax, temp, BRANCH(cond, NULL, else_cond));
-		break;
-	}
-	default:
-		RZ_LOG_ERROR("RzIL: x86: IDIV: Invalid operand size\n");
-		return NULL;
-	}
-
-	/* We need the divisor to be as wide as the operand, since the sizes of the dividend and the divisor need to match */
-	RzILOpEffect *op = SETL("_src", UNSIGNED(ins->operands[0].size * 2 * BITS_PER_BYTE, x86_il_get_op(0)));
-
-	/* Check if the operand is zero, return NULL if it is (to avoid divide by zero) */
-	return SEQ2(op, BRANCH(IS_ZERO(VARL("_src")), NULL, ret));
+	return x86_il_divide(ins, pc, analysis, true);
 }
 
 /**
@@ -755,7 +769,7 @@ IL_LIFTER(imul) {
 		case 2: {
 			RzILOpEffect *tmp_xp = SETL("_tmp_xp", MUL(SIGNED(32, x86_il_get_reg(X86_REG_AX)), SIGNED(32, x86_il_get_op(0))));
 			RzILOpEffect *set_ax = x86_il_set_reg(X86_REG_AX, UNSIGNED(16, VARL("_tmp_xp")));
-			RzILOpEffect *set_dx = x86_il_set_reg(X86_REG_DX, UNSIGNED(32, SHIFTR0(VARL("_tmp_xp"), UN(8, 16))));
+			RzILOpEffect *set_dx = x86_il_set_reg(X86_REG_DX, UNSIGNED(16, SHIFTR0(VARL("_tmp_xp"), UN(8, 16))));
 
 			/* Check if the result fits in a word */
 			RzILOpPure *cond = EQ(SIGNED(32, UNSIGNED(16, VARL("_tmp_xp"))), VARL("_tmp_xp"));
@@ -887,13 +901,7 @@ IL_LIFTER(into) {
  */
 
 #define JUMP_IL() \
-	do { \
-		RzILOpPure *jmp_addr = UN(analysis->bits, imm_value(ins->operands[0], pc)); \
-		if (ins->operands[0].size == 16 && analysis->bits != 64) { \
-			jmp_addr = LOGAND(jmp_addr, UN(analysis->bits, 0x0000ffff)); \
-		} \
-		return BRANCH(cond, JMP(jmp_addr), NOP()); \
-	} while (0)
+	return BRANCH(cond, JMP(x86_il_get_relative_target(ins, pc, analysis)), NOP())
 
 /**
  * JA
@@ -1097,7 +1105,13 @@ IL_LIFTER(js) {
  *  - M
  */
 IL_LIFTER(jmp) {
-	return JMP(UNSIGNED(analysis->bits, x86_il_get_op(0)));
+	if (ins->structure->meta.branch_type == ZYDIS_BRANCH_TYPE_FAR) {
+		return x86_il_far_branch(ins, pc, analysis, false);
+	}
+	if (ins->operands[0].type == X86_OP_IMM) {
+		return JMP(x86_il_get_relative_target(ins, pc, analysis));
+	}
+	return JMP(x86_il_extend_to_address(x86_il_get_op(0), ins->operands[0].size, analysis));
 }
 
 /**
@@ -1110,12 +1124,24 @@ IL_LIFTER(lahf) {
 }
 
 /**
+ * \brief Load a far pointer: the offset to the first operand and the selector behind it to \p segment
+ */
+static RzILOpEffect *x86_il_load_far_pointer(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, X86Reg segment) {
+	const ut8 size = ins->operands[0].size;
+	RzILOpPure *selector_address = ADD(x86_il_get_memaddr(ins->operands[1].mem), UN(analysis->bits, size));
+	return SEQ3(
+		SETL("_selector", LOADW(16, selector_address)),
+		x86_il_set_op(0, LOADW(size * BITS_PER_BYTE, x86_il_get_memaddr(ins->operands[1].mem))),
+		x86_il_set_reg(segment, VARL("_selector")));
+}
+
+/**
  * LDS
  * Load pointer using DS
  * Encoding: RM
  */
 IL_LIFTER(lds) {
-	return x86_il_set_op(0, x86_il_get_memaddr_segment(ins->operands[1].mem, X86_REG_DS));
+	return x86_il_load_far_pointer(ins, pc, analysis, X86_REG_DS);
 }
 
 /**
@@ -1125,7 +1151,7 @@ IL_LIFTER(lds) {
  * Cast the M to R in an unsigned cast
  */
 IL_LIFTER(lea) {
-	return x86_il_set_op(0, UNSIGNED(ins->operands[1].size * BITS_PER_BYTE, x86_il_get_memaddr(ins->operands[1].mem)));
+	return x86_il_set_op(0, UNSIGNED(ins->operands[0].size * BITS_PER_BYTE, x86_il_get_memaddr_segment(ins->operands[1].mem, X86_REG_NONE)));
 }
 
 /**
@@ -1134,71 +1160,11 @@ IL_LIFTER(lea) {
  * Encoding: RM
  */
 IL_LIFTER(les) {
-	return x86_il_set_op(0, x86_il_get_memaddr_segment(ins->operands[1].mem, X86_REG_ES));
+	return x86_il_load_far_pointer(ins, pc, analysis, X86_REG_ES);
 }
 
-RzILOpEffect *x86_il_lods_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
-	X86Reg reg;
-	switch (size) {
-	case 8:
-		reg = X86_REG_AL;
-		break;
-	case 16:
-		reg = X86_REG_AX;
-		break;
-	case 32:
-		reg = X86_REG_EAX;
-		break;
-	case 64:
-		reg = X86_REG_RAX;
-		break;
-	default:
-		rz_warn_if_reached();
-		return NULL;
-	}
-
-	if (analysis->bits == 64) {
-		X86Reg mem_reg = X86_REG_RSI;
-		ut8 mem_size = 64;
-		/* Address override prefix: 67H */
-		if (ins->structure->raw.prefixes[3].value) {
-			mem_reg = X86_REG_ESI;
-			mem_size = 32;
-		}
-
-		/* Cast to 64 if necessary (needed when address override prefix present) */
-		RzILOpPure *val = LOADW(size, (mem_size == 64 ? x86_il_get_reg(mem_reg) : UNSIGNED(64, x86_il_get_reg(mem_reg))));
-		RzILOpEffect *inc = x86_il_set_reg(mem_reg, ADD(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-		RzILOpEffect *dec = x86_il_set_reg(mem_reg, SUB(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-		RzILOpEffect *update_rsi = BRANCH(VARG(EFLAGS(DF)), dec, inc);
-
-		return SEQ2(x86_il_set_reg(reg, val), update_rsi);
-
-	} else {
-		X86Reg mem_reg = X86_REG_ESI;
-		ut8 mem_size = 32;
-		/* Address override prefix: 67H */
-		if (analysis->bits == 16 || ins->structure->raw.prefixes[3].value) {
-			mem_reg = X86_REG_SI;
-			mem_size = 16;
-		}
-
-		X86Mem src_mem;
-		src_mem.base = mem_reg;
-		src_mem.disp.value = 0;
-		src_mem.index = X86_REG_NONE;
-		src_mem.scale = 1;
-		src_mem.segment = X86_REG_DS;
-
-		/* No need for casting memaddr here since the casting will be done while calculating the segmented address */
-		RzILOpPure *val = LOADW(size, x86_il_get_memaddr(src_mem));
-
-		RzILOpEffect *inc = x86_il_set_reg(mem_reg, ADD(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-		RzILOpEffect *dec = x86_il_set_reg(mem_reg, SUB(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-		RzILOpEffect *update_si = BRANCH(VARG(EFLAGS(DF)), dec, inc);
-
-		return SEQ2(x86_il_set_reg(reg, val), update_si);
-	}
+static RzILOpEffect *x86_il_lods_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
+	return x86_il_finish_string(ins, pc, analysis, size, x86_il_set_op(0, x86_il_get_op(1)), false);
 }
 
 /**
@@ -1237,24 +1203,22 @@ IL_LIFTER(lodsq) {
 	return x86_il_lods_helper(ins, pc, analysis, 64);
 }
 
-#define LOOP_HELPER(cond) \
-	do { \
-		/* Will automatically be resolved to the widest CX register */ \
-		X86Reg count_reg = X86_REG_RCX; \
-\
-		uint8_t addr_size = analysis->bits; \
-		/* Check address override prefix (67H) */ \
-		if (analysis->bits == 64 && ins->structure->raw.prefixes[3].value) { \
-			addr_size >>= 1; \
-			count_reg = X86_REG_ECX; \
-		} \
-\
-		RzILOpEffect *dec_counter = x86_il_set_reg(count_reg, SUB(x86_il_get_reg(count_reg), UN(addr_size, 1))); \
-		RzILOpEffect *true_cond = JMP(UN(analysis->bits, pc + imm_value(ins->operands[0], pc))); \
-		RzILOpEffect *branch = BRANCH(cond, true_cond, NOP()); \
-\
-		return SEQ2(dec_counter, branch); \
-	} while (0)
+/**
+ * \brief Decrement the counter of the address size, and jump if it is not zero and \p cond holds
+ *
+ * \param cond further condition or NULL
+ */
+static RzILOpEffect *x86_il_loop_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RZ_OWN RZ_NULLABLE RzILOpBool *cond) {
+	const ut8 width = ins->structure->address_width;
+	X86Reg count = width == 64 ? X86_REG_RCX : width == 32 ? X86_REG_ECX
+							       : X86_REG_CX;
+	RzILOpEffect *decrement = x86_il_set_reg(count, SUB(x86_il_get_reg(count), UN(width, 1)));
+	RzILOpBool *again = NON_ZERO(x86_il_get_reg(count));
+	if (cond) {
+		again = AND(again, cond);
+	}
+	return SEQ2(decrement, BRANCH(again, JMP(x86_il_get_relative_target(ins, pc, analysis)), NOP()));
+}
 
 /**
  * LOOP
@@ -1263,7 +1227,7 @@ IL_LIFTER(lodsq) {
  * Decrement count ; jump if count != 0
  */
 IL_LIFTER(loop) {
-	LOOP_HELPER(NON_ZERO(x86_il_get_reg(count_reg)));
+	return x86_il_loop_helper(ins, pc, analysis, NULL);
 }
 
 /**
@@ -1273,7 +1237,7 @@ IL_LIFTER(loop) {
  * Decrement count ; jump if count != 0 and ZF = 1
  */
 IL_LIFTER(loope) {
-	LOOP_HELPER(AND(NON_ZERO(x86_il_get_reg(count_reg)), VARG(EFLAGS(ZF))));
+	return x86_il_loop_helper(ins, pc, analysis, VARG(EFLAGS(ZF)));
 }
 
 /**
@@ -1283,7 +1247,7 @@ IL_LIFTER(loope) {
  * Decrement count ; jump if count != 0 and ZF = 0
  */
 IL_LIFTER(loopne) {
-	LOOP_HELPER(AND(NON_ZERO(x86_il_get_reg(count_reg)), INV(VARG(EFLAGS(ZF)))));
+	return x86_il_loop_helper(ins, pc, analysis, INV(VARG(EFLAGS(ZF))));
 }
 
 /**
@@ -1298,64 +1262,16 @@ IL_LIFTER(loopne) {
  *  - MI
  */
 IL_LIFTER(mov) {
-	return x86_il_set_op(0, x86_il_get_op(1));
+	RzILOpPure *source = x86_il_get_op(1);
+	if (ins->operands[0].size != ins->operands[1].size) {
+		/* The operand which is not a segment register can be wider */
+		source = UNSIGNED(ins->operands[0].size * BITS_PER_BYTE, source);
+	}
+	return x86_il_set_op(0, source);
 }
 
-RzILOpEffect *x86_il_movs_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
-	if (analysis->bits == 64) {
-		X86Reg mem_reg1 = X86_REG_RSI;
-		X86Reg mem_reg2 = X86_REG_RDI;
-		ut8 mem_size = 64;
-
-		/* Address override prefix: 67H */
-		if (ins->structure->raw.prefixes[3].value) {
-			mem_reg1 = X86_REG_ESI;
-			mem_reg2 = X86_REG_EDI;
-			mem_size = 32;
-		}
-
-		/* Cast to 64 if necessary (needed when address override prefix present) */
-		RzILOpPure *val = LOADW(size, (mem_size == 64 ? x86_il_get_reg(mem_reg1) : UNSIGNED(64, x86_il_get_reg(mem_reg1))));
-		RzILOpEffect *inc = SEQ2(x86_il_set_reg(mem_reg1, ADD(x86_il_get_reg(mem_reg1), UN(mem_size, size / BITS_PER_BYTE))), x86_il_set_reg(mem_reg2, ADD(x86_il_get_reg(mem_reg2), UN(mem_size, size / BITS_PER_BYTE))));
-		RzILOpEffect *dec = SEQ2(x86_il_set_reg(mem_reg1, SUB(x86_il_get_reg(mem_reg1), UN(mem_size, size / BITS_PER_BYTE))), x86_il_set_reg(mem_reg2, SUB(x86_il_get_reg(mem_reg2), UN(mem_size, size / BITS_PER_BYTE))));
-		RzILOpEffect *update = BRANCH(VARG(EFLAGS(DF)), dec, inc);
-
-		return SEQ2(STOREW((mem_size == 64 ? x86_il_get_reg(mem_reg2) : UNSIGNED(64, x86_il_get_reg(mem_reg2))), val), update);
-
-	} else {
-		X86Reg src_reg = X86_REG_ESI;
-		X86Reg dst_reg = X86_REG_EDI;
-		ut8 mem_size = 32;
-
-		/* Address override prefix: 67H */
-		if (analysis->bits == 16 || ins->structure->raw.prefixes[3].value) {
-			src_reg = X86_REG_SI;
-			dst_reg = X86_REG_DI;
-			mem_size = 16;
-		}
-
-		X86Mem src_mem = {
-			.base = src_reg,
-			.disp = { 0 },
-			.index = X86_REG_NONE,
-			.scale = 1,
-			.segment = X86_REG_DS
-		};
-		X86Mem dst_mem = {
-			.base = dst_reg,
-			.disp = { 0 },
-			.index = X86_REG_NONE,
-			.scale = 1,
-			.segment = X86_REG_ES
-		};
-
-		RzILOpEffect *inc = SEQ2(x86_il_set_reg(src_reg, ADD(x86_il_get_reg(src_reg), UN(mem_size, size / BITS_PER_BYTE))), x86_il_set_reg(dst_reg, ADD(x86_il_get_reg(dst_reg), UN(mem_size, size / BITS_PER_BYTE))));
-		RzILOpEffect *dec = SEQ2(x86_il_set_reg(src_reg, SUB(x86_il_get_reg(src_reg), UN(mem_size, size / BITS_PER_BYTE))), x86_il_set_reg(dst_reg, SUB(x86_il_get_reg(dst_reg), UN(mem_size, size / BITS_PER_BYTE))));
-		RzILOpEffect *update = BRANCH(VARG(EFLAGS(DF)), dec, inc);
-
-		/* No need for casting memaddr here since the casting will be done while calculating the segmented address */
-		return SEQ2(x86_il_set_mem(dst_mem, LOADW(size, x86_il_get_memaddr(src_mem))), update);
-	}
+static RzILOpEffect *x86_il_movs_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
+	return x86_il_finish_string(ins, pc, analysis, size, x86_il_set_op(0, x86_il_get_op(1)), false);
 }
 
 /**
@@ -1382,6 +1298,9 @@ IL_LIFTER(movsw) {
  * No operands
  */
 IL_LIFTER(movsd) {
+	if (!x86_il_is_string_instruction(ins)) {
+		return x86_il_unimpl(ins, pc, analysis, ctx);
+	}
 	return x86_il_movs_helper(ins, pc, analysis, 32);
 }
 
@@ -1471,10 +1390,12 @@ IL_LIFTER(mul) {
  */
 IL_LIFTER(neg) {
 	RzILOpEffect *op = SETL("_op", x86_il_get_op(0));
-	RzILOpEffect *cf = BRANCH(IS_ZERO(VARL("_op")), SETG(EFLAGS(CF), IL_FALSE), SETG(EFLAGS(CF), IL_TRUE));
-	RzILOpEffect *neg = x86_il_set_op(0, NEG(VARL("_op")));
+	RzILOpEffect *neg = SETL("_neg", NEG(VARL("_op")));
+	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_neg"));
+	RzILOpEffect *set_res_flags = x86_il_set_result_flags(VARL("_neg"));
+	RzILOpEffect *set_arith_flags = x86_il_set_arithmetic_flags(VARL("_neg"), UN(ins->operands[0].size * BITS_PER_BYTE, 0), VARL("_op"), false);
 
-	return SEQ3(op, cf, neg);
+	return SEQ5(op, neg, set_dest, set_res_flags, set_arith_flags);
 }
 
 /**
@@ -1508,10 +1429,7 @@ IL_LIFTER(not) {
  */
 IL_LIFTER(or) {
 	RzILOpPure *op1 = x86_il_get_op(0);
-	RzILOpPure *op2 = x86_il_get_op(1);
-	if (ins->operands[0].size != ins->operands[1].size) {
-		op2 = CAST(ins->operands[0].size * BITS_PER_BYTE, IL_FALSE, op2);
-	}
+	RzILOpPure *op2 = x86_il_get_source(ins, pc, analysis);
 
 	RzILOpEffect * or = SETL("_or", LOGOR(op1, op2));
 
@@ -1549,7 +1467,7 @@ PopHelper x86_pop_helper_bits(unsigned int op_size, unsigned int bitness, ut64 p
 
 	PopHelper ret;
 
-	ret.val = LOADW(op_size * BITS_PER_BYTE, x86_il_get_memaddr_bits(stack_mem, bitness, pc));
+	ret.val = LOADW(op_size * BITS_PER_BYTE, x86_il_get_memaddr_bits(stack_mem, bitness, bitness, pc));
 	ret.eff = x86_il_set_reg_bits(X86_REG_RSP, ADD(x86_il_get_reg_bits(X86_REG_RSP, bitness, pc), UN(bitness, op_size)), bitness);
 
 	return ret;
@@ -1566,13 +1484,15 @@ PopHelper x86_pop_helper_bits(unsigned int op_size, unsigned int bitness, ut64 p
  *  - ZO
  */
 IL_LIFTER(pop) {
-	/* Ideally, we should use the stack size instead of the address size (analysis->bits),
-	but there seems to be no way to do that using Capstone */
-	/* Also, it is very rare to use have a different stack size and address size */
-	PopHelper pop = x86_pop_helper(ins->operands[0].size);
-	RzILOpEffect *copy = x86_il_set_op(0, pop.val);
-
-	return SEQ2(copy, pop.eff);
+	const ut32 size = ins->structure->operand_width / BITS_PER_BYTE;
+	PopHelper pop = x86_pop_helper(size);
+	RzILOpPure *val = VARL("_val");
+	if (ins->operands[0].size < size) {
+		/* A selector in a larger slot */
+		val = UNSIGNED(ins->operands[0].size * BITS_PER_BYTE, val);
+	}
+	/* The stack pointer is incremented before it is used as the destination or for its address */
+	return SEQ3(SETL("_val", pop.val), pop.eff, x86_il_set_op(0, val));
 }
 
 /**
@@ -1608,43 +1528,7 @@ IL_LIFTER(popfq) {
 	return SEQ2(x86_il_set_flags(pop.val, 64), pop.eff);
 }
 
-RzILOpEffect *x86_push_helper_impl(RzILOpPure *val, unsigned int user_op_size, unsigned int bitness, const X86ILIns *ins, ut64 pc) {
-	unsigned int dflag = user_op_size;
-	unsigned int op_size;
-	unsigned int stack_size = bitness / BITS_PER_BYTE;
-
-	if (ins) {
-		if (bitness == 64) {
-			dflag = ins->structure->raw.rex.W ? 8 : ins->structure->raw.prefixes[2].value ? 2
-												      : 4;
-			stack_size = 8; /* in bytes */
-		} else {
-			/* We use the other operand and address size if the prefix is set */
-			if ((bitness == 32) ^ ins->structure->raw.prefixes[2].value) {
-				dflag = 4;
-			} else {
-				dflag = 2;
-			}
-
-			stack_size = 4;
-		}
-	}
-
-	if (bitness == 64) {
-		op_size = (dflag == 2) ? 2 : 8;
-	} else {
-		op_size = dflag;
-	}
-
-	RzILOpEffect *final_stack = SETL("final", SUB(x86_il_get_reg_bits(X86_REG_RSP, bitness, pc), UN(bitness, stack_size)));
-
-	RzILOpEffect *ret = STOREW(VARL("final"), UNSIGNED(op_size * BITS_PER_BYTE, val));
-	ret = SEQ3(final_stack, ret, x86_il_set_reg_bits(X86_REG_RSP, VARL("final"), bitness));
-
-	return ret;
-}
-
-#define x86_push_helper(val, op_size) x86_push_helper_impl(val, op_size, analysis->bits, NULL, pc)
+#define x86_push_helper(val, op_size) x86_il_push_value(val, op_size, pc, analysis)
 
 /**
  * CALL
@@ -1652,19 +1536,16 @@ RzILOpEffect *x86_push_helper_impl(RzILOpPure *val, unsigned int user_op_size, u
  * Encoding: D, M
  */
 IL_LIFTER(call) {
-	/*
-	 * The following implementation is not accurate, since there are many nitty-gritties involved.
-	 * Like whether the call is a near or far call, absolute or relative call, etc.
-	 * Implementing it accurately will require exceptions, task switching,
-	 * shadow stack, CPU internal flags, segmentation support
-	 * Just pushing the current program counter is a good approximation for now
-	 * shadow stack, CPU internal flags, segmentation support
-	 * Just pushing the current program counter is a good approcimation for now
-	 * We also need to push the code segment register in case 16 and 32 bit modes.
-	 */
-
-	RzILOpEffect *push_pc = x86_push_helper(UN(analysis->bits, pc), analysis->bits / BITS_PER_BYTE);
-	return SEQ2(push_pc, JMP(x86_il_get_op(0)));
+	/* Task switches, gates, exceptions and the shadow stack are not implemented */
+	if (ins->structure->meta.branch_type == ZYDIS_BRANCH_TYPE_FAR) {
+		return x86_il_far_branch(ins, pc, analysis, true);
+	}
+	RzILOpEffect *push_pc = x86_push_helper(UN(analysis->bits, pc), ins->structure->operand_width / BITS_PER_BYTE);
+	if (ins->operands[0].type == X86_OP_IMM) {
+		return SEQ2(push_pc, JMP(x86_il_get_relative_target(ins, pc, analysis)));
+	}
+	/* The target can depend on the stack pointer */
+	return SEQ3(SETL("_target", x86_il_extend_to_address(x86_il_get_op(0), ins->operands[0].size, analysis)), push_pc, JMP(VARL("_target")));
 }
 
 /**
@@ -1677,7 +1558,9 @@ IL_LIFTER(call) {
  *  - ZO
  */
 IL_LIFTER(push) {
-	return x86_push_helper_impl(x86_il_get_op(0), ins->operands->size, analysis->bits, ins, pc);
+	const ut32 width = ins->structure->operand_width;
+	RzILOpPure *val = ins->operands[0].type == X86_OP_IMM ? SN(width, imm_value(ins->operands[0], pc)) : x86_il_get_op(0);
+	return x86_push_helper(val, width / BITS_PER_BYTE);
 }
 
 /**
@@ -1708,49 +1591,55 @@ IL_LIFTER(pushfq) {
 }
 
 /**
- * PUSHA
- * Push all general-purpose registers (16-bits)
+ * PUSHA, PUSHAD
+ * Push all general-purpose registers
  * Encoding: ZO
  */
-IL_LIFTER(pushaw) {
-	if (analysis->bits != 16) {
-		return NULL;
+IL_LIFTER(pusha) {
+	static const X86Reg regs16[] = { X86_REG_AX, X86_REG_CX, X86_REG_DX, X86_REG_BX, X86_REG_SP, X86_REG_BP, X86_REG_SI, X86_REG_DI };
+	static const X86Reg regs32[] = { X86_REG_EAX, X86_REG_ECX, X86_REG_EDX, X86_REG_EBX, X86_REG_ESP, X86_REG_EBP, X86_REG_ESI, X86_REG_EDI };
+	const ut32 size = ins->structure->operand_width / BITS_PER_BYTE;
+	const X86Reg *regs = size == 4 ? regs32 : regs16;
+
+	RzILOpEffect *push = SETL("_sp", x86_il_get_reg(regs[4]));
+	for (size_t i = 0; i < 8; i++) {
+		push = SEQ2(push, x86_push_helper(i == 4 ? VARL("_sp") : x86_il_get_reg(regs[i]), size));
 	}
-
-	RzILOpEffect *temp = SETL("_sp", x86_il_get_reg(X86_REG_SP));
-	RzILOpEffect *push = x86_push_helper(x86_il_get_reg(X86_REG_AX), 2);
-	push = SEQ2(push, x86_push_helper(x86_il_get_reg(X86_REG_CX), 2));
-	push = SEQ2(push, x86_push_helper(x86_il_get_reg(X86_REG_DX), 2));
-	push = SEQ2(push, x86_push_helper(x86_il_get_reg(X86_REG_BX), 2));
-	push = SEQ2(push, x86_push_helper(VARL("_sp"), 2));
-	push = SEQ2(push, x86_push_helper(x86_il_get_reg(X86_REG_BP), 2));
-	push = SEQ2(push, x86_push_helper(x86_il_get_reg(X86_REG_SI), 2));
-	push = SEQ2(push, x86_push_helper(x86_il_get_reg(X86_REG_DI), 2));
-
-	return SEQ2(temp, push);
+	return push;
 }
 
-#define RCX_MACRO() \
-	ut8 size_in_bytes = ins->operands[0].size; \
-	ut8 size = size_in_bytes * BITS_PER_BYTE; \
-	ut8 shift_size = (size_in_bytes == 8 || (analysis->bits == 64 && ins->structure->raw.rex.W)) ? 6 : 5; \
-	ut8 shift_max = size + 1; \
-	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0)); \
-	RzILOpEffect *shift = NULL; \
-	switch (size_in_bytes) { \
-	case 1: \
-		/* fall-thru */ \
-	case 2: \
-		shift = SETL("_shift", MOD(UNSIGNED(shift_size, x86_il_get_op_implicit(1, size_in_bytes)), UN(shift_size, shift_max))); \
-		break; \
-	case 4: \
-		/* fall-thru */ \
-	case 8: \
-		shift = SETL("_shift", UNSIGNED(shift_size, x86_il_get_op_implicit(1, size_in_bytes))); \
-		break; \
-	default: \
-		rz_warn_if_reached(); \
+/**
+ * \brief Rotation of the first operand, if \p with_carry together with CF
+ *
+ * Nothing but the clearing of the upper half of a 64 bit register happens if the masked distance is 0.
+ */
+static RzILOpEffect *x86_il_rotate(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, bool left, bool with_carry) {
+	const ut32 size = ins->operands[0].size * BITS_PER_BYTE;
+	const ut32 rotated_size = with_carry ? size + 1 : size;
+
+	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0));
+	RzILOpEffect *shift = SETL("_shift", LOGAND(x86_il_get_op(1), U8(size == 64 ? 0x3f : 0x1f)));
+	RzILOpPure *value = VARL("_pre_dest");
+	if (with_carry) {
+		value = APPEND(BOOL_TO_BV(VARG(EFLAGS(CF)), 1), value);
 	}
+	RzILOpEffect *set_value = SETL("_value", value);
+	RzILOpEffect *distance = SETL("_distance", MOD(VARL("_shift"), U8(rotated_size)));
+	RzILOpPure *there = VARL("_distance");
+	RzILOpPure *back = SUB(U8(rotated_size), VARL("_distance"));
+	RzILOpEffect *rotated = SETL("_rotated",
+		left ? LOGOR(SHIFTL0(VARL("_value"), there), SHIFTR0(VARL("_value"), back))
+		     : LOGOR(SHIFTR0(VARL("_value"), there), SHIFTL0(VARL("_value"), back)));
+	RzILOpEffect *result = SETL("_dest", UNSIGNED(size, VARL("_rotated")));
+
+	/* CF is the highest bit of the rotated value with carry, else the last bit which was rotated */
+	RzILOpBool *cf = left && !with_carry ? LSB(VARL("_rotated")) : MSB(VARL("_rotated"));
+	/* OF is only defined for a distance of 1: whether the sign changed. */
+	RzILOpBool *of = XOR(MSB(VARL("_pre_dest")), MSB(VARL("_dest")));
+	RzILOpEffect *flags = BRANCH(IS_ZERO(VARL("_shift")), NOP(), SEQ2(SETG(EFLAGS(CF), cf), SETG(EFLAGS(OF), of)));
+
+	return SEQ8(pre_dest, shift, set_value, distance, rotated, result, flags, x86_il_set_op(0, VARL("_dest")));
+}
 
 /**
  * RCL
@@ -1758,25 +1647,7 @@ IL_LIFTER(pushaw) {
  * Encoding: MI, M1, MC
  */
 IL_LIFTER(rcl) {
-	RCX_MACRO();
-
-	RzILOpEffect *rotated = SETL("_rotated",
-		LET("_cf_dest", APPEND(BOOL_TO_BV(VARG(EFLAGS(CF)), 1), VARL("_pre_dest")),
-			LOGOR(
-				SHIFTL0(VARLP("_cf_dest"), VARL("_shift")),
-				SHIFTR0(VARLP("_cf_dest"), SUB(UN(shift_size, shift_max), VARL("_shift"))))));
-
-	RzILOpEffect *result = SETL("_dest", CAST(size, IL_FALSE, VARL("_rotated")));
-	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), MSB(VARL("_rotated")));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (after rotation)'.
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_dest"))));
-
-	return SEQ7(pre_dest, shift, rotated, result, set_cf, set_of, set_dest);
+	return x86_il_rotate(ins, pc, analysis, true, true);
 }
 
 /**
@@ -1785,35 +1656,8 @@ IL_LIFTER(rcl) {
  * Encoding: MI, M1, MC
  */
 IL_LIFTER(rcr) {
-	RCX_MACRO();
-	RzILOpEffect *rotated = SETL("_rotated",
-		LET("_cf_dest", APPEND(BOOL_TO_BV(VARG(EFLAGS(CF)), 1), VARL("_pre_dest")),
-			LOGOR(
-				SHIFTR0(VARLP("_cf_dest"), VARL("_shift")),
-				SHIFTL0(VARLP("_cf_dest"), SUB(UN(shift_size, shift_max), VARL("_shift"))))));
-
-	RzILOpEffect *result = SETL("_dest", CAST(size, IL_FALSE, VARL("_rotated")));
-	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), MSB(VARL("_rotated")));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (before rotation)'.
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_pre_dest"))));
-
-	return SEQ7(pre_dest, shift, rotated, result, set_of, set_cf, set_dest);
+	return x86_il_rotate(ins, pc, analysis, false, true);
 }
-
-#undef RCX_MACRO
-
-#define ROX_MACRO() \
-	ut8 size_in_bytes = ins->operands[0].size; \
-	ut8 size = size_in_bytes * BITS_PER_BYTE; \
-	ut8 shift_size = (size_in_bytes == 8 || (analysis->bits == 64 && ins->structure->raw.rex.W)) ? 6 : 5; \
-	ut8 shift_max = size; \
-	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0)); \
-	RzILOpEffect *shift = SETL("_shift", MOD(UNSIGNED(shift_size, x86_il_get_op_implicit(1, size_in_bytes)), UN(shift_size, shift_max)));
 
 /**
  * ROL
@@ -1821,24 +1665,7 @@ IL_LIFTER(rcr) {
  * Encoding: MI, M1, MC
  */
 IL_LIFTER(rol) {
-	ROX_MACRO();
-
-	RzILOpEffect *rotated = SETL("_rotated",
-		LOGOR(
-			SHIFTL0(VARL("_pre_dest"), VARL("_shift")),
-			SHIFTR0(VARL("_pre_dest"), SUB(UN(shift_size, shift_max), VARL("_shift")))));
-
-	RzILOpEffect *result = SETL("_dest", CAST(size, IL_FALSE, VARL("_rotated")));
-	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), ITE(IS_ZERO(VARL("_shift")), VARG(EFLAGS(CF)), LSB(VARL("_rotated"))));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (after rotation)'.
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_dest"))));
-
-	return SEQ7(pre_dest, shift, rotated, result, set_cf, set_of, set_dest);
+	return x86_il_rotate(ins, pc, analysis, true, false);
 }
 
 /**
@@ -1847,27 +1674,8 @@ IL_LIFTER(rol) {
  * Encoding: MI, M1, MC
  */
 IL_LIFTER(ror) {
-	ROX_MACRO();
-
-	RzILOpEffect *rotated = SETL("_rotated",
-		LOGOR(
-			SHIFTR0(VARL("_pre_dest"), VARL("_shift")),
-			SHIFTL0(VARL("_pre_dest"), SUB(UN(shift_size, shift_max), VARL("_shift")))));
-
-	RzILOpEffect *result = SETL("_dest", CAST(size, IL_FALSE, VARL("_rotated")));
-	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest"));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), ITE(IS_ZERO(VARL("_shift")), VARG(EFLAGS(CF)), MSB(VARL("_rotated"))));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (before rotation)'.
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_pre_dest"))));
-
-	return SEQ7(pre_dest, shift, rotated, result, set_of, set_cf, set_dest);
+	return x86_il_rotate(ins, pc, analysis, false, false);
 }
-
-#undef ROX_MACRO
 
 /**
  * RET
@@ -1876,9 +1684,15 @@ IL_LIFTER(ror) {
  * Most modern x86-32 and x86-64 programs use this return instruction
  */
 IL_LIFTER(ret) {
-	PopHelper ph = x86_pop_helper(analysis->bits / BITS_PER_BYTE /* BYTES */);
+	const ut32 size = ins->structure->operand_width / BITS_PER_BYTE;
+	const bool is_far = ins->structure->meta.branch_type == ZYDIS_BRANCH_TYPE_FAR;
+	PopHelper ph = x86_pop_helper(size);
 
-	RzILOpEffect *ret = SEQ2(SETL("tgt", ph.val), ph.eff);
+	RzILOpEffect *ret = SEQ2(SETL(is_far ? "_offset" : "tgt", x86_il_extend_to_address(ph.val, size, analysis)), ph.eff);
+	if (is_far) {
+		PopHelper selector = x86_pop_helper(size);
+		ret = SEQ3(ret, SETL("_selector", UNSIGNED(16, selector.val)), selector.eff);
+	}
 
 	if (ins->structure->operand_count_visible == 1) {
 		/* Immediate operand (Encoding: I)
@@ -1886,6 +1700,9 @@ IL_LIFTER(ret) {
 		ret = SEQ2(ret, x86_il_set_reg(X86_REG_RSP, ADD(x86_il_get_reg(X86_REG_RSP), UN(analysis->bits, imm_value(ins->operands[0], pc)))));
 	}
 
+	if (is_far) {
+		return SEQ2(ret, x86_il_far_jump(analysis));
+	}
 	return SEQ2(ret, JMP(VARL("tgt")));
 }
 
@@ -1912,14 +1729,22 @@ IL_LIFTER(sahf) {
 	return x86_il_set_flags(x86_il_get_reg(X86_REG_AH), 8);
 }
 
-#define SHIFT_MACRO() \
-	ut8 size = ins->operands[0].size * BITS_PER_BYTE; \
-	ut8 shift_size = ins->operands[1].size * BITS_PER_BYTE; \
-	ut8 shift_mask = (analysis->bits == 64 && ins->structure->raw.rex.W) ? 0x3f : 0x1f; \
-	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0)); \
-	RzILOpEffect *shift = SETL("_shift", LOGAND(x86_il_get_op(1), UN(shift_size, shift_mask))); \
-	RzILOpEffect *set_dest = x86_il_set_op(0, VARL("_dest")); \
-	RzILOpEffect *set_flags = BRANCH(IS_ZERO(VARL("_shift")), NULL, x86_il_set_result_flags(VARL("_dest")));
+/**
+ * \brief Finish a shift, which computed the local variables _shifted and _dest
+ *
+ * No flag changes if the distance _shift is 0, but the upper half of a 64 bit register is cleared.
+ *
+ * \param cf last bit which was shifted out
+ * \param of only defined for a distance of 1
+ */
+static RzILOpEffect *x86_il_finish_shift(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, RZ_OWN RzILOpEffect *shifted, RZ_OWN RzILOpEffect *result, RZ_OWN RzILOpBool *cf, RZ_OWN RzILOpBool *of) {
+	const ut8 mask = ins->operands[0].size == 8 ? 0x3f : 0x1f;
+	RzILOpEffect *pre_dest = SETL("_pre_dest", x86_il_get_op(0));
+	RzILOpEffect *shift = SETL("_shift", LOGAND(x86_il_get_op(1), U8(mask)));
+	RzILOpEffect *flags = SEQ3(SETG(EFLAGS(CF), cf), SETG(EFLAGS(OF), of), x86_il_set_result_flags(VARL("_dest")));
+
+	return SEQ6(pre_dest, shift, shifted, result, BRANCH(IS_ZERO(VARL("_shift")), NOP(), flags), x86_il_set_op(0, VARL("_dest")));
+}
 
 /**
  * SAR
@@ -1927,21 +1752,11 @@ IL_LIFTER(sahf) {
  * Encoding: M1, MC, MI
  */
 IL_LIFTER(sar) {
-	SHIFT_MACRO();
-
 	RzILOpEffect *shifted = SETL("_shifted",
-		SHIFTR(MSB(VARL("_pre_dest")), APPEND(VARL("_pre_dest"), BOOL_TO_BV(VARG(EFLAGS(CF)), 1)), VARL("_shift")));
+		SHIFTR(MSB(VARL("_pre_dest")), APPEND(VARL("_pre_dest"), UN(1, 0)), VARL("_shift")));
+	RzILOpEffect *result = SETL("_dest", UNSIGNED(ins->operands[0].size * BITS_PER_BYTE, SHIFTR0(VARL("_shifted"), U8(1))));
 
-	RzILOpEffect *result = SETL("_dest", UNSIGNED(size, SHIFTR0(VARL("_shifted"), U8(1))));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), LSB(VARL("_shifted")));
-
-	// if _shift == 1, OF is set to false.
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), IL_FALSE);
-
-	return SEQ8(pre_dest, shift, shifted, result, set_cf, set_of, set_flags, set_dest);
+	return x86_il_finish_shift(ins, pc, analysis, shifted, result, LSB(VARL("_shifted")), IL_FALSE);
 }
 
 /**
@@ -1951,20 +1766,11 @@ IL_LIFTER(sar) {
  * (Functionally the same as SAL)
  */
 IL_LIFTER(shl) {
-	SHIFT_MACRO();
-
+	const ut32 size = ins->operands[0].size * BITS_PER_BYTE;
 	RzILOpEffect *shifted = SETL("_shifted", SHIFTL0(UNSIGNED(size + 1, VARL("_pre_dest")), VARL("_shift")));
-
 	RzILOpEffect *result = SETL("_dest", UNSIGNED(size, VARL("_shifted")));
 
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), MSB(VARL("_shifted")));
-
-	// if _shift == 1, OF is set to 'CF xor MSB (after shift)'.
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), XOR(VARG(EFLAGS(CF)), MSB(VARL("_dest"))));
-
-	return SEQ8(pre_dest, shift, shifted, result, set_cf, set_of, set_flags, set_dest);
+	return x86_il_finish_shift(ins, pc, analysis, shifted, result, MSB(VARL("_shifted")), XOR(MSB(VARL("_shifted")), MSB(VARL("_dest"))));
 }
 
 /**
@@ -1973,21 +1779,10 @@ IL_LIFTER(shl) {
  * Encoding: M1, MC, MI
  */
 IL_LIFTER(shr) {
-	SHIFT_MACRO();
+	RzILOpEffect *shifted = SETL("_shifted", SHIFTR0(APPEND(VARL("_pre_dest"), UN(1, 0)), VARL("_shift")));
+	RzILOpEffect *result = SETL("_dest", UNSIGNED(ins->operands[0].size * BITS_PER_BYTE, SHIFTR0(VARL("_shifted"), U8(1))));
 
-	RzILOpEffect *shifted = SETL("_shifted",
-		SHIFTR0(APPEND(VARL("_pre_dest"), BOOL_TO_BV(VARG(EFLAGS(CF)), 1)), VARL("_shift")));
-
-	RzILOpEffect *result = SETL("_dest", UNSIGNED(size, SHIFTR0(VARL("_shifted"), U8(1))));
-
-	// if _shift == 0, CF is unaffected.
-	RzILOpEffect *set_cf = SETG(EFLAGS(CF), LSB(VARL("_shifted")));
-
-	// if _shift == 1, OF is set to MSB (before shift).
-	// otherwise, OF is undefined.
-	RzILOpEffect *set_of = SETG(EFLAGS(OF), MSB(VARL("_pre_dest")));
-
-	return SEQ8(pre_dest, shift, shifted, result, set_cf, set_of, set_flags, set_dest);
+	return x86_il_finish_shift(ins, pc, analysis, shifted, result, LSB(VARL("_shifted")), MSB(VARL("_pre_dest")));
 }
 
 /**
@@ -1998,10 +1793,7 @@ IL_LIFTER(shr) {
  */
 IL_LIFTER(sbb) {
 	RzILOpEffect *set_op1 = SETL("_op1", x86_il_get_op(0));
-	RzILOpPure *op2 = x86_il_get_op(1);
-	if (ins->operands[0].size != ins->operands[1].size) {
-		op2 = CAST(ins->operands[0].size * BITS_PER_BYTE, IL_FALSE, op2);
-	}
+	RzILOpPure *op2 = x86_il_get_source(ins, pc, analysis);
 	RzILOpEffect *set_op2 = SETL("_op2", op2);
 	RzILOpPure *cf = VARG(EFLAGS(CF));
 
@@ -2013,76 +1805,13 @@ IL_LIFTER(sbb) {
 	return SEQ6(set_op1, set_op2, diff, set_dest, set_res_flags, set_arith_flags);
 }
 
-RzILOpEffect *x86_il_scas_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
-	X86Reg sub_reg;
-
-	switch (size) {
-	case 8:
-		sub_reg = X86_REG_AL;
-		break;
-	case 16:
-		sub_reg = X86_REG_AX;
-		break;
-	case 32:
-		sub_reg = X86_REG_EAX;
-		break;
-	case 64:
-		sub_reg = X86_REG_RAX;
-		break;
-	default:
-		rz_warn_if_reached();
-		return NULL;
-	}
-
-	if (analysis->bits == 64) {
-		X86Reg mem_reg = X86_REG_RDI;
-		ut8 mem_size = 64;
-		/* Address override prefix: 67H */
-		if (ins->structure->raw.prefixes[3].value) {
-			mem_reg = X86_REG_EDI;
-			mem_size = 32;
-		}
-
-		/* Cast to 64 if necessary (needed when address override prefix present) */
-		RzILOpEffect *src = SETL("_src", LOADW(size, (mem_size == 64 ? x86_il_get_reg(mem_reg) : UNSIGNED(64, x86_il_get_reg(mem_reg)))));
-		RzILOpEffect *reg = SETL("_reg", x86_il_get_reg(sub_reg));
-		RzILOpEffect *temp = SETL("_temp", SUB(VARL("_reg"), VARL("_src")));
-		RzILOpEffect *arith_flags = x86_il_set_arithmetic_flags(VARL("_temp"), VARL("_reg"), VARL("_src"), false);
-		RzILOpEffect *res_flags = x86_il_set_result_flags(VARL("_temp"));
-
-		RzILOpEffect *increment = x86_il_set_reg(mem_reg, ADD(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-		RzILOpEffect *decrement = x86_il_set_reg(mem_reg, SUB(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-
-		return SEQ6(reg, src, temp, arith_flags, res_flags, BRANCH(VARG(EFLAGS(DF)), decrement, increment));
-	} else {
-		RzILOpEffect *reg = SETL("_reg", x86_il_get_reg(sub_reg));
-
-		X86Reg mem_reg = X86_REG_EDI;
-		ut8 mem_size = 32;
-		/* Check bitness and address override prefix: 67H */
-		if (analysis->bits == 16 || ins->structure->raw.prefixes[3].value) {
-			mem_reg = X86_REG_DI;
-			mem_size = 16;
-		}
-
-		X86Mem src_mem;
-		src_mem.base = mem_reg;
-		src_mem.disp.value = 0;
-		src_mem.index = X86_REG_NONE;
-		src_mem.scale = 1;
-		src_mem.segment = X86_REG_ES;
-
-		/* No need for casting memaddr here since the casting will be done while calculating the segmented address */
-		RzILOpEffect *src = SETL("_src", LOADW(size, x86_il_get_memaddr(src_mem)));
-		RzILOpEffect *temp = SETL("_temp", SUB(VARL("_reg"), VARL("_src")));
-		RzILOpEffect *arith_flags = x86_il_set_arithmetic_flags(VARL("_temp"), VARL("_reg"), VARL("_src"), false);
-		RzILOpEffect *res_flags = x86_il_set_result_flags(VARL("_temp"));
-
-		RzILOpEffect *increment = x86_il_set_reg(mem_reg, ADD(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-		RzILOpEffect *decrement = x86_il_set_reg(mem_reg, SUB(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-
-		return SEQ6(reg, src, temp, arith_flags, res_flags, BRANCH(VARG(EFLAGS(DF)), decrement, increment));
-	}
+static RzILOpEffect *x86_il_scas_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
+	RzILOpEffect *reg = SETL("_reg", x86_il_get_op(0));
+	RzILOpEffect *src = SETL("_src", x86_il_get_op(1));
+	RzILOpEffect *temp = SETL("_temp", SUB(VARL("_reg"), VARL("_src")));
+	RzILOpEffect *arith_flags = x86_il_set_arithmetic_flags(VARL("_temp"), VARL("_reg"), VARL("_src"), false);
+	RzILOpEffect *res_flags = x86_il_set_result_flags(VARL("_temp"));
+	return x86_il_finish_string(ins, pc, analysis, size, SEQ5(reg, src, temp, arith_flags, res_flags), true);
 }
 
 /**
@@ -2157,66 +1886,8 @@ IL_LIFTER(sti) {
 	return SETG(EFLAGS(IF), IL_TRUE);
 }
 
-RzILOpEffect *x86_il_stos_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
-	X86Reg store_reg;
-
-	switch (size) {
-	case 8:
-		store_reg = X86_REG_AL;
-		break;
-	case 16:
-		store_reg = X86_REG_AX;
-		break;
-	case 32:
-		store_reg = X86_REG_EAX;
-		break;
-	case 64:
-		store_reg = X86_REG_RAX;
-		break;
-	default:
-		rz_warn_if_reached();
-		return NULL;
-	}
-
-	if (analysis->bits == 64) {
-		X86Reg mem_reg = X86_REG_RDI;
-		ut8 mem_size = 64;
-		/* Address override prefix: 67H */
-		if (ins->structure->raw.prefixes[3].value) {
-			mem_reg = X86_REG_EDI;
-			mem_size = 32;
-		}
-
-		/* Cast to 64 if necessary (needed when address override prefix present) */
-		RzILOpEffect *store = STOREW((mem_size == 64 ? x86_il_get_reg(mem_reg) : UNSIGNED(64, x86_il_get_reg(mem_reg))), x86_il_get_reg(store_reg));
-
-		RzILOpEffect *increment = x86_il_set_reg(mem_reg, ADD(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-		RzILOpEffect *decrement = x86_il_set_reg(mem_reg, SUB(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-
-		return SEQ2(store, BRANCH(VARG(EFLAGS(DF)), decrement, increment));
-	} else {
-		X86Reg mem_reg = X86_REG_EDI;
-		ut8 mem_size = 32;
-		/* Check bitness and address override prefix: 67H */
-		if (analysis->bits == 16 || ins->structure->raw.prefixes[3].value) {
-			mem_reg = X86_REG_DI;
-			mem_size = 16;
-		}
-
-		X86Mem src_mem;
-		src_mem.base = mem_reg;
-		src_mem.disp.value = 0;
-		src_mem.index = X86_REG_NONE;
-		src_mem.scale = 1;
-		src_mem.segment = X86_REG_ES;
-
-		/* No need for casting memaddr here since the casting will be done while calculating the segmented address */
-		RzILOpEffect *store = x86_il_set_mem(src_mem, x86_il_get_reg(store_reg));
-		RzILOpEffect *increment = x86_il_set_reg(mem_reg, ADD(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-		RzILOpEffect *decrement = x86_il_set_reg(mem_reg, SUB(x86_il_get_reg(mem_reg), UN(mem_size, size / BITS_PER_BYTE)));
-
-		return SEQ2(store, BRANCH(VARG(EFLAGS(DF)), decrement, increment));
-	}
+static RzILOpEffect *x86_il_stos_helper(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut8 size) {
+	return x86_il_finish_string(ins, pc, analysis, size, x86_il_set_op(0, x86_il_get_op(1)), false);
 }
 
 /**
@@ -2318,21 +1989,20 @@ IL_LIFTER(xchg) {
  * Encoding: ZO
  */
 IL_LIFTER(xlat) {
-	X86Mem mem;
-	mem.disp.value = 0;
-	mem.index = X86_REG_NONE;
-	mem.scale = 1;
-	mem.segment = X86_REG_DS;
-	mem.base = X86_REG_EBX;
-
-	if (analysis->bits == 64) {
-		mem.segment = X86_REG_NONE;
-		mem.base = X86_REG_RBX;
-	} else if (analysis->bits == 16) {
-		mem.base = X86_REG_BX;
+	const ut8 width = ins->structure->address_width;
+	X86Mem mem = {
+		.segment = X86_REG_DS,
+		.base = width == 64 ? X86_REG_RBX : width == 32 ? X86_REG_EBX
+								: X86_REG_BX,
+		.index = X86_REG_AL,
+		.scale = 1
+	};
+	for (size_t i = 0; i < ins->structure->operand_count; i++) {
+		if (ins->operands[i].type == X86_OP_MEM) {
+			mem.segment = ins->operands[i].mem.segment;
+		}
 	}
-
-	return x86_il_set_reg(X86_REG_AL, LOADW(8, ADD(x86_il_get_memaddr(mem), UNSIGNED(analysis->bits, x86_il_get_reg(X86_REG_AL)))));
+	return x86_il_set_reg(X86_REG_AL, LOADW(8, x86_il_get_memaddr(mem)));
 }
 
 /**
@@ -2358,23 +2028,29 @@ IL_LIFTER(xor) {
  * Check array index against bounds
  * Encoding: RM
  */
-
 IL_LIFTER(bound) {
+	const ut8 size = ins->operands[0].size;
 	RzILOpEffect *index = SETL("_index", x86_il_get_op(0));
-
-	X86Mem mem = ins->operands[1].mem;
-	RzILOpEffect *lower = SETL("_lower", LOADW(ins->operands[0].size * BITS_PER_BYTE, x86_il_get_memaddr(mem)));
-	if (mem.scale != 0) {
-		mem.disp.value += ins->operands[1].size / mem.scale;
-	} else {
-		mem.disp.value += ins->operands[1].size;
-	}
-	RzILOpEffect *upper = SETL("_upper", LOADW(ins->operands[0].size * BITS_PER_BYTE, x86_il_get_memaddr(mem)));
-
-	RzILOpBool *cond = OR(ULT(VARL("_index"), VARL("_lower")), UGT(VARL("_index"), VARL("_upper")));
+	RzILOpEffect *lower = SETL("_lower", LOADW(size * BITS_PER_BYTE, x86_il_get_memaddr(ins->operands[1].mem)));
+	RzILOpEffect *upper = SETL("_upper", LOADW(size * BITS_PER_BYTE, ADD(x86_il_get_memaddr(ins->operands[1].mem), UN(analysis->bits, size))));
+	RzILOpBool *cond = OR(SLT(VARL("_index"), VARL("_lower")), SGT(VARL("_index"), VARL("_upper")));
 
 	/* Interrupt if out of bounds, NOP otherwise */
 	return SEQ4(index, lower, upper, BRANCH(cond, GOTO("int"), NOP()));
+}
+
+/**
+ * \brief The frame pointer in the operand size of \p ins
+ */
+static X86Reg x86_il_frame_register(const X86ILIns *ins) {
+	switch (ins->structure->operand_width) {
+	case 16:
+		return X86_REG_BP;
+	case 32:
+		return X86_REG_EBP;
+	default:
+		return X86_REG_RBP;
+	}
 }
 
 /**
@@ -2383,64 +2059,29 @@ IL_LIFTER(bound) {
  * Encoding: II
  */
 IL_LIFTER(enter) {
-	RzILOpEffect *alloc_size = SETL("_alloc_sz", UNSIGNED(16, x86_il_get_op(0)));
-	RzILOpEffect *nesting_level = SETL("_nest_lvl", MOD(UNSIGNED(8, x86_il_get_op(1)), U8(32)));
+	/* The registers are always resolved to the ones of the bitness */
+	const ut32 size = ins->structure->operand_width / BITS_PER_BYTE;
+	const X86Reg bp = x86_il_frame_register(ins);
+	const ut32 bits = analysis->bits;
 
-	/* Will get resolved correctly to the largest SP reg */
-	X86Reg sp_reg = X86_REG_RSP;
+	RzILOpEffect *alloc_size = SETL("_alloc_sz", UN(bits, ins->operands[0].imm.value.u & 0xffff));
+	RzILOpEffect *nesting_level = SETL("_nest_lvl", U8(ins->operands[1].imm.value.u % 32));
 
-	/* Default value initialization (useless, but need to avoid warnings) */
-	X86Reg bp_reg = X86_REG_RBP;
-	unsigned short bp_size = analysis->bits / BITS_PER_BYTE;
+	RzILOpEffect *push = x86_push_helper(x86_il_get_reg(bp), size);
+	RzILOpEffect *frame_temp = SETL("_frame_tmp", x86_il_get_reg(X86_REG_RSP));
 
-	switch (analysis->bits) {
-	case 64:
-		/* Operand-size override (66H) */
-		if (ins->structure->raw.prefixes[2].value) {
-			bp_reg = X86_REG_EBP;
-			bp_size = 4;
-		} else {
-			bp_reg = X86_REG_RBP;
-			bp_size = 8;
-		}
-		break;
-	case 32:
-		/* Operand-size override (66H) */
-		if (ins->structure->raw.prefixes[2].value) {
-			bp_reg = X86_REG_BP;
-			bp_size = 2;
-		} else {
-			bp_reg = X86_REG_EBP;
-			bp_size = 4;
-		}
-		break;
-	case 16:
-		bp_reg = X86_REG_BP;
-		bp_size = 2;
-		break;
-	default:
-		rz_warn_if_reached();
-	}
+	RzILOpPure *pointer = x86_il_add_segment_base(x86_il_get_reg(X86_REG_RBP), X86_REG_SS, bits, pc);
+	RzILOpEffect *loop_body = SEQ3(
+		x86_il_set_reg(X86_REG_RBP, SUB(x86_il_get_reg(X86_REG_RBP), UN(bits, size))),
+		x86_push_helper(LOADW(size * BITS_PER_BYTE, pointer), size),
+		SETL("_itr", ADD(VARL("_itr"), U8(1))));
+	RzILOpEffect *loop = SEQ2(SETL("_itr", U8(1)), REPEAT(ULT(VARL("_itr"), VARL("_nest_lvl")), loop_body));
+	RzILOpEffect *nested = SEQ2(loop, x86_push_helper(VARL("_frame_tmp"), size));
 
-	RzILOpEffect *push = x86_push_helper(x86_il_get_reg(bp_reg), bp_size);
-	RzILOpEffect *frame_temp = SETL("_frame_tmp", x86_il_get_reg(sp_reg));
+	RzILOpEffect *set_bp = x86_il_set_reg(bp, UNSIGNED(size * BITS_PER_BYTE, VARL("_frame_tmp")));
+	RzILOpEffect *set_sp = x86_il_set_reg(X86_REG_RSP, SUB(x86_il_get_reg(X86_REG_RSP), VARL("_alloc_sz")));
 
-	RzILOpEffect *itr = SETL("_itr", U8(1));
-
-	/* RBP will be dynamically resolved to the correct BP register */
-	RzILOpEffect *loop_body = SEQ3(x86_il_set_reg(X86_REG_RBP, SUB(x86_il_get_reg(X86_REG_RBP), UN(analysis->bits, bp_size))), x86_push_helper(LOADW(bp_size * BITS_PER_BYTE, x86_il_get_reg(X86_REG_RBP)), bp_size), SETL("_itr", ADD(VARL("_itr"), U8(1))));
-	RzILOpEffect *loop = REPEAT(ULT(VARL("_itr"), VARL("_nest_lvl")), loop_body);
-
-	RzILOpEffect *nesting_lvl1 = x86_push_helper(VARL("_frame_tmp"), bp_size);
-
-	RzILOpEffect *continue_eff = x86_il_set_reg(sp_reg, SUB(x86_il_get_reg(sp_reg), UNSIGNED(analysis->bits, VARL("_alloc_sz"))));
-	if (bp_size == 2) {
-		continue_eff = SEQ2(continue_eff, x86_il_set_reg(bp_reg, UNSIGNED(16, UNSIGNED(15, VARL("_frame_tmp")))));
-	} else {
-		continue_eff = SEQ2(continue_eff, x86_il_set_reg(bp_reg, VARL("_frame_tmp")));
-	}
-
-	return SEQ6(alloc_size, nesting_level, push, frame_temp, BRANCH(IS_ZERO(VARL("_nest_lvl")), NOP(), SEQ2(BRANCH(UGT(VARL("_nest_lvl"), U8(1)), SEQ2(itr, loop), NOP()), nesting_lvl1)), continue_eff);
+	return SEQ7(alloc_size, nesting_level, push, frame_temp, BRANCH(IS_ZERO(VARL("_nest_lvl")), NOP(), nested), set_bp, set_sp);
 }
 
 /**
@@ -2450,44 +2091,10 @@ IL_LIFTER(enter) {
  */
 IL_LIFTER(leave) {
 	RzILOpEffect *set_sp = x86_il_set_reg(X86_REG_RSP, x86_il_get_reg(X86_REG_RBP));
+	PopHelper pop = x86_pop_helper(ins->structure->operand_width / BITS_PER_BYTE);
+	RzILOpEffect *set_bp = SETL("_bp", pop.val);
 
-	/* Default value initialization (useless, but need to avoid warnings) */
-	X86Reg bp_reg = X86_REG_RBP;
-	unsigned short bp_size = analysis->bits / BITS_PER_BYTE;
-
-	switch (analysis->bits) {
-	case 64:
-		/* Operand-size override (66H) */
-		if (ins->structure->raw.prefixes[2].value) {
-			bp_reg = X86_REG_EBP;
-			bp_size = 4;
-		} else {
-			bp_reg = X86_REG_RBP;
-			bp_size = 8;
-		}
-		break;
-	case 32:
-		/* Operand-size override (66H) */
-		if (ins->structure->raw.prefixes[2].value) {
-			bp_reg = X86_REG_BP;
-			bp_size = 2;
-		} else {
-			bp_reg = X86_REG_EBP;
-			bp_size = 4;
-		}
-		break;
-	case 16:
-		bp_reg = X86_REG_BP;
-		bp_size = 2;
-		break;
-	default:
-		rz_warn_if_reached();
-	}
-
-	PopHelper pop = x86_pop_helper(bp_size /* BYTES */);
-	RzILOpEffect *set_bp = x86_il_set_reg(bp_reg, pop.val);
-
-	return SEQ3(set_sp, pop.eff, set_bp);
+	return SEQ4(set_sp, set_bp, pop.eff, x86_il_set_reg(x86_il_frame_register(ins), VARL("_bp")));
 }
 
 #include <rz_il/rz_il_opbuilder_end.h>

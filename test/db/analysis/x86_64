@@ -2001,7 +2001,7 @@ EXPECT=<<EOF
           },
           "y": {
             "opcode": "bitv",
-            "bits": "0x8",
+            "bits": "0x2",
             "len": 64
           }
         }
@@ -2252,7 +2252,7 @@ EXPECT=<<EOF
                                     "opcode": "ite",
                                     "condition": {
                                       "opcode": "var",
-                                      "value": "zf"
+                                      "value": "sf"
                                     },
                                     "x": {
                                       "opcode": "bitv",

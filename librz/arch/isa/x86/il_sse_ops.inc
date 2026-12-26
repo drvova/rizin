@@ -31,14 +31,14 @@
  * Handles XMM register operands (reinterpreting the low bits of the 128-bit
  * register as a float) and memory operands (loading the matching width).
  */
-static RzILOpFloat *x86_il_get_scalar_floating_op(X86Op op, RzFloatFormat fmt, int bits, ut64 pc) {
+static RzILOpFloat *x86_il_get_scalar_floating_op(X86Op op, RzFloatFormat fmt, int bits, ut64 pc, const X86ILIns *ins) {
 	ut8 width = x86_format_to_width(fmt);
 	if (op.type == X86_OP_REG) {
 		/* XMM register: reinterpret the low `width` bits as a float */
 		return BV2F(fmt, CAST(width, IL_FALSE, x86_il_get_reg_bits(op.reg.value, bits, pc)));
 	}
 	/* memory operand: load `width` bits and reinterpret them as a float */
-	return BV2F(fmt, LOADW(width, x86_il_get_memaddr_bits(op.mem, bits, pc)));
+	return BV2F(fmt, LOADW(width, x86_il_get_memaddr_bits(op.mem, ins->structure->address_width, bits, pc)));
 }
 
 /**
@@ -62,8 +62,8 @@ static RzILOpEffect *x86_il_set_scalar_floating_op(X86Op op, RZ_OWN RZ_NONNULL R
 #define SSE_SCALAR_ARITHMETIC(il_op, fmt) \
 	do { \
 		RzFloatFormat _fmt = (fmt); \
-		RzILOpFloat *dst = x86_il_get_scalar_floating_op(ins->operands[0], _fmt, analysis->bits, pc); \
-		RzILOpFloat *src = x86_il_get_scalar_floating_op(ins->operands[1], _fmt, analysis->bits, pc); \
+		RzILOpFloat *dst = x86_il_get_scalar_floating_op(ins->operands[0], _fmt, analysis->bits, pc, ins); \
+		RzILOpFloat *src = x86_il_get_scalar_floating_op(ins->operands[1], _fmt, analysis->bits, pc, ins); \
 		RzILOpFloat *res = il_op(RZ_FLOAT_RMODE_RNE, dst, src); \
 		return x86_il_set_scalar_floating_op(ins->operands[0], res, _fmt, analysis->bits, pc); \
 	} while (0)
@@ -166,7 +166,7 @@ IL_LIFTER(cvtsi2ss) {
 	do { \
 		RzFloatFormat _fmt = (fmt); \
 		RzILOpFloat *f = x86_il_get_scalar_floating_op( \
-			ins->operands[1], _fmt, analysis->bits, pc); \
+			ins->operands[1], _fmt, analysis->bits, pc, ins); \
 		ut32 width = ins->operands[0].size * BITS_PER_BYTE; \
 		ILPureEffectPair conv = x86_il_int_from_floating_rmode(_fmt, width, (rmode), f); \
 		return SEQ2(conv.eff, x86_il_set_op(0, conv.val)); \
@@ -210,7 +210,7 @@ IL_LIFTER(cvttss2si) {
 #define SSE_CVT_F2F(src_fmt, dst_fmt) \
 	do { \
 		RzFloatFormat _dst = (dst_fmt); \
-		RzILOpFloat *f = x86_il_get_scalar_floating_op(ins->operands[1], (src_fmt), analysis->bits, pc); \
+		RzILOpFloat *f = x86_il_get_scalar_floating_op(ins->operands[1], (src_fmt), analysis->bits, pc, ins); \
 		RzILOpFloat *res = FCONVERT(_dst, RZ_FLOAT_RMODE_RNE, f); \
 		return x86_il_set_scalar_floating_op(ins->operands[0], res, _dst, analysis->bits, pc); \
 	} while (0)

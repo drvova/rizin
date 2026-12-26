@@ -3166,7 +3166,7 @@ EXPECT=<<EOF
 Gadget 0x8048275 (size 6 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048275  6f               outsd         | Stack change: 0x4
-  0x08048276  6e               outsb         | Modified regs: edi esp
+  0x08048276  6e               outsb         | Modified regs: esp edi
   0x08048277  5f               pop edi       | Dependencies:  esp esp
   0x08048278  7374             jnb 0x80482ee | 
   0x0804827a  61               popad         | 
@@ -3174,14 +3174,14 @@ Gadget 0x8048275 (size 6 bytes)
 Gadget 0x8048276 (size 5 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048276  6e               outsb         | Stack change: 0x4
-  0x08048277  5f               pop edi       | Modified regs: edi esp
+  0x08048277  5f               pop edi       | Modified regs: esp edi
   0x08048278  7374             jnb 0x80482ee | Dependencies:  esp esp
   0x0804827a  61               popad         | 
 
 Gadget 0x8048277 (size 4 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048277  5f               pop edi       | Stack change: 0x4
-  0x08048278  7374             jnb 0x80482ee | Modified regs: edi esp
+  0x08048278  7374             jnb 0x80482ee | Modified regs: esp edi
   0x0804827a  61               popad         | Dependencies:  esp esp
 
 Gadget 0x8048278 (size 3 bytes)
@@ -3215,7 +3215,7 @@ Gadget 0x80482af (size 12 bytes)
 Gadget 0x80482b4 (size 7 bytes)
 ------------------------------------------------------------------------------------------------------
   0x080482b4  7461             jz 0x8048317 | Stack change: 0x4
-  0x080482b6  7274             jb 0x804832c | Modified regs: edi esp
+  0x080482b6  7274             jb 0x804832c | Modified regs: esp edi
   0x080482b8  5f               pop edi      | Dependencies:  esp esp
   0x080482b9  6d               insd         | 
   0x080482ba  61               popad        | 
@@ -3223,7 +3223,7 @@ Gadget 0x80482b4 (size 7 bytes)
 Gadget 0x80482b6 (size 5 bytes)
 ------------------------------------------------------------------------------------------------------
   0x080482b6  7274             jb 0x804832c | Stack change: 0x4
-  0x080482b8  5f               pop edi      | Modified regs: edi esp
+  0x080482b8  5f               pop edi      | Modified regs: esp edi
   0x080482b9  6d               insd         | Dependencies:  esp esp
   0x080482ba  61               popad        | 
 
@@ -3236,7 +3236,7 @@ Gadget 0x80482b7 (size 4 bytes)
 Gadget 0x80482b8 (size 3 bytes)
 ------------------------------------------------------------------------------------------------------
   0x080482b8  5f               pop edi | Stack change: 0x4
-  0x080482b9  6d               insd    | Modified regs: edi esp
+  0x080482b9  6d               insd    | Modified regs: esp edi
   0x080482ba  61               popad   | Dependencies:  esp esp
 
 Gadget 0x80482b9 (size 2 bytes)
@@ -3299,9 +3299,35 @@ Gadget 0x804834a (size 9 bytes)
 
 Gadget 0x804834c (size 7 bytes)
 ------------------------------------------------------------------------------------------------------
-  0x0804834c  e8cf020051       call 0x59048620 | Stack change: 0x0
-  0x08048351  83               invalid         | Modified regs: esp eax
-  0x08048352  04               invalid         | Dependencies:  esp ecx eax ecx eax eax
+  0x0804834c  e8cf020000       call 0x8048620 | Stack change: 0x8
+  0x08048351  c9               leave          | Modified regs: esp ebp
+  0x08048352  c3               ret            | Dependencies:  esp ebp esp esp esp esp
+
+Gadget 0x804834e (size 5 bytes)
+------------------------------------------------------------------------------------------------------
+  0x0804834e  0200             add al, byte [eax] | Stack change: 0x4
+  0x08048350  00c9             add cl, cl         | Modified regs: eax ecx esp
+  0x08048352  c3               ret                | Dependencies:  eax eax eax ecx esp esp
+
+Gadget 0x804834f (size 4 bytes)
+------------------------------------------------------------------------------------------------------
+  0x0804834f  0000             add byte [eax], al | Stack change: 0x8
+  0x08048351  c9               leave              | Modified regs: esp ebp
+  0x08048352  c3               ret                | Dependencies:  eax eax eax ebp esp esp esp esp
+
+Gadget 0x8048350 (size 3 bytes)
+------------------------------------------------------------------------------------------------------
+  0x08048350  00c9             add cl, cl | Stack change: 0x4
+  0x08048352  c3               ret        | Modified regs: ecx esp
+
+Gadget 0x8048351 (size 2 bytes)
+------------------------------------------------------------------------------------------------------
+  0x08048351  c9               leave | Stack change: 0x8
+  0x08048352  c3               ret   | Modified regs: esp ebp
+
+Gadget 0x8048352 (size 1 bytes)
+------------------------------------------------------------------------------------------------------
+  0x08048352  c3               ret | Stack change: 0x4
 
 Gadget 0x80483fa (size 6 bytes)
 ------------------------------------------------------------------------------------------------------
@@ -3324,7 +3350,7 @@ Gadget 0x804840a (size 11 bytes)
 Gadget 0x804840c (size 9 bytes)
 ------------------------------------------------------------------------------------------------------
   0x0804840c  c07402ffd0       shl byte [edx+eax*1-0x01], 0xd0 | Stack change: 0x10
-  0x08048411  58               pop eax                         | Modified regs: eax esp ebx ebp
+  0x08048411  58               pop eax                         | Modified regs: esp eax ebx ebp
   0x08048412  5b               pop ebx                         | Dependencies:  eax edx eax edx esp esp esp esp ebp esp esp esp esp
   0x08048413  c9               leave                           | 
   0x08048414  c3               ret                             | 
@@ -3340,7 +3366,7 @@ Gadget 0x804840f (size 6 bytes)
 ------------------------------------------------------------------------------------------------------
   0x0804840f  ffd0             call eax | Stack change: 0x10
   0x08048411  58               pop eax  | Modified regs: esp eax ebx ebp
-  0x08048412  5b               pop ebx  | Dependencies:  esp esp esp esp esp ebp esp esp esp esp
+  0x08048412  5b               pop ebx  | Dependencies:  esp eax esp esp esp esp ebp esp esp esp esp
   0x08048413  c9               leave    | 
   0x08048414  c3               ret      | 
 
@@ -3353,14 +3379,14 @@ Gadget 0x8048410 (size 5 bytes)
 Gadget 0x8048411 (size 4 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048411  58               pop eax | Stack change: 0x10
-  0x08048412  5b               pop ebx | Modified regs: eax esp ebx ebp
+  0x08048412  5b               pop ebx | Modified regs: esp eax ebx ebp
   0x08048413  c9               leave   | Dependencies:  esp esp esp esp ebp esp esp esp esp
   0x08048414  c3               ret     | 
 
 Gadget 0x8048412 (size 3 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048412  5b               pop ebx | Stack change: 0xc
-  0x08048413  c9               leave   | Modified regs: ebx esp ebp
+  0x08048413  c9               leave   | Modified regs: esp ebx ebp
   0x08048414  c3               ret     | Dependencies:  esp esp ebp esp esp esp esp
 
 Gadget 0x804843f (size 16 bytes)
@@ -3665,10 +3691,16 @@ Gadget 0x804858e (size 14 bytes)
 
 Gadget 0x8048590 (size 12 bytes)
 ------------------------------------------------------------------------------------------------------
-  0x08048590  e833ffffff       call 0x80484c8      | Stack change: 0x0
-  0x08048595  b800000095       mov eax, 0x95000000 | Modified regs: esp eax
-  0x0804859a  85               invalid             | Dependencies:  esp ecx eax eax eax
-  0x0804859b  04               invalid             | 
+  0x08048590  e833ffffff       call 0x80484c8 | Stack change: 0x8
+  0x08048595  b800000000       mov eax, 0x00  | Modified regs: esp eax ebp
+  0x0804859a  c9               leave          | Dependencies:  esp ebp esp esp esp esp
+  0x0804859b  c3               ret            | 
+
+Gadget 0x8048595 (size 7 bytes)
+------------------------------------------------------------------------------------------------------
+  0x08048595  b800000000       mov eax, 0x00 | Stack change: 0x8
+  0x0804859a  c9               leave         | Modified regs: eax esp ebp
+  0x0804859b  c3               ret           | Dependencies:  ebp esp esp esp esp
 
 Gadget 0x80485a6 (size 9 bytes)
 ------------------------------------------------------------------------------------------------------
@@ -3684,22 +3716,22 @@ Gadget 0x80485a9 (size 6 bytes)
 Gadget 0x80485fa (size 9 bytes)
 ------------------------------------------------------------------------------------------------------
   0x080485fa  da83c41c5b5e     fiadd dword [ebx+0x5e5b1cc4] | Stack change: 0xc
-  0x08048600  5f               pop edi                      | Modified regs: edi esp ebp
-  0x08048601  c9               leave                        | Dependencies:  esp esp ebp esp esp esp esp
+  0x08048600  5f               pop edi                      | Modified regs: esp edi ebp
+  0x08048601  c9               leave                        | Dependencies:  ebx esp esp ebp esp esp esp esp
   0x08048602  c3               ret                          | 
 
 Gadget 0x80485fc (size 7 bytes)
 ------------------------------------------------------------------------------------------------------
   0x080485fc  c41c5b           les ebx, fword [ebx+ebx*2] | Stack change: 0x10
-  0x080485ff  5e               pop esi                    | Modified regs: ebx esi esp edi ebp
-  0x08048600  5f               pop edi                    | Dependencies:  ebx esp esp esp esp ebp esp esp esp esp
+  0x080485ff  5e               pop esi                    | Modified regs: ebx esp esi edi ebp
+  0x08048600  5f               pop edi                    | Dependencies:  ebx ebx ebx ebx esp esp esp esp ebp esp esp esp esp
   0x08048601  c9               leave                      | 
   0x08048602  c3               ret                        | 
 
 Gadget 0x80485fd (size 6 bytes)
 ------------------------------------------------------------------------------------------------------
   0x080485fd  1c5b             sbb al, 0x5b | Stack change: 0x10
-  0x080485ff  5e               pop esi      | Modified regs: eax esi esp edi ebp
+  0x080485ff  5e               pop esi      | Modified regs: eax esp esi edi ebp
   0x08048600  5f               pop edi      | Dependencies:  eax esp esp esp esp ebp esp esp esp esp
   0x08048601  c9               leave        | 
   0x08048602  c3               ret          | 
@@ -3707,7 +3739,7 @@ Gadget 0x80485fd (size 6 bytes)
 Gadget 0x80485fe (size 5 bytes)
 ------------------------------------------------------------------------------------------------------
   0x080485fe  5b               pop ebx | Stack change: 0x14
-  0x080485ff  5e               pop esi | Modified regs: ebx esp esi edi ebp
+  0x080485ff  5e               pop esi | Modified regs: esp ebx esi edi ebp
   0x08048600  5f               pop edi | Dependencies:  esp esp esp esp esp esp ebp esp esp esp esp
   0x08048601  c9               leave   | 
   0x08048602  c3               ret     | 
@@ -3715,19 +3747,19 @@ Gadget 0x80485fe (size 5 bytes)
 Gadget 0x80485ff (size 4 bytes)
 ------------------------------------------------------------------------------------------------------
   0x080485ff  5e               pop esi | Stack change: 0x10
-  0x08048600  5f               pop edi | Modified regs: esi esp edi ebp
+  0x08048600  5f               pop edi | Modified regs: esp esi edi ebp
   0x08048601  c9               leave   | Dependencies:  esp esp esp esp ebp esp esp esp esp
   0x08048602  c3               ret     | 
 
 Gadget 0x8048600 (size 3 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048600  5f               pop edi | Stack change: 0xc
-  0x08048601  c9               leave   | Modified regs: edi esp ebp
+  0x08048601  c9               leave   | Modified regs: esp edi ebp
   0x08048602  c3               ret     | Dependencies:  esp esp ebp esp esp esp esp
 
 Gadget 0x8048609 (size 12 bytes)
 ------------------------------------------------------------------------------------------------------
-  0x08048609  8dbc2700000000   lea edi, dword [edi] | Stack change: 0xc
+  0x08048609  8dbc2700000000   lea edi, dword [edi] | Stack change: 0xff00c3d6
   0x08048610  55               push ebp             | Modified regs: edi esp ebp
   0x08048611  89e5             mov ebp, esp         | Dependencies:  edi ebp esp esp ebp esp esp esp esp
   0x08048613  c9               leave                | 
@@ -3749,7 +3781,7 @@ Gadget 0x804860d (size 8 bytes)
 
 Gadget 0x804860e (size 7 bytes)
 ------------------------------------------------------------------------------------------------------
-  0x0804860e  0000             add byte [eax], al | Stack change: 0xaa6f6fa3
+  0x0804860e  0000             add byte [eax], al | Stack change: 0x34
   0x08048610  55               push ebp           | Modified regs: esp ebp
   0x08048611  89e5             mov ebp, esp       | Dependencies:  eax eax eax ebp esp esp ebp esp esp esp esp
   0x08048613  c9               leave              | 
@@ -3808,7 +3840,7 @@ Gadget 0x804863c (size 7 bytes)
 Gadget 0x804863d (size 6 bytes)
 ------------------------------------------------------------------------------------------------------
   0x0804863d  75f4             jnz 0x8048633 | Stack change: 0x10
-  0x0804863f  58               pop eax       | Modified regs: eax esp ebx ebp
+  0x0804863f  58               pop eax       | Modified regs: esp eax ebx ebp
   0x08048640  5b               pop ebx       | Dependencies:  esp esp esp esp esp esp esp esp
   0x08048641  5d               pop ebp       | 
   0x08048642  c3               ret           | 
@@ -3816,7 +3848,7 @@ Gadget 0x804863d (size 6 bytes)
 Gadget 0x804863e (size 5 bytes)
 ------------------------------------------------------------------------------------------------------
   0x0804863e  f4               hlt     | Stack change: 0x10
-  0x0804863f  58               pop eax | Modified regs: eax esp ebx ebp
+  0x0804863f  58               pop eax | Modified regs: esp eax ebx ebp
   0x08048640  5b               pop ebx | Dependencies:  esp esp esp esp esp esp esp esp
   0x08048641  5d               pop ebp | 
   0x08048642  c3               ret     | 
@@ -3824,20 +3856,20 @@ Gadget 0x804863e (size 5 bytes)
 Gadget 0x804863f (size 4 bytes)
 ------------------------------------------------------------------------------------------------------
   0x0804863f  58               pop eax | Stack change: 0x10
-  0x08048640  5b               pop ebx | Modified regs: eax esp ebx ebp
+  0x08048640  5b               pop ebx | Modified regs: esp eax ebx ebp
   0x08048641  5d               pop ebp | Dependencies:  esp esp esp esp esp esp esp esp
   0x08048642  c3               ret     | 
 
 Gadget 0x8048640 (size 3 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048640  5b               pop ebx | Stack change: 0xc
-  0x08048641  5d               pop ebp | Modified regs: ebx esp ebp
+  0x08048641  5d               pop ebp | Modified regs: esp ebx ebp
   0x08048642  c3               ret     | Dependencies:  esp esp esp esp esp esp
 
 Gadget 0x8048641 (size 2 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048641  5d               pop ebp | Stack change: 0x8
-  0x08048642  c3               ret     | Modified regs: ebp esp
+  0x08048642  c3               ret     | Modified regs: esp ebp
 
 Gadget 0x8048655 (size 9 bytes)
 ------------------------------------------------------------------------------------------------------
@@ -3851,12 +3883,12 @@ Gadget 0x8048659 (size 5 bytes)
 ------------------------------------------------------------------------------------------------------
   0x08048659  ff595b           call far fword [ecx+0x5b] | Stack change: 0x8
   0x0804865c  c9               leave                     | Modified regs: esp ebp
-  0x0804865d  c3               ret                       | Dependencies:  esp ecx ebp esp esp esp esp
+  0x0804865d  c3               ret                       | Dependencies:  ecx ecx esp esp ebp esp esp esp esp
 
 Gadget 0x804865a (size 4 bytes)
 ------------------------------------------------------------------------------------------------------
   0x0804865a  59               pop ecx | Stack change: 0x10
-  0x0804865b  5b               pop ebx | Modified regs: ecx esp ebx ebp
+  0x0804865b  5b               pop ebx | Modified regs: esp ecx ebx ebp
   0x0804865c  c9               leave   | Dependencies:  esp esp esp esp ebp esp esp esp esp
   0x0804865d  c3               ret     | 
 
