@@ -187,6 +187,22 @@ bool test_asm_back_disassemble(void) {
 	mu_end;
 }
 
+bool test_asm_bwdisassemble_pc(void) {
+	RzCore *core = core_with_code("arm", 32, 0, "0000a0e10110a0e10220a0e10330a0e10440a0e1");
+	mu_assert_notnull(core, "core");
+	// the program counter, which another function has left, does not matter
+	for (ut64 pc = 0; pc < 4; pc++) {
+		rz_asm_set_pc(core->rasm, pc);
+		RzList *hits = rz_core_asm_bwdisassemble(core, 0x10, 2, 0x10);
+		mu_assert_eq(rz_list_length(hits), 2, "instructions before the address");
+		mu_assert_true(hit_is(hits, 0, 0x8, 4), "first instruction");
+		mu_assert_true(hit_is(hits, 1, 0xc, 4), "second instruction");
+		rz_list_free(hits);
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
 bool test_graph_format_from_string(void) {
 	mu_assert_eq(rz_core_graph_format_from_string(NULL), RZ_CORE_GRAPH_FORMAT_ASCII_ART, "NULL");
 	mu_assert_eq(rz_core_graph_format_from_string(""), RZ_CORE_GRAPH_FORMAT_ASCII_ART, "empty");
@@ -221,6 +237,7 @@ int all_tests() {
 	mu_run_test(test_gadget_reg_info_find);
 	mu_run_test(test_asm_strsearch);
 	mu_run_test(test_asm_back_disassemble);
+	mu_run_test(test_asm_bwdisassemble_pc);
 	mu_run_test(test_graph_format_from_string);
 	mu_run_test(test_basefind_without_strings);
 	return tests_run != tests_passed;

@@ -832,8 +832,9 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_bwdisassemble(RzCore *core, ut64
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
+		rz_asm_set_pc(core->rasm, addr - idx);
 		c = rz_asm_mdisassemble(core->rasm, buf + len - idx, idx);
-		if (strstr(c->assembly, "invalid") || strstr(c->assembly, ".byte")) {
+		if (strstr(c->assembly, "invalid") || strstr(c->assembly, ".byte") || strstr(c->assembly, "unaligned")) {
 			rz_asm_code_free(c);
 			continue;
 		}
