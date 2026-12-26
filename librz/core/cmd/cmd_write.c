@@ -530,7 +530,7 @@ RZ_IPI RzCmdStatus rz_write_block_handler(RzCore *core, int argc, const char **a
 }
 
 RZ_IPI RzCmdStatus rz_write_mask_set_handler(RzCore *core, int argc, const char **argv) {
-	ut8 *buf = RZ_NEWS(ut8, strlen(argv[1]) / 2);
+	ut8 *buf = RZ_NEWS(ut8, (strlen(argv[1]) + 1) / 2);
 	if (!buf) {
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -689,6 +689,11 @@ static RzCmdStatus write_op_val(RzCore *core, int argc, const char **argv, RzCor
 	}
 
 	int hexlen = rz_hex_str2bin(argv[1], hex);
+	if (hexlen <= 0) {
+		RZ_LOG_ERROR("Cannot convert '%s' to hex data.\n", argv[1]);
+		free(hex);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	RzCmdStatus res = bool2status(rz_core_write_block_op_at(core, core->offset, op, hex, hexlen));
 	free(hex);
 	return res;

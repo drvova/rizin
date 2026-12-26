@@ -754,3 +754,23 @@ EXPECT=<<EOF
 00000000
 EOF
 RUN
+
+NAME=wo operations with an invalid value
+FILE=malloc://4
+CMDS=<<EOF
+b 4
+wx 01020304
+woa 1
+wox 123
+wol zz
+p8 4
+EOF
+EXPECT=<<EOF
+01020304
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot convert '1' to hex data.
+ERROR: Cannot convert '123' to hex data.
+ERROR: Cannot convert 'zz' to hex data.
+EOF
+RUN
