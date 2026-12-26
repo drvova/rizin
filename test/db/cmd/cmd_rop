@@ -4448,3 +4448,14 @@ Register dependencies:
 
 EOF
 RUN
+
+NAME=ROP gadgets of an architecture without mnemonics in the analysis
+FILE=hex://3c05c9c9
+CMDS=<<EOF
+e asm.arch=z80
+e asm.bits=8
+/R
+EOF
+EXPECT=<<EOF
+EOF
+RUN

@@ -1377,11 +1377,16 @@ static bool process_instruction(const RzGadgetType type, const RzCore *core, RzA
 	return true;
 }
 
-static bool is_invalid_instruction(const char *opst, const int end_gadget_cnt) {
-	rz_return_val_if_fail(opst, false);
-	return !rz_str_ncasecmp(opst, "invalid", strlen("invalid")) ||
-		!rz_str_ncasecmp(opst, ".byte", strlen(".byte")) ||
-		end_gadget_cnt > 1;
+/**
+ * \param opst NULL if the plugin of the architecture does not set the mnemonic
+ */
+static bool is_invalid_instruction(RZ_NULLABLE const char *opst, const int end_gadget_cnt) {
+	if (end_gadget_cnt > 1) {
+		return true;
+	}
+	return opst &&
+		(!rz_str_ncasecmp(opst, "invalid", strlen("invalid")) ||
+			!rz_str_ncasecmp(opst, ".byte", strlen(".byte")));
 }
 
 static void update_search_context(const RzGadgetSearchContext *context, const char **start, const char **end,
