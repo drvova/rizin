@@ -5443,3 +5443,349 @@ r2 = 0x0000000000000000
 r4 = 0x0000000100000000
 EOF
 RUN
+NAME=C28x RzIL VM: flags, pointer selection and shifts of loads, compares and adds
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+w0 8192 @ 0
+wx a054 @ 0
+ara0
+ar acc=0x7fff
+ar xar0=0x8000
+ar n=0x1
+aezi
+aezs 1
+echo -- CMP AL,AR0: N has infinite precision, 0x7fff - 0x8000
+ar n
+ar z
+ar c
+w0 8192 @ 0
+wx 0152 @ 0
+ara0
+ar acc=0x8000
+aezi
+aezs 1
+echo -- CMPB AL,1 of 0x8000
+ar n
+ar z
+ar c
+w0 8192 @ 0
+wx a00f @ 0
+ara0
+ar acc=0x80000000
+ar xar0=0x1
+aezi
+aezs 1
+echo -- CMPL ACC,XAR0, 0x80000000 - 1
+ar n
+ar z
+ar c
+w0 8192 @ 0
+wx 59ff @ 0
+ara0
+ar acc=0x80000000
+ar p=0x1
+ar pm=0x1
+aezi
+aezs 1
+echo -- CMPL ACC,P shl PM, 0x80000000 - 1
+ar n
+ar z
+ar c
+w0 8192 @ 0
+wx 0002 @ 0
+ara0
+ar acc=0x5
+ar n=0x1
+aezi
+aezs 1
+echo -- MOVB ACC,0 sets Z and clears N
+ar acc
+ar n
+ar z
+w0 8192 @ 0
+wx 009a @ 0
+ara0
+ar acc=0x5
+ar n=0x1
+aezi
+aezs 1
+echo -- MOVB AL,0
+ar acc
+ar n
+ar z
+w0 8192 @ 0
+wx a092 @ 0
+ara0
+ar acc=0x5
+ar xar0=0x8000
+ar z=0x1
+aezi
+aezs 1
+echo -- MOV AL,AR0
+ar acc
+ar n
+ar z
+w0 8192 @ 0
+wx a006 @ 0
+ara0
+ar acc=0x5
+ar n=0x1
+aezi
+aezs 1
+echo -- MOVL ACC,XAR0
+ar acc
+ar n
+ar z
+w0 8192 @ 0
+wx a93a @ 0
+ara0
+ar xar0=0x80000000
+ar z=0x1
+aezi
+aezs 1
+echo -- MOVL ACC,XAR0
+ar acc
+ar n
+ar z
+w0 8192 @ 0
+wx 2956a900 @ 0
+ara0
+ar ovc=0x20
+ar z=0x1
+aezi
+aezs 1
+echo -- MOV AL,OVC
+ar acc
+ar n
+ar z
+w0 8192 @ 0
+wx be06 @ 0
+ara0
+ar acc=0x5
+ar sp=0x100
+ar n=0x1
+aezi
+aezs 1
+echo -- POP ACC
+ar acc
+ar sp
+ar n
+ar z
+w0 8192 @ 0
+wx 049c @ 0
+ara0
+ar acc=0x12347ffe
+ar c=0x1
+aezi
+aezs 1
+echo -- ADDB AL,4 overflows
+ar acc
+ar n
+ar z
+ar c
+ar v
+w0 8192 @ 0
+wx a905 @ 0
+ara0
+ar acc=0x1
+ar c=0x1
+aezi
+aezs 1
+echo -- ADD ACC,AL shl 16 keeps the shift, and a set carry
+ar acc
+ar c
+w0 8192 @ 0
+wx a905 @ 0
+ara0
+ar acc=0xffff0001
+aezi
+aezs 1
+echo -- ADD ACC,AL shl 16 carries
+ar acc
+ar c
+w0 8192 @ 0
+wx a904 @ 0
+ara0
+ar acc=0x10001
+aezi
+aezs 1
+echo -- SUB ACC,AL shl 16 cannot set C
+ar acc
+ar c
+w0 8192 @ 0
+wx a904 @ 0
+ara0
+ar acc=0x1
+ar c=0x1
+aezi
+aezs 1
+echo -- SUB ACC,AL shl 16 borrows
+ar acc
+ar c
+w0 8192 @ 0
+wx a734fdff @ 0
+ara0
+ar xar7=0x5
+ar xt=0x12345678
+aezi
+aezs 1
+echo -- MPY ACC,AR7,-3 loads T
+ar acc
+ar xt
+ar n
+w0 8192 @ 0
+wx a7153e00 @ 0
+ara0
+ar xar7=0x2
+ar p=0x6
+ar pm=0x1
+ar xt=0x12345678
+aezi
+aezs 1
+echo -- MPYA P,AR7,0x3e loads T
+ar acc
+ar p
+ar xt
+w0 8192 @ 0
+wx 13f8 @ 0
+ara0
+ar dp=0xfc40
+aezi
+aezs 1
+echo -- MOV DP,0x13 keeps the high bits
+ar dp
+w0 8192 @ 0
+wx 8506 @ 0
+ara0
+ar xar5=0x100
+ar arp=0x3
+aezi
+aezs 1
+echo -- MOVL ACC,ind XAR5++ selects XAR5
+ar xar5
+ar arp
+w0 8192 @ 0
+wx ca06 @ 0
+ara0
+ar xar2=0x100
+ar arp=0x3
+aezi
+aezs 1
+echo -- MOVL ACC,ind +XAR2[1] selects XAR2
+ar xar2
+ar arp
+w0 8192 @ 0
+wx 8477 @ 0
+ara0
+ar xar4=0x100
+ar arp=0x3
+aezi
+aezs 1
+echo -- NOP ind XAR4++ updates the pointers
+ar xar4
+ar arp
+w0 8192 @ 0
+wx a92c0080 @ 0
+ara0
+ar acc=0x8000
+ar z=0x1
+aezi
+aezs 1
+echo -- LOOPZ AL,0x8000 sets N and Z
+ar n
+ar z
+ar loop
+EOF
+EXPECT=<<EOF
+-- CMP AL,AR0: N has infinite precision, 0x7fff - 0x8000
+n = 0x0
+z = 0x0
+c = 0x0
+-- CMPB AL,1 of 0x8000
+n = 0x1
+z = 0x0
+c = 0x1
+-- CMPL ACC,XAR0, 0x80000000 - 1
+n = 0x1
+z = 0x0
+c = 0x1
+-- CMPL ACC,P shl PM, 0x80000000 - 1
+n = 0x1
+z = 0x0
+c = 0x1
+-- MOVB ACC,0 sets Z and clears N
+acc = 0x00000000
+n = 0x0
+z = 0x1
+-- MOVB AL,0
+acc = 0x00000000
+n = 0x0
+z = 0x1
+-- MOV AL,AR0
+acc = 0x00008000
+n = 0x1
+z = 0x0
+-- MOVL ACC,XAR0
+acc = 0x00000000
+n = 0x0
+z = 0x1
+-- MOVL ACC,XAR0
+acc = 0x80000000
+n = 0x1
+z = 0x0
+-- MOV AL,OVC
+acc = 0x00008000
+n = 0x1
+z = 0x0
+-- POP ACC
+acc = 0x00000000
+sp = 0x00fe
+n = 0x0
+z = 0x1
+-- ADDB AL,4 overflows
+acc = 0x12348002
+n = 0x1
+z = 0x0
+c = 0x0
+v = 0x1
+-- ADD ACC,AL shl 16 keeps the shift, and a set carry
+acc = 0x00010001
+c = 0x1
+-- ADD ACC,AL shl 16 carries
+acc = 0x00000001
+c = 0x1
+-- SUB ACC,AL shl 16 cannot set C
+acc = 0x00000001
+c = 0x0
+-- SUB ACC,AL shl 16 borrows
+acc = 0xffff0001
+c = 0x0
+-- MPY ACC,AR7,-3 loads T
+acc = 0xfffffff1
+xt = 0x00055678
+n = 0x1
+-- MPYA P,AR7,0x3e loads T
+acc = 0x00000006
+p = 0x0000007c
+xt = 0x00025678
+-- MOV DP,0x13 keeps the high bits
+dp = 0xfc13
+-- MOVL ACC,ind XAR5++ selects XAR5
+xar5 = 0x00000102
+arp = 0x5
+-- MOVL ACC,ind +XAR2[1] selects XAR2
+xar2 = 0x00000100
+arp = 0x2
+-- NOP ind XAR4++ updates the pointers
+xar4 = 0x00000101
+arp = 0x4
+-- LOOPZ AL,0x8000 sets N and Z
+n = 0x1
+z = 0x0
+loop = 0x0
+EOF
+RUN

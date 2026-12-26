@@ -524,7 +524,9 @@ static RzILOpEffect *c28x_fpu_macf32(const C28xInsn *insn) {
 			rz_il_op_pure_free(ma);
 			rz_il_op_pure_free(mb);
 		} else if (c28x_fp_arith(l2, f, C28X_INS_MPYF32, &r2, ma, mb, &in2, &out2)) {
-			RzILOpEffect *b = c28x_with_mem32(&op[3], SETL("mb", c28x_ea_load(32)));
+			// a fixed operand rather than a loc32, so it leaves ARP alone
+			RzILOpEffect *b = SEQ2(SETL("mb", LOADW(32, c28x_byte(VARG("xar7")))),
+				SETG("xar7", ADD(VARG("xar7"), UN(32, 2))));
 			RzILOpEffect *a = SETL("ma", c28x_ea_load(32));
 			RzILOpEffect *loads = c28x_with_mem32(&op[2], SEQ2(a, b));
 			return SEQ5(in, loads, in2, out, out2);
