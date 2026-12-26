@@ -915,6 +915,18 @@ static bool test_rz_color_env(void) {
 	mu_end;
 }
 
+static bool test_line_editor(void) {
+	RzCore *core = rz_core_new();
+	core->cons->context->is_interactive = true;
+	rz_config_set(core->config, "cfg.editor", "true");
+	RzLine *line = core->cons->line;
+	char *edited = line->cb_editor(line->user, "line_editor_content");
+	mu_assert_streq_free(edited, "line_editor_content", "the line is the content");
+	mu_assert_false(rz_file_exists("line_editor_content"), "the line is not a file name");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -939,6 +951,7 @@ int all_tests() {
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
+	mu_run_test(test_line_editor);
 	return tests_passed != tests_run;
 }
 

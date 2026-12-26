@@ -1679,6 +1679,10 @@ RZ_IPI void rz_core_file_free(RzCoreFile *cf);
 
 RZ_IPI extern RzIOPlugin rz_core_io_plugin_vfile;
 
+static char *line_editor_cb(void *user, const char *line) {
+	return rz_core_editor(user, NULL, line);
+}
+
 RZ_API bool rz_core_init(RzCore *core) {
 	core->blocksize = RZ_CORE_BLOCKSIZE;
 	core->block = (ut8 *)calloc(RZ_CORE_BLOCKSIZE + 1, 1);
@@ -1746,8 +1750,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 
 	if (core->cons->line) {
 		core->cons->line->user = core;
-		core->cons->line->cb_editor =
-			(RzLineEditorCb)&rz_core_editor;
+		core->cons->line->cb_editor = line_editor_cb;
 		core->cons->line->cb_fkey = core->cons->cb_fkey;
 		core->cons->line->cons = core->cons;
 
