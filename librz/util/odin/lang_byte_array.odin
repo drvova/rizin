@@ -10,7 +10,6 @@ import "core:c"
 BYTES_PER_LINE :: 16
 
 // Mirrors RzLangByteArrayType in rz_lang_byte_array.h.
-@(private = "file")
 Byte_Array_Type :: enum c.int {
 	Rizin,
 	Asm,
