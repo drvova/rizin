@@ -182,7 +182,9 @@ RZ_IPI RzCmdStatus rz_write_from_io_xchg_handler(RzCore *core, int argc, const c
 		goto err;
 	}
 
-	ioMemcpy(core, core->offset, src, len);
+	if (!ioMemcpy(core, dst, src, len)) {
+		goto err;
+	}
 	if (!rz_io_write_at(core->io, src, buf, len)) {
 		RZ_LOG_ERROR("core: Failed to write at 0x%08" PFMT64x "\n", src);
 		goto err;
@@ -315,6 +317,10 @@ RZ_IPI RzCmdStatus rz_write_unset_bits_handler(RzCore *core, int argc, const cha
 
 RZ_IPI RzCmdStatus rz_write_zero_handler(RzCore *core, int argc, const char **argv) {
 	ut64 len = rz_num_math(core->num, argv[1]);
+	if (len > ST32_MAX) {
+		RZ_LOG_ERROR("Cannot write more than %d bytes\n", ST32_MAX);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	ut8 *buf = RZ_NEWS0(ut8, len);
 	if (!buf) {
 		RZ_LOG_ERROR("Cannot allocate %" PFMT64d " bytes\n", len);

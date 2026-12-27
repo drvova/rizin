@@ -496,3 +496,35 @@ OK
 ERROR
 EOF
 RUN
+
+NAME=wfx keeps the source if the destination cannot be written
+FILE=malloc://64
+CMDS=<<EOF
+on null://64 0x100 r--
+w EFGH @ 0
+wfx 0 4 @ 0x100
+_s
+p8 4 @ 0
+EOF
+EXPECT=<<EOF
+ERROR
+45464748
+EOF
+RUN
+
+NAME=w0 with more than 2 GiB
+FILE=malloc://64
+CMDS=<<EOF
+w ABCD
+w0 0x100000002
+_s
+p8 4
+EOF
+EXPECT=<<EOF
+ERROR
+41424344
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot write more than 2147483647 bytes
+EOF
+RUN
