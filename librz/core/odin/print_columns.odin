@@ -10,12 +10,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c. The text is released with free().
-	rz_core_print_hexdump_or_hexdiff_str :: proc(core: ^Core, mode: Output_Mode, addr: u64, length: c.int, shows_comments: c.bool) -> [^]u8 ---
-}
-
 // Bytes of the stack which are shown
 @(private = "file")
 STACK_SIZE :: 128

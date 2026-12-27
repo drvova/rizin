@@ -9,12 +9,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c
-	rz_core_print_string_c_cpp :: proc(core: ^Core) -> [^]u8 ---
-}
-
 @(private = "file")
 String_End :: enum {
 	Block,

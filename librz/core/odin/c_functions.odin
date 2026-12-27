@@ -18,9 +18,4 @@ foreign _ {
 	rz_agraph_new :: proc(canvas: ^cons.Canvas, console: ^cons.Cons) -> ^Ascii_Graph ---
 	rz_agraph_print :: proc(graph: ^Ascii_Graph) ---
 	rz_agraph_set_title :: proc(graph: ^Ascii_Graph, title: cstring) ---
-	rz_core_print_dump :: proc(core: ^Core, mode: Output_Mode, addr: u64, word_size: u8, length: c.int, format: Print_Format_Type) -> c.bool ---
-	rz_core_print_format :: proc(core: ^Core, format: cstring, mode: c.int, address: u64) -> [^]u8 ---
-	rz_core_print_hexdiff :: proc(core: ^Core, addr1: u64, data1: [^]u8, addr2: u64, data2: [^]u8, length, is_wide: c.int) ---
-	rz_core_print_hexdump :: proc(core: ^Core, addr: u64, bytes: [^]u8, length, base, step: c.int, zoom_size: c.size_t) ---
-	rz_core_print_hexdump_refs :: proc(core: ^Core, addr: u64, length: c.size_t, word_size: c.int) -> cstring ---
 }

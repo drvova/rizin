@@ -12,12 +12,6 @@ import cons "rz:cons/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c. The result is released with free().
-	rz_core_print_format_write :: proc(core: ^Core, format, value: cstring, addr: u64) -> [^]u8 ---
-}
-
 // The directory of the files with formats. Mirrors RZ_SDB_FORMAT.
 @(private = "file")
 FORMAT_DIRECTORY :: arch.RZ_SDB + "/format"

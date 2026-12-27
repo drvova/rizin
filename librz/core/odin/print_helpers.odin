@@ -110,6 +110,7 @@ print_owned_line :: proc "contextless" (core: ^Core, text: [^]u8) -> Command_Sta
 Format_Flag :: enum c.int {
 	Must_See = 0,
 	Json     = 3,
+	Must_Set = 4,
 	Value    = 6,
 	Dot      = 7,
 	Quiet    = 8,

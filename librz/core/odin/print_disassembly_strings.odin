@@ -8,13 +8,6 @@ import "core:c"
 import arch "rz:arch/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c. The text is released with free().
-	rz_core_print_disasm_strings :: proc(core: ^Core, mode: Disassembly_Strings_Mode, byte_count: u64, function: ^arch.Analysis_Function) -> [^]u8 ---
-	rz_core_print_disasm_strings_json :: proc(core: ^Core, mode: Disassembly_Strings_Mode, byte_count: u64, function: ^arch.Analysis_Function, pj: ^util.Pj) -> c.bool ---
-}
-
 @(private = "file", rodata)
 subjects := [Disassembly_Strings_Mode]cstring {
 	.Bytes    = "bytes ",
