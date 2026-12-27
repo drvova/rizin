@@ -935,7 +935,7 @@ static RZ_OWN char *disasm_strings(RzCore *core, RzCorePrintDisasmStringsMode mo
 								op = (bb->fail == UT64_MAX) ? "jmp" : "cjmp";
 							}
 							if (show_offset) {
-								rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " " Color_RESET, use_color ? pal->offset : "", addr);
+								rz_strbuf_appendf(sb, "%s0x%08" PFMT64x " %s", use_color ? pal->offset : "", addr, use_color ? Color_RESET : "");
 							}
 							rz_strbuf_appendf(sb, "%s 0x%08" PFMT64x "%s\n",
 								op, bb->jump, use_color ? Color_RESET : "");
