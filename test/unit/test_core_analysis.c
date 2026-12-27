@@ -596,7 +596,7 @@ static int count_writes(RzAnalysisEsil *esil, ut64 addr, const ut8 *buf, int len
 
 static bool test_print_disasm_keeps_esil_hook(void) {
 	RzCore *core = core_new("x86", 64);
-	rz_core_analysis_esil_init(core);
+	rz_core_cmd0(core, "aei");
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	mu_assert_notnull(esil, "esil");
 	esil->cb.hook_mem_write = count_writes;
@@ -610,7 +610,7 @@ static bool test_print_disasm_keeps_esil_hook(void) {
 // jmp $ with asm.strip=jmp prints nothing and never ends on its own
 static bool test_emulated_disasm_interrupted(void) {
 	RzCore *core = core_new("x86", 64);
-	rz_core_analysis_esil_init(core);
+	rz_core_cmd0(core, "aei");
 	rz_io_write_at(core->io, 0, (const ut8 *)"\xeb\xfe", 2);
 	rz_config_set(core->config, "asm.strip", "jmp");
 	RzCmdStateOutput state;
