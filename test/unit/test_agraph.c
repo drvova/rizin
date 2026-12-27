@@ -544,6 +544,32 @@ static bool test_simple_edges(void) {
 }
 
 /* The mode is left on when the user quits the interactive graph */
+static bool test_interruption(void) {
+	RzCore *core = rz_core_new();
+	RzAGraph *graph = rz_agraph_new(rz_cons_canvas_new(1, 1, core->cons), core->cons);
+	RzANode *top = rz_agraph_add_node(graph, "top", "");
+	RzANode *middle = rz_agraph_add_node(graph, "middle", "");
+	RzANode *bottom = rz_agraph_add_node(graph, "bottom", "");
+	rz_agraph_add_edge(graph, top, middle);
+	rz_agraph_add_edge(graph, middle, bottom);
+	rz_agraph_add_edge(graph, bottom, top);
+
+	graph->intr = core->intr;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_agraph_print(graph);
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), 1, "break scope of the caller");
+	rz_interrupt_raise(core->intr);
+	rz_agraph_print(graph);
+	mu_assert_true(rz_interrupt_is_breaked(core->intr), "interruption visible for the caller");
+	mu_assert_true(top->y < middle->y && middle->y < bottom->y, "complete layout");
+	rz_interrupt_break_pop(core->intr);
+	mu_assert_true(rz_stack_is_empty(core->intr->break_stack), "break scope closed");
+
+	rz_agraph_free(graph);
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_print_with_disassembly_mode(void) {
 	RzCons *cons = rz_cons_new();
 	RzAGraph *g = new_graph(cons);
@@ -644,6 +670,7 @@ int all_tests() {
 	mu_run_test(test_delete_current_node);
 	mu_run_test(test_layout_again_without_dummies);
 	mu_run_test(test_simple_edges);
+	mu_run_test(test_interruption);
 	mu_run_test(test_print_with_disassembly_mode);
 	mu_run_test(test_interactive_graph_events);
 	mu_run_test(test_interactive_graph_block_order);

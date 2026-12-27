@@ -2821,10 +2821,6 @@ static void set_layout(RzAGraph *g) {
 	create_layers(g);
 	minimize_crossings(g);
 
-	if (rz_interrupt_is_breaked(g->intr)) {
-		rz_interrupt_break_end(g->intr);
-		return;
-	}
 	/* identify row height */
 	for (i = 0; i < g->n_layers; i++) {
 		int rh = 0;
@@ -2953,7 +2949,6 @@ static void set_layout(RzAGraph *g) {
 	g->long_edges = NULL;
 	rz_list_free(g->back_edges);
 	g->back_edges = NULL;
-	rz_interrupt_break_pop(g->intr);
 }
 
 static char *get_body(RzCore *core, ut64 addr, int size, int opts) {
@@ -3575,7 +3570,6 @@ static void update_graph_sizes(RzAGraph *g) {
 			}
 		}
 	}
-	rz_interrupt_break_pop(g->intr);
 
 	if (min_gn) {
 		ut64 in_degree = agraph_in_degree(g, min_gn->gnode);
@@ -4100,7 +4094,6 @@ static void agraph_print_edges(RzAGraph *g) {
 
 	rz_list_free(lyr);
 	rz_list_free(bckedges);
-	rz_interrupt_break_pop(g->intr);
 }
 
 static void agraph_toggle_callgraph(RzAGraph *g) {
@@ -5342,9 +5335,7 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 	core->cons->event_data = &grp_ctx;
 	core->cons->event_resize = (RzConsEvent)agraph_refresh_oneshot;
 
-	rz_interrupt_break_push(g->intr, NULL, NULL);
-
-	while (!exit_graph && !is_error && !rz_interrupt_is_breaked(g->intr)) {
+	while (!exit_graph && !is_error) {
 		rz_cons_get_size(g->cons, &h);
 		invscroll = rz_config_get_i(core->config, "graph.invscroll");
 		ret = agraph_refresh(&grp_ctx);
@@ -6018,7 +6009,6 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 	}
 	rz_vector_fini(&g->ghits.word_list);
 	RZ_FREE(g->ghits.old_word);
-	rz_interrupt_break_pop(g->intr);
 	rz_config_set(core->config, "asm.comments", rz_str_bool(asm_comments));
 	core->cons->event_resize = NULL; // avoid running the old event with new data
 	core->cons->event_data = o_event_data;
