@@ -9,8 +9,7 @@
 
 struct open_list_ascii_data_t {
 	RzCore *core;
-	RzPrint *p;
-	int fdsz;
+	ut64 fdsz;
 };
 
 static bool core_bin_reload(RzCore *r, const char *file, ut64 baseaddr) {
@@ -58,7 +57,7 @@ static bool desc_list_visual_cb(void *user, void *data, ut32 id) {
 		.color = rz_config_get_i(core->config, "scr.color")
 	};
 	// avoid divide-by-zero error when the total file size is zero.
-	int percent = u->fdsz == 0 ? 0 : sz * 100 / u->fdsz;
+	int percent = u->fdsz == 0 ? 0 : (int)(100.0 * sz / u->fdsz);
 	RzStrBuf *strbuf = rz_progressbar(&opts, percent, rz_cons_get_size(core->cons, NULL) - 40);
 	if (!strbuf) {
 		RZ_LOG_ERROR("Cannot generate progressbar\n");
@@ -139,8 +138,6 @@ RZ_IPI RzCmdStatus rz_open_close_all_handler(RzCore *core, int argc, const char 
 RZ_IPI RzCmdStatus rz_open_list_ascii_handler(RzCore *core, int argc, const char **argv) {
 	struct open_list_ascii_data_t data = { 0 };
 	data.core = core;
-	data.p = core->print;
-	data.fdsz = 0;
 	rz_id_storage_foreach(core->io->files, init_desc_list_visual_cb, &data);
 	rz_id_storage_foreach(core->io->files, desc_list_visual_cb, &data);
 	return RZ_CMD_STATUS_OK;
@@ -222,7 +219,7 @@ RZ_IPI RzCmdStatus rz_open_prioritize_next_rotate_handler(RzCore *core, int argc
 	if (fd == -1) {
 		fd = rz_io_fd_get_lowest(core->io);
 	}
-	return prioritize_file(core, fd) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	return prioritize_file(core, fd);
 }
 
 RZ_IPI RzCmdStatus rz_open_maps_remove_handler(RzCore *core, int argc, const char **argv) {
@@ -399,7 +396,7 @@ RZ_IPI RzCmdStatus rz_open_maps_prioritize_fd_handler(RzCore *core, int argc, co
 RZ_IPI RzCmdStatus rz_open_maps_name_handler(RzCore *core, int argc, const char **argv) {
 	RzIOMap *map = rz_io_map_get(core->io, core->offset);
 	if (!map) {
-		RZ_LOG_ERROR("Cannot find any map at address %" PFMT64x "d\n", core->offset);
+		RZ_LOG_ERROR("Cannot find any map at address %" PFMT64x "\n", core->offset);
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_io_map_set_name(map, argv[1]);
@@ -610,7 +607,7 @@ RZ_IPI RzCmdStatus rz_open_maps_list_cur_handler(RzCore *core, int argc, const c
 		RZ_LOG_ERROR("Cannot find any map at the current address %" PFMT64x "\n", core->offset);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_cmd_state_output_set_columnsf(state, "ddxxxxxss", "id", "fd", "pa", "pa_end", "va", "va_end", "perm", "name");
+	rz_cmd_state_output_set_columnsf(state, "ddxxxxxss", "id", "fd", "pa", "pa_end", "size", "va", "va_end", "perm", "name");
 	if (state->mode == RZ_OUTPUT_MODE_TABLE) {
 		state->d.t->showFancy = true;
 	}
@@ -725,21 +722,22 @@ RZ_IPI RzCmdStatus rz_open_binary_file_handler(RzCore *core, int argc, const cha
 	RzList *files = rz_list_newf(NULL);
 	RzListIter *iter;
 
-	RzIODesc *desc = NULL;
+	RzIODesc *opened = NULL;
 	if (argc > 1) {
-		desc = rz_io_open(core->io, argv[1], RZ_PERM_R, 0);
-		if (!desc) {
+		opened = rz_io_open(core->io, argv[1], RZ_PERM_R, 0);
+		if (!opened) {
 			RZ_LOG_ERROR("Could not open file %s\n", argv[1]);
 			rz_list_free(files);
 			return RZ_CMD_STATUS_ERROR;
 		}
-		rz_list_append(files, (void *)(size_t)desc->fd);
+		rz_list_append(files, (void *)(size_t)opened->fd);
 	} else {
 		RzList *ofiles = rz_id_storage_list(core->io->files);
 		RzIODesc *desc;
 		rz_list_foreach (ofiles, iter, desc) {
 			rz_list_append(files, (void *)(size_t)desc->fd);
 		}
+		rz_list_free(ofiles);
 	}
 
 	void *_fd;
@@ -752,7 +750,7 @@ RZ_IPI RzCmdStatus rz_open_binary_file_handler(RzCore *core, int argc, const cha
 	}
 	rz_list_free(files);
 
-	rz_io_desc_close(desc);
+	rz_io_desc_close(opened);
 	rz_io_use_fd(core->io, saved_fd);
 	return RZ_CMD_STATUS_OK;
 }
@@ -1087,8 +1085,8 @@ RZ_IPI RzCmdStatus rz_reopen_nobin_write_handler(RzCore *core, int argc, const c
 }
 
 static RzCmdStatus reopen_nobin_headers(RzCore *core, int add_perms) {
-	RzIODesc *desc = rz_io_desc_get(core->io, core->file->fd);
-	if (!desc) {
+	RzIODesc *desc = core->file ? rz_io_desc_get(core->io, core->file->fd) : NULL;
+	if (!desc || !core->io->desc) {
 		RZ_LOG_ERROR("Could not find current file.\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
