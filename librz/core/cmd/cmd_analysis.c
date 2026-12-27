@@ -2884,7 +2884,8 @@ static RzCmdStatus analysis_function_vars_getsetref(RzCore *core, RzAnalysisVarS
 	}
 
 	RzAnalysisOp *op = rz_core_analysis_op(core, addr, 0);
-	const char *ireg = op ? op->ireg : NULL;
+	// an access always has a register name
+	const char *ireg = op ? rz_str_get(op->ireg) : "";
 	st64 addend = 0;
 	if (stor->type == RZ_ANALYSIS_VAR_STORAGE_STACK) {
 		// TODO: this is wrong. What we need is not the address on the stack, but

@@ -452,7 +452,9 @@ set_access :: proc "contextless" (
 	op := rz_core_analysis_op(core, addr, 0)
 	// This is the address on the stack instead of what the access adds to the register.
 	addend := storage.stack_off if storage.type == .Stack else 0
-	arch.rz_analysis_var_set_access(variable, op.ireg if op != nil else nil, addr, access, addend)
+	// An access always has a register name.
+	register := text_or_empty(op.ireg if op != nil else nil)
+	arch.rz_analysis_var_set_access(variable, register, addr, access, addend)
 	arch.rz_analysis_op_free(op)
 	return .Ok
 }

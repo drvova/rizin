@@ -189,3 +189,23 @@ EXPECT_ERR=<<EOF
 ERROR: Wrong number of arguments passed to `afvr`, see its help with `afvr?`
 EOF
 RUN
+
+NAME=afvsg and afvss of an instruction without index register
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 488b442408c3
+af
+afv- *
+afvs 0x20 v int
+afvsg 0x20 0
+afvss 0x20 0
+afv=
+EOF
+EXPECT=<<EOF
+* v
+R 0x0  mov rax, qword [rsp+0x08]
+W 0x0  mov rax, qword [rsp+0x08]
+EOF
+RUN
