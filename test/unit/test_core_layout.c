@@ -11,7 +11,6 @@
 #include <rz_gadget.h>
 #include <rz_project.h>
 #include "../../librz/core/core_private.h"
-#include "librz/core/core_private.h"
 #include "minunit.h"
 
 /**
