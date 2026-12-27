@@ -86,11 +86,11 @@ FILE=bins/elf/analysis/calls_x64
 ARGS=-R unsetenv=LD_PRELOAD -d
 CMDS=<<EOF
 dcu main
-dcs 231~Running
+dcs 231~Running[3]
 EOF
 EXPECT=<<EOF
 Hello world
-Running child until syscalls:231 
+syscalls:231
 EOF
 RUN
 
