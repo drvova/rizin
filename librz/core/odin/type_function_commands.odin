@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2009-2020 Anton Kochkov <anton.kochkov@gmail.com>
 // SPDX-FileCopyrightText: 2009-2020 Jody Frankowski <jody.frankowski@gmail.com>
 // SPDX-License-Identifier: LGPL-3.0-only
+
 // The commands tf, tn and tcc for functions and calling conventions.
 package rz_core
 

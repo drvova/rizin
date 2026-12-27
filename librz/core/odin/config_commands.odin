@@ -71,6 +71,15 @@ find_config :: proc "contextless" (
 	defer util.free(rawptr(plugin))
 	configuration = (^config.Config)(util.ht_sp_find(core.plugin_configs, plugin, nil))
 	if configuration == nil {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Debug,
+			nil,
+			"Did not find plugin config with name '%s'\n",
+			key,
+		)
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core: Invalid config key '%s'\n", key)
 		return nil, .Error
 	}

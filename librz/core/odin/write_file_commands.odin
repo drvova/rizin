@@ -11,11 +11,13 @@ import io "rz:io/odin"
 import socket "rz:socket/odin"
 import util "rz:util/odin"
 
-// The bytes at an address. The caller owns the result, which is nil if they are not mapped.
+// The bytes at an address. The caller owns the result, which is nil if they cannot be read.
+// message has a placeholder for the address and is not shown if there is too little memory.
 @(private = "file")
-read_mapped :: proc "contextless" (core: ^Core, addr, length: u64) -> [^]u8 {
+read_mapped :: proc "contextless" (core: ^Core, addr, length: u64, message: cstring) -> [^]u8 {
 	data := ([^]u8)(util.calloc(1, c.size_t(length)))
 	if data != nil && !io.rz_io_read_at_mapped(core.io, addr, data, c.size_t(length)) {
+		util.rz_log(#procedure, #file, #line, .Error, nil, message, addr)
 		util.free(data)
 		return nil
 	}
@@ -27,17 +29,8 @@ copy_bytes :: proc "contextless" (core: ^Core, destination, source, length: u64)
 	if length == 0 {
 		return false
 	}
-	data := read_mapped(core, source, length)
+	data := read_mapped(core, source, length, "core: rz_io_read_at_mapped failed at 0x%08llx\n")
 	if data == nil {
-		util.rz_log(
-			#procedure,
-			#file,
-			#line,
-			.Error,
-			nil,
-			"core: rz_io_read_at_mapped failed at 0x%08llx\n",
-			source,
-		)
 		return false
 	}
 	defer util.free(data)
@@ -68,17 +61,8 @@ rz_write_from_io_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 rz_write_from_io_xchg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	destination := core.offset
 	source, length := data_number(core, argv[1]), data_number(core, argv[2])
-	old := read_mapped(core, destination, length)
+	old := read_mapped(core, destination, length, "core: cmd_wfx: failed to read at 0x%08llx\n")
 	if old == nil {
-		util.rz_log(
-			#procedure,
-			#file,
-			#line,
-			.Error,
-			nil,
-			"core: cmd_wfx: failed to read at 0x%08llx\n",
-			destination,
-		)
 		return .Error
 	}
 	defer util.free(old)
@@ -95,6 +79,8 @@ rz_write_from_io_xchg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 
 @(export)
 rz_write_from_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
+	requested := data_number(core, argv[2]) if argc > 2 else max(u64)
+	offset := data_number(core, argv[3]) if argc > 3 else 0
 	size: c.size_t
 	data: [^]u8
 	if argv[1] == "-" {
@@ -113,8 +99,6 @@ rz_write_from_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	}
 	defer util.free(data)
 
-	requested := data_number(core, argv[2]) if argc > 2 else max(u64)
-	offset := data_number(core, argv[3]) if argc > 3 else 0
 	length := min(u64(size), requested)
 	if offset > u64(size) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core: Invalid offset provided\n")
