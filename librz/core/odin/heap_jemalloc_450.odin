@@ -82,7 +82,7 @@ is_arena_readable :: proc "contextless" (core: ^Core, arena: u64, layout: ^Jemal
 @(private = "file")
 print_arena_chunks :: proc "contextless" (core: ^Core, arena, size: u64, layout: ^Jemalloc_450_Layout) {
 	if arena == 0 {
-		jemalloc_log_error("need an arena_t_450 to associate chunks\n")
+		heap_log_error("need an arena_t_450 to associate chunks\n")
 		return
 	}
 	if !is_arena_readable(core, arena, layout) {
@@ -91,7 +91,7 @@ print_arena_chunks :: proc "contextless" (core: ^Core, arena, size: u64, layout:
 	}
 	first, has_first := heap_read_word(core.io, arena + u64(layout.arena.achunks), layout.ptr_size)
 	if !has_first {
-		jemalloc_log_error("Failed to read achunks list head\n")
+		heap_log_error("Failed to read achunks list head\n")
 		return
 	}
 	if first == 0 {
@@ -99,7 +99,7 @@ print_arena_chunks :: proc "contextless" (core: ^Core, arena, size: u64, layout:
 	}
 	head, ok := read_extent_node(core, first, layout)
 	if !ok {
-		jemalloc_log_error("Failed to read extent_node\n")
+		heap_log_error("Failed to read extent_node\n")
 		return
 	}
 	print_chunk_ring(core, head, size, layout)
@@ -110,7 +110,7 @@ print_arena_chunks :: proc "contextless" (core: ^Core, arena, size: u64, layout:
 read_arena_list :: proc "contextless" (core: ^Core, symbol: u64, ptr_size: u8) -> (list: u64, ok: bool) {
 	list, ok = heap_read_word(core.io, symbol, ptr_size)
 	if !ok {
-		jemalloc_log_error("Failed to read je_arenas pointer\n")
+		heap_log_error("Failed to read je_arenas pointer\n")
 	}
 	return
 }
@@ -119,7 +119,7 @@ read_arena_list :: proc "contextless" (core: ^Core, symbol: u64, ptr_size: u8) -
 print_all_chunks :: proc "contextless" (core: ^Core, size: u64, layout: ^Jemalloc_450_Layout) {
 	symbol, is_resolved := jemalloc_resolve(core, "je_arenas")
 	if !is_resolved {
-		jemalloc_log_error("Cannot resolve je_arenas\n")
+		heap_log_error("Cannot resolve je_arenas\n")
 		return
 	}
 	list, has_list := read_arena_list(core, symbol, layout.ptr_size)
@@ -154,12 +154,12 @@ jemalloc_450_print_chunks :: proc "contextless" (
 ) {
 	symbol, is_resolved := jemalloc_resolve(core, "je_chunksize")
 	if !is_resolved {
-		jemalloc_log_error("Fail at reading symbol je_chunksize\n")
+		heap_log_error("Fail at reading symbol je_chunksize\n")
 		return
 	}
 	size, ok := heap_read_word(core.io, symbol, layout.ptr_size)
 	if !ok {
-		jemalloc_log_error("Failed to read je_chunksize value\n")
+		heap_log_error("Failed to read je_chunksize value\n")
 		return
 	}
 	if has_arena {
@@ -172,7 +172,7 @@ jemalloc_450_print_chunks :: proc "contextless" (
 jemalloc_450_list_arenas :: proc "contextless" (core: ^Core, layout: ^Jemalloc_450_Layout) {
 	symbol, has_count := jemalloc_resolve(core, "narenas_total")
 	if !has_count {
-		jemalloc_log_error("No arenas allocated.\n")
+		heap_log_error("No arenas allocated.\n")
 		return
 	}
 	count := jemalloc_print_arena_count(core, symbol)
@@ -274,7 +274,7 @@ jemalloc_450_print_bins :: proc "contextless" (core: ^Core, bin_info: u64, layou
 jemalloc_450_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemalloc_450_Layout) {
 	bin_info, has_bin_info := jemalloc_resolve(core, "je_arena_bin_info")
 	if !has_bin_info {
-		jemalloc_log_error("Cannot resolve je_arena_bin_info\n")
+		heap_log_error("Cannot resolve je_arena_bin_info\n")
 		return
 	}
 	palette := heap_palette(core)

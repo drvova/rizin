@@ -117,8 +117,8 @@ fini_asm_tool :: proc "contextless" (tool: ^Asm_Tool) {
 @(private = "file")
 list_asm_plugins :: proc "contextless" (tool: ^Asm_Tool, name: cstring) {
 	// The printers need a core, but only use its plugins and console.
-	printer := rz_core_new()
-	defer rz_core_free(printer)
+	printer := core.rz_core_new()
+	defer core.rz_core_free(printer)
 	assembler, analysis := printer.rasm, printer.analysis
 	printer.rasm, printer.analysis = tool.assembler, tool.analysis
 	defer printer.rasm, printer.analysis = assembler, analysis
@@ -126,9 +126,9 @@ list_asm_plugins :: proc "contextless" (tool: ^Asm_Tool, name: cstring) {
 	state: core.Command_Output
 	rz_cmd_state_output_init(&state, .Json if tool.use_json else .Standard, printer)
 	if name != nil {
-		rz_core_asm_cpu_plugin_print(printer, &state, name)
+		core.rz_core_asm_cpu_plugin_print(printer, &state, name)
 	} else {
-		rz_core_asm_plugins_print(printer, &state, nil)
+		core.rz_core_asm_plugins_print(printer, &state, nil)
 	}
 	rz_cmd_state_output_print(&state, printer.cons)
 	rz_cmd_state_output_fini(&state)
@@ -137,12 +137,12 @@ list_asm_plugins :: proc "contextless" (tool: ^Asm_Tool, name: cstring) {
 
 @(private = "file")
 list_asm_cpus :: proc "contextless" (tool: ^Asm_Tool, plugin: cstring) -> bool {
-	printer := rz_core_new()
-	defer rz_core_free(printer)
+	printer := core.rz_core_new()
+	defer core.rz_core_free(printer)
 	assembler := printer.rasm
 	printer.rasm = tool.assembler
 	defer printer.rasm = assembler
-	status := rz_core_cpu_descs_print(printer, plugin)
+	status := core.rz_core_cpu_descs_print(printer, plugin)
 	cons.rz_cons_flush(printer.cons)
 	return status == .Ok
 }

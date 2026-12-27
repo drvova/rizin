@@ -18,9 +18,6 @@ foreign _ {
 	rz_core_pava :: proc(core: ^Core, addr: u64) -> u64 ---
 }
 
-@(private = "file")
-COLOR_RESET :: "\x1b[0m"
-
 // Smallest number of bytes which are read at once if more instructions are needed.
 @(private = "file")
 MIN_READ_SIZE :: 16
@@ -40,7 +37,7 @@ append_span :: proc "contextless" (buffer: ^util.String_Buffer, span: string, co
 	}
 	util.rz_strbuf_append_n(buffer, raw_data(span), c.size_t(len(span)))
 	if color != nil {
-		util.rz_strbuf_append(buffer, COLOR_RESET)
+		util.rz_strbuf_append(buffer, util.COLOR_RESET_ALL)
 	}
 }
 
@@ -155,7 +152,7 @@ append_colored_address :: proc "contextless" (
 	addr: u64,
 	delimiter: c.int,
 ) {
-	util.rz_strbuf_appendf(buffer, "%s0x%llx" + COLOR_RESET + "%c", palette.label, addr, delimiter)
+	util.rz_strbuf_appendf(buffer, "%s0x%llx" + util.COLOR_RESET_ALL + "%c", palette.label, addr, delimiter)
 }
 
 @(private = "file")

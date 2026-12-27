@@ -458,9 +458,3 @@ add_known_call :: proc "contextless" (core: ^Core, calls: ^util.HtUP, addr: u64,
 		add_virtual_xrefs_with_flags(core, method.name, method.addr, addr)
 	}
 }
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cmd_meta.c
-	rz_core_meta_comment_add :: proc(core: ^Core, comment: cstring, addr: u64) ---
-}

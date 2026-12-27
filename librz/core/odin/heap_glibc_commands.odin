@@ -13,9 +13,7 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_cmd_state_output_init :: proc(state: ^Command_Output, mode: Output_Mode, core: ^Core) -> c.bool ---
 	rz_cmd_state_output_print :: proc(state: ^Command_Output, console: ^cons.Cons) ---
-	rz_cmd_state_output_fini :: proc(state: ^Command_Output) ---
 }
 
 // The arena on which a command works
@@ -327,7 +325,7 @@ rz_cmd_main_arena_print_handler :: proc "c" (
 	selected, result := select_by_argument(core, argv[:argc])
 	if result != .Ok {
 		if result == .Not_An_Arena {
-			glibc_log_error("core: This address is not a valid arena\n")
+			heap_log_error("core: This address is not a valid arena\n")
 		}
 		return .Error
 	}
@@ -395,7 +393,7 @@ rz_cmd_heap_bins_list_print_handler :: proc "c" (
 	defer util.free(rawptr(number))
 	if result != .Ok {
 		if result == .Not_An_Arena {
-			glibc_log_error("core: This address is not part of the arenas\n")
+			heap_log_error("core: This address is not part of the arenas\n")
 		}
 		return .Error
 	}

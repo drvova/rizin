@@ -11,12 +11,6 @@ import "core:c/libc"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_cmd :: proc(core: ^Core, command: cstring, log: c.int) -> c.int ---
-	rz_core_cmd_str :: proc(core: ^Core, command: cstring) -> cstring ---
-}
-
 // First member of every Task.runner_user of rz_core.
 @(private = "file")
 Task_Context :: struct {

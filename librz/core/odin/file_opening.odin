@@ -11,11 +11,6 @@ import debug "rz:debug/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_cmd :: proc(core: ^Core, command: cstring, log: c.int) -> c.int ---
-}
-
 @(private)
 CREATION_MODE :: 0o644
 

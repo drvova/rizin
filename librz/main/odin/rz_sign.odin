@@ -12,20 +12,6 @@ import cons "rz:cons/odin"
 import core "rz:core/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_new :: proc() -> ^core.Core ---
-	rz_core_free :: proc(core: ^core.Core) ---
-	rz_core_loadlibs :: proc(core: ^core.Core, kinds: u32) -> c.int ---
-	rz_core_file_open :: proc(core: ^core.Core, path: cstring, perm: c.int, address: u64) -> rawptr ---
-	rz_core_bin_load :: proc(core: ^core.Core, uri: cstring, base_address: u64) -> c.bool ---
-	rz_core_bin_update_arch_bits :: proc(core: ^core.Core) -> c.int ---
-	rz_core_cmd0 :: proc(core: ^core.Core, command: cstring) -> c.int ---
-	rz_core_flirt_convert_file :: proc(core: ^core.Core, input, output: cstring) -> c.bool ---
-	rz_core_flirt_create_file :: proc(core: ^core.Core, output: cstring, written_nodes: ^u32) -> c.bool ---
-	rz_core_flirt_dump_file :: proc(core: ^core.Core, path: cstring) -> c.bool ---
-}
-
 @(private = "file")
 Action :: enum {
 	None,
@@ -133,7 +119,7 @@ parse_options :: proc "contextless" (options: ^Options, argc: c.int, argv: [^]cs
 }
 
 @(private = "file")
-create_signatures :: proc "contextless" (core: ^core.Core, options: Options) -> bool {
+create_signatures :: proc "contextless" (target: ^core.Core, options: Options) -> bool {
 	command: cstring = "aaaa"
 	switch options.complexity {
 	case 0:
@@ -141,27 +127,27 @@ create_signatures :: proc "contextless" (core: ^core.Core, options: Options) -> 
 	case 1:
 		command = "aaa"
 	}
-	rz_core_cmd0(core, command)
+	rz_core_cmd0(target, command)
 	written: u32
-	rz_core_flirt_create_file(core, options.output, &written) or_return
+	core.rz_core_flirt_create_file(target, options.output, &written) or_return
 	if !options.is_quiet {
-		cons.rz_cons_printf(core.cons, "rz-sign: written %u signatures to %s.\n", written, options.output)
+		cons.rz_cons_printf(target.cons, "rz-sign: written %u signatures to %s.\n", written, options.output)
 	}
 	return true
 }
 
 @(private = "file")
-run_action :: proc "contextless" (core: ^core.Core, options: Options) -> bool {
+run_action :: proc "contextless" (target: ^core.Core, options: Options) -> bool {
 	switch options.action {
 	case .Convert:
-		rz_core_flirt_convert_file(core, options.input, options.output) or_return
+		core.rz_core_flirt_convert_file(target, options.input, options.output) or_return
 		if !options.is_quiet {
-			cons.rz_cons_printf(core.cons, "rz-sign: %s was converted to %s.\n", options.input, options.output)
+			cons.rz_cons_printf(target.cons, "rz-sign: %s was converted to %s.\n", options.input, options.output)
 		}
 	case .Create:
-		return create_signatures(core, options)
+		return create_signatures(target, options)
 	case .Dump:
-		return bool(rz_core_flirt_dump_file(core, options.input))
+		return bool(core.rz_core_flirt_dump_file(target, options.input))
 	case .None:
 		log_tool_error("rz-sign: missing option, please set -c or -d or -o\n")
 		return false
@@ -170,27 +156,27 @@ run_action :: proc "contextless" (core: ^core.Core, options: Options) -> bool {
 }
 
 @(private = "file")
-open_core :: proc "contextless" (core: ^core.Core, options: Options) -> bool {
-	config.rz_config_set_b(core.config, "scr.interactive", false)
-	config.rz_config_set_b(core.config, "analysis.apply.signature", false)
-	cons.rz_cons_reset(core.cons)
-	cons.rz_cons_set_interactive(core.cons, false)
+open_core :: proc "contextless" (target: ^core.Core, options: Options) -> bool {
+	config.rz_config_set_b(target.config, "scr.interactive", false)
+	config.rz_config_set_b(target.config, "analysis.apply.signature", false)
+	cons.rz_cons_reset(target.cons)
+	cons.rz_cons_set_interactive(target.cons, false)
 
-	rz_core_loadlibs(core, max(u32))
-	if rz_core_file_open(core, options.input, 0, 0) == nil {
+	core.rz_core_loadlibs(target, -1)
+	if core.rz_core_file_open(target, options.input, 0, 0) == nil {
 		log_tool_error("rz-sign: Could not open file %s\n", options.input)
 		return false
 	}
-	rz_core_bin_load(core, nil, max(u64))
-	rz_core_bin_update_arch_bits(core)
+	core.rz_core_bin_load(target, nil, max(u64))
+	core.rz_core_bin_update_arch_bits(target)
 
 	if options.is_quiet {
-		config.rz_config_set_b(core.config, "scr.prompt", false)
-		config.rz_config_set_i(core.config, "scr.color", u64(cons.Color_Mode.Disabled))
+		config.rz_config_set_b(target.config, "scr.prompt", false)
+		config.rz_config_set_i(target.config, "scr.color", u64(cons.Color_Mode.Disabled))
 	}
 	for node := options.variables.head; node != nil; node = node.next {
 		variable := cstring(node.val)
-		if !config.rz_config_eval(core.config, variable) {
+		if !config.rz_config_eval(target.config, variable) {
 			log_tool_error("rz-sign: invalid option '%s'\n", variable)
 			return false
 		}
@@ -212,16 +198,16 @@ rz_main_rz_sign :: proc "c" (argc: c.int, argv: [^]cstring) -> c.int {
 		return exit_code
 	}
 
-	core := rz_core_new()
-	if core == nil {
+	target := core.rz_core_new()
+	if target == nil {
 		log_tool_error("rz-sign: Cannot allocate RzCore\n")
 		return -1
 	}
-	defer rz_core_free(core)
-	if !open_core(core, options) {
+	defer core.rz_core_free(target)
+	if !open_core(target, options) {
 		return -1
 	}
-	is_done := run_action(core, options)
-	cons.rz_cons_flush(core.cons)
+	is_done := run_action(target, options)
+	cons.rz_cons_flush(target.cons)
 	return 0 if is_done else -1
 }

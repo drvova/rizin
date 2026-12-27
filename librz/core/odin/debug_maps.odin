@@ -13,19 +13,8 @@ import flag "rz:flag/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cmd/cmd_api.c
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg args: ..any) ---
-}
-
 // Mirrors RZ_FLAGS_FS_DEBUG_MAPS.
 FLAGS_SPACE_DEBUG_MAPS :: "maps"
-
-@(private = "file")
-COLOR_RESET :: "\x1b[0m"
 
 // Mirrors UTF_BLOCK, RUNE_LINE_HORIZ and RUNE_LONG_LINE_HORIZ.
 @(private = "file")
@@ -303,9 +292,9 @@ print_map_bars :: proc "contextless" (dbg: ^debug.Debug, maps: ^util.List, addr:
 		}
 		last = area.addr
 		color := map_color(&console.current.pal, area.perm) if use_colors else ""
-		reset: cstring = COLOR_RESET if use_colors else ""
+		reset: cstring = util.COLOR_RESET_ALL if use_colors else ""
 		// The bar has no color for maps without permissions
-		bar_reset: cstring = "" if util.str_is_empty(color) else COLOR_RESET
+		bar_reset: cstring = "" if util.str_is_empty(color) else util.COLOR_RESET_ALL
 		size: [8]u8
 		util.rz_num_units(&size[0], len(size), area.size)
 		cons.rz_cons_printf(

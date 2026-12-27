@@ -17,11 +17,6 @@ import io "rz:io/odin"
 import lang "rz:lang/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_run_script :: proc(core: ^Core, file: cstring) -> c.bool ---
-}
-
 // Directory of the plugins below the prefixes, from rz_userconf.h.
 @(private = "file")
 PLUGINS_DIRECTORY :: #config(RZ_PLUGINS, "lib/rizin/plugins")

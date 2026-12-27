@@ -23,15 +23,10 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_agraph_free :: proc(graph: rawptr) ---
-	rz_agraph_new :: proc(canvas: ^cons.Canvas, console: ^cons.Cons) -> rawptr ---
 	rz_cmd_free :: proc(registry: ^Command_Registry) -> ^Command_Registry ---
 	rz_core_cmd_init :: proc(core: ^Core) ---
-	rz_core_cmd_str :: proc(core: ^Core, command: cstring) -> cstring ---
-	rz_core_cmdf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> c.int ---
 	rz_core_config_init :: proc(core: ^Core) -> c.int ---
 	rz_core_rtr_init :: proc(core: ^Core) -> c.bool ---
-	rz_core_run_script :: proc(core: ^Core, file: cstring) -> c.bool ---
 	rz_core_visual_free :: proc(visual: rawptr) ---
 	rz_core_visual_new :: proc() -> rawptr ---
 	rz_core_wait :: proc(core: ^Core) ---
@@ -54,17 +49,6 @@ FLAGS_DIRECTORY :: #config(RZ_FLAGS, "share/rizin/flag")
 @(private = "file")
 TYPES_DIRECTORY :: arch.RZ_SDB + "/types"
 
-// Mirrors the members of RzAGraph which the core sets.
-@(private = "file")
-Graph :: struct {
-	_:                 [112]u8,
-	need_reload_nodes: c.bool,
-	_:                 [183]u8,
-	intr:              ^util.Interrupt,
-}
-
-#assert(offset_of(Graph, need_reload_nodes) == 112)
-#assert(offset_of(Graph, intr) == 296)
 
 @(export)
 rz_core_version :: proc "c" () -> cstring {
@@ -362,9 +346,8 @@ rz_core_init :: proc "c" (core: ^Core) -> c.bool {
 	core.flags = flag.rz_flag_new()
 	core.marks = mark.rz_mark_new()
 	core.graph = rz_agraph_new(cons.rz_cons_canvas_new(1, 1, core.cons), core.cons)
-	graph := (^Graph)(core.graph)
-	graph.need_reload_nodes = false
-	graph.intr = core.intr
+	core.graph.need_reload_nodes = false
+	core.graph.intr = core.intr
 	init_jump_shortcuts(core)
 	core.hash = hash.rz_hash_new()
 	bind_libraries(core)

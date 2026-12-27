@@ -15,11 +15,6 @@ import diff "rz:diff/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_print_disasm :: proc(state: ^core.Core, address: u64, data: [^]u8, length, line_count: c.int, output: rawptr, options: ^core.Disassembly_Options) -> c.int ---
-}
-
 // The colors of the edges of a block which only jumps, and of those of a condition.
 @(private = "file")
 JUMP_COLOR :: "#0037da"

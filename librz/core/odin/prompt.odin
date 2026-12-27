@@ -13,9 +13,7 @@ import util "rz:util/odin"
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	rz_core_autocomplete_rzshell :: proc(core: ^Core, buffer: ^cons.Line_Buffer, prompt_type: cons.Line_Prompt_Type) -> ^cons.Line_Ns_Completion_Result ---
-	rz_core_cmd :: proc(core: ^Core, command: cstring, log: c.int) -> c.int ---
 	rz_core_cmd_has_push :: proc(command: cstring) -> c.bool ---
-	rz_core_cmd_str :: proc(core: ^Core, command: cstring) -> cstring ---
 }
 
 // Mirrors RZ_CORE_CMD_EXIT, the result of commands which leave the prompt.

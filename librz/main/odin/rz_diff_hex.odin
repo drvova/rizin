@@ -11,13 +11,6 @@ import cons "rz:cons/odin"
 import core "rz:core/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_new :: proc() -> ^core.Core ---
-	rz_core_free :: proc(core: ^core.Core) ---
-	rz_core_parse_rizinrc :: proc(core: ^core.Core) ---
-}
-
 // Everything which depends on the size of the terminal.
 Hex_Screen :: struct {
 	width, height: c.int,
@@ -192,13 +185,13 @@ colors_of :: proc "contextless" (terminal: ^cons.Cons, is_colored: bool) -> Hex_
 }
 
 diff_hex_view :: proc "contextless" (options: ^Diff_Options) -> bool {
-	state := rz_core_new()
+	state := core.rz_core_new()
 	if state == nil {
 		log_tool_error("rz-diff: error, cannot allocate core\n")
 		return false
 	}
 	// Also frees the console.
-	defer rz_core_free(state)
+	defer core.rz_core_free(state)
 	rz_core_parse_rizinrc(state)
 	terminal := state.cons
 	cons.rz_cons_set_interactive(terminal, false)

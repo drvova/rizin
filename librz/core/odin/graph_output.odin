@@ -17,12 +17,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_cmd0 :: proc(core: ^Core, command: cstring) -> c.int ---
-	rz_agraph_get_sdb :: proc(graph: ^Ascii_Graph) -> ^util.Sdb ---
-}
-
 // Returns nil for .Diff, .Custom and .Unknown, which are no graphs of the core.
 @(export)
 rz_core_graph :: proc "c" (core: ^Core, type: Graph_Type, addr: u64) -> ^util.Graph {
@@ -139,7 +133,7 @@ rz_core_graph_print_graph :: proc "c" (
 	switch format {
 	case .Ascii_Art, .Visual, .Sdb:
 		rz_core_agraph_reset(core)
-		(^Ascii_Graph)(core.graph).is_interactive = format == .Visual
+		core.graph.is_interactive = format == .Visual
 		rz_core_agraph_apply(core, graph)
 		rz_core_agraph_print(core, format)
 	case .Cmd:
@@ -170,7 +164,7 @@ rz_core_graph_print :: proc "c" (core: ^Core, addr: u64, type: Graph_Type, forma
 		return false
 	}
 	defer util.rz_graph_free(graph)
-	ascii_graph := (^Ascii_Graph)(core.graph)
+	ascii_graph := core.graph
 	ascii_graph.is_callgraph = type == .Funcall || type == .Icfg
 	ascii_graph.is_il = type == .Il
 	rz_core_graph_print_graph(core, graph, format, type != .Il)
@@ -267,7 +261,7 @@ rz_core_graph_to_sdb_str :: proc "c" (core: ^Core, graph: ^util.Graph) -> cstrin
 	}
 	rz_core_agraph_reset(core)
 	rz_core_agraph_apply(core, graph)
-	return cstring(util.sdb_querys(rz_agraph_get_sdb((^Ascii_Graph)(core.graph)), nil, 0, "*"))
+	return cstring(util.sdb_querys(rz_agraph_get_sdb(core.graph), nil, 0, "*"))
 }
 
 // Writes an image of the graph with Graphviz, and a.dot in the current directory. The

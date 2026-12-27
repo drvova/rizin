@@ -16,11 +16,6 @@ import io "rz:io/odin"
 import socket "rz:socket/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_get_tree_json :: proc(registry: ^core.Command_Registry, writer: ^util.Pj) -> c.bool ---
-}
-
 // The value of --cmd-catalog, behind those of the short options.
 @(private = "file")
 OPTION_COMMAND_CATALOG :: 0x100
@@ -151,10 +146,10 @@ free_rizin :: proc "contextless" (r: ^Rizin) {
 			}
 			debug.rz_debug_detach(debugger, debugger.pid)
 		}
-		rz_core_task_sync_end(&target.tasks)
+		core.rz_core_task_sync_end(&target.tasks)
 		remove_temporary_file(r.downloaded_path)
 		cons.rz_cons_set_raw(target.cons, false)
-		rz_core_free(target)
+		core.rz_core_free(target)
 	}
 	util.rz_list_free(r.commands)
 	util.rz_list_free(r.assignments)
@@ -210,7 +205,7 @@ set_default_colors :: proc "contextless" (settings: ^config.Config) {
 print_debug_plugins :: proc "contextless" (target: ^core.Core) {
 	state: core.Command_Output
 	rz_cmd_state_output_init(&state, .Quiet, target)
-	rz_core_debug_plugins_print(target, &state)
+	core.rz_core_debug_plugins_print(target, &state)
 	rz_cmd_state_output_print(&state, target.cons)
 	rz_cmd_state_output_fini(&state)
 	cons.rz_cons_flush(target.cons)
@@ -514,7 +509,7 @@ find_backend :: proc "contextless" (r: ^Rizin) -> bool {
 @(private = "file")
 load_plugins :: proc "contextless" (r: ^Rizin) {
 	if config.rz_config_get_i(r.target.config, "cfg.plugins") != 0 {
-		rz_core_loadlibs(r.target, ALL_PLUGIN_PLACES)
+		core.rz_core_loadlibs(r.target, ALL_PLUGIN_PLACES)
 	}
 }
 
@@ -525,7 +520,7 @@ list_io_plugins :: proc "contextless" (r: ^Rizin) {
 	run_rizin_scripts(r, r.scripts, r.commands, r.is_quiet)
 	state: core.Command_Output
 	rz_cmd_state_output_init(&state, .Standard, r.target)
-	rz_core_io_plugins_print(r.target.io, &state, r.target.cons)
+	core.rz_core_io_plugins_print(r.target.io, &state, r.target.cons)
 	rz_cmd_state_output_print(&state, r.target.cons)
 	rz_cmd_state_output_fini(&state)
 	cons.rz_cons_flush(r.target.cons)
@@ -594,7 +589,7 @@ seek_to_option :: proc "contextless" (r: ^Rizin) {
 	}
 	r.seek_address = util.rz_num_math_ut64(r.target.num, r.seek)
 	if r.seek_address != NO_OPTION_ADDRESS {
-		rz_core_seek(r.target, r.seek_address, true)
+		core.rz_core_seek(r.target, r.seek_address, true)
 	}
 }
 
@@ -626,7 +621,7 @@ open_rizin_file :: proc "contextless" (r: ^Rizin) -> bool {
 	case !r.is_connected && (has_file_argument(r) || r.debug_mode != .None && r.path != nil):
 		return open_file_argument(r)
 	case:
-		rz_core_block_read(r.target)
+		core.rz_core_block_read(r.target)
 		apply_architecture(r)
 		apply_assignments(r)
 		seek_to_option(r)
@@ -661,7 +656,7 @@ run_rizin_core :: proc "contextless" (r: ^Rizin) -> c.int {
 	util.free(rawptr(system_rc))
 	analyze_file(r)
 	if r.is_whole_file && r.descriptor != nil {
-		rz_core_block_size(target, u32(io.rz_io_desc_size(r.descriptor)))
+		core.rz_core_block_size(target, u32(io.rz_io_desc_size(r.descriptor)))
 	}
 	if r.permissions & io.PERM_W != 0 {
 		maps := io.rz_io_maps(target.io)
@@ -711,7 +706,7 @@ run_rizin :: proc "contextless" (r: ^Rizin) -> c.int {
 	run_rizin_scripts(r, r.early_scripts, nil, false)
 	binary.rz_bin_force_plugin(target.bin, r.bin_plugin)
 	if r.project != nil {
-		rz_core_project_load_for_cli(target, r.project, r.path == nil)
+		core.rz_core_project_load_for_cli(target, r.project, r.path == nil)
 	}
 	if r.is_connected && !connect_to_server(r) {
 		return 1
@@ -741,7 +736,7 @@ new_rizin_core :: proc "contextless" () -> ^core.Core {
 	// The profile for debugged programs has the variables from before they get changed.
 	util.rz_sys_env_init()
 	profile := cstring(socket.rz_run_get_environ_profile(util.rz_sys_get_environ()))
-	target := rz_core_new()
+	target := core.rz_core_new()
 	if target == nil {
 		log_tool_error("Cannot initialize RzCore\n")
 		util.free(rawptr(profile))
@@ -755,7 +750,7 @@ new_rizin_core :: proc "contextless" () -> ^core.Core {
 	target.rz_main_rz_asm = rz_main_rz_asm
 	target.rz_main_rz_ax = rz_main_rz_ax
 	target.io.envprofile = profile
-	rz_core_task_sync_begin(&target.tasks)
+	core.rz_core_task_sync_begin(&target.tasks)
 	return target
 }
 

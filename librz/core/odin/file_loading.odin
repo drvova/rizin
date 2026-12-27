@@ -15,13 +15,6 @@ import io "rz:io/odin"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_cmd :: proc(core: ^Core, command: cstring, log: c.int) -> c.int ---
-	rz_core_cmd0 :: proc(core: ^Core, command: cstring) -> c.int ---
-	rz_core_run_script :: proc(core: ^Core, file: cstring) -> c.bool ---
-}
-
 // Mirrors RZ_BINRC. Data of rizin is installed in the directory of RZ_SDB.
 @(private = "file")
 SCRIPTS_DIRECTORY :: #config(RZ_SDB, "share/rizin") + "/rc.d"

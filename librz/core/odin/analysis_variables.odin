@@ -16,12 +16,8 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg args: ..any) ---
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
 	// cprint.c
 	rz_core_print_hexdump_refs :: proc(core: ^Core, addr: u64, length: c.size_t, word_size: c.int) -> cstring ---
-	rz_core_print_format :: proc(core: ^Core, format: cstring, mode: c.int, addr: u64) -> cstring ---
 }
 
 // Mirrors RZ_PRINT_MUSTSEE.
@@ -147,7 +143,7 @@ value_text :: proc "contextless" (
 		if is_number {
 			return rz_core_print_hexdump_refs(core, addr, c.size_t(word_size), word_size)
 		}
-		return rz_core_print_format(core, format, FORMAT_PRINT, addr)
+		return cstring(rz_core_print_format(core, format, FORMAT_PRINT, addr))
 	}
 	return util.rz_str_dup("unimplemented")
 }

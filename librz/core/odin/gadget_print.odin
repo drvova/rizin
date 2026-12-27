@@ -13,11 +13,6 @@ import io "rz:io/odin"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg args: ..any) ---
-}
-
 // Empty without colors.
 @(private = "file")
 Gadget_Colors :: struct {

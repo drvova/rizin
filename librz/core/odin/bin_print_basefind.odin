@@ -10,13 +10,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg names: ..any) ---
-}
-
 @(private = "file")
 print_progress :: proc "c" (progress: ^Basefind_Thread_Info, user: rawptr) -> c.bool {
 	core := (^Core)(user)

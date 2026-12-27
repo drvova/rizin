@@ -13,10 +13,6 @@ import config "rz:config/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-// Mirrors RZ_SDB_TYPES.
-@(private = "file")
-TYPES_DIRECTORY :: #config(RZ_SDB, "share/rizin") + "/types"
-
 // Returns the debug information from a separate file, whose parent is the one
 // of the binary itself.
 @(private = "file")

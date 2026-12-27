@@ -7,10 +7,6 @@ package rz_core
 
 import util "rz:util/odin"
 
-// Enables RZ_LOG_DEBUG(). Mirrors RZ_BUILD_DEBUG in rz_userconf.h.
-@(private = "file")
-BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)
-
 @(private = "file")
 MAX_EXTENT_SIZE :: 1112
 @(private = "file")
@@ -155,7 +151,7 @@ print_all_extents :: proc "contextless" (core: ^Core, root: u64, layout: ^Jemall
 	defer util.rz_set_u_free(walk.seen_extents)
 	defer util.rz_set_u_free(walk.seen_tables)
 	if walk.seen_extents == nil || walk.seen_tables == nil {
-		jemalloc_log_error("Failed to allocate hash table\n")
+		heap_log_error("Failed to allocate hash table\n")
 		return
 	}
 	palette := heap_palette(core)
@@ -191,7 +187,7 @@ jemalloc_530_print_extents :: proc "contextless" (
 ) {
 	tree, is_resolved := jemalloc_resolve(core, "je_arena_emap_global")
 	if !is_resolved {
-		jemalloc_log_error("Cannot resolve je_arena_emap_global\n")
+		heap_log_error("Cannot resolve je_arena_emap_global\n")
 		return
 	}
 	root := tree + u64(layout.tree_root)
@@ -240,7 +236,7 @@ jemalloc_530_print_bins :: proc "contextless" (core: ^Core, arena, bin_info: u64
 jemalloc_530_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemalloc_530_Layout) {
 	bin_info, has_bin_info := jemalloc_resolve(core, "je_bin_infos")
 	if !has_bin_info {
-		jemalloc_log_error("Cannot resolve je_bin_infos\n")
+		heap_log_error("Cannot resolve je_bin_infos\n")
 		return
 	}
 	palette := heap_palette(core)
@@ -262,7 +258,7 @@ jemalloc_530_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemallo
 jemalloc_530_list_arenas :: proc "contextless" (core: ^Core, layout: ^Jemalloc_530_Layout) {
 	symbol, has_count := jemalloc_resolve(core, "narenas_total")
 	if !has_count {
-		jemalloc_log_error("narena_total not resolved\n")
+		heap_log_error("narena_total not resolved\n")
 		return
 	}
 	when BUILD_DEBUG {

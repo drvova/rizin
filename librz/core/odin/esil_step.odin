@@ -16,18 +16,6 @@ import io "rz:io/odin"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cmd/cmd.c
-	rz_core_cmdf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> c.int ---
-	// cmd/cmd_api.c
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg args: ..any) ---
-	// cmd/cmd_seek.c
-	rz_core_seek_to_register :: proc(core: ^Core, name: cstring, is_silent: c.bool) -> c.bool ---
-}
-
 // Number of bytes which are enough for an instruction.
 @(private = "file")
 CODE_SIZE :: 32

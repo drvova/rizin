@@ -38,7 +38,7 @@ objc_field_types := []Encoded_Type {
 }
 
 @(private)
-bin_first_node :: #force_inline proc "contextless" (list: ^util.List) -> ^util.List_Node {
+first_node :: #force_inline proc "contextless" (list: ^util.List) -> ^util.List_Node {
 	return list.head if list != nil else nil
 }
 
@@ -146,7 +146,7 @@ objc_plain_name :: proc "contextless" (name: cstring) -> cstring {
 @(private = "file")
 print_as_c :: proc "contextless" (console: ^cons.Cons, class: ^binary.Bin_Class) {
 	cons.rz_cons_printf(console, "typedef struct class_%s {\n", class.name)
-	for node := bin_first_node(class.fields); node != nil; node = node.next {
+	for node := first_node(class.fields); node != nil; node = node.next {
 		field := (^binary.Bin_Class_Field)(node.val)
 		if field.type == nil || field.name == nil {
 			continue
@@ -167,14 +167,14 @@ print_as_objc :: proc "contextless" (console: ^cons.Cons, class: ^binary.Bin_Cla
 	} else {
 		cons.rz_cons_printf(console, "@interface %s\n{\n", class.name)
 	}
-	for node := bin_first_node(class.fields); node != nil; node = node.next {
+	for node := first_node(class.fields); node != nil; node = node.next {
 		field := (^binary.Bin_Class_Field)(node.val)
 		if field.name != nil && util.strstr(field.name, "(ivar)") != nil {
 			cons.rz_cons_printf(console, "  %s %s\n", text_or_empty(field.type), field.name)
 		}
 	}
 	cons.rz_cons_strcat(console, "}\n")
-	for node := bin_first_node(class.methods); node != nil; node = node.next {
+	for node := first_node(class.methods); node != nil; node = node.next {
 		method := (^binary.Bin_Symbol)(node.val)
 		type: cstring
 		switch {
@@ -291,7 +291,7 @@ print_as_cxx :: proc "contextless" (console: ^cons.Cons, class: ^binary.Bin_Clas
 		cons.rz_cons_printf(console, "%s %s {\n", kind, class.name)
 	}
 	last: ^binary.Bin_Symbol
-	for node := bin_first_node(class.methods); node != nil; node = node.next {
+	for node := first_node(class.methods); node != nil; node = node.next {
 		method := (^binary.Bin_Symbol)(node.val)
 		// The same method can be there several times with other addresses.
 		if last != nil && text_or_empty(last.name) == text_or_empty(method.name) && last.method_flags == method.method_flags {
@@ -300,11 +300,11 @@ print_as_cxx :: proc "contextless" (console: ^cons.Cons, class: ^binary.Bin_Clas
 		last = method
 		print_cxx_method(&printer, method)
 	}
-	if last != nil && bin_first_node(class.fields) != nil {
+	if last != nil && first_node(class.fields) != nil {
 		cons.rz_cons_newline(console)
 	}
 	printer.has_visibility = false
-	for node := bin_first_node(class.fields); node != nil; node = node.next {
+	for node := first_node(class.fields); node != nil; node = node.next {
 		print_cxx_field(&printer, (^binary.Bin_Class_Field)(node.val))
 	}
 	cons.rz_cons_strcat(console, "}\n")
@@ -378,17 +378,17 @@ print_as_java :: proc "contextless" (console: ^cons.Cons, class: ^binary.Bin_Cla
 	}
 	cons.rz_cons_printf(console, "package %s;\n\n", names.package_name)
 	cons.rz_cons_printf(console, "%s class %s {\n", java_visibility(class.visibility_str), names.name)
-	for node := bin_first_node(class.fields); node != nil; node = node.next {
+	for node := first_node(class.fields); node != nil; node = node.next {
 		field := (^binary.Bin_Class_Field)(node.val)
 		type := simplify_java(&names, java_type(field.type), field.type)
 		defer util.free(type)
 		visibility := java_visibility(field.visibility_str)
 		cons.rz_cons_printf(console, "  %s %s %s;\n", visibility, cstring(type), field.name)
 	}
-	if bin_first_node(class.fields) != nil {
+	if first_node(class.fields) != nil {
 		cons.rz_cons_newline(console)
 	}
-	for node := bin_first_node(class.methods); node != nil; node = node.next {
+	for node := first_node(class.methods); node != nil; node = node.next {
 		method := (^binary.Bin_Symbol)(node.val)
 		name := method_name(method)
 		signature := simplify_java(&names, demangler.rz_demangler_java(name, .Simplify), name)
@@ -451,7 +451,7 @@ rz_core_bin_classes_to_struct :: proc "c" (core: ^Core, file: ^binary.Bin_File) 
 		defer util.rz_strbuf_fini(&definition)
 		util.rz_strbuf_appendf(&definition, "struct %s {", class.name)
 		has_fields := false
-		for node := bin_first_node(class.fields); node != nil; node = node.next {
+		for node := first_node(class.fields); node != nil; node = node.next {
 			field := (^binary.Bin_Class_Field)(node.val)
 			if field.name == nil {
 				continue

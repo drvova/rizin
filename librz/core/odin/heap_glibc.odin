@@ -197,11 +197,6 @@ glibc_layout :: proc "contextless" (version: int, ptr_size: u8, is_big_endian: b
 	return
 }
 
-// Returns zeroed memory for util.free(), or nil.
-glibc_new :: proc "contextless" ($T: typeid) -> ^T {
-	return (^T)(util.calloc(1, size_of(T)))
-}
-
 glibc_chunk_size :: #force_inline proc "contextless" (raw_size: u64, layout: ^Glibc_Layout) -> u64 {
 	return raw_size & ~(layout.header_size - 1)
 }
@@ -362,7 +357,7 @@ glibc_free_chunk_item :: proc "c" (data: rawptr) {
 
 // Returns false if there is no memory. The status can be nil.
 glibc_add_chunk_item :: proc "contextless" (list: ^util.List, addr, size: u64, status: cstring) -> bool {
-	item := glibc_new(Glibc_Chunk_Item)
+	item := new_zeroed(Glibc_Chunk_Item)
 	if item == nil {
 		return false
 	}

@@ -17,11 +17,6 @@ vector_pointers :: #force_inline proc "contextless" (vector: ^util.Pointer_Vecto
 	return util.pointers(vector) if vector != nil else nil
 }
 
-// The first node of a list, which can be nil.
-first_node :: #force_inline proc "contextless" (list: ^util.List) -> ^util.List_Node {
-	return list.head if list != nil else nil
-}
-
 read_u32_le :: #force_inline proc "contextless" (data: [^]u8) -> u32 {
 	return u32(intrinsics.unaligned_load((^u32le)(data)))
 }

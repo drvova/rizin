@@ -19,7 +19,6 @@ foreign _ {
 }
 
 // Mirrors RZ_SDB_TYPES.
-@(private = "file")
 TYPES_DIRECTORY :: #config(RZ_SDB, "share/rizin") + "/types"
 
 // Mirrors the bits of RZ_CORE_BIN_ACC_*.

@@ -18,8 +18,6 @@ import util "rz:util/odin"
 foreign _ {
 	// cmd/cmd_debug.c
 	rz_core_static_debug_stop :: proc(user: rawptr) ---
-	// cmd/cmd_seek.c
-	rz_core_seek_to_register :: proc(core: ^Core, name: cstring, is_silent: c.bool) -> c.bool ---
 }
 
 @(private = "file")

@@ -11,12 +11,6 @@ import binary "rz:bin/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_init :: proc(state: ^Command_Output, mode: Output_Mode, core: ^Core) -> c.bool ---
-	rz_cmd_state_output_fini :: proc(state: ^Command_Output) ---
-}
-
 @(private = "file")
 Request :: struct {
 	core:   ^Core,

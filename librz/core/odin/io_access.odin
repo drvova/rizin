@@ -13,11 +13,6 @@ import debug "rz:debug/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_seek_to_register :: proc(core: ^Core, name: cstring, is_silent: c.bool) -> c.bool ---
-}
-
 // Some plugins of rz_io do not support larger blocks.
 @(private = "file")
 DUMP_BLOCK_SIZE :: 4096

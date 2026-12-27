@@ -18,9 +18,7 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_core_cmd0 :: proc(core: ^Core, command: cstring) -> c.int ---
 	rz_core_get_section_name :: proc(core: ^Core, addr: u64) -> cstring ---
-	rz_core_print_disasm_instructions :: proc(core: ^Core, byte_count, op_count: c.int) -> c.int ---
 }
 
 // The longest instruction of x86 has 15 bytes.

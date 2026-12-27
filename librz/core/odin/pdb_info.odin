@@ -15,12 +15,6 @@ import io "rz:io/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-}
-
 // Base address of a PDB file which belongs to no loaded file.
 @(private = "file")
 NO_BASE :: max(u64)

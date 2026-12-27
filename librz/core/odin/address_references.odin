@@ -203,7 +203,7 @@ add_attributes :: proc "contextless" (d: ^Description) {
 		return
 	}
 	color := rz_core_analysis_optype_colorfor(d.core, d.value, true)
-	reset := cstring("") if util.str_is_empty(color) else cstring(COLOR_RESET)
+	reset := cstring("") if util.str_is_empty(color) else cstring(util.COLOR_RESET_ALL)
 	color = text_or_empty(color)
 	if d.pj != nil {
 		util.pj_ka(d.pj, "attr")
@@ -325,7 +325,7 @@ add_string :: proc "contextless" (d: ^Description) {
 	if d.pj != nil {
 		util.pj_ks(d.pj, "string", cstring(detected.text))
 	} else {
-		reset := cstring("") if util.str_is_empty(color) else cstring(COLOR_RESET)
+		reset := cstring("") if util.str_is_empty(color) else cstring(util.COLOR_RESET_ALL)
 		util.rz_strbuf_appendf(d.text, "%s%s%s ", color, cstring(detected.text), reset)
 	}
 	util.rz_detected_string_free(detected)

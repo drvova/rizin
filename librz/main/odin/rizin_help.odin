@@ -9,6 +9,7 @@ import "core:c/libc"
 import arch "rz:arch/odin"
 import binary "rz:bin/odin"
 import cons "rz:cons/odin"
+import core "rz:core/odin"
 import crypto "rz:crypto/odin"
 import debug "rz:debug/odin"
 import demangler "rz:demangler/odin"
@@ -314,7 +315,7 @@ verify_library_versions :: proc "contextless" (is_printed: bool) -> (code: c.int
 		{"rz_bin", binary.rz_bin_version},
 		{"rz_cons", cons.rz_cons_version},
 		{"rz_flag", flag.rz_flag_version},
-		{"rz_core", rz_core_version},
+		{"rz_core", core.rz_core_version},
 		{"rz_crypto", crypto.rz_crypto_version},
 		{"rz_debug", debug.rz_debug_version},
 		{"rz_main", rz_main_version},

@@ -1176,7 +1176,7 @@ match_blocks :: proc "contextless" (
 	if pc == nil {
 		return false
 	}
-	util.rz_pvector_sort(fcn.bbs, compare_block_addresses, nil)
+	util.rz_pvector_sort(fcn.bbs, bb_cmpaddr, nil)
 	for block in util.pointers(fcn.bbs) {
 		if !reset_op_cache(matcher) {
 			break
@@ -1184,11 +1184,6 @@ match_blocks :: proc "contextless" (
 		match_block(matcher, (^arch.Analysis_Block)(block), pc, visits) or_return
 	}
 	return true
-}
-
-@(private = "file")
-compare_block_addresses :: proc "c" (a, b, user: rawptr) -> c.int {
-	return compare_addresses((^arch.Analysis_Block)(a).addr, (^arch.Analysis_Block)(b).addr)
 }
 
 // Arguments in registers and the variables which they are stored to get the same type.

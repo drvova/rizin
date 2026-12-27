@@ -12,13 +12,6 @@ import cons "rz:cons/odin"
 import debug "rz:debug/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg args: ..any) ---
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-}
-
 @(export)
 bb_cmpaddr :: proc "c" (a, b: rawptr, _: rawptr) -> c.int {
 	return compare_addresses((^arch.Analysis_Block)(a).addr, (^arch.Analysis_Block)(b).addr)

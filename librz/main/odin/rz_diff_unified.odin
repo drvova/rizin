@@ -12,12 +12,6 @@ import core "rz:core/odin"
 import diff "rz:diff/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_free :: proc(core: ^core.Core) ---
-	rz_core_cmd_str :: proc(core: ^core.Core, command: cstring) -> [^]u8 ---
-}
-
 // Frees diff, which can borrow what it compares. A failure to create it is nil.
 @(private = "file")
 print_diff :: proc "contextless" (options: ^Diff_Options, difference: ^diff.Diff) -> bool {
@@ -72,7 +66,7 @@ diff_contents :: proc "contextless" (options: ^Diff_Options) -> bool {
 @(private = "file")
 run_command :: proc "contextless" (options: ^Diff_Options, command, path: cstring) -> (output: [^]u8, ok: bool) {
 	if state, is_open := open_core(options, path); is_open {
-		defer rz_core_free(state)
+		defer core.rz_core_free(state)
 		if options.analyze_all {
 			// The command can also be useful without the functions.
 			analyze_core(options, state, path)

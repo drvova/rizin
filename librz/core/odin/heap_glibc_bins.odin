@@ -82,7 +82,7 @@ fast_bin_content :: proc "contextless" (
 	   !util.precondition(index >= 0 && index < GLIBC_FAST_BIN_COUNT) {
 		return nil
 	}
-	bin := glibc_new(Glibc_Bin)
+	bin := new_zeroed(Glibc_Bin)
 	if bin == nil {
 		return nil
 	}
@@ -170,7 +170,7 @@ bin_content :: proc "contextless" (
 	   !util.precondition(index >= 0 && index < GLIBC_BIN_COUNT - 1) {
 		return nil
 	}
-	bin := glibc_new(Glibc_Bin)
+	bin := new_zeroed(Glibc_Bin)
 	if bin == nil {
 		return nil
 	}

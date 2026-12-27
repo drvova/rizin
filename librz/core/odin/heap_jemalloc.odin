@@ -27,10 +27,6 @@ Jemalloc_Version :: enum u8 {
 	Version_530,
 }
 
-jemalloc_log_error :: proc "contextless" (message: cstring) {
-	util.rz_log(#procedure, #file, #line, .Error, nil, "%s", message)
-}
-
 // Returns the lowest address of the maps of a file, unless an earlier map belongs to it too.
 @(private = "file")
 file_base :: proc "contextless" (maps: []^io.Map, path: cstring, index: int) -> (base: u64, is_first: bool) {
@@ -145,12 +141,12 @@ jemalloc_print_arena_list :: proc "contextless" (core: ^Core, list: u64, count: 
 jemalloc_print_arena_count :: proc "contextless" (core: ^Core, symbol: u64) -> u32 {
 	count, ok := heap_read_word(core.io, symbol, 4)
 	if !ok {
-		jemalloc_log_error("Failed to read narenas_total\n")
+		heap_log_error("Failed to read narenas_total\n")
 		return 0
 	}
 	heap_print_values(core, heap_palette(core).args, "narenas : %lld\n", count)
 	if count == 0 {
-		jemalloc_log_error("No arenas allocated.\n")
+		heap_log_error("No arenas allocated.\n")
 	}
 	return u32(count)
 }
@@ -192,7 +188,7 @@ find_version :: proc "contextless" (core: ^Core) -> Jemalloc_Version {
 	case "5.3.0":
 		return .Version_530
 	}
-	jemalloc_log_error("Unknown jemalloc version. Please set dbg.jemalloc.version to '4.5.0' or '5.3.0'\n")
+	heap_log_error("Unknown jemalloc version. Please set dbg.jemalloc.version to '4.5.0' or '5.3.0'\n")
 	return .Unknown
 }
 
@@ -269,21 +265,21 @@ find_layout :: proc "contextless" (
 	case .Unknown:
 	case .Version_450:
 		if version not_in supported {
-			jemalloc_log_error("Command not supported for jemalloc 4.5.0\n")
+			heap_log_error("Command not supported for jemalloc 4.5.0\n")
 			return
 		}
 		layout_450 = jemalloc_450_layout(target)
 		if layout_450 == nil {
-			jemalloc_log_error("Failed to get jemalloc 4.5.0 configuration\n")
+			heap_log_error("Failed to get jemalloc 4.5.0 configuration\n")
 		}
 	case .Version_530:
 		if version not_in supported {
-			jemalloc_log_error("Command not supported for jemalloc 5.3.0\n")
+			heap_log_error("Command not supported for jemalloc 5.3.0\n")
 			return
 		}
 		layout_530 = jemalloc_530_layout(target)
 		if layout_530 == nil {
-			jemalloc_log_error("Failed to get jemalloc 5.3.0 configuration\n")
+			heap_log_error("Failed to get jemalloc 5.3.0 configuration\n")
 		}
 	}
 	return
@@ -330,7 +326,7 @@ rz_heap_jemalloc_cmd_b :: proc "c" (
 		return .Ok
 	}
 	if !has_bin_info {
-		jemalloc_log_error("Usage: dmhjb <arena_addr> <bin_info_addr>\n")
+		heap_log_error("Usage: dmhjb <arena_addr> <bin_info_addr>\n")
 		return .Ok
 	}
 	palette := heap_palette(core)
@@ -377,7 +373,7 @@ rz_heap_jemalloc_cmd_ei :: proc "c" (core: ^Core, has_addr: c.bool, addr: u64) -
 	if has_addr {
 		jemalloc_530_print_extent(core, addr, layout)
 	} else {
-		jemalloc_log_error("Usage: dmhjei <edata_addr>\n")
+		heap_log_error("Usage: dmhjei <edata_addr>\n")
 	}
 	return .Ok
 }

@@ -11,7 +11,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_cmd_desc_argv_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, cb: Argv_Callback, help: ^Descriptor_Help) -> ^Command_Descriptor ---
 	rz_cmd_desc_argv_modes_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, modes: c.int, cb: Argv_Modes_Callback, help: ^Descriptor_Help) -> ^Command_Descriptor ---
 }
 

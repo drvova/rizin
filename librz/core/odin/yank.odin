@@ -10,11 +10,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_print_hexdump :: proc(core: ^Core, addr: u64, data: [^]u8, length, base, step: c.int, zoom_size: c.size_t) ---
-}
-
 // Mirrors RZ_CORE_FOREIGN_ADDR, the source of data which is not from the address space.
 FOREIGN_ADDRESS :: max(u64)
 

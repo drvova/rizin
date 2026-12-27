@@ -13,12 +13,6 @@ import config "rz:config/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-}
-
 // Of x86, the only important architecture without alignment.
 @(private = "file")
 MAX_INSTRUCTION_SIZE :: 15
@@ -604,7 +598,7 @@ use_cache :: proc "contextless" (search: ^Gadget_Search) -> (is_used: bool, stat
 		report_error("core: Failed to allocate gadget cache\n")
 		return true, .Failed
 	}
-	when SEARCH_DEBUG_MESSAGES {
+	when BUILD_DEBUG {
 		util.rz_log(
 			#procedure,
 			#file,

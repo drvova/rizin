@@ -9,7 +9,6 @@ import "core:c/libc"
 import config "rz:config/odin"
 import util "rz:util/odin"
 
-COLOR_RESET :: "\x1b[0m"
 @(private = "file")
 COLOR_RED :: "\x1b[31m"
 @(private = "file")
@@ -26,11 +25,11 @@ Notification :: struct {
 
 // The suffix returns to the start of the line, which the final notification replaces.
 @(private = "file", rodata)
-BEGIN := Notification{"[ ] " + COLOR_YELLOW, "\r[" + COLOR_RESET, "[ ] ", "\r["}
+BEGIN := Notification{"[ ] " + COLOR_YELLOW, "\r[" + util.COLOR_RESET_ALL, "[ ] ", "\r["}
 @(private = "file", rodata)
-DONE := Notification{"\r" + COLOR_GREEN + "[x]" + COLOR_RESET + " ", "\n", "\r[x] ", "\n"}
+DONE := Notification{"\r" + COLOR_GREEN + "[x]" + util.COLOR_RESET_ALL + " ", "\n", "\r[x] ", "\n"}
 @(private = "file", rodata)
-FAILED := Notification{"\r" + COLOR_RED + "[!]" + COLOR_RESET + " ", "\n", "\r[!] ", "\n"}
+FAILED := Notification{"\r" + COLOR_RED + "[!]" + util.COLOR_RESET_ALL + " ", "\n", "\r[!] ", "\n"}
 
 @(private = "file")
 notify :: proc "contextless" (core: ^Core, kind: ^Notification, format: cstring, arguments: ^c.va_list) {

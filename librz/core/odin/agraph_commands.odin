@@ -14,22 +14,16 @@ import util "rz:util/odin"
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	rz_agraph_reset :: proc(graph: ^Ascii_Graph) ---
-	rz_agraph_set_title :: proc(graph: ^Ascii_Graph, title: cstring) ---
 	rz_agraph_get_first_node :: proc(graph: ^Ascii_Graph) -> ^Ascii_Node ---
 	rz_agraph_get_node :: proc(graph: ^Ascii_Graph, title: cstring) -> ^Ascii_Node ---
-	rz_agraph_add_node :: proc(graph: ^Ascii_Graph, title, body: cstring) -> ^Ascii_Node ---
 	rz_agraph_del_node :: proc(graph: ^Ascii_Graph, title: cstring) -> c.bool ---
-	rz_agraph_add_edge :: proc(graph: ^Ascii_Graph, from, to: ^Ascii_Node) ---
 	rz_agraph_del_edge :: proc(graph: ^Ascii_Graph, from, to: ^Ascii_Node) ---
-	rz_agraph_print :: proc(graph: ^Ascii_Graph) ---
 	rz_agraph_print_json :: proc(graph: ^Ascii_Graph, pj: ^util.Pj) ---
-	rz_agraph_get_sdb :: proc(graph: ^Ascii_Graph) -> ^util.Sdb ---
 	rz_agraph_foreach :: proc(graph: ^Ascii_Graph, callback: Ascii_Node_Callback, user: rawptr) ---
 	rz_agraph_foreach_edge :: proc(graph: ^Ascii_Graph, callback: Ascii_Edge_Callback, user: rawptr) ---
 	rz_agraph_set_curnode :: proc(graph: ^Ascii_Graph, node: ^Ascii_Node) ---
 	rz_core_create_agraph_from_graph_at :: proc(ag: ^Ascii_Graph, graph: ^util.Graph, free_on_fail, utf8: c.bool) -> c.bool ---
 	rz_core_visual_graph :: proc(core: ^Core, graph: ^Ascii_Graph, function: rawptr, is_interactive: c.int) -> c.int ---
-	rz_core_add_asmqjmp :: proc(core: ^Core, addr: u64) -> cstring ---
 }
 
 @(private = "file")
@@ -40,14 +34,9 @@ DOT_HEADER :: "digraph code {\nrankdir=LR;\noutputorder=edgesfirst\ngraph [bgcol
 	"edge [arrowhead=normal, color=\"#3030c0\" style=bold weight=2];\n" +
 	"node [fillcolor=white, style=filled shape=box fontname=\"%s\" fontsize=\"8\"];\n"
 
-@(private = "file")
-graph_of :: #force_inline proc "contextless" (core: ^Core) -> ^Ascii_Graph {
-	return (^Ascii_Graph)(core.graph)
-}
-
 @(export)
 rz_core_agraph_reset :: proc "c" (core: ^Core) {
-	rz_agraph_reset(graph_of(core))
+	rz_agraph_reset(core.graph)
 }
 
 // Returns nil if the body is not valid. The text can contain "\n" as two characters.
@@ -76,19 +65,19 @@ rz_core_agraph_add_node :: proc "c" (core: ^Core, title, body: cstring) {
 	if !util.str_is_empty(text) {
 		text = cstring(util.rz_str_append(([^]u8)(text), "\n"))
 	}
-	rz_agraph_add_node(graph_of(core), title, text)
+	rz_agraph_add_node(core.graph, title, text)
 	util.free(rawptr(text))
 }
 
 @(export)
 rz_core_agraph_del_node :: proc "c" (core: ^Core, title: cstring) {
-	rz_agraph_del_node(graph_of(core), title)
+	rz_agraph_del_node(core.graph, title)
 }
 
 @(private = "file")
 find_edge_nodes :: proc "contextless" (core: ^Core, from, to: cstring) -> (from_node, to_node: ^Ascii_Node, ok: bool) {
-	from_node = rz_agraph_get_node(graph_of(core), from)
-	to_node = rz_agraph_get_node(graph_of(core), to)
+	from_node = rz_agraph_get_node(core.graph, from)
+	to_node = rz_agraph_get_node(core.graph, to)
 	ok = from_node != nil && to_node != nil
 	if !ok {
 		cons.rz_cons_printf(core.cons, "Node %s not found!\n", to if from_node != nil else from)
@@ -99,20 +88,20 @@ find_edge_nodes :: proc "contextless" (core: ^Core, from, to: cstring) -> (from_
 @(export)
 rz_core_agraph_add_edge :: proc "c" (core: ^Core, from, to: cstring) {
 	if from_node, to_node, ok := find_edge_nodes(core, from, to); ok {
-		rz_agraph_add_edge(graph_of(core), from_node, to_node)
+		rz_agraph_add_edge(core.graph, from_node, to_node)
 	}
 }
 
 @(export)
 rz_core_agraph_del_edge :: proc "c" (core: ^Core, from, to: cstring) {
 	if from_node, to_node, ok := find_edge_nodes(core, from, to); ok {
-		rz_agraph_del_edge(graph_of(core), from_node, to_node)
+		rz_agraph_del_edge(core.graph, from_node, to_node)
 	}
 }
 
 @(private = "file")
 print_ascii :: proc "contextless" (core: ^Core) {
-	graph := graph_of(core)
+	graph := core.graph
 	graph.can.linemode = c.int(config.rz_config_get_i(core.config, "graph.linemode"))
 	graph.can.color = c.int(config.rz_config_get_i(core.config, "scr.color"))
 	rz_agraph_set_title(graph, config.rz_config_get(core.config, "graph.title"))
@@ -121,14 +110,14 @@ print_ascii :: proc "contextless" (core: ^Core) {
 
 @(private = "file")
 print_sdb :: proc "contextless" (core: ^Core) {
-	text := util.sdb_querys(rz_agraph_get_sdb(graph_of(core)), nil, 0, "*")
+	text := util.sdb_querys(rz_agraph_get_sdb(core.graph), nil, 0, "*")
 	print_text(core, cstring(text))
 	util.free(text)
 }
 
 @(export)
 rz_core_agraph_print_interactive :: proc "c" (core: ^Core) {
-	graph := graph_of(core)
+	graph := core.graph
 	first := rz_agraph_get_first_node(graph)
 	if first == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core: this graph contains no nodes\n")
@@ -184,7 +173,7 @@ print_edge_dot :: proc "c" (from, to: ^Ascii_Node, user: rawptr) {
 
 @(private = "file")
 print_dot :: proc "contextless" (core: ^Core) {
-	graph := graph_of(core)
+	graph := core.graph
 	cons.rz_cons_printf(core.cons, DOT_HEADER, config.rz_config_get(core.config, "graph.font"))
 	rz_agraph_foreach(graph, print_node_dot, core.cons)
 	rz_agraph_foreach_edge(graph, print_edge_dot, core.cons)
@@ -215,7 +204,7 @@ print_edge_command :: proc "c" (from, to: ^Ascii_Node, user: rawptr) {
 
 @(private = "file")
 print_commands :: proc "contextless" (core: ^Core) {
-	graph := graph_of(core)
+	graph := core.graph
 	rz_agraph_foreach(graph, print_node_command, core.cons)
 	rz_agraph_foreach_edge(graph, print_edge_command, core.cons)
 }
@@ -229,7 +218,7 @@ print_graph_json :: proc "contextless" (core: ^Core) {
 	defer util.pj_free(pj)
 	util.pj_o(pj)
 	util.pj_ka(pj, "nodes")
-	rz_agraph_print_json(graph_of(core), pj)
+	rz_agraph_print_json(core.graph, pj)
 	util.pj_end(pj)
 	util.pj_end(pj)
 	cons.rz_cons_println(core.cons, cstring(util.pj_string(pj)))
@@ -262,7 +251,7 @@ print_edge_gml :: proc "c" (from, to: ^Ascii_Node, user: rawptr) {
 
 @(private = "file")
 print_gml :: proc "contextless" (core: ^Core) {
-	graph := graph_of(core)
+	graph := core.graph
 	print_text(core, "graph\n[\nhierarchic 1\nlabel \"\"\ndirected 1\n")
 	rz_agraph_foreach(graph, print_node_gml, core.cons)
 	rz_agraph_foreach_edge(graph, print_edge_gml, core.cons)
@@ -332,7 +321,7 @@ rz_core_agraph_apply :: proc "c" (core: ^Core, graph: ^util.Graph) -> c.bool {
 	if core == nil || core.graph == nil || graph == nil {
 		return false
 	}
-	target := graph_of(core)
+	target := core.graph
 	is_utf8 := config.rz_config_get_b(core.config, "scr.utf8")
 	if !rz_core_create_agraph_from_graph_at(target, graph, false, is_utf8) {
 		return false

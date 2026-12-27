@@ -13,17 +13,6 @@ import core "rz:core/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_new :: proc() -> ^core.Core ---
-	rz_core_free :: proc(core: ^core.Core) ---
-	rz_core_loadlibs :: proc(core: ^core.Core, kinds: u32) -> c.int ---
-	rz_core_file_open :: proc(state: ^core.Core, path: cstring, perm: c.int, address: u64) -> ^core.Core_File ---
-	rz_core_bin_load :: proc(core: ^core.Core, uri: cstring, base_address: u64) -> c.bool ---
-	rz_core_bin_update_arch_bits :: proc(core: ^core.Core) -> c.int ---
-	rz_core_analysis_everything :: proc(core: ^core.Core, experimental: c.bool, debug_handler: [^]u8) -> c.bool ---
-}
-
 // A file without any maps, for its bytes.
 Raw_File :: struct {
 	path: cstring,
@@ -115,16 +104,16 @@ load_file :: proc "contextless" (options: ^Diff_Options, state: ^core.Core, path
 	config.rz_config_set_b(settings, "cfg.debug", false)
 	config.rz_config_set_b(settings, "scr.prompt", false)
 	state.print.scr_prompt = false
-	file := rz_core_file_open(state, path, 0, 0)
+	file := core.rz_core_file_open(state, path, 0, 0)
 	if file == nil {
 		log_tool_error("rz-diff: error, cannot open file '%s'\n", path)
 		return false
 	}
-	if !rz_core_bin_load(state, nil, max(u64)) {
+	if !core.rz_core_bin_load(state, nil, max(u64)) {
 		log_tool_error("rz-diff: error, cannot load file '%s'\n", path)
 		return false
 	}
-	if rz_core_bin_update_arch_bits(state) == 0 {
+	if core.rz_core_bin_update_arch_bits(state) == 0 {
 		log_tool_error("rz-diff: error, cannot set architecture with bits\n")
 		return false
 	}
@@ -150,19 +139,19 @@ load_file :: proc "contextless" (options: ^Diff_Options, state: ^core.Core, path
 }
 
 // Loads a file like rizin, with the configuration of the options. Free the result with
-// rz_core_free().
+// core.rz_core_free().
 open_core :: proc "contextless" (options: ^Diff_Options, path: cstring) -> (state: ^core.Core, ok: bool) {
 	if options.is_verbose {
 		libc.fprintf(libc.stderr, "rz-diff: loading file '%s'\n", path)
 	}
-	state = rz_core_new()
+	state = core.rz_core_new()
 	if state == nil {
 		log_tool_error("rz-diff: error, cannot allocate core\n")
 		return
 	}
-	rz_core_loadlibs(state, max(u32))
+	core.rz_core_loadlibs(state, -1)
 	if !load_file(options, state, path) {
-		rz_core_free(state)
+		core.rz_core_free(state)
 		return nil, false
 	}
 	return state, true

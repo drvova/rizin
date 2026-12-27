@@ -52,7 +52,7 @@ open_stdin :: proc "contextless" (r: ^Rizin) -> bool {
 	}
 	uri := util.rz_str_newf("malloc://%d", length)
 	defer util.free(rawptr(uri))
-	r.file = rz_core_file_open(target, uri, r.permissions, r.map_address)
+	r.file = core.rz_core_file_open(target, uri, r.permissions, r.map_address)
 	if r.file == nil {
 		cons.rz_cons_flush(target.cons)
 		log_tool_error("[=] Cannot open '%s'\n", uri)
@@ -61,7 +61,7 @@ open_stdin :: proc "contextless" (r: ^Rizin) -> bool {
 	size := io.rz_io_fd_size(target.io, r.file.fd)
 	io.rz_io_map_new(target.io, r.file.fd, io.PERM_RWX, 0, r.map_address, size)
 	io.rz_io_write_at(target.io, r.map_address, data, c.size_t(length))
-	rz_core_block_read(target)
+	core.rz_core_block_read(target)
 	apply_architecture(r)
 	apply_assignments(r)
 	r.descriptor = io.rz_io_desc_get(target.io, r.file.fd)
@@ -113,7 +113,7 @@ load_remote_program :: proc "contextless" (r: ^Rizin) {
 			} else {
 				util.free(rawptr(absolute))
 			}
-			rz_core_bin_load(target, nil, address)
+			core.rz_core_bin_load(target, nil, address)
 		}
 		return
 	}
@@ -141,9 +141,9 @@ load_remote_program :: proc "contextless" (r: ^Rizin) {
 			return
 		}
 		replace_text(&descriptor.name, util.rz_str_dup(r.downloaded_path))
-		rz_core_bin_load(target, nil, address)
+		core.rz_core_bin_load(target, nil, address)
 	case is_local:
-		rz_core_bin_load(target, path, address_of(target, address, path))
+		core.rz_core_bin_load(target, path, address_of(target, address, path))
 	case !is_remote:
 		name := util.rz_file_basename(path)
 		if !util.rz_file_exists(name) || bool(util.rz_file_is_directory(name)) {
@@ -152,7 +152,7 @@ load_remote_program :: proc "contextless" (r: ^Rizin) {
 		absolute := cstring(util.rz_file_abspath(name))
 		if absolute != nil {
 			replace_text(&descriptor.name, absolute)
-			rz_core_bin_load(target, nil, address_of(target, address, absolute))
+			core.rz_core_bin_load(target, nil, address_of(target, address, absolute))
 		}
 	}
 }
@@ -177,7 +177,7 @@ open_with_backend :: proc "contextless" (r: ^Rizin) {
 	if r.backend != "winkd" {
 		r.permissions = io.PERM_RX
 	}
-	r.file = rz_core_file_open(target, r.path, r.permissions, r.map_address)
+	r.file = core.rz_core_file_open(target, r.path, r.permissions, r.map_address)
 	if r.file != nil {
 		r.descriptor = io.rz_io_desc_get(target.io, r.file.fd)
 	}
@@ -217,10 +217,10 @@ set_program_uri :: proc "contextless" (r: ^Rizin) {
 // Opens the file at the path, or creates it if it has to be written.
 @(private = "file")
 open_or_create :: proc "contextless" (r: ^Rizin) {
-	r.file = rz_core_file_open(r.target, r.path, r.permissions, r.map_address)
+	r.file = core.rz_core_file_open(r.target, r.path, r.permissions, r.map_address)
 	if r.file == nil && r.permissions & io.PERM_W != 0 {
 		r.permissions |= PERM_CREATE
-		r.file = rz_core_file_open(r.target, r.path, r.permissions, r.map_address)
+		r.file = core.rz_core_file_open(r.target, r.path, r.permissions, r.map_address)
 	}
 	if r.permissions & PERM_CREATE != 0 {
 		if r.file != nil {
@@ -248,7 +248,7 @@ load_file :: proc "contextless" (r: ^Rizin) {
 		size := io.rz_io_desc_size(descriptor)
 		io.rz_io_map_new(target.io, descriptor.fd, r.permissions, 0, r.map_address, size)
 		if r.bin_loading == .Structures {
-			rz_core_bin_load_structs(target, descriptor.name)
+			core.rz_core_bin_load_structs(target, descriptor.name)
 		}
 		return
 	}
@@ -256,7 +256,7 @@ load_file :: proc "contextless" (r: ^Rizin) {
 	if target.file != nil && descriptor != nil && descriptor.fd == target.file.fd && descriptor.name != nil {
 		path = descriptor.name
 	}
-	rz_core_bin_load(target, path, r.base_address)
+	core.rz_core_bin_load(target, path, r.base_address)
 	loaded := binary.rz_bin_cur(target.bin)
 	has_format := loaded != nil && loaded.o != nil && loaded.o.info != nil && loaded.o.info.type != nil
 	if !has_format && r.base_address != NO_OPTION_ADDRESS {
@@ -275,8 +275,8 @@ load_mapped_information :: proc "contextless" (r: ^Rizin) {
 		return
 	}
 	options: binary.Bin_Options
-	rz_core_bin_options_init(target, &options, descriptor.fd, r.map_address, 0)
-	rz_core_bin_apply_all_info(target, binary.rz_bin_open_io(target.bin, &options))
+	core.rz_core_bin_options_init(target, &options, descriptor.fd, r.map_address, 0)
+	core.rz_core_bin_apply_all_info(target, binary.rz_bin_open_io(target.bin, &options))
 }
 
 // Opens the program of the profile, if there are no arguments, or all files of the
@@ -290,9 +290,9 @@ open_files :: proc "contextless" (r: ^Rizin) -> bool {
 			log_tool_error("Missing file to open\n")
 			return false
 		}
-		r.file = rz_core_file_open(target, r.path, r.permissions, r.map_address)
+		r.file = core.rz_core_file_open(target, r.path, r.permissions, r.map_address)
 		if r.file != nil {
-			is_loaded = bool(rz_core_bin_load(target, r.path, r.base_address))
+			is_loaded = bool(core.rz_core_bin_load(target, r.path, r.base_address))
 		}
 	}
 	if r.next_argument < r.argc {
@@ -320,7 +320,7 @@ open_files :: proc "contextless" (r: ^Rizin) -> bool {
 start_program :: proc "contextless" (r: ^Rizin) {
 	target := r.target
 	debugger := target.dbg
-	r.file = rz_core_file_open(target, r.path, r.permissions, r.map_address)
+	r.file = core.rz_core_file_open(target, r.path, r.permissions, r.map_address)
 	if r.file != nil {
 		debug.rz_debug_use(debugger, r.backend)
 	}
@@ -334,11 +334,11 @@ start_program :: proc "contextless" (r: ^Rizin) {
 		if has_address && bool(debugger.verbose) {
 			libc.fprintf(libc.stderr, "Using 0x%llx\n", r.base_address)
 		}
-		if rz_core_bin_load(target, r.path, r.base_address) {
+		if core.rz_core_bin_load(target, r.path, r.base_address) {
 			describe_loaded_program(target)
 		}
 	}
-	rz_core_debug_map_update_flags(target)
+	core.rz_core_debug_map_update_flags(target)
 	thumb := reg.rz_reg_get(debugger.reg, "thumb", c.int(reg.Register_Type.Any))
 	if thumb != nil && reg.rz_reg_get_value(debugger.reg, thumb) != 0 {
 		config.rz_config_set_i(target.config, "asm.bits", 16)
@@ -371,7 +371,7 @@ seek_to_entry :: proc "contextless" (target: ^core.Core, object: ^binary.Bin_Obj
 	} else {
 		address = binary.rz_bin_get_first_entrypoint(object)
 	}
-	rz_core_seek(target, address, true)
+	core.rz_core_seek(target, address, true)
 }
 
 // Asks whether to run "<file>.rz", if there is one.
@@ -405,7 +405,7 @@ prepare_opened_file :: proc "contextless" (r: ^Rizin) {
 	}
 	descriptor := r.descriptor
 	if r.map_address != 0 {
-		rz_core_seek(target, r.map_address, true)
+		core.rz_core_seek(target, r.map_address, true)
 	}
 	apply_architecture(r)
 	apply_assignments(r)
@@ -416,7 +416,7 @@ prepare_opened_file :: proc "contextless" (r: ^Rizin) {
 		descriptor.plugin != nil &&
 		(bool(descriptor.plugin.isdbg) || r.debug_mode == .Backend && descriptor.plugin.name == "dmp")
 	if is_debugged {
-		rz_core_setup_debugger(target, r.backend, r.base_address == NO_OPTION_ADDRESS)
+		core.rz_core_setup_debugger(target, r.backend, r.base_address == NO_OPTION_ADDRESS)
 	}
 	object := binary.rz_bin_cur_object(target.bin)
 	if !is_debugged && object != nil && object.regstate == nil {
@@ -429,9 +429,9 @@ prepare_opened_file :: proc "contextless" (r: ^Rizin) {
 	}
 	seek_to_option(r)
 	if r.is_whole_file && descriptor != nil {
-		rz_core_block_size(target, u32(io.rz_io_desc_size(descriptor)))
+		core.rz_core_block_size(target, u32(io.rz_io_desc_size(descriptor)))
 	}
-	rz_core_seek(target, target.offset, true)
+	core.rz_core_seek(target, target.offset, true)
 	apply_assignments(r)
 	util.rz_spaces_set(&target.flags.spaces, nil)
 	run_script_of_file(r)

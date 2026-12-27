@@ -331,7 +331,7 @@ list_bin_plugins :: proc "contextless" (tool: ^Bin_Tool, name: cstring) -> bool 
 	}
 	state: core.Command_Output
 	rz_cmd_state_output_init(&state, mode, nil)
-	rz_core_bin_plugins_print(tool.bin, &state, tool.cons)
+	core.rz_core_bin_plugins_print(tool.bin, &state, tool.cons)
 	rz_cmd_state_output_print(&state, tool.cons)
 	cons.rz_cons_flush(tool.cons)
 	rz_cmd_state_output_fini(&state)
@@ -373,7 +373,7 @@ run_query :: proc "contextless" (tool: ^Bin_Tool) {
 	}
 }
 
-// Mirrors the RZ_CORE_BIN_ACC_* bits for rz_core_bin_print().
+// Mirrors the RZ_CORE_BIN_ACC_* bits for core.rz_core_bin_print().
 @(private = "file")
 information_mask :: proc "contextless" (actions: u64) -> (mask: u32) {
 	Information :: struct {
@@ -453,7 +453,7 @@ end_bin_output :: proc "contextless" (tool: ^Bin_Tool, all, state: ^core.Command
 print_bin_archs :: proc "contextless" (tool: ^Bin_Tool, all: ^core.Command_Output) {
 	mode: core.Output_Mode = .Table if tool.mode == .Standard else tool.mode
 	state := begin_bin_output(tool, all, mode, "Archs", "archs")
-	rz_core_bin_archs_print(tool, tool.bin, &state)
+	core.rz_core_bin_archs_print(tool, tool.bin, &state)
 	end_bin_output(tool, all, &state)
 }
 
@@ -461,7 +461,7 @@ print_bin_archs :: proc "contextless" (tool: ^Bin_Tool, all: ^core.Command_Outpu
 print_class_sources :: proc "contextless" (tool: ^Bin_Tool, all: ^core.Command_Output) {
 	state := begin_bin_output(tool, all, tool.mode, "Classes source", "classes source")
 	if file := binary.rz_bin_cur(tool.bin); file != nil {
-		rz_core_bin_class_as_source_print(tool, file, nil)
+		core.rz_core_bin_class_as_source_print(tool, file, nil)
 	}
 	end_bin_output(tool, all, &state)
 }
@@ -528,8 +528,8 @@ print_bin_information :: proc "contextless" (tool: ^Bin_Tool, file: ^binary.Bin_
 	set_from_environment(tool.config, "RZ_BIN_PREFIX", "bin.prefix")
 
 	filter := core.Bin_Filter{tool.address, tool.name}
-	rz_core_bin_apply_config(tool, file)
-	rz_core_bin_print(tool, file, information_mask(tool.actions), &filter, &state, checksums)
+	core.rz_core_bin_apply_config(tool, file)
+	core.rz_core_bin_print(tool, file, transmute(core.Bin_Information)information_mask(tool.actions), &filter, &state, checksums)
 	if tool.actions & binary.BIN_REQ_CLASSES_SOURCES != 0 {
 		print_class_sources(tool, &state)
 	}
@@ -546,12 +546,12 @@ print_bin_information :: proc "contextless" (tool: ^Bin_Tool, file: ^binary.Bin_
 
 @(private = "file")
 run_on_bin :: proc "contextless" (tool: ^Bin_Tool) -> c.int {
-	opened := rz_core_file_open(tool, tool.path, io.PERM_R, 0)
+	opened := core.rz_core_file_open(tool, tool.path, io.PERM_R, 0)
 	if opened == nil {
 		libc.fprintf(libc.stderr, "rz_core: Cannot open file '%s'\n", tool.path)
 		return 1
 	}
-	defer rz_core_file_close(opened)
+	defer core.rz_core_file_close(opened)
 	descriptor := io.rz_io_fd_get_current(tool.io)
 	if descriptor == -1 {
 		libc.fprintf(libc.stderr, "rz_core: Cannot open file '%s'\n", tool.path)
@@ -563,7 +563,7 @@ run_on_bin :: proc "contextless" (tool: ^Bin_Tool) -> c.int {
 		return 1
 	}
 	// Selects a binary inside of the file if the options select none.
-	rz_core_bin_update_arch_bits(tool)
+	core.rz_core_bin_update_arch_bits(tool)
 	if tool.base_address != NO_ADDRESS {
 		binary.rz_bin_set_baddr(tool.bin, tool.base_address)
 	}
@@ -679,7 +679,7 @@ rz_main_rz_bin :: proc "c" (argc: c.int, argv: [^]cstring) -> c.int {
 		load_address = NO_ADDRESS,
 		address      = NO_ADDRESS,
 	}
-	rz_core_init(&tool)
-	defer rz_core_fini(&tool)
+	core.rz_core_init(&tool)
+	defer core.rz_core_fini(&tool)
 	return run_bin_tool(&tool, argc, argv)
 }

@@ -13,11 +13,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_print_hexdump :: proc(core: ^Core, addr: u64, bytes: [^]u8, length, base, step: c.int, zoom_size: c.size_t) ---
-}
-
 // Returns a chunk of which only the header is set if the rest is not mapped.
 @(private = "file")
 read_partial_chunk :: proc "contextless" (io_handle: ^io.Io, addr: u64, layout: ^Glibc_Layout) -> (chunk: Glibc_Chunk) {
@@ -31,7 +26,7 @@ read_partial_chunk :: proc "contextless" (io_handle: ^io.Io, addr: u64, layout: 
 @(export)
 rz_heap_get_chunk_at_addr :: proc "c" (core: ^Core, addr: u64) -> ^Glibc_Chunk {
 	layout := glibc_target_layout(core)
-	chunk := glibc_new(Glibc_Chunk)
+	chunk := new_zeroed(Glibc_Chunk)
 	if chunk != nil {
 		chunk^ = read_partial_chunk(core.io, addr, &layout)
 	}
@@ -42,7 +37,7 @@ rz_heap_get_chunk_at_addr :: proc "c" (core: ^Core, addr: u64) -> ^Glibc_Chunk {
 @(export)
 rz_heap_chunk :: proc "c" (core: ^Core, addr: u64) -> ^Glibc_Chunk_Info {
 	layout := glibc_target_layout(core)
-	info := glibc_new(Glibc_Chunk_Info)
+	info := new_zeroed(Glibc_Chunk_Info)
 	if info == nil {
 		return nil
 	}
@@ -335,7 +330,7 @@ start_walk :: proc "contextless" (
 		}
 	}
 	if heap.start == max(u64) || heap.end == max(u64) || walk.first_chunk == max(u64) {
-		glibc_log_error("core: no heap section\n")
+		heap_log_error("core: no heap section\n")
 		return walk, false
 	}
 	walk.heap_start = heap.start

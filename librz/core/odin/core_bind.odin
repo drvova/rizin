@@ -15,10 +15,7 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_core_cmd0 :: proc(core: ^Core, command: cstring) -> c.int ---
-	rz_core_cmd_str :: proc(core: ^Core, command: cstring) -> cstring ---
 	rz_core_cmd_strf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> cstring ---
-	rz_core_cmdf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> c.int ---
 }
 
 // Runs cmd.bp and the command of the breakpoint and shows their output immediately.
@@ -96,7 +93,7 @@ flags_at :: proc "c" (user: rawptr, addr: u64) -> ^util.List {
 
 @(private = "file")
 apply_bin_info :: proc "c" (user, file: rawptr, mask: u32) -> c.bool {
-	return rz_core_bin_apply_info((^Core)(user), (^binary.Bin_File)(file), mask)
+	return rz_core_bin_apply_info((^Core)(user), (^binary.Bin_File)(file), transmute(Bin_Information)mask)
 }
 
 @(private = "file")

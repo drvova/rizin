@@ -255,7 +255,7 @@ add_score :: proc "contextless" (basefind: ^Basefind, candidate: u64, score: u32
 		return false
 	}
 	entry^ = {candidate, score}
-	when SEARCH_DEBUG_MESSAGES {
+	when BUILD_DEBUG {
 		util.rz_log(
 			#procedure,
 			#file,

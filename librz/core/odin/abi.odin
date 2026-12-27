@@ -278,7 +278,7 @@ Core :: struct {
 	egg:                 ^egg.Egg,
 	crypto:              ^crypto.Crypto,
 	// RzAGraph
-	graph:               rawptr,
+	graph:               ^Ascii_Graph,
 	cmdqueue:            cstring,
 	lastcmd:             cstring,
 	is_lastcmd:          c.bool,
@@ -595,3 +595,6 @@ Statistics :: struct {
 text_or_empty :: proc "contextless" (text: cstring) -> cstring {
 	return text if text != nil else ""
 }
+
+// Enables messages like RZ_LOG_DEBUG(). Mirrors RZ_BUILD_DEBUG in rz_userconf.h.
+BUILD_DEBUG :: #config(RZ_BUILD_DEBUG, false)

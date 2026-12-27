@@ -435,7 +435,7 @@ log_warning :: proc "contextless" (message: cstring) {
 	util.rz_log(#procedure, #file, #line, .Warn, nil, "%s", message)
 }
 
-glibc_log_error :: proc "contextless" (message: cstring) {
+heap_log_error :: proc "contextless" (message: cstring) {
 	util.rz_log(#procedure, #file, #line, .Error, nil, "%s", message)
 }
 
@@ -460,7 +460,7 @@ rz_heap_resolve_main_arena :: proc "c" (core: ^Core, m_arena: ^u64) -> c.bool {
 	}
 	heap, has_heap := glibc_find_heap(core)
 	if !has_heap {
-		glibc_log_error("core: no heap section\n")
+		heap_log_error("core: no heap section\n")
 		return false
 	}
 	if data.has_symbol {
@@ -553,8 +553,8 @@ append_arena :: proc "contextless" (
 	next: u64,
 	ok: bool,
 ) {
-	arena := glibc_new(Glibc_Arena)
-	item := glibc_new(Glibc_Arena_Item)
+	arena := new_zeroed(Glibc_Arena)
+	item := new_zeroed(Glibc_Arena_Item)
 	if arena == nil || item == nil || !glibc_load_arena(core, addr, arena, layout) {
 		util.free(arena)
 		util.free(item)
@@ -611,7 +611,7 @@ rz_heap_get_arena :: proc "c" (core: ^Core, m_state: u64) -> ^Glibc_Arena {
 	if !glibc_is_arena(core, main_arena, addr, &layout) {
 		return nil
 	}
-	arena := glibc_new(Glibc_Arena)
+	arena := new_zeroed(Glibc_Arena)
 	if arena != nil && !glibc_load_arena(core, addr, arena, &layout) {
 		util.free(arena)
 		return nil

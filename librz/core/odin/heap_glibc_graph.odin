@@ -12,40 +12,12 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-// Mirrors the first fields of RzAGraph.
-Heap_Graph :: struct {
-	console:     ^cons.Cons,
-	canvas:      ^cons.Canvas,
-	graph:       rawptr,
-	curnode:     rawptr,
-	title:       cstring,
-	db:          rawptr,
-	nodes:       rawptr,
-	dummy_nodes: rawptr,
-	layout:      c.int,
-}
-
-#assert(offset_of(Heap_Graph, layout) == 64)
-
-// RzANode
-Heap_Graph_Node :: distinct rawptr
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_agraph_new :: proc(canvas: ^cons.Canvas, console: ^cons.Cons) -> ^Heap_Graph ---
-	rz_agraph_free :: proc(graph: ^Heap_Graph) ---
-	rz_agraph_set_title :: proc(graph: ^Heap_Graph, title: cstring) ---
-	rz_agraph_add_node :: proc(graph: ^Heap_Graph, title, body: cstring) -> Heap_Graph_Node ---
-	rz_agraph_add_edge :: proc(graph: ^Heap_Graph, from, to: Heap_Graph_Node) ---
-	rz_agraph_print :: proc(graph: ^Heap_Graph) ---
-}
-
 // Two of the lines of a node and an address each fit.
 @(private = "file")
 Node_Text :: [96]u8
 
 @(private = "file")
-new_graph :: proc "contextless" (core: ^Core, w, h: c.int) -> ^Heap_Graph {
+new_graph :: proc "contextless" (core: ^Core, w, h: c.int) -> ^Ascii_Graph {
 	canvas := cons.rz_cons_canvas_new(w, h, core.cons)
 	if canvas == nil {
 		return nil
@@ -169,11 +141,11 @@ print_list :: proc "contextless" (
 
 @(private = "file")
 add_bin_node :: proc "contextless" (
-	graph: ^Heap_Graph,
+	graph: ^Ascii_Graph,
 	title_format: cstring,
 	addr: u64,
 	link: Chunk_Link,
-) -> Heap_Graph_Node {
+) -> ^Ascii_Node {
 	title, body: Node_Text
 	util.rz_snprintf(raw_data(&title), size_of(title), title_format, addr)
 	// The list is followed backwards
@@ -182,7 +154,7 @@ add_bin_node :: proc "contextless" (
 }
 
 @(private = "file")
-connect_both :: proc "contextless" (graph: ^Heap_Graph, first, second: Heap_Graph_Node) {
+connect_both :: proc "contextless" (graph: ^Ascii_Graph, first, second: ^Ascii_Node) {
 	rz_agraph_add_edge(graph, first, second)
 	rz_agraph_add_edge(graph, second, first)
 }
@@ -199,7 +171,7 @@ print_list_graph :: proc "contextless" (
 		return false
 	}
 	defer rz_agraph_free(graph)
-	graph.canvas.color = heap_config_int(core, "scr.color")
+	graph.can.color = heap_config_int(core, "scr.color")
 
 	link := read_link(core, head, .Backward, layout) or_return
 	first_node := add_bin_node(graph, "bin @ 0x%llx\n", head, link)
@@ -267,7 +239,7 @@ print_bin_list :: proc "contextless" (
 	}
 	heap, has_heap := glibc_find_heap(core)
 	if !has_heap {
-		glibc_log_error("core: no heap section\n")
+		heap_log_error("core: no heap section\n")
 		return false
 	}
 	bounds := Glibc_Chunk_Bounds {
@@ -355,7 +327,7 @@ glibc_print_bin_lists :: proc "contextless" (
 }
 
 @(private = "file")
-add_chunk_node :: proc "contextless" (graph: ^Heap_Graph, item: ^Glibc_Chunk_Item) -> Heap_Graph_Node {
+add_chunk_node :: proc "contextless" (graph: ^Ascii_Graph, item: ^Glibc_Chunk_Item) -> ^Ascii_Node {
 	title, body: Node_Text
 	util.rz_snprintf(raw_data(&title), size_of(title), "  Malloc chunk @ 0x%llx ", item.addr)
 	util.rz_snprintf(raw_data(&body), size_of(body), "size: 0x%llx status: %s\n", item.size, item.status)
@@ -371,13 +343,13 @@ glibc_print_chunk_graph :: proc "contextless" (core: ^Core, chunks: ^util.List, 
 		return false
 	}
 	defer rz_agraph_free(graph)
-	graph.canvas.linemode = heap_config_int(core, "graph.linemode")
-	graph.canvas.color = heap_config_int(core, "scr.color")
+	graph.can.linemode = heap_config_int(core, "graph.linemode")
+	graph.can.color = heap_config_int(core, "scr.color")
 	core.cons.use_utf8 = config.rz_config_get_i(core.config, "scr.utf8") != 0
 	graph.layout = heap_config_int(core, "graph.layout")
 	rz_agraph_set_title(graph, "Heap Layout")
 
-	previous: Heap_Graph_Node
+	previous: ^Ascii_Node
 	for node := chunks.head; node != nil; node = node.next {
 		current := add_chunk_node(graph, (^Glibc_Chunk_Item)(node.val))
 		if previous != nil {

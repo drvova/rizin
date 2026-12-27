@@ -85,9 +85,9 @@ save_project_at_end :: proc "contextless" (target: ^core.Core, flags: Quit_Flags
 	if !is_saved {
 		return true
 	}
-	error := rz_project_save_file(target, project, config.rz_config_get_b(target.config, "prj.compress"))
-	if error != 0 {
-		log_tool_error("Failed to save project: %s\n", rz_project_err_message(error))
+	error := core.rz_project_save_file(target, project, config.rz_config_get_b(target.config, "prj.compress"))
+	if error != .Success {
+		log_tool_error("Failed to save project: %s\n", core.rz_project_err_message(error))
 		return false
 	}
 	return true
@@ -98,13 +98,13 @@ save_project_at_end :: proc "contextless" (target: ^core.Core, flags: Quit_Flags
 @(private = "file")
 confirm_end :: proc "contextless" (target: ^core.Core, is_debugged, is_input_at_end: bool) -> bool {
 	flags := transmute(Quit_Flags)target.num.value
-	if rz_core_task_running_tasks_count(&target.tasks) > 0 {
+	if core.rz_core_task_running_tasks_count(&target.tasks) > 0 {
 		if !is_answered_with_yes(target, 'y', "There are running background tasks. Do you want to kill them? (Y/n)") &&
 		   !is_input_at_end {
 			return false
 		}
-		rz_core_task_break_all(&target.tasks)
-		rz_core_task_join(&target.tasks, target.tasks.main_task, -1)
+		core.rz_core_task_break_all(&target.tasks)
+		core.rz_core_task_join(&target.tasks, target.tasks.main_task, -1)
 	}
 	if !save_project_at_end(target, flags) && !is_input_at_end {
 		return false
@@ -138,7 +138,7 @@ run_rizin_prompt :: proc "contextless" (r: ^Rizin) -> c.int {
 	if config.rz_config_get_i(settings, "scr.prompt") != 0 &&
 	   r.uses_rc &&
 	   config.rz_config_get_i(settings, "cfg.fortunes") != 0 {
-		rz_core_fortune_print_random(target)
+		core.rz_core_fortune_print_random(target)
 		cons.rz_cons_flush(target.cons)
 	}
 	if r.is_quiet {
@@ -151,13 +151,13 @@ run_rizin_prompt :: proc "contextless" (r: ^Rizin) -> c.int {
 		cons.rz_cons_zero(target.cons)
 	}
 	if r.seek_address != NO_OPTION_ADDRESS {
-		rz_core_seek(target, r.seek_address, true)
+		core.rz_core_seek(target, r.seek_address, true)
 	}
 	util.rz_spaces_set(&target.flags.spaces, nil)
 	for {
 		util.free(rawptr(target.cmdqueue))
 		target.cmdqueue = nil
-		rz_core_prompt_loop(target)
+		core.rz_core_prompt_loop(target)
 		// Without any command and terminal the input is at its end: nobody will answer the
 		// questions, asking them again would never end.
 		is_input_at_end := target.cmdqueue == nil && !posix.isatty(posix.STDIN_FILENO)

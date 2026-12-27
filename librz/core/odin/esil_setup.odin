@@ -16,12 +16,6 @@ import io "rz:io/odin"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cmd/cmd.c
-	rz_core_cmdf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> c.int ---
-}
-
 // The key of the file descriptor of the stack in the database of the core.
 @(private = "file")
 STACK_FD_KEY :: "aeim.fd"

@@ -180,7 +180,7 @@ rz_core_deps = [
 
 if use_odin
   subdir('odin')
-  c_sources = [rz_core_odin]
+  c_sources = [rz_core_odin, 'core_plugins.c']
   foreach source : rz_core_sources
     if source not in rz_core_ported_sources
       c_sources += source

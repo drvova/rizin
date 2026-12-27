@@ -8,10 +8,6 @@ import "core:c"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-// Enables messages like RZ_LOG_DEBUG(). Mirrors RZ_BUILD_DEBUG in rz_userconf.h.
-@(private)
-SEARCH_DEBUG_MESSAGES :: #config(RZ_BUILD_DEBUG, false)
-
 // Visits the values of a list: `node := list.head; for x in next_list_value(&node, ^X)`.
 // The node of the current value may be deleted in the loop.
 @(private)

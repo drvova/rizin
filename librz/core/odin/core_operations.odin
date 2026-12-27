@@ -15,13 +15,6 @@ import io "rz:io/odin"
 import syscall "rz:syscall/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg args: ..any) ---
-}
-
 // Permissions of files which the editor creates
 @(private = "file")
 FILE_MODE :: 0o644

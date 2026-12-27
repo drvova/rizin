@@ -13,13 +13,6 @@ import hash "rz:hash/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg names: ..any) ---
-}
-
 // Returns the digests of a part of the file by the names of their algorithms,
 // or nil if there is not enough memory. Unknown algorithms are left out.
 @(export)

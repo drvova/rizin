@@ -8,16 +8,7 @@ package rz_main
 import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
-import cons "rz:cons/odin"
-import core "rz:core/odin"
 import util "rz:util/odin"
-
-@(default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_init :: proc(state: ^core.Command_Output, mode: core.Output_Mode, target: ^core.Core) -> c.bool ---
-	rz_cmd_state_output_fini :: proc(state: ^core.Command_Output) ---
-	rz_cmd_state_output_print :: proc(state: ^core.Command_Output, console: ^cons.Cons) ---
-}
 
 // Mirrors Color_CYAN of rz_cons.h, in which the help prints its titles.
 TITLE_COLOR :: "\x1b[36m"

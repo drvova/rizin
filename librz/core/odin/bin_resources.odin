@@ -11,13 +11,6 @@ import cons "rz:cons/odin"
 import flag "rz:flag/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg names: ..any) ---
-}
-
 @(private = "file")
 resource_key :: proc "contextless" (buffer: ^[64]u8, index: c.int, field: cstring) -> cstring {
 	util.snprintf(&buffer[0], len(buffer), "resource.%d%s", index, field)

@@ -48,7 +48,7 @@ list_bins :: proc "contextless" (io_handle: ^io.Io, tcache: ^Glibc_Tcache, layou
 		return nil
 	}
 	for index in 0 ..< layout.tcache_bin_count {
-		bin := glibc_new(Glibc_Bin)
+		bin := new_zeroed(Glibc_Bin)
 		if bin == nil {
 			util.rz_list_free(bins)
 			return nil

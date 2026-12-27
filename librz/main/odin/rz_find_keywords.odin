@@ -15,17 +15,6 @@ import io "rz:io/odin"
 import search "rz:search/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_new :: proc() -> ^core.Core ---
-	rz_core_free :: proc(core: ^core.Core) ---
-	rz_core_loadlibs :: proc(core: ^core.Core, kinds: u32) -> c.int ---
-	rz_core_file_open :: proc(core: ^core.Core, path: cstring, perm: c.int, address: u64) -> rawptr ---
-	rz_core_bin_load :: proc(core: ^core.Core, uri: cstring, base_address: u64) -> c.bool ---
-	rz_core_seek :: proc(core: ^core.Core, address: u64, read_block: c.bool) -> c.bool ---
-	rz_core_cmd_str :: proc(core: ^core.Core, command: cstring) -> [^]u8 ---
-}
-
 // Number of bytes which the option -X prints for a hit.
 @(private = "file")
 DUMP_SIZE :: 78
@@ -139,7 +128,7 @@ run_shell_command :: proc "contextless" (scan: ^Scan) {
 
 @(private = "file")
 run_rizin_command :: proc "contextless" (scan: ^Scan, address: u64) {
-	rz_core_seek(scan.core, address, true)
+	core.rz_core_seek(scan.core, address, true)
 	output := rz_core_cmd_str(scan.core, scan.options.rizin_command)
 	defer util.free(output)
 	if output != nil {
@@ -247,21 +236,21 @@ add_keywords :: proc "contextless" (options: ^Find_Options, finder: ^search.Sear
 // Returns false after an error message. The core opens the file again for the option -R.
 @(private = "file")
 open_command_core :: proc "contextless" (path: cstring) -> (opened: ^core.Core, ok: bool) {
-	opened = rz_core_new()
+	opened = core.rz_core_new()
 	if opened == nil {
 		libc.fprintf(libc.stderr, "Cannot allocate core for rizin command execution\n")
 		return
 	}
-	rz_core_loadlibs(opened, max(u32))
+	core.rz_core_loadlibs(opened, -1)
 	config.rz_config_set_b(opened.config, "scr.interactive", false)
 	config.rz_config_set_b(opened.config, "scr.prompt", false)
 	config.rz_config_set_b(opened.config, "cfg.debug", false)
-	if rz_core_file_open(opened, path, io.PERM_R, 0) == nil {
+	if core.rz_core_file_open(opened, path, io.PERM_R, 0) == nil {
 		libc.fprintf(libc.stderr, "Cannot open file '%s' in core for rizin command\n", path)
-		rz_core_free(opened)
+		core.rz_core_free(opened)
 		return nil, false
 	}
-	rz_core_bin_load(opened, nil, max(u64))
+	core.rz_core_bin_load(opened, nil, max(u64))
 	return opened, true
 }
 
@@ -334,7 +323,7 @@ search_contents :: proc "contextless" (options: ^Find_Options, input: Find_Input
 	if options.rizin_command != nil {
 		scan.core = open_command_core(input.path) or_return
 	}
-	defer rz_core_free(scan.core)
+	defer core.rz_core_free(scan.core)
 
 	// Also opened for the other modes, to report what is wrong with the file.
 	bin := binary.rz_bin_new()

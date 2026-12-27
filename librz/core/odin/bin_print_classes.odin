@@ -12,13 +12,6 @@ import cons "rz:cons/odin"
 import flag "rz:flag/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg names: ..any) ---
-}
-
 @(private = "file")
 flags_to_json :: proc "contextless" (pj: ^util.Pj, flags: u64) {
 	if flags != 0 {
@@ -116,7 +109,7 @@ rz_core_bin_class_fields_print :: proc "c" (
 		if name != nil && !has_name(class, name) {
 			continue
 		}
-		for node := bin_first_node(class.fields); node != nil; node = node.next {
+		for node := first_node(class.fields); node != nil; node = node.next {
 			print_class_field(core, class, (^binary.Bin_Class_Field)(node.val), index, state)
 			index += 1
 		}
@@ -195,7 +188,7 @@ rz_core_bin_class_methods_print :: proc "c" (
 		if name != nil && !has_name(class, name) {
 			continue
 		}
-		for node := bin_first_node(class.methods); node != nil; node = node.next {
+		for node := first_node(class.methods); node != nil; node = node.next {
 			print_method(core, class, (^binary.Bin_Symbol)(node.val), index, state)
 			index += 1
 		}
@@ -212,7 +205,7 @@ Address_Range :: struct {
 @(private = "file")
 method_range :: proc "contextless" (class: ^binary.Bin_Class) -> Address_Range {
 	range := Address_Range{max(u64), 0}
-	for node := bin_first_node(class.methods); node != nil; node = node.next {
+	for node := first_node(class.methods); node != nil; node = node.next {
 		method := (^binary.Bin_Symbol)(node.val)
 		if method.vaddr != 0 {
 			range.start = min(range.start, method.vaddr)
@@ -247,7 +240,7 @@ rz_core_bin_class_apply_print :: proc "c" (core: ^Core, name: cstring, address: 
 	start := method_range(found).start
 	util.rz_spaces_push(&core.flags.spaces, "classes")
 	defer util.rz_spaces_pop(&core.flags.spaces)
-	for node := bin_first_node(found.methods); node != nil; node = node.next {
+	for node := first_node(found.methods); node != nil; node = node.next {
 		method := (^binary.Bin_Symbol)(node.val)
 		flag_name := rz_core_bin_method_build_flag_name(found, method)
 		if flag_name == nil {
@@ -269,7 +262,7 @@ class_to_json :: proc "contextless" (pj: ^util.Pj, class: ^binary.Bin_Class) {
 		util.pj_ks(pj, "super", class.super)
 	}
 	util.pj_ka(pj, "methods")
-	for node := bin_first_node(class.methods); node != nil; node = node.next {
+	for node := first_node(class.methods); node != nil; node = node.next {
 		method := (^binary.Bin_Symbol)(node.val)
 		util.pj_o(pj)
 		util.pj_ks(pj, "name", method.name)
@@ -279,7 +272,7 @@ class_to_json :: proc "contextless" (pj: ^util.Pj, class: ^binary.Bin_Class) {
 	}
 	util.pj_end(pj)
 	util.pj_ka(pj, "fields")
-	for node := bin_first_node(class.fields); node != nil; node = node.next {
+	for node := first_node(class.fields); node != nil; node = node.next {
 		field := (^binary.Bin_Class_Field)(node.val)
 		util.pj_o(pj)
 		util.pj_ks(pj, "name", field.name)

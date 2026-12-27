@@ -14,13 +14,6 @@ import core "rz:core/odin"
 import flag "rz:flag/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_free :: proc(core: ^core.Core) ---
-	rz_core_theme_load :: proc(core: ^core.Core, name: cstring) -> c.bool ---
-	rz_core_analysis_function_add :: proc(core: ^core.Core, name: cstring, address: u64, recursively: c.bool) -> c.bool ---
-}
-
 @(private = "file")
 report_progress :: proc "c" (left, matches: c.size_t, user: rawptr) -> c.bool {
 	state := (^core.Core)(user)
@@ -380,7 +373,7 @@ add_functions :: proc "contextless" (options: ^Diff_Options, states: [2]^core.Co
 diff_functions :: proc "contextless" (options: ^Diff_Options) -> bool {
 	states: [2]^core.Core
 	defer for state in states {
-		rz_core_free(state)
+		core.rz_core_free(state)
 	}
 	for path, i in options.files {
 		states[i] = open_core(options, path) or_return
