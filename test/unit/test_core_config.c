@@ -50,6 +50,8 @@ static bool test_borrowed_values(void) {
 	mu_assert_streq(core->dbg->malloc, "jemalloc", "parser of the heap");
 	rz_config_set(core->config, "dbg.malloc", "glibc");
 	mu_assert_streq(core->dbg->malloc, "glibc", "parser of the heap");
+	rz_config_set(core->config, "dbg.malloc", "another one");
+	mu_assert_streq(core->dbg->malloc, "glibc", "an unknown value does not change the parser");
 	rz_config_set(core->config, "cmd.times", "pd 1");
 	mu_assert_streq(core->cmdtimes, "pd 1", "repeated command");
 

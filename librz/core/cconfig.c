@@ -2756,11 +2756,12 @@ static bool cb_malloc(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
 
-	if (node->value) {
-		if (RZ_STR_EQ("jemalloc", node->value) || RZ_STR_EQ("glibc", node->value)) {
-			if (core->dbg) {
-				core->dbg->malloc = node->value;
-			}
+	if (node->value && core->dbg) {
+		// the value of the node is freed by the next change, also if that one is ignored here
+		if (RZ_STR_EQ("jemalloc", node->value)) {
+			core->dbg->malloc = "jemalloc";
+		} else if (RZ_STR_EQ("glibc", node->value)) {
+			core->dbg->malloc = "glibc";
 		}
 	}
 	return true;
