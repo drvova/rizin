@@ -12,7 +12,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_core_autocomplete_rzshell :: proc(core: ^Core, buffer: ^cons.Line_Buffer, prompt_type: cons.Line_Prompt_Type) -> ^cons.Line_Ns_Completion_Result ---
 	rz_core_cmd_has_push :: proc(command: cstring) -> c.bool ---
 }
 
