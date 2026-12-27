@@ -324,7 +324,8 @@ recover_strings_in_data :: proc "contextless" (search: ^String_Search, maps: ^ut
 			continue
 		}
 		end := mapping.vaddr + mapping.psize
-		for start := mapping.vaddr; start < end; {
+		start := mapping.vaddr
+		for {
 			length := min(end - start, MAX_TABLE_SIZE)
 			if length < word_size * 2 {
 				break
@@ -346,6 +347,9 @@ recover_strings_in_data :: proc "contextless" (search: ^String_Search, maps: ^ut
 			}
 			// The last word can be the pointer of the next pair
 			start += length - word_size
+			if start >= end {
+				break
+			}
 		}
 	}
 }

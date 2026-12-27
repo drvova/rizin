@@ -437,7 +437,7 @@ called_method :: proc "contextless" (
 ) {
 	core := objects.core
 	if is_slot_dispatch(core, op) {
-		vtable = vtable_at(&objects.vtables, il_register_value(core.analysis, op.reg))
+		vtable = vtable_at(&objects.vtables, optional_register_value(core.analysis, op.reg))
 		if vtable == nil {
 			return
 		}
@@ -446,7 +446,7 @@ called_method :: proc "contextless" (
 			return
 		}
 		if is_register(core, op.ireg) {
-			index := il_register_value(core.analysis, op.ireg)
+			index := optional_register_value(core.analysis, op.ireg)
 			indexed := slot + index * (op.scale if op.scale != 0 else 1)
 			if index == max(u64) || indexed < slot {
 				return
@@ -458,7 +458,7 @@ called_method :: proc "contextless" (
 	if seed == nil || !is_register_dispatch(core, op) {
 		return
 	}
-	target := il_register_value(core.analysis, op.reg)
+	target := optional_register_value(core.analysis, op.reg)
 	if target == 0 || target == max(u64) {
 		return
 	}
@@ -615,7 +615,7 @@ collect_seed :: proc "contextless" (
 		seed := arguments
 		found := false
 		for i in 0 ..< seed.count {
-			value := il_register_value(core.analysis, seed.regs[i])
+			value := optional_register_value(core.analysis, seed.regs[i])
 			if value == 0 || value == max(u64) {
 				continue
 			}

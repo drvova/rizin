@@ -249,13 +249,13 @@ find_virtual_call :: proc "contextless" (r: ^Replay_Context, op: ^arch.Analysis_
 	core := r.core
 	size := r.pointer_size
 	if op.disp >= size && op.disp % size == 0 && is_slot_dispatch(core, op) {
-		vtable := vtable_at(&r.vtables, il_register_value(core.analysis, op.reg))
+		vtable := vtable_at(&r.vtables, optional_register_value(core.analysis, op.reg))
 		if vtable == nil {
 			return
 		}
 		offset := op.disp
 		if is_register(core, op.ireg) {
-			index := il_register_value(core.analysis, op.ireg)
+			index := optional_register_value(core.analysis, op.ireg)
 			if index == max(u64) {
 				return
 			}
@@ -269,7 +269,7 @@ find_virtual_call :: proc "contextless" (r: ^Replay_Context, op: ^arch.Analysis_
 	if !is_register_dispatch(core, op) {
 		return
 	}
-	target := il_register_value(core.analysis, op.reg)
+	target := optional_register_value(core.analysis, op.reg)
 	if target == 0 || !is_executable_address(core, target) {
 		return
 	}
@@ -303,7 +303,7 @@ replay_allocator :: proc "contextless" (r: ^Replay_Context, op: ^arch.Analysis_O
 	known: c.bool
 	class := util.ht_uu_find(r.known_classes, op.addr, &known)
 	if !known {
-		class = il_register_value(analysis, arch.rz_analysis_cc_arg(analysis, convention, 0))
+		class = optional_register_value(analysis, arch.rz_analysis_cc_arg(analysis, convention, 0))
 	}
 	size := create_object(r, class, object)
 	if result := arch.rz_analysis_cc_ret(analysis, convention); is_register(r.core, result) {
@@ -392,7 +392,7 @@ collect_seed :: proc "contextless" (r: ^Replay_Context, call: u64, arguments: Ca
 	seed := arguments
 	found := false
 	for i in 0 ..< seed.count {
-		object := il_register_value(core.analysis, seed.regs[i])
+		object := optional_register_value(core.analysis, seed.regs[i])
 		if object == 0 {
 			continue
 		}

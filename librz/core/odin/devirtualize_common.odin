@@ -61,10 +61,15 @@ push_unique_seed :: proc "contextless" (seeds: ^util.Vector, seed: ^Call_Seed) {
 	util.rz_vector_push(seeds, seed)
 }
 
+// Like il_register_value() for a register which the instruction or the calling convention may not have.
+optional_register_value :: proc "contextless" (analysis: ^arch.Analysis, name: cstring) -> u64 {
+	return max(u64) if util.str_is_empty(name) else il_register_value(analysis, name)
+}
+
 // The value of a register of the RzIL VM as unsigned number, or max(u64).
 il_register_value :: proc "contextless" (analysis: ^arch.Analysis, name: cstring) -> u64 {
 	vm := arch.rz_analysis_get_il_vm(analysis)
-	if util.str_is_empty(name) || vm == nil || vm.vm == nil {
+	if vm == nil || vm.vm == nil {
 		return max(u64)
 	}
 	value := il.rz_il_vm_get_var_value(vm.vm, .Global, name)
@@ -128,7 +133,7 @@ value_address :: proc "contextless" (
 		if pc != nil && name == pc {
 			base = op.addr + u64(op.size)
 		} else {
-			base = il_register_value(core.analysis, name)
+			base = optional_register_value(core.analysis, name)
 		}
 		if base == 0 || base == max(u64) {
 			return 0, false
@@ -136,7 +141,7 @@ value_address :: proc "contextless" (
 		addr += base
 	}
 	if value.regdelta != nil {
-		index := il_register_value(core.analysis, value.regdelta.name)
+		index := optional_register_value(core.analysis, value.regdelta.name)
 		if index == max(u64) {
 			return 0, false
 		}
