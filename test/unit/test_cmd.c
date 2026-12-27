@@ -1478,6 +1478,40 @@ bool test_call_multiple_macros(void) {
 	mu_end;
 }
 
+static int char_command_cb(void *user, const char *input) {
+	return 42;
+}
+
+bool test_char_commands(void) {
+	RzCmd *cmd = rz_cmd_new(NULL, false);
+	mu_assert_true(rz_cmd_add(cmd, "z", char_command_cb), "add a command");
+	mu_assert_eq(rz_cmd_call(cmd, "zz"), 42, "call it");
+	mu_assert_eq(rz_cmd_call(cmd, "y"), -1, "unknown command");
+	mu_assert_eq(rz_cmd_call(cmd, "\xff"), -1, "the last byte has no command");
+	mu_assert_false(rz_cmd_add(cmd, "\xff", char_command_cb), "the last byte cannot have a command");
+	rz_cmd_free(cmd);
+	mu_end;
+}
+
+bool test_aliases(void) {
+	RzCmd *cmd = rz_cmd_new(NULL, false);
+	rz_cmd_alias_set(cmd, "a", "1", 0);
+	rz_cmd_alias_set(cmd, "b", "2", 1);
+	rz_cmd_alias_set(cmd, "c", "3", 0);
+	mu_assert_true(rz_cmd_alias_del(cmd, "a"), "delete an alias");
+	mu_assert_false(rz_cmd_alias_del(cmd, "a"), "it is gone");
+	mu_assert_streq(rz_cmd_alias_get(cmd, "bx", 1), "2", "a remote alias is found by its prefix");
+	mu_assert_null(rz_cmd_alias_get(cmd, "cx", 1), "another one is not");
+	mu_assert_streq(rz_cmd_alias_get(cmd, "c", 0), "3", "but by its name");
+	mu_assert_true(rz_cmd_alias_del(cmd, "c"), "delete the last alias");
+	mu_assert_streq(rz_cmd_alias_get(cmd, "bx", 1), "2", "the remote alias is still found");
+	int count;
+	rz_cmd_alias_keys(cmd, &count);
+	mu_assert_eq(count, 1, "one alias is left");
+	rz_cmd_free(cmd);
+	mu_end;
+}
+
 bool test_cmd_descriptor_folder_arg(void) {
 	RzCmdDescArg folder_args[] = {
 		{ .name = "folder_path", .type = RZ_CMD_ARG_TYPE_FOLDER },
@@ -1559,6 +1593,8 @@ int all_tests() {
 	mu_run_test(test_remove_macros);
 	mu_run_test(test_call_macros);
 	mu_run_test(test_call_multiple_macros);
+	mu_run_test(test_char_commands);
+	mu_run_test(test_aliases);
 	mu_run_test(test_cmd_descriptor_folder_arg);
 	return tests_passed != tests_run;
 }

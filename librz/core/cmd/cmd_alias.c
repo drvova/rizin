@@ -46,14 +46,17 @@ RZ_IPI RzCmdStatus rz_alias_handler(RzCore *core, int argc, const char **argv) {
 			switch (defmode) {
 			case ':':
 				rz_flag_set(core->flags, buf + 1, at, 1);
+				free(buf);
 				return RZ_CMD_STATUS_OK;
 			case '+':
 				at = rz_num_get(core->num, buf + 1) + at;
 				rz_flag_set(core->flags, buf + 1, at, 1);
+				free(buf);
 				return RZ_CMD_STATUS_OK;
 			case '-':
 				at = rz_num_get(core->num, buf + 1) - at;
 				rz_flag_set(core->flags, buf + 1, at, 1);
+				free(buf);
 				return RZ_CMD_STATUS_OK;
 			}
 		}
