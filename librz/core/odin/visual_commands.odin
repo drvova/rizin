@@ -20,50 +20,6 @@ foreign _ {
 	rz_save_panels_layout :: proc(core: ^Core, name: cstring) ---
 }
 
-// Mirrors RzPanelsRoot.
-@(private = "file")
-Panels_Root :: struct {
-	cur_tab:     c.int,
-	// Of RzPanelsTab
-	tabs:        util.Pointer_Vector,
-	active_tab:  rawptr,
-	root_state:  c.int,
-	// Of cstring
-	themes:      ^util.Pointer_Vector,
-	from_visual: c.bool,
-}
-
-#assert(offset_of(Panels_Root, active_tab) == 64)
-#assert(size_of(Panels_Root) == 96)
-
-// Mirrors the first members of RzCoreVisual.
-@(private = "file")
-Visual_State :: struct {
-	// Of RzCoreVisualTab
-	tabs:            ^util.List,
-	tab:             c.int,
-	printidx:        c.int,
-	obs:             c.int,
-	autoblocksize:   c.bool,
-	disMode:         c.int,
-	hexMode:         c.int,
-	printMode:       c.int,
-	color:           c.int,
-	debug:           c.int,
-	insertMode:      c.bool,
-	insertNibble:    c.int,
-	splitView:       c.bool,
-	splitPtr:        u64,
-	currentFormat:   c.int,
-	current0format:  c.int,
-	current3format:  c.int,
-	current4format:  c.int,
-	current5format:  c.int,
-	panels_root:     ^Panels_Root,
-}
-
-#assert(offset_of(Visual_State, panels_root) == 88)
-
 @(private = "file")
 visual_status :: proc "contextless" (core: ^Core, input: cstring) -> Command_Status {
 	return Command_Status(rz_core_visual(core, input))
@@ -131,7 +87,7 @@ rz_interactive_panel_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Panel mode requires scr.interactive=true.\n")
 		return .Error
 	}
-	if !rz_core_visual_panels_root(core, (^Visual_State)(core.visual).panels_root) {
+	if !rz_core_visual_panels_root(core, visual_of(core).panels_root) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "rz_core_visual_panels_root() failed\n")
 		return .Error
 	}
@@ -139,7 +95,7 @@ rz_interactive_panel_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 }
 
 rz_interactive_panel_load_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	visual := (^Visual_State)(core.visual)
+	visual := visual_of(core)
 	if visual != nil && visual.panels_root != nil && visual.panels_root.active_tab != nil {
 		rz_load_panels_layout(core, argv[1])
 	}
