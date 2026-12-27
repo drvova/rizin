@@ -24,8 +24,8 @@ rz_block_handler :: proc "c" (
 	case .Json:
 		pj := state.d.pj
 		util.pj_o(pj)
-		util.pj_ki(pj, "blocksize", c.int(core.blocksize))
-		util.pj_ki(pj, "blocksize_limit", c.int(core.blocksize_max))
+		util.pj_kn(pj, "blocksize", u64(core.blocksize))
+		util.pj_kn(pj, "blocksize_limit", u64(core.blocksize_max))
 		util.pj_end(pj)
 	case .Standard:
 		cons.rz_cons_printf(core.cons, "0x%x\n", core.blocksize)

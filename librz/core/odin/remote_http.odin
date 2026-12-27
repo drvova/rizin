@@ -464,8 +464,8 @@ accept_request :: proc "contextless" (core: ^Core, listener: ^socket.Socket, opt
 
 // Answers one request and closes its connection.
 @(private = "file")
-serve_request :: proc "contextless" (core: ^Core, request: ^Request, allowed: cstring, headers: ^cstring) -> Outcome {
-	if !is_allowed(request, allowed) {
+serve_request :: proc "contextless" (core: ^Core, request: ^Request, headers: ^cstring) -> Outcome {
+	if !is_allowed(request, config.rz_config_get(core.config, "http.allow")) {
 		socket.rz_socket_http_close(request)
 		return .Continue
 	}
@@ -565,7 +565,6 @@ apply_server_settings :: proc "contextless" (core: ^Core) -> ^config.Hold {
 run_server :: proc "contextless" (core: ^Core, open_browser: bool) -> Outcome {
 	address := config.rz_config_get(core.config, "http.bind")
 	port := config.rz_config_get(core.config, "http.port")
-	allowed := config.rz_config_get(core.config, "http.allow")
 	if !util.rz_file_is_directory(config.rz_config_get(core.config, "http.root")) &&
 	   !util.rz_file_is_directory(config.rz_config_get(core.config, "http.homeroot")) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core: cannot find http.root or http.homeroot\n")
@@ -640,7 +639,7 @@ run_server :: proc "contextless" (core: ^Core, open_browser: bool) -> Outcome {
 			util.rz_sys_usleep(100)
 			end_waiting(core, bed)
 		} else {
-			outcome = serve_request(core, request, allowed, &headers)
+			outcome = serve_request(core, request, &headers)
 		}
 	}
 	return outcome

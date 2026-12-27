@@ -287,10 +287,10 @@ read_file_name :: proc "contextless" (core: ^Core, command: cstring, output: []u
 		}
 	}
 	if offset >= u64(len(name)) {
-		output[0] = 'l'
+		libc.strcpy(raw_data(output), "l")
 		return 0
 	}
-	size := min(u64(len(output)), length + 2)
+	size := min(u64(len(output)) - 2, length) + 2
 	needed := libc.snprintf(raw_data(output), c.size_t(size), "l%s", text_after(name, int(offset)))
 	if u64(needed) >= size {
 		output[0] = 'm'

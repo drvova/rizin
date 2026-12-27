@@ -125,7 +125,8 @@ Peer_Address :: struct {
 
 @(private = "file")
 split_protocol :: proc "contextless" (input: cstring) -> (Remote_Protocol, cstring) {
-	NAMES :: [4]struct {
+	@(static, rodata)
+	names := [?]struct {
 		name:     cstring,
 		protocol: Remote_Protocol,
 	}{{"tcp", .Tcp}, {"udp", .Udp}, {"http", .Http}, {"unix", .Unix}}
@@ -137,7 +138,7 @@ split_protocol :: proc "contextless" (input: cstring) -> (Remote_Protocol, cstri
 	}
 	name := util.rz_str_ndup(([^]u8)(input), int(uintptr(separator) - uintptr(rawptr(input))))
 	defer util.free(rawptr(name))
-	for candidate in NAMES {
+	for candidate in names {
 		if util.rz_str_endswith(name, candidate.name) {
 			return candidate.protocol, cstring(separator[3:])
 		}
