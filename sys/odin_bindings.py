@@ -42,6 +42,8 @@ class Declaration:
         plain = STRING.sub('""', re.sub(r"//.*", "", self.code))
         # Fields and enumerators are not references to declarations.
         plain = re.sub(rf"^(\s+)(?:{NAME}, )*{NAME}:(?![:=]|$)", r"\1", plain, flags=re.M)
+        if re.match(rf"{NAME} :: (?:enum|bit_set\[enum)\b", self.first):
+            plain = re.sub(rf"^(\s+){NAME}(?=,| *=)", r"\1", plain, flags=re.M)
         self.references = set(re.findall(r"(?<![\w.])" + NAME, plain))
 
     def classify(self):
