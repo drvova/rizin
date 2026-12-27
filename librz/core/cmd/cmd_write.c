@@ -18,14 +18,13 @@ static bool encrypt_or_decrypt_block(RzCore *core, const char *algo, const char 
 	// TODO: generalise no_key_mode for all non key encoding/decoding.
 	int keylen = 0;
 	bool no_key_mode = !strcmp("base64", algo) || !strcmp("base91", algo) || !strcmp("punycode", algo);
-	ut8 *binkey = NULL;
-	if (!strncmp(key, "s:", 2)) {
-		binkey = (ut8 *)rz_str_dup(key + 2);
-		keylen = strlen(key + 2);
-	} else {
-		binkey = (ut8 *)rz_str_dup(key);
-		keylen = rz_hex_str2bin(key, binkey);
+	const bool is_text = rz_str_startswith(key, "s:");
+	ut8 *binkey = (ut8 *)rz_str_dup(is_text ? key + 2 : key);
+	if (!binkey) {
+		RZ_LOG_ERROR("core: Cannot allocate the key\n");
+		return false;
 	}
+	keylen = is_text ? strlen(key + 2) : rz_hex_str2bin(key, binkey);
 	if (!no_key_mode && keylen < 1) {
 		RZ_LOG_ERROR("core: %s key not defined. Use -S [key]\n", ((!direction) ? "Encryption" : "Decryption"));
 		free(binkey);
@@ -37,21 +36,25 @@ static bool encrypt_or_decrypt_block(RzCore *core, const char *algo, const char 
 		free(binkey);
 		return false;
 	}
-	if (!binkey) {
-		RZ_LOG_ERROR("core: Cannot allocate %d byte(s)\n", keylen);
-		return false;
-	}
+	bool res = false;
 	if (rz_crypto_set_key(core->crypto, binkey, keylen, 0, direction)) {
 		if (iv) {
 			ut8 *biniv = malloc(strlen(iv) + 1);
+			if (!biniv) {
+				free(binkey);
+				return false;
+			}
 			int ivlen = rz_hex_str2bin(iv, biniv);
 			if (ivlen < 1) {
 				ivlen = strlen(iv);
 				strcpy((char *)biniv, iv);
 			}
-			if (!rz_crypto_set_iv(core->crypto, biniv, ivlen)) {
+			const bool is_valid = rz_crypto_set_iv(core->crypto, biniv, ivlen);
+			free(biniv);
+			if (!is_valid) {
 				RZ_LOG_ERROR("core: Invalid IV.\n");
-				return 0;
+				free(binkey);
+				return false;
 			}
 		}
 		rz_crypto_update(core->crypto, (const ut8 *)core->block, core->blocksize);
@@ -60,7 +63,8 @@ static bool encrypt_or_decrypt_block(RzCore *core, const char *algo, const char 
 		int result_size = 0;
 		const ut8 *result = rz_crypto_get_output(core->crypto, &result_size);
 		if (result) {
-			if (!rz_core_write_at(core, core->offset, result, result_size)) {
+			res = rz_core_write_at(core, core->offset, result, result_size);
+			if (!res) {
 				RZ_LOG_ERROR("core: rz_core_write_at failed at 0x%08" PFMT64x "\n", core->offset);
 			}
 			RZ_LOG_WARN("core: Written %d byte(s)\n", result_size);
@@ -69,7 +73,7 @@ static bool encrypt_or_decrypt_block(RzCore *core, const char *algo, const char 
 		RZ_LOG_ERROR("core: Invalid key\n");
 	}
 	free(binkey);
-	return 0;
+	return res;
 }
 
 static void cmd_write_bits(RzCore *core, int set, ut64 val) {
@@ -135,7 +139,7 @@ RZ_IPI RzCmdStatus rz_write_base64_decode_handler(RzCore *core, int argc, const 
 	return rz_core_write_base64d_at(core, core->offset, argv[1]) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
 }
 
-static bool ioMemcpy(RzCore *core, ut64 dst, ut64 src, int len) {
+static bool ioMemcpy(RzCore *core, ut64 dst, ut64 src, ut64 len) {
 	bool ret = false;
 	if (len > 0) {
 		ut8 *buf = calloc(1, len);
@@ -167,10 +171,6 @@ RZ_IPI RzCmdStatus rz_write_from_io_xchg_handler(RzCore *core, int argc, const c
 	ut64 dst = core->offset;
 	ut64 src = rz_num_math(core->num, argv[1]);
 	ut64 len = rz_num_math(core->num, argv[2]);
-	if (len < 0) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-
 	ut8 *buf = RZ_NEWS0(ut8, len);
 	if (!buf) {
 		return RZ_CMD_STATUS_ERROR;
@@ -229,7 +229,9 @@ RZ_IPI RzCmdStatus rz_write_from_file_handler(RzCore *core, int argc, const char
 		goto err;
 	}
 
-	rz_io_use_fd(core->io, core->file->fd);
+	if (core->file) {
+		rz_io_use_fd(core->io, core->file->fd);
+	}
 	if (!rz_io_write_at(core->io, core->offset, (ut8 *)data + offset, w_size)) {
 		RZ_LOG_ERROR("core: rz_io_write_at failed at 0x%08" PFMT64x "\n", core->offset);
 		goto err;
@@ -256,6 +258,7 @@ RZ_IPI RzCmdStatus rz_write_from_socket_handler(RzCore *core, int argc, const ch
 	char *host = address;
 	char *port = host + strlen(host) + 1;
 
+	RzSocket *c = NULL;
 	ut8 *buf = RZ_NEWS0(ut8, sz);
 	if (!buf) {
 		goto err;
@@ -267,7 +270,7 @@ RZ_IPI RzCmdStatus rz_write_from_socket_handler(RzCore *core, int argc, const ch
 		goto socket_err;
 	}
 	int done = 0;
-	RzSocket *c = rz_socket_accept(s);
+	c = rz_socket_accept(s);
 	if (!c) {
 		RZ_LOG_ERROR("core: Failing to accept socket\n");
 		goto socket_err;
@@ -292,7 +295,9 @@ RZ_IPI RzCmdStatus rz_write_from_socket_handler(RzCore *core, int argc, const ch
 	res = RZ_CMD_STATUS_OK;
 
 socket_err:
+	rz_socket_free(c);
 	rz_socket_free(s);
+	free(buf);
 err:
 	free(address);
 	return res;
@@ -359,6 +364,34 @@ RZ_IPI RzCmdStatus rz_write_8_dec_handler(RzCore *core, int argc, const char **a
 	return w_incdec_handler(core, argc, argv, 8);
 }
 
+// Returns what is behind the next space, or NULL.
+static char *next_field(char *text) {
+	char *space = strchr(text, ' ');
+	return space ? space + 1 : NULL;
+}
+
+static void write_patch_bytes(RzCore *core, const char *address, char *hex) {
+	char *end = strchr(hex, ' ');
+	if (end) {
+		*end = 0;
+	}
+	ut8 *buf = RZ_NEWS(ut8, strlen(hex) + 1);
+	if (!buf) {
+		return;
+	}
+	int len = rz_hex_str2bin(hex, buf);
+	if (len > 0) {
+		rz_core_write_at(core, rz_num_math(core->num, address), buf, len);
+	}
+	free(buf);
+}
+
+/**
+ * \brief Apply a patch in the format of the output of `cu`.
+ *
+ * The lines are `- <address> <hex> ...` and `+ <address> <hex> ...`. The bytes of
+ * a `+` line replace those at the address of the `-` line directly before it.
+ */
 RZ_IPI RzCmdStatus rz_write_unified_patch_handler(RzCore *core, int argc, const char **argv) {
 	// TODO: implement it in an API RzCore.write_unified_hexpatch() is ETOOLONG
 	char *data = rz_file_slurp(argv[1], NULL);
@@ -366,59 +399,32 @@ RZ_IPI RzCmdStatus rz_write_unified_patch_handler(RzCore *core, int argc, const 
 		RZ_LOG_ERROR("Cannot read data from %s.\n", argv[1]);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	int i;
-	char sign = ' ';
-	int line = 0, offs = 0, hexa = 0;
-	int newline = 1;
-	for (i = 0; data[i]; i++) {
-		switch (data[i]) {
-		case '+':
-			if (newline)
-				sign = 1;
-			break;
-		case '-':
-			if (newline) {
-				sign = 0;
-				offs = i + ((data[i + 1] == ' ') ? 2 : 1);
+	const char *address = NULL;
+	for (char *line = data, *next; line; line = next) {
+		next = strchr(line, '\n');
+		if (next) {
+			*next++ = 0;
+		}
+		if (*line == '-') {
+			char *start = line + (line[1] == ' ' ? 2 : 1);
+			char *end = strchr(start, ' ');
+			if (end) {
+				*end = 0;
 			}
-			break;
-		case ' ':
-			data[i] = 0;
-			if (sign) {
-				if (!line)
-					line = i + 1;
-				else if (!hexa)
-					hexa = i + 1;
-			}
-			break;
-		case '\r':
-			break;
-		case '\n':
-			newline = 1;
-			if (sign == ' ') {
-				offs = 0;
-				line = 0;
-				hexa = 0;
-			} else if (sign) {
-				if (offs && hexa) {
-					ut64 dst = rz_num_math(core->num, data + offs);
-					ut8 *buf = RZ_NEWS(ut8, strlen(data + hexa));
-					if (buf) {
-						int len = rz_hex_str2bin(data + hexa, buf);
-						rz_core_write_at(core, dst, buf, len);
-					}
-				}
-				offs = 0;
-				line = 0;
-			} else
-				hexa = 0;
-			sign = -1;
+			address = *start ? start : NULL;
 			continue;
 		}
-		newline = 0;
+		if (*line == '+' && address) {
+			char *field = next_field(line);
+			char *hex = field ? next_field(field) : NULL;
+			if (hex) {
+				write_patch_bytes(core, address, hex);
+			}
+		}
+		address = NULL;
 	}
 	free(data);
-	return 0;
+	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_write_random_handler(RzCore *core, int argc, const char **argv) {
@@ -535,6 +541,11 @@ RZ_IPI RzCmdStatus rz_write_mask_set_handler(RzCore *core, int argc, const char 
 		return RZ_CMD_STATUS_ERROR;
 	}
 	int size = rz_hex_str2bin(argv[1], buf);
+	if (size <= 0) {
+		RZ_LOG_ERROR("Cannot convert '%s' to hex data.\n", argv[1]);
+		free(buf);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	bool result = rz_io_set_write_mask(core->io, buf, size);
 	free(buf);
 	return bool2status(result);
