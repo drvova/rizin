@@ -356,6 +356,37 @@ static bool test_autocmplt_arg_folder(void) {
 	mu_end;
 }
 
+static bool test_autocmplt_hidden_file(void) {
+	RzCore *core = fake_core_new();
+	mu_assert_notnull(core, "core should be created");
+	RzLineBuffer *buf = &core->cons->line->buffer;
+
+	char *cwd = rz_sys_getdir();
+	rz_sys_mkdir("New_test_folder");
+	rz_sys_chdir("New_test_folder");
+	mu_assert_true(rz_file_touch(".hidden"), "create .hidden");
+	mu_assert_true(rz_file_touch("hide"), "create hide");
+
+	const char *s = "xd .hi";
+	strcpy(buf->data, s);
+	buf->length = strlen(s);
+	buf->index = buf->length;
+	RzLineNSCompletionResult *r = rz_core_autocomplete_rzshell(core, buf, RZ_LINE_PROMPT_DEFAULT);
+	mu_assert_notnull(r, "completion result should not be null");
+	mu_assert_eq(rz_pvector_len(&r->options), 1, "only one file starts with a dot");
+	mu_assert_streq(rz_pvector_at(&r->options, 0), "." RZ_SYS_DIR ".hidden", "the hidden file is found");
+	rz_line_ns_completion_result_free(r);
+
+	rz_file_rm(".hidden");
+	rz_file_rm("hide");
+	rz_sys_chdir(cwd);
+	rz_file_rm("New_test_folder");
+	free(cwd);
+
+	fake_core_free(core);
+	mu_end;
+}
+
 static bool test_autocmplt_fcn(void) {
 	RzCore *core = fake_core_new2();
 	mu_assert_notnull(core, "core not null");
@@ -596,6 +627,28 @@ static bool test_autocmplt_tmp_operators(void) {
 		mu_assert_streq(rz_pvector_at(&r->options, i), tmp_ops[i], msg);
 	}
 	rz_line_ns_completion_result_free(r);
+
+	fake_core_free(core);
+	mu_end;
+}
+
+/**
+ * The operator is a part of the string, so there is nothing to complete.
+ */
+static bool test_autocmplt_iter_operator_in_open_string(void) {
+	RzCore *core = fake_core_new();
+	mu_assert_notnull(core, "core should be created");
+	RzLineBuffer *buf = &core->cons->line->buffer;
+
+	const char *inputs[] = { "\"p @@", "\"p @@@", "'p 1 @@" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(inputs); i++) {
+		rz_str_ncpy(buf->data, inputs[i], sizeof(buf->data));
+		buf->length = strlen(inputs[i]);
+		buf->index = buf->length;
+		RzLineNSCompletionResult *r = rz_core_autocomplete_rzshell(core, buf, RZ_LINE_PROMPT_DEFAULT);
+		mu_assert_null(r, "there should be no completion");
+		mu_assert_streq(buf->data, inputs[i], "the line should be unchanged");
+	}
 
 	fake_core_free(core);
 	mu_end;
@@ -1149,11 +1202,13 @@ bool all_tests() {
 	mu_run_test(test_autocmplt_quotedarg);
 	mu_run_test(test_autocmplt_newarg);
 	mu_run_test(test_autocmplt_arg_folder);
+	mu_run_test(test_autocmplt_hidden_file);
 	mu_run_test(test_autocmplt_fcn);
 	mu_run_test(test_autocmplt_eval);
 	mu_run_test(test_autocmplt_seek);
 	mu_run_test(test_autocmplt_global);
 	mu_run_test(test_autocmplt_tmp_operators);
+	mu_run_test(test_autocmplt_iter_operator_in_open_string);
 	mu_run_test(test_autocmplt_iter_operators);
 	mu_run_test(test_autocmplt_tmp_seek);
 	mu_run_test(test_autocmplt_tmp_config);

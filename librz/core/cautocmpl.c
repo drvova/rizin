@@ -267,7 +267,9 @@ static void autocmplt_file_folder_entries_cb(RzLineNSCompletionResult *res, cons
 	free(path_from_user);
 
 	char *basedir = rz_file_dirname(expanded_path);
-	const char *basename = rz_file_basename(expanded_path + 1);
+	// the names "." and ".." are folders, not the start of the name of a hidden file
+	bool is_dots = RZ_STR_EQ(expanded_path, ".") || RZ_STR_EQ(expanded_path, "..");
+	const char *basename = rz_file_basename(expanded_path + (is_dots ? 1 : 0));
 #if __WINDOWS__
 	rz_str_replace_ch(basedir, '/', '\\', true);
 #endif
@@ -1214,7 +1216,9 @@ static bool find_autocmplt_type_at_op(struct autocmplt_data_t *ad, RzCore *core,
 	while (p > buf->data + 2 && p > maximum_search && !(*(p - 1) == '@' && *(p - 2) == '@') && *p != ' ') {
 		p--;
 	}
-	if (p > buf->data + 2 && p > maximum_search && p + 4 - buf->data < RZ_LINE_BUFSIZE && *(p - 3) == '@' && *p != ' ') {
+	// nothing follows a @@ at the end of the line, so there is no character to replace
+	bool has_iter_ch = p < buf->data + buf->length;
+	if (has_iter_ch && p > buf->data + 2 && p > maximum_search && p + 4 - buf->data < RZ_LINE_BUFSIZE && *(p - 3) == '@' && *p != ' ') {
 		// This handles the case <cmd> @@@c<TAB>
 		int idx = buf->index;
 		buf->index = p - buf->data + 1;
@@ -1229,7 +1233,7 @@ static bool find_autocmplt_type_at_op(struct autocmplt_data_t *ad, RzCore *core,
 			}
 			guess_data_free(g);
 		}
-	} else if (p > buf->data + 2 && p > maximum_search && p + 4 - buf->data < RZ_LINE_BUFSIZE && *p != ' ') {
+	} else if (has_iter_ch && p > buf->data + 2 && p > maximum_search && p + 4 - buf->data < RZ_LINE_BUFSIZE && *p != ' ') {
 		// This handles the cases <cmd> @@d<TAB> and similar
 		int idx = buf->index;
 		buf->index = p - buf->data + 1;
