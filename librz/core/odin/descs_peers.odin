@@ -304,11 +304,6 @@ foreign _ {
 	rz_base64_decode_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_base64_encode_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_basefind_compute_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_block_decrease_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_block_flag_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_block_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_block_increase_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_block_max_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_calc_expr_show_hex_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_calculate_command_time_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_calculate_expr_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
@@ -807,51 +802,6 @@ foreign _ {
 	rz_exec_cmd_if_core_num_value_nonzero_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_exec_cmd_if_core_num_value_positive_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_exec_cmd_if_core_num_value_zero_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_add_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_alias_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_append_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_color_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_comment_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_describe_at_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_describe_closest_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_describe_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_distance_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_exists_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_graph_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_hexdump_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_length_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_list_ascii_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_list_at_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_list_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_local_add_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_local_list_all_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_local_list_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_local_remove_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_move_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_ordinals_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_range_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_realname_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_relocate_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_remove_all_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_remove_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_rename_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_space_add_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_space_list_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_space_move_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_space_remove_all_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_space_remove_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_space_rename_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_space_stack_list_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_space_stack_pop_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_space_stack_push_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_tag_add_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_tag_list_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_tag_search_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_zone_add_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_zone_around_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_zone_list_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring, state: ^Command_Output) -> Command_Status ---
-	rz_flag_zone_remove_all_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_flag_zone_remove_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_flirt_create_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_flirt_dump_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_flirt_function_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
