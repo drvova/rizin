@@ -1348,3 +1348,18 @@ nop
 0x00000009      nop
 EOF
 RUN
+
+NAME=pd asm.decode with a function and a hint of different bits
+FILE=bins/firmware/bios_256k.bin
+CMDS=<<EOF
+aa
+s entry0
+ahb 32
+e asm.midcursor=true
+e asm.decode=true
+pd 1 @ $$+3
+EOF
+EXPECT=<<EOF
+|           f000:fff3     al = dh + 0x0
+EOF
+RUN

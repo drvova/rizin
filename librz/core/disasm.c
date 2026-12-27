@@ -236,6 +236,7 @@ typedef struct {
 	char *comment;
 	char *opstr;
 	char *opstr_nocolor;
+	char *decoded; ///< Text of the instruction for asm.decode
 	char *osl, *sl;
 	int index;
 	ut64 at, vat, addr, dest;
@@ -971,6 +972,7 @@ static void ds_free(RzDisasmState *ds) {
 	free(ds->prev_line_col);
 	free(ds->opstr);
 	free(ds->opstr_nocolor);
+	free(ds->decoded);
 	free(ds->osl);
 	free(ds->sl);
 	free(ds->_tabsbuf);
@@ -1127,6 +1129,17 @@ RZ_IPI void rz_core_calc_subrel_addr(RZ_NONNULL RzCore *core, RZ_NONNULL const R
 	}
 }
 
+/**
+ * \brief Set the text for asm.decode from the current analysis op
+ *
+ * Changes of asm.bits free the registers which the op refers to, so this must be
+ * called before anything else is disassembled or analyzed.
+ */
+static void ds_set_decoded(RzDisasmState *ds) {
+	free(ds->decoded);
+	ds->decoded = ds->decode ? rz_analysis_op_to_string(ds->core->analysis, &ds->analysis_op) : NULL;
+}
+
 static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 	RzCore *core = ds->core;
 
@@ -1143,7 +1156,7 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 	}
 	if (ds->decode) {
 		free(ds->opstr);
-		ds->opstr = rz_analysis_op_to_string(core->analysis, &ds->analysis_op);
+		ds->opstr = rz_str_dup(ds->decoded);
 		return;
 	}
 	if (!ds->opstr) {
@@ -5746,6 +5759,7 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 			continue;
 		}
 		free(gv_fmt);
+		ds_set_decoded(ds);
 		ds_show_comments_right(ds);
 		ret = ds_disassemble(ds, bytes, available);
 		if (ret == -31337) {
@@ -5758,8 +5772,10 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 			rz_analysis_op_fini(&ds->analysis_op);
 			rz_analysis_op_init(&ds->analysis_op);
 			rz_analysis_op(core->analysis, &ds->analysis_op, ds->at, bytes, available, DS_ANALYSIS_OP_MASK);
+			ds_set_decoded(ds);
 		}
 		if (ret < 1) {
+			RZ_FREE(ds->decoded);
 			rz_strbuf_fini(&ds->analysis_op.esil);
 			rz_strbuf_init(&ds->analysis_op.esil);
 			ds->analysis_op.type = RZ_ANALYSIS_OP_TYPE_ILL;
