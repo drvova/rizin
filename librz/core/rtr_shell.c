@@ -22,7 +22,8 @@ static bool rtr_visual(RzCore *core, TextLog T, const char *cmd) {
 	} else {
 		const char *cmds[] = { "px", "pd", "pxa", "dr", "sr SP;pxa", NULL };
 		int cmdidx = 0;
-		char *ret, ch;
+		char *ret;
+		int ch;
 		free(rtrcmd(T, "e scr.color=true"));
 		free(rtrcmd(T, "e scr.html=false"));
 		for (;;) {
@@ -75,7 +76,7 @@ static bool rtr_visual(RzCore *core, TextLog T, const char *cmd) {
 #else
 #define COLORFLAGS 0
 #endif
-				char buf[1024];
+				char buf[1024] = { 0 };
 				if (COLORFLAGS) {
 					rz_line_set_prompt(line, Color_RESET ":> ");
 				} else {
@@ -94,19 +95,19 @@ static bool rtr_visual(RzCore *core, TextLog T, const char *cmd) {
 				}
 			} break;
 			case 's':
-				free(rtrcmd(T, "ds;.dr*"));
+				free(rtrcmd(T, "ds"));
 				break;
 			case 'S':
-				free(rtrcmd(T, "dso;.dr*"));
+				free(rtrcmd(T, "dso"));
 				break;
 			case '.':
-				free(rtrcmd(T, "s entry0;dr?rip;?? sr PC"));
+				free(rtrcmd(T, "s entry0;sr PC"));
 				break;
 			case ':': {
 				int ret;
 				eprintf("Press <enter> to return to Visual mode.\n");
 				do {
-					char buf[1024];
+					char buf[1024] = { 0 };
 #if __UNIX__
 					rz_line_set_prompt(line, Color_RESET ":> ");
 #else
@@ -154,10 +155,10 @@ static bool rtr_visual(RzCore *core, TextLog T, const char *cmd) {
 			case 'K': free(rtrcmd(T, "sd -32")); break;
 			case 'H': free(rtrcmd(T, "sd -2")); break;
 			case 'L': free(rtrcmd(T, "sd +2")); break;
-			case '+': free(rtrcmd(T, "b+1")); break;
-			case '*': free(rtrcmd(T, "b+16")); break;
-			case '-': free(rtrcmd(T, "b-1")); break;
-			case '/': free(rtrcmd(T, "b-16")); break;
+			case '+': free(rtrcmd(T, "b+ 1")); break;
+			case '*': free(rtrcmd(T, "b+ 16")); break;
+			case '-': free(rtrcmd(T, "b- 1")); break;
+			case '/': free(rtrcmd(T, "b- 16")); break;
 			case 'p':
 				cmdidx++;
 				if (!cmds[cmdidx]) {
@@ -167,32 +168,42 @@ static bool rtr_visual(RzCore *core, TextLog T, const char *cmd) {
 			case 'P':
 				cmdidx--;
 				if (cmdidx < 0) {
-					cmdidx = 2;
+					cmdidx = RZ_ARRAY_SIZE(cmds) - 2;
 				}
 				break;
-			case 'q': return false;
+			case -1: // the input has ended
+			case 'q':
+				return false;
 			}
 		}
 	}
 	return true;
 }
 
+static const char *rtr_protocol_name(int proto) {
+	switch (proto) {
+	case RTR_PROTOCOL_TCP: return "tcp";
+	case RTR_PROTOCOL_UDP: return "udp";
+	case RTR_PROTOCOL_UNIX: return "unix";
+	default: return "http";
+	}
+}
+
 // XXX: this needs to be moved to use the standard shell like in !=! and support visual+panels
 static void __rtr_shell(RzCore *core, int nth) {
-	char *proto = "http";
-	char *host = "";
-	char *port = "";
-	char *file = "";
-	char prompt[64], prompt2[64], *str, *ptr;
-	int len;
 	const char *res;
-	RzSocket *s = NULL;
 	RzLine *line = core->cons->line;
 
-	TextLog T = { host, port, file };
-	snprintf(prompt, sizeof(prompt), "[%s://%s:%s/%s]> ",
-		proto, host, port, file);
-	snprintf(prompt2, sizeof(prompt2), "[%s:%s]$ ", host, port);
+	if (nth < 0 || nth >= RTR_MAX_HOSTS || !rtr_host[nth].fd) {
+		RZ_LOG_ERROR("core: Unknown host\n");
+		return;
+	}
+	RzCoreRtrHost *rh = &rtr_host[nth];
+	TextLog T = { rh->host, rh->port };
+	const bool is_http = rh->proto == RTR_PROTOCOL_HTTP;
+	char *prompt = rz_str_newf("[%s://%s:%d/%s]> ",
+		rtr_protocol_name(rh->proto), rh->host, rh->port, rh->file);
+	char *prompt2 = rz_str_newf("[%s:%d]$ ", rh->host, rh->port);
 	for (;;) {
 		rz_line_set_prompt(line, prompt);
 		res = rz_line_readline(line);
@@ -202,32 +213,24 @@ static void __rtr_shell(RzCore *core, int nth) {
 		if (*res == 'q') {
 			break;
 		}
-		if (!strcmp(res, "!sh")) {
+		if (is_http && !strcmp(res, "!sh")) {
 			for (;;) {
 				rz_line_set_prompt(line, prompt2);
 				res = rz_line_readline(line);
 				if (!res || !*res || !strcmp(res, "exit")) {
 					break;
 				}
-				ptr = rz_str_uri_encode(res);
-				char *uri = rz_str_newf("http://%s:%s/%s!%s", host, port, file, res);
-				str = rz_socket_http_get(uri, NULL, &len);
+				char *cmd = rz_str_newf("!%s", res);
+				rz_line_hist_add(line, res);
+				char *str = rtrcmd(T, cmd);
 				if (str) {
-					str[len] = 0;
-					res = strstr(str, "\n\n");
-					if (res) {
-						res = strstr(res + 1, "\n\n");
-					}
-					res = res ? res + 2 : str;
-					const char *tail = (res[strlen(res) - 1] == '\n') ? "" : "\n";
-					printf("%s%s", res, tail);
-					rz_line_hist_add(line, str);
+					printf("%s%s", str, rz_str_endswith(str, "\n") ? "" : "\n");
+					fflush(stdout);
 					free(str);
 				}
-				free(ptr);
-				free(uri);
+				free(cmd);
 			}
-		} else if (res[0] == 'v' || res[0] == 'V') {
+		} else if (is_http && (res[0] == 'v' || res[0] == 'V')) {
 			if (res[1] == ' ') {
 				rtr_visual(core, T, res + 1);
 			} else {
@@ -235,10 +238,12 @@ static void __rtr_shell(RzCore *core, int nth) {
 			}
 		} else {
 			char *cmdline = rz_str_newf("%d %s", nth, res);
+			rz_line_hist_add(line, res);
 			rz_core_rtr_cmd(core, cmdline);
 			rz_cons_flush(core->cons);
-			rz_line_hist_add(line, res);
+			free(cmdline);
 		}
 	}
-	rz_socket_free(s);
+	free(prompt);
+	free(prompt2);
 }

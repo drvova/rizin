@@ -1,0 +1,102 @@
+NAME=http: files, commands and malformed requests
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py http
+EOF
+EXPECT=<<EOF
+GET /text -> HTTP/1.0 200 ok | content of text
+GET /page.html -> HTTP/1.0 200 ok | Content-Type: text/html | content of page.html
+GET /none -> HTTP/1.0 404 not found | File not found
+GET /cmd/s%208 -> HTTP/1.0 200 ok | Content-Type: text/plain | 
+GET /cmd/s -> HTTP/1.0 200 ok | Content-Type: text/plain | 0x8
+POST /cmd/ -> HTTP/1.0 200 ok | Content-Type: text/plain | posted
+POST /cmd/ -> HTTP/1.0 200 ok | Content-Type: text/plain | 
+POST /upload/file -> HTTP/1.0 400 UNKNOWN | 400 Invalid upload
+GET /cmd/Rh-- -> HTTP/1.0 200 ok | 
+EOF
+RUN
+
+NAME=http.uri: answer with the result of another server
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py proxy
+EOF
+EXPECT=<<EOF
+HTTP/1.0 200 ok | 0x20
+HTTP/1.0 200 ok | 
+HTTP/1.0 503 UNKNOWN | 
+EOF
+RUN
+
+NAME=Rt server: commands, query and SIGINT
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py tcp-server
+EOF
+EXPECT=<<EOF
+b'\n'
+b'0x10\n'
+0x10
+stopped
+EOF
+RUN
+
+NAME=R commands: tcp, http and unix peers
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py clients
+EOF
+EXPECT=<<EOF
+got echo a b........ 5013 [b'echo a b\n']
+/cmd/echo%20a%2541b0x0
+
+unix://DIR/sock:0/
+[b'pushed\n']
+EOF
+RUN
+
+NAME=R: command for a peer which has stopped
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gone-peer
+EOF
+EXPECT=<<EOF
+0x4
+EOF
+RUN
+
+NAME=R=: the peer of the shell
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py session
+EOF
+EXPECT=<<EOF
+True True
+EOF
+RUN
+
+NAME=R=: commands of the visual mode
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py visual
+EOF
+EXPECT=<<EOF
+/cmd/e%20scr%2ehtml%3dfalse
+/cmd/px
+/cmd/sr%20SP%3bpxa
+/cmd/sd%20%2b16
+/cmd/sr%20SP%3bpxa
+/cmd/b%2b%201
+/cmd/sr%20SP%3bpxa
+/cmd/s%20entry0%3bsr%20PC
+/cmd/sr%20SP%3bpxa
+0
+EOF
+RUN
