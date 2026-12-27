@@ -84,7 +84,7 @@ RZ_API RZ_OWN char *rz_core_esil_of_assembly(RzCore *core, const char *assembly)
 	while (printed < bufsz) {
 		aop.size = 0;
 		rz_analysis_op_init(&aop);
-		if (rz_analysis_op(core->analysis, &aop, core->offset,
+		if (rz_analysis_op(core->analysis, &aop, core->offset + printed,
 			    (const ut8 *)acode->bytes + printed, bufsz - printed, RZ_ANALYSIS_OP_MASK_ESIL) <= 0 ||
 			aop.size < 1) {
 			RZ_LOG_ERROR("Cannot decode instruction\n");
@@ -144,7 +144,7 @@ RZ_API RZ_OWN char *rz_core_esil_of_hex(RzCore *core, ut8 *hex, int len) {
 	while (printed < len) {
 		aop.size = 0;
 		rz_analysis_op_init(&aop);
-		if (rz_analysis_op(core->analysis, &aop, core->offset,
+		if (rz_analysis_op(core->analysis, &aop, core->offset + printed,
 			    (const ut8 *)hex + printed, len - printed, RZ_ANALYSIS_OP_MASK_ESIL) <= 0 ||
 			aop.size < 1) {
 			RZ_LOG_ERROR("Cannot decode instruction\n");
@@ -355,6 +355,7 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_or_hexdiff_str(RZ_NONNULL RzCore *core
 		len_fixup(core, &addr, &len);
 		ut8 *buffer = malloc(len);
 		if (!buffer) {
+			print->use_comments = old_use_comments;
 			return NULL;
 		}
 		rz_io_read_at_mapped(core->io, addr, buffer, len);
@@ -377,6 +378,7 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_or_hexdiff_str(RZ_NONNULL RzCore *core
 			break;
 		default:
 			RZ_LOG_ERROR("Hexdiff not supported in JSON\n");
+			print->use_comments = old_use_comments;
 			return NULL;
 		}
 	}
@@ -522,6 +524,7 @@ RZ_API RZ_OWN char *rz_core_print_bytes_with_inst(RZ_NONNULL RzCore *core, RZ_NO
 		RzAsmOp asmop = {
 			0
 		};
+		rz_asm_set_pc(core->rasm, addr + i);
 		(void)rz_asm_disassemble(core->rasm, &asmop, buf + i, len - i);
 		int sz = asmop.size;
 		if (sz < 1) {

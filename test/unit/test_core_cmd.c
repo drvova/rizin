@@ -1146,6 +1146,17 @@ static bool test_yesno_default(void) {
 }
 #endif
 
+static bool test_hexdiff_error_keeps_print_options(void) {
+	RzCore *core = rz_core_new();
+	core->print->use_comments = true;
+	rz_config_set_i(core->config, "diff.to", 0x10);
+	char *text = rz_core_print_hexdump_or_hexdiff_str(core, RZ_OUTPUT_MODE_JSON, 0, 16, false);
+	mu_assert_null(text, "differences have no JSON");
+	mu_assert_true(core->print->use_comments, "the option is restored");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -1176,6 +1187,7 @@ int all_tests() {
 	mu_run_test(test_bin_prefix_auto_and_ownership);
 	mu_run_test(test_reopen_core_ooc);
 	mu_run_test(test_init_again);
+	mu_run_test(test_hexdiff_error_keeps_print_options);
 	mu_run_test(test_serialize_core_config_exclude_load);
 	mu_run_test(test_rz_color_env);
 	mu_run_test(test_line_editor);

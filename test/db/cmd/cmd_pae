@@ -53,3 +53,19 @@ ebp,ebp,^=,$z,zf,:=,$p,pf,:=,31,$s,sf,:=,0,cf,:=,0,of,:=
 ebp,ebp,^=,$z,zf,:=,$p,pf,:=,31,$s,sf,:=,0,cf,:=,0,of,:=
 EOF
 RUN
+
+NAME=pae and pade of a jump after another instruction
+FILE==
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+s 0x100
+pae "nop;jmp 0x100"
+pade 90ebfd
+EOF
+EXPECT=<<EOF
+,
+0x100,rip,=
+,
+0x100,rip,=
+EOF
+RUN
