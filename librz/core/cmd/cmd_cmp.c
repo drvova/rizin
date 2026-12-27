@@ -148,7 +148,9 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_bits_handler(RzCore *core, int argc, const char **
 
 // ca
 RZ_IPI RzCmdStatus rz_cmd_cmp_addr_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzCompareData *cmp = rz_core_cmp_mem_mem(core, core->offset, rz_num_math(core->num, argv[1]), rz_num_math(core->num, argv[2]));
+	const ut32 size = rz_num_math(core->num, argv[2]);
+	const ut64 addr = rz_num_math(core->num, argv[1]);
+	RzCompareData *cmp = rz_core_cmp_mem_mem(core, core->offset, addr, size);
 	if (!cmp) {
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -345,6 +347,7 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hexpair_string_handler(RzCore *core, int argc, con
 	}
 	RzCompareData *cmp = rz_core_cmp_mem_data(core, core->offset, buf, len);
 	if (!cmp) {
+		ret = false;
 		goto return_goto;
 	}
 	core->num->value = cmp->same ? 0 : 1;

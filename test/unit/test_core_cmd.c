@@ -1106,6 +1106,18 @@ static bool run_with_input(RzCore *core, const char *cmd, const char *input) {
 	return ok;
 }
 
+static bool test_compare_status(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_core_cmd0(core, "o malloc://16");
+	rz_core_cmd0(core, "s 0; cx 0000");
+	mu_assert_eq(core->last_cmd_status, RZ_CMD_STATUS_OK, "enough bytes");
+	rz_core_cmd0(core, "s 0xffffffffffffffff; cx 0000");
+	mu_assert_eq(core->last_cmd_status, RZ_CMD_STATUS_ERROR, "behind the last address");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_yesno_default(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -1169,6 +1181,7 @@ int all_tests() {
 	mu_run_test(test_line_editor);
 	mu_run_test(test_num_name_callback);
 	mu_run_test(test_prompt_sync);
+	mu_run_test(test_compare_status);
 #if __UNIX__
 	mu_run_test(test_yesno_default);
 #endif
