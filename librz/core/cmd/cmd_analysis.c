@@ -4071,6 +4071,10 @@ static void update_stat_for_op(RzCore *core, HtSU *ht, ut64 addr, int mode) {
 	rz_strbuf_init(&buf);
 	if (mode == STATS_MODE_FML) {
 		key = rz_analysis_op_family_to_string(op->family);
+		if (!key) {
+			// Invalid instructions have no family
+			key = "unknown";
+		}
 	} else if (mode == STATS_MODE_TYPE) {
 		key = rz_analysis_optype_to_string(op->type);
 	} else {

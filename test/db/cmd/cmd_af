@@ -626,6 +626,22 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=afis family with an invalid instruction
+FILE=malloc://64
+ARGS=-a c166
+CMDS=<<EOF
+wx 8b00
+af+ 0 f
+afb+ 0 0 2
+afis family
+afisj family
+EOF
+EXPECT=<<EOF
+   1 unknown
+{"name":"0","addr":0,"stats":{"unknown":1}}
+EOF
+RUN
+
 NAME=afisa prints a table without a suffix
 FILE==
 CMDS=<<EOF
