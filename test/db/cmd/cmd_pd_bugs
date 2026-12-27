@@ -1230,3 +1230,51 @@ jnb S0RIC.7, _getkey
 mov r4, DPP3:0x3eb2
 EOF
 RUN
+
+NAME=pd asm.tabs with an instruction which ends with a space
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=rx
+e asm.bits=32
+e asm.tabs.once=false
+wx 0003
+pdJ 2
+EOF
+EXPECT=<<EOF
+[{"offset":0,"text":"            0x00000000      brk   "},{"offset":1,"text":"            0x00000001      nop   "}]
+EOF
+RUN
+
+NAME=pd asm.emu=true keeps the memory banks of the Game Boy
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=gb
+e asm.bits=16
+e asm.emu=true
+wx 3e01ea0020
+pd 2
+EOF
+EXPECT=<<EOF
+            0x00000000      ld    a, 0x01                              ; a=0x1 -> 0x2000ea01
+            0x00000002      ld    [0x2000], a                          ; Bankswitch
+EOF
+RUN
+
+NAME=pd at the last address with references to other addresses
+FILE=malloc://1024
+CMDS=<<EOF
+e io.va=false
+axc 0x10 @ 0x20
+axd 0x30 @ 0x28
+pd 1 @ 0xffffffffffffffff
+e asm.xrefs.fold=1
+pd 1 @ 0xffffffffffffffff
+e asm.xrefs.max=1
+pd 1 @ 0xffffffffffffffff
+EOF
+EXPECT=<<EOF
+            0xffffffffffffffff      invalid
+            0xffffffffffffffff      invalid
+            0xffffffffffffffff      invalid
+EOF
+RUN

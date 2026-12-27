@@ -344,6 +344,24 @@ static void ds_asmop_fixup(RzDisasmState *ds);
 	} while (false)
 #define theme_print_color(cons, kwd) rz_cons_print(cons, COLOR(ds, kwd))
 
+/**
+ * \brief Get the references to (\p to) or from \p addr. For UT64_MAX the functions of the analysis return all references
+ */
+static RZ_OWN RzList /*<RzAnalysisXRef *>*/ *xrefs_of_address(RzAnalysis *analysis, ut64 addr, bool to) {
+	RzList *xrefs = to ? rz_analysis_xrefs_get_to(analysis, addr) : rz_analysis_xrefs_get_from(analysis, addr);
+	if (addr != UT64_MAX || !xrefs) {
+		return xrefs;
+	}
+	RzListIter *iter, *next;
+	RzAnalysisXRef *xref;
+	rz_list_foreach_safe (xrefs, iter, next, xref) {
+		if ((to ? xref->to : xref->from) != addr) {
+			rz_list_delete(xrefs, iter);
+		}
+	}
+	return xrefs;
+}
+
 RZ_API ut64 rz_core_pava(RzCore *core, ut64 addr) {
 	if (core->print->pava) {
 		RzIOMap *map = rz_io_map_get_paddr(core->io, addr);
@@ -1174,7 +1192,7 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 			ds->opstr = rz_str_dup(ds->strsub);
 		}
 		if (core->parser->subrel) {
-			RzList *list = rz_analysis_xrefs_get_from(core->analysis, at);
+			RzList *list = xrefs_of_address(core->analysis, at, false);
 			RzListIter *iter;
 			RzAnalysisXRef *xref;
 			rz_list_foreach (list, iter, xref) {
@@ -1429,7 +1447,7 @@ static void ds_show_refs(RzDisasmState *ds) {
 	if (!ds->show_cmtrefs) {
 		return;
 	}
-	RzList *list = rz_analysis_xrefs_get_from(ds->core->analysis, ds->at);
+	RzList *list = xrefs_of_address(ds->core->analysis, ds->at, false);
 
 	rz_list_foreach (list, iter, xref) {
 		const char *cmt = rz_meta_get_string(ds->core->analysis, RZ_META_TYPE_COMMENT, xref->to);
@@ -1542,7 +1560,7 @@ RZ_API RZ_OWN char *rz_core_get_xref_comment(RZ_NONNULL RzCore *core, ut64 addr)
 	RzListIter *iter, *it;
 	RzAnalysisXRef *xrefi;
 	RzStrBuf *sb = rz_strbuf_new("");
-	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, addr);
+	RzList *xrefs = xrefs_of_address(core->analysis, addr, true);
 
 	if (!xrefs || rz_list_empty(xrefs)) {
 		rz_list_free(xrefs);
@@ -1596,62 +1614,58 @@ RZ_API RZ_OWN char *rz_core_get_xref_comment(RZ_NONNULL RzCore *core, ut64 addr)
 		}
 	}
 	rz_list_foreach (xrefs, iter, xrefi) {
-		if (xrefi->to == addr) {
-			const char *name = NULL;
-			fun = rz_analysis_get_fcn_in(core->analysis, xrefi->from, -1);
-			if (fun) {
+		const char *name = NULL;
+		fun = rz_analysis_get_fcn_in(core->analysis, xrefi->from, -1);
+		if (fun) {
+			if (iter != rz_list_tail(xrefs)) {
+				ut64 next_addr = ((RzAnalysisXRef *)rz_list_iter_get_next_data(iter))->from;
+				next_fun = rz_analysis_get_fcn_in(core->analysis, next_addr, -1);
+				if (next_fun && next_fun->addr == fun->addr) {
+					rz_list_append(addrs, rz_num_dup(xrefi->from));
+					continue;
+				}
+			}
+			const char *kw = "";
+			if (set_jump_realname(core->flags, fun->addr, &kw, &name)) {
+				name = rz_str_newf("%s%s", kw, name);
+			} else {
+				name = rz_str_dup(fun->name);
+			}
+			rz_list_append(addrs, rz_num_dup(xrefi->from));
+		} else {
+			f = rz_flag_get_at(core->flags, xrefi->from, true);
+			if (f) {
 				if (iter != rz_list_tail(xrefs)) {
 					ut64 next_addr = ((RzAnalysisXRef *)rz_list_iter_get_next_data(iter))->from;
-					next_fun = rz_analysis_get_fcn_in(core->analysis, next_addr, -1);
-					if (next_fun && next_fun->addr == fun->addr) {
-						rz_list_append(addrs, rz_num_dup(xrefi->from));
+					next_f = rz_flag_get_at(core->flags, next_addr, true);
+					// A reference from a function shows its address instead of an offset
+					if (next_f && f->offset == next_f->offset && !rz_analysis_get_fcn_in(core->analysis, next_addr, -1)) {
+						rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
 						continue;
 					}
 				}
-				const char *kw = "";
-				if (set_jump_realname(core->flags, fun->addr, &kw, &name)) {
-					name = rz_str_newf("%s%s", kw, name);
-				} else {
-					name = rz_str_dup(fun->name);
-				}
-				rz_list_append(addrs, rz_num_dup(xrefi->from));
+				name = rz_str_dup(core->flags->realnames && f->realname ? f->realname : f->name);
+				rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
 			} else {
-				f = rz_flag_get_at(core->flags, xrefi->from, true);
-				if (f) {
-					if (iter != rz_list_tail(xrefs)) {
-						ut64 next_addr = ((RzAnalysisXRef *)rz_list_iter_get_next_data(iter))->from;
-						next_f = rz_flag_get_at(core->flags, next_addr, true);
-						// A reference from a function shows its address instead of an offset
-						if (next_f && f->offset == next_f->offset && !rz_analysis_get_fcn_in(core->analysis, next_addr, -1)) {
-							rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
-							continue;
-						}
-					}
-					name = rz_str_dup(core->flags->realnames && f->realname ? f->realname : f->name);
-					rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
-				} else {
-					name = rz_str_dup("unk");
-				}
+				name = rz_str_dup("unk");
 			}
-
-			const char *plural = rz_list_length(addrs) > 1 ? "S" : "";
-			const char *plus = fun ? "" : "+";
-			rz_strbuf_appendf(sb, "; %s XREF%s from %s @ ", rz_analysis_xrefs_type_tostring(xrefi->type), plural, name);
-			ut64 *addrptr;
-			rz_list_foreach (addrs, it, addrptr) {
-				if (addrptr && *addrptr) {
-					rz_strbuf_appendf(sb, "%s%s0x%" PFMT64x, it == rz_list_head(addrs) ? "" : ", ", plus, *addrptr);
-				}
-			}
-
-			if (rz_list_has_next(iter)) {
-				rz_strbuf_append(sb, "\n");
-			}
-			rz_list_purge(addrs);
-			RZ_FREE(name);
-		} else {
-			RZ_LOG_ERROR("core: corrupted database?\n");
 		}
+
+		const char *plural = rz_list_length(addrs) > 1 ? "S" : "";
+		const char *plus = fun ? "" : "+";
+		rz_strbuf_appendf(sb, "; %s XREF%s from %s @ ", rz_analysis_xrefs_type_tostring(xrefi->type), plural, name);
+		ut64 *addrptr;
+		rz_list_foreach (addrs, it, addrptr) {
+			if (addrptr && *addrptr) {
+				rz_strbuf_appendf(sb, "%s%s0x%" PFMT64x, it == rz_list_head(addrs) ? "" : ", ", plus, *addrptr);
+			}
+		}
+
+		if (rz_list_has_next(iter)) {
+			rz_strbuf_append(sb, "\n");
+		}
+		rz_list_purge(addrs);
+		RZ_FREE(name);
 	}
 	rz_list_free(addrs);
 	rz_list_free(xrefs);
@@ -1738,7 +1752,7 @@ static void ds_atabs_option(RzDisasmState *ds) {
 		free(t);
 		i = 0;
 		word++;
-		if (ds->atabsonce) {
+		if (ds->atabsonce || !*b) {
 			break;
 		}
 	}
@@ -4329,7 +4343,7 @@ static void ds_print_ptr(RzDisasmState *ds, int len, int idx) {
 	}
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
-	RzList *list = rz_analysis_xrefs_get_from(core->analysis, ds->at);
+	RzList *list = xrefs_of_address(core->analysis, ds->at, false);
 	ut64 loaded = list ? loaded_pointer(core, p, refptr) : UT64_MAX;
 	rz_list_foreach (list, iter, xref) {
 		if (xref->type == RZ_ANALYSIS_XREF_TYPE_STRING || xref->type == RZ_ANALYSIS_XREF_TYPE_DATA) {
@@ -5044,7 +5058,6 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 	pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	if (pc) {
 		rz_reg_setv(rreg, pc, at + ds->analysis_op.size);
-		esil->cb.user = ds;
 		esil->cb.hook_reg_write = myregwrite;
 		esil->cb.hook_reg_read = myregread;
 	}
@@ -6352,7 +6365,7 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 		{
 			RzAnalysisXRef *xref;
 			RzListIter *iter2;
-			RzList *xrefs = rz_analysis_xrefs_get_from(core->analysis, op->addr);
+			RzList *xrefs = xrefs_of_address(core->analysis, op->addr, false);
 			if (xrefs && !rz_list_empty(xrefs)) {
 				pj_k(pj, "xrefs_from");
 				pj_a(pj);
@@ -6370,7 +6383,7 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 		{
 			RzAnalysisXRef *xref;
 			RzListIter *iter2;
-			RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, op->addr);
+			RzList *xrefs = xrefs_of_address(core->analysis, op->addr, true);
 			if (xrefs && !rz_list_empty(xrefs)) {
 				pj_k(pj, "xrefs_to");
 				pj_a(pj);
@@ -6529,7 +6542,7 @@ static char *disasm_pdi_substitute(
 			asm_str = strsub;
 		}
 		if (opts->subnames && opts->subrel && aop->type == RZ_ANALYSIS_OP_TYPE_LEA) {
-			RzList /*<RzAnalysisXRef *>*/ *list = rz_analysis_xrefs_get_from(core->analysis, at);
+			RzList /*<RzAnalysisXRef *>*/ *list = xrefs_of_address(core->analysis, at, false);
 			RzListIter *iter;
 			RzAnalysisXRef *xref;
 			rz_list_foreach (list, iter, xref) {
