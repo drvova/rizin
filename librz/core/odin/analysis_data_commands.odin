@@ -79,11 +79,6 @@ rz_analysis_data_function_handler :: proc "c" (
 	return .Ok
 }
 
-@(private = "file")
-compare_functions :: proc "c" (a, b, user: rawptr) -> c.int {
-	return compare_addresses((^arch.Analysis_Function)(a).addr, (^arch.Analysis_Function)(b).addr)
-}
-
 // Prints commands which mark the words between the functions as data.
 @(export)
 rz_analysis_data_function_gaps_handler :: proc "c" (
@@ -94,7 +89,7 @@ rz_analysis_data_function_gaps_handler :: proc "c" (
 	// Registers can be smaller than a byte.
 	word_size := max(arch.rz_asm_get_bits(core.rasm) / 8, 1)
 	functions := arch.rz_analysis_function_list(core.analysis)
-	util.rz_list_sort(functions, compare_functions, nil)
+	util.rz_list_sort(functions, order_functions, nil)
 	end := max(u64)
 	for node := first_node(functions); node != nil; node = node.next {
 		function := (^arch.Analysis_Function)(node.val)

@@ -12,11 +12,6 @@ import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file")
-compare_values :: proc "c" (a, b, user: rawptr) -> c.int {
-	return compare_addresses((^u64)(a)^, (^u64)(b)^)
-}
-
-@(private = "file")
 add_once :: proc "contextless" (addrs: ^util.Vector, addr: u64) {
 	addr := addr
 	if !util.rz_vector_contains(addrs, &addr) {
@@ -73,7 +68,7 @@ add_calls :: proc "contextless" (
 		}
 		offset += u64(max(op.size, 1))
 	}
-	util.rz_vector_sort(calls, compare_values, false, nil)
+	util.rz_vector_sort(calls, compare_words, false, nil)
 	return true
 }
 

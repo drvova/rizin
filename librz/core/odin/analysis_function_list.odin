@@ -13,8 +13,7 @@ import debug "rz:debug/odin"
 import flag "rz:flag/odin"
 import util "rz:util/odin"
 
-@(private = "file")
-compare_functions :: proc "c" (a, b, user: rawptr) -> c.int {
+order_functions :: proc "c" (a, b, user: rawptr) -> c.int {
 	return compare_addresses((^arch.Analysis_Function)(a).addr, (^arch.Analysis_Function)(b).addr)
 }
 
@@ -24,7 +23,7 @@ sorted_functions :: proc "contextless" (analysis: ^arch.Analysis) -> ^util.List 
 	list := arch.rz_analysis_function_list(analysis)
 	sorted := util.rz_list_clone(list) if list != nil else nil
 	if sorted != nil {
-		util.rz_list_sort(sorted, compare_functions, nil)
+		util.rz_list_sort(sorted, order_functions, nil)
 	}
 	return sorted
 }
