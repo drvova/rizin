@@ -232,3 +232,20 @@ EXPECT=<<EOF
 0x00000000   # 4: mov r0, 4
 EOF
 RUN
+
+NAME=/a1 with the second byte of an instruction
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 48b811223344556677889090
+/a1 1~b8
+/a1 1~a1
+/a1 1~90
+EOF
+EXPECT=<<EOF
+b8  mov rax, 0x8877665544332211
+a1  mov rax, qword [0x8877665544332211]
+90  nop
+EOF
+RUN
