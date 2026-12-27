@@ -806,9 +806,8 @@ rz_cmd_search_insn_offset_backwards_handler :: proc "c" (
 ) -> Command_Status {
 	count := i64(util.rz_num_math_ut64(core.num, argv[1]))
 	count = max(abs(count), 1)
-	addr: u64
+	addr := max(u64)
 	if !rz_core_prevop_addr(core, core.offset, c.int(count), &addr) {
-		addr = max(u64)
 		rz_core_asm_bwdis_len(core, nil, &addr, u32(count))
 	}
 	print_previous_instruction(core, addr, mode)
