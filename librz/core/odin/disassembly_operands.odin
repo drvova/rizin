@@ -450,7 +450,7 @@ build_operands :: proc "contextless" (ds: ^Disassembly, use_colors: bool) {
 		return
 	}
 	if settings.decode {
-		set_operand_text(ds, ([^]u8)(arch.rz_analysis_op_to_string(core.analysis, op)))
+		copy_operand_text(ds, ds.text.decoded)
 		return
 	}
 	if ds.text.shown == nil {

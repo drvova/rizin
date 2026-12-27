@@ -31,6 +31,8 @@ Operand_Text :: struct {
 	shown:    [^]u8,
 	// The same without colors, or nil if shown has none
 	plain:    [^]u8,
+	// The instruction for asm.decode, or nil
+	decoded:  cstring,
 	// The result of rz_parse_filter() for the last instruction
 	filtered: [1024]u8,
 }
@@ -170,6 +172,7 @@ end_disassembly :: proc "contextless" (ds: ^Disassembly) {
 	free_reference_rows(ds)
 	set_operand_text(ds, nil)
 	util.free(ds.text.plain)
+	util.free(rawptr(ds.text.decoded))
 }
 
 @(private = "file")

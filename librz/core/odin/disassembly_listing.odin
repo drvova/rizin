@@ -294,14 +294,28 @@ begin_instruction :: proc "contextless" (ds: ^Disassembly) -> []u8 {
 	return decode_operation(ds, ds.at, &ds.analysis_op, operation_mask(ds))
 }
 
+// Sets the text for asm.decode from the operation. Changes of asm.bits free the registers which
+// it refers to, so this must be called before anything else is disassembled or analyzed.
+@(private = "file")
+set_decoded_text :: proc "contextless" (ds: ^Disassembly) {
+	util.free(rawptr(ds.text.decoded))
+	ds.text.decoded = nil
+	if ds.settings.decode {
+		ds.text.decoded = cstring(arch.rz_analysis_op_to_string(ds.core.analysis, &ds.analysis_op))
+	}
+}
+
 // Corrects the operation with what the disassembler and the hints tell about it.
 @(private = "file")
 correct_operation :: proc "contextless" (ds: ^Disassembly, bytes: []u8, is_valid: bool) {
 	op := &ds.analysis_op
 	if op.addr != ds.at {
 		decode_analysis_op(ds, bytes)
+		set_decoded_text(ds)
 	}
 	if !is_valid {
+		util.free(rawptr(ds.text.decoded))
+		ds.text.decoded = nil
 		util.rz_strbuf_fini(&op.esil)
 		util.rz_strbuf_init(&op.esil)
 		op.type = arch.OP_TYPE_ILL
@@ -337,6 +351,7 @@ print_address :: proc "contextless" (ds: ^Disassembly, keep_offsets: bool) -> (s
 	if size, ok := print_global_variable(ds); ok {
 		return size, .Continue
 	}
+	set_decoded_text(ds)
 	print_user_comment(ds)
 	size, is_shown := decode_instruction(ds, bytes)
 	if !is_shown {
