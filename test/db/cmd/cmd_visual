@@ -719,6 +719,24 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=Visual next word with the cursor before the block
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+w a b c @ 0x100
+s 0x100
+V chhhhw.q @e:scr.interactive=true > /dev/null
+s
+s 0x100
+V clw.q @e:scr.interactive=true > /dev/null
+s
+EOF
+EXPECT=<<EOF
+0xfc
+0x104
+EOF
+RUN
+
 NAME=Visual graph restores asm.bb.middle
 FILE=bins/elf/ls
 CMDS=<<EOF

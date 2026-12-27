@@ -59,6 +59,7 @@ Disassembly_Format :: struct {
 	is_pseudo:    bool,
 	shows_bytes:  bool,
 	shows_esil:   bool,
+	// Sets emu.str, which enables asm.emu as well
 	is_emulation: bool,
 }
 

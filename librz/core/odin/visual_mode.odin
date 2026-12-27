@@ -5,6 +5,7 @@
 package rz_core
 
 import "core:c"
+import "core:strings"
 import "core:sys/posix"
 import binary "rz:bin/odin"
 import config "rz:config/odin"
@@ -13,11 +14,7 @@ import util "rz:util/odin"
 
 @(private = "file")
 KEY_CONTROL_D :: 4
-@(private = "file")
-KEY_ESCAPE :: 0x1b
 
-@(private = "file")
-REGISTERS :: "%== true `e cfg.debug`; %! dr=; %% ar="
 // With the values which the registers point to
 @(private = "file")
 REGISTERS_WITH_REFERENCES :: "%== true `e cfg.debug`; %! drr; %% arr"
@@ -100,38 +97,19 @@ content_command :: proc "contextless" (core: ^Core) -> cstring {
 	return command
 }
 
-@(private = "file")
-is_hex_digit :: proc "contextless" (character: u8) -> bool {
-	switch character {
-	case '0' ..= '9', 'a' ..= 'f', 'A' ..= 'F':
-		return true
-	}
-	return false
-}
-
 // The line with that index, or an empty one if there are not so many.
 @(private = "file")
 line_at :: proc "contextless" (text: string, index: c.int) -> string {
 	rest := text
 	for _ in 0 ..< index {
-		end := index_of_character(rest, '\n')
+		end := strings.index_byte(rest, '\n')
 		if end < 0 {
 			return ""
 		}
 		rest = rest[end + 1:]
 	}
-	end := index_of_character(rest, '\n')
+	end := strings.index_byte(rest, '\n')
 	return rest if end < 0 else rest[:end]
-}
-
-@(private = "file")
-index_of_character :: proc "contextless" (text: string, character: u8) -> int {
-	for i in 0 ..< len(text) {
-		if text[i] == character {
-			return i
-		}
-	}
-	return -1
 }
 
 // The first address in the last line of the screen. It does not count behind a '@' or 'X', which start
@@ -337,7 +315,7 @@ update_debug_command :: proc "contextless" (core: ^Core) {
 	if visual.print_mode != .Debug {
 		return
 	}
-	registers: cstring = REGISTERS_WITH_REFERENCES if config.rz_config_get_b(core.config, "dbg.slow") else REGISTERS
+	registers: cstring = REGISTERS_WITH_REFERENCES if config.rz_config_get_b(core.config, "dbg.slow") else VISUAL_REGISTERS
 	stack_register := config.rz_config_get(core.config, "stack.reg")
 	buffer := visual.util.debug_core[:]
 	if command := config.rz_config_get(core.config, "cmd.stack"); !util.str_is_empty(command) {

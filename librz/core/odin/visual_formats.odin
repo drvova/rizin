@@ -4,10 +4,11 @@
 // The commands with which the visual mode prints its content.
 package rz_core
 
+// The registers of the debugger or of the emulation
+@(private)
+VISUAL_REGISTERS :: "%== true `e cfg.debug`; %! dr=; %% ar="
 @(private = "file")
-REGISTERS :: "%== true `e cfg.debug`; %! dr=; %% ar="
-@(private = "file")
-DEBUGGER :: "pxw 64@r:SP;" + REGISTERS + ";pd $r"
+DEBUGGER :: "pxw 64@r:SP;" + VISUAL_REGISTERS + ";pd $r"
 
 // The command of every Visual_Mode. The user changes them while the visual mode runs, for all tabs.
 @(private)

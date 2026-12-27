@@ -4,6 +4,7 @@
 // The cursor of the visual mode, and searches which move it.
 package rz_core
 
+import "core:bytes"
 import "core:c"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
@@ -314,16 +315,6 @@ is_cursor_in_block :: proc "contextless" (core: ^Core) -> bool {
 	return core.print.cur >= 0 && u32(core.print.cur) < core.blocksize
 }
 
-@(private = "file")
-index_of_byte :: proc "contextless" (data: []u8, wanted: u8) -> (index: int, is_found: bool) {
-	for value, i in data {
-		if value == wanted {
-			return i, true
-		}
-	}
-	return
-}
-
 // Moves the cursor from a bracket to the next opposite one, and from another byte to the next equal
 // one. Behind the end of the block the search continues at its start.
 @(private = "file")
@@ -354,17 +345,14 @@ move_to_pair :: proc "contextless" (core: ^Core) {
 		wanted, is_closing = '<', true
 	}
 	if is_closing {
-		#reverse for value, i in block[:cursor + 1] {
-			if value == wanted {
-				select_byte(core, c.int(i))
-				return
-			}
+		if index := bytes.last_index_byte(block[:cursor + 1], wanted); index >= 0 {
+			select_byte(core, c.int(index))
 		}
 		return
 	}
-	if index, is_found := index_of_byte(block[cursor + 1:], wanted); is_found {
+	if index := bytes.index_byte(block[cursor + 1:], wanted); index >= 0 {
 		select_byte(core, c.int(cursor + 1 + index))
-	} else if index, is_found = index_of_byte(block[:cursor + 1], wanted); is_found {
+	} else if index = bytes.index_byte(block[:cursor + 1], wanted); index >= 0 {
 		select_byte(core, c.int(index))
 	}
 }
@@ -389,12 +377,13 @@ press_pair_or_block_mode :: proc "contextless" (press: ^Key_Press) {
 @(private)
 press_next_word :: proc "contextless" (press: ^Key_Press) {
 	core := press.core
-	start := core.print.cur + 1 if core.print.cur_enabled else 1
-	for i := start; i < c.int(core.blocksize); i += 1 {
+	// The cursor can be before the block: then there is no next word
+	start := u32(core.print.cur + 1) if core.print.cur_enabled else 1
+	for i := start; i < core.blocksize; i += 1 {
 		switch core.block[i] {
 		case ' ', '.', '\t', '\n':
 			if core.print.cur_enabled {
-				select_byte(core, i + 1)
+				select_byte(core, c.int(i) + 1)
 			} else {
 				rz_core_seek_and_save(core, core.offset + u64(i) + 1, true)
 			}

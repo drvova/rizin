@@ -12,7 +12,7 @@ import cons "rz:cons/odin"
 
 @(private)
 KEY_ALT_Q :: 0xc5
-@(private = "file")
+@(private)
 KEY_ESCAPE :: 0x1b
 // Page up and page down
 @(private = "file")
