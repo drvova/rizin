@@ -24,3 +24,44 @@ rflags = 0x0000000000000000
 rflags = 0x0000000000000137
 EOF
 RUN
+
+NAME=ara0, arab with an unknown type
+FILE=malloc://0x100
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+ara0 foo
+arab foo
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: No such register type: "foo"
+ERROR: No such register type: "foo"
+EOF
+RUN
+
+NAME=arF writes and reads floats
+FILE=malloc://0x100
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+arF xmm0h=1.5
+_s
+arF xmm0h
+_s
+arF xmm0h=x
+_s
+arF xmm0h
+arF st1=-2.25
+arF st1
+arF nothing
+_s
+EOF
+EXPECT=<<EOF
+OK
+1.5
+OK
+ERROR
+1.5
+-2.25
+ERROR
+EOF
+RUN

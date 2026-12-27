@@ -18,7 +18,7 @@ HEAPTYPE(ut64);
 	do { \
 		failed = false; \
 		if (rz_list_length(ritems) == 1) { \
-			SYNC_READ(((RzRegItem *)rz_list_head(ritems))->type, failed); \
+			SYNC_READ(((RzRegItem *)rz_list_first_val(ritems))->type, failed); \
 		} else if (rz_list_length(ritems) > 1) { \
 			SYNC_READ(RZ_REG_TYPE_ANY, failed); \
 		} \
@@ -443,7 +443,7 @@ RZ_IPI void rz_regs_show_valgroup(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb
 
 	RzListIter *iter;
 	RzRegItem *r;
-	HtUP *db = ht_up_new(NULL, NULL);
+	HtUP *db = ht_up_new(NULL, (HtUPFreeValue)rz_list_free);
 	rz_list_foreach (list, iter, r) {
 		if (!rz_asm_is_bits(core->rasm, r->size)) {
 			continue;
@@ -479,6 +479,7 @@ RZ_IPI void rz_regs_show_valgroup(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb
 			if (rrstr && *rrstr && strchr(rrstr, 'R')) {
 				rz_cons_printf(core->cons, "    ;%s%s", rrstr, use_colors ? Color_RESET : "");
 			}
+			free(rrstr);
 			rz_cons_newline(core->cons);
 		}
 	}
@@ -568,7 +569,7 @@ RZ_IPI RzCmdStatus rz_reg_arenas_zero_handler(RzCore *core, RzReg *reg, RzCmdReg
 	if (argc > 1) {
 		t = rz_reg_type_by_name(argv[1]);
 		if (t < 0) {
-			RZ_LOG_ERROR("No such register type: \"%s\"\n", argv[2]);
+			RZ_LOG_ERROR("No such register type: \"%s\"\n", argv[1]);
 			return RZ_CMD_STATUS_ERROR;
 		}
 	}
@@ -583,7 +584,7 @@ RZ_IPI RzCmdStatus rz_reg_arenas_hexdump_handler(RzCore *core, RzReg *reg, RzCmd
 	if (argc > 1) {
 		t = rz_reg_type_by_name(argv[1]);
 		if (t < 0) {
-			RZ_LOG_ERROR("No such register type: \"%s\"\n", argv[2]);
+			RZ_LOG_ERROR("No such register type: \"%s\"\n", argv[1]);
 			return RZ_CMD_STATUS_ERROR;
 		}
 	}
@@ -941,11 +942,15 @@ RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sy
 			long double val = 0.0f;
 #if __windows__
 			double dval = 0.0f;
-			sscanf(eq, "%lf", (double *)&dval);
+			const bool parsed = sscanf(eq, "%lf", &dval) == 1;
 			val = dval;
 #else
-			sscanf(eq, "%Lf", &val);
+			const bool parsed = sscanf(eq, "%Lf", &val) == 1;
 #endif
+			if (!parsed) {
+				RZ_LOG_ERROR("core: invalid number '%s'\n", eq);
+				goto error;
+			}
 			RzFloat *fnum = NULL;
 			switch (item->size) {
 			case 32:
@@ -997,6 +1002,7 @@ RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sy
 			free(numeric);
 			rz_float_free(fnum);
 		}
+		ret = RZ_CMD_STATUS_OK;
 	} else {
 		/* note, that negative type forces sync to print the regs from the backend */
 		RZ_LOG_ERROR("core: cannot find multimedia register '%s'\n", name);
