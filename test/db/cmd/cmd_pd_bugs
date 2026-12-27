@@ -1154,3 +1154,79 @@ add byte [rax], al
 add byte [rax], al
 EOF
 RUN
+
+NAME=pie with more instructions than 4 GiB of bytes
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+pie 0x10000002~?
+EOF
+EXPECT=<<EOF
+0
+EOF
+RUN
+
+NAME=pie asm.imm.trim=true
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.imm.trim=true
+wx 4883c010
+pie 1
+EOF
+EXPECT=<<EOF
+0x00000000 16,rax,+=,63,$o,of,:=,63,$s,sf,:=,$z,zf,:=,63,$c,cf,:=,$p,pf,:=,3,$c,af,:=
+EOF
+RUN
+
+NAME=pde which ends at an instruction with a delay slot
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=mips
+e asm.bits=32
+e cfg.bigendian=false
+wx 010000100000000000000000
+aei
+aeip
+f-*
+pde 1
+pde 2
+EOF
+EXPECT=<<EOF
+0x00000000      b     8
+0x00000000      b     8
+0x00000004      nop
+EOF
+RUN
+
+NAME=pd reference from a gap in a function followed by one from the function
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx eb06 @ 0x40
+wx c3 @ 0x48
+af @ 0x40
+axc 0x60 @ 0x44
+axc 0x60 @ 0x48
+pd 1 @ 0x60
+EOF
+EXPECT=<<EOF
+            ; CODE XREF from fcn.00000040 @ +0x4
+            ; CODE XREF from fcn.00000040 @ 0x48
+            0x00000060      add   byte [rax], al
+EOF
+RUN
+
+NAME=pi with the names of registers in memory
+FILE=bins/omf/omf166/measure
+CMDS=<<EOF
+pi 2 @ 0xc0001c
+EOF
+EXPECT=<<EOF
+jnb S0RIC.7, _getkey
+mov r4, DPP3:0x3eb2
+EOF
+RUN

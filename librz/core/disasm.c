@@ -1621,7 +1621,8 @@ RZ_API RZ_OWN char *rz_core_get_xref_comment(RZ_NONNULL RzCore *core, ut64 addr)
 					if (iter != rz_list_tail(xrefs)) {
 						ut64 next_addr = ((RzAnalysisXRef *)rz_list_iter_get_next_data(iter))->from;
 						next_f = rz_flag_get_at(core->flags, next_addr, true);
-						if (next_f && f->offset == next_f->offset) {
+						// A reference from a function shows its address instead of an offset
+						if (next_f && f->offset == next_f->offset && !rz_analysis_get_fcn_in(core->analysis, next_addr, -1)) {
 							rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
 							continue;
 						}
@@ -5408,7 +5409,7 @@ static char *_find_next_number(char *op) {
  * \brief Remove '#' from the asm string
  * \param op RzAsmOp instance
  */
-void rz_asm_op_tricore_fixup(RzAsmOp *op) {
+static void rz_asm_op_tricore_fixup(RzAsmOp *op) {
 	char *asmstr = rz_asm_op_get_asm(op);
 	rz_str_remove_char(asmstr, '#');
 	rz_asm_op_set_asm(op, asmstr);
@@ -5853,14 +5854,6 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 			ret = ds_print_middle(ds, ret);
 
 			ds_print_asmop_payload(ds, bytes, available);
-			if (!rz_asm_is_syntax(core->rasm, RZ_ASM_SYNTAX_INTEL)) {
-				RzAsmOp ao = { 0 }; /* disassemble for the vm .. */
-				RzAsmSyntax old_value = rz_asm_get_syntax(core->rasm);
-				rz_asm_set_syntax(core->rasm, RZ_ASM_SYNTAX_INTEL);
-				rz_asm_disassemble(core->rasm, &ao, bytes, available);
-				rz_asm_op_fini(&ao);
-				rz_asm_set_syntax(core->rasm, old_value);
-			}
 			if (mi_type == RZ_META_TYPE_FORMAT) {
 				if ((ds->show_comments || ds->show_usercomments) && ds->show_comment_right) {
 					//		haveMeta = false;
@@ -5893,14 +5886,6 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 			ret = ds_print_middle(ds, ret);
 
 			ds_print_asmop_payload(ds, bytes, available);
-			if (!rz_asm_is_syntax(core->rasm, RZ_ASM_SYNTAX_INTEL)) {
-				RzAsmOp ao = { 0 }; /* disassemble for the vm .. */
-				RzAsmSyntax old_value = rz_asm_get_syntax(core->rasm);
-				rz_asm_set_syntax(core->rasm, RZ_ASM_SYNTAX_INTEL);
-				rz_asm_disassemble(core->rasm, &ao, bytes, available);
-				rz_asm_op_fini(&ao);
-				rz_asm_set_syntax(core->rasm, old_value);
-			}
 			if (ds->show_bytes_right && ds->show_bytes) {
 				ds_comment(ds, true, "");
 				ds_print_show_bytes(ds);
@@ -6179,13 +6164,6 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 					}
 				}
 				ds_build_op_str(ds, true);
-				free(ds->opstr);
-				ds->opstr = rz_str_dup(ds->str);
-
-				if (!(ds->show_color && ds->colorop) && !ds->opstr) {
-					ds->opstr = rz_str_dup(rz_asm_op_get_asm(&ds->asmop));
-				}
-
 				core->parser->flagspace = ofs;
 			} else {
 				ds->opstr = rz_str_dup(rz_asm_op_get_asm(&ds->asmop));
@@ -6598,7 +6576,10 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 
 	// set the parameter equaling 0 to a value that won't affect another parameter
 	if (nb_bytes == 0 && nb_opcodes != 0) {
-		nb_bytes = MAX_OPSIZE * RZ_ABS(nb_opcodes) + 1;
+		nb_bytes = disasm_bytes_for_opcodes(core, nb_opcodes);
+		if (!nb_bytes) {
+			return 0;
+		}
 	}
 	if (nb_bytes != 0 && nb_opcodes == 0) {
 		nb_opcodes = nb_bytes / MIN_OPSIZE + 1;
@@ -6758,7 +6739,7 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 			ret = asmop.size;
 			if (!asm_instr) {
 				rz_cons_newline(core->cons);
-			} else if (!asm_immtrim && (decode || esil)) {
+			} else if (fmt == 'e' || (!asm_immtrim && (decode || esil))) {
 				RzAnalysisOp analysis_op;
 				char *tmpopstr, *opstr = NULL;
 				rz_analysis_op_init(&analysis_op);
@@ -6773,9 +6754,6 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 						opstr = tmpopstr ? tmpopstr : rz_asm_op_get_asm(&(asmop));
 					} else if (esil) {
 						opstr = (RZ_STRBUF_SAFEGET(&analysis_op.esil));
-					}
-					if (asm_immtrim) {
-						rz_parse_immtrim(opstr);
 					}
 					rz_cons_println(core->cons, opstr);
 				}
@@ -6862,6 +6840,9 @@ RZ_API int rz_core_disasm_pdi(RzCore *core, int nb_opcodes, int nb_bytes, int fm
 }
 
 static bool read_ahead(RzIO *io, ut8 **buf, size_t *buf_sz, ut64 address, size_t offset_into_buf, size_t bytes_to_read) {
+	if (!bytes_to_read) {
+		return true;
+	}
 	if (offset_into_buf + bytes_to_read > *buf_sz) {
 		const size_t new_sz = *buf_sz * 2;
 		ut8 *tmp = realloc(*buf, new_sz);
