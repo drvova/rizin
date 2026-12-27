@@ -23,8 +23,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_cmd_free :: proc(registry: ^Command_Registry) -> ^Command_Registry ---
-	rz_core_cmd_init :: proc(core: ^Core) ---
 	rz_core_rtr_init :: proc(core: ^Core) -> c.bool ---
 	rz_core_visual_free :: proc(visual: rawptr) ---
 	rz_core_visual_new :: proc() -> rawptr ---

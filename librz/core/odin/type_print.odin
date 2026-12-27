@@ -13,11 +13,6 @@ import cons "rz:cons/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_kuery_print :: proc(core: ^Core, query: cstring) ---
-}
-
 // Highlights C with the palette if colors are enabled. This only happens here, so that generated
 // declarations are also usable for editors.
 @(export)

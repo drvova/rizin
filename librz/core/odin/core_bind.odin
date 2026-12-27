@@ -13,11 +13,6 @@ import debug "rz:debug/odin"
 import flag "rz:flag/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_cmd_strf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> cstring ---
-}
-
 // Runs cmd.bp and the command of the breakpoint and shows their output immediately.
 @(private = "file")
 breakpoint_hit :: proc "c" (user, item: rawptr) -> c.int {
