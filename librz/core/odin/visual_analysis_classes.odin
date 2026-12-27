@@ -122,7 +122,7 @@ rz_core_visual_analysis_classes :: proc "c" (core: ^Core) -> c.int {
 		key := read_menu_key(core) or_break
 		switch key {
 		case 'C':
-			config.rz_config_toggle(core.config, "scr.color")
+			select_next_color_mode(core)
 		case 'J':
 			selected = min(selected + 10, count - 1)
 		case 'j':

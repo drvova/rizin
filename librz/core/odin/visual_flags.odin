@@ -315,7 +315,7 @@ handle_flag_key :: proc "contextless" (menu: ^Flag_Menu, key: c.int) -> bool {
 	core := menu.core
 	switch key {
 	case 'C':
-		config.rz_config_toggle(core.config, "scr.color")
+		select_next_color_mode(core)
 	case '_':
 		return bool(rz_core_visual_hudstuff(core))
 	case 'o':

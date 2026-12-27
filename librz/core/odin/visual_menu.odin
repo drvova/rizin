@@ -6,6 +6,7 @@ package rz_core
 
 import "core:c"
 import arch "rz:arch/odin"
+import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
@@ -92,6 +93,12 @@ show_menu_help :: proc "contextless" (core: ^Core, text: cstring) {
 	print_text(core, text)
 	cons.rz_cons_flush(core.cons)
 	cons.rz_cons_any_key(core.cons, nil)
+}
+
+@(private)
+select_next_color_mode :: proc "contextless" (core: ^Core) {
+	mode := config.rz_config_get_i(core.config, "scr.color")
+	config.rz_config_set_i(core.config, "scr.color", (mode + 1) % len(cons.Color_Mode))
 }
 
 // Moves the selection with j, k, and by a page with J and K. The caller handles the end of the list.

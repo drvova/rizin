@@ -311,7 +311,7 @@ Class_Menu_Result :: enum c.int {
 handle_class_key :: proc "contextless" (menu: ^Class_Menu, key: c.int) -> Class_Menu_Result {
 	switch key {
 	case 'C':
-		config.rz_config_toggle(menu.core.config, "scr.color")
+		select_next_color_mode(menu.core)
 	case '_':
 		if rz_core_visual_hudclasses(menu.core) {
 			return .Finished
