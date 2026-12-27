@@ -11,7 +11,7 @@
 #include <rz_util/rz_print.h>
 #include <rz_util/rz_strbuf.h>
 
-#define MAX_FORMAT 3
+#define MAX_FORMAT 2
 
 RZ_IPI int rz_core_visual_comments(RzCore *core) {
 	RzCoreVisual *visual = core->visual;
@@ -74,6 +74,10 @@ RZ_IPI int rz_core_visual_comments(RzCore *core) {
 		}
 		rz_cons_visual_flush(core->cons);
 		ch = rz_cons_readchar(core->cons);
+		if (ch == -1 || ch == 4) {
+			free(p);
+			return true;
+		}
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch); // get ESC+char, return 'hjkl' char
 		switch (ch) {
 		case 'a':

@@ -14,22 +14,6 @@
 
 #define MAX_FORMAT 3
 
-// helper
-static void function_rename(RzCore *core, ut64 addr, const char *name) {
-	RzListIter *iter;
-	RzAnalysisFunction *fcn;
-	RzList *fcns = rz_analysis_function_list(core->analysis);
-	rz_list_foreach (fcns, iter, fcn) {
-		if (fcn->addr == addr) {
-			rz_flag_unset_name(core->flags, fcn->name);
-			free(fcn->name);
-			fcn->name = rz_str_dup(name);
-			rz_flag_set(core->flags, name, addr, rz_analysis_function_size_from_entry(fcn));
-			break;
-		}
-	}
-}
-
 static void variable_rename(RzCore *core, ut64 addr, int vindex, const char *name) {
 	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, RZ_ANALYSIS_FCN_TYPE_NULL);
 	if (!fcn || vindex < 0 || vindex >= rz_pvector_len(&fcn->vars)) {
@@ -87,6 +71,18 @@ static RzPVector /*<char *>*/ *capture_filter_keywords(char *inputing) {
 	return keywords;
 }
 
+static bool function_matches(const RzAnalysisFunction *fcn, RZ_NULLABLE const RzPVector /*<char *>*/ *keywords) {
+	void **it;
+	if (keywords) {
+		rz_pvector_foreach (keywords, it) {
+			if (!strstr(fcn->name, *it)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 /**
  * \brief Filter the functions in visual analysis mode (helper of command f)
  *
@@ -101,12 +97,7 @@ static ut32 filter_function(RzCore *core, RzList /*<RzAnalysisFunction *>*/ *fil
 	size_t num = 0;
 	RzList *fcns = rz_analysis_function_list(core->analysis);
 	rz_list_foreach (fcns, iter, fcn) {
-		bool contain = true;
-		void **it;
-		rz_pvector_foreach (keywords, it) {
-			contain = contain && strstr(fcn->name, (char *)*it);
-		}
-		if (!contain) {
+		if (!function_matches(fcn, keywords)) {
 			continue;
 		}
 		if (filter_fcn) {
@@ -216,7 +207,6 @@ static ut64 var_variables_show(RzCore *core, int idx, int *vindex, int show, int
 		return addr;
 	}
 	int window;
-	int wdelta = (idx > 5) ? idx - 5 : 0;
 	// Adjust the window size automatically.
 	(void)rz_cons_get_size(core->cons, &window);
 	window -= 8; // Size of printed things.
@@ -228,6 +218,7 @@ static ut64 var_variables_show(RzCore *core, int idx, int *vindex, int show, int
 	if (*vindex >= llen) {
 		*vindex = llen - 1;
 	}
+	const int wdelta = (*vindex > 5) ? *vindex - 5 : 0;
 
 	void **it;
 	rz_pvector_foreach (&fcn->vars, it) {
@@ -243,7 +234,7 @@ static ut64 var_variables_show(RzCore *core, int idx, int *vindex, int show, int
 				free(vartype);
 
 				char *storage_str = rz_analysis_var_storage_to_string(core->analysis, var, &var->storage);
-				rz_cons_strcat(core->cons, storage_str);
+				rz_cons_println(core->cons, storage_str);
 				free(storage_str);
 			}
 		}
@@ -524,18 +515,21 @@ RZ_IPI void rz_core_visual_debugtraces(RzCore *core, const char *input) {
 	int i, delta = 0;
 	RzCoreVisualView *view = ((RzCoreVisual *)core->visual)->view;
 	for (;;) {
-		char *trace_addr_str = rz_core_cmd_strf(core, "dtdq %d", delta);
-		ut64 trace_addr = rz_num_get(NULL, trace_addr_str);
-		free(trace_addr_str);
+		const RzList *traces = core->dbg->trace->traces;
+		RzDebugTracepoint *trace = delta < rz_list_length(traces) ? rz_list_get_n(traces, delta) : NULL;
+		ut64 trace_addr = trace ? trace->addr : 0;
 		rz_cons_printf(core->cons, "[0x%08" PFMT64x "]> %d dbg.trace\n", trace_addr, delta);
 		for (i = 0; i < delta; i++) {
 			rz_core_cmdf(core, ".dte %d", i);
 		}
 		rz_core_cmd0(core, "x 64@r:SP");
 		rz_core_debug_ri(core);
-		// limit by rows here
-		// int rows = rz_cons_get_size core->cons, (NULL);
-		rz_core_cmdf(core, "dtd %d", delta);
+		int rows = 0;
+		rz_cons_get_size(core->cons, &rows);
+		for (i = 0; trace && i < rows; i++) {
+			rz_core_cmdf(core, "pd 1 @ 0x%" PFMT64x, trace->addr);
+			trace = rz_list_get_n(traces, delta + i + 1);
+		}
 		rz_cons_visual_flush(core->cons);
 		char ch;
 		if (input && *input) {
@@ -630,13 +624,18 @@ static void set_current_option_to_seek(RzCore *core) {
 	RzAnalysisFunction *fcn;
 	RzCoreVisualView *view = ((RzCoreVisual *)core->visual)->view;
 	int i = 0;
+	RzPVector *keywords = view->inputing ? capture_filter_keywords(view->inputing) : NULL;
 	RzList *fcns = rz_analysis_function_list(core->analysis);
 	rz_list_foreach (fcns, iter, fcn) {
+		if (!function_matches(fcn, keywords)) {
+			continue;
+		}
 		if (core->offset == fcn->addr) {
 			view->option = i;
 		}
 		i++;
 	}
+	rz_pvector_free(keywords);
 }
 
 /* Like emenu but for real */
@@ -672,12 +671,16 @@ RZ_IPI void rz_core_visual_analysis(RzCore *core, const char *input) {
 			}
 			RZ_FREE_CUSTOM(keywords, rz_pvector_free);
 		}
+		// Functions can disappear at any time
+		view->option = RZ_MAX(RZ_MIN(view->option, nfcns - 1), 0);
 		addr = rz_core_visual_analysis_refresh(core);
 
 		// for filter on the go
 		if (view->level == 0 && visual->view->is_inputing) {
 			int ch = rz_cons_readchar(core->cons);
 			switch (ch) {
+			case -1:
+			case 4: // ^D
 			case 13: // CR
 				visual->view->is_inputing = false;
 				if (!strlen(visual->view->inputing)) {
@@ -769,7 +772,8 @@ RZ_IPI void rz_core_visual_analysis(RzCore *core, const char *input) {
 			rz_cons_println(core->cons, "|Usage: vv");
 			rz_core_visual_append_help(core, buf, "Actions supported", help_vv_actions_visual);
 			rz_core_visual_append_help(core, buf, "Keys", help_vv_visual);
-			rz_cons_printf(core->cons, "%s", rz_strbuf_drain(buf));
+			rz_cons_print(core->cons, rz_strbuf_get(buf));
+			rz_strbuf_free(buf);
 			rz_cons_flush(core->cons);
 			rz_cons_any_key(core->cons, NULL);
 			break;
@@ -834,7 +838,7 @@ RZ_IPI void rz_core_visual_analysis(RzCore *core, const char *input) {
 				if (rz_cons_fgets(core->cons, old, sizeof(old), 0, NULL)) {
 					if (*old) {
 						// old[strlen (old)-1] = 0;
-						function_rename(core, addr, old);
+						rz_core_analysis_function_rename(core, addr, old);
 					}
 				}
 				break;
@@ -906,17 +910,7 @@ RZ_IPI void rz_core_visual_analysis(RzCore *core, const char *input) {
 			break;
 		case '_': {
 			rz_core_cmd0(core, "s $(afl~...)");
-			int n = 0;
-			RzListIter *iter;
-			RzAnalysisFunction *fcn;
-			RzList *fcns = rz_analysis_function_list(core->analysis);
-			rz_list_foreach (fcns, iter, fcn) {
-				if (fcn->addr == core->offset) {
-					view->option = n;
-					break;
-				}
-				n++;
-			}
+			set_current_option_to_seek(core);
 		} break;
 		case 'j':
 			if (view->selectPanel) {
@@ -929,9 +923,6 @@ RZ_IPI void rz_core_visual_analysis(RzCore *core, const char *input) {
 					break;
 				default:
 					view->option++;
-					if (view->option >= nfcns) {
-						--(view->option);
-					}
 					break;
 				}
 			}
@@ -968,10 +959,7 @@ RZ_IPI void rz_core_visual_analysis(RzCore *core, const char *input) {
 			} else {
 				int rows = 0;
 				rz_cons_get_size(core->cons, &rows);
-				view->option += (rows - 5);
-				if (view->option >= nfcns) {
-					view->option = nfcns - 1;
-				}
+				view->option += RZ_MAX(rows - 5, 1);
 			}
 			break;
 		case 'K':
@@ -984,10 +972,7 @@ RZ_IPI void rz_core_visual_analysis(RzCore *core, const char *input) {
 			} else {
 				int rows = 0;
 				rz_cons_get_size(core->cons, &rows);
-				view->option -= (rows - 5);
-				if (view->option < 0) {
-					view->option = 0;
-				}
+				view->option -= RZ_MAX(rows - 5, 1);
 			}
 			break;
 		case 'g': {

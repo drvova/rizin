@@ -318,6 +318,363 @@ REGEXP_FILTER_ERR=(ERROR[^\n]*)
 EXPECT_ERR=
 RUN
 
+NAME=Visual flag tracker: deletes the last flag, ignores keys without a selected flag
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+s 0x20
+fs mytest
+f test1 @ 0x100
+< bfd\ndRr\nqqq; V
+echo
+fl@F:mytest
+s
+EOF
+REGEXP_FILTER_OUT=(\n0x[0-9a-f]+$|no flags)
+EXPECT=<<EOF
+no flags
+no flags
+no flags
+no flags
+no flags
+
+0x20
+EOF
+RUN
+
+NAME=Visual flag tracker: R names the function at the selected flag
+FILE=malloc://1024
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+wx c3 @ 0x100
+fs mytest
+f test1 @ 0x100
+fs *
+< bfj\nRnewname\nqqqq; V
+echo
+echo DONE
+afl
+EOF
+REGEXP_FILTER_OUT=(DONE[^@]*$)
+EXPECT=<<EOF
+DONE
+0x00000100    1 1            newname
+EOF
+RUN
+
+NAME=Visual menus end with the input
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+CC comment @ 0x10
+< bC\x04qq; V
+< bF\x04\x04q; V
+< bFf\x04qqq; V
+< E\x04q; V
+echo
+echo DONE
+s
+EOF
+REGEXP_FILTER_OUT=(DONE[^@]*$)
+EXPECT=<<EOF
+DONE
+0x0
+EOF
+RUN
+
+NAME=Visual colors: the first key changes the color, the first color survives k
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.color=3
+e scr.interactive=true
+ec comment rgb:102030
+< Erqq; V
+ec comment
+< Ejkkqq; V
+ec comment
+EOF
+REGEXP_FILTER_OUT=(NOTHING)
+EXPECT=
+REGEXP_FILTER_ERR=(\(comment\)[^\n]*)
+EXPECT_ERR=<<EOF
+(comment)([38;2;17;32;48mCOLOR[0m)
+(comment)([38;2;17;32;48mCOLOR[0m)
+EOF
+RUN
+
+NAME=Visual configuration: changes only the selected variable, a cancelled prompt keeps the value
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+e analysis.apply.signature=true
+< be\n+q++qqq; V
+< be\njjjjjjjjjjjjje\x04+q++qqqq; V
+echo
+echo DONE
+e analysis.depth
+EOF
+REGEXP_FILTER_OUT=(DONE[^@]*$)
+EXPECT=<<EOF
+DONE
+65
+EOF
+RUN
+
+NAME=Visual configuration: options, long list on a small terminal
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=6
+< be\nJJJJJJJJJJJJJJJJJJJJJJqqq; V
+e scr.rows=30
+< be\njqqq; V
+EOF
+REGEXP_FILTER_OUT=(> +analysis[.]vinfunrange|Options:(?= [a-z0-9]))
+EXPECT=<<EOF
+>  analysis.vinfunrange
+>  analysis.vinfunrange
+>  analysis.vinfunrange
+>  analysis.vinfunrange
+>  analysis.vinfunrange
+>  analysis.vinfunrange
+>  analysis.vinfunrange
+Options:
+EOF
+RUN
+
+NAME=Visual classes: nothing selected, last method, fields do not stay selected
+FILE=bins/java/Hello.class
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+e scr.color=0
+< bcJfqqqq; V
+< bcmGqqqq; V
+s 0
+< bcfhlqqqq; V
+echo
+echo DONE
+s
+EOF
+REGEXP_FILTER_OUT=(DONE[^@]*$|>> 02 0x000002aa)
+EXPECT=<<EOF
+>> 02 0x000002aa
+DONE
+0x0
+EOF
+RUN
+
+NAME=Visual analysis classes: details without colors, selection after them
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+e scr.color=0
+ac First
+ac Second
+ac Third
+< bajlqqqq; V
+EOF
+REGEXP_FILTER_OUT=(>> [0-9]+ [A-Za-z]+|\nSecond)
+EXPECT=<<EOF
+>> 00 First
+>> 01 Second
+
+Second
+>> 01 Second
+EOF
+RUN
+
+NAME=Visual ESIL debugger: instruction without an expression, more than 63 words
+FILE=malloc://1024
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+wx ffffffffffffffff
+< bEqqq; V
+wx 480fafd8
+< bEsssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssqqq; V
+EOF
+REGEXP_FILTER_OUT=(pos: 6[2-9])
+EXPECT=<<EOF
+pos: 62
+pos: 63
+pos: 64
+pos: 65
+pos: 66
+pos: 67
+EOF
+RUN
+
+NAME=Visual bit editor: writes all changed bytes at the cursor
+FILE=malloc://1024
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+< b1 LLLLLLL qqq; V
+< cjb1 :s 0x20\nqqqq; V
+echo
+echo DONE
+p8 40 @ 0
+wx e80b000000 @ 0x30
+< b1i\x04qqq; V
+EOF
+REGEXP_FILTER_OUT=(DONE\n[0-9a-f]+|(?<=asm: )call[^x]*0x40)
+EXPECT=<<EOF
+DONE
+80000000000000800000000000000000000000000000008000000000000000000000000000000000
+call[0m [0m0x40
+call[0m [0m0x40
+EOF
+RUN
+
+NAME=Visual define: strings, bytes of the selection, end of the function at the cursor
+FILE=malloc://1024
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+w AAA\0BBB\0CCC\0
+< dSq; V
+Csl
+Cs-*
+< dsq; V
+Csl
+Cs-*
+wx 410042004300000044004500
+< dsq; V
+Csl
+Cs-*
+wx 554889e5909090c3
+aF
+< pcldeqq; V
+afl
+EOF
+REGEXP_FILTER_OUT=(utf8.*|1 [0-9] +[a-z]+[.][^ \n]+\n$)
+EXPECT=<<EOF
+utf8[4] "AAA"
+utf8[4] "BBB"
+utf8[4] "CCC"
+utf8[4] "AAA"
+utf8[8] "ABC"
+1 4            str.AAA
+EOF
+RUN
+
+NAME=Visual browser of functions: calls of the function at 0, order by address, deleted functions
+FILE=malloc://1024
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=120
+e scr.rows=30
+wx e80b000000c3 @ 0
+wx c3 @ 0x10
+on malloc://64 0x90000000 rwx
+wx c3 @ 0x90000000
+aF @ 0
+aF @ 0x10
+aF @ 0x90000000
+< bg!:af-*\n\njkqqq; V
+EOF
+REGEXP_FILTER_OUT=(\[[0-9]+;[0-9]+H[> ] fcn[.][0-9]*)
+EXPECT=<<EOF
+[2;40H> fcn.00000000
+[3;40H  fcn.00000010
+[4;40H  fcn.90000000
+[2;80H> fcn.00000010
+[2;40H> fcn.00000000
+[3;40H  fcn.00000010
+[4;40H  fcn.90000000
+[2;80H> fcn.00000010
+[2;40H> fcn.00000000
+[3;40H  fcn.00000010
+[4;40H  fcn.90000000
+[2;80H> fcn.00000010
+[2;40H  fcn.00000000
+[3;40H> fcn.00000010
+[4;40H  fcn.90000000
+[2;40H> fcn.00000000
+[3;40H  fcn.00000010
+[4;40H  fcn.90000000
+EOF
+RUN
+
+NAME=Visual functions: renames, lists the variables, stays in the list
+FILE=bins/elf/hello_world
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=100
+e scr.rows=34
+e scr.color=0
+aa
+s main
+< vrnewmain\nvqqqq; V
+echo
+echo DONE
+s 0
+sf newmain
+s
+EOF
+REGEXP_FILTER_OUT=(var [a-z0-9_]+ var_[0-9a-f]+h @ stack - 0x[0-9a-f]+(?=  [^\n])|DONE[^@]*$)
+EXPECT=<<EOF
+var int64_t var_20h @ stack - 0x20
+var int64_t var_18h @ stack - 0x18
+var int32_t var_28h @ stack - 0x28
+var int32_t var_24h @ stack - 0x24
+DONE
+0x7aa
+EOF
+RUN
+
+NAME=Visual debug traces
+FILE=malloc://1024
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=100
+e scr.rows=60
+dt+ 1 @ 0x4
+dt+ 1 @ 0x8
+dt+ 1 @ 0x6
+< bdjqqq; V
+EOF
+REGEXP_FILTER_OUT=(0x0000000[0-9] +add)
+EXPECT=<<EOF
+0x00000004      add
+0x00000008      add
+0x00000006      add
+0x00000008      add
+0x00000006      add
+EOF
+RUN
+
+NAME=Visual marks: digits
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+s 0x40
+< m1jj\'1q; V
+echo
+echo DONE
+s
+EOF
+REGEXP_FILTER_OUT=(DONE[^@]*$)
+EXPECT=<<EOF
+DONE
+0x40
+EOF
+RUN
+
 NAME=Visual prompts while the visual mode runs: diff range, cursor position and name of a tab
 FILE=malloc://512
 CMDS=<<EOF

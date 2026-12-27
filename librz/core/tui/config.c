@@ -56,7 +56,9 @@ static void config_visual_hit(RzCore *core, const char *name, int editor) {
 	char *value = rz_config_get_as_string(core->config, name);
 	if (editor) {
 		char *buf = rz_core_editor(core, NULL, value);
-		rz_config_set_any(core->config, name, buf);
+		if (buf) {
+			rz_config_set_any(core->config, name, buf);
+		}
 		free(buf);
 		free(value);
 		return;
@@ -67,10 +69,12 @@ static void config_visual_hit(RzCore *core, const char *name, int editor) {
 	rz_cons_flush(core->cons);
 	rz_cons_set_raw(core->cons, 0);
 	rz_line_set_prompt(line, ":> ");
-	rz_cons_fgets(core->cons, buf, sizeof(buf), 0, 0);
+	const bool cancelled = rz_cons_fgets(core->cons, buf, sizeof(buf), 0, 0) < 0;
 	rz_cons_set_raw(core->cons, 1);
 	rz_cons_show_cursor(core->cons, false);
-	rz_config_set_any(core->config, name, buf);
+	if (!cancelled) {
+		rz_config_set_any(core->config, name, buf);
+	}
 	free(value);
 }
 
@@ -87,8 +91,10 @@ static void show_config_options(RzCore *core, const char *name) {
 		return;
 	}
 	RzStrBuf *sb = rz_strbuf_new(" Options: ");
+	bool first = true;
 	rz_iterator_foreach(&iter, item) {
-		rz_strbuf_appendf(sb, "%s%s", *item ? ", " : "", *item);
+		rz_strbuf_appendf(sb, "%s%s", first ? "" : ", ", *item);
+		first = false;
 		if (rz_strbuf_length(sb) + 5 >= w) {
 			char *s = rz_strbuf_drain(sb);
 			rz_cons_println(core->cons, s);
@@ -174,7 +180,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			rz_cons_printf(core->cons, "[EvalSpace]\n\n");
 			ctx.hit = ctx.j = ctx.i = 0;
 			rz_config_iterate_over(core->config, core_visual_config_flag_space, &ctx);
-			if (!ctx.hit && ctx.j > 0) {
+			if (!ctx.hit && ctx.i > 0) {
 				ctx.option--;
 				continue;
 			}
@@ -186,7 +192,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			ctx.j = ctx.i = 0;
 			rz_config_iterate_over(core->config, core_visual_config_flag_selection, &ctx);
 
-			if (!ctx.hit && ctx.j > 0) {
+			if (!ctx.hit && ctx.i > 0) {
 				ctx.option = ctx.i - 1;
 				continue;
 			}
@@ -235,11 +241,15 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			break;
 		case '*':
 		case '+':
-			ctx.fs2 ? config_visual_hit_i(core, ctx.fs2, +1) : 0;
+			if (ctx.menu == 1 && ctx.fs2) {
+				config_visual_hit_i(core, ctx.fs2, +1);
+			}
 			continue;
 		case '/':
 		case '-':
-			ctx.fs2 ? config_visual_hit_i(core, ctx.fs2, -1) : 0;
+			if (ctx.menu == 1 && ctx.fs2) {
+				config_visual_hit_i(core, ctx.fs2, -1);
+			}
 			continue;
 		case 'l':
 		case 'E': // edit value

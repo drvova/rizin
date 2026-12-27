@@ -11,20 +11,14 @@
 #include <rz_util/rz_print.h>
 #include <rz_util/rz_strbuf.h>
 
+/// Offset of the comma before word \p n, 0 for the first word, the length of the expression after the last one.
 static int wordpos(const char *esil, int n) {
 	const char *w = esil;
-	if (n < 1) {
-		n = 0;
-	}
-	while (w && n--) {
-		const char *nw = strchr(w + 1, ',');
-		if (!nw) {
+	while (n-- > 0) {
+		w = *w ? strchr(w + 1, ',') : NULL;
+		if (!w) {
 			return strlen(esil);
 		}
-		w = nw;
-	}
-	if (!w && n > 0) {
-		return strlen(esil);
 	}
 	return (size_t)(w - esil);
 }
@@ -37,7 +31,6 @@ static void showreg(RzCons *cons, RzAnalysisEsil *esil, const char *rn, const ch
 
 RZ_IPI bool rz_core_visual_esil(RzCore *core) {
 	RzEsilConfig esil_config = { 0 };
-	const int nbits = sizeof(ut64) * 8;
 	char *word = NULL;
 	int x = 0;
 	RzAnalysisOp aop = { 0 };
@@ -63,6 +56,7 @@ RZ_IPI bool rz_core_visual_esil(RzCore *core) {
 		rz_cons_clear00(cons);
 		RzAsmOp asmop = { 0 };
 		// bool use_color = core->print->flags & RZ_PRINT_FLAGS_COLOR;
+		rz_asm_set_pc(core->rasm, core->offset);
 		(void)rz_asm_disassemble(core->rasm, &asmop, buf, sizeof(ut64));
 		rz_analysis_op_init(&aop);
 		(void)rz_analysis_op(core->analysis, &aop, core->offset, buf, sizeof(ut64), RZ_ANALYSIS_OP_MASK_ESIL);
@@ -92,12 +86,14 @@ RZ_IPI bool rz_core_visual_esil(RzCore *core) {
 			int wp2 = wordpos(expr, x + 1);
 			free(word);
 			word = rz_str_ndup(expr + (wp ? (wp + 1) : 0), (wp2 - wp) - (wp ? 1 : 0));
-			if (wp == wp2) {
-				// x --;
+			// An instruction may have no expression at all
+			if (x > 0 && wp == wp2) {
 				eprintf("Done\n");
 				x = 0;
 				rz_sys_sleep(1);
 				free(pas);
+				rz_analysis_op_fini(&aop);
+				rz_asm_op_fini(&asmop);
 				continue;
 			}
 			char *pad = rz_str_pad('-', wp2 - ((wp > 0) ? wp + 1 : 0));
@@ -131,18 +127,22 @@ RZ_IPI bool rz_core_visual_esil(RzCore *core) {
 
 		int ch = rz_cons_readchar(cons);
 		if (ch == -1 || ch == 4) {
+			rz_asm_op_fini(&asmop);
 			break;
 		}
 		ch = rz_cons_arrow_to_hjkl(cons, ch); // get ESC+char, return 'hjkl' char
 		switch (ch) {
 		case 'Q':
 		case 'q':
+			rz_asm_op_fini(&asmop);
 			goto beach;
 		case 's':
 			eprintf("step ((%s))\n", word);
 			rz_sys_usleep(500);
-			x = RZ_MIN(x + 1, nbits - 1);
-			rz_analysis_esil_runword(esil, word);
+			if (RZ_STR_ISNOTEMPTY(word)) {
+				x++;
+				rz_analysis_esil_runword(esil, word);
+			}
 			break;
 		case 'S':
 			eprintf("esil step over :D\n");

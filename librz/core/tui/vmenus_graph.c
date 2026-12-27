@@ -41,7 +41,8 @@ RZ_API char *rz_str_widget_list(void *user, RzList /*<void *>*/ *list, int rows,
 
 typedef struct {
 	ut64 addr;
-	RzAnalysisFunction *fcn;
+	bool is_function; // addr is in a function, which starts at fcn_addr
+	ut64 fcn_addr;
 	int cur; // current row selected
 	int cur_sort; // holds current sort
 	RzCore *core;
@@ -50,27 +51,45 @@ typedef struct {
 	RzList /*<RzCoreVisualViewGraphItem *>*/ *refsCol;
 } RzCoreVisualViewGraph;
 
+// Owns its data: commands of the user can rename and delete functions and flags
 typedef struct {
 	ut64 addr;
-	const char *name;
-	RzAnalysisFunction *fcn;
+	char *name;
+	bool is_function;
+	ut64 fcn_addr;
 } RzCoreVisualViewGraphItem;
+
+static void graph_item_free(void *_item) {
+	RzCoreVisualViewGraphItem *item = _item;
+	free(item->name);
+	free(item);
+}
+
+static RzCoreVisualViewGraphItem *graph_item_new(RzCore *core, ut64 addr, RZ_NULLABLE RzAnalysisFunction *fcn) {
+	RzCoreVisualViewGraphItem *item = RZ_NEW0(RzCoreVisualViewGraphItem);
+	if (!item) {
+		return NULL;
+	}
+	RzFlagItem *f = fcn ? NULL : rz_flag_get_at(core->flags, addr, 0);
+	const char *name = fcn ? fcn->name : f ? f->name
+					       : NULL;
+	item->addr = addr;
+	item->name = name ? rz_str_dup(name) : NULL;
+	item->is_function = fcn != NULL;
+	item->fcn_addr = fcn ? fcn->addr : 0;
+	return item;
+}
 
 static char *print_item(void *_core, void *_item, bool selected) {
 	RzCoreVisualViewGraphItem *item = _item;
-	if (item->name && *item->name) {
-		if (false && item->fcn && item->addr > item->fcn->addr) {
-			st64 delta = item->addr - item->fcn->addr;
-			return rz_str_newf("%c %s+0x%" PFMT64x "\n", selected ? '>' : ' ', item->name, delta);
-		} else {
-			return rz_str_newf("%c %s\n", selected ? '>' : ' ', item->name);
-		}
+	if (RZ_STR_ISNOTEMPTY(item->name)) {
+		return rz_str_newf("%c %s\n", selected ? '>' : ' ', item->name);
 	}
 	return rz_str_newf("%c 0x%08" PFMT64x "\n", selected ? '>' : ' ', item->addr);
 }
 
 static RzList /*<RzCoreVisualViewGraphItem *>*/ *__xrefs(RzCore *core, ut64 addr) {
-	RzList *r = rz_list_newf(free);
+	RzList *r = rz_list_newf(graph_item_free);
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
 	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, addr);
@@ -78,23 +97,18 @@ static RzList /*<RzCoreVisualViewGraphItem *>*/ *__xrefs(RzCore *core, ut64 addr
 		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL) {
 			continue;
 		}
-		RzCoreVisualViewGraphItem *item = RZ_NEW0(RzCoreVisualViewGraphItem);
-		RzFlagItem *f = rz_flag_get_at(core->flags, xref->from, 0);
-		item->addr = xref->from;
-		item->name = f ? f->name : NULL;
 		RzAnalysisFunction *rf = rz_analysis_get_fcn_in(core->analysis, xref->from, 0);
-		item->fcn = rf;
-		if (rf) {
-			item->name = rf->name;
+		RzCoreVisualViewGraphItem *item = graph_item_new(core, xref->from, rf);
+		if (item) {
+			rz_list_append(r, item);
 		}
-		rz_list_append(r, item);
 	}
 	rz_list_free(xrefs);
 	return r;
 }
 
 static RzList /*<RzCoreVisualViewGraphItem *>*/ *__refs(RzCore *core, ut64 addr) {
-	RzList *r = rz_list_newf(free);
+	RzList *r = rz_list_newf(graph_item_free);
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
 	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, 0);
@@ -106,42 +120,32 @@ static RzList /*<RzCoreVisualViewGraphItem *>*/ *__refs(RzCore *core, ut64 addr)
 		if (xref->type != RZ_ANALYSIS_XREF_TYPE_CALL) {
 			continue;
 		}
-		RzCoreVisualViewGraphItem *item = RZ_NEW0(RzCoreVisualViewGraphItem);
-		RzFlagItem *f = rz_flag_get_at(core->flags, xref->to, 0);
-		item->addr = xref->to;
-		item->name = f ? f->name : NULL;
 		RzAnalysisFunction *rf = rz_analysis_get_fcn_in(core->analysis, xref->to, 0);
-		if (rf) {
-			item->name = rf->name;
-			item->fcn = rf;
+		RzCoreVisualViewGraphItem *item = graph_item_new(core, xref->to, rf);
+		if (item) {
+			rz_list_append(r, item);
 		}
-		rz_list_append(r, item);
 	}
+	rz_list_free(xrefs);
 	return r;
 }
 
 static RzList /*<RzCoreVisualViewGraphItem *>*/ *__fcns(RzCore *core) {
-	RzList *r = rz_list_newf(free);
+	RzList *r = rz_list_newf(graph_item_free);
 	RzListIter *iter;
 	RzAnalysisFunction *fcn;
 	RzList *fcns = rz_analysis_function_list(core->analysis);
 	rz_list_foreach (fcns, iter, fcn) {
-		RzCoreVisualViewGraphItem *item = RZ_NEW0(RzCoreVisualViewGraphItem);
-		item->addr = fcn->addr;
-		item->name = fcn->name;
-		item->fcn = fcn;
-		rz_list_append(r, item);
+		RzCoreVisualViewGraphItem *item = graph_item_new(core, fcn->addr, fcn);
+		if (item) {
+			rz_list_append(r, item);
+		}
 	}
 	return r;
 }
 
 static void __seek_cursor(RzCoreVisualViewGraph *status) {
-	ut64 target = 0;
-	if (status->fcn) {
-		target = status->fcn->addr;
-	} else {
-		target = status->addr;
-	}
+	const ut64 target = status->is_function ? status->fcn_addr : status->addr;
 
 	RzListIter *iter;
 	RzCoreVisualViewGraphItem *item;
@@ -157,7 +161,7 @@ static void __seek_cursor(RzCoreVisualViewGraph *status) {
 
 static int cmpaddr(const void *_a, const void *_b, void *user) {
 	const RzCoreVisualViewGraphItem *a = _a, *b = _b;
-	return a->addr - b->addr;
+	return RZ_NUM_CMP(a->addr, b->addr);
 }
 
 static int cmpname(const void *_a, const void *_b, void *user) {
@@ -183,10 +187,13 @@ static void __toggleSort(RzCoreVisualViewGraph *status) {
 	__seek_cursor(status);
 }
 
+// Shows all functions and selects the one at the current offset
 static void __reset_status(RzCoreVisualViewGraph *status) {
 	status->addr = status->core->offset;
-	status->fcn = rz_analysis_get_function_at(status->core->analysis, status->addr);
+	status->is_function = rz_analysis_get_function_at(status->core->analysis, status->addr);
+	status->fcn_addr = status->is_function ? status->addr : 0;
 
+	rz_list_free(status->mainCol);
 	status->mainCol = __fcns(status->core);
 	__sort(status, status->mainCol);
 	__seek_cursor(status);
@@ -194,30 +201,53 @@ static void __reset_status(RzCoreVisualViewGraph *status) {
 	return;
 }
 
+// Updates the xrefs and refs columns for the selected element of the main column
 static void __sync_status_with_cursor(RzCoreVisualViewGraph *status) {
-	RzCoreVisualViewGraphItem *item = rz_list_get_n(status->mainCol, status->cur);
-	if (!item) {
-		rz_list_free(status->mainCol);
-		__reset_status(status);
-		return;
+	const int length = rz_list_length(status->mainCol);
+	status->cur = RZ_MAX(RZ_MIN(status->cur, length - 1), 0);
+	RzCoreVisualViewGraphItem *item = length > 0 ? rz_list_get_n(status->mainCol, status->cur) : NULL;
+	if (item) {
+		status->addr = item->addr;
+		status->is_function = item->is_function;
+		status->fcn_addr = item->fcn_addr;
 	}
 
-	status->addr = item->addr;
-	status->fcn = item->fcn;
-
-	// Update xrefs and refs columns based on selected element in fcns column
-	if (status->fcn && status->fcn->addr) {
-		status->xrefsCol = __xrefs(status->core, status->fcn->addr);
-		status->refsCol = __refs(status->core, status->fcn->addr);
+	rz_list_free(status->xrefsCol);
+	rz_list_free(status->refsCol);
+	if (!item) {
+		status->xrefsCol = rz_list_newf(graph_item_free);
+		status->refsCol = rz_list_newf(graph_item_free);
+		return;
+	}
+	if (status->is_function) {
+		status->xrefsCol = __xrefs(status->core, status->fcn_addr);
+		status->refsCol = __refs(status->core, status->fcn_addr);
 	} else {
 		status->xrefsCol = __xrefs(status->core, status->addr);
-		status->refsCol = rz_list_newf(free);
+		status->refsCol = rz_list_newf(graph_item_free);
 	}
 	__sort(status, status->xrefsCol);
 	__sort(status, status->refsCol);
 }
 
-RZ_IPI int __core_visual_view_graph_update(RzCore *core, RzCoreVisualViewGraph *status) {
+// Moves a neighbour column to the middle
+static void __enter_column(RzCoreVisualViewGraph *status, RzList /*<RzCoreVisualViewGraphItem *>*/ **column) {
+	if (rz_list_empty(*column)) {
+		return;
+	}
+	rz_list_free(status->mainCol);
+	status->mainCol = *column;
+	*column = NULL;
+	status->cur = 0;
+	__sync_status_with_cursor(status);
+}
+
+static void __move_cursor(RzCoreVisualViewGraph *status, int distance) {
+	status->cur += distance;
+	__sync_status_with_cursor(status);
+}
+
+static int __core_visual_view_graph_update(RzCore *core, RzCoreVisualViewGraph *status) {
 	int h, w = rz_cons_get_size(core->cons, &h);
 	const int colw = w / 4;
 	const int colh = h / 2;
@@ -228,13 +258,7 @@ RZ_IPI int __core_visual_view_graph_update(RzCore *core, RzCoreVisualViewGraph *
 	char *mainColstr = rz_str_widget_list(core, status->mainCol, colh, status->cur, print_item);
 	char *refsColstr = rz_str_widget_list(core, status->refsCol, colh, 0, print_item);
 
-	/* if (rz_list_empty (status->xrefsCol) && rz_list_empty (status->refsCol)) { */
-	/* 	// We've found ourselves in a bad state, reset the view */
-	/* rz_list_free (status->mainCol); */
-	/* 	__reset_status (status); */
-	/* } */
-
-	char *title = rz_str_newf("[rz-visual-browser] addr=0x%08" PFMT64x " faddr=0x%08" PFMT64x, status->addr, status->fcn ? status->fcn->addr : 0);
+	char *title = rz_str_newf("[rz-visual-browser] addr=0x%08" PFMT64x " faddr=0x%08" PFMT64x, status->addr, status->fcn_addr);
 	if (title) {
 		rz_cons_strcat_at(core->cons, title, 0, 0, w - 1, 2);
 		free(title);
@@ -281,59 +305,38 @@ RZ_IPI int rz_core_visual_view_graph(RzCore *core) {
 	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, status.addr, 0);
 	if (fcn) {
 		status.addr = fcn->addr;
-		status.fcn = fcn;
+		status.is_function = true;
+		status.fcn_addr = fcn->addr;
 	}
+	bool res = true;
 	while (true) {
 		__core_visual_view_graph_update(core, &status);
 		int ch = rz_cons_readchar(core->cons);
 		if (ch == -1 || ch == 4) {
-			return true;
+			break;
 		}
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch); // get ESC+char, return 'hjkl' char
 		switch (ch) {
 		case 'h':
-			if (!rz_list_empty(status.xrefsCol)) {
-				status.cur = 0;
-				rz_list_free(status.mainCol);
-				rz_list_free(status.refsCol);
-				status.mainCol = status.xrefsCol;
-
-				__sync_status_with_cursor(&status);
-			}
+			__enter_column(&status, &status.xrefsCol);
 			break;
 		case 'l':
-			if (!rz_list_empty(status.refsCol)) {
-				status.cur = 0;
-				rz_list_free(status.mainCol);
-				rz_list_free(status.xrefsCol);
-				status.mainCol = status.refsCol;
-
-				__sync_status_with_cursor(&status);
-			}
+			__enter_column(&status, &status.refsCol);
 			break;
-		case 'J': {
-			status.cur += 10;
-			int length = rz_list_length(status.mainCol);
-			if (status.cur >= length) {
-				status.cur = length - 1;
-			}
-			rz_list_free(status.xrefsCol);
-			rz_list_free(status.refsCol);
-			__sync_status_with_cursor(&status);
-		} break;
+		case 'J':
+			__move_cursor(&status, 10);
+			break;
 		case 'K':
-			if (status.cur > 10) {
-				status.cur -= 10;
-			} else {
-				status.cur = 0;
-			}
-			rz_list_free(status.xrefsCol);
-			rz_list_free(status.refsCol);
-			__sync_status_with_cursor(&status);
+			__move_cursor(&status, -10);
+			break;
+		case 'j':
+			__move_cursor(&status, 1);
+			break;
+		case 'k':
+			__move_cursor(&status, -1);
 			break;
 		case '.':
 			// reset view and seek status->cur to current function
-			rz_list_free(status.mainCol);
 			__reset_status(&status);
 			break;
 		case 9:
@@ -345,42 +348,13 @@ RZ_IPI int rz_core_visual_view_graph(RzCore *core) {
 				break;
 			}
 			rz_core_seek(core, item->addr, true);
+			goto beach;
 		}
-			return true;
-			break;
 		case '_':
 			rz_core_visual_hudstuff(core);
-			rz_list_free(status.mainCol);
-			rz_list_free(status.xrefsCol);
-			rz_list_free(status.refsCol);
-			__reset_status(&status);
-			__sync_status_with_cursor(&status);
-			break;
+			// fall through
 		case 'r':
-			rz_list_free(status.mainCol);
-			rz_list_free(status.xrefsCol);
-			rz_list_free(status.refsCol);
 			__reset_status(&status);
-			__sync_status_with_cursor(&status);
-			break;
-		case 'j': {
-			status.cur++;
-			int length = rz_list_length(status.mainCol);
-			if (status.cur >= length) {
-				status.cur = length - 1;
-			}
-			rz_list_free(status.xrefsCol);
-			rz_list_free(status.refsCol);
-			__sync_status_with_cursor(&status);
-		} break;
-		case 'k':
-			if (status.cur > 0) {
-				status.cur--;
-			} else {
-				status.cur = 0;
-			}
-			rz_list_free(status.xrefsCol);
-			rz_list_free(status.refsCol);
 			__sync_status_with_cursor(&status);
 			break;
 		case '?':
@@ -411,7 +385,8 @@ RZ_IPI int rz_core_visual_view_graph(RzCore *core) {
 			rz_cons_clear(core->cons);
 		} break;
 		case 'q':
-			return false;
+			res = false;
+			goto beach;
 		case ':': // TODO: move this into a separate helper function
 		{
 			char cmd[1024];
@@ -435,5 +410,9 @@ RZ_IPI int rz_core_visual_view_graph(RzCore *core) {
 		} break;
 		}
 	}
-	return false;
+beach:
+	rz_list_free(status.mainCol);
+	rz_list_free(status.xrefsCol);
+	rz_list_free(status.refsCol);
+	return res;
 }

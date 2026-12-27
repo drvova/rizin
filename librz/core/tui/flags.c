@@ -61,7 +61,7 @@ static void flag_shift(RzCore *core, const char *name, st64 delta) {
 }
 
 RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
-	const char *fs = NULL, *fs2 = NULL;
+	const char *fs = NULL;
 	int hit, i, j, ch;
 	int _option = 0;
 	int option = 0;
@@ -78,6 +78,7 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 	}
 	for (;;) {
 		bool hasColor = rz_config_get_i(core->config, "scr.color");
+		const char *fs2 = NULL; // the selected flag, NULL in the list of flag spaces
 		rz_cons_clear00(core->cons);
 
 		if (menu) {
@@ -115,9 +116,8 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 				continue;
 			}
 			if (fs2) {
-				int cols, rows = rz_cons_get_size(core->cons, &cols);
-				// int rows = 20;
-				rows -= 12;
+				int rows = 0;
+				rz_cons_get_size(core->cons, &rows); // what does not fit is cut
 				rz_cons_printf(core->cons, "\n Selected: %s\n\n", fs2);
 				// Honor MAX_FORMATS here
 				switch (format) {
@@ -244,7 +244,9 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			}
 			break;
 		case 'd':
-			rz_flag_unset_name(core->flags, fs2);
+			if (fs2) {
+				rz_flag_unset_name(core->flags, fs2);
+			}
 			break;
 		case 'e':
 			/* TODO: prompt for addr, size, name */
@@ -272,7 +274,7 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			}
 			break;
 		case 'r': // "Vtr"
-			if (menu == 1) {
+			if (fs2) {
 				int len;
 				rz_cons_show_cursor(core->cons, true);
 				rz_cons_set_raw(core->cons, 0);
@@ -290,17 +292,16 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			}
 			break;
 		case 'R':
-			if (menu == 1) {
+			if (fs2) {
 				char line[1024];
 				rz_cons_show_cursor(core->cons, true);
 				rz_cons_set_raw(core->cons, 0);
 				eprintf("Rename function '%s' as:\n", fs2);
 				rz_line_set_prompt(rzline, ":> ");
-				if (rz_cons_fgets(core->cons, line, sizeof(line), 0, NULL) < 0) {
-					cmd[0] = '\0';
+				if (rz_cons_fgets(core->cons, line, sizeof(line), 0, NULL) > 0) {
+					ut64 addr = rz_num_math(core->num, fs2);
+					rz_core_analysis_function_add(core, line, addr, true);
 				}
-				ut64 addr = rz_num_math(core->num, line);
-				rz_core_analysis_function_add(core, fs2, addr, true);
 				rz_cons_set_raw(core->cons, 1);
 				rz_cons_show_cursor(core->cons, false);
 			}
@@ -317,6 +318,9 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 		case '\r':
 		case '\n':
 			if (menu == 1) {
+				if (!fs2) {
+					break;
+				}
 				ut64 addr = rz_num_math(core->num, fs2);
 				rz_core_seek_and_save(core, addr, true);
 				return true;

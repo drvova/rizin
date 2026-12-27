@@ -14,7 +14,7 @@
 RZ_IPI void rz_core_visual_colors(RzCore *core) {
 	char *color = calloc(1, 64), cstr[32];
 	char preview_cmd[128] = "pd $r";
-	int ch, opt = 0, oopt = -1;
+	int ch, opt = 0, oopt = 0;
 	RzCons *cons = core->cons;
 	bool truecolor = cons->context->color_mode == COLOR_MODE_16M;
 	char *rgb_xxx_fmt = truecolor ? "rgb:%2.2x%2.2x%2.2x" : "rgb:%x%x%x";
@@ -27,10 +27,6 @@ RZ_IPI void rz_core_visual_colors(RzCore *core) {
 		rz_cons_clear(core->cons);
 		rz_cons_gotoxy(core->cons, 0, 0);
 		k = rz_cons_pal_get_name(core->cons, opt);
-		if (!k) {
-			opt = 0;
-			k = rz_cons_pal_get_name(core->cons, opt);
-		}
 		if (!truecolor) {
 			rcolor.r &= 0xf;
 			rcolor.g &= 0xf;
@@ -83,6 +79,11 @@ RZ_IPI void rz_core_visual_colors(RzCore *core) {
 		}
 		rz_cons_flush(core->cons);
 		ch = rz_cons_readchar(core->cons);
+		if (ch == -1 || ch == 4) {
+			free(body);
+			free(color);
+			return;
+		}
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch);
 		switch (ch) {
 #define CASE_RGB(x, X, y) \
@@ -140,6 +141,9 @@ RZ_IPI void rz_core_visual_colors(RzCore *core) {
 			rz_cons_show_cursor(core->cons, true);
 			rz_cons_fgets(core->cons, preview_cmd, sizeof(preview_cmd), 0, NULL);
 			rz_cons_show_cursor(core->cons, false);
+		}
+		if (opt < 0 || opt >= rz_cons_pal_len()) {
+			opt = 0;
 		}
 		if (opt != oopt) {
 			rcolor = rz_cons_pal_get_i(core->cons, opt);

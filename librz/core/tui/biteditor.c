@@ -137,11 +137,25 @@ static void print_rzil_wrapped(RzCore *core, bool use_color, const char *il) {
 	}
 }
 
+/// Writes the range of the 8 bytes which the user changed.
+static void write_changes(RzCore *core, ut64 addr, const ut8 *original, const ut8 *buf) {
+	int from = 0, to = sizeof(ut64);
+	while (from < to && buf[from] == original[from]) {
+		from++;
+	}
+	while (to > from && buf[to - 1] == original[to - 1]) {
+		to--;
+	}
+	if (to > from) {
+		rz_core_write_at(core, addr + from, buf + from, to - from);
+	}
+}
+
 RZ_IPI bool rz_core_visual_bit_editor(RzCore *core) {
 	const int nbits = sizeof(ut64) * 8;
 	int i, j, x = 0;
 	RzAnalysisOp aop = { 0 };
-	ut8 buf[sizeof(ut64)];
+	ut8 buf[sizeof(ut64)], original[sizeof(ut64)];
 	bool bitsInLine = false;
 	RzLine *rzline = core->cons->line;
 
@@ -152,7 +166,10 @@ RZ_IPI bool rz_core_visual_bit_editor(RzCore *core) {
 	if (core->print->cur != -1) {
 		cur = core->print->cur;
 	}
-	memcpy(buf, core->block + cur, sizeof(ut64));
+	// The edited bytes stay the same if a command seeks
+	const ut64 addr = core->offset + cur;
+	rz_io_read_at_mapped(core->io, addr, buf, sizeof(buf));
+	memcpy(original, buf, sizeof(buf));
 	for (;;) {
 		rz_cons_clear00(core->cons);
 		const bool use_color = core->print->flags & RZ_PRINT_FLAGS_COLOR;
@@ -168,10 +185,10 @@ RZ_IPI bool rz_core_visual_bit_editor(RzCore *core) {
 #define MEM_BYTE(DISPLAY_IDX) (big_endian ? (DISPLAY_IDX) : (7 - (DISPLAY_IDX)))
 
 		RzAsmOp asmop = { 0 };
+		rz_asm_set_pc(core->rasm, addr);
 		(void)rz_asm_disassemble(core->rasm, &asmop, buf, sizeof(ut64));
-		aop.type = -1;
 		rz_analysis_op_init(&aop);
-		(void)rz_analysis_op(core->analysis, &aop, core->offset, buf, sizeof(ut64),
+		(void)rz_analysis_op(core->analysis, &aop, addr, buf, sizeof(ut64),
 			RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_IL);
 
 		// chr: printable char per byte, px-style colored.
@@ -325,7 +342,7 @@ RZ_IPI bool rz_core_visual_bit_editor(RzCore *core) {
 		rz_cons_newline(core->cons);
 
 		// offset:
-		rz_cons_printf(core->cons, "offset: 0x%08" PFMT64x "\n", core->offset + cur);
+		rz_cons_printf(core->cons, "offset: 0x%08" PFMT64x "\n", addr);
 
 		// hex: (rz_print_hexpair applies px-style coloring)
 		{
@@ -378,6 +395,7 @@ RZ_IPI bool rz_core_visual_bit_editor(RzCore *core) {
 
 		int ch = rz_cons_readchar(core->cons);
 		if (ch == -1 || ch == 4) {
+			rz_asm_op_fini(&asmop);
 			break;
 		}
 		if (ch != 10) {
@@ -385,13 +403,8 @@ RZ_IPI bool rz_core_visual_bit_editor(RzCore *core) {
 		}
 		switch (ch) {
 		case 'Q':
-		case 'q': {
-			char *op_hex = rz_asm_op_get_hex(&asmop);
-			char *res = rz_print_hexpair(core->print, op_hex, -1);
-			rz_core_write_at(core, core->offset, buf, 4);
-			free(res);
-			free(op_hex);
-		}
+		case 'q':
+			write_changes(core, addr, original, buf);
 			rz_asm_op_fini(&asmop);
 			return false;
 		case 'H': {
@@ -429,6 +442,9 @@ RZ_IPI bool rz_core_visual_bit_editor(RzCore *core) {
 		case 'i': {
 			rz_line_set_prompt(rzline, "> ");
 			const char *line = rz_line_readline(rzline);
+			if (!line) {
+				break;
+			}
 			ut64 num = rz_num_math(core->num, line);
 			if (num || (!num && *line == '0')) {
 				buf[MEM_BYTE(x / 8)] = num;
