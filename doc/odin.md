@@ -30,7 +30,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | `rz_bin` | [librz/bin/odin](../librz/bin/odin) | all; `libmspack`, `lz4`, `yxml` and `zstd` come from `subprojects` |
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
 | `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
-| `rz_core` | [librz/core/odin](../librz/core/odin) | the files below the commands, see below |
+| `rz_core` | [librz/core/odin](../librz/core/odin) | all except the printers and the user interface, see below |
 | `rz_crypto` | [librz/crypto/odin](../librz/crypto/odin) | all; AES comes from nettle |
 | `rz_debug` | [librz/debug/odin](../librz/debug/odin) | all except the files below |
 | `rz_demangler` | [librz/demangler/odin](../librz/demangler/odin) | all |
@@ -56,13 +56,12 @@ The program `rz-test` is ported as well, in
 [binrz/rz-test/odin](../binrz/rz-test/odin). The other programs in `binrz` only
 call `rz_main`.
 
-The analysis, binaries, files, projects, debugger, emulation, heaps and searches
-of `rz_core` are ported. The commands in `cmd` with their descriptions in
-`cmd_descs`, the printers `agraph.c`, `cprint.c` and `disasm.c`, `cautocmpl.c`,
-`cconfig.c`, `rtr.c`, `rtr_http.c`, `rtr_shell.c` and the user interface in
-`tui` have not been started.
+The printers `agraph.c`, `cprint.c` and `disasm.c` of `rz_core` and its user
+interface in `tui` have not been started. `command_descriptors.odin` has the
+descriptions of the commands, it is generated from the YAML files in
+`librz/core/cmd_descs`.
 
-About 88% of the lines in the C files of `librz` and `binrz` which a build for
+About 95% of the lines in the C files of `librz` and `binrz` which a build for
 Linux compiles are ported. The files `<library>_plugins.c` with the table of the
 configured plugins belong to the Odin build. `il_opcodes_long_double.c` has the
 only function of `rz_il` which takes a `long double`. These files of `rz_util`
