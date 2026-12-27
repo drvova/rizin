@@ -278,13 +278,12 @@ print_tcache_of_threads :: proc "contextless" (core: ^Core, threads: ^util.List,
 
 // Prints the tcache of every thread. Without a debugger only the one of the main thread is known.
 glibc_print_all_tcaches :: proc "contextless" (core: ^Core, main_arena: u64, layout: ^Glibc_Layout) {
-	when !debug.DEBUGGER {
+	if !debug.DEBUGGER {
 		return
-	} else {
-		if config.rz_config_get_b(core.config, "cfg.debug") && core.dbg.threads != nil {
-			print_tcache_of_threads(core, core.dbg.threads, layout)
-			return
-		}
-		print_bins(core, glibc_tcache_content(core, main_arena, false, layout), nil, layout)
 	}
+	if config.rz_config_get_b(core.config, "cfg.debug") && core.dbg.threads != nil {
+		print_tcache_of_threads(core, core.dbg.threads, layout)
+		return
+	}
+	print_bins(core, glibc_tcache_content(core, main_arena, false, layout), nil, layout)
 }
