@@ -1586,12 +1586,16 @@ RZ_API RZ_OWN char *rz_core_get_xref_comment(RZ_NONNULL RzCore *core, ut64 addr)
 	RzList *addrs = rz_list_newf(free);
 	RzAnalysisFunction *fun, *next_fun;
 	RzFlagItem *f, *next_f;
-	rz_list_foreach (xrefs, iter, xrefi) {
-
-		bool code = rz_config_get_b(core->config, "asm.xrefs.code");
-		if (!code && xrefi->type == RZ_ANALYSIS_XREF_TYPE_CODE) {
-			continue;
+	if (!rz_config_get_b(core->config, "asm.xrefs.code")) {
+		// The others are grouped by their neighbours
+		RzListIter *next;
+		rz_list_foreach_safe (xrefs, iter, next, xrefi) {
+			if (xrefi->type == RZ_ANALYSIS_XREF_TYPE_CODE) {
+				rz_list_delete(xrefs, iter);
+			}
 		}
+	}
+	rz_list_foreach (xrefs, iter, xrefi) {
 		if (xrefi->to == addr) {
 			const char *name = NULL;
 			fun = rz_analysis_get_fcn_in(core->analysis, xrefi->from, -1);

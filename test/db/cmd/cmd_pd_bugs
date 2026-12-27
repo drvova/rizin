@@ -1088,3 +1088,33 @@ EXPECT=<<EOF
 [{"offset":131071,"text":"  0x0001ffff   unmapped"},{"offset":131072,"text":"  0x00020000   unmapped"}]
 EOF
 RUN
+
+NAME=pd asm.xrefs.code=false groups the other references
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3 @ 0x100
+wx 90c3 @ 0x10
+wx 90c3 @ 0x20
+af @ 0x10
+af @ 0x20
+axd 0x100 @ 0x10
+axc 0x100 @ 0x11
+axd 0x100 @ 0x20
+axc 0x100 @ 0x21
+pd 1 @ 0x100
+e asm.xrefs.code=false
+pd 1 @ 0x100
+EOF
+EXPECT=<<EOF
+            ; DATA XREF from unk @
+            ; CODE XREF from fcn.00000011 @ 0x11
+            ; DATA XREF from fcn.00000011 @ +0xf
+            ; CODE XREF from fcn.00000021 @ 0x21
+            0x00000100      ret
+            ; DATA XREF from unk @
+            ; DATA XREF from fcn.00000011 @ +0xf
+            0x00000100      ret
+EOF
+RUN
