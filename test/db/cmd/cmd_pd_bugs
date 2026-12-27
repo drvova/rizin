@@ -1134,3 +1134,23 @@ EXPECT=<<EOF
 [{"offset":0,"text":"/ fcn.00000000();"},{"offset":0,"text":"|           .import puts"},{"offset":0,"text":"|           .globalimport exit"},{"offset":0,"text":"\\           0x00000000      ret"}]
 EOF
 RUN
+
+NAME=pi size hint over 2 GiB
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+ahs 0xfffffff0 @ 5
+ahs 0x80000000 @ 6
+ahs 0x100000000 @ 7
+pi 3 @ 4
+pi 3 @ 6
+pi 3 @ 7
+EOF
+EXPECT=<<EOF
+add byte [rax], al
+add byte [rax], al
+add byte [rax], al
+add byte [rax], al
+EOF
+RUN

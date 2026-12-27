@@ -6131,7 +6131,7 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 		}
 
 		if (ds->hint && ds->hint->size > 0) {
-			ret = ds->hint->size;
+			ret = (int)RZ_MIN(ds->hint->size, ST32_MAX);
 			ds->oplen = ret;
 			ds->analysis_op.size = ret;
 			ds->asmop.size = ret;
