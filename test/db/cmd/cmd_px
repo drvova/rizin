@@ -363,6 +363,18 @@ EXPECT=<<EOF
         
       ]
     }
+  },
+  {
+    "addr": 6294254,
+    "value": 0,
+    "refstr": "0",
+    "ref": {
+      "addr": 0,
+      "value": "0",
+      "attr": [
+        
+      ]
+    }
   }
 ]
 EOF

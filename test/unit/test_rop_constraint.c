@@ -184,11 +184,51 @@ bool test_parse_reg_op_reg(void) {
 	mu_end;
 }
 
+bool test_parse_several(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "new RzCore instance");
+	setup_rz_core(core);
+
+	const char *argv[] = { "/Rk", "eax=1,ebx=2,ecx=3", "bl=4" };
+	RzPVector *constraints = rz_core_gadget_constraint_map_parse(core, RZ_ARRAY_SIZE(argv), argv);
+	mu_assert_notnull(constraints, "constraints");
+	mu_assert_eq(rz_pvector_len(constraints), 4, "every constraint is used");
+	const char *registers[] = { "eax", "ebx", "ecx", "bl" };
+	const char *values[] = { "1", "2", "3", "4" };
+	for (size_t i = 0; i < 4; i++) {
+		RzGadgetConstraint *constraint = rz_pvector_at(constraints, i);
+		mu_assert_eq(constraint->type, RZ_GADGET_IL_INSTR_MOV_CONST, "type");
+		mu_assert_streq(constraint->args[RZ_GADGET_ARG_DST_REG], registers[i], "register");
+		mu_assert_streq(constraint->args[RZ_GADGET_ARG_SRC_CONST], values[i], "constant");
+	}
+	rz_pvector_free(constraints);
+
+	mu_assert_null(rz_core_gadget_constraint_parse_args(core, "eax+=1ebx"), "text behind a number");
+	mu_assert_null(rz_core_gadget_constraint_parse_args(core, "eax+=0x1 zz"), "text behind a number");
+
+	// Nothing of the kind has so many characters
+	char text[1024];
+	memset(text, 'a', sizeof(text));
+	strcpy(text + sizeof(text) - 3, "=1");
+	mu_assert_null(rz_core_gadget_constraint_parse_args(core, text), "long name of a register");
+	memset(text, '1', sizeof(text) - 1);
+	memcpy(text, "eax=", 4);
+	text[sizeof(text) - 1] = '\0';
+	RzGadgetConstraint *constraint = rz_core_gadget_constraint_parse_args(core, text);
+	mu_assert_notnull(constraint, "long number");
+	mu_assert_streq(constraint->args[RZ_GADGET_ARG_SRC_CONST], "18446744073709551615", "largest number");
+	rz_core_gadget_constraint_free(constraint);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_parse_reg_to_const);
 	mu_run_test(test_parse_reg_to_reg);
 	mu_run_test(test_parse_reg_op_const);
 	mu_run_test(test_parse_reg_op_reg);
+	mu_run_test(test_parse_several);
 	return tests_passed != tests_run;
 }
 

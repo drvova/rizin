@@ -1068,8 +1068,16 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 		if (is_x86 && rz_meta_get_in(analysis, at, RZ_META_TYPE_DATA)) {
 			gotoBeach(RZ_ANALYSIS_RET_END);
 		}
-		if (rz_interrupt_is_breaked(analysis->intr)) {
-			rz_analysis_task_item_new(analysis, tasks, fcn, bb, at, sp);
+		// A branch and its delay slots are analyzed as a whole.
+		if (!delay.pending && rz_interrupt_is_breaked(analysis->intr)) {
+			// The block is released or removed below, so the task has to start a new one.
+			// Behind an overlap, the instructions belong to another block already.
+			if (!overlapped) {
+				rz_analysis_task_item_new(analysis, tasks, fcn, NULL, at, sp);
+				if (bb->size) {
+					bb->jump = at;
+				}
+			}
 			break;
 		}
 		ut64 bytes_read = sizeof(buf);

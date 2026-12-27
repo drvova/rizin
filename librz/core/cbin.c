@@ -5223,7 +5223,9 @@ RZ_API bool rz_core_binfiles_print(RzCore *core, RzCmdStateOutput *state) {
 	rz_cmd_state_output_array_start(state);
 	rz_cmd_state_output_set_columnsf(state, "ddsXxs", "id", "fd", "arch", "baddr", "size", "name");
 	rz_list_foreach (binfiles, iter, binfile) {
-		core_bin_file_print(core, binfile, state);
+		if (binfile->o) {
+			core_bin_file_print(core, binfile, state);
+		}
 	}
 	rz_cmd_state_output_array_end(state);
 	return true;

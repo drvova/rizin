@@ -134,7 +134,6 @@ rz_core_debug_plugins_print :: proc "c" (core: ^Core, state: ^Command_Output) ->
 }
 
 // Prints the changed registers and the next instruction.
-@(export)
 rz_core_debug_print_status :: proc "c" (core: ^Core) {
 	reg := rz_core_reg_default(core)
 	items := regs.rz_reg_filter_items_covered(reg.all)
@@ -149,7 +148,6 @@ rz_core_debug_print_status :: proc "c" (core: ^Core) {
 	cons.rz_cons_flush(core.cons)
 }
 
-@(export)
 rz_core_debug_pid_print :: proc "c" (dbg: ^debug.Debug, pid: c.int, state: ^Command_Output) -> c.bool {
 	if dbg == nil || dbg.cur == nil || dbg.cur.pids == nil {
 		return false
@@ -239,7 +237,6 @@ append_thread_position :: proc "contextless" (
 	}
 }
 
-@(export)
 rz_core_debug_thread_print :: proc "c" (
 	dbg: ^debug.Debug,
 	pid: c.int,
@@ -307,7 +304,6 @@ rz_core_debug_thread_print :: proc "c" (
 }
 
 // Prints the open files of the process.
-@(export)
 rz_core_debug_desc_print :: proc "c" (dbg: ^debug.Debug, state: ^Command_Output) -> c.bool {
 	if dbg == nil || dbg.cur == nil || dbg.cur.desc.list == nil {
 		return false
@@ -423,7 +419,6 @@ print_signal :: proc "c" (user: rawptr, pair: ^util.SdbKv) -> c.bool {
 	return true
 }
 
-@(export)
 rz_core_debug_signal_print :: proc "c" (dbg: ^debug.Debug, state: ^Command_Output) {
 	output := Signal_Output{dbg, state}
 	rz_cmd_state_output_array_start(state)

@@ -410,7 +410,6 @@ collect_seed :: proc "contextless" (r: ^Replay_Context, call: u64, arguments: Ca
 
 // Annotates the calls of methods of D classes and interfaces in the function at the
 // current offset, and adds virtual references to these methods.
-@(export)
 rz_core_analysis_devirtualize_dlang_methods :: proc "c" (core: ^Core) {
 	if core == nil {
 		return

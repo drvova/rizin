@@ -8,12 +8,6 @@ import "core:c"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	init_heap_config :: proc(core: ^Core, heap_config: ^Windows_Heap_Config) ---
-	get_heap_base :: proc(io_handle: ^io.Io, heap_config: ^Windows_Heap_Config) -> u64 ---
-}
-
 // Mirrors RzW32HeapEntryLayout, the offsets of the fields of _HEAP_ENTRY.
 Windows_Heap_Entry_Layout :: struct {
 	previous_block_private_data: u32,
@@ -175,7 +169,6 @@ check_signature :: proc "contextless" (signature: u32) -> bool {
 }
 
 // The caller owns the result, which is nil unless there is an NT heap.
-@(export)
 rz_w32_heap_info_parse :: proc "c" (
 	io_handle: ^io.Io,
 	heap_base: u64,
@@ -203,12 +196,17 @@ rz_w32_heap_info_parse :: proc "c" (
 	return info
 }
 
+// The heap in the open file. The caller owns the result, which is nil unless there is an NT heap.
+@(private)
+windows_heap_info :: proc "contextless" (core: ^Core, heap_config: ^Windows_Heap_Config) -> ^Windows_Heap_Info {
+	return rz_w32_heap_info_parse(core.io, windows_heap_base(core.io, heap_config), heap_config)
+}
+
 // The caller owns the result, a list of ^Windows_Heap_Entry, which can be nil.
 @(export)
 rz_heap_windows_blocks_list :: proc "c" (core: ^Core) -> ^util.List {
-	heap_config: Windows_Heap_Config
-	init_heap_config(core, &heap_config)
-	info := rz_w32_heap_info_parse(core.io, get_heap_base(core.io, &heap_config), &heap_config)
+	heap_config := windows_heap_config(core)
+	info := windows_heap_info(core, &heap_config)
 	if info == nil {
 		return nil
 	}
@@ -233,7 +231,6 @@ decode_entry :: proc "contextless" (
 
 // The entries of the first segment up to a damaged one or the end of the file. The caller owns
 // the result, a list of ^Windows_Heap_Entry, which can be nil.
-@(export)
 rz_w32_heap_blocks_list :: proc "c" (
 	io_handle: ^io.Io,
 	info: ^Windows_Heap_Info,

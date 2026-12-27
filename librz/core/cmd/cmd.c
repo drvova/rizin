@@ -24,16 +24,10 @@
 #endif
 
 #include <cmd_descs.h>
+#include "../core_private.h"
 
 #include <tree_sitter/api.h>
 TSLanguage *tree_sitter_rzcmd();
-
-#include "cmd_debug.c"
-#include "cmd_analysis.c"
-#include "cmd_magic.c"
-#include "cmd_search.c" // defines incDigitBuffer... used by cmd_print
-#include "cmd_print.c"
-#include "cmd_math.c"
 
 RZ_API void rz_core_cmd_help(const RzCore *core, const char *help[]) {
 	rz_cons_cmd_help(core->cons, help, core->print->flags & RZ_PRINT_FLAGS_COLOR);
@@ -576,7 +570,18 @@ struct exec_command_t {
 static int bb_cmp(const void *a, const void *b, void *user) {
 	const RzAnalysisBlock *ba = a;
 	const RzAnalysisBlock *bb = b;
-	return ba->addr - bb->addr;
+	return RZ_NUM_CMP(ba->addr, bb->addr);
+}
+
+/// Place where an iterator runs its command
+struct iter_target {
+	ut64 addr;
+	ut64 size;
+};
+
+static void add_iter_target(RzVector /*<struct iter_target>*/ *targets, ut64 addr, ut64 size) {
+	struct iter_target target = { .addr = addr, .size = size };
+	rz_vector_push(targets, &target);
 }
 
 struct tsr2cmd_state {
@@ -810,6 +815,9 @@ static void replace_whitespaces(char *s, char ch) {
 				*s = ch;
 				s++;
 			}
+			if (!*s) {
+				return;
+			}
 		}
 		if (isspace(*s)) {
 			*s = ch;
@@ -826,7 +834,7 @@ void free_tsr2cmd_edit(struct tsr2cmd_edit *edit) {
 
 static char *do_handle_substitution_cmd(struct tsr2cmd_state *state, TSNode inn_cmd) {
 	RzCore *core = state->core;
-	int value = core->num->value;
+	ut64 value = core->num->value;
 	char *inn_str = ts_node_sub_parent_string(state->substitute_cmd, inn_cmd, state->input);
 
 	// save current color and disable it
@@ -1008,14 +1016,24 @@ static RzCmdParsedArgs *parse_args(struct tsr2cmd_state *state, TSNode args, boo
 	}
 }
 
+static int compare_edits_backwards(const void *a, const void *b, void *user) {
+	const struct tsr2cmd_edit *ea = a;
+	const struct tsr2cmd_edit *eb = b;
+	return RZ_NUM_CMP(eb->start, ea->start);
+}
+
 static TSTree *apply_edits(struct tsr2cmd_state *state, RzList /*<struct tsr2cmd_edit *>*/ *edits) {
 	struct tsr2cmd_edit *edit;
 	RzListIter *it;
 
 	RZ_LOG_DEBUG("old input = '%s'\n", state->input);
+	// From the last edit to the first, so that the positions of the others stay valid
+	rz_list_sort(edits, compare_edits_backwards, NULL);
 	rz_list_foreach (edits, it, edit) {
 		RZ_LOG_DEBUG("apply_edits: about to replace '%s' with '%s'\n", edit->old_text, edit->new_text);
-		state->input = rz_str_replace(state->input, edit->old_text, edit->new_text, 0);
+		char *input = rz_str_newf("%.*s%s%s", (int)edit->start, state->input, edit->new_text, state->input + edit->end);
+		free(state->input);
+		state->input = input;
 	}
 	RZ_LOG_DEBUG("new input = '%s'\n", state->input);
 	return ts_parser_parse_string(state->parser, NULL, state->input, strlen(state->input));
@@ -1350,19 +1368,18 @@ err:
 DEFINE_HANDLE_TS_FCN_AND_SYMBOL(repeat_stmt) {
 	TSNode number = ts_node_child_by_field_name(node, "arg", strlen("arg"));
 	char *number_str = ts_node_sub_string(number, state->input);
-	int rep = atoi(number_str);
+	ut64 rep = strtoull(number_str, NULL, 10);
 	free(number_str);
 
 	TSNode command = ts_node_child_by_field_name(node, "command", strlen("command"));
 	if (rep > INTERACTIVE_MAX_REP && rz_cons_is_interactive(state->core->cons)) {
-		if (!rz_cons_yesno(state->core->cons, 'n', "Are you sure to repeat this %d times? (y/N)", rep)) {
+		if (!rz_cons_yesno(state->core->cons, 'n', "Are you sure to repeat this %" PFMT64u " times? (y/N)", rep)) {
 			return RZ_CMD_STATUS_INVALID;
 		}
 	}
 
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
-	size_t i;
-	for (i = 0; i < rep; i++) {
+	for (ut64 i = 0; i < rep; i++) {
 		RzCmdStatus cmd_res = handle_ts_stmt(state, command);
 		UPDATE_CMD_STATUS_RES(res, cmd_res, err);
 	}
@@ -1406,6 +1423,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(redirect_stmt) {
 		}
 	}
 
+	bool was_interactive = rz_cons_is_interactive(core->cons);
 	rz_cons_set_interactive(core->cons, false);
 	// TODO: allow to use editor as the old behaviour
 
@@ -1424,10 +1442,11 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(redirect_stmt) {
 		char *command_str = ts_node_sub_string(command, state->input);
 
 		char *output = rz_core_cmd_str(state->core, command_str);
-		char *old_alias_value = rz_cmd_alias_get(state->core->rcmd, arg_str, 1);
+		char *old_alias_value = rz_cmd_alias_get(state->core->rcmd, arg_str, 0);
 		char *new_alias_value;
 		const char *start_char = "$";
-		if (is_append && old_alias_value) {
+		// Only text can be appended to, an alias of a command is replaced
+		if (is_append && old_alias_value && *old_alias_value == '$') {
 			start_char = "";
 		} else {
 			old_alias_value = "";
@@ -1459,7 +1478,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(redirect_stmt) {
 	}
 	free(arg_str);
 fail:
-	rz_cons_set_last_interactive(core->cons);
+	rz_cons_set_interactive(core->cons, was_interactive);
 	if (!pipecolor) {
 		rz_config_set_i(state->core->config, "scr.color", ocolor);
 	}
@@ -1725,9 +1744,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(tmp_nthi_op) {
 
 	ut64 orig_offset = state->core->offset;
 	int index = rz_num_math(core->num, arg_str);
-	if (rz_core_seek_bb_instruction(core, index)) {
-		core->tmpseek = true;
-	}
+	rz_core_seek_bb_instruction(core, index);
 
 	TSNode next = tmp_get_next_node(node);
 	RzCmdStatus res = handle_ts_stmt_tmpseek(state, next);
@@ -1855,7 +1872,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(tmp_reg_op) {
 	return res;
 }
 
-static bool handle_tmp_desc(struct tsr2cmd_state *state, TSNode command, const ut8 *buf, int sz) {
+static RzCmdStatus handle_tmp_desc(struct tsr2cmd_state *state, TSNode command, const ut8 *buf, int sz) {
 	RzCore *core = state->core;
 	int pamode = !core->io->va;
 	RzCmdStatus res = RZ_CMD_STATUS_INVALID, o_fixedblock = core->fixedblock;
@@ -1967,7 +1984,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(tmp_hex_op) {
 	size_t len = strlen(arg_str);
 	ut8 *buf = RZ_NEWS(ut8, len + 1);
 	sz = rz_hex_str2bin(arg_str, buf);
-	if (!sz) {
+	if (sz <= 0) {
 		RZ_LOG_ERROR("core: Invalid hexpair for @x:\n");
 		goto out;
 	}
@@ -2037,7 +2054,7 @@ enum dbt_commands_mode {
 	DBT_COMMANDS_MODE_SP,
 };
 
-static bool iter_dbt_commands(struct tsr2cmd_state *state, TSNode node, enum dbt_commands_mode mode) {
+static RzCmdStatus iter_dbt_commands(struct tsr2cmd_state *state, TSNode node, enum dbt_commands_mode mode) {
 	RzCore *core = state->core;
 	TSNode command = ts_node_named_child(node, 0);
 	RzList *list = rz_debug_frames(core->dbg, UT64_MAX);
@@ -2187,6 +2204,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_instrs_stmt) {
 	int bs = core->blocksize;
 	RzList *bbl = rz_analysis_get_blocks_in(core->analysis, core->offset);
 	if (!bbl || rz_list_empty(bbl)) {
+		rz_list_free(bbl);
 		RZ_LOG_ERROR("core: No basic block contains current address\n");
 		return RZ_CMD_STATUS_INVALID;
 	}
@@ -2206,9 +2224,9 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_instrs_stmt) {
 			break;
 		}
 	}
-	rz_analysis_block_unref(bb);
 
 err:
+	rz_analysis_block_unref(bb);
 	rz_core_block_size(core, bs);
 	rz_core_seek(core, orig_offset, true);
 	return res;
@@ -2235,13 +2253,18 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_step_stmt) {
 	ut64 to = rz_num_math(core->num, to_str);
 	ut64 step = rz_num_math(core->num, step_str);
 
-	ut64 cur;
-	for (cur = from; cur < to; cur += step) {
+	if (!step) {
+		RZ_LOG_ERROR("core: The step of @@s: must not be 0\n");
+		rz_cmd_parsed_args_free(a);
+		return RZ_CMD_STATUS_INVALID;
+	}
+
+	for (ut64 cur = from; cur < to; cur += step) {
 		rz_core_seek(core, cur, true);
 		rz_core_block_size(core, step);
 		RzCmdStatus cmd_res = handle_ts_stmt_tmpseek(state, command);
 		UPDATE_CMD_STATUS_RES(res, cmd_res, err);
-		if (rz_interrupt_is_breaked(core->intr)) {
+		if (rz_interrupt_is_breaked(core->intr) || to - cur <= step) {
 			break;
 		}
 	}
@@ -2262,6 +2285,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_hit_stmt) {
 	rz_config_set(core->config, "cmd.hit", command_str);
 	RzCmdStatus res = handle_ts_stmt(state, search_cmd);
 	rz_config_set(core->config, "cmd.hit", cmdhit);
+	free(cmdhit);
 	free(command_str);
 	return res;
 }
@@ -2277,17 +2301,24 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_bbs_stmt) {
 	}
 
 	void **iter;
-	RzAnalysisBlock *bb;
+	struct iter_target *target;
 	RzCmdStatus ret = RZ_CMD_STATUS_OK;
 	rz_pvector_sort(fcn->bbs, bb_cmp, NULL);
+	// The command may delete the function
+	RzVector targets;
+	rz_vector_init(&targets, sizeof(struct iter_target), NULL, NULL);
 	rz_pvector_foreach (fcn->bbs, iter) {
-		bb = (RzAnalysisBlock *)*iter;
-		rz_core_seek(core, bb->addr, true);
-		rz_core_block_size(core, bb->size);
+		const RzAnalysisBlock *bb = *iter;
+		add_iter_target(&targets, bb->addr, bb->size);
+	}
+	rz_vector_foreach (&targets, target) {
+		rz_core_seek(core, target->addr, true);
+		rz_core_block_size(core, target->size);
 		RzCmdStatus cmd_res = handle_ts_stmt_tmpseek(state, command);
 		UPDATE_CMD_STATUS_RES(ret, cmd_res, err);
 	}
 err:
+	rz_vector_fini(&targets);
 	rz_core_block_size(core, obs);
 	rz_core_seek(core, offorig, true);
 	return ret;
@@ -2381,18 +2412,26 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_comment_stmt) {
 	RzIntervalTreeIter it;
 	RzAnalysisMetaItem *meta;
 	RzIntervalTree *meta_tree = rz_analysis_get_meta(core->analysis);
+	// The command may delete comments
+	RzVector targets;
+	struct iter_target *target;
+	rz_vector_init(&targets, sizeof(struct iter_target), NULL, NULL);
 	rz_interval_tree_foreach (meta_tree, it, meta) {
 		if (meta->type != RZ_META_TYPE_COMMENT) {
 			continue;
 		}
 		if (!glob || (meta->str && rz_str_glob(meta->str, glob))) {
-			rz_core_seek(core, rz_interval_tree_iter_get(&it)->start, true);
-			RzCmdStatus cmd_res = handle_ts_stmt_tmpseek(state, command);
-			UPDATE_CMD_STATUS_RES(res, cmd_res, err);
+			add_iter_target(&targets, rz_interval_tree_iter_get(&it)->start, 0);
 		}
 	}
+	rz_vector_foreach (&targets, target) {
+		rz_core_seek(core, target->addr, true);
+		RzCmdStatus cmd_res = handle_ts_stmt_tmpseek(state, command);
+		UPDATE_CMD_STATUS_RES(res, cmd_res, err);
+	}
 err:
-	rz_core_seek(core, off, false);
+	rz_vector_fini(&targets);
+	rz_core_seek(core, off, true);
 	free(glob);
 	return res;
 }
@@ -2555,22 +2594,29 @@ static RzCmdStatus do_iter_sections(struct tsr2cmd_state *state, TSNode node, bo
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
 	ut64 offorig = core->offset;
 	ut64 bszorig = core->blocksize;
-	RzBinSection *sec;
 	void **iter;
+	// The command may close the file
+	RzVector targets;
+	struct iter_target *target;
+	rz_vector_init(&targets, sizeof(struct iter_target), NULL, NULL);
 	rz_pvector_foreach (obj->sections, iter) {
-		sec = *iter;
+		const RzBinSection *sec = *iter;
 		if ((sec->is_segment && show_sections) || (!sec->is_segment && !show_sections)) {
 			continue;
 		}
 		if (sec->vaddr == UT64_MAX) {
 			continue;
 		}
-		rz_core_seek(core, sec->vaddr, true);
-		rz_core_block_size(core, sec->vsize);
+		add_iter_target(&targets, sec->vaddr, sec->vsize);
+	}
+	rz_vector_foreach (&targets, target) {
+		rz_core_seek(core, target->addr, true);
+		rz_core_block_size(core, target->size);
 		RzCmdStatus cmd_res = handle_ts_stmt_tmpseek(state, command);
 		UPDATE_CMD_STATUS_RES(res, cmd_res, err);
 	}
 err:
+	rz_vector_fini(&targets);
 	rz_core_block_size(core, bszorig);
 	rz_core_seek(core, offorig, true);
 	return res;
@@ -2591,18 +2637,28 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_iomap_stmt) {
 	// only iterate maps of current fd
 	RzList *maps = rz_io_map_get_for_fd(core->io, fd);
 	RzIOMap *map;
+	RzListIter *iter;
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
-	if (maps) {
-		RzListIter *iter;
-		rz_list_foreach (maps, iter, map) {
-			rz_core_seek(core, map->itv.addr, true);
-			rz_core_block_size(core, map->itv.size);
-			RzCmdStatus cmd_res = handle_ts_stmt_tmpseek(state, command);
-			UPDATE_CMD_STATUS_RES(res, cmd_res, err);
-		}
-	err:
-		rz_list_free(maps);
+	ut64 offorig = core->offset;
+	ut64 obs = core->blocksize;
+	// The command may delete maps
+	RzVector targets;
+	struct iter_target *target;
+	rz_vector_init(&targets, sizeof(struct iter_target), NULL, NULL);
+	rz_list_foreach (maps, iter, map) {
+		add_iter_target(&targets, map->itv.addr, map->itv.size);
 	}
+	rz_list_free(maps);
+	rz_vector_foreach (&targets, target) {
+		rz_core_seek(core, target->addr, true);
+		rz_core_block_size(core, target->size);
+		RzCmdStatus cmd_res = handle_ts_stmt_tmpseek(state, command);
+		UPDATE_CMD_STATUS_RES(res, cmd_res, err);
+	}
+err:
+	rz_vector_fini(&targets);
+	rz_core_block_size(core, obs);
+	rz_core_seek(core, offorig, true);
 	return res;
 }
 
@@ -2612,6 +2668,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_dbgmap_stmt) {
 	RzDebug *dbg = core->dbg;
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
 	if (dbg && dbg->cur && dbg->maps) {
+		ut64 orig_offset = core->offset;
 		RzList *dbg_maps_addrs = rz_list_newf((RzListFree)free);
 		if (!dbg_maps_addrs) {
 			return RZ_CMD_STATUS_INVALID;
@@ -2620,12 +2677,16 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_dbgmap_stmt) {
 		RzDebugMap *map;
 		RzListIter *iter;
 		rz_list_foreach (dbg->maps, iter, map) {
-			int *val = RZ_NEW(int);
+			ut64 *val = RZ_NEW(ut64);
+			if (!val) {
+				res = RZ_CMD_STATUS_ERROR;
+				goto err;
+			}
 			*val = map->addr;
 			rz_list_append(dbg_maps_addrs, val);
 		}
 
-		int *map_addr;
+		ut64 *map_addr;
 		rz_list_foreach (dbg_maps_addrs, iter, map_addr) {
 			rz_core_seek(core, *map_addr, true);
 			RzCmdStatus cmd_res = handle_ts_stmt_tmpseek(state, command);
@@ -2633,6 +2694,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_dbgmap_stmt) {
 		}
 	err:
 		rz_list_free(dbg_maps_addrs);
+		rz_core_seek(core, orig_offset, true);
 	}
 	return res;
 }
@@ -2651,10 +2713,21 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_function_stmt) {
 	RzList *list = rz_analysis_function_list(core->analysis);
 	RzListIter *iter;
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
-	rz_interrupt_break_push(core->intr, NULL, NULL);
+	// The command may delete functions
+	RzVector targets;
+	struct iter_target *target;
+	rz_vector_init(&targets, sizeof(struct iter_target), NULL, NULL);
 	rz_list_foreach (list, iter, fcn) {
+		add_iter_target(&targets, fcn->addr, 0);
+	}
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_vector_foreach (&targets, target) {
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
+		}
+		fcn = rz_analysis_get_function_at(core->analysis, target->addr);
+		if (!fcn) {
+			continue;
 		}
 		if (!filter || rz_str_glob(fcn->name, filter)) {
 			rz_core_seek(core, fcn->addr, true);
@@ -2665,6 +2738,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_function_stmt) {
 	}
 err:
 	rz_interrupt_break_pop(core->intr);
+	rz_vector_fini(&targets);
 	rz_core_block_size(core, obs);
 	rz_core_seek(core, offorig, true);
 	free(filter);
@@ -2678,6 +2752,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_threads_stmt) {
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
 	if (dbg && dbg->cur && dbg->cur->threads) {
 		int origtid = dbg->tid;
+		ut64 orig_offset = core->offset;
 		RzDebugPid *p;
 		RzList *list = dbg->cur->threads(dbg, dbg->pid);
 		if (!list) {
@@ -2686,12 +2761,15 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_threads_stmt) {
 		RzListIter *iter;
 		rz_list_foreach (list, iter, p) {
 			rz_debug_select(dbg, dbg->pid, p->pid);
+			// It only sets the offset to the program counter
+			rz_core_seek(core, core->offset, true);
 			rz_cons_printf(core->cons, "PID %d\n", p->pid);
 			RzCmdStatus cmd_res = handle_ts_stmt(state, command);
 			UPDATE_CMD_STATUS_RES(res, cmd_res, err);
 		}
 	err:
 		rz_debug_select(dbg, dbg->pid, origtid);
+		rz_core_seek(core, orig_offset, true);
 		rz_list_free(list);
 	}
 	return res;
@@ -2775,7 +2853,7 @@ static RzCmdStatus handle_ts_stmt(struct tsr2cmd_state *state, TSNode node) {
 		if (*state->input == 'q') {
 			RZ_FREE(core->cmdremote);
 			return RZ_CMD_STATUS_OK;
-		} else if (*state->input != '=' && strncmp(state->input, "!=", 2)) {
+		} else if (*state->input != 'R') { // the R commands run here, R=! ends this mode
 			if (core->cmdremote[0]) {
 				char *s = rz_str_newf("%s %s", core->cmdremote, state->input);
 				rz_core_rtr_cmd(core, s);
@@ -2842,17 +2920,17 @@ DEFINE_HANDLE_TS_FCN(statements) {
 	for (i = 0; i < child_count; i++) {
 		if (core->cons->context->cmd_depth < 1) {
 			RZ_LOG_ERROR("handle_ts_statements: That was too deep...\n");
-			return RZ_CMD_STATUS_INVALID;
+			res = RZ_CMD_STATUS_INVALID;
+			goto err;
+		}
+		if (state->split_lines && rz_interrupt_is_breaked(core->intr)) {
+			goto err;
 		}
 		core->cons->context->cmd_depth--;
 		if (core->max_cmd_depth - core->cons->context->cmd_depth == 1) {
 			core->prompt_offset = core->offset;
 		}
 
-		if (state->split_lines && rz_interrupt_is_breaked(core->intr)) {
-			rz_interrupt_break_pop(core->intr);
-			return res;
-		}
 		TSNode command = ts_node_named_child(node, i);
 		RzCmdStatus cmd_res = handle_ts_stmt(state, command);
 		if (state->split_lines) {
@@ -3079,7 +3157,7 @@ RZ_API int rz_core_cmd_buffer(RzCore *core, const char *buf) {
 		*ptr = '\0';
 		rz_core_cmd(core, optr, 0);
 		optr = ptr + 1;
-		ptr = strchr(str, '\n');
+		ptr = strchr(optr, '\n');
 	}
 	rz_core_cmd(core, optr, 0);
 	free(str);
@@ -3118,7 +3196,9 @@ RZ_API char *rz_core_cmd_str_pipe(RzCore *core, const char *cmd) {
 		return rz_core_cmd_str(core, cmd);
 	}
 	rz_cons_reset(core->cons);
-	if (rz_file_mkstemp("cmd", &tmp) != -1) {
+	int fd = rz_file_mkstemp("cmd", &tmp);
+	if (fd != -1) {
+		close(fd);
 		RzConsPipe *cpipe = rz_cons_pipe_open(tmp, 1, 0);
 		if (!cpipe) {
 			rz_file_rm(tmp);

@@ -52,7 +52,6 @@ string_flag_name :: proc "contextless" (core: ^Core, text: cstring, address: u64
 
 // Sets a unique flag for the string. Without a useful name, the flag is named
 // after the address.
-@(export)
 rz_core_bin_set_string_flag :: proc "c" (core: ^Core, text: cstring, address: u64, size: u32) -> ^flag.Flag_Item {
 	if !util.precondition(core != nil && text != nil) {
 		return nil

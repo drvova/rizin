@@ -119,7 +119,6 @@ rz_core_graph_type_from_string :: proc "c" (text: cstring) -> Graph_Type {
 }
 
 // Returns false for the formats which are drawn by the graph of the core.
-@(export)
 rz_core_graph_print_graph :: proc "c" (
 	core: ^Core,
 	graph: ^util.Graph,
@@ -157,7 +156,6 @@ rz_core_graph_print_graph :: proc "c" (
 	return true
 }
 
-@(export)
 rz_core_graph_print :: proc "c" (core: ^Core, addr: u64, type: Graph_Type, format: Graph_Format) -> c.bool {
 	graph := rz_core_graph(core, type, addr)
 	if graph == nil {

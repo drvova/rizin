@@ -60,9 +60,8 @@ static void cmd_debug_cont_syscall(RzCore *core, const char *_str) {
 		for (i = 0; i < count; i++) {
 			const char *sysnumstr = rz_str_word_get0(str, i);
 			int sig = (int)rz_num_math(core->num, sysnumstr);
-			if (sig == -1) { // trace ALL syscalls
-				syscalls[i] = -1;
-			} else if (sig == 0) {
+			// -1 traces ALL syscalls
+			if (sig == 0) {
 				RzSyscall *sysc = rz_analysis_get_syscall(core->analysis);
 				if (!rz_syscall_get_num(sysc, sysnumstr, &sig)) {
 					RZ_LOG_ERROR("core: Unknown syscall number\n");
@@ -70,8 +69,8 @@ static void cmd_debug_cont_syscall(RzCore *core, const char *_str) {
 					free(syscalls);
 					return;
 				}
-				syscalls[i] = sig;
 			}
+			syscalls[i] = sig;
 		}
 		rz_cons_printf(core->cons, "Running child until syscalls:");
 		for (i = 0; i < count; i++) {
@@ -126,18 +125,41 @@ static void dot_trace_discover_child(RTreeNode *n, RTreeVisitor *vis) {
 	}
 }
 
-static void dot_trace_traverse(RzCore *core, RTree *t, int fmt) {
+static void trace_graph_node_print(RzCore *core, const struct trace_node *tn, bool interactive) {
+	if (interactive) {
+		char *title = rz_str_newf("0x%08" PFMT64x, tn->addr);
+		rz_core_agraph_add_node(core, title, "");
+		free(title);
+	} else {
+		rz_cons_printf(core->cons, "\"0x%08" PFMT64x "\" [URL=\"0x%08" PFMT64x "\" color=\"lightgray\" label=\"0x%08" PFMT64x " (%d)\"]\n",
+			tn->addr, tn->addr, tn->addr, tn->refs);
+	}
+}
+
+static void trace_graph_edge_print(RzCore *core, const struct trace_node *from, const struct trace_node *to, bool interactive) {
+	if (interactive) {
+		char *title_from = rz_str_newf("0x%08" PFMT64x, from->addr);
+		char *title_to = rz_str_newf("0x%08" PFMT64x, to->addr);
+		// The target may not have been visited yet
+		rz_core_agraph_add_node(core, title_to, "");
+		rz_core_agraph_add_edge(core, title_from, title_to);
+		free(title_from);
+		free(title_to);
+	} else {
+		rz_cons_printf(core->cons, "\"0x%08" PFMT64x "\" -> \"0x%08" PFMT64x "\" [color=\"red\"];\n",
+			from->addr, to->addr);
+	}
+}
+
+/**
+ * \brief Shows the graph of the traced calls, interactively or as a dot file.
+ */
+static void dot_trace_traverse(RzCore *core, RTree *t, bool interactive) {
 	const char *gfont = rz_config_get(core->config, "graph.font");
 	struct dot_trace_ght aux_data;
 	RTreeVisitor vis = { 0 };
 	RzGraphNode *n;
 
-	if (fmt == 'i') {
-		rz_core_agraph_reset(core);
-		rz_core_cmd0(core, ".dtg*");
-		rz_core_agraph_print_interactive(core);
-		return;
-	}
 	aux_data.graph = rz_graph_new(RZ_GRAPH_IMPL_LIST, NULL, NULL, NULL);
 	aux_data.graphnodes = sdb_new0();
 
@@ -156,7 +178,9 @@ static void dot_trace_traverse(RzCore *core, RTree *t, int fmt) {
 		return;
 	}
 
-	if (fmt == 0) {
+	if (interactive) {
+		rz_core_agraph_reset(core);
+	} else {
 		rz_cons_printf(core->cons, "digraph code {\n"
 					   "graph [bgcolor=white];\n"
 					   "    node [color=lightgray, style=filled"
@@ -167,9 +191,8 @@ static void dot_trace_traverse(RzCore *core, RTree *t, int fmt) {
 		const struct trace_node *tn = rz_graph_node_get_data(n);
 		RzGraphNode *w;
 
-		if (!fmt && tn) {
-			rz_cons_printf(core->cons, "\"0x%08" PFMT64x "\" [URL=\"0x%08" PFMT64x "\" color=\"lightgray\" label=\"0x%08" PFMT64x " (%d)\"]\n",
-				tn->addr, tn->addr, tn->addr, tn->refs);
+		if (tn) {
+			trace_graph_node_print(core, tn, interactive);
 		}
 
 		RzIterator it_neighbours = (RzIterator){ 0 };
@@ -181,27 +204,21 @@ static void dot_trace_traverse(RzCore *core, RTree *t, int fmt) {
 			const struct trace_node *tv = rz_graph_node_get_data(w);
 
 			if (tv && tn) {
-				if (fmt) {
-					rz_cons_printf(core->cons, "agn 0x%08" PFMT64x "\n", tn->addr);
-					rz_cons_printf(core->cons, "agn 0x%08" PFMT64x "\n", tv->addr);
-					rz_cons_printf(core->cons, "age 0x%08" PFMT64x " 0x%08" PFMT64x "\n",
-						tn->addr, tv->addr);
-				} else {
-					rz_cons_printf(core->cons, "\"0x%08" PFMT64x "\" -> \"0x%08" PFMT64x "\" [color=\"red\"];\n",
-						tn->addr, tv->addr);
-				}
+				trace_graph_edge_print(core, tn, tv, interactive);
 			}
 		}
 		rz_iterator_fini(&it_neighbours);
 	}
 	rz_iterator_fini(&it_nodes);
 
-	if (!fmt) {
-		rz_cons_printf(core->cons, "}\n");
-	}
-
 	rz_graph_free(aux_data.graph);
 	sdb_free(aux_data.graphnodes);
+
+	if (interactive) {
+		rz_core_agraph_print_interactive(core);
+	} else {
+		rz_cons_printf(core->cons, "}\n");
+	}
 }
 
 /* TODO: refactor all those step_until* function into a single one
@@ -320,16 +337,15 @@ static bool step_until_inst(RzCore *core, const char *instr, bool regex) {
 					break;
 				}
 			}
-		} else {
-			rz_asm_op_fini(&asmop);
 		}
+		rz_asm_op_fini(&asmop);
 	}
 	rz_core_reg_update_flags(core);
 	rz_interrupt_break_pop(core->intr);
 	return true;
 }
 
-static bool step_until_optype(RzCore *core, RzList /*<char *>*/ *optypes_list) {
+RZ_IPI bool rz_core_debug_step_until_optype(RzCore *core, RzList /*<char *>*/ *optypes_list) {
 	RzAnalysisOp op = { 0 };
 	ut8 buf[32];
 	ut64 pc;
@@ -444,47 +460,54 @@ beach:
 	return true;
 }
 
-static bool step_line(RzCore *core, int times) {
-	char file[512], file2[512];
-	int find_meta, line = -1, line2 = -1;
-	char *tmp_ptr = NULL;
+static void log_source_line(ut64 addr, const char *file, int line) {
+	char *text = rz_file_slurp_line(file, line, 0);
+	RZ_LOG_INFO("--> 0x%08" PFMT64x " %s : %d\n", addr, file, line);
+	RZ_LOG_INFO("--> %s\n", rz_str_get(text));
+	free(text);
+}
+
+/**
+ * \brief Steps to the start of the next source line.
+ *
+ * Only the first instruction of a line has line information, so addresses
+ * without any are skipped.
+ */
+static bool step_line(RzCore *core) {
+	char file[512] = { 0 }, file2[512] = { 0 };
+	int line = -1, line2 = -1;
 	ut64 off = rz_debug_reg_get(core->dbg, "PC");
 	if (off == 0LL) {
 		RZ_LOG_ERROR("cannot 'drn PC'\n");
 		return false;
 	}
-	file[0] = 0;
-	file2[0] = 0;
 	RzBinObject *o = rz_bin_cur_object(core->bin);
 	RzBinSourceLineInfo *sl = o ? o->lines : NULL;
-	if (sl && rz_bin_source_line_addr2line(sl, off, file, sizeof(file), &line)) {
-		char *ptr = rz_file_slurp_line(file, line, 0);
-		RZ_LOG_INFO("--> 0x%08" PFMT64x " %s : %d\n", off, file, line);
-		RZ_LOG_INFO("--> %s\n", ptr);
-		find_meta = false;
-		free(ptr);
+	if (!sl) {
+		RZ_LOG_ERROR("core: the binary has no source line information\n");
+		return false;
+	}
+	if (rz_bin_source_line_addr2line(sl, off, file, sizeof(file), &line)) {
+		log_source_line(off, file, line);
 	} else {
 		RZ_LOG_INFO("--> Stepping until dwarf line\n");
-		find_meta = true;
 	}
-	do {
-		rz_debug_step(core->dbg, 1);
-		off = rz_debug_reg_get(core->dbg, "PC");
-		if (!(sl && rz_bin_source_line_addr2line(sl, off, file2, sizeof(file2), &line2))) {
-			if (find_meta) {
-				continue;
-			}
-			rz_core_reg_update_flags(core);
-			RZ_LOG_ERROR("cannot retrieve dwarf info at 0x%08" PFMT64x "\n", off);
-			return false;
+	bool found = false;
+	while (!found && !rz_interrupt_is_breaked(core->intr)) {
+		if (!rz_debug_step(core->dbg, 1) || rz_debug_is_dead(core->dbg)) {
+			break;
 		}
-	} while (!strcmp(file, file2) && line == line2);
-
-	RZ_LOG_INFO("--> 0x%08" PFMT64x " %s : %d\n", off, file2, line2);
-	tmp_ptr = rz_file_slurp_line(file2, line2, 0);
-	RZ_LOG_INFO("--> %s\n", tmp_ptr);
-	free(tmp_ptr);
+		off = rz_debug_reg_get(core->dbg, "PC");
+		found = rz_bin_source_line_addr2line(sl, off, file2, sizeof(file2), &line2) &&
+			(line != line2 || strcmp(file, file2));
+	}
 	rz_core_reg_update_flags(core);
+	if (!found) {
+		core->break_loop = true;
+		RZ_LOG_ERROR("core: cannot step to the next source line\n");
+		return false;
+	}
+	log_source_line(off, file2, line2);
 	return true;
 }
 
@@ -875,8 +898,10 @@ static bool get_bin_info(RzCore *core, const char *file, ut64 baseaddr,
 	}
 	rz_core_bin_print(core, bf, action, filter, state, NULL);
 	rz_bin_file_delete(core->bin, bf);
-	rz_bin_file_set_obj(obf, obf->o);
-	rz_bin_set_cur_binfile(core->bin, obf);
+	if (obf) {
+		rz_bin_file_set_obj(obf, obf->o);
+		rz_bin_set_cur_binfile(core->bin, obf);
+	}
 	rz_io_fd_close(core->io, fd);
 	return true;
 }
@@ -969,6 +994,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_map_current_handler(RzCore *core, int argc, cons
 		return rz_open_maps_list_cur_handler(core, argc, argv, state);
 	}
 	CMD_CHECK_DEBUG_DEAD(core);
+	rz_debug_map_sync(core->dbg);
 	ut64 addr = core->offset;
 	// RZ_OUTPUT_MODE_LONG is workaround for '.'
 	rz_cmd_state_output_init(state, RZ_OUTPUT_MODE_LONG, core);
@@ -1191,10 +1217,10 @@ RZ_IPI RzCmdStatus rz_debug_memory_permission_handler(RzCore *core, int argc, co
 	RzDebugMap *map;
 	ut64 addr = 0, size = 0;
 	int perms;
-	if (argc == 3) { // dmp <size> <perms> @ <addr>
+	if (argc == 3) { // dmp <perms> <size> @ <addr>
 		addr = core->offset;
-		size = rz_num_math(core->num, argv[1]);
-		perms = rz_str_rwx(argv[2]);
+		size = rz_num_math(core->num, argv[2]);
+		perms = rz_str_rwx(argv[1]);
 		rz_debug_map_protect(core->dbg, addr, (int)size, perms);
 	} else if (argc == 2) { // dmp <perms>
 		addr = UT64_MAX;
@@ -1272,7 +1298,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmS_handler(RzCore *core, int argc, const char *
 			RzIOMap *map = *it;
 			ut64 map_addr = map->itv.addr;
 			ut64 map_end = map_addr + map->itv.size;
-			if ((!libname ||
+			if (((!libname && addr == UT64_MAX) ||
 				    (addr != UT64_MAX && (addr >= map_addr && addr < map_end)) ||
 				    (libname != NULL && (strstr(map->name, libname))))) {
 				baddr = map_addr;
@@ -1298,7 +1324,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmS_handler(RzCore *core, int argc, const char *
 	RzList *list = rz_debug_modules_list(core->dbg);
 	rz_cmd_state_output_array_start(state);
 	rz_list_foreach (list, iter, map) {
-		if ((!libname ||
+		if (((!libname && addr == UT64_MAX) ||
 			    (addr != UT64_MAX && (addr >= map->addr && addr < map->addr_end)) ||
 			    (libname != NULL && (strstr(map->name, libname))))) {
 			baddr = map->addr;
@@ -1489,8 +1515,8 @@ static void backtrace_vars(RzCore *core, RzList /*<RzDebugFrame *>*/ *frames) {
 	rz_list_foreach (frames, iter, f) {
 		ut64 s = f->sp ? f->sp : dsp;
 		ut64 b = f->bp ? f->bp : dbp;
-		rz_reg_setv(r, bp, s);
-		rz_reg_setv(r, sp, b);
+		rz_reg_setv(r, bp, b);
+		rz_reg_setv(r, sp, s);
 		//////////
 		char *flagdesc = rz_core_addr_get_flag_offset(core->flags, f->addr);
 		//////////
@@ -1502,9 +1528,9 @@ static void backtrace_vars(RzCore *core, RzList /*<RzDebugFrame *>*/ *frames) {
 			fcn ? fcn->name : "??", flagdesc ? flagdesc : "");
 		free(flagdesc);
 		rz_cons_push(core->cons);
-		char *res = rz_core_analysis_all_vars_display(core, fcn, true);
+		char *res = fcn ? rz_core_analysis_all_vars_display(core, fcn, true) : NULL;
 		rz_cons_pop(core->cons);
-		rz_cons_printf(core->cons, "%s", res);
+		rz_cons_print(core->cons, rz_str_get(res));
 		free(res);
 		n++;
 	}
@@ -1805,7 +1831,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_step_until_instr_regex_handler(RzCore *core, int
 // dsuo
 RZ_IPI RzCmdStatus rz_cmd_debug_step_until_optype_handler(RzCore *core, int argc, const char **argv) {
 	RzList *optypes_list = rz_list_new_from_array((const void **)argv + 1, argc - 1);
-	step_until_optype(core, optypes_list);
+	rz_core_debug_step_until_optype(core, optypes_list);
 	rz_core_dbg_follow_seek_register(core);
 	rz_list_free(optypes_list);
 	return RZ_CMD_STATUS_OK;
@@ -1924,7 +1950,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_trace_esils_handler(RzCore *core, int argc, cons
 RZ_IPI RzCmdStatus rz_cmd_debug_traces_esil_delete_handler(RzCore *core, int argc, const char **argv) {
 	rz_core_analysis_esil_init(core);
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
-	if (esil) {
+	if (esil && esil->trace) {
 		rz_pvector_free(esil->trace->instructions);
 		esil->trace->instructions = rz_pvector_new((RzPVectorFree)rz_analysis_il_trace_instruction_free);
 	}
@@ -1948,13 +1974,13 @@ RZ_IPI RzCmdStatus rz_cmd_debug_traces_esil_i_handler(RzCore *core, int argc, co
 
 // dtg
 RZ_IPI RzCmdStatus rz_cmd_debug_trace_graph_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	dot_trace_traverse(core, core->dbg->tree, rz_output_mode_to_char(mode));
+	dot_trace_traverse(core, core->dbg->tree, false);
 	return RZ_CMD_STATUS_OK;
 }
 
 // dtgi
 RZ_IPI RzCmdStatus rz_cmd_debug_trace_interactive_handler(RzCore *core, int argc, const char **argv) {
-	dot_trace_traverse(core, core->dbg->tree, 'i');
+	dot_trace_traverse(core, core->dbg->tree, true);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -2268,16 +2294,22 @@ RZ_IPI RzCmdStatus rz_cmd_debug_remove_bp_index_handler(RzCore *core, int argc, 
 RZ_IPI RzCmdStatus rz_cmd_debug_set_expr_bp_index_handler(RzCore *core, int argc, const char **argv) {
 	int index = rz_num_math(core->num, argv[1]);
 	RzBreakpointItem *bpi = rz_bp_get_index(core->dbg->bp, index);
-	rz_bp_item_set_expr(bpi, argv[2]);
-	return RZ_CMD_STATUS_OK;
+	if (!bpi) {
+		RZ_LOG_ERROR("Unable to find breakpoint with index %d\n", index);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return bool2status(rz_bp_item_set_expr(bpi, argv[2]));
 }
 
 // dbic
 RZ_IPI RzCmdStatus rz_cmd_debug_run_command_bp_index_handler(RzCore *core, int argc, const char **argv) {
 	int index = rz_num_math(core->num, argv[1]);
 	RzBreakpointItem *bpi = rz_bp_get_index(core->dbg->bp, index);
-	rz_bp_item_set_data(bpi, argv[2]);
-	return RZ_CMD_STATUS_OK;
+	if (!bpi) {
+		RZ_LOG_ERROR("Unable to find breakpoint with index %d\n", index);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return bool2status(rz_bp_item_set_data(bpi, argv[2]));
 }
 
 // dbie
@@ -2354,7 +2386,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_toggle_bp_trace_index_handler(RzCore *core, int 
 		RZ_LOG_ERROR("Unable to find breakpoint with index %d\n", index);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	bpi->trace = !bpi->enabled;
+	bpi->trace = !bpi->trace;
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -2464,18 +2496,18 @@ RZ_IPI RzCmdStatus rz_cmd_debug_display_bt_oneline_handler(RzCore *core, int arg
 	RzDebugFrame *frame;
 	rz_list_reverse(list);
 	rz_list_foreach (list, iter, frame) {
-		if (i != 0) {
+		if (i++ != 0) {
 			rz_cons_printf(core->cons, " ");
 		}
 		switch (mode) {
 		case 0:
-			rz_cons_printf(core->cons, "0x08%" PFMT64x, frame->addr);
+			rz_cons_printf(core->cons, "0x%08" PFMT64x, frame->addr);
 			break;
 		case 1:
-			rz_cons_printf(core->cons, "0x08%" PFMT64x, frame->bp);
+			rz_cons_printf(core->cons, "0x%08" PFMT64x, frame->bp);
 			break;
 		case 2:
-			rz_cons_printf(core->cons, "0x08%" PFMT64x, frame->sp);
+			rz_cons_printf(core->cons, "0x%08" PFMT64x, frame->sp);
 			break;
 		}
 	}
@@ -2519,7 +2551,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_bt_enable_bp_trace_handler(RzCore *core, int arg
 // dbtd
 RZ_IPI RzCmdStatus rz_cmd_debug_bt_disable_bp_trace_handler(RzCore *core, int argc, const char **argv) {
 	if (!rz_bp_set_trace(core->dbg->bp, core->offset, false)) {
-		RZ_LOG_ERROR("Failed to enable trace for breakpoint at 0x%" PFMT64x "\n", core->offset);
+		RZ_LOG_ERROR("Failed to disable trace for breakpoint at 0x%" PFMT64x "\n", core->offset);
 	}
 	return RZ_CMD_STATUS_OK;
 }
@@ -2609,6 +2641,10 @@ RZ_IPI RzCmdStatus rz_cmd_debug_continue_execution_handler(RzCore *core, int arg
 // dcb
 RZ_IPI RzCmdStatus rz_cmd_debug_continue_back_handler(RzCore *core, int argc, const char **argv) {
 	CMD_CHECK_DEBUG_DEAD(core);
+	if (!core->dbg->session) {
+		RZ_LOG_ERROR("core: session has not started\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
 	rz_interrupt_break_push(core->intr, rz_core_static_debug_stop, core->dbg);
 
 	if (!rz_debug_continue_back(core->dbg)) {
@@ -2720,7 +2756,9 @@ RZ_IPI RzCmdStatus rz_cmd_debug_continue_mapped_io_handler(RzCore *core, int arg
 	core->dbg->trace->enabled = false;
 	rz_interrupt_break_push(core->intr, rz_core_static_debug_stop, core->dbg);
 	do {
-		rz_debug_step(core->dbg, 1);
+		if (!rz_debug_step(core->dbg, 1) || rz_debug_is_dead(core->dbg)) {
+			break;
+		}
 		rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_GPR, false);
 		pc = rz_debug_reg_get(core->dbg, "PC");
 		rz_cons_printf(core->cons, " %d %" PFMT64x "\r", n++, pc);
@@ -2905,7 +2943,12 @@ RZ_IPI RzCmdStatus rz_cmd_debug_step_line_handler(RzCore *core, int argc, const 
 	CMD_CHECK_DEBUG_DEAD(core);
 	const int times = (int)rz_num_math(core->num, argv[1]);
 	rz_reg_arena_swap(core->dbg->reg, true);
-	bool ret = step_line(core, times);
+	bool ret = true;
+	rz_interrupt_break_push(core->intr, rz_core_static_debug_stop, core->dbg);
+	for (int i = 0; ret && i < RZ_MAX(times, 1) && !rz_interrupt_is_breaked(core->intr); i++) {
+		ret = step_line(core);
+	}
+	rz_interrupt_break_pop(core->intr);
 	rz_core_dbg_follow_seek_register(core);
 	return bool2status(ret);
 }
@@ -2922,28 +2965,21 @@ RZ_IPI RzCmdStatus rz_cmd_debug_step_over_handler(RzCore *core, int argc, const 
 // dsp
 RZ_IPI RzCmdStatus rz_cmd_debug_step_prog_handler(RzCore *core, int argc, const char **argv) {
 	CMD_CHECK_DEBUG_DEAD(core);
-	const int times = (int)rz_num_math(core->num, argv[1]);
 	rz_reg_arena_swap(core->dbg->reg, true);
 	ut8 buf[64];
-	for (int i = 0; i < times; i++) {
-		rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_GPR, false);
-		ut64 addr = rz_debug_reg_get(core->dbg, "PC");
-		rz_io_read_at_mapped(core->io, addr, buf, sizeof(buf));
-		RzAnalysisOp aop = { 0 };
-		rz_analysis_op_init(&aop);
-		rz_analysis_op(core->analysis, &aop, addr, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_BASIC);
-		if (aop.type == RZ_ANALYSIS_OP_TYPE_CALL) {
-			RzBinObject *o = rz_bin_cur_object(core->bin);
-			RzBinSection *s = rz_bin_get_section_at(o, aop.jump, true);
-			if (!s) {
-				rz_debug_step_over(core->dbg, times);
-				rz_analysis_op_fini(&aop);
-				continue;
-			}
-		}
-		rz_analysis_op_fini(&aop);
+	rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_GPR, false);
+	ut64 addr = rz_debug_reg_get(core->dbg, "PC");
+	rz_io_read_at_mapped(core->io, addr, buf, sizeof(buf));
+	RzAnalysisOp aop;
+	rz_analysis_op_init(&aop);
+	rz_analysis_op(core->analysis, &aop, addr, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_BASIC);
+	RzBinObject *o = rz_bin_cur_object(core->bin);
+	if (aop.type == RZ_ANALYSIS_OP_TYPE_CALL && o && !rz_bin_get_section_at(o, aop.jump, true)) {
+		rz_debug_step_over(core->dbg, 1);
+	} else {
 		rz_debug_step(core->dbg, 1);
 	}
+	rz_analysis_op_fini(&aop);
 	rz_core_reg_update_flags(core);
 	rz_core_dbg_follow_seek_register(core);
 	return RZ_CMD_STATUS_OK;
@@ -3002,7 +3038,7 @@ RZ_IPI RzCmdStatus rz_debug_drx_handler(RzCore *core, int argc, const char **arg
 RZ_IPI RzCmdStatus rz_debug_drx_unset_handler(RzCore *core, int argc, const char **argv) {
 	rz_return_val_if_fail(argc > 1, RZ_CMD_STATUS_WRONG_ARGS);
 	rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_DRX, false);
-	rz_debug_drx_unset(core->dbg, atoi(argv[1] + 2));
+	rz_debug_drx_unset(core->dbg, (int)rz_num_math(core->num, argv[1]));
 	rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_DRX, true);
 	return RZ_CMD_STATUS_OK;
 }
@@ -3021,7 +3057,7 @@ RZ_IPI RzCmdStatus rz_debug_info_handler(RzCore *core, int argc, const char **ar
 			rz_cons_printf(core->cons, "sigpid=%d\n", core->dbg->reason.tid);
 			rz_cons_printf(core->cons, "addr=0x%" PFMT64x "\n", core->dbg->reason.addr);
 			rz_cons_printf(core->cons, "bp_addr=0x%" PFMT64x "\n", core->dbg->reason.bp_addr);
-			rz_cons_printf(core->cons, "inbp=%s\n", rz_str_bool(core->dbg->reason.bp_addr));
+			rz_cons_printf(core->cons, "inbp=%s\n", rz_str_bool(core->dbg->reason.bp_addr != 0));
 			rz_cons_printf(core->cons, "baddr=0x%" PFMT64x "\n", rz_debug_get_baddr(core->dbg, NULL));
 			rz_cons_printf(core->cons, "pid=%d\n", rdi->pid);
 			rz_cons_printf(core->cons, "tid=%d\n", rdi->tid);
@@ -3061,7 +3097,7 @@ RZ_IPI RzCmdStatus rz_debug_info_handler(RzCore *core, int argc, const char **ar
 			pj_kn(pj, "signum", core->dbg->reason.signum);
 			pj_kn(pj, "sigpid", core->dbg->reason.tid);
 			pj_kn(pj, "addr", core->dbg->reason.addr);
-			pj_ks(pj, "inbp", rz_str_bool(core->dbg->reason.bp_addr));
+			pj_ks(pj, "inbp", rz_str_bool(core->dbg->reason.bp_addr != 0));
 			pj_kn(pj, "baddr", rz_debug_get_baddr(core->dbg, NULL));
 			pj_kn(pj, "stopaddr", core->dbg->stopaddr);
 			pj_kN(pj, "pid", rdi->pid);
@@ -3084,7 +3120,7 @@ RZ_IPI RzCmdStatus rz_debug_info_handler(RzCore *core, int argc, const char **ar
 				pj_ks(pj, "kernel_stack", rdi->kernel_stack);
 			}
 		}
-		pj_kn(pj, "stopreason", stop);
+		pj_kN(pj, "stopreason", stop);
 		pj_end(pj);
 		break;
 	case RZ_OUTPUT_MODE_QUIET: {
@@ -3242,12 +3278,19 @@ RZ_IPI RzCmdStatus rz_cmd_debug_inject_egg_handler(RzCore *core, int argc, const
 	rz_egg_setup(egg, asm_arch, asm_bits, 0, asm_os);
 	rz_egg_reset(egg);
 	rz_egg_load(egg, argv[1], 0);
-	rz_egg_compile(egg);
+	if (!rz_egg_compile(egg) || !rz_egg_assemble(egg)) {
+		RZ_LOG_ERROR("core: cannot compile or assemble the expression\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
 	b = rz_egg_get_bin(egg);
+	ut64 tmpsz = 0;
+	const ut8 *tmp = b ? rz_buf_data(b, &tmpsz) : NULL;
+	if (!tmp || !tmpsz) {
+		RZ_LOG_ERROR("core: the expression has no code\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
 	rz_asm_set_pc(core->rasm, core->offset);
 	rz_reg_arena_push(core->dbg->reg);
-	ut64 tmpsz;
-	const ut8 *tmp = rz_buf_data(b, &tmpsz);
 	rz_debug_execute(core->dbg, tmp, tmpsz, 0);
 	rz_reg_arena_pop(core->dbg->reg);
 	return RZ_CMD_STATUS_OK;
@@ -3262,15 +3305,21 @@ RZ_IPI RzCmdStatus rz_cmd_debug_inject_opcode_restore_handler(RzCore *core, int 
 
 RZ_IPI RzCmdStatus rz_cmd_debug_inject_syscall_handler(RzCore *core, int argc, const char **argv) {
 	// TODO: Use the API instead of the command
-	char *str = rz_core_cmd_str(core, rz_str_newf("gs %s", argv[1]));
-	bool result = debug_inject_opcode(core, str);
+	char *cmd = rz_str_newf("gs %s", argv[1]);
+	char *str = rz_core_cmd_str(core, cmd);
+	free(cmd);
+	bool result = str && debug_inject_opcode(core, str);
 	free(str);
 	return bool2status(result);
 }
 
 RZ_IPI RzCmdStatus rz_cmd_debug_descriptor_open_handler(RzCore *core, int argc, const char **argv) {
-	int fd = rz_num_math(core->num, argv[1]);
-	RzBuffer *buf = rz_core_syscallf(core, "open", "%d, %d, %d", fd, 2, 0644);
+	const char *path = argv[1];
+	if (strpbrk(path, "\"\\\n")) {
+		RZ_LOG_ERROR("core: Cannot open a path with quotes, backslashes or newlines\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzBuffer *buf = rz_core_syscallf(core, "open", "\"%s\", %d, %d", path, 2, 0644);
 	consumeBuffer(core->cons, buf, "dx ", "Cannot open");
 	return RZ_CMD_STATUS_OK;
 }
@@ -3352,6 +3401,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_core_dump_generate_handler(RzCore *core, int arg
 	}
 	if (!core->dbg->cur->gcore(core->dbg, corefile, dst)) {
 		RZ_LOG_ERROR("core: dg: coredump failed\n");
+		rz_buf_free(dst);
 		free(corefile);
 		return RZ_CMD_STATUS_ERROR;
 	}

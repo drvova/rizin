@@ -375,7 +375,6 @@ interval_contains :: proc "contextless" (interval: util.Address_Interval, addr: 
 
 // Adds a row with a bar for each ^Debug_List_Info of the list, which can be nil. The last row marks
 // length bytes from the address seek, which is a virtual one if va is set.
-@(export)
 rz_core_debug_listinfo_to_table :: proc "c" (
 	table: ^util.Table,
 	list: ^util.List,

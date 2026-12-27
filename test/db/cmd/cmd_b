@@ -19,3 +19,47 @@ EXPECT=<<EOF
 {"blocksize":100,"blocksize_limit":52428800}
 EOF
 RUN
+
+NAME=bj of sizes over 31 bits
+FILE==
+CMDS=<<EOF
+bm 0xffffffff
+b 0x80000000
+bj
+EOF
+EXPECT=<<EOF
+{"blocksize":2147483648,"blocksize_limit":4294967295}
+EOF
+RUN
+
+NAME=bf of an unknown flag
+FILE==
+CMDS=<<EOF
+bf nosuch
+echo next
+EOF
+EXPECT=<<EOF
+next
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot find flag named "nosuch"
+EOF
+RUN
+
+NAME=b of the largest size without a limit
+FILE==
+CMDS=<<EOF
+bm 0
+b 0xffffffff
+b
+b 0x200
+p8 4
+EOF
+EXPECT=<<EOF
+0x100
+00000000
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Oops. cannot allocate that much (4294967295)
+EOF
+RUN

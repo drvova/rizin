@@ -18,7 +18,7 @@ HEAPTYPE(ut64);
 	do { \
 		failed = false; \
 		if (rz_list_length(ritems) == 1) { \
-			SYNC_READ(((RzRegItem *)rz_list_head(ritems))->type, failed); \
+			SYNC_READ(((RzRegItem *)rz_list_first_val(ritems))->type, failed); \
 		} else if (rz_list_length(ritems) > 1) { \
 			SYNC_READ(RZ_REG_TYPE_ANY, failed); \
 		} \
@@ -90,25 +90,20 @@ static RzList /*<RzRegItem *>*/ *filter_reg_items(RzReg *reg, RZ_NULLABLE const 
 	return rz_list_new_from_array((const void **)&ri, 1);
 }
 
-/// Format the value of a register as a nice hex string
-static void format_reg_value(RzReg *reg, RzRegItem *item, char *out, size_t out_size) {
+/// Format the value of a register as a nice hex string, "ERROR" if this fails
+static RZ_OWN char *format_reg_value(RzReg *reg, RzRegItem *item) {
 	RzBitVector *bv = rz_reg_get_bv(reg, item);
 	if (!bv) {
 		RZ_LOG_ERROR("core: Failed to read register\n");
-		snprintf(out, out_size, "ERROR");
-		return;
+		return rz_str_dup("ERROR");
 	}
 	char *num = rz_bv_as_hex_string(bv, true);
+	rz_bv_free(bv);
 	if (!num) {
 		RZ_LOG_ERROR("core: Failed to convert bitvector register value to string\n");
-		snprintf(out, out_size, "ERROR");
-		goto fail;
+		return rz_str_dup("ERROR");
 	}
-	snprintf(out, out_size, "%s", num);
-
-fail:
-	free(num);
-	rz_bv_free(bv);
+	return num;
 }
 
 /// Check whether the given item's value has changed in the last step
@@ -234,26 +229,28 @@ static RzCmdStatus show_regs_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync
 
 	RzListIter *iter;
 	RzRegItem *item;
-	char buf[256] = { 0 };
 	rz_list_foreach (ritems, iter, item) {
 		switch (state->mode) {
 		case RZ_OUTPUT_MODE_STANDARD: {
-			format_reg_value(reg, item, buf, sizeof(buf));
+			char *value = format_reg_value(reg, item);
 			const char *color = get_reg_color(core, reg, item);
 			if (color) {
 				rz_cons_print(core->cons, color);
 			}
-			rz_cons_printf(core->cons, "%s = %s", item->name, buf);
+			rz_cons_printf(core->cons, "%s = %s", item->name, rz_str_get(value));
+			free(value);
 			if (color) {
 				rz_cons_print(core->cons, Color_RESET);
 			}
 			rz_cons_print(core->cons, "\n");
 			break;
 		}
-		case RZ_OUTPUT_MODE_QUIET:
-			format_reg_value(reg, item, buf, sizeof(buf));
-			rz_cons_printf(core->cons, "%s\n", buf);
+		case RZ_OUTPUT_MODE_QUIET: {
+			char *value = format_reg_value(reg, item);
+			rz_cons_printf(core->cons, "%s\n", rz_str_get(value));
+			free(value);
 			break;
+		}
 		case RZ_OUTPUT_MODE_TABLE:
 			rz_table_add_rowf(state->d.t, "ssXxs",
 				rz_str_get(get_reg_role_name(reg, item)),
@@ -263,8 +260,9 @@ static RzCmdStatus show_regs_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync
 			if (item->size <= 64) {
 				pj_kn(state->d.pj, item->name, rz_reg_get_value(reg, item));
 			} else {
-				format_reg_value(reg, item, buf, sizeof(buf));
-				pj_ks(state->d.pj, item->name, buf);
+				char *value = format_reg_value(reg, item);
+				pj_ks(state->d.pj, item->name, rz_str_get(value));
+				free(value);
 			}
 			break;
 		default:
@@ -325,29 +323,23 @@ RZ_IPI RzCmdStatus rz_regs_columns_handler(RzCore *core, RzReg *reg, RzCmdRegSyn
 	int colwidth = 24;
 	RzListIter *iter;
 	RzRegItem *item;
-	char whites[32], content[300];
-	char strvalue[256] = { 0 };
 	size_t idx = 0;
 	rz_list_foreach (ritems, iter, item) {
 		const char *color = get_reg_color(core, reg, item);
 		if (color) {
 			rz_cons_print(core->cons, color);
 		}
-		format_reg_value(reg, item, strvalue, sizeof(strvalue));
-		int len = snprintf(content, sizeof(content), "%7s %s", item->name, strvalue);
-		if (len < 0) {
-			break;
-		}
-		rz_cons_print(core->cons, content);
+		char *value = format_reg_value(reg, item);
+		char *content = rz_str_newf("%7s %s", item->name, rz_str_get(value));
+		int len = content ? strlen(content) : 0;
+		rz_cons_print(core->cons, rz_str_get(content));
+		free(content);
+		free(value);
 		if (color) {
 			rz_cons_print(core->cons, Color_RESET);
 		}
 		if ((idx + 1) % cols) {
-			int rem = colwidth - strlen(content);
-			rem = RZ_MIN(sizeof(whites) - 1, RZ_MAX(0, rem));
-			memset(whites, ' ', rem);
-			whites[rem] = 0;
-			rz_cons_print(core->cons, whites);
+			rz_cons_printf(core->cons, "%*s", RZ_MAX(0, colwidth - len), "");
 		} else {
 			rz_cons_print(core->cons, "\n");
 		}
@@ -443,7 +435,7 @@ RZ_IPI void rz_regs_show_valgroup(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb
 
 	RzListIter *iter;
 	RzRegItem *r;
-	HtUP *db = ht_up_new(NULL, NULL);
+	HtUP *db = ht_up_new(NULL, (HtUPFreeValue)rz_list_free);
 	rz_list_foreach (list, iter, r) {
 		if (!rz_asm_is_bits(core->rasm, r->size)) {
 			continue;
@@ -479,6 +471,7 @@ RZ_IPI void rz_regs_show_valgroup(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb
 			if (rrstr && *rrstr && strchr(rrstr, 'R')) {
 				rz_cons_printf(core->cons, "    ;%s%s", rrstr, use_colors ? Color_RESET : "");
 			}
+			free(rrstr);
 			rz_cons_newline(core->cons);
 		}
 	}
@@ -568,7 +561,7 @@ RZ_IPI RzCmdStatus rz_reg_arenas_zero_handler(RzCore *core, RzReg *reg, RzCmdReg
 	if (argc > 1) {
 		t = rz_reg_type_by_name(argv[1]);
 		if (t < 0) {
-			RZ_LOG_ERROR("No such register type: \"%s\"\n", argv[2]);
+			RZ_LOG_ERROR("No such register type: \"%s\"\n", argv[1]);
 			return RZ_CMD_STATUS_ERROR;
 		}
 	}
@@ -583,7 +576,7 @@ RZ_IPI RzCmdStatus rz_reg_arenas_hexdump_handler(RzCore *core, RzReg *reg, RzCmd
 	if (argc > 1) {
 		t = rz_reg_type_by_name(argv[1]);
 		if (t < 0) {
-			RZ_LOG_ERROR("No such register type: \"%s\"\n", argv[2]);
+			RZ_LOG_ERROR("No such register type: \"%s\"\n", argv[1]);
 			return RZ_CMD_STATUS_ERROR;
 		}
 	}
@@ -903,6 +896,47 @@ RZ_IPI RzCmdStatus rz_regs_prev_handler(RzCore *core, RzReg *reg, int argc, cons
 	return r;
 }
 
+/// Parse a float in the format of a register with \p bits bits, NULL if there is none or no number in \p text
+static RzFloat *parse_float(const char *text, int bits) {
+	bool parsed = false;
+	RzFloat *result = NULL;
+	switch (bits) {
+	case 32: {
+		float val = 0;
+		parsed = sscanf(text, "%f", &val) == 1;
+		result = parsed ? rz_float_new_from_f32(val) : NULL;
+		break;
+	}
+	case 64: {
+		double val = 0;
+		parsed = sscanf(text, "%lf", &val) == 1;
+		result = parsed ? rz_float_new_from_f64(val) : NULL;
+		break;
+	}
+	case 80:
+	case 128: {
+#if __windows__
+		double val = 0;
+		parsed = sscanf(text, "%lf", &val) == 1;
+#else
+		long double val = 0;
+		parsed = sscanf(text, "%Lf", &val) == 1;
+#endif
+		if (parsed) {
+			result = bits == 80 ? rz_float_new_from_f80(val) : rz_float_new_from_f128(val);
+		}
+		break;
+	}
+	default:
+		RZ_LOG_ERROR("core: no float has %d bits\n", bits);
+		return NULL;
+	}
+	if (!parsed) {
+		RZ_LOG_ERROR("core: invalid number '%s'\n", text);
+	}
+	return result;
+}
+
 RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb, int argc, const char **argv) {
 	// TODO: everything here needs to be rewritten. It was taken from the old "drf" command.
 	bool failed;
@@ -938,31 +972,7 @@ RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sy
 	RzRegItem *item = rz_reg_get(reg, name, -1);
 	if (item) {
 		if (eq) {
-			long double val = 0.0f;
-#if __windows__
-			double dval = 0.0f;
-			sscanf(eq, "%lf", (double *)&dval);
-			val = dval;
-#else
-			sscanf(eq, "%Lf", &val);
-#endif
-			RzFloat *fnum = NULL;
-			switch (item->size) {
-			case 32:
-				fnum = rz_float_new_from_f32(val);
-				break;
-			case 64:
-				fnum = rz_float_new_from_f64(val);
-				break;
-			case 80:
-				fnum = rz_float_new_from_f80(val);
-				break;
-			case 128:
-				fnum = rz_float_new_from_f128(val);
-				break;
-			default:
-				goto error;
-			}
+			RzFloat *fnum = parse_float(eq, item->size);
 			if (!fnum) {
 				goto error;
 			}
@@ -997,6 +1007,7 @@ RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sy
 			free(numeric);
 			rz_float_free(fnum);
 		}
+		ret = RZ_CMD_STATUS_OK;
 	} else {
 		/* note, that negative type forces sync to print the regs from the backend */
 		RZ_LOG_ERROR("core: cannot find multimedia register '%s'\n", name);

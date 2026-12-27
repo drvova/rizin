@@ -427,6 +427,10 @@ RZ_API bool rz_core_meta_string_add(RzCore *core, ut64 addr, ut64 size, RzStrEnc
 	ut64 limit = size ? size : core->blocksize;
 	size_t n = 0;
 	bool result = false;
+	if (limit >= SIZE_MAX) {
+		// no space for the terminator
+		return false;
+	}
 	if (encoding == RZ_STRING_ENC_8BIT || encoding == RZ_STRING_ENC_UTF8) {
 		if (!meta_string_8bit_add(core, addr, limit, (ut8 **)&guessname, &name_len)) {
 			goto out;
@@ -468,7 +472,7 @@ RZ_API bool rz_core_meta_pascal_string_add(RzCore *core, ut64 addr, RzStrEnc enc
 	rz_return_val_if_fail(encoding == RZ_STRING_ENC_8BIT || encoding == RZ_STRING_ENC_UTF8, false);
 	// We shall read the first byte and it will be the size of the 8-bit or UTF-8 string
 	RzBinFile *bf = rz_bin_cur(core->bin);
-	if (!bf) {
+	if (!bf || !bf->buf) {
 		return false;
 	}
 	ut8 size;

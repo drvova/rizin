@@ -33,7 +33,6 @@ last_of :: proc "contextless" (vector: ^util.Pointer_Vector, $T: typeid) -> ^T {
 	return ([^]^T)(vector.v.a)[vector.v.len - 1]
 }
 
-@(export)
 rz_core_file_free :: proc "c" (file: ^Core_File) {
 	if file == nil {
 		return
@@ -44,7 +43,6 @@ rz_core_file_free :: proc "c" (file: ^Core_File) {
 	util.free(file)
 }
 
-@(export)
 rz_core_is_core_dump :: proc "c" (core: ^Core) -> c.bool {
 	if core == nil || core.io == nil || core.bin == nil {
 		return false
@@ -60,7 +58,6 @@ rz_core_is_core_dump :: proc "c" (core: ^Core) -> c.bool {
 	return plugin != nil && plugin.file_type != nil && plugin.file_type(file) == .Core
 }
 
-@(export)
 rz_core_io_map_info_new :: proc "c" (file: ^Core_File, perm: c.int) -> ^Io_Map_Info {
 	info := (^Io_Map_Info)(util.malloc(size_of(Io_Map_Info)))
 	info^ = {
@@ -70,14 +67,12 @@ rz_core_io_map_info_new :: proc "c" (file: ^Core_File, perm: c.int) -> ^Io_Map_I
 	return info
 }
 
-@(export)
 rz_core_io_map_info_free :: proc "c" (info: ^Io_Map_Info) {
 	util.free(info)
 }
 
 // Returns the name of the map without fmap., mmap. or vmap., or nil if it has no
 // such prefix.
-@(export)
 rz_core_io_map_strip_prefix :: proc "c" (mapped: ^io.Map) -> cstring {
 	if mapped == nil || mapped.name == nil {
 		return nil
@@ -93,14 +88,7 @@ rz_core_io_map_strip_prefix :: proc "c" (mapped: ^io.Map) -> cstring {
 	return nil
 }
 
-@(export)
-rz_core_io_map_file_path :: proc "c" (mapped: ^io.Map) -> cstring {
-	name := rz_core_io_map_strip_prefix(mapped)
-	return name if name != nil && ([^]u8)(name)[0] == '/' else nil
-}
-
 // Names like LOAD0 or [stack] contain no slash, unlike relative paths.
-@(export)
 rz_core_io_map_file_path_or_relative :: proc "c" (mapped: ^io.Map) -> cstring {
 	name := rz_core_io_map_strip_prefix(mapped)
 	return name if name != nil && util.strstr(name, "/") != nil else nil
@@ -192,14 +180,12 @@ rz_core_file_bin_raise :: proc "c" (core: ^Core, index: u32) -> c.bool {
 	return rz_core_file_set_by_fd(core, u64(file.fd)) != 0
 }
 
-@(export)
 rz_core_file_io_desc_closed :: proc "c" (core: ^Core, descriptor: ^io.Descriptor) {
 	for node := core.files.head; node != nil; node = node.next {
 		util.rz_pvector_remove_data(&(^Core_File)(node.val).extra_files, descriptor)
 	}
 }
 
-@(export)
 rz_core_file_io_map_deleted :: proc "c" (core: ^Core, mapped: ^io.Map) {
 	for node := core.files.head; node != nil; node = node.next {
 		util.rz_pvector_remove_data(&(^Core_File)(node.val).maps, mapped)
@@ -207,7 +193,6 @@ rz_core_file_io_map_deleted :: proc "c" (core: ^Core, mapped: ^io.Map) {
 	rz_core_io_map_info_free((^Io_Map_Info)(mapped.user))
 }
 
-@(export)
 rz_core_file_bin_file_deleted :: proc "c" (core: ^Core, file: ^binary.Bin_File) {
 	for node := core.files.head; node != nil; node = node.next {
 		util.rz_pvector_remove_data(&(^Core_File)(node.val).binfiles, file)

@@ -1150,3 +1150,180 @@ Mapping at 0x08000000 with size 0x000003e8 classes.dex
 Mapping at 0x08010000 with size 0x00000800 classes2.dex
 EOF
 RUN
+
+NAME=oml.t has a column for the size
+FILE=malloc://16
+CMDS=oml.t
+EXPECT=<<EOF
+.------------------------------------------------------------.
+| id | fd |  pa | pa_end | size |  va | va_end | perm | name |
+)------------------------------------------------------------(
+|  1 |  3 | 0x0 |   0x10 | 0x10 | 0x0 |   0x10 | rwx  |      |
+`------------------------------------------------------------'
+EOF
+RUN
+
+NAME=oonn without an opened file
+FILE==
+CMDS=<<EOF
+o--
+oonn
+_s
+oonn+
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Could not find current file.
+ERROR: Could not find current file.
+EOF
+RUN
+
+NAME=status of opr
+FILE=malloc://16
+CMDS=<<EOF
+o malloc://32
+opr
+_s
+ol
+o--
+opr
+_s
+EOF
+EXPECT=<<EOF
+OK
+ 3 * rwx 0x00000010 malloc://16
+ 4 - rwx 0x00000020 malloc://32
+ERROR
+EOF
+RUN
+
+NAME=o= with a file of 4 GiB
+FILE=malloc://16
+CMDS=<<EOF
+on null://0x100000000
+o=
+EOF
+EXPECT=<<EOF
+ 3 - rwx 0x00000010 [-------------------------] malloc://16
+ 4 * r-- 0x100000000 [#########################] null://0x100000000
+EOF
+RUN
+
+NAME=omn error message
+FILE=malloc://16
+CMDS=omn x @ 0x1000
+EXPECT_ERR=<<EOF
+ERROR: Cannot find any map at address 1000
+EOF
+RUN
+
+NAME=ox with an unknown file descriptor
+FILE=malloc://64
+CMDS=<<EOF
+ox 3 99
+_s
+ol
+EOF
+EXPECT=<<EOF
+ERROR
+ 3 * rwx 0x00000040 malloc://64
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Could not exchange file descriptor 3 and 99.
+EOF
+RUN
+
+NAME=ox with the patched relocations of the file
+FILE=bins/mil_std_1750/sample_coff.bin
+CMDS=<<EOF
+ox 3 4
+_s
+ox 4 3
+_s
+om 3 4
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+OK
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Could not exchange file descriptor 3 and 4.
+ERROR: Could not exchange file descriptor 4 and 3.
+EOF
+RUN
+
+NAME=o and on with an empty name
+FILE==
+CMDS=<<EOF
+o ""
+_s
+o+ ""
+_s
+on ""
+_s
+on+ ""
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot open empty file name
+ERROR: Cannot open empty file name
+ERROR: Cannot open empty file name
+ERROR: Cannot open empty file name
+EOF
+RUN
+
+NAME=oC without a length
+FILE=malloc://64
+CMDS=<<EOF
+oC 0
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Invalid length 0.
+EOF
+RUN
+
+NAME=map commands with the id 0
+FILE=malloc://64
+CMDS=<<EOF
+omp 0
+_s
+ompd 0
+_s
+omni 0 x
+_s
+omni- 0
+_s
+omf r 0
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot find any map with mapid 0
+ERROR: Cannot find any map with mapid 0
+ERROR: Cannot find any map with id 0
+ERROR: Cannot find any map with id 0
+ERROR: Cannot find any map with id 0
+EOF
+RUN

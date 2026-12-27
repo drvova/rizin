@@ -149,7 +149,6 @@ print_property :: proc "contextless" (
 }
 
 // Prints where the calling convention has the arguments and results, as JSON if pj is not nil.
-@(export)
 rz_core_analysis_cc_print :: proc "c" (core: ^Core, cc: cstring, pj: ^util.Pj) {
 	if !util.precondition(core != nil && cc != nil) {
 		return

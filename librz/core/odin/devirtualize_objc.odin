@@ -247,7 +247,6 @@ is_reloc_of :: proc "contextless" (reloc: ^binary.Bin_Reloc, demangle: bool, fun
 
 // Annotates the messages which the function at the current offset sends to objects of
 // known classes, and adds virtual references to their methods.
-@(export)
 rz_core_analysis_devirtualize_objc_methods :: proc "c" (core: ^Core) {
 	if core == nil {
 		return

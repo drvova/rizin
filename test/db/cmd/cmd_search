@@ -1434,3 +1434,323 @@ Searching patterns between 0x00000000 and 0x00000020
 ERROR: Pattern size must be greater than 1.
 EOF
 RUN
+
+NAME=/d with 40 bytes
+FILE=malloc://0x80
+CMDS=<<EOF
+e search.in=range
+e search.from=0
+e search.to=0x80
+/d 00000000000000000000000000000000000000000000000000000000000000000000000000000000
+/dj 00000000000000000000000000000000000000000000000000000000000000000000000000000000
+EOF
+EXPECT=<<EOF
+0x00000000 hit0_0 00000000000000000000000000000000000000000000000000000000000000000000000000000000...
+0x00000029 hit0_1 00000000000000000000000000000000000000000000000000000000000000000000000000000000...
+0x00000052 hit0_2 00000000000000000000000000000000000000000000000000000000000000000000000000000000...
+[{"offset":0,"type":"hexpair","data":"00000000000000000000000000000000000000000000000000000000000000000000000000000000..."},{"offset":41,"type":"hexpair","data":"00000000000000000000000000000000000000000000000000000000000000000000000000000000..."},{"offset":82,"type":"hexpair","data":"00000000000000000000000000000000000000000000000000000000000000000000000000000000..."}]
+EOF
+RUN
+
+NAME=a search in cmd.hit of a search keeps io.ff
+FILE=malloc://0x20
+CMDS=<<EOF
+e search.maxhits=1
+e cmd.hit="/z abc"
+/d 0000
+e io.ff
+EOF
+EXPECT=<<EOF
+0x00000000 hit0_0 000000
+true
+EOF
+RUN
+
+NAME=search.maxhits over several maps
+FILE=hex://b83c0000000f05b83c0000000f05b83c0000000f05b83c0000000f05
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.os=linux
+om 3 0x1000 0x1c
+om 3 0x2000 0x1c
+e search.maxhits=6
+/as
+/ad mov
+/at swi
+EOF
+EXPECT=<<EOF
+0x00000005 exit
+0x0000000c exit
+0x00000013 exit
+0x0000001a exit
+0x00001005 exit
+0x0000100c exit
+0x00000000   # 5: mov eax, 0x3c
+0x00000007   # 5: mov eax, 0x3c
+0x0000000e   # 5: mov eax, 0x3c
+0x00000015   # 5: mov eax, 0x3c
+0x00001000   # 5: mov eax, 0x3c
+0x00001007   # 5: mov eax, 0x3c
+0x00000005 2 syscall
+0x0000000c 2 syscall
+0x00000013 2 syscall
+0x0000001a 2 syscall
+0x00001005 2 syscall
+0x0000100c 2 syscall
+EOF
+RUN
+
+NAME=/as with an unaligned start
+FILE=hex://0000000000000000b83c0000000f05000f0500000000000000000000000000000000000000000000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.os=linux
+e search.in=range
+e search.from=1
+e search.to=0x28
+e search.align=8
+/as
+EOF
+EXPECT=<<EOF
+0x00000010 exit
+EOF
+RUN
+
+NAME=/at and /P at the end of the address space
+FILE=hex://0000000000000000000000000000000000000000000000000000000000000000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+b 16
+om- 1
+om 3 0xffffffffffffffe0 0x1f
+/at call
+/P 16
+/as
+EOF
+EXPECT=<<EOF
+0xffffffffffffffe0   16/16 100%  0xffffffffffffffff 000 00fa |##################################################
+EOF
+RUN
+
+NAME=/mb without a file and up to its end
+FILE=--
+CMDS=<<EOF
+/mb
+o hex://00cffaedfe000000
+/mb
+EOF
+EXPECT=<<EOF
+0x00000001  mach064
+0x00000002  c166
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Can't search if we don't have an open file.
+EOF
+RUN
+
+NAME=/xr and /a without bytes
+FILE=malloc://0x20
+CMDS=<<EOF
+/xr ""
+/a ""
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Failed to parse given pattern.
+ERROR: Failed to parse given pattern.
+EOF
+RUN
+
+NAME=cmd.hit changes the configuration
+FILE=malloc://0x20
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3 @ 0x10
+b 0x20
+e cmd.hit="e cmd.hit=; e search.prefix=other; %v $$"
+/x c3
+e cmd.hit
+e cmd.hit="e cmd.hit=; e search.prefix=other; %v $$"
+/ad ret
+e cmd.hit
+e cmd.hit="e cmd.hit=; e search.prefix=other; %v $$"
+/at ret
+e cmd.hit
+e cmd.hit="e cmd.hit=; e search.prefix=other; %v $$"
+/d 00c3
+e cmd.hit
+EOF
+EXPECT=<<EOF
+0x10
+
+0x10
+0x00000010   # 1: ret
+
+0x00000010 1 ret
+0x10
+
+0x0000000e other0_0 0000c3
+0xe
+
+EOF
+RUN
+
+NAME=/aI at the end of the address space
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx ebfe
+om- 1
+om 3 0xffffffffffffff02 0xfd
+e search.in=io.maps
+/aI
+EOF
+EXPECT=<<EOF
+0xffffffffffffff02
+EOF
+RUN
+
+NAME=aap at the end of the address space
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.prelude=554889e5
+wx 554889e5c3 @ 0x90
+om- 1
+om 3 0 0x100 0 rwx
+om 3 0xffffffffffffff00 0xff 0x100 rwx
+s 0xffffffffffffff00
+e search.in=io.map
+aap
+afl
+wx 554889e5c3 @ 0xffffffffffffff10
+aap
+afl
+EOF
+EXPECT=<<EOF
+0xffffffffffffff10    1 5            fcn.ffffffffffffff10
+EOF
+RUN
+
+NAME=/af, /at, /am and /al as JSON
+FILE=malloc://0x10
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx b83c000000c3
+e search.maxhits=1
+/afj cpu
+/atj ret
+/amj mov
+/al~mov:0
+EOF
+EXPECT=<<EOF
+[{"addr":0,"size":5,"opstr":"mov eax, 0x3c"}]
+[{"addr":5,"size":1,"opstr":"ret"}]
+[{"addr":0,"size":5,"opstr":"mov eax, 0x3c"}]
+bndmov          move bounds
+EOF
+RUN
+
+NAME=/a1j with a number
+FILE=malloc://0x40
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 0fb6c0
+/a1 1~jo
+/a1j 1~jo
+EOF
+EXPECT=<<EOF
+80  jo 0xc6
+80  jo 0xc6
+EOF
+RUN
+
+NAME=/v with an invalid width
+FILE=malloc://0x10
+CMDS=/v 3 1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Invalid number of bytes: '3'.
+EOF
+RUN
+
+NAME=/P with a block larger than 42 MiB
+FILE=malloc://0x3000000
+CMDS=<<EOF
+bm 0x8000000
+b 0x3000000
+/P 1
+EOF
+EXPECT=<<EOF
+0x00000000 50331648/50331648 100%  0xffffffffffffffff 000 00fa |##################################################
+EOF
+RUN
+
+NAME=/at with a long search.prefix
+FILE=malloc://0x20
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3c3
+e search.prefix=pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp
+/at ret
+fl~ppp
+EOF
+EXPECT=<<EOF
+0x00000000 1 ret
+0x00000001 1 ret
+0x00000000 1 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp0_0
+0x00000001 1 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp0_1
+EOF
+RUN
+
+NAME=/o with the smallest number
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+s 0x20
+/o 1
+/o 0x8000000000000000
+EOF
+EXPECT=<<EOF
+0x0000001e
+0x0000001e
+EOF
+RUN
+
+NAME=/o with too many instructions in a function
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 5353535353c3
+af
+s 4
+/o 1
+/o 0xffffffff
+EOF
+EXPECT=<<EOF
+0x00000003
+0xffffffffffffffff
+EOF
+RUN
+
+NAME=/aI warns once about each unreadable map
+FILE=bins/elf/aarch64-plt.o
+CMDS=/aI
+EXPECT=
+EXPECT_ERR=<<EOF
+WARNING: Skip adding map 'fmap..strtab' to boundaries, because it is not readable.
+WARNING: Skip adding map 'fmap..rela.text' to boundaries, because it is not readable.
+WARNING: Skip adding map 'fmap..symtab' to boundaries, because it is not readable.
+EOF
+RUN

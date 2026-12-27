@@ -43,7 +43,11 @@ rz_core_block_size :: proc "c" (core: ^Core, size: u32) -> c.bool {
 		return false
 	}
 	size = max(size, 1)
-	block := ([^]u8)(util.realloc(core.block, c.size_t(size + 1)))
+	block: [^]u8
+	// The size of the largest block would wrap to 0, which releases the old one
+	if size < max(u32) {
+		block = ([^]u8)(util.realloc(core.block, c.size_t(size + 1)))
+	}
 	if block == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Oops. cannot allocate that much (%u)\n", size)
 		return false

@@ -40,13 +40,29 @@ static bool fake_kill(RzDebug *dbg, int pid, int tid, int sig) {
 	return true;
 }
 
+static int cleared_hardware_breakpoint = -1;
+
+static int fake_drx(RzDebug *dbg, int n, ut64 addr, int size, int rwx, int g, int api_type) {
+	cleared_hardware_breakpoint = n;
+	return true;
+}
+
+static RzDebugInfo *fake_info(RzDebug *dbg, const char *arg) {
+	RzDebugInfo *info = RZ_NEW0(RzDebugInfo);
+	info->pid = PID;
+	info->tid = TID;
+	return info;
+}
+
 static RzDebugPlugin fake_plugin = {
 	.name = "fake_debugger_name",
 	.license = "LGPL3",
 	.arch = "any",
 	.bits = RZ_SYS_BITS_64,
+	.info = fake_info,
 	.kill = fake_kill,
 	.map_get = fake_maps,
+	.drx = fake_drx,
 	.threads = fake_threads,
 	.desc.list = fake_descriptors,
 };
@@ -177,6 +193,93 @@ static bool test_il_lines_without_bytes(void) {
 	mu_end;
 }
 
+static RzList /*<RzDebugMap *>*/ *other_maps(RzDebug *dbg) {
+	RzList *maps = rz_list_newf((RzListFree)rz_debug_map_free);
+	rz_list_append(maps, rz_debug_map_new("other", 0x40000000, 0x50000000, RZ_PERM_R, 0));
+	return maps;
+}
+
+static bool test_current_map_is_up_to_date(void) {
+	RzCore *core = core_with_debugger();
+	mu_assert_notnull(core, "core");
+	rz_debug_map_sync(core->dbg);
+	fake_plugin.map_get = other_maps;
+	bool ok = rz_core_cmd0(core, "dm. @ 0x40000000") == 0;
+	fake_plugin.map_get = fake_maps;
+	mu_assert_true(ok, "dm.");
+	RzDebugMap *map = rz_list_first_val(core->dbg->maps);
+	mu_assert_notnull(map, "map");
+	mu_assert_streq(map->name, "other", "dm. reads the maps again");
+	free_core(core);
+	mu_end;
+}
+
+static bool test_clear_hardware_breakpoint(void) {
+	RzCore *core = core_with_debugger();
+	mu_assert_notnull(core, "core");
+	rz_core_cmd0(core, "drx- 1");
+	mu_assert_eq(cleared_hardware_breakpoint, 1, "one digit");
+	rz_core_cmd0(core, "drx- 0x3");
+	mu_assert_eq(cleared_hardware_breakpoint, 3, "hexadecimal");
+	free_core(core);
+	mu_end;
+}
+
+static RzRegisterType synced_type;
+
+static bool record_sync(RzCore *core, RzRegisterType type, bool write) {
+	synced_type = type;
+	return true;
+}
+
+static bool test_register_sync_type(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_core_cmd0(core, "e asm.arch=x86; e asm.bits=64");
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	static const struct {
+		const char *name;
+		RzRegisterType type;
+	} registers[] = { { "rax", RZ_REG_TYPE_GPR }, { "xmm0", RZ_REG_TYPE_XMM }, { "st0", RZ_REG_TYPE_FPU } };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(registers); i++) {
+		synced_type = RZ_REG_TYPE_ANY;
+		RzList *items = rz_core_reg_filter_items_sync(core, reg, record_sync, registers[i].name);
+		mu_assert_notnull(items, "items");
+		mu_assert_eq(rz_list_length(items), 1, "one register");
+		mu_assert_eq(synced_type, registers[i].type, "type of the register is read");
+		rz_list_free(items);
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_register_groups(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_core_cmd0(core, "e asm.arch=x86; e asm.bits=64; ar rax=0x1234");
+	char *out = rz_core_cmd_str(core, "ari rax");
+	mu_assert_notnull(out, "output");
+	mu_assert_notnull(strstr(out, "rax"), "the group has the register");
+	free(out);
+	rz_core_free(core);
+	mu_end;
+}
+
+/// The lower 32 bits of the address of the breakpoint are 0
+static bool test_info_in_breakpoint(void) {
+	RzCore *core = core_with_debugger();
+	mu_assert_notnull(core, "core");
+	core->dbg->reason.bp_addr = 0x7f0000000000;
+	char *out = rz_core_cmd_str(core, "di~inbp");
+	mu_assert_streq_free(out, "inbp=true\n", "text");
+	out = rz_core_cmd_str(core, "dij");
+	mu_assert_notnull(out, "output");
+	mu_assert_notnull(strstr(out, "\"inbp\":\"true\""), "json");
+	free(out);
+	free_core(core);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_plugin_with_long_name);
 	mu_run_test(test_maps_as_bars);
@@ -184,6 +287,11 @@ static int all_tests(void) {
 	mu_run_test(test_descriptor_offset);
 	mu_run_test(test_pascal_string_address);
 	mu_run_test(test_il_lines_without_bytes);
+	mu_run_test(test_current_map_is_up_to_date);
+	mu_run_test(test_clear_hardware_breakpoint);
+	mu_run_test(test_register_sync_type);
+	mu_run_test(test_register_groups);
+	mu_run_test(test_info_in_breakpoint);
 	return tests_passed != tests_run;
 }
 

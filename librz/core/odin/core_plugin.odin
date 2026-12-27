@@ -13,13 +13,6 @@ foreign _ {
 	rz_core_static_plugins_count: c.size_t
 }
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_get_root :: proc(registry: ^Command_Registry) -> ^Command_Descriptor ---
-	rz_cmd_desc_group_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, callback: Argv_Callback, help, group_help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_desc_remove :: proc(registry: ^Command_Registry, descriptor: ^Command_Descriptor) -> c.bool ---
-}
-
 @(private = "file")
 finish_plugin :: proc "contextless" (core: ^Core, plugin: ^Core_Plugin) -> bool {
 	user := rz_core_plugin_context_get(core, plugin)

@@ -181,7 +181,7 @@ RZ_IPI RzCmdStatus rz_cmd_info_query_handler(RzCore *core, int argc, const char 
 
 #define GET_CHECK_CUR_BINFILE(core) \
 	RzBinFile *bf = rz_bin_cur(core->bin); \
-	if (!bf) { \
+	if (!bf || !bf->o) { \
 		RZ_LOG_ERROR("No binary object currently selected.\n"); \
 		return RZ_CMD_STATUS_ERROR; \
 	}
@@ -371,15 +371,26 @@ RZ_IPI RzCmdStatus rz_cmd_info_strings_handler(RzCore *core, int argc, const cha
 	return bool2status(rz_core_bin_strings_print(core, bf, state));
 }
 
-RZ_IPI RzCmdStatus rz_cmd_info_whole_strings_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+/**
+ * \brief Get the current file, or NULL if it could not be loaded, to search in the data of the core instead.
+ */
+static RzBinFile *cur_file_with_data(RzCore *core) {
 	RzBinFile *bf = rz_bin_cur(core->bin);
-	return bool2status(rz_core_bin_whole_strings_print(core, bf, state));
+	return bf && bf->buf ? bf : NULL;
+}
+
+RZ_IPI RzCmdStatus rz_cmd_info_whole_strings_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return bool2status(rz_core_bin_whole_strings_print(core, cur_file_with_data(core), state));
 }
 
 RZ_IPI RzCmdStatus rz_cmd_info_purge_string_handler(RzCore *core, int argc, const char **argv) {
 	char *strpurge = core->bin->strpurge;
-	char tmp[2048];
-	rz_config_set(core->config, "bin.str.purge", rz_strf(tmp, "%s%s0x%" PFMT64x, strpurge ? strpurge : "", strpurge && *strpurge ? "," : "", core->offset));
+	char *extended = rz_str_newf("%s%s0x%" PFMT64x, rz_str_get(strpurge), RZ_STR_ISNOTEMPTY(strpurge) ? "," : "", core->offset);
+	if (!extended) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_config_set(core->config, "bin.str.purge", extended);
+	free(extended);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -416,10 +427,7 @@ RZ_IPI RzCmdStatus rz_cmd_info_class_apply_handler(RzCore *core, int argc, const
 }
 
 RZ_IPI RzCmdStatus rz_cmd_info_classes_to_struct_handler(RzCore *core, int argc, const char **argv) {
-	RzBinFile *bf = rz_bin_cur(core->bin);
-	if (!bf) {
-		return RZ_CMD_STATUS_ERROR;
-	}
+	GET_CHECK_CUR_BINFILE(core);
 	return bool2status(rz_core_bin_classes_to_struct(core, bf));
 }
 
@@ -516,7 +524,7 @@ RZ_IPI RzCmdStatus rz_cmd_info_pdb_show_handler(RzCore *core, int argc, const ch
 	RzPdb *pdb = rz_core_pdb_load_info(core, filename);
 	if (!pdb) {
 		free(filename);
-		return false;
+		return RZ_CMD_STATUS_ERROR;
 	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	rz_core_pdb_info_print(core, typedb, pdb, state);
@@ -527,7 +535,7 @@ RZ_IPI RzCmdStatus rz_cmd_info_pdb_show_handler(RzCore *core, int argc, const ch
 
 RZ_IPI RzCmdStatus rz_cmd_info_pdb_download_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	SPDBOptions pdbopts;
-	pdbopts.extract = rz_config_get_integer(core->config, "pdb.extract");
+	pdbopts.extract = rz_config_get_b(core->config, "pdb.extract");
 	pdbopts.symbol_store_path = rz_config_get_string(core->config, "pdb.symstore");
 	pdbopts.symbol_server = rz_config_get_string(core->config, "pdb.server");
 	if (state->mode == RZ_OUTPUT_MODE_JSON) {
@@ -768,6 +776,5 @@ RZ_IPI RzCmdStatus rz_cmd_info_guess_size_handler(RzCore *core, int argc, const 
 }
 
 RZ_IPI RzCmdStatus rz_cmd_info_xrefs_strings_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzBinFile *bf = rz_bin_cur(core->bin);
-	return bool2status(rz_core_bin_xrefs_strings_print(core, bf, state));
+	return bool2status(rz_core_bin_xrefs_strings_print(core, cur_file_with_data(core), state));
 }

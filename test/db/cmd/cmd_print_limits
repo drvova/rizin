@@ -1,0 +1,554 @@
+NAME=print commands with more bytes than the block has
+FILE=malloc://0x200
+CMDS=<<EOF
+b 4
+wx 000102034142434445464748494a4b4c4d4e4f50 @ 0
+wx 5b315d @ 0x13
+pxb 8
+e hex.cols=8
+pxe 8
+pxs 8
+pxa 16
+pcp 10
+pcA 10
+p8j 10
+pcj 10
+prc 8
+p2 16
+pu 10
+pu0 6 @ 4
+puw 10 @ 4
+EOF
+EXPECT=<<EOF
+0x00000000 0000.0000  0000.0001  0000.0010  0000.0011  0x00010203  ....
+0x00000004 0100.0001  0100.0010  0100.0011  0100.0100  0x41424344  ABCD
+0x00000000 🌀 🌂 🌅 🌈 🍭 🍮 🍯 🍰  ....ABCD
+- offset -   0 1  2 3  4 5  6 7  01234567
+0x00000000  0001 0203 4142 4344  ....ABCD
+- offset -   0 1  2 3  4 5  6 7  01234567
+0x00000000  0001 0203 4142 4344  ....ABCD
+0x00000008  4546 4748 494a 4b4c  EFGHIJKL
+byteArray = b'\x00\x01\x02\x03\x41\x42\x43\x44\x45\x46'
+sub_0x00000000:
+ .byte 0x00, 0x01  // add byte [rcx], al
+ .byte 0x02, 0x03  // add al, byte [rbx]
+ .byte 0x41  // invalid
+ .byte 0x42  // invalid
+ .byte 0x43  // invalid
+ .byte 0x44  // invalid
+ .byte 0x45  // invalid
+ .byte 0x46  // invalid
+.equ shellcode_len, 10
+[0,1,2,3,65,66,67,68,69,70]
+[0,1,2,3,65,66,67,68,69,70]
+0x00000000         ,,,,,,,,
+##############--
+############..--
+##..########--==
+##..######--====
+##..######..--==
+##..####--======
+##..####..##--==
+##..####..--====
+%00%01%02%03ABCDEF
+ABCDEF
+%e4%89%81%e4%91%83%e4%99%85%e4%a1%87%e4%a9%89
+EOF
+RUN
+
+NAME=print the size of a block at the end of a range which is not a multiple of a value
+FILE=malloc://0x200
+CMDS=<<EOF
+wx 0011223344
+b 5
+pt
+pth
+ptd
+b 9
+ptn
+EOF
+EXPECT=<<EOF
+Sun Mar  9 01:23:12 1997 UTC
+Thu Jan  1 00:00:00 1970 UTC
+Fri Sep  2 02:08:00 2005 UTC
+Thu Jan  1 00:00:00 1970 UTC
+EOF
+RUN
+
+NAME=psp with a block smaller than the length or the string
+FILE=malloc://0x200
+CMDS=<<EOF
+wx 0400000041424344
+b 2
+psp 32
+b 4
+psp 64
+b 7
+psp 32
+b 8
+psp 32
+wx ffffffffffffffff
+psp 64
+EOF
+EXPECT=<<EOF
+ABCD
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: the block size is too small to read the length (expected at least 4 but got 2 bytes).
+ERROR: core: the block size is too small to read the length (expected at least 8 but got 4 bytes).
+ERROR: core: string length exceeds block size
+ERROR: core: string length exceeds block size
+EOF
+RUN
+
+NAME=ps+ with a small block
+FILE=malloc://0x200
+CMDS=<<EOF
+b 8
+ps+
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: core: the block size is too small to read string (expected at least 24 but got 8 bytes).
+EOF
+RUN
+
+NAME=pv of more values than the block has
+FILE=malloc://0x200
+CMDS=<<EOF
+wx 00010203040506070809
+b 4
+pv2 4
+pv8
+pv4 0x8000000
+e asm.arch=mips
+e asm.bits=32
+e cfg.bigendian=true
+pv 2
+EOF
+EXPECT=<<EOF
+0x0100
+0x0302
+0x0504
+0x0706
+0x0706050403020100
+0x00010203
+0x04050607
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: the length 536870912 is not between 1 and 52428800
+EOF
+RUN
+
+NAME=pv1j removes all escaped bytes of the string
+FILE=malloc://0x200
+CMDS=<<EOF
+wx 0102034142
+pv1j
+EOF
+EXPECT=<<EOF
+[{"value":1,"string":"AB"}]
+EOF
+RUN
+
+NAME=po with an odd or invalid number of digits
+FILE=malloc://0x200
+CMDS=<<EOF
+wx 01020304
+b 4
+pox 1
+poa zz
+poa ""
+EOF
+EXPECT=<<EOF
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00000000  1112 1314                                ....
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: "zz" is not a string of hexadecimal digits
+ERROR: core: "" is not a string of hexadecimal digits
+EOF
+RUN
+
+NAME=pxF with too many values
+FILE=malloc://0x200
+CMDS=<<EOF
+pxF 0xffffffffffffffff f b
+pxF 0x2000000000000001 x d
+pxF 4 x b
+EOF
+EXPECT=<<EOF
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00000000  0000 0000                                ....
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: cannot print 18446744073709551615 values of 1 bytes
+ERROR: core: cannot print 2305843009213693953 values of 8 bytes
+EOF
+RUN
+
+NAME=pxl, pxr and pxs with invalid lengths
+FILE=malloc://0x200
+CMDS=<<EOF
+pxl 0x10000000
+pxr -8
+pxs -8
+pxX 0x7fffffff
+pcp -1
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: core: too many lines
+ERROR: core: the length -8 is not between 1 and 52428800
+ERROR: core: the length -8 is not between 1 and 52428800
+ERROR: core: the length 8589934588 is not between 1 and 52428800
+ERROR: Size must be greater than 0
+EOF
+RUN
+
+NAME=p= with more blocks than bytes
+FILE=malloc://0x10
+CMDS=<<EOF
+p=0 5 0
+p== 0x11
+p=0 2
+woe 0 0xff 1
+p==0 2
+EOF
+EXPECT=<<EOF
+0x00000000 000 00ff |#
+0x00000003 001 00ff |#
+0x00000006 002 00ff |#
+0x00000009 003 00ff |#
+0x0000000c 004 00ff |###################################################
+0x00000000 000 00ff |#
+0x00000008 001 00ff |###################################################
+ 100%|                                                                              
+     |                                                                              
+     |                                                                              
+  77%|                                                                              
+     |                                                                              
+     |                                                                              
+  54%|                                                                              
+     |                                                                              
+     |                                                                              
+  31%|                                                                              
+     |                                                                              
+     |                                                                              
+     |                                                                              
+   0%|#######################################_______________________________________
+      ^                                      ^                                     ^
+      0x0                                    0x0                                 0x8
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: the range of 16 bytes cannot be split into 17 blocks
+ERROR: Cannot calculate blocks range
+EOF
+RUN
+
+NAME=p=2 with a negative step
+FILE=malloc://0x200
+CMDS=<<EOF
+b 8
+wx 0080ff7f
+p=2 0
+p=2 -2
+EOF
+EXPECT=<<EOF
+0x00000000   -32768  [---------------------------------------------] 0
+0x00000002    32767  [############################################-] 65534
+0x00000004        0  [######################-----------------------] -32767
+0x00000006        0  [######################-----------------------] 0
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: the number of words to skip cannot be negative
+EOF
+RUN
+
+NAME=pj of a block without NUL
+FILE=malloc://0x200
+CMDS=<<EOF
+w [1,2,3,4]
+b 4
+pj
+b 9
+pj
+e scr.color=1
+pj
+EOF
+EXPECT=<<EOF
+[
+  1,
+  2
+[
+  1,
+  2,
+  3,
+  4
+]
+[
+  1[0m,
+  2[0m,
+  3[0m,
+  4[0m
+]
+EOF
+RUN
+
+NAME=pB with more bytes than fit into a block
+FILE=malloc://0x200
+CMDS=<<EOF
+pB 0x80000000
+pB -0x80000000
+pB 0x3200001
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: core: cannot print more than 52428800 bytes
+ERROR: core: cannot print more than 52428800 bytes
+ERROR: core: cannot print more than 52428800 bytes
+EOF
+RUN
+
+NAME=pdl of previous instructions uses the bytes up to the seek
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 9066904883c001c3
+b 2
+pdl -3 @ 7
+EOF
+EXPECT=<<EOF
+1
+2
+4
+EOF
+RUN
+
+NAME=pp1 and pp2 wrap to the size of a value
+FILE=malloc://0x200
+CMDS=<<EOF
+pp1 3 @ 0xfe
+pp1 @!4
+pp2 3 @ 0xfffe
+pp1 200~?
+EOF
+EXPECT=<<EOF
+feff00
+00010203
+fffeffff0000
+1
+EOF
+RUN
+
+NAME=pdp follows the words to the gadgets
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+b 24
+wx 200000000000000024000000000000003000000000000000
+wx 585bc390 @ 0x20
+wx 4831c0c3 @ 0x24
+wx ebf0 @ 0x30
+pdp
+pdpq 1
+pdpj 2
+EOF
+EXPECT=<<EOF
+[0x00000000] 0x00000020
+0x00000020 pop rax    
+0x00000021 pop rbx    
+0x00000022 ret        
+[0x00000008] 0x00000024
+0x00000024 xor rax, rax
+0x00000027 ret        
+[0x00000010] 0x00000030
+0x00000030 jmp 0x0000000000000022
+0x00000022 ret        
+0x00000000 0x00000020
+pop rax
+0x00000008 0x00000024
+xor rax, rax
+0x00000010 0x00000030
+jmp 0x0000000000000022
+[{"address":0,"bits":64,"word":32,"opcodes":[{"mnemonic":"pop rax","address":32},{"mnemonic":"pop rbx","address":33}]},{"address":8,"bits":64,"word":36,"opcodes":[{"mnemonic":"xor rax, rax","address":36},{"mnemonic":"ret","address":39}]},{"address":16,"bits":64,"word":48,"opcodes":[{"mnemonic":"jmp 0x0000000000000022","address":48},{"mnemonic":"ret","address":34}]}]
+EOF
+RUN
+
+NAME=pdt with a long instruction and xrefs
+FILE=malloc://0x2000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx ebfe
+axc 0 @ 0x10
+pdt 1
+e asm.arch=java
+wx aa0000000000000100000000000000500000000100
+pdt 1:bytes/strlen:quiet~?
+EOF
+EXPECT=<<EOF
+name       addr bytes disasm                 comment esil      refs       xrefs      
+-------------------------------------------------------------------------------------
+     0x00000000 ebfe  jmp 0x0000000000000000         0x0,rip,= 0x00000000 0x00000010
+3
+EOF
+RUN
+
+NAME=pdr sorts blocks which are far from each other
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+af+ 0 f
+afb+ 0 0x180000000 1
+afb+ 0 0x10 1
+afb+ 0 0 1
+pdr~0x
+EOF
+EXPECT=<<EOF
+| 0x00000000      invalid
+| 0x00000010      invalid
+| 0x180000000      invalid
+EOF
+EXPECT_ERR=<<EOF
+WARNING: Failed to read chunk of size 0x2 at 0x180000000 from io.
+EOF
+RUN
+
+NAME=columns with few rows and without hex.cols
+FILE=malloc://0x200
+CMDS=<<EOF
+e scr.columns=60
+e hex.cols=0
+p- 0
+e scr.rows=1
+pCx
+pCd
+EOF
+EXPECT=<<EOF
+0x00000000 [^] 0x00000200
+
+
+0x00000000 add byte 0x00000002 add byte 0x00000004 add byte
+EOF
+RUN
+
+NAME=pir keeps the value of gp
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.bits=32
+e analysis.gp=0x100
+wx 0400828f0800e00300000000
+af+ 0 f
+afb+ 0 0 0xc
+pd 1
+pir
+pd 1
+EOF
+EXPECT=<<EOF
+/ 0();
+|           0x00000000      lw    v0, 4(gp)                            ; [0x104:4]=0
+lw v0, 4(gp)
+jr ra
+nop
+/ 0();
+|           0x00000000      lw    v0, 4(gp)                            ; [0x104:4]=0
+EOF
+RUN
+
+NAME=print commands reject huge numbers
+FILE=malloc://0x200
+CMDS=<<EOF
+ppd 0x100000010
+pds -1
+pdsj 0x7fffffffffffffff
+pia -1
+pia 0x7fffffff
+pcA -1
+pcA 0x7fffffffffffffff
+e scr.columns=80
+pCx 0x7fffffff
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Invalid pattern length
+ERROR: core: cannot summarize more than 52428800 bytes
+ERROR: core: cannot summarize more than 52428800 bytes
+ERROR: core: cannot print more than 52428800 instructions
+ERROR: core: cannot print more than 52428800 instructions
+ERROR: Size must be greater than 0
+ERROR: Size must be greater than 0
+ERROR: core: cannot create a canvas of 80 columns and 2147483647 rows
+EOF
+RUN
+
+NAME=pda does not show bytes after the given ones
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+wx 0d0000001122334455667788
+pda 1
+pdaj 1
+EOF
+EXPECT=<<EOF
+0x00000000                   0d  invalid
+[{"addr":0,"bytes":"0d","inst":"invalid"}]
+EOF
+RUN
+
+NAME=pda= with an instruction which is longer than the rest of the buffer
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+wx 00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00f000f8112233
+pda=~0x0000001
+pda 3
+pdaj 2
+EOF
+EXPECT=<<EOF
+0x00000010                                 00bf                         nop
+0x00000011                                   bf                         unaligned
+0x00000012                                     00bf                     nop
+0x00000013                                       bf                     unaligned
+0x00000014                                         00bf                 nop
+0x00000015                                           bf                 unaligned
+0x00000016                                             00bf             nop
+0x00000017                                               bf             unaligned
+0x00000018                                                 00bf         nop
+0x00000019                                                   bf         unaligned
+0x0000001a                                                     00f0     invalid
+0x0000001b                                                       f0     unaligned
+0x00000000                 00bf  nop
+0x00000001                   bf  unaligned
+0x00000002                   00  invalid
+[{"addr":0,"bytes":"00bf","inst":"nop"},{"addr":1,"bytes":"bf","inst":"unaligned"}]
+EOF
+RUN
+
+NAME=pDq shows the data at the address and not what follows it
+FILE=malloc://0x200
+CMDS=<<EOF
+wx 1122334455667788aabbccddeeff00112233
+Cd 4
+pDq 6
+Cd-
+Cd 5
+pDq 5
+pDq 3
+EOF
+EXPECT=<<EOF
+0x00000000 .dword 0x44332211
+0x00000004 push rbp
+0x00000005 invalid
+0x00000000 hex length=5 delta=0
+0x00000000  1122 3344 55                             ."3DU
+0x00000000 hex length=3 delta=0
+0x00000000  1122 33                                  ."3
+EOF
+RUN

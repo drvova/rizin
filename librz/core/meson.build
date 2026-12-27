@@ -78,12 +78,13 @@ rz_core_sources = [
   'p/core_java.c',
   'cmd/cmd.c',
   'cmd/cmd_alias.c',
-  #'cmd/cmd_analysis.c',
+  'cmd/cmd_analysis.c',
   'cmd/cmd_api.c',
   'cmd/cmd_block.c',
   'cmd/cmd_mark.c',
+  'cmd/cmd_math.c',
   'cmd/cmd_cmp.c',
-  #'cmd/cmd_debug.c',
+  'cmd/cmd_debug.c',
   'cmd/cmd_egg.c',
   'cmd/cmd_eval.c',
   'cmd/cmd_flag.c',
@@ -97,18 +98,17 @@ rz_core_sources = [
   'cmd/cmd_interactive_panel.c',
   'cmd/cmd_interpret.c',
   'cmd/cmd_macro.c',
-  #'cmd/cmd_magic.c',
   'cmd/cmd_meta.c',
   'cmd/cmd_open.c',
   'cmd/cmd_plugins.c',
-  #'cmd/cmd_print.c',
+  'cmd/cmd_print.c',
   'cmd/cmd_project.c',
   'cmd/cmd_query.c',
   'cmd/cmd_quit.c',
   'cmd/cmd_remote.c',
   'cmd/cmd_resize.c',
-  #'cmd/cmd_search.c',
-  #'cmd/cmd_search_rop.c',
+  'cmd/cmd_search.c',
+  'cmd/cmd_search_gadget.c',
   'cmd/cmd_seek.c',
   'cmd/cmd_shell.c',
   'cmd/cmd_system.c',
@@ -186,10 +186,13 @@ if use_odin
       c_sources += source
     endif
   endforeach
-  rz_core_sources = c_sources
+  # cmd_descs.c is part of the Odin code, only its header is needed
+  rz_core_sources = c_sources + [cmd_descs_ch[1]]
+else
+  rz_core_sources += cmd_descs_ch
 endif
 
-rz_core = library('rz_core', [rz_core_sources, cmd_descs_ch],
+rz_core = library('rz_core', rz_core_sources,
   include_directories: rz_core_inc,
   dependencies: rz_core_deps,
   install: true,

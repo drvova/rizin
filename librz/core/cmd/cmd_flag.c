@@ -267,22 +267,26 @@ RZ_IPI RzCmdStatus rz_flag_local_list_handler(RzCore *core, int argc, const char
 RZ_IPI RzCmdStatus rz_flag_local_list_all_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzAnalysisFunction *fcn;
 	RzListIter *it;
-	rz_cmd_state_output_array_start(state);
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_o(state->d.pj);
+	}
 	RzList *fcns = rz_analysis_function_list(core->analysis);
 	rz_list_foreach (fcns, it, fcn) {
 		if (!ht_up_size(fcn->labels)) {
 			continue;
 		}
 		if (state->mode == RZ_OUTPUT_MODE_JSON) {
-			pj_k(state->d.pj, fcn->name);
+			pj_ka(state->d.pj, fcn->name);
 		}
-		PrintFcnLabelsCtx ctx = { fcn, state };
+		PrintFcnLabelsCtx ctx = { fcn, state, core->cons };
 		ht_up_foreach(fcn->labels, print_function_labels_cb, &ctx);
 		if (state->mode == RZ_OUTPUT_MODE_JSON) {
 			pj_end(state->d.pj);
 		}
 	}
-	rz_cmd_state_output_array_end(state);
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_end(state->d.pj);
+	}
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -312,7 +316,7 @@ RZ_IPI RzCmdStatus rz_flag_relocate_handler(RzCore *core, int argc, const char *
 
 static int cmpflag(const void *_a, const void *_b, void *user) {
 	const RzFlagItem *flag1 = _a, *flag2 = _b;
-	return (flag1->offset - flag2->offset);
+	return RZ_NUM_CMP(flag1->offset, flag2->offset);
 }
 
 /**
@@ -324,7 +328,7 @@ static RZ_OWN char *flag_describe_str(RZ_NONNULL RzCore *core, RZ_NONNULL RzFlag
 	// Print realname if exists and asm.flags.real is enabled
 	const char *name = core->flags->realnames && f->realname ? f->realname : f->name;
 	if (f->offset != addr) {
-		return rz_str_newf("%s + %d", name, (int)(addr - f->offset));
+		return rz_str_newf("%s + %" PFMT64d, name, addr - f->offset);
 	}
 	return rz_str_dup(name);
 }
@@ -469,11 +473,10 @@ RZ_IPI RzCmdStatus rz_flag_describe_closest_handler(RzCore *core, int argc, cons
 			break;
 		}
 	}
-	char *match = (curseek - loff) < (uoff - curseek) ? lmatch : umatch;
+	const bool is_below = lmatch && (!umatch || curseek - loff < uoff - curseek);
+	const char *match = is_below ? lmatch : umatch;
 	if (match) {
-		if (*match) {
-			rz_cons_println(core->cons, match);
-		}
+		rz_cons_println(core->cons, match);
 	}
 	rz_list_free(temp);
 	return RZ_CMD_STATUS_OK;
@@ -492,12 +495,12 @@ static void flag_zone_list(RzCons *cons, RzFlag *f, RzCmdStateOutput *state) {
 		case RZ_OUTPUT_MODE_JSON:
 			pj_o(pj);
 			pj_ks(pj, "name", zi->name);
-			pj_ki(pj, "from", zi->from);
-			pj_ki(pj, "to", zi->to);
+			pj_kn(pj, "from", zi->from);
+			pj_kn(pj, "to", zi->to);
 			pj_end(pj);
 			break;
 		case RZ_OUTPUT_MODE_STANDARD:
-			rz_cons_printf(cons, "0x08%" PFMT64x "  0x%08" PFMT64x "  %s\n",
+			rz_cons_printf(cons, "0x%08" PFMT64x "  0x%08" PFMT64x "  %s\n",
 				zi->from, zi->to, zi->name);
 			break;
 		default:
@@ -595,9 +598,10 @@ static bool flag_to_flag_foreach(RzFlagItem *fi, void *user) {
 	return true;
 }
 
-static int flag_to_flag(RzCore *core, const char *glob) {
-	rz_return_val_if_fail(glob, 0);
-	glob = rz_str_trim_head_ro(glob);
+static ut64 flag_to_flag(RzCore *core, RZ_NULLABLE const char *glob) {
+	if (glob) {
+		glob = rz_str_trim_head_ro(glob);
+	}
 	struct flag_to_flag_t u = { .next = UT64_MAX, .offset = core->offset };
 	rz_flag_foreach_glob(core->flags, glob, flag_to_flag_foreach, &u);
 	if (u.next != UT64_MAX && u.next > core->offset) {
@@ -684,6 +688,7 @@ RZ_IPI RzCmdStatus rz_flag_tag_search_handler(RzCore *core, int argc, const char
 	rz_list_foreach (flags, iter, flag) {
 		rz_cons_printf(core->cons, "0x%08" PFMT64x "  %s\n", flag->offset, flag->name);
 	}
+	rz_list_free(flags);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -717,19 +722,13 @@ static void flag_ordinals(RzCore *core, const char *glob) {
 
 static void print_space_stack(RzCons *cons, RzFlag *f, int ordinal, const char *name, bool selected, RzCmdStateOutput *state) {
 	switch (state->mode) {
-	case RZ_OUTPUT_MODE_JSON: {
-		char *ename = rz_str_escape(name);
-		if (!ename) {
-			return;
-		}
+	case RZ_OUTPUT_MODE_JSON:
 		pj_o(state->d.pj);
 		pj_ki(state->d.pj, "ordinal", ordinal);
-		pj_ks(state->d.pj, "name", ename);
+		pj_ks(state->d.pj, "name", name);
 		pj_kb(state->d.pj, "selected", selected);
 		pj_end(state->d.pj);
-		free(ename);
 		break;
-	}
 	default:
 		rz_cons_printf(cons, "%-2d %s%s\n", ordinal, name, selected ? " (selected)" : "");
 		break;
@@ -756,12 +755,11 @@ RZ_IPI RzCmdStatus rz_flag_space_move_handler(RzCore *core, int argc, const char
 }
 
 RZ_IPI RzCmdStatus rz_flag_space_remove_handler(RzCore *core, int argc, const char **argv) {
-	const RzSpace *sp = rz_flag_space_cur(core->flags);
-	if (!sp) {
-		RZ_LOG_ERROR("No flag space currently selected.\n");
+	if (!rz_flag_space_unset(core->flags, argv[1])) {
+		RZ_LOG_ERROR("Cannot find flag space '%s'.\n", argv[1]);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	return bool2status(rz_flag_space_unset(core->flags, sp->name));
+	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_flag_space_remove_all_handler(RzCore *core, int argc, const char **argv) {
@@ -784,11 +782,13 @@ RZ_IPI RzCmdStatus rz_flag_space_stack_list_handler(RzCore *core, int argc, cons
 	RzListIter *iter;
 	char *space;
 	int i = 0;
+	rz_cmd_state_output_array_start(state);
 	rz_list_foreach (core->flags->spaces.spacestack, iter, space) {
 		print_space_stack(core->cons, core->flags, i++, space, false, state);
 	}
 	const char *cur_name = rz_flag_space_cur_name(core->flags);
 	print_space_stack(core->cons, core->flags, i++, cur_name, true, state);
+	rz_cmd_state_output_array_end(state);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -831,7 +831,7 @@ RZ_IPI RzCmdStatus rz_flag_exists_handler(RzCore *core, int argc, const char **a
 }
 
 RZ_IPI RzCmdStatus rz_flag_distance_handler(RzCore *core, int argc, const char **argv) {
-	rz_cons_printf(core->cons, "%d\n", flag_to_flag(core, argv[1]));
+	rz_cons_printf(core->cons, "%" PFMT64u "\n", flag_to_flag(core, argc > 1 ? argv[1] : NULL));
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -862,7 +862,7 @@ RZ_IPI RzCmdStatus rz_flag_realname_handler(RzCore *core, int argc, const char *
 		return RZ_CMD_STATUS_ERROR;
 	}
 	if (argc < 3) {
-		rz_cons_printf(core->cons, "%s\n", item->realname);
+		rz_cons_printf(core->cons, "%s\n", rz_str_get(item->realname));
 	} else {
 		rz_flag_item_set_realname(core->flags, item, argv[2]);
 	}
@@ -943,7 +943,7 @@ RZ_IPI RzCmdStatus rz_flag_hexdump_handler(RzCore *core, int argc, const char **
 	}
 	rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", item->offset);
 	// FIXME: Use the API directly instead of calling the command
-	snprintf(cmd, sizeof(cmd), "px@%" PFMT64d ":%" PFMT64d, item->offset, item->size);
+	snprintf(cmd, sizeof(cmd), "px %" PFMT64u " @ 0x%" PFMT64x, item->size, item->offset);
 	rz_core_cmd0(core, cmd);
 	return RZ_CMD_STATUS_OK;
 }

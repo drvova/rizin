@@ -16,7 +16,6 @@ RZ_IPI RzCmdStatus rz_alias_handler(RzCore *core, int argc, const char **argv) {
 	char *q = strchr(buf, ' ');
 	char *def = strchr(buf, '=');
 	char *desc = strchr(buf, '?');
-	char *nonl = strchr(buf, 'n');
 
 	int defmode = 0;
 	if (def && def > buf) {
@@ -46,14 +45,17 @@ RZ_IPI RzCmdStatus rz_alias_handler(RzCore *core, int argc, const char **argv) {
 			switch (defmode) {
 			case ':':
 				rz_flag_set(core->flags, buf + 1, at, 1);
+				free(buf);
 				return RZ_CMD_STATUS_OK;
 			case '+':
 				at = rz_num_get(core->num, buf + 1) + at;
 				rz_flag_set(core->flags, buf + 1, at, 1);
+				free(buf);
 				return RZ_CMD_STATUS_OK;
 			case '-':
 				at = rz_num_get(core->num, buf + 1) - at;
 				rz_flag_set(core->flags, buf + 1, at, 1);
+				free(buf);
 				return RZ_CMD_STATUS_OK;
 			}
 		}
@@ -83,7 +85,7 @@ RZ_IPI RzCmdStatus rz_alias_handler(RzCore *core, int argc, const char **argv) {
 		*desc = 0;
 		char *v = rz_cmd_alias_get(core->rcmd, buf, 0);
 		if (v) {
-			if (nonl == desc + 1) {
+			if (desc[1] == 'n') {
 				rz_cons_print(core->cons, v);
 			} else {
 				rz_cons_println(core->cons, v);

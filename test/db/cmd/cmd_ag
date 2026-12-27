@@ -1297,3 +1297,24 @@ ERROR: Could not generate CFG at 0x0. rz_io_nread_at() failed at 0x0.
 ERROR: Could not generate CFG at 0x0. rz_io_nread_at() failed at 0x1.
 EOF
 RUN
+
+NAME=ag with an unknown format or type
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+agC xyz
+agg json_disas
+agf xyz
+agw xyz nofile
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+EXPECT_ERR=<<EOF
+ERROR: invalid graph format: xyz
+ERROR: invalid graph format: json_disas
+ERROR: invalid graph format: xyz
+ERROR: invalid graph type: xyz
+EOF
+RUN

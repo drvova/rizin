@@ -332,7 +332,7 @@ static bool core_il_step_until(RZ_NONNULL RzCore *core, ut64 until, bool with_ev
  * \return false if an error occurred (e.g. invalid op or \c rzil.step.max exceeded)
  */
 RZ_API bool rz_core_il_step_until(RZ_NONNULL RzCore *core, ut64 until) {
-	rz_return_val_if_fail(core && until, false);
+	rz_return_val_if_fail(core, false);
 	return core_il_step_until(core, until, false);
 }
 
@@ -348,7 +348,7 @@ RZ_API bool rz_core_il_step_until(RZ_NONNULL RzCore *core, ut64 until) {
  * \return false if an error occurred (e.g. invalid op or \c rzil.step.max exceeded)
  */
 RZ_API bool rz_core_il_step_until_with_events(RZ_NONNULL RzCore *core, ut64 until) {
-	rz_return_val_if_fail(core && until, false);
+	rz_return_val_if_fail(core, false);
 	return core_il_step_until(core, until, true);
 }
 
@@ -878,7 +878,9 @@ RZ_IPI void rz_core_il_cons_print(RZ_NONNULL RzCore *core, RZ_NONNULL RZ_BORROW 
 	const char delim = pretty ? '\n' : ' ';
 	RzStrBuf sb;
 
-	RzAnalysisILVM *vm = rz_analysis_il_vm_new(core->analysis, NULL);
+	// Without RzIL in the plugin the statements cannot be validated
+	const RzAnalysisPlugin *plugin = rz_analysis_plugin_current(core->analysis);
+	RzAnalysisILVM *vm = plugin && plugin->il_config ? rz_analysis_il_vm_new(core->analysis, NULL) : NULL;
 	RzILValidateGlobalContext *ctx = vm ? rz_il_validate_global_context_new_from_vm(vm->vm)
 					    : NULL;
 

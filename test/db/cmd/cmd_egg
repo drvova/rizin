@@ -70,3 +70,30 @@ EXPECT=<<EOF
 EOF
 RUN
 
+
+NAME=gr - reset the config options
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.os=linux
+gi exec
+gp n4
+ge xor 1
+gr
+gc
+g
+EOF
+EXPECT=<<EOF
+egg.shellcode : 
+egg.encoder : 
+egg.padding : 
+key : 1
+cmd : 
+suid : 
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Setup a shellcode before (gi command)
+ERROR: Cannot compile the shellcode
+EOF
+RUN

@@ -69,3 +69,21 @@ rip = 0x00000000004028ca
 rip = 0x00000000004028a0
 EOF
 RUN
+
+NAME=debug continue back without a session
+FILE=bins/elf/analysis/calls_x64
+ARGS=-d
+CMDS=<<EOF
+db @ main
+dc
+dcb
+dr rip
+EOF
+EXPECT=<<EOF
+rip = 0x0000000000400574
+EOF
+REGEXP_FILTER_ERR=ERROR.*
+EXPECT_ERR=<<EOF
+ERROR: core: session has not started
+EOF
+RUN

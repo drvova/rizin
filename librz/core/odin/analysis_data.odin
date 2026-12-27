@@ -193,7 +193,6 @@ rz_core_analysis_data :: proc "c" (core: ^Core, addr: u64, count, depth, wordsiz
 }
 
 // Like rz_core_analysis_data(). In JSON, "ref" of an item holds the one to which it points.
-@(export)
 rz_core_analysis_data_print :: proc "c" (
 	core: ^Core,
 	addr: u64,

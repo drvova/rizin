@@ -206,3 +206,32 @@ stackop: inc
 stackptr: -2
 EOF
 RUN
+
+NAME=ao and aos with more instructions than a block can have
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx c3 @ 0xff
+aos 0x20000000
+b
+EOF
+EXPECT=<<EOF
+256
+0x100
+EOF
+RUN
+
+NAME=RzIL of an architecture without it
+FILE=malloc://64
+ARGS=-a wasm
+CMDS=<<EOF
+aoi
+aoip 2
+agI
+EOF
+EXPECT=
+REGEXP_FILTER_ERR=assertion.*|ERROR: core: no RzIL.*
+EXPECT_ERR=<<EOF
+ERROR: core: no RzIL for the instruction at 0x0
+EOF
+RUN

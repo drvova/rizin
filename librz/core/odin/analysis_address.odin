@@ -13,7 +13,7 @@ import regs "rz:reg/odin"
 import util "rz:util/odin"
 
 // Mirrors RZ_REG_TYPE_GPR.
-@(private = "file")
+@(private)
 REGISTER_TYPE_GPR :: 0
 
 @(private = "file")

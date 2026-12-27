@@ -10,10 +10,12 @@
 #include <rz_cmp.h>
 #include <rz_gadget.h>
 #include <rz_project.h>
+#include "../../librz/core/core_private.h"
 #include "minunit.h"
 
 /**
- * librz/core/odin/abi.odin and command_abi.odin mirror these structures and have the same numbers.
+ * librz/core/odin/abi.odin, command_abi.odin and visual_commands.odin mirror these structures and
+ * have the same numbers.
  */
 static bool test_core_layout(void) {
 #if __linux__ && (__x86_64__ || __aarch64__)
@@ -270,6 +272,15 @@ static bool test_core_layout(void) {
 	mu_assert_eq(RZ_PROJECT_ERR_UNKNOWN, 8, "RZ_PROJECT_ERR_UNKNOWN");
 	mu_assert_eq(offsetof(RzAGraph, need_reload_nodes), 112, "RzAGraph.need_reload_nodes");
 	mu_assert_eq(offsetof(RzAGraph, intr), 296, "RzAGraph.intr");
+	// Visual
+	mu_assert_eq(offsetof(RzCoreVisual, tab), 8, "RzCoreVisual.tab");
+	mu_assert_eq(offsetof(RzCoreVisual, printidx), 12, "RzCoreVisual.printidx");
+	mu_assert_eq(RZ_CORE_VISUAL_MODE_CD, 4, "RZ_CORE_VISUAL_MODE_CD");
+	// Panels_Root
+	mu_assert_eq(offsetof(RzPanelsRoot, active_tab), 64, "RzPanelsRoot.active_tab");
+	mu_assert_eq(sizeof(RzPanelsRoot), 96, "RzPanelsRoot");
+	// Visual_State
+	mu_assert_eq(offsetof(RzCoreVisual, panels_root), 88, "RzCoreVisual.panels_root");
 #endif
 	mu_end;
 }

@@ -68,7 +68,7 @@ print_json :: proc "c" (item: ^mark.Mark_Item, user: rawptr) -> c.bool {
 	util.pj_ks(pj, "name", item.name)
 	util.pj_ks(pj, "realname", real_name(item))
 	size := item.to - item.from if item.to >= item.from else 0
-	util.pj_ki(pj, "size", c.int(size))
+	util.pj_kn(pj, "size", size)
 	if item.comment != nil {
 		util.pj_ks(pj, "comment", item.comment)
 	}
@@ -114,7 +114,6 @@ print_marks :: proc "contextless" (marks: ^mark.Mark, request: ^Request) {
 	}
 }
 
-@(export)
 rz_core_mark_print :: proc "c" (marks: ^mark.Mark, state: ^Command_Output, console: ^cons.Cons) {
 	request := Request {
 		state   = state,
@@ -123,7 +122,6 @@ rz_core_mark_print :: proc "c" (marks: ^mark.Mark, state: ^Command_Output, conso
 	print_marks(marks, &request)
 }
 
-@(export)
 rz_core_mark_range_print :: proc "c" (
 	marks: ^mark.Mark,
 	state: ^Command_Output,

@@ -316,7 +316,7 @@ EXPECT=<<EOF
 [{"patata":4195344}]
 outside
 all
-["entry0":{"patata":4195344}]
+{"entry0":[{"patata":4195344}]}
 EOF
 EXPECT_ERR=<<EOF
 WARNING: Neither hash nor gnu_hash exist. Falling back to heuristics for deducing the number of dynamic symbols...
@@ -639,7 +639,7 @@ fzl
 EOF
 EXPECT=<<EOF
 
-0x080  0x00000000  bla
+0x00000000  0x00000000  bla
 [{"name":"bla","from":0,"to":0}]
 bla ~
 bla ~
@@ -806,5 +806,142 @@ first
 EOF
 EXPECT_ERR=<<EOF
 ERROR: Cannot create flag "bar" at 0x0 because there is already "foo" flag (use 'f+' to add another flag at the same offset)
+EOF
+RUN
+
+NAME=f.l* standard and quiet
+FILE==
+CMDS=<<EOF
+s 0x10
+af+ first
+afb+ 0x10 0x10 4
+f. one
+s 0x40
+af+ second
+afb+ 0x40 0x40 4
+f. two
+f.l*
+f.l*q
+f.l*j
+EOF
+EXPECT=<<EOF
+0x00000010 one   [first + 0]
+0x00000040 two   [second + 0]
+one
+two
+{"first":[{"one":16}],"second":[{"two":64}]}
+EOF
+RUN
+
+NAME=fd and ff over more than 31 bits
+FILE==
+CMDS=<<EOF
+f low @ 0x10000
+f high @ 0x200000010
+s 0x200000000
+fd
+s 0x20
+ff
+ff hi*
+ff none*
+EOF
+EXPECT=<<EOF
+low + 8589869056
+65504
+8589934576
+0
+EOF
+RUN
+
+NAME=fdw
+FILE==
+CMDS=<<EOF
+f flag.low @ 0x1000
+s 0x10
+fdw flag
+f flag.high @ 0x200000010
+s 0x1fffffff0
+fdw flag
+s 0x300000000
+fdw flag
+s 0x2000
+fdw flag
+EOF
+EXPECT=<<EOF
+flag.low
+flag.high
+flag.high
+flag.low
+EOF
+RUN
+
+NAME=fzl of 64 bit addresses
+FILE==
+CMDS=<<EOF
+fz low @ 0x1234
+fz high @ 0xfffff00000001000
+fzl
+fzlj
+EOF
+EXPECT=<<EOF
+0x00001234  0x00001234  low
+0xfffff00000001000  0xfffff00000001000  high
+[{"name":"low","from":4660,"to":4660},{"name":"high","from":18446726481523511296,"to":18446726481523511296}]
+EOF
+RUN
+
+NAME=fs- removes the space with the given name
+FILE==
+CMDS=<<EOF
+fs-*
+fs one
+fs two
+fs- one
+fsl
+fs- one
+EOF
+EXPECT=<<EOF
+    0 * two
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot find flag space 'one'.
+EOF
+RUN
+
+NAME=fsslj
+FILE==
+CMDS=<<EOF
+fs a\\b
+fss+ two
+fssl
+fsslj
+EOF
+EXPECT=<<EOF
+0  a\\b
+1  two (selected)
+[{"ordinal":0,"name":"a\\\\b","selected":false},{"ordinal":1,"name":"two","selected":true}]
+EOF
+RUN
+
+NAME=fN without a realname
+FILE==
+CMDS=<<EOF
+f one
+fN one ""
+fN one
+EOF
+EXPECT=<<EOF
+
+EOF
+RUN
+
+NAME=fx at a high address
+FILE==
+CMDS=<<EOF
+f high 4 @ 0xf000000000000000
+fx high~?
+EOF
+EXPECT=<<EOF
+3
 EOF
 RUN

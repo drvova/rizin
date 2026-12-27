@@ -6642,32 +6642,20 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 			switch (meta->type) {
 			case RZ_META_TYPE_DATA:
 				// rz_cons_printf (".data: %s\n", meta->str);
-				i += meta_size;
-				if (fmt == 'C') {
-					continue;
-				}
-				{
-					int idx = i;
-					ut64 at = address + i;
-					int hexlen = nb_bytes - idx;
-					int delta = at - meta_start;
-					if (meta_size < hexlen) {
-						hexlen = meta_size;
-					}
-					// int oplen = meta->size - delta;
+				if (fmt != 'C') {
+					// The item can be larger than the rest of the buffer
+					int size = (int)RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 					core->print->flags &= ~RZ_PRINT_FLAGS_HEADER;
-					// TODO do not pass a copy in parameter buf that is possibly to small for this
-					// print operation
-					int size = RZ_MIN(meta_size, nb_bytes - idx);
 					RzDisasmState ds = { 0 };
 					ds.core = core;
 					if (!ds_print_data_type(&ds, buf + i, 0, size)) {
-						rz_cons_printf(core->cons, "hex length=%d delta=%d\n", size, delta);
-						rz_core_print_hexdump(core, at, buf + idx, hexlen - delta, 16, 1, 1);
+						rz_cons_printf(core->cons, "hex length=%d delta=0\n", size);
+						rz_core_print_hexdump(core, at, buf + i, size, 16, 1, 1);
 					} else {
 						rz_cons_newline(core->cons);
 					}
 				}
+				i += meta_size;
 				continue;
 			case RZ_META_TYPE_STRING:
 				// rz_cons_printf (".string: %s\n", meta->str);
@@ -7119,9 +7107,13 @@ RZ_API RZ_OWN RzPVector /*<RzCoreDisasmOp *>*/ *rz_core_disasm_all_possible_opco
 		rz_pvector_push(vec, op);
 		op->offset = offset;
 		RzAsmOp asm_op = { 0 };
-		op->size = rz_asm_disassemble(core->rasm, &asm_op, ptr, length);
-		op->hex = rz_hex_bin2strdup(ptr, RZ_MAX(op->size, 1));
-		op->assembly = rz_str_dup(op->size > 0 ? rz_asm_op_get_asm(&asm_op) : "illegal");
+		// Bytes which are not an instruction are shown one by one
+		int size = rz_asm_disassemble(core->rasm, &asm_op, ptr, length);
+		size = RZ_MAX(size, 1);
+		op->size = size;
+		op->hex = rz_hex_bin2strdup(ptr, RZ_MIN(size, length));
+		const char *text = rz_asm_op_get_asm(&asm_op);
+		op->assembly = rz_str_dup(RZ_STR_ISEMPTY(text) ? "illegal" : text);
 
 		RzAnalysisOp aop = { 0 };
 		rz_analysis_op_init(&aop);

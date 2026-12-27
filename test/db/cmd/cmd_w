@@ -418,3 +418,133 @@ EXPECT=<<EOF
 9091929394
 EOF
 RUN
+
+NAME=wu with several and unterminated lines
+FILE=malloc://32
+CMDS=<<EOF
+!printf -- '--- a\n+++ b\n- 0x0 41\n+ 0x0 55\n- 0x4 41 A\n+ 0x4 5566 Uf\n- 0x8 00\n+ 0x8 77' > .tmp/wu_lines.diff
+wu .tmp/wu_lines.diff
+rm .tmp/wu_lines.diff
+p8 16
+EOF
+EXPECT=<<EOF
+55000000556600007700000000000000
+EOF
+RUN
+
+NAME=wu with the output of cu
+FILE=malloc://1024
+CMDS=<<EOF
+w ABCD
+cu 16 > .tmp/wu_cu.diff
+wu .tmp/wu_cu.diff
+rm .tmp/wu_cu.diff
+p8 8
+EOF
+EXPECT=<<EOF
+0000000000000000
+EOF
+RUN
+
+NAME=wm with an invalid mask
+FILE=malloc://32
+CMDS=<<EOF
+wm f0
+wm zz
+_s
+wm f
+_s
+wb ff @!4
+p8 4
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+f0f0f0f0
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot convert 'zz' to hex data.
+ERROR: Cannot convert 'f' to hex data.
+EOF
+RUN
+
+NAME=wff without an opened file
+FILE==
+CMDS=<<EOF
+o--
+wff bins/elf/ls
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+EOF
+RUN
+
+NAME=status of woE and woD
+FILE=malloc://256
+CMDS=<<EOF
+woE rc4 s:key
+_s
+woD rc4 s:key
+_s
+woE aes-cbc 00112233445566778899aabbccddeeff 00
+_s
+EOF
+EXPECT=<<EOF
+OK
+OK
+ERROR
+EOF
+RUN
+
+NAME=wfx keeps the source if the destination cannot be written
+FILE=malloc://64
+CMDS=<<EOF
+on null://64 0x100 r--
+w EFGH @ 0
+wfx 0 4 @ 0x100
+_s
+p8 4 @ 0
+EOF
+EXPECT=<<EOF
+ERROR
+45464748
+EOF
+RUN
+
+NAME=w0 with more than 2 GiB
+FILE=malloc://64
+CMDS=<<EOF
+w ABCD
+w0 0x100000002
+_s
+p8 4
+EOF
+EXPECT=<<EOF
+ERROR
+41424344
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot write more than 2147483647 bytes
+EOF
+RUN
+
+NAME=wff without data
+FILE=malloc://16
+CMDS=<<EOF
+!printf ABCD > .tmp/wff_nothing
+wff .tmp/wff_nothing 0
+_s
+wff .tmp/wff_nothing 4 0
+_s
+rm .tmp/wff_nothing
+p8 8
+EOF
+EXPECT=<<EOF
+OK
+OK
+4142434400000000
+EOF
+EXPECT_ERR=<<EOF
+EOF
+RUN

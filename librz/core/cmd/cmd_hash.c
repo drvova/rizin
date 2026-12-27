@@ -46,10 +46,66 @@ err:
 	return NULL;
 }
 
-static void lang_prompt(RzLang *lang, RzCons *cons) {
+static void lang_prompt_help(RzLang *lang) {
+	RzLangDef *def;
+	RzListIter *iter;
+	eprintf("  ?        - show this help message\n"
+		"  !command - run system command\n"
+		"  . file   - interpret file\n"
+		"  q        - quit prompt\n");
+	eprintf("%s example:\n", lang->cur->name);
+	if (lang->cur->help) {
+		eprintf("%s", *lang->cur->help);
+	}
+	if (!rz_list_empty(lang->defs)) {
+		eprintf("variables:\n");
+	}
+	rz_list_foreach (lang->defs, iter, def) {
+		eprintf("  %s %s\n", def->type, def->name);
+	}
+}
+
+/**
+ * \brief Read and run lines until the end of the input or the command `q`
+ */
+static void lang_prompt_loop(RzLang *lang, RzCons *cons) {
 	char buf[1024];
 	const char *p;
+	RzLine *line = cons->line;
 
+	for (;;) {
+		rz_cons_flush(cons);
+		snprintf(buf, sizeof(buf) - 1, "%s> ", lang->cur->name);
+		rz_line_set_prompt(line, buf);
+		p = rz_line_readline(line);
+		if (!p) {
+			clearerr(stdin);
+			printf("\n");
+			return;
+		}
+		rz_line_hist_add(line, p);
+		rz_str_ncpy(buf, p, sizeof(buf));
+		if (*buf == '!') {
+			if (buf[1]) {
+				rz_sys_xsystem(buf + 1);
+			}
+		} else if (rz_str_startswith(buf, ". ")) {
+			char *file = rz_file_abspath(buf + 2);
+			if (file) {
+				rz_lang_run_file(lang, file);
+				free(file);
+			}
+		} else if (!strcmp(buf, "q")) {
+			return;
+		} else if (!strcmp(buf, "?")) {
+			lang_prompt_help(lang);
+		} else {
+			rz_lang_run(lang, buf, strlen(buf));
+		}
+	}
+}
+
+static void lang_prompt(RzLang *lang, RzCons *cons) {
 	if (!lang || !lang->cur) {
 		return;
 	}
@@ -57,72 +113,25 @@ static void lang_prompt(RzLang *lang, RzCons *cons) {
 	if (lang->cur->prompt && lang->cur->prompt(lang)) {
 		return;
 	}
-	/* init line */
+	// The prompt has an own history and no completion
 	RzLine *line = cons->line;
 	RzLineHistory hist = line->history;
-	RzLineHistory histnull = { 0 };
 	RzLineCompletion oc = line->completion;
-	RzLineCompletion ocnull = { 0 };
-	char *prompt = rz_str_dup(line->prompt);
-	line->completion = ocnull;
-	line->history = histnull;
+	RzList *sdbshell_hist = line->sdbshell_hist;
+	RzListIter *sdbshell_hist_iter = line->sdbshell_hist_iter;
+	char *prompt = rz_line_get_prompt(line);
+	line->completion = (RzLineCompletion){ 0 };
+	line->history = (RzLineHistory){ 0 };
+	line->sdbshell_hist = NULL;
 
-	/* foo */
-	for (;;) {
-		rz_cons_flush(cons);
-		snprintf(buf, sizeof(buf) - 1, "%s> ", lang->cur->name);
-		rz_line_set_prompt(line, buf);
-		p = rz_line_readline(line);
-		if (!p) {
-			break;
-		}
-		rz_line_hist_add(line, p);
-		strncpy(buf, p, sizeof(buf) - 1);
-		if (*buf == '!') {
-			if (buf[1]) {
-				rz_sys_xsystem(buf + 1);
-			}
-			continue;
-		}
-		if (!memcmp(buf, ". ", 2)) {
-			char *file = rz_file_abspath(buf + 2);
-			if (file) {
-				rz_lang_run_file(lang, file);
-				free(file);
-			}
-			continue;
-		}
-		if (!strcmp(buf, "q")) {
-			free(prompt);
-			return;
-		}
-		if (!strcmp(buf, "?")) {
-			RzLangDef *def;
-			RzListIter *iter;
-			eprintf("  ?        - show this help message\n"
-				"  !command - run system command\n"
-				"  . file   - interpret file\n"
-				"  q        - quit prompt\n");
-			eprintf("%s example:\n", lang->cur->name);
-			if (lang->cur->help) {
-				eprintf("%s", *lang->cur->help);
-			}
-			if (!rz_list_empty(lang->defs)) {
-				eprintf("variables:\n");
-			}
-			rz_list_foreach (lang->defs, iter, def) {
-				eprintf("  %s %s\n", def->type, def->name);
-			}
-		} else {
-			rz_lang_run(lang, buf, strlen(buf));
-		}
-	}
-	// XXX: leaking history
-	rz_line_set_prompt(line, prompt);
+	lang_prompt_loop(lang, cons);
+
+	rz_line_hist_free(line);
+	line->sdbshell_hist = sdbshell_hist;
+	line->sdbshell_hist_iter = sdbshell_hist_iter;
+	rz_line_set_prompt(line, rz_str_get(prompt));
 	line->completion = oc;
 	line->history = hist;
-	clearerr(stdin);
-	printf("\n");
 	free(prompt);
 }
 

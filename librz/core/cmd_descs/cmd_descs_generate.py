@@ -9,6 +9,7 @@ import sys
 from datetime import datetime
 import yaml
 
+from cmd_descs_odin import OdinTables
 from cmd_descs_util import (
     CD_ARG_LAST_TYPES,
     CD_TYPE_ARGV,
@@ -260,15 +261,17 @@ class Arg:
         return None, None
 
 
-def format_detail_entry(c):
+def parse_detail_entry(c):
+    """The text, arg_str and comment of an entry."""
     if "text" not in c or "comment" not in c:
         print("No `text`/`comment` fields for DetailEntry %s" % (c,))
         sys.exit(1)
 
-    text = strip(c["text"])
-    comment = strip(c["comment"])
-    arg_str = strip(c.get("arg_str"))
+    return strip(c["text"]), strip(c.get("arg_str")), strip(c["comment"])
 
+
+def format_detail_entry(entry):
+    text, arg_str, comment = entry
     return DESC_HELP_DETAIL_ENTRY_TEMPLATE.format(
         text=strornull(text),
         arg_str=strornull(arg_str),
@@ -285,7 +288,7 @@ class Detail:
         self.cd = cd
         # RzCmdDescDetail fields
         self.name = strip(c.pop("name"))
-        self.entries = [format_detail_entry(x) for x in c.pop("entries")]
+        self.entries = [parse_detail_entry(x) for x in c.pop("entries")]
         if c.keys():
             print(
                 "Detail '%s' for command '%s' has unrecognized properties: %s."
@@ -305,7 +308,9 @@ class Detail:
     def get_cstructure(self):
         return DESC_HELP_DETAIL_ENTRIES_TEMPLATE.format(
             cname=self.get_detail_entries_cname(),
-            entry=",\n".join([str(e) for e in self.entries] + ["\t{ 0 },"]),
+            entry=",\n".join(
+                [format_detail_entry(e) for e in self.entries] + ["\t{ 0 },"]
+            ),
         )
 
 
@@ -804,6 +809,12 @@ parser.add_argument(
 )
 parser.add_argument("--output-dir", type=str, required=True, help="Output directory")
 parser.add_argument(
+    "--odin-output",
+    type=str,
+    required=False,
+    help="Also write the descriptors for the Odin version of rz_core to this file",
+)
+parser.add_argument(
     "yaml_files",
     type=argparse.FileType("r", encoding="utf8"),
     nargs="+",
@@ -854,3 +865,17 @@ if args.src_output_dir:
         os.path.join(args.src_output_dir, "cmd_descs.h"), "w", encoding="utf8"
     ) as f:
         f.write(hf_text)
+
+if args.odin_output:
+    odin_tables = OdinTables(CmdDesc.c_args, CmdDesc.c_details)
+    for root_command in root_cds:
+        odin_tables.add_command(root_command)
+    odin_text = CMDDESCS_COPYRIGHT_TEXT + str(odin_tables)
+    # The file is in the source directory, which several builds can share and
+    # read at the same time, so it is only written if it changes
+    if (
+        not os.path.exists(args.odin_output)
+        or open(args.odin_output, encoding="utf8").read() != odin_text
+    ):
+        with open(args.odin_output, "w", encoding="utf8") as f:
+            f.write(odin_text)

@@ -2188,7 +2188,8 @@ RZ_API bool rz_core_block_size(RzCore *core, ut32 bsize) {
 		RZ_LOG_ERROR("block size is bigger than its max 0x%x (check `bm` command)\n", core->blocksize_max);
 		return false;
 	}
-	bump = realloc(core->block, bsize + 1);
+	// The size of the largest block would wrap to 0, which releases the old one
+	bump = bsize < UT32_MAX ? realloc(core->block, bsize + 1) : NULL;
 	if (!bump) {
 		RZ_LOG_ERROR("Oops. cannot allocate that much (%u)\n", bsize);
 		return false;

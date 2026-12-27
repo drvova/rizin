@@ -12,8 +12,8 @@ RZ_IPI RzCmdStatus rz_block_handler(RzCore *core, int argc, const char **argv, R
 		case RZ_OUTPUT_MODE_JSON: {
 			PJ *pj = state->d.pj;
 			pj_o(pj);
-			pj_ki(pj, "blocksize", core->blocksize);
-			pj_ki(pj, "blocksize_limit", core->blocksize_max);
+			pj_kn(pj, "blocksize", core->blocksize);
+			pj_kn(pj, "blocksize_limit", core->blocksize_max);
 			pj_end(pj);
 			break;
 		}
@@ -43,7 +43,7 @@ RZ_IPI RzCmdStatus rz_block_increase_handler(RzCore *core, int argc, const char 
 RZ_IPI RzCmdStatus rz_block_flag_handler(RzCore *core, int argc, const char **argv) {
 	RzFlagItem *flag = rz_flag_get(core->flags, argv[1]);
 	if (!flag) {
-		RZ_LOG_ERROR("Cannot find flag named \"%s\"", argv[1]);
+		RZ_LOG_ERROR("Cannot find flag named \"%s\"\n", argv[1]);
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_core_block_size(core, flag->size);

@@ -69,7 +69,6 @@ rz_core_debug_bp_add_noreturn_func :: proc "c" (core: ^Core) {
 }
 
 // Attaches to the process, or to the one of the current file for 0.
-@(export)
 rz_core_debug_attach :: proc "c" (core: ^Core, pid: c.int) {
 	target := pid
 	if pid == 0 {

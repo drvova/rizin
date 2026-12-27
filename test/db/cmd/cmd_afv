@@ -141,3 +141,71 @@ EXPECT=<<EOF
 [{"name":"arg_4h","arg":true,"type":"int32_t","storage":{"type":"stack","stack":4}},{"name":"var_8h","arg":false,"type":"int32_t","storage":{"type":"stack","stack":-8}}]
 EOF
 RUN
+
+NAME=afvf sorts distant offsets
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx c3
+af
+afvs 0x7fffffff far
+afvs -0x7fffffff near
+afvf
+EOF
+EXPECT=<<EOF
++0x7fffffff  far:       int
+-0x7fffffff  near:      int
+EOF
+RUN
+
+NAME=afvs of a new variable without a name
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3
+af
+afvs 8
+EOF
+EXPECT=
+REGEXP_FILTER_ERR=.*assertion.*|.*Wrong number.*
+EXPECT_ERR=<<EOF
+ERROR: Wrong number of arguments passed to `afvs`, see its help with `afvs?`
+EOF
+RUN
+
+NAME=afvr of a new variable without a name
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3
+af
+afvr rax
+EOF
+EXPECT=
+REGEXP_FILTER_ERR=.*assertion.*|.*Wrong number.*
+EXPECT_ERR=<<EOF
+ERROR: Wrong number of arguments passed to `afvr`, see its help with `afvr?`
+EOF
+RUN
+
+NAME=afvsg and afvss of an instruction without index register
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 488b442408c3
+af
+afv- *
+afvs 0x20 v int
+afvsg 0x20 0
+afvss 0x20 0
+afv=
+EOF
+EXPECT=<<EOF
+* v
+R 0x0  mov rax, qword [rsp+0x08]
+W 0x0  mov rax, qword [rsp+0x08]
+EOF
+RUN

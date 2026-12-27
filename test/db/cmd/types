@@ -8753,3 +8753,17 @@ EXPECT_ERR=<<EOF
 ERROR: core: cannot find program counter register in the current profile.
 EOF
 RUN
+
+NAME=status of tcc with an invalid signature
+FILE==
+CMDS=<<EOF
+tcc "bad("
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Invalid syntax in cc signature.
+EOF
+RUN

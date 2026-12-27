@@ -234,6 +234,18 @@ rz_core_esil_step :: proc "c" (
 	previous_addr: ^u64,
 	step_over: c.bool,
 ) -> c.int {
+	registers := arch.rz_analysis_get_reg(core.analysis)
+	if regs.rz_reg_get_name(registers, debug.ROLE_PC) == nil {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"core: esil: The architecture has no program counter\n",
+		)
+		return 0
+	}
 	esil_config := arch.rz_analysis_get_esil_config(core.analysis)
 	timeout := esil_config.timeout_sec
 	start_time := util.rz_time_now_mono() if timeout > 0 else 0
@@ -380,7 +392,6 @@ rz_core_esil_dumpstack :: proc "c" (esil: ^arch.Esil, console: ^cons.Cons) -> c.
 	return true
 }
 
-@(export)
 rz_core_debug_esil_watch_print :: proc "c" (dbg: ^debug.Debug, state: ^Command_Output) {
 	list := debug.rz_debug_esil_watch_list(dbg)
 	rz_cmd_state_output_array_start(state)
@@ -434,13 +445,11 @@ rz_core_analysis_esil_step_over :: proc "c" (core: ^Core) {
 	rz_core_reg_update_flags(core)
 }
 
-@(export)
 rz_core_analysis_esil_step_over_until :: proc "c" (core: ^Core, addr: u64) {
 	rz_core_esil_step(core, addr, nil, nil, true)
 	rz_core_reg_update_flags(core)
 }
 
-@(export)
 rz_core_analysis_esil_step_over_untilexpr :: proc "c" (core: ^Core, expression: cstring) {
 	rz_core_esil_step(core, max(u64), expression, nil, true)
 	rz_core_reg_update_flags(core)

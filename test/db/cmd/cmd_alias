@@ -93,3 +93,53 @@ EXPECT_ERR=<<EOF
 ERROR: core: unknown alias 'dis'
 EOF
 RUN
+
+NAME=append to an alias with the name of another one as prefix
+FILE=--
+CMDS=<<EOF
+echo aa > $ab
+echo bb >> $abc
+echo cc >> $abc
+$abc
+$dis=pd 1
+echo x >> $dis
+$dis
+EOF
+EXPECT=<<EOF
+bb
+cc
+
+x
+
+EOF
+RUN
+
+NAME=delete aliases
+FILE=--
+CMDS=<<EOF
+$a=pd
+$b=px
+$c=ps
+$b=
+$**
+$a=
+$c=
+$**
+EOF
+EXPECT=<<EOF
+$a=pd
+$c=ps
+EOF
+RUN
+
+NAME=show an alias without a newline
+FILE=--
+CMDS=<<EOF
+$new=yy
+$new?n
+echo .
+EOF
+EXPECT=<<EOF
+yy.
+EOF
+RUN

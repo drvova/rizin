@@ -316,6 +316,100 @@ beach:
 	mu_cleanup_end;
 }
 
+static bool test_cmd_interrupted_and_too_deep(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	const int depth = core->cons->context->cmd_depth;
+
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	const size_t breaks = rz_stack_size(core->intr->break_stack);
+	core->intr->is_breaked = true;
+	rz_core_cmd_lines_rzshell(core, "s 1\ns 2\n");
+	mu_assert_eq(core->offset, 0, "no line is run after the interruption");
+	mu_assert_eq(core->cons->context->cmd_depth, depth, "depth after the interruption");
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), breaks, "break stack after the interruption");
+	core->intr->is_breaked = false;
+
+	core->cons->context->cmd_depth = 0;
+	mu_assert_eq(rz_core_cmd_lines_rzshell(core, "s 1\ns 2\n"), RZ_CMD_STATUS_INVALID, "too deep");
+	mu_assert_eq(core->cons->context->cmd_depth, 0, "depth after a too deep command");
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), breaks, "break stack after a too deep command");
+	core->cons->context->cmd_depth = depth;
+	rz_interrupt_break_pop(core->intr);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_repeat_large_count(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set_b(core->config, "scr.interactive", false);
+	mu_assert_eq(rz_core_cmd_rzshell(core, "4294967296 nosuchcommand", 0), RZ_CMD_STATUS_NONEXISTINGCMD, "the count has more than 32 bits");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_redirect_interactive(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_cons_set_interactive(core->cons, true);
+	// The inner redirection runs while the outer one is active
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "(inner; echo a > $a); .(inner) > $b"), RZ_CMD_STATUS_OK, "nested redirection");
+	mu_assert_true(rz_cons_is_interactive(core->cons), "the console is interactive again");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_buffer(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	char *buf = rz_str_dup("s 1\nnosuchcommand (\ns 3\ns 4\n");
+	rz_core_cmd_buffer(core, buf);
+	mu_assert_eq(core->offset, 4, "every line is run on its own");
+	free(buf);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_substitution(void) {
+	RzCore *core = rz_core_new();
+	// The output has no newline after the comment, ASAN finds a read behind it
+	char *output = rz_core_cmd_str(core, "echo `pr 3 @x:612362`");
+	mu_assert_streq_free(output, "a\n", "the comment is removed");
+	core->num->value = 0x1122334455;
+	rz_core_cmd0(core, "echo `echo 1`");
+	mu_assert_eq(core->num->value, 0x1122334455, "the last value is restored");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_tmpseek(void) {
+	RzCore *core = rz_core_new();
+	RzAnalysisFunction *function = rz_analysis_create_function(core->analysis, "f", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *block = rz_analysis_create_block(core->analysis, 0, 4);
+	block->ninstr = 2;
+	rz_analysis_block_set_op_offset(block, 1, 2);
+	rz_analysis_function_add_block(function, block);
+	rz_analysis_block_unref(block);
+	mu_assert_eq(rz_core_cmd0(core, "s @B:1"), 0, "run a command at the second instruction");
+	mu_assert_false(core->tmpseek, "the seek of @B: is over");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_str_pipe(void) {
+	RzCore *core = rz_core_new();
+	int before = dup(0);
+	close(before);
+	char *output = rz_core_cmd_str_pipe(core, ".s 0x10");
+	mu_assert_streq_free(output, "", "no output");
+	int after = dup(0);
+	close(after);
+	mu_assert_eq(after, before, "all files are closed");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_class_vtable_lookup(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -993,6 +1087,65 @@ static bool test_prompt_sync(void) {
 	mu_end;
 }
 
+#if __UNIX__
+/**
+ * \brief Runs a command of an interactive core which reads \p input from the terminal.
+ */
+static bool run_with_input(RzCore *core, const char *cmd, const char *input) {
+	int fds[2];
+	if (pipe(fds) || write(fds[1], input, strlen(input)) != strlen(input)) {
+		return false;
+	}
+	close(fds[1]);
+	const int saved = dup(STDIN_FILENO);
+	dup2(fds[0], STDIN_FILENO);
+	close(fds[0]);
+	const bool ok = !rz_core_cmd0(core, cmd);
+	dup2(saved, STDIN_FILENO);
+	close(saved);
+	return ok;
+}
+
+static bool test_compare_status(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_core_cmd0(core, "o malloc://16");
+	rz_core_cmd0(core, "s 0; cx 0000");
+	mu_assert_eq(core->last_cmd_status, RZ_CMD_STATUS_OK, "enough bytes");
+	rz_core_cmd0(core, "s 0xffffffffffffffff; cx 0000");
+	mu_assert_eq(core->last_cmd_status, RZ_CMD_STATUS_ERROR, "behind the last address");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_yesno_default(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set_b(core->config, "scr.interactive", true);
+	const struct {
+		const char *cmd;
+		const char *input;
+		ut64 value;
+	} cases[] = {
+		{ "%iy question", "\n", 1 },
+		{ "%iy question", "n", 0 },
+		{ "%iy question", "y", 1 },
+		{ "%iy", "\n", 1 },
+		{ "%in question", "\n", 0 },
+		{ "%in question", "n", 0 },
+		{ "%in question", "y", 1 },
+		{ "%in", "\n", 0 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		core->num->value = 42;
+		mu_assert_true(run_with_input(core, cases[i].cmd, cases[i].input), cases[i].cmd);
+		mu_assert_eq(core->num->value, cases[i].value, cases[i].cmd);
+	}
+	rz_core_free(core);
+	mu_end;
+}
+#endif
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -1004,6 +1157,13 @@ int all_tests() {
 	mu_run_test(test_arg_cmd_last_opt);
 	mu_run_test(test_last_cmd_status);
 	mu_run_test(test_cmd_str_status);
+	mu_run_test(test_cmd_interrupted_and_too_deep);
+	mu_run_test(test_cmd_repeat_large_count);
+	mu_run_test(test_cmd_redirect_interactive);
+	mu_run_test(test_cmd_buffer);
+	mu_run_test(test_cmd_substitution);
+	mu_run_test(test_cmd_tmpseek);
+	mu_run_test(test_cmd_str_pipe);
 	mu_run_test(test_class_vtable_lookup);
 	mu_run_test(test_disasm_until_ret_json);
 	mu_run_test(test_class_disassembly_json);
@@ -1021,6 +1181,10 @@ int all_tests() {
 	mu_run_test(test_line_editor);
 	mu_run_test(test_num_name_callback);
 	mu_run_test(test_prompt_sync);
+	mu_run_test(test_compare_status);
+#if __UNIX__
+	mu_run_test(test_yesno_default);
+#endif
 	return tests_passed != tests_run;
 }
 

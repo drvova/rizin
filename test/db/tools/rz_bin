@@ -1347,7 +1347,7 @@ EXPECT=<<EOF
 
 EOF
 EXPECT_ERR=<<EOF
-ERROR: search.str.max_length cannot be greater or equal to 2048.
+ERROR: search.str.min_length cannot be greater or equal to 2048.
 ERROR: search.str.max_length cannot be less than 4.
 EOF
 RUN

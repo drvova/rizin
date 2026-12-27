@@ -306,7 +306,6 @@ collect_targets :: proc "contextless" (marker: ^Marker, xrefs: ^util.List) {
 	}
 }
 
-@(private = "file")
 compare_words :: proc "c" (a, b, user: rawptr) -> c.int {
 	return compare_addresses((^u64)(a)^, (^u64)(b)^)
 }

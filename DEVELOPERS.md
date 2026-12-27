@@ -430,7 +430,8 @@ RZ_PACKED(typedef structmystruct {
 
 Edit the YAML files in [librz/core/cmd_descs/](librz/core/cmd_descs/).
 Configure Meson with PyYAML installed and rebuild. Include any changes to
-the generated `cmd_descs.c` and `cmd_descs.h` in the same commit, since
+the generated `cmd_descs.c`, `cmd_descs.h` and
+`librz/core/odin/command_descriptors.odin` in the same commit, since
 builds without PyYAML use the checked-in files. See the
 [command guide](doc/rzshell.md) for handlers and output modes.
 

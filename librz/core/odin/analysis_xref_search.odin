@@ -185,7 +185,6 @@ search_instruction :: proc "contextless" (
 // Records the references to an address from the code in [from, to). A reference through a
 // pointer to it counts as well: from an indirect jump or call, or, up to `analysis.ptrdepth`
 // pointers, from data. Returns the number of references, or -1.
-@(export)
 rz_core_analysis_search_refs :: proc "c" (
 	core: ^Core,
 	from, to: u64,

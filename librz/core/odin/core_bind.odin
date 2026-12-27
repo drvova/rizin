@@ -13,11 +13,6 @@ import debug "rz:debug/odin"
 import flag "rz:flag/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_cmd_strf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> cstring ---
-}
-
 // Runs cmd.bp and the command of the breakpoint and shows their output immediately.
 @(private = "file")
 breakpoint_hit :: proc "c" (user, item: rawptr) -> c.int {
@@ -82,7 +77,7 @@ use_arch_at :: proc "c" (user: rawptr, addr: u64) {
 }
 
 @(private = "file")
-evaluate :: proc "c" (user: rawptr, expression: cstring) -> u64 {
+evaluate_for_user :: proc "c" (user: rawptr, expression: cstring) -> u64 {
 	return util.rz_num_math_ut64((^Core)(user).num, expression)
 }
 
@@ -182,7 +177,7 @@ rz_core_bind :: proc "c" (core: ^Core, bind: ^util.Core_Bind) -> c.int {
 		config_set_string  = config_set_string,
 		config_set_bool    = config_set_bool,
 		config_set_integer = config_set_integer,
-		numGet             = evaluate,
+		numGet             = evaluate_for_user,
 		flagsGet           = flags_at,
 		applyBinInfo       = apply_bin_info,
 		consPush           = push_console,

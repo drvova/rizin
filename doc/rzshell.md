@@ -110,8 +110,20 @@ these are written as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
 `rz_num_double_to_str()` and `rz_num_float_to_str()` print the same numbers for
 other machine-readable output.
 
-The YAML file is used at built-time (by meson only) to autogenerate two
-files: `cmd_descs.c` and `cmd_descs.h`.
+The YAML file is used at built-time (by meson only) to autogenerate
+`cmd_descs.c` and `cmd_descs.h`, and `command_descriptors.odin` for the
+[Odin version](odin.md) of `rz_core`. They are checked in, and the CI fails when
+they do not match the YAML files. To generate them without a build, run in the
+root of the repository:
+
+```sh
+./librz/core/cmd_descs/cmd_descs_generate.py --output-dir librz/core/cmd_descs \
+	--odin-output librz/core/odin/command_descriptors.odin librz/core/cmd_descs/*.yaml
+```
+
+A handler of a new command is needed in both versions. In Odin it is an
+exported procedure of the type `Argv_Callback`, `Argv_Modes_Callback` or
+`Argv_State_Callback` in `librz/core/odin/command_abi.odin`.
 
 ## Where is the handler of command `x`?
 

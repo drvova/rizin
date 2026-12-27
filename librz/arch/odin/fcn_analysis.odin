@@ -574,8 +574,16 @@ decode_op :: proc "contextless" (run: ^Fcn_Run) -> Fcn_Step {
 	if run.is_x86 && rz_meta_get_in(analysis, addr, .Data) != nil {
 		return fcn_stop(run, .End)
 	}
-	if util.rz_interrupt_is_breaked(analysis.intr) {
-		rz_analysis_task_item_new(analysis, run.tasks, run.function, run.block, addr, run.sp)
+	// A branch and its delay slots are analyzed as a whole.
+	if !run.delay.is_pending && util.rz_interrupt_is_breaked(analysis.intr) {
+		// analyze_block() releases or removes the block, so the task has to start a new one.
+		// Behind an overlap, the instructions belong to another block already.
+		if !run.is_overlapped {
+			rz_analysis_task_item_new(analysis, run.tasks, run.function, nil, addr, run.sp)
+			if run.block.size != 0 {
+				run.block.jump = addr
+			}
+		}
 		return .Stop
 	}
 	fcn_read_ahead(run, addr, run.data[:])

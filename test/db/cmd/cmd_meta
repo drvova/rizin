@@ -133,3 +133,41 @@ EXPECT=<<EOF
 0x00000000 ascii[22] "Friendly Conversation"
 EOF
 RUN
+
+NAME=Cvl lists only variables with a comment
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+s 0x10
+af
+afvs 8 arg_8h int
+afvs -8 var_8h uint32_t
+Cv arg_8h comment
+Cvl
+Cvlj
+EOF
+EXPECT=<<EOF
+arg_8h : comment
+[{"name":"arg_8h","comment":"comment"}]
+EOF
+RUN
+
+NAME=Cs with the largest size
+FILE=malloc://64
+CMDS=<<EOF
+w "Friendly Conversation"
+Cs8 -1
+_s
+Csb -1
+_s
+Cs -1
+_s
+Cl
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+EOF
+RUN

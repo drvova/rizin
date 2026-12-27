@@ -38,6 +38,8 @@ jobs:
             - '**.yaml'
             - '.github/workflows/linter.yml'
             - 'sys/check_cmd_json_modes.py'
+            - 'librz/core/cmd_descs/**'
+            - 'librz/core/odin/command_descriptors.odin'
           bindgen-linter:
             - '**.c'
             - '**.h'
@@ -73,10 +75,12 @@ jobs:
       - name: Check YamlLint
         run: |
           yamllint -d "{rules: {line-length: {max: 120}}}" ./librz/core/cmd_descs/*.yaml
-      - name: Check sync between yaml and C/H files
+      - name: Check sync between yaml and generated files
         run: |
-          ./librz/core/cmd_descs/cmd_descs_generate.py --output-dir /tmp ./librz/core/cmd_descs/*.yaml
-          diff /tmp/cmd_descs.c ./librz/core/cmd_descs/cmd_descs.c && diff /tmp/cmd_descs.h ./librz/core/cmd_descs/cmd_descs.h
+          ./librz/core/cmd_descs/cmd_descs_generate.py --output-dir /tmp --odin-output /tmp/command_descriptors.odin ./librz/core/cmd_descs/*.yaml
+          diff /tmp/cmd_descs.c ./librz/core/cmd_descs/cmd_descs.c
+          diff /tmp/cmd_descs.h ./librz/core/cmd_descs/cmd_descs.h
+          diff /tmp/command_descriptors.odin ./librz/core/odin/command_descriptors.odin
       - name: Fetch merge group base
         if: github.event_name == 'merge_group'
         env:

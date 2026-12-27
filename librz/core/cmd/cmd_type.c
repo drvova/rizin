@@ -16,11 +16,12 @@
 /**
  * \brief Use the same JSON record for a named convention as for the full listing.
  */
-static void types_cc_print(RzCore *core, const char *cc, RzOutputMode mode) {
-	rz_return_if_fail(cc);
+static RzCmdStatus types_cc_print(RzCore *core, const char *cc, RzOutputMode mode) {
+	rz_return_val_if_fail(cc, RZ_CMD_STATUS_ERROR);
 	if (strchr(cc, '(')) {
 		if (!rz_analysis_cc_set(core->analysis, cc)) {
 			RZ_LOG_ERROR("Invalid syntax in cc signature.\n");
+			return RZ_CMD_STATUS_ERROR;
 		}
 	} else {
 		const char *ccname = rz_str_trim_head_ro(cc);
@@ -30,7 +31,7 @@ static void types_cc_print(RzCore *core, const char *cc, RzOutputMode mode) {
 				PJ *pj = pj_new();
 				if (!pj) {
 					free(result);
-					return;
+					return RZ_CMD_STATUS_ERROR;
 				}
 				rz_core_analysis_cc_print(core, ccname, pj);
 				rz_cons_println(core->cons, pj_string(pj));
@@ -42,6 +43,7 @@ static void types_cc_print(RzCore *core, const char *cc, RzOutputMode mode) {
 			free(result);
 		}
 	}
+	return RZ_CMD_STATUS_OK;
 }
 
 // Enums
@@ -452,10 +454,9 @@ RZ_IPI RzCmdStatus rz_type_rename_handler(RzCore *core, int argc, const char **a
 RZ_IPI RzCmdStatus rz_type_cc_list_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
 	const char *cc = argc > 1 ? argv[1] : NULL;
 	if (cc) {
-		types_cc_print(core, cc, mode);
-	} else {
-		rz_core_types_calling_conventions_print(core, mode);
+		return types_cc_print(core, cc, mode);
 	}
+	rz_core_types_calling_conventions_print(core, mode);
 	return RZ_CMD_STATUS_OK;
 }
 

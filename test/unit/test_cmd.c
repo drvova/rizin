@@ -1464,7 +1464,8 @@ bool test_call_multiple_macros(void) {
 	};
 	rz_cmd_desc_argv_new(cmd, root, "b", b_handler, &b_help);
 	const char *macro2_args[] = { "a", "b", NULL };
-	rz_cmd_macro_add(cmd, "macro2", macro2_args, "b ${b} ${a}");
+	mu_assert_true(rz_cmd_macro_add(cmd, "macro2", macro2_args, "b ${b} ${a}"), "add a macro");
+	mu_assert_false(rz_cmd_macro_add(cmd, "macro2", macro2_args, "b"), "the name is taken");
 
 	const char *macro_args_val[] = { "10", "20", "30", "40", NULL };
 	const char *macro_args_val_wrong[] = { "10", "20", "30", NULL };
@@ -1475,6 +1476,40 @@ bool test_call_multiple_macros(void) {
 	mu_assert_eq(status, RZ_CMD_STATUS_INVALID, "macro2 should be called with a multiple of arguments");
 	rz_cmd_free(cmd);
 	rz_cons_free(core->cons);
+	mu_end;
+}
+
+static int char_command_cb(void *user, const char *input) {
+	return 42;
+}
+
+bool test_char_commands(void) {
+	RzCmd *cmd = rz_cmd_new(NULL, false);
+	mu_assert_true(rz_cmd_add(cmd, "z", char_command_cb), "add a command");
+	mu_assert_eq(rz_cmd_call(cmd, "zz"), 42, "call it");
+	mu_assert_eq(rz_cmd_call(cmd, "y"), -1, "unknown command");
+	mu_assert_eq(rz_cmd_call(cmd, "\xff"), -1, "the last byte has no command");
+	mu_assert_false(rz_cmd_add(cmd, "\xff", char_command_cb), "the last byte cannot have a command");
+	rz_cmd_free(cmd);
+	mu_end;
+}
+
+bool test_aliases(void) {
+	RzCmd *cmd = rz_cmd_new(NULL, false);
+	rz_cmd_alias_set(cmd, "a", "1", 0);
+	rz_cmd_alias_set(cmd, "b", "2", 1);
+	rz_cmd_alias_set(cmd, "c", "3", 0);
+	mu_assert_true(rz_cmd_alias_del(cmd, "a"), "delete an alias");
+	mu_assert_false(rz_cmd_alias_del(cmd, "a"), "it is gone");
+	mu_assert_streq(rz_cmd_alias_get(cmd, "bx", 1), "2", "a remote alias is found by its prefix");
+	mu_assert_null(rz_cmd_alias_get(cmd, "cx", 1), "another one is not");
+	mu_assert_streq(rz_cmd_alias_get(cmd, "c", 0), "3", "but by its name");
+	mu_assert_true(rz_cmd_alias_del(cmd, "c"), "delete the last alias");
+	mu_assert_streq(rz_cmd_alias_get(cmd, "bx", 1), "2", "the remote alias is still found");
+	int count;
+	rz_cmd_alias_keys(cmd, &count);
+	mu_assert_eq(count, 1, "one alias is left");
+	rz_cmd_free(cmd);
 	mu_end;
 }
 
@@ -1559,6 +1594,8 @@ int all_tests() {
 	mu_run_test(test_remove_macros);
 	mu_run_test(test_call_macros);
 	mu_run_test(test_call_multiple_macros);
+	mu_run_test(test_char_commands);
+	mu_run_test(test_aliases);
 	mu_run_test(test_cmd_descriptor_folder_arg);
 	return tests_passed != tests_run;
 }

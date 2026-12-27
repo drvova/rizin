@@ -120,3 +120,40 @@ lw a0, -segment.LOAD0(gp)
 lw t9, -sym.imp.printf(gp)
 EOF
 RUN
+
+NAME=aea keeps the PC and the bytes of the block
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx 4801d8c34889d1c3
+af
+ar rip=0
+aea 0 b
+ar rip
+aea 0 f
+ar rip
+aea 0 b @ 4
+ar rip
+EOF
+EXPECT=<<EOF
+rbx rax rsp
+rip = 0x0000000000000000
+rbx rax rsp
+rip = 0x0000000000000000
+rip = 0x0000000000000000
+EOF
+RUN
+
+NAME=aea with too many instructions
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx 4801d8c3
+aea 0x10000000 r
+aea 0x100000001 r
+aea 1 r
+EOF
+EXPECT=<<EOF
+rbx rax
+EOF
+RUN

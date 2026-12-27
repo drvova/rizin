@@ -18,7 +18,7 @@ import lang "rz:lang/odin"
 import util "rz:util/odin"
 
 // Directory of the plugins below the prefixes, from rz_userconf.h.
-@(private = "file")
+@(private)
 PLUGINS_DIRECTORY :: #config(RZ_PLUGINS, "lib/rizin/plugins")
 
 // Mirrors RZ_LIB_ENV.

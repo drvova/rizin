@@ -135,7 +135,7 @@ commands:
           optional: true
           type: RZ_CMD_ARG_TYPE_STRING
     - name: "/al"
-      summary: "Same as aoml, list all opcodes"
+      summary: "Same as aoma, list all opcodes"
       cname: cmd_search_assemble_l
       modes:
         - RZ_OUTPUT_MODE_STANDARD

@@ -20,6 +20,9 @@
 #define rtr_n    core->rtr_n
 #define rtr_host core->rtr_host
 
+// SIGINT only sets a flag, it neither ends a system call nor runs the callback of the interrupt
+#define INTERRUPT_POLL_MS 100
+
 struct rz_core_rtr_host_t {
 	int proto;
 	char host[512];
@@ -30,8 +33,7 @@ struct rz_core_rtr_host_t {
 
 typedef struct {
 	const char *host;
-	const char *port;
-	const char *file;
+	int port;
 } TextLog;
 
 typedef struct {
@@ -64,23 +66,13 @@ static void http_logf(RzCore *core, const char *fmt, ...) {
 	va_end(ap);
 }
 
-static char *rtrcmd(TextLog T, const char *str) {
-	char *res, *ptr2;
-	char *ptr = rz_str_uri_encode(str);
-	char *uri = rz_str_newf("http://%s:%s/%s%s", T.host, T.port, T.file, ptr ? ptr : str);
-	int len;
-	free(ptr);
-	ptr2 = rz_socket_http_get(uri, NULL, &len);
+static RZ_OWN char *rtrcmd(TextLog T, const char *str) {
+	char *cmd = rz_str_uri_encode(str);
+	char *uri = rz_str_newf("http://%s:%d/cmd/%s", T.host, T.port, rz_str_get(cmd));
+	free(cmd);
+	char *res = rz_socket_http_get(uri, NULL, NULL);
 	free(uri);
-	if (ptr2) {
-		ptr2[len] = 0;
-		res = strstr(ptr2, "\n\n");
-		if (res) {
-			res = strstr(res + 1, "\n\n");
-		}
-		return res ? res + 2 : ptr2;
-	}
-	return NULL;
+	return res;
 }
 
 static void showcursor(RzCore *core, int x) {
@@ -93,6 +85,7 @@ static void showcursor(RzCore *core, int x) {
 	rz_cons_flush(core->cons);
 }
 
+// The links are relative to a request which ends in a slash.
 static char *rtr_dir_files(const char *path) {
 	char *ptr = rz_str_dup("<html><body>\n");
 	const char *file;
@@ -104,8 +97,7 @@ static char *rtr_dir_files(const char *path) {
 		if (file[0] == '.') {
 			continue;
 		}
-		ptr = rz_str_appendf(ptr, "<a href=\"%s%s\">%s</a><br />\n",
-			path, file, file);
+		ptr = rz_str_appendf(ptr, "<a href=\"%s\">%s</a><br />\n", file, file);
 	}
 	rz_list_free(files);
 	return rz_str_append(ptr, "</body></html>\n");
@@ -133,82 +125,115 @@ static void activateDieTime(RzCore *core) {
 #include "rtr_http.c"
 #include "rtr_shell.c"
 
-static int write_reg_val(char *buf, ut64 sz, ut64 reg, int regsize, bool bigendian) {
-	if (!bigendian) {
-		switch (regsize) {
-		case 2:
-			reg = rz_swap_ut16(reg);
-			break;
-		case 4:
-			reg = rz_swap_ut32(reg);
-			break;
-		case 8:
-			reg = rz_swap_ut64(reg);
-			break;
-		default:
-			RZ_LOG_ERROR("core: %s: unsupported reg size: %d\n",
-				__func__, regsize);
+/**
+ * Write the bytes of a register in the order of the target as hexadecimal digits
+ *
+ * \param size Bytes of the register in the profile of the client, those without a value are written as "xx"
+ * \return The count of the digits, -1 if \p buf is too small
+ */
+static int write_register(RzReg *reg, RZ_NULLABLE RzRegItem *item, int size, bool big_endian, char *buf, size_t buf_size) {
+	size_t digits = (size_t)size * 2;
+	if (size < 1 || digits >= buf_size) {
+		return -1;
+	}
+	memset(buf, 'x', digits);
+	buf[digits] = '\0';
+	RzBitVector *value = item ? rz_reg_get_bv(reg, item) : NULL;
+	if (!value) {
+		return digits;
+	}
+	size_t value_size = rz_bv_len_bytes(value);
+	ut8 *bytes = calloc(RZ_MAX(value_size, size), 1);
+	if (!bytes) {
+		rz_bv_free(value);
+		return -1;
+	}
+	rz_bv_set_to_bytes_le(value, bytes);
+	rz_bv_free(value);
+	for (int i = 0; i < size; i++) {
+		sprintf(buf + i * 2, "%02x", bytes[big_endian ? size - 1 - i : i]);
+	}
+	free(bytes);
+	return digits;
+}
+
+/**
+ * Set a register to the hexadecimal digits of its bytes in the order of the target
+ */
+static bool read_register(RzReg *reg, RzRegItem *item, bool big_endian, const char *digits) {
+	size_t value_size = RZ_MAX((item->size + 7) / 8, strlen(digits) / 2 + 1);
+	ut8 *bytes = calloc(value_size, 1);
+	if (!bytes) {
+		return false;
+	}
+	bool result = false;
+	int size = rz_hex_str2bin(digits, bytes);
+	if (size > 0) {
+		if (big_endian) {
+			rz_mem_reverse(bytes, size);
+		}
+		RzBitVector *value = rz_bv_new_from_bytes_le(bytes, 0, item->size);
+		result = value && rz_reg_set_bv(reg, item, value);
+		rz_bv_free(value);
+	}
+	free(bytes);
+	return result;
+}
+
+/**
+ * Size in bytes of the register \p name in the profile of the client, 0 if it has none
+ */
+static int client_register_size(libgdbr_t *g, const char *name) {
+	for (gdb_reg_t *r = g->registers; r && *r->name; r++) {
+		if (!strcmp(r->name, name)) {
+			return r->size / 8;
+		}
+	}
+	return 0;
+}
+
+/**
+ * Remove the registers which a client does not know. They have a place far behind the other registers,
+ * and would shift the numbers of all registers after them.
+ */
+static void remove_fake_registers(libgdbr_t *g) {
+	if (!g->registers) {
+		return;
+	}
+	gdb_reg_t *end = g->registers;
+	for (gdb_reg_t *r = g->registers; *r->name; r++) {
+		if (strcmp(r->name, "fake")) {
+			*end++ = *r;
+		}
+	}
+	memset(end, 0, sizeof(*end));
+}
+
+/**
+ * Write all registers at their places in the profile of the client
+ *
+ * \return The count of the digits, -1 if \p buf is too small
+ */
+static int write_all_registers(libgdbr_t *g, RzReg *reg, bool big_endian, char *buf, size_t buf_size) {
+	size_t end = 0;
+	for (gdb_reg_t *r = g->registers; *r->name; r++) {
+		end = RZ_MAX(end, (r->offset + r->size) / 4);
+	}
+	if (end >= buf_size) {
+		return -1;
+	}
+	memset(buf, 'x', end);
+	for (gdb_reg_t *r = g->registers; *r->name; r++) {
+		size_t place = r->offset / 4;
+		// the terminating zero belongs to the next register
+		char next = buf[place + r->size / 4];
+		if (write_register(reg, rz_reg_get(reg, r->name, -1), r->size / 8, big_endian, buf + place, buf_size - place) < 0) {
 			return -1;
 		}
+		buf[place + r->size / 4] = next;
 	}
-	return snprintf(buf, sz, regsize == 2 ? "%04" PFMT64x : regsize == 4 ? "%08" PFMT64x
-									     : "%016" PFMT64x,
-		reg);
-}
-
-static int write_bitvector(char *buf, ut64 sz, RzBitVector *bv) {
-	char *num = rz_bv_as_hex_string(bv, true);
-	int res = snprintf(buf, sz, "%s", num);
-	free(num);
-	rz_bv_free(bv);
-	return res;
-}
-
-static int swap_big_regs(char *dest, ut64 sz, const char *src, int regsz) {
-	utX val;
-	char sdup[128] = { 0 };
-	if (!src || !src[0] || !src[1]) {
-		return -1;
-	}
-	strncpy(sdup, src + 2, sizeof(sdup) - 1);
-	int len = strlen(sdup);
-	memset(&val, 0, sizeof(val));
-	switch (regsz) {
-	case 10:
-		if (len <= 4) {
-			val.v80.High = (ut16)strtoul(sdup, NULL, 16);
-		} else {
-			val.v80.High = (ut16)strtoul(sdup + (len - 4), NULL, 16);
-			sdup[len - 4] = '\0';
-			val.v80.Low = (ut64)strtoull(sdup, NULL, 16);
-		}
-		return snprintf(dest, sz, "0x%04x%016" PFMT64x,
-			val.v80.High, val.v80.Low);
-	case 12:
-		if (len <= 8) {
-			val.v96.High = (ut32)strtoul(sdup, NULL, 16);
-		} else {
-			val.v96.High = (ut32)strtoul(sdup + (len - 8), NULL, 16);
-			sdup[len - 8] = '\0';
-			val.v96.Low = (ut64)strtoull(sdup, NULL, 16);
-		}
-		return snprintf(dest, sz, "0x%08x%016" PFMT64x,
-			val.v96.High, val.v96.Low);
-	case 16:
-		if (len <= 16) {
-			val.v128.High = (ut64)strtoul(sdup, NULL, 16);
-		} else {
-			val.v128.High = (ut64)strtoul(sdup + (len - 16), NULL, 16);
-			sdup[len - 16] = '\0';
-			val.v128.Low = (ut64)strtoull(sdup, NULL, 16);
-		}
-		return snprintf(dest, sz, "0x%016" PFMT64x "%016" PFMT64x,
-			val.v128.High, val.v128.Low);
-	default:
-		eprintf("%s: big registers (%d byte(s)) not yet supported\n",
-			__func__, regsz);
-		return -1;
-	}
+	buf[end] = '\0';
+	return end;
 }
 
 static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
@@ -216,9 +241,8 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 	int ret;
 	RzList *list;
 	RzListIter *iter;
-	gdb_reg_t *gdb_reg;
 	RzRegItem *r;
-	ut64 m_off, reg_val;
+	ut64 m_off;
 	bool be;
 	RzDebugPid *dbgpid;
 	if (!core_ptr || !cmd) {
@@ -282,9 +306,12 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 						ret--;
 						out_buf[ret] = '\0';
 					}
+					rz_list_free(list);
 					return 0;
 				case 'r': // dptr -> return current tid as int
 					return core->dbg->tid;
+				case '=': // dpt=<tid>
+					return rz_debug_select(core->dbg, core->dbg->pid, atoi(cmd + 4)) ? 0 : -1;
 				default:
 					return rz_core_cmd(core, cmd, 0);
 				}
@@ -294,79 +321,35 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 			rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_ANY, false);
 			be = rz_config_get_b(core->config, "cfg.bigendian");
 			if (isspace((ut8)cmd[2])) { // dr reg
-				const char *name, *val_ptr;
-				char new_cmd[128] = { 0 };
-				int off = 0;
-				name = cmd + 3;
-				// Temporarily using new_cmd to store reg name
-				if ((val_ptr = strchr(name, '='))) {
-					strncpy(new_cmd, name, RZ_MIN(val_ptr - name, sizeof(new_cmd) - 1));
-				} else {
-					strncpy(new_cmd, name, sizeof(new_cmd) - 1);
-				}
-				if (!(r = rz_reg_get(core->dbg->reg, new_cmd, -1))) {
+				const char *digits = strchr(cmd, '=');
+				char *name = digits ? rz_str_ndup(cmd + 3, digits - cmd - 3) : rz_str_dup(cmd + 3);
+				if (!name) {
 					return -1;
 				}
-				if (val_ptr) { // dr reg=val
-					val_ptr++;
-					off = val_ptr - cmd;
-					if (be) {
-						// We don't need to swap
-						rz_core_cmd(core, cmd, 0);
+				r = rz_reg_get(core->dbg->reg, name, -1);
+				int size = client_register_size(g, name);
+				free(name);
+				if (!digits) {
+					if (!size && r) {
+						size = (r->size + 7) / 8;
 					}
-					// Previous contents are overwritten, since len(name) < off
-					strncpy(new_cmd, cmd, off);
-					if (r->size <= 64) {
-						reg_val = strtoll(val_ptr, NULL, 16);
-						if (write_reg_val(new_cmd + off, sizeof(new_cmd) - off - 1,
-							    reg_val, r->size / 8, be) < 0) {
-							return -1;
-						}
-						return rz_core_cmd(core, new_cmd, 0);
-					}
-					// Big registers
-					if (swap_big_regs(new_cmd + off, sizeof(new_cmd) - off - 1,
-						    val_ptr, r->size / 8) < 0) {
-						return -1;
-					}
-					return rz_core_cmd(core, new_cmd, 0);
+					return write_register(core->dbg->reg, r, size, be, out_buf, max_len);
 				}
-				if (r->size <= 64) {
-					reg_val = rz_reg_get_value(core->dbg->reg, r);
-					return write_reg_val(out_buf, max_len - 1,
-						reg_val, r->size / 8, be);
+				digits++;
+				if (rz_str_startswith(digits, "0x")) {
+					digits += 2;
 				}
-				RzBitVector *value = rz_reg_get_bv(core->dbg->reg, r);
-				return write_bitvector(out_buf, max_len - 1, value);
+				if (!r || !read_register(core->dbg->reg, r, be, digits)) {
+					return -1;
+				}
+				rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_ANY, true);
+				return 0;
 			}
 			// dr - Print all registers
-			ret = 0;
-			if (!(gdb_reg = g->registers)) {
+			if (!g->registers) {
 				return -1;
 			}
-			while (*gdb_reg->name) {
-				if (ret + gdb_reg->size * 2 >= max_len - 1) {
-					return -1;
-				}
-				if (gdb_reg->size <= 8) {
-					reg_val = rz_reg_getv(core->dbg->reg, gdb_reg->name);
-					if (write_reg_val(out_buf + ret,
-						    gdb_reg->size * 2 + 1,
-						    reg_val, gdb_reg->size, be) < 0) {
-						return -1;
-					}
-				} else {
-					r = rz_reg_get(core->dbg->reg, gdb_reg->name, -1);
-					RzBitVector *value = rz_reg_get_bv(core->dbg->reg, r);
-					if (write_bitvector(out_buf + ret, gdb_reg->size * 2 + 1, value) < 0) {
-						return -1;
-					}
-				}
-				ret += gdb_reg->size * 2;
-				gdb_reg++;
-			}
-			out_buf[ret] = '\0';
-			return ret;
+			return write_all_registers(g, core->dbg->reg, be, out_buf, max_len);
 		default:
 			return rz_core_cmd(core, cmd, 0);
 		}
@@ -382,10 +365,10 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 			}
 			namelen = desc ? strlen(desc->name) : 0;
 			if (off >= namelen) {
-				out_buf[0] = 'l';
+				strcpy(out_buf, "l");
 				return 0;
 			}
-			sz = RZ_MIN(max_len, len + 2);
+			sz = RZ_MIN(max_len - 2, len) + 2;
 			len = snprintf(out_buf, sz, "l%s", desc ? (desc->name + off) : "");
 			if (len >= sz) {
 				// There's more left
@@ -396,8 +379,7 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 		}
 		break;
 	case 'm':
-		sscanf(cmd + 1, "%" PFMT64x ",%x", &m_off, &ret);
-		if (ret < 1) {
+		if (sscanf(cmd + 1, "%" PFMT64x ",%x", &m_off, &ret) != 2 || ret < 1) {
 			return -1;
 		} else if (ret > max_len) {
 			ret = max_len;
@@ -455,7 +437,10 @@ static bool rz_core_rtr_gdb_run(RzCore *core, ut32 port, const char *file_path, 
 	int arch = rz_sys_arch_id(rz_config_get(core->config, "asm.arch"));
 	int bits = rz_config_get_i(core->config, "asm.bits");
 	gdbr_set_architecture(g, arch, bits);
+	remove_fake_registers(g);
 	core->gdbserver_up = 1;
+	// created by gdbr_init(), but not needed by a server
+	rz_socket_free(g->sock);
 	RZ_LOG_ERROR("core: gdbserver: started on port %" PFMT32d ", file: %s\n", port, file_path);
 
 	for (;;) {
@@ -464,7 +449,8 @@ static bool rz_core_rtr_gdb_run(RzCore *core, ut32 port, const char *file_path, 
 		}
 		g->connected = 1;
 		int ret = gdbr_server_serve(g, rz_core_rtr_gdb_cb, (void *)core);
-		rz_socket_close(g->sock);
+		rz_socket_free(g->sock);
+		g->sock = NULL;
 		g->connected = 0;
 		if (ret < 0) {
 			break;
@@ -478,14 +464,12 @@ static bool rz_core_rtr_gdb_run(RzCore *core, ut32 port, const char *file_path, 
 }
 
 RZ_API bool rz_core_rtr_gdb(RzCore *core, ut32 port, const char *file_path, RZ_NULLABLE const char *gdb_args, bool debug_msg) {
-	int ret;
 	// TODO: do stuff with launch
 	if (core->gdbserver_up) {
 		RZ_LOG_ERROR("core: gdbserver is already running\n");
-		return -1;
+		return false;
 	}
-	ret = rz_core_rtr_gdb_run(core, port, file_path, gdb_args, debug_msg);
-	return ret;
+	return rz_core_rtr_gdb_run(core, port, file_path, gdb_args, debug_msg);
 }
 
 RZ_API void rz_core_rtr_pushout(RzCore *core, const char *input) {
@@ -493,11 +477,17 @@ RZ_API void rz_core_rtr_pushout(RzCore *core, const char *input) {
 	const char *cmd = NULL;
 	char *str = NULL;
 	if (fd) {
-		for (rtr_n = 0; rtr_host[rtr_n].fd && rtr_n < RTR_MAX_HOSTS - 1; rtr_n++) {
-			if (rtr_host[rtr_n].fd->fd != fd) {
-				continue;
+		int i;
+		for (i = 0; i < RTR_MAX_HOSTS; i++) {
+			if (rtr_host[i].fd && rtr_host[i].fd->fd == fd) {
+				break;
 			}
 		}
+		if (i == RTR_MAX_HOSTS) {
+			RZ_LOG_ERROR("core: unknown host\n");
+			return;
+		}
+		rtr_n = i;
 		if (!(cmd = strchr(input, ' '))) {
 			RZ_LOG_ERROR("core: cannot find ' ' in the input\n");
 			return;
@@ -506,7 +496,8 @@ RZ_API void rz_core_rtr_pushout(RzCore *core, const char *input) {
 		cmd = input;
 	}
 
-	if (!rtr_host[rtr_n].fd || !rtr_host[rtr_n].fd->fd) {
+	RzCoreRtrHost *rh = &rtr_host[rtr_n];
+	if (!rh->fd || !rh->fd->fd) {
 		RZ_LOG_ERROR("core: unknown host\n");
 		return;
 	}
@@ -516,16 +507,17 @@ RZ_API void rz_core_rtr_pushout(RzCore *core, const char *input) {
 		return;
 	}
 
-	switch (rtr_host[rtr_n].proto) {
-	case RTR_PROTOCOL_UNIX:
-		rz_socket_write(rtr_host[rtr_n].fd, str, strlen(str));
-		break;
+	switch (rh->proto) {
 	case RTR_PROTOCOL_HTTP:
 		RZ_LOG_WARN("core: RTR_PROTOCOL_HTTP has not been implemented\n");
 		break;
+	case RTR_PROTOCOL_UNIX:
 	case RTR_PROTOCOL_TCP:
 	case RTR_PROTOCOL_UDP:
-		rz_socket_write(rtr_host[rtr_n].fd, str, strlen(str));
+		// the command can have removed the connection or selected another one
+		if (rh->fd) {
+			rz_socket_write(rh->fd, str, strlen(str));
+		}
 		break;
 	default:
 		RZ_LOG_ERROR("core: unknown protocol\n");
@@ -540,15 +532,8 @@ RZ_API void rz_core_rtr_list(RzCore *core) {
 		if (!rtr_host[i].fd) {
 			continue;
 		}
-		const char *proto = "http";
-		switch (rtr_host[i].proto) {
-		case RTR_PROTOCOL_HTTP: proto = "http"; break;
-		case RTR_PROTOCOL_TCP: proto = "tcp"; break;
-		case RTR_PROTOCOL_UDP: proto = "udp"; break;
-		case RTR_PROTOCOL_UNIX: proto = "unix"; break;
-		}
 		rz_cons_printf(core->cons, "%d fd:%i %s://%s:%i/%s\n",
-			i, (int)rtr_host[i].fd->fd, proto, rtr_host[i].host,
+			i, (int)rtr_host[i].fd->fd, rtr_protocol_name(rtr_host[i].proto), rtr_host[i].host,
 			rtr_host[i].port, rtr_host[i].file);
 	}
 }
@@ -587,7 +572,11 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 		}
 		free(s);
 	}
-	if (host) {
+	if (proto == RTR_PROTOCOL_UNIX) {
+		// the rest is the path of the socket
+		ptr = "";
+		port = "";
+	} else if (host) {
 		if (!(ptr = strchr(host, ':'))) {
 			ptr = host;
 			port = "80";
@@ -599,11 +588,11 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 	} else {
 		port = NULL;
 	}
-	file = strchr(ptr, '/');
+	file = proto == RTR_PROTOCOL_UNIX ? NULL : strchr(ptr, '/');
 	if (file) {
 		*file = 0;
 		file = (char *)rz_str_trim_head_ro(file + 1);
-	} else {
+	} else if (proto != RTR_PROTOCOL_UNIX) {
 		if (*host == ':' || strstr(host, "://:")) { // listen
 			// it's fine to listen without serving a file
 		} else {
@@ -611,6 +600,17 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 			RZ_LOG_ERROR("core: Missing '/'\n");
 			// c:wreturn;
 		}
+	}
+
+	if (!file) {
+		file = "";
+	}
+
+	for (i = 0; i < RTR_MAX_HOSTS && rtr_host[i].fd; i++) {
+	}
+	if (i == RTR_MAX_HOSTS) {
+		RZ_LOG_ERROR("core: Too many open connections\n");
+		return;
 	}
 
 	fd = rz_socket_new(false);
@@ -623,8 +623,10 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 		int len;
 		char *uri = rz_str_newf("http://%s:%s/%s", host, port, file);
 		char *str = rz_socket_http_get(uri, NULL, &len);
+		free(uri);
 		if (!str) {
 			RZ_LOG_ERROR("core: cannot find peer\n");
+			rz_socket_free(fd);
 			return;
 		}
 		core->num->value = 0;
@@ -663,24 +665,13 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 		break;
 	}
 	ret = core->num->value;
-	for (i = 0; i < RTR_MAX_HOSTS; i++) {
-		if (rtr_host[i].fd) {
-			continue;
-		}
-		rtr_host[i].proto = proto;
-		strncpy(rtr_host[i].host, host, sizeof(rtr_host[i].host) - 1);
-		rtr_host[i].port = rz_num_get(core->num, port);
-		if (!file) {
-			file = "";
-		}
-		strncpy(rtr_host[i].file, file, sizeof(rtr_host[i].file) - 1);
-		rtr_host[i].fd = fd;
-		rtr_n = i;
-		break;
-	}
+	rtr_host[i].proto = proto;
+	strncpy(rtr_host[i].host, host, sizeof(rtr_host[i].host) - 1);
+	rtr_host[i].port = rz_num_get(core->num, port);
+	strncpy(rtr_host[i].file, file, sizeof(rtr_host[i].file) - 1);
+	rtr_host[i].fd = fd;
+	rtr_n = i;
 	core->num->value = ret;
-	// double free wtf is freed this here? rz_socket_free(fd);
-	// rz_core_rtr_list (core);
 }
 
 RZ_API void rz_core_rtr_remove(RzCore *core, const char *input) {
@@ -727,6 +718,7 @@ RZ_API void rz_core_rtr_cmd(RzCore *core, const char *input) {
 	} else {
 		// XXX
 		cmd = input;
+		cmd_len = strlen(cmd);
 	}
 
 	if (!rtr_host[rtr_n].fd) {
@@ -744,23 +736,16 @@ RZ_API void rz_core_rtr_cmd(RzCore *core, const char *input) {
 		rz_socket_close(s);
 		if (!rz_socket_connect(s, rh->host, rz_strf(tmpbuf, "%d", rh->port), RZ_SOCKET_PROTO_TCP, 0)) {
 			RZ_LOG_ERROR("core: Cannot connect to '%s' (%d)\n", rh->host, rh->port);
-			rz_socket_free(s);
 			return;
 		}
 		rz_socket_write(s, (ut8 *)cmd, cmd_len);
-		rz_socket_write(s, "\n", 2);
-		int maxlen = 4096; // rz_read_le32 (blen);
-		char *cmd_output = calloc(1, maxlen + 1);
-		if (!cmd_output) {
-			RZ_LOG_ERROR("core: Allocating cmd output\n");
-			return;
-		}
-		(void)rz_socket_read_block(s, (ut8 *)cmd_output, maxlen);
-		// ensure the termination
+		rz_socket_write(s, "\n", 1);
+		// the peer closes the connection after the output
+		int len = 0;
+		char *cmd_output = (char *)rz_socket_slurp(s, &len);
 		rz_socket_close(s);
-		cmd_output[maxlen] = 0;
-		rz_cons_println(core->cons, cmd_output);
-		free((void *)cmd_output);
+		rz_cons_printf(core->cons, "%.*s\n", len, rz_str_get(cmd_output));
+		free(cmd_output);
 		return;
 	}
 
@@ -770,7 +755,9 @@ RZ_API void rz_core_rtr_cmd(RzCore *core, const char *input) {
 			return;
 		}
 		int len;
-		char *uri = rz_str_newf("http://%s:%d/cmd/%s", rh->host, rh->port, cmd);
+		char *encoded = rz_str_uri_encode(cmd);
+		char *uri = rz_str_newf("http://%s:%d/cmd/%s", rh->host, rh->port, rz_str_get(encoded));
+		free(encoded);
 		char *str = rz_socket_http_get(uri, NULL, &len);
 		if (!str) {
 			RZ_LOG_ERROR("core: cannot find '%s'\n", uri);
@@ -796,6 +783,9 @@ RZ_API char *rz_core_rtr_cmds_query(RzCore *core, const char *host, const char *
 	int retries = 6;
 	ut8 buf[1024];
 
+	if (!s) {
+		return NULL;
+	}
 	for (; retries > 0; rz_sys_usleep(10 * 1000)) {
 		if (rz_socket_connect(s, host, port, RZ_SOCKET_PROTO_TCP, timeout)) {
 			break;
@@ -804,10 +794,11 @@ RZ_API char *rz_core_rtr_cmds_query(RzCore *core, const char *host, const char *
 	}
 	if (retries > 0) {
 		rbuf = rz_str_dup("");
+		// the command server waits for the end of the line
 		rz_socket_write(s, (void *)cmd, strlen(cmd));
-		// rz_socket_write (s, "px\n", 3);
+		rz_socket_write(s, "\n", 1);
 		for (;;) {
-			int ret = rz_socket_read(s, buf, sizeof(buf));
+			int ret = rz_socket_read(s, buf, sizeof(buf) - 1);
 			if (ret < 1) {
 				break;
 			}
@@ -830,6 +821,17 @@ RZ_API bool rz_core_rtr_init(RZ_NONNULL RzCore *core) {
 	rz_return_val_if_fail(core, false);
 	rtr_host = RZ_NEWS0(RzCoreRtrHost, RTR_MAX_HOSTS);
 	return rtr_host;
+}
+
+/**
+ * Wait until \p sock can be read, or until \p sp or an interrupt stops the server
+ */
+static RzStopPipeSelectResult wait_for_socket(RzCore *core, RzStopPipe *sp, RzSocket *sock) {
+	RzStopPipeSelectResult result;
+	do {
+		result = rz_stop_pipe_select_single(sp, sock, false, INTERRUPT_POLL_MS);
+	} while (result == RZ_STOP_PIPE_TIMEOUT && !rz_interrupt_is_breaked(core->intr));
+	return result == RZ_STOP_PIPE_TIMEOUT ? RZ_STOP_PIPE_STOPPED : result;
 }
 
 /**
@@ -863,7 +865,7 @@ RZ_API void rz_core_rtr_cmds(RzCore *core, const char *port) {
 			break;
 		}
 		void *bed = rz_interrupt_sleep_begin(core->intr);
-		RzStopPipeSelectResult spr = rz_stop_pipe_select_single(sp, s, false, UT64_MAX);
+		RzStopPipeSelectResult spr = wait_for_socket(core, sp, s);
 		if (spr != RZ_STOP_PIPE_SOCKET_READY) {
 			rz_interrupt_sleep_end(core->intr, bed);
 			if (spr == RZ_STOP_PIPE_ERROR) {
@@ -874,7 +876,7 @@ RZ_API void rz_core_rtr_cmds(RzCore *core, const char *port) {
 		RzSocket *ch = rz_socket_accept(s);
 		if (!ch) {
 			rz_interrupt_sleep_end(core->intr, bed);
-			RZ_LOG_ERROR("Failed to accept");
+			RZ_LOG_ERROR("Failed to accept\n");
 			break;
 		}
 
@@ -882,7 +884,7 @@ RZ_API void rz_core_rtr_cmds(RzCore *core, const char *port) {
 		char buf[4096];
 		size_t buf_filled = 0;
 		while (buf_filled < sizeof(buf) - 1) {
-			RzStopPipeSelectResult spr = rz_stop_pipe_select_single(sp, ch, false, UT64_MAX);
+			RzStopPipeSelectResult spr = wait_for_socket(core, sp, ch);
 			if (spr != RZ_STOP_PIPE_SOCKET_READY) {
 				rz_interrupt_sleep_end(core->intr, bed);
 				if (spr == RZ_STOP_PIPE_ERROR) {

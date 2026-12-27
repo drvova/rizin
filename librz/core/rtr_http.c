@@ -6,30 +6,26 @@ typedef int (*rz_core_rtr_http_handler_ptr)(RzCore *, RzSocketHTTPRequest *, cha
 typedef rz_core_rtr_http_handler_ptr (*rz_core_rtr_http_handler)();
 #define LOOP_CONTINUE_VALUE 66
 
-static int rz_core_rtr_http_cmd(RzCore *core, RzSocketHTTPRequest *rs, char *cmd, char *out, char *headers) {
-	if ((!strcmp(cmd, "Rh*") ||
-		    !strcmp(cmd, "Rh--"))) {
-		out = NULL;
+static void rz_core_rtr_http_cmd(RzCore *core, RzSocketHTTPRequest *rs, const char *cmd, const char *headers) {
+	char *out = NULL;
+	if (!strcmp(cmd, "Rh*") || !strcmp(cmd, "Rh--")) {
+		// handled by the caller after the response
 	} else if (*cmd == ':') {
 		/* commands in /cmd/: starting with : do not show any output */
 		rz_core_cmd0(core, cmd + 1);
-		out = NULL;
 	} else {
 		out = rz_core_cmd_str_pipe(core, cmd);
 	}
 
 	if (out) {
-		char *res = rz_str_uri_encode(out);
 		char *newheaders = rz_str_newf(
 			"Content-Type: text/plain\n%s", headers);
 		rz_socket_http_response(rs, 200, out, 0, newheaders);
 		free(out);
 		free(newheaders);
-		free(res);
 	} else {
 		rz_socket_http_response(rs, 200, "", 0, headers);
 	}
-	return 0;
 }
 
 static int rz_core_rtr_http_handler_ok(RzCore *core, RzSocketHTTPRequest *rs, char *headers) {
@@ -42,13 +38,23 @@ static int rz_core_rtr_http_handler_invalid(RzCore *core, RzSocketHTTPRequest *r
 	return 1;
 }
 
+// Relative links only work below a directory, whose path ends in a slash.
+static int http_redirect_to_directory(RzSocketHTTPRequest *rs, const char *headers) {
+	char *res = rz_str_newf("Location: %s/\n%s", rs->path, headers);
+	rz_socket_http_response(rs, 302, NULL, 0, res);
+	rz_socket_http_close(rs);
+	free(res);
+	return LOOP_CONTINUE_VALUE;
+}
+
+static void http_send_directory(RzCore *core, RzSocketHTTPRequest *rs, const char *dir, const char *headers) {
+	char *resp = rtr_dir_files(dir);
+	http_logf(core, "Dirlisting %s\n", dir);
+	rz_socket_http_response(rs, 200, resp, 0, headers);
+	free(resp);
+}
+
 static int rz_core_rtr_http_handler_get_file(RzCore *core, RzSocketHTTPRequest *rs, char *headers) {
-	char *dir = NULL;
-	if (rz_config_get_i(core->config, "http.dirlist")) {
-		if (rz_file_is_directory(rs->path)) {
-			dir = rz_str_dup(rs->path);
-		}
-	}
 	if (rz_config_get_i(core->config, "http.upget")) {
 		const char *uproot = rz_config_get(core->config, "http.uproot");
 		if (!rs->path[3] || (rs->path[3] == '/' && !rs->path[4])) {
@@ -67,18 +73,17 @@ static int rz_core_rtr_http_handler_get_file(RzCore *core, RzSocketHTTPRequest *
 					rz_socket_http_response(rs, 403, "Permission denied", 0, headers);
 					http_logf(core, "http: Cannot open '%s'\n", path);
 				}
-			} else {
-				if (dir) {
-					char *resp = rtr_dir_files(dir);
-					rz_socket_http_response(rs, 404, resp, 0, headers);
-					free(resp);
-				} else {
-					http_logf(core, "File '%s' not found\n", path);
-					rz_socket_http_response(rs, 404, "File not found\n", 0, headers);
+			} else if (rz_config_get_i(core->config, "http.dirlist") && rz_file_is_directory(path)) {
+				if (!rz_str_endswith(rs->path, "/")) {
+					free(path);
+					return http_redirect_to_directory(rs, headers);
 				}
+				http_send_directory(core, rs, path, headers);
+			} else {
+				http_logf(core, "File '%s' not found\n", path);
+				rz_socket_http_response(rs, 404, "File not found\n", 0, headers);
 			}
 			free(path);
-			free(dir);
 		}
 	} else {
 		rz_socket_http_response(rs, 403, "", 0, NULL);
@@ -118,16 +123,18 @@ static int rz_core_rtr_http_handler_get_cmd(RzCore *core, RzSocketHTTPRequest *r
 				res = rz_socket_http_get(bar, NULL, &len);
 				rz_interrupt_sleep_end(core->intr, bed);
 				if (res) {
-					res[len] = 0;
-					rz_cons_println(core->cons, res);
+					rz_socket_http_response(rs, 200, res, len, headers);
+				} else {
+					rz_socket_http_response(rs, 503, "", 0, headers);
 				}
+				free(res);
 				free(bar);
 			} else {
-				char *out = NULL, *cmd = rs->path + 5;
+				char *cmd = rs->path + 5;
 				rz_str_uri_decode(cmd);
 				rz_config_set(core->config, "scr.interactive", "false");
 
-				rz_core_rtr_http_cmd(core, rs, cmd, out, headers);
+				rz_core_rtr_http_cmd(core, rs, cmd, headers);
 
 				if (!strcmp(cmd, "Rh*")) {
 					rz_socket_http_close(rs);
@@ -148,16 +155,15 @@ static int rz_core_rtr_http_handler_get_cmd(RzCore *core, RzSocketHTTPRequest *r
 static int rz_core_rtr_http_handler_get_index(RzCore *core, RzSocketHTTPRequest *rs, char *headers) {
 	char *dir = NULL;
 	const char *index = rz_config_get(core->config, "http.index");
-	if (rz_config_get_i(core->config, "http.dirlist")) {
-		if (rz_file_is_directory(rs->path)) {
-			dir = rz_str_dup(rs->path);
-		}
-	}
+	const bool dirlist = rz_config_get_i(core->config, "http.dirlist");
 	const char *root = rz_config_get(core->config, "http.root");
 	const char *homeroot = rz_config_get(core->config, "http.homeroot");
 	char *path = NULL;
 	if (!strcmp(rs->path, "/")) {
 		free(rs->path);
+		if (dirlist) {
+			dir = rz_str_dup(root);
+		}
 		if (*index == '/') {
 			rs->path = rz_str_dup(index);
 			path = rz_str_dup(index);
@@ -174,30 +180,31 @@ static int rz_core_rtr_http_handler_get_index(RzCore *core, RzSocketHTTPRequest 
 			path = rz_file_root(root, rs->path);
 		}
 	} else {
-		if (*index == '/') {
-			path = rz_str_dup(index);
-		} else {
-		}
+		path = rz_file_root(root, rs->path);
 	}
 	// FD IS OK HERE
-	if (rs->path[strlen(rs->path) - 1] == '/') {
-		path = (*index == '/') ? rz_str_dup(index) : rz_str_append(path, index);
+	if (rz_str_endswith(rs->path, "/")) {
+		if (dirlist && !dir) {
+			dir = rz_str_dup(path);
+		}
+		if (*index == '/') {
+			free(path);
+			path = rz_str_dup(index);
+		} else {
+			path = rz_str_append(path, index);
+		}
 	} else {
 		if (rz_file_is_directory(path)) {
-			char *res = rz_str_newf("Location: %s/\n%s", rs->path, headers);
-			rz_socket_http_response(rs, 302, NULL, 0, res);
-			rz_socket_http_close(rs);
 			free(path);
-			free(res);
-			RZ_FREE(dir);
-			return LOOP_CONTINUE_VALUE;
+			free(dir);
+			return http_redirect_to_directory(rs, headers);
 		}
 	}
 	if (rz_file_exists(path)) {
 		size_t sz = 0;
 		char *f = rz_file_slurp(path, &sz);
 		if (f) {
-			const char *ct = NULL;
+			const char *ct = "";
 			if (strstr(path, ".js")) {
 				ct = "Content-Type: application/javascript\n";
 			}
@@ -216,17 +223,15 @@ static int rz_core_rtr_http_handler_get_index(RzCore *core, RzSocketHTTPRequest 
 			http_logf(core, "http: Cannot open '%s'\n", path);
 		}
 	} else {
-		if (dir) {
-			char *resp = rtr_dir_files(dir);
-			http_logf(core, "Dirlisting %s\n", dir);
-			rz_socket_http_response(rs, 404, resp, 0, headers);
-			free(resp);
+		if (dir && rz_file_is_directory(dir)) {
+			http_send_directory(core, rs, dir, headers);
 		} else {
 			http_logf(core, "File '%s' not found\n", path);
 			rz_socket_http_response(rs, 404, "File not found\n", 0, headers);
 		}
 	}
 	free(path);
+	free(dir);
 	return 1;
 }
 
@@ -244,14 +249,20 @@ static int rz_core_rtr_http_handler_post_upload(RzCore *core, RzSocketHTTPReques
 				char *filename = rz_file_root(
 					rz_config_get(core->config, "http.uproot"),
 					rs->path + 8);
-				http_logf(core, "UPLOADED '%s'\n", filename);
-				rz_file_dump(filename, ret, retlen, 0);
+				if (rz_file_dump(filename, ret, retlen, 0)) {
+					http_logf(core, "UPLOADED '%s'\n", filename);
+					snprintf(buf, sizeof(buf),
+						"<html><body><h2>uploaded %d byte(s). Thanks</h2>\n", retlen);
+					rz_socket_http_response(rs, 200, buf, 0, headers);
+				} else {
+					http_logf(core, "http: Cannot write '%s'\n", filename);
+					rz_socket_http_response(rs, 403, "403 Cannot write the file\n", 0, headers);
+				}
 				free(filename);
-				snprintf(buf, sizeof(buf),
-					"<html><body><h2>uploaded %d byte(s). Thanks</h2>\n", retlen);
-				rz_socket_http_response(rs, 200, buf, 0, headers);
 			}
 			free(ret);
+		} else {
+			rz_socket_http_response(rs, 400, "400 Invalid upload\n", 0, headers);
 		}
 
 	} else {
@@ -261,13 +272,14 @@ static int rz_core_rtr_http_handler_post_upload(RzCore *core, RzSocketHTTPReques
 }
 
 static int rz_core_rtr_http_handler_post_cmd(RzCore *core, RzSocketHTTPRequest *rs, char *headers) {
-	char *out = NULL;
+	// there is no data without a Content-Length
+	const char *cmd = rs->data ? (const char *)rs->data : "";
 	rz_config_set(core->config, "scr.interactive", "false");
-	rz_core_rtr_http_cmd(core, rs, (char *)rs->data, out, headers);
-	if (!strcmp((char *)rs->data, "Rh*")) {
+	rz_core_rtr_http_cmd(core, rs, cmd, headers);
+	if (!strcmp(cmd, "Rh*")) {
 		rz_socket_http_close(rs);
 		return -2;
-	} else if (!strcmp((char *)rs->data, "Rh--")) {
+	} else if (!strcmp(cmd, "Rh--")) {
 		rz_socket_http_close(rs);
 		return 0;
 	}
@@ -327,12 +339,10 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 	int ret = 0;
 	RzSocket *s;
 	RzSocketHTTPOptions so;
-	char *dir;
 	const char *bind = rz_config_get(core->config, "http.bind");
 	const char *root = rz_config_get(core->config, "http.root");
 	const char *homeroot = rz_config_get(core->config, "http.homeroot");
 	const char *port = rz_config_get(core->config, "http.port");
-	const char *allow = rz_config_get(core->config, "http.allow");
 	const char *httpauthfile = rz_config_get(core->config, "http.authfile");
 	char *pfile = NULL;
 
@@ -383,7 +393,10 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 	// store current configs
 	RzConfigHold *hc = rz_config_hold_new(core->config);
 	if (!hc) {
-		return 0;
+		rz_socket_free(s);
+		rz_list_free(so.authtokens);
+		free(pfile);
+		return 1;
 	}
 	rz_config_hold_var(hc, "scr.color", "scr.html", "scr.interactive", "asm.cmt.right", "asm.bytes", NULL);
 
@@ -402,6 +415,7 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 
 	newblk = malloc(core->blocksize);
 	if (!newblk) {
+		core->http_up = false;
 		rz_config_hold_restore(hc);
 		rz_config_hold_free(hc);
 		rz_socket_free(s);
@@ -435,7 +449,9 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 		so.breaked = rz_interrupt_is_breaked(core->intr);
 #endif
 		void *bed = rz_interrupt_sleep_begin(core->intr);
-		rs = rz_socket_http_accept(s, &so);
+		while (!rz_socket_ready(s, 0, INTERRUPT_POLL_MS * 1000) && !rz_interrupt_is_breaked(core->intr)) {
+		}
+		rs = rz_interrupt_is_breaked(core->intr) ? NULL : rz_socket_http_accept(s, &so);
 		rz_interrupt_sleep_end(core->intr, bed);
 
 		origoff = core->offset;
@@ -453,6 +469,8 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 			rz_interrupt_sleep_end(core->intr, bed);
 			continue;
 		}
+		// a command of a client can have changed it
+		const char *allow = rz_config_get(core->config, "http.allow");
 		if (allow && *allow) {
 			bool accepted = false;
 			const char *allows_host;
@@ -460,11 +478,12 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 			char *allows = rz_str_dup(allow);
 			// eprintf ("Firewall (%s)\n", allows);
 			int i, count = rz_str_split(allows, ',');
-			p = strchr(peer, ':');
+			p = peer ? strchr(peer, ':') : NULL;
 			if (p) {
 				*p = 0;
 			}
-			for (i = 0; i < count; i++) {
+			// there is no address if the peer has already closed the connection
+			for (i = 0; peer && i < count; i++) {
 				allows_host = rz_str_word_get0(allows, i);
 				// eprintf ("--- (%s) (%s)\n", bind, peer);
 				if (!strcmp(allows_host, peer)) {
@@ -484,7 +503,6 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 			rz_socket_http_close(rs);
 			continue;
 		}
-		dir = NULL;
 
 		if (!rs->auth) {
 			rz_socket_http_response(rs, 401, "", 0, NULL);
@@ -494,13 +512,8 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 
 		if (rz_config_get_i(core->config, "http.verbose")) {
 			char *peer = rz_socket_to_string(rs->s);
-			http_logf(core, "[HTTP] %s %s\n", peer, rs->path);
+			http_logf(core, "[HTTP] %s %s\n", rz_str_get(peer), rs->path);
 			free(peer);
-		}
-		if (rz_config_get_i(core->config, "http.dirlist")) {
-			if (rz_file_is_directory(rs->path)) {
-				dir = rz_str_dup(rs->path);
-			}
 		}
 		if (rz_config_get_i(core->config, "http.cors")) {
 			strcpy(headers, "Access-Control-Allow-Origin: *\n"
@@ -517,11 +530,12 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 		}
 
 		rz_socket_http_close(rs);
-		free(dir);
 	}
 the_end:
 	rz_interrupt_break_pop(core->intr);
 	core->http_up = false;
+	free(origblk);
+	rz_list_free(so.authtokens);
 	free(pfile);
 	rz_socket_free(s);
 

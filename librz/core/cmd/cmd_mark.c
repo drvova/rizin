@@ -39,7 +39,7 @@ static bool mark_to_mark_foreach(RzMarkItem *bi, void *user) {
 	return true;
 }
 
-static int mark_to_mark(RzCore *core, const char *glob) {
+static ut64 mark_to_mark(RzCore *core, const char *glob) {
 	rz_return_val_if_fail(core, 0);
 	rz_return_val_if_fail(glob, 0);
 	glob = rz_str_trim_head_ro(glob);
@@ -60,32 +60,35 @@ static void mark_add_flag(RzFlag *f, RzMarkItem *bi) {
 	rz_flag_space_pop(f);
 }
 
-RZ_IPI RzCmdStatus rz_mark_add_handler(RzCore *core, int argc, const char **argv) {
-	RzMarkItem *item;
-	bool addMark = true;
-	ut64 end = rz_num_math(core->num, argv[2]);
-	if ((item = rz_mark_get_at(core->marks, core->offset))) {
-		RZ_LOG_ERROR("Cannot create mark \"%s\" from 0x%" PFMT64x " to 0x%" PFMT64x " because there is already \"%s\" mark\n", argv[1], core->offset, end, item->name);
-		addMark = false;
+static bool mark_remove_flag(RzMarkItem *bi, void *user) {
+	RzFlag *f = (RzFlag *)user;
+	// The flag can be renamed or removed independently of its mark
+	RzFlagItem *fi = rz_flag_get(f, bi->name);
+	if (fi) {
+		rz_flag_unset(f, fi);
 	}
+	return true;
+}
 
+RZ_IPI RzCmdStatus rz_mark_add_handler(RzCore *core, int argc, const char **argv) {
+	ut64 end = rz_num_math(core->num, argv[2]);
+	RzMarkItem *item = rz_mark_get_at(core->marks, core->offset);
+	if (item) {
+		RZ_LOG_ERROR("Cannot create mark \"%s\" from 0x%" PFMT64x " to 0x%" PFMT64x " because there is already \"%s\" mark\n", argv[1], core->offset, end, item->name);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	if (end < core->offset) {
 		RZ_LOG_ERROR("Ending offset (0x%" PFMT64x ") must be greater than or equal to starting offset (0x%" PFMT64x ")\n",
 			end, core->offset);
 		return RZ_CMD_STATUS_ERROR;
 	}
-
-	if (addMark) {
-		item = rz_mark_set(core->marks, argv[1], core->offset, end);
-		if (item) {
-			mark_add_flag(core->flags, item);
-		}
-	}
+	item = rz_mark_set(core->marks, argv[1], core->offset, end);
 	if (!item) {
 		RZ_LOG_ERROR(
 			"Cannot create mark \"%s\" from 0x%" PFMT64x " to 0x%" PFMT64x "\n", argv[1], core->offset, end);
 		return RZ_CMD_STATUS_ERROR;
 	}
+	mark_add_flag(core->flags, item);
 	if (argc > 3) {
 		return bool2status(mark_set_comment(item, argv[3]));
 	}
@@ -113,20 +116,14 @@ RZ_IPI RzCmdStatus rz_mark_remove_handler(RzCore *core, int argc, const char **a
 		RzListIter *it;
 		RzMarkItem *bi;
 		rz_list_foreach (list, it, bi) {
-			RzFlagItem *fi = rz_flag_get(core->flags, bi->name);
-			rz_flag_unset(core->flags, fi);
+			mark_remove_flag(bi, core->flags);
 		}
+		rz_list_free(list);
 		rz_mark_unset_all_off(core->marks, core->offset);
 		return RZ_CMD_STATUS_OK;
 	}
-	if (rz_mark_unset_glob(core->marks, argv[1]) < 0) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-	RzFlagItem *fi = rz_flag_get(core->flags, argv[1]);
-	if (fi) {
-		rz_flag_unset(core->flags, fi);
-	}
-	return RZ_CMD_STATUS_OK;
+	rz_mark_foreach_regex(core->marks, argv[1], mark_remove_flag, core->flags);
+	return rz_mark_unset_glob(core->marks, argv[1]) < 0 ? RZ_CMD_STATUS_ERROR : RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_mark_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
@@ -135,16 +132,7 @@ RZ_IPI RzCmdStatus rz_mark_list_handler(RzCore *core, int argc, const char **arg
 }
 
 RZ_IPI RzCmdStatus rz_mark_remove_all_handler(RzCore *core, int argc, const char **argv) {
-	RzList *list = rz_mark_all_list(core->marks);
-	RzListIter *it;
-	RzMarkItem *bi;
-	rz_list_foreach (list, it, bi) {
-		RzFlagItem *fi = rz_flag_get(core->flags, bi->name);
-		if (fi) {
-			rz_flag_unset(core->flags, fi);
-		}
-	}
-	rz_list_free(list);
+	rz_mark_foreach(core->marks, mark_remove_flag, core->flags);
 	rz_mark_unset_all(core->marks);
 	return RZ_CMD_STATUS_OK;
 }
@@ -205,7 +193,9 @@ RZ_IPI RzCmdStatus rz_mark_rename_handler(RzCore *core, int argc, const char **a
 		return RZ_CMD_STATUS_ERROR;
 	}
 	RzFlagItem *fi = rz_flag_get(core->flags, argv[1]);
-	rz_flag_rename(core->flags, fi, argv[2]);
+	if (fi) {
+		rz_flag_rename(core->flags, fi, argv[2]);
+	}
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -216,11 +206,13 @@ RZ_IPI RzCmdStatus rz_mark_realname_handler(RzCore *core, int argc, const char *
 		return RZ_CMD_STATUS_ERROR;
 	}
 	if (argc < 3) {
-		rz_cons_printf(core->cons, "%s\n", item->realname);
+		rz_cons_printf(core->cons, "%s\n", RZ_STR_ISEMPTY(item->realname) ? item->name : item->realname);
 	} else {
 		rz_mark_item_set_realname(item, argv[2]);
 		RzFlagItem *fi = rz_flag_get(core->flags, item->name);
-		rz_flag_item_set_realname(core->flags, fi, argv[2]);
+		if (fi) {
+			rz_flag_item_set_realname(core->flags, fi, argv[2]);
+		}
 	}
 	return RZ_CMD_STATUS_OK;
 }
@@ -229,7 +221,7 @@ RZ_IPI RzCmdStatus rz_mark_move_handler(RzCore *core, int argc, const char **arg
 	RzMarkItem *item = rz_mark_get(core->marks, argv[1]);
 	if (!item) {
 		RZ_LOG_ERROR("Cannot find matching mark\n");
-		return RZ_CMD_STATUS_OK;
+		return RZ_CMD_STATUS_ERROR;
 	}
 	ut64 new_start = rz_num_math(core->num, argv[2]);
 	ut64 new_end = rz_num_math(core->num, argv[3]);
@@ -244,14 +236,14 @@ RZ_IPI RzCmdStatus rz_mark_move_handler(RzCore *core, int argc, const char **arg
 }
 
 RZ_IPI RzCmdStatus rz_mark_distance_handler(RzCore *core, int argc, const char **argv) {
-	rz_cons_printf(core->cons, "%d\n", mark_to_mark(core, argv[1]));
+	rz_cons_printf(core->cons, "%" PFMT64u "\n", mark_to_mark(core, argv[1]));
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_core_mark_describe(RzCore *core, ut64 addr, RzMarkItem *b, RzCmdStateOutput *state) {
 	ut64 size = (b->to >= b->from) ? (b->to - b->from) : 0;
 	PJ *pj = state->d.pj;
-	rz_cmd_state_output_set_columnsf(state, "ssXXds", "name", "realname",
+	rz_cmd_state_output_set_columnsf(state, "ssXXns", "name", "realname",
 		"from", "to", "size", "comment");
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_JSON:
@@ -270,17 +262,15 @@ RZ_IPI RzCmdStatus rz_core_mark_describe(RzCore *core, ut64 addr, RzMarkItem *b,
 		break;
 
 	case RZ_OUTPUT_MODE_TABLE: {
-		ut64 size = (b->to >= b->from) ? (b->to - b->from) : 0;
 		const char *name = b->realname ? b->realname : b->name;
-		if (addr >= b->from && addr <= b->to) {
-			rz_table_add_rowf(state->d.t, "ssXXds", b->name, name, b->from, b->to, size, b->comment);
-		} else if (addr < b->from) {
-			const char *descr_name = rz_str_newf("%s - %d", name, (int)(b->from - addr));
-			rz_table_add_rowf(state->d.t, "ssXXds", b->name, descr_name, b->from, b->to, size, b->comment);
-		} else {
-			const char *descr_name = rz_str_newf("%s + %d", name, (int)(addr - b->to));
-			rz_table_add_rowf(state->d.t, "ssXXds", b->name, descr_name, b->from, b->to, size, b->comment);
+		char *distance = NULL;
+		if (addr < b->from) {
+			distance = rz_str_newf("%s - %" PFMT64u, name, b->from - addr);
+		} else if (addr > b->to) {
+			distance = rz_str_newf("%s + %" PFMT64u, name, addr - b->to);
 		}
+		rz_table_add_rowf(state->d.t, "ssXXns", b->name, distance ? distance : name, b->from, b->to, size, b->comment);
+		free(distance);
 		break;
 	}
 	case RZ_OUTPUT_MODE_STANDARD: {
@@ -288,9 +278,9 @@ RZ_IPI RzCmdStatus rz_core_mark_describe(RzCore *core, ut64 addr, RzMarkItem *b,
 		if (addr >= b->from && addr <= b->to) {
 			rz_cons_printf(core->cons, "[0x%08" PFMT64x " - 0x%08" PFMT64x "] %s\n", b->from, b->to, name);
 		} else if (addr < b->from) {
-			rz_cons_printf(core->cons, "[0x%08" PFMT64x " - 0x%08" PFMT64x "] %s - %d\n", b->from, b->to, name, (int)(b->from - addr));
+			rz_cons_printf(core->cons, "[0x%08" PFMT64x " - 0x%08" PFMT64x "] %s - %" PFMT64u "\n", b->from, b->to, name, b->from - addr);
 		} else {
-			rz_cons_printf(core->cons, "[0x%08" PFMT64x " - 0x%08" PFMT64x "] %s + %d\n", b->from, b->to, name, (int)(addr - b->to));
+			rz_cons_printf(core->cons, "[0x%08" PFMT64x " - 0x%08" PFMT64x "] %s + %" PFMT64u "\n", b->from, b->to, name, addr - b->to);
 		}
 		break;
 	}

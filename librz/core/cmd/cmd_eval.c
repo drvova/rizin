@@ -417,7 +417,11 @@ RZ_IPI RzCmdStatus rz_cmd_eval_color_highlight_instruction_word_handler(RzCore *
 RZ_IPI RzCmdStatus rz_cmd_eval_color_highlight_list_current_handler(RzCore *core, int argc, const char **argv) {
 	RzCmdStateOutput state = { 0 };
 	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_STANDARD, core);
-	rz_core_meta_print_list_in_function(core, RZ_META_TYPE_COMMENT, core->offset, &state);
+	ut64 size = 0;
+	RzAnalysisMetaItem *mi = rz_meta_get_at(core->analysis, core->offset, RZ_META_TYPE_HIGHLIGHT, &size);
+	if (mi) {
+		rz_core_meta_print(core, mi, core->offset, size, false, &state);
+	}
 	rz_cmd_state_output_print(&state, core->cons);
 	rz_cmd_state_output_fini(&state);
 	return RZ_CMD_STATUS_OK;
@@ -473,7 +477,9 @@ static RZ_BORROW RzConfig *eval_get_config_obj_by_key(const RzCore *core, const 
 		cfg = ht_sp_find(core->plugin_configs, first_dot + 1, &cfg_found);
 	} else {
 		char *config_name = rz_sub_str_ptr(config_str, first_dot + 1, second_dot - 1);
-		cfg = ht_sp_find(core->plugin_configs, config_name, &cfg_found);
+		if (config_name) {
+			cfg = ht_sp_find(core->plugin_configs, config_name, &cfg_found);
+		}
 		free(config_name);
 	}
 	if (!cfg_found) {
@@ -511,6 +517,7 @@ RZ_IPI RzCmdStatus rz_eval_getset_handler(RzCore *core, int argc, const char **a
 		}
 		size_t llen = rz_list_length(l);
 		if (!llen) {
+			rz_list_free(l);
 			return RZ_CMD_STATUS_ERROR;
 		}
 		char *key = rz_list_get_n(l, 0);
@@ -596,12 +603,13 @@ RZ_IPI RzCmdStatus rz_eval_editor_handler(RzCore *core, int argc, const char **a
 		return RZ_CMD_STATUS_ERROR;
 	}
 	char *p = rz_core_editor(core, NULL, val);
+	free(val);
 	if (!p) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_str_replace_char(p, '\n', ';');
 	rz_config_set_any(cfg, argv[1], p);
-	free(val);
+	free(p);
 	return RZ_CMD_STATUS_OK;
 }
 

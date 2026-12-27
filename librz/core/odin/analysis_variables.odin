@@ -14,18 +14,11 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c
-	rz_core_print_hexdump_refs :: proc(core: ^Core, addr: u64, length: c.size_t, word_size: c.int) -> cstring ---
-}
-
 // Mirrors RZ_PRINT_MUSTSEE.
 @(private = "file")
 FORMAT_PRINT :: 1
 
 // Renames the variable, or the one which the instruction at the seek uses if name is nil.
-@(export)
 rz_core_analysis_var_rename :: proc "c" (core: ^Core, name, newname: cstring) -> c.bool {
 	old := name
 	op := rz_core_analysis_op(core, core.offset, arch.OP_MASK_BASIC)
@@ -81,7 +74,6 @@ rz_core_analysis_var_rename :: proc "c" (core: ^Core, name, newname: cstring) ->
 }
 
 // Deletes the variable with the name, or the offset for one on the stack.
-@(export)
 rz_core_analysis_function_delete_var :: proc "c" (
 	core: ^Core,
 	fcn: ^arch.Analysis_Function,
@@ -172,7 +164,6 @@ rz_core_analysis_var_display :: proc "c" (
 	return cstring(util.rz_strbuf_drain(text))
 }
 
-@(export)
 rz_core_analysis_all_vars_display :: proc "c" (
 	core: ^Core,
 	fcn: ^arch.Analysis_Function,
@@ -258,7 +249,6 @@ show_global :: proc "contextless" (
 }
 
 // Prints the global variable with the name, or all for nil.
-@(export)
 rz_analysis_var_global_list_show :: proc "c" (
 	analysis: ^arch.Analysis,
 	state: ^Command_Output,

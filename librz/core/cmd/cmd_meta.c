@@ -74,7 +74,9 @@ static RzCmdStatus meta_variable_comment_list_all(RzCore *core, RzCmdStateOutput
 	rz_cmd_state_output_array_start(state);
 	rz_pvector_foreach (&fcn->vars, it) {
 		RzAnalysisVar *var = *it;
-		meta_variable_comment_print(core, var, state);
+		if (var->comment) {
+			meta_variable_comment_print(core, var, state);
+		}
 	}
 	rz_cmd_state_output_array_end(state);
 	return RZ_CMD_STATUS_OK;

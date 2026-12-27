@@ -5,11 +5,13 @@
 package rz_core
 
 import "core:c"
+import arch "rz:arch/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
 @(default_calling_convention = "c")
 foreign _ {
+	getcommapath :: proc(core: ^Core) -> cstring ---
 	rz_agraph_add_edge :: proc(graph: ^Ascii_Graph, from, to: ^Ascii_Node) ---
 	rz_agraph_add_node :: proc(graph: ^Ascii_Graph, title, body: cstring) -> ^Ascii_Node ---
 	rz_agraph_free :: proc(graph: ^Ascii_Graph) ---
@@ -17,20 +19,15 @@ foreign _ {
 	rz_agraph_new :: proc(canvas: ^cons.Canvas, console: ^cons.Cons) -> ^Ascii_Graph ---
 	rz_agraph_print :: proc(graph: ^Ascii_Graph) ---
 	rz_agraph_set_title :: proc(graph: ^Ascii_Graph, title: cstring) ---
-	rz_cmd_desc_argv_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, callback: Argv_Callback, help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_state_output_array_end :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_array_start :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_fini :: proc(state: ^Command_Output) ---
-	rz_cmd_state_output_init :: proc(state: ^Command_Output, mode: Output_Mode, core: ^Core) -> c.bool ---
-	rz_cmd_state_output_set_columnsf :: proc(state: ^Command_Output, format: cstring, #c_vararg names: ..any) ---
-	rz_core_cmd :: proc(core: ^Core, command: cstring, log: c.int) -> c.int ---
-	rz_core_cmd0 :: proc(core: ^Core, command: cstring) -> c.int ---
-	rz_core_cmd_str :: proc(core: ^Core, command: cstring) -> cstring ---
-	rz_core_cmdf :: proc(core: ^Core, format: cstring, #c_vararg args: ..any) -> c.int ---
-	rz_core_meta_comment_add :: proc(core: ^Core, comment: cstring, addr: u64) ---
+	rz_core_backward_offset :: proc(core: ^Core, current: u64, opcodes, bytes: ^c.int) -> u64 ---
+	rz_core_disasm_instruction :: proc(core: ^Core, addr, relative_addr: u64, function: ^arch.Analysis_Function, color: c.bool) -> cstring ---
+	rz_core_disasm_pdi :: proc(core: ^Core, count, byte_count, format: c.int) -> c.int ---
+	rz_core_print_disasm :: proc(core: ^Core, addr: u64, data: [^]u8, length, lines: c.int, state: ^Command_Output, options: ^Disassembly_Options) -> c.int ---
 	rz_core_print_disasm_instructions :: proc(core: ^Core, byte_count, op_count: c.int) -> c.int ---
+	rz_core_print_disasm_json :: proc(core: ^Core, addr: u64, data: [^]u8, length, lines: c.int, pj: ^util.Pj) -> c.int ---
+	rz_core_print_dump :: proc(core: ^Core, mode: Output_Mode, addr: u64, word_size: u8, length: c.int, format: Print_Format_Type) -> c.bool ---
 	rz_core_print_format :: proc(core: ^Core, format: cstring, mode: c.int, address: u64) -> [^]u8 ---
+	rz_core_print_hexdiff :: proc(core: ^Core, addr1: u64, data1: [^]u8, addr2: u64, data2: [^]u8, length, is_wide: c.int) ---
 	rz_core_print_hexdump :: proc(core: ^Core, addr: u64, bytes: [^]u8, length, base, step: c.int, zoom_size: c.size_t) ---
-	rz_core_run_script :: proc(core: ^Core, file: cstring) -> c.bool ---
-	rz_core_seek_to_register :: proc(core: ^Core, name: cstring, is_silent: c.bool) -> c.bool ---
+	rz_core_print_hexdump_refs :: proc(core: ^Core, addr: u64, length: c.size_t, word_size: c.int) -> cstring ---
 }

@@ -9,11 +9,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_clippy_print :: proc(core: ^Core, message: cstring) ---
-}
-
 // Mirrors RZ_FORTUNES of rz_userconf.h.
 @(private = "file")
 RZ_FORTUNES :: #config(RZ_FORTUNES, "share/rizin/fortunes")

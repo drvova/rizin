@@ -50,19 +50,19 @@ static bool parse_il_equal(const char *str, ut64 *idx) {
 }
 
 static const RzRegItem *parse_register(const RzCore *core, const char *str, ut64 *idx) {
-	char reg[256] = { 0 };
-	ut64 reg_idx = 0;
+	char reg[256];
 
 	skip_whitespace(str, idx);
 
-	while (isalnum(str[*idx]) || str[*idx] == '_') {
-		reg[reg_idx++] = str[*idx];
+	const char *name = str + *idx;
+	while (isalnum((ut8)str[*idx]) || str[*idx] == '_') {
 		(*idx)++;
 	}
-
-	if (reg_idx == 0) {
+	const size_t len = str + *idx - name;
+	if (len == 0 || len >= sizeof(reg)) {
 		return NULL;
 	}
+	rz_str_ncpy(reg, name, len + 1);
 
 	// Check if the register is correct for the given architecture.
 	RzReg *areg = rz_analysis_get_reg(core->analysis);
@@ -89,18 +89,16 @@ static bool parse_constant(const char *str, RZ_NONNULL ut64 *idx, ut64 *value) {
 		*idx += 2;
 	}
 
-	int num_idx = 0;
-	char num_str[256] = { 0 };
-	while (isdigit(str[*idx]) || (base == 16 && isxdigit(str[*idx]))) {
-		num_str[num_idx++] = str[*idx];
+	const char *digits = str + *idx;
+	while (isdigit((ut8)str[*idx]) || (base == 16 && isxdigit((ut8)str[*idx]))) {
 		(*idx)++;
 	}
 
-	if (num_idx == 0) {
+	if (str + *idx == digits) {
 		return false;
 	}
 
-	*value = strtoull(num_str, NULL, base);
+	*value = strtoull(digits, NULL, base);
 	if (neg) {
 		*value = -*value;
 	}
@@ -274,7 +272,9 @@ static bool parse_compound_op(const RzCore *core, const char *str, RzGadgetConst
 	// Now parse the constant after the operator
 	if (!inc_dec) {
 		constant_status = parse_constant(str, &idx, &const_value);
-		src_reg = parse_register(core, str, &idx);
+		if (!constant_status) {
+			src_reg = parse_register(core, str, &idx);
+		}
 	}
 
 	if (!constant_status && !src_reg && !is_compound_op) {
@@ -541,12 +541,8 @@ RZ_API RZ_OWN RzPVector /*<RzGadgetConstraint *>*/ *rz_core_gadget_constraint_ma
 		return NULL;
 	}
 	for (int i = 1; i < argc; i++) {
-		RzList *l = rz_str_split_duplist_n(argv[i], ",", 1, false);
+		RzList *l = rz_str_split_duplist(argv[i], ",", false);
 		if (!l) {
-			return constr_map;
-		}
-		const ut32 llen = rz_list_length(l);
-		if (!llen) {
 			return constr_map;
 		}
 		RzListIter *it;

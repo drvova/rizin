@@ -178,3 +178,51 @@ EXPECT=<<EOF
 41414142
 EOF
 RUN
+
+NAME=aessu and aessue
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx b80100000083c001e800000000c3
+aei
+aeim
+ar rip=0
+aessu 8
+ar rip
+ar rax
+ar rip=0
+aessue rip,0xd,==,$z
+ar rip
+EOF
+EXPECT=<<EOF
+rip = 0x0000000000000008
+rax = 0x0000000000000002
+rip = 0x000000000000000d
+EOF
+RUN
+
+NAME=aec and aeC without program counter
+FILE==
+ARGS=-a null
+CMDS=<<EOF
+aeC 1 2
+aec
+echo end
+EOF
+EXPECT=<<EOF
+end
+EOF
+RUN
+
+NAME=aef creates the emulator
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx c3
+af
+aef
+aef
+EOF
+EXPECT=<<EOF
+EOF
+RUN

@@ -96,3 +96,23 @@ void sym.mf_release_all();
 |           0x0021a75f      mov   rax, qword [rbx+0x18]
 EOF
 RUN
+
+NAME=axtl of an xref from code without function
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+ax 4 @ 0x100
+axtl @ 4
+EOF
+EXPECT=<<EOF
+;------------------------------------------
+(UNKNOWN)
+; Xref from: (unknown) @ 0x00000100
+            0x000000fa      add   byte [rax], al
+            0x000000fc      add   byte [rax], al
+            0x000000fe      add   byte [rax], al
+            0x00000100      add   byte [rax], al
+            0x00000102      add   byte [rax], al
+            0x00000104      add   byte [rax], al
+EOF
+RUN

@@ -545,22 +545,25 @@ RZ_API void rz_cmd_alias_free(RzCmd *cmd) {
 	cmd->aliases.count = 0;
 	RZ_FREE(cmd->aliases.keys);
 	RZ_FREE(cmd->aliases.values);
-	free(cmd->aliases.remote);
+	RZ_FREE(cmd->aliases.remote);
 }
 
 RZ_API bool rz_cmd_alias_del(RzCmd *cmd, const char *k) {
 	int i; // find
 	for (i = 0; i < cmd->aliases.count; i++) {
 		if (!k || !strcmp(k, cmd->aliases.keys[i])) {
-			RZ_FREE(cmd->aliases.values[i]);
+			free(cmd->aliases.values[i]);
+			free(cmd->aliases.keys[i]);
 			cmd->aliases.count--;
 			if (cmd->aliases.count > 0) {
 				if (i > 0) {
-					free(cmd->aliases.keys[i]);
 					cmd->aliases.keys[i] = cmd->aliases.keys[0];
-					free(cmd->aliases.values[i]);
 					cmd->aliases.values[i] = cmd->aliases.values[0];
+					cmd->aliases.remote[i] = cmd->aliases.remote[0];
 				}
+				memmove(cmd->aliases.remote,
+					cmd->aliases.remote + 1,
+					cmd->aliases.count * sizeof(int));
 				memmove(cmd->aliases.values,
 					cmd->aliases.values + 1,
 					cmd->aliases.count * sizeof(void *));
@@ -642,6 +645,9 @@ RZ_API char *rz_cmd_alias_get(RzCmd *cmd, const char *k, int remote) {
 
 RZ_API int rz_cmd_add(RzCmd *c, const char *cmd, RzCmdCb cb) {
 	int idx = (ut8)cmd[0];
+	if (idx >= RZ_ARRAY_SIZE(c->cmds)) {
+		return false;
+	}
 	RzCmdItem *item = c->cmds[idx];
 	if (!item) {
 		item = RZ_NEW0(RzCmdItem);
@@ -654,7 +660,9 @@ RZ_API int rz_cmd_add(RzCmd *c, const char *cmd, RzCmdCb cb) {
 
 RZ_API int rz_cmd_del(RzCmd *cmd, const char *command) {
 	int idx = (ut8)command[0];
-	RZ_FREE(cmd->cmds[idx]);
+	if (idx < RZ_ARRAY_SIZE(cmd->cmds)) {
+		RZ_FREE(cmd->cmds[idx]);
+	}
 	return 0;
 }
 
@@ -684,7 +692,8 @@ RZ_API int rz_cmd_call(RzCmd *cmd, const char *input) {
 			free(nstr);
 			return -1;
 		}
-		c = cmd->cmds[((ut8)input[0]) & 0xff];
+		ut8 idx = input[0];
+		c = idx < RZ_ARRAY_SIZE(cmd->cmds) ? cmd->cmds[idx] : NULL;
 		if (c && c->callback) {
 			const char *inp = (*input) ? input + 1 : "";
 			ret = c->callback(cmd->core, inp);
@@ -1961,7 +1970,10 @@ RZ_API bool rz_cmd_macro_add(RZ_NONNULL RzCmd *cmd, RZ_NONNULL const char *name,
 			goto err;
 		}
 	}
-	return ht_sp_insert(cmd->macros, macro->name, macro);
+	if (!ht_sp_insert(cmd->macros, macro->name, macro)) {
+		goto err;
+	}
+	return true;
 
 err:
 	macro_free(macro);
@@ -2076,12 +2088,14 @@ RZ_API RZ_OWN RzList /*<RzCmdMacro *>*/ *rz_cmd_macro_list(RZ_NONNULL RzCmd *cmd
 	return res;
 }
 
+// The code may redefine or remove the macro, which must not be used after the call.
 static RzCmdStatus macro_call(RzCmd *cmd, const RzCmdMacro *macro, const char **argv) {
 	char *code = rz_str_dup(macro->code);
-	char key[100];
 	size_t i;
 	for (i = 0; i < macro->nargs; i++) {
-		code = rz_str_replace(code, rz_strf(key, "${%s}", macro->args[i]), argv[i], true);
+		char *key = rz_str_newf("${%s}", macro->args[i]);
+		code = rz_str_replace(code, key, argv[i], true);
+		free(key);
 	}
 	RzCmdStatus res = rz_core_cmd_lines_rzshell(cmd->core, code);
 	if (cmd->has_cons) {
@@ -2153,6 +2167,7 @@ RZ_API RzCmdStatus rz_cmd_macro_call_multiple(RZ_NONNULL RzCmd *cmd, RZ_NONNULL 
 		return RZ_CMD_STATUS_INVALID;
 	}
 
+	const size_t nargs = macro->nargs;
 	RzCmdStatus res = RZ_CMD_STATUS_ERROR;
 	size_t j = 0;
 	do {
@@ -2160,7 +2175,14 @@ RZ_API RzCmdStatus rz_cmd_macro_call_multiple(RZ_NONNULL RzCmd *cmd, RZ_NONNULL 
 		if (res != RZ_CMD_STATUS_OK) {
 			break;
 		}
-		j += macro->nargs;
+		j += nargs;
+		if (j < nargv) {
+			macro = rz_cmd_macro_get(cmd, name);
+			if (!macro || macro->nargs != nargs) {
+				RZ_LOG_ERROR("Macro '%s' was removed or changed by its own code\n", name);
+				return RZ_CMD_STATUS_ERROR;
+			}
+		}
 	} while (j < nargv);
 	return res;
 }

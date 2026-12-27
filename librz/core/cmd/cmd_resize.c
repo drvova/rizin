@@ -3,12 +3,16 @@
 
 #include <string.h>
 #include <rz_core.h>
+#include "../core_private.h"
 
 static int rebase_helper(RzCore *core, ut64 oldbase, ut64 newbase) {
 	rz_debug_bp_rebase(core->dbg, oldbase, newbase);
 	rz_bin_set_baddr(core->bin, newbase);
 	rz_flag_move(core->flags, oldbase, newbase);
-	rz_core_bin_apply_all_info(core, rz_bin_cur(core->bin));
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (bf) {
+		rz_core_bin_apply_all_info(core, bf);
+	}
 	// TODO: rz_analysis_move :??
 	// TODO: differentiate analysis by map ranges (associated with files or memory maps)
 	return 0;
@@ -29,8 +33,11 @@ static RzCmdStatus resize_helper(RzCore *core, st64 delta) {
 	if (oldsize == -1) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_core_file_resize_delta(core, delta);
-	return RZ_CMD_STATUS_OK;
+	if (delta < 0 && -(ut64)delta > oldsize) {
+		RZ_LOG_ERROR("Cannot remove more than the %" PFMT64d " bytes of the file\n", oldsize);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return bool2status(rz_core_file_resize_delta(core, delta));
 }
 
 RZ_IPI RzCmdStatus rz_resize_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
@@ -47,7 +54,7 @@ RZ_IPI RzCmdStatus rz_resize_handler(RzCore *core, int argc, const char **argv, 
 			RZ_LOG_ERROR("Invalid new file size\n");
 			return RZ_CMD_STATUS_ERROR;
 		}
-		rz_core_file_resize(core, newsize);
+		return bool2status(rz_core_file_resize(core, newsize));
 	} else {
 		switch (state->mode) {
 		case RZ_OUTPUT_MODE_JSON: {

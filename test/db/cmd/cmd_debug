@@ -19,3 +19,11 @@ ERROR: core: Debugging is not enabled. Run 'ood' first.
 ERROR: core: Debugging is not enabled. Run 'ood' first.
 EOF
 RUN
+
+NAME=reason of the stop without a process
+FILE==
+CMDS=dij
+EXPECT=<<EOF
+{"stopreason":-1}
+EOF
+RUN
