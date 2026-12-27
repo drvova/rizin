@@ -13,12 +13,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cmd_search.c
-	rz_core_search_preludes :: proc(core: ^Core, logs: c.bool) -> c.int ---
-}
-
 @(private = "file")
 Analysis_Run :: struct {
 	core:            ^Core,
