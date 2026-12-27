@@ -101,6 +101,18 @@ static bool test_environment(void) {
 	mu_end;
 }
 
+static bool test_strings_rule(void) {
+	RzCore *core = core_new();
+	mu_assert_notnull(core, "core");
+	const ut64 rules = core->bin->filter_rules;
+	rz_config_set(core->config, "bin.strings", "false");
+	mu_assert_eq(core->bin->filter_rules, rules & ~(ut64)RZ_BIN_REQ_STRINGS, "all rules except strings are kept");
+	rz_config_set(core->config, "bin.strings", "true");
+	mu_assert_eq(core->bin->filter_rules, rules | RZ_BIN_REQ_STRINGS, "with strings");
+	rz_core_free(core);
+	mu_end;
+}
+
 /**
  * Adding a variable moves the others, so the options must not end up at another one.
  */
@@ -127,6 +139,7 @@ static bool all_tests(void) {
 	mu_run_test(test_borrowed_values);
 	mu_run_test(test_spaces);
 	mu_run_test(test_environment);
+	mu_run_test(test_strings_rule);
 	mu_run_test(test_asm_options);
 	return tests_passed != tests_run;
 }

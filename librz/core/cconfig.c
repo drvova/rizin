@@ -2384,7 +2384,7 @@ static bool cb_binhashesdefault(void *user, void *data) {
 }
 
 static bool cb_binstrings(void *user, void *data) {
-	const ut32 req = RZ_BIN_REQ_STRINGS;
+	const ut64 req = RZ_BIN_REQ_STRINGS;
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
 	if (node->i_value) {
