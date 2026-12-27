@@ -701,19 +701,28 @@ RZ_IPI RzCmdStatus rz_open_binary_list_ascii_handler(RzCore *core, int argc, con
 	return RZ_CMD_STATUS_OK;
 }
 
+static bool load_binary(RzCore *core, int fd, ut64 loadaddr) {
+	RzBinOptions opt;
+	rz_core_bin_options_init(core, &opt, fd, core->offset, loadaddr);
+	RzBinFile *bf = rz_bin_open_io(core->bin, &opt);
+	if (!bf) {
+		return false;
+	}
+	rz_core_bin_apply_all_info(core, bf);
+	return true;
+}
+
 RZ_IPI RzCmdStatus rz_open_binary_add_handler(RzCore *core, int argc, const char **argv) {
 	ut64 loadaddr = rz_num_math(core->num, argv[1]);
 	int fd = rz_io_fd_get_current(core->io);
-	RzIODesc *desc = rz_io_desc_get(core->io, fd);
-	if (!desc) {
+	if (!rz_io_desc_get(core->io, fd)) {
 		RZ_LOG_ERROR("Could not determine any opened file with fd %d\n", fd);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	RzBinOptions opt;
-	opt.sz = 1024 * 1024 * 1;
-	rz_core_bin_options_init(core, &opt, desc->fd, core->offset, loadaddr);
-	RzBinFile *bf = rz_bin_open_io(core->bin, &opt);
-	rz_core_bin_apply_all_info(core, bf);
+	if (!load_binary(core, fd, loadaddr)) {
+		RZ_LOG_ERROR("Could not load the binary of fd %d\n", fd);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -740,19 +749,19 @@ RZ_IPI RzCmdStatus rz_open_binary_file_handler(RzCore *core, int argc, const cha
 		rz_list_free(ofiles);
 	}
 
+	RzCmdStatus res = RZ_CMD_STATUS_OK;
 	void *_fd;
 	rz_list_foreach (files, iter, _fd) {
-		RzBinOptions opt;
-		int fd = (size_t)_fd;
-		rz_core_bin_options_init(core, &opt, fd, core->offset, 0);
-		RzBinFile *bf = rz_bin_open_io(core->bin, &opt);
-		rz_core_bin_apply_all_info(core, bf);
+		if (!load_binary(core, (size_t)_fd, 0) && opened) {
+			RZ_LOG_ERROR("Could not load the binary of %s\n", argv[1]);
+			res = RZ_CMD_STATUS_ERROR;
+		}
 	}
 	rz_list_free(files);
 
 	rz_io_desc_close(opened);
 	rz_io_use_fd(core->io, saved_fd);
-	return RZ_CMD_STATUS_OK;
+	return res;
 }
 
 static inline bool xtr_selection_matches(RzList /*<const char *>*/ *selection, const RzBinXtrMetadata *metadata) {
@@ -830,16 +839,24 @@ RZ_IPI RzCmdStatus rz_open_binary_reload_handler(RzCore *core, int argc, const c
 	return RZ_CMD_STATUS_OK;
 }
 
+static RzCmdStatus open_file(RzCore *core, const char *file, ut64 addr, int perms, bool write_mode) {
+	if (RZ_STR_ISEMPTY(file)) {
+		RZ_LOG_ERROR("Cannot open empty file name\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return bool2status(rz_core_file_open_load(core, file, addr, perms, write_mode));
+}
+
 RZ_IPI RzCmdStatus rz_open_handler(RzCore *core, int argc, const char **argv) {
 	ut64 addr = argc > 2 ? rz_num_math(core->num, argv[2]) : 0;
 	int perms = argc > 3 ? rz_str_rwx(argv[3]) : RZ_PERM_R;
-	return bool2status(rz_core_file_open_load(core, argv[1], addr, perms, false));
+	return open_file(core, argv[1], addr, perms, false);
 }
 
 RZ_IPI RzCmdStatus rz_open_write_handler(RzCore *core, int argc, const char **argv) {
 	ut64 addr = argc > 2 ? rz_num_math(core->num, argv[2]) : 0;
 	int perms = argc > 3 ? rz_str_rwx(argv[3]) : RZ_PERM_RW;
-	return bool2status(rz_core_file_open_load(core, argv[1], addr, perms, true));
+	return open_file(core, argv[1], addr, perms, true);
 }
 
 RZ_IPI RzCmdStatus rz_open_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
@@ -897,10 +914,25 @@ RZ_IPI RzCmdStatus rz_open_show_current_handler(RzCore *core, int argc, const ch
 	return RZ_CMD_STATUS_OK;
 }
 
+/**
+ * \brief Whether \p fd is a file made of the content of \p source, like one with patched relocations.
+ *
+ * Such a file reads from the fd of the binary, so it would read from itself after an exchange.
+ */
+static bool is_derived_file(RzCore *core, int fd, int source) {
+	RzIODesc *desc = rz_io_desc_get(core->io, fd);
+	if (!desc || !desc->uri || !rz_str_startswith(desc->uri, "vfile://") || rz_str_endswith(desc->uri, "/reloc-targets")) {
+		return false;
+	}
+	RzBinFile *bf = rz_bin_file_find_by_id(core->bin, (ut32)strtoul(desc->uri + strlen("vfile://"), NULL, 10));
+	return bf && bf->fd == source;
+}
+
 RZ_IPI RzCmdStatus rz_open_exchange_handler(RzCore *core, int argc, const char **argv) {
 	int fd = (int)rz_num_math(NULL, argv[1]);
 	int fdx = (int)rz_num_math(NULL, argv[2]);
-	if (fdx == -1 || fd == -1 || fdx == fd || !rz_io_desc_exchange(core->io, fd, fdx)) {
+	if (fdx == -1 || fd == -1 || fdx == fd || is_derived_file(core, fd, fdx) || is_derived_file(core, fdx, fd) ||
+		!rz_io_desc_exchange(core->io, fd, fdx)) {
 		RZ_LOG_ERROR("Could not exchange file descriptor %d and %d.\n", fd, fdx);
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -941,7 +973,7 @@ RZ_IPI RzCmdStatus rz_open_core_file_handler(RzCore *core, int argc, const char 
 
 RZ_IPI RzCmdStatus rz_open_malloc_handler(RzCore *core, int argc, const char **argv) {
 	int len = (int)rz_num_math(core->num, argv[1]);
-	if (len < 0) {
+	if (len <= 0) {
 		RZ_LOG_ERROR("Invalid length %d.\n", len);
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -949,6 +981,10 @@ RZ_IPI RzCmdStatus rz_open_malloc_handler(RzCore *core, int argc, const char **a
 }
 
 static RzCmdStatus open_nobin_file(RzCore *core, const char *uri, ut64 addr, int perms) {
+	if (RZ_STR_ISEMPTY(uri)) {
+		RZ_LOG_ERROR("Cannot open empty file name\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
 	if (!strcmp(uri, "=")) {
 		uri = "malloc://512";
 	}

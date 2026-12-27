@@ -1236,3 +1236,64 @@ EXPECT_ERR=<<EOF
 ERROR: Could not exchange file descriptor 3 and 99.
 EOF
 RUN
+
+NAME=ox with the patched relocations of the file
+FILE=bins/mil_std_1750/sample_coff.bin
+CMDS=<<EOF
+ox 3 4
+_s
+ox 4 3
+_s
+om 3 4
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+OK
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Could not exchange file descriptor 3 and 4.
+ERROR: Could not exchange file descriptor 4 and 3.
+EOF
+RUN
+
+NAME=o and on with an empty name
+FILE==
+CMDS=<<EOF
+o ""
+_s
+o+ ""
+_s
+on ""
+_s
+on+ ""
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot open empty file name
+ERROR: Cannot open empty file name
+ERROR: Cannot open empty file name
+ERROR: Cannot open empty file name
+EOF
+RUN
+
+NAME=oC without a length
+FILE=malloc://64
+CMDS=<<EOF
+oC 0
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Invalid length 0.
+EOF
+RUN
