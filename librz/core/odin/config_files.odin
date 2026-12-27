@@ -10,25 +10,27 @@ import util "rz:util/odin"
 // all in its directory rizinrc.d.
 @(export)
 rz_core_parse_rizinrc :: proc "c" (core: ^Core) {
+	// The scripts can change the environment, but not whether this logs their names.
+	has_log := bool(util.rz_sys_getenv_as_bool("RZ_DEBUG", false))
 	path := cstring(util.rz_sys_getenv("RZ_RCFILE"))
 	if util.str_is_empty(path) {
 		util.free(rawptr(path))
 		path = cstring(util.rz_path_home_rc())
 	}
-	run_file(core, path, path)
+	run_file(core, path, path, has_log)
 	util.free(rawptr(path))
 
 	path = cstring(util.rz_path_home_config_rc())
-	run_file(core, path, path)
+	run_file(core, path, path, has_log)
 	util.free(rawptr(path))
 
 	path = cstring(util.rz_path_home_config_rcdir())
-	run_directory(core, path)
+	run_directory(core, path, has_log)
 	util.free(rawptr(path))
 }
 
 @(private = "file")
-run_directory :: proc "contextless" (core: ^Core, directory: cstring) {
+run_directory :: proc "contextless" (core: ^Core, directory: cstring, has_log: bool) {
 	if directory == nil || !util.rz_file_is_directory(directory) {
 		return
 	}
@@ -42,18 +44,18 @@ run_directory :: proc "contextless" (core: ^Core, directory: cstring) {
 			continue
 		}
 		path := util.rz_str_newf("%s/%s", directory, cstring(item.val))
-		run_file(core, path, directory)
+		run_file(core, path, directory, has_log)
 		util.free(rawptr(path))
 	}
 }
 
 // Does nothing if there is no such file. The source is only for the message.
 @(private = "file")
-run_file :: proc "contextless" (core: ^Core, path, source: cstring) {
+run_file :: proc "contextless" (core: ^Core, path, source: cstring, has_log: bool) {
 	if path == nil || !util.rz_file_is_regular(path) {
 		return
 	}
-	if util.rz_sys_getenv_as_bool("RZ_DEBUG", false) {
+	if has_log {
 		util.rz_log(#procedure, #file, #line, .Info, nil, "USER CONFIG loaded from %s\n", source)
 	}
 	rz_core_cmd_file(core, path)

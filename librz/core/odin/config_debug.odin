@@ -322,7 +322,7 @@ set_dbg_aftersyscall :: proc "c" (user, data: rawptr) -> c.bool {
 	return true
 }
 
-// The debugger borrows the value of the variable.
+// Other values are accepted, but do not change the parser of the debugger.
 @(private)
 set_dbg_malloc :: proc "c" (user, data: rawptr) -> c.bool {
 	core := (^Core)(user)
@@ -330,8 +330,10 @@ set_dbg_malloc :: proc "c" (user, data: rawptr) -> c.bool {
 		return true
 	}
 	switch node_text(data) {
-	case "jemalloc", "glibc":
-		core.dbg.malloc = node_text(data)
+	case "jemalloc":
+		core.dbg.malloc = "jemalloc"
+	case "glibc":
+		core.dbg.malloc = "glibc"
 	}
 	return true
 }

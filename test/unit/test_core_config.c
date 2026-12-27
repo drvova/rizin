@@ -136,6 +136,67 @@ static bool test_asm_options(void) {
 	mu_end;
 }
 
+#if __UNIX__
+static size_t logged_scripts;
+
+static void count_logged_scripts(const char *output, const char *funcname, const char *filename, ut32 lineno, RzLogLevel level, const char *tag, const char *fmtstr, ...) {
+	if (strstr(output, "USER CONFIG loaded from")) {
+		logged_scripts++;
+	}
+}
+
+/**
+ * Whether the names of the scripts are logged does not change while they run.
+ */
+static bool test_scripts_of_the_user(void) {
+	RzCore *core = core_new();
+	mu_assert_notnull(core, "core");
+	char *home = rz_file_temp("rz_home");
+	char *old_home = rz_sys_getenv("HOME");
+	mu_assert_true(rz_sys_mkdir(home), "home directory");
+	rz_sys_setenv("HOME", home);
+	rz_sys_setenv("RZ_RCFILE", NULL);
+	rz_sys_setenv("RZ_DEBUG", NULL);
+	char *first = rz_path_home_rc();
+	char *second = rz_path_home_config_rc();
+	char *directory = rz_file_dirname(second);
+	mu_assert_true(rz_sys_mkdirp(directory), "directory of the second script");
+	const char *script = "env RZ_DEBUG=true\ne zoom.byte=p\n";
+	mu_assert_true(rz_file_dump(first, (const ut8 *)script, strlen(script), false), "first script");
+	script = "e hex.cols=24\n";
+	mu_assert_true(rz_file_dump(second, (const ut8 *)script, strlen(script), false), "second script");
+
+	rz_log_set_level(RZ_LOGLVL_INFO);
+	rz_log_add_callback(count_logged_scripts);
+	logged_scripts = 0;
+	rz_core_parse_rizinrc(core);
+	mu_assert_eq(logged_scripts, 0, "RZ_DEBUG was not set at the start");
+	mu_assert_streq(rz_config_get(core->config, "zoom.byte"), "p", "the first script ran");
+	mu_assert_eq(rz_config_get_i(core->config, "hex.cols"), 24, "the second script ran");
+	rz_core_parse_rizinrc(core);
+	mu_assert_eq(logged_scripts, 2, "RZ_DEBUG was set at the start");
+
+	rz_log_del_callback(count_logged_scripts);
+	rz_log_set_level(RZ_DEFAULT_LOGLVL);
+	rz_sys_setenv("RZ_DEBUG", NULL);
+	rz_sys_setenv("HOME", old_home);
+	char *parent = rz_file_dirname(directory);
+	rz_file_rm(second);
+	rz_file_rm(directory);
+	rz_file_rm(parent);
+	rz_file_rm(first);
+	mu_assert_true(rz_file_rm(home), "nothing else was created");
+	free(parent);
+	free(directory);
+	free(second);
+	free(first);
+	free(old_home);
+	free(home);
+	rz_core_free(core);
+	mu_end;
+}
+#endif
+
 static bool all_tests(void) {
 	mu_run_test(test_diff_sort);
 	mu_run_test(test_borrowed_values);
@@ -143,6 +204,9 @@ static bool all_tests(void) {
 	mu_run_test(test_environment);
 	mu_run_test(test_strings_rule);
 	mu_run_test(test_asm_options);
+#if __UNIX__
+	mu_run_test(test_scripts_of_the_user);
+#endif
 	return tests_passed != tests_run;
 }
 

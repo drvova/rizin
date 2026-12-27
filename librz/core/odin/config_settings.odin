@@ -35,7 +35,7 @@ Setting :: struct {
 	value:           cstring,
 	// The value of an integer
 	number:          i64,
-	// Creates the value if value is nil. The result is owned, nil leaves out the variable.
+	// Creates the value if value is nil. The result is owned. If it is nil, a config.Variable is left out.
 	compute:         proc "contextless" (core: ^Core) -> cstring,
 	// The variable of the environment which overrides the default, if any
 	environment:     cstring,

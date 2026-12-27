@@ -19,8 +19,6 @@ MAGIC_DIRECTORY :: DATA_DIRECTORY + "/magic"
 @(private = "file")
 PROJECTS_DIRECTORY :: DATA_DIRECTORY + "/projects"
 @(private = "file")
-PLUGINS_DIRECTORY :: #config(RZ_PLUGINS, "lib/rizin/plugins")
-@(private = "file")
 WWW_DIRECTORY :: #config(RZ_WWWROOT, "share/rizin/www")
 
 @(private = "file")
