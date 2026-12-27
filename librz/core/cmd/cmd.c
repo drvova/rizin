@@ -1744,9 +1744,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(tmp_nthi_op) {
 
 	ut64 orig_offset = state->core->offset;
 	int index = rz_num_math(core->num, arg_str);
-	if (rz_core_seek_bb_instruction(core, index)) {
-		core->tmpseek = true;
-	}
+	rz_core_seek_bb_instruction(core, index);
 
 	TSNode next = tmp_get_next_node(node);
 	RzCmdStatus res = handle_ts_stmt_tmpseek(state, next);

@@ -374,6 +374,20 @@ static bool test_cmd_substitution(void) {
 	mu_end;
 }
 
+static bool test_cmd_tmpseek(void) {
+	RzCore *core = rz_core_new();
+	RzAnalysisFunction *function = rz_analysis_create_function(core->analysis, "f", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *block = rz_analysis_create_block(core->analysis, 0, 4);
+	block->ninstr = 2;
+	rz_analysis_block_set_op_offset(block, 1, 2);
+	rz_analysis_function_add_block(function, block);
+	rz_analysis_block_unref(block);
+	mu_assert_eq(rz_core_cmd0(core, "s @B:1"), 0, "run a command at the second instruction");
+	mu_assert_false(core->tmpseek, "the seek of @B: is over");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_cmd_str_pipe(void) {
 	RzCore *core = rz_core_new();
 	int before = dup(0);
@@ -1079,6 +1093,7 @@ int all_tests() {
 	mu_run_test(test_cmd_redirect_interactive);
 	mu_run_test(test_cmd_buffer);
 	mu_run_test(test_cmd_substitution);
+	mu_run_test(test_cmd_tmpseek);
 	mu_run_test(test_cmd_str_pipe);
 	mu_run_test(test_class_vtable_lookup);
 	mu_run_test(test_disasm_until_ret_json);
