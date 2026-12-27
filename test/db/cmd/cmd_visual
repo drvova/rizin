@@ -800,6 +800,21 @@ DONE
 EOF
 RUN
 
+NAME=Visual config: a command replaces the configuration
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+< bejj\r:e-\n qqq; V
+EOF
+REGEXP_FILTER_OUT=([[]EvalSpace[ ]<[ ]Variables:[ ][a-z.]+[]])
+EXPECT=<<EOF
+[EvalSpace < Variables: basefind.alignment]
+[EvalSpace < Variables: basefind.alignment]
+[EvalSpace < Variables: basefind.alignment]
+[EvalSpace < Variables: basefind.alignment]
+EOF
+RUN
+
 NAME=Visual prompts while the visual mode runs: diff range, cursor position and name of a tab
 FILE=malloc://512
 CMDS=<<EOF

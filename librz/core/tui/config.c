@@ -13,9 +13,9 @@
 #include <cmd_descs.h>
 
 typedef struct config_visual_ctx {
-	const char *fs;
-	const char *fs2;
-	const char *desc;
+	char *fs; ///< Copy, because commands can replace the configuration
+	const char *fs2; ///< Of the configuration, only valid until the next command
+	const char *desc; ///< Same as fs2
 	int i;
 	int j;
 	int hit;
@@ -113,7 +113,8 @@ static bool core_visual_config_flag_space(const RzConfigEntry *entry, void *user
 	const char *name = rz_config_entry_get_name(entry);
 
 	if (ctx->option == ctx->i) {
-		ctx->fs = name;
+		free(ctx->fs);
+		ctx->fs = rz_str_dup(name);
 	}
 	if (!ctx->old[0]) {
 		rz_str_ccpy(ctx->old, name, '.');
@@ -189,6 +190,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			break;
 		case 1: // flag selection
 			rz_cons_printf(core->cons, "[EvalSpace < Variables: %s]\n\n", ctx.fs);
+			ctx.fs2 = NULL;
 			ctx.hit = 0;
 			ctx.j = ctx.i = 0;
 			rz_config_iterate_over(core->config, core_visual_config_flag_selection, &ctx);
@@ -212,7 +214,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 		rz_cons_visual_flush(core->cons);
 		ch = rz_cons_readchar(core->cons);
 		if (ch == 4 || ch == -1) {
-			return;
+			goto beach;
 		}
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch); // get ESC+char, return 'hjkl' char
 
@@ -232,7 +234,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 		case 'Q':
 		case 'q':
 			if (ctx.menu <= 0) {
-				return;
+				goto beach;
 			}
 			ctx.menu--;
 			ctx.option = ctx._option;
@@ -298,4 +300,6 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			continue;
 		}
 	}
+beach:
+	free(ctx.fs);
 }
