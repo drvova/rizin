@@ -904,6 +904,47 @@ RZ_IPI RzCmdStatus rz_regs_prev_handler(RzCore *core, RzReg *reg, int argc, cons
 	return r;
 }
 
+/// Parse a float in the format of a register with \p bits bits, NULL if there is none or no number in \p text
+static RzFloat *parse_float(const char *text, int bits) {
+	bool parsed = false;
+	RzFloat *result = NULL;
+	switch (bits) {
+	case 32: {
+		float val = 0;
+		parsed = sscanf(text, "%f", &val) == 1;
+		result = parsed ? rz_float_new_from_f32(val) : NULL;
+		break;
+	}
+	case 64: {
+		double val = 0;
+		parsed = sscanf(text, "%lf", &val) == 1;
+		result = parsed ? rz_float_new_from_f64(val) : NULL;
+		break;
+	}
+	case 80:
+	case 128: {
+#if __windows__
+		double val = 0;
+		parsed = sscanf(text, "%lf", &val) == 1;
+#else
+		long double val = 0;
+		parsed = sscanf(text, "%Lf", &val) == 1;
+#endif
+		if (parsed) {
+			result = bits == 80 ? rz_float_new_from_f80(val) : rz_float_new_from_f128(val);
+		}
+		break;
+	}
+	default:
+		RZ_LOG_ERROR("core: no float has %d bits\n", bits);
+		return NULL;
+	}
+	if (!parsed) {
+		RZ_LOG_ERROR("core: invalid number '%s'\n", text);
+	}
+	return result;
+}
+
 RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb, int argc, const char **argv) {
 	// TODO: everything here needs to be rewritten. It was taken from the old "drf" command.
 	bool failed;
@@ -939,35 +980,7 @@ RZ_IPI RzCmdStatus rz_regs_fpu_handler(RzCore *core, RzReg *reg, RzCmdRegSync sy
 	RzRegItem *item = rz_reg_get(reg, name, -1);
 	if (item) {
 		if (eq) {
-			long double val = 0.0f;
-#if __windows__
-			double dval = 0.0f;
-			const bool parsed = sscanf(eq, "%lf", &dval) == 1;
-			val = dval;
-#else
-			const bool parsed = sscanf(eq, "%Lf", &val) == 1;
-#endif
-			if (!parsed) {
-				RZ_LOG_ERROR("core: invalid number '%s'\n", eq);
-				goto error;
-			}
-			RzFloat *fnum = NULL;
-			switch (item->size) {
-			case 32:
-				fnum = rz_float_new_from_f32(val);
-				break;
-			case 64:
-				fnum = rz_float_new_from_f64(val);
-				break;
-			case 80:
-				fnum = rz_float_new_from_f80(val);
-				break;
-			case 128:
-				fnum = rz_float_new_from_f128(val);
-				break;
-			default:
-				goto error;
-			}
+			RzFloat *fnum = parse_float(eq, item->size);
 			if (!fnum) {
 				goto error;
 			}

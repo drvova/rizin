@@ -52,6 +52,10 @@ _s
 arF xmm0h
 arF st1=-2.25
 arF st1
+arF eax=1.0000000596046447753907
+ar eax
+arF ax=1
+_s
 arF nothing
 _s
 EOF
@@ -62,6 +66,8 @@ OK
 ERROR
 1.5
 -2.25
+eax = 0x3f800001
+ERROR
 ERROR
 EOF
 RUN
