@@ -166,8 +166,13 @@ static const char *menus_Help[] = {
 	NULL
 };
 
-static const char *entropy_rotate[] = {
-	"", "2", "b", "c", "d", "e", "F", "i", "j", "m", "p", "s", "z", "0",
+static const char *entropy_v_rotate[] = {
+	"", "2", "c", "d", "e", "F", "i", "j", "m", "p", "s", "z", "0",
+	NULL
+};
+
+static const char *entropy_h_rotate[] = {
+	"", "c", "e", "F", "i", "j", "m", "p", "s", "z", "0",
 	NULL
 };
 
@@ -177,7 +182,7 @@ static const char *hexdump_rotate[] = {
 };
 
 static const char *register_rotate[] = {
-	"", "=", "r", "??", "C", "i", "o",
+	"", "=", "r", "??", "i", "o",
 	NULL
 };
 
@@ -3079,24 +3084,22 @@ void __set_dcb(RzCore *core, RzPanel *p) {
 }
 
 struct set_rcb_ctx {
-	RzPanelsTab *tab;
 	RzPanel *p;
+	size_t len; ///< of the longest command which matched, p= is also the start of p==
 };
 
 static bool set_rotateCb_cb(void *user, const char *k, const void *v) {
 	struct set_rcb_ctx *ctx = (struct set_rcb_ctx *)user;
-	if (!__check_panel_type(ctx->p, k)) {
-		return true;
+	const size_t len = strlen(k);
+	if (len > ctx->len && __check_panel_type(ctx->p, k)) {
+		ctx->p->model->rotateCb = (RzPanelRotateCallback)v;
+		ctx->len = len;
 	}
-	ctx->p->model->rotateCb = (RzPanelRotateCallback)v;
-	return false;
+	return true;
 }
 
 void __set_rcb(RzPanelsTab *tab, RzPanel *p) {
-	struct set_rcb_ctx ctx = {
-		.tab = tab,
-		.p = p
-	};
+	struct set_rcb_ctx ctx = { .p = p };
 	ht_sp_foreach(tab->rotate_db, set_rotateCb_cb, &ctx);
 }
 
@@ -6104,12 +6107,12 @@ void __rotate_panel_cmds(RzCore *core, const char **cmds, const int cmdslen, con
 
 void __rotate_entropy_v_cb(void *user, bool rev) {
 	RzCore *core = (RzCore *)user;
-	__rotate_panel_cmds(core, entropy_rotate, COUNT(entropy_rotate), "p=", rev);
+	__rotate_panel_cmds(core, entropy_v_rotate, COUNT(entropy_v_rotate), "p=", rev);
 }
 
 void __rotate_entropy_h_cb(void *user, bool rev) {
 	RzCore *core = (RzCore *)user;
-	__rotate_panel_cmds(core, entropy_rotate, COUNT(entropy_rotate), "p==", rev);
+	__rotate_panel_cmds(core, entropy_h_rotate, COUNT(entropy_h_rotate), "p==", rev);
 }
 
 void __rotate_hexdump_cb(void *user, bool rev) {

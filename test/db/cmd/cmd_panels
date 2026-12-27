@@ -361,6 +361,43 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=panels: rotate the entropy and the registers
+FILE=bins/elf/ls
+CMDS=<<EOF
+e log.level=3
+e scr.interactive=true
+e scr.color=0
+e scr.columns=160
+e scr.rows=14
+< ep\x3d\x3de\x20100\niiiiiiiiiiiep\x3de\x20100\niiiiiiiiiiiiiQ; v
+EOF
+REGEXP_FILTER_OUT=((?:Command.*exist)|\((?:p=+\w* 100)\)|%% ar\w)
+EXPECT=<<EOF
+(p==c 100)
+(p==F 100)
+(p==i 100)
+(p==j 100)
+(p==m 100)
+(p==p 100)
+(p==s 100)
+(p==z 100)
+(p==0 100)
+(p== 100)
+(p=2 100)
+(p=c 100)
+(p=d 100)
+(p=F 100)
+(p=i 100)
+(p=j 100)
+(p=m 100)
+(p=p 100)
+(p=s 100)
+(p=z 100)
+(p=0 100)
+(p= 100)
+EOF
+RUN
+
 NAME=panels: no more than nine panels
 FILE=bins/elf/ls
 CMDS=<<EOF
