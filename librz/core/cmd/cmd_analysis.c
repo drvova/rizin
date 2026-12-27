@@ -5910,10 +5910,8 @@ static RzVector /*<ut64>*/ *get_xrefs(RzAnalysisBlock *block) {
 	if (!set) {
 		return NULL;
 	}
-	size_t i;
-	for (i = 0; i < block->ninstr; i++) {
-		ut64 ia = block->addr + block->op_pos[i];
-		RzList *xrefs = rz_analysis_xrefs_get_to(block->analysis, ia);
+	for (size_t i = 0; i < block->ninstr; i++) {
+		RzList *xrefs = rz_analysis_xrefs_get_to(block->analysis, rz_analysis_block_get_op_addr(block, i));
 		rz_list_foreach (xrefs, iter, xref) {
 			if (!rz_vector_contains(set, &xref->from)) {
 				rz_vector_push(set, &xref->from);

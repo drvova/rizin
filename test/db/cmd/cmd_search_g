@@ -47,3 +47,17 @@ pdb @@= 0x08048380 0x08048389 0x08048310 0x0804831f 0x08048328 0x08048339
 EOF
 RUN
 
+
+NAME=/gg follows a call at the start of a block once
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx e80b000000c3
+wx c3 @ 0x10
+af
+/gg 0 0x10
+EOF
+EXPECT=<<EOF
+pdb @@= 0x00000000 0x00000010 
+EOF
+RUN

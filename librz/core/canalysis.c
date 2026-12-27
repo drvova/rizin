@@ -3330,8 +3330,8 @@ static bool analPaths(RzCoreAnalPaths *p, RzAnalysisBlock *cur, int depth, PJ *p
 	rz_list_append(p->path, cur);
 	depth = depth ? depth - 1 : 0;
 	bool more = analPathFollow(p, cur->jump, depth, pj) && analPathFollow(p, cur->fail, depth, pj);
-	for (int i = 0; more && p->followCalls && i < cur->op_pos_size; i++) {
-		ut64 addr = cur->addr + cur->op_pos[i];
+	for (int i = 0; more && p->followCalls && i < cur->ninstr; i++) {
+		ut64 addr = rz_analysis_block_get_op_addr(cur, i);
 		RzAnalysisOp *op = rz_core_analysis_op(p->core, addr, RZ_ANALYSIS_OP_MASK_BASIC);
 		if (op && op->type == RZ_ANALYSIS_OP_TYPE_CALL) {
 			more = analPathFollow(p, op->jump, depth, pj);

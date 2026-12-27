@@ -70,12 +70,9 @@ follow_path_calls :: proc "contextless" (
 	block: ^arch.Analysis_Block,
 	depth: c.int,
 ) -> bool {
-	for i in 0 ..< block.op_pos_size {
-		op := rz_core_analysis_op(
-			printer.core,
-			block.addr + u64(block.op_pos[i]),
-			arch.OP_MASK_BASIC,
-		)
+	for i in 0 ..< block.ninstr {
+		addr := arch.rz_analysis_block_get_op_addr(block, c.size_t(i))
+		op := rz_core_analysis_op(printer.core, addr, arch.OP_MASK_BASIC)
 		is_call := op != nil && op.type == arch.OP_TYPE_CALL
 		target := op.jump if is_call else max(u64)
 		arch.rz_analysis_op_free(op)
