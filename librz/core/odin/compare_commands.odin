@@ -181,8 +181,9 @@ rz_cmd_cmp_addr_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	addr := address_argument(core, argv[1])
+	// The address is the last one so that $? has its value
 	size := u32(util.rz_num_math_ut64(core.num, argv[2]))
+	addr := address_argument(core, argv[1])
 	return print_comparison(core, rz_core_cmp_mem_mem(core, core.offset, addr, size), state)
 }
 
