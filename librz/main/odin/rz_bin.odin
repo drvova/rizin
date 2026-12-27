@@ -15,13 +15,6 @@ import demangler "rz:demangler/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_init :: proc(state: ^core.Command_Output, mode: core.Output_Mode, target: ^core.Core) -> c.bool ---
-	rz_cmd_state_output_fini :: proc(state: ^core.Command_Output) ---
-	rz_cmd_state_output_print :: proc(state: ^core.Command_Output, console: ^cons.Cons) ---
-}
-
 @(private = "file")
 NO_ADDRESS :: max(u64)
 
@@ -360,6 +353,7 @@ open_bin_file :: proc "contextless" (tool: ^Bin_Tool, descriptor: c.int) -> ^bin
 	}
 	// Without a known format it consists of plain bytes.
 	options.pluginname = "any"
+	log_tool_message(.Info, "Treating input file as a binary file...\n")
 	return binary.rz_bin_open(tool.bin, tool.path, &options)
 }
 

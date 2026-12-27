@@ -4,7 +4,6 @@
 // rizin: opening stdin, files, programs to debug and what other debuggers serve.
 package rz_main
 
-import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
 import "core:sys/posix"
@@ -18,20 +17,11 @@ import io "rz:io/odin"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
-// Counterpart of RZ_LOG_WARN.
-@(private = "file")
-log_tool_warning :: proc "c" (format: cstring, #c_vararg args: ..any) {
-	arguments: c.va_list
-	intrinsics.c_va_start(&arguments, args)
-	defer intrinsics.c_va_end(&arguments)
-	util.rz_vlog("rz_main", #file, #line, .Warn, nil, nil, format, util.va_list_argument(&arguments))
-}
-
 // Replaces stdin, which was read, by the terminal.
 @(private = "file")
 reopen_terminal :: proc "contextless" (console: ^cons.Cons) {
 	if libc.freopen("/dev/tty", "r", libc.stdin) == nil {
-		log_tool_warning("Cannot open /dev/tty: %s\n", libc.strerror(libc.errno()^))
+		log_tool_message(.Warn, "Cannot open /dev/tty: %s\n", libc.strerror(libc.errno()^))
 	}
 	// Many parts of the core have a pointer to the console, so it can't be replaced. It
 	// only knows the modes of the previous stdin.

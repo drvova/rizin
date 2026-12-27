@@ -8,7 +8,16 @@ package rz_main
 import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
+import cons "rz:cons/odin"
+import core "rz:core/odin"
 import util "rz:util/odin"
+
+@(default_calling_convention = "c")
+foreign _ {
+	rz_cmd_state_output_init :: proc(state: ^core.Command_Output, mode: core.Output_Mode, target: ^core.Core) -> c.bool ---
+	rz_cmd_state_output_fini :: proc(state: ^core.Command_Output) ---
+	rz_cmd_state_output_print :: proc(state: ^core.Command_Output, console: ^cons.Cons) ---
+}
 
 // Mirrors Color_CYAN of rz_cons.h, in which the help prints its titles.
 TITLE_COLOR :: "\x1b[36m"
@@ -36,6 +45,14 @@ log_tool_error :: proc "c" (format: cstring, #c_vararg args: ..any) {
 	intrinsics.c_va_start(&arguments, args)
 	defer intrinsics.c_va_end(&arguments)
 	util.rz_vlog("rz_main", #file, #line, .Error, nil, nil, format, util.va_list_argument(&arguments))
+}
+
+// Counterpart of the other RZ_LOG_* macros.
+log_tool_message :: proc "c" (level: util.Log_Level, format: cstring, #c_vararg args: ..any) {
+	arguments: c.va_list
+	intrinsics.c_va_start(&arguments, args)
+	defer intrinsics.c_va_end(&arguments)
+	util.rz_vlog("rz_main", #file, #line, level, nil, nil, format, util.va_list_argument(&arguments))
 }
 
 // Returns the exit code.

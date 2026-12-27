@@ -15,13 +15,6 @@ import core "rz:core/odin"
 import syscall "rz:syscall/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_init :: proc(state: ^core.Command_Output, mode: core.Output_Mode, target: ^core.Core) -> c.bool ---
-	rz_cmd_state_output_fini :: proc(state: ^core.Command_Output) ---
-	rz_cmd_state_output_print :: proc(state: ^core.Command_Output, console: ^cons.Cons) ---
-}
-
 @(private = "file")
 SYSTEM_BITS :: 64 when size_of(rawptr) == 8 else 32
 

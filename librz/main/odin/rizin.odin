@@ -18,9 +18,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_cmd_state_output_init :: proc(state: ^core.Command_Output, mode: core.Output_Mode, target: ^core.Core) -> c.bool ---
-	rz_cmd_state_output_fini :: proc(state: ^core.Command_Output) ---
-	rz_cmd_state_output_print :: proc(state: ^core.Command_Output, console: ^cons.Cons) ---
 	rz_cmd_get_tree_json :: proc(registry: ^core.Command_Registry, writer: ^util.Pj) -> c.bool ---
 }
 
