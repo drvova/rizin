@@ -19,3 +19,17 @@ EXPECT=<<EOF
 {"blocksize":100,"blocksize_limit":52428800}
 EOF
 RUN
+
+NAME=bf of an unknown flag
+FILE==
+CMDS=<<EOF
+bf nosuch
+echo next
+EOF
+EXPECT=<<EOF
+next
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot find flag named "nosuch"
+EOF
+RUN
