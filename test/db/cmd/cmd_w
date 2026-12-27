@@ -528,3 +528,23 @@ EXPECT_ERR=<<EOF
 ERROR: Cannot write more than 2147483647 bytes
 EOF
 RUN
+
+NAME=wff without data
+FILE=malloc://16
+CMDS=<<EOF
+!printf ABCD > .tmp/wff_nothing
+wff .tmp/wff_nothing 0
+_s
+wff .tmp/wff_nothing 4 0
+_s
+rm .tmp/wff_nothing
+p8 8
+EOF
+EXPECT=<<EOF
+OK
+OK
+4142434400000000
+EOF
+EXPECT_ERR=<<EOF
+EOF
+RUN

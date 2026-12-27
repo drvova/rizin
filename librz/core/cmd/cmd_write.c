@@ -231,6 +231,10 @@ RZ_IPI RzCmdStatus rz_write_from_file_handler(RzCore *core, int argc, const char
 		goto err;
 	}
 
+	if (!w_size) {
+		res = RZ_CMD_STATUS_OK;
+		goto err;
+	}
 	if (core->file) {
 		rz_io_use_fd(core->io, core->file->fd);
 	}
