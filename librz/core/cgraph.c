@@ -796,7 +796,11 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_il(RZ_NONNU
 
 	rz_analysis_op_init(&op);
 	if (rz_analysis_op(core->analysis, &op, core->offset, core->block, core->blocksize, flags) > 0) {
-		graph = rz_il_op_effect_graph(op.il_op, op.mnemonic);
+		if (op.il_op) {
+			graph = rz_il_op_effect_graph(op.il_op, op.mnemonic);
+		} else {
+			RZ_LOG_ERROR("core: no RzIL for the instruction at 0x%" PFMT64x "\n", addr);
+		}
 	}
 	rz_analysis_op_fini(&op);
 

@@ -878,7 +878,9 @@ RZ_IPI void rz_core_il_cons_print(RZ_NONNULL RzCore *core, RZ_NONNULL RZ_BORROW 
 	const char delim = pretty ? '\n' : ' ';
 	RzStrBuf sb;
 
-	RzAnalysisILVM *vm = rz_analysis_il_vm_new(core->analysis, NULL);
+	// Without RzIL in the plugin the statements cannot be validated
+	const RzAnalysisPlugin *plugin = rz_analysis_plugin_current(core->analysis);
+	RzAnalysisILVM *vm = plugin && plugin->il_config ? rz_analysis_il_vm_new(core->analysis, NULL) : NULL;
 	RzILValidateGlobalContext *ctx = vm ? rz_il_validate_global_context_new_from_vm(vm->vm)
 					    : NULL;
 

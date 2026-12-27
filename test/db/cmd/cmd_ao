@@ -220,3 +220,18 @@ EXPECT=<<EOF
 0x100
 EOF
 RUN
+
+NAME=RzIL of an architecture without it
+FILE=malloc://64
+ARGS=-a wasm
+CMDS=<<EOF
+aoi
+aoip 2
+agI
+EOF
+EXPECT=
+REGEXP_FILTER_ERR=assertion.*|ERROR: core: no RzIL.*
+EXPECT_ERR=<<EOF
+ERROR: core: no RzIL for the instruction at 0x0
+EOF
+RUN

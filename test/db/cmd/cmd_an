@@ -51,3 +51,16 @@ jumptarget
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=an with an empty name
+FILE=malloc://64
+CMDS=<<EOF
+an ""
+anj ""
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: The new name is empty
+ERROR: The new name is empty
+EOF
+RUN

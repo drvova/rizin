@@ -33,6 +33,10 @@ rz_core_graph_il :: proc "c" (core: ^Core, addr: u64) -> ^util.Graph {
 	if arch.rz_analysis_op(core.analysis, &op, core.offset, core.block, u64(core.blocksize), mask) < 1 {
 		return nil
 	}
+	if op.il_op == nil {
+		log_failure("core: no RzIL for the instruction at 0x%llx\n", addr)
+		return nil
+	}
 	return il.rz_il_op_effect_graph((^il.Effect)(op.il_op), op.mnemonic)
 }
 

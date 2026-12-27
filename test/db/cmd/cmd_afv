@@ -157,3 +157,35 @@ EXPECT=<<EOF
 -0x7fffffff  near:      int
 EOF
 RUN
+
+NAME=afvs of a new variable without a name
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3
+af
+afvs 8
+EOF
+EXPECT=
+REGEXP_FILTER_ERR=.*assertion.*|.*Wrong number.*
+EXPECT_ERR=<<EOF
+ERROR: Wrong number of arguments passed to `afvs`, see its help with `afvs?`
+EOF
+RUN
+
+NAME=afvr of a new variable without a name
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3
+af
+afvr rax
+EOF
+EXPECT=
+REGEXP_FILTER_ERR=.*assertion.*|.*Wrong number.*
+EXPECT_ERR=<<EOF
+ERROR: Wrong number of arguments passed to `afvr`, see its help with `afvr?`
+EOF
+RUN

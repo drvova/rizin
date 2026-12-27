@@ -2906,6 +2906,9 @@ RZ_IPI RzCmdStatus rz_analysis_function_vars_stack_handler(RzCore *core, int arg
 
 	if (argc == 1) {
 		return analysis_function_vars_kind_list(core, fcn, RZ_ANALYSIS_VAR_STORAGE_STACK, state);
+	} else if (argc == 2) {
+		// A new variable needs a name
+		return RZ_CMD_STATUS_WRONG_ARGS;
 	} else {
 		const char *varname = argv[2];
 		const char *vartype = argc > 3 ? argv[3] : "int";
@@ -2959,6 +2962,9 @@ RZ_IPI RzCmdStatus rz_analysis_function_vars_regs_handler(RzCore *core, int argc
 
 	if (argc == 1) {
 		return analysis_function_vars_kind_list(core, fcn, RZ_ANALYSIS_VAR_STORAGE_REG, state);
+	} else if (argc == 2) {
+		// A new variable needs a name
+		return RZ_CMD_STATUS_WRONG_ARGS;
 	} else {
 		const char *varname = argv[2];
 		const char *vartype = argc > 3 ? argv[3] : "int";
@@ -4653,78 +4659,75 @@ RZ_IPI char **rz_analysis_graph_format_choices(RzCore *core) {
 	return res;
 }
 
+static RzCmdStatus graph_print(RzCore *core, ut64 addr, RzCoreGraphType type, const char *format_name) {
+	const RzCoreGraphFormat format = rz_core_graph_format_from_string(format_name);
+	if (format == RZ_CORE_GRAPH_FORMAT_UNK) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return bool2status(rz_core_graph_print(core, addr, type, format));
+}
+
 RZ_IPI RzCmdStatus rz_analysis_graph_dataref_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_DATAREF, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_DATAREF, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_dataref_global_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_DATAREF, format));
+	return graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_DATAREF, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_callgraph_function_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_FUNCALL, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_FUNCALL, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_callgraph_global_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_FUNCALL, format));
+	return graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_FUNCALL, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_bb_function_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_BLOCK_FUN, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_BLOCK_FUN, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_imports_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_IMPORT, format));
+	return graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_IMPORT, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_refs_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_REF, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_REF, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_refs_global_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_REF, format));
+	return graph_print(core, UT64_MAX, RZ_CORE_GRAPH_TYPE_REF, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_normal_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_NORMAL, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_NORMAL, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_line_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_LINE, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_LINE, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_xrefs_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_XREF, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_XREF, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_il_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_IL, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_IL, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_icfg_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_ICFG, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_ICFG, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_cfg_handler(RzCore *core, int argc, const char **argv) {
-	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
-	return bool2status(rz_core_graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_CFG, format));
+	return graph_print(core, core->offset, RZ_CORE_GRAPH_TYPE_CFG, argv[1]);
 }
 
 RZ_IPI RzCmdStatus rz_analysis_graph_custom_handler(RzCore *core, int argc, const char **argv) {
 	const RzCoreGraphFormat format = rz_core_graph_format_from_string(argv[1]);
+	if (format == RZ_CORE_GRAPH_FORMAT_UNK) {
+		return RZ_CMD_STATUS_ERROR;
+	}
 	return bool2status(rz_core_agraph_print(core, format));
 }
 
@@ -4733,6 +4736,9 @@ RZ_IPI RzCmdStatus rz_analysis_graph_write_handler(RzCore *core, int argc, const
 		return RZ_CMD_STATUS_ERROR;
 	}
 	const RzCoreGraphType graph_type = rz_core_graph_type_from_string(argv[1]);
+	if (graph_type == RZ_CORE_GRAPH_TYPE_UNK) {
+		return RZ_CMD_STATUS_ERROR;
+	}
 	const char *path = argv[2];
 	const bool global = argc > 3 ? strcmp(argv[3], "-global") == 0 || strcmp(argv[3], "-g") == 0 : false;
 	return bool2status(rz_core_graph_write(core, global ? UT64_MAX : core->offset, graph_type, path));
@@ -5867,6 +5873,10 @@ RZ_IPI RzCmdStatus rz_list_cpu_details_handler(RzCore *core, int argc, const cha
 
 RZ_IPI RzCmdStatus rz_analyse_name_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	if (argc > 1) {
+		if (RZ_STR_ISEMPTY(argv[1])) {
+			RZ_LOG_ERROR("The new name is empty\n");
+			return RZ_CMD_STATUS_ERROR;
+		}
 		bool ret = rz_core_analysis_rename(core, argv[1], core->offset);
 		if (!ret) {
 			// name exists when error happens

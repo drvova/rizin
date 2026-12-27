@@ -392,7 +392,10 @@ rz_core_il_cons_print :: proc "c" (core: ^Core, iterator: ^util.Iterator, pretty
 	}
 	colorize := i64(config.rz_config_get_i(core.config, "scr.color")) > 0
 	delimiter: c.int = '\n' if pretty else ' '
-	vm := arch.rz_analysis_il_vm_new(core.analysis, nil)
+	// Without RzIL in the plugin the statements cannot be validated.
+	plugin := arch.rz_analysis_plugin_current(core.analysis)
+	has_il := plugin != nil && plugin.il_config != nil
+	vm := arch.rz_analysis_il_vm_new(core.analysis, nil) if has_il else nil
 	validation := il.rz_il_validate_global_context_new_from_vm(vm.vm) if vm != nil else nil
 	palette := &core.cons.current.pal
 	buffer: util.String_Buffer
