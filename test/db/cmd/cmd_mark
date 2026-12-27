@@ -355,3 +355,20 @@ a    a - 12884901888 0x300000000 0x400000000 4294967296
 12884901888
 EOF
 RUN
+
+NAME=m inside of another mark keeps the comment of the other one
+FILE=malloc://64
+CMDS=<<EOF
+m first 0x20 one @ 0x10
+m second 0x28 two @ 0x18
+_s
+mC first
+EOF
+EXPECT=<<EOF
+ERROR
+one
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot create mark "second" from 0x18 to 0x28 because there is already "first" mark
+EOF
+RUN

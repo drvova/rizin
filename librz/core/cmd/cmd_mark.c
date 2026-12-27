@@ -71,31 +71,24 @@ static bool mark_remove_flag(RzMarkItem *bi, void *user) {
 }
 
 RZ_IPI RzCmdStatus rz_mark_add_handler(RzCore *core, int argc, const char **argv) {
-	RzMarkItem *item;
-	bool addMark = true;
 	ut64 end = rz_num_math(core->num, argv[2]);
-	if ((item = rz_mark_get_at(core->marks, core->offset))) {
+	RzMarkItem *item = rz_mark_get_at(core->marks, core->offset);
+	if (item) {
 		RZ_LOG_ERROR("Cannot create mark \"%s\" from 0x%" PFMT64x " to 0x%" PFMT64x " because there is already \"%s\" mark\n", argv[1], core->offset, end, item->name);
-		addMark = false;
+		return RZ_CMD_STATUS_ERROR;
 	}
-
 	if (end < core->offset) {
 		RZ_LOG_ERROR("Ending offset (0x%" PFMT64x ") must be greater than or equal to starting offset (0x%" PFMT64x ")\n",
 			end, core->offset);
 		return RZ_CMD_STATUS_ERROR;
 	}
-
-	if (addMark) {
-		item = rz_mark_set(core->marks, argv[1], core->offset, end);
-		if (item) {
-			mark_add_flag(core->flags, item);
-		}
-	}
+	item = rz_mark_set(core->marks, argv[1], core->offset, end);
 	if (!item) {
 		RZ_LOG_ERROR(
 			"Cannot create mark \"%s\" from 0x%" PFMT64x " to 0x%" PFMT64x "\n", argv[1], core->offset, end);
 		return RZ_CMD_STATUS_ERROR;
 	}
+	mark_add_flag(core->flags, item);
 	if (argc > 3) {
 		return bool2status(mark_set_comment(item, argv[3]));
 	}
