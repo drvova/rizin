@@ -286,7 +286,9 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			rz_cons_set_raw(core->cons, 0);
 			{
 				char *cmd = rz_cons_prompt(core->cons, ":> ", NULL);
-				rz_core_cmd(core, cmd, 1);
+				if (cmd) {
+					rz_core_cmd(core, cmd, 1);
+				}
 				free(cmd);
 			}
 			rz_cons_set_raw(core->cons, 1);

@@ -750,6 +750,38 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=Visual config: an empty command keeps the menu
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+< be:\n :s 7\n qq; V
+echo
+echo DONE
+s
+EOF
+REGEXP_FILTER_OUT=(DONE[^@]*$)
+EXPECT=<<EOF
+DONE
+0x7
+EOF
+RUN
+
+NAME=Visual bit editor: unreadable bytes are zero
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=100
+e scr.color=0
+e io.ff=false
+s 0x10000
+< b1qq; V
+EOF
+REGEXP_FILTER_OUT=(hex:[ ]+0x[^\n]*[0-9a-f])
+EXPECT=<<EOF
+hex:     0x00     0x00     0x00     0x00 |     0x00     0x00     0x00     0x00
+EOF
+RUN
+
 NAME=Visual prompts while the visual mode runs: diff range, cursor position and name of a tab
 FILE=malloc://512
 CMDS=<<EOF

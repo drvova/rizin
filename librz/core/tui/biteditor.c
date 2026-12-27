@@ -155,7 +155,7 @@ RZ_IPI bool rz_core_visual_bit_editor(RzCore *core) {
 	const int nbits = sizeof(ut64) * 8;
 	int i, j, x = 0;
 	RzAnalysisOp aop = { 0 };
-	ut8 buf[sizeof(ut64)], original[sizeof(ut64)];
+	ut8 buf[sizeof(ut64)] = { 0 }, original[sizeof(ut64)];
 	bool bitsInLine = false;
 	RzLine *rzline = core->cons->line;
 
