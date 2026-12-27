@@ -11,8 +11,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_load_panels_layout :: proc(core: ^Core, name: cstring) -> c.bool ---
-	rz_save_panels_layout :: proc(core: ^Core, name: cstring) ---
 }
 
 @(private = "file")

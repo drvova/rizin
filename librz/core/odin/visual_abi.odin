@@ -7,7 +7,6 @@ package rz_core
 
 import "core:c"
 import config "rz:config/odin"
-import cons "rz:cons/odin"
 import util "rz:util/odin"
 
 // Mirrors RzCoreVisualMode.
@@ -123,150 +122,6 @@ Visual :: struct {
 #assert(offset_of(Visual, util) == 112)
 #assert(size_of(Visual) == 1200)
 
-// Mirrors RzPanelLayout.
-Panel_Split :: enum c.uint {
-	Vertical,
-	Horizontal,
-	None,
-}
-
-// Mirrors RzPanelType.
-Panel_Type :: enum c.uint {
-	Default,
-	Menu,
-}
-
-// Mirrors RzPanelEdge.
-PANEL_EDGE_NONE :: 0
-PANEL_EDGE_BOTTOM :: 1
-PANEL_EDGE_RIGHT :: 2
-
-Panel_Direction_Callback :: proc "c" (user: rawptr, direction: c.int)
-Panel_Rotate_Callback :: proc "c" (user: rawptr, reverse: c.bool)
-Panel_Print_Callback :: proc "c" (user: rawptr, panel: ^Panel)
-// Mirrors RzPanelAlmightyCallback.
-Panel_Create_Callback :: proc "c" (user: rawptr, panel: ^Panel, split: Panel_Split, title: cstring)
-
-// Mirrors RzPanelPos.
-Panel_Position :: struct {
-	x: c.int,
-	y: c.int,
-	w: c.int,
-	h: c.int,
-}
-
-// Mirrors RzPanelModel.
-Panel_Model :: struct {
-	on_direction:  Panel_Direction_Callback,
-	on_rotate:     Panel_Rotate_Callback,
-	print:         Panel_Print_Callback,
-	type:          Panel_Type,
-	cmd:           cstring,
-	title:         cstring,
-	base_address:  u64,
-	address:       u64,
-	cache:         c.bool,
-	cached_output: cstring,
-	read_only:     cstring,
-	function_name: cstring,
-	// Of cstring
-	filter:        util.Pointer_Vector,
-	filter_count:  c.int,
-	rotate:        c.int,
-}
-
-#assert(offset_of(Panel_Model, filter) == 96)
-#assert(size_of(Panel_Model) == 160)
-
-// Mirrors RzPanelView.
-Panel_View :: struct {
-	position:          Panel_Position,
-	previous_position: Panel_Position,
-	scroll_x:          c.int,
-	scroll_y:          c.int,
-	cursor:            c.int,
-	refresh:           c.bool,
-	edge:              c.int,
-}
-
-#assert(size_of(Panel_View) == 52)
-
-// Mirrors RzPanel.
-Panel :: struct {
-	model: ^Panel_Model,
-	view:  ^Panel_View,
-}
-
-Panels_Menu_Callback :: proc "c" (user: rawptr) -> c.int
-
-// Mirrors RzPanelsMenuItem.
-Panels_Menu_Item :: struct {
-	selected: c.int,
-	name:     cstring,
-	// Of ^Panels_Menu_Item
-	submenus: util.Pointer_Vector,
-	callback: Panels_Menu_Callback,
-	panel:    ^Panel,
-}
-
-#assert(size_of(Panels_Menu_Item) == 88)
-
-// Mirrors RzPanelsMenu.
-Panels_Menu :: struct {
-	root:           ^Panels_Menu_Item,
-	history:        [^]^Panels_Menu_Item,
-	depth:          c.int,
-	refresh_count:  c.int,
-	refresh_panels: [^]^Panel,
-}
-
-#assert(size_of(Panels_Menu) == 32)
-
-// Mirrors RzPanelsMode.
-Panels_Mode :: enum c.uint {
-	Default,
-	Menu,
-	Zoom,
-	Window,
-	Help,
-}
-
-// Mirrors RzPanelsLayout.
-Panels_Layout :: enum c.uint {
-	Static,
-	Dynamic,
-}
-
-// Mirrors RzPanelsTab.
-Panels_Tab :: struct {
-	canvas:          ^cons.Canvas,
-	panels:          [^]^Panel,
-	panel_count:     c.int,
-	column_width:    c.int,
-	current:         c.int,
-	mouse_x:         c.int,
-	mouse_y:         c.int,
-	auto_update:     c.bool,
-	mouse_on_edge_x: c.bool,
-	mouse_on_edge_y: c.bool,
-	menu:            ^Panels_Menu,
-	// Title => command
-	db:              ^util.HtSS,
-	rotate_db:       ^util.HtSP,
-	almighty_db:     ^util.HtSP,
-	// Name => ^Panels_Menu_Item
-	menu_items:      ^util.HtSP,
-	mode:            Panels_Mode,
-	previous_mode:   Panels_Mode,
-	layout:          Panels_Layout,
-	name:            cstring,
-	first_run:       c.bool,
-}
-
-#assert(offset_of(Panels_Tab, menu) == 40)
-#assert(offset_of(Panels_Tab, name) == 96)
-#assert(size_of(Panels_Tab) == 112)
-
 // Mirrors RzPanelsRootState.
 Panels_Root_State :: enum c.uint {
 	Default,
@@ -278,7 +133,7 @@ Panels_Root_State :: enum c.uint {
 // Mirrors RzPanelsRoot.
 Panels_Root :: struct {
 	cur_tab:     c.int,
-	// Of ^Panels_Tab
+	// Of ^Panels_Tab, which only the panels access
 	tabs:        util.Pointer_Vector,
 	active_tab:  ^Panels_Tab,
 	state:       Panels_Root_State,
