@@ -55,15 +55,15 @@ Metric :: struct {
 }
 
 @(private = "file", rodata)
-ENTROPY := Metric{hash.rz_hash_entropy, 0, 8, 1}
+entropy_metric := Metric{hash.rz_hash_entropy, 0, 8, 1}
 @(private = "file", rodata)
-CHI_SQUARE := Metric{hash.rz_hash_chisquare, 0, 0, 1}
+chi_square_metric := Metric{hash.rz_hash_chisquare, 0, 0, 1}
 @(private = "file", rodata)
-COINCIDENCE := Metric{hash.rz_hash_ioc, 0, 1, 4}
+coincidence_metric := Metric{hash.rz_hash_ioc, 0, 1, 4}
 @(private = "file", rodata)
-MIN_ENTROPY := Metric{hash.rz_hash_min_entropy, 0, 8, 2}
+min_entropy_metric := Metric{hash.rz_hash_min_entropy, 0, 8, 2}
 @(private = "file", rodata)
-SERIAL_CORRELATION := Metric{hash.rz_hash_serial_correlation, -1, 1, 2}
+serial_correlation_metric := Metric{hash.rz_hash_serial_correlation, -1, 1, 2}
 
 @(private = "file")
 range_of_arguments :: proc "contextless" (
@@ -471,27 +471,27 @@ rz_print_equal_equal_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv:
 
 @(export)
 rz_print_equal_entropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &ENTROPY, .Vertical)
+	return print_metric(core, argc, argv, &entropy_metric, .Vertical)
 }
 
 @(export)
 rz_print_equal_equal_entropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &ENTROPY, .Horizontal)
+	return print_metric(core, argc, argv, &entropy_metric, .Horizontal)
 }
 
 @(export)
 rz_print_equal_equal_entropy_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &ENTROPY, .Interactive)
+	return print_metric(core, argc, argv, &entropy_metric, .Interactive)
 }
 
 @(export)
 rz_print_equal_chisquare_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &CHI_SQUARE, .Vertical)
+	return print_metric(core, argc, argv, &chi_square_metric, .Vertical)
 }
 
 @(export)
 rz_print_equal_equal_chisquare_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &CHI_SQUARE, .Horizontal)
+	return print_metric(core, argc, argv, &chi_square_metric, .Horizontal)
 }
 
 @(export)
@@ -500,32 +500,32 @@ rz_print_equal_equal_chisquare_visual_handler :: proc "c" (
 	argc: c.int,
 	argv: [^]cstring,
 ) -> Command_Status {
-	return print_metric(core, argc, argv, &CHI_SQUARE, .Interactive)
+	return print_metric(core, argc, argv, &chi_square_metric, .Interactive)
 }
 
 @(export)
 rz_print_equal_ioc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &COINCIDENCE, .Vertical)
+	return print_metric(core, argc, argv, &coincidence_metric, .Vertical)
 }
 
 @(export)
 rz_print_equal_equal_ioc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &COINCIDENCE, .Horizontal)
+	return print_metric(core, argc, argv, &coincidence_metric, .Horizontal)
 }
 
 @(export)
 rz_print_equal_equal_ioc_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &COINCIDENCE, .Interactive)
+	return print_metric(core, argc, argv, &coincidence_metric, .Interactive)
 }
 
 @(export)
 rz_print_equal_minentropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &MIN_ENTROPY, .Vertical)
+	return print_metric(core, argc, argv, &min_entropy_metric, .Vertical)
 }
 
 @(export)
 rz_print_equal_equal_minentropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &MIN_ENTROPY, .Horizontal)
+	return print_metric(core, argc, argv, &min_entropy_metric, .Horizontal)
 }
 
 @(export)
@@ -534,17 +534,17 @@ rz_print_equal_equal_minentropy_visual_handler :: proc "c" (
 	argc: c.int,
 	argv: [^]cstring,
 ) -> Command_Status {
-	return print_metric(core, argc, argv, &MIN_ENTROPY, .Interactive)
+	return print_metric(core, argc, argv, &min_entropy_metric, .Interactive)
 }
 
 @(export)
 rz_print_equal_serialcorr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &SERIAL_CORRELATION, .Vertical)
+	return print_metric(core, argc, argv, &serial_correlation_metric, .Vertical)
 }
 
 @(export)
 rz_print_equal_equal_serialcorr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_metric(core, argc, argv, &SERIAL_CORRELATION, .Horizontal)
+	return print_metric(core, argc, argv, &serial_correlation_metric, .Horizontal)
 }
 
 @(export)
@@ -553,7 +553,7 @@ rz_print_equal_equal_serialcorr_visual_handler :: proc "c" (
 	argc: c.int,
 	argv: [^]cstring,
 ) -> Command_Status {
-	return print_metric(core, argc, argv, &SERIAL_CORRELATION, .Interactive)
+	return print_metric(core, argc, argv, &serial_correlation_metric, .Interactive)
 }
 
 @(export)

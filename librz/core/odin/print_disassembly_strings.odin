@@ -15,8 +15,8 @@ foreign _ {
 	rz_core_print_disasm_strings_json :: proc(core: ^Core, mode: Disassembly_Strings_Mode, byte_count: u64, function: ^arch.Analysis_Function, pj: ^util.Pj) -> c.bool ---
 }
 
-@(private = "file")
-SUBJECTS := [Disassembly_Strings_Mode]cstring {
+@(private = "file", rodata)
+subjects := [Disassembly_Strings_Mode]cstring {
 	.Bytes    = "bytes ",
 	.Inst     = "",
 	.Block    = "block ",
@@ -41,7 +41,7 @@ print_summary :: proc "contextless" (
 		status = print_owned_text(core, rz_core_print_disasm_strings(core, mode, byte_count, function))
 	}
 	if status != .Ok {
-		util.rz_log(#procedure, #file, #line, .Error, nil, "failed summarize %s%llx\n", SUBJECTS[mode], core.offset)
+		util.rz_log(#procedure, #file, #line, .Error, nil, "failed summarize %s%llx\n", subjects[mode], core.offset)
 	}
 	return status
 }

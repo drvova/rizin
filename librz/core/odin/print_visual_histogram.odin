@@ -22,7 +22,7 @@ foreign _ {
 PREVIEW_SIZE :: 32
 
 @(private = "file", rodata)
-HELP := [?]cstring {
+help_lines := [?]cstring {
 	"?", "", "show this help",
 	"hl", "", "move cursor left / right one bar",
 	"+/-", "", "zoom in / out",
@@ -32,13 +32,11 @@ HELP := [?]cstring {
 }
 
 @(private = "file")
-show_cursor :: proc "contextless" (core: ^Core, is_shown: bool) {
-	if is_shown {
-		cons.rz_cons_enable_mouse(core.cons, false)
-	} else if config.rz_config_get_i(core.config, "scr.wheel") != 0 {
+hide_cursor :: proc "contextless" (core: ^Core) {
+	if config.rz_config_get_i(core.config, "scr.wheel") != 0 {
 		cons.rz_cons_enable_mouse(core.cons, true)
 	}
-	cons.rz_cons_show_cursor(core.cons, 1 if is_shown else 0)
+	cons.rz_cons_show_cursor(core.cons, 0)
 }
 
 // A command of the prompt can change the configuration.
@@ -98,7 +96,7 @@ draw_histogram :: proc "contextless" (
 ) -> bool {
 	update_options(core, histogram.opts)
 	histogram.can.color = c.int(config.rz_config_get_i(core.config, "scr.color"))
-	show_cursor(core, false)
+	hide_cursor(core)
 	rows: c.int
 	columns := cons.rz_cons_get_size(core.cons, &rows)
 	if cons.rz_cons_canvas_resize(histogram.can, columns, rows) == 0 {
@@ -134,8 +132,8 @@ show_help :: proc "contextless" (core: ^Core) {
 		return
 	}
 	defer util.rz_strbuf_free(text)
-	help: [len(HELP) + 1]cstring
-	copy(help[:], HELP[:])
+	help: [len(help_lines) + 1]cstring
+	copy(help[:], help_lines[:])
 	rz_core_visual_append_help(core, text, "Visual histogram keybindings", raw_data(help[:]))
 	cons.rz_cons_less_str(core.cons, cstring(util.rz_strbuf_get(text)), "?")
 }
@@ -215,6 +213,7 @@ show_visual_histogram :: proc "contextless" (
 	core.cons.event_resize = nil
 	core.cons.event_data = nil
 	core.keep_asmqjmps = false
-	show_cursor(core, true)
+	cons.rz_cons_show_cursor(core.cons, 1)
+	cons.rz_cons_enable_mouse(core.cons, false)
 	return status_of(is_drawn)
 }

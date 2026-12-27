@@ -31,30 +31,30 @@ NO_END :: max(u64)
 
 @(private = "file")
 Annotated_Dump :: struct {
-	core:          ^Core,
+	core:               ^Core,
 	row_mapped_address: u64,
-	columns:       int,
-	flag_size:     int,
-	has_color:     bool,
-	is_html:       bool,
-	is_compact:    bool,
-	shows_section: bool,
+	columns:            int,
+	flag_size:          int,
+	has_color:          bool,
+	is_html:            bool,
+	is_compact:         bool,
+	shows_section:      bool,
 	// Spaces for addresses with more than 8 digits
-	padding:       c.int,
+	padding:            c.int,
 	// The two parts of the current row
-	bytes:         ^util.String_Buffer,
-	characters:    ^util.String_Buffer,
+	bytes:              ^util.String_Buffer,
+	characters:         ^util.String_Buffer,
 	// One for every column, nil if it has none
-	notes:         [^]cstring,
-	has_notes:     bool,
-	rainbow:       [RAINBOW_LENGTH]cstring,
-	color_index:   int,
-	current_flag:  ^flag.Flag_Item,
+	notes:              [^]cstring,
+	has_notes:          bool,
+	rainbow:            [RAINBOW_LENGTH]cstring,
+	color_index:        int,
+	current_flag:       ^flag.Flag_Item,
 	// Address behind the current flag, or NO_END
-	flag_end:      u64,
-	previous_byte: u8,
+	flag_end:           u64,
+	previous_byte:      u8,
 	// The row has an active colour
-	is_colored:    bool,
+	is_colored:         bool,
 }
 
 @(private = "file")

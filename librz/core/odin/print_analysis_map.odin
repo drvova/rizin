@@ -12,7 +12,7 @@ import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file", rodata)
-TABLE_COLUMNS := [?]cstring{"offset", "flags", "funcs", "cmts", "syms", "str", "sigs", "imps"}
+table_columns := [?]cstring{"offset", "flags", "funcs", "cmts", "syms", "str", "sigs", "imps"}
 
 @(private = "file")
 Overview :: struct {
@@ -265,7 +265,7 @@ rz_print_minus_table_handler :: proc "c" (
 	defer rz_core_analysis_stats_free(overview.statistics)
 	table := state.d.t
 	rz_cmd_state_output_array_start(state)
-	names := TABLE_COLUMNS
+	names := table_columns
 	rz_cmd_state_output_set_columnsf(
 		state,
 		"xddddddd",

@@ -33,6 +33,7 @@ Block_Printer :: struct {
 	is_emulated: bool,
 	// The registers before the first block, nil without emulation
 	arena:       [^]u8,
+	arena_size:  c.int,
 	gp:          u64,
 }
 
@@ -53,6 +54,21 @@ first_block_address :: proc "contextless" (core: ^Core, blocks: []^arch.Analysis
 }
 
 @(private = "file")
+arena_size :: proc "contextless" (regs: ^registers.Reg) -> c.int {
+	set := registers.rz_reg_regset_get(regs, REGISTER_TYPE_GPR)
+	return set.arena.size if set != nil && set.arena != nil else 0
+}
+
+// The print commands select the architecture of the code. If its register profile has another size, the
+// values are dropped.
+@(private = "file")
+restore_first_registers :: proc "contextless" (printer: ^Block_Printer, regs: ^registers.Reg) {
+	if printer.arena != nil && arena_size(regs) == printer.arena_size {
+		registers.rz_reg_arena_poke(regs, printer.arena)
+	}
+}
+
+@(private = "file")
 restore_registers :: proc "contextless" (printer: ^Block_Printer, block: ^arch.Analysis_Block) {
 	core := printer.core
 	arch.rz_analysis_set_gp(core.analysis, printer.gp)
@@ -61,7 +77,7 @@ restore_registers :: proc "contextless" (printer: ^Block_Printer, block: ^arch.A
 	}
 	regs := arch.rz_analysis_get_reg(core.analysis)
 	if block.parent_reg_arena == nil {
-		registers.rz_reg_arena_poke(regs, printer.arena)
+		restore_first_registers(printer, regs)
 		return
 	}
 	registers.rz_reg_arena_poke(regs, block.parent_reg_arena)
@@ -126,10 +142,14 @@ print_blocks :: proc "contextless" (
 		function    = function,
 		listing     = listing,
 		is_emulated = config.rz_config_get_i(core.config, "asm.emu") != 0,
+		arena_size  = arena_size(regs),
 		gp          = arch.rz_analysis_get_gp(core.analysis),
 	}
 	if printer.is_emulated {
 		printer.arena = registers.rz_reg_arena_peek(regs)
+		// Values of code which was printed before belong to another profile
+		util.free(arch.rz_analysis_get_last_disasm_reg(core.analysis))
+		arch.rz_analysis_set_last_disasm_reg(core.analysis, nil)
 	}
 	shows_lines := config.rz_config_get_i(core.config, "asm.lines.bb") != 0
 	config.rz_config_set_i(core.config, "asm.lines.bb", 0)
@@ -141,10 +161,8 @@ print_blocks :: proc "contextless" (
 	}
 	core.cons.null = is_muted
 	arch.rz_analysis_set_gp(core.analysis, printer.gp)
-	if printer.arena != nil {
-		registers.rz_reg_arena_poke(regs, printer.arena)
-		util.free(printer.arena)
-	}
+	restore_first_registers(&printer, regs)
+	util.free(printer.arena)
 	config.rz_config_set_i(core.config, "asm.lines.bb", 1 if shows_lines else 0)
 }
 

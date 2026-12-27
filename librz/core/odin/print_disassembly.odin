@@ -299,6 +299,8 @@ rz_cmd_disassembly_all_possible_opcodes_handler :: proc "c" (
 	defer util.rz_pvector_free(ops)
 	has_color := i32(config.rz_config_get_i(core.config, "scr.color")) > 0
 	rz_cmd_state_output_array_start(state)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for op in pointers_of(ops, ^Disassembly_Op) {
 		print_possible_op(core, op, op.assembly_colored if has_color else op.assembly, state)
 	}
@@ -328,19 +330,13 @@ rz_cmd_disassembly_all_possible_opcodes_treeview_handler :: proc "c" (
 			continue
 		}
 		padding := position * 2
-		room := TREE_HEX_WIDTH - padding
-		if (position + int(op.size)) * 2 >= TREE_HEX_WIDTH {
-			hex := ([^]u8)(op.hex)
-			hex[room - 1] = '.'
-			hex[room] = 0
-		}
 		cons.rz_cons_printf(
 			core.cons,
 			"0x%08llx %*s%*s %s\n",
 			op.offset,
 			c.int(padding),
 			cstring(""),
-			c.int(-room),
+			c.int(padding - TREE_HEX_WIDTH),
 			op.hex,
 			op.assembly_colored if has_color else op.assembly,
 		)
