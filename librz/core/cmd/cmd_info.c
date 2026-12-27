@@ -181,7 +181,7 @@ RZ_IPI RzCmdStatus rz_cmd_info_query_handler(RzCore *core, int argc, const char 
 
 #define GET_CHECK_CUR_BINFILE(core) \
 	RzBinFile *bf = rz_bin_cur(core->bin); \
-	if (!bf) { \
+	if (!bf || !bf->o) { \
 		RZ_LOG_ERROR("No binary object currently selected.\n"); \
 		return RZ_CMD_STATUS_ERROR; \
 	}
@@ -371,9 +371,16 @@ RZ_IPI RzCmdStatus rz_cmd_info_strings_handler(RzCore *core, int argc, const cha
 	return bool2status(rz_core_bin_strings_print(core, bf, state));
 }
 
-RZ_IPI RzCmdStatus rz_cmd_info_whole_strings_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+/**
+ * \brief Get the current file, or NULL if it could not be loaded, to search in the data of the core instead.
+ */
+static RzBinFile *cur_file_with_data(RzCore *core) {
 	RzBinFile *bf = rz_bin_cur(core->bin);
-	return bool2status(rz_core_bin_whole_strings_print(core, bf, state));
+	return bf && bf->buf ? bf : NULL;
+}
+
+RZ_IPI RzCmdStatus rz_cmd_info_whole_strings_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return bool2status(rz_core_bin_whole_strings_print(core, cur_file_with_data(core), state));
 }
 
 RZ_IPI RzCmdStatus rz_cmd_info_purge_string_handler(RzCore *core, int argc, const char **argv) {
@@ -420,10 +427,7 @@ RZ_IPI RzCmdStatus rz_cmd_info_class_apply_handler(RzCore *core, int argc, const
 }
 
 RZ_IPI RzCmdStatus rz_cmd_info_classes_to_struct_handler(RzCore *core, int argc, const char **argv) {
-	RzBinFile *bf = rz_bin_cur(core->bin);
-	if (!bf) {
-		return RZ_CMD_STATUS_ERROR;
-	}
+	GET_CHECK_CUR_BINFILE(core);
 	return bool2status(rz_core_bin_classes_to_struct(core, bf));
 }
 
@@ -772,6 +776,5 @@ RZ_IPI RzCmdStatus rz_cmd_info_guess_size_handler(RzCore *core, int argc, const 
 }
 
 RZ_IPI RzCmdStatus rz_cmd_info_xrefs_strings_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzBinFile *bf = rz_bin_cur(core->bin);
-	return bool2status(rz_core_bin_xrefs_strings_print(core, bf, state));
+	return bool2status(rz_core_bin_xrefs_strings_print(core, cur_file_with_data(core), state));
 }

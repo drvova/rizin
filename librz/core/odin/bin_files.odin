@@ -188,7 +188,10 @@ rz_core_binfiles_print :: proc "c" (core: ^Core, state: ^Command_Output) -> c.bo
 	)
 	if core.bin != nil && core.bin.binfiles != nil {
 		for node := core.bin.binfiles.head; node != nil; node = node.next {
-			print_file(core, (^binary.Bin_File)(node.val), state)
+			// A file which could not be loaded has no object.
+			if file := (^binary.Bin_File)(node.val); file.o != nil {
+				print_file(core, file, state)
+			}
 		}
 	}
 	rz_cmd_state_output_array_end(state)

@@ -689,6 +689,9 @@ RZ_IPI RzCmdStatus rz_open_binary_list_ascii_handler(RzCore *core, int argc, con
 	RzListIter *iter;
 	RzBinFile *bf = NULL;
 	rz_list_foreach (bin->binfiles, iter, bf) {
+		if (!bf->o) {
+			continue;
+		}
 		char temp[64];
 		RzInterval inter = (RzInterval){ bf->o->opts.baseaddr, bf->o->size };
 		RzDbgListInfo *info = rz_debug_listinfo_new(bf->file, inter, inter, -1, sdb_itoa(bf->fd, temp, 10));

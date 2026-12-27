@@ -5430,3 +5430,44 @@ EXPECT=<<EOF
 1
 EOF
 RUN
+
+NAME=info and file commands with a file which cannot be loaded
+FILE=bins/fuzzed/id104
+CMDS=<<EOF
+ic
+_s
+icc
+_s
+iS
+_s
+ics
+_s
+obl
+_s
+obl=
+_s
+Csp
+_s
+izz~?
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+ERROR
+OK
+
+
+OK
+ERROR
+23
+OK
+EOF
+EXPECT_ERR=<<EOF
+ERROR: No binary object currently selected.
+ERROR: No binary object currently selected.
+ERROR: No binary object currently selected.
+ERROR: No binary object currently selected.
+EOF
+RUN

@@ -464,7 +464,7 @@ rz_core_meta_pascal_string_add :: proc "c" (
 		return false
 	}
 	file := binary.rz_bin_cur(core.bin)
-	if file == nil {
+	if file == nil || file.buf == nil {
 		return false
 	}
 	size: u8

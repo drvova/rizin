@@ -468,7 +468,7 @@ RZ_API bool rz_core_meta_pascal_string_add(RzCore *core, ut64 addr, RzStrEnc enc
 	rz_return_val_if_fail(encoding == RZ_STRING_ENC_8BIT || encoding == RZ_STRING_ENC_UTF8, false);
 	// We shall read the first byte and it will be the size of the 8-bit or UTF-8 string
 	RzBinFile *bf = rz_bin_cur(core->bin);
-	if (!bf) {
+	if (!bf || !bf->buf) {
 		return false;
 	}
 	ut8 size;
