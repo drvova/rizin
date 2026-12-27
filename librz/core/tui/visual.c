@@ -728,9 +728,9 @@ static void visual_breakpoint(RzCore *core) {
 
 static int visual_nkey(RzCore *core, int ch) {
 	const char *cmd;
-	ut64 oseek = UT64_MAX;
-	if (core->print->ocur == -1) {
-		oseek = core->offset;
+	const ut64 oseek = core->offset;
+	const bool at_cursor = core->print->ocur == -1;
+	if (at_cursor) {
 		rz_core_seek(core, core->offset + core->print->cur, false);
 	}
 
@@ -823,7 +823,7 @@ static int visual_nkey(RzCore *core, int ch) {
 		}
 		break;
 	}
-	if (oseek != UT64_MAX) {
+	if (at_cursor) {
 		rz_core_seek(core, oseek, false);
 	}
 	return ch;
@@ -1149,7 +1149,7 @@ static void add_comment(RzCore *core, ut64 addr, const char *prompt) {
 }
 
 static int follow_ref(RzCore *core, RzList /*<RzAnalysisXRef *>*/ *xrefs, int choice, bool xref_to) {
-	RzAnalysisXRef *xrefi = rz_list_get_n(xrefs, choice);
+	RzAnalysisXRef *xrefi = xrefs ? rz_list_get_n(xrefs, choice) : NULL;
 	if (xrefi) {
 		if (core->print->cur_enabled) {
 			core->print->cur = 0;
@@ -3858,6 +3858,9 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 		input += len;
 	}
 	core->vmode = true;
+	// the visual mode can run in the prompt of the graph or the panels, which follow resizes again afterwards
+	RzConsEvent old_event_resize = core->cons->event_resize;
+	void *old_event_data = core->cons->event_data;
 
 	// disable tee in cons
 	teefile = core->cons->teefile;
@@ -3980,8 +3983,9 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 	rz_cons_set_cup(core->cons, false);
 	rz_cons_clear00(core->cons);
 	core->vmode = false;
-	core->cons->event_resize = NULL;
-	core->cons->event_data = NULL;
+	core->cons->event_resize = NULL; // avoid running old event with new data
+	core->cons->event_data = old_event_data;
+	core->cons->event_resize = old_event_resize;
 	rz_cons_show_cursor(core->cons, true);
 	return 0;
 }

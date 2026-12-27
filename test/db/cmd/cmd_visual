@@ -674,6 +674,35 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=Visual keys keep the offset at the last address
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+s 0xffffffffffffffff
+V clrq @e:scr.interactive=true > /dev/null
+s
+EOF
+EXPECT=<<EOF
+0xffffffffffffffff
+EOF
+RUN
+
+NAME=Visual xrefs without a reference to follow
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=60
+e scr.rows=8
+< "x\nq"; V
+EOF
+REGEXP_FILTER_OUT=(no xrefs|assertion)
+REGEXP_FILTER_ERR=(assertion)
+EXPECT=<<EOF
+no xrefs
+EOF
+EXPECT_ERR=
+RUN
+
 NAME=Visual graph restores asm.bb.middle
 FILE=bins/elf/ls
 CMDS=<<EOF
