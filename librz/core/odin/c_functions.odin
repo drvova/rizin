@@ -17,7 +17,6 @@ foreign _ {
 	rz_agraph_new :: proc(canvas: ^cons.Canvas, console: ^cons.Cons) -> ^Ascii_Graph ---
 	rz_agraph_print :: proc(graph: ^Ascii_Graph) ---
 	rz_agraph_set_title :: proc(graph: ^Ascii_Graph, title: cstring) ---
-	rz_core_meta_comment_add :: proc(core: ^Core, comment: cstring, addr: u64) ---
 	rz_core_print_disasm_instructions :: proc(core: ^Core, byte_count, op_count: c.int) -> c.int ---
 	rz_core_print_format :: proc(core: ^Core, format: cstring, mode: c.int, address: u64) -> [^]u8 ---
 	rz_core_print_hexdump :: proc(core: ^Core, addr: u64, bytes: [^]u8, length, base, step: c.int, zoom_size: c.size_t) ---
