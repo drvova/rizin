@@ -76,12 +76,12 @@ static int compareNameLen(const RzAnalysisFunction *a, const RzAnalysisFunction 
 		return 0;
 	}
 	la = strlen(a->name);
-	lb = strlen(a->name);
+	lb = strlen(b->name);
 	return (la > lb) - (la < lb);
 }
 
 static int compareAddress(const RzAnalysisFunction *a, const RzAnalysisFunction *b, void *user) {
-	return (a && b && a->addr && b->addr ? (a->addr > b->addr) - (a->addr < b->addr) : 0);
+	return (a && b ? (a->addr > b->addr) - (a->addr < b->addr) : 0);
 }
 
 static int compareSize(const RzAnalysisFunction *a, const RzAnalysisFunction *b, void *user) {
@@ -223,7 +223,7 @@ static bool cb_diff_sort(void *_core, void *_node) {
 		return true;
 	}
 fail:
-	RZ_LOG_ERROR("core: diff.sort: invalid value (%s), supported only `name, namelen, addr, type, size, dist`\n", column);
+	RZ_LOG_ERROR("core: diff.sort: invalid value (%s), supported only `name, namelen, addr, size`\n", column);
 	return false;
 }
 
@@ -899,7 +899,7 @@ static bool cb_search_str_min_length(void *user, void *data) {
 		RZ_LOG_ERROR("search.str.min_length cannot be less than 1.\n");
 		return false;
 	} else if (node->i_value >= core->bin->str_search_cfg.max_length) {
-		RZ_LOG_ERROR("search.str.max_length cannot be greater or equal to %" PFMTSZu ".\n", core->bin->str_search_cfg.max_length);
+		RZ_LOG_ERROR("search.str.min_length cannot be greater or equal to %" PFMTSZu ".\n", core->bin->str_search_cfg.max_length);
 		return false;
 	}
 
@@ -927,7 +927,7 @@ static bool cb_search_str_max_region_size(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
 	if (node->i_value < RZ_BIN_STRING_SEARCH_MAX_REGION_SIZE) {
-		RZ_LOG_ERROR("search.str.max_region_size cannot be less than " RZ_STR(RZ_BIN_STRING_SEARCH_MAX_REGION_SIZE) ".\n");
+		RZ_LOG_ERROR("search.str.max_region_size cannot be less than %d.\n", RZ_BIN_STRING_SEARCH_MAX_REGION_SIZE);
 		return false;
 	}
 	core->bin->str_search_cfg.max_region_size = node->i_value;
@@ -1082,17 +1082,16 @@ static bool cb_str_search_mode(void *user, void *data) {
 		return false;
 	} else if (!rz_str_casecmp("auto", node->value)) {
 		core->bin->str_search_cfg.mode = RZ_BIN_STRING_SEARCH_MODE_AUTO;
-		return true;
 	} else if (!rz_str_casecmp("rosections", node->value)) {
 		core->bin->str_search_cfg.mode = RZ_BIN_STRING_SEARCH_MODE_READ_ONLY_SECTIONS;
-		return true;
 	} else if (!rz_str_casecmp("raw", node->value)) {
 		core->bin->str_search_cfg.mode = RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY;
-		return true;
+	} else {
+		RZ_LOG_ERROR("Invalid value for str.search.mode (%s).\n", node->value);
+		return false;
 	}
-	RZ_LOG_ERROR("Invalid value for str.search.mode (%s).\n", node->value);
 	check_reload_bin_str_search(core);
-	return false;
+	return true;
 }
 
 static bool cb_completion_maxtab(void *user, void *data) {
@@ -1338,6 +1337,7 @@ static bool cb_runprofile(void *user, void *data) {
 static bool cb_dbg_args(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
+	free(core->io->args);
 	if (!node || !*(node->value)) {
 		core->io->args = NULL;
 	} else {
@@ -1612,7 +1612,7 @@ static void config_print_node_value_as_json(const RzConfigNode *node, PJ *pj, co
 		pj_kn(pj, key, rz_num_math(NULL, node->value));
 		return;
 	} else if (rz_str_is_bool(node->value)) {
-		pj_kb(pj, key, (node->value));
+		pj_kb(pj, key, rz_str_is_true(node->value));
 		return;
 	} else {
 		pj_ks(pj, key, node->value);
@@ -2759,7 +2759,7 @@ static bool cb_malloc(void *user, void *data) {
 	if (node->value) {
 		if (RZ_STR_EQ("jemalloc", node->value) || RZ_STR_EQ("glibc", node->value)) {
 			if (core->dbg) {
-				core->dbg->malloc = data;
+				core->dbg->malloc = node->value;
 			}
 		}
 	}
@@ -3162,13 +3162,12 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETI("asm.symbol.col", 40, "Columns width to show asm.section");
 	SETCB("asm.assembler", "", &cb_asmassembler, "Set the plugin name to use when assembling");
 	SETBPREF("asm.minicols", "false", "Only show the instruction in the column disasm");
-	RzConfigNode *asmcpu = NODECB("asm.cpu", RZ_SYS_ARCH, &cb_asm_cpu_set);
-	SETDESC(asmcpu, "Set the kind of asm.arch cpu");
-	RzConfigNode *asmarch = NODECB("asm.arch", RZ_SYS_ARCH, &cb_asm_arch_set);
-	SETDESC(asmarch, "Set the arch to be used by asm");
-	/* we need to have both asm.arch and asm.cpu defined before updating options */
-	update_asmarch_options(core, asmarch);
-	update_asmcpu_options(core, asmcpu);
+	SETCB("asm.cpu", RZ_SYS_ARCH, &cb_asm_cpu_set, "Set the kind of asm.arch cpu");
+	SETCB("asm.arch", RZ_SYS_ARCH, &cb_asm_arch_set, "Set the arch to be used by asm");
+	/* we need to have both asm.arch and asm.cpu defined before updating options.
+	 * Adding a variable moves the others, so get the nodes only now. */
+	update_asmarch_options(core, rz_config_node_get(cfg, "asm.arch"));
+	update_asmcpu_options(core, rz_config_node_get(cfg, "asm.cpu"));
 	n = NODECB("asm.features", "", &cb_asm_features_set);
 	SETDESC(n, "Specify supported features by the target CPU");
 	update_asmfeatures_options(core, n);
@@ -3488,6 +3487,7 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETBPREF("http.auth", "false", "Enable/Disable HTTP Authentification");
 	p = rz_sys_getenv("RZ_HTTP_AUTHFILE");
 	SETPREF("http.authfile", p ? p : "", "HTTP Authentification user file");
+	free(p);
 	tmpdir = rz_file_tmpdir();
 	rz_config_set(cfg, "http.uproot", tmpdir);
 	free(tmpdir);
@@ -3876,7 +3876,7 @@ static bool core_config_in_space(const RzConfigEntry *entry, void *user) {
  */
 RZ_API RZ_OWN RzList /*<char *>*/ *rz_core_config_in_space(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *space) {
 	rz_return_val_if_fail(core && core->config, NULL);
-	RzList *list = rz_list_new();
+	RzList *list = rz_list_newf(free);
 	if (!list) {
 		return NULL;
 	}

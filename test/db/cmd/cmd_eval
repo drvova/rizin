@@ -291,3 +291,74 @@ ERROR: core: Invalid config key 'plugins.missing'
 EOF
 RUN
 
+
+NAME=el with booleans in JSON
+FILE==
+CMDS=<<EOF
+elj asm.lines.r
+e asm.lines.ret=true
+elj asm.lines.r
+elJ asm.lines.ret
+elj analysis.resolve
+elj inquiry.c
+EOF
+EXPECT=<<EOF
+{"asm.lines.ret":false,"asm.lines.right":false}
+{"asm.lines.ret":true,"asm.lines.right":false}
+[{"name":"asm.lines.ret","desc":"Show separator lines after ret","flags":"bool,bind","options":[],"value":true}]
+{"analysis.resolve.pointers":true}
+{"inquiry.comment":false}
+EOF
+RUN
+
+NAME=e search.str limits
+FILE==
+CMDS=<<EOF
+e search.str.min_length=2048
+e search.str.min_length
+e search.str.max_length=3
+e search.str.max_length
+e search.str.max_region_size=1
+e search.str.max_region_size
+e diff.sort=dist
+e diff.sort
+EOF
+EXPECT=<<EOF
+4
+0x00000800
+0x00a00000
+addr
+EOF
+EXPECT_ERR=<<EOF
+ERROR: search.str.min_length cannot be greater or equal to 2048.
+ERROR: search.str.max_length cannot be less than 4.
+ERROR: search.str.max_region_size cannot be less than 10485760.
+ERROR: core: diff.sort: invalid value (dist), supported only `name, namelen, addr, size`
+EOF
+RUN
+
+NAME=e str.search.mode reloads the strings
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+izq~?
+e str.search.mode=raw
+izq~?
+e str.search.mode=wrong
+izq~?
+e str.search.mode=auto
+izq~?
+e str.search.reload=false
+e str.search.mode=raw
+izq~?
+EOF
+EXPECT=<<EOF
+13
+94
+94
+13
+13
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Invalid value for str.search.mode (wrong).
+EOF
+RUN
