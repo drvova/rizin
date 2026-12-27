@@ -624,6 +624,21 @@ static bool test_emulated_disasm_interrupted(void) {
 	mu_end;
 }
 
+// The texts of instructions are released in all modes, which a build with leak detection checks
+static bool test_print_instructions_ownership(void) {
+	RzCore *core = core_new("x86", 64);
+	// mov dword [rax + rbx*8 + 0x12345678], 0x12345678
+	ut8 code[] = { 0xc7, 0x84, 0xd8, 0x78, 0x56, 0x34, 0x12, 0x78, 0x56, 0x34, 0x12, 0x06 };
+	const char *options[] = { "asm.instr", "asm.sub.names", "asm.imm.trim" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(options); i++) {
+		rz_config_toggle(core->config, options[i]);
+		mu_assert_eq(rz_core_disasm_pdi_with_buf(core, 0, code, 2, sizeof(code), 0), 0, "no error");
+		mu_assert_eq(rz_core_print_disasm_instructions_with_buf(core, 0, code, sizeof(code), 2), sizeof(code), "all bytes");
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_arg_get_width);
 	mu_run_test(test_arg_set_uses_convention);
@@ -657,6 +672,7 @@ int all_tests() {
 	mu_run_test(test_print_instructions_size);
 	mu_run_test(test_print_disasm_keeps_esil_hook);
 	mu_run_test(test_emulated_disasm_interrupted);
+	mu_run_test(test_print_instructions_ownership);
 	return tests_passed != tests_run;
 }
 

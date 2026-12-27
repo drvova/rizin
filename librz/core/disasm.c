@@ -6179,12 +6179,8 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 				ds_build_op_str(ds, true);
 				core->parser->flagspace = ofs;
 			} else {
-				ds->opstr = rz_str_dup(rz_asm_op_get_asm(&ds->asmop));
-			}
-			if (ds->immtrim) {
 				free(ds->opstr);
 				ds->opstr = rz_str_dup(rz_asm_op_get_asm(&ds->asmop));
-				ds->opstr = rz_parse_immtrim(ds->opstr);
 			}
 		}
 		if (ds->asm_instr) {
@@ -6772,7 +6768,6 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 				}
 				free(tmpopstr);
 				rz_analysis_op_fini(&analysis_op);
-				rz_asm_op_fini(&asmop);
 			} else {
 #define PDI_ASM_BUF_SIZE 512
 				char opstr[PDI_ASM_BUF_SIZE] = { 0 };
@@ -6810,9 +6805,9 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 				if (has_aop) {
 					rz_analysis_op_fini(&aop);
 				}
-				rz_asm_op_fini(&asmop);
 			}
 		}
+		rz_asm_op_fini(&asmop);
 		i += ret;
 	}
 	rz_config_set_i(core->config, "asm.marks", asmmarks);
