@@ -2670,6 +2670,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_dbgmap_stmt) {
 	RzDebug *dbg = core->dbg;
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
 	if (dbg && dbg->cur && dbg->maps) {
+		ut64 orig_offset = core->offset;
 		RzList *dbg_maps_addrs = rz_list_newf((RzListFree)free);
 		if (!dbg_maps_addrs) {
 			return RZ_CMD_STATUS_INVALID;
@@ -2695,6 +2696,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_dbgmap_stmt) {
 		}
 	err:
 		rz_list_free(dbg_maps_addrs);
+		rz_core_seek(core, orig_offset, true);
 	}
 	return res;
 }
@@ -2752,6 +2754,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_threads_stmt) {
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
 	if (dbg && dbg->cur && dbg->cur->threads) {
 		int origtid = dbg->tid;
+		ut64 orig_offset = core->offset;
 		RzDebugPid *p;
 		RzList *list = dbg->cur->threads(dbg, dbg->pid);
 		if (!list) {
@@ -2760,12 +2763,15 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_threads_stmt) {
 		RzListIter *iter;
 		rz_list_foreach (list, iter, p) {
 			rz_debug_select(dbg, dbg->pid, p->pid);
+			// It only sets the offset to the program counter
+			rz_core_seek(core, core->offset, true);
 			rz_cons_printf(core->cons, "PID %d\n", p->pid);
 			RzCmdStatus cmd_res = handle_ts_stmt(state, command);
 			UPDATE_CMD_STATUS_RES(res, cmd_res, err);
 		}
 	err:
 		rz_debug_select(dbg, dbg->pid, origtid);
+		rz_core_seek(core, orig_offset, true);
 		rz_list_free(list);
 	}
 	return res;

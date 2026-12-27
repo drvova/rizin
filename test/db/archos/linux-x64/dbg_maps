@@ -281,3 +281,23 @@ EXPECT=<<EOF
 7f454c46
 EOF
 RUN
+
+NAME=@@dm and @@t restore the offset
+FILE=bins/elf/ls
+ARGS=-d
+CMDS=<<EOF
+wx 01020304 @ rip
+b 4
+s 0x10
+echo a @@dm~?0
+s
+pcs @@t~0x
+s
+EOF
+EXPECT=<<EOF
+0
+0x10
+  0x01, 0x02, 0x03, 0x04
+0x10
+EOF
+RUN
