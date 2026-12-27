@@ -547,8 +547,7 @@ read_definition_key :: proc "contextless" (definition: ^Definition, arguments: c
 }
 
 // Repeats the definition behind the last one as often as the distance says.
-@(export)
-rz_core_visual_define :: proc "c" (core: ^Core, arguments: cstring, distance: c.int) {
+rz_core_visual_define :: proc "contextless" (core: ^Core, arguments: cstring, distance: c.int) {
 	definition := definition_at_cursor(core)
 	rows: c.int
 	cons.rz_cons_get_size(core.cons, &rows)

@@ -12,12 +12,6 @@ import config "rz:config/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_pava :: proc(core: ^Core, addr: u64) -> u64 ---
-}
-
 // The first number of columns of the terminal in which two dumps are side by side.
 @(private = "file")
 DIFF_COLUMNS_MIN :: 124
@@ -61,8 +55,7 @@ read_dump :: proc "contextless" (core: ^Core, addr: u64, length: c.int) -> (byte
 	return
 }
 
-@(export)
-rz_core_print_hexdump :: proc "c" (
+rz_core_print_hexdump :: proc "contextless" (
 	core: ^Core,
 	addr: u64,
 	bytes: [^]u8,

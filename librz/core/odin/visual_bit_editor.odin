@@ -409,7 +409,7 @@ show_bit_editor_help :: proc "contextless" (core: ^Core) {
 	help := util.rz_strbuf_new(nil)
 	defer util.rz_strbuf_free(help)
 	util.rz_strbuf_append(help, HELP_INTRODUCTION)
-	append_menu_keys(core, help, "Keys", raw_data(&keys))
+	rz_core_visual_append_help(core, help, "Keys", raw_data(&keys))
 	util.rz_strbuf_append(help, HELP_LEGEND)
 	show_menu_help(core, cstring(util.rz_strbuf_get(help)))
 }
@@ -487,8 +487,7 @@ handle_bit_editor_key :: proc "contextless" (editor: ^Bit_Editor, key: c.int) {
 }
 
 // Writes the changes only if q ends the editor. Then it returns false, and true at the end of the input.
-@(export)
-rz_core_visual_bit_editor :: proc "c" (core: ^Core) -> c.bool {
+rz_core_visual_bit_editor :: proc "contextless" (core: ^Core) -> c.bool {
 	if core.blocksize < BYTE_COUNT {
 		return false
 	}

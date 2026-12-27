@@ -46,8 +46,7 @@ free_visual :: proc "contextless" (visual: ^Visual) {
 }
 
 // Sets the options which belong to the format of the hexdump.
-@(export)
-rz_core_visual_applyHexMode :: proc "c" (core: ^Core, mode: c.int) {
+rz_core_visual_applyHexMode :: proc "contextless" (core: ^Core, mode: c.int) {
 	format := int(abs(mode)) % len(VISUAL_HEXDUMP_FORMATS)
 	visual_of(core).current_format = c.int(format)
 	config.rz_config_set_b(core.config, "hex.compact", format % 3 == 1)
@@ -73,8 +72,7 @@ DISASSEMBLY_FORMATS := [?]Disassembly_Format {
 }
 
 // Sets the options which belong to the format of the disassembly.
-@(export)
-rz_core_visual_applyDisMode :: proc "c" (core: ^Core, mode: c.int) {
+rz_core_visual_applyDisMode :: proc "contextless" (core: ^Core, mode: c.int) {
 	format := int(abs(mode)) % len(DISASSEMBLY_FORMATS)
 	visual_of(core).current_format = c.int(format)
 	selected := DISASSEMBLY_FORMATS[format]
@@ -103,8 +101,7 @@ shows_jump_hints :: proc "contextless" (core: ^Core) -> bool {
 }
 
 // Replaces the kind of hints which is enabled by the next one.
-@(export)
-rz_core_visual_toggle_hints :: proc "c" (core: ^Core) {
+rz_core_visual_toggle_hints :: proc "contextless" (core: ^Core) {
 	next := HINT_OPTIONS[0]
 	for option, i in HINT_OPTIONS {
 		if config.rz_config_get_b(core.config, option) {
@@ -118,8 +115,7 @@ rz_core_visual_toggle_hints :: proc "c" (core: ^Core) {
 
 // Shows the comments of a decompiler in place of the disassembly, or restores the options which
 // that has changed. With only_reset it is never enabled.
-@(export)
-rz_core_visual_toggle_decompiler_disasm :: proc "c" (core: ^Core, for_graph, only_reset: c.bool) {
+rz_core_visual_toggle_decompiler_disasm :: proc "contextless" (core: ^Core, for_graph, only_reset: c.bool) {
 	visual := visual_of(core)
 	if visual.util.hold != nil {
 		config.rz_config_hold_restore_and_free(visual.util.hold)
@@ -162,8 +158,7 @@ rz_core_visual_toggle_decompiler_disasm :: proc "c" (core: ^Core, for_graph, onl
 
 // Shows or hides the cursor of the terminal, and lets the terminal report the mouse if the visual
 // mode runs.
-@(export)
-rz_core_visual_showcursor :: proc "c" (core: ^Core, is_shown: c.int) {
+rz_core_visual_showcursor :: proc "contextless" (core: ^Core, is_shown: c.int) {
 	if core.vmode {
 		cons.rz_cons_show_cursor(core.cons, is_shown)
 		enable_mouse_wheel(core)

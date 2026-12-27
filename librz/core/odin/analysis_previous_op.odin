@@ -76,8 +76,7 @@ search_previous :: proc "contextless" (core: ^Core, target: u64) -> u64 {
 
 // Returns the likely address of the instruction before the address, which is the address itself
 // if there is no space for one.
-@(export)
-rz_core_prevop_addr_heuristic :: proc "c" (core: ^Core, addr: u64) -> u64 {
+rz_core_prevop_addr_heuristic :: proc "contextless" (core: ^Core, addr: u64) -> u64 {
 	min_size := arch.rz_analysis_archinfo(core.analysis, .Min_Op_Size)
 	if min_size == arch.rz_analysis_archinfo(core.analysis, .Max_Op_Size) {
 		size := u64(min_size if min_size > 0 else 4)

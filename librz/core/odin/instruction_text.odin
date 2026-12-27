@@ -12,12 +12,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_print_disasm :: proc(core: ^Core, addr: u64, data: [^]u8, length, lines: c.int, state: ^Command_Output, options: ^Disassembly_Options) -> c.int ---
-}
-
 // The bytes in each line of the string in C.
 @(private = "file")
 C_STRING_CHUNK :: 16
@@ -144,8 +138,7 @@ rz_core_print_bytes_with_inst :: proc "c" (core: ^Core, bytes: [^]u8, addr: u64,
 // Returns the disassembly at an address as it is shown on the console. It ends after the
 // bytes or the instructions, whatever comes first. A limit of 0 is ignored, but one of
 // them is needed.
-@(export)
-rz_core_print_cons_disassembly :: proc "c" (
+rz_core_print_cons_disassembly :: proc "contextless" (
 	core: ^Core,
 	addr: u64,
 	byte_count, instruction_count: u32,
@@ -178,8 +171,7 @@ rz_core_print_cons_disassembly :: proc "c" (
 }
 
 // Returns the command which shows the stack.
-@(export)
-rz_core_print_stack_command :: proc "c" (core: ^Core) -> cstring {
+rz_core_print_stack_command :: proc "contextless" (core: ^Core) -> cstring {
 	if !util.precondition(core != nil) {
 		return nil
 	}

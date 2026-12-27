@@ -352,8 +352,7 @@ handle_class_key :: proc "contextless" (menu: ^Class_Menu, key: c.int) -> Class_
 	return .Running
 }
 
-@(export)
-rz_core_visual_classes :: proc "c" (core: ^Core) -> c.int {
+rz_core_visual_classes :: proc "contextless" (core: ^Core) -> c.int {
 	menu := Class_Menu {
 		core    = core,
 		classes = find_classes(core),

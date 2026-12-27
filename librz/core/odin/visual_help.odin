@@ -198,8 +198,7 @@ append_visual_help :: proc "contextless" (
 }
 
 // Appends the lines of help, which has 3 texts per line and ends with a nil.
-@(export)
-rz_core_visual_append_help :: proc "c" (
+rz_core_visual_append_help :: proc "contextless" (
 	core: ^Core,
 	output: ^util.String_Buffer,
 	title: cstring,

@@ -349,8 +349,7 @@ handle_key :: proc "contextless" (view: ^References_View, key: c.int) {
 
 // Lets the user select a reference to the cursor or from it, or of the function there, and seeks to
 // the other end. Returns whether that happened.
-@(export)
-rz_core_visual_xrefs :: proc "c" (core: ^Core, is_incoming, of_function: c.bool) -> c.int {
+rz_core_visual_xrefs :: proc "contextless" (core: ^Core, is_incoming, of_function: c.bool) -> c.int {
 	view := References_View {
 		core        = core,
 		addr        = visual_address(core),

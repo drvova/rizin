@@ -420,8 +420,7 @@ leave_visual_mode :: proc "contextless" (core: ^Core) {
 }
 
 // Runs the visual mode until the user leaves it. Before it reads keys, it handles those of input.
-@(export)
-rz_core_visual :: proc "c" (core: ^Core, input: cstring) -> c.int {
+rz_core_visual :: proc "contextless" (core: ^Core, input: cstring) -> c.int {
 	visual := visual_of(core)
 	visual.split_address = max(u64)
 	rows: c.int
@@ -444,10 +443,10 @@ rz_core_visual :: proc "c" (core: ^Core, input: cstring) -> c.int {
 	console := core.cons
 	// The visual mode can run in the prompt of the graph or the panels, which follow resizes again afterwards
 	resize_handler, resize_data := console.event_resize, console.event_data
-	tee_file := console.teefile
 	console.teefile = ""
 	for run_step(core) {}
-	console.teefile = tee_file
+	// The option can have changed in the visual mode, which released the old name
+	console.teefile = config.rz_config_get(core.config, "scr.tee")
 	leave_visual_mode(core)
 	console.event_resize = nil
 	console.event_data = resize_data

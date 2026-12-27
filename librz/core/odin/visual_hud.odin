@@ -44,8 +44,7 @@ show_command_file :: proc "contextless" (core: ^Core) -> cstring {
 }
 
 // Runs the command behind the ';' of the line which the user selects.
-@(export)
-rz_core_visual_hud :: proc "c" (core: ^Core) -> c.bool {
+rz_core_visual_hud :: proc "contextless" (core: ^Core) -> c.bool {
 	core.cons.current.color_mode = c.int(is_colored(core))
 	rz_core_visual_showcursor(core, 1)
 	line := show_command_file(core)
@@ -86,8 +85,7 @@ add_class_member :: proc "contextless" (lines: ^util.List, addr: u64, class, mem
 }
 
 // Seeks to a field or method of a class.
-@(export)
-rz_core_visual_hudclasses :: proc "c" (core: ^Core) -> c.bool {
+rz_core_visual_hudclasses :: proc "contextless" (core: ^Core) -> c.bool {
 	classes := binary.rz_bin_object_get_classes(binary.rz_bin_cur_object(core.bin))
 	if classes == nil {
 		return false
@@ -119,8 +117,7 @@ add_flag :: proc "c" (item: ^flag.Flag_Item, user: rawptr) -> c.bool {
 }
 
 // Seeks to a flag or comment.
-@(export)
-rz_core_visual_hudstuff :: proc "c" (core: ^Core) -> c.bool {
+rz_core_visual_hudstuff :: proc "contextless" (core: ^Core) -> c.bool {
 	lines := util.rz_list_newf(util.free)
 	if lines == nil {
 		return false
@@ -153,8 +150,7 @@ add_option :: proc "c" (entry: ^config.Entry, user: rawptr) -> c.bool {
 }
 
 // Asks for a new value of the option which the user selects.
-@(export)
-rz_core_visual_config_hud :: proc "c" (core: ^Core) -> c.bool {
+rz_core_visual_config_hud :: proc "contextless" (core: ^Core) -> c.bool {
 	lines := util.rz_list_newf(util.free)
 	if lines == nil {
 		return false

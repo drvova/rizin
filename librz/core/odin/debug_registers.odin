@@ -164,8 +164,7 @@ rz_debug_regs_fpu_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 }
 
 // Prints the registers grouped by their values.
-@(export)
-rz_core_debug_ri :: proc "c" (core: ^Core) {
+rz_core_debug_ri :: proc "contextless" (core: ^Core) {
 	items := regs.rz_reg_get_list(core.dbg.reg, c.int(regs.Register_Type.Gpr))
 	rz_regs_show_valgroup(core, core.dbg.reg, sync_registers, items)
 }

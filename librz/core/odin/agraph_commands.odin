@@ -19,8 +19,7 @@ DOT_HEADER :: "digraph code {\nrankdir=LR;\noutputorder=edgesfirst\ngraph [bgcol
 	"edge [arrowhead=normal, color=\"#3030c0\" style=bold weight=2];\n" +
 	"node [fillcolor=white, style=filled shape=box fontname=\"%s\" fontsize=\"8\"];\n"
 
-@(export)
-rz_core_agraph_reset :: proc "c" (core: ^Core) {
+rz_core_agraph_reset :: proc "contextless" (core: ^Core) {
 	rz_agraph_reset(core.graph)
 }
 
@@ -96,8 +95,7 @@ print_sdb :: proc "contextless" (core: ^Core) {
 	util.free(text)
 }
 
-@(export)
-rz_core_agraph_print_interactive :: proc "c" (core: ^Core) {
+rz_core_agraph_print_interactive :: proc "contextless" (core: ^Core) {
 	graph := core.graph
 	first := rz_agraph_get_first_node(graph)
 	if first == nil {
@@ -262,16 +260,14 @@ rz_core_agraph_print :: proc "c" (core: ^Core, format: Graph_Format) -> c.bool {
 }
 
 // Whether the nodes of the graph get shortcuts for seeking.
-@(export)
-rz_core_agraph_is_shortcuts :: proc "c" (core: ^Core, graph: ^Ascii_Graph) -> c.bool {
+rz_core_agraph_is_shortcuts :: proc "contextless" (core: ^Core, graph: ^Ascii_Graph) -> c.bool {
 	if !util.precondition(graph != nil && core != nil) {
 		return false
 	}
 	return graph.is_interactive && config.rz_config_get_i(core.config, "graph.nodejmps") != 0
 }
 
-@(export)
-rz_core_agraph_add_shortcut :: proc "c" (
+rz_core_agraph_add_shortcut :: proc "contextless" (
 	core: ^Core,
 	graph: ^Ascii_Graph,
 	node: ^Ascii_Node,
@@ -296,8 +292,7 @@ rz_core_agraph_add_shortcut :: proc "c" (
 
 // Replaces the content of core.graph with the graph, whose data is of
 // ^util.Graph_Node_Info.
-@(export)
-rz_core_agraph_apply :: proc "c" (core: ^Core, graph: ^util.Graph) -> c.bool {
+rz_core_agraph_apply :: proc "contextless" (core: ^Core, graph: ^util.Graph) -> c.bool {
 	if core == nil || core.graph == nil || graph == nil {
 		return false
 	}

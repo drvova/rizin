@@ -118,6 +118,7 @@ if get_option('enable_tests')
     'core_debug_formats',
     'core_heap',
     'core_layout',
+    'core_panels',
     'core_plugin',
     'core_search',
     'core_seek',

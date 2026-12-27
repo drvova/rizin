@@ -26,8 +26,7 @@ set_visual_mark :: proc "contextless" (core: ^Core, key: u8, addr: u64) {
 }
 
 // Returns whether there is a mark.
-@(export)
-rz_core_visual_mark_dump :: proc "c" (core: ^Core) -> c.bool {
+rz_core_visual_mark_dump :: proc "contextless" (core: ^Core) -> c.bool {
 	if !core.vmarks_init {
 		return false
 	}
@@ -46,20 +45,17 @@ rz_core_visual_mark_dump :: proc "c" (core: ^Core) -> c.bool {
 	return c.bool(has_mark)
 }
 
-@(export)
-rz_core_visual_mark_del :: proc "c" (core: ^Core, key: u8) {
+rz_core_visual_mark_del :: proc "contextless" (core: ^Core, key: u8) {
 	if core.vmarks_init {
 		core.vmarks[key] = NO_MARK
 	}
 }
 
-@(export)
-rz_core_visual_mark :: proc "c" (core: ^Core, key: u8) {
+rz_core_visual_mark :: proc "contextless" (core: ^Core, key: u8) {
 	set_visual_mark(core, key, core.offset)
 }
 
-@(export)
-rz_core_visual_mark_seek :: proc "c" (core: ^Core, key: u8) {
+rz_core_visual_mark_seek :: proc "contextless" (core: ^Core, key: u8) {
 	if core.vmarks_init && core.vmarks[key] != NO_MARK {
 		rz_core_seek(core, core.vmarks[key], true)
 	}

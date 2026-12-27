@@ -62,8 +62,7 @@ print_bar :: proc "contextless" (core: ^Core, bar, highlighted_bar: cstring, fro
 }
 
 // Shows the flags at the right side of the screen, or at the bottom with scr.scrollbar=3.
-@(export)
-rz_core_visual_scrollbar :: proc "c" (core: ^Core) {
+rz_core_visual_scrollbar :: proc "contextless" (core: ^Core) {
 	style := c.int(config.rz_config_get_i(core.config, "scr.scrollbar"))
 	switch {
 	case style < SCROLLBAR_TITLE:

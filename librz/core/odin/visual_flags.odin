@@ -362,8 +362,7 @@ handle_flag_key :: proc "contextless" (menu: ^Flag_Menu, key: c.int) -> bool {
 }
 
 // Returns false if the input ends.
-@(export)
-rz_core_visual_trackflags :: proc "c" (core: ^Core) -> c.int {
+rz_core_visual_trackflags :: proc "contextless" (core: ^Core) -> c.int {
 	menu := Flag_Menu {
 		core        = core,
 		shows_flags = core.flags.spaces.spaces == nil,

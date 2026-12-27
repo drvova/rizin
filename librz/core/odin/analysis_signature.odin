@@ -103,8 +103,7 @@ signature_json :: proc "contextless" (
 
 // The signature of the function with the name, or of the one at the seek for nil. The caller owns
 // the text.
-@(export)
-rz_core_analysis_function_signature :: proc "c" (
+rz_core_analysis_function_signature :: proc "contextless" (
 	core: ^Core,
 	mode: Output_Mode,
 	fcn_name: cstring,
@@ -179,8 +178,7 @@ rz_core_analysis_function_set_signature :: proc "c" (
 }
 
 // Lets the user change the signature in an editor.
-@(export)
-rz_core_analysis_function_signature_editor :: proc "c" (core: ^Core, addr: u64) {
+rz_core_analysis_function_signature_editor :: proc "contextless" (core: ^Core, addr: u64) {
 	fcn := arch.rz_analysis_get_fcn_in(core.analysis, addr, arch.FCN_TYPE_ANY)
 	if fcn == nil {
 		util.rz_log(

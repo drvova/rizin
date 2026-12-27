@@ -102,8 +102,7 @@ write_layout :: proc "contextless" (tab: ^Panels_Tab, name: cstring) -> bool {
 }
 
 // Asks for the name if it is empty.
-@(export)
-rz_save_panels_layout :: proc "c" (core: ^Core, name: cstring) {
+rz_save_panels_layout :: proc "contextless" (core: ^Core, name: cstring) {
 	visual := visual_of(core)
 	if visual == nil || visual.panels_root == nil || visual.panels_root.active_tab == nil {
 		return
@@ -212,8 +211,7 @@ show_layout_problem :: proc "contextless" (core: ^Core, format, name: cstring) {
 }
 
 // Replaces the panels of the current tab. They do not change if there is no valid layout.
-@(export)
-rz_load_panels_layout :: proc "c" (core: ^Core, name: cstring) -> c.bool {
+rz_load_panels_layout :: proc "contextless" (core: ^Core, name: cstring) -> c.bool {
 	visual := visual_of(core)
 	if visual == nil || visual.panels_root == nil || visual.panels_root.active_tab == nil {
 		return false

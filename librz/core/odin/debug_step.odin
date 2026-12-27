@@ -78,8 +78,7 @@ rz_core_debug_step_one :: proc "c" (core: ^Core, count: c.int) -> c.bool {
 	return c.bool(ok)
 }
 
-@(export)
-rz_core_debug_continue :: proc "c" (core: ^Core) {
+rz_core_debug_continue :: proc "contextless" (core: ^Core) {
 	if !rz_core_is_debug(core) {
 		rz_core_esil_step(core, max(u64), "0", nil, false)
 		rz_core_reg_update_flags(core)
@@ -267,8 +266,7 @@ follow_vm :: proc "contextless" (core: ^Core, vm: ^arch.Analysis_IL_VM, expected
 }
 
 // Executes one instruction, or continues until the cursor.
-@(export)
-rz_core_debug_single_step_in :: proc "c" (core: ^Core) {
+rz_core_debug_single_step_in :: proc "contextless" (core: ^Core) {
 	if rz_core_is_debug(core) {
 		if core.print.cur_enabled {
 			rz_core_debug_continue_until(core, core.offset)
@@ -292,8 +290,7 @@ rz_core_debug_single_step_in :: proc "c" (core: ^Core) {
 
 // Executes one instruction including a called function, or continues until the function returns if
 // the cursor is enabled.
-@(export)
-rz_core_debug_single_step_over :: proc "c" (core: ^Core) {
+rz_core_debug_single_step_over :: proc "contextless" (core: ^Core) {
 	if !rz_core_is_debug(core) {
 		vm := arch.rz_analysis_get_il_vm(core.analysis)
 		if vm == nil {

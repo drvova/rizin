@@ -235,8 +235,7 @@ run_config_command :: proc "contextless" (core: ^Core) {
 	cons.rz_cons_clear00(core.cons)
 }
 
-@(export)
-rz_core_visual_config :: proc "c" (core: ^Core) {
+rz_core_visual_config :: proc "contextless" (core: ^Core) {
 	menu := Config_Menu {
 		core = core,
 	}

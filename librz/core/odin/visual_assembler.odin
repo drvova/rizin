@@ -112,8 +112,7 @@ update :: proc "c" (user: rawptr, text: cstring) -> c.int {
 }
 
 // Writes the code which the user types to addr, if the user confirms it.
-@(export)
-rz_core_visual_asm :: proc "c" (core: ^Core, addr: u64) {
+rz_core_visual_asm :: proc "contextless" (core: ^Core, addr: u64) {
 	session := Assembler_Session{core = core, addr = addr}
 	bytes: [SHOWN_SIZE]u8
 	io.rz_io_read_at_mapped(core.io, addr, &bytes[0], len(bytes))

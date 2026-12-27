@@ -272,10 +272,10 @@ describe_code :: proc "contextless" (core: ^Core, addr: u64) -> [^]u8 {
 
 	offset := core.offset
 	rz_core_seek(core, addr, true)
-	texts := menu_disassembly_strings(core, .Bytes, 256, nil)
+	texts := rz_core_print_disasm_strings(core, .Bytes, 256, nil)
 	defer util.free(texts)
 	rz_core_seek(core, offset, true)
-	return util.rz_str_append(code, cstring(texts))
+	return util.rz_str_append(([^]u8)(code), cstring(texts))
 }
 
 @(private = "file")
@@ -356,8 +356,7 @@ handle_browser_key :: proc "contextless" (browser: ^Call_Browser, key: c.int) ->
 }
 
 // Returns false if q ended the browser.
-@(export)
-rz_core_visual_view_graph :: proc "c" (core: ^Core) -> c.int {
+rz_core_visual_view_graph :: proc "contextless" (core: ^Core) -> c.int {
 	browser := Call_Browser {
 		core  = core,
 		order = .Name,

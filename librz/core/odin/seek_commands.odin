@@ -30,8 +30,7 @@ parse_signed :: proc "contextless" (text: cstring) -> i64 {
 	return i64(min(value, u64(max(i64))))
 }
 
-@(export)
-rz_core_seek_to_register :: proc "c" (core: ^Core, name: cstring, is_silent: c.bool) -> c.bool {
+rz_core_seek_to_register :: proc "contextless" (core: ^Core, name: cstring, is_silent: c.bool) -> c.bool {
 	return rz_core_seek_opt(core, rz_core_reg_getv_by_role_or_name(core, name), true, !is_silent)
 }
 
@@ -94,8 +93,7 @@ rz_core_seek_opcode_forward :: proc "c" (core: ^Core, count: c.int, silent: c.bo
 }
 
 // Skips count instructions, backward if it is negative, and returns the number of bytes.
-@(export)
-rz_core_seek_opcode :: proc "c" (core: ^Core, count: c.int, silent: c.bool) -> c.int {
+rz_core_seek_opcode :: proc "contextless" (core: ^Core, count: c.int, silent: c.bool) -> c.int {
 	size :=
 		seek_opcode_backward(core, -count, silent) if count < 0 else rz_core_seek_opcode_forward(core, count, silent)
 	core.num.value = u64(i64(size))

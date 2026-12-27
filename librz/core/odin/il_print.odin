@@ -170,8 +170,7 @@ stringify_unicode :: proc "contextless" (
 }
 
 // Prints only the statement, without its address and a newline.
-@(export)
-rz_core_il_colorize_body :: proc "c" (ctx: ^cons.Context, statement: cstring, console: ^cons.Cons) {
+rz_core_il_colorize_body :: proc "contextless" (ctx: ^cons.Context, statement: cstring, console: ^cons.Cons) {
 	if !util.precondition(ctx != nil && console != nil) || util.str_is_empty(statement) {
 		return
 	}

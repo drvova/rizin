@@ -180,14 +180,8 @@ rz_core_deps = [
 
 if use_odin
   subdir('odin')
-  c_sources = [rz_core_odin, 'core_plugins.c']
-  foreach source : rz_core_sources
-    if source not in rz_core_ported_sources
-      c_sources += source
-    endif
-  endforeach
   # cmd_descs.c is part of the Odin code, only its header is needed
-  rz_core_sources = c_sources + [cmd_descs_ch[1]]
+  rz_core_sources = [rz_core_odin, 'core_plugins.c', cmd_descs_ch[1]]
 else
   rz_core_sources += cmd_descs_ch
 endif

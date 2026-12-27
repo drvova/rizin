@@ -192,8 +192,8 @@ show_function_browser_help :: proc "contextless" (core: ^Core) {
 	copy(keys[:], help_keys[:])
 	help := util.rz_strbuf_new("|Usage: vv\n")
 	defer util.rz_strbuf_free(help)
-	append_menu_keys(core, help, "Actions supported", raw_data(&actions))
-	append_menu_keys(core, help, "Keys", raw_data(&keys))
+	rz_core_visual_append_help(core, help, "Actions supported", raw_data(&actions))
+	rz_core_visual_append_help(core, help, "Keys", raw_data(&keys))
 	show_menu_help(core, cstring(util.rz_strbuf_get(help)))
 }
 
@@ -410,8 +410,7 @@ run_function_browser :: proc "contextless" (core: ^Core, input: cstring) {
 }
 
 // The keys come from the input before the user can type some.
-@(export)
-rz_core_visual_analysis :: proc "c" (core: ^Core, input: cstring) {
+rz_core_visual_analysis :: proc "contextless" (core: ^Core, input: cstring) {
 	view := visual_of(core).view
 	event_resize, event_data := core.cons.event_resize, core.cons.event_data
 	// No event may run with the data of another one

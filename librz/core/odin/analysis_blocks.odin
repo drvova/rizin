@@ -12,7 +12,6 @@ import cons "rz:cons/odin"
 import debug "rz:debug/odin"
 import util "rz:util/odin"
 
-@(export)
 bb_cmpaddr :: proc "c" (a, b: rawptr, _: rawptr) -> c.int {
 	return compare_addresses((^arch.Analysis_Block)(a).addr, (^arch.Analysis_Block)(b).addr)
 }

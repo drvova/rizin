@@ -57,13 +57,12 @@ visit_trace :: proc "contextless" (core: ^Core, addr: u64) {
 	offset := core.offset
 	core.vmode = false
 	rz_core_seek(core, addr, true)
-	menu_visual_mode(core, "")
+	rz_core_visual(core, "")
 	rz_core_seek(core, offset, true)
 }
 
 // The keys come from the input before the user can type some.
-@(export)
-rz_core_visual_debugtraces :: proc "c" (core: ^Core, input: cstring) {
+rz_core_visual_debugtraces :: proc "contextless" (core: ^Core, input: cstring) {
 	view := visual_of(core).view
 	keys := string(input)
 	selected := 0

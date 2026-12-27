@@ -189,8 +189,7 @@ run_esil_menu :: proc "contextless" (menu: ^Esil_Menu) {
 	}
 }
 
-@(export)
-rz_core_visual_esil :: proc "c" (core: ^Core) -> c.bool {
+rz_core_visual_esil :: proc "contextless" (core: ^Core) -> c.bool {
 	menu := Esil_Menu {
 		core = core,
 	}

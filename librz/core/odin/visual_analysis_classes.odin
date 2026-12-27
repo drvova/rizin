@@ -104,8 +104,7 @@ draw_analysis_class_menu :: proc "contextless" (
 	cons.rz_cons_visual_flush(core.cons)
 }
 
-@(export)
-rz_core_visual_analysis_classes :: proc "c" (core: ^Core) -> c.int {
+rz_core_visual_analysis_classes :: proc "contextless" (core: ^Core) -> c.int {
 	classes := arch.rz_analysis_class_get_all(core.analysis, true)
 	defer util.rz_pvector_free(classes)
 	if classes == nil || classes.v.len == 0 {

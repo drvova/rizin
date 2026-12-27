@@ -408,8 +408,7 @@ format_at :: proc "contextless" (core: ^Core, text, value: cstring, mode: types.
 
 // Shows the memory at an address as described by a format or its name. mode has the bits
 // of Format_Flags. The caller releases the result with free().
-@(export)
-rz_core_print_format :: proc "c" (core: ^Core, format: cstring, mode: c.int, addr: u64) -> [^]u8 {
+rz_core_print_format :: proc "contextless" (core: ^Core, format: cstring, mode: c.int, addr: u64) -> [^]u8 {
 	return format_at(core, format, nil, format_mode(transmute(Format_Flags)mode), addr)
 }
 

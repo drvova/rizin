@@ -41,16 +41,14 @@ seek_with_animation :: proc "contextless" (core: ^Core, addr: u64) {
 }
 
 // Goes back to a position which rz_core_visual_seek_animation_undo() has left.
-@(export)
-rz_core_visual_seek_animation_redo :: proc "c" (core: ^Core) {
+rz_core_visual_seek_animation_redo :: proc "contextless" (core: ^Core) {
 	if rz_core_seek_redo(core) {
 		animate_seek(core, core.offset)
 	}
 }
 
 // Goes back to the previous position of the seek history.
-@(export)
-rz_core_visual_seek_animation_undo :: proc "c" (core: ^Core) {
+rz_core_visual_seek_animation_undo :: proc "contextless" (core: ^Core) {
 	if rz_core_seek_undo(core) {
 		animate_seek(core, core.offset)
 	}
@@ -68,8 +66,7 @@ press_redo_seek :: proc "contextless" (press: ^Key_Press) {
 
 // Follows the jump or call which the disassembly has marked with the key, with the cursor if the
 // target is near.
-@(export)
-rz_core_visual_jump :: proc "c" (core: ^Core, key: u8) {
+rz_core_visual_jump :: proc "contextless" (core: ^Core, key: u8) {
 	text := [2]u8{key, 0}
 	target := rz_core_get_asmqjmps(core, cstring(&text[0]))
 	if target == max(u64) {
@@ -258,21 +255,18 @@ press_left_or_right :: proc "contextless" (press: ^Key_Press) {
 }
 
 // The size of the previous instruction.
-@(export)
-rz_core_visual_prevopsz :: proc "c" (core: ^Core, addr: u64) -> c.int {
+rz_core_visual_prevopsz :: proc "contextless" (core: ^Core, addr: u64) -> c.int {
 	return c.int(addr - rz_core_prevop_addr_heuristic(core, addr))
 }
 
 // Stores the size of the instruction above the current offset.
-@(export)
-rz_core_visual_disasm_up :: proc "c" (core: ^Core, size: ^c.int) {
+rz_core_visual_disasm_up :: proc "contextless" (core: ^Core, size: ^c.int) {
 	size^ = rz_core_visual_prevopsz(core, core.offset)
 }
 
 // Disassembles the instruction at the current offset and stores the distance to the next line,
 // which can start in the middle of the instruction because of a flag or basic block.
-@(export)
-rz_core_visual_disasm_down :: proc "c" (core: ^Core, op: ^arch.Asm_Op, size: ^c.int) {
+rz_core_visual_disasm_down :: proc "contextless" (core: ^Core, op: ^arch.Asm_Op, size: ^c.int) {
 	flags_setting := c.int(config.rz_config_get_i(core.config, "asm.flags.middle"))
 	op.size = 1
 	arch.rz_asm_set_pc(core.rasm, core.offset)

@@ -62,8 +62,7 @@ print_comments :: proc "contextless" (core: ^Core, list: ^Comment_List, selected
 	}
 }
 
-@(export)
-rz_core_visual_comments :: proc "c" (core: ^Core) -> c.int {
+rz_core_visual_comments :: proc "contextless" (core: ^Core) -> c.int {
 	list: Comment_List
 	selected, format := 0, 0
 	for {

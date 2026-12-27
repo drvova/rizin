@@ -844,8 +844,7 @@ show_graph :: proc "contextless" (view: ^Graph_View) -> (is_selected: bool, ok: 
 // the current address, and that of another function is shown after a seek to it. If is_interactive is 0,
 // the graph is only printed. Returns -1 if the user has selected a node, 1 if the graph was shown and
 // otherwise 0.
-@(export)
-rz_core_visual_graph :: proc "c" (
+rz_core_visual_graph :: proc "contextless" (
 	core: ^Core,
 	graph: ^Ascii_Graph,
 	function: ^arch.Analysis_Function,

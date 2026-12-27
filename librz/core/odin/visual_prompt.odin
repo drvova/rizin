@@ -78,8 +78,7 @@ restore_view :: proc "contextless" (core: ^Core, view: Saved_View) {
 }
 
 // Asks for commands and runs them until the line is empty.
-@(export)
-rz_core_visual_prompt_input :: proc "c" (core: ^Core) {
+rz_core_visual_prompt_input :: proc "contextless" (core: ^Core) {
 	rows: c.int
 	cons.rz_cons_get_size(core.cons, &rows)
 	was_mouse_enabled := suspend_mouse(core)
@@ -99,8 +98,7 @@ rz_core_visual_prompt_input :: proc "c" (core: ^Core) {
 }
 
 // Asks for a command and runs it. Returns 0 if there was none.
-@(export)
-rz_core_visual_prompt :: proc "c" (core: ^Core) -> c.int {
+rz_core_visual_prompt :: proc "contextless" (core: ^Core) -> c.int {
 	line := core.cons.line
 	if content_mode(visual_of(core)) != .Debug {
 		core.seltab = 0
@@ -153,21 +151,18 @@ show_seek_in_line :: proc "contextless" (line: ^cons.Line, step: c.int) -> c.int
 }
 
 // Shows the previous offset of the seek history in the prompt.
-@(export)
 rz_line_hist_offset_up :: proc "c" (line: ^cons.Line) -> c.int {
 	return show_seek_in_line(line, -1)
 }
 
 // Shows the next offset of the seek history in the prompt.
-@(export)
 rz_line_hist_offset_down :: proc "c" (line: ^cons.Line) -> c.int {
 	return show_seek_in_line(line, 1)
 }
 
 // Asks for an address and seeks to it: g and G are the start and the end of the map, and an
 // address behind a '.' replaces the last digits of the current one.
-@(export)
-rz_core_visual_offset :: proc "c" (core: ^Core) {
+rz_core_visual_offset :: proc "contextless" (core: ^Core) {
 	line := core.cons.line
 	line.prompt_type = .Offset
 	cons.rz_line_set_hist_callback(line, rz_line_hist_offset_up, rz_line_hist_offset_down)

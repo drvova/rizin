@@ -268,8 +268,7 @@ rz_core_analysis_esil_init_regs :: proc "c" (core: ^Core) {
 }
 
 // The name can also be one of a role. Returns -1 if there is no such register.
-@(export)
-rz_core_analysis_set_reg :: proc "c" (core: ^Core, name: cstring, value: u64) -> c.int {
+rz_core_analysis_set_reg :: proc "contextless" (core: ^Core, name: cstring, value: u64) -> c.int {
 	reg := arch.rz_analysis_get_reg(core.analysis)
 	item := regs.rz_reg_get(reg, name, c.int(regs.Register_Type.Any))
 	if item == nil {

@@ -159,8 +159,7 @@ ask_for_preview_command :: proc "contextless" (menu: ^Color_Menu) {
 	cons.rz_cons_show_cursor(menu.core.cons, 0)
 }
 
-@(export)
-rz_core_visual_colors :: proc "c" (core: ^Core) {
+rz_core_visual_colors :: proc "contextless" (core: ^Core) {
 	menu := Color_Menu {
 		core          = core,
 		is_true_color = core.cons.current.color_mode == c.int(cons.Color_Mode.Mode_True),

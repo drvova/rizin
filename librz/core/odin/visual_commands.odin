@@ -9,10 +9,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-}
-
 @(private = "file")
 visual_status :: proc "contextless" (core: ^Core, input: cstring) -> Command_Status {
 	return Command_Status(rz_core_visual(core, input))

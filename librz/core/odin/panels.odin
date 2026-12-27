@@ -99,8 +99,7 @@ create_root :: proc "contextless" (core: ^Core) -> ^Panels_Root {
 	return root
 }
 
-@(export)
-rz_panels_root_free :: proc "c" (root: ^Panels_Root) {
+rz_panels_root_free :: proc "contextless" (root: ^Panels_Root) {
 	if root != nil {
 		util.rz_pvector_fini(&root.tabs)
 		util.rz_pvector_free(root.themes)
@@ -110,8 +109,7 @@ rz_panels_root_free :: proc "c" (root: ^Panels_Root) {
 
 // Runs the panels. Without a root, it creates the one of the visual mode. Can be called while the
 // panels run, from their prompt or graph: then no tab is deleted, the caller goes on with its own.
-@(export)
-rz_core_visual_panels_root :: proc "c" (core: ^Core, root: ^Panels_Root) -> c.bool {
+rz_core_visual_panels_root :: proc "contextless" (core: ^Core, root: ^Panels_Root) -> c.bool {
 	root := root
 	if root == nil {
 		root = create_root(core)

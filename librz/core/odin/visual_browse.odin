@@ -94,8 +94,7 @@ open_list :: proc "contextless" (core: ^Core, key: u8) -> bool {
 }
 
 // Shows the menu until the user leaves it. The first keys are those of input, which may be nil.
-@(export)
-rz_core_visual_browse :: proc "c" (core: ^Core, input: cstring) {
+rz_core_visual_browse :: proc "contextless" (core: ^Core, input: cstring) {
 	keys := ([^]u8)(input)
 	for {
 		cons.rz_cons_clear00(core.cons)

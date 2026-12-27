@@ -258,7 +258,7 @@ scroll_to_entry_node :: proc "contextless" (core: ^Core, addr: u64, columns: c.i
 	view := visual_of(core).view
 	title: [32]u8
 	util.snprintf(raw_data(&title), len(title), "0x%llx", addr)
-	node := menu_graph_node(core.graph, cstring(raw_data(&title)))
+	node := rz_agraph_get_node(core.graph, cstring(raw_data(&title)))
 	if node == nil {
 		return
 	}
