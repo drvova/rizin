@@ -1042,3 +1042,21 @@ EXPECT=<<EOF
             0x00000000      mov   eax, 0x500                           ; foo
 EOF
 RUN
+
+NAME=pd asm.types=2 names the type of an argument without a size
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+td "int bar(void x, int c);"
+wx e800000000c3
+f bar @ 5
+e asm.emu=true
+e asm.types=2
+pd 1
+EOF
+EXPECT=<<EOF
+            0x00000000      call  0x5                                  ; rsp=0xfffffffffffffff8 ; rip=0x5 bar
+                                                                       ; int bar(void: unk_size_format, -1)
+EOF
+RUN

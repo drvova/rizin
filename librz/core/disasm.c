@@ -2222,13 +2222,6 @@ static void ds_show_functions(RzDisasmState *ds) {
 	if (ds->show_fcnsize) {
 		rz_cons_printf(ds->core->cons, "%" PFMT64d ": ", rz_analysis_function_realsize(f));
 	}
-	// show function's realname in the signature if realnames are enabled
-	if (core->flags->realnames) {
-		RzFlagItem *flag = rz_flag_get(core->flags, fcn_name);
-		if (flag && flag->realname) {
-			fcn_name = flag->realname;
-		}
-	}
 
 	// The locations go in the signature only when they replace the lines of the arguments
 	bool sig_location = ds->show_fcnsig_location && ds->show_vars && !ds->show_varsum;
@@ -5155,15 +5148,16 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 		rz_reg_setv(rreg, sp, spv + s_width); // temporarily set stack ptr to sync with carg.c
 		RzList *list = rz_core_get_func_args(core, fcn_name);
 		if (!rz_list_empty(list)) {
-			bool warning = false;
 			bool on_stack = false;
 			rz_list_foreach (list, iter, arg) {
 				if (arg->cc_source && rz_str_startswith(arg->cc_source, "stack")) {
 					on_stack = true;
 				}
+				bool warning = false;
+				char *arg_type = rz_type_as_string(typedb, arg->c_type);
 				if (!arg->size) {
 					if (ds->asm_types == 2) {
-						ds_comment_middle(ds, "%s: unk_size", arg->c_type);
+						ds_comment_middle(ds, "%s: unk_size", rz_str_get(arg_type));
 					}
 					warning = true;
 				}
@@ -5173,7 +5167,7 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 						if (warning) {
 							ds_comment_middle(ds, "_format");
 						} else {
-							ds_comment_middle(ds, "%s : unk_format", arg->c_type);
+							ds_comment_middle(ds, "%s : unk_format", rz_str_get(arg_type));
 						}
 					} else {
 						ds_comment_middle(ds, "?");
@@ -5184,6 +5178,7 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 					print_fcn_arg(core, arg->orig_c_type, arg->name, arg->fmt, arg->src, on_stack, ds->asm_types);
 					ds_comment_middle(ds, nextele ? ", " : ")");
 				}
+				free(arg_type);
 			}
 			ds_comment_end(ds, "");
 			rz_list_free(list);
