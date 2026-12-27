@@ -3832,7 +3832,6 @@ static void flush_stdin(void *cons) {
 #endif
 
 RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
-	const char *teefile;
 	ut64 scrseek;
 	int flags, ch;
 	bool skip;
@@ -3863,7 +3862,6 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 	void *old_event_data = core->cons->event_data;
 
 	// disable tee in cons
-	teefile = core->cons->teefile;
 	core->cons->teefile = "";
 
 	do {
@@ -3979,7 +3977,7 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 	if (visual->autoblocksize) {
 		rz_core_block_size(core, visual->obs);
 	}
-	core->cons->teefile = teefile;
+	core->cons->teefile = rz_config_get(core->config, "scr.tee");
 	rz_cons_set_cup(core->cons, false);
 	rz_cons_clear00(core->cons);
 	core->vmode = false;
