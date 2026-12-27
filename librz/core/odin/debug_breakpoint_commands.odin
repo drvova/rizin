@@ -17,8 +17,7 @@ BREAKPOINT_COLUMNS :: "XXdsssssssss"
 
 // Adds a breakpoint, named after its flag, or a watchpoint. The permissions are only used for a
 // watchpoint, the size is optional.
-@(export)
-rz_core_debug_bp_add :: proc "c" (
+rz_core_debug_bp_add :: proc "contextless" (
 	core: ^Core,
 	addr: u64,
 	permissions, size: cstring,

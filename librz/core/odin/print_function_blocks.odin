@@ -12,12 +12,6 @@ import io "rz:io/odin"
 import registers "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_print_disasm_json_il :: proc(core: ^Core, addr: u64, data: [^]u8, byte_count, op_count: c.int, pj: ^util.Pj) -> c.int ---
-}
-
 @(private)
 Block_Listing :: enum {
 	// With addresses and the targets of the block
@@ -127,7 +121,6 @@ print_block :: proc "contextless" (printer: ^Block_Printer, block: ^arch.Analysi
 print_blocks :: proc "contextless" (
 	core: ^Core,
 	function: ^arch.Analysis_Function,
-	blocks: []^arch.Analysis_Block,
 	start: u64,
 	listing: Block_Listing,
 ) {
@@ -149,7 +142,9 @@ print_blocks :: proc "contextless" (
 	shows_lines := config.rz_config_get_i(core.config, "asm.lines.bb") != 0
 	config.rz_config_set_i(core.config, "asm.lines.bb", 0)
 	is_muted := core.cons.null
-	for block in blocks {
+	// The disassembly adds functions and blocks for the option asm.analysis
+	for i := 0; i < int(function.bbs.v.len); i += 1 {
+		block := pointers_of(function.bbs, ^arch.Analysis_Block)[i]
 		// The earlier blocks still run to hand their registers on
 		core.cons.null = 1 if is_muted != 0 || block.addr < start else 0
 		print_block(&printer, block)
@@ -210,7 +205,7 @@ print_function_blocks :: proc "contextless" (
 	if state.mode == .Json {
 		return add_blocks(core, blocks, start, listing, state.d.pj)
 	}
-	print_blocks(core, function, blocks, start, listing)
+	print_blocks(core, function, start, listing)
 	return true
 }
 

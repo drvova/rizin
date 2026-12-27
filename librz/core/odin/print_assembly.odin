@@ -7,15 +7,6 @@ package rz_core
 import "core:c"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c. The results are released with free().
-	rz_core_assembly_of_hex :: proc(core: ^Core, bytes: [^]u8, length: c.int) -> [^]u8 ---
-	rz_core_esil_of_assembly :: proc(core: ^Core, assembly: cstring) -> [^]u8 ---
-	rz_core_esil_of_hex :: proc(core: ^Core, bytes: [^]u8, length: c.int) -> [^]u8 ---
-	rz_core_hex_of_assembly :: proc(core: ^Core, assembly: cstring) -> [^]u8 ---
-}
-
 @(private = "file")
 Hex_Translation :: proc "c" (core: ^Core, bytes: [^]u8, length: c.int) -> [^]u8
 

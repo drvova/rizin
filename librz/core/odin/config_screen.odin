@@ -11,25 +11,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-// Mirrors RzCoreVisualMode.
-Visual_Mode :: enum c.uint {
-	Hexdump     = 0,
-	Disassembly = 1,
-	Debug       = 2,
-	Overview    = 3,
-	Strings     = 4,
-}
-
-// The first members of RzCoreVisual.
-Visual :: struct {
-	// Of RzCoreVisualTab
-	tabs:       ^util.List,
-	tab:        c.int,
-	print_mode: Visual_Mode,
-}
-
-#assert(offset_of(Visual, print_mode) == 12)
-
 @(rodata, private)
 GRAPH_SETTINGS := [?]Setting {
 	{kind = .Boolean, name = "tcp.islocal", value = "false", description = "Bind a loopback for tcp command server"},
@@ -524,7 +505,7 @@ set_scr_visual_mode :: proc "c" (user, data: rawptr) -> c.bool {
 	if node.i_value > u64(max(Visual_Mode)) {
 		node.i_value = u64(Visual_Mode.Hexdump)
 	}
-	(^Visual)((^Core)(user).visual).print_mode = Visual_Mode(node.i_value)
+	visual_of((^Core)(user)).print_mode = Visual_Mode(node.i_value)
 	return true
 }
 

@@ -202,8 +202,7 @@ print_text :: proc "contextless" (
 	}
 }
 
-@(export)
-rz_core_meta_print :: proc "c" (
+rz_core_meta_print :: proc "contextless" (
 	core: ^Core,
 	item: ^arch.Analysis_Meta_Item,
 	start, size: u64,
@@ -320,8 +319,7 @@ rz_core_meta_print_list_in_function :: proc "c" (
 	rz_cmd_state_output_array_end(state)
 }
 
-@(export)
-rz_core_meta_append :: proc "c" (core: ^Core, comment: cstring, type: arch.Analysis_Meta_Type, addr: u64) {
+rz_core_meta_append :: proc "contextless" (core: ^Core, comment: cstring, type: arch.Analysis_Meta_Type, addr: u64) {
 	previous := arch.rz_meta_get_string(core.analysis, type, addr)
 	added := ([^]u8)(util.rz_str_dup(comment))
 	util.rz_str_unescape(added)
@@ -335,8 +333,7 @@ rz_core_meta_append :: proc "c" (core: ^Core, comment: cstring, type: arch.Analy
 	util.free(added)
 }
 
-@(export)
-rz_core_meta_editor :: proc "c" (core: ^Core, type: arch.Analysis_Meta_Type, addr: u64) {
+rz_core_meta_editor :: proc "contextless" (core: ^Core, type: arch.Analysis_Meta_Type, addr: u64) {
 	text := rz_core_editor(core, nil, arch.rz_meta_get_string(core.analysis, type, addr))
 	if text != nil {
 		arch.rz_meta_del(core.analysis, type, addr, 1)

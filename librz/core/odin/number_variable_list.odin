@@ -95,7 +95,6 @@ rz_core_help_vars_print :: proc "c" (core: ^Core) {
 }
 
 // Prints the values of all variables, or of the one with the name.
-@(export)
 rz_list_rizin_vars_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	is_wide := config.rz_config_get_i(core.config, "scr.wideoff") != 0
 	for variable in VARIABLES {

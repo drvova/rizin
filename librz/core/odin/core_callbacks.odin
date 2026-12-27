@@ -16,11 +16,6 @@ import io "rz:io/odin"
 import mark "rz:mark/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_get_section_name :: proc(core: ^Core, addr: u64) -> cstring ---
-}
-
 // The longest instruction of x86 has 15 bytes.
 @(private = "file")
 BREAKPOINT_DATA_SIZE :: 16

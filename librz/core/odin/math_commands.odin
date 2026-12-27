@@ -143,8 +143,7 @@ print_number :: proc "contextless" (core: ^Core, number: u64) {
 }
 
 // Evaluates the expression and prints the result, as JSON if pj is not nil.
-@(export)
-rz_core_cmd_calculate_expr :: proc "c" (core: ^Core, input: cstring, pj: ^util.Pj) -> c.bool {
+rz_core_cmd_calculate_expr :: proc "contextless" (core: ^Core, input: cstring, pj: ^util.Pj) -> c.bool {
 	if !util.precondition(core != nil && input != nil) {
 		return false
 	}

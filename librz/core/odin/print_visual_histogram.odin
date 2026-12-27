@@ -10,13 +10,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// tui/visual.c. The help consists of keys, arguments and descriptions and ends with nil.
-	rz_core_visual_append_help :: proc(core: ^Core, output: ^util.String_Buffer, title: cstring, help: [^]cstring) ---
-	rz_core_visual_prompt_input :: proc(core: ^Core) ---
-}
-
 // The number of bytes which are shown at the selected block
 @(private = "file")
 PREVIEW_SIZE :: 32
@@ -132,9 +125,7 @@ show_help :: proc "contextless" (core: ^Core) {
 		return
 	}
 	defer util.rz_strbuf_free(text)
-	help: [len(help_lines) + 1]cstring
-	copy(help[:], help_lines[:])
-	rz_core_visual_append_help(core, text, "Visual histogram keybindings", raw_data(help[:]))
+	append_visual_help(core, text, "Visual histogram keybindings", help_lines[:])
 	cons.rz_cons_less_str(core.cons, cstring(util.rz_strbuf_get(text)), "?")
 }
 

@@ -21,12 +21,6 @@ import search "rz:search/odin"
 import syscall "rz:syscall/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_visual_free :: proc(visual: rawptr) ---
-	rz_core_visual_new :: proc() -> rawptr ---
-}
-
 // Mirrors RZ_CORE_BLOCKSIZE*.
 @(private = "file")
 BLOCK_SIZE :: 0x100
@@ -350,7 +344,7 @@ rz_core_init :: proc "c" (core: ^Core) -> c.bool {
 	rz_core_cmd_init(core)
 	rz_core_plugin_init(core)
 	init_debug(core)
-	core.visual = rz_core_visual_new()
+	core.visual = new_visual()
 	rz_core_config_init(core)
 	rz_core_loadlibs_init(core)
 	use_system_arch(core)
@@ -405,7 +399,7 @@ rz_core_fini :: proc "c" (core: ^Core) {
 	util.free(core.rtr_host)
 	core.rtr_host = nil
 	free_text(&core.curtheme)
-	rz_core_visual_free(core.visual)
+	free_visual(visual_of(core))
 	core.visual = nil
 	free_list(&core.warnings_after)
 	util.rz_path_free(core.sys_path)

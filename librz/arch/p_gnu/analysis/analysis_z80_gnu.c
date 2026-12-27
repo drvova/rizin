@@ -425,9 +425,10 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 
 static int archinfo(RzAnalysis *a, RzAnalysisInfoType query) {
 	switch (query) {
-	case RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE:
-		/* fall-thru */
 	case RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE:
+		// Two bytes of a prefix and an opcode and two of operands
+		return 4;
+	case RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE:
 		/* fall-thru */
 	case RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN:
 		/* fall-thru */

@@ -5,7 +5,7 @@
 
 RZ_IPI void rz_core_visual_mark_reset(RzCore *core) {
 	size_t i;
-	for (i = 0; i < UT8_MAX; i++) {
+	for (i = 0; i < RZ_ARRAY_SIZE(core->vmarks); i++) {
 		core->vmarks[i] = UT64_MAX;
 	}
 	core->vmarks_init = true;
@@ -17,7 +17,7 @@ RZ_IPI bool rz_core_visual_mark_dump(RzCore *core) {
 		return false;
 	}
 	bool res = false;
-	for (i = 0; i < UT8_MAX; i++) {
+	for (i = 0; i < RZ_ARRAY_SIZE(core->vmarks); i++) {
 		if (core->vmarks[i] != UT64_MAX) {
 			if (i > ASCII_MAX) {
 				rz_cons_printf(core->cons, "fV %zu 0x%" PFMT64x "\n", i - ASCII_MAX - 1, core->vmarks[i]);
@@ -45,9 +45,6 @@ RZ_IPI void rz_core_visual_mark_del(RzCore *core, ut8 ch) {
 }
 
 RZ_IPI void rz_core_visual_mark(RzCore *core, ut8 ch) {
-	if (IS_DIGIT(ch)) {
-		ch += ASCII_MAX + 1;
-	}
 	rz_core_visual_mark_set(core, ch, core->offset);
 }
 

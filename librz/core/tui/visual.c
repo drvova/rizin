@@ -98,13 +98,17 @@ RZ_IPI void rz_core_visual_toggle_decompiler_disasm(RzCore *core, bool for_graph
 	if (hold) {
 		rz_config_hold_restore(hold);
 		rz_config_hold_free(hold);
-		hold = NULL;
+		visual->util.hold = NULL;
 		return;
 	}
 	if (reset) {
 		return;
 	}
 	hold = rz_config_hold_new(core->config);
+	if (!hold) {
+		return;
+	}
+	visual->util.hold = hold;
 	rz_config_hold_var(hold, "asm.hint.pos", "asm.cmt.col", "asm.offset", "asm.lines",
 		"asm.indent", "asm.bytes", "asm.comments", "asm.debuginfo", "asm.usercomments", "asm.instr", NULL);
 	if (for_graph) {
@@ -493,6 +497,7 @@ repeat:
 	rz_cons_printf(core->cons, "%s", rz_strbuf_get(q));
 	rz_cons_flush(core->cons);
 	switch (rz_cons_readchar(core->cons)) {
+	case -1: // end of the input
 	case 'q':
 		rz_strbuf_free(p);
 		rz_strbuf_free(q);
@@ -589,15 +594,15 @@ repeat:
 	goto repeat;
 }
 
-static void prompt_read(RzCons *cons, const char *p, char *buf, int buflen) {
+static void prompt_read(RzCore *core, const char *p, char *buf, int buflen) {
 	if (!buf || buflen < 1) {
 		return;
 	}
 	*buf = 0;
-	rz_line_set_prompt(cons->line, p);
-	rz_core_visual_showcursor(NULL, true);
-	rz_cons_fgets(cons, buf, buflen, 0, NULL);
-	rz_core_visual_showcursor(NULL, false);
+	rz_line_set_prompt(core->cons->line, p);
+	rz_core_visual_showcursor(core, true);
+	rz_cons_fgets(core->cons, buf, buflen, 0, NULL);
+	rz_core_visual_showcursor(core, false);
 }
 
 static void reset_print_cur(RzPrint *p) {
@@ -617,8 +622,8 @@ static void backup_current_addr(RzCore *core, ut64 *addr, ut64 *bsze, ut64 *newa
 	*cur = core->print->cur_enabled ? core->print->cur : 0;
 	if (core->print->cur_enabled) {
 		if (core->print->ocur != -1) {
-			int newsz = core->print->cur - core->print->ocur;
-			*newaddr = core->offset + core->print->ocur;
+			int newsz = RZ_ABS(core->print->cur - core->print->ocur) + 1;
+			*newaddr = core->offset + RZ_MIN(core->print->cur, core->print->ocur);
 			rz_core_block_size(core, newsz);
 		} else {
 			*newaddr = core->offset + core->print->cur;
@@ -723,9 +728,9 @@ static void visual_breakpoint(RzCore *core) {
 
 static int visual_nkey(RzCore *core, int ch) {
 	const char *cmd;
-	ut64 oseek = UT64_MAX;
-	if (core->print->ocur == -1) {
-		oseek = core->offset;
+	const ut64 oseek = core->offset;
+	const bool at_cursor = core->print->ocur == -1;
+	if (at_cursor) {
 		rz_core_seek(core, core->offset + core->print->cur, false);
 	}
 
@@ -818,7 +823,7 @@ static int visual_nkey(RzCore *core, int ch) {
 		}
 		break;
 	}
-	if (oseek != UT64_MAX) {
+	if (at_cursor) {
 		rz_core_seek(core, oseek, false);
 	}
 	return ch;
@@ -826,10 +831,14 @@ static int visual_nkey(RzCore *core, int ch) {
 
 static void setdiff(RzCore *core) {
 	char from[64], to[64];
-	prompt_read(core->cons, "diff from: ", from, sizeof(from));
+	prompt_read(core, "diff from: ", from, sizeof(from));
 	rz_config_set(core->config, "diff.from", from);
-	prompt_read(core->cons, "diff to: ", to, sizeof(to));
+	prompt_read(core, "diff to: ", to, sizeof(to));
 	rz_config_set(core->config, "diff.to", to);
+}
+
+static bool is_cursor_in_block(RzCore *core) {
+	return core->print->cur >= 0 && core->print->cur < core->blocksize;
 }
 
 static void findPair(RzCore *core) {
@@ -838,9 +847,12 @@ static void findPair(RzCore *core) {
 	int delta = 0;
 	const ut8 *p, *q = NULL;
 	const char *keys = "{}[]()<>";
+	if (!is_cursor_in_block(core)) {
+		return;
+	}
 	ut8 ch = core->block[core->print->cur];
 
-	p = (const ut8 *)strchr(keys, ch);
+	p = ch ? (const ut8 *)strchr(keys, ch) : NULL;
 	if (p) {
 		char p_1 = 0;
 		if ((const char *)p > keys) {
@@ -907,6 +919,9 @@ static int isSpace(char ch) {
 }
 
 static void findPrevWord(RzCore *core) {
+	if (core->print->cur_enabled && !is_cursor_in_block(core)) {
+		return;
+	}
 	int i = core->print->cur_enabled ? core->print->cur : 0;
 	while (i > 1) {
 		if (isSpace(core->block[i])) {
@@ -932,7 +947,7 @@ static void findPrevWord(RzCore *core) {
 // TODO: integrate in '/' command with search.inblock ?
 static void visual_search(RzCore *core) {
 	const ut8 *p;
-	int len, d = core->print->cur;
+	int len, d = RZ_MAX(core->print->cur, 0);
 	char str[128], buf[sizeof(str) * 2 + 1];
 
 	rz_line_set_prompt(core->cons->line, "search byte/string in block: ");
@@ -1126,7 +1141,7 @@ static void add_comment(RzCore *core, ut64 addr, const char *prompt) {
 		rz_meta_del(core->analysis, RZ_META_TYPE_COMMENT, addr, 1);
 	} else if (!strcmp(buf, "!")) {
 		rz_core_meta_editor(core, RZ_META_TYPE_COMMENT, addr);
-	} else {
+	} else if (*buf) {
 		rz_core_meta_append(core, buf, RZ_META_TYPE_COMMENT, addr);
 	}
 	rz_core_visual_showcursor(core, false);
@@ -1134,7 +1149,7 @@ static void add_comment(RzCore *core, ut64 addr, const char *prompt) {
 }
 
 static int follow_ref(RzCore *core, RzList /*<RzAnalysisXRef *>*/ *xrefs, int choice, bool xref_to) {
-	RzAnalysisXRef *xrefi = rz_list_get_n(xrefs, choice);
+	RzAnalysisXRef *xrefi = xrefs ? rz_list_get_n(xrefs, choice) : NULL;
 	if (xrefi) {
 		if (core->print->cur_enabled) {
 			core->print->cur = 0;
@@ -1149,7 +1164,7 @@ static int follow_ref(RzCore *core, RzList /*<RzAnalysisXRef *>*/ *xrefs, int ch
 RZ_IPI int rz_core_visual_xrefs(RzCore *core, bool xref_to, bool fcnInsteadOfAddr) {
 	ut64 cur_ref_addr = UT64_MAX;
 	int ret = 0;
-	char ch;
+	int ch;
 	int count = 0;
 	RzList *xrefs = NULL;
 	RzAnalysisXRef *xrefi;
@@ -1165,6 +1180,7 @@ RZ_IPI int rz_core_visual_xrefs(RzCore *core, bool xref_to, bool fcnInsteadOfAdd
 	}
 repeat:
 	rz_list_free(xrefs);
+	cur_ref_addr = UT64_MAX;
 	if (xrefsMode) {
 		RzAnalysisFunction *fun = rz_analysis_get_fcn_in(core->analysis, addr, RZ_ANALYSIS_FCN_TYPE_NULL);
 		if (fun) {
@@ -1248,14 +1264,15 @@ repeat:
 					name[0] = 0;
 				}
 
+				rz_cons_printf(core->cons, " %d [%s] 0x%08" PFMT64x " 0x%08" PFMT64x " %s %sref (%s)",
+					idx, cstr, xaddr2, xaddr1,
+					rz_analysis_xrefs_type_tostring(xrefi->type),
+					xref_to ? "x" : "", name);
 				const char *cmt = rz_meta_get_string(core->analysis, RZ_META_TYPE_COMMENT, xaddr1);
 				if (cmt) {
-					cmt = rz_str_trim_head_ro(cmt);
-					rz_cons_printf(core->cons, " %d [%s] 0x%08" PFMT64x " 0x%08" PFMT64x " %s %sref (%s) ; %s\n",
-						idx, cstr, xaddr2, xaddr1,
-						rz_analysis_xrefs_type_tostring(xrefi->type),
-						xref_to ? "x" : "", name, cmt);
+					rz_cons_printf(core->cons, " ; %s", rz_str_trim_head_ro(cmt));
 				}
+				rz_cons_newline(core->cons);
 				free(name);
 				if (idx == skip) {
 					free(dis);
@@ -1274,18 +1291,20 @@ repeat:
 					if (rz_config_get_b(core->config, "scr.utf8")) {
 						char *line = rz_str_repeat("─", w - 5);
 						res = rz_str_appendf(res, ">%s\n", line);
+						free(line);
 					} else {
 						char *line = rz_str_repeat("-", w - 5);
 						res = rz_str_appendf(res, "; %s\n", line);
+						free(line);
 					}
 					switch (visual->printMode) {
 					case 0:
 						/* Current reference context */
-						dis = rz_core_print_cons_disassembly(core, xaddr1, rows - 4, 0);
+						dis = rz_core_print_cons_disassembly(core, xaddr1, RZ_MAX(rows - 4, 0), 0);
 						break;
 					case 1:
 						/* Instructions preceding the reference context */
-						dis = rz_core_print_cons_disassembly(core, xaddr1 - 32, rows - 4, 0);
+						dis = rz_core_print_cons_disassembly(core, xaddr1 - 32, RZ_MAX(rows - 4, 0), 0);
 						break;
 					case 2:
 						/* Hexdump of the reference context */
@@ -1343,6 +1362,10 @@ repeat:
 	rz_cons_flush(core->cons);
 	rz_cons_enable_mouse(core->cons, rz_config_get_b(core->config, "scr.wheel"));
 	ch = rz_cons_readchar(core->cons);
+	if (ch == -1) { // end of the input
+		rz_list_free(xrefs);
+		return 0;
+	}
 	ch = rz_cons_arrow_to_hjkl(core->cons, ch);
 	if (ch == ':') {
 		rz_core_visual_prompt_input(core);
@@ -1403,7 +1426,9 @@ repeat:
 		skip = 9999;
 		goto repeat;
 	} else if (ch == ';') {
-		add_comment(core, cur_ref_addr, "\nEnter comment for reference:\n");
+		if (cur_ref_addr != UT64_MAX) {
+			add_comment(core, cur_ref_addr, "\nEnter comment for reference:\n");
+		}
 		goto repeat;
 	} else if (ch == '.') {
 		skip = 0;
@@ -1502,7 +1527,9 @@ static void visual_comma(RzCore *core) {
 			goto beach;
 		}
 		char *data = rz_core_editor(core, NULL, odata);
-		rz_file_dump(cwf, (const ut8 *)data, -1, 0);
+		if (data) {
+			rz_file_dump(cwf, (const ut8 *)data, -1, 0);
+		}
 		free(data);
 		free(odata);
 		free(cwf);
@@ -1527,6 +1554,15 @@ static void cursor_ocur(RzCore *core, bool use_ocur) {
 	} else if (!use_ocur) {
 		p->ocur = -1;
 	}
+}
+
+/**
+ * \brief Disassemble one instruction. The block can be shorter than the instruction, so read its bytes.
+ */
+static int disassemble_at(RzCore *core, RzAsmOp *op, ut64 addr) {
+	ut8 buf[32];
+	rz_io_read_at_mapped(core->io, addr, buf, sizeof(buf));
+	return rz_asm_disassemble(core->rasm, op, buf, sizeof(buf));
 }
 
 static void nextOpcode(RzCore *core) {
@@ -1705,8 +1741,7 @@ static void cursor_prevrow(RzCore *core, bool use_ocur) {
 				RzAsmOp op = { 0 };
 				prev_roff = 0;
 				rz_core_seek(core, prev_addr, true);
-				prev_sz = rz_asm_disassemble(core->rasm, &op,
-					core->block, 32);
+				prev_sz = disassemble_at(core, &op, prev_addr);
 				rz_asm_op_fini(&op);
 			}
 		} else {
@@ -1769,8 +1804,7 @@ static bool fix_cursor(RzCore *core) {
 			reset_print_cur(p);
 		} else if ((!cur_is_visible && is_close) || !off_is_visible) {
 			RzAsmOp op = { 0 };
-			int sz = rz_asm_disassemble(core->rasm,
-				&op, core->block, 32);
+			int sz = disassemble_at(core, &op, core->offset);
 			rz_asm_op_fini(&op);
 			if (sz < 1) {
 				sz = 1;
@@ -1812,7 +1846,12 @@ static bool insert_mode_enabled(RzCore *core) {
 	if (!visual->insertMode) {
 		return false;
 	}
-	char ch = (ut8)rz_cons_readchar(core->cons);
+	int key = rz_cons_readchar(core->cons);
+	if (key == -1) { // end of the input
+		visual->insertMode = false;
+		return true;
+	}
+	char ch = (ut8)key;
 	if ((ut8)ch == KEY_ALTQ) {
 		(void)rz_cons_readchar(core->cons);
 		visual->insertMode = false;
@@ -1958,7 +1997,11 @@ RZ_IPI void rz_core_visual_browse(RzCore *core, const char *input) {
 			ch = *input;
 			input++;
 		} else {
-			ch = rz_cons_readchar(core->cons);
+			int key = rz_cons_readchar(core->cons);
+			if (key == -1) { // end of the input
+				return;
+			}
+			ch = key;
 		}
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch);
 		switch (ch) {
@@ -2248,12 +2291,12 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			}
 			if (*buf) {
 				if (core->print->cur_enabled) {
-					int t = core->offset + core->print->cur;
+					ut64 t = core->offset + core->print->cur;
 					rz_core_seek(core, t, false);
 				}
 				rz_core_cmd(core, buf, true);
 				if (core->print->cur_enabled) {
-					int t = core->offset - core->print->cur;
+					ut64 t = core->offset - core->print->cur;
 					rz_core_seek(core, t, true);
 				}
 			}
@@ -2268,8 +2311,10 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			rz_line_set_prompt(line, "cmd.vprompt> ");
 			I->line->contents = rz_str_dup(cmd);
 			buf = rz_line_readline(line);
-			I->line->contents = NULL;
-			(void)rz_config_set(core->config, "cmd.vprompt", buf);
+			RZ_FREE(I->line->contents);
+			if (buf) {
+				(void)rz_config_set(core->config, "cmd.vprompt", buf);
+			}
 			rz_core_visual_showcursor(core, false);
 		} break;
 		case '|': { // TODO: edit
@@ -2337,7 +2382,7 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 		case '@':
 			if (core->print->cur_enabled) {
 				char buf[128];
-				prompt_read(core->cons, "cursor at:", buf, sizeof(buf));
+				prompt_read(core, "cursor at:", buf, sizeof(buf));
 				core->print->cur = (st64)rz_num_math(core->num, buf);
 			}
 			break;
@@ -2381,7 +2426,7 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 					if (fcn) {
 						if (n[1] == '-') {
 							// Unset the local label (flag)
-							rz_analysis_function_delete_label(fcn, n + 1);
+							rz_analysis_function_delete_label(fcn, n + 2);
 						} else {
 							rz_analysis_function_set_label(fcn, n + 1, core->offset + min);
 						}
@@ -2467,7 +2512,7 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			ut64 addr = core->offset + delta;
 			if (PIDX == 0) {
 				if (strstr(printfmtSingle[0], "pxb")) {
-					rz_core_visual_define(core, "1", 1);
+					rz_core_visual_define(core, "1", 0);
 					return true;
 				}
 				if (core->print->ocur == -1) {
@@ -2494,8 +2539,8 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			if (ch == 'I') {
 				strcpy(buf, "wb ");
 				rz_line_set_prompt(line, "insert hexpair block: ");
-				if (rz_cons_fgets(core->cons, buf + 4, sizeof(buf) - 4, 0, NULL) < 0) {
-					buf[0] = '\0';
+				if (rz_cons_fgets(core->cons, buf + 3, sizeof(buf) - 3, 0, NULL) < 0) {
+					break;
 				}
 				char *p = rz_str_dup(buf);
 				int cur = core->print->cur;
@@ -2508,30 +2553,30 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 				free(p);
 				break;
 			}
+			bool is_cancelled;
 			if (core->print->col == 2) {
 				strcpy(buf, "w \"");
 				rz_line_set_prompt(line, "insert string: ");
-				if (rz_cons_fgets(core->cons, buf + 3, sizeof(buf) - 3, 0, NULL) < 0) {
-					buf[0] = '\0';
-				}
+				// leave room for the closing quote
+				is_cancelled = rz_cons_fgets(core->cons, buf + 3, sizeof(buf) - 4, 0, NULL) < 0;
 				strcat(buf, "\"");
 			} else {
 				rz_line_set_prompt(line, "insert hex: ");
 				if (core->print->ocur != -1) {
 					int bs = RZ_ABS(core->print->cur - core->print->ocur) + 1;
-					core->blocksize = bs;
+					rz_core_block_size(core, bs);
 					strcpy(buf, "wb ");
 				} else {
 					strcpy(buf, "wx ");
 				}
-				if (rz_cons_fgets(core->cons, buf + strlen(buf), sizeof(buf) - strlen(buf), 0, NULL) < 0) {
-					buf[0] = '\0';
-				}
+				is_cancelled = rz_cons_fgets(core->cons, buf + strlen(buf), sizeof(buf) - strlen(buf), 0, NULL) < 0;
 			}
 			if (core->print->cur_enabled) {
 				rz_core_seek(core, addr, false);
 			}
-			rz_core_cmd(core, buf, 1);
+			if (!is_cancelled) {
+				rz_core_cmd(core, buf, 1);
+			}
 			if (core->print->cur_enabled) {
 				rz_core_seek(core, addr, true);
 			}
@@ -2688,7 +2733,7 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 					if (isDisasmPrint(visual->printidx)) {
 						if (core->print->screen_bounds == core->offset) {
 							RzAsmOp op = { 0 };
-							rz_asm_disassemble(core->rasm, &op, core->block, 32);
+							disassemble_at(core, &op, core->offset);
 							rz_asm_op_fini(&op);
 						}
 						if (addr == core->offset || addr == UT64_MAX) {
@@ -2991,9 +3036,9 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 				}
 				char buf[128];
 				// TODO autocomplete filenames
-				prompt_read(core->cons, "dump to file: ", buf, sizeof(buf));
+				prompt_read(core, "dump to file: ", buf, sizeof(buf));
 				if (buf[0]) {
-					ut64 from = core->offset + core->print->ocur;
+					ut64 from = core->offset + RZ_MIN(core->print->cur, core->print->ocur);
 					ut64 size = RZ_ABS(core->print->cur - core->print->ocur) + 1;
 					rz_core_dump(core, buf, from, size, false);
 				}
@@ -3005,21 +3050,21 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			if (core->print->cur_enabled) {
 				char buf[128];
 				// TODO autocomplete filenames
-				prompt_read(core->cons, "load from file: ", buf, sizeof(buf));
+				prompt_read(core, "load from file: ", buf, sizeof(buf));
 				if (buf[0]) {
 					size_t sz;
 					char *data = rz_file_slurp(buf, &sz);
 					if (data) {
-						int cur;
+						int cur = core->print->cur;
+						ut64 s = sz;
 						if (core->print->ocur != -1) {
+							// only fill the selection
+							ut64 size = RZ_ABS(core->print->cur - core->print->ocur) + 1;
 							cur = RZ_MIN(core->print->cur, core->print->ocur);
-						} else {
-							cur = core->print->cur;
+							s = RZ_MIN(size, s);
 						}
-						ut64 from = core->offset + cur;
-						ut64 size = RZ_ABS(core->print->cur - core->print->ocur) + 1;
-						ut64 s = RZ_MIN(size, (ut64)sz);
-						rz_io_write_at(core->io, from, (const ut8 *)data, s);
+						rz_io_write_at(core->io, core->offset + cur, (const ut8 *)data, s);
+						free(data);
 					}
 				}
 			} else {
@@ -3045,13 +3090,12 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 							entry = s->vaddr;
 						} else {
 							RzPVector *maps = rz_io_maps(core->io);
-							RzIOMap *map = rz_pvector_pop(maps);
+							RzIOMap *map = rz_pvector_empty(maps) ? NULL : rz_pvector_tail(maps);
 							if (map) {
 								entry = map->itv.addr;
 							} else {
 								entry = rz_config_get_i(core->config, "bin.baddr");
 							}
-							rz_pvector_push_front(maps, map);
 						}
 					}
 					if (entry != UT64_MAX) {
@@ -3436,7 +3480,7 @@ RZ_IPI void rz_core_visual_scrollbar_bottom(RzCore *core) {
 	free(s);
 
 	int linew = (w - (slen * 2)) + 1;
-	ut64 block = (to - from) / linew;
+	ut64 block = linew > 0 ? (to - from) / linew : 0;
 
 	RzList *words = rz_flag_zone_barlist(core->flags, from, block, h);
 
@@ -3668,8 +3712,8 @@ static void visual_refresh(RzCore *core) {
 				break;
 			}
 			snprintf(visual->util.debugstr_refresh, sizeof(visual->util.debugstr_refresh),
-				"?0;%s %d @ %" PFMT64d ";cl;"
-				"?1;%s %d @ %" PFMT64d ";",
+				"%%0 ; %s %d @ 0x%" PFMT64x " ; echo ; "
+				"%%1 ; %s %d @ 0x%" PFMT64x,
 				pxw, size, visual->splitPtr,
 				pxw, size, core->offset);
 			core->print->screen_bounds = 1LL;
@@ -3682,8 +3726,10 @@ static void visual_refresh(RzCore *core) {
 	if (cmd_str && *cmd_str) {
 		if (vsplit) {
 			char *cmd_result = rz_core_cmd_str(core, cmd_str);
-			cmd_result = rz_str_ansi_crop(cmd_result, 0, 0, split_w, -1);
-			rz_cons_strcat(core->cons, cmd_result);
+			char *cropped = rz_str_ansi_crop(cmd_result, 0, 0, split_w, -1);
+			rz_cons_strcat(core->cons, cropped);
+			free(cropped);
+			free(cmd_result);
 		} else {
 			rz_core_cmd0(core, cmd_str);
 		}
@@ -3736,8 +3782,7 @@ RZ_IPI void rz_core_visual_disasm_down(RzCore *core, RzAsmOp *op, int *cols) {
 	const bool midbb = rz_config_get_b(core->config, "asm.bb.middle");
 	op->size = 1;
 	rz_asm_set_pc(core->rasm, core->offset);
-	*cols = rz_asm_disassemble(core->rasm,
-		op, core->block, 32);
+	*cols = disassemble_at(core, op, core->offset);
 	if (midflags || midbb) {
 		int skip_bytes_flag = 0, skip_bytes_bb = 0;
 		if (midflags >= RZ_MIDFLAGS_REALIGN) {
@@ -3787,7 +3832,6 @@ static void flush_stdin(void *cons) {
 #endif
 
 RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
-	const char *teefile;
 	ut64 scrseek;
 	int flags, ch;
 	bool skip;
@@ -3806,16 +3850,18 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 
 	core->vmode = false;
 	while (*input) {
-		int len = *input == 'd' ? 2 : 1;
+		int len = *input == 'd' && input[1] ? 2 : 1;
 		if (!rz_core_visual_cmd(core, input)) {
 			return 0;
 		}
 		input += len;
 	}
 	core->vmode = true;
+	// the visual mode can run in the prompt of the graph or the panels, which follow resizes again afterwards
+	RzConsEvent old_event_resize = core->cons->event_resize;
+	void *old_event_data = core->cons->event_data;
 
 	// disable tee in cons
-	teefile = core->cons->teefile;
 	core->cons->teefile = "";
 
 	do {
@@ -3931,12 +3977,13 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 	if (visual->autoblocksize) {
 		rz_core_block_size(core, visual->obs);
 	}
-	core->cons->teefile = teefile;
+	core->cons->teefile = rz_config_get(core->config, "scr.tee");
 	rz_cons_set_cup(core->cons, false);
 	rz_cons_clear00(core->cons);
 	core->vmode = false;
-	core->cons->event_resize = NULL;
-	core->cons->event_data = NULL;
+	core->cons->event_resize = NULL; // avoid running old event with new data
+	core->cons->event_data = old_event_data;
+	core->cons->event_resize = old_event_resize;
 	rz_cons_show_cursor(core->cons, true);
 	return 0;
 }

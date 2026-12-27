@@ -615,9 +615,3 @@ rz_core_analysis_virtual_xrefs_print_json :: proc "c" (core: ^Core, vfunc: cstri
 	util.pj_end(pj)
 	return true
 }
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_print_disasm_instructions_with_buf :: proc(core: ^Core, addr: u64, data: [^]u8, bytes, opcodes: c.int) -> c.int ---
-}

@@ -51,8 +51,7 @@ rz_core_flag_describe_str :: proc "c" (core: ^Core, addr: u64, strict_offset: c.
 	return describe_by_flag(core, item, addr) if item != nil else nil
 }
 
-@(export)
-rz_core_flag_describe :: proc "c" (core: ^Core, addr: u64, strict_offset: c.bool, state: ^Command_Output) {
+rz_core_flag_describe :: proc "contextless" (core: ^Core, addr: u64, strict_offset: c.bool, state: ^Command_Output) {
 	item := flag.rz_flag_get_at(core.flags, addr, !strict_offset)
 	if item == nil {
 		return

@@ -13,9 +13,9 @@
 #include <cmd_descs.h>
 
 typedef struct config_visual_ctx {
-	const char *fs;
-	const char *fs2;
-	const char *desc;
+	char *fs; ///< Copy, because commands can replace the configuration
+	const char *fs2; ///< Of the configuration, only valid until the next command
+	const char *desc; ///< Same as fs2
 	int i;
 	int j;
 	int hit;
@@ -56,7 +56,9 @@ static void config_visual_hit(RzCore *core, const char *name, int editor) {
 	char *value = rz_config_get_as_string(core->config, name);
 	if (editor) {
 		char *buf = rz_core_editor(core, NULL, value);
-		rz_config_set_any(core->config, name, buf);
+		if (buf) {
+			rz_config_set_any(core->config, name, buf);
+		}
 		free(buf);
 		free(value);
 		return;
@@ -67,10 +69,12 @@ static void config_visual_hit(RzCore *core, const char *name, int editor) {
 	rz_cons_flush(core->cons);
 	rz_cons_set_raw(core->cons, 0);
 	rz_line_set_prompt(line, ":> ");
-	rz_cons_fgets(core->cons, buf, sizeof(buf), 0, 0);
+	const bool cancelled = rz_cons_fgets(core->cons, buf, sizeof(buf), 0, 0) < 0;
 	rz_cons_set_raw(core->cons, 1);
 	rz_cons_show_cursor(core->cons, false);
-	rz_config_set_any(core->config, name, buf);
+	if (!cancelled) {
+		rz_config_set_any(core->config, name, buf);
+	}
 	free(value);
 }
 
@@ -87,8 +91,10 @@ static void show_config_options(RzCore *core, const char *name) {
 		return;
 	}
 	RzStrBuf *sb = rz_strbuf_new(" Options: ");
+	bool first = true;
 	rz_iterator_foreach(&iter, item) {
-		rz_strbuf_appendf(sb, "%s%s", *item ? ", " : "", *item);
+		rz_strbuf_appendf(sb, "%s%s", first ? "" : ", ", *item);
+		first = false;
 		if (rz_strbuf_length(sb) + 5 >= w) {
 			char *s = rz_strbuf_drain(sb);
 			rz_cons_println(core->cons, s);
@@ -107,7 +113,8 @@ static bool core_visual_config_flag_space(const RzConfigEntry *entry, void *user
 	const char *name = rz_config_entry_get_name(entry);
 
 	if (ctx->option == ctx->i) {
-		ctx->fs = name;
+		free(ctx->fs);
+		ctx->fs = rz_str_dup(name);
 	}
 	if (!ctx->old[0]) {
 		rz_str_ccpy(ctx->old, name, '.');
@@ -174,20 +181,23 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			rz_cons_printf(core->cons, "[EvalSpace]\n\n");
 			ctx.hit = ctx.j = ctx.i = 0;
 			rz_config_iterate_over(core->config, core_visual_config_flag_space, &ctx);
-			if (!ctx.hit && ctx.j > 0) {
+			if (!ctx.hit && ctx.i > 0) {
 				ctx.option--;
+				rz_cons_reset(core->cons);
 				continue;
 			}
 			rz_cons_printf(core->cons, "\n Sel: %s \n\n", ctx.fs);
 			break;
 		case 1: // flag selection
 			rz_cons_printf(core->cons, "[EvalSpace < Variables: %s]\n\n", ctx.fs);
+			ctx.fs2 = NULL;
 			ctx.hit = 0;
 			ctx.j = ctx.i = 0;
 			rz_config_iterate_over(core->config, core_visual_config_flag_selection, &ctx);
 
-			if (!ctx.hit && ctx.j > 0) {
+			if (!ctx.hit && ctx.i > 0) {
 				ctx.option = ctx.i - 1;
+				rz_cons_reset(core->cons);
 				continue;
 			}
 			if (ctx.fs2) {
@@ -204,7 +214,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 		rz_cons_visual_flush(core->cons);
 		ch = rz_cons_readchar(core->cons);
 		if (ch == 4 || ch == -1) {
-			return;
+			goto beach;
 		}
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch); // get ESC+char, return 'hjkl' char
 
@@ -224,7 +234,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 		case 'Q':
 		case 'q':
 			if (ctx.menu <= 0) {
-				return;
+				goto beach;
 			}
 			ctx.menu--;
 			ctx.option = ctx._option;
@@ -235,11 +245,15 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			break;
 		case '*':
 		case '+':
-			ctx.fs2 ? config_visual_hit_i(core, ctx.fs2, +1) : 0;
+			if (ctx.menu == 1 && ctx.fs2) {
+				config_visual_hit_i(core, ctx.fs2, +1);
+			}
 			continue;
 		case '/':
 		case '-':
-			ctx.fs2 ? config_visual_hit_i(core, ctx.fs2, -1) : 0;
+			if (ctx.menu == 1 && ctx.fs2) {
+				config_visual_hit_i(core, ctx.fs2, -1);
+			}
 			continue;
 		case 'l':
 		case 'E': // edit value
@@ -274,7 +288,9 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			rz_cons_set_raw(core->cons, 0);
 			{
 				char *cmd = rz_cons_prompt(core->cons, ":> ", NULL);
-				rz_core_cmd(core, cmd, 1);
+				if (cmd) {
+					rz_core_cmd(core, cmd, 1);
+				}
 				free(cmd);
 			}
 			rz_cons_set_raw(core->cons, 1);
@@ -284,4 +300,6 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			continue;
 		}
 	}
+beach:
+	free(ctx.fs);
 }

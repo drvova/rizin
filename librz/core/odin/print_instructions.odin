@@ -9,12 +9,6 @@ import arch "rz:arch/odin"
 import config "rz:config/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_print_disasm_all :: proc(core: ^Core, addr: u64, length, count: c.int) -> c.int ---
-}
-
 @(private = "file")
 function_in :: proc "contextless" (core: ^Core, addr: u64) -> ^arch.Analysis_Function {
 	return arch.rz_analysis_get_fcn_in(core.analysis, addr, arch.FCN_TYPE_FCN | arch.FCN_TYPE_SYM)

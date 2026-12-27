@@ -362,7 +362,7 @@ search_entropy :: proc "contextless" (
 	return finish_search(core, options, state, hits)
 }
 
-@(private = "file")
+@(private)
 is_hex_digit :: proc "contextless" (byte: u8) -> bool {
 	switch byte {
 	case '0' ..= '9', 'a' ..= 'f', 'A' ..= 'F':

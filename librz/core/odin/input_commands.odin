@@ -34,8 +34,7 @@ read_line :: proc "contextless" (core: ^Core, prompt: cstring, input: ^[MAX_INPU
 }
 
 // Asks for a text and highlights it on the screen.
-@(export)
-rz_core_prompt_highlight :: proc "c" (core: ^Core) {
+rz_core_prompt_highlight :: proc "contextless" (core: ^Core) {
 	input: [MAX_INPUT_SIZE]u8
 	if read_line(core, "highlight: ", &input) {
 		cons.rz_cons_highlight(core.cons, cstring(raw_data(&input)))

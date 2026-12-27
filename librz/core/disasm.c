@@ -236,6 +236,7 @@ typedef struct {
 	char *comment;
 	char *opstr;
 	char *opstr_nocolor;
+	char *decoded; ///< Text of the instruction for asm.decode
 	char *osl, *sl;
 	int index;
 	ut64 at, vat, addr, dest;
@@ -343,6 +344,24 @@ static void ds_asmop_fixup(RzDisasmState *ds);
 		rz_cons_print(cons, COLOR_RESET(ds)); \
 	} while (false)
 #define theme_print_color(cons, kwd) rz_cons_print(cons, COLOR(ds, kwd))
+
+/**
+ * \brief Get the references to (\p to) or from \p addr. For UT64_MAX the functions of the analysis return all references
+ */
+static RZ_OWN RzList /*<RzAnalysisXRef *>*/ *xrefs_of_address(RzAnalysis *analysis, ut64 addr, bool to) {
+	RzList *xrefs = to ? rz_analysis_xrefs_get_to(analysis, addr) : rz_analysis_xrefs_get_from(analysis, addr);
+	if (addr != UT64_MAX || !xrefs) {
+		return xrefs;
+	}
+	RzListIter *iter, *next;
+	RzAnalysisXRef *xref;
+	rz_list_foreach_safe (xrefs, iter, next, xref) {
+		if ((to ? xref->to : xref->from) != addr) {
+			rz_list_delete(xrefs, iter);
+		}
+	}
+	return xrefs;
+}
 
 RZ_API ut64 rz_core_pava(RzCore *core, ut64 addr) {
 	if (core->print->pava) {
@@ -945,6 +964,7 @@ static void ds_free(RzDisasmState *ds) {
 	sdb_free(ds->ssa);
 	ht_sp_free(ds->debuginfo.cache.items);
 	free(ds->comment);
+	free(ds->prev_ins);
 	free(ds->line);
 	free(ds->line_col);
 	free(ds->refline);
@@ -952,6 +972,7 @@ static void ds_free(RzDisasmState *ds) {
 	free(ds->prev_line_col);
 	free(ds->opstr);
 	free(ds->opstr_nocolor);
+	free(ds->decoded);
 	free(ds->osl);
 	free(ds->sl);
 	free(ds->_tabsbuf);
@@ -972,7 +993,10 @@ static void ds_highlight_word(RzDisasmState *ds, char *word, char *color) {
 	char *source = ds->opstr ? ds->opstr : rz_asm_op_get_asm(&ds->asmop);
 	const char *color_reset = line_highlighted(ds) ? COLOR(ds, linehl) : Color_RESET_BG;
 	char *asm_str = rz_str_highlight(source, word, color, color_reset);
-	ds->opstr = asm_str ? asm_str : source;
+	if (asm_str) {
+		free(ds->opstr);
+		ds->opstr = asm_str;
+	}
 }
 
 static void __replaceImports(RzDisasmState *ds) {
@@ -993,8 +1017,8 @@ static void __replaceImports(RzDisasmState *ds) {
 	}
 }
 
-static inline char *strstr_opstr(RzDisasmState *ds, const char *str) {
-	if (!ds->opstr) {
+static inline char *strstr_opstr(RzDisasmState *ds, RZ_NULLABLE const char *str) {
+	if (!ds->opstr || !str) {
 		return NULL;
 	}
 	return strstr(ds->opstr_nocolor ? ds->opstr_nocolor : ds->opstr, str);
@@ -1034,7 +1058,9 @@ static void ds_opstr_resolve_aav_symbols(RzDisasmState *ds) {
 	}
 
 	ut8 hop_buf[sizeof(ut64)] = { 0 };
-	if (!rz_io_read_at_mapped(core->io, aav_addr, hop_buf, ds->analysis_op.refptr)) {
+	// Wider operands, as those of vector registers, are no pointers
+	if (ds->analysis_op.refptr > sizeof(hop_buf) ||
+		!rz_io_read_at_mapped(core->io, aav_addr, hop_buf, ds->analysis_op.refptr)) {
 		return;
 	}
 	ut64 dereferenced = rz_read_ble(hop_buf, core->print->big_endian, ds->analysis_op.refptr * 8);
@@ -1103,9 +1129,22 @@ RZ_IPI void rz_core_calc_subrel_addr(RZ_NONNULL RzCore *core, RZ_NONNULL const R
 	}
 }
 
+/**
+ * \brief Set the text for asm.decode from the current analysis op
+ *
+ * Changes of asm.bits free the registers which the op refers to, so this must be
+ * called before anything else is disassembled or analyzed.
+ */
+static void ds_set_decoded(RzDisasmState *ds) {
+	free(ds->decoded);
+	ds->decoded = ds->decode ? rz_analysis_op_to_string(ds->core->analysis, &ds->analysis_op) : NULL;
+}
+
 static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 	RzCore *core = ds->core;
 
+	RZ_FREE(ds->opstr_nocolor);
+	ds->strsub[0] = '\0';
 	if (ds->use_esil) {
 		free(ds->opstr);
 		if (*RZ_STRBUF_SAFEGET(&ds->analysis_op.esil)) {
@@ -1117,7 +1156,7 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 	}
 	if (ds->decode) {
 		free(ds->opstr);
-		ds->opstr = rz_analysis_op_to_string(core->analysis, &ds->analysis_op);
+		ds->opstr = rz_str_dup(ds->decoded);
 		return;
 	}
 	if (!ds->opstr) {
@@ -1168,7 +1207,7 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 			ds->opstr = rz_str_dup(ds->strsub);
 		}
 		if (core->parser->subrel) {
-			RzList *list = rz_analysis_xrefs_get_from(core->analysis, at);
+			RzList *list = xrefs_of_address(core->analysis, at, false);
 			RzListIter *iter;
 			RzAnalysisXRef *xref;
 			rz_list_foreach (list, iter, xref) {
@@ -1226,10 +1265,11 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 					if (addr > ds->min_ref_addr) {
 						RzFlagItem *fi = rz_flag_get_i(ds->core->flags, addr);
 						if (fi) {
-							char *rest = rz_str_dup(e);
-							rz_str_cpy(ox, fi->name);
-							rz_str_cat(ox, rest);
-							free(rest);
+							char *text = rz_str_newf("%.*s%s%s", (int)(ox - ds->str), ds->str, fi->name, e);
+							if (text) {
+								rz_str_ncpy(ds->str, text, sizeof(ds->str));
+								free(text);
+							}
 						}
 					}
 				}
@@ -1271,9 +1311,14 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 		char **wc_array = rz_str_argv(wcdata, &argc);
 		for (i = 0; i < argc; i++) {
 			bgcolor = strchr(wc_array[i], '\x1b');
-			word = rz_str_newlen(wc_array[i], bgcolor - wc_array[i]);
+			if (!bgcolor) {
+				continue;
+			}
+			word = rz_str_ndup(wc_array[i], bgcolor - wc_array[i]);
 			ds_highlight_word(ds, word, bgcolor);
+			free(word);
 		}
+		rz_str_argv_free(wc_array);
 	}
 }
 
@@ -1417,7 +1462,7 @@ static void ds_show_refs(RzDisasmState *ds) {
 	if (!ds->show_cmtrefs) {
 		return;
 	}
-	RzList *list = rz_analysis_xrefs_get_from(ds->core->analysis, ds->at);
+	RzList *list = xrefs_of_address(ds->core->analysis, ds->at, false);
 
 	rz_list_foreach (list, iter, xref) {
 		const char *cmt = rz_meta_get_string(ds->core->analysis, RZ_META_TYPE_COMMENT, xref->to);
@@ -1437,7 +1482,7 @@ static void ds_show_refs(RzDisasmState *ds) {
 		}
 		if (xref->type & RZ_ANALYSIS_XREF_TYPE_CALL) {
 			RzAnalysisOp aop = { 0 };
-			ut8 buf[12];
+			ut8 buf[12] = { 0 };
 			rz_io_read_at_mapped(ds->core->io, xref->from, buf, sizeof(buf));
 			rz_analysis_op(ds->core->analysis, &aop, xref->from, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_BASIC);
 			if ((aop.type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_UCALL) {
@@ -1449,6 +1494,7 @@ static void ds_show_refs(RzDisasmState *ds) {
 					ds_comment(ds, true, "; 0x%" PFMT64x, xref->to);
 				}
 			}
+			rz_analysis_op_fini(&aop);
 		}
 		ds_print_color_reset(ds);
 	}
@@ -1529,7 +1575,7 @@ RZ_API RZ_OWN char *rz_core_get_xref_comment(RZ_NONNULL RzCore *core, ut64 addr)
 	RzListIter *iter, *it;
 	RzAnalysisXRef *xrefi;
 	RzStrBuf *sb = rz_strbuf_new("");
-	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, addr);
+	RzList *xrefs = xrefs_of_address(core->analysis, addr, true);
 
 	if (!xrefs || rz_list_empty(xrefs)) {
 		rz_list_free(xrefs);
@@ -1573,67 +1619,68 @@ RZ_API RZ_OWN char *rz_core_get_xref_comment(RZ_NONNULL RzCore *core, ut64 addr)
 	RzList *addrs = rz_list_newf(free);
 	RzAnalysisFunction *fun, *next_fun;
 	RzFlagItem *f, *next_f;
-	rz_list_foreach (xrefs, iter, xrefi) {
-
-		bool code = rz_config_get_b(core->config, "asm.xrefs.code");
-		if (!code && xrefi->type == RZ_ANALYSIS_XREF_TYPE_CODE) {
-			continue;
+	if (!rz_config_get_b(core->config, "asm.xrefs.code")) {
+		// The others are grouped by their neighbours
+		RzListIter *next;
+		rz_list_foreach_safe (xrefs, iter, next, xrefi) {
+			if (xrefi->type == RZ_ANALYSIS_XREF_TYPE_CODE) {
+				rz_list_delete(xrefs, iter);
+			}
 		}
-		if (xrefi->to == addr) {
-			const char *name = NULL;
-			fun = rz_analysis_get_fcn_in(core->analysis, xrefi->from, -1);
-			if (fun) {
+	}
+	rz_list_foreach (xrefs, iter, xrefi) {
+		const char *name = NULL;
+		fun = rz_analysis_get_fcn_in(core->analysis, xrefi->from, -1);
+		if (fun) {
+			if (iter != rz_list_tail(xrefs)) {
+				ut64 next_addr = ((RzAnalysisXRef *)rz_list_iter_get_next_data(iter))->from;
+				next_fun = rz_analysis_get_fcn_in(core->analysis, next_addr, -1);
+				if (next_fun && next_fun->addr == fun->addr) {
+					rz_list_append(addrs, rz_num_dup(xrefi->from));
+					continue;
+				}
+			}
+			const char *kw = "";
+			if (set_jump_realname(core->flags, fun->addr, &kw, &name)) {
+				name = rz_str_newf("%s%s", kw, name);
+			} else {
+				name = rz_str_dup(fun->name);
+			}
+			rz_list_append(addrs, rz_num_dup(xrefi->from));
+		} else {
+			f = rz_flag_get_at(core->flags, xrefi->from, true);
+			if (f) {
 				if (iter != rz_list_tail(xrefs)) {
 					ut64 next_addr = ((RzAnalysisXRef *)rz_list_iter_get_next_data(iter))->from;
-					next_fun = rz_analysis_get_fcn_in(core->analysis, next_addr, -1);
-					if (next_fun && next_fun->addr == fun->addr) {
-						rz_list_append(addrs, rz_num_dup(xrefi->from));
+					next_f = rz_flag_get_at(core->flags, next_addr, true);
+					// A reference from a function shows its address instead of an offset
+					if (next_f && f->offset == next_f->offset && !rz_analysis_get_fcn_in(core->analysis, next_addr, -1)) {
+						rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
 						continue;
 					}
 				}
-				const char *kw = "";
-				if (set_jump_realname(core->flags, fun->addr, &kw, &name)) {
-					name = rz_str_newf("%s%s", kw, name);
-				} else {
-					name = rz_str_dup(fun->name);
-				}
-				rz_list_append(addrs, rz_num_dup(xrefi->from));
+				name = rz_str_dup(core->flags->realnames && f->realname ? f->realname : f->name);
+				rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
 			} else {
-				f = rz_flag_get_at(core->flags, xrefi->from, true);
-				if (f) {
-					if (iter != rz_list_tail(xrefs)) {
-						ut64 next_addr = ((RzAnalysisXRef *)rz_list_iter_get_next_data(iter))->from;
-						next_f = rz_flag_get_at(core->flags, next_addr, true);
-						if (next_f && f->offset == next_f->offset) {
-							rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
-							continue;
-						}
-					}
-					name = rz_str_dup(core->flags->realnames && f->realname ? f->realname : f->name);
-					rz_list_append(addrs, rz_num_dup(xrefi->from - f->offset));
-				} else {
-					name = rz_str_dup("unk");
-				}
+				name = rz_str_dup("unk");
 			}
-
-			const char *plural = rz_list_length(addrs) > 1 ? "S" : "";
-			const char *plus = fun ? "" : "+";
-			rz_strbuf_appendf(sb, "; %s XREF%s from %s @ ", rz_analysis_xrefs_type_tostring(xrefi->type), plural, name);
-			ut64 *addrptr;
-			rz_list_foreach (addrs, it, addrptr) {
-				if (addrptr && *addrptr) {
-					rz_strbuf_appendf(sb, "%s%s0x%" PFMT64x, it == rz_list_head(addrs) ? "" : ", ", plus, *addrptr);
-				}
-			}
-
-			if (rz_list_has_next(iter)) {
-				rz_strbuf_append(sb, "\n");
-			}
-			rz_list_purge(addrs);
-			RZ_FREE(name);
-		} else {
-			RZ_LOG_ERROR("core: corrupted database?\n");
 		}
+
+		const char *plural = rz_list_length(addrs) > 1 ? "S" : "";
+		const char *plus = fun ? "" : "+";
+		rz_strbuf_appendf(sb, "; %s XREF%s from %s @ ", rz_analysis_xrefs_type_tostring(xrefi->type), plural, name);
+		ut64 *addrptr;
+		rz_list_foreach (addrs, it, addrptr) {
+			if (addrptr && *addrptr) {
+				rz_strbuf_appendf(sb, "%s%s0x%" PFMT64x, it == rz_list_head(addrs) ? "" : ", ", plus, *addrptr);
+			}
+		}
+
+		if (rz_list_has_next(iter)) {
+			rz_strbuf_append(sb, "\n");
+		}
+		rz_list_purge(addrs);
+		RZ_FREE(name);
 	}
 	rz_list_free(addrs);
 	rz_list_free(xrefs);
@@ -1720,7 +1767,7 @@ static void ds_atabs_option(RzDisasmState *ds) {
 		free(t);
 		i = 0;
 		word++;
-		if (ds->atabsonce) {
+		if (ds->atabsonce || !*b) {
 			break;
 		}
 	}
@@ -1986,6 +2033,12 @@ static void printVarSummary(RzDisasmState *ds, RzList /*<RzAnalysisVar *>*/ *lis
 	ds_newline(ds);
 }
 
+// Only the location of these fits in the folded line
+static bool is_foldable_var(RzAnalysisVar *var) {
+	return !rz_analysis_var_is_arg(var) &&
+		(var->storage.type == RZ_ANALYSIS_VAR_STORAGE_STACK || var->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG);
+}
+
 /**
  * \brief Fold same-typed variables, set by asm.var.fold
  * \return the steps that original iter needs to go forward
@@ -1994,7 +2047,7 @@ static ut32 fold_variables(RzCore *core, RzDisasmState *ds, RzListIter /*<RzAnal
 	rz_return_val_if_fail(iter, 0);
 	ut32 iter_mov = 0;
 	RzAnalysisVar *var = rz_list_val(iter);
-	if (!strcmp(ds->fold_var, "none") || rz_analysis_var_is_arg(var)) {
+	if (!strcmp(ds->fold_var, "none") || !is_foldable_var(var)) {
 		return iter_mov;
 	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(ds->core->analysis);
@@ -2010,7 +2063,7 @@ static ut32 fold_variables(RzCore *core, RzDisasmState *ds, RzListIter /*<RzAnal
 		if (!temp_vartype) {
 			break;
 		}
-		if (strcmp(temp_vartype, vartype) || rz_analysis_var_is_arg(temp_var)) {
+		if (strcmp(temp_vartype, vartype) || !is_foldable_var(temp_var)) {
 			free(temp_vartype);
 			break;
 		}
@@ -2032,9 +2085,13 @@ static ut32 fold_variables(RzCore *core, RzDisasmState *ds, RzListIter /*<RzAnal
 	while (iter_mov < group_num) {
 		rz_break_if_fail(iter);
 		RzAnalysisVar *temp_var = rz_list_val(iter);
-		const RzStackAddr off = temp_var->storage.stack_off;
-		const char sign = off >= 0 ? '+' : '-';
-		rz_strbuf_appendf(sb, "%s @ stack %c 0x%" PFMT64x "; ", temp_var->name, sign, RZ_ABS(off));
+		if (temp_var->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG) {
+			rz_strbuf_appendf(sb, "%s @ %s; ", temp_var->name, temp_var->storage.reg);
+		} else {
+			const RzStackAddr off = temp_var->storage.stack_off;
+			const char sign = off >= 0 ? '+' : '-';
+			rz_strbuf_appendf(sb, "%s @ stack %c 0x%" PFMT64x "; ", temp_var->name, sign, RZ_ABS(off));
+		}
 		iter_mov++;
 		iter = rz_list_next(iter);
 	}
@@ -2199,13 +2256,6 @@ static void ds_show_functions(RzDisasmState *ds) {
 	if (ds->show_fcnsize) {
 		rz_cons_printf(ds->core->cons, "%" PFMT64d ": ", rz_analysis_function_realsize(f));
 	}
-	// show function's realname in the signature if realnames are enabled
-	if (core->flags->realnames) {
-		RzFlagItem *flag = rz_flag_get(core->flags, fcn_name);
-		if (flag && flag->realname) {
-			fcn_name = flag->realname;
-		}
-	}
 
 	// The locations go in the signature only when they replace the lines of the arguments
 	bool sig_location = ds->show_fcnsig_location && ds->show_vars && !ds->show_varsum;
@@ -2244,6 +2294,7 @@ static void ds_show_functions(RzDisasmState *ds) {
 	char *imp;
 	if (ds->fcn && ds->fcn->imports) {
 		rz_list_foreach (ds->fcn->imports, iter, imp) {
+			ds_begin_line(ds);
 			ds_print_pre(ds, true);
 			ds_print_lines_left(ds);
 			rz_cons_printf(ds->core->cons, ".import %s", imp);
@@ -2252,6 +2303,7 @@ static void ds_show_functions(RzDisasmState *ds) {
 	}
 	RzList *aimports = rz_analysis_get_imports(ds->core->analysis);
 	rz_list_foreach (aimports, iter, imp) {
+		ds_begin_line(ds);
 		ds_print_pre(ds, true);
 		ds_print_lines_left(ds);
 		rz_cons_printf(ds->core->cons, ".globalimport %s", imp);
@@ -2355,6 +2407,8 @@ static void ds_show_comments_right(RzDisasmState *ds) {
 	RzCore *core = ds->core;
 	/* show comment at right? */
 	int scr = ds->show_comment_right;
+	// The comment of an address whose line was skipped must not show at the next one
+	RZ_FREE(ds->comment);
 	if (!ds->show_comments && !ds->show_usercomments) {
 		return;
 	}
@@ -2466,30 +2520,97 @@ static inline bool is_flag_overlapped(RzFlagItem *flag, RzAnalysisFunction *f) {
 	return f->addr == flag->offset && name_overlapped;
 }
 
-#define printPre (outline || !*comma)
+typedef struct {
+	ut64 switch_addr;
+	char from[64]; ///< switch_addr as it is written in the name of the flag
+	bool is_default;
+	int value;
+} CaseLabel;
+
+/**
+ * \brief Splits the name of a switch label, case.<switch address>.<value> or case.default.<switch address>
+ */
+static bool parse_case_label(RzCore *core, const RzFlagItem *flag, RZ_OUT CaseLabel *label) {
+	if (!flag->realname || !rz_str_startswith(flag->name, "case.")) {
+		return false;
+	}
+	const char *rest = flag->name + strlen("case.");
+	label->value = 0;
+	label->is_default = rz_str_startswith(rest, "default.");
+	if (label->is_default) {
+		rz_str_ncpy(label->from, rest + strlen("default."), sizeof(label->from));
+	} else if (sscanf(rest, "%63[^.].%d", label->from, &label->value) != 2) {
+		return false;
+	}
+	label->switch_addr = rz_num_math(core->num, label->from);
+	return true;
+}
+
+/**
+ * \brief Whether the label \p next extends the range of cases from \p first up to \p last
+ */
+static bool case_label_continues(const CaseLabel *first, int last, const CaseLabel *next) {
+	return !first->is_default && !next->is_default && first->switch_addr == next->switch_addr &&
+		(next->value == last || next->value - 1 == last);
+}
+
+static const char *switch_enum_type(RzCore *core, ut64 switch_addr) {
+	const char *name = NULL;
+	RzList *blocks = rz_analysis_get_blocks_in(core->analysis, switch_addr);
+	RzListIter *it;
+	RzAnalysisBlock *block;
+	rz_list_foreach (blocks, it, block) {
+		if (block->switch_op && block->switch_op->addr == switch_addr) {
+			if (block->switch_op->enum_type) {
+				name = rz_type_identifier(block->switch_op->enum_type);
+			}
+			break;
+		}
+	}
+	rz_list_free(blocks);
+	return name;
+}
+
+static void ds_print_case_value(RzDisasmState *ds, const char *enum_type, int value, const char *tail) {
+	RzTypeDB *typedb = rz_analysis_get_type_db(ds->core->analysis);
+	const char *name = enum_type ? rz_type_db_enum_member_by_val(typedb, enum_type, value) : NULL;
+	if (name) {
+		rz_cons_printf(ds->core->cons, "%s%s", name, tail);
+	} else {
+		rz_cons_printf(ds->core->cons, "%d%s", value, tail);
+	}
+}
+
+static void ds_print_case_label(RzDisasmState *ds, const CaseLabel *label, int last) {
+	RzCons *cons = ds->core->cons;
+	if (label->is_default) {
+		rz_cons_print(cons, FLAG_PREFIX "default:");
+	} else {
+		const char *enum_type = switch_enum_type(ds->core, label->switch_addr);
+		rz_cons_print(cons, FLAG_PREFIX "case ");
+		if (last != label->value) {
+			ds_print_case_value(ds, enum_type, label->value, "...");
+		}
+		ds_print_case_value(ds, enum_type, last, ":");
+	}
+	ds_align_comment(ds);
+	rz_cons_printf(cons, "%s; from %s", COLOR(ds, comment), label->from);
+}
+
 static void ds_show_flags(RzDisasmState *ds, bool overlapped) {
-	// const char *beginch;
 	RzFlagItem *flag;
 	RzListIter *iter;
-	RzAnalysisFunction *f = NULL;
 	if (!ds->show_flags) {
 		return;
 	}
 	RzCore *core = ds->core;
-	char addr[64];
-	ut64 switch_addr = UT64_MAX;
-	int case_start = -1, case_prev = 0, case_current = 0;
-	f = rz_analysis_get_function_at(ds->core->analysis, ds->at);
-	RzTypeDB *typedb = rz_analysis_get_type_db(ds->core->analysis);
+	RzAnalysisFunction *f = rz_analysis_get_function_at(core->analysis, ds->at);
 	const RzList *flaglist = rz_flag_get_list(core->flags, ds->at);
 	RzList *uniqlist = flaglist ? rz_list_uniq(flaglist, flagCmp, NULL) : NULL;
 	int count = 0;
-	bool outline = !ds->flags_inline;
-	const char *comma = "";
-	bool docolon = true;
 	int nth = 0;
-	RzAnalysisBlock *switch_block = NULL;
-	const char *switch_enum_name = NULL;
+	bool line_open = false; // the current line has flags and gets more of them
+	bool docolon = true;
 	rz_list_foreach (uniqlist, iter, flag) {
 		if (!overlapped && f && is_flag_overlapped(flag, f)) {
 			// do not show non-overlapped flags that have the same name as the function
@@ -2497,56 +2618,50 @@ static void ds_show_flags(RzDisasmState *ds, bool overlapped) {
 		}
 		bool no_fcn_lines = (!overlapped && f && f->addr == flag->offset);
 		if (ds->maxflags && count >= ds->maxflags) {
-			if (printPre) {
+			if (!line_open) {
+				ds_begin_line(ds);
 				ds_pre_xrefs(ds, no_fcn_lines);
 			}
 			rz_cons_printf(core->cons, "...");
+			if (!line_open) {
+				ds_newline(ds);
+			}
 			break;
 		}
 		count++;
-		if (!strncmp(flag->name, "case.", 5)) {
-			sscanf(flag->name + 5, "%63[^.].%d", addr, &case_current);
-			ut64 saddr = rz_num_math(core->num, addr);
-			bool switch_addr_changed = switch_addr != saddr;
-			if (case_start == -1 || switch_addr_changed) {
-				switch_addr = saddr;
-				case_prev = case_current;
-				case_start = case_current;
-				if (iter != uniqlist->tail) {
-					continue;
-				}
-			}
-			if ((case_current == case_prev + 1 || case_current == case_prev) && !switch_addr_changed) {
-				// We're still inside a range, continue extending the range boundary until we reach the
-				// end of the label list or a default label
-				case_prev = case_current;
-				bool next_is_default = false;
-				if (iter != uniqlist->tail) {
-					RzFlagItem *next_flag = rz_list_next(iter)->val;
-					next_is_default = !strncmp(next_flag->name + 5, "default", 7);
-				}
-				if (iter != uniqlist->tail && !next_is_default) {
-					continue;
-				}
-			} else if (!switch_addr_changed && iter == uniqlist->tail) {
-				// Iterate last index for a second time, otherwise the index will not get displayed
-				iter = rz_list_prev(iter);
+		CaseLabel label;
+		const bool is_case = parse_case_label(core, flag, &label);
+		int last_case = 0;
+		if (is_case) {
+			// Consecutive cases share a label
+			last_case = label.value;
+			CaseLabel next;
+			RzListIter *it = rz_list_next(iter);
+			while (it && parse_case_label(core, rz_list_val(it), &next) && case_label_continues(&label, last_case, &next)) {
+				last_case = next.value;
+				iter = it;
+				flag = rz_list_val(it);
+				it = rz_list_next(it);
 			}
 		}
-		if (printPre) {
-			ds_begin_line(ds);
-		}
-
-		bool fake_flag_marks = (!ds->show_offset && ds->show_marks);
-		if (printPre) {
-			if (ds->show_flgoff) {
-				ds_pre_line(ds);
-				ds_print_offset(ds);
-				if (!fake_flag_marks) {
-					rz_cons_printf(core->cons, " ");
+		if (line_open && is_case) {
+			__preline_flag(ds, flag);
+		} else {
+			if (line_open && !ds->flags_inline) {
+				ds_newline(ds);
+				line_open = false;
+			}
+			if (!line_open) {
+				ds_begin_line(ds);
+				if (ds->show_flgoff) {
+					ds_pre_line(ds);
+					ds_print_offset(ds);
+					if (ds->show_offset || !ds->show_marks) {
+						rz_cons_printf(core->cons, " ");
+					}
+				} else {
+					ds_pre_xrefs(ds, no_fcn_lines);
 				}
-			} else {
-				ds_pre_xrefs(ds, no_fcn_lines);
 			}
 		}
 
@@ -2566,110 +2681,49 @@ static void ds_show_flags(RzDisasmState *ds, bool overlapped) {
 			}
 		}
 
-		if (flag->realname) {
-			if (!strncmp(flag->name, "switch.", 7)) {
-				rz_cons_printf(core->cons, FLAG_PREFIX "switch");
-			} else if (!strncmp(flag->name, "case.", 5)) {
-				if (nth > 0) {
-					__preline_flag(ds, flag);
-				}
-				if (!switch_block || switch_block->switch_op->addr != switch_addr) {
-					switch_enum_name = NULL;
-					switch_block = NULL;
-					RzList *blocks = rz_analysis_get_blocks_in(core->analysis, switch_addr);
-					RzListIter *it;
-					RzAnalysisBlock *block;
-					rz_list_foreach (blocks, it, block) {
-						if (block->switch_op && block->switch_op->addr == switch_addr) {
-							switch_block = block;
-							if (block->switch_op->enum_type) {
-								switch_enum_name = rz_type_identifier(block->switch_op->enum_type);
-							}
-							break;
-						}
-					}
-					rz_list_free(blocks);
-				}
-				if (!strncmp(flag->name + 5, "default", 7)) {
-					rz_cons_printf(core->cons, FLAG_PREFIX "default:"); // %s:", flag->name);
-					rz_str_ncpy(addr, flag->name + 5 + strlen("default."), sizeof(addr));
-					nth = 0;
-				} else {
-					const char *case_prev_name = NULL;
-					if (switch_enum_name) {
-						case_prev_name = rz_type_db_enum_member_by_val(typedb, switch_enum_name, case_prev);
-					}
-					rz_cons_printf(core->cons, FLAG_PREFIX "case ");
-					if (case_prev != case_start) {
-						const char *case_start_name = NULL;
-						if (switch_enum_name) {
-							case_start_name = rz_type_db_enum_member_by_val(typedb, switch_enum_name, case_start);
-						}
-						if (case_start_name) {
-							rz_cons_printf(core->cons, "%s...", case_start_name);
-						} else {
-							rz_cons_printf(core->cons, "%d...", case_start);
-						}
-						if (case_prev_name) {
-							rz_cons_printf(core->cons, "%s:", case_prev_name);
-						} else {
-							rz_cons_printf(core->cons, "%d:", case_prev);
-						}
-						if (iter != uniqlist->head && iter != uniqlist->tail && case_current != case_prev) {
-							iter = rz_list_prev(iter);
-						}
-						case_start = case_current;
-					} else {
-						if (!case_prev_name) {
-							rz_cons_printf(core->cons, "%d:", case_prev);
-						} else {
-							rz_cons_printf(core->cons, "%s:", case_prev_name);
-						}
-						case_start = case_current;
-					}
-				}
-				case_prev = case_current;
-				ds_align_comment(ds);
-				rz_cons_printf(core->cons, "%s; from %s", COLOR(ds, comment), addr);
-				outline = false;
-				docolon = false;
-			} else {
-				char *name = rz_str_dup(flag->realname ? flag->realname : flag->name);
-				if (name) {
-					rz_str_ansi_filter(name, NULL, NULL, -1);
-					if (!ds->flags_inline || nth == 0) {
-						rz_cons_printf(core->cons, FLAG_PREFIX);
-						if (overlapped) {
-							rz_cons_printf(core->cons, "%s(0x%08" PFMT64x ")%s ", COLOR(ds, offset), ds->at,
-								ds->show_color ? (hasColor ? color : COLOR(ds, flag)) : "");
-						}
-					}
-					if (outline) {
-						rz_cons_printf(core->cons, "%s:", name);
-					} else {
-						rz_cons_printf(core->cons, "%s%s", comma, flag->name);
-					}
-					RZ_FREE(name);
-				}
-			}
-		} else {
-			if (outline) {
-				rz_cons_printf(core->cons, FLAG_PREFIX "%s", flag->name);
-			} else {
+		const char *comma = line_open ? ", " : "";
+		bool ends_line = !ds->flags_inline;
+		if (!flag->realname) {
+			if (ds->flags_inline) {
 				rz_cons_printf(core->cons, "%s%s", comma, flag->name);
+			} else {
+				rz_cons_printf(core->cons, FLAG_PREFIX "%s", flag->name);
+			}
+		} else if (rz_str_startswith(flag->name, "switch.")) {
+			rz_cons_printf(core->cons, FLAG_PREFIX "switch");
+		} else if (is_case) {
+			ds_print_case_label(ds, &label, last_case);
+			ends_line = false;
+			docolon = false;
+		} else {
+			char *name = rz_str_dup(flag->realname);
+			if (name) {
+				rz_str_ansi_filter(name, NULL, NULL, -1);
+				if (!ds->flags_inline || nth == 0) {
+					rz_cons_printf(core->cons, FLAG_PREFIX);
+					if (overlapped) {
+						rz_cons_printf(core->cons, "%s(0x%08" PFMT64x ")%s ", COLOR(ds, offset), ds->at,
+							ds->show_color ? (hasColor ? color : COLOR(ds, flag)) : "");
+					}
+				}
+				if (ds->flags_inline) {
+					rz_cons_printf(core->cons, "%s%s", comma, flag->name);
+				} else {
+					rz_cons_printf(core->cons, "%s:", name);
+				}
+				free(name);
 			}
 		}
 		ds_print_color_reset(ds);
-		if (outline) {
+		if (ends_line) {
 			ds_newline(ds);
-		} else {
-			comma = ", ";
 		}
+		line_open = !ends_line;
 		free(color);
 		nth++;
 	}
-	if (!outline && *comma) {
-		if (nth > 0 && docolon) {
+	if (line_open) {
+		if (docolon) {
 			rz_cons_printf(core->cons, ":");
 		}
 		ds_newline(ds);
@@ -3207,7 +3261,7 @@ static void ds_adistrick_comments(RzDisasmState *ds) {
 static bool ds_print_data_type(RzDisasmState *ds, const ut8 *buf, int ib, int size) {
 	RzCore *core = ds->core;
 	const char *type = NULL;
-	char msg[64];
+	char msg[64 + 1];
 	const int isSigned = (ib == 1 || ib == 8 || ib == 10) ? 1 : 0;
 	switch (size) {
 	case 1: type = isSigned ? ".char" : ".byte"; break;
@@ -3568,7 +3622,7 @@ static void ds_cdiv_optimization(RzDisasmState *ds) {
 
 static void ds_print_show_bytes(RzDisasmState *ds) {
 	RzCore *core = ds->core;
-	char *nstr, *str = NULL, pad[64];
+	char *nstr, *str = NULL, pad[64 + 1];
 	char *flagstr = NULL;
 	int oldFlags = core->print->flags;
 	char extra[128];
@@ -3591,7 +3645,7 @@ static void ds_print_show_bytes(RzDisasmState *ds) {
 			if (k < 0) {
 				str[ds->nb - 1] = '\0';
 			}
-			if (k > sizeof(pad)) {
+			if (k >= sizeof(pad)) {
 				k = 0;
 			}
 			for (j = 0; j < k; j++) {
@@ -3605,7 +3659,7 @@ static void ds_print_show_bytes(RzDisasmState *ds) {
 	} else {
 		if (ds->show_flag_in_bytes) {
 			k = ds->nb - 1;
-			if (k < 0 || k > sizeof(pad)) {
+			if (k < 0 || k >= sizeof(pad)) {
 				k = 0;
 			}
 			for (j = 0; j < k; j++) {
@@ -3631,7 +3685,7 @@ static void ds_print_show_bytes(RzDisasmState *ds) {
 			}
 			if (k > 0) {
 				// setting to sizeof screw up the disasm
-				if (k > sizeof(pad)) {
+				if (k >= sizeof(pad)) {
 					k = 18;
 				}
 				for (j = 0; j < k; j++) {
@@ -4304,7 +4358,7 @@ static void ds_print_ptr(RzDisasmState *ds, int len, int idx) {
 	}
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
-	RzList *list = rz_analysis_xrefs_get_from(core->analysis, ds->at);
+	RzList *list = xrefs_of_address(core->analysis, ds->at, false);
 	ut64 loaded = list ? loaded_pointer(core, p, refptr) : UT64_MAX;
 	rz_list_foreach (list, iter, xref) {
 		if (xref->type == RZ_ANALYSIS_XREF_TYPE_STRING || xref->type == RZ_ANALYSIS_XREF_TYPE_DATA) {
@@ -4628,6 +4682,9 @@ static char *ssa_get(RzAnalysisEsil *esil, const char *reg) {
 
 static void ssa_set(RzAnalysisEsil *esil, const char *reg) {
 	RzDisasmState *ds = esil->user;
+	if (!ds->ssa) {
+		ds->ssa = sdb_new0();
+	}
 	(void)sdb_num_inc(ds->ssa, reg, 1);
 }
 
@@ -5002,7 +5059,10 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 		ds_print_esil_analysis_init(ds);
 		esil = rz_analysis_get_esil(core->analysis);
 	}
-	if (!ds->show_emu) {
+	if (esil) {
+		hook_mem_write = esil->cb.hook_mem_write;
+	}
+	if (!ds->show_emu || !esil) {
 		goto beach;
 	}
 	if (!can_emulate_metadata(core, at)) {
@@ -5013,10 +5073,8 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 	pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	if (pc) {
 		rz_reg_setv(rreg, pc, at + ds->analysis_op.size);
-		esil->cb.user = ds;
 		esil->cb.hook_reg_write = myregwrite;
 		esil->cb.hook_reg_read = myregread;
-		hook_mem_write = esil->cb.hook_mem_write;
 	}
 	if (ds->show_emu_stack) {
 		esil->cb.hook_mem_write = mymemwrite2;
@@ -5126,15 +5184,16 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 		rz_reg_setv(rreg, sp, spv + s_width); // temporarily set stack ptr to sync with carg.c
 		RzList *list = rz_core_get_func_args(core, fcn_name);
 		if (!rz_list_empty(list)) {
-			bool warning = false;
 			bool on_stack = false;
 			rz_list_foreach (list, iter, arg) {
 				if (arg->cc_source && rz_str_startswith(arg->cc_source, "stack")) {
 					on_stack = true;
 				}
+				bool warning = false;
+				char *arg_type = rz_type_as_string(typedb, arg->c_type);
 				if (!arg->size) {
 					if (ds->asm_types == 2) {
-						ds_comment_middle(ds, "%s: unk_size", arg->c_type);
+						ds_comment_middle(ds, "%s: unk_size", rz_str_get(arg_type));
 					}
 					warning = true;
 				}
@@ -5144,7 +5203,7 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 						if (warning) {
 							ds_comment_middle(ds, "_format");
 						} else {
-							ds_comment_middle(ds, "%s : unk_format", arg->c_type);
+							ds_comment_middle(ds, "%s : unk_format", rz_str_get(arg_type));
 						}
 					} else {
 						ds_comment_middle(ds, "?");
@@ -5155,6 +5214,7 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 					print_fcn_arg(core, arg->orig_c_type, arg->name, arg->fmt, arg->src, on_stack, ds->asm_types);
 					ds_comment_middle(ds, nextele ? ", " : ")");
 				}
+				free(arg_type);
 			}
 			ds_comment_end(ds, "");
 			rz_list_free(list);
@@ -5377,7 +5437,7 @@ static char *_find_next_number(char *op) {
  * \brief Remove '#' from the asm string
  * \param op RzAsmOp instance
  */
-void rz_asm_op_tricore_fixup(RzAsmOp *op) {
+static void rz_asm_op_tricore_fixup(RzAsmOp *op) {
 	char *asmstr = rz_asm_op_get_asm(op);
 	rz_str_remove_char(asmstr, '#');
 	rz_asm_op_set_asm(op, asmstr);
@@ -5646,7 +5706,8 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 				core->print->resetbg = (ds->asm_highlight == UT64_MAX);
 				ds_start_line_highlight(ds);
 				ds_print_offset(ds);
-				rz_cons_printf(core->cons, "  unmapped\n");
+				rz_cons_printf(core->cons, "  unmapped");
+				ds_newline(ds);
 				inc = 1;
 				continue;
 			}
@@ -5672,40 +5733,49 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 			continue;
 		}
 		ds->fcn = fcnIn(ds, ds->at, RZ_ANALYSIS_FCN_TYPE_NULL);
-		ds_show_comments_right(ds);
 		RzAnalysisVarGlobal *gv = rz_analysis_var_global_get_byaddr_at(core->analysis, ds->addr + idx);
-		if (gv) {
-			RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
-			char *fmt = rz_type_as_format_pair(typedb, gv->type);
-			const char *typename = rz_type_identifier(gv->type);
-			if (fmt && typename) {
-				rz_cons_printf(core->cons, "(%s %s)\n", typename, gv->name);
-				char *r = rz_core_print_format(core, fmt, RZ_PRINT_MUSTSEE, ds->addr + idx);
-				rz_cons_print(core->cons, r);
-				free(r);
-				const ut32 type_bitsize = rz_type_db_get_bitsize(typedb, gv->type);
-				// always round up when calculating byte_size from bit_size of types
-				// could be struct with a bitfield entry
-				inc = (type_bitsize >> 3) + (!!(type_bitsize & 0x7));
-				free(fmt);
-				rz_analysis_op_fini(&ds->analysis_op);
-				continue;
-			}
-		} else {
-			ret = ds_disassemble(ds, bytes, available);
-			if (ret == -31337) {
-				inc = ds->oplen;
-				rz_analysis_op_fini(&ds->analysis_op);
-				continue;
-			}
+		RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+		char *gv_fmt = gv ? rz_type_as_format_pair(typedb, gv->type) : NULL;
+		const char *gv_type = gv ? rz_type_identifier(gv->type) : NULL;
+		if (gv_fmt && gv_type) {
+			// The value can take several lines, so the comment is always above it
+			const bool comment_right = ds->show_comment_right;
+			const int comment_right_default = ds->show_comment_right_default;
+			ds->show_comment_right = false;
+			ds->show_comment_right_default = false;
+			ds_show_comments_right(ds);
+			ds->show_comment_right = comment_right;
+			ds->show_comment_right_default = comment_right_default;
+			rz_cons_printf(core->cons, "(%s %s)\n", gv_type, gv->name);
+			char *r = rz_core_print_format(core, gv_fmt, RZ_PRINT_MUSTSEE, ds->addr + idx);
+			rz_cons_print(core->cons, r);
+			free(r);
+			const ut32 type_bitsize = rz_type_db_get_bitsize(typedb, gv->type);
+			// always round up when calculating byte_size from bit_size of types
+			// could be struct with a bitfield entry
+			inc = (type_bitsize >> 3) + (!!(type_bitsize & 0x7));
+			free(gv_fmt);
+			rz_analysis_op_fini(&ds->analysis_op);
+			continue;
+		}
+		free(gv_fmt);
+		ds_set_decoded(ds);
+		ds_show_comments_right(ds);
+		ret = ds_disassemble(ds, bytes, available);
+		if (ret == -31337) {
+			inc = ds->oplen;
+			rz_analysis_op_fini(&ds->analysis_op);
+			continue;
 		}
 		ds_atabs_option(ds);
 		if (ds->analysis_op.addr != ds->at) {
 			rz_analysis_op_fini(&ds->analysis_op);
 			rz_analysis_op_init(&ds->analysis_op);
 			rz_analysis_op(core->analysis, &ds->analysis_op, ds->at, bytes, available, DS_ANALYSIS_OP_MASK);
+			ds_set_decoded(ds);
 		}
 		if (ret < 1) {
+			RZ_FREE(ds->decoded);
 			rz_strbuf_fini(&ds->analysis_op.esil);
 			rz_strbuf_init(&ds->analysis_op.esil);
 			ds->analysis_op.type = RZ_ANALYSIS_OP_TYPE_ILL;
@@ -5815,14 +5885,6 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 			ret = ds_print_middle(ds, ret);
 
 			ds_print_asmop_payload(ds, bytes, available);
-			if (!rz_asm_is_syntax(core->rasm, RZ_ASM_SYNTAX_INTEL)) {
-				RzAsmOp ao = { 0 }; /* disassemble for the vm .. */
-				RzAsmSyntax old_value = rz_asm_get_syntax(core->rasm);
-				rz_asm_set_syntax(core->rasm, RZ_ASM_SYNTAX_INTEL);
-				rz_asm_disassemble(core->rasm, &ao, bytes, available);
-				rz_asm_op_fini(&ao);
-				rz_asm_set_syntax(core->rasm, old_value);
-			}
 			if (mi_type == RZ_META_TYPE_FORMAT) {
 				if ((ds->show_comments || ds->show_usercomments) && ds->show_comment_right) {
 					//		haveMeta = false;
@@ -5855,14 +5917,6 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 			ret = ds_print_middle(ds, ret);
 
 			ds_print_asmop_payload(ds, bytes, available);
-			if (!rz_asm_is_syntax(core->rasm, RZ_ASM_SYNTAX_INTEL)) {
-				RzAsmOp ao = { 0 }; /* disassemble for the vm .. */
-				RzAsmSyntax old_value = rz_asm_get_syntax(core->rasm);
-				rz_asm_set_syntax(core->rasm, RZ_ASM_SYNTAX_INTEL);
-				rz_asm_disassemble(core->rasm, &ao, bytes, available);
-				rz_asm_op_fini(&ao);
-				rz_asm_set_syntax(core->rasm, old_value);
-			}
 			if (ds->show_bytes_right && ds->show_bytes) {
 				ds_comment(ds, true, "");
 				ds_print_show_bytes(ds);
@@ -6001,7 +6055,7 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 	rz_return_val_if_fail(core && (nb_bytes || nb_opcodes), 0);
 
 	RzDisasmState *ds = NULL;
-	int i, j, ret, len = 0;
+	int i, j, ret;
 	char *tmpopstr;
 	bool hasanalysis = false;
 	bool alloc_buf = !buf;
@@ -6034,11 +6088,13 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 		if (!buf) {
 			RZ_LOG_ERROR("Failed to alloc memory.\n");
 			ds_free(ds);
+			rz_reg_arena_pop(rreg);
 			return 0;
 		}
 		if (rz_io_nread_at(core->io, address, buf, RZ_ABS(nb_bytes) + 1) == -1) {
 			RZ_LOG_ERROR("Failed to read from 0x%" PFMT64x ".\n", address);
 			ds_free(ds);
+			rz_reg_arena_pop(rreg);
 			free(buf);
 			return 0;
 		}
@@ -6047,7 +6103,7 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	// build ranges to map addr with bits
 	j = 0;
-	for (i = 0; rz_disasm_check_end(nb_opcodes, j, nb_bytes, i); i += ret, j++) {
+	for (i = 0; rz_disasm_check_end(nb_opcodes, j, nb_bytes, i); i += RZ_MIN(ret, nb_bytes - i), j++) {
 		ds->at = address + i;
 		ds->vat = rz_core_pava(core, ds->at);
 		int len = nb_bytes - i;
@@ -6082,21 +6138,20 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 			rz_analysis_op(core->analysis, &ds->analysis_op, ds->at, buf + i, len, RZ_ANALYSIS_OP_MASK_ALL);
 			hasanalysis = true;
 		}
+		/* fix infinite loop */
+		if (ret < 1) {
+			ret = 1;
+		}
 		if (ds_must_strip(ds)) {
 			continue;
 		}
 
 		if (ds->hint && ds->hint->size > 0) {
-			ret = ds->hint->size;
+			ret = (int)RZ_MIN(ds->hint->size, ST32_MAX);
 			ds->oplen = ret;
 			ds->analysis_op.size = ret;
 			ds->asmop.size = ret;
 		}
-		/* fix infinite loop */
-		if (ret < 1) {
-			ret = 1;
-		}
-		len += RZ_MAX(0, ret);
 		if (ds->hint && ds->hint->opcode) {
 			free(ds->opstr);
 			ds->opstr = rz_str_dup(ds->hint->opcode);
@@ -6140,31 +6195,20 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 					}
 				}
 				ds_build_op_str(ds, true);
-				free(ds->opstr);
-				ds->opstr = rz_str_dup(ds->str);
-
-				if (!(ds->show_color && ds->colorop) && !ds->opstr) {
-					ds->opstr = rz_str_dup(rz_asm_op_get_asm(&ds->asmop));
-				}
-
 				core->parser->flagspace = ofs;
 			} else {
-				ds->opstr = rz_str_dup(rz_asm_op_get_asm(&ds->asmop));
-			}
-			if (ds->immtrim) {
 				free(ds->opstr);
 				ds->opstr = rz_str_dup(rz_asm_op_get_asm(&ds->asmop));
-				ds->opstr = rz_parse_immtrim(ds->opstr);
 			}
 		}
 		if (ds->asm_instr) {
 			if (ds->show_color) {
-				rz_cons_printf(ds->core->cons, "%s\n", ds->opstr);
+				rz_cons_printf(ds->core->cons, "%s\n", rz_str_get(ds->opstr));
 			} else {
-				rz_cons_println(ds->core->cons, ds->opstr);
+				rz_cons_println(ds->core->cons, rz_str_get(ds->opstr));
 			}
-			RZ_FREE(ds->opstr);
 		}
+		RZ_FREE(ds->opstr);
 		if (ds->hint) {
 			rz_analysis_hint_free(ds->hint);
 			ds->hint = NULL;
@@ -6176,7 +6220,7 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 	if (alloc_buf) {
 		free(buf);
 	}
-	return len;
+	return i;
 }
 
 /**
@@ -6335,7 +6379,7 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 		{
 			RzAnalysisXRef *xref;
 			RzListIter *iter2;
-			RzList *xrefs = rz_analysis_xrefs_get_from(core->analysis, op->addr);
+			RzList *xrefs = xrefs_of_address(core->analysis, op->addr, false);
 			if (xrefs && !rz_list_empty(xrefs)) {
 				pj_k(pj, "xrefs_from");
 				pj_a(pj);
@@ -6353,7 +6397,7 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 		{
 			RzAnalysisXRef *xref;
 			RzListIter *iter2;
-			RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, op->addr);
+			RzList *xrefs = xrefs_of_address(core->analysis, op->addr, true);
 			if (xrefs && !rz_list_empty(xrefs)) {
 				pj_k(pj, "xrefs_to");
 				pj_a(pj);
@@ -6512,7 +6556,7 @@ static char *disasm_pdi_substitute(
 			asm_str = strsub;
 		}
 		if (opts->subnames && opts->subrel && aop->type == RZ_ANALYSIS_OP_TYPE_LEA) {
-			RzList /*<RzAnalysisXRef *>*/ *list = rz_analysis_xrefs_get_from(core->analysis, at);
+			RzList /*<RzAnalysisXRef *>*/ *list = xrefs_of_address(core->analysis, at, false);
 			RzListIter *iter;
 			RzAnalysisXRef *xref;
 			rz_list_foreach (list, iter, xref) {
@@ -6559,7 +6603,10 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 
 	// set the parameter equaling 0 to a value that won't affect another parameter
 	if (nb_bytes == 0 && nb_opcodes != 0) {
-		nb_bytes = MAX_OPSIZE * RZ_ABS(nb_opcodes) + 1;
+		nb_bytes = disasm_bytes_for_opcodes(core, nb_opcodes);
+		if (!nb_bytes) {
+			return 0;
+		}
 	}
 	if (nb_bytes != 0 && nb_opcodes == 0) {
 		nb_opcodes = nb_bytes / MIN_OPSIZE + 1;
@@ -6655,19 +6702,19 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 						rz_cons_newline(core->cons);
 					}
 				}
-				i += meta_size;
+				i += RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 				continue;
 			case RZ_META_TYPE_STRING:
 				// rz_cons_printf (".string: %s\n", meta->str);
-				i += meta_size;
+				i += RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 				continue;
 			case RZ_META_TYPE_FORMAT:
 				// rz_cons_printf (".format : %s\n", meta->str);
-				i += meta_size;
+				i += RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 				continue;
 			case RZ_META_TYPE_MAGIC:
 				// rz_cons_printf (".magic : %s\n", meta->str);
-				i += meta_size;
+				i += RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 				continue;
 			default:
 				break;
@@ -6719,30 +6766,19 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 			ret = asmop.size;
 			if (!asm_instr) {
 				rz_cons_newline(core->cons);
-			} else if (!asm_immtrim && (decode || esil)) {
+			} else if (fmt == 'e' || (!asm_immtrim && (decode || esil))) {
 				RzAnalysisOp analysis_op;
-				char *tmpopstr, *opstr = NULL;
 				rz_analysis_op_init(&analysis_op);
 				rz_analysis_op(core->analysis, &analysis_op, address + i,
 					buf + i, nb_bytes - i, RZ_ANALYSIS_OP_MASK_ALL);
-				tmpopstr = rz_analysis_op_to_string(core->analysis, &analysis_op);
-				if (fmt == 'e') { // pie
-					char *esil = (RZ_STRBUF_SAFEGET(&analysis_op.esil));
-					rz_cons_println(core->cons, esil);
+				if (fmt == 'e' || !decode) { // pie
+					rz_cons_println(core->cons, RZ_STRBUF_SAFEGET(&analysis_op.esil));
 				} else {
-					if (decode) {
-						opstr = tmpopstr ? tmpopstr : rz_asm_op_get_asm(&(asmop));
-					} else if (esil) {
-						opstr = (RZ_STRBUF_SAFEGET(&analysis_op.esil));
-					}
-					if (asm_immtrim) {
-						rz_parse_immtrim(opstr);
-					}
-					rz_cons_println(core->cons, opstr);
+					char *decoded = rz_analysis_op_to_string(core->analysis, &analysis_op);
+					rz_cons_println(core->cons, decoded ? decoded : rz_asm_op_get_asm(&asmop));
+					free(decoded);
 				}
-				free(tmpopstr);
 				rz_analysis_op_fini(&analysis_op);
-				rz_asm_op_fini(&asmop);
 			} else {
 #define PDI_ASM_BUF_SIZE 512
 				char opstr[PDI_ASM_BUF_SIZE] = { 0 };
@@ -6780,9 +6816,9 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 				if (has_aop) {
 					rz_analysis_op_fini(&aop);
 				}
-				rz_asm_op_fini(&asmop);
 			}
 		}
+		rz_asm_op_fini(&asmop);
 		i += ret;
 	}
 	rz_config_set_i(core->config, "asm.marks", asmmarks);
@@ -6823,6 +6859,9 @@ RZ_API int rz_core_disasm_pdi(RzCore *core, int nb_opcodes, int nb_bytes, int fm
 }
 
 static bool read_ahead(RzIO *io, ut8 **buf, size_t *buf_sz, ut64 address, size_t offset_into_buf, size_t bytes_to_read) {
+	if (!bytes_to_read) {
+		return true;
+	}
 	if (offset_into_buf + bytes_to_read > *buf_sz) {
 		const size_t new_sz = *buf_sz * 2;
 		ut8 *tmp = realloc(*buf, new_sz);
@@ -6841,8 +6880,8 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 	}
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	RzReg *reg = rz_analysis_get_reg(core->analysis);
-	RzRegItem *pc = rz_reg_get(reg, "PC", RZ_REG_TYPE_ANY);
-	if (!pc) {
+	// Changes of asm.bits replace the register items, so the PC is looked up each time
+	if (!rz_reg_get(reg, "PC", RZ_REG_TYPE_ANY)) {
 		return -1;
 	}
 	rz_cmd_state_output_array_start(state);
@@ -6875,11 +6914,13 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 	min_op_size = min_op_size > 0 ? min_op_size : 1;
 	const ut64 read_len = max_op_size > 0 ? max_op_size : 32;
 	size_t buf_sz = 0x100, block_sz = 0, block_instr = 0;
-	ut64 block_start = rz_reg_get_value(reg, pc);
+	ut64 block_start = rz_reg_getv(reg, "PC");
 	ut8 *buf = malloc(buf_sz);
 	size_t i;
-	for (i = 0; i < nb_opcodes; i++) {
-		const ut64 op_addr = rz_reg_get_value(reg, pc);
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	// A loop which has only stripped instructions never ends on its own
+	for (i = 0; i < nb_opcodes && !rz_interrupt_is_breaked(core->intr); i++) {
+		const ut64 op_addr = rz_reg_getv(reg, "PC");
 		if (!read_ahead(core->io, &buf, &buf_sz, op_addr, block_sz, read_len)) {
 			break;
 		}
@@ -6906,6 +6947,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 				const ut64 ops_to_read = RZ_MIN(op.delay, nb_opcodes - (i + 1));
 				const ut64 bytes_to_read = ops_to_read * read_len;
 				if (!read_ahead(core->io, &buf, &buf_sz, op_addr + op.size, block_sz, bytes_to_read)) {
+					rz_analysis_op_fini(&op);
 					break;
 				}
 				block_instr += ops_to_read;
@@ -6932,10 +6974,11 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 			block_instr = 0;
 		}
 		if (invalid_instr) {
+			rz_analysis_op_fini(&op);
 			break;
 		}
 		rz_analysis_esil_set_pc(esil, op_addr);
-		rz_reg_set_value(reg, pc, op_addr + op.size);
+		rz_reg_setv(reg, "PC", op_addr + op.size);
 		const char *e = rz_strbuf_get(&op.esil);
 		if (RZ_STR_ISNOTEMPTY(e)) {
 			rz_analysis_esil_parse(esil, e);
@@ -6943,10 +6986,12 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 		rz_analysis_op_fini(&op);
 
 		if (end_of_block) {
-			block_start = rz_reg_get_value(reg, pc);
+			block_start = rz_reg_getv(reg, "PC");
 			rz_core_seek_arch_bits(core, block_start);
 		}
 	}
+
+	rz_interrupt_break_pop(core->intr);
 
 	rz_cmd_state_output_array_end(state);
 	free(buf);
@@ -7047,7 +7092,7 @@ RZ_API RZ_OWN char *rz_core_disasm_instruction(RzCore *core, ut64 addr, ut64 rel
 	ut32 op_type = op.type;
 	if (asm_subvar) {
 		rz_parse_subvar(core->parser, fcn, &op,
-			ba, ba, sizeof(asmop.buf_asm));
+			ba, ba, ba_len);
 	}
 	rz_analysis_op_fini(&op);
 	RzAnalysisHint *hint = rz_analysis_hint_get(core->analysis, addr);

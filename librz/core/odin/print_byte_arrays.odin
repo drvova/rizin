@@ -8,12 +8,6 @@ import "core:c"
 import config "rz:config/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c. The result is released with free().
-	rz_core_print_bytes_with_inst :: proc(core: ^Core, bytes: [^]u8, addr: u64, length: c.int) -> [^]u8 ---
-}
-
 @(private = "file")
 array_size :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> (size: c.int, ok: bool) {
 	size = c.int(length_argument(core, argc, argv))

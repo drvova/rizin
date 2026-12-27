@@ -367,8 +367,7 @@ rz_core_seek_list :: proc "c" (core: ^Core) -> ^util.List {
 }
 
 // Seeks to an instruction of the current basic block. A negative index counts from the end.
-@(export)
-rz_core_seek_bb_instruction :: proc "c" (core: ^Core, index: c.int) -> c.bool {
+rz_core_seek_bb_instruction :: proc "contextless" (core: ^Core, index: c.int) -> c.bool {
 	block := arch.rz_analysis_find_most_relevant_block_in(core.analysis, core.offset)
 	if block == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Can't find a basic block for 0x%08llx\n", core.offset)

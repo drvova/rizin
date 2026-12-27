@@ -16,6 +16,10 @@ import util "rz:util/odin"
 @(private)
 FLAG_SPACE_FUNCTIONS :: "functions"
 @(private)
+FLAG_SPACE_IMPORTS :: "imports"
+@(private)
+FLAG_SPACE_CLASSES :: "classes"
+@(private)
 FLAG_SPACE_SYMBOLS :: "symbols"
 @(private)
 FLAG_SPACE_STRINGS :: "strings"

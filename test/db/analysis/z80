@@ -40,3 +40,19 @@ ime = 0x0
                  return
 EOF
 RUN
+
+NAME=z80 instructions with operands in the order of their execution
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=z80
+wx 750102e8dd36053e207f
+aei
+pdeq 4
+EOF
+EXPECT=<<EOF
+0x00000000 ld [hl], l
+0x00000001 ld bc, 0xe802
+0x00000004 ld [ix+0x05], 0x3e
+0x00000008 jr nz, 0x7f
+EOF
+RUN

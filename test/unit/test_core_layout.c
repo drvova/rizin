@@ -226,6 +226,7 @@ static bool test_core_layout(void) {
 	mu_assert_eq(offsetof(RzAGraph, is_interactive), 86, "RzAGraph.is_interactive");
 	mu_assert_eq(offsetof(RzAGraph, update_seek_on), 104, "RzAGraph.update_seek_on");
 	mu_assert_eq(offsetof(RzAGraph, on_curnode_change), 128, "RzAGraph.on_curnode_change");
+	mu_assert_eq(offsetof(RzAGraph, has_dummy_nodes), 147, "RzAGraph.has_dummy_nodes");
 	mu_assert_eq(offsetof(RzAGraph, back_edges), 168, "RzAGraph.back_edges");
 	mu_assert_eq(offsetof(RzAGraph, ghits), 224, "RzAGraph.ghits");
 	mu_assert_eq(sizeof(RzAGraph), 304, "RzAGraph");
@@ -272,15 +273,36 @@ static bool test_core_layout(void) {
 	mu_assert_eq(RZ_PROJECT_ERR_UNKNOWN, 8, "RZ_PROJECT_ERR_UNKNOWN");
 	mu_assert_eq(offsetof(RzAGraph, need_reload_nodes), 112, "RzAGraph.need_reload_nodes");
 	mu_assert_eq(offsetof(RzAGraph, intr), 296, "RzAGraph.intr");
+	// Visual_Tab
+	mu_assert_eq(offsetof(RzCoreVisualTab, name), 80, "RzCoreVisualTab.name");
+	mu_assert_eq(sizeof(RzCoreVisualTab), 112, "RzCoreVisualTab");
+	// Visual_Util
+	mu_assert_eq(offsetof(RzVisualUtil, numbuf_i), 1080, "RzVisualUtil.numbuf_i");
+	mu_assert_eq(sizeof(RzVisualUtil), 1088, "RzVisualUtil");
+	// Visual_View
+	mu_assert_eq(offsetof(RzCoreVisualView, printMode), 72, "RzCoreVisualView.printMode");
+	mu_assert_eq(sizeof(RzCoreVisualView), 96, "RzCoreVisualView");
 	// Visual
-	mu_assert_eq(offsetof(RzCoreVisual, tab), 8, "RzCoreVisual.tab");
 	mu_assert_eq(offsetof(RzCoreVisual, printidx), 12, "RzCoreVisual.printidx");
+	mu_assert_eq(offsetof(RzCoreVisual, splitPtr), 56, "RzCoreVisual.splitPtr");
+	mu_assert_eq(offsetof(RzCoreVisual, panels_root), 88, "RzCoreVisual.panels_root");
+	mu_assert_eq(offsetof(RzCoreVisual, util), 112, "RzCoreVisual.util");
+	mu_assert_eq(sizeof(RzCoreVisual), 1200, "RzCoreVisual");
 	mu_assert_eq(RZ_CORE_VISUAL_MODE_CD, 4, "RZ_CORE_VISUAL_MODE_CD");
-	// Panels_Root
+	// Panels
+	mu_assert_eq(offsetof(RzPanelModel, filter), 96, "RzPanelModel.filter");
+	mu_assert_eq(sizeof(RzPanelModel), 160, "RzPanelModel");
+	mu_assert_eq(sizeof(RzPanelView), 52, "RzPanelView");
+	mu_assert_eq(sizeof(RzPanelsMenuItem), 88, "RzPanelsMenuItem");
+	mu_assert_eq(sizeof(RzPanelsMenu), 32, "RzPanelsMenu");
+	mu_assert_eq(offsetof(RzPanelsTab, panels_menu), 40, "RzPanelsTab.panels_menu");
+	mu_assert_eq(offsetof(RzPanelsTab, name), 96, "RzPanelsTab.name");
+	mu_assert_eq(sizeof(RzPanelsTab), 112, "RzPanelsTab");
 	mu_assert_eq(offsetof(RzPanelsRoot, active_tab), 64, "RzPanelsRoot.active_tab");
 	mu_assert_eq(sizeof(RzPanelsRoot), 96, "RzPanelsRoot");
-	// Visual_State
-	mu_assert_eq(offsetof(RzCoreVisual, panels_root), 88, "RzCoreVisual.panels_root");
+	mu_assert_eq(NONE, 2, "NONE");
+	mu_assert_eq(PANEL_MODE_HELP, 4, "PANEL_MODE_HELP");
+	mu_assert_eq(QUIT, 3, "QUIT");
 #endif
 	mu_end;
 }

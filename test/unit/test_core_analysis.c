@@ -580,6 +580,78 @@ static bool test_types_without_program_counter(void) {
 	mu_end;
 }
 
+// A command which prints instructions tells how many bytes it used
+static bool test_print_instructions_size(void) {
+	RzCore *core = core_new("x86", 64);
+	ut8 code[] = { 0x90, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x06, 0xc3 };
+	mu_assert_eq(rz_core_print_disasm_instructions_with_buf(core, 0, code, sizeof(code), 2), 6, "two instructions");
+	mu_assert_eq(rz_core_print_disasm_instructions_with_buf(core, 0, code, sizeof(code), 0), 8, "the whole buffer");
+	rz_core_free(core);
+	mu_end;
+}
+
+static int count_writes(RzAnalysisEsil *esil, ut64 addr, const ut8 *buf, int len) {
+	return 0;
+}
+
+static bool test_print_disasm_keeps_esil_hook(void) {
+	RzCore *core = core_new("x86", 64);
+	rz_core_cmd0(core, "aei");
+	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+	mu_assert_notnull(esil, "esil");
+	esil->cb.hook_mem_write = count_writes;
+	ut8 code[] = { 0x90, 0x90 };
+	rz_core_print_disasm(core, 0, code, sizeof(code), 2, NULL, NULL);
+	mu_assert_ptreq(esil->cb.hook_mem_write, count_writes, "hook of the caller");
+	rz_core_free(core);
+	mu_end;
+}
+
+// jmp $ with asm.strip=jmp prints nothing and never ends on its own
+static bool test_emulated_disasm_interrupted(void) {
+	RzCore *core = core_new("x86", 64);
+	rz_core_cmd0(core, "aei");
+	rz_io_write_at(core->io, 0, (const ut8 *)"\xeb\xfe", 2);
+	rz_config_set(core->config, "asm.strip", "jmp");
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_STANDARD, core);
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_interrupt_set_breaked(core->intr, true);
+	mu_assert_eq(rz_core_disasm_pde(core, 4, &state), 0, "stops at once");
+	rz_interrupt_break_pop(core->intr);
+	rz_cmd_state_output_fini(&state);
+	rz_core_free(core);
+	mu_end;
+}
+
+// The texts of instructions are released in all modes, which a build with leak detection checks
+static bool test_print_instructions_ownership(void) {
+	RzCore *core = core_new("x86", 64);
+	// mov dword [rax + rbx*8 + 0x12345678], 0x12345678
+	ut8 code[] = { 0xc7, 0x84, 0xd8, 0x78, 0x56, 0x34, 0x12, 0x78, 0x56, 0x34, 0x12, 0x06 };
+	const char *options[] = { "asm.instr", "asm.sub.names", "asm.imm.trim" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(options); i++) {
+		rz_config_toggle(core->config, options[i]);
+		mu_assert_eq(rz_core_disasm_pdi_with_buf(core, 0, code, 2, sizeof(code), 0), 0, "no error");
+		mu_assert_eq(rz_core_print_disasm_instructions_with_buf(core, 0, code, sizeof(code), 2), sizeof(code), "all bytes");
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
+// The operand has 16 bytes, but only 8 can be a pointer to another flag
+static bool test_print_disasm_wide_operand(void) {
+	RzCore *core = core_new("arm", 64);
+	rz_core_cmd0(core, "f aav.aav.0x100 @ 0x100");
+	ut8 code[] = { 0x00, 0x08, 0x00, 0x9c }; // ldr q0, 0x100
+	rz_core_print_disasm(core, 0, code, sizeof(code), 1, NULL, NULL);
+	const char *text = rz_cons_get_buffer(core->cons);
+	mu_assert_notnull(text, "text");
+	mu_assert_notnull(strstr(text, "aav.aav.0x100"), "name of the operand");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_arg_get_width);
 	mu_run_test(test_arg_set_uses_convention);
@@ -610,6 +682,11 @@ int all_tests() {
 	mu_run_test(test_types_of_format);
 	mu_run_test(test_types_of_overlapping_variables);
 	mu_run_test(test_types_without_program_counter);
+	mu_run_test(test_print_instructions_size);
+	mu_run_test(test_print_disasm_keeps_esil_hook);
+	mu_run_test(test_emulated_disasm_interrupted);
+	mu_run_test(test_print_instructions_ownership);
+	mu_run_test(test_print_disasm_wide_operand);
 	return tests_passed != tests_run;
 }
 

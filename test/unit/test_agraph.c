@@ -472,6 +472,194 @@ static bool test_function_switch_edges(void) {
 	mu_end;
 }
 
+/* The canvas is resized by the graph */
+static RzAGraph *new_graph(RzCons *cons) {
+	return rz_agraph_new(rz_cons_canvas_new(1, 1, cons), cons);
+}
+
+static bool test_delete_current_node(void) {
+	RzCons *cons = rz_cons_new();
+	RzAGraph *g = new_graph(cons);
+	RzANode *a = rz_agraph_add_node(g, "a", "");
+	RzANode *b = rz_agraph_add_node(g, "b", "");
+	RzANode *c = rz_agraph_add_node(g, "c", "");
+	rz_agraph_add_edge(g, a, b);
+	rz_agraph_add_edge(g, a, c);
+	mu_assert_streq(sdb_const_get(g->db, "agraph.nodes.a.neighbours"), "b,c", "neighbours");
+
+	rz_agraph_set_curnode(g, b);
+	g->update_seek_on = b;
+	mu_assert_true(rz_agraph_del_node(g, "b"), "delete the current node");
+	mu_assert_null(g->curnode, "a deleted node is not the current one");
+	mu_assert_null(g->update_seek_on, "the view does not move to a deleted node");
+	mu_assert_streq(sdb_const_get(g->db, "agraph.nodes.a.neighbours"), "c", "neighbours without the deleted node");
+	rz_agraph_print(g);
+	const char *text = rz_cons_get_buffer(cons);
+	mu_assert_true(strstr(text, "|  c") && !strstr(text, "|  b"), "the remaining nodes are drawn");
+
+	rz_agraph_free(g);
+	rz_cons_free(cons);
+	mu_end;
+}
+
+static bool test_layout_again_without_dummies(void) {
+	RzCons *cons = rz_cons_new();
+	RzAGraph *g = new_graph(cons);
+	RzANode *a = rz_agraph_add_node(g, "a", "");
+	RzANode *b = rz_agraph_add_node(g, "b", "");
+	RzANode *c = rz_agraph_add_node(g, "c", "");
+	rz_agraph_add_edge(g, a, b);
+	rz_agraph_add_edge(g, b, c);
+	rz_agraph_add_edge(g, a, c);
+	rz_agraph_compute_layout(g);
+	mu_assert_null(g->long_edges, "the layout keeps no released lists");
+	mu_assert_null(g->back_edges, "the layout keeps no released lists");
+	g->dummy = false;
+	rz_agraph_compute_layout(g);
+	mu_assert_eq(c->layer, 2, "layer");
+
+	rz_agraph_free(g);
+	rz_cons_free(cons);
+	mu_end;
+}
+
+static bool test_simple_edges(void) {
+	RzCons *cons = rz_cons_new();
+	RzAGraph *g = new_graph(cons);
+	RzANode *a = rz_agraph_add_node(g, "a", "");
+	RzANode *b = rz_agraph_add_node(g, "b", "");
+	rz_agraph_add_edge(g, a, b);
+	g->edgemode = 0;
+	rz_agraph_print(g);
+	mu_assert_null(strstr(rz_cons_get_buffer(cons), "\n      |\n"), "no edges");
+	rz_cons_reset(cons);
+	g->edgemode = 1;
+	rz_agraph_print(g);
+	mu_assert_notnull(strstr(rz_cons_get_buffer(cons), "\n      |\n"), "the edge between the nodes");
+	rz_cons_reset(cons);
+
+	rz_agraph_free(g);
+	rz_cons_free(cons);
+	mu_end;
+}
+
+/* The mode is left on when the user quits the interactive graph */
+static bool test_interruption(void) {
+	RzCore *core = rz_core_new();
+	RzAGraph *graph = rz_agraph_new(rz_cons_canvas_new(1, 1, core->cons), core->cons);
+	RzANode *top = rz_agraph_add_node(graph, "top", "");
+	RzANode *middle = rz_agraph_add_node(graph, "middle", "");
+	RzANode *bottom = rz_agraph_add_node(graph, "bottom", "");
+	rz_agraph_add_edge(graph, top, middle);
+	rz_agraph_add_edge(graph, middle, bottom);
+	rz_agraph_add_edge(graph, bottom, top);
+
+	graph->intr = core->intr;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	rz_agraph_print(graph);
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), 1, "break scope of the caller");
+	rz_interrupt_raise(core->intr);
+	rz_agraph_print(graph);
+	mu_assert_true(rz_interrupt_is_breaked(core->intr), "interruption visible for the caller");
+	mu_assert_true(top->y < middle->y && middle->y < bottom->y, "complete layout");
+	rz_interrupt_break_pop(core->intr);
+	mu_assert_true(rz_stack_is_empty(core->intr->break_stack), "break scope closed");
+
+	rz_agraph_free(graph);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_print_with_disassembly_mode(void) {
+	RzCons *cons = rz_cons_new();
+	RzAGraph *g = new_graph(cons);
+	rz_agraph_add_node(g, "first", "");
+	g->is_dis = true;
+	rz_agraph_print(g);
+	mu_assert_notnull(strstr(rz_cons_get_buffer(cons), "first"), "the graph");
+	rz_cons_reset(cons);
+
+	rz_agraph_free(g);
+	rz_cons_free(cons);
+	mu_end;
+}
+
+static void ignore_event(void *user) {}
+
+static RzCore *new_interactive_core(void) {
+	RzCore *core = rz_core_new();
+	rz_config_set_b(core->config, "scr.interactive", true);
+	rz_config_set_i(core->config, "scr.columns", 80);
+	rz_config_set_i(core->config, "scr.rows", 25);
+	return core;
+}
+
+static bool test_interactive_graph_events(void) {
+	RzCore *core = new_interactive_core();
+	rz_core_cmd0(core, "agn a body");
+	core->cons->event_resize = ignore_event;
+	core->cons->event_data = core;
+	// g moves to an address, which has its own history. The input is empty here.
+	rz_core_cmd0(core, "< \"g\\nqq\"; agg interactive");
+	mu_assert_ptreq(core->cons->event_resize, ignore_event, "the outer view handles its resize events again");
+	mu_assert_ptreq(core->cons->event_data, core, "the outer view has its data again");
+	mu_assert_ptreq(core->cons->line->cb_history_up, rz_line_hist_cmd_up, "the history of the commands is used again");
+	core->cons->event_resize = NULL;
+	core->cons->event_data = NULL;
+	rz_core_free(core);
+	mu_end;
+}
+
+/* Blocks which are 3 GB apart: the difference does not fit into an int */
+static bool test_interactive_graph_block_order(void) {
+	RzCore *core = new_interactive_core();
+	mu_assert_true(rz_core_file_open_load(core, "malloc://0x200", 0, RZ_PERM_R, false), "open");
+	const ut64 addresses[] = { 0x100, 0xc0000100, 0x200000000 };
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "far", addresses[0], RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(addresses); i++) {
+		RzAnalysisBlock *block = rz_analysis_create_block(core->analysis, addresses[i], 2);
+		mu_assert_notnull(block, "block");
+		rz_analysis_function_add_block(fcn, block);
+		rz_analysis_block_unref(block);
+	}
+	rz_core_seek(core, addresses[0], true);
+	rz_core_cmd0(core, "< \"qq\"; VV");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(addresses); i++) {
+		const RzAnalysisBlock *block = rz_pvector_at(fcn->bbs, i);
+		mu_assert_eq(block->addr, addresses[i], "the graph sorts the blocks by their addresses");
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
+/* With graph.few, the block after the next one gets registers from the emulation but is not shown */
+static bool test_interactive_graph_passed_registers(void) {
+	RzCore *core = new_interactive_core();
+	mu_assert_true(rz_core_file_open_load(core, "malloc://0x200", 0, RZ_PERM_RW, false), "open");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	const ut64 addresses[] = { 0, 2, 4 };
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "chain", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(addresses); i++) {
+		RzAnalysisBlock *block = rz_analysis_create_block(core->analysis, addresses[i], 2);
+		mu_assert_notnull(block, "block");
+		block->jump = i + 1 < RZ_ARRAY_SIZE(addresses) ? addresses[i + 1] : UT64_MAX;
+		rz_analysis_function_add_block(fcn, block);
+		rz_analysis_block_unref(block);
+	}
+	rz_config_set_b(core->config, "asm.emu", true);
+	rz_config_set_b(core->config, "graph.few", true);
+	rz_core_cmd0(core, "< \"qq\"; VV @ 0");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(addresses); i++) {
+		const RzAnalysisBlock *block = rz_pvector_at(fcn->bbs, i);
+		mu_assert_null(block->parent_reg_arena, "a later graph can have a register profile with another size");
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_graph_to_agraph);
 	mu_run_test(test_layout_back_edge_simple);
@@ -479,6 +667,14 @@ int all_tests() {
 	mu_run_test(test_layout_topo_sort_diamond);
 	mu_run_test(test_layout_topo_sort_chain);
 	mu_run_test(test_function_switch_edges);
+	mu_run_test(test_delete_current_node);
+	mu_run_test(test_layout_again_without_dummies);
+	mu_run_test(test_simple_edges);
+	mu_run_test(test_interruption);
+	mu_run_test(test_print_with_disassembly_mode);
+	mu_run_test(test_interactive_graph_events);
+	mu_run_test(test_interactive_graph_block_order);
+	mu_run_test(test_interactive_graph_passed_registers);
 	return tests_passed != tests_run;
 }
 

@@ -12,12 +12,6 @@ import il "rz:il/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_pava :: proc(core: ^Core, addr: u64) -> u64 ---
-}
-
 // Smallest number of bytes which are read at once if more instructions are needed.
 @(private = "file")
 MIN_READ_SIZE :: 16
@@ -176,8 +170,7 @@ stringify_unicode :: proc "contextless" (
 }
 
 // Prints only the statement, without its address and a newline.
-@(export)
-rz_core_il_colorize_body :: proc "c" (ctx: ^cons.Context, statement: cstring, console: ^cons.Cons) {
+rz_core_il_colorize_body :: proc "contextless" (ctx: ^cons.Context, statement: cstring, console: ^cons.Cons) {
 	if !util.precondition(ctx != nil && console != nil) || util.str_is_empty(statement) {
 		return
 	}
@@ -201,7 +194,7 @@ arrow_target :: proc "contextless" (addr: u64, reflines: ^util.Pointer_Vector) -
 	return max(u64)
 }
 
-@(private = "file")
+@(private)
 reset_jump_shortcuts :: proc "contextless" (core: ^Core) {
 	if core.keep_asmqjmps {
 		return

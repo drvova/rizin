@@ -52,7 +52,7 @@ typedef struct rz_ascii_graph_t {
 	char *title;
 	Sdb *db;
 	HtSP *nodes; // HT with title(key)=RzANode*(value)
-	RzList /*<RzANode *>*/ *dummy_nodes;
+	RzList /*<RzANode *>*/ *dummy_nodes; ///< Owns the nodes which are not in \p nodes: dummies and nodes without a unique title
 
 	int layout;
 	int is_instep;
@@ -78,6 +78,7 @@ typedef struct rz_ascii_graph_t {
 	bool dummy; // enable the dummy nodes for better layouting
 	bool show_node_titles;
 	bool show_node_body;
+	bool has_dummy_nodes; ///< Whether \p graph has the dummy nodes of the last layout
 
 	int x, y;
 	int w, h;
@@ -103,10 +104,10 @@ RZ_API RzANode *rz_agraph_get_first_node(const RzAGraph *g);
 RZ_API RzANode *rz_agraph_get_node(const RzAGraph *g, const char *title);
 RZ_API RzANode *rz_agraph_add_node(const RzAGraph *g, const char *title, const char *body);
 RZ_API RZ_BORROW RzANode *rz_agraph_add_node_from_node_info(RZ_NONNULL const RzAGraph *g, RZ_NONNULL const RzGraphNodeInfo *info, bool utf8);
-RZ_API bool rz_agraph_del_node(const RzAGraph *g, const char *title);
+RZ_API bool rz_agraph_del_node(RzAGraph *g, const char *title);
 RZ_API void rz_agraph_add_edge(RzAGraph *g, RzANode *a, RzANode *b);
 RZ_API void rz_agraph_add_edge_at(RzAGraph *g, RzANode *a, RzANode *b, int nth);
-RZ_API void rz_agraph_del_edge(const RzAGraph *g, RzANode *a, RzANode *b);
+RZ_API void rz_agraph_del_edge(RzAGraph *g, RzANode *a, RzANode *b);
 RZ_API void rz_agraph_print(RzAGraph *g);
 RZ_API void rz_agraph_print_json(RzAGraph *g, PJ *pj);
 RZ_API Sdb *rz_agraph_get_sdb(RzAGraph *g);

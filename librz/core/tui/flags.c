@@ -61,7 +61,7 @@ static void flag_shift(RzCore *core, const char *name, st64 delta) {
 }
 
 RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
-	const char *fs = NULL, *fs2 = NULL;
+	const char *fs = NULL;
 	int hit, i, j, ch;
 	int _option = 0;
 	int option = 0;
@@ -78,6 +78,7 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 	}
 	for (;;) {
 		bool hasColor = rz_config_get_i(core->config, "scr.color");
+		const char *fs2 = NULL; // the selected flag, NULL in the list of flag spaces
 		rz_cons_clear00(core->cons);
 
 		if (menu) {
@@ -112,32 +113,32 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 
 			if (!hit && i > 0) {
 				option = i - 1;
+				rz_cons_reset(core->cons);
 				continue;
 			}
 			if (fs2) {
-				int cols, rows = rz_cons_get_size(core->cons, &cols);
-				// int rows = 20;
-				rows -= 12;
+				int rows = 0;
+				rz_cons_get_size(core->cons, &rows); // what does not fit is cut
 				rz_cons_printf(core->cons, "\n Selected: %s\n\n", fs2);
 				// Honor MAX_FORMATS here
 				switch (format) {
 				case 0:
-					snprintf(cmd, sizeof(cmd), "px %d @ %s @!64", rows * 16, fs2);
+					rz_core_cmdf(core, "px %d @ %s @!64", rows * 16, fs2);
 					visual->printidx = 0;
 					break;
 				case 1:
-					snprintf(cmd, sizeof(cmd), "pd %d @ %s @!64", rows, fs2);
+					rz_core_cmdf(core, "pd %d @ %s @!64", rows, fs2);
 					visual->printidx = 1;
 					break;
 				case 2:
-					snprintf(cmd, sizeof(cmd), "ps @ %s @!64", fs2);
+					rz_core_cmdf(core, "ps @ %s @!64", fs2);
 					visual->printidx = 5;
 					break;
-				case 3: strcpy(cmd, "fl="); break;
-				default: format = 0; continue;
-				}
-				if (*cmd) {
-					rz_core_cmd(core, cmd, 0);
+				case 3: rz_core_cmd0(core, "fl="); break;
+				default:
+					format = 0;
+					rz_cons_reset(core->cons);
+					continue;
 				}
 			} else {
 				rz_cons_printf(core->cons, "(no flags)\n");
@@ -170,6 +171,7 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			i++;
 			if (!hit && i > 0) {
 				option = i - 1;
+				rz_cons_reset(core->cons);
 				continue;
 			}
 		}
@@ -181,7 +183,7 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch); // get ESC+char, return 'hjkl' char
 		switch (ch) {
 		case 'C':
-			rz_config_toggle(core->config, "scr.color");
+			rz_config_set_i(core->config, "scr.color", (rz_config_get_i(core->config, "scr.color") + 1) % (COLOR_MODE_16M + 1));
 			break;
 		case '_':
 			if (rz_core_visual_hudstuff(core)) {
@@ -244,7 +246,9 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			}
 			break;
 		case 'd':
-			rz_flag_unset_name(core->flags, fs2);
+			if (fs2) {
+				rz_flag_unset_name(core->flags, fs2);
+			}
 			break;
 		case 'e':
 			/* TODO: prompt for addr, size, name */
@@ -272,35 +276,30 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			}
 			break;
 		case 'r': // "Vtr"
-			if (menu == 1) {
-				int len;
+			if (fs2) {
 				rz_cons_show_cursor(core->cons, true);
 				rz_cons_set_raw(core->cons, 0);
 				// TODO: use rz_flag_rename or fail?..`fr` doesn't uses this..
-				snprintf(cmd, sizeof(cmd), "fr %s ", fs2);
-				len = strlen(cmd);
 				eprintf("Rename flag '%s' as:\n", fs2);
 				rz_line_set_prompt(rzline, ":> ");
-				if (rz_cons_fgets(core->cons, cmd + len, sizeof(cmd) - len, 0, NULL) < 0) {
-					cmd[0] = '\0';
+				if (rz_cons_fgets(core->cons, cmd, sizeof(cmd), 0, NULL) > 0) {
+					rz_core_cmdf(core, "fr %s %s", fs2, cmd);
 				}
-				rz_core_cmd(core, cmd, 0);
 				rz_cons_set_raw(core->cons, 1);
 				rz_cons_show_cursor(core->cons, false);
 			}
 			break;
 		case 'R':
-			if (menu == 1) {
+			if (fs2) {
 				char line[1024];
 				rz_cons_show_cursor(core->cons, true);
 				rz_cons_set_raw(core->cons, 0);
 				eprintf("Rename function '%s' as:\n", fs2);
 				rz_line_set_prompt(rzline, ":> ");
-				if (rz_cons_fgets(core->cons, line, sizeof(line), 0, NULL) < 0) {
-					cmd[0] = '\0';
+				if (rz_cons_fgets(core->cons, line, sizeof(line), 0, NULL) > 0) {
+					ut64 addr = rz_num_math(core->num, fs2);
+					rz_core_analysis_function_add(core, line, addr, true);
 				}
-				ut64 addr = rz_num_math(core->num, line);
-				rz_core_analysis_function_add(core, fs2, addr, true);
 				rz_cons_set_raw(core->cons, 1);
 				rz_cons_show_cursor(core->cons, false);
 			}
@@ -317,6 +316,9 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 		case '\r':
 		case '\n':
 			if (menu == 1) {
+				if (!fs2) {
+					break;
+				}
 				ut64 addr = rz_num_math(core->num, fs2);
 				rz_core_seek_and_save(core, addr, true);
 				return true;

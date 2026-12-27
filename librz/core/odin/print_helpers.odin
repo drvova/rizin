@@ -10,11 +10,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_get_section_name :: proc(core: ^Core, addr: u64) -> cstring ---
-}
-
 // The number of bytes in the first argument, which is optional
 @(private)
 length_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> i64 {
@@ -115,6 +110,7 @@ print_owned_line :: proc "contextless" (core: ^Core, text: [^]u8) -> Command_Sta
 Format_Flag :: enum c.int {
 	Must_See = 0,
 	Json     = 3,
+	Must_Set = 4,
 	Value    = 6,
 	Dot      = 7,
 	Quiet    = 8,

@@ -24,8 +24,7 @@ root_help := Descriptor_Help {
 	sort_subcommands = true,
 }
 
-@(export)
-rz_cmd_version :: proc "c" () -> cstring {
+rz_cmd_version :: proc "contextless" () -> cstring {
 	return util.RZ_VERSION
 }
 

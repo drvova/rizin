@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2009-2020 pancake <pancake@nopcode.org>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+#include <limits.h>
 #include <string.h>
 
 #include <rz_core.h>
@@ -28,6 +29,48 @@ static void define_data_ntimes(RzCore *core, ut64 off, int times, int type) {
 	for (i = 0; i < times; i++, off += type) {
 		rz_meta_set(core->analysis, RZ_META_TYPE_DATA, off, type, "");
 	}
+}
+
+/// The bytes of the current block from \p off on, NULL if there are none.
+static const ut8 *block_at(RzCore *core, ut64 off, RZ_OUT int *len) {
+	const ut64 delta = off - core->offset;
+	*len = delta < core->blocksize ? core->blocksize - delta : 0;
+	return *len > 0 ? core->block + delta : NULL;
+}
+
+/// Marks the string at \p off as one, which has at most \p len bytes, and creates a flag for it. It is wide if every
+/// character is followed by a zero. The size, which is returned, includes the terminator, or is \p len if \p whole.
+static int define_string(RzCore *core, ut64 off, const ut8 *buf, int len, bool whole) {
+	const int step = len >= 4 && buf[0] && !buf[1] && buf[2] && !buf[3] ? 2 : 1;
+	int count = 0;
+	while (count < len / step && buf[count * step] && (step == 1 || !buf[count * step + 1])) {
+		count++;
+	}
+	const size_t name_size = count + sizeof("str.") + 10;
+	char *name = calloc(1, name_size);
+	if (!name) {
+		return 0;
+	}
+	strcpy(name, "str.");
+	for (int i = 0; i < count; i++) {
+		name[4 + i] = buf[i * step];
+	}
+	const int size = whole ? len : RZ_MIN((count + 1) * step, len);
+	rz_meta_set(core->analysis, RZ_META_TYPE_STRING, off, size, name + 4);
+	rz_name_filter(name, name_size, true);
+	rz_flag_set(core->flags, name, off, size);
+	free(name);
+	return size;
+}
+
+static void rename_variable(RzCore *core, RzAnalysisVar *var) {
+	char *inputstr = rz_str_newf("New variable name for '%s': ", var->name);
+	char *newname = rz_cons_input(core->cons, inputstr);
+	if (RZ_STR_ISNOTEMPTY(newname)) {
+		rz_analysis_var_rename(var, newname, true);
+	}
+	free(newname);
+	free(inputstr);
 }
 
 static bool is_visual_mode_disasm(RzCoreVisualMode mode) {
@@ -67,11 +110,8 @@ RZ_IPI void rz_core_visual_define(RzCore *core, const char *args, int distance) 
 	RzLine *line = core->cons->line;
 	int plen = core->blocksize;
 	ut64 off = core->offset;
-	int i, h = 0, n, ch, ntotal = 0;
-	ut8 *p = core->block;
+	int i, h = 0, ch;
 	int rep = -1;
-	char *name;
-	int delta = 0;
 	if (core->print->cur_enabled) {
 		int cur = core->print->cur;
 		if (core->print->ocur != -1) {
@@ -81,7 +121,6 @@ RZ_IPI void rz_core_visual_define(RzCore *core, const char *args, int distance) 
 			}
 		}
 		off += cur;
-		p += cur;
 	}
 	(void)rz_cons_get_size(core->cons, &h);
 	h -= 19;
@@ -163,7 +202,7 @@ onemoretime:
 		break;
 	case 'b':
 		if (plen != core->blocksize) {
-			rep = plen / 2;
+			rep = plen;
 		}
 		define_data_ntimes(core, off, rep, RZ_BYTE_DATA);
 		wordsize = 1;
@@ -220,24 +259,19 @@ onemoretime:
 	case 'n': {
 		RzAnalysisOp op = { 0 };
 		ut64 tgt_addr = UT64_MAX;
-		if (!is_visual_mode_disasm(visual->printidx)) {
+		int len;
+		const ut8 *buf = block_at(core, off, &len);
+		if (!buf || !is_visual_mode_disasm(visual->printidx)) {
 			break;
 		}
 		// TODO: get the aligned instruction even if the cursor is in the middle of it.
 		rz_analysis_op_init(&op);
-		rz_analysis_op(core->analysis, &op, off,
-			core->block + off - core->offset, 32, RZ_ANALYSIS_OP_MASK_BASIC);
+		rz_analysis_op(core->analysis, &op, off, buf, RZ_MIN(len, 32), RZ_ANALYSIS_OP_MASK_BASIC);
 
 		tgt_addr = op.jump != UT64_MAX ? op.jump : op.ptr;
 		RzAnalysisVar *var = rz_analysis_get_used_function_var(core->analysis, op.addr);
 		if (var) {
-			char *inputstr = rz_str_newf("New variable name for '%s': ", var->name);
-			char *newname = rz_cons_input(core->cons, inputstr);
-			if (RZ_STR_ISNOTEMPTY(newname)) {
-				rz_analysis_var_rename(var, newname, true);
-				free(newname);
-			}
-			free(inputstr);
+			rename_variable(core, var);
 		} else if (tgt_addr != UT64_MAX) {
 			RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, tgt_addr);
 			RzFlagItem *f = rz_flag_get_i(core->flags, tgt_addr);
@@ -310,9 +344,10 @@ onemoretime:
 			if (fcn) {
 				RzAnalysisOp op = { 0 };
 				ut64 size;
+				int len;
+				const ut8 *buf = block_at(core, off, &len);
 				rz_analysis_op_init(&op);
-				if (rz_analysis_op(core->analysis, &op, off, core->block + delta,
-					    core->blocksize - delta, RZ_ANALYSIS_OP_MASK_BASIC) > 0) {
+				if (buf && rz_analysis_op(core->analysis, &op, off, buf, len, RZ_ANALYSIS_OP_MASK_BASIC) > 0) {
 					size = off - fcn->addr + op.size;
 					rz_analysis_function_resize(fcn, size);
 				}
@@ -343,96 +378,22 @@ onemoretime:
 		rz_core_cmdf(core, "./r 0x%08" PFMT64x " @ $S", off);
 		break;
 	case 'S': {
-		int i, j;
-		bool is_wide = false;
-		do {
-			n = rz_str_nlen_w((const char *)p + ntotal,
-				    plen - ntotal) +
-				1;
-			if (n < 2) {
+		int len, ntotal = 0;
+		const ut8 *buf = block_at(core, off, &len);
+		len = RZ_MIN(len, plen);
+		while (ntotal < len && buf[ntotal]) {
+			const int size = define_string(core, off + ntotal, buf + ntotal, len - ntotal, false);
+			if (size < 1) {
 				break;
 			}
-			name = malloc(n + 10);
-			strcpy(name, "str.");
-			for (i = 0, j = 0; i < n; i++, j++) {
-				name[4 + i] = p[j + ntotal];
-				if (!p[j + ntotal]) {
-					break;
-				}
-				if (!p[j + 1 + ntotal]) {
-					// check if is still wide
-					if (j + 3 + ntotal < n) {
-						if (p[j + 3]) {
-							break;
-						}
-					}
-					is_wide = true;
-					j++;
-				}
-			}
-			name[4 + n] = '\0';
-			if (is_wide) {
-				rz_meta_set(core->analysis, RZ_META_TYPE_STRING,
-					off + ntotal, (n * 2) + ntotal,
-					(const char *)name + 4);
-			} else {
-				rz_meta_set(core->analysis, RZ_META_TYPE_STRING,
-					off + ntotal, n + ntotal,
-					(const char *)name + 4);
-			}
-			rz_name_filter(name, n + 10, true);
-			rz_flag_set(core->flags, name, off + ntotal, n);
-			free(name);
-			if (is_wide) {
-				ntotal += n * 2 - 1;
-			} else {
-				ntotal += n;
-			}
-		} while (ntotal < plen);
+			ntotal += size;
+		}
 		wordsize = ntotal;
 	} break;
 	case 's': {
-		int i, j;
-		bool is_wide = false;
-		if (core->print->ocur != -1) {
-			n = plen;
-		} else {
-			n = rz_str_nlen_w((const char *)p, plen) + 1;
-		}
-		name = malloc(n + 10);
-		if (!name) {
-			break;
-		}
-		strcpy(name, "str.");
-		for (i = 0, j = 0; i < n; i++, j++) {
-			name[4 + i] = p[j];
-			if (!p[j + 1]) {
-				break;
-			}
-			if (!p[j + 1]) {
-				if (j + 3 < n) {
-					if (p[j + 3]) {
-						break;
-					}
-				}
-				is_wide = true;
-				j++;
-			}
-		}
-		name[4 + n] = '\0';
-		// handle wide strings
-		// memcpy (name + 4, (const char *)p, n);
-		if (is_wide) {
-			rz_meta_set(core->analysis, RZ_META_TYPE_STRING, off,
-				n * 2, (const char *)name + 4);
-		} else {
-			rz_meta_set(core->analysis, RZ_META_TYPE_STRING, off,
-				n, (const char *)name + 4);
-		}
-		rz_name_filter(name, n + 10, true);
-		rz_flag_set(core->flags, name, off, n);
-		wordsize = n;
-		free(name);
+		int len;
+		const ut8 *buf = block_at(core, off, &len);
+		wordsize = buf ? define_string(core, off, buf, RZ_MIN(len, plen), core->print->ocur != -1) : 0;
 	} break;
 	case 'd': // TODO: check
 		rz_meta_del(core->analysis, RZ_META_TYPE_ANY, off, plen);
@@ -503,13 +464,7 @@ onemoretime:
 		}
 
 		if (var) {
-			char *inputstr = rz_str_newf("New variable name for '%s': ", var->name);
-			char *newname = rz_cons_input(core->cons, inputstr);
-			if (RZ_STR_ISNOTEMPTY(newname)) {
-				rz_analysis_var_rename(var, newname, true);
-				free(newname);
-			}
-			free(inputstr);
+			rename_variable(core, var);
 		} else {
 			eprintf("Cannot find instruction with a variable\n");
 			rz_cons_any_key(core->cons, NULL);
@@ -525,7 +480,10 @@ onemoretime:
 			if (rep < 0) {
 				rep = 0;
 			}
-			rep = rep * 10 + atoi((char *)&ch);
+			const int digit = ch - '0';
+			if (rep <= (INT_MAX - digit) / 10) {
+				rep = rep * 10 + digit;
+			}
 			goto repeat;
 		}
 		break;

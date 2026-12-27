@@ -32,7 +32,7 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 	RzBinSymbol *m, *mur = NULL;
 	RzBinClassField *f, *fur = NULL;
 	int i = 0;
-	int skip = *idx - 10;
+	int skip = *idx > 10 ? *idx - 10 : 0;
 	bool found = false;
 
 	switch (mode) {
@@ -84,6 +84,10 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 		return cur;
 	case TUI_CLASS_MODE_FIELDS:
 		// show fields
+		if (!_c) {
+			eprintf("No class selected.\n");
+			return NULL;
+		}
 		rz_cons_printf(core->cons, "[hjkl_/cFm]> fields of %s:\n\n", _c->name);
 		rz_list_foreach (_c->fields, iter, f) {
 			const char *name = f->name;
@@ -204,6 +208,17 @@ static void *show_class(RzCore *core, TuiClassMode mode, int *idx, RzBinClass *_
 	return NULL;
 }
 
+static int last_index(TuiClassMode mode, RzBinClass *c, const RzPVector /*<RzBinClass *>*/ *vec) {
+	switch (mode) {
+	case TUI_CLASS_MODE_FIELDS:
+		return c ? (int)rz_list_length(c->fields) - 1 : 0;
+	case TUI_CLASS_MODE_METHODS:
+		return c ? (int)rz_list_length(c->methods) - 1 : 0;
+	default:
+		return (int)rz_pvector_len(vec) - 1;
+	}
+}
+
 RZ_IPI int rz_core_visual_classes(RzCore *core) {
 	int ch, index = 0;
 	char cmd[1024];
@@ -258,6 +273,7 @@ RZ_IPI int rz_core_visual_classes(RzCore *core) {
 				if (grep) {
 					int len = strlen(grep);
 					if (len < 1) {
+						RZ_FREE(grep);
 						grepmode = false;
 					} else {
 						grep[len - 1] = 0;
@@ -282,7 +298,7 @@ RZ_IPI int rz_core_visual_classes(RzCore *core) {
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch); // get ESC+char, return 'hjkl' char
 		switch (ch) {
 		case 'C':
-			rz_config_toggle(core->config, "scr.color");
+			rz_config_set_i(core->config, "scr.color", (rz_config_get_i(core->config, "scr.color") + 1) % (COLOR_MODE_16M + 1));
 			break;
 		case '_':
 			if (rz_core_visual_hudclasses(core)) {
@@ -306,7 +322,7 @@ RZ_IPI int rz_core_visual_classes(RzCore *core) {
 			index = 0;
 			break;
 		case 'G':
-			index = rz_pvector_len(vec) - 1;
+			index = last_index(mode, cur, vec);
 			break;
 		case 'i': {
 			char *num = rz_cons_prompt(core->cons, "Index:", NULL);
@@ -351,11 +367,11 @@ RZ_IPI int rz_core_visual_classes(RzCore *core) {
 				rz_core_seek(core, mur->vaddr, true);
 				return true;
 			}
-			if (fur) {
+			if (fur && mode == TUI_CLASS_MODE_FIELDS) {
 				rz_core_seek(core, fur->vaddr, true);
 				return true;
 			}
-			if (cur) {
+			if (cur && mode == TUI_CLASS_MODE_CLASSES) {
 				oldcur = index;
 				index = 0;
 				mode = TUI_CLASS_MODE_METHODS;
@@ -397,6 +413,18 @@ RZ_IPI int rz_core_visual_classes(RzCore *core) {
 			}
 			// cons_gotoxy(0,0);
 			rz_cons_clear(core->cons);
+			// The command may have closed or reloaded the binary
+			vec = rz_bin_object_get_classes(rz_bin_cur_object(core->bin));
+			if (!vec || rz_pvector_empty(vec)) {
+				RZ_FREE(grep);
+				rz_cons_message(core->cons, "No Classes");
+				return false;
+			}
+			if (cur && !rz_pvector_contains((RzPVector *)vec, cur)) {
+				cur = NULL;
+				mode = TUI_CLASS_MODE_CLASSES;
+				index = 0;
+			}
 			break;
 		}
 	}
@@ -486,6 +514,9 @@ static const char *show_analysis_classes(RzCore *core, TuiClassMode mode, int *i
 						   " %s%s\n" Color_RESET,
 				pointer, i, txt_clr, class_name);
 		} else {
+			if (i == *idx) {
+				cur_class = class_name;
+			}
 			rz_cons_printf(core->cons, "%s %02d %s\n", (i == *idx) ? ">>" : "- ", i, class_name);
 		}
 	}
@@ -526,7 +557,7 @@ RZ_IPI int rz_core_visual_analysis_classes(RzCore *core) {
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch); // get ESC+char, return 'hjkl' char
 		switch (ch) {
 		case 'C':
-			rz_config_toggle(core->config, "scr.color");
+			rz_config_set_i(core->config, "scr.color", (rz_config_get_i(core->config, "scr.color") + 1) % (COLOR_MODE_16M + 1));
 			break;
 		case 'J':
 			index += 10;
@@ -572,6 +603,9 @@ RZ_IPI int rz_core_visual_analysis_classes(RzCore *core) {
 		case ' ':
 		case '\r':
 		case '\n':
+			if (mode == TUI_CLASS_MODE_NONE) {
+				oldcur = index;
+			}
 			mode = TUI_CLASS_MODE_DETAILS;
 			break;
 		case '?':

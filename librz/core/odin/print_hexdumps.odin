@@ -10,13 +10,6 @@ import config "rz:config/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c
-	rz_core_print_hexdump_byline :: proc(core: ^Core, shows_offset: c.bool, addr: u64, length: c.int, word_size: u8) -> c.bool ---
-	rz_core_print_hexdump_or_hexdiff :: proc(core: ^Core, mode: Output_Mode, addr: u64, length: c.int, use_comments: c.bool) -> c.bool ---
-}
-
 @(private = "file")
 print_words :: proc "contextless" (
 	core: ^Core,

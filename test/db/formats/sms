@@ -44,7 +44,7 @@ intrp    N/A
 laddr    0x00000000
 lang     N/A
 machine  SEGA MasterSystem/GameGear
-maxopsz  1
+maxopsz  4
 minopsz  1
 os       sms
 cc       N/A
@@ -98,7 +98,7 @@ intrp    N/A
 laddr    0x00000000
 lang     N/A
 machine  SEGA MasterSystem/GameGear
-maxopsz  1
+maxopsz  4
 minopsz  1
 os       sms
 cc       N/A

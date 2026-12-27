@@ -3021,3 +3021,21 @@ EXPECT=<<EOF
 [{"addr":3,"type":"comment","text":"test it"},{"addr":7,"type":"string","text":"str.hello"},{"addr":12,"type":"call","text":"call fcn.00000020 fcn.00000020"},{"type":"flag","text":";-- myflag:"}]
 EOF
 RUN
+
+NAME=pdfs without colors
+FILE=malloc://0x40
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 5589e585c0740a6830000000e80f0000005dc3
+wx c3 @ 0x20
+af @ 0x20
+af @ 0
+pdfs
+EOF
+EXPECT=<<EOF
+0x00000005 cjmp 0x00000011
+0x0000000c call fcn.00000020 fcn.00000020
+0x00000011:
+EOF
+RUN

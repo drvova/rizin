@@ -64,13 +64,13 @@ RZ_IPI bool rz_core_visual_hudclasses(RzCore *core) {
 	RzBinSymbol *m;
 	ut64 addr;
 	char *res;
-	RzList *list = rz_list_newf(free);
-	if (!list) {
-		return false;
-	}
 	RzBinObject *bin_obj = rz_bin_cur_object(core->bin);
 	const RzPVector *classes = rz_bin_object_get_classes(bin_obj);
 	if (!classes) {
+		return false;
+	}
+	RzList *list = rz_list_newf(free);
+	if (!list) {
 		return false;
 	}
 	rz_pvector_foreach (classes, iter) {
@@ -179,6 +179,7 @@ RZ_IPI bool rz_core_visual_config_hud(RzCore *core) {
 		rz_config_set(core->config, res, cmd);
 		rz_cons_set_raw(core->cons, true);
 		rz_cons_show_cursor(core->cons, false);
+		free(res);
 	}
 	rz_list_free(list);
 	return true;
