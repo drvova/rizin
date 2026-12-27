@@ -1,0 +1,272 @@
+NAME=dbt= separates the values
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dbt=~0x0840?
+dbt=~ 0x00400574?
+EOF
+EXPECT=<<EOF
+0
+1
+EOF
+RUN
+
+NAME=dbits toggles the trace flag of an enabled breakpoint
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+db @ main
+dbil
+dbits 0
+dbil
+dbits 0
+dbil
+EOF
+EXPECT=<<EOF
+0 0x00400574 E:1 T:0
+0 0x00400574 E:1 T:1
+0 0x00400574 E:1 T:0
+EOF
+RUN
+
+NAME=dbix, dbic with an index without a breakpoint
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+db @ main
+dbix 9 rax==1
+_s
+dbic 9 dr
+_s
+dbix 0 rax==1
+_s
+dbx
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+OK
+0x00400574 rax==1
+EOF
+RUN
+
+NAME=dbtv with frames outside of functions
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dbtv~main
+echo end
+EOF
+EXPECT=<<EOF
+0  0x00400574 sp: 0x00000000 0    [??]  main
+end
+EOF
+RUN
+
+NAME=dsp steps into a call
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+ds
+dr rip
+dsp
+dr rip
+EOF
+EXPECT=<<EOF
+rip = 0x0000000000400575
+rip = 0x000000000040052f
+EOF
+RUN
+
+NAME=dcs with a number
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dcs 231~Running
+EOF
+EXPECT=<<EOF
+Hello world
+Running child until syscalls:231 
+EOF
+RUN
+
+NAME=dsl steps over instructions without line information
+FILE=bins/elf/analysis/dwarftest
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dsl
+dr rip
+dsl 2
+dr rip
+EOF
+EXPECT=<<EOF
+rip = 0x0000000000400535
+rip = 0x0000000000400548
+EOF
+RUN
+
+NAME=dsl ends with the process
+FILE=bins/elf/analysis/dwarftest
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dsl 1000
+echo end
+EOF
+EXPECT=<<EOF
+dwarftest
+dwarftest
+dwarftest
+dwarftest
+dwarftest
+end
+EOF
+RUN
+
+NAME=dcp ends with the process
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+om-*
+dcp > /dev/null
+echo end
+EOF
+EXPECT=<<EOF
+Hello world
+end
+EOF
+RUN
+
+NAME=dmp changes the permissions of a range
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dmp r 0x1000 @ 0x600000
+dm~0000600000[7]
+dmp rwx 0x1000 @ 0x600000
+dm~0000600000[7]
+EOF
+EXPECT=<<EOF
+r--
+rwx
+EOF
+RUN
+
+NAME=dmS with an address
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dmS `dmm~ld-linux[0]` .text~ld-linux?
+dmS 0x10~PROGBITS?
+EOF
+EXPECT=<<EOF
+1
+0
+EOF
+RUN
+
+NAME=dmi without a current binary
+FILE=bins/elf/analysis/calls_x64
+ARGS=-n -R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu 0x400574
+dmiq libc~ puts$~?
+echo end
+EOF
+EXPECT=<<EOF
+1
+end
+EOF
+RUN
+
+NAME=dte-* without a trace
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dte-*
+_s
+EOF
+EXPECT=<<EOF
+OK
+EOF
+RUN
+
+NAME=dxe assembles and runs the expression
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dxe "sc@syscall(39); main@global(0) { sc(); break(); }"
+ds
+dr rip
+dxe ""
+_s
+EOF
+EXPECT=<<EOF
+rip = 0x0000000000400575
+ERROR
+EOF
+RUN
+
+NAME=dd opens a file by its path
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+.dd /dev/null
+ddl~^3 [4]
+dr rip
+EOF
+EXPECT=<<EOF
+/dev/null
+rip = 0x0000000000400574
+EOF
+RUN
+
+NAME=dtgi shows the traced calls
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+dtc main 0x400583
+dtgi > /dev/null
+agg
+EOF
+EXPECT=<<EOF
+Hello world
+ 0x00400575 refs 1 main+1
+.--------------.
+| [0x00400575] |
+`--------------'
+EOF
+RUN
+
+NAME=drF writes floats and reports the status
+FILE=bins/elf/analysis/calls_x64
+ARGS=-R unsetenv=LD_PRELOAD -d
+CMDS=<<EOF
+dcu main
+drF st0=1.5
+_s
+drF st0
+_s
+drF st0=x
+_s
+drF st0
+EOF
+EXPECT=<<EOF
+OK
+1.5
+OK
+ERROR
+1.5
+EOF
+RUN

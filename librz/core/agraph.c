@@ -5361,9 +5361,7 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 			}
 			break;
 		case 'G':
-			rz_core_agraph_reset(core);
-			rz_core_cmd0(core, ".dtg*");
-			rz_core_agraph_print_interactive(core);
+			rz_core_cmd0(core, "dtgi");
 			break;
 		case 'V':
 			if (fcn) {
