@@ -1635,3 +1635,23 @@ EXPECT=<<EOF
 0xffffffffffffff10    1 5            fcn.ffffffffffffff10
 EOF
 RUN
+
+NAME=/af, /at, /am and /al as JSON
+FILE=malloc://0x10
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx b83c000000c3
+e search.maxhits=1
+/afj cpu
+/atj ret
+/amj mov
+/al~mov:0
+EOF
+EXPECT=<<EOF
+[{"addr":0,"size":5,"opstr":"mov eax, 0x3c"}]
+[{"addr":5,"size":1,"opstr":"ret"}]
+[{"addr":0,"size":5,"opstr":"mov eax, 0x3c"}]
+bndmov          move bounds
+EOF
+RUN

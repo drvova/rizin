@@ -1743,7 +1743,7 @@ static const RzCmdDescArg cmd_search_assemble_l_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp cmd_search_assemble_l_help = {
-	.summary = "Same as aoml, list all opcodes",
+	.summary = "Same as aoma, list all opcodes",
 	.args = cmd_search_assemble_l_args,
 };
 

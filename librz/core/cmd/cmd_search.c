@@ -854,7 +854,7 @@ static bool do_analysis_search(RzCore *core, struct search_parameters *param, co
 				break;
 			}
 			case 0:
-				rz_core_cmd0(core, "aoml");
+				rz_core_cmd0(core, "aoma");
 				break;
 			default:
 				RZ_LOG_ERROR("/al%c - unknown command\n", type);
@@ -879,6 +879,7 @@ static bool do_analysis_search(RzCore *core, struct search_parameters *param, co
 		return true;
 	}
 	if (mode == 'j') {
+		param->outmode = RZ_OUTPUT_MODE_JSON;
 		pj_a(param->pj);
 	}
 	input = rz_str_trim_head_ro(input);
