@@ -32,13 +32,13 @@ FORMAT_PRINT :: 1
 @(export)
 rz_core_analysis_var_rename :: proc "c" (core: ^Core, name, newname: cstring) -> c.bool {
 	old := name
+	op := rz_core_analysis_op(core, core.offset, arch.OP_MASK_BASIC)
+	defer arch.rz_analysis_op_free(op)
 	if old == nil {
-		op := rz_core_analysis_op(core, core.offset, arch.OP_MASK_BASIC)
 		used: ^arch.Analysis_Var
 		if op != nil {
 			used = arch.rz_analysis_get_used_function_var(core.analysis, op.addr)
 		}
-		arch.rz_analysis_op_free(op)
 		if used == nil {
 			util.rz_log(
 				#procedure,
