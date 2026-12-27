@@ -32,3 +32,19 @@ EXPECT=<<EOF
 a"b
 EOF
 RUN
+
+NAME=ls ends the last row
+FILE==
+CMDS=<<EOF
+mkdir -p .tmp/ls_row
+!touch .tmp/ls_row/a
+ls .tmp/ls_row/a
+echo end
+rm .tmp/ls_row/a
+rm .tmp/ls_row
+EOF
+EXPECT=<<EOF
+     .tmp/ls_row/a  
+end
+EOF
+RUN
