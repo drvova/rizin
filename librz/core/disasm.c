@@ -1056,7 +1056,9 @@ static void ds_opstr_resolve_aav_symbols(RzDisasmState *ds) {
 	}
 
 	ut8 hop_buf[sizeof(ut64)] = { 0 };
-	if (!rz_io_read_at_mapped(core->io, aav_addr, hop_buf, ds->analysis_op.refptr)) {
+	// Wider operands, as those of vector registers, are no pointers
+	if (ds->analysis_op.refptr > sizeof(hop_buf) ||
+		!rz_io_read_at_mapped(core->io, aav_addr, hop_buf, ds->analysis_op.refptr)) {
 		return;
 	}
 	ut64 dereferenced = rz_read_ble(hop_buf, core->print->big_endian, ds->analysis_op.refptr * 8);
@@ -6862,8 +6864,8 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 	}
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	RzReg *reg = rz_analysis_get_reg(core->analysis);
-	RzRegItem *pc = rz_reg_get(reg, "PC", RZ_REG_TYPE_ANY);
-	if (!pc) {
+	// Changes of asm.bits replace the register items, so the PC is looked up each time
+	if (!rz_reg_get(reg, "PC", RZ_REG_TYPE_ANY)) {
 		return -1;
 	}
 	rz_cmd_state_output_array_start(state);
@@ -6896,13 +6898,13 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 	min_op_size = min_op_size > 0 ? min_op_size : 1;
 	const ut64 read_len = max_op_size > 0 ? max_op_size : 32;
 	size_t buf_sz = 0x100, block_sz = 0, block_instr = 0;
-	ut64 block_start = rz_reg_get_value(reg, pc);
+	ut64 block_start = rz_reg_getv(reg, "PC");
 	ut8 *buf = malloc(buf_sz);
 	size_t i;
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	// A loop which has only stripped instructions never ends on its own
 	for (i = 0; i < nb_opcodes && !rz_interrupt_is_breaked(core->intr); i++) {
-		const ut64 op_addr = rz_reg_get_value(reg, pc);
+		const ut64 op_addr = rz_reg_getv(reg, "PC");
 		if (!read_ahead(core->io, &buf, &buf_sz, op_addr, block_sz, read_len)) {
 			break;
 		}
@@ -6960,7 +6962,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 			break;
 		}
 		rz_analysis_esil_set_pc(esil, op_addr);
-		rz_reg_set_value(reg, pc, op_addr + op.size);
+		rz_reg_setv(reg, "PC", op_addr + op.size);
 		const char *e = rz_strbuf_get(&op.esil);
 		if (RZ_STR_ISNOTEMPTY(e)) {
 			rz_analysis_esil_parse(esil, e);
@@ -6968,7 +6970,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 		rz_analysis_op_fini(&op);
 
 		if (end_of_block) {
-			block_start = rz_reg_get_value(reg, pc);
+			block_start = rz_reg_getv(reg, "PC");
 			rz_core_seek_arch_bits(core, block_start);
 		}
 	}

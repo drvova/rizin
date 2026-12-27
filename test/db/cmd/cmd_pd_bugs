@@ -1307,3 +1307,44 @@ EXPECT=<<EOF
 16
 EOF
 RUN
+
+NAME=pde with instructions of different bits
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 909031c0ffc09090909090909090c3
+ahb 32 @ 2
+aei
+pdeq 8
+pdeQ 8
+ahb 64 @ 6
+pde 8
+EOF
+EXPECT=<<EOF
+0x00000000 nop
+0x00000001 nop
+0x00000002 xor eax, eax
+0x00000004 inc eax
+0x00000006 nop
+0x00000007 nop
+0x00000008 nop
+0x00000009 nop
+nop
+nop
+xor eax, eax
+inc eax
+nop
+nop
+nop
+nop
+0x00000000      nop
+0x00000001      nop
+0x00000002      xor   eax, eax
+0x00000004      inc   eax
+0x00000006      nop
+0x00000007      nop
+0x00000008      nop
+0x00000009      nop
+EOF
+RUN

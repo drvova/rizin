@@ -639,6 +639,19 @@ static bool test_print_instructions_ownership(void) {
 	mu_end;
 }
 
+// The operand has 16 bytes, but only 8 can be a pointer to another flag
+static bool test_print_disasm_wide_operand(void) {
+	RzCore *core = core_new("arm", 64);
+	rz_core_cmd0(core, "f aav.aav.0x100 @ 0x100");
+	ut8 code[] = { 0x00, 0x08, 0x00, 0x9c }; // ldr q0, 0x100
+	rz_core_print_disasm(core, 0, code, sizeof(code), 1, NULL, NULL);
+	const char *text = rz_cons_get_buffer(core->cons);
+	mu_assert_notnull(text, "text");
+	mu_assert_notnull(strstr(text, "aav.aav.0x100"), "name of the operand");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_arg_get_width);
 	mu_run_test(test_arg_set_uses_convention);
@@ -673,6 +686,7 @@ int all_tests() {
 	mu_run_test(test_print_disasm_keeps_esil_hook);
 	mu_run_test(test_emulated_disasm_interrupted);
 	mu_run_test(test_print_instructions_ownership);
+	mu_run_test(test_print_disasm_wide_operand);
 	return tests_passed != tests_run;
 }
 
