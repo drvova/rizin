@@ -1670,3 +1670,12 @@ EXPECT=<<EOF
 80  jo 0xc6
 EOF
 RUN
+
+NAME=/v with an invalid width
+FILE=malloc://0x10
+CMDS=/v 3 1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Invalid number of bytes: '3'.
+EOF
+RUN

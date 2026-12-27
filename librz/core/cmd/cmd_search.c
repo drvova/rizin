@@ -2271,11 +2271,11 @@ RZ_IPI RzCmdStatus rz_cmd_search_reference_execute_handler(RzCore *core, int arg
 	return search_references(core, argc, argv, state, 'x');
 }
 
-static void set_byte_properties(RzCore *core, RzSearchValueRange *range, const char *byte_arg) {
+static bool set_byte_properties(RzCore *core, RzSearchValueRange *range, const char *byte_arg) {
 	switch (byte_arg[0]) {
 	default:
-		rz_warn_if_reached();
-		return;
+		RZ_LOG_ERROR("Invalid number of bytes: '%s'.\n", byte_arg);
+		return false;
 	case '1':
 		range->width = 1;
 		break;
@@ -2293,7 +2293,7 @@ static void set_byte_properties(RzCore *core, RzSearchValueRange *range, const c
 	switch (byte_arg[1]) {
 	default:
 		// NUL case of "1"
-		return;
+		break;
 	case 'b':
 		range->big_endian = true;
 		break;
@@ -2304,13 +2304,16 @@ static void set_byte_properties(RzCore *core, RzSearchValueRange *range, const c
 		range->big_endian = rz_config_get_b(core->config, "cfg.bigendian");
 		break;
 	}
+	return true;
 }
 
 // "/v"
 RZ_IPI RzCmdStatus rz_cmd_search_value_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzSearchValueRange range_template = { 0 };
 
-	set_byte_properties(core, &range_template, argv[1]);
+	if (!set_byte_properties(core, &range_template, argv[1])) {
+		return RZ_CMD_STATUS_ERROR;
+	}
 	RzVector *ranges = rz_vector_new(sizeof(RzSearchValueRange), NULL, NULL);
 	for (size_t i = 2; i < argc; ++i) {
 		RzIntervalBoundedUt64 itv = { 0 };
