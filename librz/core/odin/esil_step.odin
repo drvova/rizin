@@ -234,6 +234,18 @@ rz_core_esil_step :: proc "c" (
 	previous_addr: ^u64,
 	step_over: c.bool,
 ) -> c.int {
+	registers := arch.rz_analysis_get_reg(core.analysis)
+	if regs.rz_reg_get_name(registers, debug.ROLE_PC) == nil {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"core: esil: The architecture has no program counter\n",
+		)
+		return 0
+	}
 	esil_config := arch.rz_analysis_get_esil_config(core.analysis)
 	timeout := esil_config.timeout_sec
 	start_time := util.rz_time_now_mono() if timeout > 0 else 0

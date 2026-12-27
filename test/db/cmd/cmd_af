@@ -752,3 +752,103 @@ ERROR: core: cannot find var by name (nosuchvar)
 ERROR: core: cannot find function at 0x00000000
 EOF
 RUN
+
+NAME=afM and aau with blocks outside of the section
+FILE=bins/elf/openbsd-hello-x64
+CMDS=<<EOF
+s section..text
+af+ x
+afb+ $$ $$ 0x10
+afb+ $$ $$+0x40 0x358
+afb+ $$ 0x40000000 0x10
+afb+ $$ $$-8 0xc
+afM~assigned
+aau
+aau 5
+aau 100
+EOF
+EXPECT=<<EOF
+872 / 928 (93.97%) bytes assigned to a function
+0x00001640      48
+0x00001640      48
+0x000019c8       8
+EOF
+RUN
+
+NAME=aaS after aaa
+FILE=bins/elf/analysis/x64-fork-test
+CMDS=<<EOF
+aaa
+aaS
+aaS
+afl~?
+EOF
+EXPECT=<<EOF
+29
+EOF
+RUN
+
+NAME=afbe adds a case and needs a block
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx 9090eb00c3
+af+ foo
+afb+ 0 0 4 4
+afb+ 0 4 1
+afbe 2 4
+afb
+afbe 0x100 4
+afb~?
+EOF
+EXPECT=<<EOF
+0x00000000 0x00000004 00:0000 4 j 0x00000004 s 0x00000004
+0x00000004 0x00000005 00:0000 1
+2
+EOF
+RUN
+
+NAME=afoj with a 64 bit address
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+s 0x123456789
+af+ foo
+afoj
+EOF
+EXPECT=<<EOF
+{"address":4886718345}
+EOF
+RUN
+
+NAME=afx of an xref without type
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx c3
+af
+ax 0x10
+afx
+afxj
+EOF
+EXPECT=<<EOF
+  0x00000000 -> 0x00000010
+[{"from":0,"to":16,"type":"UNKNOWN"}]
+EOF
+RUN
+
+NAME=afcr without calling convention
+FILE==
+ARGS=-a chip8
+CMDS=<<EOF
+af
+afc
+afcr
+afcrj
+echo end
+EOF
+EXPECT=<<EOF
+
+end
+EOF
+RUN

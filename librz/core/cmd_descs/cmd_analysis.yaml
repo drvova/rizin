@@ -998,13 +998,17 @@ commands:
             cname: il_step_skip
             args: []
           - name: aessu
-            summary: step skip (in case of CALL, just skip, instead of step into)
+            summary: step skip until given address (in case of CALL, just skip, instead of step into)
             cname: il_step_skip_until_addr
-            args: []
+            args:
+              - name: addr
+                type: RZ_CMD_ARG_TYPE_RZNUM
           - name: aessue
-            summary: step skip (in case of CALL, just skip, instead of step into)
+            summary: step skip until esil expression match (in case of CALL, just skip, instead of step into)
             cname: il_step_skip_until_expr
-            args: []
+            args:
+              - name: esil
+                type: RZ_CMD_ARG_TYPE_STRING
       - name: aesu
         summary: step until
         subcommands:

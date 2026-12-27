@@ -141,3 +141,19 @@ EXPECT=<<EOF
 [{"name":"arg_4h","arg":true,"type":"int32_t","storage":{"type":"stack","stack":4}},{"name":"var_8h","arg":false,"type":"int32_t","storage":{"type":"stack","stack":-8}}]
 EOF
 RUN
+
+NAME=afvf sorts distant offsets
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+wx c3
+af
+afvs 0x7fffffff far
+afvs -0x7fffffff near
+afvf
+EOF
+EXPECT=<<EOF
++0x7fffffff  far:       int
+-0x7fffffff  near:      int
+EOF
+RUN

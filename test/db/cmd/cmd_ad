@@ -118,3 +118,33 @@ invalid
 {"offset":1476,"kind":"invalid"}
 EOF
 RUN
+
+NAME=adt and adfg with registers of 4 bits
+FILE==
+ARGS=-a i4004 -b4
+CMDS=<<EOF
+b 8
+adt 0 0xffffffff
+af+ a
+afb+ 0 0 1
+af+ b @ 5
+afb+ 5 5 1
+adfg
+EOF
+EXPECT=<<EOF
+f trampoline.0 @ 0x0
+Cd 1 @ 0x0:1
+f trampoline.0 @ 0x1
+Cd 1 @ 0x1:1
+f trampoline.0 @ 0x2
+Cd 1 @ 0x2:1
+f trampoline.0 @ 0x3
+Cd 1 @ 0x3:1
+f trampoline.0 @ 0x4
+Cd 1 @ 0x4:1
+Cd 1 @ 0x00000001
+Cd 1 @ 0x00000002
+Cd 1 @ 0x00000003
+Cd 1 @ 0x00000004
+EOF
+RUN

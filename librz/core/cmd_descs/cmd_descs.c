@@ -338,6 +338,8 @@ static const RzCmdDescArg analysis_esil_init_mem_remove_args[4];
 static const RzCmdDescArg il_step_args[2];
 static const RzCmdDescArg il_step_evaluate_args[2];
 static const RzCmdDescArg il_step_over_until_addr_args[2];
+static const RzCmdDescArg il_step_skip_until_addr_args[2];
+static const RzCmdDescArg il_step_skip_until_expr_args[2];
 static const RzCmdDescArg il_step_until_addr_args[2];
 static const RzCmdDescArg il_step_until_expr_args[2];
 static const RzCmdDescArg il_step_until_opt_args[2];
@@ -5822,18 +5824,30 @@ static const RzCmdDescHelp il_step_skip_help = {
 };
 
 static const RzCmdDescArg il_step_skip_until_addr_args[] = {
+	{
+		.name = "addr",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp il_step_skip_until_addr_help = {
-	.summary = "step skip (in case of CALL, just skip, instead of step into)",
+	.summary = "step skip until given address (in case of CALL, just skip, instead of step into)",
 	.args = il_step_skip_until_addr_args,
 };
 
 static const RzCmdDescArg il_step_skip_until_expr_args[] = {
+	{
+		.name = "esil",
+		.type = RZ_CMD_ARG_TYPE_STRING,
+		.flags = RZ_CMD_ARG_FLAG_LAST,
+
+	},
 	{ 0 },
 };
 static const RzCmdDescHelp il_step_skip_until_expr_help = {
-	.summary = "step skip (in case of CALL, just skip, instead of step into)",
+	.summary = "step skip until esil expression match (in case of CALL, just skip, instead of step into)",
 	.args = il_step_skip_until_expr_args,
 };
 

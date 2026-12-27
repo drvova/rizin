@@ -15,3 +15,17 @@ EXPECT=<<EOF
 eax = 0x00000003
 EOF
 RUN
+
+NAME=aex with an odd number of digits
+FILE==
+ARGS=-a x86 -b64
+CMDS=<<EOF
+aex 4889e
+aex 4889e5
+aex zz
+echo end
+EOF
+EXPECT=<<EOF
+end
+EOF
+RUN

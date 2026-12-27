@@ -979,3 +979,22 @@ impl_rust_any::Dog_as_rust_any::Pet:
      0 vtable 0x512f8 @ +0x0 size:+0x20
 EOF
 RUN
+
+NAME=acll with an unknown type of a method
+FILE==
+CMDS=<<EOF
+ac foo
+acm foo bar 0x100
+k analysis/classes/attrs/attr.foo.method.bar=256,-1,1000000,bar
+acll
+aclj
+EOF
+EXPECT=<<EOF
+[foo]
+nth       addr  vt_offset type    name 
+---------------------------------------
+  1 0x00000100 ---------- UNKNOWN bar
+
+[{"name":"foo","bases":[],"vtables":[],"methods":[{"name":"bar","addr":256,"type":"UNKNOWN"}]}]
+EOF
+RUN

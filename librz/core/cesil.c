@@ -62,6 +62,10 @@ RZ_API int rz_core_esil_step(RzCore *core, ut64 until_addr, const char *until_ex
 	ut64 addr = 0;
 	ut64 startTime = 0;
 
+	if (!name) {
+		RZ_LOG_ERROR("core: esil: The architecture has no program counter\n");
+		return 0;
+	}
 	if (esil_config->timeout_sec > 0) {
 		startTime = rz_time_now_mono();
 	}
