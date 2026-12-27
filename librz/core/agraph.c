@@ -1295,6 +1295,7 @@ static void create_dummy_nodes(RzAGraph *g) {
 				return;
 			}
 			dummy->is_dummy = true;
+			g->has_dummy_nodes = true;
 			dummy->layer = from->layer + i;
 			dummy->is_reversed = is_reversed(g, e);
 			dummy->w = 1;
@@ -1312,6 +1313,71 @@ static void create_dummy_nodes(RzAGraph *g) {
 		(void)agraph_add_graph_edge(g, prev->gnode, e->to,
 			-1, get_edge_kind(e));
 	}
+}
+
+/**
+ * Replace the dummy nodes of the last layout by the edges which they stand for.
+ * The layout leaves them in the graph because they are needed to draw it, but
+ * everything else has to see the graph of the user.
+ */
+static void remove_dummy_nodes(RzAGraph *g) {
+	if (!g->has_dummy_nodes) {
+		return;
+	}
+	g->has_dummy_nodes = false;
+	g->need_set_layout = true;
+	RzList *edges = rz_list_newf(graph_edge_with_data_free);
+	if (!edges) {
+		return;
+	}
+	RzIterator nodes_it = (RzIterator){ 0 };
+	if (agraph_get_nodes(g, &nodes_it)) {
+		RzGraphNode *gn;
+		rz_iterator_foreach(&nodes_it, gn) {
+			RzPVector *out_edges = get_anode(gn)->is_dummy ? NULL : agraph_collect_edges(g, gn, true, false);
+			if (!out_edges) {
+				continue;
+			}
+			void **it;
+			rz_pvector_foreach (out_edges, it) {
+				const RzGraphEdge *e = *it;
+				RzGraphNode *to = e->to;
+				while (to && get_anode(to)->is_dummy) {
+					to = agraph_nth_neighbour(g, to, 0, true);
+				}
+				RzGraphEdge *long_edge = to && to != e->to ? RZ_NEW0(RzGraphEdge) : NULL;
+				if (!long_edge) {
+					continue;
+				}
+				long_edge->from = gn;
+				long_edge->to = to;
+				long_edge->data = agraph_edge_data_new(get_edge_nth(e), get_edge_kind(e), get_edge_creation_order(e));
+				rz_list_append(edges, long_edge);
+			}
+			rz_pvector_free(out_edges);
+		}
+		rz_iterator_fini(&nodes_it);
+	}
+
+	if (g->update_seek_on && g->update_seek_on->is_dummy) {
+		g->update_seek_on = NULL;
+	}
+	RzListIter *it, *tmp;
+	RzANode *n;
+	rz_list_foreach_safe (g->dummy_nodes, it, tmp, n) {
+		if (!n->is_dummy) {
+			continue;
+		}
+		if (n->gnode) {
+			rz_graph_del_node(g->graph, n->gnode);
+		}
+		rz_list_delete(g->dummy_nodes, it);
+	}
+	const RzGraphEdge *e;
+	rz_list_foreach (edges, it, e) {
+		(void)agraph_add_graph_edge_ex(g, e->from, e->to, get_edge_nth(e), get_edge_kind(e), get_edge_creation_order(e));
+	}
+	rz_list_free(edges);
 }
 
 /* create layers and assign an initial ordering of the nodes into them */
@@ -2419,6 +2485,7 @@ static void fix_back_edge_dummy_nodes(RzAGraph *g, RzANode *from, RzANode *to) {
 			g->layers[v->layer].n_nodes -= 1;
 
 			rz_graph_del_node(g->graph, v->gnode);
+			v->gnode = NULL;
 		}
 	}
 }
@@ -2719,6 +2786,16 @@ err:
 	return;
 }
 
+static void agraph_del_edge(const RzAGraph *g, RzANode *a, RzANode *b) {
+	if (a->title && b->title) {
+		char buf[384] = { 0 };
+		rz_strf(buf, "agraph.nodes.%s.neighbours", a->title);
+		char *k = buf;
+		sdb_array_remove(g->db, k, b->title);
+	}
+	agraph_del_graph_edge(g, a->gnode, b->gnode);
+}
+
 static void agraph_edge_free(AEdge *e) {
 	rz_list_free(e->x);
 	rz_list_free(e->y);
@@ -2737,6 +2814,7 @@ static void set_layout(RzAGraph *g) {
 	rz_list_free(g->edges);
 	g->edges = rz_list_newf((RzListFree)agraph_edge_free);
 
+	remove_dummy_nodes(g);
 	remove_cycles(g);
 	assign_layers(g);
 	create_dummy_nodes(g);
@@ -2798,7 +2876,7 @@ static void set_layout(RzAGraph *g) {
 		}
 		if (get_edge_tmp_reversed_added(e)) {
 			fix_back_edge_dummy_nodes(g, from, to);
-			rz_agraph_del_edge(g, to, from);
+			agraph_del_edge(g, to, from);
 		}
 		(void)agraph_add_graph_edge_ex(g, from->gnode, to->gnode, get_edge_nth(e), get_edge_kind(e), get_edge_creation_order(e));
 	}
@@ -4609,8 +4687,8 @@ RZ_API Sdb *rz_agraph_get_sdb(RzAGraph *g) {
 	g->need_set_layout = true;
 	AGraphContext grp_ctx = { 0 };
 	(void)check_changes(g, false, NULL, NULL, &grp_ctx);
+	remove_dummy_nodes(g);
 	agraph_sync_sdb_neighbours(g);
-	// remove_dummy_nodes (g);
 	return g->db;
 }
 
@@ -4627,6 +4705,7 @@ RZ_API void rz_agraph_print_json(RzAGraph *g, PJ *pj) {
 	if (!pj) {
 		return;
 	}
+	remove_dummy_nodes(g);
 
 	RzIterator it_nodes = (RzIterator){ 0 };
 	if (!agraph_get_nodes(g, &it_nodes)) {
@@ -4774,6 +4853,7 @@ RZ_API bool rz_agraph_del_node(RzAGraph *g, const char *title) {
 	if (!res) {
 		return false;
 	}
+	remove_dummy_nodes(g);
 	char buf[384] = { 0 };
 	sdb_array_remove(g->db, "agraph.nodes", res->title);
 	rz_strf(buf, "agraph.nodes.%s", res->title);
@@ -4865,6 +4945,7 @@ RZ_API void rz_agraph_foreach_edge(RzAGraph *g, RAEdgeCallback cb, void *user) {
 		.edge_cb = cb,
 		.data = user
 	};
+	remove_dummy_nodes(g);
 	ht_sp_foreach(g->nodes, (HtSPForeachCallback)user_edge_cb, &u);
 }
 
@@ -4890,6 +4971,7 @@ RZ_API RzANode *rz_agraph_get_node(const RzAGraph *g, const char *title) {
 
 RZ_API void rz_agraph_add_edge(RzAGraph *g, RzANode *a, RzANode *b) {
 	rz_return_if_fail(g && a && b);
+	remove_dummy_nodes(g);
 	agraph_add_graph_edge(g, a->gnode, b->gnode, -1, AGRAPH_EDGE_KIND_UNKNOWN);
 	if (a->title && b->title) {
 		char buf[384] = { 0 };
@@ -4901,6 +4983,7 @@ RZ_API void rz_agraph_add_edge(RzAGraph *g, RzANode *a, RzANode *b) {
 
 RZ_API void rz_agraph_add_edge_at(RzAGraph *g, RzANode *a, RzANode *b, int nth) {
 	rz_return_if_fail(g && a && b);
+	remove_dummy_nodes(g);
 	if (a->title && b->title) {
 		char buf[384] = { 0 };
 		rz_strf(buf, "agraph.nodes.%s.neighbours", a->title);
@@ -4910,15 +4993,10 @@ RZ_API void rz_agraph_add_edge_at(RzAGraph *g, RzANode *a, RzANode *b, int nth) 
 	agraph_add_graph_edge(g, a->gnode, b->gnode, nth, AGRAPH_EDGE_KIND_UNKNOWN);
 }
 
-RZ_API void rz_agraph_del_edge(const RzAGraph *g, RzANode *a, RzANode *b) {
+RZ_API void rz_agraph_del_edge(RzAGraph *g, RzANode *a, RzANode *b) {
 	rz_return_if_fail(g && a && b);
-	if (a->title && b->title) {
-		char buf[384] = { 0 };
-		rz_strf(buf, "agraph.nodes.%s.neighbours", a->title);
-		char *k = buf;
-		sdb_array_remove(g->db, k, b->title);
-	}
-	agraph_del_graph_edge(g, a->gnode, b->gnode);
+	remove_dummy_nodes(g);
+	agraph_del_edge(g, a, b);
 }
 
 RZ_API void rz_agraph_reset(RzAGraph *g) {
@@ -4937,6 +5015,7 @@ RZ_API void rz_agraph_reset(RzAGraph *g) {
 	g->need_set_layout = true;
 	g->need_update_dim = true;
 	g->next_edge_creation_order = 0;
+	g->has_dummy_nodes = false;
 	g->x = g->y = g->w = g->h = 0;
 	agraph_sdb_init(g);
 	g->curnode = NULL;

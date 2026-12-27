@@ -1118,7 +1118,7 @@ agraph.is_callgraph=false
 agraph.nodes=0x7aa,0x844,0x806
 agraph.nodes.0x7aa.body=base64:
 agraph.nodes.0x7aa.h=0x3
-agraph.nodes.0x7aa.neighbours=,0x806
+agraph.nodes.0x7aa.neighbours=0x844,0x806
 agraph.nodes.0x7aa.w=0xd
 agraph.nodes.0x7aa.x=0x13
 agraph.nodes.0x7aa.y=0
@@ -1229,7 +1229,7 @@ agraph.is_callgraph=false
 agraph.nodes=0x7aa,0x844,0x806
 agraph.nodes.0x7aa.body=base64:
 agraph.nodes.0x7aa.h=0x3
-agraph.nodes.0x7aa.neighbours=,0x806
+agraph.nodes.0x7aa.neighbours=0x844,0x806
 agraph.nodes.0x7aa.w=0xd
 agraph.nodes.0x7aa.x=0x13
 agraph.nodes.0x7aa.y=0
@@ -1316,5 +1316,62 @@ ERROR: invalid graph format: xyz
 ERROR: invalid graph format: json_disas
 ERROR: invalid graph format: xyz
 ERROR: invalid graph type: xyz
+EOF
+RUN
+
+NAME=agg after the graph was drawn
+FILE==
+CMDS=<<EOF
+agn a
+agn b
+agn c
+age a b
+age b c
+age a c
+agg > /dev/null
+agg json
+agg cmd
+agg sdb~neighbours
+age- a c
+agg
+age a c
+agg > /dev/null
+agn- a
+agg
+EOF
+EXPECT=<<EOF
+{"nodes":[{"id":0,"title":"a","body":"","out_nodes":[1,2]},{"id":1,"title":"b","body":"","out_nodes":[2]},{"id":2,"title":"c","body":"","out_nodes":[]}]}
+agn "b"
+agn "a"
+agn "c"
+age "b" "c"
+age "a" "b"
+age "a" "c"
+agraph.nodes.a.neighbours=b,c
+agraph.nodes.b.neighbours=c
+.----------.
+|  a       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  b       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  c       |
+`----------'
+.----------.
+|  b       |
+`----------'
+    v
+    |
+    |
+.----------.
+|  c       |
+`----------'
 EOF
 RUN

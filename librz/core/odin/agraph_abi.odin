@@ -94,6 +94,8 @@ Ascii_Graph :: struct {
 	dummy:                    c.bool,
 	show_node_titles:         c.bool,
 	show_node_body:           c.bool,
+	// Whether graph has the dummy nodes of the last layout
+	has_dummy_nodes:          c.bool,
 	x:                        c.int,
 	y:                        c.int,
 	w:                        c.int,
