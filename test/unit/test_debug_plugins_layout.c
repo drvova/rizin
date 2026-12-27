@@ -3,7 +3,7 @@
 
 /** \file
  * Checks the layouts which librz/debug/odin/plugin_gdb.odin, windows_abi.odin and windows_symbols.odin
- * mirror of rzgdb, rzwinkd and rz_bin.
+ * and librz/core/odin/remote_gdb.odin mirror of rzgdb, rzwinkd and rz_bin.
  */
 
 #include <rz_core.h>
@@ -23,16 +23,23 @@
 #define check_size(type, size)             mu_assert_eq(sizeof(type), size, "size of " #type)
 
 static bool test_gdb_layout(void) {
+	check_offset(libgdbr_t, sock, 48);
+	check_offset(libgdbr_t, connected, 56);
 	check_offset(libgdbr_t, data, 64);
 	check_offset(libgdbr_t, data_len, 72);
+	check_offset(libgdbr_t, registers, 88);
 	check_offset(libgdbr_t, pid, 100);
 	check_offset(libgdbr_t, tid, 104);
 	check_offset(libgdbr_t, stub_features, 116);
+	check_offset(libgdbr_t, server_debug, 202);
 	check_offset(libgdbr_t, get_baddr, 203);
 	check_offset(libgdbr_t, stop_reason, 208);
 	check_offset(libgdbr_t, target.regprofile, 320);
 	check_offset(libgdbr_t, target.valid, 336);
 	check_size(libgdbr_t, 360);
+	check_offset(gdb_reg_t, offset, 32);
+	check_offset(gdb_reg_t, size, 40);
+	check_size(gdb_reg_t, 48);
 	check_offset(libgdbr_stub_features_t, multiprocess, 50);
 	check_size(libgdbr_stub_features_t, 72);
 	check_offset(libgdbr_stop_reason_t, signum, 0);

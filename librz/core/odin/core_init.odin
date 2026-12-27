@@ -23,10 +23,8 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_core_rtr_init :: proc(core: ^Core) -> c.bool ---
 	rz_core_visual_free :: proc(visual: rawptr) ---
 	rz_core_visual_new :: proc() -> rawptr ---
-	rz_core_wait :: proc(core: ^Core) ---
 }
 
 // Mirrors RZ_CORE_BLOCKSIZE*.

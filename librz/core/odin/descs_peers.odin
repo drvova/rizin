@@ -1180,20 +1180,6 @@ foreign _ {
 	rz_quit_nokill_save_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_rebase_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_recover_all_golang_functions_strings_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_add_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_del_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_gdb_debug_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_gdb_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_io_system_run_cmd_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_mode_disable_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_mode_enable_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_open_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_send_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_tcp_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_webserver_restart_fg_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_webserver_start_fg_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
-	rz_remote_webserver_stop_fg_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_reopen_binary_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_reopen_core_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_reopen_debug_file_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
@@ -1379,4 +1365,5 @@ foreign _ {
 	rz_yank_string_print_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_yank_to_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
 	rz_yank_whole_file_handler :: proc(core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status ---
+	rz_core_cmd_str_pipe :: proc(core: ^Core, command: cstring) -> cstring ---
 }
