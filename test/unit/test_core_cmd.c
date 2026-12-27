@@ -362,6 +362,31 @@ static bool test_cmd_buffer(void) {
 	mu_end;
 }
 
+static bool test_cmd_substitution(void) {
+	RzCore *core = rz_core_new();
+	// The output has no newline after the comment, ASAN finds a read behind it
+	char *output = rz_core_cmd_str(core, "echo `pr 3 @x:612362`");
+	mu_assert_streq_free(output, "a\n", "the comment is removed");
+	core->num->value = 0x1122334455;
+	rz_core_cmd0(core, "echo `echo 1`");
+	mu_assert_eq(core->num->value, 0x1122334455, "the last value is restored");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_str_pipe(void) {
+	RzCore *core = rz_core_new();
+	int before = dup(0);
+	close(before);
+	char *output = rz_core_cmd_str_pipe(core, ".s 0x10");
+	mu_assert_streq_free(output, "", "no output");
+	int after = dup(0);
+	close(after);
+	mu_assert_eq(after, before, "all files are closed");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_class_vtable_lookup(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -1053,6 +1078,8 @@ int all_tests() {
 	mu_run_test(test_cmd_interrupted_and_too_deep);
 	mu_run_test(test_cmd_redirect_interactive);
 	mu_run_test(test_cmd_buffer);
+	mu_run_test(test_cmd_substitution);
+	mu_run_test(test_cmd_str_pipe);
 	mu_run_test(test_class_vtable_lookup);
 	mu_run_test(test_disasm_until_ret_json);
 	mu_run_test(test_class_disassembly_json);

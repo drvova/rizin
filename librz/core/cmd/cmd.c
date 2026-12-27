@@ -815,6 +815,9 @@ static void replace_whitespaces(char *s, char ch) {
 				*s = ch;
 				s++;
 			}
+			if (!*s) {
+				return;
+			}
 		}
 		if (isspace(*s)) {
 			*s = ch;
@@ -831,7 +834,7 @@ void free_tsr2cmd_edit(struct tsr2cmd_edit *edit) {
 
 static char *do_handle_substitution_cmd(struct tsr2cmd_state *state, TSNode inn_cmd) {
 	RzCore *core = state->core;
-	int value = core->num->value;
+	ut64 value = core->num->value;
 	char *inn_str = ts_node_sub_parent_string(state->substitute_cmd, inn_cmd, state->input);
 
 	// save current color and disable it
@@ -2430,7 +2433,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_comment_stmt) {
 	}
 err:
 	rz_vector_fini(&targets);
-	rz_core_seek(core, off, false);
+	rz_core_seek(core, off, true);
 	free(glob);
 	return res;
 }
@@ -3189,7 +3192,9 @@ RZ_API char *rz_core_cmd_str_pipe(RzCore *core, const char *cmd) {
 		return rz_core_cmd_str(core, cmd);
 	}
 	rz_cons_reset(core->cons);
-	if (rz_file_mkstemp("cmd", &tmp) != -1) {
+	int fd = rz_file_mkstemp("cmd", &tmp);
+	if (fd != -1) {
+		close(fd);
 		RzConsPipe *cpipe = rz_cons_pipe_open(tmp, 1, 0);
 		if (!cpipe) {
 			rz_file_rm(tmp);

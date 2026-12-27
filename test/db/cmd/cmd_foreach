@@ -677,3 +677,20 @@ ERROR: core: Invalid hexpair for @x:
 ERROR: core: Error while executing command: p8 @x:123
 EOF
 RUN
+
+NAME=@@C reads the block of the old offset again
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+CC here @ 0x08048001
+s 0x08048000
+b 4
+echo a @@C:here
+pcs
+EOF
+EXPECT=<<EOF
+a
+let byteArray : [UInt8] = [
+  0x7f, 0x45, 0x4c, 0x46
+];
+EOF
+RUN
