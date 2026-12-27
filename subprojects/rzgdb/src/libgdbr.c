@@ -134,14 +134,10 @@ int gdbr_set_reg_profile(libgdbr_t *g, const char *str) {
 		eprintf("cannot parse reg profile\n");
 		return -1;
 	}
-	if (g->target.regprofile) {
-		free(g->target.regprofile);
-	}
+	free(g->target.regprofile);
 	g->target.regprofile = strdup(str);
-	if (g->registers) {
-		free(g->registers);
-	}
-	g->registers = arch_parse_reg_profile(str);
+	free(g->registers);
+	g->registers = registers;
 
 	return 0;
 }
@@ -162,6 +158,8 @@ int gdbr_cleanup(libgdbr_t *g) {
 	g->send_len = 0;
 	RZ_FREE(g->send_buff);
 	RZ_FREE(g->read_buff);
+	RZ_FREE(g->registers);
+	RZ_FREE(g->target.regprofile);
 	rz_socket_free(g->sock);
 	rz_th_lock_free(g->gdbr_lock);
 	return 0;

@@ -315,8 +315,8 @@ int gdbr_disconnect(libgdbr_t *g) {
 	g->stop_reason.is_valid = false;
 	free(reg_cache.buf);
 	if (g->target.valid) {
-		free(g->target.regprofile);
-		free(g->registers);
+		RZ_FREE(g->target.regprofile);
+		RZ_FREE(g->registers);
 	}
 	g->connected = 0;
 end:
