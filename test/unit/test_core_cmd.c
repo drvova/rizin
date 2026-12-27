@@ -1087,6 +1087,53 @@ static bool test_prompt_sync(void) {
 	mu_end;
 }
 
+#if __UNIX__
+/**
+ * \brief Runs a command of an interactive core which reads \p input from the terminal.
+ */
+static bool run_with_input(RzCore *core, const char *cmd, const char *input) {
+	int fds[2];
+	if (pipe(fds) || write(fds[1], input, strlen(input)) != strlen(input)) {
+		return false;
+	}
+	close(fds[1]);
+	const int saved = dup(STDIN_FILENO);
+	dup2(fds[0], STDIN_FILENO);
+	close(fds[0]);
+	const bool ok = !rz_core_cmd0(core, cmd);
+	dup2(saved, STDIN_FILENO);
+	close(saved);
+	return ok;
+}
+
+static bool test_yesno_default(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set_b(core->config, "scr.interactive", true);
+	const struct {
+		const char *cmd;
+		const char *input;
+		ut64 value;
+	} cases[] = {
+		{ "%iy question", "\n", 1 },
+		{ "%iy question", "n", 0 },
+		{ "%iy question", "y", 1 },
+		{ "%iy", "\n", 1 },
+		{ "%in question", "\n", 0 },
+		{ "%in question", "n", 0 },
+		{ "%in question", "y", 1 },
+		{ "%in", "\n", 0 },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		core->num->value = 42;
+		mu_assert_true(run_with_input(core, cases[i].cmd, cases[i].input), cases[i].cmd);
+		mu_assert_eq(core->num->value, cases[i].value, cases[i].cmd);
+	}
+	rz_core_free(core);
+	mu_end;
+}
+#endif
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -1122,6 +1169,9 @@ int all_tests() {
 	mu_run_test(test_line_editor);
 	mu_run_test(test_num_name_callback);
 	mu_run_test(test_prompt_sync);
+#if __UNIX__
+	mu_run_test(test_yesno_default);
+#endif
 	return tests_passed != tests_run;
 }
 

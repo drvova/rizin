@@ -712,22 +712,23 @@ RZ_IPI RzCmdStatus rz_input_prompt_echo_handler(RzCore *core, int argc, const ch
 	return prompt_handler(core, argc, argv, true);
 }
 
-static RzCmdStatus yesno_handler(RzCore *core, int argc, const char **argv, const char *yn) {
+static RzCmdStatus yesno_handler(RzCore *core, int argc, const char **argv, bool default_yes) {
 	if (!rz_cons_is_interactive(core->cons)) {
 		RZ_LOG_ERROR("core: Not running in interactive mode\n");
 		return RZ_CMD_STATUS_WRONG_ARGS;
 	}
-	core->num->value = rz_cons_yesno(core->cons, 0, "%s? (%s) ", argv[1], yn);
+	core->num->value = rz_cons_yesno(core->cons, default_yes ? 'y' : 'n', "%s? (%s) ",
+		argc > 1 ? argv[1] : "", default_yes ? "Y/n" : "y/N");
 	rz_cons_set_raw(core->cons, 0);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_input_yesno_no_handler(RzCore *core, int argc, const char **argv) {
-	return yesno_handler(core, argc, argv, "y/N");
+	return yesno_handler(core, argc, argv, false);
 }
 
 RZ_IPI RzCmdStatus rz_input_yesno_yes_handler(RzCore *core, int argc, const char **argv) {
-	return yesno_handler(core, argc, argv, "Y/n");
+	return yesno_handler(core, argc, argv, true);
 }
 
 RZ_IPI RzCmdStatus rz_input_any_key_handler(RzCore *core, int argc, const char **argv) {
