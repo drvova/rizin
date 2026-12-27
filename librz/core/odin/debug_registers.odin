@@ -7,6 +7,7 @@ package rz_core
 import "core:c"
 import debug "rz:debug/odin"
 import regs "rz:reg/odin"
+import util "rz:util/odin"
 
 @(private = "file")
 sync_registers :: proc "c" (core: ^Core, type: regs.Register_Type, write: c.bool) -> c.bool {
@@ -186,4 +187,46 @@ rz_debug_regs_prev_handler :: proc "c" (
 @(export)
 rz_debug_regs_fpu_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return rz_regs_fpu_handler(core, core.dbg.reg, sync_registers, argc, argv)
+}
+
+// Prints the registers grouped by their values.
+@(export)
+rz_core_debug_ri :: proc "c" (core: ^Core) {
+	items := regs.rz_reg_get_list(core.dbg.reg, c.int(regs.Register_Type.Gpr))
+	rz_regs_show_valgroup(core, core.dbg.reg, sync_registers, items)
+}
+
+// drx: lists the hardware breakpoints, or sets one
+@(export)
+rz_debug_drx_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
+	dbg := core.dbg
+	if argc <= 1 {
+		debug.rz_debug_reg_sync(dbg, c.int(regs.Register_Type.Drx), 0)
+		debug.rz_debug_drx_list(dbg)
+		return .Ok
+	}
+	if argc != 5 {
+		return .Wrong_Args
+	}
+	index := int_argument(core, argv[1])
+	addr := util.rz_num_math_ut64(core.num, argv[2])
+	length := int_argument(core, argv[3])
+	permissions := util.rz_str_rwx(argv[4])
+	if length == -1 {
+		// Clears the register
+		addr, length, permissions = 0, 0, 0
+	}
+	debug.rz_debug_reg_sync(dbg, c.int(regs.Register_Type.Drx), 0)
+	debug.rz_debug_drx_set(dbg, index, addr, length, permissions, 0)
+	debug.rz_debug_reg_sync(dbg, c.int(regs.Register_Type.Drx), 1)
+	return .Ok
+}
+
+// drx-
+@(export)
+rz_debug_drx_unset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
+	debug.rz_debug_reg_sync(core.dbg, c.int(regs.Register_Type.Drx), 0)
+	debug.rz_debug_drx_unset(core.dbg, int_argument(core, argv[1]))
+	debug.rz_debug_reg_sync(core.dbg, c.int(regs.Register_Type.Drx), 1)
+	return .Ok
 }
