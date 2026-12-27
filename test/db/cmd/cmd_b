@@ -20,6 +20,18 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=bj of sizes over 31 bits
+FILE==
+CMDS=<<EOF
+bm 0xffffffff
+b 0x80000000
+bj
+EOF
+EXPECT=<<EOF
+{"blocksize":2147483648,"blocksize_limit":4294967295}
+EOF
+RUN
+
 NAME=bf of an unknown flag
 FILE==
 CMDS=<<EOF

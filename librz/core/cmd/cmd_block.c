@@ -12,8 +12,8 @@ RZ_IPI RzCmdStatus rz_block_handler(RzCore *core, int argc, const char **argv, R
 		case RZ_OUTPUT_MODE_JSON: {
 			PJ *pj = state->d.pj;
 			pj_o(pj);
-			pj_ki(pj, "blocksize", core->blocksize);
-			pj_ki(pj, "blocksize_limit", core->blocksize_max);
+			pj_kn(pj, "blocksize", core->blocksize);
+			pj_kn(pj, "blocksize_limit", core->blocksize_max);
 			pj_end(pj);
 			break;
 		}
