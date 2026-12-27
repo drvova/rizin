@@ -499,6 +499,9 @@ int gdbr_server_serve(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
 	}
 	while (1) {
 		if (read_packet(g, false) < 0) {
+			if (g->sock->fd == RZ_INVALID_SOCKET) {
+				return 0; // the client has disconnected, the next one can connect
+			}
 			continue;
 		}
 		if (g->data_len == 0) {

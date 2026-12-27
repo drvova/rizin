@@ -324,7 +324,7 @@ def test_visual():
 
 
 def test_gdb():
-    """The registers of the gdb server"""
+    """The registers of the gdb server, for the second client which connects"""
     port = free_port()
     popen = start_rizin("-c", f"Rg {port} bins/elf/analysis/x64-loop", "=")
 
@@ -341,6 +341,8 @@ def test_gdb():
         # "a*" and a character with the count + 29 repeat the a
         return re.sub(r"(.)\*(.)", lambda m: m[1] * (ord(m[2]) - 28), text)
 
+    with connect(port, popen) as sock:
+        print(ask(sock, b"qAttached"))
     with connect(port, popen) as sock:
         thread = ask(sock, b"qC")[2:]
         registers = ask(sock, b"g")

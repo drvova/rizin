@@ -5,6 +5,7 @@ CMDS=<<EOF
 !python3 scripts/remote_commands.py gdb
 EOF
 EXPECT=<<EOF
+0
 1072 56
 True
 OK 8877665544332211 8877665544332211
