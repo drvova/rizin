@@ -1297,3 +1297,33 @@ EXPECT_ERR=<<EOF
 ERROR: Invalid length 0.
 EOF
 RUN
+
+NAME=map commands with the id 0
+FILE=malloc://64
+CMDS=<<EOF
+omp 0
+_s
+ompd 0
+_s
+omni 0 x
+_s
+omni- 0
+_s
+omf r 0
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot find any map with mapid 0
+ERROR: Cannot find any map with mapid 0
+ERROR: Cannot find any map with id 0
+ERROR: Cannot find any map with id 0
+ERROR: Cannot find any map with id 0
+EOF
+RUN

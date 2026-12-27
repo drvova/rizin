@@ -338,9 +338,16 @@ RZ_IPI RzCmdStatus rz_open_maps_resize_handler(RzCore *core, int argc, const cha
 	return RZ_CMD_STATUS_OK;
 }
 
+/**
+ * \brief Get the map with the id, where 0 is never the id of a map.
+ */
+static RzIOMap *map_with_id(RzCore *core, ut32 id) {
+	return id ? rz_io_map_resolve(core->io, id) : NULL;
+}
+
 RZ_IPI RzCmdStatus rz_open_maps_prioritize_handler(RzCore *core, int argc, const char **argv) {
 	ut32 id = (ut32)rz_num_math(core->num, argv[1]);
-	if (!rz_io_map_exists_for_id(core->io, id)) {
+	if (!map_with_id(core, id)) {
 		RZ_LOG_ERROR("Cannot find any map with mapid %d\n", id);
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -375,7 +382,7 @@ RZ_IPI RzCmdStatus rz_open_maps_prioritize_binid_handler(RzCore *core, int argc,
 
 RZ_IPI RzCmdStatus rz_open_maps_deprioritize_handler(RzCore *core, int argc, const char **argv) {
 	ut32 id = (ut32)rz_num_math(core->num, argv[1]);
-	if (!rz_io_map_exists_for_id(core->io, id)) {
+	if (!map_with_id(core, id)) {
 		RZ_LOG_ERROR("Cannot find any map with mapid %d\n", id);
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -415,7 +422,7 @@ RZ_IPI RzCmdStatus rz_open_maps_name_del_handler(RzCore *core, int argc, const c
 
 RZ_IPI RzCmdStatus rz_open_maps_name_id_handler(RzCore *core, int argc, const char **argv) {
 	ut32 id = rz_num_math(core->num, argv[1]);
-	RzIOMap *map = rz_io_map_resolve(core->io, id);
+	RzIOMap *map = map_with_id(core, id);
 	if (!map) {
 		RZ_LOG_ERROR("Cannot find any map with id %d\n", id);
 		return RZ_CMD_STATUS_ERROR;
@@ -426,7 +433,7 @@ RZ_IPI RzCmdStatus rz_open_maps_name_id_handler(RzCore *core, int argc, const ch
 
 RZ_IPI RzCmdStatus rz_open_maps_name_id_del_handler(RzCore *core, int argc, const char **argv) {
 	ut32 id = rz_num_math(core->num, argv[1]);
-	RzIOMap *map = rz_io_map_resolve(core->io, id);
+	RzIOMap *map = map_with_id(core, id);
 	if (!map) {
 		RZ_LOG_ERROR("Cannot find any map with id %d\n", id);
 		return RZ_CMD_STATUS_ERROR;
@@ -457,7 +464,7 @@ RZ_IPI RzCmdStatus rz_open_maps_flags_handler(RzCore *core, int argc, const char
 	RzIOMap *map = NULL;
 	if (argc > 2) {
 		ut32 id = rz_num_math(NULL, argv[2]);
-		map = rz_io_map_resolve(core->io, id);
+		map = map_with_id(core, id);
 		if (!map) {
 			RZ_LOG_ERROR("Cannot find any map with id %d\n", id);
 			return RZ_CMD_STATUS_ERROR;
