@@ -132,7 +132,7 @@ decode_instruction :: proc "contextless" (ds: ^Disassembly, bytes: []u8) -> (siz
 	if ds.settings.uppercase || ds.settings.capitalize {
 		util.rz_str_case(([^]u8)(assembly), true)
 	}
-	if metadata != nil {
+	if metadata != nil && metadata_size != max(u64) {
 		ds.length = c.int(metadata_size)
 	}
 	return size if size >= 1 else -1, true

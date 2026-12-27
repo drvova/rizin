@@ -14,6 +14,11 @@ import io "rz:io/odin"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
+// The name for all architectures. Changes of asm.bits replace the items of the registers, so they
+// are looked up each time.
+@(private = "file")
+PC :: "PC"
+
 // The instructions which were executed since the last jump.
 @(private = "file")
 Executed_Block :: struct {
@@ -121,7 +126,6 @@ ensure_esil :: proc "contextless" (core: ^Core) -> ^arch.Esil {
 emulate_and_print :: proc "contextless" (
 	core: ^Core,
 	esil: ^arch.Esil,
-	pc: ^regs.Item,
 	op_count: int,
 	state: ^Command_Output,
 ) -> (
@@ -136,13 +140,13 @@ emulate_and_print :: proc "contextless" (
 	}
 	smallest := max(int(arch.rz_analysis_archinfo(core.analysis, .Min_Op_Size)), 1)
 	block := Executed_Block {
-		addr = regs.rz_reg_get_value(registers, pc),
+		addr = regs.rz_reg_getv(registers, PC),
 	}
 	defer util.free(block.bytes)
 
 	// A loop which has only stripped instructions never ends on its own
 	for count < op_count && !util.rz_interrupt_is_breaked(core.intr) {
-		addr := regs.rz_reg_get_value(registers, pc)
+		addr := regs.rz_reg_getv(registers, PC)
 		if !read_behind(core, &block, addr, largest) {
 			return
 		}
@@ -176,13 +180,13 @@ emulate_and_print :: proc "contextless" (
 			return count - 1
 		}
 		arch.rz_analysis_esil_set_pc(esil, addr)
-		regs.rz_reg_set_value(registers, pc, addr + u64(op.size))
+		regs.rz_reg_setv(registers, PC, addr + u64(op.size))
 		text := esil_of(&op)
 		if !util.str_is_empty(text) {
 			arch.rz_analysis_esil_parse(esil, text)
 		}
 		if is_end {
-			block.addr = regs.rz_reg_get_value(registers, pc)
+			block.addr = regs.rz_reg_getv(registers, PC)
 			rz_core_seek_arch_bits(core, block.addr)
 		}
 	}
@@ -197,8 +201,7 @@ rz_core_disasm_pde :: proc "c" (core: ^Core, op_count: c.int, state: ^Command_Ou
 		return 0
 	}
 	registers := arch.rz_analysis_get_reg(core.analysis)
-	pc := regs.rz_reg_get(registers, "PC", REGISTER_TYPE_ANY)
-	if pc == nil {
+	if regs.rz_reg_get(registers, PC, REGISTER_TYPE_ANY) == nil {
 		return -1
 	}
 	rz_cmd_state_output_array_start(state)
@@ -210,7 +213,7 @@ rz_core_disasm_pde :: proc "c" (core: ^Core, op_count: c.int, state: ^Command_Ou
 	config.rz_config_set_b(core.config, "io.cache", true)
 	config.rz_config_set_b(core.config, "asm.lines", false)
 	util.rz_interrupt_break_push(core.intr, nil, nil)
-	count := emulate_and_print(core, esil, pc, int(op_count), state)
+	count := emulate_and_print(core, esil, int(op_count), state)
 	util.rz_interrupt_break_pop(core.intr)
 	rz_cmd_state_output_array_end(state)
 	regs.rz_reg_arena_pop(registers)

@@ -304,7 +304,9 @@ replace_pointer_flag :: proc "contextless" (ds: ^Disassembly) {
 	PREFIX :: "aav.aav."
 	core := ds.core
 	size := ds.analysis_op.refptr
-	if ds.text.shown == nil || size == 0 {
+	pointer: [8]u8
+	// Wider operands, as those of vector registers, are no pointers
+	if ds.text.shown == nil || size < 1 || size > len(pointer) {
 		return
 	}
 	text := cstring(ds.text.plain if ds.text.plain != nil else ds.text.shown)
@@ -332,7 +334,6 @@ replace_pointer_flag :: proc "contextless" (ds: ^Disassembly) {
 	if item == nil || !has_prefix(item.name, "aav.") {
 		return
 	}
-	pointer: [8]u8
 	if !io.rz_io_read_at_mapped(core.io, addr, &pointer[0], uint(size)) {
 		return
 	}
