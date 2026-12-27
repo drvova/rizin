@@ -60,7 +60,7 @@ Bin_Information :: bit_set[Bin_Information_Kind;u32]
 OMF_DEBUG :: Bin_Information{.Fields, .Dwarf}
 
 // Mirrors RZ_CORE_BIN_ACC_ALL.
-@(private = "file")
+@(private)
 ALL_INFORMATION :: Bin_Information {
 	.Strings,
 	.Info,
