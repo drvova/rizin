@@ -675,6 +675,63 @@ DONE
 EOF
 RUN
 
+NAME=Visual flag tracker: long names
+FILE=malloc://2048
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+f name`p8 550` @ 0x700
+wx 4243 @ 0x700
+< bfJJJ\nrshort\nqqqq; V
+echo
+echo DONE
+fl
+EOF
+REGEXP_FILTER_OUT=(0x00000700  4243|DONE[^@]*$)
+EXPECT=<<EOF
+0x00000700  4243
+0x00000700  4243
+DONE
+0x00000700 1 short
+EOF
+RUN
+
+NAME=Visual colors: long foreground and background
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.color=3
+e scr.interactive=true
+ec comment rgb:c8c8c8 rgb:c8c8c8
+< Eqq; V
+EOF
+REGEXP_FILTER_OUT=(200 [(].*)
+EXPECT=<<EOF
+200 (\x1b[48;2;200;200;200m) (\x1b[38;2;200;200;200m)
+EOF
+RUN
+
+NAME=Visual functions: opens the selected function on a small terminal
+FILE=bins/elf/hello_world
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=100
+e scr.rows=8
+e scr.color=0
+aa
+s 0
+< vjjjjj\nq; V
+echo
+echo DONE
+s
+EOF
+REGEXP_FILTER_OUT=(DONE[^@]*$)
+EXPECT=<<EOF
+DONE
+0x7a0
+EOF
+RUN
+
 NAME=Visual prompts while the visual mode runs: diff range, cursor position and name of a tab
 FILE=malloc://512
 CMDS=<<EOF

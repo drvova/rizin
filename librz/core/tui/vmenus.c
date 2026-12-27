@@ -109,12 +109,30 @@ static ut32 filter_function(RzCore *core, RzList /*<RzAnalysisFunction *>*/ *fil
 	return num;
 }
 
+/// The address of the function at \p idx of the filtered list, or the current offset if there is none.
+static ut64 selected_function_addr(RzCore *core, int idx) {
+	RzCoreVisualView *view = ((RzCoreVisual *)core->visual)->view;
+	RzPVector *keywords = view->inputing ? capture_filter_keywords(view->inputing) : NULL;
+	ut64 addr = core->offset;
+	int i = 0;
+	RzListIter *iter;
+	RzAnalysisFunction *fcn;
+	RzList *fcns = rz_analysis_function_list(core->analysis);
+	rz_list_foreach (fcns, iter, fcn) {
+		if (function_matches(fcn, keywords) && i++ == idx) {
+			addr = fcn->addr;
+			break;
+		}
+	}
+	rz_pvector_free(keywords);
+	return addr;
+}
+
 // In visual mode, display function list
-static ut64 var_functions_show(RzCore *core, int idx, int show, int cols) {
+static void var_functions_show(RzCore *core, int idx, int cols) {
 	int wdelta = (idx > 5) ? idx - 5 : 0;
 	char *var_functions;
 	ut64 seek = core->offset;
-	ut64 addr = core->offset;
 	RzAnalysisFunction *fcn;
 	RzList *filter_fcn = rz_analysis_function_list(core->analysis);
 	RzList *visual_filter = NULL;
@@ -154,39 +172,34 @@ static ut64 var_functions_show(RzCore *core, int idx, int show, int cols) {
 				rz_cons_printf(core->cons, "...\n");
 				break;
 			}
-			if (idx == i) {
-				addr = fcn->addr;
+			char *tmp;
+			if (color) {
+				var_functions = rz_str_newf("%c%c %s0x%08" PFMT64x Color_RESET " %4" PFMT64d " %s%s" Color_RESET "",
+					(seek == fcn->addr) ? '>' : ' ',
+					(idx == i) ? '*' : ' ',
+					color_addr, fcn->addr, rz_analysis_function_realsize(fcn),
+					color_fcn, fcn->name);
+			} else {
+				var_functions = rz_str_newf("%c%c 0x%08" PFMT64x " %4" PFMT64d " %s",
+					(seek == fcn->addr) ? '>' : ' ',
+					(idx == i) ? '*' : ' ',
+					fcn->addr, rz_analysis_function_realsize(fcn), fcn->name);
 			}
-			if (show) {
-				char *tmp;
-				if (color) {
-					var_functions = rz_str_newf("%c%c %s0x%08" PFMT64x Color_RESET " %4" PFMT64d " %s%s" Color_RESET "",
-						(seek == fcn->addr) ? '>' : ' ',
-						(idx == i) ? '*' : ' ',
-						color_addr, fcn->addr, rz_analysis_function_realsize(fcn),
-						color_fcn, fcn->name);
-				} else {
-					var_functions = rz_str_newf("%c%c 0x%08" PFMT64x " %4" PFMT64d " %s",
-						(seek == fcn->addr) ? '>' : ' ',
-						(idx == i) ? '*' : ' ',
-						fcn->addr, rz_analysis_function_realsize(fcn), fcn->name);
-				}
-				if (var_functions) {
-					if (!core->cons->show_vals) {
-						int fun_len = rz_str_ansi_len(var_functions);
-						int columns = fun_len > cols ? cols - 2 : cols;
-						tmp = rz_str_ansi_crop(var_functions, 0, 0, columns, window);
-						if (rz_str_ansi_len(tmp) < fun_len) {
-							rz_cons_printf(core->cons, "%s..%s\n", tmp, Color_RESET);
-							print_full_func = false;
-						}
-						free(tmp);
+			if (var_functions) {
+				if (!core->cons->show_vals) {
+					int fun_len = rz_str_ansi_len(var_functions);
+					int columns = fun_len > cols ? cols - 2 : cols;
+					tmp = rz_str_ansi_crop(var_functions, 0, 0, columns, window);
+					if (rz_str_ansi_len(tmp) < fun_len) {
+						rz_cons_printf(core->cons, "%s..%s\n", tmp, Color_RESET);
+						print_full_func = false;
 					}
-					if (print_full_func) {
-						rz_cons_println(core->cons, var_functions);
-					}
-					free(var_functions);
+					free(tmp);
 				}
+				if (print_full_func) {
+					rz_cons_println(core->cons, var_functions);
+				}
+				free(var_functions);
 			}
 		}
 		i++;
@@ -194,13 +207,12 @@ static ut64 var_functions_show(RzCore *core, int idx, int show, int cols) {
 	if (filter_fcn != rz_analysis_function_list(core->analysis)) {
 		rz_list_free(filter_fcn);
 	}
-	return addr;
 }
 
 // In visual mode, display the variables.
-static ut64 var_variables_show(RzCore *core, int idx, int *vindex, int show, int cols) {
+static ut64 var_variables_show(RzCore *core, int idx, int *vindex) {
 	int i = 0;
-	const ut64 addr = var_functions_show(core, idx, 0, cols);
+	const ut64 addr = selected_function_addr(core, idx);
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
 	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, addr, RZ_ANALYSIS_FCN_TYPE_NULL);
 	if (!fcn) {
@@ -228,15 +240,13 @@ static ut64 var_variables_show(RzCore *core, int idx, int *vindex, int show, int
 				rz_cons_printf(core->cons, "...\n");
 				break;
 			}
-			if (show) {
-				char *vartype = rz_type_as_string(typedb, var->type);
-				rz_cons_printf(core->cons, "%s%s %s %s @ ", i == *vindex ? "* " : "  ", rz_analysis_var_is_arg(var) ? "arg" : "var", vartype, var->name);
-				free(vartype);
+			char *vartype = rz_type_as_string(typedb, var->type);
+			rz_cons_printf(core->cons, "%s%s %s %s @ ", i == *vindex ? "* " : "  ", rz_analysis_var_is_arg(var) ? "arg" : "var", vartype, var->name);
+			free(vartype);
 
-				char *storage_str = rz_analysis_var_storage_to_string(core->analysis, var, &var->storage);
-				rz_cons_println(core->cons, storage_str);
-				free(storage_str);
-			}
+			char *storage_str = rz_analysis_var_storage_to_string(core->analysis, var, &var->storage);
+			rz_cons_println(core->cons, storage_str);
+			free(storage_str);
 		}
 		++i;
 	}
@@ -247,7 +257,7 @@ static void rz_core_visual_analysis_refresh_column(RzCore *core, int colpos) {
 	RzCoreVisualView *view = ((RzCoreVisual *)core->visual)->view;
 	ut64 addr = (view->level != 0 && view->level != 1)
 		? core->offset
-		: var_functions_show(core, view->option, 0, colpos);
+		: selected_function_addr(core, view->option);
 	int h, w = rz_cons_get_size(core->cons, &h);
 
 	if (view->printMode == 1) { // pd $r
@@ -426,7 +436,8 @@ static ut64 rz_core_visual_analysis_refresh(RzCore *core) {
 				rz_cons_printf(core->cons, "keywords: %s\n\n", visual->view->inputing);
 			}
 		}
-		addr = var_functions_show(core, view->option, 1, cols);
+		var_functions_show(core, view->option, cols);
+		addr = selected_function_addr(core, view->option);
 		break;
 	}
 	case 1: {
@@ -434,14 +445,14 @@ static ut64 rz_core_visual_analysis_refresh(RzCore *core) {
 		if (color) {
 			rz_cons_strcat(core->cons, core->cons->context->pal.prompt);
 		}
-		rz_cons_printf(core->cons, "-[ variables ]----- 0x%08" PFMT64x, addr);
+		rz_cons_printf(core->cons, "-[ variables ]----- 0x%08" PFMT64x "\n", addr);
 		if (color) {
-			rz_cons_strcat(core->cons, "\n" Color_RESET);
+			rz_cons_strcat(core->cons, Color_RESET);
 		}
 		core_vmenu_append_help(core, buf, help_var_visual);
 		char *drained = rz_strbuf_drain(buf);
 		rz_cons_printf(core->cons, "%s", drained);
-		addr = var_variables_show(core, view->option, &(view->variable_option), 1, cols);
+		addr = var_variables_show(core, view->option, &(view->variable_option));
 		free(drained);
 		// var_index_show (core->analysis, fcn, addr, option);
 		break;

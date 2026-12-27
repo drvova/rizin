@@ -12,7 +12,7 @@
 #include <rz_util/rz_strbuf.h>
 
 RZ_IPI void rz_core_visual_colors(RzCore *core) {
-	char *color = calloc(1, 64), cstr[32];
+	char *color = calloc(1, 64);
 	char preview_cmd[128] = "pd $r";
 	int ch, opt = 0, oopt = 0;
 	RzCons *cons = core->cons;
@@ -50,6 +50,7 @@ RZ_IPI void rz_core_visual_colors(RzCore *core) {
 		} else {
 			rcolor.a = ALPHA_FG;
 		}
+		char cstr[64] = { 0 };
 		rz_cons_rgb_str(core->cons, cstr, sizeof(cstr), &rcolor);
 		char *esc = strchr(cstr + 1, '\x1b');
 		char *curtheme = rz_core_theme_get(core);

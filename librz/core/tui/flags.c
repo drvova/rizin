@@ -122,22 +122,19 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 				// Honor MAX_FORMATS here
 				switch (format) {
 				case 0:
-					snprintf(cmd, sizeof(cmd), "px %d @ %s @!64", rows * 16, fs2);
+					rz_core_cmdf(core, "px %d @ %s @!64", rows * 16, fs2);
 					visual->printidx = 0;
 					break;
 				case 1:
-					snprintf(cmd, sizeof(cmd), "pd %d @ %s @!64", rows, fs2);
+					rz_core_cmdf(core, "pd %d @ %s @!64", rows, fs2);
 					visual->printidx = 1;
 					break;
 				case 2:
-					snprintf(cmd, sizeof(cmd), "ps @ %s @!64", fs2);
+					rz_core_cmdf(core, "ps @ %s @!64", fs2);
 					visual->printidx = 5;
 					break;
-				case 3: strcpy(cmd, "fl="); break;
+				case 3: rz_core_cmd0(core, "fl="); break;
 				default: format = 0; continue;
-				}
-				if (*cmd) {
-					rz_core_cmd(core, cmd, 0);
 				}
 			} else {
 				rz_cons_printf(core->cons, "(no flags)\n");
@@ -275,18 +272,14 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			break;
 		case 'r': // "Vtr"
 			if (fs2) {
-				int len;
 				rz_cons_show_cursor(core->cons, true);
 				rz_cons_set_raw(core->cons, 0);
 				// TODO: use rz_flag_rename or fail?..`fr` doesn't uses this..
-				snprintf(cmd, sizeof(cmd), "fr %s ", fs2);
-				len = strlen(cmd);
 				eprintf("Rename flag '%s' as:\n", fs2);
 				rz_line_set_prompt(rzline, ":> ");
-				if (rz_cons_fgets(core->cons, cmd + len, sizeof(cmd) - len, 0, NULL) < 0) {
-					cmd[0] = '\0';
+				if (rz_cons_fgets(core->cons, cmd, sizeof(cmd), 0, NULL) > 0) {
+					rz_core_cmdf(core, "fr %s %s", fs2, cmd);
 				}
-				rz_core_cmd(core, cmd, 0);
 				rz_cons_set_raw(core->cons, 1);
 				rz_cons_show_cursor(core->cons, false);
 			}

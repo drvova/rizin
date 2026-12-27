@@ -139,8 +139,8 @@ RZ_IPI bool rz_core_visual_esil(RzCore *core) {
 		case 's':
 			eprintf("step ((%s))\n", word);
 			rz_sys_usleep(500);
+			x++;
 			if (RZ_STR_ISNOTEMPTY(word)) {
-				x++;
 				rz_analysis_esil_runword(esil, word);
 			}
 			break;
