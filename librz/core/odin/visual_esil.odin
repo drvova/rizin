@@ -79,7 +79,7 @@ print_repeated :: proc "contextless" (core: ^Core, character: u8, count: int) {
 @(private = "file")
 print_expression :: proc "contextless" (menu: ^Esil_Menu, text: cstring) -> bool {
 	core := menu.core
-	cons.rz_cons_printf(core.cons, MENU_COLOR_RESET + "esil: %s\n" + MENU_COLOR_RESET, text)
+	cons.rz_cons_printf(core.cons, cons.ANSI_RESET + "esil: %s\n" + cons.ANSI_RESET, text)
 	expression := string(text)
 	start, end := word_position(expression, menu.step), word_position(expression, menu.step + 1)
 	is_finished := start == end
@@ -93,10 +93,10 @@ print_expression :: proc "contextless" (menu: ^Esil_Menu, text: cstring) -> bool
 	if is_finished && menu.step > 0 {
 		return false
 	}
-	print_text(core, MENU_COLOR_RESET + "      ")
+	print_text(core, cons.ANSI_RESET + "      ")
 	print_repeated(core, ' ', start)
 	print_repeated(core, '-', len(word))
-	print_text(core, "\n" + MENU_COLOR_RESET)
+	print_text(core, "\n" + cons.ANSI_RESET)
 	return true
 }
 
@@ -116,12 +116,12 @@ print_esil_instruction :: proc "contextless" (menu: ^Esil_Menu) -> bool {
 	print_text(core, "rizin's esil debugger:\n\n")
 	cons.rz_cons_printf(core.cons, "pos: %d\n", c.int(menu.step))
 	bytes := colored_menu_bytes(core, &asm_op)
-	cons.rz_cons_printf(core.cons, "hex: %s\n" + MENU_COLOR_RESET, bytes)
+	cons.rz_cons_printf(core.cons, "hex: %s\n" + cons.ANSI_RESET, bytes)
 	util.free(rawptr(bytes))
 	text := colored_menu_instruction(core, &asm_op, op.type)
 	cons.rz_cons_printf(
 		core.cons,
-		MENU_COLOR_RESET + "asm: %s\n" + MENU_COLOR_RESET,
+		cons.ANSI_RESET + "asm: %s\n" + cons.ANSI_RESET,
 		cstring(util.rz_strbuf_get(text)) if text != nil else "",
 	)
 	util.rz_strbuf_free(text)

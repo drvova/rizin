@@ -223,8 +223,10 @@ edit_variable :: proc "contextless" (core: ^Core, name: cstring, uses_editor: bo
 run_config_command :: proc "contextless" (core: ^Core) {
 	begin_menu_prompt(core)
 	command := cons.rz_cons_prompt(core.cons, ":> ", nil)
-	rz_core_cmd(core, command, 1)
-	util.free(rawptr(command))
+	if command != nil {
+		rz_core_cmd(core, command, 1)
+		util.free(rawptr(command))
+	}
 	end_menu_prompt(core)
 	cons.rz_cons_any_key(core.cons, nil)
 	cons.rz_cons_clear00(core.cons)

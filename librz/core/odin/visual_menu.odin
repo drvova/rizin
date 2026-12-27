@@ -10,19 +10,6 @@ import cons "rz:cons/odin"
 import util "rz:util/odin"
 
 @(private)
-MENU_COLOR_RESET :: "\x1b[0m"
-@(private)
-MENU_COLOR_INVERT :: "\x1b[7m"
-@(private)
-MENU_COLOR_RED :: "\x1b[31m"
-@(private)
-MENU_COLOR_GREEN :: "\x1b[32m"
-@(private)
-MENU_COLOR_YELLOW :: "\x1b[33m"
-@(private)
-MENU_COLOR_BLUE :: "\x1b[34m"
-
-@(private)
 KEY_CTRL_D :: 4
 @(private)
 KEY_BACKSPACE :: 127

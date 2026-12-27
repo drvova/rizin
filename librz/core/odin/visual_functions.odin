@@ -57,7 +57,9 @@ set_variable_type :: proc "contextless" (core: ^Core, addr: u64) {
 	text: [218]u8
 	begin_menu_prompt(core)
 	defer end_menu_prompt(core)
-	if read_menu_line(core, "New type: ", text[:]) <= 0 {
+	// The last line of the input counts although the result is negative
+	read_menu_line(core, "New type: ", text[:])
+	if text[0] == 0 {
 		return
 	}
 	variable := variable_at(core, addr, visual_of(core).view.variable_option)
@@ -80,7 +82,8 @@ rename_selected :: proc "contextless" (core: ^Core, addr: u64) {
 	}
 	defer end_menu_prompt(core)
 	text: [218]u8
-	if read_menu_line(core, "New name: ", text[:]) <= 0 {
+	read_menu_line(core, "New name: ", text[:])
+	if text[0] == 0 {
 		return
 	}
 	name := cstring(raw_data(&text))

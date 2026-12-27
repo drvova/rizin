@@ -77,10 +77,10 @@ print_analysis_classes :: proc "contextless" (core: ^Core, classes: ^util.Pointe
 		}
 		cons.rz_cons_printf(
 			core.cons,
-			"%s" + MENU_COLOR_RESET + " %02d %s%s\n" + MENU_COLOR_RESET,
-			cstring(MENU_COLOR_GREEN + ">>" if is_selected else "- "),
+			"%s" + cons.ANSI_RESET + " %02d %s%s\n" + cons.ANSI_RESET,
+			cstring(cons.ANSI_GREEN + ">>" if is_selected else "- "),
 			c.int(i),
-			cstring(MENU_COLOR_YELLOW if is_selected else ""),
+			cstring(cons.ANSI_YELLOW if is_selected else ""),
 			name,
 		)
 	}

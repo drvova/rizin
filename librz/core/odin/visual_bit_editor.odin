@@ -123,7 +123,7 @@ print_byte_cell :: proc "contextless" (editor: ^Bit_Editor, format: cstring, val
 	}
 	cons.rz_cons_printf(core.cons, format, c.int(value))
 	if color != nil {
-		print_text(core, MENU_COLOR_RESET)
+		print_text(core, cons.ANSI_RESET)
 	}
 }
 
@@ -165,7 +165,7 @@ print_bit :: proc "contextless" (editor: ^Bit_Editor, row: Bit_Row, position: in
 	is_dimmed := editor.has_color && !is_shown
 	is_cursor := position == editor.position
 	if is_cursor {
-		print_text(core, MENU_COLOR_INVERT)
+		print_text(core, cons.ANSI_INVERT)
 	} else if is_dimmed {
 		print_text(core, core.cons.current.pal.comment)
 	}
@@ -178,7 +178,7 @@ print_bit :: proc "contextless" (editor: ^Bit_Editor, row: Bit_Row, position: in
 		print_text(core, ".")
 	}
 	if is_cursor || is_dimmed {
-		print_text(core, MENU_COLOR_RESET)
+		print_text(core, cons.ANSI_RESET)
 	}
 }
 
@@ -190,7 +190,7 @@ print_bit_row :: proc "contextless" (editor: ^Bit_Editor, row: Bit_Row) {
 	for position in 0 ..< BIT_COUNT {
 		if position == BIT_COUNT / 2 {
 			if editor.has_color {
-				cons.rz_cons_printf(console, "%s%s" + MENU_COLOR_RESET + " ", console.current.pal.comment, line)
+				cons.rz_cons_printf(console, "%s%s" + cons.ANSI_RESET + " ", console.current.pal.comment, line)
 			} else {
 				cons.rz_cons_printf(console, "%s ", line)
 			}
@@ -341,7 +341,10 @@ print_semantics :: proc "contextless" (editor: ^Bit_Editor, op: ^arch.Analysis_O
 	util.rz_strbuf_init(&text)
 	defer util.rz_strbuf_fini(&text)
 	il.rz_il_op_effect_stringify(op.il_op, &text, false)
-	print_il(editor, cstring(util.rz_strbuf_get(&text)))
+	effect := cstring(util.rz_strbuf_get(&text))
+	if !util.str_is_empty(effect) {
+		print_il(editor, effect)
+	}
 }
 
 @(private = "file")
@@ -363,7 +366,7 @@ print_instruction :: proc "contextless" (editor: ^Bit_Editor) {
 	)
 	defer arch.rz_analysis_op_fini(&op)
 
-	reset: cstring = MENU_COLOR_RESET if editor.has_color else ""
+	reset: cstring = cons.ANSI_RESET if editor.has_color else ""
 	cons.rz_cons_printf(core.cons, "offset: 0x%08llx\n", editor.addr)
 	bytes := colored_menu_bytes(core, &asm_op)
 	cons.rz_cons_printf(core.cons, "hex: %s%s\n", text_or_empty(bytes), reset)

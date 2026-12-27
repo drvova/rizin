@@ -74,8 +74,8 @@ print_class_entry :: proc "contextless" (menu: ^Class_Menu, index: int, addr: u6
 	} else if is_selected {
 		cons.rz_cons_printf(
 			console,
-			MENU_COLOR_GREEN + ">>" + MENU_COLOR_RESET + " %02d " + MENU_COLOR_BLUE + "0x%08llx" +
-			MENU_COLOR_YELLOW + " %s %s\n" + MENU_COLOR_RESET,
+			cons.ANSI_GREEN + ">>" + cons.ANSI_RESET + " %02d " + cons.ANSI_BLUE + "0x%08llx" +
+			cons.ANSI_YELLOW + " %s %s\n" + cons.ANSI_RESET,
 			c.int(index),
 			addr,
 			flags,
@@ -84,7 +84,7 @@ print_class_entry :: proc "contextless" (menu: ^Class_Menu, index: int, addr: u6
 	} else {
 		cons.rz_cons_printf(
 			console,
-			"-  %02d %s0x%08llx" + MENU_COLOR_RESET + " %s %s\n",
+			"-  %02d %s0x%08llx" + cons.ANSI_RESET + " %s %s\n",
 			c.int(index),
 			console.current.pal.offset,
 			addr,

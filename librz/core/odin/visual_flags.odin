@@ -79,7 +79,7 @@ compare_flag_offsets :: proc "c" (a, b, _: rawptr) -> c.int {
 print_flag :: proc "contextless" (core: ^Core, item: ^flag.Flag_Item, index: int, is_selected: bool) {
 	is_inverted := is_selected && config.rz_config_get_i(core.config, "scr.color") != 0
 	if is_inverted {
-		print_text(core, MENU_COLOR_INVERT)
+		print_text(core, cons.ANSI_INVERT)
 	}
 	cons.rz_cons_printf(
 		core.cons,
@@ -91,7 +91,7 @@ print_flag :: proc "contextless" (core: ^Core, item: ^flag.Flag_Item, index: int
 		item.name,
 	)
 	if is_inverted {
-		print_text(core, MENU_COLOR_RESET)
+		print_text(core, cons.ANSI_RESET)
 	}
 }
 

@@ -137,7 +137,7 @@ print_function_line :: proc "contextless" (
 	if config.rz_config_get_i(core.config, "scr.color") != 0 {
 		palette := &core.cons.current.pal
 		line = util.rz_str_newf(
-			"%c%c %s0x%08llx" + MENU_COLOR_RESET + " %4lld %s%s" + MENU_COLOR_RESET,
+			"%c%c %s0x%08llx" + cons.ANSI_RESET + " %4lld %s%s" + cons.ANSI_RESET,
 			marker,
 			selection,
 			palette.offset,
@@ -164,7 +164,7 @@ print_function_line :: proc "contextless" (
 		)
 		defer util.free(short_line)
 		if c.int(util.rz_str_ansi_len(cstring(short_line))) < length {
-			cons.rz_cons_printf(core.cons, "%s.." + MENU_COLOR_RESET + "\n", short_line)
+			cons.rz_cons_printf(core.cons, "%s.." + cons.ANSI_RESET + "\n", short_line)
 			return
 		}
 	}
@@ -364,7 +364,7 @@ print_functions_side :: proc "contextless" (core: ^Core, columns: c.int) {
 		"-- functions -----------------[ %s ]-->>" if view.select_panel else "-[ functions ]----------------- %s ---",
 		FUNCTION_PREVIEWS[view.print_mode],
 	)
-	cons.rz_cons_strcat(core.cons, "\n" + MENU_COLOR_RESET if has_color else "\n")
+	cons.rz_cons_strcat(core.cons, "\n" + cons.ANSI_RESET if has_color else "\n")
 	if !view.hide_legend {
 		print_key_line(core, function_keys[:])
 	}
@@ -386,7 +386,7 @@ print_variables_side :: proc "contextless" (core: ^Core, addr: u64) {
 	}
 	cons.rz_cons_printf(core.cons, "-[ variables ]----- 0x%08llx\n", core.offset)
 	if has_color {
-		cons.rz_cons_strcat(core.cons, MENU_COLOR_RESET)
+		cons.rz_cons_strcat(core.cons, cons.ANSI_RESET)
 	}
 	print_key_line(core, variable_keys[:])
 	if function := arch.rz_analysis_get_fcn_in(core.analysis, addr, arch.FCN_TYPE_NULL); function != nil {
@@ -405,7 +405,7 @@ print_calls_side :: proc "contextless" (core: ^Core, columns: c.int) {
 	}
 	cons.rz_cons_printf(core.cons, "-[ calls ]----------------------- 0x%08llx (TODO)\n", core.offset)
 	if has_color {
-		cons.rz_cons_strcat(core.cons, "\n" + MENU_COLOR_RESET)
+		cons.rz_cons_strcat(core.cons, "\n" + cons.ANSI_RESET)
 	}
 	command: [32]u8
 	util.snprintf(raw_data(&command), len(command), "afi @ 0x%08llx", core.offset)

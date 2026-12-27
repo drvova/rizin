@@ -782,6 +782,24 @@ hex:     0x00     0x00     0x00     0x00 |     0x00     0x00     0x00     0x00
 EOF
 RUN
 
+NAME=Visual call graph: enter on a selection behind the end of the list
+FILE=bins/elf/hello_world
+CMDS=<<EOF
+e scr.interactive=true
+aa
+s 0
+< bgJJJ:s main\n :af-\n :s entry0\n :af-\n :s 0\n .\rqqq; V
+echo
+echo DONE
+s
+EOF
+REGEXP_FILTER_OUT=(DONE[^@]*$)
+EXPECT=<<EOF
+DONE
+0x0
+EOF
+RUN
+
 NAME=Visual prompts while the visual mode runs: diff range, cursor position and name of a tab
 FILE=malloc://512
 CMDS=<<EOF

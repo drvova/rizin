@@ -15,8 +15,8 @@ HEADER_ROWS :: 8
 
 @(private = "file")
 KEYS_LINE ::
-	"# Press '" + MENU_COLOR_RED + "rR" + MENU_COLOR_GREEN + "gG" + MENU_COLOR_BLUE + "bB" + MENU_COLOR_RESET +
-	"' or '\x1b[41meE\x1b[42mfF\x1b[44mvV" + MENU_COLOR_RESET + "' to change foreground/background color\n"
+	"# Press '" + cons.ANSI_RED + "rR" + cons.ANSI_GREEN + "gG" + cons.ANSI_BLUE + "bB" + cons.ANSI_RESET +
+	"' or '" + cons.ANSI_BG_RED + "eE" + cons.ANSI_BG_GREEN + "fF" + cons.ANSI_BG_BLUE + "vV" + cons.ANSI_RESET + "' to change foreground/background color\n"
 
 @(private = "file")
 Color_Menu :: struct {

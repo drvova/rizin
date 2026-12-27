@@ -331,8 +331,9 @@ handle_browser_key :: proc "contextless" (browser: ^Call_Browser, key: c.int) ->
 	case '.':
 		show_all_functions(browser)
 	case '\t', ' ', '\r', '\n':
-		if !list_is_empty(browser.functions) {
-			item := (^Call_Item)(util.rz_list_get_n(browser.functions, u32(browser.selected)))
+		// The list can be shorter than the selected index after commands and the key .
+		item := (^Call_Item)(util.rz_list_get_n(browser.functions, u32(browser.selected)))
+		if item != nil {
 			rz_core_seek(core, item.addr, true)
 			return false
 		}
