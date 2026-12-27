@@ -4369,7 +4369,8 @@ static int agraph_print(RzAGraph *g, int is_interactive, RzCore *core, RzAnalysi
 		g->can->sx = -g->x;
 		g->can->sy = -g->y - 1;
 	}
-	if (g->is_dis) {
+	// The interactive view can have left the mode on, but without a core there is nothing to disassemble
+	if (g->is_dis && core) {
 		(void)G(-g->can->sx + 1, -g->can->sy + 2);
 		int scr_utf8 = rz_config_get_i(core->config, "scr.utf8");
 		int asm_bytes = rz_config_get_i(core->config, "asm.bytes");

@@ -543,6 +543,21 @@ static bool test_simple_edges(void) {
 	mu_end;
 }
 
+/* The mode is left on when the user quits the interactive graph */
+static bool test_print_with_disassembly_mode(void) {
+	RzCons *cons = rz_cons_new();
+	RzAGraph *g = new_graph(cons);
+	rz_agraph_add_node(g, "first", "");
+	g->is_dis = true;
+	rz_agraph_print(g);
+	mu_assert_notnull(strstr(rz_cons_get_buffer(cons), "first"), "the graph");
+	rz_cons_reset(cons);
+
+	rz_agraph_free(g);
+	rz_cons_free(cons);
+	mu_end;
+}
+
 static void ignore_event(void *user) {}
 
 static RzCore *new_interactive_core(void) {
@@ -602,6 +617,7 @@ int all_tests() {
 	mu_run_test(test_delete_current_node);
 	mu_run_test(test_layout_again_without_dummies);
 	mu_run_test(test_simple_edges);
+	mu_run_test(test_print_with_disassembly_mode);
 	mu_run_test(test_interactive_graph_events);
 	mu_run_test(test_interactive_graph_block_order);
 	return tests_passed != tests_run;
