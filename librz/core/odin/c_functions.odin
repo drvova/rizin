@@ -5,6 +5,7 @@
 package rz_core
 
 import "core:c"
+import arch "rz:arch/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
@@ -21,6 +22,6 @@ foreign _ {
 	rz_core_print_disasm_json :: proc(core: ^Core, addr: u64, data: [^]u8, length, lines: c.int, pj: ^util.Pj) -> c.int ---
 	rz_core_print_dump :: proc(core: ^Core, mode: Output_Mode, addr: u64, word_size: u8, length: c.int, format: Print_Format_Type) -> c.bool ---
 	rz_core_print_format :: proc(core: ^Core, format: cstring, mode: c.int, address: u64) -> [^]u8 ---
+	rz_core_print_hexdiff :: proc(core: ^Core, addr1: u64, data1: [^]u8, addr2: u64, data2: [^]u8, length, is_wide: c.int) ---
 	rz_core_print_hexdump :: proc(core: ^Core, addr: u64, bytes: [^]u8, length, base, step: c.int, zoom_size: c.size_t) ---
-	rz_core_seek_to_register :: proc(core: ^Core, name: cstring, is_silent: c.bool) -> c.bool ---
 }
