@@ -732,6 +732,24 @@ DONE
 EOF
 RUN
 
+NAME=Visual functions: help
+FILE=malloc://1024
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=100
+e scr.rows=40
+e scr.color=0
+< v? q; V
+EOF
+REGEXP_FILTER_OUT=([|] [^\n]*(?:Add,|filter|enter function)[^\n]*)
+EXPECT=<<EOF
+|  functions:  Add, Modify, Delete, Xrefs Calls Vars
+|  variables:  Add, Modify, Delete
+| f,F    set/reset filter keyword
+| enter  enter function view (variables), xrefs
+EOF
+RUN
+
 NAME=Visual prompts while the visual mode runs: diff range, cursor position and name of a tab
 FILE=malloc://512
 CMDS=<<EOF
