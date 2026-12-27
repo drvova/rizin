@@ -292,6 +292,21 @@ EOF
 RUN
 
 
+NAME=variable of a plugin with an empty name
+FILE==
+CMDS=<<EOF
+e plugins..key
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Invalid config key 'plugins..key'
+EOF
+RUN
+
+
 NAME=el with booleans in JSON
 FILE==
 CMDS=<<EOF

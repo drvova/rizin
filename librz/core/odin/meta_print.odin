@@ -415,6 +415,10 @@ rz_core_meta_string_add :: proc "c" (
 	name: cstring,
 ) -> c.bool {
 	limit := size if size != 0 else u64(core.blocksize)
+	if limit >= u64(max(c.size_t)) {
+		// no space for the terminator
+		return false
+	}
 	if encoding == ENCODING_8BIT || encoding == .Utf8 {
 		text := read_text(core, addr, limit)
 		if text == nil {

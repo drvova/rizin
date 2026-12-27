@@ -152,3 +152,22 @@ arg_8h : comment
 [{"name":"arg_8h","comment":"comment"}]
 EOF
 RUN
+
+NAME=Cs with the largest size
+FILE=malloc://64
+CMDS=<<EOF
+w "Friendly Conversation"
+Cs8 -1
+_s
+Csb -1
+_s
+Cs -1
+_s
+Cl
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+ERROR
+EOF
+RUN

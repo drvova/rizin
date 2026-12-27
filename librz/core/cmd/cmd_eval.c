@@ -477,7 +477,9 @@ static RZ_BORROW RzConfig *eval_get_config_obj_by_key(const RzCore *core, const 
 		cfg = ht_sp_find(core->plugin_configs, first_dot + 1, &cfg_found);
 	} else {
 		char *config_name = rz_sub_str_ptr(config_str, first_dot + 1, second_dot - 1);
-		cfg = ht_sp_find(core->plugin_configs, config_name, &cfg_found);
+		if (config_name) {
+			cfg = ht_sp_find(core->plugin_configs, config_name, &cfg_found);
+		}
 		free(config_name);
 	}
 	if (!cfg_found) {
