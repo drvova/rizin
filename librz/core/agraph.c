@@ -3053,6 +3053,15 @@ static char *get_bb_body(RzCore *core, RzAnalysisBlock *b, int opts, RzAnalysisF
 	return body;
 }
 
+/* get_bb_body() passes registers to blocks which are not shown, too. They are only valid until the register profile changes. */
+static void drop_passed_registers(RzAnalysisFunction *fcn) {
+	void **iter;
+	rz_pvector_foreach (fcn->bbs, iter) {
+		RzAnalysisBlock *bb = *iter;
+		RZ_FREE(bb->parent_reg_arena);
+	}
+}
+
 static int bbcmp(RzAnalysisBlock *a, RzAnalysisBlock *b) {
 	return RZ_NUM_CMP(a->addr, b->addr);
 }
@@ -3330,6 +3339,7 @@ static int get_bbnodes(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
 
 cleanup:
 	if (emu) {
+		drop_passed_registers(fcn);
 		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (saved_arena) {
 			rz_reg_arena_poke(rreg, saved_arena);

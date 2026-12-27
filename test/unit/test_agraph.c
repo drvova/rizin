@@ -607,6 +607,33 @@ static bool test_interactive_graph_block_order(void) {
 	mu_end;
 }
 
+/* With graph.few, the block after the next one gets registers from the emulation but is not shown */
+static bool test_interactive_graph_passed_registers(void) {
+	RzCore *core = new_interactive_core();
+	mu_assert_true(rz_core_file_open_load(core, "malloc://0x200", 0, RZ_PERM_RW, false), "open");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	const ut64 addresses[] = { 0, 2, 4 };
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "chain", 0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(addresses); i++) {
+		RzAnalysisBlock *block = rz_analysis_create_block(core->analysis, addresses[i], 2);
+		mu_assert_notnull(block, "block");
+		block->jump = i + 1 < RZ_ARRAY_SIZE(addresses) ? addresses[i + 1] : UT64_MAX;
+		rz_analysis_function_add_block(fcn, block);
+		rz_analysis_block_unref(block);
+	}
+	rz_config_set_b(core->config, "asm.emu", true);
+	rz_config_set_b(core->config, "graph.few", true);
+	rz_core_cmd0(core, "< \"qq\"; VV @ 0");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(addresses); i++) {
+		const RzAnalysisBlock *block = rz_pvector_at(fcn->bbs, i);
+		mu_assert_null(block->parent_reg_arena, "a later graph can have a register profile with another size");
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_graph_to_agraph);
 	mu_run_test(test_layout_back_edge_simple);
@@ -620,6 +647,7 @@ int all_tests() {
 	mu_run_test(test_print_with_disassembly_mode);
 	mu_run_test(test_interactive_graph_events);
 	mu_run_test(test_interactive_graph_block_order);
+	mu_run_test(test_interactive_graph_passed_registers);
 	return tests_passed != tests_run;
 }
 
