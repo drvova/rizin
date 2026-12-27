@@ -1220,3 +1220,19 @@ EXPECT_ERR=<<EOF
 ERROR: Cannot find any map at address 1000
 EOF
 RUN
+
+NAME=ox with an unknown file descriptor
+FILE=malloc://64
+CMDS=<<EOF
+ox 3 99
+_s
+ol
+EOF
+EXPECT=<<EOF
+ERROR
+ 3 * rwx 0x00000040 malloc://64
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Could not exchange file descriptor 3 and 99.
+EOF
+RUN

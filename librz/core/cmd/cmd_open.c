@@ -900,11 +900,10 @@ RZ_IPI RzCmdStatus rz_open_show_current_handler(RzCore *core, int argc, const ch
 RZ_IPI RzCmdStatus rz_open_exchange_handler(RzCore *core, int argc, const char **argv) {
 	int fd = (int)rz_num_math(NULL, argv[1]);
 	int fdx = (int)rz_num_math(NULL, argv[2]);
-	if ((fdx == -1) || (fd == -1) || (fdx == fd)) {
+	if (fdx == -1 || fd == -1 || fdx == fd || !rz_io_desc_exchange(core->io, fd, fdx)) {
 		RZ_LOG_ERROR("Could not exchange file descriptor %d and %d.\n", fd, fdx);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_io_desc_exchange(core->io, fd, fdx);
 	rz_core_block_read(core);
 	return RZ_CMD_STATUS_OK;
 }
