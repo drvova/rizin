@@ -10,6 +10,7 @@
 #include <rz_cmp.h>
 #include <rz_gadget.h>
 #include <rz_project.h>
+#include "../../librz/core/core_private.h"
 #include "minunit.h"
 
 /**
@@ -270,6 +271,10 @@ static bool test_core_layout(void) {
 	mu_assert_eq(RZ_PROJECT_ERR_UNKNOWN, 8, "RZ_PROJECT_ERR_UNKNOWN");
 	mu_assert_eq(offsetof(RzAGraph, need_reload_nodes), 112, "RzAGraph.need_reload_nodes");
 	mu_assert_eq(offsetof(RzAGraph, intr), 296, "RzAGraph.intr");
+	// Visual
+	mu_assert_eq(offsetof(RzCoreVisual, tab), 8, "RzCoreVisual.tab");
+	mu_assert_eq(offsetof(RzCoreVisual, printidx), 12, "RzCoreVisual.printidx");
+	mu_assert_eq(RZ_CORE_VISUAL_MODE_CD, 4, "RZ_CORE_VISUAL_MODE_CD");
 #endif
 	mu_end;
 }
