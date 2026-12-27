@@ -344,6 +344,23 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=panels: the console stays visible
+FILE=bins/elf/ls
+CMDS=<<EOF
+e scr.interactive=true
+e scr.color=0
+e scr.columns=90
+e scr.rows=14
+< e\x24console\niecho\x20shown\n\x09\x09Q; v
+EOF
+REGEXP_FILTER_OUT=(\[0x\w+\]  echo shown *\|)
+EXPECT=<<EOF
+[0x00005ae0]  echo shown                                  |
+[0x00005ae0]  echo shown                                  |
+[0x00005ae0]  echo shown                                  |
+EOF
+RUN
+
 NAME=panels: no more than nine panels
 FILE=bins/elf/ls
 CMDS=<<EOF

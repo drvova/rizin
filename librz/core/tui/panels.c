@@ -4857,7 +4857,8 @@ void __panels_refresh(RzCore *core) {
 	}
 
 	__refresh_core_offset(core);
-	__set_refresh_all(core, false, false);
+	// the canvas is empty now
+	__set_refresh_all(core, false, true);
 
 	// TODO use getPanel
 	for (int i = 0; i < tab->n_panels; i++) {
@@ -6634,6 +6635,9 @@ void __panels_process(RzCore *core, RzPanelsTab *tab) {
 	rz_core_visual_showcursor(core, false);
 
 	rz_cons_enable_mouse(core->cons, false);
+	// another view, like the graph, can go on after the panels
+	RzConsEvent o_event_resize = core->cons->event_resize;
+	void *o_event_data = core->cons->event_data;
 repeat:
 	rz_cons_enable_mouse(core->cons, rz_config_get_b(core->config, "scr.wheel"));
 	visual->panels_root->active_tab = tab;
@@ -7157,8 +7161,9 @@ exit:
 	if (!originVmode) {
 		rz_core_visual_showcursor(core, true);
 	}
-	core->cons->event_resize = NULL;
-	core->cons->event_data = NULL;
+	core->cons->event_resize = NULL; // avoid running the old event with new data
+	core->cons->event_data = o_event_data;
+	core->cons->event_resize = o_event_resize;
 	core->print->cur = originCursor;
 	core->print->cur_enabled = false;
 	core->print->col = 0;
