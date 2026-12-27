@@ -120,8 +120,8 @@ rz_core_cmd_new :: proc "c" (core: ^Core, has_cons: c.bool) -> ^Command_Registry
 	return registry
 }
 
-// With `=!=`, all commands except those of `=` and `!=` run in another instance or by the plugin of
-// the file until `q`. Returns false if the statement runs here.
+// After `R!=`, all commands except the `R` commands run in another instance or by the plugin of the
+// file until `R=!` or `q`. Returns false if the statement runs here.
 @(private = "file")
 run_remotely :: proc "contextless" (state: ^Shell_State) -> bool {
 	core := state.core
@@ -134,7 +134,7 @@ run_remotely :: proc "contextless" (state: ^Shell_State) -> bool {
 		core.cmdremote = nil
 		return true
 	}
-	if input[0] == '=' || input[0] == '!' && input[1] == '=' {
+	if input[0] == 'R' {
 		return false
 	}
 	if !util.str_is_empty(core.cmdremote) {

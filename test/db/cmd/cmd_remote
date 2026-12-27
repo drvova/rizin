@@ -130,6 +130,18 @@ True True
 EOF
 RUN
 
+NAME=R=! ends the remote mode
+FILE==
+CMDS=<<EOF
+R!= 0
+R=!
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
 NAME=R=: commands of the visual mode
 FILE==
 TIMEOUT=60

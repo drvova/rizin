@@ -2853,7 +2853,7 @@ static RzCmdStatus handle_ts_stmt(struct tsr2cmd_state *state, TSNode node) {
 		if (*state->input == 'q') {
 			RZ_FREE(core->cmdremote);
 			return RZ_CMD_STATUS_OK;
-		} else if (*state->input != '=' && strncmp(state->input, "!=", 2)) {
+		} else if (*state->input != 'R') { // the R commands run here, R=! ends this mode
 			if (core->cmdremote[0]) {
 				char *s = rz_str_newf("%s %s", core->cmdremote, state->input);
 				rz_core_rtr_cmd(core, s);
