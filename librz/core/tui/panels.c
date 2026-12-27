@@ -305,6 +305,7 @@ static RzConsCanvas *__create_new_canvas(RzCore *core, int w, int h);
 /* free */
 static void rz_panels_tab_free(RZ_NULLABLE RzPanelsTab *tab);
 static void rz_panel_model_free(RZ_NULLABLE RzPanelModel *model);
+static RZ_OWN RzPanelModel *rz_panel_model_new(void);
 
 /* get */
 static RzPanel *__get_panel(RzPanelsTab *tab, int i);
@@ -918,6 +919,10 @@ RzPanel *__get_cur_panel(RzPanelsTab *tab) {
 }
 
 int __get_panel_idx_in_pos(RzPanelsTab *tab, int x, int y) {
+	if (tab->mode == PANEL_MODE_ZOOM) {
+		// the other panels are covered
+		return tab->curnode;
+	}
 	int idx = -1;
 	for (int i = 0; i < tab->n_panels; i++) {
 		RzPanel *p = __get_panel(tab, i);
@@ -1281,6 +1286,9 @@ void __add_help_panel(RzCore *core) {
 	// TODO: all these things done below are very hacky and refactoring needed
 	RzCoreVisual *visual = core->visual;
 	RzPanelsTab *tab = visual->panels_root->active_tab;
+	if (!__check_panel_num(core)) {
+		return;
+	}
 	int h;
 	const char *help = "Help";
 	(void)rz_cons_get_size(core->cons, &h);
@@ -1295,6 +1303,7 @@ char *__load_cmdf(RzCore *core, RzPanel *p, char *input, char *str) {
 	char *ret = NULL;
 	char *res = __show_status_input(core, input);
 	if (res) {
+		free(p->model->cmd);
 		p->model->cmd = rz_str_newf(str, res);
 		ret = rz_core_cmd_str(core, p->model->cmd);
 		free(res);
@@ -1404,7 +1413,7 @@ void __activate_cursor(RzCore *core) {
 	bool abnormal = __is_abnormal_cursor_type(tab, cur);
 	if (normal || abnormal) {
 		if (normal && cur->model->cache) {
-			if (__show_status_yesno(core, 1, "You need to turn off cache to use cursor. Turn off now?(Y/n)")) {
+			if (__show_status_yesno(core, 'y', "You need to turn off cache to use cursor. Turn off now?(Y/n)")) {
 				cur->model->cache = false;
 				__set_cmd_str_cache(core, cur, NULL);
 				(void)__show_status(core, "Cache is off and cursor is on");
@@ -1427,30 +1436,21 @@ ut64 __parse_string_on_cursor(RzCore *core, RzPanel *panel, int idx) {
 	if (!panel->model->cmdStrCache) {
 		return UT64_MAX;
 	}
-	RzStrBuf *buf = rz_strbuf_new(NULL);
-	char *s = panel->model->cmdStrCache;
-	int l = 0;
-	while (RZ_STR_ISNOTEMPTY(s) && l != idx) {
+	const char *s = panel->model->cmdStrCache;
+	for (int l = 0; *s && l != idx; s++) {
 		if (*s == '\n') {
 			l++;
 		}
-		s++;
 	}
-	while (RZ_STR_ISNOTEMPTY(s) && RZ_STR_ISNOTEMPTY(s + 1)) {
-		if (*s == '0' && *(s + 1) == 'x') {
-			rz_strbuf_append_n(buf, s, 2);
-			while (*s != ' ') {
-				rz_strbuf_append_n(buf, s, 1);
-				s++;
-			}
-			ut64 ret = rz_num_math(core->num, rz_strbuf_get(buf));
-			rz_strbuf_free(buf);
-			return ret;
-		}
-		s++;
+	const char *addr = strstr(s, "0x");
+	if (!addr) {
+		return UT64_MAX;
 	}
-	rz_strbuf_free(buf);
-	return UT64_MAX;
+	// colors can follow the digits
+	char *digits = rz_str_ndup(addr, 2 + strspn(addr + 2, "0123456789abcdefABCDEF"));
+	ut64 ret = digits ? rz_num_math(core->num, digits) : UT64_MAX;
+	free(digits);
+	return ret;
 }
 
 void __cursor_left(RzCore *core) {
@@ -1601,11 +1601,18 @@ bool __handle_zoom_mode(RzCore *core, const int key) {
 	case 't':
 	case 'T':
 	case 'x':
-	case 'X':
 	case ':':
 	case '[':
 	case ']':
+	case -1: // EOF
 		return false;
+	case 'X':
+		if (tab->n_panels > 1) {
+			__toggle_zoom_mode(core);
+			__dismantle_del_panel(tab, __get_cur_panel(tab), tab->curnode);
+			__toggle_zoom_mode(core);
+		}
+		break;
 	case 9:
 		__restore_panel_pos(tab->panel[tab->curnode]);
 		__handle_tab_key(core, false);
@@ -1633,49 +1640,25 @@ void __handleComment(RzCore *core) {
 	if (!__check_panel_type(p, PANEL_CMD_DISASSEMBLY)) {
 		return;
 	}
-	char buf[4095];
-	int i;
+	char text[4096];
 	rz_line_set_prompt(core->cons->line, "[Comment]> ");
-	strcpy(buf, "CC \"");
-	i = strlen(buf);
-	if (rz_cons_fgets(core->cons, buf + i, sizeof(buf) - i, 0, NULL) > 0) {
-		ut64 addr, orig;
-		addr = orig = core->offset;
+	if (rz_cons_fgets(core->cons, text, sizeof(text), 0, NULL) > 0) {
+		const ut64 orig = core->offset;
 		if (core->print->cur_enabled) {
-			addr += core->print->cur;
-			rz_core_seek_and_save(core, addr, false);
+			rz_core_seek_and_save(core, orig + core->print->cur, false);
 		}
-		if (!strcmp(buf + i, "-")) {
-			strcpy(buf, "CC-");
+		char *cmd = NULL;
+		if (!strcmp(text, "-")) {
+			cmd = rz_str_dup("CC-");
+		} else if (*text == '-' || *text == '!') {
+			cmd = rz_str_newf("CC%c\"%s\"", *text, text);
 		} else {
-			switch (buf[i]) {
-			case '-':
-				memcpy(buf, "CC-\"", 4);
-				break;
-			case '!':
-				memcpy(buf, "CC!\"", 4);
-				break;
-			default:
-				memcpy(buf, "CC \"", 4);
-				break;
-			}
-			strcat(buf, "\"");
+			char *escaped = rz_str_replace(rz_str_dup(text), "\"", "\\\"", 1);
+			cmd = rz_str_newf("CC \"%s\"", escaped);
+			free(escaped);
 		}
-		if (buf[2] == ' ') {
-			int j, len = strlen(buf);
-			char *duped = rz_str_dup(buf);
-			for (i = 4, j = 4; i < len; i++, j++) {
-				char c = duped[i];
-				if (c == '"' && i != (len - 1)) {
-					buf[j++] = '\\';
-					buf[j] = '"';
-				} else {
-					buf[j] = c;
-				}
-			}
-			free(duped);
-		}
-		rz_core_cmd(core, buf, 1);
+		rz_core_cmd(core, cmd, 1);
+		free(cmd);
 		if (core->print->cur_enabled) {
 			rz_core_seek(core, orig, true);
 		}
@@ -1760,6 +1743,7 @@ bool __handle_window_mode(RzCore *core, const int key) {
 	case '?':
 	case '|':
 	case '-':
+	case -1: // EOF
 		return false;
 	}
 	return true;
@@ -1784,6 +1768,7 @@ bool __handle_cursor_mode(RzCore *core, const int key) {
 	case 'Z':
 	case '"':
 	case 9:
+	case -1: // EOF
 		return false;
 	case 'g':
 		cur->view->curpos = 0;
@@ -2080,7 +2065,11 @@ void __cursor_del_breakpoints(RzCore *core, RzPanel *panel) {
 	int i = 0;
 	rz_list_foreach (core->dbg->bp->bps, iter, b) {
 		if (panel->view->curpos == i++) {
+			// frees the item and the iterator
 			rz_bp_del(core->dbg->bp, b->addr);
+			__set_cmd_str_cache(core, panel, NULL);
+			panel->view->refresh = true;
+			break;
 		}
 	}
 }
@@ -2407,9 +2396,13 @@ beach:
 void __move_panel_to_dir(RzCore *core, RzPanel *panel, int src) {
 	RzCoreVisual *visual = core->visual;
 	RzPanelsTab *tab = visual->panels_root->active_tab;
-	__dismantle_panel(tab, panel);
 	int key = __show_status(core, "Move the current panel to direction (h/j/k/l): ");
 	key = rz_cons_arrow_to_hjkl(core->cons, key);
+	if (tab->n_panels > 1 && (key == 'h' || key == 'j' || key == 'k' || key == 'l')) {
+		__dismantle_panel(tab, panel);
+	} else {
+		key = 0;
+	}
 	__set_refresh_all(core, false, true);
 	switch (key) {
 	case 'h':
@@ -2530,8 +2523,8 @@ void __fix_layout_w(RzCore *core) {
 		if (!tx) {
 			continue;
 		}
-		int min = INT8_MAX;
-		int target_num = INT8_MAX;
+		int min = INT_MAX;
+		int target_num = INT_MAX;
 		bool found = false;
 		int64_t *p_num;
 		rz_vector_foreach (&vec, p_num) {
@@ -2575,8 +2568,8 @@ void __fix_layout_h(RzCore *core) {
 		if (ty == 1 || th == (h - 1)) {
 			continue;
 		}
-		int min = INT8_MAX;
-		int target_num = INT8_MAX;
+		int min = INT_MAX;
+		int target_num = INT_MAX;
 		bool found = false;
 		int64_t *p_num;
 		rz_vector_foreach (&vec, p_num) {
@@ -2841,13 +2834,12 @@ void __replace_cmd(RzCore *core, const char *title, const char *cmd) {
 	RzPanelsTab *tab = visual->panels_root->active_tab;
 	RzPanel *cur = __get_cur_panel(tab);
 	rz_panel_model_free(cur->model);
-	cur->model = RZ_NEW0(RzPanelModel);
-	char *tmp = rz_str_dup(title);
-	free(cur->model->title);
-	cur->model->title = tmp;
-	tmp = rz_str_dup(cmd);
-	free(cur->model->cmd);
-	cur->model->cmd = tmp;
+	cur->model = rz_panel_model_new();
+	if (!cur->model) {
+		return;
+	}
+	cur->model->title = rz_str_dup(title);
+	cur->model->cmd = rz_str_dup(cmd);
 	__set_cmd_str_cache(core, cur, NULL);
 	__set_panel_addr(core, cur, core->offset);
 	cur->model->type = PANEL_TYPE_DEFAULT;
@@ -2881,6 +2873,8 @@ void __call_visual_graph(RzCore *core) {
 		rz_config_set_i(core->config, "scr.color", ocolor);
 
 		int h, w = rz_cons_get_size(core->cons, &h);
+		// the panels can have been started from the graph
+		rz_cons_canvas_free(tab->can);
 		tab->can = __create_new_canvas(core, w, h);
 	}
 }
@@ -2972,7 +2966,7 @@ RzConsCanvas *__create_new_canvas(RzCore *core, int w, int h) {
 	RzConsCanvas *can = rz_cons_canvas_new(w, h, core->cons);
 	if (!can) {
 		RZ_LOG_ERROR("core: Cannot create RzCons.canvas context\n");
-		return false;
+		return NULL;
 	}
 	rz_cons_canvas_fill(can, 0, 0, w, h, ' ');
 	can->linemode = rz_config_get_i(core->config, "graph.linemode");
@@ -2997,12 +2991,15 @@ void __init_panel_param(RzCore *core, RzPanel *p, const char *title, const char 
 	RzCoreVisual *visual = core->visual;
 	m->type = PANEL_TYPE_DEFAULT;
 	m->rotate = 0;
+	// the panel can have been used before
+	rz_pvector_clear(&m->filter);
+	__reset_scroll_pos(p);
 	v->curpos = 0;
 	__set_panel_addr(core, p, core->offset);
 	m->rotateCb = NULL;
 	__set_cmd_str_cache(core, p, NULL);
 	__set_read_only(core, p, NULL);
-	m->funcName = NULL;
+	RZ_FREE(m->funcName);
 	v->refresh = true;
 	v->edge = 0;
 	if (title) {
@@ -3152,14 +3149,28 @@ int __open_file_cb(void *user) {
 	return 0;
 }
 
+static bool __check_file(RzCore *core) {
+	if (!core->io->desc) {
+		(void)__show_status(core, "No file is open.");
+		return false;
+	}
+	return true;
+}
+
 int __rw_cb(void *user) {
 	RzCore *core = (RzCore *)user;
+	if (!__check_file(core)) {
+		return 0;
+	}
 	rz_core_io_file_reopen(core, core->io->desc->fd, core->io->desc->perm | RZ_PERM_RW);
 	return 0;
 }
 
 int __debugger_cb(void *user) {
 	RzCore *core = (RzCore *)user;
+	if (!__check_file(core)) {
+		return 0;
+	}
 	rz_core_io_file_open(core, core->io->desc->fd);
 	return 0;
 }
@@ -3183,7 +3194,6 @@ int __load_layout_saved_cb(void *user) {
 int __load_layout_default_cb(void *user) {
 	RzCore *core = (RzCore *)user;
 	RzCoreVisual *visual = core->visual;
-	__init_panels(core, visual->panels_root->active_tab);
 	__create_default_panels(core);
 	__panels_layout(core->cons, visual->panels_root->active_tab);
 	visual->panels_root->active_tab->panels_menu->depth = 1;
@@ -3214,7 +3224,7 @@ int __save_layout_cb(void *user) {
 
 int __clear_layout_cb(void *user) {
 	RzCore *core = (RzCore *)user;
-	if (!__show_status_yesno(core, 0, "Clear all the saved layouts?(y/n): ")) {
+	if (!__show_status_yesno(core, 'n', "Clear all the saved layouts?(y/n): ")) {
 		return 0;
 	}
 	char *dir_path = __get_panels_config_dir_path();
@@ -3280,8 +3290,11 @@ int __settings_colors_cb(void *user) {
 	RzPanelsMenu *menu = visual->panels_root->active_tab->panels_menu;
 	RzPanelsMenuItem *parent = menu->history[menu->depth - 1];
 	RzPanelsMenuItem *child = panels_menu_item_get_selected_sub(parent);
-	rz_str_ansi_filter(child->name, NULL, NULL, -1);
-	rz_core_theme_load(core, child->name);
+	// the name of the current theme has a color
+	char *theme = rz_str_dup(child->name);
+	rz_str_ansi_filter(theme, NULL, NULL, -1);
+	rz_core_theme_load(core, theme);
+	free(theme);
 	for (int i = 1; i < menu->depth; i++) {
 		RzPanel *p = menu->history[i]->p;
 		p->view->refresh = true;
@@ -3289,6 +3302,19 @@ int __settings_colors_cb(void *user) {
 	}
 	__update_menu(core, "Settings.Colors", __init_menu_color_settings_layout);
 	return 0;
+}
+
+static void __update_config_menu(RzCore *core, RzPanelsMenu *menu, RzPanelsMenuItem *parent) {
+	for (int i = 1; i < menu->depth; i++) {
+		menu->history[i]->p->view->refresh = true;
+	}
+	if (!strcmp(parent->name, "asm")) {
+		__update_menu(core, "Settings.Disassembly.asm", __init_menu_disasm_asm_settings_layout);
+	} else if (!strcmp(parent->name, "Disassembly")) {
+		__update_menu(core, "Settings.Disassembly", __init_menu_disasm_settings_layout);
+	} else if (!strcmp(parent->name, "Screen")) {
+		__update_menu(core, "Settings.Screen", __init_menu_screen_settings_layout);
+	}
 }
 
 int __config_toggle_cb(void *user) {
@@ -3301,19 +3327,7 @@ int __config_toggle_cb(void *user) {
 	(void)rz_str_split(rz_strbuf_get(tmp), ':');
 	rz_config_toggle(core->config, rz_strbuf_get(tmp));
 	rz_strbuf_free(tmp);
-	free(parent->p->model->title);
-	parent->p->model->title = rz_strbuf_drain(__draw_menu(core, parent));
-	for (int i = 1; i < menu->depth; i++) {
-		RzPanel *p = menu->history[i]->p;
-		p->view->refresh = true;
-		menu->refreshPanels[i - 1] = p;
-	}
-	if (!strcmp(parent->name, "asm")) {
-		__update_menu(core, "Settings.Disassembly.asm", __init_menu_disasm_asm_settings_layout);
-	}
-	if (!strcmp(parent->name, "Screen")) {
-		__update_menu(core, "Settings.Screen", __init_menu_screen_settings_layout);
-	}
+	__update_config_menu(core, menu, parent);
 	return 0;
 }
 
@@ -3325,22 +3339,11 @@ int __config_value_cb(void *user) {
 	RzPanelsMenuItem *child = panels_menu_item_get_selected_sub(parent);
 	RzStrBuf *tmp = rz_strbuf_new(child->name);
 	(void)rz_str_split(rz_strbuf_get(tmp), ':');
-	const char *v = __show_status_input(core, "New value: ");
+	char *v = __show_status_input(core, "New value: ");
 	rz_config_set(core->config, rz_strbuf_get(tmp), v);
+	free(v);
 	rz_strbuf_free(tmp);
-	free(parent->p->model->title);
-	parent->p->model->title = rz_strbuf_drain(__draw_menu(core, parent));
-	for (int i = 1; i < menu->depth; i++) {
-		RzPanel *p = menu->history[i]->p;
-		p->view->refresh = true;
-		menu->refreshPanels[i - 1] = p;
-	}
-	if (!strcmp(parent->name, "asm")) {
-		__update_menu(core, "Settings.Disassembly.asm", __init_menu_disasm_asm_settings_layout);
-	}
-	if (!strcmp(parent->name, "Screen")) {
-		__update_menu(core, "Settings.Screen", __init_menu_screen_settings_layout);
-	}
+	__update_config_menu(core, menu, parent);
 	return 0;
 }
 
@@ -3434,6 +3437,7 @@ int __esil_step_to_cb(void *user) {
 	RzCore *core = (RzCore *)user;
 	char *end = __show_status_input(core, "target addr: ");
 	__esil_step_to(core, rz_num_math(core->num, end));
+	free(end);
 	return 0;
 }
 
@@ -3448,6 +3452,8 @@ int __esil_step_range_cb(void *user) {
 	rz_strbuf_free(rsb);
 	ut64 s_a = rz_num_math(core->num, s);
 	ut64 d_a = rz_num_math(core->num, d);
+	free(s);
+	free(d);
 	if (s_a >= d_a) {
 		return 0;
 	}
@@ -3500,7 +3506,7 @@ void __update_disassembly_or_open(RzCore *core) {
 			create_new = false;
 		}
 	}
-	if (create_new) {
+	if (create_new && __check_panel_num(core)) {
 		RzPanel *panel = __get_panel(tab, 0);
 		int x0 = panel->view->pos.x;
 		int y0 = panel->view->pos.y;
@@ -3535,11 +3541,20 @@ void __set_curnode(RzPanelsTab *tab, int idx) {
 	cur->view->curpos = cur->view->sy;
 }
 
+/* n_refresh, the number of drawn menus, is always depth - 1 */
+static void __close_menus(RzPanelsMenu *menu) {
+	menu->depth = 1;
+	menu->n_refresh = 0;
+}
+
 void __set_mode(RzCore *core, RzPanelsMode mode) {
 	RzCoreVisual *visual = core->visual;
 	RzPanelsTab *tab = visual->panels_root->active_tab;
 	__set_cursor(core, false);
 	tab->mode = mode;
+	if (mode != PANEL_MODE_MENU) {
+		__close_menus(tab->panels_menu);
+	}
 	__update_help(core, tab);
 }
 
@@ -3611,6 +3626,7 @@ int __program_cb(void *user) {
 		: rz_str_dup("esil");
 	rz_core_analysis_all(core);
 	rz_core_analysis_everything(core, false, dh_orig);
+	free(dh_orig);
 	return 0;
 }
 
@@ -4070,11 +4086,9 @@ void __print_disassembly_cb(void *user, void *p) {
 	}
 	// optimize the commands that support setting the number of instr
 	char *ocmd = panel->model->cmd;
-	ut32 i = 0;
-	while (printDisOptimized[i]) {
-		if (!strcmp(printDisOptimized[i++], ocmd)) {
+	for (ut32 i = 0; printDisOptimized[i]; i++) {
+		if (!strcmp(printDisOptimized[i], ocmd)) {
 			panel->model->cmd = rz_str_newf("%s %d", ocmd, panel->view->pos.h - 3);
-			free(ocmd);
 			break;
 		}
 	}
@@ -4086,6 +4100,11 @@ void __print_disassembly_cb(void *user, void *p) {
 	}
 	cmdstr = __handle_cmd_str_cache(core, panel, false);
 	core->offset = o_offset;
+	if (panel->model->cmd != ocmd) {
+		// the height of the panel can change
+		free(panel->model->cmd);
+		panel->model->cmd = ocmd;
+	}
 	__update_panel_contents(core, panel, cmdstr);
 }
 
@@ -4120,9 +4139,11 @@ void __print_stack_cb(void *user, void *p) {
 		}
 		cmd = rz_str_append(cmd, s);
 	}
+	free(panel->model->cmd);
 	panel->model->cmd = cmd;
-	const char *cmdstr = rz_core_cmd_str(core, rz_str_newf("%s%c%d", cmd, sign, absdelta));
+	char *cmdstr = rz_core_cmd_strf(core, "%s%c%d", cmd, sign, absdelta);
 	__update_panel_contents(core, panel, cmdstr);
+	free(cmdstr);
 }
 
 void __print_hexdump_cb(void *user, void *p) {
@@ -4146,6 +4167,7 @@ void __print_hexdump_cb(void *user, void *p) {
 			}
 			cmd = rz_str_append(cmd, s);
 		}
+		free(panel->model->cmd);
 		panel->model->cmd = cmd;
 		cmdstr = __handle_cmd_str_cache(core, panel, false);
 		core->offset = o_offset;
@@ -4248,6 +4270,17 @@ void __add_menu(RzCore *core, const char *parent_name, const char *name, RzPanel
 	}
 }
 
+static void __forget_submenus(RzPanelsTab *tab, const char *path, RzPanelsMenuItem *item) {
+	char tmpbuf[512];
+	void **iter;
+	rz_pvector_foreach (&item->submenus, iter) {
+		RzPanelsMenuItem *sub = *iter;
+		const char *key = rz_strf(tmpbuf, "%s.%s", path, sub->name);
+		__forget_submenus(tab, key, sub);
+		ht_sp_delete(tab->mht, key);
+	}
+}
+
 void __update_menu(RzCore *core, const char *parent, RZ_NULLABLE RzPanelMenuUpdateCallback cb) {
 	RzCoreVisual *visual = core->visual;
 	RzPanelsTab *tab = visual->panels_root->active_tab;
@@ -4255,13 +4288,8 @@ void __update_menu(RzCore *core, const char *parent, RZ_NULLABLE RzPanelMenuUpda
 	if (!p_item) {
 		rz_return_if_reached();
 	}
-	char tmpbuf[512];
-	void **iter;
-	rz_pvector_foreach (&p_item->submenus, iter) {
-		RzPanelsMenuItem *sub = *iter;
-		ht_sp_delete(visual->panels_root->active_tab->mht, rz_strf(tmpbuf, "%s.%s", parent, sub->name));
-	}
-	rz_pvector_fini(&p_item->submenus);
+	__forget_submenus(tab, parent, p_item);
+	rz_pvector_clear(&p_item->submenus);
 	if (cb) {
 		cb(core, parent);
 	}
@@ -4382,7 +4410,6 @@ void __update_menu_contents(RzCore *core, RzPanelsMenu *menu, RzPanelsMenuItem *
 	p->view->pos.h += 4;
 	p->model->type = PANEL_TYPE_MENU;
 	p->view->refresh = true;
-	menu->refreshPanels[menu->n_refresh - 1] = p;
 }
 
 void __init_menu_saved_layout(void *_core, const char *parent) {
@@ -4776,8 +4803,10 @@ bool __init_panels(RzCore *core, RzPanelsTab *tab) {
 	}
 	for (int i = 0; i < PANEL_NUM_LIMIT; i++) {
 		tab->panel[i] = RZ_NEW0(RzPanel);
-		tab->panel[i]->model = RZ_NEW0(RzPanelModel);
-		rz_pvector_init(&tab->panel[i]->model->filter, free);
+		if (!tab->panel[i]) {
+			return false;
+		}
+		tab->panel[i]->model = rz_panel_model_new();
 		tab->panel[i]->view = RZ_NEW0(RzPanelView);
 		if (!tab->panel[i]->model || !tab->panel[i]->view) {
 			return false;
@@ -5097,6 +5126,7 @@ void __create_panel_input(void *user, RzPanel *panel, const RzPanelLayout dir, R
 		return;
 	}
 	__create_panel(core, panel, dir, cmd, cmd);
+	free(cmd);
 }
 
 void __create_panel(RzCore *core, RzPanel *panel, const RzPanelLayout dir, RZ_NULLABLE const char *title, const char *cmd) {
@@ -5132,10 +5162,11 @@ void __search_strings_bin_create(void *user, RzPanel *panel, const RzPanelLayout
 
 RZ_OWN char *__search_strings(RzCore *core, bool whole) {
 	const char *title = whole ? PANEL_TITLE_STRINGS_BIN : PANEL_TITLE_STRINGS_DATA;
-	const char *str = __show_status_input(core, "Search Strings: ");
+	char *str = __show_status_input(core, "Search Strings: ");
 	RzCoreVisual *visual = core->visual;
 	const char *db_val = __search_db(visual->panels_root->active_tab, title);
 	char *ret = rz_str_newf("%s~%s", db_val, str);
+	free(str);
 	return ret;
 }
 
@@ -5190,12 +5221,13 @@ int __file_history_up(RzLine *line) {
 	RzList *files = rz_id_storage_list(core->io->files);
 	int num_files = rz_list_length(files);
 	if (line->file_hist_index >= num_files || line->file_hist_index < 0) {
+		rz_list_free(files);
 		return false;
 	}
 	line->file_hist_index++;
 	RzIODesc *desc = rz_list_get_n(files, num_files - line->file_hist_index);
 	if (desc) {
-		strncpy(line->buffer.data, desc->name, RZ_LINE_BUFSIZE - 1);
+		rz_str_ncpy(line->buffer.data, desc->name, RZ_LINE_BUFSIZE);
 		line->buffer.index = line->buffer.length = strlen(line->buffer.data);
 	}
 	rz_list_free(files);
@@ -5207,17 +5239,19 @@ int __file_history_down(RzLine *line) {
 	RzList *files = rz_id_storage_list(core->io->files);
 	int num_files = rz_list_length(files);
 	if (line->file_hist_index <= 0 || line->file_hist_index > num_files) {
+		rz_list_free(files);
 		return false;
 	}
 	line->file_hist_index--;
 	if (line->file_hist_index <= 0) {
 		line->buffer.data[0] = '\0';
 		line->buffer.index = line->buffer.length = 0;
+		rz_list_free(files);
 		return false;
 	}
 	RzIODesc *desc = rz_list_get_n(files, num_files - line->file_hist_index);
 	if (desc) {
-		strncpy(line->buffer.data, desc->name, RZ_LINE_BUFSIZE - 1);
+		rz_str_ncpy(line->buffer.data, desc->name, RZ_LINE_BUFSIZE);
 		line->buffer.index = line->buffer.length = strlen(line->buffer.data);
 	}
 	rz_list_free(files);
@@ -5263,7 +5297,7 @@ void __handle_menu(RzCore *core, const int key) {
 			panels_menu_item_prev_sub(parent);
 			__update_menu_contents(core, menu, parent);
 		} else if (menu->depth == 2) {
-			menu->depth--;
+			__del_menu(core);
 		}
 	} break;
 	case 'l': {
@@ -5298,7 +5332,10 @@ void __handle_menu(RzCore *core, const int key) {
 	case ' ':
 	case '\r':
 	case '\n':
-		(void)(child->cb(core));
+		// the list of the saved layouts can be empty
+		if (child) {
+			(void)(child->cb(core));
+		}
 		break;
 	case 9:
 		menu->n_refresh = 0;
@@ -5309,7 +5346,7 @@ void __handle_menu(RzCore *core, const int key) {
 		__handle_tab_key(core, true);
 		break;
 	case ':':
-		menu->n_refresh = 0;
+		__close_menus(menu);
 		__handlePrompt(core, tab);
 		break;
 	case '?':
@@ -5347,6 +5384,7 @@ bool __handle_console(RzCore *core, RzPanel *panel, const int key) {
 				char *new_value = rz_str_newf("%s%s %s\n%s\n", old_value ? old_value : "$", prompt, cmd, res);
 				rz_cmd_alias_set(core->rcmd, "$console", new_value, 1);
 				free(new_value);
+				free(res);
 			}
 		}
 		free(prompt);
@@ -5451,15 +5489,14 @@ RZ_IPI void rz_save_panels_layout(RzCore *core, const char *oname) {
 	if (!visual || !visual->panels_root || !visual->panels_root->active_tab) {
 		return;
 	}
-	const char *name = oname;
+	char *name = RZ_STR_ISEMPTY(oname) ? __show_status_input(core, "Name for the layout: ") : rz_str_dup(oname);
 	if (RZ_STR_ISEMPTY(name)) {
-		name = __show_status_input(core, "Name for the layout: ");
-		if (RZ_STR_ISEMPTY(name)) {
-			(void)__show_status(core, "Name can't be empty!");
-			return;
-		}
+		(void)__show_status(core, "Name can't be empty!");
+		free(name);
+		return;
 	}
 	char *config_path = __create_panels_config_path(name);
+	free(name);
 	RzPanelsTab *tab = visual->panels_root->active_tab;
 	PJ *pj = pj_new();
 	pj_a(pj);
@@ -5477,14 +5514,84 @@ RZ_IPI void rz_save_panels_layout(RzCore *core, const char *oname) {
 	pj_end(pj);
 	FILE *fd = rz_sys_fopen(config_path, "w");
 	if (fd) {
-		char *pjs = pj_drain(pj);
-		fprintf(fd, "%s\n", pjs);
-		free(pjs);
+		fprintf(fd, "%s\n", pj_string(pj));
 		fclose(fd);
 		__update_menu(core, "File.Load Layout.Saved", __init_menu_saved_layout);
 		(void)__show_status(core, "Panels layout saved!");
 	}
+	pj_free(pj);
 	free(config_path);
+}
+
+struct saved_panel {
+	const char *title;
+	const char *cmd;
+	RzPanelPos pos;
+};
+
+/* Larger positions and sizes than of any terminal are errors. */
+#define SAVED_POS_LIMIT 0xffff
+
+static bool __read_saved_pos(const RzJson *json, const char *key, int *out) {
+	const RzJson *value = rz_json_get(json, key);
+	if (!value) {
+		return true;
+	}
+	if (value->type != RZ_JSON_INTEGER || value->num.s_value < -SAVED_POS_LIMIT || value->num.s_value > SAVED_POS_LIMIT) {
+		return false;
+	}
+	*out = (int)value->num.s_value;
+	return true;
+}
+
+/**
+ * \brief Read the panels of a layout, which is an array of JSON objects
+ *
+ * \param panels Room for PANEL_NUM_LIMIT panels, further ones are ignored. Borrows from \p json.
+ * \return The number of panels, -1 if the layout is malformed
+ */
+static int __read_saved_panels(RZ_NULLABLE const RzJson *json, RZ_OUT struct saved_panel *panels) {
+	if (!json || json->type != RZ_JSON_ARRAY) {
+		return -1;
+	}
+	int count = 0;
+	for (const RzJson *child = json->children.first; child && count < PANEL_NUM_LIMIT; child = child->next) {
+		if (child->type != RZ_JSON_OBJECT) {
+			break;
+		}
+		const RzJson *title = rz_json_get(child, "title");
+		const RzJson *cmd = rz_json_get(child, "cmd");
+		struct saved_panel panel = { 0 };
+		if (!title || title->type != RZ_JSON_STRING || !cmd || cmd->type != RZ_JSON_STRING ||
+			!__read_saved_pos(child, "x", &panel.pos.x) || !__read_saved_pos(child, "y", &panel.pos.y) ||
+			!__read_saved_pos(child, "w", &panel.pos.w) || !__read_saved_pos(child, "h", &panel.pos.h)) {
+			return -1;
+		}
+		panel.title = title->str_value;
+		panel.cmd = cmd->str_value;
+		panels[count++] = panel;
+	}
+	return count;
+}
+
+static void __add_saved_panel(RzCore *core, RzPanelsTab *tab, const struct saved_panel *saved) {
+	RzPanel *p = __get_panel(tab, tab->n_panels);
+	p->view->pos = saved->pos;
+	__init_panel_param(core, p, saved->title, saved->cmd);
+	if (!rz_str_endswith(saved->cmd, "Help")) {
+		return;
+	}
+	free(p->model->title);
+	p->model->title = rz_str_dup("Help");
+	free(p->model->cmd);
+	p->model->cmd = rz_str_dup("Help");
+	RzStrBuf *rsb = rz_strbuf_new(NULL);
+	if (!rsb) {
+		return;
+	}
+	rz_core_visual_append_help(core, rsb, "Visual Ascii Art Panels", help_msg_panels);
+	__set_read_only(core, p, rz_strbuf_get(rsb));
+	rz_strbuf_free(rsb);
 }
 
 RZ_IPI bool rz_load_panels_layout(RzCore *core, const char *_name) {
@@ -5507,89 +5614,28 @@ RZ_IPI bool rz_load_panels_layout(RzCore *core, const char *_name) {
 		free(tmp);
 		return false;
 	}
-	RzPanelsTab *tab = visual->panels_root->active_tab;
-	__panel_all_clear(core->cons, tab);
-	tab->n_panels = 0;
-	__set_curnode(tab, 0);
-
 	RzJson *json = rz_json_parse(panels_config);
-	if (!json || json->type != RZ_JSON_ARRAY) {
-		free(panels_config);
-		return false;
+	struct saved_panel panels[PANEL_NUM_LIMIT];
+	const int count = __read_saved_panels(json, panels);
+	if (count < 0) {
+		RZ_LOG_ERROR("core: Malformed Visual Panels config: %s\n", _name);
 	}
-	RzJson *child, *baby;
-	const char *title = NULL, *cmd = NULL;
-	int x = 0, y = 0, w = 0, h = 0;
-	// Configuration stored as an array of JSON objects
-	for (child = json->children.first; child; child = child->next) {
-		if (child->type != RZ_JSON_OBJECT) {
-			break;
+	if (count > 0) {
+		RzPanelsTab *tab = visual->panels_root->active_tab;
+		if (tab->mode == PANEL_MODE_ZOOM) {
+			__set_mode(core, PANEL_MODE_DEFAULT);
 		}
-		size_t params_read = 0;
-		for (baby = child->children.first; baby; baby = baby->next) {
-			if (params_read == 6) {
-				break;
-			}
-			if (baby->type != RZ_JSON_INTEGER && baby->type != RZ_JSON_STRING) {
-				continue;
-			}
-			// Get window title and executed command
-			if (strcmp(baby->key, "title") == 0) {
-				title = baby->str_value;
-				params_read++;
-			} else if (strcmp(baby->key, "cmd") == 0) {
-				cmd = baby->str_value;
-				params_read++;
-				// Parse window geometry
-			} else if (strcmp(baby->key, "x") == 0) {
-				x = baby->num.u_value;
-				params_read++;
-			} else if (strcmp(baby->key, "y") == 0) {
-				y = baby->num.u_value;
-				params_read++;
-			} else if (strcmp(baby->key, "w") == 0) {
-				w = baby->num.u_value;
-				params_read++;
-			} else if (strcmp(baby->key, "h") == 0) {
-				h = baby->num.u_value;
-				params_read++;
-			}
+		__panel_all_clear(core->cons, tab);
+		tab->n_panels = 0;
+		__set_curnode(tab, 0);
+		for (int i = 0; i < count; i++) {
+			__add_saved_panel(core, tab, &panels[i]);
 		}
-		if (!title || !cmd) {
-			RZ_LOG_ERROR("core: Malformed Visual Panels config: %s\n", _name);
-			rz_json_free(json);
-			free(panels_config);
-			return false;
-		}
-		RzPanel *p = __get_panel(tab, tab->n_panels);
-		__set_geometry(&p->view->pos, x, y, w, h);
-		__init_panel_param(core, p, title, cmd);
-		if (rz_str_endswith(cmd, "Help")) {
-			char *tmp = rz_str_dup("Help");
-			free(p->model->title);
-			p->model->title = tmp;
-			tmp = rz_str_dup("Help");
-			free(p->model->cmd);
-			p->model->cmd = tmp;
-			RzStrBuf *rsb = rz_strbuf_new(NULL);
-			rz_core_visual_append_help(core, rsb, "Visual Ascii Art Panels", help_msg_panels);
-			if (!rsb) {
-				rz_json_free(json);
-				free(panels_config);
-				return false;
-			}
-			char *helptxt = rz_strbuf_drain(rsb);
-			__set_read_only(core, p, helptxt);
-			free(helptxt);
-		}
+		__set_refresh_all(core, true, false);
 	}
 	rz_json_free(json);
 	free(panels_config);
-	if (!tab->n_panels) {
-		return false;
-	}
-	__set_refresh_all(core, true, false);
-	return true;
+	return count > 0;
 }
 
 void __maximize_panel_size(RzPanelsTab *tab) {
@@ -5664,7 +5710,7 @@ void __set_breakpoints_on_cursor(RzCore *core, RzPanel *panel) {
 
 void __insert_value(RzCore *core) {
 	if (!rz_config_get_b(core->config, "io.cache")) {
-		if (__show_status_yesno(core, 1, "Insert is not available because io.cache is off. Turn on now?(Y/n)")) {
+		if (__show_status_yesno(core, 'y', "Insert is not available because io.cache is off. Turn on now?(Y/n)")) {
 			rz_config_set_b(core->config, "io.cache", true);
 			(void)__show_status(core, "io.cache is on and insert is available now.");
 		} else {
@@ -5864,7 +5910,7 @@ void __create_almighty(RzCore *core, RzPanel *panel, HtSP *menu_db) {
 		okey = rz_cons_readchar(core->cons);
 		key = rz_cons_arrow_to_hjkl(core->cons, okey);
 		word = NULL;
-		if (key == INT8_MAX - 1) {
+		if (!key) {
 			if (rz_cons_get_click(core->cons, &cx, &cy)) {
 				if ((cx < x || x + w < cx) ||
 					((cy < y || y + h < cy))) {
@@ -5919,6 +5965,7 @@ void __create_almighty(RzCore *core, RzPanel *panel, HtSP *menu_db) {
 			break;
 		case 'q':
 		case '"':
+		case -1: // EOF
 			RZ_FREE(modal);
 			break;
 		}
@@ -6140,6 +6187,14 @@ void __rotate_asmemu(RzCore *core, RzPanel *p) {
 	p->view->refresh = true;
 }
 
+static RZ_OWN RzPanelModel *rz_panel_model_new(void) {
+	RzPanelModel *model = RZ_NEW0(RzPanelModel);
+	if (model) {
+		rz_pvector_init(&model->filter, free);
+	}
+	return model;
+}
+
 static void rz_panel_model_free(RZ_NULLABLE RzPanelModel *model) {
 	if (!model) {
 		return;
@@ -6148,11 +6203,15 @@ static void rz_panel_model_free(RZ_NULLABLE RzPanelModel *model) {
 	free(model->cmd);
 	free(model->cmdStrCache);
 	free(model->readOnly);
+	free(model->funcName);
 	rz_pvector_fini(&model->filter);
 	free(model);
 }
 
 static void rz_panels_menu_free(RZ_NULLABLE RzPanelsMenu *menu) {
+	if (!menu) {
+		return;
+	}
 	rz_panels_menu_item_free(menu->root);
 	free(menu->history);
 	free(menu->refreshPanels);
@@ -6168,11 +6227,12 @@ void rz_panels_tab_free(RZ_NULLABLE RzPanelsTab *tab) {
 	ht_sp_free(tab->rotate_db);
 	ht_sp_free(tab->mht);
 	rz_cons_canvas_free(tab->can);
-	for (size_t i = 0; i < PANEL_NUM_LIMIT; i++) {
+	for (size_t i = 0; tab->panel && i < PANEL_NUM_LIMIT; i++) {
 		rz_panel_free(tab->panel[i]);
 	}
 	rz_panels_menu_free(tab->panels_menu);
 	free(tab->panel);
+	free(tab->name);
 	free(tab);
 }
 
@@ -6205,6 +6265,11 @@ RZ_IPI bool rz_core_visual_panels_root(RzCore *core, RzPanelsRoot *panels_root) 
 			__init_new_panels_root(core);
 		}
 	}
+	// The panels were started from their own prompt or graph. The caller goes on with its tab,
+	// so this call ends without deleting one.
+	const bool nested = panels_root->active_tab != NULL;
+	const bool outer_from_visual = panels_root->from_visual;
+	const int outer_tab = panels_root->cur_tab;
 	panels_root->from_visual = core->vmode;
 	{
 		const char *l = rz_config_get(core->config, "scr.layout");
@@ -6224,6 +6289,12 @@ RZ_IPI bool rz_core_visual_panels_root(RzCore *core, RzPanelsRoot *panels_root) 
 	while (rz_pvector_len(&panels_root->tabs) > 0) {
 		__set_root_state(core, DEFAULT);
 		__panels_process(core, rz_pvector_at(&panels_root->tabs, panels_root->cur_tab));
+		if (nested && !__check_root_state(panels_root, ROTATE)) {
+			__set_root_state(core, DEFAULT);
+			panels_root->from_visual = outer_from_visual;
+			panels_root->cur_tab = outer_tab;
+			return true;
+		}
 		if (__check_root_state(panels_root, DEL)) {
 			__del_panels(core);
 		}
@@ -6275,7 +6346,7 @@ void __del_panels(RzCore *core) {
 	RzCoreVisual *visual = core->visual;
 	RzPanelsRoot *panels_root = visual->panels_root;
 	if (rz_pvector_len(&panels_root->tabs) <= 1) {
-		rz_pvector_fini(&panels_root->tabs);
+		rz_pvector_clear(&panels_root->tabs);
 		visual->panels_root->root_state = QUIT;
 		return;
 	}
@@ -6370,6 +6441,7 @@ void __handle_tab_prev(RzCore *core) {
 
 void __handle_tab_name(RzCore *core) {
 	RzCoreVisual *visual = core->visual;
+	free(visual->panels_root->active_tab->name);
 	visual->panels_root->active_tab->name = __show_status_input(core, "tab name: ");
 }
 
@@ -6417,6 +6489,7 @@ void __handle_tab_new_with_cur_panel(RzCore *core) {
 	new_panel->model->funcName = rz_str_dup(cur->model->funcName);
 	__set_cmd_str_cache(core, new_panel, rz_str_dup(cur->model->cmdStrCache));
 	__maximize_panel_size(new_panels);
+	__update_help(core, new_panels);
 
 	visual->panels_root->active_tab = prev;
 	__dismantle_del_panel(visual->panels_root->active_tab, cur, visual->panels_root->active_tab->curnode);
@@ -6476,6 +6549,7 @@ RZ_OWN char *get_word_from_canvas_for_menu(RzCore *core, RzPanelsTab *tab, int x
 	if (!pos) {
 		pos = R;
 	}
+	// the length of the word and of the padding in front of it
 	int i = 0;
 	while (pos > R && strncmp(padding, pos, strlen(padding))) {
 		pos--;
@@ -6485,9 +6559,15 @@ RZ_OWN char *get_word_from_canvas_for_menu(RzCore *core, RzPanelsTab *tab, int x
 		tmp++;
 		i++;
 	}
-	char *ret = rz_str_newlen(pos += strlen(padding), i - strlen(padding));
-	if (!ret) {
-		ret = rz_str_dup(pos);
+	if (rz_str_startswith(pos, padding)) {
+		pos += strlen(padding);
+		i -= strlen(padding);
+	}
+	char *ret = rz_str_newlen(pos, RZ_MAX(i, 0));
+	// the selected entry has a mark instead of the padding
+	const char *mark = ret ? strstr(ret, "> ") : NULL;
+	if (mark) {
+		memmove(ret, mark + 2, strlen(mark + 2) + 1);
 	}
 	free(r);
 	free(R);
@@ -6612,6 +6692,8 @@ repeat:
 	if (__handle_console(core, cur, key)) {
 		goto repeat;
 	}
+	// In the other lists the cursor is a line of the panel
+	const bool cursor_is_offset = core->print->cur_enabled && !__is_abnormal_cursor_type(tab, cur);
 	switch (key) {
 	case 'u':
 		__undo_seek(core);
@@ -6699,7 +6781,7 @@ repeat:
 		__do_panels_refresh(core);
 		break;
 	case 'a':
-		tab->autoUpdate = __show_status_yesno(core, 1, "Auto update On? (Y/n)");
+		tab->autoUpdate = __show_status_yesno(core, 'y', "Auto update On? (Y/n)");
 		break;
 	case 'A': {
 		const int ocur = core->print->cur_enabled;
@@ -6713,7 +6795,7 @@ repeat:
 		__replace_cmd(core, PANEL_TITLE_DISASSEMBLY, PANEL_CMD_DISASSEMBLY);
 		break;
 	case 'j':
-		if (core->print->cur_enabled) {
+		if (cursor_is_offset) {
 			nextOpcode(core);
 		} else {
 			rz_cons_switchbuf(core->cons, false);
@@ -6723,7 +6805,7 @@ repeat:
 		}
 		break;
 	case 'k':
-		if (core->print->cur_enabled) {
+		if (cursor_is_offset) {
 			prevOpcode(core);
 		} else {
 			rz_cons_switchbuf(core->cons, false);
@@ -6733,7 +6815,7 @@ repeat:
 		}
 		break;
 	case 'K':
-		if (core->print->cur_enabled) {
+		if (cursor_is_offset) {
 			for (size_t i = 0; i < 4; i++) {
 				prevOpcode(core);
 			}
@@ -6747,7 +6829,7 @@ repeat:
 		}
 		break;
 	case 'J':
-		if (core->print->cur_enabled) {
+		if (cursor_is_offset) {
 			for (size_t i = 0; i < 4; i++) {
 				nextOpcode(core);
 			}
@@ -6761,7 +6843,7 @@ repeat:
 		}
 		break;
 	case 'H':
-		if (core->print->cur_enabled) {
+		if (cursor_is_offset) {
 			core->print->cur -= 5;
 		} else {
 			rz_cons_switchbuf(core->cons, false);
@@ -6773,7 +6855,7 @@ repeat:
 		}
 		break;
 	case 'L':
-		if (core->print->cur_enabled) {
+		if (cursor_is_offset) {
 			core->print->cur += 5;
 		} else {
 			rz_cons_switchbuf(core->cons, false);
@@ -6860,7 +6942,7 @@ repeat:
 		}
 	} break;
 	case 'h':
-		if (core->print->cur_enabled) {
+		if (cursor_is_offset) {
 			core->print->cur--;
 		} else {
 			rz_cons_switchbuf(core->cons, false);
@@ -6870,7 +6952,7 @@ repeat:
 		}
 		break;
 	case 'l':
-		if (core->print->cur_enabled) {
+		if (cursor_is_offset) {
 			core->print->cur++;
 		} else {
 			rz_cons_switchbuf(core->cons, false);
