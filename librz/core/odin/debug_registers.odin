@@ -225,6 +225,9 @@ rz_debug_drx_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) ->
 // drx-
 @(export)
 rz_debug_drx_unset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
+	if !util.precondition(argc > 1) {
+		return .Wrong_Args
+	}
 	debug.rz_debug_reg_sync(core.dbg, c.int(regs.Register_Type.Drx), 0)
 	debug.rz_debug_drx_unset(core.dbg, int_argument(core, argv[1]))
 	debug.rz_debug_reg_sync(core.dbg, c.int(regs.Register_Type.Drx), 1)

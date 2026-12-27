@@ -43,6 +43,9 @@ add_traced_call :: proc "contextless" (trace: ^Call_Trace, addr: u64) {
 	node := (^Trace_Node)(util.ht_up_find(dbg.tracenodes, addr, nil))
 	if node == nil {
 		node = (^Trace_Node)(util.calloc(1, size_of(Trace_Node)))
+		if node == nil {
+			return
+		}
 		node.addr = addr
 		util.ht_up_insert(dbg.tracenodes, addr, node)
 	}

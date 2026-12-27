@@ -201,6 +201,9 @@ rz_cmd_debug_list_bp_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
+	if !util.precondition(state != nil && core.dbg != nil && core.dbg.bp != nil) {
+		return .Error
+	}
 	rz_cmd_state_output_array_start(state)
 	rz_cmd_state_output_set_columnsf(
 		state,
