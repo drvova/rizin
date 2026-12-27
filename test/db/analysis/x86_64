@@ -1009,6 +1009,7 @@ EXPECT=<<EOF
 |      ||   0x00003cb4      sub   eax, 0x01
 |     ,===< 0x00003cb7      jz    0x3cbe
 |     |||   ; CODE XREFS from main @ 0x58bc, 0x58d2
+|     |||   ;-- case 4:                                                ; from 0x58d2
 |     |||   ;-- default:                                               ; from 0x58d2
 |     |||   0x00003cb9      call  sym.imp.abort                        ; void abort(void)
 |     |||   ; CODE XREF from main @ 0x3cb7
@@ -1056,6 +1057,7 @@ EXPECT=<<EOF
 |    | |    0x00003cb4      sub   eax, 0x01
 |  ,======< 0x00003cb7      jz    0x3cbe
 |  | | |    ; CODE XREFS from main @ 0x58bc, 0x58d2
+|  | | |    ;-- case 4:                                                ; from 0x58d2
 |  | | |    ;-- default:                                               ; from 0x58d2
 |  | | |    0x00003cb9      call  sym.imp.abort                        ; void abort(void)
 |  | | |    ; CODE XREF from main @ 0x3cb7
@@ -1102,6 +1104,7 @@ EXPECT=<<EOF
 |    | |    0x00003cb4      sub   eax, 0x01
 |  ,======< 0x00003cb7      jz    0x3cbe
 |  | | |    ; CODE XREFS from main @ 0x58bc, 0x58d2
+|  | | |    ;-- case 4:                                                ; from 0x58d2
 |  | | |    ;-- default:                                               ; from 0x58d2
 |  | | |    0x00003cb9      call  sym.imp.abort                        ; void abort(void)
 |  | | |    ; CODE XREF from main @ 0x3cb7

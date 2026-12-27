@@ -139,6 +139,8 @@ afbet 0x00401125 test
 pd 1 @@f:case*~case
 EOF
 EXPECT=<<EOF
+| ;-- case 0:                                                          ; from 0x401125
+| ;-- case 0:                                                          ; from 0x401125
 | ;-- case a:                                                          ; from 0x401125
 | ;-- case b:                                                          ; from 0x401125
 | ;-- case c:                                                          ; from 0x401125

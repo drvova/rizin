@@ -739,3 +739,252 @@ EXPECT=<<EOF
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=pd labels of two switches and other flags at the same address
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+f+ case.0x10.1 1 @ 4
+f+ case.0x10.2 1 @ 4
+f+ case.0x10.3 1 @ 4
+f+ case.0x10.5 1 @ 4
+f+ case.0x20.6 1 @ 4
+f+ case.default.0x20 1 @ 4
+f+ sym.x 1 @ 4
+f+ case.default 1 @ 4
+pd 1 @ 4
+e asm.flags.inline=true
+pd 1 @ 4
+EOF
+EXPECT=<<EOF
+            ;-- case 1...3:                                            ; from 0x10
+            ;-- case 5:                                                ; from 0x10
+            ;-- case 6:                                                ; from 0x20
+            ;-- default:                                               ; from 0x20
+            ;-- sym.x:
+            ;-- case.default:
+            0x00000004      add   byte [rax], al
+            ;-- case 1...3:                                            ; from 0x10
+            ;-- case 5:                                                ; from 0x10
+            ;-- case 6:                                                ; from 0x20
+            ;-- default:                                               ; from 0x20, sym.x, case.default
+            0x00000004      add   byte [rax], al
+EOF
+RUN
+
+NAME=pd asm.flags.limit ends its line
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+f+ a 1 @ 4
+f+ b 1 @ 4
+f+ c 1 @ 4
+e asm.flags.limit=2
+pd 1 @ 4
+EOF
+EXPECT=<<EOF
+            ;-- a:
+            ;-- b:
+            ...
+            0x00000004      add   byte [rax], al
+EOF
+RUN
+
+NAME=pd emu.ssa numbers the first write of every register alike
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.emu=true
+e emu.ssa=true
+wx b841000000b942000000b843000000
+pd 3
+EOF
+EXPECT=<<EOF
+            0x00000000      mov   eax, 0x41                            ; 'A' >rax_1
+            0x00000005      mov   ecx, 0x42                            ; 'B' >rcx_1
+            0x0000000a      mov   eax, 0x43                            ; 'C' >rax_2
+EOF
+RUN
+
+NAME=pd global variable of an unknown type and comment of a global variable
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 90909090c3
+avga gvc "struct foo" @ 4
+avga gvi int @ 6
+CC hello @ 6
+pd 7
+EOF
+EXPECT=<<EOF
+            0x00000000      nop
+            0x00000001      nop
+            0x00000002      nop
+            0x00000003      nop
+            ;-- gvc:
+            0x00000004      ret
+            0x00000005  ~   add   byte [rax], al
+            ; hello
+(int gvi)
+0x00000006 : int = 0 [LE]
+EOF
+RUN
+
+NAME=pd asm.nodup does not move comments
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 9090c3
+CC hello @ 1
+e asm.nodup=true
+pd 3
+EOF
+EXPECT=<<EOF
+            0x00000000      nop
+...dup (1)
+            0x00000002      ret
+EOF
+RUN
+
+NAME=pd Cd 8 with binary immbase
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 0123456789abcdef
+Cd 8
+ahi 1
+pd 1
+EOF
+EXPECT=<<EOF
+            0x00000000      .int64 0000000100100011010001010110011110001001101010111100110111101111b
+EOF
+RUN
+
+NAME=pd asm.nbytes with 64 columns of padding
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 90
+e asm.bytes=true
+e asm.nbytes=32
+pd 1
+f a 1 @ 4
+e asm.flags.inbytes=true
+e asm.nbytes=33
+pd 1 @ 4
+EOF
+EXPECT=<<EOF
+            0x00000000      90                                                                 nop
+            0x00000004                                                                      a:  add   byte [rax], al
+EOF
+RUN
+
+NAME=pd asm.emu without a program counter
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=null
+e asm.emu=true
+pd 2
+EOF
+EXPECT=<<EOF
+            0x00000000      invalid
+            0x00000001      invalid
+EOF
+RUN
+
+NAME=pdq data larger than the buffer
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+Cd 0xffffffff @ 4
+pdq 1 @ 4
+EOF
+EXPECT=<<EOF
+0x00000004 hex length=256 delta=0
+0x00000004  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000014  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000024  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000034  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000044  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000054  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000064  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000074  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000084  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x00000094  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x000000a4  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x000000b4  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x000000c4  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x000000d4  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x000000e4  0000 0000 0000 0000 0000 0000 0000 0000  ................
+0x000000f4  0000 0000 0000 0000 0000 0000 0000 0000  ................
+EOF
+RUN
+
+NAME=pi asm.esil with an empty expression in color
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.esil=true
+e scr.color=1
+wx f4
+pi 1
+EOF
+EXPECT=<<EOF
+
+EOF
+RUN
+
+NAME=pi size hint larger than the buffer
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+ahs 0x7fffffff @ 6
+pi 3 @ 4
+EOF
+EXPECT=<<EOF
+add byte [rax], al
+add byte [rax], al
+EOF
+RUN
+
+NAME=pdf asm.var.fold with variables in registers
+FILE=bins/elf/analysis/hello-linux-x86_64
+CMDS=<<EOF
+aa
+s main
+afvr r12 ra int
+afvr r13 rb int
+afvr r14 rc int
+e asm.var.fold=group
+pdf~var
+e asm.var.fold=hide
+pdf~var
+EOF
+EXPECT=<<EOF
+| ; var int [ra @ r12; rb @ r13; rc @ r14]
+| ; var int [ra @ r12; rb @ r13 ...]
+EOF
+RUN
+
+NAME=afv=j with a long variable name
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+aaa
+s main
+afvn a_very_long_variable_name_which_does_not_fit_into_the_small_buffer var_7ch
+afv=j
+EOF
+EXPECT=<<EOF
+[{"name":"a_very_long_variable_name_which_does_not_fit_into_the_small_buffer","reads":[{"addr":134514039,"disasm":"lea eax, dword [a_very_long_variable_name_which_does_not_fit_into_the_small_buffer]"},{"addr":134514058,"disasm":"lea eax, dword [a_very_long_variable_name_which_does_not_fit_into_the_small_buffer]"}],"writes":[]},{"name":"var_88h","reads":[],"writes":[{"addr":134514042,"disasm":"mov dword [var_88h], eax"}]}]
+EOF
+RUN

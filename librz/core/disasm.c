@@ -945,6 +945,7 @@ static void ds_free(RzDisasmState *ds) {
 	sdb_free(ds->ssa);
 	ht_sp_free(ds->debuginfo.cache.items);
 	free(ds->comment);
+	free(ds->prev_ins);
 	free(ds->line);
 	free(ds->line_col);
 	free(ds->refline);
@@ -972,7 +973,10 @@ static void ds_highlight_word(RzDisasmState *ds, char *word, char *color) {
 	char *source = ds->opstr ? ds->opstr : rz_asm_op_get_asm(&ds->asmop);
 	const char *color_reset = line_highlighted(ds) ? COLOR(ds, linehl) : Color_RESET_BG;
 	char *asm_str = rz_str_highlight(source, word, color, color_reset);
-	ds->opstr = asm_str ? asm_str : source;
+	if (asm_str) {
+		free(ds->opstr);
+		ds->opstr = asm_str;
+	}
 }
 
 static void __replaceImports(RzDisasmState *ds) {
@@ -1271,9 +1275,14 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 		char **wc_array = rz_str_argv(wcdata, &argc);
 		for (i = 0; i < argc; i++) {
 			bgcolor = strchr(wc_array[i], '\x1b');
-			word = rz_str_newlen(wc_array[i], bgcolor - wc_array[i]);
+			if (!bgcolor) {
+				continue;
+			}
+			word = rz_str_ndup(wc_array[i], bgcolor - wc_array[i]);
 			ds_highlight_word(ds, word, bgcolor);
+			free(word);
 		}
+		rz_str_argv_free(wc_array);
 	}
 }
 
@@ -1437,7 +1446,7 @@ static void ds_show_refs(RzDisasmState *ds) {
 		}
 		if (xref->type & RZ_ANALYSIS_XREF_TYPE_CALL) {
 			RzAnalysisOp aop = { 0 };
-			ut8 buf[12];
+			ut8 buf[12] = { 0 };
 			rz_io_read_at_mapped(ds->core->io, xref->from, buf, sizeof(buf));
 			rz_analysis_op(ds->core->analysis, &aop, xref->from, buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_BASIC);
 			if ((aop.type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_UCALL) {
@@ -1449,6 +1458,7 @@ static void ds_show_refs(RzDisasmState *ds) {
 					ds_comment(ds, true, "; 0x%" PFMT64x, xref->to);
 				}
 			}
+			rz_analysis_op_fini(&aop);
 		}
 		ds_print_color_reset(ds);
 	}
@@ -1986,6 +1996,12 @@ static void printVarSummary(RzDisasmState *ds, RzList /*<RzAnalysisVar *>*/ *lis
 	ds_newline(ds);
 }
 
+// Only the location of these fits in the folded line
+static bool is_foldable_var(RzAnalysisVar *var) {
+	return !rz_analysis_var_is_arg(var) &&
+		(var->storage.type == RZ_ANALYSIS_VAR_STORAGE_STACK || var->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG);
+}
+
 /**
  * \brief Fold same-typed variables, set by asm.var.fold
  * \return the steps that original iter needs to go forward
@@ -1994,7 +2010,7 @@ static ut32 fold_variables(RzCore *core, RzDisasmState *ds, RzListIter /*<RzAnal
 	rz_return_val_if_fail(iter, 0);
 	ut32 iter_mov = 0;
 	RzAnalysisVar *var = rz_list_val(iter);
-	if (!strcmp(ds->fold_var, "none") || rz_analysis_var_is_arg(var)) {
+	if (!strcmp(ds->fold_var, "none") || !is_foldable_var(var)) {
 		return iter_mov;
 	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(ds->core->analysis);
@@ -2010,7 +2026,7 @@ static ut32 fold_variables(RzCore *core, RzDisasmState *ds, RzListIter /*<RzAnal
 		if (!temp_vartype) {
 			break;
 		}
-		if (strcmp(temp_vartype, vartype) || rz_analysis_var_is_arg(temp_var)) {
+		if (strcmp(temp_vartype, vartype) || !is_foldable_var(temp_var)) {
 			free(temp_vartype);
 			break;
 		}
@@ -2032,9 +2048,13 @@ static ut32 fold_variables(RzCore *core, RzDisasmState *ds, RzListIter /*<RzAnal
 	while (iter_mov < group_num) {
 		rz_break_if_fail(iter);
 		RzAnalysisVar *temp_var = rz_list_val(iter);
-		const RzStackAddr off = temp_var->storage.stack_off;
-		const char sign = off >= 0 ? '+' : '-';
-		rz_strbuf_appendf(sb, "%s @ stack %c 0x%" PFMT64x "; ", temp_var->name, sign, RZ_ABS(off));
+		if (temp_var->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG) {
+			rz_strbuf_appendf(sb, "%s @ %s; ", temp_var->name, temp_var->storage.reg);
+		} else {
+			const RzStackAddr off = temp_var->storage.stack_off;
+			const char sign = off >= 0 ? '+' : '-';
+			rz_strbuf_appendf(sb, "%s @ stack %c 0x%" PFMT64x "; ", temp_var->name, sign, RZ_ABS(off));
+		}
 		iter_mov++;
 		iter = rz_list_next(iter);
 	}
@@ -2355,6 +2375,8 @@ static void ds_show_comments_right(RzDisasmState *ds) {
 	RzCore *core = ds->core;
 	/* show comment at right? */
 	int scr = ds->show_comment_right;
+	// The comment of an address whose line was skipped must not show at the next one
+	RZ_FREE(ds->comment);
 	if (!ds->show_comments && !ds->show_usercomments) {
 		return;
 	}
@@ -2466,30 +2488,97 @@ static inline bool is_flag_overlapped(RzFlagItem *flag, RzAnalysisFunction *f) {
 	return f->addr == flag->offset && name_overlapped;
 }
 
-#define printPre (outline || !*comma)
+typedef struct {
+	ut64 switch_addr;
+	char from[64]; ///< switch_addr as it is written in the name of the flag
+	bool is_default;
+	int value;
+} CaseLabel;
+
+/**
+ * \brief Splits the name of a switch label, case.<switch address>.<value> or case.default.<switch address>
+ */
+static bool parse_case_label(RzCore *core, const RzFlagItem *flag, RZ_OUT CaseLabel *label) {
+	if (!flag->realname || !rz_str_startswith(flag->name, "case.")) {
+		return false;
+	}
+	const char *rest = flag->name + strlen("case.");
+	label->value = 0;
+	label->is_default = rz_str_startswith(rest, "default.");
+	if (label->is_default) {
+		rz_str_ncpy(label->from, rest + strlen("default."), sizeof(label->from));
+	} else if (sscanf(rest, "%63[^.].%d", label->from, &label->value) != 2) {
+		return false;
+	}
+	label->switch_addr = rz_num_math(core->num, label->from);
+	return true;
+}
+
+/**
+ * \brief Whether the label \p next extends the range of cases from \p first up to \p last
+ */
+static bool case_label_continues(const CaseLabel *first, int last, const CaseLabel *next) {
+	return !first->is_default && !next->is_default && first->switch_addr == next->switch_addr &&
+		(next->value == last || next->value - 1 == last);
+}
+
+static const char *switch_enum_type(RzCore *core, ut64 switch_addr) {
+	const char *name = NULL;
+	RzList *blocks = rz_analysis_get_blocks_in(core->analysis, switch_addr);
+	RzListIter *it;
+	RzAnalysisBlock *block;
+	rz_list_foreach (blocks, it, block) {
+		if (block->switch_op && block->switch_op->addr == switch_addr) {
+			if (block->switch_op->enum_type) {
+				name = rz_type_identifier(block->switch_op->enum_type);
+			}
+			break;
+		}
+	}
+	rz_list_free(blocks);
+	return name;
+}
+
+static void ds_print_case_value(RzDisasmState *ds, const char *enum_type, int value, const char *tail) {
+	RzTypeDB *typedb = rz_analysis_get_type_db(ds->core->analysis);
+	const char *name = enum_type ? rz_type_db_enum_member_by_val(typedb, enum_type, value) : NULL;
+	if (name) {
+		rz_cons_printf(ds->core->cons, "%s%s", name, tail);
+	} else {
+		rz_cons_printf(ds->core->cons, "%d%s", value, tail);
+	}
+}
+
+static void ds_print_case_label(RzDisasmState *ds, const CaseLabel *label, int last) {
+	RzCons *cons = ds->core->cons;
+	if (label->is_default) {
+		rz_cons_print(cons, FLAG_PREFIX "default:");
+	} else {
+		const char *enum_type = switch_enum_type(ds->core, label->switch_addr);
+		rz_cons_print(cons, FLAG_PREFIX "case ");
+		if (last != label->value) {
+			ds_print_case_value(ds, enum_type, label->value, "...");
+		}
+		ds_print_case_value(ds, enum_type, last, ":");
+	}
+	ds_align_comment(ds);
+	rz_cons_printf(cons, "%s; from %s", COLOR(ds, comment), label->from);
+}
+
 static void ds_show_flags(RzDisasmState *ds, bool overlapped) {
-	// const char *beginch;
 	RzFlagItem *flag;
 	RzListIter *iter;
-	RzAnalysisFunction *f = NULL;
 	if (!ds->show_flags) {
 		return;
 	}
 	RzCore *core = ds->core;
-	char addr[64];
-	ut64 switch_addr = UT64_MAX;
-	int case_start = -1, case_prev = 0, case_current = 0;
-	f = rz_analysis_get_function_at(ds->core->analysis, ds->at);
-	RzTypeDB *typedb = rz_analysis_get_type_db(ds->core->analysis);
+	RzAnalysisFunction *f = rz_analysis_get_function_at(core->analysis, ds->at);
 	const RzList *flaglist = rz_flag_get_list(core->flags, ds->at);
 	RzList *uniqlist = flaglist ? rz_list_uniq(flaglist, flagCmp, NULL) : NULL;
 	int count = 0;
-	bool outline = !ds->flags_inline;
-	const char *comma = "";
-	bool docolon = true;
 	int nth = 0;
-	RzAnalysisBlock *switch_block = NULL;
-	const char *switch_enum_name = NULL;
+	bool line_open = false; // the current line has flags and gets more of them
+	bool docolon = true;
 	rz_list_foreach (uniqlist, iter, flag) {
 		if (!overlapped && f && is_flag_overlapped(flag, f)) {
 			// do not show non-overlapped flags that have the same name as the function
@@ -2497,56 +2586,49 @@ static void ds_show_flags(RzDisasmState *ds, bool overlapped) {
 		}
 		bool no_fcn_lines = (!overlapped && f && f->addr == flag->offset);
 		if (ds->maxflags && count >= ds->maxflags) {
-			if (printPre) {
+			if (!line_open) {
 				ds_pre_xrefs(ds, no_fcn_lines);
 			}
 			rz_cons_printf(core->cons, "...");
+			if (!line_open) {
+				ds_newline(ds);
+			}
 			break;
 		}
 		count++;
-		if (!strncmp(flag->name, "case.", 5)) {
-			sscanf(flag->name + 5, "%63[^.].%d", addr, &case_current);
-			ut64 saddr = rz_num_math(core->num, addr);
-			bool switch_addr_changed = switch_addr != saddr;
-			if (case_start == -1 || switch_addr_changed) {
-				switch_addr = saddr;
-				case_prev = case_current;
-				case_start = case_current;
-				if (iter != uniqlist->tail) {
-					continue;
-				}
-			}
-			if ((case_current == case_prev + 1 || case_current == case_prev) && !switch_addr_changed) {
-				// We're still inside a range, continue extending the range boundary until we reach the
-				// end of the label list or a default label
-				case_prev = case_current;
-				bool next_is_default = false;
-				if (iter != uniqlist->tail) {
-					RzFlagItem *next_flag = rz_list_next(iter)->val;
-					next_is_default = !strncmp(next_flag->name + 5, "default", 7);
-				}
-				if (iter != uniqlist->tail && !next_is_default) {
-					continue;
-				}
-			} else if (!switch_addr_changed && iter == uniqlist->tail) {
-				// Iterate last index for a second time, otherwise the index will not get displayed
-				iter = rz_list_prev(iter);
+		CaseLabel label;
+		const bool is_case = parse_case_label(core, flag, &label);
+		int last_case = 0;
+		if (is_case) {
+			// Consecutive cases share a label
+			last_case = label.value;
+			CaseLabel next;
+			RzListIter *it = rz_list_next(iter);
+			while (it && parse_case_label(core, rz_list_val(it), &next) && case_label_continues(&label, last_case, &next)) {
+				last_case = next.value;
+				iter = it;
+				flag = rz_list_val(it);
+				it = rz_list_next(it);
 			}
 		}
-		if (printPre) {
-			ds_begin_line(ds);
-		}
-
-		bool fake_flag_marks = (!ds->show_offset && ds->show_marks);
-		if (printPre) {
-			if (ds->show_flgoff) {
-				ds_pre_line(ds);
-				ds_print_offset(ds);
-				if (!fake_flag_marks) {
-					rz_cons_printf(core->cons, " ");
+		if (line_open && is_case) {
+			__preline_flag(ds, flag);
+		} else {
+			if (line_open && !ds->flags_inline) {
+				ds_newline(ds);
+				line_open = false;
+			}
+			if (!line_open) {
+				ds_begin_line(ds);
+				if (ds->show_flgoff) {
+					ds_pre_line(ds);
+					ds_print_offset(ds);
+					if (ds->show_offset || !ds->show_marks) {
+						rz_cons_printf(core->cons, " ");
+					}
+				} else {
+					ds_pre_xrefs(ds, no_fcn_lines);
 				}
-			} else {
-				ds_pre_xrefs(ds, no_fcn_lines);
 			}
 		}
 
@@ -2566,110 +2648,49 @@ static void ds_show_flags(RzDisasmState *ds, bool overlapped) {
 			}
 		}
 
-		if (flag->realname) {
-			if (!strncmp(flag->name, "switch.", 7)) {
-				rz_cons_printf(core->cons, FLAG_PREFIX "switch");
-			} else if (!strncmp(flag->name, "case.", 5)) {
-				if (nth > 0) {
-					__preline_flag(ds, flag);
-				}
-				if (!switch_block || switch_block->switch_op->addr != switch_addr) {
-					switch_enum_name = NULL;
-					switch_block = NULL;
-					RzList *blocks = rz_analysis_get_blocks_in(core->analysis, switch_addr);
-					RzListIter *it;
-					RzAnalysisBlock *block;
-					rz_list_foreach (blocks, it, block) {
-						if (block->switch_op && block->switch_op->addr == switch_addr) {
-							switch_block = block;
-							if (block->switch_op->enum_type) {
-								switch_enum_name = rz_type_identifier(block->switch_op->enum_type);
-							}
-							break;
-						}
-					}
-					rz_list_free(blocks);
-				}
-				if (!strncmp(flag->name + 5, "default", 7)) {
-					rz_cons_printf(core->cons, FLAG_PREFIX "default:"); // %s:", flag->name);
-					rz_str_ncpy(addr, flag->name + 5 + strlen("default."), sizeof(addr));
-					nth = 0;
-				} else {
-					const char *case_prev_name = NULL;
-					if (switch_enum_name) {
-						case_prev_name = rz_type_db_enum_member_by_val(typedb, switch_enum_name, case_prev);
-					}
-					rz_cons_printf(core->cons, FLAG_PREFIX "case ");
-					if (case_prev != case_start) {
-						const char *case_start_name = NULL;
-						if (switch_enum_name) {
-							case_start_name = rz_type_db_enum_member_by_val(typedb, switch_enum_name, case_start);
-						}
-						if (case_start_name) {
-							rz_cons_printf(core->cons, "%s...", case_start_name);
-						} else {
-							rz_cons_printf(core->cons, "%d...", case_start);
-						}
-						if (case_prev_name) {
-							rz_cons_printf(core->cons, "%s:", case_prev_name);
-						} else {
-							rz_cons_printf(core->cons, "%d:", case_prev);
-						}
-						if (iter != uniqlist->head && iter != uniqlist->tail && case_current != case_prev) {
-							iter = rz_list_prev(iter);
-						}
-						case_start = case_current;
-					} else {
-						if (!case_prev_name) {
-							rz_cons_printf(core->cons, "%d:", case_prev);
-						} else {
-							rz_cons_printf(core->cons, "%s:", case_prev_name);
-						}
-						case_start = case_current;
-					}
-				}
-				case_prev = case_current;
-				ds_align_comment(ds);
-				rz_cons_printf(core->cons, "%s; from %s", COLOR(ds, comment), addr);
-				outline = false;
-				docolon = false;
-			} else {
-				char *name = rz_str_dup(flag->realname ? flag->realname : flag->name);
-				if (name) {
-					rz_str_ansi_filter(name, NULL, NULL, -1);
-					if (!ds->flags_inline || nth == 0) {
-						rz_cons_printf(core->cons, FLAG_PREFIX);
-						if (overlapped) {
-							rz_cons_printf(core->cons, "%s(0x%08" PFMT64x ")%s ", COLOR(ds, offset), ds->at,
-								ds->show_color ? (hasColor ? color : COLOR(ds, flag)) : "");
-						}
-					}
-					if (outline) {
-						rz_cons_printf(core->cons, "%s:", name);
-					} else {
-						rz_cons_printf(core->cons, "%s%s", comma, flag->name);
-					}
-					RZ_FREE(name);
-				}
-			}
-		} else {
-			if (outline) {
-				rz_cons_printf(core->cons, FLAG_PREFIX "%s", flag->name);
-			} else {
+		const char *comma = line_open ? ", " : "";
+		bool ends_line = !ds->flags_inline;
+		if (!flag->realname) {
+			if (ds->flags_inline) {
 				rz_cons_printf(core->cons, "%s%s", comma, flag->name);
+			} else {
+				rz_cons_printf(core->cons, FLAG_PREFIX "%s", flag->name);
+			}
+		} else if (rz_str_startswith(flag->name, "switch.")) {
+			rz_cons_printf(core->cons, FLAG_PREFIX "switch");
+		} else if (is_case) {
+			ds_print_case_label(ds, &label, last_case);
+			ends_line = false;
+			docolon = false;
+		} else {
+			char *name = rz_str_dup(flag->realname);
+			if (name) {
+				rz_str_ansi_filter(name, NULL, NULL, -1);
+				if (!ds->flags_inline || nth == 0) {
+					rz_cons_printf(core->cons, FLAG_PREFIX);
+					if (overlapped) {
+						rz_cons_printf(core->cons, "%s(0x%08" PFMT64x ")%s ", COLOR(ds, offset), ds->at,
+							ds->show_color ? (hasColor ? color : COLOR(ds, flag)) : "");
+					}
+				}
+				if (ds->flags_inline) {
+					rz_cons_printf(core->cons, "%s%s", comma, flag->name);
+				} else {
+					rz_cons_printf(core->cons, "%s:", name);
+				}
+				free(name);
 			}
 		}
 		ds_print_color_reset(ds);
-		if (outline) {
+		if (ends_line) {
 			ds_newline(ds);
-		} else {
-			comma = ", ";
 		}
+		line_open = !ends_line;
 		free(color);
 		nth++;
 	}
-	if (!outline && *comma) {
-		if (nth > 0 && docolon) {
+	if (line_open) {
+		if (docolon) {
 			rz_cons_printf(core->cons, ":");
 		}
 		ds_newline(ds);
@@ -3207,7 +3228,7 @@ static void ds_adistrick_comments(RzDisasmState *ds) {
 static bool ds_print_data_type(RzDisasmState *ds, const ut8 *buf, int ib, int size) {
 	RzCore *core = ds->core;
 	const char *type = NULL;
-	char msg[64];
+	char msg[64 + 1];
 	const int isSigned = (ib == 1 || ib == 8 || ib == 10) ? 1 : 0;
 	switch (size) {
 	case 1: type = isSigned ? ".char" : ".byte"; break;
@@ -3568,7 +3589,7 @@ static void ds_cdiv_optimization(RzDisasmState *ds) {
 
 static void ds_print_show_bytes(RzDisasmState *ds) {
 	RzCore *core = ds->core;
-	char *nstr, *str = NULL, pad[64];
+	char *nstr, *str = NULL, pad[64 + 1];
 	char *flagstr = NULL;
 	int oldFlags = core->print->flags;
 	char extra[128];
@@ -3591,7 +3612,7 @@ static void ds_print_show_bytes(RzDisasmState *ds) {
 			if (k < 0) {
 				str[ds->nb - 1] = '\0';
 			}
-			if (k > sizeof(pad)) {
+			if (k >= sizeof(pad)) {
 				k = 0;
 			}
 			for (j = 0; j < k; j++) {
@@ -3605,7 +3626,7 @@ static void ds_print_show_bytes(RzDisasmState *ds) {
 	} else {
 		if (ds->show_flag_in_bytes) {
 			k = ds->nb - 1;
-			if (k < 0 || k > sizeof(pad)) {
+			if (k < 0 || k >= sizeof(pad)) {
 				k = 0;
 			}
 			for (j = 0; j < k; j++) {
@@ -3631,7 +3652,7 @@ static void ds_print_show_bytes(RzDisasmState *ds) {
 			}
 			if (k > 0) {
 				// setting to sizeof screw up the disasm
-				if (k > sizeof(pad)) {
+				if (k >= sizeof(pad)) {
 					k = 18;
 				}
 				for (j = 0; j < k; j++) {
@@ -4628,6 +4649,9 @@ static char *ssa_get(RzAnalysisEsil *esil, const char *reg) {
 
 static void ssa_set(RzAnalysisEsil *esil, const char *reg) {
 	RzDisasmState *ds = esil->user;
+	if (!ds->ssa) {
+		ds->ssa = sdb_new0();
+	}
 	(void)sdb_num_inc(ds->ssa, reg, 1);
 }
 
@@ -5002,7 +5026,10 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 		ds_print_esil_analysis_init(ds);
 		esil = rz_analysis_get_esil(core->analysis);
 	}
-	if (!ds->show_emu) {
+	if (esil) {
+		hook_mem_write = esil->cb.hook_mem_write;
+	}
+	if (!ds->show_emu || !esil) {
 		goto beach;
 	}
 	if (!can_emulate_metadata(core, at)) {
@@ -5016,7 +5043,6 @@ static void ds_print_esil_analysis(RzDisasmState *ds) {
 		esil->cb.user = ds;
 		esil->cb.hook_reg_write = myregwrite;
 		esil->cb.hook_reg_read = myregread;
-		hook_mem_write = esil->cb.hook_mem_write;
 	}
 	if (ds->show_emu_stack) {
 		esil->cb.hook_mem_write = mymemwrite2;
@@ -5672,32 +5698,38 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 			continue;
 		}
 		ds->fcn = fcnIn(ds, ds->at, RZ_ANALYSIS_FCN_TYPE_NULL);
-		ds_show_comments_right(ds);
 		RzAnalysisVarGlobal *gv = rz_analysis_var_global_get_byaddr_at(core->analysis, ds->addr + idx);
-		if (gv) {
-			RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
-			char *fmt = rz_type_as_format_pair(typedb, gv->type);
-			const char *typename = rz_type_identifier(gv->type);
-			if (fmt && typename) {
-				rz_cons_printf(core->cons, "(%s %s)\n", typename, gv->name);
-				char *r = rz_core_print_format(core, fmt, RZ_PRINT_MUSTSEE, ds->addr + idx);
-				rz_cons_print(core->cons, r);
-				free(r);
-				const ut32 type_bitsize = rz_type_db_get_bitsize(typedb, gv->type);
-				// always round up when calculating byte_size from bit_size of types
-				// could be struct with a bitfield entry
-				inc = (type_bitsize >> 3) + (!!(type_bitsize & 0x7));
-				free(fmt);
-				rz_analysis_op_fini(&ds->analysis_op);
-				continue;
-			}
-		} else {
-			ret = ds_disassemble(ds, bytes, available);
-			if (ret == -31337) {
-				inc = ds->oplen;
-				rz_analysis_op_fini(&ds->analysis_op);
-				continue;
-			}
+		RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+		char *gv_fmt = gv ? rz_type_as_format_pair(typedb, gv->type) : NULL;
+		const char *gv_type = gv ? rz_type_identifier(gv->type) : NULL;
+		if (gv_fmt && gv_type) {
+			// The value can take several lines, so the comment is always above it
+			const bool comment_right = ds->show_comment_right;
+			const int comment_right_default = ds->show_comment_right_default;
+			ds->show_comment_right = false;
+			ds->show_comment_right_default = false;
+			ds_show_comments_right(ds);
+			ds->show_comment_right = comment_right;
+			ds->show_comment_right_default = comment_right_default;
+			rz_cons_printf(core->cons, "(%s %s)\n", gv_type, gv->name);
+			char *r = rz_core_print_format(core, gv_fmt, RZ_PRINT_MUSTSEE, ds->addr + idx);
+			rz_cons_print(core->cons, r);
+			free(r);
+			const ut32 type_bitsize = rz_type_db_get_bitsize(typedb, gv->type);
+			// always round up when calculating byte_size from bit_size of types
+			// could be struct with a bitfield entry
+			inc = (type_bitsize >> 3) + (!!(type_bitsize & 0x7));
+			free(gv_fmt);
+			rz_analysis_op_fini(&ds->analysis_op);
+			continue;
+		}
+		free(gv_fmt);
+		ds_show_comments_right(ds);
+		ret = ds_disassemble(ds, bytes, available);
+		if (ret == -31337) {
+			inc = ds->oplen;
+			rz_analysis_op_fini(&ds->analysis_op);
+			continue;
 		}
 		ds_atabs_option(ds);
 		if (ds->analysis_op.addr != ds->at) {
@@ -6001,7 +6033,7 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 	rz_return_val_if_fail(core && (nb_bytes || nb_opcodes), 0);
 
 	RzDisasmState *ds = NULL;
-	int i, j, ret, len = 0;
+	int i, j, ret;
 	char *tmpopstr;
 	bool hasanalysis = false;
 	bool alloc_buf = !buf;
@@ -6034,11 +6066,13 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 		if (!buf) {
 			RZ_LOG_ERROR("Failed to alloc memory.\n");
 			ds_free(ds);
+			rz_reg_arena_pop(rreg);
 			return 0;
 		}
 		if (rz_io_nread_at(core->io, address, buf, RZ_ABS(nb_bytes) + 1) == -1) {
 			RZ_LOG_ERROR("Failed to read from 0x%" PFMT64x ".\n", address);
 			ds_free(ds);
+			rz_reg_arena_pop(rreg);
 			free(buf);
 			return 0;
 		}
@@ -6047,7 +6081,7 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	// build ranges to map addr with bits
 	j = 0;
-	for (i = 0; rz_disasm_check_end(nb_opcodes, j, nb_bytes, i); i += ret, j++) {
+	for (i = 0; rz_disasm_check_end(nb_opcodes, j, nb_bytes, i); i += RZ_MIN(ret, nb_bytes - i), j++) {
 		ds->at = address + i;
 		ds->vat = rz_core_pava(core, ds->at);
 		int len = nb_bytes - i;
@@ -6082,6 +6116,10 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 			rz_analysis_op(core->analysis, &ds->analysis_op, ds->at, buf + i, len, RZ_ANALYSIS_OP_MASK_ALL);
 			hasanalysis = true;
 		}
+		/* fix infinite loop */
+		if (ret < 1) {
+			ret = 1;
+		}
 		if (ds_must_strip(ds)) {
 			continue;
 		}
@@ -6092,11 +6130,6 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 			ds->analysis_op.size = ret;
 			ds->asmop.size = ret;
 		}
-		/* fix infinite loop */
-		if (ret < 1) {
-			ret = 1;
-		}
-		len += RZ_MAX(0, ret);
 		if (ds->hint && ds->hint->opcode) {
 			free(ds->opstr);
 			ds->opstr = rz_str_dup(ds->hint->opcode);
@@ -6159,12 +6192,12 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 		}
 		if (ds->asm_instr) {
 			if (ds->show_color) {
-				rz_cons_printf(ds->core->cons, "%s\n", ds->opstr);
+				rz_cons_printf(ds->core->cons, "%s\n", rz_str_get(ds->opstr));
 			} else {
-				rz_cons_println(ds->core->cons, ds->opstr);
+				rz_cons_println(ds->core->cons, rz_str_get(ds->opstr));
 			}
-			RZ_FREE(ds->opstr);
 		}
+		RZ_FREE(ds->opstr);
 		if (ds->hint) {
 			rz_analysis_hint_free(ds->hint);
 			ds->hint = NULL;
@@ -6176,7 +6209,7 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 	if (alloc_buf) {
 		free(buf);
 	}
-	return len;
+	return i;
 }
 
 /**
@@ -6655,19 +6688,19 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 						rz_cons_newline(core->cons);
 					}
 				}
-				i += meta_size;
+				i += RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 				continue;
 			case RZ_META_TYPE_STRING:
 				// rz_cons_printf (".string: %s\n", meta->str);
-				i += meta_size;
+				i += RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 				continue;
 			case RZ_META_TYPE_FORMAT:
 				// rz_cons_printf (".format : %s\n", meta->str);
-				i += meta_size;
+				i += RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 				continue;
 			case RZ_META_TYPE_MAGIC:
 				// rz_cons_printf (".magic : %s\n", meta->str);
-				i += meta_size;
+				i += RZ_MIN(meta_size, (ut64)(nb_bytes - i));
 				continue;
 			default:
 				break;
@@ -6878,7 +6911,9 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 	ut64 block_start = rz_reg_get_value(reg, pc);
 	ut8 *buf = malloc(buf_sz);
 	size_t i;
-	for (i = 0; i < nb_opcodes; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	// A loop which has only stripped instructions never ends on its own
+	for (i = 0; i < nb_opcodes && !rz_interrupt_is_breaked(core->intr); i++) {
 		const ut64 op_addr = rz_reg_get_value(reg, pc);
 		if (!read_ahead(core->io, &buf, &buf_sz, op_addr, block_sz, read_len)) {
 			break;
@@ -6906,6 +6941,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 				const ut64 ops_to_read = RZ_MIN(op.delay, nb_opcodes - (i + 1));
 				const ut64 bytes_to_read = ops_to_read * read_len;
 				if (!read_ahead(core->io, &buf, &buf_sz, op_addr + op.size, block_sz, bytes_to_read)) {
+					rz_analysis_op_fini(&op);
 					break;
 				}
 				block_instr += ops_to_read;
@@ -6932,6 +6968,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 			block_instr = 0;
 		}
 		if (invalid_instr) {
+			rz_analysis_op_fini(&op);
 			break;
 		}
 		rz_analysis_esil_set_pc(esil, op_addr);
@@ -6947,6 +6984,8 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 			rz_core_seek_arch_bits(core, block_start);
 		}
 	}
+
+	rz_interrupt_break_pop(core->intr);
 
 	rz_cmd_state_output_array_end(state);
 	free(buf);
@@ -7047,7 +7086,7 @@ RZ_API RZ_OWN char *rz_core_disasm_instruction(RzCore *core, ut64 addr, ut64 rel
 	ut32 op_type = op.type;
 	if (asm_subvar) {
 		rz_parse_subvar(core->parser, fcn, &op,
-			ba, ba, sizeof(asmop.buf_asm));
+			ba, ba, ba_len);
 	}
 	rz_analysis_op_fini(&op);
 	RzAnalysisHint *hint = rz_analysis_hint_get(core->analysis, addr);
