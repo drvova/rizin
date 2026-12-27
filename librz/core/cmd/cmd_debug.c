@@ -2641,6 +2641,10 @@ RZ_IPI RzCmdStatus rz_cmd_debug_continue_execution_handler(RzCore *core, int arg
 // dcb
 RZ_IPI RzCmdStatus rz_cmd_debug_continue_back_handler(RzCore *core, int argc, const char **argv) {
 	CMD_CHECK_DEBUG_DEAD(core);
+	if (!core->dbg->session) {
+		RZ_LOG_ERROR("core: session has not started\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
 	rz_interrupt_break_push(core->intr, rz_core_static_debug_stop, core->dbg);
 
 	if (!rz_debug_continue_back(core->dbg)) {
