@@ -133,7 +133,8 @@ class OdinTables:
         self.details.append("\t// " + cd.cname)
         for detail in details:
             self.details.append(_row([("name", _string(detail.name))]))
-            self.entries.append("\t// %s: %s" % (cd.cname, detail.name))
+            name = ": " + detail.name if detail.name.strip() else ""
+            self.entries.append("\t// " + cd.cname + name)
             for text, arg_str, comment in detail.entries:
                 self.entries.append(
                     _row(

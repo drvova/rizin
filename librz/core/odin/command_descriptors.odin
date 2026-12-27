@@ -6757,7 +6757,7 @@ command_detail_entries := [?]Detail_Entry {
 	{text = "afs", arg_str = "", comment = "Print the signature, e.g. int main(int argc @ rdi, char **argv @ rsi, char **envp);"},
 	{text = "afs", arg_str = " int main(int argc, char **argv)", comment = "Set the signature from a C prototype"},
 	{},
-	// analysis_functions_merge: 
+	// analysis_functions_merge
 	{text = "afm 0xbeef @ 0x42", comment = "Merge function at address 0xbeef to function at address 0x42"},
 	{},
 	// analysis_appcall: Examples
@@ -6811,44 +6811,44 @@ command_detail_entries := [?]Detail_Entry {
 	{text = "lt", arg_str = "", comment = "less"},
 	{text = "le", arg_str = "", comment = "less or equal"},
 	{},
-	// analysis_hint_set_arch: 
+	// analysis_hint_set_arch
 	{text = "aha ppc @ 0x42", comment = "Force arch ppc for all addresses >= 0x42 or until the next hint"},
 	{text = "aha 0 @ 0x84", comment = "Disable the effect of arch hints for all addresses >= 0x84 or until the next hint"},
 	{},
-	// analysis_hint_set_bits: 
+	// analysis_hint_set_bits
 	{text = "ahb 16 @ 0x42", comment = "Force 16bit for all addresses >= 0x42 or until the next hint"},
 	{},
-	// analysis_hint_set_high: 
+	// analysis_hint_set_high
 	{text = "ahh @ 0x804840", comment = "Highlight this address offset in disasm"},
 	{},
-	// analysis_hint_set_jump: 
+	// analysis_hint_set_jump
 	{text = "ahc ", arg_str = "0x804840", comment = "Replace call/jump address with 0x804840"},
 	{},
-	// analysis_hint_set_esil: 
+	// analysis_hint_set_esil
 	{text = "ahe ", arg_str = "\"3,eax,+=\"", comment = "Replace ESIL VM analysis string"},
 	{},
-	// analysis_hint_set_opcode: 
+	// analysis_hint_set_opcode
 	{text = "ahd ", arg_str = "\"foo a0,33\"", comment = "Replace opcode string"},
 	{},
-	// analysis_hint_set_size: 
+	// analysis_hint_set_size
 	{text = "ahs ", arg_str = "4", comment = "Set opcode size=4"},
 	{},
-	// analysis_hint_set_fail: 
+	// analysis_hint_set_fail
 	{text = "ahf ", arg_str = "0x804840", comment = "Replace fallback address for call with 0x804840"},
 	{},
-	// analysis_hint_set_stackframe: 
+	// analysis_hint_set_stackframe
 	{text = "ahF ", arg_str = "0x10", comment = "Set stackframe size to 0x10"},
 	{},
-	// analysis_hint_set_syntax: 
+	// analysis_hint_set_syntax
 	{text = "ahS ", arg_str = "jz", comment = "Set asm.syntax=jz for opcode at current seek"},
 	{},
-	// analysis_hint_set_val: 
+	// analysis_hint_set_val
 	{text = "ahv ", arg_str = "val", comment = "Change opcode's value field (useful to set jmptbl sizes in jmp rax)"},
 	{},
-	// analysis_hint_set_optype: 
+	// analysis_hint_set_optype
 	{text = "aho ", arg_str = "call", comment = "Change opcode type to <call>"},
 	{},
-	// analysis_hint_set_immbase: 
+	// analysis_hint_set_immbase
 	{text = "ahi ", arg_str = "<base>", comment = "Set numeric <base> (2, 8, 10, 16)"},
 	{text = "ahi 10|d", comment = "Set base to signed decimal (10), sign bit should depend on receiver size"},
 	{text = "ahi 10u|du", comment = "Set base to unsigned decimal (11)"},
@@ -6863,7 +6863,7 @@ command_detail_entries := [?]Detail_Entry {
 	// analysis_hint_set_immbase: Set base of the N-th immediate (indexing starts from 0)
 	{text = "ahi 16 1", comment = "Set base of the 1-st immediate to hexadecimal"},
 	{},
-	// analysis_hint_set_offset: 
+	// analysis_hint_set_offset
 	{text = "aht ", arg_str = "struct.member", comment = "Replace immediate with <struct.member>"},
 	{},
 	// analysis_class_base_list: Examples
@@ -6876,7 +6876,7 @@ command_detail_entries := [?]Detail_Entry {
 	{text = "acvfj", arg_str = " 0", comment = "List the first function in each readable vtable"},
 	{text = "acvfj", arg_str = " 8 Derived", comment = "List the functions at byte offset 8 in the vtables of Derived"},
 	{},
-	// analyze_n_ins: 
+	// analyze_n_ins
 	{text = "Details include information like: jump targets, operand details, conditions, size, disassembly, bytes, RzIL, address", comment = ""},
 	{},
 	// analyze_esil_insn_access: Flag
@@ -7438,7 +7438,7 @@ command_detail_entries := [?]Detail_Entry {
 	{text = "woe", arg_str = " 1 5 2", comment = "Write 010305020401030502"},
 	{text = "woe", arg_str = " 1 3 1 2", comment = "Write 01000200030001000200"},
 	{},
-	// tmp_modifiers: 
+	// tmp_modifiers
 	{text = "<cmd> @ ", arg_str = "<addr>", comment = "Temporary seek to <addr>"},
 	{text = "<cmd> @ ", arg_str = "..<addr>", comment = "Temporary partial address seek (see s..)"},
 	{text = "<cmd> @!", arg_str = "<blocksize>", comment = "Temporary change the block size"},
@@ -7457,7 +7457,7 @@ command_detail_entries := [?]Detail_Entry {
 	{text = "<cmd> @v:", arg_str = "<value>", comment = "Temporary replace block with value, written according to asm.bits and cfg.bigendian"},
 	{text = "<cmd> @x:", arg_str = "<hexstring>", comment = "Temporary replace block with hexstring"},
 	{},
-	// iterators: 
+	// iterators
 	{text = "<cmd> @@.", arg_str = " <file>", comment = "Run <cmd> over the offsets specified in <file>, one per line"},
 	{text = "<cmd> @@=", arg_str = "<addr1> [<addr2> ...]", comment = "Run <cmd> over the listed addresses"},
 	{text = "<cmd> @@@=", arg_str = "<addr1> <blksz1> [<addr2> <blksz2> ...]", comment = "Run <cmd> over the listed addresses and set the proper block size"},
@@ -7481,12 +7481,12 @@ command_detail_entries := [?]Detail_Entry {
 	{text = "<cmd> @@r", arg_str = "", comment = "Run <cmd> over all registers"},
 	{text = "<cmd> @@s:", arg_str = "<from> <to> <step>", comment = "Run <cmd> on all addresses starting from <from> and going up to <to> (excluded), with a step <step>."},
 	{},
-	// redirection: 
+	// redirection
 	{text = "<cmd> >", arg_str = " <file>|<$alias>", comment = "Redirect STDOUT of <cmd> to <file> or save it to an alias (see $?)"},
 	{text = "<cmd> 2>", arg_str = " <file>|<$alias>", comment = "Redirect STDERR of <cmd> to <file> or save it to an alias (see $?)"},
 	{text = "<cmd> H>", arg_str = " <file>|<$alias>", comment = "Redirect HTML output of <cmd> to <file> or save it to an alias (see $?)"},
 	{},
-	// pipe: 
+	// pipe
 	{text = "<cmd> |", comment = "Disable scr.html and scr.color"},
 	{text = "<cmd> |H", comment = "Enable scr.html, respect scr.color"},
 	{text = "<cmd> |", arg_str = " <program>", comment = "Pipe output of command to program"},
