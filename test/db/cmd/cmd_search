@@ -1727,6 +1727,23 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=/o with too many instructions in a function
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 5353535353c3
+af
+s 4
+/o 1
+/o 0xffffffff
+EOF
+EXPECT=<<EOF
+0x00000003
+0xffffffffffffffff
+EOF
+RUN
+
 NAME=/aI warns once about each unreadable map
 FILE=bins/elf/aarch64-plt.o
 CMDS=/aI
