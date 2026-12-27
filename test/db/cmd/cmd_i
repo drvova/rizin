@@ -5419,3 +5419,14 @@ EXPECT=<<EOF
   Q Employee::(ivar)_wideWord
 EOF
 RUN
+
+NAME=iz- keeps all addresses of a long list
+FILE=malloc://0x1000
+CMDS=<<EOF
+iz- @@s:0x10000000 0x10000fff 0x10
+e bin.str.purge~0x10000ff0?
+EOF
+EXPECT=<<EOF
+1
+EOF
+RUN

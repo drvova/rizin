@@ -233,3 +233,38 @@ EXPECT=<<EOF
 .textbss
 EOF
 RUN
+
+NAME=idpd uses a file which is already in the symbol store
+FILE=bins/pdb/SimplePDB.exe
+CMDS=<<EOF
+mkdir -p .tmp/symstore/SimplePDB.pdb/1516D2A3E6864C06BD82C50FBE6152363
+cp bins/pdb/SimplePDB.pdb .tmp/symstore/SimplePDB.pdb/1516D2A3E6864C06BD82C50FBE6152363/SimplePDB.pdb
+e pdb.symstore=.tmp/symstore
+e pdb.server=http://127.0.0.1:1
+idpd
+idpdj
+rm .tmp/symstore/SimplePDB.pdb/1516D2A3E6864C06BD82C50FBE6152363/SimplePDB.pdb
+rm .tmp/symstore/SimplePDB.pdb/1516D2A3E6864C06BD82C50FBE6152363
+rm .tmp/symstore/SimplePDB.pdb
+rm .tmp/symstore
+EOF
+EXPECT=<<EOF
+PDB "SimplePDB.pdb" download success
+{"pdb":{"file":"SimplePDB.pdb","guid":"1516D2A3E6864C06BD82C50FBE6152363","path":".tmp/symstore/SimplePDB.pdb/1516D2A3E6864C06BD82C50FBE6152363/SimplePDB.pdb","download":true}}
+EOF
+EXPECT_ERR=<<EOF
+File already downloaded.
+File already downloaded.
+EOF
+RUN
+
+NAME=idpi reports an error for a file which is no PDB
+FILE==
+CMDS=<<EOF
+idpi bins/elf/ls
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+EOF
+RUN
