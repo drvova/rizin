@@ -115,8 +115,7 @@ rz_core_analysis_ops_size :: proc "c" (
 	// Hints can change the bits and with them this size on the way
 	min_size := max(arch.rz_analysis_archinfo(core.analysis, .Min_Op_Size), 1)
 	size := u64(0)
-	end := start_addr + len
-	for count := u64(0); start_addr + size < end && count < nops; count += 1 {
+	for count := u64(0); size < len && count < nops; count += 1 {
 		size += u64(length_to_next(core, buf[size:len], start_addr + size, min_size))
 	}
 	return size
