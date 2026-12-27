@@ -7,6 +7,7 @@
 #include "rz_core.h"
 #include "rz_util.h"
 #include "rz_types.h"
+#include <cmd_descs.h>
 
 #define HIGHLIGHT_SZ 1024
 

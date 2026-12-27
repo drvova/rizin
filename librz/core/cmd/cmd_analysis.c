@@ -1222,7 +1222,7 @@ RZ_IPI RzCmdStatus rz_il_step_until_expr_handler(RzCore *core, int argc, const c
 // aesuo
 RZ_IPI RzCmdStatus rz_il_step_until_opt_handler(RzCore *core, int argc, const char **argv) {
 	RzList *optypes_list = rz_list_new_from_array((const void **)&argv[1], argc - 1);
-	step_until_optype(core, optypes_list);
+	rz_core_debug_step_until_optype(core, optypes_list);
 	rz_list_free(optypes_list);
 	rz_core_reg_update_flags(core);
 	return RZ_CMD_STATUS_OK;
@@ -1454,8 +1454,6 @@ RZ_IPI RzCmdStatus rz_analysis_syscall_show_handler(RzCore *core, int argc, cons
 	free(sysc);
 	return RZ_CMD_STATUS_OK;
 }
-
-#define SYSCALL_HEX_LIMIT 1000
 
 RZ_IPI RzCmdStatus rz_analysis_syscall_print_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzListIter *iter;

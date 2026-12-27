@@ -10,7 +10,6 @@
 #include <rz_search.h>
 #include <rz_types_base.h>
 
-#include "cmd_search_gadget.c"
 #include "rz_cons.h"
 #include <rz_config.h>
 #include <rz_flag.h>
@@ -25,6 +24,8 @@
 #include <rz_util/rz_str.h>
 #include <rz_util/rz_assert.h>
 #include <rz_vector.h>
+#include <cmd_descs.h>
+#include "../core_private.h"
 
 #define AES_SEARCH_LENGTH         40
 #define PRIVATE_KEY_SEARCH_LENGTH 11
@@ -1254,36 +1255,6 @@ static void search_similar_pattern(RzCore *core, int count, struct search_parame
 		search_similar_pattern_in(core, count, p->itv.addr, rz_itv_end(p->itv));
 	}
 	rz_interrupt_break_pop(core->intr);
-}
-
-static void incAlphaBuffer(ut8 *buf, int bufsz) {
-	int i = 0;
-	while (i < bufsz) {
-		buf[i]++;
-		if (buf[i] && isalpha(buf[i])) {
-			break;
-		}
-		if (!buf[i]) {
-			i++;
-			continue;
-		}
-	}
-	// may overflow/hang/end/stop/whatever here
-}
-
-static void incDigitBuffer(ut8 *buf, int bufsz) {
-	int i = 0;
-	while (i < bufsz) {
-		buf[i]++;
-		if (buf[i] && isdigit(buf[i])) {
-			break;
-		}
-		if (!buf[i]) {
-			i++;
-			continue;
-		}
-	}
-	// may overflow/hang/end/stop/whatever here
 }
 
 static void __core_cmd_search_asm_infinite(RzCore *core, const char *arg) {

@@ -24,16 +24,10 @@
 #endif
 
 #include <cmd_descs.h>
+#include "../core_private.h"
 
 #include <tree_sitter/api.h>
 TSLanguage *tree_sitter_rzcmd();
-
-#include "cmd_debug.c"
-#include "cmd_analysis.c"
-#include "cmd_magic.c"
-#include "cmd_search.c" // defines incDigitBuffer... used by cmd_print
-#include "cmd_print.c"
-#include "cmd_math.c"
 
 RZ_API void rz_core_cmd_help(const RzCore *core, const char *help[]) {
 	rz_cons_cmd_help(core->cons, help, core->print->flags & RZ_PRINT_FLAGS_COLOR);

@@ -8,6 +8,9 @@
 #include <rz_core.h>
 #include <rz_il.h>
 
+// Syscalls with larger numbers are printed in hexadecimal
+#define SYSCALL_HEX_LIMIT 1000
+
 RZ_DEPRECATE RZ_IPI const char *rz_core_get_arch(RzCore *core);
 RZ_DEPRECATE RZ_IPI ut32 rz_core_get_bits(RzCore *core);
 RZ_DEPRECATE RZ_IPI const char *rz_core_get_cpu(RzCore *core);
@@ -41,6 +44,7 @@ RZ_IPI void rz_core_analysis_esil_references_all_functions(RzCore *core);
 RZ_IPI void rz_core_analysis_esil_emulate(RzCore *core, ut64 addr, ut64 until_addr, int off);
 RZ_IPI void rz_core_analysis_esil_emulate_bb(RzCore *core);
 RZ_IPI void rz_core_analysis_esil_default(RzCore *core);
+RZ_IPI bool rz_core_debug_step_until_optype(RzCore *core, RzList /*<char *>*/ *optypes_list);
 RZ_IPI void rz_core_debug_esil_watch_print(RzDebug *dbg, RzCmdStateOutput *state);
 
 RZ_IPI bool rz_core_analysis_il_vm_status(RzCore *core, const char *varname, RzOutputMode mode);

@@ -329,7 +329,7 @@ static bool step_until_inst(RzCore *core, const char *instr, bool regex) {
 	return true;
 }
 
-static bool step_until_optype(RzCore *core, RzList /*<char *>*/ *optypes_list) {
+RZ_IPI bool rz_core_debug_step_until_optype(RzCore *core, RzList /*<char *>*/ *optypes_list) {
 	RzAnalysisOp op = { 0 };
 	ut8 buf[32];
 	ut64 pc;
@@ -1805,7 +1805,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_step_until_instr_regex_handler(RzCore *core, int
 // dsuo
 RZ_IPI RzCmdStatus rz_cmd_debug_step_until_optype_handler(RzCore *core, int argc, const char **argv) {
 	RzList *optypes_list = rz_list_new_from_array((const void **)argv + 1, argc - 1);
-	step_until_optype(core, optypes_list);
+	rz_core_debug_step_until_optype(core, optypes_list);
 	rz_core_dbg_follow_seek_register(core);
 	rz_list_free(optypes_list);
 	return RZ_CMD_STATUS_OK;
