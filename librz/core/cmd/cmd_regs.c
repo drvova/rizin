@@ -90,25 +90,20 @@ static RzList /*<RzRegItem *>*/ *filter_reg_items(RzReg *reg, RZ_NULLABLE const 
 	return rz_list_new_from_array((const void **)&ri, 1);
 }
 
-/// Format the value of a register as a nice hex string
-static void format_reg_value(RzReg *reg, RzRegItem *item, char *out, size_t out_size) {
+/// Format the value of a register as a nice hex string, "ERROR" if this fails
+static RZ_OWN char *format_reg_value(RzReg *reg, RzRegItem *item) {
 	RzBitVector *bv = rz_reg_get_bv(reg, item);
 	if (!bv) {
 		RZ_LOG_ERROR("core: Failed to read register\n");
-		snprintf(out, out_size, "ERROR");
-		return;
+		return rz_str_dup("ERROR");
 	}
 	char *num = rz_bv_as_hex_string(bv, true);
+	rz_bv_free(bv);
 	if (!num) {
 		RZ_LOG_ERROR("core: Failed to convert bitvector register value to string\n");
-		snprintf(out, out_size, "ERROR");
-		goto fail;
+		return rz_str_dup("ERROR");
 	}
-	snprintf(out, out_size, "%s", num);
-
-fail:
-	free(num);
-	rz_bv_free(bv);
+	return num;
 }
 
 /// Check whether the given item's value has changed in the last step
@@ -234,26 +229,28 @@ static RzCmdStatus show_regs_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync
 
 	RzListIter *iter;
 	RzRegItem *item;
-	char buf[256] = { 0 };
 	rz_list_foreach (ritems, iter, item) {
 		switch (state->mode) {
 		case RZ_OUTPUT_MODE_STANDARD: {
-			format_reg_value(reg, item, buf, sizeof(buf));
+			char *value = format_reg_value(reg, item);
 			const char *color = get_reg_color(core, reg, item);
 			if (color) {
 				rz_cons_print(core->cons, color);
 			}
-			rz_cons_printf(core->cons, "%s = %s", item->name, buf);
+			rz_cons_printf(core->cons, "%s = %s", item->name, rz_str_get(value));
+			free(value);
 			if (color) {
 				rz_cons_print(core->cons, Color_RESET);
 			}
 			rz_cons_print(core->cons, "\n");
 			break;
 		}
-		case RZ_OUTPUT_MODE_QUIET:
-			format_reg_value(reg, item, buf, sizeof(buf));
-			rz_cons_printf(core->cons, "%s\n", buf);
+		case RZ_OUTPUT_MODE_QUIET: {
+			char *value = format_reg_value(reg, item);
+			rz_cons_printf(core->cons, "%s\n", rz_str_get(value));
+			free(value);
 			break;
+		}
 		case RZ_OUTPUT_MODE_TABLE:
 			rz_table_add_rowf(state->d.t, "ssXxs",
 				rz_str_get(get_reg_role_name(reg, item)),
@@ -263,8 +260,9 @@ static RzCmdStatus show_regs_handler(RzCore *core, RzReg *reg, RzCmdRegSync sync
 			if (item->size <= 64) {
 				pj_kn(state->d.pj, item->name, rz_reg_get_value(reg, item));
 			} else {
-				format_reg_value(reg, item, buf, sizeof(buf));
-				pj_ks(state->d.pj, item->name, buf);
+				char *value = format_reg_value(reg, item);
+				pj_ks(state->d.pj, item->name, rz_str_get(value));
+				free(value);
 			}
 			break;
 		default:
@@ -325,29 +323,23 @@ RZ_IPI RzCmdStatus rz_regs_columns_handler(RzCore *core, RzReg *reg, RzCmdRegSyn
 	int colwidth = 24;
 	RzListIter *iter;
 	RzRegItem *item;
-	char whites[32], content[300];
-	char strvalue[256] = { 0 };
 	size_t idx = 0;
 	rz_list_foreach (ritems, iter, item) {
 		const char *color = get_reg_color(core, reg, item);
 		if (color) {
 			rz_cons_print(core->cons, color);
 		}
-		format_reg_value(reg, item, strvalue, sizeof(strvalue));
-		int len = snprintf(content, sizeof(content), "%7s %s", item->name, strvalue);
-		if (len < 0) {
-			break;
-		}
-		rz_cons_print(core->cons, content);
+		char *value = format_reg_value(reg, item);
+		char *content = rz_str_newf("%7s %s", item->name, rz_str_get(value));
+		int len = content ? strlen(content) : 0;
+		rz_cons_print(core->cons, rz_str_get(content));
+		free(content);
+		free(value);
 		if (color) {
 			rz_cons_print(core->cons, Color_RESET);
 		}
 		if ((idx + 1) % cols) {
-			int rem = colwidth - strlen(content);
-			rem = RZ_MIN(sizeof(whites) - 1, RZ_MAX(0, rem));
-			memset(whites, ' ', rem);
-			whites[rem] = 0;
-			rz_cons_print(core->cons, whites);
+			rz_cons_printf(core->cons, "%*s", RZ_MAX(0, colwidth - len), "");
 		} else {
 			rz_cons_print(core->cons, "\n");
 		}
