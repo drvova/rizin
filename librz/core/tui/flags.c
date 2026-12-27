@@ -183,7 +183,7 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 		ch = rz_cons_arrow_to_hjkl(core->cons, ch); // get ESC+char, return 'hjkl' char
 		switch (ch) {
 		case 'C':
-			rz_config_toggle(core->config, "scr.color");
+			rz_config_set_i(core->config, "scr.color", (rz_config_get_i(core->config, "scr.color") + 1) % (COLOR_MODE_16M + 1));
 			break;
 		case '_':
 			if (rz_core_visual_hudstuff(core)) {
