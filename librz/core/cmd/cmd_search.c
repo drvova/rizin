@@ -961,7 +961,7 @@ static bool do_analysis_search(RzCore *core, struct search_parameters *param, co
 					}
 					RZ_FREE(opstr);
 					if (*input && param->searchflags) {
-						char flag[64];
+						char flag[128];
 						snprintf(flag, sizeof(flag), "%s%d_%d",
 							param->hit_prefix, kwidx, count);
 						rz_flag_set(core->flags, flag, at, ret);
@@ -1236,7 +1236,7 @@ static void search_similar_pattern_in(RzCore *core, int count, ut64 from, ut64 t
 		int diff = memcmpdiff(core->block, block, core->blocksize);
 		int equal = core->blocksize - diff;
 		if (equal >= count) {
-			int pc = (equal * 100) / core->blocksize;
+			int pc = (st64)equal * 100 / core->blocksize;
 			rz_cons_printf(core->cons, "0x%08" PFMT64x " %4d/%d %3d%%  ", addr, equal, core->blocksize, pc);
 			ut8 ptr[2] = {
 				(ut8)(pc * 2.5), 0
@@ -1280,8 +1280,7 @@ static void search_similar_pattern(RzCore *core, int count, struct search_parame
 	rz_interrupt_break_pop(core->intr);
 }
 
-static void __core_cmd_search_asm_infinite(RzCore *core, const char *arg) {
-	RzList *boundaries = rz_core_get_boundaries_select(core, "search.from", "search.to", "search.in");
+static void __core_cmd_search_asm_infinite(RzCore *core, RzList /*<RzIOMap *>*/ *boundaries) {
 	RzListIter *iter;
 	RzIOMap *map;
 	RzAnalysisOp aop = { 0 };
@@ -1306,7 +1305,6 @@ static void __core_cmd_search_asm_infinite(RzCore *core, const char *arg) {
 		}
 		free(buf);
 	}
-	rz_list_free(boundaries);
 }
 
 static void __core_cmd_search_asm_byteswap(RzCore *core, int nth) {
@@ -1476,7 +1474,7 @@ reread:
 			const char *number = strchr(input, ' '); // behind the j of "/a1j"
 			__core_cmd_search_asm_byteswap(core, (int)rz_num_math(core->num, rz_str_get(number)));
 		} else if (input[1] == 'I') { // "/aI" - infinite
-			__core_cmd_search_asm_infinite(core, rz_str_trim_head_ro(input + 1));
+			__core_cmd_search_asm_infinite(core, param.boundaries);
 		} else if (input[1] == 's') {
 			if (input[2] == 'l') { // "asl"
 				rz_core_cmd0(core, "asl");

@@ -1679,3 +1679,59 @@ EXPECT_ERR=<<EOF
 ERROR: Invalid number of bytes: '3'.
 EOF
 RUN
+
+NAME=/P with a block larger than 42 MiB
+FILE=malloc://0x3000000
+CMDS=<<EOF
+bm 0x8000000
+b 0x3000000
+/P 1
+EOF
+EXPECT=<<EOF
+0x00000000 50331648/50331648 100%  0xffffffffffffffff 000 00fa |##################################################
+EOF
+RUN
+
+NAME=/at with a long search.prefix
+FILE=malloc://0x20
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3c3
+e search.prefix=pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp
+/at ret
+fl~ppp
+EOF
+EXPECT=<<EOF
+0x00000000 1 ret
+0x00000001 1 ret
+0x00000000 1 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp0_0
+0x00000001 1 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp0_1
+EOF
+RUN
+
+NAME=/o with the smallest number
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+s 0x20
+/o 1
+/o 0x8000000000000000
+EOF
+EXPECT=<<EOF
+0x0000001e
+0x0000001e
+EOF
+RUN
+
+NAME=/aI warns once about each unreadable map
+FILE=bins/elf/aarch64-plt.o
+CMDS=/aI
+EXPECT=
+EXPECT_ERR=<<EOF
+WARNING: Skip adding map 'fmap..strtab' to boundaries, because it is not readable.
+WARNING: Skip adding map 'fmap..rela.text' to boundaries, because it is not readable.
+WARNING: Skip adding map 'fmap..symtab' to boundaries, because it is not readable.
+EOF
+RUN
