@@ -5743,15 +5743,9 @@ RZ_API ut64 rz_core_analysis_ops_size(
 	RZ_NONNULL RzCore *core, ut64 start_addr, RZ_NONNULL const ut8 *buf, ut64 len, ut64 nops) {
 	static const int mask = RZ_ANALYSIS_OP_MASK_HINT;
 	int min_op_size = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
-	ut64 end_offset = start_addr + len;
-	ut64 offset = start_addr;
-	int consumed = 0;
-	int remain = len;
-	while (offset < end_offset && nops > 0) {
-		const ut8 *ptr = buf + consumed;
-		remain = len - consumed;
-		consumed += analysis_bytes_oplen(core, ptr, offset, remain, min_op_size, mask);
-		offset = start_addr + consumed;
+	ut64 consumed = 0;
+	while (consumed < len && nops > 0) {
+		consumed += analysis_bytes_oplen(core, buf + consumed, start_addr + consumed, len - consumed, min_op_size, mask);
 		nops--;
 	}
 	return consumed;

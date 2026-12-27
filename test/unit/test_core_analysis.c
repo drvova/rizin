@@ -411,6 +411,19 @@ static bool test_ops_size(void) {
 	mu_end;
 }
 
+/// The end of the buffer counts also if the addresses start again at 0 behind it.
+static bool test_ops_size_at_end_of_addresses(void) {
+	RzCore *core = core_new("mips", 32);
+	ut8 *cut = calloc(1, 7);
+	mu_assert_notnull(cut, "7 bytes");
+	mu_assert_eq(rz_core_analysis_ops_size(core, UT64_MAX - 7, cut, 7, 16), 8, "cut instruction");
+	free(cut);
+	ut8 nops[32] = { 0 };
+	mu_assert_eq(rz_core_analysis_ops_size(core, UT64_MAX - 7, nops, sizeof(nops), 5), 20, "over the end");
+	rz_core_free(core);
+	mu_end;
+}
+
 /// The iterator frees what the plugin allocated for an instruction it rejects.
 static bool test_ops_until_invalid(void) {
 	RzCore *core = core_new("x86", 64);
@@ -588,6 +601,7 @@ int all_tests() {
 	mu_run_test(test_name_at_address);
 	mu_run_test(test_source_line_without_lines);
 	mu_run_test(test_ops_size);
+	mu_run_test(test_ops_size_at_end_of_addresses);
 	mu_run_test(test_ops_until_invalid);
 	mu_run_test(test_value_pointers_keep_config);
 	mu_run_test(test_rom_with_nameless_section);
