@@ -327,7 +327,7 @@ render_format :: proc "contextless" (
 			options.graph_label = label
 		}
 	case .Text:
-		if i64(config.rz_config_get_i(core.config, "scr.color")) > 0 {
+		if config.rz_config_get_i(core.config, "scr.color") != 0 {
 			palette = format_palette(core)
 			options.palette = &palette
 		}

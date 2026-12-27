@@ -237,7 +237,7 @@ rz_core_print_hexdump_or_hexdiff_str :: proc "c" (
 		return nil
 	}
 	defer util.free(bytes)
-	core.num.value = u64(size)
+	defer core.num.value = u64(size)
 	#partial switch mode {
 	case .Standard:
 		return util.rz_print_hexdump_str(print, rz_core_pava(core, start), bytes, size, 16, 1, 1)
@@ -269,7 +269,7 @@ rz_core_print_hexdump_byline_str :: proc "c" (
 	length: c.int,
 	word_size: u8,
 ) -> [^]u8 {
-	if !util.precondition(core != nil) {
+	if !util.precondition(core != nil && word_size != 0) {
 		return nil
 	}
 	if length == 0 {

@@ -375,6 +375,9 @@ draw_square_edges :: proc "contextless" (graph: ^Ascii_Graph) {
 	defer util.rz_vector_fini(&drawing.back_edges)
 	index = 0
 	for node in next_ascii_node(graph, &index) {
+		if util.rz_interrupt_is_breaked(graph.intr) {
+			return
+		}
 		include_in_lanes(&drawing, node)
 		draw_edges_of_node(&drawing, node)
 	}

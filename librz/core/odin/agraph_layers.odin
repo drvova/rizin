@@ -357,7 +357,8 @@ order_layer :: proc "contextless" (layer: Graph_Layer, neighbors: Neighbor_Table
 	return
 }
 
-// Orders the layers downwards by the layer in front of each, then upwards by the one behind it.
+// Orders the layers downwards by the layer in front of each, then upwards by the one behind it. The order
+// is only for a better look, so an interruption ends the sweeps, but not the layout.
 @(private)
 minimize_crossings :: proc "contextless" (graph: ^Ascii_Graph, layers: []Graph_Layer) {
 	above := create_neighbor_table(graph, .In, true)
@@ -367,7 +368,7 @@ minimize_crossings :: proc "contextless" (graph: ^Ascii_Graph, layers: []Graph_L
 		for layer in layers {
 			is_changed |= order_layer(layer, above)
 		}
-		if !is_changed {
+		if !is_changed || util.rz_interrupt_is_breaked(graph.intr) {
 			break
 		}
 	}
@@ -379,7 +380,7 @@ minimize_crossings :: proc "contextless" (graph: ^Ascii_Graph, layers: []Graph_L
 		#reverse for layer in layers {
 			is_changed |= order_layer(layer, below)
 		}
-		if !is_changed {
+		if !is_changed || util.rz_interrupt_is_breaked(graph.intr) {
 			break
 		}
 	}
