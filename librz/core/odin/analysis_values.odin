@@ -7,6 +7,7 @@ package rz_core
 
 import "base:intrinsics"
 import "core:c"
+import "core:mem"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
 import flag "rz:flag/odin"
@@ -176,9 +177,7 @@ search_values :: proc "contextless" (search: ^Value_Search, first, to: u64) -> c
 	from := first
 	for from < to {
 		size := min(to - from, len(buffer))
-		for &value in buffer {
-			value = 0xff
-		}
+		mem.set(&buffer[0], 0xff, len(buffer))
 		if util.rz_interrupt_is_breaked(search.core.intr) {
 			break
 		}

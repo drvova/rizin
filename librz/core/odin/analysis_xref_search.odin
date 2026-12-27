@@ -5,9 +5,9 @@
 // Searches the code for references.
 package rz_core
 
-import "base:intrinsics"
 import "core:c"
 import "core:c/libc"
+import "core:mem"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
@@ -254,12 +254,7 @@ search_window :: proc "contextless" (
 	starts := min(WINDOW_SIZE, to - addr)
 	data := buffer[:starts + WINDOW_LOOKAHEAD]
 	// Unmapped bytes are the fill byte also without io.ff
-	intrinsics.mem_zero(raw_data(data), len(data))
-	if core.io.overflow_byte != 0 {
-		for &value in data {
-			value = u8(core.io.overflow_byte)
-		}
-	}
+	mem.set(raw_data(data), u8(core.io.overflow_byte), len(data))
 	if !io.rz_io_read_at_mapped(core.io, addr, raw_data(data), len(data)) {
 		return addr + starts
 	}
