@@ -1970,7 +1970,10 @@ RZ_API bool rz_cmd_macro_add(RZ_NONNULL RzCmd *cmd, RZ_NONNULL const char *name,
 			goto err;
 		}
 	}
-	return ht_sp_insert(cmd->macros, macro->name, macro);
+	if (!ht_sp_insert(cmd->macros, macro->name, macro)) {
+		goto err;
+	}
+	return true;
 
 err:
 	macro_free(macro);

@@ -131,3 +131,15 @@ $a=pd
 $c=ps
 EOF
 RUN
+
+NAME=show an alias without a newline
+FILE=--
+CMDS=<<EOF
+$new=yy
+$new?n
+echo .
+EOF
+EXPECT=<<EOF
+yy.
+EOF
+RUN

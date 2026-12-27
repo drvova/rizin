@@ -1464,7 +1464,8 @@ bool test_call_multiple_macros(void) {
 	};
 	rz_cmd_desc_argv_new(cmd, root, "b", b_handler, &b_help);
 	const char *macro2_args[] = { "a", "b", NULL };
-	rz_cmd_macro_add(cmd, "macro2", macro2_args, "b ${b} ${a}");
+	mu_assert_true(rz_cmd_macro_add(cmd, "macro2", macro2_args, "b ${b} ${a}"), "add a macro");
+	mu_assert_false(rz_cmd_macro_add(cmd, "macro2", macro2_args, "b"), "the name is taken");
 
 	const char *macro_args_val[] = { "10", "20", "30", "40", NULL };
 	const char *macro_args_val_wrong[] = { "10", "20", "30", NULL };
