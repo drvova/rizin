@@ -1024,7 +1024,6 @@ static void do_asm_search(RzCore *core, struct search_parameters *param, const c
 			const char *cmdhit = rz_config_get(core->config, "cmd.hit");
 			rz_list_foreach (hits, iter, hit) {
 				if (rz_interrupt_is_breaked(core->intr)) {
-					rz_list_free(hits);
 					break;
 				}
 				if (cmdhit && *cmdhit) {
@@ -1063,7 +1062,6 @@ static void do_asm_search(RzCore *core, struct search_parameters *param, const c
 				}
 				count++;
 			}
-			rz_list_purge(hits);
 			rz_list_free(hits);
 		}
 	}

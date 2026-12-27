@@ -231,6 +231,79 @@ bool test_basefind_without_strings(void) {
 	mu_end;
 }
 
+#define NOPS_SIZE 0x400
+
+static ut64 nops_offset;
+static RzInterrupt *nops_intr;
+
+static bool nops_check(RzIO *io, const char *pathname, bool many) {
+	return rz_str_startswith(pathname, "nops://");
+}
+
+static ut64 nops_lseek(RzIO *io, RzIODesc *desc, ut64 offset, int whence) {
+	nops_offset = whence == RZ_IO_SEEK_SET ? offset : (whence == RZ_IO_SEEK_CUR ? nops_offset : NOPS_SIZE) + offset;
+	return nops_offset;
+}
+
+// Interrupts the search when it reads the second block
+static int nops_read(RzIO *io, RzIODesc *desc, ut8 *buf, size_t len) {
+	if (nops_offset >= NOPS_SIZE) {
+		return 0;
+	}
+	if (nops_offset >= 0x100) {
+		rz_interrupt_raise(nops_intr);
+	}
+	len = RZ_MIN(len, NOPS_SIZE - nops_offset);
+	memset(buf, 0x90, len);
+	nops_offset += len;
+	return len;
+}
+
+static int nops_close(RzIODesc *desc) {
+	return 0;
+}
+
+static RzIODesc *nops_open(RzIO *io, const char *pathname, int perm, int mode);
+
+static RzIOPlugin nops_plugin = {
+	.name = "nops",
+	.desc = "Instructions which interrupt the search",
+	.license = "LGPL3",
+	.uris = "nops://",
+	.check = nops_check,
+	.open = nops_open,
+	.lseek = nops_lseek,
+	.read = nops_read,
+	.close = nops_close,
+};
+
+static RzIODesc *nops_open(RzIO *io, const char *pathname, int perm, int mode) {
+	return rz_io_desc_new(io, &nops_plugin, pathname, perm, NULL);
+}
+
+bool test_asm_search_interrupted(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	nops_intr = core->intr;
+	mu_assert_true(rz_io_plugin_add(core->io, &nops_plugin), "plugin");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set(core->config, "search.in", "io.maps");
+	rz_config_set(core->config, "search.flags", "false");
+	mu_assert_notnull(rz_io_open_at(core->io, "nops://", RZ_PERM_R, 0644, 0, NULL), "open");
+	char *hits = rz_core_cmd_str(core, "/ad nop");
+	mu_assert_streq_free(hits, "", "hits of the interrupted search");
+
+	rz_config_set_i(core->config, "search.from", 0);
+	rz_config_set_i(core->config, "search.to", 1);
+	hits = rz_core_cmd_str(core, "/ad nop");
+	mu_assert_streq_free(hits,
+		"0x00000000   # 1: nop\n"
+		"0x00000001   # 1: nop\n",
+		"hits of the next search");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_cmp_print_lengths);
 	mu_run_test(test_cmpwatch_add_twice);
@@ -240,6 +313,7 @@ int all_tests() {
 	mu_run_test(test_asm_bwdisassemble_pc);
 	mu_run_test(test_graph_format_from_string);
 	mu_run_test(test_basefind_without_strings);
+	mu_run_test(test_asm_search_interrupted);
 	return tests_run != tests_passed;
 }
 
