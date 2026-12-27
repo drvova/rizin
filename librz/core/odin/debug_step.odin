@@ -14,12 +14,6 @@ import io "rz:io/odin"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cmd/cmd_debug.c
-	rz_core_static_debug_stop :: proc(user: rawptr) ---
-}
-
 @(private = "file")
 GENERAL_REGISTERS :: c.int(regs.Register_Type.Gpr)
 

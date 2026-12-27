@@ -189,7 +189,7 @@ compare_names :: proc "c" (value, other, _: rawptr) -> c.int {
 	return util.rz_str_cmp((^arch.Asm_Plugin)(value).name, (^arch.Asm_Plugin)(other).name, -1)
 }
 
-@(private = "file")
+@(private)
 sorted_plugins :: proc "contextless" (assembler: ^arch.Asm) -> ^util.List {
 	iterator: util.Iterator
 	if !arch.rz_asm_plugin_iterator(assembler, &iterator) {
