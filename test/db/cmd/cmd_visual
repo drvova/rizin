@@ -655,6 +655,25 @@ bit:
 EOF
 RUN
 
+NAME=Visual split view shows both parts
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=8
+e asm.arch=x86
+s 0x40
+< "p\\jq"; V
+EOF
+REGEXP_FILTER_OUT=(0x\w+   \*)
+EXPECT=<<EOF
+0x00000040   *
+0x00000040   *
+0x00000042   *
+0x00000042   *
+EOF
+RUN
+
 NAME=Visual graph restores asm.bb.middle
 FILE=bins/elf/ls
 CMDS=<<EOF

@@ -3712,8 +3712,8 @@ static void visual_refresh(RzCore *core) {
 				break;
 			}
 			snprintf(visual->util.debugstr_refresh, sizeof(visual->util.debugstr_refresh),
-				"?0;%s %d @ %" PFMT64d ";cl;"
-				"?1;%s %d @ %" PFMT64d ";",
+				"%%0 ; %s %d @ 0x%" PFMT64x " ; echo ; "
+				"%%1 ; %s %d @ 0x%" PFMT64x,
 				pxw, size, visual->splitPtr,
 				pxw, size, core->offset);
 			core->print->screen_bounds = 1LL;
