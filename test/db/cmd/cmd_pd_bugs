@@ -1278,3 +1278,15 @@ EXPECT=<<EOF
             0xffffffffffffffff      invalid
 EOF
 RUN
+
+NAME=pie after the change of the bits of an analyzed program
+FILE=bins/elf/ioli/crackme0x05
+CMDS=<<EOF
+aa
+e asm.bits=64
+pie 60 @ main~?
+EOF
+EXPECT=<<EOF
+60
+EOF
+RUN

@@ -6750,23 +6750,16 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 				rz_cons_newline(core->cons);
 			} else if (fmt == 'e' || (!asm_immtrim && (decode || esil))) {
 				RzAnalysisOp analysis_op;
-				char *tmpopstr, *opstr = NULL;
 				rz_analysis_op_init(&analysis_op);
 				rz_analysis_op(core->analysis, &analysis_op, address + i,
 					buf + i, nb_bytes - i, RZ_ANALYSIS_OP_MASK_ALL);
-				tmpopstr = rz_analysis_op_to_string(core->analysis, &analysis_op);
-				if (fmt == 'e') { // pie
-					char *esil = (RZ_STRBUF_SAFEGET(&analysis_op.esil));
-					rz_cons_println(core->cons, esil);
+				if (fmt == 'e' || !decode) { // pie
+					rz_cons_println(core->cons, RZ_STRBUF_SAFEGET(&analysis_op.esil));
 				} else {
-					if (decode) {
-						opstr = tmpopstr ? tmpopstr : rz_asm_op_get_asm(&(asmop));
-					} else if (esil) {
-						opstr = (RZ_STRBUF_SAFEGET(&analysis_op.esil));
-					}
-					rz_cons_println(core->cons, opstr);
+					char *decoded = rz_analysis_op_to_string(core->analysis, &analysis_op);
+					rz_cons_println(core->cons, decoded ? decoded : rz_asm_op_get_asm(&asmop));
+					free(decoded);
 				}
-				free(tmpopstr);
 				rz_analysis_op_fini(&analysis_op);
 			} else {
 #define PDI_ASM_BUF_SIZE 512
