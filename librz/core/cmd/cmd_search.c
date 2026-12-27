@@ -1473,7 +1473,8 @@ reread:
 		} else if (input[1] == 'i') { // "/ai"
 			do_asm_search(core, &param, input + 2, 'i', search_itv);
 		} else if (input[1] == '1') { // "a1"
-			__core_cmd_search_asm_byteswap(core, (int)rz_num_math(core->num, input + 2));
+			const char *number = strchr(input, ' '); // behind the j of "/a1j"
+			__core_cmd_search_asm_byteswap(core, (int)rz_num_math(core->num, rz_str_get(number)));
 		} else if (input[1] == 'I') { // "/aI" - infinite
 			__core_cmd_search_asm_infinite(core, rz_str_trim_head_ro(input + 1));
 		} else if (input[1] == 's') {

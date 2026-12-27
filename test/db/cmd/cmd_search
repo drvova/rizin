@@ -1655,3 +1655,18 @@ EXPECT=<<EOF
 bndmov          move bounds
 EOF
 RUN
+
+NAME=/a1j with a number
+FILE=malloc://0x40
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 0fb6c0
+/a1 1~jo
+/a1j 1~jo
+EOF
+EXPECT=<<EOF
+80  jo 0xc6
+80  jo 0xc6
+EOF
+RUN
