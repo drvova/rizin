@@ -1118,3 +1118,19 @@ EXPECT=<<EOF
             0x00000100      ret
 EOF
 RUN
+
+NAME=pdJ asm.functions with imports
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3
+af
+afii puts
+aii exit
+pdJ 1
+EOF
+EXPECT=<<EOF
+[{"offset":0,"text":"/ fcn.00000000();"},{"offset":0,"text":"|           .import puts"},{"offset":0,"text":"|           .globalimport exit"},{"offset":0,"text":"\\           0x00000000      ret"}]
+EOF
+RUN

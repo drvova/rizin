@@ -2264,6 +2264,7 @@ static void ds_show_functions(RzDisasmState *ds) {
 	char *imp;
 	if (ds->fcn && ds->fcn->imports) {
 		rz_list_foreach (ds->fcn->imports, iter, imp) {
+			ds_begin_line(ds);
 			ds_print_pre(ds, true);
 			ds_print_lines_left(ds);
 			rz_cons_printf(ds->core->cons, ".import %s", imp);
@@ -2272,6 +2273,7 @@ static void ds_show_functions(RzDisasmState *ds) {
 	}
 	RzList *aimports = rz_analysis_get_imports(ds->core->analysis);
 	rz_list_foreach (aimports, iter, imp) {
+		ds_begin_line(ds);
 		ds_print_pre(ds, true);
 		ds_print_lines_left(ds);
 		rz_cons_printf(ds->core->cons, ".globalimport %s", imp);
