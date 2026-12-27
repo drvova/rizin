@@ -36,8 +36,9 @@ Config_Menu :: struct {
 	selected_space: int,
 	// How many entries are shown before and after the selected one
 	distance:       int,
-	// The first variable of the space, all strings belong to the configuration
+	// A copy of the first variable of the space, because commands can replace the configuration
 	space_variable: cstring,
+	// Belong to the configuration, only valid until the next command
 	variable:       cstring,
 	description:    cstring,
 	// State of drawing a list
@@ -65,7 +66,8 @@ print_space :: proc "c" (entry: ^config.Entry, user: rawptr) -> c.bool {
 	menu.previous_space = space
 	is_selected := menu.count == menu.selected
 	if is_selected {
-		menu.space_variable = name
+		util.free(rawptr(menu.space_variable))
+		menu.space_variable = util.rz_str_dup(name)
 		menu.found_selected = true
 	}
 	if is_menu_entry_shown(menu.count, menu.selected, menu.distance) {
@@ -147,6 +149,7 @@ print_list :: proc "contextless" (menu: ^Config_Menu) {
 		}
 		menu.count = 0
 		menu.found_selected = false
+		menu.variable = nil
 		config.rz_config_iterate_over(core.config, print_variable if menu.shows_space else print_space, menu)
 		if menu.found_selected || menu.count == 0 {
 			return
@@ -237,6 +240,7 @@ rz_core_visual_config :: proc "c" (core: ^Core) {
 	menu := Config_Menu {
 		core = core,
 	}
+	defer util.free(rawptr(menu.space_variable))
 	for {
 		draw_config_menu(&menu)
 		key := read_menu_key(core) or_break
