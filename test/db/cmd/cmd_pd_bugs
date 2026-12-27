@@ -1060,3 +1060,31 @@ EXPECT=<<EOF
                                                                        ; int bar(void: unk_size_format, -1)
 EOF
 RUN
+
+NAME=pdJ asm.flags.limit
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 9090
+f+ a @ 0
+f+ b @ 0
+f+ c1 @ 0
+e asm.flags.limit=1
+pdJ 2
+EOF
+EXPECT=<<EOF
+[{"offset":0,"text":"            ;-- a:"},{"offset":0,"text":"            ..."},{"offset":0,"text":"            0x00000000      nop"},{"offset":1,"text":"            0x00000001      nop"}]
+EOF
+RUN
+
+NAME=pdJ io.unalloc
+FILE=malloc://1024
+CMDS=<<EOF
+e io.unalloc=true
+pdJ 2 @ 0x1ffff
+EOF
+EXPECT=<<EOF
+[{"offset":131071,"text":"  0x0001ffff   unmapped"},{"offset":131072,"text":"  0x00020000   unmapped"}]
+EOF
+RUN

@@ -2583,6 +2583,7 @@ static void ds_show_flags(RzDisasmState *ds, bool overlapped) {
 		bool no_fcn_lines = (!overlapped && f && f->addr == flag->offset);
 		if (ds->maxflags && count >= ds->maxflags) {
 			if (!line_open) {
+				ds_begin_line(ds);
 				ds_pre_xrefs(ds, no_fcn_lines);
 			}
 			rz_cons_printf(core->cons, "...");
@@ -5670,7 +5671,8 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 				core->print->resetbg = (ds->asm_highlight == UT64_MAX);
 				ds_start_line_highlight(ds);
 				ds_print_offset(ds);
-				rz_cons_printf(core->cons, "  unmapped\n");
+				rz_cons_printf(core->cons, "  unmapped");
+				ds_newline(ds);
 				inc = 1;
 				continue;
 			}
