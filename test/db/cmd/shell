@@ -6,3 +6,29 @@ EOF
 EXPECT=
 RUN
 
+NAME=ls in the root directory
+FILE==
+CMDS=<<EOF
+ls -q /etc/passw*
+ls -q /et?
+ls -q /this_does_not_exist_*
+EOF
+EXPECT=<<EOF
+/etc/passwd
+/etc/
+EOF
+RUN
+
+NAME=ls -j escapes file names
+FILE==
+CMDS=<<EOF
+mkdir -p .tmp/ls_json
+!touch '.tmp/ls_json/a"b'
+ls -j .tmp/ls_json/a*~{[0].name}
+rm '.tmp/ls_json/a"b'
+rm .tmp/ls_json
+EOF
+EXPECT=<<EOF
+a"b
+EOF
+RUN

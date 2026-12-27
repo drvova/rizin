@@ -7,14 +7,18 @@
 #define FMT_RAW  1
 #define FMT_JSON 2
 
-static char *showfile(char *res, const int nth, const char *fpath, const char *name, int printfmt) {
-	static int needs_newline = 0;
+#define LS_COLUMNS 4
+
+/**
+ * \brief Appends a file to \p res, or to \p pj for FMT_JSON.
+ */
+static char *showfile(char *res, PJ *pj, const int nth, const char *fpath, const char *name, int printfmt) {
 #if __UNIX__
-	struct stat sb;
+	struct stat sb = { 0 };
 #endif
 	const char *n = fpath;
 	char *nn, *u_rwx = NULL;
-	int sz = rz_file_size(n);
+	ut64 sz = rz_file_size(n);
 	int perm, uid = 0, gid = 0;
 	int fch = '-';
 	if (!strncmp(fpath, "./", 2)) {
@@ -32,8 +36,7 @@ static char *showfile(char *res, const int nth, const char *fpath, const char *n
 	}
 	perm = isdir ? 0755 : 0644;
 	if (!printfmt) {
-		needs_newline = ((nth + 1) % 4) ? 1 : 0;
-		res = rz_str_appendf(res, "%18s%s", nn, needs_newline ? "  " : "\n");
+		res = rz_str_appendf(res, "%18s%s", nn, (nth + 1) % LS_COLUMNS ? "  " : "\n");
 		free(nn);
 		return res;
 	}
@@ -97,19 +100,21 @@ static char *showfile(char *res, const int nth, const char *fpath, const char *n
 		}
 		res = rz_str_appendf(res, "%s %s\n", icon, nn);
 	} else if (printfmt == FMT_RAW) {
-		res = rz_str_appendf(res, "%c%s%s%s  1 %4d:%-4d  %-10d  %s\n",
+		res = rz_str_appendf(res, "%c%s%s%s  1 %4d:%-4d  %-10" PFMT64u "  %s\n",
 			isdir ? 'd' : fch,
 			u_rwx ? u_rwx : "-",
 			rz_str_rwx_i((perm >> 3) & 7),
 			rz_str_rwx_i(perm & 7),
 			uid, gid, sz, nn);
 	} else if (printfmt == FMT_JSON) {
-		if (nth > 0) {
-			res = rz_str_append(res, ",");
-		}
-		res = rz_str_appendf(res, "{\"name\":\"%s\",\"size\":%d,\"uid\":%d,"
-					  "\"gid\":%d,\"perm\":%d,\"isdir\":%s}",
-			name, sz, uid, gid, perm, isdir ? "true" : "false");
+		pj_o(pj);
+		pj_ks(pj, "name", name);
+		pj_kn(pj, "size", sz);
+		pj_ki(pj, "uid", uid);
+		pj_ki(pj, "gid", gid);
+		pj_ki(pj, "perm", perm);
+		pj_kb(pj, "isdir", isdir);
+		pj_end(pj);
 	}
 	free(nn);
 	free(u_rwx);
@@ -117,8 +122,8 @@ static char *showfile(char *res, const int nth, const char *fpath, const char *n
 }
 
 static char *syscmd_ls(RZ_NONNULL const int argc, const char **argv) {
-	static int needs_newline = 0;
 	char *res = NULL;
+	PJ *pj = NULL;
 	const char *path = ".";
 	char *d = NULL;
 	const char *p = NULL;
@@ -169,7 +174,8 @@ static char *syscmd_ls(RZ_NONNULL const int argc, const char **argv) {
 	if (!rz_file_is_directory(path)) {
 		p = strrchr(path, '/');
 		if (p) {
-			off = p - path;
+			// The directory of `/name` is the root
+			off = p == path ? 1 : p - path;
 			d = (char *)calloc(1, off + 1);
 			if (!d) {
 				free(homepath);
@@ -185,8 +191,22 @@ static char *syscmd_ls(RZ_NONNULL const int argc, const char **argv) {
 	} else {
 		pattern = rz_str_dup("*");
 	}
+	if (printfmt == FMT_JSON) {
+		pj = pj_new();
+		if (!pj) {
+			free(homepath);
+			free(pattern);
+			free(d);
+			return NULL;
+		}
+	}
 	if (rz_file_is_regular(path)) {
-		res = showfile(res, 0, path, path, printfmt);
+		res = showfile(res, pj, 0, path, path, printfmt);
+		if (pj) {
+			res = pj_drain(pj);
+		} else if (!printfmt) {
+			res = rz_str_append(res, "\n");
+		}
 		free(homepath);
 		free(pattern);
 		free(d);
@@ -200,10 +220,9 @@ static char *syscmd_ls(RZ_NONNULL const int argc, const char **argv) {
 		dir = rz_str_append(rz_str_dup(path), "/");
 	}
 	int nth = 0;
-	if (printfmt == FMT_JSON) {
-		res = rz_str_dup("[");
+	if (pj) {
+		pj_a(pj);
 	}
-	needs_newline = 0;
 	rz_list_foreach (files, iter, name) {
 		char *n = rz_str_append(rz_str_dup(dir), name);
 		if (!n) {
@@ -211,16 +230,16 @@ static char *syscmd_ls(RZ_NONNULL const int argc, const char **argv) {
 		}
 		if (rz_str_glob(name, pattern)) {
 			if (*n) {
-				res = showfile(res, nth, n, name, printfmt);
+				res = showfile(res, pj, nth, n, name, printfmt);
 			}
 			nth++;
 		}
 		free(n);
 	}
-	if (printfmt == FMT_JSON) {
-		res = rz_str_append(res, "]");
-	}
-	if (needs_newline) {
+	if (pj) {
+		pj_end(pj);
+		res = pj_drain(pj);
+	} else if (!printfmt && nth % LS_COLUMNS) {
 		res = rz_str_append(res, "\n");
 	}
 	free(dir);
