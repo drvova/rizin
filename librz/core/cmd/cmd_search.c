@@ -224,9 +224,21 @@ static void cmd_search_bin(RzCore *core, RzInterval itv) {
 	ut64 from = itv.addr, to = rz_itv_end(itv);
 	int size; // , sz = sizeof (buf);
 
+	if (!core->file) {
+		RZ_LOG_ERROR("core: Can't search if we don't have an open file.\n");
+		return;
+	}
 	int fd = core->file->fd;
 	RzIOBind *iob = rz_analysis_get_io_bind(core->analysis);
 	RzBuffer *b = rz_buf_new_with_io_fd(iob, fd);
+	if (!b) {
+		return;
+	}
+	// The default range has no end. There are no headers behind the file.
+	const ut64 file_size = rz_buf_size(b);
+	if (file_size) {
+		to = RZ_MIN(to, file_size);
+	}
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	while (from < to) {
 		if (rz_interrupt_is_breaked(core->intr)) {
@@ -244,8 +256,8 @@ static void cmd_search_bin(RzCore *core, RzInterval itv) {
 					.xtr_idx = 0,
 					.fd = fd,
 				};
-				rz_bin_open_io(core->bin, &opt);
-				size = plug->size(core->bin->cur);
+				RzBinFile *bf = rz_bin_open_io(core->bin, &opt);
+				size = bf ? plug->size(bf) : 0;
 				if (size > 0) {
 					rz_cons_printf(core->cons, "size %d\n", size);
 				}
@@ -458,7 +470,7 @@ static int _cb_hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 	if (param->searchshow && kw && kw->keyword_length > 0) {
 		int len, i, extra, mallocsize;
 		char *s = NULL, *str = NULL, *p = NULL;
-		extra = (param->outmode == RZ_OUTPUT_MODE_JSON) ? 3 : 1;
+		extra = sizeof("...");
 		const char *type = "hexpair";
 		ut8 *buf = malloc(keyword_len);
 		if (!buf) {
@@ -653,11 +665,11 @@ static void do_syscall_search(RzCore *core, struct search_parameters *param) {
 			if (i >= (bsize - 32)) {
 				i = 0;
 			}
-			if (align > 1 && (at % align)) {
-				continue;
-			}
 			if (!i) {
 				rz_io_read_at_mapped(core->io, at, buf, bsize);
+			}
+			if (align > 1 && (at % align)) {
+				continue;
 			}
 			rz_analysis_op_init(&aop);
 			ret = rz_analysis_op(core->analysis, &aop, at, buf + i, bsize - i, RZ_ANALYSIS_OP_MASK_ESIL);
@@ -700,7 +712,7 @@ static void do_syscall_search(RzCore *core, struct search_parameters *param) {
 				count++;
 				if (search->maxhits > 0 && count >= search->maxhits) {
 					rz_analysis_op_fini(&aop);
-					break;
+					goto beach;
 				}
 				syscallNumber = 0;
 			}
@@ -708,9 +720,12 @@ static void do_syscall_search(RzCore *core, struct search_parameters *param) {
 			if (inc < 0) {
 				inc = minopcode;
 			}
+			rz_analysis_op_fini(&aop);
+			if (inc >= to - at) {
+				break;
+			}
 			i += inc;
 			at += inc;
-			rz_analysis_op_fini(&aop);
 		}
 	}
 beach:
@@ -870,11 +885,11 @@ static bool do_analysis_search(RzCore *core, struct search_parameters *param, co
 	rz_list_foreach (param->boundaries, iter, map) {
 		ut64 from = map->itv.addr;
 		ut64 to = rz_itv_end(map->itv);
-		for (i = 0, at = from; at < to; i++, at++) {
+		for (at = from; at < to; at++) {
 			if (rz_interrupt_is_breaked(core->intr)) {
 				break;
 			}
-			at = from + i;
+			int inc = 0;
 			ut8 bufop[32];
 			rz_io_read_at_mapped(core->io, at, bufop, sizeof(bufop));
 			rz_analysis_op_init(&aop);
@@ -955,17 +970,17 @@ static bool do_analysis_search(RzCore *core, struct search_parameters *param, co
 					}
 					count++;
 					if (search->maxhits && count >= search->maxhits) {
+						rz_analysis_op_fini(&aop);
 						goto done;
 					}
 				}
-				int inc = (core->search->align > 1) ? core->search->align - 1 : ret - 1;
-				if (inc < 0) {
-					inc = 0;
-				}
-				i += inc;
-				at += inc;
+				inc = (core->search->align > 1) ? core->search->align - 1 : ret - 1;
 			}
 			rz_analysis_op_fini(&aop);
+			if (inc >= to - at) {
+				break;
+			}
+			at += inc;
 		}
 	}
 done:
@@ -1020,7 +1035,7 @@ static void do_asm_search(RzCore *core, struct search_parameters *param, const c
 			break;
 		}
 		hits = rz_core_asm_strsearch(core, end_cmd,
-			from, to, maxhits, regexp, everyByte, mode);
+			from, to, maxhits ? maxhits - count : 0, regexp, everyByte, mode);
 		if (hits) {
 			const char *cmdhit = rz_config_get(core->config, "cmd.hit");
 			rz_list_foreach (hits, iter, hit) {
@@ -1238,8 +1253,13 @@ static void search_similar_pattern_in(RzCore *core, int count, ut64 from, ut64 t
 			if (!strbuf) {
 				RZ_LOG_ERROR("Cannot generate vertical histogram\n");
 			} else {
-				rz_cons_print(core->cons, rz_strbuf_drain(strbuf));
+				char *histogram = rz_strbuf_drain(strbuf);
+				rz_cons_print(core->cons, histogram);
+				free(histogram);
 			}
+		}
+		if (core->blocksize >= to - addr) {
+			break;
 		}
 		addr += core->blocksize;
 	}
@@ -1719,62 +1739,69 @@ static RzSearchOpt *setup_search_options(RzCore *core) {
 	return search_opts;
 }
 
+/**
+ * \brief Creates the options of a search and starts it, to be ended with cmd_search_finish().
+ * \return NULL if another search is running, or if the configuration is invalid. Nothing has to be ended then.
+ */
+static RZ_OWN RzSearchOpt *cmd_search_begin(RzCore *core) {
+	if (core->in_search) {
+		RZ_LOG_ERROR("core: recursive search is forbidden.\n");
+		return NULL;
+	}
+	RzSearchOpt *search_opts = setup_search_options(core);
+	if (!search_opts) {
+		return NULL;
+	}
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	core->in_search = true;
+	return search_opts;
+}
+
+/**
+ * \brief Ends a search which cmd_search_begin() started and handles its hits.
+ */
+static RzCmdStatus cmd_search_finish(RzCore *core, RZ_OWN RzSearchOpt *search_opts, RzCmdStateOutput *state, RZ_OWN RZ_NULLABLE RzList /*<RzSearchHit *>*/ *hits) {
+	CMD_SEARCH_END();
+	rz_search_opt_free(search_opts);
+	if (!hits) {
+		RZ_LOG_ERROR("Failed to perform search.\n");
+		return RZ_CMD_STATUS_ERROR;
+	}
+	return cmd_core_handle_search_hits(core, state, hits);
+}
+
+/**
+ * \brief Creates a pattern without a mask.
+ * \return NULL if there are no bytes, or if they are no valid regular expression.
+ */
+static RZ_OWN RzSearchBytesPattern *bytes_pattern_new(RZ_OWN RZ_NULLABLE ut8 *bytes, size_t len, const char *desc, bool is_regex) {
+	if (!bytes || !len) {
+		free(bytes);
+		return NULL;
+	}
+	return rz_search_bytes_pattern_new(bytes, NULL, len, desc, is_regex);
+}
+
 static RzCmdStatus byte_pattern_search(RzCore *core, RZ_OWN RzSearchBytesPattern *pattern, RzCmdStateOutput *state) {
 	if (!pattern) {
 		RZ_LOG_ERROR("Failed to parse given pattern.\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	RzSearchOpt *search_opts = setup_search_options(core);
-	RzList *hits = NULL;
+	RzSearchOpt *search_opts = cmd_search_begin(core);
 	if (!search_opts) {
 		rz_search_bytes_pattern_free(pattern);
-		goto error;
+		return RZ_CMD_STATUS_ERROR;
 	}
-
-	CMD_SEARCH_BEGIN();
-
-	hits = rz_core_search_bytes(core, search_opts, pattern);
-	if (!hits) {
-		RZ_LOG_ERROR("Failed to perform search.\n");
-		goto error;
-	}
-
-	CMD_SEARCH_END();
-	rz_search_opt_free(search_opts);
-	return cmd_core_handle_search_hits(core, state, hits);
-
-error:
-	rz_list_free(hits);
-	rz_search_opt_free(search_opts);
-	CMD_SEARCH_END();
-	return RZ_CMD_STATUS_ERROR;
+	return cmd_search_finish(core, search_opts, state, rz_core_search_bytes(core, search_opts, pattern));
 }
 
 static RzCmdStatus value_range_search(RzCore *core, RZ_OWN RzVector /*<RzSearchValueRange>*/ *ranges, RzCmdStateOutput *state) {
-	RzSearchOpt *search_opts = setup_search_options(core);
-	RzList *hits = NULL;
+	RzSearchOpt *search_opts = cmd_search_begin(core);
 	if (!search_opts) {
 		rz_vector_free(ranges);
-		goto error;
+		return RZ_CMD_STATUS_ERROR;
 	}
-
-	CMD_SEARCH_BEGIN();
-
-	hits = rz_core_search_values(core, search_opts, ranges);
-	if (!hits) {
-		RZ_LOG_ERROR("Failed to perform search.\n");
-		goto error;
-	}
-
-	CMD_SEARCH_END();
-	rz_search_opt_free(search_opts);
-	return cmd_core_handle_search_hits(core, state, hits);
-
-error:
-	rz_list_free(hits);
-	rz_search_opt_free(search_opts);
-	CMD_SEARCH_END();
-	return RZ_CMD_STATUS_ERROR;
+	return cmd_search_finish(core, search_opts, state, rz_core_search_values(core, search_opts, ranges));
 }
 
 // "/+"
@@ -1796,8 +1823,7 @@ RZ_IPI RzCmdStatus rz_cmd_search_assemble_handler(RzCore *core, int argc, const 
 	ut8 *bytes = rz_mem_dup(acode->bytes, len);
 	rz_asm_code_free(acode);
 
-	RzSearchBytesPattern *pattern = rz_search_bytes_pattern_new(bytes, NULL, len, "asm_text", false);
-	return byte_pattern_search(core, pattern, state);
+	return byte_pattern_search(core, bytes_pattern_new(bytes, len, "asm_text", false), state);
 }
 
 // "/a1"
@@ -1929,99 +1955,42 @@ RZ_IPI RzCmdStatus rz_cmd_search_cryptographic_material_handler(RzCore *core, in
 		return RZ_CMD_STATUS_WRONG_ARGS;
 	}
 
-	RzSearchOpt *search_opts = setup_search_options(core);
-	RzList *hits = NULL;
+	RzSearchOpt *search_opts = cmd_search_begin(core);
 	if (!search_opts) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-
-	CMD_SEARCH_BEGIN();
-
-	hits = rz_core_search_cryptographic_material(core, search_opts, type);
-	if (!hits) {
-		RZ_LOG_ERROR("Failed to perform search.\n");
-		goto error;
-	}
-
-	CMD_SEARCH_END();
-	rz_search_opt_free(search_opts);
-	return cmd_core_handle_search_hits(core, state, hits);
-
-error:
-	rz_list_free(hits);
-	rz_search_opt_free(search_opts);
-	CMD_SEARCH_END();
-	return RZ_CMD_STATUS_ERROR;
+	return cmd_search_finish(core, search_opts, state, rz_core_search_cryptographic_material(core, search_opts, type));
 }
 
 // "/ch"
 RZ_IPI RzCmdStatus rz_cmd_search_hash_block_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	rz_return_val_if_fail(core, RZ_CMD_STATUS_ERROR);
-	RzSearchOpt *search_opts = setup_search_options(core);
-	RzList *hits = NULL;
-	if (!search_opts) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-
 	ut64 block_size = rz_num_get(NULL, argv[3]);
 	if (block_size < 1) {
 		RZ_LOG_ERROR("search: bad block size (%s).\n", argv[3]);
 		return RZ_CMD_STATUS_WRONG_ARGS;
 	}
-
-	CMD_SEARCH_BEGIN();
-
-	hits = rz_core_search_hash(core, search_opts, argv[1], argv[2], block_size);
-	if (!hits) {
-		RZ_LOG_ERROR("Failed to perform search.\n");
-		goto error;
+	RzSearchOpt *search_opts = cmd_search_begin(core);
+	if (!search_opts) {
+		return RZ_CMD_STATUS_ERROR;
 	}
-
-	CMD_SEARCH_END();
-	rz_search_opt_free(search_opts);
-	return cmd_core_handle_search_hits(core, state, hits);
-
-error:
-	rz_list_free(hits);
-	rz_search_opt_free(search_opts);
-	CMD_SEARCH_END();
-	return RZ_CMD_STATUS_ERROR;
+	return cmd_search_finish(core, search_opts, state, rz_core_search_hash(core, search_opts, argv[1], argv[2], block_size));
 }
 
 static RzCmdStatus cmd_search_hash_entropy_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state, bool fractional) {
 	rz_return_val_if_fail(core, RZ_CMD_STATUS_ERROR);
-	RzSearchOpt *search_opts = setup_search_options(core);
-	RzList *hits = NULL;
-	if (!search_opts) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-
 	ut64 block_size = rz_num_get(NULL, argv[3]);
 	if (block_size < 1) {
 		RZ_LOG_ERROR("search: bad block size (%s).\n", argv[3]);
 		return RZ_CMD_STATUS_WRONG_ARGS;
 	}
-
-	CMD_SEARCH_BEGIN();
-
 	double min_inclusive_limit = strtod(argv[1], NULL);
 	double max_inclusive_limit = strtod(argv[2], NULL);
-
-	hits = rz_core_search_entropy(core, search_opts, fractional, min_inclusive_limit, max_inclusive_limit, block_size);
-	if (!hits) {
-		RZ_LOG_ERROR("Failed to perform search.\n");
-		goto error;
+	RzSearchOpt *search_opts = cmd_search_begin(core);
+	if (!search_opts) {
+		return RZ_CMD_STATUS_ERROR;
 	}
-
-	CMD_SEARCH_END();
-	rz_search_opt_free(search_opts);
-	return cmd_core_handle_search_hits(core, state, hits);
-
-error:
-	rz_list_free(hits);
-	rz_search_opt_free(search_opts);
-	CMD_SEARCH_END();
-	return RZ_CMD_STATUS_ERROR;
+	return cmd_search_finish(core, search_opts, state, rz_core_search_entropy(core, search_opts, fractional, min_inclusive_limit, max_inclusive_limit, block_size));
 }
 
 // "/ce"
@@ -2080,8 +2049,7 @@ RZ_IPI RzCmdStatus rz_cmd_search_file_handler(RzCore *core, int argc, const char
 		RZ_LOG_ERROR("Failed to read file: '%s'.\n", keyword_file);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	RzSearchBytesPattern *pattern = rz_search_bytes_pattern_new(file_content, NULL, bytes_read, "keyword_file", false);
-	return byte_pattern_search(core, pattern, state);
+	return byte_pattern_search(core, bytes_pattern_new(file_content, bytes_read, "keyword_file", false), state);
 }
 
 // "/g"
@@ -2177,11 +2145,13 @@ RZ_IPI RzCmdStatus rz_cmd_search_pattern_handler(RzCore *core, int argc, const c
 		if (!rz_search_pattern(core->search, map->itv.addr, rz_itv_end(map->itv))) {
 			RZ_LOG_ERROR("Pattern search failed.\n");
 			rz_interrupt_break_pop(core->intr);
+			rz_list_free(param.boundaries);
 			CMD_SEARCH_END();
 			return RZ_CMD_STATUS_ERROR;
 		}
 		rz_interrupt_break_pop(core->intr);
 	}
+	rz_list_free(param.boundaries);
 	CMD_SEARCH_END();
 	return RZ_CMD_STATUS_OK;
 }
@@ -2192,6 +2162,7 @@ RZ_IPI RzCmdStatus rz_cmd_search_blocks_handler(RzCore *core, int argc, const ch
 	struct search_parameters param = { 0 };
 	legacy_param_setup(core, &param, RZ_OUTPUT_MODE_STANDARD);
 	search_similar_pattern(core, rz_num_get(NULL, argv[1]), &param);
+	rz_list_free(param.boundaries);
 	CMD_SEARCH_END();
 	return RZ_CMD_STATUS_OK;
 }
@@ -2436,56 +2407,24 @@ static bool parse_pattern_arg(const char *arg, RZ_OUT ut8 *re, RZ_OUT size_t *le
 // "/xr"
 RZ_IPI RzCmdStatus rz_cmd_search_hex_regex_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	rz_return_val_if_fail(core && state && argv, RZ_CMD_STATUS_ERROR);
-	ut8 *re = RZ_NEWS0(ut8, strlen(argv[1]));
-	RzSearchOpt *search_opts = setup_search_options(core);
-	RzList *hits = NULL;
-	if (!search_opts) {
-		goto error;
-	}
-
-	CMD_SEARCH_BEGIN();
-
 	const char *arg = argv[1];
+	ut8 *re = RZ_NEWS0(ut8, strlen(arg) + 1);
 	size_t r = 0;
-	if (!parse_pattern_arg(arg, re, &r)) {
-		goto error;
+	if (!re || !parse_pattern_arg(arg, re, &r)) {
+		free(re);
+		return RZ_CMD_STATUS_ERROR;
 	}
-	RzSearchBytesPattern *pattern = rz_search_bytes_pattern_new(rz_new_copy(r, re), NULL, r, "bytes", true);
-
-	if (!pattern) {
-		RZ_LOG_ERROR("Failed to parse given pattern.\n");
-		goto error;
-	}
-
-	hits = rz_core_search_bytes(core, search_opts, pattern);
-	if (!hits) {
-		RZ_LOG_ERROR("Failed to perform search.\n");
-		goto error;
-	}
-
-	CMD_SEARCH_END();
-	free(re);
-	rz_search_opt_free(search_opts);
-	return cmd_core_handle_search_hits(core, state, hits);
-
-error:
-	free(re);
-	rz_list_free(hits);
-	rz_search_opt_free(search_opts);
-	CMD_SEARCH_END();
-	return RZ_CMD_STATUS_ERROR;
+	return byte_pattern_search(core, bytes_pattern_new(re, r, "bytes", true), state);
 }
 
 static RzCmdStatus cmd_string_search_generic(RzCore *core, const char *string, const char *encoding, RzRegexFlags flags, RzCmdStateOutput *state) {
-	RzSearchOpt *search_opts = setup_search_options(core);
+	RzSearchOpt *search_opts = cmd_search_begin(core);
 	if (!search_opts) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	bool memset_ff = rz_config_get_b(core->config, "io.ff");
 	// Disable memset of IO memory at read to be way faster.
 	rz_config_set_b(core->config, "io.ff", false);
-
-	CMD_SEARCH_BEGIN();
 
 	RzStrEnc expected = RZ_STRING_ENC_GUESS;
 	char *search_str = rz_str_dup(string);
