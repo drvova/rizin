@@ -1466,10 +1466,9 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 		RzReg *rreg = rz_analysis_get_reg(core->analysis);
 		bool asm_lines = rz_config_get_i(core->config, "asm.lines.bb");
 		bool emu = rz_config_get_i(core->config, "asm.emu");
-		ut64 saved_gp = 0;
+		ut64 saved_gp = rz_analysis_get_gp(core->analysis);
 		ut8 *saved_arena = NULL;
 		if (emu) {
-			saved_gp = rz_analysis_get_gp(core->analysis);
 			saved_arena = rz_reg_arena_peek(rreg);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
@@ -1482,8 +1481,8 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 			pr_bb(core, f, b, emu, saved_gp, saved_arena, 'I');
 		}
 		core->cons->null = orig_null;
+		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
-			rz_analysis_set_gp(core->analysis, saved_gp);
 			if (saved_arena) {
 				rz_reg_arena_poke(rreg, saved_arena);
 				RZ_FREE(saved_arena);
@@ -2613,12 +2612,12 @@ RZ_IPI RzCmdStatus rz_print_hexdump_oct_handler(RzCore *core, int argc, const ch
 #define CMD_PRINT_BYTE_ARRAY_HANDLER_NORMAL(name, type) \
 	RZ_IPI RzCmdStatus name(RzCore *core, int argc, const char **argv) { \
 		const int size = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize; \
-		if (size > core->blocksize_max) { \
-			RZ_LOG_ERROR("Size exceeds max size (%u)\n", core->blocksize_max); \
-			return RZ_CMD_STATUS_ERROR; \
-		} \
 		if (size <= 0) { \
 			RZ_LOG_ERROR("Size must be greater than 0\n"); \
+			return RZ_CMD_STATUS_ERROR; \
+		} \
+		if (size > core->blocksize_max) { \
+			RZ_LOG_ERROR("Size exceeds max size (%u)\n", core->blocksize_max); \
 			return RZ_CMD_STATUS_ERROR; \
 		} \
 		ut8 *bytes = bytes_at_seek(core, size); \
@@ -2670,12 +2669,12 @@ CMD_PRINT_BYTE_ARRAY_HANDLER_NORMAL(rz_cmd_print_byte_array_yara_handler, RZ_LAN
 RZ_IPI RzCmdStatus rz_cmd_print_byte_array_with_inst_handler(RzCore *core, int argc, const char **argv) {
 	rz_core_block_read(core);
 	const int size = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (size > core->blocksize_max) {
-		RZ_LOG_ERROR("Size exceeds max size (%u)\n", core->blocksize_max);
+	if (size <= 0) {
+		RZ_LOG_ERROR("Size must be greater than 0\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	if (size <= 0) {
-		RZ_LOG_ERROR("Size must be greater 0\n");
+	if (size > core->blocksize_max) {
+		RZ_LOG_ERROR("Size exceeds max size (%u)\n", core->blocksize_max);
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *bytes = bytes_at_seek(core, size);
@@ -3590,6 +3589,10 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_n_bytes_handler(RzCore *core, in
 	}
 
 	ut64 n_bytes = rz_num_math(core->num, argv[1]);
+	if (n_bytes > core->blocksize_max) {
+		RZ_LOG_ERROR("core: cannot summarize more than %" PFMT32u " bytes\n", core->blocksize_max);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	// small patch to reuse rz_core_print_disasm_strings which
 	// needs to be rewritten entirely
 	RzCmdStatus status = print_disasm_strings(core, argc > 1 ? RZ_CORE_DISASM_STRINGS_MODE_BYTES : RZ_CORE_DISASM_STRINGS_MODE_INST, n_bytes, NULL, state);
@@ -4203,7 +4206,7 @@ RZ_IPI RzCmdStatus rz_print_pattern_latin_alphabet_handler(RzCore *core, int arg
 
 RZ_IPI RzCmdStatus rz_print_pattern_debruijn_handler(RzCore *core, int argc, const char **argv) {
 	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
+	if (len < 1 || len > INT_MAX) {
 		RZ_LOG_ERROR("Invalid pattern length\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -4386,6 +4389,10 @@ RZ_IPI RzCmdStatus rz_print_instr_handler(RzCore *core, int argc, const char **a
 RZ_IPI RzCmdStatus rz_print_instr_opcodes_handler(RzCore *core, int argc, const char **argv) {
 	ut64 N = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
 	if (N == 0) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (N > core->blocksize_max) {
+		RZ_LOG_ERROR("core: cannot print more than %" PFMT32u " instructions\n", core->blocksize_max);
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_core_print_disasm_all(core, core->offset, N, N);
@@ -4971,10 +4978,10 @@ static bool print_hexdump_columns(RzCore *core, int user_rows, bool has_header, 
 	rz_config_set_i(core->config, "hex.cols", hex_cols);
 
 	// Add one more line for the hexdump header
-	int canvas_rows = rows + (has_header ? 1 : 0);
+	int canvas_rows = has_header ? RZ_MIN(rows, ST32_MAX - 1) + 1 : rows;
 	RzConsCanvas *c = rz_cons_canvas_new(w, canvas_rows, core->cons);
 	if (!c) {
-		RZ_LOG_ERROR("core: Couldn't allocate a canvas with %d rows\n", rows);
+		RZ_LOG_ERROR("core: cannot create a canvas of %d columns and %d rows\n", w, canvas_rows);
 		rz_config_hold_restore(ch);
 		rz_config_hold_free(ch);
 		return false;

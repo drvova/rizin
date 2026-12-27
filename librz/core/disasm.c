@@ -7120,7 +7120,7 @@ RZ_API RZ_OWN RzPVector /*<RzCoreDisasmOp *>*/ *rz_core_disasm_all_possible_opco
 		op->offset = offset;
 		RzAsmOp asm_op = { 0 };
 		op->size = rz_asm_disassemble(core->rasm, &asm_op, ptr, length);
-		op->hex = rz_hex_bin2strdup(ptr, RZ_MAX(op->size, 1));
+		op->hex = rz_hex_bin2strdup(ptr, RZ_MIN(RZ_MAX(op->size, 1), length));
 		op->assembly = rz_str_dup(op->size > 0 ? rz_asm_op_get_asm(&asm_op) : "illegal");
 
 		RzAnalysisOp aop = { 0 };

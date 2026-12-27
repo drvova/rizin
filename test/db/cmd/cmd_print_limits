@@ -202,7 +202,7 @@ ERROR: core: too many lines
 ERROR: core: the length -8 is not between 1 and 52428800
 ERROR: core: the length -8 is not between 1 and 52428800
 ERROR: core: the length 8589934588 is not between 1 and 52428800
-ERROR: Size exceeds max size (52428800)
+ERROR: Size must be greater than 0
 EOF
 RUN
 
@@ -433,5 +433,70 @@ EXPECT=<<EOF
 
 
 0x00000000 add byte 0x00000002 add byte 0x00000004 add byte
+EOF
+RUN
+
+NAME=pir keeps the value of gp
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=mips
+e asm.bits=32
+e analysis.gp=0x100
+wx 0400828f0800e00300000000
+af+ 0 f
+afb+ 0 0 0xc
+pd 1
+pir
+pd 1
+EOF
+EXPECT=<<EOF
+/ 0();
+|           0x00000000      lw    v0, 4(gp)                            ; [0x104:4]=0
+lw v0, 4(gp)
+jr ra
+nop
+/ 0();
+|           0x00000000      lw    v0, 4(gp)                            ; [0x104:4]=0
+EOF
+RUN
+
+NAME=print commands reject huge numbers
+FILE=malloc://0x200
+CMDS=<<EOF
+ppd 0x100000010
+pds -1
+pdsj 0x7fffffffffffffff
+pia -1
+pia 0x7fffffff
+pcA -1
+pcA 0x7fffffffffffffff
+e scr.columns=80
+pCx 0x7fffffff
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Invalid pattern length
+ERROR: core: cannot summarize more than 52428800 bytes
+ERROR: core: cannot summarize more than 52428800 bytes
+ERROR: core: cannot print more than 52428800 instructions
+ERROR: core: cannot print more than 52428800 instructions
+ERROR: Size must be greater than 0
+ERROR: Size must be greater than 0
+ERROR: core: cannot create a canvas of 80 columns and 2147483647 rows
+EOF
+RUN
+
+NAME=pda does not show bytes after the given ones
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+wx 0d0000001122334455667788
+pda 1
+pdaj 1
+EOF
+EXPECT=<<EOF
+0x00000000                   0d  invalid
+[{"addr":0,"bytes":"0d","inst":"invalid"}]
 EOF
 RUN
