@@ -8,11 +8,6 @@ import binary "rz:bin/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_desc_argv_state_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, modes: c.int, cb: Argv_State_Callback, help: ^Descriptor_Help) -> ^Command_Descriptor ---
-}
-
 @(private = "file")
 EXPORTED_ACCESS :: binary.ACCESS_FLAG_PUBLIC | binary.ACCESS_FLAG_PROTECTED
 

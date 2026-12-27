@@ -9,11 +9,6 @@ import cons "rz:cons/odin"
 import demangler "rz:demangler/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_desc_argv_modes_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, modes: c.int, cb: Argv_Modes_Callback, help: ^Descriptor_Help) -> ^Command_Descriptor ---
-}
-
 // The state of a plugin which has a group of commands.
 Command_Plugin_State :: struct {
 	group: ^Command_Descriptor,

@@ -11,11 +11,6 @@ import "core:c"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_print :: proc(state: ^Command_Output, console: ^cons.Cons) ---
-}
-
 // The arena on which a command works
 @(private = "file")
 Selected_Arena :: struct {

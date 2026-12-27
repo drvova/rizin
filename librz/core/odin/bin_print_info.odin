@@ -13,15 +13,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_state_output_set_color_selector :: proc(
-		state: ^Command_Output,
-		selector: util.Table_Color_Selector,
-		user: rawptr,
-	) ---
-}
-
 @(private = "file")
 UNKNOWN :: "N/A"
 
