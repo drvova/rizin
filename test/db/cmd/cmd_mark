@@ -293,3 +293,65 @@ EXPECT=<<EOF
 0x00000030 16 my_mark
 EOF
 RUN
+
+NAME=marks without their flag
+FILE=malloc://1024
+CMDS=<<EOF
+m a 0x20
+f-*
+mr a b
+mN b c
+mN b
+m- b
+ml
+m a 0x20
+f-*
+m-
+m a 0x20
+f-*
+m-*
+ml
+EOF
+EXPECT=<<EOF
+c
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=mN of a mark without a realname and mm of a missing mark
+FILE=malloc://1024
+CMDS=<<EOF
+m a 0x20
+mN a
+mm b 0 1
+_s
+EOF
+EXPECT=<<EOF
+a
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot find matching mark
+EOF
+RUN
+
+NAME=marks with sizes and distances above 2 GiB
+FILE=malloc://1024
+CMDS=<<EOF
+m a 0x400000000 @ 0x300000000
+mlj
+md a
+md a @ 0x500000000
+mdt a
+mf a
+EOF
+EXPECT=<<EOF
+[{"from":12884901888,"to":17179869184,"name":"a","realname":"a","size":4294967296}]
+[0x300000000 - 0x400000000] a - 12884901888
+[0x300000000 - 0x400000000] a + 4294967296
+name realname               from          to       size comment 
+----------------------------------------------------------------
+a    a - 12884901888 0x300000000 0x400000000 4294967296 
+12884901888
+EOF
+RUN

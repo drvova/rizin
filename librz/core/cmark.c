@@ -42,7 +42,7 @@ static bool print_mark_json(RzMarkItem *bm, void *user) {
 	pj_kn(u->pj, "to", bm->to);
 	pj_ks(u->pj, "name", bm->name);
 	pj_ks(u->pj, "realname", realname);
-	pj_ki(u->pj, "size", (bm->to >= bm->from) ? (bm->to - bm->from) : 0);
+	pj_kn(u->pj, "size", (bm->to >= bm->from) ? (bm->to - bm->from) : 0);
 	if (bm->comment) {
 		pj_ks(u->pj, "comment", bm->comment);
 	}
