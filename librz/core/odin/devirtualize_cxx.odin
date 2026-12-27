@@ -623,6 +623,5 @@ rz_core_analysis_virtual_xrefs_print_json :: proc "c" (core: ^Core, vfunc: cstri
 @(private = "file", default_calling_convention = "c")
 foreign _ {
 	// disasm.c
-	rz_core_backward_offset :: proc(core: ^Core, current: u64, opcodes, bytes: ^c.int) -> u64 ---
 	rz_core_print_disasm_instructions_with_buf :: proc(core: ^Core, addr: u64, data: [^]u8, bytes, opcodes: c.int) -> c.int ---
 }

@@ -14,12 +14,6 @@ import regs "rz:reg/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// cprint.c
-	rz_core_print_hexdump_refs :: proc(core: ^Core, addr: u64, length: c.size_t, word_size: c.int) -> cstring ---
-}
-
 // Mirrors RZ_PRINT_MUSTSEE.
 @(private = "file")
 FORMAT_PRINT :: 1
