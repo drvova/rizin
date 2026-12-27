@@ -434,7 +434,6 @@ move_panel_to_side :: proc "contextless" (core: ^Core) {
 	key := show_panels_status(core, "Move the current panel to direction (h/j/k/l): ")
 	key = cons.rz_cons_arrow_to_hjkl(core.cons, key)
 	side: Panel_Direction
-	is_valid := tab.count > 1
 	switch key {
 	case 'h':
 		side = .Left
@@ -445,15 +444,13 @@ move_panel_to_side :: proc "contextless" (core: ^Core) {
 	case 'j':
 		side = .Down
 	case:
-		is_valid = false
-	}
-	panel, index := current_panel(tab), tab.current
-	if is_valid {
-		give_space_to_neighbours(tab, panel)
-	}
-	if !is_valid {
 		return
 	}
+	if tab.count <= 1 {
+		return
+	}
+	panel, index := current_panel(tab), tab.current
+	give_space_to_neighbours(tab, panel)
 	last := tab.count - 1
 	target := 0
 	others := tab.panels[1:tab.count]

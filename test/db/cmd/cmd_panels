@@ -445,3 +445,22 @@ EXPECT=<<EOF
 [done]
 EOF
 RUN
+
+NAME=panels: layout with the smallest integer
+FILE=bins/elf/ls
+CMDS=<<EOF
+env HOME=.tmp/panels-home
+mkdir -p .tmp/panels-home/.local/share/rizin/.RzPanelsTab
+echo '[{"title":"lowest","cmd":"pd","x":-9223372036854775808,"y":1,"w":40,"h":12}]' > .tmp/panels-home/.local/share/rizin/.RzPanelsTab/lowest
+e scr.interactive=true
+e scr.color=0
+e scr.columns=90
+e scr.rows=14
+e scr.layout=lowest
+< Q; v
+EOF
+REGEXP_FILTER_OUT=(\[X\] (?:Disassembly|lowest))
+EXPECT=<<EOF
+[X] Disassembly
+EOF
+RUN

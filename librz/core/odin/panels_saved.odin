@@ -47,6 +47,7 @@ delete_panels_layout_files :: proc "contextless" () -> bool {
 		util.rz_file_rm(path)
 		util.free(rawptr(path))
 	}
+	util.rz_file_rm(directory)
 	return true
 }
 
@@ -147,10 +148,11 @@ read_number :: proc "contextless" (object: ^util.Json, key: cstring) -> (number:
 	if value == nil {
 		return 0, true
 	}
-	if value.type != .Integer || abs(value.number.signed) > SAVED_POSITION_LIMIT {
+	signed := value.number.signed
+	if value.type != .Integer || signed < -SAVED_POSITION_LIMIT || signed > SAVED_POSITION_LIMIT {
 		return
 	}
-	return c.int(value.number.signed), true
+	return c.int(signed), true
 }
 
 @(private = "file")
