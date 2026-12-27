@@ -997,8 +997,8 @@ static void __replaceImports(RzDisasmState *ds) {
 	}
 }
 
-static inline char *strstr_opstr(RzDisasmState *ds, const char *str) {
-	if (!ds->opstr) {
+static inline char *strstr_opstr(RzDisasmState *ds, RZ_NULLABLE const char *str) {
+	if (!ds->opstr || !str) {
 		return NULL;
 	}
 	return strstr(ds->opstr_nocolor ? ds->opstr_nocolor : ds->opstr, str);
@@ -1110,6 +1110,8 @@ RZ_IPI void rz_core_calc_subrel_addr(RZ_NONNULL RzCore *core, RZ_NONNULL const R
 static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 	RzCore *core = ds->core;
 
+	RZ_FREE(ds->opstr_nocolor);
+	ds->strsub[0] = '\0';
 	if (ds->use_esil) {
 		free(ds->opstr);
 		if (*RZ_STRBUF_SAFEGET(&ds->analysis_op.esil)) {
@@ -1230,10 +1232,11 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 					if (addr > ds->min_ref_addr) {
 						RzFlagItem *fi = rz_flag_get_i(ds->core->flags, addr);
 						if (fi) {
-							char *rest = rz_str_dup(e);
-							rz_str_cpy(ox, fi->name);
-							rz_str_cat(ox, rest);
-							free(rest);
+							char *text = rz_str_newf("%.*s%s%s", (int)(ox - ds->str), ds->str, fi->name, e);
+							if (text) {
+								rz_str_ncpy(ds->str, text, sizeof(ds->str));
+								free(text);
+							}
 						}
 					}
 				}
