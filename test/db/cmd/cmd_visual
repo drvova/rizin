@@ -624,6 +624,37 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=Visual prompt works on the selection
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+< "cllllHH:f backwards $b\nq\nq"; V @e:scr.interactive=true > /dev/null
+< "c@0\nlLLL:f forwards $b\nq\nq"; V @e:scr.interactive=true > /dev/null
+fl
+EOF
+EXPECT=<<EOF
+0x00000001 4 forwards
+0x00000002 3 backwards
+EOF
+RUN
+
+NAME=Visual insertion in the bits view opens the bit editor once
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=30
+< ooooiqq; V
+EOF
+REGEXP_FILTER_OUT=(bit: )
+EXPECT=<<EOF
+bit: 
+bit: 
+EOF
+RUN
+
 NAME=Visual graph restores asm.bb.middle
 FILE=bins/elf/ls
 CMDS=<<EOF

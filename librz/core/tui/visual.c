@@ -622,8 +622,8 @@ static void backup_current_addr(RzCore *core, ut64 *addr, ut64 *bsze, ut64 *newa
 	*cur = core->print->cur_enabled ? core->print->cur : 0;
 	if (core->print->cur_enabled) {
 		if (core->print->ocur != -1) {
-			int newsz = core->print->cur - core->print->ocur;
-			*newaddr = core->offset + core->print->ocur;
+			int newsz = RZ_ABS(core->print->cur - core->print->ocur) + 1;
+			*newaddr = core->offset + RZ_MIN(core->print->cur, core->print->ocur);
 			rz_core_block_size(core, newsz);
 		} else {
 			*newaddr = core->offset + core->print->cur;
@@ -2512,7 +2512,7 @@ RZ_IPI int rz_core_visual_cmd(RzCore *core, const char *arg) {
 			ut64 addr = core->offset + delta;
 			if (PIDX == 0) {
 				if (strstr(printfmtSingle[0], "pxb")) {
-					rz_core_visual_define(core, "1", 1);
+					rz_core_visual_define(core, "1", 0);
 					return true;
 				}
 				if (core->print->ocur == -1) {
