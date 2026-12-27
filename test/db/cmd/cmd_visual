@@ -318,6 +318,312 @@ REGEXP_FILTER_ERR=(ERROR[^\n]*)
 EXPECT_ERR=
 RUN
 
+NAME=Visual prompts while the visual mode runs: diff range, cursor position and name of a tab
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+< "D0x10\n0x20\nc@4\n;at cursor\nq"; V @e:scr.interactive=true > /dev/null
+e diff.from
+e diff.to
+CCl
+< "ttt=named\nq"; V
+EOF
+REGEXP_FILTER_OUT=(0x\w+(?=\n)|0x.*cursor"|_/ 2:[^ ]* )
+EXPECT=<<EOF
+0x10
+0x20
+0x00000004 CCu "at cursor"
+_/ 2:'= 
+_/ 2:named 
+EOF
+RUN
+
+NAME=Visual dump of a selection made backwards, and load of a file at the cursor
+FILE=malloc://512
+CMDS=<<EOF
+mkdir .tmp
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+wx 000102030405060708
+< "cllllHH>.tmp/visual_dump\nq"; V @e:scr.interactive=true > /dev/null
+!od -An -tx1 .tmp/visual_dump
+wx 0000000000000000
+< "c@0\nl<.tmp/visual_dump\nq"; V @e:scr.interactive=true > /dev/null
+p8 8
+wx 0000000000000000
+< "c@0\nlllL<.tmp/visual_dump\nq"; V @e:scr.interactive=true > /dev/null
+p8 8
+rm .tmp/visual_dump
+EOF
+EXPECT=<<EOF
+ 02 03 04
+0002030400000000
+0000000203000000
+EOF
+RUN
+
+NAME=Visual pair of brackets and previous word: bytes without a pair and a cursor outside of the block
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+w "{a (b) c}"
+V c%yq @e:scr.interactive=true > /dev/null
+yx
+V chhh%yq @e:scr.interactive=true > /dev/null
+yx
+V ch%yq @e:scr.interactive=true > /dev/null
+yx
+V chhhhhhh%Wq @e:scr.interactive=true > /dev/null
+V clllllllllllllllll%yq @e:scr.interactive=true > /dev/null
+yx
+b 16
+V cjjjjjjjj%Wq @e:scr.interactive=true > /dev/null
+echo done
+EOF
+REGEXP_FILTER_OUT=(0x0+  \w\w|done)
+EXPECT=<<EOF
+0x00000000  7d
+0x00000000  28
+0x00000000  20
+0x00000000  00
+done
+EOF
+RUN
+
+NAME=Visual define without the second key
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+V d @e:scr.interactive=true > /dev/null
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=Visual scrollbar at the bottom of a terminal with 25 columns
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=25
+e scr.rows=12
+e scr.scrollbar=3
+< q; V @e:scr.interactive=true > /dev/null
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=Visual seek to the start keeps the list of maps
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+on malloc://16 0x1000
+oml
+V .q @e:scr.interactive=true > /dev/null
+s 0
+oml
+EOF
+EXPECT=<<EOF
+ 1 fd: 3 +0x00000000 0x00000000 * 0x000001ff rwx 
+ 2 fd: 4 +0x00000000 0x00001000 - 0x0000100f rw- 
+ 1 fd: 3 +0x00000000 0x00000000 * 0x000001ff rwx 
+ 2 fd: 4 +0x00000000 0x00001000 - 0x0000100f rw- 
+EOF
+RUN
+
+NAME=Visual seek to the start without a file
+FILE=--
+CMDS=<<EOF
+e scr.interactive=true
+V .q @e:scr.interactive=true > /dev/null
+oml
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=Visual compact disassembly is toggled and restored
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+e asm.arch=x86
+< "p#q"; V @e:scr.interactive=true > /dev/null
+e asm.offset
+< "#q"; V @e:scr.interactive=true > /dev/null
+e asm.offset
+EOF
+EXPECT=<<EOF
+false
+true
+EOF
+RUN
+
+NAME=Visual list of xrefs has those without a comment
+FILE=bins/elf/ls
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=100
+e scr.rows=30
+e scr.highlight=
+af @ 0x5ae0
+s 0x4070
+< xq; V
+CC hello @ 0x5b01
+< xq; V
+EOF
+REGEXP_FILTER_OUT=(DATA xref \([^)]*\)( ; hello)?)
+EXPECT=<<EOF
+DATA xref (entry0+33)
+DATA xref (entry0+33) ; hello
+EOF
+RUN
+
+NAME=Visual comment on an empty list of xrefs, empty and cancelled comments
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+< "x;q;\n;\x03q"; V @e:scr.interactive=true > /dev/null
+CCl
+EOF
+EXPECT=
+RUN
+
+NAME=Visual modes stop at the end of the input
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+V i @e:scr.interactive=true > /dev/null
+V ? @e:scr.interactive=true > /dev/null
+V x @e:scr.interactive=true > /dev/null
+V b @e:scr.interactive=true > /dev/null
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=Visual insertion into a selection larger than the block
+FILE=malloc://4096
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+b 16
+< 55\n; V cJJJiq @e:scr.interactive=true > /dev/null
+p8 2
+p8 2 @ 0x30
+EOF
+EXPECT=<<EOF
+5555
+5500
+EOF
+RUN
+
+NAME=Visual insertion of a block of hexpairs
+FILE=malloc://4096
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+< cLLLI41424344\nq; V @e:scr.interactive=true > /dev/null
+p8 8
+EOF
+EXPECT=<<EOF
+4142434441424344
+EOF
+RUN
+
+NAME=Visual assembling at the cursor above 4 GiB
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+e asm.arch=x86
+e asm.bits=64
+on malloc://256 0x100000000
+s 0x100000000
+< pclanop\n\nq; V @e:scr.interactive=true > /dev/null
+s
+p8 3 @ 0x100000000
+EOF
+EXPECT=<<EOF
+0x100000000
+009000
+EOF
+RUN
+
+NAME=Visual flag name with a dot sets and unsets a label
+FILE=bins/elf/ls
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=12
+af @ 0x5ae0
+s 0x5ae0
+< f.foo\nq; V @e:scr.interactive=true > /dev/null
+pdr~foo?
+< f.-foo\nq; V @e:scr.interactive=true > /dev/null
+pdr~foo?
+EOF
+EXPECT=<<EOF
+1
+0
+EOF
+RUN
+
+NAME=Visual file of a comment stays when the editor fails
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e cfg.editor=
+mkdir .tmp
+!echo content > .tmp/visual_note
+CC ,(.tmp/visual_note)
+V ,q @e:scr.interactive=true > /dev/null
+cat .tmp/visual_note
+rm .tmp/visual_note
+EOF
+EXPECT=<<EOF
+content
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: please set "cfg.editor" to run the editor
+EOF
+RUN
+
+NAME=Visual steps in a block which is shorter than the instruction
+FILE=malloc://512
+CMDS=<<EOF
+e scr.interactive=true
+e asm.arch=x86
+e asm.bits=64
+wx 48b81122334455667788909090
+b 4
+V p%jq @e:scr.interactive=true > /dev/null
+s
+EOF
+EXPECT=<<EOF
+0xa
+EOF
+RUN
+
 NAME=Visual graph restores asm.bb.middle
 FILE=bins/elf/ls
 CMDS=<<EOF

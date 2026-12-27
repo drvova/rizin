@@ -179,6 +179,7 @@ RZ_IPI bool rz_core_visual_config_hud(RzCore *core) {
 		rz_config_set(core->config, res, cmd);
 		rz_cons_set_raw(core->cons, true);
 		rz_cons_show_cursor(core->cons, false);
+		free(res);
 	}
 	rz_list_free(list);
 	return true;
