@@ -14,18 +14,6 @@ import flag "rz:flag/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_backward_offset :: proc(core: ^Core, current: u64, opcodes, bytes: ^c.int) -> u64 ---
-	rz_core_disasm_all_possible_opcodes :: proc(core: ^Core, buffer: [^]u8, addr, length: u64) -> ^util.Pointer_Vector ---
-	rz_core_disasm_comments_print :: proc(core: ^Core, count: c.int, state: ^Command_Output) ---
-	rz_core_disasm_pde :: proc(core: ^Core, count: c.int, state: ^Command_Output) -> c.int ---
-	rz_core_print_disasm :: proc(core: ^Core, addr: u64, data: [^]u8, length, lines: c.int, state: ^Command_Output, options: ^Disassembly_Options) -> c.int ---
-	rz_core_print_function_disasm_json :: proc(core: ^Core, function: ^arch.Analysis_Function, pj: ^util.Pj) -> c.bool ---
-	rz_disasm_check_end :: proc(opcodes, opcode_index, bytes, byte_index: i64) -> c.bool ---
-}
-
 @(private = "file")
 DEFAULT_INSTRUCTION_COUNT :: 16
 

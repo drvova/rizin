@@ -12,12 +12,6 @@ import il "rz:il/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_pava :: proc(core: ^Core, addr: u64) -> u64 ---
-}
-
 // Smallest number of bytes which are read at once if more instructions are needed.
 @(private = "file")
 MIN_READ_SIZE :: 16
@@ -201,7 +195,7 @@ arrow_target :: proc "contextless" (addr: u64, reflines: ^util.Pointer_Vector) -
 	return max(u64)
 }
 
-@(private = "file")
+@(private)
 reset_jump_shortcuts :: proc "contextless" (core: ^Core) {
 	if core.keep_asmqjmps {
 		return

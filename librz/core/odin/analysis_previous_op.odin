@@ -12,12 +12,6 @@ import config "rz:config/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_flag_in_middle :: proc(core: ^Core, addr: u64, length: c.int, setting: ^c.int) -> c.int ---
-}
-
 // Bytes before the address which are decoded.
 @(private = "file")
 DISTANCE :: 32

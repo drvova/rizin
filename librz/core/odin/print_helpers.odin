@@ -10,11 +10,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_core_get_section_name :: proc(core: ^Core, addr: u64) -> cstring ---
-}
-
 // The number of bytes in the first argument, which is optional
 @(private)
 length_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> i64 {

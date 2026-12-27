@@ -12,13 +12,6 @@ import config "rz:config/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	// disasm.c
-	rz_core_asm_bb_middle :: proc(core: ^Core, addr: u64, length, result: ^c.int) ---
-	rz_core_calc_subrel_addr :: proc(core: ^Core, op: ^arch.Analysis_Op) ---
-}
-
 // Bytes which are available to decode an instruction from the file. Only longer ones can be cut
 // by the end of the window.
 @(private = "file")
