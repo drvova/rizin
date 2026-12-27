@@ -6,5 +6,4 @@ package rz_core
 
 @(default_calling_convention = "c")
 foreign _ {
-	getcommapath :: proc(core: ^Core) -> cstring ---
 }

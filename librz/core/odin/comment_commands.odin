@@ -99,7 +99,7 @@ rz_comment_filelink_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	file := util.rz_str_between(comment, ",(", ")")
 	defer util.free(file)
 	if !util.str_is_empty(cstring(file)) {
-		directory := getcommapath(core)
+		directory := comment_file_directory(core)
 		cons.rz_cons_printf(core.cons, "%s/%s\n", directory, cstring(file))
 		util.free(rawptr(directory))
 	}
