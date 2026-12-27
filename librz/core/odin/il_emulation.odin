@@ -299,7 +299,7 @@ step_until :: proc "contextless" (core: ^Core, addr: u64, with_events: bool) -> 
 // steps if that is not 0.
 @(export)
 rz_core_il_step_until :: proc "c" (core: ^Core, addr: u64) -> c.bool {
-	if !util.precondition(core != nil && addr != 0) {
+	if !util.precondition(core != nil) {
 		return false
 	}
 	return c.bool(step_until(core, addr, false))
@@ -308,7 +308,7 @@ rz_core_il_step_until :: proc "c" (core: ^Core, addr: u64) -> c.bool {
 // Also prints what the steps read and wrote.
 @(export)
 rz_core_il_step_until_with_events :: proc "c" (core: ^Core, addr: u64) -> c.bool {
-	if !util.precondition(core != nil && addr != 0) {
+	if !util.precondition(core != nil) {
 		return false
 	}
 	return c.bool(step_until(core, addr, true))

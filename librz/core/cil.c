@@ -332,7 +332,7 @@ static bool core_il_step_until(RZ_NONNULL RzCore *core, ut64 until, bool with_ev
  * \return false if an error occurred (e.g. invalid op or \c rzil.step.max exceeded)
  */
 RZ_API bool rz_core_il_step_until(RZ_NONNULL RzCore *core, ut64 until) {
-	rz_return_val_if_fail(core && until, false);
+	rz_return_val_if_fail(core, false);
 	return core_il_step_until(core, until, false);
 }
 
@@ -348,7 +348,7 @@ RZ_API bool rz_core_il_step_until(RZ_NONNULL RzCore *core, ut64 until) {
  * \return false if an error occurred (e.g. invalid op or \c rzil.step.max exceeded)
  */
 RZ_API bool rz_core_il_step_until_with_events(RZ_NONNULL RzCore *core, ut64 until) {
-	rz_return_val_if_fail(core && until, false);
+	rz_return_val_if_fail(core, false);
 	return core_il_step_until(core, until, true);
 }
 

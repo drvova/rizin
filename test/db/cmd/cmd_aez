@@ -196,6 +196,35 @@ pc = 0x0000000000000000
 EOF
 RUN
 
+NAME=aezsu and aezsue: RzIL step until address 0
+FILE==
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e io.cache=true
+wx ebee @ 0x10
+s 0x10
+aezi
+aezsu 0
+_sj
+ar rip
+ar rip=0x10
+aezsue 0
+_sj
+ar rip
+EOF
+EXPECT=<<EOF
+{"error":null}
+rip = 0x0000000000000000
+0x00000010 [ebee] jmp 0x0000000000000000
+(jmp (bv 64 0x0))
+pc_write(old: 0x10, new: 0x12)
+pc_write(old: 0x12, new: 0x0)
+
+{"error":null}
+rip = 0x0000000000000000
+EOF
+RUN
+
 NAME=double aezi with different offsets
 FILE=bins/bf/2+5.bf
 CMDS=<<EOF
