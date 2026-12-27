@@ -340,6 +340,15 @@ static bool test_cmd_interrupted_and_too_deep(void) {
 	mu_end;
 }
 
+static bool test_cmd_repeat_large_count(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set_b(core->config, "scr.interactive", false);
+	mu_assert_eq(rz_core_cmd_rzshell(core, "4294967296 nosuchcommand", 0), RZ_CMD_STATUS_NONEXISTINGCMD, "the count has more than 32 bits");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_cmd_redirect_interactive(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -1090,6 +1099,7 @@ int all_tests() {
 	mu_run_test(test_last_cmd_status);
 	mu_run_test(test_cmd_str_status);
 	mu_run_test(test_cmd_interrupted_and_too_deep);
+	mu_run_test(test_cmd_repeat_large_count);
 	mu_run_test(test_cmd_redirect_interactive);
 	mu_run_test(test_cmd_buffer);
 	mu_run_test(test_cmd_substitution);
