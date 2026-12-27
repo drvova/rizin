@@ -1397,6 +1397,76 @@ bool test_analysis_ops_at_end_of_address_space(void) {
 	mu_end;
 }
 
+static RzInterrupt *interrupted;
+
+static bool interrupt_is_valid_offset(RzIO *io, ut64 offset, int hasperm) {
+	rz_interrupt_set_breaked(interrupted, true);
+	return rz_io_is_valid_offset(io, offset, hasperm);
+}
+
+static bool interrupt_read_at(RzIO *io, ut64 addr, ut8 *buf, size_t len) {
+	rz_interrupt_set_breaked(interrupted, true);
+	return rz_io_read_at_mapped(io, addr, buf, len);
+}
+
+/**
+ * Interrupts the analysis before the first instruction (\p has_block is false)
+ * or after it, and checks that the tasks which are left can be continued.
+ */
+static bool check_interrupted_analysis(bool has_block) {
+	const ut8 code[] = {
+		0x31, 0xc0, // 0x1000: xor eax, eax
+		0xff, 0xc0, // 0x1002: inc eax
+		0xc3 // 0x1004: ret
+	};
+	CodeFixture f;
+	mu_assert_true(code_fixture_init(&f, "x86", 64, code, sizeof(code), 0x100, 0), "fixture");
+	RzAnalysis *analysis = f.analysis;
+	interrupted = analysis->intr;
+	mu_assert_notnull(interrupted, "interrupt");
+	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, "fcn", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	RzVector tasks;
+	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
+	mu_assert_true(rz_analysis_task_item_new(analysis, &tasks, fcn, NULL, 0x1000, 0), "task");
+
+	RzIOIsValidOff is_valid_offset = analysis->iob.is_valid_offset;
+	RzIOReadAt read_at = analysis->iob.read_at;
+	if (has_block) {
+		analysis->iob.read_at = interrupt_read_at;
+	} else {
+		analysis->iob.is_valid_offset = interrupt_is_valid_offset;
+	}
+	rz_analysis_run_tasks(&tasks);
+	analysis->iob.is_valid_offset = is_valid_offset;
+	analysis->iob.read_at = read_at;
+	RzAnalysisBlock *block = rz_analysis_get_block_at(analysis, 0x1000);
+	mu_assert_eq(block ? block->size : 0, has_block ? 2 : 0, "analyzed before the interruption");
+	mu_assert_eq(rz_vector_len(&tasks), 1, "task to continue with");
+	assert_block_invariants(analysis);
+
+	rz_interrupt_set_breaked(interrupted, false);
+	mu_assert_eq(rz_analysis_run_tasks(&tasks), RZ_ANALYSIS_RET_END, "continue");
+	mu_assert_true(rz_vector_empty(&tasks), "all tasks are done");
+	mu_assert_eq(rz_analysis_function_linear_size(fcn), 5, "size");
+	mu_assert_eq(fcn->ninstr, 3, "instructions");
+	block = rz_analysis_get_block_at(analysis, 0x1000);
+	mu_assert_notnull(block, "entry");
+	mu_assert_eq(block->jump, has_block ? 0x1002 : UT64_MAX, "successor of the entry");
+	assert_block_invariants(analysis);
+	rz_vector_fini(&tasks);
+	rz_core_free(f.core);
+	mu_end;
+}
+
+bool test_analysis_interrupted_without_block(void) {
+	return check_interrupted_analysis(false);
+}
+
+bool test_analysis_interrupted_in_block(void) {
+	return check_interrupted_analysis(true);
+}
+
 bool test_analysis_function_delete_label_by_own_name(void) {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	mu_assert_notnull(analysis, "analysis");
@@ -1468,6 +1538,8 @@ int all_tests() {
 	mu_run_test(test_analysis_function_zero_area_after_overlap);
 	mu_run_test(test_analysis_update_successor_without_block);
 	mu_run_test(test_analysis_ops_at_end_of_address_space);
+	mu_run_test(test_analysis_interrupted_without_block);
+	mu_run_test(test_analysis_interrupted_in_block);
 	return tests_passed != tests_run;
 }
 
