@@ -84,6 +84,7 @@ RZ_IPI RzCmdStatus rz_query_shell_sdb_handler(RzCore *core, int argc, const char
 		if (out) {
 			rz_cons_println(core->cons, out);
 			rz_cons_flush(core->cons);
+			free(out);
 		}
 	}
 	rz_line_set_hist_callback(core->cons->line, &rz_line_hist_cmd_up, &rz_line_hist_cmd_down);
@@ -124,65 +125,54 @@ RZ_IPI RzCmdStatus rz_sdb_namespace_load_handler(RzCore *core, int argc, const c
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_query_dump_json_handler(RzCore *core, int argc, const char **argv) {
-	char *out, *tofree;
-	Sdb *sdb = core->sdb;
-	char *cur_pos = NULL, *cur_cmd = NULL, *next_cmd = NULL;
-	char *temp_pos = NULL, *temp_cmd = NULL;
+/**
+ * \brief Appends each line of the result of an sdb query, without an unterminated rest.
+ * \param callback Called after each line, or NULL
+ */
+static void query_lines_to_json(Sdb *sdb, PJ *pj, const char *query, void (*callback)(Sdb *sdb, PJ *pj, const char *line)) {
+	char *result = sdb_querys(sdb, NULL, 0, query);
+	if (!result) {
+		return;
+	}
+	char *line = result;
+	for (char *end; (end = strchr(line, '\n')); line = end + 1) {
+		*end = 0;
+		pj_s(pj, line);
+		if (callback) {
+			callback(sdb, pj, line);
+		}
+	}
+	free(result);
+}
 
-	tofree = out = sdb_querys(sdb, NULL, 0, "analysis/**");
+static void analysis_namespace_to_json(Sdb *sdb, PJ *pj, const char *name) {
+	char *query = rz_str_newf("analysis/%s/*", name);
+	if (query) {
+		query_lines_to_json(sdb, pj, query, NULL);
+	}
+	free(query);
+}
+
+RZ_IPI RzCmdStatus rz_query_dump_json_handler(RzCore *core, int argc, const char **argv) {
+	Sdb *sdb = core->sdb;
+	char *out = sdb_querys(sdb, NULL, 0, "analysis/**");
 	if (!out) {
 		rz_cons_println(core->cons, "No Output from sdb");
 		return RZ_CMD_STATUS_ERROR;
 	}
+	free(out);
 	PJ *pj = pj_new();
 	if (!pj) {
-		free(out);
 		return RZ_CMD_STATUS_ERROR;
 	}
 	pj_o(pj);
 	pj_ko(pj, "analysis");
 	pj_ka(pj, "cur_cmd");
-
-	while (*out) {
-		cur_pos = strchr(out, '\n');
-		if (!cur_pos) {
-			break;
-		}
-		cur_cmd = rz_str_ndup(out, cur_pos - out);
-		pj_s(pj, cur_cmd);
-
-		free(next_cmd);
-		next_cmd = rz_str_newf("analysis/%s/*", cur_cmd);
-		char *query_result = sdb_querys(sdb, NULL, 0, next_cmd);
-
-		if (!query_result) {
-			out = cur_pos + 1;
-			continue;
-		}
-
-		char *temp = query_result;
-		while (*temp) {
-			temp_pos = strchr(temp, '\n');
-			if (!temp_pos) {
-				break;
-			}
-			temp_cmd = rz_str_ndup(temp, temp_pos - temp);
-			pj_s(pj, temp_cmd);
-			free(temp_cmd);
-			temp = temp_pos + 1;
-		}
-		out = cur_pos + 1;
-		free(query_result);
-	}
+	query_lines_to_json(sdb, pj, "analysis/**", analysis_namespace_to_json);
 	pj_end(pj);
 	pj_end(pj);
 	pj_end(pj);
 	rz_cons_println(core->cons, pj_string(pj));
 	pj_free(pj);
-	RZ_FREE(next_cmd);
-	free(next_cmd);
-	free(cur_cmd);
-	free(tofree);
 	return RZ_CMD_STATUS_OK;
 }

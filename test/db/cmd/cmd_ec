@@ -298,3 +298,17 @@ EXPECT=<<EOF
  ## fname               Color for function names
 EOF
 RUN
+
+NAME=ecH. shows the highlight at the current offset
+FILE==
+CMDS=<<EOF
+CCu base64:Y29tbWVudA== @ 0
+ecH.
+ecHi red
+ecHi blue @ 0x10
+ecH.
+EOF
+EXPECT=<<EOF
+ecHi rgb:7f0000 @ 0x00000000
+EOF
+RUN
