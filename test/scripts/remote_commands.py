@@ -8,7 +8,7 @@ Runs rizin as a server or as a client of the remote commands (R) and prints what
 All connections stay on 127.0.0.1, with ports chosen by the system.
 
 usage:
-    python3 remote_commands.py http|proxy|tcp-server|clients|gone-peer|session|visual|gdb
+    python3 remote_commands.py http|directories|proxy|tcp-server|clients|changed-connection|gone-peer|session|visual|gdb
 """
 
 import os
@@ -90,7 +90,7 @@ def http(port, popen, method, path, body=None):
     wanted = [
         x for x in lines[1:] if not x.startswith((b"Content-Length", b"Connection"))
     ]
-    return b" | ".join([*lines[:1], *wanted, content.strip()]).decode()
+    return b" | ".join([*lines[:1], *wanted, content.strip()]).decode().rstrip()
 
 
 def test_http():
@@ -123,6 +123,33 @@ def test_http():
             ("GET", "/cmd/Rh--", None),
         ):
             print(method, path, "->", http(port, popen, method, path, body))
+        print(finish(popen), end="")
+
+
+def test_directories():
+    """http.dirlist only shows directories below http.root and http.uproot"""
+    port = free_port()
+    with tempfile.TemporaryDirectory() as root:
+        for name in ("www/sub", "up/dir", "other"):
+            os.makedirs(os.path.join(root, name))
+        for name in ("www/sub/file", "up/dir/upload", "other/secret"):
+            with open(os.path.join(root, name), "w", encoding="ascii") as file:
+                file.write(f"content of {name}")
+        settings = {
+            "http.port": port,
+            "http.root": os.path.join(root, "www"),
+            "http.homeroot": "",
+            "http.uproot": os.path.join(root, "up"),
+            "http.upget": "true",
+            "http.dirlist": "true",
+        }
+        args = [x for key, value in settings.items() for x in ("-e", f"{key}={value}")]
+        popen = start_rizin(*args, "-c", "Rh", "=")
+        for path in ("/", "/sub", "/sub/", "/sub/file", "/up/", "/up/dir", "/up/dir/"):
+            print(path, "->", repr(http(port, popen, "GET", path)))
+        print(repr(http(port, popen, "GET", os.path.join(root, "other"))))
+        print(repr(http(port, popen, "GET", os.path.join(root, "other/"))))
+        print(http(port, popen, "GET", "/cmd/Rh--"))
         print(finish(popen), end="")
 
 
@@ -234,6 +261,18 @@ def test_clients():
         print(peer.received)
 
 
+def test_changed_connection():
+    """R< sends the output to the connection which was current before the command"""
+    peers = [Peer(lambda data: b""), Peer(lambda data: b"")]
+    first, second = (f"R+ tcp://127.0.0.1:{peer.port}/" for peer in peers)
+    popen = start_rizin("-c", first, "-c", f'R< "{second}; echo out"', "=")
+    print(finish(popen), end="")
+    end = time.monotonic() + LIMIT
+    while not any(peer.received for peer in peers) and time.monotonic() < end:
+        time.sleep(0.02)
+    print(*(peer.received for peer in peers))
+
+
 def test_gone_peer():
     """A command for a peer which has stopped reports an error, and the connection can be removed"""
     with socket.socket() as sock, tempfile.TemporaryDirectory() as directory:
@@ -305,9 +344,11 @@ def test_gdb():
 
 TESTS = {
     "http": test_http,
+    "directories": test_directories,
     "proxy": test_proxy,
     "tcp-server": test_tcp_server,
     "clients": test_clients,
+    "changed-connection": test_changed_connection,
     "gone-peer": test_gone_peer,
     "session": test_session,
     "visual": test_visual,

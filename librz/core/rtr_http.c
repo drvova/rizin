@@ -38,13 +38,23 @@ static int rz_core_rtr_http_handler_invalid(RzCore *core, RzSocketHTTPRequest *r
 	return 1;
 }
 
+// Relative links only work below a directory, whose path ends in a slash.
+static int http_redirect_to_directory(RzSocketHTTPRequest *rs, const char *headers) {
+	char *res = rz_str_newf("Location: %s/\n%s", rs->path, headers);
+	rz_socket_http_response(rs, 302, NULL, 0, res);
+	rz_socket_http_close(rs);
+	free(res);
+	return LOOP_CONTINUE_VALUE;
+}
+
+static void http_send_directory(RzCore *core, RzSocketHTTPRequest *rs, const char *dir, const char *headers) {
+	char *resp = rtr_dir_files(dir);
+	http_logf(core, "Dirlisting %s\n", dir);
+	rz_socket_http_response(rs, 200, resp, 0, headers);
+	free(resp);
+}
+
 static int rz_core_rtr_http_handler_get_file(RzCore *core, RzSocketHTTPRequest *rs, char *headers) {
-	char *dir = NULL;
-	if (rz_config_get_i(core->config, "http.dirlist")) {
-		if (rz_file_is_directory(rs->path)) {
-			dir = rz_str_dup(rs->path);
-		}
-	}
 	if (rz_config_get_i(core->config, "http.upget")) {
 		const char *uproot = rz_config_get(core->config, "http.uproot");
 		if (!rs->path[3] || (rs->path[3] == '/' && !rs->path[4])) {
@@ -63,22 +73,21 @@ static int rz_core_rtr_http_handler_get_file(RzCore *core, RzSocketHTTPRequest *
 					rz_socket_http_response(rs, 403, "Permission denied", 0, headers);
 					http_logf(core, "http: Cannot open '%s'\n", path);
 				}
-			} else {
-				if (dir) {
-					char *resp = rtr_dir_files(dir);
-					rz_socket_http_response(rs, 404, resp, 0, headers);
-					free(resp);
-				} else {
-					http_logf(core, "File '%s' not found\n", path);
-					rz_socket_http_response(rs, 404, "File not found\n", 0, headers);
+			} else if (rz_config_get_i(core->config, "http.dirlist") && rz_file_is_directory(path)) {
+				if (!rz_str_endswith(rs->path, "/")) {
+					free(path);
+					return http_redirect_to_directory(rs, headers);
 				}
+				http_send_directory(core, rs, path, headers);
+			} else {
+				http_logf(core, "File '%s' not found\n", path);
+				rz_socket_http_response(rs, 404, "File not found\n", 0, headers);
 			}
 			free(path);
 		}
 	} else {
 		rz_socket_http_response(rs, 403, "", 0, NULL);
 	}
-	free(dir);
 	return 1;
 }
 
@@ -146,16 +155,15 @@ static int rz_core_rtr_http_handler_get_cmd(RzCore *core, RzSocketHTTPRequest *r
 static int rz_core_rtr_http_handler_get_index(RzCore *core, RzSocketHTTPRequest *rs, char *headers) {
 	char *dir = NULL;
 	const char *index = rz_config_get(core->config, "http.index");
-	if (rz_config_get_i(core->config, "http.dirlist")) {
-		if (rz_file_is_directory(rs->path)) {
-			dir = rz_str_dup(rs->path);
-		}
-	}
+	const bool dirlist = rz_config_get_i(core->config, "http.dirlist");
 	const char *root = rz_config_get(core->config, "http.root");
 	const char *homeroot = rz_config_get(core->config, "http.homeroot");
 	char *path = NULL;
 	if (!strcmp(rs->path, "/")) {
 		free(rs->path);
+		if (dirlist) {
+			dir = rz_str_dup(root);
+		}
 		if (*index == '/') {
 			rs->path = rz_str_dup(index);
 			path = rz_str_dup(index);
@@ -176,6 +184,9 @@ static int rz_core_rtr_http_handler_get_index(RzCore *core, RzSocketHTTPRequest 
 	}
 	// FD IS OK HERE
 	if (rz_str_endswith(rs->path, "/")) {
+		if (dirlist && !dir) {
+			dir = rz_str_dup(path);
+		}
 		if (*index == '/') {
 			free(path);
 			path = rz_str_dup(index);
@@ -184,13 +195,9 @@ static int rz_core_rtr_http_handler_get_index(RzCore *core, RzSocketHTTPRequest 
 		}
 	} else {
 		if (rz_file_is_directory(path)) {
-			char *res = rz_str_newf("Location: %s/\n%s", rs->path, headers);
-			rz_socket_http_response(rs, 302, NULL, 0, res);
-			rz_socket_http_close(rs);
 			free(path);
-			free(res);
-			RZ_FREE(dir);
-			return LOOP_CONTINUE_VALUE;
+			free(dir);
+			return http_redirect_to_directory(rs, headers);
 		}
 	}
 	if (rz_file_exists(path)) {
@@ -216,11 +223,8 @@ static int rz_core_rtr_http_handler_get_index(RzCore *core, RzSocketHTTPRequest 
 			http_logf(core, "http: Cannot open '%s'\n", path);
 		}
 	} else {
-		if (dir) {
-			char *resp = rtr_dir_files(dir);
-			http_logf(core, "Dirlisting %s\n", dir);
-			rz_socket_http_response(rs, 404, resp, 0, headers);
-			free(resp);
+		if (dir && rz_file_is_directory(dir)) {
+			http_send_directory(core, rs, dir, headers);
 		} else {
 			http_logf(core, "File '%s' not found\n", path);
 			rz_socket_http_response(rs, 404, "File not found\n", 0, headers);

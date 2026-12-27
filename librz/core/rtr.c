@@ -85,6 +85,7 @@ static void showcursor(RzCore *core, int x) {
 	rz_cons_flush(core->cons);
 }
 
+// The links are relative to a request which ends in a slash.
 static char *rtr_dir_files(const char *path) {
 	char *ptr = rz_str_dup("<html><body>\n");
 	const char *file;
@@ -96,8 +97,7 @@ static char *rtr_dir_files(const char *path) {
 		if (file[0] == '.') {
 			continue;
 		}
-		ptr = rz_str_appendf(ptr, "<a href=\"%s%s\">%s</a><br />\n",
-			path, file, file);
+		ptr = rz_str_appendf(ptr, "<a href=\"%s\">%s</a><br />\n", file, file);
 	}
 	rz_list_free(files);
 	return rz_str_append(ptr, "</body></html>\n");
@@ -496,7 +496,8 @@ RZ_API void rz_core_rtr_pushout(RzCore *core, const char *input) {
 		cmd = input;
 	}
 
-	if (!rtr_host[rtr_n].fd || !rtr_host[rtr_n].fd->fd) {
+	RzCoreRtrHost *rh = &rtr_host[rtr_n];
+	if (!rh->fd || !rh->fd->fd) {
 		RZ_LOG_ERROR("core: unknown host\n");
 		return;
 	}
@@ -506,16 +507,17 @@ RZ_API void rz_core_rtr_pushout(RzCore *core, const char *input) {
 		return;
 	}
 
-	switch (rtr_host[rtr_n].proto) {
-	case RTR_PROTOCOL_UNIX:
-		rz_socket_write(rtr_host[rtr_n].fd, str, strlen(str));
-		break;
+	switch (rh->proto) {
 	case RTR_PROTOCOL_HTTP:
 		RZ_LOG_WARN("core: RTR_PROTOCOL_HTTP has not been implemented\n");
 		break;
+	case RTR_PROTOCOL_UNIX:
 	case RTR_PROTOCOL_TCP:
 	case RTR_PROTOCOL_UDP:
-		rz_socket_write(rtr_host[rtr_n].fd, str, strlen(str));
+		// the command can have removed the connection or selected another one
+		if (rh->fd) {
+			rz_socket_write(rh->fd, str, strlen(str));
+		}
 		break;
 	default:
 		RZ_LOG_ERROR("core: unknown protocol\n");
