@@ -47,11 +47,19 @@ static int fake_drx(RzDebug *dbg, int n, ut64 addr, int size, int rwx, int g, in
 	return true;
 }
 
+static RzDebugInfo *fake_info(RzDebug *dbg, const char *arg) {
+	RzDebugInfo *info = RZ_NEW0(RzDebugInfo);
+	info->pid = PID;
+	info->tid = TID;
+	return info;
+}
+
 static RzDebugPlugin fake_plugin = {
 	.name = "fake_debugger_name",
 	.license = "LGPL3",
 	.arch = "any",
 	.bits = RZ_SYS_BITS_64,
+	.info = fake_info,
 	.kill = fake_kill,
 	.map_get = fake_maps,
 	.drx = fake_drx,
@@ -257,6 +265,21 @@ static bool test_register_groups(void) {
 	mu_end;
 }
 
+/// The lower 32 bits of the address of the breakpoint are 0
+static bool test_info_in_breakpoint(void) {
+	RzCore *core = core_with_debugger();
+	mu_assert_notnull(core, "core");
+	core->dbg->reason.bp_addr = 0x7f0000000000;
+	char *out = rz_core_cmd_str(core, "di~inbp");
+	mu_assert_streq_free(out, "inbp=true\n", "text");
+	out = rz_core_cmd_str(core, "dij");
+	mu_assert_notnull(out, "output");
+	mu_assert_notnull(strstr(out, "\"inbp\":\"true\""), "json");
+	free(out);
+	free_core(core);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_plugin_with_long_name);
 	mu_run_test(test_maps_as_bars);
@@ -268,6 +291,7 @@ static int all_tests(void) {
 	mu_run_test(test_clear_hardware_breakpoint);
 	mu_run_test(test_register_sync_type);
 	mu_run_test(test_register_groups);
+	mu_run_test(test_info_in_breakpoint);
 	return tests_passed != tests_run;
 }
 

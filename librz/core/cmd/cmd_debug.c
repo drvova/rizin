@@ -3053,7 +3053,7 @@ RZ_IPI RzCmdStatus rz_debug_info_handler(RzCore *core, int argc, const char **ar
 			rz_cons_printf(core->cons, "sigpid=%d\n", core->dbg->reason.tid);
 			rz_cons_printf(core->cons, "addr=0x%" PFMT64x "\n", core->dbg->reason.addr);
 			rz_cons_printf(core->cons, "bp_addr=0x%" PFMT64x "\n", core->dbg->reason.bp_addr);
-			rz_cons_printf(core->cons, "inbp=%s\n", rz_str_bool(core->dbg->reason.bp_addr));
+			rz_cons_printf(core->cons, "inbp=%s\n", rz_str_bool(core->dbg->reason.bp_addr != 0));
 			rz_cons_printf(core->cons, "baddr=0x%" PFMT64x "\n", rz_debug_get_baddr(core->dbg, NULL));
 			rz_cons_printf(core->cons, "pid=%d\n", rdi->pid);
 			rz_cons_printf(core->cons, "tid=%d\n", rdi->tid);
@@ -3093,7 +3093,7 @@ RZ_IPI RzCmdStatus rz_debug_info_handler(RzCore *core, int argc, const char **ar
 			pj_kn(pj, "signum", core->dbg->reason.signum);
 			pj_kn(pj, "sigpid", core->dbg->reason.tid);
 			pj_kn(pj, "addr", core->dbg->reason.addr);
-			pj_ks(pj, "inbp", rz_str_bool(core->dbg->reason.bp_addr));
+			pj_ks(pj, "inbp", rz_str_bool(core->dbg->reason.bp_addr != 0));
 			pj_kn(pj, "baddr", rz_debug_get_baddr(core->dbg, NULL));
 			pj_kn(pj, "stopaddr", core->dbg->stopaddr);
 			pj_kN(pj, "pid", rdi->pid);
@@ -3116,7 +3116,7 @@ RZ_IPI RzCmdStatus rz_debug_info_handler(RzCore *core, int argc, const char **ar
 				pj_ks(pj, "kernel_stack", rdi->kernel_stack);
 			}
 		}
-		pj_kn(pj, "stopreason", stop);
+		pj_kN(pj, "stopreason", stop);
 		pj_end(pj);
 		break;
 	case RZ_OUTPUT_MODE_QUIET: {
