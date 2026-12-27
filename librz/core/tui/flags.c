@@ -113,6 +113,7 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 
 			if (!hit && i > 0) {
 				option = i - 1;
+				rz_cons_reset(core->cons);
 				continue;
 			}
 			if (fs2) {
@@ -134,7 +135,10 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 					visual->printidx = 5;
 					break;
 				case 3: rz_core_cmd0(core, "fl="); break;
-				default: format = 0; continue;
+				default:
+					format = 0;
+					rz_cons_reset(core->cons);
+					continue;
 				}
 			} else {
 				rz_cons_printf(core->cons, "(no flags)\n");
@@ -167,6 +171,7 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			i++;
 			if (!hit && i > 0) {
 				option = i - 1;
+				rz_cons_reset(core->cons);
 				continue;
 			}
 		}

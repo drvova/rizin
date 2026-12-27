@@ -182,6 +182,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 			rz_config_iterate_over(core->config, core_visual_config_flag_space, &ctx);
 			if (!ctx.hit && ctx.i > 0) {
 				ctx.option--;
+				rz_cons_reset(core->cons);
 				continue;
 			}
 			rz_cons_printf(core->cons, "\n Sel: %s \n\n", ctx.fs);
@@ -194,6 +195,7 @@ RZ_IPI void rz_core_visual_config(RzCore *core) {
 
 			if (!ctx.hit && ctx.i > 0) {
 				ctx.option = ctx.i - 1;
+				rz_cons_reset(core->cons);
 				continue;
 			}
 			if (ctx.fs2) {

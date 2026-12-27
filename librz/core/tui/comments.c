@@ -50,6 +50,7 @@ RZ_IPI int rz_core_visual_comments(RzCore *core) {
 				rz_cons_any_key(core->cons, "No comments");
 				break;
 			}
+			rz_cons_reset(core->cons);
 			continue;
 		}
 		rz_cons_newline(core->cons);
@@ -67,7 +68,10 @@ RZ_IPI int rz_core_visual_comments(RzCore *core) {
 			sprintf(cmd, "ps @ 0x%" PFMT64x ":64", from);
 			visual->printidx = 5;
 			break;
-		default: format = 0; continue;
+		default:
+			format = 0;
+			rz_cons_reset(core->cons);
+			continue;
 		}
 		if (*cmd) {
 			rz_core_cmd(core, cmd, 0);
