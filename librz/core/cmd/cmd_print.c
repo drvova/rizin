@@ -1243,7 +1243,24 @@ static ut64 recursive_print_start(RzCore *core, RzAnalysisFunction *f) {
 	return core->offset;
 }
 
-static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, bool emu, ut64 saved_gp, ut8 *saved_arena, char p_type) {
+static int gpr_arena_size(RzReg *reg) {
+	RzRegSet *regset = rz_reg_regset_get(reg, RZ_REG_TYPE_GPR);
+	return regset && regset->arena ? regset->arena->size : 0;
+}
+
+/**
+ * \brief Restores the registers of rz_reg_arena_peek(), which returned \p size bytes.
+ *
+ * The print commands select the architecture of the code. If its register profile
+ * has another size, the values are dropped.
+ */
+static void restore_arena(RzReg *reg, RZ_NULLABLE const ut8 *arena, int size) {
+	if (arena && gpr_arena_size(reg) == size) {
+		rz_reg_arena_poke(reg, arena);
+	}
+}
+
+static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, bool emu, ut64 saved_gp, const ut8 *saved_arena, int arena_size, char p_type) {
 	bool show_flags = rz_config_get_i(core->config, "asm.flags");
 	const bool orig_bb_middle = rz_config_get_b(core->config, "asm.bb.middle");
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
@@ -1258,7 +1275,7 @@ static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, boo
 				rz_analysis_set_gp(core->analysis, gp);
 			}
 		} else {
-			rz_reg_arena_poke(rreg, saved_arena);
+			restore_arena(rreg, saved_arena, arena_size);
 		}
 	}
 	rz_config_set_b(core->config, "asm.bb.middle", false);
@@ -1468,8 +1485,12 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 		bool emu = rz_config_get_i(core->config, "asm.emu");
 		ut64 saved_gp = rz_analysis_get_gp(core->analysis);
 		ut8 *saved_arena = NULL;
+		const int arena_size = gpr_arena_size(rreg);
 		if (emu) {
 			saved_arena = rz_reg_arena_peek(rreg);
+			// Values of code which was printed before belong to another profile
+			free(rz_analysis_get_last_disasm_reg(core->analysis));
+			rz_analysis_set_last_disasm_reg(core->analysis, NULL);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
 
@@ -1478,15 +1499,13 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 			b = (RzAnalysisBlock *)*iter;
 			// the earlier blocks still run muted to hand their emulation state on
 			core->cons->null = orig_null || b->addr < start;
-			pr_bb(core, f, b, emu, saved_gp, saved_arena, 'I');
+			pr_bb(core, f, b, emu, saved_gp, saved_arena, arena_size, 'I');
 		}
 		core->cons->null = orig_null;
 		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
-			if (saved_arena) {
-				rz_reg_arena_poke(rreg, saved_arena);
-				RZ_FREE(saved_arena);
-			}
+			restore_arena(rreg, saved_arena, arena_size);
+			free(saved_arena);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", asm_lines);
 	}
@@ -2912,11 +2931,6 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_all_possible_opcodes_treeview_handler(RzCo
 		}
 		int padding = position * 2;
 		int space = 60 - padding;
-		if ((position + op->size) >= 30) {
-			ut32 last = (30 - position) * 2;
-			op->hex[last - 1] = '.';
-			op->hex[last] = 0;
-		}
 		rz_cons_printf(core->cons, "0x%08" PFMT64x " %*s%*s %s\n", op->offset, padding, "", -space, op->hex, color ? op->assembly_colored : op->assembly);
 		position++;
 	}
@@ -3482,8 +3496,12 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 		bool emu = rz_config_get_i(core->config, "asm.emu");
 		ut64 saved_gp = rz_analysis_get_gp(core->analysis);
 		ut8 *saved_arena = NULL;
+		const int arena_size = gpr_arena_size(rreg);
 		if (emu) {
 			saved_arena = rz_reg_arena_peek(rreg);
+			// Values of code which was printed before belong to another profile
+			free(rz_analysis_get_last_disasm_reg(core->analysis));
+			rz_analysis_set_last_disasm_reg(core->analysis, NULL);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
 		const int orig_null = core->cons->null;
@@ -3491,15 +3509,13 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 			b = (RzAnalysisBlock *)*iter;
 			// the earlier blocks still run muted to hand their emulation state on
 			core->cons->null = orig_null || b->addr < start;
-			pr_bb(core, f, b, emu, saved_gp, saved_arena, type_print);
+			pr_bb(core, f, b, emu, saved_gp, saved_arena, arena_size, type_print);
 		}
 		core->cons->null = orig_null;
 		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
-			if (saved_arena) {
-				rz_reg_arena_poke(rreg, saved_arena);
-				RZ_FREE(saved_arena);
-			}
+			restore_arena(rreg, saved_arena, arena_size);
+			free(saved_arena);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", asm_lines);
 	}

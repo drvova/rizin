@@ -500,3 +500,55 @@ EXPECT=<<EOF
 [{"addr":0,"bytes":"0d","inst":"invalid"}]
 EOF
 RUN
+
+NAME=pda= with an instruction which is longer than the rest of the buffer
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=16
+wx 00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00f000f8112233
+pda=~0x0000001
+pda 3
+pdaj 2
+EOF
+EXPECT=<<EOF
+0x00000010                                 00bf                         nop
+0x00000011                                   bf                         unaligned
+0x00000012                                     00bf                     nop
+0x00000013                                       bf                     unaligned
+0x00000014                                         00bf                 nop
+0x00000015                                           bf                 unaligned
+0x00000016                                             00bf             nop
+0x00000017                                               bf             unaligned
+0x00000018                                                 00bf         nop
+0x00000019                                                   bf         unaligned
+0x0000001a                                                     00f0     invalid
+0x0000001b                                                       f0     unaligned
+0x00000000                 00bf  nop
+0x00000001                   bf  unaligned
+0x00000002                   00  invalid
+[{"addr":0,"bytes":"00bf","inst":"nop"},{"addr":1,"bytes":"bf","inst":"unaligned"}]
+EOF
+RUN
+
+NAME=pDq shows the data at the address and not what follows it
+FILE=malloc://0x200
+CMDS=<<EOF
+wx 1122334455667788aabbccddeeff00112233
+Cd 4
+pDq 6
+Cd-
+Cd 5
+pDq 5
+pDq 3
+EOF
+EXPECT=<<EOF
+0x00000000 .dword 0x44332211
+0x00000004 push rbp
+0x00000005 invalid
+0x00000000 hex length=5 delta=0
+0x00000000  1122 3344 55                             ."3DU
+0x00000000 hex length=3 delta=0
+0x00000000  1122 33                                  ."3
+EOF
+RUN
