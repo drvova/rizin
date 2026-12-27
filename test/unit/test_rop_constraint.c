@@ -203,6 +203,9 @@ bool test_parse_several(void) {
 	}
 	rz_pvector_free(constraints);
 
+	mu_assert_null(rz_core_gadget_constraint_parse_args(core, "eax+=1ebx"), "text behind a number");
+	mu_assert_null(rz_core_gadget_constraint_parse_args(core, "eax+=0x1 zz"), "text behind a number");
+
 	// Nothing of the kind has so many characters
 	char text[1024];
 	memset(text, 'a', sizeof(text));

@@ -272,7 +272,9 @@ static bool parse_compound_op(const RzCore *core, const char *str, RzGadgetConst
 	// Now parse the constant after the operator
 	if (!inc_dec) {
 		constant_status = parse_constant(str, &idx, &const_value);
-		src_reg = parse_register(core, str, &idx);
+		if (!constant_status) {
+			src_reg = parse_register(core, str, &idx);
+		}
 	}
 
 	if (!constant_status && !src_reg && !is_compound_op) {

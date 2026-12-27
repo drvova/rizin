@@ -1563,3 +1563,75 @@ ERROR: Failed to parse given pattern.
 ERROR: Failed to parse given pattern.
 EOF
 RUN
+
+NAME=cmd.hit changes the configuration
+FILE=malloc://0x20
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3 @ 0x10
+b 0x20
+e cmd.hit="e cmd.hit=; e search.prefix=other; %v $$"
+/x c3
+e cmd.hit
+e cmd.hit="e cmd.hit=; e search.prefix=other; %v $$"
+/ad ret
+e cmd.hit
+e cmd.hit="e cmd.hit=; e search.prefix=other; %v $$"
+/at ret
+e cmd.hit
+e cmd.hit="e cmd.hit=; e search.prefix=other; %v $$"
+/d 00c3
+e cmd.hit
+EOF
+EXPECT=<<EOF
+0x10
+
+0x10
+0x00000010   # 1: ret
+
+0x00000010 1 ret
+0x10
+
+0x0000000e other0_0 0000c3
+0xe
+
+EOF
+RUN
+
+NAME=/aI at the end of the address space
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx ebfe
+om- 1
+om 3 0xffffffffffffff02 0xfd
+e search.in=io.maps
+/aI
+EOF
+EXPECT=<<EOF
+0xffffffffffffff02
+EOF
+RUN
+
+NAME=aap at the end of the address space
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.prelude=554889e5
+wx 554889e5c3 @ 0x90
+wx 554889e5c3 @ 0x110
+om- 1
+om 3 0 0x100 0 rwx
+om 3 0xffffffffffffff00 0xff 0x100 rwx
+s 0xffffffffffffff00
+e search.in=io.map
+aap
+afl
+EOF
+EXPECT=<<EOF
+0xffffffffffffff10    1 5            fcn.ffffffffffffff10
+EOF
+RUN

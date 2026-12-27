@@ -338,6 +338,9 @@ RZ_API int rz_core_search_prelude(RzCore *core, ut64 from, ut64 to, const ut8 *b
 			RZ_LOG_ERROR("core: update read error at 0x%08" PFMT64x "\n", at);
 			break;
 		}
+		if (core->blocksize >= to - at) {
+			break;
+		}
 	}
 	// rz_search_reset might also benifet from having an if(s->data) RZ_FREE(s->data), but im not sure.
 	// add a commit that puts it in there to this PR if it wouldn't break anything. (don't have to worry about this happening again, since all searches start by resetting core->search)
@@ -1037,13 +1040,12 @@ static void do_asm_search(RzCore *core, struct search_parameters *param, const c
 		hits = rz_core_asm_strsearch(core, end_cmd,
 			from, to, maxhits ? maxhits - count : 0, regexp, everyByte, mode);
 		if (hits) {
-			const char *cmdhit = rz_config_get(core->config, "cmd.hit");
 			rz_list_foreach (hits, iter, hit) {
 				if (rz_interrupt_is_breaked(core->intr)) {
 					break;
 				}
-				if (cmdhit && *cmdhit) {
-					rz_core_cmdf(core, "%s @ 0x%" PFMT64x, cmdhit, hit->addr);
+				if (*param->cmd_hit) {
+					rz_core_cmdf(core, "%s @ 0x%" PFMT64x, param->cmd_hit, hit->addr);
 				}
 				switch (param->outmode) {
 				case RZ_OUTPUT_MODE_JSON:
@@ -1292,7 +1294,7 @@ static void __core_cmd_search_asm_infinite(RzCore *core, const char *arg) {
 			continue;
 		}
 		(void)rz_io_read_at_mapped(core->io, map_begin, buf, map_size);
-		for (at = map->itv.addr; at + 24 < map_end; at += 1) {
+		for (at = map->itv.addr; at < map_end && map_end - at > 24; at += 1) {
 			rz_analysis_op_init(&aop);
 			rz_analysis_op(core->analysis, &aop, at, buf + (at - map_begin), 24, RZ_ANALYSIS_OP_MASK_HINT);
 			if (at == aop.jump) {
@@ -1332,16 +1334,12 @@ static int cmd_search_legacy_handler(void *data, const char *input) {
 	RzCore *core = (RzCore *)data;
 	struct search_parameters param = {
 		.core = core,
-		.cmd_hit = rz_config_get(core->config, "cmd.hit"),
 		.outmode = RZ_OUTPUT_MODE_STANDARD,
 		.inverse = false,
 		.aes_search = false,
 		.privkey_search = false,
 		.regex_search = false,
 	};
-	if (!param.cmd_hit) {
-		param.cmd_hit = "";
-	}
 	RzSearch *search = core->search;
 	int param_offset = 2;
 	if (!core || !core->io) {
@@ -1366,6 +1364,11 @@ static int cmd_search_legacy_handler(void *data, const char *input) {
 
 	core->in_search = true;
 	rz_flag_space_push(core->flags, "search");
+	// cmd.hit can change the configuration
+	char *cmd_hit = rz_str_dup(rz_str_get(rz_config_get(core->config, "cmd.hit")));
+	char *hit_prefix = rz_str_dup(rz_str_get(rz_config_get(core->config, "search.prefix")));
+	param.cmd_hit = cmd_hit;
+	param.hit_prefix = hit_prefix;
 	const ut64 search_from = rz_config_get_i(core->config, "search.from"),
 		   search_to = rz_config_get_i(core->config, "search.to");
 	if (search_from > search_to && search_to) {
@@ -1394,7 +1397,6 @@ static int cmd_search_legacy_handler(void *data, const char *input) {
 	core->search->align = rz_config_get_i(core->config, "search.align");
 	param.searchflags = rz_config_get_i(core->config, "search.flags");
 	core->search->maxhits = rz_config_get_i(core->config, "search.maxhits");
-	param.hit_prefix = rz_config_get(core->config, "search.prefix");
 	core->search->overlap = rz_config_get_i(core->config, "search.overlap");
 
 	/* Quick & dirty check for json output */
@@ -1569,6 +1571,8 @@ beach:
 	}
 	pj_free(param.pj);
 	rz_list_free(param.boundaries);
+	free(cmd_hit);
+	free(hit_prefix);
 	rz_search_kw_reset(search);
 	return ret;
 }
@@ -1656,11 +1660,9 @@ static RzCmdStatus cmd_core_handle_search_hits(RzCore *core, RzCmdStateOutput *s
 
 	RzListIter *it = NULL;
 	RzSearchHit *hit = NULL;
-	const char *cmd_hit = NULL;
-	const char *search_prefix = NULL;
-
-	cmd_hit = rz_config_get(core->config, "cmd.hit");
-	search_prefix = rz_config_get(core->config, "search.prefix");
+	// the command can change the configuration
+	char *cmd_hit = rz_str_dup(rz_config_get(core->config, "cmd.hit"));
+	const char *search_prefix = rz_config_get(core->config, "search.prefix");
 	if (RZ_STR_ISEMPTY(search_prefix)) {
 		search_prefix = "hit";
 	}
@@ -1700,6 +1702,7 @@ static RzCmdStatus cmd_core_handle_search_hits(RzCore *core, RzCmdStateOutput *s
 	// set return value to the number of hits before returning
 	core->num->value = rz_list_length(hits);
 	rz_list_free(hits);
+	free(cmd_hit);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -2221,7 +2224,8 @@ static RzCmdStatus search_references(RzCore *core, int argc, const char **argv, 
 	rz_list_sort(hits, reference_cmp_from, NULL);
 	rz_list_sorted_uniq(hits, reference_cmp_from, NULL);
 	RzAnalysisXRef *xref;
-	const char *cmd_hit = rz_config_get(core->config, "cmd.hit");
+	// the command can change the configuration
+	char *cmd_hit = rz_str_dup(rz_config_get(core->config, "cmd.hit"));
 	rz_cmd_state_output_array_start(state);
 	rz_list_foreach (hits, it, xref) {
 		reference_print(core, xref, state->mode == RZ_OUTPUT_MODE_JSON ? state->d.pj : NULL);
@@ -2230,6 +2234,7 @@ static RzCmdStatus search_references(RzCore *core, int argc, const char **argv, 
 		}
 	}
 	rz_cmd_state_output_array_end(state);
+	free(cmd_hit);
 	core->num->value = rz_list_length(hits);
 	status = RZ_CMD_STATUS_OK;
 beach:
