@@ -11,11 +11,6 @@ import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
 foreign _ {
-	rz_core_visual :: proc(core: ^Core, input: cstring) -> c.int ---
-	rz_core_visual_get_fcn_help :: proc() -> [^]cstring ---
-	rz_core_visual_get_long_help :: proc() -> [^]cstring ---
-	rz_core_visual_get_short_help :: proc() -> [^]cstring ---
-	rz_core_visual_panels_root :: proc(core: ^Core, root: ^Panels_Root) -> c.bool ---
 	rz_load_panels_layout :: proc(core: ^Core, name: cstring) -> c.bool ---
 	rz_save_panels_layout :: proc(core: ^Core, name: cstring) ---
 }
@@ -63,7 +58,7 @@ rz_interactive_visual_graph_handler :: proc "c" (core: ^Core, argc: c.int, argv:
 }
 
 rz_interactive_visual_help_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	rz_core_cmd_help(core, rz_core_visual_get_short_help())
+	print_command_help(core, VISUAL_SHORT_HELP[:])
 	return .Ok
 }
 
@@ -72,9 +67,9 @@ rz_interactive_visual_help_detail_handler :: proc "c" (
 	argc: c.int,
 	argv: [^]cstring,
 ) -> Command_Status {
-	rz_core_cmd_help(core, rz_core_visual_get_long_help())
+	print_command_help(core, VISUAL_LONG_HELP[:])
 	cons.rz_cons_println(core.cons, "Function Keys: (See 'e key.'), defaults to")
-	rz_core_cmd_help(core, rz_core_visual_get_fcn_help())
+	print_command_help(core, VISUAL_FUNCTION_KEYS_HELP[:])
 	return .Ok
 }
 
