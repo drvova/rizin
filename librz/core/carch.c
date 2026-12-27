@@ -167,7 +167,7 @@ RZ_DEPRECATE static const RzBinInfo *core_arch_find_bin_info(RzCore *core, const
 	rz_list_foreach (core->files, lit, cf) {
 		rz_pvector_foreach (&cf->binfiles, vit) {
 			const RzBinFile *bf = *vit;
-			const RzBinInfo *info = rz_bin_object_get_info(bf->o);
+			const RzBinInfo *info = bf->o ? rz_bin_object_get_info(bf->o) : NULL;
 			if (info && info->arch && RZ_STR_EQ(info->arch, arch)) {
 				return info;
 			}

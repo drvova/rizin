@@ -111,7 +111,11 @@ find_bin_info :: proc "contextless" (core: ^Core, name: cstring) -> ^binary.Bin_
 	}
 	for node := core.files.head if core.files != nil else nil; node != nil; node = node.next {
 		for pointer in util.pointers(&(^Core_File)(node.val).binfiles) {
-			info := binary.rz_bin_object_get_info((^binary.Bin_File)(pointer).o)
+			object := (^binary.Bin_File)(pointer).o
+			if object == nil {
+				continue
+			}
+			info := binary.rz_bin_object_get_info(object)
 			if info != nil && info.arch != nil && info.arch == name {
 				return info
 			}

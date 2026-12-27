@@ -5450,6 +5450,8 @@ Csp
 _s
 izz~?
 _s
+e asm.bits=32
+_s
 EOF
 EXPECT=<<EOF
 ERROR
@@ -5462,6 +5464,7 @@ OK
 OK
 ERROR
 23
+OK
 OK
 EOF
 EXPECT_ERR=<<EOF
