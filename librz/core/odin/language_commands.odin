@@ -86,8 +86,18 @@ run_prompt :: proc "contextless" (language: ^lang.Lang, console: ^cons.Cons) {
 		code := cstring(raw_data(&buffer))
 		switch {
 		case buffer[0] == '!':
-			if buffer[1] != 0 {
-				libc.system(cstring(raw_data(buffer[1:])))
+			if buffer[1] != 0 && libc.system(cstring(raw_data(buffer[1:]))) == -1 {
+				util.rz_log(
+					#procedure,
+					#file,
+					#line,
+					.Warn,
+					nil,
+					"rz_sys_system(buf + 1) at %s:%d failed: %s\n",
+					cstring(#file),
+					c.int(#line),
+					cstring(libc.strerror(libc.errno()^)),
+				)
 			}
 		case util.rz_str_startswith(code, ". "):
 			file := util.rz_file_abspath(cstring(raw_data(buffer[2:])))

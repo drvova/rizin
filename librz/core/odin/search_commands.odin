@@ -155,6 +155,7 @@ new_configured_options :: proc "contextless" (core: ^Core) -> ^search.Options {
 	}
 	if !search.rz_search_opt_set_find_options(options, find_options) {
 		report_error("Failed add find options to the search optoins.\n")
+		search.rz_search_find_opt_free(find_options)
 		search.rz_search_opt_free(options)
 		return nil
 	}
@@ -804,7 +805,7 @@ rz_cmd_search_insn_offset_backwards_handler :: proc "c" (
 	mode: Output_Mode,
 ) -> Command_Status {
 	count := i64(util.rz_num_math_ut64(core.num, argv[1]))
-	count = max(max(i64) if count == min(i64) else abs(count), 1)
+	count = max(abs(count), 1)
 	addr: u64
 	if !rz_core_prevop_addr(core, core.offset, c.int(count), &addr) {
 		addr = max(u64)

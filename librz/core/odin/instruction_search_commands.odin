@@ -39,6 +39,8 @@ Legacy_Search :: struct {
 	hit_prefix:  cstring,
 	sets_flags:  bool,
 	shows_bytes: bool,
+	// Whether search.kwidx stays as it is
+	keeps_index: bool,
 	// nil if the output is text
 	json:        ^util.Pj,
 }
@@ -95,7 +97,9 @@ search_configured_range :: proc "contextless" (
 		s.json = util.pj_new()
 	}
 	ok := body(&s, argc, argv)
-	config.rz_config_set_i(core.config, "search.kwidx", u64(core.search.keyword_count))
+	if !s.keeps_index {
+		config.rz_config_set_i(core.config, "search.kwidx", u64(core.search.keyword_count))
+	}
 	if ok && s.json != nil {
 		cons.rz_cons_println(core.cons, cstring(util.pj_string(s.json)))
 	}
@@ -800,6 +804,7 @@ search_chunks :: proc "contextless" (s: ^Legacy_Search, argc: c.int, argv: [^]cs
 			chunk -= 1
 			if chunk < 1 {
 				report_error("core: Oops\n")
+				s.keeps_index = true
 				return true
 			}
 			log_chunk("core: Repeat with chunk size %d\n", chunk)
