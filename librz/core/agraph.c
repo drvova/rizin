@@ -753,7 +753,9 @@ static void mini_RzANode_print(const RzAGraph *g, const RzANode *n, const AGraph
 
 	if (details) {
 		if (cur) {
-			W(&MINIGRAPH_NODE_TEXT_CUR[delta_x]);
+			if (delta_x < strlen(MINIGRAPH_NODE_TEXT_CUR)) {
+				W(&MINIGRAPH_NODE_TEXT_CUR[delta_x]);
+			}
 			(void)G(-g->can->sx, -g->can->sy + 2);
 			snprintf(title, sizeof(title) - 1,
 				"[ %s ]", n->title);
@@ -782,7 +784,9 @@ static void mini_RzANode_print(const RzAGraph *g, const RzANode *n, const AGraph
 				snprintf(title, sizeof(title) - 1, "__%s__", str);
 			}
 			append_shortcut(g, title, n->title, sizeof(title) - strlen(title) - 1);
-			W(rz_str_ansi_crop(title, delta_x, 0, 20, 1));
+			char *visible = rz_str_ansi_crop(title, delta_x, 0, 20, 1);
+			W(visible);
+			free(visible);
 		}
 	} else {
 		snprintf(title, sizeof(title) - 1,
@@ -1302,8 +1306,6 @@ static void create_dummy_nodes(RzAGraph *g) {
 				(void)agraph_add_graph_edge(g, prev->gnode, dummy->gnode,
 					nth, get_edge_kind(e));
 			}
-			rz_list_append(g->dummy_nodes, dummy);
-
 			prev = dummy;
 			nth = -1;
 		}
@@ -2868,9 +2870,11 @@ static void set_layout(RzAGraph *g) {
 		free(g->layers[i].nodes);
 	}
 
-	free(g->layers);
+	RZ_FREE(g->layers);
 	rz_list_free(g->long_edges);
+	g->long_edges = NULL;
 	rz_list_free(g->back_edges);
+	g->back_edges = NULL;
 	rz_interrupt_break_pop(g->intr);
 }
 
@@ -2882,7 +2886,7 @@ static char *get_body(RzCore *core, ut64 addr, int size, int opts) {
 	}
 	rz_config_hold_var(hc, "asm.lines", "asm.bytes",
 		"asm.cmt.col", "asm.marks", "asm.offset",
-		"asm.comments", "asm.cmt.right", "asm.bb.line", NULL);
+		"asm.comments", "asm.cmt.right", "asm.bb.line", "asm.bb.middle", NULL);
 	const bool o_comments = rz_config_get_i(core->config, "graph.comments");
 	const bool o_cmtright = rz_config_get_i(core->config, "graph.cmtright");
 	const bool o_bytes = rz_config_get_i(core->config, "graph.bytes");
@@ -2972,7 +2976,7 @@ static char *get_bb_body(RzCore *core, RzAnalysisBlock *b, int opts, RzAnalysisF
 }
 
 static int bbcmp(RzAnalysisBlock *a, RzAnalysisBlock *b) {
-	return a->addr - b->addr;
+	return RZ_NUM_CMP(a->addr, b->addr);
 }
 
 static void get_bbupdate(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
@@ -3288,9 +3292,9 @@ static bool get_cgnodes(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
 	rz_list_foreach (xrefs, iter, xref) {
 		title = get_title(xref->to);
 		if (rz_agraph_get_node(g, title) != NULL) {
+			free(title);
 			continue;
 		}
-		free(title);
 
 		int size = 0;
 		RzAnalysisBlock *bb = rz_analysis_find_most_relevant_block_in(core->analysis, xref->to);
@@ -3299,15 +3303,13 @@ static bool get_cgnodes(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
 		}
 
 		char *body = get_body(core, xref->to, size, mode2opts(g));
-		title = get_title(xref->to);
-
 		node = rz_agraph_add_node(g, title, body);
-		if (!node) {
-			return false;
-		}
-
 		free(title);
 		free(body);
+		if (!node) {
+			rz_list_free(xrefs);
+			return false;
+		}
 
 		node->x = 10;
 		node->y = 10;
@@ -3667,7 +3669,7 @@ static void agraph_print_edges_simple(RzAGraph *g) {
 		}
 
 		RzIterator it_outnodes = (RzIterator){ 0 };
-		if (agraph_out_neighbors(g, gn, &it_outnodes)) {
+		if (!agraph_out_neighbors(g, gn, &it_outnodes)) {
 			continue;
 		}
 
@@ -4047,6 +4049,9 @@ static bool agraph_reload_nodes(RzAGraph *g, RzCore *core, RzAnalysisFunction *f
 }
 
 static void follow_nth(RzAGraph *g, int nth) {
+	if (!g->curnode) {
+		return;
+	}
 	const RzGraphNode *cn = agraph_nth_neighbour(g, g->curnode, nth, true);
 	RzANode *a = get_anode(cn);
 
@@ -4349,6 +4354,13 @@ static void check_function_modified(RzCore *core, RzAnalysisFunction *fcn) {
 	}
 }
 
+/* A command which the user runs from the graph can delete the function that is shown. */
+static void forget_deleted_function(AGraphContext *grp_ctx) {
+	if (grp_ctx->fcn && !rz_list_contains(rz_analysis_function_list(grp_ctx->core->analysis), *grp_ctx->fcn)) {
+		*grp_ctx->fcn = NULL;
+	}
+}
+
 static int agraph_refresh(AGraphContext *grp_ctx) {
 	if (!grp_ctx) {
 		return 0;
@@ -4363,6 +4375,7 @@ static int agraph_refresh(AGraphContext *grp_ctx) {
 	if (!fcn) {
 		return agraph_print(g, grp_ctx->fs, core, NULL, grp_ctx);
 	}
+	forget_deleted_function(grp_ctx);
 
 	// allow to change the current function during debugging
 	if (g->is_instep && core->bin->is_debugger) {
@@ -4469,12 +4482,11 @@ static void graphNodeMove(RzAGraph *g, AGraphContext *grp_ctx, int dir, int spee
 		}
 		return;
 	}
-	RzCore *core = NULL;
 	// vertical scroll
 	if (is_mini(g)) {
 		grp_ctx->scroll_position += (delta * speed);
 	} else if (g->is_dis) {
-		rz_core_seek_opcode(core, (delta * 4) * speed, false);
+		rz_core_seek_opcode(grp_ctx->core, (delta * 4) * speed, false);
 	} else {
 		move_current_node(g, 0, delta * speed);
 	}
@@ -4746,11 +4758,14 @@ RZ_API RzANode *rz_agraph_add_node(const RzAGraph *g, const char *title, const c
 		char buf[384] = { 0 };
 		rz_strf(buf, "agraph.nodes.%s.body", res->title);
 		sdb_set_owned(g->db, buf, s);
+	} else {
+		// g->nodes does not own nodes which cannot be found by their title
+		rz_list_append(g->dummy_nodes, res);
 	}
 	return res;
 }
 
-RZ_API bool rz_agraph_del_node(const RzAGraph *g, const char *title) {
+RZ_API bool rz_agraph_del_node(RzAGraph *g, const char *title) {
 	char *title_trunc = rz_str_trunc_ellipsis(title, 255);
 	RzANode *an, *res = rz_agraph_get_node(g, title_trunc);
 	free(title_trunc);
@@ -4782,13 +4797,18 @@ RZ_API bool rz_agraph_del_node(const RzAGraph *g, const char *title) {
 			if (!(an = gn->data)) {
 				break;
 			}
-			rz_strf(buf, "agraph.nodes.%s.neighbours", res->title);
-			const char *key = buf;
-			sdb_array_remove(g->db, key, res->title);
+			rz_strf(buf, "agraph.nodes.%s.neighbours", an->title);
+			sdb_array_remove(g->db, buf, res->title);
 		}
 		rz_iterator_fini(&it_innodes);
 	}
 
+	if (g->curnode == res->gnode) {
+		g->curnode = NULL;
+	}
+	if (g->update_seek_on == res) {
+		g->update_seek_on = NULL;
+	}
 	rz_graph_del_node(g->graph, res->gnode);
 	res->gnode = NULL;
 
@@ -4965,8 +4985,8 @@ static void visual_offset(RzAGraph *g, RzCore *core) {
 			buf[1] = '.';
 		}
 		rz_core_cmd0(core, buf);
-		rz_line_set_hist_callback(core->cons->line, &rz_line_hist_cmd_up, &rz_line_hist_cmd_down);
 	}
+	rz_line_set_hist_callback(line, &rz_line_hist_cmd_up, &rz_line_hist_cmd_down);
 	line->prompt_type = RZ_LINE_PROMPT_DEFAULT;
 }
 
@@ -5123,6 +5143,7 @@ static void nextword(RzCore *core, RzAGraph *g, const char *word) {
 	}
 	free(gh->old_word);
 	gh->old_word = rz_str_dup(word);
+	gh->word_nth = 0;
 	free(s);
 	if (!a && count == 0) {
 		return;
@@ -5216,6 +5237,10 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 	grp_ctx.core = core;
 	grp_ctx.follow_offset = _fcn == NULL;
 	grp_ctx.fcn = fcn != NULL ? &fcn : NULL;
+	// The graph can be opened from another view, which gets its events again at the end
+	RzConsEvent o_event_resize = core->cons->event_resize;
+	void *o_event_data = core->cons->event_data;
+	core->cons->event_resize = NULL; // avoid running old event with new data
 	ret = agraph_refresh(&grp_ctx);
 	if (!ret || is_interactive != 1) {
 		rz_cons_newline(g->cons);
@@ -5224,7 +5249,6 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 	}
 
 	g->cons = core->cons;
-	core->cons->event_resize = NULL; // avoid running old event with new data
 	core->cons->event_data = &grp_ctx;
 	core->cons->event_resize = (RzConsEvent)agraph_refresh_oneshot;
 
@@ -5282,7 +5306,7 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 			rz_line_set_prompt(line, "cmd.gprompt> ");
 			line->contents = rz_str_dup(cmd);
 			const char *buf = rz_line_readline(line);
-			line->contents = NULL;
+			RZ_FREE(line->contents);
 			rz_config_set(core->config, "cmd.gprompt", buf);
 			showcursor(core, false);
 		} break;
@@ -5311,7 +5335,9 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 			get_bbupdate(g, core, fcn);
 		} break;
 		case '\\':
-			nextword(core, g, g->cons->highlight);
+			if (g->cons->highlight) {
+				nextword(core, g, g->cons->highlight);
+			}
 			break;
 		case 'b':
 			rz_core_visual_browse(core, "");
@@ -5420,14 +5446,14 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 						" . (dot)      - center graph to the current node\n"
 						" , (comma)    - toggle graph.few\n"
 						" ^            - seek to the first bb of the function\n"
-						" =            - toggle graph.layout\n"
+						" =            - set cmd.gprompt\n"
 						" :cmd         - run rizin command\n"
 						" '            - toggle graph.comments\n"
 						" \"            - toggle graph.refs\n"
-						" #            - toggle graph.hints\n"
+						" #            - toggle the mode which shows only the comments\n"
 						" /            - highlight text\n"
 						" \\            - scroll the graph canvas to the next highlight location\n"
-						" |            - set cmd.gprompt\n"
+						" |            - toggle graph.layout\n"
 						" _            - enter hud selector\n"
 						" >            - show function callgraph (see graph.refs)\n"
 						" <            - show program callgraph (see graph.refs)\n"
@@ -5438,7 +5464,7 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 						" b            - visual browse things\n"
 						" c            - toggle graph cursor mode\n"
 						" C            - toggle scr.color\n"
-						" d            - rename function\n"
+						" d            - define function, data, code, ..\n"
 						" D            - toggle the mixed graph+disasm mode\n"
 						" e            - rotate graph.edges (show/hide edges)\n"
 						" E            - rotate graph.linemode (square/diagonal lines)\n"
@@ -5624,6 +5650,7 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 		case 'd': {
 			showcursor(core, true);
 			rz_core_visual_define(core, "", 0);
+			forget_deleted_function(&grp_ctx);
 			get_bbupdate(g, core, fcn);
 			showcursor(core, false);
 		} break;
@@ -5900,10 +5927,12 @@ RZ_IPI int rz_core_visual_graph(RzCore *core, RzAGraph *g, RzAnalysisFunction *_
 		}
 	}
 	rz_vector_fini(&g->ghits.word_list);
+	RZ_FREE(g->ghits.old_word);
 	rz_interrupt_break_pop(g->intr);
 	rz_config_set(core->config, "asm.comments", rz_str_bool(asm_comments));
-	core->cons->event_resize = NULL;
-	core->cons->event_data = NULL;
+	core->cons->event_resize = NULL; // avoid running the old event with new data
+	core->cons->event_data = o_event_data;
+	core->cons->event_resize = o_event_resize;
 	core->vmode = o_vmode;
 	core->is_asmqjmps_letter = o_asmqjmps_letter;
 	core->keep_asmqjmps = false;
@@ -5956,6 +5985,7 @@ RZ_API bool rz_core_create_agraph_from_graph_at(RZ_NONNULL RzAGraph *ag, RZ_NONN
 		RzGraphNodeInfo *info = node->data;
 		RzANode *a_node = rz_agraph_add_node_from_node_info(ag, info, utf8);
 		if (!a_node) {
+			rz_iterator_fini(&it_nodes);
 			goto failure;
 		}
 		ht_pp_insert(hashmap, node, a_node);
@@ -5971,6 +6001,7 @@ RZ_API bool rz_core_create_agraph_from_graph_at(RZ_NONNULL RzAGraph *ag, RZ_NONN
 	rz_iterator_foreach(&it_nodes, node) {
 		RzANode *a_node = ht_pp_find(hashmap, node, NULL);
 		if (!a_node) {
+			rz_iterator_fini(&it_nodes);
 			goto failure; // shouldn't happen in correct graph state
 		}
 		RzGraphNodeInfo *info = node->data;
@@ -5988,6 +6019,7 @@ RZ_API bool rz_core_create_agraph_from_graph_at(RZ_NONNULL RzAGraph *ag, RZ_NONN
 				RzANode *a_neighbour = ht_pp_find(hashmap, to_node, NULL);
 				if (!a_neighbour) {
 					rz_iterator_fini(&out_edge_iter);
+					rz_iterator_fini(&it_nodes);
 					goto failure;
 				}
 				if ((info->subtype & RZ_GRAPH_NODE_SUBTYPE_CFG_COND) && edge_idx < 2) {
@@ -6019,6 +6051,7 @@ RZ_API bool rz_core_create_agraph_from_graph_at(RZ_NONNULL RzAGraph *ag, RZ_NONN
 			RzANode *a_neighbour = ht_pp_find(hashmap, from_node, NULL);
 			if (!a_neighbour) {
 				rz_iterator_fini(&in_edge_iter);
+				rz_iterator_fini(&it_nodes);
 				goto failure;
 			}
 			rz_agraph_add_edge(ag, a_neighbour, a_node);
