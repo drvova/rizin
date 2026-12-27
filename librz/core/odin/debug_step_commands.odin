@@ -169,7 +169,6 @@ list_has_text :: proc "contextless" (list: ^util.List, text: cstring) -> bool {
 }
 
 // Steps until an instruction has one of the types, a list of cstring.
-@(export)
 rz_core_debug_step_until_optype :: proc "c" (core: ^Core, types: ^util.List) -> c.bool {
 	if core == nil || core.dbg == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "wrong state\n")
@@ -301,37 +300,33 @@ step_line :: proc "contextless" (core: ^Core) -> bool {
 }
 
 // ds: the only one which also steps the emulation
-@(export)
 rz_cmd_debug_step_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	ok := bool(rz_core_debug_step_one(core, int_argument(core, argv[1])))
 	rz_core_dbg_follow_seek_register(core)
-	return debug_status(ok)
+	return status_of(ok)
 }
 
 // dsb
-@(export)
 rz_cmd_debug_step_back_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
 	}
 	ok := bool(rz_core_debug_step_back(core, int_argument(core, argv[1])))
 	rz_core_dbg_follow_seek_register(core)
-	return debug_status(ok)
+	return status_of(ok)
 }
 
 // dsf
-@(export)
 rz_cmd_debug_step_frame_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
 	}
 	ok := bool(rz_core_debug_step_until_frame(core))
 	rz_core_dbg_follow_seek_register(core)
-	return debug_status(ok)
+	return status_of(ok)
 }
 
 // dsi
-@(export)
 rz_cmd_debug_step_cond_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -357,7 +352,6 @@ rz_cmd_debug_step_cond_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 }
 
 // dsl
-@(export)
 rz_cmd_debug_step_line_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -374,18 +368,17 @@ rz_cmd_debug_step_line_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	}
 	util.rz_interrupt_break_pop(core.intr)
 	rz_core_dbg_follow_seek_register(core)
-	return debug_status(ok)
+	return status_of(ok)
 }
 
 // dso
-@(export)
 rz_cmd_debug_step_over_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
 	}
 	ok := bool(rz_core_debug_step_over(core, int_argument(core, argv[1])))
 	rz_core_dbg_follow_seek_register(core)
-	return debug_status(ok)
+	return status_of(ok)
 }
 
 // Whether the instruction calls a function outside of the binary.
@@ -404,7 +397,6 @@ is_library_call :: proc "contextless" (core: ^Core, addr: u64) -> bool {
 }
 
 // dsp
-@(export)
 rz_cmd_debug_step_prog_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -422,18 +414,16 @@ rz_cmd_debug_step_prog_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 }
 
 // dss
-@(export)
 rz_cmd_debug_step_skip_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
 	}
 	ok := bool(rz_core_debug_step_skip(core, int_argument(core, argv[1])))
 	rz_core_dbg_follow_seek_register(core)
-	return debug_status(ok)
+	return status_of(ok)
 }
 
 // dsu
-@(export)
 rz_cmd_debug_step_until_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	regs.rz_reg_arena_swap(core.dbg.reg, 1)
 	step_until_address(core, util.rz_num_math_ut64(core.num, argv[1]))
@@ -442,7 +432,6 @@ rz_cmd_debug_step_until_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 // dsui
-@(export)
 rz_cmd_debug_step_until_instr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	step_until_instruction(core, argv[1], false)
 	rz_core_dbg_follow_seek_register(core)
@@ -450,7 +439,6 @@ rz_cmd_debug_step_until_instr_handler :: proc "c" (core: ^Core, argc: c.int, arg
 }
 
 // dsuir
-@(export)
 rz_cmd_debug_step_until_instr_regex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	step_until_instruction(core, argv[1], true)
 	rz_core_dbg_follow_seek_register(core)
@@ -458,7 +446,6 @@ rz_cmd_debug_step_until_instr_regex_handler :: proc "c" (core: ^Core, argc: c.in
 }
 
 // dsuo
-@(export)
 rz_cmd_debug_step_until_optype_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	types := util.rz_list_new_from_array(([^]rawptr)(argv[1:]), c.size_t(argc - 1))
 	defer util.rz_list_free(types)
@@ -468,7 +455,6 @@ rz_cmd_debug_step_until_optype_handler :: proc "c" (core: ^Core, argc: c.int, ar
 }
 
 // dsue
-@(export)
 rz_cmd_debug_step_until_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	step_until_esil(core, argv[1])
 	rz_core_dbg_follow_seek_register(core)
@@ -476,7 +462,6 @@ rz_cmd_debug_step_until_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dsuf
-@(export)
 rz_cmd_debug_step_until_flag_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	step_until_flag(core, argv[1])
 	rz_core_dbg_follow_seek_register(core)

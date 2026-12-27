@@ -115,7 +115,6 @@ print_float :: proc "contextless" (core: ^Core, reg: ^regs.Reg, item: ^regs.Item
 }
 
 // Shows a register, or sets it with an argument like "st0 = 1.5".
-@(export)
 rz_regs_fpu_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,

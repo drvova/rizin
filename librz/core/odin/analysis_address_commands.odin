@@ -16,7 +16,6 @@ Address_Use :: struct {
 	name: cstring,
 }
 
-@(export)
 rz_analysis_info_show_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -60,7 +59,6 @@ rz_analysis_info_show_handler :: proc "c" (
 }
 
 // Prints the imports or, with an argument, adds one.
-@(export)
 rz_global_imports_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -87,7 +85,6 @@ rz_global_imports_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_delete_global_imports_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

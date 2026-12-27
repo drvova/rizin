@@ -5,7 +5,6 @@
 package rz_core
 
 import "core:c"
-import "core:c/libc"
 import binary "rz:bin/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
@@ -24,7 +23,6 @@ source_lines :: proc "contextless" (core: ^Core) -> (lines: ^binary.Bin_Source_L
 	return file.o.lines, true
 }
 
-@(export)
 rz_cmd_info_sourcelines_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -35,10 +33,9 @@ rz_cmd_info_sourcelines_handler :: proc "c" (
 	if lines != nil {
 		rz_core_bin_print_source_line_info(core, lines, state)
 	}
-	return data_status(ok)
+	return status_of(ok)
 }
 
-@(export)
 rz_cmd_info_sourcelines_here_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -47,7 +44,7 @@ rz_cmd_info_sourcelines_here_handler :: proc "c" (
 ) -> Command_Status {
 	lines, ok := source_lines(core)
 	if lines == nil {
-		return data_status(ok)
+		return status_of(ok)
 	}
 	rz_cmd_state_output_array_start(state)
 	sample := binary.rz_bin_source_line_info_get_first_at(lines, core.offset)
@@ -67,13 +64,7 @@ append_name :: proc "c" (names: rawptr, name: cstring, _: rawptr) -> c.bool {
 	return true
 }
 
-@(private = "file")
-compare_names :: proc "c" (a, b, user: rawptr) -> c.int {
-	return libc.strcmp(cstring(a), cstring(b))
-}
-
 // Prints the names of all source files in order.
-@(export)
 rz_cmd_info_source_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -82,7 +73,7 @@ rz_cmd_info_source_handler :: proc "c" (
 ) -> Command_Status {
 	lines, ok := source_lines(core)
 	if lines == nil {
-		return data_status(ok)
+		return status_of(ok)
 	}
 	files := util.ht_sp_new(.Duplicate, nil, nil)
 	if files == nil {
@@ -98,7 +89,7 @@ rz_cmd_info_source_handler :: proc "c" (
 	defer util.rz_pvector_fini(&names)
 	util.ht_sp_foreach(files, append_name, &names)
 	util.ht_sp_free(files)
-	util.rz_pvector_sort(&names, compare_names, nil)
+	util.rz_pvector_sort(&names, compare_texts, nil)
 
 	if state.mode == .Json {
 		util.pj_a(state.d.pj)

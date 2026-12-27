@@ -20,7 +20,6 @@ import util "rz:util/odin"
 @(private = "file")
 ENCODING_8BIT :: util.String_Encoding.Ascii
 
-@(export)
 rz_core_spaces_print :: proc "c" (core: ^Core, spaces: ^util.Spaces, state: ^Command_Output) {
 	rz_cmd_state_output_array_start(state)
 	iterator := util.rz_rbtree_first(spaces.spaces)
@@ -252,7 +251,6 @@ collect_node :: proc "c" (node: ^util.Interval_Node, user: rawptr) -> c.bool {
 	return true
 }
 
-@(export)
 rz_core_meta_print_list_at :: proc "c" (core: ^Core, addr: u64, state: ^Command_Output) {
 	collection := Collection {
 		space  = arch.rz_analysis_get_meta_spaces(core.analysis).current,
@@ -305,14 +303,12 @@ print_items :: proc "contextless" (
 	}
 }
 
-@(export)
 rz_core_meta_print_list_all :: proc "c" (core: ^Core, type: arch.Analysis_Meta_Type, state: ^Command_Output) {
 	rz_cmd_state_output_array_start(state)
 	print_items(core, type, max(u64), state)
 	rz_cmd_state_output_array_end(state)
 }
 
-@(export)
 rz_core_meta_print_list_in_function :: proc "c" (
 	core: ^Core,
 	type: arch.Analysis_Meta_Type,

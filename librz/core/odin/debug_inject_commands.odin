@@ -33,21 +33,18 @@ execute_hex :: proc "contextless" (core: ^Core, digits: cstring) -> bool {
 }
 
 // dx
-@(export)
 rz_cmd_debug_inject_opcode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return debug_status(execute_hex(core, argv[1]))
+	return status_of(execute_hex(core, argv[1]))
 }
 
 // dxr
-@(export)
 rz_cmd_debug_inject_opcode_restore_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	regs.rz_reg_arena_push(core.dbg.reg)
 	defer regs.rz_reg_arena_pop(core.dbg.reg)
-	return debug_status(execute_hex(core, argv[1]))
+	return status_of(execute_hex(core, argv[1]))
 }
 
 // dxa
-@(export)
 rz_cmd_debug_inject_assembly_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_asm_set_pc(core.rasm, core.offset)
 	code := arch.rz_asm_massemble(core.rasm, argv[1])
@@ -62,7 +59,6 @@ rz_cmd_debug_inject_assembly_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dxe
-@(export)
 rz_cmd_debug_inject_egg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	architecture := config.rz_config_get(core.config, "asm.arch")
 	bits := c.int(config.rz_config_get_i(core.config, "asm.bits"))
@@ -89,11 +85,10 @@ rz_cmd_debug_inject_egg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 // dxs
-@(export)
 rz_cmd_debug_inject_syscall_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	command := util.rz_str_newf("gs %s", argv[1])
 	defer util.free(rawptr(command))
 	digits := rz_core_cmd_str(core, command)
 	defer util.free(rawptr(digits))
-	return debug_status(digits != nil && execute_hex(core, digits))
+	return status_of(digits != nil && execute_hex(core, digits))
 }

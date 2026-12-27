@@ -142,13 +142,7 @@ print_comparison :: proc "contextless" (
 	return .Ok if result != -1 else .Error
 }
 
-@(private = "file")
-address_argument :: #force_inline proc "contextless" (core: ^Core, argument: cstring) -> u64 {
-	return util.rz_num_math_ut64(core.num, argument)
-}
-
 // c
-@(export)
 rz_cmd_cmp_string_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -162,9 +156,8 @@ rz_cmd_cmp_string_handler :: proc "c" (
 }
 
 // c1
-@(export)
 rz_cmd_cmp_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	comparison := rz_core_cmp_mem_mem(core, core.offset, address_argument(core, argv[1]), 1)
+	comparison := rz_core_cmp_mem_mem(core, core.offset, evaluate(core, argv[1]), 1)
 	if comparison == nil {
 		return .Error
 	}
@@ -174,7 +167,6 @@ rz_cmd_cmp_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 }
 
 // ca
-@(export)
 rz_cmd_cmp_addr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -183,12 +175,11 @@ rz_cmd_cmp_addr_handler :: proc "c" (
 ) -> Command_Status {
 	// The address is the last one so that $? has its value
 	size := u32(util.rz_num_math_ut64(core.num, argv[2]))
-	addr := address_argument(core, argv[1])
+	addr := evaluate(core, argv[1])
 	return print_comparison(core, rz_core_cmp_mem_mem(core, core.offset, addr, size), state)
 }
 
 // cb: compares the memory with a number.
-@(export)
 rz_cmd_cmp_bytes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -232,18 +223,16 @@ print_block_difference :: proc "contextless" (core: ^Core, addr: u64) {
 }
 
 // cc
-@(export)
 rz_cmd_cmp_hex_block_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	print_block_difference(core, address_argument(core, argv[1]))
+	print_block_difference(core, evaluate(core, argv[1]))
 	return .Ok
 }
 
 // ccc
-@(export)
 rz_cmd_cmp_hex_diff_lines_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	flags := core.print.flags
 	core.print.flags += {.Only_Differences}
-	print_block_difference(core, address_argument(core, argv[1]))
+	print_block_difference(core, evaluate(core, argv[1]))
 	core.print.flags = flags
 	return .Ok
 }
@@ -257,13 +246,11 @@ compare_disassembly :: proc "contextless" (core: ^Core, addr: u64, is_unified: c
 }
 
 // ccd
-@(export)
 rz_cmd_cmp_disasm_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return compare_disassembly(core, address_argument(core, argv[1]), false)
+	return compare_disassembly(core, evaluate(core, argv[1]), false)
 }
 
 // cf: compares up to one block with the start of a file.
-@(export)
 rz_cmd_cmp_file_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -291,57 +278,49 @@ rz_cmd_cmp_file_handler :: proc "c" (
 }
 
 // cu
-@(export)
 rz_cmd_cmp_unified_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	comparison := rz_core_cmp_mem_mem(core, core.offset, address_argument(core, argv[1]), core.blocksize)
+	comparison := rz_core_cmp_mem_mem(core, core.offset, evaluate(core, argv[1]), core.blocksize)
 	ok := print_unified_hexdump(core, comparison)
 	rz_core_cmp_free(comparison)
 	return .Ok if ok else .Error
 }
 
 // cu1
-@(export)
 rz_cmd_cmp_unified1_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	compare_words(core, core.offset, address_argument(core, argv[1]), u8)
+	compare_words(core, core.offset, evaluate(core, argv[1]), u8)
 	return .Ok
 }
 
 // cu2
-@(export)
 rz_cmd_cmp_unified2_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	compare_words(core, core.offset, address_argument(core, argv[1]), u16)
+	compare_words(core, core.offset, evaluate(core, argv[1]), u16)
 	return .Ok
 }
 
 // cu4
-@(export)
 rz_cmd_cmp_unified4_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	compare_words(core, core.offset, address_argument(core, argv[1]), u32)
+	compare_words(core, core.offset, evaluate(core, argv[1]), u32)
 	return .Ok
 }
 
 // cu8
-@(export)
 rz_cmd_cmp_unified8_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	compare_words(core, core.offset, address_argument(core, argv[1]), u64)
+	compare_words(core, core.offset, evaluate(core, argv[1]), u64)
 	return .Ok
 }
 
 // cud
-@(export)
 rz_cmd_cmp_unified_disasm_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return compare_disassembly(core, address_argument(core, argv[1]), true)
+	return compare_disassembly(core, evaluate(core, argv[1]), true)
 }
 
 // cw
-@(export)
 rz_cmd_cmp_add_memory_watcher_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	size := c.int(util.rz_num_math_ut64(core.num, argv[1]))
 	return status_of(rz_core_cmpwatch_add(core, core.offset, size, argv[2]))
 }
 
 // cwl
-@(export)
 rz_cmd_cmp_list_compare_watchers_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -353,25 +332,21 @@ rz_cmd_cmp_list_compare_watchers_handler :: proc "c" (
 }
 
 // cwr
-@(export)
 rz_cmd_cmp_reset_watcher_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_cmpwatch_revert(core, core.offset))
 }
 
 // cwu
-@(export)
 rz_cmd_cmp_update_watcher_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_cmpwatch_update(core, core.offset))
 }
 
 // cwx
-@(export)
 rz_cmd_cmp_remove_watcher_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_cmpwatch_del(core, core.offset))
 }
 
 // cx: compares the memory with digits, "." matches everything.
-@(export)
 rz_cmd_cmp_hexpair_string_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -412,7 +387,6 @@ rz_cmd_cmp_hexpair_string_handler :: proc "c" (
 }
 
 // cX
-@(export)
 rz_cmd_cmp_hex_block_hexdiff_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -424,7 +398,7 @@ rz_cmd_cmp_hex_block_hexdiff_handler :: proc "c" (
 		return .Error
 	}
 	defer util.free(data)
-	addr := address_argument(core, argv[1])
+	addr := evaluate(core, argv[1])
 	if io.rz_io_nread_at(core.io, addr, data, c.size_t(core.blocksize)) == -1 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot read hexdump at %s\n", argv[1])
 		return .Error

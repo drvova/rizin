@@ -14,7 +14,6 @@ import cons "rz:cons/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_type_list_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -34,20 +33,17 @@ rz_type_list_function_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_type_function_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	types.rz_type_func_delete(core_types(core), argv[1])
 	return .Ok
 }
 
-@(export)
 rz_type_function_del_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	types.rz_type_func_delete_all(core_types(core))
 	return .Ok
 }
 
 // Shows or sets the calling convention of a function.
-@(export)
 rz_type_function_cc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	typedb := core_types(core)
 	if argc > 2 {
@@ -84,7 +80,6 @@ rz_type_function_cc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 }
 
 // Lists the functions which do not return, or adds the one with an address or a name.
-@(export)
 rz_type_list_noreturn_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -95,7 +90,7 @@ rz_type_list_noreturn_handler :: proc "c" (
 		rz_core_types_function_noreturn_print(core, mode)
 		return .Ok
 	}
-	if addr := data_number(core, argv[1]); addr != 0 {
+	if addr := evaluate(core, argv[1]); addr != 0 {
 		analysis.rz_analysis_noreturn_add(core.analysis, argv[1], addr)
 	} else {
 		types.rz_type_func_noreturn_add(core_types(core), argv[1])
@@ -103,7 +98,6 @@ rz_type_list_noreturn_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_type_noreturn_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	for argument in argv[1:argc] {
 		types.rz_type_func_noreturn_drop(core_types(core), argument)
@@ -112,7 +106,6 @@ rz_type_noreturn_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 	return .Ok
 }
 
-@(export)
 rz_type_noreturn_del_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	names := types.rz_type_noreturn_function_names(core_types(core))
 	if names == nil {
@@ -145,7 +138,6 @@ print_convention :: proc "contextless" (core: ^Core, argument: cstring, mode: Ou
 }
 
 // Lists the calling conventions, shows the one with a name or defines one with a signature.
-@(export)
 rz_type_cc_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -164,13 +156,11 @@ rz_type_cc_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_type_cc_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	analysis.rz_analysis_cc_del(core.analysis, data_argument(argc, argv, 1))
 	return .Ok
 }
 
-@(export)
 rz_type_cc_del_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.sdb_reset(analysis.rz_analysis_get_sdb_cc(core.analysis))
 	return .Ok

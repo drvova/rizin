@@ -16,7 +16,6 @@ PICTURE_WIDTH :: 20
 @(private = "file")
 PICTURE_HEIGHT :: 11
 
-@(export)
 rz_cmd_print_hash_cfg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	plugin := hash.rz_hash_plugin_by_name(core.hash, argv[1])
 	if plugin == nil {
@@ -34,7 +33,6 @@ rz_cmd_print_hash_cfg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return print_owned_line(core, ([^]u8)(digest))
 }
 
-@(export)
 rz_cmd_print_hash_cfg_algo_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -44,9 +42,8 @@ rz_cmd_print_hash_cfg_algo_list_handler :: proc "c" (
 	return rz_core_hash_plugins_print(core.hash, state, core.cons)
 }
 
-@(export)
 rz_print_key_randomart_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := u32(min(number_argument(core, argc, argv, 1, u64(core.blocksize)), u64(core.blocksize)))
+	length := u32(min(evaluate_argument(core, argc, argv, 1, u64(core.blocksize)), u64(core.blocksize)))
 	if length == 0 {
 		return .Error
 	}
@@ -56,9 +53,8 @@ rz_print_key_randomart_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 }
 
 // Pictures of the blocks after the seek
-@(export)
 rz_print_key_mosaic_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := u32(min(number_argument(core, argc, argv, 1, u64(core.blocksize)), u64(core.blocksize)))
+	length := u32(min(evaluate_argument(core, argc, argv, 1, u64(core.blocksize)), u64(core.blocksize)))
 	if length == 0 {
 		return .Error
 	}

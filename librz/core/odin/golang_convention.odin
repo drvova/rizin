@@ -230,7 +230,6 @@ analyze_golang_functions :: proc "contextless" (core: ^Core) {
 
 // Whether a flag at the address ends with .abi0. The names in the pclntab have no such suffix,
 // but those of the symbols.
-@(export)
 rz_core_analysis_is_golang_abi0_addr :: proc "c" (core: ^Core, addr: u64) -> c.bool {
 	for node := first_node(flag.rz_flag_get_list(core.flags, addr)); node != nil; node = node.next {
 		if util.rz_str_endswith((^flag.Flag_Item)(node.val).name, ".abi0") {

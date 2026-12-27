@@ -12,7 +12,6 @@ import cons "rz:cons/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_remote_webserver_start_fg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	open_browser := argv[1] != nil && argv[1] == "yes"
 	if !rz_core_rtr_http(core, open_browser) {
@@ -22,13 +21,11 @@ rz_remote_webserver_start_fg_handler :: proc "c" (core: ^Core, argc: c.int, argv
 	return .Ok
 }
 
-@(export)
 rz_remote_webserver_restart_fg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.rz_log(#procedure, #file, #line, .Error, nil, "Rh* is only handled by the HTTP server.\n")
 	return .Error
 }
 
-@(export)
 rz_remote_webserver_stop_fg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.rz_log(#procedure, #file, #line, .Error, nil, "Rh-- is only handled by the HTTP server.\n")
 	return .Error
@@ -48,7 +45,6 @@ with_joined_arguments :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_remote_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	switch argc {
 	case 1:
@@ -67,17 +63,14 @@ serve_gdb :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring, sho
 	return .Ok if rz_core_rtr_gdb(core, port, argv[2], arguments, shows_messages) else .Error
 }
 
-@(export)
 rz_remote_gdb_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return serve_gdb(core, argc, argv, false)
 }
 
-@(export)
 rz_remote_gdb_debug_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return serve_gdb(core, argc, argv, true)
 }
 
-@(export)
 rz_remote_io_system_run_cmd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if result := io.rz_io_system(core.io, argv[1]); result != nil {
 		cons.rz_cons_printf(core.cons, "%s\n", result)
@@ -86,27 +79,22 @@ rz_remote_io_system_run_cmd_handler :: proc "c" (core: ^Core, argc: c.int, argv:
 	return .Ok
 }
 
-@(export)
 rz_remote_send_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return with_joined_arguments(core, argc, argv, rz_core_rtr_pushout)
 }
 
-@(export)
 rz_remote_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return with_joined_arguments(core, argc, argv, rz_core_rtr_add)
 }
 
-@(export)
 rz_remote_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return with_joined_arguments(core, argc, argv, rz_core_rtr_remove)
 }
 
-@(export)
 rz_remote_open_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return with_joined_arguments(core, argc, argv, rz_core_rtr_session)
 }
 
-@(export)
 rz_remote_mode_enable_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	command := util.rz_str_trim_dup(argv[1] if argc > 1 else "0")
 	defer util.free(command)
@@ -114,14 +102,12 @@ rz_remote_mode_enable_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_remote_mode_disable_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.free(rawptr(core.cmdremote))
 	core.cmdremote = nil
 	return .Ok
 }
 
-@(export)
 rz_remote_tcp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	switch argc {
 	case 2:

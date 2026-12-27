@@ -48,62 +48,50 @@ print_transformed :: proc "contextless" (core: ^Core, operation: Write_Operation
 	return .Ok
 }
 
-@(export)
 rz_print_operation_2swap_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Byte_Swap_2, nil)
 }
 
-@(export)
 rz_print_operation_4swap_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Byte_Swap_4, nil)
 }
 
-@(export)
 rz_print_operation_8swap_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Byte_Swap_8, nil)
 }
 
-@(export)
 rz_print_operation_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Add, argv[1])
 }
 
-@(export)
 rz_print_operation_and_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .And, argv[1])
 }
 
-@(export)
 rz_print_operation_div_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Div, argv[1])
 }
 
-@(export)
 rz_print_operation_shl_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Shift_Left, argv[1])
 }
 
-@(export)
 rz_print_operation_mul_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Mul, argv[1])
 }
 
-@(export)
 rz_print_operation_or_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Or, argv[1])
 }
 
-@(export)
 rz_print_operation_shr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Shift_Right, argv[1])
 }
 
-@(export)
 rz_print_operation_sub_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Sub, argv[1])
 }
 
-@(export)
 rz_print_operation_xor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_transformed(core, .Xor, argv[1])
 }

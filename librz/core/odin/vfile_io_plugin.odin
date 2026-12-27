@@ -217,7 +217,6 @@ close_virtual_files :: proc "contextless" (core: ^Core, file: ^binary.Bin_File) 
 }
 
 // Must be called before the file is deleted, because the descriptors point to it.
-@(export)
 rz_core_vfile_bin_file_deleted :: proc "c" (core: ^Core, file: ^binary.Bin_File) {
 	close_virtual_files(core, file)
 }
@@ -226,7 +225,6 @@ rz_core_vfile_bin_file_deleted :: proc "c" (core: ^Core, file: ^binary.Bin_File)
 // by another slice of a fat binary. Open descriptors would otherwise read the
 // virtual files of the new object with the same names. The maps of the new
 // object open the virtual files which they need.
-@(export)
 rz_core_vfile_bin_object_replaced :: proc "c" (core: ^Core, file: ^binary.Bin_File) {
 	close_virtual_files(core, file)
 }

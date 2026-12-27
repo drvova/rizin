@@ -35,7 +35,6 @@ nonzero_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstri
 	return number, true
 }
 
-@(export)
 rz_print_instructions_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	length, is_valid := nonzero_argument(core, argc, argv)
 	if !is_valid {
@@ -45,7 +44,6 @@ rz_print_instructions_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_print_instructions_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	function := function_in(core, core.offset)
 	if function == nil {
@@ -61,7 +59,6 @@ rz_print_instructions_function_handler :: proc "c" (core: ^Core, argc: c.int, ar
 	return .Ok
 }
 
-@(export)
 rz_print_instr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	count, is_valid := nonzero_argument(core, argc, argv)
 	if !is_valid {
@@ -71,7 +68,6 @@ rz_print_instr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_print_instr_opcodes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	count := length_argument(core, argc, argv)
 	if count == 0 {
@@ -93,7 +89,6 @@ rz_print_instr_opcodes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	return .Ok
 }
 
-@(export)
 rz_print_instr_block_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	block := arch.rz_analysis_find_most_relevant_block_in(core.analysis, core.offset)
 	if block == nil {
@@ -105,7 +100,6 @@ rz_print_instr_block_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 	return .Ok
 }
 
-@(export)
 rz_print_instr_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	count := length_argument(core, argc, argv)
 	if count == 0 {
@@ -115,7 +109,6 @@ rz_print_instr_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_print_instr_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -172,7 +165,6 @@ print_call :: proc "contextless" (core: ^Core, addr: u64, state: ^Command_Output
 	rz_core_seek(core, previous, true)
 }
 
-@(export)
 rz_print_calls_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -233,7 +225,6 @@ print_blocks_of_function :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_print_instr_recursive_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -243,7 +234,6 @@ rz_print_instr_recursive_handler :: proc "c" (
 	return print_blocks_of_function(core, state, false)
 }
 
-@(export)
 rz_print_instr_recursive_at_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

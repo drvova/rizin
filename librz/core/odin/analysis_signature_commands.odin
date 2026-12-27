@@ -46,7 +46,6 @@ read_function :: proc "contextless" (
 
 // Prints the bytes of the function, a mask of those which do not change and the search pattern
 // with both.
-@(export)
 rz_analysis_function_signature_bytes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -103,7 +102,6 @@ rz_analysis_function_signature_bytes_handler :: proc "c" (
 }
 
 // Prints or, with an argument, sets the signature.
-@(export)
 rz_analysis_function_signature_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -132,7 +130,6 @@ rz_analysis_function_signature_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_type_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -157,7 +154,6 @@ rz_analysis_function_type_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_signature_editor_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -167,7 +163,6 @@ rz_analysis_function_signature_editor_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_signature_type_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

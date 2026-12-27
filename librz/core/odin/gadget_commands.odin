@@ -79,7 +79,6 @@ search_constraints :: proc "contextless" (
 	return status
 }
 
-@(export)
 rz_cmd_search_rop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -89,7 +88,6 @@ rz_cmd_search_rop_gadget_handler :: proc "c" (
 	return search_text(core, .Rop, pattern_of(argc, argv), true, {.Print}, state)
 }
 
-@(export)
 rz_cmd_search_cop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -99,7 +97,6 @@ rz_cmd_search_cop_gadget_handler :: proc "c" (
 	return search_text(core, .Cop, pattern_of(argc, argv), true, {.Print}, state)
 }
 
-@(export)
 rz_cmd_search_jop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -109,7 +106,6 @@ rz_cmd_search_jop_gadget_handler :: proc "c" (
 	return search_text(core, .Jop, pattern_of(argc, argv), true, {.Print}, state)
 }
 
-@(export)
 rz_cmd_detail_rop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -119,7 +115,6 @@ rz_cmd_detail_rop_gadget_handler :: proc "c" (
 	return search_text(core, .Rop, pattern_of(argc, argv), false, {.Print_Detail, .Analyze}, state)
 }
 
-@(export)
 rz_cmd_detail_cop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -129,7 +124,6 @@ rz_cmd_detail_cop_gadget_handler :: proc "c" (
 	return search_text(core, .Cop, pattern_of(argc, argv), false, {.Print_Detail, .Analyze}, state)
 }
 
-@(export)
 rz_cmd_detail_jop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -139,7 +133,6 @@ rz_cmd_detail_jop_gadget_handler :: proc "c" (
 	return search_text(core, .Jop, pattern_of(argc, argv), false, {.Print_Detail, .Analyze}, state)
 }
 
-@(export)
 rz_cmd_query_rop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -149,7 +142,6 @@ rz_cmd_query_rop_gadget_handler :: proc "c" (
 	return search_constraints(core, .Rop, argc, argv, state)
 }
 
-@(export)
 rz_cmd_query_cop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -159,7 +151,6 @@ rz_cmd_query_cop_gadget_handler :: proc "c" (
 	return search_constraints(core, .Cop, argc, argv, state)
 }
 
-@(export)
 rz_cmd_query_jop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -169,7 +160,6 @@ rz_cmd_query_jop_gadget_handler :: proc "c" (
 	return search_constraints(core, .Jop, argc, argv, state)
 }
 
-@(export)
 rz_cmd_info_rop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -179,7 +169,6 @@ rz_cmd_info_rop_gadget_handler :: proc "c" (
 	return show_details(core, .Rop, pattern_of(argc, argv), {.Print}, {}, state)
 }
 
-@(export)
 rz_cmd_info_cop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -189,7 +178,6 @@ rz_cmd_info_cop_gadget_handler :: proc "c" (
 	return show_details(core, .Cop, pattern_of(argc, argv), {.Print}, {}, state)
 }
 
-@(export)
 rz_cmd_info_jop_gadget_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -199,7 +187,6 @@ rz_cmd_info_jop_gadget_handler :: proc "c" (
 	return show_details(core, .Jop, pattern_of(argc, argv), {.Print}, {}, state)
 }
 
-@(export)
 rz_cmd_rop_search_stack_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -209,7 +196,6 @@ rz_cmd_rop_search_stack_handler :: proc "c" (
 	return show_details(core, .Rop, argv[1], {.Print_Detail, .Analyze}, {.Stack}, state)
 }
 
-@(export)
 rz_cmd_cop_search_stack_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -219,7 +205,6 @@ rz_cmd_cop_search_stack_handler :: proc "c" (
 	return show_details(core, .Cop, argv[1], {.Print_Detail, .Analyze}, {.Stack}, state)
 }
 
-@(export)
 rz_cmd_jop_search_stack_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -229,7 +214,6 @@ rz_cmd_jop_search_stack_handler :: proc "c" (
 	return show_details(core, .Jop, argv[1], {.Print_Detail, .Analyze}, {.Stack}, state)
 }
 
-@(export)
 rz_cmd_rop_gadget_search_size_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -239,7 +223,6 @@ rz_cmd_rop_gadget_search_size_handler :: proc "c" (
 	return show_details(core, .Rop, argv[1], {.Print_Detail, .Analyze}, {.Size}, state)
 }
 
-@(export)
 rz_cmd_cop_gadget_search_size_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -249,7 +232,6 @@ rz_cmd_cop_gadget_search_size_handler :: proc "c" (
 	return show_details(core, .Cop, argv[1], {.Print_Detail, .Analyze}, {.Size}, state)
 }
 
-@(export)
 rz_cmd_jop_gadget_search_size_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -259,19 +241,16 @@ rz_cmd_jop_gadget_search_size_handler :: proc "c" (
 	return show_details(core, .Jop, argv[1], {.Print_Detail, .Analyze}, {.Size}, state)
 }
 
-@(export)
 rz_cmd_clear_rop_gadget_cache_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_analysis_set_gadget_cache(core.analysis, nil, c.uint(Gadget_Type.Rop))
 	return .Ok
 }
 
-@(export)
 rz_cmd_clear_cop_gadget_cache_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_analysis_set_gadget_cache(core.analysis, nil, c.uint(Gadget_Type.Cop))
 	return .Ok
 }
 
-@(export)
 rz_cmd_clear_jop_gadget_cache_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_analysis_set_gadget_cache(core.analysis, nil, c.uint(Gadget_Type.Jop))
 	return .Ok

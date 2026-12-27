@@ -17,11 +17,6 @@ import util "rz:util/odin"
 @(private = "file")
 NUMBER_TEXT_SIZE :: 128
 
-@(private = "file")
-number_argument :: #force_inline proc "contextless" (core: ^Core, argument: cstring) -> u64 {
-	return util.rz_num_math_ut64(core.num, argument)
-}
-
 // Prints a floating point number, a big number or a bit vector.
 @(private = "file")
 print_typed_value :: proc "contextless" (core: ^Core, value: ^util.Num_Value, pj: ^util.Pj) {
@@ -178,7 +173,6 @@ rz_core_cmd_calculate_expr :: proc "c" (core: ^Core, input: cstring, pj: ^util.P
 	return true
 }
 
-@(export)
 rz_calculate_expr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -188,22 +182,19 @@ rz_calculate_expr_handler :: proc "c" (
 	return status_of(rz_core_cmd_calculate_expr(core, argv[1], state.d.pj if state.mode == .Json else nil))
 }
 
-@(export)
 rz_set_active_tab_zero_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	core.curtab = 0
 	return .Ok
 }
 
-@(export)
 rz_set_active_tab_next_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	core.curtab = max(core.curtab, 0) + 1
 	return .Ok
 }
 
-@(export)
 rz_generate_random_number_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	low := number_argument(core, argv[1])
-	high := number_argument(core, argv[2])
+	low := evaluate(core, argv[1])
+	high := evaluate(core, argv[2])
 	if low >= high {
 		util.rz_log(
 			#procedure,
@@ -221,15 +212,13 @@ rz_generate_random_number_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 	return .Ok
 }
 
-@(export)
 rz_print_binary_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	bits: [NUMBER_TEXT_SIZE]u8
-	util.rz_num_to_bits(raw_data(&bits), number_argument(core, argv[1]))
+	util.rz_num_to_bits(raw_data(&bits), evaluate(core, argv[1]))
 	cons.rz_cons_printf(core.cons, "%sb\n", cstring(raw_data(&bits)))
 	return .Ok
 }
 
-@(export)
 rz_base64_encode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	text := util.rz_base64_encode_dyn(([^]u8)(argv[1]), c.size_t(len(argv[1])))
 	if text == nil {
@@ -241,7 +230,6 @@ rz_base64_encode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_base64_decode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	text := util.rz_base64_decode_dyn(([^]u8)(argv[1]), -1)
 	if text == nil {
@@ -253,17 +241,15 @@ rz_base64_decode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_check_between_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	low := i64(number_argument(core, argv[1]))
-	value := i64(number_argument(core, argv[2]))
-	high := i64(number_argument(core, argv[3]))
+	low := i64(evaluate(core, argv[1]))
+	value := i64(evaluate(core, argv[2]))
+	high := i64(evaluate(core, argv[3]))
 	core.num.value = u64(low <= value && value <= high)
 	return .Ok
 }
 
 // Prints the address ranges which the search commands use.
-@(export)
 rz_print_boundaries_prot_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -309,14 +295,12 @@ rz_print_boundaries_prot_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_print_djb2_hash_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_printf(core.cons, "0x%08x\n", c.uint(util.rz_str_djb2_hash(argv[1])))
 	return .Ok
 }
 
 // Prints the names, one per bit, of the bits which are set.
-@(export)
 rz_print_bitstring_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	number := util.rz_num_get(core.num, argv[1])
 	text: [NUMBER_TEXT_SIZE]u8
@@ -325,23 +309,20 @@ rz_print_bitstring_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_eval_expr_print_octal_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	cons.rz_cons_printf(core.cons, "0%llo\n", number_argument(core, argv[1]))
+	cons.rz_cons_printf(core.cons, "0%llo\n", evaluate(core, argv[1]))
 	return .Ok
 }
 
-@(export)
 rz_num_to_units_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	unit: [8]u8
-	util.rz_num_units(raw_data(&unit), len(unit), number_argument(core, argv[1]))
+	util.rz_num_units(raw_data(&unit), len(unit), evaluate(core, argv[1]))
 	cons.rz_cons_println(core.cons, cstring(raw_data(&unit)))
 	return .Ok
 }
 
-@(export)
 rz_set_last_eval_expr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	number_argument(core, argv[1])
+	evaluate(core, argv[1])
 	return .Ok
 }
 
@@ -354,7 +335,7 @@ show_value :: proc "contextless" (
 	format: cstring,
 	$T: typeid,
 ) -> Command_Status {
-	number := core.num.value if argc < 2 else number_argument(core, argv[1])
+	number := core.num.value if argc < 2 else evaluate(core, argv[1])
 	if core.num.dbz != 0 {
 		report_error("core: RzNum ERROR: Division by Zero\n")
 		return .Error
@@ -368,42 +349,34 @@ show_value :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_show_value_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return show_value(core, argc, argv, "0x%llx\n", u64)
 }
 
-@(export)
 rz_show_value_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return show_value(core, argc, argv, "0x%08llx\n", u64)
 }
 
-@(export)
 rz_show_value_i1_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return show_value(core, argc, argv, "%lld\n", i8)
 }
 
-@(export)
 rz_show_value_i2_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return show_value(core, argc, argv, "%lld\n", i16)
 }
 
-@(export)
 rz_show_value_i4_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return show_value(core, argc, argv, "%lld\n", i32)
 }
 
-@(export)
 rz_show_value_i8_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return show_value(core, argc, argv, "%lld\n", i64)
 }
 
-@(export)
 rz_show_value_int_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return show_value(core, argc, argv, "%lld\n", i64)
 }
 
-@(export)
 rz_compare_and_set_core_num_value_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -413,7 +386,6 @@ rz_compare_and_set_core_num_value_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_exec_cmd_if_core_num_value_positive_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -425,7 +397,6 @@ rz_exec_cmd_if_core_num_value_positive_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_exec_cmd_if_core_num_value_negative_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -437,7 +408,6 @@ rz_exec_cmd_if_core_num_value_negative_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_exec_cmd_if_core_num_value_zero_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -449,7 +419,6 @@ rz_exec_cmd_if_core_num_value_zero_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_exec_cmd_if_core_num_value_nonzero_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -461,7 +430,6 @@ rz_exec_cmd_if_core_num_value_nonzero_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_calculate_string_length_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -475,13 +443,11 @@ rz_calculate_string_length_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_calc_expr_show_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	cons.rz_cons_printf(core.cons, "%llx\n", number_argument(core, argv[1]))
+	cons.rz_cons_printf(core.cons, "%llx\n", evaluate(core, argv[1]))
 	return .Ok
 }
 
-@(export)
 rz_ascii_to_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	text := string(argv[1])
 	for i in 0 ..< len(text) {
@@ -492,9 +458,8 @@ rz_ascii_to_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 }
 
 // Prints the bytes of the number in little endian order.
-@(export)
 rz_numeric_expr_to_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	number := number_argument(core, argv[1])
+	number := evaluate(core, argv[1])
 	size := int(util.rz_num_to_bits(nil, number)) / 8
 	for i in 0 ..< size {
 		cons.rz_cons_printf(core.cons, "%02x", c.uint(u8(number >> (uint(i) * 8))))
@@ -503,7 +468,6 @@ rz_numeric_expr_to_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	return .Ok
 }
 
-@(export)
 rz_hex_to_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	text := ([^]u8)(util.malloc(c.size_t(len(argv[1])) + 1))
 	if text == nil {
@@ -520,11 +484,10 @@ rz_hex_to_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_generate_sequence_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	number := number_argument(core, argv[1])
-	last := number_argument(core, argv[2])
-	step := max(number_argument(core, argv[3]), 1) if argc == 4 else 1
+	number := evaluate(core, argv[1])
+	last := evaluate(core, argv[2])
+	step := max(evaluate(core, argv[3]), 1) if argc == 4 else 1
 	for number <= last {
 		cons.rz_cons_printf(core.cons, "%lld ", i64(number))
 		if last - number < step {
@@ -543,7 +506,7 @@ print_translated_address :: proc "contextless" (
 	argv: [^]cstring,
 	translate: proc "c" (io: ^io.Io, addr: u64) -> u64,
 ) -> Command_Status {
-	addr := number_argument(core, argv[1]) if argc == 2 else core.offset
+	addr := evaluate(core, argv[1]) if argc == 2 else core.offset
 	result := translate(core.io, addr)
 	if result == max(u64) {
 		cons.rz_cons_printf(core.cons, "no map at 0x%08llx\n", addr)
@@ -553,26 +516,22 @@ print_translated_address :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_phys2virt_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_translated_address(core, argc, argv, io.rz_io_p2v)
 }
 
-@(export)
 rz_virt2phys_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_translated_address(core, argc, argv, io.rz_io_v2p)
 }
 
-@(export)
 rz_yank_hud_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_yank_hud_file(core, argv[1])
 	return .Ok
 }
 
 // Prints the references to the address and what is there.
-@(export)
 rz_get_addr_references_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	addr := number_argument(core, argv[1])
+	addr := evaluate(core, argv[1])
 	text := core.print.hasrefs(core.print.user, addr, c.int(Output_Mode.Standard))
 	if text == nil {
 		report_error("core: Cannot get refs\n")

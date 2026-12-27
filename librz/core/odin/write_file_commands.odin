@@ -50,17 +50,15 @@ copy_bytes :: proc "contextless" (core: ^Core, destination, source, length: u64)
 	return true
 }
 
-@(export)
 rz_write_from_io_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	source, length := data_number(core, argv[1]), data_number(core, argv[2])
-	return data_status(copy_bytes(core, core.offset, source, length))
+	source, length := evaluate(core, argv[1]), evaluate(core, argv[2])
+	return status_of(copy_bytes(core, core.offset, source, length))
 }
 
 // Exchanges the bytes at the current offset and at another address.
-@(export)
 rz_write_from_io_xchg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	destination := core.offset
-	source, length := data_number(core, argv[1]), data_number(core, argv[2])
+	source, length := evaluate(core, argv[1]), evaluate(core, argv[2])
 	old := read_mapped(core, destination, length, "core: cmd_wfx: failed to read at 0x%08llx\n")
 	if old == nil {
 		return .Error
@@ -77,10 +75,9 @@ rz_write_from_io_xchg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_write_from_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	requested := data_number(core, argv[2]) if argc > 2 else max(u64)
-	offset := data_number(core, argv[3]) if argc > 3 else 0
+	requested := evaluate(core, argv[2]) if argc > 2 else max(u64)
+	offset := evaluate(core, argv[3]) if argc > 3 else 0
 	size: c.size_t
 	data: [^]u8
 	if argv[1] == "-" {
@@ -172,9 +169,8 @@ receive :: proc "contextless" (port: cstring, buffer: []u8) -> (length: int, ok:
 	return length, true
 }
 
-@(export)
 rz_write_from_socket_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	size := data_number(core, argv[2]) if argc > 2 else u64(core.blocksize)
+	size := evaluate(core, argv[2]) if argc > 2 else u64(core.blocksize)
 	// the host in front of the ':' has no meaning
 	separator := libc.strchr(argv[1], ':')
 	if separator == nil || libc.strchr(cstring(separator[1:]), ':') != nil {
@@ -224,7 +220,7 @@ write_patch_line :: proc "contextless" (core: ^Core, address, hex: string) {
 	defer util.free(rawptr(hex))
 	data := write_hex_argument(hex)
 	if data != nil {
-		rz_core_write_at(core, data_number(core, address), raw_data(data), c.int(len(data)))
+		rz_core_write_at(core, evaluate(core, address), raw_data(data), c.int(len(data)))
 		util.free(raw_data(data))
 	}
 }
@@ -232,7 +228,6 @@ write_patch_line :: proc "contextless" (core: ^Core, address, hex: string) {
 // Applies a patch in the format of the output of cu, with the lines "- <address> <hex> ..."
 // and "+ <address> <hex> ...". The bytes of a `+` line replace those at the address of the
 // `-` line directly before it.
-@(export)
 rz_write_unified_patch_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	data := util.rz_file_slurp(argv[1], nil)
 	if data == nil {
@@ -266,7 +261,6 @@ rz_write_unified_patch_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	return .Ok
 }
 
-@(export)
 rz_write_hex_from_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	hex: cstring
 	if argv[1] == "-" {

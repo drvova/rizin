@@ -94,7 +94,6 @@ add_sources :: proc "contextless" (tree: ^Xref_Tree, addr: u64, level: c.int) {
 	close_node(tree)
 }
 
-@(export)
 rz_analysis_xrefs_graph_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

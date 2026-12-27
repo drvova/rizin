@@ -60,14 +60,13 @@ find_variable :: proc "contextless" (core: ^Core, name: cstring) -> ^analysis.An
 }
 
 // The second argument is an address or the name of a variable.
-@(export)
 rz_type_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	mode: Output_Mode,
 ) -> Command_Status {
-	addr := data_number(core, argv[2]) if argc > 2 else core.offset
+	addr := evaluate(core, argv[2]) if argc > 2 else core.offset
 	is_variable := argc > 2 && addr == 0 && core.num.nc.errors != 0
 	format: cstring
 	if is_variable {
@@ -99,14 +98,13 @@ rz_type_print_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_type_print_value_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	mode: Output_Mode,
 ) -> Command_Status {
-	value := data_number(core, argv[2]) if argc > 2 else core.offset
+	value := evaluate(core, argv[2]) if argc > 2 else core.offset
 	format := type_format(core, argv[1])
 	if format == nil {
 		return .Error
@@ -117,7 +115,6 @@ rz_type_print_value_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_type_print_hexstring_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

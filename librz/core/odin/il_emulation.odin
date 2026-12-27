@@ -92,7 +92,6 @@ initialized_vm :: proc "contextless" (core: ^Core) -> ^arch.Analysis_IL_VM {
 }
 
 // Prints one variable, or all of them if name is nil.
-@(export)
 rz_core_analysis_il_vm_status :: proc "c" (core: ^Core, name: cstring, mode: Output_Mode) -> c.bool {
 	analysis_vm := initialized_vm(core)
 	if analysis_vm == nil {
@@ -315,7 +314,6 @@ rz_core_il_step_until_with_events :: proc "c" (core: ^Core, addr: u64) -> c.bool
 }
 
 // Does one step. Its events go to pj, or to the console if that is nil.
-@(export)
 rz_core_analysis_il_step_with_events :: proc "c" (core: ^Core, pj: ^util.Pj) -> c.bool {
 	vm := initialized_vm(core)
 	if vm == nil || !rz_core_il_step(core, 1) {

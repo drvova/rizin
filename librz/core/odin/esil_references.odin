@@ -862,7 +862,6 @@ rz_core_analysis_esil :: proc "c" (
 	regs.rz_reg_arena_pop(reg)
 }
 
-@(export)
 rz_core_analysis_esil_references_all_functions :: proc "c" (core: ^Core) {
 	functions := arch.rz_analysis_function_list(core.analysis)
 	for node := functions.head if functions != nil else nil; node != nil; node = node.next {
@@ -874,7 +873,6 @@ rz_core_analysis_esil_references_all_functions :: proc "c" (core: ^Core) {
 }
 
 // Searches in the executable maps of the configured range.
-@(export)
 rz_core_analysis_esil_default :: proc "c" (core: ^Core) {
 	list := rz_core_get_boundaries_select(core, "analysis.from", "analysis.to", "analysis.in")
 	if list == nil {

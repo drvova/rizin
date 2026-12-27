@@ -186,10 +186,13 @@ if use_odin
       c_sources += source
     endif
   endforeach
-  rz_core_sources = c_sources
+  # cmd_descs.c is part of the Odin code, only its header is needed
+  rz_core_sources = c_sources + [cmd_descs_ch[1]]
+else
+  rz_core_sources += cmd_descs_ch
 endif
 
-rz_core = library('rz_core', [rz_core_sources, cmd_descs_ch],
+rz_core = library('rz_core', rz_core_sources,
   include_directories: rz_core_inc,
   dependencies: rz_core_deps,
   install: true,

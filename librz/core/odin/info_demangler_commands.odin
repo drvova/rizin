@@ -29,7 +29,6 @@ print_demangler :: proc "contextless" (core: ^Core, state: ^Command_Output, plug
 	}
 }
 
-@(export)
 rz_cmd_info_demangle_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -45,7 +44,6 @@ rz_cmd_info_demangle_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_info_demangle_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	language, name := argv[1], argv[2]
 	result: cstring
@@ -63,7 +61,6 @@ rz_cmd_info_demangle_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 }
 
 // The names of all languages, with nil at the end. The caller owns the array and the names.
-@(export)
 rz_cmd_info_demangle_lang_choices :: proc "c" (core: ^Core) -> [^]cstring {
 	plugins := core.bin.demangler.plugins
 	languages := ([^]cstring)(util.calloc(c.size_t(plugins.length) + 1, size_of(cstring)))

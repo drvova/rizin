@@ -189,7 +189,6 @@ add_overview :: proc "contextless" (pj: ^util.Pj, overview: Overview) {
 	util.pj_end(pj)
 }
 
-@(export)
 rz_print_minus_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -234,7 +233,6 @@ print_entropy :: proc "contextless" (core: ^Core, start, size: u64, has_color: b
 	}
 }
 
-@(export)
 rz_print_minus_entropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	overview, is_valid := create_overview(core, argc, argv)
 	if !is_valid {
@@ -251,7 +249,6 @@ rz_print_minus_entropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	return .Ok
 }
 
-@(export)
 rz_print_minus_table_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

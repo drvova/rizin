@@ -28,7 +28,6 @@ PLATFORMS_DIRECTORY :: arch.RZ_SDB + "/arch/platforms"
 @(private = "file")
 DEFAULT_BITS :: 64 when debug.SYSTEM_BITS == debug.BITS_64 else 32
 
-@(export)
 rz_core_get_arch :: proc "c" (core: ^Core) -> cstring {
 	if !util.precondition(core != nil && core.rasm != nil) {
 		return syscall.SYSTEM_ARCH
@@ -36,7 +35,6 @@ rz_core_get_arch :: proc "c" (core: ^Core) -> cstring {
 	return arch.rz_asm_get_arch(core.rasm)
 }
 
-@(export)
 rz_core_get_bits :: proc "c" (core: ^Core) -> u32 {
 	if !util.precondition(core != nil && core.rasm != nil) {
 		return DEFAULT_BITS
@@ -45,7 +43,6 @@ rz_core_get_bits :: proc "c" (core: ^Core) -> u32 {
 	return bits if bits > 0 else DEFAULT_BITS
 }
 
-@(export)
 rz_core_get_cpu :: proc "c" (core: ^Core) -> cstring {
 	if !util.precondition(core != nil && core.rasm != nil) {
 		return syscall.SYSTEM_ARCH
@@ -54,7 +51,6 @@ rz_core_get_cpu :: proc "c" (core: ^Core) -> cstring {
 	return rz_core_get_arch(core) if util.str_is_empty(cpu) else cpu
 }
 
-@(export)
 rz_core_get_os :: proc "c" (core: ^Core) -> cstring {
 	if !util.precondition(core != nil && core.analysis != nil) {
 		return SYSTEM_OS

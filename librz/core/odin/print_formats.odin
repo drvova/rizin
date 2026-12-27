@@ -53,7 +53,6 @@ print_formatted :: proc "contextless" (
 	return print_owned_text(core, text)
 }
 
-@(export)
 rz_cmd_print_format_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -63,32 +62,23 @@ rz_cmd_print_format_handler :: proc "c" (
 	return print_formatted(core, argv[1], {.Must_See}, state)
 }
 
-@(export)
 rz_cmd_print_format_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_formatted(core, argv[1], {.Struct}, nil)
 }
 
-@(export)
 rz_cmd_print_format_dot_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_formatted(core, argv[1], {.Dot}, nil)
 }
 
-@(export)
 rz_cmd_print_format_value_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_formatted(core, argv[1], {.Value, .Must_See}, nil)
 }
 
-@(export)
 rz_cmd_print_format_write_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !util.precondition(argv[1] != nil) {
 		return .Error
 	}
 	return print_owned_text(core, rz_core_print_format_write(core, argv[1], argv[2], core.offset))
-}
-
-@(private = "file")
-type_database :: proc "contextless" (core: ^Core) -> ^types.Type_DB {
-	return arch.rz_analysis_get_type_db(core.analysis)
 }
 
 // The definition of a named format. Reports if there is none.
@@ -102,24 +92,21 @@ named_format :: proc "contextless" (core: ^Core, name: cstring) -> (format: cstr
 	return format, true
 }
 
-@(export)
 rz_cmd_print_format_delete_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	types.rz_type_db_format_delete(type_database(core), argv[1])
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_format_delete_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	types.rz_type_db_format_purge(type_database(core))
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_format_apply_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc < 2 {
 		return .Wrong_Args
 	}
-	addr := number_argument(core, argc, argv, 2, core.offset)
+	addr := evaluate_argument(core, argc, argv, 2, core.offset)
 	format := named_format(core, argv[1]) or_else nil
 	if format == nil {
 		return .Error
@@ -131,7 +118,6 @@ rz_cmd_print_format_apply_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 }
 
 // Prints a named format or a member of one. The name is checked, else it would be parsed as a format.
-@(export)
 rz_cmd_print_format_named_dot_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -200,7 +186,6 @@ list_formats :: proc "contextless" (core: ^Core, state: ^Command_Output) {
 }
 
 // Lists the named formats, or shows or defines one.
-@(export)
 rz_cmd_print_format_named_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -230,7 +215,6 @@ rz_cmd_print_format_named_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_format_size_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	database := type_database(core)
 	format := types.rz_type_db_format_get(database, argv[1])
@@ -275,7 +259,6 @@ parse_header :: proc "contextless" (core: ^Core, path: cstring) {
 }
 
 // Lists the files with formats, or loads one: of the user, of the system or with a path.
-@(export)
 rz_cmd_print_format_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	home := util.rz_path_home_prefix(FORMAT_DIRECTORY)
 	defer util.free(home)

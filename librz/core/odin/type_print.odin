@@ -15,7 +15,6 @@ import util "rz:util/odin"
 
 // Highlights C with the palette if colors are enabled. This only happens here, so that generated
 // declarations are also usable for editors.
-@(export)
 rz_core_types_print_c :: proc "c" (console: ^cons.Cons, source: cstring) {
 	if !util.precondition(console != nil && source != nil) {
 		return
@@ -33,7 +32,6 @@ rz_core_types_print_c :: proc "c" (console: ^cons.Cons, source: cstring) {
 	util.rz_annotated_code_free(code)
 }
 
-@(export)
 rz_core_types_calling_conventions_print :: proc "c" (core: ^Core, mode: Output_Mode) {
 	list := arch.rz_analysis_calling_conventions(core.analysis)
 	first := list.head if list != nil else nil
@@ -143,7 +141,6 @@ kind_as_c :: proc "contextless" (
 	return util.rz_strbuf_drain(buffer)
 }
 
-@(export)
 rz_core_types_enum_print :: proc "c" (
 	core: ^Core,
 	type: ^types.Base_Type,
@@ -181,12 +178,10 @@ rz_core_types_enum_print :: proc "c" (
 	}
 }
 
-@(export)
 rz_core_types_enum_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 	print_all_of_kind(core, .Enum, mode, rz_core_types_enum_print)
 }
 
-@(export)
 rz_core_types_enum_as_c :: proc "c" (
 	typedb: ^types.Type_DB,
 	type: ^types.Base_Type,
@@ -198,7 +193,6 @@ rz_core_types_enum_as_c :: proc "c" (
 	return type_as_c(typedb, type, bool(is_multiline))
 }
 
-@(export)
 rz_core_types_enum_as_c_all :: proc "c" (typedb: ^types.Type_DB, is_multiline: c.bool) -> [^]u8 {
 	return kind_as_c(typedb, .Enum, bool(is_multiline))
 }
@@ -233,7 +227,6 @@ print_member :: proc "contextless" (core: ^Core, typedb: ^types.Type_DB, member:
 	return types.rz_type_db_get_bitsize(typedb, member.type) / 8
 }
 
-@(export)
 rz_core_types_union_print :: proc "c" (
 	core: ^Core,
 	type: ^types.Base_Type,
@@ -268,12 +261,10 @@ rz_core_types_union_print :: proc "c" (
 	}
 }
 
-@(export)
 rz_core_types_union_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 	print_all_of_kind(core, .Union, mode, rz_core_types_union_print)
 }
 
-@(export)
 rz_core_types_union_as_c :: proc "c" (
 	typedb: ^types.Type_DB,
 	type: ^types.Base_Type,
@@ -285,12 +276,10 @@ rz_core_types_union_as_c :: proc "c" (
 	return type_as_c(typedb, type, bool(is_multiline))
 }
 
-@(export)
 rz_core_types_union_as_c_all :: proc "c" (typedb: ^types.Type_DB, is_multiline: c.bool) -> [^]u8 {
 	return kind_as_c(typedb, .Union, bool(is_multiline))
 }
 
-@(export)
 rz_core_types_struct_print :: proc "c" (
 	core: ^Core,
 	type: ^types.Base_Type,
@@ -325,12 +314,10 @@ rz_core_types_struct_print :: proc "c" (
 	}
 }
 
-@(export)
 rz_core_types_struct_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 	print_all_of_kind(core, .Struct, mode, rz_core_types_struct_print)
 }
 
-@(export)
 rz_core_types_struct_as_c :: proc "c" (
 	typedb: ^types.Type_DB,
 	type: ^types.Base_Type,
@@ -342,12 +329,10 @@ rz_core_types_struct_as_c :: proc "c" (
 	return type_as_c(typedb, type, bool(is_multiline))
 }
 
-@(export)
 rz_core_types_struct_as_c_all :: proc "c" (typedb: ^types.Type_DB, is_multiline: c.bool) -> [^]u8 {
 	return kind_as_c(typedb, .Struct, bool(is_multiline))
 }
 
-@(export)
 rz_core_types_typedef_print :: proc "c" (
 	core: ^Core,
 	type: ^types.Base_Type,
@@ -380,12 +365,10 @@ rz_core_types_typedef_print :: proc "c" (
 	util.free(rawptr(text))
 }
 
-@(export)
 rz_core_types_typedef_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 	print_all_of_kind(core, .Typedef, mode, rz_core_types_typedef_print)
 }
 
-@(export)
 rz_core_types_typedef_as_c :: proc "c" (typedb: ^types.Type_DB, type: ^types.Base_Type) -> cstring {
 	if !util.precondition(type != nil) || !util.precondition(type.kind == .Typedef) {
 		return nil
@@ -393,12 +376,10 @@ rz_core_types_typedef_as_c :: proc "c" (typedb: ^types.Type_DB, type: ^types.Bas
 	return typedef_as_c(typedb, type)
 }
 
-@(export)
 rz_core_types_typedef_as_c_all :: proc "c" (typedb: ^types.Type_DB) -> [^]u8 {
 	return kind_as_c(typedb, .Typedef, false)
 }
 
-@(export)
 rz_core_base_type_as_c :: proc "c" (core: ^Core, type: ^types.Base_Type, is_multiline: c.bool) -> cstring {
 	if !util.precondition(type != nil) {
 		return nil
@@ -434,7 +415,6 @@ name_or_null :: proc "contextless" (text: cstring) -> cstring {
 	return text if text != nil else "(null)"
 }
 
-@(export)
 rz_core_types_function_print :: proc "c" (
 	console: ^cons.Cons,
 	typedb: ^types.Type_DB,
@@ -481,12 +461,6 @@ rz_core_types_function_print :: proc "c" (
 	util.free(rawptr(result))
 }
 
-@(private = "file")
-compare_names :: proc "c" (a, b, user: rawptr) -> c.int {
-	return util.strcmp(cstring(a), cstring(b))
-}
-
-@(export)
 rz_core_types_function_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 	typedb := arch.rz_analysis_get_type_db(core.analysis)
 	pj: ^util.Pj
@@ -495,7 +469,7 @@ rz_core_types_function_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 		util.pj_a(pj)
 	}
 	names := types.rz_type_function_names(typedb)
-	util.rz_list_sort(names, compare_names, nil)
+	util.rz_list_sort(names, compare_texts, nil)
 	for node := names.head if names != nil else nil; node != nil; node = node.next {
 		rz_core_types_function_print(core.cons, typedb, cstring(node.val), mode, pj)
 	}
@@ -507,7 +481,6 @@ rz_core_types_function_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 	}
 }
 
-@(export)
 rz_core_types_function_noreturn_print :: proc "c" (core: ^Core, mode: Output_Mode) {
 	names := types.rz_type_noreturn_function_names(arch.rz_analysis_get_type_db(core.analysis))
 	first := names.head if names != nil else nil
@@ -528,7 +501,6 @@ rz_core_types_function_noreturn_print :: proc "c" (core: ^Core, mode: Output_Mod
 	util.rz_list_free(names)
 }
 
-@(export)
 rz_core_types_show_format :: proc "c" (core: ^Core, name: cstring, mode: Output_Mode) {
 	typedb := arch.rz_analysis_get_type_db(core.analysis)
 	format := types.rz_type_format(typedb, name)
@@ -574,22 +546,11 @@ print_formats :: proc "contextless" (core: ^Core, kind: types.Base_Type_Kind) {
 	util.rz_list_free(list)
 }
 
-@(export)
-rz_core_types_struct_print_format_all :: proc "c" (core: ^Core) {
-	print_formats(core, .Struct)
-}
-
-@(export)
-rz_core_types_union_print_format_all :: proc "c" (core: ^Core) {
-	print_formats(core, .Union)
-}
-
 @(private = "file")
 compare_types :: proc "c" (a, b, user: rawptr) -> c.int {
 	return util.strcmp((^types.Base_Type)(a).name, (^types.Base_Type)(b).name)
 }
 
-@(export)
 rz_core_types_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 	typedb := arch.rz_analysis_get_type_db(core.analysis)
 	list := types.rz_type_db_get_base_types(typedb)
@@ -656,7 +617,6 @@ print_types_of_class :: proc "contextless" (
 }
 
 // The mode Standard only prints the names of the type classes, the others also their types.
-@(export)
 rz_core_types_typeclass_print_all :: proc "c" (core: ^Core, mode: Output_Mode) {
 	if !util.precondition(core != nil && core.analysis != nil) {
 		return

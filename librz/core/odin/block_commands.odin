@@ -9,7 +9,6 @@ import cons "rz:cons/odin"
 import flag "rz:flag/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -35,19 +34,16 @@ rz_block_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_block_decrease_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_block_size(core, core.blocksize - u32(util.rz_num_math_ut64(core.num, argv[1])))
 	return .Ok
 }
 
-@(export)
 rz_block_increase_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_block_size(core, core.blocksize + u32(util.rz_num_math_ut64(core.num, argv[1])))
 	return .Ok
 }
 
-@(export)
 rz_block_flag_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := flag.rz_flag_get(core.flags, argv[1])
 	if item == nil {
@@ -58,7 +54,6 @@ rz_block_flag_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 	return .Ok
 }
 
-@(export)
 rz_block_max_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc > 1 {
 		core.blocksize_max = u32(util.rz_num_math_ut64(core.num, argv[1]))

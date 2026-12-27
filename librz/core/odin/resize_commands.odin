@@ -39,13 +39,12 @@ resize_by :: proc "contextless" (core: ^Core, delta: i64) -> Command_Status {
 		)
 		return .Error
 	}
-	return data_status(bool(rz_core_file_resize_delta(core, delta)))
+	return status_of(bool(rz_core_file_resize_delta(core, delta)))
 }
 
 // The current offset becomes the new base address.
-@(export)
 rz_rebase_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	old_base := data_number(core, argv[1])
+	old_base := evaluate(core, argv[1])
 	debug.rz_debug_bp_rebase(core.dbg, old_base, core.offset)
 	binary.rz_bin_set_baddr(core.bin, core.offset)
 	flag.rz_flag_move(core.flags, old_base, core.offset)
@@ -55,7 +54,6 @@ rz_rebase_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Co
 	return .Ok
 }
 
-@(export)
 rz_resize_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -67,12 +65,12 @@ rz_resize_handler :: proc "c" (
 		return .Error
 	}
 	if argc > 1 {
-		new_size := data_number(core, argv[1])
+		new_size := evaluate(core, argv[1])
 		if new_size == 0 {
 			util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid new file size\n")
 			return .Error
 		}
-		return data_status(bool(rz_core_file_resize(core, new_size)))
+		return status_of(bool(rz_core_file_resize(core, new_size)))
 	}
 	#partial switch state.mode {
 	case .Json:
@@ -87,17 +85,14 @@ rz_resize_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_resize_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return resize_by(core, -i64(data_number(core, argv[1])))
+	return resize_by(core, -i64(evaluate(core, argv[1])))
 }
 
-@(export)
 rz_resize_insert_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return resize_by(core, i64(data_number(core, argv[1])))
+	return resize_by(core, i64(evaluate(core, argv[1])))
 }
 
-@(export)
 rz_resize_human_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	size, ok := opened_file_size(core)
 	if !ok {

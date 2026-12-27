@@ -124,7 +124,6 @@ print_all_accesses :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_vars_xrefs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -134,7 +133,6 @@ rz_analysis_function_vars_xrefs_handler :: proc "c" (
 	return print_all_accesses(core, argv[1], mode, {.Arguments, .Locals})
 }
 
-@(export)
 rz_analysis_function_vars_xrefs_args_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -144,7 +142,6 @@ rz_analysis_function_vars_xrefs_args_handler :: proc "c" (
 	return print_all_accesses(core, argv[1], mode, {.Arguments})
 }
 
-@(export)
 rz_analysis_function_vars_xrefs_vars_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -184,7 +181,6 @@ print_accesses_of_kind :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_vars_reads_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -194,7 +190,6 @@ rz_analysis_function_vars_reads_handler :: proc "c" (
 	return print_accesses_of_kind(core, arch.VAR_ACCESS_TYPE_READ, argv[1], state)
 }
 
-@(export)
 rz_analysis_function_vars_writes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -247,7 +242,6 @@ print_disassembly :: proc "contextless" (
 }
 
 // Prints the instructions which use the variables.
-@(export)
 rz_analysis_function_vars_dis_refs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

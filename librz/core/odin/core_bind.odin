@@ -77,7 +77,7 @@ use_arch_at :: proc "c" (user: rawptr, addr: u64) {
 }
 
 @(private = "file")
-evaluate :: proc "c" (user: rawptr, expression: cstring) -> u64 {
+evaluate_for_user :: proc "c" (user: rawptr, expression: cstring) -> u64 {
 	return util.rz_num_math_ut64((^Core)(user).num, expression)
 }
 
@@ -177,7 +177,7 @@ rz_core_bind :: proc "c" (core: ^Core, bind: ^util.Core_Bind) -> c.int {
 		config_set_string  = config_set_string,
 		config_set_bool    = config_set_bool,
 		config_set_integer = config_set_integer,
-		numGet             = evaluate,
+		numGet             = evaluate_for_user,
 		flagsGet           = flags_at,
 		applyBinInfo       = apply_bin_info,
 		consPush           = push_console,

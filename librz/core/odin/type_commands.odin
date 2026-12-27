@@ -30,7 +30,6 @@ print_code :: proc "contextless" (core: ^Core, code: cstring) -> Command_Status 
 	return .Ok
 }
 
-@(export)
 rz_type_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	if argc > 1 {
 		rz_core_types_show_format(core, argv[1], mode)
@@ -40,22 +39,19 @@ rz_type_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: O
 	return .Ok
 }
 
-@(export)
 rz_type_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	types.rz_type_db_del(core_types(core), argv[1])
 	return .Ok
 }
 
-@(export)
 rz_type_del_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	types.rz_type_db_purge(core_types(core))
 	types.rz_type_parse_reset(core_types(core))
 	return .Ok
 }
 
-@(export)
 rz_type_rename_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_types_rename(core, argv[1], argv[2])))
+	return status_of(bool(rz_core_types_rename(core, argv[1], argv[2])))
 }
 
 @(private = "file")
@@ -76,24 +72,20 @@ list_as_c :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_type_list_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_as_c(core, argc, argv, true)
 }
 
-@(export)
 rz_type_list_c_nl_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_as_c(core, argc, argv, false)
 }
 
-@(export)
 rz_type_define_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_types_define(core, data_argument(argc, argv, 1))))
+	return status_of(bool(rz_types_define(core, data_argument(argc, argv, 1))))
 }
 
 // Defines a type from a format of pf, which is either the name of a saved one or the format
 // itself.
-@(export)
 rz_type_define_from_format_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	name, argument := argv[1], argv[2]
 	typedb := core_types(core)
@@ -153,17 +145,14 @@ rz_type_define_from_format_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 	return .Ok
 }
 
-@(export)
 rz_type_open_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_types_open_file(core, argv[1])))
+	return status_of(bool(rz_types_open_file(core, argv[1])))
 }
 
-@(export)
 rz_type_open_editor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_types_open_editor(core, argv[1])))
+	return status_of(bool(rz_types_open_editor(core, argv[1])))
 }
 
-@(export)
 rz_type_open_sdb_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !types.rz_type_db_load_sdb(core_types(core), argv[1]) {
 		util.rz_log(
@@ -350,7 +339,7 @@ list_types_as_c :: proc "contextless" (
 // Prints the member of the enumeration with the value.
 @(private = "file")
 print_enum_member :: proc "contextless" (core: ^Core, name, expression: cstring, mode: Output_Mode) -> Command_Status {
-	value := data_number(core, expression)
+	value := evaluate(core, expression)
 	member := types.rz_type_db_enum_member_by_val(core_types(core), name, value)
 	if member == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot find matching enum member\n")
@@ -372,7 +361,6 @@ print_enum_member :: proc "contextless" (core: ^Core, name, expression: cstring,
 	return .Ok
 }
 
-@(export)
 rz_type_list_enum_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -387,17 +375,14 @@ rz_type_list_enum_handler :: proc "c" (
 	return list_types(core, argc, argv, .Quiet if is_list_of_names else mode, .Enumeration)
 }
 
-@(export)
 rz_type_enum_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_types_as_c(core, argc, argv, .Enumeration)
 }
 
-@(export)
 rz_type_enum_c_nl_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_types_as_c(core, argc, argv, .Enumeration, false)
 }
 
-@(export)
 rz_type_enum_bitfield_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	name, member := data_argument(argc, argv, 1), data_argument(argc, argv, 2)
 	value := types.rz_type_db_enum_member_by_name(core_types(core), name, member)
@@ -417,7 +402,6 @@ rz_type_enum_bitfield_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 }
 
 // Prints the members with the value of all enumerations.
-@(export)
 rz_type_enum_find_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -427,7 +411,7 @@ rz_type_enum_find_handler :: proc "c" (
 	if !util.precondition(argc > 1) {
 		return .Error
 	}
-	value := data_number(core, argv[1])
+	value := evaluate(core, argv[1])
 	matches := types.rz_type_db_find_enums_by_val(core_types(core), value)
 	defer util.rz_list_free(matches)
 	if matches == nil || matches.length == 0 {
@@ -456,7 +440,6 @@ rz_type_enum_find_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_type_list_structure_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -470,17 +453,14 @@ rz_type_list_structure_handler :: proc "c" (
 	return list_types(core, argc, argv, mode, .Structure)
 }
 
-@(export)
 rz_type_structure_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_types_as_c(core, argc, argv, .Structure)
 }
 
-@(export)
 rz_type_structure_c_nl_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_types_as_c(core, argc, argv, .Structure, false)
 }
 
-@(export)
 rz_type_list_typedef_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -490,12 +470,10 @@ rz_type_list_typedef_handler :: proc "c" (
 	return list_types(core, argc, argv, mode, .Alias)
 }
 
-@(export)
 rz_type_typedef_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_types_as_c(core, argc, argv, .Alias)
 }
 
-@(export)
 rz_type_list_union_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -509,12 +487,10 @@ rz_type_list_union_handler :: proc "c" (
 	return list_types(core, argc, argv, mode, .Union)
 }
 
-@(export)
 rz_type_union_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_types_as_c(core, argc, argv, .Union)
 }
 
-@(export)
 rz_type_union_c_nl_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return list_types_as_c(core, argc, argv, .Union, false)
 }
@@ -528,7 +504,6 @@ find_any_type :: proc "contextless" (core: ^Core, name: cstring) -> ^types.Base_
 	return type
 }
 
-@(export)
 rz_type_typeclass_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	type := find_any_type(core, argv[1])
 	if type == nil {
@@ -539,7 +514,6 @@ rz_type_typeclass_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_type_typeclass_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -550,7 +524,6 @@ rz_type_typeclass_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_type_typeclass_set_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	type := find_any_type(core, argv[1])
 	if type == nil {

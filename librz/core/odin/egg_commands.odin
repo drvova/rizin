@@ -100,7 +100,6 @@ configured_compiler :: proc "contextless" (core: ^Core) -> ^egg.Egg {
 	return core.egg
 }
 
-@(export)
 rz_egg_compile_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {
@@ -157,7 +156,6 @@ handle_option :: proc "contextless" (core: ^Core, compiler: ^egg.Egg, argument: 
 	return true
 }
 
-@(export)
 rz_egg_config_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {
@@ -175,7 +173,6 @@ rz_egg_config_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 	return .Ok
 }
 
-@(export)
 rz_egg_list_plugins_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {
@@ -197,7 +194,6 @@ rz_egg_list_plugins_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	}
 }
 
-@(export)
 rz_egg_syscall_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {
@@ -212,7 +208,6 @@ rz_egg_syscall_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_egg_type_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {
@@ -222,7 +217,6 @@ rz_egg_type_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> 
 	return .Ok
 }
 
-@(export)
 rz_egg_padding_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {
@@ -232,7 +226,6 @@ rz_egg_padding_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_egg_encoder_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {
@@ -243,7 +236,6 @@ rz_egg_encoder_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_egg_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {
@@ -255,7 +247,6 @@ rz_egg_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) ->
 	return .Ok
 }
 
-@(export)
 rz_egg_show_config_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	compiler := configured_compiler(core)
 	if compiler == nil {

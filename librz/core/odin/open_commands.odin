@@ -17,7 +17,7 @@ import util "rz:util/odin"
 
 @(private = "file")
 address_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> u64 {
-	return data_number(core, argv[2]) if argc > 2 else 0
+	return evaluate(core, argv[2]) if argc > 2 else 0
 }
 
 @(private = "file")
@@ -37,17 +37,15 @@ open_with_binary :: proc "contextless" (
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot open empty file name\n")
 		return .Error
 	}
-	return data_status(bool(rz_core_file_open_load(core, file, addr, perm, is_writable)))
+	return status_of(bool(rz_core_file_open_load(core, file, addr, perm, is_writable)))
 }
 
-@(export)
 rz_open_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	addr := address_argument(core, argc, argv)
 	perm := permission_argument(argc, argv, io.PERM_R)
 	return open_with_binary(core, argv[1], addr, perm, false)
 }
 
-@(export)
 rz_open_write_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	addr := address_argument(core, argc, argv)
 	perm := permission_argument(argc, argv, io.PERM_RW)
@@ -71,27 +69,24 @@ open_without_binary :: proc "contextless" (core: ^Core, uri: cstring, addr: u64,
 	return .Ok
 }
 
-@(export)
 rz_open_nobin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	addr := address_argument(core, argc, argv)
 	return open_without_binary(core, argv[1], addr, permission_argument(argc, argv, io.PERM_R))
 }
 
-@(export)
 rz_open_nobin_write_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	addr := address_argument(core, argc, argv)
 	return open_without_binary(core, argv[1], addr, permission_argument(argc, argv, io.PERM_RW))
 }
 
 // Opens a copy of the bytes at the current offset.
-@(export)
 rz_open_malloc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := c.int(data_number(core, argv[1]))
+	length := c.int(evaluate(core, argv[1]))
 	if length <= 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid length %d.\n", length)
 		return .Error
 	}
-	return data_status(bool(rz_core_file_malloc_copy_chunk(core, c.size_t(length), core.offset)))
+	return status_of(bool(rz_core_file_malloc_copy_chunk(core, c.size_t(length), core.offset)))
 }
 
 // Starts again with an empty core and the file.
@@ -126,15 +121,13 @@ open_in_new_core :: proc "contextless" (core: ^Core, file: cstring) -> Command_S
 		return .Error
 	}
 	base := config.rz_config_get_i(core.config, "bin.baddr")
-	return data_status(bool(rz_core_bin_load(core, nil, base)))
+	return status_of(bool(rz_core_bin_load(core, nil, base)))
 }
 
-@(export)
 rz_open_core_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return open_in_new_core(core, argv[1])
 }
 
-@(export)
 rz_open_close_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if util.rz_num_is_valid_input(nil, argv[1]) == 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid fd: %s\n", argv[1])
@@ -148,7 +141,6 @@ rz_open_close_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 	return .Ok
 }
 
-@(export)
 rz_open_close_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_file_close_fd(core, -1)
 	io.rz_io_close_all(core.io)
@@ -159,14 +151,12 @@ rz_open_close_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_open_arch_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	bits := u16(data_number(core, argv[2]))
+	bits := u16(evaluate(core, argv[2]))
 	file := data_argument(argc, argv, 3)
-	return data_status(bool(rz_core_bin_set_arch_bits(core, file, argv[1], bits)))
+	return status_of(bool(rz_core_bin_set_arch_bits(core, file, argv[1], bits)))
 }
 
-@(export)
 rz_open_use_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd := c.int(util.rz_num_math_ut64(nil, argv[1]))
 	for node := core.files.head; node != nil; node = node.next {
@@ -212,22 +202,18 @@ prioritize :: proc "contextless" (core: ^Core, fd: c.int) -> Command_Status {
 	return .Ok
 }
 
-@(export)
 rz_open_prioritize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return prioritize(core, libc.atoi(argv[1]))
 }
 
-@(export)
 rz_open_prioritize_next_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return prioritize(core, io.rz_io_fd_get_next(core.io, io.rz_io_fd_get_current(core.io)))
 }
 
-@(export)
 rz_open_prioritize_prev_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return prioritize(core, io.rz_io_fd_get_prev(core.io, io.rz_io_fd_get_current(core.io)))
 }
 
-@(export)
 rz_open_prioritize_next_rotate_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd := io.rz_io_fd_get_next(core.io, io.rz_io_fd_get_current(core.io))
 	return prioritize(core, fd if fd != -1 else io.rz_io_fd_get_lowest(core.io))
@@ -248,7 +234,6 @@ is_derived_file :: proc "contextless" (core: ^Core, fd, source: c.int) -> bool {
 	return file != nil && file.fd == source
 }
 
-@(export)
 rz_open_exchange_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	a := c.int(util.rz_num_math_ut64(nil, argv[1]))
 	b := c.int(util.rz_num_math_ut64(nil, argv[2]))
@@ -325,7 +310,6 @@ set_columns :: proc "contextless" (state: ^Command_Output) {
 	)
 }
 
-@(export)
 rz_open_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -345,7 +329,6 @@ rz_open_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_open_show_current_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -407,7 +390,6 @@ print_size_bar :: proc "contextless" (core: ^Core, descriptor: ^io.Descriptor, l
 	cons.rz_cons_printf(core.cons, " %s\n", descriptor.uri)
 }
 
-@(export)
 rz_open_list_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	descriptors := util.rz_id_storage_list(core.io.files)
 	if descriptors == nil {

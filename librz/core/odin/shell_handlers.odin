@@ -27,7 +27,6 @@ show_sdb_history :: proc "contextless" (line: ^cons.Line, node: ^util.List_Node)
 	return 1
 }
 
-@(export)
 rz_line_hist_sdb_up :: proc "c" (line: ^cons.Line) -> c.int {
 	if !util.precondition(line != nil && line.sdbshell_hist_iter != nil) {
 		return 0
@@ -35,7 +34,6 @@ rz_line_hist_sdb_up :: proc "c" (line: ^cons.Line) -> c.int {
 	return show_sdb_history(line, line.sdbshell_hist_iter.next)
 }
 
-@(export)
 rz_line_hist_sdb_down :: proc "c" (line: ^cons.Line) -> c.int {
 	if !util.precondition(line != nil && line.sdbshell_hist_iter != nil) {
 		return 0
@@ -43,7 +41,6 @@ rz_line_hist_sdb_down :: proc "c" (line: ^cons.Line) -> c.int {
 	return show_sdb_history(line, line.sdbshell_hist_iter.prev)
 }
 
-@(export)
 rz_core_kuery_print :: proc "c" (core: ^Core, query: cstring) {
 	output := util.sdb_querys(core.sdb, nil, 0, query)
 	if output != nil {
@@ -53,12 +50,11 @@ rz_core_kuery_print :: proc "c" (core: ^Core, query: cstring) {
 }
 
 // "<": the input of the next commands which read some
-@(export)
 rz_push_escaped_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	input := util.rz_str_array_join(argv[1:], c.size_t(argc - 1), " ")
 	defer util.free(input)
 	length := util.rz_str_unescape(input)
-	return status_from_success(bool(cons.rz_cons_readpush(core.cons, input, length)))
+	return status_of(bool(cons.rz_cons_readpush(core.cons, input, length)))
 }
 
 @(private = "file")
@@ -86,7 +82,7 @@ write_pointer :: proc "contextless" (core: ^Core, target, content: cstring) -> C
 		return .Error
 	}
 	if util.rz_hex_str_is_valid(([^]u8)(content), false) > 0 {
-		return status_from_success(rz_core_write_hexpair(core, addr, content) > 0)
+		return status_of(rz_core_write_hexpair(core, addr, content) > 0)
 	}
 	value := util.rz_num_math_ut64(core.num, content)
 	if core.num.nc.errors != 0 {
@@ -94,11 +90,10 @@ write_pointer :: proc "contextless" (core: ^Core, target, content: cstring) -> C
 		return .Error
 	}
 	size := arch.rz_asm_get_bits(core.rasm) / 8
-	return status_from_success(bool(rz_core_write_value_at(core, addr, value, size)))
+	return status_of(bool(rz_core_write_value_at(core, addr, value, size)))
 }
 
 // "*"
-@(export)
 rz_pointer_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	switch argc {
 	case 2:
@@ -110,14 +105,12 @@ rz_pointer_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> C
 }
 
 // "_"
-@(export)
 rz_last_output_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_last(core.cons)
 	return .Ok
 }
 
 // "_s"
-@(export)
 rz_last_cmd_status_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -137,7 +130,6 @@ rz_last_cmd_status_handler :: proc "c" (
 }
 
 // "B"
-@(export)
 rz_basefind_compute_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -155,7 +147,7 @@ rz_basefind_compute_handler :: proc "c" (
 			pointer_size = 0
 		}
 	}
-	return status_from_success(bool(rz_core_bin_basefind_print(core, pointer_size, state)))
+	return status_of(bool(rz_core_bin_basefind_print(core, pointer_size, state)))
 }
 
 // "{" and "}" mark a command, "[" and "]" a heading.
@@ -186,7 +178,6 @@ You can save your preferred settings in {~/.rizinrc}.
 `
 
 // "h"
-@(export)
 rz_help_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	is_colored := config.rz_config_get_i(core.config, "scr.color") != 0
 	palette := &core.cons.current.pal

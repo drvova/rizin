@@ -12,7 +12,6 @@ import cons "rz:cons/odin"
 import util "rz:util/odin"
 
 // Arguments: the number of words, the depth and the size of a word, all optional.
-@(export)
 rz_analysis_data_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -40,7 +39,6 @@ print_data_mark :: proc "contextless" (console: ^cons.Cons, addr, size: u64) {
 }
 
 // Prints commands which mark the bytes between the blocks of the function as data.
-@(export)
 rz_analysis_data_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -80,7 +78,6 @@ rz_analysis_data_function_handler :: proc "c" (
 }
 
 // Prints commands which mark the words between the functions as data.
-@(export)
 rz_analysis_data_function_gaps_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -106,7 +103,6 @@ rz_analysis_data_function_gaps_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_data_kind_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -139,7 +135,6 @@ rz_analysis_data_kind_handler :: proc "c" (
 }
 
 // Prints commands which mark the pointers of the block into the range of the arguments.
-@(export)
 rz_analysis_data_trampoline_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

@@ -71,9 +71,8 @@ fail_to_create :: proc "contextless" (core: ^Core, name: cstring, end: u64) -> C
 	return .Error
 }
 
-@(export)
 rz_mark_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	name, end := argv[1], data_number(core, argv[2])
+	name, end := argv[1], evaluate(core, argv[2])
 	item := mark.rz_mark_get_at(core.marks, core.offset)
 	if item != nil {
 		util.rz_log(
@@ -108,25 +107,23 @@ rz_mark_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> 
 		return fail_to_create(core, name, end)
 	}
 	add_flag(core.flags, item)
-	return data_status(argc < 4 || set_comment(item, argv[3]))
+	return status_of(argc < 4 || set_comment(item, argv[3]))
 }
 
-@(export)
 rz_mark_append_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	name, end := argv[1], data_number(core, argv[2])
+	name, end := argv[1], evaluate(core, argv[2])
 	item := mark.rz_mark_set(core.marks, name, core.offset, end)
 	if item == nil {
 		return fail_to_create(core, name, end)
 	}
 	add_flag(core.flags, item)
-	return data_status(argc < 4 || set_comment(item, argv[3]))
+	return status_of(argc < 4 || set_comment(item, argv[3]))
 }
 
-@(export)
 rz_mark_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc > 1 {
 		mark.rz_mark_foreach_regex(core.marks, argv[1], remove_flag, core.flags)
-		return data_status(mark.rz_mark_unset_glob(core.marks, argv[1]) >= 0)
+		return status_of(mark.rz_mark_unset_glob(core.marks, argv[1]) >= 0)
 	}
 	items := mark.rz_mark_get_all_off(core.marks, core.offset)
 	if items != nil {
@@ -139,14 +136,12 @@ rz_mark_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_mark_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	mark.rz_mark_foreach(core.marks, remove_flag, core.flags)
 	mark.rz_mark_unset_all(core.marks)
 	return .Ok
 }
 
-@(export)
 rz_mark_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -157,7 +152,6 @@ rz_mark_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_mark_list_at_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -168,19 +162,17 @@ rz_mark_list_at_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_mark_range_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	size := data_number(core, argv[1]) if argc > 1 else u64(core.blocksize)
+	size := evaluate(core, argv[1]) if argc > 1 else u64(core.blocksize)
 	rz_core_mark_range_print(core.marks, state, core.offset, core.offset + size, core.cons)
 	return .Ok
 }
 
-@(export)
 rz_mark_color_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := mark.rz_mark_get(core.marks, argv[1])
 	if item == nil {
@@ -194,7 +186,6 @@ rz_mark_color_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 	return .Ok
 }
 
-@(export)
 rz_mark_comment_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := mark.rz_mark_get(core.marks, argv[1])
 	if argc > 2 {
@@ -202,7 +193,7 @@ rz_mark_comment_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 			util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot find mark with name '%s'\n", argv[1])
 			return .Error
 		}
-		return data_status(set_comment(item, argv[2]))
+		return status_of(set_comment(item, argv[2]))
 	}
 	if item == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot find mark\n")
@@ -214,7 +205,6 @@ rz_mark_comment_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_mark_rename_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := mark.rz_mark_get(core.marks, argv[1])
 	if item == nil {
@@ -231,7 +221,6 @@ rz_mark_rename_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_mark_realname_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := mark.rz_mark_get(core.marks, argv[1])
 	if item == nil {
@@ -253,14 +242,13 @@ rz_mark_realname_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_mark_move_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := mark.rz_mark_get(core.marks, argv[1])
 	if item == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot find matching mark\n")
 		return .Error
 	}
-	start, end := data_number(core, argv[2]), data_number(core, argv[3])
+	start, end := evaluate(core, argv[2]), evaluate(core, argv[3])
 	moved := mark.rz_mark_set(core.marks, item.name, start, end)
 	if moved == nil {
 		util.rz_log(
@@ -296,7 +284,6 @@ find_next :: proc "c" (item: ^mark.Mark_Item, user: rawptr) -> c.bool {
 	return true
 }
 
-@(export)
 rz_mark_distance_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	next := Next_Mark {
 		offset = core.offset,
@@ -319,7 +306,6 @@ position_of :: proc "contextless" (item: ^mark.Mark_Item, addr: u64) -> (operato
 	return nil, 0
 }
 
-@(export)
 rz_core_mark_describe :: proc "c" (
 	core: ^Core,
 	addr: u64,
@@ -390,7 +376,6 @@ rz_core_mark_describe :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_mark_describe_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

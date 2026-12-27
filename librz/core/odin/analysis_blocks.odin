@@ -103,7 +103,6 @@ block_exit_op :: proc "contextless" (
 }
 
 // Prints the addresses of the instructions which leave the function.
-@(export)
 rz_core_analysis_fcn_returns :: proc "c" (
 	core: ^Core,
 	fcn: ^arch.Analysis_Function,

@@ -203,15 +203,13 @@ run_system_command :: proc "contextless" (core: ^Core, arguments: []cstring, is_
 	}
 	util.free(output)
 	core.num.value = u64(i64(status))
-	return status_from_success(ok)
+	return status_of(ok)
 }
 
-@(export)
 rz_system_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return run_system_command(core, argv[1:argc], false)
 }
 
-@(export)
 rz_system_to_cons_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return run_system_command(core, argv[1:argc], true)
 }

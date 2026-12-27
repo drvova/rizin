@@ -27,7 +27,6 @@ pdb_path :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> c
 	return path
 }
 
-@(export)
 rz_cmd_info_pdb_load_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -39,10 +38,9 @@ rz_cmd_info_pdb_load_handler :: proc "c" (
 		return .Error
 	}
 	defer util.free(rawptr(path))
-	return data_status(bool(rz_core_bin_pdb_load(core, path)))
+	return status_of(bool(rz_core_bin_pdb_load(core, path)))
 }
 
-@(export)
 rz_cmd_info_pdb_show_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -63,7 +61,6 @@ rz_cmd_info_pdb_show_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_info_pdb_download_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -89,7 +86,6 @@ rz_cmd_info_pdb_download_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_pdb_extract_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(binary.rz_bin_pdb_extract_in_folder(argv[1], argv[2])))
+	return status_of(bool(binary.rz_bin_pdb_extract_in_folder(argv[1], argv[2])))
 }

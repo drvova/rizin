@@ -15,16 +15,10 @@ foreign _ {
 	rz_core_get_section_name :: proc(core: ^Core, addr: u64) -> cstring ---
 }
 
-// The number in an optional argument
-@(private)
-number_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring, index: c.int, otherwise: u64) -> u64 {
-	return util.rz_num_math_ut64(core.num, argv[index]) if argc > index else otherwise
-}
-
 // The number of bytes in the first argument, which is optional
 @(private)
 length_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> i64 {
-	return i64(number_argument(core, argc, argv, 1, u64(core.blocksize)))
+	return i64(evaluate_argument(core, argc, argv, 1, u64(core.blocksize)))
 }
 
 // Copies the bytes from an address, those at the seek from the block as far as it holds them.
@@ -92,11 +86,6 @@ function_at_seek :: proc "contextless" (core: ^Core) -> ^arch.Analysis_Function 
 print_line :: proc "contextless" (core: ^Core, text: cstring) {
 	cons.rz_cons_strcat(core.cons, text)
 	cons.rz_cons_newline(core.cons)
-}
-
-@(private)
-status_of :: #force_inline proc "contextless" (is_ok: bool) -> Command_Status {
-	return .Ok if is_ok else .Error
 }
 
 // Prints and releases a text. It is nil if there was an error.

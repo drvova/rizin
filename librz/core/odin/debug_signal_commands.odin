@@ -10,14 +10,12 @@ import debug "rz:debug/odin"
 import util "rz:util/odin"
 
 // dk
-@(export)
 rz_cmd_debug_signal_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	debug.rz_debug_kill(core.dbg, core.dbg.pid, core.dbg.tid, int_argument(core, argv[1]))
 	return .Ok
 }
 
 // dkl
-@(export)
 rz_cmd_debug_signal_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -29,7 +27,6 @@ rz_cmd_debug_signal_list_handler :: proc "c" (
 }
 
 // dkn
-@(export)
 rz_cmd_debug_signal_name_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	name := util.rz_signal_to_string(int_argument(core, argv[1]))
 	if name == nil {
@@ -41,7 +38,6 @@ rz_cmd_debug_signal_name_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // dkN
-@(export)
 rz_cmd_debug_signal_number_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	number := util.rz_signal_from_string(argv[1])
 	if number <= 0 {
@@ -53,7 +49,6 @@ rz_cmd_debug_signal_number_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // dko
-@(export)
 rz_cmd_debug_signal_option_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	number := int_argument(core, argv[1])
 	option: c.int

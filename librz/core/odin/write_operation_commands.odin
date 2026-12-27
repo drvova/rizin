@@ -10,20 +10,17 @@ import util "rz:util/odin"
 
 @(private = "file")
 swap_bytes :: proc "contextless" (core: ^Core, operation: Write_Operation) -> Command_Status {
-	return data_status(bool(rz_core_write_block_op_at(core, core.offset, operation, nil, 0)))
+	return status_of(bool(rz_core_write_block_op_at(core, core.offset, operation, nil, 0)))
 }
 
-@(export)
 rz_write_op_2byteswap_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return swap_bytes(core, .Byte_Swap_2)
 }
 
-@(export)
 rz_write_op_4byteswap_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return swap_bytes(core, .Byte_Swap_4)
 }
 
-@(export)
 rz_write_op_8byteswap_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return swap_bytes(core, .Byte_Swap_8)
 }
@@ -44,52 +41,43 @@ apply_operands :: proc "contextless" (
 		return .Error
 	}
 	defer util.free(raw_data(operands))
-	return data_status(
+	return status_of(
 		bool(rz_core_write_block_op_at(core, core.offset, operation, raw_data(operands), len(operands))),
 	)
 }
 
-@(export)
 rz_write_op_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .Add)
 }
 
-@(export)
 rz_write_op_sub_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .Sub)
 }
 
-@(export)
 rz_write_op_mul_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .Mul)
 }
 
-@(export)
 rz_write_op_div_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .Div)
 }
 
-@(export)
 rz_write_op_xor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .Xor)
 }
 
-@(export)
 rz_write_op_and_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .And)
 }
 
-@(export)
 rz_write_op_or_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .Or)
 }
 
-@(export)
 rz_write_op_shl_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .Shift_Left)
 }
 
-@(export)
 rz_write_op_shr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return apply_operands(core, argc, argv, .Shift_Right)
 }
@@ -177,20 +165,17 @@ transform_block :: proc "contextless" (
 		)
 	}
 	util.rz_log(#procedure, #file, #line, .Warn, nil, "core: Written %d byte(s)\n", size)
-	return data_status(bool(is_written))
+	return status_of(bool(is_written))
 }
 
-@(export)
 rz_write_op_encrypt_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return transform_block(core, argc, argv, .Encrypt)
 }
 
-@(export)
 rz_write_op_decrypt_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return transform_block(core, argc, argv, .Decrypt)
 }
 
-@(export)
 rz_write_op_sequence_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	from := util.rz_num_math_ut64(nil, argv[1])
 	to := util.rz_num_math_ut64(nil, argv[2])
@@ -215,5 +200,5 @@ rz_write_op_sequence_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid <to> value: %lld\n", to)
 		return .Error
 	}
-	return data_status(bool(rz_core_write_seq_at(core, core.offset, from, to, step, value_size)))
+	return status_of(bool(rz_core_write_seq_at(core, core.offset, from, to, step, value_size)))
 }

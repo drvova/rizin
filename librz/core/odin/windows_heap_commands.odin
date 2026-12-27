@@ -25,7 +25,6 @@ front_end_name :: proc "contextless" (type: u8) -> cstring {
 }
 
 // Shows a summary of the heap.
-@(export)
 rz_cmd_debug_process_heaps_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -133,7 +132,6 @@ find_block :: proc "contextless" (blocks: ^util.List, addr: u64) -> ^Windows_Hea
 }
 
 // Shows the blocks of the heap, or the one with an address.
-@(export)
 rz_cmd_debug_process_heap_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -181,7 +179,6 @@ rz_cmd_debug_process_heap_block_handler :: proc "c" (
 }
 
 // Creates a flag for each block.
-@(export)
 rz_cmd_debug_heap_block_flag_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	blocks := rz_heap_windows_blocks_list(core)
 	if blocks == nil {

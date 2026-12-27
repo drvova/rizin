@@ -214,7 +214,6 @@ print_disassembly :: proc "contextless" (
 	return true
 }
 
-@(export)
 rz_cmd_disassembly_n_bytes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -229,7 +228,6 @@ rz_cmd_disassembly_n_bytes_handler :: proc "c" (
 	return status_of(print_disassembly(core, c.int(length), 0, state, true))
 }
 
-@(export)
 rz_cmd_disassembly_n_instructions_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -267,7 +265,6 @@ print_possible_op :: proc "contextless" (core: ^Core, op: ^Disassembly_Op, assem
 }
 
 // Disassembles at every byte.
-@(export)
 rz_cmd_disassembly_all_possible_opcodes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -308,7 +305,6 @@ rz_cmd_disassembly_all_possible_opcodes_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_disassembly_all_possible_opcodes_treeview_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -375,7 +371,6 @@ print_block_lines :: proc "contextless" (
 	core.num.value = u64(i64(lines))
 }
 
-@(export)
 rz_cmd_disassembly_basic_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -401,7 +396,6 @@ rz_cmd_disassembly_basic_block_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_disassembly_basic_block_as_text_json_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -428,7 +422,7 @@ instruction_count :: proc "contextless" (
 	count: c.int,
 	ok: bool,
 ) {
-	parsed := i64(number_argument(core, argc, argv, 1, u64(otherwise)))
+	parsed := i64(evaluate_argument(core, argc, argv, 1, u64(otherwise)))
 	if parsed > i64(max(i16)) || parsed < i64(min(i16)) {
 		util.rz_log(
 			#procedure,
@@ -445,7 +439,6 @@ instruction_count :: proc "contextless" (
 	return c.int(parsed), true
 }
 
-@(export)
 rz_cmd_comments_in_n_instructions_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -460,7 +453,6 @@ rz_cmd_comments_in_n_instructions_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_disassembly_n_instructions_with_flow_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -509,7 +501,6 @@ print_function_lines :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_disassembly_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -532,7 +523,6 @@ rz_cmd_disassembly_function_handler :: proc "c" (
 	return status
 }
 
-@(export)
 rz_cmd_disassembly_n_instrs_as_text_json_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -619,7 +609,6 @@ method_range :: proc "contextless" (class: ^binary.Bin_Class) -> (start: u64, si
 }
 
 // Prints the first class of the binary which has a name, for every seek.
-@(export)
 rz_cmd_disassembly_all_methods_class_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -699,7 +688,6 @@ print_instruction_sizes :: proc "contextless" (core: ^Core, count: int, state: ^
 	return .Ok
 }
 
-@(export)
 rz_cmd_sizes_of_n_instructions_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

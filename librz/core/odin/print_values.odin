@@ -89,7 +89,6 @@ print_values :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_print_value_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -99,7 +98,6 @@ rz_print_value_handler :: proc "c" (
 	return print_values(core, argc, argv, int(arch.rz_asm_get_bits(core.rasm)) / 8, state)
 }
 
-@(export)
 rz_print_value1_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -109,7 +107,6 @@ rz_print_value1_handler :: proc "c" (
 	return print_values(core, argc, argv, 1, state)
 }
 
-@(export)
 rz_print_value2_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -119,7 +116,6 @@ rz_print_value2_handler :: proc "c" (
 	return print_values(core, argc, argv, 2, state)
 }
 
-@(export)
 rz_print_value4_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -129,7 +125,6 @@ rz_print_value4_handler :: proc "c" (
 	return print_values(core, argc, argv, 4, state)
 }
 
-@(export)
 rz_print_value8_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

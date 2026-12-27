@@ -123,7 +123,6 @@ print_flags :: proc "contextless" (request: ^Request) {
 	}
 }
 
-@(export)
 rz_core_flag_print :: proc "c" (flags: ^flag.Flag, state: ^Command_Output, console: ^cons.Cons) {
 	request := Request {
 		flags   = flags,
@@ -133,18 +132,6 @@ rz_core_flag_print :: proc "c" (flags: ^flag.Flag, state: ^Command_Output, conso
 	print_flags(&request)
 }
 
-@(export)
-rz_core_flag_real_name_print :: proc "c" (flags: ^flag.Flag, state: ^Command_Output, console: ^cons.Cons) {
-	request := Request {
-		flags         = flags,
-		state         = state,
-		console       = console,
-		use_real_name = true,
-	}
-	flag.rz_flag_foreach_space(flags, flags.spaces.current, print_line, &request)
-}
-
-@(export)
 rz_core_flag_range_print :: proc "c" (
 	flags: ^flag.Flag,
 	state: ^Command_Output,

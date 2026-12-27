@@ -17,7 +17,6 @@ print_base64 :: proc "contextless" (core: ^Core, text: [^]u8, procedure: cstring
 	return print_owned_line(core, text)
 }
 
-@(export)
 rz_cmd_base64_encode_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -27,7 +26,6 @@ rz_cmd_base64_encode_handler :: proc "c" (
 	return print_base64(core, util.rz_base64_encode_dyn(core.block, c.size_t(core.blocksize)), "rz_base64_encode_dyn")
 }
 
-@(export)
 rz_cmd_base64_decode_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -49,7 +47,6 @@ bits_of :: proc "contextless" (data: [^]u8, count: int) -> [^]u8 {
 	return text
 }
 
-@(export)
 rz_print_bitstream_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -99,7 +96,6 @@ rz_print_bitstream_handler :: proc "c" (
 }
 
 // Prints the bits of bytes, for a negative number of those in front of the seek.
-@(export)
 rz_print_byte_bitstream_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

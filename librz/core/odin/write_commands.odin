@@ -28,36 +28,31 @@ write_hex_argument :: proc "contextless" (text: cstring) -> []u8 {
 
 @(private = "file")
 write_value :: proc "contextless" (core: ^Core, expression: cstring, size: c.int) -> Command_Status {
-	value := data_number(core, expression)
+	value := evaluate(core, expression)
 	if core.num.nc.errors != 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Could not convert argument to number\n")
 		return .Error
 	}
-	return data_status(bool(rz_core_write_value_at(core, core.offset, value, size)))
+	return status_of(bool(rz_core_write_value_at(core, core.offset, value, size)))
 }
 
 // The size depends on the value.
-@(export)
 rz_write_value_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return write_value(core, argv[1], 0)
 }
 
-@(export)
 rz_write_value1_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return write_value(core, argv[1], 1)
 }
 
-@(export)
 rz_write_value2_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return write_value(core, argv[1], 2)
 }
 
-@(export)
 rz_write_value4_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return write_value(core, argv[1], 4)
 }
 
-@(export)
 rz_write_value8_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return write_value(core, argv[1], 8)
 }
@@ -70,49 +65,41 @@ change_value :: proc "contextless" (
 	argv: [^]cstring,
 	size: c.int,
 ) -> Command_Status {
-	addend := i64(data_number(core, argv[1])) if argc > 1 else 1
+	addend := i64(evaluate(core, argv[1])) if argc > 1 else 1
 	if util.rz_str_endswith(argv[0], "-") {
 		addend = -addend
 	}
-	return data_status(bool(rz_core_write_value_inc_at(core, core.offset, addend, size)))
+	return status_of(bool(rz_core_write_value_inc_at(core, core.offset, addend, size)))
 }
 
-@(export)
 rz_write_1_inc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return change_value(core, argc, argv, 1)
 }
 
-@(export)
 rz_write_1_dec_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return change_value(core, argc, argv, 1)
 }
 
-@(export)
 rz_write_2_inc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return change_value(core, argc, argv, 2)
 }
 
-@(export)
 rz_write_2_dec_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return change_value(core, argc, argv, 2)
 }
 
-@(export)
 rz_write_4_inc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return change_value(core, argc, argv, 4)
 }
 
-@(export)
 rz_write_4_dec_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return change_value(core, argc, argv, 4)
 }
 
-@(export)
 rz_write_8_inc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return change_value(core, argc, argv, 8)
 }
 
-@(export)
 rz_write_8_dec_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return change_value(core, argc, argv, 8)
 }
@@ -143,19 +130,16 @@ change_bits :: proc "contextless" (core: ^Core, mask, bits: u64) -> Command_Stat
 	return .Ok
 }
 
-@(export)
 rz_write_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return change_bits(core, max(u64), data_number(core, argv[1]))
+	return change_bits(core, max(u64), evaluate(core, argv[1]))
 }
 
-@(export)
 rz_write_unset_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return change_bits(core, ~data_number(core, argv[1]), 0)
+	return change_bits(core, ~evaluate(core, argv[1]), 0)
 }
 
-@(export)
 rz_write_zero_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := data_number(core, argv[1])
+	length := evaluate(core, argv[1])
 	if length > u64(max(i32)) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot write more than %d bytes\n", max(i32))
 		return .Error
@@ -166,56 +150,47 @@ rz_write_zero_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 		return .Error
 	}
 	defer util.free(zeros)
-	return data_status(bool(rz_core_write_at(core, core.offset, zeros, c.int(length))))
+	return status_of(bool(rz_core_write_at(core, core.offset, zeros, c.int(length))))
 }
 
-@(export)
 rz_write_random_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if util.rz_num_is_valid_input(core.num, argv[1]) == 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid length '%s'\n", argv[1])
 		return .Error
 	}
-	length := c.size_t(data_number(core, argv[1]))
-	return data_status(bool(rz_core_write_random_at(core, core.offset, length)))
+	length := c.size_t(evaluate(core, argv[1]))
+	return status_of(bool(rz_core_write_random_at(core, core.offset, length)))
 }
 
-@(export)
 rz_write_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_write_string_at(core, core.offset, argv[1])))
+	return status_of(bool(rz_core_write_string_at(core, core.offset, argv[1])))
 }
 
-@(export)
 rz_write_zero_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_write_string_zero_at(core, core.offset, argv[1])))
+	return status_of(bool(rz_core_write_string_zero_at(core, core.offset, argv[1])))
 }
 
-@(export)
 rz_write_wide_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_write_string_wide_at(core, core.offset, argv[1])))
+	return status_of(bool(rz_core_write_string_wide_at(core, core.offset, argv[1])))
 }
 
-@(export)
 rz_write_length_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_write_length_string_at(core, core.offset, argv[1])))
+	return status_of(bool(rz_core_write_length_string_at(core, core.offset, argv[1])))
 }
 
-@(export)
 rz_write_base64_encode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_write_base64_at(core, core.offset, argv[1])))
+	return status_of(bool(rz_core_write_base64_at(core, core.offset, argv[1])))
 }
 
-@(export)
 rz_write_base64_decode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_write_base64d_at(core, core.offset, argv[1])))
+	return status_of(bool(rz_core_write_base64d_at(core, core.offset, argv[1])))
 }
 
-@(export)
 rz_write_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(rz_core_write_hexpair(core, core.offset, argv[1]) > 0)
+	return status_of(rz_core_write_hexpair(core, core.offset, argv[1]) > 0)
 }
 
 // Fills the block with the bytes.
-@(export)
 rz_write_block_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	data := write_hex_argument(argv[1])
 	if data == nil {
@@ -223,10 +198,9 @@ rz_write_block_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 		return .Error
 	}
 	defer util.free(raw_data(data))
-	return data_status(bool(rz_core_write_block(core, core.offset, raw_data(data), len(data))))
+	return status_of(bool(rz_core_write_block(core, core.offset, raw_data(data), len(data))))
 }
 
-@(export)
 rz_write_mask_set_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	mask := write_hex_argument(argv[1])
 	if mask == nil {
@@ -234,44 +208,39 @@ rz_write_mask_set_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 		return .Error
 	}
 	defer util.free(raw_data(mask))
-	return data_status(bool(io.rz_io_set_write_mask(core.io, raw_data(mask), len(mask))))
+	return status_of(bool(io.rz_io_set_write_mask(core.io, raw_data(mask), len(mask))))
 }
 
-@(export)
 rz_write_mask_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(io.rz_io_set_write_mask(core.io, nil, 0)))
+	return status_of(bool(io.rz_io_set_write_mask(core.io, nil, 0)))
 }
 
-@(export)
 rz_write_duplicate_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	source := data_number(core, argv[1])
-	length := c.int(data_number(core, argv[2]))
+	source := evaluate(core, argv[1])
+	length := c.int(evaluate(core, argv[2]))
 	if length < 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Negative length is not valid.\n")
 		return .Error
 	}
-	return data_status(bool(rz_core_write_duplicate_at(core, core.offset, source, length)))
+	return status_of(bool(rz_core_write_duplicate_at(core, core.offset, source, length)))
 }
 
-@(export)
 rz_write_extend_zero_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := data_number(core, argv[1])
-	addr := data_number(core, argv[2]) if argc > 2 else core.offset
-	return data_status(bool(rz_core_extend_at(core, addr, length)))
+	length := evaluate(core, argv[1])
+	addr := evaluate(core, argv[2]) if argc > 2 else core.offset
+	return status_of(bool(rz_core_extend_at(core, addr, length)))
 }
 
-@(export)
 rz_write_extend_shift_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	distance := i64(data_number(core, argv[1]))
-	size := data_number(core, argv[2]) if argc > 2 else 0
+	distance := i64(evaluate(core, argv[1]))
+	size := evaluate(core, argv[2]) if argc > 2 else 0
 	if distance == 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot use '%s' as a distance.\n", argv[1])
 		return .Error
 	}
-	return data_status(bool(rz_core_shift_block(core, core.offset, size, distance)))
+	return status_of(bool(rz_core_shift_block(core, core.offset, size, distance)))
 }
 
-@(export)
 rz_write_extend_hexbytes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	data := write_hex_argument(argv[1])
 	if data == nil {
@@ -279,12 +248,12 @@ rz_write_extend_hexbytes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 		return .Error
 	}
 	defer util.free(raw_data(data))
-	addr := data_number(core, argv[2]) if argc > 2 else core.offset
+	addr := evaluate(core, argv[2]) if argc > 2 else core.offset
 	if !rz_core_extend_at(core, addr, u64(len(data))) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot extend the file.\n")
 		return .Error
 	}
-	return data_status(bool(rz_core_write_at(core, addr, raw_data(data), c.int(len(data)))))
+	return status_of(bool(rz_core_write_at(core, addr, raw_data(data), c.int(len(data)))))
 }
 
 @(private = "file")
@@ -302,21 +271,18 @@ assemble_arguments :: proc "contextless" (
 		return .Error
 	}
 	defer util.free(instructions)
-	return data_status(write(core, core.offset, cstring(instructions)) >= 0)
+	return status_of(write(core, core.offset, cstring(instructions)) >= 0)
 }
 
-@(export)
 rz_write_assembly_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return assemble_arguments(core, argc, argv, rz_core_write_assembly)
 }
 
 // Fills the rest of the replaced instructions.
-@(export)
 rz_write_assembly_inside_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return assemble_arguments(core, argc, argv, rz_core_write_assembly_fill)
 }
 
-@(export)
 rz_write_assembly_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	instructions := util.rz_file_slurp(argv[1], nil)
 	if instructions == nil {
@@ -324,17 +290,15 @@ rz_write_assembly_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 		return .Error
 	}
 	defer util.free(instructions)
-	return data_status(rz_core_write_assembly(core, core.offset, cstring(instructions)) >= 0)
+	return status_of(rz_core_write_assembly(core, core.offset, cstring(instructions)) >= 0)
 }
 
-@(export)
 rz_write_assembly_opcode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_hack(core, argv[1])))
+	return status_of(bool(rz_core_hack(core, argv[1])))
 }
 
-@(export)
 rz_write_debruijn_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := c.int(data_number(core, argv[1]))
+	length := c.int(evaluate(core, argv[1]))
 	if length < 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid length: %d\n", length)
 		return .Error
@@ -353,12 +317,11 @@ rz_write_debruijn_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 		return .Error
 	}
 	defer util.free(pattern)
-	return data_status(bool(rz_core_write_string_at(core, core.offset, cstring(pattern))))
+	return status_of(bool(rz_core_write_string_at(core, core.offset, cstring(pattern))))
 }
 
-@(export)
 rz_write_debruijn_find_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	value := data_number(core, argv[1])
+	value := evaluate(core, argv[1])
 	is_big_endian := config.rz_config_get_b(core.config, "cfg.bigendian")
 	offset := util.rz_debruijn_offset(0, nil, value, is_big_endian)
 	if offset < 0 {

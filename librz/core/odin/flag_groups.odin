@@ -14,25 +14,21 @@ result_status :: proc "contextless" (is_ok: bool) -> Command_Status {
 	return .Ok if is_ok else .Error
 }
 
-@(export)
 rz_flag_zone_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	flag.rz_flag_zone_add(core.flags, argv[1], core.offset)
 	return .Ok
 }
 
-@(export)
 rz_flag_zone_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	flag.rz_flag_zone_del(core.flags, argv[1])
 	return .Ok
 }
 
-@(export)
 rz_flag_zone_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	flag.rz_flag_zone_reset(core.flags)
 	return .Ok
 }
 
-@(export)
 rz_flag_zone_around_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	previous, next: cstring
 	flag.rz_flag_zone_around(core.flags, core.offset, &previous, &next)
@@ -45,7 +41,6 @@ rz_flag_zone_around_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_flag_zone_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -75,7 +70,6 @@ rz_flag_zone_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_flag_tag_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	flag.rz_flag_tags_set(core.flags, argv[1], argv[2])
 	return .Ok
@@ -118,7 +112,6 @@ print_tag :: proc "contextless" (core: ^Core, tag: cstring, state: ^Command_Outp
 	}
 }
 
-@(export)
 rz_flag_tag_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -142,17 +135,14 @@ rz_flag_tag_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_flag_tag_search_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return result_status(print_tagged_flags(core, argv[1]))
 }
 
-@(export)
 rz_flag_space_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return result_status(util.rz_spaces_set(&core.flags.spaces, argv[1]) != nil)
 }
 
-@(export)
 rz_flag_space_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -163,7 +153,6 @@ rz_flag_space_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_flag_space_move_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := flag.rz_flag_get_i(core.flags, core.offset)
 	if item == nil {
@@ -174,7 +163,6 @@ rz_flag_space_move_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_flag_space_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !util.rz_spaces_unset(&core.flags.spaces, argv[1]) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot find flag space '%s'.\n", argv[1])
@@ -183,22 +171,18 @@ rz_flag_space_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 	return .Ok
 }
 
-@(export)
 rz_flag_space_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return result_status(util.rz_spaces_unset(&core.flags.spaces, nil))
 }
 
-@(export)
 rz_flag_space_rename_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return result_status(util.rz_spaces_rename(&core.flags.spaces, nil, argv[1]))
 }
 
-@(export)
 rz_flag_space_stack_push_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return result_status(util.rz_spaces_push(&core.flags.spaces, argv[1]))
 }
 
-@(export)
 rz_flag_space_stack_pop_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return result_status(util.rz_spaces_pop(&core.flags.spaces))
 }
@@ -224,7 +208,6 @@ print_stacked_space :: proc "contextless" (
 	cons.rz_cons_printf(core.cons, "%-2d %s%s\n", ordinal, name, suffix)
 }
 
-@(export)
 rz_flag_space_stack_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

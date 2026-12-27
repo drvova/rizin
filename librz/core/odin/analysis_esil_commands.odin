@@ -102,7 +102,6 @@ step_until :: proc "contextless" (core: ^Core, addr: u64, expression: cstring = 
 }
 
 // aeC: calls the function at the current address with the arguments.
-@(export)
 rz_analysis_appcall_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	registers := arch.rz_analysis_get_reg(core.analysis)
 	for index in 1 ..< argc {
@@ -118,7 +117,6 @@ rz_analysis_appcall_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_analysis_continue_until_except_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -127,7 +125,6 @@ rz_analysis_continue_until_except_handler :: proc "c" (
 	return step_until(core, max(u64), "0")
 }
 
-@(export)
 rz_analysis_continue_until_breakpoint_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -141,7 +138,6 @@ rz_analysis_continue_until_breakpoint_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_continue_until_syscall_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -150,7 +146,6 @@ rz_analysis_continue_until_syscall_handler :: proc "c" (
 	return status_of(rz_core_analysis_continue_until_syscall(core))
 }
 
-@(export)
 rz_analysis_continue_until_call_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -159,7 +154,6 @@ rz_analysis_continue_until_call_handler :: proc "c" (
 	return status_of(rz_core_analysis_continue_until_call(core))
 }
 
-@(export)
 rz_analysis_continue_until_addr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -168,7 +162,6 @@ rz_analysis_continue_until_addr_handler :: proc "c" (
 	return step_until(core, evaluate(core, argv[1]))
 }
 
-@(export)
 rz_analysis_continue_until_esil_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -177,19 +170,16 @@ rz_analysis_continue_until_esil_handler :: proc "c" (
 	return step_until(core, max(u64), argv[1])
 }
 
-@(export)
 rz_analysis_esil_init_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_reinit(core)
 	return .Ok
 }
 
-@(export)
 rz_analysis_esil_deinit_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_deinit(core)
 	return .Ok
 }
 
-@(export)
 rz_analysis_esil_init_p_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_set_reg(core, "PC", core.offset)
 	return .Ok
@@ -211,13 +201,11 @@ stack_arguments :: proc "contextless" (
 	return argv[3] if argc > 3 else nil, addr, size
 }
 
-@(export)
 rz_analysis_esil_init_mem_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_init_mem(core, stack_arguments(core, argc, argv))
 	return .Ok
 }
 
-@(export)
 rz_analysis_esil_init_mem_remove_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -227,7 +215,6 @@ rz_analysis_esil_init_mem_remove_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_esil_init_mem_p_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -237,7 +224,6 @@ rz_analysis_esil_init_mem_p_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_il_step_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc <= 1 {
 		return step_until(core, max(u64))
@@ -246,13 +232,11 @@ rz_il_step_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> C
 	return .Ok
 }
 
-@(export)
 rz_il_step_evaluate_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_emulate(core, core.offset, max(u64), c.int(evaluate(core, argv[1])))
 	return .Ok
 }
 
-@(export)
 rz_il_step_back_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if rz_core_esil_step_back(core) == 0 {
 		log_failure("cannot step back\n")
@@ -262,13 +246,11 @@ rz_il_step_back_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_il_step_over_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_step_over(core)
 	return .Ok
 }
 
-@(export)
 rz_il_step_over_until_addr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -278,13 +260,11 @@ rz_il_step_over_until_addr_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_il_step_skip_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_step_over_until(core, max(u64))
 	return .Ok
 }
 
-@(export)
 rz_il_step_skip_until_addr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -294,7 +274,6 @@ rz_il_step_skip_until_addr_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_il_step_skip_until_expr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -304,19 +283,16 @@ rz_il_step_skip_until_expr_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_il_step_until_addr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return step_until(core, evaluate(core, argv[1]))
 }
 
-@(export)
 rz_il_step_until_expr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_step_over_untilexpr(core, argv[1])
 	rz_core_reg_update_flags(core)
 	return .Ok
 }
 
-@(export)
 rz_il_step_until_opt_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	op_types := util.rz_list_new_from_array(([^]rawptr)(argv[1:]), c.size_t(argc - 1))
 	rz_core_debug_step_until_optype(core, op_types)
@@ -325,12 +301,10 @@ rz_il_step_until_opt_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 	return .Ok
 }
 
-@(export)
 rz_il_trace_start_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_analysis_esil_trace_start(core))
 }
 
-@(export)
 rz_il_trace_stop_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_analysis_esil_trace_stop(core))
 }
@@ -362,18 +336,15 @@ run_expression :: proc "contextless" (core: ^Core, esil: ^arch.Esil, expression:
 	arch.rz_analysis_esil_stack_free(esil)
 }
 
-@(export)
 rz_analyze_esil_eval_expr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return emulate_expression(core, argv[1])
 }
 
-@(export)
 rz_analyze_esil_set_pc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_set_reg(core, "PC", evaluate(core, argv[1]))
 	return .Ok
 }
 
-@(export)
 rz_analyze_esil_sdb_query_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	esil := arch.rz_analysis_get_esil(core.analysis)
 	if esil == nil || esil.stats == nil {
@@ -387,7 +358,6 @@ rz_analyze_esil_sdb_query_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 	return .Ok
 }
 
-@(export)
 rz_analyze_esil_sdb_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if esil := arch.rz_analysis_get_esil(core.analysis); esil != nil {
 		util.sdb_reset(esil.stats)
@@ -395,7 +365,6 @@ rz_analyze_esil_sdb_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 	return .Ok
 }
 
-@(export)
 rz_analyze_esil_emulate_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -406,7 +375,6 @@ rz_analyze_esil_emulate_block_handler :: proc "c" (
 }
 
 // Decodes the argument in place.
-@(export)
 rz_analyze_esil_eval_opcode_expr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -473,7 +441,6 @@ emulate_block :: proc "contextless" (core: ^Core, esil: ^arch.Esil, block: ^arch
 	return true
 }
 
-@(export)
 rz_analyze_esil_emu_fcn_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	addr := evaluate_argument(core, argc, argv, 1, core.offset)
 	esil := esil_or_new(core)
@@ -531,7 +498,6 @@ emulate_to :: proc "contextless" (core: ^Core, to: u64) {
 	rz_core_cmd0(core, "arA")
 }
 
-@(export)
 rz_analyze_esil_emu_fcn_find_args_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -541,7 +507,6 @@ rz_analyze_esil_emu_fcn_find_args_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_esil_expr_help_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	// The list ends with nil, which a constant array of strings cannot contain.
 	help: [len(ESIL_HELP) + 1]cstring
@@ -560,7 +525,6 @@ print_interrupt :: proc "c" (user: rawptr, number: u64, value: rawptr) -> c.bool
 }
 
 // Prints the interrupts, or loads some from a library.
-@(export)
 rz_analyze_esil_int_list_load_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -583,7 +547,6 @@ rz_analyze_esil_int_list_load_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_esil_int_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	esil := arch.rz_analysis_get_esil(core.analysis)
 	if esil != nil && esil.interrupts != nil {
@@ -611,7 +574,6 @@ drop_register_flags :: proc "contextless" (flags: Register_Flags) {
 	}
 }
 
-@(export)
 rz_analysis_all_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	flags := watch_register_flags(core)
 	if argc > 1 {
@@ -623,7 +585,6 @@ rz_analysis_all_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 	return .Ok
 }
 
-@(export)
 rz_analysis_all_esil_functions_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

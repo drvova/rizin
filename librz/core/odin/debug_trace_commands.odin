@@ -137,7 +137,6 @@ print_traced_call :: proc "c" (node: ^util.Tree_Node, visitor: ^util.Tree_Visito
 }
 
 // dtc
-@(export)
 rz_cmd_debug_trace_calls_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	from := util.rz_num_math_ut64(core.num, argv[1]) if argc > 1 else 0
 	to := util.rz_num_math_ut64(core.num, argv[2]) if argc > 2 else max(u64)
@@ -186,7 +185,6 @@ rz_cmd_debug_trace_calls_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // dt
-@(export)
 rz_cmd_debug_trace_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	point := debug.rz_debug_trace_get(core.dbg, core.offset)
 	if point == nil {
@@ -202,7 +200,6 @@ rz_cmd_debug_trace_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 }
 
 // dtl
-@(export)
 rz_cmd_debug_traces_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -214,14 +211,12 @@ rz_cmd_debug_traces_handler :: proc "c" (
 }
 
 // dtl=
-@(export)
 rz_cmd_debug_traces_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_debug_traces_ascii(core.dbg, core.offset)
 	return .Ok
 }
 
 // dt+
-@(export)
 rz_cmd_debug_trace_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	count := int_argument_or(core, argc, argv, 1)
 	op := rz_core_op_analysis(core, core.offset, arch.OP_MASK_HINT)
@@ -239,7 +234,6 @@ rz_cmd_debug_trace_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 }
 
 // dt++
-@(export)
 rz_cmd_debug_trace_add_addrs_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	for argument in argv[1:argc] {
 		addr := util.rz_num_get(nil, argument)
@@ -252,7 +246,6 @@ rz_cmd_debug_trace_add_addrs_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dt-
-@(export)
 rz_cmd_debug_traces_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.rz_tree_reset(core.dbg.tree)
 	debug.rz_debug_trace_free(core.dbg.trace)
@@ -262,14 +255,12 @@ rz_cmd_debug_traces_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 }
 
 // dtt
-@(export)
 rz_cmd_debug_trace_tag_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	debug.rz_debug_trace_tag(core.dbg, int_argument(core, argv[1]))
 	return .Ok
 }
 
 // dte
-@(export)
 rz_cmd_debug_trace_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_init(core)
 	index := int_argument(core, argv[1])
@@ -278,7 +269,6 @@ rz_cmd_debug_trace_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 // dtel
-@(export)
 rz_cmd_debug_trace_esils_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_init(core)
 	arch.rz_analysis_esil_trace_list(arch.rz_analysis_get_esil(core.analysis), core.cons)
@@ -291,7 +281,6 @@ free_traced_instruction :: proc "c" (instruction: rawptr) {
 }
 
 // dte-*
-@(export)
 rz_cmd_debug_traces_esil_delete_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_init(core)
 	esil := arch.rz_analysis_get_esil(core.analysis)
@@ -303,7 +292,6 @@ rz_cmd_debug_traces_esil_delete_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dtei
-@(export)
 rz_cmd_debug_traces_esil_i_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_esil_init(core)
 	op := rz_core_analysis_op(core, core.offset, arch.OP_MASK_ESIL)
@@ -318,7 +306,6 @@ rz_cmd_debug_traces_esil_i_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // dts+
-@(export)
 rz_cmd_debug_start_trace_session_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if debug.rz_debug_is_dead(core.dbg) {
 		message := cstring("Cannot start session outside of debug mode, run ood?\n")
@@ -345,7 +332,6 @@ has_session :: proc "contextless" (core: ^Core) -> bool {
 }
 
 // dts-
-@(export)
 rz_cmd_debug_stop_trace_session_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_session(core) {
 		return .Error
@@ -356,7 +342,6 @@ rz_cmd_debug_stop_trace_session_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dtst
-@(export)
 rz_cmd_debug_save_trace_session_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_session(core) {
 		return .Error
@@ -366,7 +351,6 @@ rz_cmd_debug_save_trace_session_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dtsf
-@(export)
 rz_cmd_debug_load_trace_session_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	debug.rz_debug_session_free(core.dbg.session)
 	core.dbg.session = debug.rz_debug_session_new()
@@ -375,7 +359,6 @@ rz_cmd_debug_load_trace_session_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dtsm
-@(export)
 rz_cmd_debug_list_trace_session_mmap_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

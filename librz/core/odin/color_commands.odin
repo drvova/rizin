@@ -30,7 +30,6 @@ find_description :: proc "contextless" (entries: []Detail_Entry, color: cstring)
 	return nil
 }
 
-@(export)
 rz_cmd_eval_color_list_help_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	descriptions := color_descriptions(core)
 	if descriptions == nil {
@@ -75,7 +74,6 @@ set_color :: proc "contextless" (core: ^Core, name, value: cstring) -> Command_S
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -103,43 +101,36 @@ rz_cmd_eval_color_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_display_palette_css_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_pal_list_as_css(core.cons, data_argument(argc, argv, 1))
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_set_default_palette_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_pal_init(core.cons.current)
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_set_random_palette_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_pal_random(core.cons)
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_set_colorful_palette_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_pal_show(core.cons)
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_load_previous_theme_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_theme_nextpal(core, .Previous)
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_load_next_theme_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_theme_nextpal(core, .Next)
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_load_theme_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -147,7 +138,7 @@ rz_cmd_eval_color_load_theme_handler :: proc "c" (
 	state: ^Command_Output,
 ) -> Command_Status {
 	if argc == 2 {
-		return data_status(bool(rz_core_theme_load(core, argv[1])))
+		return status_of(bool(rz_core_theme_load(core, argv[1])))
 	}
 	themes := rz_core_get_themes(core)
 	if themes == nil {
@@ -175,19 +166,16 @@ rz_cmd_eval_color_load_theme_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_list_current_theme_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_println(core.cons, rz_core_theme_get(core))
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_list_reload_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_theme_load(core, rz_core_theme_get(core))
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_highlight_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -202,7 +190,6 @@ rz_cmd_eval_color_highlight_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_highlight_list_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	state: Command_Output
 	rz_cmd_state_output_init(&state, .Standard, core)
@@ -236,7 +223,6 @@ highlight :: proc "contextless" (core: ^Core, word, code: cstring) {
 	util.free(rawptr(quoted))
 }
 
-@(export)
 rz_cmd_eval_color_highlight_current_instruction_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	code := background_code(core, argv[1])
 	if code == nil {
@@ -247,7 +233,6 @@ rz_cmd_eval_color_highlight_current_instruction_handler :: proc "c" (core: ^Core
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_highlight_instruction_word_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc < 3 {
 		highlight(core, argv[1], core.cons.current.pal.wordhl)
@@ -262,13 +247,11 @@ rz_cmd_eval_color_highlight_instruction_word_handler :: proc "c" (core: ^Core, a
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_highlight_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_meta_del(core.analysis, .Highlight, 0, max(u64))
 	return .Ok
 }
 
-@(export)
 rz_cmd_eval_color_highlight_remove_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_meta_del(core.analysis, .Highlight, core.offset, 1)
 	return .Ok

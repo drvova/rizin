@@ -69,7 +69,6 @@ local_variable :: proc "contextless" (core: ^Core, name: cstring) -> ^arch.Analy
 	return variable
 }
 
-@(export)
 rz_analysis_function_vars_constraints_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -104,7 +103,6 @@ parse_constraints :: proc "contextless" (text: cstring, parsed: ^util.Vector) ->
 	return bool(types.rz_type_interval_constraints_from_string(text, parsed))
 }
 
-@(export)
 rz_analysis_function_vars_constraints_set_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -126,7 +124,6 @@ rz_analysis_function_vars_constraints_set_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_vars_constraints_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -140,7 +137,6 @@ rz_analysis_function_vars_constraints_del_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_global_variable_constraints_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -166,7 +162,6 @@ rz_analysis_global_variable_constraints_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_global_variable_constraints_set_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -188,7 +183,6 @@ rz_analysis_global_variable_constraints_set_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_global_variable_constraints_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

@@ -81,21 +81,18 @@ indexed_breakpoint :: proc "contextless" (core: ^Core, argument: cstring) -> ^de
 }
 
 // db
-@(export)
 rz_cmd_debug_add_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_debug_bp_add(core, core.offset, nil, nil, use_hardware_breakpoints(core), false)
 	return .Ok
 }
 
 // dbH
-@(export)
 rz_cmd_debug_add_hw_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_debug_bp_add(core, core.offset, nil, nil, true, false)
 	return .Ok
 }
 
 // dbw
-@(export)
 rz_cmd_debug_add_watchpoint_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	size := argv[2] if argc > 2 else nil
 	rz_core_debug_bp_add(core, core.offset, argv[1], size, use_hardware_breakpoints(core), true)
@@ -103,7 +100,6 @@ rz_cmd_debug_add_watchpoint_handler :: proc "c" (core: ^Core, argc: c.int, argv:
 }
 
 // dbm
-@(export)
 rz_cmd_debug_add_bp_module_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	delta := i64(util.rz_num_math_ut64(core.num, argv[2]))
 	use_hardware := use_hardware_breakpoints(core)
@@ -114,7 +110,6 @@ rz_cmd_debug_add_bp_module_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // dbf
-@(export)
 rz_cmd_debug_add_bp_noreturn_func_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_debug_bp_add_noreturn_func(core)
 	return .Ok
@@ -194,7 +189,6 @@ print_breakpoint :: proc "contextless" (core: ^Core, state: ^Command_Output, ite
 }
 
 // dbl
-@(export)
 rz_cmd_debug_list_bp_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -229,7 +223,6 @@ rz_cmd_debug_list_bp_handler :: proc "c" (
 }
 
 // db-
-@(export)
 rz_cmd_debug_remove_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !debug.rz_bp_del(core.dbg.bp, core.offset) {
 		message := cstring("Failed to delete breakpoint at 0x%llx\n")
@@ -239,7 +232,6 @@ rz_cmd_debug_remove_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 }
 
 // db-*
-@(export)
 rz_cmd_debug_remove_all_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !debug.rz_bp_del_all(core.dbg.bp) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to delete all breakpoints\n")
@@ -249,7 +241,6 @@ rz_cmd_debug_remove_all_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // db.
-@(export)
 rz_cmd_debug_show_cur_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := debug.rz_bp_get_at(core.dbg.bp, core.offset)
 	if item == nil {
@@ -268,7 +259,6 @@ rz_cmd_debug_show_cur_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // dbc
-@(export)
 rz_cmd_debug_command_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := current_breakpoint(core)
 	if item == nil {
@@ -283,7 +273,6 @@ rz_cmd_debug_command_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 // dbC
-@(export)
 rz_cmd_debug_add_cond_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := current_breakpoint(core)
 	if item == nil {
@@ -298,7 +287,6 @@ rz_cmd_debug_add_cond_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // dbd
-@(export)
 rz_cmd_debug_disable_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if debug.rz_bp_enable(core.dbg.bp, core.offset, 0, 1) == nil {
 		message := cstring("Failed to disable breakpoint at 0x%llx\n")
@@ -308,7 +296,6 @@ rz_cmd_debug_disable_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 // dbe
-@(export)
 rz_cmd_debug_enable_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if debug.rz_bp_enable(core.dbg.bp, core.offset, 1, 1) == nil {
 		message := cstring("Failed to enable breakpoint at 0x%llx\n")
@@ -318,14 +305,12 @@ rz_cmd_debug_enable_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 }
 
 // dbs
-@(export)
 rz_cmd_debug_toggle_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_debug_breakpoint_toggle(core, core.offset)
 	return .Ok
 }
 
 // dbn
-@(export)
 rz_cmd_debug_name_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := debug.rz_bp_get_at(core.dbg.bp, core.offset)
 	if item == nil {
@@ -341,7 +326,6 @@ rz_cmd_debug_name_bp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 }
 
 // dbx
-@(export)
 rz_cmd_debug_bp_set_expr_cur_offset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc == 1 {
 		for node := core.dbg.bp.bps.head; node != nil; node = node.next {
@@ -364,7 +348,6 @@ rz_cmd_debug_bp_set_expr_cur_offset_handler :: proc "c" (core: ^Core, argc: c.in
 }
 
 // dbh
-@(export)
 rz_cmd_debug_bp_plugin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	plugins := sorted_plugins(core.rasm)
 	if plugins == nil {
@@ -381,7 +364,6 @@ rz_cmd_debug_bp_plugin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 }
 
 // dbte
-@(export)
 rz_cmd_debug_bt_enable_bp_trace_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if debug.rz_bp_set_trace(core.dbg.bp, core.offset, 1) == 0 {
 		message := cstring("Failed to enable trace for breakpoint at 0x%llx\n")
@@ -391,7 +373,6 @@ rz_cmd_debug_bt_enable_bp_trace_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dbtd
-@(export)
 rz_cmd_debug_bt_disable_bp_trace_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if debug.rz_bp_set_trace(core.dbg.bp, core.offset, 0) == 0 {
 		message := cstring("Failed to disable trace for breakpoint at 0x%llx\n")
@@ -401,7 +382,6 @@ rz_cmd_debug_bt_disable_bp_trace_handler :: proc "c" (core: ^Core, argc: c.int, 
 }
 
 // dbts
-@(export)
 rz_cmd_debug_bt_toggle_bp_trace_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := debug.rz_bp_get_in(core.dbg.bp, core.offset, 0)
 	if item == nil {
@@ -413,7 +393,6 @@ rz_cmd_debug_bt_toggle_bp_trace_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dbi
-@(export)
 rz_cmd_debug_show_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	index := debug.rz_bp_get_index_at(core.dbg.bp, core.offset)
 	if index == -1 {
@@ -425,7 +404,6 @@ rz_cmd_debug_show_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // dbil
-@(export)
 rz_cmd_debug_list_bp_indexes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	index: c.int
 	for node := core.dbg.bp.bps.head; node != nil; node = node.next {
@@ -437,7 +415,6 @@ rz_cmd_debug_list_bp_indexes_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dbi-
-@(export)
 rz_cmd_debug_remove_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	for argument in argv[1:argc] {
 		index := util.rz_num_math_ut64(core.num, argument)
@@ -449,21 +426,18 @@ rz_cmd_debug_remove_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dbix
-@(export)
 rz_cmd_debug_set_expr_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := indexed_breakpoint(core, argv[1])
-	return debug_status(item != nil && bool(debug.rz_bp_item_set_expr(item, argv[2])))
+	return status_of(item != nil && bool(debug.rz_bp_item_set_expr(item, argv[2])))
 }
 
 // dbic
-@(export)
 rz_cmd_debug_run_command_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := indexed_breakpoint(core, argv[1])
-	return debug_status(item != nil && bool(debug.rz_bp_item_set_data(item, argv[2])))
+	return status_of(item != nil && bool(debug.rz_bp_item_set_data(item, argv[2])))
 }
 
 // dbie
-@(export)
 rz_cmd_debug_enable_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := indexed_breakpoint(core, argv[1])
 	if item == nil {
@@ -474,7 +448,6 @@ rz_cmd_debug_enable_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dbid
-@(export)
 rz_cmd_debug_disable_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := indexed_breakpoint(core, argv[1])
 	if item == nil {
@@ -485,7 +458,6 @@ rz_cmd_debug_disable_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, arg
 }
 
 // dbis
-@(export)
 rz_cmd_debug_toggle_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := indexed_breakpoint(core, argv[1])
 	if item == nil {
@@ -496,7 +468,6 @@ rz_cmd_debug_toggle_bp_index_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dbite
-@(export)
 rz_cmd_debug_enable_bp_trace_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := indexed_breakpoint(core, argv[1])
 	if item == nil {
@@ -507,7 +478,6 @@ rz_cmd_debug_enable_bp_trace_index_handler :: proc "c" (core: ^Core, argc: c.int
 }
 
 // dbitd
-@(export)
 rz_cmd_debug_disable_bp_trace_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := indexed_breakpoint(core, argv[1])
 	if item == nil {
@@ -518,7 +488,6 @@ rz_cmd_debug_disable_bp_trace_index_handler :: proc "c" (core: ^Core, argc: c.in
 }
 
 // dbits
-@(export)
 rz_cmd_debug_toggle_bp_trace_index_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := indexed_breakpoint(core, argv[1])
 	if item == nil {

@@ -8,7 +8,6 @@ import "core:c"
 import config "rz:config/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_project_save_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	file := data_argument(argc, argv, 1)
 	if argc == 1 {
@@ -43,12 +42,10 @@ rz_project_save_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_project_open_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_project_load_for_cli(core, argv[1], true)))
+	return status_of(bool(rz_core_project_load_for_cli(core, argv[1], true)))
 }
 
-@(export)
 rz_project_open_no_bin_io_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_project_load_for_cli(core, argv[1], false)))
+	return status_of(bool(rz_core_project_load_for_cli(core, argv[1], false)))
 }

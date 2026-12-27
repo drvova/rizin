@@ -42,17 +42,6 @@ mode_of_suffix :: proc "contextless" (suffix: string) -> (mode: Output_Mode, ok:
 	return
 }
 
-// The letter of a mode, 0 for the standard mode and -1 for a mode without one.
-@(export)
-rz_output_mode_to_char :: proc "c" (mode: Output_Mode) -> c.int {
-	for entry in MODE_SUFFIXES {
-		if entry.mode == mode {
-			return c.int(([^]u8)(entry.suffix)[0])
-		}
-	}
-	return -1
-}
-
 mode_summary :: proc "contextless" (mode: Output_Mode) -> cstring {
 	for entry in MODE_SUFFIXES {
 		if entry.mode == mode {
@@ -95,7 +84,6 @@ rz_cmd_status_tostring :: proc "c" (status: Command_Status) -> cstring {
 
 // Adds the object of `_sj` and cfg.json.status. The optional arguments are those of the command
 // which returned the status.
-@(export)
 rz_cmd_status_json :: proc "c" (pj: ^util.Pj, status: Command_Status, args: ^Parsed_Args) {
 	if !util.precondition(pj != nil) {
 		return
@@ -133,17 +121,3 @@ status_to_int :: proc "contextless" (status: Command_Status) -> c.int {
 	return -1
 }
 
-// Mirrors rz_cmd_int2status().
-int_to_status :: proc "contextless" (value: c.int) -> Command_Status {
-	switch {
-	case value == -2:
-		return .Exit
-	case value < 0:
-		return .Error
-	}
-	return .Ok
-}
-
-status_from_success :: #force_inline proc "contextless" (ok: bool) -> Command_Status {
-	return .Ok if ok else .Error
-}

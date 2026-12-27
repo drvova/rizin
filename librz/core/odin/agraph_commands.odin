@@ -51,7 +51,6 @@ decode_body :: proc "contextless" (body: cstring) -> cstring {
 }
 
 // The body can be encoded, with the prefix "base64:".
-@(export)
 rz_core_agraph_add_node :: proc "c" (core: ^Core, title, body: cstring) {
 	text: cstring
 	if util.rz_str_startswith(body, BASE64_PREFIX) {
@@ -69,7 +68,6 @@ rz_core_agraph_add_node :: proc "c" (core: ^Core, title, body: cstring) {
 	util.free(rawptr(text))
 }
 
-@(export)
 rz_core_agraph_del_node :: proc "c" (core: ^Core, title: cstring) {
 	rz_agraph_del_node(core.graph, title)
 }
@@ -85,14 +83,12 @@ find_edge_nodes :: proc "contextless" (core: ^Core, from, to: cstring) -> (from_
 	return
 }
 
-@(export)
 rz_core_agraph_add_edge :: proc "c" (core: ^Core, from, to: cstring) {
 	if from_node, to_node, ok := find_edge_nodes(core, from, to); ok {
 		rz_agraph_add_edge(core.graph, from_node, to_node)
 	}
 }
 
-@(export)
 rz_core_agraph_del_edge :: proc "c" (core: ^Core, from, to: cstring) {
 	if from_node, to_node, ok := find_edge_nodes(core, from, to); ok {
 		rz_agraph_del_edge(core.graph, from_node, to_node)
@@ -258,7 +254,6 @@ print_gml :: proc "contextless" (core: ^Core) {
 	print_text(core, "]\n")
 }
 
-@(export)
 rz_core_agraph_print :: proc "c" (core: ^Core, format: Graph_Format) -> c.bool {
 	#partial switch format {
 	case .Ascii_Art:

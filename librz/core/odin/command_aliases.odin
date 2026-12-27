@@ -200,7 +200,6 @@ use_alias :: proc "contextless" (core: ^Core, name, arguments: cstring) -> Comma
 }
 
 // `$`, `$name`, `$name?`, `$name=value` and the operators for flags, in one argument.
-@(export)
 rz_alias_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	name := util.rz_str_newf("$%s", argv[1] if argc > 1 else cstring(""))
 	if name == nil {
@@ -279,13 +278,11 @@ list_aliases :: proc "contextless" (core: ^Core, is_encoded: bool) {
 	}
 }
 
-@(export)
 rz_alias_list_cmd_base64_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	list_aliases(core, true)
 	return .Ok
 }
 
-@(export)
 rz_alias_list_cmd_plain_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	list_aliases(core, false)
 	return .Ok

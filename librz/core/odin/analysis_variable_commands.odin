@@ -191,7 +191,6 @@ print_variables_in :: proc "contextless" (
 	}
 }
 
-@(export)
 rz_analysis_function_vars_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -237,7 +236,6 @@ find_variable :: proc "contextless" (
 	return variable
 }
 
-@(export)
 rz_analysis_function_vars_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -259,7 +257,6 @@ rz_analysis_function_vars_del_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_vars_detect_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -275,7 +272,6 @@ rz_analysis_function_vars_detect_handler :: proc "c" (
 }
 
 // Prints the value of one variable or of all.
-@(export)
 rz_analysis_function_vars_display_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -310,7 +306,6 @@ compare_offsets :: proc "c" (a, b, user: rawptr) -> c.int {
 	return 0
 }
 
-@(export)
 rz_analysis_function_vars_stackframe_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -357,7 +352,6 @@ rz_analysis_function_vars_stackframe_handler :: proc "c" (
 }
 
 // Arguments: the new name and optionally the old one.
-@(export)
 rz_analysis_function_vars_rename_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -366,7 +360,6 @@ rz_analysis_function_vars_rename_handler :: proc "c" (
 	return status_of(rz_core_analysis_var_rename(core, argv[2], argv[1]))
 }
 
-@(export)
 rz_analysis_function_vars_type_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -460,7 +453,6 @@ set_access :: proc "contextless" (
 }
 
 // Prints the variables on the stack, or adds one with an offset, a name and optionally a type.
-@(export)
 rz_analysis_function_vars_stack_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -486,7 +478,6 @@ rz_analysis_function_vars_stack_handler :: proc "c" (
 	return add_variable(core, function, storage, argv[2], argv[3] if argc > 3 else "int")
 }
 
-@(export)
 rz_analysis_function_vars_stack_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -495,7 +486,6 @@ rz_analysis_function_vars_stack_del_handler :: proc "c" (
 	return delete_variable(core, .Stack, argv[1])
 }
 
-@(export)
 rz_analysis_function_vars_stack_del_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -513,7 +503,6 @@ set_stack_access :: proc "contextless" (core: ^Core, argv: [^]cstring, access: c
 	return set_access(core, storage, evaluate(core, argv[2]), access)
 }
 
-@(export)
 rz_analysis_function_vars_stack_getref_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -522,7 +511,6 @@ rz_analysis_function_vars_stack_getref_handler :: proc "c" (
 	return set_stack_access(core, argv, arch.VAR_ACCESS_TYPE_READ)
 }
 
-@(export)
 rz_analysis_function_vars_stack_setref_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -550,7 +538,6 @@ register_storage :: proc "contextless" (
 }
 
 // Prints the variables in registers, or adds one with a register, a name and optionally a type.
-@(export)
 rz_analysis_function_vars_regs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -576,7 +563,6 @@ rz_analysis_function_vars_regs_handler :: proc "c" (
 	return add_variable(core, function, storage, argv[2], argv[3] if argc > 3 else "int")
 }
 
-@(export)
 rz_analysis_function_vars_regs_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -585,7 +571,6 @@ rz_analysis_function_vars_regs_del_handler :: proc "c" (
 	return delete_variable(core, .Reg, argv[1])
 }
 
-@(export)
 rz_analysis_function_vars_regs_del_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -603,7 +588,6 @@ set_register_access :: proc "contextless" (core: ^Core, argv: [^]cstring, access
 	return set_access(core, storage, evaluate(core, argv[2]), access)
 }
 
-@(export)
 rz_analysis_function_vars_regs_getref_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -612,7 +596,6 @@ rz_analysis_function_vars_regs_getref_handler :: proc "c" (
 	return set_register_access(core, argv, arch.VAR_ACCESS_TYPE_READ)
 }
 
-@(export)
 rz_analysis_function_vars_regs_setref_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

@@ -151,7 +151,7 @@ print_all_extents :: proc "contextless" (core: ^Core, root: u64, layout: ^Jemall
 	defer util.rz_set_u_free(walk.seen_extents)
 	defer util.rz_set_u_free(walk.seen_tables)
 	if walk.seen_extents == nil || walk.seen_tables == nil {
-		heap_log_error("Failed to allocate hash table\n")
+		log_error_message("Failed to allocate hash table\n")
 		return
 	}
 	palette := heap_palette(core)
@@ -187,7 +187,7 @@ jemalloc_530_print_extents :: proc "contextless" (
 ) {
 	tree, is_resolved := jemalloc_resolve(core, "je_arena_emap_global")
 	if !is_resolved {
-		heap_log_error("Cannot resolve je_arena_emap_global\n")
+		log_error_message("Cannot resolve je_arena_emap_global\n")
 		return
 	}
 	root := tree + u64(layout.tree_root)
@@ -236,7 +236,7 @@ jemalloc_530_print_bins :: proc "contextless" (core: ^Core, arena, bin_info: u64
 jemalloc_530_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemalloc_530_Layout) {
 	bin_info, has_bin_info := jemalloc_resolve(core, "je_bin_infos")
 	if !has_bin_info {
-		heap_log_error("Cannot resolve je_bin_infos\n")
+		log_error_message("Cannot resolve je_bin_infos\n")
 		return
 	}
 	palette := heap_palette(core)
@@ -258,7 +258,7 @@ jemalloc_530_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemallo
 jemalloc_530_list_arenas :: proc "contextless" (core: ^Core, layout: ^Jemalloc_530_Layout) {
 	symbol, has_count := jemalloc_resolve(core, "narenas_total")
 	if !has_count {
-		heap_log_error("narena_total not resolved\n")
+		log_error_message("narena_total not resolved\n")
 		return
 	}
 	when BUILD_DEBUG {

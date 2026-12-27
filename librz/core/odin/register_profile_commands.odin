@@ -10,7 +10,6 @@ import cons "rz:cons/odin"
 import regs "rz:reg/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_reg_types_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -48,7 +47,6 @@ register_of_role :: proc "contextless" (reg: ^regs.Reg, role: c.int) -> cstring 
 	return item.name if item != nil else nil
 }
 
-@(export)
 rz_reg_roles_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -111,7 +109,6 @@ add_profile_json :: proc "contextless" (json: ^util.Pj, reg: ^regs.Reg) {
 	util.pj_end(json)
 }
 
-@(export)
 rz_reg_profile_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -133,7 +130,6 @@ rz_reg_profile_handler :: proc "c" (
 }
 
 // Shows the comments of the profile which have an own line. JSON has them in any case.
-@(export)
 rz_reg_profile_comments_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -151,7 +147,6 @@ rz_reg_profile_comments_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_reg_profile_open_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -166,7 +161,6 @@ rz_reg_profile_open_handler :: proc "c" (
 }
 
 // Converts a profile of gdb.
-@(export)
 rz_reg_profile_gdb_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -188,7 +182,6 @@ rz_reg_profile_gdb_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_reg_cc_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -203,7 +196,6 @@ rz_reg_cc_handler :: proc "c" (
 }
 
 // Shows the processor flags and which conditions of jumps they fulfill.
-@(export)
 rz_reg_cond_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,

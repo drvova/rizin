@@ -68,7 +68,6 @@ print_backtrace_entry :: proc "contextless" (
 }
 
 // dbt
-@(export)
 rz_cmd_debug_display_bt_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -112,7 +111,6 @@ read_frames :: proc "contextless" (core: ^Core) -> ^util.List {
 }
 
 // dbt=: the addresses of the frames, or their base pointers (b) or stack pointers (s)
-@(export)
 rz_cmd_debug_display_bt_oneline_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	frames := read_frames(core)
 	if frames == nil {
@@ -207,7 +205,6 @@ print_frame_variables :: proc "contextless" (core: ^Core, frame: ^debug.Debug_Fr
 }
 
 // dbtv
-@(export)
 rz_cmd_debug_display_bt_local_vars_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	frames := read_frames(core)
 	if frames == nil {
@@ -228,7 +225,6 @@ rz_cmd_debug_display_bt_local_vars_handler :: proc "c" (core: ^Core, argc: c.int
 }
 
 // dbta
-@(export)
 rz_cmd_debug_display_bt_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	frames := read_frames(core)
 	if frames == nil {

@@ -13,7 +13,6 @@ import flag "rz:flag/odin"
 import sign "rz:sign/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_flirt_create_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	filename := argv[1]
 	written_nodes: u32
@@ -25,13 +24,11 @@ rz_flirt_create_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_flirt_dump_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_flirt_dump_file(core, argv[1])
 	return .Ok
 }
 
-@(export)
 rz_flirt_scan_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	depth := c.int(config.rz_config_get_i(core.config, "dir.depth"))
 	files := util.rz_file_globsearch(argv[1], depth)
@@ -57,7 +54,6 @@ rz_flirt_scan_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 }
 
 // Prints the signature of the function at the current offset.
-@(export)
 rz_flirt_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	function := arch.rz_analysis_get_function_at(core.analysis, core.offset)
 	if function == nil {

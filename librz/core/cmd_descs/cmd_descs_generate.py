@@ -870,5 +870,12 @@ if args.odin_output:
     odin_tables = OdinTables(CmdDesc.c_args, CmdDesc.c_details)
     for root_command in root_cds:
         odin_tables.add_command(root_command)
-    with open(args.odin_output, "w", encoding="utf8") as f:
-        f.write(CMDDESCS_COPYRIGHT_TEXT + str(odin_tables))
+    odin_text = CMDDESCS_COPYRIGHT_TEXT + str(odin_tables)
+    # The file is in the source directory, which several builds can share and
+    # read at the same time, so it is only written if it changes
+    if (
+        not os.path.exists(args.odin_output)
+        or open(args.odin_output, encoding="utf8").read() != odin_text
+    ):
+        with open(args.odin_output, "w", encoding="utf8") as f:
+            f.write(odin_text)

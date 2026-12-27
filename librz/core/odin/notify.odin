@@ -121,7 +121,6 @@ rz_core_log_after :: proc "c" (
 	}
 }
 
-@(export)
 rz_core_print_warnings_after :: proc "c" (core: ^Core) {
 	if !util.precondition(core != nil) {
 		return

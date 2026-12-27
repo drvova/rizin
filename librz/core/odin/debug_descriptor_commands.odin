@@ -33,7 +33,6 @@ print_injection :: proc "contextless" (core: ^Core, code: ^util.Buffer, message:
 }
 
 // dd
-@(export)
 rz_cmd_debug_descriptor_open_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	path := argv[1]
 	if libc.strpbrk(path, "\"\\\n") != nil {
@@ -47,7 +46,6 @@ rz_cmd_debug_descriptor_open_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dd-
-@(export)
 rz_cmd_debug_descriptor_close_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	code := rz_core_syscallf(core, "close", "%d", int_argument(core, argv[1]))
 	print_injection(core, code, "Cannot close")
@@ -55,18 +53,16 @@ rz_cmd_debug_descriptor_close_handler :: proc "c" (core: ^Core, argc: c.int, arg
 }
 
 // ddl
-@(export)
 rz_cmd_debug_descriptor_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	return debug_status(bool(rz_core_debug_desc_print(core.dbg, state)))
+	return status_of(bool(rz_core_debug_desc_print(core.dbg, state)))
 }
 
 // dds
-@(export)
 rz_cmd_debug_descriptor_seek_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd := int_argument(core, argv[1])
 	offset := util.rz_num_math_ut64(core.num, argv[2])
@@ -78,7 +74,6 @@ rz_cmd_debug_descriptor_seek_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // ddd
-@(export)
 rz_cmd_debug_descriptor_dup_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	source := int_argument(core, argv[1])
 	target := int_argument(core, argv[2])
@@ -122,7 +117,6 @@ print_transfer :: proc "contextless" (core: ^Core, name: cstring, transfer: Tran
 }
 
 // ddr
-@(export)
 rz_cmd_debug_descriptor_read_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	transfer := transfer_of(core, argv)
 	length := c.int(transfer.length)
@@ -134,7 +128,6 @@ rz_cmd_debug_descriptor_read_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // ddw
-@(export)
 rz_cmd_debug_descriptor_write_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	transfer := transfer_of(core, argv)
 	length := c.int(transfer.length)

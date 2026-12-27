@@ -61,7 +61,6 @@ map_functions :: proc "contextless" (core: ^Core, start, size: u64) -> []u8 {
 }
 
 // Prints a character for each byte of the section.
-@(export)
 rz_analysis_functions_map_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -121,7 +120,6 @@ print_gap :: proc "contextless" (core: ^Core, addr, size: u64) {
 }
 
 // Prints the areas without functions, which have at least the size of the argument.
-@(export)
 rz_print_areas_no_functions_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -192,7 +190,6 @@ area_with_traps :: proc "contextless" (core: ^Core, file_size: u64) -> (addr, si
 
 // Prints commands which create a function after each group of traps, and after several
 // instructions without effect.
-@(export)
 rz_print_commands_after_traps_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

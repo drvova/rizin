@@ -114,7 +114,6 @@ print_marks :: proc "contextless" (marks: ^mark.Mark, request: ^Request) {
 	}
 }
 
-@(export)
 rz_core_mark_print :: proc "c" (marks: ^mark.Mark, state: ^Command_Output, console: ^cons.Cons) {
 	request := Request {
 		state   = state,
@@ -123,7 +122,6 @@ rz_core_mark_print :: proc "c" (marks: ^mark.Mark, state: ^Command_Output, conso
 	print_marks(marks, &request)
 }
 
-@(export)
 rz_core_mark_range_print :: proc "c" (
 	marks: ^mark.Mark,
 	state: ^Command_Output,

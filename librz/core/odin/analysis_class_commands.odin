@@ -165,7 +165,6 @@ put_next_class :: proc "c" (user: rawptr, pair: ^util.SdbKv) -> c.bool {
 	return true
 }
 
-@(export)
 rz_analysis_class_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -187,7 +186,6 @@ rz_analysis_class_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_class_info_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -253,7 +251,6 @@ is_class_name :: proc "contextless" (name: cstring) -> bool {
 	return true
 }
 
-@(export)
 rz_analysis_class_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !is_class_name(argv[1]) {
 		return .Wrong_Args
@@ -261,13 +258,11 @@ rz_analysis_class_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return class_status(arch.rz_analysis_class_create(core.analysis, argv[1]))
 }
 
-@(export)
 rz_analysis_class_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_analysis_class_delete(core.analysis, argv[1])
 	return .Ok
 }
 
-@(export)
 rz_analysis_class_rename_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -279,7 +274,6 @@ rz_analysis_class_rename_handler :: proc "c" (
 	return class_status(arch.rz_analysis_class_rename(core.analysis, argv[1], argv[2]))
 }
 
-@(export)
 rz_analysis_class_graph_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -310,7 +304,6 @@ method_status :: proc "contextless" (err: arch.Analysis_Class_Err) -> Command_St
 }
 
 // Arguments: the class, the name, the address and optionally the offset in the vtable.
-@(export)
 rz_analysis_class_method_add_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -327,7 +320,6 @@ rz_analysis_class_method_add_handler :: proc "c" (
 	return method_status(err)
 }
 
-@(export)
 rz_analysis_class_method_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -336,7 +328,6 @@ rz_analysis_class_method_del_handler :: proc "c" (
 	return method_status(arch.rz_analysis_class_method_delete(core.analysis, argv[1], argv[2]))
 }
 
-@(export)
 rz_analysis_class_method_rename_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -351,7 +342,6 @@ base_status :: proc "contextless" (err: arch.Analysis_Class_Err) -> Command_Stat
 }
 
 // Arguments: the class, the name of the base and optionally its offset inside the class.
-@(export)
 rz_analysis_class_base_add_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -366,7 +356,6 @@ rz_analysis_class_base_add_handler :: proc "c" (
 	return base_status(err)
 }
 
-@(export)
 rz_analysis_class_base_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -392,7 +381,6 @@ begin_class_list :: proc "contextless" (core: ^Core, name: cstring, mode: Output
 	return true
 }
 
-@(export)
 rz_analysis_class_base_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

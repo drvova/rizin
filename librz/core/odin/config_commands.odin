@@ -118,7 +118,7 @@ get_or_set :: proc "contextless" (core: ^Core, argument: cstring) -> (status: Co
 		value := cstring(parts.head.next.val)
 		// the setters list the accepted values for `?` instead of setting it
 		is_done := config.rz_config_set_any(configuration, key, value) || value == "?"
-		return data_status(bool(is_done)), false
+		return status_of(bool(is_done)), false
 	}
 	if util.rz_str_endswith(key, ".") {
 		print_variables(core, configuration, key)
@@ -134,7 +134,6 @@ get_or_set :: proc "contextless" (core: ^Core, argument: cstring) -> (status: Co
 	return .Ok, false
 }
 
-@(export)
 rz_eval_getset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	result := Command_Status.Ok
 	for argument in argv[1:argc] {
@@ -149,7 +148,6 @@ rz_eval_getset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return result
 }
 
-@(export)
 rz_eval_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -164,13 +162,11 @@ rz_eval_list_handler :: proc "c" (
 	return status
 }
 
-@(export)
 rz_eval_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	config.rz_config_free(core.config)
-	return data_status(rz_core_config_init(core) != 0)
+	return status_of(rz_core_config_init(core) != 0)
 }
 
-@(export)
 rz_eval_bool_invert_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	configuration, status := find_config(core, argv[1])
 	if configuration != nil && !config.rz_config_toggle(configuration, argv[1]) {
@@ -180,7 +176,6 @@ rz_eval_bool_invert_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return status
 }
 
-@(export)
 rz_eval_editor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	configuration, status := find_config(core, argv[1])
 	if configuration == nil {
@@ -202,7 +197,6 @@ rz_eval_editor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_eval_readonly_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	configuration, status := find_config(core, argv[1])
 	if configuration != nil && !config.rz_config_set_readonly(configuration, argv[1], true) {
@@ -212,7 +206,6 @@ rz_eval_readonly_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return status
 }
 
-@(export)
 rz_eval_spaces_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	names := rz_core_config_in_space(core, data_argument(argc, argv, 1))
 	if names == nil {
@@ -225,7 +218,6 @@ rz_eval_spaces_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_eval_type_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	configuration, status := find_config(core, argv[1])
 	if configuration == nil {

@@ -53,11 +53,10 @@ set_with_text :: proc "contextless" (
 	type: arch.Analysis_Meta_Type,
 	argv: [^]cstring,
 ) -> Command_Status {
-	size := data_number(core, argv[1])
-	return data_status(bool(arch.rz_meta_set(core.analysis, type, core.offset, size, argv[2])))
+	size := evaluate(core, argv[1])
+	return status_of(bool(arch.rz_meta_set(core.analysis, type, core.offset, size, argv[2])))
 }
 
-@(export)
 rz_meta_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -67,7 +66,6 @@ rz_meta_list_handler :: proc "c" (
 	return list_all(core, .Any, state)
 }
 
-@(export)
 rz_meta_list_at_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -78,23 +76,19 @@ rz_meta_list_at_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_meta_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove(core, .Any)
 }
 
-@(export)
 rz_meta_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove_all(core, .Any)
 }
 
-@(export)
 rz_meta_space_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.rz_spaces_add(arch.rz_analysis_get_meta_spaces(core.analysis), argv[1])
 	return .Ok
 }
 
-@(export)
 rz_meta_space_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -105,19 +99,16 @@ rz_meta_space_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_meta_space_rename_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.rz_spaces_rename(arch.rz_analysis_get_meta_spaces(core.analysis), argv[1], argv[2])
 	return .Ok
 }
 
-@(export)
 rz_meta_space_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.rz_spaces_unset(arch.rz_analysis_get_meta_spaces(core.analysis), argv[1])
 	return .Ok
 }
 
-@(export)
 rz_meta_space_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	util.rz_spaces_unset(arch.rz_analysis_get_meta_spaces(core.analysis), nil)
 	return .Ok
@@ -129,8 +120,8 @@ size_and_repeat :: proc "contextless" (
 	argc: c.int,
 	argv: [^]cstring,
 ) -> (size, repeat: u64, ok: bool) {
-	size = data_number(core, argv[1])
-	repeat = data_number(core, argv[2]) if argc > 2 else 1
+	size = evaluate(core, argv[1])
+	repeat = evaluate(core, argv[2]) if argc > 2 else 1
 	if size == 0 || repeat == 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Data size or repeat count cannot be zero\n")
 		return 0, 0, false
@@ -138,7 +129,6 @@ size_and_repeat :: proc "contextless" (
 	return size, repeat, true
 }
 
-@(export)
 rz_meta_data_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	size, repeat, ok := size_and_repeat(core, argc, argv)
 	if !ok {
@@ -152,7 +142,6 @@ rz_meta_data_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) ->
 	return .Ok
 }
 
-@(export)
 rz_meta_data_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -162,7 +151,6 @@ rz_meta_data_list_handler :: proc "c" (
 	return list_all(core, .Data, state)
 }
 
-@(export)
 rz_meta_data_at_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	size: u64
 	if arch.rz_meta_get_at(core.analysis, core.offset, .Data, &size) != nil {
@@ -171,7 +159,6 @@ rz_meta_data_at_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_meta_data_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc == 1 {
 		return remove(core, .Data)
@@ -188,7 +175,6 @@ rz_meta_data_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_meta_data_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove_all(core, .Data)
 }
@@ -201,43 +187,36 @@ add_string :: proc "contextless" (
 	argv: [^]cstring,
 	encoding: util.String_Encoding,
 ) -> Command_Status {
-	size := data_number(core, argv[1]) if argc > 1 else 0
-	return data_status(bool(rz_core_meta_string_add(core, core.offset, size, encoding, nil)))
+	size := evaluate(core, argv[1]) if argc > 1 else 0
+	return status_of(bool(rz_core_meta_string_add(core, core.offset, size, encoding, nil)))
 }
 
-@(export)
 rz_meta_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return add_string(core, argc, argv, .Guess)
 }
 
-@(export)
 rz_meta_string_utf8_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return add_string(core, argc, argv, .Utf8)
 }
 
-@(export)
 rz_meta_string_8bit_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return add_string(core, argc, argv, .Ascii)
 }
 
-@(export)
 rz_meta_string_wide16_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	is_big_endian := config.rz_config_get_b(core.config, "cfg.bigendian")
 	return add_string(core, argc, argv, .Utf16_BE if is_big_endian else .Utf16_LE)
 }
 
-@(export)
 rz_meta_string_wide32_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	is_big_endian := config.rz_config_get_b(core.config, "cfg.bigendian")
 	return add_string(core, argc, argv, .Utf32_BE if is_big_endian else .Utf32_LE)
 }
 
-@(export)
 rz_meta_string_pascal_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_meta_pascal_string_add(core, core.offset, .Utf8, nil)))
+	return status_of(bool(rz_core_meta_pascal_string_add(core, core.offset, .Utf8, nil)))
 }
 
-@(export)
 rz_meta_string_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -247,7 +226,6 @@ rz_meta_string_list_handler :: proc "c" (
 	return list_all(core, .String, state)
 }
 
-@(export)
 rz_meta_string_at_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -262,22 +240,18 @@ rz_meta_string_at_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_meta_string_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove(core, .String)
 }
 
-@(export)
 rz_meta_string_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove_all(core, .String)
 }
 
-@(export)
 rz_meta_format_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return set_with_text(core, .Format, argv)
 }
 
-@(export)
 rz_meta_format_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -287,22 +261,18 @@ rz_meta_format_list_handler :: proc "c" (
 	return list_all(core, .Format, state)
 }
 
-@(export)
 rz_meta_format_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove(core, .Format)
 }
 
-@(export)
 rz_meta_format_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove_all(core, .Format)
 }
 
-@(export)
 rz_meta_magic_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return set_with_text(core, .Magic, argv)
 }
 
-@(export)
 rz_meta_magic_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -312,23 +282,19 @@ rz_meta_magic_list_handler :: proc "c" (
 	return list_all(core, .Magic, state)
 }
 
-@(export)
 rz_meta_magic_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove(core, .Magic)
 }
 
-@(export)
 rz_meta_magic_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove_all(core, .Magic)
 }
 
-@(export)
 rz_meta_hidden_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	size := data_number(core, argv[1])
-	return data_status(set_with_flag(core, .Hide, core.offset, size, argv[1]))
+	size := evaluate(core, argv[1])
+	return status_of(set_with_flag(core, .Hide, core.offset, size, argv[1]))
 }
 
-@(export)
 rz_meta_hidden_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -338,23 +304,19 @@ rz_meta_hidden_list_handler :: proc "c" (
 	return list_all(core, .Hide, state)
 }
 
-@(export)
 rz_meta_hidden_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove(core, .Hide)
 }
 
-@(export)
 rz_meta_hidden_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove_all(core, .Hide)
 }
 
-@(export)
 rz_meta_type_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	set_with_flag(core, .Vartype, core.offset, 1, argv[1])
 	return .Ok
 }
 
-@(export)
 rz_meta_type_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -364,7 +326,6 @@ rz_meta_type_list_handler :: proc "c" (
 	return list_all(core, .Vartype, state)
 }
 
-@(export)
 rz_meta_type_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	type := arch.rz_meta_get_string(core.analysis, .Vartype, core.offset)
 	if type != nil {
@@ -373,18 +334,10 @@ rz_meta_type_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 	return .Ok
 }
 
-@(export)
-rz_meta_type_editor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	rz_core_meta_editor(core, .Vartype, core.offset)
-	return .Ok
-}
-
-@(export)
 rz_meta_type_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove(core, .Vartype)
 }
 
-@(export)
 rz_meta_type_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return remove_all(core, .Vartype)
 }

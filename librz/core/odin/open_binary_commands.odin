@@ -13,7 +13,6 @@ import flag "rz:flag/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_open_binary_select_id_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id := u32(util.rz_num_math_ut64(nil, argv[1]))
 	if !rz_core_bin_raise(core, id) {
@@ -23,7 +22,6 @@ rz_open_binary_select_id_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return .Ok
 }
 
-@(export)
 rz_open_binary_select_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd := u32(util.rz_num_math_ut64(nil, argv[1]))
 	file := binary.rz_bin_file_find_by_fd(core.bin, fd)
@@ -46,7 +44,6 @@ rz_open_binary_select_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return .Ok
 }
 
-@(export)
 rz_open_binary_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id := u32(util.rz_num_math_ut64(nil, argv[1]))
 	file := binary.rz_bin_file_find_by_id(core.bin, id)
@@ -61,13 +58,11 @@ rz_open_binary_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_open_binary_del_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	binary.rz_bin_file_delete_all(core.bin)
 	return .Ok
 }
 
-@(export)
 rz_open_binary_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -78,7 +73,6 @@ rz_open_binary_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_open_binary_show_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if file := binary.rz_bin_file_at(core.bin, core.offset); file != nil {
 		cons.rz_cons_printf(core.cons, "%d\n", file.id)
@@ -86,7 +80,6 @@ rz_open_binary_show_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_open_binary_list_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if core.bin == nil {
 		return .Error
@@ -116,9 +109,8 @@ rz_open_binary_list_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 	return .Ok
 }
 
-@(export)
 rz_open_binary_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	addr := data_number(core, argv[1])
+	addr := evaluate(core, argv[1])
 	fd := io.rz_io_fd_get_current(core.io)
 	if io.rz_io_desc_get(core.io, fd) == nil {
 		util.rz_log(
@@ -152,7 +144,6 @@ load_binary :: proc "contextless" (core: ^Core, fd: c.int, addr: u64) -> bool {
 }
 
 // Loads a file only for its binary information, or uses all open files.
-@(export)
 rz_open_binary_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	current_fd := io.rz_io_fd_get_current(core.io)
 	defer io.rz_io_use_fd(core.io, current_fd)
@@ -167,7 +158,7 @@ rz_open_binary_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 			util.rz_log(#procedure, #file, #line, .Error, nil, "Could not load the binary of %s\n", argv[1])
 		}
 		io.rz_io_desc_close(descriptor)
-		return data_status(is_loaded)
+		return status_of(is_loaded)
 	}
 	files := util.rz_id_storage_list(core.io.files)
 	if files == nil {
@@ -259,7 +250,6 @@ print_versions :: proc "contextless" (core: ^Core, versions: ^util.List) {
 }
 
 // Selects one of the versions in a fat binary, or lists all.
-@(export)
 rz_open_binary_select_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if core.bin == nil {
 		return .Error
@@ -294,9 +284,8 @@ rz_open_binary_select_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 }
 
 // Loads the binary of the current file again at another address.
-@(export)
 rz_open_binary_reload_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	addr := data_number(core, argv[1])
+	addr := evaluate(core, argv[1])
 	defer rz_core_block_read(core)
 	core_file := rz_core_file_cur(core)
 	if core_file == nil {

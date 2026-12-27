@@ -27,7 +27,6 @@ function_at_seek :: proc "contextless" (core: ^Core) -> ^arch.Analysis_Function 
 	return function
 }
 
-@(export)
 rz_flag_local_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	function := function_at_seek(core)
 	if function == nil {
@@ -37,7 +36,6 @@ rz_flag_local_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_flag_local_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	function := function_at_seek(core)
 	if function == nil {
@@ -87,7 +85,6 @@ print_labels :: proc "contextless" (core: ^Core, function: ^arch.Analysis_Functi
 	util.ht_up_foreach(function.labels, print_label, &printer)
 }
 
-@(export)
 rz_flag_local_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -104,7 +101,6 @@ rz_flag_local_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_flag_local_list_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

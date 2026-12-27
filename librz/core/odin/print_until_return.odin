@@ -179,14 +179,13 @@ rz_core_disasm_until_ret :: proc "c" (
 	return true
 }
 
-@(export)
 rz_print_instr_until_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	limit := number_argument(core, argc, argv, 1, DEFAULT_LIMIT)
+	limit := evaluate_argument(core, argc, argv, 1, DEFAULT_LIMIT)
 	if limit > u64(max(c.int)) {
 		util.rz_log(
 			#procedure,
@@ -286,14 +285,13 @@ print_chain_word :: proc "contextless" (
 }
 
 // Shows the words of the block as a chain of addresses, each with the code there.
-@(export)
 rz_cmd_disassemble_ropchain_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	limit := number_argument(core, argc, argv, 1, DEFAULT_LIMIT)
+	limit := evaluate_argument(core, argc, argv, 1, DEFAULT_LIMIT)
 	if limit > DEFAULT_LIMIT {
 		util.rz_log(
 			#procedure,

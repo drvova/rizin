@@ -164,7 +164,6 @@ print_names :: proc "contextless" (console: ^cons.Cons, list: ^util.List) {
 	}
 }
 
-@(export)
 rz_analysis_function_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -198,7 +197,6 @@ rz_analysis_function_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_list_in_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -215,7 +213,6 @@ rz_analysis_function_list_in_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_count_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -225,7 +222,6 @@ rz_analysis_function_count_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_size_sum_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -280,7 +276,6 @@ print_calls :: proc "contextless" (
 }
 
 // Prints the functions which call others, with one call for each destination.
-@(export)
 rz_analysis_function_list_calls_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -315,7 +310,6 @@ free_info :: proc "c" (info: rawptr) {
 }
 
 // Draws where the functions are.
-@(export)
 rz_analysis_function_list_ascii_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

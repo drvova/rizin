@@ -49,7 +49,6 @@ print_structure :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_asn1_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -64,7 +63,6 @@ rz_cmd_print_asn1_handler :: proc "c" (
 	return print_owned_text(core, util.rz_asn1_to_string(object))
 }
 
-@(export)
 rz_cmd_print_asn1_structure_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -79,7 +77,6 @@ rz_cmd_print_asn1_structure_handler :: proc "c" (
 	return print_structure(core, util.rz_asn1_to_structure(object, state.mode == .Quiet), "ASN1", state)
 }
 
-@(export)
 rz_cmd_print_pkcs7_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -94,7 +91,6 @@ rz_cmd_print_pkcs7_handler :: proc "c" (
 	return print_structure(core, util.rz_pkcs7_cms_to_structure(message), "CMS", state)
 }
 
-@(export)
 rz_cmd_print_x509_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -109,7 +105,6 @@ rz_cmd_print_x509_handler :: proc "c" (
 	return print_structure(core, util.rz_x509_certificate_to_structure(certificate), "x509", state)
 }
 
-@(export)
 rz_cmd_print_pkcs8_pkey_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -124,17 +119,14 @@ rz_cmd_print_pkcs8_pkey_handler :: proc "c" (
 	return print_structure(core, util.rz_pkcs8_private_key_info_to_structure(key), "PrivateKeyInfo", state)
 }
 
-@(export)
 rz_cmd_print_protobuf_standard_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_decoded(core, util.rz_protobuf_decode(core.block, u64(core.blocksize), false))
 }
 
-@(export)
 rz_cmd_print_protobuf_verbose_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_decoded(core, util.rz_protobuf_decode(core.block, u64(core.blocksize), true))
 }
 
-@(export)
 rz_cmd_print_axml_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_decoded(core, util.rz_axml_decode(core.block, u64(core.blocksize)))
 }

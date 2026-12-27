@@ -106,7 +106,7 @@ print_esil :: proc "contextless" (core: ^Core, data: []u8, limit: int) {
 		if util.str_is_empty(esil) {
 			continue
 		}
-		if prints_colors(core) {
+		if is_colored(core) {
 			cons.rz_cons_printf(
 				core.cons,
 				"%s0x%llx" + util.COLOR_RESET_ALL + " %s\n",
@@ -382,7 +382,7 @@ print_instructions :: proc "contextless" (core: ^Core, data: []u8, limit: int) {
 	if !rz_core_analysis_bytes(core, core.offset, raw_data(data), u64(len(data)), u64(limit), &iterator) {
 		return
 	}
-	printer := Field_Printer{core.cons, core.cons.current.pal.label if prints_colors(core) else nil}
+	printer := Field_Printer{core.cons, core.cons.current.pal.label if is_colored(core) else nil}
 	for item := (^Decoded_Bytes)(util.rz_iterator_next(&iterator));
 	    item != nil;
 	    item = (^Decoded_Bytes)(util.rz_iterator_next(&iterator)) {
@@ -392,7 +392,6 @@ print_instructions :: proc "contextless" (core: ^Core, data: []u8, limit: int) {
 }
 
 // Decodes the text of argv[1] and prints its instructions.
-@(export)
 rz_analyze_bytes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -429,7 +428,6 @@ current_block :: proc "contextless" (core: ^Core) -> []u8 {
 	return core.block[:core.blocksize]
 }
 
-@(export)
 rz_analyze_n_bytes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -440,19 +438,16 @@ rz_analyze_n_bytes_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_n_bytes_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	print_esil(core, current_block(core), 0)
 	return .Ok
 }
 
-@(export)
 rz_analyze_n_bytes_desc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	print_descriptions(core, current_block(core), 0)
 	return .Ok
 }
 
-@(export)
 rz_analyze_n_bytes_size_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	print_total_size(core, current_block(core), 0)
 	return .Ok
@@ -486,7 +481,6 @@ restore_block :: proc "contextless" (core: ^Core, size: u32) {
 	}
 }
 
-@(export)
 rz_analyze_n_ins_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -504,7 +498,6 @@ rz_analyze_n_ins_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_n_ins_size_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	size := core.blocksize
 	count, ok := instruction_count(core, argc, argv)
@@ -517,7 +510,6 @@ rz_analyze_n_ins_size_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_analyze_n_ins_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	size := core.blocksize
 	count, ok := instruction_count(core, argc, argv)
@@ -545,7 +537,6 @@ rz_core_analysis_bytes_il :: proc "c" (core: ^Core, length, count: u64, pretty, 
 	util.rz_iterator_fini(&iterator)
 }
 
-@(export)
 rz_analyze_n_ins_il_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	count, ok := instruction_count(core, argc, argv)
 	if !ok {
@@ -555,7 +546,6 @@ rz_analyze_n_ins_il_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_analyze_n_ins_il_pretty_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	count, ok := instruction_count(core, argc, argv)
 	if !ok {
@@ -565,7 +555,6 @@ rz_analyze_n_ins_il_pretty_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 	return .Ok
 }
 
-@(export)
 rz_analyze_opcode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc < 2 {
 		block := current_block(core)
@@ -583,7 +572,6 @@ rz_analyze_opcode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_display_opcode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_asm_describe_iterate(core.rasm, proc "c" (user: rawptr, pair: ^util.SdbKv) -> c.bool {
 			core := (^Core)(user)
@@ -593,7 +581,6 @@ rz_display_opcode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_analyze_cycles_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	total := i32(util.rz_num_get(core.num, argv[1])) if argc > 1 else 0
 	if total < 0 {
@@ -630,7 +617,6 @@ rz_analyze_cycles_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 }
 
 // Prints the name for a number or the number for a name.
-@(export)
 rz_convert_mne_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !util.rz_str_isnumber(argv[1]) {
 		id := arch.rz_asm_mnemonics_byname(core.rasm, argv[1])
@@ -660,7 +646,6 @@ rz_convert_mne_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 @(private = "file")
 MNEMONIC_WIDTH :: 16
 
-@(export)
 rz_list_mne_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	list := arch.rz_asm_mnemonics(core.rasm, -1, false)
 	if list == nil {
@@ -687,7 +672,6 @@ rz_list_mne_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> 
 	return .Ok
 }
 
-@(export)
 rz_list_plugins_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -697,7 +681,6 @@ rz_list_plugins_handler :: proc "c" (
 	return rz_core_asm_plugins_print(core, state, nil)
 }
 
-@(export)
 rz_list_cpu_details_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return rz_core_cpu_descs_print(core, argv[1])
 }
@@ -734,7 +717,6 @@ print_analysis_name :: proc "contextless" (core: ^Core, state: ^Command_Output) 
 }
 
 // Prints or changes the name of what the instruction at the current address refers to.
-@(export)
 rz_analyse_name_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

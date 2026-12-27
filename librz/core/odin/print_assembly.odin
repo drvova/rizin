@@ -35,7 +35,6 @@ print_translation :: proc "contextless" (core: ^Core, digits: cstring, translate
 	return print_owned_text(core, translate(core, bytes, length))
 }
 
-@(export)
 rz_hex_of_assembly_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -45,7 +44,6 @@ rz_hex_of_assembly_handler :: proc "c" (
 	return print_owned_line(core, rz_core_hex_of_assembly(core, argv[1]))
 }
 
-@(export)
 rz_esil_of_assembly_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -55,7 +53,6 @@ rz_esil_of_assembly_handler :: proc "c" (
 	return print_owned_text(core, rz_core_esil_of_assembly(core, argv[1]))
 }
 
-@(export)
 rz_assembly_of_hex_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -65,7 +62,6 @@ rz_assembly_of_hex_handler :: proc "c" (
 	return print_translation(core, argv[1], rz_core_assembly_of_hex)
 }
 
-@(export)
 rz_assembly_of_hex_alias_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -75,7 +71,6 @@ rz_assembly_of_hex_alias_handler :: proc "c" (
 	return print_translation(core, argv[1], rz_core_assembly_of_hex)
 }
 
-@(export)
 rz_esil_of_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return print_translation(core, argv[1], rz_core_esil_of_hex)
 }

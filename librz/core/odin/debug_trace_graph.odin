@@ -143,7 +143,6 @@ show_traced_calls :: proc "contextless" (core: ^Core, is_interactive: bool) -> C
 }
 
 // dtg
-@(export)
 rz_cmd_debug_trace_graph_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -154,7 +153,6 @@ rz_cmd_debug_trace_graph_handler :: proc "c" (
 }
 
 // dtgi
-@(export)
 rz_cmd_debug_trace_interactive_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return show_traced_calls(core, true)
 }

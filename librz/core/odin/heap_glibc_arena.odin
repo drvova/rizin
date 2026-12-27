@@ -435,7 +435,7 @@ log_warning :: proc "contextless" (message: cstring) {
 	util.rz_log(#procedure, #file, #line, .Warn, nil, "%s", message)
 }
 
-heap_log_error :: proc "contextless" (message: cstring) {
+log_error_message :: proc "contextless" (message: cstring) {
 	util.rz_log(#procedure, #file, #line, .Error, nil, "%s", message)
 }
 
@@ -460,7 +460,7 @@ rz_heap_resolve_main_arena :: proc "c" (core: ^Core, m_arena: ^u64) -> c.bool {
 	}
 	heap, has_heap := glibc_find_heap(core)
 	if !has_heap {
-		heap_log_error("core: no heap section\n")
+		log_error_message("core: no heap section\n")
 		return false
 	}
 	if data.has_symbol {

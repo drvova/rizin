@@ -43,7 +43,6 @@ set_description_columns :: proc "contextless" (state: ^Command_Output) {
 
 // Describes the address by a flag at it, or without strict_offset also by the closest one before it.
 // Returns nil without such a flag. The caller owns the result.
-@(export)
 rz_core_flag_describe_str :: proc "c" (core: ^Core, addr: u64, strict_offset: c.bool) -> cstring {
 	if !util.precondition(core != nil) {
 		return nil
@@ -97,7 +96,6 @@ rz_core_flag_describe :: proc "c" (core: ^Core, addr: u64, strict_offset: c.bool
 	}
 }
 
-@(export)
 rz_flag_describe_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -137,7 +135,6 @@ print_flag_at :: proc "contextless" (core: ^Core, item: ^flag.Flag_Item, state: 
 	}
 }
 
-@(export)
 rz_flag_describe_at_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -165,7 +162,6 @@ compare_flag_offsets :: proc "c" (first, second, user: rawptr) -> c.int {
 	return c.int(left > right) - c.int(left < right)
 }
 
-@(export)
 rz_flag_describe_closest_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	items := flag.rz_flag_all_list(core.flags, true)
 	if items == nil {

@@ -9,17 +9,14 @@ import "core:c"
 import config "rz:config/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_plugins_load_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(util.rz_lib_open(core.lib, util.rz_str_trim_head_ro(argv[1]))))
+	return status_of(bool(util.rz_lib_open(core.lib, util.rz_str_trim_head_ro(argv[1]))))
 }
 
-@(export)
 rz_plugins_unload_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(util.rz_lib_close(core.lib, util.rz_str_trim_head_ro(argv[1]))))
+	return status_of(bool(util.rz_lib_close(core.lib, util.rz_str_trim_head_ro(argv[1]))))
 }
 
-@(export)
 rz_plugins_lang_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -29,7 +26,6 @@ rz_plugins_lang_print_handler :: proc "c" (
 	return rz_core_lang_plugins_print(core.lang, state, core.cons)
 }
 
-@(export)
 rz_plugins_asm_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -39,7 +35,6 @@ rz_plugins_asm_print_handler :: proc "c" (
 	return rz_core_asm_plugins_print(core, state, data_argument(argc, argv, 1))
 }
 
-@(export)
 rz_plugins_asm_cpu_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -49,7 +44,6 @@ rz_plugins_asm_cpu_print_handler :: proc "c" (
 	return rz_core_asm_cpu_plugin_print(core, state, argv[1])
 }
 
-@(export)
 rz_plugins_core_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -59,7 +53,6 @@ rz_plugins_core_print_handler :: proc "c" (
 	return rz_core_core_plugins_print(core, state)
 }
 
-@(export)
 rz_plugins_crypto_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -69,7 +62,6 @@ rz_plugins_crypto_print_handler :: proc "c" (
 	return rz_core_crypto_plugins_print(core.crypto, state, core.cons)
 }
 
-@(export)
 rz_plugins_debug_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -77,12 +69,11 @@ rz_plugins_debug_print_handler :: proc "c" (
 	state: ^Command_Output,
 ) -> Command_Status {
 	if argc > 1 {
-		return data_status(config.rz_config_set(core.config, "dbg.backend", argv[1]) != nil)
+		return status_of(config.rz_config_set(core.config, "dbg.backend", argv[1]) != nil)
 	}
 	return rz_core_debug_plugins_print(core, state)
 }
 
-@(export)
 rz_plugins_hash_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -92,7 +83,6 @@ rz_plugins_hash_print_handler :: proc "c" (
 	return rz_core_hash_plugins_print(core.hash, state, core.cons)
 }
 
-@(export)
 rz_plugins_bin_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -102,7 +92,6 @@ rz_plugins_bin_print_handler :: proc "c" (
 	return rz_core_bin_plugins_print(core.bin, state, core.cons)
 }
 
-@(export)
 rz_plugins_io_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -119,7 +108,6 @@ rz_plugins_io_print_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_plugins_parser_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -130,7 +118,6 @@ rz_plugins_parser_print_handler :: proc "c" (
 }
 
 // The same as iDl.
-@(export)
 rz_plugins_demanglers_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

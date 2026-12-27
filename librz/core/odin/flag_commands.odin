@@ -75,7 +75,6 @@ add_flag :: proc "contextless" (core: ^Core, arguments: []cstring, size: u64) ->
 	return .Ok
 }
 
-@(export)
 rz_flag_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	// The expression is evaluated first, because it can move a flag with an alias to the seek
 	size := flag_size(core, argv[:argc])
@@ -97,12 +96,10 @@ rz_flag_add_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> 
 	return .Error
 }
 
-@(export)
 rz_flag_append_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return add_flag(core, argv[:argc], flag_size(core, argv[:argc]))
 }
 
-@(export)
 rz_flag_relocate_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	mask := util.rz_num_math_ut64(core.num, argv[3]) if argc > 3 else 0xffff
 	from := util.rz_num_math_ut64(core.num, argv[1])
@@ -112,7 +109,6 @@ rz_flag_relocate_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_flag_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc < 2 {
 		return .Ok if flag.rz_flag_unset_all_off(core.flags, core.offset) else .Error
@@ -120,13 +116,11 @@ rz_flag_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok if flag.rz_flag_unset_glob(core.flags, argv[1]) >= 0 else .Error
 }
 
-@(export)
 rz_flag_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	flag.rz_flag_unset_all(core.flags)
 	return .Ok
 }
 
-@(export)
 rz_flag_alias_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := flag.rz_flag_get(core.flags, argv[1])
 	if item == nil {
@@ -140,7 +134,6 @@ rz_flag_alias_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 	return .Ok
 }
 
-@(export)
 rz_flag_exists_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := flag.rz_flag_get(core.flags, argv[1])
 	if item == nil {
@@ -178,7 +171,6 @@ find_next_flag :: proc "c" (item: ^flag.Flag_Item, user: rawptr) -> c.bool {
 	return true
 }
 
-@(export)
 rz_flag_distance_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	glob: cstring
 	if argc > 1 {
@@ -194,13 +186,11 @@ rz_flag_distance_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_flag_move_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	address := util.rz_num_math_ut64(core.num, argv[1])
 	return .Ok if flag.rz_flag_move(core.flags, core.offset, address) else .Error
 }
 
-@(export)
 rz_flag_length_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := flag.rz_flag_get_i(core.flags, core.offset)
 	if item == nil {
@@ -223,7 +213,6 @@ rz_flag_length_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_flag_realname_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item :=
 		flag.rz_flag_get(core.flags, argv[1]) if argc > 1 else flag.rz_flag_get_i(core.flags, core.offset)
@@ -271,7 +260,6 @@ print_flag_bar :: proc "c" (item: ^flag.Flag_Item, user: rawptr) -> c.bool {
 	return true
 }
 
-@(export)
 rz_flag_list_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	columns := cons.rz_cons_get_size(core.cons, nil)
 	bars := Flag_Bars {
@@ -283,7 +271,6 @@ rz_flag_list_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_flag_color_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := flag.rz_flag_get(core.flags, argv[1])
 	if item == nil {
@@ -297,7 +284,6 @@ rz_flag_color_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 	return .Ok
 }
 
-@(export)
 rz_flag_comment_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	item := flag.rz_flag_get(core.flags, argv[1])
 	if argc > 2 {
@@ -347,7 +333,6 @@ rename_to_ordinal :: proc "c" (item: ^flag.Flag_Item, user: rawptr) -> c.bool {
 	return true
 }
 
-@(export)
 rz_flag_ordinals_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	glob := string(argv[1])
 	names := Ordinal_Names {
@@ -364,7 +349,6 @@ rz_flag_ordinals_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_flag_rename_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	FUNCTION_PREFIX :: "fcn."
 	item := flag.rz_flag_get(core.flags, argv[1])
@@ -382,7 +366,6 @@ rz_flag_rename_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_flag_hexdump_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	address := util.rz_num_math_ut64(core.num, argv[1])
 	item := flag.rz_flag_get_i(core.flags, address)
@@ -397,7 +380,6 @@ rz_flag_hexdump_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_flag_range_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -409,7 +391,6 @@ rz_flag_range_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_flag_list_at_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -420,7 +401,6 @@ rz_flag_list_at_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_flag_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

@@ -48,7 +48,6 @@ create_esil :: proc "contextless" (core: ^Core) {
 	arch.rz_analysis_set_esil(core.analysis, esil)
 }
 
-@(export)
 rz_core_analysis_esil_init :: proc "c" (core: ^Core) {
 	if arch.rz_analysis_get_esil(core.analysis) == nil {
 		create_esil(core)
@@ -226,7 +225,6 @@ rz_core_analysis_esil_init_mem :: proc "c" (core: ^Core, name: cstring, addr: u6
 }
 
 // Fills the stack again, or creates it if there is none.
-@(export)
 rz_core_analysis_esil_init_mem_p :: proc "c" (core: ^Core) {
 	rz_core_analysis_esil_init(core)
 	item := flag.rz_flag_get(core.flags, STACK_FLAG)
@@ -310,7 +308,6 @@ rz_core_analysis_il_reinit :: proc "c" (core: ^Core) {
 
 // Emulates up to count instructions from addr (the program counter for max(u64)), but stops at
 // until_addr. Calls are skipped and the stack pointer is restored.
-@(export)
 rz_core_analysis_esil_emulate :: proc "c" (core: ^Core, addr, until_addr: u64, count: c.int) {
 	reg := arch.rz_analysis_get_reg(core.analysis)
 	esil := arch.rz_analysis_get_esil(core.analysis)
@@ -396,7 +393,6 @@ rz_core_analysis_esil_emulate :: proc "c" (core: ^Core, addr, until_addr: u64, c
 	util.free(buffer)
 }
 
-@(export)
 rz_core_analysis_esil_emulate_bb :: proc "c" (core: ^Core) {
 	block := arch.rz_analysis_find_most_relevant_block_in(core.analysis, core.offset)
 	if block == nil {

@@ -24,7 +24,6 @@ start_task :: proc "contextless" (core: ^Core, command: cstring, is_transient: b
 	return .Ok
 }
 
-@(export)
 rz_tasks_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	switch argc {
 	case 1:
@@ -36,12 +35,10 @@ rz_tasks_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: 
 	return .Error
 }
 
-@(export)
 rz_tasks_transient_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return start_task(core, argv[1], true)
 }
 
-@(export)
 rz_tasks_output_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id := task_id(core, argv[1])
 	if id == 0 {
@@ -59,7 +56,6 @@ rz_tasks_output_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_tasks_break_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id := task_id(core, argv[1])
 	if id == 0 || !rz_core_task_is_cmd(core, id) {
@@ -69,23 +65,20 @@ rz_tasks_break_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_tasks_delete_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id := task_id(core, argv[1])
 	if !rz_core_task_is_cmd(core, id) {
 		return .Error
 	}
-	return status_from_success(rz_core_task_del(&core.tasks, id) != 0)
+	return status_of(rz_core_task_del(&core.tasks, id) != 0)
 }
 
-@(export)
 rz_tasks_delete_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_task_del_all_done(core)
 	return .Ok
 }
 
 // Waits for one task, or for all of them.
-@(export)
 rz_tasks_wait_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id: c.int
 	if argc == 2 {

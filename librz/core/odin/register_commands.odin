@@ -321,7 +321,6 @@ show_registers :: proc "contextless" (
 }
 
 // Shows registers unless an argument is an assignment.
-@(export)
 rz_regs_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -355,7 +354,6 @@ rz_regs_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_regs_columns_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -473,7 +471,6 @@ show_references :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_regs_references_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -492,7 +489,6 @@ rz_regs_references_handler :: proc "c" (
 	return show_references(core, reg, sync, items, mode)
 }
 
-@(export)
 rz_regs_args_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -562,7 +558,6 @@ print_value_group :: proc "contextless" (core: ^Core, first: ^util.List_Node, us
 
 // Shows each value once with the names of all registers that have it. Registers of a size which
 // the architecture does not have are left out.
-@(export)
 rz_regs_show_valgroup :: proc "c" (core: ^Core, reg: ^regs.Reg, sync: Register_Sync, items: ^util.List) {
 	values := util.rz_list_newf(free_named_value)
 	if values == nil {
@@ -587,7 +582,6 @@ rz_regs_show_valgroup :: proc "c" (core: ^Core, reg: ^regs.Reg, sync: Register_S
 	}
 }
 
-@(export)
 rz_regs_valgroup_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -607,7 +601,6 @@ rz_regs_valgroup_handler :: proc "c" (
 }
 
 // Prints commands which set flags to the values of the registers, or which remove them.
-@(export)
 rz_reg_flags_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -649,7 +642,6 @@ rz_reg_flags_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_regs_diff_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -666,7 +658,6 @@ rz_regs_diff_handler :: proc "c" (
 
 // Shows the values before the last step. They are not read from the program, which would overwrite
 // them.
-@(export)
 rz_regs_prev_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,

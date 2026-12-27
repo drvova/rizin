@@ -102,7 +102,6 @@ print_string_of_block :: proc "contextless" (
 	return print_string(core, &options, mode)
 }
 
-@(export)
 rz_print_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	end := String_End.Block
 	if argv[2] == "null" {
@@ -115,7 +114,6 @@ rz_print_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring,
 
 // A libc++ string has three words. The lowest bit of the first byte tells whether the last word
 // is the address of the text, otherwise the text follows after that byte.
-@(export)
 rz_print_string_as_libcpp_string_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -188,7 +186,6 @@ add_detected_string :: proc "contextless" (core: ^Core, detected: ^util.Detected
 	util.pj_end(pj)
 }
 
-@(export)
 rz_print_strings_current_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -219,7 +216,6 @@ rz_print_strings_current_block_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_print_first_string_current_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -259,7 +255,6 @@ pascal_length_size :: proc "contextless" (bits: cstring) -> u32 {
 	return 8
 }
 
-@(export)
 rz_print_pascal_string_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -300,7 +295,6 @@ rz_print_pascal_string_handler :: proc "c" (
 	return print_string(core, &options, mode)
 }
 
-@(export)
 rz_print_string_wrap_width_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -330,7 +324,6 @@ rz_print_string_wrap_width_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_print_string_escaped_newlines_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -347,7 +340,6 @@ rz_print_string_escaped_newlines_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_print_string_c_cpp_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -357,27 +349,22 @@ rz_print_string_c_cpp_handler :: proc "c" (
 	return print_owned_line(core, rz_core_print_string_c_cpp(core))
 }
 
-@(export)
 rz_print_utf8_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return print_string_of_block(core, .Utf8, .Nil, mode)
 }
 
-@(export)
 rz_print_utf16le_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return print_string_of_block(core, .Utf16_LE, .Nil, mode)
 }
 
-@(export)
 rz_print_utf32le_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return print_string_of_block(core, .Utf32_LE, .Nil, mode)
 }
 
-@(export)
 rz_print_utf16be_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return print_string_of_block(core, .Utf16_BE, .Nil, mode)
 }
 
-@(export)
 rz_print_utf32be_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return print_string_of_block(core, .Utf32_BE, .Nil, mode)
 }

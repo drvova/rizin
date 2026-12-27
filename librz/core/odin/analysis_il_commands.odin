@@ -10,7 +10,6 @@ import arch "rz:arch/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_il_vm_initialize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_analysis_il_reinit(core)
 	return .Ok
@@ -22,13 +21,11 @@ step_count :: proc "contextless" (argc: c.int, argv: [^]cstring) -> u64 {
 	return 1 if argc == 1 else util.rz_num_math_ut64(nil, argv[1])
 }
 
-@(export)
 rz_il_vm_step_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	count := step_count(argc, argv)
 	return status_of(count == 0 || bool(rz_core_il_step(core, count)))
 }
 
-@(export)
 rz_il_vm_step_with_events_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -56,12 +53,10 @@ rz_il_vm_step_with_events_handler :: proc "c" (
 	return status_of(ok)
 }
 
-@(export)
 rz_il_vm_step_until_addr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_il_step_until(core, evaluate(core, argv[1])))
 }
 
-@(export)
 rz_il_vm_step_until_addr_with_events_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -71,7 +66,6 @@ rz_il_vm_step_until_addr_with_events_handler :: proc "c" (
 }
 
 // Prints all variables or one, or sets one.
-@(export)
 rz_il_vm_status_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

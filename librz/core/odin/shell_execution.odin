@@ -64,7 +64,6 @@ seek_to_next_block :: proc "contextless" (core: ^Core, is_forward: bool) {
 
 // Runs the last command again: `pd` and others which print continue at the next address. Returns
 // whether it succeeded.
-@(export)
 rz_core_cmd_lastcmd_repeat :: proc "c" (core: ^Core, is_forward: c.bool) -> c.bool {
 	if core.lastcmd == nil || core.cons.current.cmd_depth < 1 {
 		return false

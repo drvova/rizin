@@ -45,7 +45,7 @@ create_canvas :: proc "contextless" (core: ^Core, columns, rows: c.int) -> ^cons
 screen_size :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> (columns, rows: c.int) {
 	height: c.int
 	columns = cons.rz_cons_get_size(core.cons, &height)
-	rows = c.int(number_argument(core, argc, argv, 1, 0))
+	rows = c.int(evaluate_argument(core, argc, argv, 1, 0))
 	if rows <= 0 {
 		rows = max(height - 2, 1)
 	}
@@ -59,7 +59,6 @@ line_count :: proc "contextless" (text: cstring) -> c.int {
 	return c.int(list_length(lines))
 }
 
-@(export)
 rz_print_columns_disassembly_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	width, rows := screen_size(core, argc, argv)
 	column_width := c.int(f64(c.int(config.rz_config_get_i(core.config, "hex.cols"))) * 2.5)
@@ -141,7 +140,6 @@ print_registers :: proc "contextless" (core: ^Core) {
 }
 
 // The registers and the backtrace next to the stack and the disassembly
-@(export)
 rz_print_columns_debug_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !config.rz_config_get_b(core.config, "cfg.debug") {
 		report_error("Command works only in debug mode\n")
@@ -250,22 +248,18 @@ print_hexdump_columns :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_print_columns_hex_annotated_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_hexdump_columns(core, argc, argv, "pxa", has_header = true)
 }
 
-@(export)
 rz_print_columns_hex_op_colored_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_hexdump_columns(core, argc, argv, "pxAl", bytes_per_cell = 12)
 }
 
-@(export)
 rz_print_columns_hex_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_hexdump_columns(core, argc, argv, "px", has_header = true)
 }
 
-@(export)
 rz_print_columns_hex_words_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_hexdump_columns(core, argc, argv, "pxw")
 }

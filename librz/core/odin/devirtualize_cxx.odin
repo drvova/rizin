@@ -509,7 +509,6 @@ devirtualize_book :: proc "contextless" (core: ^Core, book: ^Variable_Book) {
 
 // Annotates the virtual calls of the function at the current offset, and adds virtual
 // references to their targets. The variables with objects get the types of their classes.
-@(export)
 rz_core_analysis_devirtualize_cxx_methods :: proc "c" (core: ^Core) {
 	if core == nil {
 		return
@@ -555,7 +554,6 @@ virtual_xrefs_to :: proc "contextless" (core: ^Core, function: cstring) -> ^util
 
 // Prints the disassembly of the calls of a virtual function, at which the
 // offset is changed. Returns false if there are none.
-@(export)
 rz_core_analysis_virtual_xrefs_print :: proc "c" (core: ^Core, vfunc: cstring) -> c.bool {
 	print_call :: proc "c" (user: rawptr, addr: u64, _: rawptr) -> c.bool {
 		core := (^Core)(user)
@@ -580,7 +578,6 @@ rz_core_analysis_virtual_xrefs_print :: proc "c" (core: ^Core, vfunc: cstring) -
 }
 
 // Adds a row for each call of a virtual function. Returns false if there are none.
-@(export)
 rz_core_analysis_virtual_xrefs_print_table :: proc "c" (core: ^Core, vfunc: cstring, table: ^util.Table) -> c.bool {
 	add_row :: proc "c" (user: rawptr, addr: u64, _: rawptr) -> c.bool {
 		util.rz_table_add_rowf((^util.Table)(user), "X", addr)
@@ -598,7 +595,6 @@ rz_core_analysis_virtual_xrefs_print_table :: proc "c" (core: ^Core, vfunc: cstr
 }
 
 // Adds an array of the calls of a virtual function. Returns false if there are none.
-@(export)
 rz_core_analysis_virtual_xrefs_print_json :: proc "c" (core: ^Core, vfunc: cstring, pj: ^util.Pj) -> c.bool {
 	add_object :: proc "c" (user: rawptr, addr: u64, _: rawptr) -> c.bool {
 		pj := (^util.Pj)(user)

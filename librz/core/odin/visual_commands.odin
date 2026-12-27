@@ -69,7 +69,6 @@ visual_status :: proc "contextless" (core: ^Core, input: cstring) -> Command_Sta
 	return Command_Status(rz_core_visual(core, input))
 }
 
-@(export)
 rz_interactive_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if core.http_up != 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core->http_up=false.\n")
@@ -83,12 +82,10 @@ rz_interactive_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_interactive_visual_disas_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return visual_status(core, "p")
 }
 
-@(export)
 rz_interactive_visual_management_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -97,28 +94,23 @@ rz_interactive_visual_management_handler :: proc "c" (
 	return visual_status(core, "v")
 }
 
-@(export)
 rz_interactive_visual_emu_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return visual_status(core, "pp")
 }
 
-@(export)
 rz_interactive_visual_config_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return visual_status(core, "e")
 }
 
-@(export)
 rz_interactive_visual_graph_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return visual_status(core, "V")
 }
 
-@(export)
 rz_interactive_visual_help_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_cmd_help(core, rz_core_visual_get_short_help())
 	return .Ok
 }
 
-@(export)
 rz_interactive_visual_help_detail_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -130,7 +122,6 @@ rz_interactive_visual_help_detail_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_interactive_panel_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if core.vmode {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core->vmode == false.\n")
@@ -147,7 +138,6 @@ rz_interactive_panel_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 	return .Ok
 }
 
-@(export)
 rz_interactive_panel_load_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	visual := (^Visual_State)(core.visual)
 	if visual != nil && visual.panels_root != nil && visual.panels_root.active_tab != nil {
@@ -158,7 +148,6 @@ rz_interactive_panel_load_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 	return .Ok
 }
 
-@(export)
 rz_interactive_panel_store_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_save_panels_layout(core, argv[1])
 	if !util.precondition(core.config != nil) {

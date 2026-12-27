@@ -25,12 +25,10 @@ print_function_il :: proc "contextless" (core: ^Core, is_enriched: bool) -> Comm
 	return .Ok
 }
 
-@(export)
 rz_print_function_rzil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_function_il(core, false)
 }
 
-@(export)
 rz_print_function_rzil_enriched_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !config.rz_config_get_b(core.config, "scr.utf8") {
 		report_error("Config variable 'scr.utf8' is not set\n")

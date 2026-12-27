@@ -31,17 +31,14 @@ print_raw :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring, sto
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_raw_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_raw(core, argc, argv, false)
 }
 
-@(export)
 rz_cmd_print_raw_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_raw(core, argc, argv, true)
 }
 
-@(export)
 rz_cmd_print_raw_colors_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	length := c.int(length_argument(core, argc, argv))
 	if length < 0 {
@@ -74,17 +71,14 @@ print_inflated :: proc "contextless" (core: ^Core, shows_sizes: bool) -> Command
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_raw_gunzip_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_inflated(core, false)
 }
 
-@(export)
 rz_cmd_print_raw_gunzip_verbose_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_inflated(core, true)
 }
 
-@(export)
 rz_print_current_block_json_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !util.precondition(core != nil) {
 		return .Error

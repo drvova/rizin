@@ -154,7 +154,6 @@ print_error :: proc "contextless" (core: ^Core, message: cstring) {
 	heap_print(core, heap_palette(core).invalid, message)
 }
 
-@(export)
 rz_cmd_arena_print_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	layout := glibc_target_layout(core)
 	main_arena: u64
@@ -286,7 +285,6 @@ print_chunks :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_heap_chunks_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -297,7 +295,6 @@ rz_cmd_heap_chunks_print_handler :: proc "c" (
 	return print_chunks(core, argv[:argc], state.mode, json)
 }
 
-@(export)
 rz_cmd_heap_chunks_graph_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	// This mode stands for the graph
 	state: Command_Output
@@ -310,7 +307,6 @@ rz_cmd_heap_chunks_graph_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return status
 }
 
-@(export)
 rz_cmd_main_arena_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -320,7 +316,7 @@ rz_cmd_main_arena_print_handler :: proc "c" (
 	selected, result := select_by_argument(core, argv[:argc])
 	if result != .Ok {
 		if result == .Not_An_Arena {
-			heap_log_error("core: This address is not a valid arena\n")
+			log_error_message("core: This address is not a valid arena\n")
 		}
 		return .Error
 	}
@@ -332,7 +328,6 @@ rz_cmd_main_arena_print_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_heap_chunk_print_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	main_arena: u64
 	if !rz_heap_resolve_main_arena(core, &main_arena) {
@@ -343,7 +338,6 @@ rz_cmd_heap_chunk_print_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 	return .Ok
 }
 
-@(export)
 rz_cmd_heap_info_print_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	selected, result := select_by_argument(core, argv[:argc])
 	if result != .Ok {
@@ -363,7 +357,6 @@ rz_cmd_heap_info_print_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	return .Ok
 }
 
-@(export)
 rz_cmd_heap_tcache_print_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	selected, ok := start_selection(core)
 	if !ok {
@@ -377,7 +370,6 @@ rz_cmd_heap_tcache_print_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return .Ok
 }
 
-@(export)
 rz_cmd_heap_bins_list_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -388,7 +380,7 @@ rz_cmd_heap_bins_list_print_handler :: proc "c" (
 	defer util.free(rawptr(number))
 	if result != .Ok {
 		if result == .Not_An_Arena {
-			heap_log_error("core: This address is not part of the arenas\n")
+			log_error_message("core: This address is not part of the arenas\n")
 		}
 		return .Error
 	}
@@ -400,7 +392,6 @@ rz_cmd_heap_bins_list_print_handler :: proc "c" (
 	return .Ok if ok else .Error
 }
 
-@(export)
 rz_cmd_heap_fastbins_print_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	selected, number, result := select_by_bin(core, argv[:argc])
 	defer util.free(rawptr(number))
@@ -457,7 +448,6 @@ print_bins_of_type :: proc "contextless" (
 	}
 }
 
-@(export)
 rz_cmd_heap_arena_bins_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

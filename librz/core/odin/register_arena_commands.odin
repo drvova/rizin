@@ -63,7 +63,6 @@ print_arena :: proc "contextless" (
 	util.pj_end(json)
 }
 
-@(export)
 rz_reg_arenas_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -84,7 +83,6 @@ rz_reg_arenas_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_reg_arenas_push_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -99,7 +97,6 @@ rz_reg_arenas_push_handler :: proc "c" (
 	return .Ok if write_registers(core, sync, .Any) else .Error
 }
 
-@(export)
 rz_reg_arenas_pop_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -111,7 +108,6 @@ rz_reg_arenas_pop_handler :: proc "c" (
 	return .Ok if write_registers(core, sync, .Any) else .Error
 }
 
-@(export)
 rz_reg_arenas_swap_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -126,7 +122,6 @@ rz_reg_arenas_swap_handler :: proc "c" (
 	return .Ok if write_registers(core, sync, .Any) else .Error
 }
 
-@(export)
 rz_reg_arenas_zero_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -142,7 +137,6 @@ rz_reg_arenas_zero_handler :: proc "c" (
 	return .Ok if write_registers(core, sync, type) else .Error
 }
 
-@(export)
 rz_reg_arenas_hexdump_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -162,7 +156,6 @@ rz_reg_arenas_hexdump_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_reg_arenas_stack_size_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,
@@ -174,7 +167,6 @@ rz_reg_arenas_stack_size_handler :: proc "c" (
 }
 
 // Overwrites the start of the bytes of a type, the general purpose registers by default.
-@(export)
 rz_reg_arenas_write_hex_handler :: proc "c" (
 	core: ^Core,
 	reg: ^regs.Reg,

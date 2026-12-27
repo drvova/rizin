@@ -89,7 +89,6 @@ print_process_json :: proc "contextless" (dbg: ^debug.Debug, info: ^debug.Debug_
 }
 
 // di
-@(export)
 rz_debug_info_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -123,7 +122,6 @@ rz_debug_info_handler :: proc "c" (
 }
 
 // dp
-@(export)
 rz_cmd_debug_pid_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -131,22 +129,20 @@ rz_cmd_debug_pid_list_handler :: proc "c" (
 	state: ^Command_Output,
 ) -> Command_Status {
 	pid := int_argument_or(core, argc, argv, core.dbg.pid)
-	return debug_status(bool(rz_core_debug_pid_print(core.dbg, pid, state)))
+	return status_of(bool(rz_core_debug_pid_print(core.dbg, pid, state)))
 }
 
 // dpl
-@(export)
 rz_cmd_debug_pid_attachable_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	return debug_status(bool(rz_core_debug_pid_print(core.dbg, 0, state)))
+	return status_of(bool(rz_core_debug_pid_print(core.dbg, 0, state)))
 }
 
 // dpT
-@(export)
 rz_cmd_debug_thread_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -154,7 +150,7 @@ rz_cmd_debug_thread_list_handler :: proc "c" (
 	state: ^Command_Output,
 ) -> Command_Status {
 	pid := int_argument_or(core, argc, argv, core.dbg.pid)
-	return debug_status(bool(rz_core_debug_thread_print(core.dbg, pid, state)))
+	return status_of(bool(rz_core_debug_thread_print(core.dbg, pid, state)))
 }
 
 @(private = "file")
@@ -164,7 +160,6 @@ has_debug_session :: proc "contextless" (core: ^Core) -> bool {
 }
 
 // dpa
-@(export)
 rz_cmd_debug_pid_attach_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	pid := int_argument_or(core, argc, argv, 0)
 	if pid < 0 {
@@ -182,14 +177,12 @@ rz_cmd_debug_pid_attach_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 // dp-
-@(export)
 rz_cmd_debug_pid_detach_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	debug.rz_debug_detach(core.dbg, int_argument_or(core, argc, argv, core.dbg.pid))
 	return .Ok
 }
 
 // dpf
-@(export)
 rz_cmd_debug_pid_attach_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if core.file == nil || core.io == nil {
 		return .Error
@@ -200,7 +193,6 @@ rz_cmd_debug_pid_attach_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // dp=
-@(export)
 rz_cmd_debug_pid_select_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	pid := int_argument(core, argv[1])
 	debug.rz_debug_select(core.dbg, pid, core.dbg.tid)
@@ -209,7 +201,6 @@ rz_cmd_debug_pid_select_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 // dpt=
-@(export)
 rz_cmd_debug_pid_thread_select_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	debug.rz_debug_select(core.dbg, core.dbg.pid, int_argument(core, argv[1]))
 	return .Ok
@@ -226,7 +217,6 @@ has_forked_child :: proc "contextless" (core: ^Core) -> bool {
 }
 
 // dpc
-@(export)
 rz_cmd_debug_pid_select_forked_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_forked_child(core) {
 		return .Error
@@ -240,7 +230,6 @@ rz_cmd_debug_pid_select_forked_handler :: proc "c" (core: ^Core, argc: c.int, ar
 }
 
 // dpc*
-@(export)
 rz_cmd_debug_pid_display_forked_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_forked_child(core) {
 		return .Error
@@ -250,7 +239,6 @@ rz_cmd_debug_pid_display_forked_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dpe
-@(export)
 rz_cmd_debug_executable_path_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	path := util.rz_sys_pid_to_path(int_argument_or(core, argc, argv, core.dbg.pid))
 	if path == nil {
@@ -262,7 +250,6 @@ rz_cmd_debug_executable_path_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dpk
-@(export)
 rz_cmd_debug_pid_signal_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	pid := int_argument(core, argv[1])
 	signal := int_argument(core, argv[2]) if argc > 2 else 0
@@ -272,7 +259,6 @@ rz_cmd_debug_pid_signal_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 // dll
-@(export)
 rz_cmd_debug_handler_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -283,9 +269,8 @@ rz_cmd_debug_handler_list_handler :: proc "c" (
 }
 
 // dl
-@(export)
 rz_cmd_debug_handler_set_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return debug_status(config.rz_config_set(core.config, "dbg.backend", argv[1]) != nil)
+	return status_of(config.rz_config_set(core.config, "dbg.backend", argv[1]) != nil)
 }
 
 // Writes the text to the file of the profile, a new one if there is none.
@@ -326,7 +311,6 @@ check_directive :: proc "contextless" (directive: cstring) -> Directive_Validity
 }
 
 // dor
-@(export)
 rz_cmd_debug_process_profile_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	directives := util.rz_list_new()
 	defer util.rz_list_free(directives)
@@ -348,7 +332,6 @@ rz_cmd_debug_process_profile_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // doe
-@(export)
 rz_cmd_debug_process_profile_edit_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	text := rz_core_editor(core, nil, core.io.envprofile)
 	if text == nil {
@@ -361,16 +344,14 @@ rz_cmd_debug_process_profile_edit_handler :: proc "c" (core: ^Core, argc: c.int,
 }
 
 // doc
-@(export)
 rz_cmd_debug_process_close_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
 	}
-	return debug_status(bool(rz_core_debug_process_close(core)))
+	return status_of(bool(rz_core_debug_process_close(core)))
 }
 
 // dg
-@(export)
 rz_cmd_debug_core_dump_generate_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	dbg := core.dbg
 	if dbg.cur == nil || dbg.cur.gcore == nil || dbg.pid == -1 {
@@ -395,7 +376,6 @@ rz_cmd_debug_core_dump_generate_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dw
-@(export)
 rz_cmd_debug_wait_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	pid := int_argument_or(core, argc, argv, core.dbg.pid)
 	push_debug_stop(core)

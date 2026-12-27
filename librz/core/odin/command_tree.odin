@@ -5,23 +5,9 @@
 // generated from the YAML files in librz/core/cmd_descs.
 package rz_core
 
+import "core:c"
 import "core:sync"
 import util "rz:util/odin"
-
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_cmd_batch_end :: proc(registry: ^Command_Registry) ---
-	rz_cmd_batch_start :: proc(registry: ^Command_Registry) ---
-	rz_cmd_desc_argv_modes_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, modes: Output_Mode, callback: Argv_Modes_Callback, help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_desc_argv_state_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, modes: Output_Mode, callback: Argv_State_Callback, help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_desc_fake_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_desc_group_modes_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, modes: Output_Mode, callback: Argv_Modes_Callback, help, group_help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_desc_group_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, callback: Argv_Callback, help, group_help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_desc_group_state_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, modes: Output_Mode, callback: Argv_State_Callback, help, group_help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_desc_inner_new :: proc(registry: ^Command_Registry, parent: ^Command_Descriptor, name: cstring, help: ^Descriptor_Help) -> ^Command_Descriptor ---
-	rz_cmd_desc_set_default_mode :: proc(descriptor: ^Command_Descriptor, mode: Output_Mode) -> bool ---
-	rz_cmd_get_root :: proc(registry: ^Command_Registry) -> ^Command_Descriptor ---
-}
 
 // The type of the callback follows from the type of the command.
 Command_Handler :: union {
@@ -145,7 +131,7 @@ add_group :: proc "contextless" (
 			registry,
 			parent,
 			name,
-			exec.modes,
+			c.int(exec.modes),
 			handler,
 			exec_help,
 			group_help,
@@ -155,7 +141,7 @@ add_group :: proc "contextless" (
 			registry,
 			parent,
 			name,
-			exec.modes,
+			c.int(exec.modes),
 			handler,
 			exec_help,
 			group_help,
@@ -181,14 +167,13 @@ add_command :: proc "contextless" (
 	case Argv_Callback:
 		return rz_cmd_desc_argv_new(registry, parent, row.name, handler, help)
 	case Argv_Modes_Callback:
-		return rz_cmd_desc_argv_modes_new(registry, parent, row.name, row.modes, handler, help)
+		return rz_cmd_desc_argv_modes_new(registry, parent, row.name, c.int(row.modes), handler, help)
 	case Argv_State_Callback:
-		return rz_cmd_desc_argv_state_new(registry, parent, row.name, row.modes, handler, help)
+		return rz_cmd_desc_argv_state_new(registry, parent, row.name, c.int(row.modes), handler, help)
 	}
 	return nil
 }
 
-@(export)
 rzshell_cmddescs_init :: proc "c" (core: ^Core) {
 	sync.once_do(&command_helps_once, link_command_helps)
 

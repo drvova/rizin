@@ -31,17 +31,14 @@ print_url :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_print_url_encode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_url(core, argc, argv, {encoding = .Ascii})
 }
 
-@(export)
 rz_print_url_encode_wide_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_url(core, argc, argv, {encoding = .Utf16_LE})
 }
 
-@(export)
 rz_print_url_encode_zero_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_url(core, argc, argv, {encoding = .Ascii, stop_at_nil = true, stop_at_unprintable = true})
 }

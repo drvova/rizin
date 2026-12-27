@@ -20,11 +20,6 @@ free_text :: proc "c" (text: rawptr) {
 }
 
 @(private = "file")
-is_colored :: proc "contextless" (core: ^Core) -> bool {
-	return .Color in core.print.flags
-}
-
-@(private = "file")
 check_interactive :: proc "contextless" (core: ^Core) -> bool {
 	if cons.rz_cons_is_interactive(core.cons) {
 		return true
@@ -41,7 +36,6 @@ check_interactive :: proc "contextless" (core: ^Core) -> bool {
 }
 
 // "?+"
-@(export)
 rz_cmd_catalog_json_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -80,7 +74,6 @@ append_summary :: proc "c" (registry: ^Command_Registry, descriptor: ^Command_De
 }
 
 // "?*": the help of all commands, or of those below one.
-@(export)
 rz_cmd_help_search_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -144,13 +137,11 @@ collect_summary :: proc "c" (registry: ^Command_Registry, descriptor: ^Command_D
 }
 
 // "?**"
-@(export)
 rz_cmd_help_search_interactive_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return search_lines(core, collect_summary)
 }
 
 // "?**e"
-@(export)
 rz_cmd_help_search_interactive_settings_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -222,7 +213,6 @@ collect_details :: proc "c" (registry: ^Command_Registry, descriptor: ^Command_D
 }
 
 // "?***"
-@(export)
 rz_cmd_help_search_interactive_everything_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

@@ -114,7 +114,6 @@ rz_list_rizin_vars_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 }
 
 // Returns the descriptions of all variables. The caller owns the result.
-@(export)
 rz_cmd_math_help_vars_details_cb :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> [^]Detail {
 	details := ([^]Detail)(util.calloc(2, size_of(Detail)))
 	if details == nil {

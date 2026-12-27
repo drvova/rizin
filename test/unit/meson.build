@@ -113,6 +113,7 @@ if get_option('enable_tests')
     'core_analysis_stats',
     'core_bin',
     'core_cmd',
+    'core_config',
     'core_debug',
     'core_debug_formats',
     'core_heap',

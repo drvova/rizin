@@ -13,7 +13,6 @@ import lang "rz:lang/odin"
 import util "rz:util/odin"
 
 // Returns the installed interpreters. The caller owns the result.
-@(export)
 rz_hash_bang_details_cb :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> [^]Detail {
 	details := ([^]Detail)(util.calloc(2, size_of(Detail)))
 	if details == nil {
@@ -145,7 +144,6 @@ open_prompt :: proc "contextless" (language: ^lang.Lang, console: ^cons.Cons) {
 	util.free(rawptr(prompt))
 }
 
-@(export)
 rz_hash_bang_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	plugin := lang.rz_lang_get_by_name(core.lang, argv[1])
 	if plugin == nil {

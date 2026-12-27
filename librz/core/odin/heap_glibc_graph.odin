@@ -239,7 +239,7 @@ print_bin_list :: proc "contextless" (
 	}
 	heap, has_heap := glibc_find_heap(core)
 	if !has_heap {
-		heap_log_error("core: no heap section\n")
+		log_error_message("core: no heap section\n")
 		return false
 	}
 	bounds := Glibc_Chunk_Bounds {

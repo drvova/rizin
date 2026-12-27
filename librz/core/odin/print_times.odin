@@ -53,27 +53,22 @@ print_dates :: proc "contextless" (core: ^Core, format: Time_Format) -> Command_
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_timestamp_unix_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_dates(core, .Unix)
 }
 
-@(export)
 rz_cmd_print_timestamp_dos_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_dates(core, .Dos)
 }
 
-@(export)
 rz_cmd_print_timestamp_hfs_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_dates(core, .Hfs)
 }
 
-@(export)
 rz_cmd_print_timestamp_ntfs_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_dates(core, .Ntfs)
 }
 
-@(export)
 rz_cmd_print_timestamp_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	now := util.rz_time_date_now_to_string()
 	defer util.free(rawptr(now))

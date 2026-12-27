@@ -24,7 +24,6 @@ add_hits :: proc "contextless" (hits: ^util.List, pj: ^util.Pj) {
 	util.pj_end(pj)
 }
 
-@(export)
 rz_cmd_print_magic_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

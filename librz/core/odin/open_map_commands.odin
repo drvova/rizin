@@ -36,7 +36,6 @@ fd_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -
 }
 
 // Maps the whole address space.
-@(export)
 rz_open_maps_all_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd := fd_argument(core, argc, argv)
 	descriptor := io.rz_io_desc_get(core.io, fd)
@@ -67,7 +66,6 @@ rz_open_maps_all_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_open_maps_map_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd := fd_argument(core, argc, argv)
 	descriptor := io.rz_io_desc_get(core.io, fd)
@@ -82,16 +80,15 @@ rz_open_maps_map_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_open_maps_map_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd := c.int(util.rz_num_math_ut64(nil, argv[1]))
 	if fd < 3 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Wrong fd, it must be greather than 3\n")
 		return .Error
 	}
-	addr := data_number(core, argv[2])
-	size := data_number(core, argv[3]) if argc > 3 else io.rz_io_fd_size(core.io, fd)
-	offset := data_number(core, argv[4]) if argc > 4 else 0
+	addr := evaluate(core, argv[2])
+	size := evaluate(core, argv[3]) if argc > 3 else io.rz_io_fd_size(core.io, fd)
+	offset := evaluate(core, argv[4]) if argc > 4 else 0
 	name: cstring = argv[6] if argc > 6 else ""
 	perm: c.int
 	if argc > 5 {
@@ -130,7 +127,6 @@ rz_open_maps_map_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_open_maps_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id, ok := map_id_argument(argv[1])
 	if !ok {
@@ -143,7 +139,6 @@ rz_open_maps_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_open_maps_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	io.rz_io_map_reset(core.io)
 	return .Ok
@@ -167,7 +162,6 @@ relocate :: proc "contextless" (core: ^Core, id: u32, addr: u64) -> Command_Stat
 	return .Ok
 }
 
-@(export)
 rz_open_maps_relocate_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id, ok := map_id_argument(argv[1])
 	if !ok {
@@ -177,10 +171,9 @@ rz_open_maps_relocate_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid address '%s'\n", argv[2])
 		return .Error
 	}
-	return relocate(core, id, data_number(core, argv[2]))
+	return relocate(core, id, evaluate(core, argv[2]))
 }
 
-@(export)
 rz_open_maps_relocate_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if util.rz_num_is_valid_input(core.num, argv[1]) == 0 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid address '%s'\n", argv[1])
@@ -191,10 +184,9 @@ rz_open_maps_relocate_current_handler :: proc "c" (core: ^Core, argc: c.int, arg
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Could not find any IO map at current offset\n")
 		return .Error
 	}
-	return relocate(core, mapped.id, data_number(core, argv[1]))
+	return relocate(core, mapped.id, evaluate(core, argv[1]))
 }
 
-@(export)
 rz_open_maps_resize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	id, ok := map_id_argument(argv[1])
 	if !ok {
@@ -204,7 +196,7 @@ rz_open_maps_resize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Invalid size '%s'\n", argv[2])
 		return .Error
 	}
-	size := data_number(core, argv[2])
+	size := evaluate(core, argv[2])
 	if !io.rz_io_map_resize(core.io, id, size) {
 		util.rz_log(
 			#procedure,
@@ -221,9 +213,8 @@ rz_open_maps_resize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_open_maps_prioritize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	id := u32(data_number(core, argv[1]))
+	id := u32(evaluate(core, argv[1]))
 	if id == 0 || !io.rz_io_map_exists_for_id(core.io, id) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot find any map with mapid %d\n", id)
 		return .Error
@@ -233,9 +224,8 @@ rz_open_maps_prioritize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 	return .Ok
 }
 
-@(export)
 rz_open_maps_deprioritize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	id := u32(data_number(core, argv[1]))
+	id := u32(evaluate(core, argv[1]))
 	if id == 0 || !io.rz_io_map_exists_for_id(core.io, id) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot find any map with mapid %d\n", id)
 		return .Error
@@ -246,9 +236,8 @@ rz_open_maps_deprioritize_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 }
 
 // Prioritizes the maps of the files with the binary.
-@(export)
 rz_open_maps_prioritize_binid_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	id := u32(data_number(core, argv[1]))
+	id := u32(evaluate(core, argv[1]))
 	if !binary.rz_bin_file_set_cur_by_id(core.bin, id) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot prioritize bin with fd %d\n", id)
 		return .Error
@@ -267,9 +256,8 @@ rz_open_maps_prioritize_binid_handler :: proc "c" (core: ^Core, argc: c.int, arg
 	return .Ok
 }
 
-@(export)
 rz_open_maps_prioritize_fd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	fd := c.int(data_number(core, argv[1]))
+	fd := c.int(evaluate(core, argv[1]))
 	if !io.rz_io_map_priorize_for_fd(core.io, fd) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot prioritize any map for fd %d\n", fd)
 		return .Error
@@ -295,7 +283,6 @@ map_with_id :: proc "contextless" (core: ^Core, id: u32) -> ^io.Map {
 	return mapped
 }
 
-@(export)
 rz_open_maps_name_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	mapped := map_at_offset(core)
 	if mapped == nil {
@@ -305,7 +292,6 @@ rz_open_maps_name_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_open_maps_name_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	mapped := map_at_offset(core)
 	if mapped == nil {
@@ -315,9 +301,8 @@ rz_open_maps_name_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_open_maps_name_id_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	mapped := map_with_id(core, u32(data_number(core, argv[1])))
+	mapped := map_with_id(core, u32(evaluate(core, argv[1])))
 	if mapped == nil {
 		return .Error
 	}
@@ -325,9 +310,8 @@ rz_open_maps_name_id_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 	return .Ok
 }
 
-@(export)
 rz_open_maps_name_id_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	mapped := map_with_id(core, u32(data_number(core, argv[1])))
+	mapped := map_with_id(core, u32(evaluate(core, argv[1])))
 	if mapped == nil {
 		return .Error
 	}
@@ -335,7 +319,6 @@ rz_open_maps_name_id_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return .Ok
 }
 
-@(export)
 rz_open_maps_flags_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	perm := util.rz_str_rwx(argv[1])
 	mapped: ^io.Map
@@ -363,7 +346,6 @@ rz_open_maps_flags_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 }
 
 // The argument sets the permissions of all maps, or changes them with a '+' or '-' in front.
-@(export)
 rz_open_maps_flags_global_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	sign := ([^]u8)(argv[1])[0]
 	has_sign := sign == '+' || sign == '-'
@@ -455,7 +437,6 @@ print_map :: proc "contextless" (core: ^Core, state: ^Command_Output, mapped: ^i
 	}
 }
 
-@(export)
 rz_open_maps_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -476,7 +457,6 @@ rz_open_maps_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_open_maps_list_cur_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -501,7 +481,6 @@ rz_open_maps_list_cur_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_open_maps_list_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	ranges := util.rz_list_newf(open_range_free)
 	if ranges == nil {

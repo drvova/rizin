@@ -841,19 +841,16 @@ search_references_to :: proc "contextless" (s: ^Legacy_Search, argc: c.int, argv
 }
 
 // "/a1"
-@(export)
 rz_cmd_search_assemble_1_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(core, argc, argv, .Standard, try_byte_values)
 }
 
 // "/aI"
-@(export)
 rz_cmd_search_assemble_I_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(core, argc, argv, .Standard, search_endless_loops)
 }
 
 // "/aa"
-@(export)
 rz_cmd_search_assemble_a_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -864,7 +861,6 @@ rz_cmd_search_assemble_a_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/ac"
-@(export)
 rz_cmd_search_assemble_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -875,7 +871,6 @@ rz_cmd_search_assemble_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/ad"
-@(export)
 rz_cmd_search_assemble_d_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -886,7 +881,6 @@ rz_cmd_search_assemble_d_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/ad/"
-@(export)
 rz_cmd_search_assemble_d_slash_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -897,7 +891,6 @@ rz_cmd_search_assemble_d_slash_handler :: proc "c" (core: ^Core, argc: c.int, ar
 }
 
 // "/ad/a"
-@(export)
 rz_cmd_search_assemble_d_slasha_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -908,7 +901,6 @@ rz_cmd_search_assemble_d_slasha_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // "/ae"
-@(export)
 rz_cmd_search_assemble_e_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -919,7 +911,6 @@ rz_cmd_search_assemble_e_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/ai"
-@(export)
 rz_cmd_search_assemble_i_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -930,7 +921,6 @@ rz_cmd_search_assemble_i_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/ao"
-@(export)
 rz_cmd_search_assemble_o_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -941,7 +931,6 @@ rz_cmd_search_assemble_o_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/af"
-@(export)
 rz_cmd_search_assemble_f_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -952,7 +941,6 @@ rz_cmd_search_assemble_f_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/am"
-@(export)
 rz_cmd_search_assemble_m_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -963,7 +951,6 @@ rz_cmd_search_assemble_m_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/at"
-@(export)
 rz_cmd_search_assemble_t_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, mode,
@@ -974,25 +961,21 @@ rz_cmd_search_assemble_t_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/as"
-@(export)
 rz_cmd_search_assemble_s_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(core, argc, argv, .Standard, search_syscalls)
 }
 
 // "/d"
-@(export)
 rz_cmd_search_deltified_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(core, argc, argv, mode, search_deltas)
 }
 
 // "/r"
-@(export)
 rz_cmd_search_reference_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(core, argc, argv, mode, search_references_to)
 }
 
 // "/al"
-@(export)
 rz_cmd_search_assemble_l_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	return run_legacy_search(
 		core, argc, argv, .Standard,
@@ -1004,7 +987,6 @@ rz_cmd_search_assemble_l_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // "/+"
-@(export)
 rz_cmd_search_str_chunk_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring, mode: Output_Mode) -> Command_Status {
 	body: Legacy_Body = search_chunks if mode == .Standard else report_chunk_usage
 	return run_legacy_search(core, argc, argv, mode, body)

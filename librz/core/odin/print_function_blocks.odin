@@ -37,11 +37,6 @@ Block_Printer :: struct {
 	gp:          u64,
 }
 
-@(private = "file")
-compare_blocks :: proc "c" (a, b: rawptr, user: rawptr) -> c.int {
-	return compare_addresses((^arch.Analysis_Block)(a).addr, (^arch.Analysis_Block)(b).addr)
-}
-
 // The start of the block at the seek. The blocks are sorted, so that the lowest one wins.
 @(private = "file")
 first_block_address :: proc "contextless" (core: ^Core, blocks: []^arch.Analysis_Block) -> u64 {
@@ -207,7 +202,7 @@ print_function_blocks :: proc "contextless" (
 	config.rz_config_set_b(core.config, "asm.bb.middle", false)
 	defer config.rz_config_set_b(core.config, "asm.bb.middle", shows_middle)
 
-	util.rz_pvector_sort(function.bbs, compare_blocks, nil)
+	util.rz_pvector_sort(function.bbs, bb_cmpaddr, nil)
 	blocks := pointers_of(function.bbs, ^arch.Analysis_Block)
 	start := first_block_address(core, blocks) if is_from_seek else 0
 	rz_cmd_state_output_array_start(state)
@@ -238,7 +233,6 @@ print_blocks_at_seek :: proc "contextless" (
 	return status_of(print_function_blocks(core, state, function, .Full, is_from_seek))
 }
 
-@(export)
 rz_cmd_disassemble_recursively_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -248,7 +242,6 @@ rz_cmd_disassemble_recursively_handler :: proc "c" (
 	return print_blocks_at_seek(core, state, false)
 }
 
-@(export)
 rz_cmd_disassemble_recursively_from_current_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -259,7 +252,6 @@ rz_cmd_disassemble_recursively_from_current_block_handler :: proc "c" (
 }
 
 // Follows the direct jumps up to a return, for as many instructions as the block has bytes.
-@(export)
 rz_cmd_disassemble_recursively_no_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

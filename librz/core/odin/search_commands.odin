@@ -575,7 +575,6 @@ print_paths :: proc "contextless" (core: ^Core, argv: [^]cstring, follows_calls:
 }
 
 // "/a"
-@(export)
 rz_cmd_search_assemble_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -598,7 +597,6 @@ rz_cmd_search_assemble_handler :: proc "c" (
 }
 
 // "/afl"
-@(export)
 rz_cmd_search_assemble_fl_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -610,7 +608,6 @@ rz_cmd_search_assemble_fl_handler :: proc "c" (
 }
 
 // "/atl"
-@(export)
 rz_cmd_search_assemble_tl_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -622,7 +619,6 @@ rz_cmd_search_assemble_tl_handler :: proc "c" (
 }
 
 // "/asl"
-@(export)
 rz_cmd_search_assemble_sl_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -633,7 +629,6 @@ rz_cmd_search_assemble_sl_handler :: proc "c" (
 }
 
 // "/cm"
-@(export)
 rz_cmd_search_cryptographic_material_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -659,7 +654,6 @@ rz_cmd_search_cryptographic_material_handler :: proc "c" (
 }
 
 // "/ch"
-@(export)
 rz_cmd_search_hash_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -681,7 +675,6 @@ rz_cmd_search_hash_block_handler :: proc "c" (
 }
 
 // "/ce"
-@(export)
 rz_cmd_search_hash_entropy_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -692,7 +685,6 @@ rz_cmd_search_hash_entropy_handler :: proc "c" (
 }
 
 // "/cef"
-@(export)
 rz_cmd_search_hash_entropy_fractional_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -703,7 +695,6 @@ rz_cmd_search_hash_entropy_fractional_handler :: proc "c" (
 }
 
 // "/F"
-@(export)
 rz_cmd_search_file_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -740,7 +731,6 @@ rz_cmd_search_file_handler :: proc "c" (
 }
 
 // "/g"
-@(export)
 rz_cmd_search_graph_path_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -752,7 +742,6 @@ rz_cmd_search_graph_path_handler :: proc "c" (
 }
 
 // "/gg"
-@(export)
 rz_cmd_search_graph_path_follow_calls_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -764,7 +753,6 @@ rz_cmd_search_graph_path_follow_calls_handler :: proc "c" (
 }
 
 // "/m"
-@(export)
 rz_cmd_search_magic_const_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -780,7 +768,6 @@ rz_cmd_search_magic_const_handler :: proc "c" (
 }
 
 // "/mb"
-@(export)
 rz_cmd_search_magic_bin_headers_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -797,7 +784,6 @@ rz_cmd_search_magic_bin_headers_handler :: proc "c" (
 }
 
 // "/o"
-@(export)
 rz_cmd_search_insn_offset_backwards_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -815,7 +801,6 @@ rz_cmd_search_insn_offset_backwards_handler :: proc "c" (
 }
 
 // "/O"
-@(export)
 rz_cmd_search_insn_offset_backwards_fallback_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -828,7 +813,6 @@ rz_cmd_search_insn_offset_backwards_fallback_handler :: proc "c" (
 }
 
 // "/p"
-@(export)
 rz_cmd_search_pattern_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -866,7 +850,6 @@ rz_cmd_search_pattern_handler :: proc "c" (
 }
 
 // "/P"
-@(export)
 rz_cmd_search_blocks_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -891,7 +874,6 @@ rz_cmd_search_blocks_handler :: proc "c" (
 }
 
 // "/v"
-@(export)
 rz_cmd_search_value_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -919,7 +901,6 @@ rz_cmd_search_value_handler :: proc "c" (
 }
 
 // "/v1"
-@(export)
 rz_cmd_search_value_alias_v1_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -930,7 +911,6 @@ rz_cmd_search_value_alias_v1_handler :: proc "c" (
 }
 
 // "/v2"
-@(export)
 rz_cmd_search_value_alias_v2_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -941,7 +921,6 @@ rz_cmd_search_value_alias_v2_handler :: proc "c" (
 }
 
 // "/v4"
-@(export)
 rz_cmd_search_value_alias_v4_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -952,7 +931,6 @@ rz_cmd_search_value_alias_v4_handler :: proc "c" (
 }
 
 // "/v8"
-@(export)
 rz_cmd_search_value_alias_v8_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -963,7 +941,6 @@ rz_cmd_search_value_alias_v8_handler :: proc "c" (
 }
 
 // "/V1"
-@(export)
 rz_cmd_search_value_alias_v1_range_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -974,7 +951,6 @@ rz_cmd_search_value_alias_v1_range_handler :: proc "c" (
 }
 
 // "/V2"
-@(export)
 rz_cmd_search_value_alias_v2_range_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -985,7 +961,6 @@ rz_cmd_search_value_alias_v2_range_handler :: proc "c" (
 }
 
 // "/V4"
-@(export)
 rz_cmd_search_value_alias_v4_range_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -996,7 +971,6 @@ rz_cmd_search_value_alias_v4_range_handler :: proc "c" (
 }
 
 // "/V8"
-@(export)
 rz_cmd_search_value_alias_v8_range_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -1007,7 +981,6 @@ rz_cmd_search_value_alias_v8_range_handler :: proc "c" (
 }
 
 // "/x"
-@(export)
 rz_cmd_search_hex_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -1018,7 +991,6 @@ rz_cmd_search_hex_handler :: proc "c" (
 }
 
 // "/xr"
-@(export)
 rz_cmd_search_hex_regex_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -1036,7 +1008,6 @@ rz_cmd_search_hex_regex_handler :: proc "c" (
 }
 
 // "/z"
-@(export)
 rz_cmd_search_string_sensitive_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

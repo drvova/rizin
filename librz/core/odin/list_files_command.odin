@@ -250,7 +250,6 @@ option_format :: proc "contextless" (option: cstring) -> (format: Listing_Format
 	return .Columns, false
 }
 
-@(export)
 rz_cmd_shell_ls_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	option := data_argument(argc, argv, 1)
 	if option != nil && util.rz_str_startswith(option, "-h") {

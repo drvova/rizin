@@ -26,33 +26,27 @@ quit :: proc "contextless" (core: ^Core, value: u64) -> Command_Status {
 	return .Exit
 }
 
-@(export)
 rz_cmd_quit_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return quit(core, 0)
 }
 
-@(export)
 rz_quit_kill_save_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return quit(core, QUIT_KILL + QUIT_SAVE)
 }
 
-@(export)
 rz_quit_kill_nosave_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return quit(core, QUIT_KILL + QUIT_NO_SAVE)
 }
 
-@(export)
 rz_quit_nokill_nosave_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return quit(core, QUIT_NO_KILL + QUIT_NO_SAVE)
 }
 
-@(export)
 rz_quit_nokill_save_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return quit(core, QUIT_NO_KILL + QUIT_SAVE)
 }
 
 // `q!` does not save the history, `q!!` ends the program at once.
-@(export)
 rz_cmd_force_quit_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	suffix := ([^]u8)(argv[0])[1:]
 	if suffix[0] == '!' {
@@ -68,7 +62,6 @@ rz_cmd_force_quit_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return quit(core, max(u64))
 }
 
-@(export)
 rz_cmd_force_quit_without_history_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

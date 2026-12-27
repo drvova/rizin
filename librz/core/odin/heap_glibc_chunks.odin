@@ -330,7 +330,7 @@ start_walk :: proc "contextless" (
 		}
 	}
 	if heap.start == max(u64) || heap.end == max(u64) || walk.first_chunk == max(u64) {
-		heap_log_error("core: no heap section\n")
+		log_error_message("core: no heap section\n")
 		return walk, false
 	}
 	walk.heap_start = heap.start

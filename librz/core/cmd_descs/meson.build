@@ -1,4 +1,6 @@
 cmd_descs_generate_py = files('cmd_descs_generate.py')
+cmd_descs_modules_py = files('cmd_descs_odin.py', 'cmd_descs_util.py')
+cmd_descs_odin = meson.current_source_dir() / '..' / 'odin' / 'command_descriptors.odin'
 cmd_descs_yaml = files(
   'cmd_alias.yaml',
   'cmd_analysis.yaml',
@@ -43,13 +45,16 @@ cmd_descs_src_c = files('cmd_descs.c', 'cmd_descs.h')
 r = run_command(py3_exe, '-c', 'import yaml', check: false)
 cmd_option = get_option('regenerate_cmds')
 has_pyyaml = r.returncode() == 0
+cmd_descs_targets = []
 if (cmd_option.auto() or cmd_option.enabled()) and has_pyyaml
   cmd_descs_ch = custom_target(
     'cmd_descs.[ch]',
     output: ['cmd_descs.c', 'cmd_descs.h'],
     input: cmd_descs_yaml,
-    command: [py3_exe, cmd_descs_generate_py, '--output-dir', '@OUTDIR@', '--src-output-dir', meson.current_source_dir(), '@INPUT@']
+    command: [py3_exe, cmd_descs_generate_py, '--output-dir', '@OUTDIR@', '--src-output-dir', meson.current_source_dir(), '--odin-output', cmd_descs_odin, '@INPUT@'],
+    depend_files: cmd_descs_modules_py,
   )
+  cmd_descs_targets += cmd_descs_ch
 elif cmd_option.enabled() and not has_pyyaml
   error('PyYAML python module was not found, but it is required to regenerate cmd_descs.[ch]')
 else

@@ -14,7 +14,6 @@ import io "rz:io/odin"
 import sign "rz:sign/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_analyze_simple_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -24,7 +23,6 @@ rz_analyze_simple_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_everything_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -34,7 +32,6 @@ rz_analyze_everything_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_everything_experimental_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -44,7 +41,6 @@ rz_analyze_everything_experimental_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_function_calls_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -54,7 +50,6 @@ rz_analyze_all_function_calls_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_function_calls_to_imports_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -64,7 +59,6 @@ rz_analyze_all_function_calls_to_imports_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_data_references_to_code_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -81,7 +75,6 @@ rz_analyze_all_data_references_to_code_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_functions_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -94,7 +87,6 @@ rz_analyze_all_functions_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_functions_esil_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -104,7 +96,6 @@ rz_analyze_all_functions_esil_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_consecutive_functions_in_section_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -131,7 +122,6 @@ rz_analyze_all_consecutive_functions_in_section_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_recursively_all_function_types_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -140,7 +130,6 @@ rz_analyze_recursively_all_function_types_handler :: proc "c" (
 	return status_of(rz_core_analysis_types_propagation(core))
 }
 
-@(export)
 rz_apply_signatures_from_sigdb_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -170,7 +159,6 @@ put_signatures :: proc "contextless" (core: ^Core, pj: ^util.Pj) {
 	util.rz_list_free(list)
 }
 
-@(export)
 rz_list_signatures_in_sigdb_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -197,7 +185,6 @@ Analysis_Count :: struct {
 }
 
 // Prints how much the analysis found.
-@(export)
 rz_print_analysis_details_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -239,7 +226,6 @@ rz_print_analysis_details_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_unresolved_jumps_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -249,7 +235,6 @@ rz_analyze_all_unresolved_jumps_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_recover_all_golang_functions_strings_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -272,7 +257,6 @@ rz_recover_all_golang_functions_strings_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_objc_references_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -281,7 +265,6 @@ rz_analyze_all_objc_references_handler :: proc "c" (
 	return status_of(rz_core_analysis_objc_refs(core, false))
 }
 
-@(export)
 rz_analyze_all_objc_stubs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -291,7 +274,6 @@ rz_analyze_all_objc_stubs_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_autoname_all_functions_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -301,7 +283,6 @@ rz_autoname_all_functions_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_autoname_all_functions_noreturn_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -311,7 +292,6 @@ rz_autoname_all_functions_noreturn_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_all_preludes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -321,7 +301,6 @@ rz_analyze_all_preludes_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_xrefs_section_bytes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -359,7 +338,6 @@ current_object :: proc "contextless" (core: ^Core) -> ^binary.Bin_Object {
 	return object
 }
 
-@(export)
 rz_analyze_symbols_entries_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -378,7 +356,6 @@ rz_analyze_symbols_entries_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_symbols_entries_flags_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -390,7 +367,6 @@ rz_analyze_symbols_entries_flags_handler :: proc "c" (
 }
 
 // Gives the global variables which a function uses a type. Without an argument for all functions.
-@(export)
 rz_analyze_function_linked_offsets_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -420,7 +396,6 @@ rz_analyze_function_linked_offsets_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analyze_value_to_maps_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -431,7 +406,6 @@ rz_analyze_value_to_maps_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_devirtualize_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

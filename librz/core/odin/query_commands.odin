@@ -16,7 +16,6 @@ print_pair :: proc "c" (user: rawptr, pair: ^util.SdbKv) -> c.bool {
 	return true
 }
 
-@(export)
 rz_query_sdb_get_set_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if core.sdb == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "SDB is NULL.\n")
@@ -60,7 +59,6 @@ remember_query :: proc "contextless" (line: ^cons.Line, query: cstring) {
 	line.sdbshell_hist_iter = history.head
 }
 
-@(export)
 rz_query_shell_sdb_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if core.sdb == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "SDB is NULL.\n")
@@ -98,7 +96,6 @@ rz_query_shell_sdb_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_sdb_namespace_dump_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	namespace := util.sdb_ns_path(core.sdb, argv[2], 0)
 	if namespace == nil {
@@ -110,7 +107,6 @@ rz_sdb_namespace_dump_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_sdb_namespace_load_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	file, name := argv[1], argv[2]
 	if !util.rz_file_exists(file) {
@@ -169,7 +165,6 @@ append_analysis_namespace :: proc "contextless" (sdb: ^util.Sdb, pj: ^util.Pj, n
 	}
 }
 
-@(export)
 rz_query_dump_json_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	namespaces := util.sdb_querys(core.sdb, nil, 0, "analysis/**")
 	if namespaces == nil {

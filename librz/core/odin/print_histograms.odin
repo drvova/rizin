@@ -74,9 +74,9 @@ range_of_arguments :: proc "contextless" (
 	range: Block_Range,
 	ok: bool,
 ) {
-	count := c.int(number_argument(core, argc, argv, 1, max(u64)))
-	total_size := number_argument(core, argc, argv, 2, max(u64))
-	skipped := c.int(number_argument(core, argc, argv, 3, max(u64)))
+	count := c.int(evaluate_argument(core, argc, argv, 1, max(u64)))
+	total_size := evaluate_argument(core, argc, argv, 2, max(u64))
+	skipped := c.int(evaluate_argument(core, argc, argv, 3, max(u64)))
 	range, ok = calculate_block_range(core, total_size, count, skipped)
 	if !ok {
 		report_error("Cannot calculate blocks range\n")
@@ -454,47 +454,38 @@ print_metric :: proc "contextless" (
 	return show_chart(core, options, data, range, direction)
 }
 
-@(export)
 rz_print_equal_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Byte, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Byte, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Byte, .Interactive)
 }
 
-@(export)
 rz_print_equal_entropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &entropy_metric, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_entropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &entropy_metric, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_entropy_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &entropy_metric, .Interactive)
 }
 
-@(export)
 rz_print_equal_chisquare_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &chi_square_metric, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_chisquare_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &chi_square_metric, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_chisquare_visual_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -503,32 +494,26 @@ rz_print_equal_equal_chisquare_visual_handler :: proc "c" (
 	return print_metric(core, argc, argv, &chi_square_metric, .Interactive)
 }
 
-@(export)
 rz_print_equal_ioc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &coincidence_metric, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_ioc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &coincidence_metric, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_ioc_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &coincidence_metric, .Interactive)
 }
 
-@(export)
 rz_print_equal_minentropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &min_entropy_metric, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_minentropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &min_entropy_metric, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_minentropy_visual_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -537,17 +522,14 @@ rz_print_equal_equal_minentropy_visual_handler :: proc "c" (
 	return print_metric(core, argc, argv, &min_entropy_metric, .Interactive)
 }
 
-@(export)
 rz_print_equal_serialcorr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &serial_correlation_metric, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_serialcorr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_metric(core, argc, argv, &serial_correlation_metric, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_serialcorr_visual_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -556,62 +538,50 @@ rz_print_equal_equal_serialcorr_visual_handler :: proc "c" (
 	return print_metric(core, argc, argv, &serial_correlation_metric, .Interactive)
 }
 
-@(export)
 rz_print_equal_m_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Flags, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_m_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Flags, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_m_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Flags, .Interactive)
 }
 
-@(export)
 rz_print_equal_0x00_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Zeros, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_0x00_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Zeros, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_0x00_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Zeros, .Interactive)
 }
 
-@(export)
 rz_print_equal_0xff_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Full_Bytes, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_0xff_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Full_Bytes, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_0xff_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Full_Bytes, .Interactive)
 }
 
-@(export)
 rz_print_equal_printable_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Printable, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_printable_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Printable, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_printable_visual_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -620,107 +590,86 @@ rz_print_equal_equal_printable_visual_handler :: proc "c" (
 	return print_histogram(core, argc, argv, .Printable, .Interactive)
 }
 
-@(export)
 rz_print_equal_z_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Strings, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_z_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Strings, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_z_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Strings, .Interactive)
 }
 
-@(export)
 rz_print_equal_stats_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Statistics, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_stats_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Statistics, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_stats_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Statistics, .Interactive)
 }
 
-@(export)
 rz_print_equal_bbs_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Blocks, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_bbs_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Blocks, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_bbs_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Blocks, .Interactive)
 }
 
-@(export)
 rz_print_equal_call_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Calls, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_call_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Calls, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_call_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Calls, .Interactive)
 }
 
-@(export)
 rz_print_equal_jump_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Jumps, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_jump_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Jumps, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_jump_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Jumps, .Interactive)
 }
 
-@(export)
 rz_print_equal_priv_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Privileged, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_priv_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Privileged, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_priv_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Privileged, .Interactive)
 }
 
-@(export)
 rz_print_equal_invalid_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Invalid, .Vertical)
 }
 
-@(export)
 rz_print_equal_equal_invalid_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Invalid, .Horizontal)
 }
 
-@(export)
 rz_print_equal_equal_invalid_visual_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_histogram(core, argc, argv, .Invalid, .Interactive)
 }
@@ -731,7 +680,6 @@ print_number :: proc "contextless" (core: ^Core, name: cstring, number: c.int) {
 }
 
 // Describes the values of the bytes in the block.
-@(export)
 rz_print_equal_d_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	is_used: [256]bool
 	for byte in core.block[:core.blocksize] {
@@ -757,7 +705,6 @@ rz_print_equal_d_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 }
 
 // Shows the words of the block with a bar, and the difference to the previous one.
-@(export)
 rz_print_equal_two_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	skipped := int(c.int(util.rz_num_math_ut64(core.num, argv[1])))
 	if skipped < 0 {

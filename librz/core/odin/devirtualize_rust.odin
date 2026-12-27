@@ -633,7 +633,6 @@ collect_seed :: proc "contextless" (
 
 // Annotates the calls of trait objects in the function at the current offset, and adds
 // virtual references to their methods.
-@(export)
 rz_core_analysis_devirtualize_rust_methods :: proc "c" (core: ^Core) {
 	free_any :: proc "c" (element, _: rawptr) {
 		util.free(rawptr((^Any_Vtable)(element).concrete_type))

@@ -10,7 +10,6 @@ import binary "rz:bin/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_core_bin_plugin_print :: proc "c" (
 	plugin: ^binary.Bin_Plugin,
 	state: ^Command_Output,
@@ -73,7 +72,6 @@ rz_core_bin_plugin_print :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_core_binxtr_plugin_print :: proc "c" (
 	plugin: ^binary.Bin_Xtr_Plugin,
 	state: ^Command_Output,

@@ -29,10 +29,9 @@ Print_Information :: proc "c" (core: ^Core, file: ^binary.Bin_File, state: ^Comm
 @(private = "file")
 print_information :: proc "contextless" (core: ^Core, state: ^Command_Output, print: Print_Information) -> Command_Status {
 	file := info_current_file(core)
-	return data_status(file != nil && bool(print(core, file, state)))
+	return status_of(file != nil && bool(print(core, file, state)))
 }
 
-@(export)
 rz_cmd_info_entry_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -42,7 +41,6 @@ rz_cmd_info_entry_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_entries_print)
 }
 
-@(export)
 rz_cmd_info_entryexits_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -52,7 +50,6 @@ rz_cmd_info_entryexits_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_initfini_print)
 }
 
-@(export)
 rz_cmd_info_cur_export_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -62,7 +59,6 @@ rz_cmd_info_cur_export_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_cur_export_print)
 }
 
-@(export)
 rz_cmd_info_cur_symbol_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -72,7 +68,6 @@ rz_cmd_info_cur_symbol_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_cur_symbol_print)
 }
 
-@(export)
 rz_cmd_info_libs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -82,7 +77,6 @@ rz_cmd_info_libs_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_libs_print)
 }
 
-@(export)
 rz_cmd_info_main_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -92,7 +86,6 @@ rz_cmd_info_main_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_main_print)
 }
 
-@(export)
 rz_cmd_info_relocs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -102,7 +95,6 @@ rz_cmd_info_relocs_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_relocs_print)
 }
 
-@(export)
 rz_cmd_info_strings_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -112,7 +104,6 @@ rz_cmd_info_strings_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_strings_print)
 }
 
-@(export)
 rz_cmd_info_classes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -122,7 +113,6 @@ rz_cmd_info_classes_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_classes_print)
 }
 
-@(export)
 rz_cmd_info_signature_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -132,7 +122,6 @@ rz_cmd_info_signature_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_signatures_print)
 }
 
-@(export)
 rz_cmd_info_fields_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -142,7 +131,6 @@ rz_cmd_info_fields_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_fields_print)
 }
 
-@(export)
 rz_cmd_info_binary_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -152,7 +140,6 @@ rz_cmd_info_binary_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_info_print)
 }
 
-@(export)
 rz_cmd_info_dwarf_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -162,7 +149,6 @@ rz_cmd_info_dwarf_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_dwarf_print)
 }
 
-@(export)
 rz_cmd_info_memory_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -172,7 +158,6 @@ rz_cmd_info_memory_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_memory_print)
 }
 
-@(export)
 rz_cmd_info_versions_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -182,7 +167,6 @@ rz_cmd_info_versions_handler :: proc "c" (
 	return print_information(core, state, rz_core_bin_versions_print)
 }
 
-@(export)
 rz_cmd_info_trycatch_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -203,10 +187,9 @@ Print_Filtered :: proc "c" (
 @(private = "file")
 print_everything :: proc "contextless" (core: ^Core, state: ^Command_Output, print: Print_Filtered) -> Command_Status {
 	file := info_current_file(core)
-	return data_status(file != nil && bool(print(core, file, state, nil)))
+	return status_of(file != nil && bool(print(core, file, state, nil)))
 }
 
-@(export)
 rz_cmd_info_exports_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -216,7 +199,6 @@ rz_cmd_info_exports_handler :: proc "c" (
 	return print_everything(core, state, rz_core_bin_exports_print)
 }
 
-@(export)
 rz_cmd_info_symbols_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -226,7 +208,6 @@ rz_cmd_info_symbols_handler :: proc "c" (
 	return print_everything(core, state, rz_core_bin_symbols_print)
 }
 
-@(export)
 rz_cmd_info_imports_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -262,7 +243,7 @@ print_with_hashes :: proc "contextless" (
 		return .Error
 	}
 	defer util.rz_list_free(algorithms)
-	return data_status(bool(print(core, file, state, algorithms)))
+	return status_of(bool(print(core, file, state, algorithms)))
 }
 
 @(private = "file")
@@ -285,7 +266,6 @@ print_all_segments :: proc "c" (
 	return rz_core_bin_segments_print(core, file, state, nil, algorithms)
 }
 
-@(export)
 rz_cmd_info_sections_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -295,7 +275,6 @@ rz_cmd_info_sections_handler :: proc "c" (
 	return print_with_hashes(core, argc, argv, state, print_all_sections)
 }
 
-@(export)
 rz_cmd_info_cur_section_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -305,7 +284,6 @@ rz_cmd_info_cur_section_handler :: proc "c" (
 	return print_with_hashes(core, argc, argv, state, rz_core_bin_cur_section_print)
 }
 
-@(export)
 rz_cmd_info_segments_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -315,7 +293,6 @@ rz_cmd_info_segments_handler :: proc "c" (
 	return print_with_hashes(core, argc, argv, state, print_all_segments)
 }
 
-@(export)
 rz_cmd_info_cur_segment_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -325,7 +302,6 @@ rz_cmd_info_cur_segment_handler :: proc "c" (
 	return print_with_hashes(core, argc, argv, state, rz_core_bin_cur_segment_print)
 }
 
-@(export)
 rz_cmd_info_resources_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -342,37 +318,33 @@ file_with_data :: proc "contextless" (core: ^Core) -> ^binary.Bin_File {
 	return file if file != nil && file.buf != nil else nil
 }
 
-@(export)
 rz_cmd_info_whole_strings_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	return data_status(bool(rz_core_bin_whole_strings_print(core, file_with_data(core), state)))
+	return status_of(bool(rz_core_bin_whole_strings_print(core, file_with_data(core), state)))
 }
 
-@(export)
 rz_cmd_info_xrefs_strings_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	return data_status(bool(rz_core_bin_xrefs_strings_print(core, file_with_data(core), state)))
+	return status_of(bool(rz_core_bin_xrefs_strings_print(core, file_with_data(core), state)))
 }
 
-@(export)
 rz_cmd_info_archs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	return data_status(bool(rz_core_bin_archs_print(core, core.bin, state)))
+	return status_of(bool(rz_core_bin_archs_print(core, core.bin, state)))
 }
 
-@(export)
 rz_cmd_info_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -401,7 +373,7 @@ rz_cmd_info_all_handler :: proc "c" (
 	if state.mode == .Json {
 		util.pj_end(state.d.pj)
 	}
-	return data_status(bool(ok))
+	return status_of(bool(ok))
 }
 
 @(private = "file")
@@ -420,7 +392,6 @@ is_executable :: proc "contextless" (object: ^binary.Bin_Object) -> bool {
 	return false
 }
 
-@(export)
 rz_cmd_info_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -446,10 +417,9 @@ rz_cmd_info_handler :: proc "c" (
 	if is_json {
 		util.pj_end(state.d.pj)
 	}
-	return data_status(bool(ok))
+	return status_of(bool(ok))
 }
 
-@(export)
 rz_cmd_info_guess_size_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -468,10 +438,9 @@ rz_cmd_info_guess_size_handler :: proc "c" (
 	if state.mode == .Json {
 		util.pj_end(state.d.pj)
 	}
-	return data_status(bool(ok))
+	return status_of(bool(ok))
 }
 
-@(export)
 rz_cmd_info_query_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	object := binary.rz_bin_cur_object(core.bin)
 	if object == nil || object.kv == nil {
@@ -484,7 +453,6 @@ rz_cmd_info_query_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_cmd_info_section_bars_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	object := binary.rz_bin_cur_object(core.bin)
 	if object == nil {
@@ -538,7 +506,6 @@ rz_cmd_info_section_bars_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 }
 
 // Excludes the string at the current offset.
-@(export)
 rz_cmd_info_purge_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	excluded := text_or_empty(core.bin.strpurge)
 	separator: cstring = "" if util.str_is_empty(excluded) else ","
@@ -551,25 +518,21 @@ rz_cmd_info_purge_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return .Ok
 }
 
-@(export)
 rz_cmd_info_class_apply_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	addr := data_number(core, argv[2]) if argc > 2 else core.offset
+	addr := evaluate(core, argv[2]) if argc > 2 else core.offset
 	return rz_core_bin_class_apply_print(core, argv[1], addr)
 }
 
-@(export)
 rz_cmd_info_classes_to_struct_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	file := info_current_file(core)
-	return data_status(file != nil && bool(rz_core_bin_classes_to_struct(core, file)))
+	return status_of(file != nil && bool(rz_core_bin_classes_to_struct(core, file)))
 }
 
-@(export)
 rz_cmd_info_class_as_source_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	file := info_current_file(core)
-	return data_status(file != nil && bool(rz_core_bin_class_as_source_print(core, file, argv[1])))
+	return status_of(file != nil && bool(rz_core_bin_class_as_source_print(core, file, argv[1])))
 }
 
-@(export)
 rz_cmd_info_class_fields_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -577,10 +540,9 @@ rz_cmd_info_class_fields_handler :: proc "c" (
 	state: ^Command_Output,
 ) -> Command_Status {
 	file := info_current_file(core)
-	return data_status(file != nil && bool(rz_core_bin_class_fields_print(core, file, state, argv[1])))
+	return status_of(file != nil && bool(rz_core_bin_class_fields_print(core, file, state, argv[1])))
 }
 
-@(export)
 rz_cmd_info_class_methods_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -588,10 +550,9 @@ rz_cmd_info_class_methods_handler :: proc "c" (
 	state: ^Command_Output,
 ) -> Command_Status {
 	file := info_current_file(core)
-	return data_status(file != nil && bool(rz_core_bin_class_methods_print(core, file, state, argv[1])))
+	return status_of(file != nil && bool(rz_core_bin_class_methods_print(core, file, state, argv[1])))
 }
 
-@(export)
 rz_cmd_info_structured_data_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -627,7 +588,6 @@ rz_cmd_info_structured_data_handler :: proc "c" (
 }
 
 // Lists all plugins, or shows the one with the name.
-@(export)
 rz_cmd_info_plugins_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

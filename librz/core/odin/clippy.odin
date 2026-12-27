@@ -127,7 +127,6 @@ rz_core_clippy :: proc "c" (core: ^Core, message: cstring) -> cstring {
 	return util.rz_str_newf(avatar, border, padding, text, padding, border)
 }
 
-@(export)
 rz_core_clippy_print :: proc "c" (core: ^Core, message: cstring) {
 	if picture := rz_core_clippy(core, message); picture != nil {
 		cons.rz_cons_strcat(core.cons, picture)
@@ -135,7 +134,6 @@ rz_core_clippy_print :: proc "c" (core: ^Core, message: cstring) {
 	}
 }
 
-@(export)
 rz_cmd_shell_clippy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc > 1 {
 		message := util.rz_str_array_join(argv[1:], uint(argc - 1), " ")

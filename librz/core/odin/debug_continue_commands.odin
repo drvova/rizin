@@ -70,7 +70,6 @@ finish_continue :: proc "contextless" (core: ^Core) {
 }
 
 // dc
-@(export)
 rz_cmd_debug_continue_execution_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -89,7 +88,6 @@ rz_cmd_debug_continue_execution_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dcb
-@(export)
 rz_cmd_debug_continue_back_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -121,25 +119,21 @@ continue_until_type :: proc "contextless" (core: ^Core, type: c.int, step_over: 
 }
 
 // dcc
-@(export)
 rz_cmd_debug_continue_call_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return continue_until_type(core, arch.OP_TYPE_CALL, false)
 }
 
 // dcco
-@(export)
 rz_cmd_debug_continue_call_over_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return continue_until_type(core, arch.OP_TYPE_CALL, true)
 }
 
 // dcr
-@(export)
 rz_cmd_debug_continue_ret_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return continue_until_type(core, arch.OP_TYPE_RET, true)
 }
 
 // dccu
-@(export)
 rz_cmd_debug_continue_unknown_call_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -151,7 +145,6 @@ rz_cmd_debug_continue_unknown_call_handler :: proc "c" (core: ^Core, argc: c.int
 }
 
 // dce
-@(export)
 rz_cmd_debug_continue_exception_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -164,7 +157,6 @@ rz_cmd_debug_continue_exception_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dcf
-@(export)
 rz_cmd_debug_continue_fork_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -178,7 +170,6 @@ rz_cmd_debug_continue_fork_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // dck
-@(export)
 rz_cmd_debug_continue_send_signal_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -200,7 +191,6 @@ rz_cmd_debug_continue_send_signal_handler :: proc "c" (core: ^Core, argc: c.int,
 }
 
 // dcp
-@(export)
 rz_cmd_debug_continue_mapped_io_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -269,7 +259,6 @@ trace_with_traps :: proc "contextless" (core: ^Core, length: u64) {
 }
 
 // dct
-@(export)
 rz_cmd_debug_continue_traptrace_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -286,7 +275,6 @@ rz_cmd_debug_continue_traptrace_handler :: proc "c" (core: ^Core, argc: c.int, a
 }
 
 // dcs
-@(export)
 rz_cmd_debug_continue_syscall_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -299,7 +287,6 @@ rz_cmd_debug_continue_syscall_handler :: proc "c" (core: ^Core, argc: c.int, arg
 }
 
 // dcu
-@(export)
 rz_cmd_debug_continue_until_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_process(core) {
 		return .Error
@@ -308,5 +295,5 @@ rz_cmd_debug_continue_until_handler :: proc "c" (core: ^Core, argc: c.int, argv:
 	defer finish_continue(core)
 	addr := util.rz_num_math_ut64(core.num, argv[1])
 	util.rz_log(#procedure, #file, #line, .Info, nil, "Continue until 0x%llx\n", addr)
-	return debug_status(bool(rz_core_debug_continue_until(core, addr)))
+	return status_of(bool(rz_core_debug_continue_until(core, addr)))
 }

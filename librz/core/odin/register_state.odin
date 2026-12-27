@@ -57,7 +57,6 @@ rz_core_reg_set_by_role_or_name :: proc "c" (core: ^Core, name: cstring, value: 
 
 // The registers that get flags by default: those with the size of an address, and the program
 // counter. The result is empty without general purpose registers.
-@(export)
 rz_core_reg_flags_candidates :: proc "c" (core: ^Core, reg: ^regs.Reg) -> ^util.List {
 	items := regs.rz_reg_get_list(reg, c.int(regs.Register_Type.Gpr))
 	size := arch.rz_analysis_get_address_bits(core.analysis)
@@ -98,7 +97,6 @@ rz_core_reg_update_flags :: proc "c" (core: ^Core) {
 }
 
 // Prints the registers that have changed since the last step.
-@(export)
 rz_core_reg_print_diff :: proc "c" (reg: ^regs.Reg, items: ^util.List, console: ^cons.Cons) {
 	for node := items.head if items != nil else nil; node != nil; node = node.next {
 		item := (^regs.Item)(node.val)

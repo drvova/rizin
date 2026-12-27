@@ -5,48 +5,18 @@
 // Small procedures which the files analysis_*_commands.odin share.
 package rz_core
 
-import "core:c"
 import arch "rz:arch/odin"
 import cons "rz:cons/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-// Mirrors bool2status().
-@(private)
-status_of :: proc "contextless" (ok: bool) -> Command_Status {
-	return .Ok if ok else .Error
-}
-
-// Mirrors rz_num_math().
-@(private)
-evaluate :: proc "contextless" (core: ^Core, expression: cstring) -> u64 {
-	return util.rz_num_math_ut64(core.num, expression)
-}
-
-// The value of an optional argument.
-@(private)
-evaluate_argument :: proc "contextless" (
-	core: ^Core,
-	argc: c.int,
-	argv: [^]cstring,
-	index: c.int,
-	fallback: u64,
-) -> u64 {
-	return evaluate(core, argv[index]) if argc > index else fallback
-}
-
 // Logs an error. The format has one conversion for each value.
 @(private)
 log_failure :: proc {
-	log_failure_message,
+	log_error_message,
 	log_failure_text,
 	log_failure_address,
 	log_failure_text_and_address,
-}
-
-@(private)
-log_failure_message :: proc "contextless" (message: cstring) {
-	util.rz_log(#procedure, #file, #line, .Error, nil, "%s", message)
 }
 
 @(private)
@@ -83,12 +53,6 @@ print_owned :: proc "contextless" (console: ^cons.Cons, text: cstring) {
 print_json_document :: proc "contextless" (console: ^cons.Cons, pj: ^util.Pj) {
 	cons.rz_cons_println(console, cstring(util.pj_string(pj)))
 	util.pj_free(pj)
-}
-
-// Whether the colors of the palette are used in the output of the analysis.
-@(private)
-prints_colors :: proc "contextless" (core: ^Core) -> bool {
-	return .Color in core.print.flags
 }
 
 // The function which starts at the address or else the only one which contains it.

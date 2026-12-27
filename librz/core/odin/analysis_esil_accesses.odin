@@ -425,7 +425,6 @@ print_accesses_for_option :: proc "contextless" (
 
 // Arguments: length, option and optionally that the length is in bytes. The PC is only moved
 // during the emulation of instructions.
-@(export)
 rz_analyze_esil_insn_access_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

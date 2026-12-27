@@ -16,11 +16,6 @@ import util "rz:util/odin"
 @(private = "file")
 INSTRUCTION_READ_SIZE :: 32
 
-@(private)
-status_of :: #force_inline proc "contextless" (ok: c.bool) -> Command_Status {
-	return .Ok if ok else .Error
-}
-
 // Like strtoll() of C23 with base 0.
 @(private)
 parse_signed :: proc "contextless" (text: cstring) -> i64 {
@@ -73,7 +68,6 @@ seek_opcode_backward :: proc "contextless" (core: ^Core, count: c.int, silent: c
 	return size
 }
 
-@(export)
 rz_core_seek_opcode_forward :: proc "c" (core: ^Core, count: c.int, silent: c.bool) -> c.int {
 	if !silent {
 		rz_core_seek_mark(core)
@@ -108,7 +102,6 @@ rz_core_seek_opcode :: proc "c" (core: ^Core, count: c.int, silent: c.bool) -> c
 	return size
 }
 
-@(export)
 rz_seek_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc == 1 {
 		cons.rz_cons_printf(core.cons, "0x%llx\n", core.offset)
@@ -142,12 +135,10 @@ rz_seek_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Comm
 	return status_of(rz_core_seek_and_save(core, addr, true))
 }
 
-@(export)
 rz_seek_delta_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_seek_delta(core, parse_signed(argv[1]), true))
 }
 
-@(export)
 rz_seek_padded_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	width := libc.atoi(argv[1]) if argc > 1 else 0
 	if width < 1 {
@@ -159,7 +150,6 @@ rz_seek_padded_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_seek_base_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_seek_base(core, argv[1], true) != 0)
 }
@@ -175,35 +165,29 @@ block_step :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) ->
 	return i64(core.blocksize / u32(divisor)), true
 }
 
-@(export)
 rz_seek_blocksize_backward_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	step, ok := block_step(core, argc, argv)
 	return status_of(ok && rz_core_seek_delta(core, -step, true))
 }
 
-@(export)
 rz_seek_blocksize_forward_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	step, ok := block_step(core, argc, argv)
 	return status_of(ok && rz_core_seek_delta(core, step, true))
 }
 
-@(export)
 rz_seek_redo_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_seek_redo(core))
 }
 
-@(export)
 rz_seek_undo_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_seek_undo(core))
 }
 
-@(export)
 rz_seek_undo_reset_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_seek_reset(core)
 	return .Ok
 }
 
-@(export)
 rz_seek_history_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -249,7 +233,6 @@ rz_seek_history_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_seek_asz_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	alignment := util.rz_num_math_ut64(nil, argv[1])
 	rz_core_seek_mark(core)
@@ -259,13 +242,11 @@ rz_seek_asz_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> 
 	return status_of(rz_core_seek_align(core, alignment, true))
 }
 
-@(export)
 rz_seek_basicblock_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_seek_analysis_bb(core, core.offset, true))
 }
 
 // Goes to the end of the current function, or to the start of the one with the name.
-@(export)
 rz_seek_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	addr: u64
 	if argc == 1 {
@@ -284,7 +265,6 @@ rz_seek_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return status_of(rz_core_seek_and_save(core, addr, true))
 }
 
-@(export)
 rz_seek_function_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	function := arch.rz_analysis_get_fcn_in(core.analysis, core.offset, 0)
 	if function == nil {
@@ -293,13 +273,11 @@ rz_seek_function_current_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return status_of(rz_core_seek_and_save(core, function.addr, true))
 }
 
-@(export)
 rz_seek_begin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	mapping := io.rz_io_map_get(core.io, core.offset)
 	return status_of(rz_core_seek_and_save(core, mapping.interval.addr if mapping != nil else 0, true))
 }
 
-@(export)
 rz_seek_end_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	addr: u64
 	if mapping := io.rz_io_map_get(core.io, core.offset); mapping != nil {
@@ -318,17 +296,14 @@ item_type :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> 
 	return argv[1] if argc > 1 else config.rz_config_get(core.config, "scr.nkey")
 }
 
-@(export)
 rz_seek_next_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_seek_next(core, item_type(core, argc, argv), true))
 }
 
-@(export)
 rz_seek_prev_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_seek_prev(core, item_type(core, argc, argv), true))
 }
 
-@(export)
 rz_seek_opcode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	text := argv[1] if argc > 1 else ""
 	if ([^]u8)(text)[0] == '?' {
@@ -340,7 +315,6 @@ rz_seek_opcode_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return .Ok
 }
 
-@(export)
 rz_seek_register_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return status_of(rz_core_seek_to_register(core, argv[1], false))
 }

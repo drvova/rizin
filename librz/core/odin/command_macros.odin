@@ -295,7 +295,6 @@ rz_cmd_macro_call_multiple :: proc "c" (
 }
 
 // Defines or replaces a macro, and runs it if there are values.
-@(export)
 rz_macros_handler :: proc "c" (
 	core: ^Core,
 	name: cstring,
@@ -351,7 +350,6 @@ print_macro :: proc "c" (registry: ^Command_Registry, macro: ^Command_Macro, use
 	return true
 }
 
-@(export)
 rz_macros_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -364,7 +362,6 @@ rz_macros_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_macros_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return status_from_success(bool(rz_cmd_macro_rm(core.rcmd, argv[1])))
+	return status_of(bool(rz_cmd_macro_rm(core.rcmd, argv[1])))
 }

@@ -8,7 +8,6 @@
 package rz_core
 
 import "core:c"
-import "core:c/libc"
 import analysis "rz:arch/odin"
 import cons "rz:cons/odin"
 import types "rz:type/odin"
@@ -110,7 +109,6 @@ print_types_of_function :: proc "contextless" (
 	return true
 }
 
-@(export)
 rz_type_xrefs_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -131,14 +129,13 @@ rz_type_xrefs_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_type_xrefs_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	addr := data_number(core, argv[1]) if argc > 1 else core.offset
+	addr := evaluate(core, argv[1]) if argc > 1 else core.offset
 	function := analysis.rz_analysis_get_function_at(core.analysis, addr)
 	if function == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Cannot find function at 0x%08llx\n", addr)
@@ -168,7 +165,6 @@ rz_type_xrefs_function_handler :: proc "c" (
 }
 
 // Prints commands for a graph with edges from the types to the functions.
-@(export)
 rz_type_xrefs_graph_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	functions := analysis.rz_analysis_function_list(core.analysis)
 	for function_node := functions.head; function_node != nil; function_node = function_node.next {
@@ -193,11 +189,6 @@ rz_type_xrefs_graph_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 }
 
 @(private = "file")
-compare_names :: proc "c" (a, b: rawptr, user: rawptr) -> c.int {
-	return libc.strcmp(cstring(a), cstring(b))
-}
-
-@(private = "file")
 append_type_names :: proc "contextless" (names, used: ^util.List) -> bool {
 	for node := used.head; node != nil; node = node.next {
 		identifier := types.rz_type_identifier((^types.Type)(node.val))
@@ -214,7 +205,6 @@ append_type_names :: proc "contextless" (names, used: ^util.List) -> bool {
 }
 
 // Prints the names of all used types.
-@(export)
 rz_type_xrefs_list_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -237,8 +227,8 @@ rz_type_xrefs_list_all_handler :: proc "c" (
 			return .Error
 		}
 	}
-	util.rz_list_sort(names, compare_names, nil)
-	util.rz_list_sorted_uniq(names, compare_names, nil)
+	util.rz_list_sort(names, compare_texts, nil)
+	util.rz_list_sorted_uniq(names, compare_texts, nil)
 	rz_cmd_state_output_array_start(state)
 	for node := names.head; node != nil; node = node.next {
 		if state.mode == .Json {

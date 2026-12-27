@@ -17,7 +17,6 @@ vtable_status :: proc "contextless" (err: arch.Analysis_Class_Err) -> Command_St
 }
 
 // Arguments: the class, the address and optionally the offset inside the class and the size.
-@(export)
 rz_analysis_class_vtable_add_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -33,7 +32,6 @@ rz_analysis_class_vtable_add_handler :: proc "c" (
 	return vtable_status(err)
 }
 
-@(export)
 rz_analysis_class_vtable_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -42,7 +40,6 @@ rz_analysis_class_vtable_del_handler :: proc "c" (
 	return vtable_status(arch.rz_analysis_class_vtable_delete(core.analysis, argv[1], argv[2]))
 }
 
-@(export)
 rz_analysis_class_vtable_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -155,7 +152,6 @@ look_up_in_all_classes :: proc "contextless" (
 }
 
 // Arguments: the offset in the table and optionally the class.
-@(export)
 rz_analysis_class_vtable_lookup_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -194,7 +190,6 @@ rz_analysis_class_vtable_lookup_handler :: proc "c" (
 	return status_of(ok)
 }
 
-@(export)
 rz_analysis_list_vtables_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -205,7 +200,6 @@ rz_analysis_list_vtables_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_print_rtti_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -216,7 +210,6 @@ rz_analysis_print_rtti_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_print_rtti_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -227,7 +220,6 @@ rz_analysis_print_rtti_all_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_recover_all_classes_from_bin_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -237,7 +229,6 @@ rz_analysis_recover_all_classes_from_bin_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_recover_rtti_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -248,7 +239,6 @@ rz_analysis_recover_rtti_all_handler :: proc "c" (
 }
 
 // Prints from where a virtual function is called.
-@(export)
 rz_analysis_virtual_xrefs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -267,7 +257,6 @@ rz_analysis_virtual_xrefs_handler :: proc "c" (
 	return .Error
 }
 
-@(export)
 rz_analysis_rtti_demangle_class_name_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

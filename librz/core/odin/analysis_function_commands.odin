@@ -15,7 +15,6 @@ import util "rz:util/odin"
 @(private = "file")
 SHOWN_STRING_SIZE :: 8
 
-@(export)
 rz_analysis_function_add_nodepth_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -30,7 +29,6 @@ rz_analysis_function_add_nodepth_handler :: proc "c" (
 }
 
 // The command af follows calls if the configuration tells so, and af+ always.
-@(export)
 rz_analysis_function_add_recu_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -55,7 +53,6 @@ function_type_of_letter :: proc "contextless" (letter: u8) -> c.int {
 }
 
 // Creates a function without blocks.
-@(export)
 rz_analysis_function_create_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -72,7 +69,6 @@ rz_analysis_function_create_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -89,7 +85,6 @@ rz_analysis_function_del_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_del_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -105,7 +100,6 @@ rz_analysis_function_del_all_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_until_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -121,7 +115,6 @@ rz_analysis_function_until_handler :: proc "c" (
 }
 
 // Arguments: the address of the table and the number of its elements.
-@(export)
 rz_analysis_function_analyze_jmptable_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -151,7 +144,6 @@ rz_analysis_function_analyze_jmptable_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_analyze_args_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -163,7 +155,6 @@ rz_analysis_function_analyze_args_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_functions_merge_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -173,7 +164,6 @@ rz_analysis_functions_merge_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_rename_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -183,7 +173,6 @@ rz_analysis_function_rename_handler :: proc "c" (
 }
 
 // Prints a name which fits to what the function does.
-@(export)
 rz_analysis_function_autoname_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -202,7 +191,6 @@ rz_analysis_function_autoname_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_strings_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -220,7 +208,6 @@ rz_analysis_function_strings_handler :: proc "c" (
 }
 
 // Infers the types of the variables from the calls.
-@(export)
 rz_analysis_function_type_matching_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -237,7 +224,6 @@ rz_analysis_function_type_matching_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_stacksz_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -251,7 +237,6 @@ rz_analysis_function_stacksz_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_address_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -279,7 +264,6 @@ rz_analysis_function_address_handler :: proc "c" (
 }
 
 // Prints the names of all functions which contain the current address with the distance.
-@(export)
 rz_analysis_function_describe_offset_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -314,7 +298,6 @@ rz_analysis_function_describe_offset_handler :: proc "c" (
 }
 
 // Prints or, with an argument, sets the calling convention.
-@(export)
 rz_analysis_function_cc_set_get_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -335,7 +318,6 @@ rz_analysis_function_cc_set_get_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_cc_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -346,7 +328,6 @@ rz_analysis_function_cc_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_cc_load_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -366,7 +347,6 @@ rz_analysis_function_cc_load_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_cc_reg_usage_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -411,7 +391,6 @@ print_reference :: proc "contextless" (core: ^Core, xref: ^arch.Xref) {
 	}
 }
 
-@(export)
 rz_analysis_function_xrefs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -461,7 +440,6 @@ add_import :: proc "contextless" (function: ^arch.Analysis_Function, name: cstri
 }
 
 // Prints the imports or, with an argument, adds one. An addition prints the list only as JSON.
-@(export)
 rz_analysis_function_import_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -492,7 +470,6 @@ rz_analysis_function_import_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_import_list_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

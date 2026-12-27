@@ -528,7 +528,6 @@ contains_push :: proc "contextless" (node: TS_Node, input: cstring) -> bool {
 }
 
 // Whether a line has a command `<`, whose argument can be a password for the prompt.
-@(export)
 rz_core_cmd_has_push :: proc "c" (text: cstring) -> c.bool {
 	if util.str_is_empty(text) {
 		return false

@@ -385,7 +385,6 @@ rz_core_il_print_rzil :: proc "c" (
 }
 
 // Prints the statements of the instructions until one without IL, and what the validation finds.
-@(export)
 rz_core_il_cons_print :: proc "c" (core: ^Core, iterator: ^util.Iterator, pretty, unicode: c.bool) {
 	if !util.precondition(core != nil && iterator != nil) {
 		return

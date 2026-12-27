@@ -163,7 +163,6 @@ search_references :: proc "contextless" (
 }
 
 // "/ra"
-@(export)
 rz_cmd_search_reference_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -174,7 +173,6 @@ rz_cmd_search_reference_all_handler :: proc "c" (
 }
 
 // "/rc"
-@(export)
 rz_cmd_search_reference_call_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -185,7 +183,6 @@ rz_cmd_search_reference_call_handler :: proc "c" (
 }
 
 // "/rr"
-@(export)
 rz_cmd_search_reference_read_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -196,7 +193,6 @@ rz_cmd_search_reference_read_handler :: proc "c" (
 }
 
 // "/rw"
-@(export)
 rz_cmd_search_reference_write_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -207,7 +203,6 @@ rz_cmd_search_reference_write_handler :: proc "c" (
 }
 
 // "/rx"
-@(export)
 rz_cmd_search_reference_execute_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

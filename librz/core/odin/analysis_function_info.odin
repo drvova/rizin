@@ -225,7 +225,6 @@ print_function :: proc "contextless" (
 }
 
 // Shows all functions which contain the current address.
-@(export)
 rz_analysis_function_info_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

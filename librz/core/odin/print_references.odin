@@ -158,7 +158,6 @@ print_references :: proc "contextless" (
 	return .Error
 }
 
-@(export)
 rz_print_hexword_references_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -168,7 +167,6 @@ rz_print_hexword_references_handler :: proc "c" (
 	return print_references(core, argc, argv, state, int(arch.rz_analysis_get_address_bits(core.analysis)) / 8)
 }
 
-@(export)
 rz_print_hexword_references_1_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -178,7 +176,6 @@ rz_print_hexword_references_1_handler :: proc "c" (
 	return print_references(core, argc, argv, state, 1)
 }
 
-@(export)
 rz_print_hexword_references_2_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -188,7 +185,6 @@ rz_print_hexword_references_2_handler :: proc "c" (
 	return print_references(core, argc, argv, state, 2)
 }
 
-@(export)
 rz_print_hexword_references_4_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -198,7 +194,6 @@ rz_print_hexword_references_4_handler :: proc "c" (
 	return print_references(core, argc, argv, state, 4)
 }
 
-@(export)
 rz_print_hexword_references_8_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -210,7 +205,6 @@ rz_print_hexword_references_8_handler :: proc "c" (
 
 // Prints the addresses in a table of 32 bit distances from the seek. A value can be an address itself.
 // The table ends at the first value for which there is no data.
-@(export)
 rz_print_delta_pointer_table_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -221,7 +215,7 @@ rz_print_delta_pointer_table_handler :: proc "c" (
 	if length == 0 {
 		return .Ok
 	}
-	origin := number_argument(core, argc, argv, 2, core.offset)
+	origin := evaluate_argument(core, argc, argv, 2, core.offset)
 	bytes := bytes_at_seek(core, i64(length))
 	if bytes == nil {
 		return .Error

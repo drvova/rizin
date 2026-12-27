@@ -12,7 +12,6 @@ has_binary :: #force_inline proc "contextless" (core: ^Core) -> bool {
 	return util.precondition(core.analysis != nil && core.io != nil && core.bin.cur != nil && core.bin.cur.o != nil)
 }
 
-@(export)
 rz_inquiry_analyze_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_binary(core) {
 		return .Error
@@ -20,7 +19,6 @@ rz_inquiry_analyze_function_handler :: proc "c" (core: ^Core, argc: c.int, argv:
 	return .Ok if rz_core_inquiry_analyze_at(core, core.offset) else .Error
 }
 
-@(export)
 rz_inquiry_analyze_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !has_binary(core) {
 		return .Error

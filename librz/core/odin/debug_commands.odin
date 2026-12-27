@@ -21,11 +21,6 @@ has_process :: proc "contextless" (core: ^Core) -> bool {
 }
 
 @(private)
-debug_status :: proc "contextless" (ok: bool) -> Command_Status {
-	return .Ok if ok else .Error
-}
-
-@(private)
 int_argument :: proc "contextless" (core: ^Core, argument: cstring) -> c.int {
 	return c.int(util.rz_num_math_ut64(core.num, argument))
 }
@@ -42,7 +37,6 @@ push_debug_stop :: proc "contextless" (core: ^Core) {
 	util.rz_interrupt_break_push(core.intr, rz_core_static_debug_stop, core.dbg)
 }
 
-@(export)
 rz_core_static_debug_stop :: proc "c" (user: rawptr) {
 	debug.rz_debug_stop((^debug.Debug)(user))
 }

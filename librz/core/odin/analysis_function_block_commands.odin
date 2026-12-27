@@ -11,7 +11,6 @@ import arch "rz:arch/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_analysis_function_blocks_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -26,7 +25,6 @@ rz_analysis_function_blocks_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_blocks_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -41,7 +39,6 @@ rz_analysis_function_blocks_del_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_blocks_del_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -73,7 +70,6 @@ block_of_argument :: proc "contextless" (
 	return block
 }
 
-@(export)
 rz_analysis_function_blocks_edge_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -88,7 +84,6 @@ rz_analysis_function_blocks_edge_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_blocks_switch_type_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -113,7 +108,6 @@ rz_analysis_function_blocks_switch_type_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_returns_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -128,7 +122,6 @@ rz_analysis_function_returns_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_blocks_asciiart_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -142,7 +135,6 @@ rz_analysis_function_blocks_asciiart_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_blocks_info_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -159,7 +151,6 @@ rz_analysis_function_blocks_info_handler :: proc "c" (
 }
 
 // Arguments: the function, the address and the size of the block, and optionally where it continues.
-@(export)
 rz_analysis_function_blocks_add_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -191,7 +182,6 @@ rz_analysis_function_blocks_add_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_function_blocks_color_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -209,7 +199,6 @@ rz_analysis_function_blocks_color_handler :: proc "c" (
 }
 
 // Hints the bits for the blocks of the function and the default behind each of them.
-@(export)
 rz_analysis_function_setbits_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

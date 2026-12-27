@@ -45,7 +45,6 @@ rz_core_setup_default_search_find_opts :: proc "c" (core: ^Core) -> ^search.Find
 
 // Whether searches print the number of hits while they run. It is redrawn in place, so
 // this needs a terminal.
-@(export)
 rz_core_search_shows_hit_count :: proc "c" (core: ^Core) -> c.bool {
 	if !util.precondition(core != nil) {
 		return false

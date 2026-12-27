@@ -123,7 +123,6 @@ print_edges :: proc "contextless" (scan: ^Edge_Scan, mode: Output_Mode) {
 	}
 }
 
-@(export)
 rz_print_rising_and_falling_entropy_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

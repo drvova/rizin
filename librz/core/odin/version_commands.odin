@@ -63,7 +63,6 @@ version_digits :: proc "contextless" () -> (number: c.int) {
 	return
 }
 
-@(export)
 rz_show_version_info_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -98,31 +97,21 @@ rz_show_version_info_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_show_version_numeric_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_printf(core.cons, "%d\n", version_digits())
 	return .Ok
 }
 
-@(export)
-rz_show_version_numeric2_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	cons.rz_cons_printf(core.cons, "%d\n", version_number())
-	return .Ok
-}
-
-@(export)
 rz_show_version_major_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_printf(core.cons, "%d\n", version().major)
 	return .Ok
 }
 
-@(export)
 rz_show_version_minor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_printf(core.cons, "%d\n", version().minor)
 	return .Ok
 }
 
-@(export)
 rz_show_version_patch_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_printf(core.cons, "%d\n", version().patch)
 	return .Ok

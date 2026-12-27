@@ -66,27 +66,22 @@ print_word_array :: proc "contextless" (core: ^Core, big_endian, little_endian: 
 	return print_code(core, util.rz_lang_byte_array(core.block, c.size_t(core.blocksize), type))
 }
 
-@(export)
 rz_cmd_print_byte_array_rizin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Rizin)
 }
 
-@(export)
 rz_cmd_print_byte_array_asm_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Asm)
 }
 
-@(export)
 rz_cmd_print_byte_array_bash_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Bash)
 }
 
-@(export)
 rz_cmd_print_byte_array_c_cpp_bytes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .C_Bytes)
 }
 
-@(export)
 rz_cmd_print_byte_array_c_cpp_half_word_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -95,12 +90,10 @@ rz_cmd_print_byte_array_c_cpp_half_word_handler :: proc "c" (
 	return print_word_array(core, .C_Halfwords_BE, .C_Halfwords_LE)
 }
 
-@(export)
 rz_cmd_print_byte_array_c_cpp_word_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_word_array(core, .C_Words_BE, .C_Words_LE)
 }
 
-@(export)
 rz_cmd_print_byte_array_c_cpp_double_word_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -109,58 +102,47 @@ rz_cmd_print_byte_array_c_cpp_double_word_handler :: proc "c" (
 	return print_word_array(core, .C_Doublewords_BE, .C_Doublewords_LE)
 }
 
-@(export)
 rz_cmd_print_byte_array_golang_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Golang)
 }
 
-@(export)
 rz_cmd_print_byte_array_java_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Java)
 }
 
-@(export)
 rz_cmd_print_byte_array_json_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Json)
 }
 
-@(export)
 rz_cmd_print_byte_array_kotlin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Kotlin)
 }
 
-@(export)
 rz_cmd_print_byte_array_nodejs_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Nodejs)
 }
 
-@(export)
 rz_cmd_print_byte_array_objc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Objective_C)
 }
 
-@(export)
 rz_cmd_print_byte_array_python_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Python)
 }
 
-@(export)
 rz_cmd_print_byte_array_rust_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Rust)
 }
 
-@(export)
 rz_cmd_print_byte_array_swift_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Swift)
 }
 
-@(export)
 rz_cmd_print_byte_array_yara_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_array(core, argc, argv, .Yara)
 }
 
 // Prints one instruction in every line.
-@(export)
 rz_cmd_print_byte_array_with_inst_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_block_read(core)
 	size, is_valid := array_size(core, argc, argv)

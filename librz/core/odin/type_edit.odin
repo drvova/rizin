@@ -13,7 +13,6 @@ import config "rz:config/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_types_define :: proc "c" (core: ^Core, definition: cstring) -> c.bool {
 	if util.str_is_empty(definition) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core: cannot define empty type\n")
@@ -38,7 +37,6 @@ rz_types_define :: proc "c" (core: ^Core, definition: cstring) -> c.bool {
 
 // Loads the types of a file, or of the editor if the path is "-". Returns false only if the file
 // does not exist.
-@(export)
 rz_types_open_file :: proc "c" (core: ^Core, path: cstring) -> c.bool {
 	typedb := arch.rz_analysis_get_type_db(core.analysis)
 	message: cstring
@@ -67,7 +65,6 @@ rz_types_open_file :: proc "c" (core: ^Core, path: cstring) -> c.bool {
 	return true
 }
 
-@(export)
 rz_types_open_editor :: proc "c" (core: ^Core, name: cstring) -> c.bool {
 	if !util.precondition(name != nil) {
 		return false

@@ -559,7 +559,6 @@ rz_core_task_del_all_done :: proc "c" (core: ^Core) {
 	leave(sched, old_mask)
 }
 
-@(export)
 rz_core_tasks_print :: proc "c" (core: ^Core, mode: Output_Mode) {
 	sched := &core.tasks
 	j: ^util.Pj

@@ -169,7 +169,6 @@ check_signature :: proc "contextless" (signature: u32) -> bool {
 }
 
 // The caller owns the result, which is nil unless there is an NT heap.
-@(export)
 rz_w32_heap_info_parse :: proc "c" (
 	io_handle: ^io.Io,
 	heap_base: u64,
@@ -232,7 +231,6 @@ decode_entry :: proc "contextless" (
 
 // The entries of the first segment up to a damaged one or the end of the file. The caller owns
 // the result, a list of ^Windows_Heap_Entry, which can be nil.
-@(export)
 rz_w32_heap_blocks_list :: proc "c" (
 	io_handle: ^io.Io,
 	info: ^Windows_Heap_Info,

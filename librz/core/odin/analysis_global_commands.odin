@@ -24,7 +24,6 @@ global_variable :: proc "contextless" (core: ^Core, name: cstring) -> ^arch.Anal
 	return global
 }
 
-@(export)
 rz_analysis_print_global_variable_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -34,7 +33,6 @@ rz_analysis_print_global_variable_handler :: proc "c" (
 	return status_of(rz_analysis_var_global_list_show(core.analysis, state, argv[1], core.cons))
 }
 
-@(export)
 rz_analysis_global_variable_add_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -57,7 +55,6 @@ rz_analysis_global_variable_add_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_global_variable_delete_byaddr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -66,7 +63,6 @@ rz_analysis_global_variable_delete_byaddr_handler :: proc "c" (
 	return status_of(arch.rz_analysis_var_global_delete_byaddr_in(core.analysis, evaluate(core, argv[1])))
 }
 
-@(export)
 rz_analysis_global_variable_delete_byname_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -75,7 +71,6 @@ rz_analysis_global_variable_delete_byname_handler :: proc "c" (
 	return status_of(arch.rz_analysis_var_global_delete_byname(core.analysis, argv[1]))
 }
 
-@(export)
 rz_analysis_global_variable_rename_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -85,7 +80,6 @@ rz_analysis_global_variable_rename_handler :: proc "c" (
 }
 
 // Prints the value.
-@(export)
 rz_analysis_global_variable_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -104,7 +98,6 @@ rz_analysis_global_variable_print_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_global_variable_retype_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

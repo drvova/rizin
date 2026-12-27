@@ -19,7 +19,6 @@ DECIMAL_LIMIT :: 1000
 @(private = "file")
 ANY_INTERRUPT :: -1
 
-@(export)
 rz_analysis_syscall_show_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	number := i64(evaluate_argument(core, argc, argv, 1, max(u64)))
 	text := rz_core_syscall_as_string(core, number, core.offset)
@@ -32,7 +31,6 @@ rz_analysis_syscall_show_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return .Ok
 }
 
-@(export)
 rz_analysis_syscall_print_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -63,7 +61,6 @@ rz_analysis_syscall_print_handler :: proc "c" (
 }
 
 // Prints the number for a name.
-@(export)
 rz_analysis_syscall_name_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	number: c.int
 	if !syscall.rz_syscall_get_num(arch.rz_analysis_get_syscall(core.analysis), argv[1], &number) {
@@ -91,7 +88,6 @@ find_syscall :: proc "contextless" (core: ^Core, number: i64) -> ^syscall.Syscal
 }
 
 // Prints the name for a number.
-@(export)
 rz_analysis_syscall_number_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -173,7 +169,6 @@ print_definitions :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_syscall_dump_assembly_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -182,7 +177,6 @@ rz_analysis_syscall_dump_assembly_handler :: proc "c" (
 	return print_definitions(core, argc, argv, ASSEMBLY_DEFINITION)
 }
 
-@(export)
 rz_analysis_syscall_dump_c_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

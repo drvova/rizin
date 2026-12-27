@@ -126,7 +126,6 @@ append_flag :: proc "c" (item: ^flag.Flag_Item, user: rawptr) -> c.bool {
 	return true
 }
 
-@(export)
 rz_flag_graph_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

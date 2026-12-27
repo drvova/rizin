@@ -46,7 +46,6 @@ print_summary :: proc "contextless" (
 	return status
 }
 
-@(export)
 rz_cmd_disassembly_function_summary_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -66,7 +65,6 @@ rz_cmd_disassembly_function_summary_handler :: proc "c" (
 	return print_summary(core, .Inst, 0, function, state)
 }
 
-@(export)
 rz_cmd_disassemble_summarize_n_bytes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -93,7 +91,6 @@ rz_cmd_disassemble_summarize_n_bytes_handler :: proc "c" (
 	return print_summary(core, .Bytes, byte_count, nil, state)
 }
 
-@(export)
 rz_cmd_disassemble_summarize_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -103,7 +100,6 @@ rz_cmd_disassemble_summarize_function_handler :: proc "c" (
 	return print_summary(core, .Function, 0, nil, state)
 }
 
-@(export)
 rz_cmd_disassemble_summarize_block_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

@@ -25,7 +25,6 @@ GRAPH_FORMATS := [?]cstring {
 }
 
 // The caller owns the array, which ends with nil, and its strings.
-@(export)
 rz_analysis_graph_format_choices :: proc "c" (core: ^Core) -> [^]cstring {
 	choices := ([^]cstring)(util.malloc((len(GRAPH_FORMATS) + 1) * size_of(cstring)))
 	if choices == nil {
@@ -52,7 +51,6 @@ print_graph :: proc "contextless" (
 	return status_of(rz_core_graph_print(core, addr, type, format))
 }
 
-@(export)
 rz_analysis_graph_dataref_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -61,7 +59,6 @@ rz_analysis_graph_dataref_handler :: proc "c" (
 	return print_graph(core, core.offset, .Dataref, argv[1])
 }
 
-@(export)
 rz_analysis_graph_dataref_global_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -70,7 +67,6 @@ rz_analysis_graph_dataref_global_handler :: proc "c" (
 	return print_graph(core, EVERYTHING, .Dataref, argv[1])
 }
 
-@(export)
 rz_analysis_graph_callgraph_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -79,7 +75,6 @@ rz_analysis_graph_callgraph_function_handler :: proc "c" (
 	return print_graph(core, core.offset, .Funcall, argv[1])
 }
 
-@(export)
 rz_analysis_graph_callgraph_global_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -88,7 +83,6 @@ rz_analysis_graph_callgraph_global_handler :: proc "c" (
 	return print_graph(core, EVERYTHING, .Funcall, argv[1])
 }
 
-@(export)
 rz_analysis_graph_bb_function_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -97,7 +91,6 @@ rz_analysis_graph_bb_function_handler :: proc "c" (
 	return print_graph(core, core.offset, .Block_Fun, argv[1])
 }
 
-@(export)
 rz_analysis_graph_imports_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -106,7 +99,6 @@ rz_analysis_graph_imports_handler :: proc "c" (
 	return print_graph(core, EVERYTHING, .Import, argv[1])
 }
 
-@(export)
 rz_analysis_graph_refs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -115,7 +107,6 @@ rz_analysis_graph_refs_handler :: proc "c" (
 	return print_graph(core, core.offset, .Ref, argv[1])
 }
 
-@(export)
 rz_analysis_graph_refs_global_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -124,7 +115,6 @@ rz_analysis_graph_refs_global_handler :: proc "c" (
 	return print_graph(core, EVERYTHING, .Ref, argv[1])
 }
 
-@(export)
 rz_analysis_graph_normal_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -133,7 +123,6 @@ rz_analysis_graph_normal_handler :: proc "c" (
 	return print_graph(core, core.offset, .Normal, argv[1])
 }
 
-@(export)
 rz_analysis_graph_line_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -142,7 +131,6 @@ rz_analysis_graph_line_handler :: proc "c" (
 	return print_graph(core, core.offset, .Line, argv[1])
 }
 
-@(export)
 rz_analysis_graph_xrefs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -151,7 +139,6 @@ rz_analysis_graph_xrefs_handler :: proc "c" (
 	return print_graph(core, core.offset, .Xref, argv[1])
 }
 
-@(export)
 rz_analysis_graph_il_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -160,7 +147,6 @@ rz_analysis_graph_il_handler :: proc "c" (
 	return print_graph(core, core.offset, .Il, argv[1])
 }
 
-@(export)
 rz_analysis_graph_icfg_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -169,7 +155,6 @@ rz_analysis_graph_icfg_handler :: proc "c" (
 	return print_graph(core, core.offset, .Icfg, argv[1])
 }
 
-@(export)
 rz_analysis_graph_cfg_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -178,7 +163,6 @@ rz_analysis_graph_cfg_handler :: proc "c" (
 	return print_graph(core, core.offset, .Cfg, argv[1])
 }
 
-@(export)
 rz_analysis_graph_custom_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -192,7 +176,6 @@ rz_analysis_graph_custom_handler :: proc "c" (
 }
 
 // Arguments: the type, the path and optionally -global.
-@(export)
 rz_analysis_graph_write_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -210,7 +193,6 @@ rz_analysis_graph_write_handler :: proc "c" (
 	return status_of(rz_core_graph_write(core, addr, type, argv[2]))
 }
 
-@(export)
 rz_analysis_graph_custom_clear_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -220,7 +202,6 @@ rz_analysis_graph_custom_clear_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_graph_custom_node_add_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -230,7 +211,6 @@ rz_analysis_graph_custom_node_add_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_graph_custom_node_remove_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -240,7 +220,6 @@ rz_analysis_graph_custom_node_remove_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_graph_custom_edge_add_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -250,7 +229,6 @@ rz_analysis_graph_custom_edge_add_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_graph_custom_edge_remove_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

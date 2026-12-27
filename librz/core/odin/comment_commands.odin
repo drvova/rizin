@@ -19,7 +19,6 @@ decode :: proc "contextless" (encoded: cstring) -> cstring {
 }
 
 // Adds a comment unless the old one contains it already.
-@(export)
 rz_core_meta_comment_add :: proc "c" (core: ^Core, comment: cstring, addr: u64) {
 	old := arch.rz_meta_get_string(core.analysis, .Comment, addr)
 	if old == nil || libc.strstr(old, comment) == nil {
@@ -27,19 +26,16 @@ rz_core_meta_comment_add :: proc "c" (core: ^Core, comment: cstring, addr: u64) 
 	}
 }
 
-@(export)
 rz_comment_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_meta_append(core, argv[1], .Comment, core.offset)
 	return .Ok
 }
 
-@(export)
 rz_comment_append_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_meta_append(core, argv[1], .Comment, core.offset)
 	return .Ok
 }
 
-@(export)
 rz_comment_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -50,7 +46,6 @@ rz_comment_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_comment_at_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	comment := arch.rz_meta_get_string(core.analysis, .Comment, core.offset)
 	if comment != nil {
@@ -59,25 +54,21 @@ rz_comment_at_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 	return .Ok
 }
 
-@(export)
 rz_comment_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_meta_del(core.analysis, .Comment, core.offset, 1)
 	return .Ok
 }
 
-@(export)
 rz_comment_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arch.rz_meta_del(core.analysis, .Comment, max(u64), max(u64))
 	return .Ok
 }
 
-@(export)
 rz_comment_editor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_meta_editor(core, .Comment, core.offset)
 	return .Ok
 }
 
-@(export)
 rz_comment_unique_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	is_encoded := bool(util.rz_str_startswith(argv[1], BASE64_PREFIX))
 	comment := decode(argv[1]) if is_encoded else util.rz_str_dup(argv[1])
@@ -89,7 +80,6 @@ rz_comment_unique_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 }
 
 // Adds the link ",(file)" to the comment, or prints the path of the first one.
-@(export)
 rz_comment_filelink_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	comment := arch.rz_meta_get_string(core.analysis, .Comment, core.offset)
 	if argc > 1 {
@@ -116,7 +106,6 @@ rz_comment_filelink_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_comment_function_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -154,7 +143,6 @@ current_function :: proc "contextless" (core: ^Core) -> ^arch.Analysis_Function 
 	return function
 }
 
-@(export)
 rz_comment_function_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	function := current_function(core)
 	if function == nil {
@@ -164,7 +152,6 @@ rz_comment_function_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 	return .Ok
 }
 
-@(export)
 rz_comment_function_remove_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	functions := arch.rz_analysis_function_list(core.analysis)
 	for node := functions.head; node != nil; node = node.next {
@@ -187,7 +174,6 @@ find_variable :: proc "contextless" (core: ^Core, name: cstring) -> ^arch.Analys
 }
 
 // Prints the current comment if the new one is empty.
-@(export)
 rz_meta_var_comment_append_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	variable := find_variable(core, argv[1])
 	if variable == nil {
@@ -213,7 +199,6 @@ rz_meta_var_comment_append_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 	return .Ok
 }
 
-@(export)
 rz_meta_var_comment_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	variable := find_variable(core, argv[1])
 	if variable == nil {
@@ -224,7 +209,6 @@ rz_meta_var_comment_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 	return .Ok
 }
 
-@(export)
 rz_meta_var_comment_editor_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	variable := find_variable(core, argv[1])
 	if variable == nil {
@@ -273,7 +257,6 @@ list_variables :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_meta_var_comment_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -283,7 +266,6 @@ rz_meta_var_comment_list_handler :: proc "c" (
 	return list_variables(core, ~{}, state)
 }
 
-@(export)
 rz_meta_var_reg_comment_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -293,7 +275,6 @@ rz_meta_var_reg_comment_list_handler :: proc "c" (
 	return list_variables(core, {.Reg}, state)
 }
 
-@(export)
 rz_meta_var_stack_comment_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

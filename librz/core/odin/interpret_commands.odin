@@ -7,7 +7,6 @@ package rz_core
 import "core:c"
 import util "rz:util/odin"
 
-@(export)
 rz_interpret_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	switch argc {
 	case 1:
@@ -28,7 +27,6 @@ rz_interpret_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) ->
 	return .Error
 }
 
-@(export)
 rz_interpret_output_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	output := rz_core_cmd_str_pipe(core, argv[1])
 	if output == nil {
@@ -39,13 +37,11 @@ rz_interpret_output_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_repeat_forward_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_cmd_lastcmd_repeat(core, true)
 	return .Ok
 }
 
-@(export)
 rz_interpret_script_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	file := argv[1]
 	if ([^]u8)(file)[0] == '$' {
@@ -61,13 +57,11 @@ rz_interpret_script_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 	return .Ok
 }
 
-@(export)
 rz_interpret_editor_2_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_run_script(core, "-")
 	return .Ok
 }
 
-@(export)
 rz_interpret_pipe_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_run_script(core, argv[1])
 	return .Ok
@@ -82,12 +76,10 @@ macro_status :: proc "contextless" (name: cstring, status: Command_Status) -> Co
 	return .Error
 }
 
-@(export)
 rz_interpret_macro_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return macro_status(argv[1], rz_cmd_macro_call(core.rcmd, argv[1], argv[2:]))
 }
 
-@(export)
 rz_interpret_macro_multiple_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return macro_status(argv[1], rz_cmd_macro_call_multiple(core.rcmd, argv[1], argv[2:]))
 }

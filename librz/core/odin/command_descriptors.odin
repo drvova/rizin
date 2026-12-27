@@ -63,7 +63,7 @@ command_rows := [?]Command_Row {
 	{depth = 3, name = "/af", type = .Argv_Modes, handler = rz_cmd_search_assemble_f_handler, modes = .Standard | .Json, flags = {.Args}, summary = "Search for instruction of specific family (afl=list"},
 	{depth = 3, name = "/afl", type = .Argv_State, handler = rz_cmd_search_assemble_fl_handler, modes = .Standard | .Json, flags = {.Args}, summary = "Search for instruction of specific family. List mode."},
 	{depth = 2, name = "/ai", type = .Argv_Modes, handler = rz_cmd_search_assemble_i_handler, modes = .Standard | .Json, flags = {.Args}, summary = "Find all the instructions using that immediate (in range)"},
-	{depth = 2, name = "/al", type = .Argv_Modes, handler = rz_cmd_search_assemble_l_handler, modes = .Standard | .Json, flags = {.Args}, summary = "Same as aoml, list all opcodes"},
+	{depth = 2, name = "/al", type = .Argv_Modes, handler = rz_cmd_search_assemble_l_handler, modes = .Standard | .Json, flags = {.Args}, summary = "Same as aoma, list all opcodes"},
 	{depth = 2, name = "/am", type = .Argv_Modes, handler = rz_cmd_search_assemble_m_handler, modes = .Standard | .Json, flags = {.Args}, summary = "Search for specific instructions of specific mnemonic"},
 	{depth = 2, name = "/ao", type = .Argv_Modes, handler = rz_cmd_search_assemble_o_handler, modes = .Standard | .Json, flags = {.Args}, summary = "Search for instruction 'instr' (in all offsets)"},
 	{depth = 2, name = "/as", type = .Group, flags = {.Exec}, summary = "Search for syscalls (See /at swi and /af priv)"},
@@ -365,8 +365,8 @@ command_rows := [?]Command_Row {
 	{depth = 2, name = "aesou", type = .Argv, handler = rz_il_step_over_until_addr_handler, flags = {.Args}, summary = "step over until given address"},
 	{depth = 2, name = "aess", type = .Group, flags = {.Exec}, summary = "step skip"},
 	{depth = 3, name = "aess", type = .Argv, handler = rz_il_step_skip_handler, flags = {.Args}, summary = "step skip (in case of CALL, just skip, instead of step into)"},
-	{depth = 3, name = "aessu", type = .Argv, handler = rz_il_step_skip_until_addr_handler, flags = {.Args}, summary = "step skip (in case of CALL, just skip, instead of step into)"},
-	{depth = 3, name = "aessue", type = .Argv, handler = rz_il_step_skip_until_expr_handler, flags = {.Args}, summary = "step skip (in case of CALL, just skip, instead of step into)"},
+	{depth = 3, name = "aessu", type = .Argv, handler = rz_il_step_skip_until_addr_handler, flags = {.Args}, summary = "step skip until given address (in case of CALL, just skip, instead of step into)"},
+	{depth = 3, name = "aessue", type = .Argv, handler = rz_il_step_skip_until_expr_handler, flags = {.Args}, summary = "step skip until esil expression match (in case of CALL, just skip, instead of step into)"},
 	{depth = 2, name = "aesu", type = .Group, flags = {.Exec}, summary = "step until"},
 	{depth = 3, name = "aesu", type = .Argv, handler = rz_il_step_until_addr_handler, flags = {.Args}, summary = "step until given address"},
 	{depth = 3, name = "aesue", type = .Argv, handler = rz_il_step_until_expr_handler, flags = {.Args}, summary = "step until esil expression match"},
@@ -2572,8 +2572,10 @@ command_arguments := [?]Descriptor_Argument {
 	// il_step_skip
 	{},
 	// il_step_skip_until_addr
+	{name = "addr", type = .Rz_Num, flags = ARG_FLAG_LAST},
 	{},
 	// il_step_skip_until_expr
+	{name = "esil", type = .String, flags = ARG_FLAG_LAST},
 	{},
 	// il_step_until_addr
 	{name = "addr", type = .Rz_Num, flags = ARG_FLAG_LAST},

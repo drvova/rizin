@@ -30,27 +30,22 @@ set_xref :: proc "contextless" (core: ^Core, to: cstring, type: arch.Xref_Type) 
 	return status_of(arch.rz_analysis_xrefs_set(core.analysis, core.offset, evaluate(core, to), type))
 }
 
-@(export)
 rz_analysis_xrefs_set_0_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return set_xref(core, argv[1], .Null)
 }
 
-@(export)
 rz_analysis_xrefs_set_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return set_xref(core, argv[1], .Code)
 }
 
-@(export)
 rz_analysis_xrefs_set_C_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return set_xref(core, argv[1], .Call)
 }
 
-@(export)
 rz_analysis_xrefs_set_d_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return set_xref(core, argv[1], .Data)
 }
 
-@(export)
 rz_analysis_xrefs_set_s_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return set_xref(core, argv[1], .String)
 }
@@ -109,7 +104,6 @@ print_xref :: proc "contextless" (core: ^Core, xref: ^arch.Xref) {
 	util.free(rawptr(to))
 }
 
-@(export)
 rz_analysis_xrefs_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -219,7 +213,6 @@ print_source_context :: proc "contextless" (
 	return true
 }
 
-@(export)
 rz_analysis_xrefs_to_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -240,7 +233,6 @@ rz_analysis_xrefs_to_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_global_variable_xrefs_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -315,7 +307,6 @@ print_destination :: proc "contextless" (core: ^Core, xref: ^arch.Xref, text: []
 	cons.rz_cons_newline(core.cons)
 }
 
-@(export)
 rz_analysis_xrefs_from_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -344,7 +335,6 @@ rz_analysis_xrefs_from_list_handler :: proc "c" (
 }
 
 // Prints commands which draw the sources with ag.
-@(export)
 rz_analysis_xrefs_to_graph_cmd_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -369,7 +359,6 @@ rz_analysis_xrefs_to_graph_cmd_handler :: proc "c" (
 }
 
 // Arguments: the destination and optionally the source.
-@(export)
 rz_analysis_xrefs_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	to := evaluate(core, argv[1])
 	from := evaluate_argument(core, argc, argv, 2, 0)
@@ -383,7 +372,6 @@ rz_analysis_xrefs_del_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_analysis_xrefs_del_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -393,7 +381,6 @@ rz_analysis_xrefs_del_all_handler :: proc "c" (
 }
 
 // Lets all which refers to the address of the argument refer to the current address, too.
-@(export)
 rz_analysis_xrefs_copy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	list := arch.rz_analysis_xrefs_get_to(core.analysis, evaluate(core, argv[1]))
 	for node := first_node(list); node != nil; node = node.next {

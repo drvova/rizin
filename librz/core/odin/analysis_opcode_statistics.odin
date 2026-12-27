@@ -84,11 +84,6 @@ count_ops :: proc "contextless" (
 }
 
 @(private = "file")
-compare_names :: proc "c" (a, b, user: rawptr) -> c.int {
-	return util.strcmp(cstring(a), cstring(b))
-}
-
-@(private = "file")
 add_name :: proc "c" (user: rawptr, name: cstring, count: u64) -> c.bool {
 	util.rz_list_push((^util.List)(user), rawptr(name))
 	return true
@@ -99,7 +94,7 @@ add_name :: proc "c" (user: rawptr, name: cstring, count: u64) -> c.bool {
 sorted_names :: proc "contextless" (counts: ^util.HtSU) -> ^util.List {
 	names := util.rz_list_newf(nil)
 	util.ht_su_foreach(counts, add_name, names)
-	util.rz_list_sort(names, compare_names, nil)
+	util.rz_list_sort(names, compare_texts, nil)
 	return names
 }
 
@@ -157,7 +152,6 @@ add_row :: proc "contextless" (
 	util.rz_table_add_row_vec(table, cells)
 }
 
-@(export)
 rz_analysis_function_opcode_stat_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -205,7 +199,6 @@ free_counts :: proc "c" (counts: rawptr) {
 
 // The table has a column for each name which occurs in one of the functions. JSON only has the
 // names which occur in the function itself.
-@(export)
 rz_analysis_function_all_opcode_stat_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

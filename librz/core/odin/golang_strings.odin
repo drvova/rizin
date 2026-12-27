@@ -527,7 +527,6 @@ report_unsupported_architecture :: proc "contextless" (core: ^Core, name: cstrin
 
 // Whether the function has the name, the calling convention or a flag of a function
 // which was recovered from a Go binary.
-@(export)
 rz_core_analysis_is_golang_fcn :: proc "c" (core: ^Core, fcn: ^arch.Analysis_Function) -> c.bool {
 	is_symbol :: proc "contextless" (name: cstring) -> bool {
 		return name != nil && libc.strncmp(name, "sym.go.", 7) == 0

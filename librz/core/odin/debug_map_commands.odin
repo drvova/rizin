@@ -37,7 +37,6 @@ can_change_memory :: proc "contextless" (core: ^Core, action: cstring) -> bool {
 }
 
 // dm
-@(export)
 rz_cmd_debug_list_maps_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -56,7 +55,6 @@ rz_cmd_debug_list_maps_handler :: proc "c" (
 }
 
 // dm=
-@(export)
 rz_cmd_debug_list_maps_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if rz_core_is_core_dump(core) {
 		return rz_open_maps_list_ascii_handler(core, argc, argv)
@@ -73,7 +71,6 @@ rz_cmd_debug_list_maps_ascii_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dm.
-@(export)
 rz_cmd_debug_map_current_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -97,7 +94,6 @@ rz_cmd_debug_map_current_handler :: proc "c" (
 }
 
 // dm+
-@(export)
 rz_cmd_debug_allocate_maps_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !can_change_memory(core, "allocate maps") {
 		return .Error
@@ -107,7 +103,6 @@ rz_cmd_debug_allocate_maps_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // dmL
-@(export)
 rz_cmd_debug_dmL_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !can_change_memory(core, "allocate maps") {
 		return .Error
@@ -117,7 +112,6 @@ rz_cmd_debug_dmL_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 }
 
 // dm-
-@(export)
 rz_cmd_debug_deallocate_map_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !can_change_memory(core, "deallocate maps") {
 		return .Error
@@ -133,7 +127,6 @@ rz_cmd_debug_deallocate_map_handler :: proc "c" (core: ^Core, argc: c.int, argv:
 }
 
 // dmp
-@(export)
 rz_debug_memory_permission_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !can_change_memory(core, "change memory permissions") {
 		return .Error
@@ -153,7 +146,6 @@ rz_debug_memory_permission_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 }
 
 // dml
-@(export)
 rz_cmd_debug_dml_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !can_change_memory(core, "load into memory") {
 		return .Error
@@ -270,19 +262,16 @@ dump_maps :: proc "contextless" (core: ^Core, selection: Dump_Selection, path: c
 }
 
 // dmd
-@(export)
 rz_cmd_debug_dump_maps_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return dump_maps(core, .Current, argv[1] if argc == 2 else nil)
 }
 
 // dmda
-@(export)
 rz_cmd_debug_dump_maps_all_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return dump_maps(core, .All)
 }
 
 // dmdw
-@(export)
 rz_cmd_debug_dump_maps_writable_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return dump_maps(core, .Writable)
 }

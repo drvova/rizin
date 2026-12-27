@@ -28,7 +28,6 @@ current_descriptor :: proc "contextless" (core: ^Core) -> ^io.Descriptor {
 	return descriptor
 }
 
-@(export)
 rz_reopen_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd: c.int
 	if argc > 1 {
@@ -48,7 +47,6 @@ rz_reopen_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Co
 	return .Ok
 }
 
-@(export)
 rz_reopen_write_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	fd: c.int
 	perm: c.int = io.PERM_RW
@@ -70,12 +68,10 @@ rz_reopen_write_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_reopen_binary_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_file_reopen(core, argv[1], 0, 2)))
+	return status_of(bool(rz_core_file_reopen(core, argv[1], 0, 2)))
 }
 
-@(export)
 rz_reopen_core_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if core.io == nil || core.io.descriptor == nil || core.io.descriptor.uri == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Could not find current file\n")
@@ -84,7 +80,6 @@ rz_reopen_core_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) 
 	return open_in_new_core(core, core.io.descriptor.uri)
 }
 
-@(export)
 rz_reopen_debug_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arguments: util.String_Buffer
 	util.rz_strbuf_init(&arguments)
@@ -98,15 +93,13 @@ rz_reopen_debug_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_reopen_debug_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	addr := data_number(core, argv[2]) if argc > 2 else 0
+	addr := evaluate(core, argv[2]) if argc > 2 else 0
 	rz_core_file_reopen_remote_debug(core, argv[1], addr)
 	return .Ok
 }
 
 // The lines of the profile are separated by ',' in the argument.
-@(export)
 rz_reopen_debug_rzrun_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	file := cstring(util.rz_file_temp("rz-run"))
 	defer util.free(rawptr(file))
@@ -119,20 +112,17 @@ rz_reopen_debug_rzrun_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_reopen_malloc_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_file_reopen_in_malloc(core)
 	return .Ok
 }
 
-@(export)
 rz_reopen_nobin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_file_reopen(core, nil, 0, 0)))
+	return status_of(bool(rz_core_file_reopen(core, nil, 0, 0)))
 }
 
-@(export)
 rz_reopen_nobin_write_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(rz_core_file_reopen(core, nil, io.PERM_RW, 0)))
+	return status_of(bool(rz_core_file_reopen(core, nil, io.PERM_RW, 0)))
 }
 
 @(private = "file")
@@ -159,15 +149,13 @@ reopen_with_headers :: proc "contextless" (core: ^Core, added_perm: c.int) -> Co
 			name,
 		)
 	}
-	return data_status(bool(rz_core_file_reopen(core, name, perm, 0)))
+	return status_of(bool(rz_core_file_reopen(core, name, perm, 0)))
 }
 
-@(export)
 rz_reopen_nobin_headers_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return reopen_with_headers(core, 0)
 }
 
-@(export)
 rz_reopen_nobin_write_headers_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return reopen_with_headers(core, io.PERM_RW)
 }

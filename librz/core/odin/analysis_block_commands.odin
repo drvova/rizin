@@ -72,7 +72,6 @@ add_calls :: proc "contextless" (
 	return true
 }
 
-@(export)
 rz_analysis_basic_block_info_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -236,7 +235,6 @@ show_block :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_basic_block_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -276,7 +274,6 @@ rz_analysis_basic_block_list_handler :: proc "c" (
 }
 
 // Prints the blocks on the shortest path to an address.
-@(export)
 rz_analysis_basic_block_find_paths_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

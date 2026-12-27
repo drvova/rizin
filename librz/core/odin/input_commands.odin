@@ -60,12 +60,10 @@ ask_text :: proc "contextless" (core: ^Core, question: cstring, print_answer: bo
 	return .Ok
 }
 
-@(export)
 rz_input_prompt_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return ask_text(core, argv[1], false)
 }
 
-@(export)
 rz_input_prompt_echo_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return ask_text(core, argv[1], true)
 }
@@ -88,17 +86,14 @@ ask_yes_or_no :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_input_yesno_no_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return ask_yes_or_no(core, argc, argv, false)
 }
 
-@(export)
 rz_input_yesno_yes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return ask_yes_or_no(core, argc, argv, true)
 }
 
-@(export)
 rz_input_any_key_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !check_interactive(core) {
 		return .Wrong_Args
@@ -109,7 +104,6 @@ rz_input_any_key_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 }
 
 // Selects a file in the directory.
-@(export)
 rz_input_yank_hud_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !check_interactive(core) {
 		return .Wrong_Args
@@ -119,7 +113,6 @@ rz_input_yank_hud_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_input_msg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !check_interactive(core) {
 		return .Wrong_Args
@@ -130,7 +123,6 @@ rz_input_msg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) ->
 }
 
 // The last value becomes 0 if the condition is true, like the status of a program.
-@(export)
 rz_input_conditional_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if !check_interactive(core) {
 		return .Wrong_Args

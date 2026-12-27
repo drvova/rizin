@@ -54,12 +54,10 @@ print_repeated :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_print_pattern0_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_repeated(core, argc, argv, "00")
 }
 
-@(export)
 rz_print_pattern_oxff_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_repeated(core, argc, argv, "ff")
 }
@@ -84,22 +82,18 @@ print_counter :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_print_pattern1_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_counter(core, argc, argv, 1)
 }
 
-@(export)
 rz_print_pattern2_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_counter(core, argc, argv, 2)
 }
 
-@(export)
 rz_print_pattern4_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_counter(core, argc, argv, 4)
 }
 
-@(export)
 rz_print_pattern8_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_counter(core, argc, argv, 8)
 }
@@ -159,17 +153,14 @@ print_words :: proc "contextless" (
 	return .Ok
 }
 
-@(export)
 rz_print_pattern_latin_alphabet_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_words(core, argc, argv, .Letters)
 }
 
-@(export)
 rz_print_pattern_num_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_words(core, argc, argv, .Digits)
 }
 
-@(export)
 rz_print_pattern_debruijn_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	length, is_valid := pattern_length(core, argc, argv, i64(max(c.int)))
 	if !is_valid {
@@ -188,7 +179,6 @@ rz_print_pattern_debruijn_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 	return .Ok
 }
 
-@(export)
 rz_print_pattern_debruijn_find_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	value := util.rz_num_math_ut64(core.num, argv[1])
 	position := util.rz_debruijn_offset(0, nil, value, config.rz_config_get_b(core.config, "cfg.bigendian"))

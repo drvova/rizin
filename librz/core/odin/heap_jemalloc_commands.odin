@@ -40,7 +40,6 @@ has_heap :: proc "contextless" (core: ^Core, argument: Heap_Argument) -> bool {
 }
 
 // dmhja
-@(export)
 rz_cmd_debug_heap_jemalloc_a_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arena, ok := heap_argument(core, argc, argv, 1, "arena address")
 	if !ok || !has_heap(core, arena) {
@@ -50,7 +49,6 @@ rz_cmd_debug_heap_jemalloc_a_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dmhjb
-@(export)
 rz_cmd_debug_heap_jemalloc_b_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc < 2 || util.str_is_empty(argv[1]) {
 		if !has_heap(core, {}) {
@@ -75,7 +73,6 @@ rz_cmd_debug_heap_jemalloc_b_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dmhjc
-@(export)
 rz_cmd_debug_heap_jemalloc_c_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arena, ok := heap_argument(core, argc, argv, 1, "arena address")
 	if !ok || !has_heap(core, arena) {
@@ -85,7 +82,6 @@ rz_cmd_debug_heap_jemalloc_c_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dmhje
-@(export)
 rz_cmd_debug_heap_jemalloc_e_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	allocation, ok := heap_argument(core, argc, argv, 1, "address")
 	if !ok || !has_heap(core, allocation) {
@@ -95,7 +91,6 @@ rz_cmd_debug_heap_jemalloc_e_handler :: proc "c" (core: ^Core, argc: c.int, argv
 }
 
 // dmhjei
-@(export)
 rz_cmd_debug_heap_jemalloc_ei_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	extent, ok := heap_argument(core, argc, argv, 1, "extent address")
 	if !ok || !extent.is_given {

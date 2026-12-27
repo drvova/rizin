@@ -13,13 +13,11 @@ import debug "rz:debug/odin"
 import diff "rz:diff/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_cmd_shell_ascii_table_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_printf(core.cons, "%s", util.rz_get_ascii_table())
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_env_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	switch argc {
 	case 1:
@@ -41,7 +39,6 @@ rz_cmd_shell_env_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_exit_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	core.num.value = 0
 	return .Exit
@@ -58,12 +55,10 @@ print_result :: proc "contextless" (core: ^Core, text: cstring) -> Command_Statu
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_rm_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return data_status(bool(util.rz_file_rm(argv[1])))
+	return status_of(bool(util.rz_file_rm(argv[1])))
 }
 
-@(export)
 rz_cmd_shell_sleep_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	interrupt := core.intr
 	bed: rawptr
@@ -77,17 +72,14 @@ rz_cmd_shell_sleep_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_uniq_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_result(core, util.rz_syscmd_uniq(argv[1])) if argc > 1 else .Ok
 }
 
-@(export)
 rz_cmd_shell_sort_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_result(core, util.rz_syscmd_sort(argv[1])) if argc > 1 else .Ok
 }
 
-@(export)
 rz_cmd_shell_uname_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	info := util.rz_sys_info()
 	if info == nil {
@@ -102,7 +94,6 @@ rz_cmd_shell_uname_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_echo_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if argc > 1 {
 		text := util.rz_str_array_join(argv[1:], uint(argc - 1), " ")
@@ -129,7 +120,6 @@ target_path :: proc "contextless" (source, destination: cstring) -> cstring {
 	return target
 }
 
-@(export)
 rz_cmd_shell_cp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	target := target_path(argv[1], argv[2])
 	if target == nil {
@@ -143,21 +133,19 @@ rz_cmd_shell_cp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_mv_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	target := target_path(argv[1], argv[2])
 	if target == nil {
 		return .Error
 	}
 	defer util.free(rawptr(target))
-	return data_status(bool(util.rz_file_move(argv[1], target)))
+	return status_of(bool(util.rz_file_move(argv[1], target)))
 }
 
 // Of the last cd, for `cd -`.
 @(private = "file")
 previous_directory: cstring
 
-@(export)
 rz_cmd_shell_cd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	target := argv[1] if argc > 1 else "~"
 	if target == "-" {
@@ -178,7 +166,6 @@ rz_cmd_shell_cd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring)
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_cat_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	path := argv[1]
 	if !util.rz_str_startswith(path, "$") {
@@ -195,7 +182,6 @@ rz_cmd_shell_cat_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_mkdir_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	arguments := util.rz_strbuf_new(nil)
 	for argument in argv[1:argc] {
@@ -207,7 +193,6 @@ rz_cmd_shell_mkdir_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_pwd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	directory := util.rz_sys_getdir()
 	if directory != nil {
@@ -217,19 +202,16 @@ rz_cmd_shell_pwd_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_clear_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_clear00(core.cons)
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_flush_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	cons.rz_cons_flush(core.cons)
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_which_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	path := util.rz_file_path(argv[1])
 	if path == nil {
@@ -241,13 +223,11 @@ rz_cmd_shell_which_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_fortune_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	rz_core_fortune_print_random(core)
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_diff_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	a := util.rz_file_slurp(argv[1], nil)
 	if a == nil {
@@ -270,7 +250,6 @@ rz_cmd_shell_diff_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_date_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	now := util.rz_time_date_now_to_string()
 	cons.rz_cons_printf(core.cons, "%s\n", now)
@@ -278,7 +257,6 @@ rz_cmd_shell_date_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstrin
 	return .Ok
 }
 
-@(export)
 rz_cmd_shell_pkill_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	plugin := core.dbg.cur
 	if plugin == nil || plugin.pids == nil {
@@ -298,7 +276,6 @@ rz_cmd_shell_pkill_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	return .Ok
 }
 
-@(export)
 rz_print_init_time_values_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	times := core.times
 	cons.rz_cons_printf(
@@ -311,7 +288,6 @@ rz_print_init_time_values_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 	return .Ok
 }
 
-@(export)
 rz_calculate_command_time_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	start := util.rz_time_now_mono()
 	rz_core_cmd(core, argv[1], 0)

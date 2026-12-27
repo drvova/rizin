@@ -61,7 +61,6 @@ print_with_flag :: proc "contextless" (core: ^Core, length: i64, base: c.int, op
 	return .Ok
 }
 
-@(export)
 rz_print_hexdump_annotated_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	length := c.int(length_argument(core, argc, argv))
 	if length % 16 != 0 {
@@ -71,7 +70,6 @@ rz_print_hexdump_annotated_handler :: proc "c" (core: ^Core, argc: c.int, argv: 
 	return .Ok
 }
 
-@(export)
 rz_print_op_analysis_color_map_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -92,18 +90,15 @@ rz_print_op_analysis_color_map_handler :: proc "c" (
 	return .Error
 }
 
-@(export)
 rz_print_hexdump_comments_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	length := c.int(length_argument(core, argc, argv))
 	return status_of(bool(rz_core_print_hexdump_or_hexdiff(core, .Standard, core.offset, length, true)))
 }
 
-@(export)
 rz_print_hexdump_comments_alias_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return rz_print_hexdump_comments_handler(core, argc, argv)
 }
 
-@(export)
 rz_print_hexdump_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -114,7 +109,6 @@ rz_print_hexdump_handler :: proc "c" (
 	return status_of(bool(rz_core_print_hexdump_or_hexdiff(core, state.mode, core.offset, length, false)))
 }
 
-@(export)
 rz_print_hexdump_alias_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -124,7 +118,6 @@ rz_print_hexdump_alias_handler :: proc "c" (
 	return rz_print_hexdump_handler(core, argc, argv, state)
 }
 
-@(export)
 rz_print_hexdump_n_lines_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -140,7 +133,6 @@ rz_print_hexdump_n_lines_handler :: proc "c" (
 	return status_of(bool(rz_core_print_hexdump_or_hexdiff(core, state.mode, core.offset, c.int(size), false)))
 }
 
-@(export)
 rz_print_hexdump_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	function := function_at_seek(core)
 	if function == nil {
@@ -162,30 +154,25 @@ rz_print_hexdump_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 	return .Ok
 }
 
-@(export)
 rz_print_hexdump_hexii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	core.print.show_offset = config.rz_config_get_i(core.config, "hex.offset") != 0
 	util.rz_print_hexii(core.print, core.offset, core.block, c.int(core.blocksize), core.print.cols)
 	return .Ok
 }
 
-@(export)
 rz_print_hexdump_sparse_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_with_flag(core, i64(c.int(length_argument(core, argc, argv))), 16, .Sparse)
 }
 
-@(export)
 rz_print_hexdump_hexless_bytes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_with_flag(core, i64(c.int(length_argument(core, argc, argv))), 8, .No_Hexadecimal)
 }
 
-@(export)
 rz_print_hexdump_hexless_words_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_with_flag(core, 4 * i64(c.int(length_argument(core, argc, argv))), 8, .No_Hexadecimal)
 }
 
 // Prints the bytes in front of the first NUL.
-@(export)
 rz_print_hexdump_hexpair_bytes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	if length := c.int(util.rz_str_nlen(core.block, c.size_t(core.blocksize))); length != 0 {
 		util.rz_print_bytes(core.print, core.block, length, "%02x")
@@ -193,7 +180,6 @@ rz_print_hexdump_hexpair_bytes_handler :: proc "c" (core: ^Core, argc: c.int, ar
 	return .Ok
 }
 
-@(export)
 rz_print_hexdump_signed_integer_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -203,7 +189,6 @@ rz_print_hexdump_signed_integer_handler :: proc "c" (
 	return print_words(core, argc, argv, state.mode, 1, .Integer)
 }
 
-@(export)
 rz_print_hexdump_signed_integer2_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -213,7 +198,6 @@ rz_print_hexdump_signed_integer2_handler :: proc "c" (
 	return print_words(core, argc, argv, state.mode, 2, .Integer)
 }
 
-@(export)
 rz_print_hexdump_signed_integer4_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -223,7 +207,6 @@ rz_print_hexdump_signed_integer4_handler :: proc "c" (
 	return print_words(core, argc, argv, state.mode, 4, .Integer)
 }
 
-@(export)
 rz_print_hexdump_signed_integer8_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -233,7 +216,6 @@ rz_print_hexdump_signed_integer8_handler :: proc "c" (
 	return print_words(core, argc, argv, state.mode, 8, .Integer)
 }
 
-@(export)
 rz_print_hexdump_hex2_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -243,7 +225,6 @@ rz_print_hexdump_hex2_handler :: proc "c" (
 	return print_words(core, argc, argv, state.mode, 2, .Hexadecimal)
 }
 
-@(export)
 rz_print_hexdump_hex4_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -253,7 +234,6 @@ rz_print_hexdump_hex4_handler :: proc "c" (
 	return print_words(core, argc, argv, state.mode, 4, .Hexadecimal)
 }
 
-@(export)
 rz_print_hexdump_hex8_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -263,12 +243,10 @@ rz_print_hexdump_hex8_handler :: proc "c" (
 	return print_words(core, argc, argv, state.mode, 8, .Hexadecimal)
 }
 
-@(export)
 rz_print_hexdump_oct_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	return print_words(core, argc, argv, .Standard, 1, .Octal)
 }
 
-@(export)
 rz_print_hexdump_hex2l_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -278,7 +256,6 @@ rz_print_hexdump_hex2l_handler :: proc "c" (
 	return print_word_lines(core, argc, argv, state.mode, 2)
 }
 
-@(export)
 rz_print_hexdump_hex4l_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -288,7 +265,6 @@ rz_print_hexdump_hex4l_handler :: proc "c" (
 	return print_word_lines(core, argc, argv, state.mode, 4)
 }
 
-@(export)
 rz_print_hexdump_hex8l_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -347,7 +323,6 @@ print_strings_of_range :: proc "contextless" (core: ^Core, size: u64, state: ^Co
 	return status
 }
 
-@(export)
 rz_print_hexdump_format_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -393,7 +368,6 @@ print_hex_pairs :: proc "contextless" (core: ^Core, addr, length: u64) -> Comman
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_8bit_hexpair_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -421,7 +395,6 @@ rz_cmd_print_8bit_hexpair_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_cmd_print_8bit_hexpair_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	function := arch.rz_analysis_first_function_in(core.analysis, core.offset)
 	if function == nil {
@@ -432,7 +405,6 @@ rz_cmd_print_8bit_hexpair_function_handler :: proc "c" (core: ^Core, argc: c.int
 }
 
 // Prints the characters of a hexdump only.
-@(export)
 rz_cmd_print_raw_printable_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	previous := config.rz_config_get_i(core.config, "hex.bytes")
 	config.rz_config_set_i(core.config, "hex.bytes", 0)

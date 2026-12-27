@@ -68,7 +68,6 @@ print_json :: proc "contextless" (pj: ^util.Pj, old, new: []rawptr) {
 }
 
 // Computes the hashes and compares them with those of the last time.
-@(export)
 rz_cmd_info_hashes_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

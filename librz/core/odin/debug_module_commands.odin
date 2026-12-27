@@ -112,7 +112,6 @@ print_modules :: proc "contextless" (core: ^Core, state: ^Command_Output, only_c
 }
 
 // dmm
-@(export)
 rz_cmd_debug_modules_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -123,7 +122,6 @@ rz_cmd_debug_modules_handler :: proc "c" (
 }
 
 // dmm.
-@(export)
 rz_cmd_debug_current_modules_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -298,7 +296,6 @@ print_library :: proc "contextless" (
 }
 
 // dmi: the symbols of a library, or the libraries without one
-@(export)
 rz_cmd_debug_dmi_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -312,7 +309,6 @@ rz_cmd_debug_dmi_handler :: proc "c" (
 }
 
 // dmia
-@(export)
 rz_cmd_debug_dmi_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -345,7 +341,6 @@ closest_symbol :: proc "contextless" (symbols: ^util.Pointer_Vector, addr: u64) 
 }
 
 // dmi.
-@(export)
 rz_cmd_debug_dmi_closest_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -441,7 +436,6 @@ is_module_selected :: proc "contextless" (selection: Module_Selection, from, to:
 }
 
 // dmS
-@(export)
 rz_cmd_debug_dmS_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

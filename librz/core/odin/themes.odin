@@ -5,7 +5,6 @@
 package rz_core
 
 import "core:c"
-import "core:c/libc"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
@@ -89,11 +88,6 @@ rz_core_theme_get :: proc "c" (core: ^Core) -> cstring {
 	return core.curtheme
 }
 
-@(private = "file")
-compare_names :: proc "c" (a, b, user: rawptr) -> c.int {
-	return libc.strcmp(cstring(a), cstring(b))
-}
-
 // The names of all themes, sorted.
 @(export)
 rz_core_get_themes :: proc "c" (core: ^Core) -> ^util.Pointer_Vector {
@@ -129,12 +123,11 @@ rz_core_get_themes :: proc "c" (core: ^Core) -> ^util.Pointer_Vector {
 	}
 	name := util.rz_str_dup(DEFAULT_THEME)
 	util.rz_vector_push(&themes.v, &name)
-	util.rz_pvector_sort(themes, compare_names, nil)
+	util.rz_pvector_sort(themes, compare_texts, nil)
 	return themes
 }
 
 // The names of the themes for the completion of an argument, up to a nil.
-@(export)
 rz_core_autocomplete_rotate_theme :: proc "c" (core: ^Core) -> [^]cstring {
 	themes := rz_core_get_themes(core)
 	if themes == nil {

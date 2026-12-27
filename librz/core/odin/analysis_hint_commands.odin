@@ -11,7 +11,6 @@ import cons "rz:cons/odin"
 import types "rz:type/odin"
 import util "rz:util/odin"
 
-@(export)
 rz_analysis_hint_list_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -22,7 +21,6 @@ rz_analysis_hint_list_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_hint_list_at_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -33,7 +31,6 @@ rz_analysis_hint_list_at_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_hint_del_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -44,7 +41,6 @@ rz_analysis_hint_del_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_hint_del_all_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -84,7 +80,6 @@ unset :: proc "contextless" (
 }
 
 // The name 0 is the default architecture.
-@(export)
 rz_analysis_hint_set_arch_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -93,7 +88,6 @@ rz_analysis_hint_set_arch_handler :: proc "c" (
 	return set_text(core, nil if argv[1] == "0" else argv[1], arch.rz_analysis_hint_set_arch)
 }
 
-@(export)
 rz_analysis_hint_del_arch_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -102,7 +96,6 @@ rz_analysis_hint_del_arch_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_arch)
 }
 
-@(export)
 rz_analysis_hint_set_bits_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -113,7 +106,6 @@ rz_analysis_hint_set_bits_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_hint_del_bits_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -122,7 +114,6 @@ rz_analysis_hint_del_bits_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_bits)
 }
 
-@(export)
 rz_analysis_hint_set_high_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -132,7 +123,6 @@ rz_analysis_hint_set_high_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_hint_del_high_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -141,7 +131,6 @@ rz_analysis_hint_del_high_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_high)
 }
 
-@(export)
 rz_analysis_hint_set_jump_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -150,7 +139,6 @@ rz_analysis_hint_set_jump_handler :: proc "c" (
 	return set_number(core, argv[1], arch.rz_analysis_hint_set_jump)
 }
 
-@(export)
 rz_analysis_hint_del_jump_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -159,7 +147,6 @@ rz_analysis_hint_del_jump_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_jump)
 }
 
-@(export)
 rz_analysis_hint_set_esil_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -168,7 +155,6 @@ rz_analysis_hint_set_esil_handler :: proc "c" (
 	return set_text(core, argv[1], arch.rz_analysis_hint_set_esil)
 }
 
-@(export)
 rz_analysis_hint_del_esil_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -177,7 +163,6 @@ rz_analysis_hint_del_esil_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_esil)
 }
 
-@(export)
 rz_analysis_hint_set_opcode_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -186,7 +171,6 @@ rz_analysis_hint_set_opcode_handler :: proc "c" (
 	return set_text(core, argv[1], arch.rz_analysis_hint_set_opcode)
 }
 
-@(export)
 rz_analysis_hint_del_opcode_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -195,7 +179,6 @@ rz_analysis_hint_del_opcode_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_opcode)
 }
 
-@(export)
 rz_analysis_hint_set_size_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -204,7 +187,6 @@ rz_analysis_hint_set_size_handler :: proc "c" (
 	return set_number(core, argv[1], arch.rz_analysis_hint_set_size)
 }
 
-@(export)
 rz_analysis_hint_del_size_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -213,7 +195,6 @@ rz_analysis_hint_del_size_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_size)
 }
 
-@(export)
 rz_analysis_hint_set_fail_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -222,7 +203,6 @@ rz_analysis_hint_set_fail_handler :: proc "c" (
 	return set_number(core, argv[1], arch.rz_analysis_hint_set_fail)
 }
 
-@(export)
 rz_analysis_hint_del_fail_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -231,7 +211,6 @@ rz_analysis_hint_del_fail_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_fail)
 }
 
-@(export)
 rz_analysis_hint_set_stackframe_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -240,7 +219,6 @@ rz_analysis_hint_set_stackframe_handler :: proc "c" (
 	return set_number(core, argv[1], arch.rz_analysis_hint_set_stackframe)
 }
 
-@(export)
 rz_analysis_hint_del_stackframe_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -249,7 +227,6 @@ rz_analysis_hint_del_stackframe_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_stackframe)
 }
 
-@(export)
 rz_analysis_hint_set_syntax_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -258,7 +235,6 @@ rz_analysis_hint_set_syntax_handler :: proc "c" (
 	return set_text(core, argv[1], arch.rz_analysis_hint_set_syntax)
 }
 
-@(export)
 rz_analysis_hint_del_syntax_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -267,7 +243,6 @@ rz_analysis_hint_del_syntax_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_syntax)
 }
 
-@(export)
 rz_analysis_hint_set_ptr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -276,7 +251,6 @@ rz_analysis_hint_set_ptr_handler :: proc "c" (
 	return set_number(core, argv[1], arch.rz_analysis_hint_set_pointer)
 }
 
-@(export)
 rz_analysis_hint_del_ptr_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -285,7 +259,6 @@ rz_analysis_hint_del_ptr_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_pointer)
 }
 
-@(export)
 rz_analysis_hint_set_ret_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -294,7 +267,6 @@ rz_analysis_hint_set_ret_handler :: proc "c" (
 	return set_number(core, argv[1], arch.rz_analysis_hint_set_ret)
 }
 
-@(export)
 rz_analysis_hint_del_ret_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -303,7 +275,6 @@ rz_analysis_hint_del_ret_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_ret)
 }
 
-@(export)
 rz_analysis_hint_set_val_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -312,7 +283,6 @@ rz_analysis_hint_set_val_handler :: proc "c" (
 	return set_number(core, argv[1], arch.rz_analysis_hint_set_val)
 }
 
-@(export)
 rz_analysis_hint_del_val_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -321,7 +291,6 @@ rz_analysis_hint_del_val_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_val)
 }
 
-@(export)
 rz_analysis_hint_set_optype_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -335,7 +304,6 @@ rz_analysis_hint_set_optype_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_hint_del_optype_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -353,7 +321,6 @@ set_operand :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) {
 	}
 }
 
-@(export)
 rz_analysis_hint_set_immbase_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -366,7 +333,6 @@ rz_analysis_hint_set_immbase_handler :: proc "c" (
 	return .Ok
 }
 
-@(export)
 rz_analysis_hint_del_immbase_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -375,7 +341,6 @@ rz_analysis_hint_del_immbase_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_immbase)
 }
 
-@(export)
 rz_analysis_hint_set_enum_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -385,7 +350,6 @@ rz_analysis_hint_set_enum_handler :: proc "c" (
 	return set_text(core, argv[1], arch.rz_analysis_hint_set_enum)
 }
 
-@(export)
 rz_analysis_hint_del_enum_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -394,7 +358,6 @@ rz_analysis_hint_del_enum_handler :: proc "c" (
 	return unset(core, arch.rz_analysis_hint_unset_enum)
 }
 
-@(export)
 rz_analysis_hint_set_offset_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -403,7 +366,6 @@ rz_analysis_hint_set_offset_handler :: proc "c" (
 	return status_of(rz_core_analysis_hint_set_offset(core, argv[1]))
 }
 
-@(export)
 rz_analysis_hint_del_offset_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,
@@ -413,7 +375,6 @@ rz_analysis_hint_del_offset_handler :: proc "c" (
 }
 
 // Prints the members of structures which have the offset.
-@(export)
 rz_analysis_list_struct_offsets_handler :: proc "c" (
 	core: ^Core,
 	argc: c.int,

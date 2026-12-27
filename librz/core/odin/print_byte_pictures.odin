@@ -71,7 +71,6 @@ print_bits_of_byte :: proc "contextless" (core: ^Core, index: c.int, data: [^]u8
 	}
 }
 
-@(export)
 rz_print_hexdump_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	length := c.int(length_argument(core, argc, argv))
 	if length == 0 {
@@ -101,7 +100,6 @@ rz_print_hexdump_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	return .Ok
 }
 
-@(export)
 rz_print_hexdump_emoji_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	length := c.int(length_argument(core, argc, argv))
 	if length == 0 {
@@ -143,7 +141,6 @@ print_tile_row :: proc "contextless" (core: ^Core, low, high: u8, has_color: boo
 	}
 }
 
-@(export)
 rz_cmd_print_2bpp_tiles_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	length := length_argument(core, argc, argv)
 	if length == 0 {
