@@ -50,7 +50,10 @@ get_register_profile :: proc "c" (_: ^arch.Analysis) -> cstring {
 @(private = "file")
 get_info :: proc "c" (_: ^arch.Analysis, query: arch.Analysis_Info_Type) -> c.int {
 	#partial switch query {
-	case .Min_Op_Size, .Max_Op_Size, .Text_Align, .Data_Align, .Can_Use_Pointers:
+	case .Max_Op_Size:
+		// Two bytes of a prefix and an opcode and two of operands
+		return 4
+	case .Min_Op_Size, .Text_Align, .Data_Align, .Can_Use_Pointers:
 		return 1
 	}
 	return -1
