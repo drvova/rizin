@@ -1146,3 +1146,43 @@ EXPECT=<<EOF
 0
 EOF
 RUN
+
+NAME=Load 64-bit Golang runtime types for a go1.21 binary
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e analysis.golang.fcns=false
+aalg
+ts hmap
+EOF
+EXPECT=<<EOF
+pf "x8x1x1x2d4ppx8p count flags B noverflow hash0 buckets oldbuckets nevacuate extra"
+EOF
+RUN
+
+NAME=Reject a pclntab whose number of functions overflows the size of the table
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e io.cache=true
+wx 01000080 @ 0x004c5bc8
+e analysis.golang.fcns=false
+aalg
+fl~sym.go.~?
+EOF
+EXPECT=<<EOF
+0
+EOF
+RUN
+
+NAME=No recovery of Golang strings from pointers with 4 bits
+FILE=bins/golang/example-server-1.12-stripped
+CMDS=<<EOF
+e analysis.golang.fcns=false
+e asm.arch=i4004
+e asm.bits=4
+aalg
+fl~sym.go.~?
+EOF
+EXPECT=<<EOF
+5406
+EOF
+RUN

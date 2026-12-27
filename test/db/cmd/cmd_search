@@ -761,7 +761,7 @@ e search.to=0x00000516
 /ae r3,r0,=
 EOF
 EXPECT=<<EOF
-0x00000514   # 0: r3,r0,=
+0x00000514   # 2: r3,r0,=
 EOF
 RUN
 

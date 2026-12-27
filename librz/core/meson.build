@@ -76,7 +76,6 @@ rz_core_sources = [
   'yank.c',
   'p/core_dex.c',
   'p/core_java.c',
-  cmd_descs_ch,
   'cmd/cmd.c',
   'cmd/cmd_alias.c',
   #'cmd/cmd_analysis.c',
@@ -179,7 +178,18 @@ rz_core_deps = [
   mth,
 ]
 
-rz_core = library('rz_core', rz_core_sources,
+if use_odin
+  subdir('odin')
+  c_sources = [rz_core_odin, 'core_plugins.c']
+  foreach source : rz_core_sources
+    if source not in rz_core_ported_sources
+      c_sources += source
+    endif
+  endforeach
+  rz_core_sources = c_sources
+endif
+
+rz_core = library('rz_core', [rz_core_sources, cmd_descs_ch],
   include_directories: rz_core_inc,
   dependencies: rz_core_deps,
   install: true,

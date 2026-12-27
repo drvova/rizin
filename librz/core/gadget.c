@@ -55,12 +55,13 @@ static bool gadget_is_valid_terminator(const RzGadgetType gadget_type, const RzC
 	bool status = false;
 	RzAnalysisOp aop = { 0 };
 	ut8 *buf = malloc(hit->len);
-	if (rz_io_nread_at(core->io, hit->addr, buf, hit->len) < 0) {
+	if (!buf || rz_io_nread_at(core->io, hit->addr, buf, hit->len) < 0) {
 		free(buf);
 		return status;
 	}
 	rz_analysis_op_init(&aop);
 	if (rz_analysis_op(core->analysis, &aop, hit->addr, buf, hit->len, RZ_ANALYSIS_OP_MASK_DISASM) < 0) {
+		rz_analysis_op_fini(&aop);
 		free(buf);
 		return status;
 	}
@@ -488,6 +489,7 @@ RZ_API RZ_OWN RzGadgetRegInfo *rz_core_gadget_reg_info_dup(RZ_BORROW RZ_NONNULL 
 	dup->is_var_write = src->is_var_write;
 	dup->init_val = src->init_val;
 	dup->new_val = src->new_val;
+	dup->bits = src->bits;
 
 	return dup;
 }
@@ -496,7 +498,7 @@ RZ_API RZ_OWN RzGadgetRegInfo *rz_core_gadget_reg_info_dup(RZ_BORROW RZ_NONNULL 
  * \brief Find the Gadget Register information for the given register
  * \param gadget_info Pointer to the RzGadgetInfo object.
  * \param name Pointer to the name of the register to filter dependencies.
- * \return A pointer to an RzPVector of RzGadgetRegInfo objects matching the given name.
+ * \return A pointer to an RzPVector with copies of the RzGadgetRegInfo objects matching the given name.
  */
 RZ_API RZ_OWN RzPVector /*<RzGadgetRegInfo *>*/ *rz_core_gadget_reg_info_find(const RZ_NONNULL RzGadgetInfo *gadget_info, const RZ_NONNULL char *name) {
 	rz_return_val_if_fail(gadget_info && name, NULL);
@@ -508,7 +510,7 @@ RZ_API RZ_OWN RzPVector /*<RzGadgetRegInfo *>*/ *rz_core_gadget_reg_info_find(co
 	RzGadgetRegInfo *reg_info;
 	rz_list_foreach (gadget_info->dependencies, iter, reg_info) {
 		if (RZ_STR_EQ(reg_info->name, name)) {
-			rz_pvector_push(reg_info_v, reg_info);
+			rz_pvector_push(reg_info_v, rz_core_gadget_reg_info_dup(reg_info));
 		}
 	}
 	return reg_info_v;
@@ -764,6 +766,7 @@ static bool fill_gadget_info_from_events(RzCore *core, RzGadgetInfo *gadget_info
 			}
 			RzBitVector *val = rz_il_value_to_bv(var_read->value);
 			if (!val) {
+				rz_core_gadget_reg_info_free(new_reg_info);
 				break;
 			}
 			new_reg_info->new_val = rz_bv_to_ut64(val);
@@ -872,6 +875,9 @@ static bool analyze_gadget(RzCore *core, const RzCoreAsmHit *hit, RzGadgetInfo *
 	rz_return_val_if_fail(core && core->analysis, false);
 	int ret = true;
 
+	// vec only borrows ptrs from vm->events.
+	RzPVector vec;
+	rz_pvector_init(&vec, NULL);
 	const ut64 old_addr = core->offset;
 	rz_core_seek(core, hit->addr, true);
 	rz_core_analysis_il_reinit(core);
@@ -884,16 +890,12 @@ static bool analyze_gadget(RzCore *core, const RzCoreAsmHit *hit, RzGadgetInfo *
 	rz_config_set(core->config, "io.cache", "true");
 	rz_core_il_step(core, 1);
 
-	RzPVector vec = { 0 };
 	RzILVM *vm = il_vm->vm;
 	if (!vm) {
 		ret = false;
 		goto cleanup;
 	}
 	void **it;
-
-	// vec only borrows ptrs from vm->events.
-	rz_pvector_init(&vec, NULL);
 	rz_pvector_foreach (vm->events, it) {
 		RzILEvent *evt = *it;
 		if (!fill_gadget_info_from_events(core, gadget_info, NULL, evt,
@@ -1254,6 +1256,8 @@ static bool print_gadget_hitlist(const RzCore *core, RzPVector /*<RzCoreAsmHit *
 				break;
 			}
 			if (!result) {
+				free(asmop_str);
+				free(asmop_hex_str);
 				return result;
 			}
 		}
@@ -1362,11 +1366,8 @@ static void init_grep_context(const RzGadgetSearchContext *context, char **grep_
 	}
 }
 
-static bool process_instruction(const RzGadgetType type, const RzCore *core, RzAnalysisOp *aop, const int addr, const ut8 *buf, const int buf_len, ut32 *end_gadget_cnt) {
+static bool process_instruction(const RzGadgetType type, const RzCore *core, RzAnalysisOp *aop, const ut64 addr, const ut8 *buf, const int buf_len, ut32 *end_gadget_cnt) {
 	const int error = rz_analysis_op(core->analysis, aop, addr, buf, buf_len, RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_IL);
-	if (!aop) {
-		return false;
-	}
 	if (error < 0 || (aop->type == RZ_ANALYSIS_OP_TYPE_NOP && aop->size == 0)) {
 		return false;
 	}
@@ -1376,11 +1377,16 @@ static bool process_instruction(const RzGadgetType type, const RzCore *core, RzA
 	return true;
 }
 
-static bool is_invalid_instruction(const char *opst, const int end_gadget_cnt) {
-	rz_return_val_if_fail(opst, false);
-	return !rz_str_ncasecmp(opst, "invalid", strlen("invalid")) ||
-		!rz_str_ncasecmp(opst, ".byte", strlen(".byte")) ||
-		end_gadget_cnt > 1;
+/**
+ * \param opst NULL if the plugin of the architecture does not set the mnemonic
+ */
+static bool is_invalid_instruction(RZ_NULLABLE const char *opst, const int end_gadget_cnt) {
+	if (end_gadget_cnt > 1) {
+		return true;
+	}
+	return opst &&
+		(!rz_str_ncasecmp(opst, "invalid", strlen("invalid")) ||
+			!rz_str_ncasecmp(opst, ".byte", strlen(".byte")));
 }
 
 static void update_search_context(const RzGadgetSearchContext *context, const char **start, const char **end,
@@ -1454,11 +1460,10 @@ static bool filter_gadget(RzCore *core, const ut8 *buf, RzGadgetSearchContext *c
 		const char *opst = aop.mnemonic;
 		if (opst) {
 			bool search_hit = false;
-			if (rx) {
-				int grep_find = rz_regex_contains(rx, opst, RZ_REGEX_ZERO_TERMINATED, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT);
-				search_hit = end && context->greparg && grep_find;
+			if (context->regexp) {
+				search_hit = rx && rz_regex_contains(rx, opst, RZ_REGEX_ZERO_TERMINATED, RZ_REGEX_EXTENDED, RZ_REGEX_DEFAULT);
 			} else {
-				search_hit = end && context->greparg && strstr(opst, grep_str);
+				search_hit = end && strstr(opst, grep_str);
 			}
 			if (search_hit) {
 				update_search_context(context, &start, &end, &grep_str, rx_list, &rx, &count);
@@ -1467,15 +1472,9 @@ static bool filter_gadget(RzCore *core, const ut8 *buf, RzGadgetSearchContext *c
 		rz_analysis_op_fini(&aop);
 	}
 
-	bool pass = true;
-	if (context->regexp && rx) {
-		pass = false;
-	} else if (is_greparg && end) {
-		pass = false;
-	}
-
 	free(grep_str);
-	return pass;
+	// the fields of rx_list differ from those of greparg, as they can be separated by ",,"
+	return context->regexp ? !rx : !end;
 }
 
 static RzPVector /*<RzCoreAsmHit *>*/ *build_gadget_hitlist_raw(RzCore *core, ut8 *buf, ssize_t idx,
@@ -1492,6 +1491,7 @@ static RzPVector /*<RzCoreAsmHit *>*/ *build_gadget_hitlist_raw(RzCore *core, ut
 	ut32 end_gadget_cnt = 0;
 
 	RzAnalysisOp aop = { 0 };
+	RzAsmOp asmop = { 0 };
 	bool valid = false;
 	RzStrBuf *sb = rz_strbuf_new("");
 	while (nb_instr < context->max_instr) {
@@ -1502,7 +1502,6 @@ static RzPVector /*<RzCoreAsmHit *>*/ *build_gadget_hitlist_raw(RzCore *core, ut
 		}
 
 		char *opst = aop.mnemonic;
-		RzAsmOp asmop = RZ_EMPTY;
 		int ret = rz_asm_disassemble(core->rasm, &asmop, buf + idx, delta - idx);
 		if (ret < 0) {
 			valid = false;
@@ -1526,9 +1525,7 @@ static RzPVector /*<RzCoreAsmHit *>*/ *build_gadget_hitlist_raw(RzCore *core, ut
 		rz_strbuf_append(sb, asm_op_hex);
 		free(asm_op_hex);
 		rz_pvector_push(hitlist, hit);
-		if (ret >= 0) {
-			rz_asm_op_fini(&asmop);
-		}
+		rz_asm_op_fini(&asmop);
 		idx += aop.size;
 		addr += aop.size;
 
@@ -1541,6 +1538,7 @@ static RzPVector /*<RzCoreAsmHit *>*/ *build_gadget_hitlist_raw(RzCore *core, ut
 	}
 cleanup:
 	rz_analysis_op_fini(&aop);
+	rz_asm_op_fini(&asmop);
 
 	if (!valid) {
 		rz_pvector_free(hitlist);
@@ -1570,7 +1568,7 @@ static void free_gadget_cache_node(RBNode *node, void *user) {
 static int gadget_cache_node_cmp(const void *data, const RBNode *x, void *user) {
 	const ut64 addr = *(const ut64 *)data;
 	const RzGadgetCacheNode *node = container_of(x, const RzGadgetCacheNode, rb);
-	return addr - node->addr;
+	return addr == node->addr ? 0 : (addr < node->addr ? -1 : 1);
 }
 
 static RzPVector /*<RzCoreAsmHit *>*/ *deep_copy_hitlist(const RzPVector /*<RzCoreAsmHit *>*/ *hitlist) {
@@ -2190,6 +2188,8 @@ static int handle_gadget_search_address(RzCore *core, RzGadgetSearchContext *con
 	// we'll just assume 15 byte instructions.
 	const int gadget_depth = context->increment == 1 ? context->max_instr * max_inst_size_x86 /* wow, x86 is long */ : context->max_instr * context->increment;
 	if (rz_interrupt_is_breaked(core->intr)) {
+		free(buf);
+		rz_list_free(context->end_list);
 		return -2;
 	}
 	RzGadgetEndListPair *end_gadget = rz_list_pop(context->end_list);
@@ -2322,9 +2322,6 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 	}
 
 	RzList *boundaries = rz_core_get_boundaries_select(core, "search.from", "search.to", "search.in");
-	if (!boundaries && context->state) {
-		rz_cmd_state_output_array_end(context->state);
-	}
 	RzIOMap *map;
 	RzListIter *itermap;
 

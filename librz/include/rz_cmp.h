@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 typedef struct {
-	ut32 len; // max 255 bytes diff in one struct
+	ut32 len; // number of bytes of data1 and data2, UT32_MAX if they are the text of an instruction
 	bool same;
 	ut8 *data1;
 	ut8 *data2;

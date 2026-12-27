@@ -536,6 +536,45 @@ static bool test_migrate_v9_v10_v11_stack_vars_sp() {
 	mu_end;
 }
 
+static bool test_migrate_v13_v14_var_storage() {
+	RzProject *prj = sdb_new0();
+	Sdb *functions_db = sdb_ns_path(prj, "core/analysis/functions", true);
+	mu_assert_notnull(functions_db, "functions ns");
+	sdb_set(functions_db, "0x1000",
+		"{\"name\":\"fcn\",\"stack\":-8,\"bbs\":[4096],\"vars\":["
+		"{\"name\":\"a\",\"type\":\"int\",\"accs\":[{\"off\":8,\"type\":\"w\",\"sp\":-16,\"reg\":\"rbp\"}],\"stack\":-24},"
+		"{\"name\":\"b\",\"type\":\"int\",\"arg\":true,\"reg\":\"rdx\"}]}");
+	sdb_set(functions_db, "0x2000", "{\"name\":\"fcn2\",\"stack\":16}");
+	RzSerializeResultInfo *res = rz_serialize_result_info_new();
+	mu_assert_true(rz_project_migrate_v13_v14(prj, res), "migrate success");
+	mu_assert_streq(sdb_const_get(functions_db, "0x1000"),
+		"{\"name\":\"fcn\",\"stack\":-8,\"bbs\":[4096],\"vars\":["
+		"{\"name\":\"a\",\"type\":\"int\",\"accs\":[{\"off\":8,\"type\":\"w\",\"sp\":-16,\"reg\":\"rbp\"}],"
+		"\"storage\":{\"type\":\"stack\",\"stack\":-24}},"
+		"{\"name\":\"b\",\"type\":\"int\",\"arg\":true,\"storage\":{\"type\":\"reg\",\"reg\":\"rdx\"}}]}",
+		"variables have a storage");
+	mu_assert_streq(sdb_const_get(functions_db, "0x2000"), "{\"name\":\"fcn2\",\"stack\":16}", "function without variables");
+	rz_serialize_result_info_free(res);
+	sdb_free(prj);
+	mu_end;
+}
+
+static bool test_migrate_v13_v14_invalid_json() {
+	static const char *const damaged[] = { "{\"name\":", "[1]", " ", "7" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(damaged); i++) {
+		RzProject *prj = sdb_new0();
+		Sdb *functions_db = sdb_ns_path(prj, "core/analysis/functions", true);
+		sdb_set(functions_db, "0x1000", damaged[i]);
+		RzSerializeResultInfo *res = rz_serialize_result_info_new();
+		mu_assert_false(rz_project_migrate_v13_v14(prj, res), "migration fails");
+		mu_assert_eq(rz_list_length(res), 1, "reason of the failure");
+		mu_assert_streq(rz_list_get_n(res, 0), "invalid json in function key 0x1000", "reason of the failure");
+		rz_serialize_result_info_free(res);
+		sdb_free(prj);
+	}
+	mu_end;
+}
+
 static bool test_migrate_v14_v15() {
 	RzProject *prj = rz_project_load_file_raw("prj/v14-float_ex1_hightec.rzdb.gz");
 	mu_assert_notnull(prj, "load raw project");
@@ -1218,6 +1257,8 @@ int all_tests() {
 	mu_run_test(test_migrate_v9_v10_v11_stack_vars_bp);
 	mu_run_test(test_migrate_v9_v10_v11_stack_vars_sp);
 	mu_run_test(test_migrate_v2_v12);
+	mu_run_test(test_migrate_v13_v14_var_storage);
+	mu_run_test(test_migrate_v13_v14_invalid_json);
 	mu_run_test(test_migrate_v14_v15);
 	mu_run_test(test_migrate_v15_v16_str_config);
 	mu_run_test(test_migrate_v16_v17_flags_base);

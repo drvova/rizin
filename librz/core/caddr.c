@@ -326,10 +326,11 @@ RZ_API RZ_OWN char *rz_core_addr_to_string(RZ_NONNULL const RzCoreAddr *desc, RZ
 				rz_strbuf_appendf(&sb, "%s%s0x%" PFMT64x, name, plus_fmt, (ut64)delta);
 			}
 		} else if (delta < 0) {
+			const ut64 distance = -(ut64)delta;
 			if (opts->use_decimal) {
-				rz_strbuf_appendf(&sb, "%s%s%" PFMT64d, name, minus_fmt, -delta);
+				rz_strbuf_appendf(&sb, "%s%s%" PFMT64u, name, minus_fmt, distance);
 			} else {
-				rz_strbuf_appendf(&sb, "%s%s0x%" PFMT64x, name, minus_fmt, (ut64)(-delta));
+				rz_strbuf_appendf(&sb, "%s%s0x%" PFMT64x, name, minus_fmt, distance);
 			}
 		} else {
 			rz_strbuf_append(&sb, name);
@@ -520,10 +521,10 @@ RZ_API void rz_core_addr_to_pj(RZ_NONNULL PJ *pj, RZ_NONNULL const RzCoreAddr *d
 	if (!RZ_STR_ISEMPTY(desc->source_file)) {
 		pj_ks(pj, "source_file", desc->source_file);
 		if (desc->source_line > 0) {
-			pj_ki(pj, "source_line", desc->source_line);
+			pj_kn(pj, "source_line", desc->source_line);
 		}
 		if (desc->source_column > 0) {
-			pj_ki(pj, "source_column", desc->source_column);
+			pj_kn(pj, "source_column", desc->source_column);
 		}
 	}
 

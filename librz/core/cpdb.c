@@ -143,14 +143,18 @@ static bool symbol_dump(RzPdb *pdb, const PDBSymbol *symbol, void *u) {
 		name = (name) ? name : rz_str_dup(public->name);
 
 		switch (ctx->state->mode) {
-		case RZ_OUTPUT_MODE_JSON: // JSON
+		case RZ_OUTPUT_MODE_JSON: { // JSON
+			// a name with the full length has no terminator
+			char *section_name = rz_str_ndup(sctn_header->name, PDB_SIZEOF_SECTION_NAME);
 			pj_o(pj);
 			pj_kn(pj, "address", addr);
 			pj_kN(pj, "symtype", symbol->raw_kind);
-			pj_ks(pj, "section_name", sctn_header->name);
+			pj_ks(pj, "section_name", section_name);
 			pj_ks(pj, "gdata_name", name);
 			pj_end(pj);
+			free(section_name);
 			break;
+		}
 		case RZ_OUTPUT_MODE_STANDARD:
 			rz_strbuf_appendf(ctx->buf, "0x%08" PFMT64x "  %d  %.*s  %s\n",
 				addr,
@@ -175,6 +179,9 @@ static bool symbol_dump(RzPdb *pdb, const PDBSymbol *symbol, void *u) {
 RZ_API char *rz_core_bin_pdb_gvars_as_string(
 	RZ_NONNULL RzPdb *pdb, const ut64 baddr, RzCmdStateOutput *state) {
 	rz_return_val_if_fail(pdb && state, NULL);
+	if (!pdb->s_pe) {
+		return NULL;
+	}
 	RzStrBuf *buf = rz_strbuf_new(NULL);
 	if (!buf) {
 		return NULL;
@@ -183,10 +190,6 @@ RZ_API char *rz_core_bin_pdb_gvars_as_string(
 	if (state->mode == RZ_OUTPUT_MODE_JSON) {
 		pj_o(pj);
 		pj_ka(pj, "gvars");
-	}
-	if (!pdb->s_pe) {
-		rz_strbuf_free(buf);
-		return NULL;
 	}
 	PDBDumpContext ctx = {
 		.buf = buf,
@@ -207,7 +210,7 @@ static void rz_core_bin_pdb_gvars_print(RzCons *cons, RzPdb *pdb, const ut64 bad
 	rz_return_if_fail(pdb && state);
 	char *str = rz_core_bin_pdb_gvars_as_string(pdb, baddr, state);
 	// We don't need to print the output of JSON because the RzCmdStateOutput will handle it.
-	if (state->mode == RZ_OUTPUT_MODE_STANDARD) {
+	if (str && state->mode == RZ_OUTPUT_MODE_STANDARD) {
 		rz_cons_print(cons, str);
 	}
 	free(str);

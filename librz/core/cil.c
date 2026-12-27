@@ -151,7 +151,7 @@ RZ_IPI bool rz_core_analysis_il_vm_status(RzCore *core, const char *var_name, Rz
 			if (var_name) {
 				break;
 			}
-			if (rz_strbuf_length(p_sb(p.ptr)) > 95) {
+			if (mode == RZ_OUTPUT_MODE_STANDARD && rz_strbuf_length(p_sb(p.ptr)) > 95) {
 				rz_cons_printf(core->cons, "%s\n", rz_strbuf_get(p_sb(p.ptr)));
 				rz_strbuf_fini(p_sb(p.ptr));
 			}
@@ -522,7 +522,7 @@ static bool is_number(RzILUnicodeColorifyState state, RzCodePoint c) {
 	return (IS_DIGIT(c) && !is_varname) || (is_num && (IS_HEXCHAR(c) || c == 'x' || c == 'X' || c == '.' || is_subscript_num));
 }
 
-RzILUnicodeColorifyState unicode_colorify_state_next(RzILUnicodeColorifyState state, RzCodePoint c) {
+static RzILUnicodeColorifyState unicode_colorify_state_next(RzILUnicodeColorifyState state, RzCodePoint c) {
 	if (is_number(state, c)) {
 		return UNICODE_COLORIFY_STATE_NUMBER;
 	}
@@ -841,7 +841,7 @@ RZ_API int rz_core_il_print_rzil(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL 
 	}
 
 	RzILState *ils = il_state_init(core);
-	ils->addr = addr;
+	ils->addr = ils->current = addr;
 	ils->buf = buf;
 	ils->len = len;
 	ils->n_lines = n_lines;

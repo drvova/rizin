@@ -114,7 +114,7 @@ static RZ_OWN RzPVector /*<RzBinSection *>*/ *__save_old_sections(RzCore *core) 
 	const RzPVector *sections = obj ? rz_bin_object_get_sections_all(obj) : NULL;
 	void **it;
 	RzBinSection *sec;
-	RzPVector *old_sections = rz_pvector_new(NULL);
+	RzPVector *old_sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
 
 	// Return an empty list
 	if (!sections) {
@@ -122,7 +122,6 @@ static RZ_OWN RzPVector /*<RzBinSection *>*/ *__save_old_sections(RzCore *core) 
 		return old_sections;
 	}
 
-	old_sections->v.free_user = sections->v.free_user;
 	rz_pvector_foreach (sections, it) {
 		sec = *it;
 		RzBinSection *old_sec = RZ_NEW0(RzBinSection);
@@ -143,6 +142,11 @@ struct __rebase_struct {
 	ut64 diff;
 	int type;
 };
+
+static ut64 current_base_shift(RzCore *core) {
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	return obj ? obj->baddr_shift : 0;
+}
 
 #define __is_inside_section(item_addr, section) \
 	(item_addr >= old_base + section->vaddr && item_addr <= old_base + section->vaddr + section->vsize)
@@ -181,7 +185,7 @@ static bool __rebase_xrefs(void *user, const ut64 k, const void *v) {
 static void __rebase_everything(RzCore *core, RzPVector /*<RzBinSection *>*/ *old_sections, ut64 old_base) {
 	RzListIter *it;
 	RzAnalysisFunction *fcn;
-	ut64 new_base = core->bin->cur->o->baddr_shift;
+	ut64 new_base = current_base_shift(core);
 	RzBinSection *old_section;
 	ut64 diff = new_base - old_base;
 	if (!diff) {
@@ -295,11 +299,12 @@ RZ_API void rz_core_file_reopen_remote_debug(RzCore *core, const char *uri, ut64
 
 	core->dbg->main_arena_resolved = false;
 	RzPVector *old_sections = __save_old_sections(core);
-	ut64 old_base = core->bin->cur->o->baddr_shift;
+	ut64 old_base = current_base_shift(core);
 	int bits = rz_asm_get_bits(core->rasm);
 	rz_config_set_i(core->config, "asm.bits", bits);
 	rz_config_set_b(core->config, "cfg.debug", true);
 	// Set referer as the original uri so we could return to it with `oo`
+	free(desc->referer);
 	desc->referer = desc->uri;
 	desc->uri = rz_str_dup(uri);
 
@@ -344,7 +349,7 @@ RZ_API void rz_core_file_reopen_debug(RzCore *core, const char *args) {
 		RZ_LOG_ERROR("Cannot debug file (%s) with permissions set to 0x%x.\n"
 			     "Reopening the original file in read-only mode.\n",
 			desc->name, desc->perm);
-		rz_io_reopen(core->io, ofile->fd, RZ_PERM_R, 644);
+		rz_io_reopen(core->io, ofile->fd, RZ_PERM_R, 0644);
 		desc = rz_io_desc_get(core->io, ofile->fd);
 	}
 
@@ -362,14 +367,15 @@ RZ_API void rz_core_file_reopen_debug(RzCore *core, const char *args) {
 	}
 	core->dbg->main_arena_resolved = false;
 	RzPVector *old_sections = __save_old_sections(core);
-	ut64 old_base = core->bin->cur->o->baddr_shift;
+	ut64 old_base = current_base_shift(core);
 	int bits = rz_asm_get_bits(core->rasm);
 	char *bin_abspath = rz_file_abspath(binpath);
 	char *escaped_path = rz_str_arg_escape(bin_abspath);
 	char *newfile = RZ_STR_ISEMPTY(args) ? rz_str_newf("dbg://%s", escaped_path)
 					     : rz_str_newf("dbg://%s %s", escaped_path, args);
+	free(desc->uri);
 	desc->uri = newfile;
-	desc->referer = NULL;
+	RZ_FREE(desc->referer);
 	rz_config_set_i(core->config, "asm.bits", bits);
 	rz_config_set_b(core->config, "cfg.debug", true);
 	rz_core_file_reopen(core, newfile, 0, 2);
@@ -902,7 +908,7 @@ typedef struct {
 static bool filecb(void *user, void *data, ut32 id) {
 	RzCoreFileData *filedata = user;
 	RzIODesc *desc = (RzIODesc *)data;
-	if (!strcmp(desc->name, filedata->name)) {
+	if (desc->name && !strcmp(desc->name, filedata->name)) {
 		filedata->found = true;
 	}
 	return true;
@@ -931,7 +937,7 @@ static bool resolve_import_cb(RzCoreLinkData *ld, RzIODesc *desc, ut32 id) {
 	RzPVector *symbols = rz_bin_file_get_symbols(bf);
 	rz_pvector_foreach (symbols, iter) {
 		sym = *iter;
-		if (!strcmp(sym->name, ld->name)) {
+		if (sym->name && !strcmp(sym->name, ld->name)) {
 			ld->addr = sym->vaddr;
 			return false;
 		}
@@ -941,7 +947,7 @@ static bool resolve_import_cb(RzCoreLinkData *ld, RzIODesc *desc, ut32 id) {
 
 static bool map_multi_dex(RzCore *core, RzIODesc *desc, ut32 id) {
 	rz_return_val_if_fail(core && desc, false);
-	if (!rz_str_endswith(desc->name, ".dex")) {
+	if (!desc->name || !rz_str_endswith(desc->name, ".dex")) {
 		return true;
 	}
 	RzCoreFile *cf = rz_core_file_cur(core);
@@ -959,7 +965,7 @@ static bool map_multi_dex(RzCore *core, RzIODesc *desc, ut32 id) {
 	}
 
 	ut64 size = rz_io_desc_size(desc);
-	RZ_LOG_INFO("Mapping at 0x%08" PFMT64x " with size 0x08%" PFMT64x " %s\n", base_address, size, desc->name);
+	RZ_LOG_INFO("Mapping at 0x%08" PFMT64x " with size 0x%08" PFMT64x " %s\n", base_address, size, desc->name);
 
 	rz_io_use_fd(core->io, desc->fd);
 	RzBinOptions opt;
@@ -1052,7 +1058,9 @@ RZ_API bool rz_core_bin_load(RZ_NONNULL RzCore *r, RZ_NULLABLE const char *filen
 
 	if (plugin && plugin->name) {
 		if (!strcmp(plugin->name, "any")) {
-			if (rz_str_startswith(desc->name, "rap") && strstr(desc->name, "://")) {
+			if (!desc) {
+				// the file was closed, there is nothing to map
+			} else if (rz_str_startswith(desc->name, "rap") && strstr(desc->name, "://")) {
 				rz_io_map_new(r->io, desc->fd, desc->perm, 0, laddr, UT64_MAX);
 			} else {
 				rz_io_map_new(r->io, desc->fd, desc->perm, 0, laddr, rz_io_desc_size(desc));
@@ -1065,7 +1073,7 @@ RZ_API bool rz_core_bin_load(RZ_NONNULL RzCore *r, RZ_NULLABLE const char *filen
 					rz_config_set_i(r->config, "io.va", 0);
 				}
 				// workaround to map correctly malloc:// and raw binaries
-				if (rz_io_desc_is_dbg(desc) || (rz_pvector_empty(obj->maps) || !va)) {
+				if (desc && (rz_io_desc_is_dbg(desc) || rz_pvector_empty(obj->maps) || !va)) {
 					rz_io_map_new(r->io, desc->fd, desc->perm, 0, laddr, rz_io_desc_size(desc));
 				}
 				RzBinInfo *info = obj->info;
@@ -1157,10 +1165,12 @@ RZ_API bool rz_core_bin_load(RZ_NONNULL RzCore *r, RZ_NULLABLE const char *filen
 		// Setting the right arch and bits, so regstate will be shown correctly
 		if (plugin->info) {
 			RzBinInfo *inf = plugin->info(binfile);
-			RZ_LOG_INFO("Setting up coredump arch-bits to: %s-%d\n", inf->arch, inf->bits);
-			rz_config_set(r->config, "asm.arch", inf->arch);
-			rz_config_set_i(r->config, "asm.bits", inf->bits);
-			rz_bin_info_free(inf);
+			if (inf) {
+				RZ_LOG_INFO("Setting up coredump arch-bits to: %s-%d\n", inf->arch, inf->bits);
+				rz_config_set(r->config, "asm.arch", inf->arch);
+				rz_config_set_i(r->config, "asm.bits", inf->bits);
+				rz_bin_info_free(inf);
+			}
 		}
 		if (binfile->o->regstate) {
 			RzReg *rreg = rz_analysis_get_reg(r->analysis);
@@ -1202,23 +1212,28 @@ RZ_API RZ_BORROW RzCoreFile *rz_core_file_open_many(RZ_NONNULL RzCore *r, RZ_NUL
 
 	RzListIter *it = NULL;
 	RzIODesc *desc = NULL;
-	RzIODesc *first = NULL;
+	RzCoreFile *first = NULL;
 	rz_list_foreach (list_fds, it, desc) {
 		if (!rz_io_desc_add(r->io, desc)) {
 			rz_io_desc_free(desc);
 			continue;
-		} else if (!first) {
-			first = desc;
+		}
+		if (!desc->name) {
+			// not every plugin sets it, but the binary is loaded by name
+			desc->name = rz_str_dup(desc->uri);
 		}
 
 		RzCoreFile *fh = core_file_new(r, desc->fd);
 		if (!fh) {
 			continue;
 		}
+		if (!first) {
+			first = fh;
+		}
 		r->file = fh;
 		rz_list_append(r->files, fh);
 		ut64 size = rz_io_desc_size(desc);
-		RZ_LOG_INFO("Mapping at 0x%08" PFMT64x " with size 0x08%" PFMT64x " %s\n", base_address, size, desc->name);
+		RZ_LOG_INFO("Mapping at 0x%08" PFMT64x " with size 0x%08" PFMT64x " %s\n", base_address, size, desc->name);
 		if (!rz_core_bin_load(r, desc->name, base_address)) {
 			RZ_LOG_ERROR("failed to load %s\n", desc->name);
 		}
@@ -1228,7 +1243,7 @@ RZ_API RZ_BORROW RzCoreFile *rz_core_file_open_many(RZ_NONNULL RzCore *r, RZ_NUL
 	}
 
 	rz_list_free(list_fds);
-	return rz_list_first_val(r->files);
+	return first;
 }
 
 /**
@@ -1483,6 +1498,7 @@ RZ_API bool rz_core_file_print(RzCore *core, RzOutputMode mode) {
 		}
 		pj_a(pj);
 	}
+	const int cur_fd = rz_io_fd_get_current(core->io);
 	rz_list_foreach (core->files, iter, f) {
 		desc = rz_io_desc_get(core->io, f->fd);
 		if (!desc) {
@@ -1493,7 +1509,7 @@ RZ_API bool rz_core_file_print(RzCore *core, RzOutputMode mode) {
 		switch (mode) {
 		case RZ_OUTPUT_MODE_JSON: { // "oij"
 			pj_o(pj);
-			pj_kb(pj, "raised", core->io->desc->fd == f->fd);
+			pj_kb(pj, "raised", cur_fd == f->fd);
 			pj_ki(pj, "fd", f->fd);
 			pj_ks(pj, "uri", desc->uri);
 			pj_kn(pj, "from", (ut64)from);
@@ -1511,7 +1527,7 @@ RZ_API bool rz_core_file_print(RzCore *core, RzOutputMode mode) {
 				fmt = "%c %d %d %s @ 0x%" PFMT64x " ; %s size=%" PFMT64u "\n";
 			}
 			rz_cons_printf(core->cons, fmt,
-				core->io->desc->fd == f->fd ? '*' : '-',
+				cur_fd == f->fd ? '*' : '-',
 				count,
 				(int)f->fd, desc->uri, (ut64)from,
 				desc->perm & RZ_PERM_W ? "rw" : "r",
@@ -1560,7 +1576,7 @@ RZ_API int rz_core_file_binlist(RzCore *core) {
 		int fd = binfile->fd;
 		cf = rz_core_file_get_by_fd(core, fd);
 		desc = rz_io_desc_get(core->io, fd);
-		if (cf) {
+		if (cf && desc) {
 			rz_cons_printf(core->cons, "%c %d %s ; %s\n",
 				core->io->desc == desc ? '*' : '-',
 				fd, desc->uri, desc->perm & RZ_PERM_W ? "rw" : "r");
@@ -1630,7 +1646,7 @@ RZ_API RzCoreFile *rz_core_file_find_by_name(RzCore *core, const char *name) {
 
 	rz_list_foreach (core->files, iter, cf) {
 		desc = rz_io_desc_get(core->io, cf->fd);
-		if (desc && !strcmp(desc->name, name)) {
+		if (desc && desc->name && !strcmp(desc->name, name)) {
 			break;
 		}
 		cf = NULL;
@@ -1683,7 +1699,7 @@ RZ_API RzCoreFile *rz_core_file_cur(RzCore *r) {
 RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
 	rz_return_if_fail(core && fd >= 0);
 	if (!rz_config_get_b(core->config, "cfg.debug")) {
-		rz_io_reopen(core->io, fd, RZ_PERM_R, 644);
+		rz_io_reopen(core->io, fd, RZ_PERM_R, 0644);
 		return;
 	}
 	RzBinFile *bf = rz_bin_cur(core->bin);
@@ -1696,7 +1712,7 @@ RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
 	char *file = rz_str_dup(bf->file);
 	// Backup the baddr and sections that were already rebased to
 	// revert the rebase after the debug session is closed
-	ut64 orig_baddr = core->bin->cur->o->baddr_shift;
+	ut64 orig_baddr = current_base_shift(core);
 	RzPVector *orig_sections = __save_old_sections(core);
 
 	rz_bin_file_delete_all(core->bin);
@@ -1707,6 +1723,7 @@ RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
 	if (!cfile) {
 		rz_pvector_free(orig_sections);
 		RZ_LOG_ERROR("Cannot open file '%s'\n", file);
+		free(file);
 		return;
 	}
 	core->num->value = cfile->fd;
@@ -1714,6 +1731,7 @@ RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
 	if (!rz_core_bin_load(core, file, UT64_MAX)) {
 		rz_pvector_free(orig_sections);
 		RZ_LOG_ERROR("Cannot load binary info of '%s'.\n", file);
+		free(file);
 		return;
 	}
 	rz_core_block_read(core);
@@ -1731,7 +1749,7 @@ RZ_API void rz_core_io_file_open(RZ_NONNULL RzCore *core, int fd) {
  */
 RZ_API void rz_core_io_file_reopen(RZ_NONNULL RzCore *core, int fd, int perms) {
 	rz_return_if_fail(core && fd >= 0);
-	if (rz_io_reopen(core->io, fd, perms, 644)) {
+	if (rz_io_reopen(core->io, fd, perms, 0644)) {
 		void **it;
 		RzPVector *maps = rz_io_maps(core->io);
 		if (!maps) {

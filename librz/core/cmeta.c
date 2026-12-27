@@ -49,6 +49,7 @@ static char *meta_string_escape(RzCore *core, RzAnalysisMetaItem *mi) {
 	case RZ_STRING_ENC_UTF32LE:
 	case RZ_STRING_ENC_UTF32BE:
 	case RZ_STRING_ENC_UTF8:
+	case RZ_STRING_ENC_MUTF8:
 		// All strings that are put into the metadata are already converted
 		esc_str = rz_str_escape_utf8(mi->str, &opt);
 		break;
@@ -476,10 +477,7 @@ RZ_API bool rz_core_meta_pascal_string_add(RzCore *core, ut64 addr, RzStrEnc enc
 		return false;
 	}
 	// Note the offset is off by one since the first byte was the size of the string
-	if (!rz_core_meta_string_add(core, core->offset + 1, size, encoding, NULL)) {
-		return false;
-	}
-	return true;
+	return rz_core_meta_string_add(core, addr + 1, size, encoding, name);
 }
 
 /**@}*/

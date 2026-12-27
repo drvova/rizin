@@ -164,6 +164,11 @@ def select(files):
     return selected
 
 
+def build_tags(path):
+    """The lines which limit a file to some systems."""
+    return "".join(re.findall(r"^#\+build .*\n", path.read_text(encoding="utf-8"), re.M))
+
+
 def render(package, declarations, selected):
     exported = [d.signature() for d in declarations if d in selected and d.exported]
     others = [d.text.rstrip() for d in declarations if d in selected and not d.exported]
@@ -197,7 +202,8 @@ def main():
     selected = select(files)
     arguments.output.mkdir(parents=True, exist_ok=True)
     for path, declarations in files.items():
-        (arguments.output / path.name).write_text(render(package, declarations, selected), encoding="utf-8")
+        text = build_tags(path) + render(package, declarations, selected)
+        (arguments.output / path.name).write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":

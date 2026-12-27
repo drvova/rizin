@@ -199,14 +199,12 @@ RZ_API bool rz_core_extend_at(RzCore *core, ut64 addr, ut64 size) {
  *
  * \param core Reference to RzCore instance
  * \param addr Address of the block of data to move
- * \param b_size Size of the block of data to move
+ * \param b_size Size of the block of data to move, 0 for the size of the file
  * \param dist Where to shift the data, whether backward or forward and how
  *             distant from the original position
  * \return true if the shift operation was succesful, false otherwise
  */
 RZ_API bool rz_core_shift_block(RzCore *core, ut64 addr, ut64 b_size, st64 dist) {
-	// bstart - block start, fstart file start
-	ut64 fend = 0, fstart = 0, bstart = 0, file_sz = 0;
 	ut8 *shift_buf = NULL;
 	int res = false;
 
@@ -214,16 +212,13 @@ RZ_API bool rz_core_shift_block(RzCore *core, ut64 addr, ut64 b_size, st64 dist)
 		return false;
 	}
 
+	rz_io_use_fd(core->io, core->file->fd);
+	ut64 file_sz = rz_io_size(core->io);
+	if (file_sz == UT64_MAX) {
+		file_sz = 0;
+	}
 	if (b_size == 0 || b_size == (ut64)-1) {
-		rz_io_use_fd(core->io, core->file->fd);
-		file_sz = rz_io_size(core->io);
-		if (file_sz == UT64_MAX) {
-			file_sz = 0;
-		}
-		bstart = 0;
-		fend = file_sz;
-		fstart = file_sz - fend;
-		b_size = fend > bstart ? fend - bstart : 0;
+		b_size = file_sz;
 	}
 
 	if ((st64)b_size < 1) {
@@ -235,12 +230,7 @@ RZ_API bool rz_core_shift_block(RzCore *core, ut64 addr, ut64 b_size, st64 dist)
 		return false;
 	}
 
-	if (addr + dist < fstart) {
-		res = false;
-	} else if ((addr) + dist > fend) {
-		res = false;
-	} else {
-		rz_io_use_fd(core->io, core->file->fd);
+	if (addr + dist <= file_sz) {
 		rz_io_read_at_mapped(core->io, addr, shift_buf, b_size);
 		rz_io_write_at(core->io, addr + dist, shift_buf, b_size);
 		res = true;
@@ -373,6 +363,8 @@ RZ_API int rz_core_write_assembly_fill(RzCore *core, ut64 addr, RZ_NONNULL const
 
 	int ret = -1;
 
+	RzAnalysisOp op = { 0 };
+	rz_analysis_op_init(&op);
 	rz_asm_set_pc(core->rasm, core->offset);
 	RzAsmCode *acode = rz_asm_massemble(core->rasm, instructions);
 	if (!acode) {
@@ -383,8 +375,6 @@ RZ_API int rz_core_write_assembly_fill(RzCore *core, ut64 addr, RZ_NONNULL const
 		goto err;
 	}
 
-	RzAnalysisOp op = { 0 };
-	rz_analysis_op_init(&op);
 	if (rz_analysis_op(core->analysis, &op, core->offset, core->block, core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC) < 1) {
 		RZ_LOG_ERROR("Invalid instruction at %" PFMT64x "\n", core->offset);
 		goto err;
@@ -1036,10 +1026,10 @@ RZ_API RZ_OWN ut8 *rz_core_transform_op(RzCore *core, ut64 addr, RzCoreWriteOp o
 			buf[i] ^= hex[j];
 			break;
 		case RZ_CORE_WRITE_OP_SHIFT_LEFT:
-			buf[i] <<= hex[j];
+			buf[i] = hex[j] < 8 ? buf[i] << hex[j] : 0;
 			break;
 		case RZ_CORE_WRITE_OP_SHIFT_RIGHT:
-			buf[i] >>= hex[j];
+			buf[i] = hex[j] < 8 ? buf[i] >> hex[j] : 0;
 			break;
 		default:
 			rz_warn_if_reached();
@@ -1082,7 +1072,8 @@ RZ_API bool rz_core_write_block_op_at(RzCore *core, ut64 addr, RzCoreWriteOp op,
  *
  * Write a full block of data with a sequence of numbers starting from \p from
  * up to \p to, with a step of \p step. The values are written as numbers of
- * \p value_size bytes.
+ * \p value_size bytes. If the last one does not fit into the block, only its
+ * first bytes are written.
  *
  * \param core Reference to RzCore instance
  * \param addr Where the block of data to modify starts
@@ -1095,19 +1086,27 @@ RZ_API bool rz_core_write_block_op_at(RzCore *core, ut64 addr, RzCoreWriteOp op,
 RZ_API bool rz_core_write_seq_at(RzCore *core, ut64 addr, ut64 from, ut64 to, ut64 step, int value_size) {
 	rz_return_val_if_fail(core, false);
 	rz_return_val_if_fail(value_size == 1 || value_size == 2 || value_size == 4 || value_size == 8, false);
-	ut64 max_val = (1ULL << (8 * value_size));
-	rz_return_val_if_fail(from < max_val, false);
-	rz_return_val_if_fail(to < max_val, false);
+	const ut64 max_val = UT64_MAX >> (64 - 8 * value_size);
+	rz_return_val_if_fail(from <= max_val, false);
+	rz_return_val_if_fail(to <= max_val, false);
 
-	ut8 *buf = RZ_NEWS0(ut8, core->blocksize);
+	// The last value may exceed the block
+	ut8 *buf = RZ_NEWS0(ut8, (size_t)core->blocksize + sizeof(ut64));
 	if (!buf) {
 		return false;
 	}
 
-	ut64 diff = to <= from ? max_val : to - from + 1;
-	ut64 p = from;
-	for (size_t i = 0; i < core->blocksize; i += value_size, p = (from + ((p + step - from) % diff)) % max_val) {
-		rz_write_ble(buf + i, p, rz_config_get_b(core->config, "cfg.bigendian"), value_size * 8);
+	// Number of values in the sequence. Without an upper limit it is one more than max_val, which
+	// is 0 for the largest size.
+	const ut64 diff = to <= from ? max_val + 1 : to - from + 1;
+	const bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
+	ut64 delta = 0;
+	for (size_t i = 0; i < core->blocksize; i += value_size) {
+		rz_write_ble(buf + i, (from + delta) & max_val, big_endian, value_size * 8);
+		delta += step;
+		if (diff) {
+			delta %= diff;
+		}
 	}
 
 	if (!rz_core_write_at(core, addr, buf, core->blocksize)) {

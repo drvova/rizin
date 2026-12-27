@@ -217,8 +217,9 @@ static ut64 get_fallthrough(RzAnalysis *analysis) {
 	RzAnalysisOp op = { 0 };
 	rz_analysis_get_callbacks(analysis)->read_at(analysis, addr, code, sizeof(code));
 	int r = rz_analysis_op(analysis, &op, addr, code, sizeof(code), RZ_ANALYSIS_OP_MASK_INSN_PKT);
-	if (!r) {
+	if (r < 1) {
 		RZ_LOG_ERROR("Failed to decode instruction packet.\n");
+		rz_analysis_op_fini(&op);
 		return UT64_MAX;
 	}
 	ut64 ft = addr + op.size;
@@ -466,7 +467,8 @@ RZ_API RzCmdStatus rz_core_debug_plugins_print(RZ_NONNULL RZ_BORROW RzCore *core
 	RzListIter *it;
 	RzDebugPlugin *plugin;
 	rz_list_foreach (plugin_list, it, plugin) {
-		size_t sp = 8 - strlen(plugin->name);
+		const size_t name_len = strlen(rz_str_get(plugin->name));
+		const size_t sp = name_len < 8 ? 8 - name_len : 0;
 		spaces[sp] = 0;
 		status = core_debug_plugin_print(dbg, plugin, state, count, spaces);
 		if (status != RZ_CMD_STATUS_OK) {
@@ -663,7 +665,7 @@ RZ_API void rz_core_debug_map_print(RzCore *core, ut64 addr, RzCmdStateOutput *s
 static int cmp(const void *a, const void *b, void *user) {
 	RzDebugMap *ma = (RzDebugMap *)a;
 	RzDebugMap *mb = (RzDebugMap *)b;
-	return ma->addr - mb->addr;
+	return RZ_NUM_CMP(ma->addr, mb->addr);
 }
 
 /**
@@ -673,12 +675,12 @@ static int cmp(const void *a, const void *b, void *user) {
  * \param max Pointer to a ut64 that the max will be stored in
  * \param skip How many maps to skip at the start of iteration
  * \param width Divisor for the return value
- * \return (max-min)/width
+ * \return (max-min)/width, 0 if no map is left after skipping
  *
  * Used to determine the min & max addresses of maps and
  * scale the ascii bar to the width of the terminal
  */
-static int findMinMax(RzList /*<RzDebugMap *>*/ *maps, ut64 *min, ut64 *max, int skip, int width) {
+static ut64 findMinMax(RzList /*<RzDebugMap *>*/ *maps, ut64 *min, ut64 *max, int skip, int width) {
 	RzDebugMap *map;
 	RzListIter *iter;
 	*min = UT64_MAX;
@@ -695,7 +697,7 @@ static int findMinMax(RzList /*<RzDebugMap *>*/ *maps, ut64 *min, ut64 *max, int
 			*max = map->addr_end;
 		}
 	}
-	return (int)(*max - *min) / width;
+	return *max > *min ? (*max - *min) / width : 0;
 }
 
 static void print_debug_maps_ascii_art(RzDebug *dbg, RzList /*<RzDebugMap *>*/ *maps, ut64 addr, int colors) {
@@ -1302,7 +1304,7 @@ RZ_IPI bool rz_core_debug_thread_print(RzDebug *dbg, int pid, RzCmdStateOutput *
 			pj_end(state->d.pj);
 			break;
 		case RZ_OUTPUT_MODE_TABLE:
-			rz_table_add_rowf(state->d.t, "bdss", dbg->pid == p->pid, p->pid,
+			rz_table_add_rowf(state->d.t, "bdss", dbg->tid == p->pid, p->pid,
 				status, rz_strbuf_get(path));
 			break;
 		case RZ_OUTPUT_MODE_STANDARD:
@@ -1333,7 +1335,7 @@ RZ_IPI bool rz_core_debug_desc_print(RzDebug *dbg, RzCmdStateOutput *state) {
 	RzDebugDesc *p;
 	char desctype[2];
 	rz_cmd_state_output_array_start(state);
-	rz_cmd_state_output_set_columnsf(state, "ddsss", "fd",
+	rz_cmd_state_output_set_columnsf(state, "dnsss", "fd",
 		"offset", "perms", "type", "path");
 	rz_list_foreach (list, iter, p) {
 		rz_strf(desctype, "%c", p->type);
@@ -1341,14 +1343,14 @@ RZ_IPI bool rz_core_debug_desc_print(RzDebug *dbg, RzCmdStateOutput *state) {
 		case RZ_OUTPUT_MODE_JSON:
 			pj_o(state->d.pj);
 			pj_ki(state->d.pj, "fd", p->fd);
-			pj_ki(state->d.pj, "offset", p->off);
+			pj_kn(state->d.pj, "offset", p->off);
 			pj_ks(state->d.pj, "perms", rz_str_rwx_i(p->perm));
 			pj_ks(state->d.pj, "type", desctype);
 			pj_ks(state->d.pj, "path", p->path);
 			pj_end(state->d.pj);
 			break;
 		case RZ_OUTPUT_MODE_TABLE:
-			rz_table_add_rowf(state->d.t, "ddsss", p->fd, p->off,
+			rz_table_add_rowf(state->d.t, "dnsss", p->fd, p->off,
 				rz_str_rwx_i(p->perm), desctype, p->path);
 			break;
 		case RZ_OUTPUT_MODE_STANDARD:

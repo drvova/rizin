@@ -1223,6 +1223,321 @@ bool test_core_bin_info_print_null_object(void) {
 	mu_end;
 }
 
+static RzBinClass *mock_class(RzBinLanguage lang, const char *name) {
+	RzBinClass *c = RZ_NEW0(RzBinClass);
+	c->name = strdup(name);
+	c->methods = rz_list_newf((RzListFree)rz_bin_symbol_free);
+	c->fields = rz_list_newf((RzListFree)rz_bin_class_field_free);
+	return c;
+}
+
+static RzPVector *mock_classes(RzBinFile *bf) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_class_free);
+	RzBinClass *c = mock_class(RZ_BIN_LANGUAGE_C, "one");
+	const char *types[] = { "^{", "^{>", "^{abc}", NULL };
+	for (size_t i = 0; types[i]; i++) {
+		RzBinClassField *f = rz_bin_class_field_new(0x10, 0x10, "f", "one", NULL, types[i]);
+		f->flags = i ? 0 : (1ULL << 31) | (1ULL << 60);
+		rz_list_append(c->fields, f);
+	}
+	RzBinSymbol *sym = rz_bin_symbol_new("run", 0x100, 0x100);
+	sym->rtype = "v";
+	rz_list_append(c->methods, sym);
+	rz_pvector_push(ret, c);
+	rz_pvector_push(ret, mock_class(RZ_BIN_LANGUAGE_JAVA, "last.dot."));
+	return ret;
+}
+
+static RzPVector *mock_fields(RzBinFile *bf) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_field_free);
+	rz_pvector_push(ret, rz_bin_field_new(0x100, 0x100, 2, "raw", NULL, "w", false));
+	rz_pvector_push(ret, rz_bin_field_new(0x100, 0x100, 2, "named", NULL, "bin_test_type", true));
+	return ret;
+}
+
+static RzCore *core_with_mock(RzBinPlugin *plugin) {
+	RzCore *core = rz_core_new();
+	rz_bin_plugin_add(core->bin, plugin);
+	return rz_core_file_open(core, "hex://424213374242", RZ_PERM_R, 0) &&
+			rz_core_bin_load(core, NULL, 0)
+		? core
+		: NULL;
+}
+
+static char *source_of_class(RzCore *core, RzBinLanguage lang, const char *name) {
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	bf->o->lang = lang;
+	rz_cons_push(core->cons);
+	rz_core_bin_class_as_source_print(core, bf, name);
+	char *text = rz_str_dup(rz_cons_get_buffer(core->cons));
+	rz_cons_pop(core->cons);
+	return text;
+}
+
+bool test_bin_class_as_source_malformed(void) {
+	RzBinPlugin plugin = mock_plugin;
+	plugin.classes = mock_classes;
+	RzCore *core = core_with_mock(&plugin);
+	mu_assert_notnull(core, "core with classes");
+	mu_assert_streq_free(source_of_class(core, RZ_BIN_LANGUAGE_C, "one"),
+		"typedef struct class_one {\n     f;\n     f;\n    abc f;\n} one;\n", "types without a name");
+	mu_assert_streq_free(source_of_class(core, RZ_BIN_LANGUAGE_OBJC, "one"),
+		"@interface one\n{\n}\n+ (void) run\n@end\n", "method without a type");
+	mu_assert_streq_free(source_of_class(core, RZ_BIN_LANGUAGE_JAVA, "last"),
+		"package last.dot.;\n\npublic class  {\n}\n\n", "name which ends with a dot");
+
+	const RzPVector *classes = rz_bin_object_get_classes(rz_bin_cur_object(core->bin));
+	RzBinClass *c = rz_pvector_at(classes, 0);
+	if (rz_list_empty(c->methods)) {
+		c = rz_pvector_at(classes, 1);
+	}
+	RzBinSymbol *sym = rz_list_first_val(c->methods);
+	RZ_FREE(sym->name);
+	char *text = source_of_class(core, RZ_BIN_LANGUAGE_CXX, "one");
+	mu_assert_strcontains(text, "class one {\n  public:\n    void ;\n", "method without a name");
+	free(text);
+
+	RZ_FREE(c->name);
+	rz_list_purge(c->methods);
+	rz_list_purge(c->fields);
+	text = source_of_class(core, RZ_BIN_LANGUAGE_CXX, NULL);
+	mu_assert_strcontains(text, "class (null) {\n}\n", "C++ class without a name");
+	free(text);
+	text = source_of_class(core, RZ_BIN_LANGUAGE_JAVA, NULL);
+	mu_assert_strcontains(text, "package defpackage;\n\npublic class  {\n}\n\n", "Java class without a name");
+	free(text);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_print_without_object(void) {
+	RzCore *core = rz_core_new();
+	RzBinFile bf = { 0 };
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, core);
+	mu_assert_false(rz_core_bin_entries_print(core, NULL, &state), "entries without a file");
+	mu_assert_false(rz_core_bin_entries_print(core, &bf, &state), "entries");
+	mu_assert_false(rz_core_bin_initfini_print(core, &bf, &state), "initfini");
+	mu_assert_false(rz_core_bin_symbols_print(core, &bf, &state, NULL), "symbols");
+	mu_assert_false(rz_core_bin_exports_print(core, &bf, &state, NULL), "exports");
+	mu_assert_false(rz_core_bin_cur_symbol_print(core, &bf, &state), "current symbol");
+	mu_assert_false(rz_core_bin_cur_export_print(core, &bf, &state), "current export");
+	mu_assert_false(rz_core_bin_class_as_source_print(core, &bf, NULL), "source of classes");
+	bf.o = RZ_NEW0(RzBinObject);
+	mu_assert_false(rz_core_bin_sections_mapping_print(core, &bf, &state), "mapping is only a table");
+	free(bf.o);
+	rz_cmd_state_output_fini(&state);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_apply_reloc_without_symbol_name(void) {
+	RzCore *core = rz_core_new();
+	RzBinSymbol symbol = { .type = RZ_BIN_TYPE_FUNC_STR };
+	RzBinReloc reloc = { .type = RZ_BIN_RELOC_32, .symbol = &symbol, .vaddr = 0x1000 };
+	RzBinReloc *list[] = { &reloc };
+	RzBinRelocStorage relocs = { .relocs = list, .relocs_count = 1 };
+	RzBinInfo info = { 0 };
+	RzBinPlugin plugin = { .name = "mock" };
+	RzBinObject object = { .relocs = &relocs, .info = &info, .plugin = &plugin };
+	RzBinFile file = { .o = &object, .rbin = core->bin };
+	mu_assert_true(rz_core_bin_apply_relocs(core, &file, true), "relocations applied");
+	mu_assert_null(rz_flag_get_at(core->flags, 0x1000, false), "no name, no flag");
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_load_without_descriptor(void) {
+	RzBinPlugin plugin = mock_plugin;
+	plugin.info = NULL; // no virtual addresses
+	RzCore *core = core_with_mock(&plugin);
+	mu_assert_notnull(core, "core");
+	RzCoreFile *cf = rz_core_file_cur(core);
+	int fd = cf->fd;
+	size_t maps = rz_pvector_len(rz_io_maps(core->io));
+	cf->fd = 1234;
+	mu_assert_true(rz_core_bin_load(core, "mock", 0), "load");
+	mu_assert_eq(rz_pvector_len(rz_io_maps(core->io)), maps, "no new map");
+	cf->fd = fd;
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_class_field_flags(void) {
+	RzBinPlugin plugin = mock_plugin;
+	plugin.classes = mock_classes;
+	RzCore *core = core_with_mock(&plugin);
+	mu_assert_notnull(core, "core with classes");
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, NULL);
+	mu_assert_true(rz_core_bin_class_fields_print(core, rz_bin_cur(core->bin), &state, "one"), "print fields");
+	mu_assert_strcontains(pj_string(state.d.pj), "\"flags\":[\"0x80000000\",\"0x1000000000000000\"]", "flags of 64 bits");
+	rz_cmd_state_output_fini(&state);
+	mu_assert_streq_free(rz_core_bin_method_flags_str((1ULL << 31) | (1ULL << 60), RZ_OUTPUT_MODE_JSON),
+		"[\"0x80000000\",\"0x1000000000000000\"]", "flags as JSON");
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_fields_print_named_format(void) {
+	RzBinPlugin plugin = mock_plugin;
+	plugin.fields = mock_fields;
+	RzCore *core = core_with_mock(&plugin);
+	mu_assert_notnull(core, "core with fields");
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	for (int i = 0; i < 2; i++) {
+		// the format of the field must be the same afterwards
+		RzCmdStateOutput state;
+		rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, NULL);
+		mu_assert_true(rz_core_bin_fields_print(core, bf, &state), "print fields");
+		mu_assert_strcontains(pj_string(state.d.pj), "\"format\":\"bin_test_type\"", "format");
+		rz_cmd_state_output_fini(&state);
+	}
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_create_digests_duplicate(void) {
+	RzCore *core = core_with_mock(&mock_plugin);
+	mu_assert_notnull(core, "core");
+	RzList *digests = rz_list_new();
+	rz_list_append(digests, "md5");
+	rz_list_append(digests, "md5");
+	rz_list_append(digests, "not_a_digest");
+	HtSS *r = rz_core_bin_create_digests(core, 0, 6, digests);
+	mu_assert_notnull(r, "digests");
+	mu_assert_null(ht_ss_find(r, "not_a_digest", NULL), "unknown digest");
+	mu_assert_streq(ht_ss_find(r, "md5", NULL), "f9fcb015cd8f2429c8f48ee020a14e41", "md5");
+	ht_ss_free(r);
+	rz_list_free(digests);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_pdb_load_keeps_console(void) {
+	RzCore *core = rz_core_new();
+	rz_cons_printf(core->cons, "before ");
+	mu_assert_false(rz_core_bin_pdb_load(core, "bins/pdb/user32.dll"), "not a pdb");
+	rz_cons_printf(core->cons, "between ");
+	mu_assert_true(rz_core_bin_pdb_load(core, "bins/pdb/Project1.pdb"), "pdb");
+	rz_cons_printf(core->cons, "after");
+	mu_assert_streq(rz_cons_get_buffer(core->cons), "before between after", "console");
+	rz_cons_reset(core->cons);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_cfile_reopen_without_binfile(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(rz_core_file_open(core, "malloc://16", RZ_PERM_R, 0), "open file");
+	mu_assert_null(rz_bin_cur(core->bin), "no binfile");
+	rz_core_file_reopen_remote_debug(core, "malloc://32", 0);
+	mu_assert_eq(rz_io_fd_size(core->io, rz_core_file_cur_fd(core)), 32, "new file");
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_cfile_reopen_releases_sections(void) {
+	RzCore *core = rz_core_new();
+	const char *path = "bins/wasm/compare.wasm"; // its vector of sections does not free them
+	mu_assert_notnull(rz_core_file_open(core, path, RZ_PERM_R, 0), "open file");
+	mu_assert_true(rz_core_bin_load(core, path, UT64_MAX), "load");
+	mu_assert_notnull(rz_bin_cur_object(core->bin), "object");
+	mu_assert_false(rz_pvector_empty(rz_bin_cur_object(core->bin)->sections), "sections");
+	rz_core_file_reopen_remote_debug(core, "malloc://32", 0);
+	mu_assert_eq(rz_io_fd_size(core->io, rz_core_file_cur_fd(core)), 32, "new file");
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_cfile_print_without_descriptor(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(rz_core_file_open(core, "malloc://16", RZ_PERM_R, 0), "open first file");
+	RzCoreFile *second = rz_core_file_open(core, "malloc://32", RZ_PERM_R, 0);
+	mu_assert_notnull(second, "open second file");
+	rz_core_file_close(second);
+	mu_assert_null(core->io->desc, "no current descriptor");
+	mu_assert_true(rz_core_file_print(core, RZ_OUTPUT_MODE_STANDARD), "print");
+	mu_assert_streq(rz_cons_get_buffer(core->cons), "- 0 3 malloc://16 @ 0x0 ; rw size=16\n", "files");
+	rz_cons_reset(core->cons);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_arch_plugin_unload(void) {
+	RzCore *core = rz_core_new();
+	RzLibHandler *handler = NULL, *it_handler;
+	RzListIter *it;
+	rz_list_foreach (core->lib->handlers, it, it_handler) {
+		if (it_handler->type == RZ_LIB_TYPE_ARCH) {
+			handler = it_handler;
+		}
+	}
+	mu_assert_notnull(handler, "handler of arch plugins");
+	RzAsmPlugin assembler = { .name = "mock_arch", .arch = "mock_arch" };
+	RzParsePlugin parser = { .name = "mock_arch" };
+	RzArchPlugin plugin = { .p_asm = &assembler, .p_parse = &parser };
+	mu_assert_true(handler->constructor(NULL, core, &plugin), "load");
+	mu_assert_true(rz_asm_is_valid(core->rasm, "mock_arch"), "assembler added");
+	mu_assert_true(rz_list_contains(core->parser->parsers, &parser), "parser added");
+	mu_assert_true(handler->destructor(NULL, core, &plugin), "unload");
+	mu_assert_false(rz_asm_is_valid(core->rasm, "mock_arch"), "assembler removed");
+	mu_assert_false(rz_list_contains(core->parser->parsers, &parser), "parser removed");
+	rz_core_free(core);
+	mu_end;
+}
+
+/// Everything that is allocated for a string has to be released, also for skipped strings and modes without output
+bool test_bin_print_releases_memory(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(rz_core_file_open(core, "hex://68656c6c6f20776f726c6400", RZ_PERM_R, 0), "open file");
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load");
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	RzCmdStateOutput state;
+
+	rz_analysis_xrefs_set(core->analysis, 0x8, 0, RZ_ANALYSIS_XREF_TYPE_DATA);
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, NULL);
+	mu_assert_true(rz_core_bin_xrefs_strings_print(core, bf, &state), "strings with xrefs");
+	mu_assert_strcontains(pj_string(state.d.pj), "\"xref-from\":\"0x00000008\",\"string\":\"hello world\"", "string");
+	rz_cmd_state_output_fini(&state);
+
+	core->bin->strfilter = 'e'; // only addresses of e-mails
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_JSON, NULL);
+	mu_assert_true(rz_core_bin_xrefs_strings_print(core, bf, &state), "filtered strings");
+	mu_assert_streq(pj_string(state.d.pj), "[]", "skipped string");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIET, NULL);
+	mu_assert_true(rz_core_file_info_print(core, bf, &state), "quiet file information");
+	rz_cmd_state_output_fini(&state);
+
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_QUIETEST, NULL);
+	mu_assert_true(rz_core_file_info_print(core, bf, &state), "file information in an unknown mode");
+	rz_cmd_state_output_fini(&state);
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_bin_print_trycatch(void) {
+	RzCore *core = rz_core_new();
+	const char *path = "bins/pe/seh_x64.exe";
+	rz_config_set_i(core->config, "scr.color", COLOR_MODE_DISABLED);
+	mu_assert_notnull(rz_core_file_open(core, path, RZ_PERM_R, 0), "open file");
+	mu_assert_true(rz_core_bin_load(core, path, UT64_MAX), "load");
+	rz_cons_reset(core->cons);
+
+	RzCmdStateOutput state;
+	rz_cmd_state_output_init(&state, RZ_OUTPUT_MODE_STANDARD, core);
+	mu_assert_true(rz_core_bin_print(core, rz_bin_cur(core->bin), RZ_CORE_BIN_ACC_TRYCATCH, NULL, &state, NULL), "print");
+	const char *output = rz_cons_get_buffer(core->cons);
+	mu_assert_strcontains(output, "[Trycatch]\n     source ", "header");
+	mu_assert_strcontains(output, "0x140001010 0x14000104c 0x140001066 0x140001066  0x00000000\n", "block");
+	rz_cons_reset(core->cons);
+	rz_cmd_state_output_fini(&state);
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1240,6 +1555,20 @@ bool all_tests() {
 	mu_run_test(test_bin_apply_strings_core_dump_raw_mode);
 	mu_run_test(test_analysis_string_xref_flags_and_flagspace);
 	mu_run_test(test_core_bin_info_print_null_object);
+	mu_run_test(test_bin_class_as_source_malformed);
+	mu_run_test(test_bin_print_without_object);
+	mu_run_test(test_bin_apply_reloc_without_symbol_name);
+	mu_run_test(test_bin_load_without_descriptor);
+	mu_run_test(test_bin_class_field_flags);
+	mu_run_test(test_bin_fields_print_named_format);
+	mu_run_test(test_bin_create_digests_duplicate);
+	mu_run_test(test_bin_pdb_load_keeps_console);
+	mu_run_test(test_bin_print_releases_memory);
+	mu_run_test(test_bin_print_trycatch);
+	mu_run_test(test_cfile_reopen_without_binfile);
+	mu_run_test(test_cfile_reopen_releases_sections);
+	mu_run_test(test_cfile_print_without_descriptor);
+	mu_run_test(test_arch_plugin_unload);
 	return tests_passed != tests_run;
 }
 

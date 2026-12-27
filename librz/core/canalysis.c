@@ -110,6 +110,18 @@ end:
 	return ret;
 }
 
+// The length of a RzBinString counts characters, its text is UTF-8
+static size_t bytes_of_characters(const char *text, size_t characters) {
+	const char *end = text;
+	for (; *end; end++) {
+		bool is_start = (*end & 0xc0) != 0x80;
+		if (is_start && !characters--) {
+			break;
+		}
+	}
+	return end - text;
+}
+
 RZ_IPI bool rz_core_get_string_at(RzCore *core, ut64 address, char **string, size_t *length, RzStrEnc *encoding, bool can_search) {
 	ut8 tmp64[32] = { 0 };
 	ut64 pointer = UT64_MAX, paddress = 0;
@@ -159,7 +171,7 @@ RZ_IPI bool rz_core_get_string_at(RzCore *core, ut64 address, char **string, siz
 	}
 
 	if (string) {
-		*string = rz_str_ndup(bstr->string, bstr->length);
+		*string = rz_str_ndup(bstr->string, bytes_of_characters(bstr->string, bstr->length));
 	}
 	if (length) {
 		*length = bstr->size;
@@ -329,7 +341,9 @@ RZ_IPI void rz_core_analysis_bbs_asciiart(RzCore *core, RzAnalysisFunction *fcn)
 	RzTable *table = rz_core_table(core);
 	rz_core_debug_listinfo_to_table(table, flist, core->offset, core->blocksize,
 		rz_cons_get_size(core->cons, NULL), rz_config_get_i(core->config, "scr.color"));
-	rz_cons_printf(core->cons, "\n%s\n", rz_table_tostring(table));
+	char *text = rz_table_tostring(table);
+	rz_cons_printf(core->cons, "\n%s\n", text);
+	free(text);
 	rz_table_free(table);
 	rz_list_free(flist);
 }
@@ -409,7 +423,7 @@ static ut64 __opaddr(RzAnalysisBlock *b, ut64 addr) {
 	return UT64_MAX;
 }
 
-static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *bb,
+static void bb_info_print(RzCore *core, RZ_NULLABLE RzAnalysisFunction *fcn, RzAnalysisBlock *bb,
 	ut64 addr, RzOutputMode mode, PJ *pj, RzTable *t) {
 	RzDebugTracepoint *tp = NULL;
 	int outputs = (bb->jump != UT64_MAX) + (bb->fail != UT64_MAX);
@@ -417,9 +431,11 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 
 	void **iter;
 	RzAnalysisBlock *bb2;
-	rz_pvector_foreach (fcn->bbs, iter) {
-		bb2 = (RzAnalysisBlock *)*iter;
-		inputs += (bb2->jump == bb->addr) + (bb2->fail == bb->addr);
+	if (fcn) {
+		rz_pvector_foreach (fcn->bbs, iter) {
+			bb2 = (RzAnalysisBlock *)*iter;
+			inputs += (bb2->jump == bb->addr) + (bb2->fail == bb->addr);
+		}
 	}
 	if (bb->switch_op) {
 		RzList *unique_cases = rz_list_uniq(bb->switch_op->cases, casecmp, NULL);
@@ -517,12 +533,6 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 	}
 }
 
-static int bb_cmp(const void *a, const void *b, void *user) {
-	const RzAnalysisBlock *ba = a;
-	const RzAnalysisBlock *bb = b;
-	return ba->addr - bb->addr;
-}
-
 RZ_IPI void rz_core_analysis_bbs_info_print(RzCore *core, RzAnalysisFunction *fcn, RzCmdStateOutput *state) {
 	rz_return_if_fail(core && fcn && state);
 	void **iter;
@@ -530,7 +540,7 @@ RZ_IPI void rz_core_analysis_bbs_info_print(RzCore *core, RzAnalysisFunction *fc
 	rz_cmd_state_output_array_start(state);
 	rz_cmd_state_output_set_columnsf(state, "xdxx", "addr", "size", "jump", "fail");
 
-	rz_pvector_sort(fcn->bbs, bb_cmp, NULL);
+	rz_pvector_sort(fcn->bbs, bb_cmpaddr, NULL);
 	rz_pvector_foreach (fcn->bbs, iter) {
 		bb = (RzAnalysisBlock *)*iter;
 		bb_info_print(core, fcn, bb, bb->addr, state->mode, state->d.pj, state->d.t);
@@ -557,11 +567,11 @@ RZ_API void rz_core_analysis_autoname_all_fcns(RzCore *core) {
 			RzFlagItem *item = rz_flag_get(core->flags, fcn->name);
 			if (item) {
 				char *name = rz_core_analysis_function_autoname(core, fcn);
-				if (name) {
-					rz_flag_rename(core->flags, item, name);
-					free(fcn->name);
-					fcn->name = name;
+				const char *unique_name = name ? rz_analysis_function_force_rename(fcn, name) : NULL;
+				if (unique_name) {
+					rz_flag_rename(core->flags, item, unique_name);
 				}
+				free(name);
 			} else {
 				// there should always be a flag for a function
 				rz_warn_if_reached();
@@ -641,7 +651,9 @@ RZ_API RZ_OWN char *rz_core_analysis_function_autoname(RZ_NONNULL RzCore *core, 
 		return rz_str_dup("parse_args"); // main?
 	}
 	if (use_isatty) {
-		char *ret = rz_str_newf("sub.setup_tty_%s_%" PFMT64x, do_call, fcn->addr);
+		char *ret = do_call
+			? rz_str_newf("sub.setup_tty_%s_%" PFMT64x, do_call, fcn->addr)
+			: rz_str_newf("sub.setup_tty_%" PFMT64x, fcn->addr);
 		free(do_call);
 		return ret;
 	}
@@ -789,21 +801,18 @@ static int rz_analysis_analyze_fcn_refs(RzCore *core, RzAnalysisFunction *fcn, i
 static void function_rename(RzFlag *flags, RzAnalysisFunction *fcn) {
 	const char *locname = "loc.";
 	const size_t locsize = strlen(locname);
-	char *fcnname = fcn->name;
 
 	if (strncmp(fcn->name, locname, locsize) == 0) {
-		const char *fcnpfx, *restofname;
-		RzFlagItem *f;
-
 		fcn->type = RZ_ANALYSIS_FCN_TYPE_FCN;
-		fcnpfx = rz_analysis_fcntype_tostring(fcn->type);
-		restofname = fcn->name + locsize;
-		fcn->name = rz_str_newf("%s.%s", fcnpfx, restofname);
+		const char *fcnpfx = rz_analysis_fcntype_tostring(fcn->type);
+		char *new_name = rz_str_newf("%s.%s", fcnpfx, fcn->name + locsize);
+		rz_analysis_function_force_rename(fcn, new_name);
+		free(new_name);
 
-		f = rz_flag_get_i(flags, fcn->addr);
-		rz_flag_rename(flags, f, fcn->name);
-
-		free(fcnname);
+		RzFlagItem *f = rz_flag_get_i(flags, fcn->addr);
+		if (f) {
+			rz_flag_rename(flags, f, fcn->name);
+		}
 	}
 }
 
@@ -1726,7 +1735,11 @@ static bool analysis_path_exists(RzCore *core, ut64 from, ut64 to, RzList /*<RzA
 	return false;
 }
 
-static RzList /*<RzAnalysisBlock *>*/ *analysis_graph_to(RzCore *core, ut64 addr, int depth, HtUP *avoid) {
+/// \param tried The addresses of the calls from which the search started already, as calls can be recursive
+static RzList /*<RzAnalysisBlock *>*/ *analysis_graph_to(RzCore *core, ut64 addr, int depth, HtUP *avoid, HtUP *tried) {
+	if (depth < 1) {
+		return NULL;
+	}
 	RzAnalysisFunction *cur_fcn = rz_analysis_get_fcn_in(core->analysis, core->offset, 0);
 	RzList *list = rz_list_new();
 	HtUP *state = ht_up_new(NULL, NULL);
@@ -1749,11 +1762,12 @@ static RzList /*<RzAnalysisBlock *>*/ *analysis_graph_to(RzCore *core, ut64 addr
 		RzListIter *iter;
 		RzAnalysisXRef *xref = NULL;
 		rz_list_foreach (xrefs, iter, xref) {
-			if (xref->type == RZ_ANALYSIS_XREF_TYPE_CALL) {
+			if (xref->type == RZ_ANALYSIS_XREF_TYPE_CALL && !ht_up_find(tried, xref->from, NULL)) {
+				ht_up_insert(tried, xref->from, core);
 				ut64 offset = core->offset;
 				core->offset = xref->from;
 				rz_list_free(list);
-				list = analysis_graph_to(core, addr, depth - 1, avoid);
+				list = analysis_graph_to(core, addr, depth - 1, avoid, tried);
 				core->offset = offset;
 				if (list && rz_list_length(list)) {
 					rz_list_free(xrefs);
@@ -1775,7 +1789,9 @@ RZ_API RzList /*<RzAnalysisBlock *>*/ *rz_core_analysis_graph_to(RzCore *core, u
 	RzList *path, *paths = rz_list_new();
 	HtUP *avoid = ht_up_new(NULL, NULL);
 	while (n) {
-		path = analysis_graph_to(core, addr, depth, avoid);
+		HtUP *tried = ht_up_new(NULL, NULL);
+		path = analysis_graph_to(core, addr, depth, avoid, tried);
+		ht_up_free(tried);
 		if (path) {
 			rz_list_append(paths, path);
 			if (rz_list_length(path) >= 2) {
@@ -2721,7 +2737,7 @@ RZ_API RZ_OWN RzCoreAnalysisStats *rz_core_analysis_get_stats(RZ_NONNULL RzCore 
 		return NULL;
 	}
 	memset(blocks, 0, count * sizeof(RzCoreAnalysisStatsItem));
-	for (at = from; at < to;) {
+	for (at = from; at <= to;) {
 		RzIOMap *map = rz_io_map_get(core->io, at);
 		size_t piece = (at - from) / step;
 		blocks[piece].perm = map ? map->perm : (core->io->desc ? core->io->desc->perm : 0);
@@ -2741,7 +2757,8 @@ RZ_API RZ_OWN RzCoreAnalysisStats *rz_core_analysis_get_stats(RZ_NONNULL RzCore 
 		}
 		size_t piece = (F->addr - from) / step;
 		blocks[piece].functions++;
-		ut64 last_piece = RZ_MIN((F->addr + rz_analysis_function_linear_size(F) - 1) / step, count - 1);
+		ut64 size = RZ_MAX(rz_analysis_function_linear_size(F), 1);
+		ut64 last_piece = RZ_MIN((F->addr - from + size - 1) / step, count - 1);
 		for (; piece <= last_piece; piece++) {
 			blocks[piece].in_functions++;
 		}
@@ -2769,7 +2786,9 @@ RZ_API RZ_OWN RzCoreAnalysisStats *rz_core_analysis_get_stats(RZ_NONNULL RzCore 
 		}
 		blocks[piece].symbols++;
 	}
-	RzPVector *metas = to > from ? rz_meta_get_all_intersect(core->analysis, from, to - from, RZ_META_TYPE_ANY) : NULL;
+	// the size of the whole address space does not fit
+	ut64 size = RZ_MAX(to - from + 1, to - from);
+	RzPVector *metas = rz_meta_get_all_intersect(core->analysis, from, size, RZ_META_TYPE_ANY);
 	if (metas) {
 		void **it;
 		rz_pvector_foreach (metas, it) {
@@ -2830,7 +2849,7 @@ RZ_API RzList /*<RzAnalysisCycleHook *>*/ *rz_core_analysis_cycles(RzCore *core,
 	RzAnalysisOp *op = NULL;
 	RzAnalysisCycleFrame *prev = NULL, *cf = NULL;
 	RzAnalysisCycleHook *ch;
-	RzList *hooks = rz_list_new();
+	RzList *hooks = rz_list_newf(free);
 	if (!hooks) {
 		return NULL;
 	}
@@ -2880,6 +2899,7 @@ RZ_API RzList /*<RzAnalysisCycleHook *>*/ *rz_core_analysis_cycles(RzCore *core,
 				ch->cycles = ccl - op->failcycles;
 				rz_list_push(cf->hooks, ch);
 				ch = NULL;
+				ccl -= op->cycles;
 				addr = op->jump;
 				loganalysis(core->cons, op->addr, addr, depth);
 				break;
@@ -3022,9 +3042,6 @@ RZ_API void rz_core_analysis_undefine(RzCore *core, ut64 off) {
 // addr use to be core->offset
 RZ_API void rz_core_analysis_fcn_merge(RzCore *core, ut64 addr, ut64 addr2) {
 	void **iter;
-	ut64 min = 0;
-	ut64 max = 0;
-	int first = 1;
 	RzAnalysisBlock *bb;
 	RzAnalysisFunction *f1 = rz_analysis_get_function_at(core->analysis, addr);
 	RzAnalysisFunction *f2 = rz_analysis_get_function_at(core->analysis, addr2);
@@ -3035,45 +3052,16 @@ RZ_API void rz_core_analysis_fcn_merge(RzCore *core, ut64 addr, ut64 addr2) {
 		RZ_LOG_ERROR("core: cannot merge the same function\n");
 		return;
 	}
-	// join all basic blocks from f1 into f2 if they are not
-	// delete f2
+	// join all basic blocks from f2 into f1, then delete f2
 	RZ_LOG_WARN("core: merging 0x%08" PFMT64x " into 0x%08" PFMT64x "\n", addr, addr2);
 
-	rz_pvector_foreach (f1->bbs, iter) {
-		bb = (RzAnalysisBlock *)*iter;
-		if (first) {
-			min = bb->addr;
-			max = bb->addr + bb->size;
-			first = 0;
-		} else {
-			if (bb->addr < min) {
-				min = bb->addr;
-			}
-			if (bb->addr + bb->size > max) {
-				max = bb->addr + bb->size;
-			}
-		}
-	}
 	rz_pvector_foreach (f2->bbs, iter) {
 		bb = (RzAnalysisBlock *)*iter;
-		if (first) {
-			min = bb->addr;
-			max = bb->addr + bb->size;
-			first = 0;
-		} else {
-			if (bb->addr < min) {
-				min = bb->addr;
-			}
-			if (bb->addr + bb->size > max) {
-				max = bb->addr + bb->size;
-			}
-		}
 		rz_analysis_function_add_block(f1, bb);
 	}
 	// TODO: import data/code/refs
 	rz_analysis_function_delete(f2);
-	// update size
-	rz_analysis_function_relocate(f2, RZ_MIN(addr, addr2));
+	rz_analysis_function_relocate(f1, RZ_MIN(addr, addr2));
 }
 
 static bool isValidAddress(RzCore *core, ut64 addr) {
@@ -3103,7 +3091,7 @@ RZ_IPI void rz_core_add_string_ref(RzCore *core, ut64 xref_from, ut64 xref_to) {
 		return;
 	}
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
-	if (!xref_from || xref_from == UT64_MAX) {
+	if (esil && (!xref_from || xref_from == UT64_MAX)) {
 		xref_from = esil->address;
 	}
 	size_t length = 0;
@@ -3176,7 +3164,7 @@ RZ_API int rz_core_search_value_in_range(RzCore *core, RzInterval search_itv, ut
 				continue;
 			}
 		}
-		if (size <= vsize) {
+		if (size < vsize) {
 			break;
 		}
 		RzAnalysisOp *op = rz_analysis_op_new();
@@ -3277,9 +3265,7 @@ typedef struct {
 	RzAnalysisBlock *fromBB;
 	ut64 to;
 	RzAnalysisBlock *toBB;
-	RzAnalysisBlock *cur;
 	bool followCalls;
-	int followDepth;
 	int count; // max number of results
 } RzCoreAnalPaths;
 
@@ -3307,64 +3293,54 @@ static bool printAnalPaths(RzCoreAnalPaths *p, PJ *pj) {
 	}
 	return (p->count < 1 || --p->count > 0);
 }
-static void analPaths(RzCoreAnalPaths *p, PJ *pj);
 
-static void analPathFollow(RzCoreAnalPaths *p, ut64 addr, PJ *pj) {
+static bool analPaths(RzCoreAnalPaths *p, RzAnalysisBlock *cur, int depth, PJ *pj);
+
+static bool analPathFollow(RzCoreAnalPaths *p, ut64 addr, int depth, PJ *pj) {
 	if (addr == UT64_MAX) {
-		return;
+		return true;
 	}
-	bool found;
-	ht_uu_find(p->visited, addr, &found);
-	if (!found) {
-		p->cur = rz_analysis_find_most_relevant_block_in(p->core->analysis, addr);
-		analPaths(p, pj);
-	}
+	RzAnalysisBlock *bb = rz_analysis_find_most_relevant_block_in(p->core->analysis, addr);
+	return !bb || analPaths(p, bb, depth, pj);
 }
 
-static void analPaths(RzCoreAnalPaths *p, PJ *pj) {
-	RzAnalysisBlock *cur = p->cur;
-	if (!cur) {
-		// eprintf ("eof\n");
-		return;
-	}
+/**
+ * \brief Prints the paths which start with the ones in p->path and \p cur
+ *
+ * \param depth The path can still get less than this number of blocks, 0 for no limit
+ * \return false to stop the search
+ */
+static bool analPaths(RzCoreAnalPaths *p, RzAnalysisBlock *cur, int depth, PJ *pj) {
 	/* handle ^C */
 	if (rz_interrupt_is_breaked(p->core->intr)) {
-		return;
+		return false;
+	}
+	bool visited;
+	ht_uu_find(p->visited, cur->addr, &visited);
+	if (visited || depth == 1) {
+		return true;
+	}
+	if (cur == p->toBB) {
+		rz_list_append(p->path, cur);
+		bool more = printAnalPaths(p, pj);
+		rz_list_pop(p->path);
+		return more;
 	}
 	ht_uu_insert(p->visited, cur->addr, 1);
 	rz_list_append(p->path, cur);
-	if (p->followDepth && --p->followDepth == 0) {
-		return;
-	}
-	if (p->toBB && cur->addr == p->toBB->addr) {
-		if (!printAnalPaths(p, pj)) {
-			return;
+	depth = depth ? depth - 1 : 0;
+	bool more = analPathFollow(p, cur->jump, depth, pj) && analPathFollow(p, cur->fail, depth, pj);
+	for (int i = 0; more && p->followCalls && i < cur->op_pos_size; i++) {
+		ut64 addr = cur->addr + cur->op_pos[i];
+		RzAnalysisOp *op = rz_core_analysis_op(p->core, addr, RZ_ANALYSIS_OP_MASK_BASIC);
+		if (op && op->type == RZ_ANALYSIS_OP_TYPE_CALL) {
+			more = analPathFollow(p, op->jump, depth, pj);
 		}
-	} else {
-		RzAnalysisBlock *c = cur;
-		ut64 j = cur->jump;
-		ut64 f = cur->fail;
-		analPathFollow(p, j, pj);
-		cur = c;
-		analPathFollow(p, f, pj);
-		if (p->followCalls) {
-			int i;
-			for (i = 0; i < cur->op_pos_size; i++) {
-				ut64 addr = cur->addr + cur->op_pos[i];
-				RzAnalysisOp *op = rz_core_analysis_op(p->core, addr, RZ_ANALYSIS_OP_MASK_BASIC);
-				if (op && op->type == RZ_ANALYSIS_OP_TYPE_CALL) {
-					analPathFollow(p, op->jump, pj);
-				}
-				cur = c;
-				rz_analysis_op_free(op);
-			}
-		}
+		rz_analysis_op_free(op);
 	}
-	p->cur = rz_list_pop(p->path);
+	rz_list_pop(p->path);
 	ht_uu_delete(p->visited, cur->addr);
-	if (p->followDepth) {
-		p->followDepth++;
-	}
+	return more;
 }
 
 RZ_API void rz_core_analysis_paths(RzCore *core, ut64 from, ut64 to, bool followCalls, int followDepth, bool is_json) {
@@ -3387,10 +3363,8 @@ RZ_API void rz_core_analysis_paths(RzCore *core, ut64 from, ut64 to, bool follow
 	rcap.fromBB = b0;
 	rcap.to = to;
 	rcap.toBB = b1;
-	rcap.cur = b0;
 	rcap.count = rz_config_get_i(core->config, "search.maxhits");
 	rcap.followCalls = followCalls;
-	rcap.followDepth = followDepth;
 
 	// Initialize a PJ object for json mode
 	if (is_json) {
@@ -3398,7 +3372,7 @@ RZ_API void rz_core_analysis_paths(RzCore *core, ut64 from, ut64 to, bool follow
 		pj_a(pj);
 	}
 
-	analPaths(&rcap, pj);
+	analPaths(&rcap, b0, followDepth, pj);
 
 	if (is_json) {
 		pj_end(pj);
@@ -4547,16 +4521,7 @@ static void code_ranges_end(RzCore *core, const char *key, char *old) {
 
 static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogLevel level);
 
-/**
- * Runs all the steps of the deep analysis.
- *
- * Returns true if all steps were finished and false if it was interrupted.
- *
- * \param core RzCore reference
- * \param experimental Enable more experimental analysis stages ("aaaa" command)
- * \param dh_orig Name of the debug handler, e.g. "esil"
- */
-RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *dh_orig) {
+static bool analysis_everything(RzCore *core, bool experimental, char *dh_orig) {
 	bool didAap = false;
 	const char *notify = NULL;
 	ut64 curseek = core->offset;
@@ -4791,6 +4756,30 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 
 	core_analysis_using_plugins(core);
 	return true;
+}
+
+/**
+ * Runs all the steps of the deep analysis.
+ *
+ * Returns true if all steps were finished and false if it was interrupted.
+ *
+ * \param core RzCore reference
+ * \param experimental Enable more experimental analysis stages ("aaaa" command)
+ * \param dh_orig Name of the debug handler, e.g. "esil"
+ */
+RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *dh_orig) {
+	ut64 seek = core->offset;
+	int calls = rz_config_get_i(core->config, "analysis.calls");
+	if (analysis_everything(core, experimental, dh_orig)) {
+		return true;
+	}
+	// the steps restore these only when they are not interrupted
+	rz_config_set_i(core->config, "analysis.calls", calls);
+	if (dh_orig) {
+		rz_config_set(core->config, "dbg.backend", dh_orig);
+	}
+	rz_core_seek(core, seek, true);
+	return false;
 }
 
 static void analysis_sigdb_add(RzSigDb *sigs, const char *path, bool with_details) {
@@ -5197,8 +5186,8 @@ beach:
 
 static int check_rom_exists(const void *value, const void *data, void *user) {
 	const char *name = (const char *)value;
-	const RzBinSection *sections = (const RzBinSection *)data;
-	return strcmp(name, sections->name);
+	const RzBinSection *section = (const RzBinSection *)data;
+	return section->name ? strcmp(name, section->name) : 1;
 }
 
 /**
@@ -5311,7 +5300,12 @@ RZ_IPI bool rz_core_analysis_function_set_signature(RzCore *core, RzAnalysisFunc
 	}
 	rz_str_trim_tail(fcnname_aux);
 	const char *ls = rz_str_lchr(fcnname_aux, ' ');
-	fcnname = rz_str_dup(ls ? ls : fcnname_aux);
+	ls = rz_str_trim_head_ro(ls ? ls : fcnname_aux);
+	// the asterisks of a returned pointer belong to the type
+	while (*ls == '*') {
+		ls = rz_str_trim_head_ro(ls + 1);
+	}
+	fcnname = rz_str_dup(ls);
 	if (!fcnname) {
 		goto err;
 	}
@@ -5422,8 +5416,7 @@ RZ_IPI void rz_core_analysis_value_pointers(RzCore *core, RzOutputMode mode) {
 
 	if (RZ_STR_EQ(arch, "mips")) {
 		// forbid aav on mips
-		free(tmp);
-		return;
+		goto restore;
 	}
 
 	int vsize = 4; // 32bit dword
@@ -5495,7 +5488,7 @@ RZ_IPI void rz_core_analysis_value_pointers(RzCore *core, RzOutputMode mode) {
 	}
 beach:
 	rz_interrupt_break_pop(core->intr);
-	// end
+restore:
 	rz_config_set(core->config, "analysis.in", tmp);
 	free(tmp);
 	rz_config_set_i(core->config, "search.align", o_align < 1 ? 1 : o_align);
@@ -5726,11 +5719,11 @@ static ut64 analysis_bytes_oplen(RzCore *core, const ut8 *ptr, ut64 addr, int le
 	int reta = rz_analysis_op(core->analysis, &op, addr, ptr, len, mask);
 	rz_analysis_op_fini(&op);
 	int ret = rz_asm_disassemble(core->rasm, &asmop, ptr, len);
-	if (reta < 1 || ret < 1) {
-		return min_op_size;
-	}
 	oplen = rz_asm_op_get_size(&asmop);
-	rz_analysis_op_fini(&op);
+	rz_asm_op_fini(&asmop);
+	if (reta < 1 || ret < 1) {
+		return RZ_MAX(min_op_size, 1);
+	}
 	rz_core_asm_bb_middle(core, addr, &oplen, &ret);
 	return oplen;
 }
@@ -5750,15 +5743,9 @@ RZ_API ut64 rz_core_analysis_ops_size(
 	RZ_NONNULL RzCore *core, ut64 start_addr, RZ_NONNULL const ut8 *buf, ut64 len, ut64 nops) {
 	static const int mask = RZ_ANALYSIS_OP_MASK_HINT;
 	int min_op_size = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
-	ut64 end_offset = start_addr + len;
-	ut64 offset = start_addr;
-	int consumed = 0;
-	int remain = len;
-	while (offset < end_offset && nops > 0) {
-		const ut8 *ptr = buf + consumed;
-		remain = len - consumed;
-		consumed += analysis_bytes_oplen(core, ptr, offset, remain, min_op_size, mask);
-		offset += consumed;
+	ut64 consumed = 0;
+	while (consumed < len && nops > 0) {
+		consumed += analysis_bytes_oplen(core, buf + consumed, start_addr + consumed, len - consumed, min_op_size, mask);
 		nops--;
 	}
 	return consumed;
@@ -5823,6 +5810,7 @@ static RzAnalysisOp *analysis_op_context_iter_next(RzIterator *it) {
 	rz_analysis_op_init(&ctx->op);
 	if (rz_analysis_op(core->analysis, &ctx->op, ctx->current, ctx->bytes, read, ctx->mask) < 1) {
 		RZ_LOG_ERROR("core: invalid instruction at 0x%08" PFMT64x "...\n", ctx->current);
+		rz_analysis_op_fini(&ctx->op);
 		return NULL;
 	}
 
@@ -6212,7 +6200,6 @@ exit:
  */
 RZ_API bool rz_core_analysis_continue_until_syscall(RZ_NONNULL RzCore *core) {
 	rz_return_val_if_fail(core, false);
-	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	const char *pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	RzAnalysisOp *op = NULL;
@@ -6235,7 +6222,9 @@ RZ_API bool rz_core_analysis_continue_until_syscall(RZ_NONNULL RzCore *core) {
 		}
 		rz_analysis_op_free(op);
 		op = NULL;
-		if (esil->trap || esil->trap_code) {
+		// the first step may have created it
+		RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+		if (esil && (esil->trap || esil->trap_code)) {
 			break;
 		}
 	}
@@ -6250,7 +6239,6 @@ RZ_API bool rz_core_analysis_continue_until_syscall(RZ_NONNULL RzCore *core) {
  */
 RZ_API bool rz_core_analysis_continue_until_call(RZ_NONNULL RzCore *core) {
 	rz_return_val_if_fail(core, false);
-	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	const char *pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	RzAnalysisOp *op = NULL;
@@ -6270,7 +6258,9 @@ RZ_API bool rz_core_analysis_continue_until_call(RZ_NONNULL RzCore *core) {
 		}
 		rz_analysis_op_free(op);
 		op = NULL;
-		if (esil->trap || esil->trap_code) {
+		// the first step may have created it
+		RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+		if (esil && (esil->trap || esil->trap_code)) {
 			break;
 		}
 	}
@@ -6298,7 +6288,7 @@ RZ_API size_t rz_core_analysis_coverage_count(RZ_NONNULL RzCore *core) {
 			if (map->perm & RZ_PERM_X) {
 				ut64 section_end = map->itv.addr + map->itv.size;
 				ut64 s = rz_analysis_function_realsize(fcn);
-				if (fcn->addr >= map->itv.addr && (fcn->addr + s) < section_end) {
+				if (fcn->addr >= map->itv.addr && (fcn->addr + s) <= section_end) {
 					cov += (size_t)s;
 				}
 			}
@@ -6394,7 +6384,7 @@ RZ_API bool rz_core_analysis_rename(RZ_NONNULL RzCore *core, RZ_NONNULL const ch
 
 	RzAnalysisOp op = { 0 };
 	rz_analysis_op_init(&op);
-	rz_analysis_op(core->analysis, &op, core->offset,
+	rz_analysis_op(core->analysis, &op, addr,
 		buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_BASIC);
 	RzAnalysisVar *var = rz_analysis_get_used_function_var(core->analysis, op.addr);
 	ut64 tgt_addr = op.jump != UT64_MAX ? op.jump : op.ptr;
@@ -6437,7 +6427,7 @@ RZ_API RZ_OWN RzCoreAnalysisName *rz_core_analysis_name(RZ_NONNULL RzCore *core,
 
 	RzAnalysisOp op = { 0 };
 	rz_analysis_op_init(&op);
-	rz_analysis_op(core->analysis, &op, core->offset,
+	rz_analysis_op(core->analysis, &op, addr,
 		buf, sizeof(buf), RZ_ANALYSIS_OP_MASK_BASIC);
 	RzAnalysisVar *var = rz_analysis_get_used_function_var(core->analysis, op.addr);
 	ut64 tgt_addr = op.jump != UT64_MAX ? op.jump : op.ptr;
@@ -6814,6 +6804,9 @@ RZ_API RZ_OWN char *rz_core_analysis_var_to_string(RZ_NONNULL RzCore *core, RZ_N
 static const RzBinSourceLineSample *get_source_line_info(RzCore *core, ut64 addr) {
 	RzBinObject *o = rz_bin_cur_object(core->bin);
 	const RzBinSourceLineInfo *sl = o ? o->lines : NULL;
+	if (!sl) {
+		return NULL;
+	}
 	const RzBinSourceLineSample *s = rz_bin_source_line_info_get_first_at(sl, addr);
 	if (!(s && s->address == addr)) {
 		// consider only exact matches, not inside of samples

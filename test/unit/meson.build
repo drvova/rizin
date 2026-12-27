@@ -109,11 +109,16 @@ if get_option('enable_tests')
     'cons_rgb',
     'contrbtree',
     'core_addr',
+    'core_analysis',
     'core_analysis_stats',
     'core_bin',
     'core_cmd',
+    'core_debug',
     'core_debug_formats',
+    'core_heap',
+    'core_layout',
     'core_plugin',
+    'core_search',
     'core_seek',
     'core_task',
     'crypto',
@@ -263,6 +268,7 @@ if get_option('enable_tests')
   # Libraries which only some tests need
   test_deps = {
     'bin_cf_dict': [yxml_dep],
+    'core_analysis': rz_core_deps,
     'debug_plugins_layout': [dependency('rzgdb'), dependency('rzwinkd')],
     'debug_qnx_layout': get_option('use_gpl') ? [dependency('rzqnx')] : [],
     'debug_windows': [dependency('rzwinkd')],
@@ -273,6 +279,12 @@ if get_option('enable_tests')
     'json': [mth],
     'type_layout': [tree_sitter_dep],
     'unum': [mth],
+  }
+
+  # The library which is built into a test, because the test calls functions which
+  # the library hides.
+  test_objects = {
+    'core_analysis': [rz_core.extract_all_objects(recursive: true)],
   }
 
   unit_test_env = environment()
@@ -290,6 +302,7 @@ if get_option('enable_tests')
 
   foreach test : tests
     exe = executable('test_@0@'.format(test), 'test_@0@.c'.format(test),
+      objects: test_objects.get(test, []),
       include_directories: [platform_inc, '.'],
       dependencies: [
         rz_util_dep,

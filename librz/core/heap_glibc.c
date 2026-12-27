@@ -35,6 +35,7 @@
 
 void print_heap_chunk_simple(RzCore *core, ut64 chunk, const char *status, PJ *pj, const RzHeapConfig *config);
 static bool rz_heap_get_brks(RzCore *core, ut64 *brk_start, ut64 *brk_end);
+static RzList /*<RzHeapBin *>*/ *tcache_bins(RzCore *core, const RzHeapTcache *tcache, const RzHeapConfig *config);
 static inline bool init_glibc_config(RzCore *core, RzHeapConfig *config);
 static ut64 rz_heap_get_main_arena_with_symbol(RzCore *core, RzDebugMap *map);
 static bool rz_heap_is_arena(RzCore *core, ut64 m_arena, ut64 m_state, const RzHeapConfig *config);
@@ -42,21 +43,23 @@ static bool rz_heap_is_tcache(RzCore *core);
 static char *rz_heap_bin_num_to_type(int bin_num);
 void rz_heap_chunk_free(RzHeapChunkListItem *item);
 void rz_arena_list_free(RzArenaListItem *item);
-RzList /*<RzHeapBin *>*/ *rz_heap_tcache_content_internal(RzCore *core, ut64 arena_base, const RzHeapConfig *config);
+RzList /*<RzHeapBin *>*/ *rz_heap_tcache_content_internal(RzCore *core, ut64 arena_base, bool quiet, const RzHeapConfig *config);
 RzHeapBin *rz_heap_fastbin_content_internal(RzCore *core, MallocState *arena, int bin_num, const RzHeapConfig *config);
 RzHeapBin *rz_heap_bin_content_internal(RzCore *core, MallocState *arena, int bin_num, ut64 m_arena, const RzHeapConfig *config);
-RzList /*<RzHeapChunkListItem *>*/ *rz_heap_chunks_list_internal(RzCore *core, MallocState *main_arena, ut64 m_arena, ut64 m_state, bool show_unallocated, const RzHeapConfig *config);
+RzList /*<RzHeapChunkListItem *>*/ *rz_heap_chunks_list_internal(RzCore *core, MallocState *main_arena, ut64 m_arena, ut64 m_state, bool top_chunk, bool quiet, const RzHeapConfig *config);
 RzHeapChunkSimple *rz_heap_chunk_internal(RzCore *core, ut64 addr, const RzHeapConfig *config);
 RzHeapChunk *rz_heap_get_chunk_at_addr_internal(RzCore *core, ut64 chunk, const RzHeapConfig *config);
 RzList /*<RzArenaListItem *>*/ *rz_heap_arenas_list_internal(RzCore *core, ut64 m_arena, MallocState *main_arena, const RzHeapConfig *config);
 bool rz_heap_update_main_arena_internal(RzCore *core, ut64 m_arena, MallocState *main_arena, const RzHeapConfig *config);
 
 static inline ut8 rz_heap_ptr_size(RzCore *core) {
-	ut8 bits = (ut8)rz_asm_get_bits(core->rasm);
+	// asm.bits is the size of the instructions, which is 16 for the Thumb code
+	// of a 32-bit process.
+	const int bits = rz_asm_get_bits(core->rasm);
 	if (!bits) {
-		bits = (ut8)core->dbg->bits;
+		return core->dbg->bits & RZ_SYS_BITS_64 ? 8 : 4;
 	}
-	return bits ? (ut8)(bits / 8) : 0;
+	return bits > 32 ? 8 : 4;
 }
 
 static inline ut64 rz_heap_fastbin_idx_to_size(int idx, ut8 ptr_size) {
@@ -97,6 +100,11 @@ static inline int rz_heap_largebin_index(ut64 size, ut8 ptr_size) {
 	return 126;
 }
 
+// The head of a bin is used as a chunk of which only fd and bk exist.
+static inline ut64 rz_heap_bin_head(ut64 m_arena, ut64 bin_num, const RzHeapConfig *config) {
+	return m_arena + config->malloc_state.bins + config->ptr_size * bin_num * 2 - config->chunk.fd;
+}
+
 static bool read_chunk_ptr_pair_fallback(RzIO *io, ut64 chunk, ut64 mem_offset, ut64 *first, ut64 *second, const RzHeapConfig *config) {
 	rz_return_val_if_fail(io && first && second && config, false);
 	ut8 ptr_buf[16] = { 0 };
@@ -112,6 +120,14 @@ static bool read_chunk_ptr_pair_fallback(RzIO *io, ut64 chunk, ut64 mem_offset, 
 		*second = rz_read_le32(ptr_buf + 4);
 	}
 	return true;
+}
+
+// Selects the file again which was the current one before another one was opened.
+static void restore_current_binfile(RzBin *bin, RZ_NULLABLE RzBinFile *bf) {
+	if (bf) {
+		rz_bin_file_set_obj(bf, bf->o);
+		rz_bin_set_cur_binfile(bin, bf);
+	}
 }
 
 /**
@@ -154,8 +170,7 @@ static ut64 rz_heap_get_va_symbol(RzCore *core, const char *path, const char *sy
 	}
 
 	rz_bin_file_delete(bin, libc_bf);
-	rz_bin_file_set_obj(current_bf, current_bf->o);
-	rz_bin_set_cur_binfile(bin, current_bf);
+	restore_current_binfile(bin, current_bf);
 	return vaddr;
 }
 
@@ -188,7 +203,7 @@ static ut64 rz_heap_get_main_arena_with_symbol(RzCore *core, RzDebugMap *map) {
 		}
 		RzBinObject *o = rz_bin_cur_object(core->bin);
 		RzBinInfo *info = o ? (RzBinInfo *)rz_bin_object_get_info(o) : NULL;
-		if (!strcmp(info->arch, "x86") && info->bits == 64 &&
+		if (info && info->arch && !strcmp(info->arch, "x86") && info->bits == 64 &&
 			// Assumes that the vaddr of LOAD0 is 0x0
 			(off = rz_heap_get_va_symbol(core, path, "mallopt")) != UT64_MAX) {
 			// This code looks for the following instructions:
@@ -246,17 +261,10 @@ static ut64 rz_heap_get_main_arena_with_symbol_core_dump(RzCore *core, RzIOMap *
 	return UT64_MAX;
 }
 
-static ut8 *get_glibc_banner(RzCore *core, const char *section_name,
+static RZ_OWN char *get_glibc_banner(RzCore *core, const char *section_name,
 	const char *libc_path) {
-	RzPVector *sections = NULL;
 	RzBin *bin = core->bin;
 	RzBinFile *current_bf = rz_bin_cur(bin);
-
-	void **iter;
-	ut8 *buf = NULL;
-	ut8 *buf_parse = NULL;
-	ut8 *ret_buf = NULL;
-	RzBinSection *rz_section = NULL;
 
 	RzBinOptions opt;
 	rz_bin_options_init(&opt, -1, 0, 0, false);
@@ -266,38 +274,34 @@ static ut8 *get_glibc_banner(RzCore *core, const char *section_name,
 
 	RzBinFile *libc_buf = rz_bin_open(bin, libc_path, &opt);
 	if (!libc_buf) {
-		goto cleanup;
+		return NULL;
 	}
 
-	sections = rz_bin_object_get_sections(libc_buf->o);
-	if (!sections) {
-		goto cleanup;
-	}
-
+	char *banner = NULL;
+	RzPVector *sections = libc_buf->o ? rz_bin_object_get_sections(libc_buf->o) : NULL;
+	void **iter;
 	rz_pvector_foreach (sections, iter) {
-		rz_section = *iter;
-		if (strncmp(rz_section->name, section_name, strlen(section_name))) {
+		const RzBinSection *section = *iter;
+		if (!section->name || strncmp(section->name, section_name, strlen(section_name))) {
 			continue;
 		}
-		buf = calloc(rz_section->size, 1);
-		ut64 read_size = rz_buf_read_at(libc_buf->buf, rz_section->paddr, buf, rz_section->size);
-		if (read_size != rz_section->size) {
-			free(buf);
-			buf = NULL;
-			goto cleanup;
+		// The size comes from the file
+		if (section->size > rz_buf_size(libc_buf->buf)) {
+			break;
 		}
-		buf_parse = (ut8 *)rz_mem_mem((const ut8 *)buf, rz_section->size, (const ut8 *)"GNU C Library", strlen("GNU C Library"));
-		ret_buf = (ut8 *)rz_str_dup((char *)buf_parse);
+		ut8 *buf = calloc(section->size + 1, 1);
+		if (buf && rz_buf_read_at(libc_buf->buf, section->paddr, buf, section->size) == section->size) {
+			const ut8 *start = rz_mem_mem(buf, section->size, (const ut8 *)"GNU C Library", strlen("GNU C Library"));
+			banner = RZ_STR_DUP((const char *)start);
+		}
+		free(buf);
 		break;
 	}
 
-cleanup:
-	free(buf);
 	rz_pvector_free(sections);
 	rz_bin_file_delete(bin, libc_buf);
-	rz_bin_file_set_obj(current_bf, current_bf->o);
-	rz_bin_set_cur_binfile(bin, current_bf);
-	return ret_buf;
+	restore_current_binfile(bin, current_bf);
+	return banner;
 }
 
 /**
@@ -313,22 +317,24 @@ cleanup:
 
 RZ_API double rz_get_glibc_version(RzCore *core, const char *libc_path, ut8 *banner_start) {
 	double version = 0.0;
-	ut8 *libc_ro_section = NULL;
+	char *owned = NULL;
+	const char *banner = (const char *)banner_start;
 
-	if (!banner_start) {
-		libc_ro_section = get_glibc_banner(core, ".rodata", libc_path);
-		if (!libc_ro_section) {
+	if (!banner) {
+		owned = get_glibc_banner(core, ".rodata", libc_path);
+		if (!owned) {
 			return version;
 		}
+		banner = owned;
 	}
 
 	const char *pattern = "release version (\\d.\\d\\d)";
+	RzPVector *matches = NULL;
 	RzRegex *re = rz_regex_new(pattern, RZ_REGEX_EXTENDED | RZ_REGEX_CASELESS, 0, NULL);
 	if (!re) {
-		return version;
+		goto cleanup;
 	}
-	RzPVector *matches = rz_regex_match_first(re, (const char *)libc_ro_section,
-		RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
+	matches = rz_regex_match_first(re, banner, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
 	if (rz_pvector_empty(matches)) {
 		goto cleanup;
 	}
@@ -337,7 +343,7 @@ RZ_API double rz_get_glibc_version(RzCore *core, const char *libc_path, ut8 *ban
 	if (!match) {
 		goto cleanup;
 	}
-	char *version_str = rz_str_ndup((const char *)libc_ro_section + match->start, match->len);
+	char *version_str = rz_str_ndup(banner + match->start, match->len);
 	if (!version_str) {
 		goto cleanup;
 	}
@@ -350,7 +356,7 @@ RZ_API double rz_get_glibc_version(RzCore *core, const char *libc_path, ut8 *ban
 cleanup:
 	rz_pvector_free(matches);
 	rz_regex_free(re);
-	free(libc_ro_section);
+	free(owned);
 	return version;
 }
 
@@ -641,13 +647,7 @@ static void print_arena_stats_json(PJ *pj, ut64 addr, const MallocState *arena, 
 static void print_arena_stats(RzCore *core, ut64 m_arena, MallocState *main_arena, ut64 global_max_fast, const RzHeapConfig *config) {
 	size_t i, j, k, start;
 	const ut8 ptr_size = config ? config->ptr_size : rz_heap_ptr_size(core);
-	ut64 align = 12 * ptr_size + sizeof(int) * 2;
-	const int tcache = rz_config_get_i(core->config, "dbg.glibc.tcache");
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
-
-	if (tcache) {
-		align = 16;
-	}
 
 	ut64 apart[RZ_GLIBC_NSMALLBINS + 1] = { 0LL };
 
@@ -727,7 +727,7 @@ static void print_arena_stats(RzCore *core, ut64 m_arena, MallocState *main_aren
 				PRINT_BA(" remaining ");
 			}
 		}
-		ut64 bin = m_arena + align + ptr_size * i - ptr_size * 2;
+		ut64 bin = rz_heap_bin_head(m_arena, i / 2, config);
 		PRINTF_GA("0x%" PFMT64x "->fd = ", (ut64)bin);
 		PRINTF_BA("0x%" PFMT64x, (ut64)main_arena->bins[i]);
 		PRINT_GA(", ");
@@ -885,91 +885,11 @@ RZ_API bool rz_heap_resolve_main_arena(RzCore *core, ut64 *m_arena) {
 #if DEBUGGER && !defined(__serenity__)
 static ut64 read_val(RzCore *core, const void *src, bool is_big_endian) {
 	const ut8 ptr_size = rz_heap_ptr_size(core);
-	if (ptr_size == 2) {
-		return rz_read_ble16(src, is_big_endian);
-	} else if (ptr_size == 4) {
+	if (ptr_size == 4) {
 		return rz_read_ble32(src, is_big_endian);
 	} else {
 		return rz_read_ble64(src, is_big_endian);
 	}
-}
-
-/**
- * \brief Fill the glibc tcache entries.
- * \param core RzCore Pointer to the Rizin's core
- * \param tcache Pointer to the tcache struct.
- * \return RzList pointer for the list of tcache bins.
- *
- * Used to fill the tcache bins for the specific tcache.
- *
- */
-static RZ_BORROW RzList /*<RzList *>*/ *fill_tcache_entries(RzCore *core, const RzHeapTcache *tcache,
-	const RzHeapConfig *config) {
-	RzList *tcache_bins_list = rz_list_newf((RzListFree)rz_heap_bin_free);
-	if (!tcache_bins_list) {
-		goto error;
-	}
-
-	// Use rz_tcache struct to get bins
-	for (ut32 i = 0; i < config->tcache.num_bins; i++) {
-		ut16 count = tcache->counts[i];
-		ut64 entry = tcache->entries[i];
-
-		RzHeapBin *bin = RZ_NEW0(RzHeapBin);
-		if (!bin) {
-			goto error;
-		}
-		bin->type = rz_str_dup("Tcache");
-		bin->bin_num = i;
-		bin->chunks = rz_list_newf((RzListFree)rz_heap_chunk_free);
-		if (!bin->chunks) {
-			rz_heap_bin_free(bin);
-			goto error;
-		}
-		rz_list_append(tcache_bins_list, bin);
-		if (count <= 0) {
-			continue;
-		}
-		bin->fd = rz_glibc_mem_to_chunk(entry, config);
-		// get first chunk
-		RzHeapChunkListItem *chunk = RZ_NEW0(RzHeapChunkListItem);
-		if (!chunk) {
-			rz_heap_bin_free(bin);
-			goto error;
-		}
-		chunk->addr = rz_glibc_mem_to_chunk(entry, config);
-		rz_list_append(bin->chunks, chunk);
-
-		if (count <= 1) {
-			continue;
-		}
-
-		// get rest of the chunks
-		ut64 tcache_fd = entry;
-		for (size_t n = 1; n < count; n++) {
-			RzHeapTcacheEntry tentry;
-			if (!rz_glibc_read_tcache_entry(core->io, tcache_fd, &tentry, config)) {
-				goto error;
-			}
-			ut64 tcache_tmp = rz_glibc_tcache_next(&tentry, tcache_fd, config);
-			if (!tcache_tmp) {
-				break;
-			}
-			chunk = RZ_NEW0(RzHeapChunkListItem);
-			if (!chunk) {
-				goto error;
-			}
-			// the base address of the chunk = address - 2 * PTR_SIZE
-			chunk->addr = rz_glibc_mem_to_chunk(tcache_tmp, config);
-			rz_list_append(bin->chunks, chunk);
-			tcache_fd = tcache_tmp;
-		}
-	}
-	return tcache_bins_list;
-
-error:
-	rz_list_free(tcache_bins_list);
-	return NULL;
 }
 
 /**
@@ -1017,7 +937,7 @@ static bool parse_tcache_from_addr(RzCore *core, const ut64 tls_addr, const ut64
 		if (!rz_glibc_read_tcache(core->io, tcache_guess, &tcache_heap, config)) {
 			continue;
 		}
-		RzList *bins = fill_tcache_entries(core, &tcache_heap, config);
+		RzList *bins = tcache_bins(core, &tcache_heap, config);
 		print_tcache(core, bins, NULL, tid, config);
 		return true;
 	}
@@ -1062,9 +982,13 @@ static bool parse_tls_data(RzCore *core, RZ_NONNULL RzDebugPid *th, ut64 tid, co
 	 */
 	addr = th->tls + ptr_size * 2;
 #endif
-	const ut64 end = addr + 0x10 * ptr_size * 2;
+	const ut64 length = 0x10 * ptr_size * 2;
+	if (addr > UT64_MAX - length) {
+		return false;
+	}
+	const ut64 end = addr + length;
 	// Parse tls data and check if it complies with tcache struct
-	for (tls_addr = addr; tls_addr <= end; tls_addr += ptr_size) {
+	for (tls_addr = addr; tls_addr >= addr && tls_addr <= end; tls_addr += ptr_size) {
 		if (parse_tcache_from_addr(core, tls_addr, tid, config)) {
 			return true;
 		}
@@ -1089,14 +1013,16 @@ static void resolve_tcache_perthread(RZ_NONNULL RzCore *core, const RzHeapConfig
 		if (!th->tls) {
 			th->tls = rz_debug_get_tls(core->dbg, th->pid);
 		}
-		if (!parse_tls_data(core, th, tid++, config)) {
+		if (!parse_tls_data(core, th, tid, config)) {
 			// Second try: Update the thread list if the tls parsing fails.
 			RzList *thread_list = rz_debug_native_threads(dbg, dbg->pid);
 			RzDebugPid *thread_dbg = rz_debug_get_thread(thread_list, th->pid);
 			if (thread_dbg) {
 				parse_tls_data(core, thread_dbg, tid, config);
 			}
+			rz_list_free(thread_list);
 		}
+		tid++;
 	}
 }
 
@@ -1109,7 +1035,7 @@ RZ_API RZ_OWN bool resolve_heap_tcache(RZ_NONNULL RzCore *core, ut64 arena_base,
 	}
 
 	// Only main thread is present
-	RzList *bins = rz_heap_tcache_content_internal(core, arena_base, config);
+	RzList *bins = rz_heap_tcache_content_internal(core, arena_base, false, config);
 	print_tcache(core, bins, NULL, 0, config);
 
 	return true;
@@ -1286,26 +1212,28 @@ static bool rz_heap_is_arena(RzCore *core, ut64 m_arena, ut64 m_state, const RzH
 		return true;
 	}
 
-	MallocState ta_storage = { 0 };
-	MallocState *ta = &ta_storage;
-	if (!rz_heap_update_main_arena_internal(core, m_arena, ta, config)) {
+	RzSetU *seen = rz_set_u_new();
+	if (!seen) {
 		return false;
 	}
-	if (ta->next == m_state) {
-		return true;
-	}
-	while (ta->next != UT64_MAX && ta->next != m_arena) {
-		if (!rz_heap_update_main_arena_internal(core, ta->next, ta, config)) {
-			return false;
+	MallocState ta = { 0 };
+	ut64 addr = m_arena;
+	bool found = false;
+	// A damaged ring may not lead back to the main arena
+	while (!rz_set_u_contains(seen, addr) && rz_heap_update_main_arena_internal(core, addr, &ta, config)) {
+		rz_set_u_add(seen, addr);
+		addr = ta.next;
+		if (addr == m_state) {
+			found = true;
+			break;
 		}
-		if (ta->next == m_state) {
-			return true;
+		if (addr == UT64_MAX || addr == m_arena) {
+			found = !m_state;
+			break;
 		}
 	}
-	if (m_state == 0) {
-		return true;
-	}
-	return false;
+	rz_set_u_free(seen);
+	return found;
 }
 
 /**
@@ -1367,20 +1295,20 @@ static int print_double_linked_list_bin_simple(RzCore *core, ut64 bin, MallocSta
 }
 
 static int print_double_linked_list_bin_graph(RzCore *core, ut64 bin, MallocState *main_arena, ut64 brk_start) {
-	RzAGraph *g = rz_agraph_new(rz_cons_canvas_new(1, 1, core->cons), core->cons);
 	ut64 next = UT64_MAX;
 	char title[256], chunk[256];
 	RzANode *bin_node = NULL, *prev_node = NULL, *next_node = NULL;
 	RzHeapConfig config;
 	if (!init_glibc_config(core, &config)) {
-		rz_agraph_free(g);
 		return -1;
 	}
 	RzHeapChunk cnk;
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
 
+	RzConsCanvas *can = rz_cons_canvas_new(1, 1, core->cons);
+	RzAGraph *g = can ? rz_agraph_new(can, core->cons) : NULL;
 	if (!g) {
-		rz_agraph_free(g);
+		rz_cons_canvas_free(can);
 		return -1;
 	}
 	g->can->color = rz_config_get_i(core->config, "scr.color");
@@ -1394,16 +1322,14 @@ static int print_double_linked_list_bin_graph(RzCore *core, ut64 bin, MallocStat
 		(ut64)cnk.fd, (ut64)cnk.bk);
 	bin_node = rz_agraph_add_node(g, title, chunk);
 	prev_node = bin_node;
+	ut64 previous = bin;
 
+	// Every link back is checked, therefore a ring without the head ends too
 	while (cnk.bk != bin) {
 		next = cnk.bk;
-		if (next < brk_start || next > main_arena->top) {
+		if (next < brk_start || next > main_arena->top ||
+			!rz_glibc_read_chunk(core->io, next, &cnk, &config) || cnk.fd != previous) {
 			PRINT_RA("Double linked list corrupted\n");
-			rz_agraph_free(g);
-			return -1;
-		}
-
-		if (!rz_glibc_read_chunk(core->io, next, &cnk, &config)) {
 			rz_agraph_free(g);
 			return -1;
 		}
@@ -1414,6 +1340,7 @@ static int print_double_linked_list_bin_graph(RzCore *core, ut64 bin, MallocStat
 		rz_agraph_add_edge(g, prev_node, next_node);
 		rz_agraph_add_edge(g, next_node, prev_node);
 		prev_node = next_node;
+		previous = next;
 	}
 
 	rz_agraph_add_edge(g, prev_node, bin_node);
@@ -1424,13 +1351,12 @@ static int print_double_linked_list_bin_graph(RzCore *core, ut64 bin, MallocStat
 	return 0;
 }
 
-static int print_double_linked_list_bin(RzCore *core, MallocState *main_arena, ut64 m_arena, ut64 num_bin, int graph, PJ *pj, const RzHeapConfig *config) {
+static int print_double_linked_list_bin(RzCore *core, MallocState *main_arena, ut64 m_arena, ut64 num_bin, bool graph, PJ *pj, const RzHeapConfig *config) {
 	if (!core || !core->dbg || !core->dbg->maps) {
 		return -1;
 	}
 	int ret = 0;
 	ut64 brk_start = UT64_MAX, brk_end = UT64_MAX, initial_brk = UT64_MAX;
-	const ut8 ptr_size = config->ptr_size;
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
 
 	if (num_bin > 126) {
@@ -1455,7 +1381,7 @@ static int print_double_linked_list_bin(RzCore *core, MallocState *main_arena, u
 		initial_brk = (brk_start >> 12) << 12;
 	}
 
-	bin = m_arena + config->malloc_state.bins + ptr_size * num_bin * 2 - config->chunk.fd;
+	bin = rz_heap_bin_head(m_arena, num_bin, config);
 
 	if (pj) {
 		pj_o(pj);
@@ -1482,7 +1408,7 @@ static int print_double_linked_list_bin(RzCore *core, MallocState *main_arena, u
 		PRINT_GA("  double linked list large bin {\n");
 	}
 
-	if (!graph || graph == 1) {
+	if (!graph) {
 		ret = print_double_linked_list_bin_simple(core, bin, main_arena, initial_brk, config);
 	} else {
 		ret = print_double_linked_list_bin_graph(core, bin, main_arena, initial_brk);
@@ -1551,6 +1477,7 @@ RZ_API RzHeapBin *rz_heap_fastbin_content(RzCore *core, MallocState *arena, int 
 
 RzHeapBin *rz_heap_fastbin_content_internal(RzCore *core, MallocState *arena, int bin_num, const RzHeapConfig *config) {
 	rz_return_val_if_fail(core && core->dbg && core->dbg->maps && arena && config, NULL);
+	rz_return_val_if_fail(bin_num >= 0 && bin_num < RZ_GLIBC_NFASTBINS, NULL);
 
 	ut64 brk_start = UT64_MAX, brk_end = UT64_MAX;
 	RzHeapBin *heap_bin = RZ_NEW0(RzHeapBin);
@@ -1574,7 +1501,10 @@ RzHeapBin *rz_heap_fastbin_content_internal(RzCore *core, MallocState *arena, in
 	}
 
 	ut64 size = arena->top - brk_start;
-	ut64 next_root = next, next_tmp = next, double_free = UT64_MAX;
+	RzSetU *seen = rz_set_u_new();
+	if (!seen) {
+		return heap_bin;
+	}
 
 	while (next && next >= brk_start && next < arena->top) {
 		RzHeapChunkListItem *item = RZ_NEW0(RzHeapChunkListItem);
@@ -1585,20 +1515,7 @@ RzHeapBin *rz_heap_fastbin_content_internal(RzCore *core, MallocState *arena, in
 		item->status = rz_str_dup("free");
 		rz_list_append(heap_bin->chunks, item);
 
-		while (double_free == UT64_MAX && next_tmp && next_tmp >= brk_start && next_tmp <= arena->top) {
-			if (!rz_glibc_read_chunk(core->io, next_tmp, &cnk, config)) {
-				break;
-			}
-			next_tmp = rz_heap_get_next_pointer(core, next_tmp, cnk.fd, config);
-			if (cnk.prev_size > size || rz_glibc_chunk_size(&cnk, config) > size) {
-				break;
-			}
-			if (next_root == next_tmp) {
-				double_free = next_root;
-				break;
-			}
-		}
-
+		rz_set_u_add(seen, next);
 		if (!rz_glibc_read_chunk(core->io, next, &cnk, config)) {
 			break;
 		}
@@ -1607,17 +1524,19 @@ RzHeapBin *rz_heap_fastbin_content_internal(RzCore *core, MallocState *arena, in
 			char message[50];
 			rz_snprintf(message, 50, "Linked list corrupted @ 0x%" PFMT64x, (ut64)next);
 			heap_bin->message = rz_str_dup(message);
+			rz_set_u_free(seen);
 			return heap_bin;
 		}
 
-		next_root = next_tmp = next;
-		if (double_free == next) {
+		if (rz_set_u_contains(seen, next)) {
 			char message[50];
 			rz_snprintf(message, 50, "Double free detected @ 0x%" PFMT64x, (ut64)next);
 			heap_bin->message = rz_str_dup(message);
+			rz_set_u_free(seen);
 			return heap_bin;
 		}
 	}
+	rz_set_u_free(seen);
 
 	if (next && (next < brk_start || next >= arena->top)) {
 		char message[50];
@@ -1695,62 +1614,16 @@ void print_heap_fastbin(RzCore *core, ut64 m_arena, MallocState *main_arena, ut6
 	}
 }
 
-/**
- * \brief Get a list of bins for the tcache associated with arena with base address arena_base
- * \param core RzCore pointer
- * \param arena_base Base address of the arena
- * \return RzList of RzHeapBin pointers
- */
-RzList /*<RzHeapBin *>*/ *rz_heap_tcache_content_internal(RzCore *core, ut64 arena_base, const RzHeapConfig *config) {
-	rz_return_val_if_fail(core && config, NULL);
-
-	const int tc = rz_config_get_i(core->config, "dbg.glibc.tcache");
-	if (!tc) {
-		rz_cons_printf(core->cons, "No tcache present in this version of libc\n");
-		return NULL;
-	}
-	if (!rz_glibc_has_tcache(config->glibc_version)) {
-		return NULL;
-	}
-
-	ut64 m_arena;
-	if (!rz_heap_resolve_main_arena(core, &m_arena)) {
-		return NULL;
-	}
-
-	ut64 brk_start = UT64_MAX, brk_end = UT64_MAX;
-	if (!rz_heap_get_brks(core, &brk_start, &brk_end)) {
-		return NULL;
-	}
-
-	ut64 tcache_start;
-	if (arena_base == m_arena) {
-		tcache_start = brk_start + 0x10;
-	} else {
-		ut64 mmap_start = ((arena_base >> 16) << 16);
-		ut64 mmap_align = config->mmap_align;
-		tcache_start = mmap_start + config->heap_info.struct_size + config->malloc_state.struct_size + mmap_align;
-
-		MallocState arena_storage = { 0 };
-		MallocState *arena = &arena_storage;
-		if (!rz_heap_update_main_arena_internal(core, arena_base, arena, config) || !arena->attached_threads) {
-			return NULL;
-		}
-	}
-
-	RzHeapTcache tcache;
-	if (!rz_glibc_read_tcache(core->io, tcache_start, &tcache, config)) {
-		return NULL;
-	}
-
+// Returns the lists of freed chunks of a tcache, one for each of its bins.
+static RZ_OWN RzList /*<RzHeapBin *>*/ *tcache_bins(RzCore *core, const RzHeapTcache *tcache, const RzHeapConfig *config) {
 	RzList *tcache_bins_list = rz_list_newf((RzListFree)rz_heap_bin_free);
 	if (!tcache_bins_list) {
 		return NULL;
 	}
 
 	for (ut32 i = 0; i < config->tcache.num_bins; i++) {
-		ut16 count = tcache.counts[i];
-		ut64 entry = tcache.entries[i];
+		ut16 count = tcache->counts[i];
+		ut64 entry = tcache->entries[i];
 
 		RzHeapBin *bin = RZ_NEW0(RzHeapBin);
 		if (!bin) {
@@ -1811,18 +1684,72 @@ error:
 	return NULL;
 }
 
+/**
+ * \brief Get a list of bins for the tcache associated with arena with base address arena_base
+ * \param core RzCore pointer
+ * \param arena_base Base address of the arena
+ * \param quiet Do not print that there is no tcache
+ * \return RzList of RzHeapBin pointers
+ */
+RzList /*<RzHeapBin *>*/ *rz_heap_tcache_content_internal(RzCore *core, ut64 arena_base, bool quiet, const RzHeapConfig *config) {
+	rz_return_val_if_fail(core && config, NULL);
+
+	const int tc = rz_config_get_i(core->config, "dbg.glibc.tcache");
+	if (!tc) {
+		if (!quiet) {
+			rz_cons_printf(core->cons, "No tcache present in this version of libc\n");
+		}
+		return NULL;
+	}
+	if (!rz_glibc_has_tcache(config->glibc_version)) {
+		return NULL;
+	}
+
+	ut64 m_arena;
+	if (!rz_heap_resolve_main_arena(core, &m_arena)) {
+		return NULL;
+	}
+
+	ut64 brk_start = UT64_MAX, brk_end = UT64_MAX;
+	if (!rz_heap_get_brks(core, &brk_start, &brk_end)) {
+		return NULL;
+	}
+
+	ut64 tcache_start;
+	if (arena_base == m_arena) {
+		tcache_start = brk_start + 0x10;
+	} else {
+		ut64 mmap_start = ((arena_base >> 16) << 16);
+		ut64 mmap_align = config->mmap_align;
+		tcache_start = mmap_start + config->heap_info.struct_size + config->malloc_state.struct_size + mmap_align;
+
+		MallocState arena_storage = { 0 };
+		MallocState *arena = &arena_storage;
+		if (!rz_heap_update_main_arena_internal(core, arena_base, arena, config) || !arena->attached_threads) {
+			return NULL;
+		}
+	}
+
+	RzHeapTcache tcache;
+	if (!rz_glibc_read_tcache(core->io, tcache_start, &tcache, config)) {
+		return NULL;
+	}
+
+	return tcache_bins(core, &tcache, config);
+}
+
 RZ_API RzList /*<RzHeapBin *>*/ *rz_heap_tcache_content(RzCore *core, ut64 arena_base) {
 	RzHeapConfig config;
 	if (!init_glibc_config(core, &config)) {
 		return NULL;
 	}
-	return rz_heap_tcache_content_internal(core, arena_base, &config);
+	return rz_heap_tcache_content_internal(core, arena_base, false, &config);
 }
 
 static void print_tcache_content(RzCore *core, ut64 arena_base, ut64 main_arena_base, PJ *pj, const RzHeapConfig *config) {
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
 
-	RzList *bins = rz_heap_tcache_content_internal(core, arena_base, config);
+	RzList *bins = rz_heap_tcache_content_internal(core, arena_base, pj != NULL, config);
 	if (!bins) {
 		return;
 	}
@@ -1869,7 +1796,7 @@ void print_malloc_info(RzCore *core, ut64 m_state, ut64 malloc_state, const RzHe
 		MallocState ms_storage = { 0 };
 		MallocState *ms = &ms_storage;
 
-		while (heap_info.prev != 0x0 && heap_info.prev != UT64_MAX) {
+		if (heap_info.prev != 0x0 && heap_info.prev != UT64_MAX) {
 			if (!rz_heap_update_main_arena_internal(core, malloc_state, ms, config)) {
 				return;
 			}
@@ -1915,6 +1842,7 @@ RZ_API void rz_heap_bin_free(RzHeapBin *bin) {
  */
 RzHeapBin *rz_heap_bin_content_internal(RzCore *core, MallocState *arena, int bin_num, ut64 m_arena, const RzHeapConfig *config) {
 	rz_return_val_if_fail(core && arena && config, NULL);
+	rz_return_val_if_fail(bin_num >= 0 && bin_num < RZ_GLIBC_NBINS - 1, NULL);
 	const ut8 ptr_size = config->ptr_size;
 
 	int idx = 2 * bin_num;
@@ -1950,23 +1878,21 @@ RzHeapBin *rz_heap_bin_content_internal(RzCore *core, MallocState *arena, int bi
 	}
 
 	const int tcache = rz_config_get_i(core->config, "dbg.glibc.tcache");
-	int offset;
-	ut64 base;
 	if (tcache) {
-		offset = 16;
 		const int fc_offset = rz_config_get_i(core->config, "dbg.glibc.fc_offset");
-		base = m_arena + offset + ptr_size * (ut64)bin_num * 2 + 10 * ptr_size;
 		initial_brk = ((brk_start >> 12) << 12) + fc_offset;
 	} else {
-		offset = 12 * ptr_size + sizeof(int) * 2;
-		base = m_arena + offset + ptr_size * (ut64)bin_num * 2 - ptr_size * 2;
 		initial_brk = (brk_start >> 12) << 12;
 	}
-	bin->addr = base;
+	bin->addr = rz_heap_bin_head(m_arena, bin_num, config);
 
+	RzSetU *seen = rz_set_u_new();
+	if (!seen) {
+		return bin;
+	}
 	RzHeapChunk cnk;
 	while (fw != head.fd) {
-		if (fw > arena->top || fw < initial_brk) {
+		if (fw > arena->top || fw < initial_brk || rz_set_u_contains(seen, fw)) {
 			bin->message = rz_str_dup("Corrupted list");
 			break;
 		}
@@ -1980,8 +1906,10 @@ RzHeapBin *rz_heap_bin_content_internal(RzCore *core, MallocState *arena, int bi
 		}
 		chunk->addr = fw;
 		rz_list_append(bin->chunks, chunk);
+		rz_set_u_add(seen, fw);
 		fw = cnk.fd;
 	}
+	rz_set_u_free(seen);
 	return bin;
 }
 
@@ -2004,6 +1932,9 @@ static int print_bin_content(RzCore *core, MallocState *main_arena, int bin_num,
 	RzListIter *iter;
 	RzHeapChunkListItem *pos;
 	RzHeapBin *bin = rz_heap_bin_content_internal(core, main_arena, bin_num, m_arena, config);
+	if (!bin) {
+		return 0;
+	}
 	RzList *chunks = bin->chunks;
 	if (rz_list_length(chunks) == 0) {
 		rz_heap_bin_free(bin);
@@ -2042,7 +1973,7 @@ static int print_bin_content(RzCore *core, MallocState *main_arena, int bin_num,
 		}
 		chunks_cnt += 1;
 	}
-	if (bin->message) {
+	if (bin->message && !pj) {
 		PRINTF_RA("%s\n", bin->message);
 	}
 	rz_heap_bin_free(bin);
@@ -2230,28 +2161,64 @@ RzList /*<RzArenaListItem *>*/ *rz_heap_arenas_list_internal(RzCore *core, ut64 
 	item->type = rz_str_dup("Main");
 	item->arena = ta;
 	rz_list_append(arena_list, item);
-	if (main_arena->next != m_arena) {
-		ta->next = main_arena->next;
-		while (rz_heap_is_arena(core, m_arena, ta->next, config) && ta->next != m_arena) {
-			ut64 ta_addr = ta->next;
-			ta = RZ_NEW0(MallocState);
-			if (!rz_heap_update_main_arena_internal(core, ta_addr, ta, config)) {
-				free(ta);
-				return arena_list;
-			}
-			// thread arenas
-			item = RZ_NEW0(RzArenaListItem);
-			if (!item) {
-				free(ta);
-				break;
-			}
-			item->addr = ta_addr;
-			item->type = rz_str_dup("Thread");
-			item->arena = ta;
-			rz_list_append(arena_list, item);
-		}
+	RzSetU *seen = rz_set_u_new();
+	if (!seen) {
+		return arena_list;
 	}
+	// A damaged ring may not lead back to the main arena
+	ut64 ta_addr = main_arena->next;
+	while (ta_addr != m_arena && !rz_set_u_contains(seen, ta_addr)) {
+		rz_set_u_add(seen, ta_addr);
+		// thread arenas
+		ta = RZ_NEW0(MallocState);
+		item = RZ_NEW0(RzArenaListItem);
+		if (!ta || !item || !rz_heap_update_main_arena_internal(core, ta_addr, ta, config)) {
+			free(ta);
+			free(item);
+			break;
+		}
+		item->addr = ta_addr;
+		item->type = rz_str_dup("Thread");
+		item->arena = ta;
+		rz_list_append(arena_list, item);
+		ta_addr = ta->next;
+	}
+	rz_set_u_free(seen);
 	return arena_list;
+}
+
+// Whether chunk is in the fast bin which starts at head. The next chunk is taken
+// from the heap of the arena only. double_free is set if the list is a cycle,
+// which can also start behind head.
+static bool fastbin_contains(RzCore *core, const MallocState *arena, ut64 head, ut64 chunk, ut64 brk_start, bool *double_free, const RzHeapConfig *config) {
+	RzHeapChunk cnk;
+	*double_free = false;
+	if (!head || !rz_glibc_read_chunk(core->io, head, &cnk, config)) {
+		return false;
+	}
+	ut64 next = rz_heap_get_next_pointer(core, head, cnk.fd, config);
+	bool found = chunk == head && !next;
+	// Brent's algorithm: the mark moves forward in growing distances
+	ut64 mark = head, distance = 0, limit = 1;
+	while (next && next >= brk_start && next < arena->top) {
+		if (next == mark) {
+			*double_free = true;
+			return found;
+		}
+		if (chunk == head || chunk == next) {
+			found = true;
+		}
+		if (++distance == limit) {
+			mark = next;
+			distance = 0;
+			limit *= 2;
+		}
+		if (!rz_glibc_read_chunk(core->io, next, &cnk, config)) {
+			break;
+		}
+		next = rz_heap_get_next_pointer(core, next, cnk.fd, config);
+	}
+	return found;
 }
 
 /**
@@ -2261,10 +2228,11 @@ RzList /*<RzArenaListItem *>*/ *rz_heap_arenas_list_internal(RzCore *core, ut64 
  * \param m_arena Base address of malloc state of main arena
  * \param m_state Base address of malloc state of the arena whose chunks are required
  * \param top_chunk Boolean value to return the top chunk in the list or not
+ * \param quiet Do not print that a chunk was freed twice
  * \return RzList pointer for list of all chunks in a given arena
  */
 RzList /*<RzHeapChunkListItem *>*/ *rz_heap_chunks_list_internal(RzCore *core, MallocState *main_arena,
-	ut64 m_arena, ut64 m_state, bool top_chunk, const RzHeapConfig *config) {
+	ut64 m_arena, ut64 m_state, bool top_chunk, bool quiet, const RzHeapConfig *config) {
 	RzList *chunks = rz_list_newf((RzListFree)rz_heap_chunk_free);
 	if (!core || !core->dbg || !core->dbg->maps) {
 		return chunks;
@@ -2312,7 +2280,6 @@ RzList /*<RzHeapChunkListItem *>*/ *rz_heap_chunks_list_internal(RzCore *core, M
 
 	ut64 next_chunk = initial_brk, prev_chunk = next_chunk;
 	RzHeapChunk cnk;
-	RzHeapChunk cnk_next;
 	ut64 size_raw = 0;
 	ut64 prev_size = 0;
 
@@ -2323,7 +2290,7 @@ RzList /*<RzHeapChunkListItem *>*/ *rz_heap_chunks_list_internal(RzCore *core, M
 	ut64 prev_chunk_addr;
 	ut64 prev_chunk_size;
 	while (next_chunk && next_chunk >= brk_start && next_chunk < main_arena->top) {
-		if (size_tmp < min_size || next_chunk + size_tmp > main_arena->top) {
+		if (size_tmp < min_size || size_tmp > main_arena->top - next_chunk) {
 			RzHeapChunkListItem *block = RZ_NEW0(RzHeapChunkListItem);
 			if (!block) {
 				break;
@@ -2343,47 +2310,11 @@ RzList /*<RzHeapChunkListItem *>*/ *rz_heap_chunks_list_internal(RzCore *core, M
 		if (fastbin) {
 			int i = (size_tmp / (ptr_size * 2)) - 2;
 			ut64 idx = (ut64)main_arena->fastbinsY[i];
-			if (!idx || !rz_glibc_read_chunk(core->io, idx, &cnk, config)) {
-				goto skip_fastbin;
-			}
-			ut64 next = rz_heap_get_next_pointer(core, idx, cnk.fd, config);
-			if (prev_chunk == idx && idx && !next) {
-				is_free = true;
-			}
-			while (next && next >= brk_start && next < main_arena->top) {
-				if (prev_chunk == idx || prev_chunk == next || idx == next) {
-					is_free = true;
-					if (idx == next) {
-						double_free = true;
-						break;
-					}
-					if (!rz_glibc_read_chunk(core->io, next, &cnk_next, config)) {
-						break;
-					}
-					ut64 next_node = rz_heap_get_next_pointer(core, next, cnk_next.fd, config);
-					// avoid triple while?
-					while (next_node && next_node >= brk_start && next_node < main_arena->top) {
-						if (prev_chunk == next_node) {
-							double_free = true;
-							break;
-						}
-						if (!rz_glibc_read_chunk(core->io, next_node, &cnk_next, config)) {
-							break;
-						}
-						next_node = rz_heap_get_next_pointer(core, next_node, cnk_next.fd, config);
-					}
-					if (double_free) {
-						break;
-					}
-				}
-				if (!rz_glibc_read_chunk(core->io, next, &cnk, config)) {
-					break;
-				}
-				next = rz_heap_get_next_pointer(core, next, cnk.fd, config);
-			}
-		skip_fastbin:
+			is_free = fastbin_contains(core, main_arena, idx, prev_chunk, brk_start, &double_free, config);
 			if (double_free) {
-				PRINT_RA(" Double free in simple-linked list detected ");
+				if (!quiet) {
+					PRINT_RA(" Double free in simple-linked list detected ");
+				}
 				break;
 			}
 			prev_chunk_size = ((i + 1) * config->chunk_hdr_size) + config->chunk_hdr_size;
@@ -2415,7 +2346,7 @@ RzList /*<RzHeapChunkListItem *>*/ *rz_heap_chunks_list_internal(RzCore *core, M
 				}
 				tcache_tmp = rz_glibc_tcache_next(&tentry, tcache_fd, config);
 				if (!tcache_tmp) {
-					continue;
+					break;
 				}
 				if (rz_glibc_mem_to_chunk(tcache_tmp, config) == prev_chunk) {
 					is_free = true;
@@ -2590,7 +2521,7 @@ RZ_IPI RzCmdStatus rz_cmd_heap_chunks_print_handler(RzCore *core, int argc, cons
 	char *top_title = NULL, *top_data = NULL, *node_title = NULL, *node_data = NULL;
 	bool first_node = true;
 	top_data = rz_str_dup("");
-	RzList *chunks = rz_heap_chunks_list_internal(core, main_arena, m_arena, m_state, false, &config);
+	RzList *chunks = rz_heap_chunks_list_internal(core, main_arena, m_arena, m_state, false, mode == RZ_OUTPUT_MODE_JSON, &config);
 	if (mode == RZ_OUTPUT_MODE_JSON) {
 		if (!pj) {
 			goto end;
@@ -2618,12 +2549,14 @@ RZ_IPI RzCmdStatus rz_cmd_heap_chunks_print_handler(RzCore *core, int argc, cons
 				char *data = calloc(1, size);
 				if (data) {
 					rz_io_nread_at(core->io, (ut64)(pos->addr + ptr_size * 2), (ut8 *)data, size);
+					const int flags = core->print->flags;
+					const int pairs = core->print->pairs;
 					core->print->flags &= ~RZ_PRINT_FLAGS_HEADER;
 					core->print->pairs = false;
 					rz_cons_printf(core->cons, "   ");
 					rz_core_print_hexdump(core, (ut64)(pos->addr + ptr_size * 2), (ut8 *)data, size, ptr_size * 2, 1, 1);
-					core->print->flags |= RZ_PRINT_FLAGS_HEADER;
-					core->print->pairs = true;
+					core->print->flags = flags;
+					core->print->pairs = pairs;
 					free(data);
 				}
 			}
@@ -3033,7 +2966,7 @@ RZ_API RzList /*<RzHeapChunkListItem *>*/ *rz_heap_chunks_list(RzCore *core, ut6
 	if (!rz_heap_update_main_arena_internal(core, m_state, main_arena, &config)) {
 		return rz_list_newf(free);
 	}
-	RzList *chunks = rz_heap_chunks_list_internal(core, main_arena, m_arena, m_state, true, &config);
+	RzList *chunks = rz_heap_chunks_list_internal(core, main_arena, m_arena, m_state, true, false, &config);
 	return chunks;
 }
 
@@ -3051,6 +2984,7 @@ RzHeapChunkSimple *rz_heap_chunk_internal(RzCore *core, ut64 addr, const RzHeapC
 	}
 	RzHeapChunkSimple *chunk_simple = RZ_NEW0(RzHeapChunkSimple);
 	if (!chunk_simple) {
+		free(chunk);
 		return NULL;
 	}
 
@@ -3064,6 +2998,7 @@ RzHeapChunkSimple *rz_heap_chunk_internal(RzCore *core, ut64 addr, const RzHeapC
 	chunk_simple->bk = chunk->bk;
 	chunk_simple->fd_nextsize = chunk->fd_nextsize;
 	chunk_simple->bk_nextsize = chunk->bk_nextsize;
+	free(chunk);
 
 	return chunk_simple;
 }

@@ -119,3 +119,62 @@ qword[0x0] = 0x00010102464c457f
 idx=3
 EOF
 RUN
+
+NAME=aes does not change the order of the entrypoints
+FILE=bins/elf/ls
+CMDS=<<EOF
+aes
+ie~[4]
+EOF
+EXPECT=<<EOF
+type
+program
+init
+fini
+EOF
+RUN
+
+NAME=aesb without a trace
+FILE=malloc://64
+CMDS=aesb
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: cannot step back
+EOF
+RUN
+
+NAME=aesp ignores the alignment of the search
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e search.align=4
+wx b801000000bb02000000b903000000
+aei
+aeim
+aesp 3
+ar rax
+ar rbx
+ar rcx
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000001
+rbx = 0x0000000000000002
+rcx = 0x0000000000000003
+EOF
+RUN
+
+NAME=aeimp fills only the stack
+FILE=malloc://0x200000
+CMDS=<<EOF
+e asm.arch=x86
+e esil.fillstack=d
+aeimp
+p8 4 @ 0x100000
+p8 4 @ 0x10000000
+EOF
+EXPECT=<<EOF
+00000000
+41414142
+EOF
+RUN

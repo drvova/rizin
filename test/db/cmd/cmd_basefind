@@ -27,3 +27,30 @@ INFO: basefind: located 6 strings
 INFO: basefind: located 1459 pointers
 EOF
 RUN
+
+NAME=basefind does not depend on the number of threads
+FILE=malloc://0x100
+CMDS=<<EOF
+w hello world, a string @ 0x10
+wx 107000000000000010f0ffffffffffff @ 0x80
+e basefind.min.score=1
+e basefind.min.string=10
+e basefind.search.start=0
+e basefind.search.end=0x7800
+e basefind.max.threads=1
+Bq 64
+e basefind.max.threads=3
+Bq 64
+e basefind.max.threads=4
+Bq 64
+e basefind.search.start=0xffffffffffff0000
+e basefind.search.end=0xffffffffffffffff
+Bq 64
+EOF
+EXPECT=<<EOF
+1 0x7000
+1 0x7000
+1 0x7000
+1 0xfffffffffffff000
+EOF
+RUN

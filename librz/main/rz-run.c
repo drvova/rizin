@@ -119,14 +119,14 @@ static void rz_run_help(int v) {
 			"pty         Use a pty for connection over socket (with connect/listen)\n"
 			"runlib      Path to the library to be executed\n"
 			"runlib.fcn  Function name to call from runlib library\n"
-			"rzpreload   Preload with librz, kill -USR1 to get an rizin shell or -USRZ to spawn a webserver in a thread\n"
+			"rzpreload   Preload with librz, kill -USR1 to get an rizin shell or -USR2 to spawn a webserver in a thread\n"
 			"setegid     Set effective process group id\n"
 			"setenv      Set value for given environment variable (setenv=FOO=BAR)\n"
 			"seteuid     Set effective process uid\n"
 			"setgid      Set process group id\n"
 			"setuid      Set process uid\n"
 			"sleep       Sleep for the given amount of seconds\n"
-			"sterr       Select file to replace stderr file descriptor\n"
+			"stderr      Select file to replace stderr file descriptor\n"
 			"stdin       Select file to read data from stdin\n"
 			"stdio       Select io stream to redirect data from/to\n"
 			"            Redirect input/output to the process created by the specified command prefixed by '!' (stdio=!cmd)\n"
@@ -210,7 +210,7 @@ RZ_API int rz_main_rz_run(int argc, const char **argv) {
 		return 1;
 #endif
 	}
-	if (RZ_STR_ISNOTEMPTY(file) && !strchr(file, '=')) {
+	if (RZ_STR_ISNOTEMPTY(file) && strcmp(file, "--") && !strchr(file, '=')) {
 		p = rz_run_new(file);
 	} else {
 		p = rz_run_new_from_cmdline(*file ? 1 : 2, argc, argv);

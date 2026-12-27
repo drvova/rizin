@@ -359,3 +359,43 @@ ERROR: invalid argument: number is negative or zero
 ERROR: invalid argument: number is negative or zero
 EOF
 RUN
+
+NAME=sa with an alignment that does not fit in an int
+FILE=malloc://0x100
+CMDS=<<EOF
+s 0x80000000
+sa 0x100000000
+s
+EOF
+EXPECT=<<EOF
+0x0
+EOF
+RUN
+
+NAME=map base of an unmapped address
+FILE=malloc://0x100
+CMDS=<<EOF
+s 0x5000
+%v $B
+%v $M
+EOF
+EXPECT=<<EOF
+0x0
+0x0
+EOF
+RUN
+
+NAME=file offset without a binary
+FILE=--
+CMDS=<<EOF
+s 0x5000
+%v $o
+s++ 0
+EOF
+EXPECT=<<EOF
+0x5000
+EOF
+EXPECT_ERR=<<EOF
+ERROR: invalid argument: number is negative or zero
+EOF
+RUN

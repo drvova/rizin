@@ -58,9 +58,22 @@ bool test_yank_string(void) {
 	mu_end;
 }
 
+bool test_yank_hexpair(void) {
+	RzCore *core = fake_core_new();
+	const char input[] = "11 22 0x33";
+	char hex[sizeof(input)];
+	memcpy(hex, input, sizeof(input));
+	mu_assert_true(rz_core_yank_hexpair(core, hex), "yank hexpairs");
+	mu_assert_streq(hex, input, "the input is not changed");
+	mu_assert_streq_free(rz_core_yank_as_string(core, 0), "112233", "decoded bytes");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_yank);
 	mu_run_test(test_yank_string);
+	mu_run_test(test_yank_hexpair);
 	return tests_passed != tests_run;
 }
 

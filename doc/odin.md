@@ -30,6 +30,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | `rz_bin` | [librz/bin/odin](../librz/bin/odin) | all; `libmspack`, `lz4`, `yxml` and `zstd` come from `subprojects` |
 | `rz_config` | [librz/config/odin](../librz/config/odin) | all |
 | `rz_cons` | [librz/cons/odin](../librz/cons/odin) | all |
+| `rz_core` | [librz/core/odin](../librz/core/odin) | the files below the commands, see below |
 | `rz_crypto` | [librz/crypto/odin](../librz/crypto/odin) | all; AES comes from nettle |
 | `rz_debug` | [librz/debug/odin](../librz/debug/odin) | all except the files below |
 | `rz_demangler` | [librz/demangler/odin](../librz/demangler/odin) | all |
@@ -42,6 +43,7 @@ currently `633dfb5` (dev-2026-12) with LLVM 18.
 | `rz_io` | [librz/io/odin](../librz/io/odin) | all except the plugins for Windows: `io_w32.c`, `io_w32dbg.c`, `io_windbg.c` |
 | `rz_lang` | [librz/lang/odin](../librz/lang/odin) | all |
 | `rz_magic` | [librz/magic/odin](../librz/magic/odin) | all |
+| `rz_main` | [librz/main/odin](../librz/main/odin) | all |
 | `rz_mark` | [librz/mark/odin](../librz/mark/odin) | all |
 | `rz_reg` | [librz/reg/odin](../librz/reg/odin) | all |
 | `rz_search` | [librz/search/odin](../librz/search/odin) | all |
@@ -54,11 +56,17 @@ The program `rz-test` is ported as well, in
 [binrz/rz-test/odin](../binrz/rz-test/odin). The other programs in `binrz` only
 call `rz_main`.
 
-`rz_core` and `rz_main` have not been started. About 79% of the lines in the C
-files of `librz` and `binrz` which a build for Linux compiles are ported. The
-files `<library>_plugins.c` with the table of the configured plugins belong to
-the Odin build. `il_opcodes_long_double.c` has the only function of `rz_il`
-which takes a `long double`. These files of `rz_util` stay in C:
+The analysis, binaries, files, projects, debugger, emulation, heaps and searches
+of `rz_core` are ported. The commands in `cmd` with their descriptions in
+`cmd_descs`, the printers `agraph.c`, `cprint.c` and `disasm.c`, `cautocmpl.c`,
+`cconfig.c`, `rtr.c`, `rtr_http.c`, `rtr_shell.c` and the user interface in
+`tui` have not been started.
+
+About 88% of the lines in the C files of `librz` and `binrz` which a build for
+Linux compiles are ported. The files `<library>_plugins.c` with the table of the
+configured plugins belong to the Odin build. `il_opcodes_long_double.c` has the
+only function of `rz_il` which takes a `long double`. These files of `rz_util`
+stay in C:
 
 * Tables, which both versions use: `asn1_oids.c`, `axml_resources.c`,
   `ebcdic_tables.c`, `unicode_blocks.c`, `unicode_tables.c`

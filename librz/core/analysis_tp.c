@@ -234,7 +234,7 @@ static ut64 get_addr(RzAnalysis *analysis, const char *regname, int idx) {
 	return reg_op->value;
 }
 
-static RzList /*<char *>*/ *parse_format(RzCore *core, char *fmt) {
+static RzList /*<char *>*/ *parse_format(RzCore *core, const char *fmt) {
 	if (!fmt || !*fmt) {
 		return NULL;
 	}
@@ -246,10 +246,14 @@ static RzList /*<char *>*/ *parse_format(RzCore *core, char *fmt) {
 	const char *spec = rz_config_get(core->config, "analysis.types.spec");
 	char arr[10] = { 0 };
 	char tmpbuf[0x300]; // caller has the size limit of 0x200
-	char *ptr = strchr(fmt, '%');
-	fmt[strlen(fmt) - 1] = '\0';
+	const char *ptr = strchr(fmt, '%');
 	while (ptr) {
 		ptr++;
+		if (*ptr == '%') {
+			// a literal percent sign
+			ptr = strchr(ptr + 1, '%');
+			continue;
+		}
 		// strip [width] specifier
 		while (IS_DIGIT(*ptr)) {
 			ptr++;
@@ -667,7 +671,6 @@ void propagate_types_among_used_variables(RzCore *core, HtUP *op_cache, RzAnalys
 	bool chk_constraint = rz_config_get_b(core->config, "analysis.types.constraint");
 	RzAnalysisOp *next_op = op_cache_get(op_cache, core, aop->addr + aop->size);
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
-	void **uvit;
 	RzType *prev_type = NULL;
 	int prev_idx = 0;
 	bool prev_var = false;
@@ -742,8 +745,9 @@ void propagate_types_among_used_variables(RzCore *core, HtUP *op_cache, RzAnalys
 	}
 	// Type propagation using instruction access pattern
 	if (used_vars && !rz_pvector_empty(used_vars)) {
-		rz_pvector_foreach (used_vars, uvit) {
-			RzAnalysisVar *var = *uvit;
+		// resolving overlaps can remove variables
+		for (size_t i = 0; i < rz_pvector_len(used_vars); i++) {
+			RzAnalysisVar *var = rz_pvector_at(used_vars, i);
 			bool sign = false;
 			if ((type == RZ_ANALYSIS_OP_TYPE_CMP) && next_op) {
 				if (next_op->sign) {
@@ -783,8 +787,7 @@ void propagate_types_among_used_variables(RzCore *core, HtUP *op_cache, RzAnalys
 				}
 
 				// Check exit status of jmp branch
-				int i;
-				for (i = 0; i < MAX_INSTR; i++) {
+				for (int j = 0; j < MAX_INSTR; j++) {
 					jmp_op = rz_core_analysis_op(core, jmp_addr, RZ_ANALYSIS_OP_MASK_BASIC);
 					if (!jmp_op) {
 						break;
@@ -868,8 +871,8 @@ void propagate_types_among_used_variables(RzCore *core, HtUP *op_cache, RzAnalys
 		}
 
 		if (used_vars && !rz_pvector_empty(used_vars)) {
-			rz_pvector_foreach (used_vars, uvit) {
-				RzAnalysisVar *var = *uvit;
+			for (size_t i = 0; i < rz_pvector_len(used_vars); i++) {
+				RzAnalysisVar *var = rz_pvector_at(used_vars, i);
 				// mov dword [local_4h], str.hello;
 				if (ctx->str_flag) {
 					var_type_set_str(core->analysis, var, "const char *", false);
@@ -928,6 +931,7 @@ RZ_API void rz_core_analysis_type_match(RzCore *core, RzAnalysisFunction *fcn, H
 	};
 
 	HtUP *op_cache = NULL;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	const char *pc = rz_reg_get_name(reg, RZ_REG_NAME_PC);
 	if (!pc) {
 		goto out_function;
@@ -936,7 +940,6 @@ RZ_API void rz_core_analysis_type_match(RzCore *core, RzAnalysisFunction *fcn, H
 	if (!r) {
 		goto out_function;
 	}
-	rz_interrupt_break_push(core->intr, NULL, NULL);
 	rz_pvector_sort(fcn->bbs, bb_cmpaddr, NULL);
 
 	// TODO: The algorithm can be more accurate if blocks are followed by their jmp/fail, not just by address

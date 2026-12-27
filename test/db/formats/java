@@ -1140,3 +1140,21 @@ paddr size vaddr vsize align perm name type flags
 --------------------------------------------------
 EOF
 RUN
+
+NAME=Java list the strings of the constant pool
+FILE=bins/dex/SwitchOp.class
+CMDS=<<EOF
+Csl~:0..4
+Cslq~:0..2
+Cs.j @ 0x49
+EOF
+EXPECT=<<EOF
+0x00000049 mutf8[6] "<init>"
+0x00000052 mutf8[3] "()V"
+0x00000058 mutf8[4] "Code"
+0x0000005f mutf8[15] "LineNumberTable"
+0x00000049 mutf8[6] "<init>"
+0x00000052 mutf8[3] "()V"
+{"offset":73,"type":"Cs","name":"PGluaXQ+","enc":"mutf8","ascii":true}
+EOF
+RUN

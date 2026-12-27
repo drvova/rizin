@@ -1,0 +1,416 @@
+NAME=dmhg/dmhgd/dmhgf end at a fast bin cycle which does not include the first chunk
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1060
+wv8 0x1000 @ 0x1870
+wv8 1 @ 0x1880
+wv8 0x2000 @ 0x1888
+wv8 0x21 @ 0x4008
+wv8 0xfe1 @ 0x4028
+# 0x4100 -> 0x4200 -> 0x4300 -> 0x4200
+wv8 0x4100 @ 0x1010
+wv8 0x21 @ 0x4108
+wv8 0x4200 @ 0x4110
+wv8 0x21 @ 0x4208
+wv8 0x4300 @ 0x4210
+wv8 0x21 @ 0x4308
+wv8 0x4200 @ 0x4310
+dmhgf 1
+dmhgd fast~!Empty
+dmhg
+# the message is no part of the JSON output
+dmhgj
+EOF
+EXPECT=<<EOF
+Fast bins in Arena @ 0x1000
+Fast_bin[01] [size: 0x20]
+ -> Chunk(addr=0x4100, size=0x20, flags=PREV_INUSE)
+ -> Chunk(addr=0x4200, size=0x20, flags=PREV_INUSE)
+ -> Chunk(addr=0x4300, size=0x20, flags=PREV_INUSE)
+Double free detected @ 0x4200
+Fast bins in Arena @ 0x1000
+Fast_bin[01] [size: 0x20]
+ -> Chunk(addr=0x4100, size=0x20, flags=PREV_INUSE)
+ -> Chunk(addr=0x4200, size=0x20, flags=PREV_INUSE)
+ -> Chunk(addr=0x4300, size=0x20, flags=PREV_INUSE)
+Double free detected @ 0x4200
+ Double free in simple-linked list detected Arena @ 0x1000
+Chunk(status=free,      addr=0x5000, size=0x0, flags=)[top][brk_start: 0x4000, brk_end: 0x6000]
+
+{"chunks":[],"top":20480,"brk":16384,"end":24576}
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhgd ends at a cycle of an unsorted bin which does not include the head
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1060
+wv8 0x1000 @ 0x1870
+wv8 1 @ 0x1880
+wv8 0x2000 @ 0x1888
+wv8 0x31 @ 0x4008
+wv8 0xfd1 @ 0x4038
+wv8 0x4100 @ 0x1070
+wv8 0x4300 @ 0x1078
+wv8 0x91 @ 0x4108
+wv8 0x4200 @ 0x4110
+wv8 0x1060 @ 0x4118
+wv8 0x91 @ 0x4208
+wv8 0x4100 @ 0x4210
+wv8 0x4100 @ 0x4218
+wv8 0x91 @ 0x4308
+wv8 0x1060 @ 0x4310
+wv8 0x4200 @ 0x4318
+dmhgd unsorted
+# neither this message nor the one about the tcache is part of the JSON output
+dmhgdj unsorted
+dmhgdj tcache
+dmhgbg 0
+EOF
+EXPECT=<<EOF
+Unsorted bin in Arena @ 0x1000
+Unsorted_bin[0]: fd=0x4100, bk=0x4300, base=0x1060
+ -> Chunk(addr=0x4100, size=0x90, flags=PREV_INUSE)
+ -> Chunk(addr=0x4200, size=0x90, flags=PREV_INUSE)
+Corrupted list
+Found 2 chunks in unsorted bin
+
+
+{"bins":[{"bin_num":0,"bin_type":"unsorted","fd":16640,"bk":17152,"base":4192,"chunks":[{"prev_size":0,"addr":16640,"size":144,"non_main_arena":0,"mmapped":0,"prev_inuse":1,"fd":16896,"bk":4192},{"prev_size":0,"addr":16896,"size":144,"non_main_arena":0,"mmapped":0,"prev_inuse":1,"fd":16640,"bk":16640}]}]}
+
+{"bins":[]}
+  Bin 000:
+  double linked list unsorted bin {
+Double linked list corrupted
+
+  }
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhgbg draws the graph of a bin
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1060
+wv8 0x1000 @ 0x1870
+wv8 1 @ 0x1880
+wv8 0x2000 @ 0x1888
+wv8 0x31 @ 0x4008
+wv8 0xfd1 @ 0x4038
+wv8 0x4100 @ 0x1070
+wv8 0x4100 @ 0x1078
+wv8 0x91 @ 0x4108
+wv8 0x1060 @ 0x4110
+wv8 0x1060 @ 0x4118
+dmhgbg 0
+EOF
+EXPECT=<<EOF
+  Bin 000:
+  double linked list unsorted bin {
+
+
+  .-----------------.
+  |  bin @ 0x1060   |
+  | fd: 0x4100      |
+  | bk: 0x4100      |
+  `-----------------'
+     |v
+     |
+     |
+     |
+ .-------------------.
+ |  Chunk @ 0x4100   |
+ | fd: 0x1060        |
+ | bk: 0x1060        |
+ `-------------------'
+     |
+     |
+
+  }
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhg ends at a chunk whose size overflows the address
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1060
+wv8 0x1000 @ 0x1870
+wv8 1 @ 0x1880
+wv8 0x2000 @ 0x1888
+wv8 0x21 @ 0x4008
+wv8 0xffffffffffffffe1 @ 0x4028
+dmhg
+EOF
+EXPECT=<<EOF
+Arena @ 0x1000
+Chunk(status=allocated, addr=0x4000, size=0x20, flags=PREV_INUSE)
+Chunk(status=corrupted, addr=0x4020, size=0xffffffffffffffe0, flags=PREV_INUSE)
+Chunk(status=free,      addr=0x5000, size=0x0, flags=)[top][brk_start: 0x4000, brk_end: 0x6000]
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhga/dmhgi end in a ring of arenas without the main arena
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1060
+wv8 0x1000 @ 0x1870
+wv8 1 @ 0x1880
+wv8 0x2000 @ 0x1888
+wv8 0x31 @ 0x4008
+wv8 0xfd1 @ 0x4038
+om 3 0x20000 0x1000 0x2000 rw- other
+wv8 0x20000 @ 0x1870
+wv8 0x20900 @ 0x20060
+wv8 0x20000 @ 0x20870
+wv8 0x1000 @ 0x20888
+dmhga
+dmhgi 0x30000
+EOF
+EXPECT=<<EOF
+Main arena  (addr=0x1000, lastRemainder=0x0, top=0x5000, next=0x20000)
+Thread arena(addr=0x20000, lastRemainder=0x0, top=0x20900, next=0x20000, free)
+This address is not a valid arena
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhgi ends when the first heap of an arena has a previous one
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1060
+wv8 0x1000 @ 0x1870
+wv8 1 @ 0x1880
+wv8 0x2000 @ 0x1888
+wv8 0x31 @ 0x4008
+wv8 0xfd1 @ 0x4038
+om 3 0x20000 0x1000 0x2000 rw- other
+wv8 0x20000 @ 0x1870
+wv8 0x20000 @ 0x20000
+wv8 0x30000 @ 0x20008
+wv8 0x1000 @ 0x20010
+wv8 0x20900 @ 0x20060
+wv8 0x1000 @ 0x20870
+wv8 0x1000 @ 0x20888
+dmhgi 0x20000
+EOF
+EXPECT=<<EOF
+malloc_info @ 0x20000 {
+  ar_ptr = 0x20000
+  prev = 0x30000
+  size = 0x1000
+  mprotect_size = 0x0
+}
+
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhgm/dmhgd use the layout of glibc 2.31 for the heads of the bins (64-bit)
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1060
+wv8 0x1000 @ 0x1870
+wv8 1 @ 0x1880
+wv8 0x2000 @ 0x1888
+wv8 0x31 @ 0x4008
+wv8 0xfd1 @ 0x4038
+wv8 0x4100 @ 0x1070
+wv8 0x4100 @ 0x1078
+wv8 0x91 @ 0x4108
+wv8 0x1060 @ 0x4110
+wv8 0x1060 @ 0x4118
+e dbg.glibc.tcache=0
+dmhgm~001:[7]
+dmhgm~002:[6]
+dmhgm~127:[5]
+dmhgd unsorted~base
+e dbg.glibc.tcache=1
+dmhgm~001:[7]
+dmhgm~002:[6]
+dmhgm~127:[5]
+dmhgd unsorted~base
+EOF
+EXPECT=<<EOF
+0x1060->fd
+0x0
+0x1840->fd
+Unsorted_bin[0]: fd=0x4100, bk=0x4100, base=0x1060
+0x1060->fd
+0x0
+0x1840->fd
+Unsorted_bin[0]: fd=0x4100, bk=0x4100, base=0x1060
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhgm/dmhgd use the layout of glibc 2.26 for the heads of the bins (64-bit)
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.26 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1058
+wv8 0x1000 @ 0x1868
+wv8 0x2000 @ 0x1880
+wv8 0x4100 @ 0x1068
+wv8 0x4100 @ 0x1070
+wv8 0x91 @ 0x4108
+wv8 0x1058 @ 0x4110
+wv8 0x1058 @ 0x4118
+e dbg.glibc.tcache=0
+dmhgm~001:[7]
+dmhgm~002:[6]
+dmhgm~127:[5]
+dmhgd unsorted~base
+e dbg.glibc.tcache=1
+dmhgm~001:[7]
+dmhgm~002:[6]
+dmhgm~127:[5]
+dmhgd unsorted~base
+EOF
+EXPECT=<<EOF
+0x1058->fd
+0x0
+0x1838->fd
+Unsorted_bin[0]: fd=0x4100, bk=0x4100, base=0x1058
+0x1058->fd
+0x0
+0x1838->fd
+Unsorted_bin[0]: fd=0x4100, bk=0x4100, base=0x1058
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhgm/dmhgd use the layout of glibc 2.31 for the heads of the bins (32-bit)
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 32 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv4 0x5000 @ 0x1034
+wv4 0x1000 @ 0x1444
+wv4 0x2000 @ 0x1450
+wv4 0x4100 @ 0x103c
+wv4 0x4100 @ 0x1040
+wv4 0x21 @ 0x4004
+wv4 0xfe1 @ 0x4024
+wv4 0x91 @ 0x4104
+wv4 0x1034 @ 0x4108
+wv4 0x1034 @ 0x410c
+dmhgm~001:[7]
+dmhgm~002:[6]
+dmhgm~127:[5]
+dmhgd unsorted~base
+EOF
+EXPECT=<<EOF
+0x1034->fd
+0x0
+0x1424->fd
+Unsorted_bin[0]: fd=0x4100, bk=0x4100, base=0x1034
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhg/dmhgc read the heap of a 32-bit process with Thumb code
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a arm -b 16 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv4 0x5000 @ 0x1034
+wv4 0x1000 @ 0x1444
+wv4 0x2000 @ 0x1450
+wv4 0x4100 @ 0x103c
+wv4 0x4100 @ 0x1040
+wv4 0x21 @ 0x4004
+wv4 0xfe1 @ 0x4024
+wv4 0x91 @ 0x4104
+wv4 0x1034 @ 0x4108
+wv4 0x1034 @ 0x410c
+dmhg
+dmhgc @ 0x4000~size,fd,bk
+dmhgf 1
+EOF
+EXPECT=<<EOF
+Arena @ 0x1000
+Chunk(status=allocated, addr=0x4000, size=0x20, flags=PREV_INUSE)
+Chunk(status=free,      addr=0x4020, size=0xfe0, flags=PREV_INUSE)
+Chunk(status=free,      addr=0x5000, size=0x0, flags=)[top][brk_start: 0x4000, brk_end: 0x6000]
+  prev_size = 0x0,
+  size = 0x20,
+  fd = 0x0,
+  bk = 0x0,
+Fast bins in Arena @ 0x1000
+Fast_bin[01] [size: 0x10] Empty bin
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=dmhgl keeps the options of the hexdump
+FILE=malloc://0x8000
+TIMEOUT=10
+ARGS=-a x86 -b 64 -e dbg.glibc.version=2.31 -e dbg.glibc.tcache=0 -e log.level=4
+CMDS=<<EOF
+om 3 0x1000 0x1000 0x1000 rw- arena
+om 3 0x4000 0x2000 0x4000 rw- [heap]
+e dbg.glibc.fc_offset=0
+wv8 0x5000 @ 0x1060
+wv8 0x1000 @ 0x1870
+wv8 1 @ 0x1880
+wv8 0x2000 @ 0x1888
+wv8 0x31 @ 0x4008
+wv8 0xfd1 @ 0x4038
+e hex.header=false
+dmhgl~?
+px 16 @ 0x4000
+EOF
+EXPECT=<<EOF
+6
+0x00004000  0000 0000 0000 0000 3100 0000 0000 0000  ........1.......
+EOF
+EXPECT_ERR=
+RUN

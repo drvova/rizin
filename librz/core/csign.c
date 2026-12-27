@@ -454,6 +454,7 @@ RZ_API bool rz_core_flirt_create_file(RZ_NONNULL RzCore *core, RZ_NONNULL const 
 	RzBuffer *buffer = rz_buf_new_file(output_file, O_RDWR | O_CREAT | O_TRUNC, 0644);
 	if (!buffer) {
 		RZ_LOG_ERROR("cannot create file '%s'\n", output_file);
+		rz_sign_flirt_node_free(node);
 		return false;
 	}
 
@@ -472,7 +473,8 @@ RZ_API bool rz_core_flirt_create_file(RZ_NONNULL RzCore *core, RZ_NONNULL const 
 		if (RZ_STR_ISEMPTY(hdr_lib)) {
 			RZ_LOG_WARN("config 'flirt.sig.library' is empty. using default value '" RZ_FLIRT_LIBRARY_NAME_DFL "'\n");
 			hdr_lib = RZ_FLIRT_LIBRARY_NAME_DFL;
-		} else if (architecture >= RZ_FLIRT_SIG_ARCH_ANY) {
+		}
+		if (architecture >= RZ_FLIRT_SIG_ARCH_ANY) {
 			RZ_LOG_ERROR("FLIRT: architecture '%s' is not supported as .sig file, we suggest to use the .pat format.\n", hdr_arch);
 			RZ_LOG_ERROR("FLIRT: we suggest to open an issue to discuss with the rizin team about it.\n");
 			result = false;
@@ -481,7 +483,7 @@ RZ_API bool rz_core_flirt_create_file(RZ_NONNULL RzCore *core, RZ_NONNULL const 
 
 		RzFlirtCompressedOptions options = {
 			.version = hdr_version,
-			.arch = rz_core_flirt_arch_from_name(hdr_arch),
+			.arch = architecture,
 			.file = rz_core_flirt_file_from_option_list(hdr_file),
 			.os = rz_core_flirt_os_from_option_list(hdr_os),
 			.app = RZ_FLIRT_SIG_APP_ALL,
@@ -557,6 +559,7 @@ RZ_API bool rz_core_flirt_convert_file(RZ_NONNULL RzCore *core, RZ_NONNULL const
 	bool result = false;
 	if (!(buffer = rz_buf_new_file(output_file, O_RDWR | O_CREAT | O_TRUNC, 0644))) {
 		RZ_LOG_ERROR("FLIRT: cannot open %s (write mode)\n", output_file);
+		rz_sign_flirt_node_free(node);
 		return false;
 	} else if (!strcmp(out_extension, ".pat")) {
 		result = rz_sign_flirt_write_string_pattern_to_buffer(node, buffer);
@@ -572,7 +575,8 @@ RZ_API bool rz_core_flirt_convert_file(RZ_NONNULL RzCore *core, RZ_NONNULL const
 		if (RZ_STR_ISEMPTY(hdr_lib)) {
 			RZ_LOG_WARN("config 'flirt.sig.library' is empty. using default value '" RZ_FLIRT_LIBRARY_NAME_DFL "'\n");
 			hdr_lib = RZ_FLIRT_LIBRARY_NAME_DFL;
-		} else if (architecture >= RZ_FLIRT_SIG_ARCH_ANY) {
+		}
+		if (architecture >= RZ_FLIRT_SIG_ARCH_ANY) {
 			RZ_LOG_ERROR("FLIRT: architecture '%s' is not supported as .sig file, we suggest to use the .pat format.\n", hdr_arch);
 			RZ_LOG_ERROR("FLIRT: we suggest to open an issue to discuss with the rizin team about it.\n");
 			result = false;

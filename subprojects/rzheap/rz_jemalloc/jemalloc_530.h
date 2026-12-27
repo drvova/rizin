@@ -1087,13 +1087,14 @@ static inline ut64 rtree_leaf_elm_bits_edata_get_530(ut64 bits) {
 	return ptr;
 }
 
-static inline void rtree_params_530(const RzJemallocConfig530 *config, ut32 *lg_page, ut32 *rtree_nsb,
-	ut32 *bits_per_level, ut32 *max_subkeys, ut64 *root_offset) {
-	*lg_page = config->lg_page;
-	*rtree_nsb = config->rtree_nsb;
-	*bits_per_level = config->rtree_bits_per_level;
-	*max_subkeys = 1U << config->rtree_bits_per_level;
-	*root_offset = config->rtree_offsets.root;
+/*
+ * The levels before the leaves use rtree_bits_per_level bits of the address each, the leaves use
+ * all the remaining ones: 17, 17 and 18 for the 52 bits of riscv64.
+ *
+ * source: https://github.com/jemalloc/jemalloc/blob/5.3.0/include/jemalloc/internal/rtree.h
+ */
+static inline ut32 rtree_leaf_bits_530(const RzJemallocConfig530 *config) {
+	return config->rtree_nsb - (config->rtree_height - 1) * config->rtree_bits_per_level;
 }
 
 #endif // RZ_JEMALLOC_530_H

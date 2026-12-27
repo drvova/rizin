@@ -111,8 +111,12 @@ static RZ_OWN char *get_message_dispatch_method(RzCore *core, ut64 meta_class_ad
 	char *classname = NULL;
 	rz_pvector_foreach (symbols, it) {
 		RzBinSymbol *symbol = *it;
-		if (symbol->vaddr == meta_class_addr) {
-			classname = rz_str_dup(strstr(symbol->name, "CLASS_$_") + strlen("CLASS_$_"));
+		if (symbol->vaddr != meta_class_addr || !symbol->name) {
+			continue;
+		}
+		const char *class_prefix = strstr(symbol->name, "CLASS_$_");
+		if (class_prefix) {
+			classname = rz_str_dup(class_prefix + strlen("CLASS_$_"));
 			break;
 		}
 	}
@@ -215,7 +219,13 @@ static void devirtualize_msg_dispatch(RzCore *core, RzSetU *msg_dispatch_addr) {
 
 	track_init(core);
 
-	ut8 *bytes = malloc(end - start);
+	ut8 *bytes = calloc(1, end - start);
+	if (!bytes) {
+		RZ_LOG_ERROR("Cannot read at offset 0x%08" PFMT64x "\n", start);
+		rz_set_u_free(xref_addrs);
+		rz_analysis_op_free(op);
+		return;
+	}
 	if (!rz_io_read_at_mapped(core->io, start, bytes, end - start)) {
 		RZ_LOG_ERROR("Cannot read at offset 0x%08" PFMT64x "\n", start);
 	}
@@ -224,6 +234,10 @@ static void devirtualize_msg_dispatch(RzCore *core, RzSetU *msg_dispatch_addr) {
 	bool refresh_vm = false;
 	while (start < end) {
 		rz_analysis_op(core->analysis, op, start, bytes + offset, end - start, RZ_ANALYSIS_OP_MASK_ALL);
+		if (op->size < 1) {
+			// An invalid instruction may have no size
+			break;
+		}
 		if (refresh_vm) {
 			rz_core_analysis_il_reinit(core);
 		}
@@ -251,6 +265,7 @@ static void devirtualize_msg_dispatch(RzCore *core, RzSetU *msg_dispatch_addr) {
 				rz_core_meta_comment_add(core, str_comment, start);
 				RZ_FREE(str_comment);
 				add_virtual_xrefs(core->analysis, vmethod_name, op->addr);
+				free(vmethod_name);
 			}
 		}
 		start += op->size;
@@ -288,7 +303,13 @@ static void devirtualize_msg_super_dispatch(RzCore *core, RzSetU *msg_super_disp
 	}
 
 	track_init(core);
-	ut8 *bytes = malloc(end - start);
+	ut8 *bytes = calloc(1, end - start);
+	if (!bytes) {
+		RZ_LOG_ERROR("Cannot read at offset 0x%08" PFMT64x "\n", start);
+		rz_set_u_free(xref_addrs);
+		rz_analysis_op_free(op);
+		return;
+	}
 	if (!rz_io_read_at_mapped(core->io, start, bytes, end - start)) {
 		RZ_LOG_ERROR("Cannot read at offset 0x%08" PFMT64x "\n", start);
 	}
@@ -296,7 +317,7 @@ static void devirtualize_msg_super_dispatch(RzCore *core, RzSetU *msg_super_disp
 	ut64 offset = 0;
 	bool refresh_vm = false;
 	while (start < end) {
-		if (rz_analysis_op(core->analysis, op, start, bytes + offset, end - start, RZ_ANALYSIS_OP_MASK_ALL) < 1) {
+		if (rz_analysis_op(core->analysis, op, start, bytes + offset, end - start, RZ_ANALYSIS_OP_MASK_ALL) < 1 || op->size < 1) {
 			break;
 		}
 		if (refresh_vm) {

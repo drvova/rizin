@@ -23,6 +23,13 @@
 		} \
 	} while (0)
 
+/**
+ * \brief Order of two signed numbers from high to low. Their difference can be too large for an int.
+ */
+static inline int compare_descending(st64 a, st64 b) {
+	return (b > a) - (b < a);
+}
+
 typedef enum {
 	DIFF_MODE_STANDARD = 0,
 	DIFF_MODE_JSON,
@@ -126,6 +133,7 @@ typedef struct diff_colors_t {
 
 typedef struct diff_hex_view_t {
 	char *line;
+	int line_size;
 	ut8 *buffer_a;
 	ut8 *buffer_b;
 	ut64 size_a;
@@ -158,8 +166,7 @@ typedef struct diff_hex_view_t {
 #define rz_diff_set_def(x, d, v) \
 	do { \
 		if ((x) != (d)) { \
-			RZ_LOG_ERROR("rz-diff: error, invalid combination of arguments for '-%c' (expected " #d " but found something else)\n", c); \
-			return; \
+			rz_diff_error_opt(ctx, DIFF_OPT_UNKNOWN, "invalid combination of arguments for '-%c' (expected " #d " but found something else)\n", c); \
 		} \
 		(x) = (v); \
 	} while (0)
@@ -339,6 +346,7 @@ static void rz_diff_parse_arguments(int argc, const char **argv, DiffContext *ct
 			rz_diff_error_opt(ctx, DIFF_OPT_ERROR, "option -T argument is not compatible with -d.\n");
 		}
 
+		c = 'd'; // for the error message
 		rz_diff_ctx_set_opt(ctx, DIFF_OPT_DISTANCE);
 		if (!strcmp(algorithm, "myers")) {
 			rz_diff_ctx_set_dist(ctx, DIFF_DISTANCE_MYERS);
@@ -354,6 +362,7 @@ static void rz_diff_parse_arguments(int argc, const char **argv, DiffContext *ct
 			rz_diff_error_opt(ctx, DIFF_OPT_ERROR, "option -d argument '%s' is not a recognized algorithm.\n", algorithm);
 		}
 	} else if (type) {
+		c = 't'; // for the error message
 		rz_diff_ctx_set_opt(ctx, DIFF_OPT_UNIFIED);
 
 		if (ctx->command_line) {
@@ -793,10 +802,14 @@ static const void *rz_diff_pvector_elem_at(const RzPVector /*<void *>*/ *array, 
 
 /**************************************** imports ***************************************/
 
+static ut32 text_hash(const char *text) {
+	return rz_diff_hash_data((const ut8 *)text, strlen(SAFE_STR(text)));
+}
+
 static ut32 import_hash(const RzBinImport *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->name, strlen(elem->name));
-	hash ^= rz_diff_hash_data((const ut8 *)elem->bind, strlen(SAFE_STR(elem->bind)));
-	hash ^= rz_diff_hash_data((const ut8 *)elem->type, strlen(SAFE_STR(elem->type)));
+	ut32 hash = text_hash(elem->name);
+	hash ^= text_hash(elem->bind);
+	hash ^= text_hash(elem->type);
 	return hash;
 }
 
@@ -848,10 +861,10 @@ static RzDiff *rz_diff_imports_new(DiffFile *dfile_a, DiffFile *dfile_b) {
 /**************************************** symbols ***************************************/
 
 static ut32 symbol_hash_addr(const RzBinSymbol *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->name, elem->name ? strlen(elem->name) : 0);
-	hash ^= rz_diff_hash_data((const ut8 *)elem->dname, elem->dname ? strlen(elem->dname) : 0);
-	hash ^= rz_diff_hash_data((const ut8 *)elem->libname, elem->libname ? strlen(elem->libname) : 0);
-	hash ^= rz_diff_hash_data((const ut8 *)elem->classname, elem->classname ? strlen(elem->classname) : 0);
+	ut32 hash = text_hash(elem->name);
+	hash ^= text_hash(elem->dname);
+	hash ^= text_hash(elem->libname);
+	hash ^= text_hash(elem->classname);
 	hash ^= (ut32)(elem->vaddr >> 32);
 	hash ^= (ut32)elem->vaddr;
 	hash ^= (ut32)(elem->paddr >> 32);
@@ -860,16 +873,16 @@ static ut32 symbol_hash_addr(const RzBinSymbol *elem) {
 }
 
 static int symbol_compare_addr(const RzBinSymbol *a, const RzBinSymbol *b) {
-	st64 ret;
+	int ret;
 	IF_STRCMP_S(ret, a->classname, b->classname);
 	IF_STRCMP_S(ret, a->libname, b->libname);
 	IF_STRCMP_S(ret, a->dname, b->dname);
 	IF_STRCMP_S(ret, a->name, b->name);
-	ret = ((st64)b->paddr) - ((st64)a->paddr);
+	ret = compare_descending(a->paddr, b->paddr);
 	if (ret) {
 		return ret;
 	}
-	return ((st64)b->vaddr) - ((st64)a->vaddr);
+	return compare_descending(a->vaddr, b->vaddr);
 }
 
 static void symbol_stringify_addr(const RzBinSymbol *elem, RzStrBuf *sb) {
@@ -877,7 +890,7 @@ static void symbol_stringify_addr(const RzBinSymbol *elem, RzStrBuf *sb) {
 }
 
 static ut32 symbol_hash(const RzBinSymbol *elem) {
-	return rz_diff_hash_data((const ut8 *)elem->name, strlen(elem->name));
+	return text_hash(elem->name);
 }
 
 static int symbol_compare(const RzBinSymbol *a, const RzBinSymbol *b) {
@@ -925,7 +938,7 @@ static RzDiff *rz_diff_symbols_new(DiffFile *dfile_a, DiffFile *dfile_b, bool co
 /**************************************** strings ***************************************/
 
 static ut32 string_hash_addr(const RzBinString *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->string, elem->size);
+	ut32 hash = text_hash(elem->string);
 	hash ^= (ut32)(elem->vaddr >> 32);
 	hash ^= (ut32)elem->vaddr;
 	hash ^= (ut32)(elem->paddr >> 32);
@@ -934,17 +947,17 @@ static ut32 string_hash_addr(const RzBinString *elem) {
 }
 
 static int string_compare_addr(const RzBinString *a, const RzBinString *b) {
-	st64 ret;
-	ret = ((st64)b->size) - ((st64)a->size);
+	int ret;
+	ret = compare_descending(a->size, b->size);
 	if (ret) {
 		return ret;
 	}
 	IF_STRCMP_S(ret, a->string, b->string);
-	ret = ((st64)b->paddr) - ((st64)a->paddr);
+	ret = compare_descending(a->paddr, b->paddr);
 	if (ret) {
 		return ret;
 	}
-	return ((st64)b->vaddr) - ((st64)a->vaddr);
+	return compare_descending(a->vaddr, b->vaddr);
 }
 
 static void string_stringify_addr(const RzBinString *elem, RzStrBuf *sb) {
@@ -952,12 +965,12 @@ static void string_stringify_addr(const RzBinString *elem, RzStrBuf *sb) {
 }
 
 static ut32 string_hash(const RzBinString *elem) {
-	return rz_diff_hash_data((const ut8 *)elem->string, elem->size);
+	return text_hash(elem->string);
 }
 
 static int string_compare(const RzBinString *a, const RzBinString *b) {
-	st64 ret;
-	ret = ((st64)b->size) - ((st64)a->size);
+	int ret;
+	ret = compare_descending(a->size, b->size);
 	if (ret) {
 		return ret;
 	}
@@ -1004,8 +1017,8 @@ static RzDiff *rz_diff_strings_new(DiffFile *dfile_a, DiffFile *dfile_b, bool co
 /**************************************** classes ***************************************/
 
 static ut32 class_hash_addr(const RzBinClass *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->name, strlen(elem->name));
-	hash ^= rz_diff_hash_data((const ut8 *)elem->super, strlen(elem->super));
+	ut32 hash = text_hash(elem->name);
+	hash ^= text_hash(elem->super);
 	hash ^= (ut32)(elem->addr >> 32);
 	hash ^= (ut32)elem->addr;
 	return hash;
@@ -1015,7 +1028,7 @@ static int class_compare_addr(const RzBinClass *a, const RzBinClass *b) {
 	int ret;
 	IF_STRCMP_S(ret, a->super, b->super);
 	IF_STRCMP_S(ret, a->name, b->name);
-	return a->addr - b->addr;
+	return compare_descending(a->addr, b->addr);
 }
 
 static void class_stringify_addr(const RzBinClass *elem, RzStrBuf *sb) {
@@ -1023,8 +1036,8 @@ static void class_stringify_addr(const RzBinClass *elem, RzStrBuf *sb) {
 }
 
 static ut32 class_hash(const RzBinClass *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->name, strlen(elem->name));
-	hash ^= rz_diff_hash_data((const ut8 *)elem->super, strlen(elem->super));
+	ut32 hash = text_hash(elem->name);
+	hash ^= text_hash(elem->super);
 	return hash;
 }
 
@@ -1084,16 +1097,16 @@ static ut32 entry_hash(const RzBinAddr *elem) {
 }
 
 static int entry_compare(const RzBinAddr *a, const RzBinAddr *b, void *user) {
-	st64 ret;
-	ret = ((st64)b->paddr) - ((st64)a->paddr);
+	int ret;
+	ret = compare_descending(a->paddr, b->paddr);
 	if (ret) {
 		return ret;
 	}
-	ret = ((st64)b->vaddr) - ((st64)a->vaddr);
+	ret = compare_descending(a->vaddr, b->vaddr);
 	if (ret) {
 		return ret;
 	}
-	return b->type - a->type;
+	return compare_descending(a->type, b->type);
 }
 
 static void entry_stringify(const RzBinAddr *elem, RzStrBuf *sb) {
@@ -1155,7 +1168,7 @@ static RzDiff *rz_diff_entries_new(DiffFile *dfile_a, DiffFile *dfile_b) {
 /**************************************** libraries ***************************************/
 
 static ut32 libs_hash(const char *elem) {
-	return rz_diff_hash_data((const ut8 *)elem, strlen(elem));
+	return text_hash(elem);
 }
 
 static int libs_compare(const char *a, const char *b) {
@@ -1203,7 +1216,7 @@ static RzDiff *rz_diff_libraries_new(DiffFile *dfile_a, DiffFile *dfile_b) {
 /**************************************** sections ***************************************/
 
 static ut32 section_hash_addr(const RzBinSection *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->name, strlen(elem->name));
+	ut32 hash = text_hash(elem->name);
 	hash ^= elem->perm;
 	hash ^= (ut32)(elem->align >> 32);
 	hash ^= (ut32)elem->align;
@@ -1219,29 +1232,29 @@ static ut32 section_hash_addr(const RzBinSection *elem) {
 }
 
 static int section_compare_addr(const RzBinSection *a, const RzBinSection *b) {
-	st64 ret;
+	int ret;
 	IF_STRCMP_S(ret, a->name, b->name);
-	ret = ((st64)b->size) - ((st64)a->size);
+	ret = compare_descending(a->size, b->size);
 	if (ret) {
 		return ret;
 	}
-	ret = ((st64)b->vsize) - ((st64)a->vsize);
+	ret = compare_descending(a->vsize, b->vsize);
 	if (ret) {
 		return ret;
 	}
-	ret = ((st64)b->paddr) - ((st64)a->paddr);
+	ret = compare_descending(a->paddr, b->paddr);
 	if (ret) {
 		return ret;
 	}
-	ret = ((st64)b->vaddr) - ((st64)a->vaddr);
+	ret = compare_descending(a->vaddr, b->vaddr);
 	if (ret) {
 		return ret;
 	}
-	ret = ((st64)b->perm) - ((st64)a->perm);
+	ret = compare_descending(a->perm, b->perm);
 	if (ret) {
 		return ret;
 	}
-	return ((st64)b->align) - ((st64)a->align);
+	return compare_descending(a->align, b->align);
 }
 
 static void section_stringify_addr(const RzBinSection *elem, RzStrBuf *sb) {
@@ -1258,7 +1271,7 @@ static void section_stringify_addr(const RzBinSection *elem, RzStrBuf *sb) {
 }
 
 static ut32 section_hash(const RzBinSection *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->name, strlen(elem->name));
+	ut32 hash = text_hash(elem->name);
 	hash ^= elem->perm;
 	hash ^= (ut32)(elem->align >> 32);
 	hash ^= (ut32)elem->align;
@@ -1266,13 +1279,13 @@ static ut32 section_hash(const RzBinSection *elem) {
 }
 
 static int section_compare(const RzBinSection *a, const RzBinSection *b) {
-	st64 ret;
+	int ret;
 	IF_STRCMP_S(ret, a->name, b->name);
-	ret = ((st64)b->perm) - ((st64)a->perm);
+	ret = compare_descending(a->perm, b->perm);
 	if (ret) {
 		return ret;
 	}
-	return ((st64)b->align) - ((st64)a->align);
+	return compare_descending(a->align, b->align);
 }
 
 static void section_stringify(const RzBinSection *elem, RzStrBuf *sb) {
@@ -1318,8 +1331,8 @@ static RzDiff *rz_diff_sections_new(DiffFile *dfile_a, DiffFile *dfile_b, bool c
 /**************************************** fields ***************************************/
 
 static ut32 field_hash_addr(const RzBinField *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->name, strlen(elem->name));
-	hash ^= rz_diff_hash_data((const ut8 *)elem->type, strlen(SAFE_STR(elem->type)));
+	ut32 hash = text_hash(elem->name);
+	hash ^= text_hash(elem->type);
 	hash ^= (ut32)(elem->paddr >> 32);
 	hash ^= (ut32)elem->paddr;
 	hash ^= (ut32)(elem->vaddr >> 32);
@@ -1328,18 +1341,18 @@ static ut32 field_hash_addr(const RzBinField *elem) {
 }
 
 static int field_compare_addr(const RzBinField *a, const RzBinField *b) {
-	st64 ret;
+	int ret;
 	IF_STRCMP_S(ret, a->name, b->name);
 	IF_STRCMP_S(ret, a->type, b->type);
-	ret = ((st64)b->size) - ((st64)a->size);
+	ret = compare_descending(a->size, b->size);
 	if (ret) {
 		return ret;
 	}
-	ret = ((st64)b->paddr) - ((st64)a->paddr);
+	ret = compare_descending(a->paddr, b->paddr);
 	if (ret) {
 		return ret;
 	}
-	return ((st64)b->vaddr) - ((st64)a->vaddr);
+	return compare_descending(a->vaddr, b->vaddr);
 }
 
 static void field_stringify_addr(const RzBinField *elem, RzStrBuf *sb) {
@@ -1348,8 +1361,8 @@ static void field_stringify_addr(const RzBinField *elem, RzStrBuf *sb) {
 }
 
 static ut32 field_hash(const RzBinField *elem) {
-	ut32 hash = rz_diff_hash_data((const ut8 *)elem->name, strlen(elem->name));
-	hash ^= rz_diff_hash_data((const ut8 *)elem->type, strlen(SAFE_STR(elem->type)));
+	ut32 hash = text_hash(elem->name);
+	hash ^= text_hash(elem->type);
 	return hash;
 }
 
@@ -1925,7 +1938,7 @@ static void diff_graph_function_detail_as_json(const char *object_name, RzAnalys
 static void diff_graph_as_json(RzCore *core_a, RzAnalysisFunction *fcn_a, RzCore *core_b, RzAnalysisFunction *fcn_b, RzAnalysisMatchResult *result, PJ *pj) {
 	pj_o(pj);
 	diff_graph_function_detail_as_json("source", fcn_a, pj);
-	diff_graph_function_detail_as_json("match", fcn_a, pj);
+	diff_graph_function_detail_as_json("match", fcn_b, pj);
 	diff_graph_result_as_json(core_a, fcn_a, core_b, fcn_b, result, pj);
 	pj_end(pj);
 }
@@ -2108,11 +2121,11 @@ static void diff_similarity_as_table(RzAnalysisFunction *fcn_a, RzAnalysisFuncti
 
 	if (no_name) {
 		if (fcn_a && fcn_b) {
-			rz_table_add_rowf(table, "nXssXn", size_a, fcn_a->addr, type_s, type_n, fcn_b->addr, fcn_b->addr, size_b);
+			rz_table_add_rowf(table, "nXssXn", size_a, fcn_a->addr, type_s, type_n, fcn_b->addr, size_b);
 		} else if (fcn_a) {
 			rz_table_add_rowf(table, "nXssXn", size_a, fcn_a->addr, type_s, type_n, UT64_MAX, size_b);
 		} else {
-			rz_table_add_rowf(table, "nXssXn", size_a, UT64_MAX, type_s, type_n, size_b, fcn_b->addr);
+			rz_table_add_rowf(table, "nXssXn", size_a, UT64_MAX, type_s, type_n, fcn_b->addr, size_b);
 		}
 		return;
 	}
@@ -2435,6 +2448,10 @@ typedef enum diff_hex_len_t {
 	DIFF_HEX_32 = 154,
 } DiffHexLen;
 
+// Rows of 32 bytes with a color code of up to 32 characters around each value
+#define DIFF_HEX_MIN_LINE   (2 * 32 * 2 * 48)
+#define DIFF_HEX_MIN_BUFFER 32
+
 static inline int diff_hexdump_partial(DiffHexView *hview, int hexlen, int lp, int lsize, const ut8 *bytes_a, const ut8 *bytes_b, ut64 address_a, ut64 address_b, ut64 size_a, ut64 size_b, ut64 pos, ssize_t read_a, ssize_t read_b, ssize_t skip_a, ssize_t skip_b) {
 	const char *number = hview->colors.number;
 	const char *match = hview->colors.match;
@@ -2496,15 +2513,13 @@ static inline int diff_hexdump_partial(DiffHexView *hview, int hexlen, int lp, i
 }
 
 static inline void diff_hexdump_line(DiffHexView *hview, DiffHexLen hlen, ut64 pos, ssize_t read_a, ssize_t read_b, ssize_t skip_a, ssize_t skip_b) {
-	int width = hview->screen.width;
-	int height = hview->screen.height;
 	char *line = hview->line;
 	const ut8 *buffer_a = hview->buffer_a;
 	const ut8 *buffer_b = hview->buffer_b;
 	ut64 address_a = hview->address_a;
 	ut64 address_b = hview->address_b;
 	int lp = 0;
-	int lsize = width * height;
+	int lsize = hview->line_size;
 	int hexlen = 0;
 
 	switch (hlen) {
@@ -2573,13 +2588,14 @@ static bool rz_diff_draw_tui(DiffHexView *hview, bool show_help) {
 	int shift = 8, offlen = 16, xpos = 0;
 	int width = hview->screen.width;
 	int height = hview->screen.height;
-	int lsize = width * height;
+	int lsize = hview->line_size;
 	DiffHexLen hlen = 0;
 	DiffIO *io_a = hview->io_a;
 	DiffIO *io_b = hview->io_b;
 	ut64 filesize_a = hview->io_a->filesize;
 	ut64 filesize_b = hview->io_b->filesize;
-	ut64 max_rows = height - 2;
+	// without the border and the line with the column numbers
+	const int max_rows = RZ_MAX(height - (hview->column_descr ? 3 : 2), 0);
 	ut64 skip_a = 0;
 	ut64 skip_b = 0;
 	RzConsCanvas *canvas = hview->canvas;
@@ -2598,7 +2614,7 @@ static bool rz_diff_draw_tui(DiffHexView *hview, bool show_help) {
 
 	offlen = offset_len(hview);
 	hlen = len_draw_hexdump(hview);
-	xpos = RZ_MAX((width / 2) - hlen, 0);
+	xpos = RZ_MAX((width / 2) - (int)hlen, 0);
 
 	const char *p = NULL;
 	const char *file_a = io_a->filename;
@@ -2612,10 +2628,6 @@ static bool rz_diff_draw_tui(DiffHexView *hview, bool show_help) {
 	p = io_b->filename;
 	while ((p = strstr(file_b, RZ_SYS_DIR))) {
 		file_b = p + 1;
-	}
-
-	if (hview->column_descr) {
-		max_rows--;
 	}
 
 	if (hview->address_a > hview->size_a && (hview->address_a + hview->size_a) < hview->size_a) {
@@ -2650,9 +2662,9 @@ static bool rz_diff_draw_tui(DiffHexView *hview, bool show_help) {
 	rz_cons_clear(hview->cons);
 	rz_cons_canvas_clear(canvas);
 	shift = seek_min_shift(hview);
-	for (ut64 h = 0, pos = 0; h < max_rows; ++h) {
+	for (int h = 0; h < max_rows; ++h) {
 		// draw hexadecimal values
-		pos = h << shift;
+		const ut64 pos = (ut64)h << shift;
 		diff_hexdump_line(hview, hlen, pos, read_a - pos, read_b - pos, skip_a, skip_b);
 		rz_cons_canvas_gotoxy(canvas, xpos, h + (hview->column_descr ? 2 : 1));
 		rz_cons_canvas_write(canvas, line);
@@ -2881,7 +2893,7 @@ static void find_next_diff(DiffHexView *hview, ut64 seek) {
 		minread = RZ_MIN(minsize, minread);
 		minseek = RZ_MIN(seek, minread);
 		for (ssize_t i = 0; i < minread; i += minseek) {
-			if (memcmp(&hview->buffer_a[i], &hview->buffer_b[i], minseek)) {
+			if (memcmp(&hview->buffer_a[i], &hview->buffer_b[i], RZ_MIN(minseek, minread - i))) {
 				hview->address_a = address_a;
 				hview->address_b = address_b;
 				return;
@@ -2939,16 +2951,29 @@ static void find_prev_diff(DiffHexView *hview, ut64 seek) {
 	hview->address_b = RZ_MAX(address_b, 0);
 }
 
+/**
+ * \brief Number of bytes to show for each file, with at least one row for a very small screen.
+ */
+static ut64 hex_buffer_size(int width, int height) {
+	return RZ_MAX((st64)(width / 2) * (height - 2), DIFF_HEX_MIN_BUFFER);
+}
+
+/**
+ * \brief Size of the buffer for a line, which has color codes for each byte.
+ */
+static int hex_line_size(int width, int height) {
+	return RZ_MAX(width * height, DIFF_HEX_MIN_LINE);
+}
+
 static void rz_diff_resize_buffer(DiffHexView *hview) {
 	int height, width = rz_cons_get_size(hview->cons, &height);
 
-	ut64 size_a = ((st64)(width / 2) * (height - 2));
-	ut64 size_b = ((st64)(width / 2) * (height - 2));
-	st64 video_size = width;
-	video_size *= height;
+	ut64 size_a = hex_buffer_size(width, height);
+	ut64 size_b = size_a;
+	const int line_size = hex_line_size(width, height);
 
 	// build the replacement view state first so resize is like all-or-nothing.
-	char *new_line = malloc(video_size);
+	char *new_line = malloc(line_size);
 	ut8 *new_buf_a = malloc(size_a);
 	ut8 *new_buf_b = malloc(size_b);
 	if (!new_line || !new_buf_a || !new_buf_b) {
@@ -2975,6 +3000,7 @@ static void rz_diff_resize_buffer(DiffHexView *hview) {
 	free(hview->buffer_b);
 	rz_cons_canvas_free(hview->canvas);
 	hview->line = new_line;
+	hview->line_size = line_size;
 	hview->buffer_a = new_buf_a;
 	hview->buffer_b = new_buf_b;
 	hview->size_a = size_a;
@@ -2992,6 +3018,7 @@ static bool rz_diff_hex_visual(DiffContext *ctx) {
 	DiffIO *io_b = NULL;
 	RzConsCanvas *canvas = NULL;
 	DiffHexView hview;
+	bool success = false;
 	bool draw_visual = true;
 	bool show_help = false;
 	int read, pressed;
@@ -3044,15 +3071,14 @@ static bool rz_diff_hex_visual(DiffContext *ctx) {
 		goto rz_diff_hex_visual_fail;
 	}
 
-	size_a = ((width / 2) * (height - 2));
-	size_b = ((width / 2) * (height - 2));
+	size_a = hex_buffer_size(width, height);
+	size_b = size_a;
 
 	canvas->color = true;
 	canvas->linemode = 1;
 
-	st64 video_size = width;
-	video_size *= height;
-	hview.line = malloc(video_size);
+	hview.line_size = hex_line_size(width, height);
+	hview.line = malloc(hview.line_size);
 	if (!hview.line) {
 		rz_diff_error("cannot allocate line buffer.\n");
 		goto rz_diff_hex_visual_fail;
@@ -3092,9 +3118,10 @@ static bool rz_diff_hex_visual(DiffContext *ctx) {
 		if (!rz_diff_draw_tui(&hview, show_help)) {
 			break;
 		}
-		seekmin = seek_min_value(&hview);
 		read = rz_cons_readchar(console);
 		pressed = rz_cons_arrow_to_hjkl(console, read);
+		// the size of the screen can change while it waits for a key
+		seekmin = seek_min_value(&hview);
 
 		if (show_help && (pressed == 'q' || pressed == 'Q')) {
 			// allow to close the help without closing the util
@@ -3157,12 +3184,12 @@ static bool rz_diff_hex_visual(DiffContext *ctx) {
 			break;
 		/* ARROWS */
 		case '1':
-			hview.address_a -= (seekmin * (height - 2));
-			hview.address_b -= (seekmin * (height - 2));
+			hview.address_a -= (seekmin * (hview.screen.height - 2));
+			hview.address_b -= (seekmin * (hview.screen.height - 2));
 			break;
 		case '2':
-			hview.address_a += (seekmin * (height - 2));
-			hview.address_b += (seekmin * (height - 2));
+			hview.address_a += (seekmin * (hview.screen.height - 2));
+			hview.address_b += (seekmin * (hview.screen.height - 2));
 			break;
 		case 'K':
 		case 'k':
@@ -3201,6 +3228,7 @@ static bool rz_diff_hex_visual(DiffContext *ctx) {
 	rz_cons_clear(console);
 	rz_cons_print(console, Color_RESET_TERMINAL);
 	rz_cons_flush(console);
+	success = true;
 
 rz_diff_hex_visual_fail:
 	free(hview.line);
@@ -3209,9 +3237,9 @@ rz_diff_hex_visual_fail:
 	rz_cons_canvas_free(canvas);
 	rz_diff_io_close(io_a);
 	rz_diff_io_close(io_b);
+	// also frees the console
 	rz_core_free(core);
-	rz_cons_free(console);
-	return true;
+	return success;
 }
 
 RZ_API int rz_main_rz_diff(int argc, const char **argv) {

@@ -183,7 +183,10 @@ RZ_API RzCoreTask *rz_core_task_new(RzCoreTaskScheduler *sched, RzCoreTaskRunner
 	task->runner = runner;
 	task->runner_free = runner_free;
 	task->runner_user = runner_user;
+	TASK_SIGSET_T old_sigset;
+	tasks_lock_enter(sched, &old_sigset);
 	task->id = sched->task_id_next++;
+	tasks_lock_leave(sched, &old_sigset);
 	task->state = RZ_CORE_TASK_STATE_BEFORE_START;
 	task->refcount = 1;
 	task->transient = false;
@@ -239,15 +242,15 @@ RZ_API void rz_core_task_schedule(RzCoreTask *current, RzTaskState next_state) {
 	RzCoreTaskScheduler *sched = current->sched;
 	bool stop = next_state != RZ_CORE_TASK_STATE_RUNNING;
 
+	TASK_SIGSET_T old_sigset;
+	tasks_lock_enter(sched, &old_sigset);
+
 	if (sched->oneshot_running || (!stop && sched->tasks_running == 1 && sched->oneshots_enqueued == 0)) {
+		tasks_lock_leave(sched, &old_sigset);
 		return;
 	}
 
 	sched->current_task = NULL;
-
-	TASK_SIGSET_T old_sigset;
-	tasks_lock_enter(sched, &old_sigset);
-
 	current->state = next_state;
 
 	if (stop) {
@@ -279,8 +282,9 @@ RZ_API void rz_core_task_schedule(RzCoreTask *current, RzTaskState next_state) {
 	if (next) {
 		rz_th_lock_enter(next->dispatch_lock);
 		next->dispatched = true;
-		rz_th_lock_leave(next->dispatch_lock);
+		// signal with the lock: without it, next can run, end and be freed before the signal
 		rz_th_cond_signal(next->dispatch_cond);
+		rz_th_lock_leave(next->dispatch_lock);
 		if (!stop) {
 			while (!current->dispatched) {
 				rz_th_cond_wait(current->dispatch_cond, current->dispatch_lock);
@@ -357,15 +361,19 @@ static void *task_run_thread(RzCoreTask *task) {
 
 	task_wakeup(task);
 
-	if (task->breaked) {
-		// breaked in RZ_CORE_TASK_STATE_BEFORE_START
-		goto nonstart;
+	TASK_SIGSET_T old_sigset;
+	tasks_lock_enter(sched, &old_sigset);
+	// breaked in RZ_CORE_TASK_STATE_BEFORE_START
+	bool breaked = task->breaked;
+	tasks_lock_leave(sched, &old_sigset);
+
+	if (!breaked) {
+		task->runner(sched, task->runner_user);
+	} else if (sched->ctx_switch) {
+		// a runner leaves its context at the end, which can be freed with the task
+		sched->ctx_switch(sched->main_task, sched->ctx_switch_user);
 	}
 
-	task->runner(sched, task->runner_user);
-
-	TASK_SIGSET_T old_sigset;
-nonstart:
 	tasks_lock_enter(sched, &old_sigset);
 
 	task_end(task);

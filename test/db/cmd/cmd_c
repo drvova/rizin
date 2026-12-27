@@ -225,10 +225,10 @@ EXPECT=<<EOF
  0x00005b51  sar rsi, 0x03                    ! 0x00005b10  lea rdi, qword [rip+0x1c751]
  0x00005b55  mov rax, rsi                     ! 0x00005b17  lea rax, qword [rip+0x1c74a]
  0x00005b58  shr rax, 0x3f                    ! 0x00005b1e  cmp rax, rdi
- 0x00005b5c  add rsi, rax                     ! 0x00005b21  jz 0x5b20
+ 0x00005b5c  add rsi, rax                     ! 0x00005b21  jz 0x5b38
  0x00005b5f  sar rsi, 0x01                    ! 0x00005b23  mov rax, qword [rip+0x1c196]
  0x00005b62  jz 0x5b78                        ! 0x00005b2a  test rax, rax
- 0x00005b64  mov rax, qword [rip+0x1c43d]     ! 0x00005b2d  jz 0x5b1c
+ 0x00005b64  mov rax, qword [rip+0x1c43d]     ! 0x00005b2d  jz 0x5b38
  0x00005b6b  test rax, rax                    ! 0x00005b2f  jmp rax
  0x00005b6e  jz 0x5b78                        ! 0x00005b31  nop dword [rax], eax
  0x00005b70  jmp rax                          ! 0x00005b38  ret
@@ -241,17 +241,17 @@ EXPECT=<<EOF
  0x00005b8d  push rbp                         ! 0x00005b58  shr rax, 0x3f
  0x00005b8e  cmp qword [rip+0x1c432], 0x00    ! 0x00005b5c  add rsi, rax
  0x00005b96  mov rbp, rsp                     ! 0x00005b5f  sar rsi, 0x01
- 0x00005b99  jz 0x5ba8                        ! 0x00005b62  jz 0x5b5c
+ 0x00005b99  jz 0x5ba8                        ! 0x00005b62  jz 0x5b78
  0x00005b9b  mov rdi, qword [rip+0x1c466]     ! 0x00005b64  mov rax, qword [rip+0x1c43d]
  0x00005ba2  call qword [rip+0x1c420]         ! 0x00005b6b  test rax, rax
- 0x00005ba8  call 0x5b10                      ! 0x00005b6e  jz 0x5b5f
+ 0x00005ba8  call 0x5b10                      ! 0x00005b6e  jz 0x5b78
  0x00005bad  mov byte [rip+0x1c714], 0x01     ! 0x00005b70  jmp rax
  0x00005bb4  pop rbp                          ! 0x00005b72  nop word [rax+rax*1], ax
  0x00005bb5  ret                              = 0x00005b78  ret
  0x00005bb6  nop word [rax+rax*1], ax         ! 0x00005b79  nop dword [rax], eax
  0x00005bc0  ret                              ! 0x00005b80  endbr64
  0x00005bc1  nop word [rax+rax*1], ax         ! 0x00005b84  cmp byte [rip+0x1c73d], 0x00
- 0x00005bcc  nop dword [rax], eax             ! 0x00005b8b  jnz 0x5bae
+ 0x00005bcc  nop dword [rax], eax             ! 0x00005b8b  jnz 0x5bc0
 EOF
 RUN
 
@@ -1176,13 +1176,13 @@ EXPECT=<<EOF
 -0x00005b58  shr rax, 0x3f
 +0x00005b1e  cmp rax, rdi
 -0x00005b5c  add rsi, rax
-+0x00005b21  jz 0x5b20
++0x00005b21  jz 0x5b38
 -0x00005b5f  sar rsi, 0x01
 +0x00005b23  mov rax, qword [rip+0x1c196]
 -0x00005b62  jz 0x5b78
 +0x00005b2a  test rax, rax
 -0x00005b64  mov rax, qword [rip+0x1c43d]
-+0x00005b2d  jz 0x5b1c
++0x00005b2d  jz 0x5b38
 -0x00005b6b  test rax, rax
 +0x00005b2f  jmp rax
 -0x00005b6e  jz 0x5b78
@@ -1208,13 +1208,13 @@ EXPECT=<<EOF
 -0x00005b96  mov rbp, rsp
 +0x00005b5f  sar rsi, 0x01
 -0x00005b99  jz 0x5ba8
-+0x00005b62  jz 0x5b5c
++0x00005b62  jz 0x5b78
 -0x00005b9b  mov rdi, qword [rip+0x1c466]
 +0x00005b64  mov rax, qword [rip+0x1c43d]
 -0x00005ba2  call qword [rip+0x1c420]
 +0x00005b6b  test rax, rax
 -0x00005ba8  call 0x5b10
-+0x00005b6e  jz 0x5b5f
++0x00005b6e  jz 0x5b78
 -0x00005bad  mov byte [rip+0x1c714], 0x01
 +0x00005b70  jmp rax
 -0x00005bb4  pop rbp
@@ -1227,7 +1227,7 @@ EXPECT=<<EOF
 -0x00005bc1  nop word [rax+rax*1], ax
 +0x00005b84  cmp byte [rip+0x1c73d], 0x00
 -0x00005bcc  nop dword [rax], eax
-+0x00005b8b  jnz 0x5bae
++0x00005b8b  jnz 0x5bc0
 EOF
 RUN
 
@@ -1558,5 +1558,102 @@ EXPECT=<<EOF
 0x00005bdc (byte=253)   00 ' '  ->  1f ' '
 0x00005bdd (byte=254)   00 ' '  ->  44 'D'
 Compare 15/256 equal bytes (5%)
+EOF
+RUN
+
+NAME=cmd_ccd with a wide hex.cols
+FILE=bins/elf/ls
+CMDS=<<EOF
+e hex.cols=60
+b 8
+ccd 0x5ae4 @ 0x5ae0
+EOF
+EXPECT=<<EOF
+ 0x00005ae0  endbr64                                                                                                                  ! 0x00005ae4  xor ebp, ebp
+ 0x00005ae4  xor ebp, ebp                                                                                                             ! 0x00005ae6  mov r9, rdx
+ 0x00005ae6  invalid                                                                                                                  ! 0x00005ae9  pop rsi
+ 0x00005ae7  invalid                                                                                                                  = 0x00005aea  invalid
+EOF
+RUN
+
+NAME=cX with a block size of 255
+FILE=malloc://1024
+CMDS=<<EOF
+wx 01 @ 0x200
+b 255
+cX 0x180 @ 0x101
+cXj 0x180 @ 0x101
+EOF
+EXPECT=<<EOF
+0x00000181 (byte=129)   00 ' '  ->  01 ' '
+Compare 254/255 equal bytes (99%)
+{"diff_bytes":[{"offset1":385,"offset2":128,"rel_offset":128,"value1":0,"value2":1}],"equal_bytes":254,"total_bytes":255}
+EOF
+RUN
+
+NAME=cw replaces the watcher of an address
+FILE=malloc://64
+CMDS=<<EOF
+cw 4 'p8 4'
+wx 01020304
+cwu
+cwl
+cw 2 'p8 2'
+cwl
+cwr
+cwl
+EOF
+EXPECT=<<EOF
+0x00000000 modified
+01020304
+0x00000000
+0102
+0x00000000
+0102
+EOF
+RUN
+
+NAME=cwl with watchers that change the list of watchers
+FILE=malloc://64
+CMDS=<<EOF
+cw 4 'cwx @ 8;p8 1' @ 4
+cw 4 'p8 4' @ 8
+cw 4 'cwx' @ 12
+cw 2 'cw 1 p8 @ 20;p8 2' @ 16
+cwl
+echo --
+cwl
+EOF
+EXPECT=<<EOF
+0x00000004
+00
+0x0000000c
+0x00000010
+0000
+0x00000014
+00
+--
+0x00000004
+00
+0x00000010
+0000
+0x00000014
+00
+EOF
+RUN
+
+NAME=cu at the end of a file
+FILE=hex://0011223344556677
+CMDS=<<EOF
+cu 4
+b 4
+cu 4
+EOF
+EXPECT=<<EOF
+- 0x00000000 00112233 .."3 !
++ 0x00000004 44556677 DUfw !
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot read 256 bytes at provided addresses: 0x0 0x4
 EOF
 RUN

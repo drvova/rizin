@@ -1802,3 +1802,72 @@ EXPECT=<<EOF
 \      `==< 0x00028984      jmp   0x287fa
 EOF
 RUN
+
+NAME=cxx devirtualization of a call without a function at its target
+FILE=bins/elf/analysis/x86-class-C
+CMDS=<<EOF
+aaaa
+af- @ method.C.C_int
+avD @ main
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=cxx devirtualization of a function without variables
+FILE=bins/elf/analysis/x86-class-C
+CMDS=<<EOF
+aaaa
+afv- * @ main
+avD @ main
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=cxx devirtualization stops at an invalid instruction
+FILE=bins/elf/analysis/x86-class-C
+CMDS=<<EOF
+e io.cache=true
+aaaa
+wx ffff06 @ main+4
+avD @ main
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=objc msg dispatch to a symbol which is not a class
+FILE=bins/mach0/objc-employee
+CMDS=<<EOF
+e io.cache=true
+aaaa
+wv8 main @ 0x100003320
+avD @ main
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN
+
+NAME=objc msg dispatch stops at an invalid instruction
+FILE=bins/mach0/objc-employee
+CMDS=<<EOF
+e io.cache=true
+aaaa
+wx ffff @ 0x1000018c4
+wx 06 @ 0x1000018d9
+avD @ main
+echo done
+EOF
+EXPECT=<<EOF
+done
+EOF
+RUN

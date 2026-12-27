@@ -47,7 +47,10 @@ static void rizin_compare_words(RzCore *core, ut64 of, ut64 od, int len, int ws)
 	}
 }
 
-static bool rizin_compare_unified(RzCore *core, RzCompareData *cmp) {
+static bool rizin_compare_unified(RzCore *core, RZ_NULLABLE RzCompareData *cmp) {
+	if (!cmp) {
+		return false;
+	}
 	int i, min = 1, inc = 16;
 	int headers = B_IS_SET(core->print->flags, RZ_PRINT_FLAGS_HEADER);
 	if (headers) {

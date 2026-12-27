@@ -141,3 +141,111 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=/ad reports the address of instruction sequences
+FILE=malloc://0x40
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+e search.in=io.maps
+b 0x10
+wx 505051c3 @ 0x8
+wx 51c3 @ 0x24
+echo -- sequence behind the first block
+/ad "push ecx;ret"
+echo -- repeated first instruction
+/ad "push eax;push ecx"
+/ad/ "push e.x;push ecx;ret"
+/adj "push eax;push ecx;ret"
+echo -- limited
+e search.maxhits=1
+/ad "push ecx;ret"
+EOF
+EXPECT=<<EOF
+-- sequence behind the first block
+0x0000000a   # 2: push ecx; ret
+0x00000024   # 2: push ecx; ret
+-- repeated first instruction
+0x00000009   # 2: push eax; push ecx
+0x00000009   # 3: push eax; push ecx; ret
+[{"offset":9,"len":3,"code":"push eax; push ecx; ret"}]
+-- limited
+0x0000000a   # 2: push ecx; ret
+EOF
+RUN
+
+NAME=/ad with a sequence that ends at the end of a block
+FILE=malloc://0x40
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+e search.in=io.maps
+b 0x10
+wx 50 @ 0xf
+wx 51c3 @ 0x10
+/ad "push;ret"
+EOF
+EXPECT=<<EOF
+0x00000010   # 2: push ecx; ret
+EOF
+RUN
+
+NAME=/ad with patterns that match nothing
+FILE=malloc://0x20
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+e search.in=io.maps
+/ad/ "("
+/ad/j "(;add"
+/ad "push; ("
+EOF
+EXPECT=<<EOF
+[]
+EOF
+RUN
+
+NAME=/ae and /ai lengths and limits
+FILE=malloc://0x20
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+e asm.cpu=v8
+e search.in=io.maps
+wx 0400a0e3012082e20400a0e3
+/ae "r0,=;r2,="
+/ae r0,=
+/ai 4
+e search.maxhits=1
+/ai 4
+EOF
+EXPECT=<<EOF
+0x00000000   # 8: 4,r0,=; 1,r2,+,0xffffffff,&,r2,=
+0x00000000   # 4: 4,r0,=
+0x00000008   # 4: 4,r0,=
+0x0000000c   # 4: zf,?{,r0,r0,&,0xffffffff,&,r0,=,}
+0x00000010   # 4: zf,?{,r0,r0,&,0xffffffff,&,r0,=,}
+0x00000014   # 4: zf,?{,r0,r0,&,0xffffffff,&,r0,=,}
+0x00000018   # 4: zf,?{,r0,r0,&,0xffffffff,&,r0,=,}
+0x0000001c   # 4: zf,?{,r0,r0,&,0xffffffff,&,r0,=,}
+0x00000000   # 4: mov r0, 4
+0x00000008   # 4: mov r0, 4
+0x00000000   # 4: mov r0, 4
+EOF
+RUN
+
+NAME=/a1 with the second byte of an instruction
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 48b811223344556677889090
+/a1 1~b8
+/a1 1~a1
+/a1 1~90
+EOF
+EXPECT=<<EOF
+b8  mov rax, 0x8877665544332211
+a1  mov rax, qword [0x8877665544332211]
+90  nop
+EOF
+RUN

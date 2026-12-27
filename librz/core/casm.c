@@ -264,7 +264,7 @@ RZ_API RzCmdStatus rz_core_asm_plugins_print(RZ_NONNULL RZ_BORROW RzCore *core, 
 	if (state->mode == RZ_OUTPUT_MODE_JSON) {
 		pj_o(state->d.pj);
 	}
-	rz_cmd_state_output_set_columnsf(state, "sssssss", "name", "bits", "features", "license", "version", "author", "description");
+	rz_cmd_state_output_set_columnsf(state, "sssssss", "features", "bits", "name", "license", "version", "author", "description");
 	rz_list_foreach (plugin_list, it, ap) {
 		status = core_asm_plugin_print(core, ap, state, flags);
 		if (status != RZ_CMD_STATUS_OK) {
@@ -326,6 +326,32 @@ RZ_API RzCmdStatus rz_core_cpu_descs_print(RZ_NONNULL RzCore *core, RZ_NONNULL c
 	return RZ_CMD_STATUS_OK;
 }
 
+static void asm_regexes_free(RzRegex **regexes, size_t count) {
+	if (!regexes) {
+		return;
+	}
+	for (size_t i = 0; i < count; i++) {
+		rz_regex_free(regexes[i]);
+	}
+	free(regexes);
+}
+
+/// Compile \p patterns, returns NULL if any of them is not a valid expression.
+static RzRegex **asm_regexes_new(char **patterns, size_t count) {
+	RzRegex **regexes = RZ_NEWS0(RzRegex *, count);
+	if (!regexes) {
+		return NULL;
+	}
+	for (size_t i = 0; i < count; i++) {
+		regexes[i] = rz_regex_new(patterns[i], RZ_REGEX_EXTENDED, 0, NULL);
+		if (!regexes[i]) {
+			asm_regexes_free(regexes, count);
+			return NULL;
+		}
+	}
+	return regexes;
+}
+
 // TODO: add support for byte-per-byte opcode search
 RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const char *input, ut64 from, ut64 to, int maxhits, int regexp, int everyByte, int mode) {
 	RzCoreAsmHit *hit;
@@ -333,9 +359,10 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 	ut64 at, toff = core->offset;
 	ut8 *buf;
 	int align = core->search->align;
-	RzRegex *rx = NULL;
+	RzRegex **regexes = NULL;
 	char *tok, *tokens[1024], *code = NULL, *ptr;
 	int idx, tidx = 0, len = 0;
+	int first_len = 1; // length of the first instruction of a partial match
 	int tokcount, matchcount, count = 0;
 	int matches = 0;
 
@@ -386,6 +413,24 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 		tokens[tokcount] = tok;
 	}
 	tokens[tokcount] = NULL;
+	if (!tokcount) {
+		RZ_LOG_ERROR("core: there are no instructions to search for\n");
+		free(buf);
+		free(ptr);
+		free(inp);
+		rz_list_free(hits);
+		return NULL;
+	}
+	if (regexp) {
+		regexes = asm_regexes_new(tokens, tokcount);
+		if (!regexes) {
+			free(buf);
+			free(ptr);
+			free(inp);
+			rz_list_free(hits);
+			return NULL;
+		}
+	}
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	char *opst = NULL;
 	for (at = from; at < to; at += core->blocksize) {
@@ -397,6 +442,7 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 		}
 		(void)rz_io_read_at_mapped(core->io, at, buf, core->blocksize);
 		idx = 0, matchcount = 0;
+		RZ_FREE(code);
 		while ((idx + 1) <= core->blocksize) {
 			ut64 addr = at + idx;
 			if (addr > to) {
@@ -455,6 +501,9 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 					idx = (matchcount) ? tidx + 1 : idx + 1;
 					matchcount = 0;
 					rz_list_append(hits, hit);
+					if (maxhits && ++count >= maxhits) {
+						goto beach;
+					}
 					continue;
 				}
 				rz_analysis_op_fini(&aop);
@@ -463,12 +512,14 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 			} else if (mode == 'e') {
 				RzAnalysisOp aop = { 0 };
 				rz_analysis_op_init(&aop);
-				if (rz_analysis_op(core->analysis, &aop, addr, buf + idx, 15, RZ_ANALYSIS_OP_MASK_ESIL) < 1) {
-					idx++; // TODO: honor mininstrsz
+				if (rz_analysis_op(core->analysis, &aop, addr, buf + idx, RZ_MIN(15, core->blocksize - idx), RZ_ANALYSIS_OP_MASK_ESIL) < 1) {
+					idx = matchcount ? tidx + 1 : idx + 1; // TODO: honor mininstrsz
+					matchcount = 0;
+					RZ_FREE(code);
 					rz_analysis_op_fini(&aop);
 					continue;
 				}
-				// opsz = aop.size;
+				len = aop.size;
 				opst = rz_str_dup(rz_strbuf_get(&aop.esil));
 				rz_analysis_op_fini(&aop);
 			} else {
@@ -477,6 +528,7 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 					      core->rasm, &op, buf + idx, core->blocksize - idx))) {
 					idx = (matchcount) ? tidx + 1 : idx + 1;
 					matchcount = 0;
+					RZ_FREE(code);
 					rz_asm_op_fini(&op);
 					continue;
 				}
@@ -493,10 +545,8 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 				} else if (!regexp) {
 					matches = strstr(opst, tokens[matchcount]) != NULL;
 				} else {
-					rx = rz_regex_new(tokens[matchcount], RZ_REGEX_EXTENDED, 0, NULL);
-					RzPVector *tmp_m = rz_regex_match_first(rx, opst, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
+					RzPVector *tmp_m = rz_regex_match_first(regexes[matchcount], opst, RZ_REGEX_ZERO_TERMINATED, 0, RZ_REGEX_DEFAULT);
 					matches = (!rz_pvector_empty(tmp_m) && tmp_m != NULL) ? 1 : 0;
-					rz_regex_free(rx);
 					rz_pvector_free(tmp_m);
 				}
 			}
@@ -514,7 +564,7 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 						RZ_FREE(hits);
 						goto beach;
 					}
-					hit->addr = tokcount == 1 ? addr : tidx;
+					hit->addr = at + tidx;
 					hit->len = idx + len - tidx;
 					if (hit->len == -1) {
 						rz_core_asm_hit_free(hit);
@@ -535,6 +585,7 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 					}
 				} else if (!matchcount) {
 					tidx = idx;
+					first_len = RZ_MAX(1, len);
 					matchcount++;
 					idx += len;
 				} else {
@@ -542,10 +593,12 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 					idx += len;
 				}
 			} else {
-				if (everyByte) {
-					idx = matchcount ? tidx + 1 : idx + 1;
+				// The instructions behind the first one of a partial match can start another match.
+				const bool every = everyByte || mode == 'e';
+				if (matchcount) {
+					idx = tidx + (every ? 1 : first_len);
 				} else {
-					idx += RZ_MAX(1, len);
+					idx += every ? 1 : RZ_MAX(1, len);
 				}
 				RZ_FREE(code);
 				matchcount = 0;
@@ -553,9 +606,9 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_strsearch(RzCore *core, const ch
 			RZ_FREE(opst);
 		}
 	}
-	rz_interrupt_break_pop(core->intr);
-	rz_asm_set_pc(core->rasm, toff);
 beach:
+	rz_asm_set_pc(core->rasm, toff);
+	asm_regexes_free(regexes, tokcount);
 	free(inp);
 	free(buf);
 	free(ptr);
@@ -629,22 +682,19 @@ static int prune_hits_in_hit_range(RzList /*<RzCoreAsmHit *>*/ *hits, RzCoreAsmH
 
 static RzCoreAsmHit *find_addr(RzList /*<RzCoreAsmHit *>*/ *hits, ut64 addr) {
 	// Find an address in the list of hits
-	RzListIter *addr_iter = NULL;
-	RzCoreAsmHit dummy_value;
-	dummy_value.addr = addr;
-	addr_iter = rz_list_find(hits, &dummy_value, ((RzListComparator)coreasm_address_comparator), NULL);
-	rz_return_val_if_fail(addr_iter, NULL);
-	return rz_list_val(addr_iter);
+	RzCoreAsmHit dummy_value = { .addr = addr };
+	RzListIter *addr_iter = rz_list_find(hits, &dummy_value, ((RzListComparator)coreasm_address_comparator), NULL);
+	return addr_iter ? rz_list_val(addr_iter) : NULL;
 }
 
 static int handle_forward_disassemble(RzCore *core, RzList /*<RzCoreAsmHit *>*/ *hits, ut8 *buf, ut64 len, ut64 current_buf_pos, ut64 current_instr_addr, ut64 end_addr) {
-	RzCoreAsmHit *hit = NULL, *found_addr = NULL;
+	RzCoreAsmHit *found_addr = NULL;
 	// forward disassemble from the current instruction up to the end address
 	ut64 temp_instr_addr = current_instr_addr;
 	ut64 tmp_current_buf_pos = current_buf_pos;
 	ut64 start_range = current_instr_addr;
 	ut64 end_range = end_addr;
-	ut64 temp_instr_len = 0;
+	int temp_instr_len = 0;
 	ut64 start = 0, end = 0;
 	ut8 is_valid = false;
 
@@ -660,7 +710,7 @@ static int handle_forward_disassemble(RzCore *core, RzList /*<RzCoreAsmHit *>*/ 
 		temp_instr_len = rz_asm_disassemble(core->rasm, &op, buf + tmp_current_buf_pos, temp_instr_len);
 		rz_asm_op_fini(&op);
 
-		if (temp_instr_len == 0) {
+		if (temp_instr_len < 1) {
 			is_valid = false;
 			temp_instr_len = 1;
 		} else {
@@ -679,10 +729,7 @@ static int handle_forward_disassemble(RzCore *core, RzList /*<RzCoreAsmHit *>*/ 
 			prune_results = prune_hits_in_addr_range(hits, temp_instr_addr, temp_instr_len, is_valid);
 			add_hit_to_sorted_hits(hits, temp_instr_addr, temp_instr_len, is_valid);
 			if (prune_results) {
-				rz_list_add_sorted(hits, hit, ((RzListComparator)coreasm_address_comparator), NULL);
 				RZ_LOG_DEBUG("Pruned %u hits from list in fwd sweep.\n", prune_results);
-			} else {
-				RZ_FREE(hit);
 			}
 		}
 
@@ -774,9 +821,6 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_bwdisassemble(RzCore *core, ut64
 	if (!buf) {
 		rz_list_free(hits);
 		return NULL;
-	} else if (!hits) {
-		free(buf);
-		return NULL;
 	}
 	if (!rz_io_read_at_mapped(core->io, addr - len, buf, len)) {
 		rz_list_free(hits);
@@ -788,8 +832,9 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_bwdisassemble(RzCore *core, ut64
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
+		rz_asm_set_pc(core->rasm, addr - idx);
 		c = rz_asm_mdisassemble(core->rasm, buf + len - idx, idx);
-		if (strstr(c->assembly, "invalid") || strstr(c->assembly, ".byte")) {
+		if (strstr(c->assembly, "invalid") || strstr(c->assembly, ".byte") || strstr(c->assembly, "unaligned")) {
 			rz_asm_code_free(c);
 			continue;
 		}
@@ -807,21 +852,30 @@ RZ_API RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_bwdisassemble(RzCore *core, ut64
 	}
 	at = addr - idx;
 	rz_asm_set_pc(core->rasm, at);
-	for (hit_count = 0; hit_count < n; hit_count++) {
+	// there may be fewer than n instructions between at and addr
+	for (hit_count = 0; hit_count < n && at < addr; hit_count++) {
 		RzAsmOp op = { 0 };
 		const size_t size = addr - at;
 		int dlen = rz_asm_disassemble(core->rasm, &op, buf + len - size, size);
+		rz_asm_op_fini(&op);
+		if (dlen < 1) {
+			break;
+		}
 		add_hit_to_hits(hits, at, dlen, true);
 		at += dlen;
-		rz_asm_op_fini(&op);
 	}
 	free(buf);
 	return hits;
 }
 
+/// \p extra_padding is the number of bytes to read from \p addr on, the first of them belongs to \p addr
 static RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_back_disassemble_all(RzCore *core, ut64 addr, ut64 len, ut64 max_hit_count, ut32 extra_padding) {
 	RzList *hits = rz_core_asm_hit_list_new();
-	RzCoreAsmHit dummy_value;
+	if (!hits || !len) {
+		return hits;
+	}
+	// the bytes to decode end with the one at addr
+	len = addr == UT64_MAX ? len : RZ_MIN(len, addr + 1);
 	RzCoreAsmHit *hit = NULL;
 	ut8 *buf = (ut8 *)malloc(len + extra_padding);
 	int current_instr_len = 0;
@@ -829,26 +883,10 @@ static RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_back_disassemble_all(RzCore *cor
 	     current_buf_pos = len - 1,
 	     hit_count = 0;
 
-	memset(&dummy_value, 0, sizeof(RzCoreAsmHit));
-
-	if (!hits || !buf) {
-		if (hits) {
-			rz_list_purge(hits);
-			free(hits);
-		}
+	if (!buf || !rz_io_read_at_mapped(core->io, addr + 1 - len, buf, len + extra_padding)) {
+		rz_list_free(hits);
 		free(buf);
 		return NULL;
-	}
-
-	if (!rz_io_read_at_mapped(core->io, addr - (len + extra_padding), buf, len + extra_padding)) {
-		rz_list_purge(hits);
-		free(hits);
-		free(buf);
-		return NULL;
-	}
-
-	if (len == 0) {
-		return hits;
 	}
 
 	do {
@@ -863,9 +901,11 @@ static RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_back_disassemble_all(RzCore *cor
 		current_instr_len = rz_asm_disassemble(core->rasm, &op, buf + current_buf_pos, current_instr_len);
 		rz_asm_op_fini(&op);
 		hit = rz_core_asm_hit_new();
+		if (!hit) {
+			break;
+		}
 		hit->addr = current_instr_addr;
 		hit->len = current_instr_len;
-		hit->code = NULL;
 		rz_list_add_sorted(hits, hit, ((RzListComparator)coreasm_address_comparator), NULL);
 
 		current_buf_pos--;
@@ -887,27 +927,26 @@ static RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_back_disassemble(RzCore *core, u
 	     current_buf_pos = 0,
 	     next_buf_pos = len;
 
-	RzCoreAsmHit dummy_value;
 	ut32 hit_count = 0;
 
 	if (disassmble_each_addr) {
 		return rz_core_asm_back_disassemble_all(core, addr, len, max_hit_count, extra_padding + 1);
 	}
 
-	hits = rz_core_asm_hit_list_new();
-	buf = malloc(len + extra_padding);
-	if (!hits || !buf) {
-		if (hits) {
-			rz_list_purge(hits);
-			free(hits);
-		}
-		free(buf);
+	if (len < 1) {
 		return NULL;
 	}
-
-	if (!rz_io_read_at_mapped(core->io, (addr + extra_padding) - len, buf, len + extra_padding)) {
-		rz_list_purge(hits);
-		free(hits);
+	hits = rz_core_asm_hit_list_new();
+	if (!hits || len <= extra_padding || !addr) {
+		// there are no bytes in front of addr
+		return hits;
+	}
+	// len - extra_padding bytes are in front of addr
+	len = RZ_MIN(len - extra_padding, addr) + extra_padding;
+	next_buf_pos = len;
+	buf = malloc((size_t)len + extra_padding);
+	if (!buf || !rz_io_read_at_mapped(core->io, (addr + extra_padding) - len, buf, (size_t)len + extra_padding)) {
+		rz_list_free(hits);
 		free(buf);
 		return NULL;
 	}
@@ -926,7 +965,6 @@ static RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_back_disassemble(RzCore *core, u
 	// 1c) Disasm is underlap (disasm(current_instr_addr, next_instr_addr - current_instr_addr) short some bytes)
 	// 1d) Disasm is overlap (disasm(current_instr_addr, next_instr_addr - current_instr_addr) over some bytes)
 
-	memset(&dummy_value, 0, sizeof(RzCoreAsmHit));
 	// disassemble instructions previous to current address, extra_padding can move the location of addr
 	// so we need to account for that with current_buf_pos
 	current_buf_pos = len - extra_padding - 1;
@@ -942,8 +980,8 @@ static RzList /*<RzCoreAsmHit *>*/ *rz_core_asm_back_disassemble(RzCore *core, u
 		RzAsmOp op = { 0 };
 		current_instr_len = rz_asm_disassemble(core->rasm, &op, buf + current_buf_pos, current_instr_len);
 		// disassembly invalid
-		if (current_instr_len == 0 || strstr(rz_strbuf_get(&op.buf_asm), "invalid")) {
-			if (current_instr_len == 0) {
+		if (current_instr_len < 1 || strstr(rz_strbuf_get(&op.buf_asm), "invalid")) {
+			if (current_instr_len < 1) {
 				current_instr_len = 1;
 			}
 			add_hit_to_sorted_hits(hits, current_instr_addr, current_instr_len, /* is_valid */ false);

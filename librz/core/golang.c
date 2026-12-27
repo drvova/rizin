@@ -34,7 +34,7 @@ typedef struct go_pc_line_table_t {
 	ut32 ptrsize;
 	ut32 nfunctab;
 	ut32 nfiletab;
-	ut32 functabsize;
+	ut64 functabsize;
 	// data offsets
 	ut64 funcnametab;
 	ut64 cutab;
@@ -338,7 +338,7 @@ static ut32 core_recover_golang_functions_go_1_18_plus(RzCore *core, GoPcLnTab *
 	pclntab->pctab = go_data(pclntab, 6);
 	pclntab->funcdata = go_data(pclntab, 7);
 	pclntab->functab = go_data(pclntab, 7);
-	pclntab->functabsize = ((pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
+	pclntab->functabsize = (((ut64)pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
 	pclntab->ptrsize = 4; // GO 1.18+ uses ut32 words.
 
 	if (!is_pclntab_valid(pclntab)) {
@@ -416,7 +416,7 @@ static ut32 core_recover_golang_functions_go_1_16(RzCore *core, GoPcLnTab *pclnt
 	pclntab->pctab = go_data(pclntab, 5);
 	pclntab->funcdata = go_data(pclntab, 6);
 	pclntab->functab = go_data(pclntab, 6);
-	pclntab->functabsize = ((pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
+	pclntab->functabsize = (((ut64)pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
 
 	if (!is_pclntab_valid(pclntab)) {
 		rz_core_notify_error(core, "Invalid %s pclntab (invalid table).", go_ver);
@@ -493,7 +493,7 @@ static ut32 core_recover_golang_functions_go_1_2(RzCore *core, GoPcLnTab *pclnta
 
 	pclntab->nfunctab = (ut32)go_uintptr(pclntab, tmp8);
 	pclntab->functab = pclntab->vaddr + 8 + pclntab->ptrsize;
-	pclntab->functabsize = ((pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
+	pclntab->functabsize = (((ut64)pclntab->nfunctab * 2) + 1) * go_func_tab_field_size(pclntab);
 
 	if (0 > rz_io_nread_at(pclntab->io, pclntab->functab + pclntab->functabsize, tmp8, sizeof(ut32))) {
 		RZ_LOG_ERROR("Failed to read go functab at 0x%08" PFMT64x "\n", pclntab->functab);
@@ -956,7 +956,7 @@ RZ_API bool rz_core_analysis_recover_golang_functions(RzCore *core) {
 		rz_core_notify_done(core, "Recovered %u symbols and saved them at sym.go.*", num_syms);
 		rz_core_notify_done(core, "Recovered %u go packages", num_libs);
 		analyse_golang_symbols(core);
-		rz_golang_load_types(core, pclntab.ptrsize);
+		rz_golang_load_types(core, header[7]); // pclntab.ptrsize is the size of the table entries
 		return true;
 	}
 
@@ -2098,6 +2098,10 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 		RZ_LOG_ERROR("Failed to get the RzBinMap list\n");
 		goto end;
 	}
+	if (bits != 8 && bits != 16 && bits != 32 && bits != 64) {
+		// There are no pointers of this size in the memory, for example for 4 bits
+		goto end;
+	}
 
 	buffer = malloc(GO_MAX_TABLE_SIZE);
 	if (!buffer) {
@@ -2120,13 +2124,15 @@ static void core_recover_golang_strings_from_data_pointers(RzCore *core, GoStrRe
 				break;
 			}
 
-			if (rz_io_nread_at(core->io, current, buffer, length) < 0) {
+			const int nread = rz_io_nread_at(core->io, current, buffer, length);
+			if (nread < 0) {
 				RZ_LOG_ERROR("Failed to read map at address %" PFMT64x "\n", current);
 				break;
 			}
 
 			length -= word_size;
-			for (size_t i = 0; i < length; i += word_size) {
+			// only look at pairs which were read completely
+			for (size_t i = 0; i + (word_size * 2) <= nread; i += word_size) {
 				string_addr = rz_read_ble(buffer + i, big_endian, bits);
 				string_size = rz_read_ble(buffer + i + word_size, big_endian, bits);
 				if (!string_addr || !string_size) {

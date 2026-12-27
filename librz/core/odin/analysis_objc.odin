@@ -1,0 +1,542 @@
+// SPDX-FileCopyrightText: 2023 Florian Märkl <info@florianmaerkl.de>
+// SPDX-FileCopyrightText: 2019-2020 pancake
+// SPDX-License-Identifier: LGPL-3.0-only
+
+// The analysis of references is based on Alvaro's rzpipe-python script, which was
+// based on the FireEye script for IDA Pro:
+// https://www.fireeye.com/blog/threat-research/2017/03/introduction_to_reve.html
+package rz_core
+
+import "core:c"
+import "core:c/libc"
+import arch "rz:arch/odin"
+import binary "rz:bin/odin"
+import config "rz:config/odin"
+import flag "rz:flag/odin"
+import io "rz:io/odin"
+import util "rz:util/odin"
+
+@(private = "file")
+CLASS_SIZE :: 0x28
+@(private = "file")
+CLASS_INFO_OFFSET :: 0x20
+@(private = "file")
+CLASS_BASE_METHODS_OFFSET :: 0x20
+@(private = "file")
+METHOD_SIZE :: 0x18
+@(private = "file")
+METHOD_IMPLEMENTATION_OFFSET :: 0x10
+@(private = "file")
+METHOD_LIST_HEADER_SIZE :: 8
+// Longer lists of methods are taken for malformed.
+@(private = "file")
+METHOD_LIST_MAX_SIZE :: 0xfffff
+
+@(private = "file")
+Objc_Sections :: struct {
+	selrefs, msgrefs, constants, data: ^binary.Bin_Section,
+}
+
+@(private = "file")
+Objc_References :: struct {
+	core:           ^Core,
+	using sections: Objc_Sections,
+	word_size:      u64,
+	// Address => ^util.Vector of u64, the addresses of pointers to it
+	pointers_to:    ^util.HtUP,
+}
+
+@(private = "file")
+is_valid_pointer :: proc "contextless" (addr: u64) -> bool {
+	return addr != 0 && addr != max(u64)
+}
+
+@(private = "file")
+section_has :: proc "contextless" (section: ^binary.Bin_Section, addr: u64) -> bool {
+	return(
+		section != nil &&
+		is_valid_pointer(addr) &&
+		section.vaddr <= addr &&
+		addr <= section.vaddr + section.vsize \
+	)
+}
+
+@(private = "file")
+add_reference :: proc "contextless" (references: ^Objc_References, addr, value: u64) {
+	values := (^util.Vector)(util.ht_up_find(references.pointers_to, addr, nil))
+	if values == nil {
+		values = util.rz_vector_new(size_of(u64), nil, nil)
+		util.ht_up_insert(references.pointers_to, addr, values)
+	}
+	for known in vector_elements(values, u64) {
+		if known == value {
+			return
+		}
+	}
+	value := value
+	util.rz_vector_push(values, &value)
+}
+
+@(private = "file")
+read_word :: proc "contextless" (core: ^Core, addr: u64) -> (value: u64, ok: bool) {
+	data: [8]u8
+	ok = bool(io.rz_io_read_at_mapped(core.io, addr, raw_data(&data), len(data)))
+	return read_u64_le(raw_data(&data)), ok
+}
+
+// The number of elements in the header of a method list.
+@(private = "file")
+read_method_count :: proc "contextless" (core: ^Core, methods: u64) -> (count: u32, ok: bool) {
+	data: [4]u8
+	ok = bool(io.rz_io_read_at_mapped(core.io, methods + 4, raw_data(&data), len(data)))
+	return read_u32_le(raw_data(&data)), ok
+}
+
+@(private = "file")
+find_code_references :: proc "contextless" (core: ^Core) {
+	TEXT :: cstring("Analyzing code to find selfref references")
+	rz_core_notify_begin(core, "%s", TEXT)
+	rz_core_analysis_refs(core, 0)
+	if config.rz_config_get(core.config, "asm.arch") == "arm" {
+		lazy := config.rz_config_get_i(core.config, "emu.lazy") != 0
+		config.rz_config_set_i(core.config, "emu.lazy", 1)
+		rz_core_analysis_esil_default(core)
+		config.rz_config_set_i(core.config, "emu.lazy", u64(lazy))
+	}
+	rz_core_notify_done(core, "%s", TEXT)
+}
+
+// The address of the reference to the selector of a method.
+@(private = "file")
+selector_reference :: proc "contextless" (references: ^Objc_References, method: u64) -> (ref: u64, found: bool) {
+	name, name_ok := read_word(references.core, method)
+	if !name_ok {
+		return
+	}
+	pointers := (^util.Vector)(util.ht_up_find(references.pointers_to, name, nil))
+	is_message: bool
+	constants: int
+	for at in vector_elements(pointers, u64) {
+		if section_has(references.selrefs, at) {
+			is_message = false
+			ref = at
+		} else if section_has(references.msgrefs, at) {
+			is_message = true
+			ref = at
+		} else if section_has(references.constants, at) {
+			constants += 1
+		}
+	}
+	if constants > 1 || ref == 0 {
+		return 0, false
+	}
+	return ref - 8 if is_message else ref, true
+}
+
+// Collects the pointers in __objc_const and __objc_selrefs.
+@(private = "file")
+collect_pointers :: proc "contextless" (references: ^Objc_References) -> bool {
+	constants, selrefs := references.constants, references.selrefs
+	capacity := max(constants.vsize, selrefs.vsize)
+	buffer := ([^]u8)(util.calloc(1, c.size_t(capacity)))
+	if buffer == nil {
+		return false
+	}
+	defer util.free(buffer)
+	reader := references.core.io
+	word_size := references.word_size
+	if !io.rz_io_read_at_mapped(reader, constants.vaddr, buffer, c.size_t(constants.vsize)) {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"aao: Cannot read the whole const section %zu\n",
+			c.size_t(constants.vsize),
+		)
+		return false
+	}
+	for offset: u64; offset + word_size <= constants.vsize && offset + 8 <= capacity; offset += word_size {
+		if value := read_u64_le(buffer[offset:]); is_valid_pointer(value) {
+			add_reference(references, constants.vaddr + offset, value)
+		}
+	}
+	if !io.rz_io_read_at_mapped(reader, selrefs.vaddr, buffer, c.size_t(selrefs.vsize)) {
+		util.rz_log(#procedure, #file, #line, .Error, nil, "aao: Cannot read the whole selrefs section\n")
+		return false
+	}
+	for offset: u64; offset + word_size <= selrefs.vsize && offset + 8 <= capacity; offset += word_size {
+		if value := read_u64_le(buffer[offset:]); is_valid_pointer(value) {
+			add_reference(references, value, selrefs.vaddr + offset)
+		}
+	}
+	return true
+}
+
+@(private = "file")
+name_has :: #force_inline proc "contextless" (section: ^binary.Bin_Section, part: cstring) -> bool {
+	return libc.strstr(section.name, part) != nil
+}
+
+@(private = "file")
+loaded_sections :: proc "contextless" (core: ^Core) -> ^util.Pointer_Vector {
+	object := binary.rz_bin_cur_object(core.bin)
+	return binary.rz_bin_object_get_sections_all(object) if object != nil else nil
+}
+
+@(private = "file")
+find_sections :: proc "contextless" (sections: ^util.Pointer_Vector) -> (found: Objc_Sections, ok: bool) {
+	for element in util.pointers(sections) {
+		section := (^binary.Bin_Section)(element)
+		switch {
+		case name_has(section, "__objc_data"):
+			found.data = section
+		case name_has(section, "__objc_selrefs"):
+			found.selrefs = section
+		case name_has(section, "__objc_msgrefs"):
+			found.msgrefs = section
+		case name_has(section, "__objc_const"):
+			found.constants = section
+		}
+	}
+	return found, found.constants != nil && found.selrefs != nil && found.data != nil
+}
+
+// Adds references from the users of the selectors of the methods to their code.
+// Returns false if the class has no readable methods and the search has to end.
+@(private = "file")
+add_method_references :: proc "contextless" (references: ^Objc_References, class: u64, total: ^c.size_t) -> bool {
+	core := references.core
+	info := read_word(core, class + CLASS_INFO_OFFSET) or_return
+	if !is_valid_pointer(info) {
+		return true
+	}
+	list := read_word(core, info + CLASS_BASE_METHODS_OFFSET) or_return
+	if !is_valid_pointer(list) {
+		return true
+	}
+	count := read_method_count(core, list) or_return
+	if count == max(u32) {
+		return true
+	}
+	start := list + METHOD_LIST_HEADER_SIZE
+	end := start + METHOD_SIZE * u64(count)
+	if start > end || start + METHOD_LIST_MAX_SIZE < end {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Warn,
+			nil,
+			"objc: the input binary might be malformed or this could be a bug.\n",
+		)
+		return true
+	}
+	for method := start; method < end; method += METHOD_SIZE {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
+		selector, found := selector_reference(references, method)
+		if !found {
+			continue
+		}
+		code, code_ok := read_word(core, method + METHOD_IMPLEMENTATION_OFFSET)
+		if !code_ok {
+			break
+		}
+		users := arch.rz_analysis_xrefs_get_to(core.analysis, selector)
+		for node := first_node(users); node != nil; node = node.next {
+			arch.rz_analysis_xrefs_set(core.analysis, (^arch.Xref)(node.val).from, code, .Code)
+			total^ += 1
+		}
+		util.rz_list_free(users)
+	}
+	return true
+}
+
+@(private = "file")
+find_objc_references :: proc "contextless" (core: ^Core) -> bool {
+	word_size: u64 = 8 if arch.rz_asm_is_bits(core.rasm, 64) else 4
+	loaded := loaded_sections(core)
+	if loaded != nil && word_size != 8 {
+		util.rz_log(#procedure, #file, #line, .Warn, nil, "aao is experimental on 32bit binaries\n")
+	}
+	sections: Objc_Sections
+	found: bool
+	if loaded != nil {
+		sections, found = find_sections(loaded)
+	}
+	if !found {
+		when arch.BUILD_DEBUG {
+			util.rz_log(#procedure, #file, #line, .Debug, nil, "Could not find necessary Objective-C sections...\n")
+		}
+		return false
+	}
+	references := Objc_References {
+		core      = core,
+		sections  = sections,
+		word_size = word_size,
+	}
+	references.pointers_to = util.ht_up_new(nil, (proc "c" (_: rawptr))(util.rz_vector_free))
+	defer util.ht_up_free(references.pointers_to)
+	if !collect_pointers(&references) {
+		return false
+	}
+
+	TEXT :: cstring("Parsing metadata in ObjC to find hidden xrefs")
+	rz_core_notify_begin(core, "%s", TEXT)
+	total_references: c.size_t
+	for offset: u64; offset < sections.data.vsize; offset += CLASS_SIZE {
+		if util.rz_interrupt_is_breaked(core.intr) ||
+		   !add_method_references(&references, sections.data.vaddr + offset, &total_references) {
+			break
+		}
+	}
+	rz_core_notify_done(core, "%s", TEXT)
+
+	rz_core_notify_begin(core, "Found %zu objc xrefs...", total_references)
+	total_words: c.size_t
+	end := sections.selrefs.vaddr + sections.selrefs.vsize
+	for addr := sections.selrefs.vaddr; addr < end; addr += references.word_size {
+		arch.rz_meta_set(core.analysis, .Data, addr, references.word_size, nil)
+		total_words += 1
+	}
+	rz_core_notify_done(core, "Found %zu objc xrefs in %zu dwords.", total_references, total_words)
+	return true
+}
+
+// If auto_analysis is false, the references in the code are searched first.
+@(export)
+rz_core_analysis_objc_refs :: proc "c" (core: ^Core, auto_analysis: c.bool) -> c.bool {
+	if !util.precondition(core != nil) {
+		return false
+	}
+	if !auto_analysis {
+		find_code_references(core)
+	}
+	return c.bool(find_objc_references(core))
+}
+
+@(private = "file")
+STUB_MAX_WORDS :: 8
+
+// A stub for arm64, which starts with adrp and ldr of the address of the selector.
+@(private = "file")
+Arm64_Stub :: struct {
+	words, masks: [STUB_MAX_WORDS]u32,
+	count:        int,
+	pointer_size: u64,
+}
+
+@(private = "file")
+ADRP_X1 :: 0x90000001
+@(private = "file")
+ADRP_X16 :: 0x90000010
+@(private = "file")
+ADRP_X17 :: 0x90000011
+@(private = "file")
+ADRP_MASK :: 0x9f00001f
+@(private = "file")
+OFFSET_MASK :: 0xffc003ff
+@(private = "file")
+BRK_1 :: 0xd4200020
+
+@(private = "file", rodata)
+arm64_stubs := [?]Arm64_Stub {
+	// clang -arch arm64e: adrp x1; ldr x1; adrp x17; add x17; ldr x16, [x17]; braa x16, x17; brk 1; brk 1
+	{
+		words = {ADRP_X1, 0xf9400021, ADRP_X17, 0x91000231, 0xf9400230, 0xd71f0a11, BRK_1, BRK_1},
+		masks = {ADRP_MASK, OFFSET_MASK, ADRP_MASK, OFFSET_MASK, max(u32), max(u32), max(u32), max(u32)},
+		count = 8,
+		pointer_size = 8,
+	},
+	// clang -arch arm64: adrp x1; ldr x1; adrp x16; ldr x16; br x16; brk 1; brk 1; brk 1
+	{
+		words = {ADRP_X1, 0xf9400021, ADRP_X16, 0xf9400210, 0xd61f0200, BRK_1, BRK_1, BRK_1},
+		masks = {ADRP_MASK, OFFSET_MASK, ADRP_MASK, OFFSET_MASK, max(u32), max(u32), max(u32), max(u32)},
+		count = 8,
+		pointer_size = 8,
+	},
+	// clang -arch arm64 -Wl,-objc_stubs_small: adrp x1; ldr x1; b. The same for arm64e exists,
+	// but its code is nonsense.
+	{
+		words = {ADRP_X1, 0xf9400021, 0x14000000, 0, 0, 0, 0, 0},
+		masks = {ADRP_MASK, OFFSET_MASK, 0xfc000000, 0, 0, 0, 0, 0},
+		count = 3,
+		pointer_size = 8,
+	},
+	// clang -arch arm64_32, as arm64 with ldr w1 and ldr w16
+	{
+		words = {ADRP_X1, 0xb9400021, ADRP_X16, 0xb9400210, 0xd61f0200, BRK_1, BRK_1, BRK_1},
+		masks = {ADRP_MASK, OFFSET_MASK, ADRP_MASK, OFFSET_MASK, max(u32), max(u32), max(u32), max(u32)},
+		count = 8,
+		pointer_size = 4,
+	},
+	// clang -arch arm64_32 -Wl,-objc_stubs_small
+	{
+		words = {ADRP_X1, 0xb9400021, 0x14000000, 0, 0, 0, 0, 0},
+		masks = {ADRP_MASK, OFFSET_MASK, 0xfc000000, 0, 0, 0, 0, 0},
+		count = 3,
+		pointer_size = 4,
+	},
+}
+
+// mov rsi, qword [rip + selector]; jmp qword [rip + objc_msgSend]
+@(private = "file")
+X86_64_STUB_SIZE :: 13
+@(private = "file")
+X86_64_MOV_SIZE :: 7
+@(private = "file")
+STUB_MIN_SIZE :: 3 * size_of(u32)
+@(private = "file")
+STUB_MAX_SIZE :: STUB_MAX_WORDS * size_of(u32)
+
+@(private = "file")
+Selector_Stub :: struct {
+	size:         u64,
+	// The address of the pointer to the name of the selector
+	pointer:      u64,
+	pointer_size: u64,
+}
+
+@(private = "file")
+matches_arm64_stub :: proc "contextless" (stub: ^Arm64_Stub, code: []u8) -> bool {
+	if len(code) < stub.count * size_of(u32) {
+		return false
+	}
+	for i in 0 ..< stub.count {
+		if (read_u32_le(raw_data(code[i * size_of(u32):])) ~ stub.words[i]) & stub.masks[i] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+decode_stub :: proc "contextless" (code: []u8, addr: u64) -> (stub: Selector_Stub, ok: bool) {
+	for &candidate in arm64_stubs {
+		if !matches_arm64_stub(&candidate, code) {
+			continue
+		}
+		PAGE :: 0x1000
+		adrp := read_u32_le(raw_data(code))
+		ldr := read_u32_le(raw_data(code[4:]))
+		immediate := i64((adrp >> 5 & 0x7ffff) << 2 | adrp >> 29 & 3)
+		// The immediate has 21 bits and a sign
+		page := addr &~ (PAGE - 1) + u64(immediate << 43 >> 43) * PAGE
+		return {
+				size = u64(candidate.count) * size_of(u32),
+				pointer = page + u64(ldr >> 10 & 0xfff) * candidate.pointer_size,
+				pointer_size = candidate.pointer_size,
+			},
+			true
+	}
+	if len(code) >= X86_64_STUB_SIZE &&
+	   code[0] == 0x48 &&
+	   code[1] == 0x8b &&
+	   code[2] == 0x35 &&
+	   code[X86_64_MOV_SIZE] == 0xff &&
+	   code[X86_64_MOV_SIZE + 1] == 0x25 {
+		displacement := i32(read_u32_le(raw_data(code[3:])))
+		return {size = X86_64_STUB_SIZE, pointer = addr + X86_64_MOV_SIZE + u64(i64(displacement)), pointer_size = 8}, true
+	}
+	return
+}
+
+@(private = "file")
+has_flag_in_space :: proc "contextless" (core: ^Core, addr: u64, space: ^util.Space) -> bool {
+	for node := first_node(flag.rz_flag_get_list(core.flags, addr)); node != nil; node = node.next {
+		item := (^flag.Flag_Item)(node.val)
+		if item.space != nil && item.space == space {
+			return true
+		}
+	}
+	return false
+}
+
+// Gives the stub and its function, if there is one, the name of the selector.
+@(private = "file")
+name_stub :: proc "contextless" (core: ^Core, addr: u64, stub: Selector_Stub) {
+	pointer: [8]u8
+	if !io.rz_io_read_at_mapped(core.io, stub.pointer, raw_data(&pointer), c.size_t(stub.pointer_size)) {
+		return
+	}
+	// A pointer with 4 bytes leaves the others 0
+	text := read_u64_le(raw_data(&pointer))
+	selector: [256]u8
+	length := io.rz_io_nread_at(core.io, text, raw_data(&selector), len(selector) - 1)
+	if length <= 0 {
+		return
+	}
+	selector[length] = 0
+	name: [512]u8
+	libc.snprintf(raw_data(&name), len(name), "stub.objc_msgSend$%s", cstring(raw_data(&selector)))
+	item := flag.rz_flag_set_next(core.flags, cstring(raw_data(&name)), addr, u32(stub.size))
+	if item == nil {
+		return
+	}
+	libc.snprintf(raw_data(&name), len(name), "objc_msgSend$%s", cstring(raw_data(&selector)))
+	flag.rz_flag_item_set_realname(core.flags, item, cstring(raw_data(&name)))
+	if arch.rz_analysis_get_function_at(core.analysis, addr) != nil {
+		rz_core_analysis_function_rename(core, addr, item.name)
+	}
+}
+
+// The section consists of stubs of the known kinds, one after the other.
+@(private = "file")
+name_stubs :: proc "contextless" (core: ^Core, start, size: u64) {
+	symbols := util.rz_spaces_get(&core.flags.spaces, "symbols")
+	util.rz_spaces_push(&core.flags.spaces, "objc-stubs")
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	for offset: u64; offset + STUB_MIN_SIZE <= size && !util.rz_interrupt_is_breaked(core.intr); {
+		addr := start + offset
+		buffer: [STUB_MAX_SIZE]u8
+		code := buffer[:min(STUB_MAX_SIZE, size - offset)]
+		if !io.rz_io_read_at_mapped(core.io, addr, raw_data(code), len(code)) {
+			util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to read in __objc_stubs at 0x%llx\n", addr)
+			break
+		}
+		stub, known := decode_stub(code, addr)
+		if !known {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Error,
+				nil,
+				"Failed to match any known pattern against __objc_stubs contents. " +
+				"If this is not a manually modified binary, please consider opening an " +
+				"issue to let the rizin team know about this new format.\n",
+			)
+			break
+		}
+		// A binary which is not stripped has a symbol already
+		if !has_flag_in_space(core, addr, symbols) {
+			name_stub(core, addr, stub)
+		}
+		offset += stub.size
+	}
+	util.rz_interrupt_break_pop(core.intr)
+	util.rz_spaces_pop(&core.flags.spaces)
+}
+
+// Names all selector stubs in the section __objc_stubs.
+@(export)
+rz_core_analysis_objc_stubs :: proc "c" (core: ^Core) {
+	if !util.precondition(core != nil) {
+		return
+	}
+	sections := loaded_sections(core)
+	if sections == nil {
+		return
+	}
+	for element in util.pointers(sections) {
+		section := (^binary.Bin_Section)(element)
+		if name_has(section, "__objc_stubs") {
+			name_stubs(core, section.vaddr, section.vsize)
+			return
+		}
+	}
+	util.rz_log(#procedure, #file, #line, .Error, nil, "__objc_stubs section not found for analysis\n")
+}

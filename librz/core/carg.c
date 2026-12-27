@@ -21,9 +21,9 @@ RZ_DEPRECATE RZ_API ut64 rz_core_arg_get(RzCore *core, const char *cc, int num) 
 	if (!RZ_STR_ISEMPTY(cc)) {
 		if (!strcmp(cc, "stdcall") || !strcmp(cc, "pascal")) {
 			ut64 sp = rz_reg_get_value_by_role(rz_core_reg_default(core), RZ_REG_NAME_SP);
-			int bits = rz_core_is_debug(core) ? core->dbg->bits : rz_analysis_get_bits(core->analysis);
-			if (bits) {
-				ut64 n64;
+			bool is_64bit = rz_core_is_debug(core) ? core->dbg->bits & RZ_SYS_BITS_64 : rz_analysis_get_bits(core->analysis) == 64;
+			if (is_64bit) {
+				ut64 n64 = UT64_MAX;
 				sp += 8; // skip return address, assume we are inside the call
 				sp += 8 * num;
 				// FIXME: honor endianness of platform
@@ -32,7 +32,7 @@ RZ_DEPRECATE RZ_API ut64 rz_core_arg_get(RzCore *core, const char *cc, int num) 
 			} else {
 				sp += 4; // skip return address, assume we are inside the call
 				sp += 4 * num;
-				ut32 n32;
+				ut32 n32 = UT32_MAX;
 				// FIXME: honor endianness of platform
 				rz_io_read_at_mapped(core->io, sp, (ut8 *)&n32, sizeof(ut32));
 				return (ut64)n32;
@@ -54,7 +54,7 @@ RZ_DEPRECATE RZ_API ut64 rz_core_arg_get(RzCore *core, const char *cc, int num) 
  */
 RZ_DEPRECATE RZ_API bool rz_core_arg_set(RzCore *core, const char *cc, int num, ut64 val) {
 	rz_return_val_if_fail(core, false);
-	if (!RZ_STR_ISEMPTY(cc)) {
+	if (RZ_STR_ISEMPTY(cc)) {
 		cc = rz_analysis_syscc_default(core->analysis);
 	}
 	const char *rn = rz_analysis_cc_arg(core->analysis, cc, num);
@@ -103,14 +103,8 @@ static void print_format_values(RzCore *core, const char *fmt, bool onstack, ut6
 	int i;
 	int endian = core->print->big_endian;
 	int width = (rz_analysis_get_bits(core->analysis) == 64) ? 8 : 4;
-	int bsize = RZ_MIN(64, core->blocksize);
+	ut8 buf[64] = { 0 };
 
-	ut8 *buf = malloc(bsize);
-	if (!buf) {
-		RZ_LOG_ERROR("core: cannot allocate %d byte(s)\n", bsize);
-		free(buf);
-		return;
-	}
 	if (fmt) {
 		opt = *fmt;
 	} else {
@@ -122,12 +116,12 @@ static void print_format_values(RzCore *core, const char *fmt, bool onstack, ut6
 		} else {
 			rz_cons_printf(core->cons, "0x%08" PFMT64x " --> ", bval);
 		}
-		rz_io_read_at_mapped(core->io, bval, buf, bsize);
+		rz_io_read_at_mapped(core->io, bval, buf, sizeof(buf));
 	}
 	if (onstack) { // Fetch value from stack
 		bval = get_buf_val(buf, endian, width);
 		if (opt != 'd' && opt != 'x') {
-			rz_io_read_at_mapped(core->io, bval, buf, bsize); // update buf with val from stack
+			rz_io_read_at_mapped(core->io, bval, buf, sizeof(buf)); // update buf with val from stack
 		}
 	}
 	rz_cons_print(core->cons, color ? Color_BGREEN : "");
@@ -180,7 +174,6 @@ static void print_format_values(RzCore *core, const char *fmt, bool onstack, ut6
 		rz_cons_println(core->cons, "unk_format");
 	}
 	rz_cons_print(core->cons, Color_RESET);
-	free(buf);
 }
 
 /* This function display list of arg with some colors */
@@ -249,7 +242,7 @@ RZ_API void rz_core_print_func_args(RzCore *core) {
 		}
 		rz_list_free(list);
 	}
-	rz_analysis_op_fini(op);
+	rz_analysis_op_free(op);
 }
 
 static void rz_analysis_fcn_arg_free(RzAnalysisFuncArg *arg) {
@@ -274,6 +267,7 @@ RZ_API RZ_OWN RzList /*<RzAnalysisFuncArg *>*/ *rz_core_get_func_args(RzCore *co
 	const char *sp = rz_reg_get_name(rreg, RZ_REG_NAME_SP);
 	int nargs = rz_type_func_args_count(typedb, key);
 	if (!rz_analysis_cc_func(core->analysis, key)) {
+		free(key);
 		rz_list_free(list);
 		return NULL;
 	}
@@ -300,6 +294,7 @@ RZ_API RZ_OWN RzList /*<RzAnalysisFuncArg *>*/ *rz_core_get_func_args(RzCore *co
 		for (i = 0; i < nargs; i++) {
 			RzAnalysisFuncArg *arg = RZ_NEW0(RzAnalysisFuncArg);
 			if (!arg) {
+				free(key);
 				free(cc);
 				rz_list_free(list);
 				return NULL;

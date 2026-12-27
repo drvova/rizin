@@ -258,7 +258,7 @@ EXPECT=<<EOF
  [32m-b[0m[33m bits [0m             [0mSet asm.bits
  [32m-B[0m[33m baddr [0m            [0mSet base address for PIE binaries
  [32m-c[0m[33m 'cmd..' [0m          [0mExecute rizin command
- [32m-C[0m                   [0mFile is host:port (alias for -cR+http://%%s/cmd/)
+ [32m-C[0m                   [0mFile is host:port (alias for -cR+http://%s/cmd/)
  [32m--cmd-catalog[0m[33m [json] [0m[0mPrint command tree catalog and exit
  [32m-d[0m                   [0mDebug the executable 'file' or running process 'pid'
  [32m-D[0m[33m backend [0m          [0mEnable debug mode (e cfg.debug=true)
@@ -754,5 +754,113 @@ ARGS=-N -q -e scr.color=2
 CMDS=e scr.color
 EXPECT=<<EOF
 2
+EOF
+RUN
+
+NAME=rizin -s, -m, -f and -e with a file from stdin
+FILE==
+CMDS=<<EOF
+!printf ABCDEFGH | rizin -N -e scr.color=0 -s 2 -qc "s; p8 2" -
+!printf ABCDEFGH | rizin -N -e scr.color=0 -m 0x100 -qc "s; p8 2" -
+!printf ABCDEFGH | rizin -N -e scr.color=0 -f -qc "b" -
+!printf ABCDEFGH | rizin -N -e scr.html=true -qc "echo 1; px 2" - | grep -c "<br"
+EOF
+EXPECT=<<EOF
+0x2
+4344
+0x100
+4142
+0x8
+1
+EOF
+RUN
+
+NAME=rizin -s and -f without a file
+FILE==
+CMDS=<<EOF
+!rizin -N -e scr.color=0 -s 16 -qc s --
+!rizin -N -e scr.color=0 -f -qc b --
+EOF
+EXPECT=<<EOF
+0x10
+0x100
+EOF
+RUN
+
+NAME=rizin -d with the program of a profile
+FILE==
+CMDS=<<EOF
+!sh -c "printf program=/bin/true > profile_program__"
+!rizin -N -e scr.color=0 -d -r profile_program__ -qc "i~^file" | sed "s|.*/bin/true.*|found|"
+!rizin -N -e scr.color=0 -d -R program=/bin/true -qc "i~^file" | sed "s|.*/bin/true.*|found|"
+!sh -c "printf aslr=no > profile_program__"
+!rizin -N -d -r profile_program__ -qc "echo unreachable"
+!rizin -N -e scr.color=0 -D gdb -r profile_program__ -qc "echo reached" =
+!rm profile_program__
+EOF
+EXPECT=<<EOF
+found
+found
+reached
+EOF
+RUN
+
+NAME=rizin -R removes its temporary profile
+FILE==
+CMDS=<<EOF
+!mkdir profile_tmp__
+!sh -c "TMPDIR=./profile_tmp__ rizin -N -R aslr=no -qc q --"
+!ls -A profile_tmp__
+!rm -r profile_tmp__
+EOF
+EXPECT=
+RUN
+
+NAME=rizin -C does not read stdin
+FILE==
+CMDS=!sh -c "rizin -N -C 127.0.0.1:1 -c q </dev/null 2>&1" | grep -c slurp
+EXPECT=<<EOF
+0
+EOF
+RUN
+
+NAME=rizin -d with a program called gdb
+FILE==
+CMDS=<<EOF
+!mkdir gdb_dir__
+!cp /bin/true gdb_dir__/gdb
+!sh -c "cd gdb_dir__ && rizin -N -e scr.color=0 -d -qc i~^file gdb" | sed "s|.*gdb_dir__/gdb.*|found|"
+!rm -r gdb_dir__
+EOF
+EXPECT=<<EOF
+found
+EOF
+RUN
+
+NAME=rizin with a directory
+FILE==
+CMDS=!rizin -N -qc pwd bins/elf/ioli | grep -c "/elf/ioli$"
+EXPECT=<<EOF
+1
+EOF
+RUN
+
+NAME=rizin -d with dbg.profile
+FILE==
+CMDS=<<EOF
+!sh -c "echo program=/bin/true > profile_variable__"
+!rizin -N -e scr.color=0 -d -e dbg.profile=profile_variable__ -qc "i~^file" | sed "s|.*/bin/true.*|found|"
+!rm profile_variable__
+EOF
+EXPECT=<<EOF
+found
+EOF
+RUN
+
+NAME=rizin quits at the end of the input with scr.confirmquit
+FILE==
+CMDS=!sh -c "ulimit -f 100; echo echo hello | rizin -N -e scr.color=0 -e scr.confirmquit=true = 2>&1" | grep -c "^hello"
+EXPECT=<<EOF
+1
 EOF
 RUN

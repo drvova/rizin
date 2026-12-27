@@ -236,3 +236,144 @@ Extent @ 0x7f4550216500
   Size: 0x1000
 EOF
 RUN
+
+NAME=dmhja shows the trees of cached and retained chunks of jemalloc 4.5.0
+FILE=bins/heap/linux_jemalloc-4.5.0_x64.bin
+ARGS=-n
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.os=linux
+e dbg.jemalloc.version=4.5.0
+e dbg.jemalloc.page_size=4k
+om 3 0x7f2601a00140 0x2758 0x90c rw- arena
+dmhja 0x7f2601a00140~prof_accumbytes
+dmhja 0x7f2601a00140~cached
+dmhja 0x7f2601a00140~retained
+dmhja 0x7f2601a00140~chunks_mtx
+EOF
+EXPECT=<<EOF
+  prof_accumbytes = 0x0
+  chunks_szsnad_cached = 0x7f2601a009c0
+  chunks_ad_cached = 0x7f2601a009c8
+  chunks_szsnad_retained = 0x7f2601a009d0
+  chunks_ad_retained = 0x7f2601a009d8
+  chunks_mtx = 0x7f2601a009e0
+EOF
+RUN
+
+NAME=dmhjc ends at a cycle of chunks which does not include the first one
+FILE=bins/heap/simpleheap-jemalloc-4.5.0-static-amd64
+ARGS=-d
+TIMEOUT=30
+CMDS=<<EOF
+dcu sym.imp.getchar
+# je_arenas has no flag at its address in the process
+f arenas @ `pv8 @ sym.je_arenas_tdata_cleanup-0x8e20+0x59268`
+f arena @ `pv8 @ arenas`
+f node @ `pv8 @ arena+256`
+f fake @ `pv8 @ node+8`+0x100000
+wv8 fake @ node+80
+wv8 0x1234 @ fake+8
+wv8 fake @ fake+80
+dmhjc~?Chunk
+dmhjc~1234
+dmhjc arena~1234
+EOF
+EXPECT=<<EOF
+2
+   Chunk - start: 0x00001234, end: 0x00201234, size: 0x00200000
+   Chunk - start: 0x00001234, end: 0x00201234, size: 0x00200000
+EOF
+RUN
+
+NAME=dmhje splits the 52 bits of an address into 17, 17 and 18 bits for riscv64
+FILE=bins/heap/simpleheap-jemalloc-5.3.0-static-amd64
+ARGS=-d
+TIMEOUT=60
+CMDS=<<EOF
+dcu sym.imp.getchar
+# je_arena_emap_global has no flag at its address in the process
+f emap @ sym.je_narenas_total_get-0x187f0+0xb69a0
+e io.cache=true
+w0 0x100078 @ emap
+o malloc://0x501000 0x100000000000
+f nodes @ 0x100000000000
+f leaves @ nodes+0x100000
+f edata @ leaves+0x400000
+# 0x80a5bfa80000: root[1], nodes[0x296], leaves[0x3fa80]
+wv8 nodes @ emap+120+8
+wv8 leaves @ nodes+0x296*8
+wv8 edata @ leaves+0x3fa80*16
+wv8 0x80a5bfa80000 @ edata+8
+wv8 0x4000 @ edata+16
+e asm.arch=riscv
+e asm.bits=64
+e asm.os=linux
+e dbg.jemalloc.version=5.3.0
+dmhje 0x80a5bfa80000~Address,Size
+dmhje 0x80a59fa80000~found
+dmhje~Total,Address
+EOF
+EXPECT=<<EOF
+  Allocated Address: 0x80a5bfa80000
+  Size: 0x4000
+No extent found for address 0x80a59fa80000
+  Allocated Address: 0x80a5bfa80000
+Total extents found: 1
+EOF
+RUN
+
+NAME=dmhje reads a table of the radix tree once if all nodes refer to it
+FILE=bins/heap/simpleheap-jemalloc-5.3.0-static-amd64
+ARGS=-d
+TIMEOUT=60
+CMDS=<<EOF
+dcu sym.imp.getchar
+e io.cache=true
+o malloc://0x210000 0x100000000000
+f edata @ 0x100000200000
+wv8 edata @ 0x100000000010
+wv8 0x12340000 @ edata+8
+wv8 0x4000 @ edata+16
+wb 0000000000100000 @! 0x200000 @ sym.je_narenas_total_get-0x187f0+0xb69a0+120
+dmhje~Total,Address
+EOF
+EXPECT=<<EOF
+  Allocated Address: 0x12340000
+Total extents found: 1
+EOF
+RUN
+
+NAME=dmhja ends if the number of arenas is damaged
+FILE=bins/heap/simpleheap-jemalloc-5.3.0-static-amd64
+ARGS=-d
+TIMEOUT=60
+CMDS=<<EOF
+dcu sym.imp.getchar
+wv4 0x7fffffff @ sym.je_narenas_total_get-0x187f0+0xb6708
+dmhja~narenas,4094,4095,}
+EOF
+EXPECT=<<EOF
+narenas : 2147483647
+  arenas[4094]: (empty)
+}
+EOF
+RUN
+
+NAME=dmhjb and dmhjc end if the list of arenas is damaged
+FILE=bins/heap/simpleheap-jemalloc-4.5.0-static-amd64
+ARGS=-d
+TIMEOUT=60
+CMDS=<<EOF
+dcu sym.imp.getchar
+# The pointer to the list refers to memory which is not mapped
+wv8 0x5000 @ sym.je_arenas_tdata_cleanup-0x8e20+0x59268
+dmhjb~4094
+dmhjc~4094
+EOF
+EXPECT=<<EOF
+  arenas[4094]: @ 0xffffffffffffffff {
+arenas[4094]: @ 0xffffffffffffffff { 
+EOF
+RUN

@@ -159,10 +159,13 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_bytes(RZ_NONNULL RzCore
 	RzSearchOpt *search_opts = NULL;
 
 	RzSearchCollection *collection = rz_search_collection_bytes();
+	if (!collection) {
+		rz_search_bytes_pattern_free(pattern);
+	}
+	// takes the ownership of the pattern, even if it fails
 	if (!collection ||
 		!rz_search_collection_bytes_add_pattern(collection, pattern)) {
 		RZ_LOG_ERROR("core: Failed to initialize search collection.\n");
-		rz_search_bytes_pattern_free(pattern);
 		goto quit;
 	}
 
@@ -216,6 +219,10 @@ RZ_API RZ_OWN RzList /*<RzSearchHit *>*/ *rz_core_search_values(RZ_NONNULL RzCor
 	RzSearchOpt *search_opts = NULL;
 
 	RzSearchCollection *collection = rz_search_collection_values();
+	if (!collection) {
+		rz_vector_free(vranges);
+	}
+	// takes the ownership of the ranges, even if it fails
 	if (!collection ||
 		!rz_search_collection_values_add(collection, vranges)) {
 		RZ_LOG_ERROR("core: Failed to initialize search collection.\n");

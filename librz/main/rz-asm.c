@@ -24,6 +24,26 @@ typedef struct {
 	bool quiet;
 } RzAsmState;
 
+typedef enum {
+	DISASM_MODE_DONT = 0,
+	DISASM_MODE_DEFAULT,
+	DISASM_MODE_WITH_BYTES,
+	DISASM_MODE_ESIL,
+	DISASM_MODE_IL
+} DisasmMode;
+
+/// What to do with the input
+typedef struct {
+	DisasmMode dis; ///< Assemble or analyze if it is DISASM_MODE_DONT
+	bool analyze;
+	bool bin; ///< The bytes are binary, not hexadecimal
+	bool use_spp;
+	bool hexwords;
+	ut64 offset;
+	ut64 skip; ///< Number of bytes to ignore at the start of binary input
+	ut64 len; ///< Maximum length of the input, or 0
+} RzAsmJob;
+
 static void asm_load_plugins(RzAsmState *as);
 
 static void asm_as_set_archbits(RzAsmState *as) {
@@ -120,7 +140,9 @@ static void print_analysis_info(RzAsmState *as, RzAnalysisOp *op, ut64 offset, u
 // TODO: add israw/len
 static int show_analisys_info(RzAsmState *as, const char *arg, ut64 offset) {
 	ut8 *buf = (ut8 *)rz_str_dup((const char *)arg);
+	// the length is negative for an odd number of nibbles.
 	int ret, len = rz_hex_str2bin((char *)buf, buf);
+	len = RZ_ABS(len);
 	PJ *pj = NULL;
 	if (as->json) {
 		pj = pj_new();
@@ -146,7 +168,9 @@ static int show_analisys_info(RzAsmState *as, const char *arg, ut64 offset) {
 		if (aop.size < 1) {
 			if (pj) {
 				pj_o(pj);
-				pj_ks(pj, "bytes", rz_hex_bin2strdup(buf, ret));
+				char *bytes = rz_hex_bin2strdup(buf, ret);
+				pj_ks(pj, "bytes", rz_str_get(bytes));
+				free(bytes);
 				pj_ks(pj, "type", "Invalid");
 				pj_end(pj);
 			} else {
@@ -157,6 +181,7 @@ static int show_analisys_info(RzAsmState *as, const char *arg, ut64 offset) {
 		}
 		print_analysis_info(as, &aop, offset, buf + ret, len - ret, pj);
 		ret += aop.size;
+		offset += aop.size;
 		rz_analysis_op_fini(&aop);
 	}
 	if (pj) {
@@ -225,14 +250,6 @@ static int rasm_show_help(int v) {
 	return 0;
 }
 
-typedef enum {
-	DISASM_MODE_DONT = 0,
-	DISASM_MODE_DEFAULT,
-	DISASM_MODE_WITH_BYTES,
-	DISASM_MODE_ESIL,
-	DISASM_MODE_IL
-} DisasmMode;
-
 static bool print_and_check_il(RzAsmState *as, RzAnalysisOp *op) {
 	if (op->size < 1 || !op->il_op) {
 		eprintf("Invalid instruction of lifting not implemented.\n");
@@ -278,7 +295,7 @@ static int print_disassembly_output(RzAsmState *as, ut64 addr, const char *buf, 
 	RzAsmCode *acode;
 	ut8 *data = NULL;
 	int ret = 0;
-	ut64 clen = 0;
+	st64 clen = 0;
 	if (rz_asm_is_bits(as->a, 1)) {
 		len /= 8;
 	}
@@ -435,13 +452,15 @@ static int print_assembly_output(RzAsmState *as, const char *buf, ut64 offset, u
 				if (hexwords) {
 					size_t i = 0;
 					for (i = 0; i < acode->len; i += sizeof(ut32)) {
-						ut32 dword = rz_read_ble32(acode->bytes + i, RZ_HOST_IS_BIG_ENDIAN);
+						// The last word can have less than 4 bytes.
+						ut8 word[sizeof(ut32)] = { 0 };
+						memcpy(word, acode->bytes + i, RZ_MIN(sizeof(word), acode->len - i));
+						ut32 dword = rz_read_ble32(word, RZ_HOST_IS_BIG_ENDIAN);
 						printf("0x%08x ", dword);
-						if ((i / 4) == 7) {
+						if ((i / 4) % 8 == 7 || i + sizeof(ut32) >= acode->len) {
 							printf("\n");
 						}
 					}
-					printf("\n");
 				} else {
 					char *str = rz_asm_code_get_hex(acode);
 					if (str) {
@@ -453,7 +472,7 @@ static int print_assembly_output(RzAsmState *as, const char *buf, ut64 offset, u
 		}
 	}
 	rz_asm_code_free(acode);
-	return (ret > 0);
+	return ret;
 }
 
 /* asm callback */
@@ -519,28 +538,61 @@ static void asm_load_plugins(RzAsmState *as) {
 	free(path);
 }
 
+// Returns the size of the code, or 0 if there is none.
+static int run_job(RzAsmState *as, const RzAsmJob *job, const char *input, ut64 len) {
+	if (job->dis) {
+		return print_disassembly_output(as, job->offset, input, len, job->bin, job->dis);
+	}
+	if (job->analyze) {
+		return show_analisys_info(as, input, job->offset);
+	}
+	return print_assembly_output(as, input, job->offset, len, job->bin, job->use_spp, job->hexwords);
+}
+
+// Run the job on the content of a file or stdin, which is changed.
+static int run_job_on_content(RzAsmState *as, const RzAsmJob *job, char *content, ut64 len) {
+	if (job->len && job->len < len) {
+		len = job->len;
+	}
+	content[len] = '\0';
+	if (job->bin && job->skip && len > job->skip) {
+		len -= job->skip;
+		memmove(content, content + job->skip, len + 1);
+	}
+	return run_job(as, job, content, len);
+}
+
+// Run the job on each line that is typed. Returns the exit code.
+static int run_job_on_terminal(RzAsmState *as, RzAsmJob job) {
+	char buf[1024];
+	int length;
+	while ((length = read(0, buf, sizeof(buf) - 1)) > 0) {
+		const int ret = run_job_on_content(as, &job, buf, length);
+		if (!ret) {
+			return 1;
+		}
+		job.offset += ret;
+	}
+	return 0;
+}
+
 RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
-	const char *env_arch = rz_sys_getenv("RZ_ASM_ARCH");
-	const char *env_bits = rz_sys_getenv("RZ_ASM_BITS");
 	const char *arch = NULL;
 	const char *cpu = NULL;
 	const char *kernel = NULL;
 	const char *filters = NULL;
 	const char *file = NULL;
 	bool isbig = false;
-	bool use_spp = false;
-	bool hexwords = false;
-	ut64 offset = 0;
-	int fd = -1, bin = 0, ret = 0, bits = 32, c, whatsop = 0;
-	DisasmMode dis = DISASM_MODE_DONT;
+	RzAsmJob job = { 0 };
+	int fd = -1, ret = 0, bits = 32, c, whatsop = 0;
 	int help = 0;
-	ut64 len = 0, idx = 0, skip = 0;
-	bool analinfo = false;
 
 	if (argc < 2) {
 		return rasm_show_help(1);
 	}
 
+	char *env_arch = rz_sys_getenv("RZ_ASM_ARCH");
+	char *env_bits = rz_sys_getenv("RZ_ASM_BITS");
 	RzAsmState *as = asm_as_new();
 
 	char *rz_arch = rz_sys_getenv("RZ_ARCH");
@@ -562,13 +614,13 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			arch = opt.arg;
 			break;
 		case 'A':
-			analinfo = true;
+			job.analyze = true;
 			break;
 		case 'b':
 			bits = rz_num_math(NULL, opt.arg);
 			break;
 		case 'B':
-			bin = 1;
+			job.bin = true;
 			break;
 		case 'c':
 			cpu = opt.arg;
@@ -577,19 +629,19 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			as->coutput = true;
 			break;
 		case 'd':
-			dis = DISASM_MODE_DEFAULT;
+			job.dis = DISASM_MODE_DEFAULT;
 			break;
 		case 'D':
-			dis = DISASM_MODE_WITH_BYTES;
+			job.dis = DISASM_MODE_WITH_BYTES;
 			break;
 		case 'e':
 			isbig = true;
 			break;
 		case 'E':
-			dis = DISASM_MODE_ESIL;
+			job.dis = DISASM_MODE_ESIL;
 			break;
 		case 'I':
-			dis = DISASM_MODE_IL;
+			job.dis = DISASM_MODE_IL;
 			break;
 		case 'f':
 			file = opt.arg;
@@ -599,9 +651,9 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			break;
 		case 'h':
 			help++;
-			// fallthrough
+			break;
 		case 'i':
-			skip = rz_num_math(NULL, opt.arg);
+			job.skip = rz_num_math(NULL, opt.arg);
 			break;
 		case 'j':
 			as->json = true;
@@ -610,7 +662,7 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			kernel = opt.arg;
 			break;
 		case 'l':
-			len = rz_num_math(NULL, opt.arg);
+			job.len = rz_num_math(NULL, opt.arg);
 			break;
 		case 'L': {
 			// create a dummy RzCore with the current RzAsm/RzAnalysis
@@ -648,16 +700,19 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 		}
 		case '@':
 		case 'o':
-			offset = rz_num_math(NULL, opt.arg);
+			job.offset = rz_num_math(NULL, opt.arg);
 			break;
 		case 'O':
 			fd = open(opt.arg, O_TRUNC | O_RDWR | O_CREAT, 0644);
-			if (fd != -1) {
-				dup2(fd, 1);
+			if (fd == -1) {
+				eprintf("rz-asm: Cannot open file %s\n", opt.arg);
+				ret = 1;
+				goto beach;
 			}
+			dup2(fd, 1);
 			break;
 		case 'p':
-			use_spp = true;
+			job.use_spp = true;
 			break;
 		case 'q':
 			as->quiet = true;
@@ -665,13 +720,12 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 		case 's':
 			if (*opt.arg == '?') {
 				printf("att\nintel\nmasm\njz\nregnum\n");
-				asm_as_free(as);
-				return 0;
+				goto beach;
 			} else {
 				int syntax = rz_asm_syntax_from_string(opt.arg);
 				if (syntax == -1) {
-					asm_as_free(as);
-					return 1;
+					ret = 1;
+					goto beach;
 				}
 				rz_asm_set_syntax(as->a, syntax);
 			}
@@ -688,7 +742,7 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			whatsop = true;
 			break;
 		case 'x':
-			hexwords = true;
+			job.hexwords = true;
 			break;
 		default:
 			ret = rasm_show_help(0);
@@ -701,24 +755,15 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 		goto beach;
 	}
 
-	if (arch) {
-		if (!rz_asm_use(as->a, arch)) {
-			eprintf("rz-asm: Unknown asm plugin '%s'\n", arch);
-			ret = 0;
-			goto beach;
-		}
-		rz_analysis_use(as->analysis, arch);
-	} else if (env_arch) {
-		if (!rz_asm_use(as->a, env_arch)) {
-			eprintf("rz-asm: Unknown asm plugin '%s'\n", env_arch);
-			ret = 0;
-			goto beach;
-		}
-	} else if (!rz_asm_use(as->a, "x86")) {
-		eprintf("rz-asm: Cannot find asm.x86 plugin\n");
+	if (!arch) {
+		arch = env_arch ? env_arch : "x86";
+	}
+	if (!rz_asm_use(as->a, arch)) {
+		eprintf("rz-asm: Unknown asm plugin '%s'\n", arch);
 		ret = 0;
 		goto beach;
 	}
+	rz_analysis_use(as->analysis, arch);
 	rz_asm_set_cpu(as->a, cpu);
 	rz_analysis_set_cpu(as->analysis, cpu);
 	rz_asm_set_bits(as->a, (env_bits && *env_bits) ? atoi(env_bits) : bits);
@@ -755,7 +800,7 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			}
 			*p = ':';
 		} else {
-			if (dis) {
+			if (job.dis) {
 				rz_asm_sub_names_output(as->a, filters);
 			} else {
 				rz_asm_sub_names_input(as->a, filters);
@@ -763,120 +808,52 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 		}
 	}
 
-	if (file) {
-		char *content;
-		size_t length = 0;
-		if (!strcmp(file, "-")) {
-			int sz = 0;
-			ut8 *buf = (ut8 *)rz_stdin_slurp(&sz);
-			if (!buf || sz < 1) {
-				eprintf("Nothing to do.\n");
-				goto beach;
-			}
-			len = (ut64)sz;
-			if (dis) {
-				if (skip && length > skip) {
-					if (bin) {
-						memmove(buf, buf + skip, length - skip);
-						length -= skip;
-					}
-				}
-				ret = print_disassembly_output(as, offset, (char *)buf, len, bin, dis);
-			} else if (analinfo) {
-				ret = show_analisys_info(as, (const char *)buf, offset);
-			} else {
-				ret = print_assembly_output(as, (char *)buf, offset, len,
-					bin, use_spp, hexwords);
-			}
-			ret = !ret;
-			free(buf);
-		} else {
-			content = rz_file_slurp(file, &length);
-			if (content) {
-				if (length > ST32_MAX) {
-					eprintf("rz-asm: File %s is too big\n", file);
-					ret = 1;
-				} else {
-					if (len && len > 0 && len < length) {
-						length = len;
-					}
-					content[length] = '\0';
-					if (skip && length > skip) {
-						if (bin) {
-							memmove(content, content + skip, length - skip);
-							length -= skip;
-						}
-					}
-					if (dis) {
-						ret = print_disassembly_output(as, offset, content, length, bin, dis);
-					} else if (analinfo) {
-						ret = show_analisys_info(as, (const char *)content, offset);
-					} else {
-						ret = print_assembly_output(as, content, offset, length,
-							bin, use_spp, hexwords);
-					}
-					ret = !ret;
-				}
-				free(content);
-			} else {
-				eprintf("rz-asm: Cannot open file %s\n", file);
-				ret = 1;
-			}
-		}
-	} else if (opt.argv[opt.ind]) {
-		if (!strcmp(opt.argv[opt.ind], "-")) {
-			int length;
-			do {
-				char buf[1024]; // TODO: use(implement) rz_stdin_line() or so
-				length = read(0, buf, sizeof(buf) - 1);
-				if (length < 1) {
-					break;
-				}
-				if (len > 0 && len < length) {
-					length = len;
-				}
-				buf[length] = 0;
-				if ((!bin || !dis) && feof(stdin)) {
-					break;
-				}
-				if (skip && length > skip) {
-					if (bin) {
-						memmove(buf, buf + skip, length - skip + 1);
-						length -= skip;
-					}
-				}
-				if (!bin || !dis) {
-					int buflen = strlen((const char *)buf);
-					if (buf[buflen] == '\n') {
-						buf[buflen - 1] = '\0';
-					}
-				}
-				if (dis) {
-					ret = print_disassembly_output(as, offset, (char *)buf, length, bin, dis);
-				} else if (analinfo) {
-					ret = show_analisys_info(as, (const char *)buf, offset);
-				} else {
-					ret = print_assembly_output(as, (const char *)buf, offset, length, bin, use_spp, hexwords);
-				}
-				idx += ret;
-				offset += ret;
-				if (!ret) {
-					goto beach;
-				}
-			} while (!len || idx < length);
-			ret = idx;
+	const char *input = opt.argv[opt.ind];
+	if (file || (input && !strcmp(input, "-"))) {
+		const bool use_stdin = !file || !strcmp(file, "-");
+		if (!file && isatty(0)) {
+			ret = run_job_on_terminal(as, job);
 			goto beach;
 		}
-		if (dis) {
-			char *usrstr = rz_str_dup(opt.argv[opt.ind]);
+		size_t length = 0;
+		char *content;
+		if (use_stdin) {
+			int size = 0;
+			content = rz_stdin_slurp(&size);
+			length = RZ_MAX(size, 0);
+			if (!content || !length) {
+				if (file) {
+					eprintf("Nothing to do.\n");
+				}
+				free(content);
+				goto beach;
+			}
+		} else {
+			content = rz_file_slurp(file, &length);
+			if (!content) {
+				eprintf("rz-asm: Cannot open file %s\n", file);
+				ret = 1;
+				goto beach;
+			}
+		}
+		if (length > ST32_MAX) {
+			eprintf("rz-asm: File %s is too big\n", file);
+			ret = 1;
+		} else {
+			ret = !run_job_on_content(as, &job, content, length);
+		}
+		free(content);
+	} else if (input) {
+		ut64 len = strlen(input);
+		if (job.dis) {
+			char *usrstr = rz_str_dup(input);
 			if (!usrstr) {
 				eprintf("rz-asm: failed to allocate string.\n");
 				ret = 1;
 				goto beach;
 			}
-			len = strlen(usrstr);
-			if (skip && len > skip) {
-				skip *= 2;
+			if (job.skip && len > job.skip) {
+				const ut64 skip = job.skip * 2;
 				if (skip > len) {
 					eprintf("rz-asm: invalid skip value (skip %" PFMT64u " > %" PFMT64u " len).\n", skip, len);
 					ret = 1;
@@ -890,15 +867,13 @@ RZ_API int rz_main_rz_asm(int argc, const char *argv[]) {
 			}
 			// XXX this is a wrong usage of endianness
 			if (!strncmp(usrstr, "0x", 2)) {
-				memmove(usrstr, usrstr + 2, strlen(usrstr + 2) + 1);
+				len -= 2;
+				memmove(usrstr, usrstr + 2, len + 1);
 			}
-			ret = print_disassembly_output(as, offset, (char *)usrstr, len, bin, dis);
+			ret = run_job(as, &job, usrstr, len);
 			free(usrstr);
-		} else if (analinfo) {
-			ret = show_analisys_info(as, (const char *)opt.argv[opt.ind], offset);
 		} else {
-			ret = print_assembly_output(as, opt.argv[opt.ind], offset, len,
-				bin, use_spp, hexwords);
+			ret = run_job(as, &job, input, len);
 		}
 		ret = !ret;
 	}
@@ -906,6 +881,8 @@ beach:
 	asm_as_free(as);
 
 	free(rz_arch);
+	free(env_arch);
+	free(env_bits);
 	if (fd != -1) {
 		close(fd);
 	}

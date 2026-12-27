@@ -1024,7 +1024,6 @@ static void do_asm_search(RzCore *core, struct search_parameters *param, const c
 			const char *cmdhit = rz_config_get(core->config, "cmd.hit");
 			rz_list_foreach (hits, iter, hit) {
 				if (rz_interrupt_is_breaked(core->intr)) {
-					rz_list_free(hits);
 					break;
 				}
 				if (cmdhit && *cmdhit) {
@@ -1063,7 +1062,6 @@ static void do_asm_search(RzCore *core, struct search_parameters *param, const c
 				}
 				count++;
 			}
-			rz_list_purge(hits);
 			rz_list_free(hits);
 		}
 	}
@@ -1329,13 +1327,11 @@ static void __core_cmd_search_asm_byteswap(RzCore *core, int nth) {
 		RzAsmOp asmop = { 0 };
 		if (rz_asm_disassemble(core->rasm, &asmop, buf, sizeof(buf)) > 0) {
 			const char *asmstr = rz_strbuf_get(&asmop.buf_asm);
-			rz_asm_op_fini(&asmop);
 			if (!strstr(asmstr, "invalid") && !strstr(asmstr, "unaligned")) {
 				rz_cons_printf(core->cons, "%02x  %s\n", i, asmstr);
 			}
-		} else {
-			rz_asm_op_fini(&asmop);
 		}
+		rz_asm_op_fini(&asmop);
 	}
 }
 

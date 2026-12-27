@@ -131,6 +131,9 @@ static ut32 actions2mask(ut64 action) {
 	if (action & RZ_BIN_REQ_BASEFIND) {
 		res |= RZ_CORE_BIN_ACC_BASEFIND;
 	}
+	if (action & RZ_BIN_REQ_TRYCATCH) {
+		res |= RZ_CORE_BIN_ACC_TRYCATCH;
+	}
 	return res;
 }
 
@@ -223,34 +226,31 @@ static int rzbin_show_help(int v) {
 	return 1;
 }
 
-static char *stdin_gets(bool liberate) {
-	static char *stdin_buf = NULL;
-#define STDIN_BUF_SIZE 96096
-	if (liberate) {
-		free(stdin_buf);
-		stdin_buf = NULL;
-		return NULL;
-	}
-	if (!stdin_buf) {
-		/* XXX: never freed. leaks! */
-		stdin_buf = malloc(STDIN_BUF_SIZE);
-		if (!stdin_buf) {
-			return NULL;
+// Returns the next line of stdin without its newline, or NULL at the end.
+static char *stdin_gets(void) {
+	RzStrBuf line;
+	rz_strbuf_init(&line);
+	char part[4096];
+	bool found = false;
+	while (fgets(part, sizeof(part), stdin)) {
+		found = true;
+		size_t length = strlen(part);
+		const bool ends = length && part[length - 1] == '\n';
+		rz_strbuf_append_n(&line, part, ends ? length - 1 : length);
+		if (ends) {
+			break;
 		}
 	}
-	memset(stdin_buf, 0, STDIN_BUF_SIZE);
-	if (!fgets(stdin_buf, STDIN_BUF_SIZE, stdin)) {
+	if (!found) {
+		rz_strbuf_fini(&line);
 		return NULL;
 	}
-	if (feof(stdin)) {
-		return NULL;
-	}
-	return rz_str_dup(stdin_buf);
+	return rz_strbuf_drain_nofree(&line);
 }
 
 static void __sdb_prompt(Sdb *sdb) {
 	char *line;
-	for (; (line = stdin_gets(false));) {
+	for (; (line = stdin_gets());) {
 		sdb_query(sdb, line);
 		free(line);
 	}
@@ -304,6 +304,7 @@ static bool extract_binobj(const RzBinFile *bf, RzBinXtrData *data, int idx) {
 	nb = rz_buf_read_at(data->buf, 0, bytes, bin_size);
 	if (nb <= 0) {
 		eprintf("Couldn't read xtrdata\n");
+		free(bytes);
 		return false;
 	}
 	if (!arch) {
@@ -311,11 +312,13 @@ static bool extract_binobj(const RzBinFile *bf, RzBinXtrData *data, int idx) {
 	}
 	path = rz_str_dup(filename);
 	if (!path) {
+		free(bytes);
 		return false;
 	}
 	ptr = (char *)rz_file_basename(path);
 	char *outpath = rz_str_newf("%s.fat", ptr);
 	if (!outpath || !rz_sys_mkdirp(outpath)) {
+		free(bytes);
 		free(path);
 		free(outpath);
 		eprintf("Error creating dir structure\n");
@@ -603,8 +606,9 @@ static bool lib_bin_xtr_dt(RzLibPlugin *pl, void *user, void *data) {
 	return rz_bin_xtr_plugin_del(user, (RzBinXtrPlugin *)data);
 }
 
-static void __listPlugins(RzBin *bin, const char *plugin_name, PJ *pj, RzOutputMode mode, RzCons *cons) {
+static bool __listPlugins(RzBin *bin, const char *plugin_name, PJ *pj, RzOutputMode mode, RzCons *cons) {
 	int format = 0;
+	bool found = true;
 	RzCmdStateOutput state = { 0 };
 	if (mode == RZ_OUTPUT_MODE_JSON) {
 		format = 'j';
@@ -617,14 +621,14 @@ static void __listPlugins(RzBin *bin, const char *plugin_name, PJ *pj, RzOutputM
 	}
 	bin->cb_printf = (PrintfCallback)rz_cb_default_printf;
 	if (plugin_name) {
-		rz_bin_list_plugin(bin, plugin_name, pj, format);
+		found = rz_bin_list_plugin(bin, plugin_name, pj, format);
 	} else {
 		rz_core_bin_plugins_print(bin, &state, cons);
 		rz_cmd_state_output_print(&state, cons);
-		rz_cmd_state_output_fini(&state);
 		rz_cons_flush(cons);
 	}
 	rz_cmd_state_output_fini(&state);
+	return found;
 }
 
 static bool print_demangler_info(const RzDemanglerPlugin *plugin, RzDemanglerFlag flags, void *user) {
@@ -675,6 +679,81 @@ static void print_string(RzBinFile *bf, RzBinString *string, PJ *pj, RzOutputMod
 	}
 }
 
+static void print_raw_strings(RzBin *bin, RzBinFile *bf, PJ *pj, RzOutputMode mode) {
+	RzBinStringSearchOpt opt = bin->str_search_cfg;
+	// enforce raw binary search
+	opt.mode = RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY;
+	RzPVector *vec = rz_bin_file_strings(bf, &opt);
+	if (pj) {
+		pj_ka(pj, "strings");
+	}
+	void **it;
+	rz_pvector_foreach (vec, it) {
+		print_string(bf, *it, pj, mode);
+	}
+	rz_pvector_free(vec);
+	if (pj) {
+		pj_end(pj);
+	}
+	// what follows is written without the buffer of stdout
+	fflush(stdout);
+}
+
+// Handles -C, where create is "format:code:data" with code and data as hexpairs.
+static bool create_bin(RzBin *bin, const char *create, const char *file, const char *arch, int bits) {
+	char *format = rz_str_dup(create);
+	char *code_hex = format ? strchr(format, ':') : NULL;
+	if (!code_hex) {
+		eprintf("Invalid format for -C flag. Use 'format:codehexpair:datahexpair'\n");
+		free(format);
+		return false;
+	}
+	*code_hex++ = 0;
+	bool res = false;
+	RzBuffer *b = NULL;
+	ut8 *data = NULL;
+	int datalen = 0;
+	char *data_hex = strchr(code_hex, ':');
+	if (data_hex) {
+		*data_hex++ = 0;
+		data = malloc(strlen(data_hex) + 1);
+		if (!data) {
+			goto beach;
+		}
+		// the length is negative for an odd number of nibbles
+		datalen = rz_hex_str2bin(data_hex, data);
+		datalen = RZ_ABS(datalen);
+	}
+	ut8 *code = malloc(strlen(code_hex) + 1);
+	if (!code) {
+		goto beach;
+	}
+	int codelen = rz_hex_str2bin(code_hex, code);
+	codelen = RZ_ABS(codelen);
+	RzBinArchOptions opts;
+	rz_bin_arch_options_init(&opts, arch, bits);
+	b = rz_bin_create(bin, format, code, codelen, data, datalen, &opts);
+	free(code);
+	if (!b) {
+		eprintf("Cannot create binary for this format '%s'.\n", format);
+		goto beach;
+	}
+	ut64 size;
+	const ut8 *bytes = rz_buf_data(b, &size);
+	res = rz_file_dump(file, bytes, size, 0);
+	if (res) {
+		eprintf("Dumped %" PFMT64d " bytes in '%s'\n", size, file);
+		(void)rz_file_chmod(file, "+x", 0);
+	} else {
+		eprintf("Error dumping into '%s'\n", file);
+	}
+beach:
+	rz_buf_free(b);
+	free(data);
+	free(format);
+	return res;
+}
+
 RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 	RzBin *bin = NULL;
 	const char *name = NULL;
@@ -686,9 +765,10 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 	const char *do_demangle = NULL;
 	const char *query = NULL;
 	int c, bits = 0, actions = 0;
-	char *create = NULL;
+	const char *create = NULL;
 	ut64 action = RZ_BIN_REQ_UNK;
-	char *tmp, *ptr, *machine = NULL;
+	char *tmp, *ptr;
+	const char *machine = NULL;
 	const char *arch = NULL;
 	const char *forcebin = NULL;
 	const char *chksum = NULL;
@@ -819,7 +899,7 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		case 'a': arch = opt.arg; break;
 		case 'C':
 			set_action(RZ_BIN_REQ_CREATE);
-			create = rz_str_dup(opt.arg);
+			create = opt.arg;
 			break;
 		case 'u': bin->filter = 0; break;
 		case 'k': query = opt.arg; break;
@@ -832,7 +912,7 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 				set_action(RZ_BIN_REQ_CLASSES);
 			}
 			break;
-		case 'f': machine = rz_str_dup(opt.arg); break;
+		case 'f': machine = opt.arg; break;
 		case 'F': forcebin = opt.arg; break;
 		case 'b': bits = rz_num_math(NULL, opt.arg); break;
 		case 'm':
@@ -978,8 +1058,8 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		}
 	}
 	if (machine && !(arch && bits)) {
-		RZ_LOG_ERROR("Selecting a machine requires [arch] and [bits].")
-		RZ_FREE(machine);
+		RZ_LOG_ERROR("Selecting a machine requires [arch] and [bits].\n");
+		machine = NULL;
 	}
 
 	if (is_active(RZ_BIN_REQ_LISTPLUGINS)) {
@@ -992,14 +1072,14 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 			rz_core_fini(&core);
 			return 1;
 		}
-		__listPlugins(bin, plugin_name, pj, out_mode, core.cons);
-		if (out_mode == RZ_OUTPUT_MODE_JSON) {
+		result = __listPlugins(bin, plugin_name, pj, out_mode, core.cons) ? 0 : 1;
+		if (out_mode == RZ_OUTPUT_MODE_JSON && plugin_name && !result) {
 			rz_cons_println(core.cons, pj_string(pj));
 			rz_cons_flush(core.cons);
 		}
 		pj_free(pj);
 		rz_core_fini(&core);
-		return 0;
+		return result;
 	}
 
 	if (do_demangle) {
@@ -1020,22 +1100,18 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		}
 		RzDemanglerFlag dflags = rz_demangler_get_flags(bin->demangler);
 		if (!strcmp(file, "-")) {
-			for (;;) {
-				file = stdin_gets(false);
-				if (!file || !*file) {
-					break;
-				}
-				res = rz_demangler_plugin_demangle(plugin, file, dflags);
+			char *line;
+			while ((line = stdin_gets())) {
+				res = rz_demangler_plugin_demangle(plugin, line, dflags);
 				if (RZ_STR_ISNOTEMPTY(res)) {
 					printf("%s\n", res);
 					ret_num = 0;
-				} else if (file && *file) {
-					printf("%s\n", file);
+				} else {
+					printf("%s\n", line);
 				}
 				RZ_FREE(res);
-				RZ_FREE(file);
+				free(line);
 			}
-			stdin_gets(true);
 		} else {
 			res = rz_demangler_plugin_demangle(plugin, file, dflags);
 			if (RZ_STR_ISNOTEMPTY(res)) {
@@ -1071,55 +1147,9 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		}
 	}
 	if (action & RZ_BIN_REQ_CREATE) {
-		// TODO: move in a function outside
-		RzBuffer *b;
-		int datalen, codelen;
-		ut8 *data = NULL, *code = NULL;
-		char *p2, *p = strchr(create, ':');
-		if (!p) {
-			eprintf("Invalid format for -C flag. Use 'format:codehexpair:datahexpair'\n");
-			rz_core_fini(&core);
-			return 1;
-		}
-		*p++ = 0;
-		p2 = strchr(p, ':');
-		if (p2) {
-			// has data
-			*p2++ = 0;
-			data = malloc(strlen(p2) + 1);
-			datalen = rz_hex_str2bin(p2, data);
-			if (datalen < 0) {
-				datalen = -datalen;
-			}
-		} else {
-			data = NULL;
-			datalen = 0;
-		}
-		code = malloc(strlen(p) + 1);
-		if (!code) {
-			rz_core_fini(&core);
-			return 1;
-		}
-		codelen = rz_hex_str2bin(p, code);
-		RzBinArchOptions opts;
-		rz_bin_arch_options_init(&opts, arch, bits);
-		b = rz_bin_create(bin, create, code, codelen, data, datalen, &opts);
-		if (b) {
-			ut64 tmpsz;
-			const ut8 *tmp = rz_buf_data(b, &tmpsz);
-			if (rz_file_dump(file, tmp, tmpsz, 0)) {
-				eprintf("Dumped %" PFMT64d " bytes in '%s'\n",
-					tmpsz, file);
-				(void)rz_file_chmod(file, "+x", 0);
-			} else {
-				eprintf("Error dumping into a.out\n");
-			}
-			rz_buf_free(b);
-		} else {
-			eprintf("Cannot create binary for this format '%s'.\n", create);
-		}
+		result = create_bin(bin, create, file, arch, bits) ? 0 : 1;
 		rz_core_fini(&core);
-		return 0;
+		return result;
 	}
 	if (rawstr) {
 		unset_action(RZ_BIN_REQ_STRINGS);
@@ -1138,8 +1168,16 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 			rz_core_fini(&core);
 			return 1;
 		}
-		if (child == 0) {
-			return waitpid(child, NULL, 0);
+		if (child > 0) {
+			// The child loads the library, whose constructors can do anything.
+			int status = 0;
+			waitpid(child, &status, 0);
+			rz_core_fini(&core);
+			if (!WIFEXITED(status)) {
+				eprintf("Cannot open the '%s' library\n", file);
+				return 1;
+			}
+			return WEXITSTATUS(status);
 		}
 #endif
 		void *addr = rz_sys_dlopen(file);
@@ -1200,43 +1238,18 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		rz_bin_set_baddr(bin, baddr);
 	}
 
-	if (rawstr) {
-		PJ *pj = NULL;
-		if (out_mode == RZ_OUTPUT_MODE_JSON) {
-			pj = pj_new();
-			if (!pj) {
-				eprintf("rz-bin: Cannot allocate buffer for json array\n");
-				result = 1;
-				goto err;
-			}
-			pj_a(pj);
-		}
-		RzBinStringSearchOpt opt = bin->str_search_cfg;
-		// enforce raw binary search
-		opt.mode = RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY;
-		RzPVector *vec = rz_bin_file_strings(bf, &opt);
-		void **it;
-		RzBinString *string;
-		rz_pvector_foreach (vec, it) {
-			string = *it;
-			print_string(bf, string, pj, out_mode);
-		}
-		rz_pvector_free(vec);
-		if (pj) {
-			pj_end(pj);
-			printf("%s", pj_string(pj));
-			pj_free(pj);
-		}
-	} else if (bf && bf->o) {
+	if (!rawstr && bf->o) {
 		rz_bin_object_reset_strings(bin, bf, bf->o);
 	}
 	if (query) {
+		if (rawstr && out_mode != RZ_OUTPUT_MODE_JSON) {
+			print_raw_strings(bin, bf, NULL, out_mode);
+		}
 		if (!strcmp(query, "-")) {
 			__sdb_prompt(bin->cur->sdb);
 		} else {
 			sdb_query(bin->cur->sdb, query);
 		}
-		result = 0;
 		goto err;
 	}
 #define ismodejson (out_mode == RZ_OUTPUT_MODE_JSON && actions > 0)
@@ -1271,6 +1284,9 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		goto chksum_err;
 	}
 	start_state(&state);
+	if (rawstr) {
+		print_raw_strings(bin, bf, out_mode == RZ_OUTPUT_MODE_JSON ? state.d.pj : NULL, out_mode);
+	}
 
 	// List fatmach0 sub-binaries, etc
 	if (action & RZ_BIN_REQ_LISTARCHS || (arch && bits && !rz_bin_select(bin, arch, bits, machine, NULL))) {
@@ -1278,7 +1294,6 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 		rz_core_bin_archs_print(&core, bin, st);
 		add_footer(&state, st, core.cons);
 	}
-	free(machine);
 	if (action & RZ_BIN_REQ_PDB_DWNLD) {
 		SPDBOptions pdbopts;
 		pdbopts.symbol_server = rz_config_get_string(core.config, "pdb.server");
@@ -1311,6 +1326,11 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 	rz_core_bin_print(&core, bf, mask, &filter, &state, chksum_list);
 
 	run_action("classes source", RZ_BIN_REQ_CLASSES_SOURCES, classes_as_source_print);
+	end_state(&state, core.cons);
+	rz_cmd_state_output_fini(&state);
+	// what follows is mostly written to stdout directly
+	rz_cons_flush(core.cons);
+
 	if (action & RZ_BIN_REQ_SRCLINE) {
 		rzbin_show_srcline(bin, at);
 	}
@@ -1327,10 +1347,6 @@ RZ_API int rz_main_rz_bin(int argc, const char **argv) {
 	if (op && action & RZ_BIN_REQ_OPERATION) {
 		rzbin_do_operation(bin, op, output, file, out_mode, core.cons);
 	}
-	end_state(&state, core.cons);
-	rz_cmd_state_output_fini(&state);
-
-	rz_cons_flush(core.cons);
 
 chksum_err:
 	rz_list_free(chksum_list);

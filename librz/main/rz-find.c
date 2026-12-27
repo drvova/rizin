@@ -43,7 +43,7 @@ typedef struct {
 	ut64 to;
 	ut64 cur;
 	RzPrint *pr;
-	RzList /*<char *>*/ *keywords;
+	RzList /*<char *>*/ *keywords; ///< Owned strings
 	const char *mask;
 	const char *curfile;
 	const char *comma;
@@ -51,10 +51,12 @@ typedef struct {
 	const char *rizin_command;
 } RzfindOptions;
 
+/* Number of bytes that -X dumps for each hit */
+#define RZFIND_DUMP_SIZE 78
+
 static void rzfind_options_fini(RzfindOptions *ro) {
-	free(ro->buf);
-	ro->cur = 0;
-	ro->buflen = 0;
+	rz_list_free(ro->keywords);
+	rz_print_free(ro->pr);
 }
 
 static void rzfind_options_init(RzfindOptions *ro) {
@@ -62,7 +64,7 @@ static void rzfind_options_init(RzfindOptions *ro) {
 	ro->mode = RZ_SEARCH_STRING;
 	ro->bsize = 4096;
 	ro->to = UT64_MAX;
-	ro->keywords = rz_list_newf(NULL);
+	ro->keywords = rz_list_newf(free);
 	ro->exec_command = NULL;
 	ro->rizin_command = NULL;
 	ro->use_colors = rz_sys_getenv_as_unsigned("RZ_COLOR", 1);
@@ -77,7 +79,7 @@ typedef struct {
 	RzIO *io;
 } RzfindContext;
 
-static void str_iterate_wide(RzStrBuf *sb, char *buf, uint64_t len, uint64_t start) {
+static void str_iterate_wide(RzStrBuf *sb, const char *buf, uint64_t len, uint64_t start) {
 	uint64_t i, j = 0;
 	for (i = start; i < len && buf[i]; i++) {
 		char ch = buf[i];
@@ -100,7 +102,7 @@ static void str_iterate_wide(RzStrBuf *sb, char *buf, uint64_t len, uint64_t sta
 	}
 }
 
-static void str_iterate(bool widestr, RzStrBuf *sb, char *buf, uint64_t len, uint64_t start) {
+static void str_iterate(bool widestr, RzStrBuf *sb, const char *buf, uint64_t len, uint64_t start) {
 	if (widestr) {
 		str_iterate_wide(sb, buf, len, start);
 		return;
@@ -118,21 +120,45 @@ static void str_iterate(bool widestr, RzStrBuf *sb, char *buf, uint64_t len, uin
 	}
 }
 
+/**
+ * \brief Collect the string at the hit \p addr, which can start in the previous block.
+ */
+static void hit_string(RzfindContext *ctx, ut64 addr, RzStrBuf *sb) {
+	RzfindOptions *ro = ctx->opt;
+	if (addr >= ro->cur) {
+		str_iterate(ro->widestr, sb, (const char *)ro->buf, ro->buflen, addr - ro->cur);
+		return;
+	}
+	const ut64 previous = ro->cur - addr;
+	char *text = malloc(previous + ro->buflen);
+	if (!text) {
+		return;
+	}
+	if (rz_io_pread_at(ctx->io, addr, (ut8 *)text, previous) == previous) {
+		memcpy(text + previous, ro->buf, ro->buflen);
+		str_iterate(ro->widestr, sb, text, previous + ro->buflen, 0);
+	}
+	free(text);
+}
+
+/**
+ * \brief Dump the bytes of the file at the hit \p addr, which do not have to be in the current block.
+ */
+static void hit_dump(RzfindContext *ctx, ut64 addr) {
+	ut8 bytes[RZFIND_DUMP_SIZE];
+	const int len = rz_io_pread_at(ctx->io, addr, bytes, sizeof(bytes));
+	if (len < 1) {
+		return;
+	}
+	char *dump = rz_print_hexdump_str(ctx->opt->pr, addr, bytes, len, 16, 1, 1);
+	printf("%s", rz_str_get(dump));
+	free(dump);
+}
+
 static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 	RzfindContext *ctx = (RzfindContext *)user;
 	RzfindOptions *ro = ctx->opt;
-	int delta = addr - ro->cur;
-	bool search_leftover = false;
-	RzStrBuf sb;
-	rz_strbuf_init(&sb);
-	RzStrBuf leftover;
-	if (ro->cur > addr) {
-		// This case occurs when there is hit in search left over
-		delta = ro->widestr ? (ro->cur - addr) : 0;
-		search_leftover = true;
-		rz_strbuf_init(&leftover);
-	}
-	if (delta < 0 || delta >= ro->buflen) {
+	if (addr >= ro->cur && addr - ro->cur >= ro->buflen) {
 		RZ_LOG_ERROR("Invalid delta\n");
 		return 0;
 	}
@@ -140,15 +166,9 @@ static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 		printf("File: %s\n", ctx->filename);
 	}
 
-	bool is_widestr = ro->widestr;
-	if (!is_widestr && ro->showstr && search_leftover && rz_strbuf_reserve(&leftover, ro->cur - addr)) {
-		int ret = rz_io_pread_at(ctx->io, addr, (uint8_t *)rz_strbuf_get(&leftover), ro->cur - addr);
-		if (ret > 0) {
-			str_iterate(is_widestr, &sb, rz_strbuf_get(&leftover), ret, 0);
-		}
-		rz_strbuf_fini(&leftover);
-	}
-	str_iterate(is_widestr, &sb, (char *)ro->buf, ro->buflen, delta);
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	hit_string(ctx, addr, &sb);
 
 	char *str = rz_strbuf_get(&sb);
 	if (ro->json) {
@@ -164,14 +184,14 @@ static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 		} else {
 			printf("0x%" PFMT64x "\n", addr);
 			if (ro->pr) {
-				char *dump = rz_print_hexdump_str(ro->pr, addr, (ut8 *)ro->buf + delta, 78, 16, 1, 1);
-				printf("%s", dump);
-				free(dump);
+				hit_dump(ctx, addr);
 			}
 		}
 	}
 	if (ro->exec_command) {
-		char *command = rz_str_newf("%s %s", ro->exec_command, ro->curfile);
+		char *escaped = rz_str_escape_sh(ro->curfile);
+		char *command = rz_str_newf("%s \"%s\"", ro->exec_command, rz_str_get(escaped));
+		free(escaped);
 		// Flush buffered output before spawning the command
 		fflush(stdout);
 		int status = rz_sys_system(command);
@@ -279,6 +299,62 @@ static int show_help(const char *argv0, bool line) {
 	return 0;
 }
 
+/**
+ * \brief Open the input as a buffer.
+ * \param data Content of the standard input, NULL if the input is a file.
+ */
+static RzBuffer *rzfind_buffer(const char *file, const ut8 *data, int datalen) {
+	return data ? rz_buf_new_with_bytes(data, datalen) : rz_buf_new_file(file, O_RDONLY, 0);
+}
+
+/**
+ * \brief Get the range given by the options -f and -t.
+ * \param ranges Receives a list with the range, or NULL if everything has to be searched.
+ * \return false if the range has no bytes.
+ */
+static bool rzfind_ranges(RzfindOptions *ro, ut64 size, RzList /*<RzInterval *>*/ **ranges) {
+	*ranges = NULL;
+	const ut64 to = ro->to ? RZ_MIN(ro->to, size) : size;
+	if (!ro->from && to == size) {
+		return true;
+	}
+	if (ro->from >= to) {
+		return false;
+	}
+	RzList *list = rz_list_newf(free);
+	RzInterval *itv = RZ_NEW0(RzInterval);
+	if (!list || !itv || !rz_list_append(list, itv)) {
+		rz_list_free(list);
+		free(itv);
+		return false;
+	}
+	itv->addr = ro->from;
+	itv->size = to - ro->from;
+	*ranges = list;
+	return true;
+}
+
+/**
+ * \brief Create a keyword from the regular expression given by the option -e.
+ */
+static RzSearchKeyword *rzfind_regex_keyword(const char *regex) {
+	// rz_search_keyword_new_regexp() expects /<regex>/<options>
+	RzStrBuf sb;
+	rz_strbuf_initf(&sb, "/");
+	bool escaped = false;
+	for (const char *p = regex; *p; p++) {
+		if (*p == '/' && !escaped) {
+			rz_strbuf_append(&sb, "\\");
+		}
+		escaped = *p == '\\' && !escaped;
+		rz_strbuf_append_n(&sb, p, 1);
+	}
+	rz_strbuf_append(&sb, "/");
+	RzSearchKeyword *kw = rz_search_keyword_new_regexp(rz_strbuf_get(&sb), NULL);
+	rz_strbuf_fini(&sb);
+	return kw;
+}
+
 static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data, int datalen) {
 	RzListIter *iter;
 	RzSearch *rs = NULL;
@@ -292,16 +368,13 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 	}
 
 	ro->buf = NULL;
-	char *efile = rz_str_escape_sh(file);
 
 	if (ro->identify) {
-		ut64 to = ro->to;
 		int identify_result = 1;
 
-		RzBuffer *buffer = rz_buf_new_file(file, O_RDONLY, 0);
+		RzBuffer *buffer = rzfind_buffer(file, data, datalen);
 		if (!buffer) {
 			eprintf("Cannot open file as buffer: '%s'\n", file);
-			free(efile);
 			return 1;
 		}
 
@@ -309,7 +382,6 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 		if (!magic_dir) {
 			eprintf("Cannot find magic directory\n");
 			rz_buf_free(buffer);
-			free(efile);
 			return 1;
 		}
 
@@ -318,7 +390,6 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 			eprintf("Cannot initialize magic search\n");
 			free(magic_dir);
 			rz_buf_free(buffer);
-			free(efile);
 			return 1;
 		}
 
@@ -328,7 +399,6 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 			rz_search_collection_free(collection);
 			free(magic_dir);
 			rz_buf_free(buffer);
-			free(efile);
 			return 1;
 		}
 
@@ -341,7 +411,6 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 			rz_search_collection_free(collection);
 			free(magic_dir);
 			rz_buf_free(buffer);
-			free(efile);
 			return 1;
 		}
 
@@ -352,30 +421,17 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 			rz_search_collection_free(collection);
 			free(magic_dir);
 			rz_buf_free(buffer);
-			free(efile);
 			return 1;
 		}
 		rz_search_find_opt_set_alignment(find_opts, ro->align < 1 ? 1 : ro->align);
 		rz_search_find_opt_set_overlap_match(find_opts, false);
 		rz_search_opt_set_find_options(search_opts, find_opts);
 
-		if (to == -1) {
-			to = rz_buf_size(buffer);
-		}
+		RzList *hits = NULL;
 		RzList *ranges = NULL;
-		if (ro->from > 0 || (to && to != UT64_MAX && to != rz_buf_size(buffer))) {
-			ranges = rz_list_newf(free);
-			if (ranges) {
-				RzInterval *itv = RZ_NEW0(RzInterval);
-				if (itv) {
-					itv->addr = ro->from;
-					itv->size = (to && to != UT64_MAX) ? (to - ro->from) : (rz_buf_size(buffer) - ro->from);
-					rz_list_append(ranges, itv);
-				}
-			}
+		if (rzfind_ranges(ro, rz_buf_size(buffer), &ranges)) {
+			hits = rz_search_on_buffer(search_opts, collection, buffer, ranges);
 		}
-
-		RzList *hits = rz_search_on_buffer(search_opts, collection, buffer, ranges);
 		rz_list_free(ranges);
 		if (hits) {
 			RzListIter *it;
@@ -406,7 +462,6 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 		rz_search_collection_free(collection);
 		free(magic_dir);
 		rz_buf_free(buffer);
-		free(efile);
 		return identify_result;
 	}
 
@@ -430,6 +485,15 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 
 		rz_io_bind(rio, &bin->iob);
 		rz_bin_options_init(&opt, 0, 0, 0, false);
+		if (data) {
+			RzIODesc *desc = rz_io_open_nomap(rio, file, RZ_PERM_R, 0);
+			if (!desc) {
+				result = 1;
+				goto sym_end;
+			}
+			rz_io_write_at(rio, 0, data, datalen);
+			opt.fd = desc->fd;
+		}
 
 		if (ro->force_raw) {
 			rz_bin_force_plugin(bin, "any");
@@ -486,18 +550,19 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 	sym_end:
 		rz_bin_free(bin);
 		rz_io_free(rio);
-		free(efile);
 		return result;
 	}
 
+	RzCore *core = NULL;
+	RzBin *bin = NULL;
 	RzIO *io = rz_io_new();
-	io->ff = true;
 	if (!io) {
-		free(efile);
 		return 1;
 	}
+	io->ff = true;
 
-	if (!rz_io_open_nomap(io, file, RZ_PERM_R, 0)) {
+	RzIODesc *desc = rz_io_open_nomap(io, file, RZ_PERM_R, 0);
+	if (!desc) {
 		eprintf("Cannot open file '%s'\n", file);
 		result = 1;
 		goto err;
@@ -520,7 +585,6 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 		goto err;
 	}
 	rs->align = ro->align;
-	RzCore *core = NULL;
 	if (ro->rizin_command) {
 		core = rz_core_new();
 		if (!core) {
@@ -535,8 +599,6 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 		RzCoreFile *cfile = rz_core_file_open(core, file, RZ_PERM_R, 0);
 		if (!cfile) {
 			eprintf("Cannot open file '%s' in core for rizin command\n", file);
-			rz_core_free(core);
-			core = NULL;
 			result = 1;
 			goto err;
 		}
@@ -551,7 +613,15 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 
 	RzBinOptions opt;
 	rz_bin_options_init(&opt, 0, 0, 0, false);
-	RzBin *bin = rz_bin_new();
+	if (data) {
+		// Another descriptor of malloc:// would not have the data
+		opt.fd = desc->fd;
+	}
+	bin = rz_bin_new();
+	if (!bin) {
+		result = 1;
+		goto err;
+	}
 	rz_io_bind(io, &bin->iob);
 	io->cb_printf = (PrintfCallback)rz_cb_default_printf;
 
@@ -561,6 +631,10 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 	RzBinFile *bf = rz_bin_open(bin, file, &opt);
 
 	if (ro->mode == RZ_SEARCH_STRING) {
+		if (!bf) {
+			result = 1;
+			goto err;
+		}
 		RzBinStringSearchOpt search_opt = bin->str_search_cfg;
 		// enforce raw binary search
 		search_opt.mode = RZ_BIN_STRING_SEARCH_MODE_RAW_BINARY;
@@ -576,7 +650,7 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 			print_bin_string(bf, string, ro);
 		}
 		rz_pvector_free(vec);
-		goto done;
+		goto err;
 	}
 
 	if (ro->mode == RZ_SEARCH_MAGIC) {
@@ -628,7 +702,7 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 		rz_search_find_opt_set_overlap_match(find_opts, false);
 		rz_search_opt_set_find_options(search_opts, find_opts);
 
-		RzBuffer *buffer = rz_buf_new_file(file, O_RDONLY, 0);
+		RzBuffer *buffer = rzfind_buffer(file, data, datalen);
 		if (!buffer) {
 			eprintf("Cannot open file as buffer: '%s'\n", file);
 			rz_search_opt_free(search_opts);
@@ -638,20 +712,11 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 			goto err;
 		}
 
+		RzList *hits = NULL;
 		RzList *ranges = NULL;
-		if (ro->from > 0 || (to && to != UT64_MAX && to != rz_buf_size(buffer))) {
-			ranges = rz_list_newf(free);
-			if (ranges) {
-				RzInterval *itv = RZ_NEW0(RzInterval);
-				if (itv) {
-					itv->addr = ro->from;
-					itv->size = (to && to != UT64_MAX) ? (to - ro->from) : (rz_buf_size(buffer) - ro->from);
-					rz_list_append(ranges, itv);
-				}
-			}
+		if (rzfind_ranges(ro, rz_buf_size(buffer), &ranges)) {
+			hits = rz_search_on_buffer(search_opts, collection, buffer, ranges);
 		}
-
-		RzList *hits = rz_search_on_buffer(search_opts, collection, buffer, ranges);
 		rz_list_free(ranges);
 
 		if (hits) {
@@ -694,7 +759,7 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 		rz_search_opt_free(search_opts);
 		rz_search_collection_free(collection);
 		free(magic_dir);
-		goto done;
+		goto err;
 	}
 	if (ro->mode == RZ_SEARCH_KEYWORD) {
 		rz_list_foreach (ro->keywords, iter, kw) {
@@ -710,8 +775,14 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 				rz_search_kw_add(rs, rz_search_keyword_new_str(kw, ro->mask, NULL, 0));
 			}
 		}
-	} else if (ro->mode == RZ_SEARCH_STRING) {
-		rz_search_kw_add(rs, rz_search_keyword_new_hexmask("00", NULL)); // XXX
+	} else if (ro->mode == RZ_SEARCH_REGEXP) {
+		rz_list_foreach (ro->keywords, iter, kw) {
+			if (!rz_search_kw_add(rs, rzfind_regex_keyword(kw))) {
+				eprintf("Invalid regular expression '%s'\n", kw);
+				result = 1;
+				goto err;
+			}
+		}
 	}
 
 	ro->curfile = file;
@@ -741,14 +812,15 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 			eprintf("search: update read error at 0x%08" PFMT64x "\n", ro->cur);
 		}
 	}
-done:
+err:
 	rz_core_free(core);
 	rz_bin_free(bin);
-err:
-	free(efile);
 	rz_search_free(rs);
 	rz_io_free(io);
-	rzfind_options_fini(ro);
+	free(ro->buf);
+	ro->buf = NULL;
+	ro->cur = 0;
+	ro->buflen = 0;
 	return result;
 }
 
@@ -821,7 +893,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.align = rz_num_math(NULL, opt.arg);
 			if (rz_bits_count_ones_ut64(ro.align) != 1) {
 				RZ_LOG_ERROR("Alignment must only have one bit set.\n");
-				rz_list_free(ro.keywords);
+				rzfind_options_fini(&ro);
 				return 1;
 			}
 			break;
@@ -846,7 +918,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 		case 'e':
 			ro.mode = RZ_SEARCH_REGEXP;
 			ro.hexstr = 0;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'E':
 			ro.quiet = true;
@@ -860,24 +932,29 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = false;
 			ro.widestr = false;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'w':
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = false;
 			ro.widestr = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'I':
 			ro.import = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'S':
 			ro.symbol = true;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'b':
 			ro.bsize = rz_num_math(NULL, opt.arg);
+			if (!ro.bsize) {
+				RZ_LOG_ERROR("The block size must not be 0.\n");
+				rzfind_options_fini(&ro);
+				return 1;
+			}
 			break;
 		case 'M':
 			// XXX should be from hexbin
@@ -890,7 +967,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			size_t data_size;
 			char *data = rz_file_slurp(opt.arg, &data_size);
 			if (!data) {
-				rz_list_free(ro.keywords);
+				rzfind_options_fini(&ro);
 				eprintf("Cannot slurp '%s'\n", opt.arg);
 				return 1;
 			}
@@ -910,10 +987,12 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.mode = RZ_SEARCH_KEYWORD;
 			ro.hexstr = 1;
 			ro.widestr = 0;
-			rz_list_append(ro.keywords, (void *)opt.arg);
+			rz_list_append(ro.keywords, rz_str_dup(opt.arg));
 			break;
 		case 'X':
-			ro.pr = rz_print_new();
+			if (!ro.pr) {
+				ro.pr = rz_print_new();
+			}
 			break;
 		case 'q':
 			ro.quiet = true;
@@ -921,19 +1000,19 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 		case 'v': {
 			RzPath *sys_path = rz_path_new();
 			if (!sys_path) {
-				rz_list_free(ro.keywords);
+				rzfind_options_fini(&ro);
 				return show_help(argv[0], 1);
 			}
 			size_t print_val = rz_main_version_print(sys_path, "rz-find");
 			rz_path_free(sys_path);
-			rz_list_free(ro.keywords);
+			rzfind_options_fini(&ro);
 			return print_val;
 		}
 		case 'V':
 			ro.verbose = true;
 			break;
 		case 'h':
-			rz_list_free(ro.keywords);
+			rzfind_options_fini(&ro);
 			return show_help(argv[0], 0);
 		case 'z':
 			ro.mode = RZ_SEARCH_STRING;
@@ -942,12 +1021,12 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			ro.showstr = true;
 			break;
 		default:
-			rz_list_free(ro.keywords);
+			rzfind_options_fini(&ro);
 			return show_help(argv[0], 1);
 		}
 	}
 	if (opt.ind == argc) {
-		rz_list_free(ro.keywords);
+		rzfind_options_fini(&ro);
 		return show_help(argv[0], 1);
 	}
 	/* Enable quiet mode if searching just a single file */
@@ -979,7 +1058,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			overall_result = 1;
 		}
 	}
-	rz_list_free(ro.keywords);
+	rzfind_options_fini(&ro);
 	if (ro.json) {
 		printf("]\n");
 	}

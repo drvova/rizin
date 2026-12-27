@@ -180,23 +180,28 @@ RZ_API void rz_core_notify_error_str(RZ_NONNULL RzCore *core, RZ_NONNULL const c
 RZ_API void rz_core_log_after(RZ_NONNULL RzCore *core, const char *funcname, const char *filename,
 	ut32 lineno, RzLogLevel level, const char *fmtstr, ...) {
 	va_list args;
-	const char *msg;
+	const char *msg = NULL;
 
 	rz_return_if_fail(core);
 	va_start(args, fmtstr);
 	rz_vlog(funcname, filename, lineno, level, "", &msg, fmtstr, args);
 	va_end(args);
+	if (!msg) {
+		// the level is not shown
+		return;
+	}
 	if (level == RZ_LOGLVL_WARN) {
 		rz_list_append(core->warnings_after, (char *)msg);
 	} else {
+		free((char *)msg);
 		RZ_LOG_ERROR("rz_core_log_after: Not implemented");
 	}
 }
 
 RZ_IPI void rz_core_print_warnings_after(RZ_NONNULL RzCore *core) {
 	rz_return_if_fail(core);
-	for (ut32 i = 0; i < rz_list_length(core->warnings_after); i++) {
-		char *warn_str = rz_list_pop_head(core->warnings_after);
+	char *warn_str;
+	while ((warn_str = rz_list_pop_head(core->warnings_after))) {
 		RZ_LOG_WARN("%s", warn_str);
 		free(warn_str);
 	}
@@ -303,7 +308,10 @@ RZ_API ut64 rz_core_get_asmqjmps(RzCore *core, const char *str) {
 	}
 	if (core->is_asmqjmps_letter) {
 		int i, pos = 0;
-		int len = strlen(str);
+		size_t len = strlen(str);
+		if (len < 1 || len > RZ_CORE_ASMQJMPS_LEN_LETTERS) {
+			return UT64_MAX;
+		}
 		for (i = 0; i < len - 1; i++) {
 			if (!isupper((ut8)str[i])) {
 				return UT64_MAX;
@@ -342,10 +350,11 @@ RZ_API char *rz_core_add_asmqjmp(RzCore *core, ut64 addr) {
 			return NULL;
 		}
 		if (core->asmqjmps_count >= core->asmqjmps_size - 2) {
-			core->asmqjmps = realloc(core->asmqjmps, core->asmqjmps_size * 2 * sizeof(ut64));
-			if (!core->asmqjmps) {
+			ut64 *asmqjmps = realloc(core->asmqjmps, core->asmqjmps_size * 2 * sizeof(ut64));
+			if (!asmqjmps) {
 				return NULL;
 			}
+			core->asmqjmps = asmqjmps;
 			core->asmqjmps_size *= 2;
 		}
 	}
@@ -623,12 +632,12 @@ static ut64 bbSize(RzAnalysisFunction *fcn, ut64 addr) {
 }
 
 static const char *str_callback(RzNum *user, ut64 off, int *ok) {
-	RzFlag *f = (RzFlag *)user;
+	RzCore *core = (RzCore *)user;
 	if (ok) {
 		*ok = 0;
 	}
-	if (f) {
-		RzFlagItem *item = rz_flag_get_i(f, off);
+	if (core) {
+		RzFlagItem *item = rz_flag_get_i(core->flags, off);
 		if (item) {
 			if (ok) {
 				*ok = true;
@@ -703,6 +712,7 @@ static ut64 num_callback(RzNum *userptr, const char *str, int *ok) {
 					if (rz_str_replace_char(o, ']', 0) > 0) {
 						n = rz_num_math(core->num, o);
 						if (core->num->nc.errors) {
+							free(o);
 							return 0;
 						}
 						rz_num_calc_index(core->num, q);
@@ -833,7 +843,7 @@ static ut64 num_callback(RzNum *userptr, const char *str, int *ok) {
 				size = rz_itv_size(map->itv);
 			}
 
-			if (str[1] == 'B') {
+			if (map && str[1] == 'B') {
 				/* clear lower bits of the lowest map address to define the base address */
 				const int clear_bits = 16;
 				lower >>= clear_bits;
@@ -899,7 +909,8 @@ static ut64 num_callback(RzNum *userptr, const char *str, int *ok) {
 		case '$': // $$ offset
 			return str[2] == '$' ? core->prompt_offset : core->offset;
 		case 'o': { // $o
-			RzBinSection *s = rz_bin_get_section_at(rz_bin_cur_object(core->bin), core->offset, true);
+			RzBinObject *bo = rz_bin_cur_object(core->bin);
+			RzBinSection *s = bo ? rz_bin_get_section_at(bo, core->offset, true) : NULL;
 			return s ? core->offset - s->vaddr + s->paddr : core->offset;
 			break;
 		}
@@ -986,8 +997,9 @@ static ut64 num_callback(RzNum *userptr, const char *str, int *ok) {
 
 RZ_API RzCore *rz_core_new(void) {
 	RzCore *c = RZ_NEW0(RzCore);
-	if (c) {
-		rz_core_init(c);
+	if (c && !rz_core_init(c)) {
+		free(c);
+		return NULL;
 	}
 	return c;
 }
@@ -1169,9 +1181,9 @@ static char *getvalue(ut64 value, int bits) {
  * no json support
 */
 RZ_API char *rz_core_analysis_hasrefs_to_depth(RzCore *core, ut64 value, PJ *pj, int depth) {
+	rz_return_val_if_fail(core, NULL);
 	const int bits = rz_asm_get_bits(core->rasm);
 	const bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
-	rz_return_val_if_fail(core, NULL);
 	RzStrBuf *s = rz_strbuf_new(NULL);
 	if (pj) {
 		pj_o(pj);
@@ -1668,12 +1680,15 @@ RZ_IPI void rz_core_file_free(RzCoreFile *cf);
 
 RZ_IPI extern RzIOPlugin rz_core_io_plugin_vfile;
 
+static char *line_editor_cb(void *user, const char *line) {
+	return rz_core_editor(user, NULL, line);
+}
+
 RZ_API bool rz_core_init(RzCore *core) {
 	core->blocksize = RZ_CORE_BLOCKSIZE;
 	core->block = (ut8 *)calloc(RZ_CORE_BLOCKSIZE + 1, 1);
 	if (!core->block) {
 		RZ_LOG_ERROR("core: cannot allocate %d byte(s)\n", RZ_CORE_BLOCKSIZE);
-		/* XXX memory leak */
 		return false;
 	}
 	core->ev = rz_event_new(core);
@@ -1693,7 +1708,6 @@ RZ_API bool rz_core_init(RzCore *core) {
 	core->ropchain = rz_list_newf((RzListFree)free);
 	rz_core_bind(core, &(core->print->coreb));
 	core->print->user = core;
-	core->print->num = core->num;
 	core->print->offname = rz_core_print_offname;
 	core->print->offsize = rz_core_print_offsize;
 	core->print->cb_printf = (PrintfCallback)rz_cons_printf;
@@ -1709,7 +1723,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	rz_core_rtr_init(core);
 	core->rtr_n = 0;
 	core->blocksize_max = RZ_CORE_BLOCKSIZE_MAX;
-	rz_core_task_scheduler_init(&core->tasks, rz_core_task_ctx_switch, NULL, rz_core_task_break_cb, NULL);
+	rz_core_task_scheduler_init(&core->tasks, rz_core_task_ctx_switch, core, rz_core_task_break_cb, NULL);
 	core->watchers = rz_list_new();
 	core->watchers->free = (RzListFree)rz_core_cmpwatch_free;
 	core->scriptstack = rz_list_new();
@@ -1723,6 +1737,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	core->cmdrepeat = true;
 	core->yank_buf = rz_buf_new_with_bytes(NULL, 0);
 	core->num = rz_num_new(&num_callback, &str_callback, core);
+	core->print->num = core->num;
 	core->egg = rz_egg_new();
 	rz_egg_setup(core->egg, RZ_SYS_ARCH, RZ_SYS_BITS, 0, RZ_SYS_OS);
 	core->crypto = rz_crypto_new();
@@ -1736,8 +1751,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 
 	if (core->cons->line) {
 		core->cons->line->user = core;
-		core->cons->line->cb_editor =
-			(RzLineEditorCb)&rz_core_editor;
+		core->cons->line->cb_editor = line_editor_cb;
 		core->cons->line->cb_fkey = core->cons->cb_fkey;
 		core->cons->line->cons = core->cons;
 
@@ -1824,12 +1838,16 @@ RZ_API bool rz_core_init(RzCore *core) {
 	core->graph = rz_agraph_new(rz_cons_canvas_new(1, 1, core->cons), core->cons);
 	core->graph->need_reload_nodes = false;
 	core->graph->intr = core->intr;
+	core->asmqjmps_count = 0;
 	core->asmqjmps_size = RZ_CORE_ASMQJMPS_NUM;
 	if (sizeof(ut64) * core->asmqjmps_size < core->asmqjmps_size) {
 		core->asmqjmps_size = 0;
 		core->asmqjmps = NULL;
 	} else {
 		core->asmqjmps = RZ_NEWS(ut64, core->asmqjmps_size);
+		for (int i = 0; core->asmqjmps && i < core->asmqjmps_size; i++) {
+			core->asmqjmps[i] = UT64_MAX;
+		}
 	}
 	core->hash = rz_hash_new();
 
@@ -1916,7 +1934,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	rz_core_analysis_type_init(core);
 	// No user command ran yet. Set only now, since running tags.rz sets it too.
 	core->last_cmd_status = RZ_CMD_STATUS_INVALID;
-	return 0;
+	return true;
 }
 
 RZ_API void __cons_cb_fkey(RzCore *core, int fkey) {
@@ -2040,7 +2058,8 @@ static bool prompt_add_section(RzCore *core, RzStrBuf *sb, bool add_sep) {
 	if (!rz_config_get_b(core->config, "scr.prompt.sect")) {
 		return add_sep;
 	}
-	const RzBinSection *sec = rz_bin_get_section_at(rz_bin_cur_object(core->bin), core->offset, true);
+	RzBinObject *bo = rz_bin_cur_object(core->bin);
+	const RzBinSection *sec = bo ? rz_bin_get_section_at(bo, core->offset, true) : NULL;
 	if (!sec) {
 		return add_sep;
 	}
@@ -2137,11 +2156,11 @@ RZ_API int rz_core_prompt(RzCore *r, int sync) {
 		return false; // FD READ ERROR
 	}
 	r->num->value = rnv;
+	free(r->cmdqueue);
+	r->cmdqueue = rz_str_dup(line);
 	if (sync) {
 		return rz_core_prompt_exec(r);
 	}
-	free(r->cmdqueue);
-	r->cmdqueue = rz_str_dup(line);
 	r->num->value = r->rc;
 	return true;
 }
@@ -2245,7 +2264,8 @@ RZ_API RZ_OWN char *rz_core_editor(const RzCore *core, RZ_NULLABLE const char *f
 	int fd;
 
 	bool readonly = false;
-	if (file && *file != '*') {
+	const bool is_temporary = !file || *file == '*';
+	if (!is_temporary) {
 		name = rz_str_dup(file);
 		fd = rz_sys_open(file, O_RDWR, 0644);
 		if (fd == -1) {
@@ -2269,6 +2289,9 @@ RZ_API RZ_OWN char *rz_core_editor(const RzCore *core, RZ_NULLABLE const char *f
 			const size_t str_len = strlen(str);
 			if (write(fd, str, str_len) != str_len) {
 				close(fd);
+				if (is_temporary) {
+					rz_file_rm(name);
+				}
 				free(name);
 				return NULL;
 			}
@@ -2287,9 +2310,9 @@ RZ_API RZ_OWN char *rz_core_editor(const RzCore *core, RZ_NULLABLE const char *f
 		if (len && ret[len - 1] == '\n') {
 			ret[len - 1] = 0; // chop
 		}
-		if (!file) {
-			rz_file_rm(name);
-		}
+	}
+	if (name && is_temporary) {
+		rz_file_rm(name);
 	}
 	free(name);
 	return ret;
@@ -2427,21 +2450,22 @@ static RzCmdStatus core_core_plugin_print(RzCons *cons, RzCorePlugin *cp, RzCmdS
 }
 
 RZ_API RzCmdStatus rz_core_core_plugins_print(RzCore *core, RzCmdStateOutput *state) {
+	if (!core) {
+		return RZ_CMD_STATUS_ERROR;
+	}
 	RzIterator iter = (RzIterator){ 0 };
 	if (!ht_sp_as_iter(core->plugins, &iter)) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	RzCorePlugin **val;
 	RzCmdStatus status;
-	if (!core) {
-		return RZ_CMD_STATUS_ERROR;
-	}
 	rz_cmd_state_output_array_start(state);
 	rz_cmd_state_output_set_columnsf(state, "sssss", "name", "license", "author", "version", "description");
 	rz_iterator_foreach(&iter, val) {
 		RzCorePlugin *cp = *val;
 		status = core_core_plugin_print(core->cons, cp, state);
 		if (status != RZ_CMD_STATUS_OK) {
+			rz_iterator_fini(&iter);
 			return status;
 		}
 	}

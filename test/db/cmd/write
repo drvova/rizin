@@ -697,3 +697,119 @@ EXPECT=<<EOF
 1122334411227788
 EOF
 RUN
+
+NAME=wao ret (arm64)
+FILE=malloc://16
+ARGS=-a arm -b 64
+CMDS=<<EOF
+wx 1f2003d51f2003d5
+wao ret
+p8 8 @ 0
+EOF
+EXPECT=<<EOF
+c0035fd61f2003d5
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=wao nocj only changes conditional jumps (x86)
+FILE=malloc://16
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+# imul eax, eax has the first byte of a near conditional jump
+wx 0fafc0
+wao nocj
+p8 4 @ 0
+wx 0f8410000000
+wao nocj
+p8 6 @ 0
+wx 7410
+wao nocj
+p8 2 @ 0
+EOF
+EXPECT=<<EOF
+0fafc000
+90e910000000
+eb10
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: hack: current opcode is not conditional
+EOF
+RUN
+
+NAME=woe with values of 8 bytes
+FILE=malloc://32
+CMDS=<<EOF
+b 32
+woe 0 10 5 8
+p8 32
+woe 0xfffffffffffffffe 0 1 8
+p8 32
+EOF
+EXPECT=<<EOF
+000000000000000005000000000000000a000000000000000400000000000000
+feffffffffffffffffffffffffffffff00000000000000000100000000000000
+EOF
+RUN
+
+NAME=woe in a block which is no multiple of the value size
+FILE=malloc://8
+CMDS=<<EOF
+b 5
+woe 1 0x04030201 0x01020300 4
+p8 8 @ 0
+EOF
+EXPECT=<<EOF
+0100000001000000
+EOF
+RUN
+
+NAME=wol and wor by at least the width of a byte
+FILE=malloc://4
+CMDS=<<EOF
+b 4
+wx ffffffff
+wol 07082021
+p8 4
+wx ffffffff
+wor 07082021
+p8 4
+EOF
+EXPECT=<<EOF
+80000000
+01000000
+EOF
+RUN
+
+NAME=wai without an instruction
+FILE=malloc://4
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wai ""
+p8 4
+EOF
+EXPECT=<<EOF
+00000000
+EOF
+RUN
+
+NAME=wo operations with an invalid value
+FILE=malloc://4
+CMDS=<<EOF
+b 4
+wx 01020304
+woa 1
+wox 123
+wol zz
+p8 4
+EOF
+EXPECT=<<EOF
+01020304
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot convert '1' to hex data.
+ERROR: Cannot convert '123' to hex data.
+ERROR: Cannot convert 'zz' to hex data.
+EOF
+RUN

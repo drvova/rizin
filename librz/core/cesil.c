@@ -34,14 +34,10 @@ static ut64 initializeEsil(RzCore *core) {
 
 	RzBinObject *obj = rz_bin_cur_object(core->bin);
 	RzPVector *entries = obj ? (RzPVector *)rz_bin_object_get_entries(obj) : NULL;
-	RzBinAddr *entry = NULL;
-	RzBinInfo *info = NULL;
 	if (entries && !rz_pvector_empty(entries)) {
-		entry = (RzBinAddr *)rz_pvector_pop_front(entries);
-		RzBinObject *obj = rz_bin_cur_object(core->bin);
-		info = obj ? (RzBinInfo *)rz_bin_object_get_info(obj) : NULL;
-		addr = info->has_va ? entry->vaddr : entry->paddr;
-		rz_pvector_push(entries, entry);
+		const RzBinAddr *entry = rz_pvector_at(entries, 0);
+		const RzBinInfo *info = rz_bin_object_get_info(obj);
+		addr = info && info->has_va ? entry->vaddr : entry->paddr;
 	} else {
 		addr = core->offset;
 	}
@@ -252,10 +248,14 @@ tail_return:
 	return tail_return_value;
 }
 
+/**
+ * \brief Restore the state before the last step of the ESIL trace
+ * \return 1 on success, 0 if there is no trace or no previous step
+ */
 RZ_API int rz_core_esil_step_back(RzCore *core) {
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	if (!esil || !esil->trace) {
-		return -1;
+		return 0;
 	}
 	if (esil->trace->idx > 0) {
 		rz_analysis_esil_trace_restore(esil, esil->trace->idx - 1);
@@ -536,13 +536,14 @@ RZ_IPI void rz_core_analysis_esil_init_mem_p(RzCore *core) {
 		addr = fi->offset;
 		size = fi->size;
 	} else {
+		// This fills the stack as well. It is not at the default address if that was mapped.
 		rz_core_analysis_esil_init_mem(core, NULL, UT64_MAX, UT32_MAX);
+		return;
 	}
 
 	esil_cfg->stack_addr = addr;
 	esil_cfg->stack_size = size;
 	initialize_stack(core, esil_cfg);
-	return;
 }
 
 /**
@@ -625,8 +626,6 @@ RZ_IPI void rz_core_analysis_esil_emulate(RzCore *core, ut64 addr, ut64 until_ad
 	RzAnalysisOp aop = { 0 };
 	int ret, bsize = RZ_MAX(4096, core->blocksize);
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
-	const int mininstrsz = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
-	const int minopcode = RZ_MAX(1, mininstrsz);
 	const char *pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 
@@ -667,6 +666,7 @@ RZ_IPI void rz_core_analysis_esil_emulate(RzCore *core, ut64 addr, ut64 until_ad
 		ret = rz_analysis_op(core->analysis, &aop, addr, buf + i, bsize - i, flags);
 		if (ret < 1) {
 			RZ_LOG_ERROR("core: failed esil analysis at 0x%08" PFMT64x "\n", addr);
+			rz_analysis_op_fini(&aop);
 			break;
 		}
 		// skip calls and such
@@ -680,11 +680,7 @@ RZ_IPI void rz_core_analysis_esil_emulate(RzCore *core, ut64 addr, ut64 until_ad
 				(void)rz_analysis_esil_parse(esil, e);
 			}
 		}
-		int inc = (core->search->align > 1) ? core->search->align - 1 : ret - 1;
-		if (inc < 0) {
-			inc = minopcode;
-		}
-		i += inc;
+		i += ret - 1;
 		addr += ret; // aop.size;
 		rz_analysis_op_fini(&aop);
 	}
@@ -1097,6 +1093,19 @@ static RzList /*<void *>*/ *pvector_to_list(RzPVector /*<void *>*/ *pvec) {
 	return list;
 }
 
+/// Release the lists of blocks, and the register arenas of the blocks on the current path
+static void iter_ctx_fini(IterCtx *ctx) {
+	RzReg *rreg = rz_analysis_get_reg(ctx->core->analysis);
+	// Every block after the first one has pushed an arena
+	for (ut32 i = 1; i < rz_list_length(ctx->path); i++) {
+		rz_reg_arena_pop(rreg);
+	}
+	rz_list_free(ctx->path);
+	rz_list_free(ctx->switch_path);
+	rz_list_free(ctx->bbl);
+	ctx->path = ctx->switch_path = ctx->bbl = NULL;
+}
+
 static inline bool get_next_i(IterCtx *ctx, size_t *next_i) {
 	(*next_i)++;
 	RzCore *core = ctx->core;
@@ -1108,6 +1117,13 @@ static inline bool get_next_i(IterCtx *ctx, size_t *next_i) {
 			ctx->switch_path = rz_list_new();
 			ctx->bbl = pvector_to_list(ctx->fcn->bbs);
 			ctx->cur_bb = rz_analysis_get_block_at(core->analysis, ctx->fcn->addr);
+			if (!ctx->cur_bb) {
+				// A function made by hand does not need a block at its address
+				ctx->cur_bb = rz_analysis_get_block_at(core->analysis, ctx->start_addr);
+			}
+			if (!ctx->cur_bb) {
+				return false;
+			}
 			rz_list_push(ctx->path, ctx->cur_bb);
 		}
 		RzAnalysisBlock *bb = ctx->cur_bb;
@@ -1116,7 +1132,7 @@ static inline bool get_next_i(IterCtx *ctx, size_t *next_i) {
 			RzListIter *bbit = NULL;
 			if (bb->switch_op) {
 				RzAnalysisCaseOp *cop = rz_list_first_val(bb->switch_op->cases);
-				bbit = rz_list_find(ctx->bbl, &cop->jump, (RzListComparator)find_bb, NULL);
+				bbit = cop ? rz_list_find(ctx->bbl, &cop->jump, (RzListComparator)find_bb, NULL) : NULL;
 				if (bbit) {
 					rz_list_push(ctx->switch_path, bb->switch_op->cases->head);
 				}
@@ -1156,9 +1172,6 @@ static inline bool get_next_i(IterCtx *ctx, size_t *next_i) {
 				} while (!bbit && !rz_list_empty(ctx->path));
 			}
 			if (!bbit) {
-				rz_list_free(ctx->path);
-				rz_list_free(ctx->switch_path);
-				rz_list_free(ctx->bbl);
 				return false;
 			}
 			ctx->cur_bb = rz_list_val(bbit);
@@ -1198,9 +1211,7 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 		return;
 	}
 	iend = end - start;
-	if (iend < 0) {
-		return;
-	} else if (iend > MAX_SCAN_SIZE) {
+	if (iend > MAX_SCAN_SIZE) {
 		RZ_LOG_WARN("core: not going to analyze 0x%08" PFMT64x " bytes.\n", iend);
 		return;
 	}
@@ -1219,7 +1230,7 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 		esil = rz_analysis_get_esil(core->analysis);
 		if (!esil) {
 			RZ_LOG_ERROR("core: esil has not been initialized\n");
-			goto out_pop_regs;
+			goto out_free_buf;
 		}
 		rz_core_analysis_esil_init_mem(core, NULL, UT64_MAX, UT32_MAX);
 	}
@@ -1246,7 +1257,7 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 	pcname = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	if (!pcname || !*pcname) {
 		RZ_LOG_ERROR("core: cannot find program counter register in the current profile.\n");
-		goto out_pop_regs;
+		goto out_clear_hooks;
 	}
 	estate->analysis_stop = false;
 	rz_interrupt_break_push(core->intr, cccb, core);
@@ -1536,14 +1547,16 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 		}
 	} while (get_next_i(&ictx, &i));
 #undef CHECKREF
-	free(buf);
+	iter_ctx_fini(&ictx);
+	rz_analysis_op_fini(&op);
+	rz_interrupt_break_pop(core->intr);
+out_clear_hooks:
 	esil->cb.hook_mem_read = NULL;
 	esil->cb.hook_mem_write = NULL;
 	esil->cb.hook_reg_write = NULL;
 	esil->user = NULL;
-	rz_analysis_op_fini(&op);
-	rz_interrupt_break_pop(core->intr);
-out_pop_regs:
+out_free_buf:
+	free(buf);
 	// restore register
 	rz_reg_arena_pop(rreg);
 }

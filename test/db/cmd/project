@@ -543,3 +543,25 @@ false
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=the block is read again after loading a project
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+s 0x080483d1
+pi 1
+%v $l
+Ps .tmp_block.rzdb
+s 0
+Po .tmp_block.rzdb
+rm .tmp_block.rzdb
+s
+%v $l
+EOF
+EXPECT=<<EOF
+in eax, dx
+0x1
+0x80483d1
+0x1
+EOF
+EXPECT_ERR=
+RUN

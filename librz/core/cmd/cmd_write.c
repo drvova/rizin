@@ -530,7 +530,7 @@ RZ_IPI RzCmdStatus rz_write_block_handler(RzCore *core, int argc, const char **a
 }
 
 RZ_IPI RzCmdStatus rz_write_mask_set_handler(RzCore *core, int argc, const char **argv) {
-	ut8 *buf = RZ_NEWS(ut8, strlen(argv[1]) / 2);
+	ut8 *buf = RZ_NEWS(ut8, (strlen(argv[1]) + 1) / 2);
 	if (!buf) {
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -689,6 +689,11 @@ static RzCmdStatus write_op_val(RzCore *core, int argc, const char **argv, RzCor
 	}
 
 	int hexlen = rz_hex_str2bin(argv[1], hex);
+	if (hexlen <= 0) {
+		RZ_LOG_ERROR("Cannot convert '%s' to hex data.\n", argv[1]);
+		free(hex);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	RzCmdStatus res = bool2status(rz_core_write_block_op_at(core, core->offset, op, hex, hexlen));
 	free(hex);
 	return res;
@@ -757,12 +762,12 @@ RZ_IPI RzCmdStatus rz_write_op_sequence_handler(RzCore *core, int argc, const ch
 		RZ_LOG_ERROR("Invalid <value_size> value: %d\n", value_size);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	ut64 max_val = (1ULL << (8 * value_size));
-	if (from >= max_val) {
+	const ut64 max_val = UT64_MAX >> (64 - 8 * value_size);
+	if (from > max_val) {
 		RZ_LOG_ERROR("Invalid <from> value: %" PFMT64d "\n", from);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	if (to >= max_val) {
+	if (to > max_val) {
 		RZ_LOG_ERROR("Invalid <to> value: %" PFMT64d "\n", to);
 		return RZ_CMD_STATUS_ERROR;
 	}

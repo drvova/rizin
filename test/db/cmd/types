@@ -8711,3 +8711,45 @@ EXPECT=<<EOF
 dd a b
 EOF
 RUN
+
+NAME=aat after an invalid instruction
+FILE=malloc://0x400
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+td "struct S { int a; int b; }"
+avga foo "struct S" @ 0x100
+wx 48c7c300010000068b038b5304c3
+af+ f
+afb+ 0 0 14
+aat
+C
+pi 5
+EOF
+EXPECT=<<EOF
+0x00000000 S.a
+0x00000008 S.a
+mov rbx, 0x100
+invalid
+mov eax, dword [rbx]
+mov edx, dword [rbx+S.b]
+ret
+EOF
+RUN
+
+NAME=aat without a register profile
+FILE==
+ARGS=-a null
+CMDS=<<EOF
+af+ fcn
+afb+ 0 0 4
+aat
+afl
+EOF
+EXPECT=<<EOF
+0x00000000    1 4            fcn
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: cannot find program counter register in the current profile.
+EOF
+RUN

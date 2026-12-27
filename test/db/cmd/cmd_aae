@@ -4,3 +4,40 @@ TIMEOUT=2040
 CMDS=aae
 EXPECT=
 RUN
+
+NAME=aaef on a function without a block at its address
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 488d05d900000090c3 @ 0x20
+af+ foo @ 0x10
+afb+ 0x10 0x20 9
+aaef
+axt @ 0x100
+EOF
+EXPECT=<<EOF
+foo 0x20 [STRING] lea rax, qword [0x00000100]
+EOF
+RUN
+
+NAME=aaef restores the registers if a block leaves the mapped memory
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx b805000000eb27 @ 0x10
+wx 9090 @ 0x3e
+af+ foo @ 0x10
+afb+ 0x10 0x10 7 0x3e
+afb+ 0x10 0x3e 6
+aei
+aeim
+ar rax=0x1234
+aaef
+ar rax
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000001234
+EOF
+RUN

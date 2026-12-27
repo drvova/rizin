@@ -100,13 +100,76 @@ static bool create(const char *format, const char *arch, int bits, const ut8 *co
 		if (write(1, tmp, blen) == blen) {
 			ok = true;
 		} else {
-			RZ_LOG_ERROR("rz-gg: rz-gg: failed to write buffer\n");
+			RZ_LOG_ERROR("rz-gg: failed to write buffer\n");
 		}
 		rz_buf_free(b);
 	} else {
 		RZ_LOG_ERROR("rz-gg: cannot create binary for this format '%s'.\n", format);
 	}
 	rz_bin_free(bin);
+	return ok;
+}
+
+/**
+ * \brief Apply the option -w, \p arg is <offset>:<hexpairs>.
+ */
+static bool patch_hex(RzEgg *egg, const char *arg) {
+	const char *colon = strchr(arg, ':');
+	if (!colon) {
+		RZ_LOG_ERROR("rz-gg: missing colon in -w\n");
+		return false;
+	}
+	char *offset = rz_str_ndup(arg, colon - arg);
+	ut8 *bytes = malloc(strlen(colon));
+	bool ok = false;
+	if (offset && bytes) {
+		const int len = rz_hex_str2bin(colon + 1, bytes);
+		if (len > 0) {
+			rz_egg_patch(egg, rz_num_math(NULL, offset), bytes, len);
+			ok = true;
+		} else {
+			RZ_LOG_ERROR("rz-gg: invalid hexstr for -w\n");
+		}
+	}
+	free(offset);
+	free(bytes);
+	return ok;
+}
+
+/**
+ * \brief Append the bytes of the hex string \p hexpairs, given by the option -B.
+ */
+static bool append_hex(RzEgg *egg, const char *hexpairs) {
+	ut8 *bytes = malloc(strlen(hexpairs) + 1);
+	if (!bytes) {
+		return false;
+	}
+	bool ok = false;
+	const int len = rz_hex_str2bin(hexpairs, bytes);
+	if (len < 1) {
+		RZ_LOG_ERROR("rz-gg: invalid hexpair string for -B\n");
+	} else if (!rz_egg_raw(egg, bytes, len)) {
+		RZ_LOG_ERROR("rz-gg: cannot append '%s'\n", hexpairs);
+	} else {
+		ok = true;
+	}
+	free(bytes);
+	return ok;
+}
+
+/**
+ * \brief Append the contents of a file, given by the option -C.
+ */
+static bool append_file(RzEgg *egg, const char *path) {
+	size_t size = 0;
+	char *contents = rz_file_slurp(path, &size);
+	const bool ok = contents && size > 0;
+	if (ok) {
+		rz_egg_raw(egg, (const ut8 *)contents, (int)size);
+	} else {
+		RZ_LOG_ERROR("rz-gg: error loading '%s'\n", path);
+	}
+	free(contents);
 	return ok;
 }
 
@@ -135,6 +198,19 @@ static int openfile(const char *f, int x) {
 	dup2(fd, 1);
 	return fd;
 }
+
+/**
+ * \brief Get the output file for the option -O: \p file without its extension, else a.out.
+ */
+static char *default_output(const char *file) {
+	const char *name = file ? rz_file_basename(file) : NULL;
+	const char *extension = name ? strrchr(name, '.') : NULL;
+	if (!extension || extension == name) {
+		return rz_str_dup("a.out");
+	}
+	return rz_str_ndup(file, extension - file);
+}
+
 #define ISEXEC (fmt != 'r')
 
 RZ_API int rz_main_rz_gg(int argc, const char **argv) {
@@ -193,29 +269,11 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 			}
 			contents = opt.arg;
 			break;
-		case 'w': {
-			char *arg = rz_str_dup(opt.arg);
-			char *p = strchr(arg, ':');
-			if (p) {
-				int len, off;
-				ut8 *b;
-				*p++ = 0;
-				off = rz_num_math(NULL, arg);
-				b = malloc(strlen(opt.arg) + 1);
-				len = rz_hex_str2bin(p, b);
-				if (len > 0) {
-					rz_egg_patch(egg, off, (const ut8 *)b, len);
-				} else {
-					RZ_LOG_ERROR("rz-gg: invalid hexstr for -w\n");
-					goto fail;
-				}
-				free(b);
-			} else {
-				RZ_LOG_ERROR("rz-gg: missing colon in -w\n");
+		case 'w':
+			if (!patch_hex(egg, opt.arg)) {
 				goto fail;
 			}
-			free(arg);
-		} break;
+			break;
 		case 'n':
 		case 'N': {
 			ut64 n = rz_num_math(NULL, opt.arg);
@@ -317,14 +375,17 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 			list(egg);
 			rz_egg_free(egg);
 			free(sequence);
+			free(bytes);
 			return 0;
 		case 'h':
 			rz_egg_free(egg);
 			free(sequence);
+			free(bytes);
 			return usage(1);
 		case 'v': {
 			size_t print_val = rz_main_version_print(egg->sys_path, "rz-gg");
 			free(sequence);
+			free(bytes);
 			rz_egg_free(egg);
 			return print_val;
 		}
@@ -336,6 +397,7 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 			break;
 		case 'q':
 			get_offset = 1;
+			free(sequence);
 			sequence = rz_str_dup(opt.arg);
 			break;
 		default:
@@ -345,6 +407,7 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 
 	if (opt.ind == argc && !shellcode && !bytes && !contents && !encoder && !padding && !pattern && !append && !get_offset && !str) {
 		free(sequence);
+		free(bytes);
 		rz_egg_free(egg);
 		return usage(0);
 	} else {
@@ -370,6 +433,7 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 		printf("Little endian: %d\n", rz_debruijn_offset(0, NULL, get_offset, false));
 		printf("Big endian: %d\n", rz_debruijn_offset(0, NULL, get_offset, true));
 		free(sequence);
+		free(bytes);
 		rz_egg_free(egg);
 		return 0;
 	}
@@ -385,9 +449,6 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 			char buf[1024];
 			for (;;) {
 				if (!fgets(buf, sizeof(buf), stdin)) {
-					break;
-				}
-				if (feof(stdin)) {
 					break;
 				}
 				rz_egg_load(egg, buf, 0);
@@ -421,15 +482,9 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 
 	// add raw file
 	if (contents) {
-		size_t l;
-		char *buf = rz_file_slurp(contents, &l);
-		if (buf && l > 0) {
-			rz_egg_raw(egg, (const ut8 *)buf, (int)l);
-		} else {
-			RZ_LOG_ERROR("rz-gg: error loading '%s'\n", contents);
+		if (!append_file(egg, contents)) {
 			goto fail;
 		}
-		free(buf);
 	}
 
 	// add shellcode
@@ -442,45 +497,22 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 
 	// add raw bytes
 	if (bytes) {
-		ut8 *b = malloc(strlen(bytes) + 1);
-		int len = rz_hex_str2bin(bytes, b);
-		if (len > 0) {
-			if (!rz_egg_raw(egg, b, len)) {
-				RZ_LOG_ERROR("rz-gg: unknown '%s'\n", shellcode);
-				free(b);
-				goto fail;
-			}
-		} else {
-			RZ_LOG_ERROR("rz-gg: invalid hexpair string for -B\n");
+		if (!append_hex(egg, bytes)) {
 			goto fail;
 		}
-		free(b);
-		free(bytes);
-		bytes = NULL;
 	}
 
 	/* set output (create output file if needed) */
 	if (ofileauto) {
-		if (file) {
-			char *o, *q, *p = rz_str_dup(file);
-			if ((o = strchr(p, '.'))) {
-				while ((q = strchr(o + 1, '.'))) {
-					o = q;
-				}
-				*o = 0;
-				fd = openfile(p, ISEXEC);
-			} else {
-				fd = openfile("a.out", ISEXEC);
-			}
-			free(p);
-		} else {
-			fd = openfile("a.out", ISEXEC);
-		}
+		char *path = default_output(file);
+		fd = path ? openfile(path, ISEXEC) : -1;
+		free(path);
 		if (fd == -1) {
-			RZ_LOG_ERROR("rz-gg: cannot open file '%s'\n", opt.arg);
+			RZ_LOG_ERROR("rz-gg: cannot open the default output file\n");
 			goto fail;
 		}
 		close(fd);
+		fd = -1;
 	}
 	if (ofile) {
 		fd = openfile(ofile, ISEXEC);
@@ -529,7 +561,9 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 	rz_egg_finalize(egg);
 
 	if (show_asm) {
-		printf("%s\n", rz_egg_get_assembly(egg));
+		char *assembly = rz_egg_get_assembly(egg);
+		printf("%s\n", assembly);
+		free(assembly);
 	}
 
 	if (show_raw || show_hex || show_execute) {
@@ -540,6 +574,8 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 			} else {
 				r = rz_egg_run(egg);
 			}
+			free(sequence);
+			free(bytes);
 			rz_egg_free(egg);
 			return r;
 		}
@@ -590,8 +626,9 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 					code = rz_lang_byte_array(tmp, tmpsz, RZ_LANG_BYTE_ARRAY_PYTHON);
 					printf("%s\n", code);
 					free(code);
+					break;
 				}
-				break;
+				// fallthrough
 			case 'e': // ELF
 			case 'm': // MACH0
 				if (!create(format, arch, bits, tmp, tmpsz)) {
@@ -609,6 +646,7 @@ RZ_API int rz_main_rz_gg(int argc, const char **argv) {
 		close(fd);
 	}
 	free(sequence);
+	free(bytes);
 	rz_egg_free(egg);
 	return 0;
 fail:
@@ -616,6 +654,7 @@ fail:
 		close(fd);
 	}
 	free(sequence);
+	free(bytes);
 	rz_egg_free(egg);
 	return 1;
 }
