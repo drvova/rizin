@@ -120,6 +120,7 @@ Ascii_Graph :: struct {
 #assert(offset_of(Ascii_Graph, is_interactive) == 86)
 #assert(offset_of(Ascii_Graph, update_seek_on) == 104)
 #assert(offset_of(Ascii_Graph, on_curnode_change) == 128)
+#assert(offset_of(Ascii_Graph, has_dummy_nodes) == 147)
 #assert(offset_of(Ascii_Graph, back_edges) == 168)
 #assert(offset_of(Ascii_Graph, ghits) == 224)
 #assert(size_of(Ascii_Graph) == 304)

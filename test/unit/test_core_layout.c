@@ -226,6 +226,7 @@ static bool test_core_layout(void) {
 	mu_assert_eq(offsetof(RzAGraph, is_interactive), 86, "RzAGraph.is_interactive");
 	mu_assert_eq(offsetof(RzAGraph, update_seek_on), 104, "RzAGraph.update_seek_on");
 	mu_assert_eq(offsetof(RzAGraph, on_curnode_change), 128, "RzAGraph.on_curnode_change");
+	mu_assert_eq(offsetof(RzAGraph, has_dummy_nodes), 147, "RzAGraph.has_dummy_nodes");
 	mu_assert_eq(offsetof(RzAGraph, back_edges), 168, "RzAGraph.back_edges");
 	mu_assert_eq(offsetof(RzAGraph, ghits), 224, "RzAGraph.ghits");
 	mu_assert_eq(sizeof(RzAGraph), 304, "RzAGraph");

@@ -11,21 +11,6 @@ import config "rz:config/odin"
 import cons "rz:cons/odin"
 import util "rz:util/odin"
 
-@(private = "file", default_calling_convention = "c")
-foreign _ {
-	rz_agraph_reset :: proc(graph: ^Ascii_Graph) ---
-	rz_agraph_get_first_node :: proc(graph: ^Ascii_Graph) -> ^Ascii_Node ---
-	rz_agraph_get_node :: proc(graph: ^Ascii_Graph, title: cstring) -> ^Ascii_Node ---
-	rz_agraph_del_node :: proc(graph: ^Ascii_Graph, title: cstring) -> c.bool ---
-	rz_agraph_del_edge :: proc(graph: ^Ascii_Graph, from, to: ^Ascii_Node) ---
-	rz_agraph_print_json :: proc(graph: ^Ascii_Graph, pj: ^util.Pj) ---
-	rz_agraph_foreach :: proc(graph: ^Ascii_Graph, callback: Ascii_Node_Callback, user: rawptr) ---
-	rz_agraph_foreach_edge :: proc(graph: ^Ascii_Graph, callback: Ascii_Edge_Callback, user: rawptr) ---
-	rz_agraph_set_curnode :: proc(graph: ^Ascii_Graph, node: ^Ascii_Node) ---
-	rz_core_create_agraph_from_graph_at :: proc(ag: ^Ascii_Graph, graph: ^util.Graph, free_on_fail, utf8: c.bool) -> c.bool ---
-	rz_core_visual_graph :: proc(core: ^Core, graph: ^Ascii_Graph, function: rawptr, is_interactive: c.int) -> c.int ---
-}
-
 @(private = "file")
 BASE64_PREFIX :: "base64:"
 
