@@ -1,0 +1,9 @@
+NAME=rz-asm -A with RZ_ASM_ARCH
+FILE==
+CMDS=<<EOF
+!env -u RZ_ARCH -u RZ_BITS RZ_ASM_ARCH=arm rz-asm -A 0100a0e1~type
+EOF
+EXPECT=<<EOF
+type:     mov
+EOF
+RUN
