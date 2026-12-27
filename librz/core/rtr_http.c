@@ -343,7 +343,6 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 	const char *root = rz_config_get(core->config, "http.root");
 	const char *homeroot = rz_config_get(core->config, "http.homeroot");
 	const char *port = rz_config_get(core->config, "http.port");
-	const char *allow = rz_config_get(core->config, "http.allow");
 	const char *httpauthfile = rz_config_get(core->config, "http.authfile");
 	char *pfile = NULL;
 
@@ -470,6 +469,8 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 			rz_interrupt_sleep_end(core->intr, bed);
 			continue;
 		}
+		// a command of a client can have changed it
+		const char *allow = rz_config_get(core->config, "http.allow");
 		if (allow && *allow) {
 			bool accepted = false;
 			const char *allows_host;

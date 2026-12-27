@@ -365,10 +365,10 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 			}
 			namelen = desc ? strlen(desc->name) : 0;
 			if (off >= namelen) {
-				out_buf[0] = 'l';
+				strcpy(out_buf, "l");
 				return 0;
 			}
-			sz = RZ_MIN(max_len, len + 2);
+			sz = RZ_MIN(max_len - 2, len) + 2;
 			len = snprintf(out_buf, sz, "l%s", desc ? (desc->name + off) : "");
 			if (len >= sz) {
 				// There's more left

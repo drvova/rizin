@@ -8,7 +8,7 @@ Runs rizin as a server or as a client of the remote commands (R) and prints what
 All connections stay on 127.0.0.1, with ports chosen by the system.
 
 usage:
-    python3 remote_commands.py http|directories|proxy|tcp-server|clients|changed-connection|gone-peer|session|visual|gdb
+    python3 remote_commands.py http|allow|directories|proxy|tcp-server|clients|changed-connection|gone-peer|session|visual|gdb
 """
 
 import os
@@ -124,6 +124,19 @@ def test_http():
         ):
             print(method, path, "->", http(port, popen, method, path, body))
         print(finish(popen), end="")
+
+
+def test_allow():
+    """A command of a client can change http.allow for the next one"""
+    port = free_port()
+    args = ("-e", f"http.port={port}", "-e", "http.allow=127.0.0.1", "-c", "Rh", "=")
+    popen = start_rizin(*args)
+    for addresses in ("10.0.0.1,127.0.0.1", "", "127.0.0.1", "10.0.0.1"):
+        setting = f"e http.allow={addresses}".encode()
+        print(http(port, popen, "POST", "/cmd/", setting))
+        print(http(port, popen, "POST", "/cmd/", b"e http.allow"))
+    popen.send_signal(signal.SIGINT)
+    print(finish(popen), end="")
 
 
 def test_directories():
@@ -336,6 +349,8 @@ def test_gdb():
         print(ask(sock, b"P0=8877665544332211"), ask(sock, b"p0"), ask(sock, b"g")[:16])
         print(ask(sock, b"P28=" + b"01" * 15 + b"02"), ask(sock, b"p28"))
         print(ask(sock, b"Hc" + thread.encode()))
+        print(ask(sock, b"qXfer:exec-file:read::0,fffffffffffffffe")[-8:])
+        print(ask(sock, b"qXfer:exec-file:read::ffff,1"))
         sock.sendall(b"$k#6b")
         while sock.recv(4096):
             pass
@@ -344,6 +359,7 @@ def test_gdb():
 
 TESTS = {
     "http": test_http,
+    "allow": test_allow,
     "directories": test_directories,
     "proxy": test_proxy,
     "tcp-server": test_tcp_server,

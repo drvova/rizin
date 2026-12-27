@@ -17,6 +17,24 @@ GET /cmd/Rh-- -> HTTP/1.0 200 ok |
 EOF
 RUN
 
+NAME=http.allow: changed by a client
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py allow
+EOF
+EXPECT=<<EOF
+HTTP/1.0 200 ok | Content-Type: text/plain |
+HTTP/1.0 200 ok | Content-Type: text/plain | 10.0.0.1,127.0.0.1
+HTTP/1.0 200 ok | Content-Type: text/plain |
+HTTP/1.0 200 ok | Content-Type: text/plain |
+HTTP/1.0 200 ok | Content-Type: text/plain |
+HTTP/1.0 200 ok | Content-Type: text/plain | 127.0.0.1
+HTTP/1.0 200 ok | Content-Type: text/plain |
+ |
+EOF
+RUN
+
 NAME=http.dirlist: only directories below the roots
 FILE==
 TIMEOUT=60
