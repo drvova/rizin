@@ -399,3 +399,36 @@ EXPECT_ERR=<<EOF
 ERROR: invalid argument: number is negative or zero
 EOF
 RUN
+
+NAME=s-- with a divisor
+FILE=malloc://0x1000
+CMDS=<<EOF
+s 0x800
+s-- 2
+s
+s++ 2
+s
+s-- 3
+s
+EOF
+EXPECT=<<EOF
+0x780
+0x800
+0x7ab
+EOF
+RUN
+
+NAME=so backwards with a small block
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=32
+b 1
+s 0x20
+so -3
+s
+EOF
+EXPECT=<<EOF
+0x14
+EOF
+RUN

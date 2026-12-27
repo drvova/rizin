@@ -233,11 +233,12 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_file_handler(RzCore *core, int argc, const char **
 	if (!buf) {
 		goto return_goto;
 	}
-	if (fread(buf, 1, core->blocksize, fd) < 1) {
+	const size_t len = fread(buf, 1, core->blocksize, fd);
+	if (len < 1) {
 		RZ_LOG_ERROR("Cannot read file: %s\n", argv[1]);
 		goto return_goto;
 	}
-	RzCompareData *cmp = rz_core_cmp_mem_data(core, core->offset, buf, core->blocksize);
+	RzCompareData *cmp = rz_core_cmp_mem_data(core, core->offset, buf, len);
 	if (!cmp) {
 		goto return_goto;
 	}
@@ -293,7 +294,7 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_unified_disasm_handler(RzCore *core, int argc, con
 
 // cw
 RZ_IPI RzCmdStatus rz_cmd_cmp_add_memory_watcher_handler(RzCore *core, int argc, const char **argv) {
-	return rz_core_cmpwatch_add(core, core->offset, atoi(argv[1]), argv[2]) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	return rz_core_cmpwatch_add(core, core->offset, (int)rz_num_math(core->num, argv[1]), argv[2]) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
 }
 
 // cwl
@@ -321,12 +322,16 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_remove_watcher_handler(RzCore *core, int argc, con
 RZ_IPI RzCmdStatus rz_cmd_cmp_hexpair_string_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	char *input = rz_str_dup(argv[1]);
 	rz_str_remove_char(input, ' ');
-	unsigned char *buf;
+	const int len = strlen(input) / 2;
+	ut8 *mem = NULL;
+	ut8 *buf = malloc(strlen(input) + 1);
 	int ret = false;
-	if (!(buf = (ut8 *)malloc(strlen(input) + 1))) {
+	if (!buf || !(mem = calloc(1, len + 1))) {
 		goto return_goto;
 	}
-	ret = rz_hex_bin2str(core->block, strlen(input) / 2, (char *)buf);
+	// The pattern can be larger than the block
+	rz_io_read_at_mapped(core->io, core->offset, mem, len);
+	ret = rz_hex_bin2str(mem, len, (char *)buf);
 	for (int i = 0; i < ret * 2; i++) {
 		if (input[i] == '.') {
 			input[i] = buf[i];
@@ -338,7 +343,7 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hexpair_string_handler(RzCore *core, int argc, con
 		ret = false;
 		goto return_goto;
 	}
-	RzCompareData *cmp = rz_core_cmp_mem_data(core, core->offset, buf, strlen(input) / 2);
+	RzCompareData *cmp = rz_core_cmp_mem_data(core, core->offset, buf, len);
 	if (!cmp) {
 		goto return_goto;
 	}
@@ -349,6 +354,7 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hexpair_string_handler(RzCore *core, int argc, con
 
 return_goto:
 	free(input);
+	free(mem);
 	free(buf);
 	return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
 }

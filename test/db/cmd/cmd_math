@@ -996,3 +996,29 @@ hex     0x1
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=%x with bytes above 0x7f
+FILE=--
+CMDS=<<EOF
+%x é
+EOF
+EXPECT=<<EOF
+c3a9
+EOF
+RUN
+
+NAME=%s up to the largest number
+FILE=--
+CMDS=<<EOF
+%s 0xfffffffffffffffd 0xffffffffffffffff 1
+%s 0xfffffffffffffff0 0xffffffffffffffff 9
+%s 1 10 4
+%s 2 1 1
+EOF
+EXPECT=<<EOF
+-3 -2 -1 
+-16 -7 
+1 5 9 
+
+EOF
+RUN

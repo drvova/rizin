@@ -578,7 +578,7 @@ RZ_IPI RzCmdStatus rz_ascii_to_hex_handler(RzCore *core, int argc, const char **
 	const char *str = argv[1];
 	int n = strlen(str);
 	for (int i = 0; i < n; i++) {
-		rz_cons_printf(core->cons, "%02x", str[i]);
+		rz_cons_printf(core->cons, "%02x", (ut8)str[i]);
 	}
 	rz_cons_newline(core->cons);
 	return RZ_CMD_STATUS_OK;
@@ -622,8 +622,13 @@ RZ_IPI RzCmdStatus rz_generate_sequence_handler(RzCore *core, int argc, const ch
 		step = 1;
 	}
 
-	for (; from <= to; from += step)
+	while (from <= to) {
 		rz_cons_printf(core->cons, "%" PFMT64d " ", from);
+		if (to - from < step) {
+			break;
+		}
+		from += step;
+	}
 	rz_cons_newline(core->cons);
 	return RZ_CMD_STATUS_OK;
 }

@@ -1657,3 +1657,46 @@ EXPECT_ERR=<<EOF
 ERROR: Cannot read 256 bytes at provided addresses: 0x0 0x4
 EOF
 RUN
+
+NAME=cf with a file smaller than the block
+FILE=hex://61646d696e6100000000
+CMDS=<<EOF
+cf bins/other/admin.txt
+EOF
+EXPECT=<<EOF
+0x00000001 (byte=02)   64 'd'  ->  61 'a'
+0x00000002 (byte=03)   6d 'm'  ->  64 'd'
+0x00000003 (byte=04)   69 'i'  ->  6d 'm'
+0x00000004 (byte=05)   6e 'n'  ->  69 'i'
+0x00000005 (byte=06)   61 'a'  ->  6e 'n'
+0x00000006 (byte=07)   00 ' '  ->  61 'a'
+Compare 1/7 equal bytes (14%)
+EOF
+RUN
+
+NAME=cx longer than the block
+FILE=malloc://0x100
+CMDS=<<EOF
+wx 0102030405060708 @ 0x10
+b 4
+cx ................................................................
+cx ..............................................................01
+EOF
+EXPECT=<<EOF
+Compare 32/32 equal bytes (100%)
+0x0000001f (byte=32)   00 ' '  ->  01 ' '
+Compare 31/32 equal bytes (96%)
+EOF
+RUN
+
+NAME=cw with a hexadecimal size
+FILE=malloc://0x20
+CMDS=<<EOF
+cw 0x10 p8 0x10
+cwl
+EOF
+EXPECT=<<EOF
+0x00000000
+00000000000000000000000000000000
+EOF
+RUN

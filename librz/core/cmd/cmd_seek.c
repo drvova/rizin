@@ -44,7 +44,10 @@ RZ_IPI int rz_core_seek_opcode_backward(RzCore *core, int numinstr, bool silent)
 			}
 			rz_core_seek(core, prev_addr, true);
 			RzAsmOp op = { 0 };
-			rz_asm_disassemble(core->rasm, &op, core->block, 32);
+			// The block can be smaller than an instruction
+			ut8 buf[32];
+			rz_io_read_at_mapped(core->io, prev_addr, buf, sizeof(buf));
+			rz_asm_disassemble(core->rasm, &op, buf, sizeof(buf));
 			if (op.size < mininstrsize) {
 				op.size = mininstrsize;
 			}
@@ -196,7 +199,7 @@ RZ_IPI RzCmdStatus rz_seek_blocksize_backward_handler(RzCore *core, int argc, co
 		RZ_LOG_ERROR("invalid argument: number is negative or zero\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	int delta = -core->blocksize / n;
+	int delta = -(int)(core->blocksize / n);
 	return bool2cmdstatus(rz_core_seek_delta(core, delta, true));
 }
 
