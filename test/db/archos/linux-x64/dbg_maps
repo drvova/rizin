@@ -272,3 +272,12 @@ EXPECT=<<EOF
 Hello world!
 EOF
 RUN
+
+NAME=@@dm with addresses of more than 32 bits
+FILE=bins/elf/ls
+ARGS=-d
+CMDS=p8 4 @@dm~7f454c46:0
+EXPECT=<<EOF
+7f454c46
+EOF
+RUN

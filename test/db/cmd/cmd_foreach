@@ -532,3 +532,148 @@ EXPECT=<<EOF
 
 EOF
 RUN
+
+NAME=@@F with a command that deletes the functions
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+aa
+afl~?
+af- @@F
+afl~?
+s
+EOF
+EXPECT=<<EOF
+19
+0
+0x80483d0
+EOF
+RUN
+
+NAME=@@b with a command that deletes the function
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+s main
+af
+afb~?
+af-* @@b
+afl~?
+s
+EOF
+EXPECT=<<EOF
+1
+0
+0x8048540
+EOF
+RUN
+
+NAME=@@b with blocks more than 2 GiB apart
+FILE==
+CMDS=<<EOF
+af+ 0 f
+afb+ 0 0x180000000 1
+afb+ 0 0x90000000 1
+afb+ 0 0 1
+s @@b
+EOF
+EXPECT=<<EOF
+0x0
+0x90000000
+0x180000000
+EOF
+RUN
+
+NAME=@@C with a command that deletes the comments
+FILE==
+CMDS=<<EOF
+CC a
+CC b @ 2
+CC c @ 3
+CC-* @@C
+CCl
+s
+EOF
+EXPECT=<<EOF
+0x0
+EOF
+RUN
+
+NAME=@@iS and @@om with a command that closes the file
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+o- 3 @@iS
+o malloc://16 0x100
+o- 3 @@om
+s
+b
+EOF
+EXPECT=<<EOF
+0x80483d0
+0x100
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Unable to find file descriptor 3
+EOF
+RUN
+
+NAME=@@om restores the offset and the block size
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+s 0x08048000
+p8 1 @@om
+s
+b
+EOF
+EXPECT=<<EOF
+7f
+ff
+0x8048000
+0x100
+EOF
+RUN
+
+NAME=@@s: which does not end by itself
+FILE==
+CMDS=<<EOF
+s @@s:0xfffffffffffffff0 0xffffffffffffffff 8
+s @@s:0 10 0
+EOF
+EXPECT=<<EOF
+0xfffffffffffffff0
+0xfffffffffffffff8
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: The step of @@s: must not be 0
+ERROR: core: Error while executing command: s @@s:0 10 0
+EOF
+RUN
+
+NAME=@@c: and @@@c: with the text of the command or of the operator in the command
+FILE==
+CMDS=<<EOF
+echo 1 @@c:echo 1
+echo '@@c:' @@c:echo 0
+echo '@@@c:' @@@c:echo 0 1
+EOF
+EXPECT=<<EOF
+1
+@@c:
+@@@c:
+EOF
+RUN
+
+NAME=status of commands with temporary data
+FILE==
+CMDS=<<EOF
+o /nonexistent_dir/file @x:00
+_s
+p8 @x:123
+EOF
+EXPECT=<<EOF
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Cannot open file '/nonexistent_dir/file'
+ERROR: core: Invalid hexpair for @x:
+ERROR: core: Error while executing command: p8 @x:123
+EOF
+RUN

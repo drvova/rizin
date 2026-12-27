@@ -35,3 +35,15 @@ EXPECT=<<EOF
 0x00000002 1 hit.bytes.1
 EOF
 RUN
+
+NAME=cmd substitution after the same text in quotes
+FILE==
+CMDS=<<EOF
+echo '`echo hi`' `echo hi`
+echo `echo '$(echo b)'` $(echo b)
+EOF
+EXPECT=<<EOF
+`echo hi` hi
+$(echo b) b
+EOF
+RUN

@@ -316,6 +316,52 @@ beach:
 	mu_cleanup_end;
 }
 
+static bool test_cmd_interrupted_and_too_deep(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	const int depth = core->cons->context->cmd_depth;
+
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	const size_t breaks = rz_stack_size(core->intr->break_stack);
+	core->intr->is_breaked = true;
+	rz_core_cmd_lines_rzshell(core, "s 1\ns 2\n");
+	mu_assert_eq(core->offset, 0, "no line is run after the interruption");
+	mu_assert_eq(core->cons->context->cmd_depth, depth, "depth after the interruption");
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), breaks, "break stack after the interruption");
+	core->intr->is_breaked = false;
+
+	core->cons->context->cmd_depth = 0;
+	mu_assert_eq(rz_core_cmd_lines_rzshell(core, "s 1\ns 2\n"), RZ_CMD_STATUS_INVALID, "too deep");
+	mu_assert_eq(core->cons->context->cmd_depth, 0, "depth after a too deep command");
+	mu_assert_eq(rz_stack_size(core->intr->break_stack), breaks, "break stack after a too deep command");
+	core->cons->context->cmd_depth = depth;
+	rz_interrupt_break_pop(core->intr);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_redirect_interactive(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_cons_set_interactive(core->cons, true);
+	// The inner redirection runs while the outer one is active
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "(inner; echo a > $a); .(inner) > $b"), RZ_CMD_STATUS_OK, "nested redirection");
+	mu_assert_true(rz_cons_is_interactive(core->cons), "the console is interactive again");
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_cmd_buffer(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	char *buf = rz_str_dup("s 1\nnosuchcommand (\ns 3\ns 4\n");
+	rz_core_cmd_buffer(core, buf);
+	mu_assert_eq(core->offset, 4, "every line is run on its own");
+	free(buf);
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_class_vtable_lookup(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -1004,6 +1050,9 @@ int all_tests() {
 	mu_run_test(test_arg_cmd_last_opt);
 	mu_run_test(test_last_cmd_status);
 	mu_run_test(test_cmd_str_status);
+	mu_run_test(test_cmd_interrupted_and_too_deep);
+	mu_run_test(test_cmd_redirect_interactive);
+	mu_run_test(test_cmd_buffer);
 	mu_run_test(test_class_vtable_lookup);
 	mu_run_test(test_disasm_until_ret_json);
 	mu_run_test(test_class_disassembly_json);
