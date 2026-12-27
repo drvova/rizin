@@ -1300,11 +1300,11 @@ repeat:
 					switch (visual->printMode) {
 					case 0:
 						/* Current reference context */
-						dis = rz_core_print_cons_disassembly(core, xaddr1, rows - 4, 0);
+						dis = rz_core_print_cons_disassembly(core, xaddr1, RZ_MAX(rows - 4, 0), 0);
 						break;
 					case 1:
 						/* Instructions preceding the reference context */
-						dis = rz_core_print_cons_disassembly(core, xaddr1 - 32, rows - 4, 0);
+						dis = rz_core_print_cons_disassembly(core, xaddr1 - 32, RZ_MAX(rows - 4, 0), 0);
 						break;
 					case 2:
 						/* Hexdump of the reference context */

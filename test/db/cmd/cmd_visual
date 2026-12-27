@@ -703,6 +703,22 @@ EOF
 EXPECT_ERR=
 RUN
 
+NAME=Visual xrefs in a terminal with few rows
+FILE=bins/elf/ls
+CMDS=<<EOF
+e scr.interactive=true
+aa
+s 0x4070
+e scr.columns=40
+e scr.rows=3
+< "xq"; V @e:scr.interactive=true > /dev/null
+s
+EOF
+EXPECT=<<EOF
+0x4070
+EOF
+RUN
+
 NAME=Visual graph restores asm.bb.middle
 FILE=bins/elf/ls
 CMDS=<<EOF
