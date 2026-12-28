@@ -1,26 +1,24 @@
 NAME=dbg.oo 10
-FILE=/bin/ls
+FILE=bins/elf/analysis/x86-simple
 ARGS=-d
-BROKEN=1
 CMDS=<<EOF
 10oo
-e file.path
+e file.path~/bins/elf/analysis/x86-simple?
 EOF
 EXPECT=<<EOF
-dbg:///bin/ls
+1
 EOF
 RUN
 
 NAME=dbg.ood 10
-FILE=/bin/ls
+FILE=bins/elf/analysis/x86-simple
 ARGS=-d
-BROKEN=1
 CMDS=<<EOF
 10ood
-e file.path
+e file.path~/bins/elf/analysis/x86-simple?
 EOF
 EXPECT=<<EOF
-dbg:///bin/ls
+1
 EOF
 RUN
 
