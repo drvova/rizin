@@ -117,16 +117,9 @@ static int _server_handle_M(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_
 	return send_msg(g, "OK");
 }
 
-static int _server_handle_s(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
+static int resume_and_report(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr, const char *cmd) {
 	char message[64];
-	if (send_ack(g) < 0) {
-		return -1;
-	}
-	if (g->data_len > 1) {
-		// We don't handle s[addr] packet
-		return send_msg(g, "E01");
-	}
-	if (cmd_cb(g, core_ptr, "ds", NULL, 0) < 0) {
+	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
 		send_msg(g, "E01");
 		return -1;
 	}
@@ -137,8 +130,7 @@ static int _server_handle_s(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_
 	return send_msg(g, message);
 }
 
-static int _server_handle_c(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
-	char message[64];
+static int _server_handle_s(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
 	if (send_ack(g) < 0) {
 		return -1;
 	}
@@ -146,15 +138,45 @@ static int _server_handle_c(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_
 		// We don't handle s[addr] packet
 		return send_msg(g, "E01");
 	}
-	if (cmd_cb(g, core_ptr, "dc", NULL, 0) < 0) {
-		send_msg(g, "E01");
+	return resume_and_report(g, cmd_cb, core_ptr, "ds");
+}
+
+static int _server_handle_c(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
+	if (send_ack(g) < 0) {
 		return -1;
 	}
-	if (cmd_cb(g, core_ptr, "?", message, sizeof(message)) < 0) {
-		send_msg(g, "");
+	if (g->data_len > 1) {
+		// We don't handle s[addr] packet
+		return send_msg(g, "E01");
+	}
+	return resume_and_report(g, cmd_cb, core_ptr, "dc");
+}
+
+/// C<signal> and S<signal>: continue or step with a signal
+static int _server_handle_signal(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
+	char cmd[32];
+	unsigned protocol;
+	int end = 0;
+	if (send_ack(g) < 0) {
 		return -1;
 	}
-	return send_msg(g, message);
+	g->data[g->data_len] = '\0';
+	if (sscanf(g->data + 1, "%2x%n", &protocol, &end) != 1 || g->data[1 + end]) {
+		// We don't handle C<signal>;<addr>
+		return send_msg(g, "E01");
+	}
+	const int signal = gdbr_signal_to_host(protocol);
+	if (protocol && !signal) {
+		return send_msg(g, "E01");
+	}
+	if (g->data[0] == 'S') {
+		if (signal) {
+			RZ_LOG_WARN("gdbserver: a step does not pass the signal %d to the program\n", signal);
+		}
+		return resume_and_report(g, cmd_cb, core_ptr, "ds");
+	}
+	snprintf(cmd, sizeof(cmd), "dck %d", signal);
+	return resume_and_report(g, cmd_cb, core_ptr, cmd);
 }
 
 static int _server_handle_ques(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
@@ -611,6 +633,12 @@ int gdbr_server_serve(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
 		}
 		if (g->data[0] == 'c') {
 			if ((ret = _server_handle_c(g, cmd_cb, core_ptr)) < 0) {
+				return ret;
+			}
+			continue;
+		}
+		if (g->data[0] == 'C' || g->data[0] == 'S') {
+			if ((ret = _server_handle_signal(g, cmd_cb, core_ptr)) < 0) {
 				return ret;
 			}
 			continue;

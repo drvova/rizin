@@ -277,6 +277,9 @@ static void serve_gdb(int client) {
 				return;
 			}
 			send_packet(client, gdb_replies.exit);
+		} else if (packet[0] == 'C') {
+			// SIGUSR2 has the number 31 in the protocol on all systems
+			send_packet(client, !strcmp(packet, "C1f") ? "T1fthread:1;" : "T05thread:1;");
 		} else if (!strcmp(packet, "vCont?")) {
 			send_packet(client, gdb_replies.vcont);
 		} else if (strchr("MG", packet[0]) || packet[0] == 'z') {
@@ -517,6 +520,85 @@ static bool test_debug_gdb_exit(void) {
 	mu_end;
 }
 
+static bool test_debug_gdb_signals(void) {
+	pid_t child;
+	RzCore *core = rz_core_new();
+	RzDebug *dbg = core->dbg;
+	gdb_replies.exit = "T0athread:1;";
+	RzIODesc *desc = open_server(core, "gdb", serve_gdb, &child);
+	gdb_replies.exit = NULL;
+	mu_assert_notnull(desc, "open");
+	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
+	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
+	dbg->cur->cont(dbg, 1, 1, 0);
+	mu_assert_eq(dbg->cur->wait(dbg, 1), RZ_DEBUG_REASON_SIGNAL, "stopped by a signal");
+	mu_assert_eq(dbg->reason.signum, SIGBUS, "signal 10 of the protocol");
+	dbg->cur->cont(dbg, 1, 1, SIGUSR2);
+	mu_assert_eq(dbg->cur->wait(dbg, 1), RZ_DEBUG_REASON_SIGNAL, "stopped by the sent signal");
+	mu_assert_eq(dbg->reason.signum, SIGUSR2, "sent signal");
+	dbg->cur->cont(dbg, 1, 1, SIGTERM);
+	mu_assert_eq(dbg->cur->wait(dbg, 1), RZ_DEBUG_REASON_BREAKPOINT, "stopped by a breakpoint");
+	mu_assert_eq(dbg->reason.signum, SIGTRAP, "signal of a breakpoint");
+	stop_child(child);
+	rz_core_free(core);
+	mu_end;
+}
+
+/// What gdbserver sends for the signals of Linux
+static bool test_gdb_signal_numbers(void) {
+	static const struct {
+		int host;
+		int protocol;
+	} numbers[] = {
+		{ SIGHUP, 1 },
+		{ SIGINT, 2 },
+		{ SIGQUIT, 3 },
+		{ SIGILL, 4 },
+		{ SIGTRAP, 5 },
+		{ SIGABRT, 6 },
+		{ SIGFPE, 8 },
+		{ SIGKILL, 9 },
+		{ SIGBUS, 10 },
+		{ SIGSEGV, 11 },
+		{ SIGSYS, 12 },
+		{ SIGPIPE, 13 },
+		{ SIGALRM, 14 },
+		{ SIGTERM, 15 },
+		{ SIGURG, 16 },
+		{ SIGSTOP, 17 },
+		{ SIGTSTP, 18 },
+		{ SIGCONT, 19 },
+		{ SIGCHLD, 20 },
+		{ SIGTTIN, 21 },
+		{ SIGTTOU, 22 },
+		{ SIGIO, 23 },
+		{ SIGXCPU, 24 },
+		{ SIGXFSZ, 25 },
+		{ SIGVTALRM, 26 },
+		{ SIGPROF, 27 },
+		{ SIGWINCH, 28 },
+		{ SIGUSR1, 30 },
+		{ SIGUSR2, 31 },
+#if __linux__
+		{ SIGPWR, 32 },
+		{ 32, 77 },
+		{ 33, 45 },
+		{ 63, 75 },
+		{ 64, 78 },
+#endif
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(numbers); i++) {
+		mu_assert_eq(gdbr_signal_to_host(numbers[i].protocol), numbers[i].host, "to the system");
+		mu_assert_eq(gdbr_signal_from_host(numbers[i].host), numbers[i].protocol, "from the system");
+	}
+	const int unknown[] = { 0, -1, 38, 44, 76, 143, 255 };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(unknown); i++) {
+		mu_assert_eq(gdbr_signal_to_host(unknown[i]), 0, "signal of other systems");
+	}
+	mu_assert_eq(gdbr_signal_from_host(1000), GDBR_SIGNAL_UNKNOWN, "unknown signal");
+	mu_end;
+}
+
 /// Two debuggers with their own connections
 static bool test_debug_gdb_two(void) {
 	pid_t child[2];
@@ -736,6 +818,8 @@ bool all_tests() {
 	mu_run_test(test_debug_gdb_vcont);
 	mu_run_test(test_debug_gdb_refused);
 	mu_run_test(test_debug_gdb_exit);
+	mu_run_test(test_debug_gdb_signals);
+	mu_run_test(test_gdb_signal_numbers);
 	mu_run_test(test_debug_gdb_two);
 	mu_run_test(test_debug_io);
 	mu_run_test(test_debug_qnx);

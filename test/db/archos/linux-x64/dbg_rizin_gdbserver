@@ -1,4 +1,4 @@
-NAME=Rg: registers of the gdb server
+NAME=Rg: registers and signals of the gdb server
 FILE==
 TIMEOUT=60
 CMDS=<<EOF
@@ -13,5 +13,8 @@ OK 01010101010101010101010101010102
 OK
 x64-loop
 l
+['T0a', 'T0a', 'E01', 'E01']
+[+] SIGNAL 7 errno=0 addr=0x00000000 code=128 si_pid=0 ret=0
+[+] signal 7 aka SIGBUS received 0
 EOF
 RUN

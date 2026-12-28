@@ -4,6 +4,8 @@
 #include "rz_types.h"
 #include "rz_util.h"
 #include "utils.h"
+#include "libgdbr.h"
+#include <signal.h>
 
 // XXX: most of those functions are already implemented in rz_util. reuse!
 
@@ -197,4 +199,119 @@ int read_thread_id(const char *src, int *pid, int *tid, bool multiprocess) {
 	}
 	*pid = *tid = (int)strtol(src, NULL, 16);
 	return 0;
+}
+
+/// Numbers of the signals in the protocol, which do not depend on the system of the target
+static const struct {
+	int protocol;
+	int host;
+} signal_numbers[] = {
+	{ 2, SIGINT },
+	{ 4, SIGILL },
+	{ 6, SIGABRT },
+	{ 8, SIGFPE },
+	{ 11, SIGSEGV },
+	{ 15, SIGTERM },
+#if !__WINDOWS__
+	{ 1, SIGHUP },
+	{ 3, SIGQUIT },
+	{ 9, SIGKILL },
+	{ 10, SIGBUS },
+	{ 12, SIGSYS },
+	{ 13, SIGPIPE },
+	{ 14, SIGALRM },
+	{ 16, SIGURG },
+	{ 17, SIGSTOP },
+	{ 18, SIGTSTP },
+	{ 19, SIGCONT },
+	{ 20, SIGCHLD },
+	{ 21, SIGTTIN },
+	{ 22, SIGTTOU },
+	{ 24, SIGXCPU },
+	{ 25, SIGXFSZ },
+	{ 26, SIGVTALRM },
+	{ 27, SIGPROF },
+	{ 30, SIGUSR1 },
+	{ 31, SIGUSR2 },
+#endif
+#ifdef SIGTRAP
+	{ GDBR_SIGNAL_TRAP, SIGTRAP },
+#else
+	{ GDBR_SIGNAL_TRAP, GDBR_SIGNAL_TRAP }, // reported for each breakpoint and step
+#endif
+#ifdef SIGEMT
+	{ 7, SIGEMT },
+#endif
+#ifdef SIGIO
+	{ 23, SIGIO },
+#endif
+#ifdef SIGWINCH
+	{ 28, SIGWINCH },
+#endif
+#ifdef SIGPWR
+	{ 32, SIGPWR },
+#endif
+#ifdef SIGPOLL
+	{ 33, SIGPOLL },
+#endif
+#ifdef SIGINFO
+	{ 142, SIGINFO },
+#endif
+};
+
+#ifdef SIGRTMAX
+/// Ranges of the real-time signals in the protocol. The host has the same ones up to SIGRTMAX.
+static const struct {
+	int protocol;
+	int first;
+	int last;
+} realtime_signals[] = {
+	{ 77, 32, 32 },
+	{ 45, 33, 63 },
+	{ 78, 64, 127 },
+};
+#endif
+
+/**
+ * \brief Get the number that this system has for a signal of the protocol
+ * \return the number, or 0 if there is no signal or the system does not have it
+ */
+int gdbr_signal_to_host(int protocol) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(signal_numbers); i++) {
+		if (signal_numbers[i].protocol == protocol) {
+			return signal_numbers[i].host;
+		}
+	}
+#ifdef SIGRTMAX
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(realtime_signals); i++) {
+		const int host = protocol - realtime_signals[i].protocol + realtime_signals[i].first;
+		if (host >= realtime_signals[i].first && host <= RZ_MIN(realtime_signals[i].last, SIGRTMAX)) {
+			return host;
+		}
+	}
+#endif
+	if (protocol) {
+		RZ_LOG_WARN("gdb: this system does not have the signal %d of the protocol\n", protocol);
+	}
+	return 0;
+}
+
+/**
+ * \brief Get the number that the protocol has for a signal of this system
+ * \return the number, or GDBR_SIGNAL_UNKNOWN if the protocol does not have the signal
+ */
+int gdbr_signal_from_host(int host) {
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(signal_numbers); i++) {
+		if (signal_numbers[i].host == host) {
+			return signal_numbers[i].protocol;
+		}
+	}
+#ifdef SIGRTMAX
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(realtime_signals); i++) {
+		if (host >= realtime_signals[i].first && host <= realtime_signals[i].last) {
+			return realtime_signals[i].protocol + host - realtime_signals[i].first;
+		}
+	}
+#endif
+	return GDBR_SIGNAL_UNKNOWN;
 }

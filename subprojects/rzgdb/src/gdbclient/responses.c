@@ -237,6 +237,7 @@ static int stop_reason_terminated(libgdbr_t *g) {
 			eprintf("Message from remote: %s\n", g->data);
 			return -1;
 		}
+		signal = gdbr_signal_to_host(signal);
 		eprintf("Process %d terminated with signal %d\n", pid, signal);
 		g->stop_reason.thread.pid = pid;
 		g->stop_reason.thread.tid = pid;
@@ -248,7 +249,7 @@ static int stop_reason_terminated(libgdbr_t *g) {
 		eprintf("Message from remote: %s\n", g->data);
 		return -1;
 	}
-	signal = (int)strtol(g->data + 1, NULL, 16);
+	signal = gdbr_signal_to_host((int)strtol(g->data + 1, NULL, 16));
 	eprintf("Process %d terminated with signal %d\n", g->pid, signal);
 	g->stop_reason.thread.pid = pid;
 	g->stop_reason.thread.tid = pid;
@@ -289,9 +290,11 @@ int handle_stop_reason(libgdbr_t *g) {
 	free(g->stop_reason.exec.path);
 	memset(&g->stop_reason, 0, sizeof(libgdbr_stop_reason_t));
 	g->stop_reason.core = -1;
-	if (sscanf(g->data + 1, "%02x", &g->stop_reason.signum) != 1) {
+	unsigned signal;
+	if (sscanf(g->data + 1, "%02x", &signal) != 1) {
 		return -1;
 	}
+	g->stop_reason.signum = gdbr_signal_to_host(signal);
 	g->stop_reason.is_valid = true;
 	g->stop_reason.reason = RZ_DEBUG_REASON_SIGNAL;
 	for (ptr1 = strtok(g->data + 3, ";"); ptr1; ptr1 = strtok(NULL, ";")) {
@@ -319,7 +322,7 @@ int handle_stop_reason(libgdbr_t *g) {
 			g->stop_reason.core = (int)strtol(ptr2, NULL, 16);
 			continue;
 		}
-		if (g->stop_reason.signum == 5) {
+		if (signal == GDBR_SIGNAL_TRAP) {
 			if (rz_str_startswith(ptr1, "watch") || rz_str_startswith(ptr1, "rwatch") || rz_str_startswith(ptr1, "awatch")) {
 				if (!(ptr2 = strchr(ptr1, ':'))) {
 					continue;
@@ -392,7 +395,7 @@ int handle_stop_reason(libgdbr_t *g) {
 			}
 		}
 	}
-	if (g->stop_reason.signum == 5) {
+	if (signal == GDBR_SIGNAL_TRAP) {
 		g->stop_reason.reason = RZ_DEBUG_REASON_BREAKPOINT;
 	}
 	return 0;

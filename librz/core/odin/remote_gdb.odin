@@ -50,6 +50,10 @@ when size_of(rawptr) == 8 {
 	#assert(size_of(Gdb) == 360)
 }
 
+// Mirrors GDBR_SIGNAL_TRAP.
+@(private = "file")
+PROTOCOL_SIGNAL_TRAP: c.int : 5
+
 // Negative results are errors, which end the connection.
 @(private = "file")
 Gdb_Callback :: proc "c" (gdb: ^Gdb, user: rawptr, command: cstring, output: [^]u8, output_size: c.size_t) -> c.int
@@ -60,6 +64,7 @@ foreign _ {
 	gdbr_cleanup :: proc(gdb: ^Gdb) -> c.int ---
 	gdbr_set_interrupt :: proc(gdb: ^Gdb, interrupt: ^util.Interrupt) -> c.int ---
 	gdbr_set_architecture :: proc(gdb: ^Gdb, arch, bits: c.int) -> c.bool ---
+	gdbr_signal_from_host :: proc(host: c.int) -> c.int ---
 	gdbr_server_serve :: proc(gdb: ^Gdb, callback: Gdb_Callback, user: rawptr) -> c.int ---
 }
 
@@ -311,8 +316,11 @@ answer_server :: proc "c" (gdb: ^Gdb, user: rawptr, command: cstring, output: [^
 		if output == nil {
 			return -1
 		}
-		// the reason of the native debugger has neither the right signal nor the right thread
-		return libc.snprintf(output, output_size - 1, "T05thread:%x;", core.dbg.tid)
+		// Breakpoints, steps and debuggers without signals are reported as SIGTRAP
+		signal := core.dbg.reason.signum
+		signal = gdbr_signal_from_host(signal) if signal > 0 else PROTOCOL_SIGNAL_TRAP
+		// the reason of the native debugger does not have the right thread
+		return libc.snprintf(output, output_size - 1, "T%02xthread:%x;", signal, core.dbg.tid)
 	case 'd':
 		switch name[1] {
 		case 'm':
