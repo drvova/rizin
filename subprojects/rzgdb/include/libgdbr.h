@@ -198,6 +198,7 @@ typedef struct libgdbr_t {
 		char *regprofile;
 		int arch, bits;
 		bool valid;
+		bool described; // the target has sent its own registers, arch and bits
 	} target;
 
 	bool isbreaked;
@@ -213,6 +214,9 @@ int gdbr_init(libgdbr_t *g, bool is_server);
 /*!
  * \brief Function initializes the architecture of the gdbsession
  * \param architecture defines the architecure used (registersize, and such)
+ *
+ * The registers are kept if the target has described them, or if arch and bits are the same as before.
+ *
  * \returns false on failure
  */
 bool gdbr_set_architecture(libgdbr_t *g, int arch, int bits);

@@ -8,7 +8,21 @@
 #include "utils.h"
 #include "rz_util/rz_str.h"
 
+static bool is_error(libgdbr_t *g) {
+	return g->data_len > 0 && g->data[0] == 'E';
+}
+
+/// Evaluate the reply to a request that is answered with OK, an error, or nothing if it is not supported
+static int handle_ok(libgdbr_t *g) {
+	const bool failed = !g->data_len || is_error(g);
+	return send_ack(g) < 0 || failed ? -1 : 0;
+}
+
 int handle_g(libgdbr_t *g) {
+	if (!g->data_len || (g->data_len == 3 && is_error(g))) {
+		send_ack(g);
+		return -1;
+	}
 	if (unpack_hex(g->data, g->data_len, g->data) < 0) {
 		return -1;
 	}
@@ -17,18 +31,18 @@ int handle_g(libgdbr_t *g) {
 }
 
 int handle_G(libgdbr_t *g) {
-	return send_ack(g);
+	return handle_ok(g);
 }
 
 int handle_M(libgdbr_t *g) {
-	return send_ack(g);
+	return handle_ok(g);
 }
 
 int handle_P(libgdbr_t *g) {
 	if (g->data_len == 0) {
 		g->last_code = MSG_NOT_SUPPORTED;
 	} else {
-		g->last_code = MSG_OK;
+		g->last_code = is_error(g) ? MSG_ERROR_1 : MSG_OK;
 	}
 	return send_ack(g);
 }
@@ -114,11 +128,11 @@ int handle_fOpen(libgdbr_t *g) {
  */
 
 int handle_setbp(libgdbr_t *g) {
-	return send_ack(g);
+	return handle_ok(g);
 }
 
 int handle_removebp(libgdbr_t *g) {
-	return send_ack(g);
+	return handle_ok(g);
 }
 
 int handle_attach(libgdbr_t *g) {
@@ -209,9 +223,10 @@ static int stop_reason_exit(libgdbr_t *g) {
 	eprintf("Process %d exited with status %d\n", g->pid, status);
 	g->stop_reason.thread.pid = pid;
 	g->stop_reason.thread.tid = pid;
-	g->stop_reason.is_valid = true;
 	// Just to be sure, disconnect
-	return gdbr_disconnect(g);
+	int ret = gdbr_disconnect(g);
+	g->stop_reason.is_valid = true;
+	return ret;
 }
 
 static int stop_reason_terminated(libgdbr_t *g) {
@@ -238,9 +253,10 @@ static int stop_reason_terminated(libgdbr_t *g) {
 	g->stop_reason.thread.pid = pid;
 	g->stop_reason.thread.tid = pid;
 	g->stop_reason.signum = signal;
-	g->stop_reason.is_valid = true;
 	// Just to be sure, disconnect
-	return gdbr_disconnect(g);
+	int ret = gdbr_disconnect(g);
+	g->stop_reason.is_valid = true;
+	return ret;
 }
 
 int handle_stop_reason(libgdbr_t *g) {

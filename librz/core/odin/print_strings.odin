@@ -298,7 +298,7 @@ rz_print_string_wrap_width_handler :: proc "c" (
 	rows: c.int
 	columns := cons.rz_cons_get_size(core.cons, &rows)
 	width := c.int(config.rz_config_get_i(core.config, "hex.cols")) * 2
-	length := min(i64(rows) * i64(columns) / 3, i64(core.blocksize_max))
+	length := min(i64(rows) * i64(columns) / 3, i64(print_length_max(core)))
 	if length == 0 {
 		return .Ok
 	}

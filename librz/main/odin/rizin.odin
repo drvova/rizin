@@ -465,11 +465,17 @@ profile_program :: proc "contextless" (path: cstring) -> cstring {
 @(private = "file")
 find_path :: proc "contextless" (r: ^Rizin) {
 	if r.directives != nil {
-		r.directives_path = cstring(util.rz_file_temp(".rz-run"))
-		if util.rz_file_dump(r.directives_path, ([^]u8)(r.directives), c.int(len(r.directives)), false) {
+		path: [^]u8
+		fd := posix.FD(util.rz_file_mkstemp("rz-run", &path))
+		if fd != -1 {
+			posix.close(fd)
+		}
+		r.directives_path = cstring(path)
+		if fd != -1 &&
+		   util.rz_file_dump(r.directives_path, ([^]u8)(r.directives), c.int(len(r.directives)), false) {
 			config.rz_config_set(r.target.config, "dbg.profile", r.directives_path)
 		} else {
-			libc.fprintf(libc.stderr, "Cannot create %s\n", r.directives_path)
+			libc.fprintf(libc.stderr, "Cannot create a file for the rz-run directives\n")
 		}
 	}
 	profile := config.rz_config_get(r.target.config, "dbg.profile")
@@ -654,7 +660,10 @@ run_rizin_core :: proc "contextless" (r: ^Rizin) -> c.int {
 		rz_core_run_script(target, system_rc)
 	}
 	util.free(rawptr(system_rc))
-	analyze_file(r)
+	is_interrupted := bool(util.rz_interrupt_is_breaked(target.intr))
+	if !is_interrupted {
+		analyze_file(r)
+	}
 	if r.is_whole_file && r.descriptor != nil {
 		core.rz_core_block_size(target, u32(io.rz_io_desc_size(r.descriptor)))
 	}
@@ -664,7 +673,22 @@ run_rizin_core :: proc "contextless" (r: ^Rizin) -> c.int {
 			region.perm |= io.PERM_W
 		}
 	}
-	ends := run_rizin_scripts(r, r.scripts, r.commands, r.is_quiet)
+	util.rz_interrupt_break_pop(target.intr)
+	ends: bool
+	if is_interrupted {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Warn,
+			nil,
+			"Interrupted before the first command, neither the analysis nor the commands and scripts are run\n",
+		)
+		r.has_error = true
+		ends = quits_after_commands(r, r.scripts, r.commands, r.is_quiet)
+	} else {
+		ends = run_rizin_scripts(r, r.scripts, r.commands, r.is_quiet)
+	}
 	if ends || r.quits_at_once {
 		// Has to be enabled, because the batch mode always exited with 0.
 		return c.int(r.has_error && bool(config.rz_config_get_b(target.config, "cfg.exit.errorcode")))
@@ -725,8 +749,17 @@ run_rizin :: proc "contextless" (r: ^Rizin) -> c.int {
 	if r.prints_catalog {
 		return 0 if print_command_catalog(target) else 1
 	}
+	// Without this, SIGINT is ignored between the commands of the core. A program which is
+	// started for debugging has to inherit that.
+	is_debugged := r.debug_mode != .None
+	if !is_debugged {
+		util.rz_interrupt_break_push(target.intr, nil, nil)
+	}
 	if !open_rizin_file(r) {
 		return 1
+	}
+	if is_debugged {
+		util.rz_interrupt_break_push(target.intr, nil, nil)
 	}
 	return run_rizin_core(r)
 }

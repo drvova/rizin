@@ -196,6 +196,7 @@ RZ_IPI void rz_core_disasm_comments_print(RZ_NONNULL RzCore *core, int nb_opcode
 
 /* cprint.c */
 RZ_IPI bool rz_core_print_hexdump_diff(RZ_NONNULL RzCore *core, ut64 aa, ut64 ba, ut64 len);
+RZ_IPI ut32 rz_core_print_length_max(RZ_NONNULL const RzCore *core);
 RZ_IPI bool rz_core_print_dump(RZ_NONNULL RzCore *core, RzOutputMode mode, ut64 addr, ut8 n, int len, RzCorePrintFormatType format);
 RZ_IPI bool rz_core_print_hexdump_or_hexdiff(RZ_NONNULL RzCore *core, RzOutputMode mode, ut64 addr, int len, bool use_comments);
 RZ_IPI bool rz_core_print_hexdump_byline(RZ_NONNULL RzCore *core, bool hex_offset, ut64 addr, int len, ut8 size);
@@ -553,5 +554,54 @@ RZ_IPI RzCmdStatus rz_heap_jemalloc_cmd_b(RzCore *core, bool has_specified_addr,
 RZ_IPI RzCmdStatus rz_heap_jemalloc_cmd_c(RzCore *core, bool has_specified_addr, ut64 addr);
 RZ_IPI RzCmdStatus rz_heap_jemalloc_cmd_e(RzCore *core, bool has_specified_addr, ut64 addr);
 RZ_IPI RzCmdStatus rz_heap_jemalloc_cmd_ei(RzCore *core, bool has_specified_addr, ut64 addr);
+
+static inline int gpr_arena_size(RzReg *reg) {
+	RzRegSet *regset = rz_reg_regset_get(reg, RZ_REG_TYPE_GPR);
+	return regset && regset->arena ? regset->arena->size : 0;
+}
+
+/**
+ * \brief Restore the registers of rz_reg_arena_peek(), which returned \p size bytes
+ *
+ * Printing code selects its architecture. If the register profile has another size than
+ * that of the values, they are dropped.
+ */
+static inline void restore_gpr_arena(RzReg *reg, RZ_NULLABLE const ut8 *arena, int size) {
+	if (arena && gpr_arena_size(reg) == size) {
+		rz_reg_arena_poke(reg, arena);
+	}
+}
+
+/**
+ * \brief Set the registers and the global pointer on entry of \p block, before its disassembly with emulation
+ *
+ * These are the ones of pass_registers_to_block(), which the block loses, otherwise \p initial.
+ */
+static inline void restore_block_registers(RzAnalysis *analysis, RzAnalysisBlock *block, RZ_NULLABLE const ut8 *initial, int initial_size) {
+	RzReg *reg = rz_analysis_get_reg(analysis);
+	if (!block->parent_reg_arena) {
+		restore_gpr_arena(reg, initial, initial_size);
+		return;
+	}
+	const bool usable = gpr_arena_size(reg) == block->parent_reg_arena_size;
+	restore_gpr_arena(reg, block->parent_reg_arena, block->parent_reg_arena_size);
+	RZ_FREE(block->parent_reg_arena);
+	ut64 gp = usable ? rz_reg_getv(reg, "gp") : 0;
+	if (gp) {
+		rz_analysis_set_gp(analysis, gp);
+	}
+}
+
+/**
+ * \brief Hand the registers after the last disassembly with emulation to \p block, if no other block did
+ */
+static inline void pass_registers_to_block(RzAnalysis *analysis, RzAnalysisBlock *block) {
+	int size = 0;
+	const ut8 *registers = rz_analysis_get_last_disasm_reg(analysis, &size);
+	if (registers && !block->parent_reg_arena) {
+		block->parent_reg_arena = rz_mem_dup(registers, size);
+		block->parent_reg_arena_size = size;
+	}
+}
 
 #endif

@@ -66,7 +66,7 @@ PANEL_LIST := [?]Panel_List_Entry {
 	{title = "Search strings in the whole bin", action = search_all_strings},
 	{title = "Sections", command = "iSq"},
 	{title = "Segments", command = "iSSq"},
-	{title = "Stack", command = "px 256@r:SP"},
+	{title = "Stack", command = PANEL_STACK},
 	{title = "Step", action = choose_step_in, needs_debugger = true},
 	{title = "Step Over", action = choose_step_over, needs_debugger = true},
 	{title = PANEL_DATA_STRINGS_TITLE, command = "izq"},

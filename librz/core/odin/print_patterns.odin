@@ -19,17 +19,9 @@ Alphabet :: enum {
 }
 
 @(private = "file")
-pattern_length :: proc "contextless" (
-	core: ^Core,
-	argc: c.int,
-	argv: [^]cstring,
-	limit := max(i64),
-) -> (
-	length: i64,
-	ok: bool,
-) {
-	length = length_argument(core, argc, argv)
-	if length < 1 || length > limit {
+pattern_length :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> (length: int, ok: bool) {
+	length = int(length_argument(core, argc, argv))
+	if length < 1 || length > int(print_length_max(core)) {
 		report_error("Invalid pattern length\n")
 		return length, false
 	}
@@ -47,7 +39,12 @@ print_repeated :: proc "contextless" (
 	if !is_valid {
 		return .Error
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< length {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		print_text(core, text)
 	}
 	cons.rz_cons_newline(core.cons)
@@ -75,7 +72,12 @@ print_counter :: proc "contextless" (
 		return .Error
 	}
 	mask := max(u64) >> (64 - size * 8)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for i in 0 ..< length {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		cons.rz_cons_printf(core.cons, "%0*llx", c.int(size * 2), (core.offset + u64(i)) & mask)
 	}
 	cons.rz_cons_newline(core.cons)
@@ -140,7 +142,12 @@ print_words :: proc "contextless" (
 	}
 	first: u8 = 'A' if alphabet == .Letters else '0'
 	word: [WORD_SIZE]u8
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< length {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		advance_word(word[:], alphabet)
 		text: [WORD_SIZE + 1]u8
 		for character, i in word {
@@ -162,7 +169,7 @@ rz_print_pattern_num_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 }
 
 rz_print_pattern_debruijn_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length, is_valid := pattern_length(core, argc, argv, i64(max(c.int)))
+	length, is_valid := pattern_length(core, argc, argv)
 	if !is_valid {
 		return .Error
 	}
@@ -172,10 +179,7 @@ rz_print_pattern_debruijn_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 		return .Error
 	}
 	defer util.free(pattern)
-	for character in pattern[:length] {
-		cons.rz_cons_printf(core.cons, "%02x", c.int(character))
-	}
-	cons.rz_cons_newline(core.cons)
+	print_hexadecimal(core, pattern[:length])
 	return .Ok
 }
 

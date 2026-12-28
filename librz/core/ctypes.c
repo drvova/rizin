@@ -1091,7 +1091,12 @@ RZ_IPI bool rz_types_open_editor(RzCore *core, RZ_NONNULL const char *name) {
 RZ_API bool rz_core_types_rename(RZ_NONNULL RzCore *core, RZ_NONNULL const char *from, RZ_NONNULL const char *to) {
 	rz_return_val_if_fail(core && core->analysis && from && to, false);
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
-	if (!rz_type_db_rename_base_type(typedb, from, to)) {
+	// Both names can belong to the types which the renaming changes and frees
+	char *old_name = rz_str_dup(from);
+	char *new_name = rz_str_dup(to);
+	if (!old_name || !new_name || !rz_type_db_rename_base_type(typedb, old_name, new_name)) {
+		free(old_name);
+		free(new_name);
 		return false;
 	}
 	// Global variables (as reported by `avg`).
@@ -1100,7 +1105,7 @@ RZ_API bool rz_core_types_rename(RZ_NONNULL RzCore *core, RZ_NONNULL const char 
 		RzListIter *it;
 		RzAnalysisVarGlobal *glob;
 		rz_list_foreach (globals, it, glob) {
-			rz_type_rename_references(glob->type, from, to);
+			rz_type_rename_references(glob->type, old_name, new_name);
 		}
 		rz_list_free(globals);
 	}
@@ -1109,15 +1114,17 @@ RZ_API bool rz_core_types_rename(RZ_NONNULL RzCore *core, RZ_NONNULL const char 
 	RzAnalysisFunction *fcn;
 	RzList *fcns = rz_analysis_function_list(core->analysis);
 	rz_list_foreach (fcns, fit, fcn) {
-		rz_type_rename_references(fcn->ret_type, from, to);
+		rz_type_rename_references(fcn->ret_type, old_name, new_name);
 		void **vit;
 		rz_pvector_foreach (&fcn->vars, vit) {
 			RzAnalysisVar *var = *vit;
 			if (var) {
-				rz_type_rename_references(var->type, from, to);
+				rz_type_rename_references(var->type, old_name, new_name);
 			}
 		}
 	}
+	free(old_name);
+	free(new_name);
 	return true;
 }
 

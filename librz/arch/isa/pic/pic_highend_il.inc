@@ -14,8 +14,9 @@
  * An instruction which skips the next one sets the variable `_skip`, because the
  * next one can have two or four bytes. Every instruction checks it first.
  *
- * TOSU, TOSH and TOSL hold the top of the return address stack. The entries below
- * it are written to the memory at `_stack`, with four bytes for each one.
+ * TOSU, TOSH and TOSL hold the top of the return address stack. The hardware has
+ * its own memory for the entries below it, they are the register `_stack` with 24
+ * bits for each one, the first one is in the lowest bits.
  */
 
 #define U24(x) UN(24, x)
@@ -70,7 +71,8 @@ enum {
 #define INTCON_GIEH      7
 #define INTCON_GIEL      6
 #define STKPTR_MASK      0x1f
-#define STACK_ENTRY_SIZE 4
+#define STACK_ENTRY_BITS 24
+#define STACK_BITS       ((STKPTR_MASK + 1) * STACK_ENTRY_BITS)
 
 /** \brief An operand in the data memory. */
 typedef struct {
@@ -318,14 +320,16 @@ static RzILOpEffect *op_multiply(RzILOpPure *b) {
 		set_sfr(PRODL, UNSIGNED(8, RES)));
 }
 
-static RzILOpPure *stack_address(void) {
-	RzILOpPure *offset = MUL(UNSIGNED(24, LOGAND(sfr(STKPTR), U8(STKPTR_MASK))), U24(STACK_ENTRY_SIZE));
-	return ADD(UNSIGNED(24, VARG("_stack")), offset);
+/** \brief The number of the lowest bit of the entry of the stack to which STKPTR points. */
+static RzILOpPure *stack_entry_shift(void) {
+	return MUL(UNSIGNED(16, LOGAND(sfr(STKPTR), U8(STKPTR_MASK))), U16(STACK_ENTRY_BITS));
 }
 
 static RzILOpEffect *op_push(ut64 x) {
+	RzILOpPure *mask = SHIFTL0(UNSIGNED(STACK_BITS, U24(0xffffff)), stack_entry_shift());
+	RzILOpPure *entry = SHIFTL0(UNSIGNED(STACK_BITS, sfr24(TOSL)), stack_entry_shift());
 	return SEQ3(
-		STOREW(stack_address(), sfr24(TOSL)),
+		SETG("_stack", LOGOR(LOGAND(VARG("_stack"), LOGNOT(mask)), entry)),
 		set_sfr(STKPTR, ADD(sfr(STKPTR), U8(1))),
 		set_sfr24(TOSL, U24(x)));
 }
@@ -333,7 +337,7 @@ static RzILOpEffect *op_push(ut64 x) {
 static RzILOpEffect *op_pop(void) {
 	return SEQ2(
 		set_sfr(STKPTR, SUB(sfr(STKPTR), U8(1))),
-		set_sfr24(TOSL, LOADW(24, stack_address())));
+		set_sfr24(TOSL, UNSIGNED(24, SHIFTR0(VARG("_stack"), stack_entry_shift()))));
 }
 
 static RzILOpEffect *op_pop_jmp(void) {
@@ -563,7 +567,6 @@ static RzILOpEffect *pic_highend_lift(const PicHighendOp *op) {
 #undef NEXT_PC
 
 static const char *pic_highend_reg_bindings[] = {
-	"pc",
 	"wregs",
 	"statuss",
 	"bsrs",

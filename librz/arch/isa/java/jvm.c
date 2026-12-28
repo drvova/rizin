@@ -118,6 +118,54 @@ static bool decode_tableswitch(JavaVM *jvm, Bytecode *bytecode) {
 	return true;
 }
 
+static bool decode_instruction(JavaVM *jvm, Bytecode *bytecode);
+
+/**
+ * \brief Decode the prefix `wide`, which extends the operands of the next instruction to 16 bits.
+ *
+ * It is an instruction of its own if the next one cannot have the prefix.
+ */
+static bool decode_wide(JavaVM *jvm, Bytecode *bytecode) {
+	const ut8 *buffer = jvm->buffer + jvm->current;
+	switch (jvm->size - jvm->current > 1 ? buffer[1] : BYTECODE_00_NOP) {
+	case BYTECODE_15_ILOAD:
+	case BYTECODE_16_LLOAD:
+	case BYTECODE_17_FLOAD:
+	case BYTECODE_18_DLOAD:
+	case BYTECODE_19_ALOAD:
+	case BYTECODE_36_ISTORE:
+	case BYTECODE_37_LSTORE:
+	case BYTECODE_38_FSTORE:
+	case BYTECODE_39_DSTORE:
+	case BYTECODE_3A_ASTORE:
+	case BYTECODE_84_IINC:
+	case BYTECODE_A9_RET:
+		break;
+	default:
+		strcpy(bytecode->name, "wide");
+		bytecode->size = 1;
+		return true;
+	}
+	const bool is_iinc = buffer[1] == BYTECODE_84_IINC;
+	fail_if_no_enough_buffer_or_set(bytecode, jvm, (is_iinc ? 6 : 4));
+
+	JavaVM next = *jvm;
+	next.current++;
+	if (!decode_instruction(&next, bytecode)) {
+		return false;
+	}
+	char name[sizeof(bytecode->name)];
+	rz_str_ncpy(name, bytecode->name, sizeof(name));
+	rz_strf(bytecode->name, "wide %s", name);
+	bytecode->args[0] = rz_read_be16(buffer + 2);
+	bytecode->size = 4;
+	if (is_iinc) {
+		bytecode->args[1] = (st16)rz_read_be16(buffer + 4);
+		bytecode->size = 6;
+	}
+	return true;
+}
+
 static bool decode_instruction(JavaVM *jvm, Bytecode *bytecode) {
 	rz_return_val_if_fail((jvm->size - jvm->current) >= 1, false);
 
@@ -1385,8 +1433,9 @@ static bool decode_instruction(JavaVM *jvm, Bytecode *bytecode) {
 		bytecode->atype = RZ_ANALYSIS_OP_TYPE_SYNC;
 		break;
 	case BYTECODE_C4_WIDE:
-		strcpy(bytecode->name, "wide");
-		bytecode->size = 1;
+		if (!decode_wide(jvm, bytecode)) {
+			return false;
+		}
 		break;
 	case BYTECODE_C5_MULTIANEWARRAY:
 		strcpy(bytecode->name, "multianewarray");

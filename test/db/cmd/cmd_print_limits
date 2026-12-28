@@ -481,8 +481,79 @@ ERROR: core: cannot summarize more than 52428800 bytes
 ERROR: core: cannot print more than 52428800 instructions
 ERROR: core: cannot print more than 52428800 instructions
 ERROR: Size must be greater than 0
-ERROR: Size must be greater than 0
+ERROR: Size exceeds max size (52428800)
 ERROR: core: cannot create a canvas of 80 columns and 2147483647 rows
+EOF
+RUN
+
+NAME=print commands with numbers which do not fit in 32 bits
+FILE=malloc://0x200
+CMDS=<<EOF
+s 0x10
+p8 0x7fffffff
+p8 0x100000001
+pp0 0x7fffffff
+pp8 0x7fffffffffffffff
+ppa 0x100000001
+pD 0x7fffffff
+pD 0x100000001
+pDj 0x7fffffffffffffff
+pd 0x7fffffffffffffff
+pdj 0x100000001
+pi 0x100000001
+pI 0x7fffffff
+pr 0x7fffffffffffffff
+pv1 0x100000001
+pxa 0x7fffffffffffffff
+pxr 0x100000001
+prc 0x100000001
+pb 0x100000001 0
+pCx 0x100000001
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: core: the length 2147483647 is not between 1 and 52428800
+ERROR: core: the length 4294967297 is not between 1 and 52428800
+ERROR: Invalid pattern length
+ERROR: Invalid pattern length
+ERROR: Invalid pattern length
+ERROR: core: cannot disassemble more than 52428800 bytes
+ERROR: core: cannot disassemble more than 52428800 bytes
+ERROR: core: cannot disassemble more than 52428800 bytes
+ERROR: core: cannot disassemble more than 2147483647 instructions
+ERROR: core: cannot disassemble more than 2147483647 instructions
+ERROR: core: cannot disassemble more than 2147483647 instructions
+ERROR: core: cannot disassemble more than 52428800 bytes
+ERROR: core: the length 9223372036854775807 is not between 0 and 2147483647
+ERROR: core: the number of values 4294967297 is not between 1 and 2147483647
+ERROR: core: the length 2147483647 is not between 1 and 52428800
+ERROR: core: the length 2147483647 is not between 1 and 52428800
+ERROR: core: the length 2147483647 is not between 1 and 52428800
+ERROR: cannot print 2147483647 bits when current block size is 2048 bits
+ERROR: core: cannot create a canvas of 80 columns and 2147483647 rows
+EOF
+RUN
+
+NAME=print commands without a limit of the block size
+FILE=malloc://0x200
+CMDS=<<EOF
+bm 0
+p8 4
+p8j 4
+pp0 4
+pI 2
+pD 2
+pD 0x100000001
+EOF
+EXPECT=<<EOF
+00000000
+[0,0,0,0]
+00000000
+add byte [rax], al
+            0x00000000      add   byte [rax], al
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: cannot disassemble more than 2147483647 bytes
 EOF
 RUN
 

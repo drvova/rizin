@@ -1072,3 +1072,9 @@ a "sturh w1, [x2, -1]" 41f01f78
 a "sub w1, w2, w3" 4100034b
 a "subs x1, x2, x3, asr 4" 411083eb
 a "svc 0x1234" 814602d4
+d "ldapr w0, [x1], 4" 2008c099 0x0 (seq (set x0 (cast 64 false (loadw 0 32 (var x1)))) (set x1 (+ (var x1) (bv 64 0x4))))
+d "ldapr x0, [x1], 8" 2008c0d9 0x0 (seq (set x0 (loadw 0 64 (var x1))) (set x1 (+ (var x1) (bv 64 0x8))))
+d "ldapr x0, [sp], 8" e00bc0d9 0x0 (seq (set x0 (loadw 0 64 (var sp))) (set sp (+ (var sp) (bv 64 0x8))))
+d "stlr w0, [x1, -4]!" 20088099 0x0 (seq (storew 0 (- (var x1) (bv 64 0x4)) (cast 32 false (var x0))) (set x1 (- (var x1) (bv 64 0x4))))
+d "stlr x0, [x1, -8]!" 200880d9 0x0 (seq (storew 0 (- (var x1) (bv 64 0x8)) (var x0)) (set x1 (- (var x1) (bv 64 0x8))))
+d "stlr x0, [sp, -8]!" e00b80d9 0x0 (seq (storew 0 (- (var sp) (bv 64 0x8)) (var x0)) (set sp (- (var sp) (bv 64 0x8))))

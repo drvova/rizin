@@ -36,6 +36,7 @@ static bool test_gdb_layout(void) {
 	check_offset(libgdbr_t, stop_reason, 208);
 	check_offset(libgdbr_t, target.regprofile, 320);
 	check_offset(libgdbr_t, target.valid, 336);
+	check_offset(libgdbr_t, target.described, 337);
 	check_size(libgdbr_t, 360);
 	check_offset(gdb_reg_t, offset, 32);
 	check_offset(gdb_reg_t, size, 40);

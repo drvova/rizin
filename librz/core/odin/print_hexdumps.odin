@@ -19,7 +19,7 @@ print_words :: proc "contextless" (
 	word_size: u8,
 	format: Print_Format_Type,
 ) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	return status_of(bool(rz_core_print_dump(core, mode, core.offset, word_size, length, format)))
 }
 
@@ -32,7 +32,7 @@ print_word_lines :: proc "contextless" (
 	mode: Output_Mode,
 	word_size: u8,
 ) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	shows_offset := mode != .Quiet && mode != .Quietest && bool(config.rz_config_get_b(core.config, "hex.offset"))
 	return status_of(bool(rz_core_print_hexdump_byline(core, shows_offset, core.offset, length, word_size)))
 }
@@ -55,8 +55,8 @@ print_with_flag :: proc "contextless" (core: ^Core, length: i64, base: c.int, op
 }
 
 rz_print_hexdump_annotated_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
-	if length % 16 != 0 {
+	length := signed_length(core, argc, argv)
+	if length % 16 != 0 && length < max(c.int) - 16 {
 		length += 16 - length % 16
 	}
 	print_annotated_hexdump(core, length)
@@ -69,7 +69,7 @@ rz_print_op_analysis_color_map_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	if length == 0 {
 		return .Error
 	}
@@ -84,7 +84,7 @@ rz_print_op_analysis_color_map_handler :: proc "c" (
 }
 
 rz_print_hexdump_comments_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	return status_of(bool(rz_core_print_hexdump_or_hexdiff(core, .Standard, core.offset, length, true)))
 }
 
@@ -98,7 +98,7 @@ rz_print_hexdump_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	return status_of(bool(rz_core_print_hexdump_or_hexdiff(core, state.mode, core.offset, length, false)))
 }
 
@@ -117,7 +117,7 @@ rz_print_hexdump_n_lines_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	lines := c.int(length_argument(core, argc, argv))
+	lines := signed_length(core, argc, argv)
 	size := i64(core.print.cols) * i64(lines)
 	if size != i64(c.int(size)) {
 		report_error("core: too many lines\n")
@@ -154,15 +154,15 @@ rz_print_hexdump_hexii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 }
 
 rz_print_hexdump_sparse_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_with_flag(core, i64(c.int(length_argument(core, argc, argv))), 16, .Sparse)
+	return print_with_flag(core, i64(signed_length(core, argc, argv)), 16, .Sparse)
 }
 
 rz_print_hexdump_hexless_bytes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_with_flag(core, i64(c.int(length_argument(core, argc, argv))), 8, .No_Hexadecimal)
+	return print_with_flag(core, i64(signed_length(core, argc, argv)), 8, .No_Hexadecimal)
 }
 
 rz_print_hexdump_hexless_words_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_with_flag(core, 4 * i64(c.int(length_argument(core, argc, argv))), 8, .No_Hexadecimal)
+	return print_with_flag(core, 4 * i64(signed_length(core, argc, argv)), 8, .No_Hexadecimal)
 }
 
 // Prints the bytes in front of the first NUL.
@@ -327,7 +327,7 @@ rz_print_hexdump_format_handler :: proc "c" (
 		return .Ok
 	}
 	width := width_size(core, ([^]u8)(argv[3])[0])
-	if width == 0 || count > u64(core.blocksize_max) / width {
+	if width == 0 || count > u64(print_length_max(core)) / width {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core: cannot print %llu values of %llu bytes\n", count, width)
 		return .Error
 	}
@@ -350,14 +350,13 @@ rz_print_hexdump_format_handler :: proc "c" (
 
 @(private = "file")
 print_hex_pairs :: proc "contextless" (core: ^Core, addr, length: u64) -> Command_Status {
-	bytes := ([^]u8)(util.malloc(c.size_t(length))) if length <= u64(max(c.int)) else nil
+	// The block can be older than the last change of the IO cache or of the memory of a process
+	bytes := bytes_at(core, addr, i64(length), use_block = false)
 	if bytes == nil {
-		util.rz_log(#procedure, #file, #line, .Error, nil, "core: cannot allocate %llu byte(s)\n", length)
 		return .Error
 	}
 	defer util.free(bytes)
-	io.rz_io_read_at_mapped(core.io, addr, bytes, c.size_t(length))
-	util.rz_print_bytes(core.print, bytes, c.int(length), "%02x")
+	print_hexadecimal(core, bytes[:length])
 	return .Ok
 }
 

@@ -100,8 +100,13 @@ fill_instruction_table :: proc "contextless" (core: ^Core, table: ^util.Table, a
 		names[6],
 		names[7],
 	)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	index, offset: i64
 	for ; rz_disasm_check_end(i64(op_count), index, i64(byte_count), offset); index += 1 {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		position := addr + u64(offset)
 		op := rz_core_analysis_op(
 			core,
@@ -208,12 +213,14 @@ rz_cmd_disassembly_n_bytes_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	length := length_argument(core, argc, argv)
-	if length == 0 {
-		report_error("The argument cannot be zero\n")
-		return .Error
+	length := c.int(core.blocksize)
+	if argc > 1 {
+		is_valid: bool
+		if length, is_valid = disassembly_count(core, argv[1], print_length_max(core), "bytes"); !is_valid {
+			return .Error
+		}
 	}
-	return status_of(print_disassembly(core, c.int(length), 0, state, true))
+	return status_of(print_disassembly(core, length, 0, state, true))
 }
 
 rz_cmd_disassembly_n_instructions_handler :: proc "c" (
@@ -226,9 +233,8 @@ rz_cmd_disassembly_n_instructions_handler :: proc "c" (
 		rows := c.int(util.rz_num_get(core.num, "$r"))
 		return status_of(print_disassembly(core, 0, rows if rows >= 1 else DEFAULT_INSTRUCTION_COUNT, state, false))
 	}
-	count := c.int(util.rz_num_math_ut64(core.num, argv[1]))
-	if count == 0 {
-		report_error("The argument cannot be zero\n")
+	count, is_valid := disassembly_count(core, argv[1], u32(max(c.int)), "instructions")
+	if !is_valid {
 		return .Error
 	}
 	return status_of(print_disassembly(core, c.int(core.blocksize), count, state, false))
@@ -260,7 +266,7 @@ rz_cmd_disassembly_all_possible_opcodes_handler :: proc "c" (
 	state: ^Command_Output,
 ) -> Command_Status {
 	length := u64(length_argument(core, argc, argv))
-	if length > u64(core.blocksize_max) {
+	if length > u64(print_length_max(core)) {
 		util.rz_log(
 			#procedure,
 			#file,
@@ -268,7 +274,7 @@ rz_cmd_disassembly_all_possible_opcodes_handler :: proc "c" (
 			.Error,
 			nil,
 			"core: cannot disassemble more than %u bytes\n",
-			core.blocksize_max,
+			print_length_max(core),
 		)
 		return .Error
 	}

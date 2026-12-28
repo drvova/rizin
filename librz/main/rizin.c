@@ -340,6 +340,11 @@ static inline bool cmd_status_is_error(RzCmdStatus status) {
 	return status != RZ_CMD_STATUS_OK && status != RZ_CMD_STATUS_EXIT;
 }
 
+/// Whether the options leave no prompt after the commands, see run_commands()
+static bool quits_after_commands(const RzList /*<char *>*/ *cmds, const RzList /*<char *>*/ *files, bool quiet, int do_analysis) {
+	return quiet && (do_analysis || (cmds && !rz_list_empty(cmds)) || !rz_list_empty(files));
+}
+
 /**
  * \brief Run the scripts and then the commands given on the command line.
  *
@@ -386,18 +391,7 @@ static bool run_commands(RzCore *core, RzList /*<char *>*/ *cmds, RzList /*<char
 		rz_cons_flush(core->cons);
 	}
 beach:
-	if (quiet) {
-		if (do_analysis) {
-			return true;
-		}
-		if (cmds && !rz_list_empty(cmds)) {
-			return true;
-		}
-		if (!rz_list_empty(files)) {
-			return true;
-		}
-	}
-	return false;
+	return quits_after_commands(cmds, files, quiet, do_analysis);
 }
 
 static bool mustSaveHistory(RzCore *r) {
@@ -940,9 +934,12 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		}
 	}
 	if (customRarunProfile) {
-		customRarunProfilePath = rz_file_temp(".rz-run");
-		if (!rz_file_dump(customRarunProfilePath, (const ut8 *)customRarunProfile, strlen(customRarunProfile), 0)) {
-			eprintf("Cannot create %s\n", customRarunProfilePath);
+		int fd = rz_file_mkstemp("rz-run", &customRarunProfilePath);
+		if (fd != -1) {
+			close(fd);
+		}
+		if (fd == -1 || !rz_file_dump(customRarunProfilePath, (const ut8 *)customRarunProfile, strlen(customRarunProfile), 0)) {
+			eprintf("Cannot create a file for the rz-run directives\n");
 		} else {
 			rz_config_set(r->config, "dbg.profile", customRarunProfilePath);
 		}
@@ -1093,6 +1090,12 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		RZ_FREE(debugbackend);
 		ret = 0;
 		goto beach;
+	}
+
+	// Without this, SIGINT is ignored between the commands of the core. A program which is
+	// started for debugging has to inherit that.
+	if (!debug) {
+		rz_interrupt_break_push(r->intr, NULL, NULL);
 	}
 
 	if (!do_connect && pfile && rz_file_is_directory(pfile)) {
@@ -1586,6 +1589,9 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		}
 		seek = seek_to_option(r, s_seek);
 	}
+	if (debug) {
+		rz_interrupt_break_push(r->intr, NULL, NULL);
+	}
 	{
 		char *global_rc = rz_path_system_rc(r->sys_path);
 		if (rz_file_exists(global_rc)) {
@@ -1594,7 +1600,8 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		free(global_rc);
 	}
 
-	if (do_analysis > 0) {
+	const bool is_interrupted = rz_interrupt_is_breaked(r->intr);
+	if (do_analysis > 0 && !is_interrupted) {
 		switch (do_analysis) {
 		case 1: rz_core_perform_auto_analysis(r, RZ_CORE_ANALYSIS_SIMPLE); break;
 		case 2: rz_core_perform_auto_analysis(r, RZ_CORE_ANALYSIS_DEEP); break;
@@ -1621,7 +1628,14 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 			map->perm |= RZ_PERM_W;
 		}
 	}
-	ret = run_commands(r, cmds, files, quiet, do_analysis, &cmd_had_error);
+	rz_interrupt_break_pop(r->intr);
+	if (is_interrupted) {
+		RZ_LOG_WARN("Interrupted before the first command, neither the analysis nor the commands and scripts are run\n");
+		cmd_had_error = true;
+		ret = quits_after_commands(cmds, files, quiet, do_analysis);
+	} else {
+		ret = run_commands(r, cmds, files, quiet, do_analysis, &cmd_had_error);
+	}
 	rz_list_free(cmds);
 	rz_list_free(evals);
 	rz_list_free(files);

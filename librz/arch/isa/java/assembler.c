@@ -236,6 +236,44 @@ static bool encode_ut8x2(ut8 bytecode, const char *input, st32 input_size, ut8 *
 	return true;
 }
 
+static const JavaAsm *find_instruction(const char *input, st32 input_size, const char **operands);
+
+/**
+ * \brief Encode the prefix `wide` with the next instruction, whose operands have 16 bits then.
+ */
+static bool encode_wide(ut8 bytecode, const char *input, st32 input_size, ut8 *output, st32 output_size, ut64 pc, st32 *written) {
+	if (RZ_STR_ISEMPTY(input)) {
+		return encode_only_bcode(bytecode, input, input_size, output, output_size, pc, written);
+	}
+	const char *operands = NULL;
+	const JavaAsm *next = find_instruction(input, input_size, &operands);
+	const bool has_constant = next && next->encode == encode_ut8x2;
+	if (!has_constant && (!next || next->encode != encode_ut8)) {
+		RZ_LOG_ERROR("[!] java_assembler: '%s' cannot have the prefix wide.\n", input);
+		return false;
+	}
+	const st32 size = has_constant ? 6 : 4;
+	return_error_if_size_lt(output_size, size);
+	return_error_if_empty_input(operands, input_size);
+
+	ut16 index = 0;
+	const char *constant = parse_first_operand(operands, &index);
+	const char *last = has_constant ? constant : operands;
+	if (!constant || !rz_is_valid_input_num_value(NULL, last)) {
+		RZ_LOG_ERROR("[!] java_assembler: '%s' is not a valid number between 0 and %u (inclusive).\n", operands, UINT16_MAX);
+		return false;
+	}
+
+	*written = size;
+	output[0] = bytecode;
+	output[1] = next->bytecode;
+	rz_write_be16(output + 2, index);
+	if (has_constant) {
+		rz_write_be16(output + 4, (ut16)strtoll(constant, NULL, 0));
+	}
+	return true;
+}
+
 static bool encode_atype(ut8 bytecode, const char *input, st32 input_size, ut8 *output, st32 output_size, ut64 pc, st32 *written) {
 	return_error_if_size_lt(output_size, 2);
 	return_error_if_empty_input(input, input_size);
@@ -271,7 +309,7 @@ static bool encode_atype(ut8 bytecode, const char *input, st32 input_size, ut8 *
 
 #define NS(x) x, (sizeof(x) - 1)
 static const JavaAsm instructions[205] = {
-	{ NS("wide") /*           */, BYTECODE_C4_WIDE /*           */, encode_only_bcode },
+	{ NS("wide") /*           */, BYTECODE_C4_WIDE /*           */, encode_wide },
 	{ NS("tableswitch") /*    */, BYTECODE_AA_TABLESWITCH /*    */, encode_not_implemented },
 	{ NS("swap") /*           */, BYTECODE_5F_SWAP /*           */, encode_only_bcode },
 	{ NS("sipush") /*         */, BYTECODE_11_SIPUSH /*         */, encode_st16 },
@@ -479,20 +517,25 @@ static const JavaAsm instructions[205] = {
 };
 #undef NS
 
+static const JavaAsm *find_instruction(const char *input, st32 input_size, const char **operands) {
+	for (ut32 i = 0; i < RZ_ARRAY_SIZE(instructions); ++i) {
+		const JavaAsm *instruction = &instructions[i];
+		if (input_size >= instruction->length && !rz_str_ncasecmp(input, instruction->opcode, instruction->length)) {
+			*operands = rz_str_trim_head_ro(input + instruction->length);
+			return instruction;
+		}
+	}
+	return NULL;
+}
+
 bool java_assembler(const char *input, st32 input_size, ut8 *output, st32 output_size, ut64 pc, st32 *written) {
 	rz_return_val_if_fail(input && output && input_size > 0 && output_size > 0, false);
 
-	for (ut32 i = 0; i < RZ_ARRAY_SIZE(instructions); ++i) {
-		if (input_size < instructions[i].length) {
-			continue;
-		}
-		if (!rz_str_ncasecmp(input, instructions[i].opcode, instructions[i].length)) {
-			const char *p = rz_str_trim_head_ro(input + instructions[i].length);
-			st32 used = p ? (p - input) : input_size;
-			return instructions[i].encode(instructions[i].bytecode, p, input_size - used, output, output_size, pc, written);
-		}
+	const char *operands = NULL;
+	const JavaAsm *instruction = find_instruction(input, input_size, &operands);
+	if (!instruction) {
+		RZ_LOG_ERROR("[!] java_assembler: invalid assembly.\n");
+		return false;
 	}
-
-	RZ_LOG_ERROR("[!] java_assembler: invalid assembly.\n");
-	return false;
+	return instruction->encode(instruction->bytecode, operands, input_size - (operands - input), output, output_size, pc, written);
 }

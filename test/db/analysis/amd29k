@@ -11,6 +11,7 @@ ao @ 0x000101b4
 agf
 EOF
 EXPECT=<<EOF
+            ; CALL XREF from fcn.000101a0 @ 0x101bc
 / fcn.000101a0();
 |           0x000101a0      25010110       sub   rsp rsp 0x10
 |           0x000101a4      5e40017e       asgeu 0x40 rsp rab
@@ -49,19 +50,20 @@ opex:
 jump: 0x000101d8
 delay: 1
 family: cpu
-              .--------------------.
-              |  0x101a0           |
-              | fcn.000101a0();    |
-              | sub rsp rsp 0x10   |
-              | asgeu 0x40 rsp rab |
-              | cpgt v0 p4 0x2     |
-              | jmpt v0 0x101bc    |
-              | add lr1 rsp 0x1c   |
-              `--------------------'
-                    t f
-                    | |
-    .---------------' |
-    |                 '---------.
+   .-------------------------------------------.
+   |  0x101a0                                  |
+   |   ; CALL XREF from fcn.000101a0 @ 0x101bc |
+   | fcn.000101a0();                           |
+   | sub rsp rsp 0x10                          |
+   | asgeu 0x40 rsp rab                        |
+   | cpgt v0 p4 0x2                            |
+   | jmpt v0 0x101bc                           |
+   | add lr1 rsp 0x1c                          |
+   `-------------------------------------------'
+         t f
+         | |
+    .----' |
+    |      '--------------------.
     |                           |
 .-----------------------.   .------------------.
 |  0x101bc              |   |  0x101b0         |
@@ -415,5 +417,31 @@ EXPECT=<<EOF
 type: ret
 delay: 1
 type: rjmp
+EOF
+RUN
+
+NAME=amd29k calls
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=amd29k
+wx a8000004704001017040010170400101c000008070400101
+wx a9800008 @ 0x20
+ao @ 0~^opcode,type,jump,fail,delay
+ao @ 0x20~^opcode,type,jump,fail,delay
+aac
+axt @ 0x10
+EOF
+EXPECT=<<EOF
+opcode: call gr0 0x10
+type: call
+jump: 0x00000010
+fail: 0x00000008
+delay: 1
+opcode: call gr0 0x20020
+type: call
+jump: 0x00020020
+fail: 0x00000028
+delay: 1
+(nofunc) 0x0 [CALL] call gr0 0x10
 EOF
 RUN

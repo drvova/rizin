@@ -289,7 +289,9 @@ drop_repeated_keys :: proc "contextless" (core: ^Core, key: c.int) {
 		drop_pending_input()
 		return
 	}
-	if key != KEY_ESCAPE {
+	// With pushed keys behind it, the sequence comes from a script. It does not repeat, and pushing its
+	// start back would put it behind the other keys.
+	if key != KEY_ESCAPE || core.cons.input.readbuffer_length != 0 {
 		return
 	}
 	sequence: [2]u8

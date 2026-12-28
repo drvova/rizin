@@ -37,10 +37,6 @@ START_INTERVAL_MICROSECONDS :: 100_000
 @(private = "file")
 SEARCH_INTERVAL_MICROSECONDS :: 100
 
-// Profiles whose path contains this were created for a single start.
-@(private = "file")
-TEMPORARY_PROFILE :: "/.rz-run."
-
 @(private = "file")
 Child :: struct {
 	io:      ^Io,
@@ -83,9 +79,6 @@ configure_profile :: proc "contextless" (io: ^Io, profile: ^socket.Run_Profile, 
 				io.runprofile,
 			)
 			return false
-		}
-		if util.strstr(io.runprofile, TEMPORARY_PROFILE) != nil {
-			util.rz_file_rm(io.runprofile)
 		}
 	} else if !is_empty(io.envprofile) && !socket.rz_run_parse(profile, io.envprofile) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "io_debug: can't parse default rz-run profile\n")

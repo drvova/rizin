@@ -157,9 +157,12 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 		op.type = instruction.type
 	}
 	next := address + u64(size)
+	// jcn and isz have the lowest 8 bits of their target. The others are the ones of the
+	// next instruction, so a jump at the end of a page goes to the next page.
+	page := next & ~u64(0xff)
 	switch data[0] >> 4 {
 	case 0x1:
-		op.jump = address & ~u64(0xff) + u64(data[1])
+		op.jump = page + u64(data[1])
 		op.fail = next
 	case 0x2:
 		if instruction.operands == .Pair_Byte {
@@ -171,9 +174,9 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 		op.jump = u64(address_operand(data))
 		op.fail = next
 	case 0x7:
-		// It skips the jump if the register is zero.
-		op.fail = address & ~u64(0xff) + u64(data[1])
-		op.jump = next
+		// It jumps unless the incremented register is zero.
+		op.jump = page + u64(data[1])
+		op.fail = next
 	}
 	op.size = size
 	return size

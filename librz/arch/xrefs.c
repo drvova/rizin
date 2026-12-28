@@ -76,13 +76,9 @@ static void sortxrefs(RzList /*<RzAnalysisXRef *>*/ *list) {
 }
 
 static void listxrefs(HtUP *m, ut64 addr, RzList /*<RzAnalysisXRef *>*/ *list) {
-	if (addr == UT64_MAX) {
-		ht_up_foreach(m, mylistrefs_cb, list);
-	} else {
-		HtUP *d = ht_up_find(m, addr, NULL);
-		if (d) {
-			ht_up_foreach(d, appendRef, list);
-		}
+	HtUP *d = ht_up_find(m, addr, NULL);
+	if (d) {
+		ht_up_foreach(d, appendRef, list);
 	}
 }
 
@@ -174,6 +170,9 @@ RZ_API bool rz_analysis_xref_del(RzAnalysis *analysis, ut64 from, ut64 to) {
 	return res;
 }
 
+/**
+ * \brief Get the references to exactly \p addr, sorted, or NULL if there are none
+ */
 RZ_API RZ_OWN RzList /*<RzAnalysisXRef *>*/ *rz_analysis_xrefs_get_to(RzAnalysis *analysis, ut64 addr) {
 	RzList *list = rz_analysis_xref_list_new();
 	if (!list) {
@@ -188,6 +187,9 @@ RZ_API RZ_OWN RzList /*<RzAnalysisXRef *>*/ *rz_analysis_xrefs_get_to(RzAnalysis
 	return list;
 }
 
+/**
+ * \brief Get the references from exactly \p addr, sorted, or NULL if there are none
+ */
 RZ_API RZ_OWN RzList /*<RzAnalysisXRef *>*/ *rz_analysis_xrefs_get_from(RzAnalysis *analysis, ut64 addr) {
 	RzList *list = rz_analysis_xref_list_new();
 	if (!list) {
@@ -211,7 +213,7 @@ RZ_API RZ_OWN RzList /*<RzAnalysisXRef *>*/ *rz_analysis_xrefs_list(RzAnalysis *
 	rz_return_val_if_fail(analysis, NULL);
 	RzList *list = rz_analysis_xref_list_new();
 	if (list) {
-		listxrefs(analysis->ht_xrefs_from, UT64_MAX, list);
+		ht_up_foreach(analysis->ht_xrefs_from, mylistrefs_cb, list);
 		sortxrefs(list);
 	}
 	return list;

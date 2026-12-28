@@ -464,3 +464,93 @@ EXPECT=<<EOF
 [X] Disassembly
 EOF
 RUN
+
+NAME=panels: the stack panel shows the words at the stack pointer and scrolls
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e scr.interactive=true
+e scr.color=0
+e scr.columns=90
+e scr.rows=14
+ar rsp=0x100
+wv8 0x1111111122222222 @ 0x100
+wv8 0x3333333344444444 @ 0xf0
+< epx\x20256\x40r:SP\nQ; v
+echo
+echo [scroll up]
+< epx\x20256\x40r:SP\nkQ; v
+echo
+echo [scroll down]
+< jjQ; v
+echo
+echo [32 bits]
+e asm.bits=32
+e stack.delta=0
+ar esp=0x100
+< epx\x20256\x40r:SP\nQ; v
+EOF
+REGEXP_FILTER_OUT=((?:scroll|32) \w+|\| 0x000000f0  0x[^ ]*|\| 0x00000100  0x[^ ]*|does not exist)
+EXPECT=<<EOF
+| 0x00000100  0x1111111122222222
+scroll up
+| 0x00000100  0x1111111122222222
+| 0x00000100  0x1111111122222222
+| 0x000000f0  0x3333333344444444
+| 0x00000100  0x1111111122222222
+scroll down
+| 0x000000f0  0x3333333344444444
+| 0x00000100  0x1111111122222222
+| 0x00000100  0x1111111122222222
+32 bits
+| 0x00000100  0x22222222
+| 0x00000100  0x22222222
+EOF
+RUN
+
+NAME=panels: a hexdump keeps its format until the user changes it
+FILE=bins/elf/ls
+CMDS=<<EOF
+e scr.interactive=true
+e scr.color=0
+e scr.columns=90
+e scr.rows=14
+< epxr\nQ; v
+echo
+echo [scroll down]
+< epxr\njQ; v
+echo
+echo [next format]
+< epxr\niQ; v
+echo
+echo [previous format]
+< epxr\n8\nIQ; v
+echo
+echo [comments]
+< epx\nIiQ; v
+EOF
+REGEXP_FILTER_OUT=(\[[a-z ]+\]|\] px\w*(?: \(\w+\))?|does not exist)
+EXPECT=<<EOF
+] pxr
+[scroll down]
+] pxr
+] pxr
+] pxr
+[next format]
+] pxr
+] pxr
+] pxr (prx)
+[previous format]
+] pxr (prx)
+] pxr
+] pxr
+] pxr
+] pxr (pxa)
+[comments]
+] pxr (pxa)
+] px
+] px (pxr)
+] px
+EOF
+RUN

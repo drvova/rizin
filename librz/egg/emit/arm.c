@@ -2,41 +2,93 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_egg.h>
-#define attsyntax 0
 
 #define EMIT_NAME emit_arm
 #define RZ_ARCH   "arm"
-#define RZ_SZ     8
+#define RZ_SZ     4
 #define RZ_SP     "sp"
 #define RZ_BP     "fp"
 #define RZ_AX     "r7"
 #define RZ_GP \
 	{ "r0", "r1", "r2", "r3", "r4" }
-#define RZ_TMP "r9"
 #define RZ_NGP 5
 
-// no attsyntax for arm
+#define NUM_ARG_REGS  4 ///< registers with arguments of a function in the AAPCS, the first ones of regs
+#define SAVED_FP_SIZE 4
+#define SAVED_LR_SIZE 4
+
 static char *regs[] = RZ_GP;
 
-typedef struct emit_arm_arg {
-	int lastarg;
-	char lastargs[16][32];
-} EmitArmArg;
+/**
+ * \brief Check if \p operand is the address of a variable, see emit_get_var()
+ */
+static bool is_memory(const char *operand) {
+	return strchr(operand, ',');
+}
+
+static bool is_number(const char *operand) {
+	return IS_DIGIT(*operand) || (*operand == '-' && IS_DIGIT(operand[1]));
+}
+
+/**
+ * \brief Check if \p value is 8 bits rotated by an even number, like an immediate of the most instructions
+ */
+static bool is_immediate(ut32 value) {
+	for (ut32 rotation = 0; rotation < 32; rotation += 2) {
+		if ((rotation ? value << rotation | value >> (32 - rotation) : value) <= UT8_MAX) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Get the code which loads a variable, a number, a register or a symbol
+ */
+static char *load_operand(const char *reg, const char *operand) {
+	if (*operand == '$') {
+		operand++;
+	}
+	if (is_memory(operand)) {
+		return rz_str_newf("  ldr %s, [%s]\n", reg, operand);
+	}
+	if (!is_number(operand)) {
+		return rz_str_newf("  mov %s, %s\n", reg, operand);
+	}
+	const ut32 value = (ut32)strtoll(operand, NULL, 0);
+	if (is_immediate(value)) {
+		return rz_str_newf("  mov %s, %u\n", reg, value);
+	}
+	if (value <= UT16_MAX) {
+		return rz_str_newf("  movw %s, %u\n", reg, value);
+	}
+	return rz_str_newf("  movw %s, %u\n  movt %s, %u\n", reg, value & UT16_MAX, reg, value >> 16);
+}
+
+static void emit_load_operand(RzEgg *egg, const char *reg, const char *operand) {
+	char *code = load_operand(reg, operand);
+	rz_egg_printf(egg, "%s", rz_str_get(code));
+	free(code);
+}
+
+/**
+ * \brief Set \p dst to the sum of \p base and \p offset, this changes RZ_AX for some offsets
+ */
+static void emit_add(RzEgg *egg, const char *dst, const char *base, st32 offset) {
+	const char *op = offset < 0 ? "sub" : "add";
+	const ut32 distance = offset < 0 ? -(ut32)offset : (ut32)offset;
+	char number[16];
+	rz_strf(number, "%u", distance);
+	if (!is_immediate(distance)) {
+		emit_load_operand(egg, RZ_AX, number);
+		rz_egg_printf(egg, "  %s %s, %s, " RZ_AX "\n", op, dst, base);
+		return;
+	}
+	rz_egg_printf(egg, "  %s %s, %s, %s\n", op, dst, base, number);
+}
 
 static void emit_begin(RzEgg *egg) {
 	/* TODO */
-}
-
-static void emit_init(RzEgg *egg, void **context) {
-	*context = RZ_NEW0(EmitArmArg);
-}
-
-static void emit_fini(RzEgg *egg, void *context) {
-	if (!context) {
-		return;
-	}
-	EmitArmArg *emit_arm_data = context;
-	free(emit_arm_data);
 }
 
 static char *emit_syscall(RzEgg *egg, int num) {
@@ -59,22 +111,19 @@ static char *emit_syscall(RzEgg *egg, int num) {
 }
 
 static void emit_frame(RzEgg *egg, int sz) {
-	rz_egg_printf(egg, "  push {fp,lr}\n");
+	rz_egg_printf(egg,
+		"  push {fp,lr}\n"
+		"  add " RZ_BP ", " RZ_SP ", 4\n");
 	if (sz > 0) {
-		rz_egg_printf(egg,
-			// "  mov "RZ_BP", "RZ_SP"\n"
-			"  add fp, sp, $4\n" // size of arguments
-			"  sub sp, %d\n",
-			sz); // size of stackframe 8, 16, ..
+		emit_add(egg, RZ_SP, RZ_SP, -sz);
 	}
 }
 
 static void emit_frame_end(RzEgg *egg, int sz, int ctx) {
-	if (sz > 0) {
-		rz_egg_printf(egg, "  add sp, fp, %d\n", sz);
-	}
 	if (ctx > 0) {
-		rz_egg_printf(egg, "  pop {fp,pc}\n");
+		rz_egg_printf(egg,
+			"  sub sp, fp, 4\n"
+			"  pop {fp,pc}\n");
 	}
 }
 
@@ -92,14 +141,12 @@ static void emit_equ(RzEgg *egg, const char *key, const char *value) {
 }
 
 static void emit_syscall_args(RzEgg *egg, int nargs) {
-	for (int j = 0; j < nargs; j++) {
-		if (j + 1 >= RZ_NGP) {
-			eprintf("Cannot find gpr %d\n", j + 1);
+	for (int i = 0; i < nargs; i++) {
+		if (i >= RZ_NGP) {
+			eprintf("Cannot find gpr %d\n", i);
 			break;
 		}
-		int k = j * RZ_SZ;
-		rz_egg_printf(egg, "  ldr %s, [sp, %d]\n",
-			regs[j + 1], k ? k + 4 : k + 8);
+		rz_egg_printf(egg, "  ldr %s, [sp, %d]\n", regs[i], i * RZ_SZ);
 	}
 }
 
@@ -117,8 +164,8 @@ static void emit_set_string(RzEgg *egg, const char *dstvar, const char *str, int
 	// do not forget mem leak
 	rz_egg_printf(egg, ".string \"%s\"\n", str = rz_str_escape(str));
 	free((char *)str);
-	if (rest) {
-		rz_egg_printf(egg, ".fill %d, 1, 0\n", (rest));
+	for (int i = 0; i < rest; i++) {
+		rz_egg_printf(egg, ".byte 0\n"); // not .fill, whose size is in words
 	}
 	rz_egg_printf(egg, "  sub r0, pc, %d\n", off + 12);
 	{
@@ -131,82 +178,68 @@ static void emit_set_string(RzEgg *egg, const char *dstvar, const char *str, int
 
 static void emit_jmp(RzEgg *egg, const char *str, int atr) {
 	if (atr) {
-		rz_egg_printf(egg, "  ldr r0, %s", str);
-		rz_egg_printf(egg, "  bx r0\n");
+		emit_load_operand(egg, RZ_AX, str);
+		rz_egg_printf(egg, "  bx " RZ_AX "\n");
 	} else {
 		rz_egg_printf(egg, "  b %s\n", str);
 	}
 }
 
+/**
+ * \brief Call a function, whose arguments are on the stack for functions of the program, and in registers for others
+ */
 static void emit_call(RzEgg *egg, const char *str, int atr) {
-	EmitArmArg *emit_arm_data = egg->emit_context;
-	int nargs = RZ_MIN(emit_arm_data->lastarg, (int)RZ_ARRAY_SIZE(emit_arm_data->lastargs));
-
-	for (int i = 0; i < nargs; i++) {
-		rz_egg_printf(egg, "  ldr r%d, [%s]\n", nargs - 1 - i, emit_arm_data->lastargs[i]);
-		emit_arm_data->lastargs[i][0] = 0;
-	}
-	emit_arm_data->lastarg = 0;
-
 	if (atr) {
-		rz_egg_printf(egg, "  ldr r0, %s", str);
-		rz_egg_printf(egg, "  blx r0\n");
-	} else {
-		rz_egg_printf(egg, "  bl %s\n", str);
+		emit_load_operand(egg, RZ_AX, str);
 	}
+	emit_syscall_args(egg, RZ_MIN(egg->lang.nargs, NUM_ARG_REGS));
+	rz_egg_printf(egg, "  %s %s\n", atr ? "blx" : "bl", atr ? RZ_AX : str);
+}
+
+static void emit_load_ptr(RzEgg *egg, const char *dst) {
+	const char *offset = strchr(dst, ',');
+	if (!offset) {
+		emit_load_operand(egg, "r0", dst);
+		return;
+	}
+	char *base = rz_str_ndup(dst, offset - dst);
+	emit_add(egg, "r0", rz_str_get(base), atoi(offset + 1));
+	free(base);
+}
+
+// The result is in r0, which the parser uses.
+static void emit_load(RzEgg *egg, const char *dst, int sz) {
+	emit_load_operand(egg, RZ_AX, dst);
+	rz_egg_printf(egg, "  %s " RZ_AX ", [" RZ_AX "]\n  mov r0, " RZ_AX "\n", sz == 'b' ? "ldrb" : "ldr");
 }
 
 static void emit_arg(RzEgg *egg, int xs, int num, const char *str) {
-	EmitArmArg *emit_arm_data = egg->emit_context;
-	int d = atoi(str);
-	if (!attsyntax && (*str == '$')) {
-		str++;
-	}
-	if (num < 1 || num > (int)RZ_ARRAY_SIZE(emit_arm_data->lastargs)) {
-		return;
-	}
-	emit_arm_data->lastarg = num;
 	switch (xs) {
-	case 0:
-		if (strchr(str, ',')) {
-			// rz_egg_printf (egg, ".  str r0, [%s]\n", str);
-			strncpy(emit_arm_data->lastargs[num - 1], str, sizeof(emit_arm_data->lastargs[0]) - 1);
-			emit_arm_data->lastargs[num - 1][sizeof(emit_arm_data->lastargs[0]) - 1] = '\0';
-		} else {
-			if (!atoi(str)) {
-				eprintf("WARNING: probably a bug?\n");
-			}
-			rz_egg_printf(egg, "  mov r0, %s\n", str);
-			snprintf(emit_arm_data->lastargs[num - 1], sizeof(emit_arm_data->lastargs[0]), "sp, %d", 8 + (num * 4));
-			rz_egg_printf(egg, "  str r0, [%s]\n", emit_arm_data->lastargs[num - 1]);
-		}
-		break;
 	case '*':
-		rz_egg_printf(egg, "  push {%s}\n", str);
+		emit_load(egg, str, egg->lang.varsize);
 		break;
 	case '&':
-		if (d) {
-			rz_egg_printf(egg, "  add " RZ_BP ", %d\n", d);
-		}
-		rz_egg_printf(egg, "  push {" RZ_BP "}\n");
-		if (d) {
-			rz_egg_printf(egg, "  sub " RZ_BP ", %d\n", d);
-		}
+		emit_load_ptr(egg, str);
+		break;
+	default:
+		emit_load_operand(egg, "r0", str);
 		break;
 	}
+	rz_egg_printf(egg, "  push {r0}\n");
 }
 
 static void emit_get_result(RzEgg *egg, const char *ocn) {
-	rz_egg_printf(egg, "  mov %s, r0\n", ocn);
+	rz_egg_printf(egg, is_memory(ocn) ? "  str r0, [%s]\n" : "  mov %s, r0\n", ocn);
 }
 
 static void emit_restore_stack(RzEgg *egg, int size) {
-	// XXX: must die.. or add emit_store_stack. not needed by ARM
-	// rz_egg_printf (egg, "  add sp, %d\n", size);
+	emit_add(egg, RZ_SP, RZ_SP, size);
 }
 
 static void emit_get_while_end(RzEgg *egg, char *str, const char *ctxpush, const char *label) {
-	snprintf(str, RZ_EGG_WHILE_END_SIZE, "  push {%s}\n  b %s\n", ctxpush, label);
+	char *load = load_operand(RZ_AX, rz_str_get(ctxpush));
+	snprintf(str, RZ_EGG_WHILE_END_SIZE, "%s  push {" RZ_AX "}\n  b %s\n", rz_str_get(load), label);
+	free(load);
 }
 
 static void emit_while_end(RzEgg *egg, const char *labelback) {
@@ -217,73 +250,77 @@ static void emit_while_end(RzEgg *egg, const char *labelback) {
 		labelback);
 }
 
+/**
+ * \brief Get the operand of a variable (type 0) or of an argument on the stack (1 without a frame, 2)
+ *
+ * They are relative to fp, because the arguments of calls change sp. fp is the address of the saved lr, which is
+ * below the arguments. The variables start at the lowest address of the frame.
+ */
 static void emit_get_var(RzEgg *egg, int type, char *out, int idx) {
+	const ut32 frame_size = (ut32)egg->lang.stackframe + (ut32)egg->lang.stackfixed;
+	ut32 offset = (ut32)idx - RZ_SZ; // the parser adds the size
 	switch (type) {
-	case 0: snprintf(out, 32, "sp, %d", (int)((ut32)idx - 1)); break; /* variable */
+	case 0:
+		offset -= SAVED_FP_SIZE + frame_size;
+		break;
 	case 1:
-		snprintf(out, 32, "r%d", idx);
-		break; /* registers */
-		// sp,$%d", idx); break; /* argument */ // XXX: MUST BE r0, r1, r2, ..
+		offset = SAVED_LR_SIZE; // always the first one
+		break;
 	case 2:
-		snprintf(out, 32, "fp, %d", idx);
-		break; /* frame argument */
+		offset -= egg->lang.stackfixed; // it is only for variables
+		break;
+	default:
+		return;
 	}
+	snprintf(out, 32, "fp, %d", (int)offset);
 }
 
 static void emit_trap(RzEgg *egg) {
 	rz_egg_printf(egg, "  udf 16\n");
 }
 
-static void emit_load_ptr(RzEgg *egg, const char *dst) {
-	rz_egg_printf(egg, "  ldr r0, [fp, %d]\n", atoi(dst));
-}
-
+/**
+ * \brief Emit the branch over a block, which is taken if the condition is false
+ */
 static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, const char *dst) {
-	char *p, str[64];
-	char *arg = NULL;
-	char *op = "beq";
-	/* NOTE that jb/ja are inverted to fit cmp opcode */
+	char str[64];
+	char *arg = "0";
+	const char *op = n ? "bne" : "beq";
 	if (b) {
-		*b = '\0';
-		op = e ? "bge" : "bgt";
+		op = e ? "bgt" : "bge";
 		arg = b + 1;
 	} else if (g) {
-		*g = '\0';
-		op = e ? "ble" : "blt";
+		op = e ? "blt" : "ble";
 		arg = g + 1;
+	} else if (e) {
+		op = n ? "beq" : "bne";
+		arg = e + 1;
 	}
-	if (!arg) {
-		if (e) {
-			arg = e + 1;
-			op = "bne";
-		} else {
-			arg = "0";
-			op = n ? "bne" : "beq";
-		}
-	}
-
 	if (*arg == '=') {
 		arg++; /* for <=, >=, ... */
 	}
-	p = rz_egg_lang_mkvar(egg, str, arg, 0);
+	char *operand = rz_egg_lang_mkvar(egg, str, arg, 0);
 	rz_egg_printf(egg, "  pop " RZ_AX "\n"); /* TODO: add support for more than one arg get arg0 */
-	rz_egg_printf(egg, "  cmp %s, " RZ_AX "\n", p);
-	// if (context>0)
-	rz_egg_printf(egg, "  %s %s\n", op, dst);
-	free(p);
+	emit_load_operand(egg, "r0", rz_str_get(operand));
+	rz_egg_printf(egg, "  cmp " RZ_AX ", r0\n  %s %s\n", op, dst);
+	free(operand);
 }
 
-static void emit_load(RzEgg *egg, const char *dst, int sz) {
-	rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", dst);
-	if (sz == 'b') {
-		rz_egg_printf(egg, "  ldrb " RZ_AX ", [" RZ_AX "]\n");
-	} else {
-		rz_egg_printf(egg, "  ldr " RZ_AX ", [" RZ_AX "]\n");
-	}
-}
+// Register operands of `sdiv`, the assembler does not know the instruction.
+#define SDIV(rd, rn, rm) (0xe710f010 | (rd) << 16 | (rm) << 8 | (rn))
 
 static void emit_mathop(RzEgg *egg, int ch, int vs, int type, const char *eq, const char *p) {
-	char *op;
+	if (!eq) {
+		eq = RZ_AX;
+	}
+	if (!p) {
+		p = RZ_AX;
+	}
+	if (type == '*') {
+		rz_egg_printf(egg, "  ldr " RZ_AX ", [%s]\n", eq);
+		eq = RZ_AX;
+	}
+	const char *op;
 	switch (ch) {
 	case '^': op = "eor"; break;
 	case '&': op = "and"; break;
@@ -291,21 +328,30 @@ static void emit_mathop(RzEgg *egg, int ch, int vs, int type, const char *eq, co
 	case '-': op = "sub"; break;
 	case '+': op = "add"; break;
 	case '*': op = "mul"; break;
-	case '/': op = "div"; break;
-	default: op = "mov"; break;
+	case '/': op = "sdiv"; break;
+	default:
+		if (is_memory(p)) {
+			if (is_memory(eq) || is_number(eq)) {
+				emit_load_operand(egg, RZ_AX, eq);
+				eq = RZ_AX;
+			}
+			rz_egg_printf(egg, "  str %s, [%s]\n", eq, p);
+		} else {
+			emit_load_operand(egg, p, eq);
+		}
+		return;
 	}
-	if (!eq) {
+	if (ch == '*' || ch == '/' || is_memory(eq) ||
+		(is_number(eq) && !is_immediate((ut32)strtoll(eq, NULL, 0)))) {
+		emit_load_operand(egg, RZ_AX, eq);
 		eq = RZ_AX;
 	}
-	if (!p) {
-		p = RZ_AX;
+	if (ch == '/') {
+		const ut32 reg = atoi(p + 1);
+		rz_egg_printf(egg, "# sdiv %s, %s, " RZ_AX "\n  .int32 0x%x\n", p, p, SDIV(reg, reg, 7));
+		return;
 	}
-
-	if (type == '*') {
-		rz_egg_printf(egg, "  %s %s, [%s]\n", op, p, eq);
-	} else {
-		rz_egg_printf(egg, "  %s %s, %s\n", op, p, eq);
-	}
+	rz_egg_printf(egg, "  %s %s, %s\n", op, p, eq);
 }
 
 static const char *emit_regs(RzEgg *egg, int idx) {
@@ -318,9 +364,7 @@ RzEggEmit EMIT_NAME = {
 	.size = RZ_SZ,
 	.jmp = emit_jmp,
 	.call = emit_call,
-	.init = emit_init,
 	.begin = emit_begin,
-	.fini = emit_fini,
 	.equ = emit_equ,
 	.regs = emit_regs,
 	// .sc = emit_sc,

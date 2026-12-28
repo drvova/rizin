@@ -118,7 +118,12 @@ rz_core_print_bytes_with_inst :: proc "c" (core: ^Core, bytes: [^]u8, addr: u64,
 	}
 	output := util.rz_strbuf_new(nil)
 	util.rz_strbuf_appendf(output, "sub_0x%08llx:\n", addr)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for offset := c.int(0); offset < length; {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		op: arch.Asm_Op
 		defer arch.rz_asm_op_fini(&op)
 		arch.rz_asm_set_pc(core.rasm, addr + u64(offset))

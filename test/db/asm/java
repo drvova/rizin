@@ -253,3 +253,16 @@ ad "iinc 255 -128" 84ff80
 a "iinc 2 254" 8402fe
 a "invokeinterface 511 0" b901ff0000
 a "iinc 2 -0x2" 8402fe
+ad "wide iload 300" c415012c
+ad "wide lload 256" c4160100
+ad "wide fload 65535" c417ffff
+ad "wide dload 5" c4180005
+ad "wide aload 300" c419012c
+ad "wide istore 300" c436012c
+ad "wide lstore 300" c437012c
+ad "wide fstore 300" c438012c
+ad "wide dstore 300" c439012c
+ad "wide astore 300" c43a012c
+ad "wide iinc 300 1000" c484012c03e8
+ad "wide iinc 1 -1000" c4840001fc18
+ad "wide ret 300" c4a9012c

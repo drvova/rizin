@@ -267,7 +267,8 @@ print_json :: proc "contextless" (function: ^Analysis_Function, shows_storage: b
 		util.pj_o(j)
 		name := types.rz_type_func_args_name(typedb, function.name, i)
 		type := types.rz_type_func_args_type(typedb, function.name, i)
-		type_text := types.rz_type_as_string(typedb, type)
+		// A function type can have arguments of unknown type
+		type_text := types.rz_type_as_string(typedb, type) if type != nil else nil
 		util.pj_ks(j, "name", name)
 		util.pj_ks(j, "type", type_text)
 		util.free(rawptr(type_text))

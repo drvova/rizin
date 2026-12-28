@@ -871,7 +871,24 @@ static bool fill_gadget_info_from_events(RzCore *core, RzGadgetInfo *gadget_info
 	return true;
 }
 
-static bool analyze_gadget(RzCore *core, const RzCoreAsmHit *hit, RzGadgetInfo *gadget_info) {
+/**
+ * \brief Let the VM write into \p overlay instead of the IO, whose cache belongs to the user.
+ * \param overlay Created if it is NULL. The instructions of a gadget share it to see the writes of the previous ones.
+ */
+static bool use_memory_overlay(RzAnalysisILVM *il_vm, RzBuffer **overlay) {
+	const RzAnalysisILMem *mem = rz_vector_index_ptr(&il_vm->ctx->memory, 0);
+	if (!*overlay) {
+		*overlay = rz_buf_new_sparse_overlay(mem->base_buf, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	}
+	RzILMem *il_mem = *overlay ? rz_il_mem_new_borrowed(*overlay, mem->key_size) : NULL;
+	if (!il_mem) {
+		return false;
+	}
+	rz_il_vm_add_mem(il_vm->vm, 0, il_mem);
+	return true;
+}
+
+static bool analyze_gadget(RzCore *core, const RzCoreAsmHit *hit, RzGadgetInfo *gadget_info, RzBuffer **overlay) {
 	rz_return_val_if_fail(core && core->analysis, false);
 	int ret = true;
 
@@ -882,12 +899,11 @@ static bool analyze_gadget(RzCore *core, const RzCoreAsmHit *hit, RzGadgetInfo *
 	rz_core_seek(core, hit->addr, true);
 	rz_core_analysis_il_reinit(core);
 	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
-	if (!il_vm) {
+	if (!il_vm || !use_memory_overlay(il_vm, overlay)) {
 		ret = false;
 		goto cleanup;
 	}
 
-	rz_config_set(core->config, "io.cache", "true");
 	rz_core_il_step(core, 1);
 
 	RzILVM *vm = il_vm->vm;
@@ -1685,13 +1701,15 @@ static RzGadgetInfo *perform_gadget_analysis(const RzGadgetType type, RzCore *co
 		return NULL;
 	}
 	ut32 gadget_size = 0;
+	RzBuffer *overlay = NULL;
 	rz_pvector_foreach (hitlist, iter) {
 		hit = *iter;
-		if (!analyze_gadget(core, hit, gadget_info)) {
+		if (!analyze_gadget(core, hit, gadget_info, &overlay)) {
 			RZ_LOG_WARN("Failed to analyze gadget at 0x%" PFMT64x "\n", hit->addr);
 		}
 		gadget_size += hit->len;
 	}
+	rz_buf_free(overlay);
 	gadget_info->size = gadget_size;
 	ht_up_insert(ht_gadget_semantics, addr_start, gadget_info);
 	return gadget_info;
@@ -2289,6 +2307,9 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 		rz_cmd_state_output_array_start(context->state);
 	}
 	rz_interrupt_break_push(core->intr, NULL, NULL);
+	// The analysis of the gadgets executes them with the registers of the user
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	rz_reg_arena_push(reg);
 	if (context->max_count == 0) {
 		context->max_count = -1;
 	}
@@ -2346,6 +2367,7 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 	rz_list_free(boundaries);
 
 cleanup:
+	rz_reg_arena_pop(reg);
 	ht_su_free(context->unique_hitlists);
 	if (rz_interrupt_is_breaked(core->intr)) {
 		eprintf("\n");

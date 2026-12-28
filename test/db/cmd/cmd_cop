@@ -892,14 +892,14 @@ Stack change: 0x1
 Changed registers: esp eax 
 Register dependencies:
 Var Read: eax
-Memory Write: edx Initial Value: 0xa5ffffff New Value: 0x80483a5
+Memory Write: edx Initial Value: 0xffffffff New Value: 0x80483a5
 
 Gadget 0x8048460
 Stack change: 0x1
 Changed registers: esp eax 
 Register dependencies:
 Var Read: eax
-Memory Write: eax Initial Value: 0xff080484 New Value: 0xffffffff
+Memory Write: eax Initial Value: 0xffffffff New Value: 0xffffffff
 Memory Read: edi Value: 0xffffff10
 Memory Read: ebx Value: 0xffffff10
 
@@ -919,7 +919,7 @@ Stack change: 0x1
 Changed registers: esp eax 
 Register dependencies:
 Var Read: eax
-Memory Write: eax Initial Value: 0x4080484 New Value: 0x95a40804
+Memory Write: eax Initial Value: 0xffffffff New Value: 0xffffff34
 Memory Read: edi Value: 0xffffff10
 Memory Read: ebx Value: 0xffffff10
 
@@ -928,8 +928,8 @@ Stack change: 0x1
 Changed registers: eax esp 
 Register dependencies:
 Var Read: eax
-Var write: eax Initial value: 0x95a40804 New Value: 0x95a40804
-Var write: eax Initial value: 0x95a40804 New Value: 0x95a40804
+Var write: eax Initial value: 0xffffff34 New Value: 0xffffff04
+Var write: eax Initial value: 0xffffff34 New Value: 0xffffff04
 Memory Read: edi Value: 0xffffff10
 Memory Read: ebx Value: 0xffffff10
 
@@ -1111,23 +1111,23 @@ Register dependencies:
 Var Read: v1
 Var Read: s2
 Memory Read: v1 Value: 0x0
-Memory Write: v0 Initial Value: 0x0 New Value: 0x0
-Memory Write: s0 Initial Value: 0x0 New Value: 0x0
+Memory Write: v0 Initial Value: 0xffffffff New Value: 0x0
+Memory Write: s0 Initial Value: 0xffffffff New Value: 0x0
 
 Gadget 0x4009ec
 Stack change: 0x0
 Changed registers: t9 ra 
 Register dependencies:
 Memory Read: v1 Value: 0x0
-Memory Write: v0 Initial Value: 0x0 New Value: 0x0
-Memory Write: s0 Initial Value: 0x0 New Value: 0x0
+Memory Write: v0 Initial Value: 0xffffffff New Value: 0x0
+Memory Write: s0 Initial Value: 0xffffffff New Value: 0x0
 
 Gadget 0x4009f0
 Stack change: 0x0
 Changed registers: ra 
 Register dependencies:
-Memory Write: v0 Initial Value: 0x0 New Value: 0x0
-Memory Write: s0 Initial Value: 0x0 New Value: 0x0
+Memory Write: v0 Initial Value: 0xffffffff New Value: 0x0
+Memory Write: s0 Initial Value: 0xffffffff New Value: 0x0
 
 Gadget 0x403aa8
 Stack change: 0x0

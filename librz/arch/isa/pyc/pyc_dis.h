@@ -14,6 +14,7 @@
 
 #include "../../../bin/format/pyc/marshal.h"
 
-int rz_pyc_disasm(RzAsmOp *op, const ut8 *buf, int len, RzList /*<py_code_objects *>*/ *cobjs, ut64 pc, pyc_opcodes *opcodes);
+ut32 rz_pyc_extended_arg(const RzBin *bin, const pyc_code_object *cobj, ut64 pc, const pyc_opcodes *ops);
+int rz_pyc_disasm(RzAsmOp *op, const ut8 *buf, int len, const RzBin *bin, RzList /*<py_code_objects *>*/ *cobjs, ut64 pc, pyc_opcodes *opcodes);
 
 #endif

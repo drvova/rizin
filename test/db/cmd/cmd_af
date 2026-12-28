@@ -883,3 +883,99 @@ EXPECT=<<EOF
 68 / 68 (100.00%) bytes assigned to a function
 EOF
 RUN
+
+NAME=af follows the calls of a function which ends with a jump to a register
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx e80b000000ffe0 @ 0
+wx 5589e5b801000000c9c3 @ 0x10
+af @ 0
+afl
+axt @ 0x10
+EOF
+EXPECT=<<EOF
+0x00000000    1 7            fcn.00000000
+0x00000010    1 10           fcn.00000010
+fcn.00000000 0x0 [CALL] call 0x10
+EOF
+RUN
+
+NAME=af with the name of another function
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3 @ 0x10
+wx c3 @ 0x20
+f sym.b @ 0x20
+af @ 0x10
+afn sym.b @ 0x10
+af @ 0x20
+afl
+fl~sym
+EOF
+EXPECT=<<EOF
+0x00000010    1 1            sym.b
+0x00000020    1 1            sym.b_20
+0x00000010 1 sym.b
+0x00000020 1 sym.b_20
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=af with skipped nops before another function
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 90c3 @ 0
+af+ foo @ 1
+af @ 0
+afl
+afi @ 1~offset
+abl
+EOF
+EXPECT=<<EOF
+0x00000001    0 0            foo
+EOF
+RUN
+
+NAME=afsj of an import with an argument of unknown type
+FILE=bins/elf/analysis/hello-arm32
+CMDS=<<EOF
+aa
+afsj @ sym.imp.puts
+EOF
+EXPECT=<<EOF
+{"name":"sym.imp.puts","noreturn":false,"ret":"void","cc":"arm32","args":[{"name":"","type":"","cc":"r0"}]}
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=af keeps a nop at the address of a symbol
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 90ffe0 @ 0
+wx 90c3 @ 0x10
+wx 90c3 @ 0x20
+f sym.imp.stub @ 0
+f sym.function @ 0x10
+af @ 0
+af @ 0x10
+af @ 0x20
+afl
+fl
+EOF
+EXPECT=<<EOF
+0x00000000    1 3            sym.imp.stub
+0x00000010    1 2            sym.function
+0x00000021    1 1            fcn.00000021
+0x00000000 3 sym.imp.stub
+0x00000010 2 sym.function
+0x00000021 1 fcn.00000021
+EOF
+RUN

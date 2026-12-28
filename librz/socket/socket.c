@@ -369,6 +369,9 @@ RZ_API bool rz_socket_spawn(RzSocket *s, const char *cmd, unsigned int timeout) 
  * \param proto One of the RZ_SOCKET_PROTO_* values
  * \param timeout Seconds to wait for each address of the host, or 0 to wait without a limit
  * \return false on failure. The caller has to free \p s in any case.
+ *
+ * The system chooses the local port. Only for RZ_SOCKET_PROTO_UDP, \p s->port selects one if it is
+ * not 0, for a peer which sends to a fixed port.
  */
 RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, int proto, unsigned int timeout) {
 	rz_return_val_if_fail(s, false);
@@ -397,7 +400,9 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 		}
 #endif
 	} else {
-		hints.ai_family = AF_UNSPEC; /* Allow IPv4 or IPv6 */
+		// Allow IPv4 or IPv6. A connection with UDP succeeds without a peer, so the first address
+		// is taken, and rz_socket_listen() only knows IPv4.
+		hints.ai_family = proto == RZ_SOCKET_PROTO_UDP ? AF_INET : AF_UNSPEC;
 		hints.ai_protocol = proto;
 		int gai = getaddrinfo(host, port, &hints, &res);
 		if (gai != 0) {
@@ -425,13 +430,8 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 				memset(&s->sa, 0, sizeof(s->sa));
 				s->sa.sin_family = AF_INET;
 				s->sa.sin_addr.s_addr = htonl(s->local ? INADDR_LOOPBACK : INADDR_ANY);
-				s->port = rz_socket_port_by_name(port);
-				if (s->port < 1) {
-					rz_socket_close(s);
-					continue;
-				}
 				s->sa.sin_port = htons(s->port);
-				if (bind(s->fd, (struct sockaddr *)&s->sa, sizeof(s->sa)) < 0) {
+				if (s->port && bind(s->fd, (struct sockaddr *)&s->sa, sizeof(s->sa)) < 0) {
 					rz_sys_perror("bind");
 					rz_socket_close(s);
 					continue;

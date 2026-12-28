@@ -164,7 +164,12 @@ add_disassembly :: proc "contextless" (
 		return 0
 	}
 	is_pseudo := config.rz_config_get_i(core.config, "asm.pseudo") != 0
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for item := util.rz_iterator_next(&iterator); item != nil; item = util.rz_iterator_next(&iterator) {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		add_operation(core, pj, (^Decoded_Bytes)(item), has_il, is_pseudo)
 	}
 	return 1

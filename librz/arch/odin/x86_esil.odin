@@ -1427,6 +1427,21 @@ write_assignment :: proc "contextless" (writer: ^Writer, operation: cstring = ""
 	util.rz_strbuf_setf(writer.output, "%s,%s", source, operand_text(writer, 0, .Store, operation))
 }
 
+// The vector register is read as one of its halves of 64 bits.
+@(private = "file")
+write_byte_extraction :: proc "contextless" (writer: ^Writer) {
+	// The bits above the lowest 4 of the index are ignored.
+	index := u32(writer.operands[2].imm.value.u & 15)
+	util.rz_strbuf_setf(
+		writer.output,
+		"%u,%s%s,>>,0xff,&,%s",
+		index % 8 * 8,
+		zydis.ZydisRegisterGetString(writer.operands[1].reg.value),
+		cstring("l") if index < 8 else cstring("h"),
+		operand_text(writer, 0, .Store),
+	)
+}
+
 // The ESIL of the instructions without operands
 @(private = "file")
 fixed_text :: proc "contextless" (mnemonic: zydis.ZydisMnemonic) -> cstring {
@@ -1460,8 +1475,6 @@ fixed_text :: proc "contextless" (mnemonic: zydis.ZydisMnemonic) -> cstring {
 		return "3,$"
 	case zydis.ZYDIS_MNEMONIC_INTO:
 		return "of,?{,4,$,}"
-	case zydis.ZYDIS_MNEMONIC_PEXTRB:
-		return "TODO"
 	case zydis.ZYDIS_MNEMONIC_SALC:
 		return "cf,0,-,al,="
 	case zydis.ZYDIS_MNEMONIC_STC:
@@ -1523,6 +1536,8 @@ write_instruction :: proc "contextless" (writer: ^Writer, counter: cstring) {
 		write_move(writer)
 	case zydis.ZYDIS_MNEMONIC_MOVD:
 		write_vector_move(writer)
+	case zydis.ZYDIS_MNEMONIC_PEXTRB:
+		write_byte_extraction(writer)
 	case zydis.ZYDIS_MNEMONIC_MOVBE:
 		write_swapping_move(writer)
 	case zydis.ZYDIS_MNEMONIC_ROL,

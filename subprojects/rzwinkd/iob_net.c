@@ -118,7 +118,12 @@ static void *iob_net_open(const char *path) {
 	}
 
 	RzSocket *sock = rz_socket_new(0);
-	if (!rz_socket_connect_udp(sock, host, port, 1)) {
+	if (sock) {
+		// The target sends to the port of its configuration
+		sock->port = rz_socket_port_by_name(port);
+	}
+	if (!sock || !rz_socket_connect_udp(sock, host, port, 1)) {
+		rz_socket_free(sock);
 		free(host);
 		free(obj);
 		return NULL;

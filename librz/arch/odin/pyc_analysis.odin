@@ -74,6 +74,7 @@ pyc_analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, da
 		if op.size == 3 {
 			argument |= u32(data[2]) << 8
 		}
+		argument |= pyc_extended_argument(state, analysis.binb.bin, code, address, analysis.bits)
 	}
 	instruction := &state.instructions[data[0]]
 	if instruction.operation == .Unknown {

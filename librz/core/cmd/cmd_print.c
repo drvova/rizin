@@ -273,12 +273,38 @@ static const ut32 colormap[256] = {
 	0xffffff,
 };
 
+/// The number in the argument \p i, or \p fallback without it. Limited to ST32_MAX in both directions.
+static int clamped_argument(RzCore *core, int argc, const char **argv, int i, st64 fallback) {
+	const st64 n = argc > i ? (st64)rz_num_math(core->num, argv[i]) : fallback;
+	return (int)RZ_MAX(RZ_MIN(n, ST32_MAX), -ST32_MAX);
+}
+
+/// The number of bytes in the first argument, or the block size. A negative one means the bytes before the seek.
+static int signed_length(RzCore *core, int argc, const char **argv) {
+	return clamped_argument(core, argc, argv, 1, core->blocksize);
+}
+
+/// Get the number of \p unit which are disassembled from \p arg, negative ones are before the seek.
+/// Reports 0 and numbers with more than \p limit, and returns 0 for them.
+static int disassembly_count(RzCore *core, const char *arg, ut32 limit, const char *unit) {
+	const st64 count = (st64)rz_num_math(core->num, arg);
+	if (!count) {
+		RZ_LOG_ERROR("The argument cannot be zero\n");
+		return 0;
+	}
+	if (count > (st64)limit || count < -(st64)limit) {
+		RZ_LOG_ERROR("core: cannot disassemble more than %" PFMT32u " %s\n", limit, unit);
+		return 0;
+	}
+	return (int)count;
+}
+
 /**
- * \brief Copies \p len bytes from \p addr, those at the seek from the block as far as it holds them
+ * \brief Copies \p len bytes from \p addr, with \p use_block those at the seek from the block if it holds them
  */
-static RZ_OWN ut8 *bytes_at(RzCore *core, ut64 addr, st64 len) {
-	if (len < 1 || len > core->blocksize_max) {
-		RZ_LOG_ERROR("core: the length %" PFMT64d " is not between 1 and %" PFMT32u "\n", len, core->blocksize_max);
+static RZ_OWN ut8 *copy_bytes(RzCore *core, ut64 addr, st64 len, bool use_block) {
+	if (len < 1 || len > rz_core_print_length_max(core)) {
+		RZ_LOG_ERROR("core: the length %" PFMT64d " is not between 1 and %" PFMT32u "\n", len, rz_core_print_length_max(core));
 		return NULL;
 	}
 	ut8 *bytes = malloc(len);
@@ -286,12 +312,16 @@ static RZ_OWN ut8 *bytes_at(RzCore *core, ut64 addr, st64 len) {
 		RZ_LOG_ERROR("core: cannot allocate %" PFMT64d " byte(s)\n", len);
 		return NULL;
 	}
-	if (addr == core->offset && len <= core->blocksize) {
+	if (use_block && addr == core->offset && len <= core->blocksize) {
 		memcpy(bytes, core->block, len);
 	} else {
 		rz_io_read_at_mapped(core->io, addr, bytes, len);
 	}
 	return bytes;
+}
+
+static RZ_OWN ut8 *bytes_at(RzCore *core, ut64 addr, st64 len) {
+	return copy_bytes(core, addr, len, true);
 }
 
 static RZ_OWN ut8 *bytes_at_seek(RzCore *core, st64 len) {
@@ -327,7 +357,8 @@ static void colordump(RzCore *core, const ut8 *block, int len) {
 	if (cols < 1 || cols > 0xfffff) {
 		cols = 32;
 	}
-	for (i = 0; i < len; i += cols) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i += cols) {
 		if (show_section) {
 			char *name = get_section_name(core, core->offset + i);
 			rz_cons_printf(core->cons, "%20s ", name ? name : "");
@@ -406,6 +437,7 @@ static void colordump(RzCore *core, const ut8 *block, int len) {
 		}
 		rz_cons_newline(core->cons);
 	}
+	rz_interrupt_break_pop(core->intr);
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_timestamp_unix_handler(RzCore *core, int argc, const char **argv) {
@@ -581,7 +613,8 @@ static void annotated_hexdump(RzCore *core, int len) {
 	rz_cons_newline(core->cons);
 
 	// hexdump
-	for (i = 0; i < rows; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = 0; i < rows && !rz_interrupt_is_breaked(core->intr); i++) {
 		rz_strbuf_set(bytes, "");
 		rz_strbuf_set(chars, "");
 		hascolor = false;
@@ -822,6 +855,7 @@ static void annotated_hexdump(RzCore *core, int len) {
 		rz_cons_newline(core->cons);
 		addr += nb_cols;
 	}
+	rz_interrupt_break_pop(core->intr);
 
 beach:
 	if (note) {
@@ -1243,40 +1277,12 @@ static ut64 recursive_print_start(RzCore *core, RzAnalysisFunction *f) {
 	return core->offset;
 }
 
-static int gpr_arena_size(RzReg *reg) {
-	RzRegSet *regset = rz_reg_regset_get(reg, RZ_REG_TYPE_GPR);
-	return regset && regset->arena ? regset->arena->size : 0;
-}
-
-/**
- * \brief Restores the registers of rz_reg_arena_peek(), which returned \p size bytes.
- *
- * The print commands select the architecture of the code. If its register profile
- * has another size, the values are dropped.
- */
-static void restore_arena(RzReg *reg, RZ_NULLABLE const ut8 *arena, int size) {
-	if (arena && gpr_arena_size(reg) == size) {
-		rz_reg_arena_poke(reg, arena);
-	}
-}
-
 static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, bool emu, ut64 saved_gp, const ut8 *saved_arena, int arena_size, char p_type) {
 	bool show_flags = rz_config_get_i(core->config, "asm.flags");
 	const bool orig_bb_middle = rz_config_get_b(core->config, "asm.bb.middle");
-	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	rz_analysis_set_gp(core->analysis, saved_gp);
 	if (emu) {
-		if (b->parent_reg_arena) {
-			ut64 gp;
-			rz_reg_arena_poke(rreg, b->parent_reg_arena);
-			RZ_FREE(b->parent_reg_arena);
-			gp = rz_reg_getv(rreg, "gp");
-			if (gp) {
-				rz_analysis_set_gp(core->analysis, gp);
-			}
-		} else {
-			restore_arena(rreg, saved_arena, arena_size);
-		}
+		restore_block_registers(core->analysis, b, saved_arena, arena_size);
 	}
 	rz_config_set_b(core->config, "asm.bb.middle", false);
 	p_type == 'D'
@@ -1287,11 +1293,8 @@ static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, boo
 	if (b->jump != UT64_MAX) {
 		if (b->jump > b->addr) {
 			RzAnalysisBlock *jumpbb = rz_analysis_get_block_at(b->analysis, b->jump);
-			if (jumpbb && rz_list_contains(jumpbb->fcns, fcn)) {
-				ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis);
-				if (emu && last_disasm_reg && !jumpbb->parent_reg_arena) {
-					jumpbb->parent_reg_arena = rz_reg_arena_dup(rreg, last_disasm_reg);
-				}
+			if (emu && jumpbb && rz_list_contains(jumpbb->fcns, fcn)) {
+				pass_registers_to_block(core->analysis, jumpbb);
 			}
 		}
 		if (p_type == 'D' && show_flags) {
@@ -1301,11 +1304,8 @@ static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, boo
 	if (b->fail != UT64_MAX) {
 		if (b->fail > b->addr) {
 			RzAnalysisBlock *failbb = rz_analysis_get_block_at(b->analysis, b->fail);
-			if (failbb && rz_list_contains(failbb->fcns, fcn)) {
-				ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis);
-				if (emu && last_disasm_reg && !failbb->parent_reg_arena) {
-					failbb->parent_reg_arena = rz_reg_arena_dup(rreg, last_disasm_reg);
-				}
+			if (emu && failbb && rz_list_contains(failbb->fcns, fcn)) {
+				pass_registers_to_block(core->analysis, failbb);
 			}
 		}
 		if (p_type == 'D' && show_flags) {
@@ -1489,8 +1489,8 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 		if (emu) {
 			saved_arena = rz_reg_arena_peek(rreg);
 			// Values of code which was printed before belong to another profile
-			free(rz_analysis_get_last_disasm_reg(core->analysis));
-			rz_analysis_set_last_disasm_reg(core->analysis, NULL);
+			free(rz_analysis_get_last_disasm_reg(core->analysis, NULL));
+			rz_analysis_set_last_disasm_reg(core->analysis, NULL, 0);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
 
@@ -1504,7 +1504,7 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 		core->cons->null = orig_null;
 		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
-			restore_arena(rreg, saved_arena, arena_size);
+			restore_gpr_arena(rreg, saved_arena, arena_size);
 			free(saved_arena);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", asm_lines);
@@ -1623,12 +1623,13 @@ static bool cmd_pxr(RzCore *core, ut64 at, int len, RzCmdStateOutput *state, int
 	bool be = rz_asm_is_big_endian_set(core->rasm);
 	int bitsize = wordsize * 8;
 	RzOutputMode mode = state->mode;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	if (mode == RZ_OUTPUT_MODE_TABLE) {
 		RzTable *t = state->d.t;
 		rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_NUMBER, "addr");
 		rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_NUMBER, "value");
 		rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "refs");
-		for (ut64 i = 0; i + wordsize <= len; i += wordsize) {
+		for (ut64 i = 0; i + wordsize <= len && !rz_interrupt_is_breaked(core->intr); i += wordsize) {
 			ut64 addr = at + i;
 			ut64 val = rz_read_ble(buf + i, be, bitsize);
 			char *refs = __refs(core, val);
@@ -1640,7 +1641,7 @@ static bool cmd_pxr(RzCore *core, ut64 at, int len, RzCmdStateOutput *state, int
 		PJ *pj = state->d.pj;
 		const int hex_depth = (int)rz_config_get_i(core->config, "hex.depth");
 		pj_a(pj);
-		for (ut64 i = 0; i + wordsize <= len; i += wordsize) {
+		for (ut64 i = 0; i + wordsize <= len && !rz_interrupt_is_breaked(core->intr); i += wordsize) {
 			ut64 addr = at + i;
 			ut64 val = rz_read_ble(buf + i, be, bitsize);
 			pj_o(pj);
@@ -1660,7 +1661,7 @@ static bool cmd_pxr(RzCore *core, ut64 at, int len, RzCmdStateOutput *state, int
 		}
 		pj_end(pj);
 	} else if (mode == RZ_OUTPUT_MODE_QUIET) {
-		for (ut64 i = 0; i + wordsize <= len; i += wordsize) {
+		for (ut64 i = 0; i + wordsize <= len && !rz_interrupt_is_breaked(core->intr); i += wordsize) {
 			ut64 val = rz_read_ble(buf + i, be, bitsize);
 			char *refs = __refs(core, val);
 			rz_strbuf_appendf(sb, "%s\n", rz_str_get(refs));
@@ -1672,10 +1673,12 @@ static bool cmd_pxr(RzCore *core, ut64 at, int len, RzCmdStateOutput *state, int
 		free(hexdump_str);
 	} else {
 		rz_warn_if_reached();
+		rz_interrupt_break_pop(core->intr);
 		rz_strbuf_free(sb);
 		free(buf);
 		return false;
 	}
+	rz_interrupt_break_pop(core->intr);
 	if (mode == RZ_OUTPUT_MODE_STANDARD || mode == RZ_OUTPUT_MODE_QUIET) {
 		char *res = rz_strbuf_drain(sb);
 		rz_cons_print(core->cons, res);
@@ -1723,8 +1726,9 @@ static void core_print_2bpp_row(RzCons *cons, const ut8 *buf, bool useColor) {
 
 static void core_print_2bpp_tiles(RzCore *core, const ut8 *buf, ut32 tiles) {
 	bool useColor = rz_config_get_i(core->config, "scr.color") > 0;
-	for (ut32 i = 0; i < 8; i++) {
-		for (ut32 r = 0; r < tiles; r++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < 8 && !rz_interrupt_is_breaked(core->intr); i++) {
+		for (ut32 r = 0; r < tiles && !rz_interrupt_is_breaked(core->intr); r++) {
 			core_print_2bpp_row(core->cons, buf + 2 * i + r * 16, useColor);
 		}
 		if (useColor) {
@@ -1733,6 +1737,7 @@ static void core_print_2bpp_tiles(RzCore *core, const ut8 *buf, ut32 tiles) {
 			rz_cons_printf(core->cons, "\n");
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 }
 
 static void core_print_raw_buffer(RzStrStringifyOpt *opt, RzCons *cons) {
@@ -1964,7 +1969,7 @@ RZ_IPI RzCmdStatus rz_print_string_wrap_width_handler(RzCore *core, int argc, co
 	int colwidth = rz_config_get_i(core->config, "hex.cols") * 2;
 	int width = (colwidth == 32) ? w : colwidth; // w;
 
-	st64 len = RZ_MIN((st64)h * w / 3, core->blocksize_max);
+	st64 len = RZ_MIN((st64)h * w / 3, rz_core_print_length_max(core));
 	if (!len) {
 		return RZ_CMD_STATUS_OK;
 	}
@@ -2054,9 +2059,8 @@ RZ_IPI RzCmdStatus rz_print_instructions_handler(RzCore *core, int argc, const c
 		RZ_LOG_ERROR("Invalid arguments\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	ut64 len = rz_num_math(core->num, argv[1]);
-	if (len == 0) {
-		RZ_LOG_ERROR("The argument cannot be zero\n");
+	const int len = disassembly_count(core, argv[1], rz_core_print_length_max(core), "bytes");
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_core_print_disasm_instructions(core, len, 0);
@@ -2236,8 +2240,8 @@ RZ_IPI RzCmdStatus rz_print_utf32be_handler(RzCore *core, int argc, const char *
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_annotated_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
-	if (len % 16) {
+	int len = signed_length(core, argc, argv);
+	if (len % 16 && len < ST32_MAX - 16) {
 		len += 16 - (len % 16);
 	}
 	annotated_hexdump(core, len);
@@ -2245,7 +2249,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_annotated_handler(RzCore *core, int argc, co
 }
 
 RZ_IPI RzCmdStatus rz_print_op_analysis_color_map_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	return bool2status(cmd_print_pxA(core, len, state->mode));
 }
 
@@ -2256,7 +2260,7 @@ void print_cursor(RzPrint *p, int cur, int len, int set) {
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_bits_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	if (!len) {
 		return RZ_CMD_STATUS_OK;
 	}
@@ -2267,7 +2271,11 @@ RZ_IPI RzCmdStatus rz_print_hexdump_bits_handler(RzCore *core, int argc, const c
 	}
 
 	char buf[32];
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (int i = 0, c = 0; i < len; i++, c++) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		if (c == 0) {
 			ut64 ea = core->offset + i;
 			if (core->print->pava) {
@@ -2301,18 +2309,19 @@ RZ_IPI RzCmdStatus rz_print_hexdump_bits_handler(RzCore *core, int argc, const c
 			c = -1;
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 	free(block);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_comments_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	return bool2status(rz_core_print_hexdump_or_hexdiff(core, RZ_OUTPUT_MODE_STANDARD, core->offset, len, true));
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_signed_integer_common_handler(RzCore *core, int argc, const char **argv,
 	RzCmdStateOutput *state, ut8 n) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	return bool2status(rz_core_print_dump(core, state->mode, core->offset, n, len, RZ_CORE_PRINT_FORMAT_TYPE_INTEGER));
 }
 
@@ -2330,7 +2339,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_signed_integer8_handler(RzCore *core, int ar
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_emoji_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	if (!len) {
 		return RZ_CMD_STATUS_OK;
 	}
@@ -2408,7 +2417,8 @@ RZ_IPI RzCmdStatus rz_print_hexdump_emoji_handler(RzCore *core, int argc, const 
 	if (cols < 1) {
 		cols = 1;
 	}
-	for (int i = 0; i < len; i += cols) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (int i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i += cols) {
 		rz_print_addr(core->print, core->offset + i);
 		for (int j = i; j < i + cols; j += 1) {
 			if (j < len) {
@@ -2423,6 +2433,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_emoji_handler(RzCore *core, int argc, const 
 		}
 		rz_cons_newline(core->cons);
 	}
+	rz_interrupt_break_pop(core->intr);
 	free(block);
 	return RZ_CMD_STATUS_OK;
 }
@@ -2466,7 +2477,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_hexii_handler(RzCore *core, int argc, const 
 }
 
 RZ_IPI RzCmdStatus rz_print_hexword_references_common_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state, int wordsize) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	const char *query = argc > 2 ? argv[2] : NULL;
 	switch (wordsize) {
 	case 1:
@@ -2502,7 +2513,7 @@ RZ_IPI RzCmdStatus rz_print_hexword_references_8_handler(RzCore *core, int argc,
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_sparse_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	if (!len) {
 		return RZ_CMD_STATUS_OK;
 	}
@@ -2518,7 +2529,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_sparse_handler(RzCore *core, int argc, const
 }
 
 RZ_IPI RzCmdStatus rz_print_delta_pointer_table_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	if (!len) {
 		return RZ_CMD_STATUS_OK;
 	}
@@ -2536,7 +2547,7 @@ RZ_IPI RzCmdStatus rz_print_delta_pointer_table_handler(RzCore *core, int argc, 
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_hexless_bytes_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	if (!len) {
 		return RZ_CMD_STATUS_OK;
 	}
@@ -2552,7 +2563,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_hexless_bytes_handler(RzCore *core, int argc
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_hexless_words_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	if (!len) {
 		return RZ_CMD_STATUS_OK;
 	}
@@ -2577,12 +2588,12 @@ RZ_IPI RzCmdStatus rz_print_hexdump_hexpair_bytes_handler(RzCore *core, int argc
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	return bool2status(rz_core_print_hexdump_or_hexdiff(core, state->mode, core->offset, len, false));
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_n_lines_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	st64 size = (st64)core->print->cols * len;
 	if (size != (int)size) {
 		RZ_LOG_ERROR("core: too many lines\n");
@@ -2592,7 +2603,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_n_lines_handler(RzCore *core, int argc, cons
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_hex_common_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state, ut8 n) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	return bool2status(rz_core_print_dump(core, state->mode, core->offset, n, len, RZ_CORE_PRINT_FORMAT_TYPE_HEXADECIMAL));
 }
 
@@ -2607,7 +2618,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_hex8_handler(RzCore *core, int argc, const c
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_hexl_common_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state, ut8 n) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	bool hex_offset = rz_config_get_b(core->config, "hex.offset");
 	bool quiet = state->mode == RZ_OUTPUT_MODE_QUIET || state->mode == RZ_OUTPUT_MODE_QUIETEST;
 	return bool2status(rz_core_print_hexdump_byline(core, !quiet && hex_offset, core->offset, len, n));
@@ -2624,19 +2635,19 @@ RZ_IPI RzCmdStatus rz_print_hexdump_hex8l_handler(RzCore *core, int argc, const 
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_oct_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	return bool2status(rz_core_print_dump(core, RZ_OUTPUT_MODE_STANDARD, core->offset, 1, len, RZ_CORE_PRINT_FORMAT_TYPE_OCTAL));
 }
 
 #define CMD_PRINT_BYTE_ARRAY_HANDLER_NORMAL(name, type) \
 	RZ_IPI RzCmdStatus name(RzCore *core, int argc, const char **argv) { \
-		const int size = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize; \
+		const int size = signed_length(core, argc, argv); \
 		if (size <= 0) { \
 			RZ_LOG_ERROR("Size must be greater than 0\n"); \
 			return RZ_CMD_STATUS_ERROR; \
 		} \
-		if (size > core->blocksize_max) { \
-			RZ_LOG_ERROR("Size exceeds max size (%u)\n", core->blocksize_max); \
+		if (size > rz_core_print_length_max(core)) { \
+			RZ_LOG_ERROR("Size exceeds max size (%u)\n", rz_core_print_length_max(core)); \
 			return RZ_CMD_STATUS_ERROR; \
 		} \
 		ut8 *bytes = bytes_at_seek(core, size); \
@@ -2687,13 +2698,13 @@ CMD_PRINT_BYTE_ARRAY_HANDLER_NORMAL(rz_cmd_print_byte_array_yara_handler, RZ_LAN
 
 RZ_IPI RzCmdStatus rz_cmd_print_byte_array_with_inst_handler(RzCore *core, int argc, const char **argv) {
 	rz_core_block_read(core);
-	const int size = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
+	const int size = signed_length(core, argc, argv);
 	if (size <= 0) {
 		RZ_LOG_ERROR("Size must be greater than 0\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	if (size > core->blocksize_max) {
-		RZ_LOG_ERROR("Size exceeds max size (%u)\n", core->blocksize_max);
+	if (size > rz_core_print_length_max(core)) {
+		RZ_LOG_ERROR("Size exceeds max size (%u)\n", rz_core_print_length_max(core));
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *bytes = bytes_at_seek(core, size);
@@ -2716,7 +2727,11 @@ static void disassembly_as_table(RzTable *t, RzCore *core, ut64 addr, int n_inst
 	const int options = RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_DISASM | RZ_ANALYSIS_OP_MASK_ESIL;
 	ut64 offset = addr;
 	ut64 inc = 0;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (int i = 0, j = 0; rz_disasm_check_end(n_instrs, i, n_bytes, j); i++, offset += inc, j += inc) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		RzAnalysisOp *op = rz_core_analysis_op(core, offset, options);
 		if (!op || op->size < 1) {
 			rz_analysis_op_free(op);
@@ -2748,6 +2763,7 @@ static void disassembly_as_table(RzTable *t, RzCore *core, ut64 addr, int n_inst
 		inc = op->size;
 		rz_analysis_op_free(op);
 	}
+	rz_interrupt_break_pop(core->intr);
 }
 
 static bool core_disassembly(RzCore *core, int n_bytes, int n_instrs, RzCmdStateOutput *state, bool cbytes) {
@@ -2824,9 +2840,8 @@ static bool core_disassembly(RzCore *core, int n_bytes, int n_instrs, RzCmdState
 }
 
 RZ_IPI RzCmdStatus rz_cmd_disassembly_n_bytes_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	ut64 n_bytes = argc > 1 ? (ut64)rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (n_bytes == 0) {
-		RZ_LOG_ERROR("The argument cannot be zero\n");
+	const int n_bytes = argc > 1 ? disassembly_count(core, argv[1], rz_core_print_length_max(core), "bytes") : (int)core->blocksize;
+	if (!n_bytes) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	return bool2status(core_disassembly(core, n_bytes, 0, state, true));
@@ -2842,9 +2857,8 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_n_instructions_handler(RzCore *core, int a
 			n_instrs = 16;
 		}
 	} else {
-		n_instrs = (int)rz_num_math(core->num, argv[1]);
-		if (n_instrs == 0) {
-			RZ_LOG_ERROR("The argument cannot be zero\n");
+		n_instrs = disassembly_count(core, argv[1], ST32_MAX, "instructions");
+		if (!n_instrs) {
 			return RZ_CMD_STATUS_ERROR;
 		}
 	}
@@ -2853,8 +2867,8 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_n_instructions_handler(RzCore *core, int a
 
 RZ_IPI RzCmdStatus rz_cmd_disassembly_all_possible_opcodes_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	ut64 n_bytes = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (n_bytes > core->blocksize_max) {
-		RZ_LOG_ERROR("core: cannot disassemble more than %" PFMT32u " bytes\n", core->blocksize_max);
+	if (n_bytes > rz_core_print_length_max(core)) {
+		RZ_LOG_ERROR("core: cannot disassemble more than %" PFMT32u " bytes\n", rz_core_print_length_max(core));
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *buffer = RZ_NEWS0(ut8, n_bytes);
@@ -3500,8 +3514,8 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 		if (emu) {
 			saved_arena = rz_reg_arena_peek(rreg);
 			// Values of code which was printed before belong to another profile
-			free(rz_analysis_get_last_disasm_reg(core->analysis));
-			rz_analysis_set_last_disasm_reg(core->analysis, NULL);
+			free(rz_analysis_get_last_disasm_reg(core->analysis, NULL));
+			rz_analysis_set_last_disasm_reg(core->analysis, NULL, 0);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
 		const int orig_null = core->cons->null;
@@ -3514,7 +3528,7 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 		core->cons->null = orig_null;
 		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
-			restore_arena(rreg, saved_arena, arena_size);
+			restore_gpr_arena(rreg, saved_arena, arena_size);
 			free(saved_arena);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", asm_lines);
@@ -3605,8 +3619,8 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_n_bytes_handler(RzCore *core, in
 	}
 
 	ut64 n_bytes = rz_num_math(core->num, argv[1]);
-	if (n_bytes > core->blocksize_max) {
-		RZ_LOG_ERROR("core: cannot summarize more than %" PFMT32u " bytes\n", core->blocksize_max);
+	if (n_bytes > rz_core_print_length_max(core)) {
+		RZ_LOG_ERROR("core: cannot summarize more than %" PFMT32u " bytes\n", rz_core_print_length_max(core));
 		return RZ_CMD_STATUS_ERROR;
 	}
 	// small patch to reuse rz_core_print_disasm_strings which
@@ -3660,8 +3674,8 @@ RZ_IPI RzCmdStatus rz_cmd_base64_decode_handler(RzCore *core, int argc, const ch
 
 RZ_IPI RzCmdStatus rz_print_bitstream_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
 	ut64 old_offset = core->offset;
-	st32 len = (st32)rz_num_math(core->num, argv[1]);
-	st32 skip = (st32)rz_num_math(core->num, argv[2]);
+	const st32 len = clamped_argument(core, argc, argv, 1, 0);
+	const st32 skip = clamped_argument(core, argc, argv, 2, 0);
 	if (len < 0 || (!len && !skip)) {
 		RZ_LOG_ERROR("`len` should be a positive number\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3709,8 +3723,8 @@ RZ_IPI RzCmdStatus rz_print_bitstream_handler(RzCore *core, int argc, const char
 RZ_IPI RzCmdStatus rz_print_byte_bitstream_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
 	ut64 start = core->offset;
 	st64 len = (st64)rz_num_math(core->num, argv[1]);
-	if (len > (st64)core->blocksize_max || len < -(st64)core->blocksize_max) {
-		RZ_LOG_ERROR("core: cannot print more than %" PFMT32u " bytes\n", core->blocksize_max);
+	if (len > (st64)rz_core_print_length_max(core) || len < -(st64)rz_core_print_length_max(core)) {
+		RZ_LOG_ERROR("core: cannot print more than %" PFMT32u " bytes\n", rz_core_print_length_max(core));
 		return RZ_CMD_STATUS_ERROR;
 	}
 	if (len < 0) {
@@ -3994,18 +4008,21 @@ static bool print_value(RzCore *core, PrintValueOptions *opts, RzCmdStateOutput 
 		return false;
 	}
 	rz_cmd_state_output_array_start(state);
-	for (ut64 i = 0; i < opts->repeat; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut64 i = 0; i < opts->repeat && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 value = rz_read_ble(bytes + i * opts->size, big_endian, opts->size * 8);
 		print_value_single(core, opts, value, state);
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cmd_state_output_array_end(state);
 	free(bytes);
 	return true;
 }
 
 static RzCmdStatus print_value_size(RzCore *core, RzCmdStateOutput *state, int argc, const char **argv, ut64 size) {
-	int repeat = argc > 1 ? rz_num_math(NULL, argv[1]) : 1;
-	if (repeat <= 0) {
+	const st64 repeat = argc > 1 ? (st64)rz_num_math(NULL, argv[1]) : 1;
+	if (repeat <= 0 || repeat > ST32_MAX) {
+		RZ_LOG_ERROR("core: the number of values %" PFMT64d " is not between 1 and %d\n", repeat, ST32_MAX);
 		return RZ_CMD_STATUS_ERROR;
 	}
 	PrintValueOptions opts = {
@@ -4094,74 +4111,90 @@ RZ_IPI RzCmdStatus rz_print_url_encode_zero_handler(RzCore *core, int argc, cons
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_print_pattern0_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
+/// The number in the first argument of a pattern command, or the block size. Reports a number which is not
+/// usable and returns 0.
+static ut32 pattern_length(RzCore *core, int argc, const char **argv) {
+	const st64 len = argc > 1 ? (st64)rz_num_math(core->num, argv[1]) : core->blocksize;
+	if (len < 1 || len > rz_core_print_length_max(core)) {
 		RZ_LOG_ERROR("Invalid pattern length\n");
+		return 0;
+	}
+	return (ut32)len;
+}
+
+RZ_IPI RzCmdStatus rz_print_pattern0_handler(RzCore *core, int argc, const char **argv) {
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (st64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		rz_cons_print(core->cons, "00");
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_print_pattern1_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
-		RZ_LOG_ERROR("Invalid pattern length\n");
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 min = (core->offset & 0xff);
-	for (st64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		rz_cons_printf(core->cons, "%02x", (ut8)(i + min));
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_print_pattern2_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
-		RZ_LOG_ERROR("Invalid pattern length\n");
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	// TODO: honor cfg.bigendian
 	ut16 min = (core->offset & 0xffff);
-	for (st64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		rz_cons_printf(core->cons, "%04x", (ut16)(i + min));
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_print_pattern4_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
-		RZ_LOG_ERROR("Invalid pattern length\n");
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	// TODO: honor cfg.bigendian
 	ut32 min = (core->offset & UT32_MAX);
-	for (st64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		rz_cons_printf(core->cons, "%08" PFMT32x, (ut32)(i + min));
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_print_pattern8_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
-		RZ_LOG_ERROR("Invalid pattern length\n");
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	// TODO: honor cfg.bigendian
 	ut64 min = (core->offset);
-	for (ut64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		rz_cons_printf(core->cons, "%016" PFMT64x, i + min);
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	return RZ_CMD_STATUS_OK;
 }
@@ -4197,9 +4230,8 @@ static void incDigitBuffer(ut8 *buf, int bufsz) {
 }
 
 RZ_IPI RzCmdStatus rz_print_pattern_latin_alphabet_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
-		RZ_LOG_ERROR("Invalid pattern length\n");
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	size_t bs = 4;
@@ -4208,22 +4240,23 @@ RZ_IPI RzCmdStatus rz_print_pattern_latin_alphabet_handler(RzCore *core, int arg
 		RZ_LOG_ERROR("Cannot allocate buffer\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (st64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		incAlphaBuffer(buf, bs);
 		for (st64 j = 0; j < bs; j++) {
 			rz_cons_printf(core->cons, "%c", buf[j] ? buf[j] : 'A');
 		}
 		rz_cons_printf(core->cons, " ");
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	free(buf);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_print_pattern_debruijn_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1 || len > INT_MAX) {
-		RZ_LOG_ERROR("Invalid pattern length\n");
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ut8 *buf = (ut8 *)rz_debruijn_pattern(len, 0, NULL);
@@ -4231,9 +4264,11 @@ RZ_IPI RzCmdStatus rz_print_pattern_debruijn_handler(RzCore *core, int argc, con
 		RZ_LOG_ERROR("Cannot generate De Bruijn pattern\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (st64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		rz_cons_printf(core->cons, "%02x", buf[i]);
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	free(buf);
 	return RZ_CMD_STATUS_OK;
@@ -4252,22 +4287,22 @@ RZ_IPI RzCmdStatus rz_print_pattern_debruijn_find_handler(RzCore *core, int argc
 }
 
 RZ_IPI RzCmdStatus rz_print_pattern_oxff_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
-		RZ_LOG_ERROR("Invalid pattern length\n");
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (st64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		rz_cons_print(core->cons, "ff");
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_print_pattern_num_handler(RzCore *core, int argc, const char **argv) {
-	st64 len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 1) {
-		RZ_LOG_ERROR("Invalid pattern length\n");
+	const ut32 len = pattern_length(core, argc, argv);
+	if (!len) {
 		return RZ_CMD_STATUS_ERROR;
 	}
 	size_t bs = 4;
@@ -4276,13 +4311,15 @@ RZ_IPI RzCmdStatus rz_print_pattern_num_handler(RzCore *core, int argc, const ch
 		RZ_LOG_ERROR("Cannot allocate buffer\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (st64 i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		incDigitBuffer(buf, bs);
 		for (st64 j = 0; j < bs; j++) {
 			rz_cons_printf(core->cons, "%c", buf[j] ? buf[j] : '0');
 		}
 		rz_cons_printf(core->cons, " ");
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_newline(core->cons);
 	free(buf);
 	return RZ_CMD_STATUS_OK;
@@ -4393,12 +4430,11 @@ RZ_IPI RzCmdStatus rz_print_instr_handler(RzCore *core, int argc, const char **a
 		RZ_LOG_ERROR("Invalid arguments\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	ut64 N = rz_num_math(core->num, argv[1]);
-	if (N == 0) {
-		RZ_LOG_ERROR("The argument cannot be zero\n");
+	const int count = disassembly_count(core, argv[1], ST32_MAX, "instructions");
+	if (!count) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_core_print_disasm_instructions(core, 0, N);
+	rz_core_print_disasm_instructions(core, 0, count);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -4407,8 +4443,8 @@ RZ_IPI RzCmdStatus rz_print_instr_opcodes_handler(RzCore *core, int argc, const 
 	if (N == 0) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	if (N > core->blocksize_max) {
-		RZ_LOG_ERROR("core: cannot print more than %" PFMT32u " instructions\n", core->blocksize_max);
+	if (N > rz_core_print_length_max(core)) {
+		RZ_LOG_ERROR("core: cannot print more than %" PFMT32u " instructions\n", rz_core_print_length_max(core));
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_core_print_disasm_all(core, core->offset, N, N);
@@ -4750,7 +4786,7 @@ static void analysis_stats_entropy_info(RzCore *core, RzCoreAnalysisStats *as, u
 }
 
 RZ_IPI RzCmdStatus rz_print_minus_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	int width = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)(core->print->cols * 2.7);
+	const int width = clamped_argument(core, argc, argv, 1, (st64)(core->print->cols * 2.7));
 	RzCoreAnalysisStatsRange *srange = analysis_stats_range(core, width);
 	if (!srange) {
 		RZ_LOG_ERROR("Cannot find valid range for calculating the analysis information\n");
@@ -4788,7 +4824,7 @@ RZ_IPI RzCmdStatus rz_print_minus_handler(RzCore *core, int argc, const char **a
 }
 
 RZ_IPI RzCmdStatus rz_print_minus_entropy_handler(RzCore *core, int argc, const char **argv) {
-	int width = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)(core->print->cols * 2.7);
+	const int width = clamped_argument(core, argc, argv, 1, (st64)(core->print->cols * 2.7));
 	RzCoreAnalysisStatsRange *srange = analysis_stats_range(core, width);
 	if (!srange) {
 		RZ_LOG_ERROR("Cannot find valid range for calculating the analysis information\n");
@@ -4805,7 +4841,7 @@ RZ_IPI RzCmdStatus rz_print_minus_entropy_handler(RzCore *core, int argc, const 
 }
 
 RZ_IPI RzCmdStatus rz_print_minus_table_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	int width = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)(core->print->cols * 2.7);
+	const int width = clamped_argument(core, argc, argv, 1, (st64)(core->print->cols * 2.7));
 	RzCoreAnalysisStatsRange *srange = analysis_stats_range(core, width);
 	if (!srange) {
 		RZ_LOG_ERROR("Cannot find valid range for calculating the analysis information\n");
@@ -4831,7 +4867,7 @@ RZ_IPI RzCmdStatus rz_print_columns_disassembly_handler(RzCore *core, int argc, 
 		colwidth = 16;
 	}
 	int i, columns = w / colwidth;
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	int rows = user_rows > 0 ? user_rows : RZ_MAX(h - 2, 1);
 
 	RzConfigHold *ch = rz_config_hold_new(core->config);
@@ -4920,7 +4956,7 @@ RZ_IPI RzCmdStatus rz_print_columns_debug_handler(RzCore *core, int argc, const 
 	int h, w = rz_cons_get_size(core->cons, &h);
 	int rows = RZ_MAX(h - 2, 1);
 	int obsz = core->blocksize;
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	if (user_rows > 0) {
 		rows = user_rows;
 	}
@@ -5046,22 +5082,22 @@ static bool print_hexdump_columns(RzCore *core, int user_rows, bool has_header, 
 }
 
 RZ_IPI RzCmdStatus rz_print_columns_hex_annotated_handler(RzCore *core, int argc, const char **argv) {
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	return bool2status(print_hexdump_columns(core, user_rows, true, "pxa"));
 }
 
 RZ_IPI RzCmdStatus rz_print_columns_hex_op_colored_handler(RzCore *core, int argc, const char **argv) {
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	return bool2status(print_hexdump_columns(core, user_rows, false, "pxAl"));
 }
 
 RZ_IPI RzCmdStatus rz_print_columns_hex_handler(RzCore *core, int argc, const char **argv) {
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	return bool2status(print_hexdump_columns(core, user_rows, true, "px"));
 }
 
 RZ_IPI RzCmdStatus rz_print_columns_hex_words_handler(RzCore *core, int argc, const char **argv) {
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	return bool2status(print_hexdump_columns(core, user_rows, false, "pxw"));
 }
 
@@ -5588,9 +5624,9 @@ static RzCmdStatus print_visual_bytes(RzCore *core, RZ_OWN RZ_NONNULL RzHistogra
 }
 
 static CoreBlockRange *parse_args_calculate_range(RzCore *core, int argc, const char **argv) {
-	int nblocks = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int nblocks = clamped_argument(core, argc, argv, 1, -1);
 	ut64 totalsize = argc > 2 ? rz_num_math(core->num, argv[2]) : UT64_MAX;
-	int skipblocks = argc > 3 ? rz_num_math(core->num, argv[3]) : -1;
+	const int skipblocks = clamped_argument(core, argc, argv, 3, -1);
 	CoreBlockRange *brange = calculate_blocks_range(core, 0, 0, totalsize, nblocks, skipblocks);
 	if (!brange) {
 		RZ_LOG_ERROR("Cannot calculate blocks range\n");
@@ -6631,7 +6667,7 @@ RZ_IPI RzCmdStatus rz_print_equal_equal_invalid_visual_handler(RzCore *core, int
 
 RZ_IPI RzCmdStatus rz_print_equal_two_handler(RzCore *core, int argc, const char **argv) {
 	size_t i, words = core->blocksize / 2;
-	int step = rz_num_math(core->num, argv[1]);
+	const int step = clamped_argument(core, argc, argv, 1, 0);
 	if (step < 0) {
 		RZ_LOG_ERROR("core: the number of words to skip cannot be negative\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -6667,32 +6703,34 @@ RZ_IPI RzCmdStatus rz_print_equal_two_handler(RzCore *core, int argc, const char
 	return RZ_CMD_STATUS_OK;
 }
 
-static void printraw(RzCore *core, int len, bool stop_at_null) {
-	ut8 *data = malloc(len);
+static RzCmdStatus printraw(RzCore *core, int argc, const char **argv, bool stop_at_null) {
+	st64 len = argc > 1 ? (st64)rz_num_math(core->num, argv[1]) : core->blocksize;
+	if (len < 0 || len > ST32_MAX) {
+		RZ_LOG_ERROR("core: the length %" PFMT64d " is not between 0 and %d\n", len, ST32_MAX);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	ut8 *data = malloc(RZ_MAX(len, 1));
 	if (!data) {
-		return;
+		RZ_LOG_ERROR("core: cannot allocate %" PFMT64d " byte(s)\n", len);
+		return RZ_CMD_STATUS_ERROR;
 	}
 	if (rz_io_read_at_mapped(core->io, core->offset, data, len)) {
 		if (stop_at_null) {
 			len = rz_str_nlen((const char *)data, len);
 		}
-		rz_print_raw(core->print, core->offset, data, len);
+		rz_print_raw(core->print, core->offset, data, (int)len);
 	}
 	free(data);
 	core->cons->newline = core->cmd_in_backticks ? false : true;
-}
-
-RZ_IPI RzCmdStatus rz_cmd_print_raw_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 0) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-	printraw(core, len, false);
 	return RZ_CMD_STATUS_OK;
 }
 
+RZ_IPI RzCmdStatus rz_cmd_print_raw_handler(RzCore *core, int argc, const char **argv) {
+	return printraw(core, argc, argv, false);
+}
+
 RZ_IPI RzCmdStatus rz_cmd_print_raw_colors_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	if (len < 0) {
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -6787,12 +6825,7 @@ static RzCmdStatus print_format_write(RzCore *core, const char *fmt, const char 
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_raw_string_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
-	if (len < 0) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-	printraw(core, len, true);
-	return RZ_CMD_STATUS_OK;
+	return printraw(core, argc, argv, true);
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_format_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
@@ -7042,13 +7075,17 @@ RZ_IPI RzCmdStatus rz_cmd_print_2bpp_tiles_handler(RzCore *core, int argc, const
 }
 
 static RzCmdStatus print_8bit_hexpair(RzCore *core, ut64 addr, size_t len) {
-	ut8 *buf = len <= INT_MAX ? malloc(len) : NULL;
+	// The block can be older than the last change of the IO cache or of the memory of a process
+	ut8 *buf = copy_bytes(core, addr, len, false);
 	if (!buf) {
-		RZ_LOG_ERROR("core: cannot allocate %zu byte(s)\n", len);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_io_read_at_mapped(core->io, addr, buf, len);
-	rz_print_bytes(core->print, buf, len, "%02x");
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
+		rz_cons_printf(core->cons, "%02x", buf[i]);
+	}
+	rz_interrupt_break_pop(core->intr);
+	rz_cons_newline(core->cons);
 	free(buf);
 	return RZ_CMD_STATUS_OK;
 }
@@ -7124,7 +7161,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_format_handler(RzCore *core, int argc, const
 	}
 	const char *format = argv[2];
 	size_t width = format_width_to_num(rz_asm_get_bits(core->rasm), argv[3]);
-	if (!width || num > core->blocksize_max / width) {
+	if (!width || num > rz_core_print_length_max(core) / width) {
 		RZ_LOG_ERROR("core: cannot print %" PFMT64u " values of %" PFMTSZu " bytes\n", num, width);
 		return RZ_CMD_STATUS_ERROR;
 	}

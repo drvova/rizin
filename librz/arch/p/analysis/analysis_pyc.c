@@ -104,6 +104,7 @@ static int pyc_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *data, i
 		} else {
 			oparg = data[1];
 		}
+		oparg |= rz_pyc_extended_arg(a->binb.bin, func, addr, ctx->cache);
 	}
 
 	if (op_obj->type & HASJABS) {

@@ -117,7 +117,9 @@ print_hit_bytes :: proc "contextless" (scan: ^Scan, address: u64) {
 run_shell_command :: proc "contextless" (scan: ^Scan) {
 	path := util.rz_str_escape_sh(scan.input.path)
 	defer util.free(path)
-	command := util.rz_str_newf("%s \"%s\"", scan.options.shell_command, path)
+	// The output of the command must not get between the JSON objects.
+	format: cstring = "(%s \"%s\") 1>&2" if scan.options.is_json else "%s \"%s\""
+	command := util.rz_str_newf(format, scan.options.shell_command, path)
 	defer util.free(rawptr(command))
 	// The output of the command comes after that of the hit.
 	libc.fflush(libc.stdout)
@@ -131,7 +133,9 @@ run_rizin_command :: proc "contextless" (scan: ^Scan, address: u64) {
 	core.rz_core_seek(scan.core, address, true)
 	output := rz_core_cmd_str(scan.core, scan.options.rizin_command)
 	defer util.free(output)
-	if output != nil {
+	if scan.options.is_json {
+		print_find_member("output", cstring(output))
+	} else if output != nil {
 		libc.printf("%s", output)
 	}
 }
@@ -156,7 +160,7 @@ print_hit :: proc "c" (keyword: ^search.Keyword, user: rawptr, address: u64) -> 
 		append_hit_text(scan, address, &text)
 		print_find_separator(options)
 		libc.printf(
-			"{\"offset\":%lld,\"type\":\"string\",\"data\":\"%s\"}",
+			"{\"offset\":%lld,\"type\":\"string\",\"data\":\"%s\"",
 			i64(address),
 			util.rz_strbuf_get(&text),
 		)
@@ -170,10 +174,14 @@ print_hit :: proc "c" (keyword: ^search.Keyword, user: rawptr, address: u64) -> 
 		}
 	}
 
+	if options.shell_command == nil && scan.core != nil {
+		run_rizin_command(scan, address)
+	}
+	if options.is_json {
+		libc.printf("}")
+	}
 	if options.shell_command != nil {
 		run_shell_command(scan)
-	} else if scan.core != nil {
-		run_rizin_command(scan, address)
 	}
 	return 1
 }

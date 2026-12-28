@@ -24,11 +24,16 @@ Quit_Flag :: enum u64 {
 @(private = "file")
 Quit_Flags :: distinct bit_set[Quit_Flag; u64]
 
+// Returns whether the options leave no prompt after the scripts and commands.
+quits_after_commands :: proc "contextless" (r: ^Rizin, scripts, commands: ^util.List, is_quiet: bool) -> bool {
+	return is_quiet && (r.analysis_level > 0 || commands != nil && commands.length > 0 || scripts.length > 0)
+}
+
 // Runs the scripts, then the commands, which can be nil. Records failures in has_error.
 // Returns whether rizin has to quit afterwards.
 run_rizin_scripts :: proc "contextless" (r: ^Rizin, scripts, commands: ^util.List, is_quiet: bool) -> bool {
 	target := r.target
-	quits := is_quiet && (r.analysis_level > 0 || commands != nil && commands.length > 0 || scripts.length > 0)
+	quits := quits_after_commands(r, scripts, commands, is_quiet)
 	for node := scripts.head; node != nil; node = node.next {
 		script := cstring(node.val)
 		if !util.rz_file_exists(script) {

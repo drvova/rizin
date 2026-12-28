@@ -477,6 +477,7 @@ RZ_API RzDebugReasonType rz_debug_wait(RzDebug *dbg, RzBreakpointItem **bp);
 
 /* continuations */
 RZ_API int rz_debug_step(RzDebug *dbg, int steps);
+RZ_API bool rz_debug_step_advance(RZ_NONNULL RzDebug *dbg, bool over);
 RZ_API int rz_debug_step_over(RzDebug *dbg, int steps);
 RZ_API int rz_debug_continue_until(RzDebug *dbg, ut64 addr);
 RZ_API int rz_debug_continue_until_nonblock(RzDebug *dbg, ut64 addr);

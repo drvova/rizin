@@ -74,9 +74,9 @@ range_of_arguments :: proc "contextless" (
 	range: Block_Range,
 	ok: bool,
 ) {
-	count := c.int(evaluate_argument(core, argc, argv, 1, max(u64)))
+	count := clamped_argument(core, argc, argv, 1, -1)
 	total_size := evaluate_argument(core, argc, argv, 2, max(u64))
-	skipped := c.int(evaluate_argument(core, argc, argv, 3, max(u64)))
+	skipped := clamped_argument(core, argc, argv, 3, -1)
 	range, ok = calculate_block_range(core, total_size, count, skipped)
 	if !ok {
 		report_error("Cannot calculate blocks range\n")
@@ -706,7 +706,7 @@ rz_print_equal_d_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring
 
 // Shows the words of the block with a bar, and the difference to the previous one.
 rz_print_equal_two_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	skipped := int(c.int(util.rz_num_math_ut64(core.num, argv[1])))
+	skipped := int(clamped_argument(core, argc, argv, 1, 0))
 	if skipped < 0 {
 		report_error("core: the number of words to skip cannot be negative\n")
 		return .Error

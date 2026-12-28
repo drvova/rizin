@@ -405,3 +405,14 @@ EXPECT=<<EOF
 0x100003e77 13 stub.objc_msgSend_methodWithoutArgs
 EOF
 RUN
+
+NAME=aalor with methods of the same name in different classes
+FILE=bins/mach0/objc-employee
+CMDS=aalor;axl~method
+EXPECT=<<EOF
+                                main+159 0x10000195f ->      CODE -> 0x100001b40 method.Employee.p0
+                                main+214 0x100001996 ->      CODE -> 0x100001b60 method.Employee.p1
+                                main+269 0x1000019cd ->      CODE -> 0x100001b80 method.Employee.p2
+                                main+327 0x100001a07 ->      CODE -> 0x100001ba0 method.Employee.p3
+EOF
+RUN

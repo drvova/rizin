@@ -3934,7 +3934,9 @@ RZ_IPI int rz_core_visual(RzCore *core, const char *input) {
 				// Prevent runaway scrolling
 				if (IS_PRINTABLE(ch) || ch == '\t' || ch == '\n') {
 					flush_stdin(core->cons);
-				} else if (ch == 0x1b) {
+				} else if (ch == 0x1b && !core->cons->input->readbuffer_length) {
+					// With pushed keys behind it, the sequence comes from a script. It does not
+					// repeat, and pushing its start back would put it behind the other keys.
 					char chrs[2];
 					int chrs_read = 1;
 					chrs[0] = rz_cons_readchar(core->cons);

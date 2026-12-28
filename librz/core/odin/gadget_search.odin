@@ -11,6 +11,7 @@ import "core:c/libc"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
 import io "rz:io/odin"
+import regs "rz:reg/odin"
 import util "rz:util/odin"
 
 // Of x86, the only important architecture without alignment.
@@ -696,6 +697,10 @@ rz_core_gadget_search :: proc "c" (core: ^Core, options: ^Gadget_Search_Context)
 	}
 	util.rz_interrupt_break_push(core.intr, nil, nil)
 	defer util.rz_interrupt_break_pop(core.intr)
+	// The analysis of the gadgets executes them with the registers of the user
+	registers := arch.rz_analysis_get_reg(core.analysis)
+	regs.rz_reg_arena_push(registers)
+	defer regs.rz_reg_arena_pop(registers)
 	is_cached := false
 	status: Search_Status
 	if options.cache {

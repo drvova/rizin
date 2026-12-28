@@ -116,14 +116,14 @@ INSTRUCTIONS := [?]Instruction {
 	{0x00, 1, "nop", OP_TYPE_NOP, .None, .None},
 	{0x37, 1, "stc", OP_TYPE_UNK, .None, .None},
 	{0x3f, 1, "cmc", OP_TYPE_UNK, .None, .None},
-	{0xe9, 1, "pchl", OP_TYPE_JMP, .None, .None},
+	{0xe9, 1, "pchl", OP_TYPE_RJMP, .None, .None},
 	{0x27, 1, "daa", OP_TYPE_UNK, .None, .None},
 	{0xcd, 3, "call", OP_TYPE_CALL, .Word, .None},
 	{0xc9, 1, "ret", OP_TYPE_RET, .None, .None},
 	{0xc7, 1, "rst", OP_TYPE_JMP, .Vector, .None},
 	{0xc0, 1, "r", OP_TYPE_CRET, .Condition, .None},
-	{0xc2, 3, "j", OP_TYPE_JMP, .Condition, .Word},
-	{0xc4, 3, "c", OP_TYPE_CALL, .Condition, .Word},
+	{0xc2, 3, "j", OP_TYPE_CJMP, .Condition, .Word},
+	{0xc4, 3, "c", OP_TYPE_CCALL, .Condition, .Word},
 	{0x80, 1, "add", OP_TYPE_ADD, .Source, .None},
 	{0xc6, 2, "adi", OP_TYPE_ADD, .Byte, .None},
 	{0x88, 1, "adc", OP_TYPE_UNK, .Source, .None},
@@ -218,6 +218,14 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 	if instruction.first == .Vector {
 		// The number of the vector is in the bits of its address.
 		op.jump = u64(data[0] & field_bits(.Vector))
+		op.fail = address + u64(instruction.size)
+		return op.size
+	}
+	switch op.type {
+	case OP_TYPE_JMP:
+		op.jump = u64(data[1]) | u64(data[2]) << 8
+	case OP_TYPE_CJMP, OP_TYPE_CALL, OP_TYPE_CCALL:
+		op.jump = u64(data[1]) | u64(data[2]) << 8
 		op.fail = address + u64(instruction.size)
 	}
 	return op.size

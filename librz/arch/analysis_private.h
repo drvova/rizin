@@ -36,6 +36,7 @@ struct rz_analysis_t {
 	int big_endian; // cfg.bigendian
 	ut64 sleep; // analysis.sleep, sleep some usecs before analyzing more (avoid 100% cpu usages)
 	RzAnalysisCPPABI cpp_abi; // analysis.cpp.abi
+	int last_disasm_reg_size; // size of last_disasm_reg in bytes
 	void *plugin_data;
 	ut64 gp; // analysis.gp, global pointer. used for mips. but can be used by other arches too in the future
 	RBTree bb_tree; // all basic blocks by address. They can overlap each other, but must never start at the same address.

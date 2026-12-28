@@ -2491,3 +2491,50 @@ I = 0x0
 C = 0x1
 EOF
 RUN
+
+NAME=op: adc in decimal mode
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=6502;e asm.bits=8;aei
+# 58 + 46 + 1 = 105, 12 + 34 = 46, invalid digits
+wx 6946693469f1
+ar flags=0x09;ar a=0x58
+aes;ar a;ar flags
+ar C=0;ar a=0x12
+aes;ar a;ar flags
+ar C=1;ar a=0xe6
+aes;ar a;ar flags
+EOF
+EXPECT=<<EOF
+a = 0x05
+flags = 0xc9
+a = 0x46
+flags = 0x08
+a = 0x38
+flags = 0x89
+EOF
+RUN
+
+NAME=op: sbc in decimal mode
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=6502;e asm.bits=8;aei
+# 46 - 12 = 34, 12 - 21 = -9, 40 - 13 - 1 = 26
+wx e912e921e510
+wx 13 @ 0x10
+ar flags=0x09;ar a=0x46
+aes;ar a;ar flags
+ar C=1;ar a=0x12
+aes;ar a;ar flags
+ar C=0;ar a=0x40
+aes;ar a;ar flags
+EOF
+EXPECT=<<EOF
+a = 0x34
+flags = 0x09
+a = 0x91
+flags = 0x88
+a = 0x26
+flags = 0x09
+EOF
+RUN

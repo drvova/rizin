@@ -56,10 +56,7 @@ searched_range :: proc "contextless" (core: ^Core) -> (start, end: u64, ok: bool
 // the optional argument, but not less than the number of columns of a hexdump.
 @(private = "file")
 create_overview :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> (overview: Overview, ok: bool) {
-	width := c.int(f64(core.print.cols) * 2.7)
-	if argc > 1 {
-		width = c.int(util.rz_num_math_ut64(core.num, argv[1]))
-	}
+	width := clamped_argument(core, argc, argv, 1, i64(f64(core.print.cols) * 2.7))
 	count := u64(max(width, c.int(config.rz_config_get_i(core.config, "hex.cols")), 1))
 	has_range: bool
 	overview.start, overview.end, has_range = searched_range(core)

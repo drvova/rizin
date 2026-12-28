@@ -8,7 +8,6 @@ package rz_core
 import "core:c"
 import "core:c/libc"
 import arch "rz:arch/odin"
-import config "rz:config/odin"
 import il "rz:il/odin"
 import io "rz:io/odin"
 import reg "rz:reg/odin"
@@ -202,10 +201,35 @@ add_event :: proc "contextless" (events: ^Gadget_Events, event: ^il.Event) {
 	}
 }
 
+// Lets the VM write into the overlay instead of the IO, whose cache belongs to the user.
+// The instructions of a gadget share the overlay to see the writes of the previous ones.
+// It is created if it is nil.
+@(private = "file")
+use_memory_overlay :: proc "contextless" (il_vm: ^arch.Analysis_IL_VM, overlay: ^^util.Buffer) -> bool {
+	memory := (^arch.Analysis_IL_Mem)(il_vm.ctx.memory.a)
+	if overlay^ == nil {
+		overlay^ = util.rz_buf_new_sparse_overlay(memory.base_buf, .Sparse)
+		if overlay^ == nil {
+			return false
+		}
+	}
+	il_memory := il.rz_il_mem_new_borrowed(overlay^, memory.key_size)
+	if il_memory == nil {
+		return false
+	}
+	il.rz_il_vm_add_mem(il_vm.vm, 0, il_memory)
+	return true
+}
+
 // Executes the RzIL of an instruction, and adds what it does. Returns false if that is
 // not possible.
 @(private = "file")
-analyze_instruction :: proc "contextless" (core: ^Core, hit: ^Asm_Hit, info: ^Gadget_Info) -> bool {
+analyze_instruction :: proc "contextless" (
+	core: ^Core,
+	hit: ^Asm_Hit,
+	info: ^Gadget_Info,
+	overlay: ^^util.Buffer,
+) -> bool {
 	old_offset := core.offset
 	rz_core_seek(core, hit.addr, true)
 	defer {
@@ -214,11 +238,9 @@ analyze_instruction :: proc "contextless" (core: ^Core, hit: ^Asm_Hit, info: ^Ga
 	}
 	rz_core_analysis_il_reinit(core)
 	il_vm := arch.rz_analysis_get_il_vm(core.analysis)
-	if il_vm == nil {
+	if il_vm == nil || !use_memory_overlay(il_vm, overlay) {
 		return false
 	}
-	// The instruction must not change the file
-	config.rz_config_set(core.config, "io.cache", "true")
 	rz_core_il_step(core, 1)
 	if il_vm.vm == nil {
 		return false
@@ -270,8 +292,10 @@ analyze_gadget :: proc "contextless" (
 	if info == nil {
 		return nil
 	}
+	overlay: ^util.Buffer
+	defer util.rz_buf_free(overlay)
 	for hit in hits {
-		if !analyze_instruction(core, hit, info) {
+		if !analyze_instruction(core, hit, info, &overlay) {
 			util.rz_log(
 				#procedure,
 				#file,

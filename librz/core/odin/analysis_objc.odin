@@ -25,6 +25,8 @@ CLASS_BASE_METHODS_OFFSET :: 0x20
 @(private = "file")
 METHOD_SIZE :: 0x18
 @(private = "file")
+METHOD_TYPES_OFFSET :: 8
+@(private = "file")
 METHOD_IMPLEMENTATION_OFFSET :: 0x10
 @(private = "file")
 METHOD_LIST_HEADER_SIZE :: 8
@@ -34,7 +36,7 @@ METHOD_LIST_MAX_SIZE :: 0xfffff
 
 @(private = "file")
 Objc_Sections :: struct {
-	selrefs, msgrefs, constants, data: ^binary.Bin_Section,
+	selrefs, msgrefs, constants, data, method_types: ^binary.Bin_Section,
 }
 
 @(private = "file")
@@ -56,25 +58,25 @@ section_has :: proc "contextless" (section: ^binary.Bin_Section, addr: u64) -> b
 	return(
 		section != nil &&
 		is_valid_pointer(addr) &&
-		section.vaddr <= addr &&
-		addr <= section.vaddr + section.vsize \
+		addr >= section.vaddr &&
+		addr - section.vaddr < section.vsize \
 	)
 }
 
 @(private = "file")
-add_reference :: proc "contextless" (references: ^Objc_References, addr, value: u64) {
+add_reference :: proc "contextless" (references: ^Objc_References, addr, pointer: u64) {
 	values := (^util.Vector)(util.ht_up_find(references.pointers_to, addr, nil))
 	if values == nil {
 		values = util.rz_vector_new(size_of(u64), nil, nil)
 		util.ht_up_insert(references.pointers_to, addr, values)
 	}
 	for known in vector_elements(values, u64) {
-		if known == value {
+		if known == pointer {
 			return
 		}
 	}
-	value := value
-	util.rz_vector_push(values, &value)
+	pointer := pointer
+	util.rz_vector_push(values, &pointer)
 }
 
 @(private = "file")
@@ -106,6 +108,19 @@ find_code_references :: proc "contextless" (core: ^Core) {
 	rz_core_notify_done(core, "%s", TEXT)
 }
 
+// Whether the pointer to a name in __objc_const is the start of a method with an implementation.
+// The names of properties, instance variables and the methods of protocols can be the same strings.
+@(private = "file")
+is_method :: proc "contextless" (references: ^Objc_References, addr: u64) -> bool {
+	core := references.core
+	types := read_word(core, addr + METHOD_TYPES_OFFSET) or_return
+	if !section_has(references.method_types, types) {
+		return false
+	}
+	code := read_word(core, addr + METHOD_IMPLEMENTATION_OFFSET) or_return
+	return is_valid_pointer(code) && bool(io.rz_io_is_valid_offset(core.io, code, 1))
+}
+
 // The address of the reference to the selector of a method.
 @(private = "file")
 selector_reference :: proc "contextless" (references: ^Objc_References, method: u64) -> (ref: u64, found: bool) {
@@ -123,10 +138,11 @@ selector_reference :: proc "contextless" (references: ^Objc_References, method: 
 		} else if section_has(references.msgrefs, at) {
 			is_message = true
 			ref = at
-		} else if section_has(references.constants, at) {
+		} else if section_has(references.constants, at) && is_method(references, at) {
 			constants += 1
 		}
 	}
+	// The class is unknown at a call if more than one has a method with the name
 	if constants > 1 || ref == 0 {
 		return 0, false
 	}
@@ -159,7 +175,7 @@ collect_pointers :: proc "contextless" (references: ^Objc_References) -> bool {
 	}
 	for offset: u64; offset + word_size <= constants.vsize && offset + 8 <= capacity; offset += word_size {
 		if value := read_u64_le(buffer[offset:]); is_valid_pointer(value) {
-			add_reference(references, constants.vaddr + offset, value)
+			add_reference(references, value, constants.vaddr + offset)
 		}
 	}
 	if !io.rz_io_read_at_mapped(reader, selrefs.vaddr, buffer, c.size_t(selrefs.vsize)) {
@@ -198,6 +214,8 @@ find_sections :: proc "contextless" (sections: ^util.Pointer_Vector) -> (found: 
 			found.msgrefs = section
 		case name_has(section, "__objc_const"):
 			found.constants = section
+		case name_has(section, "__objc_methtype"):
+			found.method_types = section
 		}
 	}
 	return found, found.constants != nil && found.selrefs != nil && found.data != nil

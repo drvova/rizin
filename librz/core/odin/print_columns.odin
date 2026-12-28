@@ -39,7 +39,7 @@ create_canvas :: proc "contextless" (core: ^Core, columns, rows: c.int) -> ^cons
 screen_size :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> (columns, rows: c.int) {
 	height: c.int
 	columns = cons.rz_cons_get_size(core.cons, &height)
-	rows = c.int(evaluate_argument(core, argc, argv, 1, 0))
+	rows = clamped_argument(core, argc, argv, 1, 0)
 	if rows <= 0 {
 		rows = max(height - 2, 1)
 	}

@@ -151,7 +151,12 @@ print_color_dump :: proc "contextless" (core: ^Core, block: []u8) {
 		shows_offset      = config.rz_config_get_i(settings, "hex.offset") != 0,
 		shows_unallocated = .Unallocated in core.print.flags,
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for start := 0; start < len(block); start += dump.columns {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		addr := core.offset + u64(start)
 		if dump.shows_section {
 			name := section_name_at(core, addr)

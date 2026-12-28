@@ -363,7 +363,8 @@ static bool test_egg_emit_missing_registers(void) {
 		"w@syscall(4);\nmain@global(64,64) { w(1,2,3,4,5,6); }\n");
 	mu_assert_notnull(text, "assembly");
 	mu_assert_eq(count(text, "  ldr r4, [sp, "), 1, "last register");
-	mu_assert_eq(count(text, "  ldr r"), 4, "all registers");
+	mu_assert_eq(count(text, "  ldr r0, [sp, 0]\n"), 1, "first register");
+	mu_assert_eq(count(text, "  ldr r"), 5, "all registers");
 	free(text);
 	text = compile(egg, "arm", 32, "main@global(64) { foo(.reg-1); }\n");
 	mu_assert_notnull(strstr(text, "  mov r0, r0\n"), "negative register");

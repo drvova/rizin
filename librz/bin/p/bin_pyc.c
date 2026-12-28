@@ -51,6 +51,21 @@ static bool init_pyc_cache(RzBinPycObj *pyc, RzBuffer *buf) {
 	return true;
 }
 
+/**
+ * \brief Returns the size of the header, which the first code object follows.
+ *
+ * It is the magic number and the time stamp of the source, since Python 3.3a1 also the
+ * size of the source (PEP 3147) and since Python 3.7a4 a set of flags (PEP 552). The
+ * fields can have any value, so the code object cannot be searched for.
+ */
+static ut64 get_header_size(ut32 magic) {
+	bool error = false;
+	if (magic_int_within(magic, 0x9494, 0x0c80, &error)) {
+		return 8;
+	}
+	return magic_int_within(magic, 0x0c8a, 0x0d3f, &error) ? 12 : 16;
+}
+
 static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
 	RzBinPycObj *ctx = RZ_NEW0(RzBinPycObj);
 	if (!ctx) {
@@ -59,6 +74,7 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 	ut32 magic = 0;
 	rz_buf_read_le32_at(buf, 0, &magic);
 	ctx->version = get_pyc_version(magic);
+	ctx->code_start_offset = get_header_size(ctx->version.magic);
 	obj->bin_obj = ctx;
 	return true;
 }
@@ -67,19 +83,13 @@ static ut64 get_entrypoint(RzBinFile *arch) {
 	RzBinPycObj *pyc = arch->o->bin_obj;
 	RzBuffer *buf = arch->buf;
 	ut8 b = 0;
-	ut64 result;
-	int addr;
-	for (addr = 0x8; addr <= 0x10; addr += 0x4) {
-		if (rz_buf_read8_at(buf, addr, &b) && pyc_is_code(b, pyc->version.magic)) {
-			pyc->code_start_offset = addr;
-			rz_buf_seek(buf, addr + 1, RZ_BUF_SET);
-			if ((result = get_code_object_addr(pyc, buf, pyc->version.magic)) == 0) {
-				return addr;
-			}
-			return result;
-		}
+	const ut64 addr = pyc->code_start_offset;
+	if (!rz_buf_read8_at(buf, addr, &b) || !pyc_is_code(b, pyc->version.magic)) {
+		return 0;
 	}
-	return 0;
+	rz_buf_seek(buf, addr + 1, RZ_BUF_SET);
+	const ut64 result = get_code_object_addr(pyc, buf, pyc->version.magic);
+	return result ? result : addr;
 }
 
 static RzBinInfo *info(RzBinFile *arch) {

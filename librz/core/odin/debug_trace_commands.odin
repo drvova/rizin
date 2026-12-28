@@ -99,7 +99,11 @@ trace_until_address :: proc "contextless" (trace: ^Call_Trace, final_addr: u64) 
 		if trace.skip_until != max(u64) && debug.rz_debug_continue_until(dbg, trace.skip_until) == 0 {
 			break
 		}
-		if debug.rz_debug_step(dbg, 1) == 0 {
+		if count > 0 && debug.rz_debug_reg_get(dbg, "PC") == final_addr {
+			// It was reached by the call itself, inside of the skipped function or after it
+			break
+		}
+		if !debug.rz_debug_step_advance(dbg, false) {
 			break
 		}
 		trace.skip_until = max(u64)

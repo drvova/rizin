@@ -2676,6 +2676,31 @@ static bool test_rename_base_type(void) {
 	mu_end;
 }
 
+static bool test_rename_in_recursive_callables(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_true(rz_type_db_load_sdb_str(typedb, basic_types), "load basic types");
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "struct foo { int a; }; struct foo *first(int n); int second(struct foo *f);", &error_msg), 0, "parse");
+	RzCallable *first = rz_type_func_get(typedb, "first");
+	RzCallable *second = rz_type_func_get(typedb, "second");
+	mu_assert_true(rz_type_callable_arg_add(first, rz_type_callable_arg_new(typedb, "self", rz_type_callable(first))), "itself");
+	mu_assert_true(rz_type_callable_arg_add(first, rz_type_callable_arg_new(typedb, "other", rz_type_pointer_of_type(typedb, rz_type_callable(second), false))), "each other");
+	mu_assert_true(rz_type_callable_arg_add(second, rz_type_callable_arg_new(typedb, "other", rz_type_pointer_of_type(typedb, rz_type_callable(first), false))), "each other");
+
+	mu_assert_true(rz_type_db_rename_base_type(typedb, "foo", "bar"), "rename");
+	RzCallableArg *arg = rz_pvector_at(second->args, 0);
+	mu_assert_streq(first->ret->pointer.type->identifier.name, "bar", "result");
+	mu_assert_streq(arg->type->pointer.type->identifier.name, "bar", "argument");
+
+	RzType *type = rz_type_callable(first);
+	rz_type_rename_references(type, "bar", "baz");
+	mu_assert_streq(first->ret->pointer.type->identifier.name, "baz", "result");
+	mu_assert_streq(arg->type->pointer.type->identifier.name, "baz", "argument of a callable in an argument");
+	rz_type_free(type);
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 static bool test_bitfield_without_representation(void) {
 	RzTypeDB *typedb = rz_type_db_new();
 	RzBaseTypeKind kinds[] = { RZ_BASE_TYPE_KIND_STRUCT, RZ_BASE_TYPE_KIND_UNION };
@@ -3119,6 +3144,7 @@ int all_tests() {
 	mu_run_test(test_unwrap_typedef_without_type);
 	mu_run_test(test_edit_types_restores_on_late_error);
 	mu_run_test(test_rename_base_type);
+	mu_run_test(test_rename_in_recursive_callables);
 	mu_run_test(test_bitfield_without_representation);
 	mu_run_test(test_func_delete_all);
 	mu_run_test(test_removed_callables_in_members);

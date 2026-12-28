@@ -53,8 +53,8 @@ rz_print_bitstream_handler :: proc "c" (
 	argv: [^]cstring,
 	mode: Output_Mode,
 ) -> Command_Status {
-	length := int(i32(util.rz_num_math_ut64(core.num, argv[1])))
-	skipped := int(i32(util.rz_num_math_ut64(core.num, argv[2])))
+	length := int(clamped_argument(core, argc, argv, 1, 0))
+	skipped := int(clamped_argument(core, argc, argv, 2, 0))
 	if length < 0 || (length == 0 && skipped == 0) {
 		report_error("`len` should be a positive number\n")
 		return .Error
@@ -103,7 +103,7 @@ rz_print_byte_bitstream_handler :: proc "c" (
 	mode: Output_Mode,
 ) -> Command_Status {
 	length := i64(util.rz_num_math_ut64(core.num, argv[1]))
-	if length > i64(core.blocksize_max) || length < -i64(core.blocksize_max) {
+	if length > i64(print_length_max(core)) || length < -i64(print_length_max(core)) {
 		util.rz_log(
 			#procedure,
 			#file,
@@ -111,7 +111,7 @@ rz_print_byte_bitstream_handler :: proc "c" (
 			.Error,
 			nil,
 			"core: cannot print more than %u bytes\n",
-			core.blocksize_max,
+			print_length_max(core),
 		)
 		return .Error
 	}

@@ -288,6 +288,33 @@ rz_debug_step :: proc "c" (debug: ^Debug, steps: c.int) -> c.int {
 	return taken
 }
 
+// Whether the last step ended with a fault of the instruction at pc. Steps do not
+// pass signals to the program, so another one would end there again.
+@(private = "file")
+has_faulted :: proc "contextless" (debug: ^Debug, pc: u64) -> bool {
+	if rz_debug_reg_get_by_role(debug, ROLE_PC) != pc {
+		return false
+	}
+	switch util.rz_signal_to_string(debug.reason.signum) {
+	case "SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE":
+		return true
+	}
+	return false
+}
+
+// Makes one step for a caller that repeats it until some condition, over calls and
+// repeated instructions if wanted. Returns false if there is no use to go on, because
+// the step has failed or the instruction has raised a fault.
+@(export)
+rz_debug_step_advance :: proc "c" (debug: ^Debug, over: c.bool) -> c.bool {
+	if !util.precondition(debug != nil) {
+		return false
+	}
+	pc := rz_debug_reg_get_by_role(debug, ROLE_PC)
+	steps := rz_debug_step_over(debug, 1) if over else rz_debug_step(debug, 1)
+	return steps == 1 && !has_faulted(debug, pc)
+}
+
 @(private = "file")
 step_over_with_plugin :: proc "contextless" (debug: ^Debug, steps: c.int) -> c.int {
 	for i in 0 ..< steps {

@@ -24,7 +24,7 @@ Wasm_Instruction :: struct {
 	definition: ^Wasm_Definition,
 	kind:       Wasm_Kind,
 	// Without the prefix. The control flow instructions are in Wasm_Control
-	opcode:     u8,
+	opcode:     u16,
 	size:       c.int,
 	// Minimum input length for an incomplete branch table, otherwise 0
 	needed:     c.int,
@@ -130,6 +130,10 @@ decode_operands :: proc "contextless" (
 	case .Memory, .Vector_Memory:
 		read_number(cursor, &values.first) or_return
 		read_number(cursor, &values.second) or_return
+	case .Vector_Memory_And_Lane:
+		read_number(cursor, &values.first) or_return
+		read_number(cursor, &values.second) or_return
+		values.number = i64(read_fixed(cursor, u8) or_return)
 	case .Reserved:
 		values.first = read_reserved(cursor) or_return
 	case .Vector_Bytes:
@@ -192,7 +196,10 @@ print :: proc "contextless" (
 	case .Type_And_Table, .Memory:
 		util.rz_strbuf_setf(text, "%s %u %u", name, values.first, values.second)
 	case .Vector_Memory:
-		util.rz_strbuf_setf(text, "%s o:%u a:2^%u", name, values.first, values.second)
+		util.rz_strbuf_setf(text, "%s o:%u a:2^%u", name, values.second, values.first)
+	case .Vector_Memory_And_Lane:
+		lane := c.int(values.number)
+		util.rz_strbuf_setf(text, "%s o:%u a:2^%u %d", name, values.second, values.first, lane)
 	case .Vector_Bytes:
 		util.rz_strbuf_set(text, name)
 		for byte in data[values.start:size] {
@@ -222,20 +229,21 @@ decode_opcode :: proc "contextless" (cursor: ^Cursor, instruction: ^Wasm_Instruc
 		if !read_number(cursor, &opcode) || opcode >= len(wasm_vector) {
 			return nil
 		}
-		instruction.opcode = u8(opcode)
+		instruction.opcode = u16(opcode)
 		definition = &wasm_vector[opcode]
 	case 0xfe:
 		instruction.kind = .Atomic
-		instruction.opcode, ok = read_fixed(cursor, u8)
-		if !ok {
+		opcode, is_complete := read_fixed(cursor, u8)
+		if !is_complete {
 			return nil
 		}
-		definition = &wasm_atomic[instruction.opcode]
+		instruction.opcode = u16(opcode)
+		definition = &wasm_atomic[opcode]
 	case:
 		if first >= WASM_FIRST_EXTENSION {
 			return nil
 		}
-		instruction.opcode = first
+		instruction.opcode = u16(first)
 		definition = &wasm_core[first]
 	}
 	return definition if definition.name != nil else nil

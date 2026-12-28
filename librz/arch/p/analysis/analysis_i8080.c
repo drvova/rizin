@@ -112,29 +112,41 @@ static int i8080_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x76:
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP; // HALT
 		break;
+	case 0xc3: // jmp
+		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->jump = rz_read_le16(data + 1);
+		break;
+	case 0xe9: // pchl
+		op->type = RZ_ANALYSIS_OP_TYPE_RJMP;
+		break;
 	case 0xc2:
-	case 0xc3:
 	case 0xca:
 	case 0xd2:
 	case 0xda:
 	case 0xe2:
-	case 0xe9:
 	case 0xea:
 	case 0xf2:
 	case 0xfa:
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP; // jmpz
+		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		op->jump = rz_read_le16(data + 1);
+		op->fail = addr + ilen;
 		break;
-
+	case 0xcd: // call
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+		op->jump = rz_read_le16(data + 1);
+		op->fail = addr + ilen;
+		break;
 	case 0xc4:
 	case 0xcc:
-	case 0xcd:
 	case 0xd4:
 	case 0xdc:
 	case 0xe4:
 	case 0xec:
 	case 0xf4:
 	case 0xfc:
-		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+		op->type = RZ_ANALYSIS_OP_TYPE_CCALL;
+		op->jump = rz_read_le16(data + 1);
+		op->fail = addr + ilen;
 		break;
 	case 0xc7: // rst 0
 		op->jump = 0x00;

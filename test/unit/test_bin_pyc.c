@@ -247,11 +247,13 @@ static bool check_names(const pyc_object *object, const char *first, const char 
 	return true;
 }
 
-static bool check_version(ut32 magic) {
+/** \param fill Value of the bytes of the header behind the magic number */
+static bool check_version(ut32 magic, ut8 fill) {
 	RzBin *bin = new_bin();
 	const bool is_old = magic == PYC_1_0 || magic == PYC_1_2;
 	const bool has_cells = magic == PYC_2_2 || magic == PYC_2_7 || magic == PYC_3_6 || magic == PYC_3_8;
 	Writer w = start(magic);
+	memset(w.data + 4, fill, w.len - 4);
 	put_code_start(&w, 'c');
 	const size_t code_end = w.len;
 	put_number(&w, '(', 3);
@@ -324,8 +326,40 @@ static bool check_version(ut32 magic) {
 static bool test_pyc_versions(void) {
 	const ut32 versions[] = { PYC_1_0, PYC_1_2, PYC_1_4, PYC_1_5, PYC_2_0, PYC_2_2, PYC_2_7, PYC_3_6, PYC_3_8, PYC_3_14 };
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(versions); i++) {
-		mu_assert_true(check_version(versions[i]), "version");
+		mu_assert_true(check_version(versions[i], 0), "version");
+		// time stamps and sizes which look like the start of a code object
+		mu_assert_true(check_version(versions[i], 'c'), "version");
+		mu_assert_true(check_version(versions[i], 'c' | 0x80), "version");
 	}
+	mu_end;
+}
+
+static bool test_pyc_header_size(void) {
+	const struct {
+		ut32 magic;
+		ut64 size;
+	} versions[] = {
+		{ 0x00949494, 8 },
+		{ PYC_1_4, 8 },
+		{ PYC_2_7, 8 },
+		{ 0x0a0d0c76, 8 }, // 3.3a0
+		{ 0x0a0d0c80, 8 },
+		{ 0x0a0d0c8a, 12 }, // 3.3a1 adds the size of the source
+		{ PYC_3_6, 12 },
+		{ 0x0a0d0d3f, 12 }, // 3.7a2
+		{ 0x0a0d0d40, 16 }, // 3.7a4 adds the flags of PEP 552
+		{ PYC_3_14, 16 },
+	};
+	RzBin *bin = new_bin();
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(versions); i++) {
+		Writer w = start(versions[i].magic);
+		RzBinFile *bf = open_data(bin, &w, w.len);
+		mu_assert_notnull(bf, "file");
+		mu_assert_eq(((const RzBinPycObj *)bf->o->bin_obj)->code_start_offset, versions[i].size, "size of the header");
+		rz_bin_file_delete(bin, bf);
+		free(w.data);
+	}
+	free_bin(bin);
 	mu_end;
 }
 
@@ -759,6 +793,7 @@ static bool test_pyc_shared_lists(void) {
 static int all_tests(void) {
 	mu_run_test(test_pyc_layout);
 	mu_run_test(test_pyc_versions);
+	mu_run_test(test_pyc_header_size);
 	mu_run_test(test_pyc_constants);
 	mu_run_test(test_pyc_references);
 	mu_run_test(test_pyc_interned_name);

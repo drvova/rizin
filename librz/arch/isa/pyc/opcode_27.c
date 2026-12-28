@@ -39,6 +39,7 @@ pyc_opcodes *opcode_27(void) {
 	jrel_op(.op_obj = ret->opcodes, .op_name = "SETUP_WITH", .op_code = 143, .pop = 0, .push = 2);
 
 	def_op(.op_obj = ret->opcodes, .op_name = "EXTENDED_ARG", .op_code = 145);
+	ret->extended_arg = 145;
 	def_op(.op_obj = ret->opcodes, .op_name = "SET_ADD", .op_code = 146, .pop = 1, .push = 0); // Calls set.add(TOS1[-i], TOS).
 	// Used to implement set comprehensions.
 	def_op(.op_obj = ret->opcodes, .op_name = "MAP_ADD", .op_code = 147, .pop = 2, .push = 1); // Calls dict.setitem(TOS1[-i], TOS, TOS1)

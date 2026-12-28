@@ -22,6 +22,12 @@
  * have a BSR, `_bank` is 0 on the others.
  *
  * The program counter counts instructions, which have two bytes here.
+ *
+ * TOSH and TOSL hold the top of the return address stack, and `_callers` the 15
+ * entries below it, the next one in the lowest bits. These are the 16 levels of the
+ * enhanced mid-range, which includes the 8 ones of the older devices. The stack is
+ * circular: when it is empty, returns start again with the last entry. The
+ * baseline only has 2 levels, a return copies the second one to the first one.
  */
 
 enum {
@@ -44,6 +50,7 @@ enum {
 	OPTION_REG = 0x95,
 	TOSL = 0xfee,
 	TOSH = 0xfef,
+	CALLERS_BITS = 15 * 16, ///< Size of `_callers`
 	BASELINE_BANKED = 0x10 ///< First register which has banks on the baseline devices
 };
 
@@ -178,9 +185,25 @@ static RzILOpEffect *set_w(const PicMidrangeILContext *ctx, RzILOpPure *x) {
 #define SET_F(x)     set_register_i(ctx, F, x, false)
 #define VCARRY       BOOL_TO_BV(pic_il_bit(core_register(STATUS), C), 16)
 #define VTOS         APPEND(LOAD(U16(TOSH)), LOAD(U16(TOSL)))
-#define PUSH_NEXT_PC SEQ2( \
+#define PUSH_NEXT_PC SEQ3( \
+	SETG("_callers", APPEND(UNSIGNED(CALLERS_BITS - 16, VARG("_callers")), VTOS)), \
 	STORE(U16(TOSH), U8(NEXT_PC >> 8)), \
 	STORE(U16(TOSL), U8(NEXT_PC)))
+
+/** \brief Remove the top of the return address stack and jump to it. */
+static RzILOpEffect *pop_and_jump(const PicMidrangeILContext *ctx) {
+	RzILOpEffect *pop = SEQ2(
+		STORE(U16(TOSH), UNSIGNED(8, SHIFTR0(VARG("_callers"), U8(8)))),
+		STORE(U16(TOSL), UNSIGNED(8, VARG("_callers"))));
+	if (!BASELINE) {
+		RzILOpPure *below = UNSIGNED(CALLERS_BITS - 16, SHIFTR0(VARG("_callers"), U8(16)));
+		pop = SEQ2(pop, SETG("_callers", APPEND(VARL("_pc"), below)));
+	}
+	return SEQ3(
+		SETL("_pc", VTOS),
+		pop,
+		JMP(VARL("_pc")));
+}
 
 /**
  * \brief Set the flags in \p mask of the STATUS register
@@ -467,22 +490,22 @@ IL_LIFTER_IMPL(BRW) {
 }
 
 IL_LIFTER_IMPL(RETURN) {
-	return JMP(VTOS);
+	return pop_and_jump(ctx);
 }
 
 IL_LIFTER_IMPL(RETFIE) {
 	if (BASELINE) {
-		return JMP(VTOS);
+		return pop_and_jump(ctx);
 	}
 	return SEQ2(
 		STORE(U16(INTCON), LOGOR(core_register(INTCON), U8(INTCON_GIE))),
-		JMP(VTOS));
+		pop_and_jump(ctx));
 }
 
 IL_LIFTER_IMPL(RETLW) {
 	return SEQ2(
 		SET_W(U8(K)),
-		JMP(VTOS));
+		pop_and_jump(ctx));
 }
 
 IL_LIFTER_IMPL(RESET) {
@@ -551,6 +574,7 @@ IL_LIFTER_IMPL(ADDFSR) {
 static const char *pic_midrange_reg_bindings[] = {
 	"tris",
 	"_bank",
+	"_callers",
 	NULL,
 };
 
@@ -558,6 +582,7 @@ static const char *pic_baseline_reg_bindings[] = {
 	"wreg",
 	"tris",
 	"_bank",
+	"_callers",
 	NULL,
 };
 

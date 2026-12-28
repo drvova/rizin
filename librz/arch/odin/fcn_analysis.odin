@@ -46,8 +46,8 @@ rz_analysis_task_item_new :: proc "c" (
 	return util.rz_vector_push(tasks, &item) != nil
 }
 
-// Returns .End if at least one block was analyzed to its end or a branch, otherwise the
-// result of the last task. A jump to a block which was analyzed before is an error for
+// Returns .End if at least one block was analyzed to its end or a branch, otherwise
+// .Error. A jump to a block which was analyzed before is an error for
 // that task only, it must not hide that other blocks were analyzed.
 @(private = "file")
 run_tasks :: proc "contextless" (tasks: ^util.Vector, keeps_entry_nop: bool) -> c.int {
@@ -56,13 +56,11 @@ run_tasks :: proc "contextless" (tasks: ^util.Vector, keeps_entry_nop: bool) -> 
 		item: Analysis_Task_Item
 		util.rz_vector_pop(tasks, &item)
 		interrupt := item.fcn.analysis.intr
-		switch cause := analyze_block(&item, tasks, keeps_entry_nop); cause {
-		case .Branch, .Cond, .End:
+		switch analyze_block(&item, tasks, keeps_entry_nop) {
+		// .Nop is the end with a jump to an address in a register
+		case .Branch, .Cond, .End, .Nop:
 			result = .End
-		case .Nop, .Error:
-			if result != .End {
-				result = cause
-			}
+		case .Error:
 		}
 		if util.rz_interrupt_is_breaked(interrupt) {
 			break
@@ -327,9 +325,10 @@ skip_entry_op :: proc "contextless" (run: ^Fcn_Run) -> (is_skipped: bool) {
 	function := run.function
 	block := run.block
 	size := u64(run.op_size)
+	item := run.analysis.flb.get_at(run.analysis.flb.flag, run.start, false)
+	is_symbol := item != nil && bool(util.rz_str_startswith(item.name, "sym."))
 	if run.start + u64(i64(run.end_offset)) - size == function.addr {
-		item := run.analysis.flb.get_at(run.analysis.flb.flag, run.start, false)
-		if (item == nil || !util.rz_str_startswith(item.name, "sym.")) &&
+		if !is_symbol &&
 		   can_move_entry(function, function.addr + size) &&
 		   rz_analysis_block_relocate(block, block.addr + size, block.size - size) {
 			move_entry(function, function.addr + size)
@@ -339,8 +338,8 @@ skip_entry_op :: proc "contextless" (run: ^Fcn_Run) -> (is_skipped: bool) {
 	}
 	switch run.op.type & OP_TYPE_MASK {
 	case OP_TYPE_NOP:
-		// It belongs to the callee if the entry is the target of a call.
-		if run.keeps_entry_nop {
+		// It belongs to the function if the entry is the target of a call or a symbol.
+		if run.keeps_entry_nop || is_symbol {
 			return false
 		}
 	case OP_TYPE_TRAP, OP_TYPE_ILL:

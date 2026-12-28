@@ -53,7 +53,7 @@ bool gdbr_set_architecture(libgdbr_t *g, int arch, int bits) {
 	if (!g) {
 		return false;
 	}
-	if (g->target.valid && g->registers) {
+	if (g->registers && (g->target.described || (g->target.valid && g->target.arch == arch && g->target.bits == bits))) {
 		return true;
 	}
 
@@ -62,8 +62,9 @@ bool gdbr_set_architecture(libgdbr_t *g, int arch, int bits) {
 		eprintf("cannot find gdb reg_profile\n");
 		return false;
 	}
-	if (!gdbr_set_reg_profile(g, regprofile)) {
-		free(regprofile);
+	int ret = gdbr_set_reg_profile(g, regprofile);
+	free(regprofile);
+	if (ret < 0) {
 		return false;
 	}
 	g->target.arch = arch;

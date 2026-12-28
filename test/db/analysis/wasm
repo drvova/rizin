@@ -78,7 +78,7 @@ NAME=wasm unknown vector instructions
 FILE=malloc://128
 CMDS=<<EOF
 e asm.arch=wasm
-wx fd53
+wx fda201
 pi 1 @ 0
 ao 1 @ 0~type
 wx fd9a02

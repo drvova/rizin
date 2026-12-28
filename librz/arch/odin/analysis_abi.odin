@@ -35,6 +35,8 @@ Analysis :: struct {
 	sleep:                    u64,
 	// analysis.cpp.abi
 	cpp_abi:                  Analysis_Cpp_Abi,
+	// Size of last_disasm_reg in bytes
+	last_disasm_reg_size:     c.int,
 	plugin_data:              rawptr,
 	// analysis.gp, global pointer. used for mips. but can be used by other arches too in the future
 	gp:                       u64,
@@ -137,34 +139,36 @@ Analysis :: struct {
 // Mirrors RzAnalysisBlock.
 Analysis_Block :: struct {
 	// Private, node in the RBTree
-	_rb:              util.RB_Node,
+	_rb:                   util.RB_Node,
 	// Private, augmented value for RBTree
-	_max_end:         u64,
-	addr:             u64,
-	size:             u64,
-	jump:             u64,
-	fail:             u64,
-	traced:           c.bool,
-	colorize:         u32,
-	cond:             ^Analysis_Cond,
-	switch_op:        ^Analysis_Switch_Op,
-	op_pos:           [^]u16,
+	_max_end:              u64,
+	addr:                  u64,
+	size:                  u64,
+	jump:                  u64,
+	fail:                  u64,
+	traced:                c.bool,
+	colorize:              u32,
+	cond:                  ^Analysis_Cond,
+	switch_op:             ^Analysis_Switch_Op,
+	op_pos:                [^]u16,
 	// Of i16
-	sp_delta:         util.Vector,
-	sp_entry:         Stack_Addr,
-	op_bytes:         [^]u8,
-	parent_reg_arena: [^]u8,
+	sp_delta:              util.Vector,
+	sp_entry:              Stack_Addr,
+	op_bytes:              [^]u8,
+	parent_reg_arena:      [^]u8,
 	// Size of the op_pos array
-	op_pos_size:      c.int,
-	ninstr:           c.int,
-	cmpval:           u64,
-	cmpreg:           cstring,
+	op_pos_size:           c.int,
+	ninstr:                c.int,
+	cmpval:                u64,
+	cmpreg:                cstring,
 	// Calculated with xxhash
-	bbhash:           u32,
+	bbhash:                u32,
+	// Size of parent_reg_arena in bytes
+	parent_reg_arena_size: c.int,
 	// Of ^Analysis_Function
-	fcns:             ^util.List,
-	analysis:         ^Analysis,
-	ref:              c.int,
+	fcns:                  ^util.List,
+	analysis:              ^Analysis,
+	ref:                   c.int,
 }
 
 // Mirrors RzAnalysisMetaUserItem.

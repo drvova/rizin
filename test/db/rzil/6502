@@ -578,3 +578,36 @@ a = 0x80
 80
 EOF
 RUN
+
+NAME=6502 adc and sbc in decimal mode
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=6502
+e asm.bits=8
+# sed; clc; lda #0x58; adc #0x46; sbc #0x12; sbc #0x99; adc #0x15
+wx f818a9586946e912e9996915
+aezi
+aezs 4
+aezv a
+aezv C
+aezs
+aezv a
+aezv C
+aezs
+aezv a
+aezv C
+aezs
+aezv a
+aezv C
+EOF
+EXPECT=<<EOF
+ a: 0x04
+ C: true
+ a: 0x92
+ C: false
+ a: 0x92
+ C: false
+ a: 0x07
+ C: true
+EOF
+RUN

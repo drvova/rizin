@@ -146,3 +146,30 @@ EXPECT=<<EOF
 Hello world!
 EOF
 RUN
+
+NAME=flags of the maps and no error with dbg.libs
+FILE=bins/elf/analysis/x86-helloworld-gcc
+ARGS=-d -e dbg.libs=libnotloaded
+CMDS=<<EOF
+fl@F:maps~?helloworld
+EOF
+REGEXP_FILTER_ERR=ERROR.*\n
+EXPECT=<<EOF
+2
+EOF
+EXPECT_ERR=<<EOF
+EOF
+RUN
+
+NAME=ood keeps the directives of -R
+FILE=bins/elf/analysis/x86-helloworld-gcc
+ARGS=-R setenv=RZ_DIRECTIVE=kept -d
+CMDS=<<EOF
+ood > $_
+dcu entry0 > $_
+/z RZ_DIRECTIVE=kept @e:search.in=dbg.stack~?
+EOF
+EXPECT=<<EOF
+1
+EOF
+RUN

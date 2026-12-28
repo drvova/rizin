@@ -116,3 +116,44 @@ EXPECT=<<EOF
             0x00000104      add   byte [rax], al
 EOF
 RUN
+
+NAME=references of the last address
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e io.va=false
+axc 0x10 @ 0x20
+axd 0x30 @ 0x28
+axt @ 0xffffffffffffffff
+axf @ 0xffffffffffffffff
+axtj @ 0xffffffffffffffff
+axfj @ 0xffffffffffffffff
+echo ---
+axl
+EOF
+EXPECT=<<EOF
+[]
+[]
+---
+                                       ? 0x20 ->      CODE -> 0x10
+                                       ? 0x28 ->      DATA -> 0x30
+EOF
+RUN
+
+NAME=aad with more than one data reference
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3 @ 0x30
+wx c3 @ 0x40
+axd 0x30 @ 0x20
+axd 0x40 @ 0x28
+aad
+afl~?
+EOF
+EXPECT=<<EOF
+2
+EOF
+RUN

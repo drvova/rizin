@@ -14,27 +14,31 @@ function_in :: proc "contextless" (core: ^Core, addr: u64) -> ^arch.Analysis_Fun
 	return arch.rz_analysis_get_fcn_in(core.analysis, addr, arch.FCN_TYPE_FCN | arch.FCN_TYPE_SYM)
 }
 
-// The number in the first argument, which is not optional. Reports if there is none.
+// The number of units in the first argument, which is not optional. Reports one which is not usable.
 @(private = "file")
-nonzero_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> (number: u64, ok: bool) {
+count_argument :: proc "contextless" (
+	core: ^Core,
+	argc: c.int,
+	argv: [^]cstring,
+	limit: u32,
+	unit: cstring,
+) -> (
+	count: c.int,
+	ok: bool,
+) {
 	if argc <= 1 {
 		report_error("Invalid arguments\n")
 		return
 	}
-	number = util.rz_num_math_ut64(core.num, argv[1])
-	if number == 0 {
-		report_error("The argument cannot be zero\n")
-		return
-	}
-	return number, true
+	return disassembly_count(core, argv[1], limit, unit)
 }
 
 rz_print_instructions_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length, is_valid := nonzero_argument(core, argc, argv)
+	length, is_valid := count_argument(core, argc, argv, print_length_max(core), "bytes")
 	if !is_valid {
 		return .Error
 	}
-	rz_core_print_disasm_instructions(core, c.int(length), 0)
+	rz_core_print_disasm_instructions(core, length, 0)
 	return .Ok
 }
 
@@ -54,11 +58,11 @@ rz_print_instructions_function_handler :: proc "c" (core: ^Core, argc: c.int, ar
 }
 
 rz_print_instr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	count, is_valid := nonzero_argument(core, argc, argv)
+	count, is_valid := count_argument(core, argc, argv, u32(max(c.int)), "instructions")
 	if !is_valid {
 		return .Error
 	}
-	rz_core_print_disasm_instructions(core, 0, c.int(count))
+	rz_core_print_disasm_instructions(core, 0, count)
 	return .Ok
 }
 
@@ -67,7 +71,7 @@ rz_print_instr_opcodes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	if count == 0 {
 		return .Error
 	}
-	if u64(count) > u64(core.blocksize_max) {
+	if u64(count) > u64(print_length_max(core)) {
 		util.rz_log(
 			#procedure,
 			#file,
@@ -75,7 +79,7 @@ rz_print_instr_opcodes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 			.Error,
 			nil,
 			"core: cannot print more than %u instructions\n",
-			core.blocksize_max,
+			print_length_max(core),
 		)
 		return .Error
 	}

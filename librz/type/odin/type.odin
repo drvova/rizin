@@ -150,23 +150,32 @@ rz_type_free :: proc "c" (type: ^Type) {
 	}
 }
 
+// The callables which a type was reached through. A callable can have an argument or
+// a result which is the callable itself.
 @(private = "file")
-rename_in_callable :: proc "contextless" (callable: ^Callable, from, to: cstring) {
-	rz_type_rename_references(callable.ret, from, to)
+Callable_Chain :: struct {
+	callable: ^Callable,
+	outer:    ^Callable_Chain,
+}
+
+@(private = "file")
+rename_in_callable :: proc "contextless" (callable: ^Callable, from, to: cstring, outer: ^Callable_Chain) {
+	for link := outer; link != nil; link = link.outer {
+		if link.callable == callable {
+			return
+		}
+	}
+	chain := Callable_Chain{callable, outer}
+	rename_in_type(callable.ret, from, to, &chain)
 	for pointer in util.pointers(callable.args) {
 		if argument := (^Callable_Arg)(pointer); argument != nil {
-			rz_type_rename_references(argument.type, from, to)
+			rename_in_type(argument.type, from, to, &chain)
 		}
 	}
 }
 
-// Replaces the name of a base type in the whole type, including the result and
-// the arguments of callables.
-@(export)
-rz_type_rename_references :: proc "c" (type: ^Type, from, to: cstring) {
-	if !util.precondition(from != nil && to != nil) {
-		return
-	}
+@(private = "file")
+rename_in_type :: proc "contextless" (type: ^Type, from, to: cstring, outer: ^Callable_Chain) {
 	for type := type; type != nil; {
 		#partial switch type.kind {
 		case .Pointer:
@@ -183,11 +192,21 @@ rz_type_rename_references :: proc "c" (type: ^Type, from, to: cstring) {
 			}
 		case .Callable:
 			if type.callable != nil {
-				rename_in_callable(type.callable, from, to)
+				rename_in_callable(type.callable, from, to, outer)
 			}
 		}
 		return
 	}
+}
+
+// Replaces the name of a base type in the whole type, including the result and
+// the arguments of callables. The names must not belong to the type.
+@(export)
+rz_type_rename_references :: proc "c" (type: ^Type, from, to: cstring) {
+	if !util.precondition(from != nil && to != nil) {
+		return
+	}
+	rename_in_type(type, from, to, nil)
 }
 
 // The new name of a base type.
@@ -199,6 +218,6 @@ Rename :: struct {
 // Callback for the table of callables. user is a ^Rename.
 rename_in_callables :: proc "c" (user: rawptr, key: cstring, value: rawptr) -> c.bool {
 	rename := (^Rename)(user)
-	rename_in_callable((^Callable)(value), rename.from, rename.to)
+	rename_in_callable((^Callable)(value), rename.from, rename.to, nil)
 	return true
 }

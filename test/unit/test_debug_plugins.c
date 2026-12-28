@@ -3,6 +3,8 @@
 
 #include <rz_core.h>
 #include <rz_debug.h>
+#include <libgdbr.h>
+#include <gdbclient/commands.h>
 #include "minunit.h"
 
 #if __linux__
@@ -201,7 +203,8 @@ static void send_packet(int client, const char *text) {
 	free(packet);
 }
 
-#define GDB_REGISTERS 600
+// Too many for the initial size of the buffer for requests
+#define GDB_REGISTERS 1500
 #define MAPS_COUNT    300
 
 static char *maps_text(void) {
@@ -224,6 +227,14 @@ static void send_file(int client, const char *request) {
 	free(packet);
 	free(text);
 }
+
+/// How the next server behaves, set before it is started
+static struct {
+	const char *vcont; ///< Reply to vCont?
+	const char *change; ///< Reply to requests that change the memory, the registers or the breakpoints
+	const char *exit; ///< Reply when it has to continue, or NULL to end
+	const char *first_register;
+} gdb_replies = { "", "OK", NULL, "0102030405060708" };
 
 /// A minimal gdbserver that ends at a watchpoint at 0x666 and if it has to continue
 static void serve_gdb(int client) {
@@ -258,18 +269,25 @@ static void serve_gdb(int client) {
 		} else if (packet[0] == 'g') {
 			char registers[2 * GDB_REGISTERS + 1];
 			memset(registers, '0', sizeof(registers));
-			memcpy(registers, "0102030405060708", 16);
+			memcpy(registers, gdb_replies.first_register, 16);
 			registers[2 * GDB_REGISTERS] = '\0';
 			send_packet(client, registers);
 		} else if (packet[0] == 'c') {
-			return;
+			if (!gdb_replies.exit) {
+				return;
+			}
+			send_packet(client, gdb_replies.exit);
+		} else if (!strcmp(packet, "vCont?")) {
+			send_packet(client, gdb_replies.vcont);
+		} else if (strchr("MG", packet[0]) || packet[0] == 'z') {
+			send_packet(client, gdb_replies.change);
 		} else if (packet[0] == 'H') {
 			send_packet(client, "OK");
 		} else if (packet[0] == 'Z') {
 			if (strstr(packet, ",666,")) {
 				return;
 			}
-			send_packet(client, "OK");
+			send_packet(client, gdb_replies.change);
 		} else if (rz_str_startswith(packet, "vFile:open:")) {
 			send_packet(client, "F5");
 		} else if (rz_str_startswith(packet, "vFile:pread:")) {
@@ -347,6 +365,8 @@ static bool test_debug_gdb(void) {
 	item.addr = 0x666;
 	mu_assert_false(dbg->cur->breakpoint(dbg->bp, &item, true), "watchpoint after the connection is lost");
 	stop_child(child);
+	gdbr_invalidate_reg_cache();
+	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), -1, "read registers after the connection is lost");
 
 	rz_io_desc_close(desc);
 	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), -1, "read registers after the file was closed");
@@ -364,7 +384,7 @@ static bool test_debug_gdb_detach(void) {
 	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
 	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
 	dbg->pid = 1;
-	dbg->cur->detach(dbg, 1);
+	mu_assert_eq(dbg->cur->detach(dbg, 1), 0, "detach");
 	mu_assert_eq(dbg->cur->detach(dbg, 1), -1, "detach again");
 	stop_child(child);
 	rz_core_free(core);
@@ -389,6 +409,114 @@ static bool test_debug_gdb_lost(void) {
 	mu_end;
 }
 
+/// The registers belong to the architecture unless the target describes its own
+static bool test_debug_gdb_architecture(void) {
+	pid_t child;
+	RzCore *core = rz_core_new();
+	RzDebug *dbg = core->dbg;
+	RzIODesc *desc = open_server(core, "gdb", serve_gdb, &child);
+	mu_assert_notnull(desc, "open");
+	const libgdbr_t *gdb = desc->data;
+	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
+	mu_assert_true(rz_debug_set_arch(dbg, "x86", 64), "x86");
+	rz_analysis_set_bits(core->analysis, 64);
+	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
+	mu_assert_true(gdb->target.valid, "registers of the architecture");
+	mu_assert_false(gdb->target.described, "registers of the target");
+	mu_assert_eq(gdb->target.arch, rz_sys_arch_id("x86"), "architecture");
+	mu_assert_eq(gdb->target.bits, 64, "bits");
+	char *profile = dbg->cur->reg_profile(dbg);
+	mu_assert_strcontains(profile, "=PC\trip", "64 bits");
+	free(profile);
+	mu_assert_true(dbg->cur->set_reg_profile(dbg, "=PC\tmine\ngpr\tmine\t8\t0\t0\n"), "set profile");
+	profile = dbg->cur->reg_profile(dbg);
+	mu_assert_strcontains(profile, "mine", "same architecture");
+	free(profile);
+	rz_analysis_set_bits(core->analysis, 32);
+	profile = dbg->cur->reg_profile(dbg);
+	mu_assert_strcontains(profile, "=PC\teip", "32 bits");
+	free(profile);
+	mu_assert_eq(gdb->target.bits, 32, "changed bits");
+	stop_child(child);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool check_vcont(const char *reply, bool supported, bool step) {
+	pid_t child;
+	RzCore *core = rz_core_new();
+	gdb_replies.vcont = reply;
+	RzIODesc *desc = open_server(core, "gdb", serve_gdb, &child);
+	gdb_replies.vcont = "";
+	mu_assert_notnull(desc, "open");
+	const libgdbr_t *gdb = desc->data;
+	mu_assert_eq(gdb->stub_features.vContSupported, supported, reply);
+	mu_assert_eq(gdb->stub_features.vcont.c, supported, reply);
+	mu_assert_eq(gdb->stub_features.vcont.s, step, reply);
+	mu_assert_false(gdb->stub_features.vcont.r, reply);
+	stop_child(child);
+	rz_core_free(core);
+	return true;
+}
+
+static bool test_debug_gdb_vcont(void) {
+	mu_assert_true(check_vcont("vCont;c;C;s;S;t", true, true), "all actions");
+	mu_assert_true(check_vcont("vCont;c;stop;return", true, false), "names of other actions");
+	mu_assert_true(check_vcont("vCont", false, false), "no actions");
+	mu_assert_true(check_vcont("", false, false), "not supported");
+	mu_assert_true(check_vcont("E01", false, false), "error");
+	mu_end;
+}
+
+/// Nothing is changed if the server refuses it, and if it does not know the request
+static bool check_refused(const char *reply) {
+	pid_t child;
+	RzCore *core = rz_core_new();
+	RzDebug *dbg = core->dbg;
+	gdb_replies.change = reply;
+	RzIODesc *desc = open_server(core, "gdb", serve_gdb, &child);
+	gdb_replies.change = "OK";
+	mu_assert_notnull(desc, "open");
+	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
+	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
+	const bool ok = !strcmp(reply, "OK");
+	mu_assert_eq(rz_io_desc_write_at(desc, 0x100, (const ut8 *)"abc", 3), ok ? 3 : -1, "write");
+	RzBreakpointItem item = { .addr = 0x5678, .size = 1, .perm = RZ_PERM_X };
+	mu_assert_eq(dbg->cur->breakpoint(dbg->bp, &item, true), ok, "set breakpoint");
+	mu_assert_eq(dbg->cur->breakpoint(dbg->bp, &item, false), ok, "remove breakpoint");
+	ut8 value[8] = { 1 };
+	mu_assert_true(dbg->cur->set_reg_profile(dbg, "=PC\trip\ngpr\trip\t8\t0\t0\n"), "set profile");
+	mu_assert_eq(gdbr_write_reg(desc->data, "rip", (char *)value, sizeof(value)), ok ? 0 : -1, "write register");
+	stop_child(child);
+	rz_core_free(core);
+	return true;
+}
+
+static bool test_debug_gdb_refused(void) {
+	mu_assert_true(check_refused("OK"), "accepted");
+	mu_assert_true(check_refused("E01"), "error");
+	mu_assert_true(check_refused(""), "not supported");
+	mu_end;
+}
+
+static bool test_debug_gdb_exit(void) {
+	pid_t child;
+	RzCore *core = rz_core_new();
+	RzDebug *dbg = core->dbg;
+	gdb_replies.exit = "W00";
+	RzIODesc *desc = open_server(core, "gdb", serve_gdb, &child);
+	gdb_replies.exit = NULL;
+	mu_assert_notnull(desc, "open");
+	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
+	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
+	dbg->cur->cont(dbg, 1, 1, 0);
+	mu_assert_eq(dbg->cur->wait(dbg, 1), RZ_DEBUG_REASON_DEAD, "wait");
+	mu_assert_false(((const libgdbr_t *)desc->data)->connected, "connected");
+	stop_child(child);
+	rz_core_free(core);
+	mu_end;
+}
+
 /// Two debuggers with their own connections
 static bool test_debug_gdb_two(void) {
 	pid_t child[2];
@@ -397,10 +525,17 @@ static bool test_debug_gdb_two(void) {
 	ut8 data[8];
 	for (int i = 0; i < 2; i++) {
 		core[i] = rz_core_new();
+		gdb_replies.first_register = i ? "1112131415161718" : "0102030405060708";
 		desc[i] = open_server(core[i], "gdb", serve_gdb, &child[i]);
 		mu_assert_notnull(desc[i], "open");
 		mu_assert_true(rz_debug_use(core[i]->dbg, "gdb"), "use");
 		mu_assert_true(core[i]->dbg->cur->attach(core[i]->dbg, 1), "attach");
+	}
+	gdb_replies.first_register = "0102030405060708";
+	for (int i = 0; i < 4; i++) {
+		RzDebug *dbg = core[i % 2]->dbg;
+		mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), 8, "read registers");
+		mu_assert_eq(data[0], i % 2 ? 0x11 : 0x01, "registers of the own connection");
 	}
 	rz_io_desc_close(desc[1]);
 	RzDebug *dbg = core[0]->dbg;
@@ -597,6 +732,10 @@ bool all_tests() {
 	mu_run_test(test_debug_gdb);
 	mu_run_test(test_debug_gdb_detach);
 	mu_run_test(test_debug_gdb_lost);
+	mu_run_test(test_debug_gdb_architecture);
+	mu_run_test(test_debug_gdb_vcont);
+	mu_run_test(test_debug_gdb_refused);
+	mu_run_test(test_debug_gdb_exit);
 	mu_run_test(test_debug_gdb_two);
 	mu_run_test(test_debug_io);
 	mu_run_test(test_debug_qnx);

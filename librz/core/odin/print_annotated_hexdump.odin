@@ -407,8 +407,10 @@ print_annotated_hexdump :: proc "contextless" (core: ^Core, length: c.int) {
 		return
 	}
 	print_header(&d)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for row in 0 ..< int(length) / d.columns {
-		if !print_row(&d, row, bytes[:length]) {
+		if util.rz_interrupt_is_breaked(core.intr) || !print_row(&d, row, bytes[:length]) {
 			break
 		}
 	}

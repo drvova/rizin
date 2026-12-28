@@ -237,7 +237,7 @@ on_register_write :: proc "c" (esil: ^Esil, name: cstring, value: ^u64) -> c.int
 
 @(private = "file")
 step_process :: proc "contextless" (debug: ^Debug) -> bool {
-	if rz_debug_step(debug, 1) < 1 {
+	if !rz_debug_step_advance(debug, false) {
 		libc.fprintf(libc.stderr, "Step failed\n")
 		return false
 	}
@@ -289,7 +289,7 @@ step_with_esil :: proc "contextless" (debug: ^Debug, esil: ^Esil) -> bool {
 }
 
 // Evaluates the current instruction and steps over it. Returns 0 if the step
-// failed or if there is a watchpoint for the execution of the instruction.
+// failed or raised a fault, or if there is a watchpoint for the execution of the instruction.
 @(export)
 rz_debug_esil_stepi :: proc "c" (debug: ^Debug) -> c.int {
 	current = debug
