@@ -310,3 +310,31 @@ d "block (result f64)" 027c
 d "block (result v128)" 027b
 d "block (result ?)" 0205
 d "block (result ?)" 0201
+d "table.get 1" 2501
+d "table.set 1" 2601
+ad "i32.extend8_s" c0
+ad "i32.extend16_s" c1
+ad "i64.extend8_s" c2
+ad "i64.extend16_s" c3
+ad "i64.extend32_s" c4
+d "i32.trunc_sat_f32_s" fc00
+d "i32.trunc_sat_f32_u" fc01
+d "i32.trunc_sat_f64_s" fc02
+d "i32.trunc_sat_f64_u" fc03
+d "i64.trunc_sat_f32_s" fc04
+d "i64.trunc_sat_f32_u" fc05
+d "i64.trunc_sat_f64_s" fc06
+d "i64.trunc_sat_f64_u" fc07
+d "memory.init 0 2" fc080200
+d "data.drop 2" fc0902
+d "memory.copy 0 0" fc0a0000
+d "memory.copy 1 0" fc0a0100
+d "memory.fill 0" fc0b00
+d "table.init 1 2" fc0c0201
+d "elem.drop 2" fc0d02
+d "table.copy 1 2" fc0e0102
+d "table.grow 1" fc0f01
+d "table.size 1" fc1001
+d "table.fill 1" fc1101
+d "memory.fill 0" fc8b0000
+d "atomic.fence" fe0300

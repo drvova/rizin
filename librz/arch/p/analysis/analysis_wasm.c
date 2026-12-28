@@ -118,6 +118,9 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 	case WASM_TYPE_OP_SIMD:
 		op->id = 0xfd;
 		break;
+	case WASM_TYPE_OP_MISC:
+		op->id = (0xfc << 8) | wop.op.misc;
+		break;
 	}
 
 	if (is_invalid(&wop)) {
@@ -276,6 +279,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			op->type = RZ_ANALYSIS_OP_TYPE_MOD;
 			break;
 		case WASM_OP_GETLOCAL:
+		case WASM_OP_TABLEGET:
 		case WASM_OP_I32LOAD:
 		case WASM_OP_I64LOAD:
 		case WASM_OP_F32LOAD:
@@ -294,6 +298,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 			break;
 		case WASM_OP_SETLOCAL:
 		case WASM_OP_TEELOCAL:
+		case WASM_OP_TABLESET:
 			op->type = RZ_ANALYSIS_OP_TYPE_STORE;
 			break;
 		case WASM_OP_I32EQZ:
@@ -331,6 +336,13 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		case WASM_OP_F64LE:
 		case WASM_OP_F64GE:
 			op->type = RZ_ANALYSIS_OP_TYPE_CMP;
+			break;
+		case WASM_OP_I32EXTEND8S:
+		case WASM_OP_I32EXTEND16S:
+		case WASM_OP_I64EXTEND8S:
+		case WASM_OP_I64EXTEND16S:
+		case WASM_OP_I64EXTEND32S:
+			op->type = RZ_ANALYSIS_OP_TYPE_CAST;
 			break;
 		case WASM_OP_I64OR:
 		case WASM_OP_I32OR:
@@ -455,9 +467,37 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		case WASM_OP_I64ATOMICRMW32UXCHG:
 			op->type = RZ_ANALYSIS_OP_TYPE_XCHG;
 			break;
+		case WASM_OP_ATOMICFENCE:
+			op->type = RZ_ANALYSIS_OP_TYPE_SYNC;
+			break;
 		default:
 			break;
 		}
+		break;
+	case WASM_TYPE_OP_MISC:
+		switch (wop.op.misc) {
+		case WASM_OP_I32TRUNCSATF32S:
+		case WASM_OP_I32TRUNCSATF32U:
+		case WASM_OP_I32TRUNCSATF64S:
+		case WASM_OP_I32TRUNCSATF64U:
+		case WASM_OP_I64TRUNCSATF32S:
+		case WASM_OP_I64TRUNCSATF32U:
+		case WASM_OP_I64TRUNCSATF64S:
+		case WASM_OP_I64TRUNCSATF64U:
+			op->type = RZ_ANALYSIS_OP_TYPE_CAST;
+			break;
+		case WASM_OP_MEMORYINIT:
+		case WASM_OP_MEMORYCOPY:
+		case WASM_OP_MEMORYFILL:
+		case WASM_OP_TABLEINIT:
+		case WASM_OP_TABLECOPY:
+		case WASM_OP_TABLEFILL:
+			op->type = RZ_ANALYSIS_OP_TYPE_STORE;
+			break;
+		default:
+			break;
+		}
+		break;
 	default:
 		break;
 	}
