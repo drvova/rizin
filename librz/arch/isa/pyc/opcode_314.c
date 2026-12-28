@@ -241,7 +241,7 @@ pyc_opcodes *opcode_314(void) {
 	def_op(.op_obj = ret->opcodes, .op_name = "INSTRUMENTED_LINE", .op_code = 254, .pop = 0, .push = 0);
 	def_op(.op_obj = ret->opcodes, .op_name = "ENTER_EXECUTOR", .op_code = 255, .pop = 0, .push = 0);
 
-	ret->extended_arg = 71;
+	ret->extended_arg = 69;
 	ret->have_argument = 0;
 	ret->jump_use_instruction_offset = true;
 

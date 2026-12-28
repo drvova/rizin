@@ -85,6 +85,70 @@ pyc_find_code :: proc "contextless" (bin: ^binary.Bin, address: u64) -> ^binary.
 	return nil
 }
 
+// Tells if the EXTENDED_ARG at the address is an instruction and not in the argument
+// of another one. Instructions of 1 or 3 bytes can only be found from the start of
+// the code.
+@(private = "file")
+is_instruction_start :: proc "contextless" (state: ^Pyc_State, bin: ^binary.Bin, code: ^binary.Pyc_Code_Object, address: u64) -> bool {
+	data: [512]u8
+	position := u64(code.start_offset)
+	for position < address {
+		size := int(min(address - position, len(data)))
+		if !bin.iob.read_at(bin.iob.io, position, raw_data(&data), c.size_t(size)) {
+			return false
+		}
+		i := 0
+		for i < size {
+			i += 3 if pyc_has_argument(state, data[i]) else 1
+		}
+		position += u64(i)
+	}
+	return position == address
+}
+
+// Returns the upper bits of the argument of the instruction at the address, which are
+// in the EXTENDED_ARG before it.
+pyc_extended_argument :: proc "contextless" (
+	state: ^Pyc_State,
+	bin: ^binary.Bin,
+	code: ^binary.Pyc_Code_Object,
+	address: u64,
+	bits: c.int,
+) -> u32 {
+	if bin == nil || bin.iob.read_at == nil || address < u64(code.start_offset) {
+		return 0
+	}
+	offset := address - u64(code.start_offset)
+	if bits == 16 {
+		prefix: [3]u8
+		if offset < len(prefix) || !bin.iob.read_at(bin.iob.io, address - len(prefix), raw_data(&prefix), len(prefix)) {
+			return 0
+		}
+		if state.instructions[prefix[0]].operation != .Extended_Arg ||
+		   !is_instruction_start(state, bin, code, address - len(prefix)) {
+			return 0
+		}
+		return u32(prefix[1]) << 16 | u32(prefix[2]) << 24
+	}
+	if offset % 2 != 0 {
+		return 0
+	}
+	prefixes: [6]u8 // an argument has up to 32 bits
+	size := int(min(offset, len(prefixes)))
+	if size == 0 || !bin.iob.read_at(bin.iob.io, address - u64(size), raw_data(&prefixes), c.size_t(size)) {
+		return 0
+	}
+	first := size
+	for first > 0 && state.instructions[prefixes[first - 2]].operation == .Extended_Arg {
+		first -= 2
+	}
+	argument: u32
+	for i := first; i < size; i += 2 {
+		argument = (argument | u32(prefixes[i + 1])) << 8
+	}
+	return argument
+}
+
 @(private = "file")
 init :: proc "c" (user: ^rawptr) -> c.bool {
 	user^ = util.calloc(1, size_of(Pyc_State))
