@@ -130,3 +130,38 @@ EXPECT=<<EOF
  PC: 0x0102
 EOF
 RUN
+
+NAME=pic highend nested calls keep the access RAM
+FILE=malloc://0x2000
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=highend
+e analysis.cpu=highend
+wx a1a2a3a4a5a6a7a8a9aaabacadaeaf @ 0
+# 0x100: call 0x120, 0x120: rcall 0x140, 0x140: call 0x160, all of them return
+wx 90ec00f0 @ 0x100
+wx 0fd81200 @ 0x120
+wx b0ec00f01200 @ 0x140
+wx 1200 @ 0x160
+s 0x100
+aezi
+aezs 3
+aezv PC
+p8 16 @ 0
+aezs
+aezv PC
+aezs
+aezv PC
+aezs
+aezv PC
+p8 1 @ 0xffc
+EOF
+EXPECT=<<EOF
+ PC: 0x000160
+a1a2a3a4a5a6a7a8a9aaabacadaeaf00
+ PC: 0x000144
+ PC: 0x000122
+ PC: 0x000104
+00
+EOF
+RUN

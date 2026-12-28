@@ -150,7 +150,7 @@ gpr	adcon0	.8	95	0
 gpr	stkptr	.8	96	0
 gpr	tablat	.8	97	0
 gpr	_sram	.8	98	0
-gpr	_stack	.8	99	0
+gpr	_stack	.768	104	0
 gpr	_skip	.8	100	0
 gpr wregs .8 101 0
 gpr statuss .8 102 0

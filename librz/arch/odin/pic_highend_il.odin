@@ -8,8 +8,9 @@
 // An instruction which skips the next one sets the variable `_skip`, because the
 // next one can have two or four bytes. Every instruction checks it first.
 //
-// TOSU, TOSH and TOSL hold the top of the return address stack. The entries below
-// it are written to the memory at `_stack`, with four bytes for each one.
+// TOSU, TOSH and TOSL hold the top of the return address stack. The hardware has
+// its own memory for the entries below it, they are the register `_stack` with 24
+// bits for each one, the first one is in the lowest bits.
 package rz_arch
 
 import il "rz:il/odin"
@@ -47,7 +48,10 @@ ACCESS_RAM_END :: 0x80
 SFR_BANK :: 0xf00
 
 @(private = "file")
-STACK_ENTRY_SIZE :: 4
+STACK_ENTRY_BITS :: 24
+
+@(private = "file")
+STACK_BITS :: 32 * STACK_ENTRY_BITS
 
 @(private = "file")
 INTERRUPT_PRIORITY_BIT :: 7
@@ -105,14 +109,13 @@ File_Operand :: struct {
 
 // It ends with nil.
 @(rodata, private = "file")
-REGISTERS := [8]cstring {
-	0 = "pc",
-	1 = "wregs",
-	2 = "statuss",
-	3 = "bsrs",
-	4 = "_sram",
-	5 = "_stack",
-	6 = "_skip",
+REGISTERS := [7]cstring {
+	0 = "wregs",
+	1 = "statuss",
+	2 = "bsrs",
+	3 = "_sram",
+	4 = "_stack",
+	5 = "_skip",
 }
 
 @(rodata, private = "file")
@@ -438,16 +441,19 @@ multiply_w :: proc "contextless" (factor: ^il.Pure) -> ^il.Effect {
 	)
 }
 
+// The number of the lowest bit of the entry of the stack to which STKPTR points
 @(private = "file")
-stack_address :: proc "contextless" () -> ^il.Pure {
-	index := il_unsigned(24, il_logand(sfr(.Stkptr), il_u8(0x1f)))
-	return il_add(il_unsigned(24, il_varg("_stack")), il_mul(index, il_u24(STACK_ENTRY_SIZE)))
+stack_entry_shift :: proc "contextless" () -> ^il.Pure {
+	index := il_unsigned(16, il_logand(sfr(.Stkptr), il_u8(0x1f)))
+	return il_mul(index, il_u16(STACK_ENTRY_BITS))
 }
 
 @(private = "file")
 push_next :: proc "contextless" (instruction: ^Pic_Highend_Instruction) -> ^il.Effect {
+	mask := il_shiftl0(il_unsigned(STACK_BITS, il_u24(0xffffff)), stack_entry_shift())
+	entry := il_shiftl0(il_unsigned(STACK_BITS, sfr24(.Tos)), stack_entry_shift())
 	return il_seq(
-		il_storew(stack_address(), sfr24(.Tos)),
+		il_setg("_stack", il_logor(il_logand(il_varg("_stack"), il_lognot(mask)), entry)),
 		set_sfr(.Stkptr, il_add(sfr(.Stkptr), il_u8(1))),
 		set_sfr24(.Tos, il_u24(pic_highend_next(instruction))),
 	)
@@ -457,7 +463,7 @@ push_next :: proc "contextless" (instruction: ^Pic_Highend_Instruction) -> ^il.E
 pop :: proc "contextless" () -> ^il.Effect {
 	return il_seq(
 		set_sfr(.Stkptr, il_sub(sfr(.Stkptr), il_u8(1))),
-		set_sfr24(.Tos, il_loadw(24, stack_address())),
+		set_sfr24(.Tos, il_unsigned(24, il_shiftr0(il_varg("_stack"), stack_entry_shift()))),
 	)
 }
 

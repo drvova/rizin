@@ -381,7 +381,7 @@ char *pic_highend_get_reg_profile(RzAnalysis *esil) {
 		"gpr	stkptr	.8	96	0\n"
 		"gpr	tablat	.8	97	0\n"
 		"gpr	_sram	.8	98	0\n"
-		"gpr	_stack	.8	99	0\n"
+		"gpr	_stack	.768	104	0\n"
 		"gpr	_skip	.8	100	0\n"
 		"gpr wregs .8 101 0\n"
 		"gpr statuss .8 102 0\n"
