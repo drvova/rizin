@@ -158,20 +158,14 @@ listen_unix :: proc "contextless" (s: ^Socket, path: cstring) -> bool {
 	return true
 }
 
-// Set the own address to a port of the loopback device or of all devices.
-// Returns false if port is not valid.
+// Set the own address to the own port of the loopback device or of all devices.
 @(private = "file")
-set_address :: proc "contextless" (s: ^Socket, port: cstring) -> bool {
+set_address :: proc "contextless" (s: ^Socket) {
 	s.sa = {
 		sin_family = .INET,
 	}
 	s.sa.sin_addr.s_addr = LOOPBACK_ADDRESS if s.local != 0 else posix.INADDR_ANY
-	s.port = rz_socket_port_by_name(port)
-	if s.port < 1 {
-		return false
-	}
 	s.sa.sin_port = u16be(u16(s.port))
-	return true
 }
 
 // Wait until the connection which was started without blocking is complete.
@@ -188,7 +182,7 @@ await_connection :: proc "contextless" (s: ^Socket, timeout: c.uint) -> bool {
 
 // Connect to one of the addresses of the host. The socket is closed on failure.
 @(private = "file")
-connect_address :: proc "contextless" (s: ^Socket, info: ^posix.addrinfo, port: cstring, protocol: c.int, timeout: c.uint) -> bool {
+connect_address :: proc "contextless" (s: ^Socket, info: ^posix.addrinfo, protocol: c.int, timeout: c.uint) -> bool {
 	fd := posix.socket(info.ai_family, info.ai_socktype, info.ai_protocol)
 	s.fd = c.int(fd)
 	if fd == -1 {
@@ -198,11 +192,8 @@ connect_address :: proc "contextless" (s: ^Socket, info: ^posix.addrinfo, port: 
 	// An interrupted connect() can't be repeated on every system, so it does not
 	// block, see http://www.madore.org/~david/computers/connect-intr.html
 	rz_socket_block_time(s, false, 0, 0)
-	if protocol == c.int(posix.Protocol.UDP) {
-		if !set_address(s, port) {
-			rz_socket_close(s)
-			return false
-		}
+	if protocol == c.int(posix.Protocol.UDP) && s.port != 0 {
+		set_address(s)
 		if posix.bind(fd, (^posix.sockaddr)(&s.sa), size_of(s.sa)) != .OK {
 			util.rz_sys_perror_str("bind")
 			rz_socket_close(s)
@@ -225,6 +216,8 @@ connect_address :: proc "contextless" (s: ^Socket, info: ^posix.addrinfo, port: 
 // Connect to host, which is a path for PROTOCOL_UNIX. The timeout is in seconds
 // and for each address of the host, 0 waits without a limit. The caller has to
 // free the socket in any case.
+// The system chooses the local port. Only for UDP, s.port selects one if it is not 0,
+// for a peer which sends to a fixed port.
 @(export)
 rz_socket_connect :: proc "c" (s: ^Socket, host, port: cstring, proto: c.int, timeout: c.uint) -> c.bool {
 	if !util.precondition(s != nil) {
@@ -235,8 +228,10 @@ rz_socket_connect :: proc "c" (s: ^Socket, host, port: cstring, proto: c.int, ti
 	if protocol == PROTOCOL_UNIX {
 		return c.bool(connect_unix(s, host))
 	}
+	// A connection with UDP succeeds without a peer, so the first address is taken, and
+	// rz_socket_listen() only knows IPv4.
 	hints := posix.addrinfo {
-		ai_family   = .UNSPEC,
+		ai_family   = .INET if protocol == c.int(posix.Protocol.UDP) else .UNSPEC,
 		ai_protocol = posix.Protocol(protocol),
 	}
 	addresses: ^posix.addrinfo
@@ -253,7 +248,7 @@ rz_socket_connect :: proc "c" (s: ^Socket, host, port: cstring, proto: c.int, ti
 	}
 	defer posix.freeaddrinfo(addresses)
 	for info := addresses; info != nil; info = info.ai_next {
-		if connect_address(s, info, port, protocol, timeout) {
+		if connect_address(s, info, protocol, timeout) {
 			return true
 		}
 	}
@@ -355,10 +350,14 @@ rz_socket_listen :: proc "c" (s: ^Socket, port, certificate: cstring) -> c.bool 
 	is_reused: c.int = 1
 	if !set_option(fd, .LINGER, &linger) ||
 	   !set_option(fd, .SNDBUF, &buffer_size) ||
-	   !set_option(fd, .REUSEADDR, &is_reused) ||
-	   !set_address(s, port) {
+	   !set_option(fd, .REUSEADDR, &is_reused) {
 		return false
 	}
+	s.port = rz_socket_port_by_name(port)
+	if s.port < 1 {
+		return false
+	}
+	set_address(s)
 	if !bind_no_eintr(fd, &s.sa) {
 		util.rz_sys_perror_str("bind")
 		rz_socket_close(s)
