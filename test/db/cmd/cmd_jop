@@ -860,6 +860,302 @@ CMDS=<<EOF
 /Js ">=0x1"
 EOF
 EXPECT=<<EOF
+Gadget 0x4071c0
+Stack change: 0x30
+Changed registers: x2 x19 x16 x29 x30 sp 
+Register dependencies:
+Memory Read: x19 Value: 0x18
+Var Read: x2
+
+Gadget 0x4071c4
+Stack change: 0x30
+Changed registers: x19 x16 x29 x30 sp 
+Register dependencies:
+Var Read: x2
+
+Gadget 0x4071c8
+Stack change: 0x30
+Changed registers: x16 x29 x30 sp 
+Register dependencies:
+Var Read: x2
+
+Gadget 0x4071cc
+Stack change: 0x30
+Changed registers: x29 x30 sp 
+Register dependencies:
+
+Gadget 0x4071e8
+Stack change: 0x30
+Changed registers: x16 x0 x1 x29 x30 sp 
+Register dependencies:
+Var Read: x2
+
+Gadget 0x4071ec
+Stack change: 0x30
+Changed registers: x0 x1 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x4071f0
+Stack change: 0x30
+Changed registers: x1 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x4072a4
+Stack change: 0x20
+Changed registers: x0 x19 x20 x16 x29 x30 sp 
+Register dependencies:
+Var Read: x19
+Var Read: x1
+
+Gadget 0x4072a8
+Stack change: 0x20
+Changed registers: x19 x20 x16 x29 x30 sp 
+Register dependencies:
+Var Read: x1
+
+Gadget 0x4072ac
+Stack change: 0x20
+Changed registers: x16 x29 x30 sp 
+Register dependencies:
+Var Read: x1
+
+Gadget 0x4072b0
+Stack change: 0x20
+Changed registers: x29 x30 sp 
+Register dependencies:
+
+Gadget 0x4077bc
+Stack change: 0x40
+Changed registers: x3 x19 x16 x29 x30 sp 
+Register dependencies:
+Memory Read: x19 Value: 0x40
+Var Read: x3
+
+Gadget 0x4077c0
+Stack change: 0x40
+Changed registers: x19 x16 x29 x30 sp 
+Register dependencies:
+Var Read: x3
+
+Gadget 0x4077c4
+Stack change: 0x40
+Changed registers: x16 x29 x30 sp 
+Register dependencies:
+Var Read: x3
+
+Gadget 0x4077c8
+Stack change: 0x40
+Changed registers: x29 x30 sp 
+Register dependencies:
+
+Gadget 0x4079e4
+Stack change: 0x40
+Changed registers: x2 x19 x16 x29 x30 sp 
+Register dependencies:
+Var Read: x4
+
+Gadget 0x4079e8
+Stack change: 0x40
+Changed registers: x19 x16 x29 x30 sp 
+Register dependencies:
+Var Read: x4
+
+Gadget 0x4079ec
+Stack change: 0x40
+Changed registers: x16 x29 x30 sp 
+Register dependencies:
+Var Read: x4
+
+Gadget 0x407a10
+Stack change: 0x40
+Changed registers: x19 x16 x3 x29 x30 sp 
+Register dependencies:
+Var Read: x4
+
+Gadget 0x407a14
+Stack change: 0x40
+Changed registers: x16 x3 x29 x30 sp 
+Register dependencies:
+Var Read: x4
+
+Gadget 0x407a18
+Stack change: 0x40
+Changed registers: x3 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x417e6c
+Stack change: 0xb0
+Changed registers: x29 x30 sp x4 x3 x2 
+Register dependencies:
+
+Gadget 0x418420
+Stack change: 0xd0
+Changed registers: x4 x29 x30 sp x3 x2 
+Register dependencies:
+
+Gadget 0x418424
+Stack change: 0xd0
+Changed registers: x29 x30 sp x3 x2 
+Register dependencies:
+
+Gadget 0x4189c8
+Stack change: 0xb0
+Changed registers: x4 x29 x30 sp x3 x2 
+Register dependencies:
+
+Gadget 0x4189cc
+Stack change: 0xb0
+Changed registers: x29 x30 sp x3 x2 
+Register dependencies:
+
+Gadget 0x419544
+Stack change: 0xc0
+Changed registers: x1 x0 x2 x7 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x419548
+Stack change: 0xc0
+Changed registers: x2 x7 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x41954c
+Stack change: 0xc0
+Changed registers: x7 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x419550
+Stack change: 0xc0
+Changed registers: x29 x30 sp 
+Register dependencies:
+
+Gadget 0x41b244
+Stack change: 0xb0
+Changed registers: x5 x0 x1 x7 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x41b248
+Stack change: 0xb0
+Changed registers: x1 x7 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x41b24c
+Stack change: 0xb0
+Changed registers: x7 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x41b250
+Stack change: 0xb0
+Changed registers: x29 x30 sp 
+Register dependencies:
+
+Gadget 0x41bc98
+Stack change: 0xd0
+Changed registers: x29 x30 sp x4 x3 x2 
+Register dependencies:
+
+Gadget 0x41c558
+Stack change: 0x100
+Changed registers: x29 x30 sp x4 x3 x2 
+Register dependencies:
+
+Gadget 0x42ca6c
+Stack change: 0x30
+Changed registers: x0 x19 x20 x16 x29 x30 sp 
+Register dependencies:
+Var Read: x19
+Var Read: x2
+
+Gadget 0x42ca70
+Stack change: 0x30
+Changed registers: x19 x20 x16 x29 x30 sp 
+Register dependencies:
+Var Read: x2
+
+Gadget 0x42e648
+Stack change: 0x20
+Changed registers: x1 x29 x30 sp x16 
+Register dependencies:
+Memory Read: x1 Value: 0xe0
+Memory Read: x1 Value: 0x1f
+Var Read: x1
+
+Gadget 0x42e64c
+Stack change: 0x20
+Changed registers: x29 x30 sp x1 x16 
+Register dependencies:
+Memory Read: x1 Value: 0x20
+Var Read: x1
+
+Gadget 0x430010
+Stack change: 0x30
+Changed registers: x0 x16 x19 x20 x29 x30 sp 
+Register dependencies:
+Var Read: x19
+Var Read: x3
+
+Gadget 0x430014
+Stack change: 0x30
+Changed registers: x16 x19 x20 x29 x30 sp 
+Register dependencies:
+Var Read: x3
+
+Gadget 0x430018
+Stack change: 0x30
+Changed registers: x19 x20 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x4383a8
+Stack change: 0x30
+Changed registers: x16 x19 x20 x1 x29 x30 sp 
+Register dependencies:
+Var Read: x20
+
+Gadget 0x4383ac
+Stack change: 0x30
+Changed registers: x19 x20 x1 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x4383b0
+Stack change: 0x30
+Changed registers: x1 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x438400
+Stack change: 0x30
+Changed registers: x16 x19 x20 x1 x29 x30 sp 
+Register dependencies:
+Var Read: x20
+
+Gadget 0x438404
+Stack change: 0x30
+Changed registers: x19 x20 x1 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x438408
+Stack change: 0x30
+Changed registers: x1 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x441934
+Stack change: 0xe0
+Changed registers: x4 x5 x6 x7 x8 x9 sp x17 x30 
+Register dependencies:
+
+Gadget 0x441938
+Stack change: 0xe0
+Changed registers: x6 x7 x8 x9 sp x17 x30 
+Register dependencies:
+
+Gadget 0x44193c
+Stack change: 0xe0
+Changed registers: x8 x9 sp x17 x30 
+Register dependencies:
+
+Gadget 0x441940
+Stack change: 0x10
+Changed registers: x17 x30 sp 
+Register dependencies:
+
 Gadget 0x4419e8
 Stack change: 0x200
 Changed registers: x29 x30 sp 
@@ -899,6 +1195,59 @@ Gadget 0x441aa4
 Stack change: 0x200
 Changed registers: sp 
 Register dependencies:
+
+Gadget 0x44a650
+Stack change: 0x90
+Changed registers: x19 x20 x16 x21 x22 x29 x30 sp 
+Register dependencies:
+Var Read: x22
+
+Gadget 0x44a654
+Stack change: 0x90
+Changed registers: x16 x21 x22 x29 x30 sp 
+Register dependencies:
+Var Read: x22
+
+Gadget 0x44a658
+Stack change: 0x90
+Changed registers: x21 x22 x29 x30 sp 
+Register dependencies:
+
+Gadget 0x44a65c
+Stack change: 0x90
+Changed registers: x29 x30 sp 
+Register dependencies:
+
+Gadget 0x44fc4c
+Stack change: 0x20
+Changed registers: x19 x20 x1 x29 x30 sp x16 
+Register dependencies:
+Var Read: x2
+Var Read: x1
+Var write: x1 Initial value: 0x0 New Value: 0x0
+
+Gadget 0x44fc50
+Stack change: 0x20
+Changed registers: x1 x29 x30 sp x16 
+Register dependencies:
+Var Read: x2
+Var Read: x1
+Var write: x1 Initial value: 0x0 New Value: 0x0
+
+Gadget 0x44fc54
+Stack change: 0x20
+Changed registers: x29 x30 sp x16 
+Register dependencies:
+Var Read: x1
+
+Gadget 0x44fd18
+Stack change: 0x30
+Changed registers: x29 x30 sp x0 x16 
+Register dependencies:
+Memory Read: x0 Value: 0x8
+Var Read: x1
+Var Read: x0
+Var write: x0 Initial value: 0x0 New Value: 0xffffffffffffffff
 
 EOF
 RUN
@@ -966,7 +1315,7 @@ Gadget 0x400844
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x41542c
+Memory Read: t7 Value: 0x542c
 Var Read: t7
 
 Gadget 0x400848
@@ -981,7 +1330,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415430
-Var write: t7 Initial value: 0x410000 New Value: 0x415430
+Var write: t7 Initial value: 0x0 New Value: 0x415430
 
 Gadget 0x400850
 Stack change: 0x0
@@ -994,7 +1343,7 @@ Gadget 0x400854
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415430
+Memory Read: t7 Value: 0x5430
 Var Read: t7
 
 Gadget 0x400858
@@ -1009,7 +1358,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415434
-Var write: t7 Initial value: 0x410000 New Value: 0x415434
+Var write: t7 Initial value: 0x0 New Value: 0x415434
 
 Gadget 0x400860
 Stack change: 0x0
@@ -1022,7 +1371,7 @@ Gadget 0x400864
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415434
+Memory Read: t7 Value: 0x5434
 Var Read: t7
 
 Gadget 0x400868
@@ -1037,7 +1386,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415438
-Var write: t7 Initial value: 0x410000 New Value: 0x415438
+Var write: t7 Initial value: 0x0 New Value: 0x415438
 
 Gadget 0x400870
 Stack change: 0x0
@@ -1050,7 +1399,7 @@ Gadget 0x400874
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415438
+Memory Read: t7 Value: 0x5438
 Var Read: t7
 
 Gadget 0x400878
@@ -1065,7 +1414,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x41543c
-Var write: t7 Initial value: 0x410000 New Value: 0x41543c
+Var write: t7 Initial value: 0x0 New Value: 0x41543c
 
 Gadget 0x400880
 Stack change: 0x0
@@ -1078,7 +1427,7 @@ Gadget 0x400884
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x41543c
+Memory Read: t7 Value: 0x543c
 Var Read: t7
 
 Gadget 0x400888
@@ -1093,7 +1442,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415440
-Var write: t7 Initial value: 0x410000 New Value: 0x415440
+Var write: t7 Initial value: 0x0 New Value: 0x415440
 
 Gadget 0x400890
 Stack change: 0x0
@@ -1106,7 +1455,7 @@ Gadget 0x400894
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415440
+Memory Read: t7 Value: 0x5440
 Var Read: t7
 
 Gadget 0x400898
@@ -1121,7 +1470,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415444
-Var write: t7 Initial value: 0x410000 New Value: 0x415444
+Var write: t7 Initial value: 0x0 New Value: 0x415444
 
 Gadget 0x4008a0
 Stack change: 0x0
@@ -1134,7 +1483,7 @@ Gadget 0x4008a4
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415444
+Memory Read: t7 Value: 0x5444
 Var Read: t7
 
 Gadget 0x4008a8
@@ -1149,7 +1498,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415448
-Var write: t7 Initial value: 0x410000 New Value: 0x415448
+Var write: t7 Initial value: 0x0 New Value: 0x415448
 
 Gadget 0x4008b0
 Stack change: 0x0
@@ -1162,7 +1511,7 @@ Gadget 0x4008b4
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415448
+Memory Read: t7 Value: 0x5448
 Var Read: t7
 
 Gadget 0x4008b8
@@ -1177,7 +1526,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x41544c
-Var write: t7 Initial value: 0x410000 New Value: 0x41544c
+Var write: t7 Initial value: 0x0 New Value: 0x41544c
 
 Gadget 0x4008c0
 Stack change: 0x0
@@ -1190,7 +1539,7 @@ Gadget 0x4008c4
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x41544c
+Memory Read: t7 Value: 0x544c
 Var Read: t7
 
 Gadget 0x4008c8
@@ -1205,7 +1554,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415450
-Var write: t7 Initial value: 0x410000 New Value: 0x415450
+Var write: t7 Initial value: 0x0 New Value: 0x415450
 
 Gadget 0x4008d0
 Stack change: 0x0
@@ -1218,7 +1567,7 @@ Gadget 0x4008d4
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415450
+Memory Read: t7 Value: 0x5450
 Var Read: t7
 
 Gadget 0x4008d8
@@ -1233,7 +1582,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415454
-Var write: t7 Initial value: 0x410000 New Value: 0x415454
+Var write: t7 Initial value: 0x0 New Value: 0x415454
 
 Gadget 0x4008e0
 Stack change: 0x0
@@ -1246,7 +1595,7 @@ Gadget 0x4008e4
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415454
+Memory Read: t7 Value: 0x5454
 Var Read: t7
 
 Gadget 0x4008e8
@@ -1261,7 +1610,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415458
-Var write: t7 Initial value: 0x410000 New Value: 0x415458
+Var write: t7 Initial value: 0x0 New Value: 0x415458
 
 Gadget 0x4008f0
 Stack change: 0x0
@@ -1274,7 +1623,7 @@ Gadget 0x4008f4
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415458
+Memory Read: t7 Value: 0x5458
 Var Read: t7
 
 Gadget 0x4008f8
@@ -1289,7 +1638,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x41545c
-Var write: t7 Initial value: 0x410000 New Value: 0x41545c
+Var write: t7 Initial value: 0x0 New Value: 0x41545c
 
 Gadget 0x400900
 Stack change: 0x0
@@ -1302,7 +1651,7 @@ Gadget 0x400904
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x41545c
+Memory Read: t7 Value: 0x545c
 Var Read: t7
 
 Gadget 0x400908
@@ -1317,7 +1666,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415460
-Var write: t7 Initial value: 0x410000 New Value: 0x415460
+Var write: t7 Initial value: 0x0 New Value: 0x415460
 
 Gadget 0x400910
 Stack change: 0x0
@@ -1330,7 +1679,7 @@ Gadget 0x400914
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415460
+Memory Read: t7 Value: 0x5460
 Var Read: t7
 
 Gadget 0x400918
@@ -1345,7 +1694,7 @@ Changed registers: t8 t7 t9
 Register dependencies:
 Var Read: t7
 Memory Read: t7 Value: 0x415464
-Var write: t7 Initial value: 0x410000 New Value: 0x415464
+Var write: t7 Initial value: 0x0 New Value: 0x415464
 
 Gadget 0x400920
 Stack change: 0x0
@@ -1358,7 +1707,7 @@ Gadget 0x400924
 Stack change: 0x0
 Changed registers: t9 t8 
 Register dependencies:
-Memory Read: t7 Value: 0x415464
+Memory Read: t7 Value: 0x5464
 Var Read: t7
 
 Gadget 0x400928

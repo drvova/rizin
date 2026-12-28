@@ -163,7 +163,9 @@ fail:
 
 RZ_IPI void rz_core_print_hexdump(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL const ut8 *buf,
 	int len, int base, int step, size_t zoomsz) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	char *string = rz_print_hexdump_str(core->print, addr, buf, len, base, step, zoomsz);
+	rz_interrupt_break_pop(core->intr);
 	if (!string) {
 		RZ_LOG_ERROR("fail to print hexdump at 0x%" PFMT64x "\n", addr);
 		return;
@@ -304,6 +306,7 @@ RZ_API RZ_OWN char *rz_core_print_dump_str(RZ_NONNULL RzCore *core, RzOutputMode
 	}
 
 	char *string = NULL;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	rz_io_read_at_mapped(core->io, addr, buffer, len);
 	RzPrint *print = core->print;
 	rz_print_init_rowoffsets(print);
@@ -323,6 +326,7 @@ RZ_API RZ_OWN char *rz_core_print_dump_str(RZ_NONNULL RzCore *core, RzOutputMode
 		break;
 	}
 
+	rz_interrupt_break_pop(core->intr);
 	print->use_comments = old_use_comments;
 	free(buffer);
 	return string;
@@ -364,6 +368,7 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_or_hexdiff_str(RZ_NONNULL RzCore *core
 			print->use_comments = old_use_comments;
 			return NULL;
 		}
+		rz_interrupt_break_push(core->intr, NULL, NULL);
 		rz_io_read_at_mapped(core->io, addr, buffer, len);
 		switch (mode) {
 		case RZ_OUTPUT_MODE_STANDARD:
@@ -376,6 +381,7 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_or_hexdiff_str(RZ_NONNULL RzCore *core
 			rz_warn_if_reached();
 			break;
 		}
+		rz_interrupt_break_pop(core->intr);
 		free(buffer);
 	} else {
 		switch (mode) {
@@ -509,9 +515,11 @@ RZ_IPI RZ_OWN char *rz_core_print_hexdump_refs(RZ_NONNULL RzCore *core, ut64 add
 	}
 	core->print->cols = 1;
 	core->print->flags |= RZ_PRINT_FLAGS_REFS;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	rz_io_read_at_mapped(core->io, address, buffer, len);
 	char *hexdump_str = rz_print_hexdump_str(core->print, address, buffer,
 		len, wordsize * 8, bitsize / 8, 1);
+	rz_interrupt_break_pop(core->intr);
 	core->print->flags &= ~RZ_PRINT_FLAGS_REFS;
 	core->print->cols = ocols;
 	free(buffer);

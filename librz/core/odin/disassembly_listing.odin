@@ -426,14 +426,12 @@ mark_address :: proc "contextless" (ds: ^Disassembly) {
 	}
 }
 
-// Prints the lines. Returns how many bytes they cover.
+// Prints the lines until the interruption of the caller. Returns how many bytes they cover.
 @(private = "file")
 print_addresses :: proc "contextless" (ds: ^Disassembly, keep_offsets: bool) -> (length: u64, result: Row_Result) {
 	core := ds.core
 	input := &ds.input
 	limit := u64(len(input.bytes)) if input.is_limited else u64(max(c.int))
-	util.rz_interrupt_break_push(core.intr, nil, nil)
-	defer util.rz_interrupt_break_pop(core.intr)
 	ds.at = input.addr
 	for ds.line < ds.line_limit && length < limit && length <= max(u64) - input.addr {
 		ds.index = c.int(length)
@@ -515,6 +513,8 @@ rz_core_print_disasm :: proc "c" (
 	if ds.input.max_op_size < 1 {
 		ds.input.max_op_size = DEFAULT_MAX_OP_SIZE
 	}
+	// An interruption of the search for the lines ends the listing too.
+	util.rz_interrupt_break_push(core.intr, nil, nil)
 	find_reference_lines(&ds)
 	reset_jump_shortcuts(core)
 	if own_json != nil {
@@ -526,6 +526,7 @@ rz_core_print_disasm :: proc "c" (
 	begin_emulation(&ds)
 
 	covered, result := print_addresses(&ds, bool(keep_offsets))
+	util.rz_interrupt_break_pop(core.intr)
 
 	if ds.pj != nil {
 		cons.rz_cons_pop(core.cons)

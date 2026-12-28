@@ -195,7 +195,7 @@ run_statement_elsewhere :: proc "contextless" (state: ^Shell_State, node: TS_Nod
 @(private = "file")
 run_empty_line :: proc "contextless" (core: ^Core) -> Command_Status {
 	if util.rz_interrupt_is_breaked(core.intr) {
-		core.intr.is_breaked = false
+		util.interrupt_set_breaked(core.intr, false)
 		return .Invalid
 	}
 	if core.cmdrepeat == 0 {
@@ -375,6 +375,11 @@ run_command :: proc "contextless" (state: ^Shell_State, node: TS_Node) -> Comman
 	args.has_space_after_cmd =
 		!types.ts_node_is_null(arguments) &&
 		types.ts_node_end_byte(command) < types.ts_node_start_byte(arguments)
+	// The maps, the cache or a debugged process can have changed the memory since the last seek.
+	// Without `io.ff` a block beyond the end of a file is an error, which belongs to the seek only.
+	if core.io != nil && core.io.ff != 0 {
+		rz_core_block_read(core)
+	}
 	status := rz_cmd_call_parsed_args(core.rcmd, args)
 	#partial switch status {
 	case .Wrong_Args:

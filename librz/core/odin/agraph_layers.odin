@@ -7,6 +7,7 @@
 package rz_core
 
 import "core:c"
+import "core:c/libc"
 import util "rz:util/odin"
 
 @(private)
@@ -324,32 +325,144 @@ neighbors_in :: #force_inline proc "contextless" (table: Neighbor_Table, node: ^
 	return table.parts[node.gnode.vec_id]
 }
 
-// The neighbors are nearly sorted from the last sweep.
+// The state of the sweeps which order the layers. A node is an index: the place in all layers one after
+// another before the first sweep. The neighbors decide the order of a layer, and the dependents of a node
+// are those which have it as neighbor. Both are stored one node after another, and the entries of a node
+// start at first_neighbor[node] and end at first_neighbor[node + 1].
 @(private = "file")
-sort_by_position :: proc "contextless" (nodes: []^Ascii_Node) {
-	for i in 1 ..< len(nodes) {
-		node := nodes[i]
-		position := i
-		for position > 0 && nodes[position - 1].pos_in_layer > node.pos_in_layer {
-			nodes[position] = nodes[position - 1]
-			position -= 1
-		}
-		nodes[position] = node
-	}
+Crossing_Sweep :: struct {
+	nodes:           []^Ascii_Node,
+	// The nodes in the current order of their layers
+	order:           []u32,
+	// The position of each node in its layer
+	positions:       []u32,
+	// For each node the place of the first node of its layer
+	starts:          []u32,
+	neighbors:       []u32,
+	first_neighbor:  []u32,
+	dependents:      []u32,
+	first_dependent: []u32,
+	// For nodes with a neighbor which moved since they were sorted by position
+	is_unsorted:     []bool,
+	// For each place whether the node there has to be compared with the next one, 1 or 0
+	unchecked:       []u8,
 }
 
-// Whether the edges of two adjacent nodes cross less often if the nodes are swapped. Both lists of
-// neighbors are sorted by the position.
 @(private = "file")
-is_swap_better :: proc "contextless" (left, right: []^Ascii_Node) -> bool {
+begin_sweep :: proc "contextless" (layers: []Graph_Layer, table: Neighbor_Table) -> (sweep: Crossing_Sweep) {
+	layer_starts := new_array(u32, len(layers))
+	defer free_array(layer_starts)
+	count := 0
+	for layer, number in layers {
+		layer_starts[number] = u32(count)
+		count += len(layer.nodes)
+	}
+	sweep.nodes = new_array(^Ascii_Node, count)
+	sweep.order = new_array(u32, count)
+	sweep.positions = new_array(u32, count)
+	sweep.starts = new_array(u32, count)
+	sweep.is_unsorted = new_array(bool, count)
+	sweep.unchecked = new_array(u8, count)
+	sweep.neighbors = new_array(u32, len(table.nodes))
+	sweep.first_neighbor = new_array(u32, count + 1)
+	sweep.dependents = new_array(u32, len(table.nodes))
+	sweep.first_dependent = new_array(u32, count + 2)
+	id := 0
+	for layer, number in layers {
+		for node, position in layer.nodes {
+			sweep.nodes[id] = node
+			sweep.order[id] = u32(id)
+			sweep.positions[id] = u32(position)
+			sweep.starts[id] = layer_starts[number]
+			sweep.is_unsorted[id] = true
+			sweep.unchecked[id] = 1
+			id += 1
+		}
+	}
+	end: u32
+	for node, index in sweep.nodes {
+		sweep.first_neighbor[index] = end
+		for neighbor in neighbors_in(table, node) {
+			neighbor_id := layer_starts[neighbor.layer] + u32(neighbor.pos_in_layer)
+			sweep.neighbors[end] = neighbor_id
+			sweep.first_dependent[neighbor_id + 2] += 1
+			end += 1
+		}
+	}
+	sweep.first_neighbor[count] = end
+
+	// first_dependent[node + 1] is the place for the next dependent of the node until all are stored
+	for index in 2 ..< len(sweep.first_dependent) {
+		sweep.first_dependent[index] += sweep.first_dependent[index - 1]
+	}
+	for index in 0 ..< count {
+		for neighbor in sweep.neighbors[sweep.first_neighbor[index]:sweep.first_neighbor[index + 1]] {
+			sweep.dependents[sweep.first_dependent[neighbor + 1]] = u32(index)
+			sweep.first_dependent[neighbor + 1] += 1
+		}
+	}
+	return
+}
+
+// Sets the order of the layers and releases the sweep.
+@(private = "file")
+end_sweep :: proc "contextless" (sweep: Crossing_Sweep, layers: []Graph_Layer) {
+	place := 0
+	for layer in layers {
+		for &node, position in layer.nodes {
+			node = sweep.nodes[sweep.order[place]]
+			node.pos_in_layer = c.int(position)
+			place += 1
+		}
+	}
+	free_array(sweep.nodes)
+	free_array(sweep.order)
+	free_array(sweep.positions)
+	free_array(sweep.starts)
+	free_array(sweep.neighbors)
+	free_array(sweep.first_neighbor)
+	free_array(sweep.dependents)
+	free_array(sweep.first_dependent)
+	free_array(sweep.is_unsorted)
+	free_array(sweep.unchecked)
+}
+
+// The neighbors of a node by their position. They are nearly sorted from the last sweep.
+@(private = "file")
+sorted_neighbors :: proc "contextless" (sweep: ^Crossing_Sweep, id: u32) -> []u32 {
+	nodes := sweep.neighbors[sweep.first_neighbor[id]:sweep.first_neighbor[id + 1]]
+	if !sweep.is_unsorted[id] {
+		return nodes
+	}
+	sweep.is_unsorted[id] = false
+	for i in 1 ..< len(nodes) {
+		node := nodes[i]
+		place := i
+		for place > 0 && sweep.positions[nodes[place - 1]] > sweep.positions[node] {
+			nodes[place] = nodes[place - 1]
+			place -= 1
+		}
+		nodes[place] = node
+	}
+	return nodes
+}
+
+// Whether the edges of two adjacent nodes cross less often if the nodes are swapped.
+@(private = "file")
+is_swap_better :: proc "contextless" (sweep: ^Crossing_Sweep, left_id, right_id: u32) -> bool {
+	left, right := sorted_neighbors(sweep, left_id), sorted_neighbors(sweep, right_id)
+	if len(left) == 1 && len(right) == 1 {
+		return sweep.positions[left[0]] > sweep.positions[right[0]]
+	}
 	// The pairs of edges which cross now, and those which would cross after the swap
 	crossings, swapped: int
 	smaller, not_greater: int
 	for node in left {
-		for smaller < len(right) && right[smaller].pos_in_layer < node.pos_in_layer {
+		position := sweep.positions[node]
+		for smaller < len(right) && sweep.positions[right[smaller]] < position {
 			smaller += 1
 		}
-		for not_greater < len(right) && right[not_greater].pos_in_layer <= node.pos_in_layer {
+		for not_greater < len(right) && sweep.positions[right[not_greater]] <= position {
 			not_greater += 1
 		}
 		crossings += smaller
@@ -358,23 +471,54 @@ is_swap_better :: proc "contextless" (left, right: []^Ascii_Node) -> bool {
 	return crossings > swapped
 }
 
-// Returns whether the order of the layer has changed.
+// Compares the adjacent nodes of a layer from the first to the last one and swaps them if that is better.
+// Only those are compared which were not adjacent before or which have a neighbor that moved: all others
+// would stay as they are. start is the place of the first node. Returns whether the order has changed.
 @(private = "file")
-order_layer :: proc "contextless" (layer: Graph_Layer, neighbors: Neighbor_Table) -> (is_changed: bool) {
-	for node in layer.nodes {
-		sort_by_position(neighbors_in(neighbors, node))
+order_layer :: proc "contextless" (sweep: ^Crossing_Sweep, start, count: int) -> bool {
+	order := sweep.order[start:start + count]
+	unchecked := sweep.unchecked[start:start + count]
+	first_moved, last_moved := -1, -1
+	for i := 0; i < count - 1; i += 1 {
+		next := libc.memchr(&unchecked[i], 1, c.size_t(count - 1 - i))
+		if next == nil {
+			break
+		}
+		i = int(uintptr(next) - uintptr(raw_data(unchecked)))
+		unchecked[i] = 0
+		left, right := order[i], order[i + 1]
+		if !is_swap_better(sweep, left, right) {
+			continue
+		}
+		order[i], order[i + 1] = right, left
+		unchecked[i + 1] = 1
+		if i > 0 {
+			unchecked[i - 1] = 1
+		}
+		if first_moved < 0 {
+			first_moved = i
+		}
+		last_moved = i + 1
 	}
-	for i in 1 ..< len(layer.nodes) {
-		left, right := layer.nodes[i - 1], layer.nodes[i]
-		if is_swap_better(neighbors_in(neighbors, left), neighbors_in(neighbors, right)) {
-			layer.nodes[i - 1], layer.nodes[i] = right, left
-			is_changed = true
+	if first_moved < 0 {
+		return false
+	}
+	for id, index in order[first_moved:last_moved + 1] {
+		position := u32(first_moved + index)
+		if sweep.positions[id] == position {
+			continue
+		}
+		sweep.positions[id] = position
+		for dependent in sweep.dependents[sweep.first_dependent[id]:sweep.first_dependent[id + 1]] {
+			place := sweep.starts[dependent] + sweep.positions[dependent]
+			sweep.is_unsorted[dependent] = true
+			sweep.unchecked[place] = 1
+			if sweep.positions[dependent] > 0 {
+				sweep.unchecked[place - 1] = 1
+			}
 		}
 	}
-	for node, position in layer.nodes {
-		node.pos_in_layer = c.int(position)
-	}
-	return
+	return true
 }
 
 // Orders the layers downwards by the layer in front of each, then upwards by the one behind it. The order
@@ -383,25 +527,33 @@ order_layer :: proc "contextless" (layer: Graph_Layer, neighbors: Neighbor_Table
 minimize_crossings :: proc "contextless" (graph: ^Ascii_Graph, layers: []Graph_Layer) {
 	above := create_neighbor_table(graph, .In, true)
 	defer free_neighbor_table(above)
+	down := begin_sweep(layers, above)
 	for _ in 0 ..= SWEEP_LIMIT {
 		is_changed := false
+		start := 0
 		for layer in layers {
-			is_changed |= order_layer(layer, above)
+			is_changed |= order_layer(&down, start, len(layer.nodes))
+			start += len(layer.nodes)
 		}
 		if !is_changed || util.rz_interrupt_is_breaked(graph.intr) {
 			break
 		}
 	}
+	end_sweep(down, layers)
 	// Without dummy nodes, edges lead to any of the later layers
 	below := create_neighbor_table(graph, .Out, false)
 	defer free_neighbor_table(below)
+	up := begin_sweep(layers, below)
 	for _ in 0 ..= SWEEP_LIMIT {
 		is_changed := false
+		start := len(up.nodes)
 		#reverse for layer in layers {
-			is_changed |= order_layer(layer, below)
+			start -= len(layer.nodes)
+			is_changed |= order_layer(&up, start, len(layer.nodes))
 		}
 		if !is_changed || util.rz_interrupt_is_breaked(graph.intr) {
 			break
 		}
 	}
+	end_sweep(up, layers)
 }

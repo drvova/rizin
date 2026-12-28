@@ -120,8 +120,8 @@ rz_cons_memcat :: proc "c" (cons: ^Cons, data: [^]u8, length: c.int) -> c.int {
 	if cons.flush {
 		rz_cons_flush(cons)
 	}
-	if has_break_word && cons.intr != nil {
-		cons.intr.is_breaked = true
+	if has_break_word {
+		util.interrupt_set_breaked(cons.intr, true)
 	}
 	return length
 }

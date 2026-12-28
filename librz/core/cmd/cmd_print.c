@@ -1533,7 +1533,9 @@ static void print_json_string(RzCore *core, const ut8 *block, ut32 len, RzStrEnc
 	opt.json = true;
 	opt.stop_at_nil = stop_at_nil;
 	opt.stop_at_unprintable = stop_at_unprintable;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	char *dstring = rz_str_stringify_raw_buffer(&opt, &dlength);
+	rz_interrupt_break_pop(core->intr);
 	if (!dstring) {
 		free(section);
 		return;
@@ -1741,7 +1743,9 @@ static void core_print_2bpp_tiles(RzCore *core, const ut8 *buf, ut32 tiles) {
 }
 
 static void core_print_raw_buffer(RzStrStringifyOpt *opt, RzCons *cons) {
+	rz_interrupt_break_push(cons->intr, NULL, NULL);
 	char *str = rz_str_stringify_raw_buffer(opt, NULL);
+	rz_interrupt_break_pop(cons->intr);
 	if (str) {
 		rz_cons_strcat(cons, str);
 		free(str);
@@ -2654,7 +2658,9 @@ RZ_IPI RzCmdStatus rz_print_hexdump_oct_handler(RzCore *core, int argc, const ch
 		if (!bytes) { \
 			return RZ_CMD_STATUS_ERROR; \
 		} \
+		rz_interrupt_break_push(core->intr, NULL, NULL); \
 		char *code = rz_lang_byte_array(bytes, size, type); \
+		rz_interrupt_break_pop(core->intr); \
 		free(bytes); \
 		if (RZ_STR_ISNOTEMPTY(code)) { \
 			rz_cons_println(core->cons, code); \
@@ -2667,7 +2673,9 @@ RZ_IPI RzCmdStatus rz_print_hexdump_oct_handler(RzCore *core, int argc, const ch
 #define CMD_PRINT_BYTE_ARRAY_HANDLER_ENDIAN(name, type) \
 	RZ_IPI RzCmdStatus name(RzCore *core, int argc, const char **argv) { \
 		bool big_endian = rz_config_get_b(core->config, "cfg.bigendian"); \
+		rz_interrupt_break_push(core->intr, NULL, NULL); \
 		char *code = rz_lang_byte_array(core->block, core->blocksize, big_endian ? type##_BE : type##_LE); \
+		rz_interrupt_break_pop(core->intr); \
 		if (RZ_STR_ISNOTEMPTY(code)) { \
 			rz_cons_println(core->cons, code); \
 		} \
@@ -3672,6 +3680,17 @@ RZ_IPI RzCmdStatus rz_cmd_base64_decode_handler(RzCore *core, int argc, const ch
 	return RZ_CMD_STATUS_OK;
 }
 
+#define BITS_PER_INTERRUPT_CHECK 0x10000
+
+/// Write the first \p n_bits of \p bytes into \p str, which is filled with zeros. An interrupt leaves the rest out.
+static void bits_to_str(RzCore *core, char *str, const ut8 *bytes, size_t n_bits) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < n_bits && !rz_interrupt_is_breaked(core->intr); i += BITS_PER_INTERRUPT_CHECK) {
+		rz_str_bits(str + i, bytes + i / 8, RZ_MIN(n_bits - i, BITS_PER_INTERRUPT_CHECK), NULL);
+	}
+	rz_interrupt_break_pop(core->intr);
+}
+
 RZ_IPI RzCmdStatus rz_print_bitstream_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
 	ut64 old_offset = core->offset;
 	const st32 len = clamped_argument(core, argc, argv, 1, 0);
@@ -3703,7 +3722,7 @@ RZ_IPI RzCmdStatus rz_print_bitstream_handler(RzCore *core, int argc, const char
 		rz_core_seek(core, old_offset + n_bytes, true);
 	}
 
-	rz_str_bits(buf, core->block, buf_len, NULL);
+	bits_to_str(core, buf, core->block, buf_len);
 
 	if (skip_n_chars) {
 		// we always show `len` bits, just shifted.
@@ -3740,7 +3759,7 @@ RZ_IPI RzCmdStatus rz_print_byte_bitstream_handler(RzCore *core, int argc, const
 		return RZ_CMD_STATUS_ERROR;
 	}
 	rz_io_read_at_mapped(core->io, start, bit_buf, len);
-	rz_str_bits(str_buf, (const ut8 *)bit_buf, len * 8, NULL);
+	bits_to_str(core, str_buf, bit_buf, len * 8);
 	rz_cons_println(core->cons, str_buf);
 	free(bit_buf);
 	free(str_buf);
@@ -4887,7 +4906,9 @@ RZ_IPI RzCmdStatus rz_print_columns_disassembly_handler(RzCore *core, int argc, 
 	ut64 osek = core->offset;
 	int pos_i = 0;
 	c->color = rz_config_get_i(core->config, "scr.color");
-	for (i = 0; i < columns; i++) {
+	// the commands of the columns forget an interrupt at their end
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = 0; i < columns && !rz_interrupt_is_breaked(core->intr); i++) {
 		(void)rz_cons_canvas_gotoxy(c, i * (w / columns), 0);
 		// TODO: Use the API directly
 		char *cmd = rz_str_newf("pdq %d @i:%d", rows, pos_i);
@@ -4910,6 +4931,7 @@ RZ_IPI RzCmdStatus rz_print_columns_disassembly_handler(RzCore *core, int argc, 
 
 		pos_i += rows;
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_core_seek(core, osek, true);
 
 	rz_cons_canvas_print(core->cons, c);
@@ -5045,7 +5067,9 @@ static bool print_hexdump_columns(RzCore *core, int user_rows, bool has_header, 
 	if (!strcmp(xcmd, "pxAl")) {
 		bsize *= 12;
 	}
-	for (i = 0; i < columns; i++) {
+	// the commands of the columns forget an interrupt at their end
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = 0; i < columns && !rz_interrupt_is_breaked(core->intr); i++) {
 		(void)rz_cons_canvas_gotoxy(c, i * (w / columns), 0);
 		char *cmd = rz_str_newf("%s %" PFMT64d " @ %" PFMT64u, xcmd, bsize, tsek);
 		char *dis = rz_core_cmd_str(core, cmd);
@@ -5071,6 +5095,7 @@ static bool print_hexdump_columns(RzCore *core, int user_rows, bool has_header, 
 		free(cmd);
 		tsek += bsize;
 	}
+	rz_interrupt_break_pop(core->intr);
 
 	rz_cons_canvas_print(core->cons, c);
 	rz_cons_canvas_free(c);
@@ -7102,7 +7127,9 @@ RZ_IPI RzCmdStatus rz_cmd_print_8bit_hexpair_handler(RzCore *core, int argc, con
 	if (!bytes) {
 		return RZ_CMD_STATUS_ERROR;
 	}
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	char *code = rz_lang_byte_array(bytes, len, RZ_LANG_BYTE_ARRAY_JSON);
+	rz_interrupt_break_pop(core->intr);
 	free(bytes);
 	if (RZ_STR_ISEMPTY(code)) {
 		free(code);

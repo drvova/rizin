@@ -147,7 +147,9 @@ bool test_rz_interrupt_layout(void) {
 	mu_assert_eq(rz_offsetof(RzInterrupt, sleep_begin), timeout + 8 + 4 * p, "sleep_begin");
 	mu_assert_eq(rz_offsetof(RzInterrupt, sleep_end), timeout + 8 + 5 * p, "sleep_end");
 	mu_assert_eq(rz_offsetof(RzInterrupt, cb_break), timeout + 8 + 6 * p, "cb_break");
-	mu_assert_eq(sizeof(RzInterrupt), timeout + 8 + 7 * p, "size");
+	mu_assert_eq(rz_offsetof(RzInterrupt, task), timeout + 8 + 7 * p, "task");
+	mu_assert_eq(rz_offsetof(RzInterrupt, task_hooked), timeout + 8 + 8 * p, "task_hooked");
+	mu_assert_eq(sizeof(RzInterrupt), timeout + 8 + 9 * p, "size");
 	mu_end;
 }
 
@@ -192,6 +194,49 @@ bool test_rz_interrupt_change_hook_signals(void) {
 	mu_end;
 }
 
+bool test_rz_interrupt_set_task(void) {
+	RzInterrupt *intr = rz_interrupt_new();
+	RzInterrupt *task = rz_interrupt_new();
+	mu_assert_notnull(intr, "rz_interrupt_new failed");
+	mu_assert_notnull(task, "rz_interrupt_new failed");
+	rz_interrupt_set_hook_signals(intr, true);
+	rz_interrupt_break_push(intr, NULL, NULL);
+	rz_interrupt_break_push(task, NULL, NULL);
+
+	rz_interrupt_set_task(intr, task);
+	rz_interrupt_raise(intr);
+	mu_assert_true(rz_interrupt_is_breaked(intr), "the task is interrupted");
+	rz_interrupt_set_task(intr, NULL);
+	mu_assert_false(rz_interrupt_is_breaked(intr), "the main task is not");
+	mu_assert_true(rz_interrupt_is_breaked(task), "the state is kept");
+
+	rz_interrupt_set_breaked(intr, true);
+	rz_interrupt_set_task(intr, task);
+	rz_interrupt_set_breaked(intr, false);
+	mu_assert_false(rz_interrupt_is_breaked(intr), "cleared for the task");
+	rz_interrupt_set_task(intr, NULL);
+	mu_assert_true(rz_interrupt_is_breaked(intr), "not cleared for the main task");
+	rz_interrupt_break_clear(intr);
+
+	// a signal belongs to the task which was running
+	rz_interrupt_raise_sigint();
+	rz_interrupt_set_task(intr, task);
+	mu_assert_false(rz_interrupt_is_breaked(intr), "signal of the main task");
+	rz_interrupt_set_task(intr, NULL);
+	mu_assert_true(rz_interrupt_is_breaked(intr), "the main task got the signal");
+	rz_interrupt_break_clear(intr);
+	rz_interrupt_set_task(intr, task);
+	rz_interrupt_raise_sigint();
+	rz_interrupt_set_task(intr, NULL);
+	mu_assert_false(rz_interrupt_is_breaked(intr), "signal of the task");
+	mu_assert_true(rz_interrupt_is_breaked(task), "the task got the signal");
+
+	rz_interrupt_set_task(intr, task);
+	rz_interrupt_free(intr);
+	rz_interrupt_free(task);
+	mu_end;
+}
+
 bool test_rz_interrupt_timeout_expires(void) {
 	RzInterrupt *intr = rz_interrupt_new();
 	mu_assert_notnull(intr, "rz_interrupt_new failed");
@@ -220,6 +265,7 @@ bool all_tests(void) {
 	mu_run_test(test_rz_interrupt_layout);
 	mu_run_test(test_rz_interrupt_clear_sigint);
 	mu_run_test(test_rz_interrupt_change_hook_signals);
+	mu_run_test(test_rz_interrupt_set_task);
 	mu_run_test(test_rz_interrupt_timeout_expires);
 	return tests_passed != tests_run;
 }

@@ -5626,6 +5626,8 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 	if (ds->max_op_size < 1) {
 		ds->max_op_size = 32;
 	}
+	// an interruption of the search for the lines ends the listing too
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	ds_reflines_init(ds);
 	/* reset jmp table if not asked to keep it */
 	if (!core->keep_asmqjmps) { // hack
@@ -5667,7 +5669,6 @@ RZ_API int rz_core_print_disasm(RZ_NONNULL RzCore *core, ut64 addr, RZ_NONNULL u
 	}
 
 	ds_print_esil_analysis_init(ds);
-	rz_interrupt_break_push(core->intr, NULL, NULL);
 	ut64 limit = ds->cbytes ? len : ST32_MAX;
 	ds->at = addr;
 	for (; ds->lines < ds->nlines && idx < limit && idx <= UT64_MAX - addr;
@@ -7126,6 +7127,7 @@ RZ_API RZ_OWN RzPVector /*<RzCoreDisasmOp *>*/ *rz_core_disasm_all_possible_opco
 	}
 	rz_pvector_reserve(vec, n_bytes);
 
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (ut64 position = 0; position < n_bytes && !rz_interrupt_is_breaked(core->intr); position++) {
 		ut64 offset = addr + position;
 		ut8 *ptr = buffer + position;
@@ -7160,5 +7162,6 @@ RZ_API RZ_OWN RzPVector /*<RzCoreDisasmOp *>*/ *rz_core_disasm_all_possible_opco
 		op->assembly_colored = colored_asm ? rz_strbuf_drain(colored_asm) : NULL;
 		rz_analysis_op_fini(&aop);
 	}
+	rz_interrupt_break_pop(core->intr);
 	return vec;
 }

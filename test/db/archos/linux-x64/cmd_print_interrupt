@@ -31,3 +31,45 @@ EXPECT=<<EOF
 124
 EOF
 RUN
+
+NAME=SIGINT ends the arrays, bits, encoded strings and columns before the last byte
+FILE==
+CMDS=<<EOF
+# the shell sends a SIGINT each 0.3 seconds until the end, because one which arrives before the prompt has no effect
+# the complete output of each command has as many bytes as the number behind -lt
+!sh -c 'n=$(echo "p8j 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 209715074; echo $?'
+!sh -c 'n=$(echo "pc 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 321126466; echo $?'
+!sh -c 'n=$(echo "pcd @! 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 157286466; echo $?'
+!sh -c 'n=$(echo "pB 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 419430401; echo $?'
+!sh -c 'n=$(echo "pu 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 157286401; echo $?'
+!sh -c 'n=$(echo "puw 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 157286305; echo $?'
+!sh -c 'n=$(echo "pCw 100000" | { rizin -N -q -e scr.columns=300 malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 91100180; echo $?'
+EOF
+EXPECT=<<EOF
+0
+0
+0
+0
+0
+0
+0
+EOF
+RUN
+
+NAME=SIGINT at the prompt ends the hexdumps and the disassembly of all bytes
+FILE==
+CMDS=<<EOF
+# the shell sends a SIGINT each 0.3 seconds until the end, because one which arrives before the prompt has no effect
+# the complete output of each command has more bytes, or as many lines, as the number behind -lt
+!sh -c 'n=$(echo "px 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 200000000; echo $?'
+!sh -c 'n=$(echo "pxw 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 200000000; echo $?'
+!sh -c 'n=$(echo "pxj 0x3200000" | { rizin -N -q malloc://64 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -c); test $n -gt 0 -a $n -lt 200000000; echo $?'
+!sh -c 'n=$(echo "pda @! 0x100000" | { rizin -N -q malloc://0x400000 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -l); test $n -gt 0 -a $n -lt 1048576; echo $?'
+EOF
+EXPECT=<<EOF
+0
+0
+0
+0
+EOF
+RUN

@@ -26,7 +26,7 @@ help_keys := [?]cstring {
 	"h,q", "", "go back, quit",
 	"p,P", "", "switch next/prev print mode",
 	"v", "", "view selected function arguments and variables",
-	"x,X", "", "see xrefs to the selected function",
+	"x,X", "", "see xrefs/refs to/from the selected function",
 	"tab", "", "toggle disasm column selection (to scroll in code)",
 	"!", "", "run 'afls' to sort all functions by address",
 	".", "", "seek to current function address",
@@ -197,6 +197,17 @@ show_function_browser_help :: proc "contextless" (core: ^Core) {
 	show_menu_help(core, cstring(util.rz_strbuf_get(help)))
 }
 
+// Shows the references to or from the selected function. The seek only changes if one of them is
+// followed.
+@(private = "file")
+show_function_references :: proc "contextless" (core: ^Core, addr: u64, is_incoming: bool) {
+	offset := core.offset
+	rz_core_seek(core, addr, true)
+	if rz_core_visual_xrefs(core, c.bool(is_incoming), true) == 0 && core.offset == addr {
+		rz_core_seek(core, offset, true)
+	}
+}
+
 // Runs commands with the selected function as current offset.
 @(private = "file")
 run_commands_at :: proc "contextless" (core: ^Core, addr: u64) {
@@ -319,9 +330,9 @@ handle_function_browser_key :: proc "contextless" (core: ^Core, key: c.int, addr
 	case 'd':
 		rz_core_visual_define(core, "", 0)
 	case 'x':
-		rz_core_visual_xrefs(core, false, true)
+		show_function_references(core, addr, true)
 	case 'X':
-		rz_core_visual_xrefs(core, true, true)
+		show_function_references(core, addr, false)
 	case 's':
 		rz_core_analysis_function_signature_editor(core, addr)
 	case 'c':

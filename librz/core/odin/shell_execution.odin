@@ -38,7 +38,7 @@ rz_core_cmd_init :: proc "c" (core: ^Core) {
 run_null_command :: proc "c" (user: rawptr) -> c.int {
 	core := (^Core)(user)
 	if util.rz_interrupt_is_breaked(core.intr) {
-		core.intr.is_breaked = false
+		util.interrupt_set_breaked(core.intr, false)
 		return 0
 	}
 	if core.cmdrepeat == 0 {

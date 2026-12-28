@@ -6,6 +6,22 @@
 #include <rz_util.h>
 #include <rz_io.h>
 
+/**
+ * \brief Seek in the whole address space of an IO, while rz_seek_offset() ends at ST64_MAX.
+ * \param addr Relative to the start if \p whence is not RZ_BUF_CUR, because an IO has no end. All values are
+ * valid for RZ_BUF_SET, the negative ones are the upper half of the addresses.
+ * \return ST64_MAX for all offsets which are not expressible, or -1 if the seek leaves the address space.
+ */
+static st64 seek_io_offset(ut64 *offset, st64 addr, int whence) {
+	const ut64 start = whence == RZ_BUF_CUR ? *offset : 0;
+	const ut64 target = start + (ut64)addr;
+	if (whence != RZ_BUF_SET && (addr < 0 ? target > start : target < start)) {
+		return -1;
+	}
+	*offset = target;
+	return RZ_MIN(target, ST64_MAX);
+}
+
 #include "buf_file.c"
 #include "buf_sparse.c"
 #include "buf_bytes.c"

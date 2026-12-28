@@ -471,14 +471,31 @@ static void jemalloc_print_narenas_450(RzCore *core, bool has_specified_addr, ut
 	}
 }
 
-// Helper to print bin info for a single arena
-static void jemalloc_print_arena_bins_450(RzCore *core, ut64 arena_addr, ut64 bin_info, RzConsPrintablePalette *pal, const RzJemallocConfig450 *config) {
-	arena_bin_info_t_450 b;
+typedef struct {
+	bool is_valid; ///< False if the description could not be read
+	arena_bin_info_t_450 info;
+} JemallocBinInfo450;
 
+// All arenas share the descriptions of the bins. They are read once for all of them, because every
+// read from a process is slow and a damaged list has thousands of arenas.
+static JemallocBinInfo450 *jemalloc_read_bin_infos_450(RzCore *core, ut64 bin_info, const RzJemallocConfig450 *config) {
+	JemallocBinInfo450 *infos = RZ_NEWS0(JemallocBinInfo450, config->sc_nbins);
+	if (!infos) {
+		return NULL;
+	}
 	for (ut32 j = 0; j < config->sc_nbins; j++) {
-		if (!read_and_parse_arena_bin_info_t_450(core->io, bin_info + j * config->bin_info_size, &b, config)) {
+		infos[j].is_valid = read_and_parse_arena_bin_info_t_450(core->io, bin_info + j * config->bin_info_size, &infos[j].info, config);
+	}
+	return infos;
+}
+
+// Helper to print bin info for a single arena
+static void jemalloc_print_arena_bins_450(RzCore *core, const JemallocBinInfo450 *infos, RzConsPrintablePalette *pal, const RzJemallocConfig450 *config) {
+	for (ut32 j = 0; j < config->sc_nbins; j++) {
+		if (!infos[j].is_valid) {
 			continue;
 		}
+		const arena_bin_info_t_450 b = infos[j].info;
 		PRINT_YA("    {\n");
 		PRINT_YA("       regsize : ");
 		PRINTF_BA("0x%" PFMT64x "\n", b.reg_size);
@@ -515,6 +532,10 @@ static void jemalloc_get_bins_450(RzCore *core, bool has_specified_addr, ut64 ad
 				RZ_LOG_ERROR("Failed to read je_arenas pointer\n");
 				return;
 			}
+			JemallocBinInfo450 *infos = jemalloc_read_bin_infos_450(core, bin_info, config);
+			if (!infos) {
+				return;
+			}
 			PRINTF_GA("arenas @ 0x%" PFMT64x " {\n", arenas);
 			while (i < JEMALLOC_MAX_ARENAS) {
 				if (!read_ptr_at(core->io, arenas + i * config->ptr_size, &arena_addr, config->ptr_size)) {
@@ -524,9 +545,10 @@ static void jemalloc_get_bins_450(RzCore *core, bool has_specified_addr, ut64 ad
 					break;
 				}
 				PRINTF_YA("  arenas[%d]: @ 0x%" PFMT64x " {\n", i++, arena_addr);
-				jemalloc_print_arena_bins_450(core, arena_addr, bin_info, pal, config);
+				jemalloc_print_arena_bins_450(core, infos, pal, config);
 				PRINT_YA("  }\n");
 			}
+			free(infos);
 		}
 		PRINT_GA("}\n");
 	} else {
@@ -537,8 +559,13 @@ static void jemalloc_get_bins_450(RzCore *core, bool has_specified_addr, ut64 ad
 			return;
 		}
 
+		JemallocBinInfo450 *infos = jemalloc_read_bin_infos_450(core, bin_info_addr, config);
+		if (!infos) {
+			return;
+		}
 		PRINTF_GA("arena_t @ 0x%" PFMT64x " bins[%d] {\n", arena_addr, config->sc_nbins);
-		jemalloc_print_arena_bins_450(core, arena_addr, bin_info_addr, pal, config);
+		jemalloc_print_arena_bins_450(core, infos, pal, config);
+		free(infos);
 		PRINT_GA("}\n");
 	}
 }
@@ -832,17 +859,34 @@ static void jemalloc_extent_info_530(RzCore *core, bool has_specified_addr, ut64
 	jemalloc_print_extent_info_530(core, edata_addr, config);
 }
 
-static void jemalloc_print_arena_bins_530(RzCore *core, ut64 arena, ut64 bin_info_addr, const RzJemallocConfig530 *config) {
+typedef struct {
+	bool is_valid; ///< False if the description could not be read
+	bin_info_t_530 info;
+} JemallocBinInfo530;
+
+// All arenas share the descriptions of the bins, so they are read once for all of them.
+static JemallocBinInfo530 *jemalloc_read_bin_infos_530(RzCore *core, ut64 bin_info, const RzJemallocConfig530 *config) {
+	JemallocBinInfo530 *infos = RZ_NEWS0(JemallocBinInfo530, config->sc_nbins);
+	if (!infos) {
+		return NULL;
+	}
+	for (ut32 j = 0; j < config->sc_nbins; j++) {
+		infos[j].is_valid = read_and_parse_bin_info_t_530(core->io, bin_info + j * config->bin_info_size, &infos[j].info, config);
+	}
+	return infos;
+}
+
+static void jemalloc_print_arena_bins_530(RzCore *core, ut64 arena, const JemallocBinInfo530 *infos, const RzJemallocConfig530 *config) {
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
-	bin_info_t_530 bin_info;
 	bin_t_530 bin;
 
 	ut64 bins_off = config->arena_offsets.bins;
 
 	for (ut32 j = 0; j < config->sc_nbins; j++) {
-		if (!read_and_parse_bin_info_t_530(core->io, bin_info_addr + j * config->bin_info_size, &bin_info, config)) {
+		if (!infos[j].is_valid) {
 			continue;
 		}
+		const bin_info_t_530 bin_info = infos[j].info;
 
 		ut64 bin_addr = arena + bins_off + j * config->bin_size;
 		if (!read_and_parse_bin_t_530(core->io, bin_addr, &bin, config)) {
@@ -879,6 +923,10 @@ static void jemalloc_get_bins_530(RzCore *core, bool has_specified_addr, ut64 ad
 			return;
 		}
 		if (rz_resolve_jemalloc(core, "je_arenas", &arenas_sym)) {
+			JemallocBinInfo530 *infos = jemalloc_read_bin_infos_530(core, bin_info, config);
+			if (!infos) {
+				return;
+			}
 			PRINTF_GA("arenas @ 0x%" PFMT64x " {\n", arenas_sym);
 			while (i < JEMALLOC_MAX_ARENAS) {
 				if (!read_ptr_at(core->io, arenas_sym + i * config->ptr_size, &arena_addr, config->ptr_size)) {
@@ -888,9 +936,10 @@ static void jemalloc_get_bins_530(RzCore *core, bool has_specified_addr, ut64 ad
 					break;
 				}
 				PRINTF_YA("  arenas[%d]: @ 0x%" PFMT64x " {\n", i++, arena_addr);
-				jemalloc_print_arena_bins_530(core, arena_addr, bin_info, config);
+				jemalloc_print_arena_bins_530(core, arena_addr, infos, config);
 				PRINT_YA("  }\n");
 			}
+			free(infos);
 		}
 		PRINT_GA("}\n");
 	} else {
@@ -901,8 +950,13 @@ static void jemalloc_get_bins_530(RzCore *core, bool has_specified_addr, ut64 ad
 			return;
 		}
 
+		JemallocBinInfo530 *infos = jemalloc_read_bin_infos_530(core, bin_info_addr, config);
+		if (!infos) {
+			return;
+		}
 		PRINTF_GA("arena_t @ 0x%" PFMT64x " bins[%d] {\n", arena_addr, config->sc_nbins);
-		jemalloc_print_arena_bins_530(core, arena_addr, bin_info_addr, config);
+		jemalloc_print_arena_bins_530(core, arena_addr, infos, config);
+		free(infos);
 		PRINT_GA("}\n");
 	}
 }

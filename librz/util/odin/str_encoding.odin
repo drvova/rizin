@@ -384,7 +384,8 @@ append_character :: #force_inline proc "contextless" (
 
 // Convert a buffer to a printable string. count receives the number of decoded
 // characters, where a malformed one counts as many as it has bytes, and may be
-// nil. The string ends with a newline unless it is JSON or empty.
+// nil. The string ends with a newline unless it is JSON or empty, and early if
+// rz_print_is_interrupted().
 @(export)
 rz_str_stringify_raw_buffer :: proc "c" (options: ^Stringify_Options, count: ^u32) -> [^]u8 {
 	if !precondition(options != nil && options.buffer != nil && options.encoding != .Guess) {
@@ -396,7 +397,7 @@ rz_str_stringify_raw_buffer :: proc "c" (options: ^Stringify_Options, count: ^u3
 	output: String_Buffer
 	rest := options.buffer[:options.length]
 	characters, column: u32
-	for len(rest) > 0 {
+	for len(rest) > 0 && !rz_print_is_interrupted() {
 		code_point: Code_Point
 		size := decode_character(rest, options.encoding, &code_point)
 		if size == 0 {

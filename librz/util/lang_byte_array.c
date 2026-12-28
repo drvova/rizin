@@ -3,13 +3,19 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_util.h>
+#include <rz_util/rz_print.h>
 #define RZ_LANG_BYTE_ARRAY_TRUNK_SIZE     16
 #define RZ_LANG_BYTE_ARRAY_TRUNK_SIZE_STR "16"
+
+/// Whether the array has no element at \p pos, because it is complete or was interrupted. It always has the first one.
+static bool is_end(size_t pos, size_t size) {
+	return pos >= size || (pos > 0 && rz_print_is_interrupted());
+}
 
 static void lang_byte_array_rizin(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	size_t pos = 0;
 	rz_strbuf_append(sb, "wx ");
-	for (pos = 0; pos < size; pos++) {
+	for (pos = 0; !is_end(pos, size); pos++) {
 		if (pos > 0 && !(pos % RZ_LANG_BYTE_ARRAY_TRUNK_SIZE)) {
 			rz_strbuf_append(sb, " ; sd +" RZ_LANG_BYTE_ARRAY_TRUNK_SIZE_STR "\nwx ");
 		}
@@ -23,7 +29,7 @@ static void lang_byte_array_rizin(RzStrBuf *sb, const ut8 *buffer, size_t size) 
 static void lang_byte_array_bash(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	bool append = false;
 	rz_strbuf_append(sb, "printf \"");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; !is_end(pos, size); pos++) {
 		if (pos > 0 && !(pos % RZ_LANG_BYTE_ARRAY_TRUNK_SIZE)) {
 			rz_strbuf_appendf(sb, "\" %s data.bin\nprintf \"", append ? ">>" : ">");
 			append = true;
@@ -34,33 +40,29 @@ static void lang_byte_array_bash(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 }
 
 static void lang_byte_array_c_cpp(RzStrBuf *sb, const ut8 *buffer, size_t size, size_t n_bytes, bool big_endian) {
-	const char *hex_c, *hex_e;
+	const char *hex;
 	size_t n_bits = n_bytes * 8;
 	size_t max_print;
 	ut64 value;
 
 	switch (n_bytes) {
 	case 2:
-		hex_c = " 0x%04" PFMT64x ",";
-		hex_e = " 0x%04" PFMT64x "\n};";
+		hex = " 0x%04" PFMT64x;
 		// ensure that is always aligned
 		size -= (size % n_bytes);
 		break;
 	case 4:
-		hex_c = " 0x%08" PFMT64x "u,";
-		hex_e = " 0x%08" PFMT64x "u\n};";
+		hex = " 0x%08" PFMT64x "u";
 		// ensure that is always aligned
 		size -= (size % n_bytes);
 		break;
 	case 8:
-		hex_c = " 0x%016" PFMT64x "ull,";
-		hex_e = " 0x%016" PFMT64x "ull\n};";
+		hex = " 0x%016" PFMT64x "ull";
 		// ensure that is always aligned
 		size -= (size % n_bytes);
 		break;
 	default:
-		hex_c = " 0x%02" PFMT64x ",";
-		hex_e = " 0x%02" PFMT64x "\n};";
+		hex = " 0x%02" PFMT64x;
 		break;
 	}
 	max_print = RZ_LANG_BYTE_ARRAY_TRUNK_SIZE / n_bytes;
@@ -70,30 +72,37 @@ static void lang_byte_array_c_cpp(RzStrBuf *sb, const ut8 *buffer, size_t size, 
 		return;
 	}
 	rz_strbuf_appendf(sb, "#define ARRAY_SIZE %" PFMTSZd "\nconst uint%" PFMTSZd "_t array[ARRAY_SIZE] = {\n ", size / n_bytes, n_bits);
-	for (size_t pos = 0, n_print = 0; pos < size; pos += n_bytes, n_print++) {
+	for (size_t pos = 0, n_print = 0; pos < size; n_print++) {
 		if (n_print > 0 && !(n_print % max_print)) {
 			rz_strbuf_append(sb, "\n ");
 		}
 		value = rz_read_ble(buffer + pos, big_endian, n_bits);
-		rz_strbuf_appendf(sb, (pos + n_bytes) < size ? hex_c : hex_e, value);
+		rz_strbuf_appendf(sb, hex, value);
+		pos += n_bytes;
+		if (is_end(pos, size)) {
+			rz_strbuf_append(sb, "\n};");
+			break;
+		}
+		rz_strbuf_append(sb, ",");
 	}
 }
 
 static void lang_byte_array_asm(RzStrBuf *sb, const ut8 *buffer, size_t size) {
+	size_t pos = 0;
 	rz_strbuf_append(sb, "byte_array:");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (; !is_end(pos, size); pos++) {
 		if (!(pos % RZ_LANG_BYTE_ARRAY_TRUNK_SIZE)) {
 			rz_strbuf_appendf(sb, "\n.byte 0x%02x", buffer[pos]);
 		} else {
 			rz_strbuf_appendf(sb, ", 0x%02x", buffer[pos]);
 		}
 	}
-	rz_strbuf_appendf(sb, "\n.equ byte_array_len, %" PFMTSZd, size);
+	rz_strbuf_appendf(sb, "\n.equ byte_array_len, %" PFMTSZd, pos);
 }
 
 static void lang_byte_array_golang(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	rz_strbuf_append(sb, "byteArray := []byte{\n ");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; !is_end(pos, size); pos++) {
 		if (pos > 0 && !(pos % (RZ_LANG_BYTE_ARRAY_TRUNK_SIZE))) {
 			rz_strbuf_append(sb, "\n ");
 		}
@@ -105,7 +114,7 @@ static void lang_byte_array_golang(RzStrBuf *sb, const ut8 *buffer, size_t size)
 static void lang_byte_array_java(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	int value = 0;
 	rz_strbuf_append(sb, "byte[] byteArray = new byte[] {\n ");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; !is_end(pos, size); pos++) {
 		if (pos > 0 && !(pos % (RZ_LANG_BYTE_ARRAY_TRUNK_SIZE))) {
 			rz_strbuf_append(sb, "\n ");
 		}
@@ -124,7 +133,7 @@ static char *lang_byte_array_json(const ut8 *buffer, size_t size) {
 		return NULL;
 	}
 	pj_a(pj);
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; !is_end(pos, size); pos++) {
 		pj_i(pj, buffer[pos]);
 	}
 	pj_end(pj);
@@ -134,7 +143,7 @@ static char *lang_byte_array_json(const ut8 *buffer, size_t size) {
 static void lang_byte_array_kotlin(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	int value = 0;
 	rz_strbuf_append(sb, "val byteArray = byteArrayOf(\n ");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; !is_end(pos, size); pos++) {
 		if (pos > 0 && !(pos % (RZ_LANG_BYTE_ARRAY_TRUNK_SIZE))) {
 			rz_strbuf_append(sb, "\n ");
 		}
@@ -163,17 +172,22 @@ static void lang_byte_array_nodejs(RzStrBuf *sb, const ut8 *buffer, size_t size)
 
 static void lang_byte_array_objective_c_cpp(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	rz_strbuf_append(sb, "NSData *byteArray = [[NSData alloc] initWithBytes:{\n ");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; pos < size;) {
 		if (pos > 0 && !(pos % (RZ_LANG_BYTE_ARRAY_TRUNK_SIZE))) {
 			rz_strbuf_append(sb, "\n ");
 		}
-		rz_strbuf_appendf(sb, (pos + 1) < size ? " 0x%02x," : " 0x%02x\n}];", buffer[pos]);
+		rz_strbuf_appendf(sb, " 0x%02x", buffer[pos++]);
+		if (is_end(pos, size)) {
+			rz_strbuf_append(sb, "\n}];");
+			break;
+		}
+		rz_strbuf_append(sb, ",");
 	}
 }
 
 static void lang_byte_array_python(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	rz_strbuf_append(sb, "byteArray = b'");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; !is_end(pos, size); pos++) {
 		if (pos > 0 && !(pos % (RZ_LANG_BYTE_ARRAY_TRUNK_SIZE))) {
 			rz_strbuf_append(sb, "'\nbyteArray += b'");
 		}
@@ -184,27 +198,37 @@ static void lang_byte_array_python(RzStrBuf *sb, const ut8 *buffer, size_t size)
 
 static void lang_byte_array_rust(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	rz_strbuf_appendf(sb, "let _: [u8; %" PFMTSZd "] = [\n ", size);
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; pos < size;) {
 		if (pos > 0 && !(pos % (RZ_LANG_BYTE_ARRAY_TRUNK_SIZE))) {
 			rz_strbuf_append(sb, "\n ");
 		}
-		rz_strbuf_appendf(sb, (pos + 1) < size ? " 0x%02x," : " 0x%02x\n];", buffer[pos]);
+		rz_strbuf_appendf(sb, " 0x%02x", buffer[pos++]);
+		if (is_end(pos, size)) {
+			rz_strbuf_append(sb, "\n];");
+			break;
+		}
+		rz_strbuf_append(sb, ",");
 	}
 }
 
 static void lang_byte_array_swift(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	rz_strbuf_append(sb, "let byteArray : [UInt8] = [\n ");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; pos < size;) {
 		if (pos > 0 && !(pos % (RZ_LANG_BYTE_ARRAY_TRUNK_SIZE))) {
 			rz_strbuf_append(sb, "\n ");
 		}
-		rz_strbuf_appendf(sb, (pos + 1) < size ? " 0x%02x," : " 0x%02x\n];", buffer[pos]);
+		rz_strbuf_appendf(sb, " 0x%02x", buffer[pos++]);
+		if (is_end(pos, size)) {
+			rz_strbuf_append(sb, "\n];");
+			break;
+		}
+		rz_strbuf_append(sb, ",");
 	}
 }
 
 static void lang_byte_array_yara(RzStrBuf *sb, const ut8 *buffer, size_t size) {
 	rz_strbuf_append(sb, "$byteArray = {\n ");
-	for (size_t pos = 0; pos < size; pos++) {
+	for (size_t pos = 0; !is_end(pos, size); pos++) {
 		if (pos > 0 && !(pos % (RZ_LANG_BYTE_ARRAY_TRUNK_SIZE))) {
 			rz_strbuf_append(sb, "\n ");
 		}
@@ -219,6 +243,9 @@ static void lang_byte_array_yara(RzStrBuf *sb, const ut8 *buffer, size_t size) {
  * \param  buffer  The buffer to read
  * \param  size    The buffer size
  * \param  type    The RzLangByteArrayType type
+ *
+ * The array ends early if rz_print_is_interrupted(), and is closed then. A size which is written in front of the
+ * elements is still that of the whole buffer.
  *
  * \return On success returns a string, otherwise NULL
  */
