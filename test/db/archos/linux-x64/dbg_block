@@ -1,0 +1,19 @@
+NAME=print commands show the stack of a process which went on
+FILE=bins/elf/analysis/x64-loop
+ARGS=-d
+CMDS=<<EOF
+e dbg.follow=0
+b 4
+dcu main
+# main stores argc at rbp - 0x14
+s rsp-0x1c
+wx 55555555
+pcj
+ds 4
+pcj
+EOF
+EXPECT=<<EOF
+[85,85,85,85]
+[1,0,0,0]
+EOF
+RUN
