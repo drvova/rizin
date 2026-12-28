@@ -1126,17 +1126,23 @@ EXPECT=<<EOF
         - "type"
 EOF
 RUN
-NAME=luac function with the name of another function
+
+NAME=luac functions with the names of other functions
 FILE=malloc://16
 CMDS=<<EOF
 af+ proto1 @ 0x900000
+af+ __index @ 0x900010
 o bins/luac/class55.luac
 afl~proto
+afl~index
 EOF
 EXPECT=<<EOF
 0x00000000    1 90           proto0
 0x00001000    1 33           proto1_1000
 0x00002000    1 18           proto2
 0x00900000    0 0            proto1
+0x00015000    0 0            __index_15000
+0x00015004    0 0            __newindex
+0x00900010    0 0            __index
 EOF
 RUN

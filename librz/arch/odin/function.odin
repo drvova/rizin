@@ -213,7 +213,9 @@ create_function_with_free_name :: proc "contextless" (
 	addr: u64,
 	type: c.int,
 ) -> ^Analysis_Function {
-	if util.str_is_empty(name) || !rz_analysis_function_exists_with_name(analysis, name) {
+	if util.str_is_empty(name) ||
+	   !rz_analysis_function_exists_with_name(analysis, name) ||
+	   rz_analysis_get_function_at(analysis, addr) != nil {
 		return rz_analysis_create_function(analysis, name, addr, type)
 	}
 	unique := util.rz_str_newf("%s_%llx", name, addr)

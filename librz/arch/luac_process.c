@@ -122,7 +122,7 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 		rz_return_val_if_fail(meta_name, NULL);
 		rz_meta_set(core->analysis, RZ_META_TYPE_COMMENT, meta_addr, 1, "Lua Metamethod Entry");
 
-		const RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, meta_name, meta_addr, RZ_ANALYSIS_FCN_TYPE_IMP); // ? RZ_ANALYSIS_FCN_TYPE_SYM
+		const RzAnalysisFunction *fcn = rz_analysis_create_function_with_free_name(core->analysis, meta_name, meta_addr, RZ_ANALYSIS_FCN_TYPE_IMP); // ? RZ_ANALYSIS_FCN_TYPE_SYM
 		(void)fcn;
 		meta_addr += 4;
 	}

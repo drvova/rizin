@@ -199,7 +199,8 @@ RZ_API RzAnalysisFunction *rz_analysis_create_function(RzAnalysis *analysis, con
  */
 RZ_IPI RZ_BORROW RzAnalysisFunction *rz_analysis_create_function_with_free_name(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *name, ut64 addr, RzAnalysisFcnType type) {
 	rz_return_val_if_fail(analysis && name, NULL);
-	if (RZ_STR_ISEMPTY(name) || !rz_analysis_function_exists_with_name(analysis, name)) {
+	if (RZ_STR_ISEMPTY(name) || !rz_analysis_function_exists_with_name(analysis, name) ||
+		rz_analysis_get_function_at(analysis, addr)) {
 		return rz_analysis_create_function(analysis, name, addr, type);
 	}
 	char *unique = rz_str_newf("%s_%" PFMT64x, name, addr);
