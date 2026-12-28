@@ -9,7 +9,7 @@ import "core:c"
 import "core:c/libc"
 import util "rz:util/odin"
 
-JAVA_MAX_ASSEMBLED :: 5
+JAVA_MAX_ASSEMBLED :: 6
 
 @(private = "file")
 find_definition :: proc "contextless" (text: cstring) -> (opcode, length: int, ok: bool) {
@@ -182,6 +182,40 @@ encode_operands :: proc "contextless" (
 	return size, true
 }
 
+// Encodes the instruction behind the prefix. Its operands have 16 bits then.
+@(private = "file")
+encode_wide :: proc "contextless" (output: ^[JAVA_MAX_ASSEMBLED]u8, text: cstring) -> (size: c.int, ok: bool) {
+	opcode, length, found := find_definition(text)
+	if !found || !java_can_be_wide(java_definitions[opcode].operands) {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"[!] java_assembler: '%s' cannot have the prefix wide.\n",
+			text,
+		)
+		return
+	}
+	operands := util.rz_str_trim_head_ro(cstring(([^]u8)(rawptr(text))[length:]))
+	if util.str_is_empty(operands) {
+		util.rz_log(#procedure, #file, #line, .Error, nil, "[!] java_assembler: the input is empty.\n")
+		return
+	}
+	output[1] = u8(opcode)
+	if java_definitions[opcode].operands == .Unsigned_8 {
+		index := parse_number(operands, operands, 0, c.int(max(u16))) or_return
+		put(output[2:], u16be(index))
+		return 4, true
+	}
+	index, next := parse_first_number(operands, c.int(max(u16))) or_return
+	constant := parse_number(next, operands, 0, c.int(max(u16))) or_return
+	put(output[2:], u16be(index))
+	put(output[4:], u16be(constant))
+	return 6, true
+}
+
 java_assemble :: proc "contextless" (
 	text: cstring,
 	pc: u64,
@@ -200,6 +234,10 @@ java_assemble :: proc "contextless" (
 	}
 	output[0] = u8(opcode)
 	operands := util.rz_str_trim_head_ro(cstring(([^]u8)(rawptr(text))[length:]))
+	if opcode == JAVA_WIDE && !util.str_is_empty(operands) {
+		size, ok = encode_wide(&output, operands)
+		return
+	}
 	size, ok = encode_operands(&output, java_definitions[opcode].operands, operands, pc)
 	return
 }
