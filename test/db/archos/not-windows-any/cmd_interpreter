@@ -22,3 +22,16 @@ EXPECT=<<EOF
 Hello
 EOF
 RUN
+
+NAME=SIGINT while the files are opened ends rizin before the commands
+FILE==
+CMDS=<<EOF
+# Opening a FIFO waits for the other side, so the signal arrives between both files
+!sh -c 'mkdir -p .tmp; rm -f .tmp/int1 .tmp/int2; mkfifo .tmp/int1 .tmp/int2'
+!sh -c 'rizin -N -qc "echo ran" .tmp/int1 .tmp/int2 2> /dev/null < /dev/null & p=$!; exec 3> .tmp/int1; kill -INT $p; exec 4> .tmp/int2; wait $p; echo status $?'
+!rm -f .tmp/int1 .tmp/int2
+EOF
+EXPECT=<<EOF
+status 1
+EOF
+RUN
