@@ -319,6 +319,12 @@ static int amd29k_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const u
 			op->fail = addr + 4;
 			op->delay = 1;
 			break;
+		case RZ_ANALYSIS_OP_TYPE_CALL:
+			// The return address is after the delay slot.
+			op->jump = amd29k_instr_jump(&instruction, addr);
+			op->fail = addr + 8;
+			op->delay = 1;
+			break;
 		case RZ_ANALYSIS_OP_TYPE_RJMP:
 			if (amd29k_instr_is_ret(&instruction)) {
 				op->type = RZ_ANALYSIS_OP_TYPE_RET;
