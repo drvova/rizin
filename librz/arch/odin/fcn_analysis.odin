@@ -325,9 +325,10 @@ skip_entry_op :: proc "contextless" (run: ^Fcn_Run) -> (is_skipped: bool) {
 	function := run.function
 	block := run.block
 	size := u64(run.op_size)
+	item := run.analysis.flb.get_at(run.analysis.flb.flag, run.start, false)
+	is_symbol := item != nil && bool(util.rz_str_startswith(item.name, "sym."))
 	if run.start + u64(i64(run.end_offset)) - size == function.addr {
-		item := run.analysis.flb.get_at(run.analysis.flb.flag, run.start, false)
-		if (item == nil || !util.rz_str_startswith(item.name, "sym.")) &&
+		if !is_symbol &&
 		   can_move_entry(function, function.addr + size) &&
 		   rz_analysis_block_relocate(block, block.addr + size, block.size - size) {
 			move_entry(function, function.addr + size)
@@ -337,8 +338,8 @@ skip_entry_op :: proc "contextless" (run: ^Fcn_Run) -> (is_skipped: bool) {
 	}
 	switch run.op.type & OP_TYPE_MASK {
 	case OP_TYPE_NOP:
-		// It belongs to the callee if the entry is the target of a call.
-		if run.keeps_entry_nop {
+		// It belongs to the function if the entry is the target of a call or a symbol.
+		if run.keeps_entry_nop || is_symbol {
 			return false
 		}
 	case OP_TYPE_TRAP, OP_TYPE_ILL:
