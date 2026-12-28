@@ -4,7 +4,9 @@
 // The result of assembling or disassembling several instructions.
 package rz_arch
 
+import "base:intrinsics"
 import "core:c"
+import "core:c/libc"
 import util "rz:util/odin"
 
 @(export)
@@ -60,7 +62,55 @@ rz_asm_code_set_equ :: proc "c" (code: ^Asm_Code, key, value: cstring) -> c.bool
 	return true
 }
 
-// Replace all keys in text, which must be on the heap and may be allocated again.
+@(private = "file")
+is_word_character :: proc "contextless" (character: u8) -> bool {
+	switch character {
+	case '0' ..= '9', 'A' ..= 'Z', 'a' ..= 'z', '_':
+		return true
+	}
+	return false
+}
+
+// Replace key in text, except for the places where it is a part of a longer name or
+// number.
+@(private = "file")
+replace_name :: proc "contextless" (text: [^]u8, key, value: cstring) -> [^]u8 {
+	text := text
+	key_size, value_size := len(key), len(value)
+	if key_size == 0 {
+		return text
+	}
+	name := ([^]u8)(key)
+	from := 0
+	for {
+		found := libc.strstr(cstring(text[from:]), key)
+		if found == nil {
+			return text
+		}
+		at := int(uintptr(found) - uintptr(text))
+		behind := at + key_size
+		starts_inside := at > 0 && is_word_character(text[at - 1]) && is_word_character(name[0])
+		ends_inside := is_word_character(text[behind]) && is_word_character(name[key_size - 1])
+		if starts_inside || ends_inside {
+			from = at + 1
+			continue
+		}
+		behind_size := len(cstring(text[behind:])) + 1
+		if value_size > key_size {
+			longer := ([^]u8)(util.realloc(text, c.size_t(at + value_size + behind_size)))
+			if longer == nil {
+				return text
+			}
+			text = longer
+		}
+		intrinsics.mem_copy(text[at + value_size:], text[behind:], behind_size)
+		intrinsics.mem_copy_non_overlapping(text[at:], rawptr(value), value_size)
+		from = at + value_size
+	}
+}
+
+// Replace the names of all labels and constants in text, which must be on the heap and
+// may be allocated again.
 @(export)
 rz_asm_code_equ_replace :: proc "c" (code: ^Asm_Code, text: cstring) -> cstring {
 	if !util.precondition(code != nil && text != nil) {
@@ -70,7 +120,7 @@ rz_asm_code_equ_replace :: proc "c" (code: ^Asm_Code, text: cstring) -> cstring 
 	if code.equs != nil {
 		for node := code.equs.head; node != nil; node = node.next {
 			equ := (^Asm_Equ)(node.val)
-			result = util.rz_str_replace(result, equ.key, equ.value, 1)
+			result = replace_name(result, equ.key, equ.value)
 		}
 	}
 	return cstring(result)
