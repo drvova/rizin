@@ -2251,6 +2251,40 @@ static void patch_capstone_bugs(cs_insn *insn, int bits, bool big_endian) {
 		}
 	}
 }
+#else
+/**
+ * \brief Set the change of the base by the instructions of FEAT_LRCPC3
+ *
+ * The encoding has no displacement, because the change is always the size of the access. Capstone only has it in the
+ * text and reports the displacement 0.
+ */
+static void set_lrcpc3_displacement(cs_insn *insn) {
+	if (!insn->detail || !insn->detail->writeback) {
+		return;
+	}
+	bool is_load = false;
+	bool is_pair = false;
+	switch (insn->id) {
+	case ARM64_INS_LDIAPP: // ldiapp w0, w1, [x2], 8
+		is_pair = true;
+		// fallthrough
+	case ARM64_INS_LDAPR: // ldapr w0, [x1], 4
+		is_load = true;
+		break;
+	case ARM64_INS_STILP: // stilp w0, w1, [x2, -8]!
+		is_pair = true;
+		break;
+	case ARM64_INS_STLR: // stlr w0, [x1, -4]!
+		break;
+	default:
+		return;
+	}
+	const arm64_reg reg = REGID64(0);
+	const bool is_word = (reg >= ARM64_REG_W0 && reg <= ARM64_REG_W30) || reg == ARM64_REG_WZR;
+	const st64 size = (is_word ? 4 : 8) * (is_pair ? 2 : 1);
+	insn->detail->arm64.operands[is_pair ? 2 : 1].mem.disp = is_load ? size : -size;
+	insn->detail->arm64.post_index = is_load;
+}
 #endif
 
 /**
@@ -2316,6 +2350,10 @@ static int analysis_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *bu
 	} else {
 #if CS_NEXT_VERSION < 6
 		patch_capstone_bugs(insn, a->bits, a->big_endian);
+#else
+		if (a->bits == 64) {
+			set_lrcpc3_displacement(insn);
+		}
 #endif
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 			op->mnemonic = rz_str_newf("%s%s%s",

@@ -106,10 +106,36 @@ analyze32 :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, raw: ^cs
 	}
 }
 
+// Sets the change of the base by the instructions of FEAT_LRCPC3. The encoding has no
+// displacement, because the change is always the size of the access. Capstone only
+// has it in the text and reports the displacement 0.
+@(private = "file")
+set_lrcpc3_displacement :: proc "contextless" (insn: ^Arm64_Instruction) {
+	if !insn.detail.writeback {
+		return
+	}
+	is_load, is_pair: bool
+	switch insn.id {
+	case cs.AARCH64_INS_LDAPR:
+		is_load = true
+	case cs.AARCH64_INS_LDIAPP:
+		is_load, is_pair = true, true
+	case cs.AARCH64_INS_STILP:
+		is_pair = true
+	case cs.AARCH64_INS_STLR:
+	case:
+		return
+	}
+	size := i64(armil64_register(insn, 0).bits / 8) * (2 if is_pair else 1)
+	insn.operands[2 if is_pair else 1].mem.disp = size if is_load else -size
+	insn.post_index = is_load
+}
+
 @(private = "file")
 analyze64 :: proc "contextless" (analysis: ^Analysis, op: ^Analysis_Op, raw: ^cs.cs_insn, mask: c.uint) {
 	state := (^State)(analysis.plugin_data)
 	insn := Arm64_Instruction{raw, &raw.detail.aarch64, state.handle}
+	set_lrcpc3_displacement(&insn)
 	arm64_analyze_instruction(op, &insn)
 	if mask & OP_MASK_OPEX != 0 {
 		op.opex = arm64_opex(&insn)
