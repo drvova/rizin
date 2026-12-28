@@ -83,6 +83,7 @@ Gdb :: struct {
 		profile:    cstring,
 		arch, bits: c.int,
 		valid:      c.bool,
+		described:  c.bool,
 	},
 	is_breaked:            c.bool,
 	interrupt:             ^util.Interrupt,

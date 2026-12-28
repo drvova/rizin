@@ -197,7 +197,8 @@ static int gdbr_parse_target_xml(libgdbr_t *g, char *xml_data, ut64 len) {
 		rz_list_free(flags);
 		return -1;
 	}
-	if (!(arch_regs = malloc(sizeof(gdb_reg_t) * (rz_list_length(regs) + 1)))) {
+	// The last one without a name and a size is the end
+	if (!(arch_regs = calloc(rz_list_length(regs) + 1, sizeof(gdb_reg_t)))) {
 		goto exit_err;
 	}
 	// approximate per-reg size estimates
@@ -339,6 +340,8 @@ static int gdbr_parse_target_xml(libgdbr_t *g, char *xml_data, ut64 len) {
 		free(profile);
 	}
 	g->target.valid = true;
+	g->target.described = true;
+	free(g->registers);
 	g->registers = arch_regs;
 	return 0;
 

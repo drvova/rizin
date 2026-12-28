@@ -3,6 +3,7 @@
 
 #include <rz_core.h>
 #include <rz_debug.h>
+#include <libgdbr.h>
 #include "minunit.h"
 
 #if __linux__
@@ -389,6 +390,39 @@ static bool test_debug_gdb_lost(void) {
 	mu_end;
 }
 
+/// The registers belong to the architecture unless the target describes its own
+static bool test_debug_gdb_architecture(void) {
+	pid_t child;
+	RzCore *core = rz_core_new();
+	RzDebug *dbg = core->dbg;
+	RzIODesc *desc = open_server(core, "gdb", serve_gdb, &child);
+	mu_assert_notnull(desc, "open");
+	const libgdbr_t *gdb = desc->data;
+	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
+	mu_assert_true(rz_debug_set_arch(dbg, "x86", 64), "x86");
+	rz_analysis_set_bits(core->analysis, 64);
+	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
+	mu_assert_true(gdb->target.valid, "registers of the architecture");
+	mu_assert_false(gdb->target.described, "registers of the target");
+	mu_assert_eq(gdb->target.arch, rz_sys_arch_id("x86"), "architecture");
+	mu_assert_eq(gdb->target.bits, 64, "bits");
+	char *profile = dbg->cur->reg_profile(dbg);
+	mu_assert_strcontains(profile, "=PC\trip", "64 bits");
+	free(profile);
+	mu_assert_true(dbg->cur->set_reg_profile(dbg, "=PC\tmine\ngpr\tmine\t8\t0\t0\n"), "set profile");
+	profile = dbg->cur->reg_profile(dbg);
+	mu_assert_strcontains(profile, "mine", "same architecture");
+	free(profile);
+	rz_analysis_set_bits(core->analysis, 32);
+	profile = dbg->cur->reg_profile(dbg);
+	mu_assert_strcontains(profile, "=PC\teip", "32 bits");
+	free(profile);
+	mu_assert_eq(gdb->target.bits, 32, "changed bits");
+	stop_child(child);
+	rz_core_free(core);
+	mu_end;
+}
+
 /// Two debuggers with their own connections
 static bool test_debug_gdb_two(void) {
 	pid_t child[2];
@@ -597,6 +631,7 @@ bool all_tests() {
 	mu_run_test(test_debug_gdb);
 	mu_run_test(test_debug_gdb_detach);
 	mu_run_test(test_debug_gdb_lost);
+	mu_run_test(test_debug_gdb_architecture);
 	mu_run_test(test_debug_gdb_two);
 	mu_run_test(test_debug_io);
 	mu_run_test(test_debug_qnx);

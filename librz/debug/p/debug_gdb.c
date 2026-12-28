@@ -478,9 +478,7 @@ static const char *rz_debug_gdb_reg_profile(RzDebug *dbg) {
 	if (!desc) {
 		return gdbr_get_reg_profile(arch, bits);
 	}
-	if (!desc->target.valid) {
-		gdbr_set_architecture(desc, arch, bits);
-	}
+	gdbr_set_architecture(desc, arch, bits);
 	if (desc->target.regprofile) {
 		return rz_str_dup(desc->target.regprofile);
 	}
