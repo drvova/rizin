@@ -31,3 +31,26 @@ EXPECT=<<EOF
 124
 EOF
 RUN
+
+NAME=SIGINT ends the arrays, bits, encoded strings and columns before the last byte
+FILE==
+CMDS=<<EOF
+# the complete output of each command has as many bytes as the number behind -lt
+!sh -c 'test $(echo "p8j 0x3200000" | timeout -k 40 -s INT 0.3 rizin -N -q malloc://64 | wc -c) -lt 209715074; echo $?'
+!sh -c 'test $(echo "pc 0x3200000" | timeout -k 40 -s INT 0.3 rizin -N -q malloc://64 | wc -c) -lt 321126466; echo $?'
+!sh -c 'test $(echo "pcd @! 0x3200000" | timeout -k 40 -s INT 0.3 rizin -N -q malloc://64 | wc -c) -lt 157286466; echo $?'
+!sh -c 'test $(echo "pB 0x3200000" | timeout -k 40 -s INT 0.3 rizin -N -q malloc://64 | wc -c) -lt 419430401; echo $?'
+!sh -c 'test $(echo "pu 0x3200000" | timeout -k 40 -s INT 0.3 rizin -N -q malloc://64 | wc -c) -lt 157286401; echo $?'
+!sh -c 'test $(echo "puw 0x3200000" | timeout -k 40 -s INT 0.3 rizin -N -q malloc://64 | wc -c) -lt 157286305; echo $?'
+!sh -c 'test $(echo "pCw 100000" | timeout -k 40 -s INT 0.3 rizin -N -q -e scr.columns=300 malloc://64 | wc -c) -lt 91100180; echo $?'
+EOF
+EXPECT=<<EOF
+0
+0
+0
+0
+0
+0
+0
+EOF
+RUN

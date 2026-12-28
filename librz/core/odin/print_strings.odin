@@ -19,7 +19,9 @@ String_End :: enum {
 // Prints the text which the options describe.
 @(private)
 print_stringified :: proc "contextless" (core: ^Core, options: ^util.Stringify_Options) {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
 	text := util.rz_str_stringify_raw_buffer(options, nil)
+	util.rz_interrupt_break_pop(core.intr)
 	if text == nil {
 		return
 	}
@@ -34,7 +36,9 @@ print_string_json :: proc "contextless" (core: ^Core, options: util.Stringify_Op
 	section := section_name_at(core, core.offset)
 	defer util.free(rawptr(section))
 	length: u32
+	util.rz_interrupt_break_push(core.intr, nil, nil)
 	text := util.rz_str_stringify_raw_buffer(&options, &length)
+	util.rz_interrupt_break_pop(core.intr)
 	defer util.free(text)
 	pj := util.pj_new()
 	defer util.pj_free(pj)

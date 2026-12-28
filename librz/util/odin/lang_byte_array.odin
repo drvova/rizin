@@ -44,14 +44,20 @@ Notation :: struct {
 	is_signed:  bool,
 }
 
+// Returns the number of items, which is smaller than that of the bytes after an interrupt. It
+// always writes the first one.
 @(private = "file")
-append_items :: proc "contextless" (buffer: ^String_Buffer, data: []u8, notation: Notation) {
+append_items :: proc "contextless" (buffer: ^String_Buffer, data: []u8, notation: Notation) -> int {
 	for value, i in data {
 		if i > 0 {
+			if rz_print_is_interrupted() {
+				return i
+			}
 			rz_strbuf_append(buffer, notation.separator if i % BYTES_PER_LINE != 0 else notation.line_break)
 		}
 		rz_strbuf_appendf(buffer, notation.item, c.int(i8(value)) if notation.is_signed else c.int(value))
 	}
+	return len(data)
 }
 
 @(private = "file")
@@ -61,10 +67,11 @@ append_between :: proc "contextless" (
 	start: cstring,
 	notation: Notation,
 	end: cstring,
-) {
+) -> int {
 	rz_strbuf_append(buffer, start)
-	append_items(buffer, data, notation)
+	count := append_items(buffer, data, notation)
 	rz_strbuf_append(buffer, end)
+	return count
 }
 
 @(private = "file")
@@ -75,7 +82,11 @@ append_bash :: proc "contextless" (buffer: ^String_Buffer, data: []u8) {
 		rest = rest[len(line):]
 		rz_strbuf_append(buffer, "printf \"")
 		append_items(buffer, line, {item = "\\%03o", separator = ""})
-		rz_strbuf_appendf(buffer, "\" %s data.bin%s", redirection, cstring("\n") if len(rest) > 0 else cstring(""))
+		is_last := len(rest) == 0 || bool(rz_print_is_interrupted())
+		rz_strbuf_appendf(buffer, "\" %s data.bin%s", redirection, cstring("") if is_last else cstring("\n"))
+		if is_last {
+			break
+		}
 		redirection = ">>"
 	}
 }
@@ -92,16 +103,16 @@ append_c_array :: proc "contextless" (buffer: ^String_Buffer, data: []u8, value_
 		)
 		return
 	}
-	item, last_item: cstring
+	item: cstring
 	switch value_size {
 	case 2:
-		item, last_item = " 0x%04llx,", " 0x%04llx\n};"
+		item = " 0x%04llx"
 	case 4:
-		item, last_item = " 0x%08llxu,", " 0x%08llxu\n};"
+		item = " 0x%08llxu"
 	case 8:
-		item, last_item = " 0x%016llxull,", " 0x%016llxull\n};"
+		item = " 0x%016llxull"
 	case:
-		item, last_item = " 0x%02llx,", " 0x%02llx\n};"
+		item = " 0x%02llx"
 	}
 	rz_strbuf_appendf(
 		buffer,
@@ -110,16 +121,20 @@ append_c_array :: proc "contextless" (buffer: ^String_Buffer, data: []u8, value_
 		c.size_t(value_size * 8),
 	)
 	for i in 0 ..< count {
-		if i > 0 && i % (BYTES_PER_LINE / value_size) == 0 {
-			rz_strbuf_append(buffer, "\n ")
+		if i > 0 {
+			if rz_print_is_interrupted() {
+				break
+			}
+			rz_strbuf_append(buffer, "," if i % (BYTES_PER_LINE / value_size) != 0 else ",\n ")
 		}
 		bytes := data[i * value_size:][:value_size]
 		value: u64
 		for j in 0 ..< value_size {
 			value = value << 8 | u64(bytes[j if is_big_endian else value_size - 1 - j])
 		}
-		rz_strbuf_appendf(buffer, item if i + 1 < count else last_item, c.ulonglong(value))
+		rz_strbuf_appendf(buffer, item, c.ulonglong(value))
 	}
+	rz_strbuf_append(buffer, "\n};")
 }
 
 @(private = "file")
@@ -141,7 +156,10 @@ json_array :: proc "contextless" (data: []u8) -> [^]u8 {
 		return nil
 	}
 	pj_a(json)
-	for value in data {
+	for value, i in data {
+		if i > 0 && rz_print_is_interrupted() {
+			break
+		}
 		pj_i(json, c.int(value))
 	}
 	pj_end(json)
@@ -151,6 +169,9 @@ json_array :: proc "contextless" (data: []u8) -> [^]u8 {
 // Returns a new string with source code which defines an array of the size bytes
 // at data, in the language selected by type. The caller releases it with free().
 // It is empty if size is 0. Returns nil if type is invalid.
+//
+// The array ends early if rz_print_is_interrupted(), and is closed then. A size which is
+// written in front of the elements is still that of all bytes.
 @(export)
 rz_lang_byte_array :: proc "c" (data: [^]u8, size: c.size_t, type: Byte_Array_Type) -> [^]u8 {
 	if !precondition(data != nil) {
@@ -165,9 +186,9 @@ rz_lang_byte_array :: proc "c" (data: [^]u8, size: c.size_t, type: Byte_Array_Ty
 	bytes := data[:size]
 	switch type {
 	case .Rizin:
-		append_between(&buffer, bytes, "wx ", {item = "%02x", separator = "", line_break = " ; sd +16\nwx "}, "")
-		if size > BYTES_PER_LINE {
-			rz_strbuf_appendf(&buffer, " ; sd -%zd", size)
+		count := append_between(&buffer, bytes, "wx ", {item = "%02x", separator = "", line_break = " ; sd +16\nwx "}, "")
+		if count > BYTES_PER_LINE {
+			rz_strbuf_appendf(&buffer, " ; sd -%zd", c.size_t(count))
 		}
 	case .Asm:
 		notation := Notation {
@@ -175,8 +196,8 @@ rz_lang_byte_array :: proc "c" (data: [^]u8, size: c.size_t, type: Byte_Array_Ty
 			separator  = ", ",
 			line_break = "\n.byte ",
 		}
-		append_between(&buffer, bytes, "byte_array:\n.byte ", notation, "")
-		rz_strbuf_appendf(&buffer, "\n.equ byte_array_len, %zd", size)
+		count := append_between(&buffer, bytes, "byte_array:\n.byte ", notation, "")
+		rz_strbuf_appendf(&buffer, "\n.equ byte_array_len, %zd", c.size_t(count))
 	case .Bash:
 		append_bash(&buffer, bytes)
 	case .C_Bytes:

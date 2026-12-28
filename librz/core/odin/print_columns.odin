@@ -74,7 +74,13 @@ rz_print_columns_disassembly_handler :: proc "c" (core: ^Core, argc: c.int, argv
 	defer cons.rz_cons_canvas_free(canvas)
 	previous := core.offset
 	first_op: c.int
+	// The commands of the columns forget an interrupt at their end.
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for column in 0 ..< columns {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		cons.rz_cons_canvas_gotoxy(canvas, column * (width / columns), 0)
 		command := util.rz_str_newf("pdq %d @i:%d", rows, first_op)
 		defer util.free(rawptr(command))
@@ -224,7 +230,13 @@ print_hexdump_columns :: proc "contextless" (
 	defer cons.rz_cons_canvas_free(canvas)
 	addr := core.offset
 	size := i64(cells) * i64(rows) * i64(bytes_per_cell)
+	// The commands of the columns forget an interrupt at their end.
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for column in 0 ..< columns {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		cons.rz_cons_canvas_gotoxy(canvas, column * (width / columns), 0)
 		line := util.rz_str_newf("%s %lld @ %llu", command, size, addr)
 		defer util.free(rawptr(line))

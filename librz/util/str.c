@@ -4261,6 +4261,8 @@ static inline bool stringification_has_incomplete_tail(const ut8 *buf, ut32 bufl
 /**
  * \brief Converts a raw buffer to a printable string based on the selected options
  *
+ * The string ends early if rz_print_is_interrupted().
+ *
  * \param  option Pointer to RzStrStringifyOpt.
  * \param  length The real string length.
  * \return The stringified raw buffer
@@ -4281,7 +4283,7 @@ RZ_API RZ_OWN char *rz_str_stringify_raw_buffer(RzStrStringifyOpt *option, RZ_NU
 	int rsize = 1; // rune size
 
 	rz_strbuf_init(&sb);
-	for (ut32 i = 0, line_runes = 0; i < buflen; i += rsize) {
+	for (ut32 i = 0, line_runes = 0; i < buflen && !rz_print_is_interrupted(); i += rsize) {
 		if (enc == RZ_STRING_ENC_UTF32LE) {
 			rsize = rz_utf32le_decode(&buf[i], buflen - i, &code_point, true);
 			if (rsize) {
