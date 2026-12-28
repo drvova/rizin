@@ -1123,9 +1123,6 @@ static bool rcc_next(RzEgg *egg, int depth) {
 			eprintf("Cannot mkvar\n");
 			return true;
 		}
-		if (*ocn == '.') {
-			e->call(egg, str, 1);
-		}
 		if (!strcmp(str, "while")) {
 			char var[128];
 			if (egg->lang.lastctxdelta >= 0 || CTX < 1) {
@@ -1178,7 +1175,9 @@ static bool rcc_next(RzEgg *egg, int depth) {
 					}
 				}
 			}
-			if (egg->lang.docall) {
+			if (egg->lang.docall && *ocn == '.') {
+				e->call(egg, str, 1);
+			} else if (egg->lang.docall) {
 				e->comment(egg, "call in egg->lang.mode %d", egg->lang.mode);
 				e->call(egg, str, 0);
 			}
@@ -1365,7 +1364,8 @@ static int parse_char(RzEgg *egg, char c, int depth) {
 			elem_terminate(egg);
 			if (egg->lang.elem_n > 0) {
 				rcc_element(egg, egg->lang.elem);
-			} else {
+			} else if (!CTX) {
+				// a function without a frame, and not a call without arguments
 				e->frame(egg, 0);
 			}
 			egg->lang.elem_n = 0;

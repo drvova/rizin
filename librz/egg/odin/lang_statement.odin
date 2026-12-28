@@ -715,9 +715,6 @@ finish_call :: proc "contextless" (egg: ^Egg, depth: int) -> bool {
 	output := raw_data(&operand_buffer)
 	callee := rz_egg_lang_mkvar(egg, output, cstring(name), 0)
 	defer util.free(rawptr(callee))
-	if name[0] == '.' {
-		emit.call(egg, callee, 1)
-	}
 	if equals_text(callee, "while") {
 		if lang.lastctxdelta >= 0 || egg.context_ < 1 {
 			libc.fprintf(libc.stderr, "ERROR: Unsupported while syntax\n")
@@ -746,8 +743,12 @@ finish_call :: proc "contextless" (egg: ^Egg, depth: int) -> bool {
 		case .Done:
 			lang.docall = 0
 		case .Unknown:
-			emit.comment(egg, "call in egg->lang.mode %d", lang.mode)
-			emit.call(egg, callee, 0)
+			if name[0] == '.' {
+				emit.call(egg, callee, 1)
+			} else {
+				emit.comment(egg, "call in egg->lang.mode %d", lang.mode)
+				emit.call(egg, callee, 0)
+			}
 		}
 	}
 	if lang.nargs > 0 {

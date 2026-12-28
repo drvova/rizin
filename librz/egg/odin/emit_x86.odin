@@ -151,7 +151,8 @@ set_string :: proc "c" (egg: ^Egg, destination, text: cstring, length: c.int) {
 
 @(private = "file")
 call :: proc "c" (egg: ^Egg, address: cstring, is_pointer: c.int) {
-	rz_egg_printf(egg, "  call [%s]\n" if is_pointer != 0 else "  call %s\n", address)
+	// The operand of a variable has its brackets already.
+	rz_egg_printf(egg, "  call %s\n", address)
 }
 
 @(private = "file")
