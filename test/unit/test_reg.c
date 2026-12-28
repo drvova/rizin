@@ -583,6 +583,45 @@ static bool test_rz_reg_profile_cleanup(void) {
 	mu_end;
 }
 
+static bool test_rz_reg_replaced_items(void) {
+	const char *wide = "# wide\n=PC pc\ngpr pc .64 0 0\ngpr sp .64 8 0 # stack\n";
+	const char *narrow = "=PC ip\ngpr ip .16 0 0\n";
+	RzReg *reg = rz_reg_new();
+	mu_assert_true(rz_reg_set_profile_string(reg, wide), "load the first profile");
+	RzRegItem *pc = rz_reg_get(reg, "pc", RZ_REG_TYPE_ANY);
+	RzRegItem *sp = rz_reg_get(reg, "sp", RZ_REG_TYPE_ANY);
+	mu_assert_true(rz_reg_set_value(reg, pc, 42), "set a register");
+
+	mu_assert_true(rz_reg_set_profile_string(reg, narrow), "load the second profile");
+	RzRegItem *ip = rz_reg_get(reg, "ip", RZ_REG_TYPE_ANY);
+	mu_assert_null(rz_reg_get(reg, "pc", RZ_REG_TYPE_GPR), "a replaced register cannot be found");
+	mu_assert_ptreq(rz_reg_get_by_role(reg, RZ_REG_NAME_PC), ip, "role of the second profile");
+	mu_assert_eq(rz_list_length(reg->allregs), 1, "registers of the second profile");
+	mu_assert_null(reg->reg_profile_cmt, "comments of the second profile");
+	mu_assert_eq(reg->bits, 16, "sizes of the second profile");
+	mu_assert_streq(pc->name, "pc", "a replaced register is valid");
+	mu_assert_streq(sp->comment, "stack", "comment of a replaced register");
+
+	mu_assert_true(rz_reg_set_profile_string(reg, wide), "load the first profile again");
+	mu_assert_ptreq(rz_reg_get(reg, "pc", RZ_REG_TYPE_ANY), pc, "the register is used again");
+	mu_assert_ptreq(rz_reg_get_by_role(reg, RZ_REG_NAME_PC), pc, "role of the first profile");
+	mu_assert_null(rz_reg_get(reg, "ip", RZ_REG_TYPE_GPR), "register of the second profile");
+	mu_assert_eq(rz_list_length(reg->allregs), 2, "registers of the first profile");
+	mu_assert_eq(rz_list_length(reg->reg_profile.defs), 2, "definitions of the first profile");
+	mu_assert_streq(reg->reg_profile_cmt, "# wide\n", "comments of the first profile");
+	mu_assert_eq(reg->bits, 64, "sizes of the first profile");
+	mu_assert_eq(rz_reg_get_value(reg, pc), 0, "a change of the profile clears the values");
+	mu_assert_true(rz_reg_set_value(reg, sp, UT64_MAX), "set a register again");
+	mu_assert_eq(rz_reg_getv(reg, "sp"), UT64_MAX, "get a register again");
+
+	mu_assert_false(rz_reg_set_profile_string(reg, "invalid pc .32 0 0\n"), "invalid profile");
+	mu_assert_streq(pc->name, "pc", "valid after an invalid profile");
+	mu_assert_true(rz_reg_set_profile_string(reg, wide), "load the first profile after an invalid one");
+	mu_assert_ptreq(rz_reg_get(reg, "sp", RZ_REG_TYPE_ANY), sp, "used again after an invalid profile");
+	rz_reg_free(reg);
+	mu_end;
+}
+
 static bool test_rz_reg_layout(void) {
 	const size_t ptr = sizeof(void *);
 	mu_assert_eq(sizeof(RzRegProfileAlias), 3 * ptr, "alias size");
@@ -622,6 +661,7 @@ static bool test_rz_reg_layout(void) {
 	mu_assert_eq(offsetof(RzReg, size), 109 * ptr + 12, "reg size");
 	mu_assert_eq(offsetof(RzReg, is_thumb), 109 * ptr + 16, "reg is_thumb");
 	mu_assert_eq(offsetof(RzReg, big_endian), 109 * ptr + 17, "reg big_endian");
+	mu_assert_eq(offsetof(RzReg, replaced), 112 * ptr, "reg replaced");
 	mu_assert_eq(sizeof(RzRegFlags), 6, "flags size");
 	mu_assert_eq(offsetof(RzRegFlags, p), 5, "flags p");
 	mu_end;
@@ -921,6 +961,7 @@ int all_tests() {
 	mu_run_test(test_rz_reg_set_bv);
 	mu_run_test(test_rz_reg_profile_to_cc);
 	mu_run_test(test_rz_reg_profile_cleanup);
+	mu_run_test(test_rz_reg_replaced_items);
 	mu_run_test(test_rz_reg_layout);
 	mu_run_test(test_rz_reg_get_bytes);
 	mu_run_test(test_rz_reg_set_bytes);

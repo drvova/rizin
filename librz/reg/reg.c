@@ -198,6 +198,89 @@ RZ_API int rz_reg_role_by_name(RZ_NONNULL const char *str) {
 	return -1;
 }
 
+/// The part of RzReg which only depends on the text of its profile
+typedef struct {
+	char *comments;
+	RzRegProfile profile;
+	RzRegItem *by_role[RZ_REG_NAME_LAST];
+	struct {
+		RzList /*<RzRegItem *>*/ *regs;
+		HtSP *ht_regs;
+		ut32 maskregstype;
+	} sets[RZ_REG_TYPE_LAST];
+	int bits;
+} RzRegReplacedProfile;
+
+static void replaced_profile_free(RzRegReplacedProfile *replaced) {
+	free(replaced->comments);
+	rz_list_free(replaced->profile.alias);
+	rz_list_free(replaced->profile.defs);
+	for (size_t i = 0; i < RZ_REG_TYPE_LAST; i++) {
+		ht_sp_free(replaced->sets[i].ht_regs);
+		rz_list_free(replaced->sets[i].regs);
+	}
+	free(replaced);
+}
+
+/**
+ * \brief Move the registers of the current profile to \p reg->replaced
+ *
+ * Nothing is moved if there is no valid profile.
+ */
+RZ_IPI void rz_reg_keep_profile(RZ_NONNULL RzReg *reg) {
+	rz_return_if_fail(reg);
+	// Only a completely loaded profile has the index.
+	if (!reg->reg_profile_str || !reg->allregs) {
+		return;
+	}
+	if (!reg->replaced) {
+		reg->replaced = ht_sp_new(HT_STR_DUP, NULL, (HtSPFreeValue)replaced_profile_free);
+	}
+	RzRegReplacedProfile *replaced = RZ_NEW0(RzRegReplacedProfile);
+	if (!replaced || !reg->replaced || !ht_sp_insert(reg->replaced, reg->reg_profile_str, replaced)) {
+		free(replaced);
+		return;
+	}
+	replaced->comments = reg->reg_profile_cmt;
+	reg->reg_profile_cmt = NULL;
+	replaced->profile = reg->reg_profile;
+	memset(&reg->reg_profile, 0, sizeof(reg->reg_profile));
+	memcpy(replaced->by_role, reg->by_role, sizeof(replaced->by_role));
+	for (size_t i = 0; i < RZ_REG_TYPE_LAST; i++) {
+		RzRegSet *set = &reg->regset[i];
+		replaced->sets[i].regs = set->regs;
+		replaced->sets[i].ht_regs = set->ht_regs;
+		replaced->sets[i].maskregstype = set->maskregstype;
+		set->regs = NULL;
+		set->ht_regs = NULL;
+	}
+	replaced->bits = reg->bits;
+}
+
+/**
+ * \brief Move the registers of a profile which was replaced back to \p reg, which has none
+ * \return Whether \p reg had this profile before
+ */
+RZ_IPI bool rz_reg_restore_profile(RZ_NONNULL RzReg *reg, RZ_NONNULL const char *profile_str) {
+	rz_return_val_if_fail(reg && profile_str, false);
+	RzRegReplacedProfile *replaced = reg->replaced ? ht_sp_find(reg->replaced, profile_str, NULL) : NULL;
+	if (!replaced) {
+		return false;
+	}
+	reg->reg_profile_cmt = replaced->comments;
+	reg->reg_profile = replaced->profile;
+	memcpy(reg->by_role, replaced->by_role, sizeof(reg->by_role));
+	for (size_t i = 0; i < RZ_REG_TYPE_LAST; i++) {
+		reg->regset[i].regs = replaced->sets[i].regs;
+		reg->regset[i].ht_regs = replaced->sets[i].ht_regs;
+		reg->regset[i].maskregstype = replaced->sets[i].maskregstype;
+	}
+	reg->bits = replaced->bits;
+	memset(replaced, 0, sizeof(*replaced));
+	ht_sp_delete(reg->replaced, profile_str);
+	return true;
+}
+
 /**
  * \brief Clear register metadata, optionally preserving the arena pools.
  *
@@ -291,7 +374,11 @@ RZ_API RzRegItem *rz_reg_index_get(RzReg *reg, int idx) {
  * \param reg Register state to free, or NULL.
  */
 RZ_API void rz_reg_free(RZ_NULLABLE RzReg *reg) {
+	if (!reg) {
+		return;
+	}
 	rz_reg_free_internal(reg, false);
+	ht_sp_free(reg->replaced);
 	free(reg);
 }
 

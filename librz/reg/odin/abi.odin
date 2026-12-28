@@ -149,6 +149,9 @@ Reg :: struct {
 	size:                c.int,
 	is_thumb:            c.bool,
 	big_endian:          c.bool,
+	// The replaced profiles by their text. Their registers stay valid until rz_reg_free(),
+	// because analysis values keep pointers to them while the bits or the architecture change.
+	replaced:            ^util.HtSP,
 }
 
 #assert(offset_of(Reg, reg_profile_text) == 2 * size_of(rawptr))
@@ -162,6 +165,7 @@ Reg :: struct {
 #assert(offset_of(Reg, size) == 109 * size_of(rawptr) + 12)
 #assert(offset_of(Reg, is_thumb) == 109 * size_of(rawptr) + 16)
 #assert(offset_of(Reg, big_endian) == 109 * size_of(rawptr) + 17)
+#assert(offset_of(Reg, replaced) == 112 * size_of(rawptr))
 
 // Mirrors RzRegFlags.
 Flags :: struct {
