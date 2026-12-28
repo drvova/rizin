@@ -64,7 +64,7 @@ rz_analyze_all_data_references_to_code_handler :: proc "c" (
 	argc: c.int,
 	argv: [^]cstring,
 ) -> Command_Status {
-	rz_core_analysis_data_refs_to_code(core)
+	create_functions_of_data_references(core)
 	return .Ok
 }
 

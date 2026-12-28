@@ -616,8 +616,7 @@ is_code_of_data_references :: proc "contextless" (core: ^Core, addr, pointer: u6
 
 // Creates functions at the code which data references point to, as for callbacks. Constants
 // between code, targets of loads and stores, and code inside of known functions are left out.
-@(export)
-rz_core_analysis_data_refs_to_code :: proc "c" (core: ^Core) {
+create_functions_of_data_references :: proc "contextless" (core: ^Core) {
 	checked := util.rz_set_u_new()
 	if checked == nil {
 		return
