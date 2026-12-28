@@ -941,3 +941,15 @@ EXPECT=<<EOF
 0x00000001    0 0            foo
 EOF
 RUN
+
+NAME=afsj of an import with an argument of unknown type
+FILE=bins/elf/analysis/hello-arm32
+CMDS=<<EOF
+aa
+afsj @ sym.imp.puts
+EOF
+EXPECT=<<EOF
+{"name":"sym.imp.puts","noreturn":false,"ret":"void","cc":"arm32","args":[{"name":"","type":"","cc":"r0"}]}
+EOF
+EXPECT_ERR=
+RUN

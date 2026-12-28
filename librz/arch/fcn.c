@@ -2331,7 +2331,8 @@ static char *function_json(RzAnalysisFunction *function, bool location) {
 		pj_o(pj);
 		const char *arg_name = rz_type_func_args_name(a->typedb, function->name, i);
 		RzType *arg_type = rz_type_func_args_type(a->typedb, function->name, i);
-		tmp = rz_type_as_string(a->typedb, arg_type);
+		// a function type can have arguments of unknown type
+		tmp = arg_type ? rz_type_as_string(a->typedb, arg_type) : NULL;
 		pj_ks(pj, "name", arg_name);
 		pj_ks(pj, "type", tmp);
 		free(tmp);
