@@ -9,7 +9,6 @@ import arch "rz:arch/odin"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
 import io "rz:io/odin"
-import registers "rz:reg/odin"
 import util "rz:util/odin"
 
 @(private)
@@ -25,9 +24,8 @@ Block_Printer :: struct {
 	function:    ^arch.Analysis_Function,
 	listing:     Block_Listing,
 	is_emulated: bool,
-	// The registers before the first block, nil without emulation
-	arena:       [^]u8,
-	arena_size:  c.int,
+	// The registers before the first block, none without emulation
+	registers:   Saved_Registers,
 	gp:          u64,
 }
 
@@ -43,71 +41,27 @@ first_block_address :: proc "contextless" (core: ^Core, blocks: []^arch.Analysis
 }
 
 @(private = "file")
-arena_size :: proc "contextless" (regs: ^registers.Reg) -> c.int {
-	set := registers.rz_reg_regset_get(regs, REGISTER_TYPE_GPR)
-	return set.arena.size if set != nil && set.arena != nil else 0
-}
-
-// The print commands select the architecture of the code. If its register profile has another size, the
-// values are dropped.
-@(private = "file")
-restore_first_registers :: proc "contextless" (printer: ^Block_Printer, regs: ^registers.Reg) {
-	if printer.arena != nil && arena_size(regs) == printer.arena_size {
-		registers.rz_reg_arena_poke(regs, printer.arena)
-	}
-}
-
-@(private = "file")
-restore_registers :: proc "contextless" (printer: ^Block_Printer, block: ^arch.Analysis_Block) {
-	core := printer.core
-	arch.rz_analysis_set_gp(core.analysis, printer.gp)
-	if !printer.is_emulated {
-		return
-	}
-	regs := arch.rz_analysis_get_reg(core.analysis)
-	if block.parent_reg_arena == nil {
-		restore_first_registers(printer, regs)
-		return
-	}
-	registers.rz_reg_arena_poke(regs, block.parent_reg_arena)
-	util.free(block.parent_reg_arena)
-	block.parent_reg_arena = nil
-	if gp := registers.rz_reg_getv(regs, "gp"); gp != 0 {
-		arch.rz_analysis_set_gp(core.analysis, gp)
-	}
-}
-
-// Hands the registers after the block to a later block of the function.
-@(private = "file")
-pass_registers :: proc "contextless" (printer: ^Block_Printer, block: ^arch.Analysis_Block, target: u64) {
-	if !printer.is_emulated || target <= block.addr {
-		return
-	}
-	next := arch.rz_analysis_get_block_at(block.analysis, target)
-	if next == nil || next.parent_reg_arena != nil || !util.rz_list_contains(next.fcns, printer.function) {
-		return
-	}
-	analysis := printer.core.analysis
-	if arena := arch.rz_analysis_get_last_disasm_reg(analysis); arena != nil {
-		next.parent_reg_arena = registers.rz_reg_arena_dup(arch.rz_analysis_get_reg(analysis), arena)
-	}
-}
-
-@(private = "file")
 print_block :: proc "contextless" (printer: ^Block_Printer, block: ^arch.Analysis_Block) {
 	core := printer.core
 	shows_targets := printer.listing == .Full && config.rz_config_get_i(core.config, "asm.flags") != 0
-	restore_registers(printer, block)
+	arch.rz_analysis_set_gp(core.analysis, printer.gp)
+	if printer.is_emulated {
+		restore_block_registers(core.analysis, block, printer.registers)
+	}
 	command: cstring = "pD %llu @ 0x%llx" if printer.listing == .Full else "pI %llu @ 0x%llx"
 	rz_core_cmdf(core, command, block.size, block.addr)
 	if block.jump != max(u64) {
-		pass_registers(printer, block, block.jump)
+		if printer.is_emulated {
+			pass_registers(core.analysis, printer.function, block, block.jump)
+		}
 		if shows_targets {
 			cons.rz_cons_printf(core.cons, "| ----------- true: 0x%08llx", block.jump)
 		}
 	}
 	if block.fail != max(u64) {
-		pass_registers(printer, block, block.fail)
+		if printer.is_emulated {
+			pass_registers(core.analysis, printer.function, block, block.fail)
+		}
 		if shows_targets {
 			cons.rz_cons_printf(core.cons, "  false: 0x%08llx", block.fail)
 		}
@@ -130,14 +84,13 @@ print_blocks :: proc "contextless" (
 		function    = function,
 		listing     = listing,
 		is_emulated = config.rz_config_get_i(core.config, "asm.emu") != 0,
-		arena_size  = arena_size(regs),
 		gp          = arch.rz_analysis_get_gp(core.analysis),
 	}
 	if printer.is_emulated {
-		printer.arena = registers.rz_reg_arena_peek(regs)
+		printer.registers = save_registers(regs)
 		// Values of code which was printed before belong to another profile
-		util.free(arch.rz_analysis_get_last_disasm_reg(core.analysis))
-		arch.rz_analysis_set_last_disasm_reg(core.analysis, nil)
+		util.free(arch.rz_analysis_get_last_disasm_reg(core.analysis, nil))
+		arch.rz_analysis_set_last_disasm_reg(core.analysis, nil, 0)
 	}
 	shows_lines := config.rz_config_get_i(core.config, "asm.lines.bb") != 0
 	config.rz_config_set_i(core.config, "asm.lines.bb", 0)
@@ -151,8 +104,8 @@ print_blocks :: proc "contextless" (
 	}
 	core.cons.null = is_muted
 	arch.rz_analysis_set_gp(core.analysis, printer.gp)
-	restore_first_registers(&printer, regs)
-	util.free(printer.arena)
+	restore_saved_registers(regs, printer.registers)
+	util.free(printer.registers.values)
 	config.rz_config_set_i(core.config, "asm.lines.bb", 1 if shows_lines else 0)
 }
 

@@ -153,8 +153,8 @@ begin_emulation :: proc "contextless" (ds: ^Disassembly) {
 		}
 	}
 	esil.user = ds
-	previous := arch.rz_analysis_get_last_disasm_reg(core.analysis)
-	arch.rz_analysis_set_last_disasm_reg(core.analysis, nil)
+	previous := arch.rz_analysis_get_last_disasm_reg(core.analysis, nil)
+	arch.rz_analysis_set_last_disasm_reg(core.analysis, nil, 0)
 	util.free(previous)
 	gp := arch.rz_analysis_get_gp(core.analysis)
 	if gp != 0 {
@@ -176,7 +176,8 @@ end_emulation :: proc "contextless" (ds: ^Disassembly) {
 	state := &ds.emulation
 	if ds.settings.emulation && state.registers != nil {
 		registers := arch.rz_analysis_get_reg(core.analysis)
-		arch.rz_analysis_set_last_disasm_reg(core.analysis, regs.rz_reg_arena_peek(registers))
+		last := save_registers(registers)
+		arch.rz_analysis_set_last_disasm_reg(core.analysis, last.values, last.size)
 		set := regs.rz_reg_regset_get(registers, REGISTER_TYPE_GPR)
 		if set != nil {
 			if state.registers_size == set.arena.size {
@@ -738,4 +739,80 @@ print_emulated_call :: proc "contextless" (ds: ^Disassembly, esil: ^arch.Esil) {
 	}
 	print_untyped_arguments(ds, function, name, addr)
 	regs.rz_reg_setv(registers, sp, stack)
+}
+
+// The values of all general purpose registers. Printing or analyzing code selects its architecture,
+// and then the register profile can have another size.
+@(private)
+Saved_Registers :: struct {
+	// To be released with free(), nil without registers
+	values: [^]u8,
+	size:   c.int,
+}
+
+@(private)
+save_registers :: proc "contextless" (reg: ^regs.Reg) -> Saved_Registers {
+	return {regs.rz_reg_arena_peek(reg), register_values_size(reg)}
+}
+
+@(private = "file")
+register_values_size :: proc "contextless" (reg: ^regs.Reg) -> c.int {
+	set := regs.rz_reg_regset_get(reg, REGISTER_TYPE_GPR)
+	return set.arena.size if set != nil && set.arena != nil else 0
+}
+
+// Drops the values and returns false if the register profile has another size now.
+@(private)
+restore_saved_registers :: proc "contextless" (reg: ^regs.Reg, saved: Saved_Registers) -> bool {
+	if saved.values == nil || register_values_size(reg) != saved.size {
+		return false
+	}
+	regs.rz_reg_arena_poke(reg, saved.values)
+	return true
+}
+
+// Sets the registers and the global pointer on entry of the block, before its disassembly with
+// emulation. These are the ones of pass_registers(), which the block loses, otherwise the initial ones.
+@(private)
+restore_block_registers :: proc "contextless" (
+	analysis: ^arch.Analysis,
+	block: ^arch.Analysis_Block,
+	initial: Saved_Registers,
+) {
+	reg := arch.rz_analysis_get_reg(analysis)
+	if block.parent_reg_arena == nil {
+		restore_saved_registers(reg, initial)
+		return
+	}
+	is_restored := restore_saved_registers(reg, {block.parent_reg_arena, block.parent_reg_arena_size})
+	util.free(block.parent_reg_arena)
+	block.parent_reg_arena = nil
+	if is_restored {
+		if gp := regs.rz_reg_getv(reg, "gp"); gp != 0 {
+			arch.rz_analysis_set_gp(analysis, gp)
+		}
+	}
+}
+
+// Hands the registers after the last disassembly with emulation, which was that of the block, to a
+// later block of the function, if no other block did.
+@(private)
+pass_registers :: proc "contextless" (
+	analysis: ^arch.Analysis,
+	function: ^arch.Analysis_Function,
+	block: ^arch.Analysis_Block,
+	target: u64,
+) {
+	if target == max(u64) || target <= block.addr {
+		return
+	}
+	next := arch.rz_analysis_get_block_at(block.analysis, target)
+	if next == nil || next.parent_reg_arena != nil || !util.rz_list_contains(next.fcns, function) {
+		return
+	}
+	size: c.int
+	if values := arch.rz_analysis_get_last_disasm_reg(analysis, &size); values != nil {
+		next.parent_reg_arena = ([^]u8)(util.rz_mem_dup(values, size))
+		next.parent_reg_arena_size = size
+	}
 }

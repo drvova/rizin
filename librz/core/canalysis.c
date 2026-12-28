@@ -5269,6 +5269,7 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 	rz_core_analysis_esil_init(core);
 	rz_core_analysis_esil_init_mem(core, NULL, UT64_MAX, UT32_MAX);
 	ut8 *saved_arena = rz_reg_arena_peek(rreg);
+	const int arena_size = gpr_arena_size(rreg);
 
 	// loop count of rz_core_analysis_type_match
 	// TODO : figure out the reason to hold a `LOOP COUNT` in type_match
@@ -5281,7 +5282,7 @@ RZ_IPI bool rz_core_analysis_types_propagation(RzCore *core) {
 		if (!ret) {
 			continue;
 		}
-		rz_reg_arena_poke(rreg, saved_arena);
+		restore_gpr_arena(rreg, saved_arena, arena_size);
 		rz_analysis_esil_set_pc(esil, fcn->addr);
 		rz_core_analysis_type_match(core, fcn, loop_table);
 		if (rz_interrupt_is_breaked(core->intr)) {

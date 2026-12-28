@@ -22,6 +22,7 @@ static bool test_arch_layout(void) {
 	const size_t without_ptrace = HAVE_PTRACE ? 0 : 2 * sizeof(void *);
 	check_offset(RzAnalysis, bits, 32);
 	check_offset(RzAnalysis, cpp_abi, 56);
+	check_offset(RzAnalysis, last_disasm_reg_size, 60);
 	check_offset(RzAnalysis, fcns, 88);
 	check_offset(RzAnalysis, last_disasm_reg, 120);
 	check_offset(RzAnalysis, binb, 544 - without_ptrace);
@@ -43,6 +44,7 @@ static bool test_arch_layout(void) {
 	check_offset(RzAnalysisBlock, cond, 72);
 	check_offset(RzAnalysisBlock, sp_entry, 152);
 	check_offset(RzAnalysisBlock, ninstr, 180);
+	check_offset(RzAnalysisBlock, parent_reg_arena_size, 204);
 	check_offset(RzAnalysisBlock, fcns, 208);
 	check_offset(RzAnalysisBlock, ref, 224);
 	check_size(RzAnalysisBlock, 232);

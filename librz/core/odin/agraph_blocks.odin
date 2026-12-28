@@ -10,7 +10,6 @@ import "core:c/libc"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
 import debug "rz:debug/odin"
-import regs "rz:reg/odin"
 import util "rz:util/odin"
 
 @(private)
@@ -99,7 +98,7 @@ create_body :: proc "contextless" (core: ^Core, mode: c.int, addr: u64, size: c.
 Block_Emulation :: struct {
 	is_enabled: bool,
 	gp:         u64,
-	registers:  [^]u8,
+	registers:  Saved_Registers,
 }
 
 @(private = "file")
@@ -107,7 +106,7 @@ begin_emulation :: proc "contextless" (core: ^Core) -> (emulation: Block_Emulati
 	emulation.is_enabled = config.rz_config_get_i(core.config, "asm.emu") != 0
 	if emulation.is_enabled {
 		emulation.gp = arch.rz_analysis_get_gp(core.analysis)
-		emulation.registers = regs.rz_reg_arena_peek(arch.rz_analysis_get_reg(core.analysis))
+		emulation.registers = save_registers(arch.rz_analysis_get_reg(core.analysis))
 	}
 	return
 }
@@ -118,48 +117,11 @@ end_emulation :: proc "contextless" (core: ^Core, emulation: Block_Emulation) {
 		return
 	}
 	arch.rz_analysis_set_gp(core.analysis, emulation.gp)
-	if emulation.registers != nil {
-		regs.rz_reg_arena_poke(arch.rz_analysis_get_reg(core.analysis), emulation.registers)
-		util.free(emulation.registers)
-	}
+	restore_saved_registers(arch.rz_analysis_get_reg(core.analysis), emulation.registers)
+	util.free(emulation.registers.values)
 }
 
-@(private = "file")
-restore_registers :: proc "contextless" (core: ^Core, block: ^arch.Analysis_Block, emulation: Block_Emulation) {
-	registers := arch.rz_analysis_get_reg(core.analysis)
-	arch.rz_analysis_set_gp(core.analysis, emulation.gp)
-	if block.parent_reg_arena == nil {
-		regs.rz_reg_arena_poke(registers, emulation.registers)
-		return
-	}
-	regs.rz_reg_arena_poke(registers, block.parent_reg_arena)
-	util.free(block.parent_reg_arena)
-	block.parent_reg_arena = nil
-	if gp := regs.rz_reg_getv(registers, "gp"); gp != 0 {
-		arch.rz_analysis_set_gp(core.analysis, gp)
-	}
-}
-
-@(private = "file")
-pass_registers :: proc "contextless" (
-	core: ^Core,
-	block: ^arch.Analysis_Block,
-	target: u64,
-	function: ^arch.Analysis_Function,
-) {
-	if target == max(u64) || target <= block.addr {
-		return
-	}
-	successor := arch.rz_analysis_get_block_at(block.analysis, target)
-	if successor == nil || successor.parent_reg_arena != nil || !util.rz_list_contains(successor.fcns, function) {
-		return
-	}
-	if registers := arch.rz_analysis_get_last_disasm_reg(core.analysis); registers != nil {
-		successor.parent_reg_arena = regs.rz_reg_arena_dup(arch.rz_analysis_get_reg(core.analysis), registers)
-	}
-}
-
-// Blocks which are not shown get registers, too. These are only valid until the register profile changes.
+// Blocks which are not shown get registers, too. A later graph must not start with them.
 @(private = "file")
 drop_passed_registers :: proc "contextless" (blocks: []^arch.Analysis_Block) {
 	for block in blocks {
@@ -177,12 +139,13 @@ create_block_body :: proc "contextless" (
 	emulation: Block_Emulation,
 ) -> cstring {
 	if emulation.is_enabled {
-		restore_registers(core, block, emulation)
+		arch.rz_analysis_set_gp(core.analysis, emulation.gp)
+		restore_block_registers(core.analysis, block, emulation.registers)
 	}
 	body := create_body(core, mode, block.addr, c.int(block.size))
 	if emulation.is_enabled {
-		pass_registers(core, block, block.jump, function)
-		pass_registers(core, block, block.fail, function)
+		pass_registers(core.analysis, function, block, block.jump)
+		pass_registers(core.analysis, function, block, block.fail)
 	}
 	return body
 }

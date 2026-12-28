@@ -445,16 +445,27 @@ rz_analysis_get_bits :: proc "c" (analysis: ^Analysis) -> c.int {
 	return analysis.bits if util.precondition(analysis != nil) else 0
 }
 
+// Sets the general purpose registers after the last emulated disassembly, which
+// rz_reg_arena_peek() returned, and their size in bytes, which depends on the register
+// profile. The caller has to free the previous ones.
 @(export)
-rz_analysis_set_last_disasm_reg :: proc "c" (analysis: ^Analysis, last_disasm_reg: [^]u8) {
+rz_analysis_set_last_disasm_reg :: proc "c" (analysis: ^Analysis, last_disasm_reg: [^]u8, size: c.int) {
 	if util.precondition(analysis != nil) {
 		analysis.last_disasm_reg = last_disasm_reg
+		analysis.last_disasm_reg_size = size if last_disasm_reg != nil else 0
 	}
 }
 
+// Returns the registers of rz_analysis_set_last_disasm_reg(). size is optional.
 @(export)
-rz_analysis_get_last_disasm_reg :: proc "c" (analysis: ^Analysis) -> [^]u8 {
-	return analysis.last_disasm_reg if util.precondition(analysis != nil) else nil
+rz_analysis_get_last_disasm_reg :: proc "c" (analysis: ^Analysis, size: ^c.int) -> [^]u8 {
+	if !util.precondition(analysis != nil) {
+		return nil
+	}
+	if size != nil {
+		size^ = analysis.last_disasm_reg_size
+	}
+	return analysis.last_disasm_reg
 }
 
 @(export)

@@ -541,7 +541,7 @@ static void ds_print_esil_analysis_fini(RzDisasmState *ds) {
 	if (ds->show_emu && ds->esil_regstate) {
 		RzCore *core = ds->core;
 		RzReg *rreg = rz_analysis_get_reg(core->analysis);
-		rz_analysis_set_last_disasm_reg(core->analysis, rz_reg_arena_peek(rreg));
+		rz_analysis_set_last_disasm_reg(core->analysis, rz_reg_arena_peek(rreg), gpr_arena_size(rreg));
 		const char *pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 		RzRegSet *regset = rz_reg_regset_get(rreg, RZ_REG_TYPE_GPR);
 		if (!regset) {
@@ -4892,8 +4892,8 @@ static void ds_print_esil_analysis_init(RzDisasmState *ds) {
 	esil->user = ds;
 	free(ds->esil_regstate);
 
-	ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis);
-	rz_analysis_set_last_disasm_reg(core->analysis, NULL);
+	ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis, NULL);
+	rz_analysis_set_last_disasm_reg(core->analysis, NULL, 0);
 	free(last_disasm_reg);
 	ut64 gp = rz_analysis_get_gp(core->analysis);
 	if (gp) {

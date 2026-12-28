@@ -1243,40 +1243,12 @@ static ut64 recursive_print_start(RzCore *core, RzAnalysisFunction *f) {
 	return core->offset;
 }
 
-static int gpr_arena_size(RzReg *reg) {
-	RzRegSet *regset = rz_reg_regset_get(reg, RZ_REG_TYPE_GPR);
-	return regset && regset->arena ? regset->arena->size : 0;
-}
-
-/**
- * \brief Restores the registers of rz_reg_arena_peek(), which returned \p size bytes.
- *
- * The print commands select the architecture of the code. If its register profile
- * has another size, the values are dropped.
- */
-static void restore_arena(RzReg *reg, RZ_NULLABLE const ut8 *arena, int size) {
-	if (arena && gpr_arena_size(reg) == size) {
-		rz_reg_arena_poke(reg, arena);
-	}
-}
-
 static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, bool emu, ut64 saved_gp, const ut8 *saved_arena, int arena_size, char p_type) {
 	bool show_flags = rz_config_get_i(core->config, "asm.flags");
 	const bool orig_bb_middle = rz_config_get_b(core->config, "asm.bb.middle");
-	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	rz_analysis_set_gp(core->analysis, saved_gp);
 	if (emu) {
-		if (b->parent_reg_arena) {
-			ut64 gp;
-			rz_reg_arena_poke(rreg, b->parent_reg_arena);
-			RZ_FREE(b->parent_reg_arena);
-			gp = rz_reg_getv(rreg, "gp");
-			if (gp) {
-				rz_analysis_set_gp(core->analysis, gp);
-			}
-		} else {
-			restore_arena(rreg, saved_arena, arena_size);
-		}
+		restore_block_registers(core->analysis, b, saved_arena, arena_size);
 	}
 	rz_config_set_b(core->config, "asm.bb.middle", false);
 	p_type == 'D'
@@ -1287,11 +1259,8 @@ static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, boo
 	if (b->jump != UT64_MAX) {
 		if (b->jump > b->addr) {
 			RzAnalysisBlock *jumpbb = rz_analysis_get_block_at(b->analysis, b->jump);
-			if (jumpbb && rz_list_contains(jumpbb->fcns, fcn)) {
-				ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis);
-				if (emu && last_disasm_reg && !jumpbb->parent_reg_arena) {
-					jumpbb->parent_reg_arena = rz_reg_arena_dup(rreg, last_disasm_reg);
-				}
+			if (emu && jumpbb && rz_list_contains(jumpbb->fcns, fcn)) {
+				pass_registers_to_block(core->analysis, jumpbb);
 			}
 		}
 		if (p_type == 'D' && show_flags) {
@@ -1301,11 +1270,8 @@ static void pr_bb(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock *b, boo
 	if (b->fail != UT64_MAX) {
 		if (b->fail > b->addr) {
 			RzAnalysisBlock *failbb = rz_analysis_get_block_at(b->analysis, b->fail);
-			if (failbb && rz_list_contains(failbb->fcns, fcn)) {
-				ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis);
-				if (emu && last_disasm_reg && !failbb->parent_reg_arena) {
-					failbb->parent_reg_arena = rz_reg_arena_dup(rreg, last_disasm_reg);
-				}
+			if (emu && failbb && rz_list_contains(failbb->fcns, fcn)) {
+				pass_registers_to_block(core->analysis, failbb);
 			}
 		}
 		if (p_type == 'D' && show_flags) {
@@ -1489,8 +1455,8 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 		if (emu) {
 			saved_arena = rz_reg_arena_peek(rreg);
 			// Values of code which was printed before belong to another profile
-			free(rz_analysis_get_last_disasm_reg(core->analysis));
-			rz_analysis_set_last_disasm_reg(core->analysis, NULL);
+			free(rz_analysis_get_last_disasm_reg(core->analysis, NULL));
+			rz_analysis_set_last_disasm_reg(core->analysis, NULL, 0);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
 
@@ -1504,7 +1470,7 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 		core->cons->null = orig_null;
 		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
-			restore_arena(rreg, saved_arena, arena_size);
+			restore_gpr_arena(rreg, saved_arena, arena_size);
 			free(saved_arena);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", asm_lines);
@@ -3500,8 +3466,8 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 		if (emu) {
 			saved_arena = rz_reg_arena_peek(rreg);
 			// Values of code which was printed before belong to another profile
-			free(rz_analysis_get_last_disasm_reg(core->analysis));
-			rz_analysis_set_last_disasm_reg(core->analysis, NULL);
+			free(rz_analysis_get_last_disasm_reg(core->analysis, NULL));
+			rz_analysis_set_last_disasm_reg(core->analysis, NULL, 0);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", 0);
 		const int orig_null = core->cons->null;
@@ -3514,7 +3480,7 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 		core->cons->null = orig_null;
 		rz_analysis_set_gp(core->analysis, saved_gp);
 		if (emu) {
-			restore_arena(rreg, saved_arena, arena_size);
+			restore_gpr_arena(rreg, saved_arena, arena_size);
 			free(saved_arena);
 		}
 		rz_config_set_i(core->config, "asm.lines.bb", asm_lines);

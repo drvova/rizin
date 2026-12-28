@@ -972,6 +972,7 @@ struct rz_analysis_bb_t {
 	ut64 cmpval;
 	const char *cmpreg;
 	ut32 bbhash; // calculated with xxhash
+	int parent_reg_arena_size; // size of parent_reg_arena in bytes
 
 	RzList /*<RzAnalysisFunction *>*/ *fcns;
 	RzAnalysis *analysis;
@@ -1495,8 +1496,8 @@ RZ_DEPRECATE RZ_API RZ_BORROW RzEsilConfig *rz_analysis_get_esil_config(RZ_NONNU
 RZ_DEPRECATE RZ_API const char *rz_analysis_get_arch(RZ_NONNULL const RzAnalysis *analysis);
 RZ_DEPRECATE RZ_API int rz_analysis_get_bits(RZ_NONNULL const RzAnalysis *analysis);
 RZ_DEPRECATE RZ_API bool rz_analysis_is_big_endian_set(RZ_NONNULL const RzAnalysis *analysis);
-RZ_DEPRECATE RZ_API void rz_analysis_set_last_disasm_reg(RZ_NONNULL RzAnalysis *analysis, ut8 *last_disasm_reg);
-RZ_DEPRECATE RZ_API ut8 *rz_analysis_get_last_disasm_reg(RZ_NONNULL RzAnalysis *analysis);
+RZ_DEPRECATE RZ_API void rz_analysis_set_last_disasm_reg(RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE RZ_OWN ut8 *last_disasm_reg, int size);
+RZ_DEPRECATE RZ_API RZ_BORROW ut8 *rz_analysis_get_last_disasm_reg(RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE RZ_OUT int *size);
 RZ_DEPRECATE RZ_API RzStrConstPool *rz_analysis_get_const_pool(RZ_NONNULL RzAnalysis *analysis);
 RZ_API bool rz_analysis_set_reg_profile(RZ_NONNULL RzAnalysis *analysis);
 RZ_API RZ_OWN char *rz_analysis_get_reg_profile(RZ_NONNULL RzAnalysis *analysis);
