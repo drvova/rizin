@@ -2,7 +2,7 @@ NAME=rz-gg -k linux -a x86 -b 32 mathop.r
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/mathop.r
 EXPECT=<<EOF
-5589e581ec80010000bb00000000bb02000000ba0100000083e20329d383eb0283eb01899d84000000bb0000000083eb01ba0100000083e20201d3ba0300000083e20401d3ba0500000083e20683f20729d383c308899d84000000bb00000000bb01000000ba0100000083f20201d383c303ba0300000083e20129d383eb01899d84000000bb000000008b85840000008b0089c3ba010000008d858400000031c201d383c30183eb04899d8c000000bb000000008b9d8c000000039d84000000899d94000000ffb594000000c7451831323334c7451c35363738c7452039000000c74524000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40cbb000000008b9d8c000000039d84000000899d9400000081c4800100005dc3
+5589e581ec80010000bb00000000bb02000000ba0100000083e20329d383eb0283eb01899d00ffffffbb0000000083eb01ba0100000083e20201d3ba0300000083e20401d3ba0500000083e20683f20729d383c308899d00ffffffbb00000000bb01000000ba0100000083f20201d383c303ba0300000083e20129d383eb01899d00ffffffbb000000008b8500ffffff8b0089c3ba010000008d8500ffffff31c201d383c30183eb04899d08ffffffbb000000008b9d08ffffff039d00ffffff899d10ffffffffb510ffffffc78594feffff31323334c78598feffff35363738c7859cfeffff39000000c785a0feffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40cbb000000008b9d08ffffff039d00ffffff899d10ffffff81c4800100005dc3
 EOF
 RUN
 
@@ -10,7 +10,7 @@ NAME=rz-gg -k linux -a x86 -b 32 ifelse.r
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/ifelse.r
 EXPECT=<<EOF
-5589e581ec80010000bb00000000bb09000000899d84000000bb00000000bb05000000899d8c000000bb00000000bb06000000899d94000000ffb584000000583b858c0000000f8fa3000000ffb584000000583b85940000007f4affb584000000c7451831323334c7451c35363738c7452039000000c74524000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40ce933010000ffb594000000c7451831323334c7451c35363738c7452039000000c74524000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40ce9e7000000ffb58c000000583b85940000007f4affb58c000000c7451831323334c7451c35363738c7452039000000c74524000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40ce995000000ffb594000000c7451831323334c7451c35363738c7452039000000c74524000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40c6a0ac745180a68692cc7451c6e696365c74520210a0000c74524000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40c81c4800100005dc3ebb5e90dffffffebae
+5589e581ec80010000bb00000000bb09000000899d00ffffffbb00000000bb05000000899d08ffffffbb00000000bb06000000899d10ffffffffb500ffffff583b8508ffffff0f8dc7000000ffb500ffffff583b8510ffffff7d5cffb500ffffffc78594feffff31323334c78598feffff35363738c7859cfeffff39000000c785a0feffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40ce97b010000ffb510ffffffc78594feffff31323334c78598feffff35363738c7859cfeffff39000000c785a0feffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40ce91d010000ffb508ffffff583b8510ffffff7d5cffb508ffffffc78594feffff31323334c78598feffff35363738c7859cfeffff39000000c785a0feffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40ce9b9000000ffb510ffffffc78594feffff31323334c78598feffff35363738c7859cfeffff39000000c785a0feffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40c6a0ac78594feffff0a68692cc78598feffff6e696365c7859cfeffff210a0000c785a0feffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40c81c4800100005dc3eba3e9d7feffffeb9c
 EOF
 RUN
 
@@ -18,7 +18,7 @@ NAME=rz-gg -k linux -a x86 -b 32 bug1.r
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/bug1.r
 EXPECT=<<EOF
-5589e581ec80010000bb00000000bb01000000899d84000000bb00000000bb02000000899d85000000c7450848656c6cc7450c6f0a7465c7451073740000c74514000000008d4508898504000000ff7504e80b00000083c40481c4800100005dc35589e581ec80010000c78588000000576f726cc7858c00000064000000c78590000000000000008d85880000008985840000006a06ffb5880000006a018b1c248b4c24048b542408b801000000cd8083c40c81c4800100005dc3
+5589e581ec80010000bb00000000bb01000000899d00ffffffbb00000000bb02000000899d01ffffffc78584feffff48656c6cc78588feffff6f0a7465c7858cfeffff73740000c78590feffff000000008d8584feffff898580feffffffb580feffffe80b00000083c40481c4800100005dc35589e581ec80010000c78504ffffff576f726cc78508ffffff64000000c7850cffffff000000008d8504ffffff898500ffffff6a06ff75086a018b1c248b4c24048b542408b801000000cd8083c40c81c4800100005dc3
 EOF
 RUN
 
@@ -26,7 +26,7 @@ NAME=rz-gg -k linux -a x86 -b 32 bug2.r
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/bug2.r
 EXPECT=<<EOF
-e8000000005589e581ec80010000bb00000000bb500a4000899d84000000c785890000007a7a2c64c7858d0000006177616ec7859100000067000000c78595000000000000008d8589000000898585000000ffb585000000c7451848656c6cc7451c6f000000c74520000000008d4518898514000000ff7514ffb584000000e80b00000083c40c81c4800100005dc35589e581ec80010000ffb58a000000ffb589000000ffb5880000008b1c248b4c24048b542408b804000000cd8083c40c81c4800100005dc3
+e8000000005589e581ec80010000bb00000000bb500a4000899d00ffffffc78505ffffff7a7a2c64c78509ffffff6177616ec7850dffffff67000000c78511ffffff000000008d8505ffffff898501ffffffffb501ffffffc78594feffff48656c6cc78598feffff6f000000c7859cfeffff000000008d8594feffff898590feffffffb590feffffffb500ffffffe80b00000083c40c81c4800100005dc35589e581ec80010000ff750aff7509ff75088b1c248b4c24048b542408b804000000cd8083c40c81c4800100005dc3
 EOF
 RUN
 
@@ -34,7 +34,7 @@ NAME=rz-gg -k linux -a x86 -b 32 bug3.r
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/bug3.r
 EXPECT=<<EOF
-e8000000005589e581ec80010000bb00000000bb500a4000899d84000000c78589000000317a7a2cc7858d00000064617761c785910000006e670000c78595000000000000008d8589000000898585000000ffb585000000c745183148656cc7451c6c6f0000c74520000000008d4518898514000000ff7514ffb584000000e80b00000083c40c81c4800100005dc35589e581ec80010000ffb58a000000ffb589000000ffb5880000008b1c248b4c24048b542408b804000000cd8083c40c81c4800100005dc3
+e8000000005589e581ec80010000bb00000000bb500a4000899d00ffffffc78505ffffff317a7a2cc78509ffffff64617761c7850dffffff6e670000c78511ffffff000000008d8505ffffff898501ffffffffb501ffffffc78594feffff3148656cc78598feffff6c6f0000c7859cfeffff000000008d8594feffff898590feffffffb590feffffffb500ffffffe80b00000083c40c81c4800100005dc35589e581ec80010000ff750aff7509ff75088b1c248b4c24048b542408b804000000cd8083c40c81c4800100005dc3
 EOF
 RUN
 
@@ -42,7 +42,7 @@ NAME=rz-gg -k linux -a x86 -b 32 bug4.r
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/bug4.r
 EXPECT=<<EOF
-5589e581ec80010000bb00000000bb00000000899d84000000bb00000000bb10000000899d88000000ffb584000000583b85880000007f5f6a0ac745187a7a2c20c7451c64617761c745206e670a00c74524000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40cbb00000000bb04000000039d84000000899d84000000ffb584000000eb98ffb584000000583b85880000007507e855ffffffeb0881c4800100005dc3ebf6
+5589e581ec80010000bb00000000bb00000000899d00ffffffbb00000000bb10000000899d04ffffffffb500ffffff583b8504ffffff7d716a0ac78594feffff7a7a2c20c78598feffff64617761c7859cfeffff6e670a00c785a0feffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40cbb00000000bb04000000039d00ffffff899d00ffffffffb500ffffffeb86ffb500ffffff583b8504ffffff7507e843ffffffeb0881c4800100005dc3ebf6
 EOF
 RUN
 
@@ -50,7 +50,7 @@ NAME=rz-gg -k linux -a x86 -b 32 bug6.r extra brace
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/bug6.r
 EXPECT=<<EOF
-5589e581ec80010000bb00000000bb01000000899d84000000bb00000000bb04000000899d88000000ffb584000000583b85880000007f3c6a06c74518697a6875c7451c65720000c74520000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40ceb53ffb584000000583b85880000007f3c6a06c74518697a6875c7451c65720000c74520000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40ceb0a81c4800100005dc3ebabebf4
+5589e581ec80010000bb00000000bb01000000899d00ffffffbb00000000bb04000000899d04ffffffffb500ffffff583b8504ffffff7d4b6a06c78594feffff697a6875c78598feffff65720000c7859cfeffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40ceb62ffb500ffffff583b8504ffffff7d4b6a06c78594feffff697a6875c78598feffff65720000c7859cfeffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40ceb0a81c4800100005dc3eb9cebf4
 EOF
 EXPECT_ERR=<<EOF
 ERROR: egg: unexpected '}'
@@ -61,7 +61,7 @@ NAME=rz-gg bug5.r while loop and recursive call
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/bug5.r
 EXPECT=<<EOF
-5589e581ec80010000bb00000000bb00000000899d84000000bb00000000bb10000000899d88000000ffb584000000583b85880000007f5f6a0ac745187a7a2c20c7451c64617761c745206e670a00c74524000000008d4518898514000000ff75146a018b1c248b4c24048b542408b804000000cd8083c40cbb00000000bb04000000039d84000000899d84000000ffb584000000eb98ffb584000000583b85880000007507e855ffffffeb0881c4800100005dc3ebf6
+5589e581ec80010000bb00000000bb00000000899d00ffffffbb00000000bb10000000899d04ffffffffb500ffffff583b8504ffffff7d716a0ac78594feffff7a7a2c20c78598feffff64617761c7859cfeffff6e670a00c785a0feffff000000008d8594feffff898590feffffffb590feffff6a018b1c248b4c24048b542408b804000000cd8083c40cbb00000000bb04000000039d00ffffff899d00ffffffffb500ffffffeb86ffb500ffffff583b8504ffffff7507e843ffffffeb0881c4800100005dc3ebf6
 EOF
 RUN
 
@@ -69,7 +69,7 @@ NAME=rz-gg bug7.r top-level call and frame argument
 TOOL=rz-gg
 ARGS=-k linux -a x86 -b 32 bins/other/rz-gg/bug7.r
 EXPECT=<<EOF
-e8000000005589e581ec80010000bb000000008b9d88000000899d84000000bb000000008b9d8400000089d881c4800100005dc3
+e8000000005589e581ec80010000bb000000008b5d08899d00ffffffbb000000008b9d00ffffff89d881c4800100005dc3
 EOF
 EXPECT_ERR=<<EOF
 does not set name or arg for syscall
@@ -80,7 +80,7 @@ NAME=rz-gg from stdin without a newline at the end
 FILE==
 CMDS=!printf 'main@global(128) {\n .var0 = 1;\n}' | rz-gg -k linux -a x86 -b 32 -
 EXPECT=<<EOF
-5589e581ec80000000bb00000000bb01000000899d0400000081c4800000005dc3
+5589e581ec80000000bb00000000bb01000000899d80ffffff81c4800000005dc3
 EOF
 RUN
 
@@ -128,7 +128,7 @@ NAME=rz-gg indirect call of x86
 FILE==
 CMDS=!printf 'main@global(64) {\n .var0 = .arg0;\n .var0(7);\n}\n' | rz-gg -k linux -a x86 -b 32 -
 EXPECT=<<EOF
-5589e583ec40bb000000008b5d08899d040000006a07ff550483c40483c4405dc3
+5589e583ec40bb000000008b5d08899dc0ffffff6a07ff55c083c40483c4405dc3
 EOF
 RUN
 
@@ -142,5 +142,65 @@ EXPECT=<<EOF
   __begin_0_1_1:
   __end_0_1_1:
   jnz __begin_0_1_1
+EOF
+RUN
+
+NAME=rz-gg run conditions of x86
+FILE==
+CMDS=!printf 'main@global(64, 64) {\n .var0 = 0;\n .var4 = check(3, 4);\n .var8 = check(4, 4);\n .var12 = check(5, 4);\n .var0 = .var4 * 10000 + .var8 * 100 + .var12;\n .var16 = 0;\n .var20 = 0;\n while (.var16 < 5) {\n  .var20 = .var20 + .var16;\n  .var16 = .var16 + 1;\n }\n do {\n  .var16 = .var16 + 1;\n } while (.var16 <= 8);\n .ret = .var0 * 1000 + .var20 * 10 + .var16;\n}\ncheck@global(16) {\n .var0 = 0;\n if (.arg0 < .arg4) { .var0 = .var0 + 1; }\n if (.arg0 <= .arg4) { .var0 = .var0 + 2; }\n if (.arg0 > .arg4) { .var0 = .var0 + 4; }\n if (.arg0 >= .arg4) { .var0 = .var0 + 8; }\n if (.arg0 == .arg4) { .var0 = .var0 + 16; }\n if (.arg0 != .arg4) { .var0 = .var0 + 32; }\n .ret = .var0;\n}\n' | rz-gg -k linux -a x86 -b 32 - | xargs -I CODE rizin -N -q -a x86 -b 32 -c "wx CODE; aei; aeim; aeip; wv4 0x8000 @ esp; aecu 0x8000; ar eax; ar esp; ar ebp" malloc://0x10000 2>/dev/null
+EXPECT=<<EOF
+eax = 0x1504ec0d
+esp = 0x00178004
+ebp = 0x00178000
+EOF
+RUN
+
+NAME=rz-gg run conditions of x86-64
+FILE==
+CMDS=!printf 'main@global(64, 64) {\n .var0 = 0;\n .var8 = check(3, 4);\n .var16 = check(4, 4);\n .var24 = check(5, 4);\n .var0 = .var8 * 10000 + .var16 * 100 + .var24;\n .var32 = 0;\n .var40 = 0;\n while (.var32 < 5) {\n  .var40 = .var40 + .var32;\n  .var32 = .var32 + 1;\n }\n do {\n  .var32 = .var32 + 1;\n } while (.var32 <= 8);\n .ret = .var0 * 1000 + .var40 * 10 + .var32;\n}\ncheck@global(16) {\n .var0 = 0;\n if (.arg0 < .arg8) { .var0 = .var0 + 1; }\n if (.arg0 <= .arg8) { .var0 = .var0 + 2; }\n if (.arg0 > .arg8) { .var0 = .var0 + 4; }\n if (.arg0 >= .arg8) { .var0 = .var0 + 8; }\n if (.arg0 == .arg8) { .var0 = .var0 + 16; }\n if (.arg0 != .arg8) { .var0 = .var0 + 32; }\n .ret = .var0;\n}\n' | rz-gg -k linux -a x86 -b 64 - | xargs -I CODE rizin -N -q -a x86 -b 64 -c "wx CODE; aei; aeim; aeip; wv8 0x8000 @ rsp; aecu 0x8000; ar rax; ar rsp; ar rbp" malloc://0x10000 2>/dev/null
+EXPECT=<<EOF
+rax = 0x000000001504ec0d
+rsp = 0x0000000000178008
+rbp = 0x0000000000178000
+EOF
+RUN
+
+NAME=rz-gg run conditions of arm
+FILE==
+CMDS=!printf 'main@global(64, 64) {\n .var0 = 0;\n .var4 = check(3, 4);\n .var8 = check(4, 4);\n .var12 = check(5, 4);\n .var0 = .var4 * 10000 + .var8 * 100 + .var12;\n .var16 = 0;\n .var20 = 0;\n while (.var16 < 5) {\n  .var20 = .var20 + .var16;\n  .var16 = .var16 + 1;\n }\n do {\n  .var16 = .var16 + 1;\n } while (.var16 <= 8);\n .ret = .var0 * 1000 + .var20 * 10 + .var16;\n}\ncheck@global(16) {\n .var0 = 0;\n if (.arg0 < .arg4) { .var0 = .var0 + 1; }\n if (.arg0 <= .arg4) { .var0 = .var0 + 2; }\n if (.arg0 > .arg4) { .var0 = .var0 + 4; }\n if (.arg0 >= .arg4) { .var0 = .var0 + 8; }\n if (.arg0 == .arg4) { .var0 = .var0 + 16; }\n if (.arg0 != .arg4) { .var0 = .var0 + 32; }\n .ret = .var0;\n}\n' | rz-gg -k linux -a arm -b 32 - | xargs -I CODE rizin -N -q -a arm -b 32 -c "wx CODE; aei; aeim; aeip; ar lr=0x8000; aecu 0x8000; ar r0; ar sp; ar fp" malloc://0x10000 2>/dev/null
+EXPECT=<<EOF
+r0 = 0x1504ec0d
+sp = 0x00178000
+fp = 0x00178000
+EOF
+RUN
+
+NAME=rz-gg run variables, arguments and a naked function of x86
+FILE==
+CMDS=!printf 'main@global(64, 128) {\n .var0 = 21;\n .var4 = second(1, 2);\n .var8 = &.var0;\n .var12 = *.var8;\n .var16 = noframe(5, 6);\n .var20 = deref(&.var0, "Az");\n .var24 = 0 - 100;\n .var28 = .var24 / 7;\n if (!.var0) { .var0 = 99; }\n .var32 = outer(3, 4);\n .ret = .var4 + .var12 * 10 + .var16 * 1000 + .var20 * 100000 - .var28 + .var32 * 100;\n}\nsecond@naked() {\n .ret = .arg4;\n : ret\n}\nnoframe@global() {\n .ret = .arg0 * .arg4;\n}\nderef@global(16) {\n .var0 = *.arg0;\n .var4 = *.arg4:1;\n .ret = .var0 + .var4;\n}\nouter@naked() {\n second(.arg0, .arg4);\n : ret\n}\n' | rz-gg -k linux -a x86 -b 32 - | xargs -I CODE rizin -N -q -a x86 -b 32 -c "wx CODE; aei; aeim; aeip; wv4 0x8000 @ esp; aecu 0x8000; ar eax; ar esp; ar ebp" malloc://0x10000 2>/dev/null
+EXPECT=<<EOF
+eax = 0x0083b162
+esp = 0x00178004
+ebp = 0x00178000
+EOF
+RUN
+
+NAME=rz-gg run variables, arguments and a naked function of x86-64
+FILE==
+CMDS=!printf 'main@global(64, 128) {\n .var0 = 21;\n .var8 = second(1, 2);\n .var16 = &.var0;\n .var24 = *.var16;\n .var32 = noframe(5, 6);\n .var40 = deref(&.var0, "Az");\n .var48 = 0 - 100;\n .var56 = .var48 / 7;\n if (!.var0) { .var0 = 99; }\n .var64 = outer(3, 4);\n .ret = .var8 + .var24 * 10 + .var32 * 1000 + .var40 * 100000 - .var56 + .var64 * 100;\n}\nsecond@naked() {\n .ret = .arg8;\n : ret\n}\nnoframe@global() {\n .ret = .arg0 * .arg8;\n}\nderef@global(16) {\n .var0 = *.arg0;\n .var8 = *.arg8:1;\n .ret = .var0 + .var8;\n}\nouter@naked() {\n second(.arg0, .arg8);\n : ret\n}\n' | rz-gg -k linux -a x86 -b 64 - | xargs -I CODE rizin -N -q -a x86 -b 64 -c "wx CODE; aei; aeim; aeip; wv8 0x8000 @ rsp; aecu 0x8000; ar rax; ar rsp; ar rbp" malloc://0x10000 2>/dev/null
+EXPECT=<<EOF
+rax = 0x000000000083b162
+rsp = 0x0000000000178008
+rbp = 0x0000000000178000
+EOF
+RUN
+
+NAME=rz-gg run variables, arguments and a naked function of arm
+FILE==
+CMDS=!printf 'main@global(64, 128) {\n .var0 = 21;\n .var4 = second(1, 2);\n .var8 = &.var0;\n .var12 = *.var8;\n .var16 = noframe(5, 6);\n .var20 = deref(&.var0, "Az");\n .var24 = 0 - 100;\n .var28 = .var24 / 7;\n if (!.var0) { .var0 = 99; }\n .var32 = outer(3, 4);\n .ret = .var4 + .var12 * 10 + .var16 * 1000 + .var20 * 100000 - .var28 + .var32 * 100;\n}\nsecond@naked() {\n .ret = .arg4;\n : mov pc, lr\n}\nnoframe@global() {\n .ret = .arg0 * .arg4;\n}\nderef@global(16) {\n .var0 = *.arg0;\n .var4 = *.arg4:1;\n .ret = .var0 + .var4;\n}\nouter@naked() {\n : push {lr}\n .ret = 7;\n : pop {pc}\n}\n' | rz-gg -k linux -a arm -b 32 - | xargs -I CODE rizin -N -q -a arm -b 32 -c "wx CODE; aezi; ar lr=0x8000; ar sp=0x9000; aezsu 0x8000; ar r0; ar sp; ar fp" malloc://0x10000 2>/dev/null
+EXPECT=<<EOF
+r0 = 0x0083b28e
+sp = 0x00009000
+fp = 0x00000000
 EOF
 RUN

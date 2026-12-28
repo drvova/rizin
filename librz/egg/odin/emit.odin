@@ -24,6 +24,7 @@ Comparison :: enum {
 	Greater,
 	Greater_Equal,
 	Equal,
+	Not_Equal,
 	// Without an operator
 	Zero,
 	Not_Zero,
@@ -49,7 +50,7 @@ split_condition :: proc "contextless" (
 		comparison = .Greater_Equal if equal != nil else .Greater
 	case equal != nil:
 		text = equal[1:]
-		comparison = .Equal
+		comparison = .Not_Equal if not != nil else .Equal
 	case:
 		return .Not_Zero if not != nil else .Zero, "0"
 	}
@@ -69,6 +70,15 @@ emit_comment :: proc "c" (egg: ^Egg, format: cstring, #c_vararg args: ..any) {
 }
 
 emit_nothing :: proc "c" (egg: ^Egg) {}
+
+// The size of the frame with the variables of the current function, which is 0 without one.
+frame_size_of_variables :: proc "contextless" (lang: ^Lang) -> c.int {
+	size := lang.stackframe + lang.stackfixed
+	if size == 0 {
+		libc.fprintf(libc.stderr, "WARNING: Using stack vars in a function without a frame\n")
+	}
+	return size
+}
 
 // The name of the register with the given number, which may be any number.
 register_name :: proc "contextless" (registers: []cstring, index: c.int) -> cstring {

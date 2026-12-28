@@ -231,14 +231,19 @@ finish_element :: proc "contextless" (egg: ^Egg, text: [^]u8) {
 			}
 			return
 		}
+		arguments := text
 		if lang.callname != nil && (contains_text(lang.callname, "while") || contains_text(lang.callname, "if")) {
 			replace_text(&lang.conditionstr, copy_text(text))
+			// The emitters negate the comparison with 0.
+			if operand := skip_spaces(text); operand[0] == '!' {
+				arguments = operand[1:]
+			}
 		}
 		lang.nargs = 0
 		if lang.mode == MODE_GOTO {
 			lang.mode = MODE_NORMAL
 		}
-		push_arguments(egg, text)
+		push_arguments(egg, arguments)
 		return
 	}
 	switch lang.mode {
@@ -347,6 +352,24 @@ set_nested :: proc "contextless" (egg: ^Egg, text: cstring) {
 	}
 }
 
+// Emit the branch to label, which is taken if the current condition is false, and forget
+// the condition.
+@(private = "file")
+emit_branch :: proc "contextless" (egg: ^Egg, label: cstring) {
+	lang := &egg.lang
+	less, greater, equal, not: [^]u8
+	if condition := ([^]u8)(lang.conditionstr); condition != nil {
+		less = find_character(condition, '<')
+		greater = find_character(condition, '>')
+		equal = find_character(condition, '=')
+		not = find_character(condition, '!')
+	}
+	// The emitters pop the left side before they use the right one.
+	lang.nargs = 0
+	egg.remit.branch(egg, less, greater, equal, not, lang.varsize, label)
+	release_text(&lang.conditionstr)
+}
+
 // Emit the branch for the condition in front of a block.
 @(private = "file")
 emit_condition :: proc "contextless" (egg: ^Egg, is_opened: bool) {
@@ -375,13 +398,6 @@ emit_condition :: proc "contextless" (egg: ^Egg, is_opened: bool) {
 	if !is_while && !equals_text(lang.callname, "if") {
 		return
 	}
-	less, greater, equal, not: [^]u8
-	if condition := ([^]u8)(lang.conditionstr); condition != nil {
-		less = find_character(condition, '<')
-		greater = find_character(condition, '>')
-		equal = find_character(condition, '=')
-		not = find_character(condition, '!')
-	}
 	label: [LABEL_SIZE]u8 = ---
 	util.snprintf(
 		raw_data(&label),
@@ -391,9 +407,8 @@ emit_condition :: proc "contextless" (egg: ^Egg, is_opened: bool) {
 		outer,
 		lang.nestedi[outer] - 1,
 	)
-	emit.branch(egg, less, greater, equal, not, lang.varsize, cstring(raw_data(&label)))
+	emit_branch(egg, cstring(raw_data(&label)))
 	reset_callname(lang)
-	release_text(&lang.conditionstr)
 }
 
 @(private = "file")
@@ -729,7 +744,22 @@ finish_call :: proc "contextless" (egg: ^Egg, depth: int) -> bool {
 			egg.context_,
 			lang.nestedi[egg.context_] - 1,
 		)
-		emit.while_end(egg, cstring(raw_data(&label)))
+		if lang.conditionstr != nil && libc.strpbrk(lang.conditionstr, "<>=!") != nil {
+			end: [LABEL_SIZE]u8 = ---
+			util.snprintf(
+				raw_data(&end),
+				size_of(end),
+				"__done_%d_%d_%d",
+				lang.nfunctions,
+				egg.context_,
+				lang.nestedi[egg.context_] - 1,
+			)
+			emit_branch(egg, cstring(raw_data(&end)))
+			emit.jmp(egg, cstring(raw_data(&label)), 0)
+			rz_egg_printf(egg, "  %s:\n", cstring(raw_data(&end)))
+		} else {
+			emit.while_end(egg, cstring(raw_data(&label)))
+		}
 		lang.nargs = 0
 	} else {
 		result := call_syscall(egg, callee, depth)
@@ -753,6 +783,7 @@ finish_call :: proc "contextless" (egg: ^Egg, depth: int) -> bool {
 	}
 	if lang.nargs > 0 {
 		emit.restore_stack(egg, lang.nargs * emit.size)
+		lang.nargs = 0
 	}
 	if lang.dstvar != nil {
 		output[0] = 0

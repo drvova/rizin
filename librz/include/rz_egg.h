@@ -162,6 +162,10 @@ struct rz_egg_emit_t {
 	void (*get_result)(RzEgg *egg, const char *ocn);
 	void (*restore_stack)(RzEgg *egg, int size);
 	void (*syscall_args)(RzEgg *egg, int nargs);
+	/**
+	 * Get the operand of a variable (type 0), or of an argument of a function with a frame (2), of one whose frame has
+	 * no size (1), or of a naked one without a frame (3).
+	 */
 	void (*get_var)(RzEgg *egg, int type, char *out, int idx);
 	void (*get_ar)(RzEgg *egg, char *out, int idx);
 	void (*while_end)(RzEgg *egg, const char *label);

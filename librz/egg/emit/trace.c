@@ -100,7 +100,8 @@ static void emit_while_end(RzEgg *egg, const char *labelback) {
 static void emit_get_var(RzEgg *egg, int type, char *out, int idx) {
 	switch (type) {
 	case 0: snprintf(out, 32, "fp,$%d", (int)-(ut32)idx); break; /* variable */
-	case 1: snprintf(out, 32, "sp,$%d", idx); break; /* argument */ // XXX: MUST BE r0, r1, r2, ..
+	case 1:
+	case 3: snprintf(out, 32, "sp,$%d", idx); break; /* argument */ // XXX: MUST BE r0, r1, r2, ..
 	case 2: snprintf(out, 32, "fp,$%d", idx); break; /* frame argument */
 	}
 }
@@ -119,20 +120,20 @@ static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, 
 	char *p, str[64];
 	char *arg = NULL;
 	char *op = "beq";
-	/* NOTE that jb/ja are inverted to fit cmp opcode */
+	// the branch over the block, thus with the opposite condition
 	if (b) {
 		*b = '\0';
-		op = e ? "bge" : "bgt";
+		op = e ? "bgt" : "bge";
 		arg = b + 1;
 	} else if (g) {
 		*g = '\0';
-		op = e ? "ble" : "blt";
+		op = e ? "blt" : "ble";
 		arg = g + 1;
 	}
 	if (!arg) {
 		if (e) {
 			arg = e + 1;
-			op = "bne";
+			op = n ? "beq" : "bne";
 		} else {
 			arg = "0";
 			op = n ? "bne" : "beq";

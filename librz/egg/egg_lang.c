@@ -431,6 +431,11 @@ static void rcc_element(RzEgg *egg, char *str) {
 				if (strstr(egg->lang.callname, "while") || strstr(egg->lang.callname, "if")) {
 					free(egg->lang.conditionstr);
 					egg->lang.conditionstr = rz_str_dup(str);
+					// the emitters negate the comparison with 0
+					char *operand = (char *)skipspaces(str);
+					if (*operand == '!') {
+						str = operand + 1;
+					}
 				}
 			}
 			egg->lang.nargs = 0;
@@ -659,11 +664,14 @@ RZ_API char *rz_egg_lang_mkvar(RzEgg *egg, char *out, const char *_str, int delt
 			}
 		} else if (!strncmp(str + 1, "arg", 3)) {
 			if (str[4]) {
+				// the fixed part of the frame is only for variables
+				int idx = add_wrapping((int)strtol(str + 4, NULL, 0), (int)((ut32)delta - (ut32)egg->lang.stackfixed));
 				if (egg->lang.stackframe == 0) {
-					e->get_var(egg, 1, out, 4); // idx-4);
+					// behind the return address
+					e->get_var(egg, egg->lang.mode == NAKED ? 3 : 1, out, add_wrapping(idx, e->size));
 				} else {
-					int idx = add_wrapping((int)strtol(str + 4, NULL, 0), add_wrapping(delta, e->size));
-					e->get_var(egg, 2, out, add_wrapping(idx, 4));
+					// behind the saved frame pointer and the return address
+					e->get_var(egg, 2, out, add_wrapping(idx, 2 * e->size));
 				}
 			} else {
 				/* TODO: return size of syscall */
@@ -845,6 +853,24 @@ static void set_nested(RzEgg *egg, const char *s) {
 	}
 }
 
+/**
+ * \brief Emit the branch to \p label, which is taken if the current condition is false, and forget the condition.
+ */
+static void rcc_branch(RzEgg *egg, const char *label) {
+	char *b = NULL, *g = NULL, *e = NULL, *n = NULL;
+	/* TODO: simplify with a single for */
+	if (egg->lang.conditionstr) {
+		b = strchr(egg->lang.conditionstr, '<'); /* below */
+		g = strchr(egg->lang.conditionstr, '>'); /* greater */
+		e = strchr(egg->lang.conditionstr, '='); /* equal */
+		n = strchr(egg->lang.conditionstr, '!'); /* negate */
+	}
+	// the emitters pop the left side before they use the right one
+	egg->lang.nargs = 0;
+	egg->remit->branch(egg, b, g, e, n, egg->lang.varsize, label);
+	RZ_FREE(egg->lang.conditionstr);
+}
+
 static void rcc_context(RzEgg *egg, int delta) {
 	RzEggEmit *emit = egg->remit;
 	char str[RZ_EGG_WHILE_END_SIZE];
@@ -888,17 +914,7 @@ static void rcc_context(RzEgg *egg, int delta) {
 		// eprintf ("CN = (%s) %d (%s) delta=%d\n", cn, context, egg->lang.nested[context-1], delta);
 		if (egg->lang.callname) {
 			/* TODO: this must be an array */
-			char *b, *g, *e, *n;
 			emit->comment(egg, "cond frame %s (%s)", egg->lang.callname, elm);
-			/* TODO: simplify with a single for */
-			if (egg->lang.conditionstr) {
-				b = strchr(egg->lang.conditionstr, '<'); /* below */
-				g = strchr(egg->lang.conditionstr, '>'); /* greater */
-				e = strchr(egg->lang.conditionstr, '='); /* equal */
-				n = strchr(egg->lang.conditionstr, '!'); /* negate */
-			} else {
-				b = g = e = n = NULL;
-			}
 			if (!strcmp(egg->lang.callname, "while")) {
 				char lab[128];
 				sprintf(lab, "__begin_%d_%d_%d", egg->lang.nfunctions,
@@ -923,12 +939,8 @@ static void rcc_context(RzEgg *egg, int delta) {
 				// nestede[CTX-1] = rz_str_dup (str);
 				// where give nestede value
 				sprintf(str, "__end_%d_%d_%d", egg->lang.nfunctions, CTX - 1, egg->lang.nestedi[CTX - 1] - 1);
-				emit->branch(egg, b, g, e, n, egg->lang.varsize, str);
-				if (CTX > 0) {
-					/* XXX .. */
-				}
+				rcc_branch(egg, str);
 				rcc_reset_callname(egg);
-				RZ_FREE(egg->lang.conditionstr);
 			} // else eprintf ("Unknown statement (%s)(%s)\n", cn, elem);
 		} // handle '{ ..'
 	}
@@ -1131,7 +1143,15 @@ static bool rcc_next(RzEgg *egg, int depth) {
 				return true;
 			}
 			sprintf(var, "__begin_%d_%d_%d\n", egg->lang.nfunctions, CTX, egg->lang.nestedi[CTX] - 1);
-			e->while_end(egg, var); // get_frame_label (1));
+			if (egg->lang.conditionstr && strpbrk(egg->lang.conditionstr, "<>=!")) {
+				char end[128];
+				rz_strf(end, "__done_%d_%d_%d", egg->lang.nfunctions, CTX, egg->lang.nestedi[CTX] - 1);
+				rcc_branch(egg, end);
+				e->jmp(egg, var, 0);
+				rz_egg_printf(egg, "  %s:\n", end);
+			} else {
+				e->while_end(egg, var); // get_frame_label (1));
+			}
 			egg->lang.nargs = 0;
 		} else {
 			for (i = 0; i < egg->lang.nsyscalls; i++) {
@@ -1184,6 +1204,7 @@ static bool rcc_next(RzEgg *egg, int depth) {
 		}
 		if (egg->lang.nargs > 0) {
 			e->restore_stack(egg, egg->lang.nargs * e->size);
+			egg->lang.nargs = 0;
 		}
 
 		// fixed by izhuer
@@ -1366,7 +1387,11 @@ static int parse_char(RzEgg *egg, char c, int depth) {
 				rcc_element(egg, egg->lang.elem);
 			} else if (!CTX) {
 				// a function without a frame, and not a call without arguments
-				e->frame(egg, 0);
+				egg->lang.stackframe = 0;
+				egg->lang.stackfixed = 0;
+				if (egg->lang.mode != NAKED) {
+					e->frame(egg, 0);
+				}
 			}
 			egg->lang.elem_n = 0;
 			egg->lang.slurp = 0;
