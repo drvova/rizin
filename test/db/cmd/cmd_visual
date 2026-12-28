@@ -1300,6 +1300,7 @@ CMDS=<<EOF
 e scr.interactive=true
 e scr.columns=80
 e scr.rows=30
+e scr.wheel.speed=1
 < \x1b[Bjjq; V @e:scr.interactive=true > /dev/null
 s
 s 0
