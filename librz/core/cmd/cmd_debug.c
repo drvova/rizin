@@ -1697,6 +1697,8 @@ static void do_debug_trace_calls(RzCore *core, ut64 from, ut64 to, ut64 final_ad
 	RTreeNode *cur;
 	ut64 addr = 0;
 	int n = 0;
+	// Whether the instruction at PC was reached, but not looked at yet
+	bool arrived = true;
 
 	/* set root if not already present */
 	rz_tree_add_node(tr, NULL, NULL);
@@ -1713,22 +1715,27 @@ static void do_debug_trace_calls(RzCore *core, ut64 from, ut64 to, ut64 final_ad
 		if (rz_debug_is_dead(dbg)) {
 			break;
 		}
-		if (debug_to != UT64_MAX && !rz_debug_continue_until(dbg, debug_to)) {
-			break;
+		if (debug_to != UT64_MAX) {
+			if (!rz_debug_continue_until(dbg, debug_to)) {
+				break;
+			}
+			// Otherwise something else has stopped the program, maybe at the call itself
+			arrived = rz_debug_reg_get(dbg, "PC") == debug_to;
 		}
 		if (n > 0 && rz_debug_reg_get(dbg, "PC") == final_addr) {
 			// It was reached by the call itself, inside of the skipped function or after it
 			break;
 		}
-		if (!rz_debug_step_advance(dbg, false)) {
+		if (!arrived && !rz_debug_step_advance(dbg, false)) {
 			break;
 		}
+		arrived = false;
 		debug_to = UT64_MAX;
 		if (!rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false)) {
 			break;
 		}
 		addr = rz_debug_reg_get(dbg, "PC");
-		if (addr == final_addr) {
+		if (n > 0 && addr == final_addr) {
 			// we finished the tracing so break the loop
 			break;
 		}
@@ -1748,7 +1755,7 @@ static void do_debug_trace_calls(RzCore *core, ut64 from, ut64 to, ut64 final_ad
 			// store regs
 			// step into
 			// get pc
-			rz_debug_step(dbg, 1);
+			arrived = rz_debug_step_advance(dbg, false);
 			rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
 			called_addr = rz_debug_reg_get(dbg, "PC");
 			called_in_range = called_addr >= from && called_addr < to;
