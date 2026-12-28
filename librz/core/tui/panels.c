@@ -29,7 +29,7 @@
 
 #define PANEL_CMD_SYMBOLS       "isq"
 #define PANEL_CMD_XREFS         "axl"
-#define PANEL_CMD_STACK         "xc"
+#define PANEL_CMD_STACK         "px 256@r:SP"
 #define PANEL_CMD_REGISTERS     "%== true `e cfg.debug`; %! dr; %% ar"
 #define PANEL_CMD_DISASSEMBLY   "pd"
 #define PANEL_CMD_DISASMSUMMARY "pdsf"
@@ -173,11 +173,6 @@ static const char *entropy_v_rotate[] = {
 
 static const char *entropy_h_rotate[] = {
 	"", "c", "e", "F", "i", "j", "m", "p", "s", "z", "0",
-	NULL
-};
-
-static const char *hexdump_rotate[] = {
-	"xc", "pxa", "pxr", "prx", "pxb", "pxh", "pxw", "pxq", "pxd", "pxr",
 	NULL
 };
 
@@ -787,6 +782,25 @@ RZ_OWN char *__show_status_input(RzCore *core, const char *msg) {
 	return out;
 }
 
+/**
+ * \brief Whether \p cmd is a plain hexdump at the stack pointer, as in PANEL_CMD_STACK, but of any length
+ */
+static bool is_stack_cmd(const char *cmd) {
+	return rz_str_startswith(cmd, "px ") && rz_str_endswith(cmd, "@r:SP");
+}
+
+/**
+ * \brief The index of the command \p name in printHexFormats, or -1
+ */
+static int hexdump_format_index(const char *name) {
+	for (int i = 0; i < PRINT_HEX_FORMATS; i++) {
+		if (!strcmp(name, printHexFormats[i])) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 bool __check_panel_type(RzPanel *panel, const char *type) {
 	if (!panel->model->cmd || !type) {
 		return false;
@@ -812,22 +826,13 @@ bool __check_panel_type(RzPanel *panel, const char *type) {
 		return false;
 	}
 	if (!strcmp(type, PANEL_CMD_STACK)) {
-		if (!strcmp(tmp, PANEL_CMD_STACK)) {
-			free(tmp);
-			return true;
-		}
 		free(tmp);
-		return false;
+		return is_stack_cmd(panel->model->cmd);
 	}
 	if (!strcmp(type, PANEL_CMD_HEXDUMP)) {
-		for (int i = 0; i < COUNT(hexdump_rotate); i++) {
-			if (!strcmp(tmp, hexdump_rotate[i])) {
-				free(tmp);
-				return true;
-			}
-		}
+		bool ret = !is_stack_cmd(panel->model->cmd) && (hexdump_format_index(tmp) >= 0 || !strcmp(tmp, "xc"));
 		free(tmp);
-		return false;
+		return ret;
 	}
 	free(tmp);
 	return !strncmp(panel->model->cmd, type, len);
@@ -2834,6 +2839,15 @@ void __dismantle_panel(RzPanelsTab *tab, RzPanel *p) {
 	}
 }
 
+static void set_stack_addr(RzCore *core, RzPanel *p) {
+	if (!__check_panel_type(p, PANEL_CMD_STACK)) {
+		return;
+	}
+	const ut64 stackbase = rz_core_reg_getv_by_role_or_name(core, "SP");
+	p->model->baseAddr = stackbase;
+	__set_panel_addr(core, p, stackbase - rz_config_get_i(core->config, "stack.delta"));
+}
+
 void __replace_cmd(RzCore *core, const char *title, const char *cmd) {
 	RzCoreVisual *visual = core->visual;
 	RzPanelsTab *tab = visual->panels_root->active_tab;
@@ -2851,6 +2865,7 @@ void __replace_cmd(RzCore *core, const char *title, const char *cmd) {
 	__set_dcb(core, cur);
 	__set_pcb(cur);
 	__set_rcb(tab, cur);
+	set_stack_addr(core, cur);
 	__cache_white_list(core, cur);
 	__set_refresh_all(core, false, true);
 }
@@ -3039,13 +3054,7 @@ void __init_panel_param(RzCore *core, RzPanel *p, const char *title, const char 
 	if (RZ_STR_ISNOTEMPTY(m->cmd)) {
 		__set_dcb(core, p);
 		__set_rcb(visual->panels_root->active_tab, p);
-		if (__check_panel_type(p, PANEL_CMD_STACK)) {
-			RzReg *rreg = rz_analysis_get_reg(core->analysis);
-			const char *sp = rz_reg_get_name(rreg, RZ_REG_NAME_SP);
-			const ut64 stackbase = rz_reg_getv(rreg, sp);
-			m->baseAddr = stackbase;
-			__set_panel_addr(core, p, stackbase - rz_config_get_i(core->config, "stack.delta"));
-		}
+		set_stack_addr(core, p);
 	}
 	visual->panels_root->active_tab->n_panels++;
 	__cache_white_list(core, p);
@@ -4129,22 +4138,11 @@ void __print_graph_cb(void *user, void *p) {
 void __print_stack_cb(void *user, void *p) {
 	RzCore *core = (RzCore *)user;
 	RzPanel *panel = (RzPanel *)p;
-	const int delta = rz_config_get_i(core->config, "stack.delta");
-	const int bits = rz_config_get_i(core->config, "asm.bits");
-	const char sign = (delta < 0) ? '+' : '-';
-	const int absdelta = RZ_ABS(delta);
-	char *cmd = rz_str_newf("%s%s ", PANEL_CMD_STACK, bits == 32 ? "w" : "q");
-	int n = rz_str_split(panel->model->cmd, ' ');
-	for (int i = 0; i < n; i++) {
-		const char *s = rz_str_word_get0(panel->model->cmd, i);
-		if (!i) {
-			continue;
-		}
-		cmd = rz_str_append(cmd, s);
-	}
-	free(panel->model->cmd);
-	panel->model->cmd = cmd;
-	char *cmdstr = rz_core_cmd_strf(core, "%s%c%d", cmd, sign, absdelta);
+	const ut64 addr = rz_core_reg_getv_by_role_or_name(core, "SP") - rz_config_get_i(core->config, "stack.delta");
+	const char *name = rz_config_get_i(core->config, "asm.bits") == 32 ? "pxw" : "pxq";
+	// @r: does not support an offset
+	const char *args = panel->model->cmd + strcspn(panel->model->cmd, " ");
+	char *cmdstr = rz_core_cmd_strf(core, "%s%.*s@ 0x%" PFMT64x, name, (int)strcspn(args, "@"), args, addr);
 	__update_panel_contents(core, panel, cmdstr);
 	free(cmdstr);
 }
@@ -4160,18 +4158,6 @@ void __print_hexdump_cb(void *user, void *p) {
 			rz_core_seek(core, core->offset, true);
 			rz_core_block_read(core);
 		}
-		const char *base = hexdump_rotate[RZ_ABS(panel->model->rotate) % COUNT(hexdump_rotate)];
-		char *cmd = rz_str_newf("%s ", base);
-		int n = rz_str_split(panel->model->cmd, ' ');
-		for (int i = 0; i < n; i++) {
-			const char *s = rz_str_word_get0(panel->model->cmd, i);
-			if (!i) {
-				continue;
-			}
-			cmd = rz_str_append(cmd, s);
-		}
-		free(panel->model->cmd);
-		panel->model->cmd = cmd;
 		cmdstr = __handle_cmd_str_cache(core, panel, false);
 		core->offset = o_offset;
 	}
@@ -5004,12 +4990,7 @@ void __panels_check_stackbase(RzCore *core) {
 	if (!visual->panels_root->active_tab) {
 		return;
 	}
-	RzReg *rreg = rz_analysis_get_reg(core->analysis);
-	const char *sp = rz_reg_get_name(rreg, RZ_REG_NAME_SP);
-	if (!sp) {
-		return;
-	}
-	const ut64 stackbase = rz_reg_getv(rreg, sp);
+	const ut64 stackbase = rz_core_reg_getv_by_role_or_name(core, "SP");
 	RzPanelsTab *tab = visual->panels_root->active_tab;
 	for (int i = 1; i < tab->n_panels; i++) {
 		RzPanel *panel = __get_panel(tab, i);
@@ -5026,7 +5007,6 @@ void __init_rotate_db(RzCore *core) {
 	ht_sp_insert(db, "pd", &__rotate_disasm_cb);
 	ht_sp_insert(db, "p==", &__rotate_entropy_h_cb);
 	ht_sp_insert(db, "p=", &__rotate_entropy_v_cb);
-	ht_sp_insert(db, "px", &__rotate_hexdump_cb);
 	ht_sp_insert(db, PANEL_CMD_REGISTERS, &__rotate_register_cb);
 	ht_sp_insert(db, "af", &__rotate_function_cb);
 	ht_sp_insert(db, PANEL_CMD_HEXDUMP, &__rotate_hexdump_cb);
@@ -5036,7 +5016,7 @@ void __init_sdb(RzCore *core) {
 	RzCoreVisual *visual = core->visual;
 	HtSS *db = visual->panels_root->active_tab->db;
 	ht_ss_insert(db, "Symbols", "isq");
-	ht_ss_insert(db, "Stack", "px 256@r:SP");
+	ht_ss_insert(db, "Stack", PANEL_CMD_STACK);
 	ht_ss_insert(db, "Locals", "afvd");
 	ht_ss_insert(db, "Registers", PANEL_CMD_REGISTERS);
 	ht_ss_insert(db, "RegisterRefs", "drr");
@@ -6120,12 +6100,24 @@ void __rotate_hexdump_cb(void *user, bool rev) {
 	RzCoreVisual *visual = core->visual;
 	RzPanel *p = __get_cur_panel(visual->panels_root->active_tab);
 
-	if (rev) {
-		p->model->rotate--;
-	} else {
-		p->model->rotate++;
+	const size_t len = strcspn(p->model->cmd, " ");
+	char *name = rz_str_ndup(p->model->cmd, len);
+	if (!name) {
+		return;
 	}
-	rz_core_visual_applyHexMode(core, p->model->rotate);
+	// One of the formats is twice in the list, only the index tells which one it is
+	int i = p->model->rotate;
+	if (strcmp(name, printHexFormats[i])) {
+		i = RZ_MAX(hexdump_format_index(name), 0);
+	}
+	free(name);
+	i = (i + (rev ? PRINT_HEX_FORMATS - 1 : 1)) % PRINT_HEX_FORMATS;
+	char *cmd = rz_str_newf("%s%s", printHexFormats[i], p->model->cmd + len);
+	free(p->model->cmd);
+	p->model->cmd = cmd;
+	p->model->rotate = i;
+	__set_cmd_str_cache(core, p, NULL);
+	rz_core_visual_applyHexMode(core, i);
 	__rotate_asmemu(core, p);
 }
 
