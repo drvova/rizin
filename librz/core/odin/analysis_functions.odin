@@ -275,6 +275,8 @@ name_analyzed_function :: proc "contextless" (core: ^Core, fcn: ^arch.Analysis_F
 	util.free(rawptr(fcn.name))
 	fcn.name = util.rz_str_newf("%s.%08llx", prefix, fcn.addr)
 	name_import_trampoline(core, fcn)
+	// Before the flag, which must not take the name from the other function
+	arch.rz_analysis_function_force_rename(fcn, fcn.name)
 	set_function_flag(core.flags, fcn.name, fcn.addr, arch.rz_analysis_function_linear_size(fcn))
 }
 
@@ -416,6 +418,14 @@ decode_function :: proc "contextless" (
 	}
 }
 
+// Adds a decoded function, with its address as a suffix of the name if another function has the
+// name. Returns false if there is already a function at the address, then the caller has to free it.
+@(private = "file")
+add_decoded_function :: proc "contextless" (core: ^Core, fcn: ^arch.Analysis_Function) -> bool {
+	arch.rz_analysis_function_force_rename(fcn, fcn.name)
+	return bool(arch.rz_analysis_add_function(core.analysis, fcn))
+}
+
 // Adds a function which could not be decoded to its end, or drops it if it has no code at all.
 @(private = "file")
 keep_partial_function :: proc "contextless" (
@@ -428,7 +438,7 @@ keep_partial_function :: proc "contextless" (
 		arch.rz_analysis_function_free(fcn)
 		return
 	}
-	arch.rz_analysis_add_function(core.analysis, fcn)
+	is_added := add_decoded_function(core, fcn)
 	if has_next {
 		next := arch.rz_analysis_function_max_addr(fcn)
 		mapping := io.rz_io_map_get(core.io, next)
@@ -437,6 +447,9 @@ keep_partial_function :: proc "contextless" (
 		}
 	}
 	check_base_pointer(core, fcn)
+	if !is_added {
+		arch.rz_analysis_function_free(fcn)
+	}
 }
 
 @(private = "file")
@@ -465,13 +478,13 @@ analyze_new_function :: proc "contextless" (
 		return false
 	}
 	next: u64
-	next_ok: bool
+	next_ok, is_added: bool
 	if !is_interrupted {
 		name_analyzed_function(core, fcn)
 		if from != max(u64) {
 			arch.rz_analysis_xrefs_set(core.analysis, from, fcn.addr, arch.Xref_Type(reftype))
 		}
-		arch.rz_analysis_add_function(core.analysis, fcn)
+		is_added = add_decoded_function(core, fcn)
 		if has_next {
 			if next, next_ok = address_after(core, fcn); next_ok {
 				print_progress(core.cons, fcn.addr, next, 10000 - depth)
@@ -486,7 +499,10 @@ analyze_new_function :: proc "contextless" (
 		rz_core_analysis_fcn(core, next, from, 0, depth - 1)
 	}
 	check_base_pointer(core, fcn)
-	return true
+	if !is_added {
+		arch.rz_analysis_function_free(fcn)
+	}
+	return is_added
 }
 
 // Prints the ESIL of the first instruction only: the analysis with it was never written.

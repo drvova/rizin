@@ -901,3 +901,43 @@ EXPECT=<<EOF
 fcn.00000000 0x0 [CALL] call 0x10
 EOF
 RUN
+
+NAME=af with the name of another function
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3 @ 0x10
+wx c3 @ 0x20
+f sym.b @ 0x20
+af @ 0x10
+afn sym.b @ 0x10
+af @ 0x20
+afl
+fl~sym
+EOF
+EXPECT=<<EOF
+0x00000010    1 1            sym.b
+0x00000020    1 1            sym.b_20
+0x00000010 1 sym.b
+0x00000020 1 sym.b_20
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=af with skipped nops before another function
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 90c3 @ 0
+af+ foo @ 1
+af @ 0
+afl
+afi @ 1~offset
+abl
+EOF
+EXPECT=<<EOF
+0x00000001    0 0            foo
+EOF
+RUN

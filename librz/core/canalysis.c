@@ -768,7 +768,7 @@ static bool rz_analysis_try_get_fcn(RzCore *core, RzAnalysisXRef *xref, int fcnd
 	return 1;
 }
 
-static int rz_analysis_analyze_fcn_refs(RzCore *core, RzAnalysisFunction *fcn, int depth) {
+static void rz_analysis_analyze_fcn_refs(RzCore *core, RzAnalysisFunction *fcn, int depth) {
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
 	RzList *xrefs = rz_analysis_function_get_xrefs_from(fcn);
@@ -791,11 +791,8 @@ static int rz_analysis_analyze_fcn_refs(RzCore *core, RzAnalysisFunction *fcn, i
 		default:
 			break;
 		}
-		// TODO: fix memleak here, fcn not freed even though it is
-		// added in core->analysis->fcns which is freed in rz_analysis_free()
 	}
 	rz_list_free(xrefs);
-	return 1;
 }
 
 static void function_rename(RzFlag *flags, RzAnalysisFunction *fcn) {
@@ -854,6 +851,16 @@ static bool is_entry_flag(RzFlagItem *f) {
 	return f->space && !strcmp(f->space->name, RZ_FLAGS_FS_SYMBOLS) && rz_str_startswith(f->name, "entry.");
 }
 
+/**
+ * \brief Add a decoded function, with its address as a suffix of the name if another function has the name
+ *
+ * \return false if there is already a function at the address, then \p fcn still belongs to the caller
+ */
+static bool add_decoded_function(RzCore *core, RzAnalysisFunction *fcn) {
+	rz_analysis_function_force_rename(fcn, fcn->name);
+	return rz_analysis_add_function(core->analysis, fcn);
+}
+
 static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int depth) {
 	if (depth < 0) {
 		return false;
@@ -865,6 +872,7 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 	RzAnalysisHint *hint = NULL;
 	ut64 next = UT64_MAX;
 	int fcnlen;
+	bool added = false;
 	RzAnalysisFunction *fcn = rz_analysis_function_new(core->analysis);
 	const char *fcnpfx = rz_config_get(core->config, "analysis.fcnprefix");
 	if (!fcnpfx) {
@@ -964,6 +972,8 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 				}
 				fcn->name = rz_str_newf("%s.%08" PFMT64x, fcnpfx, fcn->addr);
 				autoname_imp_trampoline(core, fcn);
+				// before the flag, which must not take the name from the other function
+				rz_analysis_function_force_rename(fcn, fcn->name);
 				/* Add flag */
 				rz_flag_space_push(core->flags, RZ_FLAGS_FS_FUNCTIONS);
 				rz_flag_set(core->flags, fcn->name, fcn->addr, rz_analysis_function_linear_size(fcn));
@@ -974,8 +984,7 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 			if (from != UT64_MAX) {
 				rz_analysis_xrefs_set(core->analysis, from, fcn->addr, reftype);
 			}
-			// XXX: this is wrong. See CID 1134565
-			rz_analysis_add_function(core->analysis, fcn);
+			added = add_decoded_function(core, fcn);
 			if (has_next) {
 				ut64 addr = rz_analysis_function_max_addr(fcn);
 				RzIOMap *map = rz_io_map_get(core->io, addr);
@@ -1000,9 +1009,7 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 					next = at;
 				}
 			}
-			if (!rz_analysis_analyze_fcn_refs(core, fcn, depth)) {
-				goto error;
-			}
+			rz_analysis_analyze_fcn_refs(core, fcn, depth);
 		}
 	} while (fcnlen != RZ_ANALYSIS_RET_END);
 	rz_analysis_le_addr_pair_reset(core->analysis);
@@ -1013,8 +1020,11 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 		(rz_analysis_plugin_is_arch(core->analysis, "arm") && fcn->bits <= 32)) {
 		rz_analysis_function_check_bp_use(fcn);
 	}
+	if (!added) {
+		rz_analysis_function_free(fcn);
+	}
 	rz_analysis_hint_free(hint);
-	return true;
+	return added;
 
 error:
 	rz_analysis_le_addr_pair_reset(core->analysis);
@@ -1036,7 +1046,7 @@ error:
 				rz_flag_set(core->flags, fcn->name, at, rz_analysis_function_linear_size(fcn));
 				rz_flag_space_pop(core->flags);
 			}
-			rz_analysis_add_function(core->analysis, fcn);
+			added = add_decoded_function(core, fcn);
 			if (has_next) {
 				ut64 newaddr = rz_analysis_function_max_addr(fcn);
 				RzIOMap *map = rz_io_map_get(core->io, newaddr);
@@ -1048,6 +1058,9 @@ error:
 			if (rz_analysis_plugin_is_arch(core->analysis, "x86") ||
 				(rz_analysis_plugin_is_arch(core->analysis, "arm") && fcn->bits <= 32)) {
 				rz_analysis_function_check_bp_use(fcn);
+			}
+			if (!added) {
+				rz_analysis_function_free(fcn);
 			}
 		}
 	}

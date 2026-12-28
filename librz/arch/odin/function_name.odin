@@ -41,8 +41,12 @@ rz_analysis_function_rename :: proc "c" (function: ^Analysis_Function, name: cst
 	if new_name == nil {
 		return false
 	}
-	// A function which was never added is not in the table and may have no name yet.
-	is_registered := function.name != nil && util.ht_sp_delete(table, function.name)
+	// A function which was never added is not in the table. It may have no name yet, or
+	// the name of another one.
+	is_registered :=
+		function.name != nil &&
+		util.ht_sp_find(table, function.name, nil) == function &&
+		util.ht_sp_delete(table, function.name)
 	util.free(rawptr(function.name))
 	function.name = new_name
 	if is_registered {
