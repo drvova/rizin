@@ -506,6 +506,9 @@ pr 0x7fffffffffffffff
 pv1 0x100000001
 pxa 0x7fffffffffffffff
 pxr 0x100000001
+prc 0x100000001
+pb 0x100000001 0
+pCx 0x100000001
 EOF
 EXPECT=
 EXPECT_ERR=<<EOF
@@ -525,6 +528,9 @@ ERROR: core: the length 9223372036854775807 is not between 0 and 2147483647
 ERROR: core: the number of values 4294967297 is not between 1 and 2147483647
 ERROR: core: the length 2147483647 is not between 1 and 52428800
 ERROR: core: the length 2147483647 is not between 1 and 52428800
+ERROR: core: the length 2147483647 is not between 1 and 52428800
+ERROR: cannot print 2147483647 bits when current block size is 2048 bits
+ERROR: core: cannot create a canvas of 80 columns and 2147483647 rows
 EOF
 RUN
 

@@ -22,11 +22,18 @@ print_length_max :: proc "contextless" (core: ^Core) -> u32 {
 	return min(core.blocksize_max, u32(max(c.int))) if core.blocksize_max != 0 else u32(max(c.int))
 }
 
+// The number in the argument, or the fallback without it. Limited to the largest int in both directions.
+@(private)
+clamped_argument :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring, index: c.int, fallback: i64) -> c.int {
+	number := i64(evaluate_argument(core, argc, argv, index, u64(fallback)))
+	return c.int(clamp(number, -i64(max(c.int)), i64(max(c.int))))
+}
+
 // Like length_argument(), but limited to the largest int in both directions. A negative number means the
 // bytes before the seek.
 @(private)
 signed_length :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> c.int {
-	return c.int(clamp(length_argument(core, argc, argv), -i64(max(c.int)), i64(max(c.int))))
+	return clamped_argument(core, argc, argv, 1, i64(core.blocksize))
 }
 
 // The number of units which are disassembled from the argument, negative ones are before the seek.

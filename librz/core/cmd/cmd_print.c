@@ -273,11 +273,15 @@ static const ut32 colormap[256] = {
 	0xffffff,
 };
 
-/// The number of bytes in the first argument, or the block size. A negative one means the bytes before the
-/// seek. Limited to ST32_MAX in both directions.
+/// The number in the argument \p i, or \p fallback without it. Limited to ST32_MAX in both directions.
+static int clamped_argument(RzCore *core, int argc, const char **argv, int i, st64 fallback) {
+	const st64 n = argc > i ? (st64)rz_num_math(core->num, argv[i]) : fallback;
+	return (int)RZ_MAX(RZ_MIN(n, ST32_MAX), -ST32_MAX);
+}
+
+/// The number of bytes in the first argument, or the block size. A negative one means the bytes before the seek.
 static int signed_length(RzCore *core, int argc, const char **argv) {
-	const st64 len = argc > 1 ? (st64)rz_num_math(core->num, argv[1]) : core->blocksize;
-	return (int)RZ_MAX(RZ_MIN(len, ST32_MAX), -ST32_MAX);
+	return clamped_argument(core, argc, argv, 1, core->blocksize);
 }
 
 /// Get the number of \p unit which are disassembled from \p arg, negative ones are before the seek.
@@ -353,7 +357,8 @@ static void colordump(RzCore *core, const ut8 *block, int len) {
 	if (cols < 1 || cols > 0xfffff) {
 		cols = 32;
 	}
-	for (i = 0; i < len; i += cols) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i += cols) {
 		if (show_section) {
 			char *name = get_section_name(core, core->offset + i);
 			rz_cons_printf(core->cons, "%20s ", name ? name : "");
@@ -432,6 +437,7 @@ static void colordump(RzCore *core, const ut8 *block, int len) {
 		}
 		rz_cons_newline(core->cons);
 	}
+	rz_interrupt_break_pop(core->intr);
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_timestamp_unix_handler(RzCore *core, int argc, const char **argv) {
@@ -3702,8 +3708,8 @@ RZ_IPI RzCmdStatus rz_cmd_base64_decode_handler(RzCore *core, int argc, const ch
 
 RZ_IPI RzCmdStatus rz_print_bitstream_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
 	ut64 old_offset = core->offset;
-	st32 len = (st32)rz_num_math(core->num, argv[1]);
-	st32 skip = (st32)rz_num_math(core->num, argv[2]);
+	const st32 len = clamped_argument(core, argc, argv, 1, 0);
+	const st32 skip = clamped_argument(core, argc, argv, 2, 0);
 	if (len < 0 || (!len && !skip)) {
 		RZ_LOG_ERROR("`len` should be a positive number\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -4814,7 +4820,7 @@ static void analysis_stats_entropy_info(RzCore *core, RzCoreAnalysisStats *as, u
 }
 
 RZ_IPI RzCmdStatus rz_print_minus_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	int width = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)(core->print->cols * 2.7);
+	const int width = clamped_argument(core, argc, argv, 1, (st64)(core->print->cols * 2.7));
 	RzCoreAnalysisStatsRange *srange = analysis_stats_range(core, width);
 	if (!srange) {
 		RZ_LOG_ERROR("Cannot find valid range for calculating the analysis information\n");
@@ -4852,7 +4858,7 @@ RZ_IPI RzCmdStatus rz_print_minus_handler(RzCore *core, int argc, const char **a
 }
 
 RZ_IPI RzCmdStatus rz_print_minus_entropy_handler(RzCore *core, int argc, const char **argv) {
-	int width = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)(core->print->cols * 2.7);
+	const int width = clamped_argument(core, argc, argv, 1, (st64)(core->print->cols * 2.7));
 	RzCoreAnalysisStatsRange *srange = analysis_stats_range(core, width);
 	if (!srange) {
 		RZ_LOG_ERROR("Cannot find valid range for calculating the analysis information\n");
@@ -4869,7 +4875,7 @@ RZ_IPI RzCmdStatus rz_print_minus_entropy_handler(RzCore *core, int argc, const 
 }
 
 RZ_IPI RzCmdStatus rz_print_minus_table_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	int width = argc > 1 ? (int)rz_num_math(core->num, argv[1]) : (int)(core->print->cols * 2.7);
+	const int width = clamped_argument(core, argc, argv, 1, (st64)(core->print->cols * 2.7));
 	RzCoreAnalysisStatsRange *srange = analysis_stats_range(core, width);
 	if (!srange) {
 		RZ_LOG_ERROR("Cannot find valid range for calculating the analysis information\n");
@@ -4895,7 +4901,7 @@ RZ_IPI RzCmdStatus rz_print_columns_disassembly_handler(RzCore *core, int argc, 
 		colwidth = 16;
 	}
 	int i, columns = w / colwidth;
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	int rows = user_rows > 0 ? user_rows : RZ_MAX(h - 2, 1);
 
 	RzConfigHold *ch = rz_config_hold_new(core->config);
@@ -4984,7 +4990,7 @@ RZ_IPI RzCmdStatus rz_print_columns_debug_handler(RzCore *core, int argc, const 
 	int h, w = rz_cons_get_size(core->cons, &h);
 	int rows = RZ_MAX(h - 2, 1);
 	int obsz = core->blocksize;
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	if (user_rows > 0) {
 		rows = user_rows;
 	}
@@ -5110,22 +5116,22 @@ static bool print_hexdump_columns(RzCore *core, int user_rows, bool has_header, 
 }
 
 RZ_IPI RzCmdStatus rz_print_columns_hex_annotated_handler(RzCore *core, int argc, const char **argv) {
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	return bool2status(print_hexdump_columns(core, user_rows, true, "pxa"));
 }
 
 RZ_IPI RzCmdStatus rz_print_columns_hex_op_colored_handler(RzCore *core, int argc, const char **argv) {
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	return bool2status(print_hexdump_columns(core, user_rows, false, "pxAl"));
 }
 
 RZ_IPI RzCmdStatus rz_print_columns_hex_handler(RzCore *core, int argc, const char **argv) {
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	return bool2status(print_hexdump_columns(core, user_rows, true, "px"));
 }
 
 RZ_IPI RzCmdStatus rz_print_columns_hex_words_handler(RzCore *core, int argc, const char **argv) {
-	int user_rows = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int user_rows = clamped_argument(core, argc, argv, 1, -1);
 	return bool2status(print_hexdump_columns(core, user_rows, false, "pxw"));
 }
 
@@ -5652,9 +5658,9 @@ static RzCmdStatus print_visual_bytes(RzCore *core, RZ_OWN RZ_NONNULL RzHistogra
 }
 
 static CoreBlockRange *parse_args_calculate_range(RzCore *core, int argc, const char **argv) {
-	int nblocks = argc > 1 ? rz_num_math(core->num, argv[1]) : -1;
+	const int nblocks = clamped_argument(core, argc, argv, 1, -1);
 	ut64 totalsize = argc > 2 ? rz_num_math(core->num, argv[2]) : UT64_MAX;
-	int skipblocks = argc > 3 ? rz_num_math(core->num, argv[3]) : -1;
+	const int skipblocks = clamped_argument(core, argc, argv, 3, -1);
 	CoreBlockRange *brange = calculate_blocks_range(core, 0, 0, totalsize, nblocks, skipblocks);
 	if (!brange) {
 		RZ_LOG_ERROR("Cannot calculate blocks range\n");
@@ -6695,7 +6701,7 @@ RZ_IPI RzCmdStatus rz_print_equal_equal_invalid_visual_handler(RzCore *core, int
 
 RZ_IPI RzCmdStatus rz_print_equal_two_handler(RzCore *core, int argc, const char **argv) {
 	size_t i, words = core->blocksize / 2;
-	int step = rz_num_math(core->num, argv[1]);
+	const int step = clamped_argument(core, argc, argv, 1, 0);
 	if (step < 0) {
 		RZ_LOG_ERROR("core: the number of words to skip cannot be negative\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -6758,7 +6764,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_raw_handler(RzCore *core, int argc, const char *
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_raw_colors_handler(RzCore *core, int argc, const char **argv) {
-	int len = argc > 1 ? rz_num_math(core->num, argv[1]) : core->blocksize;
+	const int len = signed_length(core, argc, argv);
 	if (len < 0) {
 		return RZ_CMD_STATUS_ERROR;
 	}
