@@ -938,9 +938,13 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		rz_strbuf_appendf(&op->esil, "%s,[%d],%s,=,df,?{,%d,%s,-=,},df,!,?{,%d,%s,+=,}",
 			src, size, dst, size, src, size, src);
 	} break;
-	case X86_INS_PEXTRB:
-		rz_strbuf_appendf(&op->esil, "TODO");
-		break;
+	case X86_INS_PEXTRB: {
+		// The bits above the lowest 4 of the index are ignored.
+		const ut32 index = INSOP(2).imm.value.u & 15;
+		src = ZydisRegisterGetString(INSOP(1).reg.value);
+		dst = getarg(a, &gop, 0, 1, NULL, DST_AR, NULL, zydx->addr);
+		esilprintf(op, "%u,%s%c,>>,0xff,&,%s", (index % 8) * 8, src, index < 8 ? 'l' : 'h', dst);
+	} break;
 	// string mov
 	// PS: MOVSD can correspond to one of the two instruction (yes, intel x86
 	// has the same pneumonic for two different opcodes!). We can decide which

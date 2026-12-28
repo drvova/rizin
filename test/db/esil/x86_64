@@ -907,3 +907,30 @@ rax = 0xffffffffffffff81
 sf = 0x1
 EOF
 RUN
+
+NAME=esil x86-64 pextrb
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 660f3a14c003660f3a14c91a660f3a14060f @ 0x0
+ar xmm0l=0x1122334455667788
+ar xmm0h=0x99aabbccddeeff00
+ar xmm1h=0x0102030405060708
+ar rax=0xffffffffffffffff
+ar rcx=0xffffffffffffffff
+ar rsi=0x100
+ao 3~^esil
+3aes
+ar rax
+ar rcx
+p8 2 @ 0x100
+EOF
+EXPECT=<<EOF
+esil: 24,xmm0l,>>,0xff,&,eax,=,0xffffffff,rax,&=
+esil: 16,xmm1h,>>,0xff,&,ecx,=,0xffffffff,rcx,&=
+esil: 56,xmm0h,>>,0xff,&,rsi,=[1]
+rax = 0x0000000000000055
+rcx = 0x0000000000000006
+9900
+EOF
+RUN
