@@ -1209,7 +1209,7 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(arged_stmt) {
 	pr_args->has_space_after_cmd = !ts_node_is_null(args) && ts_node_end_byte(command) < ts_node_start_byte(args);
 	// The maps, the cache or a debugged process can have changed the memory since the last seek.
 	// Without `io.ff` a block beyond the end of a file is an error, which belongs to the seek only.
-	if (state->core->io->ff) {
+	if (state->core->io && state->core->io->ff) {
 		rz_core_block_read(state->core);
 	}
 	res = rz_cmd_call_parsed_args(state->core->rcmd, pr_args);
