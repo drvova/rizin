@@ -91,11 +91,15 @@ Instruction :: struct {
 @(private = "file")
 OPCODE_PHP :: 0x08
 @(private = "file")
+OPCODE_TCS :: 0x1b
+@(private = "file")
 OPCODE_JSR :: 0x20
 @(private = "file")
 OPCODE_JSR_LONG :: 0x22
 @(private = "file")
 OPCODE_PLP :: 0x28
+@(private = "file")
+OPCODE_RTI :: 0x40
 @(private = "file")
 OPCODE_MVP :: 0x44
 @(private = "file")
@@ -105,17 +109,39 @@ OPCODE_MVN :: 0x54
 @(private = "file")
 OPCODE_JMP_LONG :: 0x5c
 @(private = "file")
+OPCODE_RTS :: 0x60
+@(private = "file")
+OPCODE_PER :: 0x62
+@(private = "file")
+OPCODE_RTL :: 0x6b
+@(private = "file")
+OPCODE_JMP_INDIRECT :: 0x6c
+@(private = "file")
+OPCODE_JMP_INDEXED :: 0x7c
+@(private = "file")
 OPCODE_BRA :: 0x80
 @(private = "file")
 OPCODE_BRL :: 0x82
+@(private = "file")
+OPCODE_TXS :: 0x9a
 @(private = "file")
 OPCODE_REP :: 0xc2
 @(private = "file")
 OPCODE_BNE :: 0xd0
 @(private = "file")
+OPCODE_PEI :: 0xd4
+@(private = "file")
+OPCODE_STP :: 0xdb
+@(private = "file")
+OPCODE_JMP_INDIRECT_LONG :: 0xdc
+@(private = "file")
 OPCODE_SEP :: 0xe2
 @(private = "file")
 OPCODE_BEQ :: 0xf0
+@(private = "file")
+OPCODE_PEA :: 0xf4
+@(private = "file")
+OPCODE_JSR_INDEXED :: 0xfc
 
 @(rodata, private = "file")
 instructions := [256]Instruction {
@@ -411,6 +437,12 @@ long_branch_target :: proc "contextless" (address: u64, data: [^]u8) -> u64 {
 	return address + 3 + u64(i16(endian.unchecked_get_u16le(data[1:3])))
 }
 
+// The target of a jump inside of the bank of the instruction.
+@(private = "file")
+bank_address :: proc "contextless" (address: u64, data: [^]u8) -> u64 {
+	return address & 0xff0000 | u64(endian.unchecked_get_u16le(data[1:3]))
+}
+
 @(private = "file")
 long_address :: proc "contextless" (data: [^]u8) -> u32 {
 	return u32(data[1]) | u32(data[2]) << 8 | u32(data[3]) << 16
@@ -550,6 +582,153 @@ propagate_widths :: proc "contextless" (analysis: ^Analysis, source, address: u6
 	util.ht_uu_update(ctx.entries, address, u64(entry))
 }
 
+// Limits for the search of the widths which a called function returns with
+@(private = "file")
+CALLEE_MAX_STATES :: 512
+@(private = "file")
+CALLEE_MAX_DEPTH :: 8
+
+// The state on entry of an instruction of a called function
+@(private = "file")
+Callee_State :: struct {
+	address: u64,
+	widths:  Widths,
+	// Number of values on the stack above the return address
+	pushes:  u8,
+}
+
+@(private = "file")
+Callee_Search :: struct {
+	analysis: ^Analysis,
+	states:   [CALLEE_MAX_STATES]Callee_State,
+	count:    int,
+	// Number of instructions which may still be decoded
+	budget:   int,
+}
+
+@(private = "file")
+reach_state :: proc "contextless" (search: ^Callee_Search, first: int, state: Callee_State) -> bool {
+	for known in search.states[first:search.count] {
+		if known == state {
+			return true
+		}
+	}
+	if search.count >= CALLEE_MAX_STATES {
+		return false
+	}
+	search.states[search.count] = state
+	search.count += 1
+	return true
+}
+
+// Tracks the number of pushed values. Returns false if the stack is not used in pairs.
+@(private = "file")
+step_stack :: proc "contextless" (state: ^Callee_State, opcode: u8) -> bool {
+	type := instructions[opcode].type
+	switch opcode {
+	case OPCODE_TCS, OPCODE_TXS:
+		return false
+	case OPCODE_PLP:
+		if !state.widths.saved.is_used {
+			return false
+		}
+	case OPCODE_PEA, OPCODE_PEI, OPCODE_PER:
+		type = OP_TYPE_PUSH
+	}
+	switch type {
+	case OP_TYPE_PUSH:
+		if state.pushes == max(u8) {
+			return false
+		}
+		state.pushes += 1
+	case OP_TYPE_POP:
+		if state.pushes == 0 {
+			return false
+		}
+		state.pushes -= 1
+	}
+	return true
+}
+
+// Finds the widths which the function at the address returns with, if it is called with the
+// given ones. Follows all paths of the function and of the ones which it calls.
+//
+// They are not known if the function is too long, has an indirect jump or call, uses its
+// return address, never returns, or returns with different widths.
+@(private = "file")
+callee_widths :: proc "contextless" (
+	search: ^Callee_Search,
+	address: u64,
+	entry: Widths,
+	depth := 0,
+) -> (
+	result: Widths,
+	is_known: bool,
+) {
+	if depth >= CALLEE_MAX_DEPTH {
+		return
+	}
+	iob := &search.analysis.iob
+	first := search.count
+	defer search.count = first
+	returns: bool
+	reach_state(search, first, {address = address, widths = {m = entry.m, x = entry.x}}) or_return
+	for i := first; i < search.count; i += 1 {
+		state := search.states[i]
+		data: [4]u8
+		if search.budget == 0 ||
+		   !iob.is_valid_offset(iob.io, state.address, 0) ||
+		   !iob.read_at(iob.io, state.address, raw_data(&data), len(data)) {
+			return
+		}
+		search.budget -= 1
+		opcode := data[0]
+		size := instruction_size(instructions[opcode].operands, state.widths)
+		step_stack(&state, opcode) or_return
+		step_widths(&state.widths, raw_data(&data))
+		next, target := state, state
+		next.address += u64(size)
+		switch opcode {
+		case OPCODE_RTI, OPCODE_JMP_INDIRECT, OPCODE_JMP_INDEXED, OPCODE_JMP_INDIRECT_LONG, OPCODE_JSR_INDEXED:
+			return
+		case OPCODE_STP:
+		case OPCODE_RTS, OPCODE_RTL:
+			// Values above the return address are the target of a jump
+			if state.pushes != 0 || returns && (result.m != state.widths.m || result.x != state.widths.x) {
+				return
+			}
+			result = state.widths
+			returns = true
+		case OPCODE_JMP:
+			target.address = bank_address(state.address, raw_data(&data))
+			reach_state(search, first, target) or_return
+		case OPCODE_JMP_LONG:
+			target.address = u64(long_address(raw_data(&data)))
+			reach_state(search, first, target) or_return
+		case OPCODE_BRA:
+			target.address = branch_target(state.address, data[1])
+			reach_state(search, first, target) or_return
+		case OPCODE_BRL:
+			target.address = long_branch_target(state.address, raw_data(&data))
+			reach_state(search, first, target) or_return
+		case OPCODE_JSR, OPCODE_JSR_LONG:
+			called :=
+				bank_address(state.address, raw_data(&data)) if opcode == OPCODE_JSR else u64(long_address(raw_data(&data)))
+			returned := callee_widths(search, called, state.widths, depth + 1) or_return
+			next.widths.m = returned.m
+			next.widths.x = returned.x
+			reach_state(search, first, next) or_return
+		case:
+			if is_conditional_branch(opcode) {
+				target.address = branch_target(state.address, data[1])
+				reach_state(search, first, target) or_return
+			}
+			reach_state(search, first, next) or_return
+		}
+	}
+	return result, returns
+}
+
 @(private = "file")
 analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: [^]u8, length: c.int, mask: c.uint) -> c.int {
 	op.size = 0
@@ -574,7 +753,7 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 	}
 	switch opcode {
 	case OPCODE_JMP, OPCODE_JSR:
-		op.jump = address & 0xff0000 | u64(endian.unchecked_get_u16le(data[1:3]))
+		op.jump = bank_address(address, data)
 	case OPCODE_JMP_LONG, OPCODE_JSR_LONG:
 		op.jump = u64(long_address(data))
 	case OPCODE_BRA:
@@ -591,9 +770,20 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 		op.fail = address + 2
 	}
 	step_widths(&widths, data)
-	// A called function is expected to restore the widths.
 	if !op.eob || op.fail != max(u64) {
-		propagate_widths(analysis, address, address + u64(size), widths)
+		next := widths
+		if op.type == OP_TYPE_CALL && analysis.iob.io != nil {
+			search: Callee_Search = ---
+			search.analysis = analysis
+			search.count = 0
+			search.budget = CALLEE_MAX_STATES
+			// A function which can not be followed is expected to restore the widths.
+			if returned, is_known := callee_widths(&search, op.jump, widths); is_known {
+				next.m = returned.m
+				next.x = returned.x
+			}
+		}
+		propagate_widths(analysis, address, address + u64(size), next)
 	}
 	if op.jump != max(u64) {
 		if op.type == OP_TYPE_CALL {
