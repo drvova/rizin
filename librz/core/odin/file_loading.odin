@@ -89,7 +89,7 @@ load_for_debugger :: proc "contextless" (
 	push_borrowed(&file.binfiles, loaded)
 
 	if !util.str_is_empty(config.rz_config_get(core.config, "dbg.libs")) {
-		rz_core_cmd0(core, ".dmm*")
+		rz_core_debug_map_update_flags(core)
 		set_library_breakpoint(core, "dbg.libs", "sym.imp.dlopen")
 		set_library_breakpoint(core, "dbg.libs", "sym.imp.dlmopen")
 		set_library_breakpoint(core, "dbg.unlibs", "sym.imp.dlclose")

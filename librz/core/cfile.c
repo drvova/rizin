@@ -754,7 +754,7 @@ static bool core_file_do_load_for_debug(RzCore *r, ut64 baseaddr, const char *fi
 	}
 
 	if (*rz_config_get(r->config, "dbg.libs")) {
-		rz_core_cmd0(r, ".dmm*");
+		rz_core_debug_map_update_flags(r);
 #if __linux__
 		setbpint(r, "dbg.libs", "sym.imp.dlopen");
 		setbpint(r, "dbg.libs", "sym.imp.dlmopen");
