@@ -1519,15 +1519,15 @@ Gadget 0x45284c
 Stack change: 0x450
 Changed registers: x27 x28 sp 
 Register dependencies:
-Memory Write: x0 Initial Value: 0x0 New Value: 0x0
-Memory Write: x1 Initial Value: 0x0 New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x452850
 Stack change: 0x450
 Changed registers: sp 
 Register dependencies:
-Memory Write: x0 Initial Value: 0x0 New Value: 0x0
-Memory Write: x1 Initial Value: 0x0 New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x452854
 Stack change: 0x450
@@ -2337,15 +2337,15 @@ Gadget 0x45284c
 Stack change: 0x450
 Changed registers: x27 x28 sp 
 Register dependencies:
-Memory Write: x0 Initial Value: 0x0 New Value: 0x0
-Memory Write: x1 Initial Value: 0x0 New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x452850
 Stack change: 0x450
 Changed registers: sp 
 Register dependencies:
-Memory Write: x0 Initial Value: 0x0 New Value: 0x0
-Memory Write: x1 Initial Value: 0x0 New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x452854
 Stack change: 0x450
@@ -3759,7 +3759,7 @@ Gadget 0x8048600 (size 3 bytes)
 
 Gadget 0x8048609 (size 12 bytes)
 ------------------------------------------------------------------------------------------------------
-  0x08048609  8dbc2700000000   lea edi, dword [edi] | Stack change: 0xff00c3d6
+  0x08048609  8dbc2700000000   lea edi, dword [edi] | Stack change: 0xc
   0x08048610  55               push ebp             | Modified regs: edi esp ebp
   0x08048611  89e5             mov ebp, esp         | Dependencies:  edi ebp esp esp ebp esp esp esp esp
   0x08048613  c9               leave                | 
@@ -4484,5 +4484,50 @@ e search.in=io.maps
 EOF
 EXPECT=<<EOF
 0x00001000: xor eax, eax; xor ebx, ebx; xor ecx, ecx; ret;
+EOF
+RUN
+
+NAME=the analysis of gadgets does not write into the cache of the IO
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+e search.in=range
+e search.from=0x08048609
+e search.to=0x08048620
+/Rgl~Gadget?
+e io.cache
+wc
+e io.cache=true
+wx 41424344 @ 0
+e search.from=0x080485a0
+e search.to=0x08048608
+/Rgl~Gadget?
+p8 4 @ 0
+wc
+EOF
+EXPECT=<<EOF
+12
+false
+10
+41424344
+idx=0 addr=0x00000000 size=4 ffffffff -> 41424344 (not written)
+EOF
+RUN
+
+NAME=the analysis of gadgets keeps the registers
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+ar esp=0x1000
+ar eax=7
+e search.in=range
+e search.from=0x08048609
+e search.to=0x08048620
+/Rgl~Gadget?
+ar esp
+ar eax
+EOF
+EXPECT=<<EOF
+12
+esp = 0x00001000
+eax = 0x00000007
 EOF
 RUN

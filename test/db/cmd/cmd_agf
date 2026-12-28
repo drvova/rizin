@@ -63,3 +63,40 @@ EXPECT=<<EOF
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=graph which is too large for a layout
+FILE=malloc://64K
+ARGS=-a x86 -b 64 -e analysis.bb.maxsize=16
+CMDS=<<EOF
+# 1536 blocks which jump to the last one
+wx 0f84 @@s:0 0x23fa 6
+wv4 0x2400-$$-4 @@s:2 0x23fc 6
+wx c3 @ 0x2400
+af
+afb~?
+agf ascii
+EOF
+EXPECT=<<EOF
+1537
+
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: the graph is too large for a layout, its long edges need 1178880 dummy nodes. Use another format, or graph.dummy=false in the interactive graph
+EOF
+RUN
+
+NAME=graph which is too large to be printed
+FILE==
+CMDS=<<EOF
+agn root r
+agn `s` b @@s:0 3000 1
+age root `s` @@s:0 3000 1
+agg ascii
+EOF
+EXPECT=<<EOF
+
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: the graph is too large to be printed, it has 47998 columns and 3016 rows. Use another format or the interactive graph
+EOF
+RUN

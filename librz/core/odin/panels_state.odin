@@ -6,11 +6,8 @@
 package rz_core
 
 import "core:c"
-import arch "rz:arch/odin"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
-import debug "rz:debug/odin"
-import regs "rz:reg/odin"
 import util "rz:util/odin"
 
 PANEL_LIMIT :: 9
@@ -19,7 +16,7 @@ PANEL_SIDE_WIDTH :: 60
 
 PANEL_DISASSEMBLY :: "pd"
 PANEL_DISASSEMBLY_SUMMARY :: "pdsf"
-PANEL_STACK :: "xc"
+PANEL_STACK :: "px 256@r:SP"
 PANEL_HEXDUMP :: "px"
 PANEL_REGISTERS :: "%== true `e cfg.debug`; %! dr; %% ar"
 PANEL_GRAPH :: "agf"
@@ -192,9 +189,6 @@ select_panel :: proc "contextless" (tab: ^Panels_Tab, index: int) {
 	panel.cursor = panel.scroll_y
 }
 
-@(private = "file", rodata)
-HEXDUMP_TYPES := [?]string{"xc", "pxa", "pxr", "prx", "pxb", "pxh", "pxw", "pxq", "pxd"}
-
 // The lists in which the cursor is a line.
 @(private = "file", rodata)
 LINE_COMMANDS := [?]string {
@@ -207,6 +201,32 @@ LINE_COMMANDS := [?]string {
 	"iSq",
 	"iSSq",
 	"CC",
+}
+
+// Whether the command is a plain hexdump at the stack pointer, as in PANEL_STACK, but of any length.
+@(private = "file")
+is_stack_command :: proc "contextless" (command: string) -> bool {
+	END :: "@r:SP"
+	return begins_with(command, "px ") && len(command) >= len(END) && command[len(command) - len(END):] == END
+}
+
+// The index of the command in VISUAL_HEXDUMP_FORMATS, or -1.
+@(private)
+hexdump_format_index :: proc "contextless" (name: string) -> int {
+	for format, i in VISUAL_HEXDUMP_FORMATS {
+		if name == string(format) {
+			return i
+		}
+	}
+	return -1
+}
+
+// What follows the first word, with the space.
+@(private)
+panel_command_arguments :: proc "contextless" (panel: ^Panel) -> cstring {
+	command := panel.model.command
+	space := find_byte(string(command), ' ')
+	return cstring(([^]u8)(command)[len(command) if space < 0 else space:])
 }
 
 @(private = "file")
@@ -227,14 +247,9 @@ panel_shows :: proc "contextless" (panel: ^Panel, command: string) -> bool {
 	case PANEL_DISASSEMBLY:
 		return begins_with(word, command) && text != PANEL_DISASSEMBLY_SUMMARY
 	case PANEL_STACK:
-		return word == command
+		return is_stack_command(text)
 	case PANEL_HEXDUMP:
-		for type in HEXDUMP_TYPES {
-			if word == type {
-				return true
-			}
-		}
-		return false
+		return !is_stack_command(text) && (hexdump_format_index(word) >= 0 || word == "xc")
 	}
 	return begins_with(text, command)
 }
@@ -404,13 +419,22 @@ replace_panel_command :: proc "contextless" (core: ^Core, title, command: cstrin
 	util.rz_pvector_init(&model.filters, util.free)
 	set_panel_output(panel, nil)
 	model.rotation = rotation_of(panel)
+	set_stack_address(core, panel)
 	model.is_cached = is_cached_command(string(command))
 }
 
-// The name of the stack pointer, or nil if the architecture has none.
+// Where the panels of the stack start.
 @(private)
-stack_pointer_name :: proc "contextless" (core: ^Core) -> cstring {
-	return regs.rz_reg_get_name(arch.rz_analysis_get_reg(core.analysis), debug.ROLE_SP)
+stack_address :: proc "contextless" (core: ^Core) -> u64 {
+	return rz_core_reg_getv_by_role_or_name(core, "SP") - config.rz_config_get_i(core.config, "stack.delta")
+}
+
+@(private = "file")
+set_stack_address :: proc "contextless" (core: ^Core, panel: ^Panel) {
+	if panel_shows(panel, PANEL_STACK) {
+		panel.model.stack_base = rz_core_reg_getv_by_role_or_name(core, "SP")
+		panel.model.address = stack_address(core)
+	}
 }
 
 // Prepares the first free panel, which the caller has put at its index, and makes it visible.
@@ -435,10 +459,7 @@ init_panel :: proc "contextless" (core: ^Core, panel: ^Panel, title, command: cs
 	if !util.str_is_empty(model.command) {
 		update_scrolling(panel)
 		model.rotation = rotation_of(panel)
-		if panel_shows(panel, PANEL_STACK) {
-			model.stack_base = regs.rz_reg_getv(arch.rz_analysis_get_reg(core.analysis), stack_pointer_name(core))
-			model.address = model.stack_base - config.rz_config_get_i(core.config, "stack.delta")
-		}
+		set_stack_address(core, panel)
 	}
 	panels_tab(core).count += 1
 	model.is_cached = is_cached_command(string(model.command))

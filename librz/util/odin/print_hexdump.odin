@@ -753,7 +753,7 @@ rz_print_hexdump_str :: proc "c" (
 	rz_print_set_screenbounds(p, address)
 
 	for start := 0; start < size; {
-		if p.cons != nil && p.cons.ctx != nil && rz_interrupt_is_breaked(p.cons.ctx.intr) {
+		if rz_print_is_interrupted() {
 			break
 		}
 		start += print_row(&dump, start)
@@ -913,6 +913,9 @@ rz_print_jsondump_str :: proc "c" (p: ^Print, data: [^]u8, length, word_bits: c.
 	}
 	pj_a(j)
 	for start := 0; start + word_size <= int(length); start += word_size {
+		if rz_print_is_interrupted() {
+			break
+		}
 		word := data[start:][:word_size]
 		pj_n(j, load_word(word, p.big_endian != 0) if is_supported else max(u64))
 	}

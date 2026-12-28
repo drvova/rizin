@@ -177,8 +177,10 @@ RZ_API int rz_cons_arrow_to_hjkl(RZ_NONNULL RZ_BORROW RzCons *cons, int ch) {
 				}
 				return -INT8_MAX;
 			case 64: // wheel up
+				cons->mouse_event = MOUSE_DEFAULT;
 				return 'k';
 			case 65: // wheel down
+				cons->mouse_event = MOUSE_DEFAULT;
 				return 'j';
 			}
 			// setup click

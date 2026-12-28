@@ -122,26 +122,13 @@ print_disassembly :: proc "contextless" (core: ^Core, panel: ^Panel) {
 	draw_panel_output(core, panel, output)
 }
 
-// Replaces the first word. The spaces between the other ones are lost.
-@(private = "file")
-replace_command_name :: proc "contextless" (panel: ^Panel, name: cstring) {
-	command := util.rz_str_newf("%s ", name)
-	count := util.rz_str_split(([^]u8)(panel.model.command), ' ')
-	for i in 1 ..< c.int(count) {
-		word := util.rz_str_word_get0(panel.model.command, i)
-		command = cstring(util.rz_str_append(([^]u8)(command), word))
-	}
-	util.free(rawptr(panel.model.command))
-	panel.model.command = command
-}
-
 @(private = "file")
 print_stack :: proc "contextless" (core: ^Core, panel: ^Panel) {
-	delta := c.int(config.rz_config_get_i(core.config, "stack.delta"))
-	is_32_bit := config.rz_config_get_i(core.config, "asm.bits") == 32
-	replace_command_name(panel, PANEL_STACK + "w" if is_32_bit else PANEL_STACK + "q")
-	format: cstring = "%s+%d" if delta < 0 else "%s-%d"
-	output := rz_core_cmd_strf(core, format, panel.model.command, abs(delta))
+	name: cstring = "pxw" if config.rz_config_get_i(core.config, "asm.bits") == 32 else "pxq"
+	// @r: does not support an offset
+	arguments := panel_command_arguments(panel)
+	length := c.int(max(find_byte(string(arguments), '@'), 0))
+	output := rz_core_cmd_strf(core, "%s%.*s@ 0x%llx", name, length, arguments, stack_address(core))
 	defer util.free(rawptr(output))
 	draw_panel_output(core, panel, output)
 }
@@ -156,9 +143,6 @@ print_hexdump :: proc "contextless" (core: ^Core, panel: ^Panel) {
 			rz_core_seek(core, panel.model.address, true)
 			rz_core_block_read(core)
 		}
-		index := int(abs(panel.model.rotate)) % len(VISUAL_HEXDUMP_FORMATS)
-		// The first format is another one than in the visual mode
-		replace_command_name(panel, "xc" if index == 0 else VISUAL_HEXDUMP_FORMATS[index])
 		output = run_panel_command(core, panel)
 		core.offset = offset
 	}
@@ -243,6 +227,26 @@ rotate_command :: proc "contextless" (panel: ^Panel, prefix: cstring, variants: 
 	set_panel_output(panel, nil)
 }
 
+// Shows the next or previous format of the hexdump with the same arguments.
+@(private = "file")
+rotate_hexdump :: proc "contextless" (core: ^Core, panel: ^Panel, is_backward: bool) {
+	COUNT :: len(VISUAL_HEXDUMP_FORMATS)
+	model := panel.model
+	arguments := panel_command_arguments(panel)
+	name := string(model.command)[:len(model.command) - len(arguments)]
+	// One of the formats is twice in the list, only the index tells which one it is
+	if name != string(VISUAL_HEXDUMP_FORMATS[model.rotate]) {
+		model.rotate = c.int(max(hexdump_format_index(name), 0))
+	}
+	model.rotate = (model.rotate + (COUNT - 1 if is_backward else 1)) % COUNT
+	command := util.rz_str_newf("%s%s", VISUAL_HEXDUMP_FORMATS[model.rotate], arguments)
+	util.free(rawptr(model.command))
+	model.command = command
+	set_panel_output(panel, nil)
+	rz_core_visual_applyHexMode(core, model.rotate)
+	toggle_emulation(core)
+}
+
 @(private)
 toggle_emulation :: proc "contextless" (core: ^Core) {
 	if !config.rz_config_get_b(core.config, "asm.emu") {
@@ -271,9 +275,7 @@ rotate_panel_command :: proc "contextless" (core: ^Core, panel: ^Panel, is_backw
 		rz_core_visual_applyDisMode(core, model.rotate)
 		toggle_emulation(core)
 	case .Hexdump:
-		model.rotate += -1 if is_backward else 1
-		rz_core_visual_applyHexMode(core, model.rotate)
-		toggle_emulation(core)
+		rotate_hexdump(core, panel, is_backward)
 	case .Registers:
 		rotate_command(panel, PANEL_REGISTERS, REGISTER_VARIANTS[:], is_backward)
 	case .Functions:

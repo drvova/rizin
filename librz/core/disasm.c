@@ -6262,8 +6262,12 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 
 	bool asm_pseudo = rz_config_get_i(core->config, "asm.pseudo");
 
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	RzCoreDecodedBytes *cdb;
 	rz_iterator_foreach(&iter, cdb) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		RzAnalysisOp *op = &cdb->an_op;
 		pj_o(pj);
 		pj_kn(pj, "offset", op->addr);
@@ -6396,6 +6400,7 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 
 		pj_end(pj);
 	}
+	rz_interrupt_break_pop(core->intr);
 clean_return:
 	rz_iterator_fini(&iter);
 	return res;

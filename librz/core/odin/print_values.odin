@@ -49,8 +49,18 @@ print_values :: proc "contextless" (
 	size: int,
 	state: ^Command_Output,
 ) -> Command_Status {
-	count := i64(c.int(util.rz_num_math_ut64(nil, argv[1]))) if argc > 1 else 1
-	if count <= 0 {
+	count := i64(util.rz_num_math_ut64(nil, argv[1])) if argc > 1 else 1
+	if count <= 0 || count > i64(max(c.int)) {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"core: the number of values %lld is not between 1 and %d\n",
+			count,
+			max(c.int),
+		)
 		return .Error
 	}
 	switch size {
@@ -74,7 +84,12 @@ print_values :: proc "contextless" (
 	defer util.free(bytes)
 	is_big_endian := bool(config.rz_config_get_b(core.config, "cfg.bigendian"))
 	rz_cmd_state_output_array_start(state)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for i in 0 ..< int(count) {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		value := read_word(bytes[i * size:][:size], is_big_endian)
 		#partial switch state.mode {
 		case .Standard:

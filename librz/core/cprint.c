@@ -255,16 +255,22 @@ static inline void fix_size_from_format(const RzCorePrintFormatType format, ut8 
 	*size = sizes[*size];
 }
 
+/// The largest number of bytes which a print command handles at once. `bm 0` leaves only the range of an int.
+RZ_IPI ut32 rz_core_print_length_max(RZ_NONNULL const RzCore *core) {
+	return core->blocksize_max ? RZ_MIN(core->blocksize_max, (ut32)ST32_MAX) : ST32_MAX;
+}
+
 static inline void len_fixup(RzCore *core, ut64 *addr, int *len) {
 	if (!len) {
 		return;
 	}
 	bool is_positive = *len > 0;
-	if (RZ_ABS(*len) > core->blocksize_max) {
+	const ut32 max = rz_core_print_length_max(core);
+	if (RZ_ABS(*len) > max) {
 		RZ_LOG_ERROR("this <len> is too big (0x%" PFMT32x
 			     " < 0x%" PFMT32x ").",
-			*len, core->blocksize_max);
-		*len = (int)core->blocksize_max;
+			*len, max);
+		*len = (int)max;
 	}
 	if (is_positive) {
 		return;
@@ -434,7 +440,8 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_byline_str(RZ_NONNULL RzCore *core, bo
 	rz_io_read_at_mapped(core->io, addr, buffer, len);
 	const int round_len = len - (len % size);
 	RzStrBuf *sb = rz_strbuf_new(NULL);
-	for (int i = 0; i < round_len; i += size) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (int i = 0; i < round_len && !rz_interrupt_is_breaked(core->intr); i += size) {
 		const char *a, *b;
 		char *fn;
 		RzPrint *p = core->print;
@@ -465,6 +472,7 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_byline_str(RZ_NONNULL RzCore *core, bo
 		free(vstr);
 		free(fn);
 	}
+	rz_interrupt_break_pop(core->intr);
 	free(buffer);
 	return rz_strbuf_drain(sb);
 }
@@ -520,7 +528,8 @@ RZ_API RZ_OWN char *rz_core_print_bytes_with_inst(RZ_NONNULL RzCore *core, RZ_NO
 		return NULL;
 	}
 	rz_strbuf_appendf(sb, "sub_0x%08" PFMT64x ":\n", addr);
-	for (int i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (int i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		RzAsmOp asmop = {
 			0
 		};
@@ -539,6 +548,7 @@ RZ_API RZ_OWN char *rz_core_print_bytes_with_inst(RZ_NONNULL RzCore *core, RZ_NO
 		rz_asm_op_fini(&asmop);
 		i--;
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_strbuf_appendf(sb, ".equ shellcode_len, %d", len);
 	return rz_strbuf_drain(sb);
 }

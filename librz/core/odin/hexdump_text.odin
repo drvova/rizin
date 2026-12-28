@@ -33,7 +33,7 @@ print_dump_text :: proc "contextless" (core: ^Core, text: [^]u8, subject: cstrin
 @(private = "file")
 read_dump :: proc "contextless" (core: ^Core, addr: u64, length: c.int) -> (bytes: [^]u8, start: u64, size: c.int) {
 	distance := abs(i64(length))
-	if distance > i64(core.blocksize_max) {
+	if distance > i64(print_length_max(core)) {
 		util.rz_log(
 			#procedure,
 			#file,
@@ -42,9 +42,9 @@ read_dump :: proc "contextless" (core: ^Core, addr: u64, length: c.int) -> (byte
 			nil,
 			"this <len> is too big (0x%x < 0x%x).",
 			length,
-			core.blocksize_max,
+			print_length_max(core),
 		)
-		distance = i64(core.blocksize_max)
+		distance = i64(print_length_max(core))
 	}
 	start = addr if length > 0 else addr - u64(distance)
 	size = c.int(distance)
@@ -276,7 +276,12 @@ rz_core_print_hexdump_byline_str :: proc "c" (
 	print := core.print
 	output := util.rz_strbuf_new(nil)
 	step := int(word_size)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for offset := 0; offset + step <= int(size); offset += step {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		value := read_integer(bytes[offset:], print.big_endian != 0, step * 8)
 		color := print.colorfor(print.user, value, true) if print.colorfor != nil else nil
 		reset: cstring = "" if util.str_is_empty(color) else util.COLOR_RESET_ALL

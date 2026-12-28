@@ -10,9 +10,9 @@ import util "rz:util/odin"
 
 @(private = "file")
 array_size :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) -> (size: c.int, ok: bool) {
-	size = c.int(length_argument(core, argc, argv))
-	if i64(size) > i64(core.blocksize_max) {
-		util.rz_log(#procedure, #file, #line, .Error, nil, "Size exceeds max size (%u)\n", core.blocksize_max)
+	size = signed_length(core, argc, argv)
+	if i64(size) > i64(print_length_max(core)) {
+		util.rz_log(#procedure, #file, #line, .Error, nil, "Size exceeds max size (%u)\n", print_length_max(core))
 		return size, false
 	}
 	if size <= 0 {

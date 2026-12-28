@@ -72,7 +72,7 @@ print_bits_of_byte :: proc "contextless" (core: ^Core, index: c.int, data: [^]u8
 }
 
 rz_print_hexdump_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	if length == 0 {
 		return .Ok
 	}
@@ -81,7 +81,12 @@ rz_print_hexdump_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 		return .Error
 	}
 	defer util.free(bytes)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for index in 0 ..< int(length) {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		column := index % BITS_ROW_SIZE
 		if column == 0 {
 			print_bits_address(core, core.offset + u64(index))
@@ -101,7 +106,7 @@ rz_print_hexdump_bits_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 }
 
 rz_print_hexdump_emoji_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	if length == 0 {
 		return .Ok
 	}
@@ -111,7 +116,12 @@ rz_print_hexdump_emoji_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	}
 	defer util.free(bytes)
 	columns := int(max(core.print.cols, 1))
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for start := 0; start < int(length); start += columns {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		end := min(start + columns, int(length))
 		util.rz_print_addr(core.print, core.offset + u64(start))
 		for value in bytes[start:end] {
@@ -156,8 +166,16 @@ rz_cmd_print_2bpp_tiles_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 	}
 	defer util.free(bytes)
 	has_color := i32(config.rz_config_get_i(core.config, "scr.color")) > 0
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for row in 0 ..< TILE_SIZE / 2 {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		for tile in 0 ..< int(length) / TILE_SIZE {
+			if util.rz_interrupt_is_breaked(core.intr) {
+				break
+			}
 			start := tile * TILE_SIZE + 2 * row
 			print_tile_row(core, bytes[start], bytes[start + 1], has_color)
 		}

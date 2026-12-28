@@ -1,0 +1,33 @@
+NAME=SIGINT ends the hexdumps before the last row
+FILE==
+CMDS=<<EOF
+!sh -c 'timeout -k 40 -s INT 0.3 rizin -N -e scr.color=0 -qc "px 0x3200000" malloc://64 | grep -c "^0x031ffff0"'
+!sh -c 'timeout -k 40 -s INT 0.3 rizin -N -e scr.color=0 -qc "pxr 0x3200000" malloc://64 | grep -c "^0x031ffff8"'
+!sh -c 'timeout -k 40 -s INT 0.3 rizin -N -e scr.color=0 -qc "prc 0x3200000" malloc://64 | grep -c "^0x031ffff0"'
+# all bytes are 209713158 characters
+!sh -c 'test $(timeout -k 40 -s INT 0.3 rizin -N -e scr.color=0 -qc "pxj 0x3200000" malloc://64 | wc -c) -lt 200000000; echo $?'
+EOF
+EXPECT=<<EOF
+0
+0
+0
+0
+EOF
+RUN
+
+NAME=SIGINT ends the print commands
+FILE==
+CMDS=<<EOF
+# 124 is the status after the SIGINT, and 137 the one after the SIGKILL 5 seconds later
+!sh -c 'timeout -k 5 -s INT 1 rizin -N -qc "pxr1j 0x3200000" malloc://64 > /dev/null; echo $?'
+!sh -c 'timeout -k 5 -s INT 1 rizin -N -qc "pdj 0x7fffffff" malloc://64 > /dev/null; echo $?'
+!sh -c 'timeout -k 5 -s INT 1 rizin -N -qc "pcA 0x3200000" malloc://64 > /dev/null; echo $?'
+!sh -c 'timeout -k 5 -s INT 1 rizin -N -qc "p2 0x3200000" malloc://64 > /dev/null; echo $?'
+EOF
+EXPECT=<<EOF
+124
+124
+124
+124
+EOF
+RUN

@@ -6,10 +6,7 @@
 package rz_core
 
 import "core:c"
-import arch "rz:arch/odin"
-import config "rz:config/odin"
 import cons "rz:cons/odin"
-import regs "rz:reg/odin"
 
 @(private)
 Panel_Axis :: enum {
@@ -302,15 +299,11 @@ create_default_panels :: proc "contextless" (core: ^Core) {
 // Follows changes of the stack pointer.
 @(private)
 update_stack_addresses :: proc "contextless" (core: ^Core) {
-	name := stack_pointer_name(core)
-	if name == nil {
-		return
-	}
-	base := regs.rz_reg_getv(arch.rz_analysis_get_reg(core.analysis), name)
+	base := rz_core_reg_getv_by_role_or_name(core, "SP")
 	for panel in visible_panels(panels_tab(core))[1:] {
 		if panel_shows(panel, PANEL_STACK) && panel.model.stack_base != base {
 			panel.model.stack_base = base
-			panel.model.address = base - config.rz_config_get_i(core.config, "stack.delta") + u64(core.print.cur)
+			panel.model.address = stack_address(core) + u64(core.print.cur)
 		}
 	}
 }
