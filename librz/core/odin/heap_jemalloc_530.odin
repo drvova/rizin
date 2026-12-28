@@ -10,8 +10,6 @@ import util "rz:util/odin"
 @(private = "file")
 MAX_EXTENT_SIZE :: 1112
 @(private = "file")
-MAX_BIN_INFO_SIZE :: 88
-@(private = "file")
 MAX_BIN_SIZE :: 232
 @(private = "file")
 MAX_LEAF_SIZE :: 16
@@ -203,8 +201,13 @@ jemalloc_530_print_extents :: proc "contextless" (
 	jemalloc_530_print_extent(core, extent, layout)
 }
 
-// Prints all bins of the arena, with their descriptions at bin_info.
-jemalloc_530_print_bins :: proc "contextless" (core: ^Core, arena, bin_info: u64, layout: ^Jemalloc_530_Layout) {
+// Prints all bins of the arena with their descriptions.
+jemalloc_530_print_bins :: proc "contextless" (
+	core: ^Core,
+	arena: u64,
+	infos: ^Jemalloc_Bin_Infos,
+	layout: ^Jemalloc_530_Layout,
+) {
 	print_field :: proc "contextless" (core: ^Core, label: cstring, value: u64) {
 		palette := heap_palette(core)
 		heap_print(core, palette.offset, label)
@@ -214,15 +217,14 @@ jemalloc_530_print_bins :: proc "contextless" (core: ^Core, arena, bin_info: u64
 	color := heap_palette(core).offset
 	size := layout.ptr_size
 	step := u32(size)
-	info_buffer: [MAX_BIN_INFO_SIZE]u8
-	info := info_buffer[:layout.bin_info_size]
 	bin_buffer: [MAX_BIN_SIZE]u8
 	bin := bin_buffer[:layout.bin_size]
 	for index in 0 ..< u64(layout.bin_count) {
 		addr := arena + u64(layout.arena.bins) + index * u64(layout.bin_size)
-		if !heap_read(core.io, bin_info + index * u64(layout.bin_info_size), info) || !heap_read(core.io, addr, bin) {
+		if !infos.is_valid[index] || !heap_read(core.io, addr, bin) {
 			continue
 		}
+		info := infos.bytes[index][:layout.bin_info_size]
 		heap_print_values(core, color, "    bin[%lld] @ 0x%llx {\n", index, addr)
 		print_field(core, "      reg_size : ", heap_load_word(info, 0, size))
 		print_field(core, "      slab_size : ", heap_load_word(info, step, size))
@@ -241,6 +243,8 @@ jemalloc_530_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemallo
 	}
 	palette := heap_palette(core)
 	if list, is_resolved := jemalloc_resolve(core, "je_arenas"); is_resolved {
+		infos: Jemalloc_Bin_Infos
+		jemalloc_read_bin_infos(core, &infos, bin_info, layout.bin_count, layout.bin_info_size)
 		heap_print_values(core, palette.args, "arenas @ 0x%llx {\n", list)
 		for index in 0 ..< u64(JEMALLOC_MAX_ARENAS) {
 			arena, ok := heap_read_word(core.io, list + index * u64(layout.ptr_size), layout.ptr_size)
@@ -248,7 +252,7 @@ jemalloc_530_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemallo
 				break
 			}
 			heap_print_values(core, palette.offset, "  arenas[%lld]: @ 0x%llx {\n", index, arena)
-			jemalloc_530_print_bins(core, arena, bin_info, layout)
+			jemalloc_530_print_bins(core, arena, &infos, layout)
 			heap_print(core, palette.offset, "  }\n")
 		}
 	}

@@ -20,6 +20,27 @@ when ODIN_OS != .Linux {
 // a process can always be read, so the end of a damaged list of arenas has to be known.
 JEMALLOC_MAX_ARENAS :: 4095
 
+// The largest values of all layouts of both versions.
+@(private = "file")
+MAX_BINS :: 55
+@(private = "file")
+MAX_BIN_INFO_SIZE :: 112
+
+// The descriptions of the bins, which all arenas share.
+Jemalloc_Bin_Infos :: struct {
+	// False if the description could not be read.
+	is_valid: [MAX_BINS]bool,
+	bytes:    [MAX_BINS][MAX_BIN_INFO_SIZE]u8,
+}
+
+// Reads them once for all arenas, because every read from a process is slow and a damaged list
+// has thousands of arenas.
+jemalloc_read_bin_infos :: proc "contextless" (core: ^Core, infos: ^Jemalloc_Bin_Infos, addr: u64, count, size: u32) {
+	for index in 0 ..< count {
+		infos.is_valid[index] = heap_read(core.io, addr + u64(index) * u64(size), infos.bytes[index][:size])
+	}
+}
+
 @(private = "file")
 Jemalloc_Version :: enum u8 {
 	Unknown,
@@ -330,10 +351,13 @@ rz_heap_jemalloc_cmd_b :: proc "c" (
 	palette := heap_palette(core)
 	bin_count := layout_450.bin_count if layout_450 != nil else layout_530.bin_count
 	heap_print_values(core, palette.args, "arena_t @ 0x%llx bins[%lld] {\n", addr, u64(bin_count))
+	infos: Jemalloc_Bin_Infos
 	if layout_450 != nil {
-		jemalloc_450_print_bins(core, bin_info, layout_450)
+		jemalloc_read_bin_infos(core, &infos, bin_info, layout_450.bin_count, layout_450.bin_info_size)
+		jemalloc_450_print_bins(core, &infos, layout_450)
 	} else {
-		jemalloc_530_print_bins(core, addr, bin_info, layout_530)
+		jemalloc_read_bin_infos(core, &infos, bin_info, layout_530.bin_count, layout_530.bin_info_size)
+		jemalloc_530_print_bins(core, addr, &infos, layout_530)
 	}
 	heap_print(core, palette.args, "}\n")
 	return .Ok

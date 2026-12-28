@@ -16,8 +16,6 @@ Extent_Node :: struct {
 
 @(private = "file")
 MAX_EXTENT_NODE_SIZE :: 112
-@(private = "file")
-MAX_BIN_INFO_SIZE :: 112
 
 @(private = "file")
 read_extent_node :: proc "contextless" (
@@ -243,8 +241,12 @@ jemalloc_450_print_arena :: proc "contextless" (core: ^Core, arena: u64, layout:
 	heap_print(core, palette.args, "}\n")
 }
 
-// Prints the descriptions of all bins, which are at bin_info.
-jemalloc_450_print_bins :: proc "contextless" (core: ^Core, bin_info: u64, layout: ^Jemalloc_450_Layout) {
+// Prints the descriptions of all bins.
+jemalloc_450_print_bins :: proc "contextless" (
+	core: ^Core,
+	infos: ^Jemalloc_Bin_Infos,
+	layout: ^Jemalloc_450_Layout,
+) {
 	print_field :: proc "contextless" (core: ^Core, label, format: cstring, value: u64) {
 		palette := heap_palette(core)
 		heap_print(core, palette.offset, label)
@@ -254,12 +256,11 @@ jemalloc_450_print_bins :: proc "contextless" (core: ^Core, bin_info: u64, layou
 	color := heap_palette(core).offset
 	size := layout.ptr_size
 	step := u32(size)
-	buffer: [MAX_BIN_INFO_SIZE]u8
-	bytes := buffer[:layout.bin_info_size]
-	for index in 0 ..< u64(layout.bin_count) {
-		if !heap_read(core.io, bin_info + index * u64(layout.bin_info_size), bytes) {
+	for index in 0 ..< layout.bin_count {
+		if !infos.is_valid[index] {
 			continue
 		}
+		bytes := infos.bytes[index][:layout.bin_info_size]
 		heap_print(core, color, "    {\n")
 		print_field(core, "       regsize : ", "0x%llx\n", heap_load_word(bytes, 0, size))
 		print_field(core, "       redzone size ", "0x%llx\n", heap_load_word(bytes, step, size))
@@ -283,6 +284,8 @@ jemalloc_450_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemallo
 		if !has_list {
 			return
 		}
+		infos: Jemalloc_Bin_Infos
+		jemalloc_read_bin_infos(core, &infos, bin_info, layout.bin_count, layout.bin_info_size)
 		heap_print_values(core, palette.args, "arenas @ 0x%llx {\n", list)
 		for index in 0 ..< u64(JEMALLOC_MAX_ARENAS) {
 			arena, ok := heap_read_word(core.io, list + index * u64(layout.ptr_size), layout.ptr_size)
@@ -290,7 +293,7 @@ jemalloc_450_print_all_bins :: proc "contextless" (core: ^Core, layout: ^Jemallo
 				break
 			}
 			heap_print_values(core, palette.offset, "  arenas[%lld]: @ 0x%llx {\n", index, arena)
-			jemalloc_450_print_bins(core, bin_info, layout)
+			jemalloc_450_print_bins(core, &infos, layout)
 			heap_print(core, palette.offset, "  }\n")
 		}
 	}
