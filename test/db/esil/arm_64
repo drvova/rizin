@@ -1248,3 +1248,102 @@ disasm: ldr x0, 0x100004008
 esil: 4294983688,DUP,tmp,=,[8],x0,=
 EOF
 RUN
+
+NAME=ESIL of loads with acquire and stores with release semantics
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+e cfg.bigendian=false
+aei
+w6d 8PHy8/T19vf4+fr7/P3+/4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWlw== @ 0x30
+ar x3=0x1122334455667788
+ar x4=0x99aabbccddeeff00
+wx 0108c099 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+ar x1
+wx 01c0bf38 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+ar x1
+wx 0160c059 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+ar x1
+wx 030880d9 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+p8 24 @ 0x30
+wx 03fc9f48 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+p8 24 @ 0x30
+wx 03801fd9 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+p8 24 @ 0x30
+wx 03fc01c8 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+p8 24 @ 0x30
+wx 010842d9 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+ar x1
+ar x2
+wx 03080499 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+p8 24 @ 0x30
+wx 010841a8 @ 0
+ar x0=0x40
+ar pc=0
+aes 1
+ar x0
+ar x1
+ar x2
+EOF
+EXPECT=<<EOF
+x0 = 0x0000000000000044
+x1 = 0x0000000083828180
+x0 = 0x0000000000000040
+x1 = 0x0000000000000080
+x0 = 0x0000000000000040
+x1 = 0x00000000ffff8786
+x0 = 0x0000000000000038
+f0f1f2f3f4f5f6f788776655443322118081828384858687
+x0 = 0x0000000000000040
+f0f1f2f3f4f5f6f788776655443322118877828384858687
+x0 = 0x0000000000000040
+f0f1f2f3f4f5f6f788776655443322118877828384858687
+x0 = 0x0000000000000040
+f0f1f2f3f4f5f6f788776655443322118877665544332211
+x0 = 0x0000000000000050
+x1 = 0x1122334455667788
+x2 = 0x8f8e8d8c8b8a8988
+x0 = 0x0000000000000038
+f0f1f2f3f4f5f6f78877665500ffeedd8877665544332211
+x0 = 0x0000000000000040
+x1 = 0x9796959493929190
+x2 = 0x0000000000000000
+EOF
+RUN

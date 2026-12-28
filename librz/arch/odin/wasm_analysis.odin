@@ -269,6 +269,8 @@ analyze :: proc "c" (
 		op.id = 0xfe << 8 | c.int(instruction.opcode)
 	case .Vector:
 		op.id = 0xfd
+	case .Misc:
+		op.id = 0xfc << 8 | c.int(instruction.opcode)
 	}
 	if instruction.definition == nil {
 		op.type = OP_TYPE_ILL

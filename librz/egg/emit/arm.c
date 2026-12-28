@@ -251,24 +251,33 @@ static void emit_while_end(RzEgg *egg, const char *labelback) {
 }
 
 /**
- * \brief Get the operand of a variable (type 0) or of an argument on the stack (1 without a frame, 2)
+ * \brief Get the operand of a variable (type 0) or of an argument on the stack (1 if the frame has no size, 2, 3 without a frame)
  *
  * They are relative to fp, because the arguments of calls change sp. fp is the address of the saved lr, which is
  * below the arguments. The variables start at the lowest address of the frame.
+ *
+ * A naked function without a size has no frame, so fp belongs to its caller, and lr is not on the stack. A naked
+ * function with a size makes a frame of this size like emit_frame() on its own.
  */
 static void emit_get_var(RzEgg *egg, int type, char *out, int idx) {
 	const ut32 frame_size = (ut32)egg->lang.stackframe + (ut32)egg->lang.stackfixed;
 	ut32 offset = (ut32)idx - RZ_SZ; // the parser adds the size
 	switch (type) {
 	case 0:
+		if (frame_size == 0) {
+			eprintf("WARNING: Using stack vars in a function without a frame\n");
+		}
 		offset -= SAVED_FP_SIZE + frame_size;
 		break;
+	case 3:
+		// the parser adds the size of a return address
+		snprintf(out, 32, "sp, %d", (int)(offset + (ut32)egg->lang.nargs * RZ_SZ));
+		return;
 	case 1:
-		offset = SAVED_LR_SIZE; // always the first one
+		offset += SAVED_LR_SIZE;
 		break;
 	case 2:
-		offset -= egg->lang.stackfixed; // it is only for variables
-		break;
+		break; // the parser adds the sizes of fp and of lr
 	default:
 		return;
 	}

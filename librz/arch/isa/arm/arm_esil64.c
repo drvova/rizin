@@ -475,6 +475,16 @@ static ut32 access_size(const cs_insn *insn, int reg) {
 	case ARM64_INS_STRB:
 	case ARM64_INS_STURB:
 	case ARM64_INS_STXRB:
+	case ARM64_INS_STLRB:
+	case ARM64_INS_STLXRB:
+#if CS_API_MAJOR > 4
+	case ARM64_INS_LDAPRB:
+	case ARM64_INS_LDAPURB:
+	case ARM64_INS_LDAPURSB:
+	case ARM64_INS_LDLARB:
+	case ARM64_INS_STLURB:
+	case ARM64_INS_STLLRB:
+#endif
 		return 1;
 	case ARM64_INS_LDRH:
 	case ARM64_INS_LDARH:
@@ -486,9 +496,22 @@ static ut32 access_size(const cs_insn *insn, int reg) {
 	case ARM64_INS_STRH:
 	case ARM64_INS_STURH:
 	case ARM64_INS_STXRH:
+	case ARM64_INS_STLRH:
+	case ARM64_INS_STLXRH:
+#if CS_API_MAJOR > 4
+	case ARM64_INS_LDAPRH:
+	case ARM64_INS_LDAPURH:
+	case ARM64_INS_LDAPURSH:
+	case ARM64_INS_LDLARH:
+	case ARM64_INS_STLURH:
+	case ARM64_INS_STLLRH:
+#endif
 		return 2;
 	case ARM64_INS_LDRSW:
 	case ARM64_INS_LDURSW:
+#if CS_API_MAJOR > 4
+	case ARM64_INS_LDAPURSW:
+#endif
 		return 4;
 	default:
 		return reg_bits(REGID64(reg)) / 8;
@@ -577,7 +600,7 @@ static void store(RzStrBuf *sb, csh handle, const cs_insn *insn) {
 }
 
 /**
- * \brief LDP and STP, whose operands are two registers and the memory
+ * \brief LDP, STP and similar instructions, whose operands are two registers and the memory
  */
 static void access_pair(RzStrBuf *sb, csh handle, const cs_insn *insn, bool is_load) {
 	const char *base = MEMBASE64(2);
@@ -811,6 +834,17 @@ static void insn_esil(RzStrBuf *sb, csh handle, const cs_insn *insn) {
 	case ARM64_INS_LDAR:
 	case ARM64_INS_LDARB:
 	case ARM64_INS_LDARH:
+#if CS_API_MAJOR > 4
+	case ARM64_INS_LDAPR:
+	case ARM64_INS_LDAPRB:
+	case ARM64_INS_LDAPRH:
+	case ARM64_INS_LDAPUR:
+	case ARM64_INS_LDAPURB:
+	case ARM64_INS_LDAPURH:
+	case ARM64_INS_LDLAR:
+	case ARM64_INS_LDLARB:
+	case ARM64_INS_LDLARH:
+#endif
 		load(sb, handle, insn, false);
 		break;
 	case ARM64_INS_LDRSB:
@@ -819,6 +853,11 @@ static void insn_esil(RzStrBuf *sb, csh handle, const cs_insn *insn) {
 	case ARM64_INS_LDURSB:
 	case ARM64_INS_LDURSH:
 	case ARM64_INS_LDURSW:
+#if CS_API_MAJOR > 4
+	case ARM64_INS_LDAPURSB:
+	case ARM64_INS_LDAPURSH:
+	case ARM64_INS_LDAPURSW:
+#endif
 		load(sb, handle, insn, true);
 		break;
 	case ARM64_INS_STR:
@@ -827,11 +866,25 @@ static void insn_esil(RzStrBuf *sb, csh handle, const cs_insn *insn) {
 	case ARM64_INS_STUR:
 	case ARM64_INS_STURB:
 	case ARM64_INS_STURH:
+	case ARM64_INS_STLR:
+	case ARM64_INS_STLRB:
+	case ARM64_INS_STLRH:
+#if CS_API_MAJOR > 4
+	case ARM64_INS_STLUR:
+	case ARM64_INS_STLURB:
+	case ARM64_INS_STLURH:
+	case ARM64_INS_STLLR:
+	case ARM64_INS_STLLRB:
+	case ARM64_INS_STLLRH:
+#endif
 		store(sb, handle, insn);
 		break;
 	case ARM64_INS_STXR:
 	case ARM64_INS_STXRB:
-	case ARM64_INS_STXRH: {
+	case ARM64_INS_STXRH:
+	case ARM64_INS_STLXR:
+	case ARM64_INS_STLXRB:
+	case ARM64_INS_STLXRH: {
 		// The store always succeeds.
 		const ut32 size = access_size(insn, 1);
 		rz_strbuf_appendf(sb, "%s,%s,%" PFMT64d ",+,=[%u],0", REG64(1), MEMBASE64(2), (st64)MEMDISP64(2), size);
@@ -839,10 +892,17 @@ static void insn_esil(RzStrBuf *sb, csh handle, const cs_insn *insn) {
 		break;
 	}
 	case ARM64_INS_LDP:
+	case ARM64_INS_LDNP:
+#if CS_NEXT_VERSION >= 6
+	case ARM64_INS_LDIAPP:
+#endif
 		access_pair(sb, handle, insn, true);
 		break;
 	case ARM64_INS_STNP:
 	case ARM64_INS_STP:
+#if CS_NEXT_VERSION >= 6
+	case ARM64_INS_STILP:
+#endif
 		access_pair(sb, handle, insn, false);
 		break;
 #if CS_NEXT_VERSION < 6

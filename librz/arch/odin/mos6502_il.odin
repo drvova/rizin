@@ -270,6 +270,33 @@ ror :: proc "contextless" (instruction: ^Mos6502_Instruction) -> ^il.Effect {
 	)
 }
 
+// C and V come from the bits 6 and 5 of the result.
+@(private = "file")
+arr_binary :: proc "contextless" () -> ^il.Effect {
+	return il_seq(
+		il_setg("C", is_bit_set(il_varg("a"), 0x40)),
+		il_setg("V", il_xor(il_varg("C"), is_bit_set(il_varg("a"), 0x20))),
+	)
+}
+
+// Expects the value before the rotation in tmp and the one after it in res. Each
+// digit of the result which was at least 5 before the rotation is corrected. C is
+// set if the highest one was, and V if the rotation changed bit 6.
+@(private = "file")
+arr_decimal :: proc "contextless" () -> ^il.Effect {
+	low := il_ite(
+		il_uge(digit(il_varl("tmp"), 0x0f), il_u8(5)),
+		il_add(il_varl("res"), il_u8(6)),
+		il_varl("res"),
+	)
+	return il_seq(
+		il_setg("V", is_bit_set(il_logxor(il_varl("tmp"), il_varl("res")), 0x40)),
+		il_setg("C", il_uge(il_varl("tmp"), il_u8(0x50))),
+		il_setg("a", il_logor(digit(il_varl("res"), 0xf0), digit(low, 0x0f))),
+		il_setg("a", il_add(il_varg("a"), il_ite(il_varg("C"), il_u8(0x60), il_u8(0)))),
+	)
+}
+
 // Leaves the result in the local variable tmp.
 @(private = "file")
 inc :: proc "contextless" (instruction: ^Mos6502_Instruction) -> ^il.Effect {
@@ -490,13 +517,11 @@ mos6502_lift :: proc "contextless" (instruction: ^Mos6502_Instruction, address: 
 		accumulator := Mos6502_Instruction{opcode = {mode = .Accumulator}}
 		return il_seq(and(load(instruction)), lsr(&accumulator))
 	case .Arr:
-		// C and V come from the bits 6 and 5 of the result
 		accumulator := Mos6502_Instruction{opcode = {mode = .Accumulator}}
 		return il_seq(
 			and(load(instruction)),
 			ror(&accumulator),
-			il_setg("C", is_bit_set(il_varg("a"), 0x40)),
-			il_setg("V", il_xor(il_varg("C"), is_bit_set(il_varg("a"), 0x20))),
+			il_branch(il_varg("D"), arr_decimal(), arr_binary()),
 		)
 	case .Sbx:
 		return il_seq(

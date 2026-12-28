@@ -259,7 +259,7 @@ REGISTERS_32 := Register_List(65) {
 }
 
 @(rodata, private = "file")
-REGISTERS_64 := Register_List(75) {
+REGISTERS_64 := Register_List(83) {
 	names = {
 		"cs", "ss", "ds", "es",
 		"cf", "pf", "af", "zf", "sf", "tf", "if", "df", "of", "nt",
@@ -272,6 +272,7 @@ REGISTERS_64 := Register_List(75) {
 		"cwd", "swd", "ftw", "fop", "frip", "frdp",
 		"st0", "st1", "st2", "st3", "st4", "st5", "st6", "st7",
 		"xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+		"xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
 	},
 }
 
@@ -283,7 +284,9 @@ has_register :: proc "contextless" (register: zydis.ZydisRegister, bits: u32) ->
 		return bits != 16
 	case zydis.ZYDIS_REGCLASS_SEGMENT:
 		return bits != 16 || (register != zydis.ZYDIS_REGISTER_FS && register != zydis.ZYDIS_REGISTER_GS)
-	case zydis.ZYDIS_REGCLASS_XMM, zydis.ZYDIS_REGCLASS_CONTROL, zydis.ZYDIS_REGCLASS_DEBUG:
+	case zydis.ZYDIS_REGCLASS_XMM:
+		return bits != 16 && zydis.ZydisRegisterGetId(register) < (16 if bits == 64 else 8)
+	case zydis.ZYDIS_REGCLASS_CONTROL, zydis.ZYDIS_REGCLASS_DEBUG:
 		return bits != 16 && zydis.ZydisRegisterGetId(register) < 8
 	}
 	return true

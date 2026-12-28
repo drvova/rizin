@@ -277,7 +277,11 @@ parse_enclosed :: proc "contextless" (egg: ^Egg, character: u8) -> Result {
 			lang.elem[0] = 0
 			if egg.context_ == 0 {
 				// A function without a frame, and not a call without arguments
-				egg.remit.frame(egg, 0)
+				lang.stackframe = 0
+				lang.stackfixed = 0
+				if lang.mode != MODE_NAKED {
+					egg.remit.frame(egg, 0)
+				}
 			}
 		}
 		lang.elem_n = 0

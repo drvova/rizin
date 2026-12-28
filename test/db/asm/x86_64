@@ -1285,8 +1285,8 @@ d "ftst" d9e4 0x1000 (seq (set _cmp_x (float 2 (var st0) )) (set _cmp_y (float 2
 d "movsd xmm0, qword [rax]" f20f1000 0x1000 empty
 d "cmpsd xmm0, xmm1, 0x01" f20fc2c101 0x1000 empty
 d "movaps xmm8, xmm1" 440f28c1 0x1000 empty
-d "addsd xmm8, xmm1" f2440f58c1 0x1000 empty
-d "addsd xmm0, xmm8" f2410f58c0 0x1000 empty
+d "addsd xmm8, xmm1" f2440f58c1 0x1000 (set xmm8 (| (<< (>> (var xmm8) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (+. rne (float 1 (cast 64 false (var xmm8)) ) (float 1 (cast 64 false (var xmm1)) ))))))
+d "addsd xmm0, xmm8" f2410f58c0 0x1000 (set xmm0 (| (<< (>> (var xmm0) (bv 8 0x40) false) (bv 8 0x40) false) (cast 128 false (fbits (+. rne (float 1 (cast 64 false (var xmm0)) ) (float 1 (cast 64 false (var xmm8)) ))))))
 d "mov rax, cr0" 0f20c0 0x1000 (set rax (var cr0))
 d "mov rax, cr3" 0f20d8 0x1000 (set rax (var cr3))
 d "mov rax, cr8" 440f20c0 0x1000 empty

@@ -242,19 +242,26 @@ while_end :: proc "c" (egg: ^Egg, label: cstring) {
 	rz_egg_printf(egg, "  pop r7\n  cmp r7, 0\n  bne %s\n", label)
 }
 
-// Variables (type 0) and arguments on the stack (1 without a frame, 2) are relative to
-// fp, because the arguments of calls change sp. fp is the address of the saved lr, which
-// is below the arguments. The variables start at the lowest address of the frame.
+// Variables (type 0) and arguments on the stack (1 if the frame has no size, 2) are
+// relative to fp, because the arguments of calls change sp. fp is the address of the saved
+// lr, which is below the arguments. The variables start at the lowest address of the frame.
+//
+// A naked function without a size has no frame (3), so fp belongs to its caller, and lr is
+// not on the stack. A naked function with a size makes a frame of this size like frame on
+// its own.
 @(private = "file")
 get_var :: proc "c" (egg: ^Egg, type: c.int, output: [^]u8, index: c.int) {
 	offset := index - SLOT_SIZE // the parser adds the size
 	switch type {
 	case 0:
-		offset -= SAVED_FP_SIZE + egg.lang.stackframe + egg.lang.stackfixed
+		offset -= SAVED_FP_SIZE + frame_size_of_variables(&egg.lang)
+	case 3:
+		// The parser adds the size of a return address.
+		util.snprintf(output, OPERAND_SIZE, "sp, %d", offset + egg.lang.nargs * SLOT_SIZE)
+		return
 	case 1:
-		offset = SAVED_LR_SIZE // always the first one
-	case 2:
-		offset -= egg.lang.stackfixed // it is only for variables
+		offset += SAVED_LR_SIZE
+	case 2: // The parser adds the sizes of fp and of lr.
 	case:
 		return
 	}
@@ -270,9 +277,6 @@ trap :: proc "c" (egg: ^Egg) {
 branch :: proc "c" (egg: ^Egg, less, greater, equal, not: [^]u8, size: c.int, destination: cstring) {
 	comparison, text := split_condition(less, greater, equal, not)
 	operation := skip_branches[comparison]
-	if comparison == .Equal && not != nil {
-		operation = "beq"
-	}
 	operand_buffer: [OPERAND_SIZE]u8 = ---
 	operand := rz_egg_lang_mkvar(egg, raw_data(&operand_buffer), text, 0)
 	rz_egg_printf(egg, "  pop r7\n")
@@ -340,6 +344,7 @@ skip_branches := [Comparison]cstring {
 	.Greater       = "ble",
 	.Greater_Equal = "blt",
 	.Equal         = "bne",
+	.Not_Equal     = "beq",
 	.Zero          = "beq",
 	.Not_Zero      = "bne",
 }

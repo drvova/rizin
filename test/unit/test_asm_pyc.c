@@ -98,7 +98,7 @@ static bool test_asm_pyc_arguments(void) {
 	mu_end;
 }
 
-#define CODE_SIZE 0x100
+#define CODE_SIZE 0x1000
 #define PC        (CODE_START + 0x40)
 
 static void add_string(RzBuffer *buf, const char *text, size_t size) {
@@ -378,6 +378,60 @@ static bool test_pyc_instructions_16_bits(void) {
 	mu_end;
 }
 
+#define FUNCTION_START 0x2e ///< of the code in the file of open_function(false)
+
+static size_t bytes_read;
+static ut8 long_code[CODE_SIZE];
+
+static bool read_long_code(RzIO *io, ut64 addr, ut8 *buf, size_t len) {
+	mu_assert_true(addr >= FUNCTION_START && addr + len <= FUNCTION_START + sizeof(long_code), "read inside of the code");
+	memcpy(buf, long_code + addr - FUNCTION_START, len);
+	bytes_read += len;
+	return true;
+}
+
+/// EXTENDED_ARG is only a prefix if it is an instruction itself, and not in the argument of another one
+static bool test_pyc_extended_arg_16_bits(void) {
+	const ut8 jump[3] = { 110, 2, 0 };
+	RzBin *bin = open_function(false);
+	bin->iob.read_at = read_long_code;
+	RzAsm *rz_asm = rz_asm_new();
+	rz_bin_bind(bin, (RzBinBind *)rz_asm_get_bin_bind(rz_asm));
+	mu_assert_true(rz_asm_use(rz_asm, "pyc"), "use the disassembler");
+	rz_asm_set_bits(rz_asm, 16);
+	rz_asm_set_cpu(rz_asm, "2.7a2+");
+
+	// the arguments are no instructions with an argument, so that the start of the prefix is found nearby
+	for (size_t i = 0; i < sizeof(long_code); i++) {
+		long_code[i] = i % 3 ? i % 3 == 1 : 0x91;
+	}
+	bytes_read = 0;
+	rz_asm_set_pc(rz_asm, FUNCTION_START + 0xc00);
+	RzAsmOp op = { 0 };
+	mu_assert_eq(rz_asm_disassemble(rz_asm, &op, jump, 3), 3, "size behind a prefix");
+	mu_assert_streq(rz_asm_op_get_asm(&op), "JUMP_FORWARD          65538", "text behind a prefix");
+	rz_asm_op_fini(&op);
+	mu_assert_true(bytes_read < 0x200, "do not read the code from the start for each instruction");
+
+	// here only the start of the code tells which bytes are instructions
+	memset(long_code, 0x91, sizeof(long_code));
+	long_code[0] = 9; // NOP
+	static const char *const expected_text[] = {
+		"JUMP_FORWARD          2",
+		"JUMP_FORWARD          2442199042",
+		"JUMP_FORWARD          2",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(expected_text); i++) {
+		rz_asm_set_pc(rz_asm, FUNCTION_START + 0xc00 + i);
+		mu_assert_eq(rz_asm_disassemble(rz_asm, &op, jump, 3), 3, "size between ambiguous bytes");
+		mu_assert_streq(rz_asm_op_get_asm(&op), expected_text[i], "text between ambiguous bytes");
+		rz_asm_op_fini(&op);
+	}
+	rz_asm_free(rz_asm);
+	close_function(bin);
+	mu_end;
+}
+
 /// The analysis can be used without a file
 static bool test_pyc_analysis_without_file(void) {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
@@ -398,6 +452,7 @@ static bool all_tests(void) {
 	mu_run_test(test_pyc_instructions);
 	mu_run_test(test_pyc_instructions_localsplus);
 	mu_run_test(test_pyc_instructions_16_bits);
+	mu_run_test(test_pyc_extended_arg_16_bits);
 	mu_run_test(test_pyc_analysis_without_file);
 	return tests_passed != tests_run;
 }

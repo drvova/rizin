@@ -9,14 +9,15 @@ import "base:intrinsics"
 import "core:c"
 import util "rz:util/odin"
 
-// The opcodes from here on are not in the first version of WebAssembly.
+// The bytes after it are prefixes or reserved.
 @(private = "file")
-WASM_FIRST_EXTENSION :: 0xc0
+WASM_LAST_CORE_OPCODE :: 0xc4
 
 Wasm_Kind :: enum u8 {
 	Core,
 	Atomic,
 	Vector,
+	Misc,
 }
 
 Wasm_Instruction :: struct {
@@ -127,15 +128,20 @@ decode_operands :: proc "contextless" (
 	case .Type_And_Table:
 		read_number(cursor, &values.first) or_return
 		values.second = read_reserved(cursor) or_return
-	case .Memory, .Vector_Memory:
+	case .Memory, .Vector_Memory, .Two_Indices:
 		read_number(cursor, &values.first) or_return
 		read_number(cursor, &values.second) or_return
+	case .Segment_And_Index:
+		read_number(cursor, &values.second) or_return
+		read_number(cursor, &values.first) or_return
 	case .Vector_Memory_And_Lane:
 		read_number(cursor, &values.first) or_return
 		read_number(cursor, &values.second) or_return
 		values.number = i64(read_fixed(cursor, u8) or_return)
 	case .Reserved:
 		values.first = read_reserved(cursor) or_return
+	case .Zero:
+		return 0, (read_fixed(cursor, u8) or_return) == 0
 	case .Vector_Bytes:
 		values.start = cursor.at
 		_ = read_fixed(cursor, [16]u8) or_return
@@ -179,7 +185,7 @@ print :: proc "contextless" (
 ) {
 	name := definition.name
 	switch definition.operands {
-	case .None:
+	case .None, .Zero:
 		util.rz_strbuf_set(text, name)
 	case .Block_Type:
 		util.rz_strbuf_setf(text, "%s%s", name, block_result(values.number))
@@ -193,7 +199,7 @@ print :: proc "contextless" (
 			read_number(&cursor, &label)
 			util.rz_strbuf_appendf(text, " %u", label)
 		}
-	case .Type_And_Table, .Memory:
+	case .Type_And_Table, .Memory, .Two_Indices, .Segment_And_Index:
 		util.rz_strbuf_setf(text, "%s %u %u", name, values.first, values.second)
 	case .Vector_Memory:
 		util.rz_strbuf_setf(text, "%s o:%u a:2^%u", name, values.second, values.first)
@@ -220,6 +226,14 @@ decode_opcode :: proc "contextless" (cursor: ^Cursor, instruction: ^Wasm_Instruc
 	}
 	definition: ^Wasm_Definition
 	switch first {
+	case 0xfc:
+		instruction.kind = .Misc
+		opcode: u32
+		if !read_number(cursor, &opcode) || opcode >= len(wasm_misc) {
+			return nil
+		}
+		instruction.opcode = u16(opcode)
+		definition = &wasm_misc[opcode]
 	case 0xfd:
 		if cursor.at == cursor.end {
 			return nil
@@ -240,7 +254,7 @@ decode_opcode :: proc "contextless" (cursor: ^Cursor, instruction: ^Wasm_Instruc
 		instruction.opcode = u16(opcode)
 		definition = &wasm_atomic[opcode]
 	case:
-		if first >= WASM_FIRST_EXTENSION {
+		if first > WASM_LAST_CORE_OPCODE {
 			return nil
 		}
 		instruction.opcode = u16(first)

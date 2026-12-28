@@ -88,7 +88,7 @@ get_var :: proc "c" (egg: ^Egg, type: c.int, output: [^]u8, index: c.int) {
 	switch type {
 	case 0:
 		util.snprintf(output, OPERAND_SIZE, "fp,$%d", -index)
-	case 1:
+	case 1, 3:
 		util.snprintf(output, OPERAND_SIZE, "sp,$%d", index)
 	case 2:
 		util.snprintf(output, OPERAND_SIZE, "fp,$%d", index)
@@ -108,11 +108,12 @@ load_ptr :: proc "c" (egg: ^Egg, text: cstring) {
 // The branch over a block, thus with the opposite condition.
 @(rodata, private = "file")
 skip_branches := [Comparison]cstring {
-	.Less          = "bgt",
-	.Less_Equal    = "bge",
-	.Greater       = "blt",
-	.Greater_Equal = "ble",
+	.Less          = "bge",
+	.Less_Equal    = "bgt",
+	.Greater       = "ble",
+	.Greater_Equal = "blt",
 	.Equal         = "bne",
+	.Not_Equal     = "beq",
 	.Zero          = "beq",
 	.Not_Zero      = "bne",
 }

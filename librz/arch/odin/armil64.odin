@@ -16,7 +16,7 @@
 //   DVP, IC, SYS, SYSL, TLBI
 // - Exceptions, debugging, barriers and CRC32
 // - Everything with vector or floating point registers
-// - Most instructions which discard their result in the zero register
+// - Most instructions, except for the loads, which discard their result in the zero register
 package rz_arch
 
 import "core:c"

@@ -55,12 +55,52 @@ RZ_API bool rz_asm_code_set_equ(RzAsmCode *code, const char *key, const char *va
 	return true;
 }
 
+static bool is_word_char(char c) {
+	return isalnum((ut8)c) || c == '_';
+}
+
+/**
+ * \brief Replace \p key in \p str, except for the places where it is a part of a longer name or number
+ */
+static char *replace_name(RZ_OWN char *str, const char *key, const char *value) {
+	const size_t key_len = strlen(key);
+	if (!key_len) {
+		return str;
+	}
+	const size_t value_len = strlen(value);
+	size_t from = 0;
+	char *at;
+	while ((at = strstr(str + from, key))) {
+		const size_t pos = at - str;
+		const char *behind = at + key_len;
+		if ((pos && is_word_char(at[-1]) && is_word_char(*key)) || (is_word_char(*behind) && is_word_char(behind[-1]))) {
+			from = pos + 1;
+			continue;
+		}
+		const size_t behind_size = strlen(behind) + 1;
+		if (value_len > key_len) {
+			char *longer = realloc(str, pos + value_len + behind_size);
+			if (!longer) {
+				return str;
+			}
+			str = longer;
+		}
+		memmove(str + pos + value_len, str + pos + key_len, behind_size);
+		memcpy(str + pos, value, value_len);
+		from = pos + value_len;
+	}
+	return str;
+}
+
+/**
+ * \brief Replace the names of all labels and constants in \p str, which can be allocated again
+ */
 RZ_API char *rz_asm_code_equ_replace(RzAsmCode *code, char *str) {
 	rz_return_val_if_fail(code && str, NULL);
 	RzAsmEqu *equ;
 	RzListIter *iter;
 	rz_list_foreach (code->equs, iter, equ) {
-		str = rz_str_replace(str, equ->key, equ->value, true);
+		str = replace_name(str, equ->key, equ->value);
 	}
 	return str;
 }

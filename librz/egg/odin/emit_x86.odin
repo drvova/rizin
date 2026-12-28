@@ -12,7 +12,9 @@ import util "rz:util/odin"
 @(private = "file")
 Machine :: struct {
 	size:           c.int,
-	ax, bp, sp:     cstring,
+	ax, dx, bp, sp: cstring,
+	// Name of the size
+	word:           cstring,
 	registers:      [7]cstring,
 	// Number of the register with the first argument of a function
 	first_argument: u32,
@@ -26,8 +28,10 @@ Machine :: struct {
 x86 := Machine {
 	size           = 4,
 	ax             = "eax",
+	dx             = "edx",
 	bp             = "ebp",
 	sp             = "esp",
+	word           = "dword",
 	registers      = {"eax", "ebx", "ecx", "edx", "esi", "edi", "ebp"},
 	first_argument = 0,
 	syscall        = "\n : mov eax, `.arg`\n : int 0x80\n",
@@ -39,8 +43,10 @@ x86 := Machine {
 x64 := Machine {
 	size           = 8,
 	ax             = "rax",
+	dx             = "rdx",
 	bp             = "rbp",
 	sp             = "rsp",
+	word           = "qword",
 	registers      = {"rax", "rdi", "rsi", "rdx", "r10", "r8", "r9"},
 	first_argument = 1,
 	syscall        = "\n : mov rax, `.arg`\n : syscall\n",
@@ -165,10 +171,23 @@ jmp :: proc "c" (egg: ^Egg, address: cstring, is_pointer: c.int) {
 }
 
 @(private = "file")
+load_ptr :: proc "c" (egg: ^Egg, text: cstring) {
+	// A register has no address.
+	name: cstring = "lea" if libc.strchr(text, '[') != nil else "mov"
+	rz_egg_printf(egg, "  %s %s, %s\n", name, machine(egg).ax, text)
+}
+
+@(private = "file")
+load :: proc "c" (egg: ^Egg, text: cstring, size: c.int) {
+	ax := machine(egg).ax
+	rz_egg_printf(egg, "  mov %s, %s\n", ax, text)
+	rz_egg_printf(egg, "  movzx %s, byte [%s]\n" if size == 'b' else "  mov %s, [%s]\n", ax, ax)
+}
+
+@(private = "file")
 push_arg :: proc "c" (egg: ^Egg, prefix, number: c.int, text: cstring) {
 	m := machine(egg)
 	text := text
-	offset := libc.atoi(text)
 	if ([^]u8)(text)[0] == '$' {
 		text = cstring(([^]u8)(text)[1:])
 	}
@@ -176,15 +195,11 @@ push_arg :: proc "c" (egg: ^Egg, prefix, number: c.int, text: cstring) {
 	case 0:
 		rz_egg_printf(egg, m.push, text)
 	case '*':
-		rz_egg_printf(egg, "  push [%s]\n", text)
+		load(egg, text, egg.lang.varsize)
+		rz_egg_printf(egg, "  push %s\n", m.ax)
 	case '&':
-		if offset != 0 {
-			rz_egg_printf(egg, "  add %s, %d\n", m.bp, offset)
-		}
-		rz_egg_printf(egg, "  push %s\n", m.bp)
-		if offset != 0 {
-			rz_egg_printf(egg, "  sub %s, %d\n", m.bp, offset)
-		}
+		load_ptr(egg, text)
+		rz_egg_printf(egg, "  push %s\n", m.ax)
 	}
 }
 
@@ -209,27 +224,29 @@ while_end :: proc "c" (egg: ^Egg, label: cstring) {
 	rz_egg_printf(egg, "  pop %s\n  test %s, %s\n  jnz %s\n", ax, ax, ax, label)
 }
 
+// The operand of a variable (type 0) or of an argument on the stack (1 and 3 without a
+// frame, 2). The variables start at the lowest address of the frame, which is below bp.
+// Functions without a frame have no variables. Their arguments are relative to sp, which
+// the arguments of a call change until it is done.
 @(private = "file")
 get_var :: proc "c" (egg: ^Egg, type: c.int, output: [^]u8, index: c.int) {
 	m := machine(egg)
 	base := m.bp
-	index := index
+	offset := index
 	switch type {
-	case 0, 2:
-	case 1:
-		// Arguments of a function without a frame: always the first one.
-		libc.fprintf(libc.stderr, "WARNING: Using stack vars in naked functions\n")
+	case 0:
+		frame_size := frame_size_of_variables(&egg.lang)
+		offset -= m.size + frame_size // the parser adds the size
+	case 1, 3:
 		base = m.sp
-		index = 8
+		offset += egg.lang.nargs * m.size
+	case 2:
 	case:
 		return
 	}
-	switch {
-	case index > 0:
-		util.snprintf(output, OPERAND_SIZE, "[%s+%d]", base, index)
-	case index < 0:
-		util.snprintf(output, OPERAND_SIZE, "[%s%d]", base, index)
-	case:
+	if offset != 0 {
+		util.snprintf(output, OPERAND_SIZE, "[%s%+d]", base, offset)
+	} else {
 		util.snprintf(output, OPERAND_SIZE, "[%s]", base)
 	}
 }
@@ -239,27 +256,15 @@ trap :: proc "c" (egg: ^Egg) {
 	rz_egg_printf(egg, "  int3\n")
 }
 
-@(private = "file")
-load_ptr :: proc "c" (egg: ^Egg, text: cstring) {
-	m := machine(egg)
-	offset := libc.atoi(text)
-	if offset == 0 {
-		// The operand of a variable
-		if plus := libc.strchr(text, '+'); plus != nil {
-			offset = libc.atoi(cstring(plus[1:]))
-		}
-	}
-	rz_egg_printf(egg, "  lea %s, [%s+%d]\n", m.ax, m.bp, offset)
-}
-
 // The jump over a block, thus with the opposite condition.
 @(rodata, private = "file")
 skip_jumps := [Comparison]cstring {
-	.Less          = "jg",
-	.Less_Equal    = "jge",
-	.Greater       = "jl",
-	.Greater_Equal = "jle",
+	.Less          = "jge",
+	.Less_Equal    = "jg",
+	.Greater       = "jle",
+	.Greater_Equal = "jl",
 	.Equal         = "jne",
+	.Not_Equal     = "je",
 	.Zero          = "jz",
 	.Not_Zero      = "jnz",
 }
@@ -273,13 +278,6 @@ branch :: proc "c" (egg: ^Egg, less, greater, equal, not: [^]u8, size: c.int, de
 	rz_egg_printf(egg, "  pop %s\n  cmp %s, %s\n", ax, ax, operand)
 	util.free(rawptr(operand))
 	rz_egg_printf(egg, "  %s %s\n", skip_jumps[comparison], destination)
-}
-
-@(private = "file")
-load :: proc "c" (egg: ^Egg, text: cstring, size: c.int) {
-	ax := machine(egg).ax
-	name: cstring = "movz" if size == 'b' else "mov"
-	rz_egg_printf(egg, "  mov %s, %s\n  %s %s, [%s]\n", ax, text, name, ax, ax)
 }
 
 @(private = "file")
@@ -305,7 +303,23 @@ operation_name :: proc "contextless" (operation: c.int) -> cstring {
 
 @(private = "file")
 mathop :: proc "c" (egg: ^Egg, operation, size, type: c.int, source, destination: cstring) {
-	ax := machine(egg).ax
+	m := machine(egg)
+	ax := m.ax
+	if (operation == '*' || operation == '/') && source != nil && destination != nil {
+		// Signed like the comparisons
+		rz_egg_printf(egg, "  mov %s, %s\n", ax, source)
+		if operation == '*' {
+			rz_egg_printf(egg, "  imul %s, %s\n", destination, ax)
+			return
+		}
+		// The dividend is in dx:ax, and dx can be in use.
+		dx := m.dx
+		rz_egg_printf(egg, "  push %s\n  push %s\n  mov %s, %s\n", ax, dx, ax, destination)
+		rz_egg_printf(egg, "  mov %s, %s\n  sar %s, %d\n", dx, ax, dx, m.size * 8 - 1)
+		rz_egg_printf(egg, "  idiv %s [%s+%d]\n  mov %s, %s\n", m.word, m.sp, m.size, destination, ax)
+		rz_egg_printf(egg, "  pop %s\n  add %s, %d\n", dx, m.sp, m.size)
+		return
+	}
 	rz_egg_printf(
 		egg,
 		"  %s %s, [%s]\n" if type == '*' else "  %s %s, %s\n",

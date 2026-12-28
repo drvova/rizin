@@ -67,7 +67,7 @@ load_or_store_access :: proc "contextless" (id: u32) -> Access {
 	     cs.AARCH64_INS_LDRAA,
 	     cs.AARCH64_INS_LDRAB:
 		return {kind = .Load}
-	case cs.AARCH64_INS_LDP, cs.AARCH64_INS_LDNP, cs.AARCH64_INS_LDXP, cs.AARCH64_INS_LDAXP:
+	case cs.AARCH64_INS_LDP, cs.AARCH64_INS_LDNP, cs.AARCH64_INS_LDXP, cs.AARCH64_INS_LDAXP, cs.AARCH64_INS_LDIAPP:
 		return {kind = .Load, flags = {.Pair}}
 	case cs.AARCH64_INS_LDPSW:
 		return {kind = .Load, bits = 32, flags = {.Signed, .Pair}}
@@ -104,7 +104,7 @@ load_or_store_access :: proc "contextless" (id: u32) -> Access {
 	     cs.AARCH64_INS_STLLR,
 	     cs.AARCH64_INS_STLUR:
 		return {kind = .Store}
-	case cs.AARCH64_INS_STP, cs.AARCH64_INS_STNP:
+	case cs.AARCH64_INS_STP, cs.AARCH64_INS_STNP, cs.AARCH64_INS_STILP:
 		return {kind = .Store, flags = {.Pair}}
 	case cs.AARCH64_INS_STRH,
 	     cs.AARCH64_INS_STURH,
@@ -243,8 +243,9 @@ store :: proc "contextless" (bits: u32, address, value: ^il.Pure) -> ^il.Effect 
 	return il_store(address, value) if bits == 8 else il_storew(address, value)
 }
 
-// Extends a value to the size of a register and sets it. Returns nil if the
-// register is not a variable.
+// Extends a value to the size of a register and sets it. The value for the zero
+// register is set to a local variable, as the memory is accessed nevertheless.
+// Returns nil if the register is unknown.
 @(private = "file")
 write_loaded :: proc "contextless" (
 	register: Armil64_Register,
@@ -261,6 +262,9 @@ write_loaded :: proc "contextless" (
 		extended = il_signed(64, value)
 	case:
 		extended = il_unsigned(64, value)
+	}
+	if armil64_is_zero_register(register) {
+		return il_setl("discarded", extended)
 	}
 	return armil64_write(armil64_full_register(register), extended)
 }
@@ -302,7 +306,7 @@ lift_load :: proc "contextless" (instruction: ^cs.cs_insn, access: Access) -> ^i
 	}
 
 	second := armil64_register(instruction, 1)
-	if register.name == nil || second.name == nil {
+	if second.bits == 0 {
 		return nil
 	}
 	address := armil64_value(instruction, 2, 64)

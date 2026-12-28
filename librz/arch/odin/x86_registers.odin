@@ -365,7 +365,31 @@ fpu    xmm6h .64 264  0
 xmm@fpu    xmm7  .128 272  4
 fpu    xmm7l .64 272  0
 fpu    xmm7h .64 280  0
-fpu    x64   .64 288  0
+xmm@fpu    xmm8  .128 288  4
+fpu    xmm8l .64 288  0
+fpu    xmm8h .64 296  0
+xmm@fpu    xmm9  .128 304  4
+fpu    xmm9l .64 304  0
+fpu    xmm9h .64 312  0
+xmm@fpu    xmm10  .128 320  4
+fpu    xmm10l .64 320  0
+fpu    xmm10h .64 328  0
+xmm@fpu    xmm11  .128 336  4
+fpu    xmm11l .64 336  0
+fpu    xmm11h .64 344  0
+xmm@fpu    xmm12  .128 352  4
+fpu    xmm12l .64 352  0
+fpu    xmm12h .64 360  0
+xmm@fpu    xmm13  .128 368  4
+fpu    xmm13l .64 368  0
+fpu    xmm13h .64 376  0
+xmm@fpu    xmm14  .128 384  4
+fpu    xmm14l .64 384  0
+fpu    xmm14h .64 392  0
+xmm@fpu    xmm15  .128 400  4
+fpu    xmm15l .64 400  0
+fpu    xmm15h .64 408  0
+fpu    x64   .64 416  0
 `
 
 @(private = "file")
