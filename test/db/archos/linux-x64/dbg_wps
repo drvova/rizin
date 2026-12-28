@@ -1,13 +1,19 @@
 NAME=rwatchpoint test
 FILE=bins/elf/analysis/x86-helloworld-gcc
 ARGS=-d
-BROKEN=1
 CMDS=<<EOF
-dbw 0x80484b0 r
+dcu main
+dbw r @ 0x80484b0
+dr dr0
+dr dr7
 dc
-dr rip
+echo reads of the text in libc
+dmm.~libc?
 EOF
 EXPECT=<<EOF
-0x08048409
+dr0 = 0x00000000080484b0
+dr7 = 0x0000000000030001
+reads of the text in libc
+1
 EOF
 RUN
