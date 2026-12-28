@@ -4262,6 +4262,7 @@ typedef enum {
 	XREF_REF_OTHER = 0, ///< address computation, control flow, etc. — handled as before
 	XREF_REF_MEM_ACCESS, ///< load/store of the target: an unambiguous data access
 	XREF_REF_COINCIDENTAL_IMM, ///< immediate equals the target with no data access (e.g. `sub sp, sp, 0x810`)
+	XREF_REF_PUSHED_IMM, ///< immediate as an argument on the stack, a number or an address
 } XrefRefKind;
 
 /** \brief Classify how the instruction at \p from references \p target. */
@@ -4279,6 +4280,12 @@ static XrefRefKind xref_ref_kind(RzCore *core, ut64 from, ut64 target) {
 	case RZ_ANALYSIS_OP_TYPE_MOV:
 	case RZ_ANALYSIS_OP_TYPE_LEA:
 		break; // address into a register: leave to the heuristic below
+	case RZ_ANALYSIS_OP_TYPE_PUSH:
+	case RZ_ANALYSIS_OP_TYPE_UPUSH:
+		if (op->val == target) {
+			kind = XREF_REF_PUSHED_IMM;
+		}
+		break;
 	default:
 		if (op->val == target) {
 			kind = XREF_REF_COINCIDENTAL_IMM;
@@ -4287,6 +4294,114 @@ static XrefRefKind xref_ref_kind(RzCore *core, ut64 from, ut64 target) {
 	}
 	rz_analysis_op_free(op);
 	return kind;
+}
+
+/** \brief Check if \p op computes only the page of an address, the next instructions add the offset. */
+static bool is_page_address(RzCore *core, const RzAnalysisOp *op) {
+	return rz_asm_is_arch(core->rasm, "arm") && op->mnemonic && rz_str_startswith(op->mnemonic, "adrp");
+}
+
+/** \brief Check if \p target is the address of a memory operand of \p op, and not its immediate. */
+static bool is_memory_operand(const RzAnalysisOp *op, ut64 target) {
+	if ((op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_LEA || op->ptr != target || op->val == target) {
+		return false;
+	}
+	return (op->dst && op->dst->memref) || (op->src[0] && op->src[0]->memref);
+}
+
+/** \brief Check if an instruction can use the target of \p xref as an address, and does not load or store what is there. */
+static bool xref_may_be_code_address(RzCore *core, RzAnalysisXRef *xref, bool has_sections) {
+	// A pointer in data has no instruction. Without sections anything can be one
+	if (has_sections && !addr_in_exec_section(rz_bin_cur_object(core->bin), xref->from)) {
+		return true;
+	}
+	XrefRefKind kind = xref_ref_kind(core, xref->from, xref->to);
+	if (kind != XREF_REF_OTHER && kind != XREF_REF_PUSHED_IMM) {
+		return false;
+	}
+	RzAnalysisOp *op = rz_core_analysis_op(core, xref->from, RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_DISASM);
+	bool result = !op || (!is_page_address(core, op) && !is_memory_operand(op, xref->to));
+	rz_analysis_op_free(op);
+	return result;
+}
+
+/** \brief Check if there are only valid instructions from \p addr to the first branch, call or return. */
+static bool is_valid_code_to_branch(RzCore *core, ut64 addr) {
+	const int max_ops = 64;
+	for (int i = 0; i < max_ops; i++) {
+		RzAnalysisOp *op = rz_core_analysis_op(core, addr, RZ_ANALYSIS_OP_MASK_BASIC);
+		if (!op) {
+			return false;
+		}
+		const int type = op->type & RZ_ANALYSIS_OP_TYPE_MASK;
+		addr += op->size;
+		rz_analysis_op_free(op);
+		switch (type) {
+		case RZ_ANALYSIS_OP_TYPE_ILL:
+			return false;
+		case RZ_ANALYSIS_OP_TYPE_TRAP:
+			// padding if it is the first one
+			return i > 0;
+		case RZ_ANALYSIS_OP_TYPE_JMP:
+		case RZ_ANALYSIS_OP_TYPE_UJMP:
+		case RZ_ANALYSIS_OP_TYPE_CALL:
+		case RZ_ANALYSIS_OP_TYPE_UCALL:
+		case RZ_ANALYSIS_OP_TYPE_RET:
+			return true;
+		default:
+			break;
+		}
+	}
+	return true;
+}
+
+/** \brief Check if a function can start at \p addr, by its place, its instructions and all DATA references to it. */
+static bool is_code_of_data_refs(RzCore *core, ut64 addr) {
+	if (!rz_io_is_valid_offset(core->io, addr, RZ_PERM_X) ||
+		rz_analysis_get_fcn_in(core->analysis, addr, -1)) {
+		return false;
+	}
+	RzBinObject *bo = rz_bin_cur_object(core->bin);
+	const bool has_sections = bo && bo->sections && !rz_pvector_empty(bo->sections);
+	// The map of a code segment often has headers and constants as well, only the sections tell them apart
+	if (has_sections && (!addr_in_exec_section(bo, addr) || rz_bin_object_get_string_at(bo, addr, true))) {
+		return false;
+	}
+	if (!is_valid_code_to_branch(core, addr)) {
+		return false;
+	}
+	bool is_code = true;
+	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, addr);
+	RzListIter *iter;
+	RzAnalysisXRef *xref;
+	rz_list_foreach (xrefs, iter, xref) {
+		if (xref->type == RZ_ANALYSIS_XREF_TYPE_DATA && !xref_may_be_code_address(core, xref, has_sections)) {
+			is_code = false;
+			break;
+		}
+	}
+	rz_list_free(xrefs);
+	return is_code;
+}
+
+/**
+ * \brief Create functions at the code which DATA references point to, as for callbacks
+ *
+ * Constants between code, targets of loads and stores, and code inside of known functions are left out.
+ */
+RZ_IPI void rz_core_analysis_data_refs_to_code(RzCore *core) {
+	RzList *xrefs = rz_analysis_xrefs_list(core->analysis);
+	RzListIter *iter;
+	RzAnalysisXRef *xref;
+	rz_list_foreach (xrefs, iter, xref) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		if (xref->type == RZ_ANALYSIS_XREF_TYPE_DATA && is_code_of_data_refs(core, xref->to)) {
+			rz_core_analysis_fcn(core, xref->to, xref->from, xref->type, 1);
+		}
+	}
+	rz_list_free(xrefs);
 }
 
 static void analysis_mark_xrefs_as_data(RzCore *core) {
@@ -4359,7 +4474,7 @@ static void analysis_mark_xrefs_as_data(RzCore *core) {
 
 		// reject constants that merely equal a code address (e.g. `sub sp, sp, 0x810`)
 		XrefRefKind ref_kind = xref_ref_kind(core, xref->from, target);
-		if (ref_kind == XREF_REF_COINCIDENTAL_IMM) {
+		if (ref_kind == XREF_REF_COINCIDENTAL_IMM || ref_kind == XREF_REF_PUSHED_IMM) {
 			continue;
 		}
 		bool target_in_exec = addr_in_exec_section(bo, target);

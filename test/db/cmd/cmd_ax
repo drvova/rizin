@@ -157,3 +157,47 @@ EXPECT=<<EOF
 2
 EOF
 RUN
+
+NAME=aad creates functions at the targets
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 488d3d19000000 @ 0x10 # lea rdi, [0x30]
+wx 488b0522000000 @ 0x17 # mov rax, qword [0x40]
+wx 6850000000 @ 0x1e # push 0x50
+wx 81ff60000000 @ 0x23 # cmp edi, 0x60
+wx 55c3 @ 0x30
+wx c3 @ 0x40
+wx 50c3 @ 0x50
+wx c3 @ 0x60
+wx 06 @ 0x70
+aar 0x20 @ 0x10
+axd 0x70 @ 0x80
+aad
+afl
+axl~DATA?
+EOF
+EXPECT=<<EOF
+0x00000030    1 2            fcn.00000030
+0x00000050    1 2            fcn.00000050
+5
+EOF
+RUN
+
+NAME=aad in a file with constants in its code segment
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+af @ entry0
+aar
+aad
+afl
+EOF
+EXPECT=<<EOF
+0x08048364    1 6            sym.imp.__libc_start_main
+0x080483d0    1 33           entry0
+0x08048540    1 92           main
+0x080485a0    4 99           sym.__libc_csu_init
+0x08048610    1 5            sym.__libc_csu_fini
+EOF
+RUN

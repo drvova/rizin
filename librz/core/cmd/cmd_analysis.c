@@ -6179,15 +6179,7 @@ RZ_IPI RzCmdStatus rz_analyze_all_function_calls_to_imports_handler(RzCore *core
 }
 
 RZ_IPI RzCmdStatus rz_analyze_all_data_references_to_code_handler(RzCore *core, int argc, const char **argv) {
-	RzListIter *iter;
-	RzAnalysisXRef *xref;
-	RzList *list = rz_analysis_xrefs_list(core->analysis);
-	rz_list_foreach (list, iter, xref) {
-		if (xref->type == RZ_ANALYSIS_XREF_TYPE_DATA && rz_io_is_valid_offset(core->io, xref->to, false)) {
-			rz_core_analysis_fcn(core, xref->from, xref->to, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
-		}
-	}
-	rz_list_free(list);
+	rz_core_analysis_data_refs_to_code(core);
 	return RZ_CMD_STATUS_OK;
 }
 
