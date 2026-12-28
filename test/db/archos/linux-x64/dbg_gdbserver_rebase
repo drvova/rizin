@@ -1,12 +1,11 @@
 NAME=function rebase
 FILE=bins/elf/analysis/pie
-BROKEN=1
 CMDS=<<EOF
 !scripts/gdbserver.py --port 12341 --binary bins/elf/analysis/pie
 oodf gdb://127.0.0.1:12341
 %v main-`dmm~pie[0]`
 doc
-%v main-`dmm~pie[0]`
+%v main-`e bin.baddr`
 EOF
 EXPECT=<<EOF
 0x5c5
@@ -16,7 +15,6 @@ RUN
 
 NAME=bp rebase
 FILE=bins/elf/analysis/pie
-BROKEN=1
 CMDS=<<EOF
 !scripts/gdbserver.py --port 12342 --binary bins/elf/analysis/pie
 oodf gdb://127.0.0.1:12342
@@ -34,7 +32,6 @@ RUN
 
 NAME=ref rebase
 FILE=bins/elf/hello_world
-BROKEN=1
 CMDS=<<EOF
 !scripts/gdbserver.py --port 12343 --binary bins/elf/hello_world
 oodf gdb://127.0.0.1:12343
@@ -51,15 +48,14 @@ RUN
 
 NAME=flag rebase
 FILE=bins/elf/analysis/pie
-BROKEN=1
 CMDS=<<EOF
 !scripts/gdbserver.py --port 12345 --binary bins/elf/analysis/pie
 oodf gdb://127.0.0.1:12345
 fs test
 f testflag @ main+10
-%v `f~testflag[0]`-`e bin.baddr`
+%v `fl~testflag[0]`-`e bin.baddr`
 doc
-%v `f~testflag[0]`-`e bin.baddr`
+%v `fl~testflag[0]`-`e bin.baddr`
 EOF
 EXPECT=<<EOF
 0x5cf
@@ -69,7 +65,6 @@ RUN
 
 NAME=var rebase
 FILE=bins/elf/hello_world
-BROKEN=1
 CMDS=<<EOF
 aa
 !scripts/gdbserver.py --port 12344 --binary bins/elf/hello_world
@@ -79,15 +74,15 @@ doc
 afvl @ main
 EOF
 EXPECT=<<EOF
-var int64_t var_20h @ rbp-0x20
-var int64_t var_1ch @ rbp-0x1c
-var int64_t var_18h @ rbp-0x18
-var int64_t var_10h @ rbp-0x10
-var int64_t var_8h @ rbp-0x8
-var int64_t var_20h @ rbp-0x20
-var int64_t var_1ch @ rbp-0x1c
-var int64_t var_18h @ rbp-0x18
-var int64_t var_10h @ rbp-0x10
-var int64_t var_8h @ rbp-0x8
+var int32_t var_28h @ stack - 0x28
+var int32_t var_24h @ stack - 0x24
+var int64_t var_20h @ stack - 0x20
+var int64_t var_18h @ stack - 0x18
+var int64_t var_10h @ stack - 0x10
+var int32_t var_28h @ stack - 0x28
+var int32_t var_24h @ stack - 0x24
+var int64_t var_20h @ stack - 0x20
+var int64_t var_18h @ stack - 0x18
+var int64_t var_10h @ stack - 0x10
 EOF
 RUN
