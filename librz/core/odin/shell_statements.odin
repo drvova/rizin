@@ -195,7 +195,7 @@ run_statement_elsewhere :: proc "contextless" (state: ^Shell_State, node: TS_Nod
 @(private = "file")
 run_empty_line :: proc "contextless" (core: ^Core) -> Command_Status {
 	if util.rz_interrupt_is_breaked(core.intr) {
-		core.intr.is_breaked = false
+		util.interrupt_set_breaked(core.intr, false)
 		return .Invalid
 	}
 	if core.cmdrepeat == 0 {

@@ -15,6 +15,12 @@ typedef void *(*RzInterruptSleepBegin)(void *user);
 typedef void (*RzInterruptSleepEnd)(void *user, void *bed);
 typedef void (*RzInterruptBreakCallback)(void *user);
 
+/**
+ * \brief The state of an interruption, and the callbacks for the current command.
+ *
+ * Tasks have a state of their own. The library functions and the setters which get the instance of the
+ * core work on the state of the running task, see rz_interrupt_set_task().
+ */
 typedef struct rz_interrupt_t {
 	bool is_breaked;
 	bool hook_signals;
@@ -28,10 +34,14 @@ typedef struct rz_interrupt_t {
 	RzInterruptSleepBegin sleep_begin;
 	RzInterruptSleepEnd sleep_end;
 	RzInterruptBreakCallback cb_break;
+
+	struct rz_interrupt_t *task; ///< State of the running task, NULL if this one is used
+	bool task_hooked; ///< Signals were hooked for \p task
 } RzInterrupt;
 
 RZ_API RZ_OWN RzInterrupt *rz_interrupt_new(void);
 RZ_API void rz_interrupt_free(RZ_NULLABLE RzInterrupt *intr);
+RZ_API void rz_interrupt_set_task(RZ_NULLABLE RzInterrupt *intr, RZ_NULLABLE RZ_BORROW RzInterrupt *task);
 RZ_API void rz_interrupt_raise(RZ_NULLABLE RzInterrupt *intr);
 RZ_API void rz_interrupt_break_push(RZ_NULLABLE RzInterrupt *intr, RZ_NULLABLE RzInterruptEvent cb, RZ_NULLABLE void *user);
 RZ_API void rz_interrupt_break_pop(RZ_NULLABLE RzInterrupt *intr);
@@ -57,7 +67,7 @@ static inline void rz_interrupt_sleep_end(RZ_NULLABLE RzInterrupt *intr, void *b
 
 static inline void rz_interrupt_set_breaked(RZ_NULLABLE RzInterrupt *intr, bool breaked) {
 	if (intr) {
-		intr->is_breaked = breaked;
+		(intr->task ? intr->task : intr)->is_breaked = breaked;
 	}
 }
 

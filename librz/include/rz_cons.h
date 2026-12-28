@@ -507,7 +507,7 @@ typedef struct rz_cons_context_t {
 	size_t buffer_len;
 	size_t buffer_sz;
 
-	RzInterrupt *intr;
+	RzInterrupt *intr; ///< Interruptions of the task with this context, NULL for the main task, which uses the instance of RzCons
 	int cmd_depth;
 
 	// Used for per-task logging redirection
