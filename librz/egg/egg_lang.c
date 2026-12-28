@@ -1130,7 +1130,7 @@ static bool rcc_next(RzEgg *egg, int depth) {
 				free(str);
 				return true;
 			}
-			sprintf(var, "__begin_%d_%d_%d\n", egg->lang.nfunctions, CTX, egg->lang.nestedi[CTX - 1]);
+			sprintf(var, "__begin_%d_%d_%d\n", egg->lang.nfunctions, CTX, egg->lang.nestedi[CTX] - 1);
 			e->while_end(egg, var); // get_frame_label (1));
 			egg->lang.nargs = 0;
 		} else {

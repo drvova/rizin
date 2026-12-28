@@ -727,7 +727,7 @@ finish_call :: proc "contextless" (egg: ^Egg, depth: int) -> bool {
 			"__begin_%d_%d_%d\n",
 			lang.nfunctions,
 			egg.context_,
-			lang.nestedi[egg.context_ - 1],
+			lang.nestedi[egg.context_] - 1,
 		)
 		emit.while_end(egg, cstring(raw_data(&label)))
 		lang.nargs = 0
