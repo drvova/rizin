@@ -212,6 +212,9 @@ static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		max = UT64_MAX;
 		len = max - priv->offset + 1;
 	}
+	// if the base fails, the parts in chunks and all which the base could fill are still written
+	bool is_base_ok = true;
+	ut64 rest = len; // not compared by offset, which is 0 again after UT64_MAX
 	// first inside-chunk is special because we might start inside of it
 	size_t r = 0;
 	size_t i = chunk_index_in(priv, priv->offset);
@@ -224,17 +227,18 @@ static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
 			priv->offset += rsz;
 			buf += rsz;
 			r += rsz;
+			rest -= rsz;
 		}
 	}
 	// non-chunk/chunk alternating
-	while (priv->offset <= max) {
+	while (rest) {
 		// in each iteration, write one part like [0xff, 0xff, 0xff][some chunk]
 		ut64 empty_to = max; // inclusive offset to which to fill with 0xff
 		ut64 next_off = empty_to + 1; // offset to start at in the next iteration
 		if (i < rz_vector_len(&priv->chunks)) {
 			RzBufferSparseChunk *c = rz_vector_index_ptr(&priv->chunks, i);
 			if (c->from <= empty_to) {
-				next_off = RZ_MIN(c->to + 1, next_off);
+				next_off = RZ_MIN(c->to, max) + 1;
 				empty_to = c->from - 1;
 				memcpy(buf + empty_to - priv->offset + 1, c->data, next_off - empty_to - 1);
 				r += next_off - priv->offset;
@@ -244,16 +248,18 @@ static st64 buf_sparse_read(RzBuffer *b, ut8 *buf, ut64 len) {
 		if (empty_to >= priv->offset) {
 			// fill non-chunk part with 0xff or base file
 			if (priv->base) {
-				if (rz_buf_read_at(priv->base, priv->offset, buf, empty_to - priv->offset + 1) < 0) {
-					priv->offset = start;
-					return -1;
-				}
+				is_base_ok &= rz_buf_read_at(priv->base, priv->offset, buf, empty_to - priv->offset + 1) >= 0;
 			} else {
 				memset(buf, b->Oxff_priv, empty_to - priv->offset + 1);
 			}
 		}
 		buf += next_off - priv->offset;
+		rest -= next_off - priv->offset;
 		priv->offset = next_off;
+	}
+	if (!is_base_ok) {
+		priv->offset = start;
+		return -1;
 	}
 	return priv->base ? len : r; // if there is a base file, read always fills the entire buffer (to keep the 0xff of the base)
 }
@@ -280,6 +286,9 @@ static st64 buf_sparse_write(RzBuffer *b, const ut8 *buf, ut64 len) {
 
 static st64 buf_sparse_seek(RzBuffer *b, st64 addr, int whence) {
 	struct buf_sparse_priv *priv = get_priv_sparse(b);
+	if (priv->base && priv->base->type == RZ_BUFFER_IO && whence != RZ_BUF_END) {
+		return seek_io_offset(&priv->offset, addr, whence);
+	}
 	st64 val = rz_seek_offset(priv->offset, whence == RZ_BUF_END ? buf_sparse_size(b) : 0, addr, whence);
 	if (val == -1) {
 		return -1;

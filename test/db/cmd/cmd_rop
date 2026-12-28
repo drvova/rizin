@@ -6049,11 +6049,15 @@ Gadget 0x44dfe0
 Stack change: 0x40
 Changed registers: x21 x22 x19 x20 x29 x30 sp 
 Register dependencies:
+Memory Write: x20 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x44dfe4
 Stack change: 0x40
 Changed registers: x19 x20 x29 x30 sp 
 Register dependencies:
+Memory Write: x20 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x44e0a8
 Stack change: 0x20
@@ -12236,11 +12240,15 @@ Gadget 0x44dfe0
 Stack change: 0x40
 Changed registers: x21 x22 x19 x20 x29 x30 sp 
 Register dependencies:
+Memory Write: x20 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x44dfe4
 Stack change: 0x40
 Changed registers: x19 x20 x29 x30 sp 
 Register dependencies:
+Memory Write: x20 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x44e0a8
 Stack change: 0x20
@@ -15236,6 +15244,36 @@ Gadget 0x4
 Gadget 0x0
 Gadget 0x1
 Gadget 0x3
+EOF
+RUN
+
+NAME=gadgets with writes below address 0 and next to unmapped memory
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e search.in=range
+e search.from=0x10
+e search.to=0x13
+wx 505bc3 @ 0x10 # push rax; pop rbx; ret
+/Rg~:0..5
+e search.to=0x21
+wx b2058890001000008b98fe0f000089d9c3 @ 0x10
+/Rk rbx=0xff05ffff
+EOF
+EXPECT=<<EOF
+Gadget 0x10
+Stack change: 0x8
+Changed registers: rsp rbx 
+Register dependencies:
+Memory Write: rax Initial Value: 0xffffffffffffffff New Value: 0x0
+  0x00000010               b205  mov dl, 0x05
+  0x00000012       889000100000  mov byte [rax+0x1000], dl
+  0x00000018       8b98fe0f0000  mov ebx, dword [rax+0xffe]
+  0x0000001e               89d9  mov ecx, ebx
+  0x00000020                 c3  ret
+Gadget size: 17
+
 EOF
 RUN
 
