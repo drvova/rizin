@@ -66,24 +66,24 @@ interrupt_process :: proc "c" (user: rawptr) {
 	util.rz_interrupt_break_pop(debug.intr)
 }
 
-// signal is -1 for the one that has stopped the thread. It is not delivered if
-// all threads continue.
+// signal is -1 for the one that has stopped the thread. Only that thread gets it
+// if all threads continue.
 @(private = "file")
 cont :: proc "c" (debug: ^Debug, pid, tid, signal: c.int) -> c.int {
 	if debug.consbreak {
 		util.rz_interrupt_break_push(debug.intr, interrupt_process, debug)
 	}
+	delivered := rawptr(uintptr(debug.reason.signum if signal == -1 else signal))
 	if debug.continue_all_threads && debug.n_threads != 0 && debug.threads != nil {
 		node := first_node(debug.threads)
 		for thread in next_value(&node, ^Debug_Process) {
-			if native_ptrace(debug, PTRACE_CONT, thread.pid) != 0 {
+			if native_ptrace(debug, PTRACE_CONT, thread.pid, data = delivered if thread.pid == tid else nil) != 0 {
 				util.rz_log(#procedure, #file, #line, .Error, nil, "(%d) is running or dead.\n", thread.pid)
 			}
 		}
 		return tid
 	}
-	delivered := debug.reason.signum if signal == -1 else signal
-	if native_ptrace(debug, PTRACE_CONT, tid, data = rawptr(uintptr(delivered))) != 0 {
+	if native_ptrace(debug, PTRACE_CONT, tid, data = delivered) != 0 {
 		util.rz_sys_perror_str("PTRACE_CONT")
 	}
 	return tid

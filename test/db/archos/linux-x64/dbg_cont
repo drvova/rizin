@@ -29,3 +29,19 @@ eip = 0x080482d0
 eip = 0x080482d5
 EOF
 RUN
+
+NAME=dck after a signal passes the signal to the program
+FILE=bins/elf/analysis/x64-loop
+ARGS=-d
+CMDS=<<EOF
+dcu main > /dev/null
+wx 0f0b @ rip
+dc > /dev/null
+dck 10
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+status=0xa
+EOF
+REGEXP_FILTER_ERR=status=0x[0-9a-f]+
+RUN
