@@ -171,7 +171,9 @@ RZ_API bool rz_core_debug_continue_until(RzCore *core, ut64 addr) {
 #endif
 				prev_ret = true;
 			}
-			rz_debug_step(core->dbg, 1);
+			if (!rz_debug_step_advance(core->dbg, false)) {
+				break;
+			}
 #if RZ_BUILD_DEBUG
 			steps++;
 #endif

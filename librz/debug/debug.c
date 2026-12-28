@@ -1743,7 +1743,9 @@ RZ_API int rz_debug_continue_syscalls(RzDebug *dbg, int *sc, int n_sc) {
 		/* XXX(jjd): actually one stop is before the syscall, the other is
 		 * after.  this allows you to inspect the arguments before and the
 		 * return value after... */
-		rz_debug_step(dbg, 1);
+		if (!rz_debug_step_advance(dbg, false)) {
+			break;
+		}
 #endif
 		dbg->cur->contsc(dbg, dbg->pid, 0); // TODO handle return value
 		// wait until continuation

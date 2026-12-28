@@ -397,7 +397,9 @@ rz_debug_continue_syscalls :: proc "c" (debug: ^Debug, numbers: [^]c.int, count:
 
 	for !util.rz_interrupt_is_breaked(debug.intr) {
 		// The target stops before and after a system call. The step skips the latter.
-		rz_debug_step(debug, 1)
+		if !rz_debug_step_advance(debug, false) {
+			break
+		}
 		debug.cur.contsc(debug, debug.pid, 0)
 		if rz_debug_wait(debug, nil) == .Dead || bool(rz_debug_is_dead(debug)) {
 			break
