@@ -16,33 +16,64 @@ import flag "rz:flag/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
+// The structures of the Objective-C 2 runtime. class_t: isa, superclass, cache, vtable, data
 @(private = "file")
-CLASS_SIZE :: 0x28
+CLASS_WORDS :: 5
 @(private = "file")
-CLASS_INFO_OFFSET :: 0x20
+CLASS_DATA_WORD :: 4
+// Swift and the runtime have flags in the lowest bits of class_t.data
 @(private = "file")
-CLASS_BASE_METHODS_OFFSET :: 0x20
+CLASS_DATA_MASK_32 :: 0xfffffffc
 @(private = "file")
-METHOD_SIZE :: 0x18
+CLASS_DATA_MASK_64 :: 0x00007ffffffffff8
+// class_ro_t: three numbers, one more for the alignment of 64 bit pointers, ivarLayout, name, baseMethods
 @(private = "file")
-METHOD_TYPES_OFFSET :: 8
+CLASS_BASE_METHODS_OFFSET_32 :: 0x14
 @(private = "file")
-METHOD_IMPLEMENTATION_OFFSET :: 0x10
+CLASS_BASE_METHODS_OFFSET_64 :: 0x20
+// method_list_t: size of an element with flags, count
 @(private = "file")
 METHOD_LIST_HEADER_SIZE :: 8
+@(private = "file")
+METHOD_SIZE_MASK :: 0xfffc
+@(private = "file")
+METHOD_LIST_RELATIVE :: 0x80000000
+@(private = "file")
+METHOD_LIST_DIRECT_SELECTORS :: 0x40000000
 // Longer lists of methods are taken for malformed.
 @(private = "file")
 METHOD_LIST_MAX_SIZE :: 0xfffff
+// method_t: name, types, implementation. They are pointers, or 32 bit offsets from their own
+// address in a relative list
+@(private = "file")
+METHOD_FIELDS :: 3
+@(private = "file")
+RELATIVE_FIELD_SIZE :: 4
+
+@(private = "file")
+Method_List :: struct {
+	first, end:  u64,
+	entry_size:  u64,
+	is_relative: bool,
+}
+
+@(private = "file")
+Method :: struct {
+	name, types:    u64,
+	// The address of the code, without the bit for Thumb. 0 for a method of a protocol
+	implementation: u64,
+}
 
 @(private = "file")
 Objc_Sections :: struct {
-	selrefs, msgrefs, constants, data, method_types: ^binary.Bin_Section,
+	selrefs, msgrefs, constants, data, method_types, method_lists: ^binary.Bin_Section,
 }
 
 @(private = "file")
 Objc_References :: struct {
 	core:           ^Core,
 	using sections: Objc_Sections,
+	// The size of a pointer
 	word_size:      u64,
 	// Address => ^util.Vector of u64, the addresses of pointers to it
 	pointers_to:    ^util.HtUP,
@@ -80,18 +111,92 @@ add_reference :: proc "contextless" (references: ^Objc_References, addr, pointer
 }
 
 @(private = "file")
-read_word :: proc "contextless" (core: ^Core, addr: u64) -> (value: u64, ok: bool) {
+read_pointer :: proc "contextless" (references: ^Objc_References, addr: u64) -> (value: u64, ok: bool) {
 	data: [8]u8
-	ok = bool(io.rz_io_read_at_mapped(core.io, addr, raw_data(&data), len(data)))
+	ok = bool(
+		io.rz_io_read_at_mapped(references.core.io, addr, raw_data(&data), c.size_t(references.word_size)),
+	)
 	return read_u64_le(raw_data(&data)), ok
 }
 
-// The number of elements in the header of a method list.
 @(private = "file")
-read_method_count :: proc "contextless" (core: ^Core, methods: u64) -> (count: u32, ok: bool) {
+read_number :: proc "contextless" (core: ^Core, addr: u64) -> (value: u32, ok: bool) {
 	data: [4]u8
-	ok = bool(io.rz_io_read_at_mapped(core.io, methods + 4, raw_data(&data), len(data)))
+	ok = bool(io.rz_io_read_at_mapped(core.io, addr, raw_data(&data), len(data)))
 	return read_u32_le(raw_data(&data)), ok
+}
+
+// The header of the list of methods at the address, if there is one which can be read.
+@(private = "file")
+read_method_list :: proc "contextless" (
+	references: ^Objc_References,
+	addr: u64,
+) -> (
+	list: Method_List,
+	ok: bool,
+) {
+	header := read_number(references.core, addr) or_return
+	count := read_number(references.core, addr + 4) or_return
+	if count == max(u32) {
+		return
+	}
+	list.is_relative = header & METHOD_LIST_RELATIVE != 0
+	if list.is_relative && header & METHOD_LIST_DIRECT_SELECTORS != 0 {
+		// The names are offsets from a base which only the shared cache has
+		return
+	}
+	list.entry_size = u64(header & METHOD_SIZE_MASK)
+	if list.entry_size != METHOD_FIELDS * (RELATIVE_FIELD_SIZE if list.is_relative else references.word_size) {
+		return
+	}
+	list.first = addr + METHOD_LIST_HEADER_SIZE
+	list.end = list.first + list.entry_size * u64(count)
+	if list.end < list.first || list.end - list.first > METHOD_LIST_MAX_SIZE {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Warn,
+			nil,
+			"objc: the input binary might be malformed or this could be a bug.\n",
+		)
+		return
+	}
+	return list, true
+}
+
+@(private = "file")
+read_method :: proc "contextless" (
+	references: ^Objc_References,
+	addr: u64,
+	is_relative: bool,
+) -> (
+	method: Method,
+	ok: bool,
+) {
+	fields: [METHOD_FIELDS]u64
+	for &field, i in fields {
+		if is_relative {
+			at := addr + u64(i) * RELATIVE_FIELD_SIZE
+			offset := i32(read_number(references.core, at) or_return)
+			field = at + u64(i64(offset)) if offset != 0 else 0
+		} else {
+			field = read_pointer(references, addr + u64(i) * references.word_size) or_return
+		}
+	}
+	method = {
+		name           = fields[0],
+		types          = fields[1],
+		implementation = fields[2],
+	}
+	if is_relative {
+		// The offset leads to the reference to the selector
+		method.name = read_pointer(references, method.name) or_return
+	}
+	if references.word_size == 4 && arch.rz_asm_is_arch(references.core.rasm, "arm") {
+		method.implementation &~= 1
+	}
+	return method, true
 }
 
 @(private = "file")
@@ -111,26 +216,21 @@ find_code_references :: proc "contextless" (core: ^Core) {
 // Whether the pointer to a name in __objc_const is the start of a method with an implementation.
 // The names of properties, instance variables and the methods of protocols can be the same strings.
 @(private = "file")
-is_method :: proc "contextless" (references: ^Objc_References, addr: u64) -> bool {
-	core := references.core
-	types := read_word(core, addr + METHOD_TYPES_OFFSET) or_return
-	if !section_has(references.method_types, types) {
-		return false
-	}
-	code := read_word(core, addr + METHOD_IMPLEMENTATION_OFFSET) or_return
-	return is_valid_pointer(code) && bool(io.rz_io_is_valid_offset(core.io, code, 1))
+is_method :: proc "contextless" (references: ^Objc_References, addr: u64, is_relative: bool) -> bool {
+	method := read_method(references, addr, is_relative) or_return
+	return(
+		section_has(references.method_types, method.types) &&
+		is_valid_pointer(method.implementation) &&
+		bool(io.rz_io_is_valid_offset(references.core.io, method.implementation, 1)) \
+	)
 }
 
-// The address of the reference to the selector of a method.
+// The address of the reference to the selector with the name, if only one method has the name.
 @(private = "file")
-selector_reference :: proc "contextless" (references: ^Objc_References, method: u64) -> (ref: u64, found: bool) {
-	name, name_ok := read_word(references.core, method)
-	if !name_ok {
-		return
-	}
+selector_reference :: proc "contextless" (references: ^Objc_References, name: u64) -> (ref: u64, found: bool) {
 	pointers := (^util.Vector)(util.ht_up_find(references.pointers_to, name, nil))
 	is_message: bool
-	constants: int
+	methods: int
 	for at in vector_elements(pointers, u64) {
 		if section_has(references.selrefs, at) {
 			is_message = false
@@ -138,18 +238,47 @@ selector_reference :: proc "contextless" (references: ^Objc_References, method: 
 		} else if section_has(references.msgrefs, at) {
 			is_message = true
 			ref = at
-		} else if section_has(references.constants, at) && is_method(references, at) {
-			constants += 1
+		} else if section_has(references.constants, at) {
+			methods += int(is_method(references, at, false))
+		} else if section_has(references.method_lists, at) {
+			methods += int(is_method(references, at, true))
 		}
 	}
 	// The class is unknown at a call if more than one has a method with the name
-	if constants > 1 || ref == 0 {
+	if methods > 1 || ref == 0 {
 		return 0, false
 	}
-	return ref - 8 if is_message else ref, true
+	// message_ref_t: implementation, selector
+	return ref - references.word_size if is_message else ref, true
 }
 
-// Collects the pointers in __objc_const and __objc_selrefs.
+// Collects the names of the methods in __objc_methlist, which has only lists with relative offsets.
+@(private = "file")
+collect_relative_methods :: proc "contextless" (references: ^Objc_References) {
+	section := references.method_lists
+	if section == nil {
+		return
+	}
+	end := section.vaddr + section.vsize
+	for at := section.vaddr;
+	    at < end &&
+	    end - at >= METHOD_LIST_HEADER_SIZE &&
+	    !util.rz_interrupt_is_breaked(references.core.intr); {
+		list, ok := read_method_list(references, at)
+		if !ok || !list.is_relative || list.end > end {
+			// Padding between the lists
+			at += RELATIVE_FIELD_SIZE
+			continue
+		}
+		for at = list.first; at < list.end; at += list.entry_size {
+			if method, method_ok := read_method(references, at, true); method_ok && is_valid_pointer(method.name) {
+				add_reference(references, method.name, at)
+			}
+		}
+	}
+}
+
+// Collects the pointers in __objc_const and __objc_selrefs, and the names in __objc_methlist.
 @(private = "file")
 collect_pointers :: proc "contextless" (references: ^Objc_References) -> bool {
 	constants, selrefs := references.constants, references.selrefs
@@ -173,8 +302,9 @@ collect_pointers :: proc "contextless" (references: ^Objc_References) -> bool {
 		)
 		return false
 	}
-	for offset: u64; offset + word_size <= constants.vsize && offset + 8 <= capacity; offset += word_size {
-		if value := read_u64_le(buffer[offset:]); is_valid_pointer(value) {
+	for offset: u64; offset + word_size <= constants.vsize; offset += word_size {
+		value := u64(read_u32_le(buffer[offset:])) if word_size == 4 else read_u64_le(buffer[offset:])
+		if is_valid_pointer(value) {
 			add_reference(references, value, constants.vaddr + offset)
 		}
 	}
@@ -182,11 +312,13 @@ collect_pointers :: proc "contextless" (references: ^Objc_References) -> bool {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "aao: Cannot read the whole selrefs section\n")
 		return false
 	}
-	for offset: u64; offset + word_size <= selrefs.vsize && offset + 8 <= capacity; offset += word_size {
-		if value := read_u64_le(buffer[offset:]); is_valid_pointer(value) {
+	for offset: u64; offset + word_size <= selrefs.vsize; offset += word_size {
+		value := u64(read_u32_le(buffer[offset:])) if word_size == 4 else read_u64_le(buffer[offset:])
+		if is_valid_pointer(value) {
 			add_reference(references, value, selrefs.vaddr + offset)
 		}
 	}
+	collect_relative_methods(references)
 	return true
 }
 
@@ -216,6 +348,8 @@ find_sections :: proc "contextless" (sections: ^util.Pointer_Vector) -> (found: 
 			found.constants = section
 		case name_has(section, "__objc_methtype"):
 			found.method_types = section
+		case name_has(section, "__objc_methlist"):
+			found.method_lists = section
 		}
 	}
 	return found, found.constants != nil && found.selrefs != nil && found.data != nil
@@ -226,46 +360,38 @@ find_sections :: proc "contextless" (sections: ^util.Pointer_Vector) -> (found: 
 @(private = "file")
 add_method_references :: proc "contextless" (references: ^Objc_References, class: u64, total: ^c.size_t) -> bool {
 	core := references.core
-	info := read_word(core, class + CLASS_INFO_OFFSET) or_return
+	is_32_bit := references.word_size == 4
+	info := read_pointer(references, class + CLASS_DATA_WORD * references.word_size) or_return
 	if !is_valid_pointer(info) {
 		return true
 	}
-	list := read_word(core, info + CLASS_BASE_METHODS_OFFSET) or_return
-	if !is_valid_pointer(list) {
+	info &= CLASS_DATA_MASK_32 if is_32_bit else CLASS_DATA_MASK_64
+	methods := read_pointer(
+		references,
+		info + (CLASS_BASE_METHODS_OFFSET_32 if is_32_bit else CLASS_BASE_METHODS_OFFSET_64),
+	) or_return
+	if !is_valid_pointer(methods) {
 		return true
 	}
-	count := read_method_count(core, list) or_return
-	if count == max(u32) {
+	list, list_ok := read_method_list(references, methods)
+	if !list_ok {
 		return true
 	}
-	start := list + METHOD_LIST_HEADER_SIZE
-	end := start + METHOD_SIZE * u64(count)
-	if start > end || start + METHOD_LIST_MAX_SIZE < end {
-		util.rz_log(
-			#procedure,
-			#file,
-			#line,
-			.Warn,
-			nil,
-			"objc: the input binary might be malformed or this could be a bug.\n",
-		)
-		return true
-	}
-	for method := start; method < end; method += METHOD_SIZE {
+	for addr := list.first; addr < list.end; addr += list.entry_size {
 		if util.rz_interrupt_is_breaked(core.intr) {
 			break
 		}
-		selector, found := selector_reference(references, method)
+		method, method_ok := read_method(references, addr, list.is_relative)
+		if !method_ok {
+			break
+		}
+		selector, found := selector_reference(references, method.name)
 		if !found {
 			continue
 		}
-		code, code_ok := read_word(core, method + METHOD_IMPLEMENTATION_OFFSET)
-		if !code_ok {
-			break
-		}
 		users := arch.rz_analysis_xrefs_get_to(core.analysis, selector)
 		for node := first_node(users); node != nil; node = node.next {
-			arch.rz_analysis_xrefs_set(core.analysis, (^arch.Xref)(node.val).from, code, .Code)
+			arch.rz_analysis_xrefs_set(core.analysis, (^arch.Xref)(node.val).from, method.implementation, .Code)
 			total^ += 1
 		}
 		util.rz_list_free(users)
@@ -273,13 +399,20 @@ add_method_references :: proc "contextless" (references: ^Objc_References, class
 	return true
 }
 
+// The size of a pointer, which is not the one of the registers for arm64_32.
+@(private = "file")
+pointer_size :: proc "contextless" (core: ^Core) -> u64 {
+	object := binary.rz_bin_cur_object(core.bin)
+	info := binary.rz_bin_object_get_info(object) if object != nil else nil
+	if info != nil && info.cpu != nil && info.cpu == "arm64_32" {
+		return 4
+	}
+	return 8 if arch.rz_asm_is_bits(core.rasm, 64) else 4
+}
+
 @(private = "file")
 find_objc_references :: proc "contextless" (core: ^Core) -> bool {
-	word_size: u64 = 8 if arch.rz_asm_is_bits(core.rasm, 64) else 4
 	loaded := loaded_sections(core)
-	if loaded != nil && word_size != 8 {
-		util.rz_log(#procedure, #file, #line, .Warn, nil, "aao is experimental on 32bit binaries\n")
-	}
 	sections: Objc_Sections
 	found: bool
 	if loaded != nil {
@@ -294,7 +427,7 @@ find_objc_references :: proc "contextless" (core: ^Core) -> bool {
 	references := Objc_References {
 		core      = core,
 		sections  = sections,
-		word_size = word_size,
+		word_size = pointer_size(core),
 	}
 	references.pointers_to = util.ht_up_new(nil, (proc "c" (_: rawptr))(util.rz_vector_free))
 	defer util.ht_up_free(references.pointers_to)
@@ -305,7 +438,7 @@ find_objc_references :: proc "contextless" (core: ^Core) -> bool {
 	TEXT :: cstring("Parsing metadata in ObjC to find hidden xrefs")
 	rz_core_notify_begin(core, "%s", TEXT)
 	total_references: c.size_t
-	for offset: u64; offset < sections.data.vsize; offset += CLASS_SIZE {
+	for offset: u64; offset < sections.data.vsize; offset += CLASS_WORDS * references.word_size {
 		if util.rz_interrupt_is_breaked(core.intr) ||
 		   !add_method_references(&references, sections.data.vaddr + offset, &total_references) {
 			break
