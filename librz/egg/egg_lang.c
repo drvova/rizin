@@ -436,6 +436,10 @@ static void rcc_element(RzEgg *egg, char *str) {
 					if (*operand == '!') {
 						str = operand + 1;
 					}
+					// only the left side is an argument, the branch reads the other one
+					if (*skipspaces(str) != '"') {
+						str[strcspn(str, "<>=!")] = '\0';
+					}
 				}
 			}
 			egg->lang.nargs = 0;

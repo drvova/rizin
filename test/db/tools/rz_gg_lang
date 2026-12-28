@@ -204,3 +204,11 @@ sp = 0x00009000
 fp = 0x00000000
 EOF
 RUN
+
+NAME=rz-gg constant as the left side of a condition
+FILE==
+CMDS=!printf 'main@global(16) {\n .var0 = 7;\n if (7 == .var0) { .var0 = 5; }\n if (3 >= .var0) { .var0 = 1; }\n .ret = .var0;\n}\n' | rz-gg -k linux -a x86 -b 32 - | xargs -I CODE rizin -N -q -a x86 -b 32 -c "wx CODE; aei; aeim; aeip; wv4 0x8000 @ esp; aecu 0x8000; ar eax" malloc://0x10000 2>/dev/null
+EXPECT=<<EOF
+eax = 0x00000005
+EOF
+RUN

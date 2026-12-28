@@ -238,6 +238,10 @@ finish_element :: proc "contextless" (egg: ^Egg, text: [^]u8) {
 			if operand := skip_spaces(text); operand[0] == '!' {
 				arguments = operand[1:]
 			}
+			// Only the left side is an argument, the branch reads the other one.
+			if skip_spaces(arguments)[0] != '"' {
+				arguments[libc.strcspn(cstring(arguments), "<>=!")] = 0
+			}
 		}
 		lang.nargs = 0
 		if lang.mode == MODE_GOTO {
