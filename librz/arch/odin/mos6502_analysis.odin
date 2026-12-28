@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2019-2020 riq <ricardoquesada@gmail.com>
 // SPDX-License-Identifier: LGPL-3.0-only
 
-// The analysis of the MOS 6502. The decimal mode of adc and sbc is not supported.
+// The analysis of the MOS 6502. The decimal mode is the one of the NMOS version.
 package rz_arch
 
 import "core:c"
@@ -105,6 +105,22 @@ SBC_BEGIN :: "0x80,#,a,^,&,!,!,V,=,7,a,>>,N,=,#,"
 @(private = "file")
 ARITHMETIC_END :: ",7,a,>>,N,^,V,&=,a,a,=" + ESIL_NZ
 
+// The decimal adc, also for bytes which are not valid decimal numbers. The operand
+// is on the stack, V and N have the values of ADC_BEGIN. Z is the one of the binary
+// sum, N and V are set before the highest digit is corrected.
+@(private = "file")
+DECIMAL_ADC :: "DUP,C,+,a,+,0xff,&,!,Z,=," +
+	"DUP,0x0f,&,C,+,0x0f,a,&,+,DUP,9,<,?{,6,+,0x0f,&,0x10,+,}," +
+	"SWAP,0xf0,&,+,0xf0,a,&,+," +
+	"DUP,7,SWAP,>>,1,&,DUP,N,^,V,&=,N,=," +
+	"DUP,0x9f,<,C,=,C,?{,0x60,+,},0xff,&,a,="
+
+// The result of the decimal sbc, whose flags are the ones of the binary one. The
+// operand is on the stack, and the result is left below it.
+@(private = "file")
+DECIMAL_SBC :: "DUP,DUP,0x0f,&,C,!,+,0x0f,a,&,-,DUP,0x8000,&,?{,6,SWAP,-,0x0f,&,0x10,SWAP,-,}," +
+	"SWAP,0xf0,&,SWAP,-,0xf0,a,&,+,DUP,0x8000,&,?{,0x60,SWAP,-,},0xff,&,SWAP"
+
 // 9,$b instead of 8,$b, because the latter is wrong for 0 - 0xff - 1. C is the
 // inverted borrow.
 @(private = "file")
@@ -119,7 +135,7 @@ BRANCH_END :: ",?{,@,pc,=,}"
 // The stack is on page one.
 @(rodata, private = "file")
 ESIL := #partial [Mos6502_Operation]cstring {
-	.Adc = ADC_BEGIN + "a,+=,7,$c,C,a,+=,7,$c,|,C,:=" + ARITHMETIC_END,
+	.Adc = ADC_BEGIN + "D,?{," + DECIMAL_ADC + ",}{,a,+=,7,$c,C,a,+=,7,$c,|,C,:=" + ARITHMETIC_END + ",}",
 	.And = "#,a,&=" + ESIL_NZ,
 	.Asl = "1,#,<<,@,=[1],7,$c,C,:=" + ESIL_NZ,
 	.Bcc = "C,!" + BRANCH_END,
@@ -167,7 +183,7 @@ ESIL := #partial [Mos6502_Operation]cstring {
 	.Ror = "C,N,=,1,#,&,C,=,1,#,>>,7,N,<<,|,@,=[1]" + ESIL_NZ,
 	.Rti = "sp,++=,0x100,sp,+,[1],flags,=,sp,++=,0x100,sp,+,[1],sp,++=,8,0x100,sp,+,[1],<<,|,pc,=",
 	.Rts = "sp,++=,0x100,sp,+,[1],sp,++=,8,0x100,sp,+,[1],<<,|,1,+,pc,=",
-	.Sbc = SBC_BEGIN + "C,!,+,a,-=,9,$b,C,:=,C,!=" + ARITHMETIC_END,
+	.Sbc = SBC_BEGIN + "D,?{," + DECIMAL_SBC + ",},C,!,+,a,-=,9,$b,C,:=,C,!=" + ARITHMETIC_END + ",D,?{,a,=,}",
 	.Sec = "1,C,=",
 	.Sed = "1,D,=",
 	.Sei = "1,I,=",

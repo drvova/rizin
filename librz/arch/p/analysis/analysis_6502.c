@@ -227,6 +227,26 @@ static void _6502_analysis_esil_arith_end(RzAnalysisOp *op) {
 	_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
 }
 
+/**
+ * The decimal adc of the NMOS version, also for bytes which are not valid decimal numbers. The operand is on the
+ * stack, V and N have the values of _6502_analysis_esil_arith_begin(). Z is the one of the binary sum, N and V are
+ * set before the highest digit is corrected.
+ */
+#define _6502_ESIL_DECIMAL_ADC \
+	"DUP,C,+,a,+,0xff,&,!,Z,=," \
+	"DUP,0x0f,&,C,+,0x0f,a,&,+,DUP,9,<,?{,6,+,0x0f,&,0x10,+,}," \
+	"SWAP,0xf0,&,+,0xf0,a,&,+," \
+	"DUP,7,SWAP,>>,1,&,DUP,N,^,V,&=,N,=," \
+	"DUP,0x9f,<,C,=,C,?{,0x60,+,},0xff,&,a,="
+
+/**
+ * The result of the decimal sbc of the NMOS version, whose flags are the ones of the binary one. The operand is on
+ * the stack, and the result is left below it.
+ */
+#define _6502_ESIL_DECIMAL_SBC \
+	"DUP,DUP,0x0f,&,C,!,+,0x0f,a,&,-,DUP,0x8000,&,?{,6,SWAP,-,0x0f,&,0x10,SWAP,-,}," \
+	"SWAP,0xf0,&,SWAP,-,0xf0,a,&,+,DUP,0x8000,&,?{,0x60,SWAP,-,},0xff,&,SWAP"
+
 /* BIT, JMP, JMP(), STY, LDY, CPY, and CPX share this pattern */
 static void _6502_analysis_esil_get_addr_pattern3(RzAnalysisOp *op, const ut8 *data,
 	char *addrbuf, int addrsize, const char *reg,
@@ -1146,12 +1166,13 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x79: // adc $ffff,y
 	case 0x61: // adc ($ff,x)
 	case 0x71: // adc ($ff,y)
-		// FIXME: support BCD mode
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;
 		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
 		_6502_analysis_esil_arith_begin(op, addrbuf, data[0] == 0x69, false);
+		rz_strbuf_append(&op->esil, "D,?{," _6502_ESIL_DECIMAL_ADC ",}{,");
 		rz_strbuf_append(&op->esil, "a,+=,7,$c,C,a,+=,7,$c,|,C,:=");
 		_6502_analysis_esil_arith_end(op);
+		rz_strbuf_append(&op->esil, ",}");
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_adc(il_addr_ptr);
 		}
@@ -1165,15 +1186,16 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0xf9: // sbc $ffff,y
 	case 0xe1: // sbc ($ff,x)
 	case 0xf1: // sbc ($ff,y)
-		// FIXME: support BCD mode
 		op->type = RZ_ANALYSIS_OP_TYPE_SUB;
 		_6502_analysis_esil_get_addr_pattern1(op, data, addrbuf, buffsize, il_addr_ptr);
 		_6502_analysis_esil_arith_begin(op, addrbuf, data[0] == 0xe9, true);
+		rz_strbuf_append(&op->esil, "D,?{," _6502_ESIL_DECIMAL_SBC ",},");
 		rz_strbuf_append(&op->esil, "C,!,+,a,-=");
 		_6502_analysis_esil_update_flags(op, _6502_FLAGS_B);
 		// C is the inverted borrow
 		rz_strbuf_append(&op->esil, ",C,!=");
 		_6502_analysis_esil_arith_end(op);
+		rz_strbuf_append(&op->esil, ",D,?{,a,=,}");
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			op->il_op = _6502_il_op_sbc(il_addr_ptr);
 		}
